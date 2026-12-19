@@ -1,4 +1,8 @@
 #include "TourTrack.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -70,24 +74,43 @@ void ATourTrack::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
     using namespace TourCircuit;
+    const FLayout Course;
+    int32 Sample=0;
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourPhoto")) &&
+        FParse::Value(FCommandLine::Get(),TEXT("Sample="),Sample) && Course.Line.IsValidIndex(Sample))
+    {
+        const FVector Position=Course.At(Sample)+FVector(0,0,51);
+        const FRotator Heading=Course.Along(Sample).Rotation();
+        FTimerHandle ReviewTimer;
+        GetWorld()->GetTimerManager().SetTimer(ReviewTimer, FTimerDelegate::CreateWeakLambda(this,[this,Position,Heading]()
+        {
+            APlayerController* PC=GetWorld()->GetFirstPlayerController();
+            if (PC && PC->GetPawn())
+                PC->GetPawn()->SetActorLocationAndRotation(Position,Heading,false,nullptr,ETeleportType::TeleportPhysics);
+        }),.5f,false);
+    }
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)
         Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-    const FLayout Course;
     FBatch Road, Rails, Trim, Windows;
     Pave(Course,Road,Rails,Trim);
     Venue(Trim,Windows);
-    Road.Quad({-150000,150000,-5},{150000,150000,-5},{150000,-150000,-5},{-150000,-150000,-5},Turf);
-    Scenery(Course,Road);
+    FBatch Groves;
+    Scenery(Course,Road,Groves);
     Road.Publish(LandscapeMesh,false);
     Rails.Publish(Guardrails,true);
     Trim.Publish(LandscapeMesh,false,1);
     Windows.Publish(LandscapeMesh,false,2);
     LandscapeMesh->SetMaterial(1,Surface);
     LandscapeMesh->SetMaterial(2,Surface);
+    if (auto* Foliage=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Grove.M_Grove")))
+    {
+        Groves.Publish(LandscapeMesh,false,3);
+        LandscapeMesh->SetMaterial(3,Foliage);
+    }
     if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
     {
         for (int32 I : {1,2})

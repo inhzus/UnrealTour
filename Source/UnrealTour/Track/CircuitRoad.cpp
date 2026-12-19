@@ -107,8 +107,12 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim)
             Band(Edge,Edge+103,Corner ? ((I%2) ? Red : Chalk) : Asphalt*.88f);
             Band(Edge+103,Edge+207,Corner ? Jade : Asphalt);
             const double Apron = Edge+207;
-            if (S>0) Strip(Apron,Apron,W+1,V+1,Turf);
-            else Strip(-W-1,-V-1,-Apron,-Apron,Turf);
+            // Alternating mower passes are perpendicular to the main driving line.
+            const float Stripe=((I/3+Side)%2) ? 1.02f : .905f;
+            const float Variation=.985f+.022f*FMath::Sin(float(I)*.81f);
+            const FLinearColor Verge=Turf*(Stripe*Variation);
+            if (S>0) Strip(Apron,Apron,W+1,V+1,Verge);
+            else Strip(-W-1,-V-1,-Apron,-Apron,Verge);
             const FVector P = Course.Offset(I,S*W);
             const FVector Q = Course.Offset(J,S*V);
             auto WallStrip = [&](double Bottom,double Top,double Offset,FLinearColor C,FBatch& Batch)

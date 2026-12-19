@@ -60,10 +60,7 @@ for i, scale in enumerate((118.0,1850.0)):
     coord = node("Multiply",-1020,y,const_b=1.0/scale)
     wire(xy,coord,"A")
     tex = node("TextureSample",-840,y,texture=noise)
-    if hasattr(tex, "auto_set_sample_type"):
-        tex.auto_set_sample_type()
-    elif not noise.get_editor_property("srgb"):
-        tex.set_editor_property("sampler_type", u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    tex.set_editor_property("sampler_type", u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
     wire(coord,tex,"UVs")
     grain = node("LinearInterpolate",-560,y,const_a=.82,const_b=1.18)
     wire(tex,grain,"Alpha","R")

@@ -21,17 +21,17 @@ void Hills(FBatch& Land)
             const FVector XY=Out(J*Tau/Slices)*D;
             const FVector2D V(XY.X,XY.Y);
             auto Noise=[V](double Scale){ return FMath::PerlinNoise2D(V/Scale); };
-            const double Fold=Noise(19000)*.54+Noise(8400)*.22+Noise(2900)*.12+Noise(1200)*.045;
+            const double Fold=Noise(29500)*.5+Noise(13800)*.17+Noise(5900)*.072+Noise(1200)*.023;
             const double A=(D-81200)/19500;
             const double B=(D-130000)/26000;
             const double C=(D-216000)/45000;
-            const double Height=(FMath::Exp(-A*A)*8500+FMath::Exp(-B*B)*21200+FMath::Exp(-C*C)*40100)
+            const double Height=(FMath::Exp(-A*A)*5030+FMath::Exp(-B*B)*13300+FMath::Exp(-C*C)*25700)
                 * (1+Fold) * FMath::SmoothStep(53100.,70000.,D) - 74;
             const int32 K=Land.Points.Add(Valley+XY+FVector(0,0,Height));
-            const double Forest=FMath::SmoothStep(11000.,28000.,Height+Fold*5600);
+            const double Forest=FMath::SmoothStep(6900.,16000.,Height+Fold*5600);
             FLinearColor Color=FMath::Lerp(FLinearColor(.054f,.124f,.066f),FLinearColor(.19f,.215f,.249f),Forest);
-            if (Height>42000)
-                Color=FMath::Lerp(Color,Chalk,FMath::SmoothStep(42000.,59000.,Height));
+            if (Height>27700)
+                Color=FMath::Lerp(Color,Chalk,FMath::SmoothStep(27700.,34900.,Height));
             Land.Colors.Add((Color*(1+Noise(2900)*.33f)).ToFColor(false));
             Land.Normals.Add(FVector::ZeroVector);
             Land.Tangents.Emplace(FVector::ForwardVector,false);
@@ -78,7 +78,7 @@ void Tree(FBatch& Land, FRandomStream& Seed, FVector Foot, double Height, bool b
         for (int32 J=0; J<N; ++J)
         {
             const FVector U=Out(Heading+J*Tau/N+K*.31);
-            const FVector Radial=U*Height*Radius*Seed.FRandRange(.68f,1.21f);
+            const FVector Radial=U*Height*Radius*Seed.FRandRange(.55f,1.33f);
             const FVector A=Foot+Shift+Radial+Z*(Elevation+Seed.FRandRange(-.052f,.052f));
             const int32 I=Land.Points.Add(A);
             Land.Normals.Add((U+FVector::UpVector*((Elevation-.32)*1.7)).GetSafeNormal());
@@ -113,8 +113,8 @@ void Scenery(const FLayout& Course, FBatch& Land)
         const double D=Seed.FRandRange(47700,59600);
         const FVector Root=Group<118 ? Valley+Out(Group*Tau/118.)*D :
             Valley+FVector(Seed.FRandRange(-38200,38200), Seed.FRandRange(-23000,23000),0);
-        const bool bConifers=Seed.FRand()<.52;
-        const double Canopy=Seed.FRandRange(1200,2300);
+        const bool bConifers=Seed.FRand()<.69;
+        const double Canopy=Seed.FRandRange(930,1820);
         for (int32 I=0; I<13; ++I)
         {
             const double Angle=Seed.FRand()*Tau;

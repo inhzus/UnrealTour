@@ -51,6 +51,26 @@ void Grid(FBatch& Mesh)
             Mesh.Box(P-Along*46+Across*(S*132),{88,13,.5},Chalk);
     }
 
+    // Longitudinal seams and diagonal identity marks on alternating pit wall panels.
+    for (int32 Sign : {-1,1})
+    {
+        for (int32 I=-8; I<=7; ++I)
+        {
+            const FVector Centre(I*2000.+1000,GridY+Sign*(Sign<0 ? 1323 : 1073),54);
+            const FVector X=Along*(-Sign);
+            if (I%2!=0)
+            {
+                Summit(Mesh,Centre-X*444,X,36);
+                Summit(Mesh,Centre+X*444,X,36);
+            }
+            for (int32 J=-2; J<=2; ++J)
+            {
+                const FVector A=Centre+X*(J*58-34)-Up*30;
+                Mesh.Quad(A,A+X*34,A+X*78+Up*60,A+X*44+Up*60,J==2 ? Gold : Chalk);
+            }
+            Mesh.Box(Centre-X*984,{3,4,97},Ink);
+        }
+    }
     // Lights hang downtrack so the driver can see them from pole.
     const FVector Origin(2390,GridY,0);
     for (int32 Side : {-1,1})
@@ -93,6 +113,23 @@ void Grid(FBatch& Mesh)
     }
 }
 
+void GarageNumber(FBatch& Mesh, FVector Centre, int32 Number)
+{
+    constexpr uint8 Digits[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+    constexpr int8 Offset[7][2]={{0,20},{10,10},{10,-10},{0,-20},{-10,-10},{-10,10},{0,0}};
+    for (int32 J=0; J<2; ++J, Number/=10)
+    {
+        for (int32 K=0; K<7; ++K)
+        {
+            if (!(Digits[Number%10] & (1<<K))) continue;
+            const FVector C=Centre-Along*((1-2*J)*17+Offset[K][0])+Up*Offset[K][1];
+            const FVector H=Up*(Offset[K][0]==0 ? 3:10);
+            const FVector W=Along*(Offset[K][0]==0 ? 13:3);
+            Mesh.Quad(C-W-H,C-W+H,C+W+H,C+W-H,Chalk);
+        }
+    }
+}
+
 void Paddock(FBatch& Mesh, FBatch& Windows)
 {
     const FVector G(0,GridY,0);
@@ -111,7 +148,13 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         const FVector X=G+Along*(I*645);
         Mesh.Box(X+Across*2720+Up*192,{539,48,383},Ink);
         Mesh.Box(X+Across*2710+Up*432,{627,85,63},I%3==0 ? Blue : Red);
+        GarageNumber(Mesh,X+Across*2665+Up*432-Along*244,I+17);
+        Summit(Mesh,X+Across*2665+Up*431,-Along,31);
         Mesh.Box(X+Across*2380+Along*299-Up,{11,570,1},Chalk);
+        // Reinforced jambs with high-visibility guards and separate kick plates.
+        Mesh.Box(X+Across*2689+Along*301+Up*201,{38,102,402},Chalk);
+        Mesh.Box(X+Across*2689+Along*301+Up*48,{43,106,96},Ink);
+        Mesh.Box(X+Across*2689+Along*301+Up*101,{43,106,14},Gold);
         Mesh.Box(X+Across*2590+Up*561,{17,18,113},Ink);
         for (int32 J : {-1,0,1})
             Mesh.Box(X+Along*(J*215)+Across*2786+Up*701,{10,46,388},Silver);
@@ -141,7 +184,8 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         Mesh.Box(Tower-Along*1080+Across*(I*175)+Up*1710,{25,15,520},Silver);
     Mesh.Box(Tower+Up*2060,{2250,1840,88},Red);
     Mesh.Box(Tower+Up*2330,{16,16,500},Ink);
-    Summit(Mesh,Tower-Along*1088+Up*1710,Across,155);
+    Mesh.Box(Tower-Along*1096+Up*1710,{15,1480,251},Blue);
+    Summit(Mesh,Tower-Along*1110+Across*75+Up*1710,Across,155);
 }
 
 

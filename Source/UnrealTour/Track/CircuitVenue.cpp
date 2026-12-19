@@ -1,0 +1,248 @@
+#include "CircuitMesh.h"
+
+namespace TourCircuit
+{
+namespace
+{
+const FVector Up(0,0,1);
+const FVector Across(0,1,0);
+const FVector Along(1,0,0);
+
+// Custom condensed italic wordmark. Coordinates in units of 1/10 cap height.
+void Summit(FBatch& Mesh, FVector Centre, FVector Baseline, double Height)
+{
+    const double Unit = Height/10;
+    const FVector Origin = Centre - Baseline*(30*Unit) - Up*(5*Unit);
+    auto Point = [&](double X, double Y)
+    {
+        return Origin + Baseline*((X+Y*.16)*Unit) + Up*(Y*Unit);
+    };
+    auto Stroke = [&](double Start, double End, double Y0, double Y1)
+    {
+        Mesh.Quad(Point(Start,Y0),Point(End,Y0),Point(End,Y1),Point(Start,Y1),Chalk);
+    };
+    Stroke(0,8,0,2); Stroke(6,8,2,4); Stroke(0,8,4,6); Stroke(0,2,6,8); Stroke(0,8,8,10);
+    Stroke(10,12,2,10); Stroke(10,18,0,2); Stroke(16,18,2,10);
+    for (int32 X : {20,33})
+    {
+        Stroke(X,X+2,0,10); Stroke(X+9,X+11,0,10);
+        Mesh.Quad(Point(X+2,7),Point(X+5.5,2),Point(X+5.5,6),Point(X+2,10),Chalk);
+        Mesh.Quad(Point(X+5.5,2),Point(X+9,7),Point(X+9,10),Point(X+5.5,6),Chalk);
+    }
+    Stroke(46,48,0,10); Stroke(53,55,0,8); Stroke(50,58,8,10);
+    for (int32 I=0; I<3; ++I)
+    {
+        const double A = -15+4*I;
+        Mesh.Quad(Point(A,0),Point(A+3,0),Point(A+6,10),Point(A+3,10),I==2 ? Gold : Red);
+    }
+}
+
+void Grid(FBatch& Mesh)
+{
+    for (int32 I=-15; I<15; ++I)
+        for (int32 J=-1; J<1; ++J)
+            Mesh.Box({J*50.+25,GridY+I*50.+25,.36},{50,50,.6},(I+J)%2 ? Chalk : Ink);
+    for (int32 I=1; I<=24; ++I)
+    {
+        const FVector P(-800.*I,GridY+(I%2 ? -330 : 330),.42);
+        Mesh.Box(P,{14,277,.5},Chalk);
+        Mesh.Box(P+Along*38,{9,52,.4},Gold);
+        for (int32 S : {-1,1})
+            Mesh.Box(P-Along*46+Across*(S*132),{88,13,.5},Chalk);
+    }
+
+    // Lights hang downtrack so the driver can see them from pole.
+    const FVector Origin(2390,GridY,0);
+    for (int32 Side : {-1,1})
+    {
+        const FVector Base = Origin + Across*(Side<0 ? -1440 : 1190);
+        Mesh.Box(Base+Up*93,{152,138,186},Silver);
+        for (int32 S : {-1,1})
+            Mesh.Box(Base+Along*(S*50)+Up*418,{29,81,514},Ink);
+        for (int32 I=0; I<6; ++I)
+        {
+            const int32 Sign=I%2 ? -1 : 1;
+            Mesh.Beam(Base+Along*(Sign*50)+Up*(174+I*80),Base-Along*(Sign*50)+Up*(254+I*80),11,Silver);
+        }
+    }
+    Mesh.Box(Origin-Across*125+Up*693,{153,2770,178},Blue);
+    Mesh.Box(Origin-Across*125+Up*785,{162,2776,12},Red);
+    Mesh.Box(Origin-Across*125+Up*597,{163,2776,13},Silver);
+    Summit(Mesh,Origin-Along*80+Across*79+Up*695,Across,115);
+    Summit(Mesh,Origin+Along*80+Up*695,-Across,115);
+    for (int32 Side : {-1,1})
+    {
+        for (int32 I=0; I<9; ++I)
+        {
+            const FVector P=Origin-Along*80+Across*(Side*(620+I*63)-58)+Up*605;
+            Mesh.Quad(P,P+Across*43,P+Across*133+Up*175,P+Across*90+Up*175,I<5 ? Red : Chalk);
+        }
+    }
+    Mesh.Box(Origin+Up*562,{55,482,62},Ink);
+    for (int32 I=-2; I<=2; ++I)
+    {
+        const FVector Bulb=Origin-Along*31+Across*(I*94)+Up*561;
+        Mesh.Box(Bulb,{15,78,58},Glass);
+        for (int32 K=0; K<12; ++K)
+        {
+            auto Radial = [](double A){ return Across*FMath::Sin(A)+Up*FMath::Cos(A); };
+            const FVector U=Radial(Tau*K/12), V=Radial(Tau*(K+1)/12);
+            const FVector P=Bulb-Along*10;
+            Mesh.Quad(P+U*20,P+V*20,P+V*.1,P+U*.1,FLinearColor(.06f,.92f,.22f));
+        }
+    }
+}
+
+void Paddock(FBatch& Mesh, FBatch& Windows)
+{
+    const FVector G(0,GridY,0);
+    // Access apron, fast lane, pit boxes, garage roller doors and working deck.
+    Mesh.Box(G+Across*2420-Up*9,{33800,2680,14},FLinearColor(.148f,.153f,.161f));
+    for (int32 Offset : {1370,1870,2180})
+        Mesh.Box(G+Across*Offset-Up,{33400,16,.9},Offset==1870 ? Gold : Chalk);
+    Mesh.Box(G+Across*3500+Up*239,{21500,1520,478},Silver);
+    Mesh.Box(G+Across*3450+Up*487,{21800,1860,42},Chalk);
+    Windows.Box(G+Across*3460+Up*706,{21490,1350,393},Glass);
+    Mesh.Box(G+Across*3450+Up*916,{21700,1830,47},Silver);
+    Mesh.Box(G+Across*3450+Up*954,{21900,2030,41},Chalk);
+    Mesh.Box(G+Across*2432+Up*952,{21910,15,23},Red);
+    for (int32 I=-16; I<=16; ++I)
+    {
+        const FVector X=G+Along*(I*645);
+        Mesh.Box(X+Across*2720+Up*192,{539,48,383},Ink);
+        Mesh.Box(X+Across*2710+Up*432,{627,85,63},I%3==0 ? Blue : Red);
+        Mesh.Box(X+Across*2380+Along*299-Up,{11,570,1},Chalk);
+        Mesh.Box(X+Across*2590+Up*561,{17,18,113},Ink);
+        for (int32 J : {-1,0,1})
+            Mesh.Box(X+Along*(J*215)+Across*2786+Up*701,{10,46,388},Silver);
+        if (I%3!=0)
+            for (int32 J=0; J<10; ++J)
+                Mesh.Box(X+Across*2685+Up*(J*37+21),{506,12,32},Silver*.62f);
+        // Pit perch with low canopy directly behind the wall.
+        if (I%2==0)
+        {
+            Mesh.Box(X+Across*1220+Up*54,{345,156,100},Blue);
+            Mesh.Box(X+Across*1220+Up*239,{381,184,13},Chalk);
+            for (int32 S : {-1,1})
+                Mesh.Box(X+Along*(S*166)+Across*1204+Up*158,{9,11,151},Ink);
+        }
+    }
+    for (int32 H : {565,617})
+        Mesh.Box(G+Across*2590+Up*H,{21400,11,9},Silver);
+
+    // Three-storey race control tower with a glazed timing room.
+    const FVector Tower=G+Along*12140+Across*3300;
+    Mesh.Box(Tower+Up*930,{1690,1350,1860},Chalk);
+    Mesh.Box(Tower+Up*892,{678,1370,1760},Blue);
+    Windows.Box(Tower+Up*1710,{2150,1780,519},Glass);
+    for (int32 H : {1440,1984})
+        Mesh.Box(Tower+Up*H,{2260,1870,55},Chalk);
+    for (int32 I=-5; I<=5; ++I)
+        Mesh.Box(Tower-Along*1080+Across*(I*175)+Up*1710,{25,15,520},Silver);
+    Mesh.Box(Tower+Up*2060,{2250,1840,88},Red);
+    Mesh.Box(Tower+Up*2330,{16,16,500},Ink);
+    Summit(Mesh,Tower-Along*1088+Up*1710,Across,155);
+}
+
+
+void Stand(FBatch& Mesh, FVector Front, int32 Direction)
+{
+    const FVector Face=Across*Direction;
+    const FVector X=Along*Direction;
+    FRandomStream Seats(319);
+    for (int32 Row=0; Row<16; ++Row)
+    {
+        const double Height=187+39*Row;
+        const FVector Base=Front-Face*(Row*82);
+        Mesh.Box(Base+Up*(Height*.5),{6960,82,Height},Silver*.73f);
+        for (int32 Seat=0; Seat<116; ++Seat)
+        {
+            if (Seat%23<3) continue;
+            const FVector C=Base+X*(Seat*60-3450)+Up*(Height+24);
+            FLinearColor Tint=Seats.FRand()>.16f ? Blue : FLinearColor(.05f,.159f,.295f);
+            if ((Row-Seat/2+64)%16 < 3) Tint=Chalk;
+            if (Row<2) Tint=Red;
+            // Fold-up seats with bevelled backs.
+            Mesh.Quad(C-X*27-Up*21,C-X*24+Up*21,C+X*24+Up*21,C+X*27-Up*21,Tint);
+        }
+    }
+    Mesh.Box(Front-Face*1420+Up*395,{6950,90,790},Ink);
+    Mesh.Box(Front+Face*39+Up*119,{6940,32,86},Blue);
+    for (int32 I=-5; I<=5; ++I)
+    {
+        const FVector Foot=Front+X*(I*681);
+        const FVector Spine=Foot-Face*1510;
+        Mesh.Box(Spine+Up*695,{38,46,1390},Ink);
+        Mesh.Beam(Spine+Up*1375,Foot+Face*282+Up*1146,28,Silver);
+        Mesh.Beam(Spine+Up*1183,Foot+Face*282+Up*1146,22,Ink);
+        Mesh.Beam(Spine+Up*1375,Spine-Face*680,13,Silver);
+        Mesh.Box(Foot+Face*72+Up*173,{8,8,237},Silver);
+    }
+    Mesh.Box(Front+Face*72+Up*292,{6940,7,9},Silver);
+    Mesh.Box(Front-Face*699+Up*1125,{7160,2020,42},Silver);
+    Mesh.Box(Front+Face*308+Up*1100,{7160,64,103},Chalk);
+    Mesh.Box(Front+Face*345+Up*1112,{7160,18,49},Red);
+    for (int32 Bay : {-1,0,1})
+    {
+        const FVector Flag=Front+X*(Bay*2120)-Face*1500+Up*1350;
+        Mesh.Box(Flag+Up*206,{10,10,433},Ink);
+        for (int32 J=0; J<9; ++J)
+        {
+            auto Wave = [&](int32 K)
+            {
+                return Flag+Up*(410-K*4)+X*(K*32)+Face*(FMath::Sin(K*.86)*18);
+            };
+            const FVector A=Wave(J), B=Wave(J+1);
+            Mesh.Quad(A,B,B-Up*141,A-Up*141,J<5 ? Red : Chalk);
+        }
+    }
+}
+
+void Floodlight(FBatch& Mesh,FVector Origin)
+{
+    const FVector Mast=Origin+Up*1350;
+    Mesh.Box(Mast,{27,27,2700},Silver);
+    const FVector Rack=Origin+Up*2690;
+    Mesh.Box(Rack,{69,526,208},Ink);
+    for (int32 J=-1; J<=1; ++J)
+        for (int32 I=-4; I<=4; ++I)
+        {
+            const FVector C=Rack+Across*(I*57)+Up*(J*65);
+            Mesh.Box(C,{79,51,56},Silver);
+            Mesh.Box(C,{84,40,44},Chalk);
+        }
+    for (int32 S : {-1,1})
+        Mesh.Beam(Rack-Up*382,Rack+Across*(S*229)-Up*93,14,Ink);
+}
+}
+
+void Venue(FBatch& Details, FBatch& Glazing)
+{
+    Grid(Details);
+    Paddock(Details,Glazing);
+    for (int32 I=-1; I<=1; ++I)
+        Stand(Details,FVector(I*7390.,GridY-2150,0),1);
+    Stand(Details,FVector(15300,GridY+53700,0),-1);
+    Stand(Details,FVector(-32100,GridY-3700,0),1);
+    for (int32 I=-2; I<=2; ++I)
+    {
+        Floodlight(Details,FVector(I*7440.+3550,GridY-1820,0));
+        Floodlight(Details,FVector(I*7440.-2900,GridY+5030,0));
+    }
+
+    // A pedestrian bridge on the back straight acts as a braking landmark.
+    const FVector Crossing(7040,GridY+50400,0);
+    for (int32 S : {-1,1})
+    {
+        const FVector Anchor=Crossing+Across*(S*2410);
+        Details.Box(Anchor+Up*526,{349,243,1052},Silver);
+        Details.Box(Anchor+Up*454,{354,250,148},Red);
+        Details.Box(Anchor+Up*1181,{24,24,421},Ink);
+        Details.Beam(Anchor+Up*1384,Anchor-Across*(S*1780)+Up*903,14,Ink);
+    }
+    Details.Box(Crossing+Up*739,{333,5120,282},Blue);
+    Details.Box(Crossing+Up*893,{384,5230,43},Chalk);
+    Details.Box(Crossing+Up*587,{356,5150,25},Red);
+    Summit(Details,Crossing+Along*170+Up*742,-Across,185);
+}
+}

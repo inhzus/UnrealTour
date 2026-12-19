@@ -76,16 +76,29 @@ void ATourTrack::PostInitializeComponents()
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-
-
     const FLayout Course;
-    FBatch Road, Rails, Trim;
+    FBatch Road, Rails, Trim, Windows;
     Pave(Course,Road,Rails,Trim);
+    Venue(Trim,Windows);
     Road.Quad({-150000,150000,-5},{150000,150000,-5},{150000,-150000,-5},{-150000,-150000,-5},Turf);
+    Scenery(Course,Road);
     Road.Publish(LandscapeMesh,false);
     Rails.Publish(Guardrails,true);
     Trim.Publish(LandscapeMesh,false,1);
+    Windows.Publish(LandscapeMesh,false,2);
     LandscapeMesh->SetMaterial(1,Surface);
+    LandscapeMesh->SetMaterial(2,Surface);
+    if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
+    {
+        for (int32 I : {1,2})
+        {
+            auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
+            MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);
+            MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .58f : .15f);
+            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .06f : .41f);
+            LandscapeMesh->SetMaterial(I,MID);
+        }
+    }
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

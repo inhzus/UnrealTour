@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "TourDrive.h"
+#include "TourRoute.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -29,7 +30,9 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float Dt) override;
     void ReturnToGrid();
+    TourDrive::FRoute Route;
     TourDrive::FLap Lap;
+    bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
 private:
@@ -38,8 +41,15 @@ private:
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;
     float Spin[4]={};
-    float Time=0;
-    bool bTest=false, bRunning=false;
+    double Time=0;
+    bool bTest=false, bRunning=false, bLapTest=false, bPhoto=false;
+    int32 PhotoStage=0;
+    double MaxDeviation=0.;
+    int32 LostContactFrames=0;
+    bool bProbe=false;
+    double PeakSpeed=0, PeakYaw=0, BrakeStation=-1;
+    double MinDt=1, MaxDt=0;
+    int32 Ticks=0;
 };
 
 UCLASS()

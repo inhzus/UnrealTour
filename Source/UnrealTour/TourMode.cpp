@@ -66,6 +66,13 @@ void ATourDriver::BeginPlay()
     Chassis->SetMassOverrideInKg(NAME_None, Mass);
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    TArray<FVector> Samples;
+    ATourTrack::BuildCenterline(Samples);
+    Route.Init(Samples,ATourTrack::HalfWidth);
+    bLapTest=FParse::Param(FCommandLine::Get(),TEXT("TourLapTest"));
+    bProbe=FParse::Param(FCommandLine::Get(),TEXT("TourProbe"));
+    bPhoto=FParse::Param(FCommandLine::Get(),TEXT("TourPhoto"));
+    UE_LOG(LogTemp,Display,TEXT("TOUR circuit %.2f m, %d stations"),Route.Length/100.,Samples.Num());
     bTest=FParse::Param(FCommandLine::Get(),TEXT("TourSmoke"));
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
 }
@@ -77,8 +84,7 @@ void ATourDriver::ReturnToGrid()
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Steer=0;
     bRunning=false;
-    Lap.Elapsed=Lap.Travel=Lap.Previous=0;
-    Lap.bValid=true;
+    Lap.ResetRun();
 }
 
 void ATourDriver::Tick(float Dt)
@@ -101,28 +107,80 @@ void ATourDriver::Tick(float Dt)
     }
     if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
-    if (FParse::Param(FCommandLine::Get(),TEXT("TourPhoto")))
+    if (bPhoto)
     {
-        static int Stage=0;
-        if (Time>2 && Stage==0) { Stage++; PC->ConsoleCommand(TEXT("Shot")); }
-        if (Time>3 && Stage==1) { Stage++; bInspect=true; Azimuth=132; Elevation=11; Distance=530; }
-        if (Time>4 && Stage==2) { Stage++; PC->ConsoleCommand(TEXT("Shot")); }
-        if (Time>5) FPlatformMisc::RequestExit(false);
+        if (Time>2 && PhotoStage==0) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>3 && PhotoStage==1) { ++PhotoStage; bInspect=true; Azimuth=132; Elevation=11; Distance=530; }
+        if (Time>4 && PhotoStage==2) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>5 && PhotoStage==3)
+        {
+            ++PhotoStage;
+            Azimuth=40;
+            Distance=580;
+            Elevation=9;
+        }
+        if (Time>6 && PhotoStage==4) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>7 && PhotoStage==5)
+        {
+            ++PhotoStage;
+            const double Station=Route.Length*.19;
+            const auto Spot=Route.At(Station);
+            const auto Direction=(Route.At(Station+300.)-Spot).GetSafeNormal();
+            SetActorLocationAndRotation(FVector(Spot,51.),FVector(Direction,0).Rotation(),false,nullptr,ETeleportType::TeleportPhysics);
+            Azimuth=10;
+            Distance=1900;
+            Elevation=21;
+        }
+        if (Time>8 && PhotoStage==6) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>9) FPlatformMisc::RequestExit(false);
     }
     const FTransform T=GetActorTransform();
     const FVector Position=T.GetLocation(), Forward=GetActorForwardVector();
     const FVector Velocity=Chassis->GetPhysicsLinearVelocity()*.01;
-    const double V=Velocity.Dot(Forward);
+    const TourDrive::FProjection Road=Route.Project(FVector2D(Position));
+    bWrongWay=(FVector2D(Velocity)|Road.Tangent)<-3.;
     Speed=Velocity.Size2D()*3.6;
-    const float Pedal=bTest ? (Time<2.5f ? .60f : 0.f) : FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis));
-    const float Brake=bTest ? (Time>2.5f ? 1.f : 0.f) : FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis));
+    float Pedal=bTest ? (Time<2.5f ? .60f : 0.f) : FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis));
+    float Brake=bTest ? (Time>2.5f ? 1.f : 0.f) : FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis));
     const float X=Stick(Axis(EKeys::Gamepad_LeftX));
-    const float Input=bTest ? .055f : FMath::Clamp(Down(EKeys::D)-Down(EKeys::A)+X*(.52f+.48f*FMath::Abs(X)),-1.f,1.f);
+    float Input=bTest ? .055f : FMath::Clamp(Down(EKeys::D)-Down(EKeys::A)+X*(.52f+.48f*FMath::Abs(X)),-1.f,1.f);
     const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),3.0,33.0);
+    if (bProbe || bLapTest)
+    {
+        MinDt=FMath::Min(MinDt,double(Dt));
+        MaxDt=FMath::Max(MaxDt,double(Dt));
+        ++Ticks;
+    }
+    if (bProbe)
+    {
+        // Open-loop lane change on the grid straight. Commands are applied at
+        // the start of each time interval, before this tick's physics step.
+        const double Seconds=Time-Dt+1.e-6;
+        Pedal=Seconds<4. ? 1.f : 0.f;
+        Input=Seconds<4. ? 0.f : Seconds<4.5 ? .28f : Seconds<5. ? -.28f : 0.f;
+        Brake=Seconds<6. ? 0.f : .90f;
+        if (Brake>0 && BrakeStation<0) BrakeStation=Position.X;
+        PeakSpeed=FMath::Max(PeakSpeed,Speed);
+        PeakYaw=FMath::Max(PeakYaw,FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
+    }
+    // Closed-loop course test commands the same steering filter and physical forces as the driver.
+    // No position corrections or autopilot in a normal session.
+    if (bLapTest)
+    {
+        const double LookAhead=1150.;
+        const FVector2D Rear=FVector2D(Position-Forward*130.);
+        const FVector2D Delta=Route.At(Road.Along+LookAhead)-Rear;
+        const double Lateral=Delta|FVector2D(GetActorRightVector());
+        const double Requested=FMath::RadiansToDegrees(FMath::Atan2(540.*Lateral, Delta.SizeSquared()));
+        Input=FMath::Clamp(Requested/Limit,-1.,1.);
+        Pedal=FMath::Clamp(.08+(62.-Speed)*.06,0.,.72);
+        Brake=FMath::Clamp((Speed-64.)*.05,0.,.5);
+        MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
+    }
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
-    const bool OnRoad=FMath::Abs(Position.Size2D()-ATourTrack::Radius)<ATourTrack::HalfWidth;
+    const bool OnRoad=Road.Distance <= Route.HalfWidth;
     bRunning |= Pedal>.05f || Speed>1.;
-    if (bRunning) Lap.Advance(Dt,FMath::Atan2(Position.X,-Position.Y),OnRoad);
+    if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
 
     // Springs supply vertical load. Tire forces act at the contact patch so
     // braking and cornering transfer weight through the rigid body.
@@ -151,7 +209,8 @@ void ATourDriver::Tick(float Dt)
             const double Slip=FMath::Atan2(At.Dot(Lat),FMath::Max(9.,FMath::Abs(SpeedX)));
             const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
             const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
-            const FVector2D Force=TourDrive::ContactForce(Load,Power-Retard,Slip,OnRoad);
+            const bool OnAsphalt=Route.Project(FVector2D(Contact), Road.Edge).Distance <= Route.HalfWidth;
+            const FVector2D Force=TourDrive::ContactForce(Load,Power-Retard,Slip,OnAsphalt);
             Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
             Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpeedX*Dt/.34),360.);
         }
@@ -166,6 +225,25 @@ void ATourDriver::Tick(float Dt)
     }
     const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
     Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
+    if ((bLapTest || bProbe) && Contacts!=4) ++LostContactFrames;
+    if (bProbe && Time-Dt+1.e-6>=9.)
+    {
+        const bool Ok=LostContactFrames==0 && PeakSpeed>70. && Speed<1. && BrakeStation>0 && OnRoad && PeakYaw>1.;
+        UE_LOG(LogTemp,Display,TEXT("TOUR PROBE %s ticks=%d dtMs=%.4f..%.4f maxKph=%.3f yawDegS=%.3f offsetM=%.3f brakeXM=%.3f finalKph=%.3f contactLoss=%d"),
+            Ok?TEXT("PASS"):TEXT("FAIL"),Ticks,MinDt*1000.,MaxDt*1000.,PeakSpeed,PeakYaw,(Position.Y-Grid.Y)*.01,
+            (Position.X-BrakeStation)*.01,Speed,LostContactFrames);
+        FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);
+    }
+    if (bLapTest)
+    {
+        if (Lap.Count || Time>230. || !Lap.bValid || MaxDeviation>Route.HalfWidth)
+        {
+            const bool Ok=Lap.Count==1 && LostContactFrames==0 && MaxDeviation<Route.HalfWidth;
+            UE_LOG(LogTemp,Display,TEXT("TOUR LAP %s time=%.3f s station=%.1f m maxError=%.3f m contactLoss=%d ticks=%d dtMs=%.4f..%.4f"),
+                Ok?TEXT("PASS"):TEXT("FAIL"),Lap.Last,Road.Along*.01,MaxDeviation*.01,LostContactFrames,Ticks,MinDt*1000.,MaxDt*1000.);
+            FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);
+        }
+    }
     if (bTest && Time>4.5f)
     {
         const bool Ok=Contacts==4 && Position.X>1000. && Speed<10. && FMath::Abs(Position.Z-50.)<5.;
@@ -174,27 +252,75 @@ void ATourDriver::Tick(float Dt)
     }
 }
 
+namespace
+{
+    FString ClockText(double Seconds)
+    {
+        const int32 TotalMs=FMath::RoundToInt32(Seconds*1000.);
+        return FString::Printf(TEXT("%d:%02d.%03d"),TotalMs/60000,(TotalMs/1000)%60,TotalMs%1000);
+    }
+}
+
 void ATourDisplay::DrawHUD()
 {
     Super::DrawHUD();
     auto* Car=Cast<ATourDriver>(GetOwningPawn());
-    if (!Car || !Canvas || Car->bInspect) return;
+    if (!Car || !Canvas || Car->bInspect || Car->Route.Length<=0.) return;
     const auto& Lap=Car->Lap;
-    const float Scale=FMath::Clamp(Canvas->SizeX/1500.f,.64f,1.6f);
-    const float Y=Canvas->SizeY-94*Scale;
-    const FLinearColor Gold(1,.39f,.066f), White(.94f,.97f,1.f), Muted(.57f,.65f,.74f);
-    auto Label=[&](const FString& S, float X, float Offset, FLinearColor Ink, float Ratio=1.f)
+    const auto& Road=Car->Route;
+    const float Scale=FMath::Clamp(FMath::Min(Canvas->SizeX/1440.f,Canvas->SizeY/810.f),.48f,2.5f);
+    const float Y=Canvas->SizeY-108*Scale;
+    const float X=Canvas->SizeX-456*Scale;
+    const FLinearColor Orange(1,.32f,.04f), White(.96f,.985f,1.f), Muted(.61f,.69f,.78f), Dark(.004f,.009f,.015f,.81f);
+    auto Label=[&](const FString& S, float Offset, float Top, FLinearColor Ink, float Ratio=1.f)
     {
-        DrawText(S,Ink,X*Scale,Y+Offset*Scale,GEngine->GetMediumFont(),Ratio*Scale);
+        DrawText(S,Ink,X+Offset*Scale,Y+Top*Scale,GEngine->GetLargeFont(),Ratio*Scale);
     };
-    DrawRect(FLinearColor(.008f,.015f,.022f,.88f),32*Scale,Y,440*Scale,66*Scale);
-    DrawRect(Gold,32*Scale,Y,4*Scale,66*Scale);
-    Label(FString::Printf(TEXT("%03d"),FMath::RoundToInt32(Car->Speed)),50,12,White,2.f);
-    Label(TEXT("KM/H"),129,30,Gold,.84f);
-    Label(Lap.bValid ? TEXT("CURRENT") : TEXT("INVALID"),197,8,Lap.bValid?Muted:Gold,.78f);
-    Label(FString::Printf(TEXT("%.3f"), Lap.Elapsed),197,27,White,1.28f);
-    Label(TEXT("BEST LAP"),342,8,Muted,.78f);
-    Label(Lap.Best>0 ? FString::Printf(TEXT("%.3f"),Lap.Best) : TEXT("--.---"),342,27,White,1.28f);
+    DrawRect(Dark,X,Y,421*Scale,76*Scale);
+    DrawRect(Orange,X,Y,4*Scale,76*Scale);
+    Label(FString::Printf(TEXT("%03d"),FMath::RoundToInt32(Car->Speed)),17,6,White,2.2f);
+    Label(TEXT("KM/H"),87,43,Orange,.69f);
+    DrawRect(FLinearColor(.90f,.95f,1,.20f),X+142*Scale,Y+15*Scale,1.0f*Scale,46*Scale);
+    Label(Lap.bValid ? TEXT("CURRENT") : TEXT("INVALID"),162,9,Lap.bValid?Muted:Orange,.65f);
+    Label(ClockText(Lap.Elapsed),162,31,White,1.f);
+    Label(TEXT("BEST LAP"),300,9,Muted,.65f);
+    Label(Lap.Best>0 ? ClockText(Lap.Best) : TEXT("-:--.---"),300,31,White,1.f);
+    if (Car->bWrongWay)
+    {
+        DrawRect(Dark,Canvas->SizeX*.5f-86*Scale,50*Scale,172*Scale,42*Scale);
+        DrawText(TEXT("WRONG WAY"),Orange,Canvas->SizeX*.5f-54*Scale,58*Scale,GEngine->GetLargeFont(),Scale);
+    }
+
+    // The moving marker is drawn at the actual car location, including excursions.
+    const FVector2D Span=Road.Bounds.GetSize();
+    const double PixelsPerCm=211.*Scale/FMath::Max(Span.X,Span.Y);
+    const FVector2D Centre(146.*Scale, Canvas->SizeY-103.*Scale);
+    const auto Screen=[&](FVector2D P) {return Centre+(P-Road.Bounds.GetCenter())*PixelsPerCm;};
+    for (int32 Pass=0; Pass<2; ++Pass)
+    {
+        auto From=Screen(Road.Points[0]);
+        const int32 N=Road.Points.Num()-1;
+        for (int32 I=0; I<N; I+=6)
+        {
+            const auto To=Screen(Road.Points[FMath::Min(N,I+6)]);
+            DrawLine(From.X,From.Y,To.X,To.Y,Pass ? White : Dark,(Pass?3.2f:7.f)*Scale);
+            From=To;
+        }
+    }
+    const FVector2D GridMark=Screen(Road.Points[0]);
+    DrawLine(GridMark.X,GridMark.Y-7*Scale,GridMark.X,GridMark.Y+7*Scale,Orange,4*Scale);
+    const FVector2D P=Screen(FVector2D(Car->GetActorLocation()));
+    const FVector2D D=FVector2D(Car->GetActorForwardVector()).GetSafeNormal();
+    const FVector2D L(-D.Y,D.X);
+    for (int32 I=0; I<2; ++I)
+    {
+        const auto Tip=P+D*(7.*Scale);
+        for (const int Side : {-1,1})
+        {
+            const auto Tail=P-D*(5.*Scale)+L*(Side*5.*Scale);
+            DrawLine(Tip.X,Tip.Y,Tail.X,Tail.Y,I?Orange:Dark,(I?4.f:8.f)*Scale);
+        }
+    }
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -206,13 +332,41 @@ bool FTourChecks::RunTest(const FString&)
     const auto Mixed=ContactForce(3200,4500,.1,true);
     TestTrue(TEXT("Combined forces stay within grip"), Mixed.Size()<=4288.001 && Mixed.Y<0);
     TestTrue(TEXT("Grass reduces grip"),ContactForce(3200,5000,0,false).Size()<Mixed.Size());
+    TArray<FVector> Samples;
+    ATourTrack::BuildCenterline(Samples);
+    FRoute R;
+    R.Init(Samples,ATourTrack::HalfWidth);
+    TestTrue(TEXT("Grid on route"),R.At(0).Equals(FVector2D(Grid),.1));
+    TestTrue(TEXT("Start is tangent to +X"),R.Project(FVector2D(Grid)).Tangent.X>.999);
+    TestTrue(TEXT("A tire can touch runoff independently"),
+        R.Project(FVector2D(Grid)+FVector2D(0,R.HalfWidth+2),0).Distance>R.HalfWidth);
+    TestTrue(TEXT("Remainder wraps to last segment"),R.At(-50).Equals(R.At(R.Length-50),.01));
     FLap L;
-    for (int I=1; I<=640; ++I)
-        L.Advance(.01,I*.01,I!=300);
-    TestEqual(TEXT("Off-track lap rejected"),L.Count,0);
-    for (int I=641; I<=1280; ++I) L.Advance(.01,I*.01,true);
-    TestEqual(TEXT("One good lap"),L.Count,1);
-    TestTrue(TEXT("Lap time"),FMath::IsNearlyEqual(L.Best,6.28,.02));
+    L.Advance(.04,R.Length-75,R.Length,true);
+    L.Advance(.04,15,R.Length,true);
+    TestEqual(TEXT("Reversing over grid gives no lap"),L.Count,0);
+    L.ResetRun();
+    const int32 N=Samples.Num();
+    for (int32 Lap=0; Lap<2; ++Lap)
+    {
+        for (int32 I=1; I<=N; ++I)
+        {
+            const FVector2D P(Samples[I%N]);
+            const auto OnRoute=R.Project(P);
+            if (OnRoute.Distance>.1 || !OnRoute.Point.Equals(P,.1))
+            {
+                AddError(TEXT("Route projection left the centerline"));
+                return false;
+            }
+            L.Advance(.1, OnRoute.Along, R.Length, Lap!=0 || I!=N/2);
+        }
+        TestEqual(TEXT("Invalid lap then clean lap"),L.Count,Lap);
+    }
+    TestTrue(TEXT("Accurate lap time"),FMath::IsNearlyEqual(L.Best,.1*N,.001));
+    L.ResetRun();
+    L.Advance(.01,R.Length*.25,R.Length,true);
+    TestFalse(TEXT("Jumping ahead invalidates the lap"),L.bValid);
+    TestTrue(TEXT("Restart retains the best lap"),L.Best>0.);
     return true;
 }
 #endif

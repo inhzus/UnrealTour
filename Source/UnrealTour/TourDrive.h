@@ -15,31 +15,4 @@ namespace TourDrive
         const FVector2D Request(Demand, Corner);
         return Request.GetSafeNormal() * FMath::Min(Request.Size(), Grip);
     }
-
-    struct FLap
-    {
-        double Elapsed=0, Best=0, Last=0, Travel=0, Previous=0;
-        int32 Count=0;
-        bool bValid=true;
-        void Advance(double Dt, double Angle, bool bOnTrack)
-        {
-            const double Step=FMath::FindDeltaAngleRadians(Previous, Angle);
-            Previous=Angle;
-            Travel+=Step;
-            Elapsed+=Dt;
-            bValid &= bOnTrack;
-            if (Travel >= 2.*UE_DOUBLE_PI)
-            {
-                if (bValid)
-                {
-                    Last=Elapsed;
-                    if (Best==0 || Last<Best) Best=Last;
-                    ++Count;
-                }
-                Travel-=2.*UE_DOUBLE_PI;
-                Elapsed=0;
-                bValid=true;
-            }
-        }
-    };
 }

@@ -76,5 +76,5 @@ FLayout::FLayout()
 
 void ATourTrack::BuildCenterline(TArray<FVector>& OutPoints)
 {
-    OutPoints = MoveTemp(TourCircuit::FLayout().Line);
+    OutPoints = TourCircuit::FLayout().Line;
 }

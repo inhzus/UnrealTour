@@ -89,3 +89,201 @@ The pawn computes loads and contact forces in its regular pre-physics tick. `Con
 
 Two other issues deserve attention. The camera update and force calculation share the same tick, and the code returns early when a controller or visual body is unavailable. A temporarily missing model should have no effect on tire support. Finally, the present smoke check confirms a minimum X displacement, four final contacts, approximate height and low final speed. A car that skidded off course and came to a stop against a wall could satisfy parts of this check. Keep it for startup coverage and add causal tests of the drive itself.
 
+
+## 3. One authority for motion, one authority for contact forces
+
+### 3.1 Ownership and boundaries
+
+The project currently uses a physics box and custom wheel forces. Retain that hybrid arrangement. Adding the stock Chaos Wheeled Vehicle movement component on top of these forces would risk applying another set of suspension or tire forces. Decide ownership in one place and validate at initialization that no second wheel solver is active. The chassis retains normal Chaos behavior for barrier contact, impact response, rotation, gravity and integration of forces. Our driving module calculates the physical inputs that enter that solver.
+
+A practical split follows. Names here describe proposed code rather than files already present.
+
+| Component | Owns | Must be independently verifiable |
+| --- | --- | --- |
+| `VehicleSpec` | Immutable geometry, masses, wheel rates, tables, assist profiles and limits | Units, table ordering, permitted ranges and version |
+| `DriverCommand` | Sample sequence, sample time, steering, pedals, buttons, assist preset and reset request | Input replay, ordering, dead zones and loss of device |
+| `BodySample` | Mass-frame pose, velocity, angular velocity, mass and inertia at step start | Coordinate conversions and point velocity |
+| `RoadQuery` | Surface identity, local basis, geometry and relative velocity at each support | Synthetic planes, banks, edges, crests and seams |
+| `CornerState` | Wheel spin, suspension history, transient slip, contact state and brake pressure | Free wheel, locked wheel, lift-off and recontact |
+| `PowertrainState` | Engine angular speed, shift phase, clutch state, final drive and differential | No energy gain from coupling or gear changes |
+| `AssistState` | Controller shaping, ABS pressure state, traction and optional yaw support | Unassisted equality, limits and release |
+| `StepResult` | World-space forces and moments at declared application points, graphics state, telemetry | Momentum, unit conversions, finite values and signs |
+| `ChaosAdapter` | Safe transfer between the solver and the portable model | Callback cadence, registration, lifetime and actual response |
+
+Put the mathematical parts in a small C++ library with explicit dependency direction. It should compile in a simple command-line test target and inside the Unreal runtime module. Give it ordinary value types, fixed-size arrays and a narrow vector API. Avoid dependence on actors, scene queries, rendering assets or engine time. A test should be able to pass four samples of an imaginary road and receive physical outputs without loading Unreal. The same force code must run in the shipping vehicle. Parallel formulas in a test-only script are useful as independent references, but they cannot prove that the production function ran correctly.
+
+### 3.2 Coordinates and units form a public contract
+
+Use metres, seconds, kilograms, radians, newtons, newton metres and watts within the dynamics library. Convert at the Chaos boundary and again at presentation. Suffix any variable that crosses the boundary with its actual unit. Never infer whether a value is angular velocity in degrees from its approximate size.
+
+At rest take local X forward, Y right and Z up. Use the following scalar sign conventions in telemetry. A positive steering angle turns the front wheels to the right. Positive yaw rotates the vehicle's forward direction toward its right. Forward wheel rotation means the tire tread at the bottom moves backward relative to the hub. Positive longitudinal slip occurs when the tread speed associated with forward spin exceeds forward road speed. Positive lateral slip velocity means the hub moves toward wheel right, so the tire pushes toward wheel left.
+
+Do a basis test in the actual engine. Provide a known positive yaw motion and record both the local angular velocity and the velocity of a point ahead of the mass centre. Verify the point moves toward vehicle right. Then rotate the car 90° in world space and repeat. This catches a surprisingly costly class of bugs involving rotator conventions, handedness and transformations. Keep the pure mathematical cross-product convention explicit, especially where angular velocity crosses the adapter. Use a transformed direction for a normal and a transformed position for a contact point.
+
+| Check | Expected value under the standard centimetre-based rigid-body interface |
+| --- | --- |
+| 100 km/h road speed | 27.7778 m/s internally and about 2,777.78 cm/s at the boundary |
+| 4,000 N force | 400,000 kg·cm/s² passed to a native force interface expecting centimetre units |
+| 500 N·m torque | 5,000,000 kg·cm²/s² if using the corresponding native torque interface |
+| 0.34 m wheel radius | 34 cm in the mesh |
+| 2,000 kg·m² yaw inertia | 20,000,000 kg·cm² when converted to a centimetre inertia representation |
+| 90 degrees per second | π/2 rad/s inside calculations |
+
+Some interfaces take impulses, some take force and some expose changes of velocity directly. Verify the actual method before applying a factor from this table. A force submitted as a force should enter the solver once per interval without multiplying by time. If using an impulse interface, accumulate the integral of force over the step and submit the impulse once. Applying both is a doubling error. Unit-test with 1,300 N acting through the centre of a 1,300 kg test body for one second, with all other forces and damping disabled. The projected speed increase should approach 1 m/s. Move that line of action laterally by a metre and check for the corresponding 1,300 N·m yaw moment with the correct sign.
+
+### 3.3 Step data and the order of operations
+
+Use a single function with explicit inputs, a small persistent state and a complete output. A step is easier to inspect when its phases follow physical causality. The following sketch describes data flow.
+
+```text
+step specification, previous state, commands, body, four contacts, h
+    validate finite inputs, configuration version and reset epoch
+    update driver requests and derive rack angle
+    resolve independent road frames and vertical support
+    compute simultaneous left and right anti-roll contributions
+    read previous wheel speeds and estimate current axle demand
+    resolve gear, clutch, engine torque and limited-slip coupling
+    update brake pressures and bounded traction assistance
+    solve wheel rotation against combined contact forces over h
+    assemble forces, application positions and aerodynamic loads
+    predict alert flags and collect output for this sequence
+    publish next state and result
+```
+
+When terms are coupled, give them a defined solution instead of relying on the order of a loop. Compute both sides of an axle from the same starting pair of states before applying a coupling torque. Compute all spring forces before deciding how much anti-roll support can transfer. Treat assist corrections based on the previous sample as such and account for that one-step delay. If a second pass is used inside the interval, state exactly which quantities are being recomputed and whether they advance time.
+
+Store a reset epoch with each command and output. A teleport must clear previous tire distortion, suspension velocity history, wheel angular speeds, gear-change phase, feedback integrators and pending camera impulses. An earlier physics snapshot arriving after reset must be ignored. Session best and selected driver settings can survive a reset, while current lap validity and partial checkpoint progress should clear.
+
+### 3.4 Choosing a mass representation
+
+Use a single rigid sprung assembly with four massless vertical contacts and rotational wheel inertia for the first iteration. Its total translating mass includes the wheels. Wheel angular inertia is a distinct energy store that makes rotation cost torque. This approximation does not resolve wheel hop or unsprung vertical acceleration. Restrict bump and kerb claims accordingly. A physically detailed second stage could split out four unsprung masses if measurements show that contact over pavement features is the limiting problem.
+
+A uniform box with the current dimensions of roughly 4.36 × 1.92 × 0.66 m and a mass of 1,300 kg would have an ideal uniform-box yaw inertia of approximately `m(length² + width²)/12 = 2458 kg·m²`. This is a sanity estimate, not a measurement of either the actual game body or a GT car. Log the inertia returned by the solver after mass override and shape creation. Rotational response depends on the distribution of mass. Changing a decorative spoiler must not silently change the centre of gravity. Decouple collision proxies from visual geometry and recheck the actual inertia tensor when the proxy changes.
+
+## 4. Time, execution and the Chaos boundary
+
+### 4.1 Fixed stepping must be observable
+
+Use 1/120 s as the candidate vehicle interval. Verify it by logging every internal callback's actual duration, solver time, sequence number, number of wheel evaluations and render frame ID. At a constant 60 FPS render cadence the long-term average should be about two vehicle evaluations per displayed frame. At 30 FPS it should be about four. Individual frames can differ because presentation and physics scheduling are asynchronous. A histogram of durations is stronger evidence than a project setting.
+
+The installed 5.9 source declares `bTickPhysicsAsync` and `AsyncFixedTimeStepSize` in `Engine/Source/Runtime/Engine/Classes/PhysicsEngine/PhysicsSettings.h`. It marks the async path experimental. The local `Runtime/Experimental/Chaos/Public/Chaos/SimCallbackObject.h` exposes pre-simulation work, internal solver timing and producer/consumer data access. Review [Epic's callback interface](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Chaos/ISimCallbackObject) with those exact installed headers before committing to a particular callback specialization.
+
+The preferred experiment is a registered solver callback for the vehicle, fixed asynchronous physics enabled in a test configuration and an immutable input stream. First run it with a body on a flat surface and a constant known force. Ensure there is exactly one submission per step. Compare measured momentum to the force integral. Then add road contact, followed by steering and the drivetrain. If the callback timing or state lifetime cannot be made reliable on this installed version, retain a synchronous reference test and evaluate a supported physics tick hook with the same signatures. Do not silently substitute game tick frequency and label the result 120 Hz.
+
+### 4.2 Thread responsibilities
+
+The game thread samples input events, compiles a vehicle spec, spawns or removes the body and manages user sessions. It hands the physics side small immutable messages carrying an increasing sequence, a time stamp and the current epoch. The physics side owns the mutable simulation state, reads the solver's current transform and velocities and applies results through the legal internal interface. The render side consumes published poses and contact values. It may interpolate two snapshots for visual smoothness. It cannot modify the next tire result.
+
+A callback must not chase arbitrary pointers to the pawn, player controller, visual mesh or HUD. Bind to a validated physics handle through the engine's supported lifetime mechanism. Establish a safe teardown path before accepting the first multiplayer-style race with object destruction, even though this project is currently single-player. Repeatedly launch, return to grid, reload the track and stop a session while callbacks are active. Any late output referencing an earlier generation is discarded. Test running 100 reset cycles without increasing the count of registered callbacks.
+
+The first fixed-rate experiment should use an analytic, immutable surface description. A world trace known to work on the game thread should not be assumed safe in a solver callback. For the circuit, consider a prepared collision ribbon with a spatial search index published when the track loads. Static geometry can be queried as pure data. For moving objects or more complex collision, use a supported physics-query interface verified on the installed build. Keep barrier interaction with Chaos. Compare ribbon height against actual surface collision in editor validation before driving.
+
+### 4.3 Input age and overload handling
+
+At 120 Hz a physics step lasts 8.33 ms. A controller sampled once per 60 FPS game frame can only provide about one new sample every 16.67 ms. A higher physical cadence allows finer force calculation between samples. It cannot reconstruct a button press that the input layer never received. Queue timestamped button edges so a press and release within one frame can be delivered once. Treat analog samples as a history. For interactive play hold the most recent eligible sample, then apply rate limits using the physics interval. In recorded replay use the identical selection rule.
+
+Track the age of the command at each step and the interval from a command reaching the game to the first eligible tire response. Also record the time from that response to display submission. These numbers help separate a slow stick filter from a delayed physics queue or a long rendering frame. They do not include unmeasured controller radio or display hardware delay. Where actual end-to-end delay matters, validate with independent physical observation.
+
+Start a stress scenario with 60 FPS render pacing, inject one 100 ms stall and one 250 ms stall, then check queue length, lost edges, stale commands and maximum force. In 100 ms a nominal 120 Hz solver would normally take twelve steps. Eight steps cover about 66.7 ms, showing why a capped catch-up strategy needs a policy. Use the engine's scheduling semantics and monitor them before adding any custom backlog. Never advance a second virtual chassis inside a catch-up loop while Chaos advances only once.
+
+If physics time has genuinely been lost, flag the session's timing integrity. Do not save a personal best earned while simulation time was dropped. When input is stale because focus was lost or a gamepad disconnected, stop applying sticky throttle, reduce steering safely toward neutral and offer pause or controlled deceleration. A held brake should have an explicit policy. Test recovery with a trigger physically pressed at reconnection so the car cannot lurch before control is deliberately resumed.
+
+### 4.4 Error and performance budget
+
+For the first measurement reserve a provisional 0.5 ms at the 99th percentile per vehicle step for our own code and road queries on this PC. This is a design budget subject to profiling. At 120 steps per second that represents at most about 60 ms of CPU time per second if every step took the entire budget. Measure solver, rendering and telemetry overhead separately. A high frame rate in an empty scene says little about collision query cost on a finished circuit.
+
+Compare 60, 120 and 240 Hz physics using the same time-stamped input tape, solver settings where possible and traffic-free fixtures. Retain 120 Hz if trajectories converge enough for the predeclared tolerances and the controller feels responsive. Increase the rate only after locating the error. If most disagreement comes from stiff wheel rotation near rest, a local implicit wheel solver can be cheaper and more accurate than doubling all Chaos work. If the discrepancy appears only over sharp road changes, improve surface sampling first.
+
+
+## 5. The road as four independent contacts
+
+### 5.1 Preserve the useful parts of the updated route
+
+The baseline audit in chapter 2 predates the subsequent integration work on the full course. That work replaces centre-only circle classification with a closest-route distance evaluated at each contact and changes how a lap is measured. Use the integrated route as a starting point for the road provider. Keep a separate test circle for balance measurements. Each version of the route and each set of surface assignments should have its own identifier in replays.
+
+A tire needs more information than distance from the nearest centreline. Return a validity flag, the location of support, the local surface normal, height or suspension travel, a surface ID, grip profile, rolling resistance and a continuity ID for contact history. Support for a moving surface would also require local ground velocity. The dry racing circuit can assume zero ground velocity in its first version.
+
+Separate three questions in code and telemetry.
+
+1. **Is the wheel supported?** The answer controls spring compression, normal force and the ability to transmit traction.
+2. **What is it touching?** The answer selects friction, roughness and resistance. A painted strip on legal pavement and a concrete runoff area may have similar support and different grip.
+3. **Is the lap legal?** Timing rules decide the consequence of leaving the permitted area. A rule violation should not secretly alter physical traction.
+
+A legal kerb can be bumpy. An illegal paved shortcut can be smooth. These are useful regression fixtures because they expose mistaken coupling between race logic and the tire interface.
+
+### 5.2 Contact search at track scale
+
+Treat the route as a sequence of indexed strips with coherent distance along the lap. Use the previous patch's strip as the first candidate, test its neighbors, and fall back to a broader spatial lookup when the vehicle jumps, resets or leaves the usual corridor. Avoid searching the complete course once per wheel per solver step. Four tires at 120 Hz already produce 480 centre queries each second, before any shoulder samples.
+
+At a close hairpin an adjacent section can be geometrically nearer than the section the tires are driving on. Select among candidates using lateral extent, height, orientation and continuity. A plane below a bridge must not take support away from the road on the bridge. Never bind a wheel to a surface beyond its droop reach to preserve continuity. A teleport or large jump should clear the cached segment. Keep the geometric collision decision separate from which checkpoint the session expects next.
+
+Every sampled segment should have finite tangents, a stable upward normal and consistent edge orientation. During track import or generation, check for zero-length segments, discontinuous widths, inverted winding, coincident road surfaces and missing material assignments. Draw both the selected contact and the fallback candidate in the developer view. When a tire abruptly loses load near a seam, identify which triangle or strip was selected on both sides.
+
+A useful geometry acceptance test drives an analytic flat route across every segment join with constant speed and no suspension motion. The height change attributable to a join should be below the declared surface tolerance, provisionally 1 mm. At the present wheel rate a 1 mm change contributes about 51 N of elastic support error. If interpreted as a real compression in one 120 Hz step it also corresponds to 0.12 m/s, potentially another 528 N with the old damping. That calculation explains why tiny visual seams can have very visible handling consequences.
+
+### 5.3 Build a contact frame with a defined sign
+
+Let `n` be the unit road normal pointing away from the supporting surface. Rotate the wheel's forward guide by the rack angle around its steering axis, then remove the component normal to the road. Normalize the result to form `t`. Compute the rightward lateral direction `s` from the cross product of `n` and `t`, validating its sign against the vehicle-right vector on a flat surface. Reject degenerate projections, such as pointing almost vertically onto a wall. An impact against a guardrail belongs to the chassis collision solver.
+
+Use the rigid body's velocity at the effective contact position. In mathematical vectors this is `v_com + ω × (p − p_com)`. Subtract the ground velocity before projecting onto `t` and `s`. This accounts for differences between front and rear velocities during yaw. Do not separately add another yaw correction if the engine already returned velocity at that point. Account for modeled upright motion in a more detailed version if it becomes significant. A massless contact approximation should state exactly which part of the upright velocity it neglects.
+
+On a 10° bank a 4,000 N normal has a horizontal component of magnitude about 695 N. A purely vertical approximation loses that component. A similar problem occurs on a ramp when forward tire force is held in world XY. Check that `dot(t,n)` and `dot(s,n)` remain near zero and that friction does no work along the local normal. A coasting car on an incline should respond to gravity without an invented extra downhill acceleration from the tire model.
+
+### 5.4 Contact footprint and kerbs
+
+Begin with a single support query per tire on clean asphalt and a well-defined effective rolling radius. Include a mode with two shoulder samples and a centre sample near material boundaries. This gives a limited footprint without claiming a deformable tire. Weight the centre more heavily to start, for example 50% centre and 25% each shoulder. Weight only valid supporting patches in a manner consistent with support. A shoulder hanging above a ditch must not increase grip by inheriting a full normal load for free.
+
+For a tire that straddles paint and asphalt, blend the local surface coefficients using the chosen pressure weights. Apply one tire load and calculate one resulting force. If one side encounters a raised kerb, fit a local support plane or use an envelope based on the wheel radius and the reachable surface. A simple average of a high kerb and empty space can create a fictitious ramp. Select the simplest method that passes a recorded slow crossing and a faster crossing at an angle. [Project Chrono's tire model overview](https://api.projectchrono.org/wheeled_tire.html) is useful background on contact approximations and the distinction between steady handling and obstacle response.
+
+Keep a physical kerb profile independent of decorative bevels. A shallow profile can be sampled analytically at a higher cadence than thin mesh strips. At 50 m/s the car moves roughly 0.417 m per 120 Hz step. A 0.20 m isolated raised feature may be missed entirely. Resolve such features using a swept footprint or a smooth physical envelope and test multiple starting phases. Increasing visual polygon count alone does not cure spatial aliasing.
+
+### 5.5 Surface-specific behavior
+
+Start from dry asphalt with normalized surface factor 1.00. Measure alternate factors in powers of the reference response. For exploration only, try dry painted kerb near 0.90–1.00, paved runoff near 0.85–1.00 and firm grass near 0.45–0.65. These are hypotheses for a fictional track. Actual friction varies with material, moisture and construction. A color on the ground is insufficient evidence about the friction coefficient. The design should allow one track material ID to select a different table later without rewriting the tire solver.
+
+Grass should also offer a distinct resistance to rolling or sliding. Add this as a dissipative force or torque with a recorded energy cost. Avoid a one-frame speed multiplier on entering the grass. The right wheels leaving asphalt under power should make the right rear more likely to spin and change the differential's behavior. Under hard braking the larger left braking force on the asphalt should generate a yaw moment toward that side. Reverse the surface labels and verify the yaw sign reverses.
+
+## 6. Suspension, pitch, roll and load transfer
+
+### 6.1 Establish a static equilibrium before attempting handling
+
+Use the baseline geometry until the new visual body supplies a validated wheel contract. For a 1,300 kg mass, gravity 9.81 m/s², front distance 1.40 m and rear distance 1.30 m, the total weight is 12,753 N. On level ground without aero the front axle carries `12753 × 1.30 / 2.70 ≈ 6140 N` and the rear approximately 6,613 N. Each front wheel carries roughly 3,070 N and each rear about 3,306 N. With actual engine gravity near 9.80 m/s² these numbers shift slightly. Read the actual gravity and recalculate the preload for tests.
+
+Use a reference ride height and model displacement from that height. Positive compression means reduced wheel-to-body distance. Define the elastic reaction as static preload plus wheel rate multiplied by compression. Alternatively use a spring free length chosen to produce the correct load at the design height. Pick one convention. Adding preload on top of the entire free-length compression would support the car twice.
+
+When a tire leaves the ground, its support must be zero even if a visual wheel is at its travel limit. On contact the tire can push the chassis. A massless wheel model cannot pull it down toward the road. If unloading and damping would produce a negative normal force, project it to zero and make the transition visible in diagnostics. If the clamping occurs repeatedly during steady driving, inspect contact continuity and damper sign before increasing grip.
+
+### 6.2 Start with wheel rates, then decide if linkage detail matters
+
+The baseline elastic term of 510 N per centimetre corresponds to 51,000 N/m at the wheel. The idealized quarter-car frequency for a supported mass of 325 kg is `sqrt(51000/325)/(2π) ≈ 1.99 Hz`. The implied static compression from a free spring would be about 62.5 mm. With the present coefficient of 4,400 N·s/m the corresponding ideal damping ratio is `4400/(2 sqrt(51000 × 325)) ≈ 0.54`. Those are useful scales when debugging, even though actual chassis modes are coupled.
+
+A compact way to set separate axle rates is to choose a target ride frequency and infer the wheel rate from `k = m_corner (2π f)²`. For 313 kg supported at one front corner and 2.05 Hz, the result is about 51.9 kN/m. For 337 kg and 2.10 Hz at the rear the result is 58.7 kN/m. Start near these values only after verifying the active mass model. A later model with unsprung masses must recalculate the supported sprung mass. See [OptimumG's spring and damper design note](https://optimumg.com/wp-content/uploads/2020/01/SpringsDampers_Tech_Tip_1.pdf) for the connection between ride frequency, mass and spring selection.
+
+If a model uses a physical coil spring operating through a rocker, label the ratio explicitly. With a spring that compresses 0.8 m for every metre of wheel travel, the ideal wheel rate is the spring rate multiplied by 0.8². A 52 kN/m wheel rate therefore requires approximately 81.25 kN/m at the spring. Some references define the reciprocal motion ratio. Confusing these definitions creates large changes in stiffness. Store wheel rates directly for now. The first detailed model can later add camber and toe versus travel as measured curves without making the player adjust suspension geometry.
+
+### 6.3 Damping and stops
+
+Compute a suspension compression rate from relative hub-to-support motion projected along the chosen support coordinate. Include motion due to body rotation. A well-defined road derivative or a persistent valid compression history is preferable to blindly differencing two unrelated hit points. Clear that history after teleporting and when contact switches to a discontinuous surface. During recontact use actual approach speed to estimate impact damping. Resetting every landing to zero normal velocity can make it appear artificially soft.
+
+For a first passive damper use separate compression and rebound slopes. A simple trial might use 3,500 N·s/m in compression and 4,500 N·s/m in rebound near zero shaft speed. Above a chosen knee around 0.15 m/s, reduce the incremental slope for bump compliance. Maintain continuity with the force already reached at the knee. At 0.25 m/s compression with a 3,500 low-speed slope and 1,600 high-speed slope the damper contributes `3500 × 0.15 + 1600 × 0.10 = 685 N`. A formula switching straight to `1600 × 0.25` would jump backward at the knee.
+
+Check damper work using the relative motion coordinate. Over a symmetric compression and extension cycle the damper should dissipate energy. A spring should return its stored energy within integration tolerance. A sign error can appear as a car that launches from a kerb with more speed than it arrived. First verify these properties using a driven single-corner fixture with prescribed displacement. Then run the body over a bump and compare suspension velocity, force and body motion.
+
+Replace the baseline fixed 14 kN force clip as the ordinary method of handling extreme travel. Use increasing bump-stop force in the last fraction of compression and a sensible droop limit. Keep a generous diagnostic safety ceiling for pathological input, count every activation and fail normal dry-lap acceptance if it is used. The ceiling prevents corrupt data from destroying a run. It should never be the component responsible for ordinary suspension tuning.
+
+### 6.4 Roll coupling and the difference between load and load transfer
+
+Treat anti-roll bars as a coupling between the two sides of a given axle. With wheel rates expressed at the contact coordinate, define a coupling contribution `ΔF = k_bar (x_left − x_right)`. Add it to the left support and subtract it from the right when left compression is greater. Under equal heave this term must vanish. When the right side moves deeper into compression, its contribution increases instead. The total axle contribution from the bar is zero whenever both sides can support the requested transfer.
+
+Example with 20 mm more compression on the outside and `k_bar = 15,000 N/m` gives 300 N more load outside and 300 N less inside. The outside-minus-inside load difference increases by 600 N. If the inside wheel has only 180 N available, limit the pair in this simple model to the available 180 N before removing support. Never let one side contribute the full 300 N while clipping only the negative side of its pair. At extensive lift the massless approximation loses fidelity. Use the case to decide whether an explicit unsprung axle model justifies its cost.
+
+For an approximate flat steady corner, lateral transfer across the vehicle is `m a_y h / track` with the same track width front and rear and the assumed centre height. At 1 g lateral acceleration with a centre 0.50 m above the ground, `1300 × 9.81 × 0.50 / 1.64 ≈ 3888 N` moves from the inside pair to the outside pair. The outside pair then carries approximately 10,265 N and the inside pair 2,488 N. The difference is twice the transferred load. This is a scale check with gravity, road and inertia assumptions. Do not add the calculated transfer as an extra wheel force when the chassis and suspension are already producing it.
+
+The front-to-rear distribution of that lateral transfer matters. With a load-sensitive tire, more unequal loads on one axle generally reduce the sum of the peaks available to that axle when both tires can otherwise be used. Increasing the front proportion can make front saturation arrive earlier. The exact outcome depends on tire curves, travel and other constraints. [OptimumG's roll discussion](https://optimumg.com/rolling-about/) helps distinguish elastic body response and the larger balance of forces. Measure the steering requirement, axle loads and yaw response together after a bar change.
+
+### 6.5 Braking, pitch and the reference load path
+
+At 1 g braking the idealized frontward transfer is `1300 × 9.81 × 0.50 / 2.70 ≈ 2362 N`. That moves the front axle to approximately 8,502 N and the rear to 4,251 N before aerodynamic effects. This puts roughly two thirds of the weight on the front. The brake fraction chosen later should be tested in this context. Short transients can differ from the settled values, especially when pitch damping is active. If telemetry shows constant axle loads during a long braking pulse, inspect contact placement and suspension force direction before tuning the brakes.
+
+Use a straight, flat, high-grip braking fixture. Establish constant deceleration long enough for the initial pitch oscillation to settle. Check that measured axle normal sums are close to the total weight plus aero and any small vertical acceleration term. Compute the restoring pitch moment about the actual centre of mass. Large imbalance without angular acceleration suggests a hidden constraint or incorrectly counted torque. Run an equivalent acceleration pulse to verify the direction reverses. This catches a common failure where visual dive looks believable while tire forces still use resting load.
+

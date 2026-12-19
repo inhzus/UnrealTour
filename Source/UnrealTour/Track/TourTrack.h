@@ -15,6 +15,8 @@ class UNREALTOUR_API ATourTrack : public AActor
 
 public:
     ATourTrack();
+    // Uniform samples, beginning at the grid, without a duplicate endpoint.
+    static void BuildCenterline(TArray<FVector>& OutPoints);
     static constexpr double Radius = 10000.0;
     static constexpr double HalfWidth = 750.0;
 

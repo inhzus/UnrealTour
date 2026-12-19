@@ -567,6 +567,12 @@ void BuildShell(FPanel* Part)
 		Part[WhiteLED].Grid(12,3,Up,[&](double U,double W)
 		{return FrontLight(.10+.79*U,.90+.034*W)+Up*1.24;});
 	}
+	// Flush roof vent, pit antenna, and upper windshield molding.
+	Oval(Part[Decal],V(-16,0,72.3),X*25,Y*14.4,Up*4.9);
+	Oval(Part[Carbon],V(1,0,74.),X*5.,Y*9.6,Up*2.42);
+	Oval(Part[Inlet],V(3.1,0,74.),X*3.,Y*8.8,Up*1.97);
+	Oval(Part[Carbon],V(-46,0,71.3),X*5.4,Y*2.8,Up*1.18);
+	Rod(Part[Carbon],V(-46,0,71.8),V(-51.,0,86.),.28);
 	Part[Carbon].Box({0,0,-40},204,56,1.5);
 }
 
@@ -755,101 +761,179 @@ void BuildEnds(FPanel* Part)
 	Marking(Part[Alloy],X,TEXT("KESTREL"),34.,3.9,[&](double A,double H){return Grille(-A,-6.7+H,1.15);});
 }
 
+// Lift the lower body corners into the end of each wheel opening. The swept
+// section is deliberately confined to the vertical return under the bumper.
+void CutAwayCorners(FModel& Body)
+{
+	for (FPanel& Panel : Body.Part)
+	{
+		for (V& P : Panel.Points)
+		{
+			const double End=FMath::SmoothStep(150.,184.,FMath::Abs(P.X));
+			const double Corner=FMath::SmoothStep(52.,93.,FMath::Abs(P.Y));
+			const double Lower=FMath::SmoothStep(8.,42.,-P.Z);
+			P.Z+=End*Corner*Lower*(P.X<0 ? 11. : 4.);
+		}
+	}
+}
+
 void BuildWing(FPanel* Part)
 {
-	auto Blade = [](double U,double W)
+	// Swept, inverted aerofoil with a rolled leading edge and a Gurney flap.
+	auto Blade=[](double U,double W,double Depth=0.)
 	{
-		const double D = W*2-1;
-		return V(-228+31*U-6*D*D,D*98,66-4*U-2*sin(Pi*U)+3*D*D);
+		const double Sweep=W*W;
+		const double Camber=6.8*(1-U)-2.35*sin(Pi*U);
+		const double Thickness=.52+3.6*FMath::Sqrt(FMath::Max(0.,sin(Pi*U)))*(.4+.6*U);
+		return V(-226.+37*U-Sweep*6,W*97.,58+Camber+Sweep*4.-Depth*Thickness);
 	};
-	for (double Height : {0.,-2.})
-		Part[Carbon].Grid(20,40,Height==0 ? Up : -Up,[&](double U,double W){return Blade(U,W)+Up*Height;});
-
+	for (double Depth : {0.,1.})
+		Part[Carbon].Grid(32,64,Depth==0 ? Up : -Up,[&](double U,double W){return Blade(U,2*W-1,Depth);});
 	for (double U : {0.,1.})
-		Part[Carbon].Grid(40,1,U==0 ? -X : X,[&](double T,double W){return Blade(U,T)-Up*W*2;});
-
-	Part[Paint].Grid(2,40,Up,[&](double U,double W){return Blade(.05*U,W)+Up*.2;});
-	Part[Ivory].Grid(2,40,Up,[&](double U,double W){return Blade(.065+.025*U,W)+Up*.2;});
+		Part[Carbon].Grid(64,1,U==0 ? -X : X,[&](double T,double W){return Blade(U,2*T-1.,W);});
+	Part[Gunmetal].Grid(64,2,-X,[&](double U,double W){return Blade(0.,2*U-1.)-Up*W*1.78;});
+	Part[Paint].Grid(2,64,Up,[&](double U,double W){return Blade(.038*U,W*2-1.)+Up*.15;});
+	Marking(Part[Ivory],Up,TEXT("KESTREL"),103.,22.,[&](double U,double W)
+	{return Blade(.48+W/37.,U/97.)+Up*.24;});
 
 	for (double S : {-1.,1.})
 	{
-		Part[Carbon].Block({-201,S*45,44},V(-13,0,18),Y*1.25,X*5);
-		Part[Carbon].Block({-214,S*45,46},V(-3,0,17),Y*1.25,X*2);
-		Part[Carbon].Box({-195,S*45,30},16,3,2);
-		const V P(-218,S*98,63);
-		Part[Carbon].Block(P,V(19,0,-3),Y*.9,V(2,0,11));
-		Part[Paint].Block(P+Up*9.5,V(19,0,-3),Y*1.,V(.3,0,1.5));
-		Part[Ivory].Block(P+Y*S,V(-4,0,7),Y*.15,X*1.6);
+		const V Out=Y*S;
+		// Forked aluminum uprights and their bolt heads.
+		const V Foot(-196,S*47,30);
+		Part[Carbon].Box(Foot,16,3.3,1.42);
+		Part[Gunmetal].Block(Foot+V(-7,0,14),V(-10,0,14),Out*1.15,X*3.42);
+		Part[Carbon].Block(Foot+V(-10,0,14),V(-10,0,14),Out*1.39,X*1.68);
+		Part[Carbon].Block(Foot+V(-13,0,14),V(-1,0,14),Out*1.25,X*2.57);
+		Part[Carbon].Box({-207,S*47,56},11.5,1.54,2.3);
+		for (double At : {-209.,-196.,-183.})
+			Oval(Part[Alloy],V(At,47*S,31.4),X*.86,Y*.86,Up*.43);
 
-		// Triangular motorsport slashes on each blade tip.
-		for (int32 K=0; K<3; ++K)
+		// Rounded blade endplates with return flanges, miniature fasteners and race numbers.
+		auto Fence = [&](double U,double W,double D)
 		{
-			Part[K==2 ? Paint : Ivory].Grid(18,2,Up,[&](double U,double W)
+			const double Front=-197.+3.1*W;
+			const double Back=-229.-7*W;
+			const double Round=FMath::Pow(FMath::Abs(2*W-1.),8.)*2.8;
+			return V(FMath::Lerp(Back+Round,Front-Round,U),S*(97+D),
+				48.+5.*U+W*(23.-9*U)+1.3*sin(U*Pi));
+		};
+		for (double D : {-.85,.85})
+			Part[Decal].Grid(18,18,Y*S*D,[&](double U,double W){return Fence(U,W,D);});
+		for (double End : {0.,1.})
+		{
+			Part[Gunmetal].Grid(18,1,Up*(2*End-1),[&](double U,double W){return Fence(U,End,1.7*W-.85);});
+			Part[Carbon].Grid(18,1,X*(2*End-1),[&](double U,double W){return Fence(End,U,1.7*W-.85);});
+		}
+		Part[Paint].Grid(18,4,Out,[&](double U,double W){return Fence(U,.83+.17*W,1.);});
+		Part[Flame].Grid(16,2,Out,[&](double U,double W){return Fence(U,.756+.038*W,1.);});
+		Marking(Part[Ivory],Out,TEXT("07"),17,9,[&](double A,double H)
+		{return V(-215+A*S,98.29*S,57.7+H);});
+		for (double U : {.10,.89})
+		{
+			const V P=Fence(U,.65,1.04);
+			Oval(Part[Alloy],P,X*.76,Out*.4,Up*.76);
+			Oval(Part[Carbon],P+Out*.36,X*.31,Out*.18,Up*.31);
+		}
+		for (int32 K=0; K<4; ++K)
+		{
+			Part[K==0 ? Flame : (K==3 ? Paint : Ivory)].Grid(22,3,Up,[&](double U,double W)
 			{
-				const double T = .5+S*(.32+.028*K+.04*U+.013*W);
-				return Blade(.16+.72*U,T)+Up*.26;
+				const double T=S*(.61+.066*K+.092*U+(K==3 ? .075 : .041)*W);
+				return Blade(.11+.84*U,T)+Up*.20;
 			});
 		}
 	}
-
-	// Italic race number 07 on top of the wing, legible from behind.
-	auto Mark = [&](double A,double B,double L,double R)
-	{
-		Part[Ivory].Grid(16,2,Up,[&](double U,double W)
-		{
-			const double T = FMath::Lerp(A,B,U);
-			return Blade(T,.5+(FMath::Lerp(L,R,W)+T*3.)/196.)+Up*.2;
-		});
-	};
-	Mark(.18,.88,-17,-14);
-	Mark(.18,.88,-7,-4);
-	Mark(.18,.28,-14,-7);
-	Mark(.78,.88,-14,-7);
-	Mark(.78,.88,1,14);
-	Part[Ivory].Grid(16,2,Up,[&](double U,double W)
-	{
-		return Blade(.18+.60*U,.5+(1.5+11.5*U+3*W)/196.)+Up*.2;
-	});
 }
 
+// Forged split spokes, cross-drilled rotor, center lock and molded racing slick.
 void BuildWheel(FPanel* Part,double Side)
 {
 	const V Out = Y*Side;
 	auto Ring = [&](EFinish Finish,double D0,double R0,double D1,double R1,V Normal)
 	{
-		Part[Finish].Turn(V::ZeroVector,Out,X,D0,R0,D1,R1,Normal);
+		Part[Finish].Turn(V::ZeroVector,Out,X,D0,R0,D1,R1,Normal,80);
 	};
-	// Crown and rounded shoulders of the racing slick.
 	Ring(Rubber,-12,34,12,34,X);
 	for (double S : {-1.,1.})
 	{
-		Ring(Rubber,12*S,34,14*S,33,X);
-		Ring(Rubber,14*S,33,15*S,31,S*Out);
+		Part[Rubber].Grid(80,9,X,[&](double U,double W)
+		{
+			const double T=Pi*(2*U-1), A=Pi*.5*W;
+			return (X*cos(T)+Up*sin(T))*(31+3*cos(A))+Out*S*(12+3*sin(A));
+		});
 		Ring(Rubber,15*S,31,15*S,25,S*Out);
 		Ring(Carbon,15*S,25,15*S,23,S*Out);
 	}
 	Ring(Carbon,-15,23,15,23,-X);
 	Ring(Inlet,-8,23,-8,.02,-Out);
-	Ring(Ivory,15.06,29.6,15.06,29.95,Out);
-	Ring(Bronze,15.2,24.5,15.2,22.8,Out);
-	Ring(Alloy,7,20,7,.02,Out);
-	Ring(Carbon,7.2,17.5,7.2,17,Out);
-	Ring(Carbon,7.2,9,7.2,.02,Out);
-	Ring(Bronze,13,6.7,14,5.4,Out);
-	Ring(Bronze,14,5.4,14,.1,Out);
-	Ring(Alloy,14.1,4.3,14.1,2.8,Out);
-	Ring(Paint,14.3,2.8,14.3,.02,Out);
-
-	for (int32 K=0; K<10; ++K)
+	Ring(Carbon,15.1,30.45,15.1,30.1,Out);
+	Ring(Carbon,15.1,26.1,15.1,25.75,Out);
+	for (double S : {-1.,1.})
 	{
-		const double Angle = K*2*Pi/10;
+		Marking(Part[Ivory],Out,TEXT("VECTOR"),27,2.45,[&](double U,double W)
+		{
+			const double T=U/28.;
+			return (Side*X*sin(T)+Up*cos(T))*(S*(28.3+W))+Out*15.16;
+		});
+		const V Mark=S*28.3*X;
+		Part[Flame].Block(Mark+Out*15.15,Out*.11,Up*1.8,X*.77);
+	}
+	// Rim bead rolls around a recessed race rotor.
+	Ring(Bronze,15.1,24.8,15.45,23.82,Out);
+	Ring(Alloy,15.45,23.82,15.48,23.4,Out);
+	Ring(Bronze,15.48,23.4,14,22.16,Out);
+	Ring(Gunmetal,14,22.16,9,22.,-X);
+	Ring(Alloy,5.5,20,5.5,.02,Out);
+	Ring(Gunmetal,5.6,20,5.6,19.6,Out);
+	Ring(Gunmetal,5.6,10.5,5.6,9.9,Out);
+	Ring(Carbon,5.6,9.9,5.6,.02,Out);
+	Ring(Bronze,11.5,7.8,12.7,5.6,Out);
+	Ring(Carbon,12.7,5.6,12.7,.1,Out);
+	Ring(Alloy,13.5,4.6,13.9,4.,Out);
+	Part[Bronze].Turn(V::ZeroVector,Out,X,13.,3.7,15.16,3.7,X,6);
+	Part[Paint].Turn(V::ZeroVector,Out,X,15.16,3.7,15.16,.02,Out,6);
+	Ring(Inlet,15.24,2.5,15.24,.02,Out);
+
+	for (int32 K=0; K<40; ++K)
+	{
+		const double Angle = K*Pi/20;
 		const V Radius = X*cos(Angle)+Up*sin(Angle);
 		const V Cross = X*sin(Angle)-Up*cos(Angle);
-		Part[Bronze].Block(Radius*14+Out*12.4,Radius*9.6+Out*1.4+Cross*(K%2==0 ? -1.4 : 1.4),Cross*.92,Out*1.1);
-		Part[Inlet].Box(Radius*18+Out*7.15,.48,.16,.48);
+		Part[Gunmetal].Block(Radius*15.6+Out*5.68,Radius*3.3+Cross*1.67,Cross*.11,Out*.05);
+		for (double R : {12.,16.,18.})
+			Part[Inlet].Block(Radius*R+Out*5.74,Radius*.36,Cross*.4,Out*.06);
+		if (K%8!=0) continue;
+		Part[Alloy].Turn(Radius*5.,Out,X,12.7,.5,13.4,.5,X,8);
+		for (double Arm : {-1.,1.})
+		{
+			auto Spoke = [&](double U,double W,double D)
+			{
+				const double Distance=FMath::Lerp(5.7,23.1,U);
+				const double Sweep=Arm*(1.+5.74*U*U)+(W*2-1)*(1.25-.5*U);
+				return Radius*Distance+Cross*Sweep+Out*(11.9+U*2.32+D);
+			};
+			Part[Bronze].Grid(14,4,Out,[&](double U,double W)
+			{return Spoke(U,W,.55*sin(Pi*W));});
+			for (double Edge : {0.,1.})
+				Part[Bronze].Grid(14,1,Cross*(2*Edge-1),[&](double U,double W)
+				{return Spoke(U,Edge,-2.27*W);});
+		}
 	}
 }
 
+void BuildCaliper(FPanel* Part,double S)
+{
+	// Caliper travels with the upright but does not rotate with the brake disc.
+	const V Out=Y*S;
+	const V Center=-X*16.4+Out*7.83;
+	Part[Caliper].Box(Center,3.22,1.67,7.38);
+	for (double Tip : {-1.,1.})
+		Part[Caliper].Block(Center+X*1.28+Up*Tip*7.,X*3.38+Up*(Tip*1.33),Out*1.72,Up*1.55-X*Tip*.77);
+	for (double H : {-4.,4.})
+		Part[Gunmetal].Turn(Center+Up*H,Out,X,1.8,.93,1.8,.01,Out,10);
+	Part[Carbon].Block(Center+Out*1.83,X*.73,Out*.21,Up*2.8);
+}
 
 V Hub(int32 I) {return V(I<2 ? 140 : -130,I%2 ? 82 : -82,-16);}
 }
@@ -873,6 +957,9 @@ ATourCarBody::ATourCarBody()
 		Wheels[I] = MakePart(*FString::Printf(TEXT("Wheel%d"),I));
 		Wheels[I]->SetupAttachment(Shell);
 		Wheels[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		Calipers[I] = MakePart(*FString::Printf(TEXT("Caliper%d"),I));
+		Calipers[I]->SetupAttachment(Shell);
+		Calipers[I]->SetRelativeLocation(TourCoachwork::Hub(I));
 	}
 }
 
@@ -899,6 +986,7 @@ void ATourCarBody::BeginPlay()
 	BuildShell(Body.Part);
 	BuildEnds(Body.Part);
 	BuildWing(Body.Part);
+	CutAwayCorners(Body);
 	Body.Submit(Shell,Materials);
 	for (int32 I=0; I<2; ++I)
 	{
@@ -906,6 +994,10 @@ void ATourCarBody::BeginPlay()
 		BuildWheel(Wheel.Part,I ? 1 : -1);
 		Wheel.Submit(Wheels[I],Materials);
 		Wheel.Submit(Wheels[I+2],Materials);
+		FModel Brakes;
+		BuildCaliper(Brakes.Part,I ? 1 : -1);
+		Brakes.Submit(Calipers[I],Materials);
+		Brakes.Submit(Calipers[I+2],Materials);
 	}
 }
 
@@ -915,6 +1007,8 @@ void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees
 	Wheels[Index]->SetRelativeLocationAndRotation(
 		TourCoachwork::Hub(Index)+FVector::UpVector*VerticalOffsetCm,
 		FRotator(-SpinDegrees,SteerDegrees,0).Quaternion());
+	Calipers[Index]->SetRelativeLocationAndRotation(
+		Wheels[Index]->GetRelativeLocation(), FRotator(0.,SteerDegrees,0.).Quaternion());
 }
 
 void ATourCarBody::SetBrakeLights(bool bActive)
@@ -964,6 +1058,7 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 	BuildShell(Body.Part);
 	BuildEnds(Body.Part);
 	BuildWing(Body.Part);
+	CutAwayCorners(Body);
 	Validate(Body);
 	TestTrue(TEXT("Painted shell and tail lamps"), !Body.Part[Paint].Faces.IsEmpty() && !Body.Part[Red].Faces.IsEmpty());
 	for (int32 I=0; I<4; ++I)
@@ -971,6 +1066,9 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		FModel Wheel;
 		BuildWheel(Wheel.Part,I%2 ? 1 : -1);
 		Validate(Wheel);
+		FModel Brakes;
+		BuildCaliper(Brakes.Part,I%2 ? 1 : -1);
+		Validate(Brakes);
 		double Radius = 0;
 		for (const V& P : Wheel.Part[Rubber].Points)
 			Radius = FMath::Max(Radius,FMath::Sqrt(P.X*P.X+P.Z*P.Z));

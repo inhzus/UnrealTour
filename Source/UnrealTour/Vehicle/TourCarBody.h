@@ -26,6 +26,7 @@ protected:
 private:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLights;
 	bool bBraking = false;
 };

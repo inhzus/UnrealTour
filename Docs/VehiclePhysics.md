@@ -407,3 +407,110 @@ A stopped 1,300 kg car on an 8% grade sees about 1,017 N of downhill gravity alo
 
 For a clean launch, initialize the engine at idle, a working clutch strategy, zero wheel spin and a relaxed contact. Run trigger ramps to 10%, 30%, 60% and full travel. Measure the time until first motion, peak wheel slip, acceleration ripple, any unintended backward travel and whether the tires return to rolling when the throttle is lifted. A mild launch should feel smooth. A full launch with traction control disabled should expose the actual available torque and traction balance. Reset and repeat after an intentional spin to verify that no previous slip state contaminates the start.
 
+
+## 10. Sliding, drifting and catching the car
+
+### 10.1 Define the events before adding any steering help
+
+A player may call several different events sliding. A locked front tire on entry, a rear tire spinning while the body is straight, mild slip at all four tires in a fast corner and sustained countersteer with an angled body are different states. Keep their classifications separate in the development display. The classifications should describe measured behavior and supply test markers. They should never switch the car into a separate scripted motion.
+
+For forward running define body sideslip `β = atan2(v_body_right, u_body_forward)` with a low-speed validity flag. In a right turn where the nose has rotated farther right than the velocity direction, the velocity in body coordinates points left and β may be negative. Use signed yaw rate `r_yaw` and its filtered derivative to distinguish a settling slide from increasing rotation. At a sufficiently high forward speed a rough reference yaw rate is `u tan(δ) / wheelbase` for average road-wheel angle δ. Cap the reference when lateral demand would exceed the plausible envelope. This kinematic target becomes unreliable under countersteer, large sideslip and near standstill. It is a diagnostic, never a command to force the body around the corner.
+
+For a uniformly loaded axle record front and rear summed side force and an axle utilization indicator, but keep the four individual values available. A nearly unloaded inside tire can reach full normalized slip with negligible effect on the trajectory. Weighting the slip summary by load prevents it from dominating a chart. In addition to actual force usage log normalized slip demand `r` from chapter 7. On the descending branch a tire can show a lower force utilization while sliding much more. Calling that extra grip reserve would be misleading.
+
+### 10.2 The transition from grip to rotation
+
+Use a flat rear-drive test corner and establish a repeatable entry at approximately 0.75–0.85 g. Apply the same steering and a sequence of trigger ramps over 0.3, 0.6 and 1.2 seconds. Include both increasing and decreasing torque. Disable traction control for the reference run. Observe the first driven tire reaching its peak, the change in rear side force, the shift of the force resultant relative to the mass centre and the time at which yaw accelerates.
+
+A useful estimate of the size of the effect comes from the earlier 824 N example. If each rear tire were to lose 824 N of lateral support at a lever arm of 1.30 m, the incremental yaw moment would be around 2,142 N·m. With an illustrative yaw inertia of 2,458 kg·m² this gives about 0.87 rad/s² extra yaw acceleration at that instant. Held for 0.25 seconds with all else fixed, the change in yaw rate would approach 12.5°/s. Actual forces and body motion change throughout that interval. The estimate shows why a quarter-second delay in controller response matters.
+
+In the displayed chase view the player should see the relationship between the nose, road tangent and direction of travel. A camera that immediately locks to chassis yaw can mask the onset, while a camera that perfectly follows the path can conceal the driver's own correction. During development draw a short velocity arrow in a diagnostic replay, with the camera locked to its documented setting. Keep the diagnostic off in ordinary play. Evaluate any later camera changes against the same saved run so improved orientation does not get mistaken for improved grip.
+
+### 10.3 Sustaining a slide
+
+For a test driver or a scripted feedback driver, attempt a moderate powered slide on a wide constant-radius pad. Look for a few seconds in which the car is still traveling around the circle, the yaw rate remains bounded and body sideslip is significantly larger than in the grip run. A useful exploratory window is 8–18° of body sideslip for 1.5 seconds at a moderate speed, with the rear axle operating beyond its peak and the front retaining usable lateral response. This is a test condition for the model's continuity. Requiring every novice to do it would conflict with the time-trial focus.
+
+During sustain the rear tires should still produce lateral support and enough drive to offset drag and sliding losses. If the car simply glides sideways for a long distance with no throttle, inspect the sliding force, load and energy loss. If it immediately snaps straight even at high spin, inspect the yaw damping, differential coupling and residual rear cornering force. If it can circle forever at an impossible power level, plot engine power, kinetic energy, potential energy, brake work, tire dissipation and dissipative aid work over the entire maneuver.
+
+Reject a model that keeps the car on a target angle through a direct yaw command. A sustained angle should require the driver to balance torque and steering. A small steering safety margin and a gentle, bounded traction intervention are reasonable in the default controller profile. They must remain visible in the logs and disable cleanly in the reference vehicle.
+
+### 10.4 Recovery and overcorrection
+
+Capture a state just after the rear crosses peak grip. Save the complete wheel, tire, suspension, body, steering, powertrain and assist state as well as the road location. Replay several branches from that same state. In the first branch maintain excessive power. In the second partially release the trigger and steer toward the travel direction. In the third close the throttle abruptly and apply maximum opposite steering. In the fourth correct normally but hold the correction after body slip has crossed zero.
+
+A successful second branch should reduce rear wheelspin, allow the rear to recover lateral force, reduce excess yaw and let the driver smoothly centre the stick. The first branch should show an appreciable performance cost. The third may create a second disturbance due to weight transfer and engine braking. The fourth should demonstrate why lingering opposite steering can produce a slide in the other direction. The desired default profile makes reasonable correction forgiving while preserving those differences. Test increasing delay between the onset marker and each correction in 50 ms increments. Plot success, maximum β, minimum distance to the road edge and time to settle.
+
+For an early benchmark define a moderate event from a specific repeatable fixture. Aim to recover after a 200 ms correction delay with peak absolute sideslip below 25°, no second peak larger than half the first and return to within 3° of the settled reference within two seconds. These are testable provisional targets for that event. The player may prefer a different balance. If the target fails, inspect delivered steering first, then the rear tire transition, differential release and damper behavior. Avoid globally making the whole car harder to rotate to fix a single recovery case.
+
+## 11. Torque delivery, gears and the rear differential
+
+### 11.1 A physically bounded fictional engine
+
+Keep the car rear-wheel drive with a six-speed sequential transmission controlled automatically in ordinary driving. A naturally aspirated engine with a broad, readable midrange fits the intended character. The following example torque curve gives an adjustable shape without copying any manufacturer's data.
+
+| Engine rpm | Full-load crank torque, N·m | Approximate crank power, kW |
+| --- | ---: | ---: |
+| 1,000 | 220 | 23 |
+| 2,500 | 390 | 102 |
+| 4,000 | 485 | 203 |
+| 5,500 | 535 | 308 |
+| 6,500 | 530 | 361 |
+| 7,500 | 515 | 404 |
+| 8,200 | 450 | 386 |
+
+Compute power as torque times crankshaft angular speed. The example produces roughly 404 kW at 7,500 rpm, close to the earlier design range. Use continuous interpolation that stays within the measured or chosen range. Extrapolating a spline beyond the limiter could add power where it should be falling. Store a separate closed-throttle torque curve to describe pumping and friction losses. Interpolate between overrun and full-load torque using an explicit response curve for the trigger. Keep idle regulation bounded and disengage the clutch as needed near standstill.
+
+A midrange trigger should leave room to add power gradually. For a simple starting curve, the positive demand fraction could be `0.65 p + 0.35 p²` with p in [0,1]. Half travel yields about 41%. Compare that to a linear trigger before combining it with an ECU-style filter. A heavy input filter, a nonlinear pedal, clutch smoothing and traction control can together create a large unresponsive region. Monitor every stage of torque request and choose one owner for each desired effect.
+
+### 11.2 Gearing and the shift decision
+
+Try a final drive of 3.70 and ratios 2.95, 2.12, 1.63, 1.31, 1.10 and 0.94. With 0.34 m rolling radius and 8,200 rpm the ideal rolling speeds at that rpm are approximately 96, 134, 174, 217, 258 and 302 km/h. These are gearing limits without slip. Top speed can be much lower due to air resistance, available space and the torque curve.
+
+At 6,500 rpm in third gear with 530 N·m and an illustrative 92% motoring efficiency, the axle receives around `530 × 1.63 × 3.70 × 0.92 = 2941 N·m`. Splitting equally gives about 1,470 N·m per rear tire, equivalent to 4,325 N of longitudinal force at the rolling radius before losses or acceleration of rotating components. This leaves little room for simultaneous cornering at the reference static load. A shift into fourth on corner exit therefore changes the balance of the car in a way the player can perceive.
+
+Use wheel speeds to derive driveline speed when the clutch is engaged. A conventional symmetric differential's carrier speed is the mean of the two axle speeds under the chosen gearing. The faster wheel alone should not set engine rpm. When slipping the clutch, integrate engine angular momentum and compute the torque reacting on both sides of the clutch. If using a rigid locked clutch approximation, account for reflected engine inertia in gear. Adding separate full engine acceleration and a reflected inertia term for the same locked shaft double-counts its energy.
+
+Choose automatic upshifts by comparing predicted wheel torque after the shift with current wheel torque, constrained by the redline and a minimum time in gear. Avoid chattering up and down when the trigger oscillates near a threshold. A downshift requires a permitted post-shift rpm, a sufficient reason such as deceleration or renewed acceleration, and a check on destabilizing rear torque when cornering. Use explicit phases for cutting torque, changing ratio, matching speed and reapplying power. Start evaluating interruptions around 80–150 ms. A full shift should be visible in telemetry without the steering becoming briefly unresponsive.
+
+### 11.3 Differential coupling with a testable energy sign
+
+A fixed equal split is a useful early reference. It often leaves an unloaded inside tire spinning while the outside has capacity. Add a simple clutch-type limited-slip approximation with preload, an additional capacity proportional to applied axle torque and differing drive and coast settings. [MathWorks' limited-slip differential overview](https://www.mathworks.com/help/sdl/ref/limitedslipdifferential.html) explains the purpose of the coupling between the two output speeds.
+
+Let `Δω = ω_left − ω_right`. Define a transfer torque `Tc` with the same sign as the speed difference and a magnitude limited by clutch capacity. The left output receives `Ta/2 − Tc`, the right receives `Ta/2 + Tc`. Their sum is the input axle torque. The change in mechanical power from the transfer is `−Tc Δω`. Under a passive coupling this must be non-positive. A positive value at appreciable speed difference and without active power input is an immediate numerical warning.
+
+For example, at 2,400 N·m axle input, left speed 110 rad/s, right speed 100 rad/s and a 150 N·m transfer, the sides get 1,050 and 1,350 N·m respectively. The coupling dissipates 1,500 W while it slips. Over 0.2 seconds at these values this is 300 J. There is no need to model temperature to test the energy sign. Include the loss in the audit even if the clutch never fades in normal gameplay.
+
+At very small speed differences a hard sign switch can introduce chatter. Begin with a bounded, smooth speed-dependent coupling that approaches the selected clutch capacity. For high preload use a static locking constraint if it proves necessary. Limit the discrete coupling impulse so it cannot exchange the sign of the two velocities by itself in a single step. Treat tire reaction and coupling together or use sufficiently fine internal wheel intervals. Check that reducing coupling returns the equal split and that reversing the test turn reverses which side is faster.
+
+On a constant-radius corner the outside tire must rotate faster even with perfect rolling. A 1.64 m track on a 50 m radius implies an approximate left-to-right speed difference of 3.28% of centre speed. Avoid interpreting every speed difference as wheelspin. Excess coast locking may make the car reluctant to turn. Excess drive locking may increase the tendency for both tires to break loose together. Tune the two independently after the open reference is stable.
+
+## 12. Braking and maintaining control at the limit
+
+### 12.1 Torque request and bias
+
+Model the brake trigger as a demand for a bounded hydraulic or equivalent torque request. Use a front fraction and the remainder at the rear, then divide each axle's demand between its wheels. At zero assistance on a consistent surface the driver should be able to exceed available grip. The pedal cannot become a perfect deceleration control by looking up instantaneous maximum tire force.
+
+For a first example use 6,800 N·m total maximum brake torque across four wheels and a 64% front fraction. Full pedal asks for 2,176 N·m at each front and 1,224 at each rear. At 0.34 m these correspond to around 6,400 N and 3,600 N before wheel deceleration. Against the static normal loads these demands exceed or approach the corresponding forces. The changing axle loads under braking will move the actual locking order. Record front and rear first-lock time at multiple pedal levels rather than assuming a bias from the static balance alone.
+
+The initial straight-line estimate for a stop from 100 km/h at constant 1.1 g is `v²/(2a) ≈ 35.75 m` after deceleration begins. This is an illustrative scale, with no reaction time or pressure buildup. A 100 ms interval spent coasting at the same speed adds about 2.78 m. Report distance from trigger onset and distance above an agreed brake-pressure threshold separately. A change to the trigger curve can materially change the first figure without affecting the tire's maximum braking capability.
+
+### 12.2 ABS behavior
+
+For the accessible default use an individual wheel brake regulator. Its measured input should include signed longitudinal slip, angular deceleration, local speed, wheel support and current pressure. Use an apply, hold and release cycle with hysteresis. A candidate on dry asphalt might begin releasing around 0.14 braking slip and reapply below 0.08 at normal speed, starting around a pure-slip peak of 0.11. Under combined cornering reduce the target to leave lateral capacity. Tune these numbers with the actual force model. [MathWorks' ABS example](https://uk.mathworks.com/help/simulink/slref/modeling-an-anti-lock-braking-system.html) is a useful reference for the role of slip feedback.
+
+Allow the regulator to release faster than it rebuilds pressure, with bounded rates and an explicit update cadence. Disable normal regulation below a low-speed threshold and transition to the stationary brake hold. A lifting wheel may decelerate rapidly while transmitting almost no force. Prevent excessive release from continuing into touchdown. Test forward and reverse velocities at the level of the brake component even when reverse driving is not available in the UI.
+
+Validate braking on dry uniform asphalt, split grip, a bank, a gentle turn and a rough surface. Measure residual steering authority with a controlled steer step during heavy braking. An ABS algorithm that minimizes distance on a perfectly straight fixture while leaving no room for the driver to change direction misses the driving objective. Compare a locked reference, the regulated car and a skilled scripted threshold brake. Save pressure and slip traces for every wheel when a run gets worse.
+
+## 13. Aerodynamics and the cost of speed
+
+Add aerodynamic load after mechanical grip and weight transfer are consistent at low and medium speeds. Use relative air velocity, a declared reference area and coefficients or directly specified area products. For the initial dry, still-air case let `q = 0.5 ρ v²` and use drag `q CdA` against the direction of travel. A positive downforce area product gives `q ClA` toward the road under the stated sign convention. This follows the force scaling described by [NASA's drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/). A fictional GT body needs calibrated coefficients. Visual wing area alone is not a measured downforce curve.
+
+The baseline code multiplies velocity in m/s by its speed and 46 in centimetre force units. After conversion the drag coefficient in SI is about 0.46 multiplying `v²`. At 50 m/s that is about 1,150 N. At air density 1.225 kg/m³ this corresponds to an effective drag area of approximately 0.75 m². Use this as a continuity check when replacing that expression. Do not retain both drag terms. The existing chassis linear damping also consumes momentum. Measure coasting with it disabled before settling on rolling and air resistance.
+
+For an initial downforce example try a combined area product of 1.4 m² split 43% front and 57% rear. At 50 m/s and that density, force is roughly 2,144 N. Applied at the corresponding axle positions, the front receives about 922 N and the rear about 1,222 N before the aero pitch moment or compliance changes the distribution. At half the speed the corresponding downforce falls to one quarter. Verify the sprung displacement from these loads. With front wheel rate near 52 kN/m, 461 N per front tire represents nearly 9 mm of compression, enough to affect available bump travel.
+
+Apply aerodynamic forces through physical points relative to the chassis and let the suspension carry the result into the tires. Never add the same downward load directly to each tire after applying it to the body. Specify the drag line of action if pitch from drag matters. For large yaw, reverse motion, flights or inversion attenuate the simplistic forward-flow approximation. An upside-down car should not gain spurious propulsion or stick to an overhead surface because a full forward-flight aerodynamic coefficient was reused blindly.
+
+Two high-value experiments are a neutral coast from 180 km/h with rolling resistance characterized independently and a pair of long-radius corners at different speeds but similar lateral acceleration. The first constrains the drag estimate. The second helps distinguish high-speed balance changes from ordinary load-sensitive tires. Tune aerodynamic balance only after the lower-speed reference is accepted. Otherwise extra rear downforce can conceal a poor rear recovery model that will reappear on a tight bend.
+

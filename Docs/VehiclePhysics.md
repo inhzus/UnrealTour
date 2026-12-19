@@ -2,7 +2,7 @@
 
 **Vehicle dynamics design review and implementation plan · Windows · UE 5.9 · Xbox controller**
 
-Prepared against Git revision `58fbe6f`. This is a proposal for the next driving model. The statements about current behavior come from reading the checked-in code. Calculations below are examples with declared assumptions. Performance budgets, acceptance bands, test results we want and parameters to try are proposals. New measurements require a later implementation and test run.
+Prepared against Git revision `58fbe6f`. This is a proposal for the next driving model. The statements about current behavior come from reading the checked-in code. Calculations below are examples with declared assumptions. All targets, budgets and tuning values are provisional. The current automated checks exercise only the prototype. Chapter 21 lists the work needed to measure the proposed model.
 
 ## Decision in one page
 
@@ -27,7 +27,7 @@ The most important comparison is how broad the useful range of those inputs feel
 | How are power, brakes and air forces applied? | 11–13 |
 | What should the controller and assists do? | 14–15 |
 | How do we test it without repeated manual drives? | 16–19 |
-| What order should we build and approve it in? | 20–21 |
+| How do we switch models and schedule the work? | 20–21 |
 
 ## 1. Work backward from what the driver should feel
 
@@ -88,7 +88,6 @@ The ray runs down world Z. Longitudinal and lateral directions are constructed i
 The pawn computes loads and contact forces in its regular pre-physics tick. `Config/DefaultEngine.ini` enables substepping with a maximum step near 1/120 s and up to eight divisions. Unreal can carry the applied force through smaller steps, but that does not call this pawn's tire function again at every new contact velocity. [Epic's substepping explanation](https://dev.epicgames.com/documentation/unreal-engine/physics-substepping-in-unreal-engine?lang=en-US) describes how it maintains a frame's force during smaller physics intervals. A 30 FPS rendering run can therefore evaluate a rapidly changing tire much less frequently than a 120 FPS run. This can also change the apparent damping of a stiff suspension.
 
 Two other issues deserve attention. The camera update and force calculation share the same tick, and the code returns early when a controller or visual body is unavailable. A temporarily missing model should have no effect on tire support. Finally, the present smoke check confirms a minimum X displacement, four final contacts, approximate height and low final speed. A car that skidded off course and came to a stop against a wall could satisfy parts of this check. Keep it for startup coverage and add causal tests of the drive itself.
-
 
 ## 3. One authority for motion, one authority for contact forces
 
@@ -174,7 +173,7 @@ The preferred experiment is a registered solver callback for the vehicle, fixed 
 
 The game thread samples input events, compiles a vehicle spec, spawns or removes the body and manages user sessions. It hands the physics side small immutable messages carrying an increasing sequence, a time stamp and the current epoch. The physics side owns the mutable simulation state, reads the solver's current transform and velocities and applies results through the legal internal interface. The render side consumes published poses and contact values. It may interpolate two snapshots for visual smoothness. It cannot modify the next tire result.
 
-A callback must not chase arbitrary pointers to the pawn, player controller, visual mesh or HUD. Bind to a validated physics handle through the engine's supported lifetime mechanism. Establish a safe teardown path before accepting the first multiplayer-style race with object destruction, even though this project is currently single-player. Repeatedly launch, return to grid, reload the track and stop a session while callbacks are active. Any late output referencing an earlier generation is discarded. Test running 100 reset cycles without increasing the count of registered callbacks.
+A callback must not chase arbitrary pointers to the pawn, player controller, visual mesh or HUD. Bind to a validated physics handle through the engine's supported lifetime mechanism. Establish a safe teardown path before accepting a session that can destroy or replace the pawn. Repeatedly launch, return to grid, reload the track and stop a session while callbacks are active. Any late output referencing an earlier generation is discarded. Test running 100 reset cycles without increasing the count of registered callbacks.
 
 The first fixed-rate experiment should use an analytic, immutable surface description. A world trace known to work on the game thread should not be assumed safe in a solver callback. For the circuit, consider a prepared collision ribbon with a spatial search index published when the track loads. Static geometry can be queried as pure data. For moving objects or more complex collision, use a supported physics-query interface verified on the installed build. Keep barrier interaction with Chaos. Compare ribbon height against actual surface collision in editor validation before driving.
 
@@ -194,12 +193,11 @@ For the first measurement reserve a provisional 0.5 ms at the 99th percentile pe
 
 Compare 60, 120 and 240 Hz physics using the same time-stamped input tape, solver settings where possible and traffic-free fixtures. Retain 120 Hz if trajectories converge enough for the predeclared tolerances and the controller feels responsive. Increase the rate only after locating the error. If most disagreement comes from stiff wheel rotation near rest, a local implicit wheel solver can be cheaper and more accurate than doubling all Chaos work. If the discrepancy appears only over sharp road changes, improve surface sampling first.
 
-
 ## 5. The road as four independent contacts
 
-### 5.1 Preserve the useful parts of the updated route
+### 5.1 Separate physical support, material and lap validity
 
-The baseline audit in chapter 2 predates the subsequent integration work on the full course. That work replaces centre-only circle classification with a closest-route distance evaluated at each contact and changes how a lap is measured. Use the integrated route as a starting point for the road provider. Keep a separate test circle for balance measurements. Each version of the route and each set of surface assignments should have its own identifier in replays.
+At the reviewed revision, `ATourTrack` supplies a 100 m radius, 7.5 m half-width and a flat collision box extending 160 m either side of the origin. Use that layout as the first road provider. At each supported contact compute the absolute difference between its horizontal radius and 100 m. Classify it as asphalt below 7.5 m and grass otherwise. Leave `FLap` on the existing centre test for this comparison. A future noncircular course can replace the provider with the strips in §5.2 and use route progress for timing. Record both route and surface revisions in replays.
 
 A tire needs more information than distance from the nearest centreline. Return a validity flag, the location of support, the local surface normal, height or suspension travel, a surface ID, grip profile, rolling resistance and a continuity ID for contact history. Support for a moving surface would also require local ground velocity. The dry racing circuit can assume zero ground velocity in its first version.
 
@@ -239,7 +237,7 @@ Keep a physical kerb profile independent of decorative bevels. A shallow profile
 
 ### 5.5 Surface-specific behavior
 
-Start from dry asphalt with normalized surface factor 1.00. Measure alternate factors in powers of the reference response. For exploration only, try dry painted kerb near 0.90–1.00, paved runoff near 0.85–1.00 and firm grass near 0.45–0.65. These are hypotheses for a fictional track. Actual friction varies with material, moisture and construction. A color on the ground is insufficient evidence about the friction coefficient. The design should allow one track material ID to select a different table later without rewriting the tire solver.
+Start from dry asphalt with normalized surface factor 1.00. Express other surfaces as multipliers of the reference coefficient. For exploration only, try dry painted kerb near 0.90–1.00, paved runoff near 0.85–1.00 and firm grass near 0.45–0.65. These are hypotheses for a fictional track. Actual friction varies with material, moisture and construction. A color on the ground is insufficient evidence about the friction coefficient. The design should allow one track material ID to select a different table later without rewriting the tire solver.
 
 Grass should also offer a distinct resistance to rolling or sliding. Add this as a dissipative force or torque with a recorded energy cost. Avoid a one-frame speed multiplier on entering the grass. The right wheels leaving asphalt under power should make the right rear more likely to spin and change the differential's behavior. Under hard braking the larger left braking force on the asphalt should generate a yaw moment toward that side. Reverse the surface labels and verify the yaw sign reverses.
 
@@ -247,7 +245,7 @@ Grass should also offer a distinct resistance to rolling or sliding. Add this as
 
 ### 6.1 Establish a static equilibrium before attempting handling
 
-Use the baseline geometry until the new visual body supplies a validated wheel contract. For a 1,300 kg mass, gravity 9.81 m/s², front distance 1.40 m and rear distance 1.30 m, the total weight is 12,753 N. On level ground without aero the front axle carries `12753 × 1.30 / 2.70 ≈ 6140 N` and the rear approximately 6,613 N. Each front wheel carries roughly 3,070 N and each rear about 3,306 N. With actual engine gravity near 9.80 m/s² these numbers shift slightly. Read the actual gravity and recalculate the preload for tests.
+The current `TourCoachwork::Hub` positions match the four suspension origins in X and Y. Their Z offset is −16 cm. With 34 cm radius the tread reaches the ground when the chassis origin is 50 cm high. Keep that relationship in the neutral pose test and measure the actual centre of mass separately. For a 1,300 kg mass, gravity 9.81 m/s², front distance 1.40 m and rear distance 1.30 m, the total weight is 12,753 N. On level ground without aero the front axle carries `12753 × 1.30 / 2.70 ≈ 6140 N` and the rear approximately 6,613 N. Each front wheel carries roughly 3,070 N and each rear about 3,306 N. With actual engine gravity near 9.80 m/s² these numbers shift slightly. Read the actual gravity and recalculate the preload for tests.
 
 Use a reference ride height and model displacement from that height. Positive compression means reduced wheel-to-body distance. Define the elastic reaction as static preload plus wheel rate multiplied by compression. Alternatively use a spring free length chosen to produce the correct load at the design height. Pick one convention. Adding preload on top of the entire free-length compression would support the car twice.
 
@@ -287,12 +285,11 @@ At 1 g braking the idealized frontward transfer is `1300 × 9.81 × 0.50 / 2.70 
 
 Use a straight, flat, high-grip braking fixture. Establish constant deceleration long enough for the initial pitch oscillation to settle. Check that measured axle normal sums are close to the total weight plus aero and any small vertical acceleration term. Compute the restoring pitch moment about the actual centre of mass. Large imbalance without angular acceleration suggests a hidden constraint or incorrectly counted torque. Run an equivalent acceleration pulse to verify the direction reverses. This catches a common failure where visual dive looks believable while tire forces still use resting load.
 
-
 ## 7. The tire model that gives the trigger meaning
 
 ### 7.1 Make wheel rotation a physical state
 
-Store signed angular speed `ω` in rad/s for every wheel. At the rolling radius `R` the forward equivalent tread speed is `Rω`. If the contact frame projects the wheel-centre motion onto the road as speed `u`, the difference `Rω − u` measures longitudinal slip speed. A driven tire spinning faster than a free-rolling tire develops a forward road force. A wheel slowed by the brake develops a rearward road force while the car travels forward. The force also acts on the rotating tire with a torque that tends to reduce that mismatch.
+Store signed angular speed `ω` in rad/s for every wheel. At the rolling radius `R` the forward equivalent tread speed is `Rω`. If the non-spinning point velocity in §5.3 projects along the wheel as speed `u`, the difference `Rω − u` measures longitudinal slip speed. A driven tire spinning faster than a free-rolling tire develops a forward road force. A wheel slowed by the brake develops a rearward road force while the car travels forward. The force also acts on the rotating tire with a torque that tends to reduce that mismatch.
 
 For forward rolling at ordinary speed define dimensionless slip `κ = (Rω − u) / |u|`. At 30 m/s a free 0.34 m wheel rotates at approximately 88.24 rad/s or 843 rpm. Increasing it to 97.06 rad/s produces roughly 10% positive slip. A stationary wheel on the same moving car has slip −1. When the car itself is stationary this definition is singular. Chapter 9 specifies a separate low-speed treatment. Use a signed velocity difference in the numerator and a positive denominator to preserve consistent reverse traction signs even before reverse gear is exposed to the player.
 
@@ -381,7 +378,7 @@ Near the linear branch a derivative-based prediction provides a good initial est
 
 Test a quasi-static torque sweep increasing from free rolling through peak into wheelspin and decreasing toward rolling again. Compare the fine-step reference, the safeguarded result and the branch history. An apparent hysteresis loop might arise from the integration method rather than from the modeled system. Plot the wheel acceleration and residual as well as force. Hold the driving torque briefly above peak road resistance. The wheel must be able to accelerate beyond peak slip. A solver that always finds a convenient low-slip equilibrium can behave like an invisible traction controller.
 
-Accumulate the road reaction over every local subdivision and apply the area-weighted mean force to the chassis over the enclosing physics interval. Close the torque balance by using the same tire force in both the wheel solve and the submitted chassis force. Avoid using the final subinterval's force as though it had acted over the entire duration. The difference is especially visible during rapid release of a locked wheel.
+Accumulate the road reaction over every local subdivision and apply the time-weighted mean force `Σ(Fᵢ Δtᵢ) / h` to the chassis over the enclosing physics interval. Close the torque balance by using the same tire force in both the wheel solve and the submitted chassis force. Avoid using the final subinterval's force as though it had acted over the entire duration. The difference is especially visible during rapid release of a locked wheel.
 
 ## 9. Crawling, stopping and restarting
 
@@ -406,7 +403,6 @@ With a requested brake torque limit `B` evaluate the torque required to keep a n
 A stopped 1,300 kg car on an 8% grade sees about 1,017 N of downhill gravity along the slope. The four tires and applied brakes must collectively react that demand. Compare the predicted holding force with measured drift. A first test allows less than 5 cm motion over ten seconds at a sufficient brake command on dry asphalt. With the brakes and throttle released and no automatic hill hold, the car should begin to roll in the correct direction. Releasing the brake must not trigger a stored spring impulse larger than the available grip.
 
 For a clean launch, initialize the engine at idle, a working clutch strategy, zero wheel spin and a relaxed contact. Run trigger ramps to 10%, 30%, 60% and full travel. Measure the time until first motion, peak wheel slip, acceleration ripple, any unintended backward travel and whether the tires return to rolling when the throttle is lifted. A mild launch should feel smooth. A full launch with traction control disabled should expose the actual available torque and traction balance. Reset and repeat after an intentional spin to verify that no previous slip state contaminates the start.
-
 
 ## 10. Sliding, drifting and catching the car
 
@@ -458,7 +454,7 @@ Keep the car rear-wheel drive with a six-speed sequential transmission controlle
 | 7,500 | 515 | 404 |
 | 8,200 | 450 | 386 |
 
-Compute power as torque times crankshaft angular speed. The example produces roughly 404 kW at 7,500 rpm, close to the earlier design range. Use continuous interpolation that stays within the measured or chosen range. Extrapolating a spline beyond the limiter could add power where it should be falling. Store a separate closed-throttle torque curve to describe pumping and friction losses. Interpolate between overrun and full-load torque using an explicit response curve for the trigger. Keep idle regulation bounded and disengage the clutch as needed near standstill.
+Compute power as torque times crankshaft angular speed. The example produces roughly 404 kW at 7,500 rpm, before driveline losses. Use continuous interpolation that stays within the measured or chosen range. Extrapolating a spline beyond the limiter could add power where it should be falling. Store a separate closed-throttle torque curve to describe pumping and friction losses. Interpolate between overrun and full-load torque using an explicit response curve for the trigger. Keep idle regulation bounded and disengage the clutch as needed near standstill.
 
 A midrange trigger should leave room to add power gradually. For a simple starting curve, the positive demand fraction could be `0.65 p + 0.35 p²` with p in [0,1]. Half travel yields about 41%. Compare that to a linear trigger before combining it with an ECU-style filter. A heavy input filter, a nonlinear pedal, clutch smoothing and traction control can together create a large unresponsive region. Monitor every stage of torque request and choose one owner for each desired effect.
 
@@ -490,13 +486,13 @@ On a constant-radius corner the outside tire must rotate faster even with perfec
 
 Model the brake trigger as a demand for a bounded hydraulic or equivalent torque request. Use a front fraction and the remainder at the rear, then divide each axle's demand between its wheels. At zero assistance on a consistent surface the driver should be able to exceed available grip. The pedal cannot become a perfect deceleration control by looking up instantaneous maximum tire force.
 
-For a first example use 6,800 N·m total maximum brake torque across four wheels and a 64% front fraction. Full pedal asks for 2,176 N·m at each front and 1,224 at each rear. At 0.34 m these correspond to around 6,400 N and 3,600 N before wheel deceleration. Against the static normal loads these demands exceed or approach the corresponding forces. The changing axle loads under braking will move the actual locking order. Record front and rear first-lock time at multiple pedal levels rather than assuming a bias from the static balance alone.
+For a first example use 6,800 N·m total maximum brake torque across four wheels and a 64% front fraction. Full pedal asks for 2,176 N·m at each front and 1,224 at each rear. At 0.34 m these correspond to around 6,400 N and 3,600 N before wheel deceleration. At the static loads the front request exceeds the roughly 4.1 kN peak per tire, while the rear request falls below its roughly 4.4 kN peak. The changing axle loads under braking will move the actual locking order. Record front and rear first-lock time at multiple pedal levels rather than assuming a bias from the static balance alone.
 
 The initial straight-line estimate for a stop from 100 km/h at constant 1.1 g is `v²/(2a) ≈ 35.75 m` after deceleration begins. This is an illustrative scale, with no reaction time or pressure buildup. A 100 ms interval spent coasting at the same speed adds about 2.78 m. Report distance from trigger onset and distance above an agreed brake-pressure threshold separately. A change to the trigger curve can materially change the first figure without affecting the tire's maximum braking capability.
 
 ### 12.2 ABS behavior
 
-For the accessible default use an individual wheel brake regulator. Its measured input should include signed longitudinal slip, angular deceleration, local speed, wheel support and current pressure. Use an apply, hold and release cycle with hysteresis. A candidate on dry asphalt might begin releasing around 0.14 braking slip and reapply below 0.08 at normal speed, starting around a pure-slip peak of 0.11. Under combined cornering reduce the target to leave lateral capacity. Tune these numbers with the actual force model. [MathWorks' ABS example](https://uk.mathworks.com/help/simulink/slref/modeling-an-anti-lock-braking-system.html) is a useful reference for the role of slip feedback.
+For the accessible default use an individual wheel brake regulator. Its measured input should include signed longitudinal slip, angular deceleration, local speed, wheel support and current pressure. Use an apply, hold and release cycle with hysteresis. A candidate on dry asphalt might begin releasing at κ ≤ −0.14 and reapply above −0.08 during forward braking at normal speed, starting around a pure-slip peak of 0.11. Under combined cornering reduce the target to leave lateral capacity. Tune these numbers with the actual force model. [MathWorks' ABS example](https://uk.mathworks.com/help/simulink/slref/modeling-an-anti-lock-braking-system.html) is a useful reference for the role of slip feedback.
 
 Allow the regulator to release faster than it rebuilds pressure, with bounded rates and an explicit update cadence. Disable normal regulation below a low-speed threshold and transition to the stationary brake hold. A lifting wheel may decelerate rapidly while transmitting almost no force. Prevent excessive release from continuing into touchdown. Test forward and reverse velocities at the level of the brake component even when reverse driving is not available in the UI.
 
@@ -514,3 +510,82 @@ Apply aerodynamic forces through physical points relative to the chassis and let
 
 Two high-value experiments are a neutral coast from 180 km/h with rolling resistance characterized independently and a pair of long-radius corners at different speeds but similar lateral acceleration. The first constrains the drag estimate. The second helps distinguish high-speed balance changes from ordinary load-sensitive tires. Tune aerodynamic balance only after the lower-speed reference is accepted. Otherwise extra rear downforce can conceal a poor rear recovery model that will reappear on a tight bend.
 
+## 14. Xbox steering and pedal response
+
+### 14.1 Make small changes repeatable
+
+The left thumb covers a short travel while controlling the full range of wheel angles. Steering should be precise enough for a fast straight and fast enough to catch a slide. Test both as primary requirements. A single large smoothing constant may help the straight and destroy the recovery. A single fast linear curve may make recovery possible but leave the driver weaving at speed.
+
+Capture the values delivered by Unreal on the actual controller. Record neutral stick motion for ten seconds, then centre it after several deflections from both directions. Record the maximum left and right readings and whether the stick reaches them while being held diagonally. Check both triggers independently and simultaneously. The current direct analog calls and the configured input component may apply processing in different places. Inspect the observed values before adding another dead zone. Microsoft discusses controller variation in [its XInput guidance](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput). Unreal also distinguishes [dead-zone types](https://dev.epicgames.com/documentation/unreal-engine/API/Plugins/EnhancedInput/EDeadZoneType?lang=en-US).
+
+Use a single steering calibration stage. In a one-axis scheme take measured X, subtract the neutral offset, normalize to each side's travel, and rescale the useful interval beyond a dead band. A first candidate is `d = 0.06` if the measured noise permits, compared to the original 0.11. Let `s = sign(x) × clamp((|x| − d)/(1 − d), 0, 1)`. For precision try `0.55 s + 0.45 s³`. At half normalized deflection the output is about 0.331. Compare that to the old shaped value of 0.38 at the same normalized deflection. Neither is automatically superior. Count how often a driver has to reverse corrections and whether they can reliably place the outside wheels near the line.
+
+If the player guides the stick along the upper rim, a radial dead zone with a suitable X projection may feel different from one-axis normalization. Record a slow sweep around the rim. Looking at the raw values and delivered steering together reveals dead sections or unexpected jumps. Avoid using the vertical axis for an unrelated gameplay action during this trial. The right stick can remain dedicated to looking around the car.
+
+### 14.2 Speed sensitivity with a physical interpretation
+
+The first prototype caps front steer near 5.24° at 100 km/h and 3° at high speeds. A steady ideal 100 m radius with a 2.70 m wheelbase requires about `atan(2.70/100) = 1.55°` before tire slip. A 30 m radius requires about 5.14°. A driver asking for a 30 m turn at 100 km/h is demanding far more lateral acceleration than ordinary dry grip permits. The cap should make steering usable without preventing a driver from overloading a tire.
+
+Map the maximum requested steer against speed with a smooth monotone curve. Start with a generous low-speed lock near 32°, then test representative points around 19° at 35 km/h, 9° at 70 km/h, 5.5° at 100 km/h, 3.7° at 150 km/h and 2.8° near 220 km/h. Check the curve for derivative discontinuities and the effect of braking while holding the stick. Rapidly increasing the cap during a stop can unexpectedly tighten the line. Rate-limit the change in target steering in actual angle units.
+
+At small radius use an adjustable fraction of geometric Ackermann steering. An ideal low-speed pair for radius R measured at the rear axle is `atan(L/(R − t/2))` on the inside and `atan(L/(R + t/2))` outside, with wheelbase L and front track t. For 10 m these are about 16.4° and 14.0°. Establish which wheel is inside from signed turn direction. Near zero steer use a continuous limit to keep the calculation finite. Compare parallel steer and partial Ackermann for front scrub, turning radius and steady grip. Race-car high-speed steering geometry need not follow the ideal low-speed construction exactly.
+
+### 14.3 Steering rates and emergency corrections
+
+Separate target generation from the rate at which the rack moves. Compare an exponential filter with exact discrete fraction `1 − exp(−h/τ)` to an angle-rate limiter. The first has a consistent time constant over changing frame intervals. The second directly limits how fast the front wheels can rotate. A combination can be useful if neither dominates the entire response. Start from a time constant near 60–90 ms in ordinary steering, then measure the full system delay. A 75 ms first-order response needs roughly 173 ms to reach 90% of its target before any additional delays.
+
+A countersteering request should be able to move quickly through centre. In a detected rear slide, widen the allowed angle toward the travel direction using measured body slip and bounded additional authority. Only do this when the player is actually asking for corrective steer. An aggressive ordinary-speed cap may otherwise leave the driver unable to align the front tires during a 12° body slide. Keep correction authority continuous while grip recovers. If the aid removes the extra angle instantaneously, a second unintended motion can follow.
+
+Record a step, a rapid reversal, a short correction, a sinusoidal sweep and a slow stick ramp at multiple speeds. Measure 10%, 50% and 90% response times, peak angle, neutral return error and the separation between requested and delivered steering. Then repeat inside a slide. The objective is easy placement during ordinary driving and enough immediate response to make the recovery window usable.
+
+### 14.4 Feedback and keyboard parity
+
+Use modest rumble for the onset of front scrub, a distinguishable driven-wheel spin cue and brief pulses linked to actual ABS intervention. Test what the connected controller and Unreal output path can reproduce. Do not assume independently addressable trigger motors. A single combined vibration signal should still be informative. Taper steady rumble during a long slide and preserve the transition cue on recovery. Cap the total strength and offer a simple disable option. Log requested amplitudes with their sources to diagnose constant vibration before testing on hardware.
+
+Keyboard input should pass through the same physical pedals and wheel model. Convert binary steer to an analog request with a controlled rise, quicker release and predictable tap response. A short key press should produce a small course correction. Holding a key should reach sufficient lock for a tight bend. Avoid pretending keyboard precision is the same as an analog trigger. Validate that the main circuit remains navigable and that keyboard reset, window focus loss and switching back to the controller cannot leave a pedal stuck.
+
+## 15. Assistance with clear limits
+
+### 15.1 Establish the unaided car first
+
+Keep a reference mode that disables traction intervention, electronic yaw aid, extra countersteer and ABS while retaining a defined steering input path. Track assists by state and actual applied intervention. If a disabled feature still changes torque, the comparison is invalid. Verify exact equality of its output and input for representative steps before enabling it in the default.
+
+In normal play use automatic gears, anti-lock braking, modest traction control and the calibrated steering response. Add a separate yaw aid only if recovery tests still fail with an otherwise credible vehicle. The decision should be based on the driver losing authority in documented situations. Broadly increasing angular damping can make slides look easier while also removing rapid turn-in, rotation during trail braking and the character of a rear-drive car.
+
+### 15.2 Traction control
+
+Use both driven wheel slip values, their loads, the current forward velocity and the available engine torque. A starting policy gives the driver full request through ordinary low-slip running. Above an upper threshold, reduce positive engine torque at a bounded rate. As slip returns below a lower threshold, restore torque more gradually. Reference the thresholds to the chosen tire peak. An initial dry exploration might begin intervention around +0.14 to +0.17 and release toward +0.09 to +0.11, depending on combined slip and the selected forgiveness.
+
+A nearly unloaded inside wheel should not reduce the whole car to idle. Weight the event by load and compare the other driven tire. A split-grip launch may benefit from a small wheel-specific brake and the differential. Account for that brake's heat or energy loss and expose it as a separate action. A programmed torque reduction should never increase engine torque above the driver's original positive request or interfere with the player's braking priority.
+
+During launch, use the low-speed state from chapter 9 and an explicit spin-speed limit with smooth transition into ratio regulation. Intervene when there is sustained driven-wheel excess, then recover without repeated surges. A ramp in trigger position should generate a generally predictable increase in acceleration up to the traction limit. Plot engine request, allowed torque, actual axle torque and both rear tire slips. A repeating sawtooth tied to the control update period suggests excessive gain, delay or insufficient separation between release and reapply thresholds.
+
+### 15.3 Optional yaw support
+
+A basic safety aid can compare measured motion to a conservative curvature estimate, available grip and body sideslip. Require persistence and an increasing adverse yaw trend before intervention. Give priority to restoring the player's control through a small reduction in excess drive torque. Only a later iteration should consider selective braking. Compute its desired yaw moment and choose a wheel with remaining capacity and the proper moment arm. Account for the deceleration cost and the interaction with ABS. Reject any intervention whose measured effect increases the unwanted yaw.
+
+As a first guardrail limit both duration and magnitude, taper on recovery and suppress ordinary corrective action during steady intentional countersteer unless the selected default explicitly protects against spins. Test a deliberate Scandinavian-style direction change, a slow hairpin, a fast lane change and the same maneuvers on split grip. False positives here may be more frustrating than a small amount of recoverable oversteer.
+
+## 16. Telemetry that explains a bad corner
+
+### 16.1 Record a causal sequence
+
+Give each run a short manifest containing the source revision, executable build, vehicle spec hash, track revision, surface-table revision, controller map, assist flags, simulation cadence, active world gravity, reset epoch, test name and initial state. Record actual start conditions alongside intended ones. A test specifying 100 km/h that actually began at 93 km/h cannot support a comparable stopping distance.
+
+For every vehicle step capture solver time and interval, input ID and age, raw steering, road-wheel target, delivered left/right angles, pedals, selected gear, engine rpm, requested and delivered torque, clutch state and assist authority. For the chassis include pose, body velocities, angular rates, derived accelerations, yaw and sideslip, centre-of-mass height, route progress, lateral route offset, current support count and collision flags.
+
+For each wheel include support ID, normal, contact position, surface mix, travel and rate, spring, damper and bar terms, normal force, longitudinal and lateral road velocities, angular velocity, slip speed, slip ratio, raw and effective lateral angle, normalized combined demand, peak capacities, actual forces, drive, brake and coupling torque, saturation and intervention flags. If storage becomes excessive, distinguish a compact always-on diagnostic stream from a full capture around a problem. Never omit the raw data required to recompute the reported metric.
+
+A useful starting memory estimate is 200 float values plus 64 bytes of IDs and flags per step. At 120 Hz that is roughly 104 kB per second and about 3.1 MB for a thirty-second ring, before padding and extra double-precision fields. Use a bounded producer queue, write data outside the solver and count dropped records. A missing row in an automated acceptance run should invalidate the relevant comparison.
+
+### 16.2 What to show the developer
+
+Provide three synchronized views. A top-down trajectory with a timestamp cursor shows where the complaint happened. A body plot shows steering, braking, throttle, yaw rate and sideslip. A wheel plot shows normal load, normalized demand, longitudinal slip, lateral angle, wheel speed and measured force. Provide a toggle for the selected axle and a force ellipse with the current contact point. Pair each force ellipse with the demand marker so a post-peak loss cannot be mistaken for unused capacity.
+
+Mark first saturation of a loaded tire, support loss, braking onset, brake release, shift start, TC action, maximum yaw acceleration and recovery. For a driver-reported bad exit save the preceding five seconds and the next three. Compare an earlier successful run using both time since throttle application and distance along the track. Time alignment helps investigate causality. Distance alignment helps investigate differences in placement.
+
+### 16.3 Root-cause examples
+
+If the rear steps out on a flat exit, inspect whether rear drive torque rose before slip increased. A drop in rear support one frame earlier points toward a seam or suspension problem. A sudden jump in delivered torque at constant pedal may instead be a gear or traction-control issue. If the first anomaly is lateral speed at one wheel, compare its basis and angular-velocity contribution. The first signal that changed unexpectedly is more informative than the largest later spike in yaw.
+
+If the car feels unresponsive on turn-in, compare input age, target rack angle, actual rack angle, front slip and front force. Correct angle with slow force growth implicates tire relaxation or low normal load. Rapid force growth with little yaw suggests inertia, damping or a conflicting axle response. A narrow line traced correctly in telemetry but perceived as slow may be a presentation issue. Mark it for camera review and leave the physical coefficients unchanged until the distinction is clear.

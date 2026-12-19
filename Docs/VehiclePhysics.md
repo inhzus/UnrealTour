@@ -157,7 +157,7 @@ Store a reset epoch with each command and output. A teleport must clear previous
 
 Use a single rigid sprung assembly with four massless vertical contacts and rotational wheel inertia for the first iteration. Its total translating mass includes the wheels. Wheel angular inertia is a distinct energy store that makes rotation cost torque. This approximation does not resolve wheel hop or unsprung vertical acceleration. Restrict bump and kerb claims accordingly. A physically detailed second stage could split out four unsprung masses if measurements show that contact over pavement features is the limiting problem.
 
-A uniform box with the current dimensions of roughly 4.36 × 1.92 × 0.66 m and a mass of 1,300 kg would have an ideal uniform-box yaw inertia of approximately `m(length² + width²)/12 = 2458 kg·m²`. This is a sanity estimate, not a measurement of either the actual game body or a GT car. Log the inertia returned by the solver after mass override and shape creation. Rotational response depends on the distribution of mass. Changing a decorative spoiler must not silently change the centre of gravity. Decouple collision proxies from visual geometry and recheck the actual inertia tensor when the proxy changes.
+A uniform box with the current dimensions of roughly 4.36 × 1.92 × 0.66 m and a mass of 1,300 kg would have an ideal uniform-box yaw inertia of approximately `m(length² + width²)/12 ≈ 2459 kg·m²`. This is a sanity estimate, not a measurement of either the actual game body or a GT car. Log the inertia returned by the solver after mass override and shape creation. Rotational response depends on the distribution of mass. Changing a decorative spoiler must not silently change the centre of gravity. Decouple collision proxies from visual geometry and recheck the actual inertia tensor when the proxy changes.
 
 ## 4. Time, execution and the Chaos boundary
 
@@ -418,7 +418,7 @@ For a uniformly loaded axle record front and rear summed side force and an axle 
 
 Use a flat rear-drive test corner and establish a repeatable entry at approximately 0.75–0.85 g. Apply the same steering and a sequence of trigger ramps over 0.3, 0.6 and 1.2 seconds. Include both increasing and decreasing torque. Disable traction control for the reference run. Observe the first driven tire reaching its peak, the change in rear side force, the shift of the force resultant relative to the mass centre and the time at which yaw accelerates.
 
-A useful estimate of the size of the effect comes from the earlier 824 N example. If each rear tire were to lose 824 N of lateral support at a lever arm of 1.30 m, the incremental yaw moment would be around 2,142 N·m. With an illustrative yaw inertia of 2,458 kg·m² this gives about 0.87 rad/s² extra yaw acceleration at that instant. Held for 0.25 seconds with all else fixed, the change in yaw rate would approach 12.5°/s. Actual forces and body motion change throughout that interval. The estimate shows why a quarter-second delay in controller response matters.
+A useful estimate of the size of the effect comes from the earlier 824 N example. If each rear tire were to lose 824 N of lateral support at a lever arm of 1.30 m, the incremental yaw moment would be around 2,142 N·m. With an illustrative yaw inertia of 2,459 kg·m² this gives about 0.87 rad/s² extra yaw acceleration at that instant. Held for 0.25 seconds with all else fixed, the change in yaw rate would approach 12.5°/s. Actual forces and body motion change throughout that interval. The estimate shows why a quarter-second delay in controller response matters.
 
 In the displayed chase view the player should see the relationship between the nose, road tangent and direction of travel. A camera that immediately locks to chassis yaw can mask the onset, while a camera that perfectly follows the path can conceal the driver's own correction. During development draw a short velocity arrow in a diagnostic replay, with the camera locked to its documented setting. Keep the diagnostic off in ordinary play. Evaluate any later camera changes against the same saved run so improved orientation does not get mistaken for improved grip.
 
@@ -492,7 +492,7 @@ The initial straight-line estimate for a stop from 100 km/h at constant 1.1 g is
 
 ### 12.2 ABS behavior
 
-For the accessible default use an individual wheel brake regulator. Its measured input should include signed longitudinal slip, angular deceleration, local speed, wheel support and current pressure. Use an apply, hold and release cycle with hysteresis. A candidate on dry asphalt might begin releasing at κ ≤ −0.14 and reapply above −0.08 during forward braking at normal speed, starting around a pure-slip peak of 0.11. Under combined cornering reduce the target to leave lateral capacity. Tune these numbers with the actual force model. [MathWorks' ABS example](https://uk.mathworks.com/help/simulink/slref/modeling-an-anti-lock-braking-system.html) is a useful reference for the role of slip feedback.
+For the accessible default use an individual wheel brake regulator. Its measured input should include signed longitudinal slip, angular deceleration, local speed, wheel support and current pressure. Use an apply, hold and release cycle with hysteresis. A candidate on dry asphalt might begin releasing at κ ≤ −0.14 and reapply above −0.08 during forward braking at normal speed, starting around a pure-slip peak of 0.11. Under combined cornering reduce the target to leave lateral capacity. Tune these numbers with the actual force model. [MathWorks' ABS example](https://www.mathworks.com/help/simulink/slref/modeling-an-anti-lock-braking-system.html) is a useful reference for the role of slip feedback.
 
 Allow the regulator to release faster than it rebuilds pressure, with bounded rates and an explicit update cadence. Disable normal regulation below a low-speed threshold and transition to the stationary brake hold. A lifting wheel may decelerate rapidly while transmitting almost no force. Prevent excessive release from continuing into touchdown. Test forward and reverse velocities at the level of the brake component even when reverse driving is not available in the UI.
 
@@ -589,3 +589,144 @@ Mark first saturation of a loaded tire, support loss, braking onset, brake relea
 If the rear steps out on a flat exit, inspect whether rear drive torque rose before slip increased. A drop in rear support one frame earlier points toward a seam or suspension problem. A sudden jump in delivered torque at constant pedal may instead be a gear or traction-control issue. If the first anomaly is lateral speed at one wheel, compare its basis and angular-velocity contribution. The first signal that changed unexpectedly is more informative than the largest later spike in yaw.
 
 If the car feels unresponsive on turn-in, compare input age, target rack angle, actual rack angle, front slip and front force. Correct angle with slow force growth implicates tire relaxation or low normal load. Rapid force growth with little yaw suggests inertia, damping or a conflicting axle response. A narrow line traced correctly in telemetry but perceived as slow may be a presentation issue. Mark it for camera review and leave the physical coefficients unchanged until the distinction is clear.
+
+## 17. Tests that isolate the first wrong force
+
+### 17.1 Preserve the current baseline
+
+Run `Build.cmd` followed by `Check.cmd -ExistingBuild` from the project root. The first builds the Development editor target. The second checks the existing module, runs the `UnrealTour.` automation group, looks for three named successes in `Saved/Logs/Automated.log` and launches a separate headless game. Keep those checks passing throughout the transition.
+
+| Existing check | What a pass establishes | What remains untested |
+| --- | --- | --- |
+| `UnrealTour.Drive.GripAndTiming` | Zero airborne force, one combined force bound and sign, lower grass grip, invalid then valid lap | Wheel dynamics, a continuous force curve and live lap behavior |
+| `UnrealTour.Track.Skidpad` | Grid orientation, initial travel direction and barrier geometry count | Support height and material beneath a moving wheel |
+| `UnrealTour.Vehicle.Geometry` | Procedural mesh checks including neutral tire height, wheelbase and track | Alignment through steer, bump and rebound |
+| `-TourSmoke` | After 4.5 s, four trace hits, X above 10 m, chassis Z within 5 cm of 50 cm and speed below 10 km/h | Peak speed, stopping distance, positive load at each hit and the path between start and finish |
+
+The smoke driver requests 60% throttle for the first 2.5 s, then full brake, with a constant 0.055 steering input. Its fixed 120 FPS launch cannot show how often tire forces update during a slow render frame. Preserve its log in `Saved/Logs/Smoke.log`. Add separate proposed tests under `UnrealTour.Drive.` and check for each expected success by name. Removing a test from discovery must fail the corresponding check.
+
+### 17.2 Fast tests without a scene
+
+Run these against the same C++ functions used in play. Use double precision for independent reference calculations. Begin with relative error of 10⁻⁵ for algebraic comparisons, with an absolute floor of 10⁻⁶ in the stated SI unit near zero. Use the separate integration tolerances below for accumulated motion. Report the exact failing inputs.
+
+| Proposed case | Input | Expected result |
+| --- | --- | --- |
+| `PatchBasis` | Flat, ±10° bank, 90° rotated body and a degenerate guide parallel to the normal | Valid axes are orthonormal and point the expected way. The degenerate case returns no tire force |
+| `ForceEnvelope` | Sweep zero, 1,600, 3,200, 4,800 and 8,000 N over both slip signs and surfaces. Include points just either side of the peak | Finite output, zero unsupported force, continuous peak, ellipse bound and mirrored signs. At the §7.3 mixed peak expect +2,572.8 and −3,430.4 N |
+| `SpinBalance` | Free wheel at 30 m/s, then the prescribed constant torques and force in §8.1 | Zero initial slip at 30/0.34 rad/s. The prescribed pulse adds 2 rad/s in 1/120 s |
+| `Hold` | Start at zero spin with a 500 N·m brake limit. Apply ±400 then ±600 N·m net external torque on a bench without ground contact | Hold exactly for the first pair. Accelerate in the applied direction under the remaining 100 N·m for the second |
+| `PairBalance` | Swap the fast wheel in §11.3 and swap the compressed side in §6.4 | Transfer reverses, shaft torque sum stays fixed, coupling loses 1,500 W in either case and the bar adds zero net axle load |
+| `Reset` | Inject a previous-epoch command and pose after a spin and reset | First eligible state matches a fresh grid start. No stale command, assist, wheel angle or road history survives. Best lap survives |
+
+Test the sign of contact work on a stationary road with the instantaneous law. Combined power delivered to chassis and wheel is `Fx (u − Rω) + Fy v`. It must be non-positive. An elastic contact can return stored energy briefly. For that case include the change in stored energy over a closed cycle before judging the sign. Keep the brake and differential work separate so one excessive loss cannot disguise another source of energy.
+
+### 17.3 Numerical reference for the wheel
+
+Clamp hub speed at 10 and 30 m/s in separate runs. Start at free rolling, 3,200 N load, zero lateral slip and no losses. Ramp drive torque from zero to 1,800 N·m in one second, hold for 0.25 s, then ramp down over one second. The peak opposing road torque is about 1,458 N·m. During the hold the wheel must accelerate by at least `(1800 − 0.34 × 4288) / 1.5 ≈ 228 rad/s²`. Start again from free rolling, ramp brake torque to 1,800 N·m in one second, hold for 0.25 s, then release in one step. Check the moving and stationary branches separately.
+
+Use an independent fine integration of the same force law at 1/3,840 s and halve that interval again. Compare integrated longitudinal impulse and final spin. Require the reference pair to agree within 0.1% using floors of 1 N·s and 1 rad/s in the relative-error denominators. Refine again if necessary. Compare production against the converged reference with a provisional 1% limit and a one-vehicle-step tolerance for peak crossing and lock. Split intervals at commanded events. Save residuals, branch choices and subdivision counts. Any exhausted solve budget fails this test.
+
+## 18. Replay and handling acceptance
+
+### 18.1 Make the comparison reproducible
+
+A run consists of the §16 manifest, an initial state, a time-ordered command file, a step trace and a summary of measured outcomes. Write each to a unique directory under a proposed `Saved/VehicleRuns/` path. Keep short approved inputs and expected metrics under source control. Long traces belong with the build artifacts. Include units, wheel order (front left, front right, rear left, rear right) and schema version. Reject incompatible captures before computing differences.
+
+For a pure model test replay the recorded body and contact samples to isolate a calculation. For a trajectory test replay **only the commands** and let Chaos and the road provider generate every subsequent body and contact sample. Feeding a recorded body back into the latter test would hide errors in force application. Preload the commands before the first step and use a common simulation clock. Test live controller sampling separately.
+
+Settle on a dry plane for two seconds before a stationary trial. For a moving start initialize the wheels to their local rolling speeds, align the driveline and allow a lead-in until the measured speed is within 0.5 km/h of target. Record the state at the start line. If a full solver snapshot cannot be restored faithfully, rerun the common lead-in and verify matching pose, velocity, loads and slip before branching.
+
+### 18.2 The minimum driving suite
+
+| Fixture | Repeatable action | Proposed acceptance |
+| --- | --- | --- |
+| Static and grade | Settle on level ground, then test both signs of an 8% grade with brake held and released | Each settled axle within 1% of §6.1 using measured gravity. Less than 5 cm drift in 10 s under brake. Roll downhill after release |
+| Launch and coast | Ramp each §9.3 pedal request over 1 s, hold for 2 s, then disengage drive on a level straight | No reverse launch. Driven overspeed appears under excess torque with aids off. Total mechanical energy decreases on a dissipative coast |
+| Stop and steer | From 100 km/h apply full brake on the straight. Repeat with a 1° road-wheel step for 0.3 s starting 0.5 s into braking | Unaided lock and release visible. With ABS, no sustained lock over 0.1 s above 10 m/s and a yaw response toward the steer request |
+| Split grip | Brake from 80 km/h with the right pair on grass, then mirror the materials. Disable yaw support | Larger initial braking force on asphalt. Initial yaw toward asphalt in each run. No change to grip from toggling the lap-valid flag alone |
+| Circle | Hold 100 m radius both ways at 60, 80, 100 and 110 km/h using a bounded steering driver | Record mean rack angle, axle loads and lateral acceleration over 3 s of settled running. Mirrored steering magnitudes within 3% on a symmetric setup. Report an unreachable radius explicitly |
+| Entry and exit | Use the 70 m bend at 90 and 105 km/h with the same steer tape, then perform the separate powered exit below | Higher entry speed produces greater outward error at the same arc station. A timely partial lift and correction improves the powered exit |
+| Seam and lift | Cross a flat join at 50 m/s at four offsets a quarter step apart, then traverse a deliberate gap | Flat join error below 1 mm with no false lift. In the gap all unsupported forces vanish and spin remains live. No stale damper impulse on return |
+
+A split-grip test is possible even on the current skidpad. Place the chassis at (0 m, −106.9 m) heading +X. With the stated track width, the left hubs are at Y = −107.72 m and the right hubs at −106.08 m. Including their X offsets, both left tires are outside the 107.5 m outer radius while both right tires and the chassis centre remain on asphalt. Check the initial four material IDs and lap flag there. Use a straight surface split for the full stop so road curvature cannot move the remaining tires onto grass.
+
+For stopping distance, integrate horizontal path length from first brake command to the first speed below 0.5 m/s sustained for 0.5 s. Use the start of that dwell as the endpoint. Also report distance from 10% of full requested brake torque and speed at that threshold. Compare like starting speeds. The constant-deceleration example in §12.1 is a scale check.
+
+For the exit use 84 km/h on the 70 m arc, about 0.79 g. Settle the turn, freeze the steering request and ramp toward full power over 0.6 s. Use direct axle torque in P0 and a fixed gear once the drivetrain exists. Mark the first rear tire carrying at least 20% of static corner load with normalized demand at or above one for two consecutive steps. Verify positive driven slip and growing excess yaw. A missing event means the fixture did not exercise recovery. Calibrate the initial pedal and torque limit or gear once with assists off, then freeze the inputs.
+
+Branch as in §10.4. Start the moderate correction 200 ms after the marker, halve the pedal request and steer toward travel over 0.15 s, then unwind as sideslip returns. Save the actual input sequence. Compare peak sideslip, secondary peak, time to settle and edge margin against the uncorrected run and the §10.4 targets. Repeat with the default assists using the same command times. If traction control prevents onset, report prevention separately from a successful catch.
+
+### 18.3 Separate frame pacing from integration error
+
+1. Run each straight and stable corner tape three times at fixed 120 Hz physics and 60 FPS presentation. Check reset state, command IDs, step counts and within-condition spread first.
+2. Keep physics at 120 Hz and repeat with presentation capped at 30, 60 and 120 FPS. Log achieved pacing. Over the first five seconds of stable motion aim for maximum horizontal separation below 0.10 m, wrapped heading difference below 0.5° and speed difference below 0.2 m/s at equal solver times.
+3. Hold presentation fixed and compare 60, 120 and 240 Hz physics at common timestamps. Use 240 Hz as a comparison, subject to further refinement if needed. Aim for 120 Hz stopping distance within 1% and settled circle steer within 3% of the reference. For a spin compare onset, peak and recovery classification. A small timing shift can dominate final position after a spin.
+4. Repeat the §4.3 stalls separately. Fail on duplicate button edges, stale throttle after device loss, unreported time loss or a personal best accepted during lost simulation time. Record degraded timing separately from steady pacing.
+
+Use the worst run for the gate and report the median alongside it. On failure save the first divergent step and the preceding second of data. Check command selection, contact identity, wheel reaction and body response in that order before adjusting tolerances.
+
+## 19. Driver review and cost on the target PC
+
+### 19.1 Can a driver tell what happened?
+
+Give each tester a familiarization lap, then three attempts per profile in alternating order. Use one Xbox pad, the same camera, the same car and the same dry route. Hide the profile name and the engineering overlay. Compare two builds that differ in one control or assist setting. Include a driver who is learning the route and one who can repeat the reference line. Record attempts individually. A small playtest can expose a failure without establishing a population preference.
+
+Ask the driver to place the outside wheels near a marker, release the brake into the bend and add power on exit. Immediately after each attempt ask which end lost grip first, what correction they made and whether the car responded in time. Match the answer to the first loaded tire over peak, steering reversal, pedal release and yaw trace. Count clean exits, unintended steering reversals and missed markers. If a driver describes a late correction, compare command age, delivered angle and force onset before changing the steering map.
+
+For approval, have each tester demonstrate a clean conservative entry, recognize a deliberate front push and recover a moderate exit slide twice in three attempts on the default profile. Verify that reduced assistance still permits a costly mistake. Retain a short keyboard run covering a tap, held turn, full brake, reset and focus loss. A stuck pedal, a reset that starts with residual torque or loss of steering during a shift blocks the change.
+
+### 19.2 Match visible wheels to the trace
+
+Run the game with `-TourPhoto` on the real RHI. At this revision it takes a chase shot and an inspection shot under `Saved/Screenshots/` and exits. Check neutral ride height, tire contact and visible alignment. The photo sequence supplies no scripted throttle or brake. Add separate moving captures for a locked front, a spinning rear, a loaded outside wheel and landing after a crest. Match the wheel angle change to the integral of spin between the two **presentation** samples. Account for interpolation and angle wrap. Inspect slow motion before diagnosing reversed rotation from a pair of still frames.
+
+### 19.3 Profile the vehicle separately from the scene
+
+Use the same resolution, renderer settings, camera path and frame cap on the RTX 5070 Ti machine. Record CPU, GPU, build configuration and achieved frame times. Warm up the course, then collect three 60 s runs each of the prototype, the candidate with ordinary telemetry and the candidate with full capture. Include an edge crossing, a low-speed stop and a powered exit. Use uncapped timing for a separate throughput measurement if the cap masks differences.
+
+Measure median, 95th and 99th percentile CPU time per physics step for contact search, suspension, wheel solve, assists and publication. Also report total game, render and GPU frame times, callback count, solver backlog, query count, maximum subdivisions and dropped rows. Four steps in a slow frame can turn 0.5 ms per step into 2 ms of work. Report the actual per-frame sum and any waits on the critical path.
+
+Start with the §4.4 target of 0.5 ms at the 99th percentile for one car including road queries and ordinary telemetry. Require zero missing steps or trace rows in acceptance runs. If the budget fails, use the trace to identify the largest contributor. Cache neighboring strips, restrict shoulder sampling to boundaries or move formatting off the solver as appropriate. Rerun the same tapes after each change. Accept a lower cadence only if the trajectory and recovery gates still pass.
+
+## 20. Integration and release decisions
+
+### 20.1 Keep a single force owner during migration
+
+Leave the existing model as the default during development. Select the candidate at session start with a development-only option. Record the selected model and version in every run. A comparison run may calculate the other model from read-only samples, but only the selected model may submit forces. Record the number of submissions per body and step. Running both support loops would double the effective spring preload.
+
+| Boundary at the reviewed revision | First implementation change | Keep working throughout |
+| --- | --- | --- |
+| `TourMode.cpp` and `TourMode.h` | Split command sampling and presentation from force submission in `ATourDriver::Tick`. Route reset through one epoch change | Grid, inspection, controller and keyboard bindings, lap validity and best time |
+| `TourDrive.h` | Keep the prototype force function for comparison. Place the new value types, math and tests under a proposed `Source/UnrealTour/Drive/` directory | Existing grip tests and `FLap` behavior |
+| `Track/TourTrack.h` | Snapshot the skidpad dimensions and ground bounds into immutable road data. Agree strip format with the course owner before adding a second provider | Existing geometry, collision and race timing |
+| `Vehicle/TourCarBody.cpp` | Feed `SetWheelPose` steer degrees, integrated spin degrees and vertical offset in cm from one published snapshot | Four-wheel order, neutral pose and brake lights |
+| `Check.cmd` | Once new cases exist, require named successes and a separate candidate smoke result | Prototype checks during migration and a nonzero exit on regression |
+
+Prove the callback first in an isolated test world. A change to the world physics clock can affect the prototype even when the candidate is disabled. Have the lead review any project-wide setting separately. Record and restore the original scheduling mode for baseline comparisons. On a course with a different timing or road API, adapt only the provider and session boundary before reusing the tests.
+
+### 20.2 Decide when to switch
+
+Keep the prototype selectable until the candidate passes the fast tests, the driving suite, controller review and performance comparison. Archive the last known good build, spec and command tapes together. At the switch rerun both the normal startup path and the explicit comparison path. Mark scores with the model revision so different handling rules need not compete for a best time.
+
+If a callback outlives a pawn, a solver produces a non-finite value, a wheel applies unsupported traction or timing data is lost, fail the affected run and preserve its last valid samples. Stop the trial safely. Return to the approved model on a fresh session and restore the matching scheduler. Swapping force laws in the middle of a corner would invalidate both the replay and the lap.
+
+## 21. Prioritized implementation plan
+
+**Schedule P0 first.** Its deliverable is a drivable, opt-in skidpad car with measurable wheelspin, brake lock and recovery. Scale the trigger linearly to a provisional 3,600 N·m maximum rear axle torque with equal split, direct bounded brakes and the existing steering map for this milestone. This keeps the first decision independent of engine tuning, automatic shifts and assistance.
+
+Estimates are engineering days including implementation, tests and one review pass. They assume one physics engineer working sequentially, access to the target PC and short reviews by the named collaborators. They exclude new course construction and time to resolve engine defects. Each row is a separate reviewable change. All changes retain the existing build and check sequence.
+
+| Priority and ID | Days | Depends on | Work and review owner | Evidence required to close |
+| --- | ---: | --- | --- | --- |
+| P0 A | 1–2 | None | Physics records the prototype smoke run, defines SI types, wheel order, commands and trace schema | Baseline logs, replayable inputs, manifest and neutral pose check |
+| P0 B | 2–3 | A | Physics and lead prove the Chaos hook, timing, unit conversion, reset and teardown in a test world | 1 m/s force test, signed offset moment, step histogram at three frame caps and 100 resets without a leaked callback |
+| P0 C | 2–3 | A | Physics implements the §7 force law and §8 bounded wheel solve in isolation | Envelope, work sign and torque sweep pass §17 including convergence at both speeds |
+| P0 D | 2–3 | B | Physics implements four contacts, support and damping using the flat provider. Track and vehicle owners review dimensions | Static axle loads, bank basis, per-wheel material selection, lift and seam tests |
+| P0 E | 3–4 | C, D | Physics connects wheel reaction, low-speed hold, direct torques and published poses behind the development switch | Launch, grade, lock and release, split-grip yaw, fixed-rate replay and an unaided powered exit with two distinct corrections |
+| P1 F | 2–3 | E | Physics adds engine, clutch, six ratios and shift logic, then compares open and limited-slip drive | Power and shaft audit, downshift limit, no shift hunting and mirrored differential tests |
+| P1 G | 2–3 | F | Physics calibrates axle rates, bar balance, brake bias, drag and downforce in that order | Settled circle, load transfer, straight stop and coast traces with assists off |
+| P1 H | 2–3 | G | Physics and input reviewer calibrate the pad and keyboard, then add ABS and traction control independently | Disabled-path equality, steer under braking, 200 ms recovery comparison and device-loss test |
+| P1 I | 2–3 | H | Physics and lead run the full matrix, driver review, real-RHI comparison and rollback rehearsal | §§18–20 evidence attached to the decision to enable the candidate by default |
+
+**Review dates in engineering days.** Reserve 10–15 days for A–E and a further 8–12 days for F–I, giving 18–27 days to a default-switch decision. Review B on day 3–5 before committing to a project-wide physics clock. If B fails, continue C independently and time-box a synchronous hook experiment before revising D. With another engineer C can run alongside B. At E, stop and diagnose any failure to distinguish power-on spin from brake lock before booking drivetrain tuning.
+
+**P2 follows measured needs.** If the release course already uses elevation or kerbs, schedule the strip provider and swept footprint after D and require the seam and crest tests on that course before I. Allow 3–5 additional days once the track data contract is available. Otherwise retain the skidpad for approval and defer that work. Budget 1–2 days for rumble after H if hardware review finds weak cues. Revisit yaw assistance only after a recorded failed recovery with adequate steering authority. Defer unsprung masses and tire temperature until a repeatable test identifies a limitation of the simpler model.

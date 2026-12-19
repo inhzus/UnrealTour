@@ -287,3 +287,123 @@ At 1 g braking the idealized frontward transfer is `1300 × 9.81 × 0.50 / 2.70 
 
 Use a straight, flat, high-grip braking fixture. Establish constant deceleration long enough for the initial pitch oscillation to settle. Check that measured axle normal sums are close to the total weight plus aero and any small vertical acceleration term. Compute the restoring pitch moment about the actual centre of mass. Large imbalance without angular acceleration suggests a hidden constraint or incorrectly counted torque. Run an equivalent acceleration pulse to verify the direction reverses. This catches a common failure where visual dive looks believable while tire forces still use resting load.
 
+
+## 7. The tire model that gives the trigger meaning
+
+### 7.1 Make wheel rotation a physical state
+
+Store signed angular speed `ω` in rad/s for every wheel. At the rolling radius `R` the forward equivalent tread speed is `Rω`. If the contact frame projects the wheel-centre motion onto the road as speed `u`, the difference `Rω − u` measures longitudinal slip speed. A driven tire spinning faster than a free-rolling tire develops a forward road force. A wheel slowed by the brake develops a rearward road force while the car travels forward. The force also acts on the rotating tire with a torque that tends to reduce that mismatch.
+
+For forward rolling at ordinary speed define dimensionless slip `κ = (Rω − u) / |u|`. At 30 m/s a free 0.34 m wheel rotates at approximately 88.24 rad/s or 843 rpm. Increasing it to 97.06 rad/s produces roughly 10% positive slip. A stationary wheel on the same moving car has slip −1. When the car itself is stationary this definition is singular. Chapter 9 specifies a separate low-speed treatment. Use a signed velocity difference in the numerator and a positive denominator to preserve consistent reverse traction signs even before reverse gear is exposed to the player.
+
+Keep the lateral definition independent of wheel spin. Let `v` denote projected wheel-right speed. Define the effective rolling angle as `α = atan2(v, |u|)` in radians for ordinary running. It describes the relative motion at the tire. A leftward correction can reduce this angle even while the body still points well away from its path. Body sideslip and wheel slip angle serve different diagnostic purposes. A front wheel pointed directly into the vehicle's direction of travel may have very little local lateral slip while its steering angle relative to the body is large.
+
+[The MathWorks tire-road interaction reference](https://www.mathworks.com/help/sdl/ref/tireroadinteractionmagicformula.html) provides useful comparisons for slip definitions and low-speed handling. Record our particular convention in replay headers. Changing a denominator can alter reported peak slip even if the observed wheel and road speeds do not change. Store both speeds so old captures remain interpretable.
+
+### 7.2 Define a force law the team can calibrate
+
+Begin with an intentionally compact, brush-inspired analytic response. It should capture a nearly linear low-slip range, saturation, a smooth peak, a declining branch and a bounded sliding plateau. Its role is to produce understandable, adjustable response for the fictional car. Detailed motorsport fidelity requires tire measurements we do not possess. A more complicated model with guessed parameters could leave those same uncertainties harder to diagnose.
+
+At any instant choose positive peak capacities `Dx` and `Dy` from the actual normal load, the reference coefficients and the surface. One candidate for the normal-load term is
+
+```text
+loadFactor = clamp(1 − sensitivity × (Fz / Fref − 1), minimum, maximum)
+Dx = Fz × muX × surfaceX × loadFactor
+Dy = Fz × muY × surfaceY × loadFactor
+```
+
+Use a smooth roll-off near extremes if the hard bounds become visible in telemetry. Return zero force at zero load before any division. For an initial comparison try `Fref = 3200 N`, sensitivity 0.09 and bounds 0.73 to 1.1, retaining the first prototype's approximate scale. Let the two peak coefficients start equal at 1.34 to isolate the change in response. Later distinguish longitudinal and lateral grip only if the braking and circle data require it.
+
+Check the load curve with a concrete pair. Two equally loaded tires at 3,200 N produce a combined nominal peak of 8,576 N. Splitting that same 6,400 N across 4,800 and 1,600 N gives factors 0.955 and 1.045. The respective peaks are about 6,143 and 2,240 N, totaling 8,383 N. The pair lost about 193 N, roughly 2.25%. This example describes isolated peak capacity. The actual car may use different slips at the two contacts. Its observed lateral force can be lower for several reasons.
+
+### 7.3 An explicit combined-slip equation
+
+Define scale parameters `κp` for longitudinal peak slip and `αp` for lateral peak angle. Try `κp = 0.11` and `αp = 0.125 rad` for the first reference sweep. These are tunable starting values. Preserve the value in radians rather than storing a mix of degrees and radians. Let `qx = κ / κp`, `qy = −α / αp` and `r = sqrt(qx² + qy²)`. The negative sign on the lateral demand causes the force to oppose rightward motion. Use a single normalized shape `g(r)`.
+
+```text
+r ≤ 1        g = 1 − (1 − r)³
+r > 1        z = (r − 1) / width
+             g = sliding + (1 − sliding) / (1 + z²)
+
+r > epsilon  Fx = Dx × g × qx / r
+             Fy = Dy × g × qy / r
+near zero    Fx ≈ 3 Dx × qx
+             Fy ≈ 3 Dy × qy
+```
+
+The branches meet at 1 with zero first derivative. Start a dry test with `sliding = 0.82` and `width = 0.8`. Greater width keeps the tire near peak longer before the sliding branch falls appreciably. A higher sliding fraction increases the residual force during a developed slide. Decreasing either parameter too far can make entry into a slide abrupt. Test their effects separately. If the linear initial slope proves too steep, introduce an independent stiffness control with a monotonic cubic interpolation and retest stability.
+
+This is one compact design, not a formal reproduction of the complete Fiala or Pacejka equations. It has a useful algebraic property. For positive capacities, `(Fx/Dx)² + (Fy/Dy)² = g² ≤ 1` up to numerical tolerance. It makes the force ellipse testable from a telemetry row. It does not account for all differences between combined braking and traction observed in measured tires. If the law cannot reproduce the selected balance across both cases, replace only the force function behind a stable interface. [MathWorks' combined-slip wheel description](https://www.mathworks.com/help/vdynblks/ref/combinedslipwheel2dof.html) illustrates a more elaborate alternative and the additional calibration information required.
+
+A numerical example clarifies why this construction matters. With one 3,200 N tire on our reference asphalt and demand `qx = 0.6, qy = −0.8`, the tire sits at its normalized peak. It can produce roughly +2,573 N drive and −3,430 N lateral force. At the same lateral slip with very little longitudinal slip, the tire could make approximately −4,254 N laterally. Adding throttle can therefore release around 824 N of lateral support at this one wheel even without a significant change in steering. That is the connection the player should discover through practice.
+
+### 7.4 Transient response without hiding instability
+
+A real contact needs distance to establish its deformation. In the game a useful first approximation is a first-order response in travelled distance for the lateral state. With relaxation length `Lα`, update the effective slip using a fraction `1 − exp(−|u| h / Lα)` of the difference to the kinematic value. A nominal 0.45 m at 30 m/s corresponds to a 15 ms time constant. The 120 Hz update would close about 43% of the difference in one step. At 10 m/s the same tire takes three times as long. These are illustrative parameters to evaluate alongside the controller filter.
+
+Use an instantaneous rolling longitudinal law with the stable wheel solve in chapter 8 first. Add a separate longitudinal deformation state only when a test demonstrates that spin-up or lock recovery is too abrupt. Any such state becomes part of the numerical stability problem. Filtering both contact force and slip and then smoothing chassis motion can create three hidden delays at once. A driver correcting a slide will feel the sum of the delays. Instrument the raw slip, filtered slip, force and resultant yaw separately.
+
+At loss of support discard stale force and transition transient variables toward a relaxed state. Recontact after a jump should respond to current tread and ground speeds. Carrying a loaded tire's previous force through the air creates an artificial steering impulse. If load changes across a short kerb gap, define the continuity rule with time and distance limits and compare sudden recontact to a deliberately sustained airborne condition.
+
+## 8. A stable wheel and torque solve
+
+### 8.1 Account for where the torque went
+
+For a forward-rotating wheel with inertia `I` use the torque balance
+
+```text
+I × dω/dt = Tdrive + Tcoupling − Tbrake_signed − Trolling_signed − R × Fx
+```
+
+Here `Fx` is the road force on the vehicle along the wheel's forward direction. Braking torque opposes angular velocity or the impending motion at rest. The reaction from a positive drive force slows the driven wheel. At a rolling non-driven wheel under braking, `Fx` is normally negative and its reaction helps keep the wheel spinning. These signs are essential. A wrong sign can cause runaway angular velocity or create energy on a coasting tire.
+
+Take a wheel with inertia 1.5 kg·m², tire radius 0.34 m, delivered driving torque 1,400 N·m, road force 3,000 N and opposing losses of 20 N·m. Net torque is 360 N·m and angular acceleration is 240 rad/s². Held for one 120 Hz step, those values would add 2 rad/s, equivalent to 0.68 m/s at the tread. The next force evaluation must see that changed slip. At the example's road speed of 30 m/s that would change the slip ratio by about 0.023 if road speed were held fixed. It is a large fraction of the illustrative peak. This is why a naive discrete update can noticeably oscillate.
+
+Compute wheel angle from integrated angular speed, preferably with the mean of the old and new velocities within each interval. The renderer can wrap the angle after integration. Preserve a continuous representation for interpolation across a wrap. In a locked-wheel slide the vehicle may travel a considerable distance with little visible wheel rotation. When the throttle spins the rear wheels, their rotation must visibly differ from the free front wheels. A graphic effect that always obeys road speed cannot communicate these events.
+
+### 8.2 Estimate stiffness before choosing an integrator
+
+The proposed longitudinal low-slip slope near zero at the reference load is about `3 × 4288 / 0.11 = 116945 N` per unit slip. With a frozen hub speed the approximate wheel relaxation rate from the road reaction is `λ = R² Cκ / (I |u|)`. With the example inertia and radius, at 30 m/s this is about 300 per second. Forward Euler for a decaying scalar state is stable only when `0 < hλ < 2`. At 120 Hz the product here is roughly 2.5. At 10 m/s it rises to about 7.5. Coupling to the body and an evolving contact can change the exact values. This simple calculation already rules out trusting a single explicit wheel update across the whole speed range.
+
+An easy mistake is to add wheel damping until this oscillation vanishes. That can hide the instability while severely distorting free rotation and braking. Instead compare an implicit numerical solve against a fine-step reference on an isolated wheel. A bounded internal subdivision is also possible, but near zero speed the denominator must still be treated separately. Do not let an unbounded loop consume the frame when a car comes to rest.
+
+### 8.3 Recommended numerical procedure
+
+For the first rolling branch, hold the hub input, normal load, steering angle and effective lateral slip constant within one short local subinterval. Solve for a new angular velocity `w` satisfying
+
+```text
+H(w) = I (w − ω_old) − h [Tnet − R Fx(w)] = 0
+```
+
+With fixed applied torque and a known force bound `Dx`, the solution must lie between `ω_old + h(Tnet − R Dx)/I` and `ω_old + h(Tnet + R Dx)/I`. This is a useful bracket for the signed moving branch. Split positive and negative branches when the friction brake may arrest rotation. At zero rotation test whether a feasible holding brake exists. Include any speed-dependent torque in the residual or bound it conservatively. An implicit calculation that inserts a spurious brake torque when the wheel changes sign will still chatter.
+
+Near the linear branch a derivative-based prediction provides a good initial estimate. Permit a Newton step only when its slope is usable and the resulting velocity remains in the valid local bracket. Fall back to bisection or safeguarded secant iterations. The descending force branch can make the residual non-monotone. A sign-changing bracket alone gives no guarantee of choosing the physically continuous solution when several roots exist. Detect a slope reversal or an implausible branch jump, reduce the subinterval and select the solution connected to the previous state. Use a predefined upper bound on subdivisions and report failures with the input state.
+
+Test a quasi-static torque sweep increasing from free rolling through peak into wheelspin and decreasing toward rolling again. Compare the fine-step reference, the safeguarded result and the branch history. An apparent hysteresis loop might arise from the integration method rather than from the modeled system. Plot the wheel acceleration and residual as well as force. Hold the driving torque briefly above peak road resistance. The wheel must be able to accelerate beyond peak slip. A solver that always finds a convenient low-slip equilibrium can behave like an invisible traction controller.
+
+Accumulate the road reaction over every local subdivision and apply the area-weighted mean force to the chassis over the enclosing physics interval. Close the torque balance by using the same tire force in both the wheel solve and the submitted chassis force. Avoid using the final subinterval's force as though it had acted over the entire duration. The difference is especially visible during rapid release of a locked wheel.
+
+## 9. Crawling, stopping and restarting
+
+### 9.1 Replace the broad speed floor with an explicit regime
+
+A rolling-slip denominator near zero creates a badly conditioned calculation. A large denominator floor sidesteps the singularity by changing how the car feels at all low speeds. Use a bounded low-speed branch based on relative contact velocity and the ability of the tires to hold. Blend to the rolling model over a narrow, measured band. An initial experiment could use predominantly low-speed behavior below 0.6 m/s and full rolling behavior beyond 2.0 m/s. Vary the band against launch and deceleration tests.
+
+A stationary burnout has a low hub speed and high wheel tread speed. Give the transition a second criterion based on circumferential speed so that high slip at a stationary hub reaches the sliding limit. Conversely, a locked wheel with zero spin on a fast-moving car must remain in the rolling/sliding branch. A single condition such as wheel rpm below a threshold cannot distinguish the two cases. Inspect the transition from both directions at several acceleration rates and check that force changes continuously.
+
+### 9.2 A bounded low-speed contact
+
+One candidate is a tangential elastic displacement state per wheel, updated from the relative speed between the bottom of the tire and the supporting road. Accumulate displacement in a persistent local tangent frame. Compute a restoring reaction from elastic distortion with a dissipative component. Project that force onto the same load-dependent ellipse as the rolling model. If it saturates, limit or back-calculate the stored distortion to represent sliding. Letting distortion grow without bound would create a long, unrealistic pull when the driver lets go.
+
+Transform the previous tangent state into the new contact basis as the wheels steer. Spinning the steering at a standstill should not manufacture a large lateral launch. A short stationary scrub may occur in more sophisticated models. Keep the initial effect bounded and monitor contact work. Clear or dissipate this state across a true support discontinuity, at reset and on very large changes in surface orientation.
+
+An alternative is a constrained impulse that attempts to cancel relative tangential velocity over the step, limited by available grip and accounting for both the chassis effective mass and wheel inertia. This approach can hold on a slope with little drift but requires careful coupling among four simultaneous contacts. Applying four independent impulses sized to stop the entire car will overshoot. Compare one approach at a time against the same incline, coast and launch fixtures. Select the displacement model first if it proves stable and the implementation remains small.
+
+### 9.3 Brake hold and release tests
+
+With a requested brake torque limit `B` evaluate the torque required to keep a near-zero wheel at rest. If the required reaction lies within `[−B, B]`, solve for that reaction and keep the angular velocity at zero. If the required torque exceeds capacity, apply the limiting reaction in the opposing direction and allow motion. This rule should work under engine torque, on a grade and during a slow rollback. Do not reverse the sign of the wheel merely because a discrete brake pulse was numerically larger than its remaining momentum.
+
+A stopped 1,300 kg car on an 8% grade sees about 1,017 N of downhill gravity along the slope. The four tires and applied brakes must collectively react that demand. Compare the predicted holding force with measured drift. A first test allows less than 5 cm motion over ten seconds at a sufficient brake command on dry asphalt. With the brakes and throttle released and no automatic hill hold, the car should begin to roll in the correct direction. Releasing the brake must not trigger a stored spring impulse larger than the available grip.
+
+For a clean launch, initialize the engine at idle, a working clutch strategy, zero wheel spin and a relaxed contact. Run trigger ramps to 10%, 30%, 60% and full travel. Measure the time until first motion, peak wheel slip, acceleration ripple, any unintended backward travel and whether the tires return to rolling when the throttle is lifted. A mild launch should feel smooth. A full launch with traction control disabled should expose the actual available torque and traction balance. Reset and repeat after an intentional spin to verify that no previous slip state contaminates the start.
+

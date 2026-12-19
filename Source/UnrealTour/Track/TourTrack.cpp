@@ -95,12 +95,20 @@ void ATourTrack::PostInitializeComponents()
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-    FBatch Road, Rails, Trim, Windows;
-    Pave(Course,Road,Rails,Trim);
+    FBatch Road, Rails, Trim, Windows, Land, Fence;
+    Pave(Course,Road,Rails,Trim,Land,Fence);
     Venue(Trim,Windows);
     FBatch Groves;
-    Scenery(Course,Road,Groves);
-    Road.Publish(LandscapeMesh,false);
+    Scenery(Course,Land,Groves);
+    Land.Publish(LandscapeMesh,false);
+    Road.Publish(LandscapeMesh,false,4);
+    auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
+    LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
+    if (auto* Mesh=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_DebrisFence.M_DebrisFence")))
+    {
+        Fence.Publish(LandscapeMesh,false,5);
+        LandscapeMesh->SetMaterial(5,Mesh);
+    }
     Rails.Publish(Guardrails,true);
     Trim.Publish(LandscapeMesh,false,1);
     Windows.Publish(LandscapeMesh,false,2);
@@ -147,8 +155,20 @@ bool FTourCircuitTest::RunTest(const FString&)
             return false;
         }
     }
-    FBatch Road, Rails, Trim;
-    Pave(Course,Road,Rails,Trim);
+    FBatch Road, Rails, Trim, Land, Fence;
+    Pave(Course,Road,Rails,Trim,Land,Fence);
+    TestEqual(TEXT("Road texture coordinates"),Road.UVs.Num(),Road.Points.Num());
+    TestEqual(TEXT("Racing line coordinates"),Road.UV1.Num(),Road.Points.Num());
+    TestEqual(TEXT("Fence texture coordinates"),Fence.UVs.Num(),Fence.Points.Num());
+    for (int32 K=0; K<Road.Points.Num(); ++K)
+    {
+        const FVector& N=Road.Normals[K];
+        if (!N.IsNormalized() || N.Z<.90 || FMath::Abs(N | Road.Tangents[K].TangentX)>.001)
+        {
+            AddError(FString::Printf(TEXT("Bad road normal or tangent at %d"),K));
+            return false;
+        }
+    }
     // Each side uses one track-facing panel and one cap per interval.
     TestEqual(TEXT("Two complete barriers"),Rails.Points.Num(),Samples*2*2*4);
     for (int32 Side : {0,1})
@@ -159,7 +179,8 @@ bool FTourCircuitTest::RunTest(const FString&)
             const FVector End=Rails.Points[Here+1-Side];
             const FVector Start=Rails.Points[Next+Side];
             const FVector ToRoad=Course.At(I+1)-End;
-            if (!End.Equals(Start) || ToRoad.Size2D()<=Edge || (ToRoad | Rails.Normals[Here])<=0)
+            if (!End.Equals(Start) || ToRoad.Size2D()<=Edge || (ToRoad | Rails.Normals[Here])<=0 ||
+                !Rails.Normals[Here+1-Side].Equals(Rails.Normals[Next+Side]))
             {
                 AddError(FString::Printf(TEXT("Invalid guardrail joint on side %d at %d"),Side,I));
                 return false;

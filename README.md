@@ -20,7 +20,7 @@ Start from the grid and follow the right-hand bend. A full clockwise circuit as 
 ## Development
 
 - **Progress.cmd** refreshes local worktree changes, the most recent commit and build timestamps. Press Q to close. It reads disk state, so it cannot tell whether an agent is thinking.
-- **Check.cmd** compiles, runs the three UnrealTour automation tests and runs an unattended acceleration and braking check. Inspect Saved/Logs/Automated.log and Smoke.log for details.
+- **Check.cmd** compiles, runs the three UnrealTour automation tests and runs an unattended acceleration and braking check. Use `Check.cmd -ExistingBuild` to test a loaded module without rebuilding it. Inspect Saved/Logs/Automated.log and Smoke.log for details.
 - **Tools/CreateSurfaces.py** regenerates the shared materials via the Unreal Python commandlet. The generated assets are tracked with Git LFS.
 - The car and track geometry are generated in Source/UnrealTour/Vehicle and Source/UnrealTour/Track. TourMode.cpp owns the single-player session, camera, chassis forces and controls. TourDrive.h contains the grip and timing calculations.
 

@@ -3,8 +3,11 @@ setlocal
 cd /d "%~dp0"
 if not defined UE_ROOT set "UE_ROOT=C:\Program Files\Epic Games\UE_5.9"
 set "UE_CMD=%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
+if /i "%~1"=="-ExistingBuild" goto runchecks
 call "%~dp0Build.cmd"
 if errorlevel 1 exit /b 1
+:runchecks
+if not exist "%~dp0Binaries\Win64\UnrealEditor-UnrealTour.dll" exit /b 1
 "%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%~dp0Saved\Logs\Automated.log"
 if errorlevel 1 exit /b 1
 for %%T in (Drive.GripAndTiming Track.Skidpad Vehicle.Geometry) do (

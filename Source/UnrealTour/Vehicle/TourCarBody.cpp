@@ -66,8 +66,16 @@ struct FPanel
 		auto NormalAt = [&](int32 I, int32 J, V& Tangent)
 		{
 			const int32 P = Base + J*Row + I;
-			Tangent = (Points[P+(I<Nu)] - Points[P-(I>0)]).GetSafeNormal();
-			return (Tangent ^ (Points[P+(J<Nv ? Row : 0)] - Points[P-(J>0 ? Row : 0)])).GetSafeNormal();
+			// Sample the actual patch at its borders. A one-sided triangle normal
+			// leaves a highlight seam at each stripe and on closed revolutions.
+			const FVector2D T=UV[P];
+			const double Du=.001/Nu, Dv=.001/Nv;
+			const V A=I==0 ? Surface(Du,T.Y)-Points[P] :
+				I==Nu ? Points[P]-Surface(1-Du,T.Y) : Points[P+1]-Points[P-1];
+			const V B=J==0 ? Surface(T.X,Dv)-Points[P] :
+				J==Nv ? Points[P]-Surface(T.X,1-Dv) : Points[P+Row]-Points[P-Row];
+			Tangent=A.GetSafeNormal(1.e-24);
+			return (Tangent ^ B).GetSafeNormal(1.e-24);
 		};
 		V Axis;
 		const bool bFlip = (NormalAt(Nu/2,Nv/2,Axis) | Outside) < 0;
@@ -292,10 +300,12 @@ V Skin(double At,double Across)
 	if (U>.55 && U<.84)
 	{
 		const double T = (U-.55)/.29;
-		const double Ease = T*T*(3.-2.*T);
-		const double Rail = S.Crown-1.8-2.3*Canopy+.565*Hood;
-		Height=FMath::Lerp(Rail,S.Shoulder,Ease+.34*Canopy*(T-Ease));
-		Height-=3.6*Canopy*sin(Pi*T)*T;
+		// Match the roof derivative at the rail and flatten into the fender.
+		const double Ridge=Hood*1.6*FMath::Exp(-FMath::Square(.06*17.));
+		const double Rail=S.Crown-1.8-2.3*Canopy+Ridge;
+		const double Slope=-2*(1.8+2.3*Canopy)/.55-2*.06*17*17*Ridge;
+		Height=FMath::CubicInterp(Rail,.29*Slope,S.Shoulder,0.,T);
+		Height-=Canopy*2.2*FMath::Square(sin(Pi*T));
 	}
 	if (U>=.84)
 	{
@@ -343,59 +353,75 @@ V Nose(bool Rear,double Lateral,double H)
 		Cap.Y+(Lip.Y-Edge.Y)*Norm,H};
 }
 
+// Limits in loft space are shared by the glass, its seal and the painted openings.
+FVector2D ScreenLimits(bool Front,double W)
+{
+	const double Edge=W*W;
+	return Front ? FVector2D(14-5*Edge,85-10*Edge) : FVector2D(-159+12*Edge,-59-4*Edge);
+}
+
+V Screen(bool Front,double U,double W)
+{
+	const FVector2D Span=ScreenLimits(Front,W);
+	return Skin(FMath::Lerp(Span.X,Span.Y,U),.55*W);
+}
+
+FVector2D WindowLimits(double At)
+{
+	const double Height=FMath::Min(FMath::SmoothStep(-118.,-41.,At),FMath::SmoothStep(-78.,-14.,-At));
+	const double Belt=.775-.018*(At+106)/172.;
+	return {Belt-.015-.147*Height,Belt};
+}
+
 void Glazing(FPanel* Part,double S)
 {
 	for (bool Front : {false,true})
 	{
-		auto Wind = [&](double U,double W)
-		{
-			const double Edge=W*W;
-			const double At=Front ? FMath::Lerp(14.-5*Edge,85.-10*Edge,U) :
-				FMath::Lerp(-159.+12*Edge,-59.-4*Edge,U);
-			return Skin(At,S*W*(.538+.065*(Front?U:1-U)));
-		};
-		Part[Smoked].Grid(68,40,Up,[&](double U,double W){return Wind(U,W)+Up*.32;});
-		Part[Glass].Grid(68,40,Up,[&](double U,double W){return Wind(.028+.944*U,.967*W)+Up*.53;});
+		auto Wind=[&](double U,double W){return Screen(Front,U,S*W);};
+		Part[Glass].Grid(48,28,Up,Wind);
+		for (double End : {0.,1.})
+			Part[Smoked].Grid(3,28,Up,[&](double U,double W)
+			{return Wind(End+.032*(U-End),W)+Up*.14;});
+		Part[Smoked].Grid(48,3,Up,[&](double U,double W)
+		{return Wind(U,.958+.042*W)+Up*.14;});
 		if (!Front)
 		{
-			// Faint demister and laminated-glass edge.
 			for (int32 I=0; I<9; ++I)
 				Part[Mesh].Grid(1,18,Up,[&](double U,double W)
-				{return Wind(.09+.095*I+.0028*U,.933*W)+Up*.95;});
-			Part[Carbon].Grid(36,3,Up,[&](double U,double W)
-			{return Wind(.01+.96*U,.936+.015*W)+Up*.75;});
+				{return Wind(.09+.095*I+.0015*U,.958*W)+Up*.17;});
 		}
 	}
-	// Rounded quarter lights and the sculpted main window sit inside a continuous seal.
-	auto SideWindow = [&](double U,double W)
-	{
-		const double At=-108.+177.*U;
-		const double Height=FMath::Clamp(FMath::Min((At+114.)/63.,(77-At)/56.),.02,1.);
-		const double Rounding=1.-.075*FMath::Pow(FMath::Abs(2*W-1),6.);
-		const double Corner=(U-.5)*2*FMath::Pow(FMath::Abs(2*W-1),5.);
-		return Skin(At-5*Corner,S*(.778-.170*Height*Rounding*(1.-W)-.019*U));
-	};
+
 	const V Out=Y*S;
-	Part[Smoked].Grid(90,18,Out,[&](double U,double W){return SideWindow(U,W)+Out*.42;});
-	for (const auto& Span : {FVector2D(.035,.331),FVector2D(.361,.972)})
-		Part[Glass].Grid(60,18,Out,[&](double U,double W)
-		{return SideWindow(FMath::Lerp(Span.X,Span.Y,U)+.02*W,.065+.859*W)+Out*.70;});
+	auto Window=[&](double U,double W)
+	{
+		const double At=-106.+172.*U;
+		const FVector2D Limits=WindowLimits(At);
+		return Skin(At,S*FMath::Lerp(Limits.X,Limits.Y,W));
+	};
+	Part[Glass].Grid(86,20,Out,Window);
+	for (double End : {0.,1.})
+	{
+		Part[Smoked].Grid(86,2,Out,[&](double U,double W)
+		{return Window(U,End+.064*(W-End))+Out*.16;});
+		Part[Smoked].Grid(3,20,Out,[&](double U,double W)
+		{return Window(End+.026*(U-End),W)+Out*.16;});
+	}
+	Part[Carbon].Grid(4,20,Out,[&](double U,double W)
+	{return Window(.323+.028*U+.033*W,W)+Out*.32;});
 
 	// The streamlined carbon mirror casing and its reflective inset pivot on a tapered arm.
 	const V Mirror(48,S*103,35);
-	Rod(Part[Carbon],{57,S*79,27},Mirror-7*Out,1.55);
-	Rod(Part[Carbon],{43,S*78,27},Mirror-7*Out,1.1);
+	const V Base=Skin(49,.84*S);
+	Oval(Part[Carbon],Base,X*9,Out*3,Up*1.9);
+	Rod(Part[Carbon],Base+X*6,Mirror-7*Out,1.55);
+	Rod(Part[Carbon],Base-X*6,Mirror-7*Out,1.1);
 	Oval(Part[Carbon],Mirror,X*6.5,Out*10,Up*4.5);
 	Oval(Part[Paint],Mirror+Up*.75+X*.7,X*6,Out*10.1,Up*4.35);
 	Oval(Part[Gunmetal],Mirror-X*5.,X*2.2,Out*8.3,Up*3.7);
 	Oval(Part[Alloy],Mirror-X*5.35,X*2.1,Out*7.8,Up*3.3);
 
-	// Tail and windscreen sun strips.
-	auto Banner = [&](double U,double W)
-	{
-		const double At=14.-5*W*W+U*(71.-5*W*W);
-		return Skin(At,W*(.538+.065*U));
-	};
+	auto Banner=[](double U,double W){return Screen(true,U,W);};
 	if (S>0)
 	{
 		Part[Decal].Grid(8,60,Up,[&](double U,double W)
@@ -408,9 +434,89 @@ void Glazing(FPanel* Part,double S)
 		{
 			return Banner(.93-.80*T,-.16+.25*T)+Up*1.28;
 		};
-		for (int32 K=0; K<18; ++K) Rod(Part[Carbon],Wiper(K/18.),Wiper((K+1)/18.),.63,6);
-		Rod(Part[Carbon],Banner(.98,-.44)+Up*1.8,Wiper(.38)+Up*1.3,.85);
+		for (int32 K=0; K<18; ++K) Rod(Part[Rubber],Wiper(K/18.),Wiper((K+1)/18.),.63,8);
+		const V Pivot=Banner(.987,-.44)+Up*1.1, Joint=Wiper(.38)+Up*1.3;
+		Oval(Part[Gunmetal],Pivot,X*2.2,Y*2.2,Up*1.7);
+		Rod(Part[Carbon],Pivot,Joint,.85);
+		for (double T : {.17,.63})
+			Rod(Part[Gunmetal],Joint,Wiper(T),.54);
+		Oval(Part[Carbon],Joint,X*1.7,Y*1.2,Up*1.25);
 	}
+}
+
+void BuildCockpit(FPanel* Part)
+{
+	// Rear bulkhead, parcel shelf, transmission tunnel and padded dash.
+	Part[Inlet].Box({-79,0,-4},2,66,30);
+	Part[Carbon].Box({-119,0,24},40,62,2);
+	Part[Inlet].Box({0,0,-33},80,68,3);
+	Part[Carbon].Box({8,0,-16},65,10,15);
+	Part[Inlet].Box({69,0,-4},3,66,29);
+	Part[Rubber].Grid(40,18,Up,[&](double U,double W)
+	{
+		const double A=2*U-1;
+		return V(29.+45*W+6*A*A,63*A,25.+4*sin(Pi*W)-4*A*A);
+	});
+	Part[Carbon].Box({41,0,12},10,60,12);
+	Oval(Part[Carbon],{39,-30,25},X*11,Y*20,Up*8);
+	Part[Smoked].Box({28,-30,25},1,13,5);
+	for (int32 I=0; I<9; ++I)
+		Part[I<6 ? Flame : Red].Box({26.8,-38+2.*I,28},.2,.67,.32);
+
+	// Main hoop, diagonal rear stays, roof bars and door protection.
+	Rod(Part[Ivory],{-49,-45,60},{-49,45,60},2.15,16);
+	Rod(Part[Ivory],{12,-46,58},{12,46,58},1.9,16);
+	Rod(Part[Gunmetal],{-49,-56,28},{-49,56,28},2.);
+	for (double S : {-1.,1.})
+	{
+		const V Knee(-49,S*54,51), Top(-49,S*45,60), Front(12,S*46,58);
+		Rod(Part[Ivory],{-49,S*64,-31},Knee,2.15,16);
+		Rod(Part[Ivory],Knee,Top,2.15,16);
+		Rod(Part[Ivory],Top,Front,1.9,16);
+		Rod(Part[Ivory],Front,{64,S*54,21},1.9,16);
+		Rod(Part[Ivory],{64,S*54,21},{64,S*62,-31},1.9);
+		Rod(Part[Ivory],Top,{-118,S*48,24},2.);
+		Rod(Part[Ivory],Top,{-110,-S*46,24},1.65);
+		Rod(Part[Gunmetal],{-49,S*60,14},{64,S*61,-24},2.);
+		Rod(Part[Gunmetal],{-49,S*61,-24},{64,S*60,14},2.);
+		for (V Joint : {Knee,Top,Front})
+			Oval(Part[Ivory],Joint,X*2.17,Y*2.17,Up*2.17);
+		Part[Inlet].Box({0,S*68,-4},73,2,26);
+
+		// Sculpted bucket, shoulder wings, head pad and twin harness straps.
+		const V Seat(-19,30*S,11), Back(-.21,0,.978);
+		Oval(Part[Carbon],Seat,X*8,Y*20,Back*36);
+		Oval(Part[Rubber],Seat+Back*34,X*6,Y*12,Back*12);
+		Oval(Part[Rubber],Seat+V(17,0,-31),X*24,Y*20,Up*6);
+		for (double Edge : {-1.,1.})
+		{
+			Oval(Part[Carbon],Seat+V(5,Edge*17,6),X*9,Y*5,Back*20);
+			Oval(Part[Mesh],Seat+V(-1,Edge*12,33),X*9,Y*3.7,Back*8);
+			Part[Flame].Grid(20,3,X,[&](double U,double W)
+			{
+				return Seat+Back*(26-51*U)+Y*Edge*(5+4.5*W+3*U)+X*(6.3+4*sin(Pi*U)+14*U*U*U);
+			});
+			Part[Gunmetal].Box(Seat+V(9,7.9*Edge,8),1,2.6,2.4);
+		}
+		Marking(Part[Ivory],X,TEXT("GT"),10,4,[&](double A,double H)
+		{return Seat+Back*(34+H)+X*6.25-Y*A;});
+	}
+
+	// Tilt the suede wheel toward the driver's shoulders. Yellow index at noon.
+	const V HubCenter(17,-30,25), Vertical(-.29,0,.957), Axis=Y^Vertical;
+	Rod(Part[Gunmetal],HubCenter,HubCenter+Axis*20,3.4,16);
+	auto Grip=[&](double T,double W)
+	{
+		const V Radial=Vertical*cos(T)+Y*sin(T);
+		return HubCenter+Radial*(15+1.65*cos(W))+Axis*1.65*sin(W);
+	};
+	Part[Rubber].Grid(64,12,Vertical,[&](double U,double W){return Grip((U-.5)*2*Pi,2*Pi*(W-.5));});
+	Part[Flame].Grid(4,12,Vertical,[&](double U,double W){return Grip(.16*(U-.5),2*Pi*(W-.5))+Vertical*.14;});
+	Part[Gunmetal].Block(HubCenter,Y*14,Vertical*1.85,Axis*.7);
+	Part[Gunmetal].Block(HubCenter-Vertical*7,Y*1.6,Vertical*7,Axis*.7);
+	Part[Carbon].Block(HubCenter,Y*5,Vertical*4,Axis*1.7);
+	for (double S : {-1.,1.})
+		Oval(Part[Flame],HubCenter+Y*(S*8)-Axis,X*.8,Y*.9,Up*.9);
 }
 
 void Livery(FPanel* Part,double Side)
@@ -421,13 +527,21 @@ void Livery(FPanel* Part,double Side)
 		return Flank(At,Side,H)+D*Out;
 	};
 	// Door cutline and recessed flush release.
-	const V Points[]={{-43,0,22},{-51,0,-24},{-47,0,-32},{59,0,-32},{66,0,-23},{67,0,18}};
+	const V Points[]={{-44,0,Skin(-44,Side).Z},{-51,0,-24},{-47,0,-32},{59,0,-32},{66,0,-23},{67,0,Skin(67,Side).Z}};
 	for (int32 K=0; K<5; ++K)
-		Part[Carbon].Grid(54,1,Out,[&](double U,double W)
+		Part[Inlet].Grid(54,1,Out,[&](double U,double W)
 		{
 			const V D=Points[K+1]-Points[K];
-			const V P=Points[K]+D*U+(D^Y).GetSafeNormal()*W*.5;
-			return Door(P.X,P.Z,.19);
+			const V P=Points[K]+D*U+(D^Y).GetSafeNormal()*(W-.5)*.68;
+			return Door(P.X,P.Z,.81);
+		});
+	for (double At : {-44.,67.})
+		Part[Inlet].Grid(2,24,Out+Up,[&](double U,double W)
+		{
+			const double A=At+.68*(U-.5);
+			const double T=FMath::Lerp(1.,WindowLimits(At).Y,W);
+			const double Angle=FMath::Max(0.,T-.84)*Pi/.32;
+			return Skin(A,Side*T)+.34*(Out*sin(Angle)+Up*cos(Angle));
 		});
 	Inset(Part[Smoked],Out,[&](double X0,double H){return Door(X0,H,.35);},-40,-26,8,11,1.7,1.);
 	Inset(Part[Gunmetal],Out,[&](double X0,double H){return Door(X0,H,.55);},-39,-29,9,10,.5,1.);
@@ -472,20 +586,35 @@ void BuildShell(FPanel* Part)
 	for (double Side : {-1.,1.})
 	{
 		const V Out=Y*Side;
+		// Terminate the longitudinal paint bands at the actual window openings.
 		auto Stripe = [&](EFinish Finish,double L,double R,int32 Div)
 		{
-			Part[Finish].Grid(228,Div,Up+Side*Y,[&](double U,double W)
-			{
-				return Skin(-226+456*U,Side*FMath::Lerp(L,R,W));
-			});
+			for (int32 Zone=0; Zone<3; ++Zone)
+				Part[Finish].Grid(Zone==2 ? 80 : 40,Div,Up,[&](double U,double W)
+				{
+					const double Across=FMath::Lerp(L,R,W);
+					const auto Back=ScreenLimits(false,Across/.55), Front=ScreenLimits(true,Across/.55);
+					const double Start=Zone==0 ? -226. : Zone==1 ? Back.Y : Front.Y;
+					const double End=Zone==0 ? Back.X : Zone==1 ? Front.X : 230.;
+					return Skin(FMath::Lerp(Start,End,U),Side*Across);
+				});
 		};
-		// A broad central spine, dark blue inner rails and fine warm pinstripes.
 		Stripe(Decal,0,.105,5);
 		Stripe(Paint,.105,.132,2);
 		Stripe(Ivory,.132,.192,3);
-		Stripe(Paint,.192,.55,19);
-		Stripe(Paint,.55,.84,23);
-		Stripe(Paint,.84,1.,16);
+		Stripe(Paint,.192,.55,24);
+
+		for (const auto& Span : {FVector2D(-226,-106),FVector2D(66,230)})
+			Part[Paint].Grid(int32(Span.Y-Span.X)/2,28,Up+Out,[&](double U,double W)
+			{return Skin(FMath::Lerp(Span.X,Span.Y,U),Side*(.55+.29*W));});
+		for (bool Upper : {false,true})
+			Part[Paint].Grid(86,17,Up+Out,[&](double U,double W)
+			{
+				const double At=-106.+172.*U;
+				const FVector2D Limits=WindowLimits(At);
+				return Skin(At,Side*(Upper ? FMath::Lerp(.55,Limits.X,W) : FMath::Lerp(Limits.Y,.84,W)));
+			});
+		Part[Paint].Grid(228,20,Out,[&](double U,double W){return Skin(-226+456*U,Side*(.84+.16*W));});
 		Glazing(Part,Side);
 		Livery(Part,Side);
 
@@ -559,7 +688,7 @@ void BuildShell(FPanel* Part)
 			auto Eye = [&](double U,double W){return FrontLight(.24+.56*U,.087+.28*K+.25*W);};
 			Part[Inlet].Grid(10,12,Up,[&](double U,double W){return Eye(U,W)+Up*.89;});
 			Part[Alloy].Grid(8,10,Up,[&](double U,double W){return Eye(.11+.78*U,.12+.76*W)+Up*1.13;});
-			Part[Glass].Grid(6,8,Up,[&](double U,double W){return Eye(.23+.54*U,.23+.54*W)+Up*1.31;});
+			Part[Smoked].Grid(6,8,Up,[&](double U,double W){return Eye(.23+.54*U,.23+.54*W)+Up*1.31;});
 			Part[WhiteLED].Grid(4,7,Up,[&](double U,double W){return Eye(.33+.24*U,.21+.58*W)+Up*1.58;});
 		}
 		Part[WhiteLED].Grid(3,36,Up,[&](double U,double W)
@@ -567,7 +696,8 @@ void BuildShell(FPanel* Part)
 		Part[WhiteLED].Grid(12,3,Up,[&](double U,double W)
 		{return FrontLight(.10+.79*U,.90+.034*W)+Up*1.24;});
 	}
-	// Flush roof vent, pit antenna, and upper windshield molding.
+	BuildCockpit(Part);
+	// Flush roof vent and pit antenna.
 	Oval(Part[Decal],V(-16,0,72.3),X*25,Y*14.4,Up*4.9);
 	Oval(Part[Carbon],V(1,0,74.),X*5.,Y*9.6,Up*2.42);
 	Oval(Part[Inlet],V(3.1,0,74.),X*3.,Y*8.8,Up*1.97);
@@ -767,12 +897,26 @@ void CutAwayCorners(FModel& Body)
 {
 	for (FPanel& Panel : Body.Part)
 	{
-		for (V& P : Panel.Points)
+		for (int32 I=0; I<Panel.Points.Num(); ++I)
 		{
-			const double End=FMath::SmoothStep(150.,184.,FMath::Abs(P.X));
-			const double Corner=FMath::SmoothStep(52.,93.,FMath::Abs(P.Y));
-			const double Lower=FMath::SmoothStep(8.,42.,-P.Z);
-			P.Z+=End*Corner*Lower*(P.X<0 ? 11. : 4.);
+			V& P=Panel.Points[I];
+			if (FMath::Abs(P.X)<=150 || FMath::Abs(P.Y)<=52 || P.Z>=-8) continue;
+			auto Lift=[](V Q)
+			{
+				const double End=FMath::SmoothStep(150.,184.,FMath::Abs(Q.X));
+				const double Corner=FMath::SmoothStep(52.,93.,FMath::Abs(Q.Y));
+				const double Lower=FMath::SmoothStep(8.,42.,-Q.Z);
+				return End*Corner*Lower*(Q.X<0 ? 11. : 4.);
+			};
+			// Transport the tangent and inverse-transpose the normal through
+			// the same vertical displacement as the bumper and its details.
+			auto Slope=[&](V D){return (Lift(P+.01*D)-Lift(P-.01*D))/.02;};
+			const V Gradient(Slope(X),Slope(Y),Slope(Up));
+			V& N=Panel.Normals[I];
+			N=(N-Gradient*(N.Z/(1.+Gradient.Z))).GetSafeNormal();
+			V& T=Panel.Tangents[I].TangentX;
+			T=(T+Up*(T|Gradient)).GetSafeNormal();
+			P.Z+=Lift(P);
 		}
 	}
 }
@@ -793,8 +937,8 @@ void BuildWing(FPanel* Part)
 		Part[Carbon].Grid(64,1,U==0 ? -X : X,[&](double T,double W){return Blade(U,2*T-1.,W);});
 	Part[Gunmetal].Grid(64,2,-X,[&](double U,double W){return Blade(0.,2*U-1.)-Up*W*1.78;});
 	Part[Paint].Grid(2,64,Up,[&](double U,double W){return Blade(.038*U,W*2-1.)+Up*.15;});
-	Marking(Part[Ivory],Up,TEXT("KESTREL"),103.,22.,[&](double U,double W)
-	{return Blade(.48+W/37.,U/97.)+Up*.24;});
+	Marking(Part[Ivory],Up,TEXT("KESTREL"),103.,17.,[&](double U,double W)
+	{return Blade(.65+W/37.,U/97.)+Up*.24;});
 
 	for (double S : {-1.,1.})
 	{
@@ -855,6 +999,7 @@ void BuildWheel(FPanel* Part,double Side)
 		Part[Finish].Turn(V::ZeroVector,Out,X,D0,R0,D1,R1,Normal,80);
 	};
 	Ring(Rubber,-12,34,12,34,X);
+	auto Sidewall=[](double R){return 15.+.62*FMath::Square(sin(Pi*(R-25.)/6.));};
 	for (double S : {-1.,1.})
 	{
 		Part[Rubber].Grid(80,9,X,[&](double U,double W)
@@ -862,29 +1007,37 @@ void BuildWheel(FPanel* Part,double Side)
 			const double T=Pi*(2*U-1), A=Pi*.5*W;
 			return (X*cos(T)+Up*sin(T))*(31+3*cos(A))+Out*S*(12+3*sin(A));
 		});
-		Ring(Rubber,15*S,31,15*S,25,S*Out);
+		Part[Rubber].Grid(80,12,S*Out,[&](double U,double W)
+		{
+			const double T=Pi*(2*U-1), R=31.-6*W;
+			return (X*cos(T)+Up*sin(T))*R+Out*S*Sidewall(R);
+		});
 		Ring(Carbon,15*S,25,15*S,23,S*Out);
 	}
 	Ring(Carbon,-15,23,15,23,-X);
 	Ring(Inlet,-8,23,-8,.02,-Out);
-	Ring(Carbon,15.1,30.45,15.1,30.1,Out);
-	Ring(Carbon,15.1,26.1,15.1,25.75,Out);
+	for (double R : {25.75,26.17,30.1,30.52})
+		Ring(Carbon,Sidewall(R)+.09,R,Sidewall(R+.18)+.09,R+.18,Out);
 	for (double S : {-1.,1.})
 	{
 		Marking(Part[Ivory],Out,TEXT("VECTOR"),27,2.45,[&](double U,double W)
 		{
 			const double T=U/28.;
-			return (Side*X*sin(T)+Up*cos(T))*(S*(28.3+W))+Out*15.16;
+			return (Side*X*sin(T)+Up*cos(T))*(S*(28.3+W))+Out*(Sidewall(28.3+W)+.14);
 		});
 		const V Mark=S*28.3*X;
-		Part[Flame].Block(Mark+Out*15.15,Out*.11,Up*1.8,X*.77);
+		Part[Flame].Block(Mark+Out*15.65,Out*.11,Up*1.8,X*.77);
 	}
 	// Rim bead rolls around a recessed race rotor.
 	Ring(Bronze,15.1,24.8,15.45,23.82,Out);
 	Ring(Alloy,15.45,23.82,15.48,23.4,Out);
 	Ring(Bronze,15.48,23.4,14,22.16,Out);
 	Ring(Gunmetal,14,22.16,9,22.,-X);
-	Ring(Alloy,5.5,20,5.5,.02,Out);
+	Ring(Alloy,5.5,20,5.5,9.5,Out);
+	Ring(Gunmetal,4.7,20,5.5,20,X);
+	Ring(Inlet,3.3,19.2,4.7,19.2,X);
+	Ring(Gunmetal,2.5,20,3.3,20,X);
+	Ring(Gunmetal,2.5,20,2.5,9.5,-Out);
 	Ring(Gunmetal,5.6,20,5.6,19.6,Out);
 	Ring(Gunmetal,5.6,10.5,5.6,9.9,Out);
 	Ring(Carbon,5.6,9.9,5.6,.02,Out);
@@ -900,11 +1053,17 @@ void BuildWheel(FPanel* Part,double Side)
 		const double Angle = K*Pi/20;
 		const V Radius = X*cos(Angle)+Up*sin(Angle);
 		const V Cross = X*sin(Angle)-Up*cos(Angle);
-		Part[Gunmetal].Block(Radius*15.6+Out*5.68,Radius*3.3+Cross*1.67,Cross*.11,Out*.05);
-		for (double R : {12.,16.,18.})
-			Part[Inlet].Block(Radius*R+Out*5.74,Radius*.36,Cross*.4,Out*.06);
+		Part[Gunmetal].Block(Radius*19.5+Out*4.,Radius*.46+Cross*.23,Cross*.32,Out*.72);
+		// Stagger the bores in swept rows, with a machined chamfer at each mouth.
+		for (int32 J=0; J<3; ++J)
+		{
+			const V Bore=Radius*(12.4+J*2.95)+Cross*(J-1)*.85;
+			Part[Gunmetal].Turn(Bore,Out,X,5.59,.49,5.64,.37,Out,8);
+			Part[Inlet].Turn(Bore,Out,X,5.64,.37,5.64,.005,Out,8);
+		}
 		if (K%8!=0) continue;
 		Part[Alloy].Turn(Radius*5.,Out,X,12.7,.5,13.4,.5,X,8);
+		Part[Gunmetal].Turn(Radius*5.,Out,X,13.4,.5,13.4,.005,Out,8);
 		for (double Arm : {-1.,1.})
 		{
 			auto Spoke = [&](double U,double W,double D)
@@ -981,6 +1140,14 @@ void ATourCarBody::BeginPlay()
 			Materials[I] = M;
 		}
 		TailLights = Materials[Red];
+	}
+	// Use the engine's white pass-through surface as a one-sided tint.
+	// The cabin and far windows remain visible without doubling the tint.
+	if (auto* Pane=LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent_OneSided.Widget3DPassThrough_Translucent_OneSided")))
+	{
+		Materials[Glass]=UMaterialInstanceDynamic::Create(Pane,this);
+		Materials[Glass]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),FLinearColor(.036f,.074f,.12f,.45f));
 	}
 	FModel Body;
 	BuildShell(Body.Part);

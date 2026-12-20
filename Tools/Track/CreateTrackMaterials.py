@@ -51,6 +51,23 @@ def grain(uv, y, along, across):
     return tex, 'R'
 
 
+def variation(uv):
+    # Smooth a lattice of hashed values with a full lap period. Use this as
+    # the broad colour variation and to keep fine texture repeats out of phase.
+    return shader(-1940, 400, 'Irregular resurfacing and moisture', """
+float2 p = UV * float2(0.4,0.7);
+p.y += 0.33*sin(0.15707963*UV.x);
+float2 f = smoothstep(0.,1.,frac(p));
+float2 base = floor(p);
+float2 x = frac((base.x + float2(0.,1.))/1200.)*1200.;
+float4 h = frac(x.xyxy*0.1031 + (base.y + float4(0.,0.,1.,1.))*0.3179);
+h *= h+31.7;
+h = frac(h*(h+9.1));
+float2 row = lerp(h.xz,h.yw,f.x);
+return lerp(row.x,row.y,f.y);
+""", 1, UV=uv)
+
+
 def save(masked=False):
     if masked:
         mat.set_editor_property('two_sided', True)
@@ -63,17 +80,20 @@ def save(masked=False):
 mat = material('M_Circuit')
 # UV0 is in metres (along, across with zero at centre), UV1 is signed
 # distance to the racing line and a pressure envelope through each corner.
-uv = node('TextureCoordinate', -1580, -250)
+uv = node('TextureCoordinate', -2250, -250)
 line = node('TextureCoordinate', -930, -330, coordinate_index=1)
 paint = node('VertexColor', -910, -600)
-fine = grain(uv, 0, 1.5, 1.5)
+patch = variation(uv)
+aggregate = shader(-1710, -140, 'Displaced grain', """
+return Road + float2(.31,-.23)*(Patch-0.5);
+""", 2, Road=uv, Patch=patch)
+fine = grain(aggregate, 0, 1.5, 1.5)
 # The rotated second layer breaks up repetition. Its X coefficients both
 # complete whole tiles over 3000 metres, keeping the grid seam continuous.
 rotated = shader(-1440, 1200, 'Oblique aggregate', """
 return float2(1.16*UV.x - 0.73*UV.y, 0.73*UV.x + 1.16*UV.y);
-""", 2, UV=uv)
+""", 2, UV=aggregate)
 stone = grain(rotated, 1200, 1, 1)
-patch = grain(uv, 400, .047, .047)
 streak = grain(uv, 800, .028, .83)
 # Keep frequencies periodic over the 3000 m lap, including the grid seam.
 rubber = shader(-550, 60, 'Driven line, lock-ups and discarded rubber', """
@@ -91,12 +111,12 @@ skid *= smoothstep(-0.15, 0.66, sin(s * 0.2115339) + Patch - 0.46) * (0.22 + 0.2
 float trail = abs(abs(d - drift*0.6 + 0.64) - 0.80);
 skid += (1.0 - smoothstep(0.06, 0.155, trail)) * Lane.y * 0.28 * Streak * saturate(cos(s*0.137));
 float shoulder = smoothstep(5.55, 7.50, edge) * (1.0 - smoothstep(8.13, 9.45, edge));
-float debris = shoulder * (0.23 * Streak + 0.48 * smoothstep(0.66, 0.90, Fine));
+float debris = shoulder * (0.33 * Streak + 0.48 * smoothstep(0.66, 0.90, Fine));
 float scrub = 1.0 - smoothstep(0.025, 0.18, abs(edge - 7.49 - drift * 0.7));
 return saturate(polish + skid + Lane.y * (debris + 0.39 * scrub * Streak));
 """, 1, Road=uv, Lane=line, Patch=patch, Streak=streak, Fine=fine)
 output(shader(-250, -420, 'Aggregate and abraded paint', """
-float grain = 0.96 + 0.38*(Fine-0.5) + 0.38*(Stone-0.5) + 0.28*(Patch-0.5) + 0.09*(Streak-0.5);
+float grain = 0.96 + 0.38*(Fine-0.5) + 0.38*(Stone-0.5) + 0.14*(Patch-0.5) + 0.09*(Streak-0.5);
 float edge = abs(Road.y);
 float chip = smoothstep(0.65, 0.87, Stone + 0.28*(Patch-0.5) + 0.24*Wear) * smoothstep(7.30, 7.49, edge);
 float3 binder = float3(0.068,0.075,0.086);
@@ -107,7 +127,7 @@ float seam = 1.0 - smoothstep(0.006,0.045 + fwidth(edge),joint);
 seam *= 1.0 - smoothstep(0.02,0.15,fwidth(edge));
 float flecks = smoothstep(0.86,0.97, Fine + 0.32*(Stone-0.5) + 0.15*(Patch-0.5));
 float marbles = flecks * smoothstep(4.9,7.4,edge) * Lane.y;
-return coat * grain * (1.0-0.80*Wear) * (1.0-0.24*seam) * (1.0-0.83*marbles);
+return coat * grain * (1.0-0.80*Wear) * (1.0-0.14*seam) * (1.0-0.83*marbles);
 """, 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line), 'BASE_COLOR')
 output(shader(-240, 80, 'Polished binder', 'return 0.82 - Wear * 0.36 + (Fine - 0.5) * 0.17;',
               1, Fine=fine, Wear=rubber), 'ROUGHNESS')
@@ -130,15 +150,18 @@ return max(step(wire.x, 0.038) * (1.0 - smoothstep(0.45, 0.95, span.x)),
 save(True)
 
 mat = material('M_Verge')
-uv = node('TextureCoordinate', -1580, -250)
+uv = node('TextureCoordinate', -2250, -250)
 tint = node('VertexColor', -900, -380)
-blade = grain(uv, 0, 1.25, 2.5)
-tuft = grain(uv, 400, .22, .22)
-patch = grain(uv, 800, .037, .037)
+patch = variation(uv)
+soil = shader(-1680, -140, 'Uneven ground', """
+return Ground + float2(-.44,.47)*(Patch-0.5);
+""", 2, Ground=uv, Patch=patch)
+blade = grain(soil, 0, 1.25, 2.5)
+tuft = grain(soil, 400, .22, .22)
 output(shader(-430, -310, 'Cut grass and gravel beds', """
 float turf = step(Tint.r, Tint.g);
-float3 dry = lerp(float3(1,1,1),float3(1.26,0.95,0.62),turf * smoothstep(0.39,0.79,Patch));
-float mixTone = 0.81*(Blade-0.5) + 0.49*(Tuft-0.5) + 0.22*(Patch-0.5);
+float3 dry = lerp(float3(1,1,1),float3(1.18,0.98,0.78),turf * smoothstep(0.44,0.89,Patch));
+float mixTone = 0.81*(Blade-0.5) + 0.44*(Tuft-0.5) + 0.19*(Patch-0.5);
 return Tint * dry * (0.88 + mixTone);
 """, 3, Tint=tint, Blade=blade, Tuft=tuft, Patch=patch), 'BASE_COLOR')
 output(shader(-410, 120, 'Raked surface', """

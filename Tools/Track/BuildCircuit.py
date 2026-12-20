@@ -62,6 +62,8 @@ def make(name, verts, faces, mat):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
     mesh.materials.append(mat)
+    color = mesh.color_attributes.new(name="Paint", type="FLOAT_COLOR", domain="POINT")
+    color.data.foreach_set("color", np.tile(np.float32(mat.diffuse_color[:]), len(verts)))
     obj = link(tower, name, mesh)
     obj.location = (121.4, 67, 0)
     return obj
@@ -244,23 +246,38 @@ def camera(name, origin, target, lens):
     return obj
 
 
-camera("Entire lap", (40,155,1130), (0,-145,0), 35)
+aerial = camera("Entire lap", (23,641,855), (0,-100,0), 36)
 camera("Grid", (-32,99.5,2.2), (31,99,5), 38)
-scene.camera = camera("Race Control • trackside", (73,108,9), (117,67,16), 34)
+scene.camera = camera("Race Control • trackside", (65,115,9), (117,67,18), 29)
 sun = link(studio, "Low afternoon sun", bpy.data.lights.new("Valley sun", 'SUN'))
 sun.data.energy = 4.5
 sun.data.angle = .04
 sun.data.color = (1,.89,.73)
 sun.rotation_euler = Vector((.5,-.7,-.84)).to_track_quat('-Z','Y').to_euler()
 scene.world = bpy.data.worlds.new('Highland sky')
-scene.world.color = (.47,.64,.88)
+scene.world.use_nodes = True
+nodes = scene.world.node_tree.nodes
+wire = scene.world.node_tree.links.new
+sky = nodes.new("ShaderNodeTexCoord")
+sky.location = (-900, 50)
+split = nodes.new("ShaderNodeSeparateXYZ")
+split.location = (-690, 50)
+gradient = nodes.new("ShaderNodeValToRGB")
+gradient.location = (-500, 50)
+gradient.color_ramp.elements[0].color = (.86, 1.08, 1.37, 1)
+gradient.color_ramp.elements[1].position = .57
+gradient.color_ramp.elements[1].color = (.105, .29, .66, 1)
+gradient.color_ramp.elements.new(.185).color = (.37, .64, 1.02, 1)
+wire(sky.outputs["Generated"], split.inputs[0])
+wire(split.outputs["Z"], gradient.inputs["Fac"])
+wire(gradient.outputs[0], nodes["Background"].inputs["Color"])
 scene.render.engine = 'CYCLES'
-scene.cycles.samples = 5
+scene.cycles.samples = 9
 scene.cycles.use_denoising = True
 scene.cycles.max_bounces = 3
 scene.cycles.transparent_max_bounces = 20
-scene.render.resolution_x = 1152
-scene.render.resolution_y = 720
+scene.render.resolution_x = 1440
+scene.render.resolution_y = 900
 scene.render.resolution_percentage = 100
 scene.render.filepath = '//../../Saved/SummitCircuit.png'
 scene.view_settings.look = 'AgX - Medium High Contrast'
@@ -275,4 +292,8 @@ for area in bpy.context.screen.areas:
         view.overlay.show_overlays = False
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(here/'SummitCircuit.blend'), compress=True)
+bpy.ops.render.render(write_still=True)
+
+scene.camera = aerial
+scene.render.filepath = "//../../Saved/SummitOverview.png"
 bpy.ops.render.render(write_still=True)

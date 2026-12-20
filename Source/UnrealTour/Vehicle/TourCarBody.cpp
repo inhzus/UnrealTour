@@ -1,6 +1,9 @@
 #include "TourCarBody.h"
+#include "VehicleModel.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace TourCoachwork
@@ -1295,11 +1298,13 @@ void ATourCarBody::BeginPlay()
 	UMaterialInstanceDynamic* Materials[NumFinishes] = {};
 	if (auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork")))
 	{
+		UMaterialInterface* Glazing = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Glazing.M_Glazing"));
+		if (!Glazing) Glazing = WindowMaterial;
 		for (int32 I=0; I<NumFinishes; ++I)
 		{
-			if (I==Glass && WindowMaterial)
+			if (I==Glass && Glazing)
 			{
-				Materials[I]=UMaterialInstanceDynamic::Create(WindowMaterial,this);
+				Materials[I]=UMaterialInstanceDynamic::Create(Glazing,this);
 				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
 				continue;
 			}
@@ -1312,6 +1317,43 @@ void ATourCarBody::BeginPlay()
 			Materials[I] = M;
 		}
 		TailLights = Materials[Red];
+	}
+	const UVehicleModel* Imported = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"))
+		? nullptr : LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable"));
+	if (Imported && !Imported->Sections.IsEmpty())
+	{
+		FModel Models[9];
+		for (const FVehicleMeshSection& Sec : Imported->Sections)
+		{
+			if (Sec.Group<0 || Sec.Group>=9 || Sec.Finish<0 || Sec.Finish>=NumFinishes) continue;
+			FPanel& Panel = Models[Sec.Group].Part[Sec.Finish];
+			const int32 BaseIdx = Panel.Points.Num();
+			const int32 N = Sec.Positions.Num();
+			Panel.Points.Reserve(BaseIdx + N);
+			Panel.Normals.Reserve(BaseIdx + N);
+			Panel.UV.Reserve(BaseIdx + N);
+			Panel.Tangents.Reserve(BaseIdx + N);
+			for (int32 K=0; K<N; ++K)
+			{
+				const V P(Sec.Positions[K]);
+				const V Normal = V(Sec.Normals[K]).GetSafeNormal(1.e-12, Up);
+				const V Axis = FMath::Abs(Normal.Z) < .99 ? Up : X;
+				const V Tangent = (Axis ^ Normal).GetSafeNormal();
+				Panel.Points.Add(P);
+				Panel.Normals.Add(Normal);
+				Panel.UV.Emplace(P.X * .01, P.Y * .01);
+				Panel.Tangents.Emplace(Tangent, false);
+			}
+			Panel.Faces.Reserve(Panel.Faces.Num() + Sec.Indices.Num());
+			for (int32 Idx : Sec.Indices) Panel.Faces.Add(BaseIdx + Idx);
+		}
+		Models[0].Submit(Shell, Materials);
+		for (int32 I=0; I<4; ++I)
+		{
+			Models[1+I].Submit(Wheels[I], Materials);
+			Models[5+I].Submit(Calipers[I], Materials);
+		}
+		return;
 	}
 	FModel Body;
 	BuildShell(Body.Part);
@@ -1352,6 +1394,49 @@ void ATourCarBody::SetBrakeLights(bool bActive)
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
+#include "UObject/SavePackage.h"
+
+static bool ImportSableAsset()
+{
+#if WITH_EDITOR
+	TUniquePtr<FArchive> In(IFileManager::Get().CreateFileReader(*(FPaths::ProjectSavedDir()/TEXT("Sable.bin"))));
+	if (!In) return false;
+	uint32 Magic=0, SectionCount=0;
+	*In << Magic << SectionCount;
+	if (Magic!=0x5341424Cu || SectionCount==0 || SectionCount>512) return false;
+	const FString PackageName = TEXT("/Game/Vehicle/Sable");
+	UPackage* Package = CreatePackage(*PackageName);
+	Package->FullyLoad();
+	UVehicleModel* Model = NewObject<UVehicleModel>(Package, FName(TEXT("Sable")), RF_Public|RF_Standalone);
+	Model->Sections.SetNum(SectionCount);
+	for (uint32 S=0; S<SectionCount; ++S)
+	{
+		FVehicleMeshSection& Sec = Model->Sections[S];
+		int32 NV=0, NI=0;
+		*In << Sec.Group << Sec.Finish << NV << NI;
+		if (Sec.Group<0 || Sec.Group>=9 || Sec.Finish<0 || Sec.Finish>=TourCoachwork::NumFinishes ||
+			NV<=0 || NV>250000 || NI<=0 || NI%3!=0 || NI>1500000) return false;
+		Sec.Positions.SetNumUninitialized(NV);
+		Sec.Normals.SetNumUninitialized(NV);
+		Sec.Indices.SetNumUninitialized(NI);
+		In->Serialize(Sec.Positions.GetData(), NV*sizeof(FVector3f));
+		In->Serialize(Sec.Normals.GetData(), NV*sizeof(FVector3f));
+		In->Serialize(Sec.Indices.GetData(), NI*sizeof(int32));
+		for (int32 K=0; K<NV; ++K)
+		{
+			if (Sec.Positions[K].ContainsNaN() || Sec.Normals[K].ContainsNaN()) return false;
+		}
+	}
+	if (!In->Close()) return false;
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public|RF_Standalone;
+	return UPackage::SavePackage(Package, Model, *(FPaths::ProjectContentDir()/TEXT("Vehicle")/TEXT("Sable.uasset")), Args);
+#else
+	return false;
+#endif
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourCarGeometryTest, "UnrealTour.Vehicle.Geometry",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1442,6 +1527,50 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Tire touches ground at neutral travel"),FMath::IsNearlyEqual(Hub(I).Z-Radius,-50.,1.e-4));
 	}
 	TestTrue(TEXT("Wheelbase and track in cm"),Hub(0).X-Hub(2).X==270 && Hub(1).Y-Hub(0).Y==164);
+	if (FParse::Param(FCommandLine::Get(),TEXT("ImportSable")))
+		TestTrue(TEXT("Import Sable vehicle model from Blender"), ImportSableAsset());
+	if (const UVehicleModel* Sable = LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable")))
+	{
+		bool HasPaint=false, HasGlass=false, HasRed=false, HasTail=false, HasWing=false;
+		bool HasWheel[4]={}, HasBrake[4]={};
+		int32 SableTris=0;
+		for (const FVehicleMeshSection& Sec : Sable->Sections)
+		{
+			TestTrue(TEXT("Sable valid section indices"), Sec.Indices.Num()>0 && Sec.Indices.Num()%3==0);
+			SableTris += Sec.Indices.Num()/3;
+			if (Sec.Group==0)
+			{
+				if (Sec.Finish==Paint) HasPaint=true;
+				if (Sec.Finish==Glass) HasGlass=true;
+				if (Sec.Finish==Red) HasRed=true;
+				if (Sec.Finish==TailLens) HasTail=true;
+				if (Sec.Finish==Carbon)
+				{
+					for (const FVector3f& P : Sec.Positions)
+						if (P.X < -150.f && P.Z > 45.f) { HasWing=true; break; }
+				}
+			}
+			else if (Sec.Group>=1 && Sec.Group<=4)
+			{
+				HasWheel[Sec.Group-1]=true;
+				if (Sec.Finish==Rubber)
+				{
+					double R=0;
+					for (const FVector3f& P : Sec.Positions)
+						R = FMath::Max(R, FMath::Sqrt(double(P.X)*P.X + double(P.Z)*P.Z));
+					TestTrue(TEXT("Sable tire radius matches contact model"), FMath::IsNearlyEqual(R, 34., .25));
+				}
+			}
+			else if (Sec.Group>=5 && Sec.Group<=8) HasBrake[Sec.Group-5]=true;
+		}
+		TestTrue(TEXT("Sable shell has paint, glazing, lamps and raised rear wing"),
+			HasPaint && HasGlass && HasRed && HasTail && HasWing);
+		TestTrue(TEXT("Sable has all four wheels and brakes"),
+			HasWheel[0] && HasWheel[1] && HasWheel[2] && HasWheel[3] &&
+			HasBrake[0] && HasBrake[1] && HasBrake[2] && HasBrake[3]);
+		AddInfo(FString::Printf(TEXT("Sable imported vehicle model: %d sections, %d triangles"),
+			Sable->Sections.Num(), SableTris));
+	}
 	AddInfo(FString::Printf(TEXT("Complete car including wheels and calipers: %d triangles"),Triangles));
 	return !HasAnyErrors();
 }

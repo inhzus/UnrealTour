@@ -188,9 +188,18 @@ void ATourDriver::Tick(float Dt)
             const auto Spot=Route.At(Station);
             const auto Direction=(Route.At(Station+300.)-Spot).GetSafeNormal();
             SetActorLocationAndRotation(FVector(Spot,51.),FVector(Direction,0).Rotation(),false,nullptr,ETeleportType::TeleportPhysics);
-            Azimuth=10;
-            Distance=1900;
-            Elevation=21;
+            if (FParse::Param(FCommandLine::Get(),TEXT("TourSide")))
+            {
+                Azimuth=90;
+                Distance=540;
+                Elevation=6;
+            }
+            else
+            {
+                Azimuth=10;
+                Distance=1900;
+                Elevation=21;
+            }
         }
         if (Time>8 && PhotoStage==6) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
         if (Time>9) FPlatformMisc::RequestExit(false);

@@ -5,6 +5,7 @@
 #include "TourCarBody.generated.h"
 
 class UProceduralMeshComponent;
+class UMaterialInterface;
 class UMaterialInstanceDynamic;
 
 /** Cosmetic race body. The owning pawn supplies wheel pose and all physical motion. */
@@ -26,6 +27,8 @@ protected:
 private:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
+	UPROPERTY() TObjectPtr<UMaterialInterface> WindowMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLights;
 	bool bBraking = false;
 };

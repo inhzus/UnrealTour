@@ -32,6 +32,8 @@ public:
     void ReturnToGrid();
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
+    float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
+    bool bAutoDrive=false;
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;

@@ -179,6 +179,9 @@ void ATourDriver::Tick(float Dt)
         MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
     }
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
+    ThrottleInput=Pedal;
+    BrakeInput=Brake;
+    SteeringInput=Input;
     const bool OnRoad=Road.Distance <= Route.HalfWidth;
     bRunning |= Pedal>.05f || Speed>1.;
     if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
@@ -250,77 +253,6 @@ void ATourDriver::Tick(float Dt)
         const bool Ok=Contacts==4 && Position.X>1000. && Speed<10. && FMath::Abs(Position.Z-50.)<5.;
         UE_LOG(LogTemp,Display,TEXT("TOUR SMOKE %s contacts=%d pos=%s speed=%.2f"),Ok?TEXT("PASS"):TEXT("FAIL"),Contacts,*Position.ToString(),Speed);
         FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);
-    }
-}
-
-namespace
-{
-    FString ClockText(double Seconds)
-    {
-        const int32 TotalMs=FMath::RoundToInt32(Seconds*1000.);
-        return FString::Printf(TEXT("%d:%02d.%03d"),TotalMs/60000,(TotalMs/1000)%60,TotalMs%1000);
-    }
-}
-
-void ATourDisplay::DrawHUD()
-{
-    Super::DrawHUD();
-    auto* Car=Cast<ATourDriver>(GetOwningPawn());
-    if (!Car || !Canvas || Car->bInspect || Car->Route.Length<=0.) return;
-    const auto& Lap=Car->Lap;
-    const auto& Road=Car->Route;
-    const float Scale=FMath::Clamp(FMath::Min(Canvas->SizeX/1440.f,Canvas->SizeY/810.f),.48f,2.5f);
-    const float Y=Canvas->SizeY-108*Scale;
-    const float X=Canvas->SizeX-456*Scale;
-    const FLinearColor Orange(1,.32f,.04f), White(.96f,.985f,1.f), Muted(.61f,.69f,.78f), Dark(.004f,.009f,.015f,.81f);
-    auto Label=[&](const FString& S, float Offset, float Top, FLinearColor Ink, float Ratio=1.f)
-    {
-        DrawText(S,Ink,X+Offset*Scale,Y+Top*Scale,GEngine->GetLargeFont(),Ratio*Scale);
-    };
-    DrawRect(Dark,X,Y,421*Scale,76*Scale);
-    DrawRect(Orange,X,Y,4*Scale,76*Scale);
-    Label(FString::Printf(TEXT("%03d"),FMath::RoundToInt32(Car->Speed)),17,6,White,2.2f);
-    Label(TEXT("KM/H"),87,43,Orange,.69f);
-    DrawRect(FLinearColor(.90f,.95f,1,.20f),X+142*Scale,Y+15*Scale,1.0f*Scale,46*Scale);
-    Label(Lap.bValid ? TEXT("CURRENT") : TEXT("INVALID"),162,9,Lap.bValid?Muted:Orange,.65f);
-    Label(ClockText(Lap.Elapsed),162,31,White,1.f);
-    Label(TEXT("BEST LAP"),300,9,Muted,.65f);
-    Label(Lap.Best>0 ? ClockText(Lap.Best) : TEXT("-:--.---"),300,31,White,1.f);
-    if (Car->bWrongWay)
-    {
-        DrawRect(Dark,Canvas->SizeX*.5f-86*Scale,50*Scale,172*Scale,42*Scale);
-        DrawText(TEXT("WRONG WAY"),Orange,Canvas->SizeX*.5f-54*Scale,58*Scale,GEngine->GetLargeFont(),Scale);
-    }
-
-    // The moving marker is drawn at the actual car location, including excursions.
-    const FVector2D Span=Road.Bounds.GetSize();
-    const double PixelsPerCm=211.*Scale/FMath::Max(Span.X,Span.Y);
-    const FVector2D Centre(146.*Scale, Canvas->SizeY-103.*Scale);
-    const auto Screen=[&](FVector2D P) {return Centre+(P-Road.Bounds.GetCenter())*PixelsPerCm;};
-    for (int32 Pass=0; Pass<2; ++Pass)
-    {
-        auto From=Screen(Road.Points[0]);
-        const int32 N=Road.Points.Num()-1;
-        for (int32 I=0; I<N; I+=6)
-        {
-            const auto To=Screen(Road.Points[FMath::Min(N,I+6)]);
-            DrawLine(From.X,From.Y,To.X,To.Y,Pass ? White : Dark,(Pass?3.2f:7.f)*Scale);
-            From=To;
-        }
-    }
-    const FVector2D GridMark=Screen(Road.Points[0]);
-    DrawLine(GridMark.X,GridMark.Y-7*Scale,GridMark.X,GridMark.Y+7*Scale,Orange,4*Scale);
-    const FVector2D P=Screen(FVector2D(Car->GetActorLocation()));
-    const FVector2D D=FVector2D(Car->GetActorForwardVector()).GetSafeNormal();
-    const FVector2D L(-D.Y,D.X);
-    for (int32 I=0; I<2; ++I)
-    {
-        const auto Tip=P+D*(7.*Scale);
-        for (const int Side : {-1,1})
-        {
-            const auto Tail=P-D*(5.*Scale)+L*(Side*5.*Scale);
-            DrawLine(Tip.X,Tip.Y,Tail.X,Tail.Y,I?Orange:Dark,(I?4.f:8.f)*Scale);
-        }
     }
 }
 

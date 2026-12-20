@@ -156,10 +156,10 @@ struct FModel
 using FPatch = FPanel::FSurface;
 void Oval(FPanel& P, V Center, V A, V B, V C)
 {
-	// The shell has dozens of sub-centimetre fasteners. Keep full latitude
-	// rings for the scoops, seats and mirror caps only.
-	const bool bSmall=FMath::Max3(A.SizeSquared(),B.SizeSquared(),C.SizeSquared())<9.;
-	P.Grid(bSmall ? 12 : 32,bSmall ? 6 : 14,A,[&](double U,double W)
+	// Reserve the full latitude count for seats and large fairings.
+	const double Size=FMath::Max3(A.SizeSquared(),B.SizeSquared(),C.SizeSquared());
+	const int32 Segments=Size<9. ? 12 : Size<144. ? 24 : 32;
+	P.Grid(Segments,Segments/2-1,A,[&](double U,double W)
 	{
 		const double T=(U-.5)*2*Pi, Latitude=(W-.5)*(Pi-.01);
 		return Center+(A*cos(T)+B*sin(T))*cos(Latitude)+C*sin(Latitude);
@@ -310,6 +310,8 @@ V Skin(double At,double Across)
 		const double Slope=-2*(1.8+2.3*Canopy)/.55-2*.06*17*17*Ridge;
 		Height=FMath::CubicInterp(Rail,.29*Slope,S.Shoulder,0.,T);
 		Height-=Canopy*2.2*FMath::Square(sin(Pi*T));
+		// Carry the front haunch farther inboard over the inner tyre shoulder.
+		Height+=Hood*3.6*FMath::Square(sin(Pi*T));
 	}
 	if (U>=.84)
 	{
@@ -590,6 +592,15 @@ void Livery(FPanel* Part,double Side)
 		Part[Inlet].Box({Axle,62*Side,-13},40,1,21);
 }
 
+// The forward hood sits below the top of the arch. Taper the liner down
+// towards the inboard wall so it stays inside the haunch at full crown.
+V WheelLiner(V Lip,double Side,double W)
+{
+	const double InnerY=62.;
+	const double Drop=7.*FMath::SmoothStep(0.,22.,Lip.Z)*FMath::SmoothStep(.65,1.,W);
+	return V(Lip.X,FMath::Lerp(Lip.Y,InnerY*Side,W),Lip.Z-Drop);
+}
+
 void BuildShell(FPanel* Part)
 {
 	for (double Side : {-1.,1.})
@@ -679,9 +690,9 @@ void BuildShell(FPanel* Part)
 				return Rim(U,2.4*W)+Out*(.18+1.4*sin(Pi*W));
 			});
 			Part[Carbon].Grid(104,3,Out,[&](double U,double W){return Rim(U,W*.85)+Out*.77;});
-			Part[Inlet].Grid(104,1,-Up,[&](double U,double W){return Rim(U)-Out*W*45;});
+			Part[Inlet].Grid(104,6,-Up,[&](double U,double W){return WheelLiner(Rim(U),Side,W);});
 			for (double T : {0.,1.})
-				Part[Inlet].Grid(1,1,X*(1.-2*T),[&](double U,double W){return Rim(T)-Out*W*45-Up*U*24;});
+				Part[Inlet].Grid(1,1,X*(1.-2*T),[&](double U,double W){return WheelLiner(Rim(T),Side,W)-Up*U*24;});
 		}
 
 		auto FrontLight = [&](double U,double W)
@@ -1259,6 +1270,23 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 	CutAwayCorners(Body);
 	Validate(Body);
 	TestFalse(TEXT("Glazed window openings"),Body.Part[Glass].Faces.IsEmpty());
+	double Clearance=DBL_MAX;
+	for (double Axle : {-130.,140.})
+	{
+		for (int32 I=0; I<=104; ++I)
+		{
+			const double T=Pi*I/104.;
+			const V Lip=Flank(Axle-39*cos(T),1.,-16+39*sin(T));
+			for (int32 J=1; J<=6; ++J)
+			{
+				const V Liner=WheelLiner(Lip,1.,J/6.);
+				const double Across=Liner.Y/Section(Lip.X).Width;
+				if (Across<=.84)
+					Clearance=FMath::Min(Clearance,Skin(Lip.X,Across).Z-Liner.Z);
+			}
+		}
+	}
+	TestTrue(TEXT("Wheel liners stay beneath the hood and rear deck"),Clearance>.5);
 	// Swept profiles duplicate their UV seam. Both sides should reflect
 	// light in the same direction even at coarse tessellation.
 	FPanel Profile;

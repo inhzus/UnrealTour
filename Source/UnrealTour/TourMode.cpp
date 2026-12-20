@@ -16,6 +16,8 @@ namespace
 {
     const FVector Grid(0,-ATourTrack::Radius, 51.);
     constexpr double Mass = 1300.;
+    const FVector ChaseOffset(-740,0,132);
+    constexpr double ChasePitch = -2.5;
 
     double TargetKph(double Station, double Length)
     {
@@ -68,14 +70,25 @@ ATourDriver::ATourDriver()
     Camera->SetupAttachment(Chassis);
     Camera->SetAbsolute(false,true,false);
     Camera->SetFieldOfView(80.f);
-    Camera->SetRelativeLocation(FVector(-660,0,220));
-    Camera->SetWorldRotation(FRotator(-12,0,0));
-    Camera->PostProcessSettings.bOverride_AutoExposureMethod=true;
-    Camera->PostProcessSettings.AutoExposureMethod=AEM_Manual;
-    Camera->PostProcessSettings.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
-    Camera->PostProcessSettings.AutoExposureApplyPhysicalCameraExposure=false;
-    Camera->PostProcessSettings.bOverride_AutoExposureBias=true;
-    Camera->PostProcessSettings.AutoExposureBias=0.f;
+    Camera->SetRelativeLocation(ChaseOffset);
+    Camera->SetWorldRotation(FRotator(ChasePitch,0,0));
+    auto& Grade=Camera->PostProcessSettings;
+    Grade.bOverride_AutoExposureMethod=true;
+    Grade.AutoExposureMethod=AEM_Manual;
+    Grade.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
+    Grade.AutoExposureApplyPhysicalCameraExposure=false;
+    Grade.bOverride_AutoExposureBias=true;
+    Grade.AutoExposureBias=0.f;
+    Grade.bOverride_ColorSaturation=true;
+    Grade.ColorSaturation=FVector4(1,1,1,.83);
+    Grade.bOverride_VignetteIntensity=true;
+    Grade.VignetteIntensity=.23f;
+    Grade.bOverride_MotionBlurAmount=true;
+    Grade.MotionBlurAmount=.22f;
+    Grade.bOverride_MotionBlurTargetFPS=true;
+    Grade.MotionBlurTargetFPS=60;
+    Grade.bOverride_MotionBlurMax=true;
+    Grade.MotionBlurMax=2.f;
 }
 
 void ATourDriver::BeginPlay()
@@ -265,9 +278,16 @@ void ATourDriver::Tick(float Dt)
         Azimuth+=Dt*100*(Stick(Axis(EKeys::Gamepad_RightX))+Down(EKeys::Right)-Down(EKeys::Left));
         Elevation=FMath::Clamp(Elevation+Dt*48*(Stick(Axis(EKeys::Gamepad_RightY))+Down(EKeys::Up)-Down(EKeys::Down)),3.f,78.f);
         Distance=FMath::Clamp(Distance+Dt*380*(Down(EKeys::PageDown)-Down(EKeys::PageUp)),395.f,1700.f);
+        const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
+        Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
     }
-    const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
-    Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
+    else
+    {
+        // Keep the horizon level through body roll and suspension pitch.
+        const double Yaw=GetActorRotation().Yaw;
+        const FVector Offset=FRotator(0,Yaw,0).RotateVector(ChaseOffset);
+        Camera->SetWorldLocationAndRotation(Position+Offset,FRotator(ChasePitch,Yaw,0));
+    }
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)
     {

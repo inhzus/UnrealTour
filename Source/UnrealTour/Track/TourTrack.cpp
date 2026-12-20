@@ -50,34 +50,31 @@ ATourTrack::ATourTrack()
     auto* Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("AfternoonSun"));
     Sun->SetupAttachment(RootComponent);
     Sun->SetMobility(EComponentMobility::Movable);
-    Sun->SetRelativeRotation(FRotator(-31,-48,0));
+    Sun->SetRelativeRotation(FRotator(-33,139,0));
     Sun->SetAtmosphereSunLight(true);
-    Sun->SetLightColor(FLinearColor(1.f,.891f,.732f));
-    Sun->SetIntensity(9.8f);
+    Sun->SetLightColor(FLinearColor(1.f,.98f,.96f));
+    Sun->SetIntensity(7.5f);
+    Sun->SetLightSourceAngle(1.6f);
     Sun->SetDynamicShadowDistanceMovableLight(17000.f);
     Sun->SetDynamicShadowCascades(4);
-    // Screen-space contact shadows ground the car and kerbs; light shafts read
-    // through the haze when the camera faces the sun.
-    Sun->ContactShadowLength=.06f;
-    Sun->bEnableLightShaftBloom=true;
-    Sun->BloomScale=.08f;
+    Sun->ContactShadowLength=.035f;
     Sun->bCastCloudShadows=true;
 
     auto* Air = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));
     Air->SetupAttachment(RootComponent);
+    // Lift the open sky independently of direct sun on the tarmac.
+    Air->SetSkyLuminanceFactor(FLinearColor(1.55f,1.92f,2.38f));
     auto* Sky = CreateDefaultSubobject<USkyLightComponent>(TEXT("Ambient"));
     Sky->SetupAttachment(RootComponent);
     Sky->SetMobility(EComponentMobility::Movable);
     Sky->SetRealTimeCapture(true);
-    Sky->SetIntensity(1.5f);
-    Sky->SetLowerHemisphereColor(FLinearColor(.053f,.061f,.049f));
+    Sky->SetIntensity(1.65f);
+    Sky->SetLowerHemisphereColor(FLinearColor(.07f,.077f,.092f));
     auto* Fog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("ValleyHaze"));
     Fog->SetupAttachment(RootComponent);
-    Fog->SetFogDensity(.013f);
-    Fog->SetStartDistance(8000);
-    Fog->SetFogInscatteringColor(FLinearColor(.31f,.45f,.62f));
-    Fog->SetVolumetricFog(true);
-    Fog->SetVolumetricFogScatteringDistribution(.6f);
+    Fog->SetFogDensity(.019f);
+    Fog->SetStartDistance(4000);
+    Fog->SetFogInscatteringColor(FLinearColor(.43f,.56f,.78f));
 
     // Real clouds give the clear coat and glass a sky with structure to reflect,
     // and the realtime sky capture feeds them into ambient light.

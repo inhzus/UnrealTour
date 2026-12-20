@@ -46,6 +46,74 @@ FSection Section(const FLayout& Course, int32 I)
     return S;
 }
 
+// Only the track-facing half of each bound stack is exposed. Recess the
+// remainder into the backing panel to keep the collision face close to the tread.
+void Tyres(FBatch& Mesh, FVector A, FVector B, FVector In, FLinearColor Tint)
+{
+    const double Length=(B-A).Size();
+    const int32 Count=FMath::Max(1,FMath::RoundToInt(Length/66.));
+    const double Radius=Length/(2*Count);
+    const FVector X=(B-A).GetSafeNormal();
+    const FVector Z=FVector::UpVector;
+    for (int32 J=0; J<Count; ++J)
+    {
+        const FVector Foot=A+X*((2*J+1)*Radius)+In*4;
+        auto Radial=[&](int32 K)
+        {
+            const double Angle=UE_DOUBLE_PI*(K/6.-.5);
+            return X*FMath::Sin(Angle)+In*FMath::Cos(Angle);
+        };
+        for (int32 K=0; K<6; ++K)
+        {
+            const FVector L=Radial(K), R=Radial(K+1);
+            const FVector P=Foot+L*Radius, Q=Foot+R*Radius;
+            for (int32 Row=0; Row<4; ++Row)
+            {
+                const FVector Bottom=Z*(Row*27+1);
+                const FVector Top=Bottom+Z*25;
+                const int32 Index=Mesh.Points.Num();
+                Mesh.Quad(P+Bottom,Q+Bottom,Q+Top,P+Top,Tint*(.71f+.083f*Row));
+                for (int32 V=0; V<4; ++V)
+                {
+                    const FVector N=(V==1 || V==2) ? R : L;
+                    Mesh.Normals[Index+V]=(N+Z*(V<2 ? -.36 : .36)).GetSafeNormal();
+                    Mesh.Tangents[Index+V]=FProcMeshTangent(N^Z,false);
+                }
+            }
+            const FVector Cap=Foot+Z*107;
+            Mesh.Quad(Cap+L*Radius,Cap+R*Radius,Cap+R*17,Cap+L*17,Tint);
+        }
+    }
+}
+
+// Small clumps near the apron give the edge a silhouette. Use three triangles
+// per tuft and ground-facing normals to blend the roots into the mown verge.
+void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& Seed)
+{
+    const FVector X=(B-A).GetSafeNormal();
+    for (int32 J=0; J<6; ++J)
+    {
+        const double Depth=Seed.FRandRange(4,304);
+        const FVector Base=FMath::Lerp(A,B,Seed.FRand())+Outside*Depth;
+        const double Height=Seed.FRandRange(3,8)+Depth*.023;
+        const FLinearColor Tint=FMath::Lerp(Turf,FLinearColor(.225f,.246f,.061f),Seed.FRand());
+        for (int32 K=-1; K<=1; ++K)
+        {
+            const FVector Root=Base+X*(K*3.)+Outside*Seed.FRandRange(-2,2);
+            const FVector Tip=Root+X*(K*4.)+Outside*3.+FVector(0,0,Height*Seed.FRandRange(.58f,1.18f));
+            const int32 First=Mesh.Points.Num();
+            Mesh.Points.Append({Root-X*1.7,Root+X*1.7,Tip});
+            Mesh.Indices.Append({First,First+1,First+2});
+            for (int32 V=0; V<3; ++V)
+            {
+                Mesh.Normals.Add(FVector::UpVector);
+                Mesh.Tangents.Emplace(FVector::ForwardVector,false);
+                Mesh.Colors.Add((Tint*(V==2 ? 1.72f : .59f)).ToFColor(false));
+            }
+        }
+    }
+}
+
 void Board(FBatch& Detail, const FLayout& Course, int32 I, int32 Sign, int32 Metres)
 {
     const FVector Right = Course.Right(I);
@@ -73,6 +141,7 @@ void Board(FBatch& Detail, const FLayout& Course, int32 I, int32 Sign, int32 Met
 void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBatch& Land, FBatch& Fence)
 {
     TArray<FSection> Profile;
+    FRandomStream Seed(47315);
     for (int32 I=0; I<Samples; ++I) Profile.Add(Section(Course,I));
     for (int32 I=0; I<Samples; ++I)
     {
@@ -137,8 +206,12 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             const FVector Q = Course.Offset(J,S*V);
             const FVector U0=Course.Offset(I,S*Apron);
             const FVector U1=Course.Offset(J,S*Apron);
-            if (S>0) Land.Quad(P,Q,U1,U0,Verge);
-            else Land.Quad(U0,U1,Q,P,Verge);
+            const FVector G0=FMath::Lerp(U0,P,A.Runoff[Side]*(1.-175./(W-Apron)));
+            const FVector G1=FMath::Lerp(U1,Q,B.Runoff[Side]*(1.-175./(V-Apron)));
+            if (S>0) Land.Quad(P,Q,G1,G0,Verge);
+            else Land.Quad(G0,G1,Q,P,Verge);
+            if (!Pit && A.Runoff[Side]==0 && B.Runoff[Side]==0)
+                Grass(Land,U0,U1,Course.Right(I)*S,Seed);
 
             // Smooth along the actual barrier path, including the widening
             // runoff. Keep the horizontal cap a hard edge at the top.
@@ -176,11 +249,14 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 WallStrip(22,85,2,(I/10)%2 ? Blue : Red,Trim);
                 WallStrip(85,94,2,Chalk,Trim);
             }
+            else if (A.Runoff[Side]>.995 && I%23<10)
+            {
+                Tyres(Trim,P,Q,(N0+N1).GetSafeNormal(),(I/3)%2 ? Red*.63f : Chalk*.58f);
+            }
             else if (A.Runoff[Side]>.43)
             {
-                WallStrip(0,H,2,(I/6)%2 ? Red : Chalk,Trim);
-                WallStrip(36,40,3,Ink,Trim);
-                WallStrip(70,74,3,Ink,Trim);
+                for (int32 Panel=0; Panel<3; ++Panel)
+                    WallStrip(Panel*36,Panel*36+34,3,(I/6)%2 ? Red*.72f : Chalk*.77f,Trim);
             }
             else
             {
@@ -212,23 +288,32 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 Net(Head,Next,NextLip,Lip,2.38,3.05);
             }
 
-            if (A.Runoff[Side] > .02 || B.Runoff[Side] > .02)
+            if (A.Runoff[Side]>0 || B.Runoff[Side]>0)
             {
-                const FVector Z(0,0,.55);
-                const FVector D = Course.Offset(I,S*Apron)+Z;
-                const FVector E = Course.Offset(J,S*Apron)+Z;
-                const FVector U = Course.Offset(I,S*(Apron+A.Runoff[Side]*(W-Apron-175)))+Z;
-                const FVector T = Course.Offset(J,S*(Apron+B.Runoff[Side]*(V-Apron-175)))+Z;
-                const FLinearColor Gravel(.322f,.251f,.175f);
-                if (S<0) Land.Quad(D,E,T,U,Gravel);
-                else Land.Quad(E,D,U,T,Gravel);
+                const FLinearColor Gravel(.296f,.231f,.174f);
+                if (S<0) Land.Quad(U0,U1,G1,G0,Gravel);
+                else Land.Quad(G0,G1,U1,U0,Gravel);
             }
         }
     }
 
+    // Planar mapping across all cuts, including the narrowing gravel wedges.
+    Land.UVs.Reserve(Land.Points.Num());
+    for (int32 K=0; K<Land.Points.Num(); ++K)
+    {
+        Land.UVs.Emplace(Land.Points[K].X*.01,Land.Points[K].Y*.01);
+        Land.Normals[K]=FVector::UpVector;
+        Land.Tangents[K]=FProcMeshTangent(FVector::ForwardVector,false);
+    }
     double PreviousExit = 0;
+    int32 Turn=0;
     for (const FBend& Bend : Course.Bends)
     {
+        const int32 Direction=Bend.SignedAngle>0 ? 1 : -1;
+        const int32 Index=Course.Sample((Bend.Entry+Bend.Exit)*.5);
+        const double Width=Profile[Index].Width[Direction>0 ? 0 : 1];
+        const FVector Facing=Course.Right(Index)*Direction;
+        TurnFurniture(Trim,Course.At(Index)-Facing*(Width+440),Facing,++Turn,Direction);
         for (int32 D : {150,100,50})
         {
             if (Bend.Entry-PreviousExit > D*100+800)

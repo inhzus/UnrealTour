@@ -85,5 +85,6 @@ struct FBatch
 
 void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBatch& Land, FBatch& Fence);
 void Venue(FBatch& Details, FBatch& Glazing);
+void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int32 Direction);
 void Scenery(const FLayout& Course, FBatch& Landscape, FBatch& Groves);
 }

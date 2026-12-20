@@ -73,7 +73,7 @@ streak = grain(uv, 800, .028, .83)
 rubber = shader(-550, 60, 'Driven line, lock-ups and discarded rubber', """
 float s = Road.x;
 float edge = abs(Road.y);
-float d = Lane.x + 0.085 * sin(s * 0.18849556) + 0.10 * (Patch - 0.5);
+float d = Lane.x + 0.085 * sin(s * 0.18849556);
 float wheels = abs(abs(d) - 0.82);
 float path = 1.0 - smoothstep(0.9, 2.55, abs(d) + 0.25 * (Streak - 0.5));
 float tracks = 1.0 - smoothstep(0.05, 0.69, wheels);
@@ -81,7 +81,9 @@ float polish = (0.13 * path + 0.15 * tracks) * (0.54 + Lane.y) * (0.64 + 0.72 * 
 float drift = 0.53 * sin(s * 0.0816814) + 0.29 * sin(s * 0.1382301);
 float w = abs(abs(d + drift) - 0.82);
 float skid = (1.0 - smoothstep(0.079, 0.133, w)) * smoothstep(0.22, 0.73, Lane.y);
-skid *= smoothstep(-0.15, 0.66, sin(s * 0.2115339) + Patch - 0.46) * (0.23 + 0.34 * Streak);
+skid *= smoothstep(-0.15, 0.66, sin(s * 0.2115339) + Patch - 0.46) * (0.22 + 0.29 * Streak);
+float trail = abs(abs(d - drift*0.6 + 0.64) - 0.80);
+skid += (1.0 - smoothstep(0.06, 0.155, trail)) * Lane.y * 0.28 * Streak * saturate(cos(s*0.137));
 float shoulder = smoothstep(5.55, 7.50, edge) * (1.0 - smoothstep(8.13, 9.45, edge));
 float debris = shoulder * (0.23 * Streak + 0.48 * smoothstep(0.66, 0.90, Fine));
 float scrub = 1.0 - smoothstep(0.025, 0.18, abs(edge - 7.49 - drift * 0.7));
@@ -111,3 +113,22 @@ return max(step(wire.x, 0.038) * (1.0 - smoothstep(0.45, 0.95, span.x)),
            step(wire.y, 0.038) * (1.0 - smoothstep(0.45, 0.95, span.y)));
 """, 1, Net=uv), 'OPACITY_MASK')
 save(True)
+
+mat = material('M_Verge')
+uv = node('TextureCoordinate', -1580, -250)
+tint = node('VertexColor', -900, -380)
+blade = grain(uv, 0, 1.25, 2.5)
+tuft = grain(uv, 400, .22, .22)
+patch = grain(uv, 800, .037, .037)
+output(shader(-430, -310, 'Cut grass and gravel beds', """
+float turf = step(Tint.r, Tint.g);
+float3 dry = lerp(float3(1,1,1),float3(1.26,0.95,0.62),turf * smoothstep(0.39,0.79,Patch));
+float mixTone = 0.81*(Blade-0.5) + 0.49*(Tuft-0.5) + 0.22*(Patch-0.5);
+return Tint * dry * (0.88 + mixTone);
+""", 3, Tint=tint, Blade=blade, Tuft=tuft, Patch=patch), 'BASE_COLOR')
+output(shader(-410, 120, 'Raked surface', """
+return normalize(float3(Blade-0.5, Tuft-0.5, 1.6));
+""", 3, Blade=blade, Tuft=tuft), 'NORMAL')
+output(node('Constant', -280, 440, r=.94), 'ROUGHNESS')
+output(node('Constant', -280, 620, r=.13), 'SPECULAR')
+save()

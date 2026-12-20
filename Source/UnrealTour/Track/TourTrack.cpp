@@ -95,8 +95,8 @@ void ATourTrack::PostInitializeComponents()
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-    FBatch Road, Rails, Trim, Windows, Land, Fence;
-    Pave(Course,Road,Rails,Trim,Land,Fence);
+    FBatch Road, Rails, Trim, Windows, Land, Fence, Verge;
+    Pave(Course,Road,Rails,Trim,Verge,Fence);
     Venue(Trim,Windows);
     FBatch Groves;
     Scenery(Course,Land,Groves);
@@ -104,6 +104,9 @@ void ATourTrack::PostInitializeComponents()
     Road.Publish(LandscapeMesh,false,4);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
+    Verge.Publish(LandscapeMesh,false,6);
+    auto* Grass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Verge.M_Verge"));
+    LandscapeMesh->SetMaterial(6,Grass ? Grass : Surface);
     if (auto* Mesh=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_DebrisFence.M_DebrisFence")))
     {
         Fence.Publish(LandscapeMesh,false,5);
@@ -160,6 +163,7 @@ bool FTourCircuitTest::RunTest(const FString&)
     TestEqual(TEXT("Road texture coordinates"),Road.UVs.Num(),Road.Points.Num());
     TestEqual(TEXT("Racing line coordinates"),Road.UV1.Num(),Road.Points.Num());
     TestEqual(TEXT("Fence texture coordinates"),Fence.UVs.Num(),Fence.Points.Num());
+    TestEqual(TEXT("Verge texture coordinates"),Land.UVs.Num(),Land.Points.Num());
     for (int32 K=0; K<Road.Points.Num(); ++K)
     {
         const FVector& N=Road.Normals[K];

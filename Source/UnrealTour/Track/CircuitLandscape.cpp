@@ -68,7 +68,9 @@ void Tree(FBatch& Leaves, FBatch& Land, FRandomStream& Seed, FVector Foot,
     if (!bDistant)
         Land.Beam(Foot,Foot+Shift*.39+Z*.39,Height*.02,FLinearColor(.047f,.031f,.016f));
     const float Tone=Seed.FRandRange(.69f,.99f);
-    const FLinearColor Tint(Tone*Seed.FRandRange(.75f,1.f),Tone,Seed.FRandRange(.77f,.99f));
+    const bool GoldLeaf=!bPine && Seed.FRand()<.085;
+    const FLinearColor Tint(Tone*(GoldLeaf ? 1.58f : Seed.FRandRange(.68f,1.f)),
+        Tone*(GoldLeaf ? .76f : 1.f),Tone*Seed.FRandRange(.58f,.95f));
     const int32 Cards=bDistant ? 2 : 3;
     for (int32 J=0; J<Cards; ++J)
     {
@@ -140,19 +142,27 @@ void Scenery(const FLayout& Course, FBatch& Land, FBatch& Leaves)
     for (int32 Index=TerrainStart; Index<TerrainPoints; ++Index)
     {
         const FVector Point=Land.Points[Index];
-        if (Point.Z<0 || Point.Z>5600 || Seed.FRand()>.49f) continue;
+        if (Point.Z<0 || Point.Z>7500 || Seed.FRand()>.72f) continue;
         const FVector2D XY(Point.X,Point.Y);
         if (FMath::PerlinNoise2D(XY/6250.)<-.16) continue;
-        Tree(Leaves,Land,Seed,Point-FVector(0,0,120),Seed.FRandRange(850,1690),true,true);
+        Tree(Leaves,Land,Seed,Point-FVector(0,0,120),Seed.FRandRange(690,1690),true,true);
+        if (Seed.FRand()<.58)
+        {
+            // Follow the hill tangent instead of placing the companion tree
+            // at the same elevation on a steep slope.
+            const FVector N=Land.Normals[Index];
+            const FVector Shift=FVector::VectorPlaneProject(Out(Seed.FRand()*Tau)*613,N);
+            Tree(Leaves,Land,Seed,Point+Shift-FVector(0,0,170),Seed.FRandRange(570,1220),true,true);
+        }
     }
     Meadow(Land);
     // Staggered copses. Vary both the canopy and the species with the grove.
-    for (int32 Group=0; Group<234; ++Group)
+    for (int32 Group=0; Group<298; ++Group)
     {
         const double D=Seed.FRandRange(46900,55600);
-        const FVector Root=Group<150 ? Valley+Out(Group*Tau/150.)*D :
+        const FVector Root=Group<184 ? Valley+Out(Group*Tau/184.)*D :
             Valley+FVector(Seed.FRandRange(-40500,40500), Seed.FRandRange(-24800,24800),0);
-        const bool bConifers=Seed.FRand()<.68;
+        const bool bConifers=Seed.FRand()<.57;
         const double Canopy=Seed.FRandRange(890,1710);
         for (int32 I=0; I<16; ++I)
         {
@@ -161,7 +171,7 @@ void Scenery(const FLayout& Course, FBatch& Land, FBatch& Leaves)
             if (!ClearOfRoad(Course,Place)) continue;
             const double Height=Canopy*Seed.FRandRange(.52f,1.13f);
             Tree(Leaves,Land,Seed,Place,Height,bConifers);
-            if (Seed.FRand()<.48)
+            if (Seed.FRand()<.67)
                 Tree(Leaves,Land,Seed,Place+Out(Angle)*233,Height*Seed.FRandRange(.18f,.39f),false,true);
         }
     }

@@ -14,6 +14,7 @@
 #include "UObject/ConstructorHelpers.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "CircuitExchange.h"
 #endif
 
 #include "CircuitMesh.h"
@@ -199,6 +200,14 @@ bool FTourCircuitTest::RunTest(const FString&)
     }
     FBatch Terrain, Trees;
     Scenery(Course,Terrain,Trees);
+    if (FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
+    {
+        FBatch Stands, Glazing;
+        Venue(Stands,Glazing);
+        TestTrue(TEXT("Export circuit geometry"), ExportCircuit({&Road,&Rails,&Trim,&Land,&Fence,&Stands,&Glazing,&Terrain,&Trees},Course.Line));
+    }
+    if (FParse::Param(FCommandLine::Get(),TEXT("ImportTower")))
+        TestTrue(TEXT("Import race control from Blender"),ImportTower());
     TestEqual(TEXT("Terrain texture coordinates"),Terrain.UVs.Num(),Terrain.Points.Num());
     TestEqual(TEXT("Elevation and slope"),Terrain.UV1.Num(),Terrain.Points.Num());
     TestEqual(TEXT("Tree atlas coordinates"),Trees.UVs.Num(),Trees.Points.Num());

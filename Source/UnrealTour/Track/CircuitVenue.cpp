@@ -1,4 +1,5 @@
 #include "CircuitMesh.h"
+#include "CircuitModel.h"
 
 namespace TourCircuit
 {
@@ -173,21 +174,28 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
     for (int32 H : {565,617})
         Mesh.Box(G+Across*2590+Up*H,{21400,11,9},Silver);
 
-    // Three-storey race control tower with a glazed timing room.
+    // This building is authored in Blender at the end of the pit garages.
+    // Keep opaque and glazed faces in the existing two venue batches.
     const FVector Tower=G+Along*12140+Across*3300;
-    Mesh.Box(Tower+Up*930,{1690,1350,1860},Chalk);
-    Mesh.Box(Tower+Up*892,{678,1370,1760},Blue);
-    Windows.Box(Tower+Up*1710,{2150,1780,519},Glass);
-    for (int32 H : {1440,1984})
-        Mesh.Box(Tower+Up*H,{2260,1870,55},Chalk);
-    for (int32 I=-5; I<=5; ++I)
-        Mesh.Box(Tower-Along*1080+Across*(I*175)+Up*1710,{25,15,520},Silver);
-    Mesh.Box(Tower+Up*2060,{2250,1840,88},Red);
-    Mesh.Box(Tower+Up*2330,{16,16,500},Ink);
-    Mesh.Box(Tower-Along*1096+Up*1710,{15,1480,251},Blue);
-    Summit(Mesh,Tower-Along*1110+Across*75+Up*1710,Across,155);
+    if (FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit"))) return;
+    const UCircuitModel* Model=LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/ControlTower.ControlTower"));
+    if (!ensure(Model)) return;
+    for (int32 I=0; I<Model->Positions.Num(); I+=3)
+    {
+        FBatch& Batch=I<Model->GlassStart ? Mesh : Windows;
+        const FVector A(Model->Positions[I]), B(Model->Positions[I+1]), C(Model->Positions[I+2]);
+        const FVector Normal=((C-A)^(B-A)).GetSafeNormal();
+        const FProcMeshTangent Tangent((B-A).GetSafeNormal(),false);
+        for (int32 K=I; K<I+3; ++K)
+        {
+            Batch.Indices.Add(Batch.Points.Num());
+            Batch.Points.Add(Tower+FVector(Model->Positions[K]));
+            Batch.Colors.Add(Model->Colors[K]);
+            Batch.Normals.Add(Normal);
+            Batch.Tangents.Add(Tangent);
+        }
+    }
 }
-
 
 void Stand(FBatch& Mesh, FVector Front, int32 Direction)
 {

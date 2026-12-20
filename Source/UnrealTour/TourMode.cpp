@@ -120,9 +120,10 @@ void ATourDriver::Tick(float Dt)
     const float Input=bTest ? .055f : FMath::Clamp(Down(EKeys::D)-Down(EKeys::A)+X*(.52f+.48f*FMath::Abs(X)),-1.f,1.f);
     const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),3.0,33.0);
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
-    const bool OnRoad=FMath::Abs(Position.Size2D()-ATourTrack::Radius)<ATourTrack::HalfWidth;
+    double Phase;
+    const bool OnRoad=ATourTrack::ProjectOnCircuit(Position,Phase);
     bRunning |= Pedal>.05f || Speed>1.;
-    if (bRunning) Lap.Advance(Dt,FMath::Atan2(Position.X,-Position.Y),OnRoad);
+    if (bRunning) Lap.Advance(Dt,Phase,OnRoad);
 
     // Springs supply vertical load. Tire forces act at the contact patch so
     // braking and cornering transfer weight through the rigid body.
@@ -213,6 +214,22 @@ bool FTourChecks::RunTest(const FString&)
     for (int I=641; I<=1280; ++I) L.Advance(.01,I*.01,true);
     TestEqual(TEXT("One good lap"),L.Count,1);
     TestTrue(TEXT("Lap time"),FMath::IsNearlyEqual(L.Best,6.28,.02));
+    TArray<FVector> Line;
+    ATourTrack::BuildCenterline(Line);
+    FLap Circuit;
+    for (int32 Pass=0; Pass<2; ++Pass)
+    {
+        for (int32 I=1; I<=Line.Num(); ++I)
+        {
+            FVector P=Line[I%Line.Num()]+FVector(0,0,51);
+            if (Pass==0 && I==40) P.Y+=ATourTrack::HalfWidth+10;
+            double Phase;
+            const bool OnRoad=ATourTrack::ProjectOnCircuit(P,Phase);
+            Circuit.Advance(.05,Phase,OnRoad);
+        }
+        TestEqual(TEXT("Only the clean circuit counts"),Circuit.Count,Pass);
+    }
+    TestTrue(TEXT("Finish at grid"),FMath::IsNearlyEqual(Circuit.Best,Line.Num()*.05,.001));
     return true;
 }
 #endif

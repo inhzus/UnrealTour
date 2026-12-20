@@ -54,37 +54,27 @@ struct FPanel
 	{
 		const int32 Base = Points.Num();
 		const int32 Row = Nu+1;
-		for (int32 J=0; J<=Nv; ++J)
+		// Differentiate the patch at the vertex itself. Using the chord between
+		// neighboring vertices biases the normal on unevenly spaced lofts and
+		// produces different highlights on either side of a material boundary.
+		const double Du=.001/Nu, Dv=.001/Nv;
+		auto NormalAt = [&](double U, double W, V& Tangent)
 		{
-			for (int32 I=0; I<=Nu; ++I)
-			{
-				const FVector2D Coord(double(I)/Nu, double(J)/Nv);
-				UV.Add(Coord);
-				Points.Add(Surface(Coord.X,Coord.Y));
-			}
-		}
-
-		auto NormalAt = [&](int32 I, int32 J, V& Tangent)
-		{
-			const int32 P = Base + J*Row + I;
-			// Sample the actual patch at its borders. A one-sided triangle normal
-			// leaves a highlight seam at each stripe and on closed revolutions.
-			const FVector2D T=UV[P];
-			const double Du=.001/Nu, Dv=.001/Nv;
-			const V A=I==0 ? Surface(Du,T.Y)-Points[P] :
-				I==Nu ? Points[P]-Surface(1-Du,T.Y) : Points[P+1]-Points[P-1];
-			const V B=J==0 ? Surface(T.X,Dv)-Points[P] :
-				J==Nv ? Points[P]-Surface(T.X,1-Dv) : Points[P+Row]-Points[P-Row];
+			const V A=Surface(FMath::Min(1.,U+Du),W)-Surface(FMath::Max(0.,U-Du),W);
+			const V B=Surface(U,FMath::Min(1.,W+Dv))-Surface(U,FMath::Max(0.,W-Dv));
 			Tangent=A.GetSafeNormal(1.e-24);
 			return (Tangent ^ B).GetSafeNormal(1.e-24);
 		};
 		V Axis;
-		const bool bFlip = (NormalAt(Nu/2,Nv/2,Axis) | Outside) < 0;
+		const bool bFlip = (NormalAt(.5,.5,Axis) | Outside) < 0;
 		for (int32 J=0; J<=Nv; ++J)
 		{
 			for (int32 I=0; I<=Nu; ++I)
 			{
-				const V N = NormalAt(I,J,Axis);
+				const double U=double(I)/Nu, W=double(J)/Nv;
+				UV.Emplace(U,W);
+				Points.Add(Surface(U,W));
+				const V N = NormalAt(U,W,Axis);
 				Normals.Add(bFlip ? -N : N);
 				Tangents.Emplace(Axis,bFlip);
 				if (I<Nu && J<Nv)
@@ -334,11 +324,11 @@ V Flank(double At,double Side,double H)
 	const double Return=FMath::SmoothStep(38.,62.,Arc);
 	const double Scallop=Door*FMath::Square(sin(Pi*L))*2.53;
 	const double Tumble=FMath::Square(L)*(3.4+1.18*Return);
-	const double Shoulder=1.07*FMath::Exp(-FMath::Square((L-.18)*9))*Return;
+	const double Shoulder=1.07*FMath::Exp(-FMath::Square((L-.18)*9))*Return*FMath::SmoothStep(0.,.12,L);
 	const double Lip=FMath::SmoothStep(31.,39.,Arc)*FMath::SmoothStep(-49.,-39.,-Arc)*.4;
 	const double Bend=FMath::SmoothStep(184.,222.,FMath::Abs(At));
-	return Edge+V(FMath::Sign(At)*Bend*(-Tumble+2*sin(2*Pi*L)),
-		Side*(Shoulder-Scallop-Tumble+Lip*L),H-Edge.Z);
+	return Edge+V(FMath::Sign(At)*Bend*(-Tumble+2*sin(2*Pi*L)*FMath::SmoothStep(0.,.17,L)),
+		Side*(Shoulder-Scallop-Tumble+Lip*L*L),H-Edge.Z);
 }
 
 // Fascias and splitters share the same plan view as the top loft.
@@ -615,16 +605,22 @@ void Livery(FPanel* Part,double Side)
 	{
 		return Flank(At,Side,H)+D*Out;
 	};
-	// Door cutline and recessed flush release.
-	const V Points[]={{-44,0,Skin(-44,Side).Z},{-51,0,-24},{-47,0,-32},{59,0,-32},{66,0,-23},{67,0,Skin(67,Side).Z}};
-	for (int32 K=0; K<5; ++K)
-		Part[Inlet].Grid(54,1,Out,[&](double U,double W)
+	// Carry a constant-width reveal over the shoulder, around both corners
+	// and along the rocker. Keep the lower edge above the sill graphics.
+	for (double End : {-1.,1.})
+	{
+		const double At=End<0 ? -44. : 67.;
+		const double Corner=End<0 ? -43. : 58.;
+		Part[Inlet].Grid(2,32,Out,[&](double U,double W)
 		{
-			const V D=Points[K+1]-Points[K];
-			const V P=Points[K]+D*U+(D^Y).GetSafeNormal()*(W-.5)*.68;
-			return Door(P.X,P.Z,.81);
+			const double A=FMath::Lerp(At,Corner+End*8.,W*W*(3.-2.*W))+.68*(U-.5);
+			return Door(A,FMath::Lerp(Skin(A,Side).Z,-24.,W),.34+.47*FMath::SmoothStep(0.,.42,W));
 		});
-	for (double At : {-44.,67.})
+		Part[Inlet].Grid(2,14,Out,[&](double U,double W)
+		{
+			const double R=8.+.68*(U-.5);
+			return Door(Corner+End*R*cos(.5*Pi*W),-24.-R*sin(.5*Pi*W),.81);
+		});
 		Part[Inlet].Grid(2,24,Out+Up,[&](double U,double W)
 		{
 			const double A=At+.68*(U-.5);
@@ -632,8 +628,10 @@ void Livery(FPanel* Part,double Side)
 			const double Angle=FMath::Max(0.,T-.84)*Pi/.32;
 			return Skin(A,Side*T)+.34*(Out*sin(Angle)+Up*cos(Angle));
 		});
-	Inset(Part[Smoked],Out,[&](double X0,double H){return Door(X0,H,.35);},-40,-26,8,11,1.7,1.);
-	Inset(Part[Gunmetal],Out,[&](double X0,double H){return Door(X0,H,.55);},-39,-29,9,10,.5,1.);
+	}
+	Part[Inlet].Grid(54,1,Out,[&](double U,double W){return Door(-43.+101.*U,-32.+.68*(W-.5),.81);});
+	Inset(Part[Smoked],Out,[&](double X0,double H){return Door(X0,H,.71);},-40,-26,8,11,1.7,1.);
+	Inset(Part[Gunmetal],Out,[&](double X0,double H){return Door(X0,H,.94);},-39,-29,9,10,.5,1.);
 	// Lower sill, diagonal strobe and side extraction slot.
 	for (const auto& Region : {FVector2D(-221,-171),FVector2D(-89,99),FVector2D(181,228)})
 	{
@@ -717,14 +715,21 @@ void BuildShell(FPanel* Part)
 		Livery(Part,Side);
 
 		// Separate the hood and luggage hatch from the front and rear quarters.
-		for (const auto& Length : {FVector2D(-220,-128),FVector2D(77,219)})
-			Part[Carbon].Grid(81,1,Up,[&](double U,double W)
+		for (const auto& Length : {FVector2D(-220,-144),FVector2D(75,219)})
+			Part[Inlet].Grid(81,1,Up,[&](double U,double W)
 			{
 				const double At=FMath::Lerp(Length.X,Length.Y,U);
-				return Skin(At,Side*(.607+.006*W-.12*FMath::Pow(U,4.)))+Up*.24;
+				const double Taper=At<0 ? .06*FMath::Pow(U,6.) :
+					.12*FMath::Pow(U,4.)+.06*FMath::Pow(1-U,8.);
+				return Skin(At,Side*(.607+.006*W-Taper))+Up*.24;
 			});
-		Part[Carbon].Grid(3,12,Up,[&](double U,double W){return Skin(219+U*.55,Side*W*.487)+Up*.21;});
-		Part[Carbon].Grid(3,12,Up,[&](double U,double W){return Skin(-220+U*.55,Side*W*.607)+Up*.21;});
+		Part[Inlet].Grid(2,36,Up,[&](double U,double W){return Skin(219+U*.55,Side*W*.493)+Up*.24;});
+		Part[Inlet].Grid(2,36,Up,[&](double U,double W){return Skin(-220+U*.55,Side*W*.613)+Up*.24;});
+		// Captive quick-release pins on the leading corners of the hood.
+		const V Pin=Skin(199,Side*.435);
+		Oval(Part[Smoked],Pin,X*3.7,Y*2.5,Up*.88);
+		Oval(Part[Alloy],Pin+Up*.59,X*2.35,Y*1.55,Up*.53);
+		Rod(Part[Carbon],Pin-X*1.6+Up*1.16,Pin+X*1.6+Up*1.16,.32);
 
 		// Recessed cooling louver pair following the curvature of the hood.
 		auto Vent = [&](double U,double W)
@@ -1411,6 +1416,12 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 	FPanel Profile;
 	Profile.Turn(V::ZeroVector,Y,X,-1,4,1,4,X,16);
 	TestTrue(TEXT("Smooth normals around a closed profile"),Profile.Normals[0].Equals(Profile.Normals[16],.001));
+	// The hood ridge and front quarter meet at the rail with independent UVs.
+	FPanel Rail;
+	Rail.Grid(8,4,Up,[](double U,double W){return Skin(110.+72.*U,.45+.10*W);});
+	Rail.Grid(8,7,Up,[](double U,double W){return Skin(110.+72.*U,.55+.29*W);});
+	for (int32 I=0; I<=8; ++I)
+		TestTrue(TEXT("Hood and fender share the same normal"),(Rail.Normals[36+I]|Rail.Normals[45+I])>.99999);
 	int32 Triangles=0;
 	for (const FPanel& Panel : Body.Part) Triangles+=Panel.Faces.Num()/3;
 	TestTrue(TEXT("Painted shell and tail lamps"), !Body.Part[Paint].Faces.IsEmpty() && !Body.Part[Red].Faces.IsEmpty());

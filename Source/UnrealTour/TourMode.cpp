@@ -1,5 +1,6 @@
 #include "TourMode.h"
 #include "Track/TourTrack.h"
+#include "Track/CircuitLayout.h"
 #include "Vehicle/TourCarBody.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
@@ -15,6 +16,23 @@ namespace
 {
     const FVector Grid(0,-ATourTrack::Radius, 51.);
     constexpr double Mass = 1300.;
+
+    double TargetKph(double Station, double Length)
+    {
+        static const TourCircuit::FLayout Circuit;
+        // Work in metres and seconds. Reserve grip for steering corrections
+        // and allow a little extra braking distance for the pedal response.
+        constexpr double LateralAccel=7.3, Deceleration=5.5, Margin=12.;
+        double SpeedSquared=48.*48.;
+        for (const auto& Bend : Circuit.Bends)
+        {
+            const double Radius=(Bend.Exit-Bend.Entry)*.01/FMath::Abs(Bend.SignedAngle);
+            const double ToEntry=(Bend.Entry-Station+(Station>Bend.Exit ? Length : 0.))*.01;
+            const double BrakingDistance=FMath::Max(0.,ToEntry-Margin);
+            SpeedSquared=FMath::Min(SpeedSquared,LateralAccel*Radius+2.*Deceleration*BrakingDistance);
+        }
+        return FMath::Sqrt(SpeedSquared)*3.6;
+    }
 }
 
 ATourMode::ATourMode()
@@ -74,6 +92,12 @@ void ATourDriver::BeginPlay()
     bPhoto=FParse::Param(FCommandLine::Get(),TEXT("TourPhoto"));
     UE_LOG(LogTemp,Display,TEXT("TOUR circuit %.2f m, %d stations"),Route.Length/100.,Samples.Num());
     bTest=FParse::Param(FCommandLine::Get(),TEXT("TourSmoke"));
+    if (!(bTest || bProbe || bLapTest || bPhoto))
+    {
+        FParse::Value(FCommandLine::Get(),TEXT("TourAILaps="),AutoLapGoal);
+        bAutoDrive=FParse::Param(FCommandLine::Get(),TEXT("TourAI")) || AutoLapGoal>0;
+        if (bAutoDrive) UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited)"),AutoLapGoal);
+    }
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
 }
 
@@ -164,18 +188,32 @@ void ATourDriver::Tick(float Dt)
         PeakSpeed=FMath::Max(PeakSpeed,Speed);
         PeakYaw=FMath::Max(PeakYaw,FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
     }
-    // Closed-loop course test commands the same steering filter and physical forces as the driver.
-    // No position corrections or autopilot in a normal session.
-    if (bLapTest)
+    // Aim from the rear axle at a point ahead on the road. Both drivers
+    // feed normalized controls through the same filter and tires as a gamepad.
+    if (bLapTest || bAutoDrive)
     {
-        const double LookAhead=1150.;
+        const double LookAhead=bAutoDrive ? FMath::Clamp(Speed*15.,1050.,2350.) : 1150.;
         const FVector2D Rear=FVector2D(Position-Forward*130.);
         const FVector2D Delta=Route.At(Road.Along+LookAhead)-Rear;
         const double Lateral=Delta|FVector2D(GetActorRightVector());
         const double Requested=FMath::RadiansToDegrees(FMath::Atan2(540.*Lateral, Delta.SizeSquared()));
         Input=FMath::Clamp(Requested/Limit,-1.,1.);
-        Pedal=FMath::Clamp(.08+(62.-Speed)*.06,0.,.72);
-        Brake=FMath::Clamp((Speed-64.)*.05,0.,.5);
+        if (bAutoDrive)
+        {
+            const double Error=TargetKph(Road.Along,Route.Length)-Speed;
+            Pedal=FMath::Clamp(.10+Error*.08,0.,1.);
+            Brake=FMath::Clamp((-Error-1.5)*.08,0.,.70);
+            PeakThrottle=FMath::Max(PeakThrottle,Pedal);
+            PeakBrake=FMath::Max(PeakBrake,Brake);
+            Leftmost=FMath::Min(Leftmost,Input);
+            Rightmost=FMath::Max(Rightmost,Input);
+            PeakSpeed=FMath::Max(PeakSpeed,Speed);
+        }
+        else
+        {
+            Pedal=FMath::Clamp(.08+(62.-Speed)*.06,0.,.72);
+            Brake=FMath::Clamp((Speed-64.)*.05,0.,.5);
+        }
         MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
     }
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
@@ -184,6 +222,7 @@ void ATourDriver::Tick(float Dt)
     SteeringInput=Input;
     const bool OnRoad=Road.Distance <= Route.HalfWidth;
     bRunning |= Pedal>.05f || Speed>1.;
+    const int32 PreviousCount=Lap.Count;
     if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
 
     // Springs supply vertical load. Tire forces act at the contact patch so
@@ -229,7 +268,23 @@ void ATourDriver::Tick(float Dt)
     }
     const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
     Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
-    if ((bLapTest || bProbe) && Contacts!=4) ++LostContactFrames;
+    if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
+    if (bAutoDrive)
+    {
+        if (Lap.Count!=PreviousCount)
+        {
+            UE_LOG(LogTemp,Display,TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),
+                Lap.Count,Lap.Last,PeakSpeed,MaxDeviation*.01,LostContactFrames,PeakThrottle,PeakBrake,Leftmost,Rightmost);
+        }
+        if (AutoLapGoal>0 && (Lap.Count>=AutoLapGoal || !Lap.bValid || Time>230.*AutoLapGoal))
+        {
+            const bool Ok=Lap.Count>=AutoLapGoal && LostContactFrames==0 && MaxDeviation<Route.HalfWidth
+                && PeakThrottle>.5f && PeakBrake>.05f && Leftmost<-.05f && Rightmost>.05f;
+            UE_LOG(LogTemp,Display,TEXT("TOUR AI %s laps=%d station=%.1f m time=%.3f s"),
+                Ok?TEXT("PASS"):TEXT("FAIL"),Lap.Count,Road.Along*.01,Time);
+            FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);
+        }
+    }
     if (bProbe && Time-Dt+1.e-6>=9.)
     {
         const bool Ok=LostContactFrames==0 && PeakSpeed>70. && Speed<1. && BrakeStation>0 && OnRoad && PeakYaw>1.;

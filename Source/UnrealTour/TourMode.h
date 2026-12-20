@@ -32,6 +32,7 @@ public:
     void ReturnToGrid();
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
+    bool bAutoDrive=false;
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
@@ -50,6 +51,8 @@ private:
     double PeakSpeed=0, PeakYaw=0, BrakeStation=-1;
     double MinDt=1, MaxDt=0;
     int32 Ticks=0;
+    int32 AutoLapGoal=0;
+    float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
 };
 
 UCLASS()

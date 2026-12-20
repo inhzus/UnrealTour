@@ -17,6 +17,9 @@ public:
     ATourTrack();
     // Uniform samples, beginning at the grid, without a duplicate endpoint.
     static void BuildCenterline(TArray<FVector>& OutPoints);
+    // Returns whether the car is between the edge lines. Phase advances by
+    // two pi per lap, starting at the finish stripe, even in the infield.
+    static bool ProjectOnCircuit(const FVector& Position, double& Phase);
     static constexpr double Radius = 10000.0;
     static constexpr double HalfWidth = 750.0;
 

@@ -78,3 +78,38 @@ void ATourTrack::BuildCenterline(TArray<FVector>& OutPoints)
 {
     OutPoints = TourCircuit::FLayout().Line;
 }
+
+bool ATourTrack::ProjectOnCircuit(const FVector& Position, double& Phase)
+{
+    using namespace TourCircuit;
+    static const FLayout Course;
+    const FVector GroundPoint(Position.X,Position.Y,0);
+    // Find the closest sample globally so resets and photo spawns need no
+    // tracking state. Project onto both adjoining segments for sub-sample timing.
+    int32 Closest=0;
+    double Best=FVector::DistSquared(GroundPoint,Course.Line[0]);
+    for (int32 I=1; I<Samples; ++I)
+    {
+        const double D=FVector::DistSquared(GroundPoint,Course.Line[I]);
+        if (D<Best)
+        {
+            Closest=I;
+            Best=D;
+        }
+    }
+    double Sample=Closest;
+    for (int32 I : {Closest-1,Closest})
+    {
+        const FVector Delta=GroundPoint-Course.At(I);
+        const FVector Segment=Course.At(I+1)-Course.At(I);
+        const double T=FMath::Clamp((Delta | Segment)/Segment.SizeSquared(),0.,1.);
+        const double D=(Delta-Segment*T).SizeSquared();
+        if (D<Best)
+        {
+            Best=D;
+            Sample=I+T;
+        }
+    }
+    Phase=Sample*Tau/Samples;
+    return Best<FMath::Square(HalfWidth);
+}

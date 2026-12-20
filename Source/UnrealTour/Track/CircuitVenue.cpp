@@ -51,6 +51,26 @@ void Grid(FBatch& Mesh)
             Mesh.Box(P-Along*46+Across*(S*132),{88,13,.5},Chalk);
     }
 
+    // Longitudinal seams and diagonal identity marks on alternating pit wall panels.
+    for (int32 Sign : {-1,1})
+    {
+        for (int32 I=-8; I<=7; ++I)
+        {
+            const FVector Centre(I*2000.+1000,GridY+Sign*(Sign<0 ? 1323 : 1073),54);
+            const FVector X=Along*(-Sign);
+            if (I%2!=0)
+            {
+                Summit(Mesh,Centre-X*444,X,36);
+                Summit(Mesh,Centre+X*444,X,36);
+            }
+            for (int32 J=-2; J<=2; ++J)
+            {
+                const FVector A=Centre+X*(J*58-34)-Up*30;
+                Mesh.Quad(A,A+X*34,A+X*78+Up*60,A+X*44+Up*60,J==2 ? Gold : Chalk);
+            }
+            Mesh.Box(Centre-X*984,{3,4,97},Ink);
+        }
+    }
     // Lights hang downtrack so the driver can see them from pole.
     const FVector Origin(2390,GridY,0);
     for (int32 Side : {-1,1})
@@ -93,6 +113,23 @@ void Grid(FBatch& Mesh)
     }
 }
 
+void PanelNumber(FBatch& Mesh, FVector Centre, int32 Number, FVector Axis=-Along, double Scale=1.)
+{
+    constexpr uint8 Digits[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+    constexpr int8 Offset[7][2]={{0,20},{10,10},{10,-10},{0,-20},{-10,-10},{-10,10},{0,0}};
+    for (int32 J=0; J<2; ++J, Number/=10)
+    {
+        for (int32 K=0; K<7; ++K)
+        {
+            if (!(Digits[Number%10] & (1<<K))) continue;
+            const FVector C=Centre+(Axis*((1-2*J)*17+Offset[K][0])+Up*Offset[K][1])*Scale;
+            const FVector H=Up*((Offset[K][0]==0 ? 3:10)*Scale);
+            const FVector W=Axis*((Offset[K][0]==0 ? 13:3)*Scale);
+            Mesh.Quad(C-W-H,C+W-H,C+W+H,C-W+H,Chalk);
+        }
+    }
+}
+
 void Paddock(FBatch& Mesh, FBatch& Windows)
 {
     const FVector G(0,GridY,0);
@@ -111,7 +148,13 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         const FVector X=G+Along*(I*645);
         Mesh.Box(X+Across*2720+Up*192,{539,48,383},Ink);
         Mesh.Box(X+Across*2710+Up*432,{627,85,63},I%3==0 ? Blue : Red);
+        PanelNumber(Mesh,X+Across*2665+Up*432-Along*244,I+17);
+        Summit(Mesh,X+Across*2665+Up*431,-Along,31);
         Mesh.Box(X+Across*2380+Along*299-Up,{11,570,1},Chalk);
+        // Reinforced jambs with high-visibility guards and separate kick plates.
+        Mesh.Box(X+Across*2689+Along*301+Up*201,{38,102,402},Chalk);
+        Mesh.Box(X+Across*2689+Along*301+Up*48,{43,106,96},Ink);
+        Mesh.Box(X+Across*2689+Along*301+Up*101,{43,106,14},Gold);
         Mesh.Box(X+Across*2590+Up*561,{17,18,113},Ink);
         for (int32 J : {-1,0,1})
             Mesh.Box(X+Along*(J*215)+Across*2786+Up*701,{10,46,388},Silver);
@@ -141,7 +184,8 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         Mesh.Box(Tower-Along*1080+Across*(I*175)+Up*1710,{25,15,520},Silver);
     Mesh.Box(Tower+Up*2060,{2250,1840,88},Red);
     Mesh.Box(Tower+Up*2330,{16,16,500},Ink);
-    Summit(Mesh,Tower-Along*1088+Up*1710,Across,155);
+    Mesh.Box(Tower-Along*1096+Up*1710,{15,1480,251},Blue);
+    Summit(Mesh,Tower-Along*1110+Across*75+Up*1710,Across,155);
 }
 
 
@@ -214,6 +258,55 @@ void Floodlight(FBatch& Mesh,FVector Origin)
     for (int32 S : {-1,1})
         Mesh.Beam(Rack-Up*382,Rack+Across*(S*229)-Up*93,14,Ink);
 }
+}
+
+void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int32 Direction)
+{
+    const FVector X=Facing^Up;
+    const double Angle=FMath::Atan2(X.Y,X.X);
+    const FLinearColor Orange(.93f,.153f,.008f);
+    auto Block=[&](double U,double V,double Z,FVector Size,FLinearColor Color)
+    {
+        Mesh.Box(Centre+X*U+Facing*V+Up*Z,Size,Color,Angle);
+    };
+
+    // Elevated flag station with a protected deck, radio aerial and
+    // double-sided number board visible over the debris fence.
+    for (int32 S : {-1,1})
+    {
+        for (int32 T : {-1,1})
+            Block(S*182,T*115,283,{14,14,577},Silver);
+        const FVector P=Centre+Facing*(S*115);
+        Mesh.Beam(P-X*179,P+X*179+Up*254,10,Ink);
+        Mesh.Beam(P+X*179,P-X*179+Up*254,10,Ink);
+        Block(S*182,0,325,{14,239,114},Orange);
+    }
+    Block(0,0,257,{413,283,26},Ink);
+    Block(0,-115,410,{360,13,290},Glass);
+    Block(0,119,325,{382,16,114},Orange);
+    Block(0,127,376,{402,22,14},Silver);
+    Block(0,0,569,{486,331,27},Chalk);
+    Block(0,0,590,{492,338,17},Orange);
+    Block(133,-86,681,{5,5,178},Ink);
+    Block(0,0,684,{224,28,172},Blue);
+    for (int32 S : {-1,1})
+        PanelNumber(Mesh,Centre+Facing*(S*16)+Up*690,Turn,X*S,2.55);
+
+    // Trackside identity panel with a high contrast directional chevron.
+    const double Offset=Direction*852.;
+    for (int32 S : {-1,1})
+        Block(Offset+S*364,0,205,{23,28,423},Silver);
+    Block(Offset,0,477,{1032,32,204},Ink);
+    Block(Offset,18,477,{1012,8,184},Turn%2 ? Blue : Jade);
+    Block(Offset,24,393,{1014,5,12},Gold);
+    Summit(Mesh,Centre+X*(Offset-Direction*44)+Facing*26+Up*485,X,104);
+    const FVector Arrow=Centre+X*(Offset+Direction*358)+Facing*28+Up*482;
+    const FVector Step=X*(Direction*54);
+    for (int32 S : {-1,1})
+    {
+        const FVector Tip=Arrow+Up*(S*66);
+        Mesh.Quad(Tip-Step,Tip,Arrow+Step,Arrow,Gold);
+    }
 }
 
 void Venue(FBatch& Details, FBatch& Glazing)

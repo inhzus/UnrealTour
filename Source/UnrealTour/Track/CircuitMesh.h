@@ -24,6 +24,7 @@ inline FVector Out(double Angle)
 struct FBatch
 {
     TArray<FVector> Points, Normals;
+    TArray<FVector2D> UVs, UV1;
     TArray<FColor> Colors;
     TArray<int32> Indices;
     TArray<FProcMeshTangent> Tangents;
@@ -76,11 +77,14 @@ struct FBatch
 
     void Publish(UProceduralMeshComponent* Mesh, bool bCollision, int32 Section = 0) const
     {
-        Mesh->CreateMeshSection(Section,Points,Indices,Normals,{},Colors,Tangents,bCollision);
+        check(UVs.IsEmpty() || UVs.Num()==Points.Num());
+        check(UV1.IsEmpty() || UV1.Num()==Points.Num());
+        Mesh->CreateMeshSection(Section,Points,Indices,Normals,UVs,UV1,{}, {},Colors,Tangents,bCollision);
     }
 };
 
-void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim);
+void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBatch& Land, FBatch& Fence);
 void Venue(FBatch& Details, FBatch& Glazing);
-void Scenery(const FLayout& Course, FBatch& Landscape);
+void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int32 Direction);
+void Scenery(const FLayout& Course, FBatch& Landscape, FBatch& Groves);
 }

@@ -1,8 +1,26 @@
 # UnrealTour
 
-Open **Play.cmd** on Windows to build and run the current project in a separate game window. UE 5.9 and the VS 2022 C++ tools are required. Set UE_ROOT for a non-default installation. Close the game before rebuilding. The two actors are created at runtime, so press Play in the editor to see them if you open UnrealTour.uproject instead.
+UnrealTour is an Unreal Engine 5.9 procedural circuit and driving prototype on Windows.
 
-## Driving
+## Prerequisites
+
+- Windows 10/11
+- Unreal Engine 5.9 (defaults to `C:\Program Files\Epic Games\UE_5.9`; set `UE_ROOT` for a custom installation)
+- Visual Studio 2022 with C++ desktop build tools
+
+Close any running UnrealTour game or editor before rebuilding. The car and circuit are spawned at runtime, so press **Play** if you open `UnrealTour.uproject` in the editor directly.
+
+## Quick Start (Double-Click)
+
+- **Play.cmd** — builds the editor module and opens a `1600x900` standalone game window in **manual** mode (no AI).
+- **Run-AutoDrive.cmd** (no arguments) or **DriveAI.cmd** — builds the editor module and opens a `1600x900` standalone game window in **unlimited AI driver** mode (`-TourAI`).
+  - The mouse cursor is shown automatically in AI mode.
+  - Press **Esc** or click the red **EXIT [Esc]** button below the lap box to shut down cleanly.
+  - Manual driving keys (`W`/`A`/`S`/`D`/`R`/`C`) are disabled while AI drives.
+  - In unlimited interactive mode, going off-track, falling below `Z = -300`, or stalling for more than `5 s` triggers an automatic grid reset (`RECOVERING` status) so the demo keeps running.
+  - Optional extra flags can be passed to `DriveAI.cmd` from a terminal, for example `DriveAI.cmd -TourCap=120`.
+
+## Manual Driving (`Play.cmd`)
 
 | Action | Xbox | Keyboard |
 | --- | --- | --- |
@@ -15,13 +33,115 @@ Open **Play.cmd** on Windows to build and run the current project in a separate 
 | Zoom in inspection | | Page Up / Page Down |
 | Quit standalone | | Esc |
 
-Start from the grid and follow the right-hand bend. A full clockwise circuit as seen on the map with +X up and +Y right counts as a lap. Crossing the edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first.
+Start from the grid and follow the right-hand bend. A full clockwise circuit as seen on the map with +X up and +Y right counts as a lap (`3000.20 m`). Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first.
+
+## Autonomous Driving CLI (`Run-AutoDrive.cmd`)
+
+Passing any argument to **Run-AutoDrive.cmd** invokes **Tools/AutoDrive.ps1** non-interactively (using `-nullrhi` when `-Headless` is set, or `-RenderOffscreen` when rendered — no visible window is opened). Bounded CLI runs never hide a reset: any off-track invalidation, chassis hit, wheel contact loss, missing screenshot, or lap timeout fails the run.
+
+### Parameters
+
+| Parameter | Default | Allowed / Notes |
+| --- | --- | --- |
+| `-Laps` | `2` | Integer `1..1000`. Number of clean laps required. |
+| `-TimeoutSeconds` | `600` | Integer `1..86400`. Wall-clock timeout for the game process. |
+| `-Hz` | `60` | `30`, `60`, or `120`. Fixed simulation timestep (`-benchmark -UseFixedTimeStep -FPS=<Hz>`). |
+| `-CapKph` | `173` | Integer `100..173`. Maximum AI target speed in km/h. |
+| `-Output` | Auto timestamp | Path to a **new** directory (must not already exist). Defaults to `Saved\AutoDrive\yyyyMMdd-HHmmss-fff`. |
+| `-Shots` | `150,800,1800,2500` (rendered) | Comma-separated station metres along lap 1 (`^\d+(,\d+)*$`, within `0..3000`). Rendered mode only. |
+| `-Headless` | Off | Runs with `-nullrhi` for fastest physics/telemetry verification. Cannot be combined with `-Shots`. |
+| `-ExistingBuild` | Off | Skips `Build.cmd` and reuses `Binaries\Win64\UnrealEditor-UnrealTour.dll`. |
+
+### Fresh Output Directories
+
+Every CLI run requires a fresh output directory and refuses to overwrite an existing one:
+
+- Omit `-Output` to auto-create `Saved\AutoDrive\<yyyyMMdd-HHmmss-fff>`.
+- Pass `-Output "<path>"` with a directory that does **not** exist yet (quote paths containing spaces). If the directory already exists, `Tools/AutoDrive.ps1` throws immediately with exit code `1` and leaves the existing directory untouched.
+- Each run writes:
+  - `summary.json` — structured run result, settings, lap times, error/speed metrics, screenshot paths, and `unavailable` telemetry fields (`gear`, `handbrake`, `longitudinal_slip_ratio`, `health`, `wear`, `damage`, `gpu_ms`). Also printed to stdout.
+  - `telemetry.csv` — per-tick simulation time, `dt_ms`, `wall_ms`, station, lateral offset, pose, speed/target speed, inputs, wheel contacts, slip, lap validity, hits, and capture markers.
+  - `game.log` — full Unreal Engine log for the run.
+  - `build.log` — `Build.cmd` output (when `-ExistingBuild` is omitted).
+  - `station-XXXXm.png` — `1600x900` offscreen PNGs at each requested `-Shots` station (rendered runs only).
+
+### Exit Codes
+
+| Exit Code | `summary.json` `status` | Meaning |
+| --- | --- | --- |
+| `0` | `passed` | Game exited `0`, logged `TOUR AI PASS laps=<Laps>`, completed all laps with zero hits/contact loss/recoveries, and produced every requested screenshot. |
+| `1` | `failed` | Invalid arguments, existing `-Output` directory (aborts before creating `summary.json`), missing UE 5.9 executable or project DLL, build failure, `-Headless` combined with `-Shots`, telemetry write error, or failed AI lap criteria. |
+| `124` | `timeout` | Exceeded `-TimeoutSeconds`. Only that launch's process handle is terminated; `summary.json` records `status: "timeout"` and `exit_code: 124`. |
+
+## Test Examples
+
+Run these from the repository root in PowerShell or `cmd.exe` (using `-ExistingBuild` after running `Build.cmd` once):
+
+```powershell
+# 1. Core build + Unreal Editor automation tests + Smoke, Probe, and LapTest (headless)
+.\Check.cmd
+.\Check.cmd -ExistingBuild
+
+# 2. Fixed-timestep sweep across 60 / 120 / 240 Hz (headless)
+.\Measure.cmd
+
+# 3. Headless 2-lap AutoDrive baseline (auto-creates a fresh timestamped output folder)
+.\Run-AutoDrive.cmd -Laps 2 -Hz 60 -Headless -ExistingBuild
+
+# 4. Speed-capped headless run with an explicit fresh output path containing spaces
+.\Run-AutoDrive.cmd -Laps 2 -Hz 60 -CapKph 110 -Headless -ExistingBuild -Output "Saved\AutoDrive\Cap 110 Run"
+
+# 5. Offscreen rendered 1-lap run with custom 1600x900 station screenshots (no visible window)
+.\Run-AutoDrive.cmd -Laps 1 -Hz 30 -Shots 160,205,350,1400,2250 -ExistingBuild -Output "Saved\AutoDrive\Rendered Run"
+
+# 6. Verify timeout handling (expected exit code 124, summary.json status = "timeout")
+.\Run-AutoDrive.cmd -Laps 2 -TimeoutSeconds 1 -Headless -ExistingBuild -Output "Saved\AutoDrive\Timeout Check"
+echo $LASTEXITCODE
+
+# 7. Verify fresh-output guard rejects an existing directory (expected exit code 1)
+.\Run-AutoDrive.cmd -Laps 1 -Headless -ExistingBuild -Output "Saved\AutoDrive\Rendered Run"
+echo $LASTEXITCODE
+```
+
+### Isolated Offscreen Exit & Manual Startup Tests
+
+Three `ClientContext` Unreal automation tests in `Source/UnrealTour/TourAutoDriveTests.cpp` exercise the real `FSceneViewport` -> `UGameViewportClient` -> `APlayerController` -> `AHUD` / `ATourDriver` input and shutdown paths offscreen without opening visible windows or injecting OS input:
+
+```powershell
+$ueRoot = if ($env:UE_ROOT) { $env:UE_ROOT } else { 'C:\Program Files\Epic Games\UE_5.9' }
+$ue = Join-Path $ueRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
+$proj = (Resolve-Path .\UnrealTour.uproject).Path
+
+# AI Escape exit + clean shutdown (also verifies -TourCap in unlimited -TourAI mode)
+& $ue $proj -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -TourAI -TourCap=120 -ExecCmds="Automation RunTests UnrealTour.AutoDrive.ExitEsc" -abslog="$PWD\Saved\Logs\VerifyExitEsc.log"
+
+# AI clickable EXIT HUD hitbox (rejects outside click, exits on button click) + clean shutdown
+& $ue $proj -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -TourAI -ExecCmds="Automation RunTests UnrealTour.AutoDrive.ExitButton" -abslog="$PWD\Saved\Logs\VerifyExitButton.log"
+
+# Normal manual startup without AI (no auto inputs, no cursor/hitbox, ExitAutoDrive guard) + manual Esc quit
+& $ue $proj -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -ExecCmds="Automation RunTests UnrealTour.AutoDrive.ManualStartup" -abslog="$PWD\Saved\Logs\VerifyManualStartup.log"
+```
+
+Each test exits `0` and logs `TOUR VERIFY <TestName> PASS` along with `LogExit: Game engine shut down` and `LogExit: Exiting.`.
+
+**Coverage boundary:** These offscreen tests verify in-engine Slate viewport key/mouse routing, HUD hitbox geometry and click dispatch, manual-mode isolation, and clean engine shutdown. They do **not** replace manual live-window checks for OS window focus/activation, physical hardware mouse hover styling on a visible Win32 window, Windows DPI scaling quirks, or interactive double-click UX from Explorer.
+
+## Troubleshooting
+
+- **Unreal Engine 5.9 not found**: Set `UE_ROOT` to your UE 5.9 installation directory (the folder containing `Engine\Binaries\Win64\UnrealEditor.exe`), then rerun.
+- **Build failed or DLL locked**: Close any running `UnrealTour` window or Unreal Editor process before building. Inspect the console output or `<output>\build.log`. If C++ sources have not changed, pass `-ExistingBuild`.
+- **`Choose a new output directory. Already exists at ...` (exit code `1`)**: Pass a new `-Output` path or omit `-Output` so `AutoDrive.ps1` generates a fresh timestamped folder under `Saved\AutoDrive\`.
+- **`Screenshots require rendering. Omit -Headless.` (exit code `1`)**: `-Shots` requires GPU rendering (`-RenderOffscreen`). Remove `-Headless` to capture PNGs, or omit `-Shots` for headless runs.
+- **Timeout (exit code `124`)**: Increase `-TimeoutSeconds`, reduce `-Laps`, use `-Headless` when screenshots are not needed, or lower `-Hz` to `30` for offscreen rendered runs. First-time shader compilation can also extend startup time.
+- **Benign `HttpListener unable to bind to 127.0.0.1:8000` / MCP errors in logs**: Occurs if another Unreal Editor or local service holds port `8000`; does not affect AutoDrive runs or test results.
+- **Interactive AI window ignores driving keys or needs focus to exit**: Driving/camera keys are intentionally disabled while AI drives. Press **Esc** or click **EXIT [Esc]** in the top-left HUD; if another window has focus, click inside the game window first or press **Alt+F4**.
+- **Opening `UnrealTour.uproject` directly in the Editor**: The car and circuit spawn at runtime, so press **Play**. AutoDrive only activates in standalone `-game` sessions launched with `-TourAI` or `-TourAILaps=N`, never in Editor/PIE.
 
 ## Development
 
-- **Progress.cmd** refreshes local worktree changes, the most recent commit and build timestamps. Press Q to close. It reads disk state, so it cannot tell whether an agent is thinking.
-- **Check.cmd** compiles, runs the three UnrealTour automation tests and runs an unattended acceleration and braking check. Use `Check.cmd -ExistingBuild` to test a loaded module without rebuilding it. Inspect Saved/Logs/Automated.log and Smoke.log for details.
+- **Progress.cmd** refreshes local worktree changes, the most recent commit and build timestamps. Press `Q` to close. It reads disk state, so it cannot tell whether an agent is thinking.
+- **Check.cmd** compiles, runs the three `EditorContext` UnrealTour automation tests (`Drive.GripAndTiming`, `Track.Circuit`, `Vehicle.Geometry`), and runs unattended headless `-TourSmoke`, `-TourProbe`, and `-TourLapTest` checks. Inspect `Saved\Logs\Automated.log`, `Smoke.log`, `Probe.log`, and `LapTest.log` for details.
 - **Tools/CreateSurfaces.py** regenerates the shared materials via the Unreal Python commandlet. The generated assets are tracked with Git LFS.
-- The car and track geometry are generated in Source/UnrealTour/Vehicle and Source/UnrealTour/Track. TourMode.cpp owns the single-player session, camera, chassis forces and controls. TourDrive.h contains the grip and timing calculations.
+- **Source layout**: Car and track geometry live in `Source/UnrealTour/Vehicle` and `Source/UnrealTour/Track`. `TourMode.cpp` owns the single-player session, camera, chassis forces, manual/AI controls, and exit handling; `TourDisplay.cpp` draws the HUD and clickable AI `EXIT` hitbox; `TourRecording.cpp` writes `telemetry.csv` and station screenshots; `TourAutoDriveTests.cpp` contains the isolated offscreen `ClientContext` exit and manual-startup tests; `TourDrive.h` contains grip and timing math.
 
 The first build uses a simplified tire force curve and power-limited rear drive. The chassis uses Chaos with substepping enabled. Wheel force sampling runs at the game tick rate. This is an early handling prototype without a gearbox, reverse, detailed wheel slip dynamics or audio.

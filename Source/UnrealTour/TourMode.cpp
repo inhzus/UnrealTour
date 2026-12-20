@@ -98,6 +98,8 @@ void ATourDriver::BeginPlay()
         bAutoDrive=FParse::Param(FCommandLine::Get(),TEXT("TourAI")) || AutoLapGoal>0;
         if (bAutoDrive)
         {
+            FParse::Value(FCommandLine::Get(),TEXT("TourCap="),SpeedCap);
+            SpeedCap=FMath::Clamp(SpeedCap,100,173);
             if (AutoLapGoal>0) StartRecording();
             UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d"),AutoLapGoal,SpeedCap);
         }
@@ -105,9 +107,14 @@ void ATourDriver::BeginPlay()
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
 }
 
-void ATourDriver::ExitAutoDrive(const TCHAR* Source) const
+void ATourDriver::ExitAutoDrive(const TCHAR* Source)
 {
-    if (!bAutoDrive || GIsEditor || GetWorld()->WorldType!=EWorldType::Game) return;
+    if (!bAutoDrive || GIsEditor || GetWorld()->WorldType!=EWorldType::Game || IsEngineExitRequested()) return;
+    if (Telemetry)
+    {
+        Telemetry->Close();
+        Telemetry.Reset();
+    }
     UE_LOG(LogTemp,Display,TEXT("TOUR AI exit via %s, completed laps=%d"),Source,Lap.Count);
     FPlatformMisc::RequestExit(false);
 }

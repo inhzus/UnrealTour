@@ -19,8 +19,6 @@ void ATourDriver::StartRecording()
 {
     Chassis->SetNotifyRigidBodyCollision(true);
     const TCHAR* Args=FCommandLine::Get();
-    FParse::Value(Args,TEXT("TourCap="),SpeedCap);
-    SpeedCap=FMath::Clamp(SpeedCap,100,173);
     if (!FParse::Value(Args,TEXT("TourOutput="),AutoOutput,false)) return;
     FPaths::NormalizeDirectoryName(AutoOutput);
     FString Stations;

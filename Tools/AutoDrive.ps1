@@ -46,6 +46,7 @@ $result = [ordered]@{
 }
 
 try {
+    if (!(Test-Path -LiteralPath $exe)) { throw "Unreal Engine 5.9 was not found at $exe. Set UE_ROOT to its installation directory." }
     if (!$ExistingBuild) {
         & "$root\Build.cmd" > "$dir\build.log"
         if ($LASTEXITCODE) { throw "Build failed. See $dir\build.log" }
@@ -93,6 +94,7 @@ try {
             $result.station_m = [double]$row.station_m
         }
     }
+    $passed = $false
     if (Test-Path -LiteralPath "$dir\game.log") {
         foreach ($line in (Select-String -LiteralPath "$dir\game.log" -Pattern 'TOUR AI lap=\d+ time=([\d.]+)')) {
             $result.lap_times_s += [double]$line.Matches[0].Groups[1].Value

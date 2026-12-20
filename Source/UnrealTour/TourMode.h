@@ -32,7 +32,7 @@ public:
     virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
-    void ExitAutoDrive(const TCHAR* Source) const;
+    void ExitAutoDrive(const TCHAR* Source);
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     float ThrottleInput=0, BrakeInput=0, SteeringInput=0;

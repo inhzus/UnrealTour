@@ -116,9 +116,9 @@ void ATourTrack::PostInitializeComponents()
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-    FBatch Road, Rails, Trim, Windows, Land, Fence, Verge;
+    FBatch Road, Rails, Trim, Windows, Lights, Land, Fence, Verge;
     Pave(Course,Road,Rails,Trim,Verge,Fence);
-    Venue(Trim,Windows);
+    Venue(Trim,Windows,&Lights);
     FBatch Groves;
     Scenery(Course,Land,Groves);
     Land.Publish(LandscapeMesh,false);
@@ -138,8 +138,10 @@ void ATourTrack::PostInitializeComponents()
     Rails.Publish(Guardrails,true);
     Trim.Publish(LandscapeMesh,false,1);
     Windows.Publish(LandscapeMesh,false,2);
+    Lights.Publish(LandscapeMesh,false,7);
     LandscapeMesh->SetMaterial(1,Surface);
     LandscapeMesh->SetMaterial(2,Surface);
+    LandscapeMesh->SetMaterial(7,Surface);
     if (auto* Foliage=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Grove.M_Grove")))
     {
         Groves.Publish(LandscapeMesh,false,3);
@@ -147,12 +149,13 @@ void ATourTrack::PostInitializeComponents()
     }
     if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
     {
-        for (int32 I : {1,2})
+        for (int32 I : {1,2,7})
         {
             auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
             MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);
             MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .58f : .15f);
-            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .06f : .41f);
+            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .06f : (I==2 ? .41f : .05f));
+            if (I==7) MID->SetScalarParameterValue(TEXT("Glow"),6.5f);
             LandscapeMesh->SetMaterial(I,MID);
         }
     }

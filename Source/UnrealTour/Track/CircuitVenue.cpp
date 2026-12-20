@@ -38,7 +38,7 @@ void Summit(FBatch& Mesh, FVector Centre, FVector Baseline, double Height)
     }
 }
 
-void Grid(FBatch& Mesh)
+void Grid(FBatch& Mesh, FBatch* Lights)
 {
     for (int32 I=-15; I<15; ++I)
         for (int32 J=-1; J<1; ++J)
@@ -89,6 +89,11 @@ void Grid(FBatch& Mesh)
     Mesh.Box(Origin-Across*125+Up*693,{153,2770,178},Blue);
     Mesh.Box(Origin-Across*125+Up*785,{162,2776,12},Red);
     Mesh.Box(Origin-Across*125+Up*597,{163,2776,13},Silver);
+    if (Lights)
+    {
+        // Crisp underside LED light bar casts a clean overhead reflection sweep across the car.
+        Lights->Box(Origin-Across*125+Up*588,{28,2420,8},FLinearColor(1.f,.97f,.90f));
+    }
     Summit(Mesh,Origin-Along*80+Across*79+Up*695,Across,115);
     Summit(Mesh,Origin+Along*80+Up*695,-Across,115);
     for (int32 Side : {-1,1})
@@ -100,6 +105,7 @@ void Grid(FBatch& Mesh)
         }
     }
     Mesh.Box(Origin+Up*562,{55,482,62},Ink);
+    FBatch& LampBatch = Lights ? *Lights : Mesh;
     for (int32 I=-2; I<=2; ++I)
     {
         const FVector Bulb=Origin-Along*31+Across*(I*94)+Up*561;
@@ -109,7 +115,7 @@ void Grid(FBatch& Mesh)
             auto Radial = [](double A){ return Across*FMath::Sin(A)+Up*FMath::Cos(A); };
             const FVector U=Radial(Tau*K/12), V=Radial(Tau*(K+1)/12);
             const FVector P=Bulb-Along*10;
-            Mesh.Quad(P+U*20,P+V*20,P+V*.1,P+U*.1,FLinearColor(.06f,.92f,.22f));
+            LampBatch.Quad(P+U*20,P+V*20,P+V*.1,P+U*.1,FLinearColor(.08f,.98f,.26f));
         }
     }
 }
@@ -131,7 +137,7 @@ void PanelNumber(FBatch& Mesh, FVector Centre, int32 Number, FVector Axis=-Along
     }
 }
 
-void Paddock(FBatch& Mesh, FBatch& Windows)
+void Paddock(FBatch& Mesh, FBatch& Windows, FBatch* Lights)
 {
     const FVector G(0,GridY,0);
     // Access apron, fast lane, pit boxes, garage roller doors and working deck.
@@ -144,6 +150,13 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
     Mesh.Box(G+Across*3450+Up*916,{21700,1830,47},Silver);
     Mesh.Box(G+Across*3450+Up*954,{21900,2030,41},Chalk);
     Mesh.Box(G+Across*2432+Up*952,{21910,15,23},Red);
+    if (Lights)
+    {
+        // Continuous architectural soffit strip lifts the shadowed pit apron and
+        // gives the car clear-coat a crisp horizontal reflection bar down the straight.
+        Lights->Box(G+Across*2555+Up*466,{21300,24,10},FLinearColor(1.f,.95f,.86f));
+        Lights->Box(G+Across*2465+Up*928,{21500,16,8},FLinearColor(.92f,.96f,1.f));
+    }
     for (int32 I=-16; I<=16; ++I)
     {
         const FVector X=G+Along*(I*645);
@@ -152,6 +165,8 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         PanelNumber(Mesh,X+Across*2665+Up*432-Along*244,I+17);
         Summit(Mesh,X+Across*2665+Up*431,-Along,31);
         Mesh.Box(X+Across*2380+Along*299-Up,{11,570,1},Chalk);
+        // Painted pit-stop wheel marks inside each pit box.
+        Mesh.Box(X+Across*2260-Up,{210,18,1},I%2 ? Gold : Red);
         // Reinforced jambs with high-visibility guards and separate kick plates.
         Mesh.Box(X+Across*2689+Along*301+Up*201,{38,102,402},Chalk);
         Mesh.Box(X+Across*2689+Along*301+Up*48,{43,106,96},Ink);
@@ -162,17 +177,57 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         if (I%3!=0)
             for (int32 J=0; J<10; ++J)
                 Mesh.Box(X+Across*2685+Up*(J*37+21),{506,12,32},Silver*.62f);
-        // Pit perch with low canopy directly behind the wall.
+        else
+        {
+            // Open working garage bay: light backwall, workbench/cabinets, overhead LED strip
+            // and cantilevered pit-stop overhead gantry boom.
+            Mesh.Box(X+Across*2692+Up*185,{495,10,360},Silver*.82f);
+            Mesh.Box(X+Across*2678+Up*52,{420,38,104},I%2 ? Red : Blue);
+            Mesh.Box(X+Across*2678+Up*108,{430,42,8},Chalk);
+            // Cantilevered overhead pit gantry boom over the pit box.
+            Mesh.Box(X+Across*2360+Up*404,{38,610,22},Ink);
+            Mesh.Box(X+Across*2065+Up*404,{64,54,30},I%2 ? Red : Blue);
+            Mesh.Beam(X+Across*2675+Up*470,X+Across*2120+Up*412,10,Silver);
+            if (Lights)
+            {
+                Lights->Box(X+Across*2665+Up*356,{440,26,12},FLinearColor(1.f,.93f,.78f));
+                Lights->Box(X+Across*2290+Up*390,{26,410,8},FLinearColor(1.f,.96f,.88f));
+            }
+        }
+        // Pit perch with low canopy and illuminated timing screens directly behind the wall.
         if (I%2==0)
         {
             Mesh.Box(X+Across*1220+Up*54,{345,156,100},Blue);
             Mesh.Box(X+Across*1220+Up*239,{381,184,13},Chalk);
+            Mesh.Box(X+Across*1195+Up*239,{384,18,16},Red);
             for (int32 S : {-1,1})
                 Mesh.Box(X+Along*(S*166)+Across*1204+Up*158,{9,11,151},Ink);
+            // Trackside telemetry monitor hood + glowing timing display.
+            Mesh.Box(X+Across*1190+Up*142,{160,18,54},Ink);
+            if (Lights)
+            {
+                Lights->Box(X+Across*1179+Up*142,{144,4,42},FLinearColor(.24f,.72f,1.f));
+                Lights->Box(X+Across*1220+Up*228,{310,16,6},FLinearColor(1.f,.95f,.86f));
+            }
         }
     }
     for (int32 H : {565,617})
         Mesh.Box(G+Across*2590+Up*H,{21400,11,9},Silver);
+
+    // Silverstone-inspired vertical race timing pylon near pit exit.
+    const FVector Pylon = G + Along*14900 + Across*1680;
+    Mesh.Box(Pylon+Up*920,{170,210,1840},Ink);
+    Mesh.Box(Pylon+Up*1855,{190,235,34},Red);
+    Mesh.Box(Pylon+Up*1740,{178,220,90},Blue);
+    if (Lights)
+    {
+        for (int32 Row = 0; Row < 8; ++Row)
+        {
+            const FLinearColor Tone = (Row == 0) ? Gold : (Row < 3 ? FLinearColor(1.f,.98f,.92f) : FLinearColor(.30f,.82f,1.f));
+            Lights->Box(Pylon-Along*89+Up*(480+Row*152),{8,168,36},Tone);
+            Lights->Box(Pylon+Across*108+Up*(480+Row*152),{118,8,36},Tone);
+        }
+    }
 }
 
 // Blender separates glazing and cladding. Append to the same two sections as
@@ -317,10 +372,10 @@ void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int
     }
 }
 
-void Venue(FBatch& Details, FBatch& Glazing)
+void Venue(FBatch& Details, FBatch& Glazing, FBatch* Lights)
 {
-    Grid(Details);
-    Paddock(Details,Glazing);
+    Grid(Details,Lights);
+    Paddock(Details,Glazing,Lights);
     if (!FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
     {
         AppendModel(Details,Glazing,LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/ControlTower.ControlTower")),
@@ -338,7 +393,25 @@ void Venue(FBatch& Details, FBatch& Glazing)
         Floodlight(Details,FVector(I*7440.-2900,GridY+5030,0));
     }
 
-    // A pedestrian bridge on the back straight acts as a braking landmark.
+    // Overhead sector / pit-entry timing gantry on the main straight approach.
+    {
+        const FVector Gate(-15500,GridY,0);
+        for (int32 Side : {-1,1})
+        {
+            const FVector Base = Gate + Across*(Side<0 ? -1440 : 1190);
+            Details.Box(Base+Up*330,{84,84,660},Ink);
+            Details.Box(Base+Up*55,{120,120,110},Silver);
+        }
+        Details.Box(Gate-Across*125+Up*660,{96,2740,124},Chalk);
+        Details.Box(Gate-Across*125+Up*726,{104,2748,14},Blue);
+        Details.Box(Gate-Across*125+Up*594,{104,2748,12},Red);
+        Summit(Details,Gate-Along*52+Across*60+Up*660,Across,82);
+        if (Lights)
+            Lights->Box(Gate-Across*125+Up*584,{22,2320,8},FLinearColor(1.f,.96f,.88f));
+    }
+
+    // A pedestrian bridge on the back straight acts as a braking landmark and
+    // reflects cleanly across the car's clear coat and windshield.
     const FVector Crossing(7040,GridY+50400,0);
     for (int32 S : {-1,1})
     {
@@ -351,6 +424,11 @@ void Venue(FBatch& Details, FBatch& Glazing)
     Details.Box(Crossing+Up*739,{333,5120,282},Blue);
     Details.Box(Crossing+Up*893,{384,5230,43},Chalk);
     Details.Box(Crossing+Up*587,{356,5150,25},Red);
+    Glazing.Box(Crossing+Up*745,{344,4420,126},Glass);
+    for (int32 Bay = -8; Bay <= 8; ++Bay)
+        Details.Box(Crossing+Across*(Bay*270)+Up*745,{352,18,136},Silver);
     Summit(Details,Crossing+Along*170+Up*742,-Across,185);
+    if (Lights)
+        Lights->Box(Crossing+Up*570,{36,4200,10},FLinearColor(1.f,.97f,.90f));
 }
 }

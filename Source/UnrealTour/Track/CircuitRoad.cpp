@@ -89,28 +89,28 @@ void Tyres(FBatch& Mesh, FVector A, FVector B, FVector In, FLinearColor Tint)
 
 // Small clumps near the apron give the edge a silhouette. Use three triangles
 // per tuft with upward normals to blend the roots into the mown verge.
-void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& Seed)
+void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& Seed, int32 Count = 9)
 {
     const FVector X=(B-A).GetSafeNormal();
-    for (int32 J=0; J<6; ++J)
+    for (int32 J=0; J<Count; ++J)
     {
-        const double Depth=Seed.FRandRange(4,304);
+        const double Depth=Seed.FRandRange(3,340);
         const FVector Base=FMath::Lerp(A,B,Seed.FRand())+Outside*Depth;
-        const double Height=Seed.FRandRange(3,8)+Depth*.023;
-        const FLinearColor Tint=FMath::Lerp(Turf,FLinearColor(.225f,.246f,.061f),Seed.FRand());
+        const double Height=Seed.FRandRange(3.5,9.5)+Depth*.024;
+        const FLinearColor Tint=FMath::Lerp(Turf*.92f,FLinearColor(.205f,.218f,.058f),Seed.FRand());
         for (int32 K=-1; K<=1; ++K)
         {
-            const FVector Root=Base+X*(K*3.)+Outside*Seed.FRandRange(-2,2);
-            const FVector Tip=Root+X*(K*4.)+Outside*3.+FVector(0,0,Height*Seed.FRandRange(.58f,1.18f));
+            const FVector Root=Base+X*(K*3.)+Outside*Seed.FRandRange(-2.5,2.5);
+            const FVector Tip=Root+X*(K*4.2)+Outside*3.2+FVector(0,0,Height*Seed.FRandRange(.55f,1.22f));
             const int32 First=Mesh.Points.Num();
-            const FVector Half=(FVector::UpVector^X)*1.65+X*(K*1.35);
+            const FVector Half=(FVector::UpVector^X)*1.7+X*(K*1.35);
             Mesh.Points.Append({Root-Half,Root+Half,Tip});
             Mesh.Indices.Append({First,First+1,First+2});
             for (int32 V=0; V<3; ++V)
             {
                 Mesh.Normals.Add(FVector::UpVector);
                 Mesh.Tangents.Emplace(FVector::ForwardVector,false);
-                Mesh.Colors.Add((Tint*(V==2 ? 1.72f : .59f)).ToFColor(false));
+                Mesh.Colors.Add((Tint*(V==2 ? 1.65f : .56f)).ToFColor(false));
             }
         }
     }
@@ -160,21 +160,74 @@ void Board(FBatch& Detail, const FLayout& Course, int32 I, int32 Sign, int32 Met
     const FVector Right = Course.Right(I);
     const FVector X = Course.Along(I);
     const double Angle = FMath::Atan2(X.Y,X.X);
-    const FVector P = Course.Offset(I,Sign*977);
-    Detail.Box(P+FVector(0,0,73),{11,12,146},Silver,Angle);
-    Detail.Box(P+FVector(0,0,160),{13,184,99},Ink,Angle);
-    Detail.Box(P-X*7+FVector(0,0,160),{3,177,91},Chalk,Angle);
+    const FVector P = Course.Offset(I,Sign*985);
+    // FIA-style twin-post braking marker with high-contrast red/ink top bar.
+    for (int32 Post : {-1, 1})
+    {
+        Detail.Box(P+Right*(Post*66)+FVector(0,0,76),{10,10,152},Silver,Angle);
+        Detail.Box(P+Right*(Post*66)+FVector(0,0,8),{24,24,16},Ink,Angle);
+    }
+    Detail.Box(P+FVector(0,0,174),{15,212,118},Ink,Angle);
+    Detail.Box(P-X*7.5+FVector(0,0,166),{3,200,90},Chalk,Angle);
+    // Bold red/chalk top header band for immediate braking-zone readability.
+    Detail.Box(P-X*7.8+FVector(0,0,221),{3,200,20},Red,Angle);
+    for (int32 S = -2; S <= 2; ++S)
+        Detail.Box(P-X*8.4+Right*(S*38)+FVector(0,0,221),{2,16,20},S%2 ? Ink : Chalk,Angle);
     constexpr uint8 Digits[] = {0x3f,0x06,0x5b,0x4f,0x66,0x6d};
-    constexpr int8 Offset[7][2] = {{0,32},{16,16},{16,-16},{0,-32},{-16,-16},{-16,16},{0,0}};
+    constexpr int8 Offset[7][2] = {{0,34},{17,17},{17,-17},{0,-34},{-17,-17},{-17,17},{0,0}};
     const int32 N = Metres < 100 ? 2 : 3;
     for (int32 J = 0; J < N; ++J, Metres/=10)
     {
         for (int32 K = 0; K < 7; ++K)
         {
             if (!(Digits[Metres%10] & (1 << K))) continue;
-            const FVector Center = P-X*10 + Right*((N-1-2*J)*25+Offset[K][0]) + FVector(0,0,160+Offset[K][1]);
-            Detail.Box(Center,Offset[K][0] == 0 ? FVector(3,40,9) : FVector(3,9,32),Ink,Angle);
+            const FVector Center = P-X*10.2 + Right*((N-1-2*J)*28+Offset[K][0]) + FVector(0,0,165+Offset[K][1]);
+            Detail.Box(Center,Offset[K][0] == 0 ? FVector(3,42,10) : FVector(3,10,34),Ink,Angle);
         }
+    }
+}
+
+// Flexible FIA apex marker bollard placed safely outside the kerb face.
+void ApexBollard(FBatch& Detail, const FLayout& Course, int32 I, int32 Sign)
+{
+    const FVector X = Course.Along(I);
+    const double Angle = FMath::Atan2(X.Y, X.X);
+    const FVector P = Course.Offset(I, Sign*(Edge+145));
+    const FLinearColor Orange(.92f,.21f,.015f);
+    Detail.Box(P+FVector(0,0,6),{22,22,12},Ink,Angle);
+    Detail.Box(P+FVector(0,0,38),{12,12,56},Orange,Angle);
+    Detail.Box(P+FVector(0,0,46),{13,13,12},Chalk,Angle);
+    Detail.Box(P+FVector(0,0,69),{12,12,14},Orange,Angle);
+}
+
+// Trackside perimeter hoarding behind the barrier for scale and clean car reflections.
+void Hoarding(FBatch& Detail, const FLayout& Course, int32 Start, int32 Count, int32 Side,
+              const TArray<FSection>& Profile, FLinearColor Brand)
+{
+    const int32 S = Side*2-1;
+    for (int32 K = 0; K < Count; ++K)
+    {
+        const int32 I = (Start + K) % Samples;
+        const int32 J = (I + 1) % Samples;
+        const FVector A = Course.Offset(I, S*(Profile[I].Width[Side] + 185));
+        const FVector B = Course.Offset(J, S*(Profile[J].Width[Side] + 185));
+        const FVector Dir = (B - A).GetSafeNormal();
+        const FVector In = (Dir ^ FVector::UpVector).GetSafeNormal() * S;
+        const FVector Lift(0, 0, 148);
+        const FVector Base(0, 0, 22);
+        const FLinearColor Panel = ((K/3)%2) ? Brand : Chalk * .92f;
+        if (S < 0)
+        {
+            Detail.Quad(A+Base, B+Base, B+Base+Lift, A+Base+Lift, Panel);
+            Detail.Quad(A+Base+Lift, B+Base+Lift, B+Base+Lift+FVector(0,0,18), A+Base+Lift+FVector(0,0,18), Red);
+        }
+        else
+        {
+            Detail.Quad(B+Base, A+Base, A+Base+Lift, B+Base+Lift, Panel);
+            Detail.Quad(B+Base+Lift, A+Base+Lift, A+Base+Lift+FVector(0,0,18), B+Base+Lift+FVector(0,0,18), Red);
+        }
+        if (K%2 == 0)
+            Detail.Beam(A - In*18, A - In*18 + FVector(0, 0, 186), 8, Ink);
     }
 }
 }
@@ -228,8 +281,10 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             const double W = A.Width[Side], V = B.Width[Side];
             const bool Corner = A.Kerb[Side] > .2;
             const bool Pit = (I<84 || I>Samples-89);
-            Band(Edge-16,Edge,Chalk);
-            const FLinearColor Paint=Corner ? ((I%2) ? Red : Chalk) : Asphalt*.88f;
+            Band(Edge-16,Edge,Chalk*.95f);
+            const FLinearColor KerbRed(.60f,.024f,.018f);
+            const FLinearColor KerbWhite=Chalk*.93f;
+            const FLinearColor Paint=Corner ? ((I%2) ? KerbRed : KerbWhite) : Asphalt*.86f;
             if (A.Kerb[Side]>0 || B.Kerb[Side]>0)
             {
                 constexpr double Cuts[]={0,15,34,60,84,103};
@@ -237,19 +292,23 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                     Band(Edge+Cuts[K-1],Edge+Cuts[K],Paint);
             }
             else Band(Edge,Edge+103,Paint);
-            // Black reveal and a continuous painted outer shoulder. The dark band
-            // separates the alternating kerb blocks from the green anti-cut strip.
+            // Black reveal and muted Silverstone-style painted anti-cut strip.
             if (Corner)
             {
                 Band(Edge+103,Edge+117,Ink);
-                Band(Edge+117,Edge+196,FLinearColor(.028f,.30f,.132f));
-                Band(Edge+196,Edge+207,Chalk);
+                Band(Edge+117,Edge+196,FLinearColor(.026f,.138f,.076f));
+                Band(Edge+196,Edge+207,Chalk*.84f);
             }
-            else Band(Edge+103,Edge+207,Asphalt*.82f);
+            else
+            {
+                Band(Edge+103,Edge+191,Asphalt*.82f);
+                // Concrete kerb-side drainage apron between asphalt and turf.
+                Band(Edge+191,Edge+207,FLinearColor(.155f,.162f,.158f));
+            }
             const double Apron = Edge+207;
             // Alternating mower passes are perpendicular to the main driving line.
-            const float Stripe=((I/3+Side)%2) ? 1.02f : .905f;
-            const float Variation=.985f+.022f*FMath::Sin(float(I)*.81f);
+            const float Stripe=((I/3+Side)%2) ? 1.015f : .925f;
+            const float Variation=.98f+.028f*FMath::Sin(float(I)*.73f);
             const FLinearColor Verge=Turf*(Stripe*Variation);
             const FVector P = Course.Offset(I,S*W);
             const FVector Q = Course.Offset(J,S*V);
@@ -257,10 +316,10 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             const FVector U1=Course.Offset(J,S*Apron);
             const FVector G0=FMath::Lerp(U0,P,A.Runoff[Side]*(1.-175./(W-Apron)));
             const FVector G1=FMath::Lerp(U1,Q,B.Runoff[Side]*(1.-175./(V-Apron)));
-            // Feather the dry wheel-worn lip into the turf beyond the hard surface.
-            const FVector E0=G0+(P-G0).GetSafeNormal()*63.;
-            const FVector E1=G1+(Q-G1).GetSafeNormal()*63.;
-            const FLinearColor Dry(.219f,.201f,.088f);
+            // Feather a wider dry earth/worn-grass lip into the turf beyond the hard surface.
+            const FVector E0=G0+(P-G0).GetSafeNormal()*96.;
+            const FVector E1=G1+(Q-G1).GetSafeNormal()*96.;
+            const FLinearColor Dry(.198f,.178f,.082f);
             if (S>0)
             {
                 Land.Quad(P,Q,E1,E0,Verge);
@@ -274,7 +333,9 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             const int32 LipIndex=Land.Colors.Num()-(S>0 ? 2 : 4);
             Land.Colors[LipIndex]=Land.Colors[LipIndex+1]=Dry.ToFColor(false);
             if (!Pit && A.Runoff[Side]==0 && B.Runoff[Side]==0)
-                Grass(Land,U0,U1,Course.Right(I)*S,Seed);
+                Grass(Land,U0,U1,Course.Right(I)*S,Seed,9);
+            else if (!Pit && (A.Runoff[Side]>0 || B.Runoff[Side]>0))
+                Grass(Land,G0,G1,Course.Right(I)*S,Seed,4);
 
             // Smooth along the actual barrier path, including the widening
             // runoff. Keep the horizontal cap a hard edge at the top.
@@ -345,8 +406,8 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                         Trim.Beam(P+Up,Anchor+FVector(0,0,329),5,Wire);
                     }
                 }
-                for (double Z : {174.,260.,344.}) WallStrip(Z,Z+2.6,1,Wire,Trim);
-                Trim.Beam(Lip,NextLip,3,Wire);
+                for (double Z : {174.,218.,262.,344.}) WallStrip(Z,Z+2.8,1,Wire,Trim);
+                Trim.Beam(Lip,NextLip,3.5,Wire);
                 auto Net = [&](FVector A0,FVector A1,FVector B1,FVector B0,double Low,double High)
                 {
                     Fence.Quad(A0,A1,B1,B0,Wire);
@@ -364,7 +425,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 const FVector R0=FMath::Lerp(U0,G0,.35);
                 const FVector R1=FMath::Lerp(U1,G1,.35);
                 const int32 First=Road.Points.Num();
-                const FLinearColor Escape(.037f,.176f,.111f);
+                const FLinearColor Escape(.031f,.115f,.072f);
                 if (S<0) Road.Quad(U0,U1,R1,R0,Escape);
                 else Road.Quad(R0,R1,U1,U0,Escape);
                 for (int32 K=0; K<4; ++K)
@@ -400,12 +461,20 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
         const double Width=Profile[Index].Width[Direction>0 ? 0 : 1];
         const FVector Facing=Course.Right(Index)*Direction;
         TurnFurniture(Trim,Course.At(Index)-Facing*(Width+440),Facing,++Turn,Direction);
-        for (int32 D : {150,100,50})
+        ApexBollard(Trim,Course,Index,Direction);
+        for (int32 D : {200,150,100,50})
         {
             if (Bend.Entry-PreviousExit > D*100+800)
                 Board(Trim,Course,Course.Sample(Bend.Entry-D*100),Bend.SignedAngle>0 ? -1 : 1,D);
         }
+        // Perimeter hoardings outside key braking zones and exits for reflection cues.
+        const int32 HoardSide = Direction > 0 ? 0 : 1;
+        if (Turn == 1 || Turn == 3 || Turn == 5 || Turn == 10)
+            Hoarding(Trim, Course, (Index + Samples - 18) % Samples, 28, HoardSide, Profile, Turn%2 ? Blue : Jade);
         PreviousExit = Bend.Exit;
     }
+    // Straight-line perimeter hoardings along Hangar/back straight and pit approach.
+    Hoarding(Trim, Course, 495, 36, 0, Profile, Blue);
+    Hoarding(Trim, Course, 1105, 28, 1, Profile, Jade);
 }
 }

@@ -53,8 +53,9 @@ ATourTrack::ATourTrack()
     Sun->SetMobility(EComponentMobility::Movable);
     Sun->SetRelativeRotation(FRotator(-31,-48,0));
     Sun->SetAtmosphereSunLight(true);
-    Sun->SetLightColor(FLinearColor(1.f,.891f,.732f));
-    Sun->SetIntensity(9.8f);
+    Sun->SetLightColor(FLinearColor(1.f,.94f,.855f));
+    Sun->SetIntensity(12.5f);
+    Sun->SetLightSourceAngle(.85f);
     Sun->SetDynamicShadowDistanceMovableLight(17000.f);
     Sun->SetDynamicShadowCascades(4);
     // Screen-space contact shadows ground the car and kerbs; light shafts read
@@ -66,17 +67,23 @@ ATourTrack::ATourTrack()
 
     auto* Air = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));
     Air->SetupAttachment(RootComponent);
+    Air->SetRayleighScatteringScale(.038f);
+    Air->SetMieScatteringScale(.0052f);
+    Air->SetAerialPespectiveViewDistanceScale(.85f);
+    // Luminous HDR sky dome provides strong sky-to-scenery contrast in clear coat and glass reflections.
+    Air->SetSkyLuminanceFactor(FLinearColor(1.65f,1.85f,2.25f));
     auto* Sky = CreateDefaultSubobject<USkyLightComponent>(TEXT("Ambient"));
     Sky->SetupAttachment(RootComponent);
     Sky->SetMobility(EComponentMobility::Movable);
     Sky->SetRealTimeCapture(true);
-    Sky->SetIntensity(1.5f);
-    Sky->SetLowerHemisphereColor(FLinearColor(.053f,.061f,.049f));
+    Sky->SetIntensity(1.1f);
+    Sky->SetLowerHemisphereColor(FLinearColor(.038f,.041f,.045f));
+    Sky->bCloudAmbientOcclusion=true;
     auto* Fog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("ValleyHaze"));
     Fog->SetupAttachment(RootComponent);
-    Fog->SetFogDensity(.013f);
-    Fog->SetStartDistance(8000);
-    Fog->SetFogInscatteringColor(FLinearColor(.31f,.45f,.62f));
+    Fog->SetFogDensity(.0085f);
+    Fog->SetStartDistance(12000);
+    Fog->SetFogInscatteringColor(FLinearColor(.38f,.54f,.76f));
     Fog->SetVolumetricFog(true);
     Fog->SetVolumetricFogScatteringDistribution(.6f);
 
@@ -84,8 +91,9 @@ ATourTrack::ATourTrack()
     // and the realtime sky capture feeds them into ambient light.
     auto* Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
     Clouds->SetupAttachment(RootComponent);
-    Clouds->SetLayerBottomAltitude(2.2f);
-    Clouds->SetLayerHeight(6.f);
+    Clouds->SetLayerBottomAltitude(2.4f);
+    Clouds->SetLayerHeight(6.5f);
+    Clouds->SetbUsePerSampleAtmosphericLightTransmittance(true);
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> CloudMaterial(
         TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
     if (CloudMaterial.Succeeded()) Clouds->SetMaterial(CloudMaterial.Object);
@@ -153,8 +161,11 @@ void ATourTrack::PostInitializeComponents()
         {
             auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
             MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);
-            MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .58f : .15f);
-            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .06f : (I==2 ? .41f : .05f));
+            MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .52f : (I==2 ? .05f : .14f));
+            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .08f : (I==2 ? .14f : .05f));
+            MID->SetScalarParameterValue(TEXT("Specular"),I==1 ? .48f : (I==2 ? .68f : .40f));
+            MID->SetScalarParameterValue(TEXT("ClearCoat"),I==1 ? .08f : (I==2 ? 1.f : 0.f));
+            MID->SetScalarParameterValue(TEXT("CoatRoughness"),I==1 ? .18f : .03f);
             if (I==7) MID->SetScalarParameterValue(TEXT("Glow"),6.5f);
             LandscapeMesh->SetMaterial(I,MID);
         }

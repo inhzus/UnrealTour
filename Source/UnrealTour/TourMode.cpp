@@ -75,7 +75,35 @@ ATourDriver::ATourDriver()
     Camera->PostProcessSettings.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
     Camera->PostProcessSettings.AutoExposureApplyPhysicalCameraExposure=false;
     Camera->PostProcessSettings.bOverride_AutoExposureBias=true;
-    Camera->PostProcessSettings.AutoExposureBias=0.f;
+    Camera->PostProcessSettings.AutoExposureBias=-.35f;
+    // Filmic highlight rolloff and restrained HDR bloom for clear-coat and glazing peaks.
+    Camera->PostProcessSettings.bOverride_FilmSlope=true;
+    Camera->PostProcessSettings.FilmSlope=.90f;
+    Camera->PostProcessSettings.bOverride_FilmToe=true;
+    Camera->PostProcessSettings.FilmToe=.58f;
+    Camera->PostProcessSettings.bOverride_FilmShoulder=true;
+    Camera->PostProcessSettings.FilmShoulder=.34f;
+    Camera->PostProcessSettings.bOverride_FilmBlackClip=true;
+    Camera->PostProcessSettings.FilmBlackClip=0.f;
+    Camera->PostProcessSettings.bOverride_FilmWhiteClip=true;
+    Camera->PostProcessSettings.FilmWhiteClip=.04f;
+    Camera->PostProcessSettings.bOverride_BloomMethod=true;
+    Camera->PostProcessSettings.BloomMethod=BM_SOG;
+    Camera->PostProcessSettings.bOverride_BloomIntensity=true;
+    Camera->PostProcessSettings.BloomIntensity=.32f;
+    Camera->PostProcessSettings.bOverride_BloomThreshold=true;
+    Camera->PostProcessSettings.BloomThreshold=1.6f;
+    // High-fidelity Lumen reflection settings; scalability presets clamp per tier.
+    Camera->PostProcessSettings.bOverride_LumenReflectionQuality=true;
+    Camera->PostProcessSettings.LumenReflectionQuality=1.25f;
+    Camera->PostProcessSettings.bOverride_LumenFrontLayerTranslucencyReflections=true;
+    Camera->PostProcessSettings.LumenFrontLayerTranslucencyReflections=true;
+    Camera->PostProcessSettings.bOverride_LumenMaxReflectionBounces=true;
+    Camera->PostProcessSettings.LumenMaxReflectionBounces=1;
+    Camera->PostProcessSettings.bOverride_LumenMaxRoughnessToTraceReflections=true;
+    Camera->PostProcessSettings.LumenMaxRoughnessToTraceReflections=.55f;
+    Camera->PostProcessSettings.bOverride_LumenRayLightingMode=true;
+    Camera->PostProcessSettings.LumenRayLightingMode=ELumenRayLightingModeOverride::HitLightingForReflections;
 }
 
 void ATourDriver::BeginPlay()

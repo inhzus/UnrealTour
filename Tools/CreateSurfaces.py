@@ -1,4 +1,4 @@
-"""Generate the two shared surface materials in a UE Python commandlet."""
+"""Generate the shared surface materials in a UE Python commandlet."""
 import unreal as u
 
 edit = u.MaterialEditingLibrary
@@ -8,6 +8,8 @@ def material(name):
     m = assets.load_asset(path) if assets.does_asset_exist(path) else u.AssetToolsHelpers.get_asset_tools().create_asset(name, "/Game/Surface", u.Material, u.MaterialFactoryNew())
     edit.delete_all_material_expressions(m)
     m.set_editor_property("two_sided", True)
+    m.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
     return m
 
 def node(kind, x, y, **props):
@@ -27,11 +29,25 @@ def output(n, k):
 def scalar(name, value, x, y):
     return node("ScalarParameter", x, y, parameter_name=name, default_value=value)
 
+def custom(x, y, label, code, size, **sources):
+    inputs = []
+    for name in sources:
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", name)
+        inputs.append(pin)
+    n = node("Custom", x, y, description=label, code=code, inputs=inputs,
+             output_type=getattr(u.CustomMaterialOutputType, "CMOT_FLOAT" + str(size)))
+    for name, source in sources.items():
+        expr, ch = source if isinstance(source, tuple) else (source, "")
+        wire(expr, n, name, ch)
+    return n
+
 def save():
     assert assets.save_loaded_asset(mat, False)
     u.log("Tour surface saved " + mat.get_name())
 
 mat = material("M_Car")
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
 paint = node("VectorParameter", -990,-320, parameter_name="Color", default_value=u.LinearColor(1,1,1,1))
 tint = node("Multiply", -740, -80)
 wire(paint,tint,"A")
@@ -43,10 +59,45 @@ wire(scalar("VertexTint",0,-740,150), color,"Alpha")
 output(color,"BASE_COLOR")
 output(scalar("Roughness",.27,-300,40),"ROUGHNESS")
 output(scalar("Metallic",.35,-300,180),"METALLIC")
-emit = node("Multiply",-260,410)
+output(scalar("Specular",.5,-300,260),"SPECULAR")
+output(scalar("ClearCoat",0.,-300,340),"CUSTOM_DATA0")
+output(scalar("CoatRoughness",.04,-300,420),"CUSTOM_DATA1")
+emit = node("Multiply",-260,520)
 wire(color,emit,"A")
-wire(scalar("Glow",0,-540,460),emit,"B")
+wire(scalar("Glow",0,-540,560),emit,"B")
 output(emit,"EMISSIVE_COLOR")
+save()
+
+# Physically based translucent automotive glazing preserving the existing
+# TintColorAndOpacity RGBA parameter interface used by ATourCarBody.
+mat = material("M_Glazing")
+mat.set_editor_property("two_sided", False)
+mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+mat.set_editor_property("allow_front_layer_translucency", True)
+mat.set_editor_property("screen_space_reflections", True)
+
+tint_param = node("VectorParameter", -960, -260, parameter_name="TintColorAndOpacity",
+                  default_value=u.LinearColor(0.036, 0.074, 0.12, 0.50))
+cam_vec = node("CameraVectorWS", -960, 120)
+normal_ws = node("VertexNormalWS", -960, 260)
+rough_param = scalar("Roughness", 0.045, -520, -40)
+spec_param = scalar("Specular", 0.90, -520, 60)
+
+base_dark = custom(-520, -280, "Dark glass substrate",
+                   "return saturate(Tint * 0.18);", 3, Tint=(tint_param, ""))
+output(base_dark, "BASE_COLOR")
+output(node("Constant", -520, -140, r=0.0), "METALLIC")
+output(spec_param, "SPECULAR")
+output(rough_param, "ROUGHNESS")
+
+opacity_expr = custom(-520, 180, "Fresnel laminated glass opacity", """
+float ndv = saturate(dot(normalize(N), normalize(V)));
+float fresnel = pow(1.0 - ndv, 3.0);
+return saturate(lerp(Alpha * 0.52, 0.88, fresnel));
+""", 1, Alpha=(tint_param, "A"), N=normal_ws, V=cam_vec)
+output(opacity_expr, "OPACITY")
 save()
 
 mat = material("M_Track")

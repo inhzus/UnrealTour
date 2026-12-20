@@ -1,6 +1,7 @@
 #include "TourCarBody.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace TourCoachwork
 {
@@ -23,7 +24,7 @@ const FFinish Finishes[] = {
 	{{.87f,.049f,.009f}, .43f,.18f,0,.67f},     // pearl vermilion
 	{{.012f,.017f,.023f},.38f,.34f,0,.11f},
 	{{.002f,.003f,.004f},0,.72f,0,0},
-	{{.007f,.016f,.024f},.55f,.095f,0,1.05f},
+	{{.036f,.074f,.12f,.50f},0,0,0,0},          // glazing tint and opacity
 	{{.90f,.88f,.80f},.16f,.24f,0,.36f},
 	{{.51f,.56f,.61f},.86f,.21f,0,.88f},
 	{{.023f,.024f,.026f},0,.63f,0,.05f},
@@ -155,7 +156,10 @@ struct FModel
 using FPatch = FPanel::FSurface;
 void Oval(FPanel& P, V Center, V A, V B, V C)
 {
-	P.Grid(32,14,A,[&](double U,double W)
+	// The shell has dozens of sub-centimetre fasteners. Keep full latitude
+	// rings for the scoops, seats and mirror caps only.
+	const bool bSmall=FMath::Max3(A.SizeSquared(),B.SizeSquared(),C.SizeSquared())<9.;
+	P.Grid(bSmall ? 12 : 32,bSmall ? 6 : 14,A,[&](double U,double W)
 	{
 		const double T=(U-.5)*2*Pi, Latitude=(W-.5)*(Pi-.01);
 		return Center+(A*cos(T)+B*sin(T))*cos(Latitude)+C*sin(Latitude);
@@ -461,7 +465,7 @@ void BuildCockpit(FPanel* Part)
 	Oval(Part[Carbon],{39,-30,25},X*11,Y*20,Up*8);
 	Part[Smoked].Box({28,-30,25},1,13,5);
 	for (int32 I=0; I<9; ++I)
-		Part[I<6 ? Flame : Red].Box({26.8,-38+2.*I,28},.2,.67,.32);
+		Part[I<6 ? Flame : TailLens].Box({26.8,-38+2.*I,28},.2,.67,.32);
 
 	// Main hoop, diagonal rear stays, roof bars and door protection.
 	Rod(Part[Ivory],{-49,-45,60},{-49,45,60},2.15,16);
@@ -482,6 +486,11 @@ void BuildCockpit(FPanel* Part)
 		for (V Joint : {Knee,Top,Front})
 			Oval(Part[Ivory],Joint,X*2.17,Y*2.17,Up*2.17);
 		Part[Inlet].Box({0,S*68,-4},73,2,26);
+		Part[Rubber].Grid(56,3,Up,[&](double U,double W)
+		{
+			const double At=-74+144*U;
+			return FMath::Lerp(V(At,S*65,21),Skin(At,S*WindowLimits(At).Y)-Up*.4,W);
+		});
 
 		// Sculpted bucket, shoulder wings, head pad and twin harness straps.
 		const V Seat(-19,30*S,11), Back(-.21,0,.978);
@@ -503,7 +512,7 @@ void BuildCockpit(FPanel* Part)
 	}
 
 	// Tilt the suede wheel toward the driver's shoulders. Yellow index at noon.
-	const V HubCenter(17,-30,25), Vertical(-.29,0,.957), Axis=Y^Vertical;
+	const V HubCenter(13,-30,28), Vertical(-.28,0,.96), Axis=Y^Vertical;
 	Rod(Part[Gunmetal],HubCenter,HubCenter+Axis*20,3.4,16);
 	auto Grip=[&](double T,double W)
 	{
@@ -511,7 +520,7 @@ void BuildCockpit(FPanel* Part)
 		return HubCenter+Radial*(15+1.65*cos(W))+Axis*1.65*sin(W);
 	};
 	Part[Rubber].Grid(64,12,Vertical,[&](double U,double W){return Grip((U-.5)*2*Pi,2*Pi*(W-.5));});
-	Part[Flame].Grid(4,12,Vertical,[&](double U,double W){return Grip(.16*(U-.5),2*Pi*(W-.5))+Vertical*.14;});
+	Part[Flame].Grid(4,12,Vertical,[&](double U,double W){return Grip(.24*(U-.5),2*Pi*(W-.5))+Vertical*.14;});
 	Part[Gunmetal].Block(HubCenter,Y*14,Vertical*1.85,Axis*.7);
 	Part[Gunmetal].Block(HubCenter-Vertical*7,Y*1.6,Vertical*7,Axis*.7);
 	Part[Carbon].Block(HubCenter,Y*5,Vertical*4,Axis*1.7);
@@ -778,16 +787,22 @@ void RearFascia(FPanel* Part)
 		Part[Inlet].Turn(P,-X,Y,13,9.6,10,8.,-X);
 		Part[Gunmetal].Turn(P,-X,Y,7,8.5,17,8.2,Y);
 		Part[Bronze].Turn(P,-X,Y,14,8.64,16,8.48,Y);
-		Part[Alloy].Turn(P,-X,Y,16,8.5,17.5,8.1,-X);
-		Part[Alloy].Turn(P,-X,Y,17.5,8.1,17.5,7.6,-X);
-		Part[Gunmetal].Turn(P,-X,Y,17.5,7.6,15,7.6,-Y);
+		Part[Alloy].Turn(P,-X,Y,16,8.5,17.18,8.26,-X);
+		Part[Alloy].Grid(64,6,-X,[&](double U,double W)
+		{
+			const double T=2*Pi*U;
+			return P-X*(17.18+.39*sin(Pi*W))+(Y*cos(T)+Up*sin(T))*(7.93+.33*cos(Pi*W));
+		});
+		Part[Gunmetal].Turn(P,-X,Y,17.18,7.6,15,7.6,-Y);
 		Part[Inlet].Turn(P,-X,Y,15,7.6,9,7.4,-Y);
 		Part[Inlet].Turn(P,-X,Y,10,7.5,10,.005,-X);
 
 		for (int32 I=0;I<10;++I)
 		{
 			const double Angle=2*Pi*I/10.;
-			Oval(Part[Gunmetal],P-X*12.9+10.6*(cos(Angle)*Y+sin(Angle)*Up),X*.3,Y*.41,Up*.41);
+			const V Stud=P-X*12.9+10.6*(cos(Angle)*Y+sin(Angle)*Up);
+			Oval(Part[Alloy],Stud,X*.32,Y*.42,Up*.42);
+			Part[Inlet].Turn(Stud,-X,Y,.33,.19,.33,.01,-X,6);
 		}
 
 		// Carbon diffuser tunnel outer wall plus side strakes. The upper bumper tucks over the ramp.
@@ -801,8 +816,19 @@ void RearFascia(FPanel* Part)
 		{
 			const double End=-236+.0012*D*D;
 			const double Lift=12.*D*D/(84*84);
-			Part[Carbon].Block({End+9.,D*S,-37.+Lift*.5},X*9.,Y*1.23,V(3,0,7+Lift*.5));
-			Part[Gunmetal].Block({End-.18,D*S,-37.+Lift*.5},X*.26,Y*1.24,V(3,0,7+Lift*.5));
+			// Sweep each strake inward beneath the floor. Roll the exposed
+			// trailing edge around the blade instead of a square butt end.
+			auto Edge=[&](double W)
+			{
+				return V(End+6*W+2.8*W*W,D*S,-44.+(14.+Lift)*W);
+			};
+			for (double Face : {-1.,1.})
+				Part[Carbon].Grid(4,12,Y*Face,[&](double U,double W)
+				{return Edge(W)+Y*(Face*.84)+V(28*U,-S*3*U,-(9+Lift)*U*W);});
+			Part[Gunmetal].Grid(8,12,-X,[&](double U,double W)
+			{return Edge(W)+.84*(Y*cos(Pi*U)-X*sin(Pi*U));});
+			Part[Flame].Grid(8,1,-X,[&](double U,double W)
+			{return Edge(.085+.045*W)+.91*(Y*cos(Pi*U)-X*sin(Pi*U));});
 		}
 		Part[Carbon].Grid(24,5,-X,[&](double U,double W)
 		{return V(-232+8*U*U-2*W,84*U*S,-40-1.8*W);});
@@ -1100,6 +1126,11 @@ V Hub(int32 I) {return V(I<2 ? 140 : -130,I%2 ? 82 : -82,-16);}
 ATourCarBody::ATourCarBody()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	// Keep a hard reference for cooking. The stock white pass-through
+	// surface gives the Glass section a single layer of translucent tint.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Pane(
+		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent_OneSided.Widget3DPassThrough_Translucent_OneSided"));
+	WindowMaterial=Pane.Object;
 	auto MakePart = [&](FName Label)
 	{
 		auto* Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(Label);
@@ -1131,6 +1162,12 @@ void ATourCarBody::BeginPlay()
 	{
 		for (int32 I=0; I<NumFinishes; ++I)
 		{
+			if (I==Glass && WindowMaterial)
+			{
+				Materials[I]=UMaterialInstanceDynamic::Create(WindowMaterial,this);
+				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
+				continue;
+			}
 			auto* M = UMaterialInstanceDynamic::Create(Base,this);
 			M->SetScalarParameterValue(TEXT("Lacquer"),Finishes[I].Coat);
 			M->SetVectorParameterValue(TEXT("Color"),Finishes[I].Color);
@@ -1140,14 +1177,6 @@ void ATourCarBody::BeginPlay()
 			Materials[I] = M;
 		}
 		TailLights = Materials[Red];
-	}
-	// Use the engine's white pass-through surface as a one-sided tint.
-	// The cabin and far windows remain visible without doubling the tint.
-	if (auto* Pane=LoadObject<UMaterialInterface>(nullptr,
-		TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent_OneSided.Widget3DPassThrough_Translucent_OneSided")))
-	{
-		Materials[Glass]=UMaterialInstanceDynamic::Create(Pane,this);
-		Materials[Glass]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),FLinearColor(.036f,.074f,.12f,.45f));
 	}
 	FModel Body;
 	BuildShell(Body.Part);
@@ -1207,9 +1236,11 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 			}
 			for (int32 I=0; I<Count; ++I)
 			{
-				if (Panel.Points[I].ContainsNaN() || !Panel.Normals[I].IsNormalized())
+				const V& T=Panel.Tangents[I].TangentX;
+				if (Panel.Points[I].ContainsNaN() || !Panel.Normals[I].IsNormalized() ||
+					!T.IsNormalized() || FMath::Abs(T|Panel.Normals[I])>1.e-5)
 				{
-					AddError(TEXT("Invalid vertex position or normal"));
+					AddError(TEXT("Invalid vertex position or tangent frame"));
 					return;
 				}
 			}
@@ -1227,6 +1258,14 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 	BuildWing(Body.Part);
 	CutAwayCorners(Body);
 	Validate(Body);
+	TestFalse(TEXT("Glazed window openings"),Body.Part[Glass].Faces.IsEmpty());
+	// Swept profiles duplicate their UV seam. Both sides should reflect
+	// light in the same direction even at coarse tessellation.
+	FPanel Profile;
+	Profile.Turn(V::ZeroVector,Y,X,-1,4,1,4,X,16);
+	TestTrue(TEXT("Smooth normals around a closed profile"),Profile.Normals[0].Equals(Profile.Normals[16],.001));
+	int32 Triangles=0;
+	for (const FPanel& Panel : Body.Part) Triangles+=Panel.Faces.Num()/3;
 	TestTrue(TEXT("Painted shell and tail lamps"), !Body.Part[Paint].Faces.IsEmpty() && !Body.Part[Red].Faces.IsEmpty());
 	for (int32 I=0; I<4; ++I)
 	{
@@ -1236,6 +1275,8 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		FModel Brakes;
 		BuildCaliper(Brakes.Part,I%2 ? 1 : -1);
 		Validate(Brakes);
+		for (const FPanel& Panel : Wheel.Part) Triangles+=Panel.Faces.Num()/3;
+		for (const FPanel& Panel : Brakes.Part) Triangles+=Panel.Faces.Num()/3;
 		double Radius = 0;
 		for (const V& P : Wheel.Part[Rubber].Points)
 			Radius = FMath::Max(Radius,FMath::Sqrt(P.X*P.X+P.Z*P.Z));
@@ -1243,6 +1284,7 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Tire touches ground at neutral travel"),FMath::IsNearlyEqual(Hub(I).Z-Radius,-50.,1.e-4));
 	}
 	TestTrue(TEXT("Wheelbase and track in cm"),Hub(0).X-Hub(2).X==270 && Hub(1).Y-Hub(0).Y==164);
+	AddInfo(FString::Printf(TEXT("Complete car including wheels and calipers: %d triangles"),Triangles));
 	return !HasAnyErrors();
 }
 #endif

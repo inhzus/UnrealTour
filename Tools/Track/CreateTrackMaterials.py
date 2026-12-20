@@ -103,7 +103,7 @@ float d = Lane.x + 0.085 * sin(s * 0.18849556);
 float wheels = abs(abs(d) - 0.82);
 float path = 1.0 - smoothstep(0.9, 2.55, abs(d) + 0.25 * (Streak - 0.5));
 float tracks = 1.0 - smoothstep(0.05, 0.69, wheels);
-float polish = (0.16 * path + 0.15 * tracks) * (0.62 + Lane.y) * (0.64 + 0.72 * Streak);
+float polish = (0.20 * path + 0.17 * tracks) * (0.66 + Lane.y) * (0.64 + 0.72 * Streak);
 float drift = 0.53 * sin(s * 0.0816814) + 0.29 * sin(s * 0.1382301);
 float w = abs(abs(d + drift) - 0.82);
 float skid = (1.0 - smoothstep(0.079, 0.133, w)) * smoothstep(0.22, 0.73, Lane.y);
@@ -120,19 +120,32 @@ float grain = 0.96 + 0.38*(Fine-0.5) + 0.38*(Stone-0.5) + 0.14*(Patch-0.5) + 0.0
 float edge = abs(Road.y);
 float chip = smoothstep(0.65, 0.87, Stone + 0.28*(Patch-0.5) + 0.24*Wear) * smoothstep(7.30, 7.49, edge);
 float3 binder = float3(0.068,0.075,0.086);
-float3 coat = lerp(Tint, binder, chip * 0.87);
+// Split runway-style bars across the escape pavement. Filter their
+// trailing edge in the distance and leave a clear longitudinal margin.
+float apron = edge - 9.57;
+float bars = abs(frac((Road.x + apron * 0.82) / 6.0) - 0.5);
+float aa = clamp(fwidth(bars),0.002,0.2);
+float hatch = (1.0-smoothstep(0.14-aa,0.14+aa,bars)) * smoothstep(0.9,1.0,apron);
+float3 paint = lerp(Tint,float3(.69,.72,.67),hatch);
+float3 coat = lerp(paint, binder, chip * 0.87);
+// Dark joint under the striped blocks and polished kerb crests.
+float key = abs(frac(Road.x*.5+.5)-.5);
+float groove = (1.-smoothstep(.0,.017,key))*(1.-smoothstep(.01,.10,fwidth(Road.x)));
+coat *= 1.-.38*groove*step(7.5,edge)*step(edge,8.53);
 // Longitudinal paving joints and a scatter of rubber marbles off line.
 float joint = abs(edge - 2.47 + 0.047*(Patch-0.5) + 0.019*(Fine-0.5));
 float seam = 1.0 - smoothstep(0.006,0.045 + fwidth(edge),joint);
 seam *= 1.0 - smoothstep(0.02,0.15,fwidth(edge));
 float flecks = smoothstep(0.86,0.97, Fine + 0.32*(Stone-0.5) + 0.15*(Patch-0.5));
 float marbles = flecks * smoothstep(4.9,7.4,edge) * Lane.y;
-return coat * grain * (1.0-0.80*Wear) * (1.0-0.14*seam) * (1.0-0.83*marbles);
+float repair = smoothstep(.2,.85,Patch) * (.33+.67*Streak);
+float sweep = .065 * sin(Road.y*2.55+Patch) * (1.-smoothstep(6.9,7.4,edge));
+return coat * grain * (.945+.13*repair+sweep-0.79*Wear) * (1.0-0.17*seam) * (1.0-0.83*marbles);
 """, 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line), 'BASE_COLOR')
-output(shader(-240, 80, 'Polished binder', 'return 0.82 - Wear * 0.36 + (Fine - 0.5) * 0.17;',
+output(shader(-240, 80, 'Polished binder', 'return 0.81 - Wear * 0.44 + (Fine - 0.5) * 0.17;',
               1, Fine=fine, Wear=rubber), 'ROUGHNESS')
 output(shader(-250, 410, 'Stone relief', """
-return normalize(float3((Fine-0.5)*0.32, (GrainY-0.5)*0.32, 1));
+return normalize(float3((Fine-0.5)*0.42, (GrainY-0.5)*0.42, 1));
 """, 3, Fine=fine, GrainY=stone), 'NORMAL')
 save()
 
@@ -141,7 +154,9 @@ uv = node('TextureCoordinate', -740, 160)
 output(node('VertexColor', -300, -240), 'BASE_COLOR')
 output(node('Constant', -260, -40, r=.62), 'ROUGHNESS')
 output(shader(-320, 180, 'Woven diamond mesh', """
-float2 q = float2(Net.x + Net.y, Net.x - Net.y) / 0.145;
+// Larger apertures in the inclined return above the top tension wire.
+float2 netUV = float2(Net.x, min(Net.y,2.38) + max(Net.y-2.38,0.)*.66);
+float2 q = float2(netUV.x + netUV.y, netUV.x - netUV.y) / 0.145;
 float2 wire = abs(frac(q + 0.5) - 0.5);
 float2 span = fwidth(q);
 return max(step(wire.x, 0.038) * (1.0 - smoothstep(0.45, 0.95, span.x)),
@@ -162,8 +177,10 @@ output(shader(-430, -310, 'Cut grass and gravel beds', """
 float turf = step(Tint.r, Tint.g);
 float3 dry = lerp(float3(1,1,1),float3(1.18,0.98,0.78),turf * smoothstep(0.44,0.89,Patch));
 float mixTone = 0.81*(Blade-0.5) + 0.44*(Tuft-0.5) + 0.19*(Patch-0.5);
-return Tint * dry * (0.88 + mixTone);
-""", 3, Tint=tint, Blade=blade, Tuft=tuft, Patch=patch), 'BASE_COLOR')
+float groove = sin((Ground.x*.82+Ground.y*.57)*21.0+Patch*.75);
+float rake = groove*(1.-smoothstep(.05,.29,fwidth(Ground.x)+fwidth(Ground.y)));
+return Tint * dry * (0.90 + mixTone + (1.-turf)*rake*.06);
+""", 3, Tint=tint, Ground=uv, Blade=blade, Tuft=tuft, Patch=patch), 'BASE_COLOR')
 output(shader(-410, 120, 'Raked surface', """
 return normalize(float3(Blade-0.5, Tuft-0.5, 1.6));
 """, 3, Blade=blade, Tuft=tuft), 'NORMAL')
@@ -173,21 +190,14 @@ save()
 
 mat = material('M_Highlands')
 uv = node('TextureCoordinate', -1580, -250)
-relief = node('TextureCoordinate', -920, -220, coordinate_index=1)
 tint = node('VertexColor', -920, -400)
-strata = grain(uv, 0, .004, .004)
-scree = grain(uv, 400, .029, .029)
-lichen = grain(uv, 800, .21, .21)
-output(shader(-440, -290, 'Exposed rock, scree and patchy snow', """
-float h = Terrain.x;
-float slope = 1.0 - Terrain.y;
-float field = 0.54*(Strata-0.5) + 0.30*(Scree-0.5) + 0.16*(Lichen-0.5);
-float rock = smoothstep(0.12,0.40,slope + field*0.55 + smoothstep(70.,180.,h)*0.23);
-float snow = smoothstep(231.,260.,h + field*135. - slope*94.);
-float3 granite = lerp(float3(.069,.072,.086),float3(.29,.27,.25),saturate(0.48+field*2.6));
-float3 ground = lerp(Tint,granite,rock*smoothstep(2.,36.,h));
-return lerp(ground*(0.89+field),float3(.78,.82,.87),snow);
-""", 3, Tint=tint, Terrain=relief, Strata=strata, Scree=scree, Lichen=lichen), 'BASE_COLOR')
+field = grain(uv, 0, .005, .009)
+meadow = grain(uv, 400, .16, .26)
+output(shader(-440, -290, 'Open fields and mowing bands', """
+float cut = abs(frac((UV.x + UV.y*.23)/14.)-.5);
+float stripe = smoothstep(.23,.27,cut)-.5;
+return Tint * (.85 + .35*(Field-.5) + .41*(Meadow-.5) + .068*stripe);
+""", 3, Tint=tint, UV=uv, Field=field, Meadow=meadow), 'BASE_COLOR')
 output(node('Constant', -300, 200, r=.96), 'ROUGHNESS')
 output(node('Constant', -300, 380, r=.1), 'SPECULAR')
 save()

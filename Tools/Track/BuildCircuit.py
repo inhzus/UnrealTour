@@ -11,6 +11,7 @@ saved = here.parents[1] / "Saved"
 sys.path.insert(0, str(here))
 sys.dont_write_bytecode = True
 from ExportTower import export
+import Airfield
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -40,7 +41,8 @@ def material(name, rgb, rough=.56, metal=.05):
     return mat
 
 
-tower = collection("Race Control")
+building = collection("Race Control")
+origin = (121.4, 67, 0)
 pearl = material("Pearl aluminium", (.79, .785, .74), .3, .43)
 dark = material("Graphite", (.022, .03, .043), .4, .46)
 silver = material("Anodised alloy", (.43, .485, .53), .33, .6)
@@ -64,8 +66,8 @@ def make(name, verts, faces, mat):
     mesh.materials.append(mat)
     color = mesh.color_attributes.new(name="Paint", type="FLOAT_COLOR", domain="POINT")
     color.data.foreach_set("color", np.tile(np.float32(mat.diffuse_color[:]), len(verts)))
-    obj = link(tower, name, mesh)
-    obj.location = (121.4, 67, 0)
+    obj = link(building, name, mesh)
+    obj.location = origin
     return obj
 
 
@@ -146,11 +148,16 @@ for i in range(7):
 bpy.context.view_layer.update()
 export(saved/'Tower.bin')
 
+building = collection("Airfield")
+origin = (0, 0, 0)
+asphalt = material("Weathered concrete", (.145, .142, .136), .93, 0)
+Airfield.build(section, beam, pearl, silver, dark, red, gold, glass, navy, asphalt)
+bpy.context.view_layer.update()
 
 route = collection("01 • Racing surface")
 safety = collection("02 • Track safety")
 venue = collection("03 • Pit lane and grandstands")
-land = collection("04 • Highlands")
+land = collection("04 • Aerodrome")
 studio = collection("05 • Cameras and sun")
 layers = [
     (route, "Asphalt, markings and kerbs"),
@@ -160,8 +167,8 @@ layers = [
     (safety, "Debris fence"),
     (venue, "Stands, start lights, pits and bridge"),
     (venue, "Pit windows"),
-    (land, "Valley and mountain ridges"),
-    (land, "Woodland")
+    (land, "Pasture"),
+    (land, "Shelterbelts")
 ]
 
 
@@ -177,6 +184,7 @@ def positions(f):
 with (saved/'Circuit.bin').open('rb') as f:
     line = positions(f)
     assert len(line)==1500
+    export(saved/'Airfield.bin', 'Airfield', line)
     curve = bpy.data.curves.new("3000 m • racing centreline", 'CURVE')
     curve.dimensions = '3D'
     spline = curve.splines.new('POLY')
@@ -248,13 +256,14 @@ def camera(name, origin, target, lens):
 
 aerial = camera("Entire lap", (23,641,855), (0,-100,0), 36)
 camera("Grid", (-32,99.5,2.2), (31,99,5), 38)
-scene.camera = camera("Race Control • trackside", (65,115,9), (117,67,18), 29)
-sun = link(studio, "Low afternoon sun", bpy.data.lights.new("Valley sun", 'SUN'))
+camera("Race Control • trackside", (65,115,9), (117,67,18), 29)
+scene.camera = camera("Flight deck", (-126,111,11.5), (-33,79,8), 30)
+sun = link(studio, "Low afternoon sun", bpy.data.lights.new("Paddock sun", 'SUN'))
 sun.data.energy = 4.5
 sun.data.angle = .04
 sun.data.color = (1,.89,.73)
 sun.rotation_euler = Vector((.5,-.7,-.84)).to_track_quat('-Z','Y').to_euler()
-scene.world = bpy.data.worlds.new('Highland sky')
+scene.world = bpy.data.worlds.new('Airfield sky')
 scene.world.use_nodes = True
 nodes = scene.world.node_tree.nodes
 wire = scene.world.node_tree.links.new

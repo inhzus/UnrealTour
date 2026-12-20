@@ -207,7 +207,27 @@ bool FTourCircuitTest::RunTest(const FString&)
         TestTrue(TEXT("Export circuit geometry"), ExportCircuit({&Road,&Rails,&Trim,&Land,&Fence,&Stands,&Glazing,&Terrain,&Trees},Course.Line));
     }
     if (FParse::Param(FCommandLine::Get(),TEXT("ImportTower")))
-        TestTrue(TEXT("Import race control from Blender"),ImportTower());
+        TestTrue(TEXT("Import race control from Blender"),ImportModel(TEXT("Tower.bin"),TEXT("ControlTower"),1450.));
+    if (FParse::Param(FCommandLine::Get(),TEXT("ImportAirfield")))
+        TestTrue(TEXT("Import airfield from Blender"),ImportModel(TEXT("Airfield.bin"),TEXT("Airfield"),61000.));
+    if (!FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
+    {
+        const auto* Model=LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/Airfield.Airfield"));
+        if (!TestNotNull(TEXT("Blender airfield loaded"),Model)) return false;
+        TestTrue(TEXT("Airfield mesh has opaque and glazed triangles"),Model->GlassStart>0 &&
+            Model->GlassStart<Model->Positions.Num() && Model->GlassStart%3==0 && Model->Positions.Num()%3==0);
+        TestEqual(TEXT("Airfield vertex colours"),Model->Colors.Num(),Model->Positions.Num());
+        for (int32 K=0; K<Model->Positions.Num(); K+=3)
+        {
+            const FVector P(Model->Positions[K]);
+            for (int32 I=0; I<Samples; I+=4)
+                if (FVector::DistSquared2D(P,Points[I])<FMath::Square(1450.))
+                {
+                    AddError(FString::Printf(TEXT("Airfield obstruction near sample %d"),I));
+                    return false;
+                }
+        }
+    }
     TestEqual(TEXT("Terrain texture coordinates"),Terrain.UVs.Num(),Terrain.Points.Num());
     TestEqual(TEXT("Elevation and slope"),Terrain.UV1.Num(),Terrain.Points.Num());
     TestEqual(TEXT("Tree atlas coordinates"),Trees.UVs.Num(),Trees.Points.Num());

@@ -61,10 +61,10 @@ void Tyres(FBatch& Mesh, FVector A, FVector B, FVector In, FLinearColor Tint)
         const FVector Foot=A+X*((2*J+1)*Radius)+In*4;
         auto Radial=[&](int32 K)
         {
-            const double Angle=UE_DOUBLE_PI*(K/6.-.5);
+            const double Angle=UE_DOUBLE_PI*(K/4.-.5);
             return X*FMath::Sin(Angle)+In*FMath::Cos(Angle);
         };
-        for (int32 K=0; K<6; ++K)
+        for (int32 K=0; K<4; ++K)
         {
             const FVector L=Radial(K), R=Radial(K+1);
             const FVector P=Foot+L*Radius, Q=Foot+R*Radius;
@@ -214,7 +214,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 Road.Tangents[First+K]=FProcMeshTangent(X,false);
             }
         };
-        const FLinearColor Asphalt(.068f,.075f,.086f);
+        const FLinearColor Asphalt(.064f,.069f,.074f);
         Strip(-Edge+16,Edge-16,Asphalt);
 
         for (int32 Side = 0; Side < 2; ++Side)
@@ -237,7 +237,15 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                     Band(Edge+Cuts[K-1],Edge+Cuts[K],Paint);
             }
             else Band(Edge,Edge+103,Paint);
-            Band(Edge+103,Edge+207,Corner ? Jade : Asphalt);
+            // Black reveal and a continuous painted outer shoulder. The dark band
+            // separates the alternating kerb blocks from the green anti-cut strip.
+            if (Corner)
+            {
+                Band(Edge+103,Edge+117,Ink);
+                Band(Edge+117,Edge+196,FLinearColor(.028f,.30f,.132f));
+                Band(Edge+196,Edge+207,Chalk);
+            }
+            else Band(Edge+103,Edge+207,Asphalt*.82f);
             const double Apron = Edge+207;
             // Alternating mower passes are perpendicular to the main driving line.
             const float Stripe=((I/3+Side)%2) ? 1.02f : .905f;
@@ -249,8 +257,22 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             const FVector U1=Course.Offset(J,S*Apron);
             const FVector G0=FMath::Lerp(U0,P,A.Runoff[Side]*(1.-175./(W-Apron)));
             const FVector G1=FMath::Lerp(U1,Q,B.Runoff[Side]*(1.-175./(V-Apron)));
-            if (S>0) Land.Quad(P,Q,G1,G0,Verge);
-            else Land.Quad(G0,G1,Q,P,Verge);
+            // Feather the dry wheel-worn lip into the turf beyond the hard surface.
+            const FVector E0=G0+(P-G0).GetSafeNormal()*63.;
+            const FVector E1=G1+(Q-G1).GetSafeNormal()*63.;
+            const FLinearColor Dry(.219f,.201f,.088f);
+            if (S>0)
+            {
+                Land.Quad(P,Q,E1,E0,Verge);
+                Land.Quad(E0,E1,G1,G0,Verge);
+            }
+            else
+            {
+                Land.Quad(E0,E1,Q,P,Verge);
+                Land.Quad(G0,G1,E1,E0,Verge);
+            }
+            const int32 LipIndex=Land.Colors.Num()-(S>0 ? 2 : 4);
+            Land.Colors[LipIndex]=Land.Colors[LipIndex+1]=Dry.ToFColor(false);
             if (!Pit && A.Runoff[Side]==0 && B.Runoff[Side]==0)
                 Grass(Land,U0,U1,Course.Right(I)*S,Seed);
 
@@ -316,6 +338,12 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                     Trim.Beam(P+Up,Head,8,Wire);
                     Trim.Beam(Head,Lip,7,Wire);
                     Trim.Box(P+Up,{16,16,14},Silver);
+                    if (I%8==0 && (Pit || A.Runoff[Side]>.43))
+                    {
+                        const FVector Anchor=Course.Offset((I+2)%Samples,S*Profile[(I+2)%Samples].Width[Side]);
+                        Trim.Beam(Head-FVector(0,0,17),Anchor+Up,5,Wire);
+                        Trim.Beam(P+Up,Anchor+FVector(0,0,329),5,Wire);
+                    }
                 }
                 for (double Z : {174.,260.,344.}) WallStrip(Z,Z+2.6,1,Wire,Trim);
                 Trim.Beam(Lip,NextLip,3,Wire);
@@ -331,9 +359,26 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
 
             if (A.Runoff[Side]>0 || B.Runoff[Side]>0)
             {
-                const FLinearColor Gravel(.296f,.231f,.174f);
-                if (S<0) Land.Quad(U0,U1,G1,G0,Gravel);
-                else Land.Quad(G0,G1,U1,U0,Gravel);
+                // Taper the painted escape road with the gravel trap. Use the road UV
+                // space for chevrons, keeping all painted surfaces in one section.
+                const FVector R0=FMath::Lerp(U0,G0,.35);
+                const FVector R1=FMath::Lerp(U1,G1,.35);
+                const int32 First=Road.Points.Num();
+                const FLinearColor Escape(.037f,.176f,.111f);
+                if (S<0) Road.Quad(U0,U1,R1,R0,Escape);
+                else Road.Quad(R0,R1,U1,U0,Escape);
+                for (int32 K=0; K<4; ++K)
+                {
+                    const int32 Row=I+(K==1 || K==2);
+                    const double Y=S*FVector::Distance(Course.At(Row),Road.Points[First+K])*.01;
+                    Road.UVs.Emplace(Row*2.,Y);
+                    Road.UV1.Emplace(Y,0.);
+                    Road.Normals[First+K]=FVector::UpVector;
+                    Road.Tangents[First+K]=FProcMeshTangent(Course.Along(Row),false);
+                }
+                const FLinearColor Gravel(.286f,.238f,.179f);
+                if (S<0) Land.Quad(R0,R1,G1,G0,Gravel);
+                else Land.Quad(G0,G1,R1,R0,Gravel);
             }
         }
     }

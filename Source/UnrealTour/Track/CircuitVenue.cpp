@@ -173,13 +173,13 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
     }
     for (int32 H : {565,617})
         Mesh.Box(G+Across*2590+Up*H,{21400,11,9},Silver);
+}
 
-    // This building is authored in Blender at the end of the pit garages.
-    // Keep opaque and glazed faces in the existing two venue batches.
-    const FVector Tower=G+Along*12140+Across*3300;
-    if (FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit"))) return;
-    const UCircuitModel* Model=LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/ControlTower.ControlTower"));
-    if (!ensure(Model)) return;
+// Blender separates glazing and cladding. Append to the same two sections as
+// the grandstands, keeping all imported architecture out of the collision mesh.
+void AppendModel(FBatch& Mesh, FBatch& Windows, const UCircuitModel* Model, FVector Anchor)
+{
+    if (!ensure(Model && Model->Positions.Num()==Model->Colors.Num() && Model->Positions.Num()%3==0)) return;
     for (int32 I=0; I<Model->Positions.Num(); I+=3)
     {
         FBatch& Batch=I<Model->GlassStart ? Mesh : Windows;
@@ -189,7 +189,7 @@ void Paddock(FBatch& Mesh, FBatch& Windows)
         for (int32 K=I; K<I+3; ++K)
         {
             Batch.Indices.Add(Batch.Points.Num());
-            Batch.Points.Add(Tower+FVector(Model->Positions[K]));
+            Batch.Points.Add(Anchor+FVector(Model->Positions[K]));
             Batch.Colors.Add(Model->Colors[K]);
             Batch.Normals.Add(Normal);
             Batch.Tangents.Add(Tangent);
@@ -321,6 +321,13 @@ void Venue(FBatch& Details, FBatch& Glazing)
 {
     Grid(Details);
     Paddock(Details,Glazing);
+    if (!FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
+    {
+        AppendModel(Details,Glazing,LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/ControlTower.ControlTower")),
+            FVector(12140,GridY+3300,0));
+        AppendModel(Details,Glazing,LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/Airfield.Airfield")),
+            FVector::ZeroVector);
+    }
     for (int32 I=-1; I<=1; ++I)
         Stand(Details,FVector(I*7390.,GridY-2150,0),1);
     Stand(Details,FVector(15300,GridY+53700,0),-1);

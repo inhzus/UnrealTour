@@ -3,7 +3,7 @@
 #include "Engine/DataAsset.h"
 #include "CircuitModel.generated.h"
 
-// Local Blender control building, with split vertices at sharp and material seams.
+// Blender venue geometry, with split vertices at sharp and material seams.
 UCLASS()
 class UCircuitModel : public UDataAsset
 {

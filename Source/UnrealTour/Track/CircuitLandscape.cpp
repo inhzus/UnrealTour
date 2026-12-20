@@ -4,57 +4,7 @@ namespace TourCircuit
 {
 namespace
 {
-const FVector Valley(0,15200,0);
-
-// A shared height field keeps both the peak silhouette and the shading continuous.
-// Three ridgelines are visible as the car travels from one end of the valley to the other.
-void Hills(FBatch& Land)
-{
-    constexpr int32 Slices=832;
-    constexpr int32 Rings=89;
-    const int32 Base=Land.Points.Num();
-    for (int32 I=0; I<Rings; ++I)
-    {
-        const double Ring=I*.5;
-        const double D=53100+Ring*1450.+Ring*Ring*69.;
-        for (int32 J=0; J<Slices; ++J)
-        {
-            const FVector XY=Out(J*Tau/Slices)*D;
-            const FVector2D V(XY.X,XY.Y);
-            auto Noise=[V](double Scale){ return FMath::PerlinNoise2D(V/Scale); };
-            const double Ridge=1.-FMath::Abs(Noise(12300));
-            const double Fold=Noise(29500)*.53+(Ridge-.76)*.36+Noise(5900)*.11+Noise(2500)*.046;
-            const double A=(D-81200)/19500;
-            const double B=(D-130000)/26000;
-            const double C=(D-216000)/45000;
-            const double Height=(FMath::Exp(-A*A)*5030+FMath::Exp(-B*B)*13300+FMath::Exp(-C*C)*25700)
-                * (1+Fold) * FMath::SmoothStep(53100.,70000.,D) - 74;
-            const int32 K=Land.Points.Add(Valley+XY+FVector(0,0,Height));
-            const double Forest=FMath::SmoothStep(6900.,16000.,Height+Fold*5600);
-            FLinearColor Color=FMath::Lerp(FLinearColor(.054f,.124f,.066f),FLinearColor(.19f,.215f,.249f),Forest);
-            Land.Colors.Add((Color*(1+Noise(2900)*.33f)).ToFColor(false));
-            Land.Normals.Add(FVector::ZeroVector);
-            Land.Tangents.Emplace(FVector::ForwardVector,false);
-            if (I>0)
-            {
-                const int32 L=Base+I*Slices+(J+1)%Slices;
-                Land.Indices.Append({K-Slices,L-Slices,L,K-Slices,L,K});
-            }
-        }
-    }
-    for (int32 I=0; I<Rings; ++I)
-    {
-        for (int32 J=0; J<Slices; ++J)
-        {
-            const int32 K=Base+I*Slices+J;
-            const FVector Lat=Land.Points[Base+I*Slices+(J+1)%Slices] - Land.Points[Base+I*Slices+(J+Slices-1)%Slices];
-            const FVector Rad=Land.Points[I==Rings-1 ? K : K+Slices] - Land.Points[I==0 ? K : K-Slices];
-            Land.Normals[K]=(Rad^Lat).GetSafeNormal();
-            Land.Tangents[K]=FProcMeshTangent(Lat.GetSafeNormal(),false);
-        }
-    }
-}
-
+const FVector AerodromeCentre(0,15200,0);
 
 // Three crossed layers per canopy. Their normals bend outward and up so the
 // crowns keep a round volume as the driver circles the grove.
@@ -95,20 +45,22 @@ void Tree(FBatch& Leaves, FBatch& Land, FRandomStream& Seed, FVector Foot,
     }
 }
 
-// Cut turf at the venue gives way to patches of meadow around the wooded slopes.
+// One continuous field. Keep the apron flat, with a shallow rise beyond the perimeter.
 void Meadow(FBatch& Land)
 {
-    constexpr int32 Count=150;
+    constexpr int32 Count=144;
     const int32 Base=Land.Points.Num();
     for (int32 I=0; I<=Count; ++I)
     {
         for (int32 J=0; J<=Count; ++J)
         {
-            const FVector Position=Valley+FVector((J-Count/2)*900.,(I-Count/2)*900.,-5.);
+            FVector Position=AerodromeCentre+FVector((J-Count/2)*1750.,(I-Count/2)*1750.,-5.);
             const FVector2D XY(Position.X,Position.Y);
             const double Swale=FMath::PerlinNoise2D(XY/5350.);
             const double Patch=FMath::PerlinNoise2D(XY/1375.);
-            const FLinearColor Tone=Turf*float(.927+Swale*.145+Patch*.096);
+            const double Rise=FMath::SmoothStep(56200.,108000.,FVector::Distance(Position,AerodromeCentre));
+            Position.Z+=Rise*(1750.+1700.*FMath::PerlinNoise2D(XY/28600.));
+            const FLinearColor Tone=Turf*float(.94+Swale*.145+Patch*.096+Rise*.12);
             Land.Colors.Add(Tone.ToFColor(false));
             const int32 K=Land.Points.Add(Position);
             Land.Normals.Add(FVector::UpVector);
@@ -125,6 +77,12 @@ bool ClearOfRoad(const FLayout& Course, const FVector& P)
     if (FMath::Abs(P.X)<20500 && FMath::Abs(P.Y-GridY)<6800) return false;
     if (FMath::Abs(P.X+32100)<4450 && FMath::Abs(P.Y-GridY+4390)<2200) return false;
     if (FMath::Abs(P.X-15300)<4660 && FMath::Abs(P.Y-GridY-54400)<2350) return false;
+    // Blender hangars and visitor areas, including a canopy-width buffer.
+    if (P.X < -46400 && FMath::Abs(P.Y)<8600) return false;
+    if (P.X > 48000 && P.Y>30200 && P.Y<46400) return false;
+    if (FMath::Abs(P.X-40500)<2100 && FMath::Abs(P.Y+4300)<3700) return false;
+    if (FMath::Abs(P.X+7500)<5800 && FMath::Abs(P.Y-47100)<2200) return false;
+    if (FMath::Abs(P.X+32700)<4400 && FMath::Abs(P.Y-24500)<2200) return false;
     for (int32 I=0; I<Samples; I+=5)
         if (FVector::DistSquared2D(P,Course.Line[I])<FMath::Square(4870.)) return false;
     return true;
@@ -133,52 +91,38 @@ bool ClearOfRoad(const FLayout& Course, const FVector& P)
 
 void Scenery(const FLayout& Course, FBatch& Land, FBatch& Leaves)
 {
-    const int32 TerrainStart=Land.Points.Num();
-    Hills(Land);
-    FRandomStream Seed(19427);
-    // These samples lie on the height field itself. Distant treelines break up
-    // its silhouette and conceal the transition from the meadow to the hills.
-    const int32 TerrainPoints=Land.Points.Num();
-    for (int32 Index=TerrainStart; Index<TerrainPoints; ++Index)
-    {
-        const FVector Point=Land.Points[Index];
-        if (Point.Z<0 || Point.Z>8200 || Seed.FRand()>.38f) continue;
-        const FVector2D XY(Point.X,Point.Y);
-        if (FMath::PerlinNoise2D(XY/6250.)<-.16) continue;
-        const FVector N=Land.Normals[Index];
-        const FVector Jitter=FVector::VectorPlaneProject(Out(Seed.FRand()*Tau)*285,N);
-        Tree(Leaves,Land,Seed,Point+Jitter-FVector(0,0,120),Seed.FRandRange(690,1690),true,true);
-        if (Seed.FRand()<.58)
-        {
-            // Follow the hill tangent instead of placing the companion tree
-            // at the same elevation on a steep slope.
-            const FVector Shift=FVector::VectorPlaneProject(Out(Seed.FRand()*Tau)*613,N);
-            Tree(Leaves,Land,Seed,Point+Shift-FVector(0,0,170),Seed.FRandRange(570,1220),true,true);
-        }
-    }
     Meadow(Land);
-    // Staggered copses. Vary both the canopy and the species with the grove.
-    for (int32 Group=0; Group<298; ++Group)
+    FRandomStream Seed(19427);
+    // Shelterbelts around the outside of the aerodrome. Leave long views
+    // across the infield and gaps for the hangars at both ends.
+    for (int32 Row=0; Row<36; ++Row)
     {
-        const double D=Seed.FRandRange(46900,55600);
-        const FVector Root=Group<184 ? Valley+Out(Group*Tau/184.)*D :
-            Valley+FVector(Seed.FRandRange(-40500,40500), Seed.FRandRange(-24800,24800),0);
-        const bool bConifers=Seed.FRand()<.57;
-        const double Canopy=Seed.FRandRange(890,1710);
-        for (int32 I=0; I<16; ++I)
+        const double Angle=Row*Tau/36.;
+        const FVector Axis=Out(Angle);
+        const FVector Root=AerodromeCentre+Axis*Seed.FRandRange(50900,54400);
+        const int32 Count=Seed.RandRange(14,46);
+        const float Height=Seed.FRandRange(740,1470);
+        for (int32 J=0; J<Count; ++J)
         {
-            const double Angle=Seed.FRand()*Tau;
-            const FVector Place=Root+Out(Angle)*Seed.FRandRange(40,2780)+FVector(0,0,-8);
-            if (!ClearOfRoad(Course,Place)) continue;
-            const double Height=Canopy*Seed.FRandRange(.52f,1.13f);
-            Tree(Leaves,Land,Seed,Place,Height,bConifers);
-            if (Seed.FRand()<.67)
-                Tree(Leaves,Land,Seed,Place+Out(Angle)*233,Height*Seed.FRandRange(.18f,.39f),false,true);
+            const FVector P=Root+(Axis^FVector::UpVector)*((J-Count*.5)*200.)
+                +Axis*Seed.FRandRange(-670,670)-FVector(0,0,12);
+            if (!ClearOfRoad(Course,P)) continue;
+            Tree(Leaves,Land,Seed,P,Height*Seed.FRandRange(.55f,1.17f),Row%9==0,true);
         }
     }
-
-    // The whole valley shares a metre-scale projection. Interpolate elevation
-    // and the vertical component of the smooth normal for snow and rock cover.
+    // Low hedgerows with occasional mature broadleaf trees.
+    for (int32 Row=0; Row<12; ++Row)
+    {
+        const FVector Axis=Out(Row*Tau/12.);
+        const FVector Root=AerodromeCentre+Axis*Seed.FRandRange(36000,45200);
+        for (int32 J=-36; J<=36; ++J)
+        {
+            const FVector P=Root+(Axis^FVector::UpVector)*(J*204.)+Axis*Seed.FRandRange(-120,120)-FVector(0,0,10);
+            if (!ClearOfRoad(Course,P)) continue;
+            const bool Tall=Seed.FRand()<.1;
+            Tree(Leaves,Land,Seed,P,Tall ? Seed.FRandRange(765,1280) : Seed.FRandRange(285,540),false,!Tall);
+        }
+    }
     Land.UVs.Reserve(Land.Points.Num());
     Land.UV1.Reserve(Land.Points.Num());
     for (int32 K=0; K<Land.Points.Num(); ++K)

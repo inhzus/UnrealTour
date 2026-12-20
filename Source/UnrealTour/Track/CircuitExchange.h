@@ -29,19 +29,19 @@ inline bool ExportCircuit(TArray<const FBatch*> Layers, const TArray<FVector>& L
     return Out->Close();
 }
 
-inline bool ImportTower()
+inline bool ImportModel(const FString& Filename, const FString& Asset, double Extent)
 {
 #if WITH_EDITOR
-    TUniquePtr<FArchive> In(IFileManager::Get().CreateFileReader(*(FPaths::ProjectSavedDir()/TEXT("Tower.bin"))));
+    TUniquePtr<FArchive> In(IFileManager::Get().CreateFileReader(*(FPaths::ProjectSavedDir()/Filename)));
     if (!In) return false;
     int32 Count=0, Split=0;
     *In << Count << Split;
     if (Count<3 || Count>500000 || Split<3 || Split>=Count || Split%3 || Count%3 ||
         In->TotalSize()!=8+Count*16) return false;
-    const FString Name=TEXT("/Game/Track/ControlTower");
+    const FString Name=TEXT("/Game/Track/")+Asset;
     UPackage* Package=CreatePackage(*Name);
     Package->FullyLoad();
-    UCircuitModel* Model=NewObject<UCircuitModel>(Package,TEXT("ControlTower"),RF_Public|RF_Standalone);
+    UCircuitModel* Model=NewObject<UCircuitModel>(Package,FName(*Asset),RF_Public|RF_Standalone);
     Model->GlassStart=Split;
     Model->Positions.SetNumUninitialized(Count);
     Model->Colors.SetNumUninitialized(Count);
@@ -50,13 +50,13 @@ inline bool ImportTower()
     for (int32 K=0; K<Count; ++K)
     {
         const FVector3f& P=Model->Positions[K];
-        if (P.ContainsNaN() || FMath::Abs(P.X)>1300 || FMath::Abs(P.Y)>1450 || P.Z < -100 || P.Z>5000)
+        if (P.ContainsNaN() || FMath::Abs(P.X)>Extent || FMath::Abs(P.Y)>Extent || P.Z < -100 || P.Z>7000)
             return false;
     }
     if (!In->Close()) return false;
     FSavePackageArgs Args;
     Args.TopLevelFlags=RF_Public|RF_Standalone;
-    return UPackage::SavePackage(Package,Model,*(FPaths::ProjectContentDir()/TEXT("Track/ControlTower.uasset")),Args);
+    return UPackage::SavePackage(Package,Model,*(FPaths::ProjectContentDir()/TEXT("Track")/(Asset+TEXT(".uasset"))),Args);
 #else
     return false;
 #endif

@@ -1,15 +1,32 @@
-"""Run in SummitCircuit.blend after editing the Race Control collection."""
+"""Run in SummitCircuit.blend after editing the Race Control or Airfield collections."""
 from pathlib import Path
 import struct
 import bpy
+import numpy as np
 from mathutils import Vector
 
 
-def export(path):
-    anchor = Vector((121.4, 67, 0))
+def check_clearance(building, line):
+    # Conservative XY bounds include overhangs. Reject intrusions before
+    # publishing a binary, even from a distant building with a large footprint.
+    for obj in building.all_objects:
+        corners = np.array([obj.matrix_world @ Vector(p) for p in obj.bound_box])[:,:2]
+        delta = line[:,:2] - np.clip(line[:,:2], corners.min(0), corners.max(0))
+        clearance = np.linalg.norm(delta, axis=1)
+        if clearance.min() < 15.0:
+            raise ValueError(f"{obj.name} near sample {clearance.argmin()} has only {clearance.min():.1f} m clearance")
+
+
+def export(path, collection="Race Control", line=None):
+    if collection == "Airfield":
+        if line is None:
+            curve = bpy.data.objects["3000 m • racing centreline"]
+            line = np.array([curve.matrix_world @ p.co.xyz for p in curve.data.splines[0].points])
+        check_clearance(bpy.data.collections[collection], line)
+    anchor = Vector((121.4, 67, 0)) if collection == "Race Control" else Vector()
     parts = [[], []]
     deps = bpy.context.evaluated_depsgraph_get()
-    for obj in bpy.data.collections["Race Control"].all_objects:
+    for obj in bpy.data.collections[collection].all_objects:
         if obj.type != 'MESH':
             continue
         source = obj.evaluated_get(deps)
@@ -30,8 +47,9 @@ def export(path):
         out.write(struct.pack('<ii', len(total), len(parts[0])))
         for i in (0, 1):
             out.write(b''.join(v[i] for v in total))
-    print("Tower triangles", len(total) // 3)
+    print(collection, "triangles", len(total) // 3)
 
 
 if __name__ == "__main__":
     export(Path(__file__).resolve().parents[2] / 'Saved' / 'Tower.bin')
+    export(Path(__file__).resolve().parents[2] / 'Saved' / 'Airfield.bin', 'Airfield')

@@ -50,24 +50,36 @@ output(emit,"EMISSIVE_COLOR")
 save()
 
 mat = material("M_Track")
-pos = node("WorldPosition",-1480,0)
-xy = node("ComponentMask",-1260,0,r=True,g=True,b=False,a=False)
-wire(pos,xy,"")
-base = node("VertexColor",-950,-420)
+pos = node("WorldPosition",-2390,0)
+base = node("VertexColor",-1300,-490)
 noise = u.load_asset("/Engine/EngineMaterials/Good64x64TilingNoiseHighFreq.Good64x64TilingNoiseHighFreq")
-for i, scale in enumerate((118.0,1850.0)):
-    y = i*460
-    coord = node("Multiply",-1020,y,const_b=1.0/scale)
-    wire(xy,coord,"A")
-    tex = node("TextureSample",-840,y,texture=noise)
+# Four non-aligned projections avoid obvious repetition along the main straight.
+# Project Z into both texture axes so cut faces and vertical barriers retain detail.
+for i,(period,angle,variation) in enumerate(((97.,.61,.28),(227.,-.42,.19),(768.,.21,.09),(3519.,1.16,.075))):
+    import math
+    x,y = -2070,i*450
+    values=[]
+    for j,vec in enumerate(((math.cos(angle),math.sin(angle),.4),(-math.sin(angle),math.cos(angle),.73))):
+        axis=node("Constant3Vector",x-100,y+j*190,constant=u.LinearColor(*(s/period for s in vec),1))
+        dot=node("DotProduct",x+130,y+j*190)
+        wire(pos,dot,"A")
+        wire(axis,dot,"B")
+        values.append(dot)
+    coord=node("AppendVector",x+320,y)
+    wire(values[0],coord,"A")
+    wire(values[1],coord,"B")
+    tex=node("TextureSample",x+550,y,texture=noise)
     tex.set_editor_property("sampler_type", u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
     wire(coord,tex,"UVs")
-    grain = node("LinearInterpolate",-560,y,const_a=.82,const_b=1.18)
+    grain=node("LinearInterpolate",x+840,y,const_a=1.-variation,const_b=1.+variation)
     wire(tex,grain,"Alpha","R")
-    mul = node("Multiply",-430+i*185,-250)
+    mul=node("Multiply",-940+i*192,-210)
     wire(base,mul,"A")
     wire(grain,mul,"B")
+    if i==1:
+        rough=node("LinearInterpolate",-410,210,const_a=.66,const_b=.88)
+        wire(tex,rough,"Alpha","R")
+        output(rough,"ROUGHNESS")
     base=mul
 output(base,"BASE_COLOR")
-output(scalar("Roughness",.78,-230,80),"ROUGHNESS")
 save()

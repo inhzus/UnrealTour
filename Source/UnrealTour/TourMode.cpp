@@ -92,9 +92,10 @@ void ATourDriver::Tick(float Dt)
     Super::Tick(Dt);
     APlayerController* PC=Cast<APlayerController>(GetController());
     if (!PC || !Body || Dt<=0.f) return;
-    const auto Down=[PC](FKey Key){ return PC->IsInputKeyDown(Key)?1.f:0.f; };
-    const auto Axis=[PC](FKey Key){ return PC->GetInputAnalogKeyState(Key); };
-    const auto Press=[PC](FKey Key){ return PC->WasInputKeyJustPressed(Key); };
+    const bool Live=!(bProbe || bTest || bPhoto || bLapTest);
+    const auto Down=[PC,Live](FKey Key){ return Live && PC->IsInputKeyDown(Key)?1.f:0.f; };
+    const auto Axis=[PC,Live](FKey Key){ return Live?PC->GetInputAnalogKeyState(Key):0.f; };
+    const auto Press=[PC,Live](FKey Key){ return Live && PC->WasInputKeyJustPressed(Key); };
     const auto Stick=[](float X){ return FMath::Sign(X)*FMath::Max(0.f,(FMath::Abs(X)-.11f)/.89f); };
     if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || GetActorLocation().Z < -300.)
         ReturnToGrid();

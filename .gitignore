@@ -6,3 +6,4 @@ Saved/
 *.sln
 *.slnx
 *.VC.db
+*.blend[0-9]*

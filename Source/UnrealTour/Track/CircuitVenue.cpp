@@ -288,9 +288,9 @@ void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int
     Block(0,0,569,{486,331,27},Chalk);
     Block(0,0,590,{492,338,17},Orange);
     Block(133,-86,681,{5,5,178},Ink);
-    Block(0,0,662,{207,28,136},Blue);
+    Block(0,0,684,{224,28,172},Blue);
     for (int32 S : {-1,1})
-        PanelNumber(Mesh,Centre+Facing*(S*16)+Up*662,Turn,X*S,2.25);
+        PanelNumber(Mesh,Centre+Facing*(S*16)+Up*690,Turn,X*S,2.55);
 
     // Trackside identity panel with a high contrast directional chevron.
     const double Offset=Direction*852.;

@@ -53,8 +53,9 @@ void Tyres(FBatch& Mesh, FVector A, FVector B, FVector In, FLinearColor Tint)
     const double Length=(B-A).Size();
     const int32 Count=FMath::Max(1,FMath::RoundToInt(Length/66.));
     const double Radius=Length/(2*Count);
-    const FVector X=(B-A).GetSafeNormal();
     const FVector Z=FVector::UpVector;
+    const FVector X=In^Z;
+    if (((B-A) | X)<0) Swap(A,B);
     for (int32 J=0; J<Count; ++J)
     {
         const FVector Foot=A+X*((2*J+1)*Radius)+In*4;
@@ -87,7 +88,7 @@ void Tyres(FBatch& Mesh, FVector A, FVector B, FVector In, FLinearColor Tint)
 }
 
 // Small clumps near the apron give the edge a silhouette. Use three triangles
-// per tuft and ground-facing normals to blend the roots into the mown verge.
+// per tuft with upward normals to blend the roots into the mown verge.
 void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& Seed)
 {
     const FVector X=(B-A).GetSafeNormal();
@@ -102,7 +103,8 @@ void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& S
             const FVector Root=Base+X*(K*3.)+Outside*Seed.FRandRange(-2,2);
             const FVector Tip=Root+X*(K*4.)+Outside*3.+FVector(0,0,Height*Seed.FRandRange(.58f,1.18f));
             const int32 First=Mesh.Points.Num();
-            Mesh.Points.Append({Root-X*1.7,Root+X*1.7,Tip});
+            const FVector Half=(FVector::UpVector^X)*1.65+X*(K*1.35);
+            Mesh.Points.Append({Root-Half,Root+Half,Tip});
             Mesh.Indices.Append({First,First+1,First+2});
             for (int32 V=0; V<3; ++V)
             {
@@ -110,6 +112,45 @@ void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& S
                 Mesh.Tangents.Emplace(FVector::ForwardVector,false);
                 Mesh.Colors.Add((Tint*(V==2 ? 1.72f : .59f)).ToFColor(false));
             }
+        }
+    }
+}
+
+// Rolled steel has three pressed ribs. Share each row between adjacent faces
+// and use the slope of the profile for smooth highlights across the crests.
+void Steel(FBatch& Mesh, FVector A, FVector B, FVector NA, FVector NB, int32 I)
+{
+    const FVector Z=FVector::UpVector;
+    constexpr int32 Steps=12;
+    for (int32 Row=0; Row<=Steps; ++Row)
+    {
+        const double Angle=Row*Tau*.25;
+        const double Depth=5.-3.*FMath::Cos(Angle);
+        const double Slope=3.*Tau/28.*FMath::Sin(Angle);
+        const int32 K=Mesh.Points.Num();
+        const FColor Color=(Silver*float(.70+.018*Row-.14*FMath::Cos(Angle))).ToFColor(false);
+        for (int32 End : {0,1})
+        {
+            const FVector In=End ? NB : NA;
+            Mesh.Points.Add((End ? B : A)+In*Depth+Z*(8+Row*7));
+            Mesh.Normals.Add((In-Z*Slope).GetSafeNormal());
+            Mesh.Tangents.Emplace(In^Z,false);
+            Mesh.Colors.Add(Color);
+        }
+        if (Row>0) Mesh.Indices.Append({K-2,K-1,K+1,K-2,K+1,K});
+    }
+    if (I%2==0)
+    {
+        const FVector X=NA^Z;
+        for (int32 H : {22,50,78})
+        {
+            const FVector C=A+X*5+NA*8.6+Z*H;
+            Mesh.Quad(C-X*2,C-Z*2,C+X*2,C+Z*2,Ink);
+        }
+        if (I%10==0)
+        {
+            const FVector C=A+NA*2+Z*100;
+            Mesh.Quad(C-X*16-Z*4,C+X*16-Z*4,C+X*16+Z*4,C-X*16+Z*4,Gold);
         }
     }
 }
@@ -173,7 +214,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 Road.Tangents[First+K]=FProcMeshTangent(X,false);
             }
         };
-        const FLinearColor Asphalt(.079f,.083f,.091f);
+        const FLinearColor Asphalt(.068f,.075f,.086f);
         Strip(-Edge+16,Edge-16,Asphalt);
 
         for (int32 Side = 0; Side < 2; ++Side)
@@ -260,8 +301,8 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             }
             else
             {
-                for (int32 Rail=0; Rail<3; ++Rail)
-                    WallStrip(9+Rail*28,32+Rail*28,3,Silver*(.77f+.10f*Rail),Trim);
+                if (S<0) Steel(Trim,P,Q,N0,N1,I);
+                else Steel(Trim,Q,P,N1,N0,J);
             }
             if (Pit || A.Runoff[Side]>.12 || (I>462 && I<670))
             {

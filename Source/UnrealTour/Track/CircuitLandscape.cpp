@@ -11,17 +11,19 @@ const FVector Valley(0,15200,0);
 void Hills(FBatch& Land)
 {
     constexpr int32 Slices=832;
-    constexpr int32 Rings=45;
+    constexpr int32 Rings=89;
     const int32 Base=Land.Points.Num();
     for (int32 I=0; I<Rings; ++I)
     {
-        const double D=53100+I*1450.+I*I*69.;
+        const double Ring=I*.5;
+        const double D=53100+Ring*1450.+Ring*Ring*69.;
         for (int32 J=0; J<Slices; ++J)
         {
             const FVector XY=Out(J*Tau/Slices)*D;
             const FVector2D V(XY.X,XY.Y);
             auto Noise=[V](double Scale){ return FMath::PerlinNoise2D(V/Scale); };
-            const double Fold=Noise(29500)*.5+Noise(13800)*.17+Noise(5900)*.072+Noise(1200)*.023;
+            const double Ridge=1.-FMath::Abs(Noise(12300));
+            const double Fold=Noise(29500)*.53+(Ridge-.76)*.36+Noise(5900)*.11+Noise(2500)*.046;
             const double A=(D-81200)/19500;
             const double B=(D-130000)/26000;
             const double C=(D-216000)/45000;
@@ -30,8 +32,6 @@ void Hills(FBatch& Land)
             const int32 K=Land.Points.Add(Valley+XY+FVector(0,0,Height));
             const double Forest=FMath::SmoothStep(6900.,16000.,Height+Fold*5600);
             FLinearColor Color=FMath::Lerp(FLinearColor(.054f,.124f,.066f),FLinearColor(.19f,.215f,.249f),Forest);
-            if (Height>27700)
-                Color=FMath::Lerp(Color,Chalk,FMath::SmoothStep(27700.,34900.,Height));
             Land.Colors.Add((Color*(1+Noise(2900)*.33f)).ToFColor(false));
             Land.Normals.Add(FVector::ZeroVector);
             Land.Tangents.Emplace(FVector::ForwardVector,false);
@@ -142,15 +142,16 @@ void Scenery(const FLayout& Course, FBatch& Land, FBatch& Leaves)
     for (int32 Index=TerrainStart; Index<TerrainPoints; ++Index)
     {
         const FVector Point=Land.Points[Index];
-        if (Point.Z<0 || Point.Z>7500 || Seed.FRand()>.72f) continue;
+        if (Point.Z<0 || Point.Z>8200 || Seed.FRand()>.38f) continue;
         const FVector2D XY(Point.X,Point.Y);
         if (FMath::PerlinNoise2D(XY/6250.)<-.16) continue;
-        Tree(Leaves,Land,Seed,Point-FVector(0,0,120),Seed.FRandRange(690,1690),true,true);
+        const FVector N=Land.Normals[Index];
+        const FVector Jitter=FVector::VectorPlaneProject(Out(Seed.FRand()*Tau)*285,N);
+        Tree(Leaves,Land,Seed,Point+Jitter-FVector(0,0,120),Seed.FRandRange(690,1690),true,true);
         if (Seed.FRand()<.58)
         {
             // Follow the hill tangent instead of placing the companion tree
             // at the same elevation on a steep slope.
-            const FVector N=Land.Normals[Index];
             const FVector Shift=FVector::VectorPlaneProject(Out(Seed.FRand()*Tau)*613,N);
             Tree(Leaves,Land,Seed,Point+Shift-FVector(0,0,170),Seed.FRandRange(570,1220),true,true);
         }
@@ -174,6 +175,17 @@ void Scenery(const FLayout& Course, FBatch& Land, FBatch& Leaves)
             if (Seed.FRand()<.67)
                 Tree(Leaves,Land,Seed,Place+Out(Angle)*233,Height*Seed.FRandRange(.18f,.39f),false,true);
         }
+    }
+
+    // The whole valley shares a metre-scale projection. Interpolate elevation
+    // and the vertical component of the smooth normal for snow and rock cover.
+    Land.UVs.Reserve(Land.Points.Num());
+    Land.UV1.Reserve(Land.Points.Num());
+    for (int32 K=0; K<Land.Points.Num(); ++K)
+    {
+        const FVector& P=Land.Points[K];
+        Land.UVs.Emplace(P.X*.01,P.Y*.01);
+        Land.UV1.Emplace(P.Z*.01,Land.Normals[K].Z);
     }
 }
 }

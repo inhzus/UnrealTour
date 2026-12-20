@@ -101,6 +101,8 @@ void ATourTrack::PostInitializeComponents()
     FBatch Groves;
     Scenery(Course,Land,Groves);
     Land.Publish(LandscapeMesh,false);
+    if (auto* Highlands=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Highlands.M_Highlands")))
+        LandscapeMesh->SetMaterial(0,Highlands);
     Road.Publish(LandscapeMesh,false,4);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
@@ -164,12 +166,29 @@ bool FTourCircuitTest::RunTest(const FString&)
     TestEqual(TEXT("Racing line coordinates"),Road.UV1.Num(),Road.Points.Num());
     TestEqual(TEXT("Fence texture coordinates"),Fence.UVs.Num(),Fence.Points.Num());
     TestEqual(TEXT("Verge texture coordinates"),Land.UVs.Num(),Land.Points.Num());
+    TestTrue(TEXT("Grid seam wraps after 3000 metres"),
+        FMath::IsNearlyEqual(Road.UVs[Road.UVs.Num()-2].X,3000.));
     for (int32 K=0; K<Road.Points.Num(); ++K)
     {
         const FVector& N=Road.Normals[K];
         if (!N.IsNormalized() || N.Z<.90 || FMath::Abs(N | Road.Tangents[K].TangentX)>.001)
         {
             AddError(FString::Printf(TEXT("Bad road normal or tangent at %d"),K));
+            return false;
+        }
+    }
+    FBatch Terrain, Trees;
+    Scenery(Course,Terrain,Trees);
+    TestEqual(TEXT("Terrain texture coordinates"),Terrain.UVs.Num(),Terrain.Points.Num());
+    TestEqual(TEXT("Elevation and slope"),Terrain.UV1.Num(),Terrain.Points.Num());
+    TestEqual(TEXT("Tree atlas coordinates"),Trees.UVs.Num(),Trees.Points.Num());
+    for (int32 K=0; K<Terrain.Points.Num(); ++K)
+    {
+        const FVector& N=Terrain.Normals[K];
+        if (!N.IsNormalized() || FMath::Abs(N | Terrain.Tangents[K].TangentX)>.001 ||
+            (Terrain.Points[K].Z>2000 && N.Z<=0))
+        {
+            AddError(FString::Printf(TEXT("Bad terrain normal or tangent at %d"),K));
             return false;
         }
     }

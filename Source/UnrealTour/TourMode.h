@@ -29,11 +29,15 @@ public:
     ATourDriver();
     virtual void BeginPlay() override;
     virtual void Tick(float Dt) override;
+    virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
+        bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
+    void ExitAutoDrive(const TCHAR* Source) const;
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
     bool bAutoDrive=false;
+    bool bRecovering=false;
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
@@ -53,6 +57,15 @@ private:
     double MinDt=1, MaxDt=0;
     int32 Ticks=0;
     int32 AutoLapGoal=0;
+    int32 SpeedCap=173, Collisions=0;
+    double TargetSpeed=0, PreviousWallTime=0;
+    FString AutoOutput;
+    TArray<int32> CaptureStations;
+    TUniquePtr<FArchive> Telemetry;
+    void StartRecording();
+    void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset);
+    bool bAutoInputReady=false;
+    double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
 };
 
@@ -62,4 +75,5 @@ class ATourDisplay : public AHUD
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+    virtual void NotifyHitBoxClick(FName BoxName) override;
 };

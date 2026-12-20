@@ -92,13 +92,24 @@ void ATourDriver::BeginPlay()
     bPhoto=FParse::Param(FCommandLine::Get(),TEXT("TourPhoto"));
     UE_LOG(LogTemp,Display,TEXT("TOUR circuit %.2f m, %d stations"),Route.Length/100.,Samples.Num());
     bTest=FParse::Param(FCommandLine::Get(),TEXT("TourSmoke"));
-    if (!(bTest || bProbe || bLapTest || bPhoto))
+    if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game && !(bTest || bProbe || bLapTest || bPhoto))
     {
         FParse::Value(FCommandLine::Get(),TEXT("TourAILaps="),AutoLapGoal);
         bAutoDrive=FParse::Param(FCommandLine::Get(),TEXT("TourAI")) || AutoLapGoal>0;
-        if (bAutoDrive) UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited)"),AutoLapGoal);
+        if (bAutoDrive)
+        {
+            if (AutoLapGoal>0) StartRecording();
+            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d"),AutoLapGoal,SpeedCap);
+        }
     }
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
+}
+
+void ATourDriver::ExitAutoDrive(const TCHAR* Source) const
+{
+    if (!bAutoDrive || GIsEditor || GetWorld()->WorldType!=EWorldType::Game) return;
+    UE_LOG(LogTemp,Display,TEXT("TOUR AI exit via %s, completed laps=%d"),Source,Lap.Count);
+    FPlatformMisc::RequestExit(false);
 }
 
 void ATourDriver::ReturnToGrid()
@@ -107,6 +118,8 @@ void ATourDriver::ReturnToGrid()
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Steer=0;
+    ThrottleInput=BrakeInput=SteeringInput=0;
+    LastProgress=StalledSeconds=0;
     bRunning=false;
     Lap.ResetRun();
 }
@@ -116,12 +129,28 @@ void ATourDriver::Tick(float Dt)
     Super::Tick(Dt);
     APlayerController* PC=Cast<APlayerController>(GetController());
     if (!PC || !Body || Dt<=0.f) return;
-    const bool Live=!(bProbe || bTest || bPhoto || bLapTest);
+    if (bAutoDrive)
+    {
+        if (!bAutoInputReady)
+        {
+            PC->bShowMouseCursor=true;
+            PC->bEnableClickEvents=true;
+            PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock)
+                .SetHideCursorDuringCapture(false));
+            bAutoInputReady=true;
+        }
+        if (PC->WasInputKeyJustPressed(EKeys::Escape))
+        {
+            ExitAutoDrive(TEXT("Esc"));
+            return;
+        }
+    }
+    const bool Live=!(bProbe || bTest || bPhoto || bLapTest || bAutoDrive);
     const auto Down=[PC,Live](FKey Key){ return Live && PC->IsInputKeyDown(Key)?1.f:0.f; };
     const auto Axis=[PC,Live](FKey Key){ return Live?PC->GetInputAnalogKeyState(Key):0.f; };
     const auto Press=[PC,Live](FKey Key){ return Live && PC->WasInputKeyJustPressed(Key); };
     const auto Stick=[](float X){ return FMath::Sign(X)*FMath::Max(0.f,(FMath::Abs(X)-.11f)/.89f); };
-    if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || GetActorLocation().Z < -300.)
+    if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < -300.))
         ReturnToGrid();
     if (Press(EKeys::C) || Press(EKeys::Gamepad_FaceButton_Right))
     {
@@ -200,13 +229,12 @@ void ATourDriver::Tick(float Dt)
         Input=FMath::Clamp(Requested/Limit,-1.,1.);
         if (bAutoDrive)
         {
-            const double Error=TargetKph(Road.Along,Route.Length)-Speed;
+            TargetSpeed=FMath::Min(double(SpeedCap),TargetKph(Road.Along,Route.Length));
+            const double Error=TargetSpeed-Speed;
             Pedal=FMath::Clamp(.10+Error*.08,0.,1.);
             Brake=FMath::Clamp((-Error-1.5)*.08,0.,.70);
             PeakThrottle=FMath::Max(PeakThrottle,Pedal);
             PeakBrake=FMath::Max(PeakBrake,Brake);
-            Leftmost=FMath::Min(Leftmost,Input);
-            Rightmost=FMath::Max(Rightmost,Input);
             PeakSpeed=FMath::Max(PeakSpeed,Speed);
         }
         else
@@ -219,17 +247,45 @@ void ATourDriver::Tick(float Dt)
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
     ThrottleInput=Pedal;
     BrakeInput=Brake;
-    SteeringInput=Input;
+    // The front tires use the filtered angle, which can lag a reversal.
+    SteeringInput=bAutoDrive ? FMath::Clamp(Steer/Limit,-1.f,1.f) : Input;
     const bool OnRoad=Road.Distance <= Route.HalfWidth;
     bRunning |= Pedal>.05f || Speed>1.;
     const int32 PreviousCount=Lap.Count;
     if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
+    if (bAutoDrive)
+    {
+        Leftmost=FMath::Min(Leftmost,SteeringInput);
+        Rightmost=FMath::Max(Rightmost,SteeringInput);
+        // Use signed lap progress so rocking back and forth cannot mask a stall.
+        if (Lap.Count!=PreviousCount || Lap.Progress>=LastProgress+200.)
+        {
+            LastProgress=Lap.Progress;
+            StalledSeconds=0;
+        }
+        else StalledSeconds+=Dt;
+        if (!Lap.bValid || Position.Z < -300. || StalledSeconds>5.)
+        {
+            UE_LOG(LogTemp,Warning,TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
+                Road.Along*.01,Road.Distance*.01,StalledSeconds);
+            // A bounded verification run must never hide a reset.
+            if (AutoLapGoal<=0)
+            {
+                ReturnToGrid();
+                bRecovering=true;
+                return;
+            }
+            Lap.bValid=false;
+        }
+        if (Speed>15.) bRecovering=false;
+    }
 
     // Springs supply vertical load. Tire forces act at the contact patch so
     // braking and cornering transfer weight through the rigid body.
     FCollisionQueryParams Q(SCENE_QUERY_STAT(TourSuspension),false,this);
     Q.AddIgnoredActor(Body);
     int32 Contacts=0;
+    double MaxSlip=0;
     Body->SetBrakeLights(Brake>.04f);
     for (int32 I=0; I<4; ++I)
     {
@@ -250,6 +306,7 @@ void ATourDriver::Tick(float Dt)
             const FVector Lat=FVector::CrossProduct(FVector::UpVector,Long);
             const double SpeedX=At.Dot(Long);
             const double Slip=FMath::Atan2(At.Dot(Lat),FMath::Max(9.,FMath::Abs(SpeedX)));
+            MaxSlip=FMath::Max(MaxSlip,FMath::Abs(Slip));
             const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
             const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
             const bool OnAsphalt=Route.Project(FVector2D(Contact), Road.Edge).Distance <= Route.HalfWidth;
@@ -271,14 +328,17 @@ void ATourDriver::Tick(float Dt)
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)
     {
+        if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid);
         if (Lap.Count!=PreviousCount)
         {
             UE_LOG(LogTemp,Display,TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),
                 Lap.Count,Lap.Last,PeakSpeed,MaxDeviation*.01,LostContactFrames,PeakThrottle,PeakBrake,Leftmost,Rightmost);
         }
-        if (AutoLapGoal>0 && (Lap.Count>=AutoLapGoal || !Lap.bValid || Time>230.*AutoLapGoal))
+        if (AutoLapGoal>0 && (Lap.Count>=AutoLapGoal || !Lap.bValid || Collisions || LostContactFrames
+            || Time>230.*AutoLapGoal || (Telemetry && Telemetry->IsError())))
         {
-            const bool Ok=Lap.Count>=AutoLapGoal && LostContactFrames==0 && MaxDeviation<Route.HalfWidth
+            const bool Recorded=!Telemetry || (Telemetry->Close() && CaptureStations.IsEmpty());
+            const bool Ok=Recorded && Lap.bValid && !Collisions && Lap.Count>=AutoLapGoal && LostContactFrames==0 && MaxDeviation<Route.HalfWidth
                 && PeakThrottle>.5f && PeakBrake>.05f && Leftmost<-.05f && Rightmost>.05f;
             UE_LOG(LogTemp,Display,TEXT("TOUR AI %s laps=%d station=%.1f m time=%.3f s"),
                 Ok?TEXT("PASS"):TEXT("FAIL"),Lap.Count,Road.Along*.01,Time);

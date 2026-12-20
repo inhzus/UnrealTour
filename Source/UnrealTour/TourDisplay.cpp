@@ -2,9 +2,12 @@
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "GameFramework/PlayerController.h"
 
 namespace
 {
+    const FName ExitButton(TEXT("ExitAutoDrive"));
+
     FString ClockText(double Seconds)
     {
         const int32 Ms=FMath::RoundToInt32(Seconds*1000.);
@@ -15,6 +18,14 @@ namespace
     {
         return FString::Printf(TEXT("%d%%"),FMath::RoundToInt(100.f*Amount));
     }
+}
+
+void ATourDisplay::NotifyHitBoxClick(FName BoxName)
+{
+    Super::NotifyHitBoxClick(BoxName);
+    if (BoxName==ExitButton)
+        if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
+            Car->ExitAutoDrive(TEXT("button"));
 }
 
 void ATourDisplay::DrawHUD()
@@ -62,6 +73,18 @@ void ATourDisplay::DrawHUD()
     Label(Lap.Last>0 ? ClockText(Lap.Last) : TEXT("-:--.---"),237,55,14,White);
     Label(Lap.Best>0 ? ClockText(Lap.Best) : TEXT("-:--.---"),237,86,14,Mint);
     Rect(130,70,154,1,Line);
+    if (Car->bAutoDrive)
+    {
+        const FVector2D Origin(36*S,116*S), Size(156*S,46*S);
+        AddHitBox(Origin,Size,ExitButton,true);
+        float X=0,Y=0;
+        const bool Hover=PlayerOwner->GetMousePosition(X,Y) && GetHitBoxAtCoordinates(FVector2D(X,Y),true);
+        Rect(36,116,156,46,Hover ? FLinearColor(.84f,.075f,.04f) : FLinearColor(.42f,.025f,.012f,.95f));
+        Rect(36,116,4,46,Red);
+        Label(TEXT("EXIT"),81,139,17,White);
+        Rect(121,126,60,26,Shadow);
+        Label(TEXT("Esc"),151,139,13,White);
+    }
     Rect(Mid-95,39,190,46,FLinearColor(.003f,.008f,.014f,.55f));
     Label(ClockText(Lap.Elapsed),Mid,62,23,Lap.bValid ? White : Amber,TEXT("Regular"));
     Rect(Mid-95,84,190,2,Line);
@@ -128,6 +151,8 @@ void ATourDisplay::DrawHUD()
     Rect(W-142+FMath::Min(0.f,Turn*90),Y+10,FMath::Abs(Turn)*90,4,Ice);
     Rect(W-145+90*Turn,Y+5,6,14,Ice);
     Rect(42,Y-23,4,39,Car->bAutoDrive ? Ice : White);
-    Label(Car->bAutoDrive ? TEXT("AI DRIVER") : TEXT("MANUAL"),59,Y-12,14,Car->bAutoDrive ? Ice : White,TEXT("BoldItalic"),false);
-    Label(TEXT("SUMMIT  /  GT"),59,Y+10,10,Mist,TEXT("Bold"),false);
+    const TCHAR* Status=Car->bRecovering ? TEXT("RECOVERING") : Car->bAutoDrive ? TEXT("AI DRIVER") : TEXT("MANUAL");
+    Label(Status,59,Y-12,14,Car->bRecovering ? Amber : Car->bAutoDrive ? Ice : White,TEXT("BoldItalic"),false);
+    Label(Car->bAutoDrive ? FString::Printf(TEXT("LAPS COMPLETE   %d"),Lap.Count) : TEXT("SUMMIT  /  GT"),
+        59,Y+10,10,Mist,TEXT("Bold"),false);
 }

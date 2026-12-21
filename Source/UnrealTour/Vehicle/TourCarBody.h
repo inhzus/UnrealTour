@@ -5,6 +5,7 @@
 #include "TourCarBody.generated.h"
 
 class UProceduralMeshComponent;
+class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 
@@ -20,6 +21,10 @@ public:
 	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward.
 	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, float VerticalOffsetCm);
 	void SetBrakeLights(bool bActive);
+	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
+	void SetBrakeIntensity(float Intensity);
+	// Wheel angular speed in rad/s driving subtle radial motion sheen/roughness (safe default 0).
+	void SetWheelSpinSpeed(float RadiansPerSecond);
 
 protected:
 	virtual void BeginPlay() override;
@@ -28,7 +33,16 @@ private:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShell;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheels[4];
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticCalipers[4];
 	UPROPERTY() TObjectPtr<UMaterialInterface> WindowMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLights;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailBrakeLights;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
+	bool bUsingStaticMeshes = false;
 	bool bBraking = false;
+	float BrakeIntensity = -1.f;
+	float WheelSpinSpeedRad = -1.f;
 };

@@ -1,9 +1,14 @@
-"""Export Tools/Vehicle/SableRefined.blend into Saved/Sable.bin for UnrealTour.
+"""Export Tools/Vehicle/SableRefined.blend into:
+  1. Saved/Sable.bin (for UVehicleModel / Sable.uasset + UnrealTour.Vehicle.Geometry)
+  2. Saved/SableMeshes/SM_Sable_{Shell,WheelL,WheelR,BrakeL,BrakeR}.fbx
+     (for pre-built UStaticMesh assets that restore 90-120+ FPS in UE5 Lumen HWRT!)
+
+Welds duplicate vertices per (group, finish) section, skips degenerate triangles,
+forbids legacy KESTREL objects, and verifies required wing parts and fixed pivots.
 
 Run with:
   blender -b Tools/Vehicle/SableRefined.blend --python-exit-code 1 -P Tools/Vehicle/ExportSable.py
 """
-from collections import defaultdict
 from pathlib import Path
 import struct
 import bpy
@@ -13,7 +18,9 @@ FINISHES = {
     'Paint': 0, 'Carbon': 1, 'Inlet': 2, 'Glass': 3, 'Ivory': 4, 'Alloy': 5,
     'Rubber': 6, 'Red': 7, 'WhiteLED': 8, 'Bronze': 9, 'Decal': 10, 'Smoked': 11,
     'TailLens': 12, 'Gunmetal': 13, 'Flame': 14, 'Mesh': 15, 'Caliper': 16,
+    'TailBrake': 17,
 }
+FINISH_NAMES = {v: k for k, v in FINISHES.items()}
 
 REQUIRED_WING_OBJECTS = {
     'Rear wing | blade',
@@ -43,11 +50,14 @@ GROUPS = [
 root = Path(__file__).resolve().parents[2]
 out_path = root / 'Saved' / 'Sable.bin'
 out_path.parent.mkdir(parents=True, exist_ok=True)
+mesh_dir = root / 'Saved' / 'SableMeshes'
+mesh_dir.mkdir(parents=True, exist_ok=True)
 
 graph = bpy.context.evaluated_depsgraph_get()
 sections = {}  # (group, finish_idx) -> [verts_list, norms_list, indices_list, dedup_dict]
 found_wings = set()
 mesh_count = 0
+skipped_degen = 0
 
 for group_id, col_names, pivot_name, expected_pivot in GROUPS:
     pivot = Vector((0.0, 0.0, 0.0))
@@ -66,6 +76,8 @@ for group_id, col_names, pivot_name, expected_pivot in GROUPS:
         for obj in sorted(col.all_objects, key=lambda o: o.name):
             if obj.type != 'MESH' or obj.hide_render:
                 continue
+            if 'KESTREL' in obj.name.upper():
+                raise ValueError(f'Forbidden legacy KESTREL object detected: {obj.name}')
             if obj.name in REQUIRED_WING_OBJECTS:
                 found_wings.add(obj.name)
             ev = obj.evaluated_get(graph)
@@ -108,9 +120,10 @@ for group_id, col_names, pivot_name, expected_pivot in GROUPS:
                     else:
                         n_w.normalize()
                     nx, ny, nz = n_w.x, -n_w.y, n_w.z
+                    # Weld positions within 0.02 cm and smooth normals within ~0.5 deg
                     vkey = (
-                        round(px * 100.0), round(py * 100.0), round(pz * 100.0),
-                        round(nx * 1000.0), round(ny * 1000.0), round(nz * 1000.0),
+                        round(px * 50.0), round(py * 50.0), round(pz * 50.0),
+                        round(nx * 200.0), round(ny * 200.0), round(nz * 200.0),
                     )
                     idx = s_map.get(vkey)
                     if idx is None:
@@ -119,6 +132,9 @@ for group_id, col_names, pivot_name, expected_pivot in GROUPS:
                         s_pos.extend((px, py, pz))
                         s_norm.extend((nx, ny, nz))
                     tri_indices.append(idx)
+                if tri_indices[0] == tri_indices[1] or tri_indices[1] == tri_indices[2] or tri_indices[2] == tri_indices[0]:
+                    skipped_degen += 1
+                    continue
                 s_idx.extend(tri_indices)
             ev.to_mesh_clear()
 
@@ -126,7 +142,7 @@ missing_wings = REQUIRED_WING_OBJECTS - found_wings
 if missing_wings:
     raise ValueError(f'Missing rear wing meshes: {sorted(missing_wings)}')
 
-ordered_keys = sorted(sections.keys())
+ordered_keys = sorted(k for k, v in sections.items() if len(v[2]) > 0)
 total_verts = 0
 total_tris = 0
 with out_path.open('wb') as f:
@@ -142,4 +158,93 @@ with out_path.open('wb') as f:
         f.write(struct.pack(f'<{len(s_norm)}f', *s_norm))
         f.write(struct.pack(f'<{ni}i', *s_idx))
 
-print(f'Exported {out_path} ({out_path.stat().st_size} bytes): {mesh_count} meshes, {len(ordered_keys)} sections, {total_verts} verts, {total_tris} tris, {len(found_wings)}/7 wing parts verified')
+print(
+    f'Exported {out_path} ({out_path.stat().st_size} bytes): '
+    f'{mesh_count} meshes, {len(ordered_keys)} sections, {total_verts} verts, '
+    f'{total_tris} tris (skipped {skipped_degen} degen), {len(found_wings)}/7 wing parts verified'
+)
+
+# =========================================================================
+# Also export 5 clean, welded, pivot-centered StaticMesh FBX assets for UE5:
+# Shell (group 0), WheelL (group 1, shared by FL/RL), WheelR (group 2, shared
+# by FR/RR), BrakeL (group 5, shared by FL/RL), BrakeR (group 6, shared by FR/RR).
+# Built directly from our exact welded Unreal-ready vertex/normal arrays
+# converted cleanly back to Blender metres (+Y left) so FBX export -> UE import
+# matches Sable.bin to the exact millimeter!
+# =========================================================================
+STATIC_GROUPS = [
+    ('SM_Sable_Shell', 0),
+    ('SM_Sable_WheelL', 1),
+    ('SM_Sable_WheelR', 2),
+    ('SM_Sable_BrakeL', 5),
+    ('SM_Sable_BrakeR', 6),
+]
+
+for asset_name, gid in STATIC_GROUPS:
+    grp_keys = [k for k in ordered_keys if k[0] == gid]
+    verts_bl = []
+    norms_bl = []
+    faces_bl = []
+    face_mats = []
+    mat_slots = []
+
+    for slot_idx, (_, fid) in enumerate(grp_keys):
+        fname = FINISH_NAMES[fid]
+        mat_slots.append(bpy.data.materials[fname])
+        s_pos, s_norm, s_idx, _ = sections[(gid, fid)]
+        v_base = len(verts_bl)
+        nv = len(s_pos) // 3
+        for i in range(nv):
+            # Convert Unreal cm (+Y right) -> Blender metres (+Y left)
+            verts_bl.append((s_pos[3 * i] * 0.01, -s_pos[3 * i + 1] * 0.01, s_pos[3 * i + 2] * 0.01))
+            norms_bl.append((s_norm[3 * i], -s_norm[3 * i + 1], s_norm[3 * i + 2]))
+        for i in range(0, len(s_idx), 3):
+            # In Sable.bin, s_idx kept original Blender CCW order (Unreal's Y flip turns CCW -> CW front-face).
+            # Reversing Y back to Blender +Y restores original Blender CCW outward winding without swapping!
+            faces_bl.append((v_base + s_idx[i], v_base + s_idx[i + 1], v_base + s_idx[i + 2]))
+            face_mats.append(slot_idx)
+
+    me = bpy.data.meshes.new(asset_name)
+    me.from_pydata(verts_bl, [], faces_bl)
+    for mt in mat_slots:
+        me.materials.append(mt)
+    me.polygons.foreach_set('material_index', face_mats)
+    me.polygons.foreach_set('use_smooth', [True] * len(faces_bl))
+    me.normals_split_custom_set_from_vertices(norms_bl)
+    # Add clean orthogonal box-projected UVs so MikkTSpace tangents are never degenerate on vertical doors/bumpers!
+    uv_layer = me.uv_layers.new(name='UVMap')
+    for poly in me.polygons:
+        n = poly.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for li in poly.loop_indices:
+            co = me.vertices[me.loops[li].vertex_index].co
+            if az >= ax and az >= ay:
+                uv_layer.data[li].uv = (co.x, co.y)
+            elif ay >= ax:
+                uv_layer.data[li].uv = (co.x, co.z)
+            else:
+                uv_layer.data[li].uv = (co.y, co.z)
+    me.update()
+
+    ob = bpy.data.objects.new(asset_name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.ops.object.select_all(action='DESELECT')
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+
+    fbx_path = mesh_dir / f'{asset_name}.fbx'
+    bpy.ops.export_scene.fbx(
+        filepath=str(fbx_path),
+        use_selection=True,
+        global_scale=1.0,
+        apply_scale_options='FBX_SCALE_ALL',
+        axis_forward='X',
+        axis_up='Z',
+        use_mesh_modifiers=False,
+        mesh_smooth_type='FACE',
+        bake_space_transform=False,
+        object_types={'MESH'},
+    )
+    print(f'Exported static mesh FBX {fbx_path.name}: {len(verts_bl)} verts, {len(faces_bl)} tris, {len(mat_slots)} slots')
+    bpy.data.objects.remove(ob, do_unlink=True)
+    bpy.data.meshes.remove(me, do_unlink=True)

@@ -1,6 +1,8 @@
 #include "TourCarBody.h"
 #include "VehicleModel.h"
 #include "ProceduralMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -15,32 +17,43 @@ const V Up(0,0,1), X(1,0,0), Y(0,1,0);
 enum EFinish
 {
 	Paint, Carbon, Inlet, Glass, Ivory, Alloy, Rubber, Red, WhiteLED, Bronze,
-	Decal, Smoked, TailLens, Gunmetal, Flame, Mesh, Caliper, NumFinishes
+	Decal, Smoked, TailLens, Gunmetal, Flame, Mesh, Caliper, TailBrake, NumFinishes
 };
+
+static const TCHAR* FinishNames[] = {
+	TEXT("Paint"), TEXT("Carbon"), TEXT("Inlet"), TEXT("Glass"), TEXT("Ivory"),
+	TEXT("Alloy"), TEXT("Rubber"), TEXT("Red"), TEXT("WhiteLED"), TEXT("Bronze"),
+	TEXT("Decal"), TEXT("Smoked"), TEXT("TailLens"), TEXT("Gunmetal"), TEXT("Flame"),
+	TEXT("Mesh"), TEXT("Caliper"), TEXT("TailBrake")
+};
+static_assert(UE_ARRAY_COUNT(FinishNames)==NumFinishes);
 
 struct FFinish
 {
 	FLinearColor Color;
 	float Metallic, Roughness, Glow, Coat;
+	float CoatRoughness, Flake, CarbonWeave, BrushedMetal, RubberGrain;
 };
 const FFinish Finishes[] = {
-	{{.87f,.049f,.009f}, .43f,.18f,0,.67f},     // pearl vermilion
-	{{.012f,.017f,.023f},.38f,.34f,0,.11f},
-	{{.002f,.003f,.004f},0,.72f,0,0},
-	{{.036f,.074f,.12f,.50f},0,0,0,0},          // glazing tint and opacity
-	{{.90f,.88f,.80f},.16f,.24f,0,.36f},
-	{{.51f,.56f,.61f},.86f,.21f,0,.88f},
-	{{.023f,.024f,.026f},0,.63f,0,.05f},
-	{{1.f,.004f,.001f},.12f,.19f,3.8f,0},
-	{{.76f,.90f,1.f},.1f,.16f,7,0},
-	{{.53f,.34f,.15f},.79f,.23f,0,.41f},
-	{{.008f,.023f,.041f},.52f,.24f,0,.29f},    // deep blue
-	{{.009f,.009f,.012f},.22f,.15f,0,.30f},
-	{{.26f,.002f,.004f},.24f,.16f,.13f,.26f},
-	{{.09f,.105f,.13f},.74f,.3f,0,.23f},
-	{{1.f,.32f,.01f},.14f,.28f,.22f,.26f},
-	{{.032f,.041f,.048f},.52f,.41f,0,.05f},
-	{{.97f,.236f,.008f},.25f,.25f,.07f,.32f}
+	// Color                     Metal  Rough  Glow   Coat   CoatR  Flake  Carb   Brush  Rubb
+	{{.82f,.036f,.008f},         .58f,  .16f,  0.f,   .92f,  .022f, 1.0f,  0.f,   0.f,   0.f},   // Paint: GT7 pearl vermilion-crimson
+	{{.020f,.023f,.028f},        .28f,  .24f,  0.f,   .72f,  .075f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: clear-coated 2x2 twill weave
+	{{.002f,.0025f,.003f},       0.f,   .88f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Inlet: deep matte cavity & shutlines
+	{{.032f,.068f,.11f,.48f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
+	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
+	{{.68f,.72f,.76f},           .94f,  .18f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
+	{{.022f,.023f,.025f},        0.f,   .76f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber
+	{{1.f,.015f,.004f},          .05f,  .14f,  4.5f,  .45f,  .04f,  0.f,   0.f,   0.f,   0.f},   // Red: LED running light blades
+	{{.82f,.93f,1.f},            .05f,  .12f,  8.5f,  .30f,  .04f,  0.f,   0.f,   0.f,   0.f},   // WhiteLED: headlamp DRL & projectors
+	{{.55f,.36f,.16f},           .84f,  .24f,  0.f,   .35f,  .05f,  0.f,   0.f,   .70f,  0.f},   // Bronze: forged bronze hardware
+	{{.008f,.023f,.041f},        .52f,  .24f,  0.f,   .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Decal: deep gloss racing blue
+	{{.007f,.008f,.011f},        .08f,  .12f,  0.f,   .82f,  .035f, 0.f,   0.f,   0.f,   0.f},   // Smoked: piano-black trim & weatherstrip
+	{{.32f,.005f,.008f},         .35f,  .15f,  .22f,  .65f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailLens: deep ruby inner reflector
+	{{.12f,.135f,.16f},          .86f,  .26f,  0.f,   .25f,  .06f,  0.f,   0.f,   .65f,  0.f},   // Gunmetal: satin forged titanium/gunmetal
+	{{1.f,.32f,.01f},            .14f,  .22f,  .65f,  .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Flame: motorsport amber side marker
+	{{.030f,.036f,.042f},        .60f,  .42f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Mesh: dark metallic grille mesh
+	{{.98f,.28f,.012f},          .42f,  .22f,  .05f,  .70f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Caliper: anodized motorsport gold-orange
+	{{1.f,.018f,.003f},          .05f,  .14f,  5.5f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f}    // TailBrake: vivid 3D brake-light chambers
 };
 static_assert(UE_ARRAY_COUNT(Finishes)==NumFinishes);
 
@@ -1278,8 +1291,19 @@ ATourCarBody::ATourCarBody()
 		Mesh->SetCanEverAffectNavigation(false);
 		return Mesh;
 	};
+	auto MakeStaticPart = [&](FName Label)
+	{
+		auto* Mesh = CreateDefaultSubobject<UStaticMeshComponent>(Label);
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetGenerateOverlapEvents(false);
+		Mesh->SetCanEverAffectNavigation(false);
+		return Mesh;
+	};
 	Shell = MakePart(TEXT("Coachwork"));
 	SetRootComponent(Shell);
+	StaticShell = MakeStaticPart(TEXT("StaticCoachwork"));
+	StaticShell->SetupAttachment(Shell);
 	for (int32 I=0; I<4; ++I)
 	{
 		Wheels[I] = MakePart(*FString::Printf(TEXT("Wheel%d"),I));
@@ -1288,6 +1312,13 @@ ATourCarBody::ATourCarBody()
 		Calipers[I] = MakePart(*FString::Printf(TEXT("Caliper%d"),I));
 		Calipers[I]->SetupAttachment(Shell);
 		Calipers[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		StaticWheels[I] = MakeStaticPart(*FString::Printf(TEXT("StaticWheel%d"),I));
+		StaticWheels[I]->SetupAttachment(Shell);
+		StaticWheels[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		StaticCalipers[I] = MakeStaticPart(*FString::Printf(TEXT("StaticCaliper%d"),I));
+		StaticCalipers[I]->SetupAttachment(Shell);
+		StaticCalipers[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		StaticCalipers[I]->SetCastShadow(false);
 	}
 }
 
@@ -1296,6 +1327,22 @@ void ATourCarBody::BeginPlay()
 	Super::BeginPlay();
 	using namespace TourCoachwork;
 	UMaterialInstanceDynamic* Materials[NumFinishes] = {};
+	UMaterialInstanceDynamic* WheelMaterials[NumFinishes] = {};
+	WheelSpinMaterials.Reset();
+	auto ConfigureCoachworkMID = [](UMaterialInstanceDynamic* M, const FFinish& F)
+	{
+		M->SetScalarParameterValue(TEXT("Lacquer"), F.Coat);
+		M->SetVectorParameterValue(TEXT("Color"), F.Color);
+		M->SetScalarParameterValue(TEXT("Metallic"), F.Metallic);
+		M->SetScalarParameterValue(TEXT("Roughness"), F.Roughness);
+		M->SetScalarParameterValue(TEXT("CoatRoughness"), F.CoatRoughness);
+		M->SetScalarParameterValue(TEXT("Glow"), F.Glow);
+		M->SetScalarParameterValue(TEXT("FlakeStrength"), F.Flake);
+		M->SetScalarParameterValue(TEXT("CarbonWeave"), F.CarbonWeave);
+		M->SetScalarParameterValue(TEXT("BrushedMetal"), F.BrushedMetal);
+		M->SetScalarParameterValue(TEXT("RubberGrain"), F.RubberGrain);
+		M->SetScalarParameterValue(TEXT("SpinSpeed"), 0.f);
+	};
 	if (auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork")))
 	{
 		UMaterialInterface* Glazing = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Glazing.M_Glazing"));
@@ -1306,19 +1353,74 @@ void ATourCarBody::BeginPlay()
 			{
 				Materials[I]=UMaterialInstanceDynamic::Create(Glazing,this);
 				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
+				WheelMaterials[I]=Materials[I];
 				continue;
 			}
 			auto* M = UMaterialInstanceDynamic::Create(Base,this);
-			M->SetScalarParameterValue(TEXT("Lacquer"),Finishes[I].Coat);
-			M->SetVectorParameterValue(TEXT("Color"),Finishes[I].Color);
-			M->SetScalarParameterValue(TEXT("Metallic"),Finishes[I].Metallic);
-			M->SetScalarParameterValue(TEXT("Roughness"),Finishes[I].Roughness);
-			M->SetScalarParameterValue(TEXT("Glow"),Finishes[I].Glow);
+			ConfigureCoachworkMID(M, Finishes[I]);
 			Materials[I] = M;
+			// Give rotating wheel surfaces their own MIDs so SetWheelSpinSpeed does not affect static body trim.
+			if (I==Rubber || I==Alloy || I==Gunmetal)
+			{
+				auto* WM = UMaterialInstanceDynamic::Create(Base,this);
+				ConfigureCoachworkMID(WM, Finishes[I]);
+				WheelMaterials[I] = WM;
+				WheelSpinMaterials.Add(WM);
+			}
+			else
+			{
+				WheelMaterials[I] = M;
+			}
 		}
 		TailLights = Materials[Red];
+		TailBrakeLights = Materials[TailBrake];
+		TailLensMaterial = Materials[TailLens];
 	}
-	const UVehicleModel* Imported = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"))
+	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"));
+	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!
+	if (!bUseKestrel)
+	{
+		UStaticMesh* SMShell  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_Shell.SM_Sable_Shell"));
+		UStaticMesh* SMWheelL = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_WheelL.SM_Sable_WheelL"));
+		UStaticMesh* SMWheelR = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_WheelR.SM_Sable_WheelR"));
+		UStaticMesh* SMBrakeL = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_BrakeL.SM_Sable_BrakeL"));
+		UStaticMesh* SMBrakeR = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_BrakeR.SM_Sable_BrakeR"));
+		if (SMShell && SMWheelL && SMWheelR && SMBrakeL && SMBrakeR)
+		{
+			auto AssignStatic = [&](UStaticMeshComponent* Comp, UStaticMesh* SM, UMaterialInstanceDynamic* const* Mats)
+			{
+				Comp->SetStaticMesh(SM);
+				const TArray<FStaticMaterial>& Slots = SM->GetStaticMaterials();
+				for (int32 SlotIdx = 0; SlotIdx < Slots.Num(); ++SlotIdx)
+				{
+					const FString SlotStr = Slots[SlotIdx].MaterialSlotName.ToString();
+					for (int32 FIdx = 0; FIdx < NumFinishes; ++FIdx)
+					{
+						if (SlotStr.Equals(FinishNames[FIdx], ESearchCase::IgnoreCase) && Mats[FIdx])
+						{
+							Comp->SetMaterial(SlotIdx, Mats[FIdx]);
+							break;
+						}
+					}
+				}
+			};
+			AssignStatic(StaticShell, SMShell, Materials);
+			for (int32 I=0; I<4; ++I)
+			{
+				const bool bRight = (I % 2) != 0;
+				AssignStatic(StaticWheels[I], bRight ? SMWheelR : SMWheelL, WheelMaterials);
+				AssignStatic(StaticCalipers[I], bRight ? SMBrakeR : SMBrakeL, Materials);
+				Wheels[I]->SetVisibility(false, false);
+				Calipers[I]->SetVisibility(false, false);
+			}
+			Shell->SetVisibility(false, false);
+			bUsingStaticMeshes = true;
+			SetBrakeIntensity(0.f);
+			SetWheelSpinSpeed(0.f);
+			return;
+		}
+	}
+	const UVehicleModel* Imported = bUseKestrel
 		? nullptr : LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable"));
 	if (Imported && !Imported->Sections.IsEmpty())
 	{
@@ -1350,9 +1452,11 @@ void ATourCarBody::BeginPlay()
 		Models[0].Submit(Shell, Materials);
 		for (int32 I=0; I<4; ++I)
 		{
-			Models[1+I].Submit(Wheels[I], Materials);
+			Models[1+I].Submit(Wheels[I], WheelMaterials);
 			Models[5+I].Submit(Calipers[I], Materials);
 		}
+		SetBrakeIntensity(0.f);
+		SetWheelSpinSpeed(0.f);
 		return;
 	}
 	FModel Body;
@@ -1365,30 +1469,75 @@ void ATourCarBody::BeginPlay()
 	{
 		FModel Wheel;
 		BuildWheel(Wheel.Part,I ? 1 : -1);
-		Wheel.Submit(Wheels[I],Materials);
-		Wheel.Submit(Wheels[I+2],Materials);
+		Wheel.Submit(Wheels[I],WheelMaterials);
+		Wheel.Submit(Wheels[I+2],WheelMaterials);
 		FModel Brakes;
 		BuildCaliper(Brakes.Part,I ? 1 : -1);
 		Brakes.Submit(Calipers[I],Materials);
 		Brakes.Submit(Calipers[I+2],Materials);
 	}
+	SetBrakeIntensity(0.f);
+	SetWheelSpinSpeed(0.f);
 }
 
 void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,float VerticalOffsetCm)
 {
 	if (Index<0 || Index>=4) return;
-	Wheels[Index]->SetRelativeLocationAndRotation(
-		TourCoachwork::Hub(Index)+FVector::UpVector*VerticalOffsetCm,
-		FRotator(-SpinDegrees,SteerDegrees,0).Quaternion());
-	Calipers[Index]->SetRelativeLocationAndRotation(
-		Wheels[Index]->GetRelativeLocation(), FRotator(0.,SteerDegrees,0.).Quaternion());
+	const FVector Pos = TourCoachwork::Hub(Index)+FVector::UpVector*VerticalOffsetCm;
+	const FQuat WheelRot = FRotator(-SpinDegrees,SteerDegrees,0).Quaternion();
+	const FQuat CaliperRot = FRotator(0.,SteerDegrees,0.).Quaternion();
+	if (bUsingStaticMeshes)
+	{
+		StaticWheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
+		StaticCalipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+	}
+	else
+	{
+		Wheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
+		Calipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+	}
 }
 
 void ATourCarBody::SetBrakeLights(bool bActive)
 {
-	if (!TailLights || bBraking==bActive) return;
+	if (bBraking==bActive && BrakeIntensity>=0.f) return;
 	bBraking = bActive;
-	TailLights->SetScalarParameterValue(TEXT("Glow"),bActive ? 16.f : TourCoachwork::Finishes[TourCoachwork::Red].Glow);
+	SetBrakeIntensity(bActive ? 1.f : 0.f);
+}
+
+void ATourCarBody::SetBrakeIntensity(float Intensity)
+{
+	const float Clamped = FMath::Clamp(Intensity, 0.f, 1.f);
+	if (FMath::IsNearlyEqual(BrakeIntensity, Clamped, 1.e-3f)) return;
+	BrakeIntensity = Clamped;
+	bBraking = Clamped > 0.04f;
+	if (TailBrakeLights)
+	{
+		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
+		TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+	}
+	if (TailLights)
+	{
+		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::Red].Glow;
+		TailLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 9.5f, Clamped));
+	}
+	if (TailLensMaterial)
+	{
+		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailLens].Glow;
+		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 1.15f, Clamped));
+	}
+}
+
+void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
+{
+	const float AbsRad = FMath::Abs(RadiansPerSecond);
+	if (FMath::IsNearlyEqual(WheelSpinSpeedRad, AbsRad, 0.1f)) return;
+	WheelSpinSpeedRad = AbsRad;
+	const float Norm = FMath::Clamp(AbsRad / 80.f, 0.f, 1.f);
+	for (UMaterialInstanceDynamic* M : WheelSpinMaterials)
+	{
+		if (M) M->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+	}
 }
 
 
@@ -1531,7 +1680,7 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Import Sable vehicle model from Blender"), ImportSableAsset());
 	if (const UVehicleModel* Sable = LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable")))
 	{
-		bool HasPaint=false, HasGlass=false, HasRed=false, HasTail=false, HasWing=false;
+		bool HasPaint=false, HasGlass=false, HasRed=false, HasTail=false, HasTailBrake=false, HasWing=false;
 		bool HasWheel[4]={}, HasBrake[4]={};
 		int32 SableTris=0;
 		for (const FVehicleMeshSection& Sec : Sable->Sections)
@@ -1544,6 +1693,7 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 				if (Sec.Finish==Glass) HasGlass=true;
 				if (Sec.Finish==Red) HasRed=true;
 				if (Sec.Finish==TailLens) HasTail=true;
+				if (Sec.Finish==TailBrake) HasTailBrake=true;
 				if (Sec.Finish==Carbon)
 				{
 					for (const FVector3f& P : Sec.Positions)
@@ -1563,8 +1713,8 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 			}
 			else if (Sec.Group>=5 && Sec.Group<=8) HasBrake[Sec.Group-5]=true;
 		}
-		TestTrue(TEXT("Sable shell has paint, glazing, lamps and raised rear wing"),
-			HasPaint && HasGlass && HasRed && HasTail && HasWing);
+		TestTrue(TEXT("Sable shell has paint, glazing, lamps, brake chambers and raised rear wing"),
+			HasPaint && HasGlass && HasRed && HasTail && HasTailBrake && HasWing);
 		TestTrue(TEXT("Sable has all four wheels and brakes"),
 			HasWheel[0] && HasWheel[1] && HasWheel[2] && HasWheel[3] &&
 			HasBrake[0] && HasBrake[1] && HasBrake[2] && HasBrake[3]);

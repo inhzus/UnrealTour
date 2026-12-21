@@ -18,7 +18,7 @@ The only module addition is AudioMixer. Keep the following hooks when merging ot
 
 - Create the transient component in BeginPlay and advance its reset counter on ReturnToGrid. After the dash update, publish the frame once per tick. The audio generator reads a triple buffer without referencing the pawn. It can skip obsolete frames. The current game has one player car.
 - Add wheel data only for physical hits, with load normalized by static wheel load, lateral slip in radians, normalized brake, distance **beyond** road half-width in cm, and a 0–1 kerb envelope. Reuse the camera's per-patch result. A missing hit or zero load contributes zero. Release smoothing is about 7 ms. If wheel telemetry changes, use actual loaded contacts, including individual kerb weights. Keep this tap out of the force path.
-- The flat plane has no material ID. The painted band and apron are treated as hard up to 207 cm past the edge. Grass fades in by 260 cm. An extra granular layer grows from 320 to 650 cm. This can misclassify paved runoff. Brake above 68% adds limited scrub because longitudinal slip is unavailable. Air rush uses speed magnitude as an airspeed proxy.
+- The integrated sweep samples visible collision surfaces but exposes no per-triangle material ID. The painted band and apron are treated as hard up to 207 cm past the edge. Grass fades in by 260 cm. An extra granular layer grows from 320 to 650 cm. This can misclassify paved runoff. Ultra uses each tire's modeled longitudinal slip ratio and measured lateral slip angle. Legacy uses brake demand above 68% as a proxy for longitudinal scrub. Air rush uses speed magnitude as an airspeed proxy.
 - `FTourTelemetry::UpdateGear` owns all seven virtual gears and the 950–8200 rpm tach. Seventh engages at 275 km/h, holds to 245 km/h and reaches about 7863 rpm at 350 km/h. The HUD uses signed longitudinal speed. Sound reads that same gear and RPM after the tick's tach update. The voice smooths revs and adds a downshift blip. Speed magnitude drives wind and tire noise up to 350 km/h, so sideways motion cannot independently trigger a shift. No ratio or power calculation is sent to the drivetrain.
 
 ## Verification on Win64 Development, UE 5.9
@@ -31,7 +31,7 @@ $root = if ($env:UE_ROOT) { $env:UE_ROOT } else { 'C:\Program Files\Epic Games\U
 $cmd = "$root\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $project = "$PWD\UnrealTour.uproject"
 & $cmd $project -nullrhi -nosound -unattended -NoLiveCoding -nosplash -nop4 -stdout '-ExecCmds=Automation RunTests UnrealTour.;Quit' '-TestExit=Automation Test Queue Empty'
-& $cmd $project -game -nullrhi -unattended -NoLiveCoding -nosplash -nop4 -stdout -TourProbe -TourAudioPreview -DeterministicAudio -UseFixedTimeStep -FPS=30
+& $cmd $project -game -nullrhi -unattended -NoLiveCoding -nosplash -nop4 -stdout -TourLegacy -TourProbe -TourAudioPreview -DeterministicAudio -UseFixedTimeStep -FPS=30
 ffmpeg -i Saved/BouncedWavFiles/SU7-Probe.wav -af ebur128=peak=true -f null -
 ```
 
@@ -61,14 +61,16 @@ $out = "$PWD\Saved\AudioLap-$(Get-Date -Format yyyyMMdd-HHmmss)"
 
 Both launchers opened the Realtek output at native 3840×2160. On an isolated Windows desktop, UE muted the unfocused game by default. A second test used `-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0` for that process alone to simulate foreground gain. The Windows game session meter showed left and right peaks of 0.278 and 0.280 for manual driving, 0.280 and 0.280 for AutoDrive. The corresponding 48 kHz stereo main mixes measured −19.2 and −19.4 LUFS, both at −11.1 dBTP. These measurements confirm signal to the Windows audio session. Physical speaker output and listening quality still need an audition. Leave Windows volume, mute and the normal launcher focus behavior unchanged.
 
-## Checks after wheel contact and powertrain changes
+## Rechecking the integrated build
 
-- After wheel-ground integration, confirm that only supporting contacts contribute, including split surfaces, kerbs, airborne intervals, landings and resets. Compare each tire's measured slip, load and surface with its audible contribution. Replace distance-based estimates when material IDs and longitudinal slip are available. Preserve the steering, contact and suspension code paths.
-- After powertrain integration, repeat acceleration, lift-off, braking, reverse and the 275/245 km/h transitions through the actual top speed. Compare the dash and voice during high lateral slip. Verify that reset clears the shift envelope, then remeasure stereo peaks, loudness, callback time, wheel contact and lap performance. Treat any new speed or power telemetry as read-only inputs.
+The seven-test measurements above describe the audio merge before Ultra. See [combined checks](IntegratedSU7.md) for the current nine-test build. Add `-TourStraight -DeterministicAudio -UseFixedTimeStep -FPS=30` to the manual Playback command for the 36-second Ultra run to seventh gear, braking and reset. It records `SU7-Ultra.wav`. The on-screen motor RPM is independent of the virtual tach and can exceed 8200.
+
+- On future contact changes, confirm that only supporting contacts contribute, including split surfaces, kerbs, airborne intervals, landings and resets. Compare each tire's measured slip, load and surface with its audible contribution. Replace distance-based estimates when material IDs are available. Preserve the steering, contact and suspension code paths.
+- On powertrain changes, repeat acceleration, lift-off, braking, reverse and the 275/245 km/h transitions through the actual top speed. Compare the dash and voice during high lateral slip. Verify that reset clears the shift envelope, then remeasure stereo peaks, loudness, callback time, wheel contact and lap performance. Treat any new speed or power telemetry as read-only inputs.
 
 ## Following passes
 
 - Validate with headphones and speakers in close, far and hood views, then at the new vehicle's actual top speed. Test pause, loss of focus, map travel and repeated resets in PIE and packaged builds.
-- Replace roughness estimates with authoritative contact materials and individual longitudinal slip when available. Drive independent wheel placement from the same data. Gate suspension knocks on filtered compression velocity and load spikes, landings on sustained contact loss followed by loaded contact weighted by vertical speed. Suppress both after a teleport. Debounce chassis impacts by normal impulse and material when manual play exposes collision events. Separate sustained scraping from transients.
+- Replace roughness estimates with authoritative contact materials once available. Retain individual longitudinal slip and use the same wheel placement as the renderer. Gate suspension knocks on filtered compression velocity and load spikes, landings on sustained contact loss followed by loaded contact weighted by vertical speed. Suppress both after a teleport. Debounce chassis impacts by normal impulse and material when manual play exposes collision events. Separate sustained scraping from transients.
 - Add original distant crowd, paddock and open-field beds keyed to station. Send engine and impact stems to short bridge and pit-wall reflections with dry open track, then audition reverb tails and check summed true peaks. Reserve the headroom for those buses and UI. Add persisted mix settings before release.
 - Scale by keeping one detailed local car, dropping ambience/reflections first and using distance-culled mono voices for future opponents. Verify mixer callback costs and underruns with Audio Insights before increasing voice count.

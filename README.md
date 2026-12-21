@@ -1,6 +1,6 @@
 # UnrealTour
 
-UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. Drive a [Xiaomi SU7 Max with Ultra-inspired trim](Tools/Vehicle/SU7.md) around the 2024 Silverstone Grand Prix circuit.
+UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. The [SU7 Max model](Tools/Vehicle/SU7.md) uses a provisional [Ultra drivetrain](Docs/UltraRuntime.md) on the 2024 Silverstone Grand Prix circuit.
 
 ## Prerequisites
 
@@ -13,16 +13,18 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 ## Quick Start (Double-Click)
 
 - **Play.cmd** builds the editor module and starts **manual** driving.
-- **Run-AutoDrive.cmd** (no arguments) or **DriveAI.cmd** builds the editor module and starts the **unlimited AI driver** (`-TourAI`).
+- **Run-AutoDrive.cmd** (no arguments) or **DriveAI.cmd** builds the editor module and starts the [racing driver](Docs/UltraRacing.md) with no lap limit or requested speed cap (`-TourAI`).
   - The mouse cursor is shown automatically in AI mode.
   - Press **Esc** or click the red **EXIT [Esc]** button below the lap box to shut down cleanly.
   - **V** cycles views. Hold the right mouse button and drag to look around. Release it to recenter and restore the cursor. The AI retains control of the car. Bounded benchmark laps ignore mouse orbit.
-  - In unlimited interactive mode, going off-track, falling below `Z = -300`, or stalling for more than `5 s` triggers an automatic grid reset (`RECOVERING` status) so the demo keeps running.
+  - An invalid lap, fall or stall shows `RECOVERING`. The racing driver continues without a teleport. If stuck, exit and relaunch.
   - Optional extra flags can be passed to `DriveAI.cmd` from a terminal, for example `DriveAI.cmd -TourCap=120`.
+
+For a level 10 km test strip use `.\Play.cmd -TourStraight`. For the earlier driving model use `-TourLegacy`. The bounded benchmark still selects its original driver unless you pass `-TourAI` directly. See the [combined verification notes](Docs/IntegratedSU7.md) for wheel contact checks and known limits during frame stalls.
 
 ## Driving sound
 
-`Play.cmd` and `DriveAI.cmd` start with a synthesized sports engine, road noise and stereo wind. **V** changes the camera and the sound perspective. **R** resets the car and sound in manual driving. The seven virtual gears follow the HUD and leave the electric drivetrain unchanged.
+`Play.cmd` and `DriveAI.cmd` start with a synthesized sports engine, road noise and stereo wind. **V** changes the camera and the sound perspective. **R** resets the car, battery and sound in manual driving. The D1–D7 indicator and rev strip follow the synthesized shifts. MOTOR shows the faster rear motor's RPM, SOC shows battery charge and signed kW shows battery draw or recovery.
 
 Use `.\Play.cmd -NoTourAudio` or `.\DriveAI.cmd -NoTourAudio` to silence the car. In the game console, set `tour.Audio.Master 0.5` for half gain, or `tour.Audio.Engine 0` to keep only road and wind. The other trims are `tour.Audio.Tires` and `tour.Audio.Wind`. All four accept 0 to 1 and default to 1. See [audio notes and checks](Docs/VehicleAudio.md) and the [short stereo drive](Docs/SU7-Probe.wav).
 

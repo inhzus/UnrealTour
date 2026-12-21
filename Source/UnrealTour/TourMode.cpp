@@ -201,7 +201,7 @@ void ATourDriver::Tick(float Dt)
         if (Time>7 && PhotoStage==5)
         {
             ++PhotoStage;
-            const double Station=Route.Length*.19;
+            const double Station=Route.Length*.192;
             const auto Spot=Route.At(Station);
             const auto Direction=(Route.At(Station+300.)-Spot).GetSafeNormal();
             const bool bProfiles=FParse::Param(FCommandLine::Get(),TEXT("TourSide"));
@@ -237,7 +237,32 @@ void ATourDriver::Tick(float Dt)
             Azimuth=-90;
         }
         if (Time>10 && PhotoStage==8) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
-        if (Time>11) FPlatformMisc::RequestExit(false);
+        if (Time>11 && PhotoStage==9)
+        {
+            if (!FParse::Param(FCommandLine::Get(),TEXT("TourDetails")))
+            {
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
+            ++PhotoStage;
+            Azimuth=0;
+            Elevation=3;
+            Distance=810;
+        }
+        if (Time>12 && PhotoStage==10) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>13 && PhotoStage==11)
+        {
+            ++PhotoStage;
+            // Return to the centre of the polished strip on the grid straight.
+            const FVector2D Mark=Route.At(7600.);
+            SetActorLocationAndRotation(FVector(Mark,51.),FRotator::ZeroRotator,
+                false,nullptr,ETeleportType::TeleportPhysics);
+            Azimuth=-22;
+            Distance=860;
+            Camera->SetFieldOfView(49.f);
+        }
+        if (Time>14 && PhotoStage==12) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>15) FPlatformMisc::RequestExit(false);
     }
     const FTransform T=GetActorTransform();
     const FVector Position=T.GetLocation(), Forward=GetActorForwardVector();
@@ -408,7 +433,8 @@ void ATourDriver::Tick(float Dt)
     if (bPhoto || bInspect)
     {
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
-        Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
+        const double TargetZ=bPhoto && PhotoStage>=12 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
+        Camera->SetWorldLocationAndRotation(Position+FVector(0,0,TargetZ)-Aim.Vector()*Distance,Aim);
     }
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)

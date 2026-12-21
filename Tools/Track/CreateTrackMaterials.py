@@ -188,14 +188,30 @@ coat *= (1.-.4*tar) * lerp(float3(1.,.992,.983),float3(.845,.864,.887),repair);
 float rubberDark = lerp(.61,.79,onRoad);
 return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.31 * seam - 0.36 * transverse) * (1.0 - 0.78 * marbles);
 """, 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line, Macro=macro), 'BASE_COLOR')
+# A continuous sealed ribbon follows the authored racing line. Keep its
+# normal smooth enough for coherent HWRT images while preserving albedo grain.
+gloss = shader(-830, 320, 'Polished binder', """
+float d = abs(Lane.x + .18*(Streak-.5));
+float binder = (1.-smoothstep(1.15,2.5,d+.3*(Macro-.5))) * (1.-smoothstep(6.6,7.35,abs(Road.y)));
+// Increase the effective roughness as a pixel spans many stones at grazing
+// angles. Otherwise the whole straight reads as a single mirror of the sky.
+float footprint = length(fwidth(Road));
+return binder * (1.-smoothstep(.025,.22,footprint));
+""", 1, Road=uv, Lane=line, Streak=streak, Macro=macro)
+output(shader(-235, 255, 'Aggregate specular occlusion', """
+// Broken asphalt exposes much less reflecting binder at grazing angles.
+float coverage = smoothstep(.016,.085,length(fwidth(Road)));
+return lerp(.41,.085,coverage);
+""", 1, Road=uv), 'SPECULAR')
 output(shader(-240, 80, 'Polished racing line and painted kerbs', """
 float edge = abs(Road.y);
 float isKerb = smoothstep(7.45, 7.58, edge) * (1.0 - smoothstep(8.50, 8.64, edge));
 float isPaint = smoothstep(7.28, 7.42, edge) * (1.0 - smoothstep(9.55, 9.70, edge));
 float baseRough = lerp(.78 + .11 * smoothstep(3.5,7.2,edge), .62, isKerb*.75 + isPaint*.25);
 float polish = Wear * lerp(.38, .19, isKerb);
-return clamp(baseRough - polish + (Fine - 0.5) * 0.20 + (Macro - 0.5) * 0.12, 0.28, 0.96);
-""", 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro), 'ROUGHNESS')
+float dry = clamp(baseRough - polish + (Fine - 0.5) * 0.20 + (Macro - 0.5) * 0.12, 0.28, 0.96);
+return lerp(dry, .066+.024*(Macro-.5)+.010*(Fine-.5), Gloss);
+""", 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro, Gloss=gloss), 'ROUGHNESS')
 output(shader(-250, 410, 'Stone and kerb relief', """
 float edge = abs(Road.y);
 float scale = lerp(0.75, 0.36, smoothstep(7.45, 7.60, edge) * (1.0 - smoothstep(8.55, 8.70, edge)));
@@ -203,8 +219,8 @@ float joint = frac(.5 * Road.x+.5)-.5;
 float relief = sign(joint) * (1. - smoothstep(.003,.023,abs(joint))) * step(7.50,edge) * step(edge,8.53);
 float nx = (Fine - .5)*scale + (Macro-.5)*.21 + .46*relief * (1.-smoothstep(.02,.13,fwidth(Road.x)));
 float ny = (GrainY - 0.5) * scale + (Patch - 0.5) * 0.14;
-return normalize(float3(nx, ny, 1.0));
-""", 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch), 'NORMAL')
+return normalize(float3(float2(nx, ny) * lerp(1.,.007,Gloss), 1.0));
+""", 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch, Gloss=gloss), 'NORMAL')
 save()
 
 mat = material('M_DebrisFence')

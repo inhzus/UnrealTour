@@ -47,6 +47,8 @@ $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe
 
 `Saved/Screenshots/WindowsEditor` receives the rear driving view, front and rear three-quarter views, then left and right profiles under matched lighting. The first three shots use the requested track sample. The profiles use a fixed mark at 19% of the lap. Omit `-TourSide` to finish with a wide overview instead.
 
+Add `-TourDetails` to the command with `-TourSide` for two more frames. The straight rear view shows the diffuser and wing mounts. The low rear three-quarter view on the start straight shows the paint, glazing and road reflections.
+
 For moving shots, run `.\Run-AutoDrive.cmd -ExistingBuild -Laps 1 -Shots 75,565,1656` to capture the start straight, braking into a bend and the slatted gallery. To calculate average rendered FPS, divide 1000 by the mean `wall_ms` after skipping the initial zero row in `telemetry.csv`. Screenshot capture time contributes to that average. The `-Hz` option sets the simulation step.
 
 ## Autonomous Driving CLI (`Run-AutoDrive.cmd`)

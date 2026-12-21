@@ -129,15 +129,15 @@ if (Flake > 0.01)
     float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
     float ndv = saturate(dot(normalize(N), normalize(V)));
     float sparkle = pow(h1, 16.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.5 * h2);
-    colorMul += Flake * sparkle * 0.28;
-    roughDelta -= Flake * sparkle * 0.04;
+    colorMul += Flake * sparkle * 0.09;
+    roughDelta -= Flake * sparkle * 0.012;
 
     // Ultra-subtle ~1.8 cm clearcoat micro-orange-peel ripple (keeps sky reflections glassy)
     float2 pPeel = uvXY * blend.z + uvXZ * blend.y + uvYZ * blend.x;
     float p1 = sin(pPeel.x * 3.4 + cos(pPeel.y * 2.9));
     float p2 = cos(pPeel.y * 3.7 - sin(pPeel.x * 2.6));
-    nx += Flake * p1 * 0.0055;
-    ny += Flake * p2 * 0.0055;
+    nx += Flake * p1 * 0.0014;
+    ny += Flake * p2 * 0.0014;
 }
 
 // 2. Triplanar 2x2 twill woven carbon fiber (~0.60 cm per tow, 2.4 cm repeat)
@@ -232,7 +232,7 @@ output(specular, "SPECULAR")
 # Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation
 base_rough = custom(
     -380, -200, "Dual-lobe base roughness", """
-float paintBase = clamp(Rough * 1.25, 0.20, 0.34);
+float paintBase = clamp(Rough * 1.12, 0.132, 0.34);
 float r = lerp(Rough, paintBase, Coat * 0.85 * saturate(1.0 - max(0.0, Metal - 0.72) * 3.5));
 return clamp(r + Detail.y, 0.05, 0.96);
 """,
@@ -254,7 +254,7 @@ output(coat, "CUSTOM_DATA0")
 # Crisp glossy clear-coat roughness on paint/piano-black/carbon; softer on satin trims
 coat_rough = custom(
     -380, -20, "Adaptive clear coat roughness",
-    "return clamp(lerp(0.16, CoatRough, Coat) + Carbon * 0.035, 0.015, 0.35);",
+    "return clamp(lerp(0.16, CoatRough, smoothstep(0.1,0.95,Coat)) + Carbon * 0.035, 0.015, 0.35);",
     1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave,
 )
 output(coat_rough, "CUSTOM_DATA1")

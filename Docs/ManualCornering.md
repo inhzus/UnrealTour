@@ -29,6 +29,8 @@ Owner reports frequent wall strikes. The retained 39568 log records -fullscreen 
 17|Club R|5430–5510|Immediate opposite
 18|Club R|5515–5725|Accelerate across wrap
 
+See [combined contact and cornering results](ContactAndCornering.md) for the rerun with Chaos substeps.
+
 ## Release gates
 
 Before and after, inject only simulated device demands into the manual mapping in isolated NullRHI. Require two consecutive timed laps per control at achievable pace, all 18 turns, positive oriented chassis edge margin, four supports, no cuts, impacts or resets. Test 30/60/120 and reduced grip. Track failure cases separately, including intentional wall contact, steering pulses and late braking. Require a real manual Armco event independent of AI. Compare peak steering, yaw, slip, entry speed, brake onset and path error. Require zero torque on release or brake overlap, shorter reversal delay without lost full lock, no regression in Check.cmd, uncapped racing AI or TestUltra. Never count a scripted lap as human acceptance. Retain local bounded diagnostics to replace guesses on the next drive.

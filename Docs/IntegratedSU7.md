@@ -1,5 +1,7 @@
 # SU7 Ultra at Silverstone
 
+This is the pre-substep baseline. See [the combined contact and cornering report](ContactAndCornering.md) for the follow-up C4 results and manual controls.
+
 Win64 Development Editor, UE 5.9, 21 December 2026. These measurements use the revised [shaft map](UltraCalibration.md) at `d3a8e29` and combined code at `88b6644`. Local captures, WAVs, logs and telemetry are linked from `Saved/UltraFinal/index.html`. The earlier audio-only and pre-calibration runs are in `Saved/AudioIntegration` and `Saved/UltraIntegration`.
 
 ## Driving and sound

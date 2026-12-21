@@ -20,7 +20,7 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
   - An invalid lap, fall or stall shows `RECOVERING`. The racing driver continues without a teleport. If stuck, exit and relaunch.
   - Optional extra flags can be passed to `DriveAI.cmd` from a terminal, for example `DriveAI.cmd -TourCap=120`.
 
-For a level 10 km test strip use `.\Play.cmd -TourStraight`. For the earlier driving model use `-TourLegacy`. The bounded benchmark still selects its original driver unless you pass `-TourAI` directly. See the [combined verification notes](Docs/IntegratedSU7.md) for wheel contact checks and known limits during frame stalls.
+For a level 10 km test strip use `.\Play.cmd -TourStraight`. For the earlier driving model use `-TourLegacy`. The bounded benchmark still selects its original driver unless you pass `-TourAI` directly. See the [combined steering and wheel tests](Docs/ContactAndCornering.md) for the current results and limits during frame stalls.
 
 ## Driving sound
 

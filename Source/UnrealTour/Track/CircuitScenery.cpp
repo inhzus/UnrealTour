@@ -1,4 +1,6 @@
 #include "CircuitScenery.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 
 namespace TourCircuit
@@ -48,32 +50,63 @@ double FacilityGap(const FVector& P)
 
 bool Reserved(const FVector& P) { return FacilityGap(P)<0; }
 
-// Reuse the four atlas species. The three facing planes have independent
-// silhouettes and outward-bent normals, with darker lower sprays.
-void Canopy(FBatch& Leaves, FBatch& Bark, FRandomStream& Rand, FVector Root,
-            double Height, bool Pine, bool Distant=false)
+// One Nanite instance batch per species. All transforms are relative to the
+// render mesh. No vegetation participates in collision or suspension traces.
+struct FRoadside
 {
-    const bool Shrub=Height<350;
+    TArray<FTransform> Firs, Maples, Shrubs;
+    FRandomStream Variation{8349};
+
+    void Plant(const FVector& Root, double Height, bool Pine)
+    {
+        const bool Bush=Height<350.;
+        const double Scale=Height/1000.;
+        const double Width=Scale*Variation.FRandRange(.78,1.17);
+        const FRotator Rotation(0,Variation.FRandRange(-180.,180.),0);
+        auto& Instances=Bush ? Shrubs : Pine ? Firs : Maples;
+        Instances.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+    }
+
+    void Publish(UProceduralMeshComponent* Parent) const
+    {
+        auto Batch=[Parent](const TCHAR* Path,const TArray<FTransform>& Transforms)
+        {
+            UStaticMesh* Asset=LoadObject<UStaticMesh>(nullptr,Path);
+            if (!ensure(Asset) || Transforms.IsEmpty()) return;
+            auto* Component=NewObject<UInstancedStaticMeshComponent>(Parent->GetOwner());
+            Component->SetMobility(EComponentMobility::Static);
+            Component->SetupAttachment(Parent);
+            Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Component->SetGenerateOverlapEvents(false);
+            Component->SetCanEverAffectNavigation(false);
+            Component->SetStaticMesh(Asset);
+            Component->AddInstances(Transforms,false,false,false);
+            Component->RegisterComponent();
+        };
+        Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"),Firs);
+        Batch(TEXT("/Game/Track/SM_ValleyMaple.SM_ValleyMaple"),Maples);
+        Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"),Shrubs);
+        UE_LOG(LogTemp,Display,TEXT("TOUR roadside fir=%d maple=%d shrub=%d"),Firs.Num(),Maples.Num(),Shrubs.Num());
+    }
+};
+
+// Crossed atlas silhouettes for the distant forest only.
+void Canopy(FBatch& Leaves, FRandomStream& Rand, FVector Root, double Height, bool Pine)
+{
     const double Yaw=Rand.FRand()*Tau;
-    const double Width=Height*(Shrub ? 1.55 : Pine ? Rand.FRandRange(.43,.71) : Rand.FRandRange(.78,1.12));
+    const double Width=Height*(Pine ? Rand.FRandRange(.43,.71) : Rand.FRandRange(.78,1.12));
     const FVector Lean=Out(Yaw)*Height*Rand.FRandRange(-.045,.045);
     const float Shade=Rand.FRandRange(.69f,1.f);
     const FLinearColor Tone=FLinearColor(Rand.FRandRange(.64f,1.f),1.f,Rand.FRandRange(.72f,1.f))*Shade;
-    const int32 Cards=Distant || Shrub ? 2 : 3;
-    if (!Shrub && !Distant)
-        Bark.Beam(Root-Vertical*56,Root+(Vertical*Height+Lean)*.46,
-            Height*.016,FLinearColor(.084f,.052f,.032f)*Shade);
+    constexpr int32 Cards=2;
     for (int32 J=0; J<Cards; ++J)
     {
         const FVector Axis=Out(Yaw+J*UE_DOUBLE_PI/Cards);
         const FVector Half=Axis*Width*Rand.FRandRange(.43,.55);
-        // Stagger the side sprays around one leader. A slight twist keeps
-        // the planes from disappearing edge-on as the camera passes.
         const FVector Crown=Vertical*(Height*(J ? Rand.FRandRange(.77f,.97f) : 1.))+Lean;
-        const FVector Top=Distant || Shrub ? Half : Half.RotateAngleAxis(J%2 ? -11. : 11.,Vertical)*(Pine ? .84 : .97);
-        const FVector P=Root-Vertical*(Height*(Shrub ? .23 : .047));
+        const FVector P=Root-Vertical*(Height*.047);
         const int32 K=Leaves.Points.Num();
-        Leaves.Quad(P-Half,P+Half,P+Top+Crown,P-Top+Crown,Tone);
+        Leaves.Quad(P-Half,P+Half,P+Half+Crown,P-Half+Crown,Tone);
         double U=Rand.FRand()<.5f ? .004 : .504;
         double R=U+.492;
         if (J%2) Swap(U,R);
@@ -131,7 +164,7 @@ struct FValley
         }
     }
 
-    void Build(const FLayout& Course, FBatch& Trees, FBatch& Trunks)
+    void Build(const FLayout& Course, FBatch& Trees, FRoadside& Wood)
     {
         Stamp(Course);
         // The original shelterbelts are crossed atlas quads. Keep the belts
@@ -174,8 +207,8 @@ struct FValley
             if (FMath::Max(FMath::Max(A.Z,B.Z),FMath::Max(P.Z,C.Z))<-5.) continue;
             Hills.Indices.Append({K-Size-1,K-1,K,K-Size-1,K,K-Size});
             if (Bedrock[K] || Gap<1320 || R>100000 || P.Z>13000) continue;
-            const bool Distant=Gap>5800;
-            const double Density=R>65000 ? .88 : Distant ? .19 : .47;
+            const bool Distant=Gap>4800;
+            const double Density=R>65000 ? .88 : Distant ? .19 : .31;
             if (Rand.FRand()>Density+.26*Rock+.18*Fold) continue;
             const double U=Rand.FRandRange(.05,.95), V=Rand.FRandRange(.05,.95);
             // Follow exactly the same diagonal as the rendered triangle.
@@ -188,7 +221,13 @@ struct FValley
             Root.Z=FMath::Max(Root.Z,-5.);
             const bool Pine=Rand.FRand()<.68+Fold*.26;
             const double H=Rand.FRandRange(1040,2550)*(Pine ? 1. : .69);
-            Canopy(Trees,Trunks,Rand,Root,H,Pine,Distant);
+            // Continue the bend-three clearing up the sunward side of the hill.
+            const FVector GapToBend=Root-Course.At(285);
+            const FVector TowardsSun(-.695,.719,0);
+            if ((GapToBend|TowardsSun)>0 && (GapToBend|TowardsSun)<5900 &&
+                FMath::Abs((GapToBend^TowardsSun).Z)<1450) continue;
+            if (Distant) Canopy(Trees,Rand,Root,H,Pine);
+            else Wood.Plant(Root,H,Pine);
         }
         for (int32 Y=-Extent; Y<=Extent; ++Y)
         for (int32 X=-Extent; X<=Extent; ++X)
@@ -366,7 +405,7 @@ void Gallery(const FLayout& Course, FBatch& Concrete, FBatch& Metal, FBatch& Pai
     }
 }
 
-void Verges(const FLayout& Course, FBatch& Trees, FBatch& Trunks)
+void Verges(const FLayout& Course, FRoadside& Wood)
 {
     FRandomStream Rand(51735);
     for (int32 Side : {0,1})
@@ -382,21 +421,20 @@ void Verges(const FLayout& Course, FBatch& Trees, FBatch& Trunks)
         bool InCut=false;
         for (const FCut& Cut : Cuts)
             InCut|=Cut.Side==Side && I>=Cut.Start && I<=Cut.End;
-        if (!InCut && I%3==0 && Grove>-.54)
+        // Open a break in the tall trees opposite the cut on bend three.
+        const bool Clearing=Side==1 && I>=268 && I<=294;
+        if (!InCut && !Clearing && I%3==0 && Grove>-.54)
         {
             const FVector Root=P+Away*Rand.FRandRange(453,740);
             if (!Reserved(Root))
             {
                 const bool Pine=Rand.FRand()<.63;
-                Canopy(Trees,Trunks,Rand,Root,Rand.FRandRange(1650,3090)*(Pine ? 1. : .75),Pine);
+                Wood.Plant(Root,Rand.FRandRange(1450,2420)*(Pine ? 1. : .70),Pine);
             }
         }
         if (Grove<-.75 || InCut) continue;
-        for (int32 J=0; J<2; ++J)
-        {
-            const FVector Foot=P+Away*Rand.FRandRange(160,435)+Course.Along(I)*Rand.FRandRange(-92,92);
-            Canopy(Trees,Trunks,Rand,Foot,Rand.FRandRange(82,286),false);
-        }
+        const FVector Foot=P+Away*Rand.FRandRange(230,435)+Course.Along(I)*Rand.FRandRange(-92,92);
+        Wood.Plant(Foot,Rand.FRandRange(115,260),false);
     }
 }
 
@@ -454,13 +492,15 @@ void Alpine(const FLayout& Course, UProceduralMeshComponent* Mesh, FBatch& Grove
         Mesh->SetMaterial(Section,LoadObject<UMaterialInterface>(nullptr,Path));
     };
 
-    FBatch Rock, Concrete, Metal, Bark;
+    FBatch Rock, Concrete, Metal;
+    FRoadside Wood;
     {
         FValley Valley;
-        Valley.Build(Course,Groves,Bark);
+        Valley.Build(Course,Groves,Wood);
         Publish(Valley.Hills,8,TEXT("/Game/Track/M_Highlands.M_Highlands"));
     }
-    Verges(Course,Groves,Bark);
+    Verges(Course,Wood);
+    Wood.Publish(Mesh);
     Armco(Course,Metal);
     for (const FCut& Cut : Cuts)
         Cutting(Course,Rock,Concrete,Cut.Start,Cut.End,Cut.Side,Cut.Height);
@@ -469,6 +509,5 @@ void Alpine(const FLayout& Course, UProceduralMeshComponent* Mesh, FBatch& Grove
     Publish(Rock,9,TEXT("/Game/Track/M_Schist.M_Schist"));
     Publish(Concrete,10,TEXT("/Game/Track/M_Formwork.M_Formwork"));
     Publish(Metal,11,TEXT("/Game/Track/M_Armco.M_Armco"));
-    Publish(Bark,12,TEXT("/Game/Track/M_Bark.M_Bark"));
 }
 }

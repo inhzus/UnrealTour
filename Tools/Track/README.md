@@ -6,6 +6,27 @@ references. The editable `Race Control` and `Airfield` collections feed the
 two game assets. Both append to the existing opaque and glass venue sections
 with collision disabled. Blender uses metres with Y reversed from Unreal.
 
+## Rebuild the roadside meshes
+
+The runtime places separate Nanite instance batches for firs, maples and shrubs.
+The batches have collision and navigation disabled. The valley switches to
+crossed atlas planes beyond 48 m from the barrier, and the older outer
+shelterbelts stay at least 48.7 m from the centreline. Neither the spline nor
+the collision mesh depends on these assets.
+
+From the repository root, regenerate the three static meshes and their shared
+material with Blender 5.3 and UE 5.9.
+
+```powershell
+$blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+& $blender -b --factory-startup --python-exit-code 1 -P Tools/Track/BuildRoadside.py
+& $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportRoadside.py"
+```
+
+The intermediate FBX files go in `Saved/Roadside`. UV0 carries per-vertex
+light variation and the material palette index, including a bark tone.
+
 ## Edit the saved scene
 
 Open `SummitCircuit.blend` in Blender 5.3. Edit the two collections above.

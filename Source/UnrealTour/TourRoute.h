@@ -85,7 +85,7 @@ namespace TourDrive
 
     struct FLap
     {
-        double Elapsed=0, Best=0, Last=0, Previous=0, Progress=0;
+        double Elapsed=0, Best=0, Last=0, Previous=0, Progress=0, PreviousDt=0;
         int32 Count=0;
         bool bValid=true;
 
@@ -93,6 +93,7 @@ namespace TourDrive
         {
             Elapsed=0;
             Previous=Station;
+            PreviousDt=0;
             Progress=0;
             bValid=Station==0.;
         }
@@ -109,8 +110,11 @@ namespace TourDrive
             Previous=Station;
             Elapsed+=Dt;
             Progress+=Step;
-            // Reject discontinuities faster than 120 m/s plus projection tolerance.
-            bValid &= bOnTrack && FMath::Abs(Step)<=12000.*Dt+200.;
+            // The pawn samples pose before physics. This displacement belongs
+            // to the previous tick, including the frame after a capture hitch.
+            const double MotionDt=PreviousDt>0. ? PreviousDt : Dt;
+            PreviousDt=Dt;
+            bValid &= bOnTrack && FMath::Abs(Step)<=12000.*MotionDt+200.;
             if (!bForwardCross || Step<=0.) return;
             const double Excess=Dt*FMath::Clamp(Station/Step,0.,1.);
             if (bValid && Progress>=Length-.01)

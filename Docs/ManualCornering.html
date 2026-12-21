@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silverstone • Manual cornering review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#142c33;font:16px/1.55 system-ui,sans-serif}
+main,header div{max-width:1160px;margin:auto;padding:30px clamp(14px,4vw,55px)}header{background:#102d34;color:white;border-top:6px solid #31d399}
+h1{font-size:clamp(34px,5vw,60px);letter-spacing:-.045em;line-height:1.06;margin:.35em 0}
+h2{margin:1.75em 0 .35em;font-size:26px;letter-spacing:-.035em}h3{margin:1.2em 0 0}
+header b{color:#70e4bd;letter-spacing:.1em;font-size:13px}p{max-width:86ch;margin:.5em 0 .9em}small{color:#52686b}
+.scroll{overflow:auto;margin:1em 0;border-radius:7px}table{width:100%;border-collapse:collapse;background:white;font-size:14px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+td,th{padding:8px 11px;border-bottom:1px solid #e7eceb}th{background:#20474e;color:white;font-size:13px}
+td:first-child,th:first-child{text-align:left;font-weight:630}tr:nth-child(even){background:#ecf2ed}
+details{margin:6px 0;background:white;padding:11px 14px;border-radius:6px}summary{cursor:pointer;font-weight:620}
+aside{padding:16px 20px;background:#d9f3e6;border-left:4px solid #177d63;margin:14px 0}
+code{overflow-wrap:anywhere}strong{color:#08644e}nav{display:flex;gap:1em;flex-wrap:wrap}a{color:#17665a}
+@media print{.scroll{overflow:visible}table{font-size:8pt}th,td{padding:3px}details{break-inside:avoid}}
+</style>
+<header><div><b>UNREALTOUR &nbsp; / &nbsp; SILVERSTONE GP &nbsp; / &nbsp; SU7 ULTRA</b>
+<h1>Brake before Abbey</h1>
+<p>A full launch reached 209 km/h just 15 m before turn-in. Even full braking and full lock then led to a wall strike. With advance warning and a half-second scripted reaction, the car entered at 74 km/h and cleared the corner.</p>
+<small style="color:#c1dada">Development · UE 5.9 · 21 December 2026 · Simulated manual controls at 60 Hz, dry track</small>
+</div></header><main>
+<nav><a href="#why">Diagnosis</a><a href="#runs">Laps</a><a href="#stress">Stress tests</a><a href="#map">18 turns</a><a href="#detail">Measurements</a><a href="#verify">Verification</a></nav>
+<aside><b>Driving the fix</b> &nbsp; Use W / RT to accelerate and S / LT to brake. Follow the turn number, direction and target under MANUAL. Brake when the countdown reaches BRAKE. Ease off before turning. Tap A or D for a small correction, hold for more lock or use left stick. Keyboard B toggles advice. Controller B remains inspection. V changes view. R / Y resets.</aside>
+<h2 id="why">What the evidence supports</h2>
+<p><strong>Owner session 39568.</strong> The owner reported frequent wall hits. The retained first log confirms the Play.cmd flags, 3840×2160 primary display, Ultra2025, grip 1.000, 2,435 kg, 5,890.92 m and normal exit. It has no manual telemetry. The startup audio focus warning cannot establish input loss while driving. No session speed, steering, contact frequency, rendered frame rate or device is known.</p>
+<h3>1 &nbsp; Entry speed and missing braking guidance</h3>
+<p>The strongest reproduction is late braking. In the baseline at 60 Hz, braking began at 210.5 m. Speed was still 196.8 km/h at Abbey entry. Following the tightest 61 m centreline radius at that speed takes about 49 m/s² of lateral acceleration. Nominal dry grip gives about 12 m/s². More steering lock cannot close that gap. The original speed readout, map and tire indicators gave no distance to start braking.</p>
+<p>Brake overrides power even with W held. Lifting also removes drive torque immediately, leaving rolling and aero resistance. The brush model allocates lateral force first. At 230 m the late run produced 28.9 kN of braking with 0.71° peak slip. At 270 m it produced 8.5 kN at 5.13°, and by 305 m just 1.7 kN at 6.68°. Leaving asphalt reduces the friction coefficient from 1.22 to 0.50. The open front differential shares the lower traction limit. Independent rear motors use the remaining grip. No change to those forces, braking, damping, suspension, gearing, battery or top speed.</p>
+<p><strong>Advisory only.</strong> For each bend including linked turns and finish wrap, estimate speed from the tightest surveyed radius less inside offset and 56% of the current tire force budget per kg, bounded by the configured dry surface. Reserve 0.60 s including current drive acceleration and plan deceleration at 62% of grip. Rank imminent braking needs ahead of satisfied targets. A warning persists through throttle lift while speed remains above target. This estimate assumes a centreline-like path. A different line, oversteer, changing grip or off-road travel can make it inaccurate. It never writes control inputs.</p>
+<h3>2 &nbsp; Steering transients and analog precision</h3>
+<p>Play.cmd builds Development then runs UnrealEditor with <code>-game -fullscreen -NoSplash -NoLiveCoding</code>. GameOnly reads held A/D, W/S and gamepad axes in the pawn before physics. The engine’s standard left-X axis configuration lists a 25% dead zone. Combining that with the local 11% can suppress inputs up to 33.25% if both apply. The Ultra now reads the raw steering axis and applies 11% once, keeping the progressive curve. A 20% stick command requests about 5.7% lock. Physical controller response is unverified.</p>
+<p>The previous 7/s discrete interpolation gave a 100 ms key pulse 55%, 52.5% and 51.4% of static lock at 30, 60 and 120 Hz. The exact exponential response gives 40.8% at each rate. It reaches over 99% in a one-second hold, centres to 11% of residual lock in 200 ms and crosses zero on full reversal in 53 ms versus roughly 90–100 ms. Opposite keys together cancel. The speed limit on wheel angle stays 33° at rest, 5.24° at 100, 1.49° at 200 and 0.68° at 300 km/h. The racing driver and benchmark still replace demands with their own planning and keep the original filter.</p>
+<h3>3 &nbsp; What the camera and walls can explain</h3>
+<p>The chase camera tracks the latest pose with an intentional yaw lag term up to 7°. Its normal field of view expands from 58° to 72° and stops increasing around 240 km/h, potentially understating closing speed. V offers the hood view. The new cue uses the free area below MANUAL. These are code observations. Human peripheral visibility, focus changes, brief presses between frames, display latency and perceived pace need a rendered drive.</p>
+<p>The same six venue layers publish visible wall triangles and complex Chaos collision. A 0.50 m horizontal slice checked all 2,946 surveyed centre and edge stations. Minimum centre distance was 6.44 m. The nearest right edge had only 0.23 m at about 2,680 m. The left minimum was 4.51 m. This is a local hazard, with no evidence of pervasive invisible walls. This slice cannot exclude every mismatch at other heights. No barriers were moved.</p>
+<h2 id="runs">32 clean scripted laps across both builds</h2>
+<p>Sixteen per build. Each row requires two consecutive valid laps, every turn, four contacts per frame, positive oriented chassis margin, zero hits, cuts or resets. Baseline → revised. Times cover both laps. Error is peak absolute centreline offset. Gap is minimum signed chassis corner margin to surveyed road edge. H / C / R counts hits, centre cuts and mid-run resets. Peak speed is the revised run.</p>
+<div class="scroll"><table><thead><tr><th>Rate · grip</th><th>Input</th><th>2 laps s</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Peak km/h</th><th>H / C / R</th></tr>
+</thead><tbody><tr><td>30 Hz · 1.00</td><td>keys</td><td>541.5 → 542.0</td><td>1.83 → 1.89</td><td>4.22 → 4.40</td><td>7.57 → 7.64</td><td>131.9</td><td>0 / 0 / 0</td></tr>
+<tr><td>30 Hz · 1.00</td><td>pad</td><td>486.3 → 486.3</td><td>0.85 → 0.84</td><td>5.13 → 5.14</td><td>2.76 → 2.61</td><td>151.5</td><td>0 / 0 / 0</td></tr>
+<tr><td>60 Hz · 1.00</td><td>keys</td><td>540.8 → 541.2</td><td>1.24 → 1.60</td><td>4.50 → 4.56</td><td>6.84 → 5.52</td><td>131.8</td><td>0 / 0 / 0</td></tr>
+<tr><td>60 Hz · 1.00</td><td>pad</td><td>486.3 → 486.3</td><td>0.88 → 0.85</td><td>5.14 → 5.15</td><td>2.79 → 2.63</td><td>151.5</td><td>0 / 0 / 0</td></tr>
+<tr><td>120 Hz · 1.00</td><td>keys</td><td>540.6 → 540.8</td><td>1.40 → 1.56</td><td>4.44 → 4.39</td><td>6.36 → 5.86</td><td>131.9</td><td>0 / 0 / 0</td></tr>
+<tr><td>120 Hz · 1.00</td><td>pad</td><td>486.4 → 486.3</td><td>0.89 → 0.85</td><td>5.13 → 5.15</td><td>2.80 → 2.65</td><td>151.5</td><td>0 / 0 / 0</td></tr>
+<tr><td>60 Hz · 0.75</td><td>keys</td><td>613.9 → 613.8</td><td>1.34 → 1.46</td><td>4.34 → 4.56</td><td>8.50 → 6.93</td><td>131.1</td><td>0 / 0 / 0</td></tr>
+<tr><td>60 Hz · 0.75</td><td>pad</td><td>552.3 → 552.3</td><td>0.79 → 0.63</td><td>5.12 → 5.10</td><td>2.47 → 2.40</td><td>151.5</td><td>0 / 0 / 0</td></tr>
+</tbody></table></div>
+<p>The baseline already supported paced laps. Improvements concentrate on tap control and braking information. Some matched cases show slightly higher slip or smaller margin, especially 30 Hz keyboard peak slip. The result does not establish a reduction in human crash frequency.</p>
+<h2 id="stress">Repeatable failure and recovery</h2>
+<p>At 2.5 s the pulse test lifts after a full launch, steers right for 100 ms, releases for 400 ms, then applies 300 ms each of right and left before centring. Negative gap means body overhang even where centre-based lap validation stays green. The recovery trial adds a 0.78 stick disturbance for 300 ms before resuming the driver's feedback. Late means brake from 210 m and full right at 225 m. Straight means no steering and no brake.</p>
+<div class="scroll"><table><thead><tr><th>Rate · grip</th><th>Pulse gap m</th><th>Recovery gap m</th><th>Late hit km/h</th><th>Straight hit km/h</th></tr>
+</thead><tbody><tr><td>30 Hz · 1.00</td><td>-0.49 → 2.45</td><td>4.26 → 4.48</td><td>147.2 → 145.2</td><td>248.1 → 248.1</td></tr>
+<tr><td>60 Hz · 1.00</td><td>-0.61 → 2.35</td><td>4.20 → 4.45</td><td>146.0 → 144.3</td><td>248.2 → 248.2</td></tr>
+<tr><td>120 Hz · 1.00</td><td>-0.65 → 2.31</td><td>4.17 → 4.43</td><td>145.2 → 143.7</td><td>248.2 → 248.2</td></tr>
+<tr><td>60 Hz · 0.75</td><td>0.93 → 3.39</td><td>4.42 → 4.68</td><td>155.5 → 154.2</td><td>237.8 → 237.8</td></tr>
+</tbody></table></div>
+<p>Both deliberate overspeed trials registered one manual Armco incident each per condition per build. At 60 Hz the revised late case hit at world XYZ (394.395, −54.190, 0.645) m after running wide at Abbey. The chassis projected onto the Farm approach. Collision speed is the most recent pre-physics sample. Manual hit events are independent of AI counters. The car still crashes when warnings are ignored.</p>
+<h3>Revised cue trial · full launch to Abbey exit</h3>
+<p>The scripted driver waits half a second after seeing BRAKE, brakes toward the displayed speed and steers with the same analog policy. Require warning before braking, entry within 3 km/h above target, station past 345 m, no contact loss, cut, overhang or hit. Distances start at the grid.</p>
+<div class="scroll"><table><thead><tr><th>Rate · grip</th><th>Warn m</th><th>Brake m</th><th>Target km/h</th><th>Entry km/h</th><th>End m</th><th>Gap m</th></tr>
+</thead><tbody><tr><td>30 Hz · 1.00</td><td>79.7</td><td>104.5</td><td>72.9</td><td>73.9</td><td>491.6</td><td>6.01</td></tr>
+<tr><td>60 Hz · 1.00</td><td>80.1</td><td>104.9</td><td>72.9</td><td>73.9</td><td>492.5</td><td>6.01</td></tr>
+<tr><td>120 Hz · 1.00</td><td>79.9</td><td>105.1</td><td>72.9</td><td>73.9</td><td>492.9</td><td>6.01</td></tr>
+<tr><td>60 Hz · 0.75</td><td>76.5</td><td>96.4</td><td>63.2</td><td>64.2</td><td>416.0</td><td>6.01</td></tr>
+</tbody></table></div>
+<h2 id="map">Corner-by-corner plan and check</h2>
+<p>First revised 60 Hz dry lap. Entry speeds are measured script speeds, never gameplay caps. Left and right are minimum distances from each sampled road edge to the nearest barrier slice in the window.</p>
+<div class="scroll"><table><thead><tr><th>Corner</th><th>Window m</th><th>Watch for</th><th>Keys km/h</th><th>Pad km/h</th><th>Left m</th><th>Right m</th></tr>
+</thead><tbody><tr><td>01 Abbey R</td><td>225–345</td><td>Grid launch and brake timing</td><td>65</td><td>70</td><td>14.7</td><td>2.0</td></tr>
+<tr><td>02 Farm L</td><td>410–580</td><td>Reverse and settle</td><td>93</td><td>101</td><td>41.5</td><td>37.1</td></tr>
+<tr><td>03 Village R</td><td>720–822</td><td>Brake before tight entry</td><td>39</td><td>44</td><td>21.4</td><td>29.0</td></tr>
+<tr><td>04 Loop L</td><td>865–975</td><td>Low speed lock</td><td>37</td><td>42</td><td>38.5</td><td>22.3</td></tr>
+<tr><td>05 Aintree L</td><td>1030–1180</td><td>Power exit</td><td>48</td><td>53</td><td>24.5</td><td>35.6</td></tr>
+<tr><td>06 Brooklands L</td><td>1760–1940</td><td>Long straight braking</td><td>50</td><td>54</td><td>23.4</td><td>11.8</td></tr>
+<tr><td>07 Luffield R</td><td>1975–2205</td><td>Sustained lock</td><td>59</td><td>64</td><td>12.6</td><td>19.9</td></tr>
+<tr><td>08 Woodcote R</td><td>2210–2530</td><td>Unwind</td><td>66</td><td>74</td><td>11.4</td><td>0.3</td></tr>
+<tr><td>09 Copse R</td><td>2850–3080</td><td>Fast approach</td><td>70</td><td>78</td><td>12.3</td><td>0.6</td></tr>
+<tr><td>10 Maggotts L</td><td>3410–3530</td><td>Set up chain</td><td>97</td><td>107</td><td>8.4</td><td>22.8</td></tr>
+<tr><td>11 Maggotts R</td><td>3535–3650</td><td>First reversal</td><td>61</td><td>68</td><td>9.0</td><td>23.8</td></tr>
+<tr><td>12 Becketts L</td><td>3680–3820</td><td>Brake and change direction</td><td>74</td><td>80</td><td>37.0</td><td>21.9</td></tr>
+<tr><td>13 Becketts R</td><td>3830–3980</td><td>Second reversal</td><td>69</td><td>75</td><td>37.8</td><td>52.7</td></tr>
+<tr><td>14 Chapel L</td><td>4000–4150</td><td>Traction on exit</td><td>87</td><td>94</td><td>7.1</td><td>21.8</td></tr>
+<tr><td>15 Stowe R</td><td>4800–5060</td><td>Hangar approach</td><td>74</td><td>82</td><td>19.4</td><td>21.4</td></tr>
+<tr><td>16 Vale L</td><td>5355–5425</td><td>Hard braking</td><td>37</td><td>41</td><td>43.4</td><td>28.7</td></tr>
+<tr><td>17 Club R</td><td>5430–5510</td><td>Immediate opposite</td><td>43</td><td>49</td><td>24.2</td><td>36.9</td></tr>
+<tr><td>18 Club R</td><td>5515–5725</td><td>Accelerate across wrap</td><td>60</td><td>60</td><td>17.2</td><td>3.7</td></tr>
+</tbody></table></div>
+<h2 id="detail">All paired lap measurements</h2>
+<p>Baseline → revised. Brake m is the first demand above 3% since the previous window ended, including carried braking. A dash means no such sample. Cmd and Front are peak absolute normalized demand and actual front angle in the window. Error, slip and yaw rate are peak magnitudes. Gap is the minimum. All windows have zero hits, cuts and resets.</p>
+<details><summary>30 Hz · 1.00 · keys · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>64.8 → 64.8</td><td>123 → 123</td><td>1.00 → 1.00</td><td>7.35 → 5.53</td><td>1.02 → 1.18</td><td>5.51 → 5.33</td><td>4.76 → 3.41</td><td>28.6 → 21.7</td></tr>
+<tr><td>2 Farm L</td><td>91.4 → 91.4</td><td>378 → 378</td><td>1.00 → 1.00</td><td>3.93 → 3.16</td><td>1.15 → 1.16</td><td>5.21 → 5.22</td><td>3.15 → 2.85</td><td>18.1 → 16.5</td></tr>
+<tr><td>3 Village R</td><td>40.7 → 38.2</td><td>581 → 613</td><td>1.00 → 1.00</td><td>13.96 → 13.17</td><td>0.72 → 1.17</td><td>6.31 → 5.94</td><td>7.14 → 7.12</td><td>36.2 → 38.0</td></tr>
+<tr><td>4 Loop L</td><td>38.4 → 38.0</td><td>835 → 834</td><td>1.00 → 1.00</td><td>14.53 → 13.99</td><td>1.21 → 1.01</td><td>5.22 → 5.42</td><td>7.18 → 7.58</td><td>36.3 → 38.9</td></tr>
+<tr><td>5 Aintree L</td><td>47.5 → 46.8</td><td>997 → 994</td><td>1.00 → 1.00</td><td>10.29 → 7.83</td><td>0.86 → 0.87</td><td>5.50 → 5.49</td><td>5.85 → 4.92</td><td>31.4 → 25.0</td></tr>
+<tr><td>6 Brooklands L</td><td>48.1 → 48.5</td><td>1646 → 1238</td><td>1.00 → 1.00</td><td>11.27 → 7.66</td><td>0.78 → 1.03</td><td>5.41 → 5.23</td><td>6.40 → 4.73</td><td>35.4 → 25.3</td></tr>
+<tr><td>7 Luffield R</td><td>57.8 → 58.3</td><td>1955 → 1954</td><td>1.00 → 1.00</td><td>8.33 → 6.26</td><td>1.04 → 0.98</td><td>5.25 → 5.33</td><td>5.00 → 3.79</td><td>29.8 → 23.9</td></tr>
+<tr><td>8 Woodcote R</td><td>68.9 → 66.5</td><td>2282 → 2205</td><td>1.00 → 1.00</td><td>4.86 → 2.71</td><td>1.44 → 1.17</td><td>4.67 → 4.92</td><td>3.86 → 2.77</td><td>17.1 → 16.6</td></tr>
+<tr><td>9 Copse R</td><td>71.4 → 69.8</td><td>2752 → 2756</td><td>1.00 → 1.00</td><td>5.96 → 4.74</td><td>0.94 → 1.06</td><td>4.68 → 4.61</td><td>4.21 → 3.22</td><td>22.8 → 20.0</td></tr>
+<tr><td>10 Maggotts L</td><td>98.0 → 96.1</td><td>3346 → 3353</td><td>1.00 → 1.00</td><td>4.86 → 3.99</td><td>1.10 → 0.82</td><td>5.17 → 5.37</td><td>3.40 → 2.92</td><td>21.3 → 16.7</td></tr>
+<tr><td>11 Maggotts R</td><td>62.9 → 61.3</td><td>– → –</td><td>1.00 → 1.00</td><td>8.27 → 5.72</td><td>1.06 → 0.96</td><td>5.05 → 5.18</td><td>5.25 → 3.65</td><td>29.4 → 23.2</td></tr>
+<tr><td>12 Becketts L</td><td>73.6 → 71.8</td><td>3662 → 3664</td><td>1.00 → 1.00</td><td>6.10 → 4.54</td><td>1.08 → 0.92</td><td>5.47 → 5.67</td><td>4.29 → 3.17</td><td>25.3 → 19.5</td></tr>
+<tr><td>13 Becketts R</td><td>69.6 → 68.9</td><td>3820 → 3873</td><td>1.00 → 1.00</td><td>6.57 → 5.03</td><td>1.09 → 0.94</td><td>5.07 → 5.33</td><td>4.69 → 3.29</td><td>26.3 → 20.8</td></tr>
+<tr><td>14 Chapel L</td><td>85.9 → 86.2</td><td>– → 3996</td><td>1.00 → 1.00</td><td>4.34 → 3.49</td><td>1.18 → 1.18</td><td>5.35 → 5.41</td><td>3.32 → 2.94</td><td>19.1 → 17.5</td></tr>
+<tr><td>15 Stowe R</td><td>72.8 → 74.5</td><td>4711 → 4708</td><td>1.00 → 1.00</td><td>5.88 → 4.42</td><td>1.18 → 1.00</td><td>5.08 → 5.29</td><td>4.23 → 3.32</td><td>24.9 → 21.0</td></tr>
+<tr><td>16 Vale L</td><td>37.6 → 37.5</td><td>5230 → 5231</td><td>1.00 → 1.00</td><td>14.26 → 14.56</td><td>0.76 → 1.09</td><td>5.41 → 5.07</td><td>7.32 → 7.26</td><td>36.3 → 39.1</td></tr>
+<tr><td>17 Club R</td><td>44.8 → 43.6</td><td>– → 5495</td><td>1.00 → 1.00</td><td>12.01 → 11.72</td><td>0.70 → 1.09</td><td>5.43 → 5.21</td><td>6.62 → 5.76</td><td>33.7 → 35.6</td></tr>
+<tr><td>18 Club R</td><td>57.4 → 54.8</td><td>– → –</td><td>1.00 → 1.00</td><td>6.99 → 5.20</td><td>0.95 → 0.82</td><td>5.37 → 5.47</td><td>4.53 → 3.60</td><td>26.7 → 20.9</td></tr>
+</tbody></table></div></details>
+<details><summary>30 Hz · 1.00 · keys · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>63.0 → 63.5</td><td>122 → 119</td><td>1.00 → 1.00</td><td>7.29 → 5.52</td><td>0.91 → 0.98</td><td>5.59 → 5.46</td><td>4.61 → 3.59</td><td>27.3 → 22.7</td></tr>
+<tr><td>2 Farm L</td><td>92.1 → 91.0</td><td>377 → 380</td><td>1.00 → 1.00</td><td>4.07 → 3.13</td><td>1.25 → 1.00</td><td>5.06 → 5.32</td><td>3.66 → 2.86</td><td>20.8 → 17.0</td></tr>
+<tr><td>3 Village R</td><td>39.2 → 38.2</td><td>612 → 606</td><td>1.00 → 1.00</td><td>13.97 → 13.58</td><td>0.84 → 1.21</td><td>6.37 → 5.91</td><td>7.10 → 5.87</td><td>36.6 → 39.2</td></tr>
+<tr><td>4 Loop L</td><td>37.5 → 37.5</td><td>833 → 833</td><td>1.00 → 1.00</td><td>14.62 → 14.36</td><td>1.26 → 1.20</td><td>5.18 → 5.23</td><td>7.36 → 7.64</td><td>36.5 → 39.1</td></tr>
+<tr><td>5 Aintree L</td><td>46.0 → 47.4</td><td>996 → 994</td><td>1.00 → 1.00</td><td>10.60 → 7.65</td><td>0.71 → 1.06</td><td>5.61 → 5.30</td><td>5.82 → 4.94</td><td>31.8 → 24.7</td></tr>
+<tr><td>6 Brooklands L</td><td>49.4 → 50.0</td><td>1641 → 1644</td><td>1.00 → 1.00</td><td>10.19 → 7.65</td><td>0.88 → 0.62</td><td>5.40 → 5.79</td><td>5.54 → 4.88</td><td>31.3 → 25.3</td></tr>
+<tr><td>7 Luffield R</td><td>57.1 → 59.2</td><td>1952 → 1954</td><td>1.00 → 1.00</td><td>8.28 → 6.27</td><td>1.04 → 0.99</td><td>5.26 → 5.32</td><td>5.14 → 3.79</td><td>29.2 → 24.0</td></tr>
+<tr><td>8 Woodcote R</td><td>66.8 → 66.1</td><td>2260 → 2231</td><td>1.00 → 1.00</td><td>4.93 → 2.71</td><td>0.99 → 1.12</td><td>5.13 → 4.98</td><td>3.91 → 2.65</td><td>16.7 → 15.1</td></tr>
+<tr><td>9 Copse R</td><td>71.0 → 71.3</td><td>2755 → 2753</td><td>1.00 → 1.00</td><td>6.04 → 4.69</td><td>0.84 → 0.98</td><td>4.88 → 4.96</td><td>4.32 → 3.41</td><td>25.0 → 21.0</td></tr>
+<tr><td>10 Maggotts L</td><td>98.7 → 97.3</td><td>3349 → 3350</td><td>1.00 → 1.00</td><td>5.46 → 4.23</td><td>0.84 → 0.97</td><td>5.45 → 5.25</td><td>3.56 → 2.94</td><td>21.6 → 17.2</td></tr>
+<tr><td>11 Maggotts R</td><td>60.7 → 62.1</td><td>3546 → –</td><td>1.00 → 1.00</td><td>8.27 → 6.49</td><td>1.16 → 0.80</td><td>4.98 → 5.33</td><td>5.31 → 3.85</td><td>29.5 → 24.3</td></tr>
+<tr><td>12 Becketts L</td><td>72.6 → 72.4</td><td>3662 → 3662</td><td>1.00 → 1.00</td><td>6.07 → 4.56</td><td>1.14 → 1.02</td><td>5.54 → 5.43</td><td>4.28 → 3.17</td><td>25.2 → 19.6</td></tr>
+<tr><td>13 Becketts R</td><td>67.5 → 66.7</td><td>3820 → 3820</td><td>1.00 → 1.00</td><td>6.72 → 5.04</td><td>1.15 → 1.11</td><td>5.07 → 5.27</td><td>4.68 → 3.40</td><td>26.3 → 20.7</td></tr>
+<tr><td>14 Chapel L</td><td>84.9 → 87.3</td><td>4016 → 3993</td><td>1.00 → 1.00</td><td>4.62 → 3.50</td><td>1.22 → 0.96</td><td>5.34 → 5.61</td><td>3.83 → 3.08</td><td>22.3 → 19.0</td></tr>
+<tr><td>15 Stowe R</td><td>73.2 → 74.2</td><td>4712 → 4707</td><td>1.00 → 1.00</td><td>5.82 → 4.42</td><td>1.16 → 1.06</td><td>5.12 → 5.21</td><td>4.21 → 3.14</td><td>24.8 → 19.3</td></tr>
+<tr><td>16 Vale L</td><td>34.9 → 36.8</td><td>5230 → 5233</td><td>1.00 → 1.00</td><td>14.30 → 14.46</td><td>0.94 → 1.30</td><td>5.32 → 4.96</td><td>7.33 → 7.32</td><td>36.3 → 39.0</td></tr>
+<tr><td>17 Club R</td><td>45.1 → 44.1</td><td>– → –</td><td>1.00 → 1.00</td><td>12.19 → 11.72</td><td>0.65 → 1.10</td><td>5.59 → 5.21</td><td>7.57 → 5.59</td><td>34.6 → 35.6</td></tr>
+<tr><td>18 Club R</td><td>56.2 → 56.8</td><td>5616 → 5701</td><td>1.00 → 1.00</td><td>6.90 → 5.15</td><td>1.29 → 1.10</td><td>5.06 → 5.23</td><td>5.09 → 3.30</td><td>26.6 → 20.7</td></tr>
+</tbody></table></div></details>
+<details><summary>30 Hz · 1.00 · pad · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>70.1 → 70.1</td><td>87 → 87</td><td>0.35 → 0.35</td><td>3.20 → 3.17</td><td>0.15 → 0.17</td><td>6.24 → 6.20</td><td>1.79 → 1.77</td><td>18.9 → 18.8</td></tr>
+<tr><td>2 Farm L</td><td>101.1 → 101.1</td><td>380 → 380</td><td>0.31 → 0.30</td><td>1.60 → 1.57</td><td>0.35 → 0.32</td><td>6.02 → 6.05</td><td>1.68 → 1.64</td><td>13.0 → 12.7</td></tr>
+<tr><td>3 Village R</td><td>44.2 → 44.2</td><td>608 → 609</td><td>0.49 → 0.49</td><td>7.96 → 7.96</td><td>0.24 → 0.26</td><td>6.97 → 6.98</td><td>2.13 → 2.13</td><td>30.9 → 30.9</td></tr>
+<tr><td>4 Loop L</td><td>41.7 → 41.7</td><td>834 → 834</td><td>0.52 → 0.52</td><td>8.96 → 8.96</td><td>0.28 → 0.30</td><td>6.41 → 6.39</td><td>2.21 → 2.21</td><td>32.9 → 32.9</td></tr>
+<tr><td>5 Aintree L</td><td>52.7 → 52.7</td><td>995 → 995</td><td>0.42 → 0.41</td><td>5.52 → 5.44</td><td>0.23 → 0.26</td><td>6.11 → 6.11</td><td>1.92 → 1.88</td><td>25.1 → 24.8</td></tr>
+<tr><td>6 Brooklands L</td><td>54.2 → 54.3</td><td>1598 → 1598</td><td>0.41 → 0.41</td><td>5.27 → 5.22</td><td>0.21 → 0.22</td><td>6.13 → 6.13</td><td>1.93 → 1.90</td><td>24.8 → 24.5</td></tr>
+<tr><td>7 Luffield R</td><td>64.0 → 64.0</td><td>1954 → 1954</td><td>0.35 → 0.35</td><td>3.68 → 3.68</td><td>0.27 → 0.31</td><td>6.12 → 6.09</td><td>1.75 → 1.75</td><td>20.2 → 20.2</td></tr>
+<tr><td>8 Woodcote R</td><td>73.5 → 73.5</td><td>– → –</td><td>0.30 → 0.29</td><td>1.34 → 1.31</td><td>0.40 → 0.36</td><td>5.60 → 5.57</td><td>1.61 → 1.57</td><td>11.6 → 11.4</td></tr>
+<tr><td>9 Copse R</td><td>77.7 → 77.7</td><td>2713 → 2714</td><td>0.30 → 0.29</td><td>2.29 → 2.29</td><td>0.14 → 0.14</td><td>5.13 → 5.20</td><td>1.48 → 1.48</td><td>15.0 → 15.0</td></tr>
+<tr><td>10 Maggotts L</td><td>107.3 → 107.3</td><td>3314 → 3314</td><td>0.31 → 0.30</td><td>1.47 → 1.43</td><td>0.52 → 0.43</td><td>5.82 → 5.89</td><td>2.76 → 2.61</td><td>17.5 → 16.8</td></tr>
+<tr><td>11 Maggotts R</td><td>68.3 → 68.5</td><td>3530 → –</td><td>0.35 → 0.35</td><td>3.34 → 3.32</td><td>0.14 → 0.18</td><td>6.04 → 6.04</td><td>1.79 → 1.78</td><td>19.3 → 19.3</td></tr>
+<tr><td>12 Becketts L</td><td>80.1 → 80.0</td><td>3665 → 3665</td><td>0.32 → 0.32</td><td>2.43 → 2.42</td><td>0.18 → 0.17</td><td>6.37 → 6.36</td><td>1.72 → 1.71</td><td>16.3 → 16.2</td></tr>
+<tr><td>13 Becketts R</td><td>75.1 → 75.1</td><td>3821 → 3821</td><td>0.33 → 0.33</td><td>2.76 → 2.74</td><td>0.14 → 0.16</td><td>6.10 → 6.09</td><td>1.74 → 1.73</td><td>17.4 → 17.3</td></tr>
+<tr><td>14 Chapel L</td><td>94.4 → 94.4</td><td>– → –</td><td>0.31 → 0.31</td><td>1.77 → 1.77</td><td>0.30 → 0.29</td><td>6.21 → 6.22</td><td>1.68 → 1.68</td><td>13.7 → 13.7</td></tr>
+<tr><td>15 Stowe R</td><td>81.8 → 81.8</td><td>4669 → 4669</td><td>0.30 → 0.30</td><td>2.20 → 2.20</td><td>0.14 → 0.16</td><td>6.05 → 6.06</td><td>1.59 → 1.59</td><td>15.0 → 15.0</td></tr>
+<tr><td>16 Vale L</td><td>40.7 → 40.6</td><td>5186 → 5186</td><td>0.55 → 0.54</td><td>9.65 → 9.57</td><td>0.33 → 0.37</td><td>6.06 → 6.07</td><td>2.35 → 2.32</td><td>34.6 → 34.3</td></tr>
+<tr><td>17 Club R</td><td>48.6 → 48.6</td><td>– → –</td><td>0.44 → 0.44</td><td>6.34 → 6.32</td><td>0.23 → 0.26</td><td>6.00 → 5.97</td><td>2.02 → 2.01</td><td>27.5 → 27.4</td></tr>
+<tr><td>18 Club R</td><td>60.4 → 60.4</td><td>– → –</td><td>0.33 → 0.33</td><td>2.92 → 2.89</td><td>0.15 → 0.15</td><td>6.08 → 6.09</td><td>1.71 → 1.69</td><td>17.8 → 17.7</td></tr>
+</tbody></table></div></details>
+<details><summary>30 Hz · 1.00 · pad · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>70.1 → 70.0</td><td>78 → 78</td><td>0.35 → 0.35</td><td>3.19 → 3.18</td><td>0.14 → 0.17</td><td>6.19 → 6.17</td><td>1.79 → 1.77</td><td>18.9 → 18.8</td></tr>
+<tr><td>2 Farm L</td><td>101.0 → 101.0</td><td>380 → 380</td><td>0.31 → 0.30</td><td>1.60 → 1.57</td><td>0.35 → 0.32</td><td>6.02 → 6.05</td><td>1.68 → 1.64</td><td>13.0 → 12.7</td></tr>
+<tr><td>3 Village R</td><td>44.1 → 44.1</td><td>606 → 606</td><td>0.49 → 0.49</td><td>7.97 → 7.96</td><td>0.23 → 0.26</td><td>6.97 → 6.98</td><td>2.13 → 2.13</td><td>30.9 → 30.9</td></tr>
+<tr><td>4 Loop L</td><td>41.7 → 41.7</td><td>834 → 834</td><td>0.52 → 0.52</td><td>8.96 → 8.96</td><td>0.27 → 0.29</td><td>6.41 → 6.39</td><td>2.21 → 2.21</td><td>32.9 → 32.9</td></tr>
+<tr><td>5 Aintree L</td><td>52.7 → 52.7</td><td>995 → 995</td><td>0.42 → 0.41</td><td>5.52 → 5.44</td><td>0.23 → 0.26</td><td>6.11 → 6.11</td><td>1.92 → 1.88</td><td>25.1 → 24.8</td></tr>
+<tr><td>6 Brooklands L</td><td>54.3 → 54.3</td><td>1598 → 1598</td><td>0.41 → 0.41</td><td>5.27 → 5.22</td><td>0.21 → 0.22</td><td>6.14 → 6.13</td><td>1.93 → 1.90</td><td>24.8 → 24.5</td></tr>
+<tr><td>7 Luffield R</td><td>64.0 → 64.0</td><td>1954 → 1954</td><td>0.35 → 0.35</td><td>3.68 → 3.68</td><td>0.27 → 0.30</td><td>6.12 → 6.09</td><td>1.75 → 1.75</td><td>20.2 → 20.2</td></tr>
+<tr><td>8 Woodcote R</td><td>73.5 → 73.5</td><td>– → –</td><td>0.30 → 0.29</td><td>1.34 → 1.31</td><td>0.40 → 0.36</td><td>5.60 → 5.57</td><td>1.61 → 1.57</td><td>11.6 → 11.4</td></tr>
+<tr><td>9 Copse R</td><td>77.7 → 77.7</td><td>2713 → 2714</td><td>0.30 → 0.29</td><td>2.29 → 2.29</td><td>0.14 → 0.14</td><td>5.13 → 5.20</td><td>1.48 → 1.48</td><td>15.0 → 15.0</td></tr>
+<tr><td>10 Maggotts L</td><td>107.3 → 107.2</td><td>3314 → 3314</td><td>0.31 → 0.30</td><td>1.47 → 1.43</td><td>0.52 → 0.43</td><td>5.82 → 5.89</td><td>2.76 → 2.61</td><td>17.5 → 16.8</td></tr>
+<tr><td>11 Maggotts R</td><td>68.5 → 68.5</td><td>– → –</td><td>0.35 → 0.35</td><td>3.34 → 3.32</td><td>0.14 → 0.18</td><td>6.04 → 6.04</td><td>1.79 → 1.78</td><td>19.3 → 19.2</td></tr>
+<tr><td>12 Becketts L</td><td>80.1 → 80.0</td><td>3665 → 3665</td><td>0.32 → 0.32</td><td>2.43 → 2.42</td><td>0.18 → 0.17</td><td>6.37 → 6.36</td><td>1.72 → 1.71</td><td>16.3 → 16.2</td></tr>
+<tr><td>13 Becketts R</td><td>75.1 → 75.1</td><td>3821 → 3821</td><td>0.33 → 0.33</td><td>2.76 → 2.74</td><td>0.14 → 0.16</td><td>6.10 → 6.09</td><td>1.74 → 1.73</td><td>17.4 → 17.3</td></tr>
+<tr><td>14 Chapel L</td><td>94.4 → 94.4</td><td>– → –</td><td>0.31 → 0.31</td><td>1.77 → 1.77</td><td>0.30 → 0.29</td><td>6.21 → 6.22</td><td>1.68 → 1.68</td><td>13.7 → 13.7</td></tr>
+<tr><td>15 Stowe R</td><td>81.8 → 81.8</td><td>4669 → 4669</td><td>0.30 → 0.30</td><td>2.20 → 2.20</td><td>0.14 → 0.16</td><td>6.05 → 6.06</td><td>1.59 → 1.59</td><td>15.0 → 15.0</td></tr>
+<tr><td>16 Vale L</td><td>40.6 → 40.6</td><td>5186 → 5186</td><td>0.55 → 0.54</td><td>9.65 → 9.57</td><td>0.33 → 0.37</td><td>6.06 → 6.07</td><td>2.35 → 2.32</td><td>34.6 → 34.3</td></tr>
+<tr><td>17 Club R</td><td>48.6 → 48.6</td><td>– → –</td><td>0.44 → 0.44</td><td>6.34 → 6.32</td><td>0.23 → 0.26</td><td>6.00 → 5.97</td><td>2.02 → 2.01</td><td>27.5 → 27.4</td></tr>
+<tr><td>18 Club R</td><td>60.4 → 60.5</td><td>– → –</td><td>0.33 → 0.33</td><td>2.92 → 2.89</td><td>0.15 → 0.15</td><td>6.08 → 6.09</td><td>1.71 → 1.69</td><td>17.8 → 17.7</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 1.00 · keys · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>64.8 → 64.8</td><td>124 → 124</td><td>1.00 → 1.00</td><td>7.11 → 5.46</td><td>0.88 → 0.95</td><td>5.65 → 5.55</td><td>4.56 → 3.39</td><td>28.2 → 21.4</td></tr>
+<tr><td>2 Farm L</td><td>92.5 → 92.5</td><td>376 → 375</td><td>1.00 → 1.00</td><td>3.97 → 3.17</td><td>1.24 → 1.02</td><td>5.14 → 5.36</td><td>3.54 → 2.82</td><td>20.5 → 16.4</td></tr>
+<tr><td>3 Village R</td><td>39.0 → 38.8</td><td>611 → 611</td><td>1.00 → 1.00</td><td>13.17 → 13.13</td><td>0.66 → 1.03</td><td>6.52 → 6.10</td><td>6.48 → 5.15</td><td>34.8 → 37.4</td></tr>
+<tr><td>4 Loop L</td><td>36.4 → 37.2</td><td>834 → 833</td><td>1.00 → 1.00</td><td>13.99 → 14.23</td><td>0.63 → 0.95</td><td>5.82 → 5.50</td><td>6.61 → 5.16</td><td>36.1 → 39.7</td></tr>
+<tr><td>5 Aintree L</td><td>47.5 → 48.0</td><td>995 → 993</td><td>1.00 → 1.00</td><td>10.42 → 7.79</td><td>0.89 → 0.92</td><td>5.39 → 5.39</td><td>5.16 → 3.93</td><td>31.6 → 24.1</td></tr>
+<tr><td>6 Brooklands L</td><td>49.0 → 50.4</td><td>1640 → 1645</td><td>1.00 → 1.00</td><td>10.91 → 7.65</td><td>0.89 → 0.69</td><td>5.34 → 5.61</td><td>5.93 → 3.92</td><td>32.4 → 25.1</td></tr>
+<tr><td>7 Luffield R</td><td>59.3 → 58.7</td><td>1953 → 1952</td><td>1.00 → 1.00</td><td>8.17 → 6.26</td><td>0.91 → 0.94</td><td>5.37 → 5.38</td><td>4.76 → 3.57</td><td>29.2 → 22.9</td></tr>
+<tr><td>8 Woodcote R</td><td>66.0 → 66.3</td><td>2246 → 2236</td><td>1.00 → 1.00</td><td>3.93 → 2.71</td><td>0.89 → 1.10</td><td>5.26 → 5.09</td><td>3.25 → 2.66</td><td>15.9 → 14.9</td></tr>
+<tr><td>9 Copse R</td><td>71.2 → 70.4</td><td>2755 → 2756</td><td>1.00 → 1.00</td><td>5.76 → 4.70</td><td>0.86 → 0.96</td><td>4.91 → 4.84</td><td>3.89 → 3.13</td><td>21.5 → 19.3</td></tr>
+<tr><td>10 Maggotts L</td><td>96.2 → 97.0</td><td>3346 → 3352</td><td>1.00 → 1.00</td><td>5.44 → 3.99</td><td>1.11 → 0.95</td><td>5.07 → 5.29</td><td>3.58 → 2.82</td><td>19.8 → 17.3</td></tr>
+<tr><td>11 Maggotts R</td><td>60.4 → 60.8</td><td>3539 → 3545</td><td>1.00 → 1.00</td><td>7.47 → 5.73</td><td>0.93 → 1.07</td><td>5.20 → 5.07</td><td>4.44 → 3.45</td><td>28.3 → 22.9</td></tr>
+<tr><td>12 Becketts L</td><td>72.3 → 73.8</td><td>3663 → 3665</td><td>1.00 → 1.00</td><td>5.73 → 4.53</td><td>0.85 → 0.84</td><td>5.51 → 5.56</td><td>4.23 → 3.11</td><td>24.2 → 19.4</td></tr>
+<tr><td>13 Becketts R</td><td>66.3 → 68.5</td><td>3820 → 3966</td><td>1.00 → 1.00</td><td>6.47 → 5.01</td><td>0.95 → 0.90</td><td>5.30 → 5.32</td><td>4.43 → 3.29</td><td>26.3 → 21.2</td></tr>
+<tr><td>14 Chapel L</td><td>85.0 → 87.2</td><td>4017 → 3992</td><td>1.00 → 1.00</td><td>4.49 → 3.50</td><td>1.03 → 0.94</td><td>5.31 → 5.64</td><td>3.68 → 2.98</td><td>21.7 → 18.6</td></tr>
+<tr><td>15 Stowe R</td><td>74.3 → 73.8</td><td>4707 → 4705</td><td>1.00 → 1.00</td><td>5.76 → 4.42</td><td>1.01 → 0.98</td><td>5.21 → 5.31</td><td>4.05 → 3.15</td><td>24.4 → 20.1</td></tr>
+<tr><td>16 Vale L</td><td>37.6 → 37.0</td><td>5234 → 5232</td><td>1.00 → 1.00</td><td>13.92 → 14.45</td><td>0.81 → 0.96</td><td>5.45 → 5.20</td><td>6.82 → 5.44</td><td>35.2 → 38.6</td></tr>
+<tr><td>17 Club R</td><td>46.5 → 43.3</td><td>– → –</td><td>1.00 → 1.00</td><td>11.91 → 11.74</td><td>0.82 → 0.83</td><td>5.45 → 5.40</td><td>6.43 → 5.11</td><td>34.7 → 35.0</td></tr>
+<tr><td>18 Club R</td><td>56.3 → 59.9</td><td>5539 → 5548</td><td>1.00 → 1.00</td><td>6.55 → 5.27</td><td>1.13 → 0.77</td><td>5.23 → 5.46</td><td>4.14 → 3.37</td><td>26.8 → 20.7</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 1.00 · keys · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>61.9 → 63.9</td><td>123 → 118</td><td>1.00 → 1.00</td><td>7.14 → 5.47</td><td>1.00 → 0.90</td><td>5.47 → 5.54</td><td>4.38 → 3.40</td><td>26.7 → 22.1</td></tr>
+<tr><td>2 Farm L</td><td>92.3 → 91.0</td><td>374 → 377</td><td>1.00 → 1.00</td><td>3.95 → 3.12</td><td>1.03 → 1.07</td><td>5.35 → 5.33</td><td>3.36 → 2.83</td><td>21.2 → 16.4</td></tr>
+<tr><td>3 Village R</td><td>40.8 → 39.6</td><td>613 → 612</td><td>1.00 → 1.00</td><td>13.62 → 13.25</td><td>0.86 → 0.92</td><td>6.33 → 6.12</td><td>6.55 → 5.44</td><td>35.4 → 37.5</td></tr>
+<tr><td>4 Loop L</td><td>38.5 → 36.6</td><td>833 → 836</td><td>1.00 → 1.00</td><td>13.61 → 14.25</td><td>0.65 → 1.13</td><td>5.80 → 5.31</td><td>6.66 → 5.13</td><td>35.2 → 38.2</td></tr>
+<tr><td>5 Aintree L</td><td>47.4 → 47.0</td><td>995 → 995</td><td>1.00 → 1.00</td><td>10.37 → 7.91</td><td>0.87 → 0.57</td><td>5.44 → 5.62</td><td>4.90 → 3.84</td><td>31.5 → 25.3</td></tr>
+<tr><td>6 Brooklands L</td><td>49.8 → 48.0</td><td>1645 → 1648</td><td>1.00 → 1.00</td><td>10.46 → 7.66</td><td>0.68 → 0.62</td><td>5.53 → 5.64</td><td>5.62 → 4.08</td><td>32.0 → 25.1</td></tr>
+<tr><td>7 Luffield R</td><td>56.5 → 59.3</td><td>1953 → 1953</td><td>1.00 → 1.00</td><td>8.19 → 6.27</td><td>0.82 → 1.04</td><td>5.49 → 5.30</td><td>4.76 → 3.55</td><td>29.5 → 23.6</td></tr>
+<tr><td>8 Woodcote R</td><td>69.4 → 67.5</td><td>2266 → 2365</td><td>1.00 → 1.00</td><td>3.25 → 3.39</td><td>0.83 → 0.94</td><td>4.87 → 5.07</td><td>2.79 → 2.69</td><td>16.2 → 16.0</td></tr>
+<tr><td>9 Copse R</td><td>69.8 → 71.3</td><td>2752 → 2556</td><td>1.00 → 1.00</td><td>5.78 → 4.75</td><td>1.06 → 0.84</td><td>5.14 → 4.73</td><td>3.77 → 3.13</td><td>22.1 → 19.5</td></tr>
+<tr><td>10 Maggotts L</td><td>96.8 → 97.8</td><td>3353 → 3349</td><td>1.00 → 1.00</td><td>5.87 → 4.62</td><td>0.61 → 0.92</td><td>5.61 → 5.23</td><td>3.77 → 2.93</td><td>18.7 → 16.6</td></tr>
+<tr><td>11 Maggotts R</td><td>61.7 → 62.0</td><td>3533 → 3572</td><td>1.00 → 1.00</td><td>8.07 → 5.62</td><td>1.00 → 1.42</td><td>5.12 → 4.72</td><td>4.96 → 3.46</td><td>30.1 → 22.2</td></tr>
+<tr><td>12 Becketts L</td><td>71.7 → 72.2</td><td>3665 → 3664</td><td>1.00 → 1.00</td><td>5.75 → 4.54</td><td>1.15 → 0.86</td><td>5.40 → 5.54</td><td>4.23 → 3.12</td><td>24.2 → 19.5</td></tr>
+<tr><td>13 Becketts R</td><td>69.0 → 67.6</td><td>– → 3820</td><td>1.00 → 1.00</td><td>6.57 → 5.02</td><td>0.96 → 1.09</td><td>5.35 → 5.31</td><td>4.25 → 3.31</td><td>26.8 → 21.6</td></tr>
+<tr><td>14 Chapel L</td><td>86.7 → 86.9</td><td>4093 → 4055</td><td>1.00 → 1.00</td><td>4.50 → 3.47</td><td>1.05 → 1.05</td><td>5.56 → 5.51</td><td>3.73 → 2.89</td><td>21.7 → 17.2</td></tr>
+<tr><td>15 Stowe R</td><td>72.8 → 74.9</td><td>4708 → 4710</td><td>1.00 → 1.00</td><td>5.63 → 4.41</td><td>1.01 → 0.96</td><td>5.16 → 5.33</td><td>4.01 → 3.15</td><td>24.2 → 19.3</td></tr>
+<tr><td>16 Vale L</td><td>35.5 → 37.2</td><td>5227 → 5231</td><td>1.00 → 1.00</td><td>13.56 → 14.56</td><td>0.59 → 0.88</td><td>5.68 → 5.36</td><td>6.84 → 5.52</td><td>34.6 → 39.1</td></tr>
+<tr><td>17 Club R</td><td>43.8 → 46.0</td><td>– → 5496</td><td>1.00 → 1.00</td><td>11.89 → 11.23</td><td>0.54 → 1.00</td><td>5.57 → 5.30</td><td>6.44 → 5.08</td><td>34.6 → 34.6</td></tr>
+<tr><td>18 Club R</td><td>55.3 → 57.3</td><td>5554 → 5572</td><td>1.00 → 1.00</td><td>6.90 → 5.18</td><td>0.95 → 0.85</td><td>5.33 → 5.48</td><td>4.33 → 3.28</td><td>26.4 → 20.9</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 1.00 · pad · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>70.0 → 70.0</td><td>87 → 87</td><td>0.35 → 0.35</td><td>3.22 → 3.19</td><td>0.15 → 0.16</td><td>6.24 → 6.22</td><td>1.81 → 1.78</td><td>19.0 → 18.9</td></tr>
+<tr><td>2 Farm L</td><td>101.0 → 101.0</td><td>380 → 380</td><td>0.32 → 0.31</td><td>1.63 → 1.59</td><td>0.38 → 0.33</td><td>6.00 → 6.04</td><td>1.71 → 1.65</td><td>13.2 → 12.8</td></tr>
+<tr><td>3 Village R</td><td>44.1 → 44.2</td><td>606 → 606</td><td>0.49 → 0.49</td><td>7.98 → 7.97</td><td>0.22 → 0.25</td><td>6.97 → 6.97</td><td>2.13 → 2.13</td><td>30.9 → 30.9</td></tr>
+<tr><td>4 Loop L</td><td>41.7 → 41.7</td><td>834 → 834</td><td>0.52 → 0.52</td><td>8.96 → 8.97</td><td>0.25 → 0.29</td><td>6.41 → 6.40</td><td>2.21 → 2.21</td><td>32.9 → 32.9</td></tr>
+<tr><td>5 Aintree L</td><td>52.7 → 52.7</td><td>995 → 995</td><td>0.42 → 0.41</td><td>5.59 → 5.49</td><td>0.22 → 0.25</td><td>6.11 → 6.11</td><td>1.96 → 1.90</td><td>25.4 → 25.0</td></tr>
+<tr><td>6 Brooklands L</td><td>54.3 → 54.3</td><td>1598 → 1598</td><td>0.41 → 0.41</td><td>5.33 → 5.25</td><td>0.19 → 0.21</td><td>6.15 → 6.13</td><td>1.95 → 1.91</td><td>25.0 → 24.6</td></tr>
+<tr><td>7 Luffield R</td><td>64.0 → 64.0</td><td>1954 → 1954</td><td>0.35 → 0.35</td><td>3.69 → 3.68</td><td>0.25 → 0.29</td><td>6.15 → 6.10</td><td>1.75 → 1.75</td><td>20.2 → 20.2</td></tr>
+<tr><td>8 Woodcote R</td><td>73.6 → 73.6</td><td>– → –</td><td>0.31 → 0.30</td><td>1.37 → 1.32</td><td>0.43 → 0.38</td><td>5.58 → 5.58</td><td>1.65 → 1.58</td><td>11.9 → 11.5</td></tr>
+<tr><td>9 Copse R</td><td>77.8 → 77.7</td><td>2713 → 2713</td><td>0.30 → 0.29</td><td>2.30 → 2.30</td><td>0.15 → 0.14</td><td>5.14 → 5.21</td><td>1.49 → 1.48</td><td>15.0 → 15.0</td></tr>
+<tr><td>10 Maggotts L</td><td>107.3 → 107.3</td><td>3314 → 3314</td><td>0.32 → 0.31</td><td>1.48 → 1.45</td><td>0.56 → 0.45</td><td>5.79 → 5.87</td><td>2.79 → 2.63</td><td>17.6 → 17.0</td></tr>
+<tr><td>11 Maggotts R</td><td>68.2 → 68.5</td><td>3530 → –</td><td>0.35 → 0.35</td><td>3.35 → 3.33</td><td>0.13 → 0.16</td><td>6.03 → 6.04</td><td>1.80 → 1.79</td><td>19.4 → 19.3</td></tr>
+<tr><td>12 Becketts L</td><td>80.1 → 80.1</td><td>3665 → 3665</td><td>0.33 → 0.32</td><td>2.45 → 2.43</td><td>0.18 → 0.18</td><td>6.34 → 6.37</td><td>1.73 → 1.71</td><td>16.3 → 16.2</td></tr>
+<tr><td>13 Becketts R</td><td>75.1 → 75.1</td><td>3820 → 3820</td><td>0.34 → 0.33</td><td>2.78 → 2.75</td><td>0.15 → 0.15</td><td>6.09 → 6.09</td><td>1.75 → 1.73</td><td>17.5 → 17.3</td></tr>
+<tr><td>14 Chapel L</td><td>94.4 → 94.4</td><td>– → –</td><td>0.31 → 0.31</td><td>1.78 → 1.78</td><td>0.30 → 0.30</td><td>6.19 → 6.22</td><td>1.68 → 1.68</td><td>13.7 → 13.7</td></tr>
+<tr><td>15 Stowe R</td><td>81.8 → 81.8</td><td>4669 → 4669</td><td>0.30 → 0.30</td><td>2.20 → 2.20</td><td>0.15 → 0.15</td><td>6.05 → 6.05</td><td>1.58 → 1.59</td><td>15.0 → 15.0</td></tr>
+<tr><td>16 Vale L</td><td>40.7 → 40.6</td><td>5186 → 5186</td><td>0.55 → 0.54</td><td>9.74 → 9.62</td><td>0.31 → 0.35</td><td>6.04 → 6.07</td><td>2.37 → 2.33</td><td>34.8 → 34.4</td></tr>
+<tr><td>17 Club R</td><td>48.6 → 48.6</td><td>– → –</td><td>0.44 → 0.44</td><td>6.36 → 6.33</td><td>0.20 → 0.24</td><td>6.02 → 5.98</td><td>2.03 → 2.02</td><td>27.5 → 27.4</td></tr>
+<tr><td>18 Club R</td><td>60.5 → 60.5</td><td>– → –</td><td>0.34 → 0.33</td><td>2.94 → 2.91</td><td>0.16 → 0.15</td><td>6.08 → 6.09</td><td>1.72 → 1.70</td><td>17.9 → 17.7</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 1.00 · pad · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>70.1 → 70.1</td><td>78 → 78</td><td>0.35 → 0.35</td><td>3.21 → 3.19</td><td>0.14 → 0.16</td><td>6.21 → 6.17</td><td>1.80 → 1.78</td><td>19.0 → 18.8</td></tr>
+<tr><td>2 Farm L</td><td>101.1 → 101.0</td><td>380 → 380</td><td>0.32 → 0.31</td><td>1.63 → 1.59</td><td>0.38 → 0.33</td><td>6.00 → 6.04</td><td>1.71 → 1.65</td><td>13.2 → 12.8</td></tr>
+<tr><td>3 Village R</td><td>44.2 → 44.1</td><td>609 → 606</td><td>0.49 → 0.49</td><td>7.97 → 7.97</td><td>0.22 → 0.25</td><td>6.97 → 6.97</td><td>2.13 → 2.13</td><td>30.9 → 30.9</td></tr>
+<tr><td>4 Loop L</td><td>41.7 → 41.7</td><td>834 → 834</td><td>0.52 → 0.52</td><td>8.96 → 8.97</td><td>0.26 → 0.29</td><td>6.41 → 6.40</td><td>2.21 → 2.21</td><td>32.9 → 32.9</td></tr>
+<tr><td>5 Aintree L</td><td>52.7 → 52.7</td><td>995 → 995</td><td>0.42 → 0.41</td><td>5.59 → 5.49</td><td>0.21 → 0.25</td><td>6.11 → 6.11</td><td>1.96 → 1.90</td><td>25.4 → 25.0</td></tr>
+<tr><td>6 Brooklands L</td><td>54.2 → 54.3</td><td>1598 → 1598</td><td>0.41 → 0.41</td><td>5.33 → 5.25</td><td>0.19 → 0.21</td><td>6.14 → 6.13</td><td>1.95 → 1.91</td><td>25.0 → 24.6</td></tr>
+<tr><td>7 Luffield R</td><td>64.0 → 64.0</td><td>1954 → 1954</td><td>0.35 → 0.35</td><td>3.69 → 3.68</td><td>0.25 → 0.29</td><td>6.15 → 6.10</td><td>1.75 → 1.75</td><td>20.2 → 20.2</td></tr>
+<tr><td>8 Woodcote R</td><td>73.6 → 73.6</td><td>– → –</td><td>0.31 → 0.30</td><td>1.37 → 1.32</td><td>0.43 → 0.38</td><td>5.58 → 5.58</td><td>1.65 → 1.58</td><td>11.9 → 11.5</td></tr>
+<tr><td>9 Copse R</td><td>77.8 → 77.7</td><td>2713 → 2713</td><td>0.30 → 0.29</td><td>2.30 → 2.30</td><td>0.15 → 0.14</td><td>5.14 → 5.21</td><td>1.49 → 1.48</td><td>15.0 → 15.0</td></tr>
+<tr><td>10 Maggotts L</td><td>107.3 → 107.3</td><td>3314 → 3314</td><td>0.32 → 0.31</td><td>1.48 → 1.45</td><td>0.56 → 0.45</td><td>5.79 → 5.87</td><td>2.79 → 2.63</td><td>17.6 → 17.0</td></tr>
+<tr><td>11 Maggotts R</td><td>68.2 → 68.5</td><td>3530 → –</td><td>0.35 → 0.35</td><td>3.35 → 3.33</td><td>0.13 → 0.16</td><td>6.03 → 6.04</td><td>1.80 → 1.79</td><td>19.4 → 19.3</td></tr>
+<tr><td>12 Becketts L</td><td>80.1 → 80.1</td><td>3665 → 3665</td><td>0.33 → 0.32</td><td>2.45 → 2.43</td><td>0.18 → 0.18</td><td>6.34 → 6.37</td><td>1.73 → 1.71</td><td>16.3 → 16.2</td></tr>
+<tr><td>13 Becketts R</td><td>75.1 → 75.1</td><td>3820 → 3820</td><td>0.34 → 0.33</td><td>2.78 → 2.75</td><td>0.15 → 0.15</td><td>6.09 → 6.09</td><td>1.75 → 1.73</td><td>17.5 → 17.3</td></tr>
+<tr><td>14 Chapel L</td><td>94.4 → 94.4</td><td>– → –</td><td>0.31 → 0.31</td><td>1.78 → 1.78</td><td>0.30 → 0.30</td><td>6.19 → 6.22</td><td>1.68 → 1.68</td><td>13.7 → 13.7</td></tr>
+<tr><td>15 Stowe R</td><td>81.8 → 81.8</td><td>4669 → 4669</td><td>0.30 → 0.30</td><td>2.20 → 2.20</td><td>0.15 → 0.15</td><td>6.05 → 6.05</td><td>1.58 → 1.59</td><td>15.0 → 15.0</td></tr>
+<tr><td>16 Vale L</td><td>40.7 → 40.6</td><td>5186 → 5186</td><td>0.55 → 0.54</td><td>9.74 → 9.62</td><td>0.31 → 0.35</td><td>6.04 → 6.07</td><td>2.37 → 2.33</td><td>34.8 → 34.4</td></tr>
+<tr><td>17 Club R</td><td>48.6 → 48.6</td><td>– → –</td><td>0.44 → 0.44</td><td>6.36 → 6.33</td><td>0.20 → 0.24</td><td>6.02 → 5.98</td><td>2.03 → 2.02</td><td>27.5 → 27.4</td></tr>
+<tr><td>18 Club R</td><td>60.5 → 60.5</td><td>– → –</td><td>0.34 → 0.33</td><td>2.94 → 2.91</td><td>0.16 → 0.15</td><td>6.08 → 6.09</td><td>1.72 → 1.70</td><td>17.9 → 17.7</td></tr>
+</tbody></table></div></details>
+<details><summary>120 Hz · 1.00 · keys · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>61.8 → 61.8</td><td>121 → 121</td><td>1.00 → 1.00</td><td>7.14 → 5.52</td><td>0.89 → 0.97</td><td>5.56 → 5.53</td><td>4.29 → 3.39</td><td>26.9 → 21.2</td></tr>
+<tr><td>2 Farm L</td><td>92.9 → 93.0</td><td>376 → 376</td><td>1.00 → 1.00</td><td>4.09 → 3.16</td><td>0.94 → 1.00</td><td>5.43 → 5.34</td><td>3.50 → 2.85</td><td>21.6 → 17.5</td></tr>
+<tr><td>3 Village R</td><td>41.0 → 40.7</td><td>611 → 612</td><td>1.00 → 1.00</td><td>13.32 → 13.25</td><td>0.78 → 0.88</td><td>6.42 → 6.19</td><td>6.26 → 5.09</td><td>35.1 → 37.2</td></tr>
+<tr><td>4 Loop L</td><td>36.0 → 36.3</td><td>833 → 836</td><td>1.00 → 1.00</td><td>13.86 → 14.18</td><td>0.71 → 0.94</td><td>5.70 → 5.50</td><td>6.33 → 5.49</td><td>36.1 → 38.6</td></tr>
+<tr><td>5 Aintree L</td><td>49.4 → 46.4</td><td>993 → 996</td><td>1.00 → 1.00</td><td>9.90 → 10.36</td><td>0.67 → 0.84</td><td>5.67 → 5.57</td><td>4.96 → 4.89</td><td>31.3 → 33.5</td></tr>
+<tr><td>6 Brooklands L</td><td>47.7 → 49.9</td><td>1234 → 1648</td><td>1.00 → 1.00</td><td>9.84 → 7.64</td><td>0.59 → 1.13</td><td>5.68 → 5.13</td><td>4.93 → 4.00</td><td>31.6 → 24.9</td></tr>
+<tr><td>7 Luffield R</td><td>57.8 → 59.0</td><td>1953 → 1955</td><td>1.00 → 1.00</td><td>8.11 → 6.26</td><td>0.82 → 0.89</td><td>5.47 → 5.43</td><td>4.61 → 3.49</td><td>29.1 → 23.4</td></tr>
+<tr><td>8 Woodcote R</td><td>68.7 → 65.6</td><td>2266 → 2257</td><td>1.00 → 1.00</td><td>3.24 → 3.30</td><td>1.26 → 1.06</td><td>5.00 → 5.06</td><td>2.78 → 2.71</td><td>15.7 → 14.7</td></tr>
+<tr><td>9 Copse R</td><td>71.8 → 71.5</td><td>2622 → 2752</td><td>1.00 → 1.00</td><td>5.68 → 4.68</td><td>0.85 → 0.82</td><td>5.08 → 5.14</td><td>3.73 → 3.12</td><td>21.2 → 19.6</td></tr>
+<tr><td>10 Maggotts L</td><td>98.3 → 97.7</td><td>3347 → 3126</td><td>1.00 → 1.00</td><td>5.63 → 4.05</td><td>1.17 → 1.22</td><td>5.12 → 4.96</td><td>3.40 → 2.75</td><td>18.5 → 17.2</td></tr>
+<tr><td>11 Maggotts R</td><td>61.2 → 60.7</td><td>3552 → 3546</td><td>1.00 → 1.00</td><td>7.36 → 5.74</td><td>0.85 → 1.11</td><td>5.31 → 5.02</td><td>4.33 → 3.38</td><td>27.1 → 22.7</td></tr>
+<tr><td>12 Becketts L</td><td>73.6 → 74.1</td><td>3661 → 3662</td><td>1.00 → 1.00</td><td>5.69 → 4.50</td><td>1.09 → 0.88</td><td>5.50 → 5.61</td><td>3.96 → 3.07</td><td>24.3 → 19.3</td></tr>
+<tr><td>13 Becketts R</td><td>68.4 → 68.4</td><td>– → 3965</td><td>1.00 → 1.00</td><td>6.44 → 5.02</td><td>0.79 → 1.06</td><td>5.39 → 5.35</td><td>4.14 → 3.28</td><td>25.7 → 20.5</td></tr>
+<tr><td>14 Chapel L</td><td>86.4 → 87.4</td><td>4103 → 3991</td><td>1.00 → 1.00</td><td>4.08 → 3.49</td><td>0.97 → 0.97</td><td>5.61 → 5.63</td><td>3.33 → 2.93</td><td>19.3 → 18.3</td></tr>
+<tr><td>15 Stowe R</td><td>73.4 → 72.9</td><td>4705 → 4336</td><td>1.00 → 1.00</td><td>5.65 → 4.42</td><td>1.01 → 0.83</td><td>5.15 → 5.35</td><td>3.95 → 3.12</td><td>24.2 → 19.9</td></tr>
+<tr><td>16 Vale L</td><td>37.1 → 36.0</td><td>5228 → 5105</td><td>1.00 → 1.00</td><td>13.19 → 14.50</td><td>0.72 → 1.10</td><td>5.55 → 5.12</td><td>6.36 → 5.11</td><td>34.4 → 38.2</td></tr>
+<tr><td>17 Club R</td><td>43.8 → 46.4</td><td>5440 → –</td><td>1.00 → 1.00</td><td>11.91 → 11.27</td><td>0.58 → 0.91</td><td>5.69 → 5.36</td><td>6.00 → 5.02</td><td>33.9 → 34.8</td></tr>
+<tr><td>18 Club R</td><td>59.5 → 56.0</td><td>5550 → 5520</td><td>1.00 → 1.00</td><td>6.37 → 5.24</td><td>0.82 → 0.80</td><td>5.53 → 5.36</td><td>3.94 → 3.45</td><td>25.4 → 20.5</td></tr>
+</tbody></table></div></details>
+<details><summary>120 Hz · 1.00 · keys · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>63.4 → 62.6</td><td>74 → 124</td><td>1.00 → 1.00</td><td>6.84 → 5.51</td><td>0.82 → 0.84</td><td>5.65 → 5.61</td><td>4.25 → 3.26</td><td>26.3 → 21.2</td></tr>
+<tr><td>2 Farm L</td><td>90.8 → 91.8</td><td>378 → 378</td><td>1.00 → 1.00</td><td>3.79 → 3.13</td><td>1.17 → 1.02</td><td>5.10 → 5.34</td><td>3.21 → 2.77</td><td>18.5 → 17.0</td></tr>
+<tr><td>3 Village R</td><td>41.1 → 40.6</td><td>606 → 615</td><td>1.00 → 1.00</td><td>13.33 → 13.51</td><td>0.62 → 0.95</td><td>6.50 → 6.17</td><td>6.26 → 5.86</td><td>35.1 → 37.5</td></tr>
+<tr><td>4 Loop L</td><td>38.3 → 38.4</td><td>836 → 835</td><td>1.00 → 1.00</td><td>12.96 → 14.31</td><td>0.72 → 1.13</td><td>5.70 → 5.30</td><td>6.18 → 5.09</td><td>34.8 → 39.0</td></tr>
+<tr><td>5 Aintree L</td><td>47.6 → 48.6</td><td>995 → 993</td><td>1.00 → 1.00</td><td>11.16 → 7.73</td><td>0.65 → 0.79</td><td>5.64 → 5.56</td><td>5.83 → 3.99</td><td>32.2 → 23.9</td></tr>
+<tr><td>6 Brooklands L</td><td>49.6 → 47.8</td><td>1640 → 1645</td><td>1.00 → 1.00</td><td>9.80 → 7.67</td><td>0.67 → 1.07</td><td>5.54 → 5.18</td><td>4.92 → 4.20</td><td>31.5 → 25.0</td></tr>
+<tr><td>7 Luffield R</td><td>56.5 → 58.5</td><td>1954 → 1955</td><td>1.00 → 1.00</td><td>8.07 → 6.27</td><td>0.80 → 0.87</td><td>5.51 → 5.45</td><td>4.61 → 3.48</td><td>28.5 → 23.4</td></tr>
+<tr><td>8 Woodcote R</td><td>68.8 → 69.2</td><td>2376 → 2363</td><td>1.00 → 1.00</td><td>4.92 → 2.71</td><td>0.90 → 1.04</td><td>5.19 → 5.07</td><td>3.77 → 2.63</td><td>16.2 → 15.8</td></tr>
+<tr><td>9 Copse R</td><td>69.7 → 72.0</td><td>2755 → 2558</td><td>1.00 → 1.00</td><td>5.73 → 4.75</td><td>1.05 → 0.79</td><td>4.98 → 4.85</td><td>3.68 → 3.12</td><td>22.2 → 19.8</td></tr>
+<tr><td>10 Maggotts L</td><td>98.6 → 96.8</td><td>3346 → 3353</td><td>1.00 → 1.00</td><td>4.52 → 4.08</td><td>1.14 → 1.15</td><td>5.07 → 5.08</td><td>3.33 → 2.93</td><td>17.9 → 16.9</td></tr>
+<tr><td>11 Maggotts R</td><td>63.2 → 62.0</td><td>– → 3616</td><td>1.00 → 1.00</td><td>7.26 → 5.66</td><td>0.85 → 1.18</td><td>5.32 → 4.96</td><td>4.45 → 3.28</td><td>26.4 → 21.4</td></tr>
+<tr><td>12 Becketts L</td><td>71.7 → 72.2</td><td>3663 → 3663</td><td>1.00 → 1.00</td><td>5.67 → 4.56</td><td>0.90 → 0.88</td><td>5.61 → 5.63</td><td>3.94 → 3.16</td><td>24.0 → 20.6</td></tr>
+<tr><td>13 Becketts R</td><td>69.4 → 66.3</td><td>3820 → 3821</td><td>1.00 → 1.00</td><td>6.44 → 5.03</td><td>0.89 → 1.01</td><td>5.32 → 5.38</td><td>4.14 → 3.18</td><td>25.7 → 20.4</td></tr>
+<tr><td>14 Chapel L</td><td>86.3 → 86.0</td><td>3992 → 4038</td><td>1.00 → 1.00</td><td>4.51 → 3.44</td><td>0.91 → 0.91</td><td>5.66 → 5.65</td><td>3.63 → 2.88</td><td>21.8 → 17.1</td></tr>
+<tr><td>15 Stowe R</td><td>74.2 → 73.4</td><td>4441 → 4707</td><td>1.00 → 1.00</td><td>5.62 → 4.42</td><td>0.92 → 0.89</td><td>5.32 → 5.37</td><td>3.95 → 3.13</td><td>24.2 → 20.3</td></tr>
+<tr><td>16 Vale L</td><td>37.2 → 37.2</td><td>5060 → 5234</td><td>1.00 → 1.00</td><td>13.37 → 14.64</td><td>0.81 → 0.90</td><td>5.45 → 5.35</td><td>6.07 → 5.17</td><td>34.4 → 39.3</td></tr>
+<tr><td>17 Club R</td><td>45.1 → 44.0</td><td>– → 5440</td><td>1.00 → 1.00</td><td>11.77 → 11.62</td><td>0.61 → 0.84</td><td>5.63 → 5.46</td><td>5.96 → 5.04</td><td>33.2 → 34.6</td></tr>
+<tr><td>18 Club R</td><td>56.0 → 55.7</td><td>5555 → 5524</td><td>1.00 → 1.00</td><td>6.72 → 5.24</td><td>0.73 → 0.75</td><td>5.61 → 5.47</td><td>4.20 → 3.29</td><td>26.2 → 21.5</td></tr>
+</tbody></table></div></details>
+<details><summary>120 Hz · 1.00 · pad · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>70.0 → 70.0</td><td>87 → 87</td><td>0.35 → 0.35</td><td>3.23 → 3.20</td><td>0.15 → 0.16</td><td>6.22 → 6.23</td><td>1.81 → 1.79</td><td>19.1 → 18.9</td></tr>
+<tr><td>2 Farm L</td><td>101.0 → 101.0</td><td>380 → 380</td><td>0.32 → 0.31</td><td>1.65 → 1.59</td><td>0.40 → 0.34</td><td>5.98 → 6.03</td><td>1.73 → 1.66</td><td>13.3 → 12.9</td></tr>
+<tr><td>3 Village R</td><td>44.2 → 44.2</td><td>606 → 606</td><td>0.49 → 0.49</td><td>7.98 → 7.98</td><td>0.21 → 0.24</td><td>6.96 → 6.97</td><td>2.13 → 2.13</td><td>30.9 → 30.9</td></tr>
+<tr><td>4 Loop L</td><td>41.7 → 41.7</td><td>834 → 834</td><td>0.52 → 0.52</td><td>8.96 → 8.97</td><td>0.24 → 0.28</td><td>6.41 → 6.40</td><td>2.21 → 2.21</td><td>32.8 → 32.9</td></tr>
+<tr><td>5 Aintree L</td><td>52.7 → 52.7</td><td>995 → 995</td><td>0.43 → 0.41</td><td>5.63 → 5.52</td><td>0.20 → 0.24</td><td>6.10 → 6.11</td><td>1.97 → 1.91</td><td>25.6 → 25.1</td></tr>
+<tr><td>6 Brooklands L</td><td>54.3 → 54.3</td><td>1598 → 1598</td><td>0.42 → 0.41</td><td>5.35 → 5.27</td><td>0.18 → 0.21</td><td>6.15 → 6.14</td><td>1.96 → 1.92</td><td>25.1 → 24.7</td></tr>
+<tr><td>7 Luffield R</td><td>64.0 → 64.0</td><td>1954 → 1954</td><td>0.35 → 0.35</td><td>3.69 → 3.69</td><td>0.23 → 0.28</td><td>6.16 → 6.11</td><td>1.75 → 1.75</td><td>20.2 → 20.2</td></tr>
+<tr><td>8 Woodcote R</td><td>73.3 → 73.3</td><td>– → –</td><td>0.31 → 0.30</td><td>1.39 → 1.33</td><td>0.45 → 0.39</td><td>5.57 → 5.59</td><td>1.67 → 1.59</td><td>12.0 → 11.6</td></tr>
+<tr><td>9 Copse R</td><td>77.8 → 77.7</td><td>2713 → 2713</td><td>0.30 → 0.30</td><td>2.30 → 2.30</td><td>0.15 → 0.15</td><td>5.15 → 5.18</td><td>1.49 → 1.48</td><td>15.0 → 15.0</td></tr>
+<tr><td>10 Maggotts L</td><td>107.3 → 107.3</td><td>3314 → 3314</td><td>0.32 → 0.31</td><td>1.49 → 1.46</td><td>0.58 → 0.46</td><td>5.79 → 5.85</td><td>2.80 → 2.65</td><td>17.7 → 17.1</td></tr>
+<tr><td>11 Maggotts R</td><td>68.2 → 68.2</td><td>3530 → 3530</td><td>0.36 → 0.35</td><td>3.36 → 3.34</td><td>0.14 → 0.15</td><td>6.02 → 6.04</td><td>1.81 → 1.79</td><td>19.4 → 19.3</td></tr>
+<tr><td>12 Becketts L</td><td>80.1 → 80.1</td><td>3665 → 3665</td><td>0.33 → 0.32</td><td>2.45 → 2.43</td><td>0.19 → 0.18</td><td>6.33 → 6.38</td><td>1.73 → 1.72</td><td>16.3 → 16.2</td></tr>
+<tr><td>13 Becketts R</td><td>75.1 → 75.1</td><td>3820 → 3820</td><td>0.34 → 0.33</td><td>2.79 → 2.76</td><td>0.16 → 0.14</td><td>6.09 → 6.09</td><td>1.76 → 1.73</td><td>17.5 → 17.4</td></tr>
+<tr><td>14 Chapel L</td><td>94.4 → 94.4</td><td>– → –</td><td>0.31 → 0.31</td><td>1.78 → 1.78</td><td>0.30 → 0.30</td><td>6.17 → 6.22</td><td>1.68 → 1.68</td><td>13.7 → 13.7</td></tr>
+<tr><td>15 Stowe R</td><td>81.8 → 81.8</td><td>4669 → 4669</td><td>0.30 → 0.30</td><td>2.20 → 2.21</td><td>0.15 → 0.15</td><td>6.04 → 6.05</td><td>1.59 → 1.59</td><td>15.0 → 15.0</td></tr>
+<tr><td>16 Vale L</td><td>40.6 → 40.6</td><td>5186 → 5186</td><td>0.56 → 0.55</td><td>9.77 → 9.64</td><td>0.29 → 0.34</td><td>6.04 → 6.06</td><td>2.39 → 2.34</td><td>34.9 → 34.4</td></tr>
+<tr><td>17 Club R</td><td>48.6 → 48.6</td><td>– → –</td><td>0.45 → 0.44</td><td>6.37 → 6.34</td><td>0.19 → 0.23</td><td>6.04 → 5.99</td><td>2.03 → 2.02</td><td>27.5 → 27.4</td></tr>
+<tr><td>18 Club R</td><td>60.5 → 60.5</td><td>– → –</td><td>0.34 → 0.33</td><td>2.96 → 2.92</td><td>0.16 → 0.15</td><td>6.08 → 6.09</td><td>1.73 → 1.70</td><td>17.9 → 17.8</td></tr>
+</tbody></table></div></details>
+<details><summary>120 Hz · 1.00 · pad · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>70.1 → 70.1</td><td>78 → 78</td><td>0.35 → 0.35</td><td>3.21 → 3.20</td><td>0.14 → 0.15</td><td>6.17 → 6.19</td><td>1.79 → 1.78</td><td>19.0 → 18.9</td></tr>
+<tr><td>2 Farm L</td><td>100.8 → 101.1</td><td>381 → 380</td><td>0.32 → 0.31</td><td>1.65 → 1.60</td><td>0.39 → 0.34</td><td>5.99 → 6.03</td><td>1.72 → 1.66</td><td>13.3 → 12.9</td></tr>
+<tr><td>3 Village R</td><td>44.2 → 44.2</td><td>607 → 609</td><td>0.49 → 0.49</td><td>7.98 → 7.98</td><td>0.21 → 0.24</td><td>6.96 → 6.97</td><td>2.12 → 2.13</td><td>30.9 → 30.9</td></tr>
+<tr><td>4 Loop L</td><td>41.7 → 41.7</td><td>834 → 834</td><td>0.52 → 0.52</td><td>8.95 → 8.97</td><td>0.24 → 0.28</td><td>6.41 → 6.40</td><td>2.21 → 2.21</td><td>32.8 → 32.9</td></tr>
+<tr><td>5 Aintree L</td><td>52.7 → 52.7</td><td>995 → 995</td><td>0.43 → 0.41</td><td>5.63 → 5.52</td><td>0.20 → 0.24</td><td>6.10 → 6.11</td><td>1.97 → 1.91</td><td>25.6 → 25.1</td></tr>
+<tr><td>6 Brooklands L</td><td>54.3 → 54.2</td><td>1598 → 1598</td><td>0.42 → 0.41</td><td>5.35 → 5.27</td><td>0.18 → 0.21</td><td>6.15 → 6.14</td><td>1.96 → 1.92</td><td>25.1 → 24.7</td></tr>
+<tr><td>7 Luffield R</td><td>64.0 → 64.0</td><td>1954 → 1954</td><td>0.35 → 0.35</td><td>3.69 → 3.69</td><td>0.23 → 0.28</td><td>6.16 → 6.11</td><td>1.75 → 1.75</td><td>20.2 → 20.2</td></tr>
+<tr><td>8 Woodcote R</td><td>73.3 → 73.3</td><td>– → –</td><td>0.31 → 0.30</td><td>1.39 → 1.33</td><td>0.45 → 0.39</td><td>5.57 → 5.59</td><td>1.67 → 1.59</td><td>12.0 → 11.6</td></tr>
+<tr><td>9 Copse R</td><td>77.7 → 77.7</td><td>2713 → 2713</td><td>0.30 → 0.30</td><td>2.30 → 2.30</td><td>0.15 → 0.15</td><td>5.15 → 5.18</td><td>1.49 → 1.48</td><td>15.0 → 15.0</td></tr>
+<tr><td>10 Maggotts L</td><td>107.3 → 107.3</td><td>3314 → 3314</td><td>0.32 → 0.31</td><td>1.49 → 1.46</td><td>0.58 → 0.46</td><td>5.79 → 5.85</td><td>2.80 → 2.65</td><td>17.7 → 17.1</td></tr>
+<tr><td>11 Maggotts R</td><td>68.2 → 68.2</td><td>3530 → 3530</td><td>0.36 → 0.35</td><td>3.36 → 3.34</td><td>0.14 → 0.15</td><td>6.02 → 6.04</td><td>1.81 → 1.79</td><td>19.4 → 19.3</td></tr>
+<tr><td>12 Becketts L</td><td>80.1 → 80.1</td><td>3665 → 3665</td><td>0.33 → 0.32</td><td>2.45 → 2.43</td><td>0.19 → 0.18</td><td>6.33 → 6.38</td><td>1.73 → 1.72</td><td>16.3 → 16.2</td></tr>
+<tr><td>13 Becketts R</td><td>75.1 → 75.1</td><td>3820 → 3820</td><td>0.34 → 0.33</td><td>2.79 → 2.76</td><td>0.16 → 0.14</td><td>6.09 → 6.09</td><td>1.76 → 1.73</td><td>17.5 → 17.4</td></tr>
+<tr><td>14 Chapel L</td><td>94.4 → 94.4</td><td>– → –</td><td>0.31 → 0.31</td><td>1.78 → 1.78</td><td>0.30 → 0.30</td><td>6.17 → 6.22</td><td>1.68 → 1.68</td><td>13.7 → 13.7</td></tr>
+<tr><td>15 Stowe R</td><td>81.8 → 81.8</td><td>4669 → 4669</td><td>0.30 → 0.30</td><td>2.20 → 2.21</td><td>0.15 → 0.15</td><td>6.04 → 6.05</td><td>1.59 → 1.59</td><td>15.0 → 15.0</td></tr>
+<tr><td>16 Vale L</td><td>40.6 → 40.6</td><td>5186 → 5186</td><td>0.56 → 0.55</td><td>9.77 → 9.64</td><td>0.29 → 0.34</td><td>6.04 → 6.06</td><td>2.39 → 2.34</td><td>34.9 → 34.4</td></tr>
+<tr><td>17 Club R</td><td>48.6 → 48.6</td><td>– → –</td><td>0.45 → 0.44</td><td>6.37 → 6.34</td><td>0.19 → 0.23</td><td>6.04 → 5.99</td><td>2.03 → 2.02</td><td>27.5 → 27.4</td></tr>
+<tr><td>18 Club R</td><td>60.5 → 60.5</td><td>– → –</td><td>0.34 → 0.33</td><td>2.96 → 2.92</td><td>0.16 → 0.15</td><td>6.08 → 6.09</td><td>1.73 → 1.70</td><td>17.9 → 17.8</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 0.75 · keys · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>54.9 → 54.9</td><td>77 → 77</td><td>1.00 → 1.00</td><td>8.54 → 6.65</td><td>0.96 → 0.84</td><td>5.53 → 5.60</td><td>5.53 → 4.18</td><td>25.5 → 20.5</td></tr>
+<tr><td>2 Farm L</td><td>79.4 → 79.5</td><td>379 → 380</td><td>1.00 → 1.00</td><td>4.74 → 3.91</td><td>0.83 → 1.02</td><td>5.56 → 5.32</td><td>3.96 → 3.70</td><td>16.9 → 16.4</td></tr>
+<tr><td>3 Village R</td><td>33.8 → 32.9</td><td>610 → 610</td><td>1.00 → 1.00</td><td>15.29 → 14.86</td><td>0.94 → 1.05</td><td>6.23 → 6.00</td><td>8.50 → 6.68</td><td>32.3 → 32.0</td></tr>
+<tr><td>4 Loop L</td><td>31.4 → 32.7</td><td>834 → 837</td><td>1.00 → 1.00</td><td>15.91 → 15.52</td><td>0.76 → 1.28</td><td>5.70 → 5.16</td><td>8.46 → 6.91</td><td>32.1 → 32.1</td></tr>
+<tr><td>5 Aintree L</td><td>40.1 → 41.8</td><td>995 → 997</td><td>1.00 → 1.00</td><td>11.83 → 9.09</td><td>0.94 → 0.91</td><td>5.37 → 5.51</td><td>6.46 → 5.30</td><td>28.2 → 22.6</td></tr>
+<tr><td>6 Brooklands L</td><td>43.4 → 42.0</td><td>1606 → 1598</td><td>1.00 → 1.00</td><td>11.64 → 8.91</td><td>0.77 → 0.63</td><td>5.44 → 5.68</td><td>6.11 → 5.38</td><td>28.9 → 22.5</td></tr>
+<tr><td>7 Luffield R</td><td>49.1 → 49.5</td><td>1951 → 1954</td><td>1.00 → 1.00</td><td>9.71 → 7.46</td><td>0.89 → 0.70</td><td>5.41 → 5.59</td><td>5.78 → 4.41</td><td>26.7 → 22.4</td></tr>
+<tr><td>8 Woodcote R</td><td>59.2 → 57.9</td><td>– → –</td><td>1.00 → 1.00</td><td>5.76 → 3.99</td><td>1.28 → 1.09</td><td>4.71 → 5.01</td><td>4.50 → 3.38</td><td>15.6 → 15.0</td></tr>
+<tr><td>9 Copse R</td><td>61.1 → 59.6</td><td>2710 → 2714</td><td>1.00 → 1.00</td><td>6.96 → 5.72</td><td>0.67 → 0.80</td><td>4.83 → 5.11</td><td>4.86 → 3.98</td><td>20.1 → 19.0</td></tr>
+<tr><td>10 Maggotts L</td><td>85.1 → 84.6</td><td>3307 → 3305</td><td>1.00 → 1.00</td><td>6.27 → 4.96</td><td>1.15 → 0.98</td><td>5.06 → 5.10</td><td>4.33 → 3.55</td><td>20.6 → 15.6</td></tr>
+<tr><td>11 Maggotts R</td><td>54.3 → 53.0</td><td>– → –</td><td>1.00 → 1.00</td><td>8.94 → 6.82</td><td>0.93 → 0.77</td><td>5.19 → 5.40</td><td>5.62 → 4.23</td><td>26.0 → 21.0</td></tr>
+<tr><td>12 Becketts L</td><td>62.4 → 61.3</td><td>3666 → 3661</td><td>1.00 → 1.00</td><td>6.77 → 5.58</td><td>1.02 → 0.94</td><td>5.66 → 5.52</td><td>4.88 → 3.95</td><td>21.2 → 18.8</td></tr>
+<tr><td>13 Becketts R</td><td>58.5 → 57.6</td><td>3820 → 3820</td><td>1.00 → 1.00</td><td>7.72 → 6.07</td><td>1.15 → 0.83</td><td>5.10 → 5.36</td><td>5.35 → 4.09</td><td>24.6 → 19.6</td></tr>
+<tr><td>14 Chapel L</td><td>73.9 → 73.0</td><td>– → –</td><td>1.00 → 1.00</td><td>5.32 → 4.37</td><td>1.08 → 0.91</td><td>5.54 → 5.51</td><td>4.20 → 3.65</td><td>18.2 → 16.8</td></tr>
+<tr><td>15 Stowe R</td><td>65.0 → 63.0</td><td>4669 → 4666</td><td>1.00 → 1.00</td><td>6.60 → 5.39</td><td>0.89 → 0.89</td><td>5.27 → 5.36</td><td>4.75 → 3.98</td><td>20.1 → 19.5</td></tr>
+<tr><td>16 Vale L</td><td>32.2 → 31.9</td><td>5190 → 5188</td><td>1.00 → 1.00</td><td>14.89 → 16.22</td><td>0.85 → 1.16</td><td>5.43 → 5.07</td><td>7.38 → 6.93</td><td>31.3 → 34.0</td></tr>
+<tr><td>17 Club R</td><td>37.9 → 37.6</td><td>– → –</td><td>1.00 → 1.00</td><td>12.63 → 9.68</td><td>0.97 → 0.63</td><td>5.28 → 5.62</td><td>6.38 → 5.76</td><td>30.1 → 23.8</td></tr>
+<tr><td>18 Club R</td><td>47.7 → 47.7</td><td>– → –</td><td>1.00 → 1.00</td><td>7.79 → 6.34</td><td>0.65 → 0.71</td><td>5.52 → 5.54</td><td>5.17 → 4.11</td><td>21.1 → 19.7</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 0.75 · keys · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>53.6 → 55.1</td><td>81 → 77</td><td>1.00 → 1.00</td><td>8.36 → 6.60</td><td>0.78 → 0.73</td><td>5.72 → 5.73</td><td>5.47 → 4.19</td><td>25.6 → 20.5</td></tr>
+<tr><td>2 Farm L</td><td>78.1 → 80.8</td><td>378 → 378</td><td>1.00 → 1.00</td><td>4.81 → 3.97</td><td>0.87 → 1.08</td><td>5.50 → 5.29</td><td>3.88 → 3.53</td><td>16.6 → 16.1</td></tr>
+<tr><td>3 Village R</td><td>34.8 → 35.1</td><td>610 → 610</td><td>1.00 → 1.00</td><td>13.92 → 14.66</td><td>0.79 → 1.21</td><td>6.35 → 5.90</td><td>7.06 → 6.67</td><td>31.4 → 31.5</td></tr>
+<tr><td>4 Loop L</td><td>32.2 → 33.6</td><td>837 → 835</td><td>1.00 → 1.00</td><td>14.75 → 15.65</td><td>0.79 → 1.19</td><td>5.66 → 5.27</td><td>7.43 → 6.91</td><td>32.4 → 34.4</td></tr>
+<tr><td>5 Aintree L</td><td>39.8 → 41.1</td><td>995 → 995</td><td>1.00 → 1.00</td><td>11.70 → 8.93</td><td>0.85 → 0.53</td><td>5.47 → 5.57</td><td>6.25 → 5.23</td><td>28.1 → 22.5</td></tr>
+<tr><td>6 Brooklands L</td><td>42.5 → 40.8</td><td>1605 → 1604</td><td>1.00 → 1.00</td><td>11.46 → 8.91</td><td>0.86 → 0.82</td><td>5.42 → 5.41</td><td>6.15 → 5.38</td><td>28.0 → 22.9</td></tr>
+<tr><td>7 Luffield R</td><td>50.0 → 48.7</td><td>1954 → 1955</td><td>1.00 → 1.00</td><td>9.75 → 7.41</td><td>0.88 → 0.77</td><td>5.39 → 5.52</td><td>5.78 → 4.39</td><td>27.4 → 21.9</td></tr>
+<tr><td>8 Woodcote R</td><td>58.9 → 58.6</td><td>– → –</td><td>1.00 → 1.00</td><td>4.00 → 3.36</td><td>0.87 → 1.02</td><td>4.84 → 5.11</td><td>3.57 → 3.28</td><td>14.8 → 15.3</td></tr>
+<tr><td>9 Copse R</td><td>59.9 → 60.3</td><td>2714 → 2712</td><td>1.00 → 1.00</td><td>7.08 → 5.72</td><td>0.76 → 0.79</td><td>4.56 → 5.00</td><td>4.91 → 3.98</td><td>20.9 → 19.0</td></tr>
+<tr><td>10 Maggotts L</td><td>83.6 → 83.0</td><td>3309 → 3303</td><td>1.00 → 1.00</td><td>6.55 → 4.73</td><td>0.86 → 0.92</td><td>5.34 → 5.29</td><td>4.53 → 3.39</td><td>16.0 → 14.8</td></tr>
+<tr><td>11 Maggotts R</td><td>52.8 → 54.8</td><td>– → –</td><td>1.00 → 1.00</td><td>8.87 → 6.76</td><td>0.83 → 0.80</td><td>5.29 → 5.34</td><td>5.64 → 4.22</td><td>25.9 → 20.9</td></tr>
+<tr><td>12 Becketts L</td><td>63.0 → 63.7</td><td>3664 → 3664</td><td>1.00 → 1.00</td><td>6.77 → 5.56</td><td>0.88 → 0.86</td><td>5.64 → 5.60</td><td>4.79 → 3.95</td><td>19.9 → 18.9</td></tr>
+<tr><td>13 Becketts R</td><td>58.9 → 57.4</td><td>3820 → 3820</td><td>1.00 → 1.00</td><td>7.71 → 6.05</td><td>1.03 → 0.78</td><td>5.15 → 5.45</td><td>5.35 → 4.11</td><td>24.6 → 20.0</td></tr>
+<tr><td>14 Chapel L</td><td>74.1 → 75.6</td><td>– → –</td><td>1.00 → 1.00</td><td>5.23 → 4.21</td><td>0.88 → 0.93</td><td>5.67 → 5.61</td><td>4.16 → 3.38</td><td>17.5 → 16.0</td></tr>
+<tr><td>15 Stowe R</td><td>65.0 → 62.6</td><td>4671 → 4663</td><td>1.00 → 1.00</td><td>6.59 → 5.38</td><td>0.83 → 0.87</td><td>5.39 → 5.34</td><td>4.75 → 3.90</td><td>19.7 → 18.7</td></tr>
+<tr><td>16 Vale L</td><td>31.6 → 31.2</td><td>5190 → 5187</td><td>1.00 → 1.00</td><td>15.08 → 15.80</td><td>0.93 → 1.31</td><td>5.34 → 4.92</td><td>7.53 → 6.68</td><td>32.6 → 33.7</td></tr>
+<tr><td>17 Club R</td><td>39.4 → 38.8</td><td>– → –</td><td>1.00 → 1.00</td><td>12.58 → 13.32</td><td>0.96 → 1.01</td><td>5.31 → 5.23</td><td>6.50 → 6.65</td><td>30.2 → 30.6</td></tr>
+<tr><td>18 Club R</td><td>49.7 → 48.6</td><td>– → –</td><td>1.00 → 1.00</td><td>7.78 → 6.31</td><td>0.95 → 0.73</td><td>5.39 → 5.47</td><td>5.16 → 4.12</td><td>21.6 → 20.1</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 0.75 · pad · lap 1</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>60.8 → 60.8</td><td>84 → 84</td><td>0.29 → 0.29</td><td>3.25 → 3.23</td><td>0.10 → 0.11</td><td>6.25 → 6.20</td><td>1.82 → 1.81</td><td>16.5 → 16.4</td></tr>
+<tr><td>2 Farm L</td><td>87.4 → 87.4</td><td>378 → 378</td><td>0.26 → 0.25</td><td>1.69 → 1.65</td><td>0.32 → 0.28</td><td>6.07 → 6.09</td><td>1.77 → 1.71</td><td>11.7 → 11.4</td></tr>
+<tr><td>3 Village R</td><td>38.4 → 38.4</td><td>606 → 606</td><td>0.44 → 0.43</td><td>8.05 → 8.04</td><td>0.24 → 0.26</td><td>7.01 → 7.01</td><td>2.19 → 2.19</td><td>26.8 → 26.8</td></tr>
+<tr><td>4 Loop L</td><td>36.3 → 36.3</td><td>833 → 833</td><td>0.47 → 0.46</td><td>9.07 → 9.07</td><td>0.28 → 0.31</td><td>6.41 → 6.41</td><td>2.29 → 2.29</td><td>28.6 → 28.6</td></tr>
+<tr><td>5 Aintree L</td><td>45.8 → 45.8</td><td>994 → 994</td><td>0.38 → 0.37</td><td>5.92 → 5.80</td><td>0.16 → 0.18</td><td>6.13 → 6.13</td><td>2.12 → 2.07</td><td>23.0 → 22.7</td></tr>
+<tr><td>6 Brooklands L</td><td>47.1 → 47.1</td><td>1543 → 1543</td><td>0.36 → 0.35</td><td>5.44 → 5.38</td><td>0.14 → 0.16</td><td>6.18 → 6.18</td><td>2.02 → 1.99</td><td>21.9 → 21.7</td></tr>
+<tr><td>7 Luffield R</td><td>55.5 → 55.5</td><td>1954 → 1954</td><td>0.30 → 0.30</td><td>3.73 → 3.70</td><td>0.15 → 0.19</td><td>6.24 → 6.21</td><td>1.78 → 1.76</td><td>17.5 → 17.4</td></tr>
+<tr><td>8 Woodcote R</td><td>62.9 → 62.9</td><td>– → –</td><td>0.25 → 0.24</td><td>1.43 → 1.38</td><td>0.36 → 0.33</td><td>5.55 → 5.58</td><td>1.71 → 1.65</td><td>10.6 → 10.3</td></tr>
+<tr><td>9 Copse R</td><td>67.5 → 67.5</td><td>2657 → 2657</td><td>0.25 → 0.25</td><td>2.41 → 2.41</td><td>0.13 → 0.13</td><td>5.18 → 5.17</td><td>1.56 → 1.56</td><td>13.5 → 13.5</td></tr>
+<tr><td>10 Maggotts L</td><td>93.0 → 93.0</td><td>3255 → 3255</td><td>0.25 → 0.25</td><td>1.50 → 1.50</td><td>0.26 → 0.23</td><td>5.84 → 5.86</td><td>2.21 → 2.19</td><td>13.5 → 13.5</td></tr>
+<tr><td>11 Maggotts R</td><td>59.5 → 59.5</td><td>– → –</td><td>0.29 → 0.29</td><td>3.38 → 3.38</td><td>0.09 → 0.10</td><td>6.07 → 6.07</td><td>1.82 → 1.82</td><td>16.8 → 16.8</td></tr>
+<tr><td>12 Becketts L</td><td>69.5 → 69.5</td><td>3662 → 3662</td><td>0.27 → 0.27</td><td>2.48 → 2.47</td><td>0.14 → 0.14</td><td>6.37 → 6.35</td><td>1.75 → 1.74</td><td>14.2 → 14.2</td></tr>
+<tr><td>13 Becketts R</td><td>65.1 → 65.1</td><td>3820 → 3820</td><td>0.27 → 0.27</td><td>2.76 → 2.75</td><td>0.10 → 0.10</td><td>6.10 → 6.10</td><td>1.73 → 1.73</td><td>15.0 → 14.9</td></tr>
+<tr><td>14 Chapel L</td><td>82.0 → 82.0</td><td>– → –</td><td>0.25 → 0.25</td><td>1.80 → 1.80</td><td>0.23 → 0.23</td><td>6.19 → 6.21</td><td>1.70 → 1.70</td><td>11.9 → 11.9</td></tr>
+<tr><td>15 Stowe R</td><td>70.9 → 70.9</td><td>4609 → 4609</td><td>0.25 → 0.25</td><td>2.24 → 2.24</td><td>0.12 → 0.12</td><td>6.07 → 6.07</td><td>1.61 → 1.61</td><td>13.1 → 13.1</td></tr>
+<tr><td>16 Vale L</td><td>35.4 → 35.4</td><td>5147 → 5147</td><td>0.49 → 0.49</td><td>9.76 → 9.66</td><td>0.35 → 0.39</td><td>6.09 → 6.09</td><td>2.44 → 2.40</td><td>30.0 → 29.7</td></tr>
+<tr><td>17 Club R</td><td>42.4 → 42.4</td><td>– → –</td><td>0.39 → 0.38</td><td>6.41 → 6.38</td><td>0.16 → 0.19</td><td>6.06 → 6.04</td><td>2.06 → 2.06</td><td>23.8 → 23.8</td></tr>
+<tr><td>18 Club R</td><td>54.0 → 53.5</td><td>– → –</td><td>0.28 → 0.28</td><td>3.02 → 2.99</td><td>0.12 → 0.12</td><td>6.12 → 6.09</td><td>1.77 → 1.75</td><td>15.8 → 15.6</td></tr>
+</tbody></table></div></details>
+<details><summary>60 Hz · 0.75 · pad · lap 2</summary><div class="scroll"><table><thead><tr><th>Turn</th><th>Entry km/h</th><th>Brake m</th><th>Cmd</th><th>Front °</th><th>Error m</th><th>Gap m</th><th>Slip °</th><th>Yaw °/s</th></tr>
+</thead><tbody><tr><td>1 Abbey R</td><td>60.9 → 60.9</td><td>23 → 23</td><td>0.29 → 0.29</td><td>3.24 → 3.22</td><td>0.10 → 0.11</td><td>6.21 → 6.18</td><td>1.82 → 1.80</td><td>16.5 → 16.4</td></tr>
+<tr><td>2 Farm L</td><td>87.6 → 87.5</td><td>379 → 377</td><td>0.26 → 0.25</td><td>1.69 → 1.65</td><td>0.32 → 0.28</td><td>6.07 → 6.09</td><td>1.77 → 1.71</td><td>11.7 → 11.4</td></tr>
+<tr><td>3 Village R</td><td>38.5 → 38.4</td><td>607 → 606</td><td>0.44 → 0.43</td><td>8.05 → 8.04</td><td>0.24 → 0.27</td><td>7.01 → 7.01</td><td>2.19 → 2.19</td><td>26.8 → 26.8</td></tr>
+<tr><td>4 Loop L</td><td>36.3 → 36.3</td><td>834 → 834</td><td>0.46 → 0.46</td><td>9.06 → 9.06</td><td>0.28 → 0.31</td><td>6.41 → 6.41</td><td>2.28 → 2.29</td><td>28.6 → 28.6</td></tr>
+<tr><td>5 Aintree L</td><td>45.8 → 45.8</td><td>994 → 994</td><td>0.38 → 0.37</td><td>5.92 → 5.79</td><td>0.16 → 0.18</td><td>6.13 → 6.13</td><td>2.12 → 2.06</td><td>23.0 → 22.7</td></tr>
+<tr><td>6 Brooklands L</td><td>47.1 → 47.1</td><td>1543 → 1543</td><td>0.36 → 0.36</td><td>5.44 → 5.38</td><td>0.14 → 0.16</td><td>6.18 → 6.18</td><td>2.02 → 1.99</td><td>21.9 → 21.7</td></tr>
+<tr><td>7 Luffield R</td><td>55.5 → 55.5</td><td>1954 → 1952</td><td>0.30 → 0.30</td><td>3.73 → 3.70</td><td>0.15 → 0.18</td><td>6.24 → 6.21</td><td>1.78 → 1.76</td><td>17.5 → 17.4</td></tr>
+<tr><td>8 Woodcote R</td><td>62.9 → 62.9</td><td>– → –</td><td>0.25 → 0.24</td><td>1.43 → 1.38</td><td>0.36 → 0.33</td><td>5.55 → 5.58</td><td>1.71 → 1.65</td><td>10.6 → 10.3</td></tr>
+<tr><td>9 Copse R</td><td>67.5 → 67.5</td><td>2657 → 2657</td><td>0.25 → 0.25</td><td>2.41 → 2.41</td><td>0.13 → 0.13</td><td>5.18 → 5.17</td><td>1.56 → 1.56</td><td>13.5 → 13.5</td></tr>
+<tr><td>10 Maggotts L</td><td>93.0 → 93.0</td><td>3255 → 3255</td><td>0.25 → 0.25</td><td>1.50 → 1.50</td><td>0.26 → 0.23</td><td>5.84 → 5.86</td><td>2.21 → 2.19</td><td>13.5 → 13.5</td></tr>
+<tr><td>11 Maggotts R</td><td>59.5 → 59.5</td><td>– → –</td><td>0.29 → 0.29</td><td>3.38 → 3.38</td><td>0.09 → 0.10</td><td>6.07 → 6.07</td><td>1.82 → 1.82</td><td>16.8 → 16.8</td></tr>
+<tr><td>12 Becketts L</td><td>69.5 → 69.5</td><td>3662 → 3662</td><td>0.27 → 0.27</td><td>2.48 → 2.47</td><td>0.14 → 0.14</td><td>6.37 → 6.35</td><td>1.75 → 1.74</td><td>14.2 → 14.2</td></tr>
+<tr><td>13 Becketts R</td><td>65.1 → 65.1</td><td>3820 → 3820</td><td>0.27 → 0.27</td><td>2.76 → 2.75</td><td>0.10 → 0.10</td><td>6.10 → 6.10</td><td>1.73 → 1.73</td><td>15.0 → 14.9</td></tr>
+<tr><td>14 Chapel L</td><td>82.0 → 82.0</td><td>– → –</td><td>0.25 → 0.25</td><td>1.80 → 1.80</td><td>0.23 → 0.23</td><td>6.19 → 6.21</td><td>1.70 → 1.70</td><td>11.9 → 11.9</td></tr>
+<tr><td>15 Stowe R</td><td>70.9 → 70.9</td><td>4609 → 4609</td><td>0.25 → 0.25</td><td>2.24 → 2.24</td><td>0.12 → 0.12</td><td>6.07 → 6.07</td><td>1.61 → 1.61</td><td>13.1 → 13.1</td></tr>
+<tr><td>16 Vale L</td><td>35.4 → 35.4</td><td>5147 → 5147</td><td>0.49 → 0.49</td><td>9.76 → 9.66</td><td>0.35 → 0.39</td><td>6.09 → 6.09</td><td>2.44 → 2.40</td><td>30.0 → 29.7</td></tr>
+<tr><td>17 Club R</td><td>42.4 → 42.4</td><td>– → –</td><td>0.39 → 0.38</td><td>6.41 → 6.38</td><td>0.16 → 0.19</td><td>6.06 → 6.04</td><td>2.06 → 2.06</td><td>23.8 → 23.8</td></tr>
+<tr><td>18 Club R</td><td>54.0 → 53.5</td><td>– → –</td><td>0.28 → 0.28</td><td>3.02 → 2.99</td><td>0.12 → 0.12</td><td>6.12 → 6.09</td><td>1.77 → 1.75</td><td>15.8 → 15.6</td></tr>
+</tbody></table></div></details>
+
+<h2 id="verify">How to verify</h2>
+<p><b>Scope.</b> Baseline e79d1d3, protocol 4bb79df, instrumentation and unchanged response 895637c, implementation and tests 769a6c9. Integrate the branch including the report commit. The separate suspension branch was excluded. Repeat this suite after combining changes.</p>
+<p>NullRHI injects simulated controller demands after device polling, before the game's manual shaping, steering, drivetrain and Chaos. The pace driver uses centreline feedback at 100 ms intervals, digital keys or continuous stick and pedal values. Test-only objectives of 36 and 42 m/s on straights reduce with curvature and grip. Exact pulses are open loop. Paced runs reuse a policy, so feedback changes command histories. No AutoDrive commands, forced pose, guided path or automatic braking enter live play. Physical input, OS focus, real frame jitter and human judgment are outside this test.</p>
+<p>Run <code>Build.cmd</code>, <code>pwsh -File Tools/ManualTrials.ps1 -Batch 6</code> and <code>python Tools/TestManual.py 6</code>. Use the same scripts against 895637c with batch 1 and <code>--baseline</code> for the comparison. <code>python Tools/ManualWalls.py</code> uses NumPy and SciPy. Full-rate CSV files are local in Saved/Manual. Each harness reset after the final sample separates scenarios.</p>
+<p><strong>Regression checks.</strong> Check.cmd -ExistingBuild, automation, smoke, probe and lap passed. Two uncapped racing AI laps at 60 Hz measured 157.212 and 155.479 s, with at least 0.780 m margin. TestUltra.py at 60 / 120 Hz measured terminal 361.772 / 361.770 km/h, 0–100 in 2.389 / 2.389 s and 100–0 in 32.20 / 32.23 m.</p>
+<aside><b>Next human drive</b> &nbsp; Manual circuit mode records normalized demands, steering, app focus flag, frame duration, grip, speed, tire slip, yaw, force, station, turn, margin and advice at up to 10 Hz. Wall contacts and resets flush immediately. Callbacks within 250 ms count as a scrape. Inspect the preceding samples as turn numbers cover the approach through exit. No raw key history or upload. Saved/Manual/drive.csv rotates at about 4 MiB or next start, retaining one previous.csv. Confirm the cue is legible at 4K and follows the intended braking point before judging the human outcome.</aside>
+</main></html>

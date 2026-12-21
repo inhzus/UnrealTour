@@ -2,14 +2,19 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/GameModeBase.h"
-#include "GameFramework/HUD.h"
+#include "Camera/TourChaseCamera.h"
+#include "TourDisplay.h"
 #include "TourDrive.h"
 #include "TourRoute.h"
+#include "Vehicle/Physics/UltraDrive.h"
+#include "TourRacingDriver.h"
+#include "TourManual.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
 class UBoxComponent;
 class UCameraComponent;
+class UTourAudioComponent;
 
 UCLASS()
 class ATourMode : public AGameModeBase
@@ -28,19 +33,47 @@ class ATourDriver : public APawn
 public:
     ATourDriver();
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float Dt) override;
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+    virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
+        bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
+    void ExitAutoDrive(const TCHAR* Source);
+    bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
+    bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
+    FTourTelemetry Instruments;
     float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
+    TourDrive::FBrakeCue Cue;
+    bool bShowCue=true;
     bool bAutoDrive=false;
+    bool bRecovering=false;
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
+    bool bUltra=false, bStraight=false;
+    double GripScale=1.;
+    TourUltra::FBattery Battery;
+    TourUltra::FOutput Powertrain;
 private:
+    friend struct FTourContactSim;
+    TSharedPtr<struct FTourContactSim> ContactSim;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend struct TourDrive::FManualReplay;
+    TOptional<TourDrive::FManualReplay> ManualReplay;
+    friend struct FTourGroundCheck;
+    TSharedPtr<struct FTourGroundCheck> GroundCheck;
+    TSharedPtr<struct FTourC4Replay> Replay;
+#endif
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
+    UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
+    UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
+    void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
+    FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;
     float Spin[4]={};
     double Time=0;
@@ -49,17 +82,30 @@ private:
     double MaxDeviation=0.;
     int32 LostContactFrames=0;
     bool bProbe=false;
+    bool bStraightTest=false;
+    double HoldStart=-1., HoldX=0., HoldDuration=0., HoldDistance=0., MaxDrift=0.;
+    TUniquePtr<FArchive> PowerLog;
+    void BeginPowerLog();
+    void SamplePower(double Dt,const FVector& Position,const FVector& Velocity,int32 Contacts,
+                     const TourUltra::FContact (&Patches)[4],double Station);
+    void FinishStraight(double T,const FVector& Position,const FVector& Velocity,int32 Contacts);
     double PeakSpeed=0, PeakYaw=0, BrakeStation=-1;
     double MinDt=1, MaxDt=0;
     int32 Ticks=0;
     int32 AutoLapGoal=0;
+    int32 SpeedCap=173, Collisions=0;
+    TOptional<TourDrive::FRacingDriver> Racer;
+    double PreviousSlip=0.;
+    double TargetSpeed=0, PreviousWallTime=0;
+    FString AutoOutput;
+    TArray<int32> CaptureStations;
+    TUniquePtr<FArchive> Telemetry;
+    TourDrive::FManualLog ManualLog;
+    float ManualLimit=0;
+    void RecordManual(const TCHAR* Event,float Dt=0,int32 Contacts=-1,double Slip=0.);
+    void StartRecording();
+    void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset);
+    bool bInputReady=false;
+    double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
-};
-
-UCLASS()
-class ATourDisplay : public AHUD
-{
-    GENERATED_BODY()
-public:
-    virtual void DrawHUD() override;
 };

@@ -1,0 +1,95 @@
+#include "TourMode.h"
+#include "Components/BoxComponent.h"
+#include "HAL/FileManager.h"
+#include "Misc/CommandLine.h"
+
+namespace
+{
+void WritePowerRow(FArchive& File,const FString& Text)
+{
+    FTCHARToUTF8 Row(*Text);
+    File.Serialize((void*)Row.Get(),Row.Length());
+}
+}
+
+void ATourDriver::BeginPowerLog()
+{
+    FString Output;
+    if (!FParse::Value(FCommandLine::Get(),TEXT("TourPowerLog="),Output,false))
+    {
+        if (!bStraightTest) return;
+        Output=FPaths::ProjectSavedDir()/TEXT("UltraStraight.csv");
+    }
+    PowerLog.Reset(IFileManager::Get().CreateFileWriter(*Output,FILEWRITE_AllowRead));
+    if (!PowerLog)
+    {
+        UE_LOG(LogTemp,Error,TEXT("TOUR POWER cannot write %s"),*Output);
+        FPlatformMisc::RequestExitWithStatus(false,1);
+        return;
+    }
+    FString Columns=TEXT("time_s,dt_s,x_m,y_m,z_m,vx_mps,vy_mps,vz_mps,yaw_deg,yaw_rate_dps,station_m,throttle,brake,front_deg,contacts,")
+        TEXT("drive_N,brake_N,regen_N,rolling_N,drag_N,down_N,drive_kW,regen_kW,dc_kW,limit_kW,soc,burst_MJ,front_rpm,rl_rpm,rr_rpm,front_Nm,rl_Nm,rr_Nm");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("load_N"),TEXT("vx_mps"),TEXT("slip_rad"),TEXT("kappa"),TEXT("fx_N"),TEXT("fy_N"),TEXT("grip_N")})
+            Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Columns+=TEXT(",pitch_deg,roll_deg,wx_rad,wy_rad,fl_deg,fr_deg,rl_deg,rr_deg");
+    WritePowerRow(*PowerLog,Columns+TEXT("\n"));
+}
+
+void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 Contacts,
+    const TourUltra::FContact (&Patches)[4],double Station)
+{
+    // Pose and velocity at the beginning of interval. Forces for that interval,
+    // battery state after its energy debit. Positive regen is part of total braking.
+    const auto& A=Powertrain;
+    FString Row=FString::Printf(
+        TEXT("%.8f,%.8f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%d,")
+        TEXT("%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f,%.9f,%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"),
+        Time-Dt,Dt,P.X*.01,P.Y*.01,P.Z*.01,V.X,V.Y,V.Z,GetActorRotation().Yaw,
+        Chassis->GetPhysicsAngularVelocityInDegrees().Z,Station*.01,ThrottleInput,BrakeInput,Steer,Contacts,
+        A.DriveN,A.BrakeN,A.RegenN,A.RollingN,A.DragN,A.DownN,A.DriveW*.001,A.RegenW*.001,A.DCWatts*.001,
+        A.LimitW*.001,Battery.Soc,Battery.BoostJ*1.e-6,A.Rpm[0],A.Rpm[1],A.Rpm[2],
+        A.TorqueNm[0],A.TorqueNm[1],A.TorqueNm[2]);
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& W=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.3f,%.6f,%.6f,%.6f,%.3f,%.3f,%.3f"),
+            Patches[I].LoadN,Patches[I].SpeedMps,Patches[I].SlipAngleRad,W.SlipRatio,
+            W.LongitudinalN(),W.LateralN,W.GripN);
+    }
+    const FVector W=Chassis->GetPhysicsAngularVelocityInRadians();
+    const auto R=GetActorRotation();
+    Row+=FString::Printf(TEXT(",%.9f,%.9f,%.9f,%.9f,%.5f,%.5f,%.5f,%.5f"),
+        R.Pitch,R.Roll,W.X,W.Y,Spin[0],Spin[1],Spin[2],Spin[3]);
+    WritePowerRow(*PowerLog,Row+TEXT("\n"));
+    if (PowerLog->IsError())
+    {
+        UE_LOG(LogTemp,Error,TEXT("TOUR POWER recording failure"));
+        FPlatformMisc::RequestExitWithStatus(false,1);
+    }
+}
+
+void ATourDriver::FinishStraight(double T,const FVector& P,const FVector& V,int32 Contacts)
+{
+    if (Contacts!=4) ++LostContactFrames;
+    PeakSpeed=FMath::Max(PeakSpeed,V.X*3.6);
+    PeakYaw=FMath::Max(PeakYaw,FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
+    MaxDrift=FMath::Max(MaxDrift,FMath::Abs(P.Y+10000.)*.01);
+    if (V.X*3.6>300. && T<62.)
+    {
+        if (HoldStart<0.) { HoldStart=T; HoldX=P.X; }
+        if (T-HoldStart>HoldDuration)
+        {
+            HoldDuration=T-HoldStart;
+            HoldDistance=(P.X-HoldX)*.01;
+        }
+    }
+    else HoldStart=-1.;
+    if (T<100. && P.X<980000. && (T<72. || V.Size2D()>.05)) return;
+    const bool Recorded=PowerLog && !PowerLog->IsError() && PowerLog->Close();
+    const bool OK=Recorded && HoldDuration>=5. && HoldDistance>HoldDuration*300./3.6
+        && !LostContactFrames && PeakYaw<1. && MaxDrift<5. && V.Size2D()<=.05 && T<100.;
+    UE_LOG(LogTemp,Display,TEXT("TOUR STRAIGHT %s peakKph=%.3f above300_s=%.4f distance_m=%.2f drift_m=%.3f yaw_dps=%.4f contactLoss=%d"),
+        OK?TEXT("PASS"):TEXT("FAIL"),PeakSpeed,HoldDuration,HoldDistance,MaxDrift,PeakYaw,LostContactFrames);
+    FPlatformMisc::RequestExitWithStatus(false,OK?0:1);
+}

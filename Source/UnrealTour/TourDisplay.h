@@ -1,0 +1,44 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/HUD.h"
+#include "TourRoute.h"
+#include "TourDisplay.generated.h"
+
+// Presentation estimates only. Never feed the gearbox or tire display back into physics.
+struct FTourTelemetry
+{
+    struct FTire
+    {
+        double Load=0., Heat=0.;
+        void Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians);
+    };
+    FTire Tires[4];
+    int32 Gear=0;
+    double Rpm=950., LateralG=0., LongitudinalG=0.;
+    static constexpr double Redline=8200.;
+    int32 Sector=1;
+    TOptional<double> Delta;
+
+    void UpdateGear(double SignedKph, float Throttle);
+    void UpdateSplit(const TourDrive::FLap& Lap, double Length);
+    void ResetRun();
+
+    // 110 m before Brooklands and 50 m after Chapel, rounded to bins.
+    static constexpr int32 SplitOne=178, SplitTwo=419;
+    // Interpolate both laps at the same distance, including the sector boundaries.
+    static constexpr int32 Bins=600;
+private:
+    double Reference[Bins+1]={}, Current[Bins+1]={};
+    double PreviousBin=0., PreviousTime=0.;
+    int32 Recorded=0, Completed=0;
+};
+
+UCLASS()
+class ATourDisplay : public AHUD
+{
+    GENERATED_BODY()
+public:
+    virtual void DrawHUD() override;
+    virtual void NotifyHitBoxClick(FName BoxName) override;
+};

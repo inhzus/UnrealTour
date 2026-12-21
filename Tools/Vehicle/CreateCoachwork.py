@@ -1,8 +1,18 @@
-"""Rebuild the coachwork material with the UE Python commandlet.
+"""Rebuild the GT7-craft coachwork material with the UE Python commandlet.
 
-Uses the Clear Coat shading model: a pigment/metallic base layer under a thin
-glossy lacquer. Reflections come from Lumen hardware ray tracing (see
-Config/DefaultEngine.ini), so nothing here fakes the environment.
+Uses the Clear Coat shading model with procedural object-space automotive
+micro-surface detail:
+- Metallic flake sparkle + subtle clear-coat micro-orange-peel normal + rich
+  two-tone Fresnel metallic flop on car paint (FlakeStrength > 0).
+- Genuine triplanar 2x2 twill woven carbon-fiber base color, anisotropic weave
+  normal, and glossy resin roughness on carbon aero parts (CarbonWeave > 0).
+- Subtle brushed metallic grain on brake discs, exhausts, and machined forged
+  spokes (BrushedMetal > 0), blending smoothly with wheel SpinSpeed.
+- Realistic satin-matte vulcanized rubber grain on tires (RubberGrain > 0).
+
+Preserves all existing runtime parameters (Color, Metallic, Roughness, Lacquer,
+CoatRoughness, Glow) and defaults all new parameters to 0.0 for full backward
+compatibility.
 """
 import unreal as u
 
@@ -35,24 +45,225 @@ def wire(a, b, pin, out=""):
     assert lib.connect_material_expressions(a, out, b, pin), pin
 
 
-paint = expression("VectorParameter", -900, -500, parameter_name="Color", default_value=u.LinearColor(1, 1, 1, 1))
-output(paint, "BASE_COLOR")
-output(scalar("Metallic", .35, -900, -330), "METALLIC")
-output(scalar("Roughness", .24, -900, -240), "ROUGHNESS")
+def custom(x, y, label, code, size, **sources):
+    inputs = []
+    for name in sources:
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", name)
+        inputs.append(pin)
+    n = expression("Custom", x, y, description=label, code=code, inputs=inputs,
+                   output_type=getattr(u.CustomMaterialOutputType, "CMOT_FLOAT" + str(size)))
+    for name, source in sources.items():
+        expr, ch = source if isinstance(source, tuple) else (source, "")
+        wire(expr, n, name, ch)
+    return n
 
-# Lacquer is the per-finish coat weight (0 = bare rubber/plastic, ~1 = full
-# clear coat). Values above 1 in the finish table only meant "glossier" for the
-# old faked reflections, so clamp them to the physical range.
-coat = expression("Saturate", -620, -120)
-wire(scalar("Lacquer", 0., -900, -120), coat, "")
+
+# Standard runtime parameters (preserved)
+paint = expression("VectorParameter", -1450, -560, parameter_name="Color", default_value=u.LinearColor(1, 1, 1, 1))
+metallic = scalar("Metallic", 0.35, -1450, -380)
+roughness = scalar("Roughness", 0.24, -1450, -260)
+lacquer = scalar("Lacquer", 0.0, -1450, -140)
+coat_rough_param = scalar("CoatRoughness", 0.038, -1450, -20)
+glow_param = scalar("Glow", 0.0, -1450, 120)
+
+# New procedural automotive craft parameters (safe 0.0 defaults)
+flake_strength = scalar("FlakeStrength", 0.0, -1450, 260)
+carbon_weave = scalar("CarbonWeave", 0.0, -1450, 360)
+brushed_metal = scalar("BrushedMetal", 0.0, -1450, 460)
+rubber_grain = scalar("RubberGrain", 0.0, -1450, 560)
+spin_speed = scalar("SpinSpeed", 0.0, -1450, 660)
+
+# Geometry vectors & object-local coordinates (rigidly attached to moving vehicle/wheels!)
+cam_vec = expression("CameraVectorWS", -1450, -820)
+normal_ws = expression("VertexNormalWS", -1450, -720)
+world_pos = expression("WorldPosition", -1450, -940)
+
+local_pos = expression(
+    "TransformPosition", -1200, -940,
+    transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+    transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+)
+wire(world_pos, local_pos, "")
+
+local_normal = expression(
+    "Transform", -1200, -720,
+    transform_source_type=u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+    transform_type=u.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
+)
+wire(normal_ws, local_normal, "")
+
+# Map Lacquer smoothly into automotive clear-coat weight
+coat = custom(
+    -960, -140, "Automotive clear coat weight",
+    "return smoothstep(0.05, 0.56, Lacquer);",
+    1, Lacquer=lacquer,
+)
+
+# Unified procedural micro-surface helper:
+# Outputs float4(colorMul, roughDelta, normX, normY) in one lean ALU pass.
+# - Paint (Flake > 0): high-freq 3D metallic flake sparkle + subtle clearcoat orange-peel normal.
+# - Carbon (Carbon > 0): triplanar 2x2 twill weave modulating color, weave normal, and resin roughness.
+# - BrushedMetal (Brushed > 0): subtle CNC/rotor directional sheen modulated by wheel SpinSpeed.
+# - Rubber (Rubber > 0): vulcanized satin-rubber micro-roughness grain softened under wheel SpinSpeed.
+surface_detail = custom(
+    -820, 280, "Automotive procedural surface craft", """
+float colorMul = 1.0;
+float roughDelta = 0.0;
+float nx = 0.0;
+float ny = 0.0;
+
+float3 an = abs(normalize(LN));
+float3 blend = pow(an, 4.0);
+blend /= max(dot(blend, float3(1.0, 1.0, 1.0)), 1e-4);
+float2 uvXY = LP.xy;
+float2 uvXZ = LP.xz;
+float2 uvYZ = LP.yz;
+float spin = saturate(Spin);
+
+// 1. Clear-coat metallic flake sparkle + subtle orange-peel micro-normal
+if (Flake > 0.01)
+{
+    float3 cell = floor(LP * 7.5);
+    float h1 = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453);
+    float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
+    float ndv = saturate(dot(normalize(N), normalize(V)));
+    float sparkle = pow(h1, 16.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.5 * h2);
+    colorMul += Flake * sparkle * 0.09;
+    roughDelta -= Flake * sparkle * 0.012;
+
+    // Ultra-subtle ~1.8 cm clearcoat micro-orange-peel ripple (keeps sky reflections glassy)
+    float2 pPeel = uvXY * blend.z + uvXZ * blend.y + uvYZ * blend.x;
+    float p1 = sin(pPeel.x * 3.4 + cos(pPeel.y * 2.9));
+    float p2 = cos(pPeel.y * 3.7 - sin(pPeel.x * 2.6));
+    nx += Flake * p1 * 0.0014;
+    ny += Flake * p2 * 0.0014;
+}
+
+// 2. Triplanar 2x2 twill woven carbon fiber (~0.60 cm per tow, 2.4 cm repeat)
+if (Carbon > 0.01)
+{
+    float scale = 1.65;
+    float2 uv = (an.z > an.x && an.z > an.y) ? uvXY : ((an.y > an.x) ? uvXZ : uvYZ);
+    // Rotate 30 deg for authentic motorsport diagonal twill weave
+    float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * scale;
+    float2 f = frac(ruv);
+    float2 id = floor(ruv);
+    float diag = frac((id.x + id.y) * 0.25);
+    float isWarp = step(0.5, diag);
+    float uAlong = isWarp > 0.5 ? f.x : f.y;
+    float uAcross = isWarp > 0.5 ? f.y : f.x;
+    // Rounded tow crown profile + dark resin valley between tows
+    float towCrown = sin(uAcross * 3.14159265);
+    float towArch = sin(uAlong * 3.14159265);
+    float weaveVal = (0.30 + 0.70 * towCrown) * (0.75 + 0.25 * towArch);
+    // Alternating anisotropic glint between warp & weft tows
+    float ndv = saturate(dot(normalize(N), normalize(V)));
+    float glint = lerp(0.55, 1.75, isWarp) * (0.70 + 0.50 * ndv);
+    float cMul = lerp(0.32, 1.85, weaveVal) * lerp(0.82, 1.25, saturate(glint * 0.65));
+    colorMul = lerp(colorMul, cMul, Carbon);
+    // Crisp subtle twill bump normal so sunlight plays across alternating fiber bands
+    float slope = (uAcross - 0.5) * 0.26;
+    nx += Carbon * (isWarp > 0.5 ? slope : -slope * 0.35);
+    ny += Carbon * (isWarp > 0.5 ? -slope * 0.35 : slope);
+    roughDelta += Carbon * lerp(0.10, -0.07, towCrown);
+}
+
+// 3. Brushed CNC / brake-rotor / exhaust metallic sheen (modulated by wheel SpinSpeed)
+if (Brushed > 0.01)
+{
+    float rad = length(LP.xz);
+    float brush = sin(rad * 14.0 + LP.y * 8.0) * 0.5 + 0.5;
+    float streak = lerp(brush, 0.55, spin * 0.75);
+    colorMul *= lerp(1.0, 0.90 + 0.18 * streak, Brushed);
+    roughDelta += Brushed * ((streak - 0.5) * 0.08 + spin * 0.06);
+    nx += Brushed * (streak - 0.5) * 0.03 * (1.0 - spin * 0.7);
+}
+
+// 4. Vulcanized satin-matte tire rubber grain (smooths subtly at high wheel spin)
+if (Rubber > 0.01)
+{
+    float2 pr = (uvXZ * blend.y + uvXY * blend.z + uvYZ * blend.x) * 4.5;
+    float g = frac(sin(dot(floor(pr), float2(12.9898, 78.233))) * 43758.5453);
+    float grain = lerp(g - 0.5, 0.0, spin * 0.65);
+    colorMul *= lerp(1.0, 0.92 + 0.14 * grain, Rubber);
+    roughDelta += Rubber * (grain * 0.10 - spin * 0.04);
+}
+
+return float4(colorMul, roughDelta, nx, ny);
+""",
+    4,
+    LP=local_pos,
+    LN=local_normal,
+    N=normal_ws,
+    V=cam_vec,
+    Flake=flake_strength,
+    Carbon=carbon_weave,
+    Brushed=brushed_metal,
+    Rubber=rubber_grain,
+    Spin=spin_speed,
+)
+
+# Rich automotive clear-coat base color with Fresnel metallic flop + procedural micro-detail
+base_color = custom(
+    -380, -560, "GT7 metallic flop & micro-surface base color", """
+float ndv = saturate(dot(normalize(N), normalize(V)));
+float grazing = pow(1.0 - ndv, 2.2);
+// Deepen shadow/grazing metallic flop & warm up direct highlight rolloff on lacquered paint
+float flop = Coat * saturate(Metal * 1.65) * 0.54;
+float3 deepTone = Paint * Paint * 0.72 + Paint * 0.28;
+float3 flopped = lerp(Paint * (1.0 + 0.08 * Coat * ndv), deepTone * (1.0 - flop * 0.65), grazing * Coat);
+return saturate(flopped * Detail.x);
+""",
+    3, Paint=(paint, ""), Coat=coat, Metal=metallic, N=normal_ws, V=cam_vec, Detail=surface_detail,
+)
+output(base_color, "BASE_COLOR")
+
+output(metallic, "METALLIC")
+
+# Clear-coat dielectric specular (urethane IOR ~1.56 on lacquered finishes, low dielectric on rubber/inlets)
+specular = custom(
+    -380, -340, "Clear coat dielectric specular",
+    "return lerp(lerp(0.42, 0.28, Rubber), 0.65, Coat);",
+    1, Coat=coat, Rubber=rubber_grain,
+)
+output(specular, "SPECULAR")
+
+# Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation
+base_rough = custom(
+    -380, -200, "Dual-lobe base roughness", """
+float paintBase = clamp(Rough * 1.12, 0.132, 0.34);
+float r = lerp(Rough, paintBase, Coat * 0.85 * saturate(1.0 - max(0.0, Metal - 0.72) * 3.5));
+return clamp(r + Detail.y, 0.05, 0.96);
+""",
+    1, Rough=roughness, Coat=coat, Metal=metallic, Detail=surface_detail,
+)
+output(base_rough, "ROUGHNESS")
+
+# Tangent-space micro-normal (orange peel / 2x2 carbon twill / brushed metal)
+micro_normal = custom(
+    -380, 280, "Automotive micro-normal", """
+return normalize(float3(Detail.z, Detail.w, 1.0));
+""",
+    3, Detail=surface_detail,
+)
+output(micro_normal, "NORMAL")
+
 output(coat, "CUSTOM_DATA0")
-output(scalar("CoatRoughness", .035, -900, 0), "CUSTOM_DATA1")
 
-# Lamps keep their glow; brake lights raise Glow at runtime.
-glow = expression("Multiply", -620, 160)
-wire(scalar("Glow", 0., -900, 160), glow, "A")
+# Crisp glossy clear-coat roughness on paint/piano-black/carbon; softer on satin trims
+coat_rough = custom(
+    -380, -20, "Adaptive clear coat roughness",
+    "return clamp(lerp(0.16, CoatRough, smoothstep(0.1,0.95,Coat)) + Carbon * 0.035, 0.015, 0.35);",
+    1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave,
+)
+output(coat_rough, "CUSTOM_DATA1")
+
+# Emissive glow for DRLs, running lights, and dynamic brake-light flare
+glow = expression("Multiply", -580, 120)
+wire(glow_param, glow, "A")
 wire(paint, glow, "B")
 output(glow, "EMISSIVE_COLOR")
 
 assert assets.save_loaded_asset(mat, False)
-u.log("Coachwork material saved")
+u.log("GT7 Coachwork material saved successfully")

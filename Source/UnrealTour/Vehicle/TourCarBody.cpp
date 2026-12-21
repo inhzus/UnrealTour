@@ -1,6 +1,11 @@
 #include "TourCarBody.h"
+#include "VehicleModel.h"
 #include "ProceduralMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace TourCoachwork
@@ -12,32 +17,43 @@ const V Up(0,0,1), X(1,0,0), Y(0,1,0);
 enum EFinish
 {
 	Paint, Carbon, Inlet, Glass, Ivory, Alloy, Rubber, Red, WhiteLED, Bronze,
-	Decal, Smoked, TailLens, Gunmetal, Flame, Mesh, Caliper, NumFinishes
+	Decal, Smoked, TailLens, Gunmetal, Flame, Mesh, Caliper, TailBrake, NumFinishes
 };
+
+static const TCHAR* FinishNames[] = {
+	TEXT("Paint"), TEXT("Carbon"), TEXT("Inlet"), TEXT("Glass"), TEXT("Ivory"),
+	TEXT("Alloy"), TEXT("Rubber"), TEXT("Red"), TEXT("WhiteLED"), TEXT("Bronze"),
+	TEXT("Decal"), TEXT("Smoked"), TEXT("TailLens"), TEXT("Gunmetal"), TEXT("Flame"),
+	TEXT("Mesh"), TEXT("Caliper"), TEXT("TailBrake")
+};
+static_assert(UE_ARRAY_COUNT(FinishNames)==NumFinishes);
 
 struct FFinish
 {
 	FLinearColor Color;
 	float Metallic, Roughness, Glow, Coat;
+	float CoatRoughness, Flake, CarbonWeave, BrushedMetal, RubberGrain;
 };
 const FFinish Finishes[] = {
-	{{.87f,.049f,.009f}, .43f,.18f,0,.67f},     // pearl vermilion
-	{{.012f,.017f,.023f},.38f,.34f,0,.11f},
-	{{.002f,.003f,.004f},0,.72f,0,0},
-	{{.036f,.074f,.12f,.50f},0,0,0,0},          // glazing tint and opacity
-	{{.90f,.88f,.80f},.16f,.24f,0,.36f},
-	{{.51f,.56f,.61f},.86f,.21f,0,.88f},
-	{{.023f,.024f,.026f},0,.63f,0,.05f},
-	{{1.f,.004f,.001f},.12f,.19f,3.8f,0},
-	{{.76f,.90f,1.f},.1f,.16f,7,0},
-	{{.53f,.34f,.15f},.79f,.23f,0,.41f},
-	{{.008f,.023f,.041f},.52f,.24f,0,.29f},    // deep blue
-	{{.009f,.009f,.012f},.22f,.15f,0,.30f},
-	{{.26f,.002f,.004f},.24f,.16f,.13f,.26f},
-	{{.09f,.105f,.13f},.74f,.3f,0,.23f},
-	{{1.f,.32f,.01f},.14f,.28f,.22f,.26f},
-	{{.032f,.041f,.048f},.52f,.41f,0,.05f},
-	{{.97f,.236f,.008f},.25f,.25f,.07f,.32f}
+	// Color                     Metal  Rough  Glow   Coat   CoatR  Flake  Carb   Brush  Rubb
+	{{1.f,.59f,.008f},           .42f,  .16f,  0.f,   1.0f,  .016f, .55f,  0.f,   0.f,   0.f},   // Paint: SU7 Ultra yellow
+	{{.020f,.023f,.028f},        .28f,  .24f,  0.f,   .72f,  .075f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: clear-coated 2x2 twill weave
+	{{.002f,.0025f,.003f},       0.f,   .88f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Inlet: deep matte cavity & shutlines
+	{{.028f,.054f,.084f,.96f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
+	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
+	{{.68f,.72f,.76f},           .94f,  .18f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
+	{{.022f,.023f,.025f},        0.f,   .76f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber
+	{{1.f,.015f,.004f},          .05f,  .14f,  2.4f,  .45f,  .04f,  0.f,   0.f,   0.f,   0.f},   // Red: LED running light blades
+	{{.82f,.93f,1.f},            .05f,  .12f,  8.5f,  .30f,  .04f,  0.f,   0.f,   0.f,   0.f},   // WhiteLED: headlamp DRL & projectors
+	{{.55f,.36f,.16f},           .84f,  .24f,  0.f,   .35f,  .05f,  0.f,   0.f,   .70f,  0.f},   // Bronze: forged bronze hardware
+	{{.008f,.023f,.041f},        .52f,  .24f,  0.f,   .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Decal: deep gloss racing blue
+	{{.007f,.008f,.011f},        .08f,  .12f,  0.f,   .82f,  .035f, 0.f,   0.f,   0.f,   0.f},   // Smoked: piano-black trim & weatherstrip
+	{{.32f,.005f,.008f},         .35f,  .15f,  .22f,  .65f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailLens: deep ruby inner reflector
+	{{.12f,.135f,.16f},          .86f,  .26f,  0.f,   .25f,  .06f,  0.f,   0.f,   .65f,  0.f},   // Gunmetal: satin forged titanium/gunmetal
+	{{1.f,.32f,.01f},            .14f,  .22f,  .65f,  .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Flame: motorsport amber side marker
+	{{.030f,.036f,.042f},        .60f,  .42f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Mesh: dark metallic grille mesh
+	{{.98f,.28f,.012f},          .42f,  .22f,  .05f,  .70f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Caliper: anodized motorsport gold-orange
+	{{1.f,.018f,.003f},          .05f,  .14f,  0.0f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f}    // TailBrake: vivid 3D brake-light chambers
 };
 static_assert(UE_ARRAY_COUNT(Finishes)==NumFinishes);
 
@@ -1254,8 +1270,6 @@ void BuildCaliper(FPanel* Part,double S)
 	Marking(Part[Carbon],Out,TEXT("KESTREL"),9.,1.68,[&](double A,double H)
 	{return -X*(16.55+H)+Out*9.55+Up*(S*A);});
 }
-
-V Hub(int32 I) {return V(I<2 ? 140 : -130,I%2 ? 82 : -82,-16);}
 }
 
 ATourCarBody::ATourCarBody()
@@ -1275,16 +1289,34 @@ ATourCarBody::ATourCarBody()
 		Mesh->SetCanEverAffectNavigation(false);
 		return Mesh;
 	};
+	auto MakeStaticPart = [&](FName Label)
+	{
+		auto* Mesh = CreateDefaultSubobject<UStaticMeshComponent>(Label);
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetGenerateOverlapEvents(false);
+		Mesh->SetCanEverAffectNavigation(false);
+		return Mesh;
+	};
 	Shell = MakePart(TEXT("Coachwork"));
 	SetRootComponent(Shell);
+	StaticShell = MakeStaticPart(TEXT("StaticCoachwork"));
+	StaticShell->SetupAttachment(Shell);
 	for (int32 I=0; I<4; ++I)
 	{
 		Wheels[I] = MakePart(*FString::Printf(TEXT("Wheel%d"),I));
 		Wheels[I]->SetupAttachment(Shell);
-		Wheels[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		Wheels[I]->SetRelativeLocation(Layout().Hub(I));
 		Calipers[I] = MakePart(*FString::Printf(TEXT("Caliper%d"),I));
 		Calipers[I]->SetupAttachment(Shell);
-		Calipers[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		Calipers[I]->SetRelativeLocation(Layout().Hub(I));
+		StaticWheels[I] = MakeStaticPart(*FString::Printf(TEXT("StaticWheel%d"),I));
+		StaticWheels[I]->SetupAttachment(Shell);
+		StaticWheels[I]->SetRelativeLocation(Layout().Hub(I));
+		StaticCalipers[I] = MakeStaticPart(*FString::Printf(TEXT("StaticCaliper%d"),I));
+		StaticCalipers[I]->SetupAttachment(Shell);
+		StaticCalipers[I]->SetRelativeLocation(Layout().Hub(I));
+		StaticCalipers[I]->SetCastShadow(false);
 	}
 }
 
@@ -1293,26 +1325,141 @@ void ATourCarBody::BeginPlay()
 	Super::BeginPlay();
 	using namespace TourCoachwork;
 	UMaterialInstanceDynamic* Materials[NumFinishes] = {};
+	UMaterialInstanceDynamic* WheelMaterials[NumFinishes] = {};
+	WheelSpinMaterials.Reset();
+	auto ConfigureCoachworkMID = [](UMaterialInstanceDynamic* M, const FFinish& F)
+	{
+		M->SetScalarParameterValue(TEXT("Lacquer"), F.Coat);
+		M->SetVectorParameterValue(TEXT("Color"), F.Color);
+		M->SetScalarParameterValue(TEXT("Metallic"), F.Metallic);
+		M->SetScalarParameterValue(TEXT("Roughness"), F.Roughness);
+		M->SetScalarParameterValue(TEXT("CoatRoughness"), F.CoatRoughness);
+		M->SetScalarParameterValue(TEXT("Glow"), F.Glow);
+		M->SetScalarParameterValue(TEXT("FlakeStrength"), F.Flake);
+		M->SetScalarParameterValue(TEXT("CarbonWeave"), F.CarbonWeave);
+		M->SetScalarParameterValue(TEXT("BrushedMetal"), F.BrushedMetal);
+		M->SetScalarParameterValue(TEXT("RubberGrain"), F.RubberGrain);
+		M->SetScalarParameterValue(TEXT("SpinSpeed"), 0.f);
+	};
 	if (auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork")))
 	{
+		UMaterialInterface* Glazing = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Glazing.M_Glazing"));
+		if (!Glazing) Glazing = WindowMaterial;
 		for (int32 I=0; I<NumFinishes; ++I)
 		{
-			if (I==Glass && WindowMaterial)
+			if (I==Glass && Glazing)
 			{
-				Materials[I]=UMaterialInstanceDynamic::Create(WindowMaterial,this);
+				Materials[I]=UMaterialInstanceDynamic::Create(Glazing,this);
 				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
+				Materials[I]->SetScalarParameterValue(TEXT("Roughness"),.012f);
+				Materials[I]->SetScalarParameterValue(TEXT("Specular"),1.f);
+				WheelMaterials[I]=Materials[I];
 				continue;
 			}
 			auto* M = UMaterialInstanceDynamic::Create(Base,this);
-			M->SetScalarParameterValue(TEXT("Lacquer"),Finishes[I].Coat);
-			M->SetVectorParameterValue(TEXT("Color"),Finishes[I].Color);
-			M->SetScalarParameterValue(TEXT("Metallic"),Finishes[I].Metallic);
-			M->SetScalarParameterValue(TEXT("Roughness"),Finishes[I].Roughness);
-			M->SetScalarParameterValue(TEXT("Glow"),Finishes[I].Glow);
+			ConfigureCoachworkMID(M, Finishes[I]);
 			Materials[I] = M;
+			// Give rotating wheel surfaces their own MIDs so SetWheelSpinSpeed does not affect static body trim.
+			if (I==Rubber || I==Alloy || I==Gunmetal)
+			{
+				auto* WM = UMaterialInstanceDynamic::Create(Base,this);
+				ConfigureCoachworkMID(WM, Finishes[I]);
+				WheelMaterials[I] = WM;
+				WheelSpinMaterials.Add(WM);
+			}
+			else
+			{
+				WheelMaterials[I] = M;
+			}
 		}
 		TailLights = Materials[Red];
+		TailBrakeLights = Materials[TailBrake];
+		TailLensMaterial = Materials[TailLens];
 	}
+	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"));
+	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!
+	if (!bUseKestrel)
+	{
+		UStaticMesh* SMShell  = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_Shell.SM_Sable_Shell"));
+		UStaticMesh* SMWheelL = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_WheelL.SM_Sable_WheelL"));
+		UStaticMesh* SMWheelR = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_WheelR.SM_Sable_WheelR"));
+		UStaticMesh* SMBrakeL = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_BrakeL.SM_Sable_BrakeL"));
+		UStaticMesh* SMBrakeR = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_BrakeR.SM_Sable_BrakeR"));
+		if (SMShell && SMWheelL && SMWheelR && SMBrakeL && SMBrakeR)
+		{
+			auto AssignStatic = [&](UStaticMeshComponent* Comp, UStaticMesh* SM, UMaterialInstanceDynamic* const* Mats)
+			{
+				Comp->SetStaticMesh(SM);
+				const TArray<FStaticMaterial>& Slots = SM->GetStaticMaterials();
+				for (int32 SlotIdx = 0; SlotIdx < Slots.Num(); ++SlotIdx)
+				{
+					const FString SlotStr = Slots[SlotIdx].MaterialSlotName.ToString();
+					for (int32 FIdx = 0; FIdx < NumFinishes; ++FIdx)
+					{
+						if (SlotStr.Equals(FinishNames[FIdx], ESearchCase::IgnoreCase) && Mats[FIdx])
+						{
+							Comp->SetMaterial(SlotIdx, Mats[FIdx]);
+							break;
+						}
+					}
+				}
+			};
+			AssignStatic(StaticShell, SMShell, Materials);
+			for (int32 I=0; I<4; ++I)
+			{
+				const bool bRight = (I % 2) != 0;
+				AssignStatic(StaticWheels[I], bRight ? SMWheelR : SMWheelL, WheelMaterials);
+				AssignStatic(StaticCalipers[I], bRight ? SMBrakeR : SMBrakeL, Materials);
+				Wheels[I]->SetVisibility(false, false);
+				Calipers[I]->SetVisibility(false, false);
+			}
+			Shell->SetVisibility(false, false);
+			bUsingStaticMeshes = true;
+			SetBrakeIntensity(0.f);
+			SetWheelSpinSpeed(0.f);
+			return;
+		}
+	}
+	const UVehicleModel* Imported = bUseKestrel
+		? nullptr : LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable"));
+	if (Imported && !Imported->Sections.IsEmpty())
+	{
+		FModel Models[9];
+		for (const FVehicleMeshSection& Sec : Imported->Sections)
+		{
+			if (Sec.Group<0 || Sec.Group>=9 || Sec.Finish<0 || Sec.Finish>=NumFinishes) continue;
+			FPanel& Panel = Models[Sec.Group].Part[Sec.Finish];
+			const int32 BaseIdx = Panel.Points.Num();
+			const int32 N = Sec.Positions.Num();
+			Panel.Points.Reserve(BaseIdx + N);
+			Panel.Normals.Reserve(BaseIdx + N);
+			Panel.UV.Reserve(BaseIdx + N);
+			Panel.Tangents.Reserve(BaseIdx + N);
+			for (int32 K=0; K<N; ++K)
+			{
+				const V P(Sec.Positions[K]);
+				const V Normal = V(Sec.Normals[K]).GetSafeNormal(1.e-12, Up);
+				const V Axis = FMath::Abs(Normal.Z) < .99 ? Up : X;
+				const V Tangent = (Axis ^ Normal).GetSafeNormal();
+				Panel.Points.Add(P);
+				Panel.Normals.Add(Normal);
+				Panel.UV.Emplace(P.X * .01, P.Y * .01);
+				Panel.Tangents.Emplace(Tangent, false);
+			}
+			Panel.Faces.Reserve(Panel.Faces.Num() + Sec.Indices.Num());
+			for (int32 Idx : Sec.Indices) Panel.Faces.Add(BaseIdx + Idx);
+		}
+		Models[0].Submit(Shell, Materials);
+		for (int32 I=0; I<4; ++I)
+		{
+			Models[1+I].Submit(Wheels[I], WheelMaterials);
+			Models[5+I].Submit(Calipers[I], Materials);
+		}
+		SetBrakeIntensity(0.f);
+		SetWheelSpinSpeed(0.f);
+		return;
+	}
+	bKestrel = true;
 	FModel Body;
 	BuildShell(Body.Part);
 	BuildEnds(Body.Part);
@@ -1323,35 +1470,122 @@ void ATourCarBody::BeginPlay()
 	{
 		FModel Wheel;
 		BuildWheel(Wheel.Part,I ? 1 : -1);
-		Wheel.Submit(Wheels[I],Materials);
-		Wheel.Submit(Wheels[I+2],Materials);
+		Wheel.Submit(Wheels[I],WheelMaterials);
+		Wheel.Submit(Wheels[I+2],WheelMaterials);
 		FModel Brakes;
 		BuildCaliper(Brakes.Part,I ? 1 : -1);
 		Brakes.Submit(Calipers[I],Materials);
 		Brakes.Submit(Calipers[I+2],Materials);
 	}
+	SetBrakeIntensity(0.f);
+	SetWheelSpinSpeed(0.f);
 }
 
-void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,float VerticalOffsetCm)
+void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,const FVector& Pos)
 {
 	if (Index<0 || Index>=4) return;
-	Wheels[Index]->SetRelativeLocationAndRotation(
-		TourCoachwork::Hub(Index)+FVector::UpVector*VerticalOffsetCm,
-		FRotator(-SpinDegrees,SteerDegrees,0).Quaternion());
-	Calipers[Index]->SetRelativeLocationAndRotation(
-		Wheels[Index]->GetRelativeLocation(), FRotator(0.,SteerDegrees,0.).Quaternion());
+	const FQuat WheelRot = FRotator(-SpinDegrees,SteerDegrees,0).Quaternion();
+	const FQuat CaliperRot = FRotator(0.,SteerDegrees,0.).Quaternion();
+	if (bUsingStaticMeshes)
+	{
+		StaticWheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
+		StaticCalipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+	}
+	else
+	{
+		Wheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
+		Calipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+	}
 }
 
 void ATourCarBody::SetBrakeLights(bool bActive)
 {
-	if (!TailLights || bBraking==bActive) return;
+	if (bBraking==bActive && BrakeIntensity>=0.f) return;
 	bBraking = bActive;
-	TailLights->SetScalarParameterValue(TEXT("Glow"),bActive ? 16.f : TourCoachwork::Finishes[TourCoachwork::Red].Glow);
+	SetBrakeIntensity(bActive ? 1.f : 0.f);
+}
+
+void ATourCarBody::SetBrakeIntensity(float Intensity)
+{
+	const float Clamped = FMath::Clamp(Intensity, 0.f, 1.f);
+	if (FMath::IsNearlyEqual(BrakeIntensity, Clamped, 1.e-3f)) return;
+	BrakeIntensity = Clamped;
+	bBraking = Clamped > 0.04f;
+	if (TailBrakeLights)
+	{
+		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
+		TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+	}
+	if (TailLights)
+	{
+		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::Red].Glow;
+		TailLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 9.5f, Clamped));
+	}
+	if (TailLensMaterial)
+	{
+		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailLens].Glow;
+		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 1.15f, Clamped));
+	}
+}
+
+void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
+{
+	const float AbsRad = FMath::Abs(RadiansPerSecond);
+	if (FMath::IsNearlyEqual(WheelSpinSpeedRad, AbsRad, 0.1f)) return;
+	WheelSpinSpeedRad = AbsRad;
+	const float Norm = FMath::Clamp(AbsRad / 80.f, 0.f, 1.f);
+	for (UMaterialInstanceDynamic* M : WheelSpinMaterials)
+	{
+		if (M) M->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+	}
 }
 
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
+#include "UObject/SavePackage.h"
+
+static bool ImportSableAsset()
+{
+#if WITH_EDITOR
+	TUniquePtr<FArchive> In(IFileManager::Get().CreateFileReader(*(FPaths::ProjectSavedDir()/TEXT("Sable.bin"))));
+	if (!In) return false;
+	uint32 Magic=0, SectionCount=0;
+	*In << Magic << SectionCount;
+	if (Magic!=0x5341424Cu || SectionCount==0 || SectionCount>512) return false;
+	const FString PackageName = TEXT("/Game/Vehicle/Sable");
+	UPackage* Package = CreatePackage(*PackageName);
+	Package->FullyLoad();
+	UVehicleModel* Model = NewObject<UVehicleModel>(Package, FName(TEXT("Sable")), RF_Public|RF_Standalone);
+	Model->Sections.SetNum(SectionCount);
+	for (uint32 S=0; S<SectionCount; ++S)
+	{
+		FVehicleMeshSection& Sec = Model->Sections[S];
+		int32 NV=0, NI=0;
+		*In << Sec.Group << Sec.Finish << NV << NI;
+		if (Sec.Group<0 || Sec.Group>=9 || Sec.Finish<0 || Sec.Finish>=TourCoachwork::NumFinishes ||
+			NV<=0 || NV>250000 || NI<=0 || NI%3!=0 || NI>1500000) return false;
+		Sec.Positions.SetNumUninitialized(NV);
+		Sec.Normals.SetNumUninitialized(NV);
+		Sec.Indices.SetNumUninitialized(NI);
+		In->Serialize(Sec.Positions.GetData(), NV*sizeof(FVector3f));
+		In->Serialize(Sec.Normals.GetData(), NV*sizeof(FVector3f));
+		In->Serialize(Sec.Indices.GetData(), NI*sizeof(int32));
+		for (int32 K=0; K<NV; ++K)
+		{
+			if (Sec.Positions[K].ContainsNaN() || Sec.Normals[K].ContainsNaN()) return false;
+		}
+	}
+	if (!In->Close()) return false;
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public|RF_Standalone;
+	return UPackage::SavePackage(Package, Model, *(FPaths::ProjectContentDir()/TEXT("Vehicle")/TEXT("Sable.uasset")), Args);
+#else
+	return false;
+#endif
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourCarGeometryTest, "UnrealTour.Vehicle.Geometry",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1439,10 +1673,85 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		for (const V& P : Wheel.Part[Rubber].Points)
 			Radius = FMath::Max(Radius,FMath::Sqrt(P.X*P.X+P.Z*P.Z));
 		TestTrue(TEXT("Tire radius matches contact model"),FMath::IsNearlyEqual(Radius,34.,1.e-4));
-		TestTrue(TEXT("Tire touches ground at neutral travel"),FMath::IsNearlyEqual(Hub(I).Z-Radius,-50.,1.e-4));
+		TestTrue(TEXT("Tire touches ground at neutral travel"),FMath::IsNearlyEqual(KestrelLayout.Hub(I).Z-Radius,-50.,1.e-4));
 	}
-	TestTrue(TEXT("Wheelbase and track in cm"),Hub(0).X-Hub(2).X==270 && Hub(1).Y-Hub(0).Y==164);
-	AddInfo(FString::Printf(TEXT("Complete car including wheels and calipers: %d triangles"),Triangles));
+	TestTrue(TEXT("Wheelbase and track in cm"),SU7Layout.Base()==300 && SU7Layout.HalfTrack*2==170);
+	// Exercise the meshes that BeginPlay actually selects, including the FBX
+	// slot names that drive the dynamic brake and wheel materials.
+	for (const TCHAR* Part : {TEXT("Shell"), TEXT("WheelL"), TEXT("WheelR"), TEXT("BrakeL"), TEXT("BrakeR")})
+	{
+		const FString Path = FString::Printf(TEXT("/Game/Vehicle/SM_Sable_%s.SM_Sable_%s"), Part, Part);
+		const auto* SM = LoadObject<UStaticMesh>(nullptr,*Path);
+		if (!TestNotNull(*Path, SM)) continue;
+		const FBox Box = SM->GetBoundingBox();
+		if (*Part == 'S')
+		{
+			TestTrue(TEXT("SU7 shell dimensions"), FMath::IsNearlyEqual(Box.GetSize().X,498.,2.) &&
+				FMath::IsNearlyEqual(Box.Max.Z+50.,144.,1.));
+			for (int32 Slot : {Paint,Carbon,Glass,WhiteLED,Red,TailBrake,TailLens})
+				TestTrue(FinishNames[Slot], SM->GetMaterialIndex(FName(FinishNames[Slot])) != INDEX_NONE);
+		}
+		else if (*Part == 'W')
+		{
+			TestTrue(TEXT("SU7 wheel pivot is at the hub"), Box.GetCenter().IsNearlyZero(.25));
+			TestTrue(TEXT("SU7 rolling radius"), FMath::IsNearlyEqual(Box.GetExtent().Z, SU7Layout.Radius, .25));
+			TestTrue(TEXT("Rubber slot"), SM->GetMaterialIndex(TEXT("Rubber")) != INDEX_NONE);
+		}
+		else
+		{
+			TestTrue(TEXT("Caliper is outboard"), Part[5]=='L' ? Box.Max.Y<0. : Box.Min.Y>0.);
+			TestTrue(TEXT("Caliper slot"), SM->GetMaterialIndex(TEXT("Caliper")) != INDEX_NONE);
+		}
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("ImportSable")))
+		TestTrue(TEXT("Import Sable vehicle model from Blender"), ImportSableAsset());
+	const UVehicleModel* Sable = LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable"));
+	if (TestNotNull(TEXT("SU7 fallback mesh"), Sable))
+	{
+		bool HasHead=false, HasPaint=false, HasGlass=false, HasRed=false, HasTail=false, HasTailBrake=false, HasWing=false;
+		bool HasWheel[4]={}, HasBrake[4]={};
+		int32 SableTris=0;
+		for (const FVehicleMeshSection& Sec : Sable->Sections)
+		{
+			TestTrue(TEXT("Sable valid section indices"), Sec.Indices.Num()>0 && Sec.Indices.Num()%3==0);
+			SableTris += Sec.Indices.Num()/3;
+			if (Sec.Group==0)
+			{
+				if (Sec.Finish==WhiteLED) HasHead=true;
+				if (Sec.Finish==Paint) HasPaint=true;
+				if (Sec.Finish==Glass) HasGlass=true;
+				if (Sec.Finish==Red) HasRed=true;
+				if (Sec.Finish==TailLens) HasTail=true;
+				if (Sec.Finish==TailBrake) HasTailBrake=true;
+				if (Sec.Finish==Carbon)
+				{
+					for (const FVector3f& P : Sec.Positions)
+						if (P.X < -150.f && P.Z > 45.f) { HasWing=true; break; }
+				}
+			}
+			else if (Sec.Group>=1 && Sec.Group<=4)
+			{
+				HasWheel[Sec.Group-1]=true;
+				if (Sec.Finish==Rubber)
+				{
+					double R=0;
+					for (const FVector3f& P : Sec.Positions)
+						R = FMath::Max(R, FMath::Sqrt(double(P.X)*P.X + double(P.Z)*P.Z));
+					TestTrue(TEXT("SU7 tire radius matches contact model"), FMath::IsNearlyEqual(R, SU7Layout.Radius, .25));
+					TestTrue(TEXT("SU7 tire touches road"), FMath::IsNearlyEqual(SU7Layout.Hub(Sec.Group-1).Z-R, -50., .25));
+				}
+			}
+			else if (Sec.Group>=5 && Sec.Group<=8) HasBrake[Sec.Group-5]=true;
+		}
+		TestTrue(TEXT("Sable shell has paint, glazing, lamps, brake chambers and raised rear wing"),
+			HasHead && HasPaint && HasGlass && HasRed && HasTail && HasTailBrake && HasWing);
+		TestTrue(TEXT("Sable has all four wheels and brakes"),
+			HasWheel[0] && HasWheel[1] && HasWheel[2] && HasWheel[3] &&
+			HasBrake[0] && HasBrake[1] && HasBrake[2] && HasBrake[3]);
+		AddInfo(FString::Printf(TEXT("Sable imported vehicle model: %d sections, %d triangles"),
+			Sable->Sections.Num(), SableTris));
+	}
+	AddInfo(FString::Printf(TEXT("Legacy Kestrel including wheels and calipers: %d triangles"),Triangles));
 	return !HasAnyErrors();
 }
 #endif

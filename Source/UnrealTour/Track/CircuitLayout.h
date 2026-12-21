@@ -4,7 +4,7 @@
 namespace TourCircuit
 {
 constexpr double Edge = ATourTrack::HalfWidth;
-constexpr int32 Samples = 1500;
+constexpr int32 Samples = 2946;
 constexpr double Tau = 2 * UE_DOUBLE_PI;
 
 // Distances in this interface are centimetres measured from the finish stripe.
@@ -19,6 +19,8 @@ struct FLayout
     TArray<FBend> Bends;
     double Spacing = 0;
     FLayout();
+    static double Width(int32 I);
+    static double Wall(int32 I, int32 Side);
     FVector At(int32 I) const { return Line[(I + Samples) % Samples]; }
     FVector Along(int32 I) const { return (At(I+1) - At(I-1)).GetSafeNormal(); }
     FVector Right(int32 I) const { return FVector::UpVector ^ Along(I); }

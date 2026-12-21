@@ -1,4 +1,4 @@
-"""Offline C4 audit of the constant-velocity wheel sweep, not a Chaos replay.
+"""Offline C4 audit of heave/pitch/roll, separate from the Chaos replay.
 
 Use Python 3 + numpy. Supply the 120 Hz TestUltra runway capture and a new output
 folder. Numerical failures are recorded per corner and return status 1. The
@@ -41,7 +41,7 @@ def load_at_speed(path, kph):
     raise ValueError(f'No gameplay crossing at {kph} km/h')
 
 
-def simulate(kph, operating, hz, stall_ms, *, reference=False, rigid=False):
+def simulate(kph, operating, hz, stall_ms, *, reference=False, rigid=False, legacy=False):
     # Each batch includes the 32 distinct translations per side. At 90 degrees
     # the orientations are mirrors of the same geometry.
     cases = np.array(list(itertools.product((15, 90), (-1, 1), range(32))))
@@ -65,7 +65,58 @@ def simulate(kph, operating, hz, stall_ms, *, reference=False, rigid=False):
     t = -stall_ms/2000.
     last_t = ends.max() + .5
     first = True
-    while t < last_t:
+    if not legacy:
+        # All nominal frame/stall durations contain whole solver steps.
+        # Test the outer impulse commit separately from a fine-step solve.
+        # Midpoint sampling avoids the start-of-interval bias in old reference.
+        step = 1./hz if reference else 1./120
+        count = 1 if reference else 8
+        h = step/count
+        max_rays[:] = count*4
+        t = -.1
+        remaining = 0
+        stalled = False
+        while t < last_t:
+            if not remaining:
+                # Replay the exact packet boundaries from the Chaos fixture.
+                # The numerical state persists between packets.
+                if not stalled and stall_ms and t >= (-.1 if stall_ms == 200 else -4/120)-1.e-8:
+                    remaining = round(stall_ms*.12)
+                    stalled = True
+                else:
+                    remaining = 1 if reference else 120//hz
+                assert 1 <= remaining <= 24
+            remaining -= 1
+            shadow, vel = body.copy(), rate.copy()
+            acc = np.zeros_like(body)
+            for j in range(count):
+                vz = vel @ ARMS.T
+                d = (t+(j+.5)*h-starts)*vn
+                inside = (d >= 0.) & (d < 1.03)
+                hits += inside & (last == 0)
+                last = inside
+                raw = np.interp(d,CUTS,HEIGHTS,left=0.,right=0.) + trim - shadow @ ARMS.T - vz*(.5*h)
+                travel = np.clip(raw,-.12,.12)
+                force = np.where(raw >= -.12, np.clip(STATIC+K*travel-C*vz,0.,14000.*SCALE),0.)
+                peak = np.maximum(peak,travel)
+                loads = np.maximum(loads,force)
+                plus += np.maximum(force-base,0.)*h
+                minus += np.minimum(force-base,0.)*h
+                air = np.where(force == 0.,air+h,0.)
+                peak_air = np.maximum(peak_air,air)
+                if not rigid:
+                    a = ((force-base) @ ARMS)/INERTIA
+                    acc += a/count
+                    vel += a*h
+                    vel[:,1:] *= 1.-.68*h
+                    shadow += vel*h
+            rate += acc*step
+            rate[:,1:] *= 1.-.68*step
+            body += rate*step
+            t += step
+            trace.append((t,rate[:,0].copy()))
+        assert stalled == bool(stall_ms)
+    while legacy and t < last_t:
         dt = stall_ms*.001 if first and stall_ms else 1./hz
         first = False
         z = body @ ARMS.T
@@ -110,27 +161,29 @@ def simulate(kph, operating, hz, stall_ms, *, reference=False, rigid=False):
                 peak=peak, load=loads, hits=hits, flight=peak_air, rays=max_rays,
                 t=np.array([i[0] for i in trace]), vz=np.array([i[1] for i in trace]))
 
-def audit(path, folder):
+def audit(path, folder,legacy=False,old_model=False):
     rows = []
     reference_delta = {}
     for kph in (300, 350):
         op = load_at_speed(path,kph)
-        ref = simulate(kph, op, 3840, 0, reference=True)
+        ref = simulate(kph, op, 3840, 0, reference=True,legacy=legacy)
         rate = 3840
         while rate < 30720:
             rate *= 2
-            fine = simulate(kph, op, rate, 0, reference=True)
+            fine = simulate(kph, op, rate, 0, reference=True,legacy=legacy)
             delta = max(float(np.max(abs(ref[key]-fine[key])/np.maximum(abs(fine[key]), 1.e-6)))
                         for key in ('pos', 'neg', 'peak'))
             if delta < .01:
+                if not legacy:
+                    ref = fine
                 break
             ref = fine
         if delta >= .01:
             raise ArithmeticError('Reference did not converge')
         reference_delta[kph] = dict(check_hz=rate, worst_relative_change=delta)
         for hz, stall in itertools.product((30,60,120), (0,50,100,200)):
-            run = simulate(kph, op, hz, stall)
-            rig = simulate(kph, op, hz, stall, rigid=True)
+            run = simulate(kph, op, hz, stall,legacy=legacy or old_model)
+            rig = simulate(kph, op, hz, stall, rigid=True,legacy=legacy or old_model)
             for i, (angle, side, j) in enumerate(run['cases']):
                 vz = np.interp(run['t'],ref['t'],ref['vz'][:,i],left=0.)
                 dv = float(abs(vz-run['vz'][:,i]).max())
@@ -184,8 +237,10 @@ if __name__=='__main__':
     parser.add_argument('runway',type=Path)
     parser.add_argument('out',type=Path)
     parser.add_argument('--repeat',type=int,default=1)
+    parser.add_argument('--legacy',action='store_true',help='Reproduce the pre-substep audit and reference')
+    parser.add_argument('--old-model',action='store_true',help='Evaluate the previous sampler against the converged midpoint reference')
     args=parser.parse_args()
     if args.repeat < 1:
         parser.error('repeat must be positive')
-    failures=[audit(args.runway,args.out/f'run{k+1}') for k in range(args.repeat)]
+    failures=[audit(args.runway,args.out/f'run{k+1}',args.legacy,args.old_model) for k in range(args.repeat)]
     raise SystemExit(int(any(failures)))

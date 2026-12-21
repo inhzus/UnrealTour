@@ -5,6 +5,7 @@
 #include "Track/CircuitLayout.h"
 #include "Vehicle/TourCarBody.h"
 #include "Vehicle/TourSuspension.h"
+#include "Vehicle/Physics/TourContact.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -38,6 +39,31 @@ constexpr FGroundRun Runs[]={
     {TEXT("drop"),690,1,460,0,0,65}
 };
 FIntPoint Cell(FVector P) { return {FMath::FloorToInt32(P.X/500),FMath::FloorToInt32(P.Y/500)}; }
+
+struct FDropReference
+{
+    double Landing[4]={},Impulse[4]={};
+    FDropReference(double Gravity,FVector Inertia,int32 Hz)
+    {
+        const double H=1./Hz;
+        TourContact::FBody State{{0.,0.,1.15},FVector::ZeroVector,FVector::ZeroVector,FQuat::Identity,Inertia,Gravity};
+        TourUltra::FBattery Pack;
+        for (int32 J=0; J<Hz/2; ++J)
+        {
+            TourContact::FResult R;
+            TourContact::Solve(State,{},Pack,H,1,[](FVector,double& Beyond){Beyond=460.; return -.05;},
+                [](int32,double,const auto&,const auto&,const auto&){},R);
+            for (int32 I=0; I<4; ++I)
+            {
+                const double N=R.Tires[I].LoadN;
+                const double T=(J+.5)*H;
+                if (N>0. && !Landing[I]) Landing[I]=T;
+                if (Landing[I] && T-Landing[I]<.05-1.e-7) Impulse[I]+=N*H;
+            }
+            State.Advance(R.Force,R.Torque,H);
+        }
+    }
+};
 }
 
 FTourGroundCheck::FTourGroundCheck(ATourDriver& InCar) : Car(InCar)
@@ -198,7 +224,7 @@ void FTourGroundCheck::CheckSampling()
             const FVector Edge=Track.Offset(Row,Side*Track.Width(Row),50);
             const FVector Dir=Track.Along(Row).RotateAngleAxis(Side*Angle,FVector::UpVector);
             const double V=Speed/.036, End=145./(V*FMath::Sin(FMath::DegreesToRadians(double(Angle))));
-            const double Scale=TourUltra::FSpec::Mass/1300.;
+            const double Scale=TourContact::Ratio;
             const double Static=TourUltra::FSpec::Mass*9.81*.25;
             double Ref=0., Crest=0.;
             for (double T=-.005; T<End; T+=.5/V)
@@ -219,15 +245,24 @@ void FTourGroundCheck::CheckSampling()
                 for (int32 TickIndex=0; T<End+Shift; ++TickIndex)
                 {
                     const double Dt=TickIndex==1 && Stall ? Stall*.001 : 1./Hz;
-                    TourDrive::FWheelStep Sweep;
-                    Sweep.Integrate(Car.Circuit,Edge+Dir*((T-Shift)*V),Dir*(Dt*V),Static,0.,
-                        [&](FVector,float Travel,double Load)
+                    // A stationary vertical mount over the real collision mesh.
+                    // Preserve the entire frame. Split it as Chaos now does.
+                    const int32 Steps=FMath::CeilToInt32(Dt*120.-1.e-8);
+                    for (int32 K=0; K<Steps; ++K)
+                    {
+                        TourContact::FBody Rig{(Edge+Dir*((T-Shift+K*Dt/Steps)*V))*.01,
+                            Dir*(V*.01),FVector::ZeroVector,FQuat::Identity,FVector::OneVector,0.};
+                        const double H=Dt/(Steps*TourContact::Intervals);
+                        for (int32 J=0; J<TourContact::Intervals; ++J)
                         {
+                            FHitResult Hit;
+                            float Travel;
+                            if (!TourDrive::SampleWheel(Car.Circuit,100.*(Rig.X+Rig.V*((J+.5)*H)),Hit,Travel)) continue;
                             Peak=FMath::Max(Peak,double(Travel));
-                            Positive+=FMath::Max(0.,Load-Static)*Dt/Sweep.Count;
-                            return FVector2D::ZeroVector;
-                        },Scale);
-                    Rays=FMath::Max(Rays,Sweep.Count);
+                            Positive+=FMath::Max(0.,TourContact::LoadN(Static,Travel*.01,0.)-Static)*H;
+                        }
+                    }
+                    Rays=FMath::Max(Rays,TourContact::Intervals);
                     T+=Dt;
                 }
                 ++Cases;
@@ -239,7 +274,7 @@ void FTourGroundCheck::CheckSampling()
         }
         const bool Saved=FFileHelper::SaveStringToFile(Report,*(Directory/TEXT("sweep.csv")),
             FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-        if (!Saved || Cases!=3072 || Misses) ++Errors;
+        if (!Saved || Cases!=3072 || Misses || Outside) ++Errors;
         UE_LOG(LogTemp,Display,TEXT("TOUR C4 fixed mount cases=%d misses=%d outsideTolerance=%d"),Cases,Misses,Outside);
     }
     // Half this 160 cm step is over the apron. The field is beyond droop.
@@ -285,6 +320,36 @@ bool FTourGroundCheck::PositionCar(float Dt)
         Crossed=0;
         if (++Index>=UE_ARRAY_COUNT(Runs))
         {
+            double Worst=0.,Window=0.;
+            for (int32 I=0; I<Times.Num(); ++I)
+            {
+                Window+=Times[I];
+                if (I>=8) Window-=Times[I-8];
+                Worst=FMath::Max(Worst,Window);
+            }
+            Times.Sort();
+            if (!Times.IsEmpty())
+            {
+                const double P99=Times[FMath::CeilToInt32(.99*Times.Num())-1];
+                UE_LOG(LogTemp,Display,TEXT("TOUR contact cost steps=%d evaluations=%d p99_us=%.3f max_us=%.3f worst8_us=%.3f"),
+                    Times.Num(),4*TourContact::Intervals,P99,Times.Last(),Worst);
+                if (P99>750. || Worst>6000.) ++Errors;
+            }
+            else ++Errors;
+            // Independent ballistic descent to the droop stop. The grass is
+            // 5 cm below the road. Integrate the first 50 ms after recontact.
+            const double Expected=FMath::Sqrt(2.*.58/(-Car.GetWorld()->GetGravityZ()*.01));
+            const FVector Inertia=Car.Chassis->GetInertiaTensor()*.0001;
+            const FDropReference Low(Car.GetWorld()->GetGravityZ()*.01,Inertia,7680);
+            const FDropReference Fine(Car.GetWorld()->GetGravityZ()*.01,Inertia,15360);
+            for (int32 I=0; I<4; ++I)
+            {
+                UE_LOG(LogTemp,Display,TEXT("TOUR drop tire=%d impact=%.7f ballistic=%.7f ref=%.7f first50_Ns=%.4f ref_Ns=%.4f coarse_Ns=%.4f"),
+                    I,Land[I],Expected,Fine.Landing[I],Ns[I],Fine.Impulse[I],Low.Impulse[I]);
+                if (FMath::Abs(Land[I]-Expected)>1./120. || FMath::Abs(Land[I]-Fine.Landing[I])>1./120. ||
+                    FMath::Abs(Ns[I]-Fine.Impulse[I])>.10*Fine.Impulse[I] || Ns[I]<=0. ||
+                    FMath::Abs(Low.Impulse[I]-Fine.Impulse[I])>=.01*Fine.Impulse[I]) ++Errors;
+            }
             if (!Csv->Close()) ++Errors;
             Csv.Reset();
             UE_LOG(LogTemp,Display,TEXT("TOUR GROUND %s frames=%d errors=%d"),Errors?TEXT("FAIL"):TEXT("PASS"),Frame,Errors);
@@ -292,6 +357,7 @@ bool FTourGroundCheck::PositionCar(float Dt)
             return false;
         }
         Seconds=0;
+        Clock=0.;
         bShot=false;
         const auto& R=Runs[Index];
         const auto Start=Track.Offset(R.Row,R.Side*(Track.Width(R.Row)+R.Across),50.+R.Drop);
@@ -338,6 +404,23 @@ void FTourGroundCheck::StepResult(int32 I,int32 Count,double Fraction,double Loa
     W.Count=Count;
     W.Fraction=Fraction;
     W.Load=Load;
+}
+
+void FTourGroundCheck::Outer(double Dt,double Us,bool Invalid,const double* Normal)
+{
+    if (Invalid || Dt>1./120.+1.e-7) ++Errors;
+    Times.Add(Us);
+    const double H=Dt/TourContact::Intervals;
+    if (Runs[Index].Drop)
+        for (int32 J=0; J<TourContact::Intervals; ++J)
+            for (int32 I=0; I<4; ++I)
+            {
+                const double N=Normal[J*4+I];
+                const double T=Clock+(J+.5)*H;
+                if (N>0. && !Land[I]) Land[I]=T;
+                if (Land[I] && T-Land[I]<.05-1.e-7) Ns[I]+=N*H;
+            }
+    Clock+=Dt;
 }
 
 void FTourGroundCheck::Measure(UWorld* World,ELevelTick,float)

@@ -32,6 +32,7 @@ void ATourDriver::BeginPowerLog()
     for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
         for (const TCHAR* Field : {TEXT("load_N"),TEXT("vx_mps"),TEXT("slip_rad"),TEXT("kappa"),TEXT("fx_N"),TEXT("fy_N"),TEXT("grip_N")})
             Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Columns+=TEXT(",pitch_deg,roll_deg,wx_rad,wy_rad,fl_deg,fr_deg,rl_deg,rr_deg");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -56,6 +57,10 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             Patches[I].LoadN,Patches[I].SpeedMps,Patches[I].SlipAngleRad,W.SlipRatio,
             W.LongitudinalN(),W.LateralN,W.GripN);
     }
+    const FVector W=Chassis->GetPhysicsAngularVelocityInRadians();
+    const auto R=GetActorRotation();
+    Row+=FString::Printf(TEXT(",%.9f,%.9f,%.9f,%.9f,%.5f,%.5f,%.5f,%.5f"),
+        R.Pitch,R.Roll,W.X,W.Y,Spin[0],Spin[1],Spin[2],Spin[3]);
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

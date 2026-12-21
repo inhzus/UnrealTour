@@ -11,7 +11,8 @@ struct FTourGroundCheck
     explicit FTourGroundCheck(ATourDriver& InCar);
     bool PositionCar(float Dt);
     void Drive(float& Input,float& Pedal,float& Brake) const;
-    void Support(int32 I,FVector Point,double Load,double Travel);
+    void Support(int32 I,FVector Point,double Travel);
+    void StepResult(int32 I,int32 Count,double Fraction,double Load);
     void Measure(UWorld* World,ELevelTick TickType,float Dt);
 
 private:
@@ -19,12 +20,17 @@ private:
     TMap<FIntPoint,TArray<FFace>> Cells;
     double Height(FVector Point) const;
     void CheckSampling();
-    struct FSample { double Ground=-999, Load=0, Travel=-12, Visible=-999; };
+    struct FSample
+    {
+        double Ground=-999, Load=0, Travel=-12, Visible=-999, Peak=-12, Fraction=0.;
+        int32 Count=0;
+    };
     FSample Wheels[4];
     ATourDriver& Car;
     FString Directory;
     TUniquePtr<FArchive> Csv;
     int32 Frame=0, Index=-1, Errors=0;
+    int32 Crossed=0;
     double Seconds=0;
     bool bShot=false;
 };

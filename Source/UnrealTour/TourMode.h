@@ -64,7 +64,6 @@ private:
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
     UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
-    bool SampleWheel(const FVector& Mount,FHitResult& Hit,float& Travel) const;
     void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
     FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;

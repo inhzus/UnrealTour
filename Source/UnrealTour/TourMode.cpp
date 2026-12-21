@@ -5,6 +5,7 @@
 #include "Track/CircuitLayout.h"
 #include "Track/CircuitScenery.h"
 #include "Vehicle/TourCarBody.h"
+#include "Vehicle/TourSuspension.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -208,15 +209,6 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-bool ATourDriver::SampleWheel(const FVector& Mount,FHitResult& Hit,float& Travel) const
-{
-    constexpr float Ride=50.f, Limit=12.f;
-    Travel=-Limit;
-    if (!IsValid(Circuit) || !Circuit->TraceGround(Hit,Mount,Ride+Limit)) return false;
-    Travel=FMath::Clamp(Ride-Hit.Distance,-Limit,Limit);
-    return true;
-}
-
 void ATourDriver::PoseWheels(UWorld* World,ELevelTick TickType,float Dt)
 {
     if (GetWorld()!=World || !IsValid(Body)) return;
@@ -228,7 +220,7 @@ void ATourDriver::PoseWheels(UWorld* World,ELevelTick TickType,float Dt)
         const FVector Mount=GetActorTransform().TransformPosition(Layout.Axle(I));
         FHitResult Hit;
         float Travel;
-        SampleWheel(Mount,Hit,Travel);
+        TourDrive::SampleWheel(Circuit,Mount,Hit,Travel);
         const FVector Hub=Mount+FVector(0,0,Layout.Radius-50.+Travel);
         Body->SetWheelPose(I,I<2?Steer:0.f,Spin[I],Body->GetActorTransform().InverseTransformPosition(Hub));
     }
@@ -591,74 +583,80 @@ void ATourDriver::Tick(float Dt)
     double TotalSpinRate=0.;
     TourUltra::FContact Patches[4];
     FVector Points[4], Longs[4], Lats[4];
-    bool Supported[4]={};
-    double BeyondEdge[4]={}, WheelKerb[4]={};
+    TourDrive::FWheelStep Steps[4];
+    double GripBudget[4]={}, BeyondEdge[4]={}, WheelKerb[4]={};
     const double BodyKg=bUltra ? TourUltra::FSpec::Mass : Mass;
+    // Only sweep mounts near a surface transition or during rapid vertical motion.
+    const bool NearEdge=!bStraight && Road.Distance+200.+100.*Velocity.Size2D()*Dt>=600.;
     for (int32 I=0; I<4; ++I)
     {
         const bool Front=I<2;
         const FVector Hub=T.TransformPosition(Layout.Axle(I));
-        const float Angle=Front?Steer:0.f;
-        FHitResult Hit;
-        float Offset;
-        if (SampleWheel(Hub,Hit,Offset))
+        const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(FVector(Hub.X,Hub.Y,0.))*.01;
+        const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
+        Longs[I]=Forward.RotateAngleAxis(Front?Steer:0.f,FVector::UpVector).GetSafeNormal2D();
+        Lats[I]=FVector::CrossProduct(FVector::UpVector,Longs[I]);
+        const double SpeedX=At.Dot(Longs[I]);
+        const double Slip=FMath::Atan2(At.Dot(Lats[I]),FMath::Max(9.,FMath::Abs(SpeedX)));
+        const bool FastVertical=FMath::Abs(At.Z)*100.*Dt>1.5;
+        const FVector Delta=(NearEdge || FastVertical) ? Chassis->GetPhysicsLinearVelocityAtPoint(Hub)*Dt : FVector::ZeroVector;
+        auto& Step=Steps[I];
+        Step.Integrate(Circuit,Hub,Delta,Static,At.Z,[&](FVector Point,float Offset,double Load)
         {
-            ++Contacts;
-            const FVector Contact=Hit.ImpactPoint;
-            const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(Contact)*.01;
-            const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
-            const double Load=FMath::Clamp(Static+(Offset*510.-At.Z*4400.)*(BodyKg/Mass),0.,14000.*BodyKg/Mass);
 #if WITH_DEV_AUTOMATION_TESTS
-            if (GroundCheck) GroundCheck->Support(I,Contact,Load,Offset);
+            if (GroundCheck) GroundCheck->Support(I,Point,Offset);
 #endif
-            const FVector Long=Forward.RotateAngleAxis(Angle,FVector::UpVector).GetSafeNormal2D();
-            const FVector Lat=FVector::CrossProduct(FVector::UpVector,Long);
-            const double SpeedX=At.Dot(Long);
-            const double Slip=FMath::Atan2(At.Dot(Lat),FMath::Max(9.,FMath::Abs(SpeedX)));
-            MaxSlip=FMath::Max(MaxSlip,FMath::Abs(Slip));
-            const auto Patch=bStraight ? Road : Route.Project(FVector2D(Contact), Road.Edge);
-            const bool OnAsphalt=bStraight || Patch.Distance <= TourCircuit::FLayout::Width(Patch.Edge);
-            Supported[I]=true;
-            Points[I]=Contact;
-            Longs[I]=Long;
-            Lats[I]=Lat;
-            Patches[I]={Load,SpeedX,Slip,OnAsphalt,GripScale};
-            BeyondEdge[I]=bStraight ? 0. : Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge);
-            if (!OnAsphalt)
+            const auto Patch=NearEdge ? Route.Project(FVector2D(Point), Road.Edge) : Road;
+            const double Beyond=NearEdge ? Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge) : 0.;
+            const bool Asphalt=Beyond<=0.;
+            BeyondEdge[I]+=Load*Beyond;
+            if (!Asphalt && Load>0.)
             {
-                const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Contact)-Patch.Point);
-                WheelKerb[I]=FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge));
-                Kerb=FMath::Max(Kerb,WheelKerb[I]);
+                const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Point)-Patch.Point);
+                const double Amount=FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge));
+                WheelKerb[I]+=Load*Amount;
+                Kerb=FMath::Max(Kerb,Amount);
             }
+            // At constant slip angle the lateral demand is linear in grip.
+            // Average each sample's nonlinear load capacity before motor allocation.
+            if (bUltra)
+            {
+                GripBudget[I]+=TourUltra::Grip(Load,Asphalt);
+                return FVector2D::ZeroVector;
+            }
+            GripBudget[I]+=Load*(Asphalt?1.34:.61);
+            const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
+            const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
+            return TourDrive::ContactForce(Load,Power-Retard,Slip,Asphalt);
+        },BodyKg/Mass);
+#if WITH_DEV_AUTOMATION_TESTS
+        if (GroundCheck) GroundCheck->StepResult(I,Step.Count,Step.Fraction,Step.Force.Z);
+#endif
+        if (Step.Fraction<=0.)
+        {
+            Instruments.Tires[I].Update(Dt,0.,0.,0.);
+            continue;
         }
-        else Instruments.Tires[I].Update(Dt,0.,0.,0.);
+        ++Contacts;
+        MaxSlip=FMath::Max(MaxSlip,FMath::Abs(Slip));
+        Points[I]=FVector(Hub.X,Hub.Y,Step.Height);
+        const double Weight=FMath::Max(1.,Step.Force.Z*Step.Count);
+        BeyondEdge[I]/=Weight;
+        WheelKerb[I]/=Weight;
+        GripBudget[I]/=Step.Count;
+        Patches[I]={Step.Force.Z,SpeedX,Slip,BeyondEdge[I]<=0.,GripScale,GripBudget[I]};
     }
     if (bUltra)
         Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,Dt);
     for (int32 I=0; I<4; ++I)
     {
-        if (!Supported[I]) continue;
-        const bool Front=I<2;
+        if (Steps[I].Fraction<=0.) continue;
         const auto& Patch=Patches[I];
-        const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
-        const double SpeedX=Patch.SpeedMps;
-        FVector2D Force;
-        double SpinRate, GripN;
-        if (bUltra)
-        {
-            const auto& Tire=Powertrain.Wheel[I];
-            Force={Tire.LongitudinalN(),Tire.LateralN};
-            GripN=Tire.GripN;
-            SpinRate=Tire.TreadMps/TourUltra::FSpec::Radius;
-        }
-        else
-        {
-            const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
-            const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
-            Force=TourDrive::ContactForce(Patch.LoadN,Power-Retard,Patch.SlipAngleRad,Patch.Asphalt);
-            GripN=Patch.LoadN*(Patch.Asphalt ? 1.34 : .61);
-            SpinRate=SpeedX*100./Layout.Radius;
-        }
+        const double Static=BodyKg*9.81*(I<2?Layout.Rear:Layout.Front)/(2.*Layout.Base());
+        const auto& Tire=Powertrain.Wheel[I];
+        const FVector2D Force=bUltra ? FVector2D(Tire.LongitudinalN(),Tire.LateralN) : FVector2D(Steps[I].Force);
+        const double GripN=bUltra ? Tire.GripN : GripBudget[I];
+        const double SpinRate=(bUltra ? Tire.TreadMps/TourUltra::FSpec::Radius : Patch.SpeedMps*100./Layout.Radius)*Steps[I].Fraction;
         if (DriveSound) Sound.Road.AddWheel(Patch.LoadN/Static,Patch.SlipAngleRad,Brake,
             BeyondEdge[I],WheelKerb[I],bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
         Instruments.Tires[I].Update(Dt,Patch.LoadN/Static,Force.Size()/FMath::Max(1.,GripN),Patch.SlipAngleRad);

@@ -25,7 +25,10 @@ resamples asphalt cross-sections into the 2,946 rows of
 `Source/UnrealTour/Track/Silverstone.inl`. Each row holds XY, half-width
 and two approximate fence clearances in centimetres. The fitted loop
 uses the GP path through the short-course junctions, with the timing
-gantry at station zero. Road height is constant for the suspension plane.
+gantry at station zero. The racing surface is flat. Suspension follows the
+road mesh including the raised kerbs, six imported ground layers and the
+underlying field at −5 cm. The road and apron strips share subdivision
+points across survey rows to keep the collision triangles watertight.
 
 `Content/Silverstone/Venue.bin` holds 41 indexed layers and the positions
 of the tree belts. Z is relative to nearby terrain. Actual wall triangles

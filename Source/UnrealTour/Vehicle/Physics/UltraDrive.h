@@ -38,6 +38,7 @@ namespace TourUltra
         double LoadN=0., SpeedMps=0., SlipAngleRad=0.;
         bool Asphalt=false;
         double GripScale=1.;
+        double MeanGripN=-1.; // Time-weighted capacity across supported and unsupported samples.
     };
 
     struct FWheel

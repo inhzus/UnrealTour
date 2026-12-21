@@ -4,11 +4,11 @@
 #include "Camera/CameraComponent.h"
 #include "Track/CircuitLayout.h"
 #include "Vehicle/TourCarBody.h"
+#include "Vehicle/TourSuspension.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "UnrealClient.h"
 
@@ -18,7 +18,7 @@ struct FGroundRun
 {
     const TCHAR* Name;
     int32 Row, Side;
-    double Across, Yaw=0, Kph=0, Drop=0;
+    double Across, Yaw=0, Kph=0, Drop=0, Duration=1.5;
 };
 // Across is measured from the painted edge. Positive means outward.
 constexpr FGroundRun Runs[]={
@@ -32,6 +32,8 @@ constexpr FGroundRun Runs[]={
     {TEXT("rejoinL"),690,-1,490,-25,70}, {TEXT("rejoinR"),690,1,490,-25,70},
     {TEXT("pavedRejoinL"),160,-1,620,-25,75}, {TEXT("pavedRejoinR"),250,1,870,-27,75},
     {TEXT("sandRejoinL"),1050,-1,640,-28,70}, {TEXT("sandRejoinR"),1870,1,640,-28,70},
+    {TEXT("cross300L"),250,-1,-400,90,300,0,.2}, {TEXT("cross300R"),150,1,-400,90,300,0,.2},
+    {TEXT("cross350L"),250,-1,-400,90,350,0,.2}, {TEXT("cross350R"),150,1,-400,90,350,0,.2},
     {TEXT("drop"),690,1,460,0,0,65}
 };
 FIntPoint Cell(FVector P) { return {FMath::FloorToInt32(P.X/500),FMath::FloorToInt32(P.Y/500)}; }
@@ -45,7 +47,7 @@ FTourGroundCheck::FTourGroundCheck(ATourDriver& InCar) : Car(InCar)
     IFileManager::Get().MakeDirectory(*Directory,true);
     Csv.Reset(IFileManager::Get().CreateFileWriter(*(Directory/TEXT("wheels.csv"))));
     if (!Csv) { FPlatformMisc::RequestExitWithStatus(false,1); return; }
-    static ANSICHAR Header[]="run,s,wheel,kmh,brake,steer,off,visible_cm,hit_cm,load_N,travel_cm,post_ground_cm,hub_cm,radius_cm,gap_cm,shadow,ao_depth_cm\n";
+    static ANSICHAR Header[]="run,s,wheel,kmh,brake,steer,off,visible_cm,hit_cm,load_N,travel_cm,post_ground_cm,hub_cm,radius_cm,gap_cm,shadow,ao_depth_cm,rays,fraction,peak_cm,pose_cm\n";
     Csv->Serialize(Header,sizeof(Header)-1);
     if (Car.Circuit)
     {
@@ -119,33 +121,73 @@ void FTourGroundCheck::CheckSampling()
             for (double Across : {0.,15.,34.,60.,84.,103.,117.,191.,196.,206.9,207.1})
                 Check(Track.Offset(I,S*(Track.Width(I)+Across),50));
     }
-    // Phase-sweep both sides. Report temporal aliasing separately from missed
-    // collision at a sampled point. A 90 degree crossing is the worst case.
+    // Sweep the identical path with 32 frame phases on each side. Compare
+    // excess vertical impulse above static load against independent 5 mm steps.
     for (int32 Kph : {300,350})
         for (int32 Hz : {30,60,120})
             for (double Angle : {15.,90.})
             {
                 const double Step=Kph/(.036*Hz);
-                int32 Skips=0;
-                double MinPeak=10.;
+                int32 Skips=0, Frames=0, Rays=0;
+                double MaxImpulseError=0., MaxTravelError=0., Cost=0.;
                 for (int32 S : {-1,1})
                 {
                     const int32 I=S<0 ? 250 : 150;
                     const auto Origin=Track.Offset(I,S*(Track.Width(I)+51.),50);
                     const auto Direction=Track.Along(I).RotateAngleAxis(S*Angle,FVector::UpVector);
+                    const double Extent=145./FMath::Sin(FMath::DegreesToRadians(Angle));
+                    const double Speed=Kph/.036;
+                    double Reference=0., Crest=0.;
+                    for (double D=-Extent; D<Extent; D+=.5)
+                    {
+                        const double Dx=FMath::Min(.5,Extent-D);
+                        const double Z=Check(Origin+(D+Dx*.5)*Direction);
+                        Reference+=Z*510.*Dx/Speed;
+                        Crest=FMath::Max(Crest,Z);
+                    }
+                    if (Reference<=0 || Crest<3.9) { ++Errors; continue; }
+                    const double Start=FPlatformTime::Seconds();
                     for (int32 Phase=0; Phase<32; ++Phase)
                     {
-                        double Peak=0;
-                        for (double D=-700.+Step*Phase/32.; D<=700.; D+=Step)
-                            Peak=FMath::Max(Peak,Check(Origin+D*Direction));
-                        MinPeak=FMath::Min(Peak,MinPeak);
+                        double Peak=0.,Impulse=0.;
+                        for (double D=-Extent-Step*Phase/32.; D<Extent; D+=Step)
+                        {
+                            const double From=FMath::Max(D,-Extent);
+                            const double Dx=FMath::Min(D+Step,Extent)-From;
+                            TourDrive::FWheelStep Wheel;
+                            Wheel.Integrate(Car.Circuit,Origin+From*Direction,Dx*Direction,3200.,0.,
+                                [&](FVector,float Travel,double)
+                                {
+                                    Peak=FMath::Max(Peak,double(Travel));
+                                    return FVector2D(100.,-50.);
+                                });
+                            if (!FMath::IsNearlyEqual(Wheel.Fraction,1.) ||
+                                !FVector2D(Wheel.Force).Equals({100.,-50.},.001)) ++Errors;
+                            Impulse+=(Wheel.Force.Z-3200.)*Dx/Speed;
+                            ++Frames;
+                            Rays+=Wheel.Count;
+                        }
+                        MaxImpulseError=FMath::Max(MaxImpulseError,FMath::Abs(Impulse/Reference-1.));
+                        MaxTravelError=FMath::Max(MaxTravelError,FMath::Abs(Peak-Crest));
                         if (Peak<.01) ++Skips;
                     }
+                    Cost+=FPlatformTime::Seconds()-Start;
+                    // Even over the crest, a mount 70 cm up has no support.
+                    TourDrive::FWheelStep Air;
+                    Air.Integrate(Car.Circuit,Origin+FVector(0,0,20)-Direction*Step*.5,Step*Direction,3200.,0.,
+                        [](FVector,float,double){return FVector2D(100.,-50.);});
+                    if (Air.Fraction!=0. || !Air.Force.IsZero()) ++Errors;
                 }
-                if ((Hz==120 || Angle==15.) && Skips) ++Errors;
-                UE_LOG(LogTemp,Display,TEXT("TOUR sampling kph=%d hz=%d angle=%.0f minPeakCm=%.3f skipped=%d/64"),
-                    Kph,Hz,Angle,MinPeak,Skips);
+                if (Skips || MaxImpulseError>.02 || MaxTravelError>.25) ++Errors;
+                UE_LOG(LogTemp,Display,TEXT("TOUR sampling kph=%d hz=%d angle=%.0f skipped=%d/64 impulseErrorPct=%.3f crestErrorCm=%.3f raysPerWheel=%.1f usPerWheel=%.3f"),
+                    Kph,Hz,Angle,Skips,MaxImpulseError*100.,MaxTravelError,double(Rays)/Frames,Cost*1.e6/Frames);
             }
+    // Half this 160 cm step is over the apron. The field is beyond droop.
+    // Neither the spring nor tire demand may be applied for the full frame.
+    TourDrive::FWheelStep Half;
+    Half.Integrate(Car.Circuit,Track.Offset(690,Track.Width(690)+127.,60.),Track.Right(690)*160.,5600.,0.,
+        [](FVector,float,double){return FVector2D(100.,-50.);});
+    if (Half.Fraction!=.5 || !Half.Force.Equals(FVector(50.,-25.,250.),.01)) ++Errors;
     // Find a real barrier cap which does block a normal chassis ray. A wheel
     // above it must remain unsupported when the road is beyond full extension.
     auto* Wall=FindObject<UProceduralMeshComponent>(Car.Circuit,TEXT("Armco"));
@@ -163,12 +205,12 @@ void FTourGroundCheck::CheckSampling()
                 P.Z+=40.;
                 float Travel;
                 if (Wall->LineTraceComponent(Hit,P,P-FVector(0,0,62),FCollisionQueryParams::DefaultQueryParam))
-                    bRejected=!Car.SampleWheel(P,Hit,Travel) && Travel==-12;
+                    bRejected=!TourDrive::SampleWheel(Car.Circuit,P,Hit,Travel) && Travel==-12;
             }
     }
     FHitResult Hit;
     float Travel;
-    if (!bRejected || Car.SampleWheel(Track.Offset(0,0,63),Hit,Travel) || Travel!=-12) ++Errors;
+    if (!bRejected || TourDrive::SampleWheel(Car.Circuit,Track.Offset(0,0,63),Hit,Travel) || Travel!=-12) ++Errors;
     UE_LOG(LogTemp,Display,TEXT("TOUR seams and crossings samples=%d mismatches=%d wallRejected=%d"),Samples,Mismatches,int32(bRejected));
     Errors+=Mismatches;
 }
@@ -177,8 +219,10 @@ bool FTourGroundCheck::PositionCar(float Dt)
 {
     if (!Csv) return false;
     static const TourCircuit::FLayout Track;
-    if (Index<0 || Seconds>=1.5-1.e-5)
+    if (Index<0 || Seconds>=Runs[Index].Duration-1.e-5)
     {
+        if (Index>=0 && Runs[Index].Kph>=300 && Crossed!=15) ++Errors;
+        Crossed=0;
         if (++Index>=UE_ARRAY_COUNT(Runs))
         {
             if (!Csv->Close()) ++Errors;
@@ -217,16 +261,30 @@ void FTourGroundCheck::Drive(float& Input,float& Pedal,float& Brake) const
     Brake=R.Kph && Seconds>.6 ? .55f : 0;
 }
 
-void FTourGroundCheck::Support(int32 I,FVector Point,double Load,double Travel)
+void FTourGroundCheck::Support(int32 I,FVector Point,double Travel)
 {
-    Wheels[I]={Point.Z,Load,Travel,Height(Point)};
+    auto& W=Wheels[I];
+    W.Ground=Point.Z;
+    W.Visible=Height(Point);
+    W.Travel=Travel;
+    W.Peak=FMath::Max(W.Peak,Travel);
+    if (Point.Z>3.) Crossed|=1<<I;
+    if (FMath::Abs(W.Visible-W.Ground)>.05 || FMath::Abs(Travel)>12.001) ++Errors;
+}
+
+void FTourGroundCheck::StepResult(int32 I,int32 Count,double Fraction,double Load)
+{
+    auto& W=Wheels[I];
+    W.Count=Count;
+    W.Fraction=Fraction;
+    W.Load=Load;
 }
 
 void FTourGroundCheck::Measure(UWorld* World,ELevelTick,float)
 {
     if (!Csv || Index<0 || Car.GetWorld()!=World) return;
     const auto& R=Runs[Index];
-    if (!bShot && Seconds>=(R.Kph ? .52 : 1.36) && FApp::CanEverRender())
+    if (!bShot && Seconds>=(R.Kph>=300 ? .05 : R.Kph ? .52 : 1.36) && FApp::CanEverRender())
     {
         FScreenshotRequest::RequestScreenshot(Directory/(FString(R.Name)+TEXT(".png")),false,false);
         bShot=true;
@@ -243,14 +301,13 @@ void FTourGroundCheck::Measure(UWorld* World,ELevelTick,float)
         const auto Patch=Car.Route.Project(FVector2D(Hub));
         const bool Off=Patch.Distance>TourCircuit::FLayout::Width(Patch.Edge);
         const double Depth=AO ? AO->GetComponentTransform().InverseTransformPosition({Hub.X,Hub.Y,Ground}).X : -999;
-        const FString Row=FString::Printf(TEXT("%s,%.4f,%d,%.3f,%.2f,%.2f,%d,%.4f,%.4f,%.2f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3f\n"),
+        const double PoseTravel=Hub.Z-Car.GetActorTransform().TransformPosition(Car.Body->Layout().Axle(I)).Z+50.-Car.Body->Layout().Radius;
+        const FString Row=FString::Printf(TEXT("%s,%.4f,%d,%.3f,%.2f,%.2f,%d,%.4f,%.4f,%.2f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3f,%d,%.4f,%.4f,%.4f\n"),
             R.Name,Seconds,I,Car.Speed,Car.BrakeInput,Car.Steer,int32(Off),W.Visible,W.Ground,W.Load,W.Travel,Ground,
-            Hub.Z,Radius,Gap,int32(Wheel->CastShadow),Depth);
+            Hub.Z,Radius,Gap,int32(Wheel->CastShadow),Depth,W.Count,W.Fraction,W.Peak,PoseTravel);
         FTCHARToUTF8 Bytes(*Row);
         Csv->Serialize((void*)Bytes.Get(),Bytes.Length());
-        const double PoseTravel=Hub.Z-Car.GetActorTransform().TransformPosition(Car.Body->Layout().Hub(I)).Z;
-        if ((W.Ground!=-999 && FMath::Abs(W.Visible-W.Ground)>.05) ||
-            FMath::Abs(W.Travel)>12.001 || FMath::Abs(PoseTravel)>12.1 ||
+        if (W.Count<1 || W.Count>40 || FMath::Abs(PoseTravel)>12.001 || Gap<-.3 ||
             (!R.Drop && (W.Ground==-999 || FMath::Abs(Gap)>.3)) ||
             (Seconds>1.25 && !R.Kph && (FMath::Abs(Gap)>.3 || W.Load<1000)) ||
             (R.Drop && Seconds<.2 && (W.Ground!=-999 || W.Load!=0 || Gap<10 || PoseTravel> -11.9))) ++Errors;

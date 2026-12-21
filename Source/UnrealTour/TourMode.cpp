@@ -5,6 +5,7 @@
 #include "Vehicle/TourCarBody.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/DecalComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -59,7 +60,7 @@ ATourDriver::ATourDriver()
     PrimaryActorTick.TickGroup=TG_PrePhysics;
     Chassis=CreateDefaultSubobject<UBoxComponent>(TEXT("Chassis"));
     SetRootComponent(Chassis);
-    Chassis->InitBoxExtent(FVector(218,96,33));
+    Chassis->InitBoxExtent(FVector(244,98,33));
     Chassis->SetCollisionProfileName(TEXT("PhysicsActor"));
     Chassis->SetSimulatePhysics(true);
     Chassis->SetAngularDamping(.68f);
@@ -81,7 +82,14 @@ void ATourDriver::BeginPlay()
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
     // Follow the visual shell's heave and roll, including the static mesh path.
-    FTourLookDev::AttachCarGroundingShadow(Body.Get());
+    if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
+    {
+        // M_ContactAO was authored for a 270 x 164 cm footprint centered at +5 cm.
+        const auto& Layout=Body->Layout();
+        const double Stretch=Layout.Base()/KestrelLayout.Base();
+        Shadow->SetRelativeScale3D(FVector(1.,Layout.HalfTrack/KestrelLayout.HalfTrack,Stretch));
+        Shadow->SetRelativeLocation(FVector((Layout.Front-Layout.Rear)*.5-3.*Stretch,0.,-50.));
+    }
     TArray<FVector> Samples;
     ATourTrack::BuildCenterline(Samples);
     Route.Init(Samples,ATourTrack::HalfWidth);
@@ -304,15 +312,16 @@ void ATourDriver::Tick(float Dt)
         PeakSpeed=FMath::Max(PeakSpeed,Speed);
         PeakYaw=FMath::Max(PeakYaw,FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
     }
+    const auto& Layout=Body->Layout();
     // Aim from the rear axle at a point ahead on the road. Both drivers
     // feed normalized controls through the same filter and tires as a gamepad.
     if (bLapTest || bAutoDrive)
     {
         const double LookAhead=bAutoDrive ? FMath::Clamp(Speed*15.,1050.,2350.) : 1150.;
-        const FVector2D Rear=FVector2D(Position-Forward*130.);
+        const FVector2D Rear=FVector2D(Position-Forward*Layout.Rear);
         const FVector2D Delta=Route.At(Road.Along+LookAhead)-Rear;
         const double Lateral=Delta|FVector2D(GetActorRightVector());
-        const double Requested=FMath::RadiansToDegrees(FMath::Atan2(540.*Lateral, Delta.SizeSquared()));
+        const double Requested=FMath::RadiansToDegrees(FMath::Atan2(2.*Layout.Base()*Lateral, Delta.SizeSquared()));
         Input=FMath::Clamp(Requested/Limit,-1.,1.);
         if (bAutoDrive)
         {
@@ -375,13 +384,12 @@ void ATourDriver::Tick(float Dt)
     double MaxSlip=0;
     double Kerb=0.;
     float Travel[4]={};
-    const FVector Axles[]={{140,-82,0},{140,82,0},{-130,-82,0},{-130,82,0}};
     Body->SetBrakeIntensity(BrakeInput);
     double TotalSpinRate=0.;
     for (int32 I=0; I<4; ++I)
     {
         const bool Front=I<2;
-        const FVector Hub=T.TransformPosition(Axles[I]);
+        const FVector Hub=T.TransformPosition(Layout.Axle(I));
         const float Angle=Front?Steer:0.f;
         FHitResult Hit;
         float Offset=-12.f;
@@ -391,7 +399,7 @@ void ATourDriver::Tick(float Dt)
             Offset=FMath::Clamp(50.f-Hit.Distance,-12.f,12.f);
             const FVector Contact=Hit.ImpactPoint;
             const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(Contact)*.01;
-            const double Static=Mass*9.81*(Front?130.:140.)/540.;
+            const double Static=Mass*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
             const double Load=FMath::Clamp(Static+Offset*510.-At.Z*4400.,0.,14000.);
             const FVector Long=Forward.RotateAngleAxis(Angle,FVector::UpVector).GetSafeNormal2D();
             const FVector Lat=FVector::CrossProduct(FVector::UpVector,Long);
@@ -410,7 +418,7 @@ void ATourDriver::Tick(float Dt)
                 Kerb=FMath::Max(Kerb,FTourChaseCamera::KerbAt(Patch.Along,Across,Route.HalfWidth));
             }
             Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
-            const double SpinRate=SpeedX/.34;
+            const double SpinRate=SpeedX*100./Layout.Radius;
             TotalSpinRate+=FMath::Abs(SpinRate);
             Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
         }
@@ -432,7 +440,7 @@ void ATourDriver::Tick(float Dt)
     {
         // Wheels are children of the visual shell. Cancel its extra vertical
         // displacement at each hub so tire contact stays on the physics plane.
-        const double Lift=Chase.BodyHeave+Chase.BodyLean.RotateVector(Axles[I]).Z;
+        const double Lift=Chase.BodyHeave+Chase.BodyLean.RotateVector(Layout.Axle(I)).Z;
         Body->SetWheelPose(I,I<2?Steer:0.f,Spin[I],Travel[I]-Lift);
     }
     if (bInspect && !bPhoto)

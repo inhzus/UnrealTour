@@ -70,11 +70,11 @@ for name in ASSETS:
 
     if name == "SM_Sable_Shell":
         assert bb.min.x < -200.0 and bb.max.x > 200.0, f"Shell X bounds wrong: {bb.min}..{bb.max}"
-        assert bb.min.z < -35.0 and bb.max.z > 75.0, f"Shell Z bounds wrong: {bb.min}..{bb.max}"
+        assert bb.min.z < -35.0 and abs(bb.max.z - 94.0) < 1.0, f"Shell Z bounds wrong: {bb.min}..{bb.max}"
     elif name == "SM_Sable_WheelL":
-        assert abs(bb.max.z - 34.0) < 0.35 and abs(bb.min.z + 34.0) < 0.35, f"WheelL radius wrong: {bb.min}..{bb.max}"
+        assert abs(bb.max.z - 36.0) < 0.35 and abs(bb.min.z + 36.0) < 0.35, f"WheelL radius wrong: {bb.min}..{bb.max}"
     elif name == "SM_Sable_WheelR":
-        assert abs(bb.max.z - 34.0) < 0.35 and abs(bb.min.z + 34.0) < 0.35, f"WheelR radius wrong: {bb.min}..{bb.max}"
+        assert abs(bb.max.z - 36.0) < 0.35 and abs(bb.min.z + 36.0) < 0.35, f"WheelR radius wrong: {bb.min}..{bb.max}"
     elif name == "SM_Sable_BrakeL":
         assert bb.min.y < -5.0 and bb.max.y < 0.0, f"BrakeL Y side wrong (expected outboard -Y): {bb.min}..{bb.max}"
     elif name == "SM_Sable_BrakeR":

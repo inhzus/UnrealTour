@@ -14,6 +14,7 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
         if (Time-ManualLog.LastContact>.25)
         {
             ++ManualLog.Hits;
+            ManualLog.Impact=Hit.ImpactPoint;
             RecordManual(TEXT("wall"));
         }
         ManualLog.LastContact=Time;

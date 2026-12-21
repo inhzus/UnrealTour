@@ -271,6 +271,18 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("[ Esc ]"),166,139,12,Mist);
     }
 
+    const auto& Cue=Car->Cue;
+    if (Car->bShowCue && Cue.Turn && !Car->bWrongWay && Car->IsManualDrive())
+    {
+        const FLinearColor Ink=Cue.bBrake ? HudRed : Ice;
+        Rect(36,119,192,60,FLinearColor(.005f,.012f,.024f,.77f));
+        Rect(36,119,3,60,Ink);
+        Label(FString::Printf(TEXT("T%02d   %s"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L")),79,136,13,White);
+        Label(FString::Printf(TEXT("%.0f KM/H"),Cue.TargetKph),167,136,14,White);
+        Label(Cue.bBrake ? FString(TEXT("BRAKE")) : Cue.MarginM>0. && Car->Speed>Cue.TargetKph ?
+            FString::Printf(TEXT("BRAKE IN %.0f M"),Cue.MarginM) : FString(TEXT("TARGET   /   B")),132,161,14,Ink);
+    }
+
     // Running time and best-lap reference, with a signed live sector comparison.
     Label(ClockText(Lap.Elapsed),Mid,51,27,Lap.bValid ? White : Amber,TEXT("Regular"),1.14f);
     Rect(Mid-155,76,310,1,HudLine);

@@ -276,6 +276,7 @@ void ATourDriver::ReturnToGrid()
     bRunning=false;
     Lap.ResetRun();
     Chase.Reset();
+    Cue={};
     Instruments.ResetRun();
     if (DriveSound) DriveSound->ResetDrive();
     if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector,FRotator::ZeroRotator);
@@ -341,6 +342,7 @@ void ATourDriver::Tick(float Dt)
         Camera->SetFieldOfView(80.f);
     }
     if (!bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
+    if (Press(EKeys::B)) bShowCue=!bShowCue;
     if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -486,7 +488,15 @@ void ATourDriver::Tick(float Dt)
     bWrongWay=(FVector2D(Velocity)|Road.Tangent)<-3.;
     Speed=Velocity.Size2D()*3.6;
     const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
-    TourDrive::FManualInput Controls{Down(EKeys::D)-Down(EKeys::A),Axis(EKeys::Gamepad_LeftX),
+    // Read the unprocessed steering axis so the local dead zone is applied once.
+    const bool ManualUltra=Live && bUltra && !bStraight
+#if WITH_DEV_AUTOMATION_TESTS
+        && !GroundCheck
+#endif
+        ;
+    const float Wheel=ManualUltra && PC->PlayerInput ? PC->PlayerInput->GetRawKeyValue(EKeys::Gamepad_LeftX)
+        : Axis(EKeys::Gamepad_LeftX);
+    TourDrive::FManualInput Controls{Down(EKeys::D)-Down(EKeys::A),Wheel,
         FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis)),
         FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis))};
 #if WITH_DEV_AUTOMATION_TESTS
@@ -570,7 +580,9 @@ void ATourDriver::Tick(float Dt)
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck) GroundCheck->Drive(Input,Pedal,Brake);
 #endif
-    Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
+    Steer=ManualUltra
+        ? TourDrive::ManualSteer(Steer,Input*Limit,Dt,Controls.Keys!=0.f)
+        : FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
     ThrottleInput=Pedal;
     BrakeInput=Brake;
     // The front tires use the filtered angle, which can lag a reversal.
@@ -692,7 +704,19 @@ void ATourDriver::Tick(float Dt)
         TotalSpinRate+=FMath::Abs(SpinRate);
         Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
     }
-    if (Live) RecordManual(TEXT("sample"),Dt,Contacts,MaxSlip);
+    if (Live && !bStraight)
+    {
+        if (bUltra)
+        {
+            double Capacity=0.;
+            for (const auto& Tire : Powertrain.Wheel) Capacity+=Tire.GripN;
+            // Do not count transient compression or downforce as guaranteed grip.
+            const double Grip=FMath::Min(Capacity/BodyKg,TourUltra::FSpec::DryMu*9.81*GripScale);
+            Cue.Update(Road.Along,Route.Length,FVector2D::CrossProduct(Road.Tangent,FVector2D(Position)-Road.Point)*.01,
+                Velocity.Size2D(),Grip,Powertrain.DriveN/BodyKg);
+        }
+        RecordManual(TEXT("sample"),Dt,Contacts,MaxSlip);
+    }
     Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate/Contacts : 0.);
     if (bUltra)
     {

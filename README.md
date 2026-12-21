@@ -51,6 +51,7 @@ At 3840×2160, 125% shades 4800×2700 pixels per frame, about 56% more than nati
 | Throttle | RT | W |
 | Brake | LT | S |
 | Steer | Left stick | A / D |
+| Toggle manual Ultra corner and braking advice | | B |
 | Return to the start | Y | R |
 | Cycle close chase, far chase and hood views | | V |
 | Look around | Right stick | Hold right mouse button and drag |
@@ -63,6 +64,10 @@ At 3840×2160, 125% shades 4800×2700 pixels per frame, about 56% more than nati
 | Quit standalone | | Esc |
 
 In close and far chase, you can orbit a full circle. Release the mouse button or center the stick to spring back behind the car. In hood view the camera turns in place and rises to clear the SU7 roof when you look back. Glances switch immediately while held and restore your driving view on release.
+
+The Ultra corner panel estimates an entry speed from the surveyed radius, current lateral position and available tire grip. L and R indicate turn direction. Brake on the straight when BRAKE appears and release progressively before turning. This estimate includes reaction time. It cannot account for every line or surface change. It never changes steering or pedals. Tap A/D for small changes and hold for more lock. Keyboard B toggles advice for this drive. Controller B still enters inspection.
+
+Manual circuit drives save car state and normalized demands locally at up to 10 Hz in `Saved/Manual/drive.csv`. Armco contacts and resets add events. The file rotates at about 4 MiB and at the next start, retaining one `previous.csv`. No raw keyboard events are stored. See the [manual comparison](Docs/ManualCornering.html) for tests and limits.
 
 Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attribution.
 

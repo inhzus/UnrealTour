@@ -46,6 +46,8 @@ public:
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;
     float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
+    TourDrive::FBrakeCue Cue;
+    bool bShowCue=true;
     bool bAutoDrive=false;
     bool bRecovering=false;
     bool bWrongWay=false;

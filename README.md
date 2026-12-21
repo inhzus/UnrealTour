@@ -12,13 +12,29 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 
 ## Quick Start (Double-Click)
 
-- **Play.cmd** — builds the editor module and opens a `1600x900` standalone game window in **manual** mode (no AI).
-- **Run-AutoDrive.cmd** (no arguments) or **DriveAI.cmd** — builds the editor module and opens a `1600x900` standalone game window in **unlimited AI driver** mode (`-TourAI`).
+- **Play.cmd** builds the editor module and starts **manual** driving.
+- **Run-AutoDrive.cmd** (no arguments) or **DriveAI.cmd** builds the editor module and starts the **unlimited AI driver** (`-TourAI`).
   - The mouse cursor is shown automatically in AI mode.
   - Press **Esc** or click the red **EXIT [Esc]** button below the lap box to shut down cleanly.
-  - Manual driving and look controls are disabled while AI drives. **V** still cycles views.
+  - **V** cycles views. Hold the right mouse button and drag to look around. Release it to recenter and restore the cursor. The AI retains control of the car. Bounded benchmark laps ignore mouse orbit.
   - In unlimited interactive mode, going off-track, falling below `Z = -300`, or stalling for more than `5 s` triggers an automatic grid reset (`RECOVERING` status) so the demo keeps running.
   - Optional extra flags can be passed to `DriveAI.cmd` from a terminal, for example `DriveAI.cmd -TourCap=120`.
+
+## Display and render scale
+
+Both launchers default to borderless fullscreen at desktop resolution. The window is DPI-aware, so Windows text scaling no longer stretches a smaller game image. The scene defaults to 100% scale with TSR anti-aliasing, up to 16× anisotropic filtering and no camera velocity blur. The latter prevents fast wheel rotation from smearing the spokes across the sidewalls and calipers.
+
+Use either launcher with these optional arguments in PowerShell.
+
+~~~powershell
+# Render at 125% on each axis, then resolve to desktop resolution
+.\Play.cmd '-ExecCmds="r.ScreenPercentage 125"'
+.\DriveAI.cmd '-ExecCmds="r.ScreenPercentage 125"'
+# Explicit window size for a lighter GPU load
+.\Play.cmd -windowed -ResX=1600 -ResY=900
+~~~
+
+At 3840×2160, 125% shades 4800×2700 pixels per frame, about 56% more than native. Start at 100% for driving. Add `-TourDisplayInfo` to log `TOUR PIXELS` in `Saved/Logs/UnrealTour.log`. The renderer reports the primary scene and output rectangles on changes and again at frame 60. Use the settled values after startup commands run. TSR history size is a separate setting.
 
 ## Manual Driving (`Play.cmd`)
 
@@ -43,6 +59,14 @@ In close and far chase, you can orbit a full circle. Release the mouse button or
 Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attribution.
 
 ## Camera and profile checks
+
+For a repeatable moving wheel check, run `.\Play.cmd -TourSequence -benchmark -UseFixedTimeStep -FPS=60`. This development check uses the player controller to accelerate and glance to both sides. It saves 29 frames in `Saved/Screenshots/WindowsEditor` and exits. Frames 120 and 150 show stationary wheels, 210–215 and 240–245 show low speed, and 476–481 and 508–513 show high speed. Keep the same 60 Hz simulation step across comparisons. Run `.\DriveAI.cmd -TourMeasure -benchmark -UseFixedTimeStep -FPS=60` separately for 300 timed frames after a 100-frame warmup.
+
+To check mouse capture on a real game window, run the following with either launcher. Keep the game in focus until the test exits. The test sends right-button and relative motion events through Slate, checks the first click after capture loss, rotates more than one turn in each chase view, releases and checks recentering. It also checks that the AI cursor is freed. Physical mouse hardware and operating system focus changes are outside the test.
+
+~~~powershell
+.\Play.cmd -benchmark -UseFixedTimeStep -FPS=60 '-ExecCmds="Automation RunTests UnrealTour.Camera.PointerDrag;Quit"' '-TestExit="Automation Test Queue Empty"'
+~~~
 
 Use **V** during manual driving or AutoDrive to change views. For repeatable photos, run the following in PowerShell from the project root after building.
 
@@ -164,7 +188,7 @@ Each test exits `0` and logs `TOUR VERIFY <TestName> PASS` along with `LogExit: 
 - **`Screenshots require rendering. Omit -Headless.` (exit code `1`)**: `-Shots` requires GPU rendering (`-RenderOffscreen`). Remove `-Headless` to capture PNGs, or omit `-Shots` for headless runs.
 - **Timeout (exit code `124`)**: Increase `-TimeoutSeconds`, reduce `-Laps`, use `-Headless` when screenshots are not needed, or lower `-Hz` to `30` for offscreen rendered runs. First-time shader compilation can also extend startup time.
 - **Benign `HttpListener unable to bind to 127.0.0.1:8000` / MCP errors in logs**: Occurs if another Unreal Editor or local service holds port `8000`; does not affect AutoDrive runs or test results.
-- **Interactive AI window ignores driving keys or needs focus to exit**: Driving/camera keys are intentionally disabled while AI drives. Press **Esc** or click **EXIT [Esc]** in the top-left HUD; if another window has focus, click inside the game window first or press **Alt+F4**.
+- **Interactive AI window ignores driving keys or needs focus to exit** — AI controls the car. Use **V** and right-drag for the camera. Click inside the game window to regain focus, then press **Esc** or click **EXIT [Esc]**.
 - **Opening `UnrealTour.uproject` directly in the Editor**: The car and circuit spawn at runtime, so press **Play**. AutoDrive only activates in standalone `-game` sessions launched with `-TourAI` or `-TourAILaps=N`, never in Editor/PIE.
 
 ## Development

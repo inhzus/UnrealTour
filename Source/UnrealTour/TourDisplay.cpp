@@ -345,6 +345,14 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("V"),414,H-40,11,Ice);
         Label(TEXT("View"),440,H-40,11,White,TEXT("Regular"));
     }
+    else if (Car->IsInteractiveAutoDrive())
+    {
+        Rect(36,H-54,350,28,FLinearColor(.005f,.012f,.024f,.66f));
+        Label(TEXT("Hold right mouse + drag"),134,H-40,11,Ice);
+        Label(TEXT("Look"),248,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("V"),302,H-40,11,Ice);
+        Label(TEXT("View"),342,H-40,11,White,TEXT("Regular"));
+    }
 
     const float Meter=Mid+290;
     Label(FString::Printf(TEXT("%.2f G"),FMath::Abs(Data.LateralG)),Meter,Y-24,17,White,TEXT("Regular"));

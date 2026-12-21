@@ -36,6 +36,7 @@ public:
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
     bool IsManualDrive() const { return !(bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
+    bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;
@@ -69,7 +70,7 @@ private:
     TUniquePtr<FArchive> Telemetry;
     void StartRecording();
     void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset);
-    bool bAutoInputReady=false;
+    bool bInputReady=false;
     double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
 };

@@ -220,22 +220,16 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_BloomSizeScale = true;
 	PP.BloomSizeScale = 3.0f;
 
-	// Restrained optical lens framing and micro-dispersion.
+	// Keep fine edges aligned across all colour channels.
 	PP.bOverride_VignetteIntensity = true;
 	PP.VignetteIntensity = 0.22f;
 	PP.bOverride_SceneFringeIntensity = true;
-	PP.SceneFringeIntensity = 0.12f;
+	PP.SceneFringeIntensity = 0.f;
 
-	// Calibrated GT7-style velocity motion blur: streaks asphalt, curbs, barriers,
-	// and spinning wheels at speed while keeping the chase-tracked car and static shots sharp.
+	// Linear velocity blur drags rotating spokes across the tyre silhouette
+	// and stationary calipers. Keep motion vectors for TSR and reflections.
 	PP.bOverride_MotionBlurAmount = true;
-	PP.MotionBlurAmount = 0.46f;
-	PP.bOverride_MotionBlurMax = true;
-	PP.MotionBlurMax = 4.5f;
-	PP.bOverride_MotionBlurTargetFPS = true;
-	PP.MotionBlurTargetFPS = 60;
-	PP.bOverride_MotionBlurPerObjectSize = true;
-	PP.MotionBlurPerObjectSize = 0.04f;
+	PP.MotionBlurAmount = 0.f;
 
 	// High-stability Lumen reflection and GI overrides (scalability presets clamp per tier).
 	PP.bOverride_LumenReflectionQuality = true;

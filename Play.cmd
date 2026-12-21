@@ -18,4 +18,4 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" "%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor.exe" "%~dp0UnrealTour.uproject" -game -windowed -ResX=1600 -ResY=900 -NoSplash -NoLiveCoding -ExecCmds="r.Shadow.Virtual.AllowScreenOverflowMessages 0" %*
+start "" "%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor.exe" "%~dp0UnrealTour.uproject" -game -fullscreen -NoSplash -NoLiveCoding %*

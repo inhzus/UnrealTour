@@ -108,6 +108,10 @@ ATourDriver::ATourDriver()
 void ATourDriver::BeginPlay()
 {
     Super::BeginPlay();
+#if WITH_DEV_AUTOMATION_TESTS
+    extern void StartDisplayProbe(ATourDriver&);
+    if (!GIsEditor) StartDisplayProbe(*this);
+#endif
     Chassis->SetMassOverrideInKg(NAME_None, Mass);
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
@@ -192,23 +196,29 @@ void ATourDriver::Tick(float Dt)
     Super::Tick(Dt);
     APlayerController* PC=Cast<APlayerController>(GetController());
     if (!PC || !Body || Dt<=0.f) return;
-    if (bAutoDrive)
+    const bool Live=IsManualDrive();
+    if (!bInputReady && !GIsEditor && (Live || bAutoDrive))
     {
-        if (!bAutoInputReady)
+        if (bAutoDrive)
         {
             PC->bShowMouseCursor=true;
             PC->bEnableClickEvents=true;
-            PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock)
-                .SetHideCursorDuringCapture(false));
-            bAutoInputReady=true;
+            // Keep the clickable exit button, but use relative motion during a drag.
+            PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::LockOnCapture)
+                .SetHideCursorDuringCapture(true));
         }
-        if (PC->WasInputKeyJustPressed(EKeys::Escape))
+        else
         {
-            ExitAutoDrive(TEXT("Esc"));
-            return;
+            // Deliver the first press even when it also reacquires viewport focus.
+            PC->SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
         }
+        bInputReady=true;
     }
-    const bool Live=IsManualDrive();
+    if (bAutoDrive && PC->WasInputKeyJustPressed(EKeys::Escape))
+    {
+        ExitAutoDrive(TEXT("Esc"));
+        return;
+    }
     const auto Down=[PC,Live](FKey Key){ return Live && PC->IsInputKeyDown(Key)?1.f:0.f; };
     const auto Axis=[PC,Live](FKey Key){ return Live?PC->GetInputAnalogKeyState(Key):0.f; };
     const auto Press=[PC,Live](FKey Key){ return Live && PC->WasInputKeyJustPressed(Key); };
@@ -512,15 +522,16 @@ void ATourDriver::Tick(float Dt)
             else if (Down(EKeys::Q)) Look.Glance=EGlance::Left;
             else if (Down(EKeys::E)) Look.Glance=EGlance::Right;
             Look.Stick=FVector2D(Axis(EKeys::Gamepad_RightX),Axis(EKeys::Gamepad_RightY));
-            if (Down(EKeys::RightMouseButton) && PC->PlayerInput)
-            {
-                Look.bDragging=true;
-                Look.MouseDelta=FVector2D(PC->PlayerInput->GetRawKeyValue(EKeys::MouseX),
-                                          PC->PlayerInput->GetRawKeyValue(EKeys::MouseY));
-            }
+        }
+        const bool CanOrbit=!bInspect && (Live || IsInteractiveAutoDrive());
+        if (CanOrbit && PC->IsInputKeyDown(EKeys::RightMouseButton) && PC->PlayerInput)
+        {
+            Look.bDragging=true;
+            Look.MouseDelta=FVector2D(PC->PlayerInput->GetRawKeyValue(EKeys::MouseX),
+                                      PC->PlayerInput->GetRawKeyValue(EKeys::MouseY));
         }
         Chase.Update(Dt,Velocity,GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,Kerb,Look);
-        if (Live && !bInspect && Chase.IsOrbiting())
+        if (CanOrbit && Chase.IsOrbiting())
             ClearFence(Chase,Route,Road.Edge,FVector2D(Position),GetActorRotation().Yaw);
         if (Chase.bGlanceCut && PC->PlayerCameraManager)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();

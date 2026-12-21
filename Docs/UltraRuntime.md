@@ -1,5 +1,7 @@
 # Production Ultra drivetrain · measured gameplay
 
+> Historical baseline before the motor-map revision. See [the 400 m calibration and regression report](UltraCalibration.md) for current results.
+
 The SU7 now defaults to the Ultra envelope on the existing simulated Chaos box. The Max-derived visual mesh, axles and static radius are unchanged. `-TourLegacy` restores the old 1300 kg force model and display, as does Kestrel. Manual, probe, AI and the runway share `TourUltra::Step`. No change to benchmark cap validation. A calibrated game approximation cannot certify real-car performance.
 
 ## Reproduce on UE 5.9 Win64

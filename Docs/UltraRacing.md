@@ -1,5 +1,7 @@
 # Silverstone racing driver with Ultra physics
 
+> Historical baseline before the motor-map revision. See [the 400 m calibration and regression report](UltraCalibration.md) for current results.
+
 **At the same 173 km/h cap**, median flying time fell from 224.167 to 162.287 s (27.6%). With no requested racing cap, the median was 156.040 s. These results include both line choice and changes in how the controller brakes and accelerates.
 
 ## Integration sequence

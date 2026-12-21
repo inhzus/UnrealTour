@@ -54,6 +54,10 @@ public:
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend struct FTourGroundCheck;
+    TSharedPtr<struct FTourGroundCheck> GroundCheck;
+#endif
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;

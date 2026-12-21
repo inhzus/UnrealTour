@@ -17,6 +17,9 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/AutomationTest.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "TourGroundCheck.h"
+#endif
 
 namespace
 {
@@ -155,6 +158,13 @@ void ATourDriver::BeginPlay()
         DriveSound->RegisterComponent();
         DriveSound->Start();
     }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourGroundCheck")) && Body)
+    {
+        GroundCheck=MakeShared<FTourGroundCheck>(*this);
+        FWorldDelegates::OnWorldPostActorTick.AddSP(GroundCheck.ToSharedRef(),&FTourGroundCheck::Measure);
+    }
+#endif
     if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game && !(bTest || bProbe || bLapTest || bPhoto))
     {
         FParse::Value(FCommandLine::Get(),TEXT("TourAILaps="),AutoLapGoal);
@@ -288,6 +298,9 @@ void ATourDriver::Tick(float Dt)
     if (!bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
     if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
+#if WITH_DEV_AUTOMATION_TESTS
+    if (GroundCheck && !GroundCheck->PositionCar(Dt)) return;
+#endif
     const bool bReference=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourReference"));
     const bool bCircuitPhotos=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourSilverstone"));
     if (bCircuitPhotos)
@@ -497,6 +510,9 @@ void ATourDriver::Tick(float Dt)
         PeakSpeed=FMath::Max(PeakSpeed,Speed);
     }
     if (bLapTest || bAutoDrive) MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (GroundCheck) GroundCheck->Drive(Input,Pedal,Brake);
+#endif
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
     ThrottleInput=Pedal;
     BrakeInput=Brake;
@@ -559,6 +575,9 @@ void ATourDriver::Tick(float Dt)
             const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(Contact)*.01;
             const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
             const double Load=FMath::Clamp(Static+(Offset*510.-At.Z*4400.)*(BodyKg/Mass),0.,14000.*BodyKg/Mass);
+#if WITH_DEV_AUTOMATION_TESTS
+            if (GroundCheck) GroundCheck->Support(I,Contact,Load,Offset);
+#endif
             const FVector Long=Forward.RotateAngleAxis(Angle,FVector::UpVector).GetSafeNormal2D();
             const FVector Lat=FVector::CrossProduct(FVector::UpVector,Long);
             const double SpeedX=At.Dot(Long);

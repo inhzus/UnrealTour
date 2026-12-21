@@ -1,0 +1,28 @@
+#pragma once
+#include "CoreMinimal.h"
+
+class ATourDriver;
+
+// Opt-in, deterministic game-world probe. Measure the final rendered transform
+// against the original graphics triangles, independently of suspension queries.
+struct FTourGroundCheck
+{
+    explicit FTourGroundCheck(ATourDriver& InCar);
+    bool PositionCar(float Dt);
+    void Drive(float& Input,float& Pedal,float& Brake) const;
+    void Support(int32 I,FVector Point,double Load,double Travel);
+    void Measure(UWorld* World,ELevelTick TickType,float Dt);
+
+private:
+    struct FFace { FVector A,B,C; };
+    TMap<FIntPoint,TArray<FFace>> Cells;
+    double Height(FVector Point) const;
+    struct FSample { double Ground=-999, Load=0, Travel=-12, Visible=-999; };
+    FSample Wheels[4];
+    ATourDriver& Car;
+    FString Directory;
+    TUniquePtr<FArchive> Csv;
+    int32 Frame=0, Index=-1, Errors=0;
+    double Seconds=0;
+    bool bShot=false;
+};

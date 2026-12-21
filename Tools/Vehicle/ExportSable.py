@@ -1,4 +1,4 @@
-"""Export Tools/Vehicle/SableRefined.blend into:
+"""Export Saved/SU7.blend into:
   1. Saved/Sable.bin (for UVehicleModel / Sable.uasset + UnrealTour.Vehicle.Geometry)
   2. Saved/SableMeshes/SM_Sable_{Shell,WheelL,WheelR,BrakeL,BrakeR}.fbx
      (for pre-built UStaticMesh assets that restore 90-120+ FPS in UE5 Lumen HWRT!)
@@ -7,7 +7,7 @@ Welds duplicate vertices per (group, finish) section, skips degenerate triangles
 forbids legacy KESTREL objects, and verifies required wing parts and fixed pivots.
 
 Run with:
-  blender -b Tools/Vehicle/SableRefined.blend --python-exit-code 1 -P Tools/Vehicle/ExportSable.py
+  blender -b Saved/SU7.blend --python-exit-code 1 -P Tools/Vehicle/ExportSable.py
 """
 from pathlib import Path
 import struct
@@ -37,14 +37,14 @@ REQUIRED_WING_OBJECTS = {
 # Groups 5..8 = Brake FL, FR, RL, RR (local to fixed brake pivot)
 GROUPS = [
     (0, ['01  Body and glazing', '02  Optics and valances', '03  Cabin', '06  Detail'], None, None),
-    (1, ['04  Wheel FL'], 'Wheel FL | Pivot', Vector((1.4, 0.82, -0.16))),
-    (2, ['04  Wheel FR'], 'Wheel FR | Pivot', Vector((1.4, -0.82, -0.16))),
-    (3, ['04  Wheel RL'], 'Wheel RL | Pivot', Vector((-1.3, 0.82, -0.16))),
-    (4, ['04  Wheel RR'], 'Wheel RR | Pivot', Vector((-1.3, -0.82, -0.16))),
-    (5, ['05  Brake FL'], 'Brake FL | Pivot', Vector((1.4, 0.82, -0.16))),
-    (6, ['05  Brake FR'], 'Brake FR | Pivot', Vector((1.4, -0.82, -0.16))),
-    (7, ['05  Brake RL'], 'Brake RL | Pivot', Vector((-1.3, 0.82, -0.16))),
-    (8, ['05  Brake RR'], 'Brake RR | Pivot', Vector((-1.3, -0.82, -0.16))),
+    (1, ['04  Wheel FL'], 'Wheel FL | Pivot', Vector((1.55, 0.85, -0.14))),
+    (2, ['04  Wheel FR'], 'Wheel FR | Pivot', Vector((1.55, -0.85, -0.14))),
+    (3, ['04  Wheel RL'], 'Wheel RL | Pivot', Vector((-1.45, 0.85, -0.14))),
+    (4, ['04  Wheel RR'], 'Wheel RR | Pivot', Vector((-1.45, -0.85, -0.14))),
+    (5, ['05  Brake FL'], 'Brake FL | Pivot', Vector((1.55, 0.85, -0.14))),
+    (6, ['05  Brake FR'], 'Brake FR | Pivot', Vector((1.55, -0.85, -0.14))),
+    (7, ['05  Brake RL'], 'Brake RL | Pivot', Vector((-1.45, 0.85, -0.14))),
+    (8, ['05  Brake RR'], 'Brake RR | Pivot', Vector((-1.45, -0.85, -0.14))),
 ]
 
 root = Path(__file__).resolve().parents[2]

@@ -36,14 +36,14 @@ struct FFinish
 };
 const FFinish Finishes[] = {
 	// Color                     Metal  Rough  Glow   Coat   CoatR  Flake  Carb   Brush  Rubb
-	{{.82f,.036f,.008f},         .64f,  .12f,  0.f,   1.0f,  .016f, .55f,  0.f,   0.f,   0.f},   // Paint: GT7 pearl vermilion-crimson
+	{{1.f,.59f,.008f},           .42f,  .16f,  0.f,   1.0f,  .016f, .55f,  0.f,   0.f,   0.f},   // Paint: SU7 Ultra yellow
 	{{.020f,.023f,.028f},        .28f,  .24f,  0.f,   .72f,  .075f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: clear-coated 2x2 twill weave
 	{{.002f,.0025f,.003f},       0.f,   .88f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Inlet: deep matte cavity & shutlines
-	{{.028f,.054f,.084f,.72f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
+	{{.028f,.054f,.084f,.96f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
 	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
 	{{.68f,.72f,.76f},           .94f,  .18f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
 	{{.022f,.023f,.025f},        0.f,   .76f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber
-	{{1.f,.015f,.004f},          .05f,  .14f,  4.5f,  .45f,  .04f,  0.f,   0.f,   0.f,   0.f},   // Red: LED running light blades
+	{{1.f,.015f,.004f},          .05f,  .14f,  2.4f,  .45f,  .04f,  0.f,   0.f,   0.f,   0.f},   // Red: LED running light blades
 	{{.82f,.93f,1.f},            .05f,  .12f,  8.5f,  .30f,  .04f,  0.f,   0.f,   0.f,   0.f},   // WhiteLED: headlamp DRL & projectors
 	{{.55f,.36f,.16f},           .84f,  .24f,  0.f,   .35f,  .05f,  0.f,   0.f,   .70f,  0.f},   // Bronze: forged bronze hardware
 	{{.008f,.023f,.041f},        .52f,  .24f,  0.f,   .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Decal: deep gloss racing blue
@@ -53,7 +53,7 @@ const FFinish Finishes[] = {
 	{{1.f,.32f,.01f},            .14f,  .22f,  .65f,  .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Flame: motorsport amber side marker
 	{{.030f,.036f,.042f},        .60f,  .42f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Mesh: dark metallic grille mesh
 	{{.98f,.28f,.012f},          .42f,  .22f,  .05f,  .70f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Caliper: anodized motorsport gold-orange
-	{{1.f,.018f,.003f},          .05f,  .14f,  5.5f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f}    // TailBrake: vivid 3D brake-light chambers
+	{{1.f,.018f,.003f},          .05f,  .14f,  0.0f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f}    // TailBrake: vivid 3D brake-light chambers
 };
 static_assert(UE_ARRAY_COUNT(Finishes)==NumFinishes);
 
@@ -1270,8 +1270,6 @@ void BuildCaliper(FPanel* Part,double S)
 	Marking(Part[Carbon],Out,TEXT("KESTREL"),9.,1.68,[&](double A,double H)
 	{return -X*(16.55+H)+Out*9.55+Up*(S*A);});
 }
-
-V Hub(int32 I) {return V(I<2 ? 140 : -130,I%2 ? 82 : -82,-16);}
 }
 
 ATourCarBody::ATourCarBody()
@@ -1308,16 +1306,16 @@ ATourCarBody::ATourCarBody()
 	{
 		Wheels[I] = MakePart(*FString::Printf(TEXT("Wheel%d"),I));
 		Wheels[I]->SetupAttachment(Shell);
-		Wheels[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		Wheels[I]->SetRelativeLocation(Layout().Hub(I));
 		Calipers[I] = MakePart(*FString::Printf(TEXT("Caliper%d"),I));
 		Calipers[I]->SetupAttachment(Shell);
-		Calipers[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		Calipers[I]->SetRelativeLocation(Layout().Hub(I));
 		StaticWheels[I] = MakeStaticPart(*FString::Printf(TEXT("StaticWheel%d"),I));
 		StaticWheels[I]->SetupAttachment(Shell);
-		StaticWheels[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		StaticWheels[I]->SetRelativeLocation(Layout().Hub(I));
 		StaticCalipers[I] = MakeStaticPart(*FString::Printf(TEXT("StaticCaliper%d"),I));
 		StaticCalipers[I]->SetupAttachment(Shell);
-		StaticCalipers[I]->SetRelativeLocation(TourCoachwork::Hub(I));
+		StaticCalipers[I]->SetRelativeLocation(Layout().Hub(I));
 		StaticCalipers[I]->SetCastShadow(false);
 	}
 }
@@ -1461,6 +1459,7 @@ void ATourCarBody::BeginPlay()
 		SetWheelSpinSpeed(0.f);
 		return;
 	}
+	bKestrel = true;
 	FModel Body;
 	BuildShell(Body.Part);
 	BuildEnds(Body.Part);
@@ -1485,7 +1484,7 @@ void ATourCarBody::BeginPlay()
 void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,float VerticalOffsetCm)
 {
 	if (Index<0 || Index>=4) return;
-	const FVector Pos = TourCoachwork::Hub(Index)+FVector::UpVector*VerticalOffsetCm;
+	const FVector Pos = Layout().Hub(Index)+FVector::UpVector*VerticalOffsetCm;
 	const FQuat WheelRot = FRotator(-SpinDegrees,SteerDegrees,0).Quaternion();
 	const FQuat CaliperRot = FRotator(0.,SteerDegrees,0.).Quaternion();
 	if (bUsingStaticMeshes)
@@ -1675,14 +1674,42 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		for (const V& P : Wheel.Part[Rubber].Points)
 			Radius = FMath::Max(Radius,FMath::Sqrt(P.X*P.X+P.Z*P.Z));
 		TestTrue(TEXT("Tire radius matches contact model"),FMath::IsNearlyEqual(Radius,34.,1.e-4));
-		TestTrue(TEXT("Tire touches ground at neutral travel"),FMath::IsNearlyEqual(Hub(I).Z-Radius,-50.,1.e-4));
+		TestTrue(TEXT("Tire touches ground at neutral travel"),FMath::IsNearlyEqual(KestrelLayout.Hub(I).Z-Radius,-50.,1.e-4));
 	}
-	TestTrue(TEXT("Wheelbase and track in cm"),Hub(0).X-Hub(2).X==270 && Hub(1).Y-Hub(0).Y==164);
+	TestTrue(TEXT("Wheelbase and track in cm"),SU7Layout.Base()==300 && SU7Layout.HalfTrack*2==170);
+	// Exercise the meshes that BeginPlay actually selects, including the FBX
+	// slot names that drive the dynamic brake and wheel materials.
+	for (const TCHAR* Part : {TEXT("Shell"), TEXT("WheelL"), TEXT("WheelR"), TEXT("BrakeL"), TEXT("BrakeR")})
+	{
+		const FString Path = FString::Printf(TEXT("/Game/Vehicle/SM_Sable_%s.SM_Sable_%s"), Part, Part);
+		const auto* SM = LoadObject<UStaticMesh>(nullptr,*Path);
+		if (!TestNotNull(*Path, SM)) continue;
+		const FBox Box = SM->GetBoundingBox();
+		if (*Part == 'S')
+		{
+			TestTrue(TEXT("SU7 shell dimensions"), FMath::IsNearlyEqual(Box.GetSize().X,498.,2.) &&
+				FMath::IsNearlyEqual(Box.Max.Z+50.,144.,1.));
+			for (int32 Slot : {Paint,Carbon,Glass,WhiteLED,Red,TailBrake,TailLens})
+				TestTrue(FinishNames[Slot], SM->GetMaterialIndex(FName(FinishNames[Slot])) != INDEX_NONE);
+		}
+		else if (*Part == 'W')
+		{
+			TestTrue(TEXT("SU7 wheel pivot is at the hub"), Box.GetCenter().IsNearlyZero(.25));
+			TestTrue(TEXT("SU7 rolling radius"), FMath::IsNearlyEqual(Box.GetExtent().Z, SU7Layout.Radius, .25));
+			TestTrue(TEXT("Rubber slot"), SM->GetMaterialIndex(TEXT("Rubber")) != INDEX_NONE);
+		}
+		else
+		{
+			TestTrue(TEXT("Caliper is outboard"), Part[5]=='L' ? Box.Max.Y<0. : Box.Min.Y>0.);
+			TestTrue(TEXT("Caliper slot"), SM->GetMaterialIndex(TEXT("Caliper")) != INDEX_NONE);
+		}
+	}
 	if (FParse::Param(FCommandLine::Get(),TEXT("ImportSable")))
 		TestTrue(TEXT("Import Sable vehicle model from Blender"), ImportSableAsset());
-	if (const UVehicleModel* Sable = LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable")))
+	const UVehicleModel* Sable = LoadObject<UVehicleModel>(nullptr,TEXT("/Game/Vehicle/Sable.Sable"));
+	if (TestNotNull(TEXT("SU7 fallback mesh"), Sable))
 	{
-		bool HasPaint=false, HasGlass=false, HasRed=false, HasTail=false, HasTailBrake=false, HasWing=false;
+		bool HasHead=false, HasPaint=false, HasGlass=false, HasRed=false, HasTail=false, HasTailBrake=false, HasWing=false;
 		bool HasWheel[4]={}, HasBrake[4]={};
 		int32 SableTris=0;
 		for (const FVehicleMeshSection& Sec : Sable->Sections)
@@ -1691,6 +1718,7 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 			SableTris += Sec.Indices.Num()/3;
 			if (Sec.Group==0)
 			{
+				if (Sec.Finish==WhiteLED) HasHead=true;
 				if (Sec.Finish==Paint) HasPaint=true;
 				if (Sec.Finish==Glass) HasGlass=true;
 				if (Sec.Finish==Red) HasRed=true;
@@ -1710,20 +1738,21 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 					double R=0;
 					for (const FVector3f& P : Sec.Positions)
 						R = FMath::Max(R, FMath::Sqrt(double(P.X)*P.X + double(P.Z)*P.Z));
-					TestTrue(TEXT("Sable tire radius matches contact model"), FMath::IsNearlyEqual(R, 34., .25));
+					TestTrue(TEXT("SU7 tire radius matches contact model"), FMath::IsNearlyEqual(R, SU7Layout.Radius, .25));
+					TestTrue(TEXT("SU7 tire touches road"), FMath::IsNearlyEqual(SU7Layout.Hub(Sec.Group-1).Z-R, -50., .25));
 				}
 			}
 			else if (Sec.Group>=5 && Sec.Group<=8) HasBrake[Sec.Group-5]=true;
 		}
 		TestTrue(TEXT("Sable shell has paint, glazing, lamps, brake chambers and raised rear wing"),
-			HasPaint && HasGlass && HasRed && HasTail && HasTailBrake && HasWing);
+			HasHead && HasPaint && HasGlass && HasRed && HasTail && HasTailBrake && HasWing);
 		TestTrue(TEXT("Sable has all four wheels and brakes"),
 			HasWheel[0] && HasWheel[1] && HasWheel[2] && HasWheel[3] &&
 			HasBrake[0] && HasBrake[1] && HasBrake[2] && HasBrake[3]);
 		AddInfo(FString::Printf(TEXT("Sable imported vehicle model: %d sections, %d triangles"),
 			Sable->Sections.Num(), SableTris));
 	}
-	AddInfo(FString::Printf(TEXT("Complete car including wheels and calipers: %d triangles"),Triangles));
+	AddInfo(FString::Printf(TEXT("Legacy Kestrel including wheels and calipers: %d triangles"),Triangles));
 	return !HasAnyErrors();
 }
 #endif

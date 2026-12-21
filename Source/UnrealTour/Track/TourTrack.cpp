@@ -15,12 +15,26 @@
 #include "UObject/ConstructorHelpers.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
-#include "CircuitExchange.h"
 #endif
 
 #include "CircuitMesh.h"
 #include "CircuitScenery.h"
 #include "Materials/MaterialInstanceDynamic.h"
+
+void UTourBarrierMesh::GetMeshId(FString& OutMeshId)
+{
+    uint32 Key=0;
+    for (int32 I=0; I<GetNumSections(); ++I)
+    {
+        const auto* Section=GetProcMeshSection(I);
+        if (!Section || !Section->bEnableCollision) continue;
+        for (const auto& V : Section->ProcVertexBuffer)
+            Key=FCrc::MemCrc32(&V.Position,sizeof(V.Position),Key);
+        const auto& Indices=Section->ProcIndexBuffer;
+        Key=FCrc::MemCrc32(Indices.GetData(),Indices.Num()*sizeof(uint32),Key);
+    }
+    OutMeshId=FString::Printf(TEXT("TourBarrier_%08x"),Key);
+}
 
 ATourTrack::ATourTrack()
 {
@@ -33,7 +47,7 @@ ATourTrack::ATourTrack()
     Ground = CreateDefaultSubobject<UBoxComponent>(TEXT("ContactSurface"));
     Ground->SetupAttachment(RootComponent);
     Ground->SetMobility(EComponentMobility::Static);
-    Ground->InitBoxExtent(FVector(63000,63000,100));
+    Ground->InitBoxExtent(FVector(180000,180000,100));
     Ground->SetRelativeLocation(FVector(0,0,-100));
     Ground->SetCollisionProfileName(TEXT("BlockAll"));
     Ground->SetGenerateOverlapEvents(false);
@@ -42,7 +56,7 @@ ATourTrack::ATourTrack()
     LandscapeMesh->SetupAttachment(RootComponent);
     LandscapeMesh->SetMobility(EComponentMobility::Static);
     LandscapeMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Guardrails = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Armco"));
+    Guardrails = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("Armco"));
     Guardrails->SetupAttachment(RootComponent);
     Guardrails->SetMobility(EComponentMobility::Static);
     Guardrails->SetCollisionProfileName(TEXT("BlockAll"));
@@ -92,33 +106,22 @@ void ATourTrack::PostInitializeComponents()
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-    FBatch Road, Rails, Trim, Windows, Lights, Land, Fence, Verge;
-    Pave(Course,Road,Rails,Trim,Verge,Fence);
-    Venue(Trim,Windows,&Lights);
-    FBatch Groves;
-    Scenery(Course,Land,Groves);
-    Alpine(Course,LandscapeMesh,Groves,Trim,Lights);
-    Land.Publish(LandscapeMesh,false);
-    if (auto* Highlands=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Highlands.M_Highlands")))
-        LandscapeMesh->SetMaterial(0,Highlands);
+    FBatch Road, Trim, Windows, Groves, Verge;
+    TArray<FVector> TreeSites;
+    Pave(Course,Road,Trim);
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites))
+        UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
+    Countryside(LandscapeMesh,TreeSites,Verge,Groves);
     Road.Publish(LandscapeMesh,false,4);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);
     auto* Grass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Verge.M_Verge"));
     LandscapeMesh->SetMaterial(6,Grass ? Grass : Surface);
-    if (auto* Mesh=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_DebrisFence.M_DebrisFence")))
-    {
-        Fence.Publish(LandscapeMesh,false,5);
-        LandscapeMesh->SetMaterial(5,Mesh);
-    }
-    Rails.Publish(Guardrails,true);
     Trim.Publish(LandscapeMesh,false,1);
     Windows.Publish(LandscapeMesh,false,2);
-    Lights.Publish(LandscapeMesh,false,7);
     LandscapeMesh->SetMaterial(1,Surface);
     LandscapeMesh->SetMaterial(2,Surface);
-    LandscapeMesh->SetMaterial(7,Surface);
     if (auto* Foliage=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Grove.M_Grove")))
     {
         Groves.Publish(LandscapeMesh,false,3);
@@ -126,16 +129,15 @@ void ATourTrack::PostInitializeComponents()
     }
     if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
     {
-        for (int32 I : {1,2,7})
+        for (int32 I : {1,2})
         {
             auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
             MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);
-            MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .52f : (I==2 ? .05f : .14f));
-            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .08f : (I==2 ? .14f : .05f));
-            MID->SetScalarParameterValue(TEXT("Specular"),I==1 ? .48f : (I==2 ? .68f : .40f));
-            MID->SetScalarParameterValue(TEXT("ClearCoat"),I==1 ? .08f : (I==2 ? 1.f : 0.f));
+            MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .52f : .05f);
+            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .08f : .14f);
+            MID->SetScalarParameterValue(TEXT("Specular"),I==1 ? .48f : .68f);
+            MID->SetScalarParameterValue(TEXT("ClearCoat"),I==1 ? .08f : 1.f);
             MID->SetScalarParameterValue(TEXT("CoatRoughness"),I==1 ? .18f : .03f);
-            if (I==7) MID->SetScalarParameterValue(TEXT("Glow"),6.5f);
             LandscapeMesh->SetMaterial(I,MID);
         }
     }
@@ -153,25 +155,31 @@ bool FTourCircuitTest::RunTest(const FString&)
     ATourTrack::BuildCenterline(Points);
     TestEqual(TEXT("Uniform samples"),Points.Num(),Samples);
     TestTrue(TEXT("Grid position"),Points[0].Equals(FVector(0,-10000,0)));
-    TestTrue(TEXT("Grid heading"),Course.Along(0).Equals(FVector::ForwardVector));
-    TestEqual(TEXT("Twelve bends"),Course.Bends.Num(),12);
+    TestTrue(TEXT("Hamilton Straight heading"),Course.Along(0).X>.99999);
+    TestEqual(TEXT("GP corners"),Course.Bends.Num(),18);
+    double Length=0;
     for (int32 I=0; I<Samples; ++I)
     {
-        const double Step = (Points[I]-Points[(I+1)%Samples]).Size();
-        if (FMath::Abs(Step-200.)>.15 || Points[I].Z!=0)
+        const double Step=(Course.At(I)-Course.At(I+1)).Size();
+        Length+=Step;
+        if (FMath::Abs(Step-Course.Spacing)>.5 || Course.Width(I)<600 || Course.Width(I)>875)
         {
-            AddError(FString::Printf(TEXT("Unexpected sample spacing or height at %d"),I));
+            AddError(FString::Printf(TEXT("Unexpected spacing or width at %d"),I));
             return false;
         }
+        if (I%30==0)
+        {
+            double Phase=0;
+            TestTrue(TEXT("Inside surveyed edge"),ATourTrack::ProjectOnCircuit(Course.Offset(I,Course.Width(I)-20),Phase));
+            TestFalse(TEXT("Beyond surveyed edge"),ATourTrack::ProjectOnCircuit(Course.Offset(I,Course.Width(I)+20),Phase));
+        }
     }
-    FBatch Road, Rails, Trim, Land, Fence;
-    Pave(Course,Road,Rails,Trim,Land,Fence);
-    TestEqual(TEXT("Road texture coordinates"),Road.UVs.Num(),Road.Points.Num());
-    TestEqual(TEXT("Racing line coordinates"),Road.UV1.Num(),Road.Points.Num());
-    TestEqual(TEXT("Fence texture coordinates"),Fence.UVs.Num(),Fence.Points.Num());
-    TestEqual(TEXT("Verge texture coordinates"),Land.UVs.Num(),Land.Points.Num());
-    TestTrue(TEXT("Grid seam wraps after 3000 metres"),
-        FMath::IsNearlyEqual(Road.UVs[Road.UVs.Num()-2].X,3000.));
+    TestTrue(TEXT("5891 metre GP loop"),FMath::Abs(Length-589100.)<100.);
+    FBatch Road,Trim,Windows;
+    Pave(Course,Road,Trim);
+    TestEqual(TEXT("Road UVs"),Road.UVs.Num(),Road.Points.Num());
+    TestEqual(TEXT("Racing line"),Road.UV1.Num(),Road.Points.Num());
+    TestTrue(TEXT("Two complete shader periods"),FMath::IsNearlyEqual(Road.UVs[Road.UVs.Num()-2].X,0.));
     for (int32 K=0; K<Road.Points.Num(); ++K)
     {
         const FVector& N=Road.Normals[K];
@@ -181,66 +189,10 @@ bool FTourCircuitTest::RunTest(const FString&)
             return false;
         }
     }
-    FBatch Terrain, Trees;
-    Scenery(Course,Terrain,Trees);
-    if (FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
-    {
-        FBatch Stands, Glazing;
-        Venue(Stands,Glazing);
-        TestTrue(TEXT("Export circuit geometry"), ExportCircuit({&Road,&Rails,&Trim,&Land,&Fence,&Stands,&Glazing,&Terrain,&Trees},Course.Line));
-    }
-    if (FParse::Param(FCommandLine::Get(),TEXT("ImportTower")))
-        TestTrue(TEXT("Import race control from Blender"),ImportModel(TEXT("Tower.bin"),TEXT("ControlTower"),1450.));
-    if (FParse::Param(FCommandLine::Get(),TEXT("ImportAirfield")))
-        TestTrue(TEXT("Import airfield from Blender"),ImportModel(TEXT("Airfield.bin"),TEXT("Airfield"),61000.));
-    if (!FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
-    {
-        const auto* Model=LoadObject<UCircuitModel>(nullptr,TEXT("/Game/Track/Airfield.Airfield"));
-        if (!TestNotNull(TEXT("Blender airfield loaded"),Model)) return false;
-        TestTrue(TEXT("Airfield mesh has opaque and glazed triangles"),Model->GlassStart>0 &&
-            Model->GlassStart<Model->Positions.Num() && Model->GlassStart%3==0 && Model->Positions.Num()%3==0);
-        TestEqual(TEXT("Airfield vertex colours"),Model->Colors.Num(),Model->Positions.Num());
-        for (int32 K=0; K<Model->Positions.Num(); K+=3)
-        {
-            const FVector P(Model->Positions[K]);
-            for (int32 I=0; I<Samples; I+=4)
-                if (FVector::DistSquared2D(P,Points[I])<FMath::Square(1450.))
-                {
-                    AddError(FString::Printf(TEXT("Airfield obstruction near sample %d"),I));
-                    return false;
-                }
-        }
-    }
-    TestEqual(TEXT("Terrain texture coordinates"),Terrain.UVs.Num(),Terrain.Points.Num());
-    TestEqual(TEXT("Elevation and slope"),Terrain.UV1.Num(),Terrain.Points.Num());
-    TestEqual(TEXT("Tree atlas coordinates"),Trees.UVs.Num(),Trees.Points.Num());
-    for (int32 K=0; K<Terrain.Points.Num(); ++K)
-    {
-        const FVector& N=Terrain.Normals[K];
-        if (!N.IsNormalized() || FMath::Abs(N | Terrain.Tangents[K].TangentX)>.001 ||
-            (Terrain.Points[K].Z>2000 && N.Z<=0))
-        {
-            AddError(FString::Printf(TEXT("Bad terrain normal or tangent at %d"),K));
-            return false;
-        }
-    }
-    // Each side uses one track-facing panel and one cap per interval.
-    TestEqual(TEXT("Two complete barriers"),Rails.Points.Num(),Samples*2*2*4);
-    for (int32 Side : {0,1})
-        for (int32 I=0; I<Samples; ++I)
-        {
-            const int32 Here=(I*2+Side)*8;
-            const int32 Next=(((I+1)%Samples)*2+Side)*8;
-            const FVector End=Rails.Points[Here+1-Side];
-            const FVector Start=Rails.Points[Next+Side];
-            const FVector ToRoad=Course.At(I+1)-End;
-            if (!End.Equals(Start) || ToRoad.Size2D()<=Edge || (ToRoad | Rails.Normals[Here])<=0 ||
-                !Rails.Normals[Here+1-Side].Equals(Rails.Normals[Next+Side]))
-            {
-                AddError(FString::Printf(TEXT("Invalid guardrail joint on side %d at %d"),Side,I));
-                return false;
-            }
-        }
+    TArray<FVector> TreeSites;
+    TestTrue(TEXT("Venue, barrier layers and texture assets"),LoadVenue(nullptr,nullptr,Windows,TreeSites));
+    TestTrue(TEXT("Hotel and bridge glazing"),Windows.Indices.Num()>2000);
+    TestTrue(TEXT("Tree belts"),TreeSites.Num()>2000);
     return true;
 }
 #endif

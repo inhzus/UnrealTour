@@ -39,7 +39,7 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 
 In close and far chase, you can orbit a full circle. Release the mouse button or center the stick to spring back behind the car. In hood view the camera turns in place. Glances switch immediately while held and restore your driving view on release.
 
-Start from the grid and follow the right-hand bend. A full clockwise circuit as seen on the map with +X up and +Y right counts as a lap (`3000.20 m`). Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first.
+Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attribution.
 
 ## Camera and profile checks
 
@@ -50,7 +50,7 @@ $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe
 & $ue "$PWD\UnrealTour.uproject" -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -TourPhoto -TourSide -Sample=38 -benchmark -UseFixedTimeStep -FPS=60 -ExecCmds="Scalability 3"
 ```
 
-`Saved/Screenshots/WindowsEditor` receives the rear driving view, front and rear three-quarter views, then left and right profiles under matched lighting. The first three shots use the requested track sample. The profiles use a fixed mark at 19% of the lap. Omit `-TourSide` to finish with a wide overview instead.
+`Saved/Screenshots/WindowsEditor` receives the rear driving view, front and rear three-quarter views, then left and right profiles under matched lighting. The first three shots use the requested track sample. The profiles use a fixed mark at 3,800 m in Becketts. Omit `-TourSide` to finish with a wide overview instead.
 
 Add `-TourDetails` to the command with `-TourSide` for two more frames. The straight rear view shows the diffuser and wing mounts. The low rear three-quarter view on the start straight shows the paint, glazing and dry road sheen.
 
@@ -62,7 +62,7 @@ To test manual look controls through the player controller and capture nine HUD 
 & $ue "$PWD\UnrealTour.uproject" -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -benchmark -UseFixedTimeStep -FPS=60 -TourLookShots -ExecCmds="Scalability 3,Automation RunTests UnrealTour.Camera.LookInput;Quit" -TestExit="Automation Test Queue Empty"
 ```
 
-For moving shots, run `.\Run-AutoDrive.cmd -ExistingBuild -Laps 1 -Shots 75,565,1656` to capture the start straight, braking into a bend and the slatted gallery. To calculate average rendered FPS, divide 1000 by the mean `wall_ms` after skipping the initial zero row in `telemetry.csv`. Screenshot capture time contributes to that average. The `-Hz` option sets the simulation step.
+For moving shots, run `.\Run-AutoDrive.cmd -ExistingBuild -Laps 1 -Shots 25,3720,5510` to capture Hamilton Straight, Becketts and Club. To calculate average rendered FPS, divide 1000 by the mean `wall_ms` after skipping the initial zero row in `telemetry.csv`. Screenshot capture time contributes to that average. The `-Hz` option sets the simulation step.
 
 ## Autonomous Driving CLI (`Run-AutoDrive.cmd`)
 
@@ -77,7 +77,7 @@ Passing any argument to **Run-AutoDrive.cmd** invokes **Tools/AutoDrive.ps1** no
 | `-Hz` | `60` | `30`, `60`, or `120`. Fixed simulation timestep (`-benchmark -UseFixedTimeStep -FPS=<Hz>`). |
 | `-CapKph` | `173` | Integer `100..173`. Maximum AI target speed in km/h. |
 | `-Output` | Auto timestamp | Path to a **new** directory (must not already exist). Defaults to `Saved\AutoDrive\yyyyMMdd-HHmmss-fff`. |
-| `-Shots` | `150,800,1800,2500` (rendered) | Comma-separated station metres along lap 1 (`^\d+(,\d+)*$`, within `0..3000`). Rendered mode only. |
+| `-Shots` | `150,800,1800,2500` (rendered) | Comma-separated station metres along lap 1 (`^\d+(,\d+)*$`, within `0..5890`). Rendered mode only. |
 | `-Headless` | Off | Runs with `-nullrhi` for fastest physics/telemetry verification. Cannot be combined with `-Shots`. |
 | `-ExistingBuild` | Off | Skips `Build.cmd` and reuses `Binaries\Win64\UnrealEditor-UnrealTour.dll`. |
 

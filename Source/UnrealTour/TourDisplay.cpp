@@ -77,8 +77,8 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
     const double Bin=FMath::Clamp(Lap.Progress/Length*Bins,0.,double(Bins));
     Sample(Bin,Lap.Elapsed);
     const int32 Index=FMath::Min(int32(Bin),Bins-1);
-    const int32 Start=Index/(Bins/3)*(Bins/3);
-    Sector=1+Start/(Bins/3);
+    Sector=Index<SplitOne ? 1 : Index<SplitTwo ? 2 : 3;
+    const int32 Start=Sector==1 ? 0 : Sector==2 ? SplitOne : SplitTwo;
     if (Reference[Bins]>0.)
     {
         const double Target=FMath::Lerp(Reference[Index],Reference[Index+1],Bin-Index);
@@ -160,6 +160,13 @@ namespace
                 A=B;
                 U=V;
             }
+            for (int32 Bin : {FTourTelemetry::SplitOne,FTourTelemetry::SplitTwo})
+            {
+                const int32 K=FMath::RoundToInt(double(N)*Bin/FTourTelemetry::Bins);
+                const FVector2D Mark=Screen(Road.Points[K]),Across=Normal(K)*5.*S;
+                const FVector2D LineDir(Across.Y*.24,-Across.X*.24);
+                Band(Mark-Across-LineDir,Mark+Across-LineDir,Mark+Across+LineDir,Mark-Across+LineDir,Ice,Ice);
+            }
             // Start stripe runs across the local track normal.
             const FVector2D Along(U.Y,-U.X);
             for (int Side : {-1,1})
@@ -218,6 +225,14 @@ void ATourDisplay::DrawHUD()
     Overlay.Band({0,Height-164*S},{Width,Height-164*S},{Width,Height},{0,Height},FLinearColor::Transparent,Shadow);
     Overlay.DrawMap(*Car,S,{(W-170)*S,105*S});
     Canvas->DrawItem(Overlay.Mesh);
+
+    Label(TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
+    if (!Car->bAutoDrive && Lap.Elapsed<12.)
+    {
+        Rect(Mid-310,H-183,620,42,FLinearColor(.005f,.012f,.024f,.68f));
+        Label(TEXT("Silverstone Circuit 2024 layout  /  Dave Love SketchFab  /  CC BY 4.0"),Mid,H-171,12,White);
+        Label(TEXT("Sketchfab bbaf4b1  /  Adapted geometry, road, scenery and materials  /  See CREDITS.md"),Mid,H-153,10,Mist);
+    }
 
     // Position, lap and driver. Preserve the tested viewport hit target.
     Rect(36,33,3,44,Car->bAutoDrive ? Ice : White);
@@ -358,7 +373,7 @@ bool FTourInstrumentChecks::RunTest(const FString&)
         Data.UpdateSplit(Lap,300000.);
     }
     TestEqual(TEXT("Second sector"),Data.Sector,2);
-    TestTrue(TEXT("Delta resets at sector boundaries"),FMath::IsNearlyEqual(Data.Delta.Get(0.),-.25,.001));
+    TestTrue(TEXT("Delta resets at sector boundaries"),FMath::IsNearlyEqual(Data.Delta.Get(0.),-.36,.001));
     Lap.Advance(.1,125500.,300000.,false);
     Data.UpdateSplit(Lap,300000.);
     TestFalse(TEXT("Invalid lap suppresses split"),Data.Delta.IsSet());

@@ -2,75 +2,54 @@
 
 namespace TourCircuit
 {
-// Intersections of extended tangent lines, in metres relative to the grid.
-// Entry and exit tangent points are derived from each bend's design radius.
-struct FCorner
-{
-    double X, Y, Radius;
-    FVector Position() const { return FVector(X*100, Y*100-ATourTrack::Radius, 0); }
+struct FSurveyRow { double X,Y,HalfWidth,LeftWall,RightWall; };
+static constexpr FSurveyRow Survey[] = {
+#include "Silverstone.inl"
 };
+static_assert(UE_ARRAY_COUNT(Survey)==Samples);
 
-constexpr FCorner Plan[] = {
-    {0,0,0},
-    {365,0,74}, {302,181,90}, {471,272,82}, {377,504,123},   // Opening esses and sweeper
-    {-162,504,48}, {-260,357,50},                             // Back straight and double right
-    {77,310,43}, {119,183,50},                                // Infield lefts
-    {-88,203,99}, {-226,113,108}, {-400,166,57}, {-434,0,65}, // Fast bend pair, stadium and exit
-    {0,0,0}
-};
+double FLayout::Width(int32 I) { return Survey[(I+Samples)%Samples].HalfWidth; }
+double FLayout::Wall(int32 I,int32 Side)
+{
+    const auto& Row=Survey[(I+Samples)%Samples];
+    return Side ? Row.RightWall : Row.LeftWall;
+}
 
 FLayout::FLayout()
 {
-    struct FSpan
-    {
-        FVector Start, Direction, Centre;
-        double From, To, Angle;
-    };
-    TArray<FSpan> Spans;
-    double Length = 0;
-    FVector Last = Plan[0].Position();
-    auto Straight = [&](FVector End)
-    {
-        const double Next = Length + (End-Last).Size();
-        Spans.Add({Last,(End-Last).GetSafeNormal(),FVector::ZeroVector,Length,Next,0});
-        Length = Next;
-    };
-    for (int32 I = 1; I+1 < UE_ARRAY_COUNT(Plan); ++I)
-    {
-        const FVector P = Plan[I].Position();
-        const FVector In = (P - Plan[I-1].Position()).GetSafeNormal();
-        const FVector Out = (Plan[I+1].Position() - P).GetSafeNormal();
-        const double Angle = FMath::Atan2((In ^ Out).Z, In | Out);
-        const double Radius = Plan[I].Radius*100;
-        const double Trim = Radius*FMath::Tan(.5*FMath::Abs(Angle));
-        const FVector Entry = P-In*Trim;
-        const FVector Centre = Entry + (FVector::UpVector ^ In)*(FMath::Sign(Angle)*Radius);
-        Straight(Entry);
-        const double Exit = Length + FMath::Abs(Angle)*Radius;
-        Bends.Add({Length,Exit,Angle});
-        Spans.Add({Entry,In,Centre,Length,Exit,Angle});
-        Length = Exit;
-        Last = P+Out*Trim;
-    }
-    Straight(Plan[0].Position());
-    Spacing = Length / Samples;
+    Spacing=589100./Samples;
     Line.Reserve(Samples);
-    int32 K = 0;
-    for (int32 I = 0; I < Samples; ++I)
+    for (const auto& Row : Survey) Line.Emplace(Row.X,Row.Y,0);
+    // Measured approach and release windows in metres. The tightest
+    // local radius governs braking even on compound, changing-radius turns.
+    auto Turn=[this](double Start,double End,int32 Sign)
     {
-        const double Distance = I*Spacing;
-        while (Distance > Spans[K].To) ++K;
-        const FSpan& Span = Spans[K];
-        const double T = Distance-Span.From;
-        if (Span.Angle == 0)
-            Line.Add(Span.Start + Span.Direction*T);
-        else
+        double Curvature=0;
+        for (int32 I=Sample(Start*100); I<=Sample(End*100); ++I)
         {
-            const double A = Span.Angle*T/(Span.To-Span.From);
-            const FVector V = Span.Start-Span.Centre;
-            Line.Add(Span.Centre+V*FMath::Cos(A)+(FVector::UpVector ^ V)*FMath::Sin(A));
+            const double K=(Along(I+4)-Along(I-4)).Size()/(8*Spacing);
+            Curvature=FMath::Max(Curvature,K);
         }
-    }
+        Bends.Add({Start*100,End*100,Sign*Curvature*(End-Start)*100});
+    };
+    Turn(225,345,1);    // Abbey
+    Turn(410,580,-1);   // Farm
+    Turn(720,822,1);    // Village
+    Turn(865,975,-1);   // The Loop
+    Turn(1030,1180,-1); // Aintree
+    Turn(1760,1940,-1); // Brooklands
+    Turn(1975,2205,1);  // Luffield
+    Turn(2210,2530,1);  // Woodcote
+    Turn(2850,3080,1);  // Copse
+    Turn(3410,3530,-1); // Maggotts
+    Turn(3535,3650,1);
+    Turn(3680,3820,-1); // Becketts
+    Turn(3830,3980,1);
+    Turn(4000,4150,-1); // Chapel
+    Turn(4800,5060,1);  // Stowe
+    Turn(5355,5425,-1); // Vale
+    Turn(5430,5510,1);  // Club
+    Turn(5515,5725,1);
 }
 }
 
@@ -111,5 +90,5 @@ bool ATourTrack::ProjectOnCircuit(const FVector& Position, double& Phase)
         }
     }
     Phase=Sample*Tau/Samples;
-    return Best<FMath::Square(HalfWidth);
+    return Best<FMath::Square(Course.Width(Closest));
 }

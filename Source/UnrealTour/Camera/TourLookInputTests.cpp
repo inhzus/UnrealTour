@@ -1,4 +1,5 @@
 #include "../TourMode.h"
+#include "../Track/CircuitLayout.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/PlayerCameraManager.h"
@@ -64,7 +65,12 @@ public:
         case 210: Check(TEXT("Right"),Yaw>89. && Position.Y<-800); break;
         case 215: Key(EKeys::E,false); Key(EKeys::V,true); break;
         case 218: Key(EKeys::V,false); break;
-        case 249: Check(TEXT("FarStick"),FMath::Abs(Yaw)>10. && Position.Size()>960. && Position.Y<1020.); break;
+        case 249:
+            // A quarter orbit on Hamilton Straight retracts the far boom to
+            // the surveyed pit wall with 90 cm clearance.
+            Check(TEXT("FarStick"),FMath::Abs(Yaw+90.)<5. && Position.Z>200. &&
+                FMath::Abs(TourCircuit::FLayout::Wall(0,1)-Position.Y-90.)<5.);
+            break;
         case 250: Axis(EKeys::Gamepad_RightX,0); break;
         case 320: Check(TEXT("FarReturn"),FMath::Abs(Yaw)<1. && Position.X<-1000); break;
         case 325: Key(EKeys::V,true); break;

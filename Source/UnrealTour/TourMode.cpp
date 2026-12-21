@@ -33,7 +33,7 @@ namespace
         const FVector2D Right(-End.Tangent.Y,End.Tangent.X);
         const double Across=Boom|Right;
         const int32 Side=Across>0 ? 1 : 0;
-        const double Room=TourCircuit::BarrierAt(Course,End.Edge,Side).Width-90.
+        const double Room=Course.Wall(End.Edge,Side)-90.
             -FMath::Sign(Across)*((Car-End.Point)|Right);
         if (FMath::Abs(Across)<=FMath::Max(1.,Room)) return;
         const double Scale=FMath::Clamp(Room/FMath::Abs(Across),.30,1.);
@@ -47,7 +47,7 @@ namespace
         static const TourCircuit::FLayout Circuit;
         // Work in metres and seconds. Reserve grip for steering corrections
         // and allow a little extra braking distance for the pedal response.
-        constexpr double LateralAccel=7.3, Deceleration=5.5, Margin=12.;
+        constexpr double LateralAccel=7.4, Deceleration=5.4, Margin=13.;
         double SpeedSquared=48.*48.;
         for (const auto& Bend : Circuit.Bends)
         {
@@ -56,6 +56,12 @@ namespace
             const double BrakingDistance=FMath::Max(0.,ToEntry-Margin);
             SpeedSquared=FMath::Min(SpeedSquared,LateralAccel*Radius+2.*Deceleration*BrakingDistance);
         }
+        // Brake on the straight before Maggotts. Waiting until the second
+        // apex would load the rear tires during the steering reversal.
+        if (Station<353500.)
+            SpeedSquared=FMath::Min(SpeedSquared,21.*21.+2.*Deceleration*FMath::Max(0.,3450.-Station*.01));
+        // Leave steering reserve for the curving approach to Vale.
+        if (Station>505000. && Station<535500.) SpeedSquared=FMath::Min(SpeedSquared,30.*30.);
         return FMath::Sqrt(SpeedSquared)*3.6;
     }
 }
@@ -210,7 +216,39 @@ void ATourDriver::Tick(float Dt)
     if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
     const bool bReference=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourReference"));
-    if (bPhoto)
+    const bool bCircuitPhotos=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourSilverstone"));
+    if (bCircuitPhotos)
+    {
+        struct FView { double Station,Yaw,Pitch,Range,Fov; };
+        static constexpr FView Views[]={
+            {-33.,-7.,10.,1680.,70.}, {3720.,-11.,26.,6200.,72.},
+            {4860.,15.,21.,4500.,72.}, {5460.,12.,18.,3400.,73.},
+            {0.,0.,78.,155000.,79.}
+        };
+        const int32 Stage=int32(Time/2.);
+        if (Stage>=UE_ARRAY_COUNT(Views)) { FPlatformMisc::RequestExit(false); return; }
+        const FView& View=Views[Stage];
+        const double D=View.Station*100.;
+        const FVector Focus(Route.At(D),51.);
+        const FRotator Facing=FVector(Route.At(D+200.)-Route.At(D-200.),0).Rotation();
+        bInspect=true;
+        if (PhotoStage==Stage*2)
+        {
+            SetActorLocationAndRotation(Focus,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+            ++PhotoStage;
+        }
+        const bool bOverview=Stage==UE_ARRAY_COUNT(Views)-1;
+        const FRotator Look(-View.Pitch,bOverview ? 90. : Facing.Yaw+View.Yaw,0);
+        const FVector Target=bOverview ? FVector(Route.Bounds.GetCenter(),0.) : Focus;
+        Camera->SetWorldLocationAndRotation(Target-Look.Vector()*View.Range,Look);
+        Camera->SetFieldOfView(View.Fov);
+        if (Time>2.*Stage+1.8 && PhotoStage==Stage*2+1)
+        {
+            ++PhotoStage;
+            PC->ConsoleCommand(TEXT("Shot"));
+        }
+    }
+    else if (bPhoto)
     {
         if (Time>2 && PhotoStage==0) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
         if (Time>3 && PhotoStage==1) { ++PhotoStage; bInspect=true; Azimuth=132; Elevation=11; Distance=530; }
@@ -226,7 +264,7 @@ void ATourDriver::Tick(float Dt)
         if (Time>7 && PhotoStage==5)
         {
             ++PhotoStage;
-            const double Station=Route.Length*.192;
+            const double Station=380000.;
             const auto Spot=Route.At(Station);
             const auto Direction=(Route.At(Station+300.)-Spot).GetSafeNormal();
             const bool bProfiles=FParse::Param(FCommandLine::Get(),TEXT("TourSide"));
@@ -350,8 +388,9 @@ void ATourDriver::Tick(float Dt)
         }
         else
         {
-            Pedal=FMath::Clamp(.08+(62.-Speed)*.06,0.,.72);
-            Brake=FMath::Clamp((Speed-64.)*.05,0.,.5);
+            TargetSpeed=FMath::Min(95.,TargetKph(Road.Along,Route.Length));
+            Pedal=FMath::Clamp(.08+(TargetSpeed-Speed)*.06,0.,.72);
+            Brake=FMath::Clamp((Speed-TargetSpeed-1.)*.05,0.,.5);
         }
         MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
     }
@@ -360,7 +399,7 @@ void ATourDriver::Tick(float Dt)
     BrakeInput=Brake;
     // The front tires use the filtered angle, which can lag a reversal.
     SteeringInput=bAutoDrive ? FMath::Clamp(Steer/Limit,-1.f,1.f) : Input;
-    const bool OnRoad=Road.Distance <= Route.HalfWidth;
+    const bool OnRoad=Road.Distance <= TourCircuit::FLayout::Width(Road.Edge);
     bRunning |= Pedal>.05f || Speed>1.;
     const int32 PreviousCount=Lap.Count;
     if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
@@ -425,13 +464,13 @@ void ATourDriver::Tick(float Dt)
             const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
             const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
             const auto Patch=Route.Project(FVector2D(Contact), Road.Edge);
-            const bool OnAsphalt=Patch.Distance <= Route.HalfWidth;
+            const bool OnAsphalt=Patch.Distance <= TourCircuit::FLayout::Width(Patch.Edge);
             const FVector2D Force=TourDrive::ContactForce(Load,Power-Retard,Slip,OnAsphalt);
             Instruments.Tires[I].Update(Dt,Load/Static,Force.Size()/FMath::Max(1.,Load*(OnAsphalt?1.34:.61)),Slip);
             if (!OnAsphalt)
             {
                 const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Contact)-Patch.Point);
-                Kerb=FMath::Max(Kerb,FTourChaseCamera::KerbAt(Patch.Along,Across,Route.HalfWidth));
+                Kerb=FMath::Max(Kerb,FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge)));
             }
             Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
             const double SpinRate=SpeedX/.34;
@@ -484,7 +523,7 @@ void ATourDriver::Tick(float Dt)
         Elevation=FMath::Clamp(Elevation+Dt*48*(Stick(Axis(EKeys::Gamepad_RightY))+Down(EKeys::Up)-Down(EKeys::Down)),3.f,78.f);
         Distance=FMath::Clamp(Distance+Dt*380*(Down(EKeys::PageDown)-Down(EKeys::PageUp)),395.f,1700.f);
     }
-    if (bPhoto || bInspect)
+    if (!bCircuitPhotos && (bPhoto || bInspect))
     {
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
         double TargetZ=bPhoto && PhotoStage>=12 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
@@ -507,10 +546,10 @@ void ATourDriver::Tick(float Dt)
                 Lap.Count,Lap.Last,PeakSpeed,MaxDeviation*.01,LostContactFrames,PeakThrottle,PeakBrake,Leftmost,Rightmost);
         }
         if (AutoLapGoal>0 && (Lap.Count>=AutoLapGoal || !Lap.bValid || Collisions || LostContactFrames
-            || Time>230.*AutoLapGoal || (Telemetry && Telemetry->IsError())))
+            || Time>420.*AutoLapGoal || (Telemetry && Telemetry->IsError())))
         {
             const bool Recorded=!Telemetry || (Telemetry->Close() && CaptureStations.IsEmpty());
-            const bool Ok=Recorded && Lap.bValid && !Collisions && Lap.Count>=AutoLapGoal && LostContactFrames==0 && MaxDeviation<Route.HalfWidth
+            const bool Ok=Recorded && Lap.bValid && !Collisions && Lap.Count>=AutoLapGoal && LostContactFrames==0 && MaxDeviation<600.
                 && PeakThrottle>.5f && PeakBrake>.05f && Leftmost<-.05f && Rightmost>.05f;
             UE_LOG(LogTemp,Display,TEXT("TOUR AI %s laps=%d station=%.1f m time=%.3f s"),
                 Ok?TEXT("PASS"):TEXT("FAIL"),Lap.Count,Road.Along*.01,Time);
@@ -527,9 +566,9 @@ void ATourDriver::Tick(float Dt)
     }
     if (bLapTest)
     {
-        if (Lap.Count || Time>230. || !Lap.bValid || MaxDeviation>Route.HalfWidth)
+        if (Lap.Count || Time>420. || !Lap.bValid || MaxDeviation>600.)
         {
-            const bool Ok=Lap.Count==1 && LostContactFrames==0 && MaxDeviation<Route.HalfWidth;
+            const bool Ok=Lap.Count==1 && LostContactFrames==0 && MaxDeviation<600.;
             UE_LOG(LogTemp,Display,TEXT("TOUR LAP %s time=%.3f s station=%.1f m maxError=%.3f m contactLoss=%d ticks=%d dtMs=%.4f..%.4f"),
                 Ok?TEXT("PASS"):TEXT("FAIL"),Lap.Last,Road.Along*.01,MaxDeviation*.01,LostContactFrames,Ticks,MinDt*1000.,MaxDt*1000.);
             FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);

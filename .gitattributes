@@ -4,3 +4,4 @@
 *.glb filter=lfs diff=lfs merge=lfs -text
 *.exr filter=lfs diff=lfs merge=lfs -text
 *.blend filter=lfs diff=lfs merge=lfs -text
+Content/Silverstone/*.bin filter=lfs diff=lfs merge=lfs -text

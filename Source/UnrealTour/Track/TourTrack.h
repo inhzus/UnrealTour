@@ -2,9 +2,18 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "ProceduralMeshComponent.h"
 #include "TourTrack.generated.h"
 
-class UProceduralMeshComponent;
+// UE 5.9 derives the Chaos cache key from the body and provider mesh ID.
+// The stock procedural mesh leaves that ID empty across different courses.
+UCLASS()
+class UTourBarrierMesh : public UProceduralMeshComponent
+{
+    GENERATED_BODY()
+public:
+    virtual void GetMeshId(FString& OutMeshId) override;
+};
 class UBoxComponent;
 
 // Coordinates are centimetres. Start on the -Y axis driving toward +X.

@@ -1,4 +1,57 @@
-# Summit alpine circuit
+# Silverstone GP
+
+The game uses the [credited Silverstone 2024 model](../../CREDITS.md).
+Git LFS stores the processed venue and textures. The raw GLB is only
+needed when regenerating them.
+
+## Rebuild from the source export
+
+Extract only `source/silverstone.glb` from the supplied archive into an
+empty directory outside this worktree. The supplied model is Blender's
+glTF export. The converter reads its JSON, mesh buffers and PNG data
+directly and checks the file digest before parsing. Install NumPy, SciPy
+and Pillow into a Python 3 environment. From the repository root run
+
+```powershell
+python Tools/Track/BuildSilverstone.py ..\_silverstone-src\silverstone.glb
+.\Build.cmd
+$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+& $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportSilverstone.py"
+.\Check.cmd -ExistingBuild
+```
+
+Close this project's game and editor before importing. The converter
+resamples asphalt cross-sections into the 2,946 rows of
+`Source/UnrealTour/Track/Silverstone.inl`. Each row holds XY, half-width
+and two approximate fence clearances in centimetres. The fitted loop
+uses the GP path through the short-course junctions, with the timing
+gantry at station zero. Road height is constant for the suspension plane.
+
+`Content/Silverstone/Venue.bin` holds 41 indexed layers and the positions
+of the tree belts. Z is relative to nearby terrain. Actual wall triangles
+provide collision including the pit openings. Leaving the main road
+invalidates the lap even when driving through the pits. Source textures
+stage in `Saved/SilverstoneImport` and import to `/Game/Track/Silverstone`.
+The running game uses the existing circuit, verge, glass, tree and rock
+materials alongside two new venue materials.
+
+## Review the circuit
+
+```powershell
+& $ue "$PWD/UnrealTour.uproject" -game -TourPhoto -TourSilverstone -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -benchmark -UseFixedTimeStep -FPS=60 '-ExecCmds=Scalability 3'
+.\Run-AutoDrive.cmd -ExistingBuild -Laps 1 -Shots 25,234,1760,3530,3720,4875,5510,5840
+```
+
+TourPhoto saves Hamilton Straight, Maggotts–Becketts, Stowe, Club and
+an aerial overview to `Saved/Screenshots/WindowsEditor`. AutoDrive
+saves chase views and timing data to `Saved/AutoDrive`.
+
+## Legacy Summit circuit
+
+The following instructions document the old Summit source assets.
+The Blender scene, airfield and tower are archived. To reproduce the
+legacy import and export switches, use the previous Summit revision.
+The current circuit still uses the roadside assets described below.
 
 The game builds the road, track limits, collision rails and timing route from
 `CircuitLayout.cpp`. Blender uses the same 1,500 samples and render meshes as

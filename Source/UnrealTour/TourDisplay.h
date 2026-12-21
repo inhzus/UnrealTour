@@ -24,9 +24,11 @@ struct FTourTelemetry
     void UpdateSplit(const TourDrive::FLap& Lap, double Length);
     void ResetRun();
 
-private:
+    // 110 m before Brooklands and 50 m after Chapel, rounded to bins.
+    static constexpr int32 SplitOne=178, SplitTwo=419;
     // Interpolate both laps at the same distance, including the sector boundaries.
     static constexpr int32 Bins=600;
+private:
     double Reference[Bins+1]={}, Current[Bins+1]={};
     double PreviousBin=0., PreviousTime=0.;
     int32 Recorded=0, Completed=0;

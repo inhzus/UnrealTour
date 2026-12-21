@@ -82,7 +82,12 @@ void ATourMode::InitGame(const FString& Map, const FString& Options, FString& Er
 
 void ATourMode::RestartPlayer(AController* Player)
 {
-    RestartPlayerAtTransform(Player, FTransform(Grid));
+    // Optional bounded AI test. Change the initial grid slot only.
+    double Offset=0.;
+    int32 Laps=0;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(),TEXT("TourAILaps="),Laps) && Laps>0)
+        FParse::Value(FCommandLine::Get(),TEXT("TourAIGridOffsetM="),Offset);
+    RestartPlayerAtTransform(Player, FTransform(Grid+FVector(0.,100.*FMath::Clamp(Offset,-4.,4.),0.)));
 }
 
 ATourDriver::ATourDriver()
@@ -117,7 +122,13 @@ void ATourDriver::BeginPlay()
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
     bUltra=Body && (&Body->Layout()==&SU7Layout) && !FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
     Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TourUltra::FSpec::Mass : Mass);
-    if (bUltra) Chassis->SetLinearDamping(0.f);
+    if (bUltra)
+    {
+        Chassis->SetLinearDamping(0.f);
+        if (FParse::Value(FCommandLine::Get(),TEXT("TourGripScale="),GripScale))
+            GripScale=FMath::Clamp(GripScale,.6,1.);
+        UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
+    }
     bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
     bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
     // Follow the visual shell's heave and roll, including the static mesh path.
@@ -150,10 +161,22 @@ void ATourDriver::BeginPlay()
         bAutoDrive=FParse::Param(FCommandLine::Get(),TEXT("TourAI")) || AutoLapGoal>0;
         if (bAutoDrive)
         {
-            FParse::Value(FCommandLine::Get(),TEXT("TourCap="),SpeedCap);
-            SpeedCap=FMath::Clamp(SpeedCap,100,173);
+            const bool Capped=FParse::Value(FCommandLine::Get(),TEXT("TourCap="),SpeedCap);
+            // Preserve the bounded AutoDrive benchmark. -TourAI selects the
+            // interactive driver, optionally recording it for N laps.
+            if (FParse::Param(FCommandLine::Get(),TEXT("TourAI")))
+            {
+                SpeedCap=Capped ? FMath::Max(100,SpeedCap) : 0;
+                TourDrive::FVehicleEnvelope Car;
+                if (bUltra) Car.UseUltra(GripScale);
+                else Car.Mass=Mass;
+                Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
+                Racer.Emplace().Plan(Route,Car,SpeedCap);
+            }
+            else SpeedCap=FMath::Clamp(SpeedCap,100,173);
             if (AutoLapGoal>0) StartRecording();
-            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d"),AutoLapGoal,SpeedCap);
+            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d (0 = uncapped), driver=%s"),
+                AutoLapGoal,SpeedCap,Racer ? TEXT("racing") : TEXT("benchmark"));
         }
     }
     if ((bStraightTest && (!bStraight || !bUltra)) || (bStraight && (bTest || bProbe || bPhoto || bLapTest || bAutoDrive)))
@@ -438,7 +461,14 @@ void ATourDriver::Tick(float Dt)
     const auto& Layout=Body->Layout();
     // Aim from the rear axle at a point ahead on the road. Both drivers
     // feed normalized controls through the same filter and tires as a gamepad.
-    if (bLapTest || bAutoDrive)
+    if (Racer)
+    {
+        if (bUltra) Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
+        Racer->Drive(Dt,Road.Edge,FVector2D(Position),FVector2D(Forward),FVector2D(Velocity),
+            Chassis->GetPhysicsAngularVelocityInRadians().Z,PreviousSlip,Layout.Rear,Layout.Base(),
+            Limit,Input,Pedal,Brake,TargetSpeed);
+    }
+    else if (bLapTest || bAutoDrive)
     {
         const double LookAhead=bAutoDrive ? FMath::Clamp(Speed*15.,1050.,2350.) : 1150.;
         const FVector2D Rear=FVector2D(Position-Forward*Layout.Rear);
@@ -452,9 +482,6 @@ void ATourDriver::Tick(float Dt)
             const double Error=TargetSpeed-Speed;
             Pedal=FMath::Clamp(.10+Error*.08,0.,1.);
             Brake=FMath::Clamp((-Error-1.5)*.08,0.,.70);
-            PeakThrottle=FMath::Max(PeakThrottle,Pedal);
-            PeakBrake=FMath::Max(PeakBrake,Brake);
-            PeakSpeed=FMath::Max(PeakSpeed,Speed);
         }
         else
         {
@@ -462,8 +489,14 @@ void ATourDriver::Tick(float Dt)
             Pedal=FMath::Clamp(.08+(TargetSpeed-Speed)*.06,0.,.72);
             Brake=FMath::Clamp((Speed-TargetSpeed-1.)*.05,0.,.5);
         }
-        MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
     }
+    if (bAutoDrive)
+    {
+        PeakThrottle=FMath::Max(PeakThrottle,Pedal);
+        PeakBrake=FMath::Max(PeakBrake,Brake);
+        PeakSpeed=FMath::Max(PeakSpeed,Speed);
+    }
+    if (bLapTest || bAutoDrive) MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
     Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
     ThrottleInput=Pedal;
     BrakeInput=Brake;
@@ -486,18 +519,13 @@ void ATourDriver::Tick(float Dt)
         else StalledSeconds+=Dt;
         if (!Lap.bValid || Position.Z < -300. || StalledSeconds>5.)
         {
-            UE_LOG(LogTemp,Warning,TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
-                Road.Along*.01,Road.Distance*.01,StalledSeconds);
-            // A bounded verification run must never hide a reset.
-            if (AutoLapGoal<=0)
-            {
-                ReturnToGrid();
-                bRecovering=true;
-                return;
-            }
+            if (!bRecovering)
+                UE_LOG(LogTemp,Warning,TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
+                    Road.Along*.01,Road.Distance*.01,StalledSeconds);
+            bRecovering=true;
             Lap.bValid=false;
         }
-        if (Speed>15.) bRecovering=false;
+        else bRecovering=false;
     }
 
     // Springs supply vertical load. Tire forces act at the contact patch so
@@ -542,7 +570,7 @@ void ATourDriver::Tick(float Dt)
             Points[I]=Contact;
             Longs[I]=Long;
             Lats[I]=Lat;
-            Patches[I]={Load,SpeedX,Slip,OnAsphalt};
+            Patches[I]={Load,SpeedX,Slip,OnAsphalt,GripScale};
             BeyondEdge[I]=bStraight ? 0. : Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge);
             if (!OnAsphalt)
             {
@@ -667,6 +695,7 @@ void ATourDriver::Tick(float Dt)
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)
     {
+        PreviousSlip=MaxSlip;
         if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid);
         if (Lap.Count!=PreviousCount)
         {

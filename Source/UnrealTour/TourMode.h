@@ -7,6 +7,7 @@
 #include "TourDrive.h"
 #include "TourRoute.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "TourRacingDriver.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -49,6 +50,7 @@ public:
     double Speed=0;
     bool bInspect=false;
     bool bUltra=false, bStraight=false;
+    double GripScale=1.;
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;
 private:
@@ -77,6 +79,8 @@ private:
     int32 Ticks=0;
     int32 AutoLapGoal=0;
     int32 SpeedCap=173, Collisions=0;
+    TOptional<TourDrive::FRacingDriver> Racer;
+    double PreviousSlip=0.;
     double TargetSpeed=0, PreviousWallTime=0;
     FString AutoOutput;
     TArray<int32> CaptureStations;

@@ -63,7 +63,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     for (int32 I=0; I<4; ++I)
     {
         FWheel& W=Out.Wheel[I];
-        W.GripN=Grip(C[I].LoadN,C[I].Asphalt);
+        W.GripN=Grip(C[I].LoadN,C[I].Asphalt)*FMath::Clamp(C[I].GripScale,0.,1.);
         // Quasi-static combined tire. Preserve steering authority when drive saturates.
         const double A=FMath::Clamp(8.*FMath::Abs(C[I].SlipAngleRad),0.,1.);
         W.LateralN=-W.GripN*(1.-FMath::Pow(1.-A,3.))*FMath::Sign(C[I].SlipAngleRad);

@@ -37,6 +37,7 @@ namespace TourUltra
     {
         double LoadN=0., SpeedMps=0., SlipAngleRad=0.;
         bool Asphalt=false;
+        double GripScale=1.;
     };
 
     struct FWheel

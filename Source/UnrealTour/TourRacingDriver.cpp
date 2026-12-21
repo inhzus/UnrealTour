@@ -1,0 +1,228 @@
+#include "TourRacingDriver.h"
+#include "Vehicle/Physics/UltraDrive.h"
+#include "Track/CircuitLayout.h"
+
+namespace TourDrive
+{
+namespace
+{
+FVector2D Right(FVector2D T) { return FVector2D(-T.Y,T.X); }
+
+// Signed inverse circumradius through three samples, in 1/m.
+double Bend(const FRoute& Route, int32 I, int32 Span)
+{
+    const int32 N=Route.Points.Num()-1;
+    const auto A=Route.Points[I]-Route.Points[(I+N-Span)%N];
+    const auto B=Route.Points[(I+Span)%N]-Route.Points[I];
+    return 200.*FVector2D::CrossProduct(A,B)/(A.Size()*B.Size()*(A+B).Size());
+}
+
+void FitLine(const FRoute& Road, double HalfWidth, FRoute& Line)
+{
+    struct FKnot
+    {
+        FVector2D Center, Normal, Segment, Gradient;
+        double Bound, Weight, Offset=0., Trial=0., Length, K;
+        FVector2D Point() const { return Center+Trial*Normal; }
+    };
+    const int32 N=Road.Points.Num()-1;
+    TArray<FKnot> Knots;
+    Knots.SetNum(N);
+    for (int32 I=0; I<N; ++I)
+    {
+        FKnot& P=Knots[I];
+        P.Center=Road.Points[I]*.01;
+        P.Normal=Right((Road.Points[I+1]-Road.Points[(I+N-1)%N]).GetSafeNormal());
+        // Reserve room for yaw, tracking errors and changes in road width.
+        const double Width=FMath::Min(TourCircuit::FLayout::Width(I),TourCircuit::FLayout::Width(I-1))*.01;
+        P.Bound=FMath::Max(0.,FMath::Min(Width-HalfWidth-1.8,4.75));
+        // Penalise curvature more as the road opens so we can unwind the
+        // steering and apply power earlier, including between linked apexes.
+        const double Opening=FMath::Abs(Bend(Road,(I+N-10)%N,6))-FMath::Abs(Bend(Road,(I+12)%N,6));
+        P.Weight=1.+.65*FMath::Clamp(Opening/.02,0.,1.);
+    }
+
+    // Projected accelerated gradient on sum(weight * turn^2 / local length).
+    // Coarse passes place turn-in and track-out together. Refine down to
+    // every survey sample, with periodic neighbours across the finish line.
+    for (int32 Stride : {8,4,2,1})
+    {
+        const int32 Count=N/Stride;
+        const double Spacing=Road.Length*.01*Stride/N;
+        auto At=[&](int32 I)->FKnot& { return Knots[((I+Count)%Count)*Stride]; };
+        for (int32 Iter=0; Iter<250; ++Iter)
+        {
+            for (int32 I=0; I<Count; ++I)
+            {
+                auto& P=At(I);
+                P.Segment=At(I+1).Point()-P.Point();
+                P.Length=P.Segment.Size();
+                P.Segment/=P.Length;
+            }
+            for (int32 I=0; I<Count; ++I)
+            {
+                auto& P=At(I);
+                const auto& Prev=At(I-1);
+                const double Angle=FMath::Atan2(FVector2D::CrossProduct(Prev.Segment,P.Segment),Prev.Segment|P.Segment);
+                P.K=2.*Angle/(P.Length+Prev.Length);
+            }
+            for (int32 I=0; I<Count; ++I)
+            {
+                auto& P=At(I);
+                const auto& Next=At(I+1);
+                const double A=P.Weight*P.K, B=Next.Weight*Next.K;
+                P.Gradient=Right(P.Segment)*((A-B)/P.Length)-P.Segment*(.25*(A*P.K+B*Next.K));
+            }
+            const double Step=.006*Spacing*Spacing*Spacing;
+            for (int32 I=0; I<Count; ++I)
+            {
+                auto& P=At(I);
+                const double Derivative=(At(I-1).Gradient-P.Gradient)|P.Normal;
+                const double Value=FMath::Clamp(P.Trial-Step*Derivative,-P.Bound,P.Bound);
+                P.Trial=Value+(Value-P.Offset)*Iter/(Iter+3.);
+                P.Offset=Value;
+            }
+        }
+        for (int32 I=0; I<Count; ++I)
+        {
+            const int32 Gap=I+1==Count ? N-I*Stride : Stride;
+            for (int32 J=0; J<Gap; ++J)
+            {
+                auto& P=Knots[I*Stride+J];
+                P.Trial=P.Offset=FMath::Lerp(At(I).Offset,At(I+1).Offset,double(J)/Gap);
+            }
+        }
+    }
+    TArray<FVector> Points;
+    Points.Reserve(N);
+    for (const auto& P : Knots) Points.Emplace(P.Point()*100.,0.);
+    Line.Init(Points,Road.HalfWidth);
+}
+}
+
+void FVehicleEnvelope::UseUltra(double GripScale)
+{
+    using namespace TourUltra;
+    bUltra=true;
+    Mass=FSpec::Mass;
+    Grip=FSpec::DryMu*GripScale;
+    DrivenGripFraction=1.;
+    AvailableDCWatts=FSpec::PeakW;
+    DriveForce=FullDriveN(0.,AvailableDCWatts);
+    Power=(FrontMotor.PeakW+2.*RearMotor.PeakW)*FSpec::GearEfficiency;
+    BrakeForce=2.*(4500.+2500.)/FSpec::Radius;
+    Rolling=FSpec::Crr*Mass*FSpec::Gravity;
+    Damping=0.;
+    Drag=TourUltra::Drag(1.)+FSpec::Crr*Downforce(1.);
+    RedlineMps=FMath::Min(FrontMotor.MaxRpm/FrontMotor.Rpm(1.),RearMotor.MaxRpm/RearMotor.Rpm(1.));
+}
+
+double FVehicleEnvelope::Resistance(double V) const
+{
+    return Rolling+V*(Mass*Damping+Drag*V);
+}
+
+double FVehicleEnvelope::Drive(double V) const
+{
+    if (!bUltra) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
+    const double AvailableGrip=Grip*(Mass*TourUltra::FSpec::Gravity+TourUltra::Downforce(V));
+    // Estimate slip at full demand, then use the same shaft maps and battery cap as the pawn.
+    const double Use=FMath::Min(1.,TourUltra::FullDriveN(V,AvailableDCWatts)/AvailableGrip);
+    return TourUltra::FullDriveN(V*(1.+TourUltra::FSpec::PeakSlip*Use),AvailableDCWatts);
+}
+
+double FVehicleEnvelope::Pedal(double RequiredForce,double V) const
+{
+    const double Fraction=FMath::Clamp(RequiredForce/FMath::Max(1.,Drive(V)),0.,1.);
+    return bUltra ? (FMath::Sqrt(.16+2.4*Fraction)-.4)/1.2 : Fraction;
+}
+
+void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph)
+{
+    Car=Vehicle;
+    Confidence=1.;
+    FitLine(Road,Car.HalfWidth,Line);
+    const int32 N=Line.Points.Num()-1;
+    Speed.SetNum(N);
+    Curvature.SetNum(N);
+    // The no-cap ceiling is where tractive force equals resistance.
+    double Low=0., High=1.;
+    while (Car.Drive(High)>Car.Resistance(High)) High*=2.;
+    if (Car.RedlineMps>0.) High=FMath::Min(Car.RedlineMps,High);
+    for (int32 I=0; I<24; ++I)
+    {
+        const double V=.5*(Low+High);
+        if (Car.Drive(V)>Car.Resistance(V)) Low=V;
+        else High=V;
+    }
+    // Allow one 30 Hz throttle step of headroom at an explicit cap.
+    const double Headroom=Car.Drive(CapKph/3.6)/Car.Mass/30.;
+    const double MaxSpeed=CapKph>0 ? FMath::Min(High,CapKph/3.6-Headroom) : High;
+    const double Grip=Car.Grip*9.81;
+    for (int32 I=0; I<N; ++I)
+    {
+        Curvature[I]=FMath::Abs(Bend(Line,I,4));
+        Speed[I]=FMath::Min(MaxSpeed,FMath::Sqrt(.75*Grip/FMath::Max(.00001,Curvature[I])));
+    }
+    // Integrate v^2 over actual line distance in both directions. Two passes
+    // propagate constraints across the seam. Leave grip for steering corrections.
+    for (int32 Direction : {-1,1})
+    {
+        for (int32 J=0; J<2*N; ++J)
+        {
+            const int32 I=Direction>0 ? J%N : N-1-J%N;
+            const int32 Next=(I+N+Direction)%N;
+            const int32 Edge=Direction>0 ? I : Next;
+            const double Ds=.01*(Line.Stations[Edge+1]-Line.Stations[Edge]);
+            const double V=Speed[I];
+            const double Lateral=V*V*Curvature[I];
+            const double Share=FMath::Sqrt(FMath::Max(0.,1.-FMath::Square(Lateral/(Grip*.81))));
+            const double Accel=Direction>0 ?
+                (FMath::Min(Car.Drive(V),Car.DrivenGripFraction*Grip*Car.Mass)*Share-Car.Resistance(V))/Car.Mass :
+                (FMath::Min(Car.BrakeForce/Car.Mass,.53*Grip)*Share*Share+Car.Resistance(V)/Car.Mass);
+            Speed[Next]=FMath::Min(Speed[Next],FMath::Sqrt(V*V+2.*Ds*Accel));
+        }
+    }
+}
+
+void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
+                          double YawRate, double Slip, double Rear, double Wheelbase, double Limit,
+                          float& Steering, float& Throttle, float& Brake, double& TargetKph)
+{
+    // The line and survey have one-to-one knots, but arc lengths differ.
+    const auto Here=Line.Project(Position,RoadEdge);
+    const double V=Velocity.Size();
+    const double Side=FVector2D::CrossProduct(Forward,Velocity);
+    const double RearSlip=(Side-YawRate*Rear*.01)/FMath::Max(9.,V);
+    const double Stress=FMath::Max(FMath::Abs(RearSlip),Slip*.8);
+    const double Reserve=FMath::Clamp((Stress-.067)*4.,0.,.35);
+    Confidence=FMath::FInterpTo(Confidence,1.-Reserve,Dt,Reserve>1.-Confidence ? 6. : .55);
+
+    // Rear axle pursuit. Lengthen preview on straights and under slip.
+    // Damp yaw on turn-in and countersteer if the rear breaks loose.
+    const double Look=FMath::Clamp(V*(.48+.7*(1.-Confidence)),8.,34.);
+    const FVector2D Delta=Line.At(Here.Along+Look*100.)-Position+Forward*Rear;
+    const double K=200.*FVector2D::CrossProduct(Forward,Delta)/FMath::Max(1.,Delta.SizeSquared());
+    const double YawError=V*K-YawRate;
+    const double Angle=FMath::Atan(.01*Wheelbase*K)+.090*YawError+
+        .6*(RearSlip-FMath::Clamp(RearSlip,-.055,.055));
+    Steering=FMath::Clamp(FMath::RadiansToDegrees(Angle)/Limit,-1.,1.);
+
+    // Interpolate target and feed forward the planned acceleration, including
+    // the end of braking. Close the loop on measured speed and tire slip.
+    const int32 I=Here.Edge, J=(I+1)%Speed.Num();
+    const double Ds=Line.Stations[I+1]-Line.Stations[I];
+    // The closing edge can win the nearest-segment tie at the stripe.
+    // FRoute wraps its endpoint station to zero but retains that edge.
+    const double Fraction=J==0 && Here.Along==0. ? 1. : (Here.Along-Line.Stations[I])/Ds;
+    const double Recovery=FMath::Clamp((Here.Distance-90.)*.001,0.,.24);
+    const double Goal=FMath::Lerp(Speed[I],Speed[J],Fraction)*Confidence*(1.-Recovery);
+    TargetKph=Goal*3.6;
+    const double Accel=50.*(FMath::Square(Speed[J])-FMath::Square(Speed[I]))/Ds;
+    const double Force=Car.Mass*(Accel+2.5*(Goal-V))+Car.Resistance(V);
+    const double Release=FMath::Clamp((Stress-.043)*13.,0.,1.);
+    Throttle=Car.Pedal(Force,V)*(1.-Release);
+    const double BrakeLimit=FMath::Clamp(.65-.050*FMath::Abs(YawRate)*V,.08,.68);
+    Brake=FMath::Clamp(-Force/Car.BrakeForce,0.,BrakeLimit)*FMath::Clamp((.065-Stress)*34.,0.,1.);
+}
+}

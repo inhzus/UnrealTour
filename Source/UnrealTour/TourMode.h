@@ -6,6 +6,7 @@
 #include "TourDisplay.h"
 #include "TourDrive.h"
 #include "TourRoute.h"
+#include "Vehicle/Physics/UltraDrive.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -36,7 +37,7 @@ public:
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
-    bool IsManualDrive() const { return !(bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
+    bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
@@ -47,6 +48,9 @@ public:
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
+    bool bUltra=false, bStraight=false;
+    TourUltra::FBattery Battery;
+    TourUltra::FOutput Powertrain;
 private:
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
@@ -61,6 +65,13 @@ private:
     double MaxDeviation=0.;
     int32 LostContactFrames=0;
     bool bProbe=false;
+    bool bStraightTest=false;
+    double HoldStart=-1., HoldX=0., HoldDuration=0., HoldDistance=0., MaxDrift=0.;
+    TUniquePtr<FArchive> PowerLog;
+    void BeginPowerLog();
+    void SamplePower(double Dt,const FVector& Position,const FVector& Velocity,int32 Contacts,
+                     const TourUltra::FContact (&Patches)[4],double Station);
+    void FinishStraight(double T,const FVector& Position,const FVector& Velocity,int32 Contacts);
     double PeakSpeed=0, PeakYaw=0, BrakeStation=-1;
     double MinDt=1, MaxDt=0;
     int32 Ticks=0;

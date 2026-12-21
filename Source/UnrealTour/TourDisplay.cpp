@@ -225,10 +225,10 @@ void ATourDisplay::DrawHUD()
     const double Width=Canvas->SizeX, Height=Canvas->SizeY;
     Overlay.Band({0,0},{Width,0},{Width,190*S},{0,190*S},Shadow,FLinearColor::Transparent);
     Overlay.Band({0,Height-164*S},{Width,Height-164*S},{Width,Height},{0,Height},FLinearColor::Transparent,Shadow);
-    Overlay.DrawMap(*Car,S,{(W-170)*S,105*S});
+    if (!Car->bStraight) Overlay.DrawMap(*Car,S,{(W-170)*S,105*S});
     Canvas->DrawItem(Overlay.Mesh);
 
-    Label(TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
+    Label(Car->bStraight ? TEXT("TEST STRAIGHT    /    10 KM") : TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
     // The credits are also available on demand after the opening grid view.
     const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
     if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
@@ -291,6 +291,10 @@ void ATourDisplay::DrawHUD()
     }
 
     const float Y=H-75;
+    // Keep physical motor telemetry separate from the seven-stage sound tach.
+    if (Car->bUltra)
+        Label(FString::Printf(TEXT("MOTOR  %.0f RPM     /     SOC  %.0f%%"),
+            FMath::Max(Car->Powertrain.Rpm[1],Car->Powertrain.Rpm[2]),Car->Battery.Soc*100.),Mid,Y-65,11,Mist);
     const float Rev=Data.Rpm/FTourTelemetry::Redline;
     const bool Flash=Rev>.955f && FMath::Sin(Lap.Elapsed*32.)>0.;
     // A segmented rev strip lights progressively, with a full-width shift flash.
@@ -303,9 +307,10 @@ void ATourDisplay::DrawHUD()
     Label(FString::FromInt(FMath::RoundToInt(Car->Speed)),Mid-44,Y-4,45,White,TEXT("Regular"),1.16f);
     Label(TEXT("KM/H"),Mid-44,Y+33,11,Mist);
     Rect(Mid+30,Y-26,1,62,Line);
-    const FString Gear=Data.Gear<0 ? TEXT("R") : Data.Gear==0 ? TEXT("N") : FString::FromInt(Data.Gear);
-    Label(Gear,Mid+83,Y-4,47,Flash ? Red : White,TEXT("BoldItalic"),1.12f);
-    Label(TEXT("GEAR"),Mid+83,Y+33,11,Mist);
+    const FString Gear=Data.Gear<0 ? TEXT("R") : Data.Gear==0 ? TEXT("N") :
+        Car->bUltra ? FString::Printf(TEXT("D%d"),Data.Gear) : FString::FromInt(Data.Gear);
+    Label(Gear,Mid+83,Y-4,Car->bUltra ? 39 : 47,Flash ? Red : White,TEXT("BoldItalic"),1.12f);
+    Label(Car->bUltra ? FString::Printf(TEXT("%+.0f kW"),Car->Powertrain.DCWatts*.001) : FString(TEXT("GEAR")),Mid+83,Y+33,11,Mist);
     auto Pedal=[&](float X,float Amount,FLinearColor Ink,const TCHAR* Name)
     {
         Rect(X-8,Y-50,16,78,Line);

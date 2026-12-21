@@ -12,13 +12,14 @@ float Limit(float X)
 }
 }
 
-void FRoad::AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight)
+void FRoad::AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight, float SlipRatio)
 {
     const float Weight=.25f*FMath::Sqrt(FMath::Clamp(LoadRatio,0.f,1.6f));
     const float Soft=FMath::SmoothStep(207.f,260.f,BeyondEdgeCm);
     const float Slip=FMath::SmoothStep(.035f,.16f,FMath::Abs(SlipRad));
-    // Brake demand only adds scrub. There is no measured lock-up ratio yet.
-    const float Demand=.30f*FMath::SmoothStep(.68f,1.f,Brake);
+    // Use modeled longitudinal slip where available. Legacy only has brake demand.
+    const float Demand=SlipRatio>=0.f ? .38f*FMath::SmoothStep(.055f,.10f,SlipRatio) :
+        .30f*FMath::SmoothStep(.68f,1.f,Brake);
     Contact+=Weight;
     Turf+=Weight*Soft;
     Loose+=Weight*FMath::SmoothStep(320.f,650.f,BeyondEdgeCm);

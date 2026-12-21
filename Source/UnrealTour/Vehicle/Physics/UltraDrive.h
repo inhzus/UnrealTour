@@ -1,0 +1,64 @@
+#pragma once
+#include "CoreMinimal.h"
+
+// Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
+// Pure calculations. No dependency on route, driver, game mode or test options.
+namespace TourUltra
+{
+    struct FSpec
+    {
+        static constexpr double Mass=2435., Radius=.350; // curb + driver, effective rolling radius
+        static constexpr double Gravity=9.81, AirDensity=1.225, CdA=.72, DownArea=.48, Crr=.013;
+        static constexpr double GearEfficiency=.97, InverterMotorEfficiency=.928, RegenEfficiency=.80;
+        static constexpr double RatedW=600000., PeakW=1330000., AuxW=2000.;
+        static constexpr double BurstJ=(PeakW-RatedW)*15., UsableJ=90.*3600000.;
+        static constexpr double PeakRegenW=400000., PeakRegenG=.6;
+        static constexpr double DryMu=1.22, GrassMu=.50;
+        static constexpr double PeakSlip=.10;
+    };
+
+    struct FMotor
+    {
+        double Ratio, MaxRpm, StallNm, PeakW;
+        double Rpm(double TreadMps) const;
+        double TorqueNm(double Rpm) const;
+    };
+    inline constexpr FMotor FrontMotor{7.5,21000.,500.,288000.};
+    inline constexpr FMotor RearMotor{9.5,27200.,635.,425000.}; // each of two rear drives
+
+    struct FBattery
+    {
+        double Soc=.96, BoostJ=FSpec::BurstJ;
+        double AvailableW(double Dt) const;
+        void Advance(double DCWatts,double Dt);
+    };
+
+    struct FContact
+    {
+        double LoadN=0., SpeedMps=0., SlipAngleRad=0.;
+        bool Asphalt=false;
+    };
+
+    struct FWheel
+    {
+        double GripN=0., LateralN=0., DriveN=0., BrakeN=0., RegenN=0., RollingN=0.;
+        double SlipRatio=0., TreadMps=0.;
+        double LongitudinalN() const { return DriveN-BrakeN-RollingN; }
+    };
+
+    struct FOutput
+    {
+        FWheel Wheel[4]; // FL FR RL RR, signed tire forces. Regen is included in BrakeN.
+        double Rpm[3]={}, TorqueNm[3]={}; // front differential, RL, RR
+        double DriveN=0., BrakeN=0., RegenN=0., RollingN=0., DragN=0., DownN=0.;
+        double DCWatts=0., LimitW=0., DriveW=0., RegenW=0.;
+    };
+
+    double Grip(double LoadN,bool Asphalt);
+    double Drag(double SpeedMps);
+    double Downforce(double SpeedMps);
+    // Straight-line upper bound for speed planning. Actual grip depends on each contact.
+    double FullDriveN(double SpeedMps,double AvailableDCWatts);
+    FOutput Step(const FContact (&Contacts)[4],double SpeedMps,double Pedal,double Brake,
+                 FBattery& Pack,double Dt);
+}

@@ -113,9 +113,13 @@ void ATourDriver::BeginPlay()
     extern void StartDisplayProbe(ATourDriver&);
     if (!GIsEditor) StartDisplayProbe(*this);
 #endif
-    Chassis->SetMassOverrideInKg(NAME_None, Mass);
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    bUltra=Body && (&Body->Layout()==&SU7Layout) && !FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
+    Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TourUltra::FSpec::Mass : Mass);
+    if (bUltra) Chassis->SetLinearDamping(0.f);
+    bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
+    bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
     {
@@ -152,6 +156,14 @@ void ATourDriver::BeginPlay()
             UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d"),AutoLapGoal,SpeedCap);
         }
     }
+    if ((bStraightTest && (!bStraight || !bUltra)) || (bStraight && (bTest || bProbe || bPhoto || bLapTest || bAutoDrive)))
+    {
+        UE_LOG(LogTemp,Error,TEXT("TourStraightTest needs -TourStraight and Ultra. Do not combine straight and circuit modes."));
+        FPlatformMisc::RequestExitWithStatus(false,1);
+        return;
+    }
+    if (bUltra) BeginPowerLog();
+    UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? TEXT("Ultra2025") : TEXT("Legacy"));
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
 }
 
@@ -169,9 +181,17 @@ void ATourDriver::ExitAutoDrive(const TCHAR* Source)
 
 void ATourDriver::ReturnToGrid()
 {
+    if (bStraightTest)
+    {
+        UE_LOG(LogTemp,Error,TEXT("TOUR STRAIGHT FAIL unexpected reset"));
+        FPlatformMisc::RequestExitWithStatus(false,1);
+        return;
+    }
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
+    Battery={};
+    Powertrain={};
     Steer=0;
     ThrottleInput=BrakeInput=SteeringInput=0;
     LastProgress=StalledSeconds=0;
@@ -379,14 +399,24 @@ void ATourDriver::Tick(float Dt)
     const FTransform T=GetActorTransform();
     const FVector Position=T.GetLocation(), Forward=GetActorForwardVector();
     const FVector Velocity=Chassis->GetPhysicsLinearVelocity()*.01;
-    const TourDrive::FProjection Road=Route.Project(FVector2D(Position));
+    const TourDrive::FProjection Road=bStraight ?
+        TourDrive::FProjection{Position.X,FMath::Abs(Position.Y-Grid.Y),{1.,0.},{Position.X,Grid.Y},0} :
+        Route.Project(FVector2D(Position));
     bWrongWay=(FVector2D(Velocity)|Road.Tangent)<-3.;
     Speed=Velocity.Size2D()*3.6;
     float Pedal=bTest ? (Time<2.5f ? .60f : 0.f) : FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis));
     float Brake=bTest ? (Time>2.5f ? 1.f : 0.f) : FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis));
     const float X=Stick(Axis(EKeys::Gamepad_LeftX));
     float Input=bTest ? .055f : FMath::Clamp(Down(EKeys::D)-Down(EKeys::A)+X*(.52f+.48f*FMath::Abs(X)),-1.f,1.f);
-    const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),3.0,33.0);
+    if (bStraightTest)
+    {
+        // Open-loop normalized controls only. Settle, launch, coast, full brake.
+        const double Seconds=Time-Dt+1.e-6;
+        Pedal=Seconds>=2. && Seconds<62. ? 1.f : 0.f;
+        Brake=Seconds>=72. ? 1.f : 0.f;
+        Input=0.f;
+    }
+    const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
     if (bProbe || bLapTest)
     {
         MinDt=FMath::Min(MinDt,double(Dt));
@@ -442,7 +472,7 @@ void ATourDriver::Tick(float Dt)
     const bool OnRoad=Road.Distance <= TourCircuit::FLayout::Width(Road.Edge);
     bRunning |= Pedal>.05f || Speed>1.;
     const int32 PreviousCount=Lap.Count;
-    if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
+    if (bRunning && !bStraight) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
     if (bAutoDrive)
     {
         Leftmost=FMath::Min(Leftmost,SteeringInput);
@@ -481,6 +511,11 @@ void ATourDriver::Tick(float Dt)
     float Travel[4]={};
     Body->SetBrakeIntensity(BrakeInput);
     double TotalSpinRate=0.;
+    TourUltra::FContact Patches[4];
+    FVector Points[4], Longs[4], Lats[4];
+    bool Supported[4]={};
+    double BeyondEdge[4]={}, WheelKerb[4]={};
+    const double BodyKg=bUltra ? TourUltra::FSpec::Mass : Mass;
     for (int32 I=0; I<4; ++I)
     {
         const bool Front=I<2;
@@ -494,38 +529,75 @@ void ATourDriver::Tick(float Dt)
             Offset=FMath::Clamp(50.f-Hit.Distance,-12.f,12.f);
             const FVector Contact=Hit.ImpactPoint;
             const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(Contact)*.01;
-            const double Static=Mass*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
-            const double Load=FMath::Clamp(Static+Offset*510.-At.Z*4400.,0.,14000.);
+            const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
+            const double Load=FMath::Clamp(Static+(Offset*510.-At.Z*4400.)*(BodyKg/Mass),0.,14000.*BodyKg/Mass);
             const FVector Long=Forward.RotateAngleAxis(Angle,FVector::UpVector).GetSafeNormal2D();
             const FVector Lat=FVector::CrossProduct(FVector::UpVector,Long);
             const double SpeedX=At.Dot(Long);
             const double Slip=FMath::Atan2(At.Dot(Lat),FMath::Max(9.,FMath::Abs(SpeedX)));
             MaxSlip=FMath::Max(MaxSlip,FMath::Abs(Slip));
-            const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
-            const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
-            const auto Patch=Route.Project(FVector2D(Contact), Road.Edge);
-            const bool OnAsphalt=Patch.Distance <= TourCircuit::FLayout::Width(Patch.Edge);
-            const FVector2D Force=TourDrive::ContactForce(Load,Power-Retard,Slip,OnAsphalt);
-            Instruments.Tires[I].Update(Dt,Load/Static,Force.Size()/FMath::Max(1.,Load*(OnAsphalt?1.34:.61)),Slip);
-            double WheelKerb=0.;
+            const auto Patch=bStraight ? Road : Route.Project(FVector2D(Contact), Road.Edge);
+            const bool OnAsphalt=bStraight || Patch.Distance <= TourCircuit::FLayout::Width(Patch.Edge);
+            Supported[I]=true;
+            Points[I]=Contact;
+            Longs[I]=Long;
+            Lats[I]=Lat;
+            Patches[I]={Load,SpeedX,Slip,OnAsphalt};
+            BeyondEdge[I]=bStraight ? 0. : Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge);
             if (!OnAsphalt)
             {
                 const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Contact)-Patch.Point);
-                WheelKerb=FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge));
-                Kerb=FMath::Max(Kerb,WheelKerb);
+                WheelKerb[I]=FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge));
+                Kerb=FMath::Max(Kerb,WheelKerb[I]);
             }
-            if (DriveSound) Sound.Road.AddWheel(Load/Static,Slip,Brake,
-                Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge),WheelKerb);
-            Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
-            const double SpinRate=SpeedX*100./Layout.Radius;
-            TotalSpinRate+=FMath::Abs(SpinRate);
-            Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
         }
         else Instruments.Tires[I].Update(Dt,0.,0.,0.);
         Travel[I]=Offset;
     }
+    if (bUltra)
+        Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,Dt);
+    for (int32 I=0; I<4; ++I)
+    {
+        if (!Supported[I]) continue;
+        const bool Front=I<2;
+        const auto& Patch=Patches[I];
+        const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
+        const double SpeedX=Patch.SpeedMps;
+        FVector2D Force;
+        double SpinRate, GripN;
+        if (bUltra)
+        {
+            const auto& Tire=Powertrain.Wheel[I];
+            Force={Tire.LongitudinalN(),Tire.LateralN};
+            GripN=Tire.GripN;
+            SpinRate=Tire.TreadMps/TourUltra::FSpec::Radius;
+        }
+        else
+        {
+            const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
+            const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
+            Force=TourDrive::ContactForce(Patch.LoadN,Power-Retard,Patch.SlipAngleRad,Patch.Asphalt);
+            GripN=Patch.LoadN*(Patch.Asphalt ? 1.34 : .61);
+            SpinRate=SpeedX*100./Layout.Radius;
+        }
+        if (DriveSound) Sound.Road.AddWheel(Patch.LoadN/Static,Patch.SlipAngleRad,Brake,
+            BeyondEdge[I],WheelKerb[I],bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
+        Instruments.Tires[I].Update(Dt,Patch.LoadN/Static,Force.Size()/FMath::Max(1.,GripN),Patch.SlipAngleRad);
+        Chassis->AddForceAtLocation((Longs[I]*Force.X+Lats[I]*Force.Y+FVector::UpVector*Patch.LoadN)*100.,Points[I]);
+        TotalSpinRate+=FMath::Abs(SpinRate);
+        Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
+    }
     Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate/Contacts : 0.);
-    Chassis->AddForce(-Velocity*Velocity.Size()*46.);
+    if (bUltra)
+    {
+        Chassis->AddForce(-Velocity.GetSafeNormal2D()*Powertrain.DragN*100.);
+        // Center of pressure giving 40% front load in level running.
+        Chassis->AddForceAtLocation(-GetActorUpVector()*Powertrain.DownN*100.,
+            Position+Forward*(.40*Layout.Base()-Layout.Rear));
+        if (PowerLog) SamplePower(Dt,Position,Velocity,Contacts,Patches,Road.Along);
+        if (bStraightTest) FinishStraight(Time-Dt,Position,Velocity,Contacts);
+    }
+    else Chassis->AddForce(-Velocity*Velocity.Size()*46.);
     if (!bPhoto)
     {
         FTourLookInput Look;
@@ -545,7 +617,7 @@ void ATourDriver::Tick(float Dt)
                                       PC->PlayerInput->GetRawKeyValue(EKeys::MouseY));
         }
         Chase.Update(Dt,Velocity,GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,Kerb,Look);
-        if (CanOrbit && Chase.IsOrbiting())
+        if (CanOrbit && !bStraight && Chase.IsOrbiting())
             ClearFence(Chase,Route,Road.Edge,FVector2D(Position),GetActorRotation().Yaw);
         if (Chase.bGlanceCut && PC->PlayerCameraManager)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();
@@ -612,9 +684,12 @@ void ATourDriver::Tick(float Dt)
             FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);
         }
     }
-    if (bProbe && Time-Dt+1.e-6>=9.)
+    // Same full-throttle lane change and brake schedule. Ultra reaches ~160 km/h
+    // before the reversal and needs more than three seconds to stop.
+    if (bProbe && Time-Dt+1.e-6>=(bUltra ? 10.5 : 9.))
     {
-        const bool Ok=LostContactFrames==0 && PeakSpeed>70. && Speed<1. && BrakeStation>0 && OnRoad && PeakYaw>1.;
+        const bool Ok=(!bUltra || (PeakSpeed>140. && Position.X-BrakeStation<9500.))
+            && LostContactFrames==0 && PeakSpeed>70. && Speed<1. && BrakeStation>0 && OnRoad && PeakYaw>1.;
         UE_LOG(LogTemp,Display,TEXT("TOUR PROBE %s ticks=%d dtMs=%.4f..%.4f maxKph=%.3f yawDegS=%.3f offsetM=%.3f brakeXM=%.3f finalKph=%.3f contactLoss=%d"),
             Ok?TEXT("PASS"):TEXT("FAIL"),Ticks,MinDt*1000.,MaxDt*1000.,PeakSpeed,PeakYaw,(Position.Y-Grid.Y)*.01,
             (Position.X-BrakeStation)*.01,Speed,LostContactFrames);

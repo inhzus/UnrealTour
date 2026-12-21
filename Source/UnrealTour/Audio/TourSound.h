@@ -8,7 +8,7 @@ namespace TourSound
 struct FRoad
 {
     float Contact=0, Scrub=0, Turf=0, Loose=0, Kerb=0;
-    void AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight);
+    void AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight, float SlipRatio=-1.f);
 };
 
 struct FFrame

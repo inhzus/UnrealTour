@@ -49,6 +49,11 @@ ATourTrack::ATourTrack()
     Ground->SetMobility(EComponentMobility::Static);
     Ground->InitBoxExtent(FVector(180000,180000,100));
     Ground->SetRelativeLocation(FVector(0,0,-100));
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourStraight")))
+    {
+        Ground->InitBoxExtent(FVector(510000.,2000.,100.));
+        Ground->SetRelativeLocation(FVector(490000.,TourCircuit::GridY,-100.));
+    }
     Ground->SetCollisionProfileName(TEXT("BlockAll"));
     Ground->SetGenerateOverlapEvents(false);
 
@@ -107,6 +112,23 @@ void ATourTrack::PostInitializeComponents()
     Guardrails->SetMaterial(0,Surface);
 
     FBatch Road, Trim, Windows, Groves, Verge;
+    // Optional level runway. Reuse the normal static ground, sky and material.
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourStraight")))
+    {
+        for (int32 I=-2; I<100; ++I)
+        {
+            const double X=I*10000.;
+            Road.Quad({X,GridY-2000.,0},{X,GridY+2000.,0},{X+10000.,GridY+2000.,0},
+                      {X+10000.,GridY-2000.,0},FLinearColor(.09f,.09f,.09f));
+            for (double Side : {-1.,1.})
+            {
+                const double Y=GridY+Side*1800.;
+                Road.Quad({X,Y,.2},{X,Y+20.,.2},{X+10000.,Y+20.,.2},{X+10000.,Y,.2},Chalk);
+            }
+        }
+        Road.Publish(LandscapeMesh,false);
+        return;
+    }
     TArray<FVector> TreeSites;
     Pave(Course,Road,Trim);
     if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites))

@@ -80,7 +80,8 @@ void ATourDriver::BeginPlay()
     Chassis->SetMassOverrideInKg(NAME_None, Mass);
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-    FTourLookDev::AttachCarGroundingShadow(this);
+    // Follow the visual shell's heave and roll, including the static mesh path.
+    FTourLookDev::AttachCarGroundingShadow(Body.Get());
     TArray<FVector> Samples;
     ATourTrack::BuildCenterline(Samples);
     Route.Init(Samples,ATourTrack::HalfWidth);
@@ -207,8 +208,9 @@ void ATourDriver::Tick(float Dt)
             if (FParse::Param(FCommandLine::Get(),TEXT("TourSide")))
             {
                 Azimuth=90;
-                Distance=540;
-                Elevation=6;
+                Camera->SetFieldOfView(37.f);
+                Distance=980;
+                Elevation=3;
             }
             else
             {
@@ -218,7 +220,14 @@ void ATourDriver::Tick(float Dt)
             }
         }
         if (Time>8 && PhotoStage==6) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
-        if (Time>9) FPlatformMisc::RequestExit(false);
+        if (Time>9 && PhotoStage==7)
+        {
+            if (!FParse::Param(FCommandLine::Get(),TEXT("TourSide"))) FPlatformMisc::RequestExit(false);
+            ++PhotoStage;
+            Azimuth=-90;
+        }
+        if (Time>10 && PhotoStage==8) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>11) FPlatformMisc::RequestExit(false);
     }
     const FTransform T=GetActorTransform();
     const FVector Position=T.GetLocation(), Forward=GetActorForwardVector();
@@ -321,7 +330,8 @@ void ATourDriver::Tick(float Dt)
     double Kerb=0.;
     float Travel[4]={};
     const FVector Axles[]={{140,-82,0},{140,82,0},{-130,-82,0},{-130,82,0}};
-    Body->SetBrakeLights(Brake>.04f);
+    Body->SetBrakeIntensity(BrakeInput);
+    double TotalSpinRate=0.;
     for (int32 I=0; I<4; ++I)
     {
         const bool Front=I<2;
@@ -354,11 +364,14 @@ void ATourDriver::Tick(float Dt)
                 Kerb=FMath::Max(Kerb,FTourChaseCamera::KerbAt(Patch.Along,Across,Route.HalfWidth));
             }
             Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
-            Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpeedX*Dt/.34),360.);
+            const double SpinRate=SpeedX/.34;
+            TotalSpinRate+=FMath::Abs(SpinRate);
+            Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
         }
         else Instruments.Tires[I].Update(Dt,0.,0.,0.);
         Travel[I]=Offset;
     }
+    Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate/Contacts : 0.);
     Chassis->AddForce(-Velocity*Velocity.Size()*46.);
     if (!bPhoto)
     {

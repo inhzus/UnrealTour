@@ -109,7 +109,8 @@ void Countryside(UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSit
             const bool Infield=FMath::Abs(X-48000.)<91000. && FMath::Abs(Y)<68000.;
             const float Shade=Infield ? (J%2 ? .97f : 1.04f) : .76f+.1f*FMath::Abs((I/6+J/14)%6);
             const FLinearColor Crop=Infield ? FLinearColor(.091f,.144f,.046f) : Turf;
-            Fields.Quad({X,Y,-5},{X,Y+800,-5},{X+2400,Y+800,-5},{X+2400,Y,-5},Crop*Shade);
+            Fields.Quad({X,Y,FieldHeight},{X,Y+800,FieldHeight},
+                        {X+2400,Y+800,FieldHeight},{X+2400,Y,FieldHeight},Crop*Shade);
         }
     for (const auto& Point : Fields.Points) Fields.UVs.Emplace(Point.X*.01,Point.Y*.01);
     Plants.Publish(Scene);

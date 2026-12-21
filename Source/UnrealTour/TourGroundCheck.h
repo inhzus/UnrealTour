@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Engine/EngineBaseTypes.h"
 
 class ATourDriver;
 
@@ -17,6 +18,7 @@ private:
     struct FFace { FVector A,B,C; };
     TMap<FIntPoint,TArray<FFace>> Cells;
     double Height(FVector Point) const;
+    void CheckSampling();
     struct FSample { double Ground=-999, Load=0, Travel=-12, Visible=-999; };
     FSample Wheels[4];
     ATourDriver& Car;

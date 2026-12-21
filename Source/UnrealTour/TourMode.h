@@ -32,6 +32,7 @@ class ATourDriver : public APawn
 public:
     ATourDriver();
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float Dt) override;
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
@@ -62,6 +63,9 @@ private:
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
+    UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
+    bool SampleWheel(const FVector& Mount,FHitResult& Hit,float& Travel) const;
+    void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
     FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;
     float Spin[4]={};

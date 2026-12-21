@@ -33,7 +33,7 @@ public:
 	double RearSightlineLift() const { return bKestrel ? 0. : 95.; }
 
 	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward.
-	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, float VerticalOffsetCm);
+	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, const FVector& LocalHub);
 	void SetBrakeLights(bool bActive);
 	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
 	void SetBrakeIntensity(float Intensity);

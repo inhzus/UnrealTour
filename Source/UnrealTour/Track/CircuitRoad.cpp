@@ -49,7 +49,6 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
     {
         const int32 J = (I+1)%Samples;
         const FSection& A = Profile[I];
-        const FSection& B = Profile[J];
         // Adapt geometry to the survey, keeping paint and kerb UVs in
         // M_Circuit's nominal 15 m cross-section. Two 3 km shader periods.
         auto Across=[&](int32 Row,double Y)
@@ -95,25 +94,26 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             const FLinearColor KerbRed(.60f,.024f,.018f);
             const FLinearColor KerbWhite=Chalk*.93f;
             const FLinearColor Paint=Corner ? ((I%2) ? KerbRed : KerbWhite) : Asphalt*.86f;
-            if (A.Kerb[Side]>0 || B.Kerb[Side]>0)
-            {
-                constexpr double Cuts[]={0,15,34,60,84,103};
-                for (int32 K=1; K<UE_ARRAY_COUNT(Cuts); ++K)
-                    Band(Edge+Cuts[K-1],Edge+Cuts[K],Paint);
-            }
-            else Band(Edge,Edge+103,Paint);
+            // Keep the same edge vertices as raised kerbs fade to flat. T-junctions
+            // here leave cracks in the float collision mesh at survey row seams.
+            constexpr double Cuts[]={0,15,34,60,84,103};
+            for (int32 K=1; K<UE_ARRAY_COUNT(Cuts); ++K)
+                Band(Edge+Cuts[K-1],Edge+Cuts[K],Paint);
             // Black reveal and muted Silverstone-style painted anti-cut strip.
             if (Corner)
             {
                 Band(Edge+103,Edge+117,Ink);
-                Band(Edge+117,Edge+196,FLinearColor(.026f,.138f,.076f));
+                Band(Edge+117,Edge+191,FLinearColor(.026f,.138f,.076f));
+                Band(Edge+191,Edge+196,FLinearColor(.026f,.138f,.076f));
                 Band(Edge+196,Edge+207,Chalk*.84f);
             }
             else
             {
-                Band(Edge+103,Edge+191,Asphalt*.82f);
+                Band(Edge+103,Edge+117,Asphalt*.82f);
+                Band(Edge+117,Edge+191,Asphalt*.82f);
                 // Concrete kerb-side drainage apron between asphalt and turf.
-                Band(Edge+191,Edge+207,FLinearColor(.155f,.162f,.158f));
+                Band(Edge+191,Edge+196,FLinearColor(.155f,.162f,.158f));
+                Band(Edge+196,Edge+207,FLinearColor(.155f,.162f,.158f));
             }
         }
     }

@@ -42,13 +42,12 @@ ATourTrack::ATourTrack()
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Origin"));
     RootComponent->SetMobility(EComponentMobility::Static);
 
-    // One analytic contact plane for the entire track and runoff. Wheel traces
-    // never hit the seams between individual render triangles or painted layers.
+    // The continuous field sits underneath the paved strips and venue layers.
     Ground = CreateDefaultSubobject<UBoxComponent>(TEXT("ContactSurface"));
     Ground->SetupAttachment(RootComponent);
     Ground->SetMobility(EComponentMobility::Static);
-    Ground->InitBoxExtent(FVector(180000,180000,100));
-    Ground->SetRelativeLocation(FVector(0,0,-100));
+    Ground->InitBoxExtent(FVector(201600,160000,100));
+    Ground->SetRelativeLocation(FVector(48000,0,TourCircuit::FieldHeight-100));
     if (FParse::Param(FCommandLine::Get(),TEXT("TourStraight")))
     {
         Ground->InitBoxExtent(FVector(510000.,2000.,100.));
@@ -57,10 +56,13 @@ ATourTrack::ATourTrack()
     Ground->SetCollisionProfileName(TEXT("BlockAll"));
     Ground->SetGenerateOverlapEvents(false);
 
-    LandscapeMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Circuit"));
+    LandscapeMesh = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("Circuit"));
     LandscapeMesh->SetupAttachment(RootComponent);
     LandscapeMesh->SetMobility(EComponentMobility::Static);
-    LandscapeMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    LandscapeMesh->SetCollisionProfileName(TEXT("BlockAll"));
+    LandscapeMesh->SetGenerateOverlapEvents(false);
+    LandscapeMesh->bUseComplexAsSimpleCollision=true;
+    LandscapeMesh->bUseAsyncCooking=false;
     Guardrails = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("Armco"));
     Guardrails->SetupAttachment(RootComponent);
     Guardrails->SetMobility(EComponentMobility::Static);
@@ -84,6 +86,17 @@ ATourTrack::ATourTrack()
     if (CloudMaterial.Succeeded()) Clouds->SetMaterial(CloudMaterial.Object);
 
     FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {Sun, Air, Sky, Fog, Clouds});
+}
+
+bool ATourTrack::TraceGround(FHitResult& Hit,const FVector& Start,double Length) const
+{
+    const FVector End=Start-FVector(0,0,Length);
+    const FCollisionQueryParams Query(SCENE_QUERY_STAT(TourSuspension),true);
+    // Restrict suspension to driveable components. Armco still blocks the chassis.
+    if (LandscapeMesh->LineTraceComponent(Hit,Start,End,Query) ||
+        Ground->LineTraceComponent(Hit,Start,End,Query))
+        return !Hit.bStartPenetrating && Hit.ImpactNormal.Z>.7;
+    return false;
 }
 
 void ATourTrack::PostInitializeComponents()
@@ -131,10 +144,10 @@ void ATourTrack::PostInitializeComponents()
     }
     TArray<FVector> TreeSites;
     Pave(Course,Road,Trim);
-    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites))
+    TArray<int32> GroundSections;
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
     Countryside(LandscapeMesh,TreeSites,Verge,Groves);
-    Road.Publish(LandscapeMesh,false,4);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);
@@ -149,6 +162,11 @@ void ATourTrack::PostInitializeComponents()
         Groves.Publish(LandscapeMesh,false,3);
         LandscapeMesh->SetMaterial(3,Foliage);
     }
+    // CreateMeshSection rebuilds the entire body. Enable the imported sections
+    // immediately before the final publish to cook all driving surfaces once.
+    for (int32 Section : GroundSections)
+        LandscapeMesh->GetProcMeshSection(Section)->bEnableCollision=true;
+    Road.Publish(LandscapeMesh,true,4);
     if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
     {
         for (int32 I : {1,2})

@@ -24,6 +24,7 @@ class UNREALTOUR_API ATourTrack : public AActor
 
 public:
     ATourTrack();
+    bool TraceGround(FHitResult& Hit,const FVector& Start,double Length) const;
     // Uniform samples, beginning at the grid, without a duplicate endpoint.
     static void BuildCenterline(TArray<FVector>& OutPoints);
     // Returns whether the car is between the edge lines. Phase advances by

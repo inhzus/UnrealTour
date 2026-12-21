@@ -7,7 +7,7 @@
 namespace TourCircuit
 {
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
-               FBatch& GlassBatch, TArray<FVector>& TreeSites)
+               FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections)
 {
     TArray<uint8> Data;
     if (!FFileHelper::LoadFileToArray(Data,*(FPaths::ProjectContentDir()/TEXT("Silverstone/Venue.bin")))) return false;
@@ -68,6 +68,9 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         // Reuse actual wall triangles in Chaos, including the pit lane gaps.
         auto* Mesh=bWall ? Walls : Scene;
         const int32 Section=bWall ? Solid++ : Decor++;
+        // Exactly the flat driving surfaces in BuildSilverstone.py (sand,
+        // kerbs, pit lane, paved runoff and sand borders). No walls or props.
+        const bool bGround=Id==32 || Id==44 || Id==52 || Id==55 || Id==56 || Id==59;
         const FString Path=FString::Printf(TEXT("/Game/Track/Silverstone/T_SS_%d.T_SS_%d"),Id,Id);
         auto* Texture=LoadObject<UTexture2D>(nullptr,*Path);
         if (!Texture) return false;
@@ -76,6 +79,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Mesh);
             Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
             Batch.Publish(Mesh,bWall,Section);
+            if (bGround && GroundSections) GroundSections->Add(Section);
             Mesh->SetMaterial(Section,Mat);
         }
     }

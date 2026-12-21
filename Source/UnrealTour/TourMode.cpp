@@ -12,6 +12,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
 #include "Misc/CommandLine.h"
@@ -121,6 +122,8 @@ void ATourDriver::BeginPlay()
     extern void StartDisplayProbe(ATourDriver&);
     if (!GIsEditor) StartDisplayProbe(*this);
 #endif
+    for (TActorIterator<ATourTrack> It(GetWorld()); It; ++It) { Circuit=*It; break; }
+    FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ATourDriver::PoseWheels);
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
     bUltra=Body && (&Body->Layout()==&SU7Layout) && !FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
@@ -162,7 +165,6 @@ void ATourDriver::BeginPlay()
     if (FParse::Param(FCommandLine::Get(),TEXT("TourGroundCheck")) && Body)
     {
         GroundCheck=MakeShared<FTourGroundCheck>(*this);
-        FWorldDelegates::OnWorldPostActorTick.AddSP(GroundCheck.ToSharedRef(),&FTourGroundCheck::Measure);
     }
 #endif
     if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game && !(bTest || bProbe || bLapTest || bPhoto))
@@ -198,6 +200,41 @@ void ATourDriver::BeginPlay()
     if (bUltra) BeginPowerLog();
     UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? TEXT("Ultra2025") : TEXT("Legacy"));
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
+}
+
+void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
+{
+    FWorldDelegates::OnWorldPostActorTick.RemoveAll(this);
+    Super::EndPlay(Reason);
+}
+
+bool ATourDriver::SampleWheel(const FVector& Mount,FHitResult& Hit,float& Travel) const
+{
+    constexpr float Ride=50.f, Limit=12.f;
+    Travel=-Limit;
+    if (!IsValid(Circuit) || !Circuit->TraceGround(Hit,Mount,Ride+Limit)) return false;
+    Travel=FMath::Clamp(Ride-Hit.Distance,-Limit,Limit);
+    return true;
+}
+
+void ATourDriver::PoseWheels(UWorld* World,ELevelTick TickType,float Dt)
+{
+    if (GetWorld()!=World || !IsValid(Body)) return;
+    // Chaos has advanced the mounts since force evaluation. Sample at the
+    // final transform, then undo the extra cosmetic shell lean in all axes.
+    const auto& Layout=Body->Layout();
+    for (int32 I=0; I<4; ++I)
+    {
+        const FVector Mount=GetActorTransform().TransformPosition(Layout.Axle(I));
+        FHitResult Hit;
+        float Travel;
+        SampleWheel(Mount,Hit,Travel);
+        const FVector Hub=Mount+FVector(0,0,Layout.Radius-50.+Travel);
+        Body->SetWheelPose(I,I<2?Steer:0.f,Spin[I],Body->GetActorTransform().InverseTransformPosition(Hub));
+    }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (GroundCheck) GroundCheck->Measure(World,TickType,Dt);
+#endif
 }
 
 void ATourDriver::ExitAutoDrive(const TCHAR* Source)
@@ -546,13 +583,10 @@ void ATourDriver::Tick(float Dt)
 
     // Springs supply vertical load. Tire forces act at the contact patch so
     // braking and cornering transfer weight through the rigid body.
-    FCollisionQueryParams Q(SCENE_QUERY_STAT(TourSuspension),false,this);
-    Q.AddIgnoredActor(Body);
     int32 Contacts=0;
     double MaxSlip=0;
     double Kerb=0.;
     TourSound::FFrame Sound;
-    float Travel[4]={};
     Body->SetBrakeIntensity(BrakeInput);
     double TotalSpinRate=0.;
     TourUltra::FContact Patches[4];
@@ -566,11 +600,10 @@ void ATourDriver::Tick(float Dt)
         const FVector Hub=T.TransformPosition(Layout.Axle(I));
         const float Angle=Front?Steer:0.f;
         FHitResult Hit;
-        float Offset=-12.f;
-        if (GetWorld()->LineTraceSingleByChannel(Hit,Hub,Hub-FVector(0,0,64),ECC_Visibility,Q))
+        float Offset;
+        if (SampleWheel(Hub,Hit,Offset))
         {
             ++Contacts;
-            Offset=FMath::Clamp(50.f-Hit.Distance,-12.f,12.f);
             const FVector Contact=Hit.ImpactPoint;
             const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(Contact)*.01;
             const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
@@ -599,7 +632,6 @@ void ATourDriver::Tick(float Dt)
             }
         }
         else Instruments.Tires[I].Update(Dt,0.,0.,0.);
-        Travel[I]=Offset;
     }
     if (bUltra)
         Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,Dt);
@@ -684,13 +716,6 @@ void ATourDriver::Tick(float Dt)
         }
         Instruments.UpdateSplit(Lap,Route.Length);
         Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0,0,Chase.BodyHeave),Chase.BodyLean);
-    }
-    for (int32 I=0; I<4; ++I)
-    {
-        // Wheels are children of the visual shell. Cancel its extra vertical
-        // displacement at each hub so tire contact stays on the physics plane.
-        const double Lift=Chase.BodyHeave+Chase.BodyLean.RotateVector(Layout.Axle(I)).Z;
-        Body->SetWheelPose(I,I<2?Steer:0.f,Spin[I],Travel[I]-Lift);
     }
     if (bInspect && !bPhoto)
     {

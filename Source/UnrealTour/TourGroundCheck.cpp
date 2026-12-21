@@ -30,6 +30,8 @@ constexpr FGroundRun Runs[]={
     {TEXT("slowL"),690,-1,-130,36,18}, {TEXT("slowR"),690,1,-130,36,18},
     {TEXT("fastL"),250,-1,-255,12,130}, {TEXT("fastR"),150,1,-255,12,130},
     {TEXT("rejoinL"),690,-1,490,-25,70}, {TEXT("rejoinR"),690,1,490,-25,70},
+    {TEXT("pavedRejoinL"),160,-1,620,-25,75}, {TEXT("pavedRejoinR"),250,1,870,-27,75},
+    {TEXT("sandRejoinL"),1050,-1,640,-28,70}, {TEXT("sandRejoinR"),1870,1,640,-28,70},
     {TEXT("drop"),690,1,460,0,0,65}
 };
 FIntPoint Cell(FVector P) { return {FMath::FloorToInt32(P.X/500),FMath::FloorToInt32(P.Y/500)}; }
@@ -45,9 +47,9 @@ FTourGroundCheck::FTourGroundCheck(ATourDriver& InCar) : Car(InCar)
     if (!Csv) { FPlatformMisc::RequestExitWithStatus(false,1); return; }
     static ANSICHAR Header[]="run,s,wheel,kmh,brake,steer,off,visible_cm,hit_cm,load_N,travel_cm,post_ground_cm,hub_cm,radius_cm,gap_cm,shadow,ao_depth_cm\n";
     Csv->Serialize(Header,sizeof(Header)-1);
-    for (TActorIterator<ATourTrack> Track(Car.GetWorld()); Track; ++Track)
+    if (Car.Circuit)
     {
-        TInlineComponentArray<UProceduralMeshComponent*> Meshes(*Track);
+        TInlineComponentArray<UProceduralMeshComponent*> Meshes(Car.Circuit.Get());
         for (auto* Mesh : Meshes)
         {
             if (Mesh->GetFName()!=TEXT("Circuit")) continue;
@@ -71,7 +73,9 @@ FTourGroundCheck::FTourGroundCheck(ATourDriver& InCar) : Car(InCar)
                 }
             }
         }
+        CheckSampling();
     }
+    else ++Errors;
 }
 
 double FTourGroundCheck::Height(FVector Point) const
@@ -91,6 +95,84 @@ double FTourGroundCheck::Height(FVector Point) const
     return Top;
 }
 
+void FTourGroundCheck::CheckSampling()
+{
+    const TourCircuit::FLayout Track;
+    int32 Samples=0, Mismatches=0;
+    auto Check=[&](FVector P)
+    {
+        FHitResult Hit;
+        ++Samples;
+        const double Z=Height(P);
+        if (!Car.Circuit->TraceGround(Hit,P,62.) || FMath::Abs(Hit.ImpactPoint.Z-Z)>.05)
+        {
+            if (++Mismatches<=3)
+                UE_LOG(LogTemp,Warning,TEXT("TOUR surface mismatch at %s visible %.4f hit %.4f"),*P.ToString(),Z,Hit.ImpactPoint.Z);
+        }
+        return Hit.ImpactPoint.Z;
+    };
+    // Shared row and triangle edges, including the start/finish wrap.
+    for (int32 I=0; I<TourCircuit::Samples; ++I)
+    {
+        Check(Track.Offset(I,0,50));
+        for (int32 S : {-1,1})
+            for (double Across : {0.,15.,34.,60.,84.,103.,117.,191.,196.,206.9,207.1})
+                Check(Track.Offset(I,S*(Track.Width(I)+Across),50));
+    }
+    // Phase-sweep both sides. Report temporal aliasing separately from missed
+    // collision at a sampled point. A 90 degree crossing is the worst case.
+    for (int32 Kph : {300,350})
+        for (int32 Hz : {30,60,120})
+            for (double Angle : {15.,90.})
+            {
+                const double Step=Kph/(.036*Hz);
+                int32 Skips=0;
+                double MinPeak=10.;
+                for (int32 S : {-1,1})
+                {
+                    const int32 I=S<0 ? 250 : 150;
+                    const auto Origin=Track.Offset(I,S*(Track.Width(I)+51.),50);
+                    const auto Direction=Track.Along(I).RotateAngleAxis(S*Angle,FVector::UpVector);
+                    for (int32 Phase=0; Phase<32; ++Phase)
+                    {
+                        double Peak=0;
+                        for (double D=-700.+Step*Phase/32.; D<=700.; D+=Step)
+                            Peak=FMath::Max(Peak,Check(Origin+D*Direction));
+                        MinPeak=FMath::Min(Peak,MinPeak);
+                        if (Peak<.01) ++Skips;
+                    }
+                }
+                if ((Hz==120 || Angle==15.) && Skips) ++Errors;
+                UE_LOG(LogTemp,Display,TEXT("TOUR sampling kph=%d hz=%d angle=%.0f minPeakCm=%.3f skipped=%d/64"),
+                    Kph,Hz,Angle,MinPeak,Skips);
+            }
+    // Find a real barrier cap which does block a normal chassis ray. A wheel
+    // above it must remain unsupported when the road is beyond full extension.
+    auto* Wall=FindObject<UProceduralMeshComponent>(Car.Circuit,TEXT("Armco"));
+    bool bRejected=false;
+    if (Wall)
+    {
+        auto* Part=Wall->GetProcMeshSection(0);
+        if (Part)
+            for (int32 I=0; I<Part->ProcIndexBuffer.Num() && !bRejected; I+=3)
+            {
+                FVector P=FVector::ZeroVector;
+                for (int32 J=0; J<3; ++J) P+=Part->ProcVertexBuffer[Part->ProcIndexBuffer[I+J]].Position/3.;
+                if (P.Z<55.) continue;
+                FHitResult Hit;
+                P.Z+=40.;
+                float Travel;
+                if (Wall->LineTraceComponent(Hit,P,P-FVector(0,0,62),FCollisionQueryParams::DefaultQueryParam))
+                    bRejected=!Car.SampleWheel(P,Hit,Travel) && Travel==-12;
+            }
+    }
+    FHitResult Hit;
+    float Travel;
+    if (!bRejected || Car.SampleWheel(Track.Offset(0,0,63),Hit,Travel) || Travel!=-12) ++Errors;
+    UE_LOG(LogTemp,Display,TEXT("TOUR seams and crossings samples=%d mismatches=%d wallRejected=%d"),Samples,Mismatches,int32(bRejected));
+    Errors+=Mismatches;
+}
+
 bool FTourGroundCheck::PositionCar(float Dt)
 {
     if (!Csv) return false;
@@ -99,7 +181,7 @@ bool FTourGroundCheck::PositionCar(float Dt)
     {
         if (++Index>=UE_ARRAY_COUNT(Runs))
         {
-            Csv->Close();
+            if (!Csv->Close()) ++Errors;
             Csv.Reset();
             UE_LOG(LogTemp,Display,TEXT("TOUR GROUND %s frames=%d errors=%d"),Errors?TEXT("FAIL"):TEXT("PASS"),Frame,Errors);
             FPlatformMisc::RequestExitWithStatus(false,Errors?1:0);
@@ -166,9 +248,12 @@ void FTourGroundCheck::Measure(UWorld* World,ELevelTick,float)
             Hub.Z,Radius,Gap,int32(Wheel->CastShadow),Depth);
         FTCHARToUTF8 Bytes(*Row);
         Csv->Serialize((void*)Bytes.Get(),Bytes.Length());
+        const double PoseTravel=Hub.Z-Car.GetActorTransform().TransformPosition(Car.Body->Layout().Hub(I)).Z;
         if ((W.Ground!=-999 && FMath::Abs(W.Visible-W.Ground)>.05) ||
+            FMath::Abs(W.Travel)>12.001 || FMath::Abs(PoseTravel)>12.1 ||
+            (!R.Drop && (W.Ground==-999 || FMath::Abs(Gap)>.3)) ||
             (Seconds>1.25 && !R.Kph && (FMath::Abs(Gap)>.3 || W.Load<1000)) ||
-            (R.Drop && Seconds<.2 && (W.Ground!=-999 || W.Load!=0 || Gap<10))) ++Errors;
+            (R.Drop && Seconds<.2 && (W.Ground!=-999 || W.Load!=0 || Gap<10 || PoseTravel> -11.9))) ++Errors;
     }
 }
 #endif

@@ -1481,10 +1481,9 @@ void ATourCarBody::BeginPlay()
 	SetWheelSpinSpeed(0.f);
 }
 
-void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,float VerticalOffsetCm)
+void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,const FVector& Pos)
 {
 	if (Index<0 || Index>=4) return;
-	const FVector Pos = Layout().Hub(Index)+FVector::UpVector*VerticalOffsetCm;
 	const FQuat WheelRot = FRotator(-SpinDegrees,SteerDegrees,0).Quaternion();
 	const FQuat CaliperRot = FRotator(0.,SteerDegrees,0.).Quaternion();
 	if (bUsingStaticMeshes)

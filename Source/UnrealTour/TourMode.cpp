@@ -1,4 +1,5 @@
 #include "TourMode.h"
+#include "Audio/TourAudioComponent.h"
 #include "Rendering/TourLookDev.h"
 #include "Track/TourTrack.h"
 #include "Track/CircuitLayout.h"
@@ -132,6 +133,13 @@ void ATourDriver::BeginPlay()
     bPhoto=FParse::Param(FCommandLine::Get(),TEXT("TourPhoto"));
     UE_LOG(LogTemp,Display,TEXT("TOUR circuit %.2f m, %d stations"),Route.Length/100.,Samples.Num());
     bTest=FParse::Param(FCommandLine::Get(),TEXT("TourSmoke"));
+    if (!bPhoto && GetWorld()->GetAudioDeviceRaw() && !FParse::Param(FCommandLine::Get(),TEXT("NoTourAudio")))
+    {
+        DriveSound=NewObject<UTourAudioComponent>(this);
+        DriveSound->SetupAttachment(Chassis);
+        DriveSound->RegisterComponent();
+        DriveSound->Start();
+    }
     if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game && !(bTest || bProbe || bLapTest || bPhoto))
     {
         FParse::Value(FCommandLine::Get(),TEXT("TourAILaps="),AutoLapGoal);
@@ -171,6 +179,7 @@ void ATourDriver::ReturnToGrid()
     Lap.ResetRun();
     Chase.Reset();
     Instruments.ResetRun();
+    if (DriveSound) DriveSound->ResetDrive();
     if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector,FRotator::ZeroRotator);
 }
 
@@ -468,6 +477,7 @@ void ATourDriver::Tick(float Dt)
     int32 Contacts=0;
     double MaxSlip=0;
     double Kerb=0.;
+    TourSound::FFrame Sound;
     float Travel[4]={};
     Body->SetBrakeIntensity(BrakeInput);
     double TotalSpinRate=0.;
@@ -497,11 +507,15 @@ void ATourDriver::Tick(float Dt)
             const bool OnAsphalt=Patch.Distance <= TourCircuit::FLayout::Width(Patch.Edge);
             const FVector2D Force=TourDrive::ContactForce(Load,Power-Retard,Slip,OnAsphalt);
             Instruments.Tires[I].Update(Dt,Load/Static,Force.Size()/FMath::Max(1.,Load*(OnAsphalt?1.34:.61)),Slip);
+            double WheelKerb=0.;
             if (!OnAsphalt)
             {
                 const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Contact)-Patch.Point);
-                Kerb=FMath::Max(Kerb,FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge)));
+                WheelKerb=FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge));
+                Kerb=FMath::Max(Kerb,WheelKerb);
             }
+            if (DriveSound) Sound.Road.AddWheel(Load/Static,Slip,Brake,
+                Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge),WheelKerb);
             Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
             const double SpinRate=SpeedX*100./Layout.Radius;
             TotalSpinRate+=FMath::Abs(SpinRate);
@@ -538,6 +552,17 @@ void ATourDriver::Tick(float Dt)
         Instruments.LongitudinalG=Chase.LongitudinalG;
         Instruments.LateralG=Chase.LateralG;
         Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
+        if (DriveSound)
+        {
+            Sound.SpeedKph=Speed;
+            Sound.Gear=Instruments.Gear;
+            Sound.Rpm=Instruments.Rpm;
+            Sound.Throttle=ThrottleInput;
+            Sound.ForwardG=Instruments.LongitudinalG;
+            Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
+            Sound.Far=bInspect || Chase.View==FTourChaseCamera::EView::Far;
+            DriveSound->Publish(Sound);
+        }
         Instruments.UpdateSplit(Lap,Route.Length);
         Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0,0,Chase.BodyHeave),Chase.BodyLean);
     }

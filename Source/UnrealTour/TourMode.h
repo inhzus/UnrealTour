@@ -11,6 +11,7 @@
 class ATourCarBody;
 class UBoxComponent;
 class UCameraComponent;
+class UTourAudioComponent;
 
 UCLASS()
 class ATourMode : public AGameModeBase
@@ -49,6 +50,7 @@ public:
 private:
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
+    UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
     FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;

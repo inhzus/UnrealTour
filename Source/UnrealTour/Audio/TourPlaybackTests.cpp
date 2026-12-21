@@ -9,6 +9,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
 #include "Misc/AutomationTest.h"
+#include "UnrealClient.h"
 
 namespace
 {
@@ -50,29 +51,40 @@ public:
         // on the next tick so the normal WasInputKeyJustPressed path runs.
         if (Pending.IsValid()) { Key(Pending,false); Pending=EKeys::Invalid; }
         const bool Manual=Driver->IsManualDrive();
+        const bool Runway=Manual && Driver->bStraight && Driver->bUltra;
         if (Stage==0)
         {
             Start=World->GetTimeSeconds();
-            Name=Manual ? TEXT("SU7-Manual") : TEXT("SU7-AutoDrive");
-            UAudioMixerBlueprintLibrary::StartRecordingOutput(Driver,9.f);
+            Name=Runway ? TEXT("SU7-Ultra") : Manual ? TEXT("SU7-Manual") : TEXT("SU7-AutoDrive");
+            UAudioMixerBlueprintLibrary::StartRecordingOutput(Driver,Runway ? 23.f : 9.f);
             ++Stage;
         }
         const double Time=World->GetTimeSeconds()-Start;
         if (Time<Stage) return false;
         UE_LOG(LogTemp,Display,TEXT("TOUR AUDIO %s t=%.2f speed=%.1f gear=%d rpm=%.0f"),*Name,
             Time,Driver->Speed,Driver->Instruments.Gear,Driver->Instruments.Rpm);
-        switch (Stage++)
+        if (FParse::Param(FCommandLine::Get(),TEXT("TourLookShots")) && FApp::CanEverRender() &&
+            (Stage==2 || Stage==4 || Stage==6 || Stage==17 || Stage==20))
+            FScreenshotRequest::RequestScreenshot(false);
+        const int32 Second=Stage++;
+        const int32 BrakeAt=Runway ? 19 : 5;
+        if (Second==1 && Manual) Key(EKeys::W,true);
+        if (Second==2 || Second==4 || Second==6)
         {
-            case 1: if (Manual) Key(EKeys::W,true); break;
-            case 2: case 4: case 6:
-                Pending=EKeys::V;
-                Key(Pending,true);
-                break;
-            case 5:
+            Pending=EKeys::V;
+            Key(Pending,true);
+        }
+        if (Runway && Second==18)
+            Test->TestTrue(TEXT("Full throttle reaches seventh on the runway"),
+                Driver->Speed>350. && Driver->Instruments.Gear==7 &&
+                Driver->Instruments.Rpm>7800. && Driver->Instruments.Rpm<=FTourTelemetry::Redline);
+        switch (Second-BrakeAt)
+        {
+            case 0:
                 Test->TestTrue(TEXT("Driving under load"),Driver->Speed>1.);
                 if (Manual) { Key(EKeys::W,false); Key(EKeys::S,true); }
                 break;
-            case 7:
+            case 2:
                 if (Manual)
                 {
                     Key(EKeys::S,false);
@@ -80,11 +92,11 @@ public:
                     Key(Pending,true);
                 }
                 break;
-            case 8:
+            case 3:
                 if (Manual) Test->TestTrue(TEXT("Neutral after reset"),Driver->Speed<1. && Driver->Instruments.Gear==0);
                 UAudioMixerBlueprintLibrary::StopRecordingOutput(Driver,EAudioRecordingExportType::WavFile,Name,TEXT(""));
                 break;
-            case 9: return true; // Allow the asynchronous WAV writer to finish.
+            case 4: return true; // Allow the asynchronous WAV writer to finish.
         }
         return false;
     }

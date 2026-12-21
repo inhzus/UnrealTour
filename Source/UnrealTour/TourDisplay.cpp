@@ -92,8 +92,8 @@ namespace
 {
     const FName ExitButton(TEXT("ExitAutoDrive"));
     const FLinearColor White(.98f,.99f,1), Mist(.74f,.83f,.92f);
-    const FLinearColor Shadow(.002f,.006f,.012f,.76f), Line(1,1,1,.32f);
-    const FLinearColor Mint(.12f,1.f,.63f), Red(1.f,.045f,.03f), Amber(1.f,.48f,.055f);
+    const FLinearColor HudShadow(.002f,.006f,.012f,.76f), HudLine(1,1,1,.32f);
+    const FLinearColor Mint(.12f,1.f,.63f), HudRed(1.f,.045f,.03f), Amber(1.f,.48f,.055f);
     const FLinearColor Ice(.19f,.79f,1.f);
 
     FString ClockText(double Seconds)
@@ -156,8 +156,8 @@ namespace
                 Strip(-Radius+.5,Radius-.5,Track,Track);
                 for (int Side : {-1,1})
                 {
-                    Strip(Side*(Radius-.5),Side*(Radius+.5),Track,Shadow);
-                    Strip(Side*(Radius+.5),Side*(Radius+2.),Shadow,FLinearColor::Transparent);
+                    Strip(Side*(Radius-.5),Side*(Radius+.5),Track,HudShadow);
+                    Strip(Side*(Radius+.5),Side*(Radius+2.),HudShadow,FLinearColor::Transparent);
                 }
                 A=B;
                 U=V;
@@ -173,13 +173,13 @@ namespace
             const FVector2D Along(U.Y,-U.X);
             for (int Side : {-1,1})
                 Band(A-U*7.*S+Along*(Side*2.5*S),A-U*7.*S,A+U*7.*S,A+U*7.*S+Along*(Side*2.5*S),
-                    Side<0 ? Shadow : White, Side<0 ? Shadow : White);
+                    Side<0 ? HudShadow : White, Side<0 ? HudShadow : White);
             const FVector2D P=Screen(FVector2D(Car.GetActorLocation()));
             const FVector2D D=FVector2D(Car.GetActorForwardVector()).GetSafeNormal();
             const FVector2D L(-D.Y,D.X);
             for (int Pass=0; Pass<2; ++Pass)
             {
-                const FLinearColor Ink=Pass ? Red : Shadow;
+                const FLinearColor Ink=Pass ? HudRed : HudShadow;
                 const double R=(Pass ? 1. : 1.3)*S;
                 for (int Side : {-1,1})
                     Triangle(P+D*12.*R,P-D*8.*R+L*(Side*8.*R),P-D*4.*R,Ink,Ink,Ink);
@@ -218,13 +218,13 @@ void ATourDisplay::DrawHUD()
             FStringView(Str),Font,Ink);
         Text.bCentreX=Text.bCentreY=true;
         Text.Scale.Y=1.f/Stretch;
-        Text.EnableShadow(Shadow,FVector2D(0,FMath::Max(1.f,S)));
+        Text.EnableShadow(HudShadow,FVector2D(0,FMath::Max(1.f,S)));
         Canvas->DrawItem(Text);
     };
     FOverlay Overlay;
     const double Width=Canvas->SizeX, Height=Canvas->SizeY;
-    Overlay.Band({0,0},{Width,0},{Width,190*S},{0,190*S},Shadow,FLinearColor::Transparent);
-    Overlay.Band({0,Height-164*S},{Width,Height-164*S},{Width,Height},{0,Height},FLinearColor::Transparent,Shadow);
+    Overlay.Band({0,0},{Width,0},{Width,190*S},{0,190*S},HudShadow,FLinearColor::Transparent);
+    Overlay.Band({0,Height-164*S},{Width,Height-164*S},{Width,Height},{0,Height},FLinearColor::Transparent,HudShadow);
     if (!Car->bStraight) Overlay.DrawMap(*Car,S,{(W-170)*S,105*S});
     Canvas->DrawItem(Overlay.Mesh);
 
@@ -242,7 +242,7 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("Silverstone Circuit 2024 layout  /  Dave Love SketchFab"),X,H-143,11,White);
         Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X,H-126,10,Mist,TEXT("Regular"));
         Label(TEXT("Resampled road, flat terrain, new materials and trees"),X,H-110,10,Mist,TEXT("Regular"));
-        Rect(Left+16,H-97,PanelWidth-32,1,Line);
+        Rect(Left+16,H-97,PanelWidth-32,1,HudLine);
         Label(TEXT("Xiaomi SU7  /  Mona x Supercars  /  Inferred source"),X,H-82,11,White);
         Label(TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9"),X,H-65,10,Mist,TEXT("Regular"));
         Label(TEXT("SU7 Max with added wing, calipers, yellow paint and stripes"),X,H-48,10,Mist,TEXT("Regular"));
@@ -253,7 +253,7 @@ void ATourDisplay::DrawHUD()
     Label(TEXT("1"),61,55,35,White,TEXT("BoldItalic"));
     Label(TEXT("POSITION"),122,42,10,Mist);
     Label(TEXT("/  1"),109,65,17,White,TEXT("Regular"));
-    Rect(170,34,1,42,Line);
+    Rect(170,34,1,42,HudLine);
     Label(TEXT("LAP"),202,42,10,Mist);
     Label(FString::FromInt(Lap.Count+1),202,66,19,White,TEXT("BoldItalic"));
     Rect(36,87,192,24,FLinearColor(.01f,.02f,.035f,.5f));
@@ -266,14 +266,14 @@ void ATourDisplay::DrawHUD()
         float X=0,Y=0;
         const bool Hover=PlayerOwner->GetMousePosition(X,Y) && GetHitBoxAtCoordinates({X,Y},true);
         Rect(36,120,192,38,Hover ? FLinearColor(.8f,.04f,.02f,.85f) : FLinearColor(.012f,.016f,.023f,.64f));
-        Rect(36,120,3,38,Red);
+        Rect(36,120,3,38,HudRed);
         Label(TEXT("EXIT"),98,139,14,White);
         Label(TEXT("[ Esc ]"),166,139,12,Mist);
     }
 
     // Running time and best-lap reference, with a signed live sector comparison.
     Label(ClockText(Lap.Elapsed),Mid,51,27,Lap.bValid ? White : Amber,TEXT("Regular"),1.14f);
-    Rect(Mid-155,76,310,1,Line);
+    Rect(Mid-155,76,310,1,HudLine);
     Rect(Mid-155,76,310*Lap.Previous/Car->Route.Length,2,Lap.bValid ? Ice : Amber);
     Label(TEXT("LAST"),Mid-132,93,10,Mist);
     Label(Lap.Last>0 ? ClockText(Lap.Last) : TEXT("-:--.---"),Mid-58,93,13,White);
@@ -287,7 +287,7 @@ void ATourDisplay::DrawHUD()
         Rect(Mid-61,109,122,26,FLinearColor(.005f,.012f,.024f,.5f));
         Label(FString::Printf(TEXT("S%d"),Data.Sector),Mid-40,122,12,Mist);
         Label(Data.Delta ? FString::Printf(TEXT("%+.3f"),Delta) : TEXT("--.---"),Mid+15,122,14,
-            !Data.Delta ? Mist : Delta<=0 ? Mint : Red);
+            !Data.Delta ? Mist : Delta<=0 ? Mint : HudRed);
     }
 
     const float Y=H-75;
@@ -301,41 +301,41 @@ void ATourDisplay::DrawHUD()
     for (int32 I=0; I<40; ++I)
     {
         const float X=Mid-140+7*I;
-        const FLinearColor Ink=Flash || I>=37 ? Red : I>=31 ? Amber : White;
+        const FLinearColor Ink=Flash || I>=37 ? HudRed : I>=31 ? Amber : White;
         Rect(X,Y-50,6,7,I<Rev*40 || Flash ? Ink : FLinearColor(1,1,1,.2f));
     }
     Label(FString::FromInt(FMath::RoundToInt(Car->Speed)),Mid-44,Y-4,45,White,TEXT("Regular"),1.16f);
     Label(TEXT("KM/H"),Mid-44,Y+33,11,Mist);
-    Rect(Mid+30,Y-26,1,62,Line);
+    Rect(Mid+30,Y-26,1,62,HudLine);
     const FString Gear=Data.Gear<0 ? TEXT("R") : Data.Gear==0 ? TEXT("N") :
         Car->bUltra ? FString::Printf(TEXT("D%d"),Data.Gear) : FString::FromInt(Data.Gear);
-    Label(Gear,Mid+83,Y-4,Car->bUltra ? 39 : 47,Flash ? Red : White,TEXT("BoldItalic"),1.12f);
+    Label(Gear,Mid+83,Y-4,Car->bUltra ? 39 : 47,Flash ? HudRed : White,TEXT("BoldItalic"),1.12f);
     Label(Car->bUltra ? FString::Printf(TEXT("%+.0f kW"),Car->Powertrain.DCWatts*.001) : FString(TEXT("GEAR")),Mid+83,Y+33,11,Mist);
     auto Pedal=[&](float X,float Amount,FLinearColor Ink,const TCHAR* Name)
     {
-        Rect(X-8,Y-50,16,78,Line);
-        Rect(X-6,Y-48,12,74,Shadow);
+        Rect(X-8,Y-50,16,78,HudLine);
+        Rect(X-6,Y-48,12,74,HudShadow);
         Rect(X-6,Y+26-74*Amount,12,74*Amount,Ink);
-        for (int I=1; I<5; ++I) Rect(X-6,Y+26-14.8f*I,12,1,Line);
+        for (int I=1; I<5; ++I) Rect(X-6,Y+26-14.8f*I,12,1,HudLine);
         Label(Name,X,Y+43,10,Amount>.01f ? Ink : Mist);
     };
-    Pedal(Mid-174,Car->BrakeInput,Red,TEXT("BRK"));
+    Pedal(Mid-174,Car->BrakeInput,HudRed,TEXT("BRK"));
     Pedal(Mid+174,Car->ThrottleInput,Ice,TEXT("THR"));
 
     // FL / FR / RL / RR. Fill shows vertical load, hue tracks scrub.
     const float Tires=Mid-272;
-    Rect(Tires-19,Y-23,38,2,Line);
-    Rect(Tires-19,Y+12,38,2,Line);
-    Rect(Tires-1,Y-23,2,36,Line);
+    Rect(Tires-19,Y-23,38,2,HudLine);
+    Rect(Tires-19,Y+12,38,2,HudLine);
+    Rect(Tires-1,Y-23,2,36,HudLine);
     for (int32 I=0; I<4; ++I)
     {
         const auto& Tire=Data.Tires[I];
         const float X=Tires+(I%2 ? 19 : -19), Top=Y+(I<2 ? -35 : 0);
         const float Fill=22*FMath::Clamp(Tire.Load*.72,0.,1.);
         const FLinearColor Ink=Tire.Heat<.55 ? FMath::Lerp(Ice,White,Tire.Heat/.55)
-            : FMath::Lerp(White,Red,(Tire.Heat-.55)/.45);
-        Rect(X-7,Top,14,26,Line);
-        Rect(X-5,Top+2,10,22,Shadow);
+            : FMath::Lerp(White,HudRed,(Tire.Heat-.55)/.45);
+        Rect(X-7,Top,14,26,HudLine);
+        Rect(X-5,Top+2,10,22,HudShadow);
         Rect(X-5,Top+24-Fill,10,Fill,Ink);
     }
     Label(TEXT("TIRES"),Tires,Y+43,10,Mist);
@@ -363,8 +363,8 @@ void ATourDisplay::DrawHUD()
 
     const float Meter=Mid+290;
     Label(FString::Printf(TEXT("%.2f G"),FMath::Abs(Data.LateralG)),Meter,Y-24,17,White,TEXT("Regular"));
-    Rect(Meter-60,Y+6,120,2,Line);
-    for (int I=-2; I<=2; ++I) Rect(Meter+I*30-1,Y+3,2,8,Line);
+    Rect(Meter-60,Y+6,120,2,HudLine);
+    for (int I=-2; I<=2; ++I) Rect(Meter+I*30-1,Y+3,2,8,HudLine);
     const double Side=Data.LateralG*40.;
     Rect(Meter+FMath::Min(0.,Side),Y+5,FMath::Abs(Side),4,Ice);
     Rect(Meter+Car->SteeringInput*60-2,Y-1,4,16,White);

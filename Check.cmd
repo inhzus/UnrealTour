@@ -10,8 +10,8 @@ if errorlevel 1 exit /b 1
 if not exist "%~dp0Binaries\Win64\UnrealEditor-UnrealTour.dll" exit /b 1
 "%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%~dp0Saved\Logs\Automated.log"
 if errorlevel 1 exit /b 1
-for %%T in (Drive.GripAndTiming Track.Circuit Vehicle.Geometry) do (
-  findstr /i /c:"Test Completed. Result={Success}" "%~dp0Saved\Logs\Automated.log" | findstr /i /c:"UnrealTour.%%T" >nul
+for %%T in (Audio.Drive Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.Manual Drive.ProductionUltra Drive.RacingPlan Track.Circuit Vehicle.Geometry) do (
+  findstr /i /c:"Test Completed. Result={Success}" "%~dp0Saved\Logs\Automated.log" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
   if errorlevel 1 exit /b 1
 )
 "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\Smoke.log"
@@ -25,4 +25,9 @@ for %%T in (Probe LapTest) do (
 findstr /c:"TOUR PROBE PASS" "%~dp0Saved\Logs\Probe.log"
 if errorlevel 1 exit /b 1
 findstr /c:"TOUR LAP PASS" "%~dp0Saved\Logs\LapTest.log"
+if errorlevel 1 exit /b 1
+rem Check the transition into a flying lap with the same racing driver as DriveAI.cmd.
+"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="%~dp0Saved\Logs\AutoDrive.log"
+if errorlevel 1 exit /b 1
+findstr /c:"TOUR AI PASS laps=2 " "%~dp0Saved\Logs\AutoDrive.log"
 exit /b %errorlevel%

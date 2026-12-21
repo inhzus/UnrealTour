@@ -7,6 +7,7 @@ UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. The [SU7 Max m
 - Windows 10/11
 - Unreal Engine 5.9 (defaults to `C:\Program Files\Epic Games\UE_5.9`; set `UE_ROOT` for a custom installation)
 - Visual Studio 2022 with C++ desktop build tools
+- Git LFS for the processed vehicle, materials and Silverstone venue. Run `git lfs pull` if a fresh checkout contains pointer files. Gameplay needs no source archives, Blender installation or pre-existing `Saved` files. See the [model credits](CREDITS.md).
 
 Close any running UnrealTour game or editor before rebuilding. The car and circuit are spawned at runtime, so press **Play** if you open `UnrealTour.uproject` in the editor directly.
 
@@ -145,7 +146,7 @@ Every CLI run requires a fresh output directory and refuses to overwrite an exis
 Run these from the repository root in PowerShell or `cmd.exe` (using `-ExistingBuild` after running `Build.cmd` once):
 
 ```powershell
-# 1. Core build + Unreal Editor automation tests + Smoke, Probe, and LapTest (headless)
+# 1. Core build, editor tests, Smoke, Probe, LapTest and two racing laps (headless)
 .\Check.cmd
 .\Check.cmd -ExistingBuild
 
@@ -207,7 +208,8 @@ Each test exits `0` and logs `TOUR VERIFY <TestName> PASS` along with `LogExit: 
 ## Development
 
 - **Progress.cmd** refreshes local worktree changes, the most recent commit and build timestamps. Press `Q` to close. It reads disk state, so it cannot tell whether an agent is thinking.
-- **Check.cmd** compiles, runs the three `EditorContext` UnrealTour automation tests (`Drive.GripAndTiming`, `Track.Circuit`, `Vehicle.Geometry`), and runs unattended headless `-TourSmoke`, `-TourProbe`, and `-TourLapTest` checks. Inspect `Saved\Logs\Automated.log`, `Smoke.log`, `Probe.log`, and `LapTest.log` for details.
+- **Check.cmd** compiles and checks ten editor tests covering sound, cameras, instruments, controls, power, racing, track and vehicle geometry. It then runs headless smoke, lane change, LapTest and two consecutive racing laps. Inspect `Automated.log`, `Smoke.log`, `Probe.log`, `LapTest.log` and `AutoDrive.log` in `Saved\Logs`.
+- **Physics references** include the [original prototype review](Docs/VehiclePhysics.md), [SU7 Ultra plan](Docs/VehiclePhysicsPlan.md), [shaft calibration](Docs/UltraCalibration.md) and [combined contact and steering results](Docs/ContactAndCornering.md).
 - **Tools/CreateSurfaces.py** regenerates the shared materials via the Unreal Python commandlet. The generated assets are tracked with Git LFS.
 - **Source layout**: Car and track geometry live in `Source/UnrealTour/Vehicle` and `Source/UnrealTour/Track`. `TourMode.cpp` owns the single-player session, camera, chassis forces, manual/AI controls, and exit handling; `TourDisplay.cpp` draws the HUD and clickable AI `EXIT` hitbox; `TourRecording.cpp` writes `telemetry.csv` and station screenshots; `TourAutoDriveTests.cpp` contains the isolated offscreen `ClientContext` exit and manual-startup tests; `TourDrive.h` contains grip and timing math.
 

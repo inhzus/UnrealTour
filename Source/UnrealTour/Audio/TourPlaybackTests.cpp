@@ -52,11 +52,14 @@ public:
         if (Pending.IsValid()) { Key(Pending,false); Pending=EKeys::Invalid; }
         const bool Manual=Driver->IsManualDrive();
         const bool Runway=Manual && Driver->bStraight && Driver->bUltra;
+        // The calibrated high-RPM envelope reaches 350 after about 23 s
+        // under power. Leave enough room for the plateau and a reset.
+        const int32 BrakeAt=Runway ? 33 : 5;
         if (Stage==0)
         {
             Start=World->GetTimeSeconds();
             Name=Runway ? TEXT("SU7-Ultra") : Manual ? TEXT("SU7-Manual") : TEXT("SU7-AutoDrive");
-            UAudioMixerBlueprintLibrary::StartRecordingOutput(Driver,Runway ? 23.f : 9.f);
+            UAudioMixerBlueprintLibrary::StartRecordingOutput(Driver,BrakeAt+4.f);
             ++Stage;
         }
         const double Time=World->GetTimeSeconds()-Start;
@@ -64,17 +67,16 @@ public:
         UE_LOG(LogTemp,Display,TEXT("TOUR AUDIO %s t=%.2f speed=%.1f gear=%d rpm=%.0f"),*Name,
             Time,Driver->Speed,Driver->Instruments.Gear,Driver->Instruments.Rpm);
         if (FParse::Param(FCommandLine::Get(),TEXT("TourLookShots")) && FApp::CanEverRender() &&
-            (Stage==2 || Stage==4 || Stage==6 || Stage==17 || Stage==20))
+            (Stage==2 || Stage==4 || Stage==6 || Stage==BrakeAt-1 || Stage==BrakeAt+1))
             FScreenshotRequest::RequestScreenshot(false);
         const int32 Second=Stage++;
-        const int32 BrakeAt=Runway ? 19 : 5;
         if (Second==1 && Manual) Key(EKeys::W,true);
         if (Second==2 || Second==4 || Second==6)
         {
             Pending=EKeys::V;
             Key(Pending,true);
         }
-        if (Runway && Second==18)
+        if (Runway && Second==BrakeAt-1)
             Test->TestTrue(TEXT("Full throttle reaches seventh on the runway"),
                 Driver->Speed>350. && Driver->Instruments.Gear==7 &&
                 Driver->Instruments.Rpm>7800. && Driver->Instruments.Rpm<=FTourTelemetry::Redline);

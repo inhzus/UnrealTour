@@ -42,7 +42,9 @@ Third-party reference photos are intentionally excluded from git. Supply local p
 
 ## Current body
 
-The refined shell uses a tapered rear loft, a slimmer window surround, recessed fender vents, lower side channels and an electric rear diffuser. It keeps the wheel and brake pivots and the seven-piece fixed wing. To check the imported result in the game, use the README photo command with `-TourSide -TourDetails`. Review both profiles, the straight rear shot and the low view of the reflected tail.
+The refined shell uses a continuous fastback arc, a longer nose, a scalloped waist, recessed fender vents, lower side channels and an electric rear diffuser. It keeps the wheel and brake pivots and the seven-piece fixed wing. To check the imported result in the game, use the README photo command with `-TourSide -TourDetails`. Review both profiles, the straight rear shot and the low road view.
+
+The Blender checker measures 4.573 m overall length, 1.281 m roof height and a 2.700 m wheelbase. Side glazing spans 81.1% of the wheelbase. The 680 mm tires occupy 25.2% of the wheelbase and retain the suspension model's 340 mm radius. The production SU7 Ultra's nominal 265/35 R21 front and 305/30 R21 rear diameters are 718.9 mm and 716.4 mm on a 3000 mm wheelbase, about 24% ([MIIT filing coverage](https://carnewschina.com/2024/11/08/xiaomi-su7-ultra-declared-by-chinese-miit-powered-by-three-electric-motors/)).
 
 ## Historical export checks before the tapered rear and inset vents
 - **GLB / FBX preview exports:** Verified via clean factory-startup re-import in Blender 5.3 to preserve all 979 objects, all 8 pivots (`Wheel FL/FR/RL/RR | Pivot` with 177 children each, `Brake FL/FR/RL/RR | Pivot` with 3 children each), all 7 wing meshes (`Carbon`/`Smoked`), and multi-material paint/glazing groups (`Fastback | canopy and shoulders` with `Paint`, `Smoked`, `Glass`).

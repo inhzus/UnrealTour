@@ -185,6 +185,7 @@ void ATourDriver::Tick(float Dt)
     if (!bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
     if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
+    const bool bReference=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourReference"));
     if (bPhoto)
     {
         if (Time>2 && PhotoStage==0) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
@@ -213,9 +214,11 @@ void ATourDriver::Tick(float Dt)
             if (bProfiles)
             {
                 Azimuth=90;
-                Camera->SetFieldOfView(37.f);
-                Distance=980;
-                Elevation=3;
+                // Reconstruct the side views from projected hub spacing and
+                // overhang. The showroom shot uses a wider lens than the left.
+                Camera->SetFieldOfView(bReference ? 25.3f : 37.f);
+                Distance=bReference ? 1150 : 980;
+                Elevation=bReference ? .3f : 3.f;
             }
             else
             {
@@ -235,6 +238,12 @@ void ATourDriver::Tick(float Dt)
             ++PhotoStage;
             SetActorRotation(GetActorRotation()+FRotator(0,180,0),ETeleportType::TeleportPhysics);
             Azimuth=-90;
+            if (bReference)
+            {
+                Camera->SetFieldOfView(57.8f);
+                Distance=560;
+                Elevation=.4f;
+            }
         }
         if (Time>10 && PhotoStage==8) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
         if (Time>11 && PhotoStage==9)
@@ -246,14 +255,16 @@ void ATourDriver::Tick(float Dt)
             }
             ++PhotoStage;
             Azimuth=0;
-            Elevation=3;
-            Distance=810;
+            Camera->SetFieldOfView(bReference ? 19.6f : 37.f);
+            Elevation=bReference ? 1.1f : 3.f;
+            Distance=bReference ? 1040 : 810;
         }
         if (Time>12 && PhotoStage==10) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
         if (Time>13 && PhotoStage==11)
         {
             ++PhotoStage;
-            // Return to the centre of the polished strip on the grid straight.
+            // Inspect dry road roughness almost parallel to the grid.
+            Elevation=3;
             const FVector2D Mark=Route.At(7600.);
             SetActorLocationAndRotation(FVector(Mark,51.),FRotator::ZeroRotator,
                 false,nullptr,ETeleportType::TeleportPhysics);
@@ -424,7 +435,7 @@ void ATourDriver::Tick(float Dt)
         const double Lift=Chase.BodyHeave+Chase.BodyLean.RotateVector(Axles[I]).Z;
         Body->SetWheelPose(I,I<2?Steer:0.f,Spin[I],Travel[I]-Lift);
     }
-    if (bInspect)
+    if (bInspect && !bPhoto)
     {
         Azimuth+=Dt*100*(Stick(Axis(EKeys::Gamepad_RightX))+Down(EKeys::Right)-Down(EKeys::Left));
         Elevation=FMath::Clamp(Elevation+Dt*48*(Stick(Axis(EKeys::Gamepad_RightY))+Down(EKeys::Up)-Down(EKeys::Down)),3.f,78.f);
@@ -433,8 +444,15 @@ void ATourDriver::Tick(float Dt)
     if (bPhoto || bInspect)
     {
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
-        const double TargetZ=bPhoto && PhotoStage>=12 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
-        Camera->SetWorldLocationAndRotation(Position+FVector(0,0,TargetZ)-Aim.Vector()*Distance,Aim);
+        double TargetZ=bPhoto && PhotoStage>=12 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
+        double TargetX=0.;
+        if (bReference && PhotoStage>=6 && PhotoStage<12)
+        {
+            TargetZ=PhotoStage<8 ? 21. : PhotoStage<10 ? 36. : 9.;
+            if (PhotoStage<10) TargetX=PhotoStage<8 ? -4. : 5.;
+        }
+        const FVector Focus=Position+Forward*TargetX+FVector(0,0,TargetZ);
+        Camera->SetWorldLocationAndRotation(Focus-Aim.Vector()*Distance,Aim);
     }
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)

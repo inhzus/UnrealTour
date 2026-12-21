@@ -252,29 +252,31 @@ def rebuild_sable_refined() -> None:
     Z_ROCKER = -35.8
     ARCH_R = 37.6
 
+    # Fit the roof and sill to the wheelbase-normalised side views. The peak
+    # sits just behind the B pillar. The glass falls right to the wing mounts.
     station = spline([
-        (-218.0, 31.5, 31.2, 30.2, 86.5, 51.0, 71.0),
-        (-213.0, 39.2, 38.0, 37.2, 89.0, 51.5, 72.0),
-        (-202.0, 42.2, 40.0, 40.2, 93.2, 53.0, 74.5),
-        (-184.0, 45.8, 41.0, 43.0, 97.2, 54.0, 76.5),
-        (-160.0, 54.8, 41.6, 45.3, 100.8, 55.0, 78.0),
-        (-135.0, 66.6, 42.0, 45.7, 101.5, 56.0, 79.5),
-        (-108.0, 75.8, 41.4, 42.5, 99.0, 57.5, 81.0),
-        (-80.0,  81.5, 40.0, 40.6, 97.2, 58.8, 82.0),
-        (-52.0,  84.9, 38.5, 38.8, 96.0, 59.5, 82.5),
-        (-24.0,  85.8, 37.5, 37.8, 95.5, 59.8, 82.5),
-        (4.0,    84.4, 36.8, 37.0, 95.5, 59.5, 82.5),
-        (28.0,   75.2, 36.0, 36.4, 96.0, 59.0, 81.5),
-        (52.0,   60.4, 35.2, 35.8, 97.0, 58.5, 79.5),
-        (76.0,   45.8, 34.4, 35.4, 98.2, 57.5, 77.5),
-        (98.0,   38.2, 32.8, 35.2, 99.2, 56.5, 75.5),
-        (120.0,  35.6, 31.2, 35.2, 100.0, 55.5, 74.0),
-        (144.0,  34.0, 29.2, 34.6, 100.0, 54.8, 73.0),
-        (168.0,  27.4, 24.5, 29.8, 98.8, 54.0, 72.0),
-        (190.0,  18.0, 17.8, 21.8, 97.2, 53.2, 71.2),
-        (206.0,   9.8, 11.2, 13.8, 95.6, 52.6, 70.6),
-        (217.5,   2.0,  4.4,  6.2, 94.4, 52.2, 70.2),
-        (222.5,  -5.5, -3.2, -2.0, 93.4, 52.0, 70.0),
+        (-218.0, 30.0, 29.2, 28.2, 84.0, 51.0, 71.0),
+        (-213.0, 36.0, 36.0, 35.0, 87.5, 51.5, 72.0),
+        (-202.0, 39.4, 37.0, 38.2, 91.2, 53.0, 74.5),
+        (-184.0, 44.0, 38.4, 41.0, 95.5, 54.0, 76.5),
+        (-160.0, 52.5, 39.0, 42.6, 99.6, 55.0, 78.0),
+        (-135.0, 61.7, 38.4, 43.2, 101.4, 56.0, 79.5),
+        (-108.0, 69.2, 36.8, 39.3, 99.0, 57.5, 81.0),
+        (-80.0,  74.5, 35.2, 36.0, 95.7, 58.8, 81.5),
+        (-52.0,  77.6, 33.6, 33.1, 93.6, 59.5, 81.5),
+        (-24.0,  78.1, 32.9, 31.7, 93.0, 59.8, 81.5),
+        (4.0,    74.1, 32.4, 31.2, 93.3, 59.5, 81.5),
+        (28.0,   65.2, 32.0, 31.1, 93.9, 59.0, 81.0),
+        (52.0,   53.2, 31.4, 31.3, 94.8, 58.5, 80.0),
+        (76.0,   40.8, 30.4, 31.5, 96.0, 57.5, 79.5),
+        (98.0,   34.2, 29.2, 31.6, 97.8, 56.5, 76.5),
+        (120.0,  32.0, 28.6, 31.6, 99.2, 55.5, 74.0),
+        (144.0,  29.5, 26.2, 31.0, 99.5, 54.8, 73.0),
+        (168.0,  24.1, 22.5, 27.2, 98.0, 54.0, 72.0),
+        (190.0,  16.8, 16.5, 20.2, 95.6, 53.2, 71.2),
+        (206.0,   9.8, 10.2, 13.8, 93.1, 52.6, 70.6),
+        (217.5,   2.0,  4.4,  6.2, 91.4, 52.2, 70.2),
+        (222.5,  -5.5, -3.2, -2.0, 90.4, 52.0, 70.0),
     ])
 
     def ease(v):
@@ -284,10 +286,9 @@ def rebuild_sable_refined() -> None:
     @lru_cache(None)
     def rails(x):
         h, b, f, w, u, l = station(x)
-        h -= 4.4 * ease((h - 44.0) / 35.0)
         # Pull in the cant rails and roll the shoulder over the back wheel.
-        u += 1.25 * ease((h - 43.0) / 28.0)
-        l -= 1.7 * ease((h - 43.0) / 28.0)
+        u += 1.45 * ease((h - 43.0) / 28.0)
+        l -= 1.1 * ease((h - 43.0) / 28.0)
         hip = exp(-((x + 138.0) / 49.0) ** 2)
         d = h - b
         return [
@@ -300,9 +301,9 @@ def rebuild_sable_refined() -> None:
             (l - 6.0, b + 0.38 * d),
             (l, b + 0.012 * d),
             (l + 1.0, b - 0.65),
-            (w - 10.0 - 2.0 * hip, f + 1.2),
-            (w - 4.0 - 1.6 * hip, f - 0.65 * hip),
-            (w - 0.4 - 0.65 * hip, f - 3.2 - hip),
+            (w - 8.5 - 2.4 * hip, f + 1.2 - 1.0*hip),
+            (w - 3.0 - 1.3 * hip, f - 0.9 * hip),
+            (w - 0.7 - 0.50 * hip, f - 3.4 - hip),
             (w, f - 7.8),
             (w, f - 15.5),
         ]
@@ -356,27 +357,27 @@ def rebuild_sable_refined() -> None:
     # Optimized arch & body longitudinal stations: crisp curves, ~45% fewer redundant flat tris
     arches = [a - ARCH_R * cos(t) for a in axles for t in seq(0, pi, 22)]
     base_xs = [
-        -218, -216.5, -214, -210, -204, -197, -190, -182, -174, -166, -158, -152, -145, -138,
+        -218, -216.5, -214, -210, -204, -197, -190, -182, -174, -166, -158, -152, -145, -138, -136, -133,
         -130, -122, -119, -116, -112, -106, -98, -94, -90, -88, -86, -80, -72, -62, -52, -40, -28,
-        -18, -16, -14, -11, -10, 0, 12, 17, 26, 36, 46, 56, 64, 68, 71, 73, 76, 79, 84, 88, 92, 96, 99, 102, 114, 126, 140,
+        -18, -16, -14, -11, -10, 0, 12, 17, 26, 36, 46, 56, 64, 68, 71, 73, 76, 79, 81, 83, 84, 88, 92, 96, 99, 102, 114, 126, 140,
         154, 166, 176, 185, 193, 200, 206, 211, 215.5, 219, 221.2, 222.5,
     ]
     xs = sorted(set([round(x, 4) for x in arches] + [float(x) for x in base_xs]))
     ts = (
-        [0.0, 0.75, 1.5, 2.25, 3.0, 3.45, 3.78, 3.96, 4.28, 4.48, 4.58, 4.76, 4.96,
+        [0.0, 0.75, 1.5, 2.25, 3.0, 3.45, 3.78, 3.96, 4.28, 4.41, 4.58, 4.76, 4.96,
          5.35, 5.80, 6.25, 6.72, 6.96, 7.12, 7.23, 7.45, 7.90, 8.40, 8.95, 9.50, 10.05, 10.55, 11.0]
     )
 
     # Move the actual grid lines around the rear quarter glass. A material
     # mask on a rectangular grid leaves a staircase along the C pillar.
     def canopy(x,t):
-        r = ease((-x-85)/37)**1.6 * (1.-ease((-x-122)/16))
+        r = ease((-x-98)/38)**2 * (1.-ease((-x-136)/16))
         v = abs(t)
         if 3.96 < v < 7.45:
-            if v <= 4.48:
-                v += r*1.54*(v-3.96)/.52
+            if v <= 4.28:
+                v += r*1.54*(v-3.96)/.32
             elif v <= 7.23:
-                v += r*(1.54-2.02*(v-4.48)/2.75)
+                v += r*(1.54-2.02*(v-4.28)/2.95)
             else:
                 v -= r*.48*(7.45-v)/.22
         return top(x, v if t>=0 else -v)
@@ -387,12 +388,12 @@ def rebuild_sable_refined() -> None:
             if t > 3.78 or x < -150.0 or x > 76.0 or (12.0 < x < 17.0) or (-94.0 < x < -89.0):
                 return "Smoked"
             return "Smoked" if -89.0 < x < 12.0 else "Glass"
-        if -122.0 < x < 73.0 and 4.48 < t < 7.23:
+        if -136.0 < x < 83.0 and 4.28 < t < 7.23:
             if (
-                t < 4.59
+                t < 4.41
                 or t > 7.12
-                or x < -119.0
-                or x > 71.0
+                or x < -133.0
+                or x > 81.0
                 or (-16.0 < x < -11.0)
                 or (-90.0 < x < -88.0)
             ):
@@ -402,18 +403,31 @@ def rebuild_sable_refined() -> None:
 
     grid("Fastback | canopy and shoulders", finish, xs, [-t for t in ts[:0:-1]] + ts, canopy, (0, 0, 1))
 
+    # The single-sided exterior pane reflects the sky. The inner face on
+    # the opposite side attenuates transmitted light through the cabin
+    # without dimming the clear lamp covers that share the glass finish.
+    for side in (-1, 1):
+        grid("Inner door glass", "Glass", [x for x in xs if -136 <= x <= 83],
+             [t for t in ts if 4.28 <= t <= 7.23],
+             lambda x,t: canopy(x,t*side) - Vector((0,.55*side,0)), (0,-side,0))
+
     # Flanks & rolled wheel arches around fixed wheel centers
     def flank(x, z, s):
         p = top(x, 11.0)
         d = p.z - z
         flare = max(exp(-((x - a) / 46.0) ** 2) for a in axles)
-        scallop = (1.0 - flare) * (3.6 * exp(-((d - 30.0) / 15.0) ** 2) + 1.05 * exp(-((d - 10.5) / 3.2) ** 2))
-        tuck = 5.4 * ease((-z - 16.0) / 20.0)
+        # A rolled shoulder folds into an undercut that sweeps up into
+        # the rear arch. Keep the lip full width through suspension travel.
+        door = (1.0-flare) * ease(d/10.0)
+        crease = 11.5 + 10.5*ease((x+106)/95)
+        scallop = door * (5.7*exp(-((z+7.5-.044*x)/16.5)**2)
+                          + 1.9*exp(-((z-crease)/4.6)**2))
+        tuck = (5.7+1.8*door) * ease((-z-14.0)/23.0)
         # Concave die-pressed vents behind each front arch, flowing into a sill channel.
         vent = ease((x - 68) / 9) * ease((105 - x) / 10)
         scallop += 2.2 * vent * exp(-((z - 19.8) / 5.3) ** 2)
         scallop += 2.4 * ease((x+90)/35) * ease((85-x)/38) * exp(-((z+23+.034*x)/6)**2)
-        return Vector((p.x, s * (p.y + 0.62 * (1.0 - exp(-max(d, 0.0) / 6.0)) - scallop - tuck), z))
+        return Vector((p.x, s * (p.y + (1.0+1.7*door) * (1.0 - exp(-max(d, 0.0) / 5.0)) - scallop - tuck), z))
 
     def flank_normal(x, z, s):
         dx = 0.4
@@ -854,9 +868,9 @@ def rebuild_sable_refined() -> None:
 
         # Recessed 3D Multi-Element Headlamps with Clear Glass Cover
         def lamp(u, v, d, _s=s):
-            t_l = 3.25 + 5.75 * u
-            x_l = 212.5 - 16.5 * u + (v - 0.5) * 28.5 * sqrt(max(0.0001, 1.0 - (2 * u - 1) ** 4))
-            return top(x_l, t_l * _s) + Vector((0.36 * d, 0.20 * _s * d, d))
+            t_l = 3.25 + 7.45 * u
+            x_l = 211.5 - 17.5 * u + (v - 0.5) * 28.5 * sqrt(max(0.0001, 1.0 - (2 * u - 1) ** 4))
+            return top(x_l, t_l * _s) + top_normal(x_l, t_l * _s)*d*(1.-.54*ease((u-.62)/.34))
 
         # Outer black gasket + sculpted dark optical bucket floor + inner gunmetal shroud
         grid("Headlamp gasket", "Inlet", seq(0.0, 1.0, 22), seq(0.0, 1.0, 6), lambda u, v: lamp(u, v, 0.35), (0, 0, 1))
@@ -993,24 +1007,24 @@ def rebuild_sable_refined() -> None:
         )
 
         # 8. Crisp black DLO window weatherstripping & A/B/C pillar trim
-        dlo_xs = seq(-121.5, 72.5, 54)
+        dlo_xs = seq(-135.5, 82.5, 54)
         top_trim, bot_trim = [], []
         for x in dlo_xs:
-            rt = ease((-x - 85.0) / 37.0)
-            t_hi = 4.48 + 1.54 * (rt ** 1.6)
-            t_lo = 7.23 - 0.48 * (rt ** 1.6)
+            rt = ease((-x - 98.0) / 38.0)
+            t_hi = 4.28 + 1.54 * (rt ** 2)
+            t_lo = 7.23 - 0.48 * (rt ** 2)
             top_trim.append(top(x, s * t_hi))
             bot_trim.append(top(x, s * t_lo))
         line("Window surround top", "Smoked", top_trim, 0.68, 6)
         line("Window surround bot", "Smoked", bot_trim, 0.62, 6)
-        tip_join = [top(-121.5, s * t) for t in seq(6.02, 6.75, 5)]
+        tip_join = [top(-135.5, s * t) for t in seq(5.82, 6.75, 5)]
         line("Window surround tip", "Smoked", tip_join, 0.65, 6)
         # Subtle dark satin beltline scraper accent beneath window trim
-        line("Satin belt", "Gunmetal", [top(x, s * (7.34 - 0.48 * (ease((-x - 85.0) / 37.0) ** 1.6))) for x in dlo_xs], 0.42, 6)
+        line("Satin belt", "Gunmetal", [top(x, s * (7.34 - 0.48 * (ease((-x - 98.0) / 38.0) ** 2))) for x in dlo_xs], 0.42, 6)
 
         # Flush semi-hidden SU7 door handles with crisp dark surround pocket
         for x_h in (-68.0, 4.0):
-            p = flank(x_h, 21.5, s)
+            p = flank(x_h, 19.3 - .043*x_h, s)
             oval("Handle pocket", "Inlet", p + Vector((0, s * 0.08, 0)), (9.0, 0.65, 1.75), 14)
             oval("Flush pull", "Paint", p + Vector((0, s * 0.62, 0.08)), (8.2, 0.62, 1.22), 14)
 
@@ -1039,7 +1053,16 @@ def rebuild_sable_refined() -> None:
         # Nose emblem crest, side markers, front fender carbon aero vent garnish
         for j in range(2):
             line("Crest", "Alloy", [top(209.0 - j * 2.2 - 3.8 * u, s * 0.37 * u) + Vector((0.2, 0, 0.48)) for u in seq(0, 1, 6)], 0.46, 6)
-        line("Side marker rear", "TailLens", [flank(x, 14.0, s) for x in seq(-208.0, -195.0, 8)], 0.58, 6)
+        # Continue the pointed rear lens onto the swept flank.
+        def tail_tip(u, v):
+            z = 17.4 + .8*u + v*4.05*(1.-u**2.5)
+            if u < .5:
+                t = 8.25 + 5.5*u
+                return end(s*t,z,-1,.51) + Vector((0,.57*s*ease(u*2),0))
+            return flank(X_REAR+37*(u-.5),z,s) + Vector((0,.57*s,0))
+        grid("Rear lamp | wrap", "Smoked", seq(0,1,24), seq(-1,1,5), tail_tip, (-1,s,0))
+        line("Side marker rear", "TailLens", [tail_tip(u,-.15)+Vector((-.22,.41*s,0))
+             for u in seq(.01,.91,25)], .64, 6)
         line("Side marker front", "Flame", [flank(x, 8.0, s) for x in seq(178.0, 189.0, 8)], 0.48, 6)
         # A tapered carbon air extractor follows the pressed recess, with a
         # raised surround, recessed throat and a floating satin separator.
@@ -1142,7 +1165,7 @@ def rebuild_sable_refined() -> None:
             z_top = 49.4 + 6.4 * (u_c ** 0.85)
             z_mid = 0.5 * (z_bot + z_top)
             cap = (sin(pi * u_c)) ** 0.18 if 0.0 < u_c < 1.0 else 0.0
-            z_half = 0.5 * (z_top - z_bot) * cap
+            z_half = 0.41 * (z_top - z_bot) * cap
             y_base = _s * (WING_HALF_SPAN + 0.75)
             # Beveled edge profile (flatter main plate with sharp chamfered perimeter)
             cs = cos(v_c)
@@ -1427,10 +1450,13 @@ def rebuild_sable_refined() -> None:
             continue
         for vertex in obj.data.vertices:
             x, y, z = vertex.co * 100
+            # Carry the entire lamp and bumper assembly forward with the
+            # nose, leaving the axle and the arch cut-out invariant.
+            vertex.co.x += .068 * ease((x-179)/45)
             aft = ease((-x - 171) / 45)
             if aft:
                 roll = ease((10-z)/45)
-                vertex.co.x += .01 * aft * (6.8*roll + 1.45*ease((z-21)/12))
+                vertex.co.x += .01 * aft * (8.2*roll + 2.6*ease((z-21)/12))
                 vertex.co.y *= 1 - aft*.052*roll
         obj.data.update()
     seams = defaultdict(list)

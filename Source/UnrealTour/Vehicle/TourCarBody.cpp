@@ -39,7 +39,7 @@ const FFinish Finishes[] = {
 	{{.82f,.036f,.008f},         .64f,  .12f,  0.f,   1.0f,  .016f, .55f,  0.f,   0.f,   0.f},   // Paint: GT7 pearl vermilion-crimson
 	{{.020f,.023f,.028f},        .28f,  .24f,  0.f,   .72f,  .075f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: clear-coated 2x2 twill weave
 	{{.002f,.0025f,.003f},       0.f,   .88f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Inlet: deep matte cavity & shutlines
-	{{.028f,.054f,.084f,.59f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
+	{{.028f,.054f,.084f,.72f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
 	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
 	{{.68f,.72f,.76f},           .94f,  .18f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
 	{{.022f,.023f,.025f},        0.f,   .76f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber

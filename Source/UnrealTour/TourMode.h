@@ -2,7 +2,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/GameModeBase.h"
-#include "GameFramework/HUD.h"
+#include "Camera/TourChaseCamera.h"
+#include "TourDisplay.h"
 #include "TourDrive.h"
 #include "TourRoute.h"
 #include "TourMode.generated.h"
@@ -29,12 +30,14 @@ public:
     ATourDriver();
     virtual void BeginPlay() override;
     virtual void Tick(float Dt) override;
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
+    FTourTelemetry Instruments;
     float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
     bool bAutoDrive=false;
     bool bRecovering=false;
@@ -45,6 +48,7 @@ private:
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
+    FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;
     float Spin[4]={};
     double Time=0;
@@ -67,13 +71,4 @@ private:
     bool bAutoInputReady=false;
     double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
-};
-
-UCLASS()
-class ATourDisplay : public AHUD
-{
-    GENERATED_BODY()
-public:
-    virtual void DrawHUD() override;
-    virtual void NotifyHitBoxClick(FName BoxName) override;
 };

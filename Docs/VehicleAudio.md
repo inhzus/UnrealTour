@@ -52,6 +52,13 @@ In PowerShell, run the following one at a time and let each game close before st
 
 Add `-DeterministicAudio -UseFixedTimeStep -FPS=30` to either test to render off-device. With `-NoTourAudio` or `-nosound`, the same test checks that no driving synth exists and skips recording.
 
+UE 5.9 disables its audio device under `-benchmark`, even when `-DeterministicAudio` is also present. Keep that flag for the usual silent performance baseline. For a rendered lap with the synth running, use the following command with a fresh output directory. Check the log for `Using Audio Hardware Device Non-realtime Renderer`. The 60 Hz comparison exercises the offline mixer at twice the simulation rate, so use the 30 Hz probe or real-time launcher recordings to evaluate sound timing.
+
+~~~powershell
+$out = "$PWD\Saved\AudioLap-$(Get-Date -Format yyyyMMdd-HHmmss)"
+& "$root\Engine\Binaries\Win64\UnrealEditor.exe" $project -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -NoLiveCoding -nosplash -nop4 -TourDisplayInfo -TourAILaps=1 -TourCap=173 "-TourOutput=$out" -FixedSeed -NOINI -UseFixedTimeStep -FPS=60 -DeterministicAudio '-ExecCmds="Scalability 3,sg.ShadowQuality,r.ScreenPercentage"'
+~~~
+
 Both launchers opened the Realtek output at native 3840×2160. On an isolated Windows desktop, UE muted the unfocused game by default. A second test used `-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0` for that process alone to simulate foreground gain. The Windows game session meter showed left and right peaks of 0.278 and 0.280 for manual driving, 0.280 and 0.280 for AutoDrive. The corresponding 48 kHz stereo main mixes measured −19.2 and −19.4 LUFS, both at −11.1 dBTP. These measurements confirm signal to the Windows audio session. Physical speaker output and listening quality still need an audition. Leave Windows volume, mute and the normal launcher focus behavior unchanged.
 
 ## Checks after wheel contact and powertrain changes

@@ -19,6 +19,7 @@
 #endif
 
 #include "CircuitMesh.h"
+#include "CircuitScenery.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 ATourTrack::ATourTrack()
@@ -96,6 +97,7 @@ void ATourTrack::PostInitializeComponents()
     Venue(Trim,Windows,&Lights);
     FBatch Groves;
     Scenery(Course,Land,Groves);
+    Alpine(Course,LandscapeMesh,Groves,Trim,Lights);
     Land.Publish(LandscapeMesh,false);
     if (auto* Highlands=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Highlands.M_Highlands")))
         LandscapeMesh->SetMaterial(0,Highlands);

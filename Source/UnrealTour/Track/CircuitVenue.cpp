@@ -305,6 +305,63 @@ void Stand(FBatch& Mesh, FVector Front, int32 Direction)
     }
 }
 
+// Medical response van in the service pocket beyond the back-straight
+// barrier. The high rear doors and roof beacons read over the catch fence.
+void ResponseBay(FBatch& Mesh, FBatch& Windows, FBatch* Lights)
+{
+    const FVector Centre(0,42800,0);
+    const double Angle=-2.73;
+    const FVector X(FMath::Cos(Angle),FMath::Sin(Angle),0), Y=Up^X;
+    const FLinearColor Yellow(.91f,.86f,.014f), Signal(.009f,.16f,.97f);
+    auto Part=[&](double A,double B,double H,FVector Size,FLinearColor Color)
+    {
+        Mesh.Box(Centre+X*A+Y*B+Up*H,Size,Color,Angle);
+    };
+    Mesh.Box(Centre-Up*6,{1740,785,10},Silver*.39f);
+    for (int32 S : {-1,1})
+        Mesh.Box(Centre+Along*(S*744),{12,699,1},Chalk);
+    Part(0,0,48,{586,202,47},Ink);
+    Part(-72,0,169,{453,232,232},Chalk);
+    Part(-74,0,287,{463,237,12},Chalk*.82f);
+    Part(214,0,95,{162,215,76},Chalk);
+    Part(179,0,171,{89,217,129},Chalk);
+    Windows.Box(Centre+X*187+Up*184,{92,222,77},Glass,Angle);
+    Part(192,0,232,{126,223,21},Chalk);
+    Part(170,0,247,{43,192,13},Ink);
+    Part(-302,0,132,{11,214,29},Red);
+    Part(-304,0,169,{11,214,24},Yellow);
+    Part(-301,0,166,{8,4,215},Ink);
+    Part(-294,0,40,{45,235,19},Ink);
+    for (int32 S : {-1,1})
+    {
+        Windows.Box(Centre-X*301+Y*(S*51)+Up*223,{7,84,64},Glass,Angle);
+        Part(-305,S*104,81,{12,20,57},Red);
+        Part(-305,S*104,254,{12,20,29},Gold);
+        Part(174,S*66,261,{48,59,18},Signal);
+        Part(-263,S*86,300,{52,46,15},Signal);
+        if (Lights)
+            Lights->Box(Centre-X*291+Y*(S*86)+Up*299,{6,37,8},Signal,Angle);
+        Part(-72,S*117,140,{451,5,26},Red);
+        Part(-72,S*117,179,{451,5,47},Yellow);
+        Part(-102,S*119,231,{71,5,22},Jade);
+        Part(-102,S*119,231,{22,6,71},Jade);
+        for (int32 K=0; K<5; ++K)
+            Part(-271+K*90,S*121,179,{45,5,47},Jade);
+        for (int32 Axle : {-187,205})
+        {
+            const FVector Hub=Centre+X*Axle+Y*(S*119)+Up*37;
+            for (int32 K=0; K<16; ++K)
+            {
+                auto Rim=[&](int32 J) { return X*FMath::Cos(J*Tau/16)+Up*FMath::Sin(J*Tau/16); };
+                const FVector A=Rim(K), B=Rim(K+1);
+                Mesh.Quad(Hub+A*38,Hub+B*38,Hub+B*19,Hub+A*19,Ink);
+                Mesh.Quad(Hub+A*19,Hub+B*19,Hub+B*.1,Hub+A*.1,Silver);
+                Mesh.Quad(Hub+B*38,Hub+A*38,Hub+A*38-Y*(S*28),Hub+B*38-Y*(S*28),Ink);
+            }
+        }
+    }
+}
+
 void Floodlight(FBatch& Mesh,FVector Origin)
 {
     const FVector Mast=Origin+Up*1350;
@@ -351,6 +408,15 @@ void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int
     Block(0,0,569,{486,331,27},Chalk);
     Block(0,0,590,{492,338,17},Orange);
     Block(133,-86,681,{5,5,178},Ink);
+    Block(-167,90,692,{6,6,284},Silver);
+    const FVector Flag=Centre-X*167+Facing*90+Up*822;
+    for (int32 J=0; J<7; ++J)
+    {
+        auto Tip=[&](int32 K) { return Flag-X*(K*24)-Up*(K*3)+Facing*(18*FMath::Sin(K*.78)); };
+        const FVector A=Tip(J), B=Tip(J+1);
+        Mesh.Quad(A,B,B-Up*87,A-Up*87,J<2 ? Gold : Blue);
+        Mesh.Quad(B,A,A-Up*87,B-Up*87,J<2 ? Gold : Blue);
+    }
     Block(0,0,684,{224,28,172},Blue);
     for (int32 S : {-1,1})
         PanelNumber(Mesh,Centre+Facing*(S*16)+Up*690,Turn,X*S,2.55);
@@ -374,7 +440,9 @@ void TurnFurniture(FBatch& Mesh, FVector Centre, FVector Facing, int32 Turn, int
 
 void Venue(FBatch& Details, FBatch& Glazing, FBatch* Lights)
 {
+    const int32 FirstVenue=Details.Points.Num();
     Grid(Details,Lights);
+    ResponseBay(Details,Glazing,Lights);
     Paddock(Details,Glazing,Lights);
     if (!FParse::Param(FCommandLine::Get(),TEXT("ExportCircuit")))
     {
@@ -430,5 +498,19 @@ void Venue(FBatch& Details, FBatch& Glazing, FBatch* Lights)
     Summit(Details,Crossing+Along*170+Up*742,-Across,185);
     if (Lights)
         Lights->Box(Crossing+Up*570,{36,4200,10},FLinearColor(1.f,.97f,.90f));
+
+    // Road spray along the plinths and sun-bleaching on exposed roof skins.
+    // Keep painted grid marks, glazing and luminous strips clean.
+    for (int32 K=FirstVenue; K<Details.Points.Num(); ++K)
+    {
+        const FVector P=Details.Points[K];
+        if (FMath::Abs(P.Z)<2) continue;
+        const float Wash=FMath::PerlinNoise2D(FVector2D(P.X,P.Y)/340.);
+        const float Foot=float(1.-FMath::SmoothStep(0.,195.,P.Z));
+        const float Sky=float(FMath::Max(0.,Details.Normals[K].Z));
+        const FLinearColor Paint=Details.Colors[K].ReinterpretAsLinear();
+        const FLinearColor Fade=FMath::Lerp(Paint,Silver,.045f*Sky);
+        Details.Colors[K]=(Fade*(.96f+.086f*Wash-.27f*Foot)).ToFColor(false);
+    }
 }
 }

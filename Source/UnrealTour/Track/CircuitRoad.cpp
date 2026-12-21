@@ -1,4 +1,4 @@
-#include "CircuitMesh.h"
+#include "CircuitScenery.h"
 
 namespace TourCircuit
 {
@@ -31,7 +31,11 @@ FSection Section(const FLayout& Course, int32 I)
         S.Runoff[Outer] = FMath::Max(S.Runoff[Outer],Envelope(D,B.Entry,Apex,7600));
         S.Kerb[Inner] = FMath::Max(S.Kerb[Inner],Envelope(D,B.Entry+600,B.Exit-600,650));
         S.Kerb[Outer] = FMath::Max(S.Kerb[Outer],Envelope(D,Apex+500,B.Exit+1650,800));
-        S.Load = FMath::Max(S.Load,Envelope(D,B.Entry-3200,B.Exit,3100));
+        // UV1.y above one encodes extra deposited rubber from braking.
+        const double Radius=(B.Exit-B.Entry)/FMath::Abs(B.SignedAngle);
+        const double Severity=1.-FMath::SmoothStep(4300.,11000.,Radius);
+        const double Lockup=Envelope(D,B.Entry-4500,B.Entry+350,3550);
+        S.Load = FMath::Max(S.Load,Envelope(D,B.Entry-4800,B.Exit,3500)+Severity*Lockup);
         S.Rubber += (Inner*2-1)*(516*Envelope(D,Apex-950,Apex+950,3800)
             -220*Envelope(D,B.Entry-3400,B.Entry-800,3100)
             -180*Envelope(D,B.Exit+200,B.Exit+1500,2700));
@@ -81,6 +85,15 @@ void Tyres(FBatch& Mesh, FVector A, FVector B, FVector In, FLinearColor Tint)
                     Mesh.Tangents[Index+V]=FProcMeshTangent(N^Z,false);
                 }
             }
+            // Webbing follows the tyre instead of bridging the gaps between stacks.
+            if (J==1)
+            {
+                for (double H : {29.,83.})
+                {
+                    const FVector U=Foot+L*(Radius+1.)+Z*H, V=Foot+R*(Radius+1.)+Z*H;
+                    Mesh.Quad(U,V,V+Z*6,U+Z*6,Ink);
+                }
+            }
             const FVector Cap=Foot+Z*107;
             Mesh.Quad(Cap+L*Radius,Cap+R*Radius,Cap+R*17,Cap+L*17,Tint);
         }
@@ -121,18 +134,18 @@ void Grass(FBatch& Mesh, FVector A, FVector B, FVector Outside, FRandomStream& S
 void Steel(FBatch& Mesh, FVector A, FVector B, FVector NA, FVector NB, int32 I)
 {
     const FVector Z=FVector::UpVector;
-    constexpr int32 Steps=12;
+    constexpr int32 Steps=18;
     for (int32 Row=0; Row<=Steps; ++Row)
     {
-        const double Angle=Row*Tau*.25;
-        const double Depth=5.-3.*FMath::Cos(Angle);
-        const double Slope=3.*Tau/28.*FMath::Sin(Angle);
+        const double Angle=Row*Tau/6.;
+        const double Depth=7.-4.5*FMath::Cos(Angle);
+        const double Slope=4.5*Tau/30.*FMath::Sin(Angle);
         const int32 K=Mesh.Points.Num();
-        const FColor Color=(Silver*float(.70+.018*Row-.14*FMath::Cos(Angle))).ToFColor(false);
+        const FColor Color=(Silver*float(.64+.014*Row-.19*FMath::Cos(Angle))).ToFColor(false);
         for (int32 End : {0,1})
         {
             const FVector In=End ? NB : NA;
-            Mesh.Points.Add((End ? B : A)+In*Depth+Z*(8+Row*7));
+            Mesh.Points.Add((End ? B : A)+In*Depth+Z*(9+Row*5));
             Mesh.Normals.Add((In-Z*Slope).GetSafeNormal());
             Mesh.Tangents.Emplace(In^Z,false);
             Mesh.Colors.Add(Color);
@@ -142,9 +155,13 @@ void Steel(FBatch& Mesh, FVector A, FVector B, FVector NA, FVector NB, int32 I)
     if (I%2==0)
     {
         const FVector X=NA^Z;
-        for (int32 H : {22,50,78})
+        // Channel posts stand behind the barrier cap and extend below grade.
+        const double Heading=FMath::Atan2(X.Y,X.X);
+        Mesh.Box(A-NA*34+Z*49,{13,16,116},Silver*.65f,Heading);
+        Mesh.Box(A-NA*19+Z*111,{14,45,7},Silver,Heading);
+        for (int32 H : {24,54,84})
         {
-            const FVector C=A+X*5+NA*8.6+Z*H;
+            const FVector C=A+X*5+NA*12.1+Z*H;
             Mesh.Quad(C-X*2,C-Z*2,C+X*2,C+Z*2,Ink);
         }
         if (I%10==0)
@@ -232,6 +249,32 @@ void Hoarding(FBatch& Detail, const FLayout& Course, int32 Start, int32 Count, i
 }
 }
 
+FBarrier BarrierAt(const FLayout& Course, int32 I, int32 Side)
+{
+    const FSection Profile=Section(Course,I);
+    return {Profile.Width[Side],Profile.Runoff[Side]};
+}
+
+// Separate the steel finish from the opaque backing used by wheel collision.
+void Armco(const FLayout& Course, FBatch& Metal)
+{
+    for (int32 Side : {0,1})
+    {
+        const int32 S=2*Side-1;
+        auto Rail=[&](int32 K) { return Course.Offset(K,S*BarrierAt(Course,K,Side).Width); };
+        auto Inward=[&](int32 K)
+        {
+            return ((Rail(K+1)-Rail(K-1))^FVector::UpVector).GetSafeNormal()*S;
+        };
+        for (int32 I=84; I<=Samples-89; ++I)
+        {
+            if (BarrierAt(Course,I,Side).Runoff>.43) continue;
+            const int32 A=I+Side, B=I+1-Side;
+            Steel(Metal,Rail(A),Rail(B),Inward(A),Inward(B),A);
+        }
+    }
+}
+
 void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBatch& Land, FBatch& Fence)
 {
     TArray<FSection> Profile;
@@ -267,7 +310,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 Road.Tangents[First+K]=FProcMeshTangent(X,false);
             }
         };
-        const FLinearColor Asphalt(.064f,.069f,.074f);
+        const FLinearColor Asphalt(.081f,.080f,.079f);
         Strip(-Edge+16,Edge-16,Asphalt);
 
         for (int32 Side = 0; Side < 2; ++Side)
@@ -307,9 +350,9 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             }
             const double Apron = Edge+207;
             // Alternating mower passes are perpendicular to the main driving line.
-            const float Stripe=((I/3+Side)%2) ? 1.015f : .925f;
+            const float Stripe=((I/3+Side)%2) ? 1.01f : .975f;
             const float Variation=.98f+.028f*FMath::Sin(float(I)*.73f);
-            const FLinearColor Verge=Turf*(Stripe*Variation);
+            const FLinearColor Verge=FLinearColor(.084f,.127f,.042f)*(Stripe*Variation);
             const FVector P = Course.Offset(I,S*W);
             const FVector Q = Course.Offset(J,S*V);
             const FVector U0=Course.Offset(I,S*Apron);
@@ -319,7 +362,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
             // Feather a wider dry earth/worn-grass lip into the turf beyond the hard surface.
             const FVector E0=G0+(P-G0).GetSafeNormal()*96.;
             const FVector E1=G1+(Q-G1).GetSafeNormal()*96.;
-            const FLinearColor Dry(.198f,.178f,.082f);
+            const FLinearColor Dry(.17f,.141f,.064f);
             if (S>0)
             {
                 Land.Quad(P,Q,E1,E0,Verge);
@@ -382,10 +425,20 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                 for (int32 Panel=0; Panel<3; ++Panel)
                     WallStrip(Panel*36,Panel*36+34,3,(I/6)%2 ? Red*.72f : Chalk*.77f,Trim);
             }
-            else
+            // Ribbed yellow and black foam at each transition to rigid panels.
+            if (!Pit && ((A.Runoff[Side]>.43)!=(B.Runoff[Side]>.43) || I==84 || I==Samples-89))
             {
-                if (S<0) Steel(Trim,P,Q,N0,N1,I);
-                else Steel(Trim,Q,P,N1,N0,J);
+                const FVector Centre=(P+Q)*.5;
+                const double Heading=FMath::Atan2(Q.Y-P.Y,Q.X-P.X);
+                const FVector In=(N0+N1).GetSafeNormal();
+                for (int32 Pad=0; Pad<5; ++Pad)
+                {
+                    const FVector Base=Centre+(Q-P)*((Pad-2)*.18)+In*32;
+                    const FLinearColor Foam=Pad%2 ? Ink : FLinearColor(.98f,.66f,.012f);
+                    Trim.Box(Base+FVector(0,0,61),{(Q-P).Size()*.175,54,122},Foam,Heading);
+                    for (int32 Strap : {27,94})
+                        Trim.Box(Base+FVector(0,0,Strap),{(Q-P).Size()*.179,57,5},Ink,Heading);
+                }
             }
             if (Pit || A.Runoff[Side]>.12 || (I>462 && I<670))
             {
@@ -437,7 +490,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Rails, FBatch& Trim, FBat
                     Road.Normals[First+K]=FVector::UpVector;
                     Road.Tangents[First+K]=FProcMeshTangent(Course.Along(Row),false);
                 }
-                const FLinearColor Gravel(.286f,.238f,.179f);
+                const FLinearColor Gravel(.227f,.199f,.162f);
                 if (S<0) Land.Quad(R0,R1,G1,G0,Gravel);
                 else Land.Quad(G0,G1,R1,R0,Gravel);
             }

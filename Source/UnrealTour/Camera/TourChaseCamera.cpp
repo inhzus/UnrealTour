@@ -44,7 +44,62 @@ double FTourChaseCamera::KerbAt(double Station, double SignedOffset, double Half
     return 0.;
 }
 
-void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Heading, double YawRateDeg, double Kerb)
+void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
+{
+    using EGlance=FTourLookInput::EGlance;
+    bGlanceCut=LastGlance!=Input.Glance;
+    LastGlance=Input.Glance;
+
+    // Mouse deltas already span the frame. The stick is a turn rate, with
+    // a radial dead zone so a resting controller allows the spring to settle.
+    const double Magnitude=Input.Stick.Size();
+    constexpr double DeadZone=.14;
+    const bool Active=Input.bDragging || Magnitude>DeadZone;
+    if (Active && Input.Glance==EGlance::None)
+    {
+        const FVector2D Step=Input.bDragging ? Input.MouseDelta*FVector2D(.22,.15) :
+            Input.Stick*FVector2D(190.,82.)*(FMath::Min(1.,(Magnitude-DeadZone)/(1.-DeadZone))*Dt/Magnitude);
+        LookYaw={FRotator::NormalizeAxis(LookYaw.Value+Step.X),0.};
+        LookPitch={FMath::Clamp(LookPitch.Value+Step.Y,-30.,38.),0.};
+    }
+    else if (!Active)
+    {
+        // Normalized yaw always takes the shorter route home, even after
+        // more than one revolution. Stop at exact zero for the stock view.
+        for (FSpring* Axis : {&LookYaw,&LookPitch})
+            if (FMath::Abs(Axis->Advance(0.,15.,Dt))<.002) *Axis={};
+    }
+    double Yaw=LookYaw.Value, Pitch=LookPitch.Value;
+    if (Input.Glance!=EGlance::None)
+    {
+        Yaw=Input.Glance==EGlance::Rear ? 180. : Input.Glance==EGlance::Left ? -90. : 90.;
+        Pitch=0.;
+    }
+    if (View!=EView::Hood)
+    {
+        // Rotate the whole chase arm about a point in the cabin. Store
+        // only reachable angles so reversing at a limit responds immediately.
+        const FVector Pivot(0,0,15);
+        const FVector Arm=Offset-Pivot;
+        const FRotator Direction=Arm.Rotation();
+        LookPitch.Value=FMath::Clamp(LookPitch.Value,2.-Direction.Pitch,48.-Direction.Pitch);
+        if (Input.Glance==EGlance::None) Pitch=LookPitch.Value;
+        if (Yaw==0. && Pitch==0.) return;
+        Offset=Pivot+FRotator(Direction.Pitch+Pitch,Direction.Yaw+Yaw,0).Vector()*Arm.Size();
+        Aim.Yaw+=Yaw;
+        Aim.Pitch-=Pitch;
+        return;
+    }
+
+    // Keep the hood mount fixed. Raise the sightline over the roof when
+    // facing aft, instead of pointing into the windscreen.
+    Aim.Yaw+=Yaw;
+    const double Rear=FMath::SmoothStep(95.,155.,FMath::Abs(Yaw));
+    Aim.Pitch=FMath::Max(Aim.Pitch+Pitch,FMath::Lerp(-29.,3.,Rear));
+}
+
+void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Heading, double YawRateDeg,
+                             double Kerb, const FTourLookInput& Look)
 {
     const double Kph=VelocityMps.Size2D()*3.6;
     // Velocity is sampled pre-physics. The change belongs to the preceding step.
@@ -71,6 +126,7 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
         Offset=FVector(86.-3.*LongitudinalG,0,79.+.4*Vibration);
         Aim=FRotator(-4.+.75*LongitudinalG,Lag*.12,.45*LateralG);
         Fov+=12.;
+        ApplyLook(Dt,Look);
         return;
     }
 
@@ -85,10 +141,69 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     Offset=FRotator(0,Orbit,0).RotateVector(FVector(-Arm-39.*LongitudinalG,0,
         Height+8.*LongitudinalG+Vibration));
     Aim=FRotator(-Pitch+.35*LongitudinalG+.025*Vibration,Orbit+2.4*LateralG,.95*LateralG+.038*Vibration);
+    ApplyLook(Dt,Look);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourLookChecks,"UnrealTour.Camera.Look",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourLookChecks::RunTest(const FString&)
+{
+    using EGlance=FTourLookInput::EGlance;
+    for (int Hz : {30,60,120})
+    {
+        FTourChaseCamera Rig;
+        auto Tick=[&](FTourLookInput Input) { Rig.Update(1./Hz,FVector::ZeroVector,0.,0.,0.,Input); };
+        Tick({});
+        const FVector Home=Rig.Offset;
+        FTourLookInput Drag;
+        Drag.bDragging=true;
+        Drag.MouseDelta={2000.,1000.};
+        Tick(Drag);
+        TestTrue(TEXT("Mouse wraps beyond 360 and clamps pitch"), FMath::IsNearlyEqual(Rig.Aim.Yaw,80.)
+            && Rig.Offset.Z>600. && Rig.Offset.Z<710.);
+        const FVector High=Rig.Offset;
+        Drag.MouseDelta=FVector2D::ZeroVector;
+        Tick(Drag);
+        TestTrue(TEXT("Holding without moving stays in orbit"),Rig.Offset.Equals(High,.01));
+        Drag.Glance=EGlance::Rear;
+        Tick(Drag);
+        TestTrue(TEXT("Rear cut is instant"),Rig.bGlanceCut && Rig.Offset.X>900.);
+        Tick(Drag);
+        TestFalse(TEXT("No repeated cuts while held"),Rig.bGlanceCut);
+        Drag.Glance=EGlance::None;
+        Tick(Drag);
+        TestTrue(TEXT("Held mouse restores the previous orbit"),Rig.Offset.Equals(High,.01));
+        Tick({});
+        TestTrue(TEXT("Release begins smooth return"),Rig.Aim.Yaw>60. && Rig.Aim.Yaw<80.);
+        FTourLookInput Pad;
+        Pad.Stick={.06,-.04};
+        for (int I=0; I<Hz; ++I) Tick(Pad);
+        TestTrue(TEXT("Stick drift permits return"),Rig.Offset.Equals(Home,.01));
+        Rig.CycleView();
+        Pad.Stick={1.,0.};
+        for (int I=0; I<Hz; ++I) Tick(Pad);
+        TestTrue(TEXT("Stick rate and yaw wrapping are frame independent"),
+            FMath::IsNearlyEqual(Rig.Aim.Yaw,-170.,.001) && Rig.Offset.X>1000.);
+        Tick({});
+        TestTrue(TEXT("Spring takes short way back"),Rig.Aim.Yaw>-170. && Rig.Aim.Yaw<-140.);
+        Rig.Reset();
+        Tick({EGlance::Left});
+        TestTrue(TEXT("Far left"),Rig.Offset.Y>1100. && Rig.Aim.Yaw==-90.);
+        Tick({EGlance::Right});
+        TestTrue(TEXT("Far right"),Rig.Offset.Y<-1100. && Rig.Aim.Yaw==90.);
+        Rig.CycleView();
+        Tick({});
+        const FVector Hood=Rig.Offset;
+        Tick({EGlance::Rear});
+        TestTrue(TEXT("Rear hood sightline clears roof"),Rig.Offset.Equals(Hood) && Rig.Aim.Pitch>0.);
+        Tick(Pad);
+        TestTrue(TEXT("Stick turns head without moving hood camera"),Rig.Offset.Equals(Hood) && Rig.Aim.Yaw>0.);
+    }
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourChaseChecks,"UnrealTour.Camera.Response",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

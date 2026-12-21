@@ -2,13 +2,16 @@
 #include "Rendering/TourLookDev.h"
 #include "Track/TourTrack.h"
 #include "Track/CircuitLayout.h"
+#include "Track/CircuitScenery.h"
 #include "Vehicle/TourCarBody.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/AutomationTest.h"
@@ -17,6 +20,27 @@ namespace
 {
     const FVector Grid(0,-ATourTrack::Radius, 51.);
     constexpr double Mass = 1300.;
+
+    // Catch fencing has no camera collision. Project the end of the boom
+    // onto the same barrier profile used to build the circuit. Pull the lens
+    // inward about the cabin and widen it to keep the car framed.
+    void ClearFence(FTourChaseCamera& Rig,const TourDrive::FRoute& Route,int32 Near,
+                    const FVector2D& Car,double Heading)
+    {
+        static const TourCircuit::FLayout Course;
+        const FVector2D Boom=FVector2D(Rig.Offset).GetRotated(Heading);
+        const auto End=Route.Project(Car+Boom,Near);
+        const FVector2D Right(-End.Tangent.Y,End.Tangent.X);
+        const double Across=Boom|Right;
+        const int32 Side=Across>0 ? 1 : 0;
+        const double Room=TourCircuit::BarrierAt(Course,End.Edge,Side).Width-90.
+            -FMath::Sign(Across)*((Car-End.Point)|Right);
+        if (FMath::Abs(Across)<=FMath::Max(1.,Room)) return;
+        const double Scale=FMath::Clamp(Room/FMath::Abs(Across),.30,1.);
+        Rig.Offset=FMath::Lerp(FVector(0,0,30),Rig.Offset,Scale);
+        Rig.Fov=FMath::Min(104.,2.*FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(
+            FMath::DegreesToRadians(Rig.Fov*.5))/Scale)));
+    }
 
     double TargetKph(double Station, double Length)
     {
@@ -167,14 +191,14 @@ void ATourDriver::Tick(float Dt)
             return;
         }
     }
-    const bool Live=!(bProbe || bTest || bPhoto || bLapTest || bAutoDrive);
+    const bool Live=IsManualDrive();
     const auto Down=[PC,Live](FKey Key){ return Live && PC->IsInputKeyDown(Key)?1.f:0.f; };
     const auto Axis=[PC,Live](FKey Key){ return Live?PC->GetInputAnalogKeyState(Key):0.f; };
     const auto Press=[PC,Live](FKey Key){ return Live && PC->WasInputKeyJustPressed(Key); };
     const auto Stick=[](float X){ return FMath::Sign(X)*FMath::Max(0.f,(FMath::Abs(X)-.11f)/.89f); };
     if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < -300.))
         ReturnToGrid();
-    if (Press(EKeys::C) || Press(EKeys::Gamepad_FaceButton_Right))
+    if (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right))
     {
         bInspect=!bInspect;
         Azimuth=0;
@@ -421,7 +445,26 @@ void ATourDriver::Tick(float Dt)
     Chassis->AddForce(-Velocity*Velocity.Size()*46.);
     if (!bPhoto)
     {
-        Chase.Update(Dt,Velocity,GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,Kerb);
+        FTourLookInput Look;
+        if (Live && !bInspect)
+        {
+            using EGlance=FTourLookInput::EGlance;
+            if (Down(EKeys::C) || Down(EKeys::Gamepad_RightThumbstick)) Look.Glance=EGlance::Rear;
+            else if (Down(EKeys::Q)) Look.Glance=EGlance::Left;
+            else if (Down(EKeys::E)) Look.Glance=EGlance::Right;
+            Look.Stick=FVector2D(Axis(EKeys::Gamepad_RightX),Axis(EKeys::Gamepad_RightY));
+            if (Down(EKeys::RightMouseButton) && PC->PlayerInput)
+            {
+                Look.bDragging=true;
+                Look.MouseDelta=FVector2D(PC->PlayerInput->GetRawKeyValue(EKeys::MouseX),
+                                          PC->PlayerInput->GetRawKeyValue(EKeys::MouseY));
+            }
+        }
+        Chase.Update(Dt,Velocity,GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,Kerb,Look);
+        if (Live && !bInspect && Chase.IsOrbiting())
+            ClearFence(Chase,Route,Road.Edge,FVector2D(Position),GetActorRotation().Yaw);
+        if (Chase.bGlanceCut && PC->PlayerCameraManager)
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
         Instruments.LongitudinalG=Chase.LongitudinalG;
         Instruments.LateralG=Chase.LateralG;
         Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);

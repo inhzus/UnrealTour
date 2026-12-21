@@ -35,6 +35,7 @@ public:
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
+    bool IsManualDrive() const { return !(bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;

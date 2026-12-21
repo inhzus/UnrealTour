@@ -306,6 +306,19 @@ void ATourDisplay::DrawHUD()
     }
     Label(TEXT("TIRES"),Tires,Y+43,10,Mist);
 
+    if (Car->IsManualDrive())
+    {
+        Rect(36,H-54,429,28,FLinearColor(.005f,.012f,.024f,.56f));
+        Label(TEXT("RMB drag / RS"),94,H-40,11,Ice);
+        Label(TEXT("Look"),170,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("C / R3"),228,H-40,11,Ice);
+        Label(TEXT("Rear"),275,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("Q / E"),327,H-40,11,Ice);
+        Label(TEXT("Sides"),369,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("V"),414,H-40,11,Ice);
+        Label(TEXT("View"),440,H-40,11,White,TEXT("Regular"));
+    }
+
     const float Meter=Mid+290;
     Label(FString::Printf(TEXT("%.2f G"),FMath::Abs(Data.LateralG)),Meter,Y-24,17,White,TEXT("Regular"));
     Rect(Meter-60,Y+6,120,2,Line);

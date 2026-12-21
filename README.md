@@ -16,23 +16,28 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 - **Run-AutoDrive.cmd** (no arguments) or **DriveAI.cmd** — builds the editor module and opens a `1600x900` standalone game window in **unlimited AI driver** mode (`-TourAI`).
   - The mouse cursor is shown automatically in AI mode.
   - Press **Esc** or click the red **EXIT [Esc]** button below the lap box to shut down cleanly.
-  - Manual driving keys (`W`/`A`/`S`/`D`/`R`/`C`) are disabled while AI drives.
+  - Manual driving and look controls are disabled while AI drives. **V** still cycles views.
   - In unlimited interactive mode, going off-track, falling below `Z = -300`, or stalling for more than `5 s` triggers an automatic grid reset (`RECOVERING` status) so the demo keeps running.
   - Optional extra flags can be passed to `DriveAI.cmd` from a terminal, for example `DriveAI.cmd -TourCap=120`.
 
 ## Manual Driving (`Play.cmd`)
 
-| Action | Xbox | Keyboard |
+| Action | Xbox | Keyboard and mouse |
 | --- | --- | --- |
 | Throttle | RT | W |
 | Brake | LT | S |
 | Steer | Left stick | A / D |
 | Return to the start | Y | R |
 | Cycle close chase, far chase and hood views | | V |
-| Toggle inspection | B | C |
+| Look around | Right stick | Hold right mouse button and drag |
+| Look back | Hold right-stick click (R3) | Hold C |
+| Glance left or right | | Hold Q or E |
+| Toggle inspection | B | I |
 | Orbit in inspection | Right stick | Arrow keys |
 | Zoom in inspection | | Page Up / Page Down |
 | Quit standalone | | Esc |
+
+In close and far chase, you can orbit a full circle. Release the mouse button or center the stick to spring back behind the car. In hood view the camera turns in place. Glances switch immediately while held and restore your driving view on release.
 
 Start from the grid and follow the right-hand bend. A full clockwise circuit as seen on the map with +X up and +Y right counts as a lap (`3000.20 m`). Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first.
 
@@ -50,6 +55,12 @@ $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe
 Add `-TourDetails` to the command with `-TourSide` for two more frames. The straight rear view shows the diffuser and wing mounts. The low rear three-quarter view on the start straight shows the paint, glazing and dry road sheen.
 
 For comparison with the SU7 Ultra photographs, add `-TourReference` alongside `-TourSide -TourDetails`. The left profile, right profile and straight rear use estimated full-frame equivalent lenses of 80, 33 and 104 mm respectively. Omit this option for repeatable comparisons with the original track cameras.
+
+To test manual look controls through the player controller and capture nine HUD views, run the standalone input test at its fixed 60 Hz step. Omit `-TourLookShots` to skip screenshots.
+
+```powershell
+& $ue "$PWD\UnrealTour.uproject" -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -benchmark -UseFixedTimeStep -FPS=60 -TourLookShots -ExecCmds="Scalability 3,Automation RunTests UnrealTour.Camera.LookInput;Quit" -TestExit="Automation Test Queue Empty"
+```
 
 For moving shots, run `.\Run-AutoDrive.cmd -ExistingBuild -Laps 1 -Shots 75,565,1656` to capture the start straight, braking into a bend and the slatted gallery. To calculate average rendered FPS, divide 1000 by the mean `wall_ms` after skipping the initial zero row in `telemetry.csv`. Screenshot capture time contributes to that average. The `-Hz` option sets the simulation step.
 

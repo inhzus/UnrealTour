@@ -11,7 +11,12 @@ double FMotor::TorqueNm(double RpmValue) const
 {
     const double Speed=FMath::Abs(RpmValue);
     const double Taper=1.-FMath::SmoothStep(.97*MaxRpm,MaxRpm,Speed);
-    return Taper*FMath::Min(StallNm,PeakW/FMath::Max(1.,Speed*UE_DOUBLE_PI/30.));
+    // Bound shaft output beyond the torque/power intersection. A finite
+    // voltage/current envelope is approximated here, not an OEM motor map.
+    const double Omega=Speed*UE_DOUBLE_PI/30.;
+    const double AboveBase=FMath::Max(0.,Omega*StallNm/PeakW-1.);
+    const double AvailableW=PeakW/(1.+FSpec::PowerFalloff*AboveBase);
+    return Taper*FMath::Min(StallNm,AvailableW/FMath::Max(1.,Omega));
 }
 
 double FBattery::AvailableW(double Dt) const

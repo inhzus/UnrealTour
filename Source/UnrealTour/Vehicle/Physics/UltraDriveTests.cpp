@@ -12,6 +12,22 @@ bool FTourUltraTest::RunTest(const FString&)
     TestTrue(TEXT("Production peak"),FrontMotor.PeakW+2.*RearMotor.PeakW==1138000.);
     TestTrue(TEXT("Stall and redline"),RearMotor.TorqueNm(0.)==635. && FrontMotor.TorqueNm(21000.)==0.
         && RearMotor.TorqueNm(27201.)==0.);
+    for (const FMotor& Motor : {FrontMotor,RearMotor})
+    {
+        const double Base=Motor.PeakW/Motor.StallNm;
+        const double BaseRpm=Base*30./UE_DOUBLE_PI;
+        TestTrue(TEXT("Knee reaches the rated peak"),
+            FMath::Abs(Motor.TorqueNm(BaseRpm)*Base-Motor.PeakW)<.01);
+        TestTrue(TEXT("Output at twice base speed"),
+            FMath::Abs(Motor.TorqueNm(2.*BaseRpm)*2.*Base-Motor.PeakW/1.2)<.01);
+        double Previous=Motor.PeakW;
+        for (double Rpm=BaseRpm; Rpm<=Motor.MaxRpm; Rpm+=100.)
+        {
+            const double Power=Motor.TorqueNm(Rpm)*Rpm*UE_DOUBLE_PI/30.;
+            TestTrue(TEXT("Non-increasing power beyond base speed"),Power>=0. && Power<=Previous+.01);
+            Previous=Power;
+        }
+    }
     TestTrue(TEXT("Resistance budget at 300"),FMath::Abs(Drag(300./3.6)-3062.5)<.01);
     TestTrue(TEXT("Straight envelope"),FullDriveN(300./3.6,600000.)>6000. && FullDriveN(110.,1330000.)==0.);
     FBattery Battery;

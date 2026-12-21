@@ -15,6 +15,9 @@ namespace TourUltra
         static constexpr double PeakRegenW=400000., PeakRegenG=.6;
         static constexpr double DryMu=1.22, GrassMu=.50;
         static constexpr double PeakSlip=.10;
+        // Empirical high-speed output envelope, calibrated on 100-200 km/h.
+        // See Docs/UltraCalibration.md for normalization, uncertainty and holdouts.
+        static constexpr double PowerFalloff=.20;
     };
 
     struct FMotor

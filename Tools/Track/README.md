@@ -1,4 +1,4 @@
-# Summit airfield circuit
+# Summit alpine circuit
 
 The game builds the road, track limits, collision rails and timing route from
 `CircuitLayout.cpp`. Blender uses the same 1,500 samples and render meshes as
@@ -36,9 +36,21 @@ assets you edited. This overwrites the corresponding uassets.
 & $ue $project -game -TourPhoto -Sample=105 -RenderOffscreen -ResX=1600 -ResY=900 -nosound -nosplash -unattended -nop4
 ```
 
-Inspect both views in `Saved/Screenshots/WindowsEditor`. The NullRHI tests do
+Inspect the views in `Saved/Screenshots/WindowsEditor`. The NullRHI tests do
 not exercise material compilation. The circuit shader uses two UV sets for
-road station and lateral offset, plus rubber position and corner load.
+road station and lateral offset, plus rubber position and corner load. Load
+above 1 drives additional braking marks on approach to tighter turns.
+
+## In-game scenery
+
+`CircuitScenery.cpp` builds the mountain terrain, trees, exposed rock,
+steel rails and gallery in Unreal. These extra render sections have no
+collision and are outside the Blender export. `BarrierAt` shares the
+road's widening profile with the terrain and visible steel. Keep the
+gallery on the straight between turns 6 and 7. Its supports assume the
+normal 19.2 m barrier offset on both sides. Use `-TourPhoto -Sample=806`
+to review the roof slots, `-Sample=113` for the first cutting and
+`-Sample=1465` for the pit approach.
 
 ## Regenerate from project data
 
@@ -58,9 +70,9 @@ if (!(Test-Path Saved/T_Grove.png)) {
 
 The build also exports both binaries and renders `Saved/SummitCircuit.png`
 and `Saved/SummitOverview.png`. Run the import and checks above. The Blender
-preview uses vertex paint. Detailed aggregate, racing line, verge, pasture
-and fence patterns are authored in the Unreal materials. Regenerate those
-four assets after changing their script.
+preview uses vertex paint. The Unreal materials add the detailed surface
+patterns. Run the following after changing the shader script or rebuilding
+the grove atlas, since CreateGroves.py also writes a basic grove material.
 
 ```powershell
 & $ue $project -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/CreateTrackMaterials.py"

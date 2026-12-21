@@ -126,6 +126,23 @@ void ATourDriver::ReturnToGrid()
     LastProgress=StalledSeconds=0;
     bRunning=false;
     Lap.ResetRun();
+    Chase.Reset();
+    Instruments.ResetRun();
+    if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector,FRotator::ZeroRotator);
+}
+
+void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+    // Compose after physics, using the final heading. The long boom must not
+    // amplify suspension pitch and roll or trail the car by one physics step.
+    if (!bPhoto && !bInspect)
+    {
+        const FRotator Heading(0,GetActorRotation().Yaw,0);
+        Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Chase.Offset),Heading+Chase.Aim);
+        Camera->SetFieldOfView(Chase.Fov);
+    }
+    Super::CalcCamera(DeltaTime,OutResult);
+    if (!bPhoto && !bInspect) OutResult.AspectRatioAxisConstraint=AspectRatio_MaintainYFOV;
 }
 
 void ATourDriver::Tick(float Dt)
@@ -162,7 +179,9 @@ void ATourDriver::Tick(float Dt)
         Azimuth=0;
         Elevation=14;
         Distance=660;
+        Camera->SetFieldOfView(80.f);
     }
+    if (!bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
     if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
     if (bPhoto)
@@ -299,11 +318,14 @@ void ATourDriver::Tick(float Dt)
     Q.AddIgnoredActor(Body);
     int32 Contacts=0;
     double MaxSlip=0;
+    double Kerb=0.;
+    float Travel[4]={};
+    const FVector Axles[]={{140,-82,0},{140,82,0},{-130,-82,0},{-130,82,0}};
     Body->SetBrakeLights(Brake>.04f);
     for (int32 I=0; I<4; ++I)
     {
         const bool Front=I<2;
-        const FVector Hub=T.TransformPosition(FVector(Front?140:-130,(I%2)?82:-82,0));
+        const FVector Hub=T.TransformPosition(Axles[I]);
         const float Angle=Front?Steer:0.f;
         FHitResult Hit;
         float Offset=-12.f;
@@ -322,22 +344,49 @@ void ATourDriver::Tick(float Dt)
             MaxSlip=FMath::Max(MaxSlip,FMath::Abs(Slip));
             const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
             const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
-            const bool OnAsphalt=Route.Project(FVector2D(Contact), Road.Edge).Distance <= Route.HalfWidth;
+            const auto Patch=Route.Project(FVector2D(Contact), Road.Edge);
+            const bool OnAsphalt=Patch.Distance <= Route.HalfWidth;
             const FVector2D Force=TourDrive::ContactForce(Load,Power-Retard,Slip,OnAsphalt);
+            Instruments.Tires[I].Update(Dt,Load/Static,Force.Size()/FMath::Max(1.,Load*(OnAsphalt?1.34:.61)),Slip);
+            if (!OnAsphalt)
+            {
+                const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Contact)-Patch.Point);
+                Kerb=FMath::Max(Kerb,FTourChaseCamera::KerbAt(Patch.Along,Across,Route.HalfWidth));
+            }
             Chassis->AddForceAtLocation((Long*Force.X+Lat*Force.Y+FVector::UpVector*Load)*100.,Contact);
             Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpeedX*Dt/.34),360.);
         }
-        Body->SetWheelPose(I,Angle,Spin[I],Offset);
+        else Instruments.Tires[I].Update(Dt,0.,0.,0.);
+        Travel[I]=Offset;
     }
     Chassis->AddForce(-Velocity*Velocity.Size()*46.);
+    if (!bPhoto)
+    {
+        Chase.Update(Dt,Velocity,GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,Kerb);
+        Instruments.LongitudinalG=Chase.LongitudinalG;
+        Instruments.LateralG=Chase.LateralG;
+        Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
+        Instruments.UpdateSplit(Lap,Route.Length);
+        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0,0,Chase.BodyHeave),Chase.BodyLean);
+    }
+    for (int32 I=0; I<4; ++I)
+    {
+        // Wheels are children of the visual shell. Cancel its extra vertical
+        // displacement at each hub so tire contact stays on the physics plane.
+        const double Lift=Chase.BodyHeave+Chase.BodyLean.RotateVector(Axles[I]).Z;
+        Body->SetWheelPose(I,I<2?Steer:0.f,Spin[I],Travel[I]-Lift);
+    }
     if (bInspect)
     {
         Azimuth+=Dt*100*(Stick(Axis(EKeys::Gamepad_RightX))+Down(EKeys::Right)-Down(EKeys::Left));
         Elevation=FMath::Clamp(Elevation+Dt*48*(Stick(Axis(EKeys::Gamepad_RightY))+Down(EKeys::Up)-Down(EKeys::Down)),3.f,78.f);
         Distance=FMath::Clamp(Distance+Dt*380*(Down(EKeys::PageDown)-Down(EKeys::PageUp)),395.f,1700.f);
     }
-    const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
-    Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
+    if (bPhoto || bInspect)
+    {
+        const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
+        Camera->SetWorldLocationAndRotation(Position+FVector(0,0,50)-Aim.Vector()*Distance,Aim);
+    }
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)
     {

@@ -1,4 +1,5 @@
 #include "TourTrack.h"
+#include "../Rendering/TourLookDev.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "GameFramework/PlayerController.h"
@@ -50,53 +51,19 @@ ATourTrack::ATourTrack()
 
     auto* Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("AfternoonSun"));
     Sun->SetupAttachment(RootComponent);
-    Sun->SetMobility(EComponentMobility::Movable);
-    Sun->SetRelativeRotation(FRotator(-31,-48,0));
-    Sun->SetAtmosphereSunLight(true);
-    Sun->SetLightColor(FLinearColor(1.f,.94f,.855f));
-    Sun->SetIntensity(12.5f);
-    Sun->SetLightSourceAngle(.85f);
-    Sun->SetDynamicShadowDistanceMovableLight(17000.f);
-    Sun->SetDynamicShadowCascades(4);
-    // Screen-space contact shadows ground the car and kerbs; light shafts read
-    // through the haze when the camera faces the sun.
-    Sun->ContactShadowLength=.06f;
-    Sun->bEnableLightShaftBloom=true;
-    Sun->BloomScale=.08f;
-    Sun->bCastCloudShadows=true;
-
     auto* Air = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));
     Air->SetupAttachment(RootComponent);
-    Air->SetRayleighScatteringScale(.038f);
-    Air->SetMieScatteringScale(.0052f);
-    Air->SetAerialPespectiveViewDistanceScale(.85f);
-    // Luminous HDR sky dome provides strong sky-to-scenery contrast in clear coat and glass reflections.
-    Air->SetSkyLuminanceFactor(FLinearColor(1.65f,1.85f,2.25f));
     auto* Sky = CreateDefaultSubobject<USkyLightComponent>(TEXT("Ambient"));
     Sky->SetupAttachment(RootComponent);
-    Sky->SetMobility(EComponentMobility::Movable);
-    Sky->SetRealTimeCapture(true);
-    Sky->SetIntensity(1.1f);
-    Sky->SetLowerHemisphereColor(FLinearColor(.038f,.041f,.045f));
-    Sky->bCloudAmbientOcclusion=true;
     auto* Fog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("ValleyHaze"));
     Fog->SetupAttachment(RootComponent);
-    Fog->SetFogDensity(.0085f);
-    Fog->SetStartDistance(12000);
-    Fog->SetFogInscatteringColor(FLinearColor(.38f,.54f,.76f));
-    Fog->SetVolumetricFog(true);
-    Fog->SetVolumetricFogScatteringDistribution(.6f);
-
-    // Real clouds give the clear coat and glass a sky with structure to reflect,
-    // and the realtime sky capture feeds them into ambient light.
     auto* Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
     Clouds->SetupAttachment(RootComponent);
-    Clouds->SetLayerBottomAltitude(2.4f);
-    Clouds->SetLayerHeight(6.5f);
-    Clouds->SetbUsePerSampleAtmosphericLightTransmittance(true);
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> CloudMaterial(
         TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
     if (CloudMaterial.Succeeded()) Clouds->SetMaterial(CloudMaterial.Object);
+
+    FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {Sun, Air, Sky, Fog, Clouds});
 }
 
 void ATourTrack::PostInitializeComponents()

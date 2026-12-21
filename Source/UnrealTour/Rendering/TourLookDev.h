@@ -1,0 +1,53 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class AActor;
+class UDecalComponent;
+class UDirectionalLightComponent;
+class UExponentialHeightFogComponent;
+class USkyAtmosphereComponent;
+class USkyLightComponent;
+class UVolumetricCloudComponent;
+class UWorld;
+struct FPostProcessSettings;
+
+namespace TourLookDev
+{
+	struct FAtmosphereComponents
+	{
+		UDirectionalLightComponent* Sun = nullptr;
+		USkyAtmosphereComponent* Atmosphere = nullptr;
+		USkyLightComponent* SkyLight = nullptr;
+		UExponentialHeightFogComponent* Fog = nullptr;
+		UVolumetricCloudComponent* Clouds = nullptr;
+	};
+}
+
+/**
+ * Centralized look-development, lighting, atmosphere, camera post-processing,
+ * and under-chassis grounding shadow configuration for UnrealTour.
+ */
+class UNREALTOUR_API FTourLookDev
+{
+public:
+	/**
+	 * Tunes directional sun, sky atmosphere, skylight, height fog, and volumetric
+	 * clouds for crisp alpine-afternoon lighting, contact shadows, and aerial depth.
+	 * Pass explicit components when invoking from a constructor (where World is null),
+	 * or pass a valid UWorld to auto-discover atmosphere components.
+	 */
+	static void ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FAtmosphereComponents& Components = {});
+
+	/**
+	 * Configures GT7-inspired filmic ACES tone mapping, subtle photographic color
+	 * grading, optical HDR bloom, Lumen reflection stability, and speed motion blur.
+	 */
+	static void ConfigureCameraPostProcess(FPostProcessSettings& PP);
+
+	/**
+	 * Attaches an under-chassis contact AO and four-tire grounding decal tightly
+	 * beneath the vehicle footprint, and prevents decal projection onto the car itself.
+	 */
+	static UDecalComponent* AttachCarGroundingShadow(AActor* CarActor);
+};

@@ -1,6 +1,6 @@
 # UnrealTour
 
-UnrealTour is an Unreal Engine 5.9 procedural circuit and driving prototype on Windows.
+UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. Drive a [Xiaomi SU7 Max with Ultra-inspired trim](Tools/Vehicle/SU7.md) around the 2024 Silverstone Grand Prix circuit.
 
 ## Prerequisites
 
@@ -35,9 +35,10 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 | Toggle inspection | B | I |
 | Orbit in inspection | Right stick | Arrow keys |
 | Zoom in inspection | | Page Up / Page Down |
+| Show model credits with the HUD visible, including during AutoDrive | | Hold K |
 | Quit standalone | | Esc |
 
-In close and far chase, you can orbit a full circle. Release the mouse button or center the stick to spring back behind the car. In hood view the camera turns in place. Glances switch immediately while held and restore your driving view on release.
+In close and far chase, you can orbit a full circle. Release the mouse button or center the stick to spring back behind the car. In hood view the camera turns in place and rises to clear the SU7 roof when you look back. Glances switch immediately while held and restore your driving view on release.
 
 Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attribution.
 
@@ -52,7 +53,7 @@ $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe
 
 `Saved/Screenshots/WindowsEditor` receives the rear driving view, front and rear three-quarter views, then left and right profiles under matched lighting. The first three shots use the requested track sample. The profiles use a fixed mark at 3,800 m in Becketts. Omit `-TourSide` to finish with a wide overview instead.
 
-Add `-TourDetails` to the command with `-TourSide` for two more frames. The straight rear view shows the diffuser and wing mounts. The low rear three-quarter view on the start straight shows the paint, glazing and dry road sheen.
+Add `-TourDetails` to the command with `-TourSide` for three more frames. The straight rear view shows the diffuser and wing mounts. The low rear three-quarter view on the start straight shows the paint, glazing and dry road sheen. The head-on view shows the lamps and front fascia.
 
 For comparison with the SU7 Ultra photographs, add `-TourReference` alongside `-TourSide -TourDetails`. The left profile, right profile and straight rear use estimated full-frame equivalent lenses of 80, 33 and 104 mm respectively. Omit this option for repeatable comparisons with the original track cameras.
 

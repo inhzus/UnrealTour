@@ -177,7 +177,10 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     if (!bPhoto && !bInspect)
     {
         const FRotator Heading(0,GetActorRotation().Yaw,0);
-        Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Chase.Offset),Heading+Chase.Aim);
+        FVector Mount=Chase.Offset;
+        if (Body && Chase.View==FTourChaseCamera::EView::Hood)
+            Mount.Z+=Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
+        Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Mount),Heading+Chase.Aim);
         Camera->SetFieldOfView(Chase.Fov);
     }
     Super::CalcCamera(DeltaTime,OutResult);
@@ -343,7 +346,16 @@ void ATourDriver::Tick(float Dt)
             Camera->SetFieldOfView(49.f);
         }
         if (Time>14 && PhotoStage==12) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
-        if (Time>15) FPlatformMisc::RequestExit(false);
+        if (Time>15 && PhotoStage==13)
+        {
+            ++PhotoStage;
+            Azimuth=180;
+            Elevation=4;
+            Distance=825;
+            Camera->SetFieldOfView(34.f);
+        }
+        if (Time>16 && PhotoStage==14) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time>17) FPlatformMisc::RequestExit(false);
     }
     const FTransform T=GetActorTransform();
     const FVector Position=T.GetLocation(), Forward=GetActorForwardVector();
@@ -534,7 +546,7 @@ void ATourDriver::Tick(float Dt)
     if (!bCircuitPhotos && (bPhoto || bInspect))
     {
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
-        double TargetZ=bPhoto && PhotoStage>=12 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
+        double TargetZ=bPhoto && PhotoStage>=12 && PhotoStage<14 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
         double TargetX=0.;
         if (bReference && PhotoStage>=6 && PhotoStage<12)
         {

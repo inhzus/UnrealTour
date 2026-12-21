@@ -76,9 +76,16 @@ public:
         case 325: Key(EKeys::V,true); break;
         case 328: Key(EKeys::V,false); break;
         case 332: Key(EKeys::Gamepad_RightThumbstick,true); break;
-        case 361: Check(TEXT("HoodRear"),FMath::Abs(Yaw)>179. && Position.X>75. && Position.X<95.); break;
+        case 361:
+            // The SU7 roof sensor obstructs a turn in place at hood height.
+            Check(TEXT("HoodRear"),FMath::Abs(Yaw)>179. && Position.X>75. && Position.X<95. &&
+                (FParse::Param(FCommandLine::Get(),TEXT("TourKestrel")) || Position.Z>150.));
+            break;
         case 365: Key(EKeys::Gamepad_RightThumbstick,false); break;
-        case 394: Check(TEXT("HoodReturn"),FMath::Abs(Yaw)<1. && Position.X>75. && Position.X<95.); break;
+        case 394:
+            Check(TEXT("HoodReturn"),FMath::Abs(Yaw)<1. && Position.X>75. && Position.X<95. &&
+                Position.Z>70. && Position.Z<90.);
+            break;
         case 400: Key(EKeys::V,true); break;
         case 403: Key(EKeys::V,false); break;
         case 411:

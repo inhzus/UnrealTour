@@ -29,6 +29,8 @@ class UNREALTOUR_API ATourCarBody : public AActor
 public:
 	ATourCarBody();
 	const FTourWheelLayout& Layout() const { return bKestrel ? KestrelLayout : SU7Layout; }
+	// Extra height above the forward hood mount to see past the SU7 roof and lidar.
+	double RearSightlineLift() const { return bKestrel ? 0. : 95.; }
 
 	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward.
 	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, float VerticalOffsetCm);

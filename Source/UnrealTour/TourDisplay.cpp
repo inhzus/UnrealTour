@@ -227,11 +227,23 @@ void ATourDisplay::DrawHUD()
     Canvas->DrawItem(Overlay.Mesh);
 
     Label(TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
-    if (!Car->bAutoDrive && Lap.Elapsed<12.)
+    // The credits are also available on demand after the opening grid view.
+    const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
+    if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
     {
-        Rect(Mid-310,H-183,620,42,FLinearColor(.005f,.012f,.024f,.68f));
-        Label(TEXT("Silverstone Circuit 2024 layout  /  Dave Love SketchFab  /  CC BY 4.0"),Mid,H-171,12,White);
-        Label(TEXT("Sketchfab bbaf4b1  /  Adapted geometry, road, scenery and materials  /  See CREDITS.md"),Mid,H-153,10,Mist);
+        // Leave space for the steering scale, which ends at Mid+350.
+        constexpr float PanelWidth=414;
+        const float Left=W-18-PanelWidth, X=Left+PanelWidth*.5f;
+        Rect(Left,H-182,PanelWidth,156,FLinearColor(.005f,.012f,.024f,.80f));
+        Rect(Left,H-182,3,156,Ice);
+        Label(TEXT("MODEL CREDITS    /    CC BY 4.0    /    HOLD K TO VIEW"),X,H-166,11,Ice);
+        Label(TEXT("Silverstone Circuit 2024 layout  /  Dave Love SketchFab"),X,H-143,11,White);
+        Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X,H-126,10,Mist,TEXT("Regular"));
+        Label(TEXT("Resampled road, flat terrain, new materials and trees"),X,H-110,10,Mist,TEXT("Regular"));
+        Rect(Left+16,H-97,PanelWidth-32,1,Line);
+        Label(TEXT("Xiaomi SU7  /  Mona x Supercars  /  Inferred source"),X,H-82,11,White);
+        Label(TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9"),X,H-65,10,Mist,TEXT("Regular"));
+        Label(TEXT("SU7 Max with added wing, calipers, yellow paint and stripes"),X,H-48,10,Mist,TEXT("Regular"));
     }
 
     // Position, lap and driver. Preserve the tested viewport hit target.

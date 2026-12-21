@@ -1,4 +1,6 @@
-# Silverstone
+# UnrealTour model credits
+
+## Silverstone
 
 [Silverstone Circuit 2024 layout](https://sketchfab.com/3d-models/silverstone-circuit-2024-layout-bbaf4b12d5244c76998fd44f771fc0b3)
 by [Dave Love SketchFab (@Tyler_Dave)](https://sketchfab.com/Tyler_Dave)
@@ -16,3 +18,21 @@ The original archive and reference photographs are excluded from the repository.
 
 The timing split locations follow the [FIA Silverstone circuit map](https://www.fia.com/system/files/decision-document/2025_silverstone_event_-_circuit_map_-_silverstone_2025_0.pdf).
 No endorsement by the model author, circuit or racing series is implied.
+
+## Xiaomi SU7
+
+The inferred source is [Xiaomi SU7](https://sketchfab.com/3d-models/xiaomi-su7-ca2cda599f5341068c992c9f44551bf9)
+by [Mona x Supercars](https://sketchfab.com/Car2022). The
+[Sketchfab listing](https://api.sketchfab.com/v3/models/ca2cda599f5341068c992c9f44551bf9)
+specifies [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+Neither the supplied ZIP nor its nested ZIP included a license or readme.
+We inferred the attribution and license from the matching filename, archive
+size (17,491,975 bytes) and triangle count (92,410). The OBJ header names
+Roblox Studio as the exporter. See the [conversion notes](Tools/Vehicle/SU7.md)
+for the archive checksum and rebuild steps.
+
+We simplified hidden cabin geometry, replaced texture maps with project
+materials and adapted the wheel pivots and steering for UnrealTour. The
+SU7 Max bumpers and wheels remain. We added an Ultra-inspired carbon wing,
+calipers, yellow paint, twin stripes, revised badging and a show plate.
+Keep both credits with distributed builds that include these models.

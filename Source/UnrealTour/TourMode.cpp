@@ -204,8 +204,13 @@ void ATourDriver::Tick(float Dt)
             const double Station=Route.Length*.19;
             const auto Spot=Route.At(Station);
             const auto Direction=(Route.At(Station+300.)-Spot).GetSafeNormal();
-            SetActorLocationAndRotation(FVector(Spot,51.),FVector(Direction,0).Rotation(),false,nullptr,ETeleportType::TeleportPhysics);
-            if (FParse::Param(FCommandLine::Get(),TEXT("TourSide")))
+            const bool bProfiles=FParse::Param(FCommandLine::Get(),TEXT("TourSide"));
+            const FRotator Heading=FVector(Direction,0).Rotation();
+            // Turn the car on the mark so both profiles get the same sunlight,
+            // framing and background. Keep the usual overview facing forward.
+            SetActorLocationAndRotation(FVector(Spot,51.),bProfiles ? Heading+FRotator(0,180,0) : Heading,
+                false,nullptr,ETeleportType::TeleportPhysics);
+            if (bProfiles)
             {
                 Azimuth=90;
                 Camera->SetFieldOfView(37.f);
@@ -222,8 +227,13 @@ void ATourDriver::Tick(float Dt)
         if (Time>8 && PhotoStage==6) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
         if (Time>9 && PhotoStage==7)
         {
-            if (!FParse::Param(FCommandLine::Get(),TEXT("TourSide"))) FPlatformMisc::RequestExit(false);
+            if (!FParse::Param(FCommandLine::Get(),TEXT("TourSide")))
+            {
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
             ++PhotoStage;
+            SetActorRotation(GetActorRotation()+FRotator(0,180,0),ETeleportType::TeleportPhysics);
             Azimuth=-90;
         }
         if (Time>10 && PhotoStage==8) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }

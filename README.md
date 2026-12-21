@@ -28,12 +28,26 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 | Brake | LT | S |
 | Steer | Left stick | A / D |
 | Return to the start | Y | R |
+| Cycle close chase, far chase and hood views | | V |
 | Toggle inspection | B | C |
 | Orbit in inspection | Right stick | Arrow keys |
 | Zoom in inspection | | Page Up / Page Down |
 | Quit standalone | | Esc |
 
 Start from the grid and follow the right-hand bend. A full clockwise circuit as seen on the map with +X up and +Y right counts as a lap (`3000.20 m`). Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first.
+
+## Camera and profile checks
+
+Use **V** during manual driving or AutoDrive to change views. For repeatable photos, run the following in PowerShell from the project root after building.
+
+```powershell
+$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe'
+& $ue "$PWD\UnrealTour.uproject" -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -TourPhoto -TourSide -Sample=38 -benchmark -UseFixedTimeStep -FPS=60 -ExecCmds="Scalability 3"
+```
+
+`Saved/Screenshots/WindowsEditor` receives the rear driving view, front and rear three-quarter views, then left and right profiles under matched lighting. The first three shots use the requested track sample. The profiles use a fixed mark at 19% of the lap. Omit `-TourSide` to finish with a wide overview instead.
+
+For moving shots, run `.\Run-AutoDrive.cmd -ExistingBuild -Laps 1 -Shots 75,565,1656` to capture the start straight, braking into a bend and the slatted gallery. To calculate average rendered FPS, divide 1000 by the mean `wall_ms` after skipping the initial zero row in `telemetry.csv`. Screenshot capture time contributes to that average. The `-Hz` option sets the simulation step.
 
 ## Autonomous Driving CLI (`Run-AutoDrive.cmd`)
 

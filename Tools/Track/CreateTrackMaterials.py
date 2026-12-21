@@ -188,30 +188,18 @@ coat *= (1.-.4*tar) * lerp(float3(1.,.992,.983),float3(.845,.864,.887),repair);
 float rubberDark = lerp(.61,.79,onRoad);
 return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.31 * seam - 0.36 * transverse) * (1.0 - 0.78 * marbles);
 """, 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line, Macro=macro), 'BASE_COLOR')
-# A continuous sealed ribbon follows the authored racing line. Keep its
-# normal smooth enough for coherent HWRT images while preserving albedo grain.
-gloss = shader(-830, 320, 'Polished binder', """
-float d = abs(Lane.x + .18*(Streak-.5));
-float binder = (1.-smoothstep(1.15,2.5,d+.3*(Macro-.5))) * (1.-smoothstep(6.6,7.35,abs(Road.y)));
-// Increase the effective roughness as a pixel spans many stones at grazing
-// angles. Otherwise the whole straight reads as a single mirror of the sky.
-float footprint = length(fwidth(Road));
-return binder * (1.-smoothstep(.025,.22,footprint));
-""", 1, Road=uv, Lane=line, Streak=streak, Macro=macro)
-output(shader(-235, 255, 'Aggregate specular occlusion', """
-// Broken asphalt exposes much less reflecting binder at grazing angles.
-float coverage = smoothstep(.016,.085,length(fwidth(Road)));
-return lerp(.41,.085,coverage);
-""", 1, Road=uv), 'SPECULAR')
-output(shader(-240, 80, 'Polished racing line and painted kerbs', """
+# Dry rubber modifies microfacet roughness within the existing wear field.
+# Preserve aggregate normals and a single dielectric specular response so
+# only the broad grazing highlight changes, with no camera-relative rim.
+output(node('Constant', -260, 215, r=.29), 'SPECULAR')
+output(shader(-240, 80, 'Dry tyre polish and painted kerbs', """
 float edge = abs(Road.y);
 float isKerb = smoothstep(7.45, 7.58, edge) * (1.0 - smoothstep(8.50, 8.64, edge));
 float isPaint = smoothstep(7.28, 7.42, edge) * (1.0 - smoothstep(9.55, 9.70, edge));
 float baseRough = lerp(.78 + .11 * smoothstep(3.5,7.2,edge), .62, isKerb*.75 + isPaint*.25);
-float polish = Wear * lerp(.38, .19, isKerb);
-float dry = clamp(baseRough - polish + (Fine - 0.5) * 0.20 + (Macro - 0.5) * 0.12, 0.28, 0.96);
-return lerp(dry, .066+.024*(Macro-.5)+.010*(Fine-.5), Gloss);
-""", 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro, Gloss=gloss), 'ROUGHNESS')
+float polish = smoothstep(.02,.92,Wear) * lerp(.24,.11,isKerb);
+return clamp(baseRough - polish + (Fine-.5)*.15 + (Macro-.5)*.10, .50, .96);
+""", 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro), 'ROUGHNESS')
 output(shader(-250, 410, 'Stone and kerb relief', """
 float edge = abs(Road.y);
 float scale = lerp(0.75, 0.36, smoothstep(7.45, 7.60, edge) * (1.0 - smoothstep(8.55, 8.70, edge)));
@@ -219,8 +207,8 @@ float joint = frac(.5 * Road.x+.5)-.5;
 float relief = sign(joint) * (1. - smoothstep(.003,.023,abs(joint))) * step(7.50,edge) * step(edge,8.53);
 float nx = (Fine - .5)*scale + (Macro-.5)*.21 + .46*relief * (1.-smoothstep(.02,.13,fwidth(Road.x)));
 float ny = (GrainY - 0.5) * scale + (Patch - 0.5) * 0.14;
-return normalize(float3(float2(nx, ny) * lerp(1.,.007,Gloss), 1.0));
-""", 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch, Gloss=gloss), 'NORMAL')
+return normalize(float3(nx, ny, 1.0));
+""", 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch), 'NORMAL')
 save()
 
 mat = material('M_DebrisFence')
@@ -305,17 +293,70 @@ output(node('Constant', -300, 200, r=.96), 'ROUGHNESS')
 output(node('Constant', -300, 380, r=.1), 'SPECULAR')
 save()
 
+# World-projected bedding continues across the cut surface and the Nanite
+# slabs. Low frequency folds, diagonal joints and platy mineral streaks
+# share the same relief field for colour, cavities and tangent-space normals.
+mat = material('M_Schist')
+position = node('WorldPosition', -2070, -380)
+layers = shader(-1610, -315, 'Folded strata, joints, fines and lichen', """
+struct SchistNoise {
+    float value(float2 p) {
+        float2 i = floor(p);
+        float2 a = smoothstep(0.,1.,frac(p));
+        float4 h = frac((i.x + float4(0.,1.,0.,1.))*.1031 +
+                        (i.y + float4(0.,0.,1.,1.))*.3179);
+        h *= h+31.7;
+        h = frac(h*(h+9.1));
+        float2 row = lerp(h.xz,h.yw,a.x);
+        return lerp(row.x,row.y,a.y);
+    }
+};
+SchistNoise n;
+float3 p = Position*.01;
+float x = dot(p.xy,float2(.78,.63));
+float y = dot(p.xy,float2(-.63,.78));
+float2 a = float2(x+.36*p.z,y-.6*p.z);
+float fold = n.value(a*.16);
+float2 q = float2(x-.67*y, p.z+.19*x-.1*y+1.86*fold);
+float chips = n.value(a*3.7+q*1.9);
+float fine = n.value(float2(y,x)+q*float2(14.,29.));
+q.y += (chips-.5)*.14 + n.value(a*.83)*.54;
+float detail = n.value(q*float2(1.55,9.3));
+float band = n.value(q*float2(.19,1.65));
+float bed = abs(frac(q.y*.77+band*.24)-.5);
+float joint = abs(frac(.18*y+.25*x-.24*p.z+.46*fold+.12*chips)-.5);
+float seam = 1.-smoothstep(.004,.067,min(bed,joint*1.6));
+float grain = .31*chips+.24*fine+.45*detail;
+float stain = smoothstep(.35,.77,n.value(a*.35+q*.05)+.42*(grain-.5));
+float moss = (1.-smoothstep(1.6,8.8,p.z))*smoothstep(.14,.64,stain+.65*(grain-.5));
+float cavity = saturate(.11+.60*seam+.42*(.60-band)+.29*(.58-grain));
+return float4(band*.61+grain*.39,stain,moss,cavity);
+""", 4, Position=position)
+output(shader(-690,-380,'Graphite, iron oxide and moss', """
+float3 mineral = lerp(float3(.079,.087,.096),float3(.244,.196,.143),Layer.y);
+mineral = lerp(mineral, float3(.074,.089,.031), Layer.z);
+return mineral * (.31+1.36*Layer.x) * (1.-.78*Layer.w);
+""", 3, Layer=layers), 'BASE_COLOR')
+output(shader(-710,-45,'Cavity occlusion', 'return 1.-.93*Layer.w;',1,Layer=layers), 'AMBIENT_OCCLUSION')
+output(shader(-710,190,'Dry stone and damp seams', 'return .75+.16*Layer.x-.13*Layer.z;',1,Layer=layers), 'ROUGHNESS')
+output(node('Constant',-710,370,r=.23),'SPECULAR')
+output(shader(-680,560,'Chipped laminae', """
+float relief = 7.8*Layer.x-11.*Layer.w;
+// Fit the height gradient to the screen derivatives and project it into
+// the tangent plane. Distances and relief are both in centimetres.
+float3 a = ddx(Position);
+float3 b = ddy(Position);
+float3 n = normalize(cross(a,b));
+float3 slope = (cross(b,n)*ddx(relief)+cross(n,a)*ddy(relief))/max(.05,length(cross(a,b)));
+return normalize(float3(-clamp(mul(Parameters.TangentToWorld,slope).xy,-1.2,1.2),1.));
+""", 3, Layer=layers, Position=position), 'NORMAL')
+edit.set_base_material_usage(mat,u.MaterialUsage.MATUSAGE_NANITE)
+edit.set_base_material_usage(mat,u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+save()
+
 # Stations along walls, height in metres. Steel uses a separate channel for
 # specular variation. The concrete is cast in regular formwork lifts.
 for name, scale_u, scale_v, roughness, metallic, code in [
-    ('M_Schist', .079, .39, .84, 0., """
-float y = UV.y + .19*sin(.63*UV.x) + .31*(Vein-.5) + .09*(Grain-.5);
-float cleave = abs(frac(y*2.25)-.5);
-float band = 1.-smoothstep(.02,.15,cleave);
-float moss = smoothstep(.53,.79,Vein+.2*(Grain-.5));
-float3 rock = lerp(Tint, Tint * float3(.68,.86,.39), moss);
-return rock * (.65+.7*Vein+.55*(Grain-.5)+.28*(Pits-.5)) * (1.-.36*band);
-"""),
     ('M_Formwork', .21, .019, .76, 0., """
 float2 seam = abs(frac(UV/float2(3.,1.2)+.5)-.5);
 float joint = 1.-smoothstep(.001,.009,min(seam.x,seam.y));
@@ -346,7 +387,7 @@ return clamp(Base + (Grain-.5)*.19 + (Vein-.5)*.13, .16, .98);
     output(shader(-410, 450, 'Surface relief', """
 return normalize(float3((float2(Grain, Pits) - .5 + float2(.17,.76)*(Vein-.5)) * Strength, 1.));
 """, 3, Grain=grit, Pits=pits, Vein=vein,
-                  Strength=node('Constant', -780, 1030, r={'M_Schist': 1.09, 'M_Bark': .91,
+                  Strength=node('Constant', -780, 1030, r={'M_Bark': .91,
                                                            'M_Armco': .15, 'M_Formwork': .35}[name])), 'NORMAL')
     save()
 

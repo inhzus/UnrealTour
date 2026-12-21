@@ -50,11 +50,11 @@ double FacilityGap(const FVector& P)
 
 bool Reserved(const FVector& P) { return FacilityGap(P)<0; }
 
-// One Nanite instance batch per species. All transforms are relative to the
-// render mesh. No vegetation participates in collision or suspension traces.
+// One Nanite batch per species or rock formation. All transforms are relative
+// to the render mesh. No instances participate in collision or suspension traces.
 struct FRoadside
 {
-    TArray<FTransform> Firs, Maples, Shrubs;
+    TArray<FTransform> Firs, Maples, Shrubs, Ledges, Folds;
     FRandomStream Variation{8349};
 
     void Plant(const FVector& Root, double Height, bool Pine)
@@ -86,6 +86,9 @@ struct FRoadside
         Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"),Firs);
         Batch(TEXT("/Game/Track/SM_ValleyMaple.SM_ValleyMaple"),Maples);
         Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"),Shrubs);
+        Batch(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"),Ledges);
+        Batch(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"),Folds);
+        UE_LOG(LogTemp,Display,TEXT("TOUR schist ledges=%d folds=%d"),Ledges.Num(),Folds.Num());
         UE_LOG(LogTemp,Display,TEXT("TOUR roadside fir=%d maple=%d shrub=%d"),Firs.Num(),Maples.Num(),Shrubs.Num());
     }
 };
@@ -252,47 +255,9 @@ struct FValley
 
 // Lenses of fractured rock break up the regular lines of the bedding.
 // Their back halves are embedded in the continuous wall.
-void Outcrop(FBatch& Rock, FRandomStream& Rand, FVector Centre, double Scale, FVector Along)
-{
-    constexpr int32 Corners=8;
-    FVector Rim[Corners], Next[Corners];
-    const double Tilt=Rand.FRandRange(-.29,.29);
-    const double Yaw=Rand.FRandRange(0,6);
-    const FLinearColor Tone=Slate*Rand.FRandRange(.74f,1.38f);
-    constexpr double Radii[]={.12,1.,.82,.12};
-    constexpr double Lifts[]={-.47,-.16,.19,.42};
-    for (int32 Layer=0; Layer<UE_ARRAY_COUNT(Radii); ++Layer)
-    {
-        for (int32 K=0; K<Corners; ++K)
-        {
-            const FVector V=Out(Yaw+Tau*K/Corners+.08*Layer)*Radii[Layer]*Rand.FRandRange(.83f,1.09f);
-            // Elongate fractures along the bedding, keeping most of the
-            // cross-section buried in the wall rather than standing proud.
-            Next[K]=Centre+(V*.63+Along*(V|Along)*.86+
-                Vertical*(Lifts[Layer]+Tilt*V.X+Rand.FRandRange(-.08,.08)))*Scale;
-        }
-        if (Layer==0 || Layer==UE_ARRAY_COUNT(Radii)-1)
-        {
-            for (int32 K=1; K<Corners-1; ++K)
-            {
-                const int32 A=Layer==0 ? K : K+1;
-                const int32 B=Layer==0 ? K+1 : K;
-                Rock.Quad(Next[0],Next[A],(Next[A]+Next[B])*.5,Next[B],Tone);
-            }
-        }
-        if (Layer>0)
-            for (int32 K=0; K<Corners; ++K)
-            {
-                const int32 J=(K+1)%Corners;
-                Rock.Quad(Rim[J],Rim[K],Next[K],Next[J],Tone*(.57f+.18f*Layer));
-            }
-        for (int32 K=0; K<Corners; ++K) Rim[K]=Next[K];
-    }
-}
-
 // Each profile doubles back into the slope. Both the strata and their
 // recessed bedding planes share their exact endpoints with the next span.
-void Cutting(const FLayout& Course, FBatch& Rock, FBatch& Concrete,
+void Cutting(const FLayout& Course, FRoadside& Scenery, FBatch& Rock, FBatch& Concrete,
              int32 Start, int32 End, int32 Side, double SummitHeight)
 {
     constexpr int32 Lifts=12;
@@ -319,10 +284,28 @@ void Cutting(const FLayout& Course, FBatch& Rock, FBatch& Concrete,
             Row[2*K+1]=At(D,Z-H*.016);
             Row[2*K+2]=At(D+26+19*Crack,Z);
         }
-        if (Fade>.48 && I%3!=0)
+        // Stagger the courses along the dip, each slightly embedded in
+        // the rock face. The continuous backing closes any gaps at bends.
+        if (Fade>.28)
         {
-            const int32 Level=2*Rand.RandRange(2,Lifts-1);
-            Outcrop(Rock,Rand,Row[Level],FMath::Min(.18*H,double(Rand.FRandRange(145,375))),Course.Along(I));
+            const double Pitch=9.*FMath::Sin(I*.045);
+            const bool Tunnel=I>=Portal && I<ExitPortal;
+            for (int32 Bed=0; Bed<6; ++Bed)
+            {
+                if ((I+2*Bed)%3 || (Tunnel && Bed<2)) continue;
+                const double T=(Bed+Rand.FRandRange(.37,.69))/6.;
+                const double Z=H*T;
+                const double D=Z*.285+Rand.FRandRange(-125.,15.);
+                const FVector Origin=At(D,Z)+Course.Along(I)*Rand.FRandRange(-108.,108.);
+                FRotator R=Course.Along(I).Rotation();
+                R.Yaw+=Rand.FRandRange(-13.,13.);
+                R.Pitch=Pitch+Rand.FRandRange(-5.,5.);
+                R.Roll=Sign*Rand.FRandRange(3.,16.);
+                const FVector Scale(Rand.FRandRange(.78,1.36),Rand.FRandRange(.74,1.21),
+                                    H/2400.*Rand.FRandRange(.91,1.48));
+                auto& Instances=Rand.FRand()<.54 ? Scenery.Ledges : Scenery.Folds;
+                Instances.Emplace(R,Origin,Scale);
+            }
         }
         Row[2*Lifts+1]=At(.43*H+260,H*.91);
         Row[2*Lifts+2]=At(.48*H+940,0);
@@ -338,7 +321,6 @@ void Cutting(const FLayout& Course, FBatch& Rock, FBatch& Concrete,
         }
         for (int32 K=0; K<2*Lifts+3; ++K) Prev[K]=Row[K];
         if (I==End || Fade<.35 || (I>=Portal && I<ExitPortal)) continue;
-        if (I%2==0) Outcrop(Rock,Rand,At(-102,70),Rand.FRandRange(185,392),Course.Along(I));
         const FVector P=Course.Offset(I,Sign*(Width+265));
         const FVector Q=Course.Offset(I+1,Sign*(BarrierAt(Course,I+1,Side).Width+265));
         const FVector X=Q-P;
@@ -474,7 +456,7 @@ void WeatherRock(FBatch& Rock)
     {
         const FCorner& C=Corners.FindChecked(Rock.Points[K]);
         FVector& N=Rock.Normals[K];
-        N=FMath::Lerp(N,C.Normal.GetSafeNormal(),.74).GetSafeNormal();
+        N=FMath::Lerp(N,C.Normal.GetSafeNormal(),.29).GetSafeNormal();
         FVector& T=Rock.Tangents[K].TangentX;
         T=(T-N*(T|N)).GetSafeNormal();
         Rock.Colors[K]=FMath::Lerp(Rock.Colors[K].ReinterpretAsLinear(),C.Tint/C.Count,.84f).ToFColor(false);
@@ -500,10 +482,10 @@ void Alpine(const FLayout& Course, UProceduralMeshComponent* Mesh, FBatch& Grove
         Publish(Valley.Hills,8,TEXT("/Game/Track/M_Highlands.M_Highlands"));
     }
     Verges(Course,Wood);
-    Wood.Publish(Mesh);
     Armco(Course,Metal);
     for (const FCut& Cut : Cuts)
-        Cutting(Course,Rock,Concrete,Cut.Start,Cut.End,Cut.Side,Cut.Height);
+        Cutting(Course,Wood,Rock,Concrete,Cut.Start,Cut.End,Cut.Side,Cut.Height);
+    Wood.Publish(Mesh);
     Gallery(Course,Concrete,Metal,Trim,Lights);
     WeatherRock(Rock);
     Publish(Rock,9,TEXT("/Game/Track/M_Schist.M_Schist"));

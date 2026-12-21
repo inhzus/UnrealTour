@@ -10,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
 #include "UnrealClient.h"
 
 namespace
@@ -182,6 +183,65 @@ void FTourGroundCheck::CheckSampling()
                 UE_LOG(LogTemp,Display,TEXT("TOUR sampling kph=%d hz=%d angle=%.0f skipped=%d/64 impulseErrorPct=%.3f crestErrorCm=%.3f raysPerWheel=%.1f usPerWheel=%.3f"),
                     Kph,Hz,Angle,Skips,MaxImpulseError*100.,MaxTravelError,double(Rays)/Frames,Cost*1.e6/Frames);
             }
+    // Separate diagnostic, using the production sweep and real collision.
+    // Hold one mount fixed vertically to isolate sampling from body motion.
+    // Keep the full stall interval even if both ends lie outside the kerb.
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourC4")))
+    {
+        FString Report=TEXT("kph,angle,side,hz,stall_ms,phase,rays,hit,peak_cm,ref_cm,positive_Ns,ref_Ns\n");
+        int32 Cases=0, Misses=0, Outside=0;
+        for (int32 Speed : {300,350})
+        for (int32 Angle : {15,90})
+        for (int32 Side : {-1,1})
+        {
+            const int32 Row=Side<0 ? 250 : 150;
+            const FVector Edge=Track.Offset(Row,Side*Track.Width(Row),50);
+            const FVector Dir=Track.Along(Row).RotateAngleAxis(Side*Angle,FVector::UpVector);
+            const double V=Speed/.036, End=145./(V*FMath::Sin(FMath::DegreesToRadians(double(Angle))));
+            const double Scale=TourUltra::FSpec::Mass/1300.;
+            const double Static=TourUltra::FSpec::Mass*9.81*.25;
+            double Ref=0., Crest=0.;
+            for (double T=-.005; T<End; T+=.5/V)
+            {
+                const double Z=FMath::Max(0.,Height(Edge+Dir*(T*V+.25)));
+                Ref+=Z*510.*Scale*.5/V;
+                Crest=FMath::Max(Crest,Z);
+            }
+            for (int32 Hz : {30,60,120})
+            for (int32 Stall : {0,50,100,200})
+            for (int32 Phase=0; Phase<32; ++Phase)
+            {
+                double Peak=0., Positive=0.;
+                int32 Rays=0;
+                const double Shift=Phase/3840.;
+                const double Start=-Stall*.0005;
+                double T=Start-1./Hz;
+                for (int32 TickIndex=0; T<End+Shift; ++TickIndex)
+                {
+                    const double Dt=TickIndex==1 && Stall ? Stall*.001 : 1./Hz;
+                    TourDrive::FWheelStep Sweep;
+                    Sweep.Integrate(Car.Circuit,Edge+Dir*((T-Shift)*V),Dir*(Dt*V),Static,0.,
+                        [&](FVector,float Travel,double Load)
+                        {
+                            Peak=FMath::Max(Peak,double(Travel));
+                            Positive+=FMath::Max(0.,Load-Static)*Dt/Sweep.Count;
+                            return FVector2D::ZeroVector;
+                        },Scale);
+                    Rays=FMath::Max(Rays,Sweep.Count);
+                    T+=Dt;
+                }
+                ++Cases;
+                if (Peak<.01) ++Misses;
+                if (FMath::Abs(Peak-Crest)>.5 || FMath::Abs(Positive-Ref)>FMath::Max(5.,.05*Ref)) ++Outside;
+                Report+=FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%d,%d,%.5f,%.5f,%.5f,%.5f\n"),
+                    Speed,Angle,Side,Hz,Stall,Phase,Rays,int32(Peak>=.01),Peak,Crest,Positive,Ref);
+            }
+        }
+        const bool Saved=FFileHelper::SaveStringToFile(Report,*(Directory/TEXT("sweep.csv")),
+            FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+        if (!Saved || Cases!=3072 || Misses) ++Errors;
+        UE_LOG(LogTemp,Display,TEXT("TOUR C4 fixed mount cases=%d misses=%d outsideTolerance=%d"),Cases,Misses,Outside);
+    }
     // Half this 160 cm step is over the apron. The field is beyond droop.
     // Neither the spring nor tire demand may be applied for the full frame.
     TourDrive::FWheelStep Half;

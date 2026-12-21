@@ -1,5 +1,5 @@
 # Run after Build.cmd. Rendering is opt-in so the normal matrix stays off the GPU.
-param([switch]$Shots)
+param([switch]$Shots, [switch]$C4)
 
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
@@ -11,9 +11,11 @@ foreach ($rate in 30,60,120) {
     New-Item -ItemType Directory -Force -Path $output | Out-Null
     $log = Join-Path $output 'run.log'
     $mode = if ($Shots -and $rate -eq 30) { '-RenderOffscreen' } else { '-nullrhi' }
-    & $editor $project -game -nosound -NoLiveCoding -unattended -nosplash -nop4 -benchmark -UseFixedTimeStep "-FPS=$rate" -TourGroundCheck "-TourOutput=$output" "-abslog=$log" -ModelContextProtocolPort=18692 $mode -windowed -ResX=1280 -ResY=720
+    $extra = @()
+    if ($C4) { $extra += '-TourC4' }
+    & $editor $project -game -nosound -NoLiveCoding -unattended -nosplash -nop4 -benchmark -UseFixedTimeStep "-FPS=$rate" -TourGroundCheck "-TourOutput=$output" "-abslog=$log" -ModelContextProtocolPort=18692 $mode -windowed -ResX=1280 -ResY=720 @extra
     if ($LASTEXITCODE -ne 0 -or !(Select-String -Path $log -SimpleMatch 'TOUR GROUND PASS' -Quiet)) {
         throw "Ground check failed at $rate Hz. See $log"
     }
-    Select-String -Path $log -Pattern 'TOUR (sampling|seams|GROUND)' | ForEach-Object Line
+    Select-String -Path $log -Pattern 'TOUR (sampling|seams|C4|GROUND)' | ForEach-Object Line
 }

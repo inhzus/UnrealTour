@@ -3,11 +3,11 @@
 Python 3, standard library. Give each directory containing game.log and power.csv.
 The measurements use world-space X along the level strip and simulation time.
 """
+import argparse
 import csv
 import json
 import math
 from pathlib import Path
-import sys
 
 
 def require(ok, message):
@@ -33,6 +33,14 @@ def measure(folder):
         require(abs(a["time_s"]+a["dt_s"]-b["time_s"]) < 1e-6, "Recording gap")
         require(abs(b["x_m"]-a["x_m"]-a["vx_mps"]*a["dt_s"]) < .02, "Displacement mismatch")
     for r in rows:
+        # Axial straight, zero steering. CSV forces are rounded to 0.001 N.
+        net = r["drive_N"]-r["brake_N"]-r["rolling_N"]
+        require(abs(net-sum(r[w+"_fx_N"] for w in ("fl","fr","rl","rr"))) < .005, "Force sum")
+        require(abs(r["dc_kW"]-2-r["drive_kW"]/(.97*.928)+.8*r["regen_kW"]) < .001,
+                "Battery and wheel power disagree")
+        if r["throttle"]:
+            shaft = sum(r[m+"_rpm"]*r[m+"_Nm"]*math.pi/30000 for m in ("front","rl","rr"))
+            require(abs(.97*shaft-r["drive_kW"]) < .01, "Shaft power")
         t = r["time_s"] + 1e-6
         require(r["throttle"] == (2 <= t < 62) and r["brake"] == (t >= 72), "Input schedule")
         require(r["contacts"] == 4 and r["front_deg"] == 0, "Contact or steering")
@@ -40,6 +48,8 @@ def measure(folder):
         require(r["front_rpm"] <= 21000 and max(r["rl_rpm"], r["rr_rpm"]) <= 27200, "Overspeed")
         for name in ("fl", "fr", "rl", "rr"):
             require(math.hypot(r[name+"_fx_N"], r[name+"_fy_N"]) <= r[name+"_grip_N"]+.01, "Grip")
+    energy_kwh = sum(r["dc_kW"]*r["dt_s"]/3600 for r in rows)
+    require(abs(.96-energy_kwh/90-rows[-1]["soc"]) < 1e-6, "SOC energy balance")
     drive = [r for r in rows if r["throttle"]]
     start = drive[0]
     require(abs(start["vx_mps"]) < .01 and abs(start["x_m"]) < .01, "Not a standing start")
@@ -61,18 +71,40 @@ def measure(folder):
     require(drift < 5 and yaw < 1, "Directional instability")
     at = {v: crossing(drive, "vx_mps", v/3.6) for v in (100, 200, 300, 350)}
     splits = {f"to{v}_s": r["time_s"]-start["time_s"] for v, r in at.items()}
-    rollout = crossing(drive, "x_m", start["x_m"]+.3048)
-    trap = crossing(drive, "x_m", start["x_m"]+400)
+
+    def marker(metres):
+        return crossing(drive, "x_m", start["x_m"]+metres)
+
+    # Distinguish the instantaneous speed from timing beams 66 feet apart.
+    def average66(end_m):
+        window = 66*.3048
+        return 3.6*window/(marker(end_m)["time_s"]-marker(end_m-window)["time_s"])
+
+    rollout = marker(.3048)
+    trap = marker(400)
+    quarter = marker(402.336)
+    shifted = marker(400+.3048)
     result = dict(hz=round(1/start["dt_s"]), **splits,
+                  interval100_200_s=at[200]["time_s"]-at[100]["time_s"],
+                  time300m_s=marker(300)["time_s"]-start["time_s"],
+                  speed300m_kph=marker(300)["vx_mps"]*3.6,
+                  quarter_s=quarter["time_s"]-start["time_s"],
+                  quarter_kph=quarter["vx_mps"]*3.6, avg66_quarter_kph=average66(402.336),
+                  avg66_400_kph=average66(400),
+                  shifted400_s=shifted["time_s"]-rollout["time_s"],
+                  shifted400_kph=shifted["vx_mps"]*3.6,
+                  rollout_s=rollout["time_s"]-start["time_s"],
                   rollout100_s=at[100]["time_s"]-rollout["time_s"],
                   time400_s=trap["time_s"]-start["time_s"], trap400_kph=trap["vx_mps"]*3.6,
                   peak_kph=peak, terminal_kph=terminal, hold_s=duration, hold_m=distance,
                   coast10_kph=stop[0]["vx_mps"]*3.6, coast10_m=stop[0]["x_m"]-coast[0]["x_m"],
+                  coast350_320_s=(crossing(coast, "vx_mps", 320/3.6, False)["time_s"]
+                                  - crossing(coast, "vx_mps", 350/3.6, False)["time_s"]),
                   drift_m=drift, yaw_dps=yaw, peak_dc_kW=max(r["dc_kW"] for r in rows),
                   regen_peak_kW=max(r["regen_kW"] for r in rows), end_soc=stop[-1]["soc"])
     for v in (100, 200):
         result[f"brake{v}_m"] = stop[-1]["x_m"]-crossing(stop, "vx_mps", v/3.6, False)["x_m"]
-    for key, sample in [("300", at[300]), ("350", at[350]), ("terminal", span[-1])]:
+    for key, sample in [("400m", trap), ("300", at[300]), ("350", at[350]), ("terminal", span[-1])]:
         for field in ("drive_N", "drag_N", "rolling_N", "drive_kW", "dc_kW"):
             result[f"{key}_{field}"] = sample[field]
     result = {k: round(x, 6) for k, x in result.items()}
@@ -81,10 +113,20 @@ def measure(folder):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit("Pass the capture directories")
-    runs = [measure(Path(d)) for d in sys.argv[1:]]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", action="store_true", help="Also apply provisional V1 review bands")
+    parser.add_argument("directories", nargs="+", type=Path)
+    args = parser.parse_args()
+    runs = [measure(d) for d in args.directories]
+    if args.reference:
+        # See Docs/VehiclePhysicsPlan.md. Timing and tires are uncertain, so
+        # these flag regressions against a documented assumption, not OEM accuracy.
+        for r in runs:
+            require(abs(r["time400_s"]-9.13) <= .45, "400 m time outside V1")
+            require(abs(r["trap400_kph"]-253.25) <= 8, "400 m instantaneous speed outside V1")
+            require(abs(r["brake100_m"]-33.98) <= 3, "100 km/h braking outside V1")
     for key, limit in [("to100_s", .005), ("to200_s", .005), ("to300_s", .005),
+                       ("time400_s", .005), ("trap400_kph", .005),
                        ("brake100_m", .01), ("brake200_m", .01)]:
         samples = [r[key] for r in runs]
         require(max(samples) <= (1+limit)*min(samples), f"Rate sensitivity in {key}")

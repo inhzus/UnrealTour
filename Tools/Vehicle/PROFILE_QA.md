@@ -40,6 +40,10 @@ Third-party reference photos are intentionally excluded from git. Supply local p
   --multi-angle
 ```
 
-## Export Compatibility Notes
+## Current body
+
+The refined shell uses a tapered rear loft, a slimmer window surround, recessed fender vents, lower side channels and an electric rear diffuser. It keeps the wheel and brake pivots and the seven-piece fixed wing. To check the imported result in the game, use the README photo command with `-TourSide -TourDetails`. Review both profiles, the straight rear shot and the low view of the reflected tail.
+
+## Historical export checks before the tapered rear and inset vents
 - **GLB / FBX preview exports:** Verified via clean factory-startup re-import in Blender 5.3 to preserve all 979 objects, all 8 pivots (`Wheel FL/FR/RL/RR | Pivot` with 177 children each, `Brake FL/FR/RL/RR | Pivot` with 3 children each), all 7 wing meshes (`Carbon`/`Smoked`), and multi-material paint/glazing groups (`Fastback | canopy and shoulders` with `Paint`, `Smoked`, `Glass`).
 - **`ExportHardware.py` (`feature/vehicle`):** That legacy Kestrel baker reads collection `'06  Race hardware'`, whereas `Sable` follows `BuildSable.py` and uses `'06  Detail'`. All meshes in `'06  Detail'` (13,666 verts / 26,008 tris total; 3,620 verts / 6,920 tris for the 7 wing parts) fit inside `ExportHardware.py`'s `int16` cmx100 bounds, `65,535` vertex index limit, and valid `TourCoachwork` finish names if pointed at `'06  Detail'`.

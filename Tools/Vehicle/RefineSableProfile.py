@@ -12,7 +12,7 @@ Studio setup, removes all legacy KESTREL branding, and builds:
   optical covers.
 - Motorsport aero hardware: extended front carbon splitter with end-winglets
   and tie-rods, wider side rocker aero blades with rear bargeboard winglets,
-  deep 6-fin rear diffuser with quad metallic exhausts and central FIA rain
+  deep 6-fin rear diffuser with vertical extractors and central FIA rain
   light, sculpted aerodynamic mirror stalks/housings, and twin-pylon carbon
   rear wing with Gurney flap, metallic brackets, and beveled endplates.
 - Refined wheels, tires & brakes on the exact fixed pivots: realistic rounded
@@ -253,12 +253,12 @@ def rebuild_sable_refined() -> None:
     ARCH_R = 37.6
 
     station = spline([
-        (-218.0, 31.5, 31.2, 30.2, 93.5, 52.0, 74.0),
-        (-213.0, 39.2, 38.0, 37.2, 95.0, 52.5, 74.5),
-        (-202.0, 42.2, 40.0, 40.2, 96.5, 53.0, 75.5),
-        (-184.0, 45.8, 41.0, 42.8, 98.5, 54.0, 76.5),
-        (-160.0, 54.8, 41.6, 44.2, 100.0, 55.0, 78.0),
-        (-135.0, 66.6, 42.0, 44.5, 100.5, 56.0, 79.5),
+        (-218.0, 31.5, 31.2, 30.2, 86.5, 51.0, 71.0),
+        (-213.0, 39.2, 38.0, 37.2, 89.0, 51.5, 72.0),
+        (-202.0, 42.2, 40.0, 40.2, 93.2, 53.0, 74.5),
+        (-184.0, 45.8, 41.0, 43.0, 97.2, 54.0, 76.5),
+        (-160.0, 54.8, 41.6, 45.3, 100.8, 55.0, 78.0),
+        (-135.0, 66.6, 42.0, 45.7, 101.5, 56.0, 79.5),
         (-108.0, 75.8, 41.4, 42.5, 99.0, 57.5, 81.0),
         (-80.0,  81.5, 40.0, 40.6, 97.2, 58.8, 82.0),
         (-52.0,  84.9, 38.5, 38.8, 96.0, 59.5, 82.5),
@@ -285,7 +285,10 @@ def rebuild_sable_refined() -> None:
     def rails(x):
         h, b, f, w, u, l = station(x)
         h -= 4.4 * ease((h - 44.0) / 35.0)
-        u += 3.6 * ease((h - 43.0) / 28.0)
+        # Pull in the cant rails and roll the shoulder over the back wheel.
+        u += 1.25 * ease((h - 43.0) / 28.0)
+        l -= 1.7 * ease((h - 43.0) / 28.0)
+        hip = exp(-((x + 138.0) / 49.0) ** 2)
         d = h - b
         return [
             (0.0, h),
@@ -297,9 +300,9 @@ def rebuild_sable_refined() -> None:
             (l - 6.0, b + 0.38 * d),
             (l, b + 0.012 * d),
             (l + 1.0, b - 0.65),
-            (w - 10.0, f + 1.2),
-            (w - 4.0, f),
-            (w - 0.4, f - 3.2),
+            (w - 10.0 - 2.0 * hip, f + 1.2),
+            (w - 4.0 - 1.6 * hip, f - 0.65 * hip),
+            (w - 0.4 - 0.65 * hip, f - 3.2 - hip),
             (w, f - 7.8),
             (w, f - 15.5),
         ]
@@ -335,7 +338,7 @@ def rebuild_sable_refined() -> None:
         else:
             end_f = ease((-x - 162.0) / (-X_REAR - 162.0))
             hull_f = ease((-x - 170.0) / (-X_REAR - 170.0))
-            dx = end_f * (8.0 * r * r + 14.5 * (r ** 9))
+            dx = end_f * (11.0 * r * r + 13.0 * (r ** 7))
         z += hull_f * (hull_height(x, r) - z)
         return Vector((x + dx, y if t >= 0 else -y, z))
 
@@ -354,42 +357,50 @@ def rebuild_sable_refined() -> None:
     arches = [a - ARCH_R * cos(t) for a in axles for t in seq(0, pi, 22)]
     base_xs = [
         -218, -216.5, -214, -210, -204, -197, -190, -182, -174, -166, -158, -152, -145, -138,
-        -130, -122, -116, -112, -106, -98, -94, -90, -86, -80, -72, -62, -52, -40, -28,
-        -18, -14, -10, 0, 12, 17, 26, 36, 46, 56, 64, 68, 76, 84, 92, 102, 114, 126, 140,
+        -130, -122, -119, -116, -112, -106, -98, -94, -90, -88, -86, -80, -72, -62, -52, -40, -28,
+        -18, -16, -14, -11, -10, 0, 12, 17, 26, 36, 46, 56, 64, 68, 71, 73, 76, 79, 84, 88, 92, 96, 99, 102, 114, 126, 140,
         154, 166, 176, 185, 193, 200, 206, 211, 215.5, 219, 221.2, 222.5,
     ]
     xs = sorted(set([round(x, 4) for x in arches] + [float(x) for x in base_xs]))
     ts = (
-        [0.0, 0.75, 1.5, 2.25, 3.0, 3.45, 3.78, 3.96, 4.28, 4.58, 4.76, 4.96,
-         5.35, 5.80, 6.25, 6.72, 6.96, 7.12, 7.45, 7.90, 8.40, 8.95, 9.50, 10.05, 10.55, 11.0]
+        [0.0, 0.75, 1.5, 2.25, 3.0, 3.45, 3.78, 3.96, 4.28, 4.48, 4.58, 4.76, 4.96,
+         5.35, 5.80, 6.25, 6.72, 6.96, 7.12, 7.23, 7.45, 7.90, 8.40, 8.95, 9.50, 10.05, 10.55, 11.0]
     )
 
-    # Glazing & blackout mask aligned to SU7 Ultra DLO (side window x=-116..+68)
+    # Move the actual grid lines around the rear quarter glass. A material
+    # mask on a rectangular grid leaves a staircase along the C pillar.
+    def canopy(x,t):
+        r = ease((-x-85)/37)**1.6 * (1.-ease((-x-122)/16))
+        v = abs(t)
+        if 3.96 < v < 7.45:
+            if v <= 4.48:
+                v += r*1.54*(v-3.96)/.52
+            elif v <= 7.23:
+                v += r*(1.54-2.02*(v-4.48)/2.75)
+            else:
+                v -= r*.48*(7.45-v)/.22
+        return top(x, v if t>=0 else -v)
+
     def finish(x, t):
         t = abs(t)
         if -158.0 < x < 84.0 and t < 3.96:
             if t > 3.78 or x < -150.0 or x > 76.0 or (12.0 < x < 17.0) or (-94.0 < x < -89.0):
                 return "Smoked"
             return "Smoked" if -89.0 < x < 12.0 else "Glass"
-        if -116.0 < x < 68.0 and 4.76 < t < 7.12:
-            rear_taper = ease((-x - 78.0) / 38.0)
-            t_min_eff = 4.76 + 1.45 * (rear_taper ** 1.6)
-            t_max_eff = 7.12 - 0.35 * (rear_taper ** 1.6)
-            if t < t_min_eff or t > t_max_eff:
-                return "Paint"
+        if -122.0 < x < 73.0 and 4.48 < t < 7.23:
             if (
-                t < t_min_eff + 0.16
-                or t > t_max_eff - 0.16
-                or x < -112.0
-                or x > 64.0
-                or (-18.0 < x < -10.0)
-                or (-90.0 < x < -86.0)
+                t < 4.59
+                or t > 7.12
+                or x < -119.0
+                or x > 71.0
+                or (-16.0 < x < -11.0)
+                or (-90.0 < x < -88.0)
             ):
                 return "Smoked"
             return "Glass"
         return "Paint"
 
-    grid("Fastback | canopy and shoulders", finish, xs, [-t for t in ts[:0:-1]] + ts, top, (0, 0, 1))
+    grid("Fastback | canopy and shoulders", finish, xs, [-t for t in ts[:0:-1]] + ts, canopy, (0, 0, 1))
 
     # Flanks & rolled wheel arches around fixed wheel centers
     def flank(x, z, s):
@@ -398,6 +409,10 @@ def rebuild_sable_refined() -> None:
         flare = max(exp(-((x - a) / 46.0) ** 2) for a in axles)
         scallop = (1.0 - flare) * (3.6 * exp(-((d - 30.0) / 15.0) ** 2) + 1.05 * exp(-((d - 10.5) / 3.2) ** 2))
         tuck = 5.4 * ease((-z - 16.0) / 20.0)
+        # Concave die-pressed vents behind each front arch, flowing into a sill channel.
+        vent = ease((x - 68) / 9) * ease((105 - x) / 10)
+        scallop += 2.2 * vent * exp(-((z - 19.8) / 5.3) ** 2)
+        scallop += 2.4 * ease((x+90)/35) * ease((85-x)/38) * exp(-((z+23+.034*x)/6)**2)
         return Vector((p.x, s * (p.y + 0.62 * (1.0 - exp(-max(d, 0.0) / 6.0)) - scallop - tuck), z))
 
     def flank_normal(x, z, s):
@@ -434,7 +449,7 @@ def rebuild_sable_refined() -> None:
                     return flank(x, h + (Z_ROCKER - h) * v, s)
                 return band(x, v, s)
 
-            grid("Pressed flank", "Paint", sector, seq(0, 1, 12 if not is_arch else 6), patch, out)
+            grid("Pressed flank", "Paint", sector, seq(0, 1, 24 if not is_arch else 6), patch, out)
             if not is_arch:
                 # Wider sculpted GT carbon side rocker aero blade (+4.2 cm outboard)
                 is_mid_rocker = (a > -100.0 and b < 110.0)
@@ -733,7 +748,7 @@ def rebuild_sable_refined() -> None:
     )
 
     # =========================================================================
-    # Deep Multi-Fin Carbon Rear Diffuser + Quad Titanium Exhausts + FIA Rain Light
+    # Deep Multi-Fin Carbon Rear Diffuser + Side Extractors + FIA Rain Light
     # =========================================================================
     # Deep dark diffuser backing pocket & carbon outer arch surround
     strip("Rear diffuser recess", "Inlet", -1, -8.55, 8.55, lambda t: Z_ROCKER - 0.5, lambda t: 15.5 + 3.5 * (1.0 - (t / 8.8) ** 4), 0.45, 44)
@@ -746,44 +761,15 @@ def rebuild_sable_refined() -> None:
         box(f"Diffuser strake {y_fin:+.0f}", "Carbon", (fin_x + 12.0, y_fin, Z_ROCKER + fin_h * 0.45 - 2.6), (13.0, 0.72, fin_h * 0.55), 0.35)
         box(f"Diffuser strake tip {y_fin:+.0f}", "Gunmetal", (fin_x - 1.05, y_fin, Z_ROCKER + fin_h * 0.45 - 2.6), (0.35, 0.58, fin_h * 0.50), 0.15)
 
-    # Quad motorsport brushed-titanium exhaust tips (twin pairs left & right in diffuser cutouts)
-    for s in (-1, 1):
-        for ex_y in (s * 42.5, s * 55.5):
-            ex_z = Z_ROCKER + 8.8
-            ex_x_tip = X_REAR - 3.6 + 0.0014 * ex_y * ex_y
-            # Outer brushed titanium / Gunmetal barrel
-            grid(
-                f"Exhaust barrel {'L' if s > 0 else 'R'}", "Gunmetal",
-                [0.0, 1.0], seq(0.0, tau, 18)[:-1],
-                lambda u, th, _x=ex_x_tip, _y=ex_y, _z=ex_z: (
-                    _x + 11.5 * u,
-                    _y + (5.15 - 0.15 * u) * cos(th),
-                    _z + (4.55 - 0.15 * u) * sin(th),
-                ),
-                (0, 1, 0), closed=True,
-            )
-            # Polished rolled Alloy exhaust lip
-            grid(
-                f"Exhaust lip {'L' if s > 0 else 'R'}", "Alloy",
-                seq(0.0, pi, 5), seq(0.0, tau, 18)[:-1],
-                lambda u, th, _x=ex_x_tip, _y=ex_y, _z=ex_z: (
-                    _x - 0.85 * sin(u),
-                    _y + (4.70 + 0.45 * cos(u)) * cos(th),
-                    _z + (4.10 + 0.45 * cos(u)) * sin(th),
-                ),
-                (-1, 0, 0), closed=True,
-            )
-            # Deep dark inner soot bore
-            grid(
-                f"Exhaust bore {'L' if s > 0 else 'R'}", "Inlet",
-                [0.0, 1.0], seq(0.0, tau, 16)[:-1],
-                lambda u, th, _x=ex_x_tip, _y=ex_y, _z=ex_z: (
-                    _x + 0.2 + 9.5 * u,
-                    _y + (4.20 * (1.0 - 0.95 * u)) * cos(th),
-                    _z + (3.65 * (1.0 - 0.95 * u)) * sin(th),
-                ),
-                (-1, 0, 0), closed=True,
-            )
+    # Vertical rear corner extractors flank the electric car's open diffuser.
+    for s in (-1,1):
+        def extractor(u,v):
+            t = s*(8.5 + 1.02*u + .38*v)
+            z = 2.5 - 4.0*u - (24.0 - 6*u)*v
+            return end(t,z,-1,.84 + .35*sin(pi*u))
+        grid("Rear | outlet", "Inlet", seq(0,1,10),seq(0,1,12),extractor,(-1,s,0))
+        line("Rear | outlet lip", "Carbon", [extractor(1,v) for v in seq(0,1,12)],.72,6)
+        line("Rear | running reflector", "TailLens", [extractor(.24,v) for v in seq(.12,.68,8)],.54,6)
 
     # Central FIA-style vertical rain light nested in diffuser center spine
     p_fia = end(0.0, Z_ROCKER + 7.2, -1, 1.0)
@@ -1007,20 +993,20 @@ def rebuild_sable_refined() -> None:
         )
 
         # 8. Crisp black DLO window weatherstripping & A/B/C pillar trim
-        dlo_xs = seq(-115.0, 67.0, 40)
+        dlo_xs = seq(-121.5, 72.5, 54)
         top_trim, bot_trim = [], []
         for x in dlo_xs:
-            rt = ease((-x - 78.0) / 38.0)
-            t_hi = 4.76 + 1.45 * (rt ** 1.6)
-            t_lo = 7.12 - 0.35 * (rt ** 1.6)
+            rt = ease((-x - 85.0) / 37.0)
+            t_hi = 4.48 + 1.54 * (rt ** 1.6)
+            t_lo = 7.23 - 0.48 * (rt ** 1.6)
             top_trim.append(top(x, s * t_hi))
             bot_trim.append(top(x, s * t_lo))
-        line("Window surround top", "Smoked", top_trim, 1.15, 6)
-        line("Window surround bot", "Smoked", bot_trim, 1.02, 6)
-        tip_join = [top(-115.0, s * t) for t in seq(6.21, 6.77, 5)]
-        line("Window surround tip", "Smoked", tip_join, 1.05, 6)
+        line("Window surround top", "Smoked", top_trim, 0.68, 6)
+        line("Window surround bot", "Smoked", bot_trim, 0.62, 6)
+        tip_join = [top(-121.5, s * t) for t in seq(6.02, 6.75, 5)]
+        line("Window surround tip", "Smoked", tip_join, 0.65, 6)
         # Subtle dark satin beltline scraper accent beneath window trim
-        line("Satin belt", "Gunmetal", [top(x, s * (7.25 - 0.28 * (ease((-x - 78.0) / 38.0) ** 1.6))) for x in dlo_xs], 0.42, 6)
+        line("Satin belt", "Gunmetal", [top(x, s * (7.34 - 0.48 * (ease((-x - 85.0) / 37.0) ** 1.6))) for x in dlo_xs], 0.42, 6)
 
         # Flush semi-hidden SU7 door handles with crisp dark surround pocket
         for x_h in (-68.0, 4.0):
@@ -1055,8 +1041,26 @@ def rebuild_sable_refined() -> None:
             line("Crest", "Alloy", [top(209.0 - j * 2.2 - 3.8 * u, s * 0.37 * u) + Vector((0.2, 0, 0.48)) for u in seq(0, 1, 6)], 0.46, 6)
         line("Side marker rear", "TailLens", [flank(x, 14.0, s) for x in seq(-208.0, -195.0, 8)], 0.58, 6)
         line("Side marker front", "Flame", [flank(x, 8.0, s) for x in seq(178.0, 189.0, 8)], 0.48, 6)
-        p_vent = [flank(x, 22.0 - 0.08 * (x - 86.0), s) + Vector((0, s * 0.32, 0)) for x in seq(78.0, 101.0, 10)]
-        line("Fender vent trim", "Carbon", p_vent, 1.35, 6)
+        # A tapered carbon air extractor follows the pressed recess, with a
+        # raised surround, recessed throat and a floating satin separator.
+        def vent_point(u, v, lift):
+            x = 71.8 + 28.6*u - 4.5*v*u
+            z = 24.2 - 1.0*u - (9.5 - 6.6*u)*v
+            return flank(x,z,s) + Vector((0, s*lift, 0))
+        grid("Fender | throat", "Inlet", seq(0,1,15), seq(0,1,7),
+             lambda u,v: vent_point(u,v,.54), (0,s,0))
+        for edge in (0.,1.):
+            grid("Fender | return", "Carbon", seq(0,1,15), [0.,.45,1.],
+                 lambda u,v: vent_point(u,edge+(2*edge-1)*.12*v, .55+1.1*sin(pi*v)-.74*v), (0,s,0))
+            line("Fender | end lip", "Carbon", [vent_point(edge,v,.64) for v in seq(0,1,10)], .54, 6)
+        line("Fender | air blade", "Gunmetal", [vent_point(u,.38,1.05) for u in seq(.03,.91,16)], .47, 6)
+        # Lower side intake tapers to a bright edge below the rear door.
+        def intake(u, v):
+            x = 66.0 - u*134.0 - 3.0*v
+            z = -21.5 - .034*x - v*(6.2-4.8*u)
+            return flank(x,z,s) + Vector((0,s*(.72 + 1.15*v*v),0))
+        grid("Sill | air channel", "Carbon", seq(0,1,32), [0,.35,.8,1], intake, (0,s,0))
+        line("Sill | lower blade", "Gunmetal", [intake(u,1) for u in seq(0,1,32)], .42, 6)
 
         # 9. Crisp fuel / charge port door on LEFT rear quarter (s > 0 -> visible in side & rear 3/4 shots!)
         if s > 0:
@@ -1173,7 +1177,7 @@ def rebuild_sable_refined() -> None:
             box("Head restraint", "Rubber", (row - 4.0, y, 47.0 if row > -30 else 43.0), (6.5, 13.0, 8.5), 3.0)
             for dy in (-1, 1):
                 oval("Seat wing", "Rubber", (row + 4.0, y + dy * 17.0, 17.0), (7.5, 4.8, 21.0), 12)
-        line("Pillar", "Carbon", [(-14.0, s * 79.0, 32.0), (-14.0, s * 61.0, 72.0)], 2.6, 8)
+        line("Pillar", "Carbon", [(-14.0, s * 79.0, 32.0), (-14.0, s * 61.0, 72.0)], 1.8, 8)
     line("Steering wheel", "Smoked", [(40.0 - 4.5 * sin(t), 38.0 + 16.0 * cos(t), 24.0 + 15.0 * sin(t)) for t in seq(0, tau, 28)], 1.75, 8)
     line("Column", "Carbon", [(68.0, 38.0, 12.0), (41.0, 38.0, 24.0)], 3.8, 6)
     box("Steering boss", "Rubber", (40.0, 38.0, 24.0), (3.8, 13.0, 3.8), 1.8)
@@ -1416,6 +1420,19 @@ def rebuild_sable_refined() -> None:
     # Blend split panel edges across body, flanks, and bumpers for glass-smooth
     # automotive reflections across patch boundaries!
     # =========================================================================
+    # Roll the lower tail forward as one assembly so the fascia, fins,
+    # shutlines and optical pieces stay registered through the curvature.
+    for obj in [*skin.objects, *lights.objects, *trim.objects]:
+        if obj.type != "MESH" or obj.name.startswith("Rear wing"):
+            continue
+        for vertex in obj.data.vertices:
+            x, y, z = vertex.co * 100
+            aft = ease((-x - 171) / 45)
+            if aft:
+                roll = ease((10-z)/45)
+                vertex.co.x += .01 * aft * (6.8*roll + 1.45*ease((z-21)/12))
+                vertex.co.y *= 1 - aft*.052*roll
+        obj.data.update()
     seams = defaultdict(list)
     for o in [*skin.objects, *lights.objects]:
         if not o.name.startswith(("Fastback", "Pressed flank", "Bumper Front", "Bumper Rear")):

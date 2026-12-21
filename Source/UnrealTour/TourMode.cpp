@@ -828,6 +828,12 @@ bool FTourChecks::RunTest(const FString&)
     L.Advance(.01,R.Length*.25,R.Length,true);
     TestFalse(TEXT("Jumping ahead invalidates the lap"),L.bValid);
     TestTrue(TEXT("Restart retains the best lap"),L.Best>0.);
+    L.ResetRun();
+    L.Advance(.10,0.,R.Length,true);
+    L.Advance(.01,500.,R.Length,true);
+    TestTrue(TEXT("50 m/s after a long frame stays valid"),L.bValid);
+    L.Advance(.10,1000.,R.Length,true);
+    TestFalse(TEXT("A long next frame cannot excuse a teleport"),L.bValid);
     return true;
 }
 #endif

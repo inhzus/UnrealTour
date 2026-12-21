@@ -8,6 +8,7 @@
 #include "TourRoute.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "TourRacingDriver.h"
+#include "TourManual.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -56,6 +57,8 @@ public:
     TourUltra::FOutput Powertrain;
 private:
 #if WITH_DEV_AUTOMATION_TESTS
+    friend struct TourDrive::FManualReplay;
+    TOptional<TourDrive::FManualReplay> ManualReplay;
     friend struct FTourGroundCheck;
     TSharedPtr<struct FTourGroundCheck> GroundCheck;
 #endif
@@ -92,6 +95,9 @@ private:
     FString AutoOutput;
     TArray<int32> CaptureStations;
     TUniquePtr<FArchive> Telemetry;
+    TourDrive::FManualLog ManualLog;
+    float ManualLimit=0;
+    void RecordManual(const TCHAR* Event,float Dt=0,int32 Contacts=-1,double Slip=0.);
     void StartRecording();
     void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset);
     bool bInputReady=false;

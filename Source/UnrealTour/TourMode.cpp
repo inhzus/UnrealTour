@@ -198,6 +198,16 @@ void ATourDriver::BeginPlay()
         FPlatformMisc::RequestExitWithStatus(false,1);
         return;
     }
+    if (!GIsEditor && IsManualDrive() && !bStraight && !FParse::Param(FCommandLine::Get(),TEXT("TourGroundCheck")))
+    {
+        bool Replay=false;
+#if WITH_DEV_AUTOMATION_TESTS
+        Replay=FParse::Param(FCommandLine::Get(),TEXT("TourManualReplay")) && FParse::Param(FCommandLine::Get(),TEXT("nullrhi"));
+        if (Replay) ManualReplay.Emplace();
+#endif
+        Chassis->SetNotifyRigidBodyCollision(true);
+        ManualLog.Open(Replay);
+    }
     if (bUltra) BeginPowerLog();
     UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? TEXT("Ultra2025") : TEXT("Legacy"));
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
@@ -206,6 +216,7 @@ void ATourDriver::BeginPlay()
 void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
 {
     FWorldDelegates::OnWorldPostActorTick.RemoveAll(this);
+    ManualLog.File.Reset();
     Super::EndPlay(Reason);
 }
 
@@ -248,6 +259,11 @@ void ATourDriver::ReturnToGrid()
         UE_LOG(LogTemp,Error,TEXT("TOUR STRAIGHT FAIL unexpected reset"));
         FPlatformMisc::RequestExitWithStatus(false,1);
         return;
+    }
+    if (ManualLog.File)
+    {
+        ++ManualLog.Resets;
+        RecordManual(TEXT("reset"));
     }
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
@@ -469,10 +485,23 @@ void ATourDriver::Tick(float Dt)
         Route.Project(FVector2D(Position));
     bWrongWay=(FVector2D(Velocity)|Road.Tangent)<-3.;
     Speed=Velocity.Size2D()*3.6;
-    float Pedal=bTest ? (Time<2.5f ? .60f : 0.f) : FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis));
-    float Brake=bTest ? (Time>2.5f ? 1.f : 0.f) : FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis));
-    const float X=Stick(Axis(EKeys::Gamepad_LeftX));
-    float Input=bTest ? .055f : FMath::Clamp(Down(EKeys::D)-Down(EKeys::A)+X*(.52f+.48f*FMath::Abs(X)),-1.f,1.f);
+    const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
+    TourDrive::FManualInput Controls{Down(EKeys::D)-Down(EKeys::A),Axis(EKeys::Gamepad_LeftX),
+        FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis)),
+        FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis))};
+#if WITH_DEV_AUTOMATION_TESTS
+    if (ManualReplay)
+    {
+        const int32 Test=ManualReplay->Test;
+        Controls={};
+        ManualReplay->Read(*this,Road,Time,Limit,Controls);
+        if (Test!=ManualReplay->Test) return;
+    }
+#endif
+    float Pedal=bTest ? (Time<2.5f ? .60f : 0.f) : Controls.Throttle;
+    float Brake=bTest ? (Time>2.5f ? 1.f : 0.f) : Controls.Brake;
+    float Input=bTest ? .055f : Controls.Demand();
+    ManualLimit=Limit;
     if (bStraightTest)
     {
         // Open-loop normalized controls only. Settle, launch, coast, full brake.
@@ -481,7 +510,6 @@ void ATourDriver::Tick(float Dt)
         Brake=Seconds>=72. ? 1.f : 0.f;
         Input=0.f;
     }
-    const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
     if (bProbe || bLapTest)
     {
         MinDt=FMath::Min(MinDt,double(Dt));
@@ -664,6 +692,7 @@ void ATourDriver::Tick(float Dt)
         TotalSpinRate+=FMath::Abs(SpinRate);
         Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
     }
+    if (Live) RecordManual(TEXT("sample"),Dt,Contacts,MaxSlip);
     Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate/Contacts : 0.);
     if (bUltra)
     {

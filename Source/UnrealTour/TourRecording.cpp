@@ -8,6 +8,16 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
     bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit)
 {
     Super::NotifyHit(MyComp,Other,OtherComp,bSelfMoved,Location,Normal,Impulse,Hit);
+    if (ManualLog.File && MyComp==Chassis && OtherComp && OtherComp->GetFName()==TEXT("Armco"))
+    {
+        // Collapse a continuous scrape into one incident.
+        if (Time-ManualLog.LastContact>.25)
+        {
+            ++ManualLog.Hits;
+            RecordManual(TEXT("wall"));
+        }
+        ManualLog.LastContact=Time;
+    }
     if (bAutoDrive && MyComp==Chassis)
     {
         ++Collisions;

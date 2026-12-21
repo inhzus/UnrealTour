@@ -17,15 +17,17 @@ void FTourTelemetry::UpdateGear(double SignedKph, float Throttle)
 {
     // Nominal road speeds at the limiter. Downshift hysteresis prevents
     // flicker if the car holds a speed very close to a change point.
-    constexpr double Limit[]={61.,101.,143.,184.,226.,275.};
+    // Shared presentation tach for the dash and audio. The EV uses no ratios.
+    constexpr double Limit[]={61.,101.,143.,184.,226.,275.,365.};
+    constexpr int32 TopGear=UE_ARRAY_COUNT(Limit);
     const double Kph=FMath::Abs(SignedKph);
     if (Kph<.8 && Throttle<.04f) Gear=0;
     else if (SignedKph<-.8) Gear=-1;
     else
     {
         Gear=FMath::Max(1,Gear);
-        while (Gear<6 && Kph>=Limit[Gear-1]) ++Gear;
-        while (Gear>1 && Kph<Limit[Gear-2]*.89) --Gear;
+        while (Gear<TopGear && Kph>=Limit[Gear-1]) ++Gear;
+        while (Gear>1 && Kph<(Gear==TopGear ? 245. : Limit[Gear-2]*.89)) --Gear;
     }
     const double Ratio=Gear>0 ? Kph/Limit[Gear-1] : Gear<0 ? Kph/58. : 0.;
     Rpm=FMath::Clamp(Ratio*Redline,950.+1400.*Throttle,Redline);
@@ -377,9 +379,19 @@ bool FTourInstrumentChecks::RunTest(const FString&)
     Data.UpdateGear(0.,0.f);
     TestEqual(TEXT("Neutral"),Data.Gear,0);
     Data.UpdateGear(240.,1.f);
-    TestEqual(TEXT("Top gear"),Data.Gear,6);
+    TestEqual(TEXT("Sixth gear"),Data.Gear,6);
     Data.UpdateGear(225.,0.f);
     TestEqual(TEXT("Hysteresis holds gear"),Data.Gear,6);
+    Data.UpdateGear(274.99,1.f);
+    TestEqual(TEXT("Below final upshift"),Data.Gear,6);
+    Data.UpdateGear(275.,1.f);
+    TestEqual(TEXT("Seventh begins at 275"),Data.Gear,7);
+    Data.UpdateGear(350.,1.f);
+    TestTrue(TEXT("Tach still below limiter at 350"),Data.Gear==7 && FMath::IsNearlyEqual(Data.Rpm,7863.,1.));
+    Data.UpdateGear(245.,0.f);
+    TestEqual(TEXT("Holds seventh at 245"),Data.Gear,7);
+    Data.UpdateGear(244.99,0.f);
+    TestEqual(TEXT("Returns to sixth below 245"),Data.Gear,6);
     TourDrive::FLap Lap;
     for (int I=1; I<=600; ++I)
     {

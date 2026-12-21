@@ -58,18 +58,21 @@ bool FTourSoundTest::RunTest(const FString&)
     TestTrue(TEXT("Idle is audible"),Idle>.004 && Idle<.08);
     Contact(0,0,0,0);
     int32 Shifts=0;
+    bool bAligned=true;
     Input.ForwardG=.85f;
     for (int32 Step=0; Step<=1400; ++Step)
     {
         const int32 Last=Voice.GetGear();
         Drive(Step*.25f,1.f);
         Render(1);
+        bAligned &= Voice.GetGear()==Dash.Gear;
         if (Last>0 && Voice.GetGear()>Last && Voice.GetShiftCut()>.5f) ++Shifts;
     }
     TestEqual(TEXT("Six torque cuts through 350 km/h"),Shifts,6);
+    TestTrue(TEXT("Audio follows every HUD shift from 0 to 350 km/h"),bAligned);
     const double Top=Render(100);
-    TestTrue(TEXT("Seventh keeps climbing above 275"),Voice.GetGear()==7 &&
-        Voice.GetRpm()>7800 && Voice.GetRpm()<7900 && Top>Idle);
+    TestTrue(TEXT("Seventh settles at the displayed RPM"),Voice.GetGear()==7 &&
+        FMath::Abs(Voice.GetRpm()-Dash.Rpm)<1. && Top>Idle);
     Input.Hood=1;
     Input.ForwardG=-1;
     Contact(.22f,1,50,1);
@@ -80,6 +83,35 @@ bool FTourSoundTest::RunTest(const FString&)
     Drive(242,0);
     Render(10);
     TestEqual(TEXT("Downshift under braking"),Voice.GetGear(),6);
+    Input.SpeedKph=300.f;
+    Render(100);
+    TestEqual(TEXT("Lateral motion cannot force seventh"),Voice.GetGear(),Dash.Gear);
+
+    // Feed the same samples and load into each perspective. Only the
+    // player's camera and gain differ, so measurement is repeatable.
+    auto Perspective=[](float Far,float Hood,float Gain)
+    {
+        TourSound::FVoice TestVoice(48000);
+        TourSound::FFrame Frame;
+        Frame.Throttle=1;
+        Frame.Gear=3;
+        Frame.Rpm=5600;
+        Frame.Far=Far;
+        Frame.Hood=Hood;
+        Frame.Master=Gain;
+        float Output[1024];
+        double Sum=0.;
+        for (int32 Block=0;Block<100;++Block)
+        {
+            TestVoice.Render(Frame,Output,512);
+            if (Block>=50) for (float Value : Output) Sum+=Value*Value;
+        }
+        return FMath::Sqrt(Sum/(50.*1024));
+    };
+    const double Close=Perspective(0,0,1), Far=Perspective(1,0,1), Hood=Perspective(0,1,1);
+    TestTrue(TEXT("Far attenuates and hood changes the engine"),Far<Close && Hood>0. && FMath::Abs(Hood-Close)>.001);
+    TestTrue(TEXT("Half gain scales both channels"),FMath::IsNearlyEqual(Perspective(0,0,.5f)/Close,.5,.001));
+    AddInfo(FString::Printf(TEXT("Engine RMS close %.4f far %.4f hood %.4f"),Close,Far,Hood));
 
     Input={};
     Input.ResetId=1;

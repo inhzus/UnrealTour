@@ -20,6 +20,12 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
   - In unlimited interactive mode, going off-track, falling below `Z = -300`, or stalling for more than `5 s` triggers an automatic grid reset (`RECOVERING` status) so the demo keeps running.
   - Optional extra flags can be passed to `DriveAI.cmd` from a terminal, for example `DriveAI.cmd -TourCap=120`.
 
+## Driving sound
+
+`Play.cmd` and `DriveAI.cmd` start with a synthesized sports engine, road noise and stereo wind. **V** changes the camera and the sound perspective. **R** resets the car and sound in manual driving. The seven virtual gears follow the HUD and leave the electric drivetrain unchanged.
+
+Use `.\Play.cmd -NoTourAudio` or `.\DriveAI.cmd -NoTourAudio` to silence the car. In the game console, set `tour.Audio.Master 0.5` for half gain, or `tour.Audio.Engine 0` to keep only road and wind. The other trims are `tour.Audio.Tires` and `tour.Audio.Wind`. All four accept 0 to 1 and default to 1. See [audio notes and checks](Docs/VehicleAudio.md) and the [short stereo drive](Docs/SU7-Probe.wav).
+
 ## Display and render scale
 
 Both launchers default to borderless fullscreen at desktop resolution. The window is DPI-aware, so Windows text scaling no longer stretches a smaller game image. The scene defaults to 100% scale with TSR anti-aliasing, up to 16× anisotropic filtering and no camera velocity blur. The latter prevents fast wheel rotation from smearing the spokes across the sidewalls and calipers.

@@ -69,9 +69,9 @@ float FVoice::Noise()
 
 void FVoice::SelectGear(const FFrame& Target)
 {
-    // Keep the dash's direction and shift hysteresis, then add a tall seventh.
-    int32 Next=Target.Gear;
-    if (Next==6 && Target.SpeedKph>=(State.Gear==7 ? 245.f : 275.f)) Next=7;
+    // Signed forward speed and shift hysteresis are resolved by the dash.
+    // Lateral speed belongs to the wind and tire mix, never the gearbox.
+    const int32 Next=Target.Gear;
     if (Next!=State.Gear && Next>0 && State.Gear>0)
     {
         ShiftTime=.135f;
@@ -171,7 +171,7 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     }
     SelectGear(Target);
     if (State.Throttle>.5f && Target.Throttle<.12f) Lift=1.f;
-    const float Tach=State.Gear==7 ? Target.SpeedKph*(8200.f/365.f) : Target.Rpm;
+    const float Tach=Target.Rpm;
     const float Speed=FMath::Clamp(Target.SpeedKph,0.f,350.f);
     for (int32 I=0; I<Frames; ++I)
     {

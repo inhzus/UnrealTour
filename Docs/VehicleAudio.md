@@ -1,8 +1,8 @@
-# SU7 driving sound plan
+# SU7 driving sound
 
-## First playable pass
+## Design
 
-1. Share the read-only presentation tach and shift schedule through sixth. Extend it with a sound-only seventh through 350 km/h. Apply inertia, a torque cut, rev matching, idle variation and lift-off burble in the voice. Keep the EV force model, wheel poses and HUD unchanged.
+1. Use the HUD's read-only tach and seven virtual gears through 350 km/h. Apply inertia, a simulated shift cut, rev matching, idle variation and lift-off burble in the voice. Keep the EV force model and wheel poses unchanged.
 2. Synthesize an original even-fire sports six with two three-cylinder collectors. Vary each firing, excite exhaust and induction resonances, add valve noise and give wind its own stereo image. Avoid samples, playback-rate tricks and asset loads.
 3. Aggregate only loaded wheel hits. Use lateral slip, brake demand and load to drive tread noise and squeal. Pick up the existing painted kerb envelope. Keep the apron hard, blend into turf and add loose stone scatter further out. No extra traces.
 4. Publish snapshots to a single UE AudioMixer stereo synth for the player. Keep render state on the audio side. Smooth controls, perspective, contact and reset transitions. Respect game pause and no-sound runs. Expose independent gain trims.
@@ -19,7 +19,7 @@ The only module addition is AudioMixer. Keep the following hooks when merging ot
 - Create the transient component in BeginPlay and advance its reset counter on ReturnToGrid. After the dash update, publish the frame once per tick. The audio generator reads a triple buffer without referencing the pawn. It can skip obsolete frames. The current game has one player car.
 - Add wheel data only for physical hits, with load normalized by static wheel load, lateral slip in radians, normalized brake, distance **beyond** road half-width in cm, and a 0–1 kerb envelope. Reuse the camera's per-patch result. A missing hit or zero load contributes zero. Release smoothing is about 7 ms. If wheel telemetry changes, use actual loaded contacts, including individual kerb weights. Keep this tap out of the force path.
 - The flat plane has no material ID. The painted band and apron are treated as hard up to 207 cm past the edge. Grass fades in by 260 cm. An extra granular layer grows from 320 to 650 cm. This can misclassify paved runoff. Brake above 68% adds limited scrub because longitudinal slip is unavailable. Air rush uses speed magnitude as an airspeed proxy.
-- Six virtual gears and 950–8200 rpm come from `FTourTelemetry`, with filtered longitudinal acceleration as a load proxy alongside throttle. A seventh engages at 275 km/h and drops below 245 km/h. It reaches about 7863 rpm at 350 km/h. The current HUD remains in sixth at redline above 275. Reconcile seventh if the display schedule changes. Wind and tire speed curves saturate at 350 km/h. No ratio or power calculation is sent to the drivetrain.
+- `FTourTelemetry::UpdateGear` owns all seven virtual gears and the 950–8200 rpm tach. Seventh engages at 275 km/h, holds to 245 km/h and reaches about 7863 rpm at 350 km/h. The HUD uses signed longitudinal speed. Sound reads that same gear and RPM after the tick's tach update. The voice smooths revs and adds a downshift blip. Speed magnitude drives wind and tire noise up to 350 km/h, so sideways motion cannot independently trigger a shift. No ratio or power calculation is sent to the drivetrain.
 
 ## Verification on Win64 Development, UE 5.9
 
@@ -35,7 +35,29 @@ $project = "$PWD\UnrealTour.uproject"
 ffmpeg -i Saved/BouncedWavFiles/SU7-Probe.wav -af ebur128=peak=true -f null -
 ```
 
-All seven editor tests passed. The 30 Hz gameplay probe passed at 91.59 km/h peak with zero contact losses. The captured mix measured −18.5 LUFS integrated and −11.3 dBTP. `UnrealTour.Audio.Drive` runs the actual voice on synthetic inputs. It checked evolving idle blocks, six upshift cuts, seventh-gear hysteresis, braking, skid, kerb, turf, loose stones, unloaded silence, increasing wind, mute, reset and finite samples. Over 3021 blocks the mean DSP time was 0.044 ms per 512 stereo frames at 48 kHz. This excludes UE scheduling, mixing and device overhead. Sample peak was 0.450 full scale even with simultaneous full throttle, skid and kerb at 350 km/h. The smooth output curve bounds each channel at 0.49 before UE processing. Verify hardware performance and sustained loudness again with the incoming faster car.
+All seven editor tests passed. The 30 Hz gameplay probe passed at 91.59 km/h peak with zero contact losses. The captured mix measured −18.5 LUFS integrated and −11.3 dBTP. `UnrealTour.Audio.Drive` runs the actual voice on synthetic inputs. It checked evolving idle blocks, six upshift cuts, HUD agreement every 0.25 km/h through 350 km/h, seventh-gear hysteresis, braking, skid, kerb, turf, loose stones, unloaded silence, increasing wind, half gain, mute, reset and finite samples. With identical engine input, RMS was 0.1468 in close chase, 0.1161 in far chase and 0.1233 on the hood.
+
+Over 3121 blocks the mean DSP time was 0.057 ms per 512 stereo frames at 48 kHz. This excludes UE scheduling, mixing and device overhead. Sample peak was 0.4494 full scale even with simultaneous full throttle, skid and kerb at 350 km/h. The smooth output curve bounds each channel at 0.49 before UE processing. Verify hardware performance and sustained loudness again with the incoming faster car.
+
+## Standalone launcher checks
+
+Double-click `Play.cmd` or `DriveAI.cmd` for normal output. Neither launcher passes `-nosound`. Default UE focus, pause and device mute behavior still apply. Photo mode and `-NoTourAudio` skip the driving synth. Check, Measure and the bounded PowerShell benchmark explicitly pass `-nosound`.
+
+In PowerShell, run the following one at a time and let each game close before starting the next. The test drives the manual car with W, brakes with S and resets with R. Both modes cycle through far, hood and close views at 2, 4 and 6 seconds. The test records **only the game mix** into `Saved/BouncedWavFiles/SU7-Manual.wav` or `SU7-AutoDrive.wav`. Repeated tests replace the corresponding recording. Verify the recording as well as the test result, since starting a synth cannot guarantee audible output.
+
+~~~powershell
+.\Play.cmd '-ExecCmds="Automation RunTests UnrealTour.Audio.Playback;Quit"' '-TestExit="Automation Test Queue Empty"'
+.\DriveAI.cmd '-ExecCmds="Automation RunTests UnrealTour.Audio.Playback;Quit"' '-TestExit="Automation Test Queue Empty"'
+~~~
+
+Add `-DeterministicAudio -UseFixedTimeStep -FPS=30` to either test to render off-device. With `-NoTourAudio` or `-nosound`, the same test checks that no driving synth exists and skips recording.
+
+Both launchers opened the Realtek output at native 3840×2160. On an isolated Windows desktop, UE muted the unfocused game by default. A second test used `-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0` for that process alone to simulate foreground gain. The Windows game session meter showed left and right peaks of 0.278 and 0.280 for manual driving, 0.280 and 0.280 for AutoDrive. The corresponding 48 kHz stereo main mixes measured −19.2 and −19.4 LUFS, both at −11.1 dBTP. These measurements confirm signal to the Windows audio session. Physical speaker output and listening quality still need an audition. Leave Windows volume, mute and the normal launcher focus behavior unchanged.
+
+## Checks after wheel contact and powertrain changes
+
+- After wheel-ground integration, confirm that only supporting contacts contribute, including split surfaces, kerbs, airborne intervals, landings and resets. Compare each tire's measured slip, load and surface with its audible contribution. Replace distance-based estimates when material IDs and longitudinal slip are available. Preserve the steering, contact and suspension code paths.
+- After powertrain integration, repeat acceleration, lift-off, braking, reverse and the 275/245 km/h transitions through the actual top speed. Compare the dash and voice during high lateral slip. Verify that reset clears the shift envelope, then remeasure stereo peaks, loudness, callback time, wheel contact and lap performance. Treat any new speed or power telemetry as read-only inputs.
 
 ## Following passes
 

@@ -11,6 +11,7 @@ const FVector Vertical(0,0,1);
 struct FRoadside
 {
     TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Shrubs, Ledges, Folds;
+    TArray<FTransform> TyreStacks, Cones, Extinguishers, HayRound, HaySquare;
     FRandomStream Variation{8349};
 
     // Species: 0 beech, 1 English oak (young spreading crown), 2 old oak.
@@ -52,9 +53,16 @@ struct FRoadside
         Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"),Shrubs);
         Batch(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"),Ledges);
         Batch(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"),Folds);
+        Batch(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"),TyreStacks);
+        Batch(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"),Cones);
+        Batch(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"),Extinguishers);
+        Batch(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"),HayRound);
+        Batch(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"),HaySquare);
         UE_LOG(LogTemp,Display,TEXT("TOUR schist ledges=%d folds=%d"),Ledges.Num(),Folds.Num());
         UE_LOG(LogTemp,Display,TEXT("TOUR roadside fir=%d beech=%d oak=%d oldOak=%d shrub=%d"),
                Firs.Num(),Beeches.Num(),Oaks.Num(),OldOaks.Num(),Shrubs.Num());
+        UE_LOG(LogTemp,Display,TEXT("TOUR props tyre=%d cone=%d extinguisher=%d hayRound=%d haySquare=%d"),
+               TyreStacks.Num(),Cones.Num(),Extinguishers.Num(),HayRound.Num(),HaySquare.Num());
     }
 };
 
@@ -212,6 +220,80 @@ void Terrain(const FCountryside& Land, FBatch& Fields)
         }
     }
 }
+
+// Tyre stacks line the outside of the barrier at the main braking corners,
+// with a small marshal equipment cache (extinguisher and cones) behind the
+// fence. Everything sits on the flat parkland plane outside the barriers, so
+// no collision or drivable surface is touched.
+void TracksideProps(FRoadside& Plants, const FLayout& Course)
+{
+    struct FWall { double Start, End; int32 Side; double Cache; };
+    // Side: +1 right of travel, -1 left. Outside of a right bend is the left.
+    const FWall Walls[]={
+        {250.,335.,-1,292.},{1775.,1925.,1,1850.},{2870.,3065.,-1,2965.},
+        {4815.,5055.,-1,4935.},{5360.,5425.,1,5392.},{5450.,5710.,-1,5580.}
+    };
+    for (const FWall& W : Walls)
+    {
+        const int32 First=Course.Sample(W.Start*100.), Last=Course.Sample(W.End*100.);
+        for (int32 K=First; K<=Last; ++K)
+        {
+            const double Wall=Course.Wall(K,W.Side>0 ? 1 : 0);
+            const FVector A=Course.Along(K);
+            const FVector Centre=Course.Offset(K,W.Side*(Wall+95.),FieldHeight-0.6);
+            for (int32 J=0; J<2; ++J)
+            {
+                const FVector P=Centre+A*(J ? 50.0 : -50.0);
+                const double S=Plants.Variation.FRandRange(.96,1.04);
+                Plants.TyreStacks.Emplace(FRotator(0,Plants.Variation.FRandRange(0.,360.),0),P,FVector(S,S,S));
+            }
+        }
+        const int32 M=Course.Sample(W.Cache*100.);
+        const double Wall=Course.Wall(M,W.Side>0 ? 1 : 0);
+        const FVector A=Course.Along(M);
+        const FVector R=Course.Right(M)*W.Side;
+        const FVector Base=Course.Offset(M,W.Side*(Wall+190.),FieldHeight-0.5);
+        Plants.Extinguishers.Emplace(FRotator(0,Plants.Variation.FRandRange(-25.,25.),0),
+                                     Base+R*16.,FVector(1,1,1));
+        for (int32 J=-1; J<=1; J+=2)
+            Plants.Cones.Emplace(FRotator(0,Plants.Variation.FRandRange(0.,360.),0),
+                                 Base+A*(J*78.)-R*12.,FVector(1,1,1));
+    }
+}
+
+// Round and square hay bales in the hedged fields outside the parkland, placed
+// on the terrain surface so the rural horizon reads as working farmland.
+void HayBales(FRoadside& Plants, const FCountryside& Land)
+{
+    auto Hash=[](int32 X,int32 Y,uint32 Seed)
+    {
+        uint32 H=uint32(X)*374761393u+uint32(Y)*668265263u+Seed*2246822519u;
+        H=(H^(H>>13))*1274126177u;
+        return double((H^(H>>16))&0xFFFFFFu)/16777215.;
+    };
+    for (int32 Ix=-19; Ix<=47; ++Ix)
+        for (int32 Iy=-29; Iy<=29; ++Iy)
+        {
+            const double X=Ix*3500.,Y=Iy*3500.;
+            if (Land.Inside(X,Y)) continue;
+            const double Dist=Land.Distance(X,Y);
+            if (Dist<17500. || Dist>56000.) continue;
+            if (Hash(Ix,Iy,17u)>.14) continue;
+            const double Z=FieldHeight+Land.Rise(X,Y,Dist,false)-12.;
+            const double Yaw=Hash(Ix,Iy,31u)*360.;
+            const double S=.85+.3*Hash(Ix,Iy,53u);
+            if (Hash(Ix,Iy,71u)<.5)
+                Plants.HayRound.Emplace(FRotator(0,Yaw,0),FVector(X,Y,Z),FVector(S,S,S));
+            else
+            {
+                const double A=Yaw*UE_DOUBLE_PI/180.;
+                const FVector Along(FMath::Cos(A),FMath::Sin(A),0);
+                Plants.HaySquare.Emplace(FRotator(0,Yaw,0),FVector(X,Y,Z),FVector(S,S,S));
+                Plants.HaySquare.Emplace(FRotator(0,Yaw+Hash(Ix,Iy,97u)*16.-8.,0),
+                                         FVector(X,Y,Z)+Along*(92.*S),FVector(S,S,S));
+            }
+        }
+}
 }
 
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
@@ -220,6 +302,8 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
     const FCountryside Land(Course);
     Terrain(Land,Fields);
     FRoadside Plants;
+    TracksideProps(Plants,Course);
+    HayBales(Plants,Land);
     FRandomStream Random(2024);
     for (const FVector& Site : TreeSites)
     {

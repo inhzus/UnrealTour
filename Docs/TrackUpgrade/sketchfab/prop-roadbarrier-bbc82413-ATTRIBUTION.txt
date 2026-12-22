@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Road Barrier Collection
+Author:         Miguel Teixeira (@miguelteixeira.11)
+Author profile: https://sketchfab.com/miguelteixeira.11
+Model URL:      https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222
+Model UID:      bbc824137db540cabcccb0091fcd3222
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:37:25Z (UTC) from Sketchfab
+Format:         gltf (archive 20.5 MiB)
+Model file:     scene.gltf
+Package:        15 file(s), 20.7 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-12.65.0
+  meshes:       4  triangles: 3,719  vertices: 3,954
+  materials:    4  textures: 12  images: 12
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Road Barrier Collection" by Miguel Teixeira (@miguelteixeira.11) (https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Road Barrier Collection](https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222) by [Miguel Teixeira (@miguelteixeira.11)](https://sketchfab.com/miguelteixeira.11) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

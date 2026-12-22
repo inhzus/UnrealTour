@@ -91,6 +91,34 @@ names `Bark` + `Leaves` and exports `Saved/ParklandTrees/manifest.json`;
 `ImportParklandTrees.py` assigns per-tree material instances by slot name and
 enables Nanite. The earlier `SM_ValleyMaple` asset is no longer placed.
 
+## Trackside props (Sketchfab CC-BY)
+
+Five further CC-BY meshes (`SM_TyreStack`, `SM_TrafficCone`,
+`SM_FireExtinguisher`, `SM_HayBaleRound`, `SM_HayBaleSquare`) are processed
+from `Saved/Sketchfab/props/<key>/` after downloading with the Sketchfab CLI
+(UIDs, licences and attribution in `Docs/TrackUpgrade/SketchfabAssets.md`):
+
+```powershell
+$sk = 'C:\Users\suun\orca\workspaces\UnrealTour\sketchfab-tools\Tools\Sketchfab\sketchfab.ps1'
+& $sk download f9d64bd1fdde49fe8571f83f59114663 --out Saved/Sketchfab/props/tires
+& $sk download bbc824137db540cabcccb0091fcd3222 --out Saved/Sketchfab/props/roadbarrier
+& $sk download 5676b179b3b744c0aaae53a3dcea2300 --out Saved/Sketchfab/props/extinguisher
+& $sk download 6b775049e57e4d9da87977905493ebfb --out Saved/Sketchfab/props/haybales
+& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' -b --factory-startup --python-exit-code 1 -P Tools/Track/BuildTrackProps.py
+$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+& $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportTrackProps.py"
+```
+
+`BuildTrackProps.py` decimates the tyre stack to 42% (1,040 tris), rescales
+each prop to real size, centres it on its base and writes textures ≤1024 px
+plus `Saved/TrackProps/manifest.json`. `ImportTrackProps.py` builds
+`M_PropSurface`/`M_PropSurfaceFlat`, the four `MI_*` material instances and
+the non-Nanite static meshes. `CircuitScenery.cpp` then places them:
+`TracksideProps()` lines 1,010 tyre stacks 95 cm outside the barrier at
+Abbey, Brooklands, Copse, Stowe, Vale and Club with cone/extinguisher caches,
+and `HayBales()` scatters round and square bales over the outer field terrain
+using the same height field as the terrain mesh. All props are visual only.
+
 ## Review the circuit
 
 ```powershell

@@ -1,0 +1,82 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "6b775049e57e4d9da87977905493ebfb",
+  "title": "Hay Bales",
+  "author": {
+    "username": "FrodoUndead",
+    "display_name": "FrodoUndead",
+    "profile_url": "https://sketchfab.com/FrodoUndead"
+  },
+  "model_url": "https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-22T14:37:05Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/6b775049e57e4d9da87977905493ebfb",
+  "download_format": "gltf",
+  "archive_bytes": 10242906,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-13.74.0",
+      "gltf_version": "2.0",
+      "meshes": 2,
+      "nodes": 7,
+      "materials": 1,
+      "textures": 2,
+      "images": 2,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 3272,
+      "vertices": 2230,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 668
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 110624
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 6210
+      },
+      {
+        "path": "textures/Material.001_baseColor.png",
+        "bytes": 7919958
+      },
+      {
+        "path": "textures/Material.001_metallicRoughness.png",
+        "bytes": 2264574
+      }
+    ],
+    "total_bytes": 10302034,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Hay Bales\" by FrodoUndead (https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Hay Bales](https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb) by [FrodoUndead](https://sketchfab.com/FrodoUndead) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

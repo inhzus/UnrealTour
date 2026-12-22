@@ -43,6 +43,31 @@ rebuilds the masked leaf/bark materials and imports the Nanite static meshes.
 The original geometry and textures were modified for scale, atlas size and
 material response; no endorsement by the authors is implied.
 
+## Trackside props
+
+Four further Sketchfab models (all
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/),
+raw downloads kept out of git in `Saved/Sketchfab/props/`, attribution copies
+in `Docs/TrackUpgrade/sketchfab/`) supply the new tyre walls, marshal caches
+and hay bales:
+
+- [Old, dirty, stacked tires, PBR textures [free]](https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663)
+  by [ZiemniaQ](https://sketchfab.com/ZiemniaQ) — CC Attribution 4.0.
+- [Road Barrier Collection](https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222)
+  by [Miguel Teixeira (@miguelteixeira.11)](https://sketchfab.com/miguelteixeira.11)
+  — CC Attribution 4.0 (only the traffic-cone mesh is used).
+- [Fire Extinguisher](https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300)
+  by [Loïc (@loichuet1)](https://sketchfab.com/loichuet1) — CC Attribution 4.0.
+- [Hay Bales](https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb)
+  by [FrodoUndead](https://sketchfab.com/FrodoUndead) — CC Attribution 4.0.
+
+`Tools/Track/BuildTrackProps.py` decimates the tyre stack, rescales each prop
+to its real size and resizes textures to at most 1024 px;
+`Tools/Track/ImportTrackProps.py` rebuilds the material instances and imports
+the static meshes. Full records are in
+[`Docs/TrackUpgrade/SketchfabAssets.md`](Docs/TrackUpgrade/SketchfabAssets.md).
+No endorsement by the authors is implied.
+
 ## Xiaomi SU7
 
 The inferred source is [Xiaomi SU7](https://sketchfab.com/3d-models/xiaomi-su7-ca2cda599f5341068c992c9f44551bf9)

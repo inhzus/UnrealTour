@@ -72,7 +72,32 @@ was changed.
    instances 395 beech, 66 English oak, 314 old oak, 56 alpine fir and 4,155 shrubs
    (831 3D trees and 4,155 shrubs; ~11.0M Nanite triangles of tree geometry at full
    detail). Tree sites and the distant canopy-card belts are unchanged.
-6. **Fixes made during continuation verification**
+6. **Trackside props from Sketchfab** (`Tools/Track/BuildTrackProps.py`,
+   `Tools/Track/ImportTrackProps.py`, `Source/UnrealTour/Track/CircuitScenery.cpp`,
+   `Content/Track/SM_TyreStack.uasset`, `SM_TrafficCone.uasset`,
+   `SM_FireExtinguisher.uasset`, `SM_HayBaleRound.uasset`, `SM_HayBaleSquare.uasset`
+   and their textures/material instances). Four CC-BY Sketchfab models were
+   processed through headless Blender and Unreal's Python import pipeline (full
+   licence record in [`SketchfabAssets.md`](TrackUpgrade/SketchfabAssets.md)
+   and `Docs/TrackUpgrade/sketchfab/`):
+   - `SM_TyreStack` ("Old, dirty, stacked tires" by ZiemniaQ): decimated to 1,040
+     tris, 1.40 m tall. 1,010 instances form continuous tyre walls 95 cm outside
+     the surveyed barrier line at Abbey, Brooklands, Copse, Stowe, Vale and Club
+     (two stacks per 2 m station, on the flat terrain plane at −5.6 cm, collision
+     disabled). Clearly visible at Copse, Stowe and Club in the TourPhoto and
+     AutoDrive cameras.
+   - `SM_TrafficCone` (cone mesh from "Road Barrier Collection" by Miguel
+     Teixeira, 520 tris, 76 cm) and `SM_FireExtinguisher` (Loïc, 2,792 tris,
+     62 cm): 12 cones and 6 extinguishers form marshal equipment caches 190 cm
+     behind the barrier at one station per tyre-wall corner.
+   - `SM_HayBaleRound` / `SM_HayBaleSquare` ("Hay Bales" by FrodoUndead, 2,492 /
+     780 tris): 124 round bales and 254 square bales (127 paired sites) are
+     scattered across the outer field patchwork 175–560 m from the centreline,
+     placed on the terrain height field (including the rolling swells beyond
+     300 m) with random yaw and 0.85–1.15 scale.
+   All props sit outside the barriers on the visual terrain (no collision
+   components, no drivable surface changes).
+7. **Fixes made during continuation verification**
    - `M_Verge` custom node failed to compile (HLSL does not allow free function
      definitions inside a material Custom node); rewritten as a local struct with
      member functions like `M_Schist`.
@@ -151,9 +176,9 @@ layout mismatch was found; no layout correction was needed or made.
 Source PNGs (1600×900, Scalability 3, offscreen):
 
 - Before (main `ddd9fe8`): `Saved/Analysis/Baseline/base_0.png` … `base_4.png`
-- After (branch): `Saved/Analysis/v8/shot_0.png` … `shot_4.png`
+- After (branch): `Saved/Analysis/v10/shot_0.png` … `shot_4.png`
 - In-game rendered lap (AutoDrive, 173 km/h benchmark driver, 8 stations):
-  `Saved/AutoDrive/TrackUpgradeTrees/station-0025m.png` … `station-5840m.png`
+  `Saved/AutoDrive/TrackUpgradeProps/station-0025m.png` … `station-5840m.png`
 
 Committed copies (JPEG q88, 1600×900) in `Docs/TrackUpgrade/`:
 
@@ -165,13 +190,17 @@ Committed copies (JPEG q88, 1600×900) in `Docs/TrackUpgrade/`:
 - `lap-01-hamilton-straight.jpg`, `lap-02-abbey.jpg`, `lap-03-brooklands.jpg`,
   `lap-04-copse.jpg`, `lap-05-becketts.jpg`, `lap-06-stowe.jpg`, `lap-07-club.jpg`,
   `lap-08-club-exit.jpg`
+- `detail-tyre-wall-stowe.jpg`, `detail-tyre-wall-club.jpg` (crops of the new
+  tyre walls from the TourPhoto Stowe and Club cameras)
 
 Visual result: the infinite-looking airfield crop grid is replaced by hedged English
 field patchwork and rolling horizon, turf is brighter and more natural, and the
 trackside gains flags, rescue/service vehicles, cranes, marshals, cameras, distance
-boards, tents and textured English beech/oak trees replacing the low-poly alpine
-maples, while the road, kerbs, run-offs, Wing, pit building, gantry, grandstands,
-bridges and catch fencing keep their surveyed placement.
+boards, tents, textured English beech/oak trees replacing the low-poly alpine
+maples, stacked-tyre walls and marshal caches at the main braking corners, and hay
+bales across the surrounding farmland, while the road, kerbs, run-offs, Wing, pit
+building, gantry, grandstands, bridges and catch fencing keep their surveyed
+placement.
 
 ## Validation (all run on 2026-12-22 local time, built from this branch)
 
@@ -195,12 +224,18 @@ bridges and catch fencing keep their surveyed placement.
   ≤ 0.244 cm, 0 skipped cases; contact cost p99 40.099 µs (limit 750 µs); wheel drop
   check passed. Wheels CSV in `Saved/GroundTrackUpgrade/wheels.csv`.
 - **Rendered in-game lap**: `Tools/AutoDrive.ps1 -ExistingBuild -Laps 1 -Hz 60
-  -Shots 25,300,1800,2900,3720,4875,5510,5840 -Output Saved\AutoDrive\TrackUpgradeTrees`
+  -Shots 25,300,1800,2900,3720,4875,5510,5840 -Output Saved\AutoDrive\TrackUpgradeProps`
   → `passed`, exit 0, lap 226.405 s (173 km/h benchmark driver), 0 hits / 0 contact
-  loss / 0 recoveries, 8 screenshots. 13,584 frames: mean 9.169 ms (109.06 FPS),
-  p50 8.977 ms, p99 11.218 ms, max 543.2 ms (first-use hitch/shader warm-up; includes
-  screenshot capture). The earlier terrain-only build measured 90.72 FPS in a noisier
+  loss / 0 recoveries, 8 screenshots. 13,584 frames: mean 9.235 ms (108.28 FPS),
+  p50 9.062 ms, p99 11.066 ms, max 493.4 ms (first-use hitch/shader warm-up; includes
+  screenshot capture). The previous tree-only build measured 109.06 FPS in the same
+  way (`Saved/AutoDrive/TrackUpgradeTrees`), so the props add no measurable 900p cost
+  in this window; the earlier terrain-only build measured 90.72 FPS in a noisier
   window (`Saved/AutoDrive/TrackUpgradeLap`).
+- **Kerbs/surface recheck after props**: `-TourGroundCheck` → `TOUR GROUND PASS
+  frames=1938 errors=0`; `seams and crossings samples=101610 mismatches=0
+  wallRejected=1`; contact cost p99 32.499 µs, max 560.7 µs (limits 750 / 6000 µs);
+  ground cache unchanged at 261,707 triangles / 17,410 cells (`Saved/Logs/GroundCheckProps.log`).
 - **Clean rendered throughput reference run** (`-TourAI -TourAILaps=1
   -UseFixedTimeStep -FPS=60 -FixedSeed -NOINI -DeterministicAudio`, 1600×900,
   `Scalability 3`, no screenshots): `TOUR AI PASS laps=1`, lap 157.221 s; 9,433
@@ -219,6 +254,11 @@ bridges and catch fencing keep their surveyed placement.
   textures (≤1024 px), 4 base materials and 6 material instances; 775 new tree
   instances replace 853 old maple instances (~11.0M Nanite source triangles,
   51.6k triangles per site averaged over the 16% of tree sites that are 3D).
+  Trackside props add 5 non-Nanite static meshes (1,040 / 520 / 2,792 / 2,492 / 780
+  triangles), 7 textures (≤1024 px), 2 base materials and 4 material instances;
+  instances: 1,010 tyre stacks (~1.05M tris), 12 cones, 6 extinguishers, 124 round
+  and 254 square hay bales (~0.51M tris) — about 1.58M prop triangles in total,
+  all instanced with collision disabled.
 
 ## Merge guidance
 
@@ -226,13 +266,18 @@ bridges and catch fencing keep their surveyed placement.
   `CircuitScenery.h`, `CircuitVenue.cpp`, `TourTrack.cpp`;
   `Tools/Track/CreateTrackMaterials.py`, `ImportSilverstone.py`,
   `BuildSilverstone.py`, new `BuildSilverstoneVenue.py`, `BuildParklandTrees.py`,
-  `ImportParklandTrees.py`, `Tools/Track/README.md`, `CREDITS.md`.
+  `ImportParklandTrees.py`, `BuildTrackProps.py`, `ImportTrackProps.py`,
+  `Tools/Track/README.md`, `CREDITS.md`, `Docs/TrackUpgrade/SketchfabAssets.md`.
 - Content (Git LFS): `Content/Silverstone/Venue.bin`,
   `Content/Track/Silverstone/M_Venue.uasset`, `M_Wire.uasset`, the 57 `T_SS_*.uasset`
   (41 modified + 16 new), `Content/Track/M_Verge.uasset` plus the other `M_*.uasset`
   regenerated by `CreateTrackMaterials.py`, and the new tree assets
   (`SM_EnglishBeech`, `SM_EnglishOak`, `SM_OldOak`, `T_EnglishBeech_*`,
-  `T_EnglishOak_*`, `T_OldOak_*`, `M_ParklandBark*`, `M_ParklandLeaf*`, `MI_*`).
+  `T_EnglishOak_*`, `T_OldOak_*`, `M_ParklandBark*`, `M_ParklandLeaf*`, `MI_*`),
+  and the prop assets (`SM_TyreStack`, `SM_TrafficCone`, `SM_FireExtinguisher`,
+  `SM_HayBaleRound`, `SM_HayBaleSquare`, `T_TyreStack_*`, `T_TrafficCone_*`,
+  `T_FireExtinguisher_*`, `T_HayBaleRound_Base`, `M_PropSurface*`, `MI_TyreStack`,
+  `MI_TrafficCone`, `MI_FireExtinguisher`, `MI_HayBale`).
 - Likely conflicts: only other workers editing the same track files. The
   reflections/visual worker owns `Source/UnrealTour/Rendering/**` and surface
   materials; `M_Circuit`/`M_Verge` live in `Content/Track/` and may be regenerated by
@@ -242,9 +287,10 @@ bridges and catch fencing keep their surveyed placement.
   AI logic was edited.
 - Run the rebuild chain in `Tools/Track/README.md` (BuildSilverstoneVenue.py →
   ImportSilverstone.py → CreateTrackMaterials.py → BuildParklandTrees.py →
-  ImportParklandTrees.py) if content is regenerated; the committed `.uasset`/`.bin`
-  files are already consistent on this branch. The Sketchfab source packages are
-  not committed; re-download them by UID as listed in `Tools/Track/README.md`.
+  ImportParklandTrees.py → BuildTrackProps.py → ImportTrackProps.py) if content
+  is regenerated; the committed `.uasset`/`.bin` files are already consistent on
+  this branch. The Sketchfab source packages are not committed; re-download them
+  by UID as listed in `Tools/Track/README.md` and `SketchfabAssets.md`.
 
 ## Remaining limitations
 
@@ -255,6 +301,12 @@ bridges and catch fencing keep their surveyed placement.
   sites that use 3D instances were upgraded. The spreading `SM_EnglishOak` is 96k
   triangles and is capped at ~10% of 3D sites; a clean 4K Ultra benchmark should
   confirm its cost on lower-end GPUs.
+- Trackside props are placed from the surveyed centreline/wall distances and fixed
+  field grid, not hand-authored against individual venue meshes; they are visual
+  only (no collision) and intentionally sit just outside the barriers. The marshal
+  extinguishers/cones are small at typical TV camera distances. Pit boards, extra
+  crowd barriers and replacement grandstands were evaluated but left out for
+  material/texture budget and to avoid conflicting with the supplied 2024 venue.
 - Weather/lighting was not changed (owned by the visual worker); only material
   response parameters per venue layer and the `M_Verge` terrain material were added.
 - FPS benchmark was contaminated by concurrent workers; a clean isolated 4K/Ultra

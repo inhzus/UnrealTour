@@ -91,24 +91,24 @@ tint_param = node("VectorParameter", -960, -260, parameter_name="TintColorAndOpa
                   default_value=u.LinearColor(0.036, 0.074, 0.12, 0.50))
 cam_vec = node("CameraVectorWS", -960, 120)
 normal_ws = node("VertexNormalWS", -960, 260)
-rough_param = scalar("Roughness", 0.022, -520, -40)
+rough_param = scalar("Roughness", 0.010, -520, -40)
 spec_param = scalar("Specular", 0.96, -520, 60)
 
 # Deep, neutral-cool laminated glass substrate prevents milky washout at all sun angles.
 base_dark = custom(-520, -280, "Dark laminated glass substrate",
-                   "return saturate(Tint * float3(0.10, 0.12, 0.14));", 3, Tint=(tint_param, ""))
+                   "return saturate(Tint * float3(0.060, 0.075, 0.095));", 3, Tint=(tint_param, ""))
 output(base_dark, "BASE_COLOR")
 output(node("Constant", -520, -140, r=0.0), "METALLIC")
 output(spec_param, "SPECULAR")
-output(rough_param, "ROUGHNESS")
+output(custom(-520, -30, "Clamped optical glass roughness", "return clamp(R, 0.004, 0.5);", 1, R=rough_param), "ROUGHNESS")
 
 # Refined Schlick-style fresnel opacity: side windows read as sleek tinted glass
 # even near normal incidence while grazing windscreens lock onto bright sky/scenery reflections.
 opacity_expr = custom(-520, 180, "Fresnel laminated glass opacity", """
 float ndv = saturate(dot(normalize(N), normalize(V)));
-float fresnel = pow(1.0 - ndv, 3.3);
-float normalTint = saturate(Alpha * 0.76);
-return saturate(lerp(normalTint, 0.92, fresnel));
+float fresnel = pow(1.0 - ndv, 2.8);
+float normalTint = saturate(Alpha * 0.86);
+return saturate(lerp(normalTint, 0.97, fresnel));
 """, 1, Alpha=(tint_param, "A"), N=normal_ws, V=cam_vec)
 output(opacity_expr, "OPACITY")
 save()

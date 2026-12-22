@@ -128,9 +128,9 @@ if (Flake > 0.01)
     float h1 = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453);
     float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
     float ndv = saturate(dot(normalize(N), normalize(V)));
-    float sparkle = pow(h1, 16.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.5 * h2);
-    colorMul += Flake * sparkle * 0.09;
-    roughDelta -= Flake * sparkle * 0.012;
+    float sparkle = pow(h1, 14.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.5 * h2);
+    colorMul += Flake * sparkle * 0.16;
+    roughDelta -= Flake * sparkle * 0.018;
 
     // Ultra-subtle ~1.8 cm clearcoat micro-orange-peel ripple (keeps sky reflections glassy)
     float2 pPeel = uvXY * blend.z + uvXZ * blend.y + uvYZ * blend.x;
@@ -160,7 +160,7 @@ if (Carbon > 0.01)
     // Alternating anisotropic glint between warp & weft tows
     float ndv = saturate(dot(normalize(N), normalize(V)));
     float glint = lerp(0.55, 1.75, isWarp) * (0.70 + 0.50 * ndv);
-    float cMul = lerp(0.32, 1.85, weaveVal) * lerp(0.82, 1.25, saturate(glint * 0.65));
+    float cMul = lerp(0.32, 1.95, weaveVal) * lerp(0.82, 1.25, saturate(glint * 0.65)) * 1.70;
     colorMul = lerp(colorMul, cMul, Carbon);
     // Crisp subtle twill bump normal so sunlight plays across alternating fiber bands
     float slope = (uAcross - 0.5) * 0.26;
@@ -176,7 +176,7 @@ if (Brushed > 0.01)
     float brush = sin(rad * 14.0 + LP.y * 8.0) * 0.5 + 0.5;
     float streak = lerp(brush, 0.55, spin * 0.75);
     colorMul *= lerp(1.0, 0.90 + 0.18 * streak, Brushed);
-    roughDelta += Brushed * ((streak - 0.5) * 0.08 + spin * 0.06);
+    roughDelta += Brushed * ((streak - 0.5) * 0.08 - 0.10 + spin * 0.06);
     nx += Brushed * (streak - 0.5) * 0.03 * (1.0 - spin * 0.7);
 }
 
@@ -208,18 +208,26 @@ return float4(colorMul, roughDelta, nx, ny);
 base_color = custom(
     -380, -560, "GT7 metallic flop & micro-surface base color", """
 float ndv = saturate(dot(normalize(N), normalize(V)));
-float grazing = pow(1.0 - ndv, 2.2);
+float grazing = pow(1.0 - ndv, 2.1);
 // Deepen shadow/grazing metallic flop & warm up direct highlight rolloff on lacquered paint
-float flop = Coat * saturate(Metal * 1.65) * 0.54;
-float3 deepTone = Paint * Paint * 0.72 + Paint * 0.28;
-float3 flopped = lerp(Paint * (1.0 + 0.08 * Coat * ndv), deepTone * (1.0 - flop * 0.65), grazing * Coat);
+float flop = Coat * saturate(Metal * 1.65) * 0.46;
+float3 deepTone = Paint * Paint * 0.35 + Paint * 0.65;
+float3 flopped = lerp(Paint * (1.0 + 0.10 * Coat * ndv), deepTone * (1.0 - flop * 0.55), grazing * Coat);
 return saturate(flopped * Detail.x);
 """,
     3, Paint=(paint, ""), Coat=coat, Metal=metallic, N=normal_ws, V=cam_vec, Detail=surface_detail,
 )
 output(base_color, "BASE_COLOR")
 
-output(metallic, "METALLIC")
+# Lacquered metallic base: automotive paint uses a deeper reflective metallic
+# layer under the clear coat so sky, cloud and trackside reflections read
+# strongly without washing out the pigment. Non-flake finishes keep their
+# authored metallic value.
+paint_mask = custom(-820, -420, "Automotive paint mask",
+                    "return saturate(Flake * 2.0);", 1, Flake=flake_strength)
+output(custom(-380, -440, "Metallic base with lacquer reflection boost", """
+return clamp(Metal + PaintMask * Coat * 0.24, 0.0, 0.95);
+""", 1, Metal=metallic, PaintMask=paint_mask, Coat=coat), "METALLIC")
 
 # Clear-coat dielectric specular (urethane IOR ~1.56 on lacquered finishes, low dielectric on rubber/inlets)
 specular = custom(
@@ -232,11 +240,11 @@ output(specular, "SPECULAR")
 # Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation
 base_rough = custom(
     -380, -200, "Dual-lobe base roughness", """
-float paintBase = clamp(Rough * 1.12, 0.132, 0.34);
+float paintBase = clamp(Rough * (1.0 - 0.62 * PaintMask), 0.055, 0.34);
 float r = lerp(Rough, paintBase, Coat * 0.85 * saturate(1.0 - max(0.0, Metal - 0.72) * 3.5));
-return clamp(r + Detail.y, 0.05, 0.96);
+return clamp(r + Detail.y, 0.04, 0.96);
 """,
-    1, Rough=roughness, Coat=coat, Metal=metallic, Detail=surface_detail,
+    1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail,
 )
 output(base_rough, "ROUGHNESS")
 
@@ -254,7 +262,7 @@ output(coat, "CUSTOM_DATA0")
 # Crisp glossy clear-coat roughness on paint/piano-black/carbon; softer on satin trims
 coat_rough = custom(
     -380, -20, "Adaptive clear coat roughness",
-    "return clamp(lerp(0.16, CoatRough, smoothstep(0.1,0.95,Coat)) + Carbon * 0.035, 0.015, 0.35);",
+    "return clamp(lerp(0.16, CoatRough, smoothstep(0.1,0.95,Coat)) - Carbon * CoatRough * 0.35 + Carbon * 0.012, 0.010, 0.35);",
     1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave,
 )
 output(coat_rough, "CUSTOM_DATA1")

@@ -81,15 +81,142 @@ void Canopy(FBatch& Leaves, FRandomStream& Rand, FVector Root, double Height, bo
     }
 }
 
+// English lowland parkland around the circuit that opens onto a patchwork of
+// hedged fields and gentle clay-ridge swells. All heights stay at the flat
+// physics plane within 300 m of the centreline so venue props and the
+// drivable corridor are untouched.
+struct FCountryside
+{
+    const FLayout& Course;
+    FBox2D Bounds;
+    explicit FCountryside(const FLayout& In) : Course(In)
+    {
+        FVector2D Lo(TNumericLimits<double>::Max(),TNumericLimits<double>::Max());
+        FVector2D Hi(-TNumericLimits<double>::Max(),-TNumericLimits<double>::Max());
+        for (const FVector& P : Course.Line)
+        {
+            Lo=FVector2D::Min(Lo,FVector2D(P.X,P.Y));
+            Hi=FVector2D::Max(Hi,FVector2D(P.X,P.Y));
+        }
+        Bounds=FBox2D(Lo,Hi);
+    }
+
+    bool Inside(double X,double Y) const
+    {
+        if (!Bounds.IsInside(FVector2D(X,Y))) return false;
+        bool bIn=false;
+        for (int32 I=0,J=Samples-1; I<Samples; J=I++)
+        {
+            const FVector& A=Course.Line[I];
+            const FVector& B=Course.Line[J];
+            if ((A.Y>Y)!=(B.Y>Y) && X<(B.X-A.X)*(Y-A.Y)/(B.Y-A.Y)+A.X) bIn=!bIn;
+        }
+        return bIn;
+    }
+
+    double Distance(double X,double Y) const
+    {
+        double Best=TNumericLimits<double>::Max();
+        for (int32 I=0; I<Samples; I+=4)
+        {
+            const double DX=X-Course.Line[I].X,DY=Y-Course.Line[I].Y;
+            Best=FMath::Min(Best,DX*DX+DY*DY);
+        }
+        return FMath::Sqrt(Best);
+    }
+
+    // 1 = mown racecourse turf, 0 = hedged farmland.
+    double TurfFactor(double X,double Y,double Dist,bool bInside) const
+    {
+        if (bInside) return 1.;
+        return 1.-FMath::SmoothStep(14500.,25000.,Dist);
+    }
+
+    // Height above the flat physics plane (cm).
+    double Rise(double X,double Y,double Dist,bool bInside) const
+    {
+        if (bInside || Dist<30000.) return 0.;
+        const double Far=FMath::SmoothStep(30000.,120000.,Dist);
+        const double Swell=FMath::PerlinNoise2D(FVector2D(X/47000.,Y/47000.));
+        const double Detail=FMath::PerlinNoise2D(FVector2D(X/17000.+3.1,Y/17000.+7.7));
+        const double Long=FMath::PerlinNoise2D(FVector2D(X/33000.+11.3,Y/33000.+5.9));
+        const double H=Far*(620.+560.*Swell+300.*Detail)
+            +FMath::SmoothStep(55000.,150000.,Dist)*(240.*Long+180.);
+        return FMath::Max(0.,H);
+    }
+};
+
+void Terrain(const FCountryside& Land, FBatch& Fields)
+{
+    constexpr double X0=-160000.,X1=250000.,Y0=-160000.,Y1=160000.;
+    constexpr double Cell=2000.;
+    constexpr int32 NX=int32((X1-X0)/Cell);
+    constexpr int32 NY=int32((Y1-Y0)/Cell);
+    TArray<double> Z,Mask;
+    Z.SetNumUninitialized((NX+1)*(NY+1));
+    Mask.SetNumUninitialized((NX+1)*(NY+1));
+    for (int32 Iy=0; Iy<=NY; ++Iy)
+    {
+        for (int32 Ix=0; Ix<=NX; ++Ix)
+        {
+            const double X=X0+Ix*Cell,Y=Y0+Iy*Cell;
+            const bool bIn=Land.Inside(X,Y);
+            const double Dist=bIn ? 0. : Land.Distance(X,Y);
+            const int32 K=Iy*(NX+1)+Ix;
+            Z[K]=FieldHeight+Land.Rise(X,Y,Dist,bIn);
+            Mask[K]=Land.TurfFactor(X,Y,Dist,bIn);
+        }
+    }
+    const int32 Base=Fields.Points.Num();
+    Fields.Points.Reserve(Base+(NX+1)*(NY+1));
+    Fields.Normals.Reserve(Base+(NX+1)*(NY+1));
+    Fields.Tangents.Reserve(Base+(NX+1)*(NY+1));
+    Fields.Colors.Reserve(Base+(NX+1)*(NY+1));
+    Fields.UVs.Reserve(Base+(NX+1)*(NY+1));
+    Fields.UV1.Reserve(Base+(NX+1)*(NY+1));
+    for (int32 Iy=0; Iy<=NY; ++Iy)
+    {
+        for (int32 Ix=0; Ix<=NX; ++Ix)
+        {
+            const int32 K=Iy*(NX+1)+Ix;
+            const double X=X0+Ix*Cell,Y=Y0+Iy*Cell;
+            const double XL=Z[Iy*(NX+1)+FMath::Max(Ix-1,0)],XR=Z[Iy*(NX+1)+FMath::Min(Ix+1,NX)];
+            const double YD=Z[FMath::Max(Iy-1,0)*(NX+1)+Ix],YU=Z[FMath::Min(Iy+1,NY)*(NX+1)+Ix];
+            const FVector N=FVector(-(XR-XL)/(2.*Cell),-(YU-YD)/(2.*Cell),1.).GetSafeNormal();
+            // Soft organic brightness variation in the mown parkland turf; the
+            // material supplies the field palette and hedgerows from world UVs.
+            const FVector2D XY(X,Y);
+            const double Tone=1.+.07*FMath::PerlinNoise2D(XY/9100.)+.035*FMath::PerlinNoise2D(XY/2900.+5.3);
+            Fields.Points.Emplace(X,Y,Z[K]);
+            Fields.Normals.Add(N);
+            Fields.Tangents.Emplace(FVector::ForwardVector,false);
+            Fields.Colors.Add((Turf*float(Tone)).ToFColor(false));
+            Fields.UVs.Emplace(X*.01,Y*.01);
+            Fields.UV1.Emplace(Mask[K],0.);
+            if (Ix>0 && Iy>0)
+            {
+                const int32 A=K-(NX+1)-1,B=K-(NX+1),C=K,D=K-1;
+                // Clockwise from above (UE front face) so the single-sided
+                // M_Verge terrain is visible from the air and the road.
+                Fields.Indices.Append({A,C,B,A,D,C});
+            }
+        }
+    }
+}
 }
 
-void Countryside(UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
+void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
                  FBatch& Fields, FBatch& Groves)
 {
+    const FCountryside Land(Course);
+    Terrain(Land,Fields);
     FRoadside Plants;
     FRandomStream Random(2024);
-    for (const FVector& Root : TreeSites)
+    for (const FVector& Site : TreeSites)
     {
+        const bool bIn=Land.Inside(Site.X,Site.Y);
+        const double Dist=bIn ? 0. : Land.Distance(Site.X,Site.Y);
+        const FVector Root(Site.X,Site.Y,FieldHeight+Land.Rise(Site.X,Site.Y,Dist,bIn)-5.);
         const double Height=Random.FRandRange(610,1540);
         if (Random.FRand()<.24)
         {
@@ -101,18 +228,6 @@ void Countryside(UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSit
         }
         else Canopy(Groves,Random,Root,Height,false);
     }
-    // Alternating crops outside the airfield, shorter mown passes inside.
-    for (int32 I=-84; I<84; ++I)
-        for (int32 J=-200; J<200; ++J)
-        {
-            const double X=48000+I*2400.,Y=J*800.;
-            const bool Infield=FMath::Abs(X-48000.)<91000. && FMath::Abs(Y)<68000.;
-            const float Shade=Infield ? (J%2 ? .97f : 1.04f) : .76f+.1f*FMath::Abs((I/6+J/14)%6);
-            const FLinearColor Crop=Infield ? FLinearColor(.091f,.144f,.046f) : Turf;
-            Fields.Quad({X,Y,FieldHeight},{X,Y+800,FieldHeight},
-                        {X+2400,Y+800,FieldHeight},{X+2400,Y,FieldHeight},Crop*Shade);
-        }
-    for (const auto& Point : Fields.Points) Fields.UVs.Emplace(Point.X*.01,Point.Y*.01);
     Plants.Publish(Scene);
 }
 }

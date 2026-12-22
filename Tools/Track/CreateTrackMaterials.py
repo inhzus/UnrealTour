@@ -233,6 +233,7 @@ save(True)
 
 mat = material('M_Verge')
 uv = node('TextureCoordinate', -2250, -250)
+uv1 = node('TextureCoordinate', -2250, 160, coordinate_index=1)
 tint = node('VertexColor', -900, -380)
 patch = variation(uv)
 soil = shader(-1680, -140, 'Uneven ground', """
@@ -244,37 +245,77 @@ return float2(0.89 * UV.x - 0.53 * UV.y, 0.53 * UV.x + 0.89 * UV.y);
 """, 2, UV=soil)
 pebble = grain(oblique, 820, 1.9, 1.9)
 tuft = grain(soil, 400, .18, .21)
-output(shader(-430, -310, 'Alpine meadow, clay shoulders and raked gravel', """
-float turf = 1. - smoothstep(.102,.146,Tint.b);
-float soilEdge = smoothstep(.68,1.20,Tint.r/max(Tint.g,.01)+.24*(Tuft-.5)) * turf;
-// Organic clover, damp moss and dry thatch variation across turf.
-float3 turfVar = lerp(float3(0.74, 0.88, 0.72), float3(1.12, 1.00, 0.74), smoothstep(0.30, 0.82, Patch));
-turfVar = lerp(turfVar, float3(1.10, 0.96, 0.72), soilEdge * 0.65);
-turfVar *= lerp(float3(0.92, 0.96, 0.94), float3(1.06, 1.02, 0.94), smoothstep(0.32, 0.78, Pebble));
-float grassTex = 0.72 * (Blade - 0.5) + 0.46 * (Pebble - 0.5) + 0.50 * (Tuft - 0.5) + 0.30 * (Patch - 0.5);
-// Crushed flint/limestone gravel traps with deep raked furrows and stone contrast.
-float groove = sin((Ground.x * 0.82 + Ground.y * 0.57) * 19.0 + Patch * 1.15);
-float rakeFade = 1.0 - smoothstep(0.05, 0.34, fwidth(Ground.x) + fwidth(Ground.y));
-float rake = groove * rakeFade;
-float stoneSpeck = 0.82 * (Pebble - 0.5) + 0.48 * (Blade - 0.5) + 0.26 * (Tuft - 0.5);
-float3 gravelTone = Tint * lerp(float3(0.88, 0.84, 0.78), float3(1.14, 1.10, 1.02), smoothstep(0.28, 0.78, Pebble)) * (0.94 + stoneSpeck * 0.75 + rake * 0.13);
-float3 thatch = lerp(float3(.68,.79,.91),float3(1.22,1.05,.81),smoothstep(.22,.75,Patch+.17*(Tuft-.5)));
-float3 grassTone = lerp(Tint*turfVar*thatch,float3(.17,.12,.069),soilEdge) * (.82 + grassTex);
-grassTone = lerp(grassTone, gravelTone, soilEdge * smoothstep(.54,.86,Pebble));
-return lerp(gravelTone, grassTone, turf);
-""", 3, Tint=tint, Ground=uv, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'BASE_COLOR')
-output(shader(-410, 120, 'Raked gravel and turf relief', """
-float turf = 1. - smoothstep(.102,.146,Tint.b);
-float groove = cos((Ground.x * 0.82 + Ground.y * 0.57) * 19.0 + Patch * 1.15);
-float rakeFade = 1.0 - smoothstep(0.05, 0.34, fwidth(Ground.x) + fwidth(Ground.y));
-float nx = lerp((Pebble - 0.5) * 1.15 + groove * rakeFade * 0.42, (Blade - 0.5) * 0.75 + (Pebble - 0.5) * 0.35, turf);
-float ny = lerp((Blade - 0.5) * 1.15 + groove * rakeFade * 0.29, (Tuft - 0.5) * 0.85, turf);
+land = shader(-900, -300, 'English parkland, hedgerows and field patchwork', """
+// Custom material bodies cannot declare free functions; a local struct with
+// member functions is the supported HLSL form (see M_Schist above).
+struct LandNoise {
+    float H21(float2 p) {
+        p = frac(p * float2(127.1, 311.7)); p += dot(p, p + 34.7); return frac(p.x * p.y);
+    }
+    float VN(float2 p) {
+        float2 i = floor(p), f = frac(p); f = f * f * (3. - 2. * f);
+        float a = H21(i), b = H21(i + float2(1., 0.)), c = H21(i + float2(0., 1.)), d = H21(i + float2(1., 1.));
+        return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+    }
+    float FBM(float2 p) {
+        return 0.52 * VN(p) + 0.27 * VN(p * 2.03 + 13.1) + 0.14 * VN(p * 4.07 + 5.3) + 0.07 * VN(p * 8.11 + 2.7);
+    }
+};
+LandNoise n;
+float2 uv = UV;
+float turfMask = saturate(Mask.x);
+// Irregular English field patchwork warped away from a rigid lattice.
+float2 warp = (float2(n.FBM(uv * 0.0047 + 5.3), n.FBM(uv * 0.0047 + 31.7)) - 0.5) * 95.;
+float2 p = uv + warp;
+float cs = cos(0.31), sn = sin(0.31);
+float2 q = float2(cs * p.x - sn * p.y, sn * p.x + cs * p.y) / float2(122., 88.);
+float2 cell = floor(q);
+float2 f = frac(q);
+float2 edge = min(f, 1. - f) * float2(122., 88.);
+float r1 = n.H21(cell + 3.7), r2 = n.H21(cell * 1.7 + 9.2), r3 = n.H21(cell + 21.3);
+float3 field;
+if (r1 < 0.24) field = float3(0.118, 0.188, 0.058);
+else if (r1 < 0.46) field = float3(0.086, 0.156, 0.045);
+else if (r1 < 0.62) field = float3(0.168, 0.212, 0.066);
+else if (r1 < 0.77) field = float3(0.250, 0.236, 0.124);
+else if (r1 < 0.89) field = float3(0.284, 0.234, 0.100);
+else field = float3(0.120, 0.092, 0.058);
+field *= 0.82 + 0.38 * r3;
+float rowAngle = r2 * 6.2831853;
+float rows = sin(dot(uv, float2(cos(rowAngle), sin(rowAngle))) * 0.85);
+float arable = smoothstep(0.50, 0.64, r1) * (1. - smoothstep(0.86, 0.94, r1));
+field *= 1. + 0.06 * rows * lerp(0.3, 1., arable);
+field *= 0.84 + 0.34 * n.FBM(uv * 0.021 + r3 * 20.);
+field *= 0.92 + 0.16 * n.FBM(uv * 0.16);
+// Hedgerows along field boundaries with organic width and gate gaps.
+float hn = n.FBM(uv * 0.28 + 17.);
+float hd = min(edge.x, edge.y) + (hn - 0.5) * 3.4;
+float hedge = 1. - smoothstep(1.6, 4.0, hd);
+float gate = smoothstep(0.34, 0.6, n.VN(uv * 0.085 + cell * 3.1));
+hedge *= lerp(0.55, 1., gate);
+float3 hedgeCol = lerp(float3(0.022, 0.044, 0.016), float3(0.054, 0.084, 0.030), hn);
+field = lerp(field, hedgeCol, hedge);
+// Mown parkland turf inside the circuit and along the verge.
+float inv = n.FBM(uv * 0.013 + 4.1);
+float dry = smoothstep(0.52, 0.82, n.FBM(uv * 0.0085 + 21.3));
+float3 grass = Tint * (0.82 + 0.44 * inv);
+grass = lerp(grass, grass * float3(1.22, 1.06, 0.72), dry * 0.5);
+grass *= 1. + 0.03 * sin(dot(uv, float2(0.94, 0.34)) * 0.12);
+float blend = smoothstep(0.30, 0.72, turfMask);
+return lerp(field, grass, blend);
+""", 3, UV=uv, Tint=tint, Mask=uv1)
+output(shader(-430, -310, 'Turf, hedgerow and crop grain', """
+float grain = 0.68 + 0.44 * (Blade - 0.5) + 0.36 * (Pebble - 0.5) + 0.34 * (Tuft - 0.5) + 0.18 * (Patch - 0.5);
+return max(Land * grain, 0.);
+""", 3, Land=land, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'BASE_COLOR')
+output(shader(-410, 120, 'Turf and crop relief', """
+float nx = (Blade - 0.5) * 0.55 + (Pebble - 0.5) * 0.25 + (Patch - 0.5) * 0.10;
+float ny = (Tuft - 0.5) * 0.60 + (Blade - 0.5) * 0.20;
 return normalize(float3(nx, ny, 1.35));
-""", 3, Tint=tint, Ground=uv, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'NORMAL')
+""", 3, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'NORMAL')
 output(shader(-280, 440, 'Verge roughness', """
-float turf = 1. - smoothstep(.102,.146,Tint.b);
-return clamp(lerp(0.88, 0.95, turf) + (Pebble - 0.5) * 0.10 + (Blade - 0.5) * 0.08 * turf, 0.78, 0.99);
-""", 1, Tint=tint, Pebble=pebble, Blade=blade), 'ROUGHNESS')
+return clamp(0.93 + (Pebble - 0.5) * 0.07, 0.84, 0.99);
+""", 1, Pebble=pebble), 'ROUGHNESS')
 output(node('Constant', -280, 620, r=.12), 'SPECULAR')
 save()
 

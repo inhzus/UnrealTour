@@ -9,18 +9,23 @@ needed when regenerating them.
 Extract only `source/silverstone.glb` from the supplied archive into an
 empty directory outside this worktree. The supplied model is Blender's
 glTF export. The converter reads its JSON, mesh buffers and PNG data
-directly and checks the file digest before parsing. Install NumPy, SciPy
-and Pillow into a Python 3 environment. From the repository root run
+directly and checks the file digest before parsing. Install NumPy and
+SciPy into a Python 3 environment (Blender's bundled Python works for the
+venue converter and gives it a fast KD-tree). From the repository root run
 
 ```powershell
+# Survey and physics cross-sections -> Source/UnrealTour/Track/Silverstone.inl
 python Tools/Track/BuildSilverstone.py ..\_silverstone-src\silverstone.glb
+# Render venue -> Content/Silverstone/Venue.bin + Saved/SilverstoneImport
+& 'C:\Program Files\Blender Foundation\Blender 5.3\5.3\python\bin\python.exe' Tools/Track/BuildSilverstoneVenue.py ..\_silverstone-src\silverstone.glb
 .\Build.cmd
 $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 & $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportSilverstone.py"
+& $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/CreateTrackMaterials.py"
 .\Check.cmd -ExistingBuild
 ```
 
-Close this project's game and editor before importing. The converter
+Close this project's game and editor before importing. `BuildSilverstone.py`
 resamples asphalt cross-sections into the 2,946 rows of
 `Source/UnrealTour/Track/Silverstone.inl`. Each row holds XY, half-width
 and two approximate fence clearances in centimetres. The fitted loop
@@ -30,13 +35,33 @@ road mesh including the raised kerbs, six imported ground layers and the
 underlying field at −5 cm. The road and apron strips share subdivision
 points across survey rows to keep the collision triangles watertight.
 
-`Content/Silverstone/Venue.bin` holds 41 indexed layers and the positions
-of the tree belts. Z is relative to nearby terrain. Actual wall triangles
-provide collision including the pit openings. Leaving the main road
-invalidates the lap even when driving through the pits. Source textures
-stage in `Saved/SilverstoneImport` and import to `/Game/Track/Silverstone`.
-The running game uses the existing circuit, verge, glass, tree and rock
-materials alongside two new venue materials.
+`BuildSilverstoneVenue.py` writes `Content/Silverstone/Venue.bin` (format
+2025, 57 indexed layers) and stages the layer textures in
+`Saved/SilverstoneImport`. The first 41 layers are the original Silverstone
+2024 venue; 16 restored layers add marshals, flags, distance boards, rescue
+vehicles, broadcast cameras, paddock tents, race equipment and masked
+detail (source layers 7, 9, 10, 11, 12, 14, 15, 43, 45, 47, 48, 62-65 and
+69). Branded "OZ Modellino" banners (60, 61), source skid decals that
+z-fight the procedural road (4-6) and unused normal/aerial layers (53, 54,
+57) stay out. Z is relative to nearby terrain. Actual wall triangles
+provide collision including the pit openings; the collision set is still
+exactly the original six wall layers (0, 1, 2, 13, 31, 34) and six flat
+ground layers (32, 44, 52, 55, 56, 59) at their unchanged heights. None of
+the added layers collide. Leaving the main road invalidates the lap even
+when driving through the pits. Each layer stores a material style (0-13)
+that `CircuitVenue.cpp` maps to roughness, metallic, specular and emissive
+parameters on the shared `M_Venue` / `M_Wire` dynamic material instances.
+
+`CircuitScenery.cpp` builds the English lowland parkland terrain: a 2 m
+grid over the circuit and surrounding fields with mown parkland turf
+inside, a hedged field patchwork outside and gentle clay-ridge swells
+beyond 300 m from the centreline. Every vertex within 300 m of the
+centreline stays on the flat physics plane at −5 cm, so venue props and the
+drivable corridor are untouched; the tree belts follow the outer swells.
+`M_Verge` in `CreateTrackMaterials.py` paints turf, arable fields and
+hedgerows from world-space UVs and the per-vertex turf mask in UV1. Unreal
+custom material nodes cannot declare free functions; `M_Verge` and
+`M_Schist` use a local struct with member functions instead.
 
 ## Review the circuit
 

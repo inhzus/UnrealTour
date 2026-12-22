@@ -147,12 +147,15 @@ void ATourTrack::PostInitializeComponents()
     TArray<int32> GroundSections;
     if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
-    Countryside(LandscapeMesh,TreeSites,Verge,Groves);
+    Countryside(Course,LandscapeMesh,TreeSites,Verge,Groves);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);
     auto* Grass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Verge.M_Verge"));
     LandscapeMesh->SetMaterial(6,Grass ? Grass : Surface);
+    UE_LOG(LogTemp,Display,TEXT("TOUR terrain points=%d uv1=%d indices=%d sections=%d material=%s"),
+           Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
+           *GetNameSafe(LandscapeMesh->GetMaterial(6)));
     Trim.Publish(LandscapeMesh,false,1);
     Windows.Publish(LandscapeMesh,false,2);
     LandscapeMesh->SetMaterial(1,Surface);

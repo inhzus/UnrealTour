@@ -150,8 +150,92 @@ bool FTourSoundTest::RunTest(const FString&)
     Input.Master=0;
     TestTrue(TEXT("Mute fades to silence"),Render(100)<.00001);
     TestTrue(TEXT("Finite mix with six dB headroom"),bFinite && Peak<.50f);
+    TestTrue(TEXT("Smooth ceiling keeps extra headroom"),Peak<.48f);
     AddInfo(FString::Printf(TEXT("Stereo RMS idle %.4f, 350 %.4f, stress %.4f, roll %.4f, brake %.4f, skid %.4f, kerb %.4f, turf %.4f, loose %.4f, wind 110/300/350 %.4f/%.4f/%.4f, peak %.4f, mean %.3f ms/512 frames over %d blocks"),
         Idle,Top,Stress,Roll,Braking,Slide,Kerb,Turf,Loose,Breeze,Fast,MaxWind,Peak,Cost*1000./Blocks,Blocks));
+    TestTrue(TEXT("DSP stays within the 0.5 ms per 512 frame budget"),Cost*1000./Blocks<.5);
+
+    // Layered GT character checks on fresh voices: RPM brightness, stereo
+    // width, DC, overrun and the ignition-cut limiter.
+    struct FSteady
+    {
+        double Rms=0, High=0, Low=0, Mid=0, Side=0, Mean=0;
+        float Peak=0;
+        bool bFinite=true;
+    };
+    auto MeasureSteady=[](float Rpm, float Throttle, float Seconds)
+    {
+        TourSound::FVoice V(48000);
+        TourSound::FFrame F;
+        F.Engine=1; F.Wind=0; F.Tires=0; F.Gear=4;
+        F.Rpm=Rpm; F.SpeedKph=Rpm/8200.f*184.f; F.Throttle=Throttle; F.ForwardG=.85f;
+        TourSound::FBand High, Low;
+        High.Tune(48000,2600,0.9f);
+        Low.Tune(48000,260,1.2f);
+        float Buffer[512*2];
+        FSteady Out;
+        const int32 Blocks=FMath::Max(2,FMath::RoundToInt(Seconds*48000.f/512.f));
+        double SumSq=0, SumHigh=0, SumLow=0, SumMid=0, SumSide=0, Sum=0;
+        int32 Samples=0;
+        for (int32 Block=0; Block<Blocks; ++Block)
+        {
+            V.Render(F,Buffer,512);
+            const bool bCount=Block>=Blocks/2;
+            for (int32 I=0; I<512; ++I)
+            {
+                const float L=Buffer[I*2], R=Buffer[I*2+1];
+                Out.bFinite&=FMath::IsFinite(L)&&FMath::IsFinite(R);
+                Out.Peak=FMath::Max(Out.Peak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                const float Mid=.5f*(L+R), Side=.5f*(L-R);
+                const float H=High.Tick(Mid), Lo=Low.Tick(Mid);
+                if (bCount)
+                {
+                    SumSq+=double(L)*L+double(R)*R;
+                    SumHigh+=double(H)*H; SumLow+=double(Lo)*Lo;
+                    SumMid+=double(Mid)*Mid; SumSide+=double(Side)*Side;
+                    Sum+=L+R; ++Samples;
+                }
+            }
+        }
+        Out.Rms=FMath::Sqrt(SumSq/(2.*Samples));
+        Out.High=FMath::Sqrt(SumHigh/Samples);
+        Out.Low=FMath::Sqrt(SumLow/Samples);
+        Out.Mid=FMath::Sqrt(SumMid/Samples);
+        Out.Side=FMath::Sqrt(SumSide/Samples);
+        Out.Mean=Sum/(2.*Samples);
+        return Out;
+    };
+    const FSteady LowRpm=MeasureSteady(2000,1,1.6f);
+    const FSteady HighRpm=MeasureSteady(7800,1,1.6f);
+    const FSteady Coast=MeasureSteady(6500,0,1.6f);
+    TestTrue(TEXT("Full-load level builds toward redline"),HighRpm.Rms>LowRpm.Rms*1.4);
+    TestTrue(TEXT("High RPM is brighter than low RPM"),
+        HighRpm.High/FMath::Max(HighRpm.Low,1e-9)>LowRpm.High/FMath::Max(LowRpm.Low,1e-9)*1.15 &&
+        HighRpm.High>LowRpm.High*2.4);
+    TestTrue(TEXT("Engine has upper-mid and presence content at high RPM"),HighRpm.High>.004 && HighRpm.High/HighRpm.Mid>.04);
+    TestTrue(TEXT("Engine is stereo yet mono compatible"),HighRpm.Side>HighRpm.Mid*.06 && HighRpm.Side<HighRpm.Mid*.8);
+    TestTrue(TEXT("Layered mix has no DC offset"),FMath::Abs(HighRpm.Mean)<.002 && FMath::Abs(Coast.Mean)<.002);
+    TestTrue(TEXT("Overrun remains audible but lighter than full load"),Coast.Rms>.008 && Coast.Rms<HighRpm.Rms*.95);
+    TestTrue(TEXT("Steady layered voice stays finite under ceiling"),HighRpm.bFinite && HighRpm.Peak<.48f);
+
+    TourSound::FVoice LimitVoice(48000);
+    TourSound::FFrame LimitFrame;
+    LimitFrame.Engine=1; LimitFrame.Wind=0; LimitFrame.Tires=0; LimitFrame.Gear=6;
+    LimitFrame.Rpm=8200; LimitFrame.SpeedKph=310; LimitFrame.Throttle=1; LimitFrame.ForwardG=.85f;
+    float LimitMax=0, LimitPeak=0;
+    float LimitBuffer[512*2];
+    for (int32 Block=0; Block<30; ++Block)
+    {
+        LimitVoice.Render(LimitFrame,LimitBuffer,512);
+        LimitMax=FMath::Max(LimitMax,LimitVoice.GetLimiterCut());
+        for (float Value : LimitBuffer) LimitPeak=FMath::Max(LimitPeak,FMath::Abs(Value));
+    }
+    TestTrue(TEXT("Rev limiter pulses ignition cut and backfires"),LimitMax>.5f && LimitPeak<.48f);
+    AddInfo(FString::Printf(TEXT("Layered steady: 2k RMS %.4f high %.4f low %.4f ratio %.3f | 7.8k RMS %.4f high %.4f low %.4f ratio %.3f high/mid %.3f side/mid %.3f peak %.4f | coast RMS %.4f | limiter cut %.2f"),
+        LowRpm.Rms,LowRpm.High,LowRpm.Low,LowRpm.High/FMath::Max(LowRpm.Low,1e-9),
+        HighRpm.Rms,HighRpm.High,HighRpm.Low,HighRpm.High/FMath::Max(HighRpm.Low,1e-9),
+        HighRpm.High/FMath::Max(HighRpm.Mid,1e-9),HighRpm.Side/FMath::Max(HighRpm.Mid,1e-9),HighRpm.Peak,
+        Coast.Rms,LimitMax));
     return true;
 }
 #endif

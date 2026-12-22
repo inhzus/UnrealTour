@@ -129,7 +129,7 @@ if (Flake > 0.01)
     float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
     float ndv = saturate(dot(normalize(N), normalize(V)));
     float sparkle = pow(h1, 16.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.5 * h2);
-    colorMul += Flake * sparkle * 0.09;
+    colorMul += Flake * sparkle * 0.11;
     roughDelta -= Flake * sparkle * 0.012;
 
     // Ultra-subtle ~1.8 cm clearcoat micro-orange-peel ripple (keeps sky reflections glassy)
@@ -143,7 +143,7 @@ if (Flake > 0.01)
 // 2. Triplanar 2x2 twill woven carbon fiber (~0.60 cm per tow, 2.4 cm repeat)
 if (Carbon > 0.01)
 {
-    float scale = 1.65;
+    float scale = 1.90;
     float2 uv = (an.z > an.x && an.z > an.y) ? uvXY : ((an.y > an.x) ? uvXZ : uvYZ);
     // Rotate 30 deg for authentic motorsport diagonal twill weave
     float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * scale;
@@ -160,13 +160,13 @@ if (Carbon > 0.01)
     // Alternating anisotropic glint between warp & weft tows
     float ndv = saturate(dot(normalize(N), normalize(V)));
     float glint = lerp(0.55, 1.75, isWarp) * (0.70 + 0.50 * ndv);
-    float cMul = lerp(0.32, 1.85, weaveVal) * lerp(0.82, 1.25, saturate(glint * 0.65));
+    float cMul = lerp(0.26, 2.00, weaveVal) * lerp(0.84, 1.16, saturate(glint * 0.65));
     colorMul = lerp(colorMul, cMul, Carbon);
     // Crisp subtle twill bump normal so sunlight plays across alternating fiber bands
-    float slope = (uAcross - 0.5) * 0.26;
+    float slope = (uAcross - 0.5) * 0.32;
     nx += Carbon * (isWarp > 0.5 ? slope : -slope * 0.35);
     ny += Carbon * (isWarp > 0.5 ? -slope * 0.35 : slope);
-    roughDelta += Carbon * lerp(0.10, -0.07, towCrown);
+    roughDelta += Carbon * lerp(0.10, -0.06, towCrown);
 }
 
 // 3. Brushed CNC / brake-rotor / exhaust metallic sheen (modulated by wheel SpinSpeed)
@@ -210,8 +210,8 @@ base_color = custom(
 float ndv = saturate(dot(normalize(N), normalize(V)));
 float grazing = pow(1.0 - ndv, 2.2);
 // Deepen shadow/grazing metallic flop & warm up direct highlight rolloff on lacquered paint
-float flop = Coat * saturate(Metal * 1.65) * 0.54;
-float3 deepTone = Paint * Paint * 0.72 + Paint * 0.28;
+float flop = Coat * saturate(Metal * 1.65) * 0.44;
+float3 deepTone = Paint * Paint * 0.50 + Paint * 0.50;
 float3 flopped = lerp(Paint * (1.0 + 0.08 * Coat * ndv), deepTone * (1.0 - flop * 0.65), grazing * Coat);
 return saturate(flopped * Detail.x);
 """,

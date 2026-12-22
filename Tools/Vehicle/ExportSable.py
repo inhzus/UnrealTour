@@ -18,7 +18,7 @@ FINISHES = {
     'Paint': 0, 'Carbon': 1, 'Inlet': 2, 'Glass': 3, 'Ivory': 4, 'Alloy': 5,
     'Rubber': 6, 'Red': 7, 'WhiteLED': 8, 'Bronze': 9, 'Decal': 10, 'Smoked': 11,
     'TailLens': 12, 'Gunmetal': 13, 'Flame': 14, 'Mesh': 15, 'Caliper': 16,
-    'TailBrake': 17,
+    'TailBrake': 17, 'Ceramic': 18, 'Stripe': 19,
 }
 FINISH_NAMES = {v: k for k, v in FINISHES.items()}
 

@@ -17,14 +17,14 @@ const V Up(0,0,1), X(1,0,0), Y(0,1,0);
 enum EFinish
 {
 	Paint, Carbon, Inlet, Glass, Ivory, Alloy, Rubber, Red, WhiteLED, Bronze,
-	Decal, Smoked, TailLens, Gunmetal, Flame, Mesh, Caliper, TailBrake, NumFinishes
+	Decal, Smoked, TailLens, Gunmetal, Flame, Mesh, Caliper, TailBrake, Ceramic, Stripe, NumFinishes
 };
 
 static const TCHAR* FinishNames[] = {
 	TEXT("Paint"), TEXT("Carbon"), TEXT("Inlet"), TEXT("Glass"), TEXT("Ivory"),
 	TEXT("Alloy"), TEXT("Rubber"), TEXT("Red"), TEXT("WhiteLED"), TEXT("Bronze"),
 	TEXT("Decal"), TEXT("Smoked"), TEXT("TailLens"), TEXT("Gunmetal"), TEXT("Flame"),
-	TEXT("Mesh"), TEXT("Caliper"), TEXT("TailBrake")
+	TEXT("Mesh"), TEXT("Caliper"), TEXT("TailBrake"), TEXT("Ceramic"), TEXT("Stripe")
 };
 static_assert(UE_ARRAY_COUNT(FinishNames)==NumFinishes);
 
@@ -36,24 +36,26 @@ struct FFinish
 };
 const FFinish Finishes[] = {
 	// Color                     Metal  Rough  Glow   Coat   CoatR  Flake  Carb   Brush  Rubb
-	{{1.f,.59f,.008f},           .42f,  .16f,  0.f,   1.0f,  .016f, .55f,  0.f,   0.f,   0.f},   // Paint: SU7 Ultra yellow
-	{{.020f,.023f,.028f},        .28f,  .24f,  0.f,   .72f,  .075f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: clear-coated 2x2 twill weave
+	{{1.f,.44f,.003f},           .36f,  .16f,  0.f,   1.0f,  .016f, .62f,  0.f,   0.f,   0.f},   // Paint: vivid SU7 Ultra Lightning Yellow
+	{{.014f,.016f,.020f},        .16f,  .31f,  0.f,   .55f,  .060f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: satin clear-coated 2x2 twill weave
 	{{.002f,.0025f,.003f},       0.f,   .88f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Inlet: deep matte cavity & shutlines
 	{{.028f,.054f,.084f,.96f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
 	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
-	{{.68f,.72f,.76f},           .94f,  .18f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
-	{{.022f,.023f,.025f},        0.f,   .76f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber
+	{{.70f,.73f,.77f},           .94f,  .17f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
+	{{.020f,.021f,.023f},        0.f,   .72f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber
 	{{1.f,.015f,.004f},          .05f,  .14f,  2.4f,  .45f,  .04f,  0.f,   0.f,   0.f,   0.f},   // Red: LED running light blades
 	{{.82f,.93f,1.f},            .05f,  .12f,  8.5f,  .30f,  .04f,  0.f,   0.f,   0.f,   0.f},   // WhiteLED: headlamp DRL & projectors
 	{{.55f,.36f,.16f},           .84f,  .24f,  0.f,   .35f,  .05f,  0.f,   0.f,   .70f,  0.f},   // Bronze: forged bronze hardware
 	{{.008f,.023f,.041f},        .52f,  .24f,  0.f,   .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Decal: deep gloss racing blue
-	{{.007f,.008f,.011f},        .08f,  .12f,  0.f,   .82f,  .035f, 0.f,   0.f,   0.f,   0.f},   // Smoked: piano-black trim & weatherstrip
-	{{.32f,.005f,.008f},         .35f,  .15f,  .22f,  .65f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailLens: deep ruby inner reflector
-	{{.12f,.135f,.16f},          .86f,  .26f,  0.f,   .25f,  .06f,  0.f,   0.f,   .65f,  0.f},   // Gunmetal: satin forged titanium/gunmetal
+	{{.006f,.007f,.010f},        .08f,  .11f,  0.f,   .82f,  .035f, 0.f,   0.f,   0.f,   0.f},   // Smoked: piano-black trim & weatherstrip
+	{{.36f,.004f,.008f},         .35f,  .13f,  .30f, .70f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailLens: deep ruby inner reflector
+	{{.045f,.050f,.060f},        .90f,  .27f,  0.f,   .25f,  .06f,  0.f,   0.f,   .65f,  0.f},   // Gunmetal: dark satin forged wheel metal
 	{{1.f,.32f,.01f},            .14f,  .22f,  .65f,  .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Flame: motorsport amber side marker
 	{{.030f,.036f,.042f},        .60f,  .42f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Mesh: dark metallic grille mesh
-	{{.98f,.28f,.012f},          .42f,  .22f,  .05f,  .70f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Caliper: anodized motorsport gold-orange
-	{{1.f,.018f,.003f},          .05f,  .14f,  0.0f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f}    // TailBrake: vivid 3D brake-light chambers
+	{{1.f,.47f,.016f},           .30f,  .23f,  0.f,  .60f,  .05f,  0.f,   0.f,   .25f,  0.f},   // Caliper: yellow Akebono-style painted caliper
+	{{1.f,.018f,.003f},          .05f,  .14f,  0.0f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailBrake: vivid 3D brake-light chambers
+	{{.095f,.102f,.115f},        .64f,  .36f,  0.f,   .08f,  .14f,  0.f,   0.f,   .58f,  0.f},   // Ceramic: carbon-ceramic brake rotor friction face
+	{{.125f,.130f,.140f},        .28f,  .33f,  0.f,  .55f,  .09f,  0.f,   0.f,   0.f,   0.f}    // Stripe: satin anthracite Classic livery
 };
 static_assert(UE_ARRAY_COUNT(Finishes)==NumFinishes);
 
@@ -1686,8 +1688,8 @@ bool FTourCarGeometryTest::RunTest(const FString& Parameters)
 		const FBox Box = SM->GetBoundingBox();
 		if (*Part == 'S')
 		{
-			TestTrue(TEXT("SU7 shell dimensions"), FMath::IsNearlyEqual(Box.GetSize().X,498.,2.) &&
-				FMath::IsNearlyEqual(Box.Max.Z+50.,144.,1.));
+			TestTrue(TEXT("SU7 Ultra shell dimensions"), FMath::IsNearlyEqual(Box.GetSize().X,511.2,2.5) &&
+				FMath::IsNearlyEqual(Box.Max.Z+50.,146.7,1.5));
 			for (int32 Slot : {Paint,Carbon,Glass,WhiteLED,Red,TailBrake,TailLens})
 				TestTrue(FinishNames[Slot], SM->GetMaterialIndex(FName(FinishNames[Slot])) != INDEX_NONE);
 		}

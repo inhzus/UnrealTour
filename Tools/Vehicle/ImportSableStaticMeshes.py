@@ -69,8 +69,9 @@ for name in ASSETS:
     )
 
     if name == "SM_Sable_Shell":
-        assert bb.min.x < -200.0 and bb.max.x > 200.0, f"Shell X bounds wrong: {bb.min}..{bb.max}"
-        assert bb.min.z < -35.0 and abs(bb.max.z - 94.0) < 1.0, f"Shell Z bounds wrong: {bb.min}..{bb.max}"
+        # SU7 Ultra stance: 5.11 m long (splitter to diffuser), 1.467 m tall.
+        assert bb.min.x < -240.0 and bb.max.x > 255.0, f"Shell X bounds wrong: {bb.min}..{bb.max}"
+        assert bb.min.z < -35.0 and abs(bb.max.z - 96.7) < 1.5, f"Shell Z bounds wrong: {bb.min}..{bb.max}"
     elif name == "SM_Sable_WheelL":
         assert abs(bb.max.z - 36.0) < 0.35 and abs(bb.min.z + 36.0) < 0.35, f"WheelL radius wrong: {bb.min}..{bb.max}"
     elif name == "SM_Sable_WheelR":

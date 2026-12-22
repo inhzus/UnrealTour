@@ -6,9 +6,9 @@ Neither ZIP included a readme or license. The Sketchfab listing matches the supp
 
 ## Changes
 
-The source is the SU7 Max. Its 84 OBJ groups use 24 materials with 13 diffuse PNGs and one normal and specular map each. The conversion preserves the body panels, lights, glazing, wheels, rotors and cabin silhouettes. It simplifies hidden interior geometry, samples the rim and lamp atlases into material slots and replaces the remaining low-resolution maps with the project shaders. The fixed carbon wing, calipers, yellow finish, twin stripes, show plate and revised badging are additions inspired by [production Ultra photos](https://www.carwow.co.uk/news/9741/xiaomi-su7-ultra-review-mat-watson). The bumpers and wheels retain their Max designs.
+The source is the SU7 Max. Its 84 OBJ groups use 24 materials with 13 diffuse PNGs and one normal and specular map each. The conversion preserves the body panels, lights, glazing, wheels, rotors and cabin silhouettes. It simplifies hidden interior geometry, samples the rim and lamp atlases into material slots and replaces the remaining low-resolution maps with the project shaders. `RefineSU7Ultra.py` then upgrades the prepared conversion toward the production Ultra: it lifts/widens/lengthens the body to the official 5115 × 1970 × 1465 mm stance (wheelbase unchanged at 3000 mm), rebuilds the fixed carbon rear wing (forward-facing rounded leading edge, raised trailing edge, painted swept endplates with carbon tip caps, twin triangular struts mounted at mid-chord on deck plinths), and adds the Classic tapered side livery with "Ultra" script, dual-duct hood vents with gold MI badge, carbon mirror caps, carbon-ceramic drilled rotors, yellow Akebono-style calipers, yellow rim pinstripes, slimmer side-skirt trim, front splitter and rear diffuser. The bumpers and wheels retain their Max designs. Reference dimensions, links and crops are in `Docs/SU7Ultra/References.md`.
 
-The car faces +X. The body measures approximately 4.98 m long, 1.96 m wide (2.23 m with mirrors) and 1.44 m high from the road. The chassis origin sits 50 cm above the ground. Wheel centers in UE centimeters are at X +155 and −145, Y ±85 and Z −14. The tires have a 36 cm rolling radius. The four wheel and four caliper components share left and right assets. Each caliper steers without spinning. Glass, lights and body are separate Blender meshes batched into the shell by finish. Runtime material assignment depends on slot names.
+The car faces +X. After refinement the body measures 5.112 m long (splitter to diffuser), 1.970 m wide (2.24 m with mirrors) and 1.467 m high from the road. The chassis origin sits 50 cm above the ground. Wheel centers in UE centimeters are at X +155 and −145, Y ±85 and Z −14. The tires have a 36 cm rolling radius. The four wheel and four caliper components share left and right assets. Each caliper steers without spinning. Glass, lights and body are separate Blender meshes batched into the shell by finish. Runtime material assignment depends on slot names. `TorCarBody.cpp` now knows 20 finishes, adding `Ceramic` (brake rotors) and `Stripe` (Classic livery).
 
 ## Ground contact checks
 
@@ -60,3 +60,33 @@ $obj = 'C:\path\to\extracted\2024 Xiaomi SU7.obj'
 ~~~
 
 Check each exit code before continuing. The generated editable scene, binary and FBXs live under `Saved`. The import updates `Content/Vehicle/SM_Sable_*` and the `Sable` fallback. The older `SableRefined.blend` and its profile tools describe the previous vehicle and use different pivots.
+
+### Ultra refinement pass (from the prepared scene)
+
+`Saved/baseline_SU7.blend` is the prepared pre-refine scene (copy it from
+`Saved/SU7.blend` after `PrepareSU7.py` and before running the refine script).
+`RefineSU7Ultra.py` is not idempotent (it warps the body once), so always start
+from the prepared scene, not from an already refined `Saved/SU7.blend`:
+
+~~~powershell
+$bl = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+& $bl -b Saved\baseline_SU7.blend --factory-startup --disable-autoexec --python-exit-code 1 -P Tools\Vehicle\RefineSU7Ultra.py -P Tools\Vehicle\ExportSable.py
+.\Build.cmd
+& $ue "$PWD\UnrealTour.uproject" -run=pythonscript "-script=$PWD\Tools\Vehicle\ImportSableStaticMeshes.py" -nullrhi -nosound -unattended -nosplash -nop4
+& $ue "$PWD\UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -ImportSable '-ExecCmds=Automation RunTests UnrealTour.Vehicle.Geometry;Quit' '-TestExit=Automation Test Queue Empty'
+.\Check.cmd -ExistingBuild
+~~~
+
+The coachwork material is rebuilt separately with `CreateCoachwork.py`
+(`UnrealEditor-Cmd.exe UnrealTour.uproject -run=pythonscript -script=Tools/Vehicle/CreateCoachwork.py -nullrhi -nosound -unattended -nosplash -nop4`).
+Studio renders, in-game TourPhoto captures and comparison sheets:
+
+~~~powershell
+& $bl -b Saved\SU7.blend --factory-startup --disable-autoexec --python-exit-code 1 -P Tools\Vehicle\RenderSU7.py -- --outdir Saved/SU7Ultra/final_after --prefix after --views all --resx 1600 --resy 900 --samples 96
+& $ue "$PWD\UnrealTour.uproject" -game -RenderOffscreen -windowed -ResX=1600 -ResY=900 -ForceRes -unattended -nosound -nosplash -nop4 -NoLiveCoding -TourPhoto -TourSide -TourDetails -TourReference -Sample=38 -benchmark -UseFixedTimeStep -FPS=60 -ExecCmds="Scalability 3" -abslog="$PWD\Saved\Logs\Photo.log"
+.\Tools\Vehicle\MakeComparisonSheets.ps1
+~~~
+
+Deliverable renders, in-game screenshots, reference crops and comparison
+sheets are under `Docs/SU7Ultra/`; raw outputs and logs stay in
+`Saved/SU7Ultra/`. See `Docs/SU7Ultra/VehicleUpgrade.md` for measurements.

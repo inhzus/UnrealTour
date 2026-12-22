@@ -19,6 +19,30 @@ The original archive and reference photographs are excluded from the repository.
 The timing split locations follow the [FIA Silverstone circuit map](https://www.fia.com/system/files/decision-document/2025_silverstone_event_-_circuit_map_-_silverstone_2025_0.pdf).
 No endorsement by the model author, circuit or racing series is implied.
 
+## English parkland trees
+
+Three trees downloaded through Sketchfab's downloadable-model API are placed
+as Nanite instanced trees around the circuit. All are licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/);
+the original downloads and `ATTRIBUTION.txt`/`ATTRIBUTION.json` records stay in
+the git-ignored `Saved/Sketchfab/` tree and small attribution copies are kept in
+`Docs/TrackUpgrade/sketchfab/`.
+
+- [Beech tree](https://sketchfab.com/3d-models/beech-tree-0983d8933531491f9be71c669e8a907b)
+  by [evolveduk](https://sketchfab.com/evolveduk) — CC Attribution 4.0.
+- [Realistic Tree Pack — Oak, Birch, Pine & Willow](https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c)
+  by [sattorov-murodjon](https://sketchfab.com/sattorov-murodjon) — CC Attribution 4.0
+  (the spreading English oak from the pack is used).
+- [Oak tree](https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b)
+  by [massive-graphisme (@greg-l)](https://sketchfab.com/greg-l) — CC Attribution 4.0.
+
+`Tools/Track/BuildParklandTrees.py` joins each model into a two-slot mesh
+(bark/leaves), re-centres it on the trunk base, scales it to 10 m tall and
+resizes textures to at most 1024 px. `Tools/Track/ImportParklandTrees.py`
+rebuilds the masked leaf/bark materials and imports the Nanite static meshes.
+The original geometry and textures were modified for scale, atlas size and
+material response; no endorsement by the authors is implied.
+
 ## Xiaomi SU7
 
 The inferred source is [Xiaomi SU7](https://sketchfab.com/3d-models/xiaomi-su7-ca2cda599f5341068c992c9f44551bf9)

@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Oak tree
+Author:         massive-graphisme (@greg-l)
+Author profile: https://sketchfab.com/greg-l
+Model URL:      https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b
+Model UID:      3dc59560f2d24345bdbe65c44636453b
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:13:50Z (UTC) from Sketchfab
+Format:         gltf (archive 12.3 MiB)
+Model file:     scene.gltf
+Package:        8 file(s), 12.7 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-13.83.0
+  meshes:       2  triangles: 7,112  vertices: 4,990
+  materials:    2  textures: 5  images: 5
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Oak tree" by massive-graphisme (@greg-l) (https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Oak tree](https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b) by [massive-graphisme (@greg-l)](https://sketchfab.com/greg-l) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

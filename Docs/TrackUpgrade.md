@@ -48,7 +48,31 @@ was changed.
    `M_Verge` now paints turf, arable/ploughed/pasture fields, crop rows and dark
    hedgerows from world-space UVs and a per-vertex turf mask in UV1, with relief and
    roughness driven by the existing noise textures.
-5. **Fixes made during continuation verification**
+5. **English parkland trees from Sketchfab** (`Tools/Track/BuildParklandTrees.py`,
+   `Tools/Track/ImportParklandTrees.py`, `Source/UnrealTour/Track/CircuitScenery.cpp`,
+   `Content/Track/SM_EnglishBeech.uasset`, `SM_EnglishOak.uasset`, `SM_OldOak.uasset`
+   and their texture/material/material-instance assets). The old low-poly
+   "Valley Maple" roadside tree instances are replaced with three CC-BY English
+   broadleaves processed from Sketchfab downloads through the `orca/sketchfab-tools`
+   tooling (see [CREDITS.md](../CREDITS.md); source packages stay in the git-ignored
+   `Saved/Sketchfab/<uid>/`, attribution copies in `Docs/TrackUpgrade/sketchfab/`):
+   - `SM_EnglishBeech` — "Beech tree" by evolveduk, 6,017 tris, masked leaf atlas
+     with normal maps.
+   - `SM_EnglishOak` — spreading oak from "Realistic Tree Pack — Oak, Birch, Pine &
+     Willow" by sattorov-murodjon, 96,469 tris (limited to ~10% of tree sites as a
+     dense hero oak).
+   - `SM_OldOak` — "Oak tree" by massive-graphisme (@greg-l), 7,112 tris.
+   `BuildParklandTrees.py` runs headless Blender, joins each model into Bark+Leaves
+   slots, re-centres it on the trunk base, normalises it to 10 m tall so the existing
+   `Height/1000` instance scaling still yields 6.1-15.4 m trees, and stores textures
+   (≤1024 px, leaf alpha preserved). `ImportParklandTrees.py` creates the `M_ParklandBark`,
+   `M_ParklandBarkFlat`, `M_ParklandLeaf` (masked, two-sided, soft emissive lift) and
+   `M_ParklandLeafFlat` materials plus per-tree material instances and imports the
+   three Nanite static meshes with collision disabled. `CircuitScenery.cpp` now
+   instances 395 beech, 66 English oak, 314 old oak, 56 alpine fir and 4,155 shrubs
+   (831 3D trees and 4,155 shrubs; ~11.0M Nanite triangles of tree geometry at full
+   detail). Tree sites and the distant canopy-card belts are unchanged.
+6. **Fixes made during continuation verification**
    - `M_Verge` custom node failed to compile (HLSL does not allow free function
      definitions inside a material Custom node); rewritten as a local struct with
      member functions like `M_Schist`.
@@ -58,6 +82,9 @@ was changed.
    - `BuildSilverstone.py` no longer overwrites `Venue.bin` with the old 41-layer
      2024 format; it now only regenerates the physics survey `Silverstone.inl` and
      points to `BuildSilverstoneVenue.py`.
+   - `ImportParklandTrees.py` initially left `WorldGridMaterial` on the imported tree
+     slots because `static_materials` is a copy; it now uses `mesh.set_material()`
+     and verifies the saved slot materials.
 
 No road width, centreline, kerb or drivable surface height was changed. Collision
 layers are still exactly the original six wall layers (0, 1, 2, 13, 31, 34; 161,686
@@ -124,9 +151,9 @@ layout mismatch was found; no layout correction was needed or made.
 Source PNGs (1600×900, Scalability 3, offscreen):
 
 - Before (main `ddd9fe8`): `Saved/Analysis/Baseline/base_0.png` … `base_4.png`
-- After (branch): `Saved/Analysis/v6/shot_0.png` … `shot_4.png`
+- After (branch): `Saved/Analysis/v8/shot_0.png` … `shot_4.png`
 - In-game rendered lap (AutoDrive, 173 km/h benchmark driver, 8 stations):
-  `Saved/AutoDrive/TrackUpgradeLap/station-0025m.png` … `station-5840m.png`
+  `Saved/AutoDrive/TrackUpgradeTrees/station-0025m.png` … `station-5840m.png`
 
 Committed copies (JPEG q88, 1600×900) in `Docs/TrackUpgrade/`:
 
@@ -142,8 +169,9 @@ Committed copies (JPEG q88, 1600×900) in `Docs/TrackUpgrade/`:
 Visual result: the infinite-looking airfield crop grid is replaced by hedged English
 field patchwork and rolling horizon, turf is brighter and more natural, and the
 trackside gains flags, rescue/service vehicles, cranes, marshals, cameras, distance
-boards and tents while the road, kerbs, run-offs, Wing, pit building, gantry,
-grandstands, bridges and catch fencing keep their surveyed placement.
+boards, tents and textured English beech/oak trees replacing the low-poly alpine
+maples, while the road, kerbs, run-offs, Wing, pit building, gantry, grandstands,
+bridges and catch fencing keep their surveyed placement.
 
 ## Validation (all run on 2026-12-22 local time, built from this branch)
 
@@ -167,11 +195,12 @@ grandstands, bridges and catch fencing keep their surveyed placement.
   ≤ 0.244 cm, 0 skipped cases; contact cost p99 40.099 µs (limit 750 µs); wheel drop
   check passed. Wheels CSV in `Saved/GroundTrackUpgrade/wheels.csv`.
 - **Rendered in-game lap**: `Tools/AutoDrive.ps1 -ExistingBuild -Laps 1 -Hz 60
-  -Shots 25,300,1800,2900,3720,4875,5510,5840 -Output Saved\AutoDrive\TrackUpgradeLap`
+  -Shots 25,300,1800,2900,3720,4875,5510,5840 -Output Saved\AutoDrive\TrackUpgradeTrees`
   → `passed`, exit 0, lap 226.405 s (173 km/h benchmark driver), 0 hits / 0 contact
-  loss / 0 recoveries, 8 screenshots. 13,584 frames: mean 11.023 ms (90.72 FPS),
-  p50 9.179 ms, p99 24.074 ms, max 896.7 ms (first-use hitch/shader warm-up; includes
-  screenshot capture).
+  loss / 0 recoveries, 8 screenshots. 13,584 frames: mean 9.169 ms (109.06 FPS),
+  p50 8.977 ms, p99 11.218 ms, max 543.2 ms (first-use hitch/shader warm-up; includes
+  screenshot capture). The earlier terrain-only build measured 90.72 FPS in a noisier
+  window (`Saved/AutoDrive/TrackUpgradeLap`).
 - **Clean rendered throughput reference run** (`-TourAI -TourAILaps=1
   -UseFixedTimeStep -FPS=60 -FixedSeed -NOINI -DeterministicAudio`, 1600×900,
   `Scalability 3`, no screenshots): `TOUR AI PASS laps=1`, lap 157.221 s; 9,433
@@ -186,17 +215,24 @@ grandstands, bridges and catch fencing keep their surveyed placement.
   in scale (261,707 triangles vs 261,705 baseline, 17,410 cells, 25,052,168 bytes;
   the 2-triangle delta is two sliver faces crossing the 1e-8 area filter, the six
   ground layers themselves have identical triangle counts).
+  Parkland trees add 3 Nanite static meshes (6,017 / 96,469 / 7,112 triangles), 9
+  textures (≤1024 px), 4 base materials and 6 material instances; 775 new tree
+  instances replace 853 old maple instances (~11.0M Nanite source triangles,
+  51.6k triangles per site averaged over the 16% of tree sites that are 3D).
 
 ## Merge guidance
 
 - Source files touched: `Source/UnrealTour/Track/CircuitScenery.cpp`,
   `CircuitScenery.h`, `CircuitVenue.cpp`, `TourTrack.cpp`;
   `Tools/Track/CreateTrackMaterials.py`, `ImportSilverstone.py`,
-  `BuildSilverstone.py`, new `BuildSilverstoneVenue.py`, `Tools/Track/README.md`.
+  `BuildSilverstone.py`, new `BuildSilverstoneVenue.py`, `BuildParklandTrees.py`,
+  `ImportParklandTrees.py`, `Tools/Track/README.md`, `CREDITS.md`.
 - Content (Git LFS): `Content/Silverstone/Venue.bin`,
   `Content/Track/Silverstone/M_Venue.uasset`, `M_Wire.uasset`, the 57 `T_SS_*.uasset`
-  (41 modified + 16 new) and `Content/Track/M_Verge.uasset` plus the other
-  `M_*.uasset` regenerated by `CreateTrackMaterials.py`.
+  (41 modified + 16 new), `Content/Track/M_Verge.uasset` plus the other `M_*.uasset`
+  regenerated by `CreateTrackMaterials.py`, and the new tree assets
+  (`SM_EnglishBeech`, `SM_EnglishOak`, `SM_OldOak`, `T_EnglishBeech_*`,
+  `T_EnglishOak_*`, `T_OldOak_*`, `M_ParklandBark*`, `M_ParklandLeaf*`, `MI_*`).
 - Likely conflicts: only other workers editing the same track files. The
   reflections/visual worker owns `Source/UnrealTour/Rendering/**` and surface
   materials; `M_Circuit`/`M_Verge` live in `Content/Track/` and may be regenerated by
@@ -205,14 +241,20 @@ grandstands, bridges and catch fencing keep their surveyed placement.
   route planning, not these files. No reflection, lighting, vehicle, sound, input or
   AI logic was edited.
 - Run the rebuild chain in `Tools/Track/README.md` (BuildSilverstoneVenue.py →
-  ImportSilverstone.py → CreateTrackMaterials.py) if content is regenerated; the
-  committed `.uasset`/`.bin` files are already consistent on this branch.
+  ImportSilverstone.py → CreateTrackMaterials.py → BuildParklandTrees.py →
+  ImportParklandTrees.py) if content is regenerated; the committed `.uasset`/`.bin`
+  files are already consistent on this branch. The Sketchfab source packages are
+  not committed; re-download them by UID as listed in `Tools/Track/README.md`.
 
 ## Remaining limitations
 
 - The environment remains the supplied Silverstone 2024 model plus procedural parkland;
   it is not a photoreal scan. Grandstand crowds and far terrain fields are stylised,
   and the new terrain is single 65.6k-triangle procedural mesh (no Nanite/LODs).
+- Distant tree belts remain crossed alpha cards (`M_Grove`); only the ~24% of tree
+  sites that use 3D instances were upgraded. The spreading `SM_EnglishOak` is 96k
+  triangles and is capped at ~10% of 3D sites; a clean 4K Ultra benchmark should
+  confirm its cost on lower-end GPUs.
 - Weather/lighting was not changed (owned by the visual worker); only material
   response parameters per venue layer and the `M_Verge` terrain material were added.
 - FPS benchmark was contaminated by concurrent workers; a clean isolated 4K/Ultra

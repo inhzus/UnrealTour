@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Realistic Tree Pack — Oak, Birch, Pine & Willow
+Author:         sattorov-murodjon (@sattorov-murodjon)
+Author profile: https://sketchfab.com/sattorov-murodjon
+Model URL:      https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c
+Model UID:      57b29f264f6b49fa8e15f59d56986d7c
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:14:10Z (UTC) from Sketchfab
+Format:         gltf (archive 3.9 MiB)
+Model file:     scene.gltf
+Package:        7 file(s), 9.7 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-0.28.0
+  meshes:       4  triangles: 96,469  vertices: 158,820
+  materials:    2  textures: 4  images: 4
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Realistic Tree Pack — Oak, Birch, Pine & Willow" by sattorov-murodjon (https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Realistic Tree Pack — Oak, Birch, Pine & Willow](https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c) by [sattorov-murodjon](https://sketchfab.com/sattorov-murodjon) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

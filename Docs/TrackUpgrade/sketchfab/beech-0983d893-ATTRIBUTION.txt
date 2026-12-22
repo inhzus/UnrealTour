@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Beech tree
+Author:         evolveduk (@evolveduk)
+Author profile: https://sketchfab.com/evolveduk
+Model URL:      https://sketchfab.com/3d-models/beech-tree-0983d8933531491f9be71c669e8a907b
+Model UID:      0983d8933531491f9be71c669e8a907b
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:13:29Z (UTC) from Sketchfab
+Format:         gltf (archive 7.0 MiB)
+Model file:     scene.gltf
+Package:        9 file(s), 7.1 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-13.39.0
+  meshes:       2  triangles: 6,017  vertices: 8,726
+  materials:    2  textures: 6  images: 6
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Beech tree" by evolveduk (https://sketchfab.com/3d-models/beech-tree-0983d8933531491f9be71c669e8a907b) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Beech tree](https://sketchfab.com/3d-models/beech-tree-0983d8933531491f9be71c669e8a907b) by [evolveduk](https://sketchfab.com/evolveduk) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

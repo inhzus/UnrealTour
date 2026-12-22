@@ -1,0 +1,100 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "3dc59560f2d24345bdbe65c44636453b",
+  "title": "Oak tree",
+  "author": {
+    "username": "greg-l",
+    "display_name": "massive-graphisme",
+    "profile_url": "https://sketchfab.com/greg-l"
+  },
+  "model_url": "https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-22T14:13:50Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/3dc59560f2d24345bdbe65c44636453b",
+  "download_format": "gltf",
+  "archive_bytes": 12927462,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-13.83.0",
+      "gltf_version": "2.0",
+      "meshes": 2,
+      "nodes": 5,
+      "materials": 2,
+      "textures": 5,
+      "images": 5,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 7112,
+      "vertices": 4990,
+      "extensions_used": [
+        "KHR_materials_pbrSpecularGlossiness"
+      ],
+      "extensions_required": [
+        "KHR_materials_pbrSpecularGlossiness"
+      ]
+    },
+    "warnings": [
+      "Requires glTF extensions: KHR_materials_pbrSpecularGlossiness (verify Blender/Unreal support)."
+    ]
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 688
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 245024
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 6720
+      },
+      {
+        "path": "textures/bark_diffuse.jpeg",
+        "bytes": 620695
+      },
+      {
+        "path": "textures/bark_specularGlossiness.png",
+        "bytes": 4661001
+      },
+      {
+        "path": "textures/branches_projection_diffuse.png",
+        "bytes": 6108368
+      },
+      {
+        "path": "textures/branches_projection_emissive.jpeg",
+        "bytes": 907953
+      },
+      {
+        "path": "textures/branches_projection_specularGlossiness.png",
+        "bytes": 765700
+      }
+    ],
+    "total_bytes": 13316149,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Oak tree\" by massive-graphisme (@greg-l) (https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Oak tree](https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b) by [massive-graphisme (@greg-l)](https://sketchfab.com/greg-l) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

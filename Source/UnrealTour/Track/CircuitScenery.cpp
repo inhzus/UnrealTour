@@ -10,17 +10,23 @@ namespace
 const FVector Vertical(0,0,1);
 struct FRoadside
 {
-    TArray<FTransform> Firs, Maples, Shrubs, Ledges, Folds;
+    TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Shrubs, Ledges, Folds;
     FRandomStream Variation{8349};
 
-    void Plant(const FVector& Root, double Height, bool Pine)
+    // Species: 0 beech, 1 English oak (young spreading crown), 2 old oak.
+    void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0)
     {
         const bool Bush=Height<350.;
         const double Scale=Height/1000.;
         const double Width=Scale*Variation.FRandRange(.78,1.17);
         const FRotator Rotation(0,Variation.FRandRange(-180.,180.),0);
-        auto& Instances=Bush ? Shrubs : Pine ? Firs : Maples;
-        Instances.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+        if (Bush) Shrubs.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+        else if (Pine) Firs.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+        else
+        {
+            auto& Broadleaf=Species==1 ? Oaks : Species==2 ? OldOaks : Beeches;
+            Broadleaf.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+        }
     }
 
     void Publish(UProceduralMeshComponent* Parent) const
@@ -40,12 +46,15 @@ struct FRoadside
             Component->RegisterComponent();
         };
         Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"),Firs);
-        Batch(TEXT("/Game/Track/SM_ValleyMaple.SM_ValleyMaple"),Maples);
+        Batch(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"),Beeches);
+        Batch(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"),Oaks);
+        Batch(TEXT("/Game/Track/SM_OldOak.SM_OldOak"),OldOaks);
         Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"),Shrubs);
         Batch(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"),Ledges);
         Batch(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"),Folds);
         UE_LOG(LogTemp,Display,TEXT("TOUR schist ledges=%d folds=%d"),Ledges.Num(),Folds.Num());
-        UE_LOG(LogTemp,Display,TEXT("TOUR roadside fir=%d maple=%d shrub=%d"),Firs.Num(),Maples.Num(),Shrubs.Num());
+        UE_LOG(LogTemp,Display,TEXT("TOUR roadside fir=%d beech=%d oak=%d oldOak=%d shrub=%d"),
+               Firs.Num(),Beeches.Num(),Oaks.Num(),OldOaks.Num(),Shrubs.Num());
     }
 };
 
@@ -220,7 +229,16 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         const double Height=Random.FRandRange(610,1540);
         if (Random.FRand()<.24)
         {
-            Plants.Plant(Root,Height,Random.FRand()<.08);
+            const bool bPine=Random.FRand()<.08;
+            // English parkland mix: beech hedgerow trees, spreading oaks and a
+            // few dense old oaks; the high-poly oak is kept to ~10% of sites.
+            int32 Species=0;
+            if (!bPine)
+            {
+                const double Pick=Random.FRand();
+                Species=Pick<.10 ? 1 : Pick<.50 ? 2 : 0;
+            }
+            Plants.Plant(Root,Height,bPine,Species);
             for (int32 I=-2; I<=2; ++I)
                 Plants.Plant(Root+FVector(I*166,Random.FRandRange(-90,90),0),Random.FRandRange(115,265),false);
             if (Random.FRand()<.12)

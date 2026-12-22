@@ -145,14 +145,14 @@ return saturate(polish + skid + kerbScrub + .38 * debris);
 output(shader(-250, -420, 'Aggregate, resurfacing and abraded paint', """
 float edge = abs(Road.y);
 float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
-float grain = 0.96 + 0.34 * (Fine - 0.5) + 0.34 * (Stone - 0.5) + 0.26 * (Macro - 0.5) + 0.16 * (Patch - 0.5) + 0.08 * (Streak - 0.5);
+float grain = 0.96 + 0.38 * (Fine - 0.5) + 0.36 * (Stone - 0.5) + 0.28 * (Macro - 0.5) + 0.18 * (Patch - 0.5) + 0.08 * (Streak - 0.5);
 // Subtle road crown brightness and weathered outer gutter dusting.
 float crown = 1.04 - 0.085 * smoothstep(2.2, 7.3, edge);
 // Tyre-scuffed white track edge lines and chipped paint on kerb shoulders.
 float chipNoise = Stone + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear;
 float whiteLineChip = smoothstep(0.60, 0.86, chipNoise) * smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
 float kerbChip = smoothstep(0.66, 0.90, chipNoise) * smoothstep(7.48, 7.62, edge) * (1.0 - smoothstep(8.55, 8.70, edge));
-float3 binder = lerp(float3(.082,.078,.074), float3(.225,.208,.192), step(7.50, edge));
+float3 binder = lerp(float3(.085,.083,.082), float3(.225,.212,.198), step(7.50, edge));
 // Weathered runway-style escape chevrons with tarmac aggregate visible through paint.
 float apron = edge - 9.57;
 float bars = abs(frac((Road.x + apron * 0.82) / 6.0) - 0.5);
@@ -191,18 +191,18 @@ return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.31 * seam - 
 # Dry rubber modifies microfacet roughness within the existing wear field.
 # Preserve aggregate normals and a single dielectric specular response so
 # only the broad grazing highlight changes, with no camera-relative rim.
-output(node('Constant', -260, 215, r=.29), 'SPECULAR')
+output(node('Constant', -260, 215, r=.34), 'SPECULAR')
 output(shader(-240, 80, 'Dry tyre polish and painted kerbs', """
 float edge = abs(Road.y);
 float isKerb = smoothstep(7.45, 7.58, edge) * (1.0 - smoothstep(8.50, 8.64, edge));
 float isPaint = smoothstep(7.28, 7.42, edge) * (1.0 - smoothstep(9.55, 9.70, edge));
 float baseRough = lerp(.78 + .11 * smoothstep(3.5,7.2,edge), .62, isKerb*.75 + isPaint*.25);
 float polish = smoothstep(.02,.92,Wear) * lerp(.24,.11,isKerb);
-return clamp(baseRough - polish + (Fine-.5)*.15 + (Macro-.5)*.10, .50, .96);
+return clamp(baseRough - polish + (Fine-.5)*.15 + (Macro-.5)*.10, .40, .96);
 """, 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro), 'ROUGHNESS')
 output(shader(-250, 410, 'Stone and kerb relief', """
 float edge = abs(Road.y);
-float scale = lerp(0.75, 0.36, smoothstep(7.45, 7.60, edge) * (1.0 - smoothstep(8.55, 8.70, edge)));
+float scale = lerp(0.85, 0.40, smoothstep(7.45, 7.60, edge) * (1.0 - smoothstep(8.55, 8.70, edge)));
 float joint = frac(.5 * Road.x+.5)-.5;
 float relief = sign(joint) * (1. - smoothstep(.003,.023,abs(joint))) * step(7.50,edge) * step(edge,8.53);
 float nx = (Fine - .5)*scale + (Macro-.5)*.21 + .46*relief * (1.-smoothstep(.02,.13,fwidth(Road.x)));
@@ -248,9 +248,10 @@ output(shader(-430, -310, 'Alpine meadow, clay shoulders and raked gravel', """
 float turf = 1. - smoothstep(.102,.146,Tint.b);
 float soilEdge = smoothstep(.68,1.20,Tint.r/max(Tint.g,.01)+.24*(Tuft-.5)) * turf;
 // Organic clover, damp moss and dry thatch variation across turf.
-float3 turfVar = lerp(float3(0.86, 0.94, 0.84), float3(1.18, 1.02, 0.78), smoothstep(0.36, 0.84, Patch));
-turfVar = lerp(turfVar, float3(1.12, 0.96, 0.74), soilEdge * 0.65);
-float grassTex = 0.62 * (Blade - 0.5) + 0.42 * (Pebble - 0.5) + 0.46 * (Tuft - 0.5) + 0.24 * (Patch - 0.5);
+float3 turfVar = lerp(float3(0.74, 0.88, 0.72), float3(1.12, 1.00, 0.74), smoothstep(0.30, 0.82, Patch));
+turfVar = lerp(turfVar, float3(1.10, 0.96, 0.72), soilEdge * 0.65);
+turfVar *= lerp(float3(0.92, 0.96, 0.94), float3(1.06, 1.02, 0.94), smoothstep(0.32, 0.78, Pebble));
+float grassTex = 0.72 * (Blade - 0.5) + 0.46 * (Pebble - 0.5) + 0.50 * (Tuft - 0.5) + 0.30 * (Patch - 0.5);
 // Crushed flint/limestone gravel traps with deep raked furrows and stone contrast.
 float groove = sin((Ground.x * 0.82 + Ground.y * 0.57) * 19.0 + Patch * 1.15);
 float rakeFade = 1.0 - smoothstep(0.05, 0.34, fwidth(Ground.x) + fwidth(Ground.y));
@@ -258,7 +259,7 @@ float rake = groove * rakeFade;
 float stoneSpeck = 0.82 * (Pebble - 0.5) + 0.48 * (Blade - 0.5) + 0.26 * (Tuft - 0.5);
 float3 gravelTone = Tint * lerp(float3(0.88, 0.84, 0.78), float3(1.14, 1.10, 1.02), smoothstep(0.28, 0.78, Pebble)) * (0.94 + stoneSpeck * 0.75 + rake * 0.13);
 float3 thatch = lerp(float3(.68,.79,.91),float3(1.22,1.05,.81),smoothstep(.22,.75,Patch+.17*(Tuft-.5)));
-float3 grassTone = lerp(Tint*turfVar*thatch,float3(.17,.12,.069),soilEdge) * (.86 + grassTex);
+float3 grassTone = lerp(Tint*turfVar*thatch,float3(.17,.12,.069),soilEdge) * (.82 + grassTex);
 grassTone = lerp(grassTone, gravelTone, soilEdge * smoothstep(.54,.86,Pebble));
 return lerp(gravelTone, grassTone, turf);
 """, 3, Tint=tint, Ground=uv, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'BASE_COLOR')
@@ -272,8 +273,8 @@ return normalize(float3(nx, ny, 1.35));
 """, 3, Tint=tint, Ground=uv, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'NORMAL')
 output(shader(-280, 440, 'Verge roughness', """
 float turf = 1. - smoothstep(.102,.146,Tint.b);
-return clamp(lerp(0.92, 0.96, turf) + (Pebble - 0.5) * 0.08, 0.82, 0.99);
-""", 1, Tint=tint, Pebble=pebble), 'ROUGHNESS')
+return clamp(lerp(0.88, 0.95, turf) + (Pebble - 0.5) * 0.10 + (Blade - 0.5) * 0.08 * turf, 0.78, 0.99);
+""", 1, Tint=tint, Pebble=pebble, Blade=blade), 'ROUGHNESS')
 output(node('Constant', -280, 620, r=.12), 'SPECULAR')
 save()
 
@@ -392,15 +393,27 @@ return normalize(float3((float2(Grain, Pits) - .5 + float2(.17,.76)*(Vein-.5)) *
     save()
 
 mat = material('M_Grove')
+mat.set_editor_property('shading_model', u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
 atlas = node('TextureSample', -1080, -200, texture=assets.load_asset('/Game/Track/T_Grove'))
+tint = node('VertexColor', -1020, -480)
 output(shader(-490, -350, 'Needles, leaves and shaded inner branches', """
-return Tex * Tint * float3(.91, .97, 1.04);
-""", 3, Tex=(atlas, 'RGB'), Tint=node('VertexColor', -1020, -480)), 'BASE_COLOR')
+float3 leaf = Tex * Tint * float3(.88, .98, .86);
+// Keep sunlit upper sprays vivid while deepening the shaded lower canopy.
+float heightShade = dot(Tint, float3(.45, .35, .05));
+return leaf * lerp(.84, 1.08, saturate(heightShade * 1.15));
+""", 3, Tex=(atlas, 'RGB'), Tint=tint), 'BASE_COLOR')
 assert edit.connect_material_property(atlas, 'A', u.MaterialProperty.MP_OPACITY_MASK)
-output(node('Constant', -370, 140, r=.89), 'ROUGHNESS')
-output(node('Constant', -370, 270, r=.22), 'SPECULAR')
-# Lift only the darkest back-facing sprays where the cards cross.
-output(shader(-490, 440, 'Diffuse canopy transmission', """
-return (Tex * .54 + float3(.005, .008, .004)) * Tint;
-""", 3, Tex=(atlas, 'RGB'), Tint=node('VertexColor', -1030, 310)), 'EMISSIVE_COLOR')
+output(shader(-370, 140, 'Waxy leaf roughness', """
+float lum = dot(Tex, float3(.3, .59, .11));
+return clamp(.78 - .16 * lum, .58, .9);
+""", 1, Tex=(atlas, 'RGB')), 'ROUGHNESS')
+output(node('Constant', -370, 270, r=.30), 'SPECULAR')
+# Physically transmitted leaf/sunset glow through two-sided foliage shading.
+output(shader(-490, 440, 'Backlit canopy transmission', """
+return (Tex * .72 + float3(.006, .010, .004)) * Tint * float3(.52, .78, .30);
+""", 3, Tex=(atlas, 'RGB'), Tint=tint), 'SUBSURFACE_COLOR')
+# Only a trace of ambient fill so shaded sprays do not read as flat glowing cards.
+output(shader(-490, 620, 'Trace canopy bounce fill', """
+return (Tex * .035 + float3(.001, .0015, .0008)) * Tint;
+""", 3, Tex=(atlas, 'RGB'), Tint=tint), 'EMISSIVE_COLOR')
 save(True)

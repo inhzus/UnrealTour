@@ -28,10 +28,15 @@ struct FRacingDriver
     TArray<double> Speed, Curvature;
     double Confidence=1.;
     void Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph);
+    // Re-plan the speed profile for the DC power actually expected over the
+    // next second. The fitted line and curvature stay fixed.
+    void SetPowerBudget(double Watts);
     // Position and axle geometry in UE cm, velocity in m/s, yaw in rad/s,
     // measured absolute tire slip in radians and steering limit in degrees.
     void Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
                double YawRate, double Slip, double Rear, double Wheelbase, double Limit,
                float& Steering, float& Throttle, float& Brake, double& TargetKph);
+    double SpeedCapKph=0., PlanPowerWatts=0.;
+    void UpdateSpeeds();
 };
 }

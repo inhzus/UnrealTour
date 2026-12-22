@@ -562,7 +562,11 @@ void ATourDriver::Tick(float Dt)
     // feed normalized controls through the same filter and tires as a gamepad.
     if (Racer)
     {
-        if (bUltra) Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
+        if (bUltra)
+        {
+            Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
+            Racer->SetPowerBudget(Battery.AvailableW(1.0));
+        }
         Racer->Drive(Dt,Road.Edge,FVector2D(Position),FVector2D(Forward),FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z,PreviousSlip,Layout.Rear,Layout.Base(),
             Limit,Input,Pedal,Brake,TargetSpeed);

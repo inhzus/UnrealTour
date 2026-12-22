@@ -141,10 +141,33 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
 {
     Car=Vehicle;
     Confidence=1.;
+    SpeedCapKph=CapKph;
+    PlanPowerWatts=Car.AvailableDCWatts;
     FitLine(Road,Car.HalfWidth,Line);
     const int32 N=Line.Points.Num()-1;
     Speed.SetNum(N);
     Curvature.SetNum(N);
+    for (int32 I=0; I<N; ++I)
+        Curvature[I]=FMath::Abs(Bend(Line,I,4));
+    UpdateSpeeds();
+}
+
+void FRacingDriver::SetPowerBudget(double Watts)
+{
+    // Legacy envelopes do not expose a DC limit. Quantise updates so a
+    // slowly changing battery reserve does not churn the target every tick.
+    if (!Car.bUltra || Watts<=0. || FMath::Abs(Watts-PlanPowerWatts)<12000.)
+        return;
+    PlanPowerWatts=Watts;
+    UpdateSpeeds();
+}
+
+void FRacingDriver::UpdateSpeeds()
+{
+    const int32 N=Curvature.Num();
+    if (N<1 || Speed.Num()!=N) return;
+    const double SavedWatts=Car.AvailableDCWatts;
+    if (Car.bUltra && PlanPowerWatts>0.) Car.AvailableDCWatts=PlanPowerWatts;
     // The no-cap ceiling is where tractive force equals resistance.
     double Low=0., High=1.;
     while (Car.Drive(High)>Car.Resistance(High)) High*=2.;
@@ -156,14 +179,15 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
         else High=V;
     }
     // Allow one 30 Hz throttle step of headroom at an explicit cap.
-    const double Headroom=Car.Drive(CapKph/3.6)/Car.Mass/30.;
-    const double MaxSpeed=CapKph>0 ? FMath::Min(High,CapKph/3.6-Headroom) : High;
+    const double Headroom=Car.Drive(SpeedCapKph/3.6)/Car.Mass/30.;
+    const double MaxSpeed=SpeedCapKph>0 ? FMath::Min(High,SpeedCapKph/3.6-Headroom) : High;
     const double Grip=Car.Grip*9.81;
+    // Keep a margin for transient steering corrections. The lateral and
+    // longitudinal demands then share the same friction circle instead of
+    // discarding most of the available straight-line braking capability.
+    constexpr double LateralUse=.88, BrakeUse=.92;
     for (int32 I=0; I<N; ++I)
-    {
-        Curvature[I]=FMath::Abs(Bend(Line,I,4));
-        Speed[I]=FMath::Min(MaxSpeed,FMath::Sqrt(.75*Grip/FMath::Max(.00001,Curvature[I])));
-    }
+        Speed[I]=FMath::Min(MaxSpeed,FMath::Sqrt(LateralUse*Grip/FMath::Max(.00001,Curvature[I])));
     // Integrate v^2 over actual line distance in both directions. Two passes
     // propagate constraints across the seam. Leave grip for steering corrections.
     for (int32 Direction : {-1,1})
@@ -176,13 +200,15 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
             const double Ds=.01*(Line.Stations[Edge+1]-Line.Stations[Edge]);
             const double V=Speed[I];
             const double Lateral=V*V*Curvature[I];
-            const double Share=FMath::Sqrt(FMath::Max(0.,1.-FMath::Square(Lateral/(Grip*.81))));
+            const double Ratio=FMath::Clamp(Lateral/Grip,0.,1.);
+            const double Share=FMath::Sqrt(FMath::Max(0.,1.-Ratio*Ratio));
             const double Accel=Direction>0 ?
                 (FMath::Min(Car.Drive(V),Car.DrivenGripFraction*Grip*Car.Mass)*Share-Car.Resistance(V))/Car.Mass :
-                (FMath::Min(Car.BrakeForce/Car.Mass,.53*Grip)*Share*Share+Car.Resistance(V)/Car.Mass);
-            Speed[Next]=FMath::Min(Speed[Next],FMath::Sqrt(V*V+2.*Ds*Accel));
+                (FMath::Min(Car.BrakeForce/Car.Mass,BrakeUse*Grip)*Share*Share+Car.Resistance(V)/Car.Mass);
+            Speed[Next]=FMath::Min(Speed[Next],FMath::Sqrt(FMath::Max(0.,V*V+2.*Ds*Accel)));
         }
     }
+    Car.AvailableDCWatts=SavedWatts;
 }
 
 void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
@@ -195,16 +221,18 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double Side=FVector2D::CrossProduct(Forward,Velocity);
     const double RearSlip=(Side-YawRate*Rear*.01)/FMath::Max(9.,V);
     const double Stress=FMath::Max(FMath::Abs(RearSlip),Slip*.8);
-    const double Reserve=FMath::Clamp((Stress-.067)*4.,0.,.35);
+    // Only intervene when tire slip is already beyond the normal cornering
+    // range. The tire model and speed plan supply the normal grip limit.
+    const double Reserve=FMath::Clamp((Stress-.095)*4.,0.,.30);
     Confidence=FMath::FInterpTo(Confidence,1.-Reserve,Dt,Reserve>1.-Confidence ? 6. : .55);
 
     // Rear axle pursuit. Lengthen preview on straights and under slip.
     // Damp yaw on turn-in and countersteer if the rear breaks loose.
-    const double Look=FMath::Clamp(V*(.48+.7*(1.-Confidence)),8.,34.);
+    const double Look=FMath::Clamp(V*.9*(.48+.7*(1.-Confidence)),8.,34.);
     const FVector2D Delta=Line.At(Here.Along+Look*100.)-Position+Forward*Rear;
     const double K=200.*FVector2D::CrossProduct(Forward,Delta)/FMath::Max(1.,Delta.SizeSquared());
     const double YawError=V*K-YawRate;
-    const double Angle=FMath::Atan(.01*Wheelbase*K)+.090*YawError+
+    const double Angle=FMath::Atan(.01*Wheelbase*K)+.25*YawError+
         .6*(RearSlip-FMath::Clamp(RearSlip,-.055,.055));
     Steering=FMath::Clamp(FMath::RadiansToDegrees(Angle)/Limit,-1.,1.);
 
@@ -219,10 +247,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double Goal=FMath::Lerp(Speed[I],Speed[J],Fraction)*Confidence*(1.-Recovery);
     TargetKph=Goal*3.6;
     const double Accel=50.*(FMath::Square(Speed[J])-FMath::Square(Speed[I]))/Ds;
-    const double Force=Car.Mass*(Accel+2.5*(Goal-V))+Car.Resistance(V);
-    const double Release=FMath::Clamp((Stress-.043)*13.,0.,1.);
+    const double Force=Car.Mass*(Accel+3.0*(Goal-V))+Car.Resistance(V);
+    const double Release=FMath::Clamp((Stress-.085)*10.,0.,1.);
     Throttle=Car.Pedal(Force,V)*(1.-Release);
-    const double BrakeLimit=FMath::Clamp(.65-.050*FMath::Abs(YawRate)*V,.08,.68);
-    Brake=FMath::Clamp(-Force/Car.BrakeForce,0.,BrakeLimit)*FMath::Clamp((.065-Stress)*34.,0.,1.);
+    const double BrakeLimit=FMath::Clamp(.90-.020*FMath::Abs(YawRate)*V,.12,.92);
+    Brake=FMath::Clamp(-Force/Car.BrakeForce,0.,BrakeLimit)*FMath::Clamp((.110-Stress)*20.,0.,1.);
 }
 }

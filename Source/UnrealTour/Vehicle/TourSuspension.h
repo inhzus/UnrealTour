@@ -1,5 +1,6 @@
 #pragma once
 #include "../Track/TourTrack.h"
+#include "Physics/TourVehicle.h"
 
 namespace TourDrive
 {
@@ -23,7 +24,8 @@ struct FWheelStep
     int32 Count=1;
 
     template<typename Tire>
-    void Integrate(const ATourTrack* Circuit,FVector Mount,FVector Delta,double Static,double VerticalSpeed,Tire&& Evaluate,double MassScale=1.)
+    void Integrate(const ATourTrack* Circuit,FVector Mount,FVector Delta,double Static,double VerticalSpeed,Tire&& Evaluate,
+                   double MassScale=1.,bool bUltra=false)
     {
         // 10 cm resolves the 103 cm kerb even at 350 km/h and 30 Hz (33 rays).
         // A fast landing can also traverse a large part of the 12 cm droop
@@ -38,9 +40,18 @@ struct FWheelStep
             FHitResult Hit;
             float Travel;
             if (!SampleWheel(Circuit,At,Hit,Travel)) continue;
-            const double Spring=Static+Travel*510.*MassScale;
-            const double Damper=-VerticalSpeed*4400.*MassScale;
-            const double Load=FMath::Clamp(Spring+Damper,0.,14000.*MassScale);
+            double Spring, Damper, Bump=0., Load;
+            if (bUltra)
+            {
+                const auto Corner=TourVehicle::CornerLoad(Static,Travel*.01,-VerticalSpeed,MassScale);
+                Spring=Corner.Spring; Damper=Corner.Damper; Bump=Corner.BumpStop; Load=Corner.Load;
+            }
+            else
+            {
+                Spring=Static+Travel*510.*MassScale;
+                Damper=-VerticalSpeed*4400.*MassScale;
+                Load=FMath::Clamp(Spring+Damper,0.,14000.*MassScale);
+            }
             const FVector2D Grip=Evaluate(Hit.ImpactPoint,Travel,Load);
             Fraction+=Weight;
             Height+=Weight*Hit.ImpactPoint.Z;
@@ -48,6 +59,7 @@ struct FWheelStep
             VcompSum+=Weight*(-VerticalSpeed);
             SpringSum+=Weight*Spring;
             DamperSum+=Weight*Damper;
+            BumpSum+=Weight*Bump;
             Force+=FVector(Grip,Load)*Weight;
         }
         if (Fraction>0)
@@ -59,6 +71,7 @@ struct FWheelStep
             DamperN=DamperSum/Fraction;
             BumpStopN=BumpSum/Fraction;
         }
+        else TravelM=-TourVehicle::TravelLimit;
     }
 };
 }

@@ -15,6 +15,10 @@ namespace TourUltra
         static constexpr double PeakRegenW=400000., PeakRegenG=.6;
         static constexpr double DryMu=1.22, GrassMu=.50;
         static constexpr double PeakSlip=.10;
+        // Combined-slip lateral shape (normalized by peak angle).
+        static constexpr double PeakAngle=.125; // rad, 7.16 degrees
+        static constexpr double SlideGrip=.82;  // post-peak sliding fraction
+        static constexpr double SlideWidth=.8;
         // Empirical high-speed output envelope, calibrated on 100-200 km/h.
         // See Docs/UltraCalibration.md for normalization, uncertainty and holdouts.
         static constexpr double PowerFalloff=.20;
@@ -50,9 +54,11 @@ namespace TourUltra
     {
         double GripN=0., LateralN=0., DriveN=0., BrakeN=0., RegenN=0., RollingN=0.;
         double SlipRatio=0., TreadMps=0.;
-        // Combined-slip demand and shape value (dimensionless normalized slips).
+        // Combined-slip telemetry: longitudinal force fraction, normalized
+        // lateral slip demand and total friction utilization.
         double Qx=0., Qy=0., CombinedG=0.;
-        double LongitudinalN() const { return DriveN-BrakeN-RollingN; }
+        double Fx=0.;
+        double LongitudinalN() const { return Fx; }
     };
 
     struct FOutput
@@ -66,6 +72,17 @@ namespace TourUltra
     double Grip(double LoadN,bool Asphalt);
     double Drag(double SpeedMps);
     double Downforce(double SpeedMps);
+    // Normalized combined-slip shape g(r): cubic rise to the peak at r=1,
+    // then a smooth fall to the sliding plateau.
+    double SlipShape(double R);
+    // Remaining longitudinal capacity fraction after the lateral force at
+    // normalized slip angle qy (friction ellipse with lateral priority).
+    double LongitudinalLimit(double Qy);
+    // Resolves the driver's net longitudinal force request against the given
+    // lateral slip demand qy. Lateral force follows SlipShape and the
+    // friction ellipse caps qx; default ABS/TCS preserves lateral grip.
+    void CombinedForces(double GripN,double Qy,double FxRequest,
+        double& Qx,double& Fx,double& Fy,double& G);
     // Straight-line upper bound for speed planning. Actual grip depends on each contact.
     double FullDriveN(double SpeedMps,double AvailableDCWatts);
     FOutput Step(const FContact (&Contacts)[4],double SpeedMps,double Pedal,double Brake,

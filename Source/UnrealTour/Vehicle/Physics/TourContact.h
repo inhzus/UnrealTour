@@ -1,5 +1,6 @@
 #pragma once
 #include "UltraDrive.h"
+#include "TourVehicle.h"
 #include "../TourCarBody.h"
 
 // SI. The solver owns the rigid body. Only this short-lived predictor advances
@@ -10,7 +11,7 @@ constexpr int32 Intervals=8;
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
-    return FMath::Clamp(Static+(51000.*Travel-4400.*Speed)*Ratio,0.,14000.*Ratio);
+    return TourVehicle::CornerLoad(Static,Travel,-Speed,Ratio).Load;
 }
 struct FBody
 {
@@ -66,6 +67,8 @@ void Solve(FBody State,const FControls& Input,TourUltra::FBattery& Battery,doubl
         const FVector Front(Back.X*Cos-Back.Y*Sin,Back.X*Sin+Back.Y*Cos,0.);
         FPoint Samples[4];
         FVector Arm[4];
+        double TravelAll[4]={}, VcompAll[4]={}, SpringAll[4]={}, DamperAll[4]={},
+            BumpAll[4]={}, LoadAll[4]={}, ArbAll[4]={};
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -80,15 +83,27 @@ void Solve(FBody State,const FControls& Input,TourUltra::FBattery& Battery,doubl
             P.Supported=Raw>=-.12 && Raw<.50;
             P.Travel=FMath::Clamp(Raw,-.12,.12);
             const double Static=Mass*9.81*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
-            const double Load=P.Supported ? LoadN(Static,P.Travel,Speed.Z) : 0.;
+            const double Vcomp=-Speed.Z;
+            const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,Ratio);
+            const double Load=P.Supported ? Corner.Load : 0.;
+            TravelAll[I]=P.Travel;
+            VcompAll[I]=Vcomp;
+            SpringAll[I]=P.Supported ? Corner.Spring : 0.;
+            DamperAll[I]=P.Supported ? Corner.Damper : 0.;
+            BumpAll[I]=P.Supported ? Corner.BumpStop : 0.;
+            LoadAll[I]=Load;
+        }
+        TourVehicle::AntiRoll(Ratio,TravelAll,LoadAll,ArbAll);
+        for (int32 I=0; I<4; ++I)
+        {
+            auto& P=Samples[I];
             Arm[I].Z=P.Supported ? P.Ground.Z-State.X.Z : Arm[I].Z-.62;
             const FVector At=State.V+(State.W^Arm[I]);
             const FVector Long=I<2 ? Front : Back;
             const double U=At|Long;
-            const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(9.,FMath::Abs(U)));
-            Result.Tires[I]={Load,U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,-Speed.Z,
-                P.Supported?Static+51000.*Ratio*P.Travel:0.,
-                P.Supported?-4400.*Ratio*Speed.Z:0.,0.,0.};
+            const double Slip=TourVehicle::SlipAngle(Long.X*At.Y-Long.Y*At.X,U);
+            Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
+                SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
         }
         auto& Power=Result.Power;
         Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,H);

@@ -42,6 +42,58 @@ double Grip(double LoadN,bool Asphalt)
 double Drag(double SpeedMps) { return .5*FSpec::AirDensity*FSpec::CdA*SpeedMps*SpeedMps; }
 double Downforce(double SpeedMps) { return .5*FSpec::AirDensity*FSpec::DownArea*SpeedMps*SpeedMps; }
 
+double SlipShape(double R)
+{
+    if (!(R>0.)) return 0.;
+    if (R<=1.)
+    {
+        const double T=1.-R;
+        return 1.-T*T*T;
+    }
+    const double Z=(R-1.)/FSpec::SlideWidth;
+    return FSpec::SlideGrip+(1.-FSpec::SlideGrip)/(1.+Z*Z);
+}
+
+double LongitudinalLimit(double Qy)
+{
+    const double S=SlipShape(FMath::Abs(Qy));
+    return FMath::Sqrt(FMath::Max(0.,1.-S*S));
+}
+
+void CombinedForces(double GripN,double Qy,double FxRequest,
+    double& Qx,double& Fx,double& Fy,double& G)
+{
+    Qx=Fx=Fy=G=0.;
+    if (!(GripN>0.) || !FMath::IsFinite(GripN) || !FMath::IsFinite(Qy) || !FMath::IsFinite(FxRequest))
+    {
+        Qx=0.;
+        return;
+    }
+    const double Sign=FxRequest>=0. ? 1. : -1.;
+    const double Target=FMath::Abs(FxRequest);
+    if (FMath::Abs(Qy)<1.e-9)
+    {
+        // Pure longitudinal branch is invertible in closed form, preserving
+        // the calibrated straight-line demand and force cap exactly.
+        const double Y=FMath::Clamp(Target/GripN,0.,1.);
+        G=Y;
+        Fx=Sign*Y*GripN;
+        Fy=0.;
+        Qx=Sign*(Y>=1. ? 1. : 1.-FMath::Pow(1.-Y,1./3.));
+        return;
+    }
+    // Lateral force follows the slip-angle curve including its post-peak
+    // fall-off. The remaining friction ellipse carries longitudinal force;
+    // default ABS/TCS never trades lateral grip away for drive or braking.
+    const double S=SlipShape(FMath::Abs(Qy));
+    const double Cap=GripN*FMath::Sqrt(FMath::Max(0.,1.-S*S));
+    const double MagFx=FMath::Min(Target,Cap);
+    Fx=Sign*MagFx;
+    Fy=GripN*S*FMath::Sign(Qy);
+    Qx=Sign*MagFx/FMath::Max(1.e-9,GripN);
+    G=FMath::Sqrt(Fx*Fx+Fy*Fy)/GripN;
+}
+
 double FullDriveN(double V,double AvailableDCWatts)
 {
     const double Shaft=FrontMotor.Ratio*FrontMotor.TorqueNm(FrontMotor.Rpm(V))
@@ -64,15 +116,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     const double Gas=Brake>0. ? 0. : FMath::Clamp(Pedal,0.,1.);
     const double Demand=Gas*(.4+.6*Gas);
     const double Stop=FMath::Clamp(Brake,0.,1.);
-    double Capacity[4], Compliance[4];
+    double Capacity[4], Compliance[4], Qy[4];
     for (int32 I=0; I<4; ++I)
     {
         FWheel& W=Out.Wheel[I];
         W.GripN=(C[I].MeanGripN>=0. ? C[I].MeanGripN : Grip(C[I].LoadN,C[I].Asphalt))*FMath::Clamp(C[I].GripScale,0.,1.);
-        // Quasi-static combined tire. Preserve steering authority when drive saturates.
-        const double A=FMath::Clamp(8.*FMath::Abs(C[I].SlipAngleRad),0.,1.);
-        W.LateralN=-W.GripN*(1.-FMath::Pow(1.-A,3.))*FMath::Sign(C[I].SlipAngleRad);
-        Capacity[I]=FMath::Sqrt(FMath::Max(0.,W.GripN*W.GripN-W.LateralN*W.LateralN));
+        Qy[I]=-C[I].SlipAngleRad/FSpec::PeakAngle;
+        // Friction ellipse: lateral force follows the slip-shape curve and
+        // default ABS/TCS caps longitudinal force to preserve lateral grip.
+        Capacity[I]=W.GripN*LongitudinalLimit(Qy[I]);
         Compliance[I]=FSpec::PeakSlip*FMath::Abs(C[I].SpeedMps)/FMath::Max(1.,W.GripN);
         const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
         const double BrakeFraction=C[I].SpeedMps<-.1 ? FMath::Max(Stop,Gas) : Stop;
@@ -109,6 +161,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.DriveN=Low;
             W.SlipRatio=FSpec::PeakSlip*(Low-W.BrakeN)/FMath::Max(1.,W.GripN);
             W.TreadMps=C[I].SpeedMps+Compliance[I]*(Low-W.BrakeN);
+            const double Request=Low-W.BrakeN-W.RollingN;
+            double Fx,Fy,G;
+            CombinedForces(W.GripN,Qy[I],Request,W.Qx,Fx,Fy,G);
+            W.Fx=Fx;
+            W.LateralN=Fy;
+            W.Qy=Qy[I];
+            W.CombinedG=G;
         }
         const double Tread=.5*(Out.Wheel[L].TreadMps+Out.Wheel[R].TreadMps);
         Out.Rpm[M]=Motor.Rpm(Tread);
@@ -119,7 +178,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double MotorLimit=Motor.TorqueNm(Out.Rpm[M])*Motor.Ratio/(FSpec::Radius*N);
         const double Available=FMath::Min3(MotorLimit,Share*RegenLimit/(N*FMath::Max(1.,Tread)),
             Share*FSpec::PeakRegenG*FSpec::Mass*FSpec::Gravity/N);
-        const double Regen=FMath::Clamp(FMath::Min(Out.Wheel[L].BrakeN,Out.Wheel[R].BrakeN),0.,Available)
+        // Regeneration cannot exceed the brake force the combined contact
+        // actually transmits, so braking and energy recovery stay consistent.
+        const double BrakeL=FMath::Clamp(-(Out.Wheel[L].Fx+Out.Wheel[L].RollingN),0.,Out.Wheel[L].BrakeN);
+        const double BrakeR=FMath::Clamp(-(Out.Wheel[R].Fx+Out.Wheel[R].RollingN),0.,Out.Wheel[R].BrakeN);
+        const double Regen=FMath::Clamp(FMath::Min(BrakeL,BrakeR),0.,Available)
             *FMath::SmoothStep(0.,1.4,Tread);
         Out.TorqueNm[M]=Low/Factor-Regen*N*FSpec::Radius*FSpec::GearEfficiency/Motor.Ratio;
         Out.DriveW+=Low*N*FMath::Abs(Tread);

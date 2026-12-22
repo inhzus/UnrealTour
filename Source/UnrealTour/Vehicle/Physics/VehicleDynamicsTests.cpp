@@ -137,10 +137,14 @@ bool FTourTireDynamicsTest::RunTest(const FString&)
     const double PeakRatio=PeakOut.Wheel[0].GripN>1. ? Peak/PeakOut.Wheel[0].GripN : 0.;
     const auto At20Out=TireCase(4000.,30.,FMath::DegreesToRadians(20.),0.,0.);
     const double SlideRatio=At20Out.Wheel[0].GripN>1. ? At20/At20Out.Wheel[0].GripN : 0.;
+    const auto At10Out=TireCase(4000.,30.,FMath::DegreesToRadians(10.),0.,0.);
+    const double At10Ratio=At10Out.Wheel[0].GripN>1. ? -At10Out.Wheel[0].LateralN/At10Out.Wheel[0].GripN : 0.;
     Print(TEXT("tire"),FString::Printf(TEXT("peak angle_deg=%.4f peak_N=%.3f peak_ratio=%.6f slide20_ratio=%.6f"),
         PeakDeg,Peak,PeakRatio,SlideRatio));
     TestTrue(TEXT("Lateral force peaks near the design angle"),PeakDeg>5.&&PeakDeg<10.);
     TestTrue(TEXT("Lateral force stays bounded"),SlideRatio>.75&&SlideRatio<=1.001);
+    TestTrue(TEXT("Post-peak lateral force falls off"),SlideRatio<PeakRatio-.05);
+    TestTrue(TEXT("Post-peak lateral force decreases smoothly"),At10Ratio>SlideRatio+.05&&At10Ratio<PeakRatio);
 
     for (double Load : {1600.,3200.,4800.,8000.})
     {
@@ -183,6 +187,11 @@ bool FTourTireDynamicsTest::RunTest(const FString&)
     TestTrue(TEXT("Combined force stays inside brake circle"),Utilization(Brake)<=1.002);
     TestTrue(TEXT("Throttle produces forward force"),Drive.Wheel[0].LongitudinalN()>1000.);
     TestTrue(TEXT("Full brake produces rearward force"),Brake.Wheel[0].LongitudinalN()<-1000.);
+    TestTrue(TEXT("Friction ellipse keeps lateral grip under drive"),
+        FMath::Abs(Drive.Wheel[0].LateralN-Coast.Wheel[0].LateralN)<1.);
+    TestTrue(TEXT("Friction ellipse keeps lateral grip under braking"),
+        FMath::Abs(Brake.Wheel[0].LateralN-Coast.Wheel[0].LateralN)<1.);
+    TestTrue(TEXT("Combined drive uses the friction limit"),Utilization(Drive)>.95&&Utilization(Drive)<=1.002);
     TestTrue(TEXT("Mirrored combined throttle stays symmetric"),
         FMath::Abs(TireCase(4000.,30.,-Slip,1.,0.).Wheel[0].LateralN+Drive.Wheel[0].LateralN)<5.);
 
@@ -201,6 +210,11 @@ bool FTourTireDynamicsTest::RunTest(const FString&)
         LowR.Power.Wheel[0].GripN>1.?-LowR.Power.Wheel[0].LateralN/LowR.Power.Wheel[0].GripN:0.));
     TestTrue(TEXT("Low-speed slip stays finite"),FMath::IsFinite(LowR.Power.Wheel[0].LateralN));
     TestTrue(TEXT("Low-speed slip opposes sideways motion"),LowR.Power.Wheel[0].LateralN<0.);
+    TestTrue(TEXT("Low-speed slip stays below the true angle"),
+        FMath::Abs(FMath::RadiansToDegrees(LowR.Tires[0].SlipAngleRad))<
+        FMath::RadiansToDegrees(FMath::Atan2(.4,4.)));
+    TestTrue(TEXT("Low-speed lateral force stays within grip"),
+        FMath::Abs(LowR.Power.Wheel[0].LateralN)<=LowR.Power.Wheel[0].GripN+.01);
     return true;
 }
 
@@ -240,6 +254,7 @@ bool FTourHandlingDynamicsTest::RunTest(const FString&)
         TestTrue(TEXT("Drop does not overshoot the hard stop"),S.MaxTravel<=.1201);
         TestTrue(TEXT("Drop never pulls negative load"),!Negative);
         TestTrue(TEXT("Drop settles"),Settle>0.&&Settle<3.5);
+        TestTrue(TEXT("Drop rebound is damped below 35 mm"),Rebound<.035);
     }
 
     // 2. 4 cm, 1.5 m raised cosine bump under the right wheels at 54 km/h.
@@ -252,20 +267,27 @@ bool FTourHandlingDynamicsTest::RunTest(const FString&)
             return 0.;
         };
         FState S; S.Body.V=FVector(15.,0.,0.);
-        double PeakRoll=0.,Settle=-1.,PeakLoad[4]={};
+        double PeakRoll=0.,Settle=-1.,PeakLoad[4]={},PeakArb=0.,PeakTravelDiff=0.;
         FRunOptions O; O.Dt=Dt; O.N=8; O.Steps=150;
         Run(S,O,Surface,ZeroControl,[&](int32,const FState& State,const FControls&,const FResult& R)
         {
-            for (int32 I=0; I<4; ++I) PeakLoad[I]=FMath::Max(PeakLoad[I],R.Tires[I].LoadN);
+            for (int32 I=0; I<4; ++I)
+            {
+                PeakLoad[I]=FMath::Max(PeakLoad[I],R.Tires[I].LoadN);
+                PeakArb=FMath::Max(PeakArb,FMath::Abs(R.Tires[I].ArbN));
+                PeakTravelDiff=FMath::Max(PeakTravelDiff,FMath::Abs(R.Tires[I].TravelM));
+            }
             const double Roll=State.Body.R.Rotator().Roll;
             PeakRoll=FMath::Max(PeakRoll,FMath::Abs(Roll));
             if (State.Time>.7 && Settle<0. && FMath::Abs(Roll)<.2 && FMath::Abs(State.Body.V.Z)<.02) Settle=State.Time;
         });
-        Print(TEXT("bump"),FString::Printf(TEXT("speed_mps=15 height_m=0.04 peak_travel_m=%.4f peak_load_N=%.1f max_roll_deg=%.3f front_diag_N=%.1f rear_diag_N=%.1f settle_s=%.3f"),
-            S.MaxTravel,S.MaxLoad,FMath::RadiansToDegrees(PeakRoll),
+        Print(TEXT("bump"),FString::Printf(TEXT("speed_mps=15 height_m=0.04 peak_travel_m=%.4f peak_load_N=%.1f max_roll_deg=%.3f peak_arb_N=%.1f front_diag_N=%.1f rear_diag_N=%.1f settle_s=%.3f"),
+            S.MaxTravel,S.MaxLoad,PeakRoll,PeakArb,
             (PeakLoad[1]+PeakLoad[3])-(PeakLoad[0]+PeakLoad[2]),(PeakLoad[3]+PeakLoad[2])-(PeakLoad[1]+PeakLoad[0]),Settle));
         TestTrue(TEXT("Bump stays within travel"),S.MaxTravel<=.1201);
         TestTrue(TEXT("Bump rolls the body"),PeakRoll>0.001);
+        TestTrue(TEXT("Anti-roll bar is active on a single-wheel bump"),PeakArb>100.);
+        TestTrue(TEXT("Bump travel stays clear of the hard stop"),S.MaxTravel<.08);
         auto Mirror=[](FVector P,double& Beyond)
         {
             Beyond=-1.;
@@ -279,7 +301,7 @@ bool FTourHandlingDynamicsTest::RunTest(const FString&)
         {
             MirrorRoll=FMath::Max(MirrorRoll,FMath::Abs(State.Body.R.Rotator().Roll));
         });
-        Print(TEXT("bump"),FString::Printf(TEXT("mirror_peak_roll_deg=%.3f"),FMath::RadiansToDegrees(MirrorRoll)));
+        Print(TEXT("bump"),FString::Printf(TEXT("mirror_peak_roll_deg=%.3f"),MirrorRoll));
         TestTrue(TEXT("Mirrored bump has matching roll magnitude"),FMath::Abs(PeakRoll-MirrorRoll)<.001);
     }
 
@@ -304,7 +326,7 @@ bool FTourHandlingDynamicsTest::RunTest(const FString&)
             MaxLoad=FMath::Max(MaxLoad,FMath::Max(FMath::Max(R.Tires[1].LoadN,R.Tires[3].LoadN),0.));
         });
         Print(TEXT("kerb"),FString::Printf(TEXT("speed_kph=300 height_m=0.044 peak_travel_m=%.4f peak_body_vz=%.4f peak_load_N=%.1f peak_roll_deg=%.3f peak_pitch_deg=%.3f"),
-            S.MaxTravel,PeakVz,MaxLoad,FMath::RadiansToDegrees(PeakRoll),FMath::RadiansToDegrees(MaxPitch)));
+            S.MaxTravel,PeakVz,MaxLoad,PeakRoll,MaxPitch));
         TestTrue(TEXT("High-speed kerb never pulls negative load"),S.MinLoad>=0.);
         TestTrue(TEXT("High-speed kerb stays inside travel"),S.MaxTravel<=.1201);
         TestTrue(TEXT("High-speed kerb stays finite"),FMath::IsFinite(S.MaxLoad));
@@ -346,9 +368,10 @@ bool FTourHandlingDynamicsTest::RunTest(const FString&)
             S.Time+=Dt;
         }
         const double N=double(FMath::Max(1,Samples));
-        Out=FString::Printf(TEXT("speed_mps=%.1f steer_deg=%.2f yaw_dps=%.3f ay_g=%.4f peak_ay_g=%.4f body_slip_deg=%.3f front_slip_deg=%.3f rear_slip_deg=%.3f peak_load_N=%.1f"),
+        const FRotator Rot=S.Body.R.Rotator();
+        Out=FString::Printf(TEXT("speed_mps=%.1f steer_deg=%.2f yaw_dps=%.3f ay_g=%.4f peak_ay_g=%.4f body_slip_deg=%.3f front_slip_deg=%.3f rear_slip_deg=%.3f peak_load_N=%.1f roll_deg=%.3f pitch_deg=%.3f"),
             Speed,SteerDeg*Sign,FMath::RadiansToDegrees(SumYaw/N),SumAy/N/9.81,MaxAy/9.81,
-            SumSlip/N,SumFSlip/N,SumRSlip/N,MaxLoad);
+            SumSlip/N,SumFSlip/N,SumRSlip/N,MaxLoad,Rot.Roll,Rot.Pitch);
     };
     const double CornerCases[][2]={{18.,2.},{18.,4.},{25.,1.5},{25.,3.},{32.,1.2},{32.,2.}};
     for (const auto& Case : CornerCases)
@@ -459,6 +482,115 @@ bool FTourHandlingDynamicsTest::RunTest(const FString&)
     Print(TEXT("step"),StepR); Print(TEXT("step"),StepL);
     TestTrue(TEXT("Step steer builds yaw rate"),Extract(StepR,TEXT("final_yaw_dps"))>1.);
     TestTrue(TEXT("Step steer mirrored"),FMath::Abs(Extract(StepR,TEXT("final_yaw_dps"))-Extract(StepL,TEXT("final_yaw_dps")))<.05);
+    TestTrue(TEXT("Step steer overshoot stays moderate"),Extract(StepR,TEXT("overshoot_pct"))<10.);
+    TestTrue(TEXT("Step steer sideslip stays bounded"),Extract(StepR,TEXT("peak_sideslip_deg"))<5.);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSuspensionModelTest,"UnrealTour.Drive.SuspensionModel",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FTourSuspensionModelTest::RunTest(const FString&)
+{
+    using namespace TourVehicle;
+    using namespace TourDynamics;
+    const double BumpLow=DamperForceBase(.10),ReboundLow=DamperForceBase(-.10);
+    const double BumpHigh=DamperForceBase(1.),ReboundHigh=DamperForceBase(-1.);
+    const double BumpHighSlope=(BumpHigh-DamperForceBase(DamperKnee))/(1.-DamperKnee);
+    const double ReboundHighSlope=(-ReboundHigh+DamperForceBase(-DamperKnee))/(1.-DamperKnee);
+    TestTrue(TEXT("Damper resists compression and extension"),BumpLow>0.&&ReboundLow<0.);
+    TestTrue(TEXT("Low-speed rebound is stiffer than bump"),FMath::Abs(ReboundLow)>FMath::Abs(BumpLow)*1.2);
+    TestTrue(TEXT("High-speed bump blow-off is digressive"),BumpHighSlope>0.&&BumpHighSlope<DamperBumpBase*.85);
+    TestTrue(TEXT("High-speed rebound blow-off is digressive"),ReboundHighSlope>0.&&ReboundHighSlope<DamperReboundBase*.85);
+    Print(TEXT("susp"),FString::Printf(TEXT("damper bump_0.1=%.1f rebound_0.1=%.1f bump_1.0=%.1f rebound_1.0=%.1f"),
+        BumpLow,ReboundLow,BumpHigh,ReboundHigh));
+    TestTrue(TEXT("Bump stop is inactive before its start"),BumpStopForceBase(BumpStopStart)==0.);
+    TestTrue(TEXT("Bump stop rises progressively"),BumpStopForceBase(.12)>5.*BumpStopForceBase(.095));
+    Print(TEXT("susp"),FString::Printf(TEXT("bumpstop travel_0.085=%.1f 0.095=%.1f 0.12=%.1f"),
+        BumpStopForceBase(.085),BumpStopForceBase(.095),BumpStopForceBase(.12)));
+    double Travel[4]={.03,-.03,0.,0.},Load[4]={1000.,1000.,1000.,1000.},Arb[4]={};
+    AntiRoll(1.,Travel,Load,Arb);
+    TestTrue(TEXT("Anti-roll bar transfers load to the compressed side"),
+        Load[0]>1000.&&Load[1]<1000.&&Arb[0]>0.&&Arb[1]<0.);
+    TestTrue(TEXT("Anti-roll transfer preserves axle load"),FMath::Abs(Load[0]+Load[1]-2000.)<1.e-6);
+    double Travel2[4]={.2,-.2,0.,0.},Load2[4]={100.,100.,100.,100.},Arb2[4]={};
+    AntiRoll(1.,Travel2,Load2,Arb2);
+    TestTrue(TEXT("Anti-roll transfer never pulls negative load"),
+        Load2[0]>=0.&&Load2[1]>=0.&&FMath::Abs(Load2[0]+Load2[1]-200.)<1.e-6);
+    const auto Droop=CornerLoad(5000.,-.12,-10.,MassScale);
+    TestTrue(TEXT("Full droop and rebound cannot pull negative load"),Droop.Load==0.);
+    const auto Curb=CornerLoad(5000.,.12,2.,MassScale);
+    TestTrue(TEXT("Full bump compresses without exceeding the load ceiling"),
+        Curb.Load>5000.&&Curb.Load<=MaxLoadBase*MassScale+1.e-6&&Curb.BumpStop>0.);
+    TestTrue(TEXT("Low-speed slip uses bounded regularisation"),
+        FMath::Abs(SlipAngle(.4,4.)-FMath::Atan2(.4,9.))<1.e-9);
+    TestTrue(TEXT("High-speed slip keeps the true angle"),
+        FMath::Abs(SlipAngle(2.,40.)-FMath::Atan2(2.,40.))<1.e-9);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourFrameRateStabilityTest,"UnrealTour.Drive.FrameRateStability",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FTourFrameRateStabilityTest::RunTest(const FString&)
+{
+    using namespace TourContact;
+    using namespace TourDynamics;
+    double MinBrake=1.e9,MaxBrake=0.,MinAy=1.e9,MaxAy=0.;
+    for (int32 Hz : {30,60,120,240})
+    {
+        const double Dt=1./Hz;
+        FState B; B.Body.V=FVector(100./3.6,0.,0.);
+        const double X0=B.Body.X.X;
+        double PeakLoad=0.,MinLoad=1.e9;
+        for (int32 K=0; K<12*Hz && B.Body.V.X>.05; ++K)
+        {
+            FControls C; C.Brake=1.;
+            FResult R;
+            Solve(B.Body,C,B.Pack,Dt,8,Flat,
+                [&](int32,double,const FBody&,const FPoint*,const FResult& Step)
+                {
+                    for (int32 I=0; I<4; ++I)
+                    {
+                        PeakLoad=FMath::Max(PeakLoad,Step.Tires[I].LoadN);
+                        MinLoad=FMath::Min(MinLoad,Step.Tires[I].LoadN);
+                    }
+                },R);
+            B.Body.Advance(R.Force,R.Torque,Dt);
+        }
+        const double BrakeDist=B.Body.X.X-X0;
+        FState S; S.Body.V=FVector(25.,0.,0.);
+        double SumAy=0.,PeakRoll=0.,PeakTravel=0.;
+        int32 Samples=0;
+        const int32 Steps=4*Hz;
+        for (int32 K=0; K<Steps; ++K)
+        {
+            FControls C; C.Steer=2.;
+            C.Pedal=float(FMath::Clamp(.05+.25*(25.-S.Body.V.Size2D()),0.,.60));
+            FResult R;
+            Solve(S.Body,C,S.Pack,Dt,8,Flat,
+                [&](int32,double,const FBody&,const FPoint* Points,const FResult&)
+                {
+                    for (int32 I=0; I<4; ++I)
+                        PeakTravel=FMath::Max(PeakTravel,FMath::Abs(Points[I].Travel));
+                },R);
+            if (K>=Steps-Hz)
+            {
+                SumAy+=S.Body.W.Z*S.Body.V.Size2D();
+                PeakRoll=FMath::Max(PeakRoll,FMath::Abs(S.Body.R.Rotator().Roll));
+                ++Samples;
+            }
+            S.Body.Advance(R.Force,R.Torque,Dt);
+        }
+        const double Ay=SumAy/FMath::Max(1,Samples)/9.81;
+        Print(TEXT("rate"),FString::Printf(TEXT("hz=%d brake100_m=%.3f corner_ay_g=%.4f peak_roll_deg=%.3f peak_travel_m=%.4f"),
+            Hz,BrakeDist,Ay,PeakRoll,PeakTravel));
+        TestTrue(TEXT("Frame-rate run stays finite and non-negative"),
+            FMath::IsFinite(BrakeDist)&&FMath::IsFinite(Ay)&&MinLoad>=0.&&PeakLoad>0.&&PeakTravel<=.1201);
+        MinBrake=FMath::Min(MinBrake,BrakeDist); MaxBrake=FMath::Max(MaxBrake,BrakeDist);
+        MinAy=FMath::Min(MinAy,Ay); MaxAy=FMath::Max(MaxAy,Ay);
+    }
+    TestTrue(TEXT("Braking distance converges across 30-240 Hz"),(MaxBrake-MinBrake)/FMath::Max(1.e-9,MinBrake)<.03);
+    TestTrue(TEXT("Cornering lateral acceleration converges across 30-240 Hz"),
+        (MaxAy-MinAy)/FMath::Max(1.e-9,MinAy)<.03);
     return true;
 }
 #endif

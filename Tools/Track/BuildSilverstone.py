@@ -1,17 +1,17 @@
-"""Build the GP survey and runtime geometry from the supplied Blender GLB.
-Run with Python 3, NumPy, SciPy and Pillow. See README.md and CREDITS.md.
-This is a data reader for one known export, not a general glTF importer.
+"""Rebuild the GP survey (Silverstone.inl) from the supplied Blender GLB.
+Run with Python 3, NumPy and SciPy. See README.md and CREDITS.md.
+The render venue (Venue.bin and layer textures) is built separately by
+BuildSilverstoneVenue.py, which reuses this survey fit. This is a data
+reader for one known export, not a general glTF importer.
 """
 
 import hashlib
-import io
 import json
 import struct
 import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d as blur
 from scipy.signal import find_peaks
@@ -213,12 +213,6 @@ print("bounds", xy.min(0), xy.max(0))
 # Source surfaces are in metres, Z down. Flatten relative to the
 # local surveyed ground so walls and stands follow the physics plane.
 root = Path(__file__).resolve().parents[2]
-dest = root / "Content" / "Silverstone"
-dest.mkdir(parents=True, exist_ok=True)
-textures = root / "Saved" / "SilverstoneImport"
-textures.mkdir(parents=True, exist_ok=True)
-ground = np.unique(np.vstack([mesh(i)[0] for i in [55, 52, 32, 58, 59]]), axis=0)
-terrain = cKDTree(ground[:, :2])
 route = cKDTree(samples[:, :2])
 rails = np.vstack([mesh(i)[0] for i in (0, 1, 2, 13, 31, 34)])
 walls = cKDTree(rails[:, :2])
@@ -240,97 +234,5 @@ print(
     "minimum wall distance",
     walls.query(samples[:, :2])[0].min(),
 )
-# Game-side texture parameter uses the source material index for lookup.
-layers = [
-    0,
-    1,
-    2,
-    3,
-    8,
-    13,
-    16,
-    17,
-    18,
-    19,
-    20,
-    21,
-    23,
-    24,
-    25,
-    26,
-    27,
-    29,
-    31,
-    32,
-    33,
-    34,
-    35,
-    36,
-    37,
-    38,
-    39,
-    40,
-    41,
-    42,
-    44,
-    46,
-    49,
-    50,
-    51,
-    52,
-    55,
-    56,
-    59,
-    67,
-    68,
-]
-flat = {32: -2, 52: -1, 55: -3, 44: -0.6, 56: -0.5, 59: -3.5}
-with (dest / "Venue.bin").open("wb") as out:
-    out.write(struct.pack("<II", 2024, len(layers)))
-    for i in layers:
-        v, tri, uv = mesh(i)
-        mat = j["materials"][i]
-        ix = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
-        img = j["images"][j["textures"][ix]["source"]]
-        bv = j["bufferViews"][img["bufferView"]]
-        o = bv["byteOffset"]
-        tex = Image.open(io.BytesIO(raw[o : o + bv["byteLength"]])).convert("RGBA")
-        # The asphalt atlas also contains a pit-lane graphic. Only tile the
-        # clean asphalt swatch under the world-mapped runoff and access roads.
-        if i == 55:
-            tex = tex.crop((20, 0, 148, 512))
-        if i not in [8, 17, 67, 68]:
-            tex.putalpha(255)
-        tex.save(textures / f"T_SS_{i}.png")
-        if i in flat:
-            h = np.full(len(v), flat[i])
-        else:
-            ds, ix = terrain.query(v[:, :2], k=8)
-            weights = 1 / (1 + ds**2)
-            h = (
-                np.sum(ground[ix, 2] * weights, axis=1) / weights.sum(axis=1) - v[:, 2]
-            ) * 100
-        n = read(pr[i]["attributes"]["NORMAL"])
-        norm = np.c_[n[:, :2] @ rot, -n[:, 2]]
-        if i in flat:
-            norm[:] = [0, 0, 1]
-        # Indexed, split-normal geometry. Preserve original texture seams.
-        data = np.c_[transform(v) * 100, h, uv].astype("<f4")
-        normals = np.clip(norm * 127, -127, 127).astype("i1")
-        out.write(struct.pack("<III", i, len(v), tri.size))
-        out.write(data.tobytes())
-        out.write(normals.tobytes())
-        out.write(tri.astype("<i4").tobytes())
-    # Sample the source tree belts without importing flat billboard geometry.
-    trees = np.unique(np.round(mesh(66)[0][:, :2] / 8), axis=0) * 8
-    stands = cKDTree(
-        np.vstack([mesh(i)[0] for i in (16, 17, 23, 36, 39, 46, 68)])[:, :2]
-    )
-    trees = trees[
-        (stands.query(trees)[0] > 12)
-        & (route.query(trees)[0] > 45)
-        & (walls.query(trees)[0] > 9)
-    ]
-    out.write(struct.pack("<I", len(trees)))
-    out.write((transform(trees) * 100).astype("<f4").tobytes())
-    print(len(trees), "tree sites")
+print("Silverstone.inl written. Run Tools/Track/BuildSilverstoneVenue.py next")
+print("to regenerate Venue.bin and the staged layer textures.")

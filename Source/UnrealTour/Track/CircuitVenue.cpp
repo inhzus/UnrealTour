@@ -4,6 +4,49 @@
 #include "Misc/FileHelper.h"
 #include "Serialization/MemoryReader.h"
 
+namespace
+{
+struct FVenueStyle
+{
+    float Roughness, Metallic, Specular, Emissive;
+    bool bWire;
+};
+
+// Indexed by the style integer stored for every layer in Venue.bin
+// (Tools/Track/BuildSilverstoneVenue.py STYLE).
+constexpr FVenueStyle Styles[]={
+    {.76f, .00f, .50f, .00f, false}, // 0  printed and painted props
+    {.42f, .72f, .62f, .00f, false}, // 1  galvanised steel
+    {.94f, .00f, .22f, .00f, false}, // 2  tyre rubber
+    {.86f, .00f, .38f, .00f, false}, // 3  concrete and painted barriers
+    {.96f, .00f, .14f, .00f, false}, // 4  gravel and sand
+    {.84f, .00f, .34f, .00f, false}, // 5  asphalt runoff and pit lane
+    {.66f, .00f, .44f, .00f, false}, // 6  painted kerbs
+    {.55f, .25f, .55f, .00f, true},  // 7  wire catch fence (masked)
+    {.76f, .00f, .50f, .00f, true},  // 8  masked structures
+    {.05f, .14f, .68f, .00f, false}, // 9  glazing (Surface glass material)
+    {.82f, .00f, .35f, .04f, false}, // 10 cloth flags and tents
+    {.88f, .00f, .25f, .16f, true},  // 11 foliage (masked)
+    {.90f, .00f, .28f, .00f, true},  // 12 rubber skid marks (masked)
+    {.70f, .00f, .45f, .00f, true},  // 13 masked printed signage
+};
+
+FLinearColor LayerTint(int32 Id)
+{
+    switch (Id)
+    {
+    case 55: return FLinearColor(.56f,.59f,.61f);
+    case 35: case 3: case 31: case 0: return TourCircuit::Silver*.84f;
+    case 1: case 34: return FLinearColor(.18f,.20f,.22f);
+    case 59: return FLinearColor(.33f,.29f,.23f);
+    case 7: case 48: case 62: case 63: case 64: case 65:
+        return FLinearColor(.86f,.86f,.86f);
+    case 47: return FLinearColor(.80f,.80f,.80f);
+    default: return FLinearColor(.74f,.74f,.74f);
+    }
+}
+}
+
 namespace TourCircuit
 {
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
@@ -14,29 +57,25 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     FMemoryReader Input(Data);
     int32 Version=0,Count=0;
     Input << Version << Count;
-    if (Version!=2024 || Count!=41) return false;
+    if (Version!=2025 || Count<41 || Count>128) return false;
     auto* Opaque=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
     auto* Wire=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
     if (!Opaque || !Wire) return false;
     int32 Solid=0,Decor=8;
     for (int32 Layer=0; Layer<Count; ++Layer)
     {
-        int32 Id=0,N=0,M=0;
-        Input << Id << N << M;
+        int32 Id=0,N=0,M=0,Style=0;
+        Input << Id << N << M << Style;
         if (N<=0 || N>500000 || M<=0 || M>1000000 || M%3 ||
+            Style<0 || Style>=UE_ARRAY_COUNT(Styles) ||
             Input.TotalSize()-Input.Tell()<23LL*N+4LL*M) return false;
         const bool bGlass=Id==21 || Id==25 || Id==26 || Id==29 || Id==37;
         const bool bWall=Id==0 || Id==1 || Id==2 || Id==13 || Id==31 || Id==34;
-        const bool bMask=Id==8 || Id==17 || Id==67 || Id==68;
+        const bool bMask=Styles[Style].bWire;
         FBatch Local;
         FBatch& Batch=bGlass ? GlassBatch : Local;
         const int32 Start=Batch.Points.Num();
-        FLinearColor Tint=bGlass ? Glass : FLinearColor(.74f,.74f,.74f);
-        if (Id==55) Tint=FLinearColor(.56f,.59f,.61f);
-        if (Id==35 || Id==3 || Id==31 || Id==0) Tint=Silver*.84f;
-        if (Id==1 || Id==34) Tint=FLinearColor(.18f,.20f,.22f);
-        if (Id==59) Tint=FLinearColor(.33f,.29f,.23f);
-        Tint.A=1;
+        const FLinearColor Tint=bGlass ? Glass : LayerTint(Id);
         const FColor Color=Tint.ToFColor(false);
         for (int32 I=0; I<N; ++I)
         {
@@ -68,7 +107,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         // Reuse actual wall triangles in Chaos, including the pit lane gaps.
         auto* Mesh=bWall ? Walls : Scene;
         const int32 Section=bWall ? Solid++ : Decor++;
-        // Exactly the flat driving surfaces in BuildSilverstone.py (sand,
+        // Exactly the flat driving surfaces in BuildSilverstoneVenue.py (sand,
         // kerbs, pit lane, paved runoff and sand borders). No walls or props.
         const bool bGround=Id==32 || Id==44 || Id==52 || Id==55 || Id==56 || Id==59;
         const FString Path=FString::Printf(TEXT("/Game/Track/Silverstone/T_SS_%d.T_SS_%d"),Id,Id);
@@ -78,6 +117,10 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         {
             auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Mesh);
             Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
+            Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
+            Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
+            Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
+            Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
             Batch.Publish(Mesh,bWall,Section);
             if (bGround && GroundSections) GroundSections->Add(Section);
             Mesh->SetMaterial(Section,Mat);

@@ -32,7 +32,11 @@ void ATourDriver::BeginPowerLog()
     for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
         for (const TCHAR* Field : {TEXT("load_N"),TEXT("vx_mps"),TEXT("slip_rad"),TEXT("kappa"),TEXT("fx_N"),TEXT("fy_N"),TEXT("grip_N")})
             Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
-    Columns+=TEXT(",pitch_deg,roll_deg,wx_rad,wy_rad,fl_deg,fr_deg,rl_deg,rr_deg");
+    Columns+=TEXT(",pitch_deg,roll_deg,wx_rad,wy_rad,fl_deg,fr_deg,rl_deg,rr_deg,pitch_rate_dps,roll_rate_dps,body_slip_deg");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("travel_m"),TEXT("vcomp_mps"),TEXT("spring_N"),TEXT("damper_N"),
+            TEXT("arb_N"),TEXT("bump_N"),TEXT("qx"),TEXT("qy"),TEXT("combined_g")})
+            Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -58,9 +62,22 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             W.LongitudinalN(),W.LateralN,W.GripN);
     }
     const FVector W=Chassis->GetPhysicsAngularVelocityInRadians();
+    const FVector LocalW=GetActorRotation().UnrotateVector(W);
+    const FVector Forward=GetActorForwardVector(), Right=GetActorRightVector();
+    const double U=V|Forward, Side=V|Right;
+    const double BodySlip=U>.5 ? FMath::RadiansToDegrees(FMath::Atan2(Side,U)) : 0.;
     const auto R=GetActorRotation();
-    Row+=FString::Printf(TEXT(",%.9f,%.9f,%.9f,%.9f,%.5f,%.5f,%.5f,%.5f"),
-        R.Pitch,R.Roll,W.X,W.Y,Spin[0],Spin[1],Spin[2],Spin[3]);
+    Row+=FString::Printf(TEXT(",%.9f,%.9f,%.9f,%.9f,%.5f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f"),
+        R.Pitch,R.Roll,W.X,W.Y,Spin[0],Spin[1],Spin[2],Spin[3],
+        FMath::RadiansToDegrees(LocalW.Y),FMath::RadiansToDegrees(LocalW.X),BodySlip);
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& Patch=Patches[I];
+        const auto& Tire=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.6f,%.5f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f"),
+            Patch.TravelM,Patch.VcompMps,Patch.SpringN,Patch.DamperN,Patch.ArbN,Patch.BumpStopN,
+            Tire.Qx,Tire.Qy,Tire.CombinedG);
+    }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

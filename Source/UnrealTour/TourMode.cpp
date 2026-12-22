@@ -7,6 +7,7 @@
 #include "Vehicle/TourCarBody.h"
 #include "Vehicle/TourSuspension.h"
 #include "Vehicle/Physics/TourContactSim.h"
+#include "Vehicle/Physics/TourVehicle.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -653,8 +654,9 @@ void ATourDriver::Tick(float Dt)
     const bool NearEdge=!bStraight && Road.Distance+200.+100.*Velocity.Size2D()*Dt>=600.;
     // In the transition envelope Chaos owns all four contacts, aero and
     // battery. Presentation consumes the last completed physics snapshot.
-    const bool Scheduled=ContactSim && ContactSim->Begin(NearEdge || FMath::Abs(Velocity.Z)>.45 || Dt>.033334,
-        Road.Edge,{Pedal,Brake,Steer,GripScale});
+    // Circuit Ultra always runs on the Chaos substep solver so centerline and
+    // edge/kerb contact use the same suspension and tire integration.
+    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale});
     if (Scheduled)
     {
         Contacts=ContactSim->Contacts;
@@ -678,7 +680,7 @@ void ATourDriver::Tick(float Dt)
             Longs[I]=Forward.RotateAngleAxis(Front?Steer:0.f,FVector::UpVector).GetSafeNormal2D();
             Lats[I]=FVector::CrossProduct(FVector::UpVector,Longs[I]);
             const double SpeedX=At.Dot(Longs[I]);
-            const double Slip=FMath::Atan2(At.Dot(Lats[I]),FMath::Max(9.,FMath::Abs(SpeedX)));
+            const double Slip=TourVehicle::SlipAngle(At.Dot(Lats[I]),SpeedX);
             const bool FastVertical=FMath::Abs(At.Z)*100.*Dt>1.5;
             const FVector Delta=(NearEdge || FastVertical) ? Chassis->GetPhysicsLinearVelocityAtPoint(Hub)*Dt : FVector::ZeroVector;
             auto& Step=Steps[I];
@@ -709,7 +711,7 @@ void ATourDriver::Tick(float Dt)
                 const double Power=Front ? 0. : Pedal*FMath::Min(4400.,175000./FMath::Max(1.,FMath::Abs(SpeedX)));
                 const double Retard=(Brake*(Front?5500.:4100.)+60.)*FMath::Clamp(SpeedX*1.7,-1.,1.);
                 return TourDrive::ContactForce(Load,Power-Retard,Slip,Asphalt);
-            },BodyKg/Mass);
+            },BodyKg/Mass,bUltra);
     #if WITH_DEV_AUTOMATION_TESTS
             if (GroundCheck) GroundCheck->StepResult(I,Step.Count,Step.Fraction,Step.Force.Z);
     #endif
@@ -725,7 +727,31 @@ void ATourDriver::Tick(float Dt)
             BeyondEdge[I]/=Weight;
             WheelKerb[I]/=Weight;
             GripBudget[I]/=Step.Count;
-            Patches[I]={Step.Force.Z,SpeedX,Slip,BeyondEdge[I]<=0.,GripScale,GripBudget[I]};
+            const double BaseLoad=Step.Fraction>0. ? Step.Force.Z/Step.Fraction : 0.;
+            Patches[I]={BaseLoad,SpeedX,Slip,BeyondEdge[I]<=0.,GripScale,GripBudget[I]};
+            Patches[I].TravelM=Step.TravelM;
+            Patches[I].VcompMps=Step.VcompMps;
+            Patches[I].SpringN=Step.SpringN;
+            Patches[I].DamperN=Step.DamperN;
+            Patches[I].BumpStopN=Step.BumpStopN;
+        }
+        if (bUltra)
+        {
+            double Tr[4]={}, Ld[4]={}, Arb[4]={};
+            for (int32 I=0; I<4; ++I)
+            {
+                Tr[I]=Steps[I].Fraction>0. ? Steps[I].TravelM : -TourVehicle::TravelLimit;
+                Ld[I]=Steps[I].Fraction>0. ? Patches[I].LoadN : 0.;
+            }
+            TourVehicle::AntiRoll(BodyKg/Mass,Tr,Ld,Arb);
+            for (int32 I=0; I<4; ++I)
+            {
+                if (Steps[I].Fraction<=0.) continue;
+                Patches[I].LoadN=Ld[I];
+                Patches[I].ArbN=Arb[I];
+                GripBudget[I]=TourUltra::Grip(Ld[I],Patches[I].Asphalt);
+                Patches[I].MeanGripN=GripBudget[I];
+            }
         }
         if (bUltra)
             Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,Dt);
@@ -858,7 +884,7 @@ void ATourDriver::Tick(float Dt)
     if (bAutoDrive)
     {
         PreviousSlip=MaxSlip;
-        if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid);
+        if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid,Patches);
         if (Lap.Count!=PreviousCount)
         {
             UE_LOG(LogTemp,Display,TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),

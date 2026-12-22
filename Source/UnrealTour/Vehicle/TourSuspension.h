@@ -19,6 +19,7 @@ struct FWheelStep
 {
     FVector Force=FVector::ZeroVector;
     double Fraction=0., Height=0.;
+    double TravelM=0., VcompMps=0., SpringN=0., DamperN=0., BumpStopN=0.;
     int32 Count=1;
 
     template<typename Tire>
@@ -30,19 +31,34 @@ struct FWheelStep
         const double Steps=FMath::Max(Delta.Size2D()/10.,FMath::Abs(Delta.Z)/1.5);
         Count=FMath::Clamp(FMath::CeilToInt32(Steps),1,40);
         const double Weight=1./Count;
+        double TravelSum=0., VcompSum=0., SpringSum=0., DamperSum=0., BumpSum=0.;
         for (int32 J=0; J<Count; ++J)
         {
             const FVector At=Count==1 ? Mount : Mount+Delta*((J+.5)*Weight);
             FHitResult Hit;
             float Travel;
             if (!SampleWheel(Circuit,At,Hit,Travel)) continue;
-            const double Load=FMath::Clamp(Static+(Travel*510.-VerticalSpeed*4400.)*MassScale,0.,14000.*MassScale);
+            const double Spring=Static+Travel*510.*MassScale;
+            const double Damper=-VerticalSpeed*4400.*MassScale;
+            const double Load=FMath::Clamp(Spring+Damper,0.,14000.*MassScale);
             const FVector2D Grip=Evaluate(Hit.ImpactPoint,Travel,Load);
             Fraction+=Weight;
             Height+=Weight*Hit.ImpactPoint.Z;
+            TravelSum+=Weight*Travel*.01;
+            VcompSum+=Weight*(-VerticalSpeed);
+            SpringSum+=Weight*Spring;
+            DamperSum+=Weight*Damper;
             Force+=FVector(Grip,Load)*Weight;
         }
-        if (Fraction>0) Height/=Fraction;
+        if (Fraction>0)
+        {
+            Height/=Fraction;
+            TravelM=TravelSum/Fraction;
+            VcompMps=VcompSum/Fraction;
+            SpringN=SpringSum/Fraction;
+            DamperN=DamperSum/Fraction;
+            BumpStopN=BumpSum/Fraction;
+        }
     }
 };
 }

@@ -42,12 +42,16 @@ namespace TourUltra
         bool Asphalt=false;
         double GripScale=1.;
         double MeanGripN=-1.; // Time-weighted capacity across supported and unsupported samples.
+        // Suspension telemetry at this contact (N and m).
+        double TravelM=0., VcompMps=0., SpringN=0., DamperN=0., ArbN=0., BumpStopN=0.;
     };
 
     struct FWheel
     {
         double GripN=0., LateralN=0., DriveN=0., BrakeN=0., RegenN=0., RollingN=0.;
         double SlipRatio=0., TreadMps=0.;
+        // Combined-slip demand and shape value (dimensionless normalized slips).
+        double Qx=0., Qy=0., CombinedG=0.;
         double LongitudinalN() const { return DriveN-BrakeN-RollingN; }
     };
 

@@ -722,6 +722,11 @@ void ATourDriver::Tick(float Dt)
             WheelKerb[I]/=Weight;
             GripBudget[I]/=Step.Count;
             Patches[I]={Step.Force.Z,SpeedX,Slip,BeyondEdge[I]<=0.,GripScale,GripBudget[I]};
+            Patches[I].TravelM=Step.TravelM;
+            Patches[I].VcompMps=Step.VcompMps;
+            Patches[I].SpringN=Step.SpringN;
+            Patches[I].DamperN=Step.DamperN;
+            Patches[I].BumpStopN=Step.BumpStopN;
         }
         if (bUltra)
             Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,Dt);
@@ -854,7 +859,7 @@ void ATourDriver::Tick(float Dt)
     if (bAutoDrive)
     {
         PreviousSlip=MaxSlip;
-        if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid);
+        if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid,Patches);
         if (Lap.Count!=PreviousCount)
         {
             UE_LOG(LogTemp,Display,TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),

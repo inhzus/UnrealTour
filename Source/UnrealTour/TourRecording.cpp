@@ -48,13 +48,21 @@ void ATourDriver::StartRecording()
         FPlatformMisc::RequestExitWithStatus(false,1);
         return;
     }
-    static ANSICHAR Header[]="time_s,dt_ms,wall_ms,lap,station_m,offset_m,x_m,y_m,yaw_deg,yaw_rate_deg_s,"
-        "target_kph,speed_kph,throttle,brake,steer,front_deg,contacts,peak_abs_slip_deg,"
-        "lap_valid,completed,last_lap_s,max_error_m,max_kph,contact_loss_frames,chassis_hits,recovery_required,capture_m\n";
-    Telemetry->Serialize(Header,sizeof(Header)-1);
+    FString Header=TEXT("time_s,dt_ms,wall_ms,lap,station_m,offset_m,x_m,y_m,yaw_deg,yaw_rate_deg_s,")
+        TEXT("target_kph,speed_kph,throttle,brake,steer,front_deg,contacts,peak_abs_slip_deg,")
+        TEXT("lap_valid,completed,last_lap_s,max_error_m,max_kph,contact_loss_frames,chassis_hits,recovery_required,capture_m")
+        TEXT(",pitch_deg,roll_deg,body_slip_deg");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("load_N"),TEXT("travel_m"),TEXT("spring_N"),TEXT("damper_N"),
+            TEXT("arb_N"),TEXT("bump_N"),TEXT("fx_N"),TEXT("fy_N"),TEXT("grip_N")})
+            Header+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Header+=TEXT("\n");
+    FTCHARToUTF8 HeaderBytes(*Header);
+    Telemetry->Serialize((void*)HeaderBytes.Get(),HeaderBytes.Length());
 }
 
-void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset)
+void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset,
+    const TourUltra::FContact (&Patches)[4])
 {
     const double Now=FPlatformTime::Seconds();
     const double WallMs=PreviousWallTime ? (Now-PreviousWallTime)*1000. : 0.;
@@ -69,12 +77,26 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
     const FVector P=GetActorLocation();
     const double Offset=FVector2D::CrossProduct(Road.Tangent,FVector2D(P)-Road.Point);
     // State at the beginning of the step, followed by the controls driving that step.
-    const FString Row=FString::Printf(TEXT("%.6f,%.4f,%.4f,%d,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,")
-        TEXT("%.3f,%.3f,%.5f,%.5f,%.5f,%.4f,%d,%.4f,%d,%d,%.5f,%.4f,%.3f,%d,%d,%d,%d\n"),
+    FString Row=FString::Printf(TEXT("%.6f,%.4f,%.4f,%d,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,")
+        TEXT("%.3f,%.3f,%.5f,%.5f,%.5f,%.4f,%d,%.4f,%d,%d,%.5f,%.4f,%.3f,%d,%d,%d,%d"),
         Time-Dt,Dt*1000.,WallMs,Lap.Count+1,Road.Along*.01,Offset*.01,P.X*.01,P.Y*.01,
         GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,TargetSpeed,Speed,
         ThrottleInput,BrakeInput,SteeringInput,Steer,Contacts,FMath::RadiansToDegrees(MaxSlip),
         int32(Lap.bValid),Lap.Count,Lap.Last,MaxDeviation*.01,PeakSpeed,LostContactFrames,Collisions,int32(NeedsReset),Capture);
+    const FVector Velocity=Chassis->GetPhysicsLinearVelocity()*.01;
+    const FVector Forward=GetActorForwardVector(), Right=GetActorRightVector();
+    const double U=Velocity|Forward, Side=Velocity|Right;
+    const double BodySlip=U>.5 ? FMath::RadiansToDegrees(FMath::Atan2(Side,U)) : 0.;
+    const FRotator Rot=GetActorRotation();
+    Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f"),Rot.Pitch,Rot.Roll,BodySlip);
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& C=Patches[I];
+        const auto& T=Powertrain.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.1f,%.5f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f"),
+            C.LoadN,C.TravelM,C.SpringN,C.DamperN,C.ArbN,C.BumpStopN,T.LongitudinalN(),T.LateralN,T.GripN);
+    }
+    Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());
     if (++Ticks%60==0) Telemetry->Flush();

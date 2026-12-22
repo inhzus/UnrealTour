@@ -104,7 +104,8 @@ private:
     float ManualLimit=0;
     void RecordManual(const TCHAR* Event,float Dt=0,int32 Contacts=-1,double Slip=0.);
     void StartRecording();
-    void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset);
+    void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset,
+        const TourUltra::FContact (&Patches)[4]);
     bool bInputReady=false;
     double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;

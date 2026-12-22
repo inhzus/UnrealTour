@@ -86,7 +86,9 @@ void Solve(FBody State,const FControls& Input,TourUltra::FBattery& Battery,doubl
             const FVector Long=I<2 ? Front : Back;
             const double U=At|Long;
             const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(9.,FMath::Abs(U)));
-            Result.Tires[I]={Load,U,Slip,P.Beyond<=0.,Input.Grip};
+            Result.Tires[I]={Load,U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,-Speed.Z,
+                P.Supported?Static+51000.*Ratio*P.Travel:0.,
+                P.Supported?-4400.*Ratio*Speed.Z:0.,0.,0.};
         }
         auto& Power=Result.Power;
         Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,H);

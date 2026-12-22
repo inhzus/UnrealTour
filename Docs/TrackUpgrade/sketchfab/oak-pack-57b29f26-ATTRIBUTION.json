@@ -1,0 +1,92 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "57b29f264f6b49fa8e15f59d56986d7c",
+  "title": "Realistic Tree Pack — Oak, Birch, Pine & Willow",
+  "author": {
+    "username": "sattorov-murodjon",
+    "display_name": "sattorov-murodjon",
+    "profile_url": "https://sketchfab.com/sattorov-murodjon"
+  },
+  "model_url": "https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-22T14:14:10Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/57b29f264f6b49fa8e15f59d56986d7c",
+  "download_format": "gltf",
+  "archive_bytes": 4116617,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-0.28.0",
+      "gltf_version": "2.0",
+      "meshes": 4,
+      "nodes": 10,
+      "materials": 2,
+      "textures": 4,
+      "images": 4,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 96469,
+      "vertices": 158820,
+      "extensions_used": [
+        "KHR_materials_specular"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 836
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 9209532
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 12049
+      },
+      {
+        "path": "textures/Leaves_baseColor.png",
+        "bytes": 540785
+      },
+      {
+        "path": "textures/Trunk_and_branch_bark_baseColor.jpeg",
+        "bytes": 92229
+      },
+      {
+        "path": "textures/Trunk_and_branch_bark_normal.jpeg",
+        "bytes": 207750
+      },
+      {
+        "path": "textures/Trunk_and_branch_bark_specularf0.png",
+        "bytes": 135054
+      }
+    ],
+    "total_bytes": 10198235,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Realistic Tree Pack — Oak, Birch, Pine & Willow\" by sattorov-murodjon (https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Realistic Tree Pack — Oak, Birch, Pine & Willow](https://sketchfab.com/3d-models/realistic-tree-pack-oak-birch-pine-willow-57b29f264f6b49fa8e15f59d56986d7c) by [sattorov-murodjon](https://sketchfab.com/sattorov-murodjon) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

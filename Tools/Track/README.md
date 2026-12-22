@@ -63,6 +63,34 @@ hedgerows from world-space UVs and the per-vertex turf mask in UV1. Unreal
 custom material nodes cannot declare free functions; `M_Verge` and
 `M_Schist` use a local struct with member functions instead.
 
+## English parkland trees (Sketchfab CC-BY)
+
+The roadside broadleaf trees (`SM_EnglishBeech`, `SM_EnglishOak`, `SM_OldOak`)
+are processed from three CC-BY models downloaded with the Sketchfab tooling
+from branch `orca/sketchfab-tools` (credits in `CREDITS.md`). Keep the token
+and raw downloads out of git; the tool stores packages under
+`Saved/Sketchfab/<uid>/`. From the repository root:
+
+```powershell
+# Download the three source packages by UID (skip if already present)
+& 'C:\Users\suun\orca\workspaces\UnrealTour\sketchfab-tools\Tools\Sketchfab\sketchfab.ps1' download 0983d8933531491f9be71c669e8a907b --out Saved/Sketchfab/0983d8933531491f9be71c669e8a907b
+& 'C:\Users\suun\orca\workspaces\UnrealTour\sketchfab-tools\Tools\Sketchfab\sketchfab.ps1' download 57b29f264f6b49fa8e15f59d56986d7c --out Saved/Sketchfab/57b29f264f6b49fa8e15f59d56986d7c
+& 'C:\Users\suun\orca\workspaces\UnrealTour\sketchfab-tools\Tools\Sketchfab\sketchfab.ps1' download 3dc59560f2d24345bdbe65c44636453b --out Saved/Sketchfab/3dc59560f2d24345bdbe65c44636453b
+# Join/normalise meshes to 10 m, export FBX and resize textures -> Saved/ParklandTrees
+& 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe' -b --factory-startup --python-exit-code 1 -P Tools/Track/BuildParklandTrees.py
+# Import textures, M_Parkland* materials, MIs and Nanite meshes -> /Game/Track
+$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+& $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportParklandTrees.py"
+```
+
+`CircuitScenery.cpp` instances them through `FRoadside` (Nanite instanced
+static meshes, collision disabled) for the ~24% of tree sites that use 3D
+trees instead of the crossed canopy cards: beech ~50%, old oak ~40% and the
+spreading `SM_EnglishOak` ~10%. `BuildParklandTrees.py` expects material slot
+names `Bark` + `Leaves` and exports `Saved/ParklandTrees/manifest.json`;
+`ImportParklandTrees.py` assigns per-tree material instances by slot name and
+enables Nanite. The earlier `SM_ValleyMaple` asset is no longer placed.
+
 ## Review the circuit
 
 ```powershell

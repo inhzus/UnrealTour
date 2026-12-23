@@ -17,7 +17,7 @@ Baseline `Check.cmd -ExistingBuild` passes all 13 editor tests, Smoke, Probe, La
 
 ## Stage 1 — Measurement, telemetry and solver foundation
 
-Commit: see `git log` ("Stage 1 ...").
+Commit: `ce0af08` Stage 1: fixed-step policy, deterministic replay, telemetry hashes and benchmark suite.
 
 ### What changed
 
@@ -40,7 +40,7 @@ Commit: see `git log` ("Stage 1 ...").
 
 ## Stage 2 — Tire model v2
 
-Commit: "Stage 2: stateful tire model v2 ..." (see `git log`).
+Commit: `239fd56` Stage 2: stateful tire model v2 with relaxation, combined slip, surfaces and thermal state.
 
 ### What changed
 
@@ -69,7 +69,7 @@ Commit: "Stage 2: stateful tire model v2 ..." (see `git log`).
 
 ## Stage 3 — Drivetrain, differential, gearbox/shift, regen and launch logic
 
-Status: implemented and verified below.
+Commit: `830c187` Stage 3: drivetrain torque curves, gearbox shifts, differentials, energy, launch control and telemetry. Status: implemented and verified below.
 
 ### What changed (Stage 3)
 
@@ -139,3 +139,15 @@ Scripted tests and telemetry cannot replace human feel sign-off. For Stage 2/3 a
 2. Step steer and slalom at 80–160 km/h and a fast corner plus kerb: confirm turn-in is responsive without a vague delay (lateral relaxation σ=0.40 m default can be tuned through `TourTire::FParams::RelaxLatM`), the limit is catchable, and kerb/off-track excursions do not snap.
 3. Check tire telemetry in `power.csv` (temperature/wear/relax/align columns) after a stint; optionally request a Stage 2 follow-up to narrow the 75–110 °C full-grip window or enable FrictionEllipse launch/TC defaults if the baseline-compatible setting feels too conservative.
 4. `DriveAI.cmd` (or `-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60`) should report `TOUR AI PASS laps=2` with zero contact loss; note any lap-time or balance change relative to the recorded 145.2 s / 144.9 s laps.
+
+## Final verification (Stages 1–3)
+
+- **Manual scripted regression**: `pwsh -File Tools\ManualTrials.ps1 -Batch 14` exit 0 and `TestManual.py 14` exit 0 across all four batches (keys/pad/recover/late/wall/pulse/advice at 30/60/120 Hz and 75 % grip 60 Hz). Sample rows: keys gap 4.39 m / peak slip 7.61° (75 % grip batch), pad gap 5.10 m / 2.42°, recover 4.66 m / 4.37°, intentional wall 1 wall event, pulse 3.35 m / 4.89°, advice 6.01 m / 2.08°. Logs: `Saved/PhysicsOverhaul/stage3/manual-trials.log`, `manual-validation.log`.
+- **Ground/kerb matrix**: `Tools\Vehicle\CheckGround.ps1` exit 0 at 30/60/120 Hz (`TOUR GROUND PASS frames=3876 errors=0`), 0 skipped kerb phases across 300/350 km/h and 15°/90°, impulse error ≤ 0.75 %, crest error ≤ 0.25 cm, 101,610 seam/crossing samples with 0 mismatches, contact solver cost p99 41.7 µs / worst 8 frames 353.9 µs. Log: `Saved/PhysicsOverhaul/stage3/ground-check.log`.
+- **Commits on `orca/physics-overhaul`** (local, not pushed):
+  - `dc790a7` Add ten-stage vehicle physics overhaul plan
+  - `ce0af08` Stage 1: fixed-step policy, deterministic replay, telemetry hashes and benchmark suite
+  - `239fd56` Stage 2: stateful tire model v2 with relaxation, combined slip, surfaces and thermal state
+  - `830c187` Stage 3: drivetrain torque curves, gearbox shifts, differentials, energy, launch control and telemetry
+  - final docs commit: closes out results/plan status
+- Working tree base for integration: branch `orca/physics-overhaul` from main `5f11717`; only `Source/UnrealTour/Vehicle/Physics/*`, `TourMode.{h,cpp}`, `TourGroundCheck.{h,cpp}`, `TourPowerLog.cpp`, `TourRecording.cpp`, `Tools/PhysicsBench.py` and `Docs/*` touched.

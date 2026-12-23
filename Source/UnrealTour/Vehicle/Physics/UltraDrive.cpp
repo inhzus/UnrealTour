@@ -1,4 +1,5 @@
 #include "UltraDrive.h"
+#include "TourAero.h"
 
 namespace TourUltra
 {
@@ -35,23 +36,26 @@ void FBattery::Advance(double DCWatts,double Dt)
 
 double Grip(double LoadN,bool Asphalt)
 {
-    const double Load=FMath::Max(0.,LoadN);
-    return Load*(Asphalt?FSpec::DryMu:FSpec::GrassMu)*FMath::Clamp(1.-.08*(Load/6000.-1.),.72,1.1);
+    return TourTire::GripAtLoad(LoadN,Asphalt?TourTire::ESurface::DryAsphalt:TourTire::ESurface::Grass,
+        0.,TourTire::FParams{});
 }
 
-double Drag(double SpeedMps) { return .5*FSpec::AirDensity*FSpec::CdA*SpeedMps*SpeedMps; }
-double Downforce(double SpeedMps) { return .5*FSpec::AirDensity*FSpec::DownArea*SpeedMps*SpeedMps; }
+// Stage 6: delegate to the canonical aero module with the calibrated
+// Production map (sensitivities off), bit-identical to the scalar curves.
+double Drag(double SpeedMps)
+{
+    static const TourAero::FAeroMap Map = TourAero::FAeroMap::Production();
+    return TourAero::DragAtSpeed(SpeedMps, Map);
+}
+double Downforce(double SpeedMps)
+{
+    static const TourAero::FAeroMap Map = TourAero::FAeroMap::Production();
+    return TourAero::DownforceAtSpeed(SpeedMps, Map);
+}
 
 double SlipShape(double R)
 {
-    if (!(R>0.)) return 0.;
-    if (R<=1.)
-    {
-        const double T=1.-R;
-        return 1.-T*T*T;
-    }
-    const double Z=(R-1.)/FSpec::SlideWidth;
-    return FSpec::SlideGrip+(1.-FSpec::SlideGrip)/(1.+Z*Z);
+    return TourTire::SlipShape(R,TourTire::FParams{});
 }
 
 double LongitudinalLimit(double Qy)
@@ -63,35 +67,7 @@ double LongitudinalLimit(double Qy)
 void CombinedForces(double GripN,double Qy,double FxRequest,
     double& Qx,double& Fx,double& Fy,double& G)
 {
-    Qx=Fx=Fy=G=0.;
-    if (!(GripN>0.) || !FMath::IsFinite(GripN) || !FMath::IsFinite(Qy) || !FMath::IsFinite(FxRequest))
-    {
-        Qx=0.;
-        return;
-    }
-    const double Sign=FxRequest>=0. ? 1. : -1.;
-    const double Target=FMath::Abs(FxRequest);
-    if (FMath::Abs(Qy)<1.e-9)
-    {
-        // Pure longitudinal branch is invertible in closed form, preserving
-        // the calibrated straight-line demand and force cap exactly.
-        const double Y=FMath::Clamp(Target/GripN,0.,1.);
-        G=Y;
-        Fx=Sign*Y*GripN;
-        Fy=0.;
-        Qx=Sign*(Y>=1. ? 1. : 1.-FMath::Pow(1.-Y,1./3.));
-        return;
-    }
-    // Lateral force follows the slip-angle curve including its post-peak
-    // fall-off. The remaining friction ellipse carries longitudinal force;
-    // default ABS/TCS never trades lateral grip away for drive or braking.
-    const double S=SlipShape(FMath::Abs(Qy));
-    const double Cap=GripN*FMath::Sqrt(FMath::Max(0.,1.-S*S));
-    const double MagFx=FMath::Min(Target,Cap);
-    Fx=Sign*MagFx;
-    Fy=GripN*S*FMath::Sign(Qy);
-    Qx=Sign*MagFx/FMath::Max(1.e-9,GripN);
-    G=FMath::Sqrt(Fx*Fx+Fy*Fy)/GripN;
+    TourTire::CombinedForcesRequest(GripN,Qy,FxRequest,Qx,Fx,Fy,G,TourTire::FParams{});
 }
 
 double FullDriveN(double V,double AvailableDCWatts)
@@ -104,33 +80,207 @@ double FullDriveN(double V,double AvailableDCWatts)
 
 FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FBattery& Pack,double Dt)
 {
+    return Step(C,SpeedMps,Pedal,Brake,Pack,nullptr,Dt);
+}
+
+FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FBattery& Pack,
+             FVehicleState* Vehicle,double Dt)
+{
     FOutput Out;
     if (!(Dt>0.)) return Out;
-    Out.DragN=Drag(SpeedMps);
-    Out.DownN=Downforce(SpeedMps);
+    // The 6-argument/stateless path preserves the calibrated steady-state
+    // forces exactly (compat rollback). Persistent FVehicleState enables the
+    // active overhaul modes (FrictionEllipse + longitudinal transient, BrakeV2,
+    // GT aero, assists, surface/kerb physics) and -TourPhysicsCompat restores
+    // the same compat profile for gameplay rollback.
+    FVehicleState Local;
+    Local.ResetCompat();
+    FVehicleState& VS=Vehicle ? *Vehicle : Local;
+    const TourTire::FParams& TP=VS.Params;
+    // Active GT aero map (level reference equals the calibrated drag/downforce
+    // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
+    if (VS.bAeroGT)
+    {
+        static const TourAero::FAeroMap GTMap=[]()
+        {
+            TourAero::FAeroMap M=TourAero::FAeroMap::GTRoadCar();
+            // Cooling drag is disabled in the calibrated model because the
+            // base CdA already includes nominal cooling; the duct map remains
+            // available to the module/telemetry.
+            M.CoolingDragCdA=0.;
+            return M;
+        }();
+        TourAero::FAeroState AS;
+        AS.SpeedMps=SpeedMps;
+        AS.RideHeightFrontM=VS.AeroRideHeightFrontM;
+        AS.RideHeightRearM=VS.AeroRideHeightRearM;
+        AS.PitchRad=VS.AeroPitchRad;
+        AS.RollRad=VS.AeroRollRad;
+        AS.YawRad=VS.AeroYawRad;
+        AS.DraftFactor=VS.AeroDraft;
+        AS.CoolantTempC=VS.AeroCoolantTempC;
+        const TourAero::FAeroOutput Aero=TourAero::Evaluate(AS,GTMap);
+        Out.DragN=Aero.DragN;
+        Out.DownN=Aero.DownforceN;
+        Out.AeroWheelDownN[0]=Aero.FrontLeftDownN;
+        Out.AeroWheelDownN[1]=Aero.FrontRightDownN;
+        Out.AeroWheelDownN[2]=Aero.RearLeftDownN;
+        Out.AeroWheelDownN[3]=Aero.RearRightDownN;
+        Out.AeroSideN=Aero.SideForceN;
+        Out.AeroYawMomentNm=Aero.YawMomentNm;
+        Out.AeroCopFromFrontM=Aero.CopFromFrontM;
+    }
+    else
+    {
+        Out.DragN=Drag(SpeedMps);
+        Out.DownN=Downforce(SpeedMps);
+        Out.AeroWheelDownN[0]=.2*Out.DownN;
+        Out.AeroWheelDownN[1]=.2*Out.DownN;
+        Out.AeroWheelDownN[2]=.3*Out.DownN;
+        Out.AeroWheelDownN[3]=.3*Out.DownN;
+        Out.AeroSideN=0.;
+        Out.AeroYawMomentNm=0.;
+        Out.AeroCopFromFrontM=1.8;
+    }
     Out.LimitW=Pack.AvailableW(Dt);
     const double Aux=FMath::Min(FSpec::AuxW,Out.LimitW);
     const double WheelBudget=(Out.LimitW-Aux)*FSpec::InverterMotorEfficiency*FSpec::GearEfficiency;
     // Progressive pedal with brake priority. No power requested during a backwards roll
     // until forward torque arrests it near rest (handled by friction braking below).
     const double Gas=Brake>0. ? 0. : FMath::Clamp(Pedal,0.,1.);
-    const double Demand=Gas*(.4+.6*Gas);
     const double Stop=FMath::Clamp(Brake,0.,1.);
-    double Capacity[4], Compliance[4], Qy[4];
+    double Demand=Gas*(.4+.6*Gas);
+    // Stage 7 assists active: subtle GT traction/stability/launch intervention.
+    if (VS.bAssists)
+    {
+        TourAssists::FInput AIn;
+        AIn.SpeedMps=FMath::Abs(SpeedMps);
+        AIn.SteerRad=VS.AssistSteerRad;
+        AIn.YawRateRad=VS.AssistYawRateRad;
+        AIn.SideslipRad=VS.AssistSideslipRad;
+        AIn.Throttle=Gas;
+        AIn.Brake=Stop;
+        AIn.Dt=Dt;
+        for (int32 I=0; I<4; ++I)
+        {
+            const double Kappa=FMath::IsFinite(VS.Tire[I].RelaxKappa) ?
+                FMath::Max(0.,VS.Tire[I].RelaxKappa) : 0.;
+            const double AlphaNorm=TP.PeakSlipAngle>1.e-6 ? C[I].SlipAngleRad/TP.PeakSlipAngle : 0.;
+            AIn.WheelSlipRatio[I]=FMath::Sqrt(Kappa*Kappa+FMath::Square(AlphaNorm*TP.PeakSlipRatio));
+            AIn.WheelGripN[I]=FMath::Max(1.,C[I].LoadN*1.2);
+            AIn.bDrivenWheel[I]=true;
+        }
+        AIn.bLaunchArmed=(Gas>.9&&Stop<.05&&FMath::Abs(SpeedMps)<1.);
+        const TourAssists::FOutput AOut=TourAssists::Step(VS.AssistState,VS.AssistConfig,AIn);
+        double MaxCut=0.;
+        for (int32 I=0; I<4; ++I)
+        {
+            MaxCut=FMath::Max(MaxCut,AOut.DriveCut[I]);
+            VS.AssistBrakeDeltaNm[I]=AOut.BrakeDeltaNm[I];
+        }
+        Demand*=FMath::Clamp(1.-MaxCut,0.,1.)*FMath::Clamp(AOut.LaunchScale,0.,1.);
+        Out.AssistTcCut=AOut.TcCut;
+        Out.AssistDriveCut=MaxCut;
+        Out.AssistEscYawMomentNm=AOut.YawMomentRequestNm;
+        Out.AssistLaunchScale=AOut.LaunchScale;
+        Out.bAssistEscActive=AOut.bEscActive;
+        Out.bAssistTcActive=AOut.bTcActive;
+        Out.bAssistLaunchActive=AOut.bLaunchActive;
+    }
+    else
+    {
+        for (double& Delta : VS.AssistBrakeDeltaNm) Delta=0.;
+    }
+    double Capacity[4],Compliance[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
+    TourTire::ESurface Surface[4];
     for (int32 I=0; I<4; ++I)
     {
         FWheel& W=Out.Wheel[I];
-        W.GripN=(C[I].MeanGripN>=0. ? C[I].MeanGripN : Grip(C[I].LoadN,C[I].Asphalt))*FMath::Clamp(C[I].GripScale,0.,1.);
-        Qy[I]=-C[I].SlipAngleRad/FSpec::PeakAngle;
-        // Friction ellipse: lateral force follows the slip-shape curve and
-        // default ABS/TCS caps longitudinal force to preserve lateral grip.
-        Capacity[I]=W.GripN*LongitudinalLimit(Qy[I]);
-        Compliance[I]=FSpec::PeakSlip*FMath::Abs(C[I].SpeedMps)/FMath::Max(1.,W.GripN);
+        TourTire::ESurface Sur=C[I].Asphalt ? TourTire::ESurface::DryAsphalt : TourTire::ESurface::Grass;
+        if (C[I].SurfaceKind>=0)
+            Sur=static_cast<TourTire::ESurface>(FMath::Clamp(C[I].SurfaceKind,0,TourTire::SurfaceCount-1));
+        Surface[I]=Sur;
+        TourTire::FTireState& TS=VS.Tire[I];
+        // Explicit/classified non-dry surfaces compute load-sensitive grip
+        // from the surface table; dry asphalt keeps the averaged MeanGripN
+        // straight-line path so the calibrated envelope is bit-exact.
+        const bool bSurfaceOverride=C[I].SurfaceKind>=0&&C[I].SurfaceKind!=int32(TourTire::ESurface::DryAsphalt);
+        const double BaseGrip=bSurfaceOverride ?
+            TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP) :
+            (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP));
+        const double TScale=VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP) : 1.;
+        const double WScale=VS.bThermal ? TourTire::WearGripScale(TS,TP) : 1.;
+        const double PScale=VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.;
+        ThermalScale[I]=TScale;
+        WearScale[I]=WScale;
+        W.GripN=BaseGrip*TScale*WScale*PScale*FMath::Clamp(C[I].GripScale,0.,1.);
+        const double RawAlpha=C[I].SlipAngleRad;
+        const double Speed=FMath::Abs(C[I].SpeedMps);
+        const int32 SurfIndex=FMath::Clamp(int32(Sur),0,TourTire::SurfaceCount-1);
+        const double RelaxScale=TP.SurfaceRelaxScale[SurfIndex]>0. ? TP.SurfaceRelaxScale[SurfIndex] : 1.;
+        if (VS.bTransient)
+        {
+            if (!TS.bInitialized) TS.RelaxAlpha=RawAlpha;
+            else
+            {
+                const double TauLat=TP.RelaxLatM*RelaxScale/FMath::Max(Speed,TP.LowSpeedFloorMps);
+                if (TauLat>1.e-9) TS.RelaxAlpha+=(RawAlpha-TS.RelaxAlpha)*(1.-FMath::Exp(-Dt/TauLat));
+                else TS.RelaxAlpha=RawAlpha;
+            }
+            AlphaEff[I]=TS.RelaxAlpha;
+        }
+        else
+        {
+            TS.RelaxAlpha=RawAlpha;
+            AlphaEff[I]=RawAlpha;
+        }
+        Qy[I]=-AlphaEff[I]/TP.PeakSlipAngle;
+        // Friction ellipse: lateral force follows the effective slip-shape
+        // curve and default ABS/TCS caps longitudinal force to preserve
+        // lateral grip in the calibrated compatibility mode.
+        Capacity[I]=W.GripN*TourTire::LongitudinalLimit(Qy[I],TP);
+        Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,W.GripN);
+        CrrAll[I]=VS.bSurfaceActive ? TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP) : FSpec::Crr;
+    }
+    // Stage 5 braking stack: one TourBrakes::Step per substep for all four
+    // wheels (pedal curve, bias, pressure lag, fade, ABS and handbrake/ESC
+    // blending). ProductionCompat reproduces the old 4,500/2,500 Nm caps;
+    // bBrakeV2 selects the full v2 spec.
+    TourBrakes::FBrakeInput BIn;
+    BIn.Pedal=Stop;
+    BIn.Handbrake=0.;
+    BIn.SpeedMps=SpeedMps;
+    BIn.RadiusM=FSpec::Radius;
+    for (int32 I=0; I<4; ++I)
+    {
+        const double ReqTorque=(I<2 ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm)*Stop;
+        const double CapTorque=Capacity[I]*FSpec::Radius;
+        BIn.WheelSlipRatio[I]=CapTorque>1.e-6 ?
+            -FMath::Clamp(ReqTorque/FMath::Max(1.,CapTorque),0.,1.)*TP.PeakSlipRatio : 0.;
+        BIn.WheelSpeedMps[I]=C[I].SpeedMps;
+        BIn.bAbsEnabled[I]=true;
+        BIn.TireLongitudinalCapacityN[I]=Capacity[I];
+        BIn.AvailableRegenTorqueNm[I]=0.;
+        BIn.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
+    }
+    const TourBrakes::FBrakeOutput BOut=TourBrakes::Step(VS.BrakeState,VS.BrakeSpec,BIn,Dt);
+    Out.BrakePressureFront=BOut.PressureFront;
+    Out.BrakePressureRear=BOut.PressureRear;
+    Out.BrakeRegenEnergyJ=BOut.RegenEnergyJ;
+    for (int32 I=0; I<4; ++I)
+    {
+        FWheel& W=Out.Wheel[I];
         const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
-        const double BrakeFraction=C[I].SpeedMps<-.1 ? FMath::Max(Stop,Gas) : Stop;
-        const double BrakeCapacity=(I<2 ? 4500. : 2500.)/FSpec::Radius;
-        W.BrakeN=Direction*FMath::Min(BrakeFraction*BrakeCapacity,Capacity[I]);
-        W.RollingN=Direction*FMath::Min(FSpec::Crr*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
+        // Keep the old reverse-roll friction braking priority.
+        const double FrictionTorque=C[I].SpeedMps<-.1 ?
+            FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
+        W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
+        W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
+        W.DiscTempC=BOut.DiscTempC[I];
+        W.BrakeFade=BOut.Fade[I];
+        W.bAbsActive=BOut.bAbsActive[I];
+        W.AbsScale=BOut.AbsScale[I];
+        W.HandbrakeNm=BOut.HandbrakeNm[I];
     }
 
     // One open front differential, two independent rear motors. The DC budget is
@@ -158,16 +308,83 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=L; I<=R; ++I)
         {
             FWheel& W=Out.Wheel[I];
+            TourTire::FTireState& TS=VS.Tire[I];
             W.DriveN=Low;
-            W.SlipRatio=FSpec::PeakSlip*(Low-W.BrakeN)/FMath::Max(1.,W.GripN);
+            W.SlipRatio=TP.PeakSlipRatio*(Low-W.BrakeN)/FMath::Max(1.,W.GripN);
             W.TreadMps=C[I].SpeedMps+Compliance[I]*(Low-W.BrakeN);
             const double Request=Low-W.BrakeN-W.RollingN;
+            const double Speed=FMath::Abs(C[I].SpeedMps);
+            const double Y=W.GripN>1.e-9 ? FMath::Clamp(Request/FMath::Max(1.e-9,W.GripN),-1.,1.) : 0.;
+            const double KappaTarget=W.GripN>1.e-9 ?
+                FMath::Sign(Y)*(FMath::Abs(Y)>=1. ? 1. : 1.-FMath::Pow(1.-FMath::Abs(Y),1./3.))*TP.PeakSlipRatio : 0.;
+            if (VS.bTransient)
+            {
+                if (Gas<=1.e-9 && Stop<=1.e-9) TS.RelaxKappa=KappaTarget;
+                else if (!TS.bInitialized) TS.RelaxKappa=KappaTarget;
+                else if (VS.bLongitudinalTransient)
+                {
+                    const int32 SurfIndex=FMath::Clamp(int32(Surface[I]),0,TourTire::SurfaceCount-1);
+                    const double Relax=TP.SurfaceRelaxScale[SurfIndex]>0. ? TP.SurfaceRelaxScale[SurfIndex] : 1.;
+                    const double TauLong=TP.RelaxLongM*Relax/FMath::Max(Speed,TP.LowSpeedFloorMps);
+                    TS.RelaxKappa+=(KappaTarget-TS.RelaxKappa)*
+                        (TauLong>1.e-9 ? 1.-FMath::Exp(-Dt/TauLong) : 1.);
+                }
+                else TS.RelaxKappa=KappaTarget;
+            }
+            else TS.RelaxKappa=KappaTarget;
             double Fx,Fy,G;
-            CombinedForces(W.GripN,Qy[I],Request,W.Qx,Fx,Fy,G);
+            if (VS.Combined==TourTire::ECombinedMode::FrictionEllipse)
+            {
+                TourTire::FInputs In;
+                In.LoadN=C[I].LoadN;
+                In.ForwardSpeed=C[I].SpeedMps;
+                In.SlipRatio=TS.RelaxKappa;
+                In.SlipAngle=AlphaEff[I];
+                In.CamberRad=C[I].CamberRad;
+                In.GripScale=1.;
+                In.Wetness=C[I].Wetness;
+                In.Surface=Surface[I];
+                const TourTire::FOutputs TO=TourTire::Evaluate(In,TP,TourTire::ECombinedMode::FrictionEllipse);
+                const double ScaleFactor=TO.GripN>1.e-9 ? W.GripN/TO.GripN : 0.;
+                // Progressive combined-slip law: lateral force follows the
+                // FrictionEllipse slip-vector direction (yields under drive/
+                // brake demand), while longitudinal force keeps the calibrated
+                // request/ellipse allocation so corner-exit traction and the
+                // calibrated acceleration envelope are preserved.
+                double QxBase=0.,FxBase=0.,FyBase=0.,GBase=0.;
+                TourTire::CombinedForcesRequest(W.GripN,Qy[I],Request,QxBase,FxBase,FyBase,GBase,TP);
+                const double LatBlend=FMath::Clamp((FMath::Abs(Qy[I])-.02)/.13,0.,1.);
+                Fx=FMath::Lerp(TO.Fx*ScaleFactor,FxBase,LatBlend);
+                const double FyEllipse=TO.Fy*ScaleFactor;
+                Fy=FMath::Lerp(FyBase,FyEllipse,FMath::Clamp(VS.CombinedLateralYield,0.,1.));
+                Fy*=FMath::Clamp(VS.ActiveLateralGripScale,.9,1.1);
+                // Re-enforce the friction circle after the GT tuning scale.
+                const double Mag=FMath::Sqrt(Fx*Fx+Fy*Fy);
+                if (Mag>W.GripN&&Mag>1.e-9)
+                {
+                    Fx*=W.GripN/Mag;
+                    Fy*=W.GripN/Mag;
+                }
+                W.AlignTorqueNm=TO.AlignTorqueNm*ScaleFactor;
+                W.Qx=TO.NormalizedLongSlip;
+                W.Qy=TO.NormalizedLatSlip;
+                G=W.GripN>1.e-9 ? FMath::Sqrt(Fx*Fx+Fy*Fy)/W.GripN : 0.;
+            }
+            else
+            {
+                TourTire::CombinedForcesRequest(W.GripN,Qy[I],Request,W.Qx,Fx,Fy,G,TP);
+                const double Rho=FMath::Sqrt(FMath::Square(W.SlipRatio/TP.PeakSlipRatio)+Qy[I]*Qy[I]);
+                const double Trail=TP.PneumaticTrailM/(1.+4.*Rho*Rho);
+                W.AlignTorqueNm=Trail*Fy;
+            }
             W.Fx=Fx;
             W.LateralN=Fy;
             W.Qy=Qy[I];
             W.CombinedG=G;
+            W.SlipAngleEffRad=AlphaEff[I];
+            W.RelaxAlphaRad=TS.RelaxAlpha;
+            W.RelaxKappa=TS.RelaxKappa;
+            W.MuScale=ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
         }
         const double Tread=.5*(Out.Wheel[L].TreadMps+Out.Wheel[R].TreadMps);
         Out.Rpm[M]=Motor.Rpm(Tread);
@@ -196,6 +413,54 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             Out.BrakeN+=W.BrakeN;
             Out.RollingN+=W.RollingN;
         }
+    }
+    // Active combined-slip/longitudinal-transient telemetry keeps the physical
+    // force identity in AppliedDriveN (Fx + brake + rolling). Out.DriveN keeps
+    // its historical demand-based meaning (zero under brake/coast) used by
+    // manual logs, steering cues and compat calibration tests.
+    if (VS.bLongitudinalTransient||VS.Combined==TourTire::ECombinedMode::FrictionEllipse)
+    {
+        double SumFx=0.;
+        for (int32 I=0; I<4; ++I) SumFx+=Out.Wheel[I].Fx;
+        Out.AppliedDriveN=SumFx+Out.BrakeN+Out.RollingN;
+    }
+    else Out.AppliedDriveN=Out.DriveN;
+    // Thermal/wear/graining update, then expose final tire state telemetry.
+    for (int32 I=0; I<4; ++I)
+    {
+        TourTire::FTireState& TS=VS.Tire[I];
+        if (VS.bThermal)
+        {
+            TourTire::FInputs In;
+            In.LoadN=C[I].LoadN;
+            In.ForwardSpeed=C[I].SpeedMps;
+            In.Wetness=C[I].Wetness;
+            In.Surface=Surface[I];
+            In.SlipRatio=TS.RelaxKappa;
+            In.SlipAngle=TS.RelaxAlpha;
+            TourTire::FOutputs TO;
+            TO.Fx=Out.Wheel[I].Fx;
+            TO.Fy=Out.Wheel[I].LateralN;
+            TO.GripN=Out.Wheel[I].GripN;
+            TO.SlipRatioEff=TS.RelaxKappa;
+            TO.SlipAngleEff=TS.RelaxAlpha;
+            const double Veff=FMath::Max(FMath::Abs(In.ForwardSpeed),FMath::Max(TP.SlipSpeedFloorMps,.1));
+            TO.SlipPowerW=FMath::Abs(TO.Fx*(TS.RelaxKappa*Veff))+
+                FMath::Abs(TO.Fy*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-1.45,1.45))*Veff));
+            // Slips passed in equal the current relaxed state, so StepState's
+            // relaxation stage is a no-op and only thermal/wear advances.
+            TourTire::StepState(TS,In,TO,TP,Dt);
+        }
+        FWheel& W=Out.Wheel[I];
+        W.TempC=TS.TreadC;
+        W.CarcassC=TS.CarcassC;
+        W.Wear=TS.Wear;
+        W.Grain=TS.Grain;
+        W.RelaxAlphaRad=TS.RelaxAlpha;
+        W.RelaxKappa=TS.RelaxKappa;
+        W.MuScale=(VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP)*
+            TourTire::WearGripScale(TS,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+        TS.bInitialized=true;
     }
     Out.DCWatts=Aux+Out.DriveW/(FSpec::GearEfficiency*FSpec::InverterMotorEfficiency)
         -Out.RegenW*FSpec::RegenEfficiency;

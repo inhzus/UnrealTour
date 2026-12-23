@@ -1,0 +1,290 @@
+#include "TourAero.h"
+#include "UltraDrive.h"
+#include <limits>
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+namespace TourAeroTest
+{
+void Print(const TCHAR* Group, const FString& Text)
+{
+    UE_LOG(LogTemp, Display, TEXT("TOUR AERO %s %s"), Group, *Text);
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAeroTest, "UnrealTour.Drive.Aero",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAeroTest::RunTest(const FString&)
+{
+    using namespace TourAero;
+    using namespace TourAeroTest;
+    const FAeroMap Prod = FAeroMap::Production();
+    const FAeroMap GT = FAeroMap::GTRoadCar();
+
+    // ---- 1. Calibration point and production parity -----------------------
+    const double V300 = 300. / 3.6;
+    const FAeroOutput Level300 = Evaluate(LevelState(V300, Prod), Prod);
+    TestTrue(TEXT("Drag at 300 km/h equals 3062.5 N"), FMath::Abs(Level300.DragN - 3062.5) < .01);
+    TestTrue(TEXT("Downforce at 300 km/h equals production"),
+        FMath::Abs(Level300.DownforceN - TourUltra::Downforce(V300)) < 1.e-9);
+    TestTrue(TEXT("Front downforce share is 40 percent"),
+        FMath::Abs(Level300.FrontDownN - .40 * Level300.DownforceN) < 1.e-9);
+    TestTrue(TEXT("Rear downforce share is 60 percent"),
+        FMath::Abs(Level300.RearDownN - .60 * Level300.DownforceN) < 1.e-9);
+    TestTrue(TEXT("Center of pressure 1.8 m behind the front axle"),
+        FMath::Abs(Level300.CopFromFrontM - 1.8) < 1.e-9);
+    TestTrue(TEXT("Center of pressure 0.25 m behind CG"), FMath::Abs(Level300.CpBehindCgM - .25) < 1.e-9);
+    TestTrue(TEXT("Level pitch moment equals downforce times CP offset"),
+        FMath::Abs(Level300.PitchMomentNm - .25 * Level300.DownforceN) < 1.e-6);
+    TestTrue(TEXT("Level left/right split is equal"),
+        FMath::Abs(Level300.LeftDownN - Level300.RightDownN) < 1.e-9);
+    TestTrue(TEXT("Level yaw moment is zero"), FMath::Abs(Level300.YawMomentNm) < 1.e-9);
+
+    const double KeySpeedsKph[] = {0., 30., 60., 100., 150., 200., 250., 300., 350., 361.773, 400., 432.};
+    for (double Kph : KeySpeedsKph)
+    {
+        const double V = Kph / 3.6;
+        const FAeroOutput P = Evaluate(LevelState(V, Prod), Prod);
+        const FAeroOutput G = Evaluate(LevelState(V, GT), GT);
+        TestTrue(TEXT("Production map matches drag curve"),
+            FMath::Abs(P.DragN - TourUltra::Drag(V)) < 1.e-9);
+        TestTrue(TEXT("Production map matches downforce curve"),
+            FMath::Abs(P.DownforceN - TourUltra::Downforce(V)) < 1.e-9);
+        TestTrue(TEXT("GT level reference matches production drag"),
+            FMath::Abs(G.DragN - TourUltra::Drag(V)) < 1.e-9);
+        TestTrue(TEXT("GT level reference matches production downforce"),
+            FMath::Abs(G.DownforceN - TourUltra::Downforce(V)) < 1.e-9);
+        TestTrue(TEXT("GT level reference matches production front split"),
+            FMath::Abs(G.FrontDownN - .40 * TourUltra::Downforce(V)) < 1.e-9);
+        TestTrue(TEXT("Aero outputs stay finite"), FMath::IsFinite(P.DragN) && FMath::IsFinite(G.DownforceN)
+            && FMath::IsFinite(G.CopFromFrontM) && FMath::IsFinite(G.PitchMomentNm));
+    }
+    for (double Kph : {60., 100., 200., 300., 350.})
+    {
+        const double V = Kph / 3.6;
+        const FAeroOutput O = Evaluate(LevelState(V, Prod), Prod);
+        Print(TEXT("force"), FString::Printf(TEXT("speed_kph=%.0f drag_N=%.3f downforce_N=%.3f front_N=%.3f rear_N=%.3f cop_m=%.4f cda_eff=%.4f"),
+            Kph, O.DragN, O.DownforceN, O.FrontDownN, O.RearDownN, O.CopFromFrontM, O.CdAEffective));
+    }
+    TestTrue(TEXT("Drag at 100 km/h"), FMath::Abs(Evaluate(LevelState(100. / 3.6, Prod), Prod).DragN - 340.27778) < .01);
+    TestTrue(TEXT("Drag at 200 km/h"), FMath::Abs(Evaluate(LevelState(200. / 3.6, Prod), Prod).DragN - 1361.11111) < .01);
+    TestTrue(TEXT("Zero speed produces zero forces and reference CP"),
+        Evaluate(LevelState(0., Prod), Prod).DragN == 0.
+        && Evaluate(LevelState(0., Prod), Prod).DownforceN == 0.
+        && FMath::Abs(Evaluate(LevelState(0., Prod), Prod).CopFromFrontM - 1.8) < 1.e-9);
+
+    // Non-finite guards.
+    {
+        FAeroState Bad = LevelState(V300, GT);
+        Bad.SpeedMps = std::numeric_limits<double>::quiet_NaN();
+        const FAeroOutput O = Evaluate(Bad, GT);
+        TestTrue(TEXT("Non-finite state returns finite zeros"), FMath::IsFinite(O.DragN) && O.DragN == 0.);
+        FAeroState High = LevelState(120., GT);
+        High.PitchRad = 10.;
+        High.RollRad = -10.;
+        High.YawRad = 10.;
+        High.DraftFactor = 2.;
+        const FAeroOutput OH = Evaluate(High, GT);
+        TestTrue(TEXT("Extreme attitude is clamped and finite"), FMath::IsFinite(OH.DragN)
+            && FMath::IsFinite(OH.DownforceN) && FMath::IsFinite(OH.YawMomentNm) && OH.DragN >= 0.);
+    }
+
+    // ---- 2. Ride height / ground effect ------------------------------------
+    {
+        const FAeroState Ref = LevelState(V300, GT);
+        const double RefDown = Evaluate(Ref, GT).DownforceN;
+        FAeroState Low = Ref;
+        Low.RideHeightFrontM = GT.RideHeightRefFrontM - .01;
+        Low.RideHeightRearM = GT.RideHeightRefRearM - .01;
+        const FAeroOutput OL = Evaluate(Low, GT);
+        FAeroState High = Ref;
+        High.RideHeightFrontM = GT.RideHeightRefFrontM + .01;
+        High.RideHeightRearM = GT.RideHeightRefRearM + .01;
+        const FAeroOutput OH = Evaluate(High, GT);
+        Print(TEXT("ride"), FString::Printf(TEXT("speed_kph=300 ref_N=%.3f low10mm_N=%.3f high10mm_N=%.3f low_factor=%.4f high_factor=%.4f"),
+            RefDown, OL.DownforceN, OH.DownforceN, OL.RideHeightFactorFront, OH.RideHeightFactorFront));
+        TestTrue(TEXT("Lower ride height increases downforce"), OL.DownforceN > RefDown);
+        TestTrue(TEXT("Higher ride height reduces downforce"), OH.DownforceN < RefDown);
+        TestTrue(TEXT("10 mm lower gives the configured sensitivity"),
+            FMath::Abs(OL.DownforceN / RefDown - (1. + GT.RideHeightSensitivity * .1)) < 1.e-9);
+        // Monotonic above the stall threshold.
+        double Previous = 1.e9;
+        for (int32 K = 0; K <= 40; ++K)
+        {
+            const double H = .031 + K * .004;
+            const double Factor = RideHeightFactor(H, GT.RideHeightRefFrontM, GT, true);
+            TestTrue(TEXT("Ground effect decreases monotonically with ride height"), Factor <= Previous + 1.e-12);
+            Previous = Factor;
+        }
+        bool bStalled = false;
+        const double StallFactor = RideHeightFactor(.02, GT.RideHeightRefFrontM, GT, true, &bStalled);
+        const double MinFactor = RideHeightFactor(.015, GT.RideHeightRefFrontM, GT, true, &bStalled);
+        TestTrue(TEXT("Below the stall height downforce collapses"), bStalled
+            && StallFactor < 1. && MinFactor <= GT.StallDownforceFactor + 1.e-9);
+        FAeroState Stall = Ref;
+        Stall.RideHeightFrontM = .02;
+        const FAeroOutput OS = Evaluate(Stall, GT);
+        TestTrue(TEXT("Stalled front axle is flagged and loses downforce"), OS.bStalledFront
+            && FMath::Abs(OS.FrontDownN / FMath::Max(1., OS.DownforceN)) < .40);
+        TestTrue(TEXT("Production map is insensitive to ride height"),
+            RideHeightFactor(.02, Prod.RideHeightRefFrontM, Prod, true) == 1.);
+    }
+
+    // Lookup-table ride height map.
+    {
+        FAeroMap Table = GT;
+        Table.bUseRideHeightTable = true;
+        Table.FrontRideHeightCurve = {{.05, .70}, {.10, 1.0}, {.15, .85}};
+        Table.RearRideHeightCurve = {{.15, .80}, {.12, .90}, {.09, 1.0}, {.06, .75}}; // unsorted on purpose
+        TestTrue(TEXT("Table interpolation at a knot"), FMath::Abs(RideHeightFactor(.10, .10, Table, true) - 1.0) < 1.e-12);
+        TestTrue(TEXT("Table interpolation at midpoint"),
+            FMath::Abs(RideHeightFactor(.075, .10, Table, true) - .85) < 1.e-12);
+        TestTrue(TEXT("Table clamps below the first knot"), RideHeightFactor(.01, .10, Table, true) == .70);
+        TestTrue(TEXT("Table clamps above the last knot"), RideHeightFactor(.30, .10, Table, true) == .85);
+        TestTrue(TEXT("Unsorted rear table still interpolates"),
+            FMath::Abs(RideHeightFactor(.105, .10, Table, false) - .95) < 1.e-12);
+        const double First = RideHeightFactor(.075, .10, Table, false);
+        const double Second = RideHeightFactor(.075, .10, Table, false);
+        TestTrue(TEXT("Table lookup is repeatable"), First == Second);
+        const FAeroState Ref = LevelState(V300, GT);
+        TestTrue(TEXT("Table changes downforce relative to the analytic map"),
+            FMath::Abs(Evaluate(Ref, Table).DownforceN / Evaluate(Ref, GT).DownforceN - 1.) > 1.e-6);
+    }
+
+    // ---- 3. Pitch and roll balance -----------------------------------------
+    {
+        const FAeroState Ref = LevelState(250. / 3.6, GT);
+        const FAeroOutput BaseOut = Evaluate(Ref, GT);
+        const double OneDeg = FMath::DegreesToRadians(1.);
+        FAeroState NoseUp = Ref;
+        NoseUp.PitchRad = OneDeg;
+        const FAeroOutput Up = Evaluate(NoseUp, GT);
+        FAeroState NoseDown = Ref;
+        NoseDown.PitchRad = -OneDeg;
+        const FAeroOutput Down = Evaluate(NoseDown, GT);
+        Print(TEXT("attitude"), FString::Printf(TEXT("pitch_deg=-1 front_N=%.3f cop_m=%.5f down_N=%.3f | 0 cop_m=%.5f | +1 front_N=%.3f cop_m=%.5f down_N=%.3f"),
+            Down.FrontDownN, Down.CopFromFrontM, Down.DownforceN, BaseOut.CopFromFrontM, Up.FrontDownN, Up.CopFromFrontM, Up.DownforceN));
+        TestTrue(TEXT("Nose-up reduces front downforce"), Up.FrontDownN < BaseOut.FrontDownN
+            && Down.FrontDownN > BaseOut.FrontDownN);
+        TestTrue(TEXT("Pitch shifts front downforce by the configured factor"),
+            FMath::Abs(Up.FrontDownN / BaseOut.FrontDownN - (1. - GT.PitchSensitivity * OneDeg)
+                * (1. + GT.PitchTotalSensitivity * OneDeg)) < 1.e-9
+            && FMath::Abs(Down.FrontDownN / BaseOut.FrontDownN - (1. + GT.PitchSensitivity * OneDeg)
+                * (1. - GT.PitchTotalSensitivity * OneDeg)) < 1.e-9);
+        TestTrue(TEXT("Nose-up shifts balance rearward (CP moves back from front axle)"),
+            Up.CopFromFrontM > BaseOut.CopFromFrontM && Down.CopFromFrontM < BaseOut.CopFromFrontM);
+        TestTrue(TEXT("Nose-up lowers front balance share"),
+            Up.FrontBalanceEff < BaseOut.FrontBalanceEff && Down.FrontBalanceEff > BaseOut.FrontBalanceEff);
+        TestTrue(TEXT("Pitch effects are antisymmetric in balance"),
+            FMath::Abs((Up.FrontBalanceEff - BaseOut.FrontBalanceEff) + (Down.FrontBalanceEff - BaseOut.FrontBalanceEff)) < 1.e-4);
+        TestTrue(TEXT("Pitch moment increases with nose-up downforce transfer"),
+            Up.PitchMomentNm > BaseOut.PitchMomentNm && Down.PitchMomentNm < BaseOut.PitchMomentNm);
+
+        FAeroState RollRight = Ref;
+        RollRight.RollRad = .03;
+        FAeroState RollLeft = Ref;
+        RollLeft.RollRad = -.03;
+        const FAeroOutput RR = Evaluate(RollRight, GT);
+        const FAeroOutput RL = Evaluate(RollLeft, GT);
+        Print(TEXT("roll"), FString::Printf(TEXT("roll_right left_N=%.3f right_N=%.3f | roll_left left_N=%.3f right_N=%.3f"),
+            RR.LeftDownN, RR.RightDownN, RL.LeftDownN, RL.RightDownN));
+        TestTrue(TEXT("Right-side-down roll loads the right side"), RR.RightDownN > RR.LeftDownN);
+        TestTrue(TEXT("Left-side-down roll loads the left side"), RL.LeftDownN > RL.RightDownN);
+        TestTrue(TEXT("Roll shift mirrors exactly"), FMath::Abs(RR.RightDownN - RL.LeftDownN) < 1.e-9
+            && FMath::Abs(RR.LeftDownN - RL.RightDownN) < 1.e-9);
+        TestTrue(TEXT("Roll moment sign follows the roll direction"),
+            RR.RollMomentNm > 0. && RL.RollMomentNm < 0. && FMath::Abs(RR.RollMomentNm + RL.RollMomentNm) < 1.e-9);
+        TestTrue(TEXT("Corner downforce sums to total"),
+            FMath::Abs(RR.FrontLeftDownN + RR.FrontRightDownN + RR.RearLeftDownN + RR.RearRightDownN - RR.DownforceN) < 1.e-8);
+        TestTrue(TEXT("Roll transfer is bounded"), FMath::Abs(RR.RightDownN - RR.LeftDownN) < .9 * RR.DownforceN);
+        TestTrue(TEXT("Production map has no roll sensitivity"), Evaluate(RollRight, Prod).RollMomentNm == 0.);
+    }
+
+    // ---- 4. Yaw / sideslip, cooling, drafting ------------------------------
+    {
+        const FAeroState Ref = LevelState(V300, GT);
+        const FAeroOutput BaseOut = Evaluate(Ref, GT);
+        FAeroState YawRight = Ref;
+        YawRight.YawRad = .15;
+        FAeroState YawLeft = Ref;
+        YawLeft.YawRad = -.15;
+        const FAeroOutput YR = Evaluate(YawRight, GT);
+        const FAeroOutput YL = Evaluate(YawLeft, GT);
+        Print(TEXT("yaw"), FString::Printf(TEXT("yaw=0.15 drag_N=%.3f yaw_drag_N=%.3f side_N=%.3f yaw_moment_Nm=%.3f down_N=%.3f"),
+            YR.DragN, YR.YawDragN, YR.SideForceN, YR.YawMomentNm, YR.DownforceN));
+        TestTrue(TEXT("Yaw increases drag"), YR.DragN > BaseOut.DragN && YR.YawDragN > 0.);
+        TestTrue(TEXT("Yaw drag is non-negative"), YL.YawDragN > 0. && YR.DragN >= 0.);
+        TestTrue(TEXT("Yaw reduces downforce"), YR.DownforceN < BaseOut.DownforceN && YL.DownforceN < BaseOut.DownforceN);
+        TestTrue(TEXT("Sideslip to the right produces a leftward side force"), YR.SideForceN < 0.);
+        TestTrue(TEXT("Side force mirrors with yaw"), FMath::Abs(YR.SideForceN + YL.SideForceN) < 1.e-9);
+        TestTrue(TEXT("CP behind CG gives a restoring yaw moment"), YR.YawMomentNm > 0. && YL.YawMomentNm < 0.);
+        TestTrue(TEXT("Yaw moment mirrors"), FMath::Abs(YR.YawMomentNm + YL.YawMomentNm) < 1.e-9);
+        TestTrue(TEXT("Yaw does not change drag sign between sides"), FMath::Abs(YR.DragN - YL.DragN) < 1.e-9);
+        TestTrue(TEXT("Production map ignores yaw"), Evaluate(YawRight, Prod).YawDragN == 0.);
+
+        FAeroState Cool = Ref;
+        Cool.CoolantTempC = 25.;
+        const FAeroOutput C25 = Evaluate(Cool, GT);
+        Cool.CoolantTempC = 90.;
+        const FAeroOutput C90 = Evaluate(Cool, GT);
+        Cool.CoolantTempC = 120.;
+        const FAeroOutput C120 = Evaluate(Cool, GT);
+        FAeroState CoolSlow = Cool;
+        CoolSlow.SpeedMps = 150. / 3.6;
+        const FAeroOutput CSlow = Evaluate(CoolSlow, GT);
+        Print(TEXT("cooling"), FString::Printf(TEXT("cool_drag_N temp25=%.3f temp90=%.3f temp120=%.3f slow150=%.3f"),
+            C25.CoolingDragN, C90.CoolingDragN, C120.CoolingDragN, CSlow.CoolingDragN));
+        TestTrue(TEXT("Cooling drag is zero when cold/closed"), C25.CoolingDragN == 0. && C25.CoolingOpen == 0.);
+        TestTrue(TEXT("Cooling drag increases with temperature"), C90.CoolingDragN > 0.
+            && C120.CoolingDragN > C90.CoolingDragN);
+        TestTrue(TEXT("Cooling drag increases with speed"), C120.CoolingDragN > CSlow.CoolingDragN);
+        TestTrue(TEXT("Cooling drag increases total drag"), C120.DragN > C25.DragN + 1.);
+        TestTrue(TEXT("Production map has no cooling drag"), Evaluate(Cool, Prod).CoolingDragN == 0.);
+
+        // Drafting.
+        const double D0 = DraftStrengthAtGap(0., 60., GT);
+        const double D5 = DraftStrengthAtGap(5., 60., GT);
+        const double D15 = DraftStrengthAtGap(15., 60., GT);
+        const double D60 = DraftStrengthAtGap(60., 60., GT);
+        const double Slow = DraftStrengthAtGap(10., 10., GT);
+        const double Fast = DraftStrengthAtGap(10., 80., GT);
+        Print(TEXT("draft"), FString::Printf(TEXT("strength gap0=%.4f gap5=%.4f gap15=%.4f gap60=%.4f gap10_slow=%.4f gap10_fast=%.4f"),
+            D0, D5, D15, D60, Slow, Fast));
+        TestTrue(TEXT("Wake strength is full at zero gap and decays monotonically"),
+            D0 == 1. && D0 > D5 && D5 > D15 && D15 > D60 && D60 >= 0.);
+        TestTrue(TEXT("Faster cars carry a longer wake"), Fast > Slow);
+        TestTrue(TEXT("Production map has no drafting"), DraftStrengthAtGap(0., 60., Prod) == 0.);
+        double PreviousDrag = 1.e9, PreviousDown = 1.e9;
+        for (double Draft : {0., .25, .5, .75, 1.})
+        {
+            FAeroState S = Ref;
+            S.DraftFactor = Draft;
+            const FAeroOutput O = Evaluate(S, GT);
+            TestTrue(TEXT("Drafting reduces drag monotonically"), O.DragN < PreviousDrag);
+            TestTrue(TEXT("Drafting reduces downforce monotonically"), O.DownforceN <= PreviousDown + 1.e-9);
+            PreviousDrag = O.DragN;
+            PreviousDown = O.DownforceN;
+        }
+        FAeroState Drafted = Ref;
+        Drafted.DraftFactor = .8;
+        TestTrue(TEXT("Drafting leaves production drag unchanged"),
+            FMath::Abs(Evaluate(Drafted, Prod).DragN - Evaluate(Ref, Prod).DragN) < 1.e-9);
+    }
+
+    // ---- 5. Repeatability and top-speed reference --------------------------
+    {
+        const double VPeak = 361.773 / 3.6;
+        const FAeroOutput A = Evaluate(LevelState(VPeak, Prod), Prod);
+        const FAeroOutput B = Evaluate(LevelState(VPeak, Prod), Prod);
+        Print(TEXT("peak"), FString::Printf(TEXT("speed_kph=361.773 drag_N=%.3f downforce_N=%.3f front_N=%.3f rear_N=%.3f"),
+            A.DragN, A.DownforceN, A.FrontDownN, A.RearDownN));
+        TestTrue(TEXT("Top-speed drag is unchanged from production"), FMath::Abs(A.DragN - TourUltra::Drag(VPeak)) < 1.e-9);
+        TestTrue(TEXT("Repeated evaluation is identical"), A.DragN == B.DragN && A.DownforceN == B.DownforceN
+            && A.CopFromFrontM == B.CopFromFrontM && A.YawMomentNm == B.YawMomentNm);
+        TestTrue(TEXT("Top-speed downforce is ~2969 N"), A.DownforceN > 2900. && A.DownforceN < 3050.);
+    }
+    return true;
+}
+#endif

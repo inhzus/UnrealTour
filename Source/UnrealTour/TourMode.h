@@ -57,6 +57,7 @@ public:
     double GripScale=1.;
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;
+    TourUltra::FVehicleState TireState;
 private:
     friend struct FTourContactSim;
     TSharedPtr<struct FTourContactSim> ContactSim;
@@ -92,6 +93,9 @@ private:
     double PeakSpeed=0, PeakYaw=0, BrakeStation=-1;
     double MinDt=1, MaxDt=0;
     int32 Ticks=0;
+    int32 SolverSubsteps=1;
+    bool bPhysicsCompat=false;
+    double SteeringWheelTorqueNm=0., FfbNormalized=0.;
     int32 AutoLapGoal=0;
     int32 SpeedCap=173, Collisions=0;
     TOptional<TourDrive::FRacingDriver> Racer;

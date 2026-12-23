@@ -1,0 +1,25 @@
+{
+  "source": "main 5f11717 baseline straight captures 120 Hz (Saved/Baseline/straight120), 2026-12-23",
+  "metrics": {
+    "to100_s": 2.38834,
+    "to200_s": 5.838765,
+    "to300_s": 13.990972,
+    "time400_s": 9.245327,
+    "trap400_kph": 253.046194,
+    "peak_kph": 361.773072,
+    "terminal_kph": 361.773072,
+    "brake100_m": 32.167589,
+    "brake200_m": 125.08174
+  },
+  "tolerance": {
+    "to100_s": 0.02,
+    "to200_s": 0.03,
+    "to300_s": 0.04,
+    "time400_s": 0.01,
+    "trap400_kph": 0.5,
+    "peak_kph": 0.5,
+    "terminal_kph": 0.5,
+    "brake100_m": 0.15,
+    "brake200_m": 0.5
+  }
+}

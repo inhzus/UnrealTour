@@ -1,6 +1,7 @@
 #pragma once
 #include "UltraDrive.h"
 #include "TourVehicle.h"
+#include "TourPhysicsCore.h"
 #include "../TourCarBody.h"
 
 // SI. The solver owns the rigid body. Only this short-lived predictor advances
@@ -8,6 +9,10 @@
 namespace TourContact
 {
 constexpr int32 Intervals=8;
+// Diagnostic buffers and the Chaos callback support dynamic substeps up to
+// this limit. The solver plan targets a constant 1/960 s inner step for
+// 30/60/120/240 Hz outer frames (32/16/8/4 substeps).
+constexpr int32 MaxSubsteps=32;
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {

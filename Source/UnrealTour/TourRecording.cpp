@@ -1,4 +1,5 @@
 #include "TourMode.h"
+#include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -56,7 +57,7 @@ void ATourDriver::StartRecording()
         for (const TCHAR* Field : {TEXT("load_N"),TEXT("travel_m"),TEXT("spring_N"),TEXT("damper_N"),
             TEXT("arb_N"),TEXT("bump_N"),TEXT("fx_N"),TEXT("fy_N"),TEXT("grip_N")})
             Header+=FString::Printf(TEXT(",%s_%s"),Name,Field);
-    Header+=TEXT("\n");
+    Header+=TEXT(",solver_substeps,state_hash\n");
     FTCHARToUTF8 HeaderBytes(*Header);
     Telemetry->Serialize((void*)HeaderBytes.Get(),HeaderBytes.Length());
 }
@@ -96,6 +97,8 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
         Row+=FString::Printf(TEXT(",%.1f,%.5f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f"),
             C.LoadN,C.TravelM,C.SpringN,C.DamperN,C.ArbN,C.BumpStopN,T.LongitudinalN(),T.LateralN,T.GripN);
     }
+    const uint64 StateHash=TourPhysics::HashBody(Time-Dt,P*.01,Velocity,GetActorQuat(),Steer);
+    Row+=FString::Printf(TEXT(",%d,%llu"),SolverSubsteps,(unsigned long long)StateHash);
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

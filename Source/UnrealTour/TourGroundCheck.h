@@ -13,7 +13,7 @@ struct FTourGroundCheck
     void Drive(float& Input,float& Pedal,float& Brake) const;
     void Support(int32 I,FVector Point,double Travel);
     void StepResult(int32 I,int32 Count,double Fraction,double Load);
-    void Outer(double Dt,double Us,bool Invalid,const double* Normal);
+    void Outer(double Dt,double Us,bool Invalid,int32 Substeps,const double* Normal);
     void Measure(UWorld* World,ELevelTick TickType,float Dt);
 
 private:

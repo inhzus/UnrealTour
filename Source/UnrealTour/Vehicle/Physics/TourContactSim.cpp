@@ -81,14 +81,15 @@ struct FFeedback : Chaos::FSimCallbackOutput
 {
     FResult Result;
     TourUltra::FBattery Battery;
-    FPoint Samples[Intervals][4];
+    FPoint Samples[MaxSubsteps][4];
     double Loads[4]={};
     double Seconds=0.;
+    int32 Substeps=0;
 #if WITH_DEV_AUTOMATION_TESTS
-    double Us=0.,Normal[Intervals*4];
+    double Us=0.,Normal[MaxSubsteps*4];
     bool Invalid=false;
 #endif
-    void Reset() { Result={}; for (double& Load : Loads) Load=0.; }
+    void Reset() { Result={}; for (double& Load : Loads) Load=0.; Substeps=0; }
 };
 }
 
@@ -114,14 +115,19 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         Out.Invalid=false;
 #endif
         Out.Seconds=Dt;
-        Solve(Read(*Body,Cmd->Gravity),Cmd->Controls,Battery,Dt,Intervals,
+        // Stage 1 fixed-step policy: keep the inner integration step bounded
+        // at 1/960 s by choosing substeps from the actual callback frame time.
+        const TourPhysics::FSubstepPlan Plan=TourPhysics::PlanSubsteps(Dt);
+        if (Plan.Substeps<=0) return;
+        Out.Substeps=Plan.Substeps;
+        Solve(Read(*Body,Cmd->Gravity),Cmd->Controls,Battery,Dt,Plan.Substeps,
             [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
             [&](int32 J,double,const FBody&,const FPoint* Points,const FResult& Step)
             {
                 for (int32 I=0; I<4; ++I)
                 {
                     Out.Samples[J][I]=Points[I];
-                    Out.Loads[I]+=Step.Tires[I].LoadN/Intervals;
+                    Out.Loads[I]+=Step.Tires[I].LoadN/Plan.Substeps;
 #if WITH_DEV_AUTOMATION_TESTS
                     Out.Normal[J*4+I]=Step.Tires[I].LoadN;
                     const auto& Tire=Step.Power.Wheel[I];
@@ -178,20 +184,24 @@ void FTourContactSim::Finish(double Dt)
     bool Lost[4]={};
     while (auto Frame=Callback->PopFutureOutputData_External())
     {
-        Count+=Intervals;
+        const int32 Steps=FMath::Clamp(Frame->Substeps,0,MaxSubsteps);
+        if (Steps<=0) continue;
+        SubstepsLast=Steps;
+        Count+=Steps;
         Time+=Frame->Seconds;
         Car.Powertrain=Frame->Result.Power;
         Car.Battery=Frame->Battery;
+        Car.SolverSubsteps=Steps;
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck)
-            Car.GroundCheck->Outer(Frame->Seconds,Frame->Us,Frame->Invalid,Frame->Normal);
+            Car.GroundCheck->Outer(Frame->Seconds,Frame->Us,Frame->Invalid,Steps,Frame->Normal);
 #endif
         for (int32 I=0; I<4; ++I)
         {
             Patches[I]=Frame->Result.Tires[I];
             Loads[I]+=Frame->Loads[I]*Frame->Seconds;
             Radians[I]+=Frame->Result.Rotation[I];
-            for (int32 J=0; J<Intervals; ++J)
+            for (int32 J=0; J<Steps; ++J)
             {
                 const auto& P=Frame->Samples[J][I];
                 if (!P.Supported) { Lost[I]=true; continue; }
@@ -200,7 +210,7 @@ void FTourContactSim::Finish(double Dt)
                 if (Car.GroundCheck) Car.GroundCheck->Support(I,100.*P.Ground,100.*P.Travel);
 #endif
             }
-            const auto& P=Frame->Samples[Intervals-1][I];
+            const auto& P=Frame->Samples[Steps-1][I];
             Beyond[I]=P.Beyond;
             Amount[I]=0.;
             if (P.Supported && P.Beyond>0. && Patches[I].LoadN>0.)

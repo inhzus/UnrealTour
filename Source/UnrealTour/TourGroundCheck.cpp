@@ -406,13 +406,14 @@ void FTourGroundCheck::StepResult(int32 I,int32 Count,double Fraction,double Loa
     W.Load=Load;
 }
 
-void FTourGroundCheck::Outer(double Dt,double Us,bool Invalid,const double* Normal)
+void FTourGroundCheck::Outer(double Dt,double Us,bool Invalid,int32 Substeps,const double* Normal)
 {
     if (Invalid || Dt>1./120.+1.e-7) ++Errors;
     Times.Add(Us);
-    const double H=Dt/TourContact::Intervals;
+    const int32 Steps=FMath::Clamp(Substeps,1,TourContact::MaxSubsteps);
+    const double H=Dt/Steps;
     if (Runs[Index].Drop)
-        for (int32 J=0; J<TourContact::Intervals; ++J)
+        for (int32 J=0; J<Steps; ++J)
             for (int32 I=0; I<4; ++I)
             {
                 const double N=Normal[J*4+I];

@@ -10,6 +10,7 @@ struct FTourContactSim
     void Finish(double Dt);
     int32 Contacts=4;
     double Slip=0.,Kerb=0.,Beyond[4]={},Amount[4]={};
+    int32 SubstepsLast=0;
     TourUltra::FContact Patches[4];
 private:
     ATourDriver& Car;

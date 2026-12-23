@@ -809,10 +809,12 @@ void ATourDriver::Tick(float Dt)
     if (!Scheduled) Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate/Contacts : 0.);
     if (Scheduled)
     {
+        if (ContactSim->SubstepsLast>0) SolverSubsteps=ContactSim->SubstepsLast;
         if (PowerLog) SamplePower(Dt,Position,Velocity,Contacts,Patches,Road.Along);
     }
     else if (bUltra)
     {
+        SolverSubsteps=1;
         Chassis->AddForce(-Velocity.GetSafeNormal2D()*Powertrain.DragN*100.);
         // Center of pressure giving 40% front load in level running.
         Chassis->AddForceAtLocation(-GetActorUpVector()*Powertrain.DownN*100.,

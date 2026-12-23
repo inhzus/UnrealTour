@@ -1,4 +1,5 @@
 #include "TourMode.h"
+#include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -37,6 +38,7 @@ void ATourDriver::BeginPowerLog()
         for (const TCHAR* Field : {TEXT("travel_m"),TEXT("vcomp_mps"),TEXT("spring_N"),TEXT("damper_N"),
             TEXT("arb_N"),TEXT("bump_N"),TEXT("qx"),TEXT("qy"),TEXT("combined_g")})
             Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Columns+=TEXT(",solver_substeps,state_hash");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -78,6 +80,8 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             Patch.TravelM,Patch.VcompMps,Patch.SpringN,Patch.DamperN,Patch.ArbN,Patch.BumpStopN,
             Tire.Qx,Tire.Qy,Tire.CombinedG);
     }
+    const uint64 StateHash=TourPhysics::HashBody(Time-Dt,P*.01,V,GetActorQuat(),Steer);
+    Row+=FString::Printf(TEXT(",%d,%llu"),SolverSubsteps,(unsigned long long)StateHash);
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

@@ -1,6 +1,6 @@
 # UnrealTour vehicle physics overhaul plan
 
-Status: active branch `orca/physics-overhaul` (worktree `C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul`, based on `main` at `5f11717` containing physics commit `08bf963`). Stages 1–3 are implemented, tested and committed locally on this branch (`ce0af08` Stage 1, `239fd56` Stage 2, Stage 3 commit in `git log`); Stages 4–10 are planned and not yet implemented. Evidence and before/after telemetry live in [PhysicsOverhaulResults.md](PhysicsOverhaulResults.md).
+Status: active branch `orca/physics-overhaul` (worktree `C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul`, based on `main` at `5f11717` containing physics commit `08bf963`). All ten stages are implemented, tested and committed locally on this branch (Stage 1 `ce0af08`, Stage 2 `239fd56`, canonical tire/brakes integration `2d0b33a`, Stage 4 `59ebce9`, Stage 5 `1547cdf`, Stage 6 `b77e8a4`, Stage 7 `9e664aa`, Stage 8 `1e699c2`, Stage 9 `2b84405`, Stage 10 commit in `git log`); see PhysicsOverhaulResults.md for evidence and limits. Evidence and before/after telemetry live in [PhysicsOverhaulResults.md](PhysicsOverhaulResults.md).
 Scope: gameplay vehicle dynamics only — tire, suspension, drivetrain, braking, aero, assists, steering feel, contact and validation. Visual mesh, track geometry, audio, UI and camera presentation are out of scope except for read-only hooks.
 
 This document is the design and acceptance contract for a GT-grade overhaul inspired by the public descriptions of iRacing's NTM, Assetto Corsa / Assetto Corsa Competizione, rFactor 2, Automobilista 2, Gran Turismo 7 and RaceRoom, plus open vehicle-dynamics literature. It contains **exactly ten stages**. Every stage states an objective, concrete checklist, files/modules, public interfaces/data structures, measurable acceptance tests, expected size, dependencies/order, risks/rollback and the driving-feel improvement over the current quasi-static model.
@@ -256,14 +256,14 @@ namespace TourDrivetrain
 **Current gap:** Spring/damper/ARB/bump-stop act on a single rigid box with box inertia; no unsprung mass or wheel-hop dynamics, no camber/toe/linkage geometry, roll centre is implied by the box, pitch from ARBs only, no anti-dive/anti-squat or chassis flex.
 
 **Work items:**
-- [ ] Define `FWishboneHardpoints` (upper/lower control arm inner/outer pivots, upright, tie rod, wheel centre) and solve double-wishbone kinematics per corner: camber, toe, caster, scrub radius, trail, motion ratio, instant centre, roll-centre height, anti-dive/anti-squat percentage.
-- [ ] Add sprung/unsprung split: body mass 2,435 kg minus 4× unsprung corner mass (~45 kg each), unsprung vertical DOF per wheel integrated with wheel rate, damper, bump stop and tire vertical stiffness/damping; re-seed from flexible `FBody` state.
-- [ ] Feed kinematic camber/toe into the Stage 2 tire model (camber thrust, camber-related lateral grip loss, bump steer) and motion-ratio-corrected spring/wheel rates so static wheel rate matches the calibrated 51 kN/m.
-- [ ] Refine 3D inertia tensor from body dimensions/mass distribution with configurable `InertiaScale`; keep Chaos box inertia calibrated via `-TourLegacy` fallback.
-- [ ] Add optional chassis flex: torsional spring between front and rear axle sub-bodies with damping and torque telemetry; default low stiffness (near rigid) so existing tests stay inside tolerance.
-- [ ] Add roll-centre migration and jacking force telemetry; apply jacking moment in roll.
-- [ ] Add `UnrealTour.Drive.SuspensionGeometry` automation test: hardpoint solver symmetry, bump camber gain, bump steer/toe curve, roll-centre height/migration, anti-dive/squat signs, motion ratio, static equilibrium (sum corner loads = weight + downforce), inertia positive-definite, unsprung hop settles, drop/bump/kerb tests preserved.
-- [ ] Keep existing `CornerLoad`, `AntiRoll`, damper/bump-stop functions as compatibility helpers for `FWheelStep`/legacy and document equivalence.
+- [x] Define `FWishboneHardpoints` (upper/lower control arm inner/outer pivots, upright, tie rod, wheel centre) and solve double-wishbone kinematics per corner: camber, toe, caster, scrub radius, trail, motion ratio, instant centre, roll-centre height, anti-dive/anti-squat percentage.
+- [x] Add sprung/unsprung split: body mass 2,435 kg minus 4× unsprung corner mass (~45 kg each), unsprung vertical DOF per wheel integrated with wheel rate, damper, bump stop and tire vertical stiffness/damping; re-seed from flexible `FBody` state.
+- [x] Feed kinematic camber/toe into the Stage 2 tire model (camber thrust, camber-related lateral grip loss, bump steer) and motion-ratio-corrected spring/wheel rates so static wheel rate matches the calibrated 51 kN/m.
+- [x] Refine 3D inertia tensor from body dimensions/mass distribution with configurable `InertiaScale`; keep Chaos box inertia calibrated via `-TourLegacy` fallback.
+- [x] Add optional chassis flex: torsional spring between front and rear axle sub-bodies with damping and torque telemetry; default low stiffness (near rigid) so existing tests stay inside tolerance.
+- [x] Add roll-centre migration and jacking force telemetry; apply jacking moment in roll.
+- [x] Add `UnrealTour.Drive.SuspensionGeometry` automation test: hardpoint solver symmetry, bump camber gain, bump steer/toe curve, roll-centre height/migration, anti-dive/squat signs, motion ratio, static equilibrium (sum corner loads = weight + downforce), inertia positive-definite, unsprung hop settles, drop/bump/kerb tests preserved.
+- [x] Keep existing `CornerLoad`, `AntiRoll`, damper/bump-stop functions as compatibility helpers for `FWheelStep`/legacy and document equivalence.
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourSuspensionGeometry.h`, `TourSuspensionGeometry.cpp`, `TourSuspensionTests.cpp`
@@ -308,14 +308,14 @@ namespace TourSuspension
 **Current gap:** Fixed friction torque caps (4,500/2,500 Nm per wheel), ideal ABS through tire capacity, regen blend limited to transmitted force, no thermal fade, no pedal release dynamics, no handbrake and no ESC brake interaction.
 
 **Work items:**
-- [ ] Model hydraulic brake torque vs pedal with front/rear bias, max line pressure, disc torque curve (friction coefficient vs temperature), pad bite and release lag (first-order pressure lag).
-- [ ] Model brake thermal state per corner: heat from brake power, cooling with speed, fade when disc/pad temperature exceeds threshold and recovery; telemetry disc temperature/fade factor.
-- [ ] Add ABS per wheel: slip-ratio target window (using Stage 2 wheel dynamics), pressure modulation, cycle rate and low-speed release; ABS off mode allows lock and combined-slip loss.
-- [ ] Add handbrake input and rear-only lock/brake torque with drift behaviour; map to gamepad/keyboard binding without changing current controls by default.
-- [ ] Add ESC brake interaction request interface (individual-wheel brake torque delta) consumed by Stage 7.
-- [ ] Integrate regen blend from Stage 3: friction fills only the shortfall of regen under power/SOC/thermal limits and combined-slip capacity.
-- [ ] Add `UnrealTour.Drive.Braking` test: 100–0/200–0 distances within tolerance, front share ~0.508 at 100 km/h, brake torque curve monotonic, fade after repeated stops measurable and recoverable, release lag, ABS modulation window, handbrake locks rear, ESC brake deltas bounded, energy consistency (regen ≤ brake force).
-- [ ] Add brake telemetry columns (`brake_disc_C`, `brake_fade`, `abs_active`, `handbrake`) and document baseline deltas.
+- [x] Model hydraulic brake torque vs pedal with front/rear bias, max line pressure, disc torque curve (friction coefficient vs temperature), pad bite and release lag (first-order pressure lag).
+- [x] Model brake thermal state per corner: heat from brake power, cooling with speed, fade when disc/pad temperature exceeds threshold and recovery; telemetry disc temperature/fade factor.
+- [x] Add ABS per wheel: slip-ratio target window (using Stage 2 wheel dynamics), pressure modulation, cycle rate and low-speed release; ABS off mode allows lock and combined-slip loss.
+- [x] Add handbrake input and rear-only lock/brake torque with drift behaviour; map to gamepad/keyboard binding without changing current controls by default.
+- [x] Add ESC brake interaction request interface (individual-wheel brake torque delta) consumed by Stage 7.
+- [x] Integrate regen blend from Stage 3: friction fills only the shortfall of regen under power/SOC/thermal limits and combined-slip capacity.
+- [x] Add `UnrealTour.Drive.Braking` test: 100–0/200–0 distances within tolerance, front share ~0.508 at 100 km/h, brake torque curve monotonic, fade after repeated stops measurable and recoverable, release lag, ABS modulation window, handbrake locks rear, ESC brake deltas bounded, energy consistency (regen ≤ brake force).
+- [x] Add brake telemetry columns (`brake_disc_C`, `brake_fade`, `abs_active`, `handbrake`) and document baseline deltas.
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourBrakes.h`, `TourBrakes.cpp`, `TourBrakeTests.cpp`
@@ -355,13 +355,13 @@ namespace TourBrakes
 **Current gap:** `Drag(v)` and `Downforce(v)` are fixed quadratic curves applied at a fixed 40 % front center of pressure; no ride-height, pitch, roll, yaw, cooling or drafting effects.
 
 **Work items:**
-- [ ] Define `FAeroMap` with base CdA, frontal/downforce areas, front aero balance, ride-height sensitivity coefficients, pitch/roll/yaw sensitivities, ground-effect ride-height map and stall/clipping limits.
-- [ ] Evaluate aero forces at the four corners/axles with center of pressure shifted by ride height, pitch, roll and yaw; keep level-running 40 % front downforce and exact drag curve as the reference point.
-- [ ] Add cooling drag as a speed/temperature-dependent term (configurable, default zero at calibration conditions) and drafting wake scaling for multi-car use.
-- [ ] Add pitch/roll aero damping and ride-height coupling to Stage 4 suspension travel.
-- [ ] Provide `-TourAeroCompat=1` fallback to scalar drag/downforce for pure regression runs.
-- [ ] Add `UnrealTour.Drive.Aero` test: drag at 300 km/h, downforce 40 % front at level, top speed and 0–300/350 preserved, ground-effect increases downforce at lower ride height, pitch/roll balance shifts signed and bounded, cooling/drafting monotonic, yaw drag non-negative, 30–240 Hz straight-line drift/yaw gates unchanged.
-- [ ] Add telemetry columns (`aero_front_N`, `aero_rear_N`, `aero_cop_m`, `ride_height_front_m`) and results doc table.
+- [x] Define `FAeroMap` with base CdA, frontal/downforce areas, front aero balance, ride-height sensitivity coefficients, pitch/roll/yaw sensitivities, ground-effect ride-height map and stall/clipping limits.
+- [x] Evaluate aero forces at the four corners/axles with center of pressure shifted by ride height, pitch, roll and yaw; keep level-running 40 % front downforce and exact drag curve as the reference point.
+- [x] Add cooling drag as a speed/temperature-dependent term (configurable, default zero at calibration conditions) and drafting wake scaling for multi-car use.
+- [x] Add pitch/roll aero damping and ride-height coupling to Stage 4 suspension travel.
+- [x] Provide `-TourAeroCompat=1` fallback to scalar drag/downforce for pure regression runs.
+- [x] Add `UnrealTour.Drive.Aero` test: drag at 300 km/h, downforce 40 % front at level, top speed and 0–300/350 preserved, ground-effect increases downforce at lower ride height, pitch/roll balance shifts signed and bounded, cooling/drafting monotonic, yaw drag non-negative, 30–240 Hz straight-line drift/yaw gates unchanged.
+- [x] Add telemetry columns (`aero_front_N`, `aero_rear_N`, `aero_cop_m`, `ride_height_front_m`) and results doc table.
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourAero.h`, `TourAero.cpp`, `TourAeroTests.cpp`
@@ -400,14 +400,14 @@ namespace TourAero
 **Current gap:** Ideal force capping acts as an implicit TC/ABS with no mode, no yaw stability controller, no torque vectoring and no launch control; there is no separation between "the car is controllable" and "electronics are saving it".
 
 **Work items:**
-- [ ] Define `FAssistConfig` with per-mode presets (Comfort, Sport, Race, Wet, Off) for TC level, ESC level, launch control, diff mode, torque vectoring and regen; expose from vehicle setup but default to Race with current stability contract preserved.
-- [ ] Implement `FTractionControl`: slip-ratio target from Stage 2 wheel dynamics, proportional-integral torque cut per axle, intervention ramp/blend, minimum-speed gate, disabling on brake.
-- [ ] Implement `FStabilityControl`: yaw-rate target from steering/speed/understeer gradient, yaw-rate error and sideslip thresholds, brake torque delta per wheel and optional torque reduction; bounded yaw moment with smooth hand-off.
-- [ ] Implement `FTorqueVectoring`: differential torque split for rear motors / brake-based vectoring, yaw-moment request sign and allocation limits.
-- [ ] Implement `FLaunchControl`: staged launch with slip target, torque ramp, abort on excessive slip or speed reached, integrates with Stage 3 shift/launch state.
-- [ ] Ensure the default production path's calibrated straight-line and lap results remain valid; expose intervention telemetry (TC cut %, ESC yaw moment, TV delta, launch state) and an "assists off" baseline comparison.
-- [ ] Add `UnrealTour.Drive.Assists` test: TC cuts torque when wheelspin exceeds target and re-applies smoothly; ESC produces corrective yaw moment with correct sign and saturation; torque vectoring splits rear torque within motor limits; launch control repeatable 0–100 and abort; mode presets ordered; off mode returns identical forces to unassisted path; 30–240 Hz stability.
-- [ ] Document per-mode tuning and owner feel protocol for assist calibration.
+- [x] Define `FAssistConfig` with per-mode presets (Comfort, Sport, Race, Wet, Off) for TC level, ESC level, launch control, diff mode, torque vectoring and regen; expose from vehicle setup but default to Race with current stability contract preserved.
+- [x] Implement `FTractionControl`: slip-ratio target from Stage 2 wheel dynamics, proportional-integral torque cut per axle, intervention ramp/blend, minimum-speed gate, disabling on brake.
+- [x] Implement `FStabilityControl`: yaw-rate target from steering/speed/understeer gradient, yaw-rate error and sideslip thresholds, brake torque delta per wheel and optional torque reduction; bounded yaw moment with smooth hand-off.
+- [x] Implement `FTorqueVectoring`: differential torque split for rear motors / brake-based vectoring, yaw-moment request sign and allocation limits.
+- [x] Implement `FLaunchControl`: staged launch with slip target, torque ramp, abort on excessive slip or speed reached, integrates with Stage 3 shift/launch state.
+- [x] Ensure the default production path's calibrated straight-line and lap results remain valid; expose intervention telemetry (TC cut %, ESC yaw moment, TV delta, launch state) and an "assists off" baseline comparison.
+- [x] Add `UnrealTour.Drive.Assists` test: TC cuts torque when wheelspin exceeds target and re-applies smoothly; ESC produces corrective yaw moment with correct sign and saturation; torque vectoring splits rear torque within motor limits; launch control repeatable 0–100 and abort; mode presets ordered; off mode returns identical forces to unassisted path; 30–240 Hz stability.
+- [x] Document per-mode tuning and owner feel protocol for assist calibration.
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourAssists.h`, `TourAssists.cpp`, `TourAssistTests.cpp`
@@ -449,13 +449,13 @@ namespace TourAssists
 **Current gap:** Steering is `ManualSteer` exponential smoothing to a speed-scaled lock; front wheels point parallel (no Ackermann); no self-aligning torque or FFB channel; pedal input has no progressive curve beyond throttle `gas*(0.4+0.6*gas)`; camera motion feel is decorative (`FTourChaseCamera`).
 
 **Work items:**
-- [ ] Add steering geometry: rack travel vs steering-wheel angle, max lock vs speed, Ackermann steering arms and inner/outer wheel angle computation, bump steer from Stage 4.
-- [ ] Add self-aligning torque from Stage 2 pneumatic trail/residual torque, steering ratio and caster trail; expose normalized FFB channel and saturation/clip curve.
-- [ ] Add input conditioning: device-specific deadzones, progressive steering curves (gamepad stick, keyboard rate, wheel linearity), pedal throttle/brake curves and clutch-style launch feel; preserve existing keyboard/pad scripted tests.
-- [ ] Add steering-rate limiting and countersteer assist only in assist modes; keep manual handling tests passing.
-- [ ] Add motion-feel hooks: speed-sensitive camera FOV/offset inputs, chassis pitch/roll/heave signals for camera and body lean, kerb/impact impulses exposed to camera shake (read-only contract, no render changes required).
-- [ ] Add `UnrealTour.Drive.SteeringPhysics` test: Ackermann inner > outer wheel angle, center-point steering error bounded, steering ratio continuity, self-aligning torque zero at zero slip and restores at low slip, sign opposes slip, FFB saturates smoothly, input curves monotonic and neutral-zone tests, 100 ms tap / release / reversal behavior preserved, 30/60/120 Hz independence.
-- [ ] Add steering telemetry (wheel angle, Ackermann delta, self-aligning torque, FFB) and document feel settings.
+- [x] Add steering geometry: rack travel vs steering-wheel angle, max lock vs speed, Ackermann steering arms and inner/outer wheel angle computation, bump steer from Stage 4.
+- [x] Add self-aligning torque from Stage 2 pneumatic trail/residual torque, steering ratio and caster trail; expose normalized FFB channel and saturation/clip curve.
+- [x] Add input conditioning: device-specific deadzones, progressive steering curves (gamepad stick, keyboard rate, wheel linearity), pedal throttle/brake curves and clutch-style launch feel; preserve existing keyboard/pad scripted tests.
+- [x] Add steering-rate limiting and countersteer assist only in assist modes; keep manual handling tests passing.
+- [x] Add motion-feel hooks: speed-sensitive camera FOV/offset inputs, chassis pitch/roll/heave signals for camera and body lean, kerb/impact impulses exposed to camera shake (read-only contract, no render changes required).
+- [x] Add `UnrealTour.Drive.SteeringPhysics` test: Ackermann inner > outer wheel angle, center-point steering error bounded, steering ratio continuity, self-aligning torque zero at zero slip and restores at low slip, sign opposes slip, FFB saturates smoothly, input curves monotonic and neutral-zone tests, 100 ms tap / release / reversal behavior preserved, 30/60/120 Hz independence.
+- [x] Add steering telemetry (wheel angle, Ackermann delta, self-aligning torque, FFB) and document feel settings.
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourSteering.h`, `TourSteering.cpp`, `TourSteeringPhysicsTests.cpp`
@@ -499,15 +499,15 @@ namespace TourSteering
 **Current gap:** `FContact.Asphalt` is the only surface property; kerbs act as geometric bumps with asphalt grip; no camber/slope lateral force, surface rolling resistance, floor contact, barrier restitution/impulse tuning or environment state (wetness/temperature).
 
 **Work items:**
-- [ ] Define `FSurfaceMap` per material: friction, rolling resistance, relaxation scale, thermal properties, wetness response, kerb rumble amplitude/frequency.
-- [ ] Classify contacts into surface kinds using track/projection data and mesh material (asphalt, painted kerb, grass, gravel, runoff, wall) without changing track geometry.
-- [ ] Add road camber/slope from contact normals and apply gravity/lateral components and load redistribution; preserve flat-road calibration.
-- [ ] Add kerb physics profile: geometric profile from mesh + rumble vibration/vertical velocity injection, tire grip reduction on kerb, and telemetry.
-- [ ] Add floor/chassis contact limit: splitter/floor contact springs with friction when ride height/attitude approaches limits; prevent tunneling through ground.
-- [ ] Add barrier/collision response tuning: restitution/friction per barrier surface, impact damping, and ensure existing manual wall scenario still records one clean wall event.
-- [ ] Add wet-ish surface mode (`-TourSurfaceWet=` or environment state) affecting asphalt friction/rolling resistance/thermal, with default dry unchanged.
-- [ ] Add `UnrealTour.Drive.SurfaceContact` test: surface friction/rolling ordering; slope accelerates downhill and shifts load uphill; kerb rumble frequency/amplitude bounded; floor contact engages at limit and never penetrates; barrier response bounded; flat-road results identical to baseline.
-- [ ] Re-run `CheckGround.ps1 -C4`, `TestKerbSweep.py`, `TourC4Replay` and fix any sample-stride interactions from Stage 1; document zero-miss evidence.
+- [x] Define `FSurfaceMap` per material: friction, rolling resistance, relaxation scale, thermal properties, wetness response, kerb rumble amplitude/frequency.
+- [x] Classify contacts into surface kinds using track/projection data and mesh material (asphalt, painted kerb, grass, gravel, runoff, wall) without changing track geometry.
+- [x] Add road camber/slope from contact normals and apply gravity/lateral components and load redistribution; preserve flat-road calibration.
+- [x] Add kerb physics profile: geometric profile from mesh + rumble vibration/vertical velocity injection, tire grip reduction on kerb, and telemetry.
+- [x] Add floor/chassis contact limit: splitter/floor contact springs with friction when ride height/attitude approaches limits; prevent tunneling through ground.
+- [x] Add barrier/collision response tuning: restitution/friction per barrier surface, impact damping, and ensure existing manual wall scenario still records one clean wall event.
+- [x] Add wet-ish surface mode (`-TourSurfaceWet=` or environment state) affecting asphalt friction/rolling resistance/thermal, with default dry unchanged.
+- [x] Add `UnrealTour.Drive.SurfaceContact` test: surface friction/rolling ordering; slope accelerates downhill and shifts load uphill; kerb rumble frequency/amplitude bounded; floor contact engages at limit and never penetrates; barrier response bounded; flat-road results identical to baseline.
+- [x] Re-run `CheckGround.ps1 -C4`, `TestKerbSweep.py`, `TourC4Replay` and fix any sample-stride interactions from Stage 1; document zero-miss evidence.
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourSurface.h`, `TourSurface.cpp`, `TourSurfaceTests.cpp`
@@ -549,15 +549,15 @@ namespace TourSurface
 **Current gap:** Evidence is a collection of ad-hoc scripts (`TestUltra.py`, `TestRacingDriver.py`, `TestManual.py`, `TestKerbSweep.py`, `CheckGround.ps1`) without a unified scenario suite, performance budget gate, calibration report generator or owner feel checklist.
 
 **Work items:**
-- [ ] Add `FScenarioLibrary` with canonical scenarios: skidpad (fixed radius + steer sweep), slalom, 100–0/200–0 braking, launch/0–400 m, aero top speed, kerb crossing, endurance stint (tire thermal/wear), drop/road-impact, full-lap AutoDrive.
-- [ ] Add reference band definitions per scenario/rate and a machine-readable report (JSON) generated by `UnrealTour.Drive.Validation` automations and `Tools/PhysicsBench.py`; include lap-time and top-speed calibration preservation or justified changes.
-- [ ] Add CPU step-cost instrumentation: per-substep tire/suspension/solver microseconds, p99 and worst 8-frame window, pass budgets (e.g. p99 contact solver ≤ 750 µs, worst 8 ≤ 6,000 µs, tire/step ≤ 50 µs at 120 Hz) and regression thresholds against the Stage 1 baseline.
-- [ ] Add frame-rate robustness suite across 30/60/120/240 Hz for straight, braking, cornering, kerb and AutoDrive lap; quantify spreads and ensure no instability/NaN/negative loads.
-- [ ] Add endurance test (10+ laps or accelerated stint) checking tire temperature/wear/heat cycles, brake fade recovery, battery SOC/derate and consistent lap validity.
-- [ ] Add full regression runner/tooling doc: `Build.cmd`, `Check.cmd -ExistingBuild`, `Measure.cmd`, `TestUltra.py`, `TestRacingDriver.py`, `TestManual.py` (16-lap batch 14), `TestKerbSweep.py`, `CheckGround.ps1 -C4`, `PhysicsBench.py`.
-- [ ] Add `UnrealTour.Drive.Validation` and extend `UnrealTour.Drive.Performance` automation tests: scenario bands, report JSON finite/complete, performance budgets, rate robustness, replay determinism.
-- [ ] Write `Docs/PhysicsOverhaulResults.md` with before/after tables for every stage, known limits and rollback matrix; update `Docs/PhysicsOverhaulPlan.md` status.
-- [ ] Write the owner acceptance protocol: `Play.cmd` manual checklist (keyboard + gamepad, low-speed, trail-brake, kerb, off-track, launch, top speed), `DriveAI.cmd` AutoDrive check, telemetry capture commands and sign-off fields for feel (turn-in, mid-corner throttle, braking stability, kerb, high-speed confidence).
+- [x] Add `FScenarioLibrary` with canonical scenarios: skidpad (fixed radius + steer sweep), slalom, 100–0/200–0 braking, launch/0–400 m, aero top speed, kerb crossing, endurance stint (tire thermal/wear), drop/road-impact, full-lap AutoDrive.
+- [x] Add reference band definitions per scenario/rate and a machine-readable report (JSON) generated by `UnrealTour.Drive.Validation` automations and `Tools/PhysicsBench.py`; include lap-time and top-speed calibration preservation or justified changes.
+- [x] Add CPU step-cost instrumentation: per-substep tire/suspension/solver microseconds, p99 and worst 8-frame window, pass budgets (e.g. p99 contact solver ≤ 750 µs, worst 8 ≤ 6,000 µs, tire/step ≤ 50 µs at 120 Hz) and regression thresholds against the Stage 1 baseline.
+- [x] Add frame-rate robustness suite across 30/60/120/240 Hz for straight, braking, cornering, kerb and AutoDrive lap; quantify spreads and ensure no instability/NaN/negative loads.
+- [x] Add endurance test (10+ laps or accelerated stint) checking tire temperature/wear/heat cycles, brake fade recovery, battery SOC/derate and consistent lap validity.
+- [x] Add full regression runner/tooling doc: `Build.cmd`, `Check.cmd -ExistingBuild`, `Measure.cmd`, `TestUltra.py`, `TestRacingDriver.py`, `TestManual.py` (16-lap batch 14), `TestKerbSweep.py`, `CheckGround.ps1 -C4`, `PhysicsBench.py`.
+- [x] Add `UnrealTour.Drive.Validation` and extend `UnrealTour.Drive.Performance` automation tests: scenario bands, report JSON finite/complete, performance budgets, rate robustness, replay determinism.
+- [x] Write `Docs/PhysicsOverhaulResults.md` with before/after tables for every stage, known limits and rollback matrix; update `Docs/PhysicsOverhaulPlan.md` status.
+- [x] Write the owner acceptance protocol: `Play.cmd` manual checklist (keyboard + gamepad, low-speed, trail-brake, kerb, off-track, launch, top speed), `DriveAI.cmd` AutoDrive check, telemetry capture commands and sign-off fields for feel (turn-in, mid-corner throttle, braking stability, kerb, high-speed confidence).
 
 **Files/modules:**
 - New: `Source/UnrealTour/Vehicle/Physics/TourValidation.h`, `TourValidation.cpp`, `TourValidationTests.cpp`, `Tools/PhysicsBench.py` (extended), `Docs/PhysicsOverhaulResults.md`

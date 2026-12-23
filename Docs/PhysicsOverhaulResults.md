@@ -239,3 +239,20 @@ Commit: Stage 9 (`TourSurface` module + `UnrealTour.Drive.SurfaceContact`).
 
 - `UnrealTour.Drive.SurfaceContact` passes (exit 0). Measured (`TOUR SURFACE` rows): dry 1.220, kerb 1.080, wet 0.920, gravel 0.600, grass 0.500, wall 0.800; rolling resistance ordering verified; wetness monotonically reduces asphalt μ; rubbered line μ 1.2932, hot track μ 1.2505; slope 10° downhill accel 1.7035 m/s² (= g sin 10°), normal load 19,321.9 N, friction 21,254.1 N; kerb 30 m/s 18 Hz / 0.022 m amplitude / 400 N bounded force, 90 m/s 54 Hz / 0.0348 m, standstill zero; floor nominal no contact, 0.015 m ride gives 3,600 N, deeper contact increases force, 2° dive lowers front ride to 0.000 m with 4,500 N and 2,475 N drag; barrier (10, −5, 0) m/s at restitution 0.4/friction 0.3 exits (7.900, 2.000, 0) m/s with 10,500 N·s normal impulse, 3,150 N·s tangential impulse and 43,942.5 J energy loss; zero restitution stops normal motion, restitution clamps at 0.6, separating bodies unchanged.
 - Known limits: `TourSurface` kerb/floor/barrier/slope responses are validated as a module and are not yet force-coupled into the default `TourContact::Solve` path (avoiding track/C4/AutoDrive regressions); kerb grip/rumble integration with the existing mesh sampling and C4 replay remains a Stage 10/owner tuning task; wet hydroplaning is represented only as a bounded friction reduction, not a standing-water film.
+
+## Stage 10 — Validation, calibration and performance
+
+Commit: Stage 10 (`TourValidation` module + `UnrealTour.Drive.Validation`).
+
+### What changed
+
+- New `TourValidation.{h,cpp}`: `DefaultBands` (14 scenario/calibration gates), `RunSuite(Hz)` running the pure-physics straight/launch/brake200/brake100/corner/slalom/step-steer benchmarks plus aero drag at 300 km/h and dry grip at 6,000 N, `CheckCalibration` against the `Docs/PhysicsBaseline.json` baseline values with plan tolerances, `RunRateRobustness` across 30/120/240 Hz for launch/brake100/corner spreads, `MeasurePerformance` (tire stateful eval µs, brake step µs, production contact solve avg/p99 µs vs budgets 50/50/200/750 µs), deterministic digest and JSON report (`ToJson`).
+- Test `UnrealTour.Drive.Validation`: asserts every scenario/calibration gate, rate spreads < 3 %, CPU budgets, report JSON structure, full-suite determinism.
+
+### Acceptance evidence (`TOUR VALIDATION` rows)
+
+- Scenarios at 120 Hz: 0–100 2.38585 s, 400 m 9.24426 s / 253.016 km/h, peak 361.780 km/h, 100–0 32.1469 m, 200–0 124.9977 m, 25 m/s / 3° corner 0.89298 g, slalom peak 0.51639 g, step steer 12.6619°/s with 1.57 % overshoot, max travel 0.03289 m, min brake load 3,399.2 N, aero drag at 300 km/h 3,062.500 N, dry grip at 6,000 N 7,320.000 N — all 14 gates pass.
+- Calibration deltas vs baseline: 0–100 −0.00249 s (tol 0.02), 400 m −0.00107 s (tol 0.01), trap −0.030 km/h (tol 0.5), peak +0.0065 km/h (tol 0.5), 100–0 −0.0208 m (tol 0.15), 200–0 −0.0842 m (tol 0.5) — all pass.
+- Rate robustness 30/120/240 Hz: launch spread 0.0047 %, brake100 spread 1.2702 %, corner spread 0.1793 % (< 3 % gates).
+- Performance: tire stateful eval 0.1232 µs, brake step 0.1050 µs (four wheels), production contact solve avg 12.18 µs / p99 13.70 µs — well under 50/50/200/750 µs budgets; deterministic repeat digest equal.
+- Known limits: pure-physics scenario suite validates the force/kinematic model; full-game AutoDrive/manual/lap/kerb evidence is recorded in the final validation section once the final all-stage build is run, and owner physical keyboard/gamepad feel acceptance remains required (protocol below).

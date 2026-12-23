@@ -1,0 +1,122 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "bbc824137db540cabcccb0091fcd3222",
+  "title": "Road Barrier Collection",
+  "author": {
+    "username": "miguelteixeira.11",
+    "display_name": "Miguel Teixeira",
+    "profile_url": "https://sketchfab.com/miguelteixeira.11"
+  },
+  "model_url": "https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-22T14:37:25Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/bbc824137db540cabcccb0091fcd3222",
+  "download_format": "gltf",
+  "archive_bytes": 21444347,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-12.65.0",
+      "gltf_version": "2.0",
+      "meshes": 4,
+      "nodes": 11,
+      "materials": 4,
+      "textures": 12,
+      "images": 12,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 3719,
+      "vertices": 3954,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 744
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 234420
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 13578
+      },
+      {
+        "path": "textures/CementBarrier_baseColor.png",
+        "bytes": 4334639
+      },
+      {
+        "path": "textures/CementBarrier_metallicRoughness.png",
+        "bytes": 1121893
+      },
+      {
+        "path": "textures/CementBarrier_normal.png",
+        "bytes": 3962832
+      },
+      {
+        "path": "textures/Cone_baseColor.png",
+        "bytes": 120265
+      },
+      {
+        "path": "textures/Cone_metallicRoughness.png",
+        "bytes": 605
+      },
+      {
+        "path": "textures/Cone_normal.png",
+        "bytes": 5051
+      },
+      {
+        "path": "textures/MetalBarrier_baseColor.png",
+        "bytes": 1931317
+      },
+      {
+        "path": "textures/MetalBarrier_metallicRoughness.png",
+        "bytes": 3739825
+      },
+      {
+        "path": "textures/MetalBarrier_normal.png",
+        "bytes": 605
+      },
+      {
+        "path": "textures/WoodenBarrier_baseColor.png",
+        "bytes": 3396669
+      },
+      {
+        "path": "textures/WoodenBarrier_metallicRoughness.png",
+        "bytes": 835246
+      },
+      {
+        "path": "textures/WoodenBarrier_normal.png",
+        "bytes": 1962258
+      }
+    ],
+    "total_bytes": 21659947,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Road Barrier Collection\" by Miguel Teixeira (@miguelteixeira.11) (https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Road Barrier Collection](https://sketchfab.com/3d-models/road-barrier-collection-bbc824137db540cabcccb0091fcd3222) by [Miguel Teixeira (@miguelteixeira.11)](https://sketchfab.com/miguelteixeira.11) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

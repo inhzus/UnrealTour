@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Fire Extinguisher
+Author:         Loïc (@loichuet1)
+Author profile: https://sketchfab.com/loichuet1
+Model URL:      https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300
+Model UID:      5676b179b3b744c0aaae53a3dcea2300
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:34:01Z (UTC) from Sketchfab
+Format:         gltf (archive 5.1 MiB)
+Model file:     scene.gltf
+Package:        6 file(s), 5.2 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-12.68.0
+  meshes:       1  triangles: 2,792  vertices: 2,318
+  materials:    1  textures: 3  images: 3
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Fire Extinguisher" by Loïc (@loichuet1) (https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Fire Extinguisher](https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300) by [Loïc (@loichuet1)](https://sketchfab.com/loichuet1) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Hay Bales
+Author:         FrodoUndead (@FrodoUndead)
+Author profile: https://sketchfab.com/FrodoUndead
+Model URL:      https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb
+Model UID:      6b775049e57e4d9da87977905493ebfb
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:37:05Z (UTC) from Sketchfab
+Format:         gltf (archive 9.8 MiB)
+Model file:     scene.gltf
+Package:        5 file(s), 9.8 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-13.74.0
+  meshes:       2  triangles: 3,272  vertices: 2,230
+  materials:    1  textures: 2  images: 2
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Hay Bales" by FrodoUndead (https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Hay Bales](https://sketchfab.com/3d-models/hay-bales-6b775049e57e4d9da87977905493ebfb) by [FrodoUndead](https://sketchfab.com/FrodoUndead) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

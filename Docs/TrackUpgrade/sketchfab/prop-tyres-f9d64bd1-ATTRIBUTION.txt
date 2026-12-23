@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Old, dirty, stacked tires, PBR textures [free]
+Author:         ZiemniaQ (@ZiemniaQ)
+Author profile: https://sketchfab.com/ZiemniaQ
+Model URL:      https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663
+Model UID:      f9d64bd1fdde49fe8571f83f59114663
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-22T14:33:35Z (UTC) from Sketchfab
+Format:         gltf (archive 7.7 MiB)
+Model file:     scene.gltf
+Package:        6 file(s), 7.7 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-14.95.0
+  meshes:       1  triangles: 2,478  vertices: 1,322
+  materials:    1  textures: 3  images: 3
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Old, dirty, stacked tires, PBR textures [free]" by ZiemniaQ (https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Old, dirty, stacked tires, PBR textures [free]](https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663) by [ZiemniaQ](https://sketchfab.com/ZiemniaQ) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

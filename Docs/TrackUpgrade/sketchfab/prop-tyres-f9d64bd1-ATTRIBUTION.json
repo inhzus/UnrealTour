@@ -1,0 +1,88 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "f9d64bd1fdde49fe8571f83f59114663",
+  "title": "Old, dirty, stacked tires, PBR textures [free]",
+  "author": {
+    "username": "ZiemniaQ",
+    "display_name": "ZiemniaQ",
+    "profile_url": "https://sketchfab.com/ZiemniaQ"
+  },
+  "model_url": "https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-22T14:33:35Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/f9d64bd1fdde49fe8571f83f59114663",
+  "download_format": "gltf",
+  "archive_bytes": 8041805,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-14.95.0",
+      "gltf_version": "2.0",
+      "meshes": 1,
+      "nodes": 5,
+      "materials": 1,
+      "textures": 3,
+      "images": 3,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 2478,
+      "vertices": 1322,
+      "extensions_used": [
+        "KHR_materials_specular"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 794
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 114344
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 6186
+      },
+      {
+        "path": "textures/Material_baseColor.jpeg",
+        "bytes": 1088244
+      },
+      {
+        "path": "textures/Material_metallicRoughness.png",
+        "bytes": 3610255
+      },
+      {
+        "path": "textures/Material_normal.png",
+        "bytes": 3297602
+      }
+    ],
+    "total_bytes": 8117425,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Old, dirty, stacked tires, PBR textures [free]\" by ZiemniaQ (https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Old, dirty, stacked tires, PBR textures [free]](https://sketchfab.com/3d-models/old-dirty-stacked-tires-pbr-textures-free-f9d64bd1fdde49fe8571f83f59114663) by [ZiemniaQ](https://sketchfab.com/ZiemniaQ) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

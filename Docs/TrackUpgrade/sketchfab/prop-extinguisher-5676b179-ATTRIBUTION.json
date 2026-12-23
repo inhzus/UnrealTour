@@ -1,0 +1,86 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "5676b179b3b744c0aaae53a3dcea2300",
+  "title": "Fire Extinguisher",
+  "author": {
+    "username": "loichuet1",
+    "display_name": "Loïc",
+    "profile_url": "https://sketchfab.com/loichuet1"
+  },
+  "model_url": "https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-22T14:34:01Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/5676b179b3b744c0aaae53a3dcea2300",
+  "download_format": "gltf",
+  "archive_bytes": 5313065,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-12.68.0",
+      "gltf_version": "2.0",
+      "meshes": 1,
+      "nodes": 4,
+      "materials": 1,
+      "textures": 3,
+      "images": 3,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 2792,
+      "vertices": 2318,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 684
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 144768
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 4569
+      },
+      {
+        "path": "textures/extincteur_baseColor.jpeg",
+        "bytes": 858411
+      },
+      {
+        "path": "textures/extincteur_metallicRoughness.png",
+        "bytes": 2100728
+      },
+      {
+        "path": "textures/extincteur_normal.png",
+        "bytes": 2301819
+      }
+    ],
+    "total_bytes": 5410979,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Fire Extinguisher\" by Loïc (@loichuet1) (https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Fire Extinguisher](https://sketchfab.com/3d-models/fire-extinguisher-5676b179b3b744c0aaae53a3dcea2300) by [Loïc (@loichuet1)](https://sketchfab.com/loichuet1) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

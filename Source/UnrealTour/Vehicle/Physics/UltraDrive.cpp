@@ -1,5 +1,6 @@
 #include "UltraDrive.h"
 #include "TourAero.h"
+#include <new>
 
 namespace TourUltra
 {
@@ -93,9 +94,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // active overhaul modes (FrictionEllipse + longitudinal transient, BrakeV2,
     // GT aero, assists, surface/kerb physics) and -TourPhysicsCompat restores
     // the same compat profile for gameplay rollback.
-    FVehicleState Local;
-    Local.ResetCompat();
-    FVehicleState& VS=Vehicle ? *Vehicle : Local;
+    // Only construct the compatibility fallback state when the caller did not
+    // supply a persistent vehicle state. Production always passes &Vehicle, so
+    // this removes a full ~kilobyte ResetCompat (tire/brake init) from every
+    // inner substep while keeping the stateless 6-argument path identical.
+    alignas(FVehicleState) unsigned char LocalStorage[sizeof(FVehicleState)];
+    FVehicleState* LocalPtr=nullptr;
+    if (!Vehicle)
+    {
+        LocalPtr=new (LocalStorage) FVehicleState();
+        LocalPtr->ResetCompat();
+    }
+    FVehicleState& VS=Vehicle ? *Vehicle : *LocalPtr;
     const TourTire::FParams& TP=VS.Params;
     // Active GT aero map (level reference equals the calibrated drag/downforce
     // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
@@ -465,6 +475,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     Out.DCWatts=Aux+Out.DriveW/(FSpec::GearEfficiency*FSpec::InverterMotorEfficiency)
         -Out.RegenW*FSpec::RegenEfficiency;
     Pack.Advance(Out.DCWatts,Dt);
+    if (LocalPtr) LocalPtr->~FVehicleState();
     return Out;
 }
 }

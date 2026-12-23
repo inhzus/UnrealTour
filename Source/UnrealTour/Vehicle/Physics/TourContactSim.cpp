@@ -5,6 +5,7 @@
 #include "../../Track/CircuitScenery.h"
 #include "Components/BoxComponent.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
+#include "Misc/CommandLine.h"
 
 // Immutable copy of driveable triangles. Build once on GT. No UObject calls,
 // allocators, guard rails or world locks in the physics callback.
@@ -88,6 +89,8 @@ struct FInput : Chaos::FSimCallbackInput
     FControls Controls;
     TourUltra::FBattery Battery;
     TourUltra::FVehicleState Vehicle;
+    TourPhysics::FStepPolicy Policy;
+    uint64 Epoch=0;
     double Gravity=0.;
     void Reset() { Proxy=nullptr; Tiles.Reset(); }
 };
@@ -99,7 +102,10 @@ struct FFeedback : Chaos::FSimCallbackOutput
     FPoint Samples[MaxSubsteps][4];
     double Loads[4]={};
     double Seconds=0.;
+    double SubstepH=0.;
     int32 Substeps=0;
+    bool bClamped=false;
+    uint64 Epoch=0;
 #if WITH_DEV_AUTOMATION_TESTS
     double Us=0.,Normal[MaxSubsteps*4];
     bool Invalid=false;
@@ -133,9 +139,12 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         Out.Seconds=Dt;
         // Stage 1 fixed-step policy: keep the inner integration step bounded
         // at 1/960 s by choosing substeps from the actual callback frame time.
-        const TourPhysics::FSubstepPlan Plan=TourPhysics::PlanSubsteps(Dt);
+        const TourPhysics::FSubstepPlan Plan=TourPhysics::PlanSubsteps(Dt,Cmd->Policy);
         if (Plan.Substeps<=0) return;
         Out.Substeps=Plan.Substeps;
+        Out.SubstepH=Plan.SubstepDt;
+        Out.bClamped=Plan.bClamped;
+        Out.Epoch=Cmd->Epoch;
         SolveClassified(Read(*Body,Cmd->Gravity),Cmd->Controls,Battery,Dt,Plan.Substeps,
             [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
             [&](int32 J,double,const FBody&,const FPoint* Points,const FResult& Step)
@@ -164,6 +173,12 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
 
 FTourContactSim::FTourContactSim(ATourDriver& Driver) : Car(Driver)
 {
+    // Optional inner-rate override for loop benchmarks (default 1/960 s).
+    int32 InnerHz=960;
+    if (FParse::Value(FCommandLine::Get(),TEXT("TourPhysicsInnerHz="),InnerHz))
+        SolverInnerHz=FMath::Clamp(InnerHz,120,1920);
+    Policy.MaxSubstep=1./double(SolverInnerHz);
+    Policy.MaxSubsteps=TourContact::MaxSubsteps;
     Tiles=MakeShared<FTourTiles>(Car.Circuit,Car.Route);
     Callback=Car.GetWorld()->GetPhysicsScene()->GetSolver()->CreateAndRegisterSimCallbackObject_External<FTourContactCallback>();
 }
@@ -176,6 +191,7 @@ void FTourContactSim::Stop()
 
 bool FTourContactSim::Begin(bool Active,int32 Edge,const TourContact::FControls& Controls)
 {
+    if (!Callback) return false;
     auto* Input=Callback->GetProducerInputData_External();
     Input->Proxy=nullptr;
     bActive=Active;
@@ -187,6 +203,8 @@ bool FTourContactSim::Begin(bool Active,int32 Edge,const TourContact::FControls&
     Input->Controls=Controls;
     Input->Battery=Car.Battery;
     Input->Vehicle=Car.TireState;
+    Input->Policy=Policy;
+    Input->Epoch=Epoch;
     Input->Gravity=Car.GetWorld()->GetGravityZ()*.01;
     Input->Serial=++Serial;
     return true;
@@ -199,19 +217,47 @@ void FTourContactSim::Finish(double Dt)
     using namespace TourContact;
     int32 Count=0, Hits[4]={};
     double Loads[4]={},Radians[4]={},Time=0.;
+    double LedgerWeight=0.;
     Kerb=Slip=0.;
     bool Lost[4]={};
+    Ledger.Reset();
+    SubstepsFrame=0;
+    CallbacksLast=0;
+    CallbackDtMs=0.;
+    int32 SkippedStale=0;
     while (auto Frame=Callback->PopFutureOutputData_External())
     {
+        if (Frame->Epoch!=Epoch)
+        {
+            ++SkippedStale;
+            continue;
+        }
         const int32 Steps=FMath::Clamp(Frame->Substeps,0,MaxSubsteps);
         if (Steps<=0) continue;
         SubstepsLast=Steps;
+        SubstepsFrame+=Steps;
+        ++CallbacksLast;
+        CallbackDtMs=Frame->Seconds*1000.;
         Count+=Steps;
         Time+=Frame->Seconds;
         Car.Powertrain=Frame->Result.Power;
         Car.Battery=Frame->Battery;
         Car.TireState=Frame->Vehicle;
         Car.SolverSubsteps=Steps;
+        InnerStepMs=Frame->SubstepH*1000.;
+        bSolverClamped=Frame->bClamped;
+        if (Frame->bClamped)
+        {
+            ++ClampedFrames;
+            if (ClampedFrames<=5 || ClampedFrames%600==0)
+                UE_LOG(LogTemp,Warning,TEXT("TOUR contact substep clamp frame=%.5f substeps=%d h_ms=%.4f inner_hz=%d clamped=%d"),
+                    Frame->Seconds,Steps,InnerStepMs,SolverInnerHz,ClampedFrames);
+        }
+        if (Frame->Seconds>0.)
+        {
+            Ledger.Add(Frame->Result.Ledger,Frame->Seconds);
+            LedgerWeight+=Frame->Seconds;
+        }
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck)
             Car.GroundCheck->Outer(Frame->Seconds,Frame->Us,Frame->Invalid,Steps,Frame->Normal);
@@ -243,8 +289,10 @@ void FTourContactSim::Finish(double Dt)
             }
         }
     }
+    if (LedgerWeight>0.) Ledger.Scale(1./LedgerWeight);
     if (!Count || FMath::Abs(Time-Dt)>1.e-5)
     {
+        if (!Count && SkippedStale>0) return;
         UE_LOG(LogTemp,Warning,TEXT("TOUR contact time mismatch step=%.6f frame=%.6f samples=%d"),Time,Dt,Count);
         Car.Lap.bValid=false;
         if (!Count) return;
@@ -262,4 +310,19 @@ void FTourContactSim::Finish(double Dt)
 #endif
     }
     Car.Body->SetWheelSpinSpeed(Rate*.25);
+}
+
+void FTourContactSim::Invalidate()
+{
+    ++Epoch;
+    Contacts=4;
+    Slip=Kerb=0.;
+    for (int32 I=0; I<4; ++I) { Beyond[I]=0.; Amount[I]=0.; Patches[I]=TourUltra::FContact{}; }
+    SubstepsLast=0;
+    SubstepsFrame=0;
+    CallbacksLast=0;
+    CallbackDtMs=0.;
+    InnerStepMs=0.;
+    bSolverClamped=false;
+    Ledger.Reset();
 }

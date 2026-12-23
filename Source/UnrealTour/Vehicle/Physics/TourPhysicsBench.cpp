@@ -32,10 +32,12 @@ struct FRunState
         Body.Gravity=-9.81;
     }
 
-    TourContact::FResult Step(const TourContact::FControls& C,double Dt,int32 N)
+    // One fixed inner tick: evaluate all forces at the midpoint-predicted
+    // contact pose, then advance the rigid body by the same h (fixed-step loop).
+    TourContact::FResult StepTick(const TourContact::FControls& C,double H)
     {
         TourContact::FResult R;
-        TourContact::Solve(Body,C,Pack,Dt,N,Flat,
+        TourContact::Solve(Body,C,Pack,H,1,Flat,
             [&](int32,double,const TourContact::FBody& B,const TourContact::FPoint* Points,
                 const TourContact::FResult& S)
             {
@@ -57,6 +59,8 @@ struct FRunState
                     MaxBodySlip=FMath::Max(MaxBodySlip,
                         FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(B.V|Right,U))));
             },R,Vehicle);
+        Body.Advance(R.Force,R.Torque,H);
+        ++Substeps;
         return R;
     }
 };
@@ -81,6 +85,29 @@ void FillCommon(FBenchmarkMetrics& M,const FRunState& Run)
         FMath::IsFinite(M.TrapKph)&&FMath::IsFinite(M.PeakKph)&&FMath::IsFinite(M.Brake100)&&
         FMath::IsFinite(M.Brake200)&&FMath::IsFinite(M.MaxLoad)&&FMath::IsFinite(M.CornerAyG);
 }
+
+// Advance one outer frame as fixed inner ticks. Input is sampled per inner
+// tick from TickStart time/state (no outer-frame aliasing); OnTick sees the
+// post-tick body state together with the pre-tick position/velocity.
+template<typename InputFn,typename TickFn>
+void RunFrame(FRunState& Run,double FrameStart,double Dt,const FStepPolicy& Policy,
+    InputFn&& Input,TickFn&& OnTick)
+{
+    const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
+    if (Plan.Substeps<=0) return;
+    for (int32 J=0; J<Plan.Substeps; ++J)
+    {
+        const double H=Plan.SubstepDt;
+        const double TickStart=FrameStart+J*H;
+        TourContact::FControls C;
+        Input(TickStart,C,Run);
+        const double PrevX=Run.Body.X.X,PrevVx=Run.Body.V.X;
+        Run.StepTick(C,H);
+        const double TickEnd=TickStart+H;
+        Run.Time=TickEnd;
+        OnTick(TickStart,H,TickEnd,C,PrevX,PrevVx,Run);
+    }
+}
 }
 
 FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS,const FStepPolicy& Policy,TourUltra::FVehicleState* Vehicle)
@@ -92,56 +119,55 @@ FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS,const FStepPol
     const double Target100=100./3.6,Target200=200./3.6;
     FRunState Run(Vehicle);
     const int32 Frames=FMath::RoundToInt32(DurationS*Hz);
-    double StartT=-1.,StartX=0.,BrakeStartX=0.;
-    double PrevX=0.,PrevVx=0.;
+    double StartT=-1.,StartX=0.;
     double X100=0.,X200=0.;
     bool bBraking=false;
     for (int32 K=0; K<Frames; ++K)
     {
-        const double T=K*Dt;
-        TourContact::FControls C;
-        C.Pedal=(T>=2.-1.e-9 && T<62.-1.e-9) ? 1. : 0.;
-        C.Brake=T>=72.-1.e-9 ? 1. : 0.;
-        PrevX=Run.Body.X.X;
-        PrevVx=Run.Body.V.X;
-        if (T>=2.-1.e-9 && StartT<0.) { StartT=T; StartX=PrevX; }
-        if (C.Brake>0. && !bBraking) { bBraking=true; BrakeStartX=PrevX; }
-        const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
-        if (Plan.Substeps<=0) break;
-        const TourContact::FResult R=Run.Step(C,Dt,Plan.Substeps);
-        Run.Body.Advance(R.Force,R.Torque,Dt);
-        Run.Time=T+Dt;
-        Run.Substeps+=Plan.Substeps;
-        const double X=Run.Body.X.X,Vx=Run.Body.V.X;
-        if (StartT>=0.)
-        {
-            if (M.To100<=0. && PrevVx<Target100 && Vx>=Target100)
-                M.To100=T+(Target100-PrevVx)/FMath::Max(1.e-9,Vx-PrevVx)*Dt-StartT;
-            if (M.To200<=0. && PrevVx<Target200 && Vx>=Target200)
-                M.To200=T+(Target200-PrevVx)/FMath::Max(1.e-9,Vx-PrevVx)*Dt-StartT;
-            if (M.Time400<=0. && PrevX<StartX+400. && X>=StartX+400.)
+        const double FrameStart=K*Dt;
+        RunFrame(Run,FrameStart,Dt,Policy,
+            [](double T,TourContact::FControls& C,FRunState&)
             {
-                const double F=FMath::Clamp((StartX+400.-PrevX)/FMath::Max(1.e-9,X-PrevX),0.,1.);
-                M.Time400=T+F*Dt-StartT;
-                M.TrapKph=LerpValue(PrevVx,Vx,F)*3.6;
-            }
-        }
-        if (bBraking)
-        {
-            if (M.Brake100<=0. && PrevVx>=Target100 && Vx<Target100)
+                C.Pedal=(T>=2.-1.e-9 && T<62.-1.e-9) ? 1. : 0.;
+                C.Brake=T>=72.-1.e-9 ? 1. : 0.;
+            },
+            [&](double TickStart,double H,double TickEnd,const TourContact::FControls& C,
+                double PrevX,double PrevVx,FRunState& S)
             {
-                const double F=FMath::Clamp((Target100-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
-                X100=LerpValue(PrevX,X,F);
-                M.Brake100=1.e-6;
-            }
-            if (M.Brake200<=0. && PrevVx>=Target200 && Vx<Target200)
-            {
-                const double F=FMath::Clamp((Target200-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
-                X200=LerpValue(PrevX,X,F);
-                M.Brake200=1.e-6;
-            }
-        }
-        M.PeakKph=FMath::Max(M.PeakKph,Vx*3.6);
+                const double X=S.Body.X.X,Vx=S.Body.V.X;
+                if (C.Brake>0. && !bBraking) bBraking=true;
+                if (StartT<0. && TickStart>=2.-1.e-9) { StartT=TickStart; StartX=PrevX; }
+                if (StartT>=0.)
+                {
+                    if (M.To100<=0. && PrevVx<Target100 && Vx>=Target100)
+                        M.To100=TickStart+(Target100-PrevVx)/FMath::Max(1.e-9,Vx-PrevVx)*H-StartT;
+                    if (M.To200<=0. && PrevVx<Target200 && Vx>=Target200)
+                        M.To200=TickStart+(Target200-PrevVx)/FMath::Max(1.e-9,Vx-PrevVx)*H-StartT;
+                    if (M.Time400<=0. && PrevX<StartX+400. && X>=StartX+400.)
+                    {
+                        const double F=FMath::Clamp((StartX+400.-PrevX)/FMath::Max(1.e-9,X-PrevX),0.,1.);
+                        M.Time400=TickStart+F*H-StartT;
+                        M.TrapKph=LerpValue(PrevVx,Vx,F)*3.6;
+                    }
+                }
+                if (bBraking)
+                {
+                    if (M.Brake100<=0. && PrevVx>=Target100 && Vx<Target100)
+                    {
+                        const double F=FMath::Clamp((Target100-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
+                        X100=LerpValue(PrevX,X,F);
+                        M.Brake100=1.e-6;
+                    }
+                    if (M.Brake200<=0. && PrevVx>=Target200 && Vx<Target200)
+                    {
+                        const double F=FMath::Clamp((Target200-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
+                        X200=LerpValue(PrevX,X,F);
+                        M.Brake200=1.e-6;
+                    }
+                }
+                M.PeakKph=FMath::Max(M.PeakKph,Vx*3.6);
+                (void)TickEnd;
+            });
         if (bBraking && Run.Time>72.5 && Run.Body.V.Size2D()<.05) break;
     }
     // Stopping distances are measured from the speed crossing to rest, matching
@@ -152,7 +178,6 @@ FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS,const FStepPol
         M.Brake100=M.Brake100>0. ? StopX-X100 : 0.;
         M.Brake200=M.Brake200>0. ? StopX-X200 : 0.;
     }
-    (void)BrakeStartX;
     FillCommon(M,Run);
     return M;
 }
@@ -164,22 +189,18 @@ FBenchmarkMetrics RunLaunchBenchmark(double Hz,const FStepPolicy& Policy,TourUlt
     if (!(Hz>0.)) { M.bValid=false; return M; }
     const double Dt=1./Hz,Target100=100./3.6;
     FRunState Run(Vehicle);
-    double PrevVx=0.;
-    for (int32 K=0; K<FMath::RoundToInt32(8.*Hz); ++K)
+    const int32 Frames=FMath::RoundToInt32(8.*Hz);
+    for (int32 K=0; K<Frames; ++K)
     {
-        TourContact::FControls C;
-        C.Pedal=1.;
-        const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
-        if (Plan.Substeps<=0) break;
-        PrevVx=Run.Body.V.X;
-        const auto R=Run.Step(C,Dt,Plan.Substeps);
-        Run.Body.Advance(R.Force,R.Torque,Dt);
-        Run.Time=(K+1)*Dt;
-        Run.Substeps+=Plan.Substeps;
-        const double Vx=Run.Body.V.X;
-        if (M.To100<=0. && PrevVx<Target100 && Vx>=Target100)
-            M.To100=K*Dt+(Target100-PrevVx)/FMath::Max(1.e-9,Vx-PrevVx)*Dt;
-        M.PeakKph=FMath::Max(M.PeakKph,Vx*3.6);
+        RunFrame(Run,K*Dt,Dt,Policy,
+            [](double,TourContact::FControls& C,FRunState&){ C.Pedal=1.; },
+            [&](double TickStart,double H,double,const TourContact::FControls&,double,double PrevVx,FRunState& S)
+            {
+                const double Vx=S.Body.V.X;
+                M.PeakKph=FMath::Max(M.PeakKph,Vx*3.6);
+                if (M.To100<=0. && PrevVx<Target100 && Vx>=Target100)
+                    M.To100=TickStart+(Target100-PrevVx)/FMath::Max(1.e-9,Vx-PrevVx)*H;
+            });
     }
     FillCommon(M,Run);
     return M;
@@ -195,32 +216,29 @@ FBenchmarkMetrics RunBrakeBenchmark(double StartKph,double Hz,const FStepPolicy&
     Run.Body.V=FVector(StartKph/3.6,0.,0.);
     M.StopStartKph=StartKph;
     const double X0=Run.Body.X.X;
-    double PrevX=X0,PrevVx=Run.Body.V.X;
     const double Target100=100./3.6,Target200=200./3.6;
-    for (int32 K=0; K<FMath::RoundToInt32(20.*Hz); ++K)
+    const int32 Frames=FMath::RoundToInt32(20.*Hz);
+    for (int32 K=0; K<Frames; ++K)
     {
-        TourContact::FControls C;
-        C.Brake=1.;
-        const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
-        if (Plan.Substeps<=0) break;
-        PrevX=Run.Body.X.X;
-        PrevVx=Run.Body.V.X;
-        const auto R=Run.Step(C,Dt,Plan.Substeps);
-        Run.Body.Advance(R.Force,R.Torque,Dt);
-        Run.Time=(K+1)*Dt;
-        Run.Substeps+=Plan.Substeps;
-        const double X=Run.Body.X.X,Vx=Run.Body.V.X;
-        if (M.Brake100<=0. && StartKph>100. && PrevVx>=Target100 && Vx<Target100)
-        {
-            const double F=FMath::Clamp((Target100-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
-            M.Brake100=LerpValue(PrevX,X,F)-X0;
-        }
-        if (M.Brake200<=0. && StartKph>200. && PrevVx>=Target200 && Vx<Target200)
-        {
-            const double F=FMath::Clamp((Target200-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
-            M.Brake200=LerpValue(PrevX,X,F)-X0;
-        }
-        if (Vx<.05) break;
+        RunFrame(Run,K*Dt,Dt,Policy,
+            [](double,TourContact::FControls& C,FRunState&){ C.Brake=1.; },
+            [&](double TickStart,double H,double,const TourContact::FControls&,double PrevX,double PrevVx,FRunState& S)
+            {
+                const double X=S.Body.X.X,Vx=S.Body.V.X;
+                if (M.Brake100<=0. && StartKph>100. && PrevVx>=Target100 && Vx<Target100)
+                {
+                    const double F=FMath::Clamp((Target100-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
+                    M.Brake100=LerpValue(PrevX,X,F)-X0;
+                }
+                if (M.Brake200<=0. && StartKph>200. && PrevVx>=Target200 && Vx<Target200)
+                {
+                    const double F=FMath::Clamp((Target200-PrevVx)/FMath::Min(-1.e-9,Vx-PrevVx),0.,1.);
+                    M.Brake200=LerpValue(PrevX,X,F)-X0;
+                }
+                (void)TickStart;
+                (void)H;
+            });
+        if (Run.Body.V.X<.05) break;
     }
     M.StopDistance=Run.Body.X.X-X0;
     if (StartKph<=100.5 && StartKph>=99.5) M.Brake100=M.StopDistance;
@@ -239,26 +257,25 @@ FBenchmarkMetrics RunCornerBenchmark(double SpeedMps,double SteerDeg,double Hz,c
     Run.Body.V=FVector(SpeedMps,0.,0.);
     double SumAy=0.;
     int32 Samples=0;
-    const int32 Steps=FMath::RoundToInt32(5.*Hz);
-    for (int32 K=0; K<Steps; ++K)
+    const int32 Frames=FMath::RoundToInt32(5.*Hz);
+    for (int32 K=0; K<Frames; ++K)
     {
-        TourContact::FControls C;
-        C.Steer=SteerDeg;
-        C.Pedal=float(FMath::Clamp(.05+.25*(SpeedMps-Run.Body.V.Size2D()),0.,.60));
-        const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
-        if (Plan.Substeps<=0) break;
-        const auto R=Run.Step(C,Dt,Plan.Substeps);
-        if (K>=Steps-Hz)
-        {
-            const double Yaw=Run.Body.W.Z;
-            const double Ay=Yaw*Run.Body.V.Size2D();
-            SumAy+=Ay;
-            M.PeakAyG=FMath::Max(M.PeakAyG,FMath::Abs(Ay)/9.81);
-            ++Samples;
-        }
-        Run.Body.Advance(R.Force,R.Torque,Dt);
-        Run.Time=(K+1)*Dt;
-        Run.Substeps+=Plan.Substeps;
+        RunFrame(Run,K*Dt,Dt,Policy,
+            [&](double,TourContact::FControls& C,FRunState& S)
+            {
+                C.Steer=SteerDeg;
+                C.Pedal=float(FMath::Clamp(.05+.25*(SpeedMps-S.Body.V.Size2D()),0.,.60));
+            },
+            [&](double,double,double TickEnd,const TourContact::FControls&,double,double,FRunState& S)
+            {
+                if (TickEnd>=4.-1.e-9)
+                {
+                    const double Ay=S.Body.W.Z*S.Body.V.Size2D();
+                    SumAy+=Ay;
+                    M.PeakAyG=FMath::Max(M.PeakAyG,FMath::Abs(Ay)/9.81);
+                    ++Samples;
+                }
+            });
     }
     M.CornerAyG=SumAy/FMath::Max(1,Samples)/9.81;
     FillCommon(M,Run);
@@ -274,21 +291,20 @@ FBenchmarkMetrics RunSlalomBenchmark(double Hz,const FStepPolicy& Policy)
     const double Speed=22.;
     FRunState Run;
     Run.Body.V=FVector(Speed,0.,0.);
-    const int32 Steps=FMath::RoundToInt32(8.*Hz);
-    for (int32 K=0; K<Steps; ++K)
+    const int32 Frames=FMath::RoundToInt32(8.*Hz);
+    for (int32 K=0; K<Frames; ++K)
     {
-        const double T=K*Dt;
-        TourContact::FControls C;
-        C.Steer=2.0*FMath::Sin(2.*UE_DOUBLE_PI*T/2.5);
-        C.Pedal=float(FMath::Clamp(.05+.25*(Speed-Run.Body.V.Size2D()),0.,.60));
-        const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
-        if (Plan.Substeps<=0) break;
-        const auto R=Run.Step(C,Dt,Plan.Substeps);
-        const double Ay=Run.Body.W.Z*Run.Body.V.Size2D();
-        M.PeakAyG=FMath::Max(M.PeakAyG,FMath::Abs(Ay)/9.81);
-        Run.Body.Advance(R.Force,R.Torque,Dt);
-        Run.Time=(K+1)*Dt;
-        Run.Substeps+=Plan.Substeps;
+        RunFrame(Run,K*Dt,Dt,Policy,
+            [&](double T,TourContact::FControls& C,FRunState& S)
+            {
+                C.Steer=2.0*FMath::Sin(2.*UE_DOUBLE_PI*T/2.5);
+                C.Pedal=float(FMath::Clamp(.05+.25*(Speed-S.Body.V.Size2D()),0.,.60));
+            },
+            [&](double,double,double,const TourContact::FControls&,double,double,FRunState& S)
+            {
+                const double Ay=S.Body.W.Z*S.Body.V.Size2D();
+                M.PeakAyG=FMath::Max(M.PeakAyG,FMath::Abs(Ay)/9.81);
+            });
     }
     FillCommon(M,Run);
     return M;
@@ -305,22 +321,21 @@ FBenchmarkMetrics RunStepSteerBenchmark(double Hz,const FStepPolicy& Policy)
     Run.Body.V=FVector(Speed,0.,0.);
     double PeakYaw=0.,FinalYaw=0.;
     int32 FinalSamples=0;
-    const int32 Steps=FMath::RoundToInt32(3.*Hz);
-    for (int32 K=0; K<Steps; ++K)
+    const int32 Frames=FMath::RoundToInt32(3.*Hz);
+    for (int32 K=0; K<Frames; ++K)
     {
-        const double T=K*Dt;
-        TourContact::FControls C;
-        C.Steer=T>=.5 ? 1.5 : 0.;
-        C.Pedal=float(FMath::Clamp(.05+.25*(Speed-Run.Body.V.Size2D()),0.,.5));
-        const FSubstepPlan Plan=PlanSubsteps(Dt,Policy);
-        if (Plan.Substeps<=0) break;
-        const auto R=Run.Step(C,Dt,Plan.Substeps);
-        const double Yaw=Run.Body.W.Z;
-        if (T>=.5) PeakYaw=FMath::Max(PeakYaw,Yaw);
-        if (T>=2.5) { FinalYaw+=Yaw; ++FinalSamples; }
-        Run.Body.Advance(R.Force,R.Torque,Dt);
-        Run.Time=T+Dt;
-        Run.Substeps+=Plan.Substeps;
+        RunFrame(Run,K*Dt,Dt,Policy,
+            [&](double T,TourContact::FControls& C,FRunState& S)
+            {
+                C.Steer=T>=.5-1.e-9 ? 1.5 : 0.;
+                C.Pedal=float(FMath::Clamp(.05+.25*(Speed-S.Body.V.Size2D()),0.,.5));
+            },
+            [&](double TickStart,double,double,const TourContact::FControls&,double,double,FRunState& S)
+            {
+                const double Yaw=S.Body.W.Z;
+                if (TickStart>=.5-1.e-9) PeakYaw=FMath::Max(PeakYaw,Yaw);
+                if (TickStart>=2.5-1.e-9) { FinalYaw+=Yaw; ++FinalSamples; }
+            });
     }
     FinalYaw/=FMath::Max(1,FinalSamples);
     M.FinalYawDps=FMath::RadiansToDegrees(FinalYaw);

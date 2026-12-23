@@ -211,3 +211,17 @@ Commit: Stage 7 (`TourAssists` module + `UnrealTour.Drive.Assists`).
 
 - `UnrealTour.Drive.Assists` passes (exit 0). Measured (`TOUR ASSISTS` rows): mode ordering TC Wet .90 > Comfort .75 > Sport .45 > Race .20 > Off 0; ESC .95/.80/.45/.20/0; vector .60/.50/.40/.30/0; TC cut 0.427 with max per-step change 0.1333 (= 16/s × 1/120 s), non-driven wheels uncut, recovery/brake/low-speed gates verified; understeer yaw moment +275 Nm with brake deltas FL 34.0 / RL 22.6 Nm and zero right-wheel deltas; sideslip-only event requests negative corrective moment and trims drive torque; deadband idle; launch ramp scale 0.875, deterministic repeat difference 0.00000, unarmed/Off neutral, overslip abort latches and end-speed completion verified.
 - Known limits: `TourAssists` is validated as a standalone pure module and converts directly to `TourDrivetrain::FAssistHandshake`; production `TourUltra::Step` still runs the calibrated unassisted allocation by default (assists are opt-in through `Drivetrain`/mode presets), and ESC brake deltas are not yet routed into the production `TourBrakes` input by default.
+
+## Stage 8 — Steering, input and driver-interface physics
+
+Commit: Stage 8 (`TourSteering` module + `UnrealTour.Drive.SteeringPhysics`).
+
+### What changed
+
+- New `TourSteering.{h,cpp}`: `FSteerGeometry` + `Ackermann(CenterAngle)` closed-form turn-centre geometry with configurable Ackermann factor (0 = parallel, 1 = full Ackermann), steering-wheel-to-centre-angle mapping with lock clamp and steering ratio, `FeedbackFromTire` self-aligning/kingpin/steering-wheel torque and bounded [-1,1] FFB normalization with servo torque clamp, progressive input/pedal curves (deadzone remap, exponent, linear scale), `StepSteer` filter with digital tap/return/reverse rates and analog wheel rate (consistent across substeps), and bounded motion-feel hooks (`FovOffsetDeg`, `HorizonRollDeg`, `BoomPitchDeg`, `HeaveOffsetM`, `ShakeAmplitude` from roll/pitch/heave/G/kerb).
+- Production `ManualSteer` and input mapping are intentionally left unchanged to preserve scripted manual/AutoDrive gates; `TourSteering` is available as the canonical basis for FFB/HUD/camera/owner tuning and Stage 10 motion hooks.
+
+### Acceptance evidence
+
+- `UnrealTour.Drive.SteeringPhysics` passes (exit 0). Measured (`TOUR STEER` rows): Ackermann 20° gives inner 22.0883° / outer 18.2600° matching the closed-form reference to <1e-9; left/right mirror and zero-angle exact; parallel mode equal angles. Steering wheel ratio and lock clamp verified; FFB pos −1.0 / neg +1.0, wheel torque −14.296 Nm from −4000 N with monotonic magnitude to servo saturation ±35 Nm; steering tap 100 ms 0.4084 rad equal at 30/120 Hz, release 200 ms 0.0453 rad, 1 s hold 0.9948 rad, reversal crosses zero within 100 ms, analog filter consistent across 60/120 Hz substeps; motion feel FOV 2.25°, roll −0.525°, pitch −0.40°, heave 0.007 m, shake 0.275 bounded.
+- Known limits: steering geometry/Ackermann/FFB basis and motion hooks are validated in the module but not yet wired into `ATourDriver` camera/FFB presentation or replacing `ManualSteer` by default (keeps existing manual behavior and selected feel tuning for owner acceptance).

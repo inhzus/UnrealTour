@@ -1,7 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "TourTire.h"
-#include "TourDrivetrain.h"
 #include "TourBrakes.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
@@ -97,8 +96,6 @@ namespace TourUltra
         bool bThermal=true;
         bool bLongitudinalTransient=false;
         bool bBrakeV2=false;
-        TourDrivetrain::FConfig DriveConfig;
-        TourDrivetrain::FState DriveState;
         TourBrakes::FBrakeSpec BrakeSpec;
         TourBrakes::FBrakeState BrakeState;
         void Reset()
@@ -132,7 +129,6 @@ namespace TourUltra
             bThermal=true;
             bLongitudinalTransient=false;
             for (auto& T : Tire) TourTire::InitState(T,Params);
-            DriveState.Reset();
             BrakeSpec=bBrakeV2 ? TourBrakes::FBrakeSpec() : TourBrakes::FBrakeSpec::ProductionCompat();
             TourBrakes::ResetState(BrakeState,BrakeSpec);
         }

@@ -1,4 +1,5 @@
 #include "UltraDrive.h"
+#include "TourAero.h"
 
 namespace TourUltra
 {
@@ -39,8 +40,18 @@ double Grip(double LoadN,bool Asphalt)
         0.,TourTire::FParams{});
 }
 
-double Drag(double SpeedMps) { return .5*FSpec::AirDensity*FSpec::CdA*SpeedMps*SpeedMps; }
-double Downforce(double SpeedMps) { return .5*FSpec::AirDensity*FSpec::DownArea*SpeedMps*SpeedMps; }
+// Stage 6: delegate to the canonical aero module with the calibrated
+// Production map (sensitivities off), bit-identical to the scalar curves.
+double Drag(double SpeedMps)
+{
+    static const TourAero::FAeroMap Map = TourAero::FAeroMap::Production();
+    return TourAero::DragAtSpeed(SpeedMps, Map);
+}
+double Downforce(double SpeedMps)
+{
+    static const TourAero::FAeroMap Map = TourAero::FAeroMap::Production();
+    return TourAero::DownforceAtSpeed(SpeedMps, Map);
+}
 
 double SlipShape(double R)
 {
@@ -93,19 +104,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // Progressive pedal with brake priority. No power requested during a backwards roll
     // until forward torque arrests it near rest (handled by friction braking below).
     const double Gas=Brake>0. ? 0. : FMath::Clamp(Pedal,0.,1.);
-    // Stage 3 drivetrain state: gearbox shift cut, launch control and the
-    // analytic torque curves. Defaults (single gear, launch off, analytic
-    // curves equal to FMotor) reproduce the calibrated allocation exactly.
-    const double GearboxRpm=FrontMotor.Rpm(FMath::Abs(SpeedMps));
-    const double SlipMeasure=.5*(VS.Tire[0].RelaxKappa+VS.Tire[2].RelaxKappa);
-    const TourDrivetrain::FFrameOutput DriveFrame=TourDrivetrain::StepState(
-        VS.DriveState,VS.DriveConfig,GearboxRpm,RearMotor.Rpm(FMath::Abs(SpeedMps)),
-        Gas,SlipMeasure,SpeedMps,Dt);
-    Out.Gear=DriveFrame.Gear;
-    Out.ShiftCut=DriveFrame.ShiftCut;
-    Out.LaunchScale=DriveFrame.LaunchScale;
-    Out.DiffMode=DriveFrame.DiffMode;
-    const double Demand=Gas*(.4+.6*Gas)*DriveFrame.ShiftCut*DriveFrame.LaunchScale;
+    const double Demand=Gas*(.4+.6*Gas);
     const double Stop=FMath::Clamp(Brake,0.,1.);
     double Capacity[4],Compliance[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
     TourTire::ESurface Surface[4];
@@ -151,7 +150,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // lateral grip in the calibrated compatibility mode.
         Capacity[I]=W.GripN*TourTire::LongitudinalLimit(Qy[I],TP);
         Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,W.GripN);
-        CrrAll[I]=TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP);
+        // Keep the calibrated scalar rolling resistance (0.013) on every
+        // surface for production parity; the TourTire surface rolling table
+        // remains available to the tire module and Stage 9 surface work.
+        CrrAll[I]=FSpec::Crr;
     }
     // Stage 5 braking stack: one TourBrakes::Step per substep for all four
     // wheels (pedal curve, bias, pressure lag, fade, ABS and handbrake/ESC
@@ -206,14 +208,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double Slope=.5*(Compliance[L]+Compliance[R]);
         const double Share=Motor.PeakW/(FrontMotor.PeakW+2.*RearMotor.PeakW);
         const double Factor=Motor.Ratio*FSpec::GearEfficiency/(FSpec::Radius*N);
-        const TourDrivetrain::FTorqueCurve& Curve=M==0 ? VS.DriveConfig.FrontCurve : VS.DriveConfig.RearCurve;
-        double Low=0., High=FMath::Min3(Capacity[L],Capacity[R],Demand*Curve.TorqueAt(0.)*Factor);
+        double Low=0., High=FMath::Min3(Capacity[L],Capacity[R],Demand*Motor.StallNm*Factor);
         if (FMath::Min(C[L].SpeedMps,C[R].SpeedMps)<-.1 || WheelBudget<=0.) High=0.;
         for (int32 J=0; J<18 && High-Low>1.e-4; ++J)
         {
             const double Trial=.5*(Low+High);
             const double Speed=FMath::Abs(BaseSpeed+Slope*Trial);
-            if (Trial<=Demand*Curve.TorqueAt(Motor.Rpm(Speed))*Factor && Trial*N*Speed<=WheelBudget*Share)
+            if (Trial<=Demand*Motor.TorqueNm(Motor.Rpm(Speed))*Factor && Trial*N*Speed<=WheelBudget*Share)
                 Low=Trial;
             else High=Trial;
         }
@@ -286,7 +287,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double Charge=FMath::Clamp((1.-Pack.Soc)/.04,0.,1.);
         const double RegenLimit=FMath::Min(FSpec::PeakRegenW*Charge,
             (1.-Pack.Soc)*FSpec::UsableJ/(Dt*FSpec::RegenEfficiency));
-        const double MotorLimit=Curve.TorqueAt(Out.Rpm[M])*Motor.Ratio/(FSpec::Radius*N);
+        const double MotorLimit=Motor.TorqueNm(Out.Rpm[M])*Motor.Ratio/(FSpec::Radius*N);
         const double Available=FMath::Min3(MotorLimit,Share*RegenLimit/(N*FMath::Max(1.,Tread)),
             Share*FSpec::PeakRegenG*FSpec::Mass*FSpec::Gravity/N);
         // Regeneration cannot exceed the brake force the combined contact

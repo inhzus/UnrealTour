@@ -1,6 +1,7 @@
 #include "TourMode.h"
 #include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Vehicle/Physics/TourSuspensionGeometry.h"
+#include "Vehicle/Physics/TourAero.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -50,6 +51,7 @@ void ATourDriver::BeginPowerLog()
         Columns+=FString::Printf(TEXT(",%s_camber_deg,%s_toe_deg"),Name,Name);
     for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
         Columns+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
+    Columns+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -112,6 +114,14 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
     {
         const auto& TireW=A.Wheel[I];
         Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
+    }
+    {
+        static const TourAero::FAeroMap AeroMap=TourAero::FAeroMap::Production();
+        TourAero::FAeroState AeroState;
+        AeroState.SpeedMps=V.Size2D();
+        const TourAero::FAeroOutput Aero=TourAero::Evaluate(AeroState,AeroMap);
+        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),Aero.DragN,Aero.FrontDownN,
+            Aero.RearDownN,Aero.CopFromFrontM);
     }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())

@@ -1,6 +1,7 @@
 #include "TourMode.h"
 #include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Vehicle/Physics/TourSuspensionGeometry.h"
+#include "Vehicle/Physics/TourAero.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -72,6 +73,7 @@ void ATourDriver::StartRecording()
             Extra+=FString::Printf(TEXT(",%s_camber_deg,%s_toe_deg"),Name,Name);
         for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
             Extra+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
+        Extra+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
         if (NewlinePos!=INDEX_NONE) Header=Header.Left(NewlinePos)+Extra+Header.Mid(NewlinePos);
     }
     FTCHARToUTF8 HeaderBytes(*Header);
@@ -134,6 +136,14 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
     {
         const auto& TireW=Powertrain.Wheel[I];
         Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
+    }
+    {
+        static const TourAero::FAeroMap AeroMap=TourAero::FAeroMap::Production();
+        TourAero::FAeroState AeroState;
+        AeroState.SpeedMps=Velocity.Size2D();
+        const TourAero::FAeroOutput Aero=TourAero::Evaluate(AeroState,AeroMap);
+        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),Aero.DragN,Aero.FrontDownN,
+            Aero.RearDownN,Aero.CopFromFrontM);
     }
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);

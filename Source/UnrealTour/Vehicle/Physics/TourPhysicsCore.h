@@ -9,6 +9,18 @@ namespace TourUltra { struct FVehicleState; }
 // pure-physics tests and the benchmark tools.
 namespace TourPhysics
 {
+    // Body integrator used by the reference loop. Semi-implicit (symplectic)
+    // Euler is the production default (chaos-compatible, stable for the
+    // 51 kN/m wheel rate at 1/960 s). The alternatives are exposed for
+    // validation/benchmark comparisons of numerical damping and energy drift.
+    enum class EIntegrator : uint8
+    {
+        ExplicitEuler=0,
+        SemiImplicitEuler=1,
+        VelocityVerlet=2,
+        RK4=3
+    };
+
     struct FStepPolicy
     {
         // 1/960 s is 8 intervals at 120 Hz; 30/60/120/240 Hz then run
@@ -16,6 +28,7 @@ namespace TourPhysics
         double MaxSubstep=1./960.;
         int32 MinSubsteps=1;
         int32 MaxSubsteps=32;
+        EIntegrator Integrator=EIntegrator::SemiImplicitEuler;
     };
 
     struct FSubstepPlan
@@ -23,6 +36,8 @@ namespace TourPhysics
         int32 Substeps=0;
         double OuterDt=0.;
         double SubstepDt=0.;
+        int32 RequestedSubsteps=0;
+        bool bClamped=false;
     };
 
     FSubstepPlan PlanSubsteps(double Dt,const FStepPolicy& Policy=FStepPolicy());
@@ -39,6 +54,35 @@ namespace TourPhysics
         double Add(double Dt);
         void Reset() { Total=0.; Frames=0; Clamped=0; }
     };
+
+    // Fixed-tick accumulator for arbitrary/variable outer frame cadence.
+    // Advance() consumes an outer frame delta and returns the number of whole
+    // fixed inner ticks to run; Alpha is the leftover fraction in [0, 1) for
+    // render interpolation. Non-finite/negative frames are ignored; oversized
+    // frames are clamped to MaxFrameDt and counted. Tick timestamps are
+    // computed as Tick/TickHz (not accumulated) for cross-cadence determinism.
+    struct FSimClock
+    {
+        double TickHz=960.;
+        double MaxFrameDt=.25;
+        double Accumulator=0.;
+        int64 Tick=0;
+        int32 ClampedFrames=0;
+        int32 InvalidFrames=0;
+        double Alpha=0.;
+        int32 Advance(double Dt);
+        void Reset() { Accumulator=0.; Tick=0; ClampedFrames=0; InvalidFrames=0; Alpha=0.; }
+        double Step() const { return 1./TickHz; }
+        double Time() const { return double(Tick)/TickHz; }
+    };
+
+    // Linear damped oscillator validation helper (unit mass, spring k=omega^2,
+    // damper c=2*zeta*omega, optional constant forcing). Used by the physics
+    // loop test to quantify integrator stability/energy drift against the
+    // semi-implicit Euler production choice.
+    void IntegrateOscillator(EIntegrator Integrator,double& X,double& V,
+        double Omega,double Zeta,double Force,double Dt);
+    double OscillatorEnergy(double X,double V,double Omega);
 
     // FNV-1a over the raw IEEE-754 bytes of each value (after canonicalising
     // NaN and -0.0) so equality is exact and platform-deterministic.
@@ -63,6 +107,13 @@ namespace TourPhysics
             2435.*(4.88*4.88+1.96*1.96)/12.);
         double Gravity=-9.81;
         bool bRecordSamples=false;
+        // When true the rigid body advances on every inner tick (same h as the
+        // force model) instead of once per outer frame with the averaged
+        // force. This is the fixed-step reference loop: with an input
+        // schedule that aligns to tick boundaries, 30/60/120/240 Hz produce
+        // bit-identical state and digests. Set false to compare the legacy
+        // outer-frame integration.
+        bool bSubstepIntegration=true;
     };
 
     struct FReplayResult
@@ -77,6 +128,9 @@ namespace TourPhysics
         TArray<double> SampleTimes;
         TArray<FVector> SamplePositions;
         TArray<FVector> SampleVelocities;
+        TArray<FVector> SampleAppliedForces;
+        TArray<FVector> SampleAppliedTorques;
+        TArray<double> SampleNormalSumN;
     };
 
     // Deterministic pure-physics replay on a flat road using the production
@@ -84,6 +138,50 @@ namespace TourPhysics
     // averaged force per outer frame, advance rigid body). Same inputs produce
     // the same digest on repeated calls.
     FReplayResult RunReplay(const TArray<FReplayFrame>& Frames,const FReplayOptions& Options= FReplayOptions());
+
+    // Tick-indexed input schedule and fixed-tick replay independent of outer
+    // frame cadence. Controls are sampled at each fixed inner tick start time
+    // (last entry with Time <= tickTime); outer frame deltas only determine
+    // how many ticks are executed per batch. Runners with different frame
+    // cadences that execute the same number of ticks produce identical state,
+    // force rows and digests.
+    struct FInputScheduleEntry
+    {
+        double Time=0.;
+        double Pedal=0.,Brake=0.,Steer=0.,Grip=1.;
+    };
+    struct FFixedTickOptions
+    {
+        FStepPolicy Policy;
+        FVector Position=FVector(0.,0.,.5);
+        FVector Velocity=FVector::ZeroVector;
+        FVector Inertia=FVector(2435.*(1.96*1.96+.66*.66)/12.,2435.*(4.88*4.88+.66*.66)/12.,
+            2435.*(4.88*4.88+1.96*1.96)/12.);
+        double Gravity=-9.81;
+        bool bRecordForceRows=true;
+        bool bRecordSamples=false;
+    };
+    struct FFixedTickResult
+    {
+        double Time=0.;
+        FVector Position=FVector::ZeroVector,Velocity=FVector::ZeroVector;
+        FQuat Rotation=FQuat::Identity;
+        double Soc=.96,MaxLoad=0.,MaxTravel=0.,MaxBodySlipDeg=0.;
+        int64 Ticks=0;
+        int32 OuterFrames=0,ClampedFrames=0;
+        uint64 Digest=1469598103934665603ull;
+        uint64 ForceDigest=1469598103934665603ull;
+        TArray<double> ForceTimes;
+        TArray<FVector> AppliedForces;
+        TArray<FVector> AppliedTorques;
+        TArray<FVector> ForceVelocities;
+        TArray<double> NormalSums;
+        TArray<double> SampleTimes;
+        TArray<FVector> SamplePositions;
+        TArray<FVector> SampleVelocities;
+    };
+    FFixedTickResult RunFixedTickReplay(const TArray<double>& FrameDts,
+        const TArray<FInputScheduleEntry>& Schedule,const FFixedTickOptions& Options=FFixedTickOptions());
 
     struct FBenchmarkMetrics
     {

@@ -296,6 +296,8 @@ void ATourDriver::ReturnToGrid()
     if (bPhysicsCompat) TireState.ResetCompat();
     else TireState.Reset();
     Powertrain={};
+    if (ContactSim) ContactSim->Invalidate();
+    for (float& S : Spin) S=0.f;
     Steer=0;
     ThrottleInput=BrakeInput=SteeringInput=0;
     LastProgress=StalledSeconds=0;

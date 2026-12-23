@@ -8,14 +8,133 @@ struct FTourContactSim
     void Stop();
     bool Begin(bool Active,int32 Edge,const TourContact::FControls& Controls);
     void Finish(double Dt);
+    void Invalidate();
     int32 Contacts=4;
     double Slip=0.,Kerb=0.,Beyond[4]={},Amount[4]={};
     int32 SubstepsLast=0;
-    TourUltra::FContact Patches[4];
+    int32 SubstepsFrame=0;
+    int32 CallbacksLast=0;
+    double CallbackDtMs=0.;
+    double InnerStepMs=0.;
+    bool bSolverClamped=false;
+    int32 ClampedFrames=0;
+    int32 SolverInnerHz=960;
+    uint64 Epoch=1;
+    TourContact::FForceLedger Ledger;
+    TourUltra::FContact Patches[4]{};
 private:
     ATourDriver& Car;
     class FTourContactCallback* Callback=nullptr;
     TSharedPtr<const struct FTourTiles> Tiles;
+    TourPhysics::FStepPolicy Policy;
     uint64 Serial=0;
     bool bActive=false;
 };
+
+// Appended loop/force telemetry (power.csv and telemetry.csv). The production
+// ContactSim path reports the averaged callback force ledger; the legacy
+// straight path reports an equivalent force-only estimate from the same
+// per-wheel/contact/aero terms so the columns stay meaningful in both modes.
+namespace TourLoopTelemetry
+{
+struct FValues
+{
+    double InnerMs=0.;
+    int32 Clamped=0;
+    double ForceFwd=0.,ForceRight=0.,ForceUp=0.;
+    double TorqueFwd=0.,TorqueRight=0.,TorqueYaw=0.;
+    double TireFx=0.,TireFy=0.,Normal=0.,AeroDown=0.,AeroDrag=0.,Kerb=0.,Floor=0.,Gravity=0.;
+    double AlignTorque=0.;
+    int32 ForceLagFrames=0;
+    double CallbackDtMs=0.;
+    int32 Callbacks=0,SubstepsFrame=0;
+    uint64 Epoch=0;
+};
+inline FValues FromLedger(const TourContact::FForceLedger& L,double InnerMs,bool bClamped,const FQuat& Q,
+    int32 ForceLagFrames=0,double CallbackDtMs=0.,int32 Callbacks=0,int32 SubstepsFrame=0,uint64 Epoch=0)
+{
+    FValues V;
+    const FVector Fwd=Q.GetForwardVector(),Right=Q.GetRightVector(),Up=Q.GetUpVector();
+    V.InnerMs=InnerMs;
+    V.Clamped=bClamped?1:0;
+    V.ForceFwd=L.Applied|Fwd;
+    V.ForceRight=L.Applied|Right;
+    V.ForceUp=L.Applied|Up;
+    V.TorqueFwd=L.Torque|Fwd;
+    V.TorqueRight=L.Torque|Right;
+    V.TorqueYaw=L.Torque|Up;
+    double SumFx=0.,SumFy=0.;
+    for (int32 I=0; I<4; ++I) { SumFx+=L.WheelFx[I]; SumFy+=L.WheelFy[I]; }
+    V.TireFx=SumFx;
+    V.TireFy=SumFy;
+    V.Normal=L.NormalSumN;
+    V.AeroDown=L.DownforceN;
+    V.AeroDrag=L.DragN;
+    V.Kerb=L.Kerb|Up;
+    V.Floor=L.Floor|Up;
+    V.Gravity=L.GravityN;
+    V.AlignTorque=L.AlignTorqueSumNm;
+    V.ForceLagFrames=ForceLagFrames;
+    V.CallbackDtMs=CallbackDtMs;
+    V.Callbacks=Callbacks;
+    V.SubstepsFrame=SubstepsFrame;
+    V.Epoch=Epoch;
+    return V;
+}
+inline TourContact::FForceLedger EstimateStraightLedger(const FQuat& Q,
+    const TourUltra::FOutput& A,const TourUltra::FContact (&Patches)[4])
+{
+    TourContact::FForceLedger L;
+    const FVector Fwd=Q.GetForwardVector(),Right=Q.GetRightVector(),Up=Q.GetUpVector();
+    const FVector Fwd2=Fwd.GetSafeNormal2D();
+    const FVector LatDir=FVector::UpVector^Fwd2;
+    for (int32 I=0; I<4; ++I)
+    {
+        const FVector Fl=Fwd2*A.Wheel[I].LongitudinalN();
+        const FVector Flat=LatDir*A.Wheel[I].LateralN;
+        const FVector Fn=FVector::UpVector*Patches[I].LoadN;
+        FVector Arm=Q.RotateVector(FVector(0.01*SU7Layout.Axle(I).X,0.01*SU7Layout.Axle(I).Y,0.));
+        Arm.Z-=.50;
+        L.TireLongitudinal+=Fl;
+        L.TireLateral+=Flat;
+        L.Normal+=Fn;
+        L.TorqueTire+=Arm^(Fl+Flat);
+        L.TorqueNormal+=Arm^Fn;
+        L.WheelFx[I]=A.Wheel[I].LongitudinalN();
+        L.WheelFy[I]=A.Wheel[I].LateralN;
+        L.WheelFz[I]=Patches[I].LoadN;
+        L.NormalSumN+=Patches[I].LoadN;
+    }
+    L.AeroDrag=-Fwd2*A.DragN;
+    if (A.AeroWheelDownN[0]+A.AeroWheelDownN[1]+A.AeroWheelDownN[2]+A.AeroWheelDownN[3]>0.)
+    {
+        for (int32 I=0; I<4; ++I)
+        {
+            const FVector Fdw=-Up*A.AeroWheelDownN[I];
+            const FVector Arm=Q.RotateVector(FVector(0.01*SU7Layout.Axle(I).X,0.01*SU7Layout.Axle(I).Y,0.));
+            L.AeroDownforce+=Fdw;
+            L.TorqueAero+=Arm^Fdw;
+        }
+    }
+    else
+    {
+        L.AeroDownforce=-Up*A.DownN;
+        const FVector Arm=Q.RotateVector(FVector(.01*(.4*SU7Layout.Base()-SU7Layout.Rear),0.,0.));
+        L.TorqueAero+=Arm^L.AeroDownforce;
+    }
+    L.AeroSide=Right*A.AeroSideN;
+    L.TorqueAero+=FVector(0.,0.,A.AeroYawMomentNm);
+    L.DownforceN=A.DownN;
+    L.DragN=A.DragN;
+    L.Applied=L.TireLongitudinal+L.TireLateral+L.Normal+L.AeroDrag+L.AeroDownforce+L.AeroSide;
+    L.Torque=L.TorqueTire+L.TorqueNormal+L.TorqueAero+L.TorqueKerb+L.TorqueFloor;
+    L.Gravity=FVector(0.,0.,-TourUltra::FSpec::Mass*9.81);
+    L.GravityN=TourUltra::FSpec::Mass*9.81;
+    L.Total=L.Applied+L.Gravity;
+    L.AppliedDriveN=A.AppliedDriveN;
+    L.BrakeN=A.BrakeN;
+    L.RollingN=A.RollingN;
+    L.RegenN=A.RegenN;
+    return L;
+}
+}

@@ -42,6 +42,18 @@ def measure(folder):
     for r in rows:
         net = r["drive_N"] - r["brake_N"] - r["rolling_N"]
         require(abs(net - sum(r[w + "_fx_N"] for w in ("fl", "fr", "rl", "rr"))) < .005, "Force sum")
+        if "loop_tire_fx_N" in r:
+            require(abs(r["loop_tire_fx_N"] - sum(r[w + "_fx_N"] for w in ("fl", "fr", "rl", "rr"))) < .05,
+                    "Loop ledger tire Fx sum")
+        if "loop_normal_N" in r:
+            require(abs(r["loop_normal_N"] - sum(r[w + "_load_N"] for w in ("fl", "fr", "rl", "rr"))) < .05,
+                    "Loop ledger normal sum")
+        if "loop_gravity_N" in r:
+            require(abs(r["loop_gravity_N"] - 2435. * 9.81) < .05, "Loop ledger gravity")
+        if "loop_clamped" in r:
+            require(r["loop_clamped"] == 0, "Physics loop substep clamp")
+        if "loop_force_lag_frames" in r:
+            require(r["loop_force_lag_frames"] == 0, "Straight capture force lag")
         require(abs(r["dc_kW"] - 2 - r["drive_kW"] / (.97 * .928) + .8 * r["regen_kW"]) < .001,
                 "Battery and wheel power disagree")
         for name in ("fl", "fr", "rl", "rr"):
@@ -75,6 +87,12 @@ def measure(folder):
         result["solver_substeps_max"] = max(r["solver_substeps"] for r in rows)
     if "state_hash" in fields:
         result["state_hash_unique"] = len({int(r["state_hash"]) for r in rows})
+    if "loop_inner_ms" in fields:
+        result["loop_inner_ms_max"] = max(r["loop_inner_ms"] for r in rows)
+    if "loop_force_lag_frames" in fields:
+        result["loop_force_lag_frames_max"] = max(r["loop_force_lag_frames"] for r in rows)
+    if "loop_clamped" in fields:
+        result["loop_clamped_rows"] = sum(1 for r in rows if r["loop_clamped"] != 0)
     extra = {}
     for key in ("tire_temp_C", "tire_wear_pct"):
         cols = [c for c in fields if c.endswith(key) or key in c]

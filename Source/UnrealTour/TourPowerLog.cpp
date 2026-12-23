@@ -2,6 +2,7 @@
 #include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Vehicle/Physics/TourSuspensionGeometry.h"
 #include "Vehicle/Physics/TourAero.h"
+#include "Vehicle/Physics/TourContactSim.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -53,6 +54,8 @@ void ATourDriver::BeginPowerLog()
         Columns+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
     Columns+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
     Columns+=TEXT(",assist_tc_cut,assist_drive_cut,assist_esc_yaw_Nm,assist_launch_scale,assist_esc_active,assist_tc_active,aero_side_N,aero_yaw_Nm,steer_ffb,steer_torque_Nm,physics_mode");
+    Columns+=TEXT(",loop_inner_ms,loop_clamped,loop_force_fwd_N,loop_force_right_N,loop_force_up_N,loop_torque_fwd_Nm,loop_torque_right_Nm,loop_torque_yaw_Nm,loop_tire_fx_N,loop_tire_fy_N,loop_normal_N,loop_aero_down_N,loop_aero_drag_N,loop_kerb_N,loop_floor_N,loop_gravity_N");
+    Columns+=TEXT(",loop_force_lag_frames,loop_callback_dt_ms,loop_callbacks,loop_substeps_frame,loop_align_torque_Nm,loop_reset_epoch");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -123,6 +126,25 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         A.AssistTcCut,A.AssistDriveCut,A.AssistEscYawMomentNm,A.AssistLaunchScale,
         int32(A.bAssistEscActive),int32(A.bAssistTcActive),A.AeroSideN,A.AeroYawMomentNm,
         FfbNormalized,SteeringWheelTorqueNm,bPhysicsCompat?0:1);
+    {
+        const FQuat Q=GetActorQuat();
+        const bool bScheduled=ContactSim.IsValid();
+        const TourContact::FForceLedger L=bScheduled ? ContactSim->Ledger :
+            TourLoopTelemetry::EstimateStraightLedger(Q,A,Patches);
+        const double InnerMs=bScheduled ? ContactSim->InnerStepMs : Dt*1000.;
+        const bool bClamped=bScheduled ? ContactSim->bSolverClamped : false;
+        const int32 Lag=bScheduled ? 1 : 0;
+        const double CallbackMs=bScheduled ? ContactSim->CallbackDtMs : Dt*1000.;
+        const int32 Callbacks=bScheduled ? ContactSim->CallbacksLast : 1;
+        const int32 SubstepsFrame=bScheduled ? ContactSim->SubstepsFrame : 1;
+        const uint64 Epoch=bScheduled ? ContactSim->Epoch : 0;
+        const auto LV=TourLoopTelemetry::FromLedger(L,InnerMs,bClamped,Q,Lag,CallbackMs,Callbacks,SubstepsFrame,Epoch);
+        Row+=FString::Printf(TEXT(",%.4f,%d,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"),
+            LV.InnerMs,LV.Clamped,LV.ForceFwd,LV.ForceRight,LV.ForceUp,LV.TorqueFwd,LV.TorqueRight,
+            LV.TorqueYaw,LV.TireFx,LV.TireFy,LV.Normal,LV.AeroDown,LV.AeroDrag,LV.Kerb,LV.Floor,LV.Gravity);
+        Row+=FString::Printf(TEXT(",%d,%.4f,%d,%d,%.3f,%llu"),LV.ForceLagFrames,LV.CallbackDtMs,
+            LV.Callbacks,LV.SubstepsFrame,LV.AlignTorque,(unsigned long long)LV.Epoch);
+    }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

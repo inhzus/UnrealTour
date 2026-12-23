@@ -625,3 +625,7 @@ Activation pass (after Stage 10): the full overhaul (FrictionEllipse + longitudi
   .\Measure.cmd
   ```
 - If continuing in a later turn: read `Docs/PhysicsOverhaulResults.md` for the last completed stage, pick the next stage in the table above, implement its checklist, add the automation test named in that stage, update the results doc, commit, and run the full regression.
+
+## 15. Long-term physics improvement program (post-overhaul)
+
+The ten-stage contract above is complete. Continued work is organized as the resident long-term program in [Docs/PhysicsProgram/ProgramPlan.md](PhysicsProgram/ProgramPlan.md), one well-researched step at a time with parallel specialist agents, alternatives comparison, additive/conflict-minimal shared-file edits, explicit force telemetry/force graphs, tests/benchmarks and rollback notes. Step 1 (physics loop: fixed-step/substep policy, integrator, force ledger/summation, engine/host integration, determinism, telemetry and performance) is complete and documented in [Docs/PhysicsProgram/Step01-PhysicsLoop.md](PhysicsProgram/Step01-PhysicsLoop.md) with results summarized in [Docs/PhysicsOverhaulResults.md](PhysicsOverhaulResults.md); Step 2 (contact/kerb footprint sampling, fixed-step straight/body unification, input/render interpolation) is proposed in `ProgramPlan.md` §3 and `Step01-PhysicsLoop.md` §7.

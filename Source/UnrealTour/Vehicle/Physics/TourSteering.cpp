@@ -74,7 +74,9 @@ double ApplyCurve(double Raw,const FInputFilter& F)
     const double Normalized=(AbsX-Dead)/FMath::Max(1.e-6,1.-Dead);
     const double Exp=Clamp(F.CurveExponent,.2,4.);
     const double Curve=FMath::Pow(Normalized,Exp);
-    return Clamp(Sign*Curve*FiniteOr(F.LinearScale,1.),-1.,1.);
+    const double Mix=Clamp(F.QuadraticMix,0.,1.);
+    const double Mixed=FMath::Lerp(Curve,Curve*Curve,Mix);
+    return Clamp(Sign*Mixed*FiniteOr(F.LinearScale,1.),-1.,1.);
 }
 
 double ApplyPedalCurve(double Raw,double Exponent,double Deadzone)

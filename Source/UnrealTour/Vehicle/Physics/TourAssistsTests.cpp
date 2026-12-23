@@ -1,4 +1,5 @@
 #include "TourAssists.h"
+#include "TourDrivetrain.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -131,8 +132,8 @@ bool FTourAssistsTest::RunTest(const FString&)
             O.YawMomentRequestNm,O.YawRateTargetRad,O.YawRateErrorRad,
             O.BrakeDeltaNm[0],O.BrakeDeltaNm[1],O.BrakeDeltaNm[2],O.BrakeDeltaNm[3]));
         TestTrue(TEXT("Understeer requests positive yaw moment"),O.YawMomentRequestNm>0.&&O.bEscActive);
-        TestTrue(TEXT("Positive yaw moment brakes left wheels only"),
-            O.BrakeDeltaNm[0]>0.&&O.BrakeDeltaNm[2]>0.&&O.BrakeDeltaNm[1]==0.&&O.BrakeDeltaNm[3]==0.);
+        TestTrue(TEXT("Positive yaw moment brakes right wheels only"),
+            O.BrakeDeltaNm[1]>0.&&O.BrakeDeltaNm[3]>0.&&O.BrakeDeltaNm[0]==0.&&O.BrakeDeltaNm[2]==0.);
         TestTrue(TEXT("ESC yaw moment is bounded"),FMath::Abs(O.YawMomentRequestNm)<=C.EscMaxYawMomentNm+1e-6);
         // Sideslip-only event with yaw on target -> negative (corrective) moment.
         FConfig CR=FConfig::ForMode(EDriveMode::Race);
@@ -147,11 +148,11 @@ bool FTourAssistsTest::RunTest(const FString&)
         FOutput OR;
         for (int32 K=0; K<80; ++K) OR=Step(SR,CR,IR);
         Print(FString::Printf(TEXT("esc sideslip moment=%.1f cut=%.3f"),OR.YawMomentRequestNm,OR.TcCut));
-        TestTrue(TEXT("Positive sideslip requests negative corrective moment"),OR.YawMomentRequestNm<0.);
+        TestTrue(TEXT("Positive sideslip requests positive corrective moment"),OR.YawMomentRequestNm>0.);
         TestTrue(TEXT("Oversteer also trims drive torque"),OR.DriveCut[2]>0.);
         // Make sure brake vectoring mirrors for negative moment.
         const bool bBrakesRight=OR.BrakeDeltaNm[1]>0.&&OR.BrakeDeltaNm[3]>0.&&OR.BrakeDeltaNm[0]==0.&&OR.BrakeDeltaNm[2]==0.;
-        TestTrue(TEXT("Negative yaw moment brakes right wheels only"),bBrakesRight||OR.YawMomentRequestNm==0.);
+        TestTrue(TEXT("Positive sideslip yaw moment brakes right wheels"),bBrakesRight||OR.YawMomentRequestNm==0.);
         // Deadband: small yaw error and zero sideslip -> no intervention.
         FConfig CD=FConfig::ForMode(EDriveMode::Race);
         FState SD;

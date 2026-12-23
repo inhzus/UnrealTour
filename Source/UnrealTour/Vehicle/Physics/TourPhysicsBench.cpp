@@ -15,11 +15,12 @@ struct FRunState
 {
     TourContact::FBody Body;
     TourUltra::FBattery Pack;
+    TourUltra::FVehicleState* Vehicle=nullptr;
     double Time=0.;
     double MaxLoad=0.,MinLoad=1.e18,MaxTravel=0.,PeakSlip=0.,PeakRoll=0.,PeakPitch=0.,MaxBodySlip=0.;
     int64 Substeps=0;
 
-    FRunState()
+    FRunState(TourUltra::FVehicleState* InVehicle=nullptr) : Vehicle(InVehicle)
     {
         Body.X=FVector(0.,0.,.50);
         Body.V=FVector::ZeroVector;
@@ -55,7 +56,7 @@ struct FRunState
                 if (U>2.)
                     MaxBodySlip=FMath::Max(MaxBodySlip,
                         FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(B.V|Right,U))));
-            },R);
+            },R,Vehicle);
         return R;
     }
 };
@@ -82,14 +83,14 @@ void FillCommon(FBenchmarkMetrics& M,const FRunState& Run)
 }
 }
 
-FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS,const FStepPolicy& Policy)
+FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS,const FStepPolicy& Policy,TourUltra::FVehicleState* Vehicle)
 {
     FBenchmarkMetrics M;
     M.Hz=Hz;
     if (!(Hz>0.)) { M.bValid=false; return M; }
     const double Dt=1./Hz;
     const double Target100=100./3.6,Target200=200./3.6;
-    FRunState Run;
+    FRunState Run(Vehicle);
     const int32 Frames=FMath::RoundToInt32(DurationS*Hz);
     double StartT=-1.,StartX=0.,BrakeStartX=0.;
     double PrevX=0.,PrevVx=0.;
@@ -156,13 +157,13 @@ FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS,const FStepPol
     return M;
 }
 
-FBenchmarkMetrics RunLaunchBenchmark(double Hz,const FStepPolicy& Policy)
+FBenchmarkMetrics RunLaunchBenchmark(double Hz,const FStepPolicy& Policy,TourUltra::FVehicleState* Vehicle)
 {
     FBenchmarkMetrics M;
     M.Hz=Hz;
     if (!(Hz>0.)) { M.bValid=false; return M; }
     const double Dt=1./Hz,Target100=100./3.6;
-    FRunState Run;
+    FRunState Run(Vehicle);
     double PrevVx=0.;
     for (int32 K=0; K<FMath::RoundToInt32(8.*Hz); ++K)
     {
@@ -184,13 +185,13 @@ FBenchmarkMetrics RunLaunchBenchmark(double Hz,const FStepPolicy& Policy)
     return M;
 }
 
-FBenchmarkMetrics RunBrakeBenchmark(double StartKph,double Hz,const FStepPolicy& Policy)
+FBenchmarkMetrics RunBrakeBenchmark(double StartKph,double Hz,const FStepPolicy& Policy,TourUltra::FVehicleState* Vehicle)
 {
     FBenchmarkMetrics M;
     M.Hz=Hz;
     if (!(Hz>0.)) { M.bValid=false; return M; }
     const double Dt=1./Hz;
-    FRunState Run;
+    FRunState Run(Vehicle);
     Run.Body.V=FVector(StartKph/3.6,0.,0.);
     M.StopStartKph=StartKph;
     const double X0=Run.Body.X.X;
@@ -228,13 +229,13 @@ FBenchmarkMetrics RunBrakeBenchmark(double StartKph,double Hz,const FStepPolicy&
     return M;
 }
 
-FBenchmarkMetrics RunCornerBenchmark(double SpeedMps,double SteerDeg,double Hz,const FStepPolicy& Policy)
+FBenchmarkMetrics RunCornerBenchmark(double SpeedMps,double SteerDeg,double Hz,const FStepPolicy& Policy,TourUltra::FVehicleState* Vehicle)
 {
     FBenchmarkMetrics M;
     M.Hz=Hz;
     if (!(Hz>0.)) { M.bValid=false; return M; }
     const double Dt=1./Hz;
-    FRunState Run;
+    FRunState Run(Vehicle);
     Run.Body.V=FVector(SpeedMps,0.,0.);
     double SumAy=0.;
     int32 Samples=0;

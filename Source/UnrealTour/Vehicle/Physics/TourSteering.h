@@ -31,10 +31,11 @@ namespace TourSteering
         double Deadzone=.11;
         double CurveExponent=1.0;
         double LinearScale=1.0;
+        double QuadraticMix=0.0; // 0 = pure power curve, .48 = linear+quadratic gamepad stick feel
         double DigitalRatePerS=5.25;
         double ReturnRatePerS=11.;
         double ReverseRatePerS=13.;
-        double WheelRatePerS=18.;
+        double WheelRatePerS=11.;
     };
     struct FSteerState
     {

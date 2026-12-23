@@ -610,6 +610,8 @@ namespace TourValidation
 
 All stages preserve `-TourLegacy`, the 13 existing editor tests, scripted manual/AutoDrive gates, and the calibrated envelope unless a deliberate improvement is documented with before/after telemetry.
 
+Activation pass (after Stage 10): the full overhaul (FrictionEllipse + longitudinal transient, BrakeV2 ABS/fade, GT road-car aero, TourAssists, TourSteering Ackermann/FFB/input curves, TourSurface classification/kerb/floor/barrier) is now enabled by default in normal gameplay with no calibrated target changes; `-TourPhysicsCompat` (or `FVehicleState::ResetCompat()`) is the single rollback switch and the stateless 6-argument `Step`/`Solve` overload remains the compatibility path. Configured defaults, tuning knobs, validation numbers and the owner test protocol are recorded in `Docs/PhysicsOverhaulResults.md`.
+
 ## 14. Ownership, branch and continuation protocol
 
 - Branch: `orca/physics-overhaul` in this worktree only; local commits per verified stage; no push; `C:\Users\suun\code\UnrealTour` is never modified.

@@ -2,6 +2,7 @@
 #include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Vehicle/Physics/TourSuspensionGeometry.h"
 #include "Vehicle/Physics/TourAero.h"
+#include "Vehicle/Physics/TourSurface.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -26,6 +27,29 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
     {
         ++Collisions;
         UE_LOG(LogTemp,Warning,TEXT("TOUR AI chassis hit %s at %.3f s"),*GetNameSafe(OtherComp),Time);
+    }
+    // Active TourSurface barrier coupling: regulate Armco/barrier restitution
+    // and tangential friction through the Stage 9 wall material table when
+    // pre-impact velocity is recoverable from the reported impulse.
+    if (MyComp==Chassis && OtherComp && bUltra && TireState.bSurfaceActive &&
+        OtherComp->GetFName()==TEXT("Armco"))
+    {
+        const FVector VPost=Chassis->GetPhysicsLinearVelocity()*.01;
+        const FVector DeltaV=Impulse/FMath::Max(1.,TourUltra::FSpec::Mass)*.01;
+        const FVector VPre=VPost-DeltaV;
+        const FVector N=Normal.GetSafeNormal();
+        const double Vn=VPre|N;
+        if (Vn<-.5 && N.SizeSquared()>1.e-8 &&
+            FMath::IsFinite(VPre.X)&&FMath::IsFinite(VPre.Y)&&FMath::IsFinite(VPre.Z))
+        {
+            const TourSurface::FSurfaceMaterial Mat=
+                TourSurface::Lookup(TourSurface::ESurface::Wall);
+            const auto Reflected=TourSurface::ReflectBarrier(VPre,N,
+                TourUltra::FSpec::Mass,Mat.Restitution,Mat.WallFriction);
+            if (FMath::IsFinite(Reflected.Velocity.X)&&FMath::IsFinite(Reflected.Velocity.Y)&&
+                FMath::IsFinite(Reflected.Velocity.Z))
+                Chassis->SetPhysicsLinearVelocity(Reflected.Velocity*100.);
+        }
     }
 }
 
@@ -74,6 +98,7 @@ void ATourDriver::StartRecording()
         for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
             Extra+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
         Extra+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
+        Extra+=TEXT(",assist_tc_cut,assist_drive_cut,assist_esc_yaw_Nm,assist_launch_scale,assist_esc_active,assist_tc_active,aero_side_N,aero_yaw_Nm,steer_ffb,steer_torque_Nm,physics_mode");
         if (NewlinePos!=INDEX_NONE) Header=Header.Left(NewlinePos)+Extra+Header.Mid(NewlinePos);
     }
     FTCHARToUTF8 HeaderBytes(*Header);
@@ -137,14 +162,14 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
         const auto& TireW=Powertrain.Wheel[I];
         Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
     }
-    {
-        static const TourAero::FAeroMap AeroMap=TourAero::FAeroMap::Production();
-        TourAero::FAeroState AeroState;
-        AeroState.SpeedMps=Velocity.Size2D();
-        const TourAero::FAeroOutput Aero=TourAero::Evaluate(AeroState,AeroMap);
-        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),Aero.DragN,Aero.FrontDownN,
-            Aero.RearDownN,Aero.CopFromFrontM);
-    }
+    Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),Powertrain.DragN,
+        Powertrain.AeroWheelDownN[0]+Powertrain.AeroWheelDownN[1],
+        Powertrain.AeroWheelDownN[2]+Powertrain.AeroWheelDownN[3],Powertrain.AeroCopFromFrontM);
+    Row+=FString::Printf(TEXT(",%.5f,%.5f,%.2f,%.3f,%d,%d,%.3f,%.3f,%.5f,%.4f,%d"),
+        Powertrain.AssistTcCut,Powertrain.AssistDriveCut,Powertrain.AssistEscYawMomentNm,
+        Powertrain.AssistLaunchScale,int32(Powertrain.bAssistEscActive),int32(Powertrain.bAssistTcActive),
+        Powertrain.AeroSideN,Powertrain.AeroYawMomentNm,FfbNormalized,SteeringWheelTorqueNm,
+        bPhysicsCompat?0:1);
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

@@ -62,6 +62,19 @@ struct FTourTiles
             }
         return Z*.01;
     }
+
+    // Active-overhaul surface classification matching the game-thread path:
+    // 0 dry asphalt, 2 kerb, 3 grass (TourTire ESurface indices).
+    int32 Classify(FVector Point,int32 Edge,double Beyond) const
+    {
+        if (Beyond<=1.e-6) return 0;
+        const FVector2D Cm(Point.X*100.,Point.Y*100.);
+        const auto Patch=Route.Project(Cm,Edge);
+        const double Across=FVector2D::CrossProduct(Patch.Tangent,Cm-Patch.Point);
+        const double Amount=FTourChaseCamera::KerbAt(Patch.Along,Across,
+            TourCircuit::FLayout::Width(Patch.Edge));
+        return Amount>.25 ? 2 : 3;
+    }
 };
 
 namespace TourContact
@@ -123,7 +136,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         const TourPhysics::FSubstepPlan Plan=TourPhysics::PlanSubsteps(Dt);
         if (Plan.Substeps<=0) return;
         Out.Substeps=Plan.Substeps;
-        Solve(Read(*Body,Cmd->Gravity),Cmd->Controls,Battery,Dt,Plan.Substeps,
+        SolveClassified(Read(*Body,Cmd->Gravity),Cmd->Controls,Battery,Dt,Plan.Substeps,
             [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
             [&](int32 J,double,const FBody&,const FPoint* Points,const FResult& Step)
             {
@@ -138,7 +151,8 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
                         Out.Invalid=true;
 #endif
                 }
-            },Out.Result,&Vehicle);
+            },Out.Result,&Vehicle,
+            [&](const FPoint& P){ return Cmd->Tiles->Classify(P.Ground,Cmd->Edge,P.Beyond); });
         Out.Battery=Battery;
         Out.Vehicle=Vehicle;
         Commit(*Body,Out.Result,Dt);

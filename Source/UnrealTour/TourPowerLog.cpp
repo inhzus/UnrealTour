@@ -52,6 +52,7 @@ void ATourDriver::BeginPowerLog()
     for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
         Columns+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
     Columns+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
+    Columns+=TEXT(",assist_tc_cut,assist_drive_cut,assist_esc_yaw_Nm,assist_launch_scale,assist_esc_active,assist_tc_active,aero_side_N,aero_yaw_Nm,steer_ffb,steer_torque_Nm,physics_mode");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -66,7 +67,7 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         TEXT("%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f,%.9f,%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"),
         Time-Dt,Dt,P.X*.01,P.Y*.01,P.Z*.01,V.X,V.Y,V.Z,GetActorRotation().Yaw,
         Chassis->GetPhysicsAngularVelocityInDegrees().Z,Station*.01,ThrottleInput,BrakeInput,Steer,Contacts,
-        A.DriveN,A.BrakeN,A.RegenN,A.RollingN,A.DragN,A.DownN,A.DriveW*.001,A.RegenW*.001,A.DCWatts*.001,
+        A.AppliedDriveN,A.BrakeN,A.RegenN,A.RollingN,A.DragN,A.DownN,A.DriveW*.001,A.RegenW*.001,A.DCWatts*.001,
         A.LimitW*.001,Battery.Soc,Battery.BoostJ*1.e-6,A.Rpm[0],A.Rpm[1],A.Rpm[2],
         A.TorqueNm[0],A.TorqueNm[1],A.TorqueNm[2]);
     for (int32 I=0; I<4; ++I)
@@ -115,14 +116,13 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         const auto& TireW=A.Wheel[I];
         Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
     }
-    {
-        static const TourAero::FAeroMap AeroMap=TourAero::FAeroMap::Production();
-        TourAero::FAeroState AeroState;
-        AeroState.SpeedMps=V.Size2D();
-        const TourAero::FAeroOutput Aero=TourAero::Evaluate(AeroState,AeroMap);
-        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),Aero.DragN,Aero.FrontDownN,
-            Aero.RearDownN,Aero.CopFromFrontM);
-    }
+    Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),A.DragN,
+        A.AeroWheelDownN[0]+A.AeroWheelDownN[1],A.AeroWheelDownN[2]+A.AeroWheelDownN[3],
+        A.AeroCopFromFrontM);
+    Row+=FString::Printf(TEXT(",%.5f,%.5f,%.2f,%.3f,%d,%d,%.3f,%.3f,%.5f,%.4f,%d"),
+        A.AssistTcCut,A.AssistDriveCut,A.AssistEscYawMomentNm,A.AssistLaunchScale,
+        int32(A.bAssistEscActive),int32(A.bAssistTcActive),A.AeroSideN,A.AeroYawMomentNm,
+        FfbNormalized,SteeringWheelTorqueNm,bPhysicsCompat?0:1);
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

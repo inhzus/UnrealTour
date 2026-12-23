@@ -1,6 +1,13 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "TourDrivetrain.h"
+
+// Forward declarations avoid an include cycle: TourDrivetrain.h includes
+// UltraDrive.h, which embeds TourAssists state for production activation.
+namespace TourDrivetrain
+{
+    enum class EDriveMode : uint8;
+    struct FAssistHandshake;
+}
 
 // Stage 7 driver aids: traction control, stability control (ESC), brake-based
 // yaw vectoring, launch ramp and per-mode presets. Assists are expressed as
@@ -22,6 +29,8 @@ namespace TourAssists
         double LaunchInitialScale=.7, LaunchRampSeconds=.6, LaunchAbortSlipRatio=.35, LaunchAbortSeconds=.15;
         double LaunchEndSpeedMps=28.;
         static FConfig ForMode(TourDrivetrain::EDriveMode Mode);
+        // Subtle GT-style default used by production active physics.
+        static FConfig ProductionGT();
     };
     struct FState
     {
@@ -51,19 +60,7 @@ namespace TourAssists
         bool bTcActive=false, bEscActive=false, bLaunchActive=false, bLaunchAborted=false;
         int32 Mode=0;
         // Ready to feed TourDrivetrain::FDrivetrainInput::Assist.
-        TourDrivetrain::FAssistHandshake ToHandshake() const
-        {
-            TourDrivetrain::FAssistHandshake H;
-            for (int32 I=0; I<4; ++I)
-            {
-                H.DriveCut[I]=DriveCut[I];
-                H.BrakeDeltaNm[I]=BrakeDeltaNm[I];
-            }
-            H.LaunchScale=LaunchScale;
-            H.YawMomentRequestNm=YawMomentRequestNm;
-            H.RegenScale=1.;
-            return H;
-        }
+        TourDrivetrain::FAssistHandshake ToHandshake() const;
     };
     double YawRateTarget(double SpeedMps,double SteerRad,const FConfig&);
     FOutput Step(FState& State,const FConfig& Config,const FInput& In);

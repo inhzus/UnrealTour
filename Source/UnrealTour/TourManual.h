@@ -1,5 +1,6 @@
 #pragma once
 #include "TourRoute.h"
+#include "Vehicle/Physics/TourSteering.h"
 
 class ATourDriver;
 namespace TourDrive
@@ -9,8 +10,14 @@ struct FManualInput
     float Keys=0, Stick=0, Throttle=0, Brake=0;
     float Demand() const
     {
-        const float X=FMath::Sign(Stick)*FMath::Max(0.f,(FMath::Abs(Stick)-.11f)/.89f);
-        return FMath::Clamp(Keys+X*(.52f+.48f*FMath::Abs(X)),-1.f,1.f);
+        // Canonical TourSteering input curve: .11 deadzone plus the historical
+        // linear+quadratic stick response (identical outputs to the old law).
+        TourSteering::FInputFilter Filter;
+        Filter.Deadzone=.11;
+        Filter.CurveExponent=1.;
+        Filter.LinearScale=1.;
+        Filter.QuadraticMix=.48;
+        return FMath::Clamp(Keys+float(TourSteering::ApplyCurve(Stick,Filter)),-1.f,1.f);
     }
 };
 
@@ -18,17 +25,14 @@ struct FManualInput
 // across zero so reversing lock does not depend on the render step.
 inline float ManualSteer(float Current,float Target,float Dt,bool Digital)
 {
-    constexpr float ReturnRate=11.f, ReverseRate=13.f;
-    if (Target==0.f) return Current*FMath::Exp(-ReturnRate*Dt);
-    if (Current*Target<0.f)
-    {
-        const float ToZero=FMath::Loge(1.f-Current/Target)/ReverseRate;
-        if (Dt<ToZero) return Target+(Current-Target)*FMath::Exp(-ReverseRate*Dt);
-        Dt-=ToZero;
-        Current=0.f;
-    }
-    const float Rate=Digital && FMath::Abs(Target)>FMath::Abs(Current) ? 5.25f : ReturnRate;
-    return Target+(Current-Target)*FMath::Exp(-Rate*Dt);
+    TourSteering::FInputFilter Filter;
+    Filter.DigitalRatePerS=5.25;
+    Filter.ReturnRatePerS=11.;
+    Filter.ReverseRatePerS=13.;
+    Filter.WheelRatePerS=11.;
+    TourSteering::FSteerState State;
+    State.AngleRad=Current;
+    return float(TourSteering::StepSteer(State,Target,Dt,Digital,Filter));
 }
 
 struct FBrakeCue

@@ -34,6 +34,7 @@ bool FTourTireProductionTest::RunTest(const FString&)
         }
         TourUltra::FBattery PA,PB;
         TourUltra::FVehicleState VS;
+        VS.ResetCompat();
         const auto Stateless=TourUltra::Step(C,Speed,0.,0.,PA,1./120.);
         const auto First=TourUltra::Step(C,Speed,0.,0.,PB,&VS,1./120.);
         TestTrue(TEXT("First stateful step matches stateless compatibility"),

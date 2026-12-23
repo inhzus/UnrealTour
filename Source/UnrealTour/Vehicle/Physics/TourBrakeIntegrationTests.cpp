@@ -79,6 +79,7 @@ bool FTourBrakeIntegrationTest::RunTest(const FString&)
     // 1. Compatibility path (default spec) matches the existing stop.
     {
         FVehicleState VS;
+        VS.ResetCompat();
         const auto Stateless=RunBrake(nullptr,100.,false);
         const auto Compat=RunBrake(&VS,100.,true);
         Print(FString::Printf(TEXT("compat stateless100_m=%.4f stateful100_m=%.4f max_disc_C=%.2f fade_min=%.4f abs_steps=%d"),
@@ -93,6 +94,7 @@ bool FTourBrakeIntegrationTest::RunTest(const FString&)
     // 2. v2 spec (ABS, thermal fade, pedal curve, release lag) in production.
     {
         FVehicleState VS;
+        VS.ResetCompat();
         EnableV2(VS);
         const auto V2=RunBrake(&VS,100.,true);
         Print(FString::Printf(TEXT("v2 stop100_m=%.4f max_disc_C=%.2f peak_tire_C=%.2f fade_min=%.4f max_abs_scale=%.3f abs_steps=%d"),
@@ -107,6 +109,7 @@ bool FTourBrakeIntegrationTest::RunTest(const FString&)
     // 3. Repeated v2 stops accumulate brake temperature and fade/recover.
     {
         FVehicleState VS;
+        VS.ResetCompat();
         EnableV2(VS);
         double First=0.,Last=0.,PeakDisc=0.,MinFade=1.;
         for (int32 Stop=0; Stop<10; ++Stop)

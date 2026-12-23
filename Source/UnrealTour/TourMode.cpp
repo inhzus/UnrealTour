@@ -8,6 +8,7 @@
 #include "Vehicle/TourSuspension.h"
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Vehicle/Physics/TourVehicle.h"
+#include "Vehicle/Physics/TourSteering.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -141,6 +142,12 @@ void ATourDriver::BeginPlay()
     }
     bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
     bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
+    // Active overhaul physics is the gameplay default; -TourPhysicsCompat
+    // restores the calibrated pre-overhaul compatibility profile as rollback.
+    bPhysicsCompat=FParse::Param(FCommandLine::Get(),TEXT("TourPhysicsCompat"));
+    if (bPhysicsCompat) TireState.ResetCompat();
+    else TireState.Reset();
+    UE_LOG(LogTemp,Display,TEXT("TOUR physics mode=%s"),bPhysicsCompat?TEXT("compat"):TEXT("active"));
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
     {
@@ -286,7 +293,8 @@ void ATourDriver::ReturnToGrid()
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Battery={};
-    TireState.Reset();
+    if (bPhysicsCompat) TireState.ResetCompat();
+    else TireState.Reset();
     Powertrain={};
     Steer=0;
     ThrottleInput=BrakeInput=SteeringInput=0;
@@ -678,7 +686,20 @@ void ATourDriver::Tick(float Dt)
             const FVector Hub=T.TransformPosition(Layout.Axle(I));
             const FVector At=Chassis->GetPhysicsLinearVelocityAtPoint(FVector(Hub.X,Hub.Y,0.))*.01;
             const double Static=BodyKg*9.81*(Front?Layout.Rear:Layout.Front)/(2.*Layout.Base());
-            Longs[I]=Forward.RotateAngleAxis(Front?Steer:0.f,FVector::UpVector).GetSafeNormal2D();
+            if (Front && bUltra && TireState.bSteeringActive)
+            {
+                TourSteering::FSteerGeometry SG;
+                SG.WheelbaseM=.01*Layout.Base();
+                SG.TrackM=.02*Layout.HalfTrack;
+                SG.AckermannFactor=1.;
+                const auto Pair=TourSteering::Ackermann(FMath::DegreesToRadians(double(Steer)),SG);
+                const bool bRight=Steer>=0.f;
+                const double Angle=FMath::Abs(Steer)<1.e-5 ? 0. :
+                    (I==0 ? (bRight?Pair.OuterRad:Pair.InnerRad) : (bRight?Pair.InnerRad:Pair.OuterRad));
+                Longs[I]=Forward.RotateAngleAxis(FMath::RadiansToDegrees(Angle),FVector::UpVector).GetSafeNormal2D();
+            }
+            else
+                Longs[I]=Forward.RotateAngleAxis(Front?Steer:0.f,FVector::UpVector).GetSafeNormal2D();
             Lats[I]=FVector::CrossProduct(FVector::UpVector,Longs[I]);
             const double SpeedX=At.Dot(Longs[I]);
             const double Slip=TourVehicle::SlipAngle(At.Dot(Lats[I]),SpeedX);
@@ -735,6 +756,8 @@ void ATourDriver::Tick(float Dt)
             Patches[I].SpringN=Step.SpringN;
             Patches[I].DamperN=Step.DamperN;
             Patches[I].BumpStopN=Step.BumpStopN;
+            Patches[I].SurfaceKind=(bUltra&&TireState.bSurfaceActive) ?
+                (Patches[I].Asphalt ? 0 : (WheelKerb[I]>.25 ? 2 : 3)) : -1;
         }
         if (bUltra)
         {
@@ -755,7 +778,22 @@ void ATourDriver::Tick(float Dt)
             }
         }
         if (bUltra)
+        {
+            if (TireState.bAeroGT)
+            {
+                const FVector Up=GetActorUpVector(),Right=GetActorRightVector(),Fwd2=Forward.GetSafeNormal2D();
+                TireState.AeroRideHeightFrontM=FMath::Clamp(.10-.5*(Patches[0].TravelM+Patches[1].TravelM),.015,.45);
+                TireState.AeroRideHeightRearM=FMath::Clamp(.10-.5*(Patches[2].TravelM+Patches[3].TravelM),.015,.45);
+                TireState.AeroPitchRad=FMath::Asin(FMath::Clamp(Forward.Z,-.35,.35));
+                TireState.AeroRollRad=FMath::Atan2(-Right.Z,FMath::Max(.1,Up.Z));
+                TireState.AeroYawRad=FMath::Atan2(Velocity|Right,FMath::Max(1.,FMath::Abs(Velocity|Fwd2)));
+            }
+            TireState.AssistYawRateRad=Chassis->GetPhysicsAngularVelocityInRadians().Z;
+            TireState.AssistSteerRad=FMath::DegreesToRadians(double(Steer));
+            TireState.AssistSideslipRad=FMath::Atan2(Velocity|GetActorRightVector(),
+                FMath::Max(1.,FMath::Abs(Velocity|Forward.GetSafeNormal2D())));
             Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,&TireState,Dt);
+        }
         if (ContactSim)
         {
             ContactSim->Contacts=Contacts;
@@ -808,6 +846,17 @@ void ATourDriver::Tick(float Dt)
         else RecordManual(TEXT("sample"),Dt,Contacts,MaxSlip);
     }
     if (!Scheduled) Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate/Contacts : 0.);
+    if (bUltra)
+    {
+        TourSteering::FSteerGeometry SG;
+        SG.WheelbaseM=.01*Layout.Base();
+        SG.TrackM=.02*Layout.HalfTrack;
+        const double Fy=Powertrain.Wheel[0].LateralN+Powertrain.Wheel[1].LateralN;
+        const double Mz=Powertrain.Wheel[0].AlignTorqueNm+Powertrain.Wheel[1].AlignTorqueNm;
+        const auto Fb=TourSteering::FeedbackFromTire(Fy,Mz,FMath::DegreesToRadians(double(Steer)),SG,18.,30.);
+        SteeringWheelTorqueNm=Fb.SteeringWheelTorqueNm;
+        FfbNormalized=Fb.FfbNormalized;
+    }
     if (Scheduled)
     {
         if (ContactSim->SubstepsLast>0) SolverSubsteps=ContactSim->SubstepsLast;
@@ -816,10 +865,19 @@ void ATourDriver::Tick(float Dt)
     else if (bUltra)
     {
         SolverSubsteps=1;
+        if (TireState.bAeroGT)
+        {
+            const FVector Up=GetActorUpVector(),Right=GetActorRightVector();
+            for (int32 I=0; I<4; ++I)
+                Chassis->AddForceAtLocation(-Up*Powertrain.AeroWheelDownN[I]*100.,
+                    T.TransformPosition(Layout.Axle(I)));
+            Chassis->AddForce(Right*Powertrain.AeroSideN*100.);
+            Chassis->AddTorqueInRadians(FVector(0.,0.,Powertrain.AeroYawMomentNm*10000.));
+        }
         Chassis->AddForce(-Velocity.GetSafeNormal2D()*Powertrain.DragN*100.);
-        // Center of pressure giving 40% front load in level running.
-        Chassis->AddForceAtLocation(-GetActorUpVector()*Powertrain.DownN*100.,
-            Position+Forward*(.40*Layout.Base()-Layout.Rear));
+        if (!TireState.bAeroGT)
+            Chassis->AddForceAtLocation(-GetActorUpVector()*Powertrain.DownN*100.,
+                Position+Forward*(.40*Layout.Base()-Layout.Rear));
         if (PowerLog) SamplePower(Dt,Position,Velocity,Contacts,Patches,Road.Along);
         if (bStraightTest) FinishStraight(Time-Dt,Position,Velocity,Contacts);
     }

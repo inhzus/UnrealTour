@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "TourTire.h"
 #include "TourBrakes.h"
+#include "TourAssists.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -79,11 +80,21 @@ namespace TourUltra
         FWheel Wheel[4]; // FL FR RL RR, signed tire forces. Regen is included in BrakeN.
         double Rpm[3]={}, TorqueNm[3]={}; // front differential, RL, RR
         double DriveN=0., BrakeN=0., RegenN=0., RollingN=0., DragN=0., DownN=0.;
+        // Active-mode transmitted longitudinal drive force satisfying
+        // AppliedDriveN - BrakeN - RollingN == sum(Fx). Compat keeps DriveN.
+        double AppliedDriveN=0.;
         double DCWatts=0., LimitW=0., DriveW=0., RegenW=0.;
         // Stage 3 drivetrain/assist state telemetry.
         int32 Gear=1, DiffMode=0;
         double ShiftCut=1., LaunchScale=1.;
         double BrakePressureFront=0., BrakePressureRear=0., BrakeRegenEnergyJ=0.;
+        // Stage 6-9 active-overhaul telemetry.
+        double AeroWheelDownN[4]={0.,0.,0.,0.};
+        double AeroSideN=0., AeroYawMomentNm=0., AeroCopFromFrontM=1.8;
+        double AssistTcCut=0., AssistDriveCut=0., AssistEscYawMomentNm=0.;
+        double AssistLaunchScale=1.;
+        bool bAssistEscActive=false, bAssistTcActive=false, bAssistLaunchActive=false;
+        double SteeringWheelTorqueNm=0., FfbNormalized=0.;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -96,6 +107,20 @@ namespace TourUltra
         bool bThermal=true;
         bool bLongitudinalTransient=false;
         bool bBrakeV2=false;
+        bool bAeroGT=false;
+        bool bAssists=false;
+        bool bSurfaceActive=false;
+        bool bSteeringActive=false;
+        bool bPhysicsCompat=true;
+        double AeroRideHeightFrontM=.10, AeroRideHeightRearM=.10;
+        double AeroPitchRad=0., AeroRollRad=0., AeroYawRad=0.;
+        double AeroCoolantTempC=60., AeroDraft=0.;
+        TourAssists::FConfig AssistConfig;
+        TourAssists::FState AssistState;
+        double AssistYawRateRad=0., AssistSteerRad=0., AssistSideslipRad=0.;
+        double AssistBrakeDeltaNm[4]={0.,0.,0.,0.};
+        double CombinedLateralYield=.15; // active FrictionEllipse lateral yield strength
+        double ActiveLateralGripScale=1.016; // GT tuning: offsets FrictionEllipse tan-normalisation loss
         TourBrakes::FBrakeSpec BrakeSpec;
         TourBrakes::FBrakeState BrakeState;
         void Reset()
@@ -124,12 +149,73 @@ namespace TourUltra
             Params.GrainRecoveryPerS=2.e-3;
             Params.HeatCycleWear=0.;
             Params.HeatCycleGripLoss=0.;
-            Combined=TourTire::ECombinedMode::LateralPriority;
+            // Slightly shorter longitudinal relaxation keeps the calibrated
+            // 0-100/400 m envelope while preserving throttle/brake lag feel.
+            Params.RelaxLongM=.03;
+            Params.RelaxLatM=.26;
+            // Active overhaul defaults: friction-ellipse combined slip with
+            // longitudinal relaxation, BrakeV2 ABS/fade, GT aero map, subtle
+            // assists, surface classification/kerb/floor and steering physics.
+            Combined=TourTire::ECombinedMode::FrictionEllipse;
             bTransient=true;
             bThermal=true;
-            bLongitudinalTransient=false;
+            bLongitudinalTransient=true;
+            bBrakeV2=true;
+            bAeroGT=true;
+            bAssists=true;
+            bSurfaceActive=true;
+            bSteeringActive=true;
+            bPhysicsCompat=false;
+            AeroRideHeightFrontM=AeroRideHeightRearM=.10;
+            AeroPitchRad=AeroRollRad=AeroYawRad=0.;
+            AeroCoolantTempC=60.;
+            AeroDraft=0.;
+            AssistConfig=TourAssists::FConfig::ProductionGT();
+            AssistState.Reset();
+            AssistYawRateRad=AssistSteerRad=AssistSideslipRad=0.;
+            for (double& Delta : AssistBrakeDeltaNm) Delta=0.;
+            CombinedLateralYield=.15;
+            ActiveLateralGripScale=1.016;
             for (auto& T : Tire) TourTire::InitState(T,Params);
             BrakeSpec=bBrakeV2 ? TourBrakes::FBrakeSpec() : TourBrakes::FBrakeSpec::ProductionCompat();
+            if (bBrakeV2)
+            {
+                // Production-calibrated v2 brake thermal profile: a single
+                // 300-0 calibration stop stays fade-free, while repeated
+                // stops/stints still fade and recover.
+                BrakeSpec.DiscHeatCapacityJPerK=15000.;
+                BrakeSpec.FadeStartC=680.;
+                BrakeSpec.FadeEndC=1000.;
+                BrakeSpec.MinFade=.5;
+                BrakeSpec.PressureReleaseTau=.03;
+            }
+            TourBrakes::ResetState(BrakeState,BrakeSpec);
+        }
+        // Rollback profile: calibrated pre-overhaul compatibility path (also
+        // used by the stateless 6-argument Step overload and -TourPhysicsCompat).
+        void ResetCompat()
+        {
+            bBrakeV2=false;
+            Reset();
+            Combined=TourTire::ECombinedMode::LateralPriority;
+            bLongitudinalTransient=false;
+            bBrakeV2=false;
+            bAeroGT=false;
+            bAssists=false;
+            bSurfaceActive=false;
+            bSteeringActive=false;
+            bPhysicsCompat=true;
+            AeroRideHeightFrontM=AeroRideHeightRearM=.10;
+            AeroPitchRad=AeroRollRad=AeroYawRad=0.;
+            AeroCoolantTempC=60.;
+            AeroDraft=0.;
+            AssistConfig=TourAssists::FConfig();
+            AssistState.Reset();
+            AssistYawRateRad=AssistSteerRad=AssistSideslipRad=0.;
+            for (double& Delta : AssistBrakeDeltaNm) Delta=0.;
+            CombinedLateralYield=0.;
+            ActiveLateralGripScale=1.;
+            BrakeSpec=TourBrakes::FBrakeSpec::ProductionCompat();
             TourBrakes::ResetState(BrakeState,BrakeSpec);
         }
         FVehicleState() { Reset(); }

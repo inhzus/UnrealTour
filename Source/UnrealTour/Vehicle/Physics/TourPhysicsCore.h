@@ -1,6 +1,8 @@
 #pragma once
 #include "CoreMinimal.h"
 
+namespace TourUltra { struct FVehicleState; }
+
 // Stage 1 solver foundation: fixed-step policy, deterministic state digests,
 // replay harness and pure-physics reference benchmarks. All SI. No world or
 // UObject access. The policy is shared by the Chaos contact callback, the
@@ -96,10 +98,14 @@ namespace TourPhysics
     // Reference scenarios on a flat road using the production solver. Times
     // include the standard straight schedule: 2 s idle, full pedal to 62 s,
     // coast to 72 s, full brake. Values are deterministic for a fixed build.
-    FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS=90.,const FStepPolicy& Policy=FStepPolicy());
-    FBenchmarkMetrics RunLaunchBenchmark(double Hz,const FStepPolicy& Policy=FStepPolicy());
-    FBenchmarkMetrics RunBrakeBenchmark(double StartKph,double Hz,const FStepPolicy& Policy=FStepPolicy());
-    FBenchmarkMetrics RunCornerBenchmark(double SpeedMps,double SteerDeg,double Hz,const FStepPolicy& Policy=FStepPolicy());
+    FBenchmarkMetrics RunStraightBenchmark(double Hz,double DurationS=90.,const FStepPolicy& Policy=FStepPolicy(),
+        TourUltra::FVehicleState* Vehicle=nullptr);
+    FBenchmarkMetrics RunLaunchBenchmark(double Hz,const FStepPolicy& Policy=FStepPolicy(),
+        TourUltra::FVehicleState* Vehicle=nullptr);
+    FBenchmarkMetrics RunBrakeBenchmark(double StartKph,double Hz,const FStepPolicy& Policy=FStepPolicy(),
+        TourUltra::FVehicleState* Vehicle=nullptr);
+    FBenchmarkMetrics RunCornerBenchmark(double SpeedMps,double SteerDeg,double Hz,const FStepPolicy& Policy=FStepPolicy(),
+        TourUltra::FVehicleState* Vehicle=nullptr);
     FBenchmarkMetrics RunSlalomBenchmark(double Hz,const FStepPolicy& Policy=FStepPolicy());
     FBenchmarkMetrics RunStepSteerBenchmark(double Hz,const FStepPolicy& Policy=FStepPolicy());
 }

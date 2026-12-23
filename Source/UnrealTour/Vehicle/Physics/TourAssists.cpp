@@ -1,4 +1,5 @@
 #include "TourAssists.h"
+#include "TourDrivetrain.h"
 
 namespace TourAssists
 {
@@ -30,6 +31,59 @@ FConfig FConfig::ForMode(TourDrivetrain::EDriveMode Mode)
     default: C.EscLevel=0.; C.TcLevel=0.; C.VectorLevel=0.; C.LaunchLevel=0.; break;
     }
     return C;
+}
+
+FConfig FConfig::ProductionGT()
+{
+    // Subtle modern GT behaviour: TC only trims combined-slip excursions
+    // (target > the calibrated 0.10 peak so straight-line acceleration is
+    // preserved), ESC intervenes above a ~4 degree sideslip / yaw deadband
+    // with bounded yaw moment and brake-based vectoring, and launch control
+    // arms with a neutral ramp so the calibrated 0-100/400 m envelope holds.
+    FConfig C;
+    C.Mode=int32(TourDrivetrain::EDriveMode::Sport);
+    C.TcLevel=.25;
+    C.TcTargetSlipRatio=.11;
+    C.TcSlewUpPerS=12.;
+    C.TcSlewDownPerS=5.;
+    C.TcMaxCut=.60;
+    C.TcMinSpeedMps=2.;
+    C.EscLevel=.35;
+    C.EscYawGainNmPerRadS=900.;
+    C.EscSideslipGainNmPerRad=1800.;
+    C.EscMaxYawMomentNm=900.;
+    C.EscFilteredYawTau=.04;
+    C.EscSideslipThresholdRad=.075;
+    C.EscMinSpeedMps=8.;
+    C.EscYawDeadbandRad=.02;
+    C.EscBrakeShare=.55;
+    C.EscBrakeFrontShare=.55;
+    C.EscMaxDriveCut=.35;
+    C.UndersteerGradient=.0022;
+    C.WheelbaseM=3.0;
+    C.TrackM=1.70;
+    C.LaunchLevel=1.;
+    C.LaunchInitialScale=1.;
+    C.LaunchRampSeconds=.5;
+    C.LaunchAbortSlipRatio=.45;
+    C.LaunchAbortSeconds=.15;
+    C.LaunchEndSpeedMps=28.;
+    C.VectorLevel=.30;
+    return C;
+}
+
+TourDrivetrain::FAssistHandshake FOutput::ToHandshake() const
+{
+    TourDrivetrain::FAssistHandshake H;
+    for (int32 I=0; I<4; ++I)
+    {
+        H.DriveCut[I]=DriveCut[I];
+        H.BrakeDeltaNm[I]=BrakeDeltaNm[I];
+    }
+    H.LaunchScale=LaunchScale;
+    H.YawMomentRequestNm=YawMomentRequestNm;
+    H.RegenScale=1.;
+    return H;
 }
 
 void FState::Reset()
@@ -96,24 +150,30 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
         const double YawExcess=FMath::Max(0.,FMath::Abs(Out.YawRateErrorRad)-C.EscYawDeadbandRad);
         if (YawExcess>0.||SideslipExcess>0.)
         {
+            // Positive moment = right-turn yaw. Both yaw-rate error and body
+            // sideslip (velocity to the right of the nose) are corrected by a
+            // moment in their own sign direction (right turn target with
+            // understeer -> positive moment; oversteer right turn -> negative
+            // sideslip and yaw overshoot -> negative moment).
             double Moment=C.EscLevel*(C.EscYawGainNmPerRadS*(YawExcess*FMath::Sign(Out.YawRateErrorRad))
-                -C.EscSideslipGainNmPerRad*Sideslip*FMath::Clamp(SideslipExcess/FMath::Max(.01,C.EscSideslipThresholdRad),0.,3.));
+                +C.EscSideslipGainNmPerRad*Sideslip*FMath::Clamp(SideslipExcess/FMath::Max(.01,C.EscSideslipThresholdRad),0.,3.));
             Moment=Clamp(Moment,-FMath::Abs(C.EscMaxYawMomentNm),FMath::Abs(C.EscMaxYawMomentNm));
             Out.YawMomentRequestNm=Moment;
             Out.bEscActive=FMath::Abs(Moment)>1.;
             if (Out.bEscActive && FMath::Abs(S.LastYawMoment)<=1.) ++S.EscEvents;
-            // Brake-based yaw moment: positive (right-turn) moment brakes the
-            // left wheels; negative brakes the right wheels. Front/rear split
+            // Brake-based yaw moment: braking the right wheels (y = +track/2)
+            // produces a positive right-turn yaw moment; braking the left
+            // wheels produces a negative left-turn moment. Front/rear split
             // is configurable; per-wheel delta is bounded.
             const double ForceDelta=FMath::Abs(Moment)/FMath::Max(.5,C.TrackM);
             const double TorqueDelta=ForceDelta*.35;
             const double Sign=Moment>=0. ? 1. : -1.;
             const double Front=TorqueDelta*C.EscBrakeFrontShare;
             const double Rear=TorqueDelta*(1.-C.EscBrakeFrontShare);
-            Out.BrakeDeltaNm[0]=Sign>0. ? Sign*Front : 0.; // FL
-            Out.BrakeDeltaNm[1]=Sign>0. ? 0. : -Sign*Front; // FR
-            Out.BrakeDeltaNm[2]=Sign>0. ? Sign*Rear : 0.;  // RL
-            Out.BrakeDeltaNm[3]=Sign>0. ? 0. : -Sign*Rear; // RR
+            Out.BrakeDeltaNm[0]=Sign>0. ? 0. : -Sign*Front; // FL
+            Out.BrakeDeltaNm[1]=Sign>0. ? Sign*Front : 0.; // FR
+            Out.BrakeDeltaNm[2]=Sign>0. ? 0. : -Sign*Rear;  // RL
+            Out.BrakeDeltaNm[3]=Sign>0. ? Sign*Rear : 0.;  // RR
             for (int32 I=0; I<4; ++I)
                 Out.BrakeDeltaNm[I]=Clamp(Out.BrakeDeltaNm[I],-C.EscMaxYawMomentNm*.35,C.EscMaxYawMomentNm*.35);
             // Oversteer/sideslip also trims drive torque on driven wheels.

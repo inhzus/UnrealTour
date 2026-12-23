@@ -25,9 +25,9 @@ struct FRunState
         Body.V=FVector::ZeroVector;
         Body.W=FVector::ZeroVector;
         Body.R=FQuat::Identity;
-        const double Mass=TourUltra::FSpec::Mass;
-        Body.Moment=FVector(Mass*(1.96*1.96+.66*.66)/12.,Mass*(4.88*4.88+.66*.66)/12.,
-            Mass*(4.88*4.88+1.96*1.96)/12.);
+        const double BodyMass=TourUltra::FSpec::Mass;
+        Body.Moment=FVector(BodyMass*(1.96*1.96+.66*.66)/12.,BodyMass*(4.88*4.88+.66*.66)/12.,
+            BodyMass*(4.88*4.88+1.96*1.96)/12.);
         Body.Gravity=-9.81;
     }
 

@@ -1,184 +1,248 @@
 #pragma once
 #include "CoreMinimal.h"
 
-// Stage 2 tire model v2. Pure calculations, SI units, no UObject/world
-// dependencies. The default parameter set reproduces the calibrated
-// TourUltra compatibility profile exactly; optional states add relaxation
-// length transient response, thermal/wear/graining/heat cycles, surface
-// friction, camber thrust, aligning torque and a true slip-vector combined
-// friction ellipse.
+// Tire Model v2 for the UnrealTour physics overhaul (parallel track B).
+//
+// The module is deterministic, pure gameplay physics (SI units, no UObjects,
+// no allocator or world access). It provides:
+//   * a calibrated compatibility profile that reproduces TourUltra's current
+//     dry/grass grip law, slip shape and lateral-priority friction ellipse;
+//   * a true slip-vector combined-slip mode (friction ellipse / Pacejka-like
+//     normalized slip magnitude) with post-peak fall-off;
+//   * load sensitivity, camber thrust / camber grip loss, toe and steer offsets,
+//     pneumatic-trail aligning torque and surface friction scaling;
+//   * exact-exponential relaxation length for longitudinal and lateral slip;
+//   * a two-node tread/carcass thermal state with slip heating, speed-dependent
+//     cooling, grip window, wear, cold graining, pressure and heat cycles;
+//   * optional wheel-spin dynamics with lock-up handling.
+//
+// The namespace and primary struct/method names follow Docs/PhysicsOverhaulPlan.md
+// so the lead agent can wire this into TourContact / TourUltra with minimal
+// changes. Everything is reset-able and free of hidden global state.
 namespace TourTire
 {
-    enum class ESurface : uint8
-    {
-        DryAsphalt,
-        WetAsphalt,
-        Kerb,
-        Grass,
-        Gravel,
-        Count
-    };
+enum class ESurface : uint8
+{
+    DryAsphalt = 0,
+    WetAsphalt = 1,
+    Kerb = 2,
+    Grass = 3,
+    Gravel = 4
+};
+inline constexpr int32 SurfaceCount = 5;
 
-    enum class ECombinedMode : uint8
-    {
-        // Calibrated production contract: lateral force follows SlipCurve and
-        // never yields to drive/brake demand; longitudinal force is capped by
-        // the remaining friction ellipse. Stable under ideal ABS/TCS.
-        LateralPriority,
-        // Dynamic combined slip: normalized longitudinal/lateral slip vector
-        // drives a single curve; lateral force yields to longitudinal demand.
-        FrictionEllipse
-    };
+// LateralPriority reproduces the production ABS/TCS stability contract: the
+// lateral force follows the slip-angle curve and longitudinal demand is capped
+// by the remaining ellipse. FrictionEllipse resolves combined slip along the
+// normalized slip vector, so lateral grip falls as longitudinal demand rises.
+enum class ECombinedMode : uint8
+{
+    LateralPriority = 0,
+    FrictionEllipse = 1
+};
 
-    struct FParams
-    {
-        // Friction / load sensitivity (calibrated defaults = TourUltra::FSpec).
-        double DryMu=1.22;
-        double GrassMu=.50;
-        double LoadRefN=6000.;
-        double LoadSlope=.08;
-        double LoadClampMin=.72;
-        double LoadClampMax=1.10;
-        // Peak and post-peak curve.
-        double PeakSlipRatio=.10;
-        double PeakSlipAngle=.125; // rad, 7.16 degrees
-        double SlideGrip=.82;
-        double SlideWidth=.8;
-        // Relaxation length transients (metres of travel).
-        double RelaxLongM=.08;
-        double RelaxLatM=.40;
-        double LowSpeedFloorMps=3.;
-        double LongitudinalLowSpeedMps=6.;
-        bool bLateralRelaxation=true;
-        bool bLongitudinalTransient=false;
-        // Thermal / wear / graining / heat cycles.
-        double AmbientC=25.;
-        double InitialTreadC=85.;
-        double InitialCarcassC=85.;
-        double OptimalTempC=90.;
-        double WindowLowC=75.;
-        double WindowHighC=110.;
-        double ColdRefC=20.;
-        double HotRefC=150.;
-        double ColdGrip=.85;
-        double HotGrip=.82;
-        double HeatCapacityJPerK=30000.;
-        double CarcassCapacityJPerK=60000.;
-        double TreadCarcassConductanceWPerK=25.;
-        double CoolBaseWPerK=2.;
-        double CoolSpeedWPerKPerMps=.28;
-        double CarcassCoolBaseWPerK=1.;
-        double HeatFraction=.05;
-        double HysteresisHeatPerNSpeed=.001;
-        double WearRatePerMJ=2.e-5;
-        double WearGripLoss=.25;
-        double GrainStartTempC=60.;
-        double GrainRatePerMJ=4.e-4;
-        double GrainColdRatePerS=2.e-4;
-        double GrainRecoveryPerS=2.e-3;
-        double GrainGripLoss=.12;
-        double HeatCycleLowC=60.;
-        double HeatCycleHighC=85.;
-        // Surface friction / rolling resistance / relaxation multipliers.
-        double WetMuFactor=.62;
-        double KerbMuFactor=.86;
-        double GrassMuFactor=.41;
-        double GravelMuFactor=.46;
-        double WetCrrFactor=1.6;
-        double KerbCrrFactor=1.1;
-        double GrassCrrFactor=2.0;
-        double GravelCrrFactor=3.2;
-        double WetRelaxFactor=1.05;
-        double KerbRelaxFactor=1.10;
-        double GrassRelaxFactor=1.30;
-        double GravelRelaxFactor=1.50;
-        // Geometry-related tire terms.
-        double CamberStiffnessPerRad=.9;
-        double PneumaticTrailM=.045;
-        double AlignDecayFactor=1.5;
-    };
+struct FParams
+{
+    // --- Friction and load sensitivity (calibrated to TourUltra::FSpec) ---
+    double DryMu = 1.22;          // DryAsphalt peak friction coefficient
+    double LoadRefN = 6000.;      // load at which load sensitivity is 1.0
+    double LoadSlope = .08;       // fractional mu loss per LoadRef of overload
+    double LoadClampMin = .72;    // clamp on the load-sensitivity factor
+    double LoadClampMax = 1.10;
 
-    struct FSurfaceParams
-    {
-        double Mu=1.22;
-        double Crr=1.;
-        double Relax=1.;
-    };
-    FSurfaceParams SurfaceParams(ESurface Surface,double Wetness,const FParams& P=FParams());
+    // --- Normalized slip shape (matches UltraDrive::SlipShape exactly) ---
+    double PeakSlipRatio = .10;   // peak longitudinal slip ratio
+    double PeakSlipAngle = .125;  // rad, 7.16 degrees
+    double SlideGrip = .82;       // post-peak sliding plateau fraction
+    double SlideWidth = .8;       // width of the smooth fall-off
 
-    struct FTireState
-    {
-        double RelaxKappa=0., RelaxAlpha=0.;
-        double TreadC=85., CarcassC=85.;
-        double Wear=0., Grain=0.;
-        int32 HeatCycles=0;
-        bool bInitialized=false;
-        bool bHot=false;
-        void Reset(const FParams& P=FParams())
-        {
-            RelaxKappa=RelaxAlpha=0.;
-            TreadC=P.InitialTreadC;
-            CarcassC=P.InitialCarcassC;
-            Wear=Grain=0.;
-            HeatCycles=0;
-            bInitialized=false;
-            bHot=TreadC>=P.HeatCycleHighC;
-        }
-    };
+    // --- Surface table: Dry, Wet, Kerb, Grass, Gravel ---
+    // Ordering: dry > kerb > wet > gravel > grass. Grass keeps the production
+    // 0.50 mu and DryAsphalt keeps 1.22.
+    double SurfaceMu[SurfaceCount] = {1.22, .92, 1.08, .50, .60};
+    double SurfaceRolling[SurfaceCount] = {.013, .016, .015, .045, .060};
+    double SurfaceRelaxScale[SurfaceCount] = {1.0, 1.15, .85, 1.35, 1.5};
 
-    struct FInputs
-    {
-        double LoadN=0., ForwardSpeed=0., LateralSpeed=0.;
-        // Raw/effective slip inputs depending on the call site. Evaluate uses
-        // them as effective slips; Relax() filters raw values into state.
-        double SlipRatio=0., SlipAngle=0.;
-        double CamberRad=0.;
-        double GripScale=1.;
-        double Wetness=0.;
-        ESurface Surface=ESurface::DryAsphalt;
-    };
+    // --- Low-speed and numerical guards ---
+    double RelaxLongM = .08;      // m, longitudinal relaxation length
+    double RelaxLatM = .40;       // m, lateral relaxation length
+    double LowSpeedFloorMps = 3.; // m/s, floor in sigma / max(|v|, floor)
+    double SlipSpeedFloorMps = 1.5; // m/s, slip-ratio denominator floor
+    double MaxSlipRatio = 2.0;
+    double MaxSlipAngleRad = 1.4;
 
-    struct FOutputs
-    {
-        double Fx=0., Fy=0., AlignTorqueNm=0.;
-        double GripN=0., Mu=0.;
-        double Utilization=0., CombinedG=0.;
-        double ThermalScale=1., WearScale=1.;
-        double SlipRatioEff=0., SlipAngleEff=0.;
-        double Qx=0., Qy=0.;
-        ESurface Surface=ESurface::DryAsphalt;
-    };
+    // --- Camber, toe and aligning torque ---
+    double CamberStiffness = .75;   // camber thrust per rad, fraction of grip
+    double CamberRefRad = .12;      // rad, reference camber for grip loss
+    double CamberGripLoss = .18;    // maximum fractional lateral grip loss
+    double PneumaticTrailM = .045;  // m, zero-slip pneumatic trail
 
-    double SlipCurve(double R,const FParams& P=FParams());
-    double GripAtLoad(double LoadN,double Mu,const FParams& P=FParams());
-    double SurfaceMu(ESurface Surface,double Wetness,const FParams& P=FParams());
-    double SurfaceCrrScale(ESurface Surface,double Wetness,const FParams& P=FParams());
-    double ThermalGripScale(double TempC,const FParams& P=FParams());
-    double WearGripScale(const FTireState& State,const FParams& P=FParams());
+    // --- Thermal state ---
+    double OptimalTempC = 90.;
+    double WindowLowC = 75.;
+    double WindowHighC = 110.;
+    double ColdTempC = 20.;
+    double HotTempC = 150.;
+    double ColdGrip = .85;
+    double HotGrip = .82;
+    double AmbientC = 25.;
+    double TreadHeatCapacityJPerK = 12000.;
+    double CarcassHeatCapacityJPerK = 28000.;
+    double HeatFraction = .30;        // share of tire slip power into tread
+    double CarcassHeatFraction = .05; // share of slip power into carcass
+    double CoolBaseWPerK = 12.;
+    double CoolSpeedWPerKPerMps = 1.4;
+    double CarcassCoolWPerK = 4.;
+    double CarcassCoolSpeedWPerKPerMps = .25;
+    double TreadCarcassWPerK = 90.;
+    double MaxTreadC = 260.;
+    double MinTreadC = -20.;
 
-    // One-step relaxation filter using exact exponential integration. First
-    // call initialises to the raw slips (steady state).
-    void Relax(FTireState& State,const FInputs& In,const FParams& P,double Dt);
-    // Force evaluation at the supplied effective slips and optional state
-    // (thermal/wear grip scaling). Non-finite or zero load returns zero force.
-    FOutputs Evaluate(const FInputs& In,const FParams& P,const FTireState* State=nullptr,
-        ECombinedMode Mode=ECombinedMode::LateralPriority);
-    // Frictional heating, cooling, wear, graining and heat-cycle bookkeeping.
-    // Uses Out.SlipRatioEff/SlipAngleEff and Out.Fx/Fy from the evaluation.
-    void StepThermal(FTireState& State,const FInputs& In,const FOutputs& Out,
-        const FParams& P,double Dt);
+    // --- Wear, graining, heat cycles and pressure ---
+    double WearRatePerMJ = .002;       // wear fraction per MJ of slip energy
+    double WearGripLoss = .25;         // fractional grip loss at Wear == 1
+    double GrainColdRatePerMJ = .25;   // graining fraction per MJ below window
+    double GrainColdPowerW = 1500.;    // minimum slip power for cold graining
+    double GrainRecoveryPerS = .015;   // graining recovery per second in window
+    double GrainGripLoss = .12;        // fractional grip loss at Grain == 1
+    double HeatCycleWear = .0005;      // wear added per cold -> hot crossing
+    double HeatCycleGripLoss = .001;   // fractional grip loss per heat cycle
+    double HotResetC = 50.;            // must cool below this to re-arm cycle
+    double MinWearGripScale = .40;
+    double ColdPressureKPa = 210.;
+    double PressureOptimalKPa = 250.;
+    double PressureGripSensitivity = 2.0;
+};
 
-    // Wheel-spin dynamics: torque-driven wheel speed with tire relaxation,
-    // thermal update and combined-slip force. Intended for Stage 3/5/7 and
-    // tire unit tests. Brake torque always opposes rotation; Omega >= 0.
-    struct FWheelDynamicsState
-    {
-        double Omega=0.;
-        FTireState Tire;
-        bool bInitialized=false;
-        bool bLocked=false;
-    };
-    FOutputs StepWheel(FWheelDynamicsState& Wheel,double InertiaKgM2,double RadiusM,
-        const FInputs& In,double DriveTorqueNm,double BrakeTorqueNm,const FParams& P,
-        ECombinedMode Mode,double Dt);
+struct FTireState
+{
+    // Relaxation state. RelaxKappa / RelaxAlpha are the filtered slips.
+    double RelaxKappa = 0., RelaxAlpha = 0.;
+    // Two-node thermal state, Celsius.
+    double TreadC = 85., CarcassC = 85.;
+    // Simplified deterministic condition state.
+    double Wear = 0., Grain = 0.;
+    int32 HeatCycles = 0;
+    bool bInitialized = false;
+    bool bWasHot = false;
+    // Cold-fill pressure and hot running pressure.
+    double ColdPressureKPa = 210., PressureKPa = 210.;
+    // Telemetry accumulators.
+    double AccumulatedSlipEnergyJ = 0.;
+    double AgeSeconds = 0.;
+    double LastThermalScale = 1.;
+    double LastWearScale = 1.;
+};
+
+struct FInputs
+{
+    double LoadN = 0.;
+    double ForwardSpeed = 0.; // m/s, used for relaxation, rolling and slip power
+    double LateralSpeed = 0.; // optional telemetry only
+    double SlipRatio = 0.;    // (omega*R - v) / max(|v|, floor)
+    double SlipAngle = 0.;    // rad, contact-patch slip angle (+ = sliding right)
+    double CamberRad = 0.;    // rad, + = wheel top leaning right
+    double ToeRad = 0.;       // rad, + = wheel pointing right (subtracts slip)
+    double SteerRad = 0.;     // rad, + = wheel pointing right (subtracts slip)
+    double Wetness = 0.;      // 0..1 blends dry toward wet
+    ESurface Surface = ESurface::DryAsphalt;
+    double GripScale = 1.;
+};
+
+struct FOutputs
+{
+    // Forces in the wheel frame. Fx is the pure tire slip force; rolling
+    // resistance is reported separately so compatibility with UltraDrive's
+    // rolling term is exact.
+    double Fx = 0., Fy = 0.;
+    double AlignTorqueNm = 0.;
+    double GripN = 0., Mu = 0., Utilization = 0.;
+    double ThermalScale = 1., WearScale = 1., PressureScale = 1.;
+    double SurfaceMu = 1.22, LoadSensitivity = 1., CamberGripScale = 1.;
+    double GripScaleApplied = 1.;
+    double SlipRatioEff = 0., SlipAngleEff = 0.;
+    double SlipRatioRelaxed = 0., SlipAngleRelaxed = 0.;
+    double NormalizedLongSlip = 0., NormalizedLatSlip = 0., CombinedRho = 0.;
+    double SlipPowerW = 0.;
+    double RollingResistanceN = 0.; // signed force opposing forward motion
+    double CamberThrustN = 0.;
+    double PneumaticTrailM = 0.;
+    double LongitudinalStiffnessNPerKappa = 0.;
+    bool bSliding = false;
+    // Wheel dynamics telemetry (zero unless filled by StepWheel).
+    double SlipRatioMeasured = 0.;
+    double WheelOmegaRad = 0.;
+    double WheelAngularAccel = 0.;
+    double BrakeTorqueNm = 0.;
+    bool bWheelLocked = false;
+};
+
+struct FWheelDynamicsState
+{
+    double Omega = 0.; // rad/s, positive forward rotation
+    FTireState Tire;
+    bool bLocked = false;
+    double WheelAngleRad = 0.;
+};
+
+// --- Parameter sets and scalar helpers ---------------------------------------
+FParams ProductionCompatParams();
+double SurfaceMu(ESurface Surface, double Wetness, const FParams& Params);
+double SurfaceRollingResistance(ESurface Surface, double Wetness, const FParams& Params);
+double LoadSensitivity(double LoadN, const FParams& Params);
+double GripAtLoad(double LoadN, ESurface Surface, double Wetness, const FParams& Params);
+double GripAtLoadMu(double LoadN, double MuSurface, const FParams& Params);
+// Normalized combined-slip shape g(r): cubic rise to the peak at r=1, then a
+// smooth fall to the sliding plateau.
+double SlipShape(double R, const FParams& Params);
+// Remaining longitudinal capacity fraction after the lateral force at
+// normalized slip angle qy (friction ellipse with lateral priority).
+double LongitudinalLimit(double Qy, const FParams& Params);
+double ThermalGripScale(double TempC, const FParams& Params);
+double WearGripScale(const FTireState& State, const FParams& Params);
+double PressureGripScale(double PressureKPa, const FParams& Params);
+
+// --- State lifecycle ---------------------------------------------------------
+void InitState(FTireState& State, const FParams& Params, double TreadC = -1.);
+void ResetState(FTireState& State, const FParams& Params);
+void InitWheelState(FWheelDynamicsState& State, const FParams& Params, double SpeedMps = 0., double RadiusM = .350);
+
+// --- Stateless steady-state evaluation --------------------------------------
+FOutputs Evaluate(const FInputs& In, const FParams& Params,
+    ECombinedMode Mode = ECombinedMode::LateralPriority);
+
+// Evaluate using the current thermal/wear/pressure state and relaxed slips,
+// without modifying the state. If State has not been initialized the raw input
+// slips are evaluated so single-shot calibration stays exact.
+FOutputs EvaluateSteadyWithState(const FTireState& State, const FInputs& In,
+    const FParams& Params, ECombinedMode Mode = ECombinedMode::LateralPriority);
+
+// Stateful evaluation: advances relaxation, then evaluates forces with the
+// current thermal/wear/pressure grip scales, then advances the thermal, wear,
+// graining, pressure and heat-cycle state using the slip energy of this step.
+// First call initializes the relaxed slips to the input slips (steady state);
+// later calls follow the exact exponential relaxation law.
+FOutputs EvaluateStateful(FTireState& State, const FInputs& In, const FParams& Params,
+    ECombinedMode Mode = ECombinedMode::LateralPriority, double Dt = 0.);
+
+// Low-level post-evaluate state update matching the plan interface: relaxes
+// slips toward Inputs and advances thermal/wear using Outputs. EvaluateStateful
+// does the same work in the correct order without double-updating.
+void StepState(FTireState& State, const FInputs& In, const FOutputs& Out,
+    const FParams& Params, double Dt);
+
+// Force-request combined-slip helper for compatibility with TourUltra::Step's
+// ideal ABS/TCS path. Lateral force is independent of the longitudinal request;
+// longitudinal force is capped by the remaining friction ellipse.
+void CombinedForcesRequest(double GripN, double Qy, double FxRequest,
+    double& Qx, double& Fx, double& Fy, double& G, const FParams& Params);
+
+// Integrates wheel spin from drive/brake torque and tire longitudinal force.
+// Uses bounded substeps and backward-Euler tire-slope damping so wheel dynamics
+// stay stable from 30 Hz to 240 Hz. Brake torque opposes wheel rotation and can
+// lock the wheel (Omega clamped to zero); lateral output follows Mode so a
+// locked wheel loses lateral capacity in FrictionEllipse mode.
+FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double RadiusM,
+    const FInputs& In, double DriveTorqueNm, double BrakeTorqueNm,
+    const FParams& Params, ECombinedMode Mode, double Dt);
 }

@@ -232,7 +232,7 @@ bool FTourDrivetrainTest::RunTest(const FString&)
             FLaunchState State;
             TourTire::FParams TP;
             TourTire::FWheelDynamicsState Wheels[4];
-            double V=0.,Time=0.,To100=-1.,MaxSlip=0.,MaxTemp=TP.InitialTreadC;
+            double V=0.,Time=0.,To100=-1.,MaxSlip=0.,MaxTemp=85.;
             const double Dt=1./240.,Mass=2435.,R=.35,Iw=2.5,DrivePerWheel=3000.;
             for (int32 K=0; K<240*12 && V<40.; ++K)
             {

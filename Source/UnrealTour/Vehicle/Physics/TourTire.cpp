@@ -4,313 +4,564 @@ namespace TourTire
 {
 namespace
 {
-inline bool Finite(double V) { return FMath::IsFinite(V); }
-inline double Safe(double V) { return Finite(V) ? V : 0.; }
-inline double Clamp01(double V) { return FMath::Clamp(V,0.,1.); }
+inline double SignOf(double Value)
+{
+    return Value > 0. ? 1. : (Value < 0. ? -1. : 0.);
 }
 
-FSurfaceParams SurfaceParams(ESurface Surface,double Wetness,const FParams& P)
+inline double FiniteOr(double Value, double Fallback)
 {
-    FSurfaceParams S;
-    const double Wet=Clamp01(Finite(Wetness) ? Wetness : 0.);
-    switch (Surface)
+    return FMath::IsFinite(Value) ? Value : Fallback;
+}
+
+inline double Hypot(double X, double Y)
+{
+    return FMath::Sqrt(X * X + Y * Y);
+}
+
+int32 SurfaceIndex(ESurface Surface)
+{
+    return FMath::Clamp(static_cast<int32>(Surface), 0, SurfaceCount - 1);
+}
+
+double CamberGripFactor(double CamberRad, const FParams& P)
+{
+    const double Ref = FMath::Max(P.CamberRefRad, 1.e-6);
+    const double Ratio = FMath::Min(FMath::Abs(CamberRad) / Ref, 1.5);
+    const double Loss = FMath::Max(0., P.CamberGripLoss) * Ratio * Ratio;
+    return FMath::Clamp(1. - Loss, .55, 1.);
+}
+
+FOutputs EvaluateInternal(const FInputs& In, const FParams& P, ECombinedMode Mode,
+    double ThermalScale, double WearScale, double PressureScale)
+{
+    FOutputs O;
+    O.ThermalScale = ThermalScale;
+    O.WearScale = WearScale;
+    O.PressureScale = PressureScale;
+
+    // Any non-finite or non-positive load input produces a safe zero force.
+    if (!FMath::IsFinite(In.LoadN) || !FMath::IsFinite(In.ForwardSpeed) ||
+        !FMath::IsFinite(In.SlipRatio) || !FMath::IsFinite(In.SlipAngle) ||
+        !FMath::IsFinite(In.CamberRad) || !FMath::IsFinite(In.ToeRad) ||
+        !FMath::IsFinite(In.SteerRad) || !FMath::IsFinite(In.Wetness) ||
+        !FMath::IsFinite(In.GripScale) || In.LoadN <= 0.)
     {
-    case ESurface::WetAsphalt:
-        S.Mu=P.DryMu*P.WetMuFactor;
-        S.Crr=P.WetCrrFactor;
-        S.Relax=P.WetRelaxFactor;
-        break;
-    case ESurface::Kerb:
-        S.Mu=P.DryMu*P.KerbMuFactor;
-        S.Crr=P.KerbCrrFactor;
-        S.Relax=P.KerbRelaxFactor;
-        break;
-    case ESurface::Grass:
-        S.Mu=P.GrassMu;
-        S.Crr=P.GrassCrrFactor;
-        S.Relax=P.GrassRelaxFactor;
-        break;
-    case ESurface::Gravel:
-        S.Mu=P.DryMu*P.GravelMuFactor;
-        S.Crr=P.GravelCrrFactor;
-        S.Relax=P.GravelRelaxFactor;
-        break;
-    case ESurface::DryAsphalt:
-    default:
-        S.Mu=P.DryMu*FMath::Lerp(1.,P.WetMuFactor,Wet);
-        S.Crr=FMath::Lerp(1.,P.WetCrrFactor,Wet);
-        S.Relax=FMath::Lerp(1.,P.WetRelaxFactor,Wet);
-        break;
+        O.CombinedRho = 0.;
+        return O;
     }
-    return S;
-}
 
-double SurfaceMu(ESurface Surface,double Wetness,const FParams& P)
-{
-    return SurfaceParams(Surface,Wetness,P).Mu;
-}
+    const double Load = In.LoadN;
+    const double Speed = In.ForwardSpeed;
+    const double PeakRatio = FMath::Max(P.PeakSlipRatio, 1.e-5);
+    const double PeakAngle = FMath::Max(P.PeakSlipAngle, 1.e-5);
 
-double SurfaceCrrScale(ESurface Surface,double Wetness,const FParams& P)
-{
-    return SurfaceParams(Surface,Wetness,P).Crr;
-}
+    const double Kappa = FMath::Clamp(In.SlipRatio, -FMath::Max(P.MaxSlipRatio, 1.e-3), FMath::Max(P.MaxSlipRatio, 1.e-3));
+    const double Alpha = FMath::Clamp(In.SlipAngle - In.SteerRad - In.ToeRad,
+        -FMath::Max(P.MaxSlipAngleRad, 1.e-3), FMath::Max(P.MaxSlipAngleRad, 1.e-3));
+    const double Camber = FMath::Clamp(In.CamberRad, -.35, .35);
 
-double SlipCurve(double R,const FParams& P)
-{
-    if (!(R>0.)) return 0.;
-    if (R<=1.)
+    const double MuSurface = SurfaceMu(In.Surface, In.Wetness, P);
+    const double LoadSens = LoadSensitivity(Load, P);
+    const double CamberGrip = CamberGripFactor(Camber, P);
+    const double Thermal = FMath::Clamp(FiniteOr(ThermalScale, 1.), 0., 2.);
+    const double Wear = FMath::Clamp(FiniteOr(WearScale, 1.), 0., 2.);
+    const double Pressure = FMath::Clamp(FiniteOr(PressureScale, 1.), 0., 2.);
+    const double GripScale = FMath::Clamp(In.GripScale, 0., 1.) * Thermal * Wear * Pressure;
+
+    const double Mu = MuSurface * LoadSens * CamberGrip * GripScale;
+    const double GripN = Load * Mu;
+
+    O.SurfaceMu = MuSurface;
+    O.LoadSensitivity = LoadSens;
+    O.CamberGripScale = CamberGrip;
+    O.GripScaleApplied = GripScale;
+    O.GripN = GripN;
+    O.Mu = Mu;
+    O.SlipRatioEff = Kappa;
+    O.SlipAngleEff = Alpha;
+    O.NormalizedLongSlip = Kappa / PeakRatio;
+    O.NormalizedLatSlip = -Alpha / PeakAngle;
+    O.SlipRatioRelaxed = Kappa;
+    O.SlipAngleRelaxed = Alpha;
+    O.RollingResistanceN = -FMath::Clamp(Speed / .6, -1., 1.) * SurfaceRollingResistance(In.Surface, In.Wetness, P) * Load;
+
+    if (!(GripN > 0.)) return O;
+
+    double Fx = 0., Fy = 0.;
+    double Rho = Hypot(Kappa / PeakRatio, -Alpha / PeakAngle);
+    if (Mode == ECombinedMode::FrictionEllipse)
     {
-        const double T=1.-R;
-        return 1.-T*T*T;
+        // Normalized slip vector: sx along the slip ratio, sy opposing the
+        // slip angle. Force magnitude follows SlipShape(rho) and points along
+        // the slip vector, giving natural combined-slip trade-off.
+        const double TanAlpha = FMath::Tan(Alpha);
+        const double TanPeak = FMath::Max(FMath::Tan(PeakAngle), 1.e-5);
+        const double Sx = Kappa / PeakRatio;
+        const double Sy = -TanAlpha / TanPeak;
+        Rho = Hypot(Sx, Sy);
+        const double Shape = SlipShape(Rho, P);
+        if (Rho > 1.e-12)
+        {
+            const double Magnitude = GripN * Shape;
+            Fx = Magnitude * Sx / Rho;
+            Fy = Magnitude * Sy / Rho;
+        }
     }
-    const double Z=(R-1.)/P.SlideWidth;
-    return P.SlideGrip+(1.-P.SlideGrip)/(1.+Z*Z);
-}
-
-double GripAtLoad(double LoadN,double Mu,const FParams& P)
-{
-    if (!(LoadN>0.) || !Finite(LoadN) || !Finite(Mu)) return 0.;
-    return LoadN*Mu*FMath::Clamp(1.-P.LoadSlope*(LoadN/P.LoadRefN-1.),P.LoadClampMin,P.LoadClampMax);
-}
-
-double ThermalGripScale(double TempC,const FParams& P)
-{
-    if (!Finite(TempC)) return 1.;
-    if (TempC>=P.WindowLowC && TempC<=P.WindowHighC) return 1.;
-    if (TempC<P.WindowLowC)
+    else
     {
-        const double T=FMath::Clamp(TempC,P.ColdRefC,P.WindowLowC);
-        const double U=(T-P.ColdRefC)/FMath::Max(1.e-6,P.WindowLowC-P.ColdRefC);
-        return FMath::Lerp(P.ColdGrip,1.,FMath::SmoothStep(0.,1.,U));
+        // Production compatibility: lateral force follows the slip-angle curve
+        // untouched by drive/brake demand; longitudinal force uses the
+        // remaining friction ellipse.
+        const double Qy = -Alpha / PeakAngle;
+        const double SLat = SlipShape(FMath::Abs(Qy), P);
+        Fy = GripN * SLat * SignOf(Qy);
+        const double Sx = SlipShape(FMath::Abs(Kappa) / PeakRatio, P);
+        const double Demand = GripN * Sx;
+        const double Cap = GripN * LongitudinalLimit(Qy, P);
+        Fx = SignOf(Kappa) * FMath::Min(Demand, Cap);
     }
-    const double T=FMath::Clamp(TempC,P.WindowHighC,P.HotRefC);
-    const double U=(T-P.WindowHighC)/FMath::Max(1.e-6,P.HotRefC-P.WindowHighC);
-    return FMath::Lerp(1.,P.HotGrip,FMath::SmoothStep(0.,1.,U));
+
+    O.NormalizedLongSlip = Kappa / PeakRatio;
+    O.NormalizedLatSlip = -Alpha / PeakAngle;
+    O.CombinedRho = Rho;
+
+    // Camber thrust points toward the direction the tire leans. Compatibility
+    // with camber == 0 is untouched.
+    const double CamberThrust = GripN * P.CamberStiffness * FMath::Sin(Camber);
+    Fy += CamberThrust;
+
+    // Hard friction-circle guard (also keeps camber thrust inside the limit).
+    double Mag = Hypot(Fx, Fy);
+    if (Mag > GripN * (1. + 1.e-12))
+    {
+        const double Scale = GripN / Mag;
+        Fx *= Scale;
+        Fy *= Scale;
+        Mag = GripN;
+    }
+
+    O.Fx = FMath::IsFinite(Fx) ? Fx : 0.;
+    O.Fy = FMath::IsFinite(Fy) ? Fy : 0.;
+    O.CamberThrustN = FMath::IsFinite(CamberThrust) ? CamberThrust : 0.;
+    O.Utilization = GripN > 0. ? Mag / GripN : 0.;
+    O.bSliding = Rho > 1.;
+    O.LongitudinalStiffnessNPerKappa = GripN * 3. / PeakRatio;
+
+    // Pneumatic trail shrinks as the contact patch saturates; the resulting
+    // aligning torque opposes the slip angle (positive alpha -> Fy negative ->
+    // torque negative).
+    const double Trail = P.PneumaticTrailM / (1. + 4. * Rho * Rho);
+    O.PneumaticTrailM = FMath::IsFinite(Trail) ? Trail : 0.;
+    O.AlignTorqueNm = FMath::IsFinite(O.PneumaticTrailM * O.Fy) ? O.PneumaticTrailM * O.Fy : 0.;
+
+    // Slip power is the frictional dissipation that heats the tire. The low
+    // speed floor gives a finite slip velocity at standstill wheelspin.
+    const double Veff = FMath::Max(FMath::Abs(Speed), FMath::Max(P.SlipSpeedFloorMps, .1));
+    const double VLong = Kappa * Veff;
+    const double VLat = FMath::Tan(FMath::Clamp(Alpha, -1.45, 1.45)) * Veff;
+    const double Power = FMath::Abs(O.Fx * VLong) + FMath::Abs(O.Fy * VLat);
+    O.SlipPowerW = FMath::IsFinite(Power) ? FMath::Max(0., Power) : 0.;
+    return O;
 }
 
-double WearGripScale(const FTireState& State,const FParams& P)
+void UpdateRelaxation(FTireState& State, const FInputs& In, const FParams& P, double Dt)
 {
-    const double Wear=Finite(State.Wear) ? FMath::Clamp(State.Wear,0.,1.) : 0.;
-    const double Grain=Finite(State.Grain) ? FMath::Clamp(State.Grain,0.,1.) : 0.;
-    return FMath::Clamp(1.-Wear*P.WearGripLoss-Grain*P.GrainGripLoss,.40,1.);
-}
+    if (!FMath::IsFinite(Dt) || !(Dt > 0.)) return;
+    const int32 Surf = SurfaceIndex(In.Surface);
+    const double RelaxScale = P.SurfaceRelaxScale[Surf] > 0. ? P.SurfaceRelaxScale[Surf] : 1.;
+    const double Speed = FMath::Max(FMath::Abs(FiniteOr(In.ForwardSpeed, 0.)), FMath::Max(P.LowSpeedFloorMps, .1));
+    const double TauK = FMath::Max(1.e-6, FMath::Max(P.RelaxLongM, 0.) * RelaxScale / Speed);
+    const double TauA = FMath::Max(1.e-6, FMath::Max(P.RelaxLatM, 0.) * RelaxScale / Speed);
+    const double MaxK = FMath::Max(P.MaxSlipRatio, 1.e-3);
+    const double MaxA = FMath::Max(P.MaxSlipAngleRad, 1.e-3);
+    const double TargetK = FMath::Clamp(FiniteOr(In.SlipRatio, 0.), -MaxK, MaxK);
+    const double TargetA = FMath::Clamp(FiniteOr(In.SlipAngle, 0.), -MaxA, MaxA);
 
-void Relax(FTireState& State,const FInputs& In,const FParams& P,double Dt)
-{
-    if (!Finite(Dt) || !(Dt>0.)) return;
-    const double RawAlpha=Safe(In.SlipAngle);
-    const double RawKappa=Safe(In.SlipRatio);
     if (!State.bInitialized)
     {
-        State.RelaxAlpha=RawAlpha;
-        State.RelaxKappa=RawKappa;
-        State.bInitialized=true;
+        State.RelaxKappa = TargetK;
+        State.RelaxAlpha = TargetA;
+        State.bInitialized = true;
+        State.bWasHot = State.TreadC >= P.WindowLowC;
+        if (!(State.ColdPressureKPa > 0.)) State.ColdPressureKPa = P.ColdPressureKPa;
+        if (!(State.PressureKPa > 0.))
+            State.PressureKPa = State.ColdPressureKPa * (State.TreadC + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
         return;
     }
-    const FSurfaceParams Surface=SurfaceParams(In.Surface,In.Wetness,P);
-    const double Speed=FMath::Abs(Safe(In.ForwardSpeed));
-    const double TauLat=P.RelaxLatM*Surface.Relax/FMath::Max(Speed,P.LowSpeedFloorMps);
-    const double TauLong=P.RelaxLongM*Surface.Relax/FMath::Max(Speed,P.LongitudinalLowSpeedMps);
-    if (P.bLateralRelaxation && TauLat>1.e-9)
-    {
-        const double Blend=1.-FMath::Exp(-Dt/TauLat);
-        State.RelaxAlpha+=(RawAlpha-State.RelaxAlpha)*Blend;
-    }
-    else State.RelaxAlpha=RawAlpha;
-    if (P.bLongitudinalTransient && TauLong>1.e-9)
-    {
-        const double Blend=1.-FMath::Exp(-Dt/TauLong);
-        State.RelaxKappa+=(RawKappa-State.RelaxKappa)*Blend;
-    }
-    else State.RelaxKappa=RawKappa;
+    const double AlphaK = 1. - FMath::Exp(-Dt / TauK);
+    const double AlphaA = 1. - FMath::Exp(-Dt / TauA);
+    State.RelaxKappa += (TargetK - State.RelaxKappa) * AlphaK;
+    State.RelaxAlpha += (TargetA - State.RelaxAlpha) * AlphaA;
+    State.RelaxKappa = FMath::Clamp(FiniteOr(State.RelaxKappa, TargetK), -MaxK, MaxK);
+    State.RelaxAlpha = FMath::Clamp(FiniteOr(State.RelaxAlpha, TargetA), -MaxA, MaxA);
 }
 
-FOutputs Evaluate(const FInputs& In,const FParams& P,const FTireState* State,ECombinedMode Mode)
+void UpdateThermalWear(FTireState& State, const FInputs& In, const FOutputs& Out,
+    const FParams& P, double Dt)
 {
-    FOutputs Out;
-    Out.Surface=In.Surface;
-    if (!Finite(In.LoadN) || !(In.LoadN>0.) || !Finite(In.SlipRatio) || !Finite(In.SlipAngle))
-        return Out;
-    const FSurfaceParams Surface=SurfaceParams(In.Surface,In.Wetness,P);
-    const double Mu=Surface.Mu;
-    double GripN=GripAtLoad(In.LoadN,Mu,P)*FMath::Clamp(Safe(In.GripScale),0.,1.);
-    if (State)
+    if (!FMath::IsFinite(Dt) || !(Dt > 0.)) return;
+
+    const double Speed = FMath::Abs(FiniteOr(In.ForwardSpeed, 0.));
+    const double Load = FMath::Max(0., FiniteOr(In.LoadN, 0.));
+    const double Power = (Load > 0. && Out.GripN > 0.) ? FMath::Max(0., FiniteOr(Out.SlipPowerW, 0.)) : 0.;
+
+    double Tt = FMath::Clamp(FiniteOr(State.TreadC, P.OptimalTempC), P.MinTreadC, P.MaxTreadC);
+    double Tc = FMath::Clamp(FiniteOr(State.CarcassC, P.OptimalTempC), P.MinTreadC, P.MaxTreadC);
+    const double Ct = FMath::Max(P.TreadHeatCapacityJPerK, 100.);
+    const double Cc = FMath::Max(P.CarcassHeatCapacityJPerK, 100.);
+    const double KcoolT = FMath::Max(0., P.CoolBaseWPerK + P.CoolSpeedWPerKPerMps * Speed);
+    const double KcoolC = FMath::Max(0., P.CarcassCoolWPerK + P.CarcassCoolSpeedWPerKPerMps * Speed);
+    const double Ktc = FMath::Max(0., P.TreadCarcassWPerK);
+    const double Q_Tread = Power * FMath::Max(0., P.HeatFraction);
+    const double Q_Carcass = Power * FMath::Max(0., P.CarcassHeatFraction);
+    const double Ambient = P.AmbientC;
+
+    const int32 SubSteps = FMath::Clamp(FMath::CeilToInt32(Dt / .05), 1, 256);
+    const double H = Dt / double(SubSteps);
+    for (int32 K = 0; K < SubSteps; ++K)
     {
-        Out.ThermalScale=ThermalGripScale(State->TreadC,P);
-        Out.WearScale=WearGripScale(*State,P);
-        GripN*=Out.ThermalScale*Out.WearScale;
+        const double Exchange = Ktc * (Tt - Tc);
+        const double NextT = Tt + H * (Q_Tread - Exchange - KcoolT * (Tt - Ambient)) / Ct;
+        const double NextC = Tc + H * (Q_Carcass + Exchange - KcoolC * (Tc - Ambient)) / Cc;
+        Tt = FMath::Clamp(FiniteOr(NextT, Ambient), P.MinTreadC, P.MaxTreadC);
+        Tc = FMath::Clamp(FiniteOr(NextC, Ambient), P.MinTreadC, P.MaxTreadC);
     }
-    Out.Mu=Mu;
-    Out.GripN=GripN;
-    if (!(GripN>0.) || !Finite(GripN))
+    State.TreadC = Tt;
+    State.CarcassC = Tc;
+
+    const double EnergyJ = Power * Dt;
+    State.AccumulatedSlipEnergyJ += EnergyJ;
+    State.AgeSeconds += Dt;
+    const double EnergyMJ = EnergyJ / 1.e6;
+
+    if (EnergyMJ > 0.)
     {
-        Out.GripN=0.;
-        return Out;
+        State.Wear = FMath::Clamp(State.Wear + EnergyMJ * FMath::Max(0., P.WearRatePerMJ), 0., 1.);
+        if (Tt < P.WindowLowC && Power > P.GrainColdPowerW)
+            State.Grain = FMath::Clamp(State.Grain + EnergyMJ * FMath::Max(0., P.GrainColdRatePerMJ), 0., 1.);
     }
-    const double K=In.SlipRatio;
-    const double A=In.SlipAngle;
-    Out.SlipRatioEff=K;
-    Out.SlipAngleEff=A;
-    double Fx=0.,Fy=0.;
-    const double Qx=K/P.PeakSlipRatio;
-    const double Qy=-A/P.PeakSlipAngle;
-    if (Mode==ECombinedMode::LateralPriority)
+    if (Tt >= P.WindowLowC && Tt <= P.WindowHighC && State.Grain > 0.)
+        State.Grain = FMath::Clamp(State.Grain - FMath::Max(0., P.GrainRecoveryPerS) * Dt, 0., 1.);
+
+    if (Tt >= P.WindowLowC && !State.bWasHot)
     {
-        const double S=SlipCurve(FMath::Abs(Qy),P);
-        Fy=GripN*S*FMath::Sign(Qy);
-        const double Cap=GripN*FMath::Sqrt(FMath::Max(0.,1.-S*S));
-        if (FMath::Abs(K)>1.e-12)
-        {
-            const double G=GripN*SlipCurve(FMath::Abs(Qx),P);
-            Fx=FMath::Sign(K)*FMath::Min(G,Cap);
-        }
+        State.bWasHot = true;
+        State.HeatCycles += 1;
+        State.Wear = FMath::Clamp(State.Wear + FMath::Max(0., P.HeatCycleWear), 0., 1.);
     }
+    else if (Tt < P.HotResetC)
+    {
+        State.bWasHot = false;
+    }
+
+    const double ColdP = State.ColdPressureKPa > 0. ? State.ColdPressureKPa : P.ColdPressureKPa;
+    const double HotP = ColdP * (Tt + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
+    State.PressureKPa = FMath::Clamp(FiniteOr(HotP, ColdP), ColdP * .5, ColdP * 2.);
+    State.LastThermalScale = ThermalGripScale(State.TreadC, P);
+    State.LastWearScale = WearGripScale(State, P);
+}
+}
+
+FParams ProductionCompatParams()
+{
+    return FParams{};
+}
+
+double SurfaceMu(ESurface Surface, double Wetness, const FParams& P)
+{
+    const int32 I = SurfaceIndex(Surface);
+    const double Base = P.SurfaceMu[I] > 0. ? P.SurfaceMu[I] : 1.;
+    const double W = FMath::Clamp(FiniteOr(Wetness, 0.), 0., 1.);
+    if (W <= 0.) return Base;
+    if (Surface == ESurface::DryAsphalt)
+    {
+        const double Wet = P.SurfaceMu[SurfaceIndex(ESurface::WetAsphalt)];
+        return FMath::Lerp(Base, Wet, W);
+    }
+    if (Surface == ESurface::Kerb)
+        return Base * FMath::Lerp(1., .94, W);
+    if (Surface == ESurface::Grass)
+        return Base * FMath::Lerp(1., .82, W);
+    if (Surface == ESurface::Gravel)
+        return Base * FMath::Lerp(1., .86, W);
+    return Base;
+}
+
+double SurfaceRollingResistance(ESurface Surface, double Wetness, const FParams& P)
+{
+    const int32 I = SurfaceIndex(Surface);
+    const double Base = FMath::Max(0., P.SurfaceRolling[I]);
+    const double W = FMath::Clamp(FiniteOr(Wetness, 0.), 0., 1.);
+    if (W <= 0.) return Base;
+    if (Surface == ESurface::DryAsphalt) return Base * FMath::Lerp(1., 1.18, W);
+    if (Surface == ESurface::Kerb) return Base * FMath::Lerp(1., 1.08, W);
+    if (Surface == ESurface::Grass) return Base * FMath::Lerp(1., 1.12, W);
+    if (Surface == ESurface::Gravel) return Base * FMath::Lerp(1., 1.10, W);
+    return Base;
+}
+
+double LoadSensitivity(double LoadN, const FParams& P)
+{
+    if (!(LoadN > 0.) || !FMath::IsFinite(LoadN)) return 0.;
+    return FMath::Clamp(1. - P.LoadSlope * (LoadN / FMath::Max(P.LoadRefN, 1.) - 1.),
+        P.LoadClampMin, P.LoadClampMax);
+}
+
+double GripAtLoadMu(double LoadN, double MuSurface, const FParams& P)
+{
+    if (!(LoadN > 0.) || !FMath::IsFinite(LoadN) || !FMath::IsFinite(MuSurface)) return 0.;
+    return FMath::Max(0., LoadN) * FMath::Max(0., MuSurface) * LoadSensitivity(LoadN, P);
+}
+
+double GripAtLoad(double LoadN, ESurface Surface, double Wetness, const FParams& P)
+{
+    return GripAtLoadMu(LoadN, SurfaceMu(Surface, Wetness, P), P);
+}
+
+double SlipShape(double R, const FParams& P)
+{
+    if (!(R > 0.)) return 0.;
+    if (R <= 1.)
+    {
+        const double T = 1. - R;
+        return 1. - T * T * T;
+    }
+    const double Width = FMath::Max(P.SlideWidth, 1.e-5);
+    const double Z = (R - 1.) / Width;
+    return P.SlideGrip + (1. - P.SlideGrip) / (1. + Z * Z);
+}
+
+double LongitudinalLimit(double Qy, const FParams& P)
+{
+    const double S = SlipShape(FMath::Abs(Qy), P);
+    return FMath::Sqrt(FMath::Max(0., 1. - S * S));
+}
+
+double ThermalGripScale(double TempC, const FParams& P)
+{
+    if (!FMath::IsFinite(TempC)) return 1.;
+    const double Low = FMath::Max(P.WindowLowC, P.ColdTempC + 1.);
+    const double High = FMath::Max(P.WindowHighC, Low);
+    if (TempC >= Low && TempC <= High) return 1.;
+    if (TempC < Low)
+    {
+        const double Span = FMath::Max(Low - P.ColdTempC, 1.);
+        const double T = FMath::Clamp((TempC - P.ColdTempC) / Span, 0., 1.);
+        return FMath::Clamp(FMath::Lerp(P.ColdGrip, 1., T), P.ColdGrip, 1.);
+    }
+    const double Span = FMath::Max(P.HotTempC - High, 1.);
+    const double T = FMath::Clamp((TempC - High) / Span, 0., 1.);
+    return FMath::Clamp(FMath::Lerp(1., P.HotGrip, T), P.HotGrip, 1.);
+}
+
+double WearGripScale(const FTireState& State, const FParams& P)
+{
+    const double Wear = FMath::Clamp(FiniteOr(State.Wear, 0.), 0., 1.);
+    const double Grain = FMath::Clamp(FiniteOr(State.Grain, 0.), 0., 1.);
+    const double Cycles = double(FMath::Max(0, State.HeatCycles));
+    const double Factor = 1. - FMath::Max(0., P.WearGripLoss) * Wear
+        - FMath::Max(0., P.GrainGripLoss) * Grain
+        - FMath::Max(0., P.HeatCycleGripLoss) * Cycles;
+    return FMath::Clamp(Factor, FMath::Clamp(P.MinWearGripScale, .05, 1.), 1.);
+}
+
+double PressureGripScale(double PressureKPa, const FParams& P)
+{
+    if (!FMath::IsFinite(PressureKPa) || !(PressureKPa > 0.)) return 1.;
+    const double Ref = FMath::Max(P.PressureOptimalKPa, 1.);
+    const double Dev = (PressureKPa - Ref) / Ref;
+    return FMath::Clamp(1. - FMath::Max(0., P.PressureGripSensitivity) * Dev * Dev, .80, 1.);
+}
+
+void InitState(FTireState& State, const FParams& P, double TreadC)
+{
+    State = FTireState{};
+    State.TreadC = FMath::IsFinite(TreadC) && TreadC >= 0.
+        ? FMath::Clamp(TreadC, P.MinTreadC, P.MaxTreadC)
+        : FMath::Clamp(P.OptimalTempC - 5., P.ColdTempC, P.WindowHighC);
+    State.CarcassC = State.TreadC;
+    State.ColdPressureKPa = P.ColdPressureKPa;
+    State.PressureKPa = State.ColdPressureKPa * (State.TreadC + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
+    State.bInitialized = false;
+    State.bWasHot = State.TreadC >= P.WindowLowC;
+    State.LastThermalScale = ThermalGripScale(State.TreadC, P);
+    State.LastWearScale = 1.;
+}
+
+void ResetState(FTireState& State, const FParams& P)
+{
+    InitState(State, P);
+}
+
+void InitWheelState(FWheelDynamicsState& State, const FParams& P, double SpeedMps, double RadiusM)
+{
+    State = FWheelDynamicsState{};
+    InitState(State.Tire, P);
+    if (RadiusM > 1.e-3 && FMath::IsFinite(SpeedMps))
+        State.Omega = SpeedMps / RadiusM;
     else
+        State.Omega = 0.;
+}
+
+FOutputs Evaluate(const FInputs& In, const FParams& P, ECombinedMode Mode)
+{
+    return EvaluateInternal(In, P, Mode, 1., 1., 1.);
+}
+
+FOutputs EvaluateSteadyWithState(const FTireState& State, const FInputs& In,
+    const FParams& P, ECombinedMode Mode)
+{
+    const double Thermal = ThermalGripScale(State.TreadC, P);
+    const double Wear = WearGripScale(State, P);
+    const double Pressure = PressureGripScale(State.PressureKPa, P);
+    FInputs Eff = In;
+    if (State.bInitialized)
     {
-        const double Rho=FMath::Sqrt(Qx*Qx+Qy*Qy);
-        if (Rho>1.e-12)
+        Eff.SlipRatio = State.RelaxKappa;
+        Eff.SlipAngle = State.RelaxAlpha;
+    }
+    FOutputs O = EvaluateInternal(Eff, P, Mode, Thermal, Wear, Pressure);
+    O.SlipRatioRelaxed = Eff.SlipRatio;
+    O.SlipAngleRelaxed = Eff.SlipAngle;
+    return O;
+}
+
+FOutputs EvaluateStateful(FTireState& State, const FInputs& In, const FParams& P,
+    ECombinedMode Mode, double Dt)
+{
+    if (!FMath::IsFinite(Dt) || !(Dt > 0.))
+    {
+        FOutputs O = EvaluateSteadyWithState(State, In, P, Mode);
+        return O;
+    }
+
+    UpdateRelaxation(State, In, P, Dt);
+
+    const double Thermal = ThermalGripScale(State.TreadC, P);
+    const double Wear = WearGripScale(State, P);
+    const double Pressure = PressureGripScale(State.PressureKPa, P);
+
+    FInputs Eff = In;
+    Eff.LoadN = FiniteOr(In.LoadN, 0.);
+    Eff.ForwardSpeed = FiniteOr(In.ForwardSpeed, 0.);
+    Eff.SlipRatio = State.RelaxKappa;
+    Eff.SlipAngle = State.RelaxAlpha;
+
+    FOutputs O = EvaluateInternal(Eff, P, Mode, Thermal, Wear, Pressure);
+    O.SlipRatioRelaxed = State.RelaxKappa;
+    O.SlipAngleRelaxed = State.RelaxAlpha;
+
+    UpdateThermalWear(State, Eff, O, P, Dt);
+    State.LastThermalScale = Thermal;
+    State.LastWearScale = Wear;
+    return O;
+}
+
+void StepState(FTireState& State, const FInputs& In, const FOutputs& Out,
+    const FParams& P, double Dt)
+{
+    if (!FMath::IsFinite(Dt) || !(Dt > 0.)) return;
+    UpdateRelaxation(State, In, P, Dt);
+    UpdateThermalWear(State, In, Out, P, Dt);
+}
+
+void CombinedForcesRequest(double GripN, double Qy, double FxRequest,
+    double& Qx, double& Fx, double& Fy, double& G, const FParams& P)
+{
+    Qx = Fx = Fy = G = 0.;
+    if (!(GripN > 0.) || !FMath::IsFinite(GripN) || !FMath::IsFinite(Qy) || !FMath::IsFinite(FxRequest))
+    {
+        Qx = 0.;
+        return;
+    }
+    const double Sign = FxRequest >= 0. ? 1. : -1.;
+    const double Target = FMath::Abs(FxRequest);
+    if (FMath::Abs(Qy) < 1.e-9)
+    {
+        const double Y = FMath::Clamp(Target / GripN, 0., 1.);
+        G = Y;
+        Fx = Sign * Y * GripN;
+        Fy = 0.;
+        Qx = Sign * (Y >= 1. ? 1. : 1. - FMath::Pow(1. - Y, 1. / 3.));
+        return;
+    }
+    const double S = SlipShape(FMath::Abs(Qy), P);
+    const double Cap = GripN * FMath::Sqrt(FMath::Max(0., 1. - S * S));
+    const double MagFx = FMath::Min(Target, Cap);
+    Fx = Sign * MagFx;
+    Fy = GripN * S * SignOf(Qy);
+    Qx = Sign * MagFx / FMath::Max(1.e-9, GripN);
+    G = FMath::Sqrt(Fx * Fx + Fy * Fy) / GripN;
+}
+
+FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double RadiusM,
+    const FInputs& In, double DriveTorqueNm, double BrakeTorqueNm,
+    const FParams& P, ECombinedMode Mode, double Dt)
+{
+    FOutputs Zero;
+    if (!FMath::IsFinite(Dt) || !(Dt > 0.) || !FMath::IsFinite(RadiusM) || RadiusM <= 1.e-3)
+        return Zero;
+    const double Radius = FMath::Clamp(RadiusM, .05, 2.);
+    const double Inertia = FMath::Max(FMath::Abs(FiniteOr(InertiaKgM2, 1.2)), 1.e-3);
+    const double Drive = FiniteOr(DriveTorqueNm, 0.);
+    const double Brake = FMath::Max(0., FiniteOr(BrakeTorqueNm, 0.));
+    const double V = FiniteOr(In.ForwardSpeed, 0.);
+    const double Denom = FMath::Max(FMath::Abs(V), FMath::Max(P.SlipSpeedFloorMps, .1));
+
+    double Omega = FiniteOr(State.Omega, 0.);
+    const double StartOmega = Omega;
+    const double MaxSubstep = 1. / 960.;
+    const int32 SubSteps = FMath::Clamp(FMath::CeilToInt32(Dt / MaxSubstep), 1, 128);
+    const double H = Dt / double(SubSteps);
+    FInputs SubIn = In;
+    SubIn.LoadN = FiniteOr(In.LoadN, 0.);
+    SubIn.ForwardSpeed = V;
+
+    for (int32 K = 0; K < SubSteps; ++K)
+    {
+        const double X = FMath::Clamp((Omega * Radius - V) / Denom,
+            -FMath::Max(P.MaxSlipRatio, 1.e-3), FMath::Max(P.MaxSlipRatio, 1.e-3));
+        SubIn.SlipRatio = X;
+        FOutputs Force = EvaluateStateful(State.Tire, SubIn, P, Mode, H);
+        const double Fx = FMath::IsFinite(Force.Fx) ? Force.Fx : 0.;
+        // Brake torque always opposes wheel rotation; at zero speed it holds
+        // the wheel against forward rotation.
+        const double BrakeDir = Omega < -1.e-6 ? -1. : 1.;
+        const double RollingTorque = -SignOf(Omega) * FMath::Abs(Force.RollingResistanceN) * Radius;
+        const double NetTorque = Drive - BrakeDir * Brake - Fx * Radius + RollingTorque;
+        // Backward-Euler damping of the rising tire slope keeps the stiff
+        // wheel/tire pair stable even at 30 Hz outer steps.
+        const double KLong = FMath::Max(0., Force.LongitudinalStiffnessNPerKappa);
+        const double Slope = FMath::Abs(X) <= FMath::Max(P.PeakSlipRatio, 1.e-4) * 1.05 ? KLong / Denom : 0.;
+        const double Damp = FMath::Max(.25, 1. + (H / Inertia) * Radius * Radius * Slope);
+        double Candidate = Omega + (H / Inertia) * NetTorque / Damp;
+        if (!FMath::IsFinite(Candidate)) Candidate = 0.;
+        if (Brake > 0. && (Candidate * BrakeDir < 0. || Omega * Candidate < 0.))
         {
-            const double G=GripN*SlipCurve(Rho,P);
-            Fx=G*(Qx/Rho);
-            Fy=G*(Qy/Rho);
+            Candidate = 0.;
+            State.bLocked = true;
         }
+        else if (FMath::Abs(Candidate) > 1.e-9)
+        {
+            State.bLocked = false;
+        }
+        Omega = Candidate;
     }
-    // Camber thrust is a small load-proportional lateral force in the camber
-    // direction. It is zero for the calibrated flat-running profile.
-    if (FMath::Abs(In.CamberRad)>1.e-12 && Finite(In.CamberRad))
-    {
-        const double CamberForce=In.LoadN*Mu*P.CamberStiffnessPerRad*In.CamberRad;
-        Fy+=CamberForce;
-    }
-    // Preserve the friction circle after adding camber thrust.
-    const double Magnitude=FMath::Sqrt(Fx*Fx+Fy*Fy);
-    if (Magnitude>GripN && Magnitude>1.e-12)
-    {
-        Fx*=GripN/Magnitude;
-        Fy*=GripN/Magnitude;
-    }
-    Out.Fx=Fx;
-    Out.Fy=Fy;
-    // Self-aligning torque from lateral force and a slip-dependent pneumatic
-    // trail: rises from zero, peaks at small slip, returns toward zero as the
-    // tire slides. Sign is restoring (opposes the lateral force direction).
-    const double TrailScale=FMath::Exp(-FMath::Square(FMath::Abs(A)/(P.AlignDecayFactor*P.PeakSlipAngle)));
-    Out.AlignTorqueNm=-Fy*P.PneumaticTrailM*TrailScale;
-    const double FinalMag=FMath::Sqrt(Fx*Fx+Fy*Fy);
-    Out.Utilization=GripN>1.e-9 ? FinalMag/GripN : 0.;
-    Out.CombinedG=Out.Utilization;
-    Out.Qx=Qx;
-    Out.Qy=Qy;
+
+    State.Omega = Omega;
+    State.WheelAngleRad += Omega * Dt;
+
+    const double KFinal = FMath::Clamp((Omega * Radius - V) / Denom,
+        -FMath::Max(P.MaxSlipRatio, 1.e-3), FMath::Max(P.MaxSlipRatio, 1.e-3));
+    FInputs FinalIn = In;
+    FinalIn.SlipRatio = KFinal;
+    FOutputs Out = EvaluateSteadyWithState(State.Tire, FinalIn, P, Mode);
+    Out.SlipRatioMeasured = KFinal;
+    Out.WheelOmegaRad = Omega;
+    Out.WheelAngularAccel = (Omega - StartOmega) / Dt;
+    Out.BrakeTorqueNm = Brake;
+    Out.bWheelLocked = State.bLocked;
     return Out;
-}
-
-void StepThermal(FTireState& State,const FInputs& In,const FOutputs& Out,const FParams& P,double Dt)
-{
-    if (!Finite(Dt) || !(Dt>0.)) return;
-    const double V=FMath::Abs(Safe(In.ForwardSpeed));
-    const double Kappa=Safe(Out.SlipRatioEff);
-    const double Alpha=Safe(Out.SlipAngleEff);
-    // Slip velocity power: longitudinal Fx * kappa * v, lateral Fy * tan(a) * v.
-    const double SlipPower=FMath::Abs(Out.Fx*Kappa*V)+
-        FMath::Abs(Out.Fy*FMath::Tan(FMath::Clamp(Alpha,-1.4,1.4))*V);
-    const double Hysteresis=FMath::Max(0.,In.LoadN)*P.HysteresisHeatPerNSpeed*V;
-    const double HeatW=P.HeatFraction*SlipPower+Hysteresis;
-    const double CoolCoeff=P.CoolBaseWPerK+P.CoolSpeedWPerKPerMps*V;
-    const double Exchange=P.TreadCarcassConductanceWPerK*(State.TreadC-State.CarcassC);
-    const double TreadLoss=CoolCoeff*(State.TreadC-P.AmbientC)+Exchange;
-    const double CarcassLoss=P.CarcassCoolBaseWPerK*(State.CarcassC-P.AmbientC)-Exchange;
-    State.TreadC=FMath::Clamp(State.TreadC+(HeatW-TreadLoss)/FMath::Max(1.,P.HeatCapacityJPerK)*Dt,
-        P.AmbientC-10.,200.);
-    State.CarcassC=FMath::Clamp(State.CarcassC-CarcassLoss/FMath::Max(1.,P.CarcassCapacityJPerK)*Dt,
-        P.AmbientC-10.,200.);
-    // Wear accumulates with frictional slip energy only.
-    const double EnergyJ=SlipPower*Dt;
-    State.Wear=FMath::Clamp(State.Wear+EnergyJ*1.e-6*P.WearRatePerMJ,0.,1.);
-    // Graining forms on a cold, heavily slipped tread and recovers when warm
-    // or running cleanly.
-    const double SlipDemand=FMath::Abs(Kappa)/FMath::Max(1.e-6,P.PeakSlipRatio)+
-        FMath::Abs(Alpha)/FMath::Max(1.e-6,P.PeakSlipAngle);
-    if (State.TreadC<P.GrainStartTempC && SlipDemand>.8)
-    {
-        const double ColdRate=P.GrainColdRatePerS*(1.-Clamp01(SlipDemand/4.));
-        State.Grain=FMath::Clamp(State.Grain+EnergyJ*1.e-6*P.GrainRatePerMJ+SlipDemand*ColdRate*Dt,0.,1.);
-    }
-    else
-    {
-        State.Grain=FMath::Clamp(State.Grain-P.GrainRecoveryPerS*Dt,0.,1.);
-    }
-    if (!State.bHot && State.TreadC>=P.HeatCycleHighC)
-    {
-        State.bHot=true;
-        ++State.HeatCycles;
-    }
-    else if (State.bHot && State.TreadC<=P.HeatCycleLowC)
-    {
-        State.bHot=false;
-    }
-}
-
-FOutputs StepWheel(FWheelDynamicsState& Wheel,double InertiaKgM2,double RadiusM,
-    const FInputs& In,double DriveTorqueNm,double BrakeTorqueNm,const FParams& P,
-    ECombinedMode Mode,double Dt)
-{
-    FOutputs Out;
-    if (!Finite(Dt) || !(Dt>0.) || !(InertiaKgM2>0.) || !(RadiusM>0.) ||
-        !Finite(DriveTorqueNm) || !Finite(BrakeTorqueNm))
-        return Out;
-    if (!Wheel.bInitialized)
-    {
-        Wheel.Omega=FMath::Max(0.,Safe(In.ForwardSpeed)/RadiusM);
-        Wheel.Tire.Reset(P);
-        Wheel.Tire.bInitialized=true;
-        Wheel.bInitialized=true;
-    }
-    // Bound the wheel-torque integration step for stability with a light wheel.
-    const int32 Substeps=FMath::Clamp(FMath::CeilToInt32(Dt/0.001),1,32);
-    const double H=Dt/Substeps;
-    FInputs Local=In;
-    FOutputs Last;
-    for (int32 J=0; J<Substeps; ++J)
-    {
-        double Kappa=(Wheel.Omega*RadiusM-Safe(In.ForwardSpeed))/FMath::Max(1.,FMath::Abs(Safe(In.ForwardSpeed)));
-        Kappa=FMath::Clamp(Kappa,-2.,2.);
-        Local.SlipRatio=Kappa;
-        Relax(Wheel.Tire,Local,P,H);
-        Local.SlipRatio=Wheel.Tire.RelaxKappa;
-        Local.SlipAngle=Wheel.Tire.RelaxAlpha;
-        Last=Evaluate(Local,P,&Wheel.Tire,Mode);
-        Last.SlipRatioEff=Local.SlipRatio;
-        Last.SlipAngleEff=Local.SlipAngle;
-        const double NetTorque=DriveTorqueNm-Last.Fx*RadiusM;
-        const double Brake=FMath::Abs(BrakeTorqueNm);
-        if (Wheel.Omega<=1.e-6)
-        {
-            // Static regime at standstill: brake torque must be overcome
-            // before the wheel can start rotating. Tire force pushing the
-            // wheel forward is included in NetTorque.
-            if (NetTorque>Brake)
-            {
-                Wheel.Omega=(NetTorque-Brake)/FMath::Max(1.e-6,InertiaKgM2)*H;
-                Wheel.bLocked=false;
-            }
-            else
-            {
-                Wheel.Omega=0.;
-                Wheel.bLocked=Brake>1.||NetTorque<0.;
-            }
-        }
-        else
-        {
-            Wheel.Omega+=(NetTorque-Brake)/FMath::Max(1.e-6,InertiaKgM2)*H;
-            if (Wheel.Omega<=0.)
-            {
-                Wheel.Omega=0.;
-                Wheel.bLocked=true;
-            }
-            else Wheel.bLocked=false;
-        }
-        StepThermal(Wheel.Tire,Local,Last,P,H);
-    }
-    return Last;
 }
 }

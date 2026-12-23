@@ -90,15 +90,40 @@ namespace TourUltra
         TourTire::ECombinedMode Combined=TourTire::ECombinedMode::LateralPriority;
         bool bTransient=true;
         bool bThermal=true;
+        bool bLongitudinalTransient=false;
         TourDrivetrain::FConfig DriveConfig;
         TourDrivetrain::FState DriveState;
         void Reset()
         {
             Params=TourTire::FParams();
+            // Production-calibrated tire thermal profile: flat 75-110 C grip
+            // window with slow heating/cooling preserves the straight-line
+            // envelope. Module defaults remain the more aggressive profile
+            // used by dedicated tire tests/benchmarks.
+            Params.HeatFraction=.05;
+            Params.CarcassHeatFraction=.03;
+            Params.TreadHeatCapacityJPerK=30000.;
+            Params.CarcassHeatCapacityJPerK=60000.;
+            Params.CoolBaseWPerK=2.;
+            Params.CoolSpeedWPerKPerMps=.28;
+            Params.CarcassCoolWPerK=1.;
+            Params.CarcassCoolSpeedWPerKPerMps=.05;
+            Params.TreadCarcassWPerK=25.;
+            Params.MaxTreadC=200.;
+            Params.PressureGripSensitivity=0.;
+            Params.ColdPressureKPa=250.;
+            Params.PressureOptimalKPa=250.;
+            Params.WearRatePerMJ=2.e-5;
+            Params.GrainColdRatePerMJ=4.e-4;
+            Params.GrainColdPowerW=100.;
+            Params.GrainRecoveryPerS=2.e-3;
+            Params.HeatCycleWear=0.;
+            Params.HeatCycleGripLoss=0.;
             Combined=TourTire::ECombinedMode::LateralPriority;
             bTransient=true;
             bThermal=true;
-            for (auto& T : Tire) T.Reset(Params);
+            bLongitudinalTransient=false;
+            for (auto& T : Tire) TourTire::InitState(T,Params);
             DriveState.Reset();
         }
         FVehicleState() { Reset(); }

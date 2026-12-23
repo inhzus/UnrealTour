@@ -233,7 +233,7 @@ bool FTourDrivetrainTest::RunTest(const FString&)
             TourTire::FParams TP;
             TourTire::FWheelDynamicsState Wheels[4];
             double V=0.,Time=0.,To100=-1.,MaxSlip=0.,MaxTemp=85.;
-            const double Dt=1./240.,Mass=2435.,R=.35,Iw=2.5,DrivePerWheel=3000.;
+            const double Dt=1./240.,BodyMass=2435.,R=.35,Iw=2.5,DrivePerWheel=3000.;
             for (int32 K=0; K<240*12 && V<40.; ++K)
             {
                 double Slip=0.;
@@ -244,7 +244,7 @@ bool FTourDrivetrainTest::RunTest(const FString&)
                 for (int32 I=0; I<4; ++I)
                 {
                     TourTire::FInputs In;
-                    In.LoadN=Mass*9.81/4.;
+                    In.LoadN=BodyMass*9.81/4.;
                     In.ForwardSpeed=V;
                     In.SlipAngle=0.;
                     In.GripScale=GripScale;
@@ -254,7 +254,7 @@ bool FTourDrivetrainTest::RunTest(const FString&)
                     FxSum+=WO.Fx;
                     MaxTemp=FMath::Max(MaxTemp,Wheels[I].Tire.TreadC);
                 }
-                V+=FxSum/Mass*Dt;
+                V+=FxSum/BodyMass*Dt;
                 Time+=Dt;
                 MaxSlip=FMath::Max(MaxSlip,Slip);
                 if (To100<0.&&V>=100./3.6)

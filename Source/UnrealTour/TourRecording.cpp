@@ -1,5 +1,6 @@
 #include "TourMode.h"
 #include "Vehicle/Physics/TourPhysicsCore.h"
+#include "Vehicle/Physics/TourSuspensionGeometry.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -64,6 +65,13 @@ void ATourDriver::StartRecording()
             TEXT("align_torque_Nm")})
             Header+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     Header+=TEXT(",gear,shift_cut,launch_scale,diff_mode\n");
+    {
+        const int32 NewlinePos=Header.Find(TEXT("\n"));
+        FString Extra;
+        for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+            Extra+=FString::Printf(TEXT(",%s_camber_deg,%s_toe_deg"),Name,Name);
+        if (NewlinePos!=INDEX_NONE) Header=Header.Left(NewlinePos)+Extra+Header.Mid(NewlinePos);
+    }
     FTCHARToUTF8 HeaderBytes(*Header);
     Telemetry->Serialize((void*)HeaderBytes.Get(),HeaderBytes.Length());
 }
@@ -113,6 +121,13 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
             FMath::RadiansToDegrees(T.RelaxAlphaRad),T.RelaxKappa,T.AlignTorqueNm);
     }
     Row+=FString::Printf(TEXT(",%d,%.4f,%.4f,%d"),Powertrain.Gear,Powertrain.ShiftCut,Powertrain.LaunchScale,Powertrain.DiffMode);
+    static const TourSuspension::FVehicleGeometry Geometry=TourSuspension::FVehicleGeometry::MakeSU7();
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto K=Geometry.Kinematics(I,Patches[I].TravelM);
+        Row+=FString::Printf(TEXT(",%.4f,%.4f"),FMath::RadiansToDegrees(K.CamberRad),
+            FMath::RadiansToDegrees(K.ToeRad));
+    }
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

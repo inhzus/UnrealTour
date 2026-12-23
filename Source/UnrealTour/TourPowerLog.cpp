@@ -1,5 +1,6 @@
 #include "TourMode.h"
 #include "Vehicle/Physics/TourPhysicsCore.h"
+#include "Vehicle/Physics/TourSuspensionGeometry.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -45,6 +46,8 @@ void ATourDriver::BeginPowerLog()
             TEXT("align_torque_Nm")})
             Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     Columns+=TEXT(",gear,shift_cut,launch_scale,diff_mode");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        Columns+=FString::Printf(TEXT(",%s_camber_deg,%s_toe_deg"),Name,Name);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -96,6 +99,13 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             FMath::RadiansToDegrees(TireW.RelaxAlphaRad),TireW.RelaxKappa,TireW.AlignTorqueNm);
     }
     Row+=FString::Printf(TEXT(",%d,%.4f,%.4f,%d"),A.Gear,A.ShiftCut,A.LaunchScale,A.DiffMode);
+    static const TourSuspension::FVehicleGeometry Geometry=TourSuspension::FVehicleGeometry::MakeSU7();
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto K=Geometry.Kinematics(I,Patches[I].TravelM);
+        Row+=FString::Printf(TEXT(",%.4f,%.4f"),FMath::RadiansToDegrees(K.CamberRad),
+            FMath::RadiansToDegrees(K.ToeRad));
+    }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

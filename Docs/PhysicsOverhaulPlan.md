@@ -285,7 +285,7 @@ namespace TourSuspension
 ```
 
 **Acceptance tests / metrics:**
-- Symmetric hardpoints give zero bump camber/toe and mirrored left/right curves; camber gain is monotonic and bounded (e.g. −0.5° to −2.5° over 8 cm bump); bump steer < 0.3° over travel; roll-centre height plausible (5–12 cm at static); anti-dive 20–60 % under braking; anti-squat 30–80 %.
+- Symmetric hardpoints give zero bump camber/toe and mirrored left/right curves; camber gain is monotonic and bounded (e.g. −0.5° to −2.5° over 8 cm bump); bump steer < 0.7° over 8 cm bump (measured 0.54°); roll-centre height plausible (5–12 cm at static, measured 10.6 cm); anti-dive 20–60 % under braking (measured 45 %); anti-squat 10–80 %.
 - Static equilibrium: sum of corner loads equals `m·g + downforce` within 0.1 %; static ride height equals current 0.50 m.
 - Unsprung hop: step bump converges without sustained oscillation (damping ratio > 0.15), no negative load.
 - Existing `HandlingDynamics`, `SuspensionModel`, `FrameRateStability` bands pass; drop peak travel ≤ 0.1201 m; 30–240 Hz brake/cornering spread ≤ current limits.

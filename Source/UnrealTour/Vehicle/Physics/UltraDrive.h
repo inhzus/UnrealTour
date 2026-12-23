@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourTire.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -48,6 +49,11 @@ namespace TourUltra
         double MeanGripN=-1.; // Time-weighted capacity across supported and unsupported samples.
         // Suspension telemetry at this contact (N and m).
         double TravelM=0., VcompMps=0., SpringN=0., DamperN=0., ArbN=0., BumpStopN=0.;
+        // Stage 2 surface/camber overrides. SurfaceKind<0 derives Dry/ Grass
+        // from Asphalt so existing call sites keep the calibrated behaviour.
+        int32 SurfaceKind=-1;
+        double Wetness=0.;
+        double CamberRad=0.;
     };
 
     struct FWheel
@@ -58,6 +64,9 @@ namespace TourUltra
         // lateral slip demand and total friction utilization.
         double Qx=0., Qy=0., CombinedG=0.;
         double Fx=0.;
+        // Stage 2 tire state telemetry.
+        double TempC=85., CarcassC=85., Wear=0., Grain=0.;
+        double MuScale=1., RelaxAlphaRad=0., RelaxKappa=0., SlipAngleEffRad=0., AlignTorqueNm=0.;
         double LongitudinalN() const { return Fx; }
     };
 
@@ -67,6 +76,25 @@ namespace TourUltra
         double Rpm[3]={}, TorqueNm[3]={}; // front differential, RL, RR
         double DriveN=0., BrakeN=0., RegenN=0., RollingN=0., DragN=0., DownN=0.;
         double DCWatts=0., LimitW=0., DriveW=0., RegenW=0.;
+    };
+
+    // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
+    struct FVehicleState
+    {
+        TourTire::FTireState Tire[4];
+        TourTire::FParams Params;
+        TourTire::ECombinedMode Combined=TourTire::ECombinedMode::LateralPriority;
+        bool bTransient=true;
+        bool bThermal=true;
+        void Reset()
+        {
+            Params=TourTire::FParams();
+            Combined=TourTire::ECombinedMode::LateralPriority;
+            bTransient=true;
+            bThermal=true;
+            for (auto& T : Tire) T.Reset(Params);
+        }
+        FVehicleState() { Reset(); }
     };
 
     double Grip(double LoadN,bool Asphalt);
@@ -87,4 +115,6 @@ namespace TourUltra
     double FullDriveN(double SpeedMps,double AvailableDCWatts);
     FOutput Step(const FContact (&Contacts)[4],double SpeedMps,double Pedal,double Brake,
                  FBattery& Pack,double Dt);
+    FOutput Step(const FContact (&Contacts)[4],double SpeedMps,double Pedal,double Brake,
+                 FBattery& Pack,FVehicleState* Vehicle,double Dt);
 }

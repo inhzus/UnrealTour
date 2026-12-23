@@ -286,6 +286,7 @@ void ATourDriver::ReturnToGrid()
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Battery={};
+    TireState.Reset();
     Powertrain={};
     Steer=0;
     ThrottleInput=BrakeInput=SteeringInput=0;
@@ -754,7 +755,7 @@ void ATourDriver::Tick(float Dt)
             }
         }
         if (bUltra)
-            Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,Dt);
+            Powertrain=TourUltra::Step(Patches,Velocity.Size2D(),Pedal,Brake,Battery,&TireState,Dt);
         if (ContactSim)
         {
             ContactSim->Contacts=Contacts;

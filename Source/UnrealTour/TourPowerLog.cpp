@@ -39,6 +39,11 @@ void ATourDriver::BeginPowerLog()
             TEXT("arb_N"),TEXT("bump_N"),TEXT("qx"),TEXT("qy"),TEXT("combined_g")})
             Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     Columns+=TEXT(",solver_substeps,state_hash");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("tire_temp_C"),TEXT("tire_carcass_C"),TEXT("tire_wear_pct"),
+            TEXT("tire_grain_pct"),TEXT("mu_scale"),TEXT("relax_alpha_deg"),TEXT("relax_kappa"),
+            TEXT("align_torque_Nm")})
+            Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -82,6 +87,13 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
     }
     const uint64 StateHash=TourPhysics::HashBody(Time-Dt,P*.01,V,GetActorQuat(),Steer);
     Row+=FString::Printf(TEXT(",%d,%llu"),SolverSubsteps,(unsigned long long)StateHash);
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& TireW=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.4f,%.4f,%.5f,%.4f,%.5f,%.4f"),
+            TireW.TempC,TireW.CarcassC,TireW.Wear*100.,TireW.Grain*100.,TireW.MuScale,
+            FMath::RadiansToDegrees(TireW.RelaxAlphaRad),TireW.RelaxKappa,TireW.AlignTorqueNm);
+    }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

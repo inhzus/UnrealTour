@@ -57,6 +57,7 @@ public:
     double GripScale=1.;
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;
+    TourUltra::FVehicleState TireState;
 private:
     friend struct FTourContactSim;
     TSharedPtr<struct FTourContactSim> ContactSim;

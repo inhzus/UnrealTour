@@ -74,6 +74,7 @@ struct FInput : Chaos::FSimCallbackInput
     int32 Edge=0;
     FControls Controls;
     TourUltra::FBattery Battery;
+    TourUltra::FVehicleState Vehicle;
     double Gravity=0.;
     void Reset() { Proxy=nullptr; Tiles.Reset(); }
 };
@@ -81,6 +82,7 @@ struct FFeedback : Chaos::FSimCallbackOutput
 {
     FResult Result;
     TourUltra::FBattery Battery;
+    TourUltra::FVehicleState Vehicle;
     FPoint Samples[MaxSubsteps][4];
     double Loads[4]={};
     double Seconds=0.;
@@ -97,6 +99,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
 {
     uint64 Serial=0;
     TourUltra::FBattery Battery;
+    TourUltra::FVehicleState Vehicle;
     virtual FName GetFNameForStatId() const override { return TEXT("TourContact"); }
     virtual void OnPreSimulate_Internal() override
     {
@@ -106,7 +109,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         if (!Cmd || !Cmd->Proxy || Dt<=0.) return;
         auto* Body=Cmd->Proxy->GetPhysicsThreadAPI();
         if (!Body) return;
-        if (Serial!=Cmd->Serial) { Serial=Cmd->Serial; Battery=Cmd->Battery; }
+        if (Serial!=Cmd->Serial) { Serial=Cmd->Serial; Battery=Cmd->Battery; Vehicle=Cmd->Vehicle; }
 #if WITH_DEV_AUTOMATION_TESTS
         const double Start=FPlatformTime::Seconds();
 #endif
@@ -135,8 +138,9 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
                         Out.Invalid=true;
 #endif
                 }
-            },Out.Result);
+            },Out.Result,&Vehicle);
         Out.Battery=Battery;
+        Out.Vehicle=Vehicle;
         Commit(*Body,Out.Result,Dt);
 #if WITH_DEV_AUTOMATION_TESTS
         Out.Us=(FPlatformTime::Seconds()-Start)*1.e6;
@@ -168,6 +172,7 @@ bool FTourContactSim::Begin(bool Active,int32 Edge,const TourContact::FControls&
     Input->Edge=Edge;
     Input->Controls=Controls;
     Input->Battery=Car.Battery;
+    Input->Vehicle=Car.TireState;
     Input->Gravity=Car.GetWorld()->GetGravityZ()*.01;
     Input->Serial=++Serial;
     return true;
@@ -191,6 +196,7 @@ void FTourContactSim::Finish(double Dt)
         Time+=Frame->Seconds;
         Car.Powertrain=Frame->Result.Power;
         Car.Battery=Frame->Battery;
+        Car.TireState=Frame->Vehicle;
         Car.SolverSubsteps=Steps;
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck)

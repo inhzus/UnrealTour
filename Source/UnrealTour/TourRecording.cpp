@@ -57,7 +57,13 @@ void ATourDriver::StartRecording()
         for (const TCHAR* Field : {TEXT("load_N"),TEXT("travel_m"),TEXT("spring_N"),TEXT("damper_N"),
             TEXT("arb_N"),TEXT("bump_N"),TEXT("fx_N"),TEXT("fy_N"),TEXT("grip_N")})
             Header+=FString::Printf(TEXT(",%s_%s"),Name,Field);
-    Header+=TEXT(",solver_substeps,state_hash\n");
+    Header+=TEXT(",solver_substeps,state_hash");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("tire_temp_C"),TEXT("tire_carcass_C"),TEXT("tire_wear_pct"),
+            TEXT("tire_grain_pct"),TEXT("mu_scale"),TEXT("relax_alpha_deg"),TEXT("relax_kappa"),
+            TEXT("align_torque_Nm")})
+            Header+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Header+=TEXT("\n");
     FTCHARToUTF8 HeaderBytes(*Header);
     Telemetry->Serialize((void*)HeaderBytes.Get(),HeaderBytes.Length());
 }
@@ -99,6 +105,13 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
     }
     const uint64 StateHash=TourPhysics::HashBody(Time-Dt,P*.01,Velocity,GetActorQuat(),Steer);
     Row+=FString::Printf(TEXT(",%d,%llu"),SolverSubsteps,(unsigned long long)StateHash);
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& T=Powertrain.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.4f,%.4f,%.5f,%.4f,%.5f,%.4f"),
+            T.TempC,T.CarcassC,T.Wear*100.,T.Grain*100.,T.MuScale,
+            FMath::RadiansToDegrees(T.RelaxAlphaRad),T.RelaxKappa,T.AlignTorqueNm);
+    }
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

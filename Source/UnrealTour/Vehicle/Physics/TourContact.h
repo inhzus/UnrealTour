@@ -60,7 +60,7 @@ struct FResult
 // load and drag, and excludes gravity (already owned by Chaos).
 template<typename Surface, typename Observe>
 void Solve(FBody State,const FControls& Input,TourUltra::FBattery& Battery,double Dt,int32 N,
-    Surface&& Height,Observe&& Record,FResult& Result)
+    Surface&& Height,Observe&& Record,FResult& Result,TourUltra::FVehicleState* Vehicle=nullptr)
 {
     const double H=Dt/N;
     const double Sin=FMath::Sin(FMath::DegreesToRadians(Input.Steer));
@@ -111,7 +111,7 @@ void Solve(FBody State,const FControls& Input,TourUltra::FBattery& Battery,doubl
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
         }
         auto& Power=Result.Power;
-        Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,H);
+        Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,Vehicle,H);
         const FVector Aero=-State.R.GetUpVector()*Power.DownN;
         FVector Force=Aero-State.V.GetSafeNormal2D()*Power.DragN;
         FVector Torque=(Forward*(.01*(.4*SU7Layout.Base()-SU7Layout.Rear)))^Aero;

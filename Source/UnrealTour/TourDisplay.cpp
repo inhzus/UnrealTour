@@ -333,6 +333,14 @@ void ATourDisplay::DrawHUD()
     };
     Pedal(Mid-174,Car->BrakeInput,HudRed,TEXT("BRK"));
     Pedal(Mid+174,Car->ThrottleInput,Ice,TEXT("THR"));
+    if (Car->bUltra)
+    {
+        const FLinearColor BrakeInk=Data.bBrakeWarning ? HudRed : (Data.bBrakeAbs ? Amber : Mist);
+        Label(FString::Printf(TEXT("BRK %.0f/%.0f BAR   DISC %.0f C   PAD %.0f C   FLUID %.0f C   FADE %.0f%%%s%s"),
+            Data.BrakePressureFrontBar,Data.BrakePressureRearBar,Data.BrakeDiscFrontC,Data.BrakePadFrontC,
+            Data.BrakeFluidC,Data.BrakeFadeMin*100.,Data.bBrakeAbs?TEXT("   ABS"):TEXT(""),
+            Data.bBrakeAssist?TEXT("   ASSIST"):TEXT("")),Mid,Y-88,11,BrakeInk);
+    }
 
     // FL / FR / RL / RR. Fill shows vertical load, hue tracks scrub.
     const float Tires=Mid-272;

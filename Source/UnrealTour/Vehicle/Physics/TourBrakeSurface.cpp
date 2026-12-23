@@ -1,0 +1,236 @@
+#include "TourBrakeSurface.h"
+
+namespace TourBrakeSurface
+{
+namespace
+{
+inline double FiniteOr(double V, double Fallback)
+{
+    return FMath::IsFinite(V) ? V : Fallback;
+}
+
+double Smooth01(double X)
+{
+    const double C = FMath::Clamp(X, 0., 1.);
+    return C * C * (3. - 2. * C);
+}
+
+const FSurfaceBrakeSpec& SpecAt(int32 Index)
+{
+    static const FSurfaceBrakeSpec Table[SurfaceCount] = {
+        // DryAsphalt
+        {1.00, .013, .85, 80., 0.0, .60, 0.0, 1.00, 0.00, 0.00, 0.00},
+        // WetAsphalt
+        {.92 / 1.22, .016, .85, 65., 0.0, .60, 0.0, 1.00, 0.00, 0.00, 0.00},
+        // StandingWater
+        {.58, .020, .72, 55., 0.0, .60, 0.0, 1.04, 0.00, 0.00, 0.00},
+        // Kerb
+        {1.08 / 1.22, .015, .92, 80., 380.0, .60, 0.0, .95, 0.00, 0.00, 0.00},
+        // Painted
+        {.84, .013, .84, 75., 0.0, .60, 0.0, 1.00, 0.00, 0.00, 0.00},
+        // Gravel
+        {.60 / 1.22, .060, .70, 80., 0.0, .55, .55, .55, .08, .10, .015},
+        // Grass
+        {.50 / 1.22, .045, .70, 80., 0.0, .55, .50, .60, .10, .08, .010},
+        // Debris
+        {.72, .020, .72, 70., 0.0, .60, 0.02, .65, .06, .00, .020}
+    };
+    return Table[FMath::Clamp(Index, 0, SurfaceCount - 1)];
+}
+}
+
+const FSurfaceBrakeSpec& Lookup(EBrakeSurface Surface)
+{
+    return SpecAt(int32(Surface));
+}
+
+const TCHAR* SurfaceName(EBrakeSurface Surface)
+{
+    switch (Surface)
+    {
+    case EBrakeSurface::DryAsphalt: return TEXT("dry");
+    case EBrakeSurface::WetAsphalt: return TEXT("wet");
+    case EBrakeSurface::StandingWater: return TEXT("standing_water");
+    case EBrakeSurface::Kerb: return TEXT("kerb");
+    case EBrakeSurface::Painted: return TEXT("painted");
+    case EBrakeSurface::Gravel: return TEXT("gravel");
+    case EBrakeSurface::Grass: return TEXT("grass");
+    case EBrakeSurface::Debris: return TEXT("debris");
+    default: return TEXT("unknown");
+    }
+}
+
+double SurfaceMuFor(EBrakeSurface Surface, double Wetness, double SpeedMps, bool& bOutHydroplane)
+{
+    bOutHydroplane = false;
+    const FSurfaceBrakeSpec& Spec = Lookup(Surface);
+    const double W = FMath::Clamp(FiniteOr(Wetness, 0.), 0., 1.);
+    const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
+    double Mu = Spec.MuScale;
+    if (Surface == EBrakeSurface::DryAsphalt)
+        Mu *= FMath::Lerp(1., Lookup(EBrakeSurface::WetAsphalt).MuScale, W * Spec.WetnessDerate);
+    else if (Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::StandingWater)
+        Mu *= 1. - .15 * W;
+    else if (Surface == EBrakeSurface::Kerb || Surface == EBrakeSurface::Painted)
+        Mu *= FMath::Lerp(1., Spec.WetnessDerate, W);
+    else
+        Mu *= FMath::Lerp(1., Spec.WetnessDerate, W);
+    if ((Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::StandingWater) && W > .25)
+    {
+        const double Onset = FMath::Max(10., Spec.HydroplaneSpeedMps) * (Surface == EBrakeSurface::StandingWater ? .65 : .95);
+        if (V > Onset)
+        {
+            const double F = Smooth01((V - Onset) / FMath::Max(8., Onset * .5));
+            const double Loss = (Surface == EBrakeSurface::StandingWater ? .55 : .30) * W * F;
+            Mu *= 1. - Loss;
+            bOutHydroplane = Loss > .06;
+        }
+    }
+    return FMath::Clamp(Mu, .05, 1.5);
+}
+
+double GradientAccelMps2(double GradientDeg, double CrossSlopeDeg)
+{
+    const double G = FMath::DegreesToRadians(FMath::Clamp(FiniteOr(GradientDeg, 0.), -45., 45.));
+    const double C = FMath::DegreesToRadians(FMath::Clamp(FiniteOr(CrossSlopeDeg, 0.), -45., 45.));
+    // Positive gradient (uphill) increases normal load and adds deceleration;
+    // downhill is negative. Cross slope gives a lateral acceleration.
+    return 9.81 * FMath::Sin(G) + 9.81 * FMath::Sin(C) * 0.;
+}
+
+void ResetState(FState& State)
+{
+    State = FState{};
+    State.bInitialized = true;
+}
+
+FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const double LoadN[4])
+{
+    FEnvironmentOutput Out;
+    const double V = FMath::Abs(FiniteOr(SpeedMps, 0.));
+    const double Wet = FMath::Clamp(FiniteOr(Env.Wetness, 0.), 0., 1.);
+    const double Debris = FMath::Clamp(FiniteOr(Env.Debris, 0.), 0., 1.);
+    const double Grad = FMath::DegreesToRadians(FMath::Clamp(FiniteOr(Env.GradientDeg, 0.), -45., 45.));
+    const double Cross = FMath::DegreesToRadians(FMath::Clamp(FiniteOr(Env.CrossSlopeDeg, 0.), -45., 45.));
+    Out.NormalLoadScale = FMath::Clamp(FMath::Cos(Grad) * FMath::Cos(Cross), .3, 1.2);
+    Out.GradeAccelMps2 = 9.81 * FMath::Sin(Grad);
+    Out.LateralGradeAccelMps2 = 9.81 * FMath::Sin(Cross);
+    Out.WaterFilm = Wet;
+    Out.DebrisCoolingScale = FMath::Clamp(1. - .50 * Debris, .35, 1.);
+    Out.DebrisGripScale = FMath::Clamp(1. - .14 * Debris, .7, 1.);
+    Out.bDebrisWarning = Debris > .25;
+    bool bAnyHydro = false;
+    bool bAnyFlat = false;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const EBrakeSurface Surface = static_cast<EBrakeSurface>(FMath::Clamp(Env.Surface[I], 0, SurfaceCount - 1));
+        const FSurfaceBrakeSpec& Spec = Lookup(Surface);
+        bool bHydro = false;
+        const double SurfMu = SurfaceMuFor(Surface, Wet, V, bHydro);
+        bAnyHydro = bAnyHydro || bHydro;
+        Out.SurfaceMu[I] = SurfMu;
+        Out.Rolling[I] = Spec.Rolling * (1. + .15 * Wet);
+        const double Flat = FMath::Clamp(FiniteOr(Env.Flatspot[I], 0.), 0., 1.);
+        Out.FlatspotGripScale[I] = FMath::Clamp(1. - .30 * Flat, .60, 1.);
+        bAnyFlat = bAnyFlat || Flat > .3;
+        // Per-wheel mu: surface * wetness * debris * flatspot * cross-slope load.
+        const double Load = LoadN ? FMath::Max(0., FiniteOr(LoadN[I], 0.)) : 0.;
+        const double CrossScale = FMath::Clamp(1. + (I % 2 == 0 ? -1. : 1.) * FMath::Sin(Cross) * .12, .7, 1.3);
+        Out.MuScale[I] = FMath::Clamp(SurfMu * Out.DebrisGripScale * Out.FlatspotGripScale[I] * CrossScale, .05, 1.6);
+        Out.bKerb[I] = Surface == EBrakeSurface::Kerb || FMath::Clamp(FiniteOr(Env.Kerb[I], 0.), 0., 1.) > .25;
+        if (Out.bKerb[I] && Load > 0.)
+        {
+            const double KerbWeight = FMath::Clamp(FMath::Max(FiniteOr(Env.Kerb[I], 0.), Surface == EBrakeSurface::Kerb ? 1. : 0.), 0., 1.);
+            // Bounded vertical buzz scaled by load and speed.
+            const double Amp = 380. * KerbWeight * FMath::Clamp(V / 60., 0., 1.6);
+            Out.KerbRumbleForceN[I] = Amp * FMath::Sin(UE_DOUBLE_PI * 2. * (.6 * V) * 0.013) * .25;
+        }
+    }
+    Out.bHydroplaning = bAnyHydro;
+    Out.bFlatspotWarning = bAnyFlat;
+    return Out;
+}
+
+FEnvironmentOutput Step(FState& State, const FStepInput& In)
+{
+    if (!State.bInitialized) ResetState(State);
+    const double Dt = FMath::IsFinite(In.Dt) && In.Dt > 0. ? In.Dt : 0.;
+    const double V = FMath::Max(0., FiniteOr(In.SpeedMps, 0.));
+    // Update debris pickup on loose surfaces and recovery on asphalt.
+    double DebrisGain = 0., DebrisRecovery = 0.;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const EBrakeSurface S = static_cast<EBrakeSurface>(FMath::Clamp(In.Surface[I], 0, SurfaceCount - 1));
+        DebrisGain = FMath::Max(DebrisGain, Lookup(S).DebrisGainPerS * FMath::Clamp(V / 20., 0., 1.5));
+        DebrisRecovery = FMath::Max(DebrisRecovery, Lookup(S).RecoveryPerS);
+    }
+    if (Dt > 0.)
+    {
+        if (DebrisGain > 0.) State.Debris = FMath::Clamp(State.Debris + DebrisGain * Dt, 0., 1.);
+        else State.Debris = FMath::Clamp(State.Debris - FMath::Max(DebrisRecovery, .015) * Dt, 0., 1.);
+
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const EBrakeSurface S = static_cast<EBrakeSurface>(FMath::Clamp(In.Surface[I], 0, SurfaceCount - 1));
+            const FSurfaceBrakeSpec& Spec = Lookup(S);
+            const double Slip = FMath::Abs(FiniteOr(In.SlipRatio[I], 0.));
+            const bool bLocked = Slip > .35 && V > 3.;
+            if (bLocked)
+            {
+                State.LockTime[I] += Dt;
+                State.Flatspot[I] = FMath::Clamp(State.Flatspot[I] +
+                    (Spec.FlatspotRatePerS > 0. ? Spec.FlatspotRatePerS : .08) * Dt * (Slip / .35), 0., 1.);
+            }
+            else
+            {
+                State.LockTime[I] = 0.;
+                State.Flatspot[I] = FMath::Clamp(State.Flatspot[I] - .004 * Dt, 0., 1.);
+            }
+        }
+    }
+    FEnvironment Env;
+    Env.Wetness = In.Wetness;
+    Env.TrackTempC = In.SurfaceTempC;
+    Env.GradientDeg = In.GradientDeg;
+    Env.CrossSlopeDeg = In.CrossSlopeDeg;
+    Env.Debris = State.Debris;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        Env.Surface[I] = In.Surface[I];
+        Env.Kerb[I] = In.Kerb[I];
+        Env.Flatspot[I] = State.Flatspot[I];
+    }
+    FEnvironmentOutput Out = Evaluate(Env, V, In.LoadN);
+    Out.DebrisCoolingScale = FMath::Clamp(1. - .50 * State.Debris, .35, 1.);
+    Out.DebrisGripScale = FMath::Clamp(1. - .14 * State.Debris, .7, 1.);
+    Out.bDebrisWarning = State.Debris > .25;
+    return Out;
+}
+
+double BrakingDistanceOnSurfaceM(double V0Mps, double V1Mps, double Mu, double Wetness,
+    double GradientDeg, double MassKg, double Crr, double DownArea, double CdA)
+{
+    const double Mass = FMath::Max(100., FiniteOr(MassKg, 2435.));
+    double V = FMath::Max(0., FiniteOr(V0Mps, 0.));
+    const double End = FMath::Clamp(FiniteOr(V1Mps, 0.), 0., V);
+    if (!(V > End)) return 0.;
+    const double Dt = 1. / 120.;
+    const double GradeAccel = GradientAccelMps2(GradientDeg, 0.);
+    bool bHydro = false;
+    const double MuEff = FMath::Max(.05, FiniteOr(Mu, 1.)) *
+        SurfaceMuFor(EBrakeSurface::DryAsphalt, Wetness, V, bHydro);
+    double X = 0.;
+    for (int32 K = 0; K < 120 * 40 && V > End; ++K)
+    {
+        const double Q = .5 * 1.225 * V * V;
+        const double Down = Q * FMath::Max(0., DownArea);
+        const double Drag = Q * FMath::Max(0., CdA);
+        const double Tire = MuEff * (Mass * 9.81 + Down);
+        const double Decel = (Tire + Drag + FMath::Max(0., Crr) * (Mass * 9.81 + Down)) / Mass + GradeAccel;
+        const double NewV = FMath::Max(End, V - FMath::Max(.1, Decel) * Dt);
+        X += .5 * (V + NewV) * Dt;
+        V = NewV;
+    }
+    return X;
+}
+}

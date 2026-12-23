@@ -1,0 +1,121 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "TourBrakeGrip.h"
+#include "TourBrakeController.h"
+#include "TourBrakeAero.h"
+#include "TourBrakeDrivetrain.h"
+#include "TourBrakeSurface.h"
+#include "TourBrakePlanner.h"
+
+// Vehicle setups, brake modes, HUD/audio cue hooks and optional auto-brake
+// corner-entry aid for the braking overhaul.
+namespace TourBrakeModes
+{
+    enum class EBrakeMode : uint8
+    {
+        Road = 0,
+        Sport = 1,
+        Race = 2,
+        Wet = 3,
+        Endurance = 4,
+        Custom = 5
+    };
+
+    enum class ESetupPreset : uint8
+    {
+        RoadCarbonCeramic = 0,
+        GT3Sprint = 1,
+        GT3Endurance = 2,
+        Wet = 3
+    };
+
+    struct FSetupProfile
+    {
+        ESetupPreset Preset = ESetupPreset::GT3Sprint;
+        TourBrakeGrip::FCompoundSpec Compound;
+        TourBrakeHardware::FPackageSpec Hardware;
+        TourBrakeThermal::FTuning Thermal;
+        TourBrakeAero::FActiveAeroSpec Aero;
+        TourBrakeDrivetrain::FRegenSpec Regen;
+        TourBrakeController::FControllerConfig Controller;
+        TourBrakeGrip::FLaunchEnvelopeSpec Launch;
+        double InitialTempC = 40.;
+        double Wetness = 0.;
+        int32 Surface = 0; // TourBrakeSurface::EBrakeSurface
+        double GripScale = 1.;
+
+        static FSetupProfile Road();
+        static FSetupProfile GT3Race();
+        static FSetupProfile GT3Endurance();
+        static FSetupProfile Wet();
+        static FSetupProfile ForMode(EBrakeMode Mode, double GripScale = 1.);
+        static const TCHAR* ModeName(EBrakeMode Mode);
+        static EBrakeMode ParseMode(const FString& Name);
+    };
+
+    struct FHudState
+    {
+        double DiscSurfaceFrontC = 40.;
+        double DiscSurfaceRearC = 40.;
+        double DiscBulkFrontC = 40.;
+        double DiscBulkRearC = 40.;
+        double PadFrontC = 40.;
+        double PadRearC = 40.;
+        double FluidC = 40.;
+        double FadeMin = 1.;
+        double PadFadeMin = 1.;
+        double DiscFadeMin = 1.;
+        double FluidFadeMin = 1.;
+        double PressureFrontBar = 0.;
+        double PressureRearBar = 0.;
+        double EffectivePedal = 0.;
+        double AbsDuty = 0.;
+        double AbsCycles = 0.;
+        double EbdFrontShare = .668;
+        double AeroDeploy = 0.;
+        double RegenBlend = 1.;
+        double SpeedMps = 0.;
+        double StopDistanceTo100M = 0.;
+        double StopDistanceToZeroM = 0.;
+        int32 WarningLevel = 0;
+        bool bAbsActive = false;
+        bool bPadFadeWarning = false;
+        bool bFluidWarning = false;
+        bool bDiscGlow = false;
+    };
+
+    struct FAudioCueState
+    {
+        double SquealLevel = 0.;
+        double GrindLevel = 0.;
+        double AbsPulseHz = 0.;
+        double AbsPulseLevel = 0.;
+        double FadeBeep = 0.;
+        double FluidAlert = 0.;
+        bool bActive = false;
+    };
+
+    struct FAutoBrakeState
+    {
+        bool bEnabled = false;
+        bool bActive = false;
+        double OutputPedal = 0.;
+        double TargetDecelMps2 = 0.;
+        double CornerSpeedMps = 0.;
+        double DistanceToCornerM = 0.;
+        double Limit();
+
+        static FAutoBrakeState Enabled(bool bOn) { FAutoBrakeState S; S.bEnabled = bOn; return S; }
+    };
+
+    void UpdateHud(FHudState& Hud, const TourBrakeController::FControllerOutput& Out,
+        const TourBrakePlanner::FBrakeEnvelope& Env, double SpeedMps, double AeroDeploy,
+        double RegenBlend, double Dt);
+    void UpdateAudioCues(FAudioCueState& Cue, const FHudState& Hud,
+        const TourBrakeController::FControllerOutput& Out, double SpeedMps, double Dt);
+    double AutoBrakePedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,
+        double SpeedMps, double CornerSpeedMps, double DistanceToCornerM, double Dt);
+    double GamepadBrakeCurve(double Raw, double Deadzone = .05, double Exponent = 1.35);
+    double KeyboardBrakeStep(double Current, double Target, double Dt, double AttackPerS = 9.,
+        double ReleasePerS = 14.);
+}

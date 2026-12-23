@@ -99,7 +99,31 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     const TourTire::FParams& TP=VS.Params;
     // Active GT aero map (level reference equals the calibrated drag/downforce
     // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
-    if (VS.bAeroGT)
+    if (VS.bBrakePackage)
+    {
+        TourBrakeAero::FAeroBrakeInput AB;
+        AB.SpeedMps=SpeedMps;
+        AB.BrakePedal=FMath::Clamp(Brake,0.,1.);
+        AB.PitchRad=VS.AeroPitchRad;
+        AB.RollRad=VS.AeroRollRad;
+        AB.YawRad=VS.AeroYawRad;
+        AB.RideHeightFrontM=VS.AeroRideHeightFrontM;
+        AB.RideHeightRearM=VS.AeroRideHeightRearM;
+        AB.CoolantTempC=VS.AeroCoolantTempC;
+        AB.DraftFactor=VS.AeroDraft;
+        AB.Dt=Dt;
+        const TourBrakeAero::FAeroBrakeOutput Aero=TourBrakeAero::Step(VS.AeroBrakeState,VS.AeroBrakeSpec,AB);
+        Out.DragN=Aero.DragN;
+        Out.DownN=Aero.DownforceN;
+        for (int32 I=0; I<4; ++I) Out.AeroWheelDownN[I]=Aero.WheelDownN[I];
+        Out.AeroSideN=Aero.SideForceN;
+        Out.AeroYawMomentNm=Aero.YawMomentNm;
+        Out.AeroCopFromFrontM=Aero.CopFromFrontM;
+        Out.AeroBrakeDeploy=Aero.Deploy;
+        Out.AeroBrakeExtraDownN=Aero.ExtraDownN;
+        Out.AeroBrakeExtraDragN=Aero.ExtraDragN;
+    }
+    else if (VS.bAeroGT)
     {
         static const TourAero::FAeroMap GTMap=[]()
         {
@@ -191,8 +215,61 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     {
         for (double& Delta : VS.AssistBrakeDeltaNm) Delta=0.;
     }
-    double Capacity[4],Compliance[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
+    // Calibrated launch traction envelope: forward drive is capped at the
+    // homologated road-tyre traction force while braking/cornering use the
+    // full race compound. This preserves 0-100/0-400 m and top speed.
+    if (VS.bBrakePackage && VS.LaunchEnvelope.bEnabled && Demand>1.e-9)
+    {
+        const double FullDriveForce=FullDriveN(SpeedMps,Out.LimitW);
+        double OldTraction=0.;
+        for (int32 I=0; I<4; ++I)
+            OldTraction+=TourBrakeGrip::GripAtLoad(C[I].LoadN,VS.LaunchEnvelope.RoadMu,
+                VS.LaunchEnvelope.RoadLoadRefN,VS.LaunchEnvelope.RoadLoadSlope,.72,1.10)*
+                FMath::Clamp(C[I].GripScale,0.,1.);
+        if (FullDriveForce>1.&&OldTraction>1.)
+        {
+            // Apply the homologated traction cap to high-power launches only;
+            // light partial throttle keeps the direct pedal response (and the
+            // calibrated ground/kerb drive input) untouched.
+            const double ThrottleBlend=FMath::SmoothStep(.25,.85,double(Gas));
+            const double EnvScale=FMath::Clamp(OldTraction*VS.LaunchEnvelope.TractionGain/FullDriveForce,.15,1.);
+            Demand*=FMath::Lerp(1.,EnvScale,ThrottleBlend);
+        }
+    }
+    double Capacity[4],Compliance[4],DriveGripN[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
     TourTire::ESurface Surface[4];
+    TourBrakeSurface::FEnvironmentOutput SurfOut;
+    const bool bUseBrakeSurface=VS.bBrakePackage&&VS.bBrakeSurfaceActive;
+    if (bUseBrakeSurface)
+    {
+        TourBrakeSurface::FStepInput SIn;
+        SIn.SpeedMps=SpeedMps;
+        SIn.Dt=Dt;
+        SIn.SurfaceTempC=35.;
+        SIn.GradientDeg=0.;
+        SIn.CrossSlopeDeg=0.;
+        for (int32 I=0; I<4; ++I)
+        {
+            SIn.LoadN[I]=C[I].LoadN;
+            SIn.SlipRatio[I]=VS.Tire[I].RelaxKappa;
+            SIn.Wetness=FMath::Max(SIn.Wetness,FMath::Clamp(C[I].Wetness,0.,1.));
+            int32 Mapped=0;
+            if (C[I].SurfaceKind<0) Mapped=C[I].Asphalt?0:6;
+            else
+            {
+                switch (C[I].SurfaceKind)
+                {
+                case 1: Mapped=1; break; // wet asphalt
+                case 2: Mapped=3; break; // kerb
+                case 3: Mapped=6; break; // grass
+                case 4: Mapped=5; break; // gravel
+                default: Mapped=0; break; // dry
+                }
+            }
+            SIn.Surface[I]=Mapped;
+        }
+        SurfOut=TourBrakeSurface::Step(VS.BrakeSurfaceState,SIn);
+    }
     for (int32 I=0; I<4; ++I)
     {
         FWheel& W=Out.Wheel[I];
@@ -205,15 +282,26 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // from the surface table; dry asphalt keeps the averaged MeanGripN
         // straight-line path so the calibrated envelope is bit-exact.
         const bool bSurfaceOverride=C[I].SurfaceKind>=0&&C[I].SurfaceKind!=int32(TourTire::ESurface::DryAsphalt);
-        const double BaseGrip=bSurfaceOverride ?
-            TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP) :
-            (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP));
+        const double BaseGrip=bUseBrakeSurface ?
+            TourTire::GripAtLoad(C[I].LoadN,TourTire::ESurface::DryAsphalt,0.,TP)*SurfOut.MuScale[I] :
+            (bSurfaceOverride ?
+                TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP) :
+                (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP)));
         const double TScale=VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP) : 1.;
         const double WScale=VS.bThermal ? TourTire::WearGripScale(TS,TP) : 1.;
         const double PScale=VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.;
         ThermalScale[I]=TScale;
         WearScale[I]=WScale;
         W.GripN=BaseGrip*TScale*WScale*PScale*FMath::Clamp(C[I].GripScale,0.,1.);
+        if (VS.bBrakePackage)
+        {
+            const double OldRaw=TourBrakeGrip::GripAtLoad(C[I].LoadN,VS.LaunchEnvelope.RoadMu,
+                VS.LaunchEnvelope.RoadLoadRefN,VS.LaunchEnvelope.RoadLoadSlope,.72,1.10);
+            const double NewRaw=TourBrakeGrip::GripAtLoad(C[I].LoadN,TP.SurfaceMu[0],TP.LoadRefN,
+                TP.LoadSlope,TP.LoadClampMin,TP.LoadClampMax);
+            DriveGripN[I]=NewRaw>1.e-6 ? W.GripN*(OldRaw/NewRaw) : W.GripN;
+        }
+        else DriveGripN[I]=W.GripN;
         const double RawAlpha=C[I].SlipAngleRad;
         const double Speed=FMath::Abs(C[I].SpeedMps);
         const int32 SurfIndex=FMath::Clamp(int32(Sur),0,TourTire::SurfaceCount-1);
@@ -239,48 +327,133 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // curve and default ABS/TCS caps longitudinal force to preserve
         // lateral grip in the calibrated compatibility mode.
         Capacity[I]=W.GripN*TourTire::LongitudinalLimit(Qy[I],TP);
-        Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,W.GripN);
-        CrrAll[I]=VS.bSurfaceActive ? TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP) : FSpec::Crr;
+        Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,DriveGripN[I]);
+        CrrAll[I]=bUseBrakeSurface ? SurfOut.Rolling[I] :
+            (VS.bSurfaceActive ? TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP) : FSpec::Crr);
     }
     // Stage 5 braking stack: one TourBrakes::Step per substep for all four
     // wheels (pedal curve, bias, pressure lag, fade, ABS and handbrake/ESC
     // blending). ProductionCompat reproduces the old 4,500/2,500 Nm caps;
     // bBrakeV2 selects the full v2 spec.
-    TourBrakes::FBrakeInput BIn;
-    BIn.Pedal=Stop;
-    BIn.Handbrake=0.;
-    BIn.SpeedMps=SpeedMps;
-    BIn.RadiusM=FSpec::Radius;
-    for (int32 I=0; I<4; ++I)
+    if (VS.bBrakePackage)
     {
-        const double ReqTorque=(I<2 ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm)*Stop;
-        const double CapTorque=Capacity[I]*FSpec::Radius;
-        BIn.WheelSlipRatio[I]=CapTorque>1.e-6 ?
-            -FMath::Clamp(ReqTorque/FMath::Max(1.,CapTorque),0.,1.)*TP.PeakSlipRatio : 0.;
-        BIn.WheelSpeedMps[I]=C[I].SpeedMps;
-        BIn.bAbsEnabled[I]=true;
-        BIn.TireLongitudinalCapacityN[I]=Capacity[I];
-        BIn.AvailableRegenTorqueNm[I]=0.;
-        BIn.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
+        TourBrakeController::FControllerInput CB;
+        CB.Pedal=Stop;
+        CB.SpeedMps=SpeedMps;
+        CB.WheelRadiusM=FSpec::Radius;
+        CB.Dt=Dt;
+        for (int32 I=0; I<4; ++I)
+        {
+            CB.WheelSpeedMps[I]=C[I].SpeedMps;
+            CB.SlipRatio[I]=VS.Tire[I].RelaxKappa;
+            CB.TireCapacityN[I]=Capacity[I];
+            CB.TireLoadN[I]=C[I].LoadN;
+            CB.LateralUtilization[I]=FMath::Clamp(TourTire::SlipShape(FMath::Abs(Qy[I]),TP),0.,1.);
+            CB.SurfaceMuScale[I]=bUseBrakeSurface?SurfOut.MuScale[I]:1.;
+            CB.CoolingScale[I]=bUseBrakeSurface?SurfOut.DebrisCoolingScale:1.;
+            CB.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
+            CB.AvailableRegenTorqueNm[I]=TourBrakeDrivetrain::AvailableRegenForceN(I,
+                C[I].SpeedMps,Dt,Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec)*FSpec::Radius;
+            CB.bAbsEnabled[I]=true;
+        }
+        const TourBrakeController::FControllerOutput CBOut=TourBrakeController::Step(
+            VS.BrakeControllerState,VS.BrakeControllerConfig,CB);
+        Out.BrakeEffectivePedal=CBOut.EffectivePedal;
+        Out.bBrakeAssistActive=CBOut.bBrakeAssistActive;
+        Out.bDigitalBrake=CBOut.bDigitalInput;
+        Out.BrakeEbdFrontShare=CBOut.EbdFrontShare;
+        Out.RegenBlendScale=CBOut.RegenBlendScale;
+        Out.bBrakeWarning=CBOut.bWarning;
+        Out.bBrakeAbsActive=CBOut.bAnyAbsActive;
+        Out.bBrakeLocked=CBOut.bAnyLocked;
+        Out.BrakePadFadeMin=1.;
+        Out.BrakeDiscFadeMin=1.;
+        Out.BrakeFluidFadeMin=1.;
+        Out.BrakeFluidMaxC=40.;
+        for (int32 I=0; I<4; ++I)
+        {
+            FWheel& W=Out.Wheel[I];
+            const auto& BO=CBOut.Wheel[I];
+            const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
+            // Keep the old reverse-roll friction braking priority.
+            const double FrictionTorque=C[I].SpeedMps<-.1 ?
+                FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BO.RegenTorqueNm : BO.TotalTorqueNm;
+            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
+            W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
+            W.DiscTempC=BO.DiscBulkC;
+            W.BrakeFade=BO.CombinedFade;
+            W.AbsScale=BO.AbsScale;
+            W.bAbsActive=BO.bAbsActive;
+            W.HandbrakeNm=BO.HandbrakeNm;
+            W.BrakePressureBar=BO.PressureBar;
+            W.BrakeFrictionTorqueNm=BO.FrictionTorqueNm;
+            W.BrakeRegenTorqueNm=BO.RegenTorqueNm;
+            W.BrakeTotalTorqueNm=BO.TotalTorqueNm;
+            W.BrakeDiscSurfaceC=BO.DiscSurfaceC;
+            W.BrakePadC=BO.PadC;
+            W.BrakeCaliperC=BO.CaliperC;
+            W.BrakeFluidC=BO.FluidC;
+            W.BrakePadFade=BO.PadFade;
+            W.BrakeAbsDuty=BO.AbsDuty;
+            W.BrakeAbsCycles=BO.AbsCycles;
+            W.BrakePadMu=BO.PadMu;
+            W.bBrakeLocked=BO.bLocked;
+            Out.BrakePadFadeMin=FMath::Min(Out.BrakePadFadeMin,BO.PadFade);
+            Out.BrakeDiscFadeMin=FMath::Min(Out.BrakeDiscFadeMin,BO.DiscFade);
+            Out.BrakeFluidFadeMin=FMath::Min(Out.BrakeFluidFadeMin,BO.FluidFade);
+            Out.BrakeFluidMaxC=FMath::Max(Out.BrakeFluidMaxC,BO.FluidC);
+            Out.bBrakePadFadeWarning=Out.bBrakePadFadeWarning||BO.bPadFadeWarning;
+            Out.bBrakeFluidWarning=Out.bBrakeFluidWarning||BO.bFluidWarning;
+        }
+        Out.BrakePressureFront=.5*(CBOut.Wheel[0].PressureBar+CBOut.Wheel[1].PressureBar);
+        Out.BrakePressureRear=.5*(CBOut.Wheel[2].PressureBar+CBOut.Wheel[3].PressureBar);
+        double BrakeForces[4]={},Caps[4]={};
+        for (int32 I=0; I<4; ++I)
+        {
+            BrakeForces[I]=FMath::Abs(Out.Wheel[I].BrakeN);
+            Caps[I]=Capacity[I];
+        }
+        const TourBrakeDrivetrain::FRegenOutput ROut=TourBrakeDrivetrain::Step(VS.RegenState,
+            VS.RegenSpec,SpeedMps,Pack.Soc,BrakeForces,Caps,Dt);
+        Out.BrakeRegenEnergyJ=ROut.RegenEnergyJ;
     }
-    const TourBrakes::FBrakeOutput BOut=TourBrakes::Step(VS.BrakeState,VS.BrakeSpec,BIn,Dt);
-    Out.BrakePressureFront=BOut.PressureFront;
-    Out.BrakePressureRear=BOut.PressureRear;
-    Out.BrakeRegenEnergyJ=BOut.RegenEnergyJ;
-    for (int32 I=0; I<4; ++I)
+    else
     {
-        FWheel& W=Out.Wheel[I];
-        const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
-        // Keep the old reverse-roll friction braking priority.
-        const double FrictionTorque=C[I].SpeedMps<-.1 ?
-            FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
-        W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
-        W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
-        W.DiscTempC=BOut.DiscTempC[I];
-        W.BrakeFade=BOut.Fade[I];
-        W.bAbsActive=BOut.bAbsActive[I];
-        W.AbsScale=BOut.AbsScale[I];
-        W.HandbrakeNm=BOut.HandbrakeNm[I];
+        TourBrakes::FBrakeInput BIn;
+        BIn.Pedal=Stop;
+        BIn.Handbrake=0.;
+        BIn.SpeedMps=SpeedMps;
+        BIn.RadiusM=FSpec::Radius;
+        for (int32 I=0; I<4; ++I)
+        {
+            const double ReqTorque=(I<2 ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm)*Stop;
+            const double CapTorque=Capacity[I]*FSpec::Radius;
+            BIn.WheelSlipRatio[I]=CapTorque>1.e-6 ?
+                -FMath::Clamp(ReqTorque/FMath::Max(1.,CapTorque),0.,1.)*TP.PeakSlipRatio : 0.;
+            BIn.WheelSpeedMps[I]=C[I].SpeedMps;
+            BIn.bAbsEnabled[I]=true;
+            BIn.TireLongitudinalCapacityN[I]=Capacity[I];
+            BIn.AvailableRegenTorqueNm[I]=0.;
+            BIn.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
+        }
+        const TourBrakes::FBrakeOutput BOut=TourBrakes::Step(VS.BrakeState,VS.BrakeSpec,BIn,Dt);
+        Out.BrakePressureFront=BOut.PressureFront;
+        Out.BrakePressureRear=BOut.PressureRear;
+        Out.BrakeRegenEnergyJ=BOut.RegenEnergyJ;
+        for (int32 I=0; I<4; ++I)
+        {
+            FWheel& W=Out.Wheel[I];
+            const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
+            const double FrictionTorque=C[I].SpeedMps<-.1 ?
+                FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
+            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
+            W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
+            W.DiscTempC=BOut.DiscTempC[I];
+            W.BrakeFade=BOut.Fade[I];
+            W.bAbsActive=BOut.bAbsActive[I];
+            W.AbsScale=BOut.AbsScale[I];
+            W.HandbrakeNm=BOut.HandbrakeNm[I];
+        }
     }
 
     // One open front differential, two independent rear motors. The DC budget is
@@ -389,12 +562,21 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double Tread=.5*(Out.Wheel[L].TreadMps+Out.Wheel[R].TreadMps);
         Out.Rpm[M]=Motor.Rpm(Tread);
         // Brake blending. Friction fills any unavailable regen, including a full pack.
-        const double Charge=FMath::Clamp((1.-Pack.Soc)/.04,0.,1.);
-        const double RegenLimit=FMath::Min(FSpec::PeakRegenW*Charge,
-            (1.-Pack.Soc)*FSpec::UsableJ/(Dt*FSpec::RegenEfficiency));
-        const double MotorLimit=Motor.TorqueNm(Out.Rpm[M])*Motor.Ratio/(FSpec::Radius*N);
-        const double Available=FMath::Min3(MotorLimit,Share*RegenLimit/(N*FMath::Max(1.,Tread)),
-            Share*FSpec::PeakRegenG*FSpec::Mass*FSpec::Gravity/N);
+        double Available=0.;
+        if (VS.bBrakePackage)
+        {
+            Available=TourBrakeDrivetrain::AvailableRegenForceN(M==0?0:(M==1?2:3),Tread,Dt,
+                Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec);
+        }
+        else
+        {
+            const double Charge=FMath::Clamp((1.-Pack.Soc)/.04,0.,1.);
+            const double RegenLimit=FMath::Min(FSpec::PeakRegenW*Charge,
+                (1.-Pack.Soc)*FSpec::UsableJ/(Dt*FSpec::RegenEfficiency));
+            const double MotorLimit=Motor.TorqueNm(Out.Rpm[M])*Motor.Ratio/(FSpec::Radius*N);
+            Available=FMath::Min3(MotorLimit,Share*RegenLimit/(N*FMath::Max(1.,Tread)),
+                Share*FSpec::PeakRegenG*FSpec::Mass*FSpec::Gravity/N);
+        }
         // Regeneration cannot exceed the brake force the combined contact
         // actually transmits, so braking and energy recovery stay consistent.
         const double BrakeL=FMath::Clamp(-(Out.Wheel[L].Fx+Out.Wheel[L].RollingN),0.,Out.Wheel[L].BrakeN);

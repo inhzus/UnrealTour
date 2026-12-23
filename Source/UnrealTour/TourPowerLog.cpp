@@ -53,6 +53,9 @@ void ATourDriver::BeginPowerLog()
         Columns+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
     Columns+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
     Columns+=TEXT(",assist_tc_cut,assist_drive_cut,assist_esc_yaw_Nm,assist_launch_scale,assist_esc_active,assist_tc_active,aero_side_N,aero_yaw_Nm,steer_ffb,steer_torque_Nm,physics_mode");
+    Columns+=TEXT(",brake_eff_pedal,brake_assist,brake_ebd_front_share,regen_blend,brake_pad_fade_min,brake_disc_fade_min,brake_fluid_fade_min,brake_fluid_max_C,aero_brake_deploy,aero_brake_down_N,aero_brake_drag_N,brake_abs_active,brake_locked,brake_warning");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        Columns+=FString::Printf(TEXT(",%s_brake_bar,%s_brake_torque_Nm,%s_brake_regen_Nm,%s_brake_surface_C,%s_brake_pad_C,%s_brake_caliper_C,%s_brake_fluid_C,%s_brake_pad_fade,%s_abs_duty,%s_abs_cycles"),Name,Name,Name,Name,Name,Name,Name,Name,Name,Name);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -123,6 +126,19 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         A.AssistTcCut,A.AssistDriveCut,A.AssistEscYawMomentNm,A.AssistLaunchScale,
         int32(A.bAssistEscActive),int32(A.bAssistTcActive),A.AeroSideN,A.AeroYawMomentNm,
         FfbNormalized,SteeringWheelTorqueNm,bPhysicsCompat?0:1);
+    Row+=FString::Printf(TEXT(",%.5f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.4f,%.3f,%.3f,%d,%d,%d"),
+        A.BrakeEffectivePedal,int32(A.bBrakeAssistActive),A.BrakeEbdFrontShare,A.RegenBlendScale,
+        A.BrakePadFadeMin,A.BrakeDiscFadeMin,A.BrakeFluidFadeMin,A.BrakeFluidMaxC,
+        A.AeroBrakeDeploy,A.AeroBrakeExtraDownN,A.AeroBrakeExtraDragN,
+        int32(A.bBrakeAbsActive),int32(A.bBrakeLocked),int32(A.bBrakeWarning));
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& TireW=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.4f,%.4f,%d"),
+            TireW.BrakePressureBar,TireW.BrakeTotalTorqueNm,TireW.BrakeRegenTorqueNm,
+            TireW.BrakeDiscSurfaceC,TireW.BrakePadC,TireW.BrakeCaliperC,TireW.BrakeFluidC,
+            TireW.BrakePadFade,TireW.BrakeAbsDuty,TireW.BrakeAbsCycles);
+    }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

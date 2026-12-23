@@ -99,6 +99,9 @@ void ATourDriver::StartRecording()
             Extra+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
         Extra+=TEXT(",aero_drag_N,aero_front_N,aero_rear_N,aero_cop_m");
         Extra+=TEXT(",assist_tc_cut,assist_drive_cut,assist_esc_yaw_Nm,assist_launch_scale,assist_esc_active,assist_tc_active,aero_side_N,aero_yaw_Nm,steer_ffb,steer_torque_Nm,physics_mode");
+        Extra+=TEXT(",brake_eff_pedal,brake_assist,brake_ebd_front_share,regen_blend,brake_pad_fade_min,brake_disc_fade_min,brake_fluid_fade_min,brake_fluid_max_C,aero_brake_deploy,aero_brake_down_N,aero_brake_drag_N,brake_abs_active,brake_locked,brake_warning");
+        for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+            Extra+=FString::Printf(TEXT(",%s_brake_bar,%s_brake_torque_Nm,%s_brake_regen_Nm,%s_brake_surface_C,%s_brake_pad_C,%s_brake_caliper_C,%s_brake_fluid_C,%s_brake_pad_fade,%s_abs_duty,%s_abs_cycles"),Name,Name,Name,Name,Name,Name,Name,Name,Name,Name);
         if (NewlinePos!=INDEX_NONE) Header=Header.Left(NewlinePos)+Extra+Header.Mid(NewlinePos);
     }
     FTCHARToUTF8 HeaderBytes(*Header);
@@ -170,6 +173,19 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
         Powertrain.AssistLaunchScale,int32(Powertrain.bAssistEscActive),int32(Powertrain.bAssistTcActive),
         Powertrain.AeroSideN,Powertrain.AeroYawMomentNm,FfbNormalized,SteeringWheelTorqueNm,
         bPhysicsCompat?0:1);
+    Row+=FString::Printf(TEXT(",%.5f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.4f,%.3f,%.3f,%d,%d,%d"),
+        Powertrain.BrakeEffectivePedal,int32(Powertrain.bBrakeAssistActive),Powertrain.BrakeEbdFrontShare,
+        Powertrain.RegenBlendScale,Powertrain.BrakePadFadeMin,Powertrain.BrakeDiscFadeMin,
+        Powertrain.BrakeFluidFadeMin,Powertrain.BrakeFluidMaxC,Powertrain.AeroBrakeDeploy,
+        Powertrain.AeroBrakeExtraDownN,Powertrain.AeroBrakeExtraDragN,int32(Powertrain.bBrakeAbsActive),
+        int32(Powertrain.bBrakeLocked),int32(Powertrain.bBrakeWarning));
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& T=Powertrain.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.4f,%.4f,%d"),
+            T.BrakePressureBar,T.BrakeTotalTorqueNm,T.BrakeRegenTorqueNm,T.BrakeDiscSurfaceC,
+            T.BrakePadC,T.BrakeCaliperC,T.BrakeFluidC,T.BrakePadFade,T.BrakeAbsDuty,T.BrakeAbsCycles);
+    }
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

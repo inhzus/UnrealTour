@@ -38,7 +38,7 @@ struct FBody
 
 struct FControls
 {
-    double Pedal=0.,Brake=0.,Steer=0.,Grip=1.;
+    double Pedal=0.,Brake=0.,Steer=0.,Grip=1.,Wetness=0.;
 };
 
 struct FPoint
@@ -148,6 +148,7 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
             Result.Tires[I].SurfaceKind=(Vehicle&&Vehicle->bSurfaceActive) ? SurfaceKind[I] : -1;
+            Result.Tires[I].Wetness=Input.Wetness;
         }
         const FVector Up=State.R.GetUpVector();
         const FVector Right=State.R.GetRightVector();

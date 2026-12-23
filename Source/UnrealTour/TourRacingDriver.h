@@ -11,6 +11,7 @@ struct FVehicleEnvelope
     double Mass=1300., DriveForce=8800., Power=350000., BrakeForce=19200.;
     double Rolling=240., Drag=.46, Damping=.008;
     double HalfWidth=1., Grip=1.34, DrivenGripFraction=.51;
+    double DriveGrip=1.34; // traction envelope for forward drive (launch calibration)
     double RedlineMps=0.; // Optional drivetrain limit, independent of user cap.
 
     bool bUltra=false;

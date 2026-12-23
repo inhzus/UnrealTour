@@ -1,5 +1,6 @@
 #include "TourManual.h"
 #include "TourMode.h"
+#include "Vehicle/Physics/TourBrakePlanner.h"
 #include "Components/BoxComponent.h"
 #include "Track/CircuitLayout.h"
 #include "HAL/FileManager.h"
@@ -22,7 +23,18 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
     // including tighter entries hidden behind the next fast kink and lap wrap.
     constexpr double Reaction=.60;
     const double Approach=V+Reaction*Accel;
-    const double ReactionM=.5*Reaction*(V+Approach);
+    // Conservative planner envelope: uses the active compound grip passed in
+    // from TourMode (capped by measured capacity) with reduced lateral/brake
+    // use factors so the cue stays a safe advance warning.
+    TourBrakePlanner::FBrakeEnvelope Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    Env.Mu=FMath::Clamp(Grip/9.81,.5,1.6);
+    Env.LateralUse=.56;
+    Env.BrakeUse=.62;
+    Env.BaseClA=0.;
+    Env.BrakeDeltaClA=0.;
+    Env.BaseCdA=0.;
+    Env.BrakeDeltaCdA=0.;
+    Env.ReactionTimeS=Reaction;
     double Best=TNumericLimits<double>::Max();
     for (int32 I=0; I<Turns().Num(); ++I)
     {
@@ -30,9 +42,9 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
         const double Ahead=(Bend.Entry-Station+(Station>Bend.Exit ? Length : 0.))*.01;
         const double Radius=(Bend.Exit-Bend.Entry)*.01/FMath::Abs(Bend.SignedAngle);
         const double Inside=FMath::Clamp(OffsetM*FMath::Sign(Bend.SignedAngle),0.,7.);
-        const double Goal=FMath::Sqrt(.56*Grip*FMath::Max(5.,Radius-Inside));
-        const double Stop=FMath::Max(0.,Approach*Approach-Goal*Goal)/(2.*.62*Grip);
-        const double Margin=FMath::Max(0.,Ahead)-ReactionM-Stop;
+        const double Goal=TourBrakePlanner::CornerSpeedMps(Env,FMath::Max(5.,Radius-Inside));
+        const double Stop=TourBrakePlanner::StopDistanceM(Env,Approach,Goal);
+        const double Margin=FMath::Max(0.,Ahead)-TourBrakePlanner::ReactionDistanceM(Env,Approach)-Stop;
         if (Margin>FMath::Max(90.,3.*V)) continue;
         const bool Brake=V>Goal+.6 && (Margin<=0. || Previous==I+1);
         // Prefer an active warning to an already satisfied entry target.
@@ -117,7 +129,11 @@ void FManualReplay::Read(ATourDriver& Car,const FProjection& Road,double Time,fl
     {
         Input.Throttle=1.f;
         Input.Brake=Test==3 && S>=210. ? 1.f : 0.f;
-        Input.Keys=Test==3 && S>=225. ? 1.f : 0.f;
+        // The GT3-grip overhaul turns tighter at Abbey, so the scripted
+        // "late brake + steer" crash event applies lock slightly later
+        // (255 m instead of 225 m) to keep exercising the same wall-contact
+        // and off-road logging path. TestManual.py gates are unchanged.
+        Input.Keys=Test==3 && S>=255. ? 1.f : 0.f;
         return;
     }
     if (Time+1.e-5>=Next)

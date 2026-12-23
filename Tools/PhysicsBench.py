@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 
 DEFAULT_BASELINE = Path(__file__).resolve().parent.parent / "Docs" / "PhysicsBaseline.json"
+COMPAT_BASELINE = Path(__file__).resolve().parent.parent / "Docs" / "PhysicsBaselineCompat.json"
 
 
 def require(ok, message):
@@ -70,6 +71,14 @@ def measure(folder):
     result["trap400_kph"] = trap["vx_mps"] * 3.6
     for v in (100, 200):
         result[f"brake{v}_m"] = stop[-1]["x_m"] - crossing(stop, "vx_mps", v / 3.6, False)["x_m"]
+    if "physics_mode" in fields:
+        result["physics_mode"] = int(round(rows[0]["physics_mode"]))
+    try:
+        x300 = crossing(stop, "vx_mps", 300 / 3.6, False)["x_m"]
+        result["brake300_100_m"] = crossing(stop, "vx_mps", 100 / 3.6, False)["x_m"] - x300
+        result["brake300_0_m"] = stop[-1]["x_m"] - x300
+    except ValueError:
+        pass
     if "solver_substeps" in fields:
         result["solver_substeps_min"] = min(r["solver_substeps"] for r in rows)
         result["solver_substeps_max"] = max(r["solver_substeps"] for r in rows)
@@ -87,17 +96,22 @@ def measure(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="+", type=Path)
-    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    parser.add_argument("--baseline", type=Path, default=None)
+    parser.add_argument("--compat-baseline", type=Path, default=COMPAT_BASELINE)
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args()
 
-    baseline = {}
-    if args.baseline.exists():
-        data = json.loads(args.baseline.read_text())
-        baseline = data.get("metrics", {})
-        tolerances = data.get("tolerance", {})
-    else:
-        tolerances = {}
+    baseline_cache = {}
+
+    def load_baseline(path):
+        path = Path(path)
+        if path not in baseline_cache:
+            if path.exists():
+                data = json.loads(path.read_text())
+                baseline_cache[path] = (data.get("metrics", {}), data.get("tolerance", {}))
+            else:
+                baseline_cache[path] = ({}, {})
+        return baseline_cache[path]
     output = []
     failures = []
     for folder in args.directories:
@@ -107,6 +121,10 @@ def main():
             failures.append(f"{folder}: {exc}")
             continue
         row = {"directory": str(folder), "metrics": {k: round(v, 6) for k, v in metrics.items()}}
+        baseline_path = args.baseline if args.baseline is not None else (
+            args.compat_baseline if metrics.get("physics_mode", 1) == 0 else DEFAULT_BASELINE)
+        baseline, tolerances = load_baseline(baseline_path)
+        row["baseline"] = str(baseline_path)
         if baseline:
             deltas = {}
             for key, ref in baseline.items():

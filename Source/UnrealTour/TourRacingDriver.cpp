@@ -1,5 +1,7 @@
 #include "TourRacingDriver.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourBrakeGrip.h"
+#include "Vehicle/Physics/TourBrakePlanner.h"
 #include "Track/CircuitLayout.h"
 
 namespace TourDrive
@@ -105,12 +107,18 @@ void FVehicleEnvelope::UseUltra(double GripScale)
     using namespace TourUltra;
     bUltra=true;
     Mass=FSpec::Mass;
-    Grip=FSpec::DryMu*GripScale;
+    // Braking/cornering uses the GT3 race compound; forward drive stays on the
+    // calibrated road traction envelope so 0-400 m calibration is preserved.
+    const TourBrakeGrip::FCompoundSpec Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
+    Grip=Compound.DryMu*GripScale;
+    DriveGrip=FSpec::DryMu*GripScale;
     DrivenGripFraction=1.;
     AvailableDCWatts=FSpec::PeakW;
     DriveForce=FullDriveN(0.,AvailableDCWatts);
     Power=(FrontMotor.PeakW+2.*RearMotor.PeakW)*FSpec::GearEfficiency;
-    BrakeForce=2.*(4500.+2500.)/FSpec::Radius;
+    const TourBrakePlanner::FBrakeEnvelope Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    const double PeakDecel=TourBrakePlanner::DecelAtSpeed(Env,80.,1.).DecelMps2;
+    BrakeForce=Mass*FMath::Max(6.,PeakDecel);
     Rolling=FSpec::Crr*Mass*FSpec::Gravity;
     Damping=0.;
     Drag=TourUltra::Drag(1.)+FSpec::Crr*Downforce(1.);
@@ -125,7 +133,7 @@ double FVehicleEnvelope::Resistance(double V) const
 double FVehicleEnvelope::Drive(double V) const
 {
     if (!bUltra) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
-    const double AvailableGrip=Grip*(Mass*TourUltra::FSpec::Gravity+TourUltra::Downforce(V));
+    const double AvailableGrip=DriveGrip*(Mass*TourUltra::FSpec::Gravity+TourUltra::Downforce(V));
     // Estimate slip at full demand, then use the same shaft maps and battery cap as the pawn.
     const double Use=FMath::Min(1.,TourUltra::FullDriveN(V,AvailableDCWatts)/AvailableGrip);
     return TourUltra::FullDriveN(V*(1.+TourUltra::FSpec::PeakSlip*Use),AvailableDCWatts);
@@ -185,7 +193,7 @@ void FRacingDriver::UpdateSpeeds()
     // Keep a margin for transient steering corrections. The lateral and
     // longitudinal demands then share the same friction circle instead of
     // discarding most of the available straight-line braking capability.
-    constexpr double LateralUse=.88, BrakeUse=.92;
+    constexpr double LateralUse=.88, BrakeUse=.95;
     for (int32 I=0; I<N; ++I)
         Speed[I]=FMath::Min(MaxSpeed,FMath::Sqrt(LateralUse*Grip/FMath::Max(.00001,Curvature[I])));
     // Integrate v^2 over actual line distance in both directions. Two passes

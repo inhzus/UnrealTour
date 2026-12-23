@@ -70,3 +70,72 @@ Commit: "Stage 2: stateful tire model v2 ..." (see `git log`).
 ## Stage 3 — Drivetrain, differential, gearbox/shift, regen and launch logic
 
 Status: implemented and verified below.
+
+### What changed (Stage 3)
+
+- New `TourDrivetrain.{h,cpp}` (pure POD, no allocations, safe for the Chaos callback state):
+  - `FTorqueCurve`: analytic production curve matching `TourUltra::FMotor::TorqueNm` operation-for-operation, plus multi-point table interpolation/clamping and power computation.
+  - `FShiftConfig`/`FShiftState`/`StepGearbox`: configurable gear ratios/final drive, wheel↔motor rpm conversion, auto up/down schedule with hysteresis, manual requests, shift-cut timer (torque interrupt), rev-match blip timer. Default is a single gear with launch/shift inactive.
+  - `FDifferentialConfig`/`SplitAxle`: open, clutch LSD (preload, power/coast ramp, locking torque cap), locked and torque-vectoring modes; total axle torque preserved and non-negative clamp.
+  - `FEnergyState`/`StepEnergy`: DC power limit (SOC-dependent peak, rated + burst, SOC energy), regen 400 kW / SOC / charge taper, low-speed regen blend, SOC and burst recovery accounting; `FrictionFillN` blends friction brake with transmitted regen.
+  - `FLaunchConfig`/`FLaunchState`/`StepLaunch`: arming at standstill full throttle, ramped slip target, proportional torque cut, over-slip abort timer, run/abort counters.
+  - `FConfig`/`FState`/`StepState`: aggregate frame step returning shift cut, gear, launch scale, diff mode and blip.
+- `UltraDrive.{h,cpp}`: `FVehicleState` now holds `DriveConfig`/`DriveState`; production `TourUltra::Step` uses the analytic torque curves (bit-identical to `FMotor`), gearbox shift cut, launch control hook and exposes `Gear`, `ShiftCut`, `LaunchScale`, `DiffMode`. Defaults keep the single-speed open-diff EV allocation exact.
+- Telemetry: appended `gear,shift_cut,launch_scale,diff_mode` to `power.csv` and `telemetry.csv` (104 telemetry columns and 146 power columns verified equal per row on a 2-lap capture).
+- Tests: new `UnrealTour.Drive.Drivetrain` covering torque curves, gearbox/shift cut/rev-match, differential modes, energy/regen/SOC/burst/friction fill, launch control behaviour and deterministic wheel-dynamics launch, and production integration.
+
+### Acceptance evidence (Stage 3)
+
+- `UnrealTour.Drive.Drivetrain` and all existing `Drive.*` tests pass (`Saved/PhysicsOverhaul/stage3/drive-tests.log`, exit 0).
+- Measured (`TOUR DRIVE` rows): analytic curve max difference from `FMotor` 0.000e+00 and base power 288,000 / 425,000 W; upshift cut 0.125 s at 120 Hz for 0.12 s configuration; open diff 2000/2000 Nm, LSD 1500/2500 Nm (lock 500 Nm drive, 900 Nm coast); launch simulation with control 2.5708 s to 100 km/h, repeat difference 0.000000 s, peak slip 0.9218 vs 12.1584 without launch control (no-LC 2.8292 s); production gearbox shift cut removes drive torque and reports gear 2; production launch control arms with `Runs=1`; default drivetrain telemetry neutral (gear 1, cut 1, launch 1, diff 0).
+- Straight captures (30/60/120/240 Hz) with Stage 3 build identical to Stage 2 within 1e-6 s / 0.001 km/h (`Saved/PhysicsOverhaul/stage3/bench.log`): at 120 Hz 0–100 2.38834 s, 0–200 5.838764 s, 400 m 9.245328 s / 253.046 km/h, peak 361.773 km/h, 100–0 32.1676 m, 200–0 125.0819 m; `PhysicsBench.py` PASS; `TestUltra.py` exit 0.
+- `Check.cmd -ExistingBuild` exit 0: all editor tests pass (13 original + `PhysicsCore`, `TireModelV2`, `Drivetrain`); Smoke PASS; Probe 60 Hz PASS (`maxKph=157.149`, `brakeXM=75.013`, `contactLoss=0`); LapTest PASS (`261.263 s`, `maxError=0.904 m`, `contactLoss=0`); AutoDrive 2-lap PASS (`145.166 s` / `144.928 s`, `contactLoss=0`).
+- Racing capture at 60 Hz with telemetry: `TestRacingDriver.py` exit 0, lap 1 145.166 s, lap 2 144.928 s, min gap 0.700 m, no invalidity/contact loss; `telemetry.csv` 104 columns / 17,406 rows and `power.csv` 146 columns / 17,406 rows, all rows column-aligned.
+- Known limits: generalized multi-gear, LSD/vectoring and launch control are implemented and tested through `FVehicleState.DriveConfig`/`TourDrivetrain` but production defaults remain the calibrated single-speed open-differential EV; launch control is off by default to preserve the straight-line envelope; the battery remains the existing energy/burst proxy (no cell temperature or inverter thermal model); shift-cut/rev-match are not yet exercised by any production multi-gear vehicle or HUD gear state.
+
+## Code, test and documentation totals (Stages 1–3)
+
+- New C++ source/tests (lines): `TourPhysicsCore.h` 105, `TourPhysicsCore.cpp` 154, `TourPhysicsBench.cpp` 335, `TourPhysicsTests.cpp` 196, `TourTire.h` 184, `TourTire.cpp` 316, `TourTireTests.cpp` 465, `TourDrivetrain.h` 155, `TourDrivetrain.cpp` 320, `TourDrivetrainTests.cpp` 352 — **2,582 new C++ lines**; modified existing physics/telemetry/test files add ~290 lines (3,288 lines in `Source/Tools` diff vs `dc790a7`).
+- Tooling/docs: `Tools/PhysicsBench.py` 138 lines, `Docs/PhysicsBaseline.json` 25, `Docs/PhysicsOverhaulPlan.md` 625, `Docs/PhysicsOverhaulResults.md` this file — **~900 lines**.
+- New automation tests: 3 (`UnrealTour.Drive.PhysicsCore`, `UnrealTour.Drive.TireModelV2`, `UnrealTour.Drive.Drivetrain`), joining the 13 existing editor test paths; total 16 automation tests run by `Check.cmd`.
+- New telemetry columns: power.csv +22 (solver_substeps, state_hash, 4×8 tire state, 4 drivetrain fields), telemetry.csv +22.
+
+## What remains (Stages 4–10) and how to continue
+
+Stages 1–3 are complete on this branch. Stages 4–10 are specified in [PhysicsOverhaulPlan.md](PhysicsOverhaulPlan.md) and not yet implemented:
+
+1. **Stage 4 — Suspension geometry and 3D dynamics**: add `TourSuspensionGeometry` double-wishbone hardpoint solver (camber/toe/caster/trail/roll-centre/anti-dive/anti-squat/motion ratio), sprung/unsprung split with wheel-hop state, camber/toe feed into `TourTire`, 3D inertia refinement, optional chassis flex, `UnrealTour.Drive.SuspensionGeometry` test.
+2. **Stage 5 — Braking system**: `TourBrakes` hydraulic torque vs pedal/bias, disc thermal fade/recovery, per-wheel ABS using `TourTire::StepWheel`, handbrake, ESC brake-delta interface, regen blend; keep 100–0 32.17 m / 200–0 125.08 m; `UnrealTour.Drive.Braking` test.
+3. **Stage 6 — Aerodynamics**: `TourAero` maps for drag/downforce, ride-height/ground effect, pitch/roll/yaw balance, cooling/drafting; keep 3,062.5 N drag at 300 km/h and 361.77 km/h top speed; `UnrealTour.Drive.Aero` test.
+4. **Stage 7 — Assists and torque vectoring**: `TourAssists` TC/ESC/launch/diff modes/vectoring expressed as torque/brake interventions with per-mode presets and intervention telemetry; off mode equal to baseline; `UnrealTour.Drive.Assists` test.
+5. **Stage 8 — Steering, input and FFB physics**: Ackermann/rack geometry, self-aligning torque using `TourTire::FOutputs::AlignTorqueNm`, progressive keyboard/gamepad curves, FFB/motion feel hooks; `UnrealTour.Drive.SteeringPhysics` test.
+6. **Stage 9 — Surface/contact/environment**: full surface map (kerb rumble, wet, gravel), slope/camber force, floor contact, barrier response; re-run C4/CheckGround/kerb sweep; `UnrealTour.Drive.SurfaceContact` test.
+7. **Stage 10 — Validation, calibration and performance**: scenario library (skidpad/slalom/braking/launch/aero/kerb/endurance), regression bands JSON, CPU step-cost budgets, 30–240 Hz robustness, full regression runner and owner acceptance protocol; `UnrealTour.Drive.Validation`/`Performance` tests.
+
+Continuation commands from this worktree:
+
+```powershell
+# edit next stage, then build and run the targeted editor tests
+cmd /c Build.cmd
+& 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' "$PWD\UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.Drive.;Quit" -TestExit="Automation Test Queue Empty" -abslog="$PWD\Saved\overhaul-drive.log"
+cmd /c "Check.cmd -ExistingBuild"
+# straight capture + benchmark (UE bundled python if no system python):
+$ue='C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+$py='C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe'
+# for each Hz in 30,60,120,240: run -TourStraight -TourStraightTest -TourPowerLog=Saved\PhysicsOverhaul\<stage>\straight$hz\power.csv
+& $py Tools\PhysicsBench.py Saved\PhysicsOverhaul\<stage>\straight*
+# racing + manual + ground:
+#   -TourAI -TourAILaps=2 -TourOutput=<dir> -TourPowerLog=<dir>\power.csv -> & $py Tools\TestRacingDriver.py <dir>
+#   pwsh -File Tools\ManualTrials.ps1 -Batch 14 ; & $py Tools\TestManual.py 14
+#   pwsh -File Tools\Vehicle\CheckGround.ps1 -C4 -OutputRoot Saved\PhysicsOverhaul\<stage>\Ground
+git add <stage files> ; git commit -m "Stage N: ..."   # local only, no push
+```
+
+### Owner acceptance protocol for the completed stages
+
+Scripted tests and telemetry cannot replace human feel sign-off. For Stage 2/3 acceptance the owner should run `Play.cmd` (manual keyboard + gamepad) and `DriveAI.cmd`:
+
+1. Low-speed stop/start, full-throttle launch from rest, 100–0 and a trail-braking corner entry: confirm throttle/brake force builds progressively, no snatch or oscillation, and ABS/TCS behaviour stays composed.
+2. Step steer and slalom at 80–160 km/h and a fast corner plus kerb: confirm turn-in is responsive without a vague delay (lateral relaxation σ=0.40 m default can be tuned through `TourTire::FParams::RelaxLatM`), the limit is catchable, and kerb/off-track excursions do not snap.
+3. Check tire telemetry in `power.csv` (temperature/wear/relax/align columns) after a stint; optionally request a Stage 2 follow-up to narrow the 75–110 °C full-grip window or enable FrictionEllipse launch/TC defaults if the baseline-compatible setting feels too conservative.
+4. `DriveAI.cmd` (or `-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60`) should report `TOUR AI PASS laps=2` with zero contact loss; note any lap-time or balance change relative to the recorded 145.2 s / 144.9 s laps.

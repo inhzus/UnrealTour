@@ -63,7 +63,7 @@ void ATourDriver::StartRecording()
             TEXT("tire_grain_pct"),TEXT("mu_scale"),TEXT("relax_alpha_deg"),TEXT("relax_kappa"),
             TEXT("align_torque_Nm")})
             Header+=FString::Printf(TEXT(",%s_%s"),Name,Field);
-    Header+=TEXT("\n");
+    Header+=TEXT(",gear,shift_cut,launch_scale,diff_mode\n");
     FTCHARToUTF8 HeaderBytes(*Header);
     Telemetry->Serialize((void*)HeaderBytes.Get(),HeaderBytes.Length());
 }
@@ -112,6 +112,7 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
             T.TempC,T.CarcassC,T.Wear*100.,T.Grain*100.,T.MuScale,
             FMath::RadiansToDegrees(T.RelaxAlphaRad),T.RelaxKappa,T.AlignTorqueNm);
     }
+    Row+=FString::Printf(TEXT(",%d,%.4f,%.4f,%d"),Powertrain.Gear,Powertrain.ShiftCut,Powertrain.LaunchScale,Powertrain.DiffMode);
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

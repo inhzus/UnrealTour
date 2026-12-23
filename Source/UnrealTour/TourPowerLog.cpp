@@ -44,6 +44,7 @@ void ATourDriver::BeginPowerLog()
             TEXT("tire_grain_pct"),TEXT("mu_scale"),TEXT("relax_alpha_deg"),TEXT("relax_kappa"),
             TEXT("align_torque_Nm")})
             Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Columns+=TEXT(",gear,shift_cut,launch_scale,diff_mode");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -94,6 +95,7 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             TireW.TempC,TireW.CarcassC,TireW.Wear*100.,TireW.Grain*100.,TireW.MuScale,
             FMath::RadiansToDegrees(TireW.RelaxAlphaRad),TireW.RelaxKappa,TireW.AlignTorqueNm);
     }
+    Row+=FString::Printf(TEXT(",%d,%.4f,%.4f,%d"),A.Gear,A.ShiftCut,A.LaunchScale,A.DiffMode);
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "TourTire.h"
+#include "TourDrivetrain.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -76,6 +77,9 @@ namespace TourUltra
         double Rpm[3]={}, TorqueNm[3]={}; // front differential, RL, RR
         double DriveN=0., BrakeN=0., RegenN=0., RollingN=0., DragN=0., DownN=0.;
         double DCWatts=0., LimitW=0., DriveW=0., RegenW=0.;
+        // Stage 3 drivetrain/assist state telemetry.
+        int32 Gear=1, DiffMode=0;
+        double ShiftCut=1., LaunchScale=1.;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -86,6 +90,8 @@ namespace TourUltra
         TourTire::ECombinedMode Combined=TourTire::ECombinedMode::LateralPriority;
         bool bTransient=true;
         bool bThermal=true;
+        TourDrivetrain::FConfig DriveConfig;
+        TourDrivetrain::FState DriveState;
         void Reset()
         {
             Params=TourTire::FParams();
@@ -93,6 +99,7 @@ namespace TourUltra
             bTransient=true;
             bThermal=true;
             for (auto& T : Tire) T.Reset(Params);
+            DriveState.Reset();
         }
         FVehicleState() { Reset(); }
     };

@@ -1,0 +1,235 @@
+#include "TourSound.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "../TourDisplay.h"
+#include "HAL/FileManager.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+
+// Deterministic offline renders of the production voice. This exercises the
+// exact DSP used by UTourAudioComponent without the device or mixer, and
+// writes 48 kHz stereo 16-bit WAVs for audition and spectral analysis.
+namespace
+{
+void WriteWav(const FString& Path, const TArray<int16>& Samples, int32 Rate)
+{
+    TArray<uint8> Bytes;
+    const int32 DataBytes=Samples.Num()*2;
+    Bytes.SetNumUninitialized(44+DataBytes);
+    auto Put16=[&](int32 At, uint16 Value) { Bytes[At]=uint8(Value); Bytes[At+1]=uint8(Value>>8); };
+    auto Put32=[&](int32 At, uint32 Value)
+    {
+        Bytes[At]=uint8(Value); Bytes[At+1]=uint8(Value>>8);
+        Bytes[At+2]=uint8(Value>>16); Bytes[At+3]=uint8(Value>>24);
+    };
+    Put32(0,0x46464952u); // RIFF
+    Put32(4,uint32(36+DataBytes));
+    Put32(8,0x45564157u); // WAVE
+    Put32(12,0x20746d66u); // fmt
+    Put32(16,16);
+    Put16(20,1); // PCM
+    Put16(22,2); // stereo
+    Put32(24,uint32(Rate));
+    Put32(28,uint32(Rate*4));
+    Put16(32,4);
+    Put16(34,16);
+    Put32(36,0x61746164u); // data
+    Put32(40,uint32(DataBytes));
+    for (int32 I=0; I<Samples.Num(); ++I)
+    {
+        const uint16 V=uint16(Samples[I]);
+        Bytes[44+I*2]=uint8(V);
+        Bytes[45+I*2]=uint8(V>>8);
+    }
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path),true);
+    FFileHelper::SaveArrayToFile(Bytes,*Path);
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioBenchTest,"UnrealTour.Audio.Bench",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioBenchTest::RunTest(const FString&)
+{
+    constexpr int32 Rate=48000;
+    constexpr int32 Block=512;
+    const FString Dir=FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("AudioEvidence"),TEXT("Latest"));
+    IFileManager::Get().MakeDirectory(*Dir,true);
+
+    struct FResult { float Peak=0; double Rms=0; double Dc=0; int32 Frames=0; };
+    auto Render=[&](const TCHAR* Name, double Seconds, TFunctionRef<void(TourSound::FFrame&, double)> Script)->FResult
+    {
+        TourSound::FVoice Voice(Rate);
+        TourSound::FFrame Frame;
+        Frame.Engine=1;
+        const int32 Total=int32(FMath::RoundToDouble(Seconds*Rate));
+        TArray<int16> Pcm;
+        Pcm.Reserve(Total*2);
+        float Buffer[Block*2];
+        FResult Out;
+        double SumSq=0., Sum=0.;
+        for (int32 At=0; At<Total; At+=Block)
+        {
+            const double T=double(At)/Rate;
+            Script(Frame,T);
+            Voice.Render(Frame,Buffer,Block);
+            for (int32 I=0; I<Block; ++I)
+            {
+                const float L=Buffer[I*2], R=Buffer[I*2+1];
+                Out.Peak=FMath::Max(Out.Peak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                SumSq+=double(L)*L+double(R)*R;
+                Sum+=L+R;
+                Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(L,-1.f,1.f)*32767.f)));
+                Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(R,-1.f,1.f)*32767.f)));
+            }
+        }
+        Out.Frames=Total;
+        Out.Rms=FMath::Sqrt(SumSq/(2.*Total));
+        Out.Dc=Sum/(2.*Total);
+        WriteWav(FPaths::Combine(Dir,FString(Name)+TEXT(".wav")),Pcm,Rate);
+        const double PeakDb=20.*FMath::Loge(FMath::Max(double(Out.Peak),1e-9))/2.302585092994046;
+        const double RmsDb=20.*FMath::Loge(FMath::Max(Out.Rms,1e-9))/2.302585092994046;
+        AddInfo(FString::Printf(TEXT("%s: %.2f sec, peak %.4f (%.2f dBFS), rms %.4f (%.2f dBFS), dc %.6f"),
+            Name,Seconds,double(Out.Peak),PeakDb,Out.Rms,RmsDb,Out.Dc));
+        return Out;
+    };
+    auto Stem=[&](TourSound::FFrame& Frame)
+    {
+        Frame.Engine=1; Frame.Wind=0; Frame.Tires=0; Frame.Hood=0; Frame.Far=0;
+        Frame.Road={};
+    };
+    // 1. Idle with two neutral rev blips.
+    FTourTelemetry DashIdle;
+    Render(TEXT("Engine_Idle"),6.0,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        float Kph=0, Thr=0;
+        if (T>=4.0 && T<4.45) { Thr=.35f; }
+        if (T>=5.0 && T<5.55) { Thr=.75f; }
+        DashIdle.UpdateGear(Kph,Thr);
+        F.SpeedKph=Kph; F.Rpm=DashIdle.Rpm; F.Gear=DashIdle.Gear; F.Throttle=Thr; F.ForwardG=0;
+    });
+
+    // 2. Part throttle through the gears.
+    FTourTelemetry DashPart;
+    Render(TEXT("Engine_PartThrottle"),6.0,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        const float Kph=55.f+105.f*float(T/6.0);
+        const float Thr=.28f+.14f*FMath::Sin(float(T*2.1));
+        DashPart.UpdateGear(Kph,Thr);
+        F.SpeedKph=Kph; F.Rpm=DashPart.Rpm; F.Gear=DashPart.Gear; F.Throttle=Thr; F.ForwardG=.15f;
+    });
+
+    // 3. Full throttle sweep through all seven gears.
+    FTourTelemetry DashSweep;
+    Render(TEXT("Engine_FullThrottleSweep"),16.0,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        const float Kph=355.f*FMath::Pow(float(T/16.0),.55f);
+        DashSweep.UpdateGear(Kph,1.f);
+        F.SpeedKph=Kph; F.Rpm=DashSweep.Rpm; F.Gear=DashSweep.Gear; F.Throttle=1.f; F.ForwardG=.85f;
+    });
+
+    // 4. Fast sequence of six upshifts and six downshifts.
+    FTourTelemetry DashShifts;
+    Render(TEXT("Engine_Gearshifts"),10.5,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        float Kph=50; float Thr=1.f; F.ForwardG=.85f;
+        if (T>=.5 && T<1.2) Kph=66;
+        else if (T>=1.2 && T<1.9) Kph=106;
+        else if (T>=1.9 && T<2.6) Kph=148;
+        else if (T>=2.6 && T<3.3) Kph=189;
+        else if (T>=3.3 && T<4.0) Kph=231;
+        else if (T>=4.0 && T<4.8) Kph=280;
+        else if (T>=4.8 && T<5.5) { Kph=240; Thr=0; }
+        else if (T>=5.5 && T<6.2) { Kph=197; Thr=0; }
+        else if (T>=6.2 && T<6.9) { Kph=159; Thr=0; }
+        else if (T>=6.9 && T<7.6) { Kph=123; Thr=0; }
+        else if (T>=7.6 && T<8.3) { Kph=85; Thr=0; }
+        else if (T>=8.3) { Kph=50; Thr=0; }
+        DashShifts.UpdateGear(Kph,Thr);
+        F.SpeedKph=Kph; F.Rpm=DashShifts.Rpm; F.Gear=DashShifts.Gear; F.Throttle=Thr; F.ForwardG=Thr>0?F.ForwardG:0.f;
+    });
+
+    // 5. High RPM lift-off, overrun crackle and a downshift.
+    FTourTelemetry DashOverrun;
+    Render(TEXT("Engine_Overrun"),7.5,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        float Kph=265; float Thr=0;
+        if (T<.9) { Kph=265; Thr=1; }
+        else if (T<4.2) { Kph=float(265-28*(T-.9)); Thr=0; }
+        else if (T<6.0) { Kph=float(236-14*(T-4.2)); Thr=.18f; }
+        else { Kph=float(224-30*(T-6.0)); Thr=0; }
+        DashOverrun.UpdateGear(Kph,Thr);
+        F.SpeedKph=Kph; F.Rpm=DashOverrun.Rpm; F.Gear=DashOverrun.Gear; F.Throttle=Thr; F.ForwardG=Thr>.5f?.85f:-.25f;
+    });
+
+    // 6. Four steady-RPM full-load steps (2 s each) for spectral tilt checks.
+    Render(TEXT("Engine_SteadyRpm"),8.0,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        const int32 Step=FMath::Clamp(int32(T/2.0),0,3);
+        static const float Rpm[4]={2000.f,4000.f,6200.f,8000.f};
+        F.Rpm=Rpm[Step];
+        F.SpeedKph=Rpm[Step]/8200.f*184.f;
+        F.Gear=4; F.Throttle=1.f; F.ForwardG=.85f;
+    });
+
+    // 7. Complete scripted lap excerpt: launch, seven gears, lift, brake with
+    // downshifts, corner with slip and kerb, part-throttle exit and idle.
+    FTourTelemetry DashDemo;
+    Render(TEXT("Mix_GT_Demo"),24.0,[&](TourSound::FFrame& F, double T)
+    {
+        float Kph=0, Thr=0, Brake=0, Slip=0, Kerb=0, Edge=0, FwdG=0;
+        F.Engine=1; F.Wind=1; F.Tires=1; F.Hood=0; F.Far=0; F.Road={};
+        if (T<1.5f)
+        {
+            Kph=0; Thr=0; FwdG=0;
+        }
+        else if (T<15.5)
+        {
+            const float U=float((T-1.5)/14.0);
+            Kph=350.f*FMath::Pow(U,.55f);
+            Thr=1; FwdG=.85f;
+            if (T>11 && T<13) F.Hood=1;
+        }
+        else if (T<19.0)
+        {
+            const float U=float((T-15.5)/3.5);
+            Kph=350.f-205.f*FMath::Pow(U,.75f);
+            Thr=0; Brake=1.f; FwdG=-.9f;
+        }
+        else if (T<22.0)
+        {
+            const float U=float((T-19.0)/3.0);
+            Kph=145.f-25.f*U;
+            Thr=.22f+.22f*FMath::Sin(float((T-19.0)*2.2));
+            Slip=.05f+.085f*FMath::Sin(float((T-19.0)*1.7));
+            if (T>19.8 && T<20.6) Kerb=.85f;
+            if (T>20.7 && T<21.1) Edge=520.f;
+            F.Far=1;
+        }
+        else if (T<23.5)
+        {
+            const float U=float((T-22.0)/1.5);
+            Kph=120.f+95.f*U;
+            Thr=.85f; FwdG=.6f;
+        }
+        else
+        {
+            Kph=215.f; Thr=0; FwdG=-.3f;
+        }
+        DashDemo.UpdateGear(Kph,Thr);
+        F.SpeedKph=Kph; F.Rpm=DashDemo.Rpm; F.Gear=DashDemo.Gear; F.Throttle=Thr; F.ForwardG=FwdG;
+        // Four loaded wheels, with modeled longitudinal slip under braking and cornering.
+        const float SlipRatio=(Brake>.5f) ? .085f : (Slip>.08f ? .075f : .015f);
+        for (int32 I=0; I<4; ++I)
+            F.Road.AddWheel(1.f,Slip,Brake,Edge,Kerb,SlipRatio);
+    });
+    return true;
+}
+#endif

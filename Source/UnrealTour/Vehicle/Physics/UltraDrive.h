@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "TourTire.h"
 #include "TourDrivetrain.h"
+#include "TourBrakes.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -68,6 +69,9 @@ namespace TourUltra
         // Stage 2 tire state telemetry.
         double TempC=85., CarcassC=85., Wear=0., Grain=0.;
         double MuScale=1., RelaxAlphaRad=0., RelaxKappa=0., SlipAngleEffRad=0., AlignTorqueNm=0.;
+        // Stage 5 brake telemetry.
+        double DiscTempC=40., BrakeFade=1., AbsScale=1., HandbrakeNm=0.;
+        bool bAbsActive=false;
         double LongitudinalN() const { return Fx; }
     };
 
@@ -80,6 +84,7 @@ namespace TourUltra
         // Stage 3 drivetrain/assist state telemetry.
         int32 Gear=1, DiffMode=0;
         double ShiftCut=1., LaunchScale=1.;
+        double BrakePressureFront=0., BrakePressureRear=0., BrakeRegenEnergyJ=0.;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -91,8 +96,11 @@ namespace TourUltra
         bool bTransient=true;
         bool bThermal=true;
         bool bLongitudinalTransient=false;
+        bool bBrakeV2=false;
         TourDrivetrain::FConfig DriveConfig;
         TourDrivetrain::FState DriveState;
+        TourBrakes::FBrakeSpec BrakeSpec;
+        TourBrakes::FBrakeState BrakeState;
         void Reset()
         {
             Params=TourTire::FParams();
@@ -125,6 +133,8 @@ namespace TourUltra
             bLongitudinalTransient=false;
             for (auto& T : Tire) TourTire::InitState(T,Params);
             DriveState.Reset();
+            BrakeSpec=bBrakeV2 ? TourBrakes::FBrakeSpec() : TourBrakes::FBrakeSpec::ProductionCompat();
+            TourBrakes::ResetState(BrakeState,BrakeSpec);
         }
         FVehicleState() { Reset(); }
     };

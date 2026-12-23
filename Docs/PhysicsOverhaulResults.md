@@ -171,3 +171,19 @@ Commit: Stage 4 (suspension geometry module + telemetry).
 - `UnrealTour.Drive.*` all pass (exit 0), including existing HandlingDynamics/SuspensionModel/FrameRateStability and new SuspensionGeometry.
 - Straight 120 Hz capture after Stage 4 passes (`TOUR STRAIGHT PASS peakKph=361.773`) with unchanged 120 Hz envelope (PhysicsBench PASS); telemetry columns align and include camber/toe.
 - Known limits: default production corner loads still use the calibrated `TourVehicle` spring/damper/ARB/bump-stop model; the kinematic geometry and unsprung model are available and tested but not force-coupled by default to keep the calibrated envelope and rate stability. Owner visual/feel acceptance for geometry coupling (camber curves, anti-dive pitch, wheel-hop) remains open.
+
+## Stage 5 — Braking system integration
+
+Commit: Stage 5 (TourBrakes wired into production `TourUltra::Step`).
+
+### What changed
+
+- `UltraDrive.{h,cpp}`: `FVehicleState` now owns `TourBrakes::FBrakeSpec BrakeSpec` and `TourBrakes::FBrakeState BrakeState` (reset on spawn/ReturnToGrid); `UltraDrive::Step` calls `TourBrakes::Step` once per substep across all four wheels with pedal, speed, estimated wheel slip, tire longitudinal capacity and radius, then applies the returned friction torque to the existing calibrated force-request path (capped by tire ellipse capacity). Default spec is `FBrakeSpec::ProductionCompat()` (exact 4,500/2,500 Nm caps, linear pedal, no ABS/fade/lag) so the calibrated envelope is exact; `FVehicleState.bBrakeV2=true` with `FBrakeSpec()` enables the full v2 stack (pad bite, pressure lag, bias, thermal disc fade/recovery, ABS feed-forward/feedback, handbrake/ESC hooks and regen blending).
+- `FOutput`/`FWheel` brake telemetry: `DiscTempC`, `BrakeFade`, `AbsScale`, `bAbsActive`, `HandbrakeNm`, pressures and regen energy; appended per-wheel `brake_disc_C,brake_fade,abs_active` columns to `power.csv` and `telemetry.csv` (166 columns × aligned rows at 120 Hz).
+- Tests: new `UnrealTour.Drive.BrakeIntegration` covering persistent compatibility stop, v2 ABS/thermal stop, 10 repeated stops with fade then 180 s cooldown recovery, and stateless brake telemetry/force identity. Existing `UnrealTour.Drive.Braking`, `TireBrakeSim`, `TireBrakeBench` module tests remain canonical.
+
+### Acceptance evidence
+
+- `BRAKEINT`: compatibility stateless 100–0 32.1469 m = stateful 32.1469 m (exact old stop; max disc 143.89 °C, fade 1.0); v2 100–0 32.1469 m with ABS active 1016 wheel-steps, max disc 120.86 °C, tire 85.03 °C; 10 repeated v2 100–0 stops lengthen 32.147 → 41.210 m (+28.2 %), peak disc 612.56 °C, minimum fade 0.450; 180 s cooldown at 35 m/s recovers disc to 137.06 °C and fade to 1.000.
+- All `UnrealTour.Drive.*` tests pass (exit 0); 120 Hz straight capture `TOUR STRAIGHT PASS peakKph=361.773`, `PhysicsBench.py` PASS with identical envelope and aligned 166-column telemetry.
+- Known limits: production default intentionally keeps ProductionCompat braking to preserve the exact stop envelope and rate sensitivity; v2 ABS uses a simplified slip estimate in the force-request path (full wheel-dynamics ABS is validated in `TireBrakeSim`/`TireBrakeBench`); handbrake and ESC per-wheel delta hooks are exposed in `TourBrakes`/`BrakeInput` but not yet bound to a new default control or Stage 7 ESC output.

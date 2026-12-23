@@ -48,6 +48,8 @@ void ATourDriver::BeginPowerLog()
     Columns+=TEXT(",gear,shift_cut,launch_scale,diff_mode");
     for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
         Columns+=FString::Printf(TEXT(",%s_camber_deg,%s_toe_deg"),Name,Name);
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        Columns+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -105,6 +107,11 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         const auto K=Geometry.Kinematics(I,Patches[I].TravelM);
         Row+=FString::Printf(TEXT(",%.4f,%.4f"),FMath::RadiansToDegrees(K.CamberRad),
             FMath::RadiansToDegrees(K.ToeRad));
+    }
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& TireW=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
     }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())

@@ -70,6 +70,8 @@ void ATourDriver::StartRecording()
         FString Extra;
         for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
             Extra+=FString::Printf(TEXT(",%s_camber_deg,%s_toe_deg"),Name,Name);
+        for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+            Extra+=FString::Printf(TEXT(",%s_brake_disc_C,%s_brake_fade,%s_abs_active"),Name,Name,Name);
         if (NewlinePos!=INDEX_NONE) Header=Header.Left(NewlinePos)+Extra+Header.Mid(NewlinePos);
     }
     FTCHARToUTF8 HeaderBytes(*Header);
@@ -127,6 +129,11 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
         const auto K=Geometry.Kinematics(I,Patches[I].TravelM);
         Row+=FString::Printf(TEXT(",%.4f,%.4f"),FMath::RadiansToDegrees(K.CamberRad),
             FMath::RadiansToDegrees(K.ToeRad));
+    }
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& TireW=Powertrain.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
     }
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);

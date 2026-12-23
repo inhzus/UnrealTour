@@ -107,7 +107,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     Out.DiffMode=DriveFrame.DiffMode;
     const double Demand=Gas*(.4+.6*Gas)*DriveFrame.ShiftCut*DriveFrame.LaunchScale;
     const double Stop=FMath::Clamp(Brake,0.,1.);
-    double Capacity[4],Compliance[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4];
+    double Capacity[4],Compliance[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
     TourTire::ESurface Surface[4];
     for (int32 I=0; I<4; ++I)
     {
@@ -151,12 +151,47 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // lateral grip in the calibrated compatibility mode.
         Capacity[I]=W.GripN*TourTire::LongitudinalLimit(Qy[I],TP);
         Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,W.GripN);
+        CrrAll[I]=TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP);
+    }
+    // Stage 5 braking stack: one TourBrakes::Step per substep for all four
+    // wheels (pedal curve, bias, pressure lag, fade, ABS and handbrake/ESC
+    // blending). ProductionCompat reproduces the old 4,500/2,500 Nm caps;
+    // bBrakeV2 selects the full v2 spec.
+    TourBrakes::FBrakeInput BIn;
+    BIn.Pedal=Stop;
+    BIn.Handbrake=0.;
+    BIn.SpeedMps=SpeedMps;
+    BIn.RadiusM=FSpec::Radius;
+    for (int32 I=0; I<4; ++I)
+    {
+        const double ReqTorque=(I<2 ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm)*Stop;
+        const double CapTorque=Capacity[I]*FSpec::Radius;
+        BIn.WheelSlipRatio[I]=CapTorque>1.e-6 ?
+            -FMath::Clamp(ReqTorque/FMath::Max(1.,CapTorque),0.,1.)*TP.PeakSlipRatio : 0.;
+        BIn.WheelSpeedMps[I]=C[I].SpeedMps;
+        BIn.bAbsEnabled[I]=true;
+        BIn.TireLongitudinalCapacityN[I]=Capacity[I];
+        BIn.AvailableRegenTorqueNm[I]=0.;
+        BIn.EscTorqueDeltaNm[I]=0.;
+    }
+    const TourBrakes::FBrakeOutput BOut=TourBrakes::Step(VS.BrakeState,VS.BrakeSpec,BIn,Dt);
+    Out.BrakePressureFront=BOut.PressureFront;
+    Out.BrakePressureRear=BOut.PressureRear;
+    Out.BrakeRegenEnergyJ=BOut.RegenEnergyJ;
+    for (int32 I=0; I<4; ++I)
+    {
+        FWheel& W=Out.Wheel[I];
         const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
-        const double BrakeFraction=C[I].SpeedMps<-.1 ? FMath::Max(Stop,Gas) : Stop;
-        const double BrakeCapacity=(I<2 ? 4500. : 2500.)/FSpec::Radius;
-        W.BrakeN=Direction*FMath::Min(BrakeFraction*BrakeCapacity,Capacity[I]);
-        const double Crr=TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP);
-        W.RollingN=Direction*FMath::Min(Crr*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
+        // Keep the old reverse-roll friction braking priority.
+        const double FrictionTorque=C[I].SpeedMps<-.1 ?
+            FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
+        W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
+        W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
+        W.DiscTempC=BOut.DiscTempC[I];
+        W.BrakeFade=BOut.Fade[I];
+        W.bAbsActive=BOut.bAbsActive[I];
+        W.AbsScale=BOut.AbsScale[I];
+        W.HandbrakeNm=BOut.HandbrakeNm[I];
     }
 
     // One open front differential, two independent rear motors. The DC budget is

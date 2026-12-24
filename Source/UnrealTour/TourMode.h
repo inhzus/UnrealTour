@@ -10,9 +10,12 @@
 #include "TourRacingDriver.h"
 #include "TourManual.h"
 #include "TourSettings.h"
+
+#include "Menu/TourMenuModel.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
+class ATourMenuStage;
 class UBoxComponent;
 class UCameraComponent;
 class UTourAudioComponent;
@@ -54,6 +57,26 @@ public:
     bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
     bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
+    // Main menu state and actions (implementation in TourMode.cpp / Menu).
+    bool IsInMenu() const { return bMenu; }
+    void EnterMenu();
+    void StartDriveFromMenu();
+    void MenuMoveFocus(int32 Delta);
+    void MenuAdjust(int32 Delta);
+    void MenuActivate();
+    void MenuSelectPaint(int32 Index);
+    void MenuSetMapView(TourMenu::EMapView View);
+    void MenuSetFocus(TourMenu::EFocus Focus);
+    void MenuQuit();
+    void MenuOpenSettings();
+    void MenuShowStatus(const FString& Text, double Seconds = 3.0);
+    bool bMenu=false;
+    // Settings/overlay integration: while true the menu still renders but its
+    // keyboard, gamepad and hitbox navigation is suspended for another panel.
+    bool bMenuOverlay=false;
+    TourMenu::FMenuState Menu;
+    FString MenuSettingsCommand;
+    UPROPERTY(Transient) TObjectPtr<ATourMenuStage> MenuStage;
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;
@@ -94,6 +117,12 @@ private:
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
     UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
     void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
+    void InitDrive();
+    void TickMenu(float Dt);
+    void ApplyMenuCamera();
+    void HandleMenuCommand(TourMenu::EMenuCommand Command);
+    void SyncMenuStage(bool bSave);
+    void RequestMenuShot(const FString& Name);
     FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;
     float Spin[4]={};
@@ -141,4 +170,15 @@ private:
     void ExecuteSettingsCommands(const TArray<FString>& Commands);
     double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
+    // Main-menu runtime state (kept out of the pure model).
+    double MenuCaptureAt=0.;
+    int32 MenuCaptureStep=0;
+    double MenuBenchStart=0., MenuBenchSeconds=0., MenuBenchWarmup=0., MenuBenchFirst=0.;
+    int32 MenuBenchFrames=0;
+    int32 MenuBenchWarmFrames=0;
+    TArray<double> MenuBenchTimes;
+    FString MenuShotDir;
+    bool bMenuCapture=false;
+    bool bMenuBench=false;
+    bool bMenuNoSave=false;
 };

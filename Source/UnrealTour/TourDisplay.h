@@ -50,4 +50,8 @@ public:
     static bool HandleSettingsClick(ATourDriver& Car,APlayerController* PC);
     float CategoryMarker=-1.f;
     void DrawSettingsScreen(const ATourDriver& Car);
+
+    // Main-menu rendering and mouse hitbox routing live in Menu/TourMenuUI.cpp.
+    void DrawMainMenu();
+    bool HandleMenuHitBox(FName BoxName);
 };

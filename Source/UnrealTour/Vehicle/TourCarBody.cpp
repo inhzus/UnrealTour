@@ -1377,6 +1377,7 @@ void ATourCarBody::BeginPlay()
 		TailLights = Materials[Red];
 		TailBrakeLights = Materials[TailBrake];
 		TailLensMaterial = Materials[TailLens];
+		PaintMaterial = Materials[Paint];
 	}
 	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"));
 	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!
@@ -1540,6 +1541,14 @@ void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
 	{
 		if (M) M->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
 	}
+}
+
+void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness)
+{
+	if (!PaintMaterial) return;
+	PaintMaterial->SetVectorParameterValue(TEXT("Color"), Color);
+	PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Metallic);
+	PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Roughness);
 }
 
 

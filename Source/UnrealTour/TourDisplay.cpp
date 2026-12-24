@@ -191,6 +191,7 @@ namespace
 void ATourDisplay::NotifyHitBoxClick(FName BoxName)
 {
     Super::NotifyHitBoxClick(BoxName);
+    if (HandleMenuHitBox(BoxName)) return;
     if (BoxName==ExitButton)
         if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
             Car->ExitAutoDrive(TEXT("button"));
@@ -200,7 +201,9 @@ void ATourDisplay::DrawHUD()
 {
     Super::DrawHUD();
     const auto* Car=Cast<ATourDriver>(GetOwningPawn());
-    if (!Car || !Canvas || Car->bInspect || Car->Route.Length<=0.) return;
+    if (!Car || !Canvas) return;
+    if (Car->IsInMenu()) { DrawMainMenu(); return; }
+    if (Car->bInspect || Car->Route.Length<=0.) return;
     const auto& Lap=Car->Lap;
     const auto& Data=Car->Instruments;
     const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
@@ -362,7 +365,7 @@ void ATourDisplay::DrawHUD()
 
     if (Car->IsManualDrive())
     {
-        Rect(36,H-54,429,28,FLinearColor(.005f,.012f,.024f,.56f));
+        Rect(36,H-54,516,28,FLinearColor(.005f,.012f,.024f,.56f));
         Label(TEXT("RMB drag / RS"),94,H-40,11,Ice);
         Label(TEXT("Look"),170,H-40,11,White,TEXT("Regular"));
         Label(TEXT("C / R3"),228,H-40,11,Ice);
@@ -371,14 +374,18 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("Sides"),369,H-40,11,White,TEXT("Regular"));
         Label(TEXT("V"),414,H-40,11,Ice);
         Label(TEXT("View"),440,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("M"),472,H-40,11,Ice);
+        Label(TEXT("Menu"),496,H-40,11,White,TEXT("Regular"));
     }
     else if (Car->IsInteractiveAutoDrive())
     {
-        Rect(36,H-54,350,28,FLinearColor(.005f,.012f,.024f,.66f));
+        Rect(36,H-54,430,28,FLinearColor(.005f,.012f,.024f,.66f));
         Label(TEXT("Hold right mouse + drag"),134,H-40,11,Ice);
         Label(TEXT("Look"),248,H-40,11,White,TEXT("Regular"));
         Label(TEXT("V"),302,H-40,11,Ice);
         Label(TEXT("View"),342,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("M"),374,H-40,11,Ice);
+        Label(TEXT("Menu"),398,H-40,11,White,TEXT("Regular"));
     }
 
     const float Meter=Mid+290;

@@ -23,6 +23,14 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 
 For a level 10 km test strip use `.\Play.cmd -TourStraight`. For the earlier driving model use `-TourLegacy`. The bounded benchmark still selects its original driver unless you pass `-TourAI` directly. See the [combined steering and wheel tests](Docs/ContactAndCornering.md) for the current results and limits during frame stalls.
 
+## Main Menu (`Menu.cmd`)
+
+- **Menu.cmd** builds the editor module and opens the in-game main menu: vehicle and paint selection with a live 3D showroom preview, Silverstone circuit information and a live top-down 3D relief map background, then **Start Drive**.
+- **Menu.cmd -TourAI** starts AutoDrive after the menu. `Play.cmd -TourMenu` and `DriveAI.cmd -TourMenu` open the same menu. The menu is opt-in: launchers without `-TourMenu` keep the direct quick start, and smoke, probe, lap, photo, straight and bounded AI runs ignore `-TourMenu`.
+- Controls: Up/Down or W/S moves focus, Left/Right or A/D (or D-pad) changes the focused selector, Enter/Space/A activates, G opens the Settings hook, Esc/B quits, and the mouse clicks buttons and paint swatches. During manual or interactive AI driving press **M** to return to the menu.
+- Selections persist in `Saved/Config/MainMenu.ini` (defaults in `Config/DefaultMenu.ini`; command-line overrides `-TourVehicle=`, `-TourPaint=`, `-TourTrack=`, `-TourVariation=`, `-TourMapView=`). The selected paint is applied to the next drive from either launcher.
+- `-TourMenuCapture` writes real in-game screenshots to `Saved/MainMenu/` and exits; `-TourMenuBench=5` logs menu frame times. See [Docs/MainMenu.md](Docs/MainMenu.md) for architecture, extensibility, settings integration and evidence.
+
 ## Driving sound
 
 `Play.cmd` and `DriveAI.cmd` start with a synthesized petrol-style racing six built like a GT race-car machine: two detuned three-into-one exhaust banks with load/RPM-dependent saturation and formants, induction honk, valve and gear-mesh mechanicals, turbo spool/blow-off, shift cut/clunk/rev-match blip, overrun crackle and an ignition-cut limiter. Tyres add stereo roar, squeal, kerb rattle and brake texture; wind uses four filtered stereo bands; short early reflections widen the engine while keeping mono compatibility. **V** changes the camera and the sound perspective. **R** resets the car, battery and sound in manual driving. The D1–D7 indicator and rev strip follow the synthesized shifts. MOTOR shows the faster rear motor's RPM, SOC shows battery charge and signed kW shows battery draw or recovery.
@@ -62,6 +70,7 @@ At 3840×2160, 125% shades 4800×2700 pixels per frame, about 56% more than nati
 | Orbit in inspection | Right stick | Arrow keys |
 | Zoom in inspection | | Page Up / Page Down |
 | Show model credits with the HUD visible, including during AutoDrive | | Hold K |
+| Return to the main menu | | M |
 | Quit standalone | | Esc |
 
 In close and far chase, you can orbit a full circle. Release the mouse button or center the stick to spring back behind the car. In hood view the camera turns in place and rises to clear the SU7 roof when you look back. Glances switch immediately while held and restore your driving view on release.

@@ -45,4 +45,7 @@ class ATourDisplay : public AHUD
 public:
     virtual void DrawHUD() override;
     virtual void NotifyHitBoxClick(FName BoxName) override;
+    // Main-menu rendering and mouse hitbox routing live in Menu/TourMenuUI.cpp.
+    void DrawMainMenu();
+    bool HandleMenuHitBox(FName BoxName);
 };

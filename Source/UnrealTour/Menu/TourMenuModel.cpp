@@ -1,0 +1,454 @@
+#include "TourMenuModel.h"
+#include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "../Track/CircuitLayout.h"
+#include "../Vehicle/Physics/UltraDrive.h"
+
+namespace TourMenu
+{
+    namespace
+    {
+        const TCHAR* SectionMenu = TEXT("MainMenu");
+        const TCHAR* SectionSettings = TEXT("Settings");
+
+        bool SameId(const FString& A, const TCHAR* B)
+        {
+            return A.Equals(B, ESearchCase::IgnoreCase);
+        }
+
+        int32 FindId(const TArray<FString>& Ids, const FString& Wanted)
+        {
+            if (Wanted.IsEmpty()) return INDEX_NONE;
+            for (int32 I = 0; I < Ids.Num(); ++I)
+                if (Ids[I].Equals(Wanted, ESearchCase::IgnoreCase)) return I;
+            return INDEX_NONE;
+        }
+
+        FString ReadValue(const FConfigFile& File, const TCHAR* Section, const TCHAR* Key)
+        {
+            FString Value;
+            if (File.GetString(Section, Key, Value)) Value.TrimStartAndEndInline();
+            return Value;
+        }
+
+        void ComputeSilverstoneLength(double& OutLengthM, int32& OutMinWidthCm, int32& OutMaxWidthCm)
+        {
+            const TourCircuit::FLayout Course;
+            double LengthCm = 0.;
+            int32 MinW = MAX_int32, MaxW = 0;
+            for (int32 I = 0; I < Course.Line.Num(); ++I)
+            {
+                LengthCm += FVector::Dist(Course.At(I), Course.At(I + 1));
+                const int32 W = int32(FMath::RoundToDouble(Course.Width(I)));
+                MinW = FMath::Min(MinW, W);
+                MaxW = FMath::Max(MaxW, W);
+            }
+            OutLengthM = LengthCm * 0.01;
+            OutMinWidthCm = MinW;
+            OutMaxWidthCm = MaxW;
+        }
+
+        TArray<FVehicleEntry> BuildVehicles()
+        {
+            using namespace TourUltra;
+            FVehicleEntry Su7;
+            Su7.Id = TEXT("su7-ultra");
+            Su7.Name = TEXT("Xiaomi SU7 Ultra");
+            Su7.Category = TEXT("Electric hyper-saloon");
+            Su7.Drivetrain = TEXT("Tri-motor AWD");
+            Su7.PhysicsModel = TEXT("TourUltra envelope  /  active physics");
+            Su7.MotorCount = 3;
+            // Values come from the production drivetrain constants. 0-100 and
+            // top speed are the documented 120 Hz simulation figures
+            // (Docs/UltraRuntime.md and Docs/IntegratedSU7.md); both are
+            // labelled as project-model estimates in the UI.
+            Su7.RatedPowerKw = FSpec::RatedW * 0.001;
+            Su7.PeakPowerKw = FSpec::PeakW * 0.001;
+            Su7.MotorPowerKw = (FrontMotor.PeakW + 2. * RearMotor.PeakW) * 0.001;
+            Su7.TorqueNm = FrontMotor.StallNm + 2. * RearMotor.StallNm;
+            Su7.MassKg = FSpec::Mass;
+            Su7.BatteryKwh = FSpec::UsableJ / 3600000.;
+            Su7.InitialSoc = 0.96;
+            Su7.ZeroTo100S = 2.39;
+            Su7.TopSpeedKph = 362.;
+            Su7.Paints = {
+                {TEXT("lightning-yellow"), TEXT("Lightning Yellow"), FLinearColor(1.f, 0.44f, 0.003f), 0.36f, 0.16f},
+                {TEXT("space-silver"), TEXT("Space Silver"), FLinearColor(0.44f, 0.47f, 0.52f), 0.86f, 0.20f},
+                {TEXT("pearl-white"), TEXT("Pearl White"), FLinearColor(0.86f, 0.86f, 0.83f), 0.22f, 0.17f},
+                {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.016f, 0.018f, 0.024f), 0.62f, 0.12f},
+            };
+            return {Su7};
+        }
+
+        TArray<FTrackEntry> BuildTracks()
+        {
+            double LengthM = 0.;
+            int32 MinHalfCm = 0, MaxHalfCm = 0;
+            ComputeSilverstoneLength(LengthM, MinHalfCm, MaxHalfCm);
+            const TourCircuit::FLayout Course;
+            FTrackEntry Silver;
+            Silver.Id = TEXT("silverstone-2024-gp");
+            Silver.Name = TEXT("Silverstone Circuit");
+            Silver.Region = TEXT("Northamptonshire, United Kingdom");
+            Silver.LayoutName = TEXT("2024 Grand Prix");
+            Silver.Description = TEXT("Surveyed 2024 Grand Prix loop. Clockwise, flat asphalt, 18 numbered bends from Abbey to Club with variable 12.4-17.2 m road width and kerbed corner complexes.");
+            Silver.LayoutSource = TEXT("Tools/Track/BuildSilverstone.py  /  Source/UnrealTour/Track/Silverstone.inl");
+            Silver.LengthM = LengthM;
+            Silver.CornerCount = Course.Bends.Num();
+            Silver.SectorCount = 3;
+            Silver.SampleCount = Course.Line.Num();
+            Silver.MinWidthM = MinHalfCm * 2. * 0.01;
+            Silver.MaxWidthM = MaxHalfCm * 2. * 0.01;
+            Silver.CornerNames = {
+                TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("The Loop"), TEXT("Aintree"),
+                TEXT("Brooklands"), TEXT("Luffield"), TEXT("Woodcote"), TEXT("Copse"), TEXT("Maggotts"),
+                TEXT("Becketts"), TEXT("Chapel"), TEXT("Stowe"), TEXT("Vale"), TEXT("Club")
+            };
+            // One label per bend in TourCircuit::FLayout::Bends order, matching
+            // the T01..T18 numbering used by the in-game brake cue.
+            Silver.BendLabels = {
+                TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("The Loop"), TEXT("Aintree"),
+                TEXT("Brooklands"), TEXT("Luffield"), TEXT("Woodcote"), TEXT("Copse"), TEXT("Maggotts"),
+                TEXT("Maggotts"), TEXT("Becketts"), TEXT("Becketts"), TEXT("Chapel"), TEXT("Stowe"),
+                TEXT("Vale"), TEXT("Club"), TEXT("Club")
+            };
+            Silver.Variations = {
+                {TEXT("gp-2024"), TEXT("2024 Grand Prix"), TEXT("Surveyed GP loop through the short-course junctions (current game layout)")}
+            };
+            return {Silver};
+        }
+    }
+
+    const TArray<FVehicleEntry>& Vehicles()
+    {
+        static const TArray<FVehicleEntry> List = BuildVehicles();
+        return List;
+    }
+
+    const TArray<FTrackEntry>& Tracks()
+    {
+        static const TArray<FTrackEntry> List = BuildTracks();
+        return List;
+    }
+
+    const FPaintVariant& FVehicleEntry::Paint(int32 Index) const
+    {
+        return Paints[WrapIndex(Index, Paints.Num())];
+    }
+
+    const FTrackVariant& FTrackEntry::Variation(int32 Index) const
+    {
+        return Variations[WrapIndex(Index, Variations.Num())];
+    }
+
+    const TArray<FString>& MapViewNames()
+    {
+        static const TArray<FString> Names = {TEXT("Orbit"), TEXT("Top-Down"), TEXT("Cinematic")};
+        return Names;
+    }
+
+    FString MapViewId(EMapView View)
+    {
+        switch (View)
+        {
+            case EMapView::Orbit: return TEXT("orbit");
+            case EMapView::TopDown: return TEXT("topdown");
+            case EMapView::Cinematic: return TEXT("cinematic");
+            default: return TEXT("orbit");
+        }
+    }
+
+    FString MapViewLabel(EMapView View)
+    {
+        return MapViewNames()[WrapIndex(int32(View), MapViewNames().Num())];
+    }
+
+    FString MapViewDescription(EMapView View)
+    {
+        switch (View)
+        {
+            case EMapView::TopDown: return TEXT("Near-vertical north-up map sweep");
+            case EMapView::Cinematic: return TEXT("Lower tilt, closer sweep across the relief");
+            default: return TEXT("Slow turntable orbit over the relief model");
+        }
+    }
+
+    bool ParseMapView(const FString& Text, EMapView& Out)
+    {
+        for (int32 I = 0; I < int32(EMapView::Count); ++I)
+        {
+            const auto View = EMapView(I);
+            if (SameId(Text, *MapViewId(View)) || SameId(Text, *MapViewLabel(View)))
+            {
+                Out = View;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    FString FocusLabel(EFocus Focus)
+    {
+        switch (Focus)
+        {
+            case EFocus::Vehicle: return TEXT("Vehicle");
+            case EFocus::Paint: return TEXT("Paint");
+            case EFocus::Track: return TEXT("Circuit");
+            case EFocus::Variation: return TEXT("Layout");
+            case EFocus::MapView: return TEXT("Map view");
+            case EFocus::Start: return TEXT("Start drive");
+            case EFocus::Settings: return TEXT("Settings");
+            case EFocus::Quit: return TEXT("Quit");
+            default: return TEXT("");
+        }
+    }
+
+    int32 WrapIndex(int32 Value, int32 Count)
+    {
+        if (Count <= 0) return 0;
+        return ((Value % Count) + Count) % Count;
+    }
+
+    void MoveVehicle(FMenuState& State, int32 Delta)
+    {
+        State.Vehicle = WrapIndex(State.Vehicle + Delta, Vehicles().Num());
+        const FVehicleEntry& Vehicle = GetVehicle(State);
+        State.Paint = WrapIndex(State.Paint, Vehicle.Paints.Num());
+    }
+
+    void MovePaint(FMenuState& State, int32 Delta)
+    {
+        const FVehicleEntry& Vehicle = GetVehicle(State);
+        State.Paint = WrapIndex(State.Paint + Delta, Vehicle.Paints.Num());
+    }
+
+    void SetPaint(FMenuState& State, int32 Index)
+    {
+        State.Paint = WrapIndex(Index, GetVehicle(State).Paints.Num());
+    }
+
+    void MoveTrack(FMenuState& State, int32 Delta)
+    {
+        State.Track = WrapIndex(State.Track + Delta, Tracks().Num());
+        State.Variation = WrapIndex(State.Variation, GetTrack(State).Variations.Num());
+    }
+
+    void MoveVariation(FMenuState& State, int32 Delta)
+    {
+        State.Variation = WrapIndex(State.Variation + Delta, GetTrack(State).Variations.Num());
+    }
+
+    void MoveMapView(FMenuState& State, int32 Delta)
+    {
+        State.MapView = EMapView(WrapIndex(int32(State.MapView) + Delta, int32(EMapView::Count)));
+    }
+
+    void SetMapView(FMenuState& State, EMapView View)
+    {
+        State.MapView = EMapView(WrapIndex(int32(View), int32(EMapView::Count)));
+    }
+
+    void MoveFocus(FMenuState& State, int32 Delta)
+    {
+        State.Focus = WrapIndex(State.Focus + Delta, int32(EFocus::Count));
+    }
+
+    void SetFocus(FMenuState& State, EFocus Focus)
+    {
+        State.Focus = int32(Focus);
+    }
+
+    bool AdjustFocus(FMenuState& State, int32 Delta)
+    {
+        if (Delta == 0) return false;
+        switch (EFocus(State.Focus))
+        {
+            case EFocus::Vehicle: MoveVehicle(State, Delta); return true;
+            case EFocus::Paint: MovePaint(State, Delta); return true;
+            case EFocus::Track: MoveTrack(State, Delta); return true;
+            case EFocus::Variation: MoveVariation(State, Delta); return true;
+            case EFocus::MapView: MoveMapView(State, Delta); return true;
+            default: return false;
+        }
+    }
+
+    EMenuCommand ActivateFocus(FMenuState& State)
+    {
+        switch (EFocus(State.Focus))
+        {
+            case EFocus::Vehicle:
+            case EFocus::Paint:
+            case EFocus::Track:
+            case EFocus::Variation:
+            case EFocus::MapView:
+                AdjustFocus(State, 1);
+                return EMenuCommand::Changed;
+            case EFocus::Start: return EMenuCommand::Start;
+            case EFocus::Settings: return EMenuCommand::Settings;
+            case EFocus::Quit: return EMenuCommand::Quit;
+            default: return EMenuCommand::None;
+        }
+    }
+
+    bool HasStatus(const FMenuState& State)
+    {
+        return !State.Status.IsEmpty() && State.StatusUntil > State.Clock;
+    }
+
+    const FVehicleEntry& GetVehicle(const FMenuState& State)
+    {
+        return Vehicles()[WrapIndex(State.Vehicle, Vehicles().Num())];
+    }
+
+    const FTrackEntry& GetTrack(const FMenuState& State)
+    {
+        return Tracks()[WrapIndex(State.Track, Tracks().Num())];
+    }
+
+    const FPaintVariant& GetPaint(const FMenuState& State)
+    {
+        return GetVehicle(State).Paint(State.Paint);
+    }
+
+    const FTrackVariant& GetVariation(const FMenuState& State)
+    {
+        return GetTrack(State).Variation(State.Variation);
+    }
+
+    bool FConfigValues::AnySelection() const
+    {
+        return !Vehicle.IsEmpty() || !Paint.IsEmpty() || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty();
+    }
+
+    FConfigValues ReadConfigFile(const FString& Path)
+    {
+        FConfigValues Values;
+        if (!IFileManager::Get().FileExists(*Path)) return Values;
+        FConfigFile File;
+        File.Read(Path);
+        Values.Vehicle = ReadValue(File, SectionMenu, TEXT("Vehicle"));
+        Values.Paint = ReadValue(File, SectionMenu, TEXT("Paint"));
+        Values.Track = ReadValue(File, SectionMenu, TEXT("Track"));
+        Values.Variation = ReadValue(File, SectionMenu, TEXT("Variation"));
+        Values.MapView = ReadValue(File, SectionMenu, TEXT("MapView"));
+        Values.SettingsCommand = ReadValue(File, SectionSettings, TEXT("Command"));
+        return Values;
+    }
+
+    bool WriteUserConfig(const FString& Path, const FMenuState& State, const FString& SettingsCommand)
+    {
+        const FString Dir = FPaths::GetPath(Path);
+        if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
+        FConfigFile File;
+        File.SetString(SectionMenu, TEXT("Vehicle"), *GetVehicle(State).Id);
+        File.SetString(SectionMenu, TEXT("Paint"), *GetPaint(State).Id);
+        File.SetString(SectionMenu, TEXT("Track"), *GetTrack(State).Id);
+        File.SetString(SectionMenu, TEXT("Variation"), *GetVariation(State).Id);
+        File.SetString(SectionMenu, TEXT("MapView"), *MapViewId(State.MapView));
+        File.SetString(SectionSettings, TEXT("Command"), SettingsCommand.IsEmpty() ? TEXT("") : *SettingsCommand);
+        return File.Write(Path, false, TEXT("; UnrealTour main menu selections (generated)\n"));
+    }
+
+    void ApplyConfig(FMenuState& State, const FConfigValues& Layer)
+    {
+        if (!Layer.Vehicle.IsEmpty())
+        {
+            TArray<FString> Ids;
+            for (const FVehicleEntry& Entry : Vehicles()) Ids.Add(Entry.Id);
+            const int32 Found = FindId(Ids, Layer.Vehicle);
+            if (Found != INDEX_NONE)
+            {
+                State.Vehicle = Found;
+                const FVehicleEntry& Vehicle = GetVehicle(State);
+                State.Paint = WrapIndex(State.Paint, Vehicle.Paints.Num());
+            }
+        }
+        if (!Layer.Paint.IsEmpty())
+        {
+            const FVehicleEntry& Vehicle = GetVehicle(State);
+            TArray<FString> Ids;
+            for (const FPaintVariant& Paint : Vehicle.Paints) Ids.Add(Paint.Id);
+            const int32 Found = FindId(Ids, Layer.Paint);
+            if (Found != INDEX_NONE) State.Paint = Found;
+        }
+        if (!Layer.Track.IsEmpty())
+        {
+            TArray<FString> Ids;
+            for (const FTrackEntry& Entry : Tracks()) Ids.Add(Entry.Id);
+            const int32 Found = FindId(Ids, Layer.Track);
+            if (Found != INDEX_NONE)
+            {
+                State.Track = Found;
+                State.Variation = WrapIndex(State.Variation, GetTrack(State).Variations.Num());
+            }
+        }
+        if (!Layer.Variation.IsEmpty())
+        {
+            const FTrackEntry& Track = GetTrack(State);
+            TArray<FString> Ids;
+            for (const FTrackVariant& Variant : Track.Variations) Ids.Add(Variant.Id);
+            const int32 Found = FindId(Ids, Layer.Variation);
+            if (Found != INDEX_NONE) State.Variation = Found;
+        }
+        if (!Layer.MapView.IsEmpty())
+        {
+            EMapView View = EMapView::Orbit;
+            if (ParseMapView(Layer.MapView, View)) State.MapView = View;
+        }
+    }
+
+    void ResolveConfig(FMenuState& State, const FConfigValues& Defaults, const FConfigValues& User,
+                       const FConfigValues& Cli, FString* OutSettingsCommand)
+    {
+        State = FMenuState();
+        ApplyConfig(State, Defaults);
+        ApplyConfig(State, User);
+        ApplyConfig(State, Cli);
+        if (OutSettingsCommand)
+        {
+            *OutSettingsCommand = !User.SettingsCommand.IsEmpty() ? User.SettingsCommand : Defaults.SettingsCommand;
+        }
+    }
+
+    FConfigValues CliConfig()
+    {
+        FConfigValues Values;
+        const TCHAR* Cmd = FCommandLine::Get();
+        FParse::Value(Cmd, TEXT("TourVehicle="), Values.Vehicle);
+        FParse::Value(Cmd, TEXT("TourPaint="), Values.Paint);
+        FParse::Value(Cmd, TEXT("TourTrack="), Values.Track);
+        FParse::Value(Cmd, TEXT("TourVariation="), Values.Variation);
+        FParse::Value(Cmd, TEXT("TourMapView="), Values.MapView);
+        return Values;
+    }
+
+    FString DefaultMenuConfigPath()
+    {
+        return FPaths::ProjectConfigDir() / TEXT("DefaultMenu.ini");
+    }
+
+    FString UserMenuConfigPath()
+    {
+        return FPaths::ProjectSavedDir() / TEXT("Config") / TEXT("MainMenu.ini");
+    }
+
+    void LoadMenuState(FMenuState& State, FString* OutSettingsCommand)
+    {
+        const FConfigValues Defaults = ReadConfigFile(DefaultMenuConfigPath());
+        const FConfigValues User = ReadConfigFile(UserMenuConfigPath());
+        const FConfigValues Cli = CliConfig();
+        ResolveConfig(State, Defaults, User, Cli, OutSettingsCommand);
+        State.Clock = 0.;
+        State.Status.Reset();
+        State.StatusUntil = -1.;
+    }
+
+    bool SaveMenuState(const FMenuState& State, const FString& SettingsCommand)
+    {
+        return WriteUserConfig(UserMenuConfigPath(), State, SettingsCommand);
+    }
+}

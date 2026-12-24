@@ -132,6 +132,7 @@ private:
         const TourUltra::FContact (&Patches)[4]);
     bool bInputReady=false;
     TourSettings::FCliOverrides SettingsCli;
+    bool bSettingsOwnCursor=false;
     bool bSettingsLoadedFile=false;
     bool bPendingWindowApply=false;
     int32 DefaultScalabilityLevel=3;

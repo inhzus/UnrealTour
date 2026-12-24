@@ -47,5 +47,7 @@ class ATourDisplay : public AHUD
 public:
     virtual void DrawHUD() override;
     virtual void NotifyHitBoxClick(FName BoxName) override;
+    static bool HandleSettingsClick(ATourDriver& Car,APlayerController* PC);
+    float CategoryMarker=-1.f;
     void DrawSettingsScreen(const ATourDriver& Car);
 };

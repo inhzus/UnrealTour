@@ -10,6 +10,13 @@ merge) after fast-forwarding from `e92c510`. The braking package options (`Brake
 `Corner Brake Assist`, ABS/EBD) use the merged `TourBrakeModes`/`TourBrakeController` API and are
 available in this branch.
 
+## Visual design
+
+See [Settings visual redesign](SettingsVisualRedesign.md) for the Canvas style helpers,
+viewport captures, previous design and verification. The selected row is white, the active
+category has an amber rail, and the right panel follows the focused option. Save changes
+through System before closing.
+
 ## Opening the screen
 
 | Action | Keyboard | Gamepad |
@@ -20,6 +27,10 @@ available in this branch.
 | Move selection | **Up / Down** or **W / S** | **D-pad Up / Down** |
 | Adjust / toggle value | **Left / Right** or **A / D** | **D-pad Left / Right** |
 | Toggle / cycle / activate row | **Enter** or **Space** | **A** (`Gamepad_FaceButton_Bottom`) |
+
+With a mouse, click a category, toggle, choice arrow, slider track or action. Click the
+discard hint in the footer to close. Hover highlights a target without moving keyboard focus.
+F1 or Start still opens Settings. The game restores the manual driving cursor state on close.
 
 While the screen is open the normal driving shortcuts are blocked; a manual car is held on the
 brakes so it cannot roll into a wall while editing. In interactive AutoDrive the AI keeps driving
@@ -65,9 +76,10 @@ assets. A parallel main-menu worker can integrate it without sharing layout code
   `Resolve`, `ApplyPhysics`, and `FTourSettingsMenu` are plain non-UObject C++ and can be called by
   a future UMG/Slate menu too. The default file remains `Saved/UserSettings.ini` and the
   precedence/deterministic-test rules above are unchanged.
-- **Shared helpers:** the only new UI helper is `ATourDisplay::DrawSettingsScreen(const ATourDriver&)`
-  (Canvas drawing using the project's 1600x900 logical scaling); there is no new global UI helper
-  to merge. `FTourLookDev::SetCloudsVisible` is the only new look-dev hook.
+- **Shared helpers:** `ATourDisplay::DrawSettingsScreen` uses the header-only `TourMenu::FSurface`
+  in `TourDisplayMenu.h`. Other Canvas menus can reuse its palette, text, shapes and centered
+  1600x900 logical coordinates without using the settings model.
+  `FTourLookDev::SetCloudsVisible` is the only new look-dev hook.
 - **Conflict-minimal surface:** the integration points are the public members/methods added to
   `ATourDriver` in `TourMode.h`, the settings-toggle block near the top of `ATourDriver::Tick`, the
   `ATourDriver::BeginPlay` settings load/apply call, `ATourDriver::ReturnToGrid`'s
@@ -261,7 +273,7 @@ Remove-Item Saved\Settings\UiTest.ini -ErrorAction SilentlyContinue
   "-abslog=$PWD\Saved\Settings\SettingsShot.log"
 ```
 
-Results (see final report / `Saved/Settings/` logs):
+Original implementation results (see [redesign verification](SettingsVisualRedesign.md) for the current pass):
 
 - `UnrealTour.Settings.Model` and `UnrealTour.Settings.Apply` pass in the editor automation run
   (`Settings.Model` ~0.1 s, `Settings.Apply` <1 ms); both are gated in `Check.cmd`.

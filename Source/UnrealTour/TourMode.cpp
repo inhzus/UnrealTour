@@ -259,6 +259,14 @@ void ATourDriver::OpenSettings()
 {
     if (SettingsMenu.bOpen) return;
     SettingsMenu.Open(Settings);
+    APlayerController* PC=Cast<APlayerController>(GetController());
+    bSettingsOwnCursor=PC && !PC->bShowMouseCursor && !GIsAutomationTesting &&
+        !FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot"));
+    if (bSettingsOwnCursor)
+    {
+        PC->bShowMouseCursor=true;
+        PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+    }
     SettingsStatus.Reset();
     SettingsStatusUntil = 0.f;
     UE_LOG(LogTemp, Display, TEXT("TOUR settings menu open"));
@@ -267,6 +275,15 @@ void ATourDriver::OpenSettings()
 void ATourDriver::CloseSettings()
 {
     if (!SettingsMenu.bOpen) return;
+    if (bSettingsOwnCursor)
+    {
+        if (APlayerController* PC=Cast<APlayerController>(GetController()))
+        {
+            PC->bShowMouseCursor=false;
+            PC->SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
+        }
+        bSettingsOwnCursor=false;
+    }
     SettingsMenu.Close();
     UE_LOG(LogTemp, Display, TEXT("TOUR settings menu close"));
 }
@@ -310,7 +327,9 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
         SettingsMenu.AdjustSelected(-1);
     if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right))
         SettingsMenu.AdjustSelected(1);
-    if (Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
+    const bool ClickActivate=Pressed(EKeys::LeftMouseButton) && ATourDisplay::HandleSettingsClick(*this,PC);
+    if (!SettingsMenu.bOpen) return;
+    if (ClickActivate || Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
     {
         const TourSettings::EMenuAction Action = SettingsMenu.ActivateSelected();
         if (Action == TourSettings::EMenuAction::ApplyAndSave)

@@ -56,6 +56,12 @@ void ATourDriver::BeginPowerLog()
     Columns+=TEXT(",assist_tc_cut,assist_drive_cut,assist_esc_yaw_Nm,assist_launch_scale,assist_esc_active,assist_tc_active,aero_side_N,aero_yaw_Nm,steer_ffb,steer_torque_Nm,physics_mode");
     Columns+=TEXT(",loop_inner_ms,loop_clamped,loop_force_fwd_N,loop_force_right_N,loop_force_up_N,loop_torque_fwd_Nm,loop_torque_right_Nm,loop_torque_yaw_Nm,loop_tire_fx_N,loop_tire_fy_N,loop_normal_N,loop_aero_down_N,loop_aero_drag_N,loop_kerb_N,loop_floor_N,loop_gravity_N");
     Columns+=TEXT(",loop_force_lag_frames,loop_callback_dt_ms,loop_callbacks,loop_substeps_frame,loop_align_torque_Nm,loop_reset_epoch");
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("patch_samples"),TEXT("patch_supported"),TEXT("patch_coverage"),
+            TEXT("patch_len_m"),TEXT("patch_sweep_m"),TEXT("patch_h_min_m"),TEXT("patch_h_max_m"),
+            TEXT("surface"),TEXT("surface_kerb_frac"),TEXT("surface_grass_frac"),
+            TEXT("contact_nx"),TEXT("contact_ny"),TEXT("contact_nz")})
+            Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -144,6 +150,25 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             LV.TorqueYaw,LV.TireFx,LV.TireFy,LV.Normal,LV.AeroDown,LV.AeroDrag,LV.Kerb,LV.Floor,LV.Gravity);
         Row+=FString::Printf(TEXT(",%d,%.4f,%d,%d,%.3f,%llu"),LV.ForceLagFrames,LV.CallbackDtMs,
             LV.Callbacks,LV.SubstepsFrame,LV.AlignTorque,(unsigned long long)LV.Epoch);
+        for (int32 I=0; I<4; ++I)
+        {
+            TourContact::FContactPatchInfo PatchRow;
+            if (bScheduled) PatchRow=ContactSim->PatchInfo[I];
+            else
+            {
+                PatchRow.Samples=1;
+                PatchRow.SamplesSupported=Patches[I].LoadN>0. ? 1. : 0.;
+                PatchRow.Coverage=PatchRow.SamplesSupported>0. ? 1. : 0.;
+                PatchRow.NormalZ=1.;
+                PatchRow.SurfaceKind=Patches[I].SurfaceKind;
+                PatchRow.KerbFraction=Patches[I].SurfaceKind==2 ? 1. : 0.;
+                PatchRow.GrassFraction=Patches[I].SurfaceKind==3 ? 1. : 0.;
+            }
+            Row+=FString::Printf(TEXT(",%.2f,%.2f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.4f,%.5f,%.5f,%.5f"),
+                PatchRow.Samples,PatchRow.SamplesSupported,PatchRow.Coverage,PatchRow.LenM,PatchRow.SweepM,
+                PatchRow.HeightMinM,PatchRow.HeightMaxM,PatchRow.SurfaceKind,PatchRow.KerbFraction,
+                PatchRow.GrassFraction,PatchRow.NormalX,PatchRow.NormalY,PatchRow.NormalZ);
+        }
     }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())

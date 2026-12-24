@@ -21,6 +21,7 @@ struct FTourContactSim
     int32 SolverInnerHz=960;
     uint64 Epoch=1;
     TourContact::FForceLedger Ledger;
+    TourContact::FContactPatchInfo PatchInfo[4];
     TourUltra::FContact Patches[4]{};
 private:
     ATourDriver& Car;

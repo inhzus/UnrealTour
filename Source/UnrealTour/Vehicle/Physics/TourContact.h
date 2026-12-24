@@ -4,6 +4,7 @@
 #include "TourPhysicsCore.h"
 #include "TourSteering.h"
 #include "TourSurface.h"
+#include "TourContactGeometry.h"
 #include "../TourCarBody.h"
 
 // SI. The solver owns the rigid body. Only this short-lived predictor advances
@@ -46,6 +47,12 @@ struct FPoint
     FVector Ground=FVector::ZeroVector;
     double Travel=0.,Beyond=0.;
     bool Supported=false;
+    // Step 2 contact-patch summary (trailing, default-initialized).
+    FVector Normal=FVector::UpVector;
+    int32 SurfaceKind=-1;
+    int32 Samples=0,SamplesSupported=0;
+    double HeightRangeM=0.,Coverage=0.;
+    bool bFootprint=false;
 };
 
 // Explicit SI force/torque ledger for one substep (and the averaged outer
@@ -156,6 +163,42 @@ struct FForceLedger
     }
 };
 
+// Per-wheel contact-patch telemetry averaged across substeps/frames.
+struct FContactPatchInfo
+{
+    double Samples=0.,SamplesSupported=0.;
+    double HeightRangeM=0.,Coverage=0.;
+    double LenM=0.,SweepM=0.;
+    double HeightMinM=0.,HeightMaxM=0.;
+    double NormalX=0.,NormalY=0.,NormalZ=0.;
+    double KerbFraction=0.,GrassFraction=0.,OffTrackFraction=0.;
+    int32 SurfaceKind=-1;
+    double SweptHit=0.;
+    void Reset() { *this=FContactPatchInfo(); }
+    void Add(const FContactPatchInfo& O,double W=1.)
+    {
+        Samples+=O.Samples*W;
+        SamplesSupported+=O.SamplesSupported*W;
+        HeightRangeM+=O.HeightRangeM*W;
+        Coverage+=O.Coverage*W;
+        LenM+=O.LenM*W; SweepM+=O.SweepM*W;
+        HeightMinM+=O.HeightMinM*W; HeightMaxM+=O.HeightMaxM*W;
+        NormalX+=O.NormalX*W; NormalY+=O.NormalY*W; NormalZ+=O.NormalZ*W;
+        KerbFraction+=O.KerbFraction*W;
+        GrassFraction+=O.GrassFraction*W;
+        OffTrackFraction+=O.OffTrackFraction*W;
+        SweptHit+=O.SweptHit*W;
+        if (W>0. && O.SurfaceKind>=0) SurfaceKind=O.SurfaceKind;
+    }
+    void Scale(double S)
+    {
+        Samples*=S; SamplesSupported*=S;
+        HeightRangeM*=S; Coverage*=S; LenM*=S; SweepM*=S;
+        HeightMinM*=S; HeightMaxM*=S; NormalX*=S; NormalY*=S; NormalZ*=S;
+        KerbFraction*=S; GrassFraction*=S; OffTrackFraction*=S; SweptHit*=S;
+    }
+};
+
 struct FResult
 {
     FVector Force=FVector::ZeroVector,Torque=FVector::ZeroVector;
@@ -163,6 +206,22 @@ struct FResult
     TourUltra::FContact Tires[4];
     double Rotation[4]={};
     FForceLedger Ledger;
+    FContactPatchInfo Patch[4];
+};
+
+// Per-substep footprint geometry passed to force application when the contact
+// patch is non-uniform (kerb edge, slope, drop edge). Normal load is distributed
+// across the active contact samples with their own lever arms.
+struct FPatchForce
+{
+    bool bDistributed=false;
+    int32 Count=0;
+    FVector Points[TourContactGeometry::MaxFootprintSamples];
+    FVector Normals[TourContactGeometry::MaxFootprintSamples];
+    double Weights[TourContactGeometry::MaxFootprintSamples];
+    double SumWeight=0.;
+    FVector ContactNormal=FVector::UpVector;
+    FVector ContactCentroid=FVector::ZeroVector;
 };
 
 // A single time sample uses one common pose for all four struts. Unilateral,
@@ -173,13 +232,124 @@ template<typename Surface, typename Observe>
 void Solve(FBody State,const FControls& Input,TourUltra::FBattery& Battery,double Dt,int32 N,
     Surface&& Height,Observe&& Record,FResult& Result,TourUltra::FVehicleState* Vehicle=nullptr);
 
-// Implementation with optional surface classification callback. Real
-// production callers use SolveClassified via ContactSim; Solve above supplies
-// a default classifier.
-template<typename Surface, typename Observe, typename Classify>
-void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Battery,double Dt,int32 N,
+// Generic height-callback footprint probe grid (used by pure Solve/tests and
+// any caller that does not supply a triangle-mesh query). 9x9 probes over the
+// 27 cm x 28 cm patch: <=3.5 cm probe spacing (covering radius ~2.4 cm) so any
+// 5 cm strip at any orientation/phase is touched, independent of speed, and
+// flat ground collapses to the exact legacy midpoint sample.
+template<typename Surface,typename Classify>
+void GenericFootprintQuery(const FVector& Center,const FVector& LongAxis,const FVector& LatAxis,
+    double HalfLengthM,double HalfWidthM,Surface&& Height,Classify&& ClassifySurface,
+    TourContactGeometry::FFootprint& Out)
+{
+    constexpr int32 LongN=9,LatN=9,HalfL=4,HalfW=4;
+    Out=TourContactGeometry::FFootprint();
+    Out.Center=Center; Out.LongAxis=LongAxis; Out.LatAxis=LatAxis;
+    Out.HalfLengthM=HalfLengthM; Out.HalfWidthM=HalfWidthM;
+    const FVector L(FVector(LongAxis.X,LongAxis.Y,0.).GetSafeNormal2D());
+    FVector R=LatAxis; R.Z=0.; R=R.GetSafeNormal();
+    if (R.IsNearlyZero()) R=FVector(-L.Y,L.X,0.);
+    double Heights[LongN*LatN]={};
+    double Beyonds[LongN*LatN]={};
+    int32 Kinds[LongN*LatN]={};
+    int32 Index=0;
+    double MinH=1.e9,MaxH=-1.e9;
+    const double StepL=2.*HalfLengthM/double(LongN-1),StepW=2.*HalfWidthM/double(LatN-1);
+    for (int32 IL=0; IL<LongN; ++IL)
+    {
+        const double Along=HalfLengthM*double(IL-HalfL)/double(HalfL);
+        for (int32 IW=0; IW<LatN; ++IW)
+        {
+            const double Lateral=HalfWidthM*double(IW-HalfW)/double(HalfW);
+            FPoint Temp;
+            Temp.Ground=Center+L*Along+R*Lateral;
+            Temp.Beyond=-1.;
+            Temp.Ground.Z=Height(Temp.Ground,Temp.Beyond);
+            Temp.Supported=true;
+            const int32 Kind=ClassifySurface(Temp);
+            Heights[Index]=Temp.Ground.Z;
+            Beyonds[Index]=Temp.Beyond;
+            Kinds[Index]=Kind;
+            MinH=FMath::Min(MinH,Temp.Ground.Z);
+            MaxH=FMath::Max(MaxH,Temp.Ground.Z);
+            ++Index;
+        }
+    }
+    const int32 CenterIndex=HalfL*LatN+HalfW;
+    // Least-squares plane gradient + residual check: only use a tilted
+    // normal when the probe grid is genuinely planar (ramp/slope). A coarse
+    // grid across a kerb/step discontinuity must not invent a fake slope
+    // normal; fall back to world Up (production triangle queries carry exact
+    // per-triangle normals instead).
+    double SumH=0.,SumLL=0.,SumWW=0.,SumLH=0.,SumWH=0.;
+    const double GridN=double(LongN*LatN);
+    Index=0;
+    for (int32 IL=0; IL<LongN; ++IL)
+    {
+        const double Along=HalfLengthM*double(IL-HalfL)/double(HalfL);
+        for (int32 IW=0; IW<LatN; ++IW)
+        {
+            const double Lateral=HalfWidthM*double(IW-HalfW)/double(HalfW);
+            const double H=Heights[Index++];
+            SumH+=H; SumLL+=Along*Along; SumWW+=Lateral*Lateral;
+            SumLH+=Along*H; SumWH+=Lateral*H;
+        }
+    }
+    const double MeanH=SumH/GridN;
+    const double dHdL=SumLL>1.e-12 ? SumLH/SumLL : 0.;
+    const double dHdW=SumWW>1.e-12 ? SumWH/SumWW : 0.;
+    double MaxResidual=0.;
+    Index=0;
+    for (int32 IL=0; IL<LongN; ++IL)
+    {
+        const double Along=HalfLengthM*double(IL-HalfL)/double(HalfL);
+        for (int32 IW=0; IW<LatN; ++IW)
+        {
+            const double Lateral=HalfWidthM*double(IW-HalfW)/double(HalfW);
+            const double Pred=MeanH+dHdL*Along+dHdW*Lateral;
+            MaxResidual=FMath::Max(MaxResidual,FMath::Abs(Heights[Index++]-Pred));
+        }
+    }
+    const FVector Normal=MaxResidual<=2.e-4 ?
+        (FVector::UpVector-L*FMath::Clamp(dHdL,-4.,4.)-R*FMath::Clamp(dHdW,-4.,4.)).GetSafeNormal() :
+        FVector::UpVector;
+    Index=0;
+    for (int32 IL=0; IL<LongN; ++IL)
+    {
+        const double Along=HalfLengthM*double(IL-HalfL)/double(HalfL);
+        for (int32 IW=0; IW<LatN; ++IW)
+        {
+            const double Lateral=HalfWidthM*double(IW-HalfW)/double(HalfW);
+            TourContactGeometry::FFootprintSample S;
+            S.AlongM=Along; S.LateralM=Lateral;
+            S.HeightM=Heights[Index];
+            S.Ground=Center+L*Along+R*Lateral;
+            S.Ground.Z=S.HeightM;
+            S.Weight=1./double(LongN*LatN);
+            S.SurfaceKind=Kinds[Index];
+            S.Beyond=Beyonds[Index];
+            S.Normal=Normal;
+            Out.AddSample(S);
+            ++Index;
+        }
+    }
+    Out.Count=LongN*LatN;
+    Out.CenterHeightM=Heights[CenterIndex];
+    Out.CenterBeyond=Beyonds[CenterIndex];
+    Out.CenterSurfaceKind=Kinds[CenterIndex];
+    Out.MinHeightM=MinH; Out.MaxHeightM=MaxH;
+    Out.bOverlapHit=false;
+    Out.bFieldCoverage=false;
+    Out.TrianglesTested=0;
+}
+
+// Implementation with optional surface classification and footprint query
+// callbacks. Production uses SolveClassifiedFootprint via ContactSim with the
+// triangle-mesh rectangle query; pure Solve callers get the generic grid.
+template<typename Surface, typename Observe, typename Classify, typename FootprintQuery>
+void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBattery& Battery,double Dt,int32 N,
     Surface&& Height,Observe&& Record,FResult& Result,TourUltra::FVehicleState* Vehicle,
-    Classify&& ClassifySurface)
+    Classify&& ClassifySurface,FootprintQuery&& QueryFootprint)
 {
     const double H=Dt/N;
     const double Sin=FMath::Sin(FMath::DegreesToRadians(Input.Steer));
@@ -210,6 +380,8 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
     FloorCfg.StiffnessNPerM=60000.;
     FloorCfg.DamperNsPerM=1500.;
     FloorCfg.MaxForceN=25000.;
+    constexpr double PatchHL=.135;
+    constexpr double PatchHW=.14;
     for (int32 J=0; J<N; ++J)
     {
         const FVector Forward=State.R.GetForwardVector();
@@ -224,41 +396,277 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
         const FVector LongWheel[4]={FrontL,FrontR,Back,Back};
         FPoint Samples[4]{};
         int32 SurfaceKind[4]={-1,-1,-1,-1};
-        FVector Arm[4];
+        FVector Arm[4],ContactArm[4];
+        FPatchForce PatchForce[4];
+        FContactPatchInfo PatchInfo[4];
         double TravelAll[4]={}, VcompAll[4]={}, SpringAll[4]={}, DamperAll[4]={},
             BumpAll[4]={}, LoadAll[4]={}, ArbAll[4]={};
+        const double GravityAccel=State.Gravity!=0. ? -State.Gravity : 9.81;
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
             Arm[I]=State.R.RotateVector(.01*SU7Layout.Axle(I));
             const FVector Mount=State.X+Arm[I];
             const FVector Speed=State.V+(State.W^Arm[I]);
-            // Midpoint quadrature in space. No future-pose traces across a
-            // render frame. A new velocity and load follow each interval.
-            P.Ground=Mount+Speed*(.5*H);
-            P.Ground.Z=Height(P.Ground,P.Beyond);
-            const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
-            P.Supported=Raw>=-.12 && Raw<.50;
-            P.Travel=FMath::Clamp(Raw,-.12,.12);
-            SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
-            const double GravityAccel=State.Gravity!=0. ? -State.Gravity : 9.81;
+            const FVector Center=Mount+Speed*(.5*H);
             const double Static=Mass*GravityAccel*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
             const double Vcomp=-Speed.Z;
-            const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,Ratio);
-            const double Load=P.Supported ? Corner.Load : 0.;
-            TravelAll[I]=P.Travel;
-            VcompAll[I]=Vcomp;
-            SpringAll[I]=P.Supported ? Corner.Spring : 0.;
-            DamperAll[I]=P.Supported ? Corner.Damper : 0.;
-            BumpAll[I]=P.Supported ? Corner.BumpStop : 0.;
-            LoadAll[I]=Load;
+            const bool bFootprint=Vehicle && Vehicle->bContactFootprint;
+            bool bPatchHandled=false;
+            if (bFootprint)
+            {
+                TourContactGeometry::FFootprint Patch;
+                Patch.Center=Center;
+                Patch.LongAxis=LongWheel[I];
+                Patch.LatAxis=(FVector::UpVector^LongWheel[I]).GetSafeNormal();
+                if (Patch.LatAxis.IsNearlyZero()) Patch.LatAxis=FVector::RightVector;
+                Patch.HalfLengthM=PatchHL;
+                Patch.HalfWidthM=PatchHW;
+                QueryFootprint(Center,Patch.LongAxis,Patch.LatAxis,PatchHL,PatchHW,Patch);
+                bPatchHandled=true;
+                if (Patch.Count<=0)
+                {
+                    P.Ground=Center; P.Ground.Z=-10000.;
+                    P.Supported=false; P.Travel=-.12; P.Beyond=0.;
+                    P.SurfaceKind=-1; P.Normal=FVector::UpVector;
+                    P.Samples=0; P.SamplesSupported=0; P.Coverage=0.; P.HeightRangeM=0.; P.bFootprint=true;
+                    SurfaceKind[I]=-1;
+                    TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
+                    SpringAll[I]=DamperAll[I]=BumpAll[I]=LoadAll[I]=0.;
+                            PatchInfo[I].Samples=0; PatchInfo[I].Coverage=0.; PatchInfo[I].SurfaceKind=-1;
+                            PatchInfo[I].NormalZ=1.;
+                            PatchInfo[I].HeightMinM=PatchInfo[I].HeightMaxM=Patch.CenterHeightM;
+                }
+                else
+                {
+                    // Uniform patch (flat road/kerb plateau): exact legacy
+                    // single-point result so calibrated flat-road behavior is
+                    // bit-identical to the pre-Step-2 solver.
+                    bool bUniform=true;
+                    for (int32 K=0; K<Patch.Count; ++K)
+                    {
+                        const auto& S=Patch.Samples[K];
+                        if (!FMath::IsFinite(S.HeightM)||FMath::Abs(S.HeightM-Patch.CenterHeightM)>1.e-7||
+                            S.SurfaceKind!=Patch.CenterSurfaceKind||(S.Normal-FVector::UpVector).Size()>1.e-5)
+                        {
+                            bUniform=false;
+                            break;
+                        }
+                    }
+                    if (bUniform)
+                    {
+                        P.Ground=Center; P.Ground.Z=Patch.CenterHeightM;
+                        P.Beyond=Patch.CenterBeyond;
+                        P.SurfaceKind=Patch.CenterSurfaceKind;
+                        P.Normal=FVector::UpVector;
+                        const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
+                        P.Supported=Raw>=-.12 && Raw<.50;
+                        P.Travel=FMath::Clamp(Raw,-.12,.12);
+                        SurfaceKind[I]=P.Supported ? Patch.CenterSurfaceKind : -1;
+                        const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,Ratio);
+                        TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
+                        SpringAll[I]=P.Supported ? Corner.Spring : 0.;
+                        DamperAll[I]=P.Supported ? Corner.Damper : 0.;
+                        BumpAll[I]=P.Supported ? Corner.BumpStop : 0.;
+                        LoadAll[I]=P.Supported ? Corner.Load : 0.;
+                        P.Samples=Patch.Count;
+                        P.SamplesSupported=P.Supported ? Patch.Count : 0;
+                        P.HeightRangeM=0.; P.Coverage=P.Supported ? 1. : 0.; P.bFootprint=true;
+                        PatchInfo[I].Samples=Patch.Count;
+                        PatchInfo[I].SamplesSupported=P.SamplesSupported;
+                        PatchInfo[I].HeightRangeM=0.;
+                        PatchInfo[I].HeightMinM=PatchInfo[I].HeightMaxM=Patch.CenterHeightM;
+                        PatchInfo[I].Coverage=P.Coverage;
+                        PatchInfo[I].NormalX=0.; PatchInfo[I].NormalY=0.; PatchInfo[I].NormalZ=1.;
+                        PatchInfo[I].KerbFraction=(P.Supported&&P.SurfaceKind==2) ? 1. : 0.;
+                        PatchInfo[I].GrassFraction=(P.Supported&&P.SurfaceKind==3) ? 1. : 0.;
+                        PatchInfo[I].OffTrackFraction=(P.Supported&&P.Beyond>0.) ? 1. : 0.;
+                        PatchInfo[I].SurfaceKind=SurfaceKind[I];
+                        PatchInfo[I].SweptHit=Patch.bOverlapHit ? 1. : 0.;
+                    }
+                    else
+                    {
+                        struct FActiveSample
+                        {
+                            FVector Ground,Normal;
+                            double Weight=0.,Raw=0.,Height=0.,Beyond=0.;
+                            int32 Kind=-1;
+                        };
+                        FActiveSample Active[TourContactGeometry::MaxFootprintSamples];
+                        int32 ActiveN=0;
+                        double SumW=0.,RawSum=0.,HeightSum=0.,AlongSum=0.,LateralSum=0.;
+                        double TotalW=0.,KerbW=0.,GrassW=0.,OffW=0.,MinHS=1.e9,MaxHS=-1.e9;
+                        FVector NormalSum=FVector::ZeroVector;
+                        double ValidMinH=1.e9,ValidMaxH=-1.e9;
+                        for (int32 K=0; K<Patch.Count; ++K)
+                        {
+                            const auto& S=Patch.Samples[K];
+                            if (FMath::IsFinite(S.HeightM)&&S.HeightM>-1000.)
+                            {
+                                ValidMinH=FMath::Min(ValidMinH,S.HeightM);
+                                ValidMaxH=FMath::Max(ValidMaxH,S.HeightM);
+                            }
+                        }
+                        const bool bStepBarrier=(ValidMaxH-ValidMinH)>.12;
+                        for (int32 K=0; K<Patch.Count; ++K)
+                        {
+                            const auto& S=Patch.Samples[K];
+                            if (!FMath::IsFinite(S.HeightM)||S.HeightM<-1000.) continue;
+                            const double W=FMath::Max(0.,S.Weight);
+                            if (W<=0.) continue;
+                            TotalW+=W;
+                            const double Raw=.50+S.HeightM-Mount.Z-Speed.Z*(.5*H);
+                            if (Raw<-.12 || Raw>=.50) continue; // outside travel / wall step
+                            if (bStepBarrier && S.HeightM>ValidMinH+.12) continue; // barrier/step top, not drivable
+                            if (ActiveN>=TourContactGeometry::MaxFootprintSamples) break;
+                            FActiveSample& A=Active[ActiveN++];
+                            A.Ground=S.Ground; A.Normal=S.Normal; A.Weight=W; A.Raw=Raw;
+                            A.Height=S.HeightM; A.Beyond=S.Beyond; A.Kind=S.SurfaceKind;
+                            SumW+=W; RawSum+=W*Raw; HeightSum+=W*A.Height;
+                            AlongSum+=W*S.AlongM; LateralSum+=W*S.LateralM;
+                            NormalSum+=S.Normal*W;
+                            if (A.Kind==2) KerbW+=W; else if (A.Kind==3) GrassW+=W;
+                            if (A.Beyond>0.) OffW+=W;
+                            MinHS=FMath::Min(MinHS,A.Height); MaxHS=FMath::Max(MaxHS,A.Height);
+                        }
+                        if (ActiveN<=0||SumW<=1.e-12)
+                        {
+                            P.Ground=Center; P.Ground.Z=Patch.CenterHeightM;
+                            P.Supported=false; P.Travel=-.12; P.Beyond=Patch.CenterBeyond;
+                            P.SurfaceKind=-1; P.Normal=FVector::UpVector;
+                            P.Samples=Patch.Count; P.SamplesSupported=0;
+                            P.HeightRangeM=FMath::Max(0.,Patch.MaxHeightM-Patch.MinHeightM);
+                            P.Coverage=0.; P.bFootprint=true;
+                            SurfaceKind[I]=-1;
+                            TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
+                            SpringAll[I]=DamperAll[I]=BumpAll[I]=LoadAll[I]=0.;
+                            PatchInfo[I].Samples=Patch.Count; PatchInfo[I].SamplesSupported=0;
+                            PatchInfo[I].HeightRangeM=P.HeightRangeM; PatchInfo[I].Coverage=0.;
+                            PatchInfo[I].HeightMinM=PatchInfo[I].HeightMaxM=Patch.CenterHeightM;
+                            PatchInfo[I].NormalX=0.; PatchInfo[I].NormalY=0.; PatchInfo[I].NormalZ=1.;
+                            PatchInfo[I].SurfaceKind=-1;
+                            PatchInfo[I].SweptHit=Patch.bOverlapHit ? 1. : 0.;
+                        }
+                        else
+                        {
+                            const double RawEff=RawSum/SumW;
+                            const double Travel=FMath::Clamp(RawEff,-.12,.12);
+                            const double GroundZ=HeightSum/SumW;
+                            const double OffL=AlongSum/SumW,OffWt=LateralSum/SumW;
+                            FVector Navg=NormalSum.GetSafeNormal();
+                            if (Navg.IsNearlyZero()||Navg.Z<.1) Navg=FVector::UpVector;
+                            // Dominant surface by contact weight, center-kind tie break.
+                            double KindW[8]={0.,0.,0.,0.,0.,0.,0.,0.};
+                            for (int32 K=0; K<ActiveN; ++K)
+                            {
+                                const int32 Kind=FMath::Clamp(Active[K].Kind,0,7);
+                                KindW[Kind]+=Active[K].Weight;
+                            }
+                            int32 BestKind=Patch.CenterSurfaceKind>=0 ? Patch.CenterSurfaceKind : Active[0].Kind;
+                            double BestW=BestKind>=0 ? KindW[FMath::Clamp(BestKind,0,7)] : -1.;
+                            for (int32 Kind=0; Kind<8; ++Kind)
+                                if (KindW[Kind]>BestW+1.e-12) { BestW=KindW[Kind]; BestKind=Kind; }
+                            const FVector LatWheel=(FVector::UpVector^LongWheel[I]).GetSafeNormal();
+                            // Telemetry/GroundCheck representative point must be
+                            // an actual mesh ground point, not a mean between
+                            // different surface heights. Force lever arms use
+                            // the weighted contact centroid below.
+                            int32 Rep=0;
+                            for (int32 K=1; K<ActiveN; ++K)
+                            {
+                                if (Active[K].Height>Active[Rep].Height+1.e-9||
+                                    (FMath::Abs(Active[K].Height-Active[Rep].Height)<=1.e-9&&
+                                     Active[K].Weight>Active[Rep].Weight+1.e-12))
+                                    Rep=K;
+                            }
+                            const FVector Centroid(Center.X+LongWheel[I].X*OffL+LatWheel.X*OffWt,
+                                Center.Y+LongWheel[I].Y*OffL+LatWheel.Y*OffWt,GroundZ);
+                            P.Ground=Active[Rep].Ground;
+                            P.Beyond=Active[Rep].Beyond;
+                            P.Travel=Travel;
+                            P.Supported=true;
+                            P.Normal=Navg;
+                            P.SurfaceKind=BestKind;
+                            P.Samples=Patch.Count;
+                            P.SamplesSupported=ActiveN;
+                            P.HeightRangeM=MaxHS-MinHS;
+                            P.Coverage=FMath::Clamp(TotalW>0. ? SumW/TotalW : 0.,0.,1.);
+                            P.bFootprint=true;
+                            SurfaceKind[I]=BestKind;
+                            const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,Ratio);
+                            TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
+                            SpringAll[I]=Corner.Spring; DamperAll[I]=Corner.Damper;
+                            BumpAll[I]=Corner.BumpStop; LoadAll[I]=Corner.Load;
+                            PatchForce[I].bDistributed=true;
+                            PatchForce[I].Count=ActiveN;
+                            PatchForce[I].SumWeight=SumW;
+                            PatchForce[I].ContactNormal=Navg;
+                            PatchForce[I].ContactCentroid=Centroid;
+                            for (int32 K=0; K<ActiveN; ++K)
+                            {
+                                PatchForce[I].Points[K]=Active[K].Ground;
+                                PatchForce[I].Normals[K]=Active[K].Normal;
+                                PatchForce[I].Weights[K]=Active[K].Weight;
+                            }
+                            PatchInfo[I].Samples=Patch.Count;
+                            PatchInfo[I].SamplesSupported=ActiveN;
+                            PatchInfo[I].HeightRangeM=P.HeightRangeM;
+                            PatchInfo[I].HeightMinM=MinHS; PatchInfo[I].HeightMaxM=MaxHS;
+                            PatchInfo[I].Coverage=P.Coverage;
+                            PatchInfo[I].NormalX=Navg.X; PatchInfo[I].NormalY=Navg.Y; PatchInfo[I].NormalZ=Navg.Z;
+                            PatchInfo[I].KerbFraction=KerbW/SumW;
+                            PatchInfo[I].GrassFraction=GrassW/SumW;
+                            PatchInfo[I].OffTrackFraction=OffW/SumW;
+                            PatchInfo[I].SurfaceKind=BestKind;
+                            PatchInfo[I].SweptHit=Patch.bOverlapHit ? 1. : 0.;
+                        }
+                    }
+                }
+            }
+            if (!bPatchHandled)
+            {
+                // Legacy single midpoint probe (compat rollback / stateless path).
+                P.Ground=Center;
+                P.Ground.Z=Height(P.Ground,P.Beyond);
+                const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
+                P.Supported=Raw>=-.12 && Raw<.50;
+                P.Travel=FMath::Clamp(Raw,-.12,.12);
+                SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
+                const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,Ratio);
+                TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
+                SpringAll[I]=P.Supported ? Corner.Spring : 0.;
+                DamperAll[I]=P.Supported ? Corner.Damper : 0.;
+                BumpAll[I]=P.Supported ? Corner.BumpStop : 0.;
+                LoadAll[I]=P.Supported ? Corner.Load : 0.;
+                P.Normal=FVector::UpVector;
+                P.SurfaceKind=SurfaceKind[I];
+                P.Samples=1; P.SamplesSupported=P.Supported ? 1 : 0;
+                P.Coverage=P.Supported ? 1. : 0.; P.HeightRangeM=0.; P.bFootprint=false;
+                PatchInfo[I].Samples=1;
+                PatchInfo[I].SamplesSupported=P.SamplesSupported;
+                PatchInfo[I].Coverage=P.Coverage;
+                PatchInfo[I].HeightMinM=PatchInfo[I].HeightMaxM=P.Ground.Z;
+                PatchInfo[I].NormalX=0.; PatchInfo[I].NormalY=0.; PatchInfo[I].NormalZ=1.;
+                PatchInfo[I].KerbFraction=(P.Supported&&SurfaceKind[I]==2) ? 1. : 0.;
+                PatchInfo[I].GrassFraction=(P.Supported&&SurfaceKind[I]==3) ? 1. : 0.;
+                PatchInfo[I].OffTrackFraction=(P.Supported&&P.Beyond>0.) ? 1. : 0.;
+                PatchInfo[I].SurfaceKind=SurfaceKind[I];
+                PatchInfo[I].SweptHit=0.;
+            }
+            PatchInfo[I].LenM=P.bFootprint ? 2.*PatchHL : 0.;
+            PatchInfo[I].SweepM=P.bFootprint ? PatchInfo[I].LenM+
+                FVector(Speed.X,Speed.Y,0.).Size()*H : 0.;
         }
         TourVehicle::AntiRoll(Ratio,TravelAll,LoadAll,ArbAll);
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
             Arm[I].Z=P.Supported ? P.Ground.Z-State.X.Z : Arm[I].Z-.62;
-            const FVector At=State.V+(State.W^Arm[I]);
+            if (PatchForce[I].bDistributed && P.Supported)
+                ContactArm[I]=PatchForce[I].ContactCentroid-State.X;
+            else
+                ContactArm[I]=Arm[I];
+            const FVector At=State.V+(State.W^ContactArm[I]);
             const FVector Long=LongWheel[I];
             const double U=At|Long;
             const double Slip=TourVehicle::SlipAngle(Long.X*At.Y-Long.Y*At.X,U);
@@ -323,23 +731,66 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
         {
             const auto& Wheel=Power.Wheel[I];
             const FVector Long=LongWheel[I];
-            const FVector Fl=Long*Wheel.LongitudinalN();
-            const FVector Flat=(FVector::UpVector^Long)*Wheel.LateralN;
-            const FVector Fn=FVector::UpVector*Result.Tires[I].LoadN;
-            Step.TireLongitudinal+=Fl;
-            Step.TireLateral+=Flat;
-            Step.Normal+=Fn;
-            Step.TorqueTire+=Arm[I]^(Fl+Flat);
-            Step.TorqueNormal+=Arm[I]^Fn;
-            Step.WheelFx[I]=Wheel.LongitudinalN();
-            Step.WheelFy[I]=Wheel.LateralN;
-            Step.WheelFz[I]=Result.Tires[I].LoadN;
-            Step.NormalSumN+=Result.Tires[I].LoadN;
-            Step.AlignTorqueSumNm+=Wheel.AlignTorqueNm;
-            Force+=Fl+Flat+Fn;
-            Torque+=Arm[I]^(Fl+Flat+Fn);
-            // Kerb rumble coupling: subtle vertical buzz on kerb surfaces.
-            if (Vehicle&&Vehicle->bSurfaceActive&&Result.Tires[I].SurfaceKind==int32(TourTire::ESurface::Kerb)&&Samples[I].Supported)
+            const FVector LatPlane=LongWheel[I];
+            FVector FlDir=Long,FlatDir=FVector::UpVector^Long;
+            if (PatchForce[I].bDistributed)
+            {
+                const FVector Nrm=PatchForce[I].ContactNormal;
+                const FVector Projected=(Long-Nrm*(Long|Nrm)).GetSafeNormal();
+                if (!Projected.IsNearlyZero()) FlDir=Projected;
+                const FVector LatN=(Nrm^FlDir).GetSafeNormal();
+                if (!LatN.IsNearlyZero()) FlatDir=LatN;
+            }
+            const FVector Fl=FlDir*Wheel.LongitudinalN();
+            const FVector Flat=FlatDir*Wheel.LateralN;
+            const bool bDist=PatchForce[I].bDistributed && PatchForce[I].Count>0 && PatchForce[I].SumWeight>0.;
+            if (bDist)
+            {
+                const FVector CntArm=ContactArm[I];
+                Step.TireLongitudinal+=Fl;
+                Step.TireLateral+=Flat;
+                Step.TorqueTire+=CntArm^(Fl+Flat);
+                Force+=Fl+Flat;
+                Torque+=CntArm^(Fl+Flat);
+                const double LoadN=Result.Tires[I].LoadN;
+                for (int32 K=0; K<PatchForce[I].Count; ++K)
+                {
+                    const double Ws=PatchForce[I].Weights[K]/PatchForce[I].SumWeight;
+                    const FVector Fn=PatchForce[I].Normals[K]*(LoadN*Ws);
+                    const FVector Sarm=PatchForce[I].Points[K]-State.X;
+                    Step.Normal+=Fn;
+                    Step.TorqueNormal+=Sarm^Fn;
+                    Force+=Fn;
+                    Torque+=Sarm^Fn;
+                }
+                Step.WheelFx[I]=Wheel.LongitudinalN();
+                Step.WheelFy[I]=Wheel.LateralN;
+                Step.WheelFz[I]=LoadN;
+                Step.NormalSumN+=LoadN;
+                Step.AlignTorqueSumNm+=Wheel.AlignTorqueNm;
+            }
+            else
+            {
+                const FVector Fn=FVector::UpVector*Result.Tires[I].LoadN;
+                Step.TireLongitudinal+=Fl;
+                Step.TireLateral+=Flat;
+                Step.Normal+=Fn;
+                Step.TorqueTire+=Arm[I]^(Fl+Flat);
+                Step.TorqueNormal+=Arm[I]^Fn;
+                Step.WheelFx[I]=Wheel.LongitudinalN();
+                Step.WheelFy[I]=Wheel.LateralN;
+                Step.WheelFz[I]=Result.Tires[I].LoadN;
+                Step.NormalSumN+=Result.Tires[I].LoadN;
+                Step.AlignTorqueSumNm+=Wheel.AlignTorqueNm;
+                Force+=Fl+Flat+Fn;
+                Torque+=Arm[I]^(Fl+Flat+Fn);
+            }
+            (void)LatPlane;
+            // Kerb rumble coupling: subtle vertical buzz on kerb surfaces,
+            // including partial kerb contact from the footprint.
+            const bool bKerbContact=Result.Tires[I].SurfaceKind==int32(TourTire::ESurface::Kerb)||
+                PatchInfo[I].KerbFraction>=.10;
+            if (Vehicle&&Vehicle->bSurfaceActive&&bKerbContact&&Samples[I].Supported)
             {
                 const double U=State.V.Size2D();
                 const auto Rumble=TourSurface::EvaluateKerb(TourSurface::ESurface::Kerb,U,
@@ -385,11 +836,25 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
         Step.RollingN=Power.RollingN;
         Step.RegenN=Power.RegenN;
         Result.Ledger.Add(Step,1./N);
+        for (int32 I=0; I<4; ++I) Result.Patch[I].Add(PatchInfo[I],1./N);
         Record(J,H,State,Samples,Result);
         Result.Force+=Force/N;
         Result.Torque+=Torque/N;
         if (J+1<N) State.Advance(Force,Torque,H);
     }
+}
+
+template<typename Surface, typename Observe, typename Classify>
+void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Battery,double Dt,int32 N,
+    Surface&& Height,Observe&& Record,FResult& Result,TourUltra::FVehicleState* Vehicle,
+    Classify&& ClassifySurface)
+{
+    SolveClassifiedFootprint(State,Input,Battery,Dt,N,Height,Record,Result,Vehicle,ClassifySurface,
+        [&](const FVector& Center,const FVector& LongAxis,const FVector& LatAxis,
+            double HalfLengthM,double HalfWidthM,TourContactGeometry::FFootprint& Out)
+        {
+            GenericFootprintQuery(Center,LongAxis,LatAxis,HalfLengthM,HalfWidthM,Height,ClassifySurface,Out);
+        });
 }
 
 template<typename Surface, typename Observe>

@@ -61,6 +61,9 @@ namespace TourUltra
         int32 SurfaceKind=-1;
         double Wetness=0.;
         double CamberRad=0.;
+        // Step 2/3 mixed-surface fractions (trailing; defaults preserve the
+        // single-surface and compat paths).
+        double KerbFraction=0., GrassFraction=0., OffTrackFraction=0.;
     };
 
     struct FWheel
@@ -83,6 +86,12 @@ namespace TourUltra
         double BrakePadFade=1., BrakeAbsDuty=0., BrakePadMu=0.;
         int32 BrakeAbsCycles=0;
         bool bBrakeLocked=false;
+        // Step 3 wheel-rotational dynamics and per-wheel intervention telemetry.
+        double WheelOmegaRad=0., WheelSlipMeasured=0., TireSlideScale=1.;
+        double WheelDriveTorqueRequestNm=0., TcCutPerWheel=0., EbdScale=1.;
+        double EscBrakeDeltaNm=0., DriveCutPerWheel=0., TvBrakeDeltaNm=0.;
+        double AbsTargetSlip=.10, AbsSlip=0., EbdDeltaNm=0., SurfaceMuScale=1.;
+        bool bWheelLocked=false, bWheelSpinning=false;
         double LongitudinalN() const { return Fx; }
     };
 
@@ -104,6 +113,7 @@ namespace TourUltra
         double AeroSideN=0., AeroYawMomentNm=0., AeroCopFromFrontM=1.8;
         double AssistTcCut=0., AssistDriveCut=0., AssistEscYawMomentNm=0.;
         double AssistLaunchScale=1.;
+        double BrakeInput=0.;
         bool bAssistEscActive=false, bAssistTcActive=false, bAssistLaunchActive=false;
         double SteeringWheelTorqueNm=0., FfbNormalized=0.;
         // Braking overhaul aggregate telemetry.
@@ -112,6 +122,22 @@ namespace TourUltra
         double AeroBrakeDeploy=0., AeroBrakeExtraDownN=0., AeroBrakeExtraDragN=0.;
         bool bBrakeAssistActive=false, bDigitalBrake=false, bBrakeWarning=false;
         bool bBrakeAbsActive=false, bBrakeLocked=false, bBrakePadFadeWarning=false, bBrakeFluidWarning=false;
+        // Step 3 per-wheel assist/observability telemetry.
+        double AssistTcCutWheel[4]={0.,0.,0.,0.};
+        double AssistTargetSlip[4]={.10,.10,.10,.10};
+        double AssistEscBrakeNm[4]={0.,0.,0.,0.};
+        double AssistRegenScale=1.;
+        double AssistVectorBias=0., AssistVectorYawMomentNm=0.;
+        int32 AssistPreset=0, AssistMode=0, AssistLaunchStage=0, AbsMode=1;
+        double EbdFrontLeftTrim=0., EbdRearLeftTrim=0.;
+        double WheelLockedCount=0., WheelSpinningCount=0.;
+        // Step 3 aggregate config/observability fields for the 91-column contract.
+        double AssistTcLevel=0., AssistEscLevel=0., AssistVectorLevel=0., AssistLaunchLevel=0.;
+        double AssistYawTargetRad=0., AssistYawErrorRad=0., AssistSideslipRad=0.;
+        double EbdBaseShare=.668;
+        int32 AssistTcEvents=0, AssistEscEvents=0, AssistLaunchRuns=0, AssistLaunchAborts=0;
+        int32 AbsLevel=2;
+        bool bAssistLaunchAborted=false, bEbdEnabled=true;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -155,6 +181,23 @@ namespace TourUltra
         // Step 2: active footprint/swept contact geometry (compat rollback uses
         // the original single midpoint ray).
         bool bContactFootprint=false;
+        // Step 3: production wheel rotational state and richer assist inputs.
+        // Active defaults enable it; ResetCompat disables it (exact rollback).
+        bool bWheelDynamics=false;
+        double WheelOmega[4]={0.,0.,0.,0.};
+        double WheelSlipMeasured[4]={0.,0.,0.,0.};
+        double WheelSlideScale[4]={1.,1.,1.,1.};
+        bool WheelDynInitialized[4]={false,false,false,false};
+        double WheelDriveTorqueRequestNm[4]={0.,0.,0.,0.};
+        double WheelLockTime[4]={0.,0.,0.,0.};
+        double WheelSpinTime[4]={0.,0.,0.,0.};
+        bool WheelLocked[4]={false,false,false,false};
+        bool WheelSpinning[4]={false,false,false,false};
+        double AssistLateralAccelMps2=0., AssistYawAccelRadS2=0., AssistRollRad=0.;
+        double AssistSteerRateRadS=0., AssistDownforceN=0.;
+        double AssistLastYawRateRad=0., AssistLastSteerRad=0.;
+        bool bAssistInputsInitialized=false;
+        double AssistRegenScale=1.;
         void Reset()
         {
             Params=TourTire::FParams();
@@ -199,6 +242,19 @@ namespace TourUltra
             bSteeringActive=true;
             bPhysicsCompat=false;
             bContactFootprint=true;
+            bWheelDynamics=true;
+            for (int32 I=0; I<4; ++I)
+            {
+                WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
+                WheelDynInitialized[I]=false; WheelDriveTorqueRequestNm[I]=0.;
+                WheelLockTime[I]=0.; WheelSpinTime[I]=0.;
+                WheelLocked[I]=false; WheelSpinning[I]=false;
+            }
+            AssistLateralAccelMps2=AssistYawAccelRadS2=AssistRollRad=0.;
+            AssistSteerRateRadS=AssistDownforceN=0.;
+            AssistLastYawRateRad=AssistLastSteerRad=0.;
+            bAssistInputsInitialized=false;
+            AssistRegenScale=1.;
             AeroRideHeightFrontM=AeroRideHeightRearM=.10;
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;
@@ -256,6 +312,19 @@ namespace TourUltra
             bSteeringActive=false;
             bPhysicsCompat=true;
             bContactFootprint=false;
+            bWheelDynamics=false;
+            for (int32 I=0; I<4; ++I)
+            {
+                WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
+                WheelDynInitialized[I]=false; WheelDriveTorqueRequestNm[I]=0.;
+                WheelLockTime[I]=0.; WheelSpinTime[I]=0.;
+                WheelLocked[I]=false; WheelSpinning[I]=false;
+            }
+            AssistLateralAccelMps2=AssistYawAccelRadS2=AssistRollRad=0.;
+            AssistSteerRateRadS=AssistDownforceN=0.;
+            AssistLastYawRateRad=AssistLastSteerRad=0.;
+            bAssistInputsInitialized=false;
+            AssistRegenScale=1.;
             AeroRideHeightFrontM=AeroRideHeightRearM=.10;
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;

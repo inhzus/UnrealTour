@@ -82,6 +82,9 @@ namespace TourBrakeModes
         bool bPadFadeWarning = false;
         bool bFluidWarning = false;
         bool bDiscGlow = false;
+        // Step 3 assist cues (trailing; default inactive).
+        bool bTcActive = false, bEscActive = false, bLaunchActive = false;
+        double TcCut = 0., EscYawMomentNm = 0.;
     };
 
     struct FAudioCueState
@@ -92,6 +95,7 @@ namespace TourBrakeModes
         double AbsPulseLevel = 0.;
         double FadeBeep = 0.;
         double FluidAlert = 0.;
+        double TcPulseLevel = 0., EscBeep = 0., LaunchBeep = 0.;
         bool bActive = false;
     };
 

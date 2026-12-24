@@ -33,6 +33,31 @@ FConfig FConfig::ForMode(TourDrivetrain::EDriveMode Mode)
     return C;
 }
 
+const TCHAR* PresetName(EPreset Preset)
+{
+    switch (Preset)
+    {
+    case EPreset::Default: return TEXT("default");
+    case EPreset::Comfort: return TEXT("comfort");
+    case EPreset::Sport: return TEXT("sport");
+    case EPreset::Race: return TEXT("race");
+    case EPreset::Wet: return TEXT("wet");
+    case EPreset::Off: return TEXT("off");
+    default: return TEXT("default");
+    }
+}
+
+EPreset ParsePreset(const FString& Name)
+{
+    const FString Key = Name.ToLower();
+    if (Key == TEXT("comfort") || Key == TEXT("1")) return EPreset::Comfort;
+    if (Key == TEXT("sport") || Key == TEXT("2")) return EPreset::Sport;
+    if (Key == TEXT("race") || Key == TEXT("3")) return EPreset::Race;
+    if (Key == TEXT("wet") || Key == TEXT("4")) return EPreset::Wet;
+    if (Key == TEXT("off") || Key == TEXT("0") || Key == TEXT("5")) return EPreset::Off;
+    return EPreset::Default;
+}
+
 FConfig FConfig::ProductionGT()
 {
     // Subtle modern GT behaviour: TC only trims combined-slip excursions
@@ -69,6 +94,67 @@ FConfig FConfig::ProductionGT()
     C.LaunchAbortSeconds=.15;
     C.LaunchEndSpeedMps=28.;
     C.VectorLevel=.30;
+    // Step 3: production-safe extensions. New ESC feedback gains stay zero in
+    // the calibrated default map; presets enable them, and the richer inputs
+    // are always logged/available. TC PI/feed-forward and surface targets are
+    // calibrated to keep the straight-line/braking envelope.
+    C.TcIntegralGainPerS=.5;
+    C.TcIntegralMax=.15;
+    C.TcFeedForwardGain=.20;
+    C.TcWetTargetSlipScale=1.25;
+    C.TcKerbTargetSlipScale=1.15;
+    C.TcGrassTargetSlipScale=1.35;
+    C.TcLowSpeedTargetSlipScale=1.0;
+    C.EscSpeedScheduleMps=0.;
+    C.EscHighSpeedGainScale=1.0;
+    C.EscMaxBrakeCapacityShare=.80;
+    C.EscRegenCut=.20;
+    C.VectorBiasMax=.25;
+    C.LaunchMode=0;
+    C.LaunchTargetSlipRatio=.11;
+    C.LaunchSurfaceSlipScale=.90;
+    C.Preset=int32(EPreset::Default);
+    return C;
+}
+
+FConfig FConfig::ForPreset(EPreset Preset)
+{
+    if (Preset == EPreset::Default) return ProductionGT();
+    TourDrivetrain::EDriveMode Mode = TourDrivetrain::EDriveMode::Sport;
+    switch (Preset)
+    {
+    case EPreset::Comfort: Mode = TourDrivetrain::EDriveMode::Comfort; break;
+    case EPreset::Sport: Mode = TourDrivetrain::EDriveMode::Sport; break;
+    case EPreset::Race: Mode = TourDrivetrain::EDriveMode::Race; break;
+    case EPreset::Wet: Mode = TourDrivetrain::EDriveMode::Wet; break;
+    case EPreset::Off: Mode = TourDrivetrain::EDriveMode::Off; break;
+    default: break;
+    }
+    FConfig C = ForMode(Mode);
+    C.Preset = int32(Preset);
+    // Presets that enable a richer controller use the same Step 3 inputs;
+    // Off stays exactly neutral.
+    if (Preset != EPreset::Off)
+    {
+        C.TcIntegralGainPerS = Preset == EPreset::Wet ? .9 : (Preset == EPreset::Comfort ? .8 : .5);
+        C.TcIntegralMax = .18;
+        C.TcFeedForwardGain = Preset == EPreset::Race ? .15 : .30;
+        C.TcWetTargetSlipScale = 1.30;
+        C.TcKerbTargetSlipScale = 1.20;
+        C.TcGrassTargetSlipScale = 1.40;
+        C.EscLateralGainNmPerMps2 = Preset == EPreset::Race ? .22 : .35;
+        C.EscYawAccelGainNmPerRadS2 = .35;
+        C.EscSteerRateGainNmPerRad = .08;
+        C.EscRollGainNmPerRad = .25;
+        C.EscSpeedScheduleMps = 60.;
+        C.EscHighSpeedGainScale = 1.30;
+        C.EscMaxBrakeCapacityShare = .80;
+        C.EscRegenCut = .25;
+        C.VectorBiasMax = .30;
+        C.LaunchMode = Preset == EPreset::Wet ? 0 : (Preset == EPreset::Race ? 2 : 1);
+        C.LaunchTargetSlipRatio = Preset == EPreset::Race ? .13 : .11;
+        C.LaunchSurfaceSlipScale = .90;
+    }
     return C;
 }
 
@@ -82,7 +168,7 @@ TourDrivetrain::FAssistHandshake FOutput::ToHandshake() const
     }
     H.LaunchScale=LaunchScale;
     H.YawMomentRequestNm=YawMomentRequestNm;
-    H.RegenScale=1.;
+    H.RegenScale=RegenScale;
     return H;
 }
 
@@ -112,28 +198,77 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
     const double YawRate=FiniteOr(In.YawRateRad,0.);
     const double Sideslip=FiniteOr(In.SideslipRad,0.);
     Out.YawRateTargetRad=YawRateTarget(Speed,Steer,C);
+    Out.Mode=C.Mode;
+    Out.Preset=C.Preset;
+    Out.EscMode=C.Mode;
+    Out.EscBrakeFrontShare=C.EscBrakeFrontShare;
+    Out.EscBrakeRearShare=1.-C.EscBrakeFrontShare;
+
+    // Step 3: measured wheel slip (wheel-speed/angle dynamics) is preferred
+    // when available; the legacy relaxation-slip proxy remains the fallback
+    // so existing tests and stateless callers keep their exact inputs.
+    const auto WheelSlip=[&](int32 I)
+    {
+        const double Meas=FiniteOr(In.WheelSlipRatioMeasured[I],0.);
+        if (In.bUseMeasuredWheelSlip) return FMath::Max(0.,Meas);
+        return FMath::Max(0.,FiniteOr(In.WheelSlipRatio[I],0.));
+    };
+    const auto WheelTarget=[&](int32 I,double BaseTarget)
+    {
+        double T=FMath::Max(.01,BaseTarget);
+        if (In.Wetness>0. && C.TcWetTargetSlipScale!=1.)
+            T*=FMath::Lerp(1.,C.TcWetTargetSlipScale,Clamp(In.Wetness,0.,1.));
+        if (In.SurfaceKind[I]==1) T*=C.TcWetTargetSlipScale;
+        else if (In.SurfaceKind[I]==2) T*=C.TcKerbTargetSlipScale;
+        else if (In.SurfaceKind[I]==3 || In.SurfaceKind[I]==4) T*=C.TcGrassTargetSlipScale;
+        const double Mu=Clamp(In.SurfaceMuScale[I],.2,1.5);
+        if (Mu<.85 && C.TcGrassTargetSlipScale!=1.)
+            T*=FMath::Lerp(C.TcGrassTargetSlipScale,1.,Clamp((Mu-.2)/.65,0.,1.));
+        if (C.TcLowSpeedTargetSlipScale!=1. && Speed<10.)
+            T*=FMath::Lerp(C.TcLowSpeedTargetSlipScale,1.,Clamp(Speed/10.,0.,1.));
+        return FMath::Max(.01,T);
+    };
 
     // --- Traction control: slip-target per-wheel torque cut -----------------
     const bool bTcAllowed=C.TcLevel>1.e-6 && Brake<.05 && Speed>=C.TcMinSpeedMps;
     double MaxSlipCut=0.;
     for (int32 I=0; I<4; ++I)
     {
+        const double Target=WheelTarget(I,C.TcTargetSlipRatio);
+        Out.TcTargetSlip[I]=Target;
         double Cut=0.;
         if (bTcAllowed && In.bDrivenWheel[I])
         {
-            const double Slip=FiniteOr(In.WheelSlipRatio[I],0.);
-            const double Target=FMath::Max(.01,C.TcTargetSlipRatio);
+            const double Slip=WheelSlip(I);
             const double Excess=(Slip-Target)/Target;
-            const double Desired=Excess>0. ?
-                FMath::Clamp(C.TcLevel*Excess*C.TcMaxCut,0.,C.TcMaxCut) : 0.;
+            double FF=0.;
+            if (C.TcFeedForwardGain>0. && In.WheelDriveTorqueRequestNm[I]>0. &&
+                In.WheelGripN[I]>1. && In.WheelRadiusM>1.e-3)
+            {
+                const double GripTorque=In.WheelGripN[I]*In.WheelRadiusM;
+                FF=Clamp((In.WheelDriveTorqueRequestNm[I]-GripTorque)/FMath::Max(1.,GripTorque),0.,2.)
+                    *C.TcFeedForwardGain;
+            }
+            if (C.TcIntegralGainPerS>0.)
+            {
+                const double Rate=Excess>=0. ? C.TcIntegralGainPerS : C.TcIntegralGainPerS*2.;
+                S.TcIntegral[I]=Clamp(S.TcIntegral[I]+Clamp(Excess,-2.,2.)*Rate*Dt,
+                    0.,FMath::Max(0.,C.TcIntegralMax));
+            }
+            else S.TcIntegral[I]=0.;
+            const double Prop=Excess>0. ? C.TcLevel*Excess*C.TcMaxCut : 0.;
+            const double Desired=Excess>0. ? FMath::Clamp(Prop+FF+S.TcIntegral[I],0.,C.TcMaxCut) : 0.;
             const double Old=Clamp(S.TcCut[I],0.,C.TcMaxCut);
             const double StepRate=Desired>Old ? C.TcSlewUpPerS*Dt : C.TcSlewDownPerS*Dt;
             Cut=Old+FMath::Clamp(Desired-Old,-StepRate,StepRate);
             Cut=Clamp(Cut,0.,C.TcMaxCut);
             if (Cut>.02&&Old<=.02) ++S.TcEvents;
         }
+        else S.TcIntegral[I]=0.;
         S.TcCut[I]=Cut;
+        S.TcLastWheelSlip[I]=WheelSlip(I);
         Out.DriveCut[I]=Cut;
+        Out.TcIntegral[I]=S.TcIntegral[I];
         MaxSlipCut=FMath::Max(MaxSlipCut,Cut);
     }
     Out.TcCut=MaxSlipCut;
@@ -144,11 +279,20 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
     S.EscFilteredYawRate+=(YawRate-S.EscFilteredYawRate)*FilterAlpha;
     Out.YawRateErrorRad=Out.YawRateTargetRad-S.EscFilteredYawRate;
     const bool bEscAllowed=C.EscLevel>1.e-6 && Speed>=C.EscMinSpeedMps;
+    const double SpeedSched=C.EscSpeedScheduleMps>1.e-6 ?
+        FMath::Lerp(1.,FMath::Max(0.,C.EscHighSpeedGainScale),
+            Clamp(Speed/C.EscSpeedScheduleMps,0.,1.)) : 1.;
+    // Step 3 richer ESC inputs: yaw-rate/sideslip core plus lateral-g,
+    // yaw-acceleration damping, roll damping and steer-rate damping.
+    const double AuxMoment=-C.EscYawAccelGainNmPerRadS2*FiniteOr(In.YawAccelRadS2,0.)
+        -C.EscRollGainNmPerRad*FiniteOr(In.RollRad,0.)
+        +C.EscLateralGainNmPerMps2*FiniteOr(In.LateralAccelMps2,0.)
+        -C.EscSteerRateGainNmPerRad*FiniteOr(In.SteerRateRadS,0.);
     if (bEscAllowed)
     {
         const double SideslipExcess=FMath::Max(0.,FMath::Abs(Sideslip)-C.EscSideslipThresholdRad);
         const double YawExcess=FMath::Max(0.,FMath::Abs(Out.YawRateErrorRad)-C.EscYawDeadbandRad);
-        if (YawExcess>0.||SideslipExcess>0.)
+        if (YawExcess>0.||SideslipExcess>0.||FMath::Abs(AuxMoment)*C.EscLevel>1.)
         {
             // Positive moment = right-turn yaw. Both yaw-rate error and body
             // sideslip (velocity to the right of the nose) are corrected by a
@@ -156,7 +300,8 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
             // understeer -> positive moment; oversteer right turn -> negative
             // sideslip and yaw overshoot -> negative moment).
             double Moment=C.EscLevel*(C.EscYawGainNmPerRadS*(YawExcess*FMath::Sign(Out.YawRateErrorRad))
-                +C.EscSideslipGainNmPerRad*Sideslip*FMath::Clamp(SideslipExcess/FMath::Max(.01,C.EscSideslipThresholdRad),0.,3.));
+                +C.EscSideslipGainNmPerRad*Sideslip*FMath::Clamp(SideslipExcess/FMath::Max(.01,C.EscSideslipThresholdRad),0.,3.)
+                +AuxMoment)*SpeedSched;
             Moment=Clamp(Moment,-FMath::Abs(C.EscMaxYawMomentNm),FMath::Abs(C.EscMaxYawMomentNm));
             Out.YawMomentRequestNm=Moment;
             Out.bEscActive=FMath::Abs(Moment)>1.;
@@ -175,17 +320,49 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
             Out.BrakeDeltaNm[2]=Sign>0. ? 0. : -Sign*Rear;  // RL
             Out.BrakeDeltaNm[3]=Sign>0. ? Sign*Rear : 0.;  // RR
             for (int32 I=0; I<4; ++I)
-                Out.BrakeDeltaNm[I]=Clamp(Out.BrakeDeltaNm[I],-C.EscMaxYawMomentNm*.35,C.EscMaxYawMomentNm*.35);
+            {
+                double Limit=C.EscMaxYawMomentNm*.35;
+                if (In.WheelBrakeCapacityNm[I]>1.)
+                    Limit=FMath::Min(Limit,FMath::Max(0.,C.EscMaxBrakeCapacityShare)*In.WheelBrakeCapacityNm[I]);
+                Out.BrakeDeltaNm[I]=Clamp(Out.BrakeDeltaNm[I],-Limit,Limit);
+            }
             // Oversteer/sideslip also trims drive torque on driven wheels.
             const double DriveCut=C.EscLevel*C.EscMaxDriveCut*
                 FMath::Clamp(SideslipExcess/FMath::Max(.01,C.EscSideslipThresholdRad),0.,1.);
+            Out.EscDriveCut=DriveCut;
             if (DriveCut>0.)
                 for (int32 I=0; I<4; ++I)
                     if (In.bDrivenWheel[I])
                         Out.DriveCut[I]=FMath::Max(Out.DriveCut[I],DriveCut);
+            if (Out.bEscActive && C.EscRegenCut>1.e-6)
+            {
+                const double Activity=Clamp(FMath::Abs(Moment)/FMath::Max(1.,C.EscMaxYawMomentNm),0.,1.);
+                Out.RegenScale=1.-Clamp(C.EscRegenCut,0.,.5)*C.EscLevel*Activity;
+            }
         }
     }
+    S.EscLastActivity=Out.bEscActive ? Clamp(FMath::Abs(Out.YawMomentRequestNm)/
+        FMath::Max(1.,C.EscMaxYawMomentNm),0.,1.) : 0.;
     S.LastYawMoment=Out.YawMomentRequestNm;
+
+    // --- Rear independent-motor torque vectoring -----------------------------
+    // Positive right-turn yaw moment is produced by adding rear-left drive and
+    // reducing rear-right drive (left y<0: forward force gives +yaw; right
+    // y>0: forward force gives -yaw). Zero steering/yaw error yields exactly
+    // zero bias, preserving straight-line calibration.
+    if (C.VectorLevel>1.e-6 && Brake<.05 && Speed>=C.TcMinSpeedMps &&
+        (In.bDrivenWheel[2]||In.bDrivenWheel[3]))
+    {
+        const double YawScale=FMath::Max(.05,C.EscYawDeadbandRad*4.);
+        const double YawNorm=Clamp(Out.YawRateErrorRad/YawScale,-3.,3.);
+        const double SteerNorm=Clamp(Steer/.25,-1.,1.);
+        Out.VectorBias=Clamp(C.VectorLevel*(.75*YawNorm+.35*SteerNorm),
+            -FMath::Max(0.,C.VectorBiasMax),FMath::Max(0.,C.VectorBiasMax));
+        const double RearGrip=FMath::Max(0.,In.WheelGripN[2]+In.WheelGripN[3]);
+        const double VectorLimit=FMath::Min(FMath::Abs(C.EscMaxYawMomentNm)*2.,1800.);
+        Out.VectorYawMomentNm=FMath::Clamp(
+            .5*FMath::Max(.5,C.TrackM)*Out.VectorBias*RearGrip,-VectorLimit,VectorLimit);
+    }
 
     // --- Launch control: armed standstill ramp -------------------------------
     if (C.LaunchLevel>1.e-6)
@@ -197,25 +374,32 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
             S.bLaunchAborted=false;
             S.LaunchTimer=0.;
             S.LaunchAbortTime=0.;
+            S.LaunchHoldTime=0.;
+            S.LaunchStage=1;
             ++S.LaunchRuns;
         }
         if (Speed<1. && !In.bLaunchArmed && Throttle<.1) { S.bLaunchArmed=false; S.bLaunchAborted=false; }
         if (S.bLaunchActive)
         {
-            const double Slip=FMath::Max(0.,FMath::Max(FMath::Max(FiniteOr(In.WheelSlipRatio[0],0.),FiniteOr(In.WheelSlipRatio[1],0.)),
-                FMath::Max(FiniteOr(In.WheelSlipRatio[2],0.),FiniteOr(In.WheelSlipRatio[3],0.))));
+            const double Slip=FMath::Max(FMath::Max(WheelSlip(0),WheelSlip(1)),
+                FMath::Max(WheelSlip(2),WheelSlip(3)));
             S.LaunchTimer+=Dt;
             const double Ramp=C.LaunchRampSeconds>1.e-6 ?
                 FMath::Clamp(S.LaunchTimer/C.LaunchRampSeconds,0.,1.) : 1.;
             const double Initial=FMath::Clamp(C.LaunchInitialScale,.05,1.);
             Out.LaunchScale=FMath::Lerp(Initial,1.,FMath::SmoothStep(0.,1.,Ramp));
+            S.LaunchHoldTime+=Dt;
+            S.LaunchStage=Ramp>=1. ? 2 : 1;
             // Launch traction limit keeps wheelspin near the TC target.
-            const double Target=FMath::Max(.01,C.TcTargetSlipRatio);
+            const double BaseTarget=(C.LaunchMode>0 && C.LaunchTargetSlipRatio>0.) ?
+                C.LaunchTargetSlipRatio : C.TcTargetSlipRatio;
+            Out.LaunchTargetSlipRatio=WheelTarget(0,BaseTarget);
+            const double Target=Out.LaunchTargetSlipRatio;
             for (int32 I=0; I<4; ++I)
             {
                 if (!In.bDrivenWheel[I]) continue;
-                const double SlipI=FiniteOr(In.WheelSlipRatio[I],0.);
-                const double Over=(SlipI-Target)/Target;
+                const double WheelTargetI=WheelTarget(I,BaseTarget);
+                const double Over=(WheelSlip(I)-WheelTargetI)/FMath::Max(.01,WheelTargetI);
                 if (Over>0.)
                 {
                     const double Cut=FMath::Clamp(Over*.8,.0,C.TcMaxCut);
@@ -232,16 +416,20 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
                     ++S.LaunchAborts;
                     Out.bLaunchAborted=true;
                     Out.LaunchScale=1.;
+                    S.LaunchStage=4;
                 }
             }
             else S.LaunchAbortTime=0.;
             if (Speed>C.LaunchEndSpeedMps||S.LaunchTimer>C.LaunchRampSeconds+10.)
+            {
                 S.bLaunchActive=false;
+                S.LaunchStage=0;
+            }
         }
     }
     Out.bLaunchActive=S.bLaunchActive;
     if (!Out.bLaunchActive) Out.LaunchScale=1.;
-    Out.Mode=C.Mode;
+    Out.LaunchStage=S.LaunchStage;
     for (int32 I=0; I<4; ++I) Out.DriveCut[I]=Clamp(Out.DriveCut[I],0.,1.);
     return Out;
 }

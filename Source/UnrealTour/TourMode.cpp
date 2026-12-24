@@ -10,6 +10,7 @@
 #include "Vehicle/Physics/TourVehicle.h"
 #include "Vehicle/Physics/TourSteering.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
+#include "Vehicle/Physics/TourAssists.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -75,6 +76,91 @@ namespace
         // Leave steering reserve for the curving approach to Vale.
         if (Station>505000. && Station<535500.) SpeedSquared=FMath::Min(SpeedSquared,30.*30.);
         return FMath::Sqrt(SpeedSquared)*3.6;
+    }
+
+    // Step 3 CLI contract: matches the settings-page names (ABS/EBD/TC/ESC/
+    // Vector/Launch) with the existing Tour prefix, plus explicit modes and
+    // rollback switches. Called after Reset()/ResetCompat() in BeginPlay and
+    // ReturnToGrid so resets keep the selected setup; compat stays untouched.
+    void ApplyAssistCommandLine(TourUltra::FVehicleState& VS)
+    {
+        const TCHAR* Stream=FCommandLine::Get();
+        if (VS.bPhysicsCompat)
+        {
+            UE_LOG(LogTemp,Display,TEXT("TOUR assists compat rollback (CLI overrides ignored)"));
+            return;
+        }
+        FString Text;
+        if (FParse::Value(Stream,TEXT("TourDriveMode="),Text)||
+            FParse::Value(Stream,TEXT("TourAssistPreset="),Text))
+        {
+            const TourAssists::EPreset Preset=TourAssists::ParsePreset(Text);
+            VS.AssistConfig=TourAssists::FConfig::ForPreset(Preset);
+            VS.AssistState.Reset();
+            if (Preset==TourAssists::EPreset::Wet) VS.BrakeControllerConfig.bWetMode=true;
+        }
+        auto ReadToggle=[&](const TCHAR* Key,bool& bOut)->bool
+        {
+            FString S;
+            if (!FParse::Value(Stream,Key,S)) return false;
+            const FString L=S.ToLower();
+            bOut=L==TEXT("1")||L==TEXT("true")||L==TEXT("on")||L==TEXT("yes");
+            return true;
+        };
+        bool bValue=false;
+        if (ReadToggle(TEXT("TourABS="),bValue)||ReadToggle(TEXT("ABS="),bValue))
+        {
+            VS.BrakeControllerConfig.Abs.bEnabled=bValue;
+            if (bValue && VS.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Off)
+                TourBrakeController::ApplyAbsMode(VS.BrakeControllerConfig.Abs,
+                    TourBrakeController::EAbsMode::Default);
+        }
+        if (ReadToggle(TEXT("TourEBD="),bValue)||ReadToggle(TEXT("EBD="),bValue))
+            VS.BrakeControllerConfig.Ebd.bEnabled=bValue;
+        if (ReadToggle(TEXT("TourEbdPerWheel="),bValue))
+            VS.BrakeControllerConfig.Ebd.bPerWheel=bValue;
+        if (FParse::Value(Stream,TEXT("TourAbsMode="),Text)||
+            FParse::Value(Stream,TEXT("TourABS="),Text))
+        {
+            const FString L=Text.ToLower();
+            if (L==TEXT("off")||L==TEXT("weak")||L==TEXT("default")||L==TEXT("strong")||
+                L==TEXT("competition")||L==TEXT("race"))
+                TourBrakeController::ApplyAbsMode(VS.BrakeControllerConfig.Abs,
+                    TourBrakeController::ParseAbsMode(Text));
+        }
+        double Number=0.;
+        if (FParse::Value(Stream,TEXT("TourTC="),Number)||FParse::Value(Stream,TEXT("TC="),Number))
+            VS.AssistConfig.TcLevel=FMath::Clamp(Number,0.,1.);
+        if (FParse::Value(Stream,TEXT("TourESC="),Number)||FParse::Value(Stream,TEXT("ESC="),Number))
+            VS.AssistConfig.EscLevel=FMath::Clamp(Number,0.,1.);
+        if (FParse::Value(Stream,TEXT("TourVector="),Number)||FParse::Value(Stream,TEXT("Vector="),Number))
+            VS.AssistConfig.VectorLevel=FMath::Clamp(Number,0.,1.);
+        if (ReadToggle(TEXT("TourLaunch="),bValue)||ReadToggle(TEXT("Launch="),bValue))
+            VS.AssistConfig.LaunchLevel=bValue ? 1. : 0.;
+        if (FParse::Value(Stream,TEXT("TourLaunchMode="),Text))
+        {
+            const FString L=Text.ToLower();
+            VS.AssistConfig.LaunchMode=(L==TEXT("staged")||L==TEXT("1")) ? 1 :
+                ((L==TEXT("pro")||L==TEXT("race")||L==TEXT("2")) ? 2 : 0);
+        }
+        if (ReadToggle(TEXT("TourWheelDynamics="),bValue))
+            VS.bWheelDynamics=bValue;
+        if (ReadToggle(TEXT("TourWheelSensor="),bValue))
+        {
+            VS.AssistConfig.bUseWheelSlipSensor=bValue;
+            VS.BrakeControllerConfig.Abs.bUseWheelSlipSensor=bValue;
+        }
+        if (FParse::Value(Stream,TEXT("TourWetness="),Number))
+            VS.BrakeControllerConfig.bWetMode=Number>.5;
+        UE_LOG(LogTemp,Display,
+            TEXT("TOUR assists preset=%s abs=%d abs_mode=%s ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%.2f launch_mode=%d wheel_dyn=%d wheel_sensor=%d wet=%d"),
+            TourAssists::PresetName(TourAssists::EPreset(VS.AssistConfig.Preset)),
+            int32(VS.BrakeControllerConfig.Abs.bEnabled),
+            TourBrakeController::AbsModeName(VS.BrakeControllerConfig.Abs.Mode),
+            int32(VS.BrakeControllerConfig.Ebd.bEnabled),VS.AssistConfig.TcLevel,
+            VS.AssistConfig.EscLevel,VS.AssistConfig.VectorLevel,VS.AssistConfig.LaunchLevel,
+            VS.AssistConfig.LaunchMode,int32(VS.bWheelDynamics),
+            int32(VS.AssistConfig.bUseWheelSlipSensor),int32(VS.BrakeControllerConfig.bWetMode));
     }
 }
 
@@ -172,6 +258,11 @@ void ATourDriver::BeginPlay()
         UE_LOG(LogTemp,Display,TEXT("TOUR brake mode=%s"),TourBrakeModes::FSetupProfile::ModeName(Mode));
     }
     if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
+    ApplyAssistCommandLine(TireState);
+    Powertrain={};
+    Powertrain.AbsMode=bPhysicsCompat?0:1;
+    Powertrain.AbsLevel=bPhysicsCompat?0:2;
+    Powertrain.bEbdEnabled=!bPhysicsCompat;
     UE_LOG(LogTemp,Display,TEXT("TOUR physics mode=%s"),bPhysicsCompat?TEXT("compat"):TEXT("active"));
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
@@ -321,7 +412,11 @@ void ATourDriver::ReturnToGrid()
     if (bPhysicsCompat) TireState.ResetCompat();
     else TireState.Reset();
     if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
+    ApplyAssistCommandLine(TireState);
     Powertrain={};
+    Powertrain.AbsMode=bPhysicsCompat?0:1;
+    Powertrain.AbsLevel=bPhysicsCompat?0:2;
+    Powertrain.bEbdEnabled=!bPhysicsCompat;
     if (ContactSim) ContactSim->Invalidate();
     for (float& S : Spin) S=0.f;
     Steer=0;
@@ -703,7 +798,8 @@ void ATourDriver::Tick(float Dt)
     // battery. Presentation consumes the last completed physics snapshot.
     // Circuit Ultra always runs on the Chaos substep solver so centerline and
     // edge/kerb contact use the same suspension and tire integration.
-    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale});
+    const float Wetness=float((TireState.bBrakePackage&&TireState.BrakeControllerConfig.bWetMode)?1.:0.);
+    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale,Wetness});
     if (Scheduled)
     {
         Contacts=ContactSim->Contacts;
@@ -797,6 +893,7 @@ void ATourDriver::Tick(float Dt)
             Patches[I].BumpStopN=Step.BumpStopN;
             Patches[I].SurfaceKind=(bUltra&&TireState.bSurfaceActive) ?
                 (Patches[I].Asphalt ? 0 : (WheelKerb[I]>.25 ? 2 : 3)) : -1;
+            Patches[I].Wetness=Wetness;
         }
         if (bUltra)
         {
@@ -894,8 +991,22 @@ void ATourDriver::Tick(float Dt)
         const double Fy=Powertrain.Wheel[0].LateralN+Powertrain.Wheel[1].LateralN;
         const double Mz=Powertrain.Wheel[0].AlignTorqueNm+Powertrain.Wheel[1].AlignTorqueNm;
         const auto Fb=TourSteering::FeedbackFromTire(Fy,Mz,FMath::DegreesToRadians(double(Steer)),SG,18.,30.);
-        SteeringWheelTorqueNm=Fb.SteeringWheelTorqueNm;
-        FfbNormalized=Fb.FfbNormalized;
+        // Step 3 feedback: ABS/TC pulse overlaid on the physical steering
+        // torque (bounded, presentation only; physics unaffected).
+        double AbsPulse=0.;
+        if (Powertrain.bBrakeAbsActive || Powertrain.WheelLockedCount>.5)
+        {
+            const double Duty=FMath::Clamp(.25*(Powertrain.Wheel[0].BrakeAbsDuty+
+                Powertrain.Wheel[1].BrakeAbsDuty+Powertrain.Wheel[2].BrakeAbsDuty+
+                Powertrain.Wheel[3].BrakeAbsDuty),.15,1.);
+            const double Hz=5.+9.*Duty;
+            AbsPulse=.08*Duty*FMath::Sin(Time*2.*UE_DOUBLE_PI*Hz);
+        }
+        if (Powertrain.bAssistTcActive)
+            AbsPulse+=.02*FMath::Clamp(Powertrain.AssistDriveCut,0.,1.)*
+                FMath::Sin(Time*2.*UE_DOUBLE_PI*18.);
+        SteeringWheelTorqueNm=FMath::Clamp(Fb.SteeringWheelTorqueNm+AbsPulse*24.,-35.,35.);
+        FfbNormalized=FMath::Clamp(Fb.FfbNormalized+AbsPulse,-1.,1.);
     }
     if (Scheduled)
     {
@@ -957,6 +1068,17 @@ void ATourDriver::Tick(float Dt)
         Instruments.bBrakeWarning=Powertrain.bBrakeWarning;
         Instruments.bBrakeAbs=Powertrain.bBrakeAbsActive;
         Instruments.bBrakeAssist=Powertrain.bBrakeAssistActive;
+        Instruments.AbsMode=Powertrain.AbsMode;
+        Instruments.AssistPreset=Powertrain.AssistPreset;
+        Instruments.LaunchStage=Powertrain.AssistLaunchStage;
+        Instruments.bAssistTc=Powertrain.bAssistTcActive||Powertrain.AssistDriveCut>.01;
+        Instruments.bAssistEsc=Powertrain.bAssistEscActive;
+        Instruments.bAssistLaunch=Powertrain.bAssistLaunchActive;
+        Instruments.bWheelLocked=Powertrain.WheelLockedCount>.5;
+        Instruments.AssistDriveCut=Powertrain.AssistDriveCut;
+        Instruments.AssistEscYawNm=Powertrain.AssistEscYawMomentNm;
+        Instruments.AssistVectorBias=Powertrain.AssistVectorBias;
+        Instruments.AssistLaunchScale=Powertrain.AssistLaunchScale;
         Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
         {

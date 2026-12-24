@@ -109,8 +109,20 @@ void ATourDriver::StartRecording()
                 TEXT("contact_nx"),TEXT("contact_ny"),TEXT("contact_nz")})
                 Extra+=FString::Printf(TEXT(",%s_%s"),Name,Field);
         Extra+=TEXT(",brake_eff_pedal,brake_assist,brake_ebd_front_share,regen_blend,brake_pad_fade_min,brake_disc_fade_min,brake_fluid_fade_min,brake_fluid_max_C,aero_brake_deploy,aero_brake_down_N,aero_brake_drag_N,brake_abs_active,brake_locked,brake_warning");
-        for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
-            Extra+=FString::Printf(TEXT(",%s_brake_bar,%s_brake_torque_Nm,%s_brake_regen_Nm,%s_brake_surface_C,%s_brake_pad_C,%s_brake_caliper_C,%s_brake_fluid_C,%s_brake_pad_fade,%s_abs_duty,%s_abs_cycles"),Name,Name,Name,Name,Name,Name,Name,Name,Name,Name);
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        Extra+=FString::Printf(TEXT(",%s_brake_bar,%s_brake_torque_Nm,%s_brake_regen_Nm,%s_brake_surface_C,%s_brake_pad_C,%s_brake_caliper_C,%s_brake_fluid_C,%s_brake_pad_fade,%s_abs_duty,%s_abs_cycles"),Name,Name,Name,Name,Name,Name,Name,Name,Name,Name);
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("wheel_omega_rads"),TEXT("omega_slip_ratio"),TEXT("lockup"),
+            TEXT("wheelspin"),TEXT("assist_tc_cut"),TEXT("assist_drive_cut"),TEXT("assist_esc_brake_Nm"),
+            TEXT("assist_tv_brake_Nm"),TEXT("abs_target_slip"),TEXT("abs_slip"),TEXT("abs_scale"),
+            TEXT("ebd_brake_delta_Nm"),TEXT("surface_wet_frac"),TEXT("surface_mu_scale"),TEXT("drive_torque_Nm")})
+            Extra+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Extra+=TEXT(",abs_mode,abs_enabled,ebd_enabled,ebd_base_share,ebd_rear_share,ebd_front_delta_Nm,ebd_rear_delta_Nm,"
+        "assist_mode,assist_tc_level,assist_tc_target_slip,assist_esc_level,assist_vector_level,assist_launch_level,"
+        "assist_vector_Nm,assist_launch_active,assist_launch_stage,assist_launch_aborted,assist_yaw_target_rads,"
+        "assist_yaw_error_rads,assist_sideslip_rad,assist_tc_events,assist_esc_events,assist_launch_runs,"
+        "assist_launch_aborts,hud_abs_active,hud_ebd_active,hud_tc_active,hud_esc_active,hud_vector_active,"
+        "hud_launch_active,hud_assist_warning");
         if (NewlinePos!=INDEX_NONE) Header=Header.Left(NewlinePos)+Extra+Header.Mid(NewlinePos);
     }
     FTCHARToUTF8 HeaderBytes(*Header);
@@ -233,6 +245,31 @@ void ATourDriver::RecordFrame(float Dt, const TourDrive::FProjection& Road, int3
             T.BrakePressureBar,T.BrakeTotalTorqueNm,T.BrakeRegenTorqueNm,T.BrakeDiscSurfaceC,
             T.BrakePadC,T.BrakeCaliperC,T.BrakeFluidC,T.BrakePadFade,T.BrakeAbsDuty,T.BrakeAbsCycles);
     }
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& AW=Powertrain.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.4f,%.4f,%d,%d,%.4f,%.4f,%.2f,%.2f,%.4f,%.4f,%.4f,%.2f,%.4f,%.4f,%.2f"),
+            AW.WheelOmegaRad,AW.WheelSlipMeasured,int32(AW.bWheelLocked),int32(AW.bWheelSpinning),
+            AW.TcCutPerWheel,AW.DriveCutPerWheel,AW.EscBrakeDeltaNm,AW.TvBrakeDeltaNm,AW.AbsTargetSlip,
+            AW.AbsSlip,AW.AbsScale,AW.EbdDeltaNm,Patches[I].Wetness,AW.SurfaceMuScale,AW.WheelDriveTorqueRequestNm);
+    }
+    const double EbdFrontDelta=Powertrain.Wheel[0].EbdDeltaNm+Powertrain.Wheel[1].EbdDeltaNm;
+    const double EbdRearDelta=Powertrain.Wheel[2].EbdDeltaNm+Powertrain.Wheel[3].EbdDeltaNm;
+    const int32 HudEbd=(Powertrain.bEbdEnabled&&Powertrain.BrakeInput>.05&&
+        FMath::Abs(Powertrain.BrakeEbdFrontShare-Powertrain.EbdBaseShare)>.002)?1:0;
+    Row+=FString::Printf(TEXT(",%d,%d,%d,%.4f,%.4f,%.2f,%.2f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%d,%d,%d,"
+        "%.4f,%.4f,%.4f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"),
+        Powertrain.AbsMode,int32(Powertrain.AbsMode!=0),int32(Powertrain.bEbdEnabled),Powertrain.EbdBaseShare,
+        1.-Powertrain.BrakeEbdFrontShare,EbdFrontDelta,EbdRearDelta,Powertrain.AssistMode,
+        Powertrain.AssistTcLevel,Powertrain.AssistTargetSlip[0],Powertrain.AssistEscLevel,
+        Powertrain.AssistVectorLevel,Powertrain.AssistLaunchLevel,Powertrain.AssistVectorYawMomentNm,
+        int32(Powertrain.bAssistLaunchActive),Powertrain.AssistLaunchStage,int32(Powertrain.bAssistLaunchAborted),
+        Powertrain.AssistYawTargetRad,Powertrain.AssistYawErrorRad,Powertrain.AssistSideslipRad,
+        Powertrain.AssistTcEvents,Powertrain.AssistEscEvents,Powertrain.AssistLaunchRuns,Powertrain.AssistLaunchAborts,
+        int32(Powertrain.bBrakeAbsActive),HudEbd,int32(Powertrain.bAssistTcActive),
+        int32(Powertrain.bAssistEscActive),
+        (FMath::Abs(Powertrain.AssistVectorYawMomentNm)>1.)?1:0,
+        int32(Powertrain.bAssistLaunchActive),int32(Powertrain.bBrakeWarning));
     Row+=TEXT("\n");
     FTCHARToUTF8 Bytes(*Row);
     Telemetry->Serialize((void*)Bytes.Get(),Bytes.Length());

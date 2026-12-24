@@ -67,6 +67,7 @@ FSetupProfile FSetupProfile::Wet()
     P.Aero.BrakeDeltaCdA = .06;
     P.Wetness = 1.;
     P.Surface = int32(TourBrakeSurface::EBrakeSurface::WetAsphalt);
+    P.Controller.bWetMode = true;
     P.Controller.Abs.TargetSlip = .11;
     P.Controller.Abs.LowSlip = .095;
     P.Controller.Abs.HighSlip = .15;
@@ -179,8 +180,12 @@ void UpdateAudioCues(FAudioCueState& Cue, const FHudState& Hud,
     Cue.AbsPulseHz = Cue.AbsPulseLevel > .02 ? 4. + 8. * Cue.AbsPulseLevel : 0.;
     Cue.FadeBeep = Hud.bPadFadeWarning ? FMath::Clamp((1. - Hud.PadFadeMin) * 4., .2, 1.) : 0.;
     Cue.FluidAlert = Hud.bFluidWarning ? FMath::Clamp((Hud.FluidC - 180.) / 80., .25, 1.) : 0.;
+    Cue.TcPulseLevel = Hud.bTcActive ? FMath::Clamp(Hud.TcCut, 0., 1.) : 0.;
+    Cue.EscBeep = Hud.bEscActive ? FMath::Clamp(FMath::Abs(Hud.EscYawMomentNm) / 900., .15, 1.) : 0.;
+    Cue.LaunchBeep = Hud.bLaunchActive ? .6 : 0.;
     Cue.bActive = Cue.SquealLevel > .02 || Cue.GrindLevel > .02 || Cue.AbsPulseLevel > .02 ||
-        Cue.FadeBeep > 0. || Cue.FluidAlert > 0.;
+        Cue.FadeBeep > 0. || Cue.FluidAlert > 0. || Cue.TcPulseLevel > .02 ||
+        Cue.EscBeep > 0. || Cue.LaunchBeep > 0.;
 }
 
 double AutoBrakePedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,

@@ -219,7 +219,7 @@ void ATourDriver::BeginPlay()
             {
                 SpeedCap=Capped ? FMath::Max(100,SpeedCap) : 0;
                 TourDrive::FVehicleEnvelope Car;
-                if (bUltra) Car.UseUltra(GripScale);
+                if (bUltra) Car.UseUltra(GripScale,bPhysicsCompat,BrakeModeName.IsEmpty()?nullptr:*BrakeModeName);
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
                 Racer.Emplace().Plan(Route,Car,SpeedCap);

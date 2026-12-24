@@ -1,0 +1,80 @@
+TOUR CONTACT COST REGRESSION REPORT (ContactCostReport.py v1.0)
+Budgets: contact p99 <= 750 us, worst8 <= 6000 us, total physics <= 2.00 ms/frame @60 Hz / <= 1.00 ms/frame @120 Hz, solver avg <= 200 us, tire <= 50 us, brake <= 50 us.
+
+[1] Contact cost evidence
+
+| Source            | Rate | Steps | Avg us     | P99 us  | Max us  | Worst8 us | P99 budget | W8 budget |
+| ----------------- | ---- | ----- | ---------- | ------- | ------- | --------- | ---------- | --------- |
+| matrix120/run.log | 120  | 3876  | not logged | 226.703 | 312.902 | 1971.900  | PASS       | PASS      |
+| matrix30/run.log  | 30   | 3876  | not logged | 211.298 | 315.901 | 1699.395  | PASS       | PASS      |
+| matrix60/run.log  | 60   | 3876  | not logged | 206.400 | 290.003 | 1636.703  | PASS       | PASS      |
+
+[2] Estimated total physics per frame
+
+| Basis                                       | Inputs                                                              | Est 60 Hz ms | Est 120 Hz ms |
+| ------------------------------------------- | ------------------------------------------------------------------- | ------------ | ------------- |
+| Validation model: Automated.log             | solver_avg 13.350 us, prod_step 1.086 us, tire 0.0810, brake 0.1032 | 0.0443       | 0.0222        |
+| Ground contact frame est: matrix120/run.log | rate 120 Hz, p99 226.703 us, cb substeps 8                          | 0.4534       | 0.2267        |
+| Ground contact frame est: matrix30/run.log  | rate 30 Hz, p99 211.298 us, cb substeps 8                           | 0.4226       | 0.2113        |
+| Ground contact frame est: matrix60/run.log  | rate 60 Hz, p99 206.400 us, cb substeps 8                           | 0.4128       | 0.2064        |
+
+[3] Ground / C4 / sampling evidence
+
+| Source                  | Rate | GROUND st/fr/err | C4 fixed c/m/o | C4 replay st/c/f | Sampling | Skipped | Impulse | Seams             |
+| ----------------------- | ---- | ---------------- | -------------- | ---------------- | -------- | ------- | ------- | ----------------- |
+| matrix120/run.log       | 120  | PASS 3876/0      | 3072/0/0       | -                | 12       | skip=0  | 0.749%  | mismatch 0 wall 1 |
+| matrix30/run.log        | 30   | PASS 969/0       | 3072/0/0       | -                | 12       | skip=0  | 0.749%  | mismatch 0 wall 1 |
+| matrix60/run.log        | 60   | PASS 1938/0      | 3072/0/0       | -                | 12       | skip=0  | 0.749%  | mismatch 0 wall 1 |
+| ground-final/replay.log | -    | -                | -              | PASS 3072/0      | -        | -       | -       | -                 |
+
+[4] Regression gates
+
+| Category   | Gate                                   | Measured                                          | Target                                                           | Verdict |
+| ---------- | -------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------- | ------- |
+| budget     | contact_p99_us                         | 226.703 us                                        | <=750 us                                                         | PASS    |
+| budget     | contact_worst8_us                      | 1971.900 us                                       | <=6000 us                                                        | PASS    |
+| budget     | solver_avg_us                          | 13.3504 us                                        | <=200 us                                                         | PASS    |
+| budget     | tire_us                                | 0.0810 us                                         | <=50 us                                                          | PASS    |
+| budget     | brake_us                               | 0.1032 us                                         | <=50 us                                                          | PASS    |
+| budget     | total_physics_60_ms                    | 0.0443 ms/frame                                   | <=2.00 ms                                                        | PASS    |
+| budget     | total_physics_120_ms                   | 0.0222 ms/frame                                   | <=1.00 ms                                                        | PASS    |
+| budget     | contact_frame_est_60_ms                | 0.4534 ms (contact only)                          | <=2.00 ms                                                        | PASS    |
+| budget     | contact_frame_est_120_ms               | 0.2267 ms (contact only)                          | <=1.00 ms                                                        | PASS    |
+| ground     | ground_matrix_30_60_120                | 30Hz=PASS; 60Hz=PASS; 120Hz=PASS                  | PASS errors=0 at 30/60/120 Hz                                    | PASS    |
+| ground     | c4_fixed_mount                         | 3 runs, 0 bad                                     | cases=3072, misses=0, outsideTolerance=0                         | PASS    |
+| ground     | c4_replay                              | 1 run(s), 0 bad                                   | PASS cases=3072 failures=0                                       | PASS    |
+| ground     | c4_chaos_failures                      | 0 failures over 12 rows                           | 0 failures, final cases=3072                                     | PASS    |
+| ground     | sampling_skipped                       | 0                                                 | 0 skipped                                                        | PASS    |
+| ground     | sampling_impulse_error_pct             | 0.749%                                            | <=2.0%                                                           | PASS    |
+| ground     | sampling_crest_error_cm                | 0.244 cm                                          | <=0.25 cm                                                        | PASS    |
+| ground     | seams_and_crossings                    | 3 run(s), 0 bad                                   | mismatches=0, wallRejected=1                                     | PASS    |
+| regression | editor_tests                           | 36 passed / 0 failed                              | >=35 passed, 0 failed                                            | PASS    |
+| regression | check_cmd_gate_tests                   | 11/11 present                                     | all Check.cmd named tests Success                                | PASS    |
+| regression | check_cmd_smoke_probe_lap              | smoke=0, probe=1, lap=1, 0 failed                 | all present markers PASS                                         | PASS    |
+| regression | straight_captures_30_60_120_240_compat | found rates=[30, 60, 120, 240], compat=yes, bad=0 | 30/60/120/240 + compat all PASS                                  | PASS    |
+| regression | straight_compat_mode                   | physics_mode=0                                    | compat physics_mode=0                                            | PASS    |
+| regression | straight_envelope                      | worst |d400m|=0.005829 s                          | within Docs/PhysicsBaseline.json tolerances                      | PASS    |
+| regression | straight_rate_spread_400m              | 9.561 ms across 30/60/120/240 Hz                  | <=10.0 ms                                                        | PASS    |
+| regression | autodrive_2lap                         | laps=2, times=145.462/145.081 s, contactLoss=0/0  | laps>=2, each <=146.000 s (baseline+0.50 s), contactLoss=0, PASS | PASS    |
+| regression | physics_loop_replay_digests            | 1 log(s), 0 mismatched                            | identical digest across patterns                                 | PASS    |
+
+[5] Capture / AutoDrive / manual / force-graph detail
+
+| Kind         | Item              | Detail                                                                          |
+| ------------ | ----------------- | ------------------------------------------------------------------------------- |
+| straight     | straight120       | rate=120 compat=False mode=1 marker=PASS t400=9.24714 to100=2.39083 peak=361.84 |
+| straight     | straight120compat | rate=120 compat=True mode=0 marker=PASS t400=9.24533 to100=2.38834 peak=361.77  |
+| straight     | straight240       | rate=240 compat=False mode=1 marker=PASS t400=9.25116 to100=2.39207 peak=361.83 |
+| straight     | straight30        | rate=30 compat=False mode=1 marker=PASS t400=9.24160 to100=2.38951 peak=361.84  |
+| straight     | straight60        | rate=60 compat=False mode=1 marker=PASS t400=9.24471 to100=2.38981 peak=361.84  |
+| autodrive    | AutoDrive.log     | compat=False laps=2 times=145.462/145.081 s pass=PASS                           |
+| autodrive    | game.log          | compat=False laps=2 times=145.462/145.081 s pass=PASS                           |
+| editor_tests | Automated.log     | 36 passed / 0 failed of 36                                                      |
+
+Not logged / not covered (tolerated unless --strict):
+  - contact cost avg_us (not in TOUR contact cost lines)
+  - manual scripted validation results (replay*.csv gap/slip/walls table)
+  - force graph reports (TOUR FORCE GRAPH PASS)
+
+Summary: 26 passed, 0 failed, 26 checks.
+TOUR CONTACT COST PASS

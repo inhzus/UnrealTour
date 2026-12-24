@@ -1,0 +1,8 @@
+TOUR ASSIST BENCH v1.0
+Sources: 2
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120-wet\power.csv rows=9573 cols=400
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120-wet\game.log bytes=221471
+Checks: 64 passed, 0 failed, 0 not logged, 1 not applicable, 5 info
+  capture power.csv (power): rows=9573 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0 0-100=2.923548317947174 400m=9.77882473669555 300-100=272.3640315102748 100-0=37.920981297043
+  [NOT APPLICABLE] abs_enabled_no_lockup: surface not dry (wet/kerb fraction present or wet mode); dry lockup gate not applied
+TOUR ASSIST BENCH PASS

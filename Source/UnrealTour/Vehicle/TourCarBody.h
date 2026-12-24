@@ -19,6 +19,9 @@ struct FTourWheelLayout
 };
 inline constexpr FTourWheelLayout SU7Layout{155.,145.,85.,36.};
 inline constexpr FTourWheelLayout KestrelLayout{140.,130.,82.,34.};
+// Lamborghini Huracan GT3 (Docs/GT3Vehicle/Vehicle.md): 2,650 mm wheelbase,
+// 42/58 weight split, 34 cm normalized rolling radius, 79.92 cm half track.
+inline constexpr FTourWheelLayout GT3Layout{153.7,111.3,79.92,34.0};
 
 /** Cosmetic race body. The owning pawn supplies wheel pose and all physical motion. */
 UCLASS()
@@ -28,9 +31,10 @@ class UNREALTOUR_API ATourCarBody : public AActor
 
 public:
 	ATourCarBody();
-	const FTourWheelLayout& Layout() const { return bKestrel ? KestrelLayout : SU7Layout; }
+	const FTourWheelLayout& Layout() const { return bGT3 ? GT3Layout : (bKestrel ? KestrelLayout : SU7Layout); }
+	bool IsGT3() const { return bGT3; }
 	// Extra height above the forward hood mount to see past the SU7 roof and lidar.
-	double RearSightlineLift() const { return bKestrel ? 0. : 95.; }
+	double RearSightlineLift() const { return bKestrel ? 0. : (bGT3 ? 15. : 95.); }
 
 	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward.
 	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, const FVector& LocalHub);
@@ -56,6 +60,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
 	bool bKestrel = false;
+	bool bGT3 = false;
 	bool bUsingStaticMeshes = false;
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;

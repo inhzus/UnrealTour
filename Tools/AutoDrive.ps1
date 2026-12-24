@@ -6,6 +6,7 @@ param(
     [ValidateRange(100,173)][int]$CapKph = 173,
     [string]$Output,
     [ValidatePattern('^\d+(,\d+)*$')][string]$Shots,
+    [ValidateSet('SU7','GT3')][string]$Car = 'SU7',
     [switch]$Headless,
     [switch]$ExistingBuild
 )
@@ -25,6 +26,7 @@ $settings = [ordered]@{
     timeout_s = $TimeoutSeconds
     fixed_hz = $Hz
     speed_cap_kph = $CapKph
+    car = $Car
     rendered = !$Headless
     capture_m = @()
     camera = 'chase'
@@ -67,6 +69,7 @@ try {
             '-ExecCmds="r.Shadow.Virtual.AllowScreenOverflowMessages 0"',
             ('-TourShots=' + ($settings.capture_m -join ',')))
     }
+    if ($Car -ne 'SU7') { $options += "-TourCar=$Car" }
     $settings.arguments = $options
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $game = Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList $options -PassThru -WindowStyle Hidden

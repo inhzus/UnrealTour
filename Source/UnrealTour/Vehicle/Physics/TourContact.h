@@ -26,9 +26,10 @@ struct FBody
     FQuat R;
     FVector Moment;
     double Gravity;
+    double MassKg=TourUltra::FSpec::Mass;
     void Advance(const FVector& Force,const FVector& Torque,double Dt)
     {
-        V+=(Force/Mass+FVector(0,0,Gravity))*Dt;
+        V+=(Force/MassKg+FVector(0,0,Gravity))*Dt;
         W+=R.RotateVector(R.UnrotateVector(Torque)/Moment)*Dt;
         W*=1.-.68*Dt;
         X+=V*Dt;
@@ -185,9 +186,17 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
     const double Sin=FMath::Sin(FMath::DegreesToRadians(Input.Steer));
     const double Cos=FMath::Cos(FMath::DegreesToRadians(Input.Steer));
     const bool bSteerActive=Vehicle && Vehicle->bSteeringActive;
+    static const TourUltra::FVehicleProfile DefaultProfile;
+    const TourUltra::FVehicleProfile& Prof=Vehicle ? Vehicle->Profile : DefaultProfile;
+    const double BodyMass=State.MassKg>1. ? State.MassKg : Prof.MassKg;
+    const bool bGT3Profile=Prof.bGT3();
+    // Keep the original SU7 expressions (same operation order) so the
+    // calibrated production envelope stays bit-identical.
+    const double MassRatio=bGT3Profile ? BodyMass/1300. : Ratio;
+    const double WheelbaseM=Prof.FrontAxleM+Prof.RearAxleM;
     TourSteering::FSteerGeometry SteerGeom;
-    SteerGeom.WheelbaseM=.01*SU7Layout.Base();
-    SteerGeom.TrackM=.02*SU7Layout.HalfTrack;
+    SteerGeom.WheelbaseM=bGT3Profile ? WheelbaseM : .01*SU7Layout.Base();
+    SteerGeom.TrackM=bGT3Profile ? 2.*Prof.HalfTrackM : .02*SU7Layout.HalfTrack;
     SteerGeom.AckermannFactor=1.0;
     const TourSteering::FAnglePair SteerPair=(bSteerActive&&FMath::Abs(Input.Steer)>1.e-9) ?
         TourSteering::Ackermann(FMath::DegreesToRadians(Input.Steer),SteerGeom) : TourSteering::FAnglePair{};
@@ -230,7 +239,7 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
-            Arm[I]=State.R.RotateVector(.01*SU7Layout.Axle(I));
+            Arm[I]=State.R.RotateVector(bGT3Profile ? FVector(Prof.AxleX(I),Prof.AxleY(I),0.) : .01*SU7Layout.Axle(I));
             const FVector Mount=State.X+Arm[I];
             const FVector Speed=State.V+(State.W^Arm[I]);
             // Midpoint quadrature in space. No future-pose traces across a
@@ -242,9 +251,11 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
             P.Travel=FMath::Clamp(Raw,-.12,.12);
             SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
             const double GravityAccel=State.Gravity!=0. ? -State.Gravity : 9.81;
-            const double Static=Mass*GravityAccel*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
+            const double Static=bGT3Profile ?
+                BodyMass*GravityAccel*(I<2?Prof.RearAxleM:Prof.FrontAxleM)/(2.*WheelbaseM) :
+                Mass*GravityAccel*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
             const double Vcomp=-Speed.Z;
-            const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,Ratio);
+            const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
             const double Load=P.Supported ? Corner.Load : 0.;
             TravelAll[I]=P.Travel;
             VcompAll[I]=Vcomp;
@@ -253,7 +264,7 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
             BumpAll[I]=P.Supported ? Corner.BumpStop : 0.;
             LoadAll[I]=Load;
         }
-        TourVehicle::AntiRoll(Ratio,TravelAll,LoadAll,ArbAll);
+        TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -314,7 +325,8 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
             const FVector Aero=-Up*Power.DownN;
             Step.AeroDownforce=Aero;
             Step.AeroDrag=-State.V.GetSafeNormal2D()*Power.DragN;
-            Step.TorqueAero=(Forward*(.01*(.4*SU7Layout.Base()-SU7Layout.Rear)))^Aero;
+            Step.TorqueAero=(Forward*(bGT3Profile ? .01*(.4*WheelbaseM-Prof.RearAxleM) :
+                .01*(.4*SU7Layout.Base()-SU7Layout.Rear)))^Aero;
             Force=Aero+Step.AeroDrag;
             Torque=Step.TorqueAero;
             Step.DownforceN=Power.DownN;
@@ -351,7 +363,7 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
                 Force+=Fv;
                 Torque+=Arm[I]^Fv;
             }
-            Result.Rotation[I]+=Wheel.TreadMps*H/TourUltra::FSpec::Radius;
+            Result.Rotation[I]+=Wheel.TreadMps*H/(bGT3Profile ? Prof.WheelRadiusM : TourUltra::FSpec::Radius);
         }
         // Floor/bottoming contact coupling for extreme compression/dive.
         if (Vehicle&&Vehicle->bSurfaceActive)
@@ -378,8 +390,8 @@ void SolveClassified(FBody State,const FControls& Input,TourUltra::FBattery& Bat
         }
         Step.Applied=Force;
         Step.Torque=Torque;
-        Step.Gravity=FVector(0.,0.,Mass*State.Gravity);
-        Step.GravityN=-Mass*State.Gravity;
+        Step.Gravity=FVector(0.,0.,(bGT3Profile ? BodyMass : Mass)*State.Gravity);
+        Step.GravityN=-(bGT3Profile ? BodyMass : Mass)*State.Gravity;
         Step.Total=Step.Applied+Step.Gravity;
         Step.AppliedDriveN=Power.AppliedDriveN;
         Step.BrakeN=Power.BrakeN;

@@ -6,10 +6,12 @@
 
 namespace TourContact
 {
-inline FBody Read(Chaos::FRigidBodyHandle_Internal& Body,double Gravity)
+inline FBody Read(Chaos::FRigidBodyHandle_Internal& Body,double Gravity,double MassKg=TourUltra::FSpec::Mass)
 {
     // Single symmetric box centered at COM, inertia axes aligned with chassis.
-    return {Body.GetX()*.01,Body.GetV()*.01,Body.GetW(),Body.GetR(),FVector(Body.I())*.0001,Gravity};
+    FBody Out{Body.GetX()*.01,Body.GetV()*.01,Body.GetW(),Body.GetR(),FVector(Body.I())*.0001,Gravity};
+    Out.MassKg=MassKg;
+    return Out;
 }
 inline void Commit(Chaos::FRigidBodyHandle_Internal& Body,const FResult& R,double Dt)
 {

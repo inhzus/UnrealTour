@@ -1,5 +1,6 @@
 #include "TourCarBody.h"
 #include "VehicleModel.h"
+#include "TourVehicleRegistry.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -1378,7 +1379,61 @@ void ATourCarBody::BeginPlay()
 		TailBrakeLights = Materials[TailBrake];
 		TailLensMaterial = Materials[TailLens];
 	}
-	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"));
+	const TourVehicleRegistry::FVehicleEntry& CarEntry = TourVehicleRegistry::Selected();
+	if (CarEntry.bGT3())
+	{
+		// Lamborghini Huracan GT3: 9 textured static meshes (shell + 4 wheels +
+		// 4 calipers) with baked MI_GT3_* materials assigned by slot name.
+		auto LoadCarMesh = [](const TCHAR* Name) -> UStaticMesh*
+		{
+			const FString Path = FString::Printf(TEXT("/Game/Vehicle/GT3/%s.%s"), Name, Name);
+			return LoadObject<UStaticMesh>(nullptr, *Path);
+		};
+		UStaticMesh* GT3Shell = LoadCarMesh(TEXT("SM_GT3_Shell"));
+		const TCHAR* WheelNames[4] = {TEXT("SM_GT3_WheelFL"), TEXT("SM_GT3_WheelFR"), TEXT("SM_GT3_WheelRL"), TEXT("SM_GT3_WheelRR")};
+		const TCHAR* BrakeNames[4] = {TEXT("SM_GT3_BrakeFL"), TEXT("SM_GT3_BrakeFR"), TEXT("SM_GT3_BrakeRL"), TEXT("SM_GT3_BrakeRR")};
+		UStaticMesh* WheelMeshes[4] = {};
+		UStaticMesh* BrakeMeshes[4] = {};
+		bool bComplete = GT3Shell != nullptr;
+		for (int32 I = 0; I < 4; ++I)
+		{
+			WheelMeshes[I] = LoadCarMesh(WheelNames[I]);
+			BrakeMeshes[I] = LoadCarMesh(BrakeNames[I]);
+			bComplete = bComplete && WheelMeshes[I] && BrakeMeshes[I];
+		}
+		if (bComplete)
+		{
+			StaticShell->SetStaticMesh(GT3Shell);
+			StaticShell->SetRelativeLocation(FVector::ZeroVector);
+			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Vehicle/GT3/MI_GT3_BrakeLight.MI_GT3_BrakeLight")))
+			{
+				auto* BrakeMID = UMaterialInstanceDynamic::Create(BrakeBase, this);
+				StaticShell->SetMaterialByName(FName(TEXT("BRAKELIGHT")), BrakeMID);
+				TailBrakeLights = BrakeMID;
+			}
+			// GT3 materials are self-contained MI_GT3_* assets assigned at import;
+			// clear the SU7 finish pointers so braking only boosts BRAKELIGHT.
+			TailLights = nullptr;
+			TailLensMaterial = nullptr;
+			for (int32 I = 0; I < 4; ++I)
+			{
+				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
+				StaticWheels[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				StaticCalipers[I]->SetStaticMesh(BrakeMeshes[I]);
+				StaticCalipers[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				Wheels[I]->SetVisibility(false, false);
+				Calipers[I]->SetVisibility(false, false);
+			}
+			Shell->SetVisibility(false, false);
+			bGT3 = true;
+			bUsingStaticMeshes = true;
+			SetBrakeIntensity(0.f);
+			SetWheelSpinSpeed(0.f);
+			return;
+		}
+		UE_LOG(LogTemp, Error, TEXT("TOUR GT3 static mesh assets are missing under /Game/Vehicle/GT3; falling back to SU7 visuals."));
+	}
+	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel")) && !CarEntry.bGT3();
 	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!
 	if (!bUseKestrel)
 	{
@@ -1515,15 +1570,22 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 	bBraking = Clamped > 0.04f;
 	if (TailBrakeLights)
 	{
-		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
-		TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+		if (bGT3)
+		{
+			TailBrakeLights->SetScalarParameterValue(TEXT("EmissiveStrength"), FMath::Lerp(2.4f, 9.0f, Clamped));
+		}
+		else
+		{
+			const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
+			TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+		}
 	}
-	if (TailLights)
+	if (TailLights && !bGT3)
 	{
 		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::Red].Glow;
 		TailLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 9.5f, Clamped));
 	}
-	if (TailLensMaterial)
+	if (TailLensMaterial && !bGT3)
 	{
 		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailLens].Glow;
 		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 1.15f, Clamped));

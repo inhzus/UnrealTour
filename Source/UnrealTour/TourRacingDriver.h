@@ -15,8 +15,10 @@ struct FVehicleEnvelope
     double RedlineMps=0.; // Optional drivetrain limit, independent of user cap.
 
     bool bUltra=false;
+    bool bGT3=false;
     double AvailableDCWatts=0.;
     void UseUltra(double GripScale);
+    void UseGT3(double GripScale);
     double Resistance(double Speed) const;
     double Drive(double Speed) const;
     double Pedal(double RequiredForce,double Speed) const;

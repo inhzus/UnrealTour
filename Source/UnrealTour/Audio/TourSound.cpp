@@ -506,7 +506,9 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     {
         ShiftTime=FMath::Max(0.f,ShiftTime-Dt);
         Cut+=Fast*((ShiftTime>.058f ? 1.f : 0.f)-Cut);
-        const float RpmTarget=FMath::Clamp(Tach+Blip*480.f,950.f,8200.f);
+        // Cap at 9000 rpm so the GT3 V10 (8600 rpm redline) drives the voice;
+        // the SU7 tach never exceeds 8200 so its sound is unchanged.
+        const float RpmTarget=FMath::Clamp(Tach+Blip*480.f,950.f,9000.f);
         RawTach=RpmTarget;
         State.Rpm+=Slow*(RpmTarget-State.Rpm);
         State.Throttle+=Slow*(Target.Throttle-State.Throttle);

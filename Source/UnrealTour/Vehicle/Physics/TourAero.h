@@ -89,6 +89,10 @@ struct FAeroMap
     // cooling and drafting. Its level reference point is still exactly the
     // production drag/downforce curve.
     static FAeroMap GTRoadCar();
+    // Fixed-wing GT3 race car map (Lamborghini Huracan GT3): high downforce
+    // (ClA 2.40) and drag (CdA 0.95), 44 % front aero balance, 2.65 m
+    // wheelbase and 42/58 static weight distribution.
+    static FAeroMap GT3Race();
 };
 
 struct FAeroState

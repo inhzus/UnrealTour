@@ -2,6 +2,7 @@
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeGrip.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
+#include "Vehicle/TourVehicleRegistry.h"
 #include "Track/CircuitLayout.h"
 
 namespace TourDrive
@@ -106,6 +107,7 @@ void FVehicleEnvelope::UseUltra(double GripScale)
 {
     using namespace TourUltra;
     bUltra=true;
+    bGT3=false;
     Mass=FSpec::Mass;
     // Braking/cornering uses the GT3 race compound; forward drive stays on the
     // calibrated road traction envelope so 0-400 m calibration is preserved.
@@ -125,6 +127,29 @@ void FVehicleEnvelope::UseUltra(double GripScale)
     RedlineMps=FMath::Min(FrontMotor.MaxRpm/FrontMotor.Rpm(1.),RearMotor.MaxRpm/RearMotor.Rpm(1.));
 }
 
+void FVehicleEnvelope::UseGT3(double GripScale)
+{
+    // Planner envelope for the Huracan GT3: 470 kW / 570 Nm V10, rear-drive
+    // traction share 42/58, slick tyres and fixed-wing drag.
+    const TourVehicleRegistry::FVehicleEntry& E =
+        TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3);
+    bUltra=true;
+    bGT3=true;
+    Mass=E.MassKg;
+    const TourBrakeGrip::FCompoundSpec Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
+    Grip=Compound.DryMu*GripScale;
+    DriveGrip=Compound.DryMu*GripScale;
+    DrivenGripFraction=E.RearCm/FMath::Max(1e-6,E.FrontCm+E.RearCm);
+    AvailableDCWatts=0.;
+    const double R=E.RadiusCm*.01;
+    DriveForce=E.PeakTorqueNm*E.GearRatios[0]*E.FinalDrive*E.DrivetrainEfficiency/FMath::Max(.05,R);
+    Power=E.PeakPowerW*E.DrivetrainEfficiency;
+    Rolling=Compound.RollingCrr*Mass*9.81;
+    Damping=0.;
+    Drag=.5*1.225*(E.BaseCdA+Compound.RollingCrr*E.BaseClA);
+    RedlineMps=2.*UE_DOUBLE_PI*R*E.RedlineRpm/(60.*E.GearRatios[5]*E.FinalDrive);
+}
+
 double FVehicleEnvelope::Resistance(double V) const
 {
     return Rolling+V*(Mass*Damping+Drag*V);
@@ -132,6 +157,7 @@ double FVehicleEnvelope::Resistance(double V) const
 
 double FVehicleEnvelope::Drive(double V) const
 {
+    if (bGT3) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
     if (!bUltra) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
     const double AvailableGrip=DriveGrip*(Mass*TourUltra::FSpec::Gravity+TourUltra::Downforce(V));
     // Estimate slip at full demand, then use the same shaft maps and battery cap as the pawn.
@@ -164,7 +190,7 @@ void FRacingDriver::SetPowerBudget(double Watts)
 {
     // Legacy envelopes do not expose a DC limit. Quantise updates so a
     // slowly changing battery reserve does not churn the target every tick.
-    if (!Car.bUltra || Watts<=0. || FMath::Abs(Watts-PlanPowerWatts)<12000.)
+    if (!Car.bUltra || Car.bGT3 || Watts<=0. || FMath::Abs(Watts-PlanPowerWatts)<12000.)
         return;
     PlanPowerWatts=Watts;
     UpdateSpeeds();

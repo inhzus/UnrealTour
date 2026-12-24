@@ -229,6 +229,7 @@ void ATourDisplay::DrawHUD()
     Canvas->DrawItem(Overlay.Mesh);
 
     Label(Car->bStraight ? TEXT("TEST STRAIGHT    /    10 KM") : TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
+    Label(Car->IsGT3() ? TEXT("LAMBORGHINI HURACAN GT3") : TEXT("XIAOMI SU7 ULTRA"),W-170,214,10,Mist,TEXT("Regular"));
     // The credits are also available on demand after the opening grid view.
     const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
     if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
@@ -243,9 +244,18 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X,H-126,10,Mist,TEXT("Regular"));
         Label(TEXT("Resampled road, flat terrain, new materials and trees"),X,H-110,10,Mist,TEXT("Regular"));
         Rect(Left+16,H-97,PanelWidth-32,1,HudLine);
-        Label(TEXT("Xiaomi SU7  /  Mona x Supercars  /  Inferred source"),X,H-82,11,White);
-        Label(TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9"),X,H-65,10,Mist,TEXT("Regular"));
-        Label(TEXT("SU7 Max with added wing, calipers, yellow paint and stripes"),X,H-48,10,Mist,TEXT("Regular"));
+        if (Car->IsGT3())
+        {
+            Label(TEXT("Lamborghini Huracan GT3  /  toddeppe  /  CC BY 4.0"),X,H-82,11,White);
+            Label(TEXT("sketchfab.com/models/96b91c8d81ba4152bb4c7e3c0e59a110"),X,H-65,10,Mist,TEXT("Regular"));
+            Label(TEXT("Iron Dames livery, PBR textures remapped for UnrealTour"),X,H-48,10,Mist,TEXT("Regular"));
+        }
+        else
+        {
+            Label(TEXT("Xiaomi SU7  /  Mona x Supercars  /  Inferred source"),X,H-82,11,White);
+            Label(TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9"),X,H-65,10,Mist,TEXT("Regular"));
+            Label(TEXT("SU7 Max with added wing, calipers, yellow paint and stripes"),X,H-48,10,Mist,TEXT("Regular"));
+        }
     }
 
     // Position, lap and driver. Preserve the tested viewport hit target.
@@ -304,10 +314,12 @@ void ATourDisplay::DrawHUD()
 
     const float Y=H-75;
     // Keep physical motor telemetry separate from the seven-stage sound tach.
-    if (Car->bUltra)
+    if (Car->bUltra && !Car->IsGT3())
         Label(FString::Printf(TEXT("MOTOR  %.0f RPM     /     SOC  %.0f%%"),
             FMath::Max(Car->Powertrain.Rpm[1],Car->Powertrain.Rpm[2]),Car->Battery.Soc*100.),Mid,Y-65,11,Mist);
-    const float Rev=Data.Rpm/FTourTelemetry::Redline;
+    else if (Car->IsGT3())
+        Label(FString::Printf(TEXT("V10 5.2  /  %.0f RPM     /     6-SPEED SEQUENTIAL"),Data.Rpm),Mid,Y-65,11,Mist);
+    const float Rev=Data.Rpm/FMath::Max(1.,Data.DisplayRedline);
     const bool Flash=Rev>.955f && FMath::Sin(Lap.Elapsed*32.)>0.;
     // A segmented rev strip lights progressively, with a full-width shift flash.
     for (int32 I=0; I<40; ++I)
@@ -320,9 +332,10 @@ void ATourDisplay::DrawHUD()
     Label(TEXT("KM/H"),Mid-44,Y+33,11,Mist);
     Rect(Mid+30,Y-26,1,62,HudLine);
     const FString Gear=Data.Gear<0 ? TEXT("R") : Data.Gear==0 ? TEXT("N") :
-        Car->bUltra ? FString::Printf(TEXT("D%d"),Data.Gear) : FString::FromInt(Data.Gear);
+        (Car->bUltra && !Car->IsGT3()) ? FString::Printf(TEXT("D%d"),Data.Gear) : FString::FromInt(Data.Gear);
     Label(Gear,Mid+83,Y-4,Car->bUltra ? 39 : 47,Flash ? HudRed : White,TEXT("BoldItalic"),1.12f);
-    Label(Car->bUltra ? FString::Printf(TEXT("%+.0f kW"),Car->Powertrain.DCWatts*.001) : FString(TEXT("GEAR")),Mid+83,Y+33,11,Mist);
+    Label(Car->IsGT3() ? FString::Printf(TEXT("%.0f kW"),Car->Powertrain.DriveW*.001) :
+        (Car->bUltra ? FString::Printf(TEXT("%+.0f kW"),Car->Powertrain.DCWatts*.001) : FString(TEXT("GEAR"))),Mid+83,Y+33,11,Mist);
     auto Pedal=[&](float X,float Amount,FLinearColor Ink,const TCHAR* Name)
     {
         Rect(X-8,Y-50,16,78,HudLine);

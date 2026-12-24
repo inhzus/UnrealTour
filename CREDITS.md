@@ -85,3 +85,26 @@ materials and adapted the wheel pivots and steering for UnrealTour. The
 SU7 Max bumpers and wheels remain. We added an Ultra-inspired carbon wing,
 calipers, yellow paint, twin stripes, revised badging and a show plate.
 Keep both credits with distributed builds that include these models.
+
+## Lamborghini Huracan GT3
+
+[Lamborghini Huracan GT3](https://sketchfab.com/3d-models/lamborghini-huracan-gt3-96b91c8d81ba4152bb4c7e3c0e59a110)
+by [toddeppe](https://sketchfab.com/toddeppe) is licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+The [model listing metadata](https://api.sketchfab.com/v3/models/96b91c8d81ba4152bb4c7e3c0e59a110)
+and the glTF `asset.extras` identify the author, licence and source.
+Downloaded from Sketchfab through the Tools/Sketchfab workflow on 2026-12-24
+(UID `96b91c8d81ba4152bb4c7e3c0e59a110`); the raw package and
+`ATTRIBUTION.txt`/`ATTRIBUTION.json` remain in the git-ignored
+`Saved/GT3Vehicle/source/`.
+
+The source carries the Iron Dames #83 livery. UnrealTour normalised the
+model to a 2.65 m wheelbase and 42/58 layout, split it into a body shell,
+four centre-lock wheels (tire, rim, hub, rotor and nut) and four calipers,
+resized the secondary PBR maps to 1K, created Unreal coachwork/glass
+materials with a dedicated brake-light slot, and added the GT3 physics and
+HUD profile. See [Docs/GT3Vehicle/Vehicle.md](Docs/GT3Vehicle/Vehicle.md)
+for the processing notes, and [Docs/GT3Vehicle/SketchfabEvaluation.md](Docs/GT3Vehicle/SketchfabEvaluation.md)
+for the candidate comparison. The Iron Dames livery, team names and sponsor
+marks belong to their respective owners; no endorsement is implied.
+Keep this credit with distributed builds that include the model.

@@ -42,6 +42,7 @@ public:
     void ExitAutoDrive(const TCHAR* Source);
     bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
+    bool IsGT3() const { return bGT3; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;
@@ -53,7 +54,7 @@ public:
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
-    bool bUltra=false, bStraight=false;
+    bool bUltra=false, bStraight=false, bGT3=false;
     bool bBrakeAssistAid=false;
     double AutoBrakeAidPedal=0.;
     double GripScale=1.;

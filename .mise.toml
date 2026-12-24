@@ -1,0 +1,13 @@
+# Python tools environment for UnrealTour (Tools/*.py, tooling and analysis scripts).
+# Install with: mise install
+# Run tools with: mise exec -- python Tools/<script>.py
+# Install Python dependencies: mise run python:deps
+[tools]
+python = "3.14.3"
+
+[env]
+PYTHONUTF8 = "1"
+
+[tasks."python:deps"]
+description = "Install Python packages used by UnrealTour tooling"
+run = "python -m pip install -r Tools/requirements.txt"

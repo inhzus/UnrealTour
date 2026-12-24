@@ -8,8 +8,22 @@ UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. The [SU7 Max m
 - Unreal Engine 5.9 (defaults to `C:\Program Files\Epic Games\UE_5.9`; set `UE_ROOT` for a custom installation)
 - Visual Studio 2022 with C++ desktop build tools
 - Git LFS for the processed vehicle, materials and Silverstone venue. Run `git lfs pull` if a fresh checkout contains pointer files. Gameplay needs no source archives, Blender installation or pre-existing `Saved` files. See the [model credits](CREDITS.md).
+- Python 3.14 via [mise](https://mise.jdx.dev/) for the analysis and benchmark scripts in `Tools/` (pinned in `.mise.toml`; run `mise trust`, `mise install` and `mise run python:deps` from the repo root, then `mise exec -- python Tools/<script>.py`).
 
 Close any running UnrealTour game or editor before rebuilding. The car and circuit are spawned at runtime, so press **Play** if you open `UnrealTour.uproject` in the editor directly.
+
+## Python tooling environment
+
+The Python analysis and benchmark scripts under `Tools/` use a Python 3.14 environment managed by [mise](https://mise.jdx.dev/). The repository pins the interpreter in `.mise.toml` and the required packages (`numpy`, `scipy`) in `Tools/requirements.txt`. From the repository root (or a worktree after `mise trust`):
+
+~~~powershell
+mise trust
+mise install
+mise run python:deps
+mise exec -- python Tools/PhysicsBench.py --help
+~~~
+
+With mise shims or `mise activate` enabled, plain `python` resolves to the pinned interpreter. Asset-generation scripts under `Tools/Vehicle/` and `Tools/Track/` that import `bpy`/`mathutils` run through Blender's bundled Python (`blender --background --python ...`) rather than the system interpreter.
 
 ## Quick Start (Double-Click)
 

@@ -245,6 +245,8 @@ Deferred to Step 2+ (documented, not hidden): Chaos body pose still integrates a
 
 ## 7. Proposed Step 2 outline (next step for owner approval)
 
+> Status note: Step 2 is complete — see [Step02-ContactGeometryAndSurface.md](Step02-ContactGeometryAndSurface.md). The footprint/segment contact and sweep items below were implemented with exact triangle-footprint queries + generic 9×9 fallback; straight-path/body-determinism/input-interpolation items remain open and are tracked in Step 2 §6–§7 and ProgramPlan §3.
+
 **Title: Contact/kerb sampling and fixed-step loop unification.** Research/design/compare/implement in small verified sub-steps:
 
 1. **Footprint/segment contact sampling** in `FTourTiles::Sample`/`SolveClassified`: replace the single midpoint height probe with a wheel contact-chord footprint (start/end/mid or interval min/max) per substep; measure kerb miss rate at 300/350/361 km/h vs current single ray; validate against C4/CheckGround/AutoDrive and W2's required ≥480 Hz / 3.85 cm gap analysis; keep a rollback switch.

@@ -161,6 +161,7 @@ void ATourDriver::LoadResolvedSettings()
 void ATourDriver::ApplyPhysicsSettings(bool bLog)
 {
     TourSettings::ApplyPhysics(Settings, TireState);
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
     bPhysicsCompat = Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat;
     bBrakeAssistAid = Settings.bBrakeAssist;
     GripScale = Settings.GripScale;
@@ -413,7 +414,7 @@ void ATourDriver::BeginPlay()
                 SpeedCap=Capped ? FMath::Max(100,SpeedCap) :
                     (Settings.AiSpeedCapKph>0 ? FMath::Clamp(Settings.AiSpeedCapKph,100,173) : 0);
                 TourDrive::FVehicleEnvelope Car;
-                if (bUltra) Car.UseUltra(GripScale);
+                if (bUltra) Car.UseUltra(GripScale,bPhysicsCompat,*Settings.BrakeMode);
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
                 Racer.Emplace().Plan(Route,Car,SpeedCap);

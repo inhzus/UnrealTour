@@ -171,6 +171,7 @@ void ATourDriver::BeginPlay()
         TourBrakeDrivetrain::ResetState(TireState.RegenState,TireState.RegenSpec);
         UE_LOG(LogTemp,Display,TEXT("TOUR brake mode=%s"),TourBrakeModes::FSetupProfile::ModeName(Mode));
     }
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
     UE_LOG(LogTemp,Display,TEXT("TOUR physics mode=%s"),bPhysicsCompat?TEXT("compat"):TEXT("active"));
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
@@ -319,6 +320,7 @@ void ATourDriver::ReturnToGrid()
     Battery={};
     if (bPhysicsCompat) TireState.ResetCompat();
     else TireState.Reset();
+    if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
     Powertrain={};
     if (ContactSim) ContactSim->Invalidate();
     for (float& S : Spin) S=0.f;

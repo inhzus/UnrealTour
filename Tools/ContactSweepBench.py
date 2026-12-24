@@ -463,6 +463,12 @@ def analyze_capture_csv(path, targets, mass_kg, gravity_override=None, skip_rows
     res_tire_fy = []
     res_closure_up = []
     res_closure_fwd = []
+    prev_aero_endpoint = None
+    prev_sum_fx = None
+    prev_sum_fy = None
+    lag_skipped_aero = 0
+    lag_skipped_tire_fx = 0
+    lag_skipped_tire_fy = 0
     gravity_values = []
     surface_counts = {}
     surface_transitions = 0
@@ -669,25 +675,55 @@ def analyze_capture_csv(path, targets, mass_kg, gravity_override=None, skip_rows
                 res_normal.append(abs(normal - sum_loads))
             if gravity is not None and gravity != 0.0:
                 gravity_values.append(gravity)
-            if down is not None and front is not None and rear is not None:
-                res_aero_down.append(abs(down - (front + rear)))
+            lag_val = pf(parts, i_lag) if i_lag is not None else None
+            aero_endpoint = (front + rear) if front is not None and rear is not None else None
+            if down is not None and aero_endpoint is not None:
+                # Scheduled rows carry the documented Step 1 force lag
+                # (loop_force_lag_frames=1): loop_aero_down_N is time-averaged
+                # over callbacks/substeps while aero_front/rear are endpoint
+                # values. Active braking aero deploy/retract changes within a
+                # frame; gate steady rows and count lagged transitions.
+                if (lag_val is not None and lag_val >= 1 and prev_aero_endpoint is not None
+                        and abs(aero_endpoint - prev_aero_endpoint) > targets["ledger_aero_down_abs_n"]):
+                    lag_skipped_aero += 1
+                else:
+                    res_aero_down.append(abs(down - aero_endpoint))
             if adrag is not None and adrag_raw is not None:
                 res_aero_drag.append(abs(adrag - adrag_raw))
             elif adrag is not None and drag_raw is not None:
                 res_aero_drag.append(abs(adrag - drag_raw))
+            tire_lag_tol = (mass_kg * (gravity_override or DEFAULT_GRAVITY_MPS2)
+                            * targets["ledger_tire_p99_pct_weight"] / 100.0)
             if tire_fx is not None and sum_fx is not None:
-                res_tire_fx.append(abs(tire_fx - sum_fx))
+                if (lag_val is not None and lag_val >= 1 and prev_sum_fx is not None
+                        and abs(sum_fx - prev_sum_fx) > tire_lag_tol):
+                    lag_skipped_tire_fx += 1
+                else:
+                    res_tire_fx.append(abs(tire_fx - sum_fx))
             if tire_fy is not None and sum_fy is not None:
-                res_tire_fy.append(abs(tire_fy - sum_fy))
+                if (lag_val is not None and lag_val >= 1 and prev_sum_fy is not None
+                        and abs(sum_fy - prev_sum_fy) > tire_lag_tol):
+                    lag_skipped_tire_fy += 1
+                else:
+                    res_tire_fy.append(abs(tire_fy - sum_fy))
             if (fup is not None and ffwd is not None and normal is not None and down is not None
                     and tire_fx is not None and adrag is not None and pitch is not None):
                 p = math.radians(pitch)
                 nz = normal + (kerb or 0.0) + (floor or 0.0)
                 horiz = tire_fx - adrag
-                exp_up = (nz - down) * math.cos(p) - horiz * math.sin(p)
-                exp_fwd = horiz * math.cos(p) + (nz - down) * math.sin(p)
+                # Step 1 ledger applies normal load along world Up while aero
+                # downforce, kerb and floor forces use body Up; project both
+                # into the body frame using the measured pitch.
+                exp_fwd = horiz * math.cos(p) + normal * math.sin(p)
+                exp_up = -horiz * math.sin(p) + normal * math.cos(p) + \
+                    (kerb or 0.0) + (floor or 0.0) - down
                 res_closure_up.append(abs(fup - exp_up))
                 res_closure_fwd.append(abs(ffwd - exp_fwd))
+            prev_aero_endpoint = aero_endpoint
+            if sum_fx is not None:
+                prev_sum_fx = sum_fx
+            if sum_fy is not None:
+                prev_sum_fy = sum_fy
 
             # Kerb ledger events (existing loop_kerb_N)
             if kerb is not None:
@@ -773,6 +809,9 @@ def analyze_capture_csv(path, targets, mass_kg, gravity_override=None, skip_rows
         "tire_fy_vs_wheel_fy": res_stats(res_tire_fy),
         "closure_up": res_stats(res_closure_up),
         "closure_fwd": res_stats(res_closure_fwd),
+        "lag_skipped_aero_down": lag_skipped_aero,
+        "lag_skipped_tire_fx": lag_skipped_tire_fx,
+        "lag_skipped_tire_fy": lag_skipped_tire_fy,
     }
 
     # Step 2 summaries
@@ -1014,7 +1053,8 @@ def analyze_capture_csv(path, targets, mass_kg, gravity_override=None, skip_rows
         ok = s["max"] <= targets["ledger_aero_down_abs_n"] + 1e-9
         _check(checks, "ledger_aero_down_vs_front_rear", group,
                f"p99 {s['p99']:.3f} N / max {s['max']:.3f} N",
-               f"<={targets['ledger_aero_down_abs_n']:.1f} N", ok)
+               f"<={targets['ledger_aero_down_abs_n']:.1f} N", ok,
+               f"lag-skipped rows {ledger.get('lag_skipped_aero_down', 0)}")
     if ledger["aero_drag_vs_aero_drag_N"]:
         s = ledger["aero_drag_vs_aero_drag_N"]
         ok = s["max"] <= targets["ledger_aero_drag_abs_n"] + 1e-9
@@ -1030,7 +1070,9 @@ def analyze_capture_csv(path, targets, mass_kg, gravity_override=None, skip_rows
             ok = s["p99"] <= p99_target + 1e-9 and s["max"] <= max_target + 1e-9
             _check(checks, name, group,
                    f"p99 {s['p99']:.2f} N / max {s['max']:.2f} N",
-                   f"p99<={p99_target:.1f} N, max<={max_target:.1f} N", ok)
+                   f"p99<={p99_target:.1f} N, max<={max_target:.1f} N", ok,
+                   f"lag-skipped rows "
+                   f"{ledger.get('lag_skipped_tire_fx' if key == 'tire_fx_vs_wheel_fx' else 'lag_skipped_tire_fy', 0)}")
     # Flat-attitude force closure is only valid on straight captures.
     if ledger["closure_up"] and ledger["closure_fwd"]:
         flat = (pitch_max <= targets["max_closure_attitude_deg"]

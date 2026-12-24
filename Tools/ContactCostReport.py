@@ -1213,12 +1213,19 @@ def evaluate(ev, budgets, gates, strict=False):
             violations = []
             checked = 0
             worst = {}
+            compat_base = gates.get("_compat_baseline_metrics") or {}
+            compat_tol = gates.get("_compat_baseline_tolerances") or {}
             for e in metrics_entries:
+                is_compat = bool(e.get("compat")) or e.get("physics_mode") == 0
                 for key, base in DEFAULT_BASELINE_METRICS.items():
                     tol = DEFAULT_BASELINE_TOLERANCES.get(key)
-                    # override baseline from gates
-                    base = gates.get(f"{key}_baseline", base) if f"{key}_baseline" in gates else base
-                    tol = gates.get(f"{key}_tol", tol) if f"{key}_tol" in gates else tol
+                    if is_compat and compat_base:
+                        base = compat_base.get(key, base)
+                        tol = compat_tol.get(key, tol)
+                    else:
+                        # override baseline from gates
+                        base = gates.get(f"{key}_baseline", base) if f"{key}_baseline" in gates else base
+                        tol = gates.get(f"{key}_tol", tol) if f"{key}_tol" in gates else tol
                     val = e["metrics"].get(key)
                     if val is None or base is None or tol is None:
                         continue
@@ -1232,7 +1239,7 @@ def evaluate(ev, budgets, gates, strict=False):
                 w400 = worst.get("time400_s")
                 _add_check(checks, "regression", "straight_envelope",
                            f"worst |d400m|={w400:.6f} s" if w400 is not None else "checked",
-                           "within Docs/PhysicsBaseline.json tolerances", not violations,
+                           "within Docs/PhysicsBaseline.json tolerances (Compat.json for compat)", not violations,
                            "; ".join(violations[:6]))
             else:
                 not_logged.append("straight capture metrics (TestUltra/PhysicsBench/power.csv)")
@@ -1721,6 +1728,23 @@ def load_baseline(gates, path):
             }
         except Exception as exc:  # noqa: BLE001
             return f"{path}: baseline JSON parse error: {exc}"
+    # The braking overhaul introduced a separate active GT3 baseline and a
+    # compat rollback baseline (Docs/PhysicsBaselineCompat.json). Load the
+    # compat sibling so compat captures are compared to their own envelope.
+    cp = (p.parent / "PhysicsBaselineCompat.json") if p else None
+    if cp and cp.exists():
+        try:
+            cdata = json.loads(cp.read_text(encoding="utf-8-sig"))
+            cmet = cdata.get("metrics") or {}
+            ctol = cdata.get("tolerance") or {}
+            gates["_compat_baseline_metrics"] = {
+                k: float(cmet[k]) for k in DEFAULT_BASELINE_METRICS if k in cmet
+            }
+            gates["_compat_baseline_tolerances"] = {
+                k: float(ctol[k]) for k in DEFAULT_BASELINE_METRICS if k in ctol
+            }
+        except Exception as exc:  # noqa: BLE001
+            return f"{cp}: compat baseline JSON parse error: {exc}"
     return None
 
 

@@ -48,6 +48,10 @@ public:
     void HandleSettingsInput(APlayerController* PC);
     void ApplyPhysicsSettings(bool bLog=false);
     void ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous);
+    // Integration hook for a main/pause menu: call OpenSettings()/CloseSettings()
+    // or set bEnableSettingsKey=false if the menu owns F1/Start while closed.
+    bool bEnableSettingsKey=true;
+    bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
     bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
     TourDrive::FRoute Route;

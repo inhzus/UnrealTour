@@ -564,8 +564,8 @@ void ATourDriver::Tick(float Dt)
     }
     // In-game Settings screen: F1 on keyboard, Start/Options on gamepad.
     // Esc keeps its existing quit / AI-exit meaning when the menu is closed.
-    const bool ToggleSettings=PC->WasInputKeyJustPressed(EKeys::F1)||
-        PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right);
+    const bool ToggleSettings=(bEnableSettingsKey||SettingsMenu.bOpen)&&
+        (PC->WasInputKeyJustPressed(EKeys::F1)||PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right));
     const bool bMenuWasOpen=SettingsMenu.bOpen;
     if (ToggleSettings)
     {

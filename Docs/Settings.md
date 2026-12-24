@@ -43,6 +43,38 @@ Categories and pages:
 (physics state is reset only when a physics/brake/assist setting changed). `Reset Defaults` stages
 factory defaults; choose `Save & Apply` to persist them.
 
+## Integration notes for a main menu / pause menu
+
+The settings page is self-contained in `TourSettings.{h,cpp}` plus the existing Canvas HUD/pawn
+files; it does not depend on, edit, or create any main-menu/pause-menu files, widgets or Slate
+assets. A parallel main-menu worker can integrate it without sharing layout code:
+
+- **Open/close hook:** call `ATourDriver::OpenSettings()` and `ATourDriver::CloseSettings()` on the
+  owning pawn (or send F1 / `Gamepad_Special_Right` through the normal viewport input path).
+  `ATourDriver::IsSettingsOpen()` / `ATourDriver::SettingsMenu.bOpen` reports whether the settings
+  overlay owns the screen; add a Settings entry that calls `OpenSettings()` if you want the main
+  menu to be the only entry point.
+- **Input ownership:** while the settings overlay is open, `ATourDisplay::DrawHUD` draws it instead
+  of the HUD, and `ATourDriver::Tick` blocks driving/menu shortcuts for that frame. Esc/B/F1/Start
+  close it (discarding staged edits) even if the main menu owns opening. If your menu handles
+  F1/Start itself, set `Car->bEnableSettingsKey = false` while your menu is active and call
+  `OpenSettings()` from your Settings button; the built-in key is then disabled for opening but
+  still closes an open panel. Keep your own main-menu drawing/input disabled while
+  `Car->IsSettingsOpen()` is true.
+- **Config/persistence reuse:** `TourSettings::FTourSettings`, `LoadFromFile`, `SaveToFile`,
+  `Resolve`, `ApplyPhysics`, and `FTourSettingsMenu` are plain non-UObject C++ and can be called by
+  a future UMG/Slate menu too. The default file remains `Saved/UserSettings.ini` and the
+  precedence/deterministic-test rules above are unchanged.
+- **Shared helpers:** the only new UI helper is `ATourDisplay::DrawSettingsScreen(const ATourDriver&)`
+  (Canvas drawing using the project's 1600x900 logical scaling); there is no new global UI helper
+  to merge. `FTourLookDev::SetCloudsVisible` is the only new look-dev hook.
+- **Conflict-minimal surface:** the integration points are the public members/methods added to
+  `ATourDriver` in `TourMode.h`, the settings-toggle block near the top of `ATourDriver::Tick`, the
+  `ATourDriver::BeginPlay` settings load/apply call, `ATourDriver::ReturnToGrid`'s
+  `ApplyPhysicsSettings(false)`, and the `ATourDisplay::DrawHUD` settings-open branch. A
+  main-menu branch should avoid editing those hunks or merge after this branch; no engine config,
+  content asset or launcher file needs to change.
+
 ## Persistence, loading and precedence
 
 - **User file:** `Saved/UserSettings.ini` (`FPaths::ProjectSavedDir()/UserSettings.ini`), a plain

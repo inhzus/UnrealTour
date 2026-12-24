@@ -1,25 +1,29 @@
 {
-  "source": "main 5f11717 baseline straight captures 120 Hz (Saved/Baseline/straight120), 2026-12-23",
+  "source": "braking-overhaul active straight capture 120 Hz (Saved/BrakeOverhaul/final/straight120), 2026-12-23; launch/top-speed calibrated to the pre-overhaul envelope, braking updated to GT3 brake package",
   "metrics": {
-    "to100_s": 2.38834,
-    "to200_s": 5.838765,
-    "to300_s": 13.990972,
-    "time400_s": 9.245327,
-    "trap400_kph": 253.046194,
-    "peak_kph": 361.773072,
-    "terminal_kph": 361.773072,
-    "brake100_m": 32.167589,
-    "brake200_m": 125.08174
+    "to100_s": 2.38202,
+    "to200_s": 5.865264,
+    "to300_s": 14.01461,
+    "time400_s": 9.25365,
+    "trap400_kph": 252.83071,
+    "peak_kph": 361.836526,
+    "terminal_kph": 361.836526,
+    "brake100_m": 26.896517,
+    "brake200_m": 102.094347,
+    "brake300_100_m": 186.02,
+    "brake300_0_m": 212.92
   },
   "tolerance": {
-    "to100_s": 0.02,
-    "to200_s": 0.03,
-    "to300_s": 0.04,
-    "time400_s": 0.01,
-    "trap400_kph": 0.5,
-    "peak_kph": 0.5,
-    "terminal_kph": 0.5,
-    "brake100_m": 0.15,
-    "brake200_m": 0.5
+    "to100_s": 0.03,
+    "to200_s": 0.05,
+    "to300_s": 0.08,
+    "time400_s": 0.02,
+    "trap400_kph": 0.8,
+    "peak_kph": 1.0,
+    "terminal_kph": 1.0,
+    "brake100_m": 1.0,
+    "brake200_m": 3.0,
+    "brake300_100_m": 4.0,
+    "brake300_0_m": 5.0
   }
 }

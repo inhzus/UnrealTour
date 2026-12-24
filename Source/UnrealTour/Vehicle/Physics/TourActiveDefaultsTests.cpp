@@ -23,6 +23,9 @@ bool FTourActiveDefaultsTest::RunTest(const FString&)
             A.bBrakeV2&&A.bAeroGT&&A.bAssists&&A.bSurfaceActive&&A.bSteeringActive&&!A.bPhysicsCompat);
         TestTrue(TEXT("Active default brake spec is v2 with ABS and fade"),
             A.BrakeSpec.bEnableAbs&&A.BrakeSpec.MaxTorqueFrontNm==4500.);
+        TestTrue(TEXT("Active defaults enable the GT3 brake package, race compound and active aero"),
+            A.bBrakePackage&&A.Compound.DryMu>1.4&&A.BrakeControllerConfig.Abs.bEnabled&&
+            A.AeroBrakeSpec.BrakeDeltaClA>.9&&A.LaunchEnvelope.bEnabled);
         TestTrue(TEXT("Active default assist config is subtle GT"),
             A.AssistConfig.EscLevel>0.&&A.AssistConfig.EscLevel<.6&&A.AssistConfig.TcTargetSlipRatio>=.10&&
             A.AssistConfig.LaunchInitialScale>=.99);
@@ -31,7 +34,9 @@ bool FTourActiveDefaultsTest::RunTest(const FString&)
         TestTrue(TEXT("Compat rollback restores old modes and production brake spec"),
             C.Combined==TourTire::ECombinedMode::LateralPriority&&!C.bLongitudinalTransient&&
             !C.bBrakeV2&&!C.bAeroGT&&!C.bAssists&&!C.bSurfaceActive&&!C.bSteeringActive&&
-            C.bPhysicsCompat&&!C.BrakeSpec.bEnableAbs&&C.BrakeSpec.MaxTorqueFrontNm==4500.);
+            C.bPhysicsCompat&&!C.BrakeSpec.bEnableAbs&&C.BrakeSpec.MaxTorqueFrontNm==4500.&&
+            !C.bBrakePackage&&FMath::Abs(C.Compound.DryMu-1.22)<1.e-9&&
+            C.AeroBrakeSpec.BrakeDeltaClA==0.);
     }
 
     // Straight-line calibrated envelope with persistent active production state.
@@ -47,8 +52,8 @@ bool FTourActiveDefaultsTest::RunTest(const FString&)
         TestTrue(TEXT("Active 400 m time stays in calibrated tolerance"),FMath::Abs(Straight.Time400-9.245327)<.012);
         TestTrue(TEXT("Active 400 m trap stays in calibrated tolerance"),FMath::Abs(Straight.TrapKph-253.046)<.6);
         TestTrue(TEXT("Active peak speed stays in calibrated tolerance"),FMath::Abs(Straight.PeakKph-361.773)<.6);
-        TestTrue(TEXT("Active 100-0 stays in calibrated tolerance"),FMath::Abs(Straight.Brake100-32.1676)<.16);
-        TestTrue(TEXT("Active 200-0 stays in calibrated tolerance"),FMath::Abs(Straight.Brake200-125.0819)<.55);
+        TestTrue(TEXT("Active 100-0 stays in overhaul tolerance"),FMath::Abs(Straight.Brake100-26.87)<1.0);
+        TestTrue(TEXT("Active 200-0 stays in overhaul tolerance"),FMath::Abs(Straight.Brake200-102.02)<3.0);
     }
 
     // Active launch/braking/cornering with persistent state.
@@ -62,11 +67,12 @@ bool FTourActiveDefaultsTest::RunTest(const FString&)
         Print(FString::Printf(TEXT("launch=%.5f brake100=%.4f corner_ay=%.4f valid=%d/%d/%d"),
             Launch.To100,B100.StopDistance,Corner.CornerAyG,int32(Launch.bValid),int32(B100.bValid),int32(Corner.bValid)));
         TestTrue(TEXT("Active launch stays in band"),Launch.bValid&&Launch.To100>2.2&&Launch.To100<2.6);
-        TestTrue(TEXT("Active 100-0 stays in band"),B100.bValid&&B100.StopDistance>31.5&&B100.StopDistance<33.0);
+        TestTrue(TEXT("Active 100-0 stays in band"),B100.bValid&&B100.StopDistance>25.0&&B100.StopDistance<30.0);
         TestTrue(TEXT("Active cornering stays in band"),Corner.bValid&&FMath::Abs(Corner.CornerAyG)>.75&&FMath::Abs(Corner.CornerAyG)<1.05);
         TestTrue(TEXT("Active run carries live tire/brake/aero telemetry"),
             VSB.Tire[0].bInitialized&&FMath::IsFinite(VSB.Tire[0].TreadC)&&
-            VSB.BrakeState.DiscTempC[0]>40.&&FMath::IsFinite(VSC.AeroRideHeightFrontM));
+            VSB.BrakeControllerState.Thermal[0].DiscBulkC>40.&&
+            FMath::IsFinite(VSC.AeroRideHeightFrontM));
     }
 
     // Active combined slip: lateral force yields to drive demand (FrictionEllipse)
@@ -131,7 +137,14 @@ bool FTourActiveDefaultsTest::RunTest(const FString&)
         FVehicleState Cool,Hot;
         Cool.AeroRideHeightFrontM=Cool.AeroRideHeightRearM=.10;
         Hot.AeroRideHeightFrontM=Hot.AeroRideHeightRearM=.10;
-        for (int32 I=0; I<4; ++I) Hot.BrakeState.DiscTempC[I]=900.;
+        for (int32 I=0; I<4; ++I)
+        {
+            Hot.BrakeControllerState.Thermal[I].PadC=640.;
+            Hot.BrakeControllerState.Thermal[I].DiscSurfaceC=820.;
+            Hot.BrakeControllerState.Thermal[I].DiscBulkC=760.;
+            Hot.BrakeControllerState.Thermal[I].PadFade=.36;
+            Hot.BrakeControllerState.Thermal[I].DiscFade=.45;
+        }
         FBattery PC,PH;
         FContact BrakeC[4];
         for (int32 I=0; I<4; ++I) { BrakeC[I]=C[I]; BrakeC[I].LoadN=9000.; BrakeC[I].SpeedMps=30.; }

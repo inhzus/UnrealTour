@@ -3,6 +3,11 @@
 #include "TourTire.h"
 #include "TourBrakes.h"
 #include "TourAssists.h"
+#include "TourBrakeController.h"
+#include "TourBrakeAero.h"
+#include "TourBrakeDrivetrain.h"
+#include "TourBrakeGrip.h"
+#include "TourBrakeSurface.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -72,6 +77,12 @@ namespace TourUltra
         // Stage 5 brake telemetry.
         double DiscTempC=40., BrakeFade=1., AbsScale=1., HandbrakeNm=0.;
         bool bAbsActive=false;
+        // Braking overhaul telemetry.
+        double BrakePressureBar=0., BrakeFrictionTorqueNm=0., BrakeRegenTorqueNm=0., BrakeTotalTorqueNm=0.;
+        double BrakeDiscSurfaceC=40., BrakePadC=40., BrakeCaliperC=40., BrakeFluidC=40.;
+        double BrakePadFade=1., BrakeAbsDuty=0., BrakePadMu=0.;
+        int32 BrakeAbsCycles=0;
+        bool bBrakeLocked=false;
         double LongitudinalN() const { return Fx; }
     };
 
@@ -95,6 +106,12 @@ namespace TourUltra
         double AssistLaunchScale=1.;
         bool bAssistEscActive=false, bAssistTcActive=false, bAssistLaunchActive=false;
         double SteeringWheelTorqueNm=0., FfbNormalized=0.;
+        // Braking overhaul aggregate telemetry.
+        double BrakeEffectivePedal=0., BrakeEbdFrontShare=.668, RegenBlendScale=1.;
+        double BrakePadFadeMin=1., BrakeDiscFadeMin=1., BrakeFluidFadeMin=1., BrakeFluidMaxC=40.;
+        double AeroBrakeDeploy=0., AeroBrakeExtraDownN=0., AeroBrakeExtraDragN=0.;
+        bool bBrakeAssistActive=false, bDigitalBrake=false, bBrakeWarning=false;
+        bool bBrakeAbsActive=false, bBrakeLocked=false, bBrakePadFadeWarning=false, bBrakeFluidWarning=false;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -123,6 +140,18 @@ namespace TourUltra
         double ActiveLateralGripScale=1.016; // GT tuning: offsets FrictionEllipse tan-normalisation loss
         TourBrakes::FBrakeSpec BrakeSpec;
         TourBrakes::FBrakeState BrakeState;
+        // Braking overhaul package (active default; disabled by ResetCompat).
+        bool bBrakePackage=true;
+        TourBrakeGrip::FCompoundSpec Compound;
+        TourBrakeGrip::FLaunchEnvelopeSpec LaunchEnvelope;
+        TourBrakeAero::FActiveAeroSpec AeroBrakeSpec;
+        TourBrakeAero::FAeroBrakeState AeroBrakeState;
+        TourBrakeController::FControllerConfig BrakeControllerConfig;
+        TourBrakeController::FControllerState BrakeControllerState;
+        TourBrakeDrivetrain::FRegenSpec RegenSpec;
+        TourBrakeDrivetrain::FRegenState RegenState;
+        TourBrakeSurface::FState BrakeSurfaceState;
+        bool bBrakeSurfaceActive=true;
         void Reset()
         {
             Params=TourTire::FParams();
@@ -190,6 +219,23 @@ namespace TourUltra
                 BrakeSpec.PressureReleaseTau=.03;
             }
             TourBrakes::ResetState(BrakeState,BrakeSpec);
+            // Braking overhaul active defaults: GT3 race compound, hardware,
+            // thermal nodes, active braking aero, controller, regen and launch
+            // traction envelope. Compat rollback restores RoadPS4S below.
+            Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
+            TourBrakeGrip::ApplyCompound(Compound,Params);
+            Params.RelaxLatM=Compound.RelaxLatM;
+            Params.RelaxLongM=Compound.RelaxLongM;
+            LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
+            bBrakePackage=true;
+            AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::GT3Race();
+            TourBrakeAero::ResetState(AeroBrakeState);
+            BrakeControllerConfig=TourBrakeController::FControllerConfig::GT3Race();
+            TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig);
+            RegenSpec=TourBrakeDrivetrain::FRegenSpec::Production();
+            TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
+            TourBrakeSurface::ResetState(BrakeSurfaceState);
+            bBrakeSurfaceActive=true;
         }
         // Rollback profile: calibrated pre-overhaul compatibility path (also
         // used by the stateless 6-argument Step overload and -TourPhysicsCompat).
@@ -217,6 +263,23 @@ namespace TourUltra
             ActiveLateralGripScale=1.;
             BrakeSpec=TourBrakes::FBrakeSpec::ProductionCompat();
             TourBrakes::ResetState(BrakeState,BrakeSpec);
+            // Restore the calibrated road compound and disable the overhaul
+            // package so compat reproduces the pre-overhaul envelope.
+            Compound=TourBrakeGrip::FCompoundSpec::RoadPS4S();
+            TourBrakeGrip::ApplyCompound(Compound,Params);
+            Params.RelaxLatM=.26;
+            Params.RelaxLongM=.03;
+            LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
+            LaunchEnvelope.bEnabled=false;
+            bBrakePackage=false;
+            AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::Baseline();
+            TourBrakeAero::ResetState(AeroBrakeState);
+            BrakeControllerConfig=TourBrakeController::FControllerConfig::Compat();
+            TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig);
+            RegenSpec=TourBrakeDrivetrain::FRegenSpec::Production();
+            TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
+            TourBrakeSurface::ResetState(BrakeSurfaceState);
+            bBrakeSurfaceActive=false;
         }
         FVehicleState() { Reset(); }
     };

@@ -19,6 +19,10 @@ struct FTourTelemetry
     static constexpr double Redline=8200.;
     int32 Sector=1;
     TOptional<double> Delta;
+    // Braking-overhaul HUD summary (read-only presentation of physics telemetry).
+    double BrakePressureFrontBar=0., BrakePressureRearBar=0.;
+    double BrakePadFrontC=40., BrakeDiscFrontC=40., BrakeFluidC=40., BrakeFadeMin=1.;
+    bool bBrakeWarning=false, bBrakeAbs=false, bBrakeAssist=false;
 
     void UpdateGear(double SignedKph, float Throttle);
     void UpdateSplit(const TourDrive::FLap& Lap, double Length);

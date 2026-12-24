@@ -54,6 +54,8 @@ public:
     double Speed=0;
     bool bInspect=false;
     bool bUltra=false, bStraight=false;
+    bool bBrakeAssistAid=false;
+    double AutoBrakeAidPedal=0.;
     double GripScale=1.;
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;

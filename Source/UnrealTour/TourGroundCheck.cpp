@@ -316,7 +316,12 @@ bool FTourGroundCheck::PositionCar(float Dt)
     static const TourCircuit::FLayout Track;
     if (Index<0 || Seconds>=Runs[Index].Duration-1.e-5)
     {
-        if (Index>=0 && Runs[Index].Kph>=300 && Crossed!=15) ++Errors;
+        if (Index>=0 && Runs[Index].Kph>=300 && Crossed!=15)
+        {
+            UE_LOG(LogTemp,Warning,TEXT("TOUR ground kerb crossing missing run=%s kph=%.0f crossed=%d"),
+                Runs[Index].Name,Runs[Index].Kph,Crossed);
+            ++Errors;
+        }
         Crossed=0;
         if (++Index>=UE_ARRAY_COUNT(Runs))
         {
@@ -395,7 +400,12 @@ void FTourGroundCheck::Support(int32 I,FVector Point,double Travel)
     W.Travel=Travel;
     W.Peak=FMath::Max(W.Peak,Travel);
     if (Point.Z>3.) Crossed|=1<<I;
-    if (FMath::Abs(W.Visible-W.Ground)>.05 || FMath::Abs(Travel)>12.001) ++Errors;
+    if (FMath::Abs(W.Visible-W.Ground)>.05 || FMath::Abs(Travel)>12.001)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("TOUR ground support error run=%s wheel=%d visible=%.4f ground=%.4f travel=%.4f t=%.3f point=%s"),
+            Index>=0?Runs[Index].Name:TEXT("?"),I,W.Visible,W.Ground,Travel,Seconds,*Point.ToString());
+        ++Errors;
+    }
 }
 
 void FTourGroundCheck::StepResult(int32 I,int32 Count,double Fraction,double Load)
@@ -408,7 +418,12 @@ void FTourGroundCheck::StepResult(int32 I,int32 Count,double Fraction,double Loa
 
 void FTourGroundCheck::Outer(double Dt,double Us,bool Invalid,int32 Substeps,const double* Normal)
 {
-    if (Invalid || Dt>1./120.+1.e-7) ++Errors;
+    if (Invalid || Dt>1./120.+1.e-7)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("TOUR ground outer error run=%s invalid=%d dt=%.6f"),
+            Index>=0?Runs[Index].Name:TEXT("?"),int32(Invalid),Dt);
+        ++Errors;
+    }
     Times.Add(Us);
     const int32 Steps=FMath::Clamp(Substeps,1,TourContact::MaxSubsteps);
     const double H=Dt/Steps;

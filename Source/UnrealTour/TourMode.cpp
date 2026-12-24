@@ -9,6 +9,7 @@
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Vehicle/Physics/TourVehicle.h"
 #include "Vehicle/Physics/TourSteering.h"
+#include "Vehicle/Physics/TourBrakeModes.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -147,6 +148,29 @@ void ATourDriver::BeginPlay()
     bPhysicsCompat=FParse::Param(FCommandLine::Get(),TEXT("TourPhysicsCompat"));
     if (bPhysicsCompat) TireState.ResetCompat();
     else TireState.Reset();
+    // Optional braking setup/mode override and manual corner-entry brake aid.
+    bBrakeAssistAid=FParse::Param(FCommandLine::Get(),TEXT("TourBrakeAssist"));
+    FString BrakeModeName;
+    if (!bPhysicsCompat&&FParse::Value(FCommandLine::Get(),TEXT("TourBrakeMode="),BrakeModeName))
+    {
+        const TourBrakeModes::EBrakeMode Mode=TourBrakeModes::FSetupProfile::ParseMode(BrakeModeName);
+        const TourBrakeModes::FSetupProfile Profile=TourBrakeModes::FSetupProfile::ForMode(Mode,GripScale);
+        TireState.Compound=Profile.Compound;
+        TourBrakeGrip::ApplyCompound(TireState.Compound,TireState.Params);
+        TireState.Params.RelaxLatM=TireState.Compound.RelaxLatM;
+        TireState.Params.RelaxLongM=TireState.Compound.RelaxLongM;
+        TireState.BrakeControllerConfig=Profile.Controller;
+        TireState.BrakeControllerConfig.Hardware=Profile.Hardware;
+        TireState.BrakeControllerConfig.Thermal=Profile.Thermal;
+        TourBrakeController::ResetState(TireState.BrakeControllerState,TireState.BrakeControllerConfig,
+            Profile.InitialTempC);
+        TireState.AeroBrakeSpec=Profile.Aero;
+        TourBrakeAero::ResetState(TireState.AeroBrakeState);
+        TireState.LaunchEnvelope=Profile.Launch;
+        TireState.RegenSpec=Profile.Regen;
+        TourBrakeDrivetrain::ResetState(TireState.RegenState,TireState.RegenSpec);
+        UE_LOG(LogTemp,Display,TEXT("TOUR brake mode=%s"),TourBrakeModes::FSetupProfile::ModeName(Mode));
+    }
     UE_LOG(LogTemp,Display,TEXT("TOUR physics mode=%s"),bPhysicsCompat?TEXT("compat"):TEXT("active"));
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
@@ -530,6 +554,16 @@ void ATourDriver::Tick(float Dt)
     TourDrive::FManualInput Controls{Down(EKeys::D)-Down(EKeys::A),Wheel,
         FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis)),
         FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis))};
+    if (bBrakeAssistAid&&Live&&bUltra&&!bStraight)
+    {
+        // Optional corner-entry aid: automatically applies brake when the
+        // planner cue asks for braking and releases once below target speed.
+        const double V=Velocity.Size2D();
+        const double TargetMps=Cue.TargetKph/3.6;
+        const double Want=(Cue.bBrake&&Cue.TargetKph>0.&&V>TargetMps+.5)?1.:0.;
+        AutoBrakeAidPedal=TourBrakeModes::KeyboardBrakeStep(AutoBrakeAidPedal,Want,Dt,6.,10.);
+        Controls.Brake=FMath::Max(Controls.Brake,float(AutoBrakeAidPedal));
+    }
 #if WITH_DEV_AUTOMATION_TESTS
     if (ManualReplay)
     {
@@ -728,7 +762,8 @@ void ATourDriver::Tick(float Dt)
                 // Average each sample's nonlinear load capacity before motor allocation.
                 if (bUltra)
                 {
-                    GripBudget[I]+=TourUltra::Grip(Load,Asphalt);
+                    GripBudget[I]+=TourTire::GripAtLoad(Load,
+                        Asphalt?TourTire::ESurface::DryAsphalt:TourTire::ESurface::Grass,0.,TireState.Params);
                     return FVector2D::ZeroVector;
                 }
                 GripBudget[I]+=Load*(Asphalt?1.34:.61);
@@ -775,7 +810,8 @@ void ATourDriver::Tick(float Dt)
                 if (Steps[I].Fraction<=0.) continue;
                 Patches[I].LoadN=Ld[I];
                 Patches[I].ArbN=Arb[I];
-                GripBudget[I]=TourUltra::Grip(Ld[I],Patches[I].Asphalt);
+                GripBudget[I]=TourTire::GripAtLoad(Ld[I],
+                    Patches[I].Asphalt?TourTire::ESurface::DryAsphalt:TourTire::ESurface::Grass,0.,TireState.Params);
                 Patches[I].MeanGripN=GripBudget[I];
             }
         }
@@ -833,7 +869,7 @@ void ATourDriver::Tick(float Dt)
             double Capacity=0.;
             for (const auto& Tire : Powertrain.Wheel) Capacity+=Tire.GripN;
             // Do not count transient compression or downforce as guaranteed grip.
-            const double Grip=FMath::Min(Capacity/BodyKg,TourUltra::FSpec::DryMu*9.81*GripScale);
+            const double Grip=FMath::Min(Capacity/BodyKg,TireState.Compound.DryMu*9.81*GripScale);
             Cue.Update(Road.Along,Route.Length,FVector2D::CrossProduct(Road.Tangent,FVector2D(Position)-Road.Point)*.01,
                 Velocity.Size2D(),Grip,Powertrain.DriveN/BodyKg);
         }
@@ -909,6 +945,16 @@ void ATourDriver::Tick(float Dt)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();
         Instruments.LongitudinalG=Chase.LongitudinalG;
         Instruments.LateralG=Chase.LateralG;
+        Instruments.BrakePressureFrontBar=Powertrain.BrakePressureFront;
+        Instruments.BrakePressureRearBar=Powertrain.BrakePressureRear;
+        Instruments.BrakePadFrontC=FMath::Max(Powertrain.Wheel[0].BrakePadC,Powertrain.Wheel[1].BrakePadC);
+        Instruments.BrakeDiscFrontC=FMath::Max(Powertrain.Wheel[0].BrakeDiscSurfaceC,Powertrain.Wheel[1].BrakeDiscSurfaceC);
+        Instruments.BrakeFluidC=FMath::Max(FMath::Max(Powertrain.Wheel[0].BrakeFluidC,Powertrain.Wheel[1].BrakeFluidC),
+            FMath::Max(Powertrain.Wheel[2].BrakeFluidC,Powertrain.Wheel[3].BrakeFluidC));
+        Instruments.BrakeFadeMin=Powertrain.BrakePadFadeMin;
+        Instruments.bBrakeWarning=Powertrain.bBrakeWarning;
+        Instruments.bBrakeAbs=Powertrain.bBrakeAbsActive;
+        Instruments.bBrakeAssist=Powertrain.bBrakeAssistActive;
         Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
         {

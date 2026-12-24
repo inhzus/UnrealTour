@@ -40,8 +40,11 @@ bool FTourBrakeIntegrationTest::RunTest(const FString&)
         FResult Out;
         TourContact::FBody Body=MakeBody(StartKph);
         FBattery Pack;
-        FVehicleState LocalState;
-        FVehicleState* VS=State ? State : &LocalState;
+        FVehicleState* VS=State;
+        if (!State)
+        {
+            // True stateless production path (Solve with Vehicle=nullptr).
+        }
         const double X0=Body.X.X;
         TourContact::FControls C;
         C.Brake=1.;

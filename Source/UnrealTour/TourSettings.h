@@ -1,0 +1,199 @@
+#pragma once
+#include "CoreMinimal.h"
+
+namespace TourUltra { struct FVehicleState; }
+
+// Persistent user settings, command-line precedence, menu state machine and
+// runtime command generation for the in-game Settings screen.
+// Defaults reproduce the existing gameplay/visual/audio behaviour exactly.
+namespace TourSettings
+{
+    enum class EPhysicsMode : uint8 { Overhaul = 0, Compat = 1 };
+    enum class ECameraView : uint8 { Close = 0, Far = 1, Hood = 2 };
+    enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
+    enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
+
+    enum class ECategory : uint8
+    {
+        PhysicsBrakes = 0,
+        Driving = 1,
+        CameraDisplay = 2,
+        Audio = 3,
+        Controls = 4,
+        System = 5,
+        Count = 6
+    };
+
+    enum class ESettingId : uint8
+    {
+        PhysicsMode = 0,
+        BrakeMode,
+        BrakeAssist,
+        GripScale,
+        Abs,
+        Ebd,
+        TcLevel,
+        EscLevel,
+        VectorLevel,
+        LaunchControl,
+        CornerAdvice,
+        AiSpeedCap,
+        CameraView,
+        FovOffset,
+        HeightOffset,
+        Hud,
+        WindowMode,
+        Resolution,
+        VSync,
+        FpsCap,
+        Quality,
+        Reflections,
+        Clouds,
+        AudioMaster,
+        AudioEngine,
+        AudioTires,
+        AudioWind,
+        SteeringSensitivity,
+        SteeringCurve,
+        SteeringDeadzone,
+        ActionApplySave,
+        ActionResetDefaults,
+        ActionClose,
+        Count
+    };
+
+    enum class EOptionKind : uint8 { Toggle, Choice, Slider, Action };
+    enum class EMenuAction : uint8 { None, ApplyAndSave, ResetDefaults, Close };
+
+    struct FTourSettings
+    {
+        // Physics & brakes
+        EPhysicsMode PhysicsMode = EPhysicsMode::Overhaul;
+        FString BrakeMode = TEXT("race");
+        bool bBrakeAssist = false;
+        double GripScale = 1.0;
+        bool bAbs = true;
+        bool bEbd = true;
+        // Assists
+        double TcLevel = 0.25;
+        double EscLevel = 0.35;
+        double VectorLevel = 0.30;
+        bool bLaunchControl = true;
+        // Driving / AI
+        bool bCornerAdvice = true;
+        int32 AiSpeedCapKph = 0; // 0 = script default (uncapped interactive AI, 173 benchmark)
+        // Camera & display
+        ECameraView CameraView = ECameraView::Close;
+        double FovOffsetDeg = 0.0;
+        double HeightOffsetCm = 0.0;
+        bool bHud = true;
+        ETourWindowMode WindowMode = ETourWindowMode::Default;
+        FString Resolution = TEXT("default");
+        bool bVSync = false;
+        int32 FpsCap = 120;
+        EQualityPreset Quality = EQualityPreset::EngineDefault;
+        bool bReflections = true;
+        bool bClouds = true;
+        // Audio
+        double MasterVolume = 1.0;
+        double EngineVolume = 1.0;
+        double TireVolume = 1.0;
+        double WindVolume = 1.0;
+        // Controls
+        double SteeringSensitivity = 1.0;
+        double SteeringCurve = 1.0;
+        double SteeringDeadzone = 0.11;
+
+        bool Equals(const FTourSettings& Other) const;
+        bool PhysicsEquals(const FTourSettings& Other) const;
+    };
+
+    struct FOptionDef
+    {
+        ESettingId Id;
+        ECategory Category;
+        EOptionKind Kind;
+        const TCHAR* Label;
+        const TCHAR* Section;
+        const TCHAR* Key;
+        const TCHAR* Description;
+        double Min = 0.0;
+        double Max = 1.0;
+        double Step = 0.05;
+        bool bPercent = false;
+        const TCHAR* Unit = TEXT("");
+    };
+
+    const TArray<FOptionDef>& Options();
+    const FOptionDef* FindOption(ESettingId Id);
+    const TCHAR* CategoryName(ECategory Category);
+    TArray<ESettingId> CategoryOptions(ECategory Category);
+    TArray<FString> ChoiceKeys(ESettingId Id);
+    TArray<FString> ChoiceLabels(ESettingId Id);
+    FString ValueText(const FTourSettings& Settings, ESettingId Id);
+    double NumericValue(const FTourSettings& Settings, ESettingId Id);
+    bool IsAdjustable(ESettingId Id);
+    bool AdjustValue(FTourSettings& Settings, ESettingId Id, int32 Direction);
+    bool ActivateValue(FTourSettings& Settings, ESettingId Id);
+    void ResetToDefaults(FTourSettings& Settings);
+    void Validate(FTourSettings& Settings);
+    FString NormalizeBrakeMode(const FString& Mode, bool bFromCommandLine = false);
+
+    // Persistent INI file (Saved/UserSettings.ini by default).
+    FString DefaultConfigPath();
+    FString ResolveConfigPath(const TCHAR* CommandLine);
+    FString FriendlyPath(const FString& AbsolutePath);
+    bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError = nullptr);
+    bool SaveToFile(const FTourSettings& Settings, const FString& Path, FString* OutError = nullptr);
+
+    struct FCliOverrides
+    {
+        bool bIgnoreUserSettings = false;
+        bool bResetSettings = false;
+        bool bUseUserSettings = false;
+        TOptional<EPhysicsMode> PhysicsMode;
+        TOptional<FString> BrakeMode;
+        TOptional<bool> BrakeAssist;
+        TOptional<double> GripScale;
+        TOptional<int32> AiSpeedCap;
+        TOptional<bool> CornerAdvice;
+        bool bDisplayCliOverride = false;
+        bool bQualityCliOverride = false;
+        bool bFpsCliOverride = false;
+        bool bVsyncCliOverride = false;
+        bool bAudioCliOverride = false;
+        TArray<FString> ActiveOverrides;
+    };
+    FCliOverrides ParseCommandLine(const TCHAR* Args);
+    FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved, const FCliOverrides& Cli);
+
+    // Apply physics/brake/assist settings to the persistent vehicle state.
+    // Active defaults leave FVehicleState identical to FVehicleState::Reset().
+    void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State);
+
+    TArray<FString> BuildAudioCommands(const FTourSettings& Settings);
+    TArray<FString> BuildDisplayCommands(const FTourSettings& Settings, int32 DefaultQualityLevel,
+        int32 CurrentWidth, int32 CurrentHeight, bool bApplyWindow);
+    FString SettingsSummary(const FTourSettings& Settings, const FString& Path, bool bLoadedFile,
+        bool bIgnoredSaved, const FCliOverrides& Cli);
+
+    struct FTourSettingsMenu
+    {
+        bool bOpen = false;
+        bool bDirty = false;
+        int32 Category = 0;
+        int32 Selection = 0;
+        FTourSettings Draft;
+
+        void Open(const FTourSettings& Active);
+        void Close();
+        void MoveCategory(int32 Delta);
+        void MoveSelection(int32 Delta);
+        int32 RowCount() const;
+        ESettingId RowId(int32 Index) const;
+        ESettingId SelectedId() const;
+        bool AdjustSelected(int32 Direction);
+        EMenuAction ActivateSelected();
+        void ResetDefaults();
+    };
+}

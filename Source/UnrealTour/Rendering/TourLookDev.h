@@ -50,4 +50,10 @@ public:
 	 * beneath the vehicle footprint, and prevents decal projection onto the car itself.
 	 */
 	static UDecalComponent* AttachCarGroundingShadow(AActor* CarActor);
+
+	/**
+	 * Shows or hides every volumetric cloud component in the world.
+	 * Used by the persistent Settings screen (Display > Volumetric Clouds).
+	 */
+	static void SetCloudsVisible(UWorld* World, bool bVisible);
 };

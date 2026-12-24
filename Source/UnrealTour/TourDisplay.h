@@ -5,6 +5,8 @@
 #include "TourRoute.h"
 #include "TourDisplay.generated.h"
 
+class ATourDriver;
+
 // Presentation estimates only. Never feed the gearbox or tire display back into physics.
 struct FTourTelemetry
 {
@@ -45,4 +47,5 @@ class ATourDisplay : public AHUD
 public:
     virtual void DrawHUD() override;
     virtual void NotifyHitBoxClick(FName BoxName) override;
+    void DrawSettingsScreen(const ATourDriver& Car);
 };

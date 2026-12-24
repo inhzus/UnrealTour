@@ -1,0 +1,429 @@
+#include "TourSettings.h"
+#include "TourManual.h"
+#include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourBrakeModes.h"
+#include "Vehicle/Physics/TourBrakeGrip.h"
+#include "HAL/FileManager.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsModelTest,"UnrealTour.Settings.Model",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FTourSettingsModelTest::RunTest(const FString&)
+{
+    using namespace TourSettings;
+    FTourSettings D;
+    ResetToDefaults(D);
+    TestTrue(TEXT("Default physics overhaul"),D.PhysicsMode==EPhysicsMode::Overhaul);
+    TestTrue(TEXT("Default brake mode race"),D.BrakeMode==TEXT("race"));
+    TestFalse(TEXT("Default brake assist off"),D.bBrakeAssist);
+    TestTrue(TEXT("Default grip 100%"),FMath::IsNearlyEqual(D.GripScale,1.));
+    TestTrue(TEXT("Default ABS/EBD on"),D.bAbs&&D.bEbd);
+    TestTrue(TEXT("Default assist levels match ProductionGT"),
+        FMath::IsNearlyEqual(D.TcLevel,.25)&&FMath::IsNearlyEqual(D.EscLevel,.35)&&
+        FMath::IsNearlyEqual(D.VectorLevel,.30)&&D.bLaunchControl);
+    TestTrue(TEXT("Default corner advice and AI cap"),D.bCornerAdvice&&D.AiSpeedCapKph==0);
+    TestTrue(TEXT("Default camera/display"),
+        D.CameraView==ECameraView::Close&&FMath::IsNearlyZero(D.FovOffsetDeg)&&
+        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.WindowMode==ETourWindowMode::Default&&
+        D.Resolution==TEXT("default")&&!D.bVSync&&D.FpsCap==120&&
+        D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds);
+    TestTrue(TEXT("Default audio unity"),FMath::IsNearlyEqual(D.MasterVolume,1.)&&
+        FMath::IsNearlyEqual(D.EngineVolume,1.)&&FMath::IsNearlyEqual(D.TireVolume,1.)&&
+        FMath::IsNearlyEqual(D.WindVolume,1.));
+    TestTrue(TEXT("Default steering"),FMath::IsNearlyEqual(D.SteeringSensitivity,1.)&&
+        FMath::IsNearlyEqual(D.SteeringCurve,1.)&&FMath::IsNearlyEqual(D.SteeringDeadzone,.11));
+    {
+        TourDrive::FManualInput In;
+        In.Keys=.5f;
+        In.Stick=.5f;
+        const float DefaultDemand=In.Demand();
+        TourSteering::FInputFilter Filter;
+        Filter.Deadzone=D.SteeringDeadzone;
+        Filter.CurveExponent=D.SteeringCurve;
+        Filter.LinearScale=D.SteeringSensitivity;
+        Filter.QuadraticMix=.48;
+        TestTrue(TEXT("Default steering filter matches legacy Demand"),
+            FMath::IsNearlyEqual(In.Demand(Filter),DefaultDemand,1.e-6f));
+        Filter.LinearScale=.5f;
+        TestTrue(TEXT("Steering sensitivity reduces combined demand"),In.Demand(Filter)<DefaultDemand);
+        TourDrive::FManualInput KeysOnly;
+        KeysOnly.Keys=.5f;
+        TestTrue(TEXT("Steering sensitivity scales keyboard lock"),
+            FMath::IsNearlyEqual(KeysOnly.Demand(Filter),.25f,1.e-6f));
+        TourDrive::FManualInput StickOnly;
+        StickOnly.Stick=.5f;
+        Filter.LinearScale=1.f;
+        Filter.CurveExponent=1.f;
+        const float Curve1=StickOnly.Demand(Filter);
+        Filter.CurveExponent=2.f;
+        const float Curve2=StickOnly.Demand(Filter);
+        TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
+    }
+
+    // Descriptor schema and category counts.
+    TestEqual(TEXT("Option count"),Options().Num(),33);
+    TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),10);
+    TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),2);
+    TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),11);
+    TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
+    TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),3);
+    TestEqual(TEXT("System options"),CategoryOptions(ECategory::System).Num(),3);
+    TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("PHYSICS & BRAKES"));
+    TestTrue(TEXT("Physics mode value text"),ValueText(D,ESettingId::PhysicsMode)==TEXT("Overhaul (Default)"));
+    TestTrue(TEXT("Grip value text"),ValueText(D,ESettingId::GripScale)==TEXT("100%"));
+    TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
+    TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%"));
+    TestTrue(TEXT("Toggle value text"),ValueText(D,ESettingId::Abs)==TEXT("ON"));
+
+    // Adjust/activate semantics: slider snapping, clamping, toggle, choice wrap.
+    FTourSettings Edit=D;
+    TestTrue(TEXT("Grip decreases"),AdjustValue(Edit,ESettingId::GripScale,-1)&&
+        FMath::IsNearlyEqual(Edit.GripScale,.95,1e-6));
+    for (int32 I=0;I<20;++I) AdjustValue(Edit,ESettingId::GripScale,-1);
+    TestTrue(TEXT("Grip clamps at 60%"),FMath::IsNearlyEqual(Edit.GripScale,.60,1e-6));
+    AdjustValue(Edit,ESettingId::GripScale,1);
+    AdjustValue(Edit,ESettingId::GripScale,-1);
+    TestTrue(TEXT("Grip snaps without drift"),FMath::IsNearlyEqual(Edit.GripScale,.60,1e-6));
+    Edit=D;
+    TestTrue(TEXT("Toggle off ABS"),AdjustValue(Edit,ESettingId::Abs,-1)&&!Edit.bAbs);
+    TestFalse(TEXT("Left on OFF is no-op"),AdjustValue(Edit,ESettingId::Abs,-1));
+    TestTrue(TEXT("Activate flips toggle"),ActivateValue(Edit,ESettingId::Abs)&&Edit.bAbs);
+    Edit=D;
+    TestTrue(TEXT("Physics choice to compat"),AdjustValue(Edit,ESettingId::PhysicsMode,1)&&
+        Edit.PhysicsMode==EPhysicsMode::Compat);
+    TestTrue(TEXT("Physics choice wraps to overhaul"),AdjustValue(Edit,ESettingId::PhysicsMode,1)&&
+        Edit.PhysicsMode==EPhysicsMode::Overhaul);
+    TestTrue(TEXT("Camera choice cycles"),AdjustValue(Edit,ESettingId::CameraView,1)&&
+        Edit.CameraView==ECameraView::Far);
+    TestTrue(TEXT("Resolution cycles"),AdjustValue(Edit,ESettingId::Resolution,1)&&
+        Edit.Resolution==TEXT("1280x720"));
+    TestTrue(TEXT("AI cap cycles from script default"),AdjustValue(Edit,ESettingId::AiSpeedCap,1)&&
+        Edit.AiSpeedCapKph==100);
+    Edit.AiSpeedCapKph=0;
+    TestTrue(TEXT("AI cap wraps to 173"),AdjustValue(Edit,ESettingId::AiSpeedCap,-1)&&
+        Edit.AiSpeedCapKph==173);
+    Edit=D;
+    for (int32 I=0;I<20;++I) AdjustValue(Edit,ESettingId::SteeringCurve,1);
+    TestTrue(TEXT("Steering curve max 2.0"),FMath::IsNearlyEqual(Edit.SteeringCurve,2.0,1e-6));
+    for (int32 I=0;I<40;++I) AdjustValue(Edit,ESettingId::SteeringCurve,-1);
+    TestTrue(TEXT("Steering curve min 0.6"),FMath::IsNearlyEqual(Edit.SteeringCurve,.6,1e-6));
+
+    // Menu state machine.
+    Edit=D;
+    Edit.TcLevel=.55;
+    FTourSettingsMenu Menu;
+    Menu.Open(Edit);
+    TestTrue(TEXT("Menu opens on physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
+    TestEqual(TEXT("Physics row count"),Menu.RowCount(),10);
+    Menu.MoveSelection(99);
+    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,9);
+    Menu.MoveSelection(-99);
+    TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
+    Menu.MoveCategory(1);
+    TestTrue(TEXT("Driving category"),Menu.Category==1&&Menu.Selection==0);
+    TestTrue(TEXT("Adjust selected marks dirty"),Menu.AdjustSelected(-1)&&Menu.bDirty&&!Menu.Draft.bCornerAdvice);
+    Menu.MoveCategory(4);
+    TestTrue(TEXT("System category"),Menu.Category==5);
+    TestEqual(TEXT("System row count"),Menu.RowCount(),3);
+    Menu.MoveSelection(1);
+    TestTrue(TEXT("Reset action selected"),Menu.SelectedId()==ESettingId::ActionResetDefaults);
+    TestTrue(TEXT("Reset action stages defaults"),Menu.ActivateSelected()==EMenuAction::ResetDefaults&&
+        Menu.Draft.Equals(D)&&Menu.bDirty);
+    Menu.Selection=0;
+    TestTrue(TEXT("Apply action returned"),Menu.ActivateSelected()==EMenuAction::ApplyAndSave);
+    Menu.Selection=2;
+    TestTrue(TEXT("Close action returned"),Menu.ActivateSelected()==EMenuAction::Close);
+    Menu.Close();
+    TestTrue(TEXT("Close clears menu"),!Menu.bOpen&&!Menu.bDirty);
+
+    // Persistence round-trip and deterministic output.
+    FTourSettings Custom;
+    Custom.PhysicsMode=EPhysicsMode::Compat;
+    Custom.BrakeMode=TEXT("wet");
+    Custom.bBrakeAssist=true;
+    Custom.GripScale=.75;
+    Custom.bAbs=false;
+    Custom.bEbd=false;
+    Custom.TcLevel=.10; Custom.EscLevel=.60; Custom.VectorLevel=.50; Custom.bLaunchControl=false;
+    Custom.bCornerAdvice=false; Custom.AiSpeedCapKph=130;
+    Custom.CameraView=ECameraView::Hood; Custom.FovOffsetDeg=6.; Custom.HeightOffsetCm=-15.;
+    Custom.bHud=false; Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
+    Custom.bVSync=true; Custom.FpsCap=60; Custom.Quality=EQualityPreset::High;
+    Custom.bReflections=false; Custom.bClouds=false;
+    Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.TireVolume=.4; Custom.WindVolume=.6;
+    Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05;
+    const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings/Tests");
+    IFileManager::Get().MakeDirectory(*Dir,true);
+    const FString Path=Dir/TEXT("UserSettingsTest.ini");
+    IFileManager::Get().Delete(*Path,false,true,true);
+    FString Error;
+    TestTrue(TEXT("Save custom settings"),SaveToFile(Custom,Path,&Error));
+    FString Content;
+    TestTrue(TEXT("Saved settings file readable"),FFileHelper::LoadFileToString(Content,*Path));
+    TestTrue(TEXT("File has sections and keys"),
+        Content.Contains(TEXT("[Physics]"))&&Content.Contains(TEXT("Mode=compat"))&&
+        Content.Contains(TEXT("GripScale=0.7500"))&&Content.Contains(TEXT("[Brakes]"))&&
+        Content.Contains(TEXT("Mode=wet"))&&Content.Contains(TEXT("Assist=1")));
+    TestTrue(TEXT("File has assists/display/audio/controls sections"),
+        Content.Contains(TEXT("[Assists]"))&&Content.Contains(TEXT("[Display]"))&&
+        Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]")));
+    FTourSettings Loaded=D;
+    TestTrue(TEXT("Load custom settings"),LoadFromFile(Loaded,Path,&Error));
+    TestTrue(TEXT("Round-trip equals custom"),Loaded.Equals(Custom));
+    FString Content2;
+    TestTrue(TEXT("Re-save settings"),SaveToFile(Loaded,Path,&Error));
+    TestTrue(TEXT("Saved file readable again"),FFileHelper::LoadFileToString(Content2,*Path));
+    TestTrue(TEXT("Deterministic serialisation"),Content2==Content);
+
+    // Missing file keeps fallback and returns false; malformed/invalid lines are ignored or clamped.
+    const FString Missing=Dir/TEXT("DoesNotExist.ini");
+    IFileManager::Get().Delete(*Missing,false,true,true);
+    FTourSettings Fallback=Custom;
+    TestFalse(TEXT("Missing file returns false"),LoadFromFile(Fallback,Missing,&Error));
+    TestTrue(TEXT("Missing file leaves fallback"),Fallback.Equals(Custom));
+    const FString BadPath=Dir/TEXT("BadSettingsTest.ini");
+    FFileHelper::SaveStringToFile(
+        FString(TEXT("; comment\r\n[Physics]\r\nMode=bogus\r\nGripScale=2.5\r\nUnknown=1\r\n[Brakes]\r\nMode=weird\r\nABS=0\r\n[Audio]\r\nMaster=abc\r\nEngine=0.25\r\n[Display]\r\nFpsCap=17\r\nResolution=999x999\r\nmalformed line\r\n")),
+        *BadPath,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    FTourSettings Bad=D;
+    TestTrue(TEXT("Malformed file still loads"),LoadFromFile(Bad,BadPath,&Error));
+    TestTrue(TEXT("Invalid physics keeps default"),Bad.PhysicsMode==EPhysicsMode::Overhaul);
+    TestTrue(TEXT("Out-of-range grip clamped"),FMath::IsNearlyEqual(Bad.GripScale,1.));
+    TestTrue(TEXT("Invalid brake mode falls back to race"),Bad.BrakeMode==TEXT("race"));
+    TestFalse(TEXT("Valid ABS key applied"),Bad.bAbs);
+    TestTrue(TEXT("Invalid audio keeps default"),FMath::IsNearlyEqual(Bad.MasterVolume,1.));
+    TestTrue(TEXT("Valid engine volume applied"),FMath::IsNearlyEqual(Bad.EngineVolume,.25));
+    TestTrue(TEXT("Invalid fps resolves to 120"),Bad.FpsCap==120);
+    TestTrue(TEXT("Invalid resolution resolves to default"),Bad.Resolution==TEXT("default"));
+    IFileManager::Get().Delete(*Path,false,true,true);
+    IFileManager::Get().Delete(*BadPath,false,true,true);
+
+    // Validation clamps every range and normalises enum/choice fields.
+    FTourSettings Bad2;
+    Bad2.BrakeMode=TEXT("nope");
+    Bad2.GripScale=-2.; Bad2.TcLevel=9.; Bad2.EscLevel=-1.; Bad2.VectorLevel=2.;
+    Bad2.FovOffsetDeg=100.; Bad2.HeightOffsetCm=-999.;
+    Bad2.MasterVolume=2.; Bad2.EngineVolume=-1.; Bad2.TireVolume=3.; Bad2.WindVolume=-2.;
+    Bad2.SteeringSensitivity=9.; Bad2.SteeringCurve=.1; Bad2.SteeringDeadzone=.9;
+    Bad2.Resolution=TEXT("Bogus"); Bad2.FpsCap=17; Bad2.AiSpeedCapKph=20;
+    Bad2.PhysicsMode=static_cast<EPhysicsMode>(99);
+    Bad2.CameraView=static_cast<ECameraView>(99);
+    Bad2.WindowMode=static_cast<ETourWindowMode>(99);
+    Bad2.Quality=static_cast<EQualityPreset>(99);
+    Validate(Bad2);
+    TestTrue(TEXT("Validate normalises all fields"),
+        Bad2.BrakeMode==TEXT("race")&&FMath::IsNearlyEqual(Bad2.GripScale,.6)&&
+        FMath::IsNearlyEqual(Bad2.TcLevel,1.)&&FMath::IsNearlyEqual(Bad2.EscLevel,0.)&&
+        FMath::IsNearlyEqual(Bad2.VectorLevel,1.)&&FMath::IsNearlyEqual(Bad2.FovOffsetDeg,18.)&&
+        FMath::IsNearlyEqual(Bad2.HeightOffsetCm,-30.)&&FMath::IsNearlyEqual(Bad2.MasterVolume,1.)&&
+        FMath::IsNearlyEqual(Bad2.EngineVolume,0.)&&FMath::IsNearlyEqual(Bad2.TireVolume,1.)&&
+        FMath::IsNearlyEqual(Bad2.WindVolume,0.)&&FMath::IsNearlyEqual(Bad2.SteeringSensitivity,1.5)&&
+        FMath::IsNearlyEqual(Bad2.SteeringCurve,.6)&&FMath::IsNearlyEqual(Bad2.SteeringDeadzone,.3)&&
+        Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
+        Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
+        Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault);
+    TestTrue(TEXT("CLI unknown brake mode -> custom"),NormalizeBrakeMode(TEXT("weird"),true)==TEXT("custom"));
+    TestTrue(TEXT("Config unknown brake mode -> race"),NormalizeBrakeMode(TEXT("weird"),false)==TEXT("race"));
+
+    // Command-line parsing and precedence over saved settings.
+    FTourSettings Saved=D;
+    Saved.PhysicsMode=EPhysicsMode::Overhaul;
+    Saved.BrakeMode=TEXT("race");
+    Saved.bBrakeAssist=false;
+    Saved.GripScale=1.;
+    Saved.TcLevel=.55; Saved.EscLevel=.45; Saved.VectorLevel=.40; Saved.bLaunchControl=false;
+    Saved.bCornerAdvice=true; Saved.AiSpeedCapKph=0;
+    Saved.WindowMode=ETourWindowMode::Windowed; Saved.Resolution=TEXT("1920x1080");
+    Saved.FpsCap=60; Saved.bVSync=true; Saved.Quality=EQualityPreset::High;
+    Saved.bReflections=false; Saved.bClouds=false;
+    Saved.MasterVolume=.5; Saved.EngineVolume=.6; Saved.TireVolume=.7; Saved.WindVolume=.8;
+    Saved.SteeringSensitivity=1.2;
+
+    const FCliOverrides Cli=ParseCommandLine(TEXT(
+        "-TourPhysicsCompat -TourBrakeMode=road -TourBrakeAssist -TourGripScale=0.75 "
+        "-TourCap=130 -TourNoCue -windowed -ResX=1600 -ResY=900"));
+    TestTrue(TEXT("CLI flags parsed"),
+        Cli.PhysicsMode.IsSet()&&Cli.PhysicsMode.GetValue()==EPhysicsMode::Compat&&
+        Cli.BrakeMode.IsSet()&&Cli.BrakeMode.GetValue()==TEXT("road")&&
+        Cli.BrakeAssist.IsSet()&&Cli.BrakeAssist.GetValue()&&
+        Cli.GripScale.IsSet()&&FMath::IsNearlyEqual(Cli.GripScale.GetValue(),.75)&&
+        Cli.AiSpeedCap.IsSet()&&Cli.AiSpeedCap.GetValue()==130&&
+        Cli.CornerAdvice.IsSet()&&!Cli.CornerAdvice.GetValue()&&
+        Cli.bDisplayCliOverride&&!Cli.bIgnoreUserSettings);
+    TestTrue(TEXT("CLI has override list"),Cli.ActiveOverrides.Num()>=7);
+    TestFalse(TEXT("Launcher -fullscreen alone does not override saved display"),ParseCommandLine(TEXT("-game -fullscreen")).bDisplayCliOverride);
+    FTourSettings Resolved=Resolve(D,Saved,Cli);
+    TestTrue(TEXT("CLI overrides physics/brake/assist/grip/AI/cue"),
+        Resolved.PhysicsMode==EPhysicsMode::Compat&&Resolved.BrakeMode==TEXT("road")&&
+        Resolved.bBrakeAssist&&FMath::IsNearlyEqual(Resolved.GripScale,.75)&&
+        Resolved.AiSpeedCapKph==130&&!Resolved.bCornerAdvice);
+    TestTrue(TEXT("Display CLI override resets saved window/resolution"),
+        Resolved.WindowMode==ETourWindowMode::Default&&Resolved.Resolution==TEXT("default"));
+    TestTrue(TEXT("Unrelated saved settings survive CLI"),
+        FMath::IsNearlyEqual(Resolved.TcLevel,.55)&&!Resolved.bLaunchControl&&
+        Resolved.FpsCap==60&&FMath::IsNearlyEqual(Resolved.MasterVolume,.5)&&
+        FMath::IsNearlyEqual(Resolved.SteeringSensitivity,1.2));
+
+    const FCliOverrides CliMode=ParseCommandLine(TEXT(
+        "-TourPhysicsMode=active -TourBrakeMode=WET -TourBrakeAssist=0 -TourNoBrakeAssist -TourGripScale=0.2 -TourCap=999"));
+    TestTrue(TEXT("Physics mode active override and clamps"),
+        CliMode.PhysicsMode.IsSet()&&CliMode.PhysicsMode.GetValue()==EPhysicsMode::Overhaul&&
+        CliMode.BrakeMode.GetValue()==TEXT("wet")&&CliMode.BrakeAssist.IsSet()&&!CliMode.BrakeAssist.GetValue()&&
+        FMath::IsNearlyEqual(CliMode.GripScale.GetValue(),.60)&&CliMode.AiSpeedCap.GetValue()==173);
+    // Contradictory compat flag wins for rollback safety.
+    const FCliOverrides CliCompat=ParseCommandLine(TEXT("-TourPhysicsMode=active -TourPhysicsCompat"));
+    TestTrue(TEXT("TourPhysicsCompat wins over mode"),CliCompat.PhysicsMode.GetValue()==EPhysicsMode::Compat);
+
+    // Automated test/benchmark sessions ignore saved settings but keep explicit overrides.
+    const FCliOverrides SavedCalc=ParseCommandLine(TEXT("-TourSmoke -UseFixedTimeStep -FPS=120 -TourPhysicsCompat"));
+    TestTrue(TEXT("Test mode ignores saved file"),SavedCalc.bIgnoreUserSettings);
+    FTourSettings TestResolved=Resolve(D,Saved,SavedCalc);
+    TestTrue(TEXT("Test mode uses defaults plus explicit compat"),
+        TestResolved.PhysicsMode==EPhysicsMode::Compat&&TestResolved.BrakeMode==TEXT("race")&&
+        FMath::IsNearlyEqual(TestResolved.TcLevel,.25)&&TestResolved.FpsCap==120&&
+        FMath::IsNearlyEqual(TestResolved.MasterVolume,1.));
+    TestFalse(TEXT("TourUseUserSettings forces load"),ParseCommandLine(TEXT("-TourSmoke -TourUseUserSettings")).bIgnoreUserSettings);
+    TestFalse(TEXT("TourSettingsFile forces load"),ParseCommandLine(TEXT("-TourSmoke -TourSettingsFile=Saved/Settings/X.ini")).bIgnoreUserSettings);
+    TestTrue(TEXT("Benchmark flag ignores saved"),ParseCommandLine(TEXT("-TourAI -TourAILaps=2 -benchmark")).bIgnoreUserSettings);
+    TestTrue(TEXT("Automation ExecCmds ignores saved"),ParseCommandLine(TEXT("-ExecCmds=\"Automation RunTests UnrealTour.;Quit\"")).bIgnoreUserSettings);
+    TestTrue(TEXT("TourResetSettings parsed"),ParseCommandLine(TEXT("-TourResetSettings")).bResetSettings);
+    TestFalse(TEXT("ResetSettings defaults off"),FCliOverrides().bResetSettings);
+    TestTrue(TEXT("TourIgnoreUserSettings parsed"),ParseCommandLine(TEXT("-TourIgnoreUserSettings")).bIgnoreUserSettings);
+    TestTrue(TEXT("Ignore wins when combined with UseUserSettings"),
+        ParseCommandLine(TEXT("-TourIgnoreUserSettings -TourUseUserSettings")).bIgnoreUserSettings);
+
+    // ExecCmds overrides saved rendering/audio groups.
+    const FCliOverrides CliExec=ParseCommandLine(TEXT(
+        "-ExecCmds=\"Scalability 1,t.MaxFPS 144,r.VSync 1,tour.Audio.Master 0.25\""));
+    TestTrue(TEXT("ExecCmds groups parsed"),
+        CliExec.bQualityCliOverride&&CliExec.bFpsCliOverride&&CliExec.bVsyncCliOverride&&CliExec.bAudioCliOverride);
+    FTourSettings ExecResolved=Resolve(D,Saved,CliExec);
+    TestTrue(TEXT("ExecCmds overrides saved display/audio"),
+        ExecResolved.Quality==EQualityPreset::EngineDefault&&ExecResolved.bReflections&&ExecResolved.bClouds&&
+        ExecResolved.FpsCap==120&&!ExecResolved.bVSync&&FMath::IsNearlyEqual(ExecResolved.MasterVolume,1.)&&
+        FMath::IsNearlyEqual(ExecResolved.TcLevel,.55));
+
+    // Config paths and runtime command generation.
+    TestTrue(TEXT("Default config path ends UserSettings.ini"),
+        DefaultConfigPath().EndsWith(TEXT("Saved/UserSettings.ini")));
+    const FString CustomPath=ResolveConfigPath(TEXT("-TourSettingsFile=Saved/Settings/Probe.ini"));
+    TestTrue(TEXT("TourSettingsFile resolves under project"),CustomPath.EndsWith(TEXT("Saved/Settings/Probe.ini")));
+    TestTrue(TEXT("Friendly path trims project dir"),FriendlyPath(CustomPath)==TEXT("Saved/Settings/Probe.ini"));
+    const TArray<FString> Audio=BuildAudioCommands(D);
+    TestTrue(TEXT("Audio commands"),
+        Audio.Num()==4&&Audio[0]==TEXT("tour.Audio.Master 1.000")&&Audio[1]==TEXT("tour.Audio.Engine 1.000")&&
+        Audio[2]==TEXT("tour.Audio.Tires 1.000")&&Audio[3]==TEXT("tour.Audio.Wind 1.000"));
+    TArray<FString> DefaultDisplay=BuildDisplayCommands(D,3,1920,1080,true);
+    TestTrue(TEXT("Default display commands"),
+        DefaultDisplay.Contains(TEXT("r.Lumen.Reflections.Allow 1"))&&DefaultDisplay.Contains(TEXT("r.VSync 0"))&&
+        DefaultDisplay.Contains(TEXT("t.MaxFPS 120"))&&!DefaultDisplay.Contains(TEXT("Scalability 3")));
+    for (const FString& Cmd : DefaultDisplay) TestFalse(TEXT("Default emits no r.SetRes"),Cmd.StartsWith(TEXT("r.SetRes ")));
+    FTourSettings Visual=D;
+    Visual.Quality=EQualityPreset::Epic;
+    Visual.WindowMode=ETourWindowMode::Windowed;
+    Visual.Resolution=TEXT("1600x900");
+    Visual.FpsCap=60; Visual.bVSync=true; Visual.bReflections=false;
+    const TArray<FString> VisualCmd=BuildDisplayCommands(Visual,3,1920,1080,true);
+    TestTrue(TEXT("Explicit visual commands"),
+        VisualCmd.Contains(TEXT("Scalability 3"))&&VisualCmd.Contains(TEXT("r.Lumen.Reflections.Allow 0"))&&
+        VisualCmd.Contains(TEXT("r.VSync 1"))&&VisualCmd.Contains(TEXT("t.MaxFPS 60"))&&
+        VisualCmd.Contains(TEXT("r.SetRes 1600x900w")));
+    FTourSettings Full=D;
+    Full.WindowMode=ETourWindowMode::Fullscreen;
+    const TArray<FString> FullCmd=BuildDisplayCommands(Full,3,1920,1080,true);
+    TestTrue(TEXT("Fullscreen default resolution uses current size"),FullCmd.Contains(TEXT("r.SetRes 1920x1080f")));
+    const FString Summary=SettingsSummary(Custom,CustomPath,true,false,Cli);
+    TestTrue(TEXT("Summary contains key fields"),
+        Summary.Contains(TEXT("physics=compat"))&&Summary.Contains(TEXT("brake_mode=wet"))&&
+        Summary.Contains(TEXT("loaded=1"))&&Summary.Contains(TEXT("overrides=")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsApplyTest,"UnrealTour.Settings.Apply",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FTourSettingsApplyTest::RunTest(const FString&)
+{
+    using namespace TourSettings;
+    FTourSettings Defaults;
+    ResetToDefaults(Defaults);
+    TourUltra::FVehicleState Baseline;
+    TourUltra::FVehicleState Applied;
+    ApplyPhysics(Defaults,Applied);
+    TestTrue(TEXT("Defaults match Reset: physics flags"),
+        !Applied.bPhysicsCompat&&Applied.bBrakePackage&&Applied.bAssists&&Applied.bBrakeV2&&
+        Applied.bAeroGT==Baseline.bAeroGT&&Applied.bSurfaceActive==Baseline.bSurfaceActive);
+    TestTrue(TEXT("Defaults match Reset: compound/tire params"),
+        FMath::IsNearlyEqual(Applied.Params.SurfaceMu[0],Baseline.Params.SurfaceMu[0])&&
+        FMath::IsNearlyEqual(Applied.Params.SurfaceMu[1],Baseline.Params.SurfaceMu[1])&&
+        FMath::IsNearlyEqual(Applied.Params.RelaxLatM,Baseline.Params.RelaxLatM)&&
+        FMath::IsNearlyEqual(Applied.Params.RelaxLongM,Baseline.Params.RelaxLongM));
+    TestTrue(TEXT("Defaults match Reset: brake controller/abs/ebd"),
+        FMath::IsNearlyEqual(Applied.BrakeControllerConfig.Abs.TargetSlip,Baseline.BrakeControllerConfig.Abs.TargetSlip)&&
+        Applied.BrakeControllerConfig.Abs.bEnabled==Baseline.BrakeControllerConfig.Abs.bEnabled&&
+        Applied.BrakeControllerConfig.Ebd.bEnabled==Baseline.BrakeControllerConfig.Ebd.bEnabled&&
+        Applied.BrakeControllerConfig.Ebd.BaseFrontShare==Baseline.BrakeControllerConfig.Ebd.BaseFrontShare);
+    TestTrue(TEXT("Defaults match Reset: aero/launch/assists"),
+        FMath::IsNearlyEqual(Applied.AeroBrakeSpec.BrakeDeltaClA,Baseline.AeroBrakeSpec.BrakeDeltaClA)&&
+        Applied.LaunchEnvelope.bEnabled==Baseline.LaunchEnvelope.bEnabled&&
+        Applied.AssistConfig.TcLevel==Baseline.AssistConfig.TcLevel&&
+        Applied.AssistConfig.EscLevel==Baseline.AssistConfig.EscLevel&&
+        Applied.AssistConfig.VectorLevel==Baseline.AssistConfig.VectorLevel&&
+        Applied.AssistConfig.LaunchLevel==Baseline.AssistConfig.LaunchLevel);
+
+    // Compat rollback ignores active-only settings and matches ResetCompat.
+    FTourSettings Compat=Defaults;
+    Compat.PhysicsMode=EPhysicsMode::Compat;
+    Compat.BrakeMode=TEXT("wet");
+    Compat.TcLevel=.9; Compat.EscLevel=.9; Compat.bAbs=false;
+    TourUltra::FVehicleState CompatState;
+    ApplyPhysics(Compat,CompatState);
+    TourUltra::FVehicleState CompatRef;
+    CompatRef.ResetCompat();
+    TestTrue(TEXT("Compat rollback"),
+        CompatState.bPhysicsCompat&&!CompatState.bBrakePackage&&!CompatState.bAssists&&
+        FMath::IsNearlyEqual(CompatState.Params.SurfaceMu[0],CompatRef.Params.SurfaceMu[0])&&
+        !CompatState.BrakeControllerConfig.Abs.bEnabled&&
+        CompatState.AssistConfig.TcLevel==CompatRef.AssistConfig.TcLevel);
+
+    // Brake mode road changes hardware/compound/aero/launch; ABS/EBD toggles apply.
+    FTourSettings Road=Defaults;
+    Road.BrakeMode=TEXT("road");
+    Road.bAbs=false; Road.bEbd=false;
+    TourUltra::FVehicleState RoadState;
+    ApplyPhysics(Road,RoadState);
+    const TourBrakeModes::FSetupProfile RoadProfile=TourBrakeModes::FSetupProfile::ForMode(TourBrakeModes::EBrakeMode::Road,1.);
+    TestTrue(TEXT("Road mode compound/controller/aero/launch"),
+        RoadState.bBrakePackage&&
+        FMath::IsNearlyEqual(RoadState.Params.SurfaceMu[0],RoadProfile.Compound.DryMu,1e-6)&&
+        FMath::IsNearlyEqual(RoadState.BrakeControllerConfig.Abs.TargetSlip,RoadProfile.Controller.Abs.TargetSlip,1e-9)&&
+        FMath::IsNearlyEqual(RoadState.AeroBrakeSpec.BrakeDeltaClA,RoadProfile.Aero.BrakeDeltaClA,1e-9)&&
+        RoadState.LaunchEnvelope.bEnabled==RoadProfile.Launch.bEnabled);
+    TestTrue(TEXT("ABS/EBD toggles applied"),
+        !RoadState.BrakeControllerConfig.Abs.bEnabled&&!RoadState.BrakeControllerConfig.Ebd.bEnabled);
+
+    // Assists and grip values map into FVehicleState.
+    FTourSettings Assists=Defaults;
+    Assists.TcLevel=.80; Assists.EscLevel=.15; Assists.VectorLevel=.65; Assists.bLaunchControl=false;
+    TourUltra::FVehicleState AssistState;
+    ApplyPhysics(Assists,AssistState);
+    TestTrue(TEXT("Assist levels applied"),
+        FMath::IsNearlyEqual(AssistState.AssistConfig.TcLevel,.80)&&
+        FMath::IsNearlyEqual(AssistState.AssistConfig.EscLevel,.15)&&
+        FMath::IsNearlyEqual(AssistState.AssistConfig.VectorLevel,.65)&&
+        FMath::IsNearlyZero(AssistState.AssistConfig.LaunchLevel));
+    for (const TCHAR* Mode : {TEXT("race"),TEXT("road"),TEXT("sport"),TEXT("wet"),TEXT("endurance"),TEXT("custom")})
+    {
+        FTourSettings M=Defaults;
+        M.BrakeMode=Mode;
+        TourUltra::FVehicleState S;
+        ApplyPhysics(M,S);
+        TestTrue(*FString::Printf(TEXT("Mode %s applies finite active state"),Mode),
+            S.bBrakePackage&&FMath::IsFinite(S.Params.SurfaceMu[0])&&S.Params.SurfaceMu[0]>.9);
+    }
+    return true;
+}
+#endif

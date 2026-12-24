@@ -9,6 +9,7 @@
 #include "Vehicle/Physics/UltraDrive.h"
 #include "TourRacingDriver.h"
 #include "TourManual.h"
+#include "TourSettings.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -40,6 +41,13 @@ public:
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
+    void LoadResolvedSettings();
+    void OpenSettings();
+    void CloseSettings();
+    void SaveAndApplySettings();
+    void HandleSettingsInput(APlayerController* PC);
+    void ApplyPhysicsSettings(bool bLog=false);
+    void ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous);
     bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
     TourDrive::FRoute Route;
@@ -51,6 +59,12 @@ public:
     bool bAutoDrive=false;
     bool bRecovering=false;
     bool bWrongWay=false;
+    // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
+    TourSettings::FTourSettings Settings;
+    TourSettings::FTourSettingsMenu SettingsMenu;
+    FString SettingsPath;
+    FString SettingsStatus;
+    float SettingsStatusUntil=0.f;
     double Speed=0;
     bool bInspect=false;
     bool bUltra=false, bStraight=false;
@@ -113,6 +127,13 @@ private:
     void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset,
         const TourUltra::FContact (&Patches)[4]);
     bool bInputReady=false;
+    TourSettings::FCliOverrides SettingsCli;
+    bool bSettingsLoadedFile=false;
+    bool bPendingWindowApply=false;
+    int32 DefaultScalabilityLevel=3;
+    bool bSettingsRuntimeApplied=false;
+    void ApplyWindowResCommand();
+    void ExecuteSettingsCommands(const TArray<FString>& Commands);
     double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
 };

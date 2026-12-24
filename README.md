@@ -23,6 +23,10 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 
 For a level 10 km test strip use `.\Play.cmd -TourStraight`. For the earlier driving model use `-TourLegacy`. The bounded benchmark still selects its original driver unless you pass `-TourAI` directly. See the [combined steering and wheel tests](Docs/ContactAndCornering.md) for the current results and limits during frame stalls.
 
+## Settings (F1 / gamepad Start)
+
+Press **F1** (keyboard) or **Start/Options** (gamepad) in any interactive `Play.cmd` or `DriveAI.cmd` session to open the in-game Settings screen. It covers physics/brake package, assists, brakes/ABS/EBD, steering input feel, camera/FOV/HUD, window/resolution/VSync/FPS/scalability/reflections/clouds, audio mix and a controls/bindings summary. Changes are staged in the menu; **Save & Apply** applies them live and writes `Saved/UserSettings.ini`, **Reset Defaults** stages factory defaults, and **Esc / F1 / B** closes without saving. The file loads automatically on the next `Play.cmd`/`DriveAI.cmd` launch; explicit command-line flags override saved values for that launch. See [Docs/Settings.md](Docs/Settings.md) for the full option/config-key table, precedence, reset instructions and screenshots.
+
 ## Driving sound
 
 `Play.cmd` and `DriveAI.cmd` start with a synthesized petrol-style racing six built like a GT race-car machine: two detuned three-into-one exhaust banks with load/RPM-dependent saturation and formants, induction honk, valve and gear-mesh mechanicals, turbo spool/blow-off, shift cut/clunk/rev-match blip, overrun crackle and an ignition-cut limiter. Tyres add stereo roar, squeal, kerb rattle and brake texture; wind uses four filtered stereo bands; short early reflections widen the engine while keeping mono compatibility. **V** changes the camera and the sound perspective. **R** resets the car, battery and sound in manual driving. The D1–D7 indicator and rev strip follow the synthesized shifts. MOTOR shows the faster rear motor's RPM, SOC shows battery charge and signed kW shows battery draw or recovery.
@@ -59,6 +63,7 @@ At 3840×2160, 125% shades 4800×2700 pixels per frame, about 56% more than nati
 | Look back | Hold right-stick click (R3) | Hold C |
 | Glance left or right | | Hold Q or E |
 | Toggle inspection | B | I |
+| Open / close Settings | Start / Options | F1 |
 | Orbit in inspection | Right stick | Arrow keys |
 | Zoom in inspection | | Page Up / Page Down |
 | Show model credits with the HUD visible, including during AutoDrive | | Hold K |

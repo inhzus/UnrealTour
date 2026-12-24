@@ -10,7 +10,7 @@ if errorlevel 1 exit /b 1
 if not exist "%~dp0Binaries\Win64\UnrealEditor-UnrealTour.dll" exit /b 1
 "%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%~dp0Saved\Logs\Automated.log"
 if errorlevel 1 exit /b 1
-for %%T in (Audio.Bench Audio.Drive Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.ActiveDefaults Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Track.Circuit Vehicle.Geometry) do (
+for %%T in (Audio.Bench Audio.Drive Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.ActiveDefaults Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Settings.Model Settings.Apply Track.Circuit Vehicle.Geometry) do (
   findstr /i /c:"Test Completed. Result={Success}" "%~dp0Saved\Logs\Automated.log" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
   if errorlevel 1 exit /b 1
 )

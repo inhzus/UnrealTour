@@ -20,9 +20,12 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/AutomationTest.h"
+#include "UnrealClient.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourGroundCheck.h"
 #include "TourC4Replay.h"
@@ -121,6 +124,206 @@ ATourDriver::ATourDriver()
     FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
 }
 
+void ATourDriver::ExecuteSettingsCommands(const TArray<FString>& Commands)
+{
+    if (!GEngine || !GetWorld()) return;
+    for (const FString& Command : Commands)
+    {
+        GEngine->Exec(GetWorld(), *Command);
+    }
+}
+
+void ATourDriver::LoadResolvedSettings()
+{
+    const TCHAR* Args = FCommandLine::Get();
+    SettingsPath = TourSettings::ResolveConfigPath(Args);
+    SettingsCli = TourSettings::ParseCommandLine(Args);
+    TourSettings::FTourSettings Defaults;
+    TourSettings::ResetToDefaults(Defaults);
+    if (SettingsCli.bResetSettings)
+    {
+        TourSettings::SaveToFile(Defaults, SettingsPath);
+        UE_LOG(LogTemp, Display, TEXT("TOUR settings reset to defaults file=%s"),
+            *TourSettings::FriendlyPath(SettingsPath));
+    }
+    TourSettings::FTourSettings Saved = Defaults;
+    bSettingsLoadedFile = false;
+    if (!SettingsCli.bIgnoreUserSettings)
+        bSettingsLoadedFile = TourSettings::LoadFromFile(Saved, SettingsPath);
+    Settings = TourSettings::Resolve(Defaults, Saved, SettingsCli);
+    SettingsMenu.Close();
+    if (const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ViewDistanceQuality")))
+        DefaultScalabilityLevel = FMath::Clamp(Quality->GetInt(), 0, 4);
+    UE_LOG(LogTemp, Display, TEXT("TOUR settings %s"),
+        *TourSettings::SettingsSummary(Settings, SettingsPath, bSettingsLoadedFile, SettingsCli.bIgnoreUserSettings, SettingsCli));
+}
+
+void ATourDriver::ApplyPhysicsSettings(bool bLog)
+{
+    TourSettings::ApplyPhysics(Settings, TireState);
+    bPhysicsCompat = Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat;
+    bBrakeAssistAid = Settings.bBrakeAssist;
+    GripScale = Settings.GripScale;
+    if (bLog)
+    {
+        UE_LOG(LogTemp, Display, TEXT("TOUR physics mode=%s"), bPhysicsCompat ? TEXT("compat") : TEXT("active"));
+        if (!bPhysicsCompat)
+            UE_LOG(LogTemp, Display, TEXT("TOUR brake mode=%s"), *Settings.BrakeMode);
+    }
+}
+
+void ATourDriver::ApplyWindowResCommand()
+{
+    if (Settings.WindowMode == TourSettings::ETourWindowMode::Default && Settings.Resolution == TEXT("default")) return;
+    int32 Width = 1920, Height = 1080;
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+        PC->GetViewportSize(Width, Height);
+    const TArray<FString> Commands = TourSettings::BuildDisplayCommands(Settings, DefaultScalabilityLevel, Width, Height, true);
+    for (const FString& Command : Commands)
+    {
+        if (!Command.StartsWith(TEXT("r.SetRes "))) continue;
+        ExecuteSettingsCommands(TArray<FString>{Command});
+        UE_LOG(LogTemp, Display, TEXT("TOUR settings window %s"), *Command);
+    }
+}
+
+void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous)
+{
+    using namespace TourSettings;
+    const bool bPhysicsChanged = bStartup || !Previous || !Previous->PhysicsEquals(Settings);
+    if (bPhysicsChanged) ApplyPhysicsSettings(!bSettingsRuntimeApplied);
+
+    if (bStartup || !Previous || Previous->CameraView != Settings.CameraView)
+        Chase.View = static_cast<FTourChaseCamera::EView>(static_cast<uint8>(Settings.CameraView));
+    if (bStartup || !Previous || Previous->bCornerAdvice != Settings.bCornerAdvice)
+        bShowCue = Settings.bCornerAdvice;
+    if ((bStartup || !Previous || Previous->AiSpeedCapKph != Settings.AiSpeedCapKph) &&
+        bAutoDrive && AutoLapGoal == 0 && Racer)
+    {
+        SpeedCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
+        Racer->Plan(Route, Racer->Car, SpeedCap);
+        UE_LOG(LogTemp, Display, TEXT("TOUR settings AI cap=%d"), SpeedCap);
+    }
+
+    const bool bAudioChanged = bStartup || !Previous ||
+        !FMath::IsNearlyEqual(Previous->MasterVolume, Settings.MasterVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(Previous->EngineVolume, Settings.EngineVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(Previous->TireVolume, Settings.TireVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(Previous->WindVolume, Settings.WindVolume, 1.e-6);
+    if (bAudioChanged && !(bStartup && SettingsCli.bAudioCliOverride))
+        ExecuteSettingsCommands(BuildAudioCommands(Settings));
+
+    const bool bDisplayChanged = bStartup || !Previous ||
+        Previous->WindowMode != Settings.WindowMode || Previous->Resolution != Settings.Resolution ||
+        Previous->bVSync != Settings.bVSync || Previous->FpsCap != Settings.FpsCap ||
+        Previous->Quality != Settings.Quality || Previous->bReflections != Settings.bReflections ||
+        Previous->bClouds != Settings.bClouds;
+    if (bDisplayChanged)
+    {
+        if (!bStartup && Previous && Previous->Quality != Settings.Quality &&
+            Settings.Quality == EQualityPreset::EngineDefault)
+        {
+            ExecuteSettingsCommands(TArray<FString>{FString::Printf(TEXT("Scalability %d"), DefaultScalabilityLevel)});
+        }
+        TArray<FString> Display = BuildDisplayCommands(Settings, DefaultScalabilityLevel, 0, 0, false);
+        if (bStartup)
+        {
+            TArray<FString> Filtered;
+            for (const FString& Command : Display)
+            {
+                if (SettingsCli.bQualityCliOverride &&
+                    (Command.StartsWith(TEXT("Scalability ")) || Command.StartsWith(TEXT("r.Lumen.Reflections.Allow ")))) continue;
+                if (SettingsCli.bFpsCliOverride && Command.StartsWith(TEXT("t.MaxFPS "))) continue;
+                if (SettingsCli.bVsyncCliOverride && Command.StartsWith(TEXT("r.VSync "))) continue;
+                Filtered.Add(Command);
+            }
+            ExecuteSettingsCommands(Filtered);
+        }
+        else
+        {
+            ExecuteSettingsCommands(Display);
+            ApplyWindowResCommand();
+        }
+        if (!(bStartup && SettingsCli.bQualityCliOverride))
+            FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
+    }
+    if (bStartup)
+    {
+        bPendingWindowApply = !SettingsCli.bDisplayCliOverride &&
+            (Settings.WindowMode != ETourWindowMode::Default || Settings.Resolution != TEXT("default"));
+    }
+    bSettingsRuntimeApplied = true;
+}
+
+void ATourDriver::OpenSettings()
+{
+    if (SettingsMenu.bOpen) return;
+    SettingsMenu.Open(Settings);
+    SettingsStatus.Reset();
+    SettingsStatusUntil = 0.f;
+    UE_LOG(LogTemp, Display, TEXT("TOUR settings menu open"));
+}
+
+void ATourDriver::CloseSettings()
+{
+    if (!SettingsMenu.bOpen) return;
+    SettingsMenu.Close();
+    UE_LOG(LogTemp, Display, TEXT("TOUR settings menu close"));
+}
+
+void ATourDriver::SaveAndApplySettings()
+{
+    const TourSettings::FTourSettings Previous = Settings;
+    Settings = SettingsMenu.Draft;
+    TourSettings::Validate(Settings);
+    SettingsMenu.Draft = Settings;
+    FString Error;
+    const bool bSaved = TourSettings::SaveToFile(Settings, SettingsPath, &Error);
+    ApplyRuntimeSettings(false, &Previous);
+    SettingsMenu.bDirty = !bSaved;
+    SettingsStatus = bSaved ? FString::Printf(TEXT("Saved to %s"), *TourSettings::FriendlyPath(SettingsPath))
+        : FString::Printf(TEXT("Save failed: %s"), *Error);
+    SettingsStatusUntil = float(Time) + 4.f;
+    UE_LOG(LogTemp, Display, TEXT("TOUR settings apply saved=%d path=%s physics=%s brake_mode=%s"),
+        bSaved ? 1 : 0, *TourSettings::FriendlyPath(SettingsPath),
+        Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat ? TEXT("compat") : TEXT("active"), *Settings.BrakeMode);
+}
+
+void ATourDriver::HandleSettingsInput(APlayerController* PC)
+{
+    if (!PC || !SettingsMenu.bOpen) return;
+    auto Pressed = [PC](FKey Key) { return PC->WasInputKeyJustPressed(Key); };
+    if (Pressed(EKeys::Escape) || Pressed(EKeys::Gamepad_FaceButton_Right))
+    {
+        CloseSettings();
+        return;
+    }
+    if (Pressed(EKeys::Q) || Pressed(EKeys::PageUp) || Pressed(EKeys::Gamepad_LeftShoulder))
+        SettingsMenu.MoveCategory(-1);
+    if (Pressed(EKeys::E) || Pressed(EKeys::PageDown) || Pressed(EKeys::Gamepad_RightShoulder))
+        SettingsMenu.MoveCategory(1);
+    if (Pressed(EKeys::Up) || Pressed(EKeys::W) || Pressed(EKeys::Gamepad_DPad_Up))
+        SettingsMenu.MoveSelection(-1);
+    if (Pressed(EKeys::Down) || Pressed(EKeys::S) || Pressed(EKeys::Gamepad_DPad_Down))
+        SettingsMenu.MoveSelection(1);
+    if (Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left))
+        SettingsMenu.AdjustSelected(-1);
+    if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right))
+        SettingsMenu.AdjustSelected(1);
+    if (Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
+    {
+        const TourSettings::EMenuAction Action = SettingsMenu.ActivateSelected();
+        if (Action == TourSettings::EMenuAction::ApplyAndSave)
+            SaveAndApplySettings();
+        else if (Action == TourSettings::EMenuAction::ResetDefaults)
+        {
+            SettingsStatus = TEXT("Defaults staged - select Save & Apply to persist");
+            SettingsStatusUntil = float(Time) + 4.f;
+        }
+        else if (Action == TourSettings::EMenuAction::Close)
+            CloseSettings();
+    }
+}
 void ATourDriver::BeginPlay()
 {
     Super::BeginPlay();
@@ -134,44 +337,14 @@ void ATourDriver::BeginPlay()
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
     bUltra=Body && (&Body->Layout()==&SU7Layout) && !FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
     Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TourUltra::FSpec::Mass : Mass);
-    if (bUltra)
-    {
-        Chassis->SetLinearDamping(0.f);
-        if (FParse::Value(FCommandLine::Get(),TEXT("TourGripScale="),GripScale))
-            GripScale=FMath::Clamp(GripScale,.6,1.);
-        UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
-    }
+    if (bUltra) Chassis->SetLinearDamping(0.f);
+    // Load Saved/UserSettings.ini (or -TourSettingsFile=), resolve explicit
+    // command-line overrides, then apply physics/camera/HUD/audio/display.
+    LoadResolvedSettings();
     bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
     bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
-    // Active overhaul physics is the gameplay default; -TourPhysicsCompat
-    // restores the calibrated pre-overhaul compatibility profile as rollback.
-    bPhysicsCompat=FParse::Param(FCommandLine::Get(),TEXT("TourPhysicsCompat"));
-    if (bPhysicsCompat) TireState.ResetCompat();
-    else TireState.Reset();
-    // Optional braking setup/mode override and manual corner-entry brake aid.
-    bBrakeAssistAid=FParse::Param(FCommandLine::Get(),TEXT("TourBrakeAssist"));
-    FString BrakeModeName;
-    if (!bPhysicsCompat&&FParse::Value(FCommandLine::Get(),TEXT("TourBrakeMode="),BrakeModeName))
-    {
-        const TourBrakeModes::EBrakeMode Mode=TourBrakeModes::FSetupProfile::ParseMode(BrakeModeName);
-        const TourBrakeModes::FSetupProfile Profile=TourBrakeModes::FSetupProfile::ForMode(Mode,GripScale);
-        TireState.Compound=Profile.Compound;
-        TourBrakeGrip::ApplyCompound(TireState.Compound,TireState.Params);
-        TireState.Params.RelaxLatM=TireState.Compound.RelaxLatM;
-        TireState.Params.RelaxLongM=TireState.Compound.RelaxLongM;
-        TireState.BrakeControllerConfig=Profile.Controller;
-        TireState.BrakeControllerConfig.Hardware=Profile.Hardware;
-        TireState.BrakeControllerConfig.Thermal=Profile.Thermal;
-        TourBrakeController::ResetState(TireState.BrakeControllerState,TireState.BrakeControllerConfig,
-            Profile.InitialTempC);
-        TireState.AeroBrakeSpec=Profile.Aero;
-        TourBrakeAero::ResetState(TireState.AeroBrakeState);
-        TireState.LaunchEnvelope=Profile.Launch;
-        TireState.RegenSpec=Profile.Regen;
-        TourBrakeDrivetrain::ResetState(TireState.RegenState,TireState.RegenSpec);
-        UE_LOG(LogTemp,Display,TEXT("TOUR brake mode=%s"),TourBrakeModes::FSetupProfile::ModeName(Mode));
-    }
-    UE_LOG(LogTemp,Display,TEXT("TOUR physics mode=%s"),bPhysicsCompat?TEXT("compat"):TEXT("active"));
+    ApplyRuntimeSettings(true,nullptr);
+    if (bUltra) UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
     {
@@ -213,18 +386,24 @@ void ATourDriver::BeginPlay()
         if (bAutoDrive)
         {
             const bool Capped=FParse::Value(FCommandLine::Get(),TEXT("TourCap="),SpeedCap);
+            const bool bTourAI=FParse::Param(FCommandLine::Get(),TEXT("TourAI"));
             // Preserve the bounded AutoDrive benchmark. -TourAI selects the
             // interactive driver, optionally recording it for N laps.
-            if (FParse::Param(FCommandLine::Get(),TEXT("TourAI")))
+            if (bTourAI)
             {
-                SpeedCap=Capped ? FMath::Max(100,SpeedCap) : 0;
+                SpeedCap=Capped ? FMath::Max(100,SpeedCap) :
+                    (Settings.AiSpeedCapKph>0 ? FMath::Clamp(Settings.AiSpeedCapKph,100,173) : 0);
                 TourDrive::FVehicleEnvelope Car;
                 if (bUltra) Car.UseUltra(GripScale);
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
                 Racer.Emplace().Plan(Route,Car,SpeedCap);
             }
-            else SpeedCap=FMath::Clamp(SpeedCap,100,173);
+            else
+            {
+                if (!Capped && Settings.AiSpeedCapKph>0) SpeedCap=Settings.AiSpeedCapKph;
+                SpeedCap=FMath::Clamp(SpeedCap,100,173);
+            }
             if (AutoLapGoal>0) StartRecording();
             UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d (0 = uncapped), driver=%s"),
                 AutoLapGoal,SpeedCap,Racer ? TEXT("racing") : TEXT("benchmark"));
@@ -317,8 +496,8 @@ void ATourDriver::ReturnToGrid()
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Battery={};
-    if (bPhysicsCompat) TireState.ResetCompat();
-    else TireState.Reset();
+    ApplyPhysicsSettings(false);
+    AutoBrakeAidPedal=0.;
     Powertrain={};
     if (ContactSim) ContactSim->Invalidate();
     for (float& S : Spin) S=0.f;
@@ -344,8 +523,9 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         FVector Mount=Chase.Offset;
         if (Body && Chase.View==FTourChaseCamera::EView::Hood)
             Mount.Z+=Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
+        Mount.Z+=float(Settings.HeightOffsetCm);
         Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Mount),Heading+Chase.Aim);
-        Camera->SetFieldOfView(Chase.Fov);
+        Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov+Settings.FovOffsetDeg),35.f,110.f));
     }
     Super::CalcCamera(DeltaTime,OutResult);
     if (!bPhoto && !bInspect) OutResult.AspectRatioAxisConstraint=AspectRatio_MaintainYFOV;
@@ -377,7 +557,24 @@ void ATourDriver::Tick(float Dt)
         }
         bInputReady=true;
     }
-    if (bAutoDrive && PC->WasInputKeyJustPressed(EKeys::Escape))
+    if (bPendingWindowApply)
+    {
+        ApplyWindowResCommand();
+        bPendingWindowApply=false;
+    }
+    // In-game Settings screen: F1 on keyboard, Start/Options on gamepad.
+    // Esc keeps its existing quit / AI-exit meaning when the menu is closed.
+    const bool ToggleSettings=PC->WasInputKeyJustPressed(EKeys::F1)||
+        PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right);
+    const bool bMenuWasOpen=SettingsMenu.bOpen;
+    if (ToggleSettings)
+    {
+        if (SettingsMenu.bOpen) CloseSettings();
+        else OpenSettings();
+    }
+    if (SettingsMenu.bOpen&&!ToggleSettings) HandleSettingsInput(PC);
+    const bool bMenuBlocking=SettingsMenu.bOpen||bMenuWasOpen||ToggleSettings;
+    if (bAutoDrive && !bMenuBlocking && PC->WasInputKeyJustPressed(EKeys::Escape))
     {
         ExitAutoDrive(TEXT("Esc"));
         return;
@@ -386,9 +583,9 @@ void ATourDriver::Tick(float Dt)
     const auto Axis=[PC,Live](FKey Key){ return Live?PC->GetInputAnalogKeyState(Key):0.f; };
     const auto Press=[PC,Live](FKey Key){ return Live && PC->WasInputKeyJustPressed(Key); };
     const auto Stick=[](float X){ return FMath::Sign(X)*FMath::Max(0.f,(FMath::Abs(X)-.11f)/.89f); };
-    if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < -300.))
+    if (!bMenuBlocking && (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < -300.)))
         ReturnToGrid();
-    if (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right))
+    if (!bMenuBlocking && (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right)))
     {
         bInspect=!bInspect;
         Azimuth=0;
@@ -396,10 +593,45 @@ void ATourDriver::Tick(float Dt)
         Distance=660;
         Camera->SetFieldOfView(80.f);
     }
-    if (!bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
-    if (Press(EKeys::B)) bShowCue=!bShowCue;
-    if (Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
+    if (!bMenuBlocking && !bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
+    if (!bMenuBlocking && Press(EKeys::B)) bShowCue=!bShowCue;
+    if (!bMenuBlocking && Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
+    if (SettingsStatusUntil>0.f && Time>SettingsStatusUntil)
+    {
+        SettingsStatus.Reset();
+        SettingsStatusUntil=0.f;
+    }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot")))
+    {
+        static int32 ShotStage=-1;
+        const int32 Stage=FMath::Clamp(int32((Time-0.8)/1.0),0,6);
+        if (Time>=0.8 && ShotStage!=Stage)
+        {
+            if (Stage<6)
+            {
+                if (!SettingsMenu.bOpen) OpenSettings();
+                SettingsMenu.Category=Stage;
+                SettingsMenu.Selection=0;
+                static const TCHAR* Names[]={TEXT("physics"),TEXT("driving"),TEXT("camera-display"),TEXT("audio"),
+                    TEXT("controls"),TEXT("system")};
+                const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings");
+                IFileManager::Get().MakeDirectory(*Dir,true);
+                const FString ShotPath=Dir/(FString(TEXT("settings-"))+Names[Stage]+TEXT(".png"));
+                FScreenshotRequest::RequestScreenshot(ShotPath,false,false);
+                UE_LOG(LogTemp,Display,TEXT("TOUR SETTINGS SHOT %s category=%d"),*ShotPath,Stage);
+            }
+            ShotStage=Stage;
+        }
+        if (Time>7.6)
+        {
+            SettingsMenu.Close();
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+    }
+#endif
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck && !GroundCheck->PositionCar(Dt)) return;
 #endif
@@ -551,10 +783,17 @@ void ATourDriver::Tick(float Dt)
         ;
     const float Wheel=ManualUltra && PC->PlayerInput ? PC->PlayerInput->GetRawKeyValue(EKeys::Gamepad_LeftX)
         : Axis(EKeys::Gamepad_LeftX);
-    TourDrive::FManualInput Controls{Down(EKeys::D)-Down(EKeys::A),Wheel,
-        FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis)),
-        FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis))};
-    if (bBrakeAssistAid&&Live&&bUltra&&!bStraight)
+    TourSteering::FInputFilter SteeringFilter;
+    SteeringFilter.Deadzone=Settings.SteeringDeadzone;
+    SteeringFilter.CurveExponent=Settings.SteeringCurve;
+    SteeringFilter.LinearScale=Settings.SteeringSensitivity;
+    SteeringFilter.QuadraticMix=.48;
+    TourDrive::FManualInput Controls;
+    if (!bMenuBlocking)
+        Controls={Down(EKeys::D)-Down(EKeys::A),Wheel,
+            FMath::Max(Down(EKeys::W),Axis(EKeys::Gamepad_RightTriggerAxis)),
+            FMath::Max(Down(EKeys::S),Axis(EKeys::Gamepad_LeftTriggerAxis))};
+    if (bBrakeAssistAid&&!bMenuBlocking&&Live&&bUltra&&!bStraight)
     {
         // Optional corner-entry aid: automatically applies brake when the
         // planner cue asks for braking and releases once below target speed.
@@ -575,7 +814,7 @@ void ATourDriver::Tick(float Dt)
 #endif
     float Pedal=bTest ? (Time<2.5f ? .60f : 0.f) : Controls.Throttle;
     float Brake=bTest ? (Time>2.5f ? 1.f : 0.f) : Controls.Brake;
-    float Input=bTest ? .055f : Controls.Demand();
+    float Input=bTest ? .055f : Controls.Demand(SteeringFilter);
     ManualLimit=Limit;
     if (bStraightTest)
     {
@@ -602,6 +841,13 @@ void ATourDriver::Tick(float Dt)
         if (Brake>0 && BrakeStation<0) BrakeStation=Position.X;
         PeakSpeed=FMath::Max(PeakSpeed,Speed);
         PeakYaw=FMath::Max(PeakYaw,FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
+    }
+    if (bMenuBlocking && Live)
+    {
+        // Hold the manual car stationary while settings are being edited.
+        Pedal=0.f;
+        Brake=1.f;
+        Input=0.f;
     }
     const auto& Layout=Body->Layout();
     // Aim from the rear axle at a point ahead on the road. Both drivers
@@ -650,7 +896,7 @@ void ATourDriver::Tick(float Dt)
     if (GroundCheck) GroundCheck->Drive(Input,Pedal,Brake);
 #endif
     Steer=ManualUltra
-        ? TourDrive::ManualSteer(Steer,Input*Limit,Dt,Controls.Keys!=0.f)
+        ? TourDrive::ManualSteer(Steer,Input*Limit,Dt,Controls.Keys!=0.f,SteeringFilter)
         : FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
     ThrottleInput=Pedal;
     BrakeInput=Brake;

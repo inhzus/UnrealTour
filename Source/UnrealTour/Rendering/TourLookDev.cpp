@@ -359,3 +359,18 @@ UDecalComponent* FTourLookDev::AttachCarGroundingShadow(AActor* CarActor)
 
 	return Decal;
 }
+
+void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
+{
+	if (!World)
+	{
+		return;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (UVolumetricCloudComponent* Clouds = It->FindComponentByClass<UVolumetricCloudComponent>())
+		{
+			Clouds->SetVisibility(bVisible, true);
+		}
+	}
+}

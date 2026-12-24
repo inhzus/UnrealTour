@@ -195,6 +195,9 @@ namespace TourUltra
         double ShiftTimer=0.;
         double EngineTorqueNm=0.;
         int32 ShiftEvents=0;
+        // Step 2: active footprint/swept contact geometry (compat rollback uses
+        // the original single midpoint ray).
+        bool bContactFootprint=false;
         void Reset()
         {
             Params=TourTire::FParams();
@@ -238,6 +241,7 @@ namespace TourUltra
             bSurfaceActive=true;
             bSteeringActive=true;
             bPhysicsCompat=false;
+            bContactFootprint=true;
             AeroRideHeightFrontM=AeroRideHeightRearM=.10;
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;
@@ -344,6 +348,7 @@ namespace TourUltra
             bSurfaceActive=false;
             bSteeringActive=false;
             bPhysicsCompat=true;
+            bContactFootprint=false;
             AeroRideHeightFrontM=AeroRideHeightRearM=.10;
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;

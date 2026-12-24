@@ -19,6 +19,9 @@ struct FVehicleEnvelope
     double AvailableDCWatts=0.;
     void UseUltra(double GripScale);
     void UseGT3(double GripScale);
+    // Explicit package selection so AutoDrive plans against the same grip,
+    // brake capacity and active aero that the active/compat/mode setup uses.
+    void UseUltra(double GripScale, bool bPhysicsCompat, const TCHAR* BrakeModeName);
     double Resistance(double Speed) const;
     double Drive(double Speed) const;
     double Pedal(double RequiredForce,double Speed) const;

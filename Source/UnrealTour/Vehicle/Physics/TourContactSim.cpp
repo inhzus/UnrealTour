@@ -6,16 +6,14 @@
 #include "Components/BoxComponent.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "Misc/CommandLine.h"
+#include "../../Camera/TourChaseCamera.h"
 
 // Immutable copy of driveable triangles. Build once on GT. No UObject calls,
 // allocators, guard rails or world locks in the physics callback.
 struct FTourTiles
 {
-    struct FTriangle { FVector A,AB,AC; double Inv; };
-    TArray<FTriangle> Faces;
-    TMap<FIntPoint,TArray<int32>> Cells;
+    TourContactGeometry::FTriangleField Field;
     TourDrive::FRoute Route;
-    static FIntPoint Key(FVector P) { return {FMath::FloorToInt32(P.X/500.),FMath::FloorToInt32(P.Y/500.)}; }
 
     FTourTiles(ATourTrack* Track,const TourDrive::FRoute& InRoute) : Route(InRoute)
     {
@@ -28,20 +26,12 @@ struct FTourTiles
             for (int32 K=0; K<Part->ProcIndexBuffer.Num(); K+=3)
             {
                 const FVector A=Vertex(K),B=Vertex(K+1),C=Vertex(K+2);
-                const double D=((B-A)^(C-A)).Z;
-                if (FMath::Abs(D)<1.e-8) continue;
-                const int32 Index=Faces.Add({A,B-A,C-A,1./D});
-                FBox Bounds(ForceInit);
-                Bounds+=A; Bounds+=B; Bounds+=C;
-                const auto Lo=Key(Bounds.Min),Hi=Key(Bounds.Max);
-                for (int32 X=Lo.X; X<=Hi.X; ++X)
-                    for (int32 Y=Lo.Y; Y<=Hi.Y; ++Y)
-                        Cells.FindOrAdd({X,Y}).Add(Index);
+                Field.AddTriangleCm(A,B,C);
             }
         }
-        int64 Bytes=Cells.GetAllocatedSize()+Faces.GetAllocatedSize();
-        for (const auto& Pair : Cells) Bytes+=Pair.Value.GetAllocatedSize();
-        UE_LOG(LogTemp,Display,TEXT("TOUR ground cache triangles=%d cells=%d bytes=%lld"),Faces.Num(),Cells.Num(),Bytes);
+        Field.BuildCells();
+        UE_LOG(LogTemp,Display,TEXT("TOUR ground cache triangles=%d cells=%d bytes=%lld"),
+            Field.Faces.Num(),Field.Cells.Num(),Field.AllocatedBytes());
     }
 
     double Sample(FVector P,int32 Edge,double& Beyond) const
@@ -49,19 +39,9 @@ struct FTourTiles
         P*=100.;
         const auto Patch=Route.Project(FVector2D(P),Edge);
         Beyond=Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge);
-        double Z=FMath::Abs(P.X-48000.)<=201600. && FMath::Abs(P.Y)<=160000. ? TourCircuit::FieldHeight : -1.e6;
-        if (const auto* Candidates=Cells.Find(Key(P)))
-            for (int32 Index : *Candidates)
-            {
-                const auto& F=Faces[Index];
-                const FVector D=P-F.A;
-                const double U=(D^F.AC).Z*F.Inv;
-                if (U< -1.e-8 || U>1.00000001) continue;
-                const double V=(F.AB^D).Z*F.Inv;
-                if (V>=-1.e-8 && U+V<=1.00000001)
-                    Z=FMath::Max(Z,F.A.Z+U*F.AB.Z+V*F.AC.Z);
-            }
-        return Z*.01;
+        const bool bField=FMath::Abs(P.X-48000.)<=201600. && FMath::Abs(P.Y)<=160000.;
+        bool bHit=false;
+        return Field.SamplePointM(P*.01,bField ? TourCircuit::FieldHeight*.01 : -10000.,bHit);
     }
 
     // Active-overhaul surface classification matching the game-thread path:
@@ -75,6 +55,56 @@ struct FTourTiles
         const double Amount=FTourChaseCamera::KerbAt(Patch.Along,Across,
             TourCircuit::FLayout::Width(Patch.Edge));
         return Amount>.25 ? 2 : 3;
+    }
+
+    // Fast local classification using a cached route projection at the wheel
+    // center (avoids one Route::Project per footprint sample).
+    int32 ClassifyLocal(const FVector& PointM,const TourDrive::FProjection& Patch,int32 Edge,double& OutBeyond) const
+    {
+        const double Cx=PointM.X*100.,Cy=PointM.Y*100.;
+        const double Dx=Cx-Patch.Point.X,Dy=Cy-Patch.Point.Y;
+        const double Along=Patch.Along+Dx*Patch.Tangent.X+Dy*Patch.Tangent.Y;
+        const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Dx,Dy));
+        const double Width=TourCircuit::FLayout::Width(Patch.Edge);
+        OutBeyond=FMath::Abs(Across)-Width;
+        if (OutBeyond<=1.e-6) return 0;
+        const double Amount=FTourChaseCamera::KerbAt(Along,Across,Width);
+        return Amount>.25 ? 2 : 3;
+    }
+
+    void QueryFootprint(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,
+        double HalfLengthM,double HalfWidthM,int32 Edge,TourContactGeometry::FFootprint& Out) const
+    {
+        Out=TourContactGeometry::FFootprint();
+        Out.Center=CenterM; Out.LongAxis=LongAxis; Out.LatAxis=LatAxis;
+        Out.HalfLengthM=HalfLengthM; Out.HalfWidthM=HalfWidthM;
+        const FVector Ccm(CenterM.X*100.,CenterM.Y*100.,0.);
+        const auto CenterPatch=Route.Project(FVector2D(Ccm),Edge);
+        Out.CenterBeyond=CenterPatch.Distance-TourCircuit::FLayout::Width(CenterPatch.Edge);
+        const bool bField=FMath::Abs(Ccm.X-48000.)<=201600. && FMath::Abs(Ccm.Y)<=160000.;
+        const double DefaultM=bField ? TourCircuit::FieldHeight*.01 : -10000.;
+        bool bHit=false;
+        Out.CenterHeightM=Field.SamplePointM(CenterM,DefaultM,bHit,true);
+        double CenterBeyondSample=0.;
+        Out.CenterSurfaceKind=ClassifyLocal(CenterM,CenterPatch,CenterPatch.Edge,CenterBeyondSample);
+        TourContactGeometry::FTriangleField::FRectResult RR;
+        Field.QueryRectangle(CenterM,LongAxis,LatAxis,HalfLengthM,HalfWidthM,DefaultM,bField,RR);
+        Out.bOverlapHit=RR.bSweptHit;
+        Out.bFieldCoverage=bField;
+        Out.TrianglesTested=RR.TrianglesTested;
+        double MinH=1.e9,MaxH=-1.e9;
+        for (int32 K=0; K<RR.Count && Out.Count<TourContactGeometry::MaxFootprintSamples; ++K)
+        {
+            TourContactGeometry::FFootprintSample S=RR.Samples[K];
+            double Beyond=0.;
+            S.SurfaceKind=ClassifyLocal(S.Ground,CenterPatch,CenterPatch.Edge,Beyond);
+            S.Beyond=Beyond;
+            Out.Samples[Out.Count++]=S;
+            MinH=FMath::Min(MinH,S.HeightM);
+            MaxH=FMath::Max(MaxH,S.HeightM);
+        }
+        Out.MinHeightM=Out.Count>0 ? MinH : RR.MinHeightM;
+        Out.MaxHeightM=Out.Count>0 ? MaxH : RR.MaxHeightM;
     }
 };
 
@@ -145,7 +175,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         Out.SubstepH=Plan.SubstepDt;
         Out.bClamped=Plan.bClamped;
         Out.Epoch=Cmd->Epoch;
-        SolveClassified(Read(*Body,Cmd->Gravity,Cmd->Vehicle.Profile.MassKg),Cmd->Controls,Battery,Dt,Plan.Substeps,
+        SolveClassifiedFootprint(Read(*Body,Cmd->Gravity,Cmd->Vehicle.Profile.MassKg),Cmd->Controls,Battery,Dt,Plan.Substeps,
             [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
             [&](int32 J,double,const FBody&,const FPoint* Points,const FResult& Step)
             {
@@ -161,7 +191,12 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
 #endif
                 }
             },Out.Result,&Vehicle,
-            [&](const FPoint& P){ return Cmd->Tiles->Classify(P.Ground,Cmd->Edge,P.Beyond); });
+            [&](const FPoint& P){ return Cmd->Tiles->Classify(P.Ground,Cmd->Edge,P.Beyond); },
+            [&](const FVector& Center,const FVector& LongAxis,const FVector& LatAxis,
+                double HalfLengthM,double HalfWidthM,TourContactGeometry::FFootprint& PatchOut)
+            {
+                Cmd->Tiles->QueryFootprint(Center,LongAxis,LatAxis,HalfLengthM,HalfWidthM,Cmd->Edge,PatchOut);
+            });
         Out.Battery=Battery;
         Out.Vehicle=Vehicle;
         Commit(*Body,Out.Result,Dt);
@@ -221,6 +256,7 @@ void FTourContactSim::Finish(double Dt)
     Kerb=Slip=0.;
     bool Lost[4]={};
     Ledger.Reset();
+    for (int32 I=0; I<4; ++I) PatchInfo[I].Reset();
     SubstepsFrame=0;
     CallbacksLast=0;
     CallbackDtMs=0.;
@@ -256,6 +292,7 @@ void FTourContactSim::Finish(double Dt)
         if (Frame->Seconds>0.)
         {
             Ledger.Add(Frame->Result.Ledger,Frame->Seconds);
+            for (int32 I=0; I<4; ++I) PatchInfo[I].Add(Frame->Result.Patch[I],Frame->Seconds);
             LedgerWeight+=Frame->Seconds;
         }
 #if WITH_DEV_AUTOMATION_TESTS
@@ -289,7 +326,11 @@ void FTourContactSim::Finish(double Dt)
             }
         }
     }
-    if (LedgerWeight>0.) Ledger.Scale(1./LedgerWeight);
+    if (LedgerWeight>0.)
+    {
+        Ledger.Scale(1./LedgerWeight);
+        for (int32 I=0; I<4; ++I) PatchInfo[I].Scale(1./LedgerWeight);
+    }
     if (!Count || FMath::Abs(Time-Dt)>1.e-5)
     {
         if (!Count && SkippedStale>0) return;
@@ -325,4 +366,5 @@ void FTourContactSim::Invalidate()
     InnerStepMs=0.;
     bSolverClamped=false;
     Ledger.Reset();
+    for (int32 I=0; I<4; ++I) PatchInfo[I].Reset();
 }

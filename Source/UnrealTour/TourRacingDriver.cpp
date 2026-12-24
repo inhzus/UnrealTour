@@ -1,6 +1,7 @@
 #include "TourRacingDriver.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeGrip.h"
+#include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
 #include "Vehicle/TourVehicleRegistry.h"
 #include "Track/CircuitLayout.h"
@@ -105,20 +106,56 @@ void FitLine(const FRoute& Road, double HalfWidth, FRoute& Line)
 
 void FVehicleEnvelope::UseUltra(double GripScale)
 {
+    UseUltra(GripScale,false,nullptr);
+}
+
+void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCHAR* BrakeModeName)
+{
     using namespace TourUltra;
     bUltra=true;
     bGT3=false;
     Mass=FSpec::Mass;
-    // Braking/cornering uses the GT3 race compound; forward drive stays on the
-    // calibrated road traction envelope so 0-400 m calibration is preserved.
-    const TourBrakeGrip::FCompoundSpec Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
-    Grip=Compound.DryMu*GripScale;
-    DriveGrip=FSpec::DryMu*GripScale;
+    if (bPhysicsCompat)
+    {
+        // Pre-overhaul rollback: road compound, legacy brake torque, no active
+        // aero or launch envelope (matches ResetCompat()).
+        Grip=FSpec::DryMu*GripScale;
+        DriveGrip=Grip;
+        DrivenGripFraction=1.;
+        AvailableDCWatts=FSpec::PeakW;
+        DriveForce=FullDriveN(0.,AvailableDCWatts);
+        Power=(FrontMotor.PeakW+2.*RearMotor.PeakW)*FSpec::GearEfficiency;
+        BrakeForce=2.*(4500.+2500.)/FSpec::Radius;
+        Rolling=FSpec::Crr*Mass*FSpec::Gravity;
+        Damping=0.;
+        Drag=TourUltra::Drag(1.)+FSpec::Crr*Downforce(1.);
+        RedlineMps=FMath::Min(FrontMotor.MaxRpm/FrontMotor.Rpm(1.),RearMotor.MaxRpm/RearMotor.Rpm(1.));
+        return;
+    }
+    const TourBrakeModes::EBrakeMode Mode =
+        (BrakeModeName&&*BrakeModeName) ? TourBrakeModes::FSetupProfile::ParseMode(FString(BrakeModeName))
+        : TourBrakeModes::EBrakeMode::Race;
+    const TourBrakeModes::FSetupProfile Profile=
+        TourBrakeModes::FSetupProfile::ForMode(Mode,GripScale);
+    // Braking/cornering uses the selected compound; forward drive stays on the
+    // calibrated road traction envelope when the launch envelope is enabled so
+    // 0-400 m calibration is preserved.
+    Grip=Profile.Compound.DryMu*GripScale;
+    DriveGrip=Profile.Launch.bEnabled ? Profile.Launch.RoadMu*GripScale : Grip;
     DrivenGripFraction=1.;
     AvailableDCWatts=FSpec::PeakW;
     DriveForce=FullDriveN(0.,AvailableDCWatts);
     Power=(FrontMotor.PeakW+2.*RearMotor.PeakW)*FSpec::GearEfficiency;
-    const TourBrakePlanner::FBrakeEnvelope Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    const bool bRoadMode=Mode==TourBrakeModes::EBrakeMode::Road||Mode==TourBrakeModes::EBrakeMode::Sport;
+    TourBrakePlanner::FBrakeEnvelope Env=bRoadMode?
+        TourBrakePlanner::FBrakeEnvelope::RoadLegacy():TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    Env.Mu=Profile.Compound.DryMu;
+    Env.LoadRefN=Profile.Compound.LoadRefN;
+    Env.LoadSlope=Profile.Compound.LoadSlope;
+    Env.LoadClampMin=Profile.Compound.LoadClampMin;
+    Env.LoadClampMax=Profile.Compound.LoadClampMax;
+    Env.BrakeDeltaClA=Profile.Aero.BrakeDeltaClA;
+    Env.BrakeDeltaCdA=Profile.Aero.BrakeDeltaCdA;
     const double PeakDecel=TourBrakePlanner::DecelAtSpeed(Env,80.,1.).DecelMps2;
     BrakeForce=Mass*FMath::Max(6.,PeakDecel);
     Rolling=FSpec::Crr*Mass*FSpec::Gravity;

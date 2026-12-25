@@ -81,7 +81,12 @@ FAeroMap FAeroMap::GT3Race()
     FAeroMap Map;
     Map.CdA = 0.95;
     Map.DownArea = 2.40;
-    Map.FrontBalance = 0.44;
+    // [Source/Rationale] Huracan GT3 EVO2 static CG is 42/58 (CgFromFrontAxleM = 1.537 m on
+    // 2.65 m wheelbase). Real mid-engine FIA GT3 aero setups run ~39% front downforce share
+    // (3% rearward of static weight) so Center of Pressure sits behind CG (CopFromFrontM =
+    // 1.617 m -> CpBehindCgM = +0.080 m), keeping gripF < 0.420 for weathervane yaw stability
+    // at 180-260 km/h while preserving crisp turn-in and trail-brake rotation.
+    Map.FrontBalance = 0.39;
     Map.WheelbaseM = 2.65;
     Map.CgFromFrontAxleM = 1.537;
     Map.TrackM = 1.60;

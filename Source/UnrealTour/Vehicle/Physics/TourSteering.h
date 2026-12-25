@@ -32,10 +32,21 @@ namespace TourSteering
         double CurveExponent=1.0;
         double LinearScale=1.0;
         double QuadraticMix=0.0; // 0 = pure power curve, .48 = linear+quadratic gamepad stick feel
-        double DigitalRatePerS=5.25;
-        double ReturnRatePerS=11.;
-        double ReverseRatePerS=13.;
-        double WheelRatePerS=11.;
+        // [Rationale] Digital key turn-in rate (s^-1): 100 ms tap reaches 40.8% lock
+        // for fine keyboard modulation (preserves UnrealTour.Drive.Manual 0.40..0.42).
+        double DigitalRatePerS=5.25;     // s^-1
+        // [Rationale] Steering return-to-center rate (s^-1, tau = 55.6 ms): matches
+        // GT3 caster/pneumatic-trail rack self-aligning snap-back (95%->5% in 164 ms,
+        // 95%->1% in 253 ms; down from 11.0 s^-1 / 268 ms & 414 ms lazy unwind tail).
+        double ReturnRatePerS=18.0;      // s^-1
+        // [Rationale] Active opposite-lock reversal rate across zero (s^-1, tau = 45.5 ms):
+        // full-lock zero-crossing in 31.5 ms (down from 13.0 s^-1 / 53.3 ms) for crisp
+        // chicane transitions and oversteer catches without dead-lag.
+        double ReverseRatePerS=22.0;     // s^-1
+        // [Rationale] Analog gamepad/wheel tracking rate (s^-1, tau = 62.5 ms):
+        // reaches 95% target in 187 ms (down from 11.0 s^-1 / 272 ms) while staying
+        // smooth and overshoot-free across 30/60/120 Hz.
+        double WheelRatePerS=16.0;       // s^-1
     };
     struct FSteerState
     {
@@ -64,6 +75,37 @@ namespace TourSteering
         double MinSlipFloorScale=.85;      // dimensionless multiplier on PeakSlipAngleDeg
     };
 
+    // Opt-in speed-sensitive manual steering authority taper (keyboard/gamepad/wheel).
+    // Preserves 100% of PhysicalSteerLimitDeg at low/medium speeds and smoothly tapers
+    // turn-in authority above ~140 km/h toward realistic GT3 steady-state + transient
+    // road-wheel lock (~4.8-5.9 deg at 200-250 km/h), while immediately releasing to
+    // 100% lock whenever the driver countersteers against yaw rate or sideslip.
+    struct FHighSpeedSteerParams
+    {
+        // [Rationale] Smoothstep taper onset speed (m/s): 33.33 m/s (120 km/h) keeps
+        // hairpins and medium corners at 100% authority and begins tapering gently
+        // right around 140 km/h (~96% authority at 140 km/h).
+        double TaperStartSpeedMps=33.33;     // m/s (120 km/h)
+        // [Rationale] Speed where high-speed authority plateau is reached (m/s):
+        // 65.28 m/s (235 km/h) places 200 km/h at ~5.9 deg and 250 km/h at ~4.8 deg
+        // road-wheel lock (bicycle model L*a_y/v^2 + (alpha_f-alpha_r) + transient margin).
+        double TaperEndSpeedMps=65.28;       // m/s (235 km/h)
+        // [Rationale] High-speed turn-in authority multiplier at >= 235 km/h
+        // (0.54 * 8.86 deg = 4.78 deg road wheel ~ 64.6 deg steering wheel at 13.5:1),
+        // eliminating 2x high-speed oversensitivity while keeping >1.8 g cornering grip.
+        double HighSpeedAuthorityScale=.54;  // dimensionless in [0.35, 1.0]
+        // [Rationale] Sideslip magnitude (rad) over which countersteering into the
+        // skid (Demand * SideslipRad > 0 in UE +X fwd / +Y right frame) releases the
+        // high-speed taper back to 1.0 so full PhysicalSteerLimitDeg catches slides.
+        double CountersteerSlipStartRad=.035; // rad (~2.0 deg onset)
+        double CountersteerSlipFullRad=.105;  // rad (~6.0 deg full unlock)
+        // [Rationale] Opposing yaw-rate magnitude (rad/s) over which countersteering
+        // against chassis rotation (Demand * YawRateRadS < 0) unlocks full lock early
+        // during rapid rear breakaway before large sideslip develops.
+        double CountersteerYawStartRadS=.12;  // rad/s (~6.9 deg/s onset)
+        double CountersteerYawFullRadS=.35;   // rad/s (~20.1 deg/s full unlock)
+    };
+
     FAnglePair Ackermann(double CenterAngleRad,const FSteerGeometry& G);
     // Physics-derived speed-dependent road-wheel steering envelope (degrees):
     // Ackermann kinematic angle atan(L * a_y_max / v^2) + slick peak slip angle
@@ -71,6 +113,15 @@ namespace TourSteering
     double PhysicalSteerLimitDeg(double SpeedMps,double WheelbaseM,double MaxLockDeg,
         double PeakSlipAngleDeg,double MaxLatAccelMps2,
         const FSteerEnvelopeParams& Params=FSteerEnvelopeParams{});
+    // Returns the dimensionless high-speed manual authority multiplier in
+    // [HighSpeedAuthorityScale, 1.0], releasing to 1.0 under countersteer.
+    double HighSpeedAuthorityScale(double SpeedMps,double Demand,double YawRateRadS,double SideslipRad,
+        const FHighSpeedSteerParams& Params=FHighSpeedSteerParams{});
+    // Scales normalized manual steering demand [-1, 1] by HighSpeedAuthorityScale
+    // so high-speed turn-in is planted (~4.8-5.9 deg at 200-250 km/h) while preserving
+    // full PhysicalSteerLimitDeg lock for low-speed corners and high-speed countersteer.
+    double SpeedScaledDemand(double Demand,double SpeedMps,double YawRateRadS,double SideslipRad,
+        const FHighSpeedSteerParams& Params=FHighSpeedSteerParams{});
     double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G);
     double SteeringWheelFromCenterAngle(double CenterAngleRad,const FSteerGeometry& G);
     FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,double SlipAngleRad,

@@ -20,8 +20,10 @@ void FTourChaseCamera::CycleView()
 void FTourChaseCamera::Reset()
 {
     const EView Selected=View;
+    const FTuning SavedTuning=Tuning;
     *this=FTourChaseCamera();
     View=Selected;
+    Tuning=SavedTuning;
 }
 
 double FTourChaseCamera::KerbAt(double Station, double SignedOffset, double HalfWidth)
@@ -107,12 +109,13 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     PreviousVelocity=VelocityMps;
     PreviousDt=Dt;
     const FVector LocalG=FRotator(0,Heading,0).UnrotateVector(Acceleration);
-    LongitudinalG=Surge.Advance(FMath::Clamp(LocalG.X,-1.4,1.),19.,Dt);
-    LateralG=Sway.Advance(FMath::Clamp(LocalG.Y,-1.4,1.4),16.,Dt);
-    const double Pace=Speed.Advance(FMath::Clamp(Kph/240.,0.,1.),7.,Dt);
-    const double Moving=FMath::SmoothStep(0.,35.,Kph);
-    const double Lag=YawLag.Advance(FMath::Clamp(-YawRateDeg*.19,-7.,7.)*Moving,13.,Dt);
-    const double Bump=Rumble.Advance(FMath::Clamp(Kerb,0.,1.),40.,Dt);
+    LongitudinalG=Surge.Advance(FMath::Clamp(LocalG.X,Tuning.MinLongitudinalG,Tuning.MaxLongitudinalG),Tuning.SurgeFreqRadS,Dt);
+    LateralG=Sway.Advance(FMath::Clamp(LocalG.Y,-Tuning.MaxLateralG,Tuning.MaxLateralG),Tuning.LateralFreqRadS,Dt);
+    const double Pace=Speed.Advance(FMath::Clamp(Kph/Tuning.SpeedRefKph,0.,1.),Tuning.SpeedFreqRadS,Dt);
+    const double Moving=FMath::SmoothStep(0.,Tuning.MovingBlendEndKph,Kph);
+    const double Lag=YawLag.Advance(FMath::Clamp(-YawRateDeg*Tuning.YawLagGainSec,-Tuning.YawLagMaxDeg,Tuning.YawLagMaxDeg)*Moving,
+        Tuning.YawLagFreqRadS,Dt);
+    const double Bump=Rumble.Advance(FMath::Clamp(Kerb,0.,1.),Tuning.RumbleFreqRadS,Dt);
     Phase=FMath::Fmod(Phase+2.*UE_DOUBLE_PI*(8.+6.*Pace)*Dt,200.*UE_DOUBLE_PI);
     const double Vibration=(.16*Pace+1.1*Bump*Moving)*(.65*FMath::Sin(Phase)+.35*FMath::Sin(Phase*1.37));
 
@@ -124,7 +127,7 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     if (View==EView::Hood)
     {
         Offset=FVector(86.-3.*LongitudinalG,0,79.+.4*Vibration);
-        Aim=FRotator(-4.+.75*LongitudinalG,Lag*.12,.45*LateralG);
+        Aim=FRotator(-4.+.75*LongitudinalG,Lag*Tuning.HoodYawLagScale,Tuning.HoodAimRollDegPerG*LateralG);
         Fov+=12.;
         ApplyLook(Dt,Look);
         return;
@@ -137,10 +140,11 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     // Leave longitudinal response outside that compensation so it reads as movement.
     const double Pitch=FMath::RadiansToDegrees(FMath::Atan2(Height+43.,Arm-210.)
         -FMath::Atan(.37*FMath::Tan(FMath::DegreesToRadians(Fov*.5))));
-    const double Orbit=Lag-2.6*LateralG;
-    Offset=FRotator(0,Orbit,0).RotateVector(FVector(-Arm-39.*LongitudinalG,0,
-        Height+8.*LongitudinalG+Vibration));
-    Aim=FRotator(-Pitch+.35*LongitudinalG+.025*Vibration,Orbit+2.4*LateralG,.95*LateralG+.038*Vibration);
+    const double Orbit=Lag-Tuning.OrbitLateralDegPerG*LateralG;
+    Offset=FRotator(0,Orbit,0).RotateVector(FVector(-Arm-Tuning.BoomSurgeStretchCmPerG*LongitudinalG,0,
+        Height+Tuning.BoomSurgeLiftCmPerG*LongitudinalG+Vibration));
+    Aim=FRotator(-Pitch+Tuning.AimSurgePitchDegPerG*LongitudinalG+.025*Vibration,
+        Orbit+Tuning.AimLateralLeadDegPerG*LateralG,Tuning.AimRollDegPerG*LateralG+.038*Vibration);
     ApplyLook(Dt,Look);
 }
 
@@ -236,6 +240,100 @@ bool FTourChaseChecks::RunTest(const FString&)
     TestTrue(TEXT("Rumble only on raised bands"),
         Rig.KerbAt((Bend.Entry+Bend.Exit)*.5,Inside,TourCircuit::Edge)>.99 &&
         Rig.KerbAt(0.,Inside,TourCircuit::Edge)==0.);
+
+    // Quantitative BEFORE (Legacy) vs AFTER corner + steering-release transient
+    // across 80, 140, 200 km/h and 30, 60, 120 Hz.
+    struct FCamMetrics
+    {
+        double PeakOrbitDeg=0., PeakOffsetYCm=0., PeakAimYawDeg=0., PeakCarShiftDeg=0., PeakRollDeg=0.;
+        double SettleAim05Ms=0., SettleOrbit05Ms=0., PostReleaseOvershootDeg=0., MaxPhaseDriftDeg=0.;
+    };
+    auto MeasureCornerRelease=[](const FTourChaseCamera::FTuning& Tuning, double Kph, int32 Hz)
+    {
+        FTourChaseCamera Cam;
+        Cam.Tuning=Tuning;
+        Cam.Reset();
+        const double Dt=1./double(Hz);
+        const double V=Kph/3.6;
+        // Realistic GT3 cornering lateral acceleration at 80/140/200 km/h (m/s^2).
+        const double LatG=Kph<=90. ? 1.40 : (Kph<=160. ? 1.60 : 1.80);
+        const double YawRateRadS=(LatG*9.81)/V;
+        const int32 HoldSteps=FMath::RoundToInt32(1.5*Hz);
+        const int32 TotalSteps=FMath::RoundToInt32(3.0*Hz);
+        double HeadingRad=0.;
+        FCamMetrics M;
+        double ReleaseAimYaw=0., ReleaseOrbit=0.;
+        for (int32 K=0; K<TotalSteps; ++K)
+        {
+            const bool bTurning=K<HoldSteps;
+            const double YrRad=bTurning ? YawRateRadS : 0.;
+            HeadingRad+=YrRad*Dt;
+            const FVector Vel(V*FMath::Cos(HeadingRad),V*FMath::Sin(HeadingRad),0.);
+            Cam.Update(Dt,Vel,FMath::RadiansToDegrees(HeadingRad),FMath::RadiansToDegrees(YrRad),0.);
+            const double OrbitDeg=FMath::RadiansToDegrees(FMath::Atan2(-Cam.Offset.Y,-Cam.Offset.X));
+            const double AimYawDeg=Cam.Aim.Yaw;
+            const double CarShiftDeg=AimYawDeg-OrbitDeg;
+            M.PeakOrbitDeg=FMath::Max(M.PeakOrbitDeg,FMath::Abs(OrbitDeg));
+            M.PeakOffsetYCm=FMath::Max(M.PeakOffsetYCm,FMath::Abs(Cam.Offset.Y));
+            M.PeakAimYawDeg=FMath::Max(M.PeakAimYawDeg,FMath::Abs(AimYawDeg));
+            M.PeakCarShiftDeg=FMath::Max(M.PeakCarShiftDeg,FMath::Abs(CarShiftDeg));
+            M.PeakRollDeg=FMath::Max(M.PeakRollDeg,FMath::Abs(Cam.Aim.Roll));
+            if (K==HoldSteps-1)
+            {
+                ReleaseAimYaw=AimYawDeg;
+                ReleaseOrbit=OrbitDeg;
+            }
+            else if (K>=HoldSteps)
+            {
+                const double ElapsedMs=double(K-HoldSteps+1)*Dt*1000.;
+                if (FMath::Abs(AimYawDeg)>.5) M.SettleAim05Ms=ElapsedMs;
+                if (FMath::Abs(OrbitDeg)>.5) M.SettleOrbit05Ms=ElapsedMs;
+                // Reversal past zero relative to cornering sign.
+                if (ReleaseAimYaw<0. && AimYawDeg>0.)
+                    M.PostReleaseOvershootDeg=FMath::Max(M.PostReleaseOvershootDeg,AimYawDeg);
+                // Differential phase drift between normalized Aim.Yaw and Orbit decay envelopes.
+                if (FMath::Abs(ReleaseOrbit)>.1 && FMath::Abs(ReleaseAimYaw)>.1)
+                {
+                    const double NormOrbit=OrbitDeg/ReleaseOrbit;
+                    const double NormAim=AimYawDeg/ReleaseAimYaw;
+                    M.MaxPhaseDriftDeg=FMath::Max(M.MaxPhaseDriftDeg,
+                        FMath::Abs(NormAim-NormOrbit)*FMath::Abs(ReleaseOrbit));
+                }
+            }
+        }
+        return M;
+    };
+    for (double Kph : {80., 140., 200.})
+    {
+        double MinSettle=1e9, MaxSettle=0.;
+        for (int32 Hz : {30, 60, 120})
+        {
+            const FCamMetrics Before=MeasureCornerRelease(FTourChaseCamera::FTuning::Legacy(),Kph,Hz);
+            const FCamMetrics After=MeasureCornerRelease(FTourChaseCamera::FTuning{},Kph,Hz);
+            MinSettle=FMath::Min(MinSettle,After.SettleAim05Ms);
+            MaxSettle=FMath::Max(MaxSettle,After.SettleAim05Ms);
+            if (Hz==60)
+            {
+                UE_LOG(LogTemp,Display,
+                    TEXT("TOUR CAM %.0fkph@%dHz BEFORE orbit=%.2fdeg(%.1fcm) aim=%.2fdeg shift=%.2fdeg roll=%.2fdeg settleAim=%.0fms settleOrb=%.0fms phaseDrift=%.3fdeg | AFTER orbit=%.2fdeg(%.1fcm) aim=%.2fdeg shift=%.2fdeg roll=%.2fdeg settleAim=%.0fms settleOrb=%.0fms phaseDrift=%.3fdeg over=%.4fdeg"),
+                    Kph,Hz,
+                    Before.PeakOrbitDeg,Before.PeakOffsetYCm,Before.PeakAimYawDeg,Before.PeakCarShiftDeg,Before.PeakRollDeg,Before.SettleAim05Ms,Before.SettleOrbit05Ms,Before.MaxPhaseDriftDeg,
+                    After.PeakOrbitDeg,After.PeakOffsetYCm,After.PeakAimYawDeg,After.PeakCarShiftDeg,After.PeakRollDeg,After.SettleAim05Ms,After.SettleOrbit05Ms,After.MaxPhaseDriftDeg,After.PostReleaseOvershootDeg);
+            }
+            TestTrue(FString::Printf(TEXT("Chase cam %.0fkph@%dHz tightens boom/heading/roll and cuts settle time with zero reversal"),Kph,Hz),
+                After.PeakOrbitDeg<Before.PeakOrbitDeg*.45 &&
+                After.PeakAimYawDeg<Before.PeakAimYawDeg*.48 &&
+                After.PeakCarShiftDeg<1.0 &&
+                After.PeakRollDeg<.55 &&
+                After.SettleAim05Ms<=150. &&
+                After.SettleAim05Ms<Before.SettleAim05Ms*.55 &&
+                After.PostReleaseOvershootDeg<1e-6 &&
+                After.MaxPhaseDriftDeg<Before.MaxPhaseDriftDeg*.40);
+        }
+        // Frame-rate invariance across 30/60/120 Hz (within one 30 Hz tick = 33.4 ms).
+        TestTrue(FString::Printf(TEXT("Chase cam %.0fkph settle time is frame-rate consistent across 30/60/120 Hz"),Kph),
+            (MaxSettle-MinSettle)<=34.);
+    }
     return true;
 }
 #endif

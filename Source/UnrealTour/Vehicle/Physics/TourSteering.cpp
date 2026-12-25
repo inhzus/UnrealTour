@@ -43,6 +43,41 @@ double PhysicalSteerLimitDeg(double SpeedMps,double WheelbaseM,double MaxLockDeg
     return FMath::Clamp(KinDeg+PeakAlpha*Reserve,PeakAlpha*FloorScale,MaxLock);
 }
 
+double HighSpeedAuthorityScale(double SpeedMps,double Demand,double YawRateRadS,double SideslipRad,
+    const FHighSpeedSteerParams& Params)
+{
+    const double V=FMath::Abs(FiniteOr(SpeedMps,0.));
+    const double StartV=FMath::Max(5.,FiniteOr(Params.TaperStartSpeedMps,33.33));
+    const double EndV=FMath::Max(StartV+5.,FiniteOr(Params.TaperEndSpeedMps,65.28));
+    const double MinScale=Clamp(Params.HighSpeedAuthorityScale,.35,1.);
+    const double Taper=FMath::SmoothStep(StartV,EndV,V);
+    const double BaseScale=FMath::Lerp(1.,MinScale,Taper);
+    if (BaseScale>=1.-1e-9) return 1.;
+    const double Cmd=Clamp(Demand,-1.,1.);
+    if (FMath::Abs(Cmd)<=1e-6) return BaseScale;
+    const double Yaw=FiniteOr(YawRateRadS,0.);
+    const double Slip=FiniteOr(SideslipRad,0.);
+    const double YawStart=FMath::Max(1e-3,FiniteOr(Params.CountersteerYawStartRadS,.12));
+    const double YawFull=FMath::Max(YawStart+1e-3,FiniteOr(Params.CountersteerYawFullRadS,.35));
+    const double SlipStart=FMath::Max(1e-3,FiniteOr(Params.CountersteerSlipStartRad,.035));
+    const double SlipFull=FMath::Max(SlipStart+1e-3,FiniteOr(Params.CountersteerSlipFullRad,.105));
+    // UE frame (+X forward, +Y right, +Z yaw right):
+    // Right oversteer has Yaw > 0 and Slip = atan2(V.Right, V.Fwd) < 0;
+    // countersteering left (Cmd < 0) has Cmd*Yaw < 0 and Cmd*Slip > 0.
+    const double YawCounter=(Cmd*Yaw<0.) ? FMath::SmoothStep(YawStart,YawFull,FMath::Abs(Yaw)) : 0.;
+    const double SlipCounter=(Cmd*Slip>0.) ? FMath::SmoothStep(SlipStart,SlipFull,FMath::Abs(Slip)) : 0.;
+    const double CounterBlend=FMath::Max(YawCounter,SlipCounter);
+    return FMath::Lerp(BaseScale,1.,CounterBlend);
+}
+
+double SpeedScaledDemand(double Demand,double SpeedMps,double YawRateRadS,double SideslipRad,
+    const FHighSpeedSteerParams& Params)
+{
+    const double Cmd=Clamp(Demand,-1.,1.);
+    const double Scale=HighSpeedAuthorityScale(SpeedMps,Cmd,YawRateRadS,SideslipRad,Params);
+    return Clamp(Cmd*Scale,-1.,1.);
+}
+
 double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G)
 {
     const double Ratio=FMath::Max(.5,FiniteOr(G.SteeringRatio,13.5));
@@ -107,33 +142,36 @@ double StepSteer(FSteerState& S,double TargetRad,double Dt,bool bDigital,const F
     if (!FMath::IsFinite(Dt) || !(Dt>0.) || !FMath::IsFinite(TargetRad)) return S.AngleRad;
     const double Target=FiniteOr(TargetRad,0.);
     const double Current=FiniteOr(S.AngleRad,0.);
+    const double ReturnRate=FMath::Max(.1,FiniteOr(F.ReturnRatePerS,18.));
+    const double ReverseRate=FMath::Max(.1,FiniteOr(F.ReverseRatePerS,22.));
+    const double DigitalRate=FMath::Max(.1,FiniteOr(F.DigitalRatePerS,5.25));
+    const double WheelRate=FMath::Max(.1,FiniteOr(F.WheelRatePerS,16.));
     if (Target==0.)
     {
-        const double Rate=FMath::Max(.1,FiniteOr(F.ReturnRatePerS,11.));
-        S.AngleRad=Current*FMath::Exp(-Rate*Dt);
+        S.AngleRad=Current*FMath::Exp(-ReturnRate*Dt);
         return S.AngleRad;
     }
     if (Current*Target<0.)
     {
-        const double Reverse=FMath::Max(.1,FiniteOr(F.ReverseRatePerS,13.));
-        const double ToZero=FMath::Loge(FMath::Max(1.e-6,1.-Current/Target))/Reverse;
+        const double ToZero=FMath::Loge(FMath::Max(1.e-6,1.-Current/Target))/ReverseRate;
         if (Dt<=ToZero)
         {
-            S.AngleRad=Target+(Current-Target)*FMath::Exp(-Reverse*Dt);
+            S.AngleRad=Target+(Current-Target)*FMath::Exp(-ReverseRate*Dt);
             return S.AngleRad;
         }
         const double Remaining=Dt-ToZero;
-        const double Rate=bDigital ? FMath::Max(.1,F.DigitalRatePerS) : FMath::Max(.1,F.WheelRatePerS);
+        const double Rate=bDigital ? DigitalRate : WheelRate;
         S.AngleRad=Target*(1.-FMath::Exp(-Rate*Remaining));
         return S.AngleRad;
     }
+    const bool bUnwinding=FMath::Abs(Target)<FMath::Abs(Current);
     double Rate;
     if (bDigital)
-        Rate=FMath::Abs(Target)>FMath::Abs(Current) ?
-            FMath::Max(.1,FiniteOr(F.DigitalRatePerS,5.25)) : FMath::Max(.1,FiniteOr(F.ReturnRatePerS,11.));
+        Rate=bUnwinding ? ReturnRate : DigitalRate;
     else
-        Rate=FMath::Max(.1,FiniteOr(F.WheelRatePerS,18.));
-    // Analog input also respects a linear rate limit for fast stick reversals.
+        Rate=bUnwinding ? FMath::Max(WheelRate,ReturnRate) : WheelRate;
+    // Exact analytical exponential integration: unconditionally stable and
+    // frame-rate invariant across 30/60/120 Hz with zero zero-crossing overshoot.
     const double ExpStep=Target+(Current-Target)*FMath::Exp(-Rate*Dt);
     return S.AngleRad=ExpStep;
 }

@@ -63,7 +63,7 @@ namespace TourUltra
         double DrivetrainEfficiency = 0.92;
         double ShiftTimeS = 0.050;
         double EngineBrakeNm = 62.;
-        double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.44;
+        double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.39;
         // Step 4/7 GT3 realistic engine/clutch/Drexler mechanical LSD parameters.
         // [Source] Lamborghini Huracan GT3 EVO2 Drexler 1.5-way clutch-pack LSD:
         // 90 Nm static preload, 45% power ramp for RWD exit traction, 60% coast
@@ -217,6 +217,8 @@ namespace TourUltra
         double AssistBrakeDeltaNm[4]={0.,0.,0.,0.};
         double CombinedLateralYield=.15; // active FrictionEllipse lateral yield strength
         double ActiveLateralGripScale=1.016; // GT tuning: offsets FrictionEllipse tan-normalisation loss
+        // Optional staggered per-axle tire load reference (N); 0 = use Params.LoadRefN (SU7 default).
+        double FrontLoadRefN=0., RearLoadRefN=0.;
         TourBrakes::FBrakeSpec BrakeSpec;
         TourBrakes::FBrakeState BrakeState;
         // Braking overhaul package (active default; disabled by ResetCompat).
@@ -249,6 +251,7 @@ namespace TourUltra
         double LimiterPhase=0.;
         double EngineTorqueNm=0.;
         double LsdLockTorqueNm=0.;
+        double LastAxleTorqueNm=0.;
         int32 ShiftEvents=0;
         bool bLimiterActive=false;
         bool bOverRevProtected=false;
@@ -341,6 +344,8 @@ namespace TourUltra
             for (double& Delta : AssistBrakeDeltaNm) Delta=0.;
             CombinedLateralYield=.15;
             ActiveLateralGripScale=1.016;
+            FrontLoadRefN=0.;
+            RearLoadRefN=0.;
             for (auto& T : Tire) TourTire::InitState(T,Params);
             BrakeSpec=bBrakeV2 ? TourBrakes::FBrakeSpec() : TourBrakes::FBrakeSpec::ProductionCompat();
             if (bBrakeV2)
@@ -388,6 +393,7 @@ namespace TourUltra
             LimiterPhase=0.;
             EngineTorqueNm=0.;
             LsdLockTorqueNm=0.;
+            LastAxleTorqueNm=0.;
             ShiftEvents=0;
             bLimiterActive=false;
             bOverRevProtected=false;
@@ -395,16 +401,23 @@ namespace TourUltra
             if (Profile.bGT3())
             {
                 // Named Huracan GT3 EVO2 physical tire & brake hardware parameters:
-                // [Real] Static wheel load = 1300 kg * 9.81 / 4 = 3188 N (replaces 2435 kg SU7 6600 N).
-                static constexpr double Gt3StaticWheelLoadRefN=3200.;    // N, per-wheel reference vertical load
+                // [Real] Static wheel load = 1300 kg * 9.81 / 4 = 3188 N average; staggered
+                // Pirelli P Zero DHE GT3 slicks (305/645-18 Front on 42% static 2678 N/wheel,
+                // 325/705-18 Rear on 58% static 3698 N/wheel) keep front/rear load sensitivity
+                // balanced at high speed instead of penalising the heavier rear axle.
+                static constexpr double Gt3StaticWheelLoadRefN=3200.;    // N, average per-wheel reference load (planner)
+                static constexpr double Gt3FrontLoadRefN=2915.;          // N, 305/645-18 front slick design load ref
+                static constexpr double Gt3RearLoadRefN=3725.;           // N, 325/705-18 wider rear slick design load ref
                 // [Real/Estimated] Pirelli P Zero DHE GT3 slick multi-lap stint thermal,
                 // pressure & wear model: operating window 72-102 C (peak 85 C), overheat
-                // falloff above 102 C down to 0.78 at 135 C; cold fill 148 kPa (~21.5 psi)
+                // falloff above 102 C down to 0.78 at 135 C; cold fill 155 kPa (~22.5 psi)
                 // rising to optimal hot 186 kPa (~27.0 psi); thin tread 3,800 J/K, carcass
                 // 14,500 J/K; progressive stint wear 0.0045 / MJ (~30-45 min sprint stint).
                 static constexpr double Gt3SlickLoadSlope=.085;          // dimensionless mu loss per LoadRefN overload
                 static constexpr double Gt3TreadHeatCapacityJPerK=3800.; // J/K, race-slick outer tread thermal mass
                 static constexpr double Gt3CarcassHeatCapacityJPerK=14500.; // J/K, race-slick carcass thermal mass
+                static constexpr double Gt3HeatFraction=.065;            // dimensionless, race-slick tread slip-heat share (prevents lap-long cooling below 72 C)
+                static constexpr double Gt3CoolSpeedWPerKPerMps=.16;     // W/(K*(m/s)), race-slick convective airflow cooling rate (holds 75-95 C window on Silverstone)
                 static constexpr double Gt3OptimalTempC=85.;             // C, Pirelli DHE GT3 peak grip temp
                 static constexpr double Gt3WindowLowC=72.;               // C, operating window lower bound
                 static constexpr double Gt3WindowHighC=102.;             // C, operating window upper bound
@@ -417,10 +430,13 @@ namespace TourUltra
                 static constexpr double Gt3WarmGridTempC=78.;            // C, race-start tire-warmer grid temp
                 // [Real] FIA GT3 cast-iron brake hardware (carbon-ceramic/carbon-carbon banned by FIA GT3 regs):
                 // 380 mm F / 355 mm R grey cast-iron rotors (density 7200 kg/m^3, cp 480 J/(kg*K),
-                // pad mean radius 0.75*R = 142.5 / 133 mm), Pagid RSL29 / Brembo race pad on iron
-                // (mu_opt 0.50 F / 0.48 R, cold bite 0.86 below 150 C), Brembo 6-piston F / 4-piston R
-                // calipers (22 mm model-equivalent piston diameter), 72 bar dual-master race pressure,
-                // 95 ms mechanical hydraulic build tau.
+                // pad mean radius 0.75*R = 142.5 / 133 mm), Pagid RSL29 / Brembo sintered race pad on iron
+                // (mu_opt 0.50 F / 0.48 R, cold bite 0.90 below 150 C), Brembo GT3 6-piston F (30/34/38 mm
+                // differential pistons -> 2749 mm^2, eq. 6x24 mm = 2714 mm^2) / 4-piston R (eq. 4x23 mm)
+                // calipers, 95 bar dual-master race threshold pressure (MoTeC GT3 90-115 bar), braided
+                // race-line 35 ms build tau, and crisp GT3 pedal attack (18/s keyboard ~55 ms, 32/s analog)
+                // + Bosch M5 Motorsport ABS (8/s re-apply, 40/s release) so 240+ km/h braking utilizes full
+                // aero-assisted tire grip (~2.0-2.2 g initial bite).
                 static constexpr double Gt3CastIronDensityKgM3=7200.;    // kg/m^3 (grey cast iron rotor)
                 static constexpr double Gt3CastIronCpJPerKgK=480.;       // J/(kg*K) (grey cast iron specific heat)
                 static constexpr double Gt3FrontDiscRadiusM=.190;        // m (380 mm front rotor outer radius)
@@ -429,13 +445,19 @@ namespace TourUltra
                 static constexpr double Gt3RearPadMeanRadiusM=.133;      // m (0.75 * 177.5 mm rear swept radius)
                 static constexpr double Gt3FrontPadMuOptimal=.50;        // dimensionless (Pagid RSL29 on cast iron)
                 static constexpr double Gt3RearPadMuOptimal=.48;         // dimensionless (rear endurance/sprint pad)
-                static constexpr double Gt3PadColdFraction=.86;          // dimensionless (cold-to-warm race pad bite)
+                static constexpr double Gt3PadColdFraction=.90;          // dimensionless (sprint race pad cold bite)
                 static constexpr double Gt3PadOptimalLowC=150.;          // C (race pad operating window lower bound)
-                static constexpr double Gt3FrontPistonDiameterM=.022;    // m (6-piston GT3 front caliper)
-                static constexpr double Gt3RearPistonDiameterM=.022;     // m (4-piston GT3 rear caliper)
-                static constexpr double Gt3MasterMaxPressureBar=72.;     // bar, dual-master-cylinder race line pressure
-                static constexpr double Gt3BrakeAttackTauS=.095;         // s, mechanical hydraulic pressure build tau
-                static constexpr double Gt3BrakeReleaseTauS=.055;        // s, mechanical hydraulic release tau
+                static constexpr double Gt3WarmGridBrakeTempC=110.;      // C (formation-lap warm cast-iron race brakes on grid)
+                static constexpr double Gt3FrontPistonDiameterM=.0235;   // m (6-piston Brembo GT3 front, 2602 mm^2)
+                static constexpr double Gt3RearPistonDiameterM=.0225;    // m (4-piston Brembo GT3 rear, 1590 mm^2)
+                static constexpr double Gt3MasterMaxPressureBar=102.;    // bar (FIA GT3 threshold line pressure, MoTeC 95-115 bar)
+                static constexpr double Gt3BrakeAttackTauS=.035;         // s (braided steel race-line build tau)
+                static constexpr double Gt3BrakeReleaseTauS=.030;        // s (braided steel race-line release tau)
+                static constexpr double Gt3KeyboardBrakeAttackPerS=18.;  // s^-1 (55 ms crisp keyboard brake stamp)
+                static constexpr double Gt3KeyboardBrakeReleasePerS=20.; // s^-1 (50 ms crisp trail-brake release)
+                static constexpr double Gt3AnalogBrakeAttackPerS=32.;    // s^-1 (31 ms direct pedal response)
+                static constexpr double Gt3AbsApplyRatePerS=8.;          // s^-1 (Bosch M5 GT3 ABS fast re-apply)
+                static constexpr double Gt3AbsReleaseRatePerS=40.;       // s^-1 (Bosch M5 GT3 ABS crisp dump)
                 // [Source/Rationale] GT3 race slicks exhibit sharper post-peak grip dropoff
                 // (~24% drop past 7.16 deg peak vs 18% road/track tire) and stronger combined
                 // longitudinal-lateral friction-ellipse coupling for trail-braking and RWD exit.
@@ -445,6 +467,8 @@ namespace TourUltra
 
                 Compound.LoadRefN=Gt3StaticWheelLoadRefN;
                 Compound.LoadSlope=Gt3SlickLoadSlope;
+                FrontLoadRefN=Gt3FrontLoadRefN;
+                RearLoadRefN=Gt3RearLoadRefN;
                 TourBrakeGrip::ApplyCompound(Compound,Params);
                 Params.RelaxLatM=Compound.RelaxLatM;
                 Params.RelaxLongM=Compound.RelaxLongM;
@@ -452,6 +476,8 @@ namespace TourUltra
                 Params.SlideWidth=Gt3SlickSlideWidth;
                 Params.TreadHeatCapacityJPerK=Gt3TreadHeatCapacityJPerK;
                 Params.CarcassHeatCapacityJPerK=Gt3CarcassHeatCapacityJPerK;
+                Params.HeatFraction=Gt3HeatFraction;
+                Params.CoolSpeedWPerKPerMps=Gt3CoolSpeedWPerKPerMps;
                 Params.OptimalTempC=Gt3OptimalTempC;
                 Params.WindowLowC=Gt3WindowLowC;
                 Params.WindowHighC=Gt3WindowHighC;
@@ -490,12 +516,18 @@ namespace TourUltra
                 BrakeControllerConfig.Hardware.Master.AttackTauS=Gt3BrakeAttackTauS;
                 BrakeControllerConfig.Hardware.Master.ReleaseTauS=Gt3BrakeReleaseTauS;
                 BrakeControllerConfig.Hardware.Master.bBrakeByWire=false;
-                BrakeControllerConfig.Ebd.BaseFrontShare=.58;
+                BrakeControllerConfig.Pedal.KeyboardAttackPerS=Gt3KeyboardBrakeAttackPerS;
+                BrakeControllerConfig.Pedal.KeyboardReleasePerS=Gt3KeyboardBrakeReleasePerS;
+                BrakeControllerConfig.Pedal.AnalogAttackPerS=Gt3AnalogBrakeAttackPerS;
+                BrakeControllerConfig.Abs.ApplyRatePerS=Gt3AbsApplyRatePerS;
+                BrakeControllerConfig.Abs.ReleaseRatePerS=Gt3AbsReleaseRatePerS;
+                static constexpr double Gt3BrakeBaseFrontBias=.61;       // dimensionless (real FIA GT3 60-63% static front brake bias)
+                BrakeControllerConfig.Ebd.BaseFrontShare=Gt3BrakeBaseFrontBias;
                 BrakeControllerConfig.Ebd.MinFrontShare=.42;
                 BrakeControllerConfig.Ebd.MaxFrontShare=.78;
                 BrakeControllerConfig.Ebd.ReferenceShare=Profile.StaticFrontShare;
                 BrakeControllerConfig.Regen.bEnabled=false;
-                TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig);
+                TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig,Gt3WarmGridBrakeTempC);
                 RegenSpec.PeakRegenW=0.;
                 RegenSpec.PeakRegenG=0.;
                 RegenSpec.FrontMotorPeakW=0.;

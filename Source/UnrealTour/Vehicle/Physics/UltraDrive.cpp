@@ -450,12 +450,17 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // Explicit/classified non-dry surfaces compute load-sensitive grip
         // from the surface table; dry asphalt keeps the averaged MeanGripN
         // straight-line path so the calibrated envelope is bit-exact.
+        // Staggered GT3 axles apply their respective front/rear tire load ref.
+        TourTire::FParams WheelTP=TP;
+        const bool bStaggeredRef=(bGT3 && VS.FrontLoadRefN>1. && VS.RearLoadRefN>1.);
+        if (bStaggeredRef) WheelTP.LoadRefN=(I<2) ? VS.FrontLoadRefN : VS.RearLoadRefN;
+        const TourTire::FParams& GripTP=bStaggeredRef ? WheelTP : TP;
         const bool bSurfaceOverride=C[I].SurfaceKind>=0&&C[I].SurfaceKind!=int32(TourTire::ESurface::DryAsphalt);
         const double BaseGrip=bUseBrakeSurface ?
-            TourTire::GripAtLoad(C[I].LoadN,TourTire::ESurface::DryAsphalt,0.,TP)*SurfOut.MuScale[I] :
+            TourTire::GripAtLoad(C[I].LoadN,TourTire::ESurface::DryAsphalt,0.,GripTP)*SurfOut.MuScale[I] :
             (bSurfaceOverride ?
-                TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP) :
-                (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,TP)));
+                TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,GripTP) :
+                (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,GripTP)));
         // Step 3 mixed-surface friction blend from Step 2 footprint fractions:
         // weighted μ relative to the dominant surface. Dry-only patches and
         // the straight/compat path (fractions 0) are exactly neutral.
@@ -838,6 +843,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         constexpr double BlipMatchTolRpm=140.;          // [Estimated] early dog-ring engagement rev-match tolerance (rpm)
         constexpr double AutoUpMinRpm=5600.;            // [Tuned] light-throttle cruise upshift threshold (rpm)
         constexpr double AutoDownBaseRpm=4400.;         // [Tuned] coasting auto-downshift threshold (rpm)
+        constexpr double AutoDownLugRpm=3500.;          // [Tuned] mid-corner lugging floor bypassing lat-G downshift inhibit (rpm)
         constexpr double AutoDownBrakeRpm=5600.;        // [Tuned] full-braking auto-downshift threshold (rpm)
         constexpr double AutoShiftLatGInhibitMps2=8.5;  // [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit (m/s^2)
         constexpr double AutoShiftRedlineBypassRpm=180.; // [Estimated] allow upshift near redline even at high lat-G (rpm)
@@ -993,7 +999,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
                 if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline))
                     StartShift(VS.Gear+1,false);
-                else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90)
+                else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90 &&
+                    (!bHighLatG || Stop>.20 || VS.EngineRpm<AutoDownLugRpm))
                     StartShift(VS.Gear-1,false);
                 else if (VS.Gear>1 && AbsV<.5 && WheelRpmForGear(VS.Gear)<Prof.IdleRpm)
                 {
@@ -1115,14 +1122,17 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         VS.EngineTorqueNm=FMath::Max(0.,CombTorqueNm);
 
         // 5. Rear-axle torque with TC/Launch cuts and mechanical RWD LSD.
+        // [Real/Estimated] Half-shaft + gearbox-mount torsional unloading compliance
+        // (tau = 0.020 s) during ignition cut prevents an infinitely rigid step
+        // discontinuity in axle torque on sequential upshifts while combustion
+        // ShiftCut drops immediately to 0.
+        constexpr double ShiftCutDrivelineTauS=.020; // s, rear driveshaft/mount torsional unload tau
         double AxleTorqueNm=0.;
         if (AbsTotalRatio>1e-6 && VS.ShiftBlipTimer<=0.)
         {
             if (VS.ShiftCutTimer>0.)
             {
-                // Shaped pneumatic upshift cut: pass only smooth ramped-down positive
-                // combustion torque (never negative engine braking during upshift cut).
-                AxleTorqueNm=FMath::Max(0.,CombTorqueNm)*TotalRatio*Prof.DrivetrainEfficiency;
+                AxleTorqueNm=FMath::Max(0.,VS.LastAxleTorqueNm)*FMath::Exp(-Dt/ShiftCutDrivelineTauS);
             }
             else
             {
@@ -1141,6 +1151,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 AxleTorqueNm*=FMath::SmoothStep(.6,2.5,AbsV);
             }
         }
+        VS.LastAxleTorqueNm=AxleTorqueNm;
         // [Source/Rationale] GT3 Drexler mechanical clutch-pack LSD engagement
         // reference wheel-speed differential (rad/s): 1.5 rad/s (~0.5 m/s across
         // rear track) gives crisp progressive locking without low-speed chatter.
@@ -1220,7 +1231,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const double ScaleFactor=TO.GripN>1.e-9 ? W.GripN/TO.GripN : 0.;
                 double QxBase=0.,FxBase=0.,FyBase=0.,GBase=0.;
                 TourTire::CombinedForcesRequest(W.GripN,Qy[I],Request,QxBase,FxBase,FyBase,GBase,TP);
-                const double LatBlend=FMath::Clamp((FMath::Abs(Qy[I])-.02)/.13,0.,1.);
+                // Start lateral FxBase blend above GT3 static rear toe-in (0.15 deg -> |Qy|~0.021)
+                // so straight-line upshifts keep full longitudinal tire relaxation.
+                constexpr double Gt3LatBlendStartQy=.04;
+                const double LatBlend=FMath::Clamp((FMath::Abs(Qy[I])-Gt3LatBlendStartQy)/.13,0.,1.);
                 Fx=FMath::Lerp(TO.Fx*ScaleFactor,FxBase,LatBlend);
                 const double FyEllipse=TO.Fy*ScaleFactor;
                 Fy=FMath::Lerp(FyBase,FyEllipse,FMath::Clamp(VS.CombinedLateralYield,0.,1.));

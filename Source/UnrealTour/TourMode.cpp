@@ -1486,10 +1486,15 @@ void ATourDriver::Tick(float Dt)
     if (ManualUltra)
     {
         // Filter normalized [-1, +1] steering command through ManualSteer
-        // (rates 5.25/11/13/11 s^-1 are normalized, not degrees/s), then scale
-        // by the physical speed-dependent road-wheel limit.
+        // (rates 5.25/18/22/16 s^-1 are normalized, not degrees/s), then scale
+        // by the physical speed-dependent road-wheel limit. Apply physics-derived
+        // high-speed manual taper (full unlock on countersteer).
+        const double YawRateRadS=Chassis->GetPhysicsAngularVelocityInRadians().Z;
+        const double SideslipRad=FMath::Atan2(Velocity|GetActorRightVector(),
+            FMath::Max(1.,FMath::Abs(Velocity|Forward.GetSafeNormal2D())));
+        const float ScaledInput=float(TourSteering::SpeedScaledDemand(Input,Velocity.Size2D(),YawRateRadS,SideslipRad));
         const float CurrentNorm=FMath::Clamp(Steer/FMath::Max(.1f,Limit),-1.f,1.f);
-        const float NextNorm=TourDrive::ManualSteer(CurrentNorm,Input,Dt,Controls.Keys!=0.f,SteeringFilter);
+        const float NextNorm=TourDrive::ManualSteer(CurrentNorm,ScaledInput,Dt,Controls.Keys!=0.f,SteeringFilter);
         Steer=NextNorm*Limit;
     }
     else Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);

@@ -20,9 +20,10 @@ inline constexpr double DamperReboundHigh=.50;
 // Anti-roll bars coupling left and right corners of each axle.
 inline constexpr double AntiRollFrontBase=14000.;  // N/m at contact
 inline constexpr double AntiRollRearBase=11000.;
-// Progressive bump stop in the final 35 mm of compression.
-inline constexpr double BumpStopStart=.085;        // m
-inline constexpr double BumpStopRateBase=2.8e6;    // N/m^2
+// Progressive bump stop in the final 45 mm of compression (SU7 road/track
+// clearance guard while preserving >5x progressive rise across 0.095..0.12 m).
+inline constexpr double BumpStopStart=.075;        // m
+inline constexpr double BumpStopRateBase=3.4e6;    // N/m^2
 
 // [Source] Lamborghini Huracan GT3 EVO2 race coilover & Ohlins TTX36 4-way
 // digressive damper package (1,300 kg GT3, 42/58 mass split, 2.40 m^2 ClA).
@@ -33,17 +34,23 @@ inline constexpr double BumpStopRateBase=2.8e6;    // N/m^2
 // (>0.5 m/s) still blow off cleanly without losing tire contact.
 namespace Gt3Susp
 {
-    inline constexpr double FrontWheelRateNPerM=92000.;    // N/m, ~2.92 Hz front GT3 track ride frequency
+    inline constexpr double FrontWheelRateNPerM=92000.;    // N/m, ~2.92 Hz front GT3 track ride frequency (trail-brake pitch + mechanical grip)
     inline constexpr double RearWheelRateNPerM=96000.;     // N/m, ~2.55 Hz rear GT3 track ride frequency
-    inline constexpr double LowSpeedBumpNsPerM=7200.;      // N*s/m, Ohlins TTX36 low-speed bump (roll control)
+    inline constexpr double LowSpeedBumpNsPerM=7200.;      // N*s/m, Ohlins TTX36 low-speed bump (roll & dive control)
     inline constexpr double LowSpeedReboundNsPerM=9600.;   // N*s/m, Ohlins TTX36 low-speed rebound (settle)
     inline constexpr double DamperKneeMps=.18;             // m/s, blow-off knee above roll rebound, below kerb hit
     inline constexpr double HighSpeedBumpFraction=.35;     // dimensionless, high-speed kerb bump blow-off ratio
     inline constexpr double HighSpeedReboundFraction=.32;  // dimensionless, high-speed rebound blow-off ratio
-    inline constexpr double AntiRollFrontNPerM=24000.;     // N/m, front GT3 blade ARB (52% front roll share, prevents inside-front lift)
-    inline constexpr double AntiRollRearNPerM=16000.;      // N/m, rear GT3 blade ARB (250 km/h mid-engine stability)
-    inline constexpr double BumpStopStartM=.075;           // m, race polyurethane packer onset (45 mm left)
-    inline constexpr double BumpStopRateNPerM2=4.2e6;      // N/m^2, progressive race packer stiffness
+    inline constexpr double AntiRollFrontNPerM=25500.;     // N/m, front GT3 blade ARB (54.0% front roll share, planted high-speed stability & trail-brake balance)
+    inline constexpr double AntiRollRearNPerM=14500.;      // N/m, rear GT3 blade ARB (250 km/h mid-engine stability, same 40 kN/m total)
+    // [Source] Real FIA GT3 (Huracan GT3 EVO2) front third/heave polyurethane packer:
+    // engages only on symmetric front-axle heave >21 mm (240+ km/h aero downforce + 2.2 g
+    // heavy braking) to protect front splitter & 37 mm outer fender clearance without
+    // stiffening moderate trail-braking pitch (~19 mm heave), mid-corner roll, or kerb absorption.
+    inline constexpr double FrontHeavePackerStartM=.021;   // m, symmetric front-axle heave packer onset
+    inline constexpr double FrontHeavePackerRateNPerM2=2.4e7; // N/m^2, progressive heave packer stiffness (per front wheel)
+    inline constexpr double BumpStopStartM=.042;           // m, per-corner race polyurethane packer onset (clear of 1.6g corner roll)
+    inline constexpr double BumpStopRateNPerM2=8.0e6;      // N/m^2, progressive per-corner packer stiffness
     inline constexpr double MaxLoadN=16000.;               // N, diagnostic safety ceiling (1300 kg + aero)
 }
 
@@ -131,6 +138,18 @@ inline void AntiRoll(double Scale,const double Travel[4],double Load[4],double A
 
 inline void AntiRollGT3(const double Travel[4],double Load[4],double Arb[4])
 {
+    // Real GT3 front third/heave packer: responds strictly to symmetric front
+    // axle heave so 2.2 g heavy braking & high-speed aero cannot drive the front
+    // tires through the 37 mm outer fender arch, while leaving mid-corner roll
+    // and single-wheel kerb strikes unaffected.
+    const double FrontHeave=.5*(Travel[0]+Travel[1]);
+    const double HeaveOver=FrontHeave-Gt3Susp::FrontHeavePackerStartM;
+    if (HeaveOver>0.)
+    {
+        const double PackerN=Gt3Susp::FrontHeavePackerRateNPerM2*HeaveOver*HeaveOver;
+        if (Load[0]>0.) Load[0]+=PackerN;
+        if (Load[1]>0.) Load[1]+=PackerN;
+    }
     for (int32 Axle=0; Axle<2; ++Axle)
     {
         const int32 L=Axle*2, R=L+1;

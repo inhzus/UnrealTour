@@ -755,8 +755,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const double MaxF=FMath::Min(LoadAll[2],LoadAll[3]);
             const double MaxR=FMath::Min(LoadAll[0],LoadAll[1]);
             const double Clamped=FMath::Clamp(HalfTransfer,-MaxR,MaxF);
-            LoadAll[0]+=Clamped; LoadAll[1]+=Clamped;
-            LoadAll[2]-=Clamped; LoadAll[3]-=Clamped;
+            LoadAll[0]=FMath::Clamp(LoadAll[0]+Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
+            LoadAll[1]=FMath::Clamp(LoadAll[1]+Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
+            LoadAll[2]=FMath::Clamp(LoadAll[2]-Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
+            LoadAll[3]=FMath::Clamp(LoadAll[3]-Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
         }
         for (int32 I=0; I<4; ++I)
         {
@@ -769,16 +771,19 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const FVector At=State.V+(State.W^ContactArm[I]);
             const FVector Long=LongWheel[I];
             const double U=At|Long;
-            // Step 5: suspension geometry camber & bump-steer toe coupling.
-            // Delta from static travel=0 keeps flat straight-line calibration exact.
-            double DynamicCamber=0., DynamicToe=0.;
+            // Step 5/9: suspension geometry camber, bump-steer toe, and GT3 static
+            // rear toe-in alignment (+0.20 deg per rear wheel = +0.40 deg total
+            // rear toe-in; symmetric straight-line zero net lateral force,
+            // mechanical high-speed stability and crisp post-release yaw settle).
+            static constexpr double Gt3StaticRearToeInRad=0.20*(UE_DOUBLE_PI/180.); // rad, +0.20 deg per rear wheel (real FIA GT3 alignment)
+            const double SideSign=(I%2) ? 1. : -1.;
+            double DynamicCamber=0., DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*Gt3StaticRearToeInRad) : 0.;
             if (Vehicle && !Vehicle->bPhysicsCompat && FMath::Abs(P.Travel)>1.e-6)
             {
                 double CDelta=0., TDelta=0.;
                 SuspLut.Eval(I,P.Travel,CDelta,TDelta);
-                const double SideSign=(I%2) ? 1. : -1.;
                 DynamicCamber=CDelta*SideSign;
-                DynamicToe=TDelta*SideSign;
+                DynamicToe+=TDelta*SideSign;
             }
             const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
             const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;

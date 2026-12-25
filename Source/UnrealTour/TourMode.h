@@ -195,4 +195,5 @@ private:
     bool bMenuCapture=false;
     bool bMenuBench=false;
     bool bMenuNoSave=false;
+    TOptional<bool> MenuTrackShowcaseState;
 };

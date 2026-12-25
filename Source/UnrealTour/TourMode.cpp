@@ -754,6 +754,11 @@ void ATourDriver::EnterMenu()
     Camera->SetProjectionMode(ECameraProjectionMode::Orthographic);
     Camera->SetAutoCalculateOrthoPlanes(false);
     Camera->SetUpdateOrthoPlanes(false);
+    // Keep VolumetricClouds visible for the sunlit glass-atrium showroom skylight;
+    // ApplyMenuCamera() dynamically gates track rendering & camera post-process
+    // between Home/Vehicle (off-screen circuit hidden) and live Circuit Select.
+    MenuTrackShowcaseState.Reset();
+    FTourLookDev::SetCloudsVisible(GetWorld(),Settings.bClouds);
     if (!MenuStage && GetWorld())
     {
         FActorSpawnParameters Params;
@@ -802,6 +807,10 @@ void ATourDriver::StartDriveFromMenu()
     Camera->SetAutoCalculateOrthoPlanes(true);
     Camera->SetUpdateOrthoPlanes(true);
     Camera->SetAbsolute(false,true,false);
+    MenuTrackShowcaseState.Reset();
+    FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
+    if (Circuit) Circuit->SetTrackRenderingVisible(true);
+    FTourLookDev::SetCloudsVisible(GetWorld(),Settings.bClouds);
     bInputReady=false;
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Chassis->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
@@ -831,6 +840,13 @@ void ATourDriver::ApplyMenuCamera()
     }
     const bool bTrackShowcase=(MenuPage==TourMenu::EPage::Track);
     MenuStage->SetShowroomVisible(!bTrackShowcase);
+    if (!MenuTrackShowcaseState.IsSet() || MenuTrackShowcaseState.GetValue()!=bTrackShowcase)
+    {
+        MenuTrackShowcaseState=bTrackShowcase;
+        if (Circuit) Circuit->SetTrackRenderingVisible(bTrackShowcase);
+        if (bTrackShowcase) FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
+        else FTourLookDev::ConfigureMenuCameraPostProcess(Camera->PostProcessSettings);
+    }
     if (bTrackShowcase)
     {
         FVector Location; FRotator Rotation; float Fov=48.f;

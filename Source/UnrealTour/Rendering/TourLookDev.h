@@ -47,9 +47,15 @@ public:
 
 	/**
 	 * Configures calibrated ACES tone mapping, manual studio exposure, optical bloom,
-	 * and high-quality Lumen GI/reflections for the dark-studio Vehicle Showroom.
+	 * and high-quality Lumen GI/reflections for the glass-atrium Vehicle Showroom.
 	 */
 	static void ConfigureShowroomPostProcess(FPostProcessSettings& PP);
+
+	/**
+	 * Configures lightweight post-processing for the orthographic Main Menu map camera
+	 * (preserves ACES grading/bloom while skipping unnecessary Lumen HWRT passes).
+	 */
+	static void ConfigureMenuCameraPostProcess(FPostProcessSettings& PP);
 
 	/**
 	 * Attaches an under-chassis contact AO and four-tire grounding decal tightly

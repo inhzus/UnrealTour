@@ -62,7 +62,7 @@ namespace
 			}
 			Clouds->SetLayerBottomAltitude(1.8f);
 			Clouds->SetLayerHeight(3.6f);
-			Clouds->SetbUsePerSampleAtmosphericLightTransmittance(true);
+			Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
 			CloudWorld = World;
 			break;
 		}
@@ -206,8 +206,9 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 
 	if (Fog)
 	{
-		// Aerial perspective haze starts beyond 135 m so foreground track and car stay punchy
-		// while distant grandstands, trees, and hills pick up natural alpine depth.
+		// Aerial perspective haze starts beyond 170 m via ExponentialHeightFog +
+		// SkyAtmosphere; VolumetricFog's 60 m frustum voxel grid adds ~2.85 ms at 4K
+		// with no local lights inside its range, so keep it disabled.
 		Fog->SetFogDensity(0.0050f);
 		Fog->SetFogHeightFalloff(0.20f);
 		Fog->SetStartDistance(17000.0f);
@@ -216,16 +217,14 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 		Fog->SetDirectionalInscatteringExponent(6.0f);
 		Fog->SetDirectionalInscatteringStartDistance(18000.0f);
 		Fog->SetDirectionalInscatteringColor(FLinearColor(0.50f, 0.46f, 0.38f));
-		Fog->SetVolumetricFog(true);
-		Fog->SetVolumetricFogScatteringDistribution(0.52f);
-		Fog->SetVolumetricFogExtinctionScale(0.62f);
+		Fog->SetVolumetricFog(false);
 	}
 
 	if (Clouds)
 	{
 		Clouds->SetLayerBottomAltitude(1.8f);
 		Clouds->SetLayerHeight(3.6f);
-		Clouds->SetbUsePerSampleAtmosphericLightTransmittance(true);
+		Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
 	}
 
 	if (World && World->HasBegunPlay())
@@ -299,20 +298,23 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.MotionBlurAmount = 0.f;
 
 	// High-stability Lumen reflection and GI overrides (scalability presets clamp per tier).
+	PP.bOverride_ReflectionMethod = false;
+	PP.bOverride_DynamicGlobalIlluminationMethod = false;
+	PP.bOverride_AmbientOcclusionIntensity = false;
 	PP.bOverride_LumenReflectionQuality = true;
-	PP.LumenReflectionQuality = 1.5f;
+	PP.LumenReflectionQuality = 1.0f;
 	PP.bOverride_LumenFrontLayerTranslucencyReflections = true;
 	PP.LumenFrontLayerTranslucencyReflections = true;
 	PP.bOverride_LumenMaxReflectionBounces = true;
 	PP.LumenMaxReflectionBounces = 1;
 	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
-	PP.LumenMaxRoughnessToTraceReflections = 0.62f;
+	PP.LumenMaxRoughnessToTraceReflections = 0.45f;
 	PP.bOverride_LumenRayLightingMode = true;
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
 	PP.bOverride_LumenFinalGatherQuality = true;
-	PP.LumenFinalGatherQuality = 1.25f;
+	PP.LumenFinalGatherQuality = 1.0f;
 	PP.bOverride_LumenSceneLightingQuality = true;
-	PP.LumenSceneLightingQuality = 1.15f;
+	PP.LumenSceneLightingQuality = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
 	PP.LumenAmbientOcclusionIntensity = 0.8f;
 }
@@ -382,6 +384,21 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.LumenMaxReflectionBounces = 2;
 	PP.bOverride_LumenRayLightingMode = true;
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
+}
+
+void FTourLookDev::ConfigureMenuCameraPostProcess(FPostProcessSettings& PP)
+{
+	ConfigureCameraPostProcess(PP);
+	// Orthographic circuit map uses directional sun + skylight specular; skip
+	// full-screen Lumen HWRT & SSAO passes while the Home/Vehicle map is shown.
+	PP.bOverride_ReflectionMethod = true;
+	PP.ReflectionMethod = EReflectionMethod::None;
+	PP.bOverride_DynamicGlobalIlluminationMethod = true;
+	PP.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
+	PP.bOverride_LumenFrontLayerTranslucencyReflections = true;
+	PP.LumenFrontLayerTranslucencyReflections = false;
+	PP.bOverride_AmbientOcclusionIntensity = true;
+	PP.AmbientOcclusionIntensity = 0.0f;
 }
 
 UDecalComponent* FTourLookDev::AttachCarGroundingShadow(AActor* CarActor)

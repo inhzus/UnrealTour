@@ -50,7 +50,8 @@ FLinearColor LayerTint(int32 Id)
 namespace TourCircuit
 {
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
-               FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections)
+               FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections,
+               UProceduralMeshComponent* Structures)
 {
     TArray<uint8> Data;
     if (!FFileHelper::LoadFileToArray(Data,*(FPaths::ProjectContentDir()/TEXT("Silverstone/Venue.bin")))) return false;
@@ -62,6 +63,29 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     auto* Wire=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
     if (!Opaque || !Wire) return false;
     int32 Solid=0,Decor=8;
+    // Spatially partition vertical non-collision venue structures into 600 m tiles
+    // so camera frustum culling and VSM shadow-page marking only touch nearby
+    // buildings instead of rasterizing all 1.07M venue triangles into every page.
+    constexpr double TileSizeCm = 60000.0;
+    TMap<FIntPoint, UProceduralMeshComponent*> VenueTiles;
+    TMap<FIntPoint, int32> TileSections;
+    auto GetVenueTile = [&](FIntPoint Key) -> UProceduralMeshComponent*
+    {
+        if (UProceduralMeshComponent** Found = VenueTiles.Find(Key)) return *Found;
+        auto* Comp = NewObject<UProceduralMeshComponent>(Structures->GetOwner());
+        Comp->SetMobility(EComponentMobility::Static);
+        Comp->SetupAttachment(Structures);
+        Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Comp->SetGenerateOverlapEvents(false);
+        Comp->SetCanEverAffectNavigation(false);
+        Comp->bUseAsyncCooking = false;
+        Comp->SetCastShadow(true);
+        Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+        Comp->RegisterComponent();
+        VenueTiles.Add(Key, Comp);
+        TileSections.Add(Key, 0);
+        return Comp;
+    };
     for (int32 Layer=0; Layer<Count; ++Layer)
     {
         int32 Id=0,N=0,M=0,Style=0;
@@ -104,15 +128,64 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             Batch.Indices[I]+=Start;
         }
         if (bGlass) continue;
-        // Reuse actual wall triangles in Chaos, including the pit lane gaps.
-        auto* Mesh=bWall ? Walls : Scene;
-        const int32 Section=bWall ? Solid++ : Decor++;
         // Exactly the flat driving surfaces in BuildSilverstoneVenue.py (sand,
         // kerbs, pit lane, paved runoff and sand borders). No walls or props.
         const bool bGround=Id==32 || Id==44 || Id==52 || Id==55 || Id==56 || Id==59;
         const FString Path=FString::Printf(TEXT("/Game/Track/Silverstone/T_SS_%d.T_SS_%d"),Id,Id);
         auto* Texture=LoadObject<UTexture2D>(nullptr,*Path);
         if (!Texture) return false;
+        if (!bWall && !bGround && Structures)
+        {
+            auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Structures);
+            Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
+            Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
+            Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
+            Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
+            Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
+            TMap<FIntPoint, TArray<int32>> CellTris;
+            for (int32 T = 0; T < Batch.Indices.Num(); T += 3)
+            {
+                const int32 I0 = Batch.Indices[T], I1 = Batch.Indices[T+1], I2 = Batch.Indices[T+2];
+                const FVector Centroid = (Batch.Points[I0] + Batch.Points[I1] + Batch.Points[I2]) * (1.0 / 3.0);
+                const FIntPoint Key(FMath::FloorToInt(Centroid.X / TileSizeCm), FMath::FloorToInt(Centroid.Y / TileSizeCm));
+                TArray<int32>& Dest = CellTris.FindOrAdd(Key);
+                Dest.Append({I0, I1, I2});
+            }
+            for (const TPair<FIntPoint, TArray<int32>>& Pair : CellTris)
+            {
+                UProceduralMeshComponent* TileComp = GetVenueTile(Pair.Key);
+                int32& SecIdx = TileSections[Pair.Key];
+                FBatch CellBatch;
+                TMap<int32, int32> Remap;
+                const TArray<int32>& SrcIdx = Pair.Value;
+                CellBatch.Indices.Reserve(SrcIdx.Num());
+                for (int32 VIdx : SrcIdx)
+                {
+                    int32* Mapped = Remap.Find(VIdx);
+                    if (!Mapped)
+                    {
+                        const int32 NewIdx = CellBatch.Points.Add(Batch.Points[VIdx]);
+                        CellBatch.Normals.Add(Batch.Normals[VIdx]);
+                        CellBatch.Tangents.Add(Batch.Tangents[VIdx]);
+                        CellBatch.Colors.Add(Batch.Colors[VIdx]);
+                        CellBatch.UVs.Add(Batch.UVs[VIdx]);
+                        Remap.Add(VIdx, NewIdx);
+                        CellBatch.Indices.Add(NewIdx);
+                    }
+                    else
+                    {
+                        CellBatch.Indices.Add(*Mapped);
+                    }
+                }
+                CellBatch.Publish(TileComp, false, SecIdx);
+                TileComp->SetMaterial(SecIdx, Mat);
+                ++SecIdx;
+            }
+            continue;
+        }
+        // Reuse actual wall triangles in Chaos, including the pit lane gaps.
+        auto* Mesh=bWall ? Walls : Scene;
+        const int32 Section=bWall ? Solid++ : Decor++;
         if (Mesh)
         {
             auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Mesh);

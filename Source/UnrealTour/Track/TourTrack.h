@@ -15,6 +15,7 @@ public:
     virtual void GetMeshId(FString& OutMeshId) override;
 };
 class UBoxComponent;
+class UDirectionalLightComponent;
 
 // Coordinates are centimetres. Start on the -Y axis driving toward +X.
 UCLASS()
@@ -25,6 +26,8 @@ class UNREALTOUR_API ATourTrack : public AActor
 public:
     ATourTrack();
     bool TraceGround(FHitResult& Hit,const FVector& Start,double Length) const;
+    // Toggle off-screen track mesh & cloud-shadow rendering while in the Main Menu.
+    void SetTrackRenderingVisible(bool bVisible);
     // Uniform samples, beginning at the grid, without a duplicate endpoint.
     static void BuildCenterline(TArray<FVector>& OutPoints);
     // Returns whether the car is between the edge lines. Phase advances by
@@ -44,5 +47,13 @@ private:
     TObjectPtr<UProceduralMeshComponent> LandscapeMesh;
 
     UPROPERTY()
+    TObjectPtr<UProceduralMeshComponent> VenueStructures;
+
+    UPROPERTY()
     TObjectPtr<UProceduralMeshComponent> Guardrails;
+
+    UPROPERTY()
+    TObjectPtr<UDirectionalLightComponent> SunLight;
+
+    bool bTrackRenderingVisible = true;
 };

@@ -122,17 +122,33 @@ namespace TourMenu
         void Round(float X, float Y, float W, float H, float Radius, Color C) const
         {
             if (W<=0 || H<=0) return;
-            const float R = FMath::Min(Radius, FMath::Min(W,H)*.5f);
-            const int N = FMath::Max(1, FMath::RoundToInt(S*R));
-            const float Y0 = FMath::RoundToFloat(Top+Y*S), Y1 = FMath::RoundToFloat(Top+(Y+H)*S);
-            if (Y1-Y0-2*N>0) Hud.DrawRect(C, Left+X*S, Y0+N, W*S, Y1-Y0-2*N);
-            for (int I=0; I<N; ++I)
+            const float PX=Left+X*S, PY=Top+Y*S, PW=W*S, PH=H*S;
+            const float R=FMath::Min(Radius*S,FMath::Min(PW,PH)*.5f);
+            if (R<1.f) { Hud.DrawRect(C,PX,PY,PW,PH); return; }
+            const int32 Segs=FMath::Clamp(FMath::CeilToInt(R*.45f),4,10);
+            const int32 Total=4*(Segs+1);
+            TArray<FVector2D,TInlineAllocator<48>> Pts;
+            Pts.Reserve(Total);
+            const float X0=PX+R, X1=PX+PW-R, Y0=PY+R, Y1=PY+PH-R;
+            const float Cx[4]={X1,X1,X0,X0}, Cy[4]={Y0,Y1,Y1,Y0}, A0[4]={-HALF_PI,0.f,HALF_PI,PI};
+            for (int32 Corner=0;Corner<4;++Corner)
+                for (int32 I=0;I<=Segs;++I)
+                {
+                    const float A=A0[Corner]+HALF_PI*(float(I)/float(Segs));
+                    Pts.Emplace(Cx[Corner]+R*FMath::Cos(A),Cy[Corner]+R*FMath::Sin(A));
+                }
+            const FVector2D Center(PX+PW*.5f,PY+PH*.5f);
+            FCanvasTriangleItem Item(FVector2D::ZeroVector,FVector2D::ZeroVector,FVector2D::ZeroVector,WhiteTex);
+            Item.BlendMode=SE_BLEND_Translucent;
+            Item.TriangleList.SetNumUninitialized(Total);
+            for (int32 I=0;I<Total;++I)
             {
-                const float T = (I+.5f)/N - 1;
-                const float D = N*(1 - FMath::Sqrt(FMath::Max(0.f, 1-T*T)));
-                Hud.DrawRect(C, Left+X*S+D, Y0+I, W*S-D*2, 1);
-                Hud.DrawRect(C, Left+X*S+D, Y1-I-1, W*S-D*2, 1);
+                FCanvasUVTri& Tri=Item.TriangleList[I];
+                Tri.V0_Pos=Center; Tri.V1_Pos=Pts[I]; Tri.V2_Pos=Pts[(I+1)%Total];
+                Tri.V0_UV=Tri.V1_UV=Tri.V2_UV=FVector2D::ZeroVector;
+                Tri.V0_Color=Tri.V1_Color=Tri.V2_Color=C;
             }
+            Target.DrawItem(Item);
         }
         void RoundBorder(float X, float Y, float W, float H, float Radius, Color Fill, Color Border) const
         {
@@ -273,17 +289,7 @@ namespace TourMenu
 
         void Pill(float X, float Y, float W, float H, Color C) const
         {
-            if (W<=0 || H<=0) return;
-            if (W<H) { Round(X, Y, W, H, W/2, C); return; }
-            const float R = H/2;
-            // Pixel-aligned scan lines keep rounded edges consistent from 720p to 4K.
-            const int N = FMath::Max(1, FMath::RoundToInt(S*H));
-            for (int I=0; I<N; ++I)
-            {
-                const float T = (I+.5f)*2/N - 1;
-                const float D = R*(1 - FMath::Sqrt(FMath::Max(0.f, 1-T*T)));
-                Hud.DrawRect(C, Left+(X+D)*S, FMath::RoundToFloat(Top+Y*S)+I, (W-D*2)*S, 1);
-            }
+            Round(X, Y, W, H, FMath::Min(W, H) * .5f, C);
         }
 
         FSlateFontInfo Font(float Size, const TCHAR* Face, int32 Tracking = 0, bool bMono = false) const

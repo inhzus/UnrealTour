@@ -1,4 +1,5 @@
 #include "CircuitScenery.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -49,8 +50,12 @@ struct FRoadside
 
     void Publish(UProceduralMeshComponent* Parent) const
     {
-        auto Batch = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
-                              bool bCastShadow = true, int32 EndCullCm = 0)
+        // Plain ISM + Static VSM shadow cache for Nanite meshes (Nanite performs
+        // GPU cluster culling natively); HISM for non-Nanite props for cluster
+        // frustum culling without disturbing visual range or silhouette.
+        auto BatchNanite = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
+                                    bool bCastShadow = true, int32 StartCullCm = 0, int32 EndCullCm = 0,
+                                    bool bRayTracing = true, bool bAffectDF = true)
         {
             UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
             if (!Asset || Transforms.IsEmpty()) return;
@@ -61,41 +66,66 @@ struct FRoadside
             Component->SetGenerateOverlapEvents(false);
             Component->SetCanEverAffectNavigation(false);
             Component->SetCastShadow(bCastShadow);
-            if (EndCullCm > 0) Component->SetCullDistances(0, EndCullCm);
+            Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+            Component->bVisibleInRayTracing = bRayTracing;
+            Component->bAffectDistanceFieldLighting = bAffectDF;
+            if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
             Component->SetStaticMesh(Asset);
             Component->AddInstances(Transforms, false, false, false);
             Component->RegisterComponent();
         };
 
-        // 100% True 3D Nanite foliage (zero 2D billboards anywhere in the scene)
-        Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), Firs, true);
-        Batch(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true);
-        Batch(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true);
-        Batch(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true);
-        Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"), Shrubs, false, 95000);
-        Batch(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), FarBeeches, false);
-        Batch(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), FarOldOaks, false);
-        Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), FarFirs, false);
+        auto BatchProp = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
+                                  bool bCastShadow = true, int32 StartCullCm = 0, int32 EndCullCm = 0,
+                                  bool bRayTracing = false, bool bAffectDF = false)
+        {
+            UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
+            if (!Asset || Transforms.IsEmpty()) return;
+            auto* Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(Parent->GetOwner());
+            Component->SetMobility(EComponentMobility::Static);
+            Component->SetupAttachment(Parent);
+            Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Component->SetGenerateOverlapEvents(false);
+            Component->SetCanEverAffectNavigation(false);
+            Component->SetCastShadow(bCastShadow);
+            Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+            Component->bVisibleInRayTracing = bRayTracing;
+            Component->bAffectDistanceFieldLighting = bAffectDF;
+            if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
+            Component->SetStaticMesh(Asset);
+            Component->AddInstances(Transforms, false, false, false);
+            Component->RegisterComponent();
+        };
 
-        // Natural stone ledges & trackside props
-        Batch(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 120000);
-        Batch(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"), Folds, true, 120000);
-        Batch(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 140000);
-        Batch(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), Cones, false, 60000);
-        Batch(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"), Extinguishers, false, 60000);
-        Batch(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, true, 140000);
-        Batch(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, true, 140000);
+        // 100% True 3D Nanite foliage (zero 2D billboards; EndCullCm=0 on all trees)
+        BatchNanite(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), Firs, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"), Shrubs, false, 75000, 95000, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), FarBeeches, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), FarOldOaks, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), FarFirs, false, 0, 0, false, false);
 
-        // Silverstone infield & venue 3D architecture
-        Batch(TEXT("/Game/Track/Infield/SM_InfieldPavilion.SM_InfieldPavilion"), Pavilions, true);
-        Batch(TEXT("/Game/Track/Infield/SM_TeamGarage.SM_TeamGarage"), TeamGarages, true);
-        Batch(TEXT("/Game/Track/Infield/SM_RaceTransporter.SM_RaceTransporter"), Transporters, true);
-        Batch(TEXT("/Game/Track/Infield/SM_HospitalityTent.SM_HospitalityTent"), Tents, true);
-        Batch(TEXT("/Game/Track/Infield/SM_TimingTower.SM_TimingTower"), TimingTowers, true);
-        Batch(TEXT("/Game/Track/Infield/SM_BigScreen.SM_BigScreen"), BigScreens, true);
-        Batch(TEXT("/Game/Track/Infield/SM_SpectatorStand.SM_SpectatorStand"), Stands, true);
-        Batch(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, true, 130000);
-        Batch(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, true);
+        // Natural stone ledges (Nanite) & non-Nanite trackside/farmland props (HISM)
+        BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"), Folds, true, 100000, 120000, false, false);
+        BatchProp(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, true, false);
+        BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), Cones, false, 45000, 60000, false, false);
+        BatchProp(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"), Extinguishers, false, 45000, 60000, false, false);
+        BatchProp(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, false, 115000, 140000, false, false);
+        BatchProp(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, false, 115000, 140000, false, false);
+
+        // Silverstone infield & venue 3D architecture (Nanite ISM + Static shadow cache)
+        BatchNanite(TEXT("/Game/Track/Infield/SM_InfieldPavilion.SM_InfieldPavilion"), Pavilions, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_TeamGarage.SM_TeamGarage"), TeamGarages, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_RaceTransporter.SM_RaceTransporter"), Transporters, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_HospitalityTent.SM_HospitalityTent"), Tents, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_TimingTower.SM_TimingTower"), TimingTowers, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_BigScreen.SM_BigScreen"), BigScreens, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_SpectatorStand.SM_SpectatorStand"), Stands, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, true, 115000, 130000, true, false);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, true, 0, 0, true, true);
 
         UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D fir=%d+%d beech=%d+%d oak=%d oldOak=%d+%d shrub=%d (0 billboards)"),
                Firs.Num(), FarFirs.Num(), Beeches.Num(), FarBeeches.Num(),

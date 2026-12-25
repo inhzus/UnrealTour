@@ -760,17 +760,34 @@ void ATourDisplay::DrawHUD()
     auto Round = [&](float X, float Y, float Width, float Height, float Radius, FLinearColor Ink)
     {
         if (Width <= 0 || Height <= 0) return;
-        const float R = FMath::Min(Radius, FMath::Min(Width, Height) * .5f);
-        const int N = FMath::Max(1, FMath::RoundToInt(S * R));
-        const float Y0 = FMath::RoundToFloat(Y*S), Y1 = FMath::RoundToFloat((Y + Height)*S);
-        if (Y1 - Y0 - 2*N > 0) DrawRect(Ink, X*S, Y0 + N, Width*S, Y1 - Y0 - 2*N);
-        for (int I = 0; I < N; ++I)
+        const float PX = X*S, PY = Y*S, PW = Width*S, PH = Height*S;
+        const float R = FMath::Min(Radius*S, FMath::Min(PW, PH) * .5f);
+        if (R < 1.f) { DrawRect(Ink, PX, PY, PW, PH); return; }
+        const int32 Segs = FMath::Clamp(FMath::CeilToInt(R * .45f), 4, 10);
+        const int32 Total = 4 * (Segs + 1);
+        TArray<FVector2D, TInlineAllocator<48>> Pts;
+        Pts.Reserve(Total);
+        const float X0 = PX + R, X1 = PX + PW - R, Y0 = PY + R, Y1 = PY + PH - R;
+        const float Cx[4] = {X1, X1, X0, X0}, Cy[4] = {Y0, Y1, Y1, Y0}, A0[4] = {-HALF_PI, 0.f, HALF_PI, PI};
+        for (int32 Corner = 0; Corner < 4; ++Corner)
+            for (int32 I = 0; I <= Segs; ++I)
+            {
+                const float A = A0[Corner] + HALF_PI * (float(I) / float(Segs));
+                Pts.Emplace(Cx[Corner] + R * FMath::Cos(A), Cy[Corner] + R * FMath::Sin(A));
+            }
+        const FVector2D Center(PX + PW * .5f, PY + PH * .5f);
+        const FTexture* WhiteTex = FCanvasTileItem(FVector2D::ZeroVector, FVector2D(1, 1), FLinearColor::White).Texture;
+        FCanvasTriangleItem Item(FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D::ZeroVector, WhiteTex);
+        Item.BlendMode = SE_BLEND_Translucent;
+        Item.TriangleList.SetNumUninitialized(Total);
+        for (int32 I = 0; I < Total; ++I)
         {
-            const float T = (I + .5f) / N - 1;
-            const float D = N * (1 - FMath::Sqrt(FMath::Max(0.f, 1 - T*T)));
-            DrawRect(Ink, X*S + D, Y0 + I, Width*S - D*2, 1);
-            DrawRect(Ink, X*S + D, Y1 - I - 1, Width*S - D*2, 1);
+            FCanvasUVTri& Tri = Item.TriangleList[I];
+            Tri.V0_Pos = Center; Tri.V1_Pos = Pts[I]; Tri.V2_Pos = Pts[(I + 1) % Total];
+            Tri.V0_UV = Tri.V1_UV = Tri.V2_UV = FVector2D::ZeroVector;
+            Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Ink;
         }
+        Canvas->DrawItem(Item);
     };
     auto Label = [&](const FString& Str, float X, float Y, float Size, FLinearColor Ink,
                      const TCHAR* Style = TEXT("Bold"), bool bCenterX = true,

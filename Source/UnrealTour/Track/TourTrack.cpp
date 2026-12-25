@@ -63,6 +63,20 @@ ATourTrack::ATourTrack()
     LandscapeMesh->SetGenerateOverlapEvents(false);
     LandscapeMesh->bUseComplexAsSimpleCollision=true;
     LandscapeMesh->bUseAsyncCooking=false;
+    // Flat road, runoff, verge terrain and infield paving do not need to cast
+    // shadows; excluding them eliminates VSM non-Nanite queue bloat.
+    LandscapeMesh->SetCastShadow(false);
+
+    VenueStructures = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("VenueStructures"));
+    VenueStructures->SetupAttachment(RootComponent);
+    VenueStructures->SetMobility(EComponentMobility::Static);
+    VenueStructures->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    VenueStructures->SetGenerateOverlapEvents(false);
+    VenueStructures->SetCanEverAffectNavigation(false);
+    VenueStructures->bUseAsyncCooking = false;
+    VenueStructures->SetCastShadow(true);
+    VenueStructures->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+
     Guardrails = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("Armco"));
     Guardrails->SetupAttachment(RootComponent);
     Guardrails->SetMobility(EComponentMobility::Static);
@@ -70,9 +84,10 @@ ATourTrack::ATourTrack()
     Guardrails->SetGenerateOverlapEvents(false);
     Guardrails->bUseComplexAsSimpleCollision = true;
     Guardrails->bUseAsyncCooking = false;
+    Guardrails->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
 
-    auto* Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("AfternoonSun"));
-    Sun->SetupAttachment(RootComponent);
+    SunLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("AfternoonSun"));
+    SunLight->SetupAttachment(RootComponent);
     auto* Air = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));
     Air->SetupAttachment(RootComponent);
     auto* Sky = CreateDefaultSubobject<USkyLightComponent>(TEXT("Ambient"));
@@ -85,7 +100,21 @@ ATourTrack::ATourTrack()
         TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
     if (CloudMaterial.Succeeded()) Clouds->SetMaterial(CloudMaterial.Object);
 
-    FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {Sun, Air, Sky, Fog, Clouds});
+    FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {SunLight, Air, Sky, Fog, Clouds});
+}
+
+void ATourTrack::SetTrackRenderingVisible(bool bVisible)
+{
+    if (bTrackRenderingVisible == bVisible) return;
+    bTrackRenderingVisible = bVisible;
+    if (LandscapeMesh) LandscapeMesh->SetVisibility(bVisible, true);
+    if (VenueStructures) VenueStructures->SetVisibility(bVisible, true);
+    if (Guardrails) Guardrails->SetVisibility(bVisible, true);
+    if (SunLight)
+    {
+        SunLight->bCastCloudShadows = bVisible;
+        SunLight->MarkRenderStateDirty();
+    }
 }
 
 bool ATourTrack::TraceGround(FHitResult& Hit,const FVector& Start,double Length) const
@@ -145,7 +174,7 @@ void ATourTrack::PostInitializeComponents()
     TArray<FVector> TreeSites;
     Pave(Course,Road,Trim);
     TArray<int32> GroundSections;
-    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections))
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
     Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
@@ -157,9 +186,10 @@ void ATourTrack::PostInitializeComponents()
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
            *GetNameSafe(LandscapeMesh->GetMaterial(6)));
     Trim.Publish(LandscapeMesh,false,1);
-    Windows.Publish(LandscapeMesh,false,2);
+    const int32 WindowSection=VenueStructures->GetNumSections();
+    Windows.Publish(VenueStructures,false,WindowSection);
     LandscapeMesh->SetMaterial(1,Surface);
-    LandscapeMesh->SetMaterial(2,Surface);
+    VenueStructures->SetMaterial(WindowSection,Surface);
     if (!InfieldPaving.Indices.IsEmpty())
     {
         InfieldPaving.Publish(LandscapeMesh,false,3);
@@ -182,7 +212,8 @@ void ATourTrack::PostInitializeComponents()
             MID->SetScalarParameterValue(TEXT("Specular"),I==1 ? .48f : .68f);
             MID->SetScalarParameterValue(TEXT("ClearCoat"),I==1 ? .08f : 1.f);
             MID->SetScalarParameterValue(TEXT("CoatRoughness"),I==1 ? .18f : .03f);
-            LandscapeMesh->SetMaterial(I,MID);
+            if (I==1) LandscapeMesh->SetMaterial(1,MID);
+            else VenueStructures->SetMaterial(WindowSection,MID);
         }
     }
 }

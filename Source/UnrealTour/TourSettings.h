@@ -170,6 +170,8 @@ namespace TourSettings
         bool bReflex = false;
         bool bRayReconstruction = false;
         int32 FrameGeneration = 0; // 0 = Off, 2 = 2x, 3 = 3x, 4 = 4x
+        // Session circuit preference (persisted in Saved/UserSettings.ini [Session], overridden by -TourTrack= / -Track=)
+        FString SelectedTrack = TEXT("silverstone-2024-gp");
         // Audio
         double MasterVolume = 1.0;
         double EngineVolume = 1.0;
@@ -269,6 +271,7 @@ namespace TourSettings
         TOptional<bool> RayReconstruction;
         TOptional<bool> Reflex;
         TOptional<int32> FrameGeneration;
+        TOptional<FString> Track;
         bool bDisplayCliOverride = false;
         bool bQualityCliOverride = false;
         bool bFpsCliOverride = false;

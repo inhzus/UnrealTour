@@ -15,6 +15,28 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
     bool& bOutReference, bool& bOutKerbGrassPhotos, bool& bOutCircuitPhotos)
 {
 #if WITH_DEV_AUTOMATION_TESTS
+    FString HudShotPath;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudShot="), HudShotPath, false) && !HudShotPath.IsEmpty())
+    {
+        static bool bHudShotRequested = false;
+        double ShotAt = 3.2;
+        FParse::Value(FCommandLine::Get(), TEXT("TourHudShotAt="), ShotAt);
+        if (!bHudShotRequested && Time >= ShotAt)
+        {
+            bHudShotRequested = true;
+            const FString FullPath = FPaths::IsRelative(HudShotPath) ? (FPaths::ProjectDir() / HudShotPath) : HudShotPath;
+            const FString Dir = FPaths::GetPath(FullPath);
+            if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
+            FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR HUD SHOT %s track=%s time=%.2f"),
+                *FullPath, *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(), Time);
+        }
+        if (bHudShotRequested && Time >= ShotAt + 0.8)
+        {
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
+    }
     if (!GIsEditor && FParse::Param(FCommandLine::Get(), TEXT("TourSettingsShot")))
     {
         static int32 ShotStage = -1;

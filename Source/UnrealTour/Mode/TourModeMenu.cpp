@@ -56,9 +56,17 @@ void ATourDriver::SyncMenuStage(bool bSave)
 {
     MenuPreviewAt = Menu.Clock;
     if (TourMenu::GetVehicle(Menu).Paints.IsEmpty() || TourMenu::GetTrack(Menu).Variations.IsEmpty()) return;
-    EnsureActiveTrack(TourMenu::GetTrack(Menu).CircuitId);
+    const TourMenu::FTrackEntry& TrackEntry = TourMenu::GetTrack(Menu);
+    EnsureActiveTrack(TrackEntry.CircuitId);
     if (MenuStage) MenuStage->ApplyState(Menu);
-    if (bSave && MenuPage == TourMenu::EPage::Home && !bMenuNoSave) TourMenu::SaveMenuState(Menu, MenuSettingsCommand);
+    if (bSave && MenuPage == TourMenu::EPage::Home && !bMenuNoSave)
+    {
+        TourMenu::SaveMenuState(Menu, MenuSettingsCommand);
+        const bool bTrackChanged = !Settings.SelectedTrack.Equals(TrackEntry.Id, ESearchCase::IgnoreCase);
+        Settings.SelectedTrack = TrackEntry.Id;
+        if (bTrackChanged && !SettingsCli.bIgnoreUserSettings && !SettingsPath.IsEmpty())
+            TourSettings::SaveToFile(Settings, SettingsPath);
+    }
 }
 
 void ATourDriver::HandleMenuCommand(TourMenu::EMenuCommand Command)
@@ -262,6 +270,7 @@ void ATourDriver::StartDriveFromMenu()
     UE_LOG(LogTemp, Display, TEXT("TOUR MENU start drive vehicle=%s paint=%s track=%s view=%s"),
         *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id, *TourMenu::GetTrack(Menu).Id,
         *TourMenu::MapViewId(Menu.MapView));
+    bStartedFromMenu = true;
     InitDrive();
 }
 

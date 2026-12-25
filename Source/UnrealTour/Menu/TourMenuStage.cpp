@@ -287,6 +287,7 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
     View = State.MapView;
 
     const TourMenu::FTrackEntry& TrackEntry = TourMenu::GetTrack(State);
+    const bool bCircuitChanged = (ActiveCircuitId != TrackEntry.CircuitId);
     ActiveCircuitId = TrackEntry.CircuitId;
     if (BuiltTrackId != TrackEntry.Id || BuiltVariation != State.Variation)
     {
@@ -299,6 +300,11 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
             ++RebuildCount;
             bCircuitCameraInit = false;
         }
+    }
+    if (bCircuitChanged || !bCircuitCameraInit)
+    {
+        bCircuitCameraInit = false;
+        TickCamera(0.f);
     }
 
     const TourMenu::FVehicleEntry& Vehicle = TourMenu::GetVehicle(State);

@@ -327,6 +327,7 @@ private:
     bool bMenuCapture = false;
     bool bMenuBench = false;
     bool bMenuNoSave = false;
+    bool bStartedFromMenu = false;
     TOptional<bool> MenuTrackShowcaseState;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
 };

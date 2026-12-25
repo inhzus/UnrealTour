@@ -46,6 +46,14 @@ void FTourTelemetry::ConfigureSectorFractions(double Sector1Fraction, double Sec
     const int32 S2 = FMath::Clamp(FMath::RoundToInt(Sector2Fraction * double(Bins)), S1 + 1, Bins - 1);
     ActiveSplitOne = S1;
     ActiveSplitTwo = S2;
+    FMemory::Memzero(Reference, sizeof(Reference));
+    FMemory::Memzero(Current, sizeof(Current));
+    Completed = 0;
+    Recorded = 0;
+    PreviousBin = 0.;
+    PreviousTime = 0.;
+    Sector = 1;
+    Delta.Reset();
 }
 
 void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)

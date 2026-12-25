@@ -4,6 +4,7 @@
 #include "HAL/FileManager.h"
 #include "TourMenuModel.h"
 #include "TourMenuMap.h"
+#include "TourCircuitDiagram.h"
 #include "../TourDisplay.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -81,15 +82,23 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
     }
 
     const TArray<FTrackEntry>& Tracks = TourMenu::Tracks();
-    TestTrue(TEXT("At least one track is registered"), Tracks.Num() >= 1);
+    TestTrue(TEXT("Both Silverstone and Spa are registered in Menu"), Tracks.Num() >= 2);
     int32 SilverIndex = INDEX_NONE;
+    int32 SpaIndex = INDEX_NONE;
     for (int32 I = 0; I < Tracks.Num(); ++I)
+    {
         if (Tracks[I].Id == TEXT("silverstone-2024-gp")) SilverIndex = I;
+        if (Tracks[I].Id == TEXT("spa-francorchamps-gp")) SpaIndex = I;
+    }
     TestTrue(TEXT("Silverstone 2024 GP is registered"), SilverIndex != INDEX_NONE);
+    TestTrue(TEXT("Spa-Francorchamps GP is registered in Menu"), SpaIndex != INDEX_NONE);
     if (SilverIndex != INDEX_NONE)
     {
         const FTrackEntry& Track = Tracks[SilverIndex];
         TestTrue(TEXT("Surveyed length 5891 m"), FMath::IsNearlyEqual(Track.LengthM, 5891., 1.5));
+        TestTrue(TEXT("FIA length 5891 m"), FMath::IsNearlyEqual(Track.FiaLengthM, 5891., 0.1));
+        TestEqual(TEXT("Silverstone country tag UK"), Track.CountryTag, FString(TEXT("UK")));
+        TestTrue(TEXT("Silverstone elevation relief 11.1 m"), FMath::IsNearlyEqual(Track.ElevationGainM, 11.1, 0.2));
         TestEqual(TEXT("Silverstone direction"),Track.Direction,FString(TEXT("Clockwise")));
         TestTrue(TEXT("An empty paint list resolves safely"),FVehicleEntry{}.Paint(0).Id.IsEmpty());
         TestTrue(TEXT("An empty layout list resolves safely"),FTrackEntry{}.Variation(0).Id.IsEmpty());
@@ -102,7 +111,41 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestEqual(TEXT("Current GP variation"), Track.Variation(0).Id, FString(TEXT("gp-2024")));
         TestTrue(TEXT("Variation wraps"), Track.Variation(-1).Id == Track.Variation(0).Id);
         TestFalse(TEXT("Description present"), Track.Description.IsEmpty());
+        TestFalse(TEXT("Character summary present"), Track.CharacterSummary.IsEmpty());
+        TestEqual(TEXT("Silverstone 6 corner highlights"), Track.Highlights.Num(), 6);
         TestTrue(TEXT("Named corner complexes"), Track.CornerNames.Num() >= 15);
+    }
+    if (SpaIndex != INDEX_NONE)
+    {
+        const FTrackEntry& Spa = Tracks[SpaIndex];
+        TestEqual(TEXT("Spa CircuitId"), Spa.CircuitId, TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+        TestEqual(TEXT("Spa country tag BELGIUM"), Spa.CountryTag, FString(TEXT("BELGIUM")));
+        TestTrue(TEXT("Spa FIA length 7004 m"), FMath::IsNearlyEqual(Spa.FiaLengthM, 7004., 0.1));
+        TestTrue(TEXT("Spa surveyed length ~7004 m"), FMath::IsNearlyEqual(Spa.LengthM, 7004., 5.0));
+        TestEqual(TEXT("Spa 19 FIA corners"), Spa.CornerCount, 19);
+        TestTrue(TEXT("Spa elevation relief 102.2 m"), FMath::IsNearlyEqual(Spa.ElevationGainM, 102.2, 0.2));
+        TestFalse(TEXT("Spa description present"), Spa.Description.IsEmpty());
+        TestFalse(TEXT("Spa character summary present"), Spa.CharacterSummary.IsEmpty());
+        TestEqual(TEXT("Spa 6 corner-by-corner highlights"), Spa.Highlights.Num(), 6);
+        bool bHasEauRouge = false, bHasKemmel = false, bHasLesCombes = false,
+             bHasPouhon = false, bHasBlanchimont = false, bHasBusStop = false;
+        for (const FCornerHighlight& Hl : Spa.Highlights)
+        {
+            if (Hl.Name.Contains(TEXT("Eau Rouge"))) bHasEauRouge = true;
+            if (Hl.Name.Contains(TEXT("Kemmel"))) bHasKemmel = true;
+            if (Hl.Name.Contains(TEXT("Les Combes"))) bHasLesCombes = true;
+            if (Hl.Name.Contains(TEXT("Pouhon"))) bHasPouhon = true;
+            if (Hl.Name.Contains(TEXT("Blanchimont"))) bHasBlanchimont = true;
+            if (Hl.Name.Contains(TEXT("Bus Stop"))) bHasBusStop = true;
+        }
+        TestTrue(TEXT("Spa guide includes Eau Rouge/Raidillon, Kemmel, Les Combes, Pouhon, Blanchimont, Bus Stop"),
+            bHasEauRouge && bHasKemmel && bHasLesCombes && bHasPouhon && bHasBlanchimont && bHasBusStop);
+
+        FTrackVisualData SpaVisual;
+        TestTrue(TEXT("Spa visual data builds"), BuildTrackVisualData(Spa, SpaVisual));
+        TestEqual(TEXT("Spa bends converted"), SpaVisual.Bends.Num(), 19);
+        TestTrue(TEXT("Spa 2D diagram points populated"), DiagramPoints(Spa.CircuitId).Num() > 1000);
+        TestTrue(TEXT("Spa 2D diagram landmarks populated"), DiagramLandmarks(Spa.CircuitId).Num() >= 9);
     }
 
     for (int32 I = 0; I < int32(EMapView::Count); ++I)
@@ -163,6 +206,17 @@ bool FTourMenuStateTest::RunTest(const FString&)
     MoveVehicle(State, -1);
     TestEqual(TEXT("MoveVehicle returns to SU7"), State.Vehicle, 0);
     TestTrue(TEXT("Paint stays valid for SU7"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
+
+    // Track cycling between Silverstone GP and Spa-Francorchamps.
+    TestEqual(TEXT("Default track is Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
+    MoveTrack(State, 1);
+    TestEqual(TEXT("MoveTrack advances to Spa"), GetTrack(State).Id, FString(TEXT("spa-francorchamps-gp")));
+    MoveTrack(State, 1);
+    TestEqual(TEXT("MoveTrack wraps back to Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
+    MoveTrack(State, -1);
+    TestEqual(TEXT("MoveTrack wraps backwards to Spa"), GetTrack(State).Id, FString(TEXT("spa-francorchamps-gp")));
+    MoveTrack(State, -1);
+    TestEqual(TEXT("MoveTrack returns to Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
 
     MoveMapView(State, 1);
     TestTrue(TEXT("Map view advances"), State.MapView == EMapView::TopDown);
@@ -326,6 +380,23 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     MoveVehicle(Gt3Restored, 1);
     TestEqual(TEXT("GT3 paint retained"), GetPaint(Gt3Restored).Id, FString(TEXT("smeraldo")));
     TestEqual(TEXT("GT3 restores from user config"), GetVehicle(Gt3Restored).Id, FString(TEXT("huracan-gt3")));
+
+    // Spa selection persistence round-trip and -Track=Spa alias resolution.
+    FMenuState SpaState;
+    FConfigValues SpaAlias;
+    SpaAlias.Track = TEXT("Spa");
+    ApplyConfig(SpaState, SpaAlias);
+    TestEqual(TEXT("Spa alias resolves to spa-francorchamps-gp"), GetTrack(SpaState).Id, FString(TEXT("spa-francorchamps-gp")));
+    TestTrue(TEXT("Spa user config writes"), WriteUserConfig(UserPath, SpaState, TEXT("")));
+    const FConfigValues SpaReloaded = ReadConfigFile(UserPath);
+    TestEqual(TEXT("Spa saved track id"), SpaReloaded.Track, FString(TEXT("spa-francorchamps-gp")));
+    FMenuState SpaRestored;
+    ResolveConfig(SpaRestored, Defaults, SpaReloaded, FConfigValues());
+    TestEqual(TEXT("Spa restores from user config"), GetTrack(SpaRestored).Id, FString(TEXT("spa-francorchamps-gp")));
+    FConfigValues SilverCli;
+    SilverCli.Track = TEXT("Silverstone");
+    ResolveConfig(SpaRestored, Defaults, SpaReloaded, SilverCli);
+    TestEqual(TEXT("CLI Silverstone overrides saved Spa"), GetTrack(SpaRestored).Id, FString(TEXT("silverstone-2024-gp")));
 
     IFileManager::Get().DeleteDirectory(*Dir, false, true);
     return true;

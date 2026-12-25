@@ -143,8 +143,17 @@ void ATourDriver::BeginPlay()
     }
     else
     {
-        TourMenu::LoadMenuState(Menu, &MenuSettingsCommand);
+        const TourMenu::FConfigValues Defaults = TourMenu::ReadConfigFile(TourMenu::DefaultMenuConfigPath());
+        TourMenu::FConfigValues User = TourMenu::ReadConfigFile(TourMenu::UserMenuConfigPath());
+        if (User.Track.IsEmpty() && bSettingsLoadedFile && !Settings.SelectedTrack.IsEmpty())
+            User.Track = Settings.SelectedTrack;
+        const TourMenu::FConfigValues Cli = TourMenu::CliConfig();
+        TourMenu::ResolveConfig(Menu, Defaults, User, Cli, &MenuSettingsCommand);
+        Menu.Clock = 0.;
+        Menu.Status.Reset();
+        Menu.StatusUntil = -1.;
     }
+    Settings.SelectedTrack = TourMenu::GetTrack(Menu).Id;
     if (bWantMenu)
     {
         ApplyRuntimeSettings(true, nullptr);
@@ -176,6 +185,7 @@ bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
     NewTrack->SetTrackId(TargetId);
     NewTrack->FinishSpawning(FTransform::Identity);
     Circuit = NewTrack;
+    FTourLookDev::SetCloudsVisible(World, Settings.bClouds);
     if (bMenu)
     {
         Circuit->SetTrackRenderingVisible(MenuPage == TourMenu::EPage::Track);
@@ -261,8 +271,11 @@ void ATourDriver::InitDrive()
     ActiveRaceMode = SessionMenu.RaceMode;
 
     // Ensure the world track actor matches the selected circuit and build its 3D route & sectors.
-    // Explicit -TourTrack= / -Track= CLI overrides take precedence even for circuits not yet exposed in Main Menu.
+    // On direct launches, explicit -TourTrack= / -Track= CLI overrides take precedence;
+    // when launched from the live Main Menu, CLI already seeded startup state while live user
+    // circuit switches in Menu remain authoritative.
     TourTrackRegistry::ETourCircuitId TargetTrackId = TourMenu::GetTrack(SessionMenu).CircuitId;
+    if (!bStartedFromMenu)
     {
         FString CliTrack;
         if (!FParse::Value(CmdLine, TEXT("TourTrack="), CliTrack) || CliTrack.IsEmpty())
@@ -273,6 +286,7 @@ void ATourDriver::InitDrive()
                 TargetTrackId = Found->CircuitId;
         }
     }
+    bStartedFromMenu = false;
     EnsureActiveTrack(TargetTrackId);
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> ActiveSurvey =
         IsValid(Circuit) ? Circuit->GetSurvey() : TourTrackRegistry::GetSurvey(TargetTrackId);

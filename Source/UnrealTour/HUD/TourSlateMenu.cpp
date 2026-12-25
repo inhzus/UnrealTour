@@ -47,11 +47,18 @@ void FPanel::Menu(const ATourDriver& Car) const
     const double TrackSec1Frac=TourTrackRegistry::ById(TrackEntry.CircuitId).SectorFractions[0];
     const FString TrackBanner=FString::Printf(TEXT("%s     /     %s"),*TrackEntry.CountryTag,*TrackEntry.LayoutTag);
     const C MutedText=RGB(0x64748b);
-    GlassBox(60,119,493,Home?177:Track?146:126,RGB(0x07101a,.68f),17);
-    Text(84,147,Track?TrackBanner:GT?FString(TEXT("LAMBORGHINI     /     GT3")):FString(TEXT("XIAOMI     /     ELECTRIC")),13,Lime,412);
-    Text(84,194,Track?TrackEntry.Name:GT?FString(TEXT("Huracán GT3")):FString(TEXT("SU7 Ultra")),40,Paper,379,false,"BoldItalic");
+    GlassBox(60,119,493,Home?177:Track?176:126,RGB(0x07101a,.68f),17);
+    Text(84,147,Track?TrackBanner:GT?FString(TEXT("LAMBORGHINI     /     GT3")):FString(TEXT("XIAOMI     /     ELECTRIC")),13,Lime,365);
+    if (Track && Tracks().Num()>1)
+        Text(506,147,FString::Printf(TEXT("%02d / %02d"),WrapIndex(M.Track,Tracks().Num())+1,Tracks().Num()),11,Mist,64,true);
+    Text(84,194,Track?TrackEntry.Name:GT?FString(TEXT("Huracán GT3")):FString(TEXT("SU7 Ultra")),40,Paper,368,false,"BoldItalic");
     if (Track)
-        Text(84,239,FString::Printf(TEXT("%.3f KM   ·   %d TURNS   ·   %s"),TrackEntry.LengthM*0.001,TrackEntry.CornerCount,*TrackEntry.Direction.ToUpper()),11,Mist,446);
+    {
+        if (Tracks().Num()>1) { Arrow(482,190,-1); Arrow(519,190,1); }
+        Text(84,236,FString::Printf(TEXT("%.3f KM   ·   %d TURNS   ·   %.1f M ELEV   ·   %s"),
+            TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM,*TrackEntry.Direction.ToUpper()),11,Mist,446);
+        Text(84,268,TrackEntry.CharacterSummary,11,Paper,446);
+    }
     if (Home)
     {
         if (Vehicles().Num()>1) { Arrow(482,185,-1); Arrow(519,185,1); }
@@ -101,8 +108,8 @@ void FPanel::Menu(const ATourDriver& Car) const
         Map(1365,251,278,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
         Box(1216,372,298,1,Rule);
         const FString StatsLine = TrackEntry.ElevationGainM >= 1.0
-            ? FString::Printf(TEXT("%.3f KM     /     %d TURNS     /     %.0f M ELEV"),TrackEntry.LengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM)
-            : FString::Printf(TEXT("%.3f KM     /     %d TURNS     /     %d SECTORS"),TrackEntry.LengthM*0.001,TrackEntry.CornerCount,TrackEntry.SectorCount);
+            ? FString::Printf(TEXT("%.3f KM   /   %d TURNS   /   %.1f M ELEV"),TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM)
+            : FString::Printf(TEXT("%.3f KM   /   %d TURNS   /   %d SECTORS"),TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.SectorCount);
         Text(1365,399,StatsLine,12,Paper,306,true);
     }
     if (!Garage)
@@ -113,7 +120,7 @@ void FPanel::Menu(const ATourDriver& Car) const
         if (Home)
         {
             Map(132,776,96,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
-            Text(206,758,TrackEntry.Name,20,Focus==EFocus::Track?Lime:Paper,310);
+            Text(206,758,TrackEntry.Name,20,Focus==EFocus::Track?Lime:Paper,296);
             if (Tracks().Num()>1) { Arrow(526,758,-1); Arrow(568,758,1); }
             if (TrackEntry.Variations.Num()>1)
             {
@@ -122,7 +129,8 @@ void FPanel::Menu(const ATourDriver& Car) const
             }
             else
             {
-                Text(206,795,FString::Printf(TEXT("%s   ·   %.3f km   ·   %d Turns"),*GetVariation(M).Name,TrackEntry.LengthM*0.001,TrackEntry.CornerCount),12,Mist,366);
+                Text(206,795,FString::Printf(TEXT("%s   ·   %.3f km   ·   %d Turns   ·   %.1f m"),
+                    *TrackEntry.CountryTag,TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM),12,Mist,366);
             }
             Box(592,747,1,58,Rule);
             Text(708,750,TEXT("SESSION   /   R"),10,Lime,190,true);
@@ -174,7 +182,9 @@ void FPanel::Menu(const ATourDriver& Car) const
     }
     else
     {
-        Text(84,861,TEXT("A D   Mode       W S / N   Grid       H   Difficulty"),12,Paper,410);
+        Text(84,861,Tracks().Num()>1
+            ? TEXT("Q E / LB RB   Circuit     A D   Mode     N   Grid     H   Difficulty")
+            : TEXT("A D   Mode       W S / N   Grid       H   Difficulty"),12,Paper,432);
         GlassBox(530,846,210,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         Text(635,861,TEXT("TAB / X   Circuit Guide"),12,Car.bMenuDetails?Lime:Paper,190,true);
     }
@@ -182,12 +192,35 @@ void FPanel::Menu(const ATourDriver& Car) const
     if (HasStatus(M)) Text(954,861,M.Status,12,Lime,400);
     if (Car.bMenuDetails)
     {
-        GlassBox(60,318,500,225,Glass,18);
-        Text(85,356,Garage?TEXT("TECHNICAL DATA"):TEXT("CIRCUIT GUIDE"),14,Lime,438);
-        Text(85,405,Garage?Vehicle.Drivetrain:GetVariation(M).Name,22,Paper,440);
-        Text(85,452,Garage?FString::Printf(TEXT("%.0f Nm   /   %.0f kg   /   0–100   %.2f s"),Vehicle.TorqueNm,Vehicle.MassKg,Vehicle.ZeroTo100S)
-            :FString::Printf(TEXT("%s   ·   %.1f–%.1f m width   ·   %d bends"),*TrackEntry.Direction,TrackEntry.MinWidthM,TrackEntry.MaxWidthM,TrackEntry.CornerCount),15,Mist,445);
-        Text(85,503,Garage?Vehicle.CreditLine:GetVariation(M).Description,12,Mist,445);
+        if (Garage)
+        {
+            GlassBox(60,318,500,225,Glass,18);
+            Text(85,356,TEXT("TECHNICAL DATA"),14,Lime,438);
+            Text(85,405,Vehicle.Drivetrain,22,Paper,440);
+            Text(85,452,FString::Printf(TEXT("%.0f Nm   /   %.0f kg   /   0–100   %.2f s"),Vehicle.TorqueNm,Vehicle.MassKg,Vehicle.ZeroTo100S),15,Mist,445);
+            Text(85,503,Vehicle.CreditLine,12,Mist,445);
+        }
+        else
+        {
+            GlassBox(60,314,520,392,RGB(0x07101a,.90f),18);
+            Text(85,342,TEXT("CIRCUIT GUIDE"),13,Lime,210);
+            Text(555-76,342,FString::Printf(TEXT("%s  ·  %.3f KM"),*TrackEntry.CountryTag,TrackEntry.FiaLengthM*0.001),11,Mist,152,true);
+            Text(85,374,GetVariation(M).Name,20,Paper,468);
+            Text(85,406,FString::Printf(TEXT("%d turns   ·   %.1f m relief   ·   %.1f–%.1f m width   ·   %s"),
+                TrackEntry.CornerCount,TrackEntry.ElevationGainM,TrackEntry.MinWidthM,TrackEntry.MaxWidthM,*TrackEntry.Direction),12,Mist,470);
+            Text(85,436,TrackEntry.CharacterSummary,11,Paper,470);
+            Box(85,458,470,1,Rule);
+            Text(85,478,TEXT("KEY CORNERS & SECTORS"),11,Lime,260);
+            const int32 MaxRows = FMath::Min(TrackEntry.Highlights.Num(), 6);
+            for (int32 I=0; I<MaxRows; ++I)
+            {
+                const float RowY = 505.f + I * 32.f;
+                const FCornerHighlight& Hl = TrackEntry.Highlights[I];
+                Text(85,RowY,Hl.Code,10,Lime,58);
+                Text(148,RowY,Hl.Name,11,Paper,148);
+                Text(300,RowY,Hl.Note,10,Mist,256);
+            }
+        }
     }
 }
 }

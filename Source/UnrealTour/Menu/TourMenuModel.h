@@ -98,6 +98,13 @@ namespace TourMenu
         FString Description;
     };
 
+    struct FCornerHighlight
+    {
+        FString Code;
+        FString Name;
+        FString Note;
+    };
+
     struct FTrackEntry
     {
         TourTrackRegistry::ETourCircuitId CircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
@@ -109,8 +116,10 @@ namespace TourMenu
         FString LayoutName;
         FString LayoutTag;
         FString Description;
+        FString CharacterSummary;
         FString LayoutSource;
         double LengthM = 0.;
+        double FiaLengthM = 0.;
         double ElevationGainM = 0.;
         int32 CornerCount = 0;
         int32 SectorCount = 3;
@@ -119,6 +128,7 @@ namespace TourMenu
         double MaxWidthM = 0.;
         TArray<FString> CornerNames;
         TArray<FString> BendLabels;
+        TArray<FCornerHighlight> Highlights;
         TArray<FTrackVariant> Variations;
         const FTrackVariant& Variation(int32 Index) const;
     };

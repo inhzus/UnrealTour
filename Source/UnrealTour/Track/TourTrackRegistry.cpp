@@ -20,14 +20,14 @@ namespace
         D.TrackId = FName(TEXT("silverstone-2024-gp"));
         D.DisplayName = TEXT("Silverstone Circuit");
         D.ShortName = TEXT("Silverstone GP");
-        D.CountryTag = TEXT("GREAT BRITAIN");
+        D.CountryTag = TEXT("UK");
         D.Region = TEXT("Northamptonshire, United Kingdom");
         D.LayoutId = TEXT("gp-2024");
         D.LayoutName = TEXT("2024 Grand Prix");
         D.LayoutTag = TEXT("GRAND PRIX");
         D.LayoutDescription = TEXT("Surveyed GP loop through the short-course junctions (current game layout)");
         D.Direction = TEXT("Clockwise");
-        D.Description = TEXT("Surveyed 2024 Grand Prix loop. Clockwise, flat asphalt, 18 numbered bends from Abbey to Club with variable 12.4-17.2 m road width and kerbed corner complexes.");
+        D.Description = TEXT("Surveyed 2024 Grand Prix loop. Clockwise, 11.1 m FIA elevation relief, 18 numbered bends from Abbey to Club with variable 12.4-17.2 m road width and kerbed corner complexes.");
         D.LayoutSource = TEXT("Tools/Track/BuildSilverstone.py  /  Source/UnrealTour/Track/Silverstone.inl");
         D.Aliases = {
             TEXT("silverstone"), TEXT("silverstone-gp"), TEXT("silverstone-2024-gp"),
@@ -35,7 +35,7 @@ namespace
         };
 
         D.LengthM = 5891.0;
-        D.ElevationGainM = 0.0;
+        D.ElevationGainM = 11.1;
         D.CornerCount = 18;
         D.SectorCount = 3;
         D.SectorFractions[0] = 178.0 / 600.0;
@@ -154,8 +154,8 @@ namespace
         D.SectorCount = 3;
         D.SectorFractions[0] = 2210.0 / 7004.0;
         D.SectorFractions[1] = 5180.0 / 7004.0;
-        // Stage 1 keeps Spa accessible via -Track=Spa / -TourTrack=Spa while Stage 2 UI opens the menu selector.
-        D.bExposedInMenu = false;
+        // Stage 2 UI exposes Spa-Francorchamps in the Main Menu selector alongside Silverstone GP.
+        D.bExposedInMenu = true;
         D.bUseRealElevationInDiorama = true;
 
         D.ContentBinDir = TEXT("Spa");
@@ -163,7 +163,7 @@ namespace
         D.AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
         D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
         D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
-        D.MinimapAspectBias = 1.15;
+        D.MinimapAspectBias = 1.45;
 
         // Classic Spa Red-Yellow FIA Kerbs
         D.KerbStyle.WidthCm = 103.0;

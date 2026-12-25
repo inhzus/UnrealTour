@@ -1,5 +1,6 @@
 #include "TourSettings.h"
 #include "Rendering/TourLookDev.h"
+#include "Track/TourTrackRegistry.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourAssists.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
@@ -978,6 +979,10 @@ void Validate(FTourSettings& S)
     S.FfbGain = ClampFinite(S.FfbGain, 0.0, 1.50, 1.00);
     S.FfbDamping = ClampFinite(S.FfbDamping, 0.0, 1.00, 0.15);
     if (!IsValidWheelRotation(S.WheelRotationDeg)) S.WheelRotationDeg = 540;
+    if (const TourTrackRegistry::FTourTrackDescriptor* TrackDesc = TourTrackRegistry::Find(S.SelectedTrack))
+        S.SelectedTrack = TrackDesc->TrackId.ToString();
+    else
+        S.SelectedTrack = TourTrackRegistry::ById(TourTrackRegistry::ETourCircuitId::SilverstoneGP).TrackId.ToString();
 }
 
 bool FTourSettings::Equals(const FTourSettings& O) const
@@ -997,7 +1002,8 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(SteeringDeadzone, O.SteeringDeadzone) &&
         bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
         Nearly(FfbDamping, O.FfbDamping) && bFfbInvert == O.bFfbInvert &&
-        WheelRotationDeg == O.WheelRotationDeg;
+        WheelRotationDeg == O.WheelRotationDeg &&
+        SelectedTrack.Equals(O.SelectedTrack, ESearchCase::IgnoreCase);
 }
 
 bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
@@ -1077,6 +1083,18 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
         }
         const FString Key = Line.Left(Eq).TrimStartAndEnd();
         const FString Value = Line.Mid(Eq + 1).TrimStartAndEnd();
+        if (FCString::Stricmp(*Section, TEXT("Session")) == 0 && FCString::Stricmp(*Key, TEXT("Track")) == 0)
+        {
+            if (const TourTrackRegistry::FTourTrackDescriptor* TrackDesc = TourTrackRegistry::Find(Value))
+            {
+                InOut.SelectedTrack = TrackDesc->TrackId.ToString();
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: unknown track [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
         const FOptionDef* Match = nullptr;
         for (const FOptionDef& Def : Options())
         {
@@ -1129,6 +1147,8 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
         }
         if (bWroteSection) Content += TEXT("\n");
     }
+    Content += TEXT("[Session]\n");
+    Content += FString::Printf(TEXT("Track=%s\n\n"), *Settings.SelectedTrack);
     const bool bOk = FFileHelper::SaveStringToFile(Content, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     if (!bOk && OutError) *OutError = FString::Printf(TEXT("Cannot write settings file %s"), *Path);
     if (bOk && OutError) OutError->Reset();
@@ -1382,6 +1402,18 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(FString::Printf(TEXT("TourFG=%d"), Fg));
     }
 
+    FString TrackText;
+    if ((!FParse::Value(Stream, TEXT("TourTrack="), TrackText) || TrackText.IsEmpty()))
+        FParse::Value(Stream, TEXT("Track="), TrackText);
+    if (!TrackText.IsEmpty())
+    {
+        if (const TourTrackRegistry::FTourTrackDescriptor* Found = TourTrackRegistry::Find(TrackText))
+        {
+            Cli.Track = Found->TrackId.ToString();
+            Add(FString::Printf(TEXT("Track=%s"), *Cli.Track.GetValue()));
+        }
+    }
+
     int32 Dummy = 0;
     // Play.cmd/DriveAI.cmd always pass -fullscreen as the launcher default, so
     // only -windowed/-ResX/-ResY count as explicit display overrides. Saved
@@ -1505,6 +1537,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
         if (!Out.bReflex && !Cli.FrameGeneration.IsSet()) Out.FrameGeneration = 0;
     }
     if (Cli.FrameGeneration.IsSet()) Out.FrameGeneration = Cli.FrameGeneration.GetValue();
+    if (Cli.Track.IsSet()) Out.SelectedTrack = Cli.Track.GetValue();
     Validate(Out);
     return Out;
 }

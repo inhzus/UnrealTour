@@ -58,7 +58,7 @@ public:
                 Blur(TourUI::Dock,16,10.f,33);
                 if (Page==2)
                 {
-                    Blur(TourUI::FArea{60,119,493,146},17,18.f,64);
+                    Blur(TourUI::FArea{60,119,493,176},17,18.f,64);
                     Blur(TourUI::FArea{1190,123,350,305},18,28.f,96);
                 }
             }
@@ -215,7 +215,7 @@ void ATourDisplay::DrawHUD()
         const bool MultiTrack=Tracks().Num()>1;
         const bool MultiVar=GetTrack(Car->Menu).Variations.Num()>1;
         Hit("TrackCard",60,729,MultiTrack?442:526,MultiVar?47:94);
-        if (MultiTrack) { Hit("MenuTrackPrev",505,735,41,40); Hit("MenuTrackNext",547,735,42,40); }
+        if (MultiTrack) { Hit("MenuTrackPrev",505,734,41,48); Hit("MenuTrackNext",547,734,42,48); }
         if (MultiVar) { Hit("MenuVariationPrev",184,777,110,42); Hit("MenuVariationNext",295,777,108,42); }
     }
     else if (Garage)
@@ -226,6 +226,7 @@ void ATourDisplay::DrawHUD()
     }
     else
     {
+        if (Tracks().Num()>1) { Hit("MenuTrackPrev",461,166,38,48); Hit("MenuTrackNext",500,166,42,48); }
         for (int I=0;I<3;++I)
             Hit(FName(*FString::Printf(TEXT("RaceMode%d"),I)),72+174*I,741,170,70);
         Hit("Details",526,840,218,42);

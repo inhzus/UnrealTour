@@ -44,7 +44,7 @@ namespace TourMenu
             const int32 N = Survey.Line.Num();
             for (int32 I = 0; I < N; ++I)
             {
-                LengthCm += FVector::Dist(Survey.At(I), Survey.At(I + 1));
+                LengthCm += FVector::Dist2D(Survey.At(I), Survey.At(I + 1));
                 const int32 W = int32(FMath::RoundToDouble(Survey.Width(I)));
                 MinW = FMath::Min(MinW, W);
                 MaxW = FMath::Max(MaxW, W);
@@ -147,8 +147,10 @@ namespace TourMenu
                 Entry.LayoutTag = Desc->LayoutTag;
                 Entry.Description = Desc->Description;
                 Entry.LayoutSource = Desc->LayoutSource;
+                const double SurveyReliefM = (Survey->MaxZCm - Survey->MinZCm) * 0.01;
                 Entry.LengthM = LengthM > 1. ? LengthM : Desc->LengthM;
-                Entry.ElevationGainM = Desc->ElevationGainM;
+                Entry.FiaLengthM = Desc->LengthM > 1. ? Desc->LengthM : Entry.LengthM;
+                Entry.ElevationGainM = Desc->ElevationGainM > 0.1 ? Desc->ElevationGainM : (SurveyReliefM > 0.1 ? SurveyReliefM : 0.0);
                 Entry.CornerCount = Survey->Bends.Num() > 0 ? Survey->Bends.Num() : Desc->CornerCount;
                 Entry.SectorCount = Desc->SectorCount;
                 Entry.SampleCount = Survey->NumSamples();
@@ -156,6 +158,30 @@ namespace TourMenu
                 Entry.MaxWidthM = MaxHalfCm * 2. * 0.01;
                 Entry.CornerNames = Desc->CornerNames;
                 Entry.BendLabels = Desc->BendLabels;
+                if (Desc->CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+                {
+                    Entry.CharacterSummary = TEXT("Ardennes forest roller-coaster · 102.2 m relief · high-speed climbs");
+                    Entry.Highlights = {
+                        {TEXT("T2–T4"),   TEXT("Eau Rouge / Raidillon"), TEXT("245+ km/h compression into 16.8% blind climb")},
+                        {TEXT("T4–T5"),   TEXT("Kemmel Straight"),       TEXT("Full-throttle slipstream into heavy braking")},
+                        {TEXT("T5–T7"),   TEXT("Les Combes"),            TEXT("102.2 m summit R–L–R chicane onto Malmedy")},
+                        {TEXT("T10–T11"), TEXT("Pouhon"),                TEXT("Fast double-apex downhill left; commit early")},
+                        {TEXT("T16–T17"), TEXT("Blanchimont"),           TEXT("Flat-out left sweep; watch outer exit kerb")},
+                        {TEXT("T18–T19"), TEXT("Bus Stop Chicane"),      TEXT("Heavy trail-brake final chicane onto S/F")},
+                    };
+                }
+                else
+                {
+                    Entry.CharacterSummary = TEXT("High-downforce British GP classic · fast aero sweeps · rapid Esses");
+                    Entry.Highlights = {
+                        {TEXT("T1–T2"),   TEXT("Abbey / Farm"),          TEXT("High-speed right-left entry; carry apex speed")},
+                        {TEXT("T3–T5"),   TEXT("Village / The Loop"),    TEXT("Technical infield sequence onto Wellington")},
+                        {TEXT("T6–T7"),   TEXT("Brooklands / Luffield"), TEXT("Trail-brake left into long opening right")},
+                        {TEXT("T9"),      TEXT("Copse"),                 TEXT("250+ km/h aero commitment right-hander")},
+                        {TEXT("T10–T14"), TEXT("Maggotts / Becketts"),   TEXT("Rapid L–R–L–R Esses; prioritize Chapel exit")},
+                        {TEXT("T15–T18"), TEXT("Stowe / Vale / Club"),   TEXT("Late-brake sweeping right to final chicane")},
+                    };
+                }
                 Entry.Variations = {
                     {Desc->LayoutId, Desc->LayoutName, Desc->LayoutDescription}
                 };

@@ -205,6 +205,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.TireVolume=.4; Custom.WindVolume=.6;
     Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05;
     Custom.bGamepadHaptics=false; Custom.FfbGain=1.25; Custom.FfbDamping=.35; Custom.bFfbInvert=true; Custom.WheelRotationDeg=900;
+    Custom.SelectedTrack=TEXT("spa-francorchamps-gp");
     const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings/Tests");
     IFileManager::Get().MakeDirectory(*Dir,true);
     const FString Path=Dir/TEXT("UserSettingsTest.ini");
@@ -221,7 +222,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Content.Contains(TEXT("PerfOverlay=detailed"))&&
         Content.Contains(TEXT("[Upscaling]"))&&Content.Contains(TEXT("Mode=dlss_performance"))&&
         Content.Contains(TEXT("FrameGeneration=3"))&&
-        Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]")));
+        Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]"))&&
+        Content.Contains(TEXT("[Session]"))&&Content.Contains(TEXT("Track=spa-francorchamps-gp")));
     FTourSettings Loaded=D;
     TestTrue(TEXT("Load custom settings"),LoadFromFile(Loaded,Path,&Error));
     // User INI does not override locked GT3 setup (PhysicsMode/BrakeMode stay overhaul/race).
@@ -275,6 +277,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.Quality=static_cast<EQualityPreset>(99);
     Bad2.Upscaler=static_cast<EUpscaler>(99);
     Bad2.FrameGeneration=7;
+    Bad2.SelectedTrack=TEXT("unknown-circuit");
     Validate(Bad2);
     TestTrue(TEXT("Validate normalises all fields"),
         Bad2.BrakeMode==TEXT("race")&&FMath::IsNearlyEqual(Bad2.GripScale,.6)&&
@@ -291,7 +294,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
         Bad2.PerfOverlay==EPerfOverlayMode::Compact&&
         Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault&&
-        Bad2.Upscaler==EUpscaler::Native&&Bad2.FrameGeneration==0);
+        Bad2.Upscaler==EUpscaler::Native&&Bad2.FrameGeneration==0&&
+        Bad2.SelectedTrack==TEXT("silverstone-2024-gp"));
     TestTrue(TEXT("Retired/unknown brake mode normalizes to race"),NormalizeBrakeMode(TEXT("road"),true)==TEXT("race")&&
         NormalizeBrakeMode(TEXT("weird"),false)==TEXT("race")&&NormalizeBrakeMode(TEXT("wet"),false)==TEXT("wet"));
 
@@ -419,6 +423,18 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         const FCliOverrides PerfOffCli = ParseCommandLine(TEXT("-TourNoPerfOverlay"));
         TestTrue(TEXT("CLI -TourNoPerfOverlay sets Off"),
             Resolve(D, SavedUpscale, PerfOffCli).PerfOverlay == EPerfOverlayMode::Off);
+
+        // Circuit CLI override priority (-TourTrack= > -Track= > saved UserSettings.ini).
+        FTourSettings SavedSpa = D;
+        SavedSpa.SelectedTrack = TEXT("spa-francorchamps-gp");
+        TestEqual(TEXT("Saved Spa survives when no CLI track flag"),
+            Resolve(D, SavedSpa, ParseCommandLine(TEXT(""))).SelectedTrack, FString(TEXT("spa-francorchamps-gp")));
+        TestEqual(TEXT("CLI -Track=Silverstone overrides saved Spa"),
+            Resolve(D, SavedSpa, ParseCommandLine(TEXT("-Track=Silverstone"))).SelectedTrack, FString(TEXT("silverstone-2024-gp")));
+        TestEqual(TEXT("CLI -Track=Spa overrides default Silverstone"),
+            Resolve(D, D, ParseCommandLine(TEXT("-Track=Spa"))).SelectedTrack, FString(TEXT("spa-francorchamps-gp")));
+        TestEqual(TEXT("CLI -TourTrack=Spa takes precedence over -Track=Silverstone"),
+            Resolve(D, D, ParseCommandLine(TEXT("-Track=Silverstone -TourTrack=Spa"))).SelectedTrack, FString(TEXT("spa-francorchamps-gp")));
 
         // Capability probing must never crash in headless/nullrhi mode and returns clear reasons.
         FString Reason;

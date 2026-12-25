@@ -1,0 +1,134 @@
+#pragma once
+
+#include "../TourMode.h"
+#include "../TourDisplay.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Fonts/FontMeasure.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Styling/CoreStyle.h"
+
+namespace TourUI
+{
+using C=FLinearColor;
+using V=FVector2D;
+inline C RGB(uint32 Hex,float A=1.f)
+{
+    C Out=C::FromSRGBColor(FColor(Hex>>16,Hex>>8,Hex));
+    Out.A=A;
+    return Out;
+}
+inline const C Paper=RGB(0xffffff), Lime=RGB(0xdcff39), Ink=RGB(0x10161d), Mist=RGB(0xd1d9e2);
+inline const C Glass=RGB(0x0b121c,.84f), Rule=RGB(0xffffff,.22f), Edge=RGB(0xffffff,.16f), Amber=RGB(0xff9846);
+
+inline FString CleanValue(FString Text)
+{
+    return Text.Replace(TEXT(" (Default)"),TEXT(""));
+}
+
+inline const TCHAR* PersonalityTag(TourDrive::EAIPersonality P)
+{
+    return P==TourDrive::EAIPersonality::ApexHunter?TEXT("APEX")
+        :P==TourDrive::EAIPersonality::PrecisionPace?TEXT("PRECISION"):TEXT("BALANCED");
+}
+
+struct FArea
+{
+    float X,Y,W,H;
+    bool Contains(V P) const { return P.X>=X && P.X<X+W && P.Y>=Y && P.Y<Y+H; }
+};
+inline constexpr FArea Dock{60,729,1136,94}, Header{60,25,1480,66}, Drawer{60,130,1480,680};
+inline constexpr FArea ApplyBtn{1150,166,206,40};
+inline constexpr FArea UpscaleTiles[4]={
+    {1026,554,220,78},
+    {1254,554,220,78},
+    {1026,642,220,78},
+    {1254,642,220,78}
+};
+inline constexpr TourSettings::ESettingId UpscaleIds[4]={
+    TourSettings::ESettingId::Upscaler,
+    TourSettings::ESettingId::Reflex,
+    TourSettings::ESettingId::RayReconstruction,
+    TourSettings::ESettingId::FrameGeneration
+};
+inline constexpr float Tabs[]={540,690,840,990};
+inline constexpr float Categories[]={175,365,605,825,1005,1195,1395};
+inline int FirstRow(const TourSettings::FTourSettingsMenu& M)
+{
+    return FMath::Clamp(M.Selection-4,0,FMath::Max(0,M.RowCount()-8));
+}
+
+// Hit regions and paint use the same 1600 x 900 safe frame. The viewport
+// retains ownership of pointer capture, keyboard repeat and controller input.
+
+struct FPanel
+{
+    const FGeometry& Geo;
+    FSlateWindowElementList& List;
+    int32 Z;
+    const TSharedRef<FSlateFontMeasure> Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    FPaintGeometry At(float X,float Y,float W,float H) const
+    {
+        return Geo.ToPaintGeometry(FVector2f(W,H),FSlateLayoutTransform(FVector2f(X,Y)));
+    }
+    void Box(float X,float Y,float W,float H,C Color,int Radius=0,int Depth=0) const
+    {
+        static TMap<int,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
+        auto& Brush=Brushes.FindOrAdd(Radius);
+        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius));
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Color);
+    }
+    void GlassBox(float X,float Y,float W,float H,C Fill,int Radius,C Border=Edge,int Depth=0) const
+    {
+        const uint64 Key=(uint64(Radius)<<32)^uint64(Border.ToFColor(true).DWColor());
+        static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
+        auto& Brush=Brushes.FindOrAdd(Key);
+        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius),Border,1.f);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
+    }
+    void Text(float X,float Y,const FString& Value,int Size,C Color,float MaxW,bool Center=false,FName Face="Bold") const
+    {
+        if (Value.IsEmpty()) return;
+        FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle(Face,Size);
+        FString Shown=Value;
+        auto Extent=Measure->Measure(Shown,Font);
+        if (Extent.X>MaxW)
+        {
+            Font.Size=FMath::Max(7.f,FMath::FloorToFloat(Size*MaxW/Extent.X));
+            Extent=Measure->Measure(Shown,Font);
+            while (Extent.X>MaxW && Font.Size>7.f)
+            {
+                Font.Size=FMath::Max(7.f,Font.Size-1.f);
+                Extent=Measure->Measure(Shown,Font);
+            }
+            if (Extent.X>MaxW)
+            {
+                while (Shown.Len()>4 && Measure->Measure(Shown+TEXT("…"),Font).X>MaxW)
+                    Shown.LeftChopInline(1,EAllowShrinking::No);
+                Shown+=TEXT("…");
+                Extent=Measure->Measure(Shown,Font);
+            }
+        }
+        FSlateDrawElement::MakeText(List,Z+1,At(X-(Center?Extent.X*.5f:0.f),Y-Extent.Y*.5f,Extent.X,Extent.Y),
+            Shown,Font,ESlateDrawEffect::None,Color);
+    }
+    void Path(TArray<V> Points,C Color,float Width) const
+    {
+        FSlateDrawElement::MakeLines(List,Z,Geo.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Color,true,Width);
+    }
+    void Arrow(float X,float Y,int Dir,C Color=Paper) const
+    {
+        Path({{X-4*Dir,Y-7},{X+3*Dir,Y},{X-4*Dir,Y+7}},Color,2);
+    }
+    void Map(float X,float Y,float W,double Progress=0.,const TArray<double>* Others=nullptr) const;
+    void HeaderBar(int Selected) const;
+    void Menu(const ATourDriver& Car) const;
+    void Settings(const ATourDriver& Car) const;
+    void Broadcast(const ATourDriver& Car) const;
+private:
+    int32 DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;
+    void DrawLapTimerAndAlerts(const ATourDriver* View) const;
+    void DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const;
+    void DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32 FocusRank) const;
+    void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
+};
+}

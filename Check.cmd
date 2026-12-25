@@ -8,8 +8,26 @@ call "%~dp0Build.cmd"
 if errorlevel 1 exit /b 1
 :runchecks
 if not exist "%~dp0Binaries\Win64\UnrealEditor-UnrealTour.dll" exit /b 1
-"%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%~dp0Saved\Logs\Automated.log"
+set "AUTO_LOG=%~dp0Saved\Logs\Automated.log"
+if exist "%AUTO_LOG%" del /q "%AUTO_LOG%"
+if exist "%AUTO_LOG%" exit /b 1
+"%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%AUTO_LOG%"
 if errorlevel 1 exit /b 1
+rem Require one successful completion for every path discovered by the UnrealTour. filter.
+powershell -NoProfile -Command ^
+  "$ErrorActionPreference='Stop'; $tests=@{}; $passed=@{}; $count=0;" ^
+  "foreach ($line in [IO.File]::ReadLines($env:AUTO_LOG)) {" ^
+  "  if ($line -match 'LogAutomationCommandLine: Display:\s+Found (\d+) automation tests') { $count=[int]$Matches[1] }" ^
+  "  if ($line -match 'LogAutomationCommandLine: Display:\s+(UnrealTour\..+?)\s*$') { $tests.Add($Matches[1],1) }" ^
+  "  if ($line -match 'Test Completed\. Result=\{([^}]+)\}.*Path=\{(UnrealTour\.[^}]+)\}') {" ^
+  "    if ($Matches[1] -ne 'Success') { throw $line }; $passed.Add($Matches[2],1)" ^
+  "  }" ^
+  "}; foreach ($name in $tests.Keys) { if (!$passed.ContainsKey($name)) { throw ('Missing success for '+$name) } };" ^
+  "Write-Host '[Check] Discovered' $count 'listed' $tests.Count 'passed' $passed.Count;" ^
+  "if ($count -lt 81 -or $tests.Count -ne $count -or $passed.Count -ne $count) { exit 1 }"
+if errorlevel 1 exit /b 1
+
+rem Fixed regression baseline only. New tests are covered by discovery above.
 for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.TrackLimits Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.RacingAI Drive.MultiCarAI Drive.BrakeCueSynergy Drive.ActiveDefaults Drive.DriverAssistControl Drive.DriverAssistVehicle Drive.DriverAssistContract Drive.GT3GearboxAndStep4 Drive.SteeringHandlingAcceptance Drive.GT3LimitAndTransients Drive.GT3Step11ABugFixes Drive.Step11BHapticsAndSteering Drive.Step11BFfbPipeline Drive.GT3Profile Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Settings.Model Settings.Apply Menu.Config Menu.Map Menu.Registry Menu.State Track.Circuit Track.BarrierCollisions Track.KerbsAndGrass Vehicle.Geometry Vehicle.GT3) do (
   findstr /i /c:"Test Completed. Result={Success}" "%~dp0Saved\Logs\Automated.log" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
   if errorlevel 1 exit /b 1

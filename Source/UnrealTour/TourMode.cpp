@@ -289,7 +289,29 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     if (bPhysicsChanged)
     {
         ApplyPhysicsSettings(!bSettingsRuntimeApplied);
-        if (!bStartup && !bMenu) RebuildSharedBrakePlan();
+        if (!bStartup && !bMenu)
+        {
+            RebuildSharedBrakePlan();
+            const TourDrive::EAIDifficulty Diff = ToDriverDifficulty(Settings.AiDifficulty);
+            const int32 LiveCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
+            for (ATourDriver* Car : RaceCars)
+            {
+                if (!IsValid(Car) || Car == this) continue;
+                Car->Settings = Settings;
+                Car->ApplyPhysicsSettings(false);
+                if (Car->Racer && AutoLapGoal == 0)
+                {
+                    TourDrive::FVehicleEnvelope Env;
+                    if (Car->bGT3) Env.UseGT3(Car->GripScale, Car->TireState);
+                    else if (Car->bUltra) Env.UseUltra(Car->GripScale, Car->bPhysicsCompat, *Car->Settings.BrakeMode);
+                    else Env.Mass = Mass;
+                    if (Car->Chassis)
+                        Env.HalfWidth = FMath::Max(Env.HalfWidth, .01 * Car->Chassis->GetScaledBoxExtent().Y);
+                    Car->SpeedCap = LiveCap;
+                    Car->Racer->Plan(Route, Env, LiveCap, Diff, Car->DriverIdentity.Personality);
+                }
+            }
+        }
     }
 
     if (bStartup || !Previous || Previous->CameraView != Settings.CameraView)
@@ -299,15 +321,20 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     const bool bAiChanged = bStartup || !Previous ||
         Previous->AiSpeedCapKph != Settings.AiSpeedCapKph ||
         Previous->AiDifficulty != Settings.AiDifficulty;
-    if (bAiChanged && bAutoDrive && AutoLapGoal == 0 && Racer)
+    if (bAiChanged && AutoLapGoal == 0 && ((bAutoDrive && Racer) || RaceCars.Num() > 1))
     {
         SpeedCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
         const TourDrive::EAIDifficulty Diff = ToDriverDifficulty(Settings.AiDifficulty);
-        Racer->Plan(Route, Racer->Car, SpeedCap, Diff, DriverIdentity.Personality);
+        if (bAutoDrive && Racer)
+            Racer->Plan(Route, Racer->Car, SpeedCap, Diff, DriverIdentity.Personality);
         for (ATourDriver* Car : RaceCars)
         {
-            if (Car && Car != this && Car->Racer)
+            if (IsValid(Car) && Car != this && Car->Racer)
+            {
+                Car->Settings = Settings;
+                Car->SpeedCap = SpeedCap;
                 Car->Racer->Plan(Route, Car->Racer->Car, SpeedCap, Diff, Car->DriverIdentity.Personality);
+            }
         }
         UE_LOG(LogTemp, Display, TEXT("TOUR settings AI difficulty=%s cap=%d"),
             TourDrive::DifficultyName(Diff), SpeedCap);

@@ -377,6 +377,8 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyPersonality(EAIPersonality Perso
     const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForPersonality(Personality);
     FAIDifficultyProfile Out = *this;
     Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, 0.70, 3.00);
+    if (Tier == EAIDifficulty::High && Personality == EAIPersonality::PrecisionPace)
+        Out.MaxOffsetM = FMath::Min(MaxOffsetM, 4.65);
     Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.65);
     Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.25, 1.45);
     Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, 0.965);

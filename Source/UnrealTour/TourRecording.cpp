@@ -14,6 +14,9 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
     bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit)
 {
     Super::NotifyHit(MyComp,Other,OtherComp,bSelfMoved,Location,Normal,Impulse,Hit);
+    if (!FMath::IsFinite(Normal.X) || !FMath::IsFinite(Normal.Y) || !FMath::IsFinite(Normal.Z) ||
+        !FMath::IsFinite(Impulse.X) || !FMath::IsFinite(Impulse.Y) || !FMath::IsFinite(Impulse.Z))
+        return;
     const bool bSolidBarrier = TourTrackCollision::IsSolidBarrier(OtherComp);
     const bool bTyreBarrier = TourTrackCollision::IsTyreBarrier(OtherComp);
     if (ManualLog.File && MyComp==Chassis && bSolidBarrier)
@@ -36,13 +39,15 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
             if (Chassis && Chassis->IsSimulatingPhysics())
             {
                 FVector Vel = Chassis->GetPhysicsLinearVelocity();
-                if (FMath::Abs(Vel.Z) > 80.f)
+                if (FMath::IsFinite(Vel.X) && FMath::IsFinite(Vel.Y) && FMath::IsFinite(Vel.Z) &&
+                    FMath::Abs(Vel.Z) > 80.f)
                 {
                     Vel.Z = FMath::Clamp(Vel.Z, -80.f, 80.f);
                     Chassis->SetPhysicsLinearVelocity(Vel);
                 }
                 FVector AngVel = Chassis->GetPhysicsAngularVelocityInRadians();
-                if (FMath::Abs(AngVel.X) > 0.8f || FMath::Abs(AngVel.Y) > 0.8f)
+                if (FMath::IsFinite(AngVel.X) && FMath::IsFinite(AngVel.Y) && FMath::IsFinite(AngVel.Z) &&
+                    (FMath::Abs(AngVel.X) > 0.8f || FMath::Abs(AngVel.Y) > 0.8f))
                 {
                     AngVel.X = FMath::Clamp(AngVel.X, -0.8f, 0.8f);
                     AngVel.Y = FMath::Clamp(AngVel.Y, -0.8f, 0.8f);
@@ -53,9 +58,11 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
             {
                 ++CarContacts;
                 LastCarContactTime = Time;
-                const double RelSpeedMps = Chassis && OtherCar->Chassis
-                    ? (Chassis->GetPhysicsLinearVelocity() - OtherCar->Chassis->GetPhysicsLinearVelocity()).Size() * .01
-                    : 0.;
+                const FVector DeltaVel = (Chassis && OtherCar->Chassis)
+                    ? (Chassis->GetPhysicsLinearVelocity() - OtherCar->Chassis->GetPhysicsLinearVelocity())
+                    : FVector::ZeroVector;
+                const double RelSpeedMps = (FMath::IsFinite(DeltaVel.X) && FMath::IsFinite(DeltaVel.Y) && FMath::IsFinite(DeltaVel.Z))
+                    ? (DeltaVel.Size() * .01) : 0.;
                 if (RelSpeedMps > 12.0) ++SevereCarCollisions;
                 UE_LOG(LogTemp, Display, TEXT("TOUR RACE car contact %s <-> %s rel=%.2f m/s at %.2f s"),
                     *DriverIdentity.ShortCode, *OtherCar->DriverIdentity.ShortCode, RelSpeedMps, Time);

@@ -488,9 +488,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Racer->Car.AvailableDCWatts = Battery.AvailableW(Dt);
             Racer->SetPowerBudget(Battery.AvailableW(1.0));
         }
+        const bool bShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-            Limit, Input, Pedal, Brake, TargetSpeed);
+            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);
     }
     else if (bLapTest || bAutoDrive)
     {
@@ -542,6 +543,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         const float NextNorm = TourDrive::ManualSteer(CurrentNorm, ScaledInput, Dt, Controls.Keys != 0.f, SteeringFilter);
         Steer = NextNorm * Limit;
     }
+    else if (Racer) Steer = Input * Limit;
     else Steer = FMath::FInterpTo(Steer, Input * Limit, Dt, 7.f);
     ThrottleInput = Pedal;
     BrakeInput = Brake;

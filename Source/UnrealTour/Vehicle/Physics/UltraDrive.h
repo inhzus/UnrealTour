@@ -41,6 +41,28 @@ namespace TourUltra
         static constexpr double WheelInertiaKgM2=1.2;
     };
 
+    // [Real/Tuned] Continuous brake-priority throttle attenuation ramp (RFC-AI-2.0 Phase 2A):
+    // BrakePriorityStart (0.04) matches TourBrakeController::FControllerConfig::GT3Race().Pedal.AnalogDeadzone
+    // so tiny trail-brake release noise never triggers binary throttle cutoffs;
+    // BrakePriorityFull (0.12) enforces strict zero positive drive torque under real braking.
+    inline constexpr double BrakePriorityStart=.04;        // dimensionless brake pedal fraction
+    inline constexpr double BrakePriorityFull=.12;         // dimensionless brake pedal fraction
+    // [Estimated] GT3 downshift dog-ring engagement negative clutch torque ceiling:
+    // caps flywheel inertia back-drag torque relative to steady engine braking FrictionTorqueNm
+    // (symmetric to the positive upshift cap) with a 40 N*m low-RPM floor.
+    inline constexpr double DownshiftClutchCapFactor=1.15; // dimensionless multiplier on FrictionTorqueNm
+    inline constexpr double DownshiftClutchMinNm=40.;      // N*m, minimum negative clutch damping floor
+    // [Real/Estimated] Half-shaft/mount torsional unloading time constant when the clutch opens
+    // at downshift auto-blip initiation (symmetric to upshift ShiftCutDrivelineTauS = 0.020 s).
+    inline constexpr double ShiftBlipUnloadTauS=.020;      // s, downshift clutch-open unload tau
+    // [Tuned] High-lateral-G (> 8.5 m/s^2) corner auto-downshift guards:
+    // require deep straight-like braking (> 55%) or lugging (< 3500 rpm) to shift mid-corner,
+    // plus 250 rpm hysteresis to prevent threshold hunting under pedal modulation.
+    inline constexpr double AutoDownLatGBrakeBypass=.55;   // dimensionless brake pedal bypass threshold
+    inline constexpr double AutoDownHysteresisRpm=250.;    // rpm, high-lat-G downshift threshold hysteresis
+    // [Tuned] Standstill speed below which coasting resets RelaxKappa directly to steady KappaTarget.
+    inline constexpr double CoastRelaxResetSpeedMps=1.0;   // m/s, standstill coast relaxation reset ceiling
+
     // Per-vehicle chassis, engine, gearbox and aero parameters. Defaults are
     // the calibrated SU7 Ultra production values, so existing SU7 callers stay
     // bit-identical; ApplyProfile() switches the state to a GT3 profile.
@@ -244,7 +266,8 @@ namespace TourUltra
         // GT3 drivetrain state (ignored by the UltraEV path).
         int32 Gear=1;
         int32 PendingGear=1;
-        int32 PendingShiftRequest=0; // -1 down, 0 none, +1 up (consumed per step)
+        int32 PendingShiftRequest=0; // -1 down, 0 none, +1 up (manual paddles; sets ManualShiftHoldTimer)
+        int32 AdvisoryShiftRequest=0; // -1 down, 0 none, +1 up (AI/ECU advisory; does NOT set ManualShiftHoldTimer)
         double EngineRpm=1450.;
         double EngineThrottle=0.;
         double ClutchEngagement=0.;
@@ -420,6 +443,7 @@ namespace TourUltra
             Gear=1;
             PendingGear=1;
             PendingShiftRequest=0;
+            AdvisoryShiftRequest=0;
             EngineRpm=Profile.IdleRpm;
             EngineThrottle=0.;
             ClutchEngagement=0.;

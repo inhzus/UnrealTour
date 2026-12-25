@@ -266,6 +266,10 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.StationM = Proj.Along * .01;
         St.LateralM = FVector2D::CrossProduct(Proj.Tangent, FVector2D(Pos) - Proj.Point) * .01;
         St.SpeedMps = FMath::Max(0., FVector2D(Vel) | Proj.Tangent);
+        const double CarMassKg = Car->bUltra ? Car->TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
+        St.AccelMps2 = (Car->Powertrain.AppliedDriveN - Car->Powertrain.BrakeN - Car->Powertrain.DragN) / FMath::Max(100., CarMassKg);
+        St.GridLateralOffsetM = Car->ActiveGridSlot.LateralOffsetM;
+        St.RaceElapsedS = Car->Time;
         const FVector Ext = Car->Chassis->GetScaledBoxExtent() * .01;
         St.HalfLengthM = FMath::Max(1.8, Ext.X);
         St.HalfWidthM = FMath::Max(.85, Ext.Y);
@@ -369,15 +373,17 @@ void ATourDriver::TickParticipantCar(float Dt)
     }
     const auto& Layout = Body->Layout();
     float Input = 0.f, Pedal = 0.f, Brake = 0.f;
+    const bool bShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
     Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
         Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-        Limit, Input, Pedal, Brake, TargetSpeed);
+        Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);
     PeakThrottle = FMath::Max(PeakThrottle, Pedal);
     PeakBrake = FMath::Max(PeakBrake, Brake);
     PeakSpeed = FMath::Max(PeakSpeed, Speed);
     MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
 
-    Steer = FMath::FInterpTo(Steer, Input * Limit, Dt, 7.f);
+    // Single-stage steering bandwidth is owned by FRacingDriver (eliminates 7 Hz double lag).
+    Steer = Input * Limit;
     ThrottleInput = Pedal;
     BrakeInput = Brake;
     SteeringInput = FMath::Clamp(Steer / Limit, -1.f, 1.f);

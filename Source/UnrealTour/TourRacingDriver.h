@@ -181,8 +181,16 @@ struct FRacecraftInput
     double BlendRateMps = 2.5;
     // Optional longitudinal safety speed cap (m/s; 0 = uncapped).
     double LongitudinalSpeedCapMps = 0.0;
+    // Lead vehicle longitudinal acceleration (m/s^2) for smooth launch/draft feedforward.
+    double LeadAccelMps2 = 0.0;
+    // Bumper gap minus desired following gap (m; > 0 = room to accelerate).
+    double GapErrorM = 0.0;
+    // Normalized aerodynamic slipstream factor [0.0 free air .. 1.0 peak draft] (Phase 2A/2.0-B hook).
+    double AeroDraft = 0.0;
     // Active racecraft state tag (mirrors TourRace::ERacecraftState).
     uint8 State = 0;
+    // True when following a longitudinal lead car whose LeadAccelMps2 is valid.
+    bool bHasLongitudinalLead = false;
     // True when actively running a passing/defending/side-by-side offset.
     bool bActive = false;
 };
@@ -277,9 +285,11 @@ struct FRacingDriver
 
     // Position and axle geometry in UE cm, velocity in m/s, yaw in rad/s,
     // measured absolute tire slip in radians and steering limit in degrees.
+    // Optional bShiftActive freezes high-frequency brake chatter during gearbox shift events.
     void Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
                double YawRate, double Slip, double Rear, double Wheelbase, double Limit,
-               float& Steering, float& Throttle, float& Brake, double& TargetKph);
+               float& Steering, float& Throttle, float& Brake, double& TargetKph,
+               bool bShiftActive = false);
 
     double SpeedCapKph = 0., PlanPowerWatts = 0.;
     void UpdateSpeeds();
@@ -292,6 +302,8 @@ private:
     double LateralOffsetBlendRateMps = 2.5;
     FRacecraftInput ActiveRacecraft;
     double FilteredSteerRad = 0.;
+    double FilteredCmdAccelMps2 = 0.;
+    double SmoothedUndersteerTrim = 0.;
     double PrevThrottle = 0.;
     double PrevBrake = 0.;
     double TotalDistanceM = 0.;

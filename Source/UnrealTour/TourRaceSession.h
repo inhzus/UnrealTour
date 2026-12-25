@@ -72,6 +72,9 @@ namespace TourRace
         double StationM = 0.0;
         double LateralM = 0.0;
         double SpeedMps = 0.0;
+        double AccelMps2 = 0.0;
+        double GridLateralOffsetM = 0.0;
+        double RaceElapsedS = 0.0;
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
         int32 LapCount = 0;

@@ -62,7 +62,9 @@ struct FBody
 struct FControls
 {
     double Pedal=0.,Brake=0.,Steer=0.,Grip=1.,Wetness=0.;
-    int32 ShiftRequest=0; // -1 down, 0 none, +1 up (GT3 sequential paddles)
+    int32 ShiftRequest=0;         // -1 down, 0 none, +1 up (manual paddles; sets ManualShiftHoldTimer)
+    double AeroDraft=0.;          // [0..1] normalized slipstream factor forwarded to Vehicle->AeroDraft
+    int32 AdvisoryShiftRequest=0; // -1 down, 0 none, +1 up (AI/ECU advisory; does NOT set ManualShiftHoldTimer)
 };
 
 // Precomputed suspension camber/toe delta LUT from TourSuspensionGeometry
@@ -981,6 +983,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         {
             if (J==0 && Input.ShiftRequest!=0)
                 Vehicle->PendingShiftRequest=Input.ShiftRequest;
+            if (J==0 && Input.AdvisoryShiftRequest!=0)
+                Vehicle->AdvisoryShiftRequest=Input.AdvisoryShiftRequest;
+            Vehicle->AeroDraft=FMath::Clamp(Input.AeroDraft,0.,1.);
             if (Vehicle->bAeroGT)
             {
                 Vehicle->AeroRideHeightFrontM=FMath::Clamp(.10-.5*(TravelAll[0]+TravelAll[1]),.015,.45);

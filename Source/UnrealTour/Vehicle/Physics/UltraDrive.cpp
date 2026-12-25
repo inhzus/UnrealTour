@@ -215,10 +215,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     Out.LimitW=Pack.AvailableW(Dt);
     const double Aux=FMath::Min(FSpec::AuxW,Out.LimitW);
     const double WheelBudget=(Out.LimitW-Aux)*FSpec::InverterMotorEfficiency*FSpec::GearEfficiency;
-    // Progressive pedal with brake priority. No power requested during a backwards roll
-    // until forward torque arrests it near rest (handled by friction braking below).
-    const double Gas=Brake>0. ? 0. : FMath::Clamp(Pedal,0.,1.);
+    // Progressive pedal with continuous brake-priority ramp [0.04, 0.12] in active
+    // mode (aligned with GT3 AnalogDeadzone = 0.04; compat keeps legacy binary Brake > 0).
+    // No power requested during a backwards roll until forward torque arrests it near rest.
     const double Stop=FMath::Clamp(Brake,0.,1.);
+    const double ThrottleAuth=VS.bPhysicsCompat
+        ? (Stop>0. ? 0. : 1.)
+        : (1.-FMath::SmoothStep(BrakePriorityStart,BrakePriorityFull,Stop));
+    const double Gas=FMath::Clamp(Pedal,0.,1.)*ThrottleAuth;
     Out.BrakeInput=Stop;
     double Demand=Gas*(.4+.6*Gas);
     // Step 3: initialize/measure wheel rotational state before the brake and
@@ -929,15 +933,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // [Estimated] = race-engineering typical; [Tuned] = drivability calibration.
         constexpr double ShiftCutDurationS=.036;        // [Real] pneumatic sequential upshift ignition cut (s)
         constexpr double ShiftEngageDurationS=.062;     // [Estimated] smooth dog-ring torque restoration ramp (s)
-        constexpr double ShiftBlipDurationS=.072;       // [Real] closed-loop V10 auto-blip rev-match window (s)
+        constexpr double ShiftBlipDurationS=.080;       // [Real/Estimated] max closed-loop V10 auto-blip rev-match window (s, 60-80 ms FIA GT3 pneumatic blip; early exit within BlipMatchTolRpm)
         constexpr double ManualShiftCooldownS=.140;     // [Estimated] minimum manual paddle shift interval (s)
         constexpr double AutoShiftCooldownS=.300;       // [Tuned] anti-hunting minimum auto-shift hold (s)
         constexpr double ManualShiftHoldS=2.5;          // [Tuned] hold manual gear before auto-shift assists (s)
         constexpr double OverRevGuardFrac=.96;          // [Real] ECU downshift over-rev protection (96% redline)
         constexpr double UpSyncGainNmPerRadS=14.0;      // [Estimated] ECU upshift ignition-retard crank sync damping (N*m/(rad/s))
         constexpr double BlipThrottleTauS=.010;         // [Estimated] fast ECU auto-blip throttle actuator lag (s)
-        constexpr double BlipPropBandRpm=900.;          // [Tuned] proportional rev-match throttle error band (rpm)
-        constexpr double BlipMatchTolRpm=140.;          // [Estimated] early dog-ring engagement rev-match tolerance (rpm)
+        constexpr double BlipPropBandRpm=600.;          // [Tuned] tight proportional rev-match throttle error band (rpm)
+        constexpr double BlipMatchTolRpm=60.;           // [Estimated] tight dog-ring engagement rev-match tolerance (rpm)
         constexpr double AutoUpMinRpm=5600.;            // [Tuned] light-throttle cruise upshift threshold (rpm)
         constexpr double AutoDownBaseRpm=4400.;         // [Tuned] coasting auto-downshift threshold (rpm)
         constexpr double AutoDownLugRpm=3500.;          // [Tuned] mid-corner lugging floor bypassing lat-G downshift inhibit (rpm)
@@ -1022,9 +1026,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double BlipTargetRpm=WheelRpmForGear(VS.PendingGear);
             const double BlipErr=BlipTargetRpm-VS.EngineRpm;
             // Closed-loop proportional rev-match: match target gear RPM cleanly
-            // and engage as soon as crank speed arrives within tolerance.
+            // and engage as soon as crank speed arrives within tolerance (or
+            // crosses target on coarser unit-test timesteps without skipping
+            // past the +/-60 rpm window).
             VS.BlipThrottle=FMath::Clamp(BlipErr/BlipPropBandRpm,0.,1.);
-            if (VS.ShiftBlipTimer<=0. || FMath::Abs(BlipErr)<=BlipMatchTolRpm)
+            if (VS.ShiftBlipTimer<=0. || BlipErr<=BlipMatchTolRpm)
             {
                 VS.ShiftBlipTimer=0.;
                 VS.Gear=VS.PendingGear;
@@ -1078,13 +1084,29 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             return true;
         };
 
-        // Consume manual paddle shift request (+1 up, -1 down) first.
+        // Consume manual paddle shift request (+1 up, -1 down) first, then optional
+        // AI/ECU advisory shift request (which obeys auto-shift safety/over-rev guards
+        // and does NOT lock ManualShiftHoldTimer).
         const int32 ManReq=VS.PendingShiftRequest;
         VS.PendingShiftRequest=0;
+        const int32 AdvReq=VS.AdvisoryShiftRequest;
+        VS.AdvisoryShiftRequest=0;
+        const bool bHighLatG=FMath::Abs(VS.AssistLateralAccelMps2)>AutoShiftLatGInhibitMps2;
         if (ManReq!=0 && !bShiftInFlight)
         {
             const int32 Want=FMath::Clamp(VS.Gear+FMath::Sign(ManReq),0,6);
             StartShift(Want,true);
+        }
+        else if (AdvReq!=0 && !VS.bManualShiftMode && !bShiftInFlight && VS.ShiftCooldown<=0. && VS.ManualShiftHoldTimer<=0.)
+        {
+            const int32 Want=FMath::Clamp(VS.Gear+FMath::Sign(AdvReq),1,6);
+            const bool bAdvUp=(Want>VS.Gear);
+            const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
+            const bool bAdvSafe=bAdvUp
+                ? (!bHighLatG || bNearRedline)
+                : (!bHighLatG || Stop>AutoDownLatGBrakeBypass || VS.EngineRpm<AutoDownLugRpm);
+            if (bAdvSafe)
+                StartShift(Want,false);
         }
         else if (!VS.bManualShiftMode && !bShiftInFlight && VS.ShiftCooldown<=0. && VS.ManualShiftHoldTimer<=0.)
         {
@@ -1095,13 +1117,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             else if (VS.Gear>=1)
             {
                 const double UpThresh=FMath::Lerp(AutoUpMinRpm,Prof.UpshiftRpm,FMath::Clamp((Gas-.10)/.65,0.,1.));
-                const double DownThresh=FMath::Lerp(AutoDownBaseRpm,AutoDownBrakeRpm,FMath::Clamp(Stop,0.,1.));
-                const bool bHighLatG=FMath::Abs(VS.AssistLateralAccelMps2)>AutoShiftLatGInhibitMps2;
+                const double BaseDownThresh=FMath::Lerp(AutoDownBaseRpm,AutoDownBrakeRpm,FMath::Clamp(Stop,0.,1.));
+                const double DownThresh=BaseDownThresh-(bHighLatG ? AutoDownHysteresisRpm : 0.);
                 const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
                 if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline))
                     StartShift(VS.Gear+1,false);
                 else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90 &&
-                    (!bHighLatG || Stop>.20 || VS.EngineRpm<AutoDownLugRpm))
+                    (!bHighLatG || Stop>AutoDownLatGBrakeBypass || VS.EngineRpm<AutoDownLugRpm))
                     StartShift(VS.Gear-1,false);
                 else if (VS.Gear>1 && AbsV<.5 && WheelRpmForGear(VS.Gear)<Prof.IdleRpm)
                 {
@@ -1110,14 +1132,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
         }
 
-        // 2. Electronic throttle body + strict brake priority + rev-match blip.
+        // 2. Electronic throttle body + continuous brake priority + rev-match blip.
         double TargetThrottle=0.;
         if (VS.ShiftBlipTimer>0.)
             TargetThrottle=VS.BlipThrottle;
         else if (bLaunchPreload)
             TargetThrottle=VS.EngineRpm<LaunchPreloadRpm ? .70 : 0.;
-        else if (Stop>.02)
-            TargetThrottle=0.;
         else
             TargetThrottle=Demand;
         const double EffThrTau=VS.ShiftBlipTimer>0. ? BlipThrottleTauS : ThrottleBodyTauS;
@@ -1210,10 +1230,20 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // includes ShiftTorqueScale) so flywheel excess never slams the axle.
             if (VS.ShiftEngageTimer>0. && RawClutch>0.)
                 RawClutch=FMath::Min(RawClutch,FMath::Max(CombTorqueNm*1.08,40.));
-            // Strict brake priority: never dump positive forward drive torque
-            // into the rear wheels while braking (engine braking < 0 stays active).
-            if (Stop>.02 && RawClutch>0.)
-                RawClutch=0.;
+            // Symmetric downshift negative inertia cap: smoothly ramp engine-braking
+            // re-engagement via ShiftTorqueScale so under-blipped crank inertia never
+            // slams a -3 kN single-frame torque spike into the rear wheels.
+            if (VS.ShiftEngageTimer>0. && RawClutch<0.)
+            {
+                const double NegCapNm=FMath::Max(FrictionTorqueNm*DownshiftClutchCapFactor,DownshiftClutchMinNm)
+                    *ShiftTorqueScale;
+                RawClutch=FMath::Max(RawClutch,-NegCapNm);
+            }
+            // Continuous brake priority: attenuate positive forward drive torque
+            // smoothly over [0.04, 0.12] and enforce strictly <= 0 above 0.12
+            // (engine braking < 0 stays active).
+            if (RawClutch>0. && ThrottleAuth<1.)
+                RawClutch*=ThrottleAuth;
             ClutchTorqueNm=FMath::Clamp(RawClutch,-ClutchCapNm,ClutchCapNm);
         }
         const double NextOmegaEngine=FMath::Clamp(
@@ -1229,9 +1259,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // ShiftCut drops immediately to 0.
         constexpr double ShiftCutDrivelineTauS=.020; // s, rear driveshaft/mount torsional unload tau
         double AxleTorqueNm=0.;
-        if (AbsTotalRatio>1e-6 && VS.ShiftBlipTimer<=0.)
+        if (AbsTotalRatio>1e-6)
         {
-            if (VS.ShiftCutTimer>0.)
+            if (VS.ShiftBlipTimer>0.)
+            {
+                // Symmetric torsional unload when clutch opens for downshift blip,
+                // preventing a single-frame step discontinuity to 0 N*m.
+                AxleTorqueNm=VS.LastAxleTorqueNm*FMath::Exp(-Dt/ShiftBlipUnloadTauS);
+            }
+            else if (VS.ShiftCutTimer>0.)
             {
                 AxleTorqueNm=FMath::Max(0.,VS.LastAxleTorqueNm)*FMath::Exp(-Dt/ShiftCutDrivelineTauS);
             }
@@ -1325,8 +1361,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
             if (VS.bTransient)
             {
-                if (Gas<=1.e-9 && Stop<=1.e-9) TS.RelaxKappa=KappaTarget;
-                else if (!TS.bInitialized) TS.RelaxKappa=KappaTarget;
+                const bool bStandstillCoast=(AbsV<CoastRelaxResetSpeedMps && Gas<=1.e-9 && Stop<=1.e-9 &&
+                    VS.ShiftTimer<=0. && VS.ShiftEngageTimer<=0.);
+                if (bStandstillCoast || !TS.bInitialized) TS.RelaxKappa=KappaTarget;
                 else if (VS.bLongitudinalTransient)
                 {
                     const int32 SurfIndex=FMath::Clamp(int32(Surface[I]),0,TourTire::SurfaceCount-1);
@@ -1385,8 +1422,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 In.Surface=Surface[I];
                 const TourTire::FOutputs TO=TourTire::Evaluate(In,TP,TourTire::ECombinedMode::FrictionEllipse);
                 const double ScaleFactor=TO.GripN>1.e-9 ? W.GripN/TO.GripN : 0.;
+                // Continuous longitudinal relaxation across all Qy: invert TS.RelaxKappa
+                // through the exact pre-peak SlipShape law so CombinedForcesRequest receives
+                // a TauLong-relaxed demand (bit-identical to Request at steady state so
+                // ForceGraphReport 10/10 closure is preserved, while single-frame shift
+                // impulses at |Qy| >= 0.17 are physically smoothed by carcass compliance).
+                double RelaxedRequest=Request;
+                if (VS.bTransient && VS.bLongitudinalTransient && W.GripN>1.e-9)
+                {
+                    const double RelaxNorm=FMath::Clamp(FMath::Abs(TS.RelaxKappa)/FMath::Max(1.e-6,TP.PeakSlipRatio),0.,1.);
+                    RelaxedRequest=FMath::Sign(TS.RelaxKappa)*TourTire::SlipShape(RelaxNorm,TP)*W.GripN;
+                }
                 double QxBase=0.,FxBase=0.,FyBase=0.,GBase=0.;
-                TourTire::CombinedForcesRequest(W.GripN,Qy[I],Request,QxBase,FxBase,FyBase,GBase,TP);
+                TourTire::CombinedForcesRequest(W.GripN,Qy[I],RelaxedRequest,QxBase,FxBase,FyBase,GBase,TP);
                 // Start lateral FxBase blend above GT3 static rear toe-in (0.15 deg -> |Qy|~0.021)
                 // so straight-line upshifts keep full longitudinal tire relaxation.
                 constexpr double Gt3LatBlendStartQy=.04;

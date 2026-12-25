@@ -279,6 +279,29 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
             DecCap.DriverInput.LongitudinalSpeedCapMps > 0.0 &&
             DecCap.DriverInput.LongitudinalSpeedCapMps < CloseAhead.SpeedMps);
 
+        // A staggered start must not chase the racing line or lift for the other lane.
+        FCarTrackState Launch = Ego;
+        Launch.GridLateralOffsetM = Launch.LateralM = -1.6;
+        Launch.TotalProgressM = 12.;
+        Launch.RaceElapsedS = 1.8;
+        Launch.SpeedMps = 10.;
+        FCarTrackState LaunchLead = Launch;
+        LaunchLead.CarIndex = 1;
+        LaunchLead.StationM += 7.;
+        LaunchLead.LateralM = 1.6;
+        LaunchLead.AccelMps2 = 5.;
+        FRacecraftMemory LaunchMemory;
+        const auto Staggered = EvaluateRacecraft(Launch, {Launch, LaunchLead}, TrackLenM, 7.2, 1., 0., PPrec, 1. / 60., LaunchMemory);
+        TestTrue(TEXT("Launch retains grid lane with no adjacent-lane speed cap"),
+            FMath::IsNearlyEqual(Staggered.DriverInput.LateralOffsetM, -2.6) &&
+            Staggered.DriverInput.LongitudinalSpeedCapMps == 0.);
+        LaunchLead.LateralM = Launch.LateralM;
+        LaunchLead.SpeedMps = 9.;
+        const auto Inline = EvaluateRacecraft(Launch, {Launch, LaunchLead}, TrackLenM, 7.2, 1., 0., PPrec, 1. / 60., LaunchMemory);
+        TestTrue(TEXT("Inline launch preserves positive leader acceleration under a speed cap"),
+            Inline.DriverInput.bHasLongitudinalLead && Inline.DriverInput.LongitudinalSpeedCapMps > 0. &&
+            Inline.DriverInput.LeadAccelMps2 == LaunchLead.AccelMps2);
+
         // C. Side-by-side "leave room" enforces lateral door-to-door spacing on both cars.
         FCarTrackState SideEgo = Ego; SideEgo.StationM = 4700.0; SideEgo.LateralM = -0.8;
         FCarTrackState SideOther = Ahead; SideOther.StationM = 4701.5; SideOther.LateralM = +0.8;

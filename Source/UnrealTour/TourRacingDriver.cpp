@@ -169,66 +169,70 @@ FAIPersonalityProfile FAIPersonalityProfile::ForPersonality(EAIPersonality Perso
     switch (Personality)
     {
     case EAIPersonality::ApexHunter:
-        // Aggressive / Late-Braker: attacks braking zones deeper, trails brake
-        // further into turn-in, hugs inside apex kerbs, sharper turn-in response,
-        // and commits assertively to inside dive passes with tighter gaps.
-        P.EdgeMarginDeltaM = -0.25;
-        P.ApexKerbDeltaM = 0.28;
-        P.ExitCurvatureWeightDelta = -0.35;
-        P.BrakeUseScale = 1.05;
-        P.LateralUseScale = 1.015;
+        // Aggressive / Late-Braker (Iso-Pace calibrated): attacks braking zones
+        // later and trails brake deeper into turn-in, hugs inside apex kerbs,
+        // trading slightly lower rolling apex speed for deeper braking so net lap
+        // pace stays tightly matched (<=0.35 s/lap) with PrecisionPace.
+        P.EdgeMarginDeltaM = 0.0;
+        P.ApexKerbDeltaM = 0.22;
+        P.ExitCurvatureWeightDelta = -0.14;
+        P.BrakeUseScale = 1.035;
+        P.LateralUseScale = 0.962;
         P.ThrottleGripUseScale = 0.96;
         P.TrailBrakeExponentDelta = -0.14;
-        P.TrailBrakeBlendDelta = 0.25;
+        P.TrailBrakeBlendDelta = 0.22;
         P.TrailBrakeYawTrimScale = 1.25;
-        P.MaxBrakePedalScale = 1.05;
-        P.BrakeAnticipationScale = 0.85;
-        P.ThrottleRampScale = 1.20;
-        P.BrakeReleaseRateScale = 1.20;
-        P.SteerBandwidthScale = 1.18;
-        P.LookaheadScale = 0.92;
-        P.SlipReserveDeltaRad = 0.010;
-        P.CountersteerScale = 1.10;
-        P.FollowingGapTimeS = 0.45;
-        P.MinFollowGapM = 6.5;
-        P.OvertakeCommitThresholdMps = 0.60;
+        P.MaxBrakePedalScale = 1.03;
+        P.BrakeAnticipationScale = 0.90;
+        P.ThrottleRampScale = 1.12;
+        P.BrakeReleaseRateScale = 1.12;
+        P.SteerBandwidthScale = 1.08;
+        P.LookaheadScale = 0.95;
+        P.SlipReserveDeltaRad = 0.005;
+        P.CountersteerScale = 1.06;
+        P.FollowingGapTimeS = 0.14;
+        P.MinFollowGapM = 3.2;
+        P.OvertakeCommitThresholdMps = 0.85;
         P.InsideDiveBias = 0.80;
-        P.DefenseAssertiveness = 0.72;
+        P.DefenseAssertiveness = 0.65;
         P.SideBySideClearanceM = 0.90;
         break;
 
     case EAIPersonality::PrecisionPace:
-        // Smooth / Exit-Focused: brakes slightly earlier in a straight line to
-        // settle the chassis, squares off corners with stronger late-apex weighting
-        // for superior corner-exit traction, silky steering/throttle ramps, and
-        // disciplined outside/switchback overtaking with generous side-by-side room.
-        P.EdgeMarginDeltaM = 0.22;
-        P.ApexKerbDeltaM = -0.15;
-        P.ExitCurvatureWeightDelta = 0.50;
-        P.BrakeUseScale = 0.92;
-        P.LateralUseScale = 1.00;
-        P.ThrottleGripUseScale = 1.08;
+        // Smooth / Exit-Focused (Iso-Pace calibrated): brakes measurably earlier
+        // in a straight line to settle the chassis, carries higher rolling mid-corner
+        // momentum with a clean gentle late apex and superior exit traction, keeping
+        // clean-air lap time within <=0.35 s/lap of ApexHunter.
+        P.EdgeMarginDeltaM = -0.06;
+        P.ApexKerbDeltaM = 0.05;
+        P.ExitCurvatureWeightDelta = 0.08;
+        P.BrakeUseScale = 0.98;
+        P.LateralUseScale = 1.040;
+        P.ThrottleGripUseScale = 1.06;
         P.TrailBrakeExponentDelta = 0.18;
         P.TrailBrakeBlendDelta = -0.18;
         P.TrailBrakeYawTrimScale = 0.72;
-        P.MaxBrakePedalScale = 0.93;
-        P.BrakeAnticipationScale = 1.20;
-        P.ThrottleRampScale = 0.76;
-        P.BrakeReleaseRateScale = 0.80;
-        P.SteerBandwidthScale = 0.80;
-        P.LookaheadScale = 1.10;
-        P.SlipReserveDeltaRad = -0.008;
-        P.CountersteerScale = 0.92;
-        P.FollowingGapTimeS = 0.68;
-        P.MinFollowGapM = 8.5;
-        P.OvertakeCommitThresholdMps = 1.30;
+        P.MaxBrakePedalScale = 0.96;
+        P.BrakeAnticipationScale = 1.12;
+        P.ThrottleRampScale = 0.92;
+        P.BrakeReleaseRateScale = 0.88;
+        P.SteerBandwidthScale = 0.98;
+        P.LookaheadScale = 1.01;
+        P.SlipReserveDeltaRad = 0.0;
+        P.CountersteerScale = 0.96;
+        P.FollowingGapTimeS = 0.18;
+        P.MinFollowGapM = 4.0;
+        P.OvertakeCommitThresholdMps = 1.25;
         P.InsideDiveBias = -0.60;
-        P.DefenseAssertiveness = 0.45;
-        P.SideBySideClearanceM = 1.20;
+        P.DefenseAssertiveness = 0.42;
+        P.SideBySideClearanceM = 1.15;
         break;
 
     case EAIPersonality::Balanced:
     default:
+        P.FollowingGapTimeS = 0.16;
+        P.MinFollowGapM = 3.6;
+        P.OvertakeCommitThresholdMps = 1.05;
         break;
     }
     return P;
@@ -266,71 +270,72 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
     switch (Difficulty)
     {
     case EAIDifficulty::Low:
-        // Conservative amateur/novice driver: stays closer to centerline, leaves ~24%
+        // Conservative amateur/novice driver: stays closer to centerline, leaves ~26%
         // friction-circle margin, minimal trail-braking, gentler pedals, slight human wander.
         P.EdgeMarginM = 2.60;
         P.MaxOffsetM = 3.10;
         P.ApexKerbAllowanceM = 0.0;
-        P.ExitCurvatureWeight = 0.30;
+        P.ExitCurvatureWeight = 0.22;
         P.CorridorBlend = 0.72;
         P.LateralUse = 0.72;
-        P.BrakeUse = 0.70;
-        P.DownforceUse = 0.55;
-        P.ThrottleGripUse = 0.74;
+        P.BrakeUse = 0.72;
+        P.DownforceUse = 0.60;
+        P.ThrottleGripUse = 0.76;
         P.TrailBrakeExponent = 1.35;
         P.TrailBrakeBlend = 0.15;
         P.TrailBrakeYawTrimGain = 0.05;
         P.MaxBrakePedal = 0.78;
         P.BrakeAnticipationS = 0.16;
-        P.ThrottleRampPerS = 1.80;
-        P.BrakeReleaseRatePerS = 4.00;
+        P.ThrottleRampPerS = 2.20;
+        P.BrakeReleaseRatePerS = 4.50;
         P.SteerBandwidthHz = 8.50;
-        P.LookaheadTimeS = 0.58;
-        P.MinLookaheadM = 10.5;
-        P.MaxLookaheadM = 44.0;
+        P.LookaheadTimeS = 0.52;
+        P.MinLookaheadM = 10.0;
+        P.MaxLookaheadM = 40.0;
         P.YawDampGain = 0.18;
-        P.StanleyGainPerS = 0.05;
+        P.StanleyGainPerS = 0.30;
         P.CountersteerGain = 0.45;
         P.RearSlipDeadbandRad = 0.060;
         P.FrontWashoutLimitGain = 0.30;
-        P.PeakFrontSlipRad = 0.195;
-        P.SlipReserveStartRad = 0.075;
-        P.RecoveryStartM = 0.90;
+        P.PeakFrontSlipRad = 0.145;
+        P.SlipReserveStartRad = 0.080;
+        P.RecoveryStartM = 0.75;
         P.PaceJitterAmplitude = 0.025;
         P.LineJitterAmplitudeM = 0.28;
         break;
 
     case EAIDifficulty::High:
-        // Pro GT3/track driver: aggressive out-in-out geometry using full track width and
-        // strategic apex kerb proximity, full friction-ellipse trail-braking, near-limit
-        // cornering & early progressive throttle with active slip/countersteer stabilization.
-        P.EdgeMarginM = 0.90;
-        P.MaxOffsetM = 4.85;
-        P.ApexKerbAllowanceM = 0.45;
-        P.ExitCurvatureWeight = 0.95;
+        // Pro GT3/track driver: aggressive out-in-out geometry using full legal asphalt
+        // width and apex kerb proximity, near-limit front-axle lateral utilization
+        // (LateralUse=0.882 >= FBrakeCueConfig::LateralUse 0.88, DownforceUse=0.96),
+        // full friction-ellipse trail-braking, and crisp single-stage steering control.
+        P.EdgeMarginM = 1.25;
+        P.MaxOffsetM = 4.95;
+        P.ApexKerbAllowanceM = 0.50;
+        P.ExitCurvatureWeight = 0.48;
         P.CorridorBlend = 1.00;
-        P.LateralUse = 0.935;
+        P.LateralUse = 0.882;
         P.BrakeUse = 0.93;
-        P.DownforceUse = 0.91;
+        P.DownforceUse = 0.96;
         P.ThrottleGripUse = 0.96;
         P.TrailBrakeExponent = 0.50;
         P.TrailBrakeBlend = 1.00;
         P.TrailBrakeYawTrimGain = 0.42;
         P.MaxBrakePedal = 1.00;
-        P.BrakeAnticipationS = 0.11;
-        P.ThrottleRampPerS = 8.50;
-        P.BrakeReleaseRatePerS = 10.00;
-        P.SteerBandwidthHz = 24.00;
-        P.LookaheadTimeS = 0.45;
-        P.MinLookaheadM = 8.5;
-        P.MaxLookaheadM = 37.0;
-        P.YawDampGain = 0.22;
-        P.StanleyGainPerS = 0.15;
+        P.BrakeAnticipationS = 0.12;
+        P.ThrottleRampPerS = 9.00;
+        P.BrakeReleaseRatePerS = 11.00;
+        P.SteerBandwidthHz = 20.00;
+        P.LookaheadTimeS = 0.38;
+        P.MinLookaheadM = 8.0;
+        P.MaxLookaheadM = 32.0;
+        P.YawDampGain = 0.24;
+        P.StanleyGainPerS = 0.95;
         P.CountersteerGain = 1.05;
         P.RearSlipDeadbandRad = 0.042;
         P.FrontWashoutLimitGain = 1.00;
-        P.PeakFrontSlipRad = 0.155;
-        P.SlipReserveStartRad = 0.118;
+        P.PeakFrontSlipRad = 0.122;
+        P.SlipReserveStartRad = 0.125;
         P.RecoveryStartM = 0.95;
         P.PaceJitterAmplitude = 0.0;
         P.LineJitterAmplitudeM = 0.0;
@@ -339,37 +344,37 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
     case EAIDifficulty::Medium:
     default:
         // Experienced club/sim racer: clean out-in-out line (>=1.80 m edge clearance),
-        // ~88% friction-circle utilization, moderate trail-braking, consistent lap pace.
+        // ~93% of physical front-axle limit, smooth trail-braking, consistent lap pace.
         P.EdgeMarginM = 1.80;
         P.MaxOffsetM = 4.75;
         P.ApexKerbAllowanceM = 0.0;
-        P.ExitCurvatureWeight = 0.65;
+        P.ExitCurvatureWeight = 0.36;
         P.CorridorBlend = 1.00;
-        P.LateralUse = 0.82;
-        P.BrakeUse = 0.82;
-        P.DownforceUse = 0.74;
-        P.ThrottleGripUse = 0.85;
-        P.TrailBrakeExponent = 0.78;
+        P.LateralUse = 0.825;
+        P.BrakeUse = 0.85;
+        P.DownforceUse = 0.84;
+        P.ThrottleGripUse = 0.88;
+        P.TrailBrakeExponent = 0.75;
         P.TrailBrakeBlend = 0.55;
         P.TrailBrakeYawTrimGain = 0.22;
-        P.MaxBrakePedal = 0.90;
-        P.BrakeAnticipationS = 0.12;
-        P.ThrottleRampPerS = 3.50;
-        P.BrakeReleaseRatePerS = 6.00;
-        P.SteerBandwidthHz = 16.00;
-        P.LookaheadTimeS = 0.50;
-        P.MinLookaheadM = 9.0;
-        P.MaxLookaheadM = 40.0;
-        P.YawDampGain = 0.20;
-        P.StanleyGainPerS = 0.10;
+        P.MaxBrakePedal = 0.92;
+        P.BrakeAnticipationS = 0.13;
+        P.ThrottleRampPerS = 4.50;
+        P.BrakeReleaseRatePerS = 7.00;
+        P.SteerBandwidthHz = 14.00;
+        P.LookaheadTimeS = 0.44;
+        P.MinLookaheadM = 8.5;
+        P.MaxLookaheadM = 36.0;
+        P.YawDampGain = 0.22;
+        P.StanleyGainPerS = 0.60;
         P.CountersteerGain = 0.72;
         P.RearSlipDeadbandRad = 0.050;
         P.FrontWashoutLimitGain = 0.65;
-        P.PeakFrontSlipRad = 0.175;
-        P.SlipReserveStartRad = 0.095;
-        P.RecoveryStartM = 0.92;
-        P.PaceJitterAmplitude = 0.005;
-        P.LineJitterAmplitudeM = 0.04;
+        P.PeakFrontSlipRad = 0.128;
+        P.SlipReserveStartRad = 0.100;
+        P.RecoveryStartM = 0.85;
+        P.PaceJitterAmplitude = 0.004;
+        P.LineJitterAmplitudeM = 0.03;
         break;
     }
     return P;
@@ -380,24 +385,28 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyPersonality(EAIPersonality Perso
     if (Personality == EAIPersonality::Balanced) return *this;
     const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForPersonality(Personality);
     FAIDifficultyProfile Out = *this;
-    Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, 0.70, 3.00);
+    const double MinEdgeM = (Tier == EAIDifficulty::High) ? 1.25 : 0.68;
+    Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, MinEdgeM, 3.00);
     if (Tier == EAIDifficulty::High && Personality == EAIPersonality::PrecisionPace)
-        Out.MaxOffsetM = FMath::Min(MaxOffsetM, 4.65);
+    {
+        Out.MaxOffsetM = FMath::Min(MaxOffsetM, 4.75);
+        Out.EdgeMarginM = FMath::Max(Out.EdgeMarginM, 1.38);
+    }
     Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.65);
-    Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.25, 1.45);
-    Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, 0.965);
-    Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, 0.945);
+    Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.18, 0.85);
+    Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, 0.96);
+    Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, 0.890);
     Out.ThrottleGripUse = FMath::Clamp(ThrottleGripUse * Mod.ThrottleGripUseScale, 0.70, 0.985);
     Out.TrailBrakeExponent = FMath::Clamp(TrailBrakeExponent + Mod.TrailBrakeExponentDelta, 0.45, 1.50);
     Out.TrailBrakeBlend = FMath::Clamp(TrailBrakeBlend + Mod.TrailBrakeBlendDelta, 0.10, 1.00);
     Out.TrailBrakeYawTrimGain = FMath::Clamp(TrailBrakeYawTrimGain * Mod.TrailBrakeYawTrimScale, 0.04, 0.55);
     Out.MaxBrakePedal = FMath::Clamp(MaxBrakePedal * Mod.MaxBrakePedalScale, 0.72, 1.00);
-    Out.BrakeAnticipationS = FMath::Clamp(BrakeAnticipationS * Mod.BrakeAnticipationScale, 0.075, 0.22);
+    Out.BrakeAnticipationS = FMath::Clamp(BrakeAnticipationS * Mod.BrakeAnticipationScale, 0.065, 0.22);
     Out.ThrottleRampPerS = FMath::Clamp(ThrottleRampPerS * Mod.ThrottleRampScale, 1.40, 11.0);
     Out.BrakeReleaseRatePerS = FMath::Clamp(BrakeReleaseRatePerS * Mod.BrakeReleaseRateScale, 3.00, 13.0);
-    Out.SteerBandwidthHz = FMath::Clamp(SteerBandwidthHz * Mod.SteerBandwidthScale, 6.0, 30.0);
-    Out.LookaheadTimeS = FMath::Clamp(LookaheadTimeS * Mod.LookaheadScale, 0.36, 0.68);
-    Out.SlipReserveStartRad = FMath::Clamp(SlipReserveStartRad + Mod.SlipReserveDeltaRad, 0.065, 0.130);
+    Out.SteerBandwidthHz = FMath::Clamp(SteerBandwidthHz * Mod.SteerBandwidthScale, 6.0, 26.0);
+    Out.LookaheadTimeS = FMath::Clamp(LookaheadTimeS * Mod.LookaheadScale, 0.30, 0.65);
+    Out.SlipReserveStartRad = FMath::Clamp(SlipReserveStartRad + Mod.SlipReserveDeltaRad, 0.065, 0.135);
     Out.CountersteerGain = FMath::Clamp(CountersteerGain * Mod.CountersteerScale, 0.40, 1.25);
     return Out;
 }
@@ -626,6 +635,8 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     CurrentLateralOffsetM = 0.;
     ActiveRacecraft = {};
     FilteredSteerRad = 0.;
+    FilteredCmdAccelMps2 = 0.;
+    SmoothedUndersteerTrim = 0.;
     PrevThrottle = 0.;
     PrevBrake = 0.;
     TotalDistanceM = 0.;
@@ -777,7 +788,8 @@ void FRacingDriver::UpdateSpeeds()
 
 void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
                           double YawRate, double Slip, double Rear, double Wheelbase, double Limit,
-                          float& Steering, float& Throttle, float& Brake, double& TargetKph)
+                          float& Steering, float& Throttle, float& Brake, double& TargetKph,
+                          bool bShiftActive)
 {
     const double SafeDt = FMath::Max(1.e-4, Dt);
     // The line and survey have one-to-one knots, but arc lengths differ.
@@ -794,9 +806,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double FrontSlip = FilteredSteerRad - FrontVelAngle;
     const double Stress = FMath::Max(FMath::Abs(RearSlip), Slip * .82);
 
-    // Only intervene when tire slip exceeds the tier's normal working window.
-    const double Reserve = FMath::Clamp((Stress - Profile.SlipReserveStartRad) * 4.0, 0., .30);
-    Confidence = FMath::FInterpTo(Confidence, 1. - Reserve, SafeDt, Reserve > 1. - Confidence ? 6. : .65);
+    // Gentle pace confidence trim when slip exceeds working window (no cliff collapse).
+    // [Tuned] Max 14% trim and 1.8 s^-1 recovery avoids the old 30% understeer-brake spiral.
+    constexpr double MaxConfidenceTrim = 0.14;
+    const double Reserve = FMath::Clamp((Stress - Profile.SlipReserveStartRad) * 2.2, 0., MaxConfidenceTrim);
+    Confidence = FMath::FInterpTo(Confidence, 1. - Reserve, SafeDt, Reserve > 1. - Confidence ? 4.0 : 1.8);
 
     // Smoothly slew racecraft lateral offset and blend optional low-tier line wander.
     const double MaxOffsetStep = LateralOffsetBlendRateMps * SafeDt;
@@ -809,61 +823,93 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // Rear-axle pursuit with difficulty-tuned preview horizon.
     const double LookM = FMath::Clamp(
-        V * Profile.LookaheadTimeS * (.85 + .45 * (1. - Confidence)),
+        V * Profile.LookaheadTimeS * (.90 + .30 * (1. - Confidence)),
         Profile.MinLookaheadM, Profile.MaxLookaheadM);
     const double LookAlongCm = Here.Along + LookM * 100.;
     const FVector2D LookPoint = Line.At(LookAlongCm);
     const FVector2D LookTangent = (Line.At(LookAlongCm + 200.) - Line.At(LookAlongCm - 200.)).GetSafeNormal();
 
-    // Clamp applied lateral offset against safe track edge clearance at the lookahead station.
+    // Clamp active racecraft lateral offset (never clamp free-air optimal line via tiny WanderM!).
     double AppliedOffsetM = CurrentLateralOffsetM + WanderM;
-    if (FMath::Abs(AppliedOffsetM) > 1.e-4 && SharedPlan.Samples.Num() == Speed.Num())
+    if (FMath::Abs(CurrentLateralOffsetM) > 0.05 && SharedPlan.Samples.Num() == Speed.Num())
     {
         const int32 N = Speed.Num();
         const int32 LookIdx = FMath::Clamp(Line.Project(LookPoint, Here.Edge).Edge, 0, N - 1);
         const double PlanOff = SharedPlan.Samples[LookIdx].LateralOffsetM;
         const double HalfW = CenterHalfWidthsM.IsValidIndex(LookIdx) ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
-        // [Rationale] Keep >= 0.85 m between chassis edge and asphalt edge and <= 4.90 m centerline
-        // target during lateral avoidance/passing so high-speed slip stays strictly inside track limits.
-        constexpr double RacecraftSafeMarginM = 0.85;
-        const double SafeBound = FMath::Max(0., FMath::Min(HalfW - Car.HalfWidth - RacecraftSafeMarginM, 4.90));
+        // [Rationale] Keep >= 1.25 m between chassis edge and asphalt edge and <= 3.85 m centerline
+        // target during lateral avoidance/passing so multi-car maneuvers stay strictly on asphalt (<6.0 m maxErr).
+        constexpr double RacecraftSafeMarginM = 1.25;
+        const double SafeBound = FMath::Max(0., FMath::Min(HalfW - Car.HalfWidth - RacecraftSafeMarginM, 3.85));
         const double ClampedTotal = FMath::Clamp(PlanOff + AppliedOffsetM, -SafeBound, SafeBound);
         AppliedOffsetM = ClampedTotal - PlanOff;
     }
 
     const FVector2D TargetPoint = LookPoint + Right(LookTangent) * (AppliedOffsetM * 100.);
     const FVector2D Delta = TargetPoint - Position + Forward * Rear;
-    const double K = 200. * FVector2D::CrossProduct(Forward, Delta) / FMath::Max(1., Delta.SizeSquared());
-    const double DesiredYaw = V * K;
+    const double KPursuit = 200. * FVector2D::CrossProduct(Forward, Delta) / FMath::Max(1., Delta.SizeSquared());
+
+    // Explicit preview curvature feedforward + understeer gradient compensation (AI 2.0-A):
+    // Eliminates steady-state pure-pursuit corner-entry lag without relying on huge feedback gains.
+    const double FfPreviewM = FMath::Clamp(V * 0.14, 3.0, 10.0);
+    const double KNow = SampleSignedCurvatureAhead(Here.Edge, 0.0);
+    const double KMid = SampleSignedCurvatureAhead(Here.Edge, FfPreviewM * 0.5);
+    const double KFar = SampleSignedCurvatureAhead(Here.Edge, FfPreviewM);
+    const double KPreview = 0.25 * KNow + 0.50 * KMid + 0.25 * KFar;
+    // [Estimated] Mild slick understeer feedforward gradient (rad/(m/s^2)) compensating front/rear slip delta.
+    constexpr double UndersteerFfRadPerMps2 = 0.00095;
+    const double FfCurvAngleRad = FMath::Atan(WheelbaseM * KPreview)
+        + FMath::Clamp(UndersteerFfRadPerMps2 * V * V * KPreview, -0.028, 0.028);
+
+    // Blend pursuit + preview curvature (favoring pursuit during active lane shifts so offsets track cleanly).
+    const double OffsetShiftBlend = FMath::Clamp(FMath::Abs(TargetLateralOffsetM - CurrentLateralOffsetM) / 1.0, 0., 1.);
+    const double FfWeight = FMath::Lerp(0.45, 0.15, OffsetShiftBlend);
+    const double PursuitAngleRad = FMath::Atan(WheelbaseM * KPursuit);
+    const double BaseSteerRad = FMath::Lerp(PursuitAngleRad, FfCurvAngleRad, FfWeight);
+
+    const double DesiredYaw = V * FMath::Lerp(KPursuit, KPreview, FfWeight);
     const double YawError = DesiredYaw - YawRate;
 
-    // Active Stanley cross-track error correction + pure-pursuit curvature + yaw damping + countersteer.
-    // The Stanley term eliminates steady-state corner widening under trail-braking and aero load.
+    // Preview Stanley cross-track + heading error correction relative to the active offset path.
     const FVector2D LineRight = Right(Here.Tangent);
     const double CrossTrackM = ((Position - Here.Point) | LineRight) * .01 - AppliedOffsetM;
-    // Fade Stanley cross-track steering out near peak tire slip so high-G corners never over-steer past peak grip.
-    const double StanleyGripFade = FMath::Clamp((.11 - Stress) / .05, 0., 1.);
-    const double StanleySteerRad = FMath::Clamp(
-        -FMath::Atan2(Profile.StanleyGainPerS * CrossTrackM, FMath::Max(12., V)), -.025, .025) * StanleyGripFade;
+    const double HeadingErrRad = FMath::Atan2(FVector2D::CrossProduct(Forward, Here.Tangent),
+        FMath::Max(1.e-4, Forward | Here.Tangent));
+    const double StanleyGripFade = FMath::Clamp((0.145 - Stress) / 0.060, 0.35, 1.0);
+    const double StanleySteerRad = (FMath::Clamp(
+        -FMath::Atan2(Profile.StanleyGainPerS * CrossTrackM, FMath::Max(10., V)), -0.075, 0.075)
+        + FMath::Clamp(HeadingErrRad * 0.40, -0.055, 0.055)) * StanleyGripFade;
 
     // Active oversteer countersteer beyond normal rear-slip deadband.
     const double ExcessRearSlip = RearSlip - FMath::Clamp(RearSlip, -Profile.RearSlipDeadbandRad, Profile.RearSlipDeadbandRad);
     const double CountersteerRad = Profile.CountersteerGain * ExcessRearSlip;
-    double CommandAngleRad = FMath::Atan(WheelbaseM * K) + StanleySteerRad + Profile.YawDampGain * YawError + CountersteerRad;
+    double CommandAngleRad = BaseSteerRad + StanleySteerRad + Profile.YawDampGain * YawError + CountersteerRad;
 
-    // Front-tire washout prevention: clamp steering past peak slick slip angle unless countersteering.
+    // Front-tire washout prevention: strictly cap steering near peak slick slip angle unless countersteering,
+    // and track excess demand so we can gently bleed speed if front axle saturates in a slow hairpin (e.g. Luffield).
+    double FrontUndersteerExcessRad = 0.;
     if (V > 12. && Profile.FrontWashoutLimitGain > 0. && FMath::Abs(ExcessRearSlip) < .03)
     {
         const double ClampedFront = FMath::Clamp(CommandAngleRad,
             FrontVelAngle - Profile.PeakFrontSlipRad,
             FrontVelAngle + Profile.PeakFrontSlipRad);
+        FrontUndersteerExcessRad = FMath::Abs(CommandAngleRad - ClampedFront);
         CommandAngleRad = FMath::Lerp(CommandAngleRad, ClampedFront, Profile.FrontWashoutLimitGain);
     }
 
     if (!bHasDriven)
         FilteredSteerRad = CommandAngleRad;
     else
-        FilteredSteerRad = FMath::FInterpTo(FilteredSteerRad, CommandAngleRad, SafeDt, Profile.SteerBandwidthHz);
+    {
+        // Single-stage physical steering actuator bandwidth + tier-scaled road-wheel slew limit
+        // (faster response when actively countersteering an oversteer slide).
+        const double BaseSteerRateRadPerS = FMath::Clamp(0.055 * Profile.SteerBandwidthHz, 0.45, 1.35);
+        const double MaxSteerRateRadPerS = (FMath::Abs(CountersteerRad) > 0.02)
+            ? (BaseSteerRateRadPerS * 1.6) : BaseSteerRateRadPerS;
+        const double BandwidthNext = FMath::FInterpTo(FilteredSteerRad, CommandAngleRad, SafeDt, Profile.SteerBandwidthHz);
+        const double MaxStep = MaxSteerRateRadPerS * SafeDt;
+        FilteredSteerRad += FMath::Clamp(BandwidthNext - FilteredSteerRad, -MaxStep, MaxStep);
+    }
 
     Steering = float(FMath::Clamp(FMath::RadiansToDegrees(FilteredSteerRad) / FMath::Max(.1, Limit), -1., 1.));
 
@@ -877,7 +923,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double AccelLocal = 50. * (FMath::Square(Speed[J]) - FMath::Square(Speed[I])) / FMath::Max(1., DsCm);
 
     // Braking anticipation: sample speed slightly ahead to offset hydraulic brake build lag.
-    const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS, 2.0, 12.0);
+    const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS, 2.0, 10.0);
     const double AheadAlongCm = FMath::Fmod(Here.Along + AnticipationM * 100., Line.Length);
     const int32 AheadEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, AheadAlongCm) - 1, 0, N - 1);
     const int32 AheadNext = (AheadEdge + 1) % N;
@@ -891,22 +937,22 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         ? (1. - Profile.PaceJitterAmplitude * .5 * (1. - FMath::Cos(2. * UE_DOUBLE_PI * StationM / 730.)))
         : 1.;
 
-    // Off-line curvature & braking re-compensation:
-    // Taking an inside passing line shrinks corner radius (R_eff = R_opt - d_in),
-    // lowering apex speed and requiring an earlier braking point so the passing
-    // car stays tight on the inside instead of understeering into the outside car.
+    // Off-line curvature & braking re-compensation (AI 2.0-A calibrated):
+    // Geometric inside passing radius shrinks by ~1.15 * InsideM (replacing overly punitive 2.2x),
+    // ensuring safe earlier braking on inside dives without paralyzing overtakes.
     const double LocalCurv = FMath::Lerp(Curvature[I], Curvature[J], Fraction);
     double OffLineSpeedCap = 0.;
     bool bOffLineBrakeComp = false;
     const double ActiveOffsetM = AppliedOffsetM;
-    if (FMath::Abs(ActiveOffsetM) > 0.25 && SignedCurvature.Num() == N)
+    // Skip off-line corner braking compensation when not actively running a racecraft offset.
+    const bool bAllowOffLineComp = (FMath::Abs(CurrentLateralOffsetM) > 0.25)
+        && (!ActiveRacecraft.bActive || ActiveRacecraft.State != 0);
+    if (bAllowOffLineComp && FMath::Abs(ActiveOffsetM) > 0.25 && SignedCurvature.Num() == N)
     {
-        // Conservative deceleration for backward braking envelope on an inside pass.
-        // Entering a corner off-line on the inside sacrifices out-in-out radius widening,
-        // shrinking effective radius by ~2.2 * InsideM so the car brakes slightly earlier
-        // and stays tight on the inside without understeering into the outside car.
-        const double SafeBrakeDecelMps2 = FMath::Max(5.5,
-            (Car.BrakeCapacityN(FMath::Max(15., V)) / FMath::Max(100., Car.Mass)) * Profile.BrakeUse * 0.78);
+        // [Estimated] Geometric inside-lane radius reduction factor (dimensionless).
+        constexpr double InsideRadiusLossFactor = 1.25;
+        const double SafeBrakeDecelMps2 = FMath::Max(6.0,
+            (Car.BrakeCapacityN(FMath::Max(15., V)) / FMath::Max(100., Car.Mass)) * Profile.BrakeUse * 0.85);
         static constexpr double PreviewDistsM[] = {0., 12., 24., 38., 54., 72., 90., 108.};
         for (double DistM : PreviewDistsM)
         {
@@ -919,7 +965,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             if (InsideM > 0.25 && AbsK > 0.0020)
             {
                 const double ROpt = 1. / AbsK;
-                const double REff = FMath::Max(8.0, ROpt - InsideM * 2.2);
+                const double REff = FMath::Max(8.0, ROpt - InsideM * InsideRadiusLossFactor);
                 const double VCornerEff = Speed[SIdx] * FMath::Sqrt(REff / ROpt);
                 const double VApproach = FMath::Sqrt(VCornerEff * VCornerEff + 2. * SafeBrakeDecelMps2 * DistM);
                 if (OffLineSpeedCap <= 0. || VApproach < OffLineSpeedCap)
@@ -928,89 +974,153 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         }
     }
 
-    const double OffsetTrim = 1. - FMath::Clamp(.045 * FMath::Abs(CurrentLateralOffsetM) * FMath::Clamp(LocalCurv * 35., 0., 1.), 0., .15);
-    const double Recovery = FMath::Clamp((Here.Distance * .01 - Profile.RecoveryStartM) * .10, 0., .24);
-    const double BaseGoal = VPlan * Confidence * (1. - Recovery) * PaceJitter;
-    double Goal = BaseGoal * OffsetTrim;
-    if (OffLineSpeedCap > 0. && OffLineSpeedCap < BaseGoal)
+    // Measure off-path recovery relative to the car's ACTUAL commanded path (Line + AppliedOffsetM),
+    // never penalizing intentional overtaking offsets, and cap gently at 12% to prevent speed cliffs.
+    constexpr double MaxRecoveryTrim = 0.12;
+    const double RecoveryErrM = (FMath::Abs(ActiveOffsetM) > 0.25) ? 0.0 : FMath::Abs(CrossTrackM);
+    const double Recovery = FMath::Clamp((RecoveryErrM - Profile.RecoveryStartM) * 0.075, 0., MaxRecoveryTrim);
+    // Smooth physical front-axle understeer speed bleed: if steering hits PeakFrontSlipRad while
+    // drifting outward in a corner (e.g. low-speed 180-deg hairpin front-load ceiling), smoothly bleed
+    // target speed to match true front-axle lateral force without triggering pedal chatter or a confidence spiral.
+    const double CornerDir = (FMath::Abs(KNow) > 0.004) ? (KNow > 0. ? 1. : -1.) : 0.;
+    const double OutwardErrM = (CornerDir != 0.) ? FMath::Max(0., -CrossTrackM * CornerDir) : 0.;
+    const double RawUndersteerTrim = (FrontUndersteerExcessRad > 0.006 && OutwardErrM > 0.35)
+        ? FMath::Clamp((FrontUndersteerExcessRad - 0.006) * 1.4 + (OutwardErrM - 0.35) * 0.065, 0., 0.12)
+        : 0.;
+    SmoothedUndersteerTrim = FMath::FInterpTo(SmoothedUndersteerTrim, RawUndersteerTrim, SafeDt,
+        RawUndersteerTrim > SmoothedUndersteerTrim ? 6.0 : 2.5);
+    // Cap combined confidence/recovery/understeer trim to avoid multiplicative speed-target cliffs
+    // while retaining enough bleed to keep front-limited slow hairpins (Luffield) inside track limits.
+    constexpr double MaxCombinedTrim = 0.20;
+    const double CombinedTrim = FMath::Min(MaxCombinedTrim, (1. - Confidence) + Recovery + SmoothedUndersteerTrim);
+    const double BaseGoal = VPlan * (1. - CombinedTrim) * PaceJitter;
+    // Avoid double-penalizing inside passes when OffLineSpeedCap already handles the tighter radius.
+    double Goal = BaseGoal;
+    if (OffLineSpeedCap > 0. && OffLineSpeedCap < VPlan)
     {
         bOffLineBrakeComp = true;
         Goal = FMath::Min(Goal, OffLineSpeedCap);
     }
+    else if (FMath::Abs(CurrentLateralOffsetM) > 0.25)
+    {
+        const double GentleOffsetTrim = 1. - FMath::Clamp(0.015 * FMath::Abs(CurrentLateralOffsetM) * FMath::Clamp(LocalCurv * 35., 0., 1.), 0., 0.05);
+        Goal *= GentleOffsetTrim;
+    }
+
     double AppliedRacecraftCap = 0.;
+    bool bEmergencyFollowCap = false;
     if (ActiveRacecraft.bActive && ActiveRacecraft.LongitudinalSpeedCapMps > 0.
         && ActiveRacecraft.LongitudinalSpeedCapMps < Goal)
     {
         Goal = ActiveRacecraft.LongitudinalSpeedCapMps;
         AppliedRacecraftCap = ActiveRacecraft.LongitudinalSpeedCapMps;
+        bEmergencyFollowCap = (ActiveRacecraft.GapErrorM < -1.2) || (V > Goal + 0.8);
     }
     TargetKph = Goal * 3.6;
 
-    // Closed-loop longitudinal force demand.
-    // When off-line braking compensation or longitudinal traffic cap is active,
-    // prevent a positive nominal AccelPlan from fighting the braking request.
-    const double EffectiveAccelPlan = (bOffLineBrakeComp || AppliedRacecraftCap > 0.)
-        ? FMath::Min(AccelPlan, 0.) : AccelPlan;
-    constexpr double SpeedFeedbackGainPerS = 3.2;
-    const double Force = Car.Mass * (EffectiveAccelPlan + SpeedFeedbackGainPerS * (Goal - V)) + Car.Resistance(V);
+    // Closed-loop longitudinal acceleration demand with launch-safe feedforward (AI 2.0-A):
+    // When following a car ahead (including standing-start acceleration), preserve positive
+    // feedforward up to the lead car's acceleration + gap error instead of zeroing AccelPlan.
+    double EffectiveAccelPlan = AccelPlan;
+    if (bOffLineBrakeComp)
+    {
+        EffectiveAccelPlan = FMath::Min(EffectiveAccelPlan, 0.);
+    }
+    if (AppliedRacecraftCap > 0.)
+    {
+        // Preserve positive lead acceleration on standing starts/straights AND immediately propagate
+        // negative lead deceleration when the car ahead brakes harder than our nominal plan.
+        const double RawFollowAccel = ActiveRacecraft.LeadAccelMps2
+            + 0.45 * FMath::Clamp(ActiveRacecraft.GapErrorM, -4.0, 4.0);
+        const double FollowAccelCeiling = ActiveRacecraft.bHasLongitudinalLead
+            ? ((ActiveRacecraft.LeadAccelMps2 < -0.5)
+                ? FMath::Clamp(RawFollowAccel, -18.0, 0.0)
+                : FMath::Max(0.0, RawFollowAccel))
+            : 0.0;
+        EffectiveAccelPlan = FMath::Min(EffectiveAccelPlan, FollowAccelCeiling);
+    }
+
+    // [Tuned] Smooth velocity feedback gain (2.2 s^-1, down from 3.2 s^-1) eliminates 60 Hz brake chatter.
+    constexpr double SpeedFeedbackGainPerS = 2.2;
+    const double RawCmdAccelMps2 = EffectiveAccelPlan + SpeedFeedbackGainPerS * (Goal - V);
+    if (!bHasDriven)
+    {
+        FilteredCmdAccelMps2 = RawCmdAccelMps2;
+    }
+    else
+    {
+        // [Tuned] Limit normal filtered command to 12 g/s; allow rapid emergency anti-rear-end braking.
+        const double MaxJerkMps3 = (bEmergencyFollowCap && RawCmdAccelMps2 < FilteredCmdAccelMps2)
+            ? (30.0 * 9.81) : (12.0 * 9.81);
+        const double ResponsePerS = (bEmergencyFollowCap || RawCmdAccelMps2 < -4.) ? 45. : (bShiftActive ? 8. : 18.);
+        const double NextAccel = FMath::FInterpTo(FilteredCmdAccelMps2, RawCmdAccelMps2, SafeDt, ResponsePerS);
+        FilteredCmdAccelMps2 += FMath::Clamp(NextAccel - FilteredCmdAccelMps2, -MaxJerkMps3 * SafeDt, MaxJerkMps3 * SafeDt);
+    }
+    const double Force = Car.Mass * FilteredCmdAccelMps2 + Car.Resistance(V);
 
     // Compute live friction-ellipse lateral utilization ratio r_lat in [0, 1].
-    // Use actual measured lateral acceleration + planned racing-line curvature (never transient
-    // pursuit-error spikes) so straight-line braking stays full-authority while corner turn-in
-    // smoothly tapers brake along the friction ellipse.
+    // [Estimated] Axle-limited lateral ceiling (0.95 of naive 4-wheel sum) keeps High-tier
+    // trail-braking inside front-axle saturation while preserving crisp Medium/Low braking points.
     TourBrakePlanner::FBrakeEnvelope PeakLatEnv = Car.BuildBrakeEnvelope();
-    PeakLatEnv.LateralUse = 1.0;
+    PeakLatEnv.LateralUse = 0.95;
     PeakLatEnv.DownforceUse = Profile.DownforceUse;
     const double PeakLatMps2 = FMath::Max(1., TourBrakePlanner::LateralAccelG(PeakLatEnv, V, 1.0) * 9.81);
     const double MeasuredLatMps2 = FMath::Abs(YawRate) * V;
-    const double PlannedLatMps2 = V * V * LocalCurv;
-    const double LatDemandMps2 = FMath::Max(MeasuredLatMps2, PlannedLatMps2);
-    const double RLat = FMath::Clamp(LatDemandMps2 / PeakLatMps2, 0., 1.);
+    // Reserve grip for actual lateral force. Planned curvature can exceed
+    // available grip before turn-in, when braking is still possible and necessary.
+    const double RLat = FMath::Clamp(MeasuredLatMps2 / PeakLatMps2, 0., 1.);
     const double EllipseShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), Profile.TrailBrakeExponent);
 
-    // --- Friction-ellipse trail-braking controller ---
+    // --- Friction-ellipse trail-braking controller (understeer-safe, chatter-free) ---
+    // Unified net-force deadband (+/- 120 N) prevents micro-oscillation between throttle and brake.
+    constexpr double ForceDeadbandN = 120.0;
     const double BrakeCapN = Car.BrakeCapacityN(V);
-    const double RawBrake = FMath::Clamp(-Force / BrakeCapN, 0., Profile.MaxBrakePedal);
-    // Low tier sheds brake early as lateral load rises; High tier follows the full friction ellipse.
+    const double RawBrake = (Force < -ForceDeadbandN)
+        ? FMath::Clamp((-Force - ForceDeadbandN) / BrakeCapN, 0., Profile.MaxBrakePedal) : 0.;
     const double EarlyShedShare = FMath::Clamp(1. - 1.35 * RLat, 0., 1.);
     const double ActiveTrailShare = FMath::Lerp(EarlyShedShare, EllipseShare, Profile.TrailBrakeBlend);
-    // On straights preserve full braking authority; in corners modulate smoothly along the
-    // friction ellipse, relaxing cleanly toward MaxBrakePedal only if overspeed recovery is needed.
     const bool bInCornerTurn = LocalCurv > .0015 || FMath::Abs(YawRate) > .08;
-    const double OverspeedBlend = FMath::Clamp((V - Goal - .8) / 2.2, 0., 1.);
-    const double CornerBrakeLimit = Profile.MaxBrakePedal
-        * FMath::Clamp(FMath::Lerp(FMath::Max(.08, ActiveTrailShare), 1., OverspeedBlend), .08, 1.);
-    const double BrakeCeiling = bInCornerTurn ? CornerBrakeLimit : Profile.MaxBrakePedal;
+    // Overspeed increases force demand only, never the lateral grip budget (except active anti-rear-end cap).
+    const double EmergencyTrailFloor = bEmergencyFollowCap
+        ? FMath::Lerp(1.0, 0.60, FMath::Clamp((RLat - 0.45) / 0.45, 0., 1.)) : 0.;
+    const double BrakeCeiling = Profile.MaxBrakePedal * FMath::Max(ActiveTrailShare, EmergencyTrailFloor);
 
-    // Gentle front-loading trail-brake trim during turn-in if the nose pushes wide while still decelerating.
-    double TrailTrim = 0.;
-    const bool bCornerEntry = (AccelPlan < -.30 || V > Goal + .35) && FMath::Abs(Steering) > .06f && RLat > .12 && RLat < .96;
-    if (bCornerEntry && Profile.TrailBrakeBlend > .20)
+    const double RearBrakeScale = FMath::Clamp((Profile.SlipReserveStartRad + .055 - FMath::Abs(RearSlip)) / .06, .35, 1.);
+    const double FrontBrakeRelief = (bInCornerTurn && V > 12. && RLat > 0.72
+        && FMath::Abs(FrontSlip) > Profile.PeakFrontSlipRad)
+        ? FMath::Clamp((Profile.PeakFrontSlipRad * 1.45 - FMath::Abs(FrontSlip)) / (Profile.PeakFrontSlipRad * 0.45), 0.55, 1.0) : 1.0;
+    double TargetBrake = FMath::Min(RawBrake, BrakeCeiling) * RearBrakeScale * FrontBrakeRelief;
+    if (bShiftActive && PrevBrake > 0.05)
     {
-        const double TurnDir = DesiredYaw >= 0. ? 1. : -1.;
-        const double UndersteerRate = FMath::Max(0., TurnDir * YawError);
-        if (UndersteerRate > .025 && V > Goal - .4)
-        {
-            TrailTrim = FMath::Min(.32, Profile.TrailBrakeBlend * Profile.TrailBrakeYawTrimGain * UndersteerRate);
-        }
+        // Damp high-frequency brake modulation right across a gearbox downshift engagement window.
+        TargetBrake = FMath::Lerp(TargetBrake, PrevBrake, 0.65);
     }
 
-    // Only ease brake pressure for rear-axle instability/oversteer (never disarm brakes during
-    // front-axle understeer push; ABS already regulates front wheel slip).
-    const double RearBrakeScale = FMath::Clamp((Profile.SlipReserveStartRad + .055 - FMath::Abs(RearSlip)) / .06, .35, 1.);
-    const double TargetBrake = FMath::Min(RawBrake + TrailTrim, BrakeCeiling) * RearBrakeScale;
-
     // --- Progressive friction-circle exit throttle modulation ---
-    // Only modulate exit throttle when near lateral limit (RLat > 0.62) or tire slip approaches
-    // the tier reserve, preserving full 100% throttle on straight exits.
-    const double HighLatBlend = FMath::Clamp((RLat - .62) / .38, 0., 1.);
-    const double ExitShare = FMath::Sqrt(FMath::Max(0., 1. - FMath::Square(RLat * .94)));
-    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., Stress - (Profile.SlipReserveStartRad - .008)) * 8.5, 0., 1.);
-    const double RawPedal = (TargetBrake > .04) ? 0. : Car.Pedal(Force, V);
-    const double TractionMod = FMath::Lerp(1., FMath::Max(.30, ExitShare), HighLatBlend * (Car.bGT3 ? .75 : .35));
+    // Only limit exit throttle when available drive force can actually exceed remaining driven-axle
+    // friction-circle grip (low-speed corners) or when actual rear slip approaches oversteer reserve.
+    // Preserves full 100% flat-out throttle through high-speed aero sweepers (Farm, Woodcote, Chapel).
+    const double HighLatBlend = FMath::Clamp((RLat - .68) / .32, 0., 1.);
+    const double ExitShare = FMath::Sqrt(FMath::Max(0., 1. - FMath::Square(RLat * .92)));
+    const double RearDownN = 0.5 * 1.225 * V * V * Car.BaseClA * Profile.DownforceUse * (1. - Car.FrontAeroBalance);
+    const double DrivenLoadN = Car.Mass * 9.81 * Car.DrivenGripFraction + RearDownN;
+    const double DrivenGripN = FMath::Max(1000., DrivenLoadN * Car.DriveGrip * Profile.ThrottleGripUse);
+    const double DriveExcessRatio = Car.Drive(V) / DrivenGripN;
+    // Scale traction modulation by whether the engine actually has surplus torque over remaining rear grip.
+    const double SurplusBlend = FMath::Clamp((DriveExcessRatio - FMath::Max(0.25, ExitShare)) / 0.45, 0., 1.);
+    const double TractionMod = FMath::Lerp(1., FMath::Max(0.40, ExitShare), HighLatBlend * SurplusBlend);
+    // React to rear-axle oversteer slip (and overall slip on AWD), never choking RWD throttle for front washout.
+    const double ThrottleSlip = Car.bGT3 ? FMath::Max(FMath::Abs(RearSlip), Slip * 0.55) : Stress;
+    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - (Profile.SlipReserveStartRad - .008)) * 6.5, 0., 1.);
+    // Strict mutual-exclusion interlock: never overlap slewed brake & throttle across binary brake-priority deadzones.
+    const bool bBrakeInterlock = (TargetBrake > 0.005) || (bHasDriven && PrevBrake > 0.002);
+    double RawPedal = (bBrakeInterlock || Force <= ForceDeadbandN) ? 0. : Car.Pedal(Force - ForceDeadbandN, V);
+    // Compensate powertrain BoP / shift-cut deficit cleanly when accelerating below planned target speed.
+    if (!bBrakeInterlock && AccelPlan >= -0.05 && V < Goal - 0.6 && RawPedal > 0.35)
+        RawPedal = FMath::Clamp(RawPedal + FMath::Clamp((Goal - V - 0.6) * 0.18, 0., 0.35), 0., 1.);
     const double TargetThrottle = RawPedal * TractionMod * SlipThrottleScale;
 
-    // Asymmetric smooth pedal shaping (instant lift/attack, progressive ramp/release).
+    // Asymmetric smooth pedal shaping (instant lift on braking, progressive ramp/release).
     if (!bHasDriven)
     {
         PrevThrottle = TargetThrottle;
@@ -1019,13 +1129,26 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     }
     else
     {
-        const double ThrottleRate = TargetThrottle > PrevThrottle ? Profile.ThrottleRampPerS : 18.0;
-        const double MaxThrottleStep = ThrottleRate * SafeDt;
-        PrevThrottle = FMath::Clamp(PrevThrottle + FMath::Clamp(TargetThrottle - PrevThrottle, -MaxThrottleStep, MaxThrottleStep), 0., 1.);
+        const bool bWasOnThrottle = PrevThrottle > 0.05;
+        if (TargetBrake > 0.01)
+        {
+            // Drop throttle cleanly to 0 before applying brake so UltraDrive never sees brake+throttle overlap.
+            PrevThrottle = 0.;
+        }
+        else
+        {
+            const double ThrottleRate = TargetThrottle > PrevThrottle ? Profile.ThrottleRampPerS : 24.0;
+            const double MaxThrottleStep = ThrottleRate * SafeDt;
+            PrevThrottle = FMath::Clamp(PrevThrottle + FMath::Clamp(TargetThrottle - PrevThrottle, -MaxThrottleStep, MaxThrottleStep), 0., 1.);
+        }
 
-        const double BrakeRate = TargetBrake > PrevBrake ? 18.0 : Profile.BrakeReleaseRatePerS;
+        const double EffectiveTargetBrake = (bWasOnThrottle && !bEmergencyFollowCap) ? 0. : TargetBrake;
+        const double BrakeAttackRate = bEmergencyFollowCap ? 36.0 : (bInCornerTurn ? 12.0 : 20.0);
+        const double BrakeRate = EffectiveTargetBrake > PrevBrake ? BrakeAttackRate : Profile.BrakeReleaseRatePerS;
         const double MaxBrakeStep = BrakeRate * SafeDt;
-        PrevBrake = FMath::Clamp(PrevBrake + FMath::Clamp(TargetBrake - PrevBrake, -MaxBrakeStep, MaxBrakeStep), 0., 1.);
+        PrevBrake = FMath::Clamp(PrevBrake + FMath::Clamp(EffectiveTargetBrake - PrevBrake, -MaxBrakeStep, MaxBrakeStep), 0., 1.);
+        if (PrevBrake < 0.002 && EffectiveTargetBrake <= 0.002) PrevBrake = 0.;
+        if (PrevBrake > 0.) PrevThrottle = 0.;
     }
 
     Throttle = float(PrevThrottle);

@@ -23,7 +23,7 @@ rem      GT3-isolated changes only need Automation RunTests coverage for SU7
 rem      (e.g. -Filter=UnrealTour.Drive. or -FullAuto) during iteration.
 rem
 rem   3. Mandatory Merge Gate (Check.cmd - UNMODIFIED)
-rem      Full unmodified Check.cmd (all 51 Automation tests + Smoke + Probe +
+rem      Full unmodified Check.cmd (all 56 required Automation tests + Smoke + Probe +
 rem      LapTest + 2-lap AutoDrive) ALWAYS gates merging into main with zero
 rem      loosened thresholds. Never bypass Check.cmd for merge sign-off.
 rem
@@ -53,7 +53,7 @@ rem                       or pass -Filter UnrealTour.Drive.GT3 so PowerShell doe
 rem                       not split dots after =.
 rem   -FullAuto           Shortcut: run ALL UnrealTour. Automation tests in one
 rem                       UE launch and verify every Check.cmd test passed
-rem                       (51 required tests, 0 failures), skipping the 4 extra
+rem                       (56 required tests, 0 failures), skipping the 4 extra
 rem                       Smoke/Probe/LapTest/AutoDrive cold boots.
 rem   -WithSmoke          Also run GT3 smoke (-TourSmoke -TourCar=GT3, 120 FPS).
 rem   -WithGT3Lap         Also run 1-lap GT3 AutoDrive (-TourAI -TourCar=GT3
@@ -305,7 +305,7 @@ echo                         Track   : UnrealTour.Track.
 echo                         AI      : UnrealTour.Drive.Racing+UnrealTour.Drive.MultiCar+UnrealTour.Drive.BrakeCue+UnrealTour.Drive.TrackLimits
 echo                         Perf    : UnrealTour.PerfOverlay.+UnrealTour.Settings.
 echo   -Filter=Prefix      Automation test filter prefix (default: UnrealTour.Drive.).
-echo   -FullAuto           Run ALL UnrealTour. Automation tests in 1 UE boot and verify all 51 Check.cmd tests.
+echo   -FullAuto           Run ALL UnrealTour. Automation tests in 1 UE boot and verify all 56 Check.cmd required tests.
 echo   -WithSmoke          Run GT3 smoke (-TourSmoke -TourCar=GT3 -FPS=120).
 echo   -WithGT3Lap         Run 1-lap GT3 AutoDrive (-TourAI -TourCar=GT3 -TourAILaps=1 -FPS=60).
 echo   -WithSU7            Run SU7 smoke + 2-lap SU7 AutoDrive (use when touching shared GT3/SU7 physics).
@@ -418,7 +418,7 @@ if "!DRY_RUN!"=="1" (
 
     if "!FULL_AUTO!"=="1" (
         set "REQ_MISSING=0"
-        for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.TrackLimits Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.RacingAI Drive.MultiCarAI Drive.BrakeCueSynergy Drive.ActiveDefaults Drive.DriverAssistControl Drive.DriverAssistVehicle Drive.DriverAssistContract Drive.GT3GearboxAndStep4 Drive.SteeringHandlingAcceptance Drive.GT3LimitAndTransients Drive.GT3Step11ABugFixes Drive.Step11BHapticsAndSteering Drive.Step11BFfbPipeline Drive.Step12RoadRoughness Drive.Step12UnsprungAndDamping Drive.Step13TireMF62 Drive.Step13TireIntegration Drive.GT3Profile Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Settings.Model Settings.Apply Menu.Config Menu.Map Menu.Registry Menu.State Track.Circuit Track.BarrierCollisions Track.KerbsAndGrass Vehicle.Geometry Vehicle.GT3) do (
+        for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.TrackLimits Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.RacingAI Drive.MultiCarAI Drive.BrakeCueSynergy Drive.ActiveDefaults Drive.DriverAssistControl Drive.DriverAssistVehicle Drive.DriverAssistContract Drive.GT3GearboxAndStep4 Drive.SteeringHandlingAcceptance Drive.GT3LimitAndTransients Drive.GT3Step11ABugFixes Drive.GT3Phase2ASmoothDrivetrain Drive.Step11BHapticsAndSteering Drive.Step11BFfbPipeline Drive.Step12RoadRoughness Drive.Step12UnsprungAndDamping Drive.Step13TireMF62 Drive.Step13TireIntegration Drive.GT3Profile Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Settings.Model Settings.Apply Menu.Config Menu.Map Menu.Registry Menu.State Track.Circuit Track.BarrierCollisions Track.KerbsAndGrass Vehicle.Geometry Vehicle.GT3) do (
             findstr /i /c:"Test Completed. Result={Success}" "!AUTO_LOG!" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
             if errorlevel 1 (
                 echo [CheckFast] MISSING/FAILED Check.cmd required test: UnrealTour.%%T
@@ -429,7 +429,7 @@ if "!DRY_RUN!"=="1" (
             call :fail_stage "Automation -FullAuto" "!STAGE_START_CS!" "!REQ_MISSING! Check.cmd required test failures"
             exit /b 1
         )
-        echo [CheckFast] -FullAuto verified all 55 Check.cmd required Automation tests passed.
+        echo [CheckFast] -FullAuto verified all 56 Check.cmd required Automation tests passed.
     )
 )
 call :end_stage "Automation !FILTER!" "!STAGE_START_CS!"

@@ -327,6 +327,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
 
     TArray<FKnot> Knots;
     Knots.SetNum(N);
+    double MaxWeight = 1.0;
     for (int32 I = 0; I < N; ++I)
     {
         FKnot& P = Knots[I];
@@ -341,13 +342,16 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         P.LeftBound = FMath::Clamp(FMath::Min(BaseBound + LBonus * KerbAllow, MaxOffset), 0., MaxOffset) * Blend;
         P.RightBound = FMath::Clamp(FMath::Min(BaseBound + RBonus * KerbAllow, MaxOffset), 0., MaxOffset) * Blend;
 
-        // Penalize curvature more as the corner opens to prioritize late-apex / early-straightening exits.
+        // Smoothly penalize curvature as the corner opens to prioritize late-apex exits
+        // without over-pinching entry curvature into high-curvature V-kinks.
         const double Opening = FMath::Abs(SignedBendM(CenterPointsM, (I + N - BendBack) % N, BendSpan))
             - FMath::Abs(SignedBendM(CenterPointsM, (I + BendAhead) % N, BendSpan));
-        P.Weight = 1. + ExitWeight * FMath::Clamp(Opening / .02, 0., 1.);
+        P.Weight = 1. + ExitWeight * FMath::Clamp(Opening / .025, 0., 1.);
+        MaxWeight = FMath::Max(MaxWeight, P.Weight);
     }
 
     // Multigrid Nesterov-accelerated projected gradient on integral(w * k^2 ds).
+    // Normalize step by MaxWeight so non-uniform exit weights remain unconditionally stable.
     for (int32 Stride : {8, 4, 2, 1})
     {
         const int32 Count = N / Stride;
@@ -380,7 +384,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 P.Gradient = RightNormal(P.Segment) * ((A - B) / P.Length)
                     - P.Segment * (.25 * (A * P.K + B * Next.K));
             }
-            const double Step = StepScale * Spacing * Spacing * Spacing;
+            const double Step = (StepScale / MaxWeight) * Spacing * Spacing * Spacing;
             for (int32 I = 0; I < Count; ++I)
             {
                 FKnot& P = At(I);
@@ -468,6 +472,13 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     PeakLatEnv.LateralUse = 1.0;
     PeakLatEnv.DownforceUse = DfUse;
 
+    // [Estimated] Axle-limited lateral ceiling for trail-braking friction ellipse.
+    // Prevents High-tier backward braking from overestimating combined braking at peak lateral G
+    // while keeping Medium/Low braking zones crisp and physically realistic.
+    FBrakeEnvelope BrakeLatEnv = Env;
+    BrakeLatEnv.LateralUse = FMath::Clamp(FMath::Max(LatUse * 1.04, 0.94), 0.90, 0.96);
+    BrakeLatEnv.DownforceUse = DfUse;
+
     FBrakeEnvelope BrakeEnv = Env;
     BrakeEnv.BrakeUse = BrkUse;
     BrakeEnv.DownforceUse = DfUse;
@@ -507,8 +518,8 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const FDecelBreakdown D = DecelAtSpeed(BrakeEnv, V, Deploy, 1., GradDeg);
         const double AeroRollN = D.DragN + FMath::Max(0., Env.Crr) * (D.FrontLoadN + D.RearLoadN);
         const double TireBrakeN = FMath::Max(0., D.TotalN - AeroRollN);
-        const double PeakLatMps2 = FMath::Max(.5, LateralAccelG(PeakLatEnv, V, 1.0) * G);
-        const double RLat = FMath::Clamp((V * V * K) / PeakLatMps2, 0., 1.);
+        const double BrakeLatMps2 = FMath::Max(.5, LateralAccelG(BrakeLatEnv, V, 1.0) * G);
+        const double RLat = FMath::Clamp((V * V * K) / BrakeLatMps2, 0., 1.);
         const double LongShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), TrailExp);
         const double GradeAccel = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
         return FMath::Max(0.2, (TireBrakeN * LongShare + AeroRollN) / Mass + GradeAccel);

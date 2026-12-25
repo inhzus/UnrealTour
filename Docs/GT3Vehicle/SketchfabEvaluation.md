@@ -103,3 +103,11 @@ production car, so it was kept as a fallback only. If the owner specifically
 wants a Porsche/Ferrari/Mercedes model, the realistic options are to
 commission an original model or obtain written provenance/licence confirmation
 from the original modeller before using one of the duplicated uploads above.
+
+## Follow-up inspection
+
+The second pass retained the same credited source and Iron Dames #83 graphics.
+Both full and balanced exports preserved the measured outer bounds. The
+[studio and track comparison](RefactorAndAestheticPass.md) documents the
+material treatment and detail-level decision. The rear comparison now uses
+the unobstructed rear-quarter photograph ref_04.

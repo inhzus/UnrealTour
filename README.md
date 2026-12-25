@@ -39,6 +39,8 @@ For a level 10 km test strip use `.\Play.cmd -TourStraight`. For the earlier dri
 
 ## GT3 car selection
 
+[Studio and track review](Docs/GT3Vehicle/RefactorAndAestheticPass.md) | [Rebuild the assets](Docs/GT3Vehicle/Pipeline.md) | [Menu integration](Docs/GT3Vehicle/MenuIntegration.md)
+
 Pass `-TourCar=GT3` to either launcher to drive the Lamborghini Huracan GT3
 (Iron Dames #83, CC BY 4.0, model by toddeppe) instead of the default SU7:
 

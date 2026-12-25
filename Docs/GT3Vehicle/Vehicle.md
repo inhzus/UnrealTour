@@ -1,10 +1,8 @@
 # Lamborghini Huracan GT3 vehicle
 
-Branch `orca/gt3-vehicle`, worktree
-`C:\Users\suun\orca\workspaces\UnrealTour\sketchfab-tools`, started from local
-main `6477b1b`. This document covers the selectable GT3 car: model source and
-licence, processing pipeline, real specs, physics profile, selection, HUD and
-audio hooks, validation evidence, benchmark results and limitations.
+See the [current validation and visual review](RefactorAndAestheticPass.md),
+[asset recipe](Pipeline.md) and [menu contract](MenuIntegration.md).
+The introduction baseline below is from `ba6ac69`.
 
 ## 1. Model, licence and attribution
 
@@ -137,7 +135,7 @@ Real Huracan GT3 EVO2 data and sources are in `References.md`:
 - `TourContact.h` / `TourParticle.h` / `TourContactSim.cpp`: the solver uses
   the profile's mass, axle positions, half track and wheel radius when the
   profile is GT3; the SU7 branch executes the original expressions verbatim so
-  the calibrated SU7 envelope stays bit-identical (verified against baseline).
+  the SU7 retains its calibrated geometry and loaded radius.
   FBody carries `MassKg` (default `FSpec::Mass`).
 - `UltraDrive.cpp::Step`: a GT3 branch evaluates the fixed-wing aero map,
   disables regen torque/energy, and runs the RWD drivetrain: engine rpm from
@@ -157,8 +155,8 @@ Real Huracan GT3 EVO2 data and sources are in `References.md`:
   (`-TourBrakeMode=`) still work; `-TourPhysicsCompat` and `-TourLegacy` apply
   to the SU7 only (the GT3 profile always runs active physics).
 - AI planner: `FVehicleEnvelope::UseGT3` (`TourRacingDriver.cpp`) models the
-  GT3 with 1,300 kg, 0.58 rear-driven grip share, 1.44 slick mu, 470.7 kW
-  wheel power, 18.4 kN first-gear force, GT3 drag and an 81 m/s redline top
+  GT3 with 1,300 kg, 0.42 planner grip fraction (0.58 rear share), 1.44 slick mu, 470.7 kW
+  engine power, 19.2 kN first-gear force, GT3 drag and an 81.5 m/s redline top
   speed; `SetPowerBudget` is skipped for GT3.
 
 ### Measured behaviour
@@ -177,7 +175,7 @@ Real Huracan GT3 EVO2 data and sources are in `References.md`:
   (`Run-AutoDrive.cmd -Car GT3 -Laps 1 -Hz 60 -CapKph 173 -Headless`):
   1 lap **229.0 s**, max 170.1 km/h, max error 0.674 m, 0 chassis hits, 0
   contact loss (same clean result rendered with station screenshots:
-  `Saved/AutoDrive/GT3-shots/station-*.png`).
+  `Saved/AutoDrive/GT3-shotsA/station-*.png`).
 
 ## 5. Selecting and driving the GT3
 
@@ -193,7 +191,7 @@ Real Huracan GT3 EVO2 data and sources are in `References.md`:
 .\Run-AutoDrive.cmd -Car GT3 -Laps 1 -Shots 150,800,1800 -ExistingBuild
 
 # Direct game command (used for validation)
-$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+$ue = Join-Path $env:UE_ROOT 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 & $ue "$PWD\UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -TourCar=GT3 -TourSmoke -UseFixedTimeStep -FPS=120
 ```
 
@@ -211,7 +209,7 @@ $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd
   `Powertrain.Rpm[0]`) to the existing petrol racing voice, which adds shift
   cuts/blips/clunks, limiter, overrun and gear whine from those values;
   `TourSound.cpp` accepts up to 9,000 rpm (SU7's tach never exceeds 8,200, so
-  its audio is unchanged). The synthesizer remains the project's racing-six
+  its audio is unchanged). Limiter onset follows the selected redline minus 120 rpm. The synthesizer remains the project's racing-six
   design; a dedicated V10/10-cylinder voicing was not authored (limitation).
 - Reset (`R`/`Y`) calls `TireState.Reset()`, which keeps the GT3 profile and
   resets gearbox, rpm state, tires and brakes. Changing car requires relaunching
@@ -220,61 +218,17 @@ $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd
   targets are shifted +34.5 cm forward to the body centre so the car is framed
   like the SU7.
 
-## 6. Integration notes for main-menu / settings workers
+## 6. Menu integration
 
-There is no vehicle-selection registry on main yet (the main-menu/settings
-branches in this repository had no vehicle code at the time of writing), so
-this branch introduces a small, self-contained catalogue and selector:
-
-- **Catalogue**: `TourVehicleRegistry::All()` returns `FVehicleEntry` records
-  (`Id`, `DisplayName`, `ShortName`, `CreditLine`, `Kind`, physical specs,
-  `LengthM/WidthM/HeightM/WheelbaseM`). `All()[0]` is `SU7`, `All()[1]` is
-  `GT3`; `ByKind(EKind)` returns a stable entry.
-- **Selection**: the game reads `-TourCar=<Id>` via
-  `TourVehicleRegistry::Selected()`. A menu/settings UI can list `All()`,
-  persist the chosen `Id`, and pass `-TourCar=<Id>` when launching
-  `Play.cmd`/`DriveAI.cmd`/`UnrealEditor.exe` (or append it to the AutoDrive
-  options). Unknown values fall back to SU7 with a log warning. A future
-  in-game switch would need to spawn a new driver/body (the profile is applied
-  in `ATourDriver::BeginPlay`).
-- **Display names**: `SU7` → "Xiaomi SU7 Ultra" (`SU7 ULTRA`), `GT3` →
-  "Lamborghini Huracan GT3" (`HURACAN GT3`). Use `CreditLine` for a credit
-  panel: GT3 → "Lamborghini Huracan GT3 by toddeppe / CC BY 4.0".
-- **Code hooks**: `ATourCarBody::IsGT3()` / `GT3Layout` / `Layout()`,
-  `ATourDriver::IsGT3()`, `TourUltra::FVehicleProfile::bGT3()`,
-  `TourRacingDriver.h::FVehicleEnvelope::UseGT3`. The new test
-  `UnrealTour.Vehicle.GT3` checks the registry, assets and materials.
-- **Merge conflicts**: no main-menu/settings files are touched. The only
-  shared files are `TourMode.cpp/.h`, `TourDisplay.cpp/.h`,
-  `TourSound.cpp`, `TourRacingDriver.*`, physics headers, `CREDITS.md`,
-  `README.md`, `Check.cmd` and `Tools/AutoDrive.ps1`; keep changes in those
-  files small when merging.
+[MenuIntegration.md](MenuIntegration.md) describes the catalogue, preview assembly,
+selection timing and how to add another vehicle. The body exposes its loaded entry
+so an asset fallback also updates physics, camera and credits.
 
 ## 7. Validation
 
-Environment: Windows, UE 5.9, Blender 5.3.1, PowerShell 7.6.11, RTX-class
-GPU (same machine as the SU7 work).
-
-### Build and automation tests
-
-- `Build.cmd` → **Result: Succeeded**.
-- `Check.cmd -ExistingBuild` runs the full automation suite: **50 tests
-  succeed, 1 fails — `UnrealTour.Drive.ActiveDefaults`**. That failure is
-  **pre-existing on pristine main `6477b1b`**: the straight-line 400 m time is
-  9.25866 s against tolerance 9.245327 ± 0.012 s (9.257327 upper bound), i.e.
-  13.3 ms over; the identical number was reproduced by stashing this branch's
-  tracked changes, moving the new source files aside, rebuilding main and
-  running the same test. It is left untouched (braking-overhaul calibration,
-  outside this task's lane).
-- New tests both pass: `UnrealTour.Vehicle.GT3` (assets/registry/materials)
-  and `UnrealTour.Drive.GT3Profile` (RWD V10 launch/top-speed envelope).
-- Because Check.cmd stops at the failing `ActiveDefaults` entry before its
-  game runs, the remaining Check.cmd game steps were run directly with the
-  same arguments: SU7 `-TourSmoke` → `TOUR SMOKE PASS` (contacts=4, speed
-  0.00); `-TourProbe` → `TOUR PROBE PASS`; `-TourLapTest` → `TOUR LAP PASS`
-  (261.857 s, max error 0.805 m, 0 contact loss); `-TourAI -TourAILaps=2` →
-  `TOUR AI PASS laps=2` (138.398 s / 137.921 s, 271.1 km/h, 0 contact loss).
-  GT3 runs are listed in section 4.
+The full suite now passes after merging the braking and footprint fixes through
+`73e332d`. See [the current pass](RefactorAndAestheticPass.md) for measurements.
+The following figures are the original baseline for comparison.
 
 ### Rendered FPS benchmark (`-TourMeasure`, 300 frames after warm-up, Scalability 3)
 
@@ -311,8 +265,8 @@ GT3 65-100 FPS at 1600x900) are not used.
   `Saved/GT3Vehicle/` (`source/`, `GT3.blend`, `GT3Meshes/`, `gt3_manifest.json`,
   `renders/`, `measure_*.log`, `benchmark_final.txt`, `photo_gt3_final.log`,
   `build_gt3.log`, `check_gt3.log`).
-- In-game captures: `Saved/Screenshots/WindowsEditor/ScreenShot00000..00007.png`
-  and `Saved/AutoDrive/GT3-shots/station-*.png`; curated copies in
+- In-game captures: `Saved/Screenshots/WindowsEditor/ScreenShot00016..00017.png and ScreenShot00010..00015.png`
+  and `Saved/AutoDrive/GT3-shotsA/station-*.png`; curated copies in
   `Docs/GT3Vehicle/ingame/` (`00_rear_chase_hud.jpg`, `01_front34_low.jpg`,
   `02_rear34_low.jpg`, `03_left_profile.jpg`, `04_right_profile.jpg`,
   `05_rear.jpg`, `06_rear34.jpg`, `07_front.jpg`,
@@ -342,8 +296,7 @@ GT3 65-100 FPS at 1600x900) are not used.
   `--materialize-decimation`) and re-run the UE import if a lower-spec target
   needs a cheaper LOD. Tested export: `balanced` produces 507,470 tris
   (shell 418,856 tris, 24.7 MiB FBX) versus 818,327 full; it has not been
-  imported or FPS-benchmarked in UE because the full-detail build only costs
-  ~2-3% FPS. The shipped build keeps full detail.
+  imported or FPS-benchmarked in UE. The shipped build keeps full detail.
 
 ## 9. Limitations and remaining work
 
@@ -374,13 +327,7 @@ GT3 65-100 FPS at 1600x900) are not used.
 - **Selection UI**: only the `-TourCar=` command-line/registry selector exists;
   no in-game menu row yet (hooks documented above). `AutoDrive.ps1` adds
   `-Car SU7|GT3`.
-- **Pre-existing test failure**: `UnrealTour.Drive.ActiveDefaults` fails on
-  pristine main by 13.3 ms on the 400 m straight benchmark; Check.cmd
-  therefore exits non-zero at that entry even though all 50 other automation
-  tests and every game step pass. Fixing it belongs to the braking/physics
-  calibration owner (adjust `TourActiveDefaultsTests.cpp` tolerance or the
-  active-defaults calibration); this branch does not touch it.
-- **Asset size**: full-detail 818k-tri shell + 19 textures add ~71 MB of LFS
+- **Asset size**: full-detail 818k-tri vehicle + 19 textures add ~71 MB of LFS
   content; if repository size matters more than close-up fidelity, use the
   decimation option or reduce the texture set in `CreateGT3Materials.py`.
 - **Glass**: the GLASS slot uses a translucent material with the source alpha

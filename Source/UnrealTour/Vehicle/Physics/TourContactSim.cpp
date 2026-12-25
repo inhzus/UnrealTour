@@ -175,7 +175,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         Out.SubstepH=Plan.SubstepDt;
         Out.bClamped=Plan.bClamped;
         Out.Epoch=Cmd->Epoch;
-        SolveClassifiedFootprint(Read(*Body,Cmd->Gravity),Cmd->Controls,Battery,Dt,Plan.Substeps,
+        SolveClassifiedFootprint(Read(*Body,Cmd->Gravity,Cmd->Vehicle.Profile.MassKg),Cmd->Controls,Battery,Dt,Plan.Substeps,
             [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
             [&](int32 J,double,const FBody&,const FPoint* Points,const FResult& Step)
             {

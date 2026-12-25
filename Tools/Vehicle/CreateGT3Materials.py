@@ -1,0 +1,273 @@
+"""Import the Huracan GT3 PBR textures and build the GT3 materials in Unreal.
+
+Run with the UE 5.9 Python commandlet:
+  UnrealEditor-Cmd.exe UnrealTour.uproject -run=pythonscript \
+      -script=Tools/Vehicle/CreateGT3Materials.py -nullrhi -nosound -unattended -nosplash -nop4
+
+Creates under /Game/Vehicle/GT3:
+  * T_GT3_<Material>_<Map> texture assets (from Saved/GT3Vehicle/textures_ue)
+  * M_GT3Coachwork      opaque PBR (CHASSIS, TIRE, WHEEL)
+  * M_GT3Body           masked PBR with 4 UV channels (BODY livery, alpha cutouts)
+  * M_GT3Interior       opaque PBR with 4 UV channels (INTERIOR)
+  * M_GT3Glass          translucent PBR with emissive (GLASS, BRAKELIGHT)
+  * MI_GT3_*            material instances assigned to the static mesh slots
+
+The glTF source packs occlusion/roughness/metallic as R/G/B in the
+*_metallicRoughness.png maps. BODY and INTERIOR sample metallic-roughness on
+UV1, normal on UV2 and occlusion on UV3 (UV0 is the base-color/livery set);
+the other materials sample everything on UV0. Normal maps are OpenGL-style in
+glTF, so Flip Green Channel is enabled on import for Unreal's DirectX layout.
+"""
+from pathlib import Path
+import os
+import unreal as u
+
+ROOT = Path(__file__).resolve().parents[2]
+TEX_DIR = ROOT / "Saved" / "GT3Vehicle" / "textures_ue"
+DEST = "/Game/Vehicle/GT3"
+
+TEXTURES = [
+    ("BODY", "BaseColor", "color"),
+    ("BODY", "MetallicRoughness", "masks"),
+    ("BODY", "Normal", "normal"),
+    ("CHASSIS", "BaseColor", "color"),
+    ("CHASSIS", "MetallicRoughness", "masks"),
+    ("CHASSIS", "Normal", "normal"),
+    ("GLASS", "BaseColor", "color"),
+    ("GLASS", "Emissive", "emissive"),
+    ("GLASS", "MetallicRoughness", "masks"),
+    ("GLASS", "Normal", "normal"),
+    ("INTERIOR", "BaseColor", "color"),
+    ("INTERIOR", "MetallicRoughness", "masks"),
+    ("INTERIOR", "Normal", "normal"),
+    ("TIRE", "BaseColor", "color"),
+    ("TIRE", "MetallicRoughness", "masks"),
+    ("TIRE", "Normal", "normal"),
+    ("WHEEL", "BaseColor", "color"),
+    ("WHEEL", "MetallicRoughness", "masks"),
+    ("WHEEL", "Normal", "normal"),
+]
+
+asset_tools = u.AssetToolsHelpers.get_asset_tools()
+assets = u.EditorAssetLibrary
+lib = u.MaterialEditingLibrary
+
+
+def tex_path(material, map_name):
+    return f"{DEST}/T_GT3_{material}_{map_name}"
+
+
+def import_textures():
+    out = {}
+    for material, map_name, kind in TEXTURES:
+        src = TEX_DIR / f"T_GT3_{material}_{map_name}.png"
+        assert src.is_file(), f"Missing prepared texture {src}; run Tools/Vehicle/PrepareGT3Textures.py"
+        dest_name = f"T_GT3_{material}_{map_name}"
+        path = f"{DEST}/{dest_name}"
+        task = u.AssetImportTask()
+        task.set_editor_property("filename", str(src))
+        task.set_editor_property("destination_path", DEST)
+        task.set_editor_property("destination_name", dest_name)
+        task.set_editor_property("replace_existing", True)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("save", False)
+        asset_tools.import_asset_tasks([task])
+        tex = assets.load_asset(path)
+        assert tex is not None, f"Failed to import {src}"
+        if kind == "normal":
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
+            tex.set_editor_property("srgb", False)
+            tex.set_editor_property("flip_green_channel", True)
+        elif kind == "masks":
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
+            tex.set_editor_property("srgb", False)
+            tex.set_editor_property("flip_green_channel", False)
+        else:
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("srgb", True)
+            tex.set_editor_property("flip_green_channel", False)
+        assert assets.save_loaded_asset(tex, False), f"Failed saving {path}"
+        out[(material, map_name)] = tex
+        u.log(f"[CreateGT3Materials] texture {path} {tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()} srgb={tex.get_editor_property('srgb')}")
+    return out
+
+
+def expression(mat, kind, x, y, **kwargs):
+    node = lib.create_material_expression(mat, getattr(u, "MaterialExpression" + kind), x, y)
+    for name, value in kwargs.items():
+        node.set_editor_property(name, value)
+    return node
+
+
+def wire(a, b, pin, out=""):
+    assert lib.connect_material_expressions(a, out, b, pin), f"wire {a.get_name()}->{b.get_name()}:{pin}"
+    return b
+
+
+def output(node, slot, pin=""):
+    assert lib.connect_material_property(node, pin, getattr(u.MaterialProperty, "MP_" + slot)), slot
+
+
+def get_material(name):
+    path = f"{DEST}/{name}"
+    if assets.does_asset_exist(path):
+        mat = assets.load_asset(path)
+    else:
+        mat = asset_tools.create_asset(name, DEST, u.Material, u.MaterialFactoryNew())
+    lib.delete_all_material_expressions(mat)
+    return mat
+
+
+def tex_param(mat, name, texture, uv_index, sampler, x, y):
+    uv = expression(mat, "TextureCoordinate", x - 320, y, coordinate_index=uv_index)
+    node = expression(mat, "TextureSampleParameter2D", x, y,
+                      parameter_name=name, sampler_type=sampler, texture=texture)
+    wire(uv, node, "UVs")
+    return node
+
+
+def scalar(mat, name, default, x, y):
+    return expression(mat, "ScalarParameter", x, y, parameter_name=name, default_value=default)
+
+
+def mul(mat, a, b, x, y, a_pin="", b_pin=""):
+    node = expression(mat, "Multiply", x, y)
+    wire(a, node, "A", a_pin)
+    wire(b, node, "B", b_pin)
+    return node
+
+
+def finish_material(mat, name):
+    # Commandlet runs without a renderer (-nullrhi); do not call recompile_material.
+    assert assets.save_loaded_asset(mat, False), f"Failed saving material {name}"
+    u.log(f"[CreateGT3Materials] material {DEST}/{name} saved")
+
+
+def build_coachwork_standard(tex):
+    """Opaque single-UV PBR: CHASSIS, TIRE, WHEEL."""
+    mat = get_material("M_GT3Coachwork")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("CHASSIS", "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("CHASSIS", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("CHASSIS", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", .16, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    finish_material(mat, "M_GT3Coachwork")
+
+
+def build_coachwork_multiuv(tex, name, masked):
+    """Opaque/masked PBR with 4 UV channels: BODY (masked) and INTERIOR."""
+    mat = get_material(name)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED if masked else u.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    if masked:
+        mat.set_editor_property("opacity_mask_clip_value", 0.333)
+        mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
+        output(scalar(mat, "ClearCoat", .38, -240, 620), "CUSTOM_DATA0")
+        output(scalar(mat, "CoatRoughness", .19, -240, 800), "CUSTOM_DATA1")
+    material_key = "BODY" if masked else "INTERIOR"
+    base = tex_param(mat, "BaseColorTex", tex[(material_key, "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
+    mr = tex_param(mat, "MRTex", tex[(material_key, "MetallicRoughness")], 1, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
+    nrm = tex_param(mat, "NormalTex", tex[(material_key, "Normal")], 2, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
+    ao = tex_param(mat, "AOTex", tex[(material_key, "MetallicRoughness")], 3, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, 420)
+    output(base, "BASE_COLOR", "RGB")
+    output(mr, "ROUGHNESS", "G")
+    output(mr, "METALLIC", "B")
+    output(ao, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    if masked:
+        scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+        mask = mul(mat, base, scale, -300, -560, a_pin="A", b_pin="")
+        output(mask, "OPACITY_MASK")
+    finish_material(mat, name)
+
+
+def build_glass(tex):
+    """Translucent PBR with emissive texture: GLASS and BRAKELIGHT slots."""
+    mat = get_material("M_GT3Glass")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    base = tex_param(mat, "BaseColorTex", tex[("GLASS", "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
+    mr = tex_param(mat, "MRTex", tex[("GLASS", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
+    nrm = tex_param(mat, "NormalTex", tex[("GLASS", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
+    emis = tex_param(mat, "EmissiveTex", tex[("GLASS", "Emissive")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, 420)
+    op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
+    opacity = mul(mat, base, op_scale, -300, -560, a_pin="A", b_pin="")
+    emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
+    output(base, "BASE_COLOR", "RGB")
+    output(mr, "ROUGHNESS", "G")
+    output(mr, "METALLIC", "B")
+    output(nrm, "NORMAL", "RGB")
+    output(emissive, "EMISSIVE_COLOR")
+    output(opacity, "OPACITY")
+    finish_material(mat, "M_GT3Glass")
+
+
+def build_instance(name, parent, tex, pairs, scalars=None):
+    path = f"{DEST}/{name}"
+    if assets.does_asset_exist(path):
+        mi = assets.load_asset(path)
+        lib.set_material_instance_parent(mi, parent)
+    else:
+        mi = asset_tools.create_asset(name, DEST, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+        lib.set_material_instance_parent(mi, parent)
+    for param, key in pairs.items():
+        lib.set_material_instance_texture_parameter_value(mi, param, tex[key])
+    for param, value in (scalars or {}).items():
+        lib.set_material_instance_scalar_parameter_value(mi, param, value)
+    lib.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False), f"Failed saving material instance {path}"
+    u.log(f"[CreateGT3Materials] material instance {path} saved")
+    return mi
+
+
+def main():
+    # Material-only rebuilds leave cooked texture inputs untouched.
+    if os.getenv("GT3_MATERIALS_ONLY") == "1":
+        tex = {(m, k): assets.load_asset(tex_path(m, k)) for m, k, _ in TEXTURES}
+        assert all(tex.values()), "Missing GT3 textures. Run the full import first."
+    else:
+        tex = import_textures()
+    build_coachwork_standard(tex)
+    build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
+    build_coachwork_multiuv(tex, "M_GT3Interior", masked=False)
+    build_glass(tex)
+    coachwork = assets.load_asset(f"{DEST}/M_GT3Coachwork")
+    body_m = assets.load_asset(f"{DEST}/M_GT3Body")
+    interior_m = assets.load_asset(f"{DEST}/M_GT3Interior")
+    glass_m = assets.load_asset(f"{DEST}/M_GT3Glass")
+    common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+    build_instance("MI_GT3_Body", body_m, tex,
+                   {k: ("BODY", v) for k, v in common.items()},
+                   {"OpacityScale": 1.0})
+    build_instance("MI_GT3_Chassis", coachwork, tex,
+                   {k: ("CHASSIS", v) for k, v in common.items()})
+    build_instance("MI_GT3_Interior", interior_m, tex,
+                   {k: ("INTERIOR", v) for k, v in common.items()})
+    build_instance("MI_GT3_Tire", coachwork, tex,
+                   {k: ("TIRE", v) for k, v in common.items()}, {"MinRoughness": .54})
+    build_instance("MI_GT3_Wheel", coachwork, tex,
+                   {k: ("WHEEL", v) for k, v in common.items()})
+    glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
+    glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
+    build_instance("MI_GT3_Glass", glass_m, tex, glass_pairs,
+                   {"OpacityScale": .91, "EmissiveStrength": 1.05})
+    build_instance("MI_GT3_BrakeLight", glass_m, tex, glass_pairs,
+                   {"OpacityScale": 1.0, "EmissiveStrength": 2.4})
+    u.log("[CreateGT3Materials] All GT3 textures and materials created.")
+
+
+main()

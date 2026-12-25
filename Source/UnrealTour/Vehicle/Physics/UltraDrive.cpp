@@ -107,9 +107,41 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     }
     FVehicleState& VS=Vehicle ? *Vehicle : *LocalPtr;
     const TourTire::FParams& TP=VS.Params;
+    const FVehicleProfile& Prof=VS.Profile;
+    const bool bGT3=Prof.bGT3();
+    const double WheelRadius=Prof.WheelRadiusM;
     // Active GT aero map (level reference equals the calibrated drag/downforce
     // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
-    if (VS.bBrakePackage)
+    if (bGT3)
+    {
+        // Fixed-wing GT3 race aero: high downforce (ClA 2.40), no airbrake.
+        TourAero::FAeroMap GT3Map=TourAero::FAeroMap::GT3Race();
+        GT3Map.CdA=Prof.BaseCdA;
+        GT3Map.DownArea=Prof.BaseClA;
+        GT3Map.FrontBalance=Prof.FrontAeroBalance;
+        GT3Map.WheelbaseM=Prof.WheelbaseM;
+        GT3Map.CgFromFrontAxleM=Prof.CgFromFrontAxleM;
+        TourAero::FAeroState AS;
+        AS.SpeedMps=SpeedMps;
+        AS.RideHeightFrontM=VS.AeroRideHeightFrontM;
+        AS.RideHeightRearM=VS.AeroRideHeightRearM;
+        AS.PitchRad=VS.AeroPitchRad;
+        AS.RollRad=VS.AeroRollRad;
+        AS.YawRad=VS.AeroYawRad;
+        AS.DraftFactor=VS.AeroDraft;
+        AS.CoolantTempC=VS.AeroCoolantTempC;
+        const TourAero::FAeroOutput Aero=TourAero::Evaluate(AS,GT3Map);
+        Out.DragN=Aero.DragN;
+        Out.DownN=Aero.DownforceN;
+        Out.AeroWheelDownN[0]=Aero.FrontLeftDownN;
+        Out.AeroWheelDownN[1]=Aero.FrontRightDownN;
+        Out.AeroWheelDownN[2]=Aero.RearLeftDownN;
+        Out.AeroWheelDownN[3]=Aero.RearRightDownN;
+        Out.AeroSideN=Aero.SideForceN;
+        Out.AeroYawMomentNm=Aero.YawMomentNm;
+        Out.AeroCopFromFrontM=Aero.CopFromFrontM;
+    }
+    else if (VS.bBrakePackage)
     {
         TourBrakeAero::FAeroBrakeInput AB;
         AB.SpeedMps=SpeedMps;
@@ -283,7 +315,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 FMath::Max(0.,VS.Tire[I].RelaxKappa) : 0.;
             const double AlphaNorm=TP.PeakSlipAngle>1.e-6 ? C[I].SlipAngleRad/TP.PeakSlipAngle : 0.;
             AIn.WheelSlipRatio[I]=FMath::Sqrt(Kappa*Kappa+FMath::Square(AlphaNorm*TP.PeakSlipRatio));
-            AIn.bDrivenWheel[I]=true;
+            AIn.bDrivenWheel[I]=bGT3 ? (I>=2) : true;
             AIn.SurfaceKind[I]=C[I].SurfaceKind>=0 ? C[I].SurfaceKind : (C[I].Asphalt?0:3);
             AIn.WheelSlipRatioMeasured[I]=VS.bWheelDynamics ?
                 FMath::Max(0.,VS.WheelSlipMeasured[I]) : 0.;
@@ -292,7 +324,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double EffMuScale=(bUseBrakeSurface?SurfOut.MuScale[I]:1.)*MixedSurfaceMu(I);
             AIn.WheelGripN[I]=FMath::Max(1.,C[I].LoadN*TP.SurfaceMu[0]*
                 FMath::Clamp(C[I].GripScale,0.,1.)*EffMuScale);
-            AIn.WheelBrakeCapacityNm[I]=AIn.WheelGripN[I]*FSpec::Radius;
+            AIn.WheelBrakeCapacityNm[I]=AIn.WheelGripN[I]*WheelRadius;
             AIn.bWheelLocked[I]=VS.bWheelDynamics && VS.WheelLocked[I];
             AIn.bWheelSpinning[I]=VS.bWheelDynamics && VS.WheelSpinning[I];
             AIn.SurfaceMuScale[I]=EffMuScale;
@@ -352,7 +384,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // Calibrated launch traction envelope: forward drive is capped at the
     // homologated road-tyre traction force while braking/cornering use the
     // full race compound. This preserves 0-100/0-400 m and top speed.
-    if (VS.bBrakePackage && VS.LaunchEnvelope.bEnabled && Demand>1.e-9)
+    if (VS.bBrakePackage && VS.LaunchEnvelope.bEnabled && Demand>1.e-9 && !bGT3)
     {
         const double FullDriveForce=FullDriveN(SpeedMps,Out.LimitW);
         double OldTraction=0.;
@@ -449,7 +481,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         TourBrakeController::FControllerInput CB;
         CB.Pedal=Stop;
         CB.SpeedMps=SpeedMps;
-        CB.WheelRadiusM=FSpec::Radius;
+        CB.WheelRadiusM=WheelRadius;
         CB.Dt=Dt;
         for (int32 I=0; I<4; ++I)
         {
@@ -462,9 +494,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             CB.SurfaceMuScale[I]=(bUseBrakeSurface?SurfOut.MuScale[I]:1.)*MixedSurfaceMu(I);
             CB.CoolingScale[I]=bUseBrakeSurface?SurfOut.DebrisCoolingScale:1.;
             CB.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
-            CB.AvailableRegenTorqueNm[I]=TourBrakeDrivetrain::AvailableRegenForceN(I,
-                C[I].SpeedMps,Dt,Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec)*FSpec::Radius;
-            CB.AvailableRegenTorqueNm[I]*=FMath::Clamp(VS.AssistRegenScale,0.,1.);
+            CB.AvailableRegenTorqueNm[I]=bGT3 ? 0. : TourBrakeDrivetrain::AvailableRegenForceN(I,
+                C[I].SpeedMps,Dt,Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec)*WheelRadius*
+                FMath::Clamp(VS.AssistRegenScale,0.,1.);
             CB.bAbsEnabled[I]=true;
         }
         const TourBrakeController::FControllerOutput CBOut=TourBrakeController::Step(
@@ -495,7 +527,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // Keep the old reverse-roll friction braking priority.
             const double FrictionTorque=C[I].SpeedMps<-.1 ?
                 FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BO.RegenTorqueNm : BO.TotalTorqueNm;
-            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
+            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/WheelRadius,Capacity[I]);
             W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
             W.DiscTempC=BO.DiscBulkC;
             W.BrakeFade=BO.CombinedFade;
@@ -535,9 +567,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             BrakeForces[I]=FMath::Abs(Out.Wheel[I].BrakeN);
             Caps[I]=Capacity[I];
         }
-        const TourBrakeDrivetrain::FRegenOutput ROut=TourBrakeDrivetrain::Step(VS.RegenState,
-            VS.RegenSpec,SpeedMps,Pack.Soc,BrakeForces,Caps,Dt);
-        Out.BrakeRegenEnergyJ=ROut.RegenEnergyJ;
+        if (bGT3)
+        {
+            Out.BrakeRegenEnergyJ=0.;
+        }
+        else
+        {
+            const TourBrakeDrivetrain::FRegenOutput ROut=TourBrakeDrivetrain::Step(VS.RegenState,
+                VS.RegenSpec,SpeedMps,Pack.Soc,BrakeForces,Caps,Dt);
+            Out.BrakeRegenEnergyJ=ROut.RegenEnergyJ;
+        }
     }
     else
     {
@@ -545,11 +584,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         BIn.Pedal=Stop;
         BIn.Handbrake=0.;
         BIn.SpeedMps=SpeedMps;
-        BIn.RadiusM=FSpec::Radius;
+        BIn.RadiusM=WheelRadius;
         for (int32 I=0; I<4; ++I)
         {
             const double ReqTorque=(I<2 ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm)*Stop;
-            const double CapTorque=Capacity[I]*FSpec::Radius;
+            const double CapTorque=Capacity[I]*WheelRadius;
             BIn.WheelSlipRatio[I]=CapTorque>1.e-6 ?
                 -FMath::Clamp(ReqTorque/FMath::Max(1.,CapTorque),0.,1.)*TP.PeakSlipRatio : 0.;
             BIn.WheelSpeedMps[I]=C[I].SpeedMps;
@@ -573,7 +612,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
             const double FrictionTorque=C[I].SpeedMps<-.1 ?
                 FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
-            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/FSpec::Radius,Capacity[I]);
+            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/WheelRadius,Capacity[I]);
             W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
             W.DiscTempC=BOut.DiscTempC[I];
             W.BrakeFade=BOut.Fade[I];
@@ -586,6 +625,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // One open front differential, two independent rear motors. The DC budget is
     // partitioned by rated shaft power. Solve against loaded tread speed, including
     // slip losses, so a demand near the knee or redline cannot exceed the map.
+    if (!bGT3)
     for (int32 M=0; M<3; ++M)
     {
         const FMotor& Motor=M==0 ? FrontMotor : RearMotor;
@@ -741,6 +781,187 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             Out.RollingN+=W.RollingN;
         }
     }
+    if (bGT3)
+    {
+        // --- GT3 RWD: 5.2 L naturally aspirated V10, 6-speed sequential ---
+        // Engine speed follows the driven rear wheels; below the launch
+        // threshold the clutch slips and lets the engine rev with throttle.
+        const double TwoPi=UE_DOUBLE_PI*2.;
+        const double Vrear=.5*(C[2].SpeedMps+C[3].SpeedMps);
+        const double AbsV=FMath::Abs(Vrear);
+        auto WheelRpmForGear=[&](int32 G)
+        {
+            const int32 Index=FMath::Clamp(G,1,6)-1;
+            return AbsV*Prof.GearRatios[Index]*Prof.FinalDrive*60./(TwoPi*WheelRadius);
+        };
+        if (VS.ShiftTimer>0.) VS.ShiftTimer=FMath::Max(0.,VS.ShiftTimer-Dt);
+        const double WheelRpm=WheelRpmForGear(VS.Gear);
+        if (VS.ShiftTimer<=0.)
+        {
+            if (VS.Gear<6 && VS.EngineRpm>=Prof.UpshiftRpm && Gas>.05)
+            {
+                ++VS.Gear;
+                VS.ShiftTimer=Prof.ShiftTimeS;
+                ++VS.ShiftEvents;
+            }
+            else if (VS.Gear>1 && VS.EngineRpm<Prof.DownshiftRpm)
+            {
+                const double LowerRpm=WheelRpmForGear(VS.Gear-1);
+                if (LowerRpm<Prof.UpshiftRpm*.94)
+                {
+                    --VS.Gear;
+                    VS.ShiftTimer=Prof.ShiftTimeS;
+                    ++VS.ShiftEvents;
+                }
+            }
+            else if (VS.Gear>1 && AbsV<.5 && WheelRpm<Prof.IdleRpm)
+            {
+                VS.Gear=1;
+            }
+        }
+        const double LaunchRpm=Prof.IdleRpm+Gas*1600.;
+        const double RpmTarget=FMath::Max(WheelRpmForGear(VS.Gear),LaunchRpm);
+        VS.EngineRpm+=(RpmTarget-VS.EngineRpm)*FMath::Clamp(Dt/.035,0.,1.);
+        VS.EngineRpm=FMath::Clamp(VS.EngineRpm,Prof.IdleRpm,Prof.RedlineRpm);
+        const double OmegaPeak=Prof.PowerPeakRpm*TwoPi/60.;
+        const double PowerTorque=Prof.PeakPowerW/FMath::Max(1.,OmegaPeak);
+        auto EngineTorque=[&](double Rpm)
+        {
+            const double R=FMath::Clamp(Rpm,Prof.IdleRpm,Prof.RedlineRpm);
+            double T;
+            if (R<=Prof.TorquePeakRpm+500.)
+                T=Prof.PeakTorqueNm*(.62+.38*FMath::SmoothStep(Prof.IdleRpm,4200.,R));
+            else
+            {
+                const double From=Prof.TorquePeakRpm+500.;
+                const double ToPeak=FMath::Lerp(Prof.PeakTorqueNm,PowerTorque,
+                    FMath::Clamp((R-From)/FMath::Max(1.,Prof.PowerPeakRpm-From),0.,1.));
+                T=R<=Prof.PowerPeakRpm ? ToPeak
+                    : FMath::Lerp(PowerTorque,PowerTorque*.80,
+                        FMath::Clamp((R-Prof.PowerPeakRpm)/FMath::Max(1.,Prof.RedlineRpm-Prof.PowerPeakRpm),0.,1.));
+            }
+            // Soft limiter.
+            T*=1.-FMath::SmoothStep(Prof.RedlineRpm-180.,Prof.RedlineRpm,R);
+            return T;
+        };
+        const double GearTotal=Prof.GearRatios[FMath::Clamp(VS.Gear,1,6)-1]*Prof.FinalDrive;
+        const double EngineT=EngineTorque(VS.EngineRpm);
+        VS.EngineTorqueNm=EngineT*Demand;
+        const bool bShifting=VS.ShiftTimer>0.;
+        double FdriveTotal=bShifting ? 0. :
+            EngineT*GearTotal*Prof.DrivetrainEfficiency/WheelRadius*Demand;
+        // Off-throttle engine braking (fades out near walking pace).
+        if (!bShifting && Gas<.02 && Stop<.02 && AbsV>1.)
+        {
+            const double RpmFrac=FMath::Clamp((VS.EngineRpm-2000.)/FMath::Max(1.,Prof.RedlineRpm-2000.),0.,1.);
+            const double BrakeNm=Prof.EngineBrakeNm*(.35+.65*RpmFrac);
+            FdriveTotal-=BrakeNm*GearTotal*Prof.DrivetrainEfficiency/WheelRadius*
+                FMath::SmoothStep(.8,3.,AbsV);
+        }
+        // Mechanical limited-slip differential: share rear drive force by
+        // loaded capacity, clamped so one wheel can carry at most 75 %.
+        double RearShare[2]={.5,.5};
+        const double CapSum=Capacity[2]+Capacity[3];
+        if (CapSum>1.e-6)
+        {
+            RearShare[0]=FMath::Clamp(Capacity[2]/CapSum,.25,.75);
+            RearShare[1]=1.-RearShare[0];
+        }
+        VS.WheelDriveTorqueRequestNm[0]=VS.WheelDriveTorqueRequestNm[1]=0.;
+        VS.WheelDriveTorqueRequestNm[2]=FMath::Max(0.,FdriveTotal*RearShare[0])*WheelRadius;
+        VS.WheelDriveTorqueRequestNm[3]=FMath::Max(0.,FdriveTotal*RearShare[1])*WheelRadius;
+        const double Low[4]={0.,0.,
+            FMath::Clamp(FdriveTotal*RearShare[0],-Capacity[2],Capacity[2]),
+            FMath::Clamp(FdriveTotal*RearShare[1],-Capacity[3],Capacity[3])};
+        for (int32 I=0; I<4; ++I)
+        {
+            FWheel& W=Out.Wheel[I];
+            TourTire::FTireState& TS=VS.Tire[I];
+            W.DriveN=Low[I];
+            W.RegenN=0.;
+            W.SlipRatio=TP.PeakSlipRatio*(Low[I]-W.BrakeN)/FMath::Max(1.,W.GripN);
+            W.TreadMps=C[I].SpeedMps+Compliance[I]*(Low[I]-W.BrakeN);
+            const double Request=Low[I]-W.BrakeN-W.RollingN;
+            const double Speed=FMath::Abs(C[I].SpeedMps);
+            const double Y=W.GripN>1.e-9 ? FMath::Clamp(Request/FMath::Max(1.e-9,W.GripN),-1.,1.) : 0.;
+            const double KappaTarget=W.GripN>1.e-9 ?
+                FMath::Sign(Y)*(FMath::Abs(Y)>=1. ? 1. : 1.-FMath::Pow(1.-FMath::Abs(Y),1./3.))*TP.PeakSlipRatio : 0.;
+            if (VS.bTransient)
+            {
+                if (Gas<=1.e-9 && Stop<=1.e-9) TS.RelaxKappa=KappaTarget;
+                else if (!TS.bInitialized) TS.RelaxKappa=KappaTarget;
+                else if (VS.bLongitudinalTransient)
+                {
+                    const int32 SurfIndex=FMath::Clamp(int32(Surface[I]),0,TourTire::SurfaceCount-1);
+                    const double Relax=TP.SurfaceRelaxScale[SurfIndex]>0. ? TP.SurfaceRelaxScale[SurfIndex] : 1.;
+                    const double TauLong=TP.RelaxLongM*Relax/FMath::Max(Speed,TP.LowSpeedFloorMps);
+                    TS.RelaxKappa+=(KappaTarget-TS.RelaxKappa)*
+                        (TauLong>1.e-9 ? 1.-FMath::Exp(-Dt/TauLong) : 1.);
+                }
+                else TS.RelaxKappa=KappaTarget;
+            }
+            else TS.RelaxKappa=KappaTarget;
+            double Fx,Fy,G;
+            if (VS.Combined==TourTire::ECombinedMode::FrictionEllipse)
+            {
+                TourTire::FInputs In;
+                In.LoadN=C[I].LoadN;
+                In.ForwardSpeed=C[I].SpeedMps;
+                In.SlipRatio=TS.RelaxKappa;
+                In.SlipAngle=AlphaEff[I];
+                In.CamberRad=C[I].CamberRad;
+                In.GripScale=1.;
+                In.Wetness=C[I].Wetness;
+                In.Surface=Surface[I];
+                const TourTire::FOutputs TO=TourTire::Evaluate(In,TP,TourTire::ECombinedMode::FrictionEllipse);
+                const double ScaleFactor=TO.GripN>1.e-9 ? W.GripN/TO.GripN : 0.;
+                double QxBase=0.,FxBase=0.,FyBase=0.,GBase=0.;
+                TourTire::CombinedForcesRequest(W.GripN,Qy[I],Request,QxBase,FxBase,FyBase,GBase,TP);
+                const double LatBlend=FMath::Clamp((FMath::Abs(Qy[I])-.02)/.13,0.,1.);
+                Fx=FMath::Lerp(TO.Fx*ScaleFactor,FxBase,LatBlend);
+                const double FyEllipse=TO.Fy*ScaleFactor;
+                Fy=FMath::Lerp(FyBase,FyEllipse,FMath::Clamp(VS.CombinedLateralYield,0.,1.));
+                Fy*=FMath::Clamp(VS.ActiveLateralGripScale,.9,1.1);
+                const double Mag=FMath::Sqrt(Fx*Fx+Fy*Fy);
+                if (Mag>W.GripN&&Mag>1.e-9)
+                {
+                    Fx*=W.GripN/Mag;
+                    Fy*=W.GripN/Mag;
+                }
+                W.AlignTorqueNm=TO.AlignTorqueNm*ScaleFactor;
+                W.Qx=TO.NormalizedLongSlip;
+                W.Qy=TO.NormalizedLatSlip;
+                G=W.GripN>1.e-9 ? FMath::Sqrt(Fx*Fx+Fy*Fy)/W.GripN : 0.;
+            }
+            else
+            {
+                TourTire::CombinedForcesRequest(W.GripN,Qy[I],Request,W.Qx,Fx,Fy,G,TP);
+                const double Rho=FMath::Sqrt(FMath::Square(W.SlipRatio/TP.PeakSlipRatio)+Qy[I]*Qy[I]);
+                const double Trail=TP.PneumaticTrailM/(1.+4.*Rho*Rho);
+                W.AlignTorqueNm=Trail*Fy;
+            }
+            W.Fx=Fx;
+            W.LateralN=Fy;
+            W.Qy=Qy[I];
+            W.CombinedG=G;
+            W.SlipAngleEffRad=AlphaEff[I];
+            W.RelaxAlphaRad=TS.RelaxAlpha;
+            W.RelaxKappa=TS.RelaxKappa;
+            W.MuScale=ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+            Out.DriveN+=W.DriveN;
+            Out.BrakeN+=W.BrakeN;
+            Out.RollingN+=W.RollingN;
+            if (I>=2)
+                Out.DriveW+=FMath::Max(0.,Low[I])*FMath::Abs(W.TreadMps);
+        }
+        // Telemetry: Rpm[0..2] carry engine rpm; Gear is the sequential gear.
+        Out.Rpm[0]=Out.Rpm[1]=Out.Rpm[2]=VS.EngineRpm;
+        Out.TorqueNm[0]=Out.TorqueNm[1]=Out.TorqueNm[2]=VS.EngineTorqueNm;
+        Out.Gear=VS.Gear;
+        Out.RegenN=0.;
+        Out.RegenW=0.;
+        Out.BrakeRegenEnergyJ=0.;
+    }
     // --- Step 3 production wheel rotational dynamics -------------------------
     // I_w * d(omega)/dt = T_drive - T_brake - F_x * R. The state produces
     // measured wheel slip for ABS/TC/launch (1 substep sensor lag) and an
@@ -770,7 +991,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // lockup/spin slide coupling is applied, preserving the
                 // calibrated envelope bit-for-bit.
                 const double KappaCal=FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0);
-                const double OmegaV=C[I].SpeedMps/FSpec::Radius;
+                const double OmegaV=C[I].SpeedMps/WheelRadius;
                 double Omega=OmegaV*(1.+KappaCal);
                 if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
                 if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
@@ -795,16 +1016,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double Fx=FMath::IsFinite(W.Fx) ? W.Fx : 0.;
             const double ReqTorque=FMath::IsFinite(VS.WheelDriveTorqueRequestNm[I]) ?
                 VS.WheelDriveTorqueRequestNm[I] : 0.;
-            const double DOmega=(ReqTorque-BrakeTorque-Fx*FSpec::Radius)/
+            const double DOmega=(ReqTorque-BrakeTorque-Fx*WheelRadius)/
                 FMath::Max(.1,WheelInertiaKgM2);
             double Omega=VS.WheelOmega[I]+DOmega*Dt;
             if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
             if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
-            const double MaxOmega=FMath::Abs(C[I].SpeedMps)/FSpec::Radius*2.5+30.;
+            const double MaxOmega=FMath::Abs(C[I].SpeedMps)/WheelRadius*2.5+30.;
             Omega=FMath::Clamp(Omega,-MaxOmega,MaxOmega);
             VS.WheelOmega[I]=Omega;
             const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
-            double Kappa=FMath::Clamp((Omega*FSpec::Radius-C[I].SpeedMps)/
+            double Kappa=FMath::Clamp((Omega*WheelRadius-C[I].SpeedMps)/
                 FMath::Max(.1,Den),-1.5,2.0);
             // Without a brake or lock request a driven wheel cannot roll slower
             // than the vehicle; clamp the off-controller observer's negative
@@ -812,7 +1033,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // numerical rolling-speed lag.
             if (Stop<.01 && Gas>.01 && C[I].SpeedMps>=0. && Kappa<0.)
             {
-                Omega=C[I].SpeedMps/FSpec::Radius;
+                Omega=C[I].SpeedMps/WheelRadius;
                 VS.WheelOmega[I]=Omega;
                 Kappa=0.;
             }
@@ -920,9 +1141,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             TourTire::WearGripScale(TS,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
         TS.bInitialized=true;
     }
-    Out.DCWatts=Aux+Out.DriveW/(FSpec::GearEfficiency*FSpec::InverterMotorEfficiency)
-        -Out.RegenW*FSpec::RegenEfficiency;
-    Pack.Advance(Out.DCWatts,Dt);
+    if (bGT3)
+    {
+        Out.DCWatts=0.;
+    }
+    else
+    {
+        Out.DCWatts=Aux+Out.DriveW/(FSpec::GearEfficiency*FSpec::InverterMotorEfficiency)
+            -Out.RegenW*FSpec::RegenEfficiency;
+        Pack.Advance(Out.DCWatts,Dt);
+    }
     if (LocalPtr) LocalPtr->~FVehicleState();
     return Out;
 }

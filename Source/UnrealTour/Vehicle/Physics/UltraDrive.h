@@ -13,6 +13,12 @@
 // Pure calculations. No dependency on route, driver, game mode or test options.
 namespace TourUltra
 {
+    enum class EVehicleKind : uint8
+    {
+        UltraEV = 0,  // Xiaomi SU7 Ultra dual-motor EV (default calibrations)
+        GT3RWD = 1,   // Lamborghini Huracan GT3: mid-engine NA V10, 6-speed sequential, RWD
+    };
+
     struct FSpec
     {
         static constexpr double Mass=2435., Radius=.350; // curb + driver, effective rolling radius
@@ -30,6 +36,36 @@ namespace TourUltra
         // Empirical high-speed output envelope, calibrated on 100-200 km/h.
         // See Docs/UltraCalibration.md for normalization, uncertainty and holdouts.
         static constexpr double PowerFalloff=.20;
+    };
+
+    // Per-vehicle chassis, engine, gearbox and aero parameters. Defaults are
+    // the calibrated SU7 Ultra production values, so existing SU7 callers stay
+    // bit-identical; ApplyProfile() switches the state to a GT3 profile.
+    struct FVehicleProfile
+    {
+        EVehicleKind Kind = EVehicleKind::UltraEV;
+        double MassKg = FSpec::Mass;
+        double WheelRadiusM = FSpec::Radius;
+        double WheelbaseM = 3.0;
+        double CgFromFrontAxleM = 1.55;
+        double TrackM = 1.70;
+        double FrontAxleM = 1.55, RearAxleM = 1.45; // CG-relative axle offsets
+        double HalfTrackM = 0.85;
+        double StaticFrontShare = 0.48333333333333334; // RearAxle / Wheelbase
+        // GT3 engine / sequential gearbox (ignored by the UltraEV path).
+        double IdleRpm = 1300., RedlineRpm = 8600., UpshiftRpm = 8400., DownshiftRpm = 4300.;
+        double PeakTorqueNm = 570., TorquePeakRpm = 6500.;
+        double PeakPowerW = 470700., PowerPeakRpm = 8250.;
+        double GearRatios[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};
+        double FinalDrive = 4.37;
+        double DrivetrainEfficiency = 0.92;
+        double ShiftTimeS = 0.04;
+        double EngineBrakeNm = 55.;
+        double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.44;
+
+        bool bGT3() const { return Kind == EVehicleKind::GT3RWD; }
+        double AxleX(int32 Wheel) const { return Wheel < 2 ? FrontAxleM : -RearAxleM; }
+        double AxleY(int32 Wheel) const { return (Wheel % 2) ? HalfTrackM : -HalfTrackM; }
     };
 
     struct FMotor
@@ -178,6 +214,13 @@ namespace TourUltra
         TourBrakeDrivetrain::FRegenState RegenState;
         TourBrakeSurface::FState BrakeSurfaceState;
         bool bBrakeSurfaceActive=true;
+        FVehicleProfile Profile;
+        // GT3 drivetrain state (ignored by the UltraEV path).
+        int32 Gear=1;
+        double EngineRpm=1300.;
+        double ShiftTimer=0.;
+        double EngineTorqueNm=0.;
+        int32 ShiftEvents=0;
         // Step 2: active footprint/swept contact geometry (compat rollback uses
         // the original single midpoint ray).
         bool bContactFootprint=false;
@@ -296,11 +339,52 @@ namespace TourUltra
             TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
             TourBrakeSurface::ResetState(BrakeSurfaceState);
             bBrakeSurfaceActive=true;
+            Gear=1;
+            EngineRpm=Profile.IdleRpm;
+            ShiftTimer=0.;
+            EngineTorqueNm=0.;
+            ShiftEvents=0;
+            if (Profile.bGT3())
+            {
+                // Both active vehicles share slicks, controller and brake hardware.
+                // The sequential drivetrain has no EV launch envelope or regeneration.
+                LaunchEnvelope.bEnabled=false;
+                BrakeControllerConfig.Ebd.BaseFrontShare=.58;
+                BrakeControllerConfig.Ebd.MinFrontShare=.42;
+                BrakeControllerConfig.Ebd.MaxFrontShare=.78;
+                BrakeControllerConfig.Ebd.ReferenceShare=Profile.StaticFrontShare;
+                BrakeControllerConfig.Regen.bEnabled=false;
+                TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig);
+                RegenSpec.PeakRegenW=0.;
+                RegenSpec.PeakRegenG=0.;
+                RegenSpec.FrontMotorPeakW=0.;
+                RegenSpec.RearMotorPeakW=0.;
+                RegenSpec.FrontMotorStallNm=0.;
+                RegenSpec.RearMotorStallNm=0.;
+                RegenSpec.MassKg=Profile.MassKg;
+                RegenSpec.RadiusM=Profile.WheelRadiusM;
+                TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
+                AssistConfig=TourAssists::FConfig::ProductionGT();
+                AssistConfig.WheelbaseM=Profile.WheelbaseM;
+                AssistConfig.TrackM=Profile.TrackM;
+                AssistConfig.TcTargetSlipRatio=.12;
+                AssistConfig.TcMaxCut=.55;
+                AssistConfig.EscSideslipThresholdRad=.09;
+                AssistConfig.EscMaxYawMomentNm=900.;
+                AssistState.Reset();
+            }
+        }
+        // Switch to a vehicle profile and rebuild all profile-dependent state.
+        void ApplyProfile(const FVehicleProfile& In)
+        {
+            Profile=In;
+            Reset();
         }
         // Rollback profile: calibrated pre-overhaul compatibility path (also
         // used by the stateless 6-argument Step overload and -TourPhysicsCompat).
         void ResetCompat()
         {
+            Profile=FVehicleProfile();
             bBrakeV2=false;
             Reset();
             Combined=TourTire::ECombinedMode::LateralPriority;

@@ -7,6 +7,7 @@
 #include "Track/CircuitLayout.h"
 #include "Track/CircuitScenery.h"
 #include "Vehicle/TourCarBody.h"
+#include "Vehicle/TourVehicleRegistry.h"
 #include "Vehicle/TourSuspension.h"
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Vehicle/Physics/TourVehicle.h"
@@ -167,10 +168,27 @@ void ATourDriver::LoadResolvedSettings()
 
 void ATourDriver::ApplyPhysicsSettings(bool bLog)
 {
-    TourSettings::ApplyPhysics(Settings, TireState);
+    bPhysicsCompat = (Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat) && !bGT3;
+    if (bGT3)
+    {
+        TireState.ApplyProfile(TourVehicleRegistry::MakeProfile(Vehicle()));
+        TireState.BrakeControllerConfig.Abs.bEnabled = Settings.bAbs;
+        if (!Settings.bAbs)
+            TireState.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Off;
+        else if (TireState.BrakeControllerConfig.Abs.Mode == TourBrakeController::EAbsMode::Off)
+            TireState.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Default;
+        TireState.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
+        TireState.AssistConfig.TcLevel = Settings.TcLevel;
+        TireState.AssistConfig.EscLevel = Settings.EscLevel;
+        TireState.AssistConfig.VectorLevel = Settings.VectorLevel;
+        TireState.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
+    }
+    else
+    {
+        TourSettings::ApplyPhysics(Settings, TireState);
+    }
     if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
     TourSettings::ApplyCliAssistOverrides(SettingsCli, Settings, TireState);
-    bPhysicsCompat = Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat;
     bBrakeAssistAid = Settings.bBrakeAssist;
     GripScale = Settings.GripScale;
     const bool bAbsEnabledInit = !bPhysicsCompat && TireState.BrakeControllerConfig.Abs.bEnabled &&
@@ -393,7 +411,6 @@ void ATourDriver::BeginPlay()
         Driver.OpenSettings();
         return Driver.IsSettingsOpen();
     });
-    TourMenu::LoadMenuState(Menu,&MenuSettingsCommand);
     const TCHAR* CmdLine=FCommandLine::Get();
     bMenuNoSave=FParse::Param(CmdLine,TEXT("TourNoMenuSave"));
     // Main menu is opt-in with -TourMenu. Tests, photos and bounded AI runs
@@ -410,6 +427,19 @@ void ATourDriver::BeginPlay()
             ||FParse::Param(CmdLine,TEXT("TourKestrel"))||FParse::Param(CmdLine,TEXT("TourSettingsShot"))
             ||(FParse::Value(CmdLine,TEXT("TourAILaps="),Laps)&&Laps>0);
         bWantMenu=!bAutomation;
+    }
+    // Keep deterministic test/benchmark runs independent of saved MainMenu.ini
+    // (defaults + explicit CLI overrides only), matching TourSettings behaviour.
+    if (SettingsCli.bIgnoreUserSettings && !bWantMenu)
+    {
+        const TourMenu::FConfigValues Defaults=TourMenu::ReadConfigFile(TourMenu::DefaultMenuConfigPath());
+        const TourMenu::FConfigValues EmptyUser;
+        const TourMenu::FConfigValues Cli=TourMenu::CliConfig();
+        TourMenu::ResolveConfig(Menu,Defaults,EmptyUser,Cli,&MenuSettingsCommand);
+    }
+    else
+    {
+        TourMenu::LoadMenuState(Menu,&MenuSettingsCommand);
     }
     if (bWantMenu)
     {
@@ -452,22 +482,40 @@ void ATourDriver::InitDrive()
     PowerLog.Reset();
     Telemetry.Reset();
     ManualLog.File.Reset();
-    Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
-    if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-    if (Body && !TourMenu::GetVehicle(Menu).Paints.IsEmpty())
+    const TourVehicleRegistry::FVehicleEntry* RequestedCar =
+        TourVehicleRegistry::Find(TourMenu::GetVehicle(Menu).RegistryId);
+    const FTransform BodyTx(GetActorRotation(), GetActorLocation());
+    Body=GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), BodyTx, this);
+    if (Body)
+    {
+        Body->SetRequestedVehicle(RequestedCar);
+        Body->FinishSpawning(BodyTx);
+        Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    }
+    // Use the loaded vehicle even when an unavailable mesh triggered a fallback.
+    if (Body) ActiveCar = &Body->Vehicle();
+    const auto& CarSpec = Vehicle();
+    bGT3 = CarSpec.bGT3();
+    if (Body && !bGT3 && !TourMenu::GetVehicle(Menu).Paints.IsEmpty())
     {
         const TourMenu::FPaintVariant& Paint=TourMenu::GetPaint(Menu);
         Body->SetPaintVariant(Paint.Color,Paint.Metallic,Paint.Roughness);
     }
-    bUltra=Body && (&Body->Layout()==&SU7Layout) && !FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
-    Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TourUltra::FSpec::Mass : Mass);
-    if (bUltra) Chassis->SetLinearDamping(0.f);
-
+    const bool bLegacy=FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
+    bUltra=Body && (bGT3 || ((&Body->Layout()==&SU7Layout) && !bLegacy));
     bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
     bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
+    Instruments.DisplayRedline=CarSpec.RedlineRpm;
+    if (!CarSpec.CollisionExtentCm.IsZero()) Chassis->SetBoxExtent(CarSpec.CollisionExtentCm, false);
+    else Chassis->SetBoxExtent(FVector(244,98,33), false);
     Powertrain={};
     ApplyRuntimeSettings(true,nullptr);
-    if (bUltra) UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
+    Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TireState.Profile.MassKg : Mass);
+    if (bUltra)
+    {
+        Chassis->SetLinearDamping(0.f);
+        UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
+    }
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
     {
@@ -517,7 +565,8 @@ void ATourDriver::InitDrive()
                 SpeedCap=Capped ? FMath::Max(100,SpeedCap) :
                     (Settings.AiSpeedCapKph>0 ? FMath::Clamp(Settings.AiSpeedCapKph,100,173) : 0);
                 TourDrive::FVehicleEnvelope Car;
-                if (bUltra) Car.UseUltra(GripScale,bPhysicsCompat,*Settings.BrakeMode);
+                if (bGT3) Car.UseGT3(GripScale,TireState);
+                else if (bUltra) Car.UseUltra(GripScale,bPhysicsCompat,*Settings.BrakeMode);
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
                 Racer.Emplace().Plan(Route,Car,SpeedCap);
@@ -549,7 +598,7 @@ void ATourDriver::InitDrive()
         ManualLog.Open(bManualReplay);
     }
     if (bUltra) BeginPowerLog();
-    UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? TEXT("Ultra2025") : TEXT("Legacy"));
+    UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
 }
 
@@ -1029,6 +1078,8 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         FVector Mount=Chase.Offset;
         if (Body && Chase.View==FTourChaseCamera::EView::Hood)
             Mount.Z+=Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
+        // The GT3 car is shorter and lower than the SU7; pull the boom in to keep similar framing.
+        Mount*=Vehicle().CameraScale;
         Mount.Z+=float(Settings.HeightOffsetCm);
         Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Mount),Heading+Chase.Aim);
         Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov+Settings.FovOffsetDeg),35.f,110.f));
@@ -1373,7 +1424,7 @@ void ATourDriver::Tick(float Dt)
     // feed normalized controls through the same filter and tires as a gamepad.
     if (Racer)
     {
-        if (bUltra)
+        if (bUltra && !bGT3)
         {
             Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
             Racer->SetPowerBudget(Battery.AvailableW(1.0));
@@ -1459,7 +1510,7 @@ void ATourDriver::Tick(float Dt)
     FVector Points[4], Longs[4], Lats[4];
     TourDrive::FWheelStep Steps[4];
     double GripBudget[4]={}, BeyondEdge[4]={}, WheelKerb[4]={};
-    const double BodyKg=bUltra ? TourUltra::FSpec::Mass : Mass;
+    const double BodyKg=bUltra ? TireState.Profile.MassKg : Mass;
     // Only sweep mounts near a surface transition or during rapid vertical motion.
     const bool NearEdge=!bStraight && Road.Distance+200.+100.*Velocity.Size2D()*Dt>=600.;
     // In the transition envelope Chaos owns all four contacts, aero and
@@ -1620,7 +1671,7 @@ void ATourDriver::Tick(float Dt)
         const auto& Tire=Powertrain.Wheel[I];
         const FVector2D Force=bUltra ? FVector2D(Tire.LongitudinalN(),Tire.LateralN) : FVector2D(Steps[I].Force);
         const double GripN=bUltra ? Tire.GripN : GripBudget[I];
-        const double SpinRate=(bUltra ? Tire.TreadMps/TourUltra::FSpec::Radius : Patch.SpeedMps*100./Layout.Radius)*Steps[I].Fraction;
+            const double SpinRate=(bUltra ? Tire.TreadMps/TireState.Profile.WheelRadiusM : Patch.SpeedMps*100./Layout.Radius)*Steps[I].Fraction;
         if (DriveSound) Sound.Road.AddWheel(Patch.LoadN/Static,Patch.SlipAngleRad,Brake,
             BeyondEdge[I],WheelKerb[I],bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
         Instruments.Tires[I].Update(Dt,Patch.LoadN/Static,Force.Size()/FMath::Max(1.,GripN),Patch.SlipAngleRad);
@@ -1747,12 +1798,18 @@ void ATourDriver::Tick(float Dt)
         Instruments.AssistEscYawNm=Powertrain.AssistEscYawMomentNm;
         Instruments.AssistVectorBias=Powertrain.AssistVectorBias;
         Instruments.AssistLaunchScale=Powertrain.AssistLaunchScale;
-        Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
+        if (bGT3)
+        {
+            Instruments.Gear=Powertrain.Gear;
+            Instruments.Rpm=Powertrain.Rpm[0];
+        }
+        else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
         {
             Sound.SpeedKph=Speed;
             Sound.Gear=Instruments.Gear;
             Sound.Rpm=Instruments.Rpm;
+            Sound.RedlineRpm=Instruments.DisplayRedline;
             Sound.Throttle=ThrottleInput;
             Sound.ForwardG=Instruments.LongitudinalG;
             Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
@@ -1771,12 +1828,15 @@ void ATourDriver::Tick(float Dt)
     if (!bCircuitPhotos && (bPhoto || bInspect))
     {
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
+        // The GT3 chassis origin sits at its CG, 34.5 cm behind the body's
+        // geometric midpoint, so shift orbit/photo targets forward to frame it.
+        const double BodyCentreShift=Vehicle().BodyCentreCm;
         double TargetZ=bPhoto && PhotoStage>=12 && PhotoStage<14 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
-        double TargetX=0.;
+        double TargetX=BodyCentreShift;
         if (bReference && PhotoStage>=6 && PhotoStage<12)
         {
             TargetZ=PhotoStage<8 ? 21. : PhotoStage<10 ? 36. : 9.;
-            if (PhotoStage<10) TargetX=PhotoStage<8 ? -4. : 5.;
+            if (PhotoStage<10) TargetX=BodyCentreShift+(PhotoStage<8 ? -4. : 5.);
         }
         const FVector Focus=Position+Forward*TargetX+FVector(0,0,TargetZ);
         Camera->SetWorldLocationAndRotation(Focus-Aim.Vector()*Distance,Aim);

@@ -76,6 +76,35 @@ FAeroMap FAeroMap::GTRoadCar()
     return Map;
 }
 
+FAeroMap FAeroMap::GT3Race()
+{
+    FAeroMap Map;
+    Map.CdA = 0.95;
+    Map.DownArea = 2.40;
+    Map.FrontBalance = 0.44;
+    Map.WheelbaseM = 2.65;
+    Map.CgFromFrontAxleM = 1.537;
+    Map.TrackM = 1.60;
+    Map.RideHeightRefFrontM = .10;
+    Map.RideHeightRefRearM = .10;
+    Map.RideHeightSensitivity = .55;
+    Map.PitchSensitivity = .35;
+    Map.PitchTotalSensitivity = -.05;
+    Map.RollSensitivity = .20;
+    Map.RollTotalLoss = .02;
+    Map.YawDrag = .85;
+    Map.YawDownforceLoss = .18;
+    Map.SideArea = 2.05;
+    Map.SideForceCoeff = 1.55;
+    Map.SideForceMaxCoeff = 1.10;
+    Map.AeroCpBehindCgM = .10;
+    Map.CoolingDragCdA = 0.;
+    Map.DraftingStrength = .36;
+    Map.DraftingDownforceLoss = .14;
+    Map.DraftingDecayM = 25.;
+    return Map;
+}
+
 double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool bFront, bool* bStalled)
 {
     if (bStalled) *bStalled = false;

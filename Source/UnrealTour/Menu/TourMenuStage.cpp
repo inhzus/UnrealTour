@@ -1,6 +1,7 @@
 #include "TourMenuStage.h"
 #include "TourMenuModel.h"
 #include "../Vehicle/TourCarBody.h"
+#include "../Vehicle/TourVehicleRegistry.h"
 #include "../Rendering/TourLookDev.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -225,25 +226,45 @@ void ATourMenuStage::UploadMap()
     bPulseCreated = false;
 }
 
-void ATourMenuStage::EnsurePreviewCar()
+void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
 {
-    if (PreviewCar || !GetWorld()) return;
-    FActorSpawnParameters Params;
-    Params.Owner = this;
-    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    PreviewCar = GetWorld()->SpawnActor<ATourCarBody>(PreviewLocation,
-        FRotator(0, PreviewYaw, 0), Params);
+    if (!GetWorld()) return;
+    if (PreviewCar && PreviewVehicleId == Vehicle.Id) return;
+    if (PreviewCar)
+    {
+        PreviewCar->Destroy();
+        PreviewCar = nullptr;
+        PreviewVehicleId.Reset();
+    }
+    const TourVehicleRegistry::FVehicleEntry* RegEntry = TourVehicleRegistry::Find(Vehicle.RegistryId);
+    const FTransform SpawnTx(FRotator(0, PreviewYaw, 0), PreviewLocation);
+    PreviewCar = GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), SpawnTx,
+        this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if (!PreviewCar) return;
+    PreviewCar->SetRequestedVehicle(RegEntry);
+    PreviewCar->FinishSpawning(SpawnTx);
+    PreviewVehicleId = Vehicle.Id;
     const FTourWheelLayout& Layout = PreviewCar->Layout();
     for (int32 I = 0; I < 4; ++I)
         PreviewCar->SetWheelPose(I, I < 2 ? 14.f : 0.f, 0.f, Layout.Hub(I));
     PreviewCar->SetBrakeIntensity(0.f);
     FTourLookDev::AttachCarGroundingShadow(PreviewCar);
+    if (Capture)
+    {
+        const auto& Loaded = PreviewCar->Vehicle();
+        const double Scale = Loaded.CameraScale > 0. ? Loaded.CameraScale : 1.;
+        const FVector CarTargetLocal(Loaded.BodyCentreCm * 0.35, ShowroomOffsetY, 58. * Scale);
+        const FVector CamLocal(610. * Scale, ShowroomOffsetY - 530. * Scale, 185. * Scale);
+        const FRotator Look = FRotationMatrix::MakeFromX(CarTargetLocal - CamLocal).Rotator();
+        Capture->SetRelativeLocationAndRotation(CamLocal, Look);
+    }
+    bForceCapture = true;
 }
 
 void ATourMenuStage::ApplyPaint(const TourMenu::FPaintVariant& Paint)
 {
-    if (PreviewCar) PreviewCar->SetPaintVariant(Paint.Color, Paint.Metallic, Paint.Roughness);
+    if (PreviewCar && !PreviewCar->IsGT3())
+        PreviewCar->SetPaintVariant(Paint.Color, Paint.Metallic, Paint.Roughness);
 }
 
 void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
@@ -266,8 +287,9 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
         }
     }
 
+    const TourMenu::FVehicleEntry& Vehicle = TourMenu::GetVehicle(State);
     const TourMenu::FPaintVariant& Paint = TourMenu::GetPaint(State);
-    EnsurePreviewCar();
+    EnsurePreviewCar(Vehicle);
     if (AppliedVehicle != State.Vehicle || AppliedPaint != State.Paint || AppliedPaintId != Paint.Id)
     {
         ApplyPaint(Paint);

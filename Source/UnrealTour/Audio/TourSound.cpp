@@ -221,7 +221,7 @@ void FVoice::EngineSample(float N, float& OutL, float& OutR)
     Overrun+=Slow*(OverrunWant-Overrun);
 
     // Hard ignition-cut limiter with a short on/off cycle and edge backfires.
-    const bool bLimWant=RawTach>=8080.f && RawThrottle>.55f;
+    const bool bLimWant=RawTach>=State.RedlineRpm-120.f && RawThrottle>.55f;
     if (bLimWant)
     {
         LimiterPhase+=Dt*(15.f+8.f*Rev);
@@ -491,6 +491,7 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
         *this=FVoice(Rate);
         State.ResetId=Target.ResetId;
     }
+    State.RedlineRpm=Target.RedlineRpm;
     SelectGear(Target);
     if (State.Throttle>.5f && Target.Throttle<.12f)
     {
@@ -506,7 +507,9 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     {
         ShiftTime=FMath::Max(0.f,ShiftTime-Dt);
         Cut+=Fast*((ShiftTime>.058f ? 1.f : 0.f)-Cut);
-        const float RpmTarget=FMath::Clamp(Tach+Blip*480.f,950.f,8200.f);
+        // Cap at 9000 rpm so the GT3 V10 (8600 rpm redline) drives the voice;
+        // the SU7 tach never exceeds 8200 so its sound is unchanged.
+        const float RpmTarget=FMath::Clamp(Tach+Blip*480.f,950.f,9000.f);
         RawTach=RpmTarget;
         State.Rpm+=Slow*(RpmTarget-State.Rpm);
         State.Throttle+=Slow*(Target.Throttle-State.Throttle);

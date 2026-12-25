@@ -254,16 +254,36 @@ void ATourDisplay::DrawMainMenu()
         }
         else if (Garage)
         {
-            const FString Values[]={Vehicle.Drivetrain,FString::Printf(TEXT("%.0f kW"),Vehicle.RatedPowerKw),
-                FString::Printf(TEXT("%.0f kW"),Vehicle.MotorPowerKw),FString::Printf(TEXT("%.0f Nm"),Vehicle.TorqueNm),
-                FString::Printf(TEXT("%.0f kg"),Vehicle.MassKg),FString::Printf(TEXT("%.0f kWh"),Vehicle.BatteryKwh),
-                FString::Printf(TEXT("%.0f%%"),Vehicle.InitialSoc*100)};
-            const TCHAR* Names[]={TEXT("Drivetrain"),TEXT("Rated power"),TEXT("Motor power"),TEXT("Torque"),
-                TEXT("Mass with driver"),TEXT("Usable battery"),TEXT("Starting charge")};
-            for (int I=0;I<UE_ARRAY_COUNT(Names);++I)
+            if (Vehicle.bCombustion)
             {
-                U.Text(Names[I],86,315+I*44,BodySize,Soft);
-                Label(Values[I],282,315+I*44,BodySize,Paper);
+                const FString Values[]={Vehicle.Drivetrain,
+                    FString::Printf(TEXT("%.1f kW"),Vehicle.PeakPowerKw),
+                    FString::Printf(TEXT("%.0f Nm"),Vehicle.TorqueNm),
+                    FString::Printf(TEXT("%.0f kg"),Vehicle.MassKg),
+                    FString::Printf(TEXT("%.2f x %.2f x %.2f m"),Vehicle.LengthM,Vehicle.WidthM,Vehicle.HeightM),
+                    FString::Printf(TEXT("%.2f m"),Vehicle.WheelbaseM),
+                    Vehicle.Finish.IsEmpty()?Paint.Name:Vehicle.Finish};
+                const TCHAR* Names[]={TEXT("Drivetrain"),TEXT("Peak power"),TEXT("Peak torque"),
+                    TEXT("Mass"),TEXT("Dimensions"),TEXT("Wheelbase"),TEXT("Finish")};
+                for (int I=0;I<UE_ARRAY_COUNT(Names);++I)
+                {
+                    U.Text(Names[I],86,315+I*42,BodySize,Soft);
+                    Label(Values[I],232,315+I*42,BodySize,Paper);
+                }
+            }
+            else
+            {
+                const FString Values[]={Vehicle.Drivetrain,FString::Printf(TEXT("%.0f kW"),Vehicle.RatedPowerKw),
+                    FString::Printf(TEXT("%.0f kW"),Vehicle.MotorPowerKw),FString::Printf(TEXT("%.0f Nm"),Vehicle.TorqueNm),
+                    FString::Printf(TEXT("%.0f kg"),Vehicle.MassKg),FString::Printf(TEXT("%.0f kWh"),Vehicle.BatteryKwh),
+                    FString::Printf(TEXT("%.0f%%"),Vehicle.InitialSoc*100)};
+                const TCHAR* Names[]={TEXT("Drivetrain"),TEXT("Rated power"),TEXT("Motor power"),TEXT("Torque"),
+                    TEXT("Mass with driver"),TEXT("Usable battery"),TEXT("Starting charge")};
+                for (int I=0;I<UE_ARRAY_COUNT(Names);++I)
+                {
+                    U.Text(Names[I],86,315+I*44,BodySize,Soft);
+                    Label(Values[I],282,315+I*44,BodySize,Paper);
+                }
             }
         }
         else

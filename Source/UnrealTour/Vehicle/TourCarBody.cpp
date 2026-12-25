@@ -1,5 +1,6 @@
 #include "TourCarBody.h"
 #include "VehicleModel.h"
+#include "TourVehicleRegistry.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -1322,6 +1323,16 @@ ATourCarBody::ATourCarBody()
 	}
 }
 
+bool ATourCarBody::IsGT3() const
+{
+	return Vehicle().bGT3();
+}
+
+const TourVehicleRegistry::FVehicleEntry& ATourCarBody::Vehicle() const
+{
+	return LoadedEntry ? *LoadedEntry : TourVehicleRegistry::All()[0];
+}
+
 void ATourCarBody::BeginPlay()
 {
 	Super::BeginPlay();
@@ -1379,7 +1390,59 @@ void ATourCarBody::BeginPlay()
 		TailLensMaterial = Materials[TailLens];
 		PaintMaterial = Materials[Paint];
 	}
-	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel"));
+	const TourVehicleRegistry::FVehicleEntry& CarEntry =
+		RequestedEntry ? *RequestedEntry : TourVehicleRegistry::Selected();
+	if (CarEntry.bGT3())
+	{
+		// Lamborghini Huracan GT3: 9 textured static meshes (shell + 4 wheels +
+		// 4 calipers) with baked MI_GT3_* materials assigned by slot name.
+		auto LoadCarMesh = [&CarEntry](const TCHAR* Part, int32 Corner = INDEX_NONE)
+		{
+			return LoadObject<UStaticMesh>(nullptr, *CarEntry.AssetPath(TEXT("SM"), Part, Corner));
+		};
+		UStaticMesh* GT3Shell = LoadCarMesh(TEXT("Shell"));
+		UStaticMesh* WheelMeshes[4] = {};
+		UStaticMesh* BrakeMeshes[4] = {};
+		bool bComplete = GT3Shell != nullptr;
+		for (int32 I = 0; I < 4; ++I)
+		{
+			WheelMeshes[I] = LoadCarMesh(TEXT("Wheel"), I);
+			BrakeMeshes[I] = LoadCarMesh(TEXT("Brake"), I);
+			bComplete = bComplete && WheelMeshes[I] && BrakeMeshes[I];
+		}
+		if (bComplete)
+		{
+			StaticShell->SetStaticMesh(GT3Shell);
+			StaticShell->SetRelativeLocation(FVector::ZeroVector);
+			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), TEXT("BrakeLight"))))
+			{
+				auto* BrakeMID = UMaterialInstanceDynamic::Create(BrakeBase, this);
+				StaticShell->SetMaterialByName(FName(TEXT("BRAKELIGHT")), BrakeMID);
+				TailBrakeLights = BrakeMID;
+			}
+			// GT3 materials are self-contained MI_GT3_* assets assigned at import;
+			// clear the SU7 finish pointers so braking only boosts BRAKELIGHT.
+			TailLights = nullptr;
+			TailLensMaterial = nullptr;
+			for (int32 I = 0; I < 4; ++I)
+			{
+				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
+				StaticWheels[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				StaticCalipers[I]->SetStaticMesh(BrakeMeshes[I]);
+				StaticCalipers[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				Wheels[I]->SetVisibility(false, false);
+				Calipers[I]->SetVisibility(false, false);
+			}
+			Shell->SetVisibility(false, false);
+			LoadedEntry = &CarEntry;
+			bUsingStaticMeshes = true;
+			SetBrakeIntensity(0.f);
+			SetWheelSpinSpeed(0.f);
+			return;
+		}
+		UE_LOG(LogTemp, Error, TEXT("TOUR GT3 static mesh assets are missing under /Game/Vehicle/GT3; falling back to SU7 visuals."));
+	}
+	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel")) && !CarEntry.bGT3();
 	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!
 	if (!bUseKestrel)
 	{
@@ -1516,15 +1579,22 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 	bBraking = Clamped > 0.04f;
 	if (TailBrakeLights)
 	{
-		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
-		TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+		if (IsGT3())
+		{
+			TailBrakeLights->SetScalarParameterValue(TEXT("EmissiveStrength"), FMath::Lerp(2.4f, 9.0f, Clamped));
+		}
+		else
+		{
+			const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
+			TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+		}
 	}
-	if (TailLights)
+	if (TailLights && !IsGT3())
 	{
 		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::Red].Glow;
 		TailLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 9.5f, Clamped));
 	}
-	if (TailLensMaterial)
+	if (TailLensMaterial && !IsGT3())
 	{
 		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailLens].Glow;
 		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 1.15f, Clamped));
@@ -1545,7 +1615,7 @@ void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
 
 void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness)
 {
-	if (!PaintMaterial) return;
+	if (IsGT3() || !PaintMaterial) return;
 	PaintMaterial->SetVectorParameterValue(TEXT("Color"), Color);
 	PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Metallic);
 	PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Roughness);

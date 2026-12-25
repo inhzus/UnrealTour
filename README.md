@@ -1,6 +1,6 @@
 # UnrealTour
 
-UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. The [SU7 Max model](Tools/Vehicle/SU7.md) uses a provisional [Ultra drivetrain](Docs/UltraRuntime.md) on the 2024 Silverstone Grand Prix circuit.
+UnrealTour is an Unreal Engine 5.9 driving prototype for Windows. The [SU7 Max model](Tools/Vehicle/SU7.md) uses a provisional [Ultra drivetrain](Docs/UltraRuntime.md) on the 2024 Silverstone Grand Prix circuit. A second selectable car, the [Lamborghini Huracan GT3](Docs/GT3Vehicle/Vehicle.md) (mid-engine 5.2 V10, 6-speed sequential, RWD), can be driven with `-TourCar=GT3`.
 
 ## Prerequisites
 
@@ -43,11 +43,33 @@ Press **F1** (keyboard) or **Start/Options** (gamepad) in any interactive `Play.
 
 ## Main Menu (`Menu.cmd`)
 
-- **Menu.cmd** builds the editor module and opens the in-game main menu: vehicle and paint selection with a live 3D showroom preview, Silverstone circuit information and a live top-down 3D relief map background, then **Start Drive**.
+- **Menu.cmd** builds the editor module and opens the in-game main menu: vehicle selection (**Xiaomi SU7 Ultra** and **Lamborghini Huracán GT3**) and paint/livery selection with a live 3D showroom preview, Silverstone circuit information and a live top-down 3D relief map background, then **Start Drive**.
 - **Menu.cmd -TourAI** starts AutoDrive after the menu. `Play.cmd -TourMenu` and `DriveAI.cmd -TourMenu` open the same menu. The menu is opt-in: launchers without `-TourMenu` keep the direct quick start, and smoke, probe, lap, photo, straight and bounded AI runs ignore `-TourMenu`.
 - Controls: Up/Down or W/S moves focus, Left/Right or A/D (or D-pad) changes the focused selector, Enter/Space/A activates, G or F1 opens Settings, Tab toggles details on Vehicle and Circuit, Esc/B goes back or quits from Home, and the mouse clicks buttons and paint swatches. During manual or interactive AI driving press **M** to return to the menu.
-- Selections persist in `Saved/Config/MainMenu.ini` (defaults in `Config/DefaultMenu.ini`; command-line overrides `-TourVehicle=`, `-TourPaint=`, `-TourTrack=`, `-TourVariation=`, `-TourMapView=`). The selected paint is applied to the next drive from either launcher.
+- Selections persist in `Saved/Config/MainMenu.ini` (defaults in `Config/DefaultMenu.ini`; command-line overrides `-TourCar=`, `-TourVehicle=`, `-TourPaint=`, `-TourTrack=`, `-TourVariation=`, `-TourMapView=`). The selected vehicle and paint are applied to the next drive from either launcher.
 - `-TourMenuCapture` writes real in-game screenshots to `Saved/MainMenu/` and exits; `-TourMenuBench=5` logs menu frame times. See [Docs/MainMenu.md](Docs/MainMenu.md) for architecture, extensibility, settings integration and evidence.
+
+## GT3 car selection
+
+[Studio and track review](Docs/GT3Vehicle/RefactorAndAestheticPass.md) | [Rebuild the assets](Docs/GT3Vehicle/Pipeline.md) | [Menu integration](Docs/GT3Vehicle/MenuIntegration.md)
+
+Select **Lamborghini Huracán GT3** in the Main Menu (`Menu.cmd`) or pass `-TourCar=GT3` (alias `-TourVehicle=GT3`) to either launcher to drive the Lamborghini Huracán GT3 (Iron Dames #83, CC BY 4.0, model by toddeppe) instead of the default SU7:
+
+```powershell
+.\Play.cmd -TourCar=GT3
+.\DriveAI.cmd -TourCar=GT3
+.\Run-AutoDrive.cmd -Car GT3 -Laps 2 -Headless
+```
+
+The GT3 uses the same active physics stack with its own profile (1,300 kg,
+42/58 weight split, 470 kW / 570 Nm V10, six-speed automatic sequential
+gearbox, RWD with a locking differential, slicks, fixed-wing aero and
+race brakes with ABS/EBD but no regen). The HUD shows the car name, gear
+1-6, engine rpm and a 8,600 rpm strip; the petrol racing voice follows the
+real engine rpm and shifts. `-TourCar=SU7` (the default) is unchanged, and
+`-TourPhysicsCompat`/`-TourLegacy` still apply to the SU7 only. See
+[Docs/GT3Vehicle/Vehicle.md](Docs/GT3Vehicle/Vehicle.md) for the model,
+specs, physics profile, HUD hook notes and validation evidence.
 
 ## Driving sound
 
@@ -98,7 +120,7 @@ The Ultra corner panel estimates an entry speed from the surveyed radius, curren
 
 Manual circuit drives save car state and normalized demands locally at up to 10 Hz in `Saved/Manual/drive.csv`. Armco contacts and resets add events. The file rotates at about 4 MiB and at the next start, retaining one `previous.csv`. No raw keyboard events are stored. See the [manual comparison](Docs/ManualCornering.html) for tests and limits.
 
-Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attribution.
+Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attributions.
 
 ## Camera and profile checks
 
@@ -143,6 +165,7 @@ Passing any argument to **Run-AutoDrive.cmd** invokes **Tools/AutoDrive.ps1** no
 | `-TimeoutSeconds` | `600` | Integer `1..86400`. Wall-clock timeout for the game process. |
 | `-Hz` | `60` | `30`, `60`, or `120`. Fixed simulation timestep (`-benchmark -UseFixedTimeStep -FPS=<Hz>`). |
 | `-CapKph` | `173` | Integer `100..173`. Maximum AI target speed in km/h. |
+| `-Car` | `SU7` | `SU7` or `GT3`. Adds `-TourCar=<Car>` to the game launch (GT3 uses its own physics profile). |
 | `-Output` | Auto timestamp | Path to a **new** directory (must not already exist). Defaults to `Saved\AutoDrive\yyyyMMdd-HHmmss-fff`. |
 | `-Shots` | `150,800,1800,2500` (rendered) | Comma-separated station metres along lap 1 (`^\d+(,\d+)*$`, within `0..5890`). Rendered mode only. |
 | `-Headless` | Off | Runs with `-nullrhi` for fastest physics/telemetry verification. Cannot be combined with `-Shots`. |

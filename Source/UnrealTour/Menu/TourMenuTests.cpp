@@ -34,11 +34,27 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
 {
     using namespace TourMenu;
     const TArray<FVehicleEntry>& Vehicles = TourMenu::Vehicles();
-    TestTrue(TEXT("At least one vehicle is registered"), Vehicles.Num() >= 1);
+    TestTrue(TEXT("At least two vehicles are registered"), Vehicles.Num() >= 2);
     int32 Su7Index = INDEX_NONE;
+    int32 Gt3Index = INDEX_NONE;
     for (int32 I = 0; I < Vehicles.Num(); ++I)
+    {
         if (Vehicles[I].Id == TEXT("su7-ultra")) Su7Index = I;
+        if (Vehicles[I].Id == TEXT("huracan-gt3")) Gt3Index = I;
+    }
     TestTrue(TEXT("Xiaomi SU7 Ultra is registered"), Su7Index != INDEX_NONE);
+    TestTrue(TEXT("Lamborghini Huracan GT3 is registered"), Gt3Index != INDEX_NONE);
+    if (Gt3Index != INDEX_NONE)
+    {
+        const FVehicleEntry& Gt3 = Vehicles[Gt3Index];
+        TestEqual(TEXT("GT3 registry id"), Gt3.RegistryId, FString(TEXT("GT3")));
+        TestTrue(TEXT("GT3 combustion flag"), Gt3.bCombustion && FMath::IsNearlyZero(Gt3.BatteryKwh));
+        TestTrue(TEXT("GT3 peak power 470.7 kW"), FMath::IsNearlyEqual(Gt3.PeakPowerKw, 470.7, 0.1));
+        TestTrue(TEXT("GT3 torque 570 Nm"), FMath::IsNearlyEqual(Gt3.TorqueNm, 570., 0.1));
+        TestTrue(TEXT("GT3 mass 1300 kg"), FMath::IsNearlyEqual(Gt3.MassKg, 1300., 0.1));
+        TestFalse(TEXT("GT3 credit line present"), Gt3.CreditLine.IsEmpty());
+        TestEqual(TEXT("GT3 default livery"), Gt3.Paint(0).Id, FString(TEXT("iron-dames-83")));
+    }
     if (Su7Index != INDEX_NONE)
     {
         const FVehicleEntry& Car = Vehicles[Su7Index];
@@ -142,8 +158,11 @@ bool FTourMenuStateTest::RunTest(const FString&)
     SetPaint(State, 1000);
     TestEqual(TEXT("SetPaint wraps"), State.Paint, 1000 % PaintCount);
     MoveVehicle(State, 1);
-    TestTrue(TEXT("Vehicle index stays valid"), State.Vehicle >= 0 && State.Vehicle < Vehicles().Num());
-    TestTrue(TEXT("Paint stays valid for vehicle"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
+    TestEqual(TEXT("MoveVehicle advances to GT3"), State.Vehicle, 1);
+    TestTrue(TEXT("Paint stays valid for GT3"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
+    MoveVehicle(State, -1);
+    TestEqual(TEXT("MoveVehicle returns to SU7"), State.Vehicle, 0);
+    TestTrue(TEXT("Paint stays valid for SU7"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
 
     MoveMapView(State, 1);
     TestTrue(TEXT("Map view advances"), State.MapView == EMapView::TopDown);
@@ -284,6 +303,20 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     ApplyConfig(Safe, Upper);
     TestEqual(TEXT("Config ids are case-insensitive"), GetPaint(Safe).Id, FString(TEXT("space-silver")));
     TestTrue(TEXT("Map view ids are case-insensitive"), Safe.MapView == EMapView::Cinematic);
+
+    // GT3 selection persistence round-trip and registry alias resolution.
+    FConfigValues Gt3Alias;
+    Gt3Alias.Vehicle = TEXT("GT3");
+    FMenuState Gt3State;
+    ApplyConfig(Gt3State, Gt3Alias);
+    TestEqual(TEXT("GT3 alias selects huracan-gt3"), GetVehicle(Gt3State).Id, FString(TEXT("huracan-gt3")));
+    TestEqual(TEXT("GT3 paint wraps to livery"), GetPaint(Gt3State).Id, FString(TEXT("iron-dames-83")));
+    TestTrue(TEXT("GT3 user config writes"), WriteUserConfig(UserPath, Gt3State, TEXT("")));
+    const FConfigValues Gt3Reloaded = ReadConfigFile(UserPath);
+    TestEqual(TEXT("GT3 saved vehicle id"), Gt3Reloaded.Vehicle, FString(TEXT("huracan-gt3")));
+    FMenuState Gt3Restored;
+    ApplyConfig(Gt3Restored, Gt3Reloaded);
+    TestEqual(TEXT("GT3 restores from user config"), GetVehicle(Gt3Restored).Id, FString(TEXT("huracan-gt3")));
 
     IFileManager::Get().DeleteDirectory(*Dir, false, true);
     return true;

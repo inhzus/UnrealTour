@@ -19,6 +19,8 @@ struct FTourTelemetry
     int32 Gear=0;
     double Rpm=950., LateralG=0., LongitudinalG=0.;
     static constexpr double Redline=8200.;
+    // Per-vehicle tach scale for the rev strip (GT3 V10: 8600 rpm).
+    double DisplayRedline=8200.;
     int32 Sector=1;
     TOptional<double> Delta;
     // Braking-overhaul HUD summary (read-only presentation of physics telemetry).

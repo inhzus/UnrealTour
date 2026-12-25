@@ -7,6 +7,7 @@
 #include "HAL/FileManager.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/Physics/UltraDrive.h"
+#include "../Vehicle/TourVehicleRegistry.h"
 
 namespace TourMenu
 {
@@ -55,33 +56,65 @@ namespace TourMenu
         TArray<FVehicleEntry> BuildVehicles()
         {
             using namespace TourUltra;
-            FVehicleEntry Su7;
-            Su7.Id = TEXT("su7-ultra");
-            Su7.Name = TEXT("Xiaomi SU7 Ultra");
-            Su7.Category = TEXT("Electric hyper-saloon");
-            Su7.Drivetrain = TEXT("Tri-motor AWD");
-            Su7.PhysicsModel = TEXT("TourUltra envelope  /  active physics");
-            Su7.MotorCount = 3;
-            // Values come from the production drivetrain constants. 0-100 and
-            // top speed are the documented 120 Hz simulation figures
-            // (Docs/UltraRuntime.md and Docs/IntegratedSU7.md); both are
-            // labelled as project-model estimates in the UI.
-            Su7.RatedPowerKw = FSpec::RatedW * 0.001;
-            Su7.PeakPowerKw = FSpec::PeakW * 0.001;
-            Su7.MotorPowerKw = (FrontMotor.PeakW + 2. * RearMotor.PeakW) * 0.001;
-            Su7.TorqueNm = FrontMotor.StallNm + 2. * RearMotor.StallNm;
-            Su7.MassKg = FSpec::Mass;
-            Su7.BatteryKwh = FSpec::UsableJ / 3600000.;
-            Su7.InitialSoc = 0.96;
-            Su7.ZeroTo100S = 2.39;
-            Su7.TopSpeedKph = 362.;
-            Su7.Paints = {
-                {TEXT("lightning-yellow"), TEXT("Lightning Yellow"), FLinearColor(1.f, 0.44f, 0.003f), 0.36f, 0.16f},
-                {TEXT("space-silver"), TEXT("Space Silver"), FLinearColor(0.44f, 0.47f, 0.52f), 0.86f, 0.20f},
-                {TEXT("pearl-white"), TEXT("Pearl White"), FLinearColor(0.86f, 0.86f, 0.83f), 0.22f, 0.17f},
-                {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.016f, 0.018f, 0.024f), 0.62f, 0.12f},
-            };
-            return {Su7};
+            TArray<FVehicleEntry> Out;
+            for (const TourVehicleRegistry::FVehicleEntry& Reg : TourVehicleRegistry::All())
+            {
+                FVehicleEntry Entry;
+                Entry.RegistryId = Reg.Id;
+                Entry.Name = Reg.DisplayName;
+                Entry.Finish = Reg.Finish;
+                Entry.CreditLine = Reg.CreditLine;
+                Entry.LengthM = Reg.LengthM;
+                Entry.WidthM = Reg.WidthM;
+                Entry.HeightM = Reg.HeightM;
+                Entry.WheelbaseM = Reg.WheelbaseM;
+                Entry.MassKg = Reg.MassKg;
+                if (Reg.Model == TourVehicleRegistry::EKind::SU7Ultra)
+                {
+                    Entry.Id = TEXT("su7-ultra");
+                    Entry.Category = TEXT("Electric hyper-saloon");
+                    Entry.Drivetrain = TEXT("Tri-motor AWD");
+                    Entry.PhysicsModel = TEXT("TourUltra envelope  /  active physics");
+                    Entry.bCombustion = false;
+                    Entry.MotorCount = 3;
+                    Entry.RatedPowerKw = FSpec::RatedW * 0.001;
+                    Entry.PeakPowerKw = FSpec::PeakW * 0.001;
+                    Entry.MotorPowerKw = (FrontMotor.PeakW + 2. * RearMotor.PeakW) * 0.001;
+                    Entry.TorqueNm = FrontMotor.StallNm + 2. * RearMotor.StallNm;
+                    Entry.BatteryKwh = FSpec::UsableJ / 3600000.;
+                    Entry.InitialSoc = 0.96;
+                    Entry.ZeroTo100S = 2.39;
+                    Entry.TopSpeedKph = 362.;
+                    Entry.Paints = {
+                        {TEXT("lightning-yellow"), TEXT("Lightning Yellow"), FLinearColor(1.f, 0.44f, 0.003f), 0.36f, 0.16f},
+                        {TEXT("space-silver"), TEXT("Space Silver"), FLinearColor(0.44f, 0.47f, 0.52f), 0.86f, 0.20f},
+                        {TEXT("pearl-white"), TEXT("Pearl White"), FLinearColor(0.86f, 0.86f, 0.83f), 0.22f, 0.17f},
+                        {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.016f, 0.018f, 0.024f), 0.62f, 0.12f},
+                    };
+                }
+                else
+                {
+                    Entry.Id = TEXT("huracan-gt3");
+                    Entry.Category = Reg.Category;
+                    Entry.Drivetrain = TEXT("5.2L V10 RWD (6-spd)");
+                    Entry.PhysicsModel = TEXT("GT3RWD active profile  /  no regen");
+                    Entry.bCombustion = true;
+                    Entry.MotorCount = 0;
+                    Entry.PeakPowerKw = Reg.PeakPowerW * 0.001;
+                    Entry.RatedPowerKw = Entry.PeakPowerKw;
+                    Entry.MotorPowerKw = 0.;
+                    Entry.TorqueNm = Reg.PeakTorqueNm;
+                    Entry.BatteryKwh = 0.;
+                    Entry.InitialSoc = 0.;
+                    Entry.ZeroTo100S = 3.20;
+                    Entry.TopSpeedKph = 290.;
+                    Entry.Paints = {
+                        {TEXT("iron-dames-83"), TEXT("Iron Dames #83"), FLinearColor(0.86f, 0.14f, 0.42f), 0.30f, 0.18f},
+                    };
+                }
+                Out.Add(MoveTemp(Entry));
+            }
+            return Out;
         }
 
         TArray<FTrackEntry> BuildTracks()
@@ -366,9 +399,31 @@ namespace TourMenu
     {
         if (!Layer.Vehicle.IsEmpty())
         {
-            TArray<FString> Ids;
-            for (const FVehicleEntry& Entry : Vehicles()) Ids.Add(Entry.Id);
-            const int32 Found = FindId(Ids, Layer.Vehicle);
+            int32 Found = INDEX_NONE;
+            const TArray<FVehicleEntry>& List = Vehicles();
+            for (int32 I = 0; I < List.Num(); ++I)
+            {
+                if (List[I].Id.Equals(Layer.Vehicle, ESearchCase::IgnoreCase) ||
+                    List[I].RegistryId.Equals(Layer.Vehicle, ESearchCase::IgnoreCase))
+                {
+                    Found = I;
+                    break;
+                }
+            }
+            if (Found == INDEX_NONE)
+            {
+                if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(Layer.Vehicle))
+                {
+                    for (int32 I = 0; I < List.Num(); ++I)
+                    {
+                        if (List[I].RegistryId.Equals(Reg->Id, ESearchCase::IgnoreCase))
+                        {
+                            Found = I;
+                            break;
+                        }
+                    }
+                }
+            }
             if (Found != INDEX_NONE)
             {
                 State.Vehicle = Found;
@@ -427,7 +482,8 @@ namespace TourMenu
     {
         FConfigValues Values;
         const TCHAR* Cmd = FCommandLine::Get();
-        FParse::Value(Cmd, TEXT("TourVehicle="), Values.Vehicle);
+        if (!FParse::Value(Cmd, TEXT("TourCar="), Values.Vehicle) || Values.Vehicle.IsEmpty())
+            FParse::Value(Cmd, TEXT("TourVehicle="), Values.Vehicle);
         FParse::Value(Cmd, TEXT("TourPaint="), Values.Paint);
         FParse::Value(Cmd, TEXT("TourTrack="), Values.Track);
         FParse::Value(Cmd, TEXT("TourVariation="), Values.Variation);

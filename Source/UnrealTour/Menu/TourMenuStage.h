@@ -54,7 +54,7 @@ private:
     bool EnsureInitialized();
     void BuildShowroom();
     void UploadMap();
-    void EnsurePreviewCar();
+    void EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle);
     void ApplyPaint(const TourMenu::FPaintVariant& Paint);
     void TickCamera(float Dt);
     void UpdatePulse();
@@ -84,6 +84,7 @@ private:
     int32 RebuildCount = 0;
     int32 AppliedVehicle = -1;
     int32 AppliedPaint = -1;
+    FString PreviewVehicleId;
     FString AppliedPaintId;
     TourMenu::EMapView View = TourMenu::EMapView::Orbit;
     bool bInitialized = false;

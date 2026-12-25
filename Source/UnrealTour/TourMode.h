@@ -12,6 +12,7 @@
 #include "TourSettings.h"
 
 #include "Menu/TourMenuModel.h"
+#include "Vehicle/TourVehicleRegistry.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -84,6 +85,8 @@ public:
     TourMenu::FMenuState Menu;
     FString MenuSettingsCommand;
     UPROPERTY(Transient) TObjectPtr<ATourMenuStage> MenuStage;
+    const TourVehicleRegistry::FVehicleEntry& Vehicle() const { return *ActiveCar; }
+    bool IsGT3() const { return bGT3; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;
@@ -101,7 +104,8 @@ public:
     float SettingsStatusUntil=0.f;
     double Speed=0;
     bool bInspect=false;
-    bool bUltra=false, bStraight=false;
+    const TourVehicleRegistry::FVehicleEntry* ActiveCar = &TourVehicleRegistry::All()[0];
+    bool bUltra=false, bStraight=false, bGT3=false;
     bool bBrakeAssistAid=false;
     double AutoBrakeAidPedal=0.;
     double GripScale=1.;

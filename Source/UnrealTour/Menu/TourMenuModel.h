@@ -51,16 +51,24 @@ namespace TourMenu
     struct FVehicleEntry
     {
         FString Id;
+        FString RegistryId;
         FString Name;
         FString Category;
         FString Drivetrain;
         FString PhysicsModel;
+        FString Finish;
+        FString CreditLine;
+        bool bCombustion = false;
         int32 MotorCount = 0;
         double PeakPowerKw = 0.;
         double RatedPowerKw = 0.;
         double MotorPowerKw = 0.;
         double TorqueNm = 0.;
         double MassKg = 0.;
+        double LengthM = 0.;
+        double WidthM = 0.;
+        double HeightM = 0.;
+        double WheelbaseM = 0.;
         double ZeroTo100S = 0.;
         double TopSpeedKph = 0.;
         double BatteryKwh = 0.;

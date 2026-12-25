@@ -2,6 +2,8 @@
 
 #include "TourRoute.h"
 
+namespace TourUltra { struct FVehicleState; }
+
 namespace TourDrive
 {
 // Planning estimates only. SI units, totals across all driven/braked wheels.
@@ -15,8 +17,10 @@ struct FVehicleEnvelope
     double RedlineMps=0.; // Optional drivetrain limit, independent of user cap.
 
     bool bUltra=false;
+    bool bGT3=false;
     double AvailableDCWatts=0.;
     void UseUltra(double GripScale);
+    void UseGT3(double GripScale, const TourUltra::FVehicleState& State);
     // Explicit package selection so AutoDrive plans against the same grip,
     // brake capacity and active aero that the active/compat/mode setup uses.
     void UseUltra(double GripScale, bool bPhysicsCompat, const TCHAR* BrakeModeName);

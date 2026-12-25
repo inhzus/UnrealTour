@@ -10,8 +10,13 @@
 #include "../Vehicle/Physics/TourVehicle.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
+#include "GenericPlatform/GenericWindow.h"
+#include "Misc/App.h"
+#include "Widgets/SWindow.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "../TourGroundCheck.h"
 #endif
@@ -40,6 +45,108 @@ namespace TourModeDriveInternal
         if (Station > 505000. && Station < 535500.) SpeedSquared = FMath::Min(SpeedSquared, 30. * 30.);
         return FMath::Sqrt(SpeedSquared) * 3.6;
     }
+}
+
+void ATourDriver::InitHardwareWheelDevice()
+{
+    if (bParticipantCar || !ContactSim || !ShouldEnableHardwareWheel(IsManualDrive())) return;
+    if (WheelDevice) { WheelDevice->Shutdown(); WheelDevice.Reset(); }
+    WheelDevice = MakeUnique<FTourWheelDevice>();
+    SyncWheelDeviceConfig();
+    void* NativeHwnd = nullptr;
+    if (GEngine && GEngine->GameViewport && GEngine->GameViewport->GetWindow().IsValid())
+    {
+        TSharedPtr<FGenericWindow> NativeWin = GEngine->GameViewport->GetWindow()->GetNativeWindow();
+        if (NativeWin.IsValid()) NativeHwnd = NativeWin->GetOSWindowHandle();
+    }
+    WheelDevice->Initialize(NativeHwnd, ContactSim->GetFfbChannel(), IsManualDrive());
+}
+
+void ATourDriver::SyncWheelDeviceConfig()
+{
+    if (!WheelDevice) return;
+    FTourWheelAxisConfig Cfg = WheelDevice->GetAxisConfig();
+    Cfg.WheelRotationDeg = double(Settings.WheelRotationDeg);
+    WheelDevice->SetAxisConfig(Cfg);
+}
+
+void ATourDriver::StopGamepadHaptics()
+{
+    HapticsState.Reset();
+    PendingImpactDeltaVMps = 0.;
+    if (!bHapticsActive) return;
+    bHapticsActive = false;
+    APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+    for (int32 Ch = 0; Ch < 4; ++Ch)
+    {
+        if (PC && HapticsHandles[Ch] != 0)
+        {
+            PC->PlayDynamicForceFeedback(0.f, 0.f, Ch == 0, Ch == 1, Ch == 2, Ch == 3,
+                EDynamicForceFeedbackAction::Stop, HapticsHandles[Ch]);
+        }
+        HapticsHandles[Ch] = 0;
+    }
+}
+
+void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Contacts,
+    const TourUltra::FContact (&Patches)[4])
+{
+    if (bParticipantCar || !PC) return;
+    const bool bWheelConnected = WheelDevice && WheelDevice->IsConnected();
+    const bool bSuppress = !Settings.bGamepadHaptics ||
+        Settings.FfbGain <= TourHaptics::Defaults::MinActiveGain ||
+        GIsAutomationTesting || FApp::IsUnattended() || !FApp::CanEverRender() ||
+        !IsManualDrive() || bMenu || IsSettingsOpen() || !FApp::HasFocus() || bWheelConnected;
+    if (bSuppress)
+    {
+        StopGamepadHaptics();
+        return;
+    }
+    TourHaptics::FHapticsConfig Cfg;
+    Cfg.bEnabled = Settings.bGamepadHaptics;
+    Cfg.MasterGain = Settings.FfbGain;
+    TourHaptics::FHapticsInput In;
+    In.SpeedMps = Speed / 3.6;
+    In.Contacts = Contacts;
+    In.PeakSlipAngleRad = TireState.Params.PeakSlipAngle;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        In.WheelLoadN[I] = Patches[I].LoadN;
+        In.WheelSlipAngleRad[I] = Patches[I].SlipAngleRad;
+        In.WheelSlipMeasured[I] = Powertrain.Wheel[I].WheelSlipMeasured;
+        In.WheelHeightRangeM[I] = ContactSim ? ContactSim->PatchInfo[I].HeightRangeM : 0.;
+        In.WheelKerbFraction[I] = ContactSim ? ContactSim->PatchInfo[I].KerbFraction : 0.;
+        In.WheelAbsDuty[I] = Powertrain.Wheel[I].BrakeAbsDuty;
+        In.WheelAbsCycles[I] = Powertrain.Wheel[I].BrakeAbsCycles;
+        In.WheelAbsValveState[I] = TireState.BrakeControllerState.Abs[I].ValveState;
+        In.bWheelLocked[I] = Powertrain.Wheel[I].bWheelLocked;
+    }
+    In.KerbVerticalForceN = ContactSim ? ContactSim->Ledger.Kerb.Z : 0.;
+    In.FloorVerticalForceN = ContactSim ? ContactSim->Ledger.Floor.Z : 0.;
+    In.AssistDriveCut = Powertrain.AssistDriveCut;
+    In.bAbsActive = Powertrain.bBrakeAbsActive;
+    In.bTcActive = Powertrain.bAssistTcActive;
+    In.ImpactDeltaVMps = PendingImpactDeltaVMps;
+    PendingImpactDeltaVMps = 0.;
+    In.bSuppressOutput = false;
+
+    const TourHaptics::FHapticsOutput Out = TourHaptics::Step(In, double(Dt), Cfg, HapticsState);
+    if (Out.IsZero() && !bHapticsActive) return;
+    const float ChVal[4] = { Out.LeftLarge, Out.LeftSmall, Out.RightLarge, Out.RightSmall };
+    for (int32 Ch = 0; Ch < 4; ++Ch)
+    {
+        if (HapticsHandles[Ch] == 0)
+        {
+            HapticsHandles[Ch] = PC->PlayDynamicForceFeedback(ChVal[Ch], -1.f,
+                Ch == 0, Ch == 1, Ch == 2, Ch == 3, EDynamicForceFeedbackAction::Start, 0);
+        }
+        else
+        {
+            HapticsHandles[Ch] = PC->PlayDynamicForceFeedback(ChVal[Ch], -1.f,
+                Ch == 0, Ch == 1, Ch == 2, Ch == 3, EDynamicForceFeedbackAction::Update, HapticsHandles[Ch]);
+        }
+    }
+    bHapticsActive = true;
 }
 
 void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
@@ -302,6 +409,33 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     float Pedal = bTest ? (Time < 2.5f ? .60f : 0.f) : Controls.Throttle;
     float Brake = bTest ? (Time > 2.5f ? 1.f : 0.f) : Controls.Brake;
     float Input = bTest ? .055f : Controls.Demand(SteeringFilter);
+    bool bWheelInputActive = false;
+    float WheelDirectSteerDeg = 0.f;
+    int32 WheelShiftReq = 0;
+    if (WheelDevice && WheelDevice->IsConnected() && Live && !bMenuBlocking)
+    {
+        const FTourWheelSample WS = WheelDevice->PollInput();
+        if (WS.bConnected)
+        {
+            bWheelInputActive = true;
+            Pedal = FMath::Max(Pedal, float(WS.Throttle));
+            Brake = FMath::Max(Brake, float(WS.Brake));
+            const double SteerRatio = bGT3 ? TourSteering::FSteerGeometry{}.SteeringRatio : 13.5;
+            const double RoadRad = RoadWheelAngleRadFromNorm(WS.SteeringNorm,
+                double(Settings.WheelRotationDeg), SteerRatio, FMath::DegreesToRadians(MaxLockDeg));
+            WheelDirectSteerDeg = float(FMath::RadiansToDegrees(RoadRad));
+            Input = float(FMath::Clamp(WS.SteeringNorm, -1., 1.));
+            if (WS.bShiftUpPressed && !bPrevWheelShiftUp) WheelShiftReq = 1;
+            else if (WS.bShiftDownPressed && !bPrevWheelShiftDown) WheelShiftReq = -1;
+            bPrevWheelShiftUp = WS.bShiftUpPressed;
+            bPrevWheelShiftDown = WS.bShiftDownPressed;
+        }
+    }
+    else
+    {
+        bPrevWheelShiftUp = false;
+        bPrevWheelShiftDown = false;
+    }
     ManualLimit = Limit;
     if (bStraightTest)
     {
@@ -382,7 +516,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck) GroundCheck->Drive(Input, Pedal, Brake);
 #endif
-    if (ManualUltra)
+    if (bWheelInputActive)
+    {
+        Steer = WheelDirectSteerDeg;
+    }
+    else if (ManualUltra)
     {
         // Filter normalized [-1, +1] steering command through ManualSteer
         // (rates 5.25/18/22/16 s^-1 are normalized, not degrees/s), then scale
@@ -461,8 +599,16 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     {
         if (Press(EKeys::LeftShift) || Press(EKeys::Gamepad_RightShoulder)) ManualShift = 1;
         else if (Press(EKeys::LeftControl) || Press(EKeys::Gamepad_LeftShoulder)) ManualShift = -1;
+        else if (WheelShiftReq != 0) ManualShift = WheelShiftReq;
     }
     if (ManualShift != 0 && !ContactSim) TireState.PendingShiftRequest = ManualShift;
+    if (ContactSim)
+    {
+        const bool bFfbActive = !bParticipantCar && Live && !bMenu && !IsSettingsOpen() &&
+            !GIsAutomationTesting && !FApp::IsUnattended() && FApp::CanEverRender() && FApp::HasFocus() &&
+            Settings.FfbGain > TourHaptics::Defaults::MinActiveGain;
+        ContactSim->SetFfbConfig(bFfbActive, float(Settings.FfbGain), float(Settings.FfbDamping), Settings.bFfbInvert);
+    }
     const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, {Pedal, Brake, Steer, GripScale, Wetness, ManualShift});
     if (Scheduled)
     {
@@ -689,6 +835,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         SteeringWheelTorqueNm = FMath::Clamp(Fb.SteeringWheelTorqueNm + AbsPulse * 24., -35., 35.);
         FfbNormalized = FMath::Clamp(Fb.FfbNormalized + AbsPulse, -1., 1.);
     }
+    UpdateGamepadHaptics(PC, Dt, Contacts, Patches);
     if (Scheduled)
     {
         if (ContactSim->SubstepsLast > 0) SolverSubsteps = ContactSim->SubstepsLast;

@@ -326,6 +326,9 @@ namespace
              TEXT("170"), TEXT("173")},
             {TEXT("Script Default"), TEXT("100 km/h"), TEXT("110 km/h"), TEXT("120 km/h"), TEXT("130 km/h"),
              TEXT("140 km/h"), TEXT("150 km/h"), TEXT("160 km/h"), TEXT("170 km/h"), TEXT("173 km/h")});
+        static const FChoiceSet WheelRotation = MakeChoices(
+            {TEXT("360"), TEXT("540"), TEXT("720"), TEXT("900")},
+            {TEXT("360 DEG"), TEXT("540 DEG (GT3 Default)"), TEXT("720 DEG"), TEXT("900 DEG")});
         switch (Id)
         {
         case ESettingId::CameraView: return Camera;
@@ -338,6 +341,7 @@ namespace
         case ESettingId::FrameGeneration: return FrameGen;
         case ESettingId::AiDifficulty: return AiDifficulty;
         case ESettingId::AiSpeedCap: return AiCap;
+        case ESettingId::WheelRotationDeg: return WheelRotation;
         default: break;
         }
         static const FChoiceSet Empty;
@@ -355,6 +359,11 @@ namespace
     bool IsValidFps(int32 Value)
     {
         return Value == 0 || Value == 30 || Value == 60 || Value == 120 || Value == 144 || Value == 240;
+    }
+
+    bool IsValidWheelRotation(int32 Value)
+    {
+        return Value == 360 || Value == 540 || Value == 720 || Value == 900;
     }
 
     const TCHAR* PhysicsKey(EPhysicsMode Mode) { return Mode == EPhysicsMode::Compat ? TEXT("compat") : TEXT("overhaul"); }
@@ -419,6 +428,8 @@ namespace
             if (!bValue) S.FrameGeneration = 0;
             return true;
         case ESettingId::RayReconstruction: S.bRayReconstruction = bValue; return true;
+        case ESettingId::GamepadHaptics: S.bGamepadHaptics = bValue; return true;
+        case ESettingId::FfbInvert: S.bFfbInvert = bValue; return true;
         default: return false;
         }
     }
@@ -438,6 +449,8 @@ namespace
         case ESettingId::Clouds: bOut = S.bClouds; return true;
         case ESettingId::Reflex: bOut = S.bReflex; return true;
         case ESettingId::RayReconstruction: bOut = S.bRayReconstruction; return true;
+        case ESettingId::GamepadHaptics: bOut = S.bGamepadHaptics; return true;
+        case ESettingId::FfbInvert: bOut = S.bFfbInvert; return true;
         default: return false;
         }
     }
@@ -459,6 +472,8 @@ namespace
         case ESettingId::SteeringSensitivity: Out = S.SteeringSensitivity; return true;
         case ESettingId::SteeringCurve: Out = S.SteeringCurve; return true;
         case ESettingId::SteeringDeadzone: Out = S.SteeringDeadzone; return true;
+        case ESettingId::FfbGain: Out = S.FfbGain; return true;
+        case ESettingId::FfbDamping: Out = S.FfbDamping; return true;
         default: return false;
         }
     }
@@ -480,6 +495,8 @@ namespace
         case ESettingId::SteeringSensitivity: S.SteeringSensitivity = Value; return true;
         case ESettingId::SteeringCurve: S.SteeringCurve = Value; return true;
         case ESettingId::SteeringDeadzone: S.SteeringDeadzone = Value; return true;
+        case ESettingId::FfbGain: S.FfbGain = Value; return true;
+        case ESettingId::FfbDamping: S.FfbDamping = Value; return true;
         default: return false;
         }
     }
@@ -502,6 +519,7 @@ namespace
         case ESettingId::Quality: return QualityKey(S.Quality);
         case ESettingId::Upscaler: return UpscalerKey(S.Upscaler);
         case ESettingId::FrameGeneration: return FString::FromInt(S.FrameGeneration);
+        case ESettingId::WheelRotationDeg: return FString::FromInt(S.WheelRotationDeg);
         default: return FString();
         }
     }
@@ -586,6 +604,14 @@ namespace
             if (!TryParseFrameGen(Raw, Parsed)) return false;
             S.FrameGeneration = Parsed;
             if (Parsed > 0) S.bReflex = true;
+            return true;
+        }
+        case ESettingId::WheelRotationDeg:
+        {
+            if (!IsNumericText(Raw)) return false;
+            const int32 Parsed = FCString::Atoi(*Raw);
+            if (!IsValidWheelRotation(Parsed)) return false;
+            S.WheelRotationDeg = Parsed;
             return true;
         }
         default:
@@ -709,6 +735,18 @@ const TArray<FOptionDef>& Options()
         {ESettingId::SteeringDeadzone, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Deadzone"), TEXT("Controls"), TEXT("SteeringDeadzone"),
             TEXT("Manual steering stick dead zone (11% default)."),
             0.0, 0.30, 0.01, true, TEXT("")},
+        {ESettingId::GamepadHaptics, ECategory::Controls, EOptionKind::Toggle, TEXT("Gamepad Haptics"), TEXT("Controls"), TEXT("GamepadHaptics"),
+            TEXT("Dual-motor gamepad tactile feedback for kerbs, tire slip saturation, ABS pulses, TC and impacts.")},
+        {ESettingId::FfbGain, ECategory::Controls, EOptionKind::Slider, TEXT("FFB Gain"), TEXT("Controls"), TEXT("FfbGain"),
+            TEXT("Master force-feedback gain for gamepad haptics and DirectInput8 steering wheels (100% default)."),
+            0.0, 1.50, 0.05, true, TEXT("")},
+        {ESettingId::FfbDamping, ECategory::Controls, EOptionKind::Slider, TEXT("FFB Damping"), TEXT("Controls"), TEXT("FfbDamping"),
+            TEXT("Local 400 Hz steering-wheel velocity damping to prevent direct-drive oscillation (15% default)."),
+            0.0, 1.00, 0.05, true, TEXT("")},
+        {ESettingId::FfbInvert, ECategory::Controls, EOptionKind::Toggle, TEXT("Invert FFB"), TEXT("Controls"), TEXT("FfbInvert"),
+            TEXT("Invert DirectInput8 steering-wheel constant-force polarity for reversed wheel drivers.")},
+        {ESettingId::WheelRotationDeg, ECategory::Controls, EOptionKind::Choice, TEXT("Wheel Rotation"), TEXT("Controls"), TEXT("WheelRotationDeg"),
+            TEXT("Hardware steering-wheel lock-to-lock rotation angle (540 DEG Huracan GT3 default).")},
         {ESettingId::ActionApplySave, ECategory::System, EOptionKind::Action, TEXT("Save & Apply"), TEXT(""), TEXT(""),
             TEXT("Apply all pending changes live and write Saved/UserSettings.ini.")},
         {ESettingId::ActionResetDefaults, ECategory::System, EOptionKind::Action, TEXT("Reset Defaults"), TEXT(""), TEXT(""),
@@ -829,6 +867,12 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     case ESettingId::AiSpeedCap:
         return Settings.AiSpeedCapKph <= 0 ? FString(TEXT("Script Default"))
             : FString::Printf(TEXT("%d km/h"), Settings.AiSpeedCapKph);
+    case ESettingId::WheelRotationDeg:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, FString::FromInt(Settings.WheelRotationDeg));
+        return Index != INDEX_NONE ? Set.Labels[Index] : FString::Printf(TEXT("%d DEG"), Settings.WheelRotationDeg);
+    }
     default:
         return FString();
     }
@@ -938,6 +982,9 @@ void Validate(FTourSettings& S)
     S.SteeringSensitivity = ClampFinite(S.SteeringSensitivity, 0.50, 1.50, 1.00);
     S.SteeringCurve = ClampFinite(S.SteeringCurve, 0.60, 2.00, 1.00);
     S.SteeringDeadzone = ClampFinite(S.SteeringDeadzone, 0.0, 0.30, 0.11);
+    S.FfbGain = ClampFinite(S.FfbGain, 0.0, 1.50, 1.00);
+    S.FfbDamping = ClampFinite(S.FfbDamping, 0.0, 1.00, 0.15);
+    if (!IsValidWheelRotation(S.WheelRotationDeg)) S.WheelRotationDeg = 540;
 }
 
 bool FTourSettings::Equals(const FTourSettings& O) const
@@ -954,7 +1001,10 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
         Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
-        Nearly(SteeringDeadzone, O.SteeringDeadzone);
+        Nearly(SteeringDeadzone, O.SteeringDeadzone) &&
+        bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
+        Nearly(FfbDamping, O.FfbDamping) && bFfbInvert == O.bFfbInvert &&
+        WheelRotationDeg == O.WheelRotationDeg;
 }
 
 bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
@@ -1620,7 +1670,7 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
@@ -1628,7 +1678,8 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
         S.MasterVolume, S.EngineVolume, S.TireVolume, S.WindVolume,
-        S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone, *Overrides);
+        S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone,
+        S.bGamepadHaptics ? 1 : 0, S.FfbGain, S.FfbDamping, S.bFfbInvert ? 1 : 0, S.WheelRotationDeg, *Overrides);
 }
 
 void FTourSettingsMenu::Open(const FTourSettings& Active)

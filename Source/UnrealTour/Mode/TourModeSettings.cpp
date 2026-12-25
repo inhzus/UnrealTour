@@ -167,6 +167,9 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
         Chase.View = static_cast<FTourChaseCamera::EView>(static_cast<uint8>(Settings.CameraView));
     if (bStartup || !Previous || Previous->bCornerAdvice != Settings.bCornerAdvice)
         bShowCue = Settings.bCornerAdvice;
+    SyncWheelDeviceConfig();
+    if (!Settings.bGamepadHaptics || Settings.FfbGain <= TourHaptics::Defaults::MinActiveGain)
+        StopGamepadHaptics();
     const bool bAiChanged = bStartup || !Previous ||
         Previous->AiSpeedCapKph != Settings.AiSpeedCapKph ||
         Previous->AiDifficulty != Settings.AiDifficulty;

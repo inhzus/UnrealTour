@@ -277,6 +277,7 @@ void ATourDriver::InitDrive()
     }
     RebuildSharedBrakePlan();
     if (bUltra && !bStraight && Circuit) ContactSim = MakeShared<FTourContactSim>(*this);
+    InitHardwareWheelDevice();
     UE_LOG(LogTemp, Display, TEXT("TOUR circuit %.2f m, %d stations"), Route.Length / 100., Samples.Num());
     InitDriveAudio();
 #if WITH_DEV_AUTOMATION_TESTS
@@ -371,6 +372,8 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
         PerfOverlay.Reset();
     }
     if (!bParticipantCar) DestroyGridParticipants();
+    StopGamepadHaptics();
+    if (WheelDevice) { WheelDevice->Shutdown(); WheelDevice.Reset(); }
 #if WITH_DEV_AUTOMATION_TESTS
     if (Replay) Replay->Stop();
 #endif

@@ -135,7 +135,12 @@ struct FInput : Chaos::FSimCallbackInput
     TourPhysics::FStepPolicy Policy;
     uint64 Epoch=0;
     double Gravity=0.;
-    void Reset() { Proxy=nullptr; Tiles.Reset(); }
+    TSharedPtr<FTourFfbChannel> FfbChannel;
+    float FfbGain=TourFfbConstants::DefaultFfbGain;
+    float FfbDamping=TourFfbConstants::DefaultFfbDamping;
+    bool bFfbActive=false;
+    bool bFfbInvert=false;
+    void Reset() { Proxy=nullptr; Tiles.Reset(); FfbChannel.Reset(); bFfbActive=false; }
 };
 struct FFeedback : Chaos::FSimCallbackOutput
 {
@@ -190,7 +195,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
         Out.Epoch=Cmd->Epoch;
         SolveClassifiedFootprint(Read(*Body,Cmd->Gravity,Cmd->Vehicle.Profile.MassKg),Cmd->Controls,Battery,Dt,Plan.Substeps,
             [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
-            [&](int32 J,double,const FBody&,const FPoint* Points,const FResult& Step)
+            [&](int32 J,double,const FBody& BodyStep,const FPoint* Points,const FResult& Step)
             {
                 for (int32 I=0; I<4; ++I)
                 {
@@ -202,6 +207,35 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
                     if (!Points[I].Supported && (Step.Tires[I].LoadN || Tire.LongitudinalN() || Tire.LateralN))
                         Out.Invalid=true;
 #endif
+                }
+                // Step 11B-2: wait-free 960 Hz lock-free FFB snapshot publish (<15 ns, zero allocs).
+                if (Cmd->FfbChannel)
+                {
+                    FTourFfbSnapshot Snap{};
+                    const double NowS=FPlatformTime::Seconds();
+                    Snap.TimestampS=NowS;
+                    Snap.FfbPeakTorqueNm=TourSteering::DefaultFfbPeakTorqueNm;
+                    Snap.Gain=Cmd->FfbGain;
+                    Snap.Damping=Cmd->FfbDamping;
+                    Snap.bActive=Cmd->bFfbActive ? 1 : 0;
+                    Snap.bInvert=Cmd->bFfbInvert ? 1 : 0;
+                    if (Cmd->bFfbActive)
+                    {
+                        Snap.SteeringWheelTorqueNm=Step.Power.SteeringWheelTorqueNm;
+                        Snap.SpeedMps=BodyStep.V.Size2D();
+                        const double KerbDiffM=Step.Patch[1].HeightRangeM-Step.Patch[0].HeightRangeM;
+                        Snap.KerbImpulseNm=FMath::Clamp(KerbDiffM*TourContactSim::FfbKerbImpulseNmPerM,
+                            -TourContactSim::FfbKerbImpulseMaxNm,TourContactSim::FfbKerbImpulseMaxNm);
+                        if (Step.Power.bBrakeAbsActive || Step.Power.WheelLockedCount>.5)
+                        {
+                            const double Duty=FMath::Clamp(.25*(Step.Power.Wheel[0].BrakeAbsDuty+
+                                Step.Power.Wheel[1].BrakeAbsDuty+Step.Power.Wheel[2].BrakeAbsDuty+
+                                Step.Power.Wheel[3].BrakeAbsDuty),.15,1.);
+                            const double Hz=TourContactSim::FfbAbsBaseHz+TourContactSim::FfbAbsSpanHz*Duty;
+                            Snap.AbsPulseNm=TourContactSim::FfbAbsPulseMaxNm*Duty*FMath::Sin(NowS*2.*UE_DOUBLE_PI*Hz);
+                        }
+                    }
+                    Cmd->FfbChannel->Publish(Snap);
                 }
             },Out.Result,&Vehicle,
             [&](const FPoint& P){ return Cmd->Tiles->Classify(P.Ground,Cmd->Edge,P.Beyond); },
@@ -219,7 +253,8 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
     }
 };
 
-FTourContactSim::FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTiles> SharedTiles) : Car(Driver)
+FTourContactSim::FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTiles> SharedTiles)
+    : Car(Driver), FfbChannel(MakeShared<FTourFfbChannel>())
 {
     // Optional inner-rate override for loop benchmarks (default 1/960 s).
     int32 InnerHz=960;
@@ -232,6 +267,7 @@ FTourContactSim::FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTile
 }
 void FTourContactSim::Stop()
 {
+    FfbChannel->Reset();
     if (Callback && Car.GetWorld()->GetPhysicsScene())
         Car.GetWorld()->GetPhysicsScene()->GetSolver()->UnregisterAndFreeSimCallbackObject_External(Callback);
     Callback=nullptr;
@@ -254,6 +290,11 @@ bool FTourContactSim::Begin(bool Active,int32 Edge,const TourContact::FControls&
     Input->Policy=Policy;
     Input->Epoch=Epoch;
     Input->Gravity=Car.GetWorld()->GetGravityZ()*.01;
+    Input->FfbChannel=FfbChannel;
+    Input->FfbGain=FfbGain;
+    Input->FfbDamping=FfbDamping;
+    Input->bFfbActive=bFfbActive;
+    Input->bFfbInvert=bFfbInvert;
     Input->Serial=++Serial;
     return true;
 }
@@ -373,6 +414,7 @@ void FTourContactSim::Finish(double Dt)
 void FTourContactSim::Invalidate()
 {
     ++Epoch;
+    FfbChannel->Reset();
     Contacts=4;
     Slip=Kerb=0.;
     for (int32 I=0; I<4; ++I) { Beyond[I]=0.; Amount[I]=0.; Patches[I]=TourUltra::FContact{}; }

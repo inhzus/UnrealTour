@@ -124,6 +124,11 @@ namespace TourSettings
         SteeringSensitivity,
         SteeringCurve,
         SteeringDeadzone,
+        GamepadHaptics,
+        FfbGain,
+        FfbDamping,
+        FfbInvert,
+        WheelRotationDeg,
         ActionApplySave,
         ActionResetDefaults,
         ActionClose,
@@ -178,6 +183,11 @@ namespace TourSettings
         double SteeringSensitivity = 1.0;
         double SteeringCurve = 1.0;
         double SteeringDeadzone = 0.11;
+        bool bGamepadHaptics = true;
+        double FfbGain = 1.0;
+        double FfbDamping = 0.15;
+        bool bFfbInvert = false;
+        int32 WheelRotationDeg = 540; // 360, 540 (GT3 default), 720, 900
 
         FUpscaling GetUpscaling() const { return {Upscaler, bRayReconstruction, bReflex, FrameGeneration}; }
         void SetUpscaling(const FUpscaling& U)

@@ -137,6 +137,8 @@ void ATourDriver::EnterMenu()
 {
     if (bMenu) return;
     // Tear down any active multi-car grid and drive session before showing the menu.
+    StopGamepadHaptics();
+    if (WheelDevice) { WheelDevice->Shutdown(); WheelDevice.Reset(); }
     if (PerfOverlay) PerfOverlay->SetEnabled(false);
     DestroyGridParticipants();
     if (ContactSim) { ContactSim->Stop(); ContactSim.Reset(); }

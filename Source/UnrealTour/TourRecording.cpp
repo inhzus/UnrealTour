@@ -32,6 +32,14 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
     }
     if (MyComp==Chassis)
     {
+        // Step 11B-1: capture chassis collision impulse DeltaV (m/s) for one-shot haptics.
+        if (bSolidBarrier || Cast<ATourDriver>(Other))
+        {
+            const double BodyMassKg = FMath::Max(100., bUltra ? TireState.Profile.MassKg : 2435.);
+            const double ImpactDeltaVMps = (Impulse.Size() * 0.01) / BodyMassKg;
+            if (FMath::IsFinite(ImpactDeltaVMps) && ImpactDeltaVMps > 0.)
+                PendingImpactDeltaVMps = FMath::Max(PendingImpactDeltaVMps, ImpactDeltaVMps);
+        }
         if (ATourDriver* OtherCar = Cast<ATourDriver>(Other))
         {
             // Light door-to-door car contact safety: damp spurious vertical/roll/pitch

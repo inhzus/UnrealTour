@@ -52,7 +52,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         FMath::IsNearlyEqual(D.EngineVolume,1.)&&FMath::IsNearlyEqual(D.TireVolume,1.)&&
         FMath::IsNearlyEqual(D.WindVolume,1.));
     TestTrue(TEXT("Default steering"),FMath::IsNearlyEqual(D.SteeringSensitivity,1.)&&
-        FMath::IsNearlyEqual(D.SteeringCurve,1.)&&FMath::IsNearlyEqual(D.SteeringDeadzone,.11));
+        FMath::IsNearlyEqual(D.SteeringCurve,1.)&&FMath::IsNearlyEqual(D.SteeringDeadzone,.11)&&
+        D.bGamepadHaptics && FMath::IsNearlyEqual(D.FfbGain,1.) && FMath::IsNearlyEqual(D.FfbDamping,.15) &&
+        !D.bFfbInvert && D.WheelRotationDeg==540);
     {
         TourDrive::FManualInput In;
         In.Keys=.5f;
@@ -82,15 +84,16 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     }
 
     // Descriptor schema and category counts (GT3-only setup: PhysicsMode/BrakeMode retired from Settings UI).
-    TestEqual(TEXT("Option count"),Options().Num(),37);
+    TestEqual(TEXT("Option count"),Options().Num(),42);
     TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),3);
     TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),16);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
-    TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),3);
+    TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
     TestEqual(TEXT("System options"),CategoryOptions(ECategory::System).Num(),3);
     TestEqual(TEXT("PerfOverlay choice count"),ChoiceKeys(ESettingId::PerfOverlay).Num(),3);
     TestEqual(TEXT("Upscaler choice count"),ChoiceKeys(ESettingId::Upscaler).Num(),6);
+    TestEqual(TEXT("WheelRotationDeg choice count"),ChoiceKeys(ESettingId::WheelRotationDeg).Num(),4);
     TestEqual(TEXT("FrameGeneration choice count"),ChoiceKeys(ESettingId::FrameGeneration).Num(),4);
     TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("PHYSICS & BRAKES"));
     TestTrue(TEXT("Grip value text"),ValueText(D,ESettingId::GripScale)==TEXT("100%"));
@@ -195,6 +198,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bRayReconstruction=true; Custom.FrameGeneration=3;
     Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.TireVolume=.4; Custom.WindVolume=.6;
     Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05;
+    Custom.bGamepadHaptics=false; Custom.FfbGain=1.25; Custom.FfbDamping=.35; Custom.bFfbInvert=true; Custom.WheelRotationDeg=900;
     const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings/Tests");
     IFileManager::Get().MakeDirectory(*Dir,true);
     const FString Path=Dir/TEXT("UserSettingsTest.ini");
@@ -255,6 +259,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.FovOffsetDeg=100.; Bad2.HeightOffsetCm=-999.;
     Bad2.MasterVolume=2.; Bad2.EngineVolume=-1.; Bad2.TireVolume=3.; Bad2.WindVolume=-2.;
     Bad2.SteeringSensitivity=9.; Bad2.SteeringCurve=.1; Bad2.SteeringDeadzone=.9;
+    Bad2.FfbGain=5.; Bad2.FfbDamping=-1.; Bad2.WheelRotationDeg=450;
     Bad2.Resolution=TEXT("Bogus"); Bad2.FpsCap=17; Bad2.AiSpeedCapKph=20;
     Bad2.AiDifficulty=static_cast<EAIDifficulty>(99);
     Bad2.PhysicsMode=static_cast<EPhysicsMode>(99);
@@ -273,6 +278,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         FMath::IsNearlyEqual(Bad2.EngineVolume,0.)&&FMath::IsNearlyEqual(Bad2.TireVolume,1.)&&
         FMath::IsNearlyEqual(Bad2.WindVolume,0.)&&FMath::IsNearlyEqual(Bad2.SteeringSensitivity,1.5)&&
         FMath::IsNearlyEqual(Bad2.SteeringCurve,.6)&&FMath::IsNearlyEqual(Bad2.SteeringDeadzone,.3)&&
+        FMath::IsNearlyEqual(Bad2.FfbGain,1.5)&&FMath::IsNearlyEqual(Bad2.FfbDamping,0.)&&
+        Bad2.WheelRotationDeg==540&&
         Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
         Bad2.AiDifficulty==EAIDifficulty::Medium&&
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&

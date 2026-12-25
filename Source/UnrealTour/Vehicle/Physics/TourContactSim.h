@@ -1,5 +1,6 @@
 #pragma once
 #include "TourContact.h"
+#include "../../Input/TourFfbChannel.h"
 
 namespace TourContactSim
 {
@@ -7,6 +8,13 @@ namespace TourContactSim
     inline constexpr double KerbPhysicalWidthCm = 103.0;     // cm, physical 3D concrete kerb width
     // [Source] Matches TourMode.cpp FTrackLimits longitudinal kerb envelope threshold (> 0.05).
     inline constexpr double KerbEnvelopeThreshold = 0.05;    // dimensionless, longitudinal bend kerb envelope threshold
+    // [Tuned] Signed front left-vs-right 3D kerb relief kickback gain into 960 Hz FFB channel.
+    inline constexpr double FfbKerbImpulseNmPerM = 60.0;     // N*m/m, kerb height-range differential kickback gain
+    inline constexpr double FfbKerbImpulseMaxNm = 3.0;       // N*m, maximum transient kerb kickback impulse
+    // [Real/Tuned] Bosch M5 GT3 ABS hydraulic pulse overlay on steering-wheel FFB (8-16 Hz).
+    inline constexpr double FfbAbsPulseMaxNm = 0.90;         // N*m, peak ABS hydraulic wheel pulse amplitude
+    inline constexpr double FfbAbsBaseHz = 8.0;              // Hz, Bosch M5 base solenoid pulse frequency
+    inline constexpr double FfbAbsSpanHz = 8.0;              // Hz, Bosch M5 solenoid frequency span (8..16 Hz)
 
     // Physical kerb/grass surface classification decoupled from camera sin(pi*Across/103) rumble taper:
     // 0 = dry asphalt, 2 = kerb, 3 = grass (TourTire::ESurface indices).
@@ -18,6 +26,14 @@ struct FTourContactSim
 {
     explicit FTourContactSim(ATourDriver& Driver, TSharedPtr<const struct FTourTiles> SharedTiles = nullptr);
     TSharedPtr<const struct FTourTiles> GetTiles() const { return Tiles; }
+    TSharedRef<FTourFfbChannel> GetFfbChannel() const { return FfbChannel; }
+    void SetFfbConfig(bool bInActive, float InGain, float InDamping, bool bInInvert)
+    {
+        bFfbActive = bInActive;
+        FfbGain = InGain;
+        FfbDamping = InDamping;
+        bFfbInvert = bInInvert;
+    }
     void Stop();
     bool Begin(bool Active,int32 Edge,const TourContact::FControls& Controls);
     void Finish(double Dt);
@@ -40,9 +56,14 @@ private:
     ATourDriver& Car;
     class FTourContactCallback* Callback=nullptr;
     TSharedPtr<const struct FTourTiles> Tiles;
+    TSharedRef<FTourFfbChannel> FfbChannel;
     TourPhysics::FStepPolicy Policy;
     uint64 Serial=0;
     bool bActive=false;
+    bool bFfbActive=false;
+    float FfbGain=TourFfbConstants::DefaultFfbGain;
+    float FfbDamping=TourFfbConstants::DefaultFfbDamping;
+    bool bFfbInvert=false;
 };
 
 // Appended loop/force telemetry (power.csv and telemetry.csv). The production

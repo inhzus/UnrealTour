@@ -8,6 +8,8 @@
 #include "TourDrive.h"
 #include "TourRoute.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourHaptics.h"
+#include "Input/TourWheelDevice.h"
 #include "TourRacingDriver.h"
 #include "TourRaceSession.h"
 #include "TourManual.h"
@@ -194,6 +196,11 @@ private:
     bool HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking);
     void StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,
         bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos);
+    void InitHardwareWheelDevice();
+    void SyncWheelDeviceConfig();
+    void StopGamepadHaptics();
+    void UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Contacts,
+        const TourUltra::FContact (&Patches)[4]);
     void InitParticipantCar(const TourRace::FGridSlotSpec& Slot,             // Mode/TourModeRace.cpp
         TSharedPtr<const struct FTourTiles> SharedTiles,
         const TourSettings::FTourSettings& SessionSettings,
@@ -249,6 +256,13 @@ private:
     int32 SolverSubsteps = 1;
     bool bPhysicsCompat = false;
     double SteeringWheelTorqueNm = 0., FfbNormalized = 0.;
+    // Step 11B: 4-channel gamepad haptics (persistent UE handles) & DirectInput8 wheel device.
+    TourHaptics::FHapticsState HapticsState;
+    uint64 HapticsHandles[4] = {0, 0, 0, 0};
+    bool bHapticsActive = false;
+    double PendingImpactDeltaVMps = 0.;
+    TUniquePtr<FTourWheelDevice> WheelDevice;
+    bool bPrevWheelShiftUp = false, bPrevWheelShiftDown = false;
     int32 AutoLapGoal = 0;
     int32 SpeedCap = 173, Collisions = 0;
     int32 CarContacts = 0, SevereCarCollisions = 0;

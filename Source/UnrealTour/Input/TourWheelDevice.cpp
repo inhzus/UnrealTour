@@ -16,6 +16,10 @@
 #include <windows.h>
 #include <dinput.h>
 #include "Windows/HideWindowsPlatformTypes.h"
+// Prevent Win32 wingdi.h macros from leaking into later unity-build TUs (e.g., Menu/TourSlate.cpp::RGB).
+#ifdef RGB
+#undef RGB
+#endif
 #endif
 
 namespace

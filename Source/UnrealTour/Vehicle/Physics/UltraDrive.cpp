@@ -1358,7 +1358,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             TO.SlipRatioEff=TS.RelaxKappa;
             TO.SlipAngleEff=TS.RelaxAlpha;
             const double Veff=FMath::Max(FMath::Abs(In.ForwardSpeed),FMath::Max(TP.SlipSpeedFloorMps,.1));
-            TO.SlipPowerW=FMath::Abs(TO.Fx*(TS.RelaxKappa*Veff))+
+            // Couple measured B1 wheelspin/lockup slip into tread slip power so
+            // real lockups and TC-off wheelspin drive tread heating and wear.
+            const double EffKappa=VS.bWheelDynamics
+                ? FMath::Max(FMath::Abs(TS.RelaxKappa),FMath::Abs(VS.WheelSlipMeasured[I]))
+                : FMath::Abs(TS.RelaxKappa);
+            TO.SlipPowerW=FMath::Abs(TO.Fx*(EffKappa*Veff))+
                 FMath::Abs(TO.Fy*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-1.45,1.45))*Veff));
             // Slips passed in equal the current relaxed state, so StepState's
             // relaxation stage is a no-op and only thermal/wear advances.

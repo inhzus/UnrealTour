@@ -1795,11 +1795,15 @@ def evaluate_capture(b, cap, cfg, src, log_info):
                            f"base={base_share:.4f}",
                            category="ebd")
                 # slew rate
-                if dt is not None:
+                if dt is not None or times is not None:
                     worst_rate = 0.0
-                    for i in range(1, min(n, len(ebd_share), len(dt))):
+                    for i in range(1, min(n, len(ebd_share))):
                         a, bval_ = ebd_share[i - 1], ebd_share[i]
-                        dv = dt[i]
+                        dv = None
+                        if times is not None and i < len(times) and _finite(times[i - 1]) and _finite(times[i]):
+                            dv = times[i] - times[i - 1]
+                        if (dv is None or not (dv > 1e-6)) and dt is not None and i < len(dt):
+                            dv = dt[i]
                         if _finite(a) and _finite(bval_) and _finite(dv) and dv > 1e-6:
                             worst_rate = max(worst_rate, abs(bval_ - a) / dv)
                     if ebd_cfg is not False:

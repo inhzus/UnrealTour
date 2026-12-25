@@ -388,9 +388,77 @@ namespace TourUltra
             bManualShiftMode=false;
             if (Profile.bGT3())
             {
-                // Both active vehicles share slicks, controller and brake hardware.
-                // The sequential drivetrain has no EV launch envelope or regeneration.
+                // Named Huracan GT3 EVO2 physical tire & brake hardware parameters:
+                // [Real] Static wheel load = 1300 kg * 9.81 / 4 = 3188 N (replaces 2435 kg SU7 6600 N).
+                static constexpr double Gt3StaticWheelLoadRefN=3200.;    // N, per-wheel reference vertical load
+                // [Real/Estimated] Pirelli P Zero DHE GT3 slick load sensitivity & thin-tread heat capacity
+                // (2.1 kg outer rubber tread layer * 1,800 J/(kg*K) specific heat = 3,780 J/K).
+                static constexpr double Gt3SlickLoadSlope=.085;          // dimensionless mu loss per LoadRefN overload
+                static constexpr double Gt3TreadHeatCapacityJPerK=3800.; // J/K, race-slick outer tread thermal mass
+                // [Real] FIA GT3 cast-iron brake hardware (carbon-ceramic/carbon-carbon banned by FIA GT3 regs):
+                // 380 mm F / 355 mm R grey cast-iron rotors (density 7200 kg/m^3, cp 480 J/(kg*K),
+                // pad mean radius 0.75*R = 142.5 / 133 mm), Pagid RSL29 / Brembo race pad on iron
+                // (mu_opt 0.50 F / 0.48 R, cold bite 0.86 below 150 C), Brembo 6-piston F / 4-piston R
+                // calipers (22 mm model-equivalent piston diameter), 72 bar dual-master race pressure,
+                // 95 ms mechanical hydraulic build tau.
+                static constexpr double Gt3CastIronDensityKgM3=7200.;    // kg/m^3 (grey cast iron rotor)
+                static constexpr double Gt3CastIronCpJPerKgK=480.;       // J/(kg*K) (grey cast iron specific heat)
+                static constexpr double Gt3FrontDiscRadiusM=.190;        // m (380 mm front rotor outer radius)
+                static constexpr double Gt3RearDiscRadiusM=.1775;        // m (355 mm rear rotor outer radius)
+                static constexpr double Gt3FrontPadMeanRadiusM=.1425;    // m (0.75 * 190 mm front swept radius)
+                static constexpr double Gt3RearPadMeanRadiusM=.133;      // m (0.75 * 177.5 mm rear swept radius)
+                static constexpr double Gt3FrontPadMuOptimal=.50;        // dimensionless (Pagid RSL29 on cast iron)
+                static constexpr double Gt3RearPadMuOptimal=.48;         // dimensionless (rear endurance/sprint pad)
+                static constexpr double Gt3PadColdFraction=.86;          // dimensionless (cold-to-warm race pad bite)
+                static constexpr double Gt3PadOptimalLowC=150.;          // C (race pad operating window lower bound)
+                static constexpr double Gt3FrontPistonDiameterM=.022;    // m (6-piston GT3 front caliper)
+                static constexpr double Gt3RearPistonDiameterM=.022;     // m (4-piston GT3 rear caliper)
+                static constexpr double Gt3MasterMaxPressureBar=72.;     // bar, dual-master-cylinder race line pressure
+                static constexpr double Gt3BrakeAttackTauS=.095;         // s, mechanical hydraulic pressure build tau
+                static constexpr double Gt3BrakeReleaseTauS=.055;        // s, mechanical hydraulic release tau
+                // [Source/Rationale] GT3 race slicks exhibit sharper post-peak grip dropoff
+                // (~24% drop past 7.16 deg peak vs 18% road/track tire) and stronger combined
+                // longitudinal-lateral friction-ellipse coupling for trail-braking and RWD exit.
+                static constexpr double Gt3SlickSlideGrip=.76;           // dimensionless sliding plateau fraction
+                static constexpr double Gt3SlickSlideWidth=.65;          // dimensionless post-peak falloff width
+                static constexpr double Gt3CombinedLateralYield=.55;     // dimensionless FrictionEllipse lateral yield
+
+                Compound.LoadRefN=Gt3StaticWheelLoadRefN;
+                Compound.LoadSlope=Gt3SlickLoadSlope;
+                TourBrakeGrip::ApplyCompound(Compound,Params);
+                Params.RelaxLatM=Compound.RelaxLatM;
+                Params.RelaxLongM=Compound.RelaxLongM;
+                Params.SlideGrip=Gt3SlickSlideGrip;
+                Params.SlideWidth=Gt3SlickSlideWidth;
+                Params.TreadHeatCapacityJPerK=Gt3TreadHeatCapacityJPerK;
+                CombinedLateralYield=Gt3CombinedLateralYield;
+
+                // Sequential GT3 drivetrain has no EV launch envelope or regeneration.
                 LaunchEnvelope.bEnabled=false;
+                BrakeControllerConfig.Hardware.Front.Disc.Material=TourBrakeHardware::EDiscMaterial::CastIron;
+                BrakeControllerConfig.Hardware.Rear.Disc.Material=TourBrakeHardware::EDiscMaterial::CastIron;
+                BrakeControllerConfig.Hardware.Front.Disc.DensityKgM3=Gt3CastIronDensityKgM3;
+                BrakeControllerConfig.Hardware.Rear.Disc.DensityKgM3=Gt3CastIronDensityKgM3;
+                BrakeControllerConfig.Hardware.Front.Disc.SpecificHeatJPerKgK=Gt3CastIronCpJPerKgK;
+                BrakeControllerConfig.Hardware.Rear.Disc.SpecificHeatJPerKgK=Gt3CastIronCpJPerKgK;
+                BrakeControllerConfig.Hardware.Front.Disc.OuterRadiusM=Gt3FrontDiscRadiusM;
+                BrakeControllerConfig.Hardware.Rear.Disc.OuterRadiusM=Gt3RearDiscRadiusM;
+                BrakeControllerConfig.Hardware.Front.Pad.MuOptimal=Gt3FrontPadMuOptimal;
+                BrakeControllerConfig.Hardware.Rear.Pad.MuOptimal=Gt3RearPadMuOptimal;
+                BrakeControllerConfig.Hardware.Front.Pad.ColdFraction=Gt3PadColdFraction;
+                BrakeControllerConfig.Hardware.Rear.Pad.ColdFraction=Gt3PadColdFraction;
+                BrakeControllerConfig.Hardware.Front.Pad.OptimalLowC=Gt3PadOptimalLowC;
+                BrakeControllerConfig.Hardware.Rear.Pad.OptimalLowC=Gt3PadOptimalLowC;
+                BrakeControllerConfig.Hardware.Front.Caliper.PadMeanRadiusM=Gt3FrontPadMeanRadiusM;
+                BrakeControllerConfig.Hardware.Rear.Caliper.PadMeanRadiusM=Gt3RearPadMeanRadiusM;
+                BrakeControllerConfig.Hardware.Front.Caliper.PistonDiameterM=Gt3FrontPistonDiameterM;
+                BrakeControllerConfig.Hardware.Rear.Caliper.PistonDiameterM=Gt3RearPistonDiameterM;
+                BrakeControllerConfig.Hardware.Front.WheelRadiusM=Profile.WheelRadiusM;
+                BrakeControllerConfig.Hardware.Rear.WheelRadiusM=Profile.WheelRadiusM;
+                BrakeControllerConfig.Hardware.Master.MaxLinePressureBar=Gt3MasterMaxPressureBar;
+                BrakeControllerConfig.Hardware.Master.AttackTauS=Gt3BrakeAttackTauS;
+                BrakeControllerConfig.Hardware.Master.ReleaseTauS=Gt3BrakeReleaseTauS;
+                BrakeControllerConfig.Hardware.Master.bBrakeByWire=false;
                 BrakeControllerConfig.Ebd.BaseFrontShare=.58;
                 BrakeControllerConfig.Ebd.MinFrontShare=.42;
                 BrakeControllerConfig.Ebd.MaxFrontShare=.78;
@@ -408,16 +476,6 @@ namespace TourUltra
                 TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
                 AssistConfig=TourAssists::FConfig::ProductionGT();
                 AssistConfig.WheelbaseM=Profile.WheelbaseM;
-                // Named GT3 Pirelli slick limit-handling constants:
-                // [Source/Rationale] GT3 race slicks exhibit sharper post-peak grip dropoff
-                // (~24% drop past 7.16 deg peak vs 18% road/track tire) and stronger combined
-                // longitudinal-lateral friction-ellipse coupling for trail-braking and RWD exit.
-                static constexpr double Gt3SlickSlideGrip=.76;          // dimensionless sliding plateau fraction
-                static constexpr double Gt3SlickSlideWidth=.65;         // dimensionless post-peak falloff width
-                static constexpr double Gt3CombinedLateralYield=.55;    // dimensionless FrictionEllipse lateral yield
-                Params.SlideGrip=Gt3SlickSlideGrip;
-                Params.SlideWidth=Gt3SlickSlideWidth;
-                CombinedLateralYield=Gt3CombinedLateralYield;
                 AssistConfig.TrackM=Profile.TrackM;
                 AssistConfig.TcTargetSlipRatio=.12;
                 AssistConfig.TcMaxCut=.55;

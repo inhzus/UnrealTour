@@ -1716,6 +1716,8 @@ void ATourDriver::Tick(float Dt)
             for (const auto& Tire : Powertrain.Wheel) Capacity+=Tire.GripN;
             TourBrakePlanner::FBrakeEnvelope CueEnv=TourBrakePlanner::FBrakeEnvelope::GT3Race();
             CueEnv.MassKg=BodyKg;
+            CueEnv.LoadRefN=TireState.Compound.LoadRefN;
+            CueEnv.LoadSlope=TireState.Compound.LoadSlope;
             CueEnv.BaseClA=bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
             CueEnv.BrakeDeltaClA=TireState.AeroBrakeSpec.BrakeDeltaClA;
             CueEnv.BaseCdA=bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;

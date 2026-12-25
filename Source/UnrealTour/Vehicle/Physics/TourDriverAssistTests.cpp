@@ -821,6 +821,12 @@ bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
         auto RunGt3Stop=[&](double StartKph)
         {
             FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+            VS.Gear=(StartKph>150.) ? 4 : 2;
+            VS.PendingGear=VS.Gear;
+            VS.ClutchEngagement=1.;
+            const double WheelRadS=(StartKph/3.6)/FMath::Max(.1,Gt3Prof.WheelRadiusM);
+            const double TotalRatio=Gt3Prof.GearRatios[VS.Gear]*Gt3Prof.FinalDrive;
+            VS.EngineRpm=FMath::Clamp(WheelRadS*TotalRatio*60./(2.*UE_DOUBLE_PI),Gt3Prof.IdleRpm,Gt3Prof.RedlineRpm);
             TourContact::FBody B=MakeGt3Body(StartKph/3.6);
             FBattery Pack;
             const double X0=B.X.X;
@@ -847,8 +853,8 @@ bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
         };
         const double D100=RunGt3Stop(100.);
         const double D200=RunGt3Stop(200.);
-        TestTrue(TEXT("GT3 100->0 and 200->0 stops fall in realistic GT3 slick range"),
-            D100>22.&&D100<33.&&D200>82.&&D200<125.);
+        TestTrue(TEXT("GT3 100->0 (26-32 m) and 200->0 (98-115 m) match real GT3 Pirelli slick braking band"),
+            D100>26.&&D100<32.&&D200>=98.&&D200<=115.);
     }
 
     // 3. Grip breakaway, spin/oversteer, countersteer & recovery: Assists ON vs OFF.
@@ -967,6 +973,83 @@ bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
             CueLine.TargetKph,CueLine.MarginM,CueCenter.TargetKph,CueCenter.MarginM));
         TestTrue(TEXT("Racing-line widening raises Abbey T1 cue into realistic 111-130 kph range (~91% of GT3 124.5 kph apex)"),
             CueLine.Turn==1&&CueLine.TargetKph>111.&&CueLine.TargetKph<130.&&CueLine.TargetKph>CueCenter.TargetKph+7.);
+    }
+
+    // 6. Step 6 live-driving subsystem coupling: tire thermal/wear evolution (cold warmup +
+    //    wheelspin overheat/wear) and GT3 aero ride-height/pitch/roll/yaw sensitivity.
+    {
+        // A. Cold GT3 slicks (45 C) start with reduced grip and warm up under load/slip;
+        //    sustained TC-off wheelspin heats tread above optimal window and advances wear.
+        FVehicleState VCold; VCold.ApplyProfile(Gt3Prof);
+        for (int32 I=0; I<4; ++I) { VCold.Tire[I].TreadC=45.; VCold.Tire[I].CarcassC=45.; }
+        TourContact::FBody BC=MakeGt3Body(40.);
+        FBattery PackC;
+        TourContact::FControls CC; CC.Pedal=.75; CC.Steer=5.5;
+        TourContact::FResult R0;
+        TourContact::Solve(BC,CC,PackC,Dt,16,Flat,
+            [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+            R0,&VCold);
+        const double ColdMu=R0.Power.Wheel[0].MuScale;
+        const double ColdTemp=R0.Power.Wheel[0].TempC;
+        TourContact::FResult RLast;
+        for (int32 K=0; K<480; ++K)
+        {
+            TourContact::FResult StepRes;
+            TourContact::Solve(BC,CC,PackC,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                StepRes,&VCold);
+            BC.Advance(StepRes.Force,StepRes.Torque,Dt);
+            RLast=StepRes;
+        }
+        const double WarmTemp=RLast.Power.Wheel[0].TempC;
+        const double WarmMu=RLast.Power.Wheel[0].MuScale;
+        const double WearAfter=RLast.Power.Wheel[0].Wear;
+        Print(FString::Printf(TEXT("tire_thermal cold=%.1fC (mu=%.3f) -> warm=%.1fC (mu=%.3f) wear=%.5f"),
+            ColdTemp,ColdMu,WarmTemp,WarmMu,WearAfter));
+        TestTrue(TEXT("Cold GT3 slicks start below peak grip, warm up in live driving, and accumulate wear"),
+            ColdMu<.95&&WarmTemp>ColdTemp+1.5&&WarmMu>ColdMu&&WearAfter>0.);
+
+        // B. GT3 live aero coupling: braking dive shifts CoP forward; cornering roll shifts
+        //    outer-vs-inner wheel downforce; high-speed sideslip generates restoring aero yaw moment.
+        FVehicleState VA; VA.ApplyProfile(Gt3Prof);
+        TourContact::FBody BA=MakeGt3Body(65.); // 234 km/h
+        FBattery PackA;
+        TourContact::FResult RLevel, RBrake, RTurn;
+        TourContact::FControls CLevel; CLevel.Pedal=.5;
+        TourContact::Solve(BA,CLevel,PackA,Dt,16,Flat,
+            [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+            RLevel,&VA);
+        TourContact::FControls CBrake; CBrake.Brake=1.;
+        for (int32 K=0; K<18; ++K)
+        {
+            TourContact::FResult StepRes;
+            TourContact::Solve(BA,CBrake,PackA,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                StepRes,&VA);
+            BA.Advance(StepRes.Force,StepRes.Torque,Dt);
+            RBrake=StepRes;
+        }
+        TourContact::FBody BT=MakeGt3Body(65.);
+        BT.V.Y=6.5; // ~5.7 deg sideslip to right
+        FVehicleState VT; VT.ApplyProfile(Gt3Prof);
+        TourContact::FControls CTurn; CTurn.Pedal=.5; CTurn.Steer=4.;
+        for (int32 K=0; K<18; ++K)
+        {
+            TourContact::FResult StepRes;
+            TourContact::Solve(BT,CTurn,PackA,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                StepRes,&VT);
+            BT.Advance(StepRes.Force,StepRes.Torque,Dt);
+            RTurn=StepRes;
+        }
+        Print(FString::Printf(TEXT("aero_coupling cop_level=%.3fm cop_brake=%.3fm roll_dDown=%.1fN sideN=%.1fN yawNm=%.1fNm"),
+            RLevel.Power.AeroCopFromFrontM,RBrake.Power.AeroCopFromFrontM,
+            FMath::Abs(RTurn.Power.AeroWheelDownN[0]-RTurn.Power.AeroWheelDownN[1]),
+            RTurn.Power.AeroSideN,RTurn.Power.AeroYawMomentNm));
+        TestTrue(TEXT("Braking dive shifts GT3 aero CoP forward and cornering roll/yaw couple into wheel downforce and restoring moment"),
+            RBrake.Power.AeroCopFromFrontM<RLevel.Power.AeroCopFromFrontM-.01&&
+            FMath::Abs(RTurn.Power.AeroWheelDownN[0]-RTurn.Power.AeroWheelDownN[1])>25.&&
+            FMath::Abs(RTurn.Power.AeroSideN)>100.&&FMath::Abs(RTurn.Power.AeroYawMomentNm)>10.);
     }
     return true;
 }

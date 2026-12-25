@@ -159,6 +159,8 @@ private:
     int32 AutoLapGoal=0;
     int32 SpeedCap=173, Collisions=0;
     TOptional<TourDrive::FRacingDriver> Racer;
+    TourBrakePlanner::FRouteBrakePlan SharedHighBrakePlan;
+    void RebuildSharedBrakePlan();
     double PreviousSlip=0.;
     double TargetSpeed=0, PreviousWallTime=0;
     FString AutoOutput;

@@ -41,6 +41,17 @@
 
 namespace
 {
+    TourDrive::EAIDifficulty ToDriverDifficulty(TourSettings::EAIDifficulty Difficulty)
+    {
+        switch (Difficulty)
+        {
+        case TourSettings::EAIDifficulty::Low: return TourDrive::EAIDifficulty::Low;
+        case TourSettings::EAIDifficulty::High: return TourDrive::EAIDifficulty::High;
+        case TourSettings::EAIDifficulty::Medium:
+        default: return TourDrive::EAIDifficulty::Medium;
+        }
+    }
+
     const FVector Grid(0,-ATourTrack::Radius, 51.);
     constexpr double Mass = 1300.;
 
@@ -241,22 +252,43 @@ void ATourDriver::ApplyWindowResCommand()
     }
 }
 
+void ATourDriver::RebuildSharedBrakePlan()
+{
+    SharedHighBrakePlan = {};
+    if (bStraight || Route.Points.Num() < 4) return;
+    TourDrive::FVehicleEnvelope Env;
+    if (bGT3) Env.UseGT3(GripScale, TireState);
+    else if (bUltra) Env.UseUltra(GripScale, bPhysicsCompat, *Settings.BrakeMode);
+    else Env.Mass = Mass;
+    if (Chassis)
+        Env.HalfWidth = FMath::Max(Env.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
+    SharedHighBrakePlan = TourDrive::FRacingDriver::BuildSharedHighPlan(Route, Env, 0.);
+}
+
 void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous)
 {
     using namespace TourSettings;
     const bool bPhysicsChanged = bStartup || !Previous || !Previous->PhysicsEquals(Settings);
-    if (bPhysicsChanged) ApplyPhysicsSettings(!bSettingsRuntimeApplied);
+    if (bPhysicsChanged)
+    {
+        ApplyPhysicsSettings(!bSettingsRuntimeApplied);
+        if (!bStartup && !bMenu) RebuildSharedBrakePlan();
+    }
 
     if (bStartup || !Previous || Previous->CameraView != Settings.CameraView)
         Chase.View = static_cast<FTourChaseCamera::EView>(static_cast<uint8>(Settings.CameraView));
     if (bStartup || !Previous || Previous->bCornerAdvice != Settings.bCornerAdvice)
         bShowCue = Settings.bCornerAdvice;
-    if ((bStartup || !Previous || Previous->AiSpeedCapKph != Settings.AiSpeedCapKph) &&
-        bAutoDrive && AutoLapGoal == 0 && Racer)
+    const bool bAiChanged = bStartup || !Previous ||
+        Previous->AiSpeedCapKph != Settings.AiSpeedCapKph ||
+        Previous->AiDifficulty != Settings.AiDifficulty;
+    if (bAiChanged && bAutoDrive && AutoLapGoal == 0 && Racer)
     {
         SpeedCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
-        Racer->Plan(Route, Racer->Car, SpeedCap);
-        UE_LOG(LogTemp, Display, TEXT("TOUR settings AI cap=%d"), SpeedCap);
+        const TourDrive::EAIDifficulty Diff = ToDriverDifficulty(Settings.AiDifficulty);
+        Racer->Plan(Route, Racer->Car, SpeedCap, Diff);
+        UE_LOG(LogTemp, Display, TEXT("TOUR settings AI difficulty=%s cap=%d"),
+            TourDrive::DifficultyName(Diff), SpeedCap);
     }
 
     const bool bAudioChanged = bStartup || !Previous ||
@@ -535,6 +567,7 @@ void ATourDriver::InitDrive()
     TArray<FVector> Samples;
     ATourTrack::BuildCenterline(Samples);
     Route.Init(Samples,ATourTrack::HalfWidth);
+    RebuildSharedBrakePlan();
     if (bUltra && !bStraight && Circuit) ContactSim=MakeShared<FTourContactSim>(*this);
     bLapTest=FParse::Param(FCommandLine::Get(),TEXT("TourLapTest"));
     bProbe=FParse::Param(FCommandLine::Get(),TEXT("TourProbe"));
@@ -576,7 +609,8 @@ void ATourDriver::InitDrive()
                 else if (bUltra) Car.UseUltra(GripScale,bPhysicsCompat,*Settings.BrakeMode);
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
-                Racer.Emplace().Plan(Route,Car,SpeedCap);
+                const TourDrive::EAIDifficulty Diff=ToDriverDifficulty(Settings.AiDifficulty);
+                Racer.Emplace().Plan(Route,Car,SpeedCap,Diff);
             }
             else
             {
@@ -584,8 +618,9 @@ void ATourDriver::InitDrive()
                 SpeedCap=FMath::Clamp(SpeedCap,100,173);
             }
             if (AutoLapGoal>0) StartRecording();
-            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d (0 = uncapped), driver=%s"),
-                AutoLapGoal,SpeedCap,Racer ? TEXT("racing") : TEXT("benchmark"));
+            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d (0 = uncapped), driver=%s, difficulty=%s"),
+                AutoLapGoal,SpeedCap,Racer ? TEXT("racing") : TEXT("benchmark"),
+                TourDrive::DifficultyName(ToDriverDifficulty(Settings.AiDifficulty)));
         }
     }
     if ((bStraightTest && (!bStraight || !bUltra)) || (bStraight && (bTest || bProbe || bPhoto || bLapTest || bAutoDrive)))
@@ -1746,13 +1781,14 @@ void ATourDriver::Tick(float Dt)
             CueEnv.LoadRefN=TireState.Compound.LoadRefN;
             CueEnv.LoadSlope=TireState.Compound.LoadSlope;
             CueEnv.BaseClA=bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
-            CueEnv.BrakeDeltaClA=TireState.AeroBrakeSpec.BrakeDeltaClA;
+            CueEnv.BrakeDeltaClA=bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA;
             CueEnv.BaseCdA=bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
-            CueEnv.BrakeDeltaCdA=TireState.AeroBrakeSpec.BrakeDeltaCdA;
+            CueEnv.BrakeDeltaCdA=bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaCdA;
             const double WetFactor=TireState.BrakeControllerConfig.bWetMode ? .78 : 1.;
             const double Grip=FMath::Min(Capacity/BodyKg,TireState.Compound.DryMu*9.81*GripScale*WetFactor);
             Cue.Update(Road.Along,Route.Length,FVector2D::CrossProduct(Road.Tangent,FVector2D(Position)-Road.Point)*.01,
-                Velocity.Size2D(),Grip,Powertrain.DriveN/BodyKg,&CueEnv);
+                Velocity.Size2D(),Grip,Powertrain.DriveN/BodyKg,&CueEnv,TourDrive::FBrakeCueConfig{},
+                SharedHighBrakePlan.IsValid() ? &SharedHighBrakePlan : nullptr);
         }
         // Sample commands and location before physics. For a solver-owned
         // step wait for its actual tire forces before writing this same row.

@@ -84,6 +84,9 @@ namespace
         static const FChoiceSet Quality = MakeChoices(
             {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
             {TEXT("Engine Default"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic")});
+        static const FChoiceSet AiDifficulty = MakeChoices(
+            {TEXT("low"), TEXT("medium"), TEXT("high")},
+            {TEXT("Low"), TEXT("Medium (Default)"), TEXT("High")});
         static const FChoiceSet AiCap = MakeChoices(
             {TEXT("0"), TEXT("100"), TEXT("110"), TEXT("120"), TEXT("130"), TEXT("140"), TEXT("150"), TEXT("160"),
              TEXT("170"), TEXT("173")},
@@ -96,6 +99,7 @@ namespace
         case ESettingId::Resolution: return Resolution;
         case ESettingId::FpsCap: return Fps;
         case ESettingId::Quality: return Quality;
+        case ESettingId::AiDifficulty: return AiDifficulty;
         case ESettingId::AiSpeedCap: return AiCap;
         default: break;
         }
@@ -117,6 +121,11 @@ namespace
     }
 
     const TCHAR* PhysicsKey(EPhysicsMode Mode) { return Mode == EPhysicsMode::Compat ? TEXT("compat") : TEXT("overhaul"); }
+    const TCHAR* AiDifficultyKey(EAIDifficulty Difficulty)
+    {
+        return Difficulty == EAIDifficulty::Low ? TEXT("low")
+            : Difficulty == EAIDifficulty::High ? TEXT("high") : TEXT("medium");
+    }
     const TCHAR* CameraKey(ECameraView View)
     {
         return View == ECameraView::Far ? TEXT("far") : View == ECameraView::Hood ? TEXT("hood") : TEXT("close");
@@ -222,6 +231,7 @@ namespace
         if (GetDoubleField(S, Id, Value)) return FString::Printf(TEXT("%.4f"), Value);
         switch (Id)
         {
+        case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
         case ESettingId::WindowMode: return WindowKey(S.WindowMode);
@@ -251,6 +261,11 @@ namespace
         const FString Lower = LowerTrim(Raw);
         switch (Id)
         {
+        case ESettingId::AiDifficulty:
+            if (Lower == TEXT("low") || Lower == TEXT("easy") || Lower == TEXT("0")) { S.AiDifficulty = EAIDifficulty::Low; return true; }
+            if (Lower == TEXT("medium") || Lower == TEXT("med") || Lower == TEXT("normal") || Lower == TEXT("1")) { S.AiDifficulty = EAIDifficulty::Medium; return true; }
+            if (Lower == TEXT("high") || Lower == TEXT("hard") || Lower == TEXT("pro") || Lower == TEXT("2")) { S.AiDifficulty = EAIDifficulty::High; return true; }
+            return false;
         case ESettingId::AiSpeedCap:
         {
             if (!IsNumericText(Raw)) return false;
@@ -351,6 +366,8 @@ const TArray<FOptionDef>& Options()
             TEXT("Standstill full-throttle launch ramp and traction limiting (on by default).")},
         {ESettingId::CornerAdvice, ECategory::Driving, EOptionKind::Toggle, TEXT("Corner Advice"), TEXT("Driving"), TEXT("CornerAdvice"),
             TEXT("Show the manual corner/brake guidance panel (B toggles for the current drive).")},
+        {ESettingId::AiDifficulty, ECategory::Driving, EOptionKind::Choice, TEXT("AI Driver Difficulty"), TEXT("AI"), TEXT("Difficulty"),
+            TEXT("Racing AI skill tier: Low (conservative), Medium (clean out-in-out), High (full trail-braking & apex kerb). -TourAIDifficulty overrides.")},
         {ESettingId::AiSpeedCap, ECategory::Driving, EOptionKind::Choice, TEXT("AI Speed Cap"), TEXT("AI"), TEXT("SpeedCapKph"),
             TEXT("Speed cap for interactive -TourAI runs; Script Default is uncapped (benchmark 173). -TourCap overrides.")},
         {ESettingId::CameraView, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Camera View"), TEXT("Camera"), TEXT("View"),
@@ -494,6 +511,12 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const int32 Index = ChoiceIndex(Id, QualityKey(Settings.Quality));
         return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Engine Default");
     }
+    case ESettingId::AiDifficulty:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, AiDifficultyKey(Settings.AiDifficulty));
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Medium (Default)");
+    }
     case ESettingId::AiSpeedCap:
         return Settings.AiSpeedCapKph <= 0 ? FString(TEXT("Script Default"))
             : FString::Printf(TEXT("%d km/h"), Settings.AiSpeedCapKph);
@@ -579,6 +602,7 @@ FString NormalizeBrakeMode(const FString& Mode, bool /*bFromCommandLine*/)
 void Validate(FTourSettings& S)
 {
     if (static_cast<uint8>(S.PhysicsMode) > static_cast<uint8>(EPhysicsMode::Compat)) S.PhysicsMode = EPhysicsMode::Overhaul;
+    if (static_cast<uint8>(S.AiDifficulty) > static_cast<uint8>(EAIDifficulty::High)) S.AiDifficulty = EAIDifficulty::Medium;
     S.BrakeMode = NormalizeBrakeMode(S.BrakeMode, false);
     if (static_cast<uint8>(S.CameraView) > static_cast<uint8>(ECameraView::Hood)) S.CameraView = ECameraView::Close;
     if (static_cast<uint8>(S.WindowMode) > static_cast<uint8>(ETourWindowMode::Windowed)) S.WindowMode = ETourWindowMode::Default;
@@ -608,7 +632,8 @@ bool FTourSettings::Equals(const FTourSettings& O) const
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && bEbd == O.bEbd &&
         Nearly(TcLevel, O.TcLevel) && Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
-        bLaunchControl == O.bLaunchControl && bCornerAdvice == O.bCornerAdvice && AiSpeedCapKph == O.AiSpeedCapKph &&
+        bLaunchControl == O.bLaunchControl && bCornerAdvice == O.bCornerAdvice &&
+        AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
         bHud == O.bHud && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
@@ -903,6 +928,27 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(FString::Printf(TEXT("TourWheelSensor=%d"), bToggle ? 1 : 0));
     }
 
+    FString AiDiffText;
+    if (FParse::Value(Stream, TEXT("TourAIDifficulty="), AiDiffText))
+    {
+        const FString Lower = LowerTrim(AiDiffText);
+        if (Lower == TEXT("low") || Lower == TEXT("easy") || Lower == TEXT("0"))
+        {
+            Cli.AiDifficulty = EAIDifficulty::Low;
+            Add(TEXT("TourAIDifficulty=low"));
+        }
+        else if (Lower == TEXT("medium") || Lower == TEXT("med") || Lower == TEXT("normal") || Lower == TEXT("1"))
+        {
+            Cli.AiDifficulty = EAIDifficulty::Medium;
+            Add(TEXT("TourAIDifficulty=medium"));
+        }
+        else if (Lower == TEXT("high") || Lower == TEXT("hard") || Lower == TEXT("pro") || Lower == TEXT("2"))
+        {
+            Cli.AiDifficulty = EAIDifficulty::High;
+            Add(TEXT("TourAIDifficulty=high"));
+        }
+    }
+
     int32 CapValue = 0;
     if (FParse::Value(Stream, TEXT("TourCap="), CapValue))
     {
@@ -1032,6 +1078,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
         if (Cli.VectorLevel.IsSet()) Out.VectorLevel = Cli.VectorLevel.GetValue();
         if (Cli.LaunchControl.IsSet()) Out.bLaunchControl = Cli.LaunchControl.GetValue();
     }
+    if (Cli.AiDifficulty.IsSet()) Out.AiDifficulty = Cli.AiDifficulty.GetValue();
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
     if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
     Validate(Out);
@@ -1168,10 +1215,10 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
-        S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, S.AiSpeedCapKph, CameraKey(S.CameraView),
+        S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
         S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         S.MasterVolume, S.EngineVolume, S.TireVolume, S.WindVolume,

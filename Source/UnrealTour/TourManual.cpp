@@ -14,12 +14,43 @@ static const TArray<TourCircuit::FBend>& Turns()
     return Track.Bends;
 }
 
+static const TArray<TourBrakePlanner::FBendWindow>& BendWindowsM()
+{
+    static const TArray<TourBrakePlanner::FBendWindow> Windows = []()
+    {
+        TArray<TourBrakePlanner::FBendWindow> Out;
+        for (const auto& Bend : Turns())
+            Out.Add({Bend.Entry * .01, Bend.Exit * .01, Bend.SignedAngle});
+        return Out;
+    }();
+    return Windows;
+}
+
 void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,double Grip,double Accel,
-    const TourBrakePlanner::FBrakeEnvelope* VehicleEnv,const FBrakeCueConfig& Config)
+    const TourBrakePlanner::FBrakeEnvelope* VehicleEnv,const FBrakeCueConfig& Config,
+    const TourBrakePlanner::FRouteBrakePlan* SharedPlan)
 {
     const int32 Previous=bBrake ? Turn : 0;
     *this={};
     if (V<3. || Grip<1.) return;
+    if (SharedPlan && SharedPlan->IsValid() && Config.RacingLineHalfWidthM > 0.)
+    {
+        const double PlanMu = FMath::Max(.1, SharedPlan->Envelope.Mu);
+        const double LiveMu = FMath::Clamp(Grip / 9.81, .35, 1.85);
+        const double LiveGripScale = FMath::Clamp(LiveMu / PlanMu, .35, 1.25);
+        const TourBrakePlanner::FBrakeCueQuery Q = TourBrakePlanner::EvaluateRouteBrakeCue(
+            *SharedPlan, Station * .01, OffsetM, V, Accel, Config.ReactionTimeS,
+            LiveGripScale, Config.LateralUse, Config.BrakeUse, BendWindowsM(), Previous);
+        Turn = Q.Turn;
+        bRight = Q.bRight;
+        bBrake = Q.bBrake;
+        TargetKph = Q.TargetKph;
+        MarginM = Q.MarginM;
+        BrakePointStationM = Q.BrakePointStationM;
+        ApexStationM = Q.ApexStationM;
+        bSharedPlanActive = true;
+        return;
+    }
     const double ReactionS=VehicleEnv ? Config.ReactionTimeS : Config.LegacyReactionTimeS;
     const double Approach=V+ReactionS*FMath::Max(0.,Accel);
     TourBrakePlanner::FBrakeEnvelope Env=VehicleEnv ? *VehicleEnv : TourBrakePlanner::FBrakeEnvelope::GT3Race();

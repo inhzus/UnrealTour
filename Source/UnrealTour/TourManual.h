@@ -3,7 +3,7 @@
 #include "Vehicle/Physics/TourSteering.h"
 
 class ATourDriver;
-namespace TourBrakePlanner { struct FBrakeEnvelope; }
+namespace TourBrakePlanner { struct FBrakeEnvelope; struct FRouteBrakePlan; }
 namespace TourDrive
 {
 struct FManualInput
@@ -74,9 +74,12 @@ struct FBrakeCue
     int32 Turn=0;
     bool bRight=false, bBrake=false;
     double TargetKph=0., MarginM=0.;
+    double BrakePointStationM=0., ApexStationM=0.;
+    bool bSharedPlanActive=false;
     void Update(double Station,double Length,double OffsetM,double SpeedMps,double Grip,double Accel,
         const TourBrakePlanner::FBrakeEnvelope* VehicleEnv=nullptr,
-        const FBrakeCueConfig& Config=FBrakeCueConfig{});
+        const FBrakeCueConfig& Config=FBrakeCueConfig{},
+        const TourBrakePlanner::FRouteBrakePlan* SharedPlan=nullptr);
 };
 
 struct FManualLog

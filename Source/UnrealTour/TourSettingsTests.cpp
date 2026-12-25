@@ -26,7 +26,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Default assist levels match ProductionGT"),
         FMath::IsNearlyEqual(D.TcLevel,.25)&&FMath::IsNearlyEqual(D.EscLevel,.35)&&
         FMath::IsNearlyEqual(D.VectorLevel,.30)&&D.bLaunchControl);
-    TestTrue(TEXT("Default corner advice and AI cap"),D.bCornerAdvice&&D.AiSpeedCapKph==0);
+    TestTrue(TEXT("Default corner advice and AI difficulty/cap"),
+        D.bCornerAdvice&&D.AiDifficulty==EAIDifficulty::Medium&&D.AiSpeedCapKph==0);
     TestTrue(TEXT("Default camera/display"),
         D.CameraView==ECameraView::Close&&FMath::IsNearlyZero(D.FovOffsetDeg)&&
         FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.WindowMode==ETourWindowMode::Default&&
@@ -66,9 +67,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     }
 
     // Descriptor schema and category counts (GT3-only setup: PhysicsMode/BrakeMode retired from Settings UI).
-    TestEqual(TEXT("Option count"),Options().Num(),31);
+    TestEqual(TEXT("Option count"),Options().Num(),32);
     TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
-    TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),2);
+    TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),3);
     TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),11);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),3);
@@ -97,6 +98,10 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Edit.CameraView==ECameraView::Far);
     TestTrue(TEXT("Resolution cycles"),AdjustValue(Edit,ESettingId::Resolution,1)&&
         Edit.Resolution==TEXT("1280x720"));
+    TestTrue(TEXT("AI difficulty cycles Medium -> High -> Low -> Medium"),
+        AdjustValue(Edit,ESettingId::AiDifficulty,1)&&Edit.AiDifficulty==EAIDifficulty::High&&
+        AdjustValue(Edit,ESettingId::AiDifficulty,1)&&Edit.AiDifficulty==EAIDifficulty::Low&&
+        AdjustValue(Edit,ESettingId::AiDifficulty,1)&&Edit.AiDifficulty==EAIDifficulty::Medium);
     TestTrue(TEXT("AI cap cycles from script default"),AdjustValue(Edit,ESettingId::AiSpeedCap,1)&&
         Edit.AiSpeedCapKph==100);
     Edit.AiSpeedCapKph=0;
@@ -145,7 +150,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bAbs=false;
     Custom.bEbd=false;
     Custom.TcLevel=.10; Custom.EscLevel=.60; Custom.VectorLevel=.50; Custom.bLaunchControl=false;
-    Custom.bCornerAdvice=false; Custom.AiSpeedCapKph=130;
+    Custom.bCornerAdvice=false; Custom.AiDifficulty=EAIDifficulty::High; Custom.AiSpeedCapKph=130;
     Custom.CameraView=ECameraView::Hood; Custom.FovOffsetDeg=6.; Custom.HeightOffsetCm=-15.;
     Custom.bHud=false; Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
     Custom.bVSync=true; Custom.FpsCap=60; Custom.Quality=EQualityPreset::High;
@@ -209,6 +214,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.MasterVolume=2.; Bad2.EngineVolume=-1.; Bad2.TireVolume=3.; Bad2.WindVolume=-2.;
     Bad2.SteeringSensitivity=9.; Bad2.SteeringCurve=.1; Bad2.SteeringDeadzone=.9;
     Bad2.Resolution=TEXT("Bogus"); Bad2.FpsCap=17; Bad2.AiSpeedCapKph=20;
+    Bad2.AiDifficulty=static_cast<EAIDifficulty>(99);
     Bad2.PhysicsMode=static_cast<EPhysicsMode>(99);
     Bad2.CameraView=static_cast<ECameraView>(99);
     Bad2.WindowMode=static_cast<ETourWindowMode>(99);
@@ -223,6 +229,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         FMath::IsNearlyEqual(Bad2.WindVolume,0.)&&FMath::IsNearlyEqual(Bad2.SteeringSensitivity,1.5)&&
         FMath::IsNearlyEqual(Bad2.SteeringCurve,.6)&&FMath::IsNearlyEqual(Bad2.SteeringDeadzone,.3)&&
         Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
+        Bad2.AiDifficulty==EAIDifficulty::Medium&&
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
         Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault);
     TestTrue(TEXT("Retired/unknown brake mode normalizes to race"),NormalizeBrakeMode(TEXT("road"),true)==TEXT("race")&&
@@ -244,12 +251,13 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     const FCliOverrides Cli=ParseCommandLine(TEXT(
         "-TourPhysicsCompat -TourBrakeMode=road -TourBrakeAssist -TourGripScale=0.75 "
-        "-TourCap=130 -TourNoCue -windowed -ResX=1600 -ResY=900"));
+        "-TourAIDifficulty=High -TourCap=130 -TourNoCue -windowed -ResX=1600 -ResY=900"));
     TestTrue(TEXT("CLI flags parsed"),
         Cli.PhysicsMode.IsSet()&&Cli.PhysicsMode.GetValue()==EPhysicsMode::Compat&&
         Cli.BrakeMode.IsSet()&&Cli.BrakeMode.GetValue()==TEXT("race")&&
         Cli.BrakeAssist.IsSet()&&Cli.BrakeAssist.GetValue()&&
         Cli.GripScale.IsSet()&&FMath::IsNearlyEqual(Cli.GripScale.GetValue(),.75)&&
+        Cli.AiDifficulty.IsSet()&&Cli.AiDifficulty.GetValue()==EAIDifficulty::High&&
         Cli.AiSpeedCap.IsSet()&&Cli.AiSpeedCap.GetValue()==130&&
         Cli.CornerAdvice.IsSet()&&!Cli.CornerAdvice.GetValue()&&
         Cli.bDisplayCliOverride&&!Cli.bIgnoreUserSettings);
@@ -259,7 +267,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("CLI overrides physics/brake/assist/grip/AI/cue"),
         Resolved.PhysicsMode==EPhysicsMode::Compat&&Resolved.BrakeMode==TEXT("race")&&
         Resolved.bBrakeAssist&&FMath::IsNearlyEqual(Resolved.GripScale,.75)&&
-        Resolved.AiSpeedCapKph==130&&!Resolved.bCornerAdvice);
+        Resolved.AiDifficulty==EAIDifficulty::High&&Resolved.AiSpeedCapKph==130&&!Resolved.bCornerAdvice);
     TestTrue(TEXT("Display CLI override resets saved window/resolution"),
         Resolved.WindowMode==ETourWindowMode::Default&&Resolved.Resolution==TEXT("default"));
     TestTrue(TEXT("Unrelated saved settings survive CLI"),

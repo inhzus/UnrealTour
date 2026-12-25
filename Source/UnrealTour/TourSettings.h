@@ -9,6 +9,7 @@ namespace TourUltra { struct FVehicleState; }
 namespace TourSettings
 {
     enum class EPhysicsMode : uint8 { Overhaul = 0, Compat = 1 };
+    enum class EAIDifficulty : uint8 { Low = 0, Medium = 1, High = 2 };
     enum class ECameraView : uint8 { Close = 0, Far = 1, Hood = 2 };
     enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
     enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
@@ -36,6 +37,7 @@ namespace TourSettings
         VectorLevel,
         LaunchControl,
         CornerAdvice,
+        AiDifficulty,
         AiSpeedCap,
         CameraView,
         FovOffset,
@@ -80,6 +82,7 @@ namespace TourSettings
         bool bLaunchControl = true;
         // Driving / AI
         bool bCornerAdvice = true;
+        EAIDifficulty AiDifficulty = EAIDifficulty::Medium;
         int32 AiSpeedCapKph = 0; // 0 = script default (uncapped interactive AI, 173 benchmark)
         // Camera & display
         ECameraView CameraView = ECameraView::Close;
@@ -167,6 +170,7 @@ namespace TourSettings
         TOptional<double> Wetness;
         TOptional<bool> WheelDynamics;
         TOptional<bool> WheelSensor;
+        TOptional<EAIDifficulty> AiDifficulty;
         TOptional<int32> AiSpeedCap;
         TOptional<bool> CornerAdvice;
         bool bDisplayCliOverride = false;

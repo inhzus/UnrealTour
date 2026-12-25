@@ -26,7 +26,11 @@ namespace TourBrakePlanner
         double Crr = .013;
         double CgHeightM = .45;
         double WheelbaseM = 3.0;
+        double WheelRadiusM = .35;
         double StaticFrontShare = .40;
+        double FrontAeroBalance = .44;
+        double DrivenGripFraction = 1.;
+        double DriveMu = 0.; // Optional forward-drive mu override (0 = use Mu)
         double BrakeTorqueFrontNm = 7300.;
         double BrakeTorqueRearNm = 3660.;
         double BrakeUse = .92;
@@ -36,6 +40,99 @@ namespace TourBrakePlanner
 
         static FBrakeEnvelope GT3Race();
         static FBrakeEnvelope RoadLegacy();
+    };
+
+    // Corner window along centerline stations (metres) for brake-cue queries.
+    struct FBendWindow
+    {
+        double EntryM = 0.;
+        double ExitM = 0.;
+        double SignedAngleRad = 0.;
+    };
+
+    // Named parameters for the shared out-in-out minimum-curvature racing-line solver.
+    struct FRacingLineConfig
+    {
+        // [Physical] Half of the vehicle chassis width (m).
+        double VehicleHalfWidthM = 1.0;
+        // [Rationale] Lateral clearance reserved between chassis edge and asphalt edge (m).
+        double EdgeMarginM = 1.80;
+        // [Rationale] Hard ceiling on lateral centerline excursion (m); keeps chassis well inside track limits.
+        double MaxOffsetM = 4.75;
+        // [Rationale] Additional inward clearance permitted only where inside apex kerbs exist (m).
+        double ApexKerbAllowanceM = 0.0;
+        // [Rationale] Asymmetric exit-curvature penalty so corners bias toward late-apex / early-straightening.
+        double ExitCurvatureWeight = 0.65;
+        // [Rationale] Fraction of computed lateral corridor used (0..1; <1 pulls novice lines closer to center).
+        double CorridorBlend = 1.0;
+        // [Numerical] Step-size coefficient for Nesterov-accelerated projected gradient on integral(w * k^2 ds).
+        double GradientStepScale = 0.006;
+        // [Numerical] Projected-gradient iterations per coarse-to-fine multigrid stride {8, 4, 2, 1}.
+        int32 IterationsPerLevel = 250;
+    };
+
+    // Named parameters for the shared forward-backward speed & braking profile solver.
+    struct FSpeedProfileConfig
+    {
+        // [Rationale] Fraction of physical peak lateral tire+aero grip budgeted for steady cornering (0..1).
+        double LateralUse = 0.88;
+        // [Rationale] Fraction of physical peak braking tire+aero capacity budgeted for straight braking (0..1).
+        double BrakeUse = 0.92;
+        // [Rationale] Fraction of aero downforce trusted by the speed planner (0..1).
+        double DownforceUse = 0.85;
+        // [Rationale] Fraction of driven-axle traction budgeted for corner-exit acceleration (0..1).
+        double ThrottleGripUse = 0.90;
+        // [Physical] Friction-ellipse combined-slip exponent p in (1 - r_lat^2)^p:
+        // p = 0.50 is the exact circular/elliptical friction limit (full trail-braking);
+        // larger p reduces simultaneous braking + cornering overlap.
+        double TrailBrakeExponent = 0.70;
+        // [Physical] Active aero braking deployment fraction (0..1; ignored when BrakeDeltaClA == 0).
+        double BrakeDeploy = 1.0;
+        // [Rationale] Deceleration threshold (m/s^2) marking a planned braking zone for telemetry and cue alignment.
+        double BrakingAccelThresholdMps2 = -1.2;
+        // [Rationale] Optional explicit speed ceiling (m/s, 0 = uncapped).
+        double MaxSpeedCapMps = 0.0;
+    };
+
+    struct FRouteSample
+    {
+        FVector2D PointM = FVector2D::ZeroVector;
+        double LineStationM = 0.;
+        double CenterStationM = 0.;
+        double LateralOffsetM = 0.;
+        double SignedCurvatureInvM = 0.;
+        double CurvatureInvM = 0.;
+        double TargetSpeedMps = 0.;
+        double PlannedAccelMps2 = 0.;
+        bool bBrakingZone = false;
+    };
+
+    // Solved physics-coupled out-in-out racing line and forward-backward speed/braking plan.
+    // Shared between High-tier racing AI and the player's HUD brake cue / brake assist.
+    struct FRouteBrakePlan
+    {
+        TArray<FRouteSample> Samples;
+        double TotalLineLengthM = 0.;
+        double CenterlineLengthM = 0.;
+        FBrakeEnvelope Envelope;
+        FSpeedProfileConfig SpeedConfig;
+
+        bool IsValid() const { return Samples.Num() >= 3 && TotalLineLengthM > 1. && CenterlineLengthM > 1.; }
+        double SpeedAtCenterStationM(double CenterStationM) const;
+        double CurvatureAtCenterStationM(double CenterStationM) const;
+        double OffsetAtCenterStationM(double CenterStationM) const;
+        double AccelAtCenterStationM(double CenterStationM) const;
+    };
+
+    struct FBrakeCueQuery
+    {
+        int32 Turn = 0;
+        bool bRight = false;
+        bool bBrake = false;
+        double TargetKph = 0.;
+        double MarginM = 0.;
+        double BrakePointStationM = 0.;
+        double ApexStationM = 0.;
     };
 
     struct FDecelBreakdown
@@ -67,4 +164,30 @@ namespace TourBrakePlanner
         double VCornerMps, double SurfaceMuScale = 1., double ReactionTimeS = -1.);
     double EstimateLapTimeDeltaS(const FBrakeEnvelope& OldEnv, const FBrakeEnvelope& NewEnv,
         double StraightLengthM, int32 CornerCount = 10);
+
+    // Solve a smooth, exit-prioritized out-in-out racing line within track & apex-kerb bounds.
+    void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<double>& HalfWidthsM,
+        const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
+        const FRacingLineConfig& Config, TArray<FVector2D>& OutLinePointsM,
+        TArray<double>& OutOffsetsM, TArray<double>& OutSignedCurvatureInvM);
+
+    // Solve a physics-coupled forward-backward speed and braking profile along a closed loop.
+    void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double>& AbsCurvatureInvM,
+        const FBrakeEnvelope& Env, const FSpeedProfileConfig& Config,
+        TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
+        double MaxSpeedMps, TArray<double>& OutSpeedMps, TArray<double>& OutAccelMps2);
+
+    // Build a complete shared out-in-out racing line & braking plan for a circuit + vehicle.
+    FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
+        const TArray<double>& CenterStationsM, const TArray<double>& HalfWidthsM,
+        const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
+        const FBrakeEnvelope& Env, const FRacingLineConfig& LineCfg, const FSpeedProfileConfig& SpeedCfg,
+        TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
+        double MaxSpeedMps);
+
+    // Query the player brake cue directly against a shared High-tier FRouteBrakePlan.
+    FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterStationM,
+        double OffsetM, double SpeedMps, double CurrentAccelMps2, double ReactionTimeS,
+        double LiveGripScale, double CueLateralUse, double CueBrakeUse,
+        const TArray<FBendWindow>& Bends, int32 PreviousTurn = 0);
 }

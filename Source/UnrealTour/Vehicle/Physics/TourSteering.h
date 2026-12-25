@@ -122,10 +122,15 @@ namespace TourSteering
     // full PhysicalSteerLimitDeg lock for low-speed corners and high-speed countersteer.
     double SpeedScaledDemand(double Demand,double SpeedMps,double YawRateRadS,double SideslipRad,
         const FHighSpeedSteerParams& Params=FHighSpeedSteerParams{});
+    // [Source/Rationale] GT3 & performance road-car steering-wheel peak torque
+    // (18.0 N*m) matching TourMode.cpp FFB normalization range so mid-corner
+    // front rack loads map linearly into (-1, 1) without 514x saturation clipping.
+    inline constexpr double DefaultFfbPeakTorqueNm=18.0; // N*m, full-scale FFB normalization torque
+
     double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G);
     double SteeringWheelFromCenterAngle(double CenterAngleRad,const FSteerGeometry& G);
     FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,double SlipAngleRad,
-        const FSteerGeometry& G,double FfbPeakTorqueNm=.035,double ServoTorqueLimitNm=35.);
+        const FSteerGeometry& G,double FfbPeakTorqueNm=DefaultFfbPeakTorqueNm,double ServoTorqueLimitNm=35.);
     double ApplyCurve(double Raw,const FInputFilter& F);
     double ApplyPedalCurve(double Raw,double Exponent,double Deadzone=0.);
     // Integrates the steering filter toward Target (radians). Digital keys use

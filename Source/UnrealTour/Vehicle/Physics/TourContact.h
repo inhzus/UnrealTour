@@ -22,6 +22,16 @@ constexpr int32 MaxSubsteps=32;
 // and preserves accurate low-speed turn-in, whereas legacy 30 Hz compat keeps
 // TourVehicle::SlipRegularisation (9.0 m/s).
 constexpr double ActiveSlipFloorMps=2.0;
+// [Source/Rationale] Minimum footprint vertical height range (m) indicating
+// physical 3D corrugated FIA kerb geometry (efedcb7 6.5 mm sawtooth ribs yield
+// ~3.87 mm filtered footprint range); suppresses redundant synthetic kerb buzz.
+inline constexpr double KerbPhysicalReliefThresholdM=0.003; // m (3.0 mm)
+// [Source/Rationale] Fallback vertical buzz scale (dimensionless) applied ONLY
+// on legacy flat kerbs (HeightRangeM < KerbPhysicalReliefThresholdM).
+inline constexpr double KerbLegacySyntheticScale=0.30;      // dimensionless
+// [Source/Rationale] Spatial wavenumber (rad/m) for legacy flat-kerb synthetic
+// phase (~35 cm rib spacing on legacy flat contact planes).
+inline constexpr double KerbRippleWaveNumberRadPerM=18.0;   // rad/m
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
@@ -940,16 +950,21 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Torque+=Arm[I]^(Fl+Flat+Fn);
             }
             (void)LatPlane;
-            // Kerb rumble coupling: subtle vertical buzz on kerb surfaces,
-            // including partial kerb contact from the footprint.
+            // P2-1 kerb rumble coupling: suppress redundant synthetic vertical buzz
+            // when the tire footprint already resolves physical 3D corrugated FIA kerb
+            // geometry (HeightRangeM >= KerbPhysicalReliefThresholdM); keep bounded
+            // heading-isotropic fallback only for legacy flat kerbs.
             const bool bKerbContact=Result.Tires[I].SurfaceKind==int32(TourTire::ESurface::Kerb)||
                 PatchInfo[I].KerbFraction>=.10;
-            if (Vehicle&&Vehicle->bSurfaceActive&&bKerbContact&&Samples[I].Supported)
+            const bool bHasPhysicalKerbRelief=PatchInfo[I].HeightRangeM>=KerbPhysicalReliefThresholdM;
+            if (Vehicle&&Vehicle->bSurfaceActive&&bKerbContact&&!bHasPhysicalKerbRelief&&Samples[I].Supported)
             {
                 const double U=State.V.Size2D();
+                const FVector Long2D=Long.GetSafeNormal2D();
+                const double TravelAlongM=Samples[I].Ground.X*Long2D.X+Samples[I].Ground.Y*Long2D.Y;
                 const auto Rumble=TourSurface::EvaluateKerb(TourSurface::ESurface::Kerb,U,
-                    Samples[I].Ground.X*18.,LoadAll[I],0.);
-                const FVector Fv=Up*(Rumble.VerticalForceN*.30);
+                    TravelAlongM*KerbRippleWaveNumberRadPerM,LoadAll[I],0.);
+                const FVector Fv=Up*(Rumble.VerticalForceN*KerbLegacySyntheticScale);
                 Step.Kerb+=Fv;
                 Step.TorqueKerb+=Arm[I]^Fv;
                 Force+=Fv;
@@ -967,7 +982,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const double FrontLatN=Power.Wheel[0].LateralN+Power.Wheel[1].LateralN;
             const double FrontAlignNm=Power.Wheel[0].AlignTorqueNm+Power.Wheel[1].AlignTorqueNm;
             const double MeanSlip=.5*(Result.Tires[0].SlipAngleRad+Result.Tires[1].SlipAngleRad);
-            const auto Ffb=TourSteering::FeedbackFromTire(FrontLatN,FrontAlignNm,MeanSlip,SteerGeo);
+            const auto Ffb=TourSteering::FeedbackFromTire(FrontLatN,FrontAlignNm,MeanSlip,SteerGeo,
+                TourSteering::DefaultFfbPeakTorqueNm);
             Power.SteeringWheelTorqueNm=Ffb.SteeringWheelTorqueNm;
             Power.FfbNormalized=Ffb.FfbNormalized;
             if (FMath::Abs(Vehicle->AssistSteerRateRadS)>1.e-4)

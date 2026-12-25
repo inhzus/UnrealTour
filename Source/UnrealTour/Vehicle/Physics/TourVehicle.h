@@ -51,7 +51,10 @@ namespace Gt3Susp
     inline constexpr double FrontHeavePackerRateNPerM2=2.4e7; // N/m^2, progressive heave packer stiffness (per front wheel)
     inline constexpr double BumpStopStartM=.042;           // m, per-corner race polyurethane packer onset (clear of 1.6g corner roll)
     inline constexpr double BumpStopRateNPerM2=8.0e6;      // N/m^2, progressive per-corner packer stiffness
-    inline constexpr double MaxLoadN=16000.;               // N, diagnostic safety ceiling (1300 kg + aero)
+    // [Source/Rationale] Diagnostic safety ceiling (20,000 N): provides unclipped
+    // headroom for 1.8 g outside exit strikes on 49.5 mm FIA kerbs at 220-250 km/h
+    // aero load without affecting normal driving or braking.
+    inline constexpr double MaxLoadN=20000.;               // N, diagnostic safety ceiling (1300 kg + aero + FIA kerb strike)
 }
 
 // Regularises the lateral slip denominator near rest. The explicit 30 Hz

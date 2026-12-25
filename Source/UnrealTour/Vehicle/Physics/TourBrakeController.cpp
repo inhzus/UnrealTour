@@ -550,10 +550,6 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             Abs.EstimatedSlip = Measured;
             Abs.bLocked = bLocked;
             Abs.bInitialized = true;
-            Abs.ValveState = 0;
-            Abs.ValveDwellS = 0.;
-            Abs.AccumulatorPressure = FMath::Clamp(
-                Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .25 * Dt, .65, 1.);
         }
         else
         {

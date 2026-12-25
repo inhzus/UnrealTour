@@ -269,6 +269,14 @@ namespace TourSettings
     FCliOverrides ParseCommandLine(const TCHAR* Args);
     FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved, const FCliOverrides& Cli);
 
+    // [Real/Estimated] Bosch M5 GT3 Motorsport ABS wet-track overlay parameters:
+    // preserves FIA GT3 cast-iron Brembo hardware, dual-master hydraulics, and
+    // disabled EV regen while adjusting wet ABS slip regulation for grooved wet tires.
+    inline constexpr double Gt3WetAbsTargetSlip = 0.095;    // dimensionless, GT3 wet ABS regulated slip target
+    inline constexpr double Gt3WetAbsLowSlip = 0.080;       // dimensionless, GT3 wet ABS release hysteresis floor
+    inline constexpr double Gt3WetAbsHighSlip = 0.135;      // dimensionless, GT3 wet ABS high-slip dump onset
+    inline constexpr double Gt3WetInitialBrakeTempC = 60.0; // C, wet formation-lap cast-iron rotor temperature
+
     // Apply physics/brake/assist settings to the persistent vehicle state.
     // Active defaults leave FVehicleState identical to FVehicleState::Reset().
     void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State);

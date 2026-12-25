@@ -106,7 +106,7 @@ FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,do
     Out.KingpinMomentNm=FiniteOr(LateralForceN,0.)*Trail+Out.TireAlignTorqueNm;
     Out.SteeringWheelTorqueNm=FMath::Clamp(Out.KingpinMomentNm/Ratio,
         -FMath::Abs(ServoTorqueLimitNm),FMath::Abs(ServoTorqueLimitNm));
-    const double Peak=FMath::Max(1.e-6,FiniteOr(FfbPeakTorqueNm,.035));
+    const double Peak=FMath::Max(1.e-6,FiniteOr(FfbPeakTorqueNm,DefaultFfbPeakTorqueNm));
     Out.FfbNormalized=FMath::Clamp(Out.SteeringWheelTorqueNm/Peak,-1.,1.);
     (void)SlipAngleRad;
     (void)Wb;

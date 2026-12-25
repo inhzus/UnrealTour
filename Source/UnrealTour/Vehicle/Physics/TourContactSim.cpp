@@ -8,6 +8,21 @@
 #include "Misc/CommandLine.h"
 #include "../../Camera/TourChaseCamera.h"
 
+namespace TourContactSim
+{
+int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
+{
+    if (BeyondCm <= 1.e-6) return 0;
+    if (BeyondCm < KerbPhysicalWidthCm)
+    {
+        const double MidProbe = (AcrossCm >= 0. ? 1. : -1.) * (HalfWidthCm + 0.5 * KerbPhysicalWidthCm);
+        if (FTourChaseCamera::KerbAt(AlongCm, MidProbe, HalfWidthCm) > KerbEnvelopeThreshold)
+            return 2;
+    }
+    return 3;
+}
+}
+
 // Immutable copy of driveable triangles. Build once on GT. No UObject calls,
 // allocators, guard rails or world locks in the physics callback.
 struct FTourTiles
@@ -44,7 +59,8 @@ struct FTourTiles
         return Field.SamplePointM(P*.01,bField ? TourCircuit::FieldHeight*.01 : -10000.,bHit);
     }
 
-    // Active-overhaul surface classification matching the game-thread path:
+    // Active-overhaul surface classification matching the physical 3D concrete
+    // kerb envelope (decoupled from camera sin(pi*Across/103) rumble weight):
     // 0 dry asphalt, 2 kerb, 3 grass (TourTire ESurface indices).
     int32 Classify(FVector Point,int32 Edge,double Beyond) const
     {
@@ -52,9 +68,8 @@ struct FTourTiles
         const FVector2D Cm(Point.X*100.,Point.Y*100.);
         const auto Patch=Route.Project(Cm,Edge);
         const double Across=FVector2D::CrossProduct(Patch.Tangent,Cm-Patch.Point);
-        const double Amount=FTourChaseCamera::KerbAt(Patch.Along,Across,
-            TourCircuit::FLayout::Width(Patch.Edge));
-        return Amount>.25 ? 2 : 3;
+        const double Width=TourCircuit::FLayout::Width(Patch.Edge);
+        return TourContactSim::ClassifyTrackSurface(Patch.Along,Across,Width,Beyond);
     }
 
     // Fast local classification using a cached route projection at the wheel
@@ -67,9 +82,7 @@ struct FTourTiles
         const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Dx,Dy));
         const double Width=TourCircuit::FLayout::Width(Patch.Edge);
         OutBeyond=FMath::Abs(Across)-Width;
-        if (OutBeyond<=1.e-6) return 0;
-        const double Amount=FTourChaseCamera::KerbAt(Along,Across,Width);
-        return Amount>.25 ? 2 : 3;
+        return TourContactSim::ClassifyTrackSurface(Along,Across,Width,OutBeyond);
     }
 
     void QueryFootprint(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,

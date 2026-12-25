@@ -2675,7 +2675,8 @@ void ATourDriver::Tick(float Dt)
         SG.TrackM=.02*Layout.HalfTrack;
         const double Fy=Powertrain.Wheel[0].LateralN+Powertrain.Wheel[1].LateralN;
         const double Mz=Powertrain.Wheel[0].AlignTorqueNm+Powertrain.Wheel[1].AlignTorqueNm;
-        const auto Fb=TourSteering::FeedbackFromTire(Fy,Mz,FMath::DegreesToRadians(double(Steer)),SG,18.,30.);
+        const auto Fb=TourSteering::FeedbackFromTire(Fy,Mz,FMath::DegreesToRadians(double(Steer)),SG,
+            TourSteering::DefaultFfbPeakTorqueNm,30.);
         // Step 3 feedback: ABS/TC pulse overlaid on the physical steering
         // torque (bounded, presentation only; physics unaffected).
         double AbsPulse=0.;

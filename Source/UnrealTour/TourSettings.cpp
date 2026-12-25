@@ -1427,22 +1427,46 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
     // wet-track weather conditions on the GT3 package.
     if (Settings.BrakeMode == TEXT("wet"))
     {
-        const TourBrakeModes::FSetupProfile Profile = TourBrakeModes::FSetupProfile::ForMode(
-            TourBrakeModes::EBrakeMode::Wet, Settings.GripScale);
-        State.Compound = Profile.Compound;
-        TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
-        State.Params.RelaxLatM = State.Compound.RelaxLatM;
-        State.Params.RelaxLongM = State.Compound.RelaxLongM;
-        State.BrakeControllerConfig = Profile.Controller;
-        State.BrakeControllerConfig.Hardware = Profile.Hardware;
-        State.BrakeControllerConfig.Thermal = Profile.Thermal;
-        TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
-            Profile.InitialTempC);
-        State.AeroBrakeSpec = Profile.Aero;
-        TourBrakeAero::ResetState(State.AeroBrakeState);
-        State.LaunchEnvelope = Profile.Launch;
-        State.RegenSpec = Profile.Regen;
-        TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
+        if (State.Profile.bGT3())
+        {
+            // BUG-4: preserve GT3 cast-iron Brembo hardware (380/355 mm), thermal,
+            // aero, disabled launch envelope, and disabled EV regen under wet mode;
+            // overlay only wet-weather grooved compound friction and Bosch M5 wet ABS targets.
+            TourBrakeGrip::FCompoundSpec Gt3WetCompound = TourBrakeGrip::FCompoundSpec::WetIntermediate();
+            Gt3WetCompound.LoadRefN = State.Compound.LoadRefN;
+            Gt3WetCompound.LoadSlope = State.Compound.LoadSlope;
+            Gt3WetCompound.LoadClampMin = State.Compound.LoadClampMin;
+            Gt3WetCompound.LoadClampMax = State.Compound.LoadClampMax;
+            State.Compound = Gt3WetCompound;
+            TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+            State.Params.RelaxLatM = State.Compound.RelaxLatM;
+            State.Params.RelaxLongM = State.Compound.RelaxLongM;
+            State.BrakeControllerConfig.bWetMode = true;
+            State.BrakeControllerConfig.Abs.TargetSlip = Gt3WetAbsTargetSlip;
+            State.BrakeControllerConfig.Abs.LowSlip = Gt3WetAbsLowSlip;
+            State.BrakeControllerConfig.Abs.HighSlip = Gt3WetAbsHighSlip;
+            TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
+                Gt3WetInitialBrakeTempC);
+        }
+        else
+        {
+            const TourBrakeModes::FSetupProfile Profile = TourBrakeModes::FSetupProfile::ForMode(
+                TourBrakeModes::EBrakeMode::Wet, Settings.GripScale);
+            State.Compound = Profile.Compound;
+            TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+            State.Params.RelaxLatM = State.Compound.RelaxLatM;
+            State.Params.RelaxLongM = State.Compound.RelaxLongM;
+            State.BrakeControllerConfig = Profile.Controller;
+            State.BrakeControllerConfig.Hardware = Profile.Hardware;
+            State.BrakeControllerConfig.Thermal = Profile.Thermal;
+            TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
+                Profile.InitialTempC);
+            State.AeroBrakeSpec = Profile.Aero;
+            TourBrakeAero::ResetState(State.AeroBrakeState);
+            State.LaunchEnvelope = Profile.Launch;
+            State.RegenSpec = Profile.Regen;
+            TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
+        }
     }
     State.BrakeControllerConfig.Abs.bEnabled = Settings.bAbs;
     if (!Settings.bAbs)

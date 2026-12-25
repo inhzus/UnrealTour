@@ -485,6 +485,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
     }
     double Capacity[4],Compliance[4],DriveGripN[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
+    double MF62SurfaceMuScale[4]={1.,1.,1.,1.};
+    double MF62LatUtil[4]={0.,0.,0.,0.};
+    double MF62GxAlpha[4]={1.,1.,1.,1.};
+    double MF62SlipPowerW[4]={0.,0.,0.,0.};
+    const bool bUseMF62=bGT3 && VS.bUseTireMF62 && !VS.bPhysicsCompat;
     TourTire::ESurface Surface[4];
     for (int32 I=0; I<4; ++I)
     {
@@ -494,6 +499,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             Sur=static_cast<TourTire::ESurface>(FMath::Clamp(C[I].SurfaceKind,0,TourTire::SurfaceCount-1));
         Surface[I]=Sur;
         TourTire::FTireState& TS=VS.Tire[I];
+        // Honor external test/grid overrides to Tire[I].TreadC (e.g. cold 45 C start).
+        if (bUseMF62 && VS.bThermal && FMath::Abs(TS.TreadC-VS.LastSyncedTreadC[I])>1.e-4)
+        {
+            VS.Thermal3Zone[I].Init(TS.TreadC,TS.TreadC,VS.Thermal3ZoneParams);
+            VS.LastSyncedTreadC[I]=VS.Thermal3Zone[I].MeanTreadC();
+        }
         // Explicit/classified non-dry surfaces compute load-sensitive grip
         // from the surface table; dry asphalt keeps the averaged MeanGripN
         // straight-line path so the calibrated envelope is bit-exact.
@@ -503,33 +514,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         if (bStaggeredRef) WheelTP.LoadRefN=(I<2) ? VS.FrontLoadRefN : VS.RearLoadRefN;
         const TourTire::FParams& GripTP=bStaggeredRef ? WheelTP : TP;
         const bool bSurfaceOverride=C[I].SurfaceKind>=0&&C[I].SurfaceKind!=int32(TourTire::ESurface::DryAsphalt);
-        const double BaseGrip=bUseBrakeSurface ?
-            TourTire::GripAtLoad(C[I].LoadN,TourTire::ESurface::DryAsphalt,0.,GripTP)*BrakeSurfMuScale[I] :
-            (bSurfaceOverride ?
-                TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,GripTP) :
-                (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,GripTP)));
         // Step 3 mixed-surface friction blend from Step 2 footprint fractions:
         // weighted μ relative to the dominant surface. Dry-only patches and
         // the straight/compat path (fractions 0) are exactly neutral.
         const double MixedMuFactor=MixedSurfaceMu(I);
-        const double TScale=VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP) : 1.;
+        const double TScale=VS.bThermal
+            ? (bUseMF62 ? VS.Thermal3Zone[I].EffectiveGripScale : TourTire::ThermalGripScale(TS.TreadC,TP))
+            : 1.;
         const double WScale=VS.bThermal ? TourTire::WearGripScale(TS,TP) : 1.;
-        const double PScale=VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.;
+        const double PScale=(VS.bThermal && !bUseMF62) ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.;
         ThermalScale[I]=TScale;
         WearScale[I]=WScale;
         const double SlideScale=VS.bWheelDynamics ? FMath::Clamp(VS.WheelSlideScale[I],.45,1.) : 1.;
-        W.GripN=BaseGrip*TScale*WScale*PScale*FMath::Clamp(C[I].GripScale,0.,1.)*
-            SlideScale*MixedMuFactor;
         W.SurfaceMuScale=(bUseBrakeSurface?BrakeSurfMuScale[I]:1.)*MixedMuFactor;
-        if (VS.bBrakePackage)
-        {
-            const double OldRaw=TourBrakeGrip::GripAtLoad(C[I].LoadN,VS.LaunchEnvelope.RoadMu,
-                VS.LaunchEnvelope.RoadLoadRefN,VS.LaunchEnvelope.RoadLoadSlope,.72,1.10);
-            const double NewRaw=TourBrakeGrip::GripAtLoad(C[I].LoadN,TP.SurfaceMu[0],TP.LoadRefN,
-                TP.LoadSlope,TP.LoadClampMin,TP.LoadClampMax);
-            DriveGripN[I]=NewRaw>1.e-6 ? W.GripN*(OldRaw/NewRaw) : W.GripN;
-        }
-        else DriveGripN[I]=W.GripN;
         const double RawAlpha=C[I].SlipAngleRad;
         const double Speed=FMath::Abs(C[I].SpeedMps);
         const int32 SurfIndex=FMath::Clamp(int32(Sur),0,TourTire::SurfaceCount-1);
@@ -550,12 +547,64 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             TS.RelaxAlpha=RawAlpha;
             AlphaEff[I]=RawAlpha;
         }
-        Qy[I]=-AlphaEff[I]/TP.PeakSlipAngle;
-        // Friction ellipse: lateral force follows the effective slip-shape
-        // curve and default ABS/TCS caps longitudinal force to preserve
-        // lateral grip in the calibrated compatibility mode.
-        Capacity[I]=W.GripN*TourTire::LongitudinalLimit(Qy[I],TP);
-        Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,DriveGripN[I]);
+        if (bUseMF62)
+        {
+            const double DryMuRef=FMath::Max(1.e-6,TP.SurfaceMu[0]);
+            const double SurfRatio=bUseBrakeSurface
+                ? BrakeSurfMuScale[I]
+                : (TourTire::SurfaceMu(Sur,C[I].Wetness,GripTP)/DryMuRef);
+            // Under MF6.2, combined-slip GyKappa + friction-ellipse guard already
+            // model RWD throttle wheelspin lateral loss; only apply SlideScale on
+            // wheel lockup to avoid double-counting wheelspin slide loss.
+            const double MfSlideScale=(VS.bWheelDynamics && VS.WheelLocked[I]) ? SlideScale : 1.;
+            MF62SurfaceMuScale[I]=SurfRatio*MixedMuFactor*TScale*WScale*
+                FMath::Clamp(C[I].GripScale,0.,1.)*MfSlideScale;
+            const TourTireMF62::FMF62Params& MFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
+            TourTireMF62::FMF62Input PureLatIn;
+            PureLatIn.LoadN=C[I].LoadN;
+            PureLatIn.SlipRatio=0.;
+            PureLatIn.SlipAngleRad=AlphaEff[I];
+            PureLatIn.CamberRad=C[I].CamberRad;
+            PureLatIn.ForwardSpeedMps=C[I].SpeedMps;
+            PureLatIn.PressureKPa=VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : MFP.NominalPressureKPa;
+            PureLatIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+            const TourTireMF62::FMF62Output PureLatOut=TourTireMF62::Evaluate(PureLatIn,MFP);
+            W.GripN=FMath::Max(PureLatOut.PeakForceXN,PureLatOut.PeakForceYN);
+            DriveGripN[I]=W.GripN;
+            const double AlphaPeak=FMath::Max(.02,PureLatOut.EffectiveAlphaPeakRad);
+            Qy[I]=-AlphaEff[I]/AlphaPeak;
+            MF62LatUtil[I]=PureLatOut.PeakForceYN>1.e-6
+                ? FMath::Clamp(FMath::Abs(PureLatOut.FyPureN)/PureLatOut.PeakForceYN,0.,1.)
+                : 0.;
+            MF62GxAlpha[I]=PureLatOut.GxAlpha;
+            Capacity[I]=PureLatOut.PeakForceXN*PureLatOut.GxAlpha;
+            Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,DriveGripN[I]);
+        }
+        else
+        {
+            const double BaseGrip=bUseBrakeSurface ?
+                TourTire::GripAtLoad(C[I].LoadN,TourTire::ESurface::DryAsphalt,0.,GripTP)*BrakeSurfMuScale[I] :
+                (bSurfaceOverride ?
+                    TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,GripTP) :
+                    (C[I].MeanGripN>=0. ? C[I].MeanGripN : TourTire::GripAtLoad(C[I].LoadN,Sur,C[I].Wetness,GripTP)));
+            W.GripN=BaseGrip*TScale*WScale*PScale*FMath::Clamp(C[I].GripScale,0.,1.)*
+                SlideScale*MixedMuFactor;
+            if (VS.bBrakePackage)
+            {
+                const double OldRaw=TourBrakeGrip::GripAtLoad(C[I].LoadN,VS.LaunchEnvelope.RoadMu,
+                    VS.LaunchEnvelope.RoadLoadRefN,VS.LaunchEnvelope.RoadLoadSlope,.72,1.10);
+                const double NewRaw=TourBrakeGrip::GripAtLoad(C[I].LoadN,TP.SurfaceMu[0],TP.LoadRefN,
+                    TP.LoadSlope,TP.LoadClampMin,TP.LoadClampMax);
+                DriveGripN[I]=NewRaw>1.e-6 ? W.GripN*(OldRaw/NewRaw) : W.GripN;
+            }
+            else DriveGripN[I]=W.GripN;
+            Qy[I]=-AlphaEff[I]/TP.PeakSlipAngle;
+            // Friction ellipse: lateral force follows the effective slip-shape
+            // curve and default ABS/TCS caps longitudinal force to preserve
+            // lateral grip in the calibrated compatibility mode.
+            Capacity[I]=W.GripN*TourTire::LongitudinalLimit(Qy[I],TP);
+            Compliance[I]=TP.PeakSlipRatio*Speed/FMath::Max(1.,DriveGripN[I]);
+        }
         CrrAll[I]=bUseBrakeSurface ? SurfOut.Rolling[I] :
             (VS.bSurfaceActive ? TourTire::SurfaceRollingResistance(Sur,C[I].Wetness,TP) : FSpec::Crr);
     }
@@ -577,7 +626,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 VS.WheelSlipMeasured[I] : VS.Tire[I].RelaxKappa;
             CB.TireCapacityN[I]=Capacity[I];
             CB.TireLoadN[I]=C[I].LoadN;
-            CB.LateralUtilization[I]=FMath::Clamp(TourTire::SlipShape(FMath::Abs(Qy[I]),TP),0.,1.);
+            CB.LateralUtilization[I]=bUseMF62 ? MF62LatUtil[I] :
+                FMath::Clamp(TourTire::SlipShape(FMath::Abs(Qy[I]),TP),0.,1.);
             CB.SurfaceMuScale[I]=(bUseBrakeSurface?BrakeSurfMuScale[I]:1.)*MixedSurfaceMu(I);
             CB.CoolingScale[I]=bUseBrakeSurface?SurfOut.DebrisCoolingScale:1.;
             CB.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
@@ -1248,9 +1298,31 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.TreadMps=C[I].SpeedMps+Compliance[I]*(Low[I]-W.BrakeN);
             const double Request=Low[I]-W.BrakeN-W.RollingN;
             const double Speed=FMath::Abs(C[I].SpeedMps);
-            const double Y=W.GripN>1.e-9 ? FMath::Clamp(Request/FMath::Max(1.e-9,W.GripN),-1.,1.) : 0.;
-            const double KappaTarget=W.GripN>1.e-9 ?
-                FMath::Sign(Y)*(FMath::Abs(Y)>=1. ? 1. : 1.-FMath::Pow(1.-FMath::Abs(Y),1./3.))*TP.PeakSlipRatio : 0.;
+            const TourTireMF62::FMF62Params& MFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
+            const double PressureKPa=VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : MFP.NominalPressureKPa;
+            double KappaTarget=0.;
+            if (bUseMF62)
+            {
+                // Invert combined longitudinal force Fx = GxAlpha(alpha, kappa) * Fx0(kappa) == Request
+                // with one fixed-point refinement for RBx2*kappa modulation so drive/brake requests within
+                // the friction ellipse are honored accurately without false wheelspin or trail-brake starvation.
+                const double Gx0=FMath::Max(TourTireMF62::Constants::MinCombinedWeight,MF62GxAlpha[I]);
+                const double KappaEst=TourTireMF62::SolveSlipRatioForForce(
+                    Request/Gx0,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP);
+                const double BxAlphaEst=MFP.RBx1*FMath::Cos(FMath::Atan(MFP.RBx2*KappaEst));
+                const double GxEst=FMath::Clamp(
+                    FMath::Cos(MFP.RCx1*FMath::Atan(BxAlphaEst*(-AlphaEff[I]))),
+                    TourTireMF62::Constants::MinCombinedWeight,
+                    1.);
+                KappaTarget=TourTireMF62::SolveSlipRatioForForce(
+                    Request/GxEst,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP);
+            }
+            else
+            {
+                const double Y=W.GripN>1.e-9 ? FMath::Clamp(Request/FMath::Max(1.e-9,W.GripN),-1.,1.) : 0.;
+                KappaTarget=W.GripN>1.e-9 ?
+                    FMath::Sign(Y)*(FMath::Abs(Y)>=1. ? 1. : 1.-FMath::Pow(1.-FMath::Abs(Y),1./3.))*TP.PeakSlipRatio : 0.;
+            }
             if (VS.bTransient)
             {
                 if (Gas<=1.e-9 && Stop<=1.e-9) TS.RelaxKappa=KappaTarget;
@@ -1266,8 +1338,41 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 else TS.RelaxKappa=KappaTarget;
             }
             else TS.RelaxKappa=KappaTarget;
-            double Fx,Fy,G;
-            if (VS.Combined==TourTire::ECombinedMode::FrictionEllipse)
+            double Fx=0.,Fy=0.,G=0.;
+            if (bUseMF62)
+            {
+                // Step 13: Full Pacejka MF6.2 combined-slip force, load-dependent
+                // alpha_peak(F_z), negative-camber grip gain, and true signed
+                // pneumatic trail (reverses negative past peak slip for steering lightening).
+                TourTireMF62::FMF62Input MFIn;
+                MFIn.LoadN=C[I].LoadN;
+                // Couple genuine off-TC measured wheelspin directly into MF6.2 combined-slip
+                // GyKappa (bounded smoothly to MaxWheelSpinEvalKappa) so unassisted RWD
+                // power-on wheelspin progressively breaks rear lateral traction and remains catchable.
+                double EvalKappa=TS.RelaxKappa;
+                if (VS.bWheelDynamics && VS.WheelSpinning[I] && VS.WheelSlipMeasured[I]>EvalKappa)
+                {
+                    EvalKappa=FMath::Min(VS.WheelSlipMeasured[I],TourTireMF62::Constants::MaxWheelSpinEvalKappa);
+                }
+                MFIn.SlipRatio=EvalKappa;
+                MFIn.SlipAngleRad=AlphaEff[I];
+                MFIn.CamberRad=C[I].CamberRad;
+                MFIn.ForwardSpeedMps=C[I].SpeedMps;
+                MFIn.PressureKPa=PressureKPa;
+                MFIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+                const TourTireMF62::FMF62Output MFO=TourTireMF62::Evaluate(MFIn,MFP);
+                Fx=MFO.FxN;
+                Fy=MFO.FyN;
+                W.GripN=FMath::Max(MFO.PeakForceXN,MFO.PeakForceYN);
+                W.AlignTorqueNm=MFO.AlignTorqueNm;
+                W.PneumaticTrailM=MFO.PneumaticTrailM;
+                W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(MFO.EffectiveAlphaPeakRad);
+                W.Qx=TS.RelaxKappa/FMath::Max(1.e-4,TP.PeakSlipRatio);
+                W.Qy=-AlphaEff[I]/FMath::Max(.02,MFO.EffectiveAlphaPeakRad);
+                G=W.GripN>1.e-9 ? FMath::Sqrt(Fx*Fx+Fy*Fy)/W.GripN : 0.;
+                MF62SlipPowerW[I]=MFO.SlipPowerW;
+            }
+            else if (VS.Combined==TourTire::ECombinedMode::FrictionEllipse)
             {
                 TourTire::FInputs In;
                 In.LoadN=C[I].LoadN;
@@ -1297,6 +1402,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                     Fy*=W.GripN/Mag;
                 }
                 W.AlignTorqueNm=TO.AlignTorqueNm*ScaleFactor;
+                W.PneumaticTrailM=TO.PneumaticTrailM;
+                W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(TP.PeakSlipAngle);
                 W.Qx=TO.NormalizedLongSlip;
                 W.Qy=TO.NormalizedLatSlip;
                 G=W.GripN>1.e-9 ? FMath::Sqrt(Fx*Fx+Fy*Fy)/W.GripN : 0.;
@@ -1307,15 +1414,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const double Rho=FMath::Sqrt(FMath::Square(W.SlipRatio/TP.PeakSlipRatio)+Qy[I]*Qy[I]);
                 const double Trail=TP.PneumaticTrailM/(1.+4.*Rho*Rho);
                 W.AlignTorqueNm=Trail*Fy;
+                W.PneumaticTrailM=Trail;
+                W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(TP.PeakSlipAngle);
             }
             W.Fx=Fx;
             W.LateralN=Fy;
-            W.Qy=Qy[I];
+            if (!bUseMF62) W.Qy=Qy[I];
             W.CombinedG=G;
             W.SlipAngleEffRad=AlphaEff[I];
             W.RelaxAlphaRad=TS.RelaxAlpha;
             W.RelaxKappa=TS.RelaxKappa;
-            W.MuScale=ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+            W.MuScale=bUseMF62
+                ? (ThermalScale[I]*WearScale[I])
+                : (ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.));
             Out.DriveN+=W.DriveN;
             Out.BrakeN+=W.BrakeN;
             Out.RollingN+=W.RollingN;
@@ -1487,6 +1598,33 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // Slips passed in equal the current relaxed state, so StepState's
             // relaxation stage is a no-op and only thermal/wear advances.
             TourTire::StepState(TS,In,TO,TP,Dt);
+            if (bUseMF62)
+            {
+                // Step 13: 3-zone (Inner/Middle/Outer) + fast flash-surface +
+                // brake-radiant rim-heat thermal model owns GT3 temperatures & hot pressure.
+                const double SideSign=(I%2) ? 1. : -1.;
+                const double ExtraSpinSlip=VS.bWheelDynamics
+                    ? FMath::Max(0.,FMath::Abs(VS.WheelSlipMeasured[I])-FMath::Abs(TS.RelaxKappa))
+                    : 0.;
+                const double EffPowerW=(C[I].LoadN>0. && Out.Wheel[I].GripN>0.)
+                    ? (MF62SlipPowerW[I]+FMath::Abs(Out.Wheel[I].Fx)*(ExtraSpinSlip*Veff))
+                    : 0.;
+                TourTireMF62::FThermal3ZoneInput ThIn;
+                ThIn.SlipPowerW=EffPowerW;
+                ThIn.ForwardSpeedMps=C[I].SpeedMps;
+                // Positive InwardCamberRad when wheel top leans inboard toward centerline.
+                ThIn.InwardCamberRad=C[I].CamberRad*(-SideSign);
+                ThIn.BrakeRotorTempC=Out.Wheel[I].DiscTempC;
+                // Positive LateralLoadShift when cornering force loads the outer shoulder.
+                ThIn.LateralLoadShift=FMath::Clamp(
+                    (-SideSign)*Out.Wheel[I].LateralN/FMath::Max(1.,Out.Wheel[I].GripN),-1.,1.);
+                TourTireMF62::StepThermal3Zone(VS.Thermal3Zone[I],ThIn,VS.Thermal3ZoneParams,Dt);
+                TS.TreadC=VS.Thermal3Zone[I].MeanTreadC();
+                TS.CarcassC=VS.Thermal3Zone[I].CarcassC;
+                TS.PressureKPa=VS.Thermal3Zone[I].PressureKPa;
+                TS.LastThermalScale=VS.Thermal3Zone[I].EffectiveGripScale;
+                VS.LastSyncedTreadC[I]=TS.TreadC;
+            }
         }
         FWheel& W=Out.Wheel[I];
         W.TempC=TS.TreadC;
@@ -1495,8 +1633,27 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         W.Grain=TS.Grain;
         W.RelaxAlphaRad=TS.RelaxAlpha;
         W.RelaxKappa=TS.RelaxKappa;
-        W.MuScale=(VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP)*
-            TourTire::WearGripScale(TS,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+        if (bUseMF62)
+        {
+            W.TireTempInnerC=VS.Thermal3Zone[I].TreadC[0];
+            W.TireTempMidC=VS.Thermal3Zone[I].TreadC[1];
+            W.TireTempOuterC=VS.Thermal3Zone[I].TreadC[2];
+            W.TireFlashTempC=VS.Thermal3Zone[I].MeanFlashC();
+            W.TireGasRimC=VS.Thermal3Zone[I].GasRimC;
+            W.TirePressureKPa=VS.Thermal3Zone[I].PressureKPa;
+            W.MuScale=VS.bThermal
+                ? (VS.Thermal3Zone[I].EffectiveGripScale*TourTire::WearGripScale(TS,TP))
+                : 1.;
+        }
+        else
+        {
+            W.TireTempInnerC=W.TireTempMidC=W.TireTempOuterC=W.TempC;
+            W.TireFlashTempC=W.TempC;
+            W.TireGasRimC=W.CarcassC;
+            W.TirePressureKPa=TS.PressureKPa;
+            W.MuScale=(VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP)*
+                TourTire::WearGripScale(TS,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+        }
         TS.bInitialized=true;
     }
     if (bGT3)

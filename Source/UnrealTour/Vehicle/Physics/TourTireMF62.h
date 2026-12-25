@@ -1,0 +1,463 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+// Step 13 Part 1: Pure SI Pacejka Magic Formula 6.2 (MF6.2) core tire force,
+// load-dependent alpha_peak(F_z), negative-camber outer-wheel grip gain,
+// true MF6.2 pneumatic trail sign reversal (steering lightening past limit),
+// combined-slip cosine weighting, and 3-zone + flash-surface + brake-radiant
+// rim-heat thermal model calibrated to Huracan GT3 EVO2 Pirelli P Zero DHE slicks.
+//
+// Zero UObject/world dependencies; zero heap allocations; deterministic across
+// 30/60/120/240/960 Hz.
+//
+// Coordinate & Sign Convention (matches TourTire.cpp & TourSteering.cpp):
+//   - SlipRatio (Kappa): + = wheel spin faster than road -> Fx > 0; - = braking -> Fx < 0.
+//   - SlipAngle (Alpha, rad): + = contact patch sliding toward +Y (right) -> Fy < 0;
+//                             turning RIGHT has Alpha < 0 -> Fy > 0.
+//   - CamberRad (Gamma, rad): + = wheel top leaning toward +Y (right).
+//     On a RIGHT turn (Alpha < 0, Fy > 0), the outer (left) wheel with negative
+//     camber leans INWARD toward +Y (Gamma > 0), so (-sign(Alpha) * Gamma) > 0
+//     gives outer-wheel camber grip gain and +Fy camber thrust symmetrically on
+//     both left and right turns.
+//   - AlignTorqueNm (Mz): Mz = PneumaticTrailM * Fy + ResidualTorqueNm.
+//     Below peak slip, PneumaticTrailM > 0 (self-aligning moment matches TourTire.cpp).
+//     Past ~1.1-1.2x alpha_peak, PneumaticTrailM crosses 0 and turns NEGATIVE,
+//     causing Mz to peak before Fy and lighten the steering wheel at understeer.
+namespace TourTireMF62
+{
+    namespace Constants
+    {
+        // --- Huracan GT3 EVO2 / Pirelli P Zero DHE Reference Geometry & Loads ---
+        // [Real] Pirelli P Zero DHE 305/645-18 front slick design nominal load ref (matches UltraDrive::Gt3FrontLoadRefN).
+        inline constexpr double Gt3FrontNominalLoadN = 2915.0; // N
+        // [Real] Pirelli P Zero DHE 325/705-18 rear slick design nominal load ref (matches UltraDrive::Gt3RearLoadRefN).
+        inline constexpr double Gt3RearNominalLoadN = 3725.0; // N
+        // [Real] Pirelli P Zero DHE 305/645-18 front slick unloaded rolling radius (m).
+        inline constexpr double Gt3FrontRadiusM = 0.340; // m
+        // [Real] Pirelli P Zero DHE 325/705-18 rear slick unloaded rolling radius (m).
+        inline constexpr double Gt3RearRadiusM = 0.352; // m
+        // [Real] Pirelli P Zero DHE FIA GT3 target hot running inflation pressure (kPa = 1.86 bar / 27.0 psi, matches UltraDrive::Gt3PressureOptimalKPa).
+        inline constexpr double Gt3NominalPressureKPa = 186.0; // kPa
+        // [Real] Pirelli P Zero DHE typical cold fill pressure at 25 C ambient (kPa = 1.55 bar).
+        inline constexpr double Gt3ColdPressureKPa = 155.0; // kPa
+
+        // --- MF6.2 Pure Longitudinal Coefficients (Pirelli DHE GT3 Slick) ---
+        // [Real] Nominal longitudinal peak mu_x at F_z0 (aligned with Step 10 Pirelli DHE 1.58 lateral envelope).
+        inline constexpr double PDx1 = 1.56; // dimensionless
+        // [Real] Longitudinal load sensitivity d(mu_x)/d(df_z): higher vertical load reduces mu_x.
+        inline constexpr double PDx2 = -0.15; // dimensionless
+        // [Estimated] Longitudinal grip reduction from camber inclination squared (rad^-2).
+        inline constexpr double PDx3 = 1.80; // rad^-2
+        // [Real] Pacejka MF6.2 racing slick longitudinal shape factor C_x (~83-85% slide plateau).
+        inline constexpr double PCx1 = 1.62; // dimensionless
+        // [Real/Estimated] Normalized longitudinal slip stiffness K_xkappa / F_z at F_z0
+        // (FIA GT3 slick ~35; peaks near kappa ~0.10 matching Bosch M5 ABS 7.1% target with <=50 ms crisp rise).
+        inline constexpr double PKx1 = 35.0; // dimensionless
+        // [Estimated] Linear variation of longitudinal slip stiffness with df_z.
+        inline constexpr double PKx2 = -2.0; // dimensionless
+        // [Estimated] Exponential load saturation exponent on K_xkappa.
+        inline constexpr double PKx3 = -0.10; // dimensionless
+        // [Estimated] Longitudinal curvature factor E_x at F_z0.
+        inline constexpr double PEx1 = -0.25; // dimensionless
+        // [Estimated] Linear load dependence of longitudinal curvature E_x.
+        inline constexpr double PEx2 = -0.08; // dimensionless
+        // [Estimated] Pressure sensitivity of longitudinal slip stiffness (dimensionless).
+        inline constexpr double PPx1 = 0.18; // dimensionless
+        // [Estimated] Pressure quadratic sensitivity of longitudinal peak mu_x.
+        inline constexpr double PPx4 = -0.22; // dimensionless
+
+        // --- MF6.2 Pure Lateral Coefficients (Pirelli DHE GT3 Slick) ---
+        // [Real] Step 10 Pirelli P Zero DHE nominal lateral peak friction coefficient at F_z0, gamma=0.
+        inline constexpr double PDy1 = 1.58; // dimensionless
+        // [Real] Lateral load sensitivity d(mu_y)/d(df_z): monotonically lowers mu_y as F_z rises (~1.63 light -> 1.58 nom -> 1.48 heavy).
+        inline constexpr double PDy2 = -0.097; // dimensionless
+        // [Real] Outer-wheel inward negative-camber peak-grip gain slope (rad^-1); +5.0% peak mu gain at 3 deg inward.
+        inline constexpr double PDy3GainPerRad = 1.15; // rad^-1
+        // [Real] Quadratic camber rollover grip loss beyond optimal negative camber inclination (rad^-2).
+        inline constexpr double PDy3LossPerRad2 = 3.8; // rad^-2
+        // [Tuned] Smooth transition slip angle width (rad, ~1.72 deg) for C-infinity camber gain sign.
+        inline constexpr double CamberGainSmoothAlphaRad = 0.030; // rad
+        // [Real] Pacejka MF6.2 FIA GT3 racing slick lateral shape factor C_y (crisp post-peak breakaway past ~7.0 deg matching Pirelli DHE).
+        inline constexpr double PCy1 = 1.58; // dimensionless
+        // [Real] Front 305/645-18 low-profile (93.9 mm sidewall) stiff-belt cornering stiffness scale P_Ky1 (alpha_peak = 6.9 deg at F_z0, migrating +3.1 deg from 1500 to 6000 N).
+        inline constexpr double PKy1 = 105.0; // rad^-1
+        // [Real] Front 305/645-18 low-profile stiff-belt cornering stiffness saturation load ratio (sustains front lateral stiffness under 220-250 km/h aero downforce).
+        inline constexpr double PKy2 = 6.65; // dimensionless
+        // [Real] Rear 325/705-18 taller-sidewall (123.9 mm sidewall, 32% taller than front 93.9 mm) cornering stiffness scale P_Ky1
+        // (high straight-line yaw-damping stiffness at symmetric loads while saturating earlier than front under 220-250 km/h aero loads).
+        inline constexpr double Gt3RearPKy1 = 73.0; // rad^-1
+        // [Real] Rear 325/705-18 taller-sidewall cornering stiffness saturation load ratio (dimensionless).
+        inline constexpr double Gt3RearPKy2 = 4.25; // dimensionless
+        // [Estimated] Rear 325/705-18 load dependence of lateral curvature E_y (dimensionless).
+        inline constexpr double Gt3RearPEy2 = 0.44; // dimensionless
+        // [Estimated] Mild cornering stiffness reduction with camber magnitude (rad^-1).
+        inline constexpr double PKy3 = 0.45; // rad^-1
+        // [Real] Pacejka MF6.2 standard sin(2 * atan(...)) cornering stiffness shape exponent.
+        inline constexpr double PKy4 = 2.0; // dimensionless
+        // [Estimated] Camber-squared influence on cornering stiffness saturation load.
+        inline constexpr double PKy5 = 1.2; // rad^-2
+        // [Real] Radial steel-belted slick camber thrust stiffness K_ygamma / F_z at F_z0 (rad^-1, ~0.60*F_z*gamma).
+        inline constexpr double PKy6 = 0.60; // rad^-1
+        // [Estimated] Load dependence of camber thrust stiffness.
+        inline constexpr double PKy7 = -0.06; // rad^-1
+        // [Real] Lateral curvature factor E_y at F_z0 (crisp GT3 slick mid-slip build & controlled post-peak breakaway).
+        inline constexpr double PEy1 = -0.08; // dimensionless
+        // [Real] Front 305/645-18 load dependence of lateral curvature factor E_y (drives realistic alpha_peak(F_z) migration under aero load).
+        inline constexpr double PEy2 = 0.60; // dimensionless
+        // [Estimated] Pressure sensitivity of cornering stiffness K_yalpha.
+        inline constexpr double PPy1 = 0.22; // dimensionless
+        // [Estimated] Quadratic pressure sensitivity of peak lateral mu_y around 186 kPa optimum.
+        inline constexpr double PPy4 = -0.25; // dimensionless
+
+        // --- MF6.2 Combined-Slip Cosine Weighting Coefficients ---
+        // [Estimated] Longitudinal reduction slope under lateral slip (rad^-1).
+        inline constexpr double RBx1 = 11.5; // rad^-1
+        // [Estimated] Kappa modulation of longitudinal combined-slip slope.
+        inline constexpr double RBx2 = 8.5; // dimensionless
+        // [Real] MF6.2 longitudinal cosine weighting shape factor.
+        inline constexpr double RCx1 = 1.02; // dimensionless
+        // [Estimated] Lateral reduction slope under longitudinal slip (dimensionless; retains friction-ellipse grip on light throttle, collapses under lockup).
+        inline constexpr double RBy1 = 6.0; // dimensionless
+        // [Estimated] Alpha modulation of lateral combined-slip slope (rad^-1).
+        inline constexpr double RBy2 = 5.5; // rad^-1
+        // [Real] MF6.2 lateral cosine weighting shape factor.
+        inline constexpr double RCy1 = 1.06; // dimensionless
+
+        // --- MF6.2 Pneumatic Trail & Residual Aligning Torque Coefficients ---
+        // [Real] Zero-slip pneumatic trail fraction of tire radius (0.1324 * 0.340 m = 45.0 mm at F_z0).
+        inline constexpr double QDz1 = 0.132352941; // dimensionless
+        // [Real] Load taper on normalized trail (contact patch grows sublinearly with F_z).
+        inline constexpr double QDz2 = -0.025; // dimensionless
+        // [Estimated] Camber magnitude reduction of zero-slip pneumatic trail (rad^-1).
+        inline constexpr double QDz3 = 0.35; // rad^-1
+        // [Estimated] Camber residual aligning torque coefficient (dimensionless).
+        inline constexpr double QDz8 = 0.12; // rad^-1
+        // [Estimated] Load variation of camber residual aligning torque.
+        inline constexpr double QDz9 = -0.02; // rad^-1
+        // [Estimated] Pressure influence on pneumatic trail (higher pressure shortens patch slightly).
+        inline constexpr double QPz1 = -0.18; // dimensionless
+        // [Real] Pneumatic trail stiffness factor B_t at F_z0 (rad^-1): causes M_z to peak before F_y
+        // and t_p to cross zero at ~1.09x alpha_peak, turning negative past 1.2x alpha_peak.
+        inline constexpr double QBz1 = 15.5; // rad^-1
+        // [Real] Linear load dependence of B_t so trail zero-crossing tracks load-shifted alpha_peak(F_z).
+        inline constexpr double QBz2 = -3.5; // rad^-1
+        // [Estimated] Quadratic load stabilization of B_t at high aero loads.
+        inline constexpr double QBz3 = 0.35; // rad^-1
+        // [Real] Pacejka MF6.2 trail shape factor C_t > 1.0 enabling physical sign reversal past peak slip.
+        inline constexpr double QCz1 = 1.30; // dimensionless
+        // [Estimated] Trail curvature factor E_t.
+        inline constexpr double QEz1 = -0.50; // dimensionless
+        // [Estimated] Residual torque decay slope B_r base (rad^-1).
+        inline constexpr double QBz9 = 12.0; // rad^-1
+        // [Estimated] Residual torque coupling to B_y * C_y.
+        inline constexpr double QBz10 = 0.35; // dimensionless
+
+        // --- Numerical Guards & Safety Bounds ---
+        // [Tuned] Lower bound on normalized load increment df_z = (F_z - F_z0)/F_z0.
+        inline constexpr double MinDfz = -0.95; // dimensionless
+        // [Tuned] Upper bound on df_z (~4.5x nominal load under extreme aero + FIA kerb strikes).
+        inline constexpr double MaxDfz = 3.50; // dimensionless
+        // [Tuned] Symmetric clamp on normalized inflation pressure deviation dp_i = (p - p_0)/p_0.
+        inline constexpr double MaxAbsDpi = 0.50; // dimensionless
+        // [Tuned] Maximum evaluated surface/thermal friction multiplier lambda_mu.
+        inline constexpr double MaxSurfaceMuScale = 2.0; // dimensionless
+        // [Real/Estimated] Low-mu off-asphalt/wet surface shear compliance exponent on K_yalpha, K_xkappa, and K_ygamma
+        // (exact 1.0 on dry optimal asphalt; scales slip & camber stiffness with min(1, lambda_mu)^exp on grass/wet/kerb
+        // so loose surfaces do not exhibit dry-slick belt stiffness or phantom unscaled camber thrust).
+        inline constexpr double LowMuSurfaceStiffExponent = 1.0; // dimensionless
+        // [Tuned] Symmetric clamp on longitudinal slip ratio kappa for numerical safety.
+        inline constexpr double MaxSlipRatio = 2.5; // dimensionless
+        // [Tuned] Lower bound on |cos(alpha)| in bounded tangent slip sin(alpha)/max(floor, |cos(alpha)|).
+        inline constexpr double MinCosAlphaTanFloor = 0.08; // dimensionless
+        // [Tuned] Minimum combined-slip cosine weight floor preventing sign flip on extreme slip.
+        inline constexpr double MinCombinedWeight = 0.05; // dimensionless
+        // [Tuned] Maximum evaluated camber angle clamp (rad, ~20 deg physical suspension stop).
+        inline constexpr double MaxCamberRad = 0.35; // rad
+        // [Tuned] Maximum measured off-TC wheelspin slip ratio fed into MF6.2 combined-slip GyKappa
+        // so unassisted RWD power-on wheelspin breaks rear lateral grip progressively without instantaneous spinout.
+        inline constexpr double MaxWheelSpinEvalKappa = 0.36; // dimensionless
+        // [Tuned] Minimum wheel speed floor for slip power dissipation at standstill (m/s).
+        inline constexpr double SlipPowerSpeedFloorMps = 1.5; // m/s
+        // [Real] Kelvin offset for ideal-gas hot tire pressure calculation (K).
+        inline constexpr double KelvinOffsetC = 273.15; // K
+        // [Tuned] Safety clamps on MF6.2 intermediate friction, stiffness, curvature, and trail factors.
+        inline constexpr double MinPressureMuScale = 0.70; // dimensionless
+        inline constexpr double MaxPressureMuScale = 1.05; // dimensionless
+        inline constexpr double MinCamberMuScale = 0.65; // dimensionless
+        inline constexpr double MaxCamberMuYScale = 1.12; // dimensionless
+        inline constexpr double MinBaseMuFraction = 0.25; // dimensionless
+        inline constexpr double MinShapeFactorC = 0.50; // dimensionless
+        inline constexpr double MinLongStiffnessNorm = 2.0; // dimensionless
+        inline constexpr double MinStiffPressScale = 0.70; // dimensionless
+        inline constexpr double MaxStiffPressScale = 1.30; // dimensionless
+        inline constexpr double MinCurvatureE = -2.0; // dimensionless
+        inline constexpr double MaxCurvatureE = 0.99; // dimensionless
+        inline constexpr double MinCorneringStiffNPerRad = 10.0; // N/rad
+        inline constexpr double MinCamberStiffScale = 0.60; // dimensionless
+        inline constexpr double MinNormTrailQDz = 0.02; // dimensionless
+        inline constexpr double MinTrailCamberScale = 0.60; // dimensionless
+        inline constexpr double MinTrailPressScale = 0.75; // dimensionless
+        inline constexpr double MaxTrailPressScale = 1.25; // dimensionless
+        inline constexpr double MinPneumaticTrailM = 0.008; // m
+        inline constexpr double MaxPneumaticTrailM = 0.110; // m
+        inline constexpr double MinTrailStiffnessBt = 4.0; // rad^-1
+        inline constexpr double MaxTrailStiffnessBt = 30.0; // rad^-1
+        inline constexpr double MinTrailShapeCt = 1.05; // dimensionless
+        inline constexpr double MinResidualDecayBr = 1.0; // rad^-1
+        // [Tuned] Physical clamp bounds on exact analytical peak slip angle alpha_peak (rad).
+        inline constexpr double MinAlphaPeakEstRad = 0.04; // rad (~2.3 deg)
+        inline constexpr double MaxAlphaPeakEstRad = 0.45; // rad (~25.8 deg)
+
+        // --- 3-Zone + Flash-Surface + Brake-Radiant Rim-Heat Thermal Constants ---
+        // [Real] Reference ambient track air temperature (C).
+        inline constexpr double DefaultAmbientC = 25.0; // C
+        // [Real] Top ~0.35 mm flash rubber skin heat capacity per lateral rib zone (0.087 kg * 1900 J/(kg*K) ~ 165 J/K).
+        inline constexpr double FlashHeatCapacityJPerK = 165.0; // J/K
+        // [Estimated] Bulk tread zone heat capacity per zone (3 x 4000 = 12,000 J/K total, matching TourTire).
+        inline constexpr double ZoneTreadHeatCapacityJPerK = 4000.0; // J/K
+        // [Estimated] Tire carcass bulk heat capacity (J/K, matching TourTire.h).
+        inline constexpr double CarcassHeatCapacityJPerK = 28000.0; // J/K
+        // [Estimated] Cavity gas + rim thermal capacitance for hot pressure dynamics (J/K).
+        inline constexpr double GasRimHeatCapacityJPerK = 2400.0; // J/K
+        // [Real] Flash-to-bulk tread thermal conductance per zone (W/K; rubber conduction + cyclic contact-patch flex pumping, tau=1.5 s; ~15 C skin delta under normal cornering, >+45 C on lockup bursts).
+        inline constexpr double FlashToTreadWPerK = 110.0; // W/K
+        // [Real] Lateral steel-belt + tread conductance between 10 cm Inner-Mid and Mid-Outer ribs (W/K).
+        inline constexpr double LateralZoneConductanceWPerK = 3.0; // W/K
+        // [Estimated] Per-zone tread-to-carcass conductance (3 x 30 = 90 W/K total, matching TourTire).
+        inline constexpr double ZoneToCarcassWPerK = 30.0; // W/K
+        // [Estimated] Radiant/convective coupling from cast-iron brake rotor to forged rim/gas (W/K).
+        inline constexpr double BrakeToRimConductanceWPerK = 1.8; // W/K
+        // [Estimated] Thermal coupling from rim/gas cavity into tire carcass inner liner (W/K).
+        inline constexpr double RimToCarcassConductanceWPerK = 14.0; // W/K
+        // [Estimated] Base convective cooling per lateral tread zone (3 x 4.0 = 12.0 W/K, matching TourTire).
+        inline constexpr double CoolBaseZoneWPerK = 4.0; // W/K per zone
+        // [Estimated] Speed-dependent convective cooling per lateral tread zone (3 x 0.30 = 0.90 W/(K*m/s);
+        // FIA GT3 shrouded wheel arches & brake ducts reduce convective loss ~35% vs open-wheel, placing
+        // Silverstone 2-lap Pirelli DHE equilibrium squarely inside the 75-105 C optimal operating window).
+        inline constexpr double CoolSpeedZoneWPerKPerMps = 0.30; // W/(K*m/s) per zone
+        // [Estimated] Carcass base convective cooling (W/K, matching TourTire).
+        inline constexpr double CarcassCoolBaseWPerK = 4.0; // W/K
+        // [Estimated] Carcass speed-dependent convective cooling inside shrouded GT3 wheel arch (W/(K*m/s)).
+        inline constexpr double CarcassCoolSpeedWPerKPerMps = 0.16; // W/(K*m/s)
+        // [Real] Slip-power fraction absorbed into top flash rubber surface (~40% rubber / 60% asphalt effusivity split).
+        inline constexpr double FlashSlipHeatFraction = 0.40; // dimensionless
+        // [Estimated] Direct hysteresis slip-power fraction entering carcass (dimensionless).
+        inline constexpr double CarcassSlipHeatFraction = 0.05; // dimensionless
+        // [Real] Camber sensitivity shifting slip heat between Inner and Outer zones (rad^-1; ~3 deg -> 52/33/15% split).
+        inline constexpr double CamberZoneShiftPerRad = 3.5; // rad^-1
+        // [Estimated] Cornering lateral load shift sensitivity biasing heat toward Outer shoulder (dimensionless).
+        inline constexpr double LateralLoadZoneShiftGain = 0.20; // dimensionless
+        // [Tuned] Maximum magnitude of Inner/Outer zone heat bias around uniform 1/3 share.
+        inline constexpr double MaxZoneHeatBias = 0.22; // dimensionless
+        // [Tuned] Minimum and maximum single-zone slip heat share bounds.
+        inline constexpr double MinZoneHeatShare = 0.12; // dimensionless
+        inline constexpr double MaxZoneHeatShare = 0.56; // dimensionless
+        // [Real] Pirelli DHE GT3 optimal operating tread temperature window lower bound (C).
+        inline constexpr double Gt3OptimalLowC = 75.0; // C
+        // [Real] Pirelli DHE GT3 optimal operating tread temperature window upper bound (C).
+        inline constexpr double Gt3OptimalHighC = 105.0; // C
+        // [Estimated] Cold tread reference temperature where grip reaches ColdGrip floor (C).
+        inline constexpr double ColdTempC = 20.0; // C
+        // [Estimated] Severe bulk tread overheat reference temperature where grip reaches HotGrip floor (C).
+        inline constexpr double HotTempC = 145.0; // C
+        // [Estimated] Cold-rubber grip multiplier floor at ColdTempC (dimensionless).
+        inline constexpr double ColdGrip = 0.85; // dimensionless
+        // [Estimated] Overheated bulk tread grip multiplier floor at HotTempC (dimensionless).
+        inline constexpr double HotGrip = 0.82; // dimensionless
+        // [Real] Flash rubber overheating onset temperature causing transient grip drop (C).
+        inline constexpr double FlashOverheatOnsetC = 125.0; // C
+        // [Real] Flash rubber severe overheating span above onset (125->170 C slick blistering/glazing window).
+        inline constexpr double FlashOverheatSpanC = 45.0; // C
+        // [Tuned] Maximum transient grip penalty from flash-surface overheating (dimensionless).
+        inline constexpr double FlashOverheatMaxLoss = 0.22; // dimensionless
+        // [Tuned] Minimum and maximum physical temperature clamp bounds for thermal nodes (C).
+        inline constexpr double MinTempC = -20.0; // C
+        inline constexpr double MaxTempC = 280.0; // C
+        // [Real] Maximum FIA cast-iron brake rotor temperature clamp for radiant rim heating (C).
+        inline constexpr double MaxBrakeRotorTempC = 1100.0; // C
+        // [Tuned] Maximum explicit thermal substep (s) ensuring stability for tau_flash = 140/40 = 3.5 s.
+        inline constexpr double ThermalMaxSubstepS = 0.02; // s
+        // [Estimated] Weight of GasRimC vs CarcassC in ideal-gas cavity temperature (65% rim/gas, 35% carcass).
+        inline constexpr double CavityGasRimWeight = 0.65; // dimensionless
+        // [Tuned] Output clamp bounds on combined 3-zone + flash thermal grip multiplier.
+        inline constexpr double MinThermalGripScale = 0.50; // dimensionless
+        inline constexpr double MaxThermalGripScale = 1.05; // dimensionless
+    }
+
+    struct FMF62Params
+    {
+        double NominalLoadN = Constants::Gt3FrontNominalLoadN;    // N (2915 front / 3725 rear)
+        double UnloadedRadiusM = Constants::Gt3FrontRadiusM;      // m (0.340 front / 0.352 rear)
+        double NominalPressureKPa = Constants::Gt3NominalPressureKPa; // kPa (186 kPa / 27.0 psi FIA GT3 hot optimum)
+
+        // Pure longitudinal
+        double PDx1 = Constants::PDx1;
+        double PDx2 = Constants::PDx2;
+        double PDx3 = Constants::PDx3;
+        double PCx1 = Constants::PCx1;
+        double PKx1 = Constants::PKx1;
+        double PKx2 = Constants::PKx2;
+        double PKx3 = Constants::PKx3;
+        double PEx1 = Constants::PEx1;
+        double PEx2 = Constants::PEx2;
+        double PPx1 = Constants::PPx1;
+        double PPx4 = Constants::PPx4;
+
+        // Pure lateral
+        double PDy1 = Constants::PDy1;
+        double PDy2 = Constants::PDy2;
+        double PDy3GainPerRad = Constants::PDy3GainPerRad;
+        double PDy3LossPerRad2 = Constants::PDy3LossPerRad2;
+        double PCy1 = Constants::PCy1;
+        double PKy1 = Constants::PKy1;
+        double PKy2 = Constants::PKy2;
+        double PKy3 = Constants::PKy3;
+        double PKy4 = Constants::PKy4;
+        double PKy5 = Constants::PKy5;
+        double PKy6 = Constants::PKy6;
+        double PKy7 = Constants::PKy7;
+        double PEy1 = Constants::PEy1;
+        double PEy2 = Constants::PEy2;
+        double PPy1 = Constants::PPy1;
+        double PPy4 = Constants::PPy4;
+
+        // Combined slip
+        double RBx1 = Constants::RBx1;
+        double RBx2 = Constants::RBx2;
+        double RCx1 = Constants::RCx1;
+        double RBy1 = Constants::RBy1;
+        double RBy2 = Constants::RBy2;
+        double RCy1 = Constants::RCy1;
+
+        // Pneumatic trail & residual aligning torque
+        double QDz1 = Constants::QDz1;
+        double QDz2 = Constants::QDz2;
+        double QDz3 = Constants::QDz3;
+        double QDz8 = Constants::QDz8;
+        double QDz9 = Constants::QDz9;
+        double QPz1 = Constants::QPz1;
+        double QBz1 = Constants::QBz1;
+        double QBz2 = Constants::QBz2;
+        double QBz3 = Constants::QBz3;
+        double QCz1 = Constants::QCz1;
+        double QEz1 = Constants::QEz1;
+        double QBz9 = Constants::QBz9;
+        double QBz10 = Constants::QBz10;
+
+        static FMF62Params PirelliDheGT3Front();
+        static FMF62Params PirelliDheGT3Rear();
+    };
+
+    struct FMF62Input
+    {
+        double LoadN = 0.0;                                       // N, vertical normal load F_z (>= 0)
+        double SlipRatio = 0.0;                                   // dimensionless, kappa (+ accel, - brake)
+        double SlipAngleRad = 0.0;                                // rad, alpha (+ sliding right -> Fy < 0)
+        double CamberRad = 0.0;                                   // rad, gamma (+ top leaning right)
+        double ForwardSpeedMps = 0.0;                             // m/s, wheel center longitudinal speed
+        double PressureKPa = Constants::Gt3NominalPressureKPa;    // kPa, live hot cavity pressure
+        double SurfaceMuScale = 1.0;                              // dimensionless surface/thermal/wear multiplier
+    };
+
+    struct FMF62Output
+    {
+        double FxN = 0.0;                    // N, combined longitudinal force
+        double FyN = 0.0;                    // N, combined lateral force
+        double FxPureN = 0.0;                // N, pure longitudinal force F_x0
+        double FyPureN = 0.0;                // N, pure lateral force F_y0
+        double GxAlpha = 1.0;                // dimensionless, combined-slip longitudinal cosine weight
+        double GyKappa = 1.0;                // dimensionless, combined-slip lateral cosine weight
+        double MuX = 0.0;                    // dimensionless, effective longitudinal peak mu_x
+        double MuY = 0.0;                    // dimensionless, effective lateral peak mu_y
+        double PeakForceXN = 0.0;            // N, longitudinal friction limit D_x
+        double PeakForceYN = 0.0;            // N, lateral friction limit D_y
+        double CorneringStiffnessNPerRad = 0.0; // N/rad, K_yalpha(F_z, gamma)
+        double LongSlipStiffnessN = 0.0;     // N, K_xkappa(F_z)
+        double PneumaticTrailM = 0.0;        // m, signed MF6.2 pneumatic trail (goes negative past peak slip!)
+        double ResidualTorqueNm = 0.0;       // N*m, M_zr
+        double AlignTorqueNm = 0.0;          // N*m, total M_z = PneumaticTrailM * FyN + ResidualTorqueNm
+        double SlipPowerW = 0.0;             // W, frictional dissipation for thermal coupling
+        double EffectiveAlphaPeakRad = 0.0;  // rad, instantaneous load-dependent alpha_peak estimate
+        double NormalizedLoadDfz = 0.0;      // dimensionless, df_z = (F_z - F_z0)/F_z0
+    };
+
+    // --- 3-Zone (Inner/Middle/Outer) + Fast Flash-Surface + Brake-Radiant Rim-Heat Thermal Helper ---
+    struct FThermal3ZoneParams
+    {
+        double AmbientC = Constants::DefaultAmbientC;                          // C
+        double ColdPressureKPa = Constants::Gt3ColdPressureKPa;                // kPa
+        double FlashHeatCapacityJPerK = Constants::FlashHeatCapacityJPerK;     // J/K per zone
+        double ZoneTreadHeatCapacityJPerK = Constants::ZoneTreadHeatCapacityJPerK; // J/K per zone
+        double CarcassHeatCapacityJPerK = Constants::CarcassHeatCapacityJPerK; // J/K
+        double GasRimHeatCapacityJPerK = Constants::GasRimHeatCapacityJPerK;   // J/K
+        double FlashToTreadWPerK = Constants::FlashToTreadWPerK;               // W/K per zone
+        double LateralZoneConductanceWPerK = Constants::LateralZoneConductanceWPerK; // W/K
+        double ZoneToCarcassWPerK = Constants::ZoneToCarcassWPerK;             // W/K per zone
+        double BrakeToRimConductanceWPerK = Constants::BrakeToRimConductanceWPerK; // W/K
+        double RimToCarcassConductanceWPerK = Constants::RimToCarcassConductanceWPerK; // W/K
+        double CoolBaseZoneWPerK = Constants::CoolBaseZoneWPerK;               // W/K per zone (3x4 = 12 W/K)
+        double CoolSpeedZoneWPerKPerMps = Constants::CoolSpeedZoneWPerKPerMps; // W/(K*m/s) per zone
+        double CarcassCoolBaseWPerK = Constants::CarcassCoolBaseWPerK;         // W/K
+        double CarcassCoolSpeedWPerKPerMps = Constants::CarcassCoolSpeedWPerKPerMps; // W/(K*m/s)
+        double FlashSlipHeatFraction = Constants::FlashSlipHeatFraction;       // dimensionless
+        double CarcassSlipHeatFraction = Constants::CarcassSlipHeatFraction;   // dimensionless
+        double CamberZoneShiftPerRad = Constants::CamberZoneShiftPerRad;       // rad^-1
+        double LateralLoadZoneShiftGain = Constants::LateralLoadZoneShiftGain; // dimensionless
+        double OptimalLowC = Constants::Gt3OptimalLowC;                        // C
+        double OptimalHighC = Constants::Gt3OptimalHighC;                      // C
+        double ColdTempC = Constants::ColdTempC;                               // C
+        double HotTempC = Constants::HotTempC;                                 // C
+        double ColdGrip = Constants::ColdGrip;                                 // dimensionless
+        double HotGrip = Constants::HotGrip;                                   // dimensionless
+        double FlashOverheatOnsetC = Constants::FlashOverheatOnsetC;           // C
+        double FlashOverheatSpanC = Constants::FlashOverheatSpanC;             // C
+        double FlashOverheatMaxLoss = Constants::FlashOverheatMaxLoss;         // dimensionless
+        double MinTempC = Constants::MinTempC;                                 // C
+        double MaxTempC = Constants::MaxTempC;                                 // C
+    };
+
+    struct FThermal3ZoneState
+    {
+        // Zone indices: [0] = Inner, [1] = Middle, [2] = Outer.
+        double FlashC[3] = { 85.0, 85.0, 85.0 };  // C, fast surface skin
+        double TreadC[3] = { 85.0, 85.0, 85.0 };  // C, bulk tread across 3 lateral ribs
+        double CarcassC = 85.0;                   // C, structural carcass
+        double GasRimC = 70.0;                    // C, cavity air + rim node (heated by brakes)
+        double PressureKPa = Constants::Gt3NominalPressureKPa; // kPa, live ideal-gas hot pressure
+        double EffectiveGripScale = 1.0;          // dimensionless combined 3-zone + flash grip scale
+
+        void Init(double InitialTreadC, double InitialGasRimC, const FThermal3ZoneParams& P);
+        double MeanTreadC() const { return (TreadC[0] + TreadC[1] + TreadC[2]) / 3.0; }
+        double MeanFlashC() const { return (FlashC[0] + FlashC[1] + FlashC[2]) / 3.0; }
+    };
+
+    struct FThermal3ZoneInput
+    {
+        double SlipPowerW = 0.0;      // W, frictional slip power from FMF62Output::SlipPowerW
+        double ForwardSpeedMps = 0.0; // m/s, convective airflow cooling speed
+        double InwardCamberRad = 0.0; // rad, + = negative camber leaning top inward (heats Inner zone)
+        double BrakeRotorTempC = 25.0;// C, Step 4 TourBrakeController rotor temperature for radiant rim heat
+        double LateralLoadShift = 0.0;// dimensionless [-1, +1]: + shifts cornering energy toward Outer zone
+    };
+
+    // Evaluates full MF6.2 pure + combined tire forces, signed pneumatic trail, and aligning torque.
+    FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P);
+
+    // Exact pure-longitudinal MF6.2 inverse: returns slip ratio kappa whose pure longitudinal
+    // force F_x0(kappa) matches TargetFxN (clamped to [-D_x, +D_x]), plus optional peak D_x.
+    double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
+        double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
+        double* OutPeakForceXN = nullptr);
+
+    // Numerically locates exact pure-lateral peak slip angle (rad) and peak lateral mu at (LoadN, CamberRad).
+    double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
+        const FMF62Params& P, double* OutPeakMuY = nullptr);
+
+    // Advances the 3-zone tread + fast flash-surface + carcass + brake-radiant rim/gas thermal state.
+    void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
+        const FThermal3ZoneParams& P, double Dt);
+
+    // Evaluates effective thermal grip multiplier from current 3-zone tread and flash-surface temperatures.
+    double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThermal3ZoneParams& P);
+}

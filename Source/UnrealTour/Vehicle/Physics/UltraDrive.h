@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "TourTire.h"
+#include "TourTireMF62.h"
 #include "TourBrakes.h"
 #include "TourAssists.h"
 #include "TourBrakeController.h"
@@ -127,6 +128,10 @@ namespace TourUltra
         // Stage 2 tire state telemetry.
         double TempC=85., CarcassC=85., Wear=0., Grain=0.;
         double MuScale=1., RelaxAlphaRad=0., RelaxKappa=0., SlipAngleEffRad=0., AlignTorqueNm=0.;
+        // Step 13 Pacejka MF6.2 pneumatic trail, load-dependent alpha_peak & 3-zone thermal telemetry.
+        double TireTempInnerC=85., TireTempMidC=85., TireTempOuterC=85.;
+        double TireFlashTempC=85., TireGasRimC=70., TirePressureKPa=TourTireMF62::Constants::Gt3NominalPressureKPa;
+        double PneumaticTrailM=0., EffectiveAlphaPeakDeg=7.16;
         // Stage 5 brake telemetry.
         double DiscTempC=40., BrakeFade=1., AbsScale=1., HandbrakeNm=0.;
         bool bAbsActive=false;
@@ -287,6 +292,14 @@ namespace TourUltra
         double UnsprungVz[4]={0.,0.,0.,0.};
         double UnsprungTireLoadN[4]={0.,0.,0.,0.};
         bool UnsprungInitialized[4]={false,false,false,false};
+        // Step 13: Huracan GT3 EVO2 Pirelli P Zero DHE Pacejka MF6.2 core tire,
+        // over-peak pneumatic trail reversal, and 3-zone + flash + brake-to-rim thermal state.
+        bool bUseTireMF62=false;
+        TourTireMF62::FMF62Params TireMF62Front;
+        TourTireMF62::FMF62Params TireMF62Rear;
+        TourTireMF62::FThermal3ZoneParams Thermal3ZoneParams;
+        TourTireMF62::FThermal3ZoneState Thermal3Zone[4];
+        double LastSyncedTreadC[4]={78.,78.,78.,78.};
         void Reset()
         {
             Params=TourTire::FParams();
@@ -334,6 +347,15 @@ namespace TourUltra
             bWheelDynamics=true;
             bUnsprungDynamics=true;
             bRoadRoughnessActive=false;
+            bUseTireMF62=false;
+            TireMF62Front=TourTireMF62::FMF62Params::PirelliDheGT3Front();
+            TireMF62Rear=TourTireMF62::FMF62Params::PirelliDheGT3Rear();
+            Thermal3ZoneParams=TourTireMF62::FThermal3ZoneParams{};
+            for (int32 I=0; I<4; ++I)
+            {
+                Thermal3Zone[I].Init(85.,70.,Thermal3ZoneParams);
+                LastSyncedTreadC[I]=85.;
+            }
             for (int32 I=0; I<4; ++I)
             {
                 UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
@@ -446,6 +468,7 @@ namespace TourUltra
                 static constexpr double Gt3PressureGripSensitivity=1.6;  // dimensionless quadratic pressure sensitivity
                 static constexpr double Gt3WearRatePerMJ=.0045;          // wear fraction per MJ slip energy
                 static constexpr double Gt3WarmGridTempC=78.;            // C, race-start tire-warmer grid temp
+                static constexpr double Gt3WarmGridGasRimTempC=72.;      // [Estimated] C, formation-lap rim/cavity temperature at 78 C tire-warmer start (~181 kPa cold->hot)
                 // [Real] FIA GT3 cast-iron brake hardware (carbon-ceramic/carbon-carbon banned by FIA GT3 regs):
                 // 380 mm F / 355 mm R grey cast-iron rotors (density 7200 kg/m^3, cp 480 J/(kg*K),
                 // pad mean radius 0.75*R = 142.5 / 133 mm), Pagid RSL29 / Brembo sintered race pad on iron
@@ -515,6 +538,20 @@ namespace TourUltra
                 Params.PressureGripSensitivity=Gt3PressureGripSensitivity;
                 Params.WearRatePerMJ=Gt3WearRatePerMJ;
                 for (auto& T : Tire) TourTire::InitState(T,Params,Gt3WarmGridTempC);
+                // Step 13: Enable Pacejka MF6.2 + over-peak pneumatic trail reversal + 3-zone thermal for GT3.
+                bUseTireMF62=true;
+                TireMF62Front=TourTireMF62::FMF62Params::PirelliDheGT3Front();
+                TireMF62Rear=TourTireMF62::FMF62Params::PirelliDheGT3Rear();
+                Thermal3ZoneParams=TourTireMF62::FThermal3ZoneParams{};
+                for (int32 I=0; I<4; ++I)
+                {
+                    Thermal3Zone[I].Init(Gt3WarmGridTempC,Gt3WarmGridGasRimTempC,Thermal3ZoneParams);
+                    Tire[I].TreadC=Thermal3Zone[I].MeanTreadC();
+                    Tire[I].CarcassC=Thermal3Zone[I].CarcassC;
+                    Tire[I].PressureKPa=Thermal3Zone[I].PressureKPa;
+                    Tire[I].LastThermalScale=Thermal3Zone[I].EffectiveGripScale;
+                    LastSyncedTreadC[I]=Tire[I].TreadC;
+                }
                 CombinedLateralYield=Gt3CombinedLateralYield;
                 // GT3 uses pure unscaled Pirelli P Zero DHE DryMu without the
                 // SU7 Ultra FrictionEllipse 1.016 lateral-only offset.
@@ -606,6 +643,7 @@ namespace TourUltra
             bWheelDynamics=false;
             bUnsprungDynamics=false;
             bRoadRoughnessActive=false;
+            bUseTireMF62=false;
             for (int32 I=0; I<4; ++I)
             {
                 UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;

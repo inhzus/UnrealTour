@@ -60,6 +60,14 @@ namespace Gt3Susp
     // for natural high-speed yaw stability without artificial angular damping).
     inline constexpr double StaticRearToeInDeg=0.25;       // deg per rear wheel
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel
+    // [Real] FIA GT3 Silverstone Pirelli P Zero DHE static negative camber alignment
+    // (negative = wheel top leaning inboard toward vehicle centerline; -1.4 deg F /
+    // -2.8 deg R fast-circuit setup preserves straight-line braking bite and crisp
+    // low-speed release while maximizing high-speed rear aero-cornering stability).
+    inline constexpr double StaticFrontCamberDeg=-1.4;     // deg per front wheel
+    inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel
+    inline constexpr double StaticRearCamberDeg=-2.8;      // deg per rear wheel
+    inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel
 }
 
 // Step 12 Part 2: 4-wheel unsprung corner assembly & vertical tire carcass

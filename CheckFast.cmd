@@ -418,7 +418,7 @@ if "!DRY_RUN!"=="1" (
 
     if "!FULL_AUTO!"=="1" (
         set "REQ_MISSING=0"
-        for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.TrackLimits Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.RacingAI Drive.MultiCarAI Drive.BrakeCueSynergy Drive.ActiveDefaults Drive.DriverAssistControl Drive.DriverAssistVehicle Drive.DriverAssistContract Drive.GT3GearboxAndStep4 Drive.SteeringHandlingAcceptance Drive.GT3LimitAndTransients Drive.GT3Step11ABugFixes Drive.Step11BHapticsAndSteering Drive.Step11BFfbPipeline Drive.Step12RoadRoughness Drive.Step12UnsprungAndDamping Drive.GT3Profile Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Settings.Model Settings.Apply Menu.Config Menu.Map Menu.Registry Menu.State Track.Circuit Track.BarrierCollisions Track.KerbsAndGrass Vehicle.Geometry Vehicle.GT3) do (
+        for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Camera.Response Display.Telemetry Drive.GripAndTiming Drive.TrackLimits Drive.Manual Drive.ProductionUltra Drive.RacingPlan Drive.RacingAI Drive.MultiCarAI Drive.BrakeCueSynergy Drive.ActiveDefaults Drive.DriverAssistControl Drive.DriverAssistVehicle Drive.DriverAssistContract Drive.GT3GearboxAndStep4 Drive.SteeringHandlingAcceptance Drive.GT3LimitAndTransients Drive.GT3Step11ABugFixes Drive.Step11BHapticsAndSteering Drive.Step11BFfbPipeline Drive.Step12RoadRoughness Drive.Step12UnsprungAndDamping Drive.Step13TireMF62 Drive.Step13TireIntegration Drive.GT3Profile Drive.BrakeHardware Drive.BrakeThermal Drive.BrakeController Drive.BrakeDrivetrain Drive.BrakeAero Drive.BrakeGrip Drive.BrakeModes Drive.BrakeSurface Drive.BrakePlanner Drive.BrakeStopSuite Drive.BrakeOverhaul Drive.BrakeBench Drive.BrakeIntegration Drive.BrakeRobustness Drive.BrakeTelemetry Settings.Model Settings.Apply Menu.Config Menu.Map Menu.Registry Menu.State Track.Circuit Track.BarrierCollisions Track.KerbsAndGrass Vehicle.Geometry Vehicle.GT3) do (
             findstr /i /c:"Test Completed. Result={Success}" "!AUTO_LOG!" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
             if errorlevel 1 (
                 echo [CheckFast] MISSING/FAILED Check.cmd required test: UnrealTour.%%T
@@ -429,7 +429,7 @@ if "!DRY_RUN!"=="1" (
             call :fail_stage "Automation -FullAuto" "!STAGE_START_CS!" "!REQ_MISSING! Check.cmd required test failures"
             exit /b 1
         )
-        echo [CheckFast] -FullAuto verified all 53 Check.cmd required Automation tests passed.
+        echo [CheckFast] -FullAuto verified all 55 Check.cmd required Automation tests passed.
     )
 )
 call :end_stage "Automation !FILTER!" "!STAGE_START_CS!"

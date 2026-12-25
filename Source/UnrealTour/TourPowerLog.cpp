@@ -79,6 +79,12 @@ void ATourDriver::BeginPowerLog()
         "assist_yaw_error_rads,assist_sideslip_rad,assist_tc_events,assist_esc_events,assist_launch_runs,"
         "assist_launch_aborts,hud_abs_active,hud_ebd_active,hud_tc_active,hud_esc_active,hud_vector_active,"
         "hud_launch_active,hud_assist_warning");
+    // Step 13 Pacejka MF6.2 3-zone tire thermal & pneumatic trail observability (append-only).
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("tire_inner_C"),TEXT("tire_mid_C"),TEXT("tire_outer_C"),
+            TEXT("tire_flash_C"),TEXT("tire_gas_rim_C"),TEXT("tire_pressure_kPa"),
+            TEXT("pneumatic_trail_mm"),TEXT("alpha_peak_deg")})
+            Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -240,6 +246,13 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         A.AssistLaunchStage,int32(A.bAssistLaunchAborted),A.AssistYawTargetRad,A.AssistYawErrorRad,
         A.AssistSideslipRad,A.AssistTcEvents,A.AssistEscEvents,A.AssistLaunchRuns,A.AssistLaunchAborts,
         HudAbs,HudEbd,HudTc,HudEsc,HudVector,HudLaunch,int32(A.bBrakeWarning));
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& TW=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"),
+            TW.TireTempInnerC,TW.TireTempMidC,TW.TireTempOuterC,TW.TireFlashTempC,
+            TW.TireGasRimC,TW.TirePressureKPa,TW.PneumaticTrailM*1000.,TW.EffectiveAlphaPeakDeg);
+    }
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

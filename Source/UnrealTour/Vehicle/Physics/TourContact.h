@@ -917,6 +917,17 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             LoadAll[2]=FMath::Clamp(LoadAll[2]-Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
             LoadAll[3]=FMath::Clamp(LoadAll[3]-Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
         }
+        const FVector Up=State.R.GetUpVector();
+        const FVector Right=State.R.GetRightVector();
+        const FVector Fwd2=Forward.GetSafeNormal2D();
+        // Ground-plane surface normal averaged over supported wheels (exact UpVector on flat
+        // ground; keeps road-relative tire camber, aero pitch/roll, and underbody floor-bottoming
+        // accurate on 3D slopes & banked corners like Silverstone and Spa Eau Rouge/Raidillon).
+        FVector RoadUpSum = FVector::ZeroVector;
+        for (int32 I = 0; I < 4; ++I)
+            if (Samples[I].Supported) RoadUpSum += Samples[I].Normal;
+        const FVector RoadUp = RoadUpSum.SizeSquared() > 1.e-6 ? RoadUpSum.GetSafeNormal() : FVector::UpVector;
+        const double BodyRollRad=FMath::Atan2(-(Right | RoadUp),FMath::Max(.1,Up | RoadUp));
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -928,18 +939,31 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const FVector At=State.V+(State.W^ContactArm[I]);
             const FVector Long=LongWheel[I];
             const double U=At|Long;
-            // Step 5/9/12: suspension geometry camber, bump-steer toe, and GT3 static
-            // rear toe-in alignment (+0.25 deg per rear wheel = +0.50 deg total
-            // rear toe-in; [Real] FIA GT3 Silverstone setup spec 0.20-0.30 deg/wheel
-            // for natural high-speed stability without artificial angular damping).
+            // Step 5/9/12/13: suspension geometry camber, bump-steer toe, GT3 static
+            // negative camber (-1.4 deg F / -2.8 deg R) + chassis roll camber relative
+            // to road, and GT3 static rear toe-in (+0.25 deg per rear wheel).
             const double SideSign=(I%2) ? 1. : -1.;
-            double DynamicCamber=0., DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*TourVehicle::Gt3Susp::StaticRearToeInRad) : 0.;
+            double StaticCamber=0.;
+            if (bUseGt3Susp && Vehicle && Vehicle->bUseTireMF62)
+            {
+                StaticCamber=(I<2) ? TourVehicle::Gt3Susp::StaticFrontCamberRad
+                                   : TourVehicle::Gt3Susp::StaticRearCamberRad;
+            }
+            double DynamicCamber=StaticCamber*SideSign;
+            double DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*TourVehicle::Gt3Susp::StaticRearToeInRad) : 0.;
             if (Vehicle && !Vehicle->bPhysicsCompat && FMath::Abs(P.Travel)>1.e-6)
             {
                 double CDelta=0., TDelta=0.;
                 SuspLut.Eval(I,P.Travel,CDelta,TDelta);
-                DynamicCamber=CDelta*SideSign;
+                DynamicCamber+=CDelta*SideSign;
                 DynamicToe+=TDelta*SideSign;
+            }
+            if (bUseGt3Susp && Vehicle && Vehicle->bUseTireMF62)
+            {
+                // Road-relative camber: chassis roll to the left (BodyRollRad < 0 on
+                // right turn) tilts both wheel tops left (-Y), subtracting from the
+                // outer left wheel's static negative camber (+Y lean).
+                DynamicCamber+=BodyRollRad;
             }
             const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
             const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
@@ -953,15 +977,6 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Result.Tires[I].GrassFraction=PatchInfo[I].GrassFraction;
             Result.Tires[I].OffTrackFraction=PatchInfo[I].OffTrackFraction;
         }
-        const FVector Up=State.R.GetUpVector();
-        const FVector Right=State.R.GetRightVector();
-        const FVector Fwd2=Forward.GetSafeNormal2D();
-        // Ground-plane surface normal averaged over supported wheels (exact UpVector on flat
-        // ground; keeps aero pitch/roll and underbody floor-bottoming accurate on 3D slopes).
-        FVector RoadUpSum = FVector::ZeroVector;
-        for (int32 I = 0; I < 4; ++I)
-            if (Samples[I].Supported) RoadUpSum += Samples[I].Normal;
-        const FVector RoadUp = RoadUpSum.SizeSquared() > 1.e-6 ? RoadUpSum.GetSafeNormal() : FVector::UpVector;
         if (Vehicle)
         {
             if (J==0 && Input.ShiftRequest!=0)

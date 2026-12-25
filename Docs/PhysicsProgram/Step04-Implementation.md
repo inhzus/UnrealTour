@@ -45,7 +45,25 @@ Status: **complete on `orca/physics-overhaul`** (based on merged `main` `c7fdff0
   - Compat 120 Hz: `PhysicsBench PASS` (0–100 2.38834 s, 400 m 9.24533 s, 100→0 32.168 m).
 - **Ground/C4 & Performance**: `CheckGround.ps1 -C4` PASS at 30/60/120 Hz (`errors=0`, C4 fixed 3072/0/0, seams 101,610/0, C4 replay PASS 3072/0), contact p99 **~360 µs**, worst8 **~2.79 ms** (within 750/6000 µs budgets). `DriverAssistStudy.py --validate --fast` exit 0.
 
-## 3. Remaining Follow-Ups
+## 3. Parameter Provenance (Measured-Real vs Estimated/Tuned)
+
+| Parameter | Value / Units | Category | Source / Rationale |
+|---|---|---|---|
+| GT3 curb mass | `1,300 kg` | Real | Huracán GT3 EVO2 homologation dry/race class mass |
+| 5.2L V10 peak torque / power | `570 N·m @ 6,500 rpm`, `470.7 kW @ 8,250 rpm` | Real | 5,204 cc NA V10 dyno curve (`V10Table` 9 breakpoints, `P = T·ω`) |
+| V10 idle / redline | `1,450 rpm` / `8,600 rpm` | Real | GT3 race V10 idle & rev limit |
+| Xtrac 6-speed ratios + final | `2.85 / 1.95 / 1.48 / 1.20 / 1.00 / 0.86`, `R 2.90`, `FD 4.37` | Real/Class | GT3 sequential track ratio set (~293.3 km/h kinematic 6th redline @ R=0.340 m) |
+| GT3 aero (`CdA` / `ClA` / balance) | `0.95 m²` / `2.40 m²` / `44% F` | Real/Class | Fixed-wing GT3 aerodynamic map |
+| Engine crank+flywheel inertia | `0.22 kg·m²` | Estimated | Lightweight race flywheel + V10 rotating assembly |
+| Race clutch torque capacity | `950 N·m` | Estimated | 3-plate sintered carbon/metallic GT3 clutch |
+| Shift cut / blip / engagement | `50 ms` / `35 ms` / `25 ms` | Estimated | Dog-ring sequential pneumatic/ECU timing |
+| Mechanical RWD LSD | `80 N·m` preload, `0.45` power / `0.30` coast, `650 N·m` cap | Estimated | Ramp-angle clutch-pack GT3 differential |
+| Wheel+tire+rotor inertia (`I_w`) | `1.2 kg·m²` | Estimated | Shared across B1 wheel ODE and front-wheel gyroscopic torque |
+| ABS tone-ring sensor / valve dwell | `48 teeth @ 100 Hz` / `3 ms` min dwell | Real/Estimated | Standard 48-tooth wheel-speed encoder + 1920 Hz solenoid guard |
+| Hydroplaning onset / max loss | `22–75 m/s`, `Wet > 0.35`, max `-22%` | Estimated/Tuned | Standing-water speed-squared grip decay (neutral when dry) |
+| Tire relaxation / SU7 launch cap | `RelaxLong=0.03 m`, `LaunchEnvelope` | Tuned | Isolated empirical calibration preserving SU7 0–100/400 m baselines |
+
+## 4. Remaining Follow-Ups
 - Update `Tools/ForceGraphReport.py` and `Tools/DriverAssistBench.py` with a GT3 vehicle profile mode (1,300 kg, `CdA=0.95`, `ClA=2.40`, no EV battery identity) so GT3 captures pass all vehicle-specific balance gates automatically.
 - Capture visual HUD/audio clips in a windowed GPU session if owner requests a live visual review of shift lights/tach/blip cues.
 - Optional future polish: dedicated V10 10-cylinder firing-order audio voice (currently shares the racing-six synth driven by true V10 RPM/cut/blip/limiter), full 3D anti-dive/anti-squat pitch-jacking geometry, and per-car assist map UI.

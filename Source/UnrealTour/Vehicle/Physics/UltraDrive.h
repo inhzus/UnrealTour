@@ -36,6 +36,8 @@ namespace TourUltra
         // Empirical high-speed output envelope, calibrated on 100-200 km/h.
         // See Docs/UltraCalibration.md for normalization, uncertainty and holdouts.
         static constexpr double PowerFalloff=.20;
+        // Rotational inertia of one wheel + tire + brake rotor assembly [Estimated: 1.2 kg*m^2].
+        static constexpr double WheelInertiaKgM2=1.2;
     };
 
     // Per-vehicle chassis, engine, gearbox and aero parameters. Defaults are

@@ -912,8 +912,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             if (FMath::Abs(Vehicle->AssistSteerRateRadS)>1.e-4)
             {
                 const double AvgFrontOmega=.5*(Power.Wheel[0].WheelOmegaRad+Power.Wheel[1].WheelOmegaRad);
-                // Gyroscopic precession: tau = I_w * (omega_spin x omega_steer) along longitudinal roll axis.
-                const double GyroRollNm=FMath::Clamp(2.*1.2*AvgFrontOmega*Vehicle->AssistSteerRateRadS,-400.,400.);
+                // Gyroscopic precession: tau = 2 * I_w * (omega_spin x omega_steer) along longitudinal roll axis.
+                const double GyroRollNm=FMath::Clamp(2.*TourUltra::FSpec::WheelInertiaKgM2*AvgFrontOmega*Vehicle->AssistSteerRateRadS,-400.,400.);
                 const FVector Tgyro=Forward*GyroRollNm;
                 Step.TorqueTire+=Tgyro;
                 Torque+=Tgyro;

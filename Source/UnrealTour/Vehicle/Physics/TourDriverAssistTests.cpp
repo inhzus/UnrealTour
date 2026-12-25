@@ -485,6 +485,24 @@ bool FTourGT3GearboxAndStep4Test::RunTest(const FString&)
         VS.Gear=1; VS.PendingGear=1; VS.EngineRpm=8620.; VS.ClutchEngagement=0.;
         const FOutput LimOut=RunStep(VS,10.,1.,0.,Dt);
         TestTrue(TEXT("Hard ignition-cut limiter activates at redline"),LimOut.bLimiterActive);
+
+        // Physical conservation & kinematic sanity: gear ratios strictly monotone,
+        // 6th-gear redline speed matches kinematic R*omega/(ratio*final), and P = T*omega.
+        for (int32 G=0; G<5; ++G)
+            TestTrue(TEXT("GT3 gear ratios strictly decrease from 1st to 6th"),
+                Gt3Prof.GearRatios[G]>Gt3Prof.GearRatios[G+1]&&Gt3Prof.GearRatios[G+1]>0.);
+        const double RedlineWheelMps=(Gt3Prof.RedlineRpm*2.*UE_DOUBLE_PI/60.)*Gt3Prof.WheelRadiusM/
+            (Gt3Prof.GearRatios[5]*Gt3Prof.FinalDrive);
+        TestTrue(TEXT("GT3 6th-gear kinematic redline speed matches GT3 track gearing (285-310 km/h)"),
+            RedlineWheelMps*3.6>285.&&RedlineWheelMps*3.6<310.);
+        // Wheel angular momentum sanity during off-controller ABS-off braking: omega decreases.
+        FVehicleState VLock; VLock.ApplyProfile(Gt3Prof);
+        TourBrakeController::ApplyAbsMode(VLock.BrakeControllerConfig.Abs,TourBrakeController::EAbsMode::Off);
+        VLock.WheelOmega[0]=40./Gt3Prof.WheelRadiusM; VLock.WheelDynInitialized[0]=true;
+        const double Omega0=VLock.WheelOmega[0];
+        for (int32 K=0; K<15; ++K) RunStep(VLock,40.,0.,1.,Dt);
+        TestTrue(TEXT("Off-controller braking decelerates wheel omega via I_w d(omega)/dt"),
+            VLock.WheelOmega[0]<Omega0);
     }
 
     // 4. Step 4 thermal-hydraulic EBD/ESC arbitration, coast/regen TV, and Step 6 hydroplaning.

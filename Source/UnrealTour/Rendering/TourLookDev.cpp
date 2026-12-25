@@ -321,49 +321,59 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 {
 	ConfigureCameraPostProcess(PP);
 
-	// Studio exposure calibrated for physical candela RectLights inside the enclosed
-	// dark infinity cyclorama: preserves deep velvety obsidian blacks, rich metallic
-	// paint saturation, legible dark forged wheels/calipers, and silky highlight rolloff.
+	// Calibrated daylight + studio gallery exposure for the GT7-inspired glass-atrium
+	// motorsport pavilion: luminous architectural concrete & sunlit sky backdrop with
+	// rich clearcoat highlights, legible dark tires/carbon, and clean ACES rolloff.
 	PP.bOverride_AutoExposureMethod = true;
 	PP.AutoExposureMethod = AEM_Manual;
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = -0.35f;
+	PP.AutoExposureBias = -0.26f;
 
-	// Photographic studio ACES curve with silky highlight rolloff on overhead softboxes.
+	// Photographic GT7-style ACES filmic curve: smooth highlight rolloff on bright
+	// paints & sunlit sky while keeping deep metallic/carbon shadow tones crisp.
 	PP.bOverride_FilmSlope = true;
-	PP.FilmSlope = 0.90f;
+	PP.FilmSlope = 0.92f;
 	PP.bOverride_FilmToe = true;
 	PP.FilmToe = 0.52f;
 	PP.bOverride_FilmShoulder = true;
-	PP.FilmShoulder = 0.32f;
+	PP.FilmShoulder = 0.34f;
 	PP.bOverride_FilmWhiteClip = true;
-	PP.FilmWhiteClip = 0.04f;
+	PP.FilmWhiteClip = 0.05f;
 
-	// Neutral-clean studio color response without outdoor alpine blue shadow bias.
+	// Clean photographic gallery grading: neutral daylight whites, vivid paint saturation.
 	PP.bOverride_ColorSaturation = true;
 	PP.ColorSaturation = FVector4(1.06f, 1.06f, 1.06f, 1.0f);
 	PP.bOverride_ColorContrast = true;
 	PP.ColorContrast = FVector4(1.05f, 1.05f, 1.05f, 1.0f);
 	PP.bOverride_ColorGammaShadows = true;
-	PP.ColorGammaShadows = FVector4(1.00f, 1.00f, 1.01f, 1.0f);
+	PP.ColorGammaShadows = FVector4(0.995f, 1.00f, 1.01f, 1.0f);
 	PP.bOverride_ColorGainHighlights = true;
-	PP.ColorGainHighlights = FVector4(1.00f, 1.00f, 1.00f, 1.0f);
+	PP.ColorGainHighlights = FVector4(1.015f, 1.005f, 0.99f, 1.0f);
 
-	// Tight optical bloom only on headlamps, brake lamps, and crisp specular glints.
+	// Subtle optical bloom on linear softbox reflections, headlamps, and sunlit edges.
 	PP.bOverride_BloomIntensity = true;
-	PP.BloomIntensity = 0.22f;
+	PP.BloomIntensity = 0.28f;
 	PP.bOverride_BloomThreshold = true;
-	PP.BloomThreshold = 2.0f;
+	PP.BloomThreshold = 1.65f;
 	PP.bOverride_BloomSizeScale = true;
-	PP.BloomSizeScale = 2.2f;
+	PP.BloomSizeScale = 2.6f;
 
-	// Crisp studio edge framing without artificial dark corners over the seamless void.
+	// Gentle photographic vignette focusing the eye cleanly on the vehicle.
 	PP.bOverride_VignetteIntensity = true;
-	PP.VignetteIntensity = 0.12f;
+	PP.VignetteIntensity = 0.22f;
 
-	// High-precision Lumen reflections for clear-coat bodywork, glazing, and glossy studio floor.
+	// Gentle 70mm telephoto Depth-of-Field: keeps the entire car tack-sharp while
+	// softly melting the 16 m distant atrium colonnade & sunlit sky into creamy bokeh.
+	PP.bOverride_DepthOfFieldFstop = true;
+	PP.DepthOfFieldFstop = 2.8f;
+	PP.bOverride_DepthOfFieldSensorWidth = true;
+	PP.DepthOfFieldSensorWidth = 36.f;
+	PP.bOverride_DepthOfFieldFocalDistance = true;
+	PP.DepthOfFieldFocalDistance = 980.f;
+
+	// High-precision Lumen reflections & GI for clear-coat paint, glass, and satin concrete floor.
 	PP.bOverride_LumenReflectionQuality = true;
 	PP.LumenReflectionQuality = 1.75f;
 	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;

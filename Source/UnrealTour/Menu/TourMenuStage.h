@@ -6,6 +6,7 @@
 #include "TourMenuStage.generated.h"
 
 class UProceduralMeshComponent;
+class UStaticMeshComponent;
 class USceneCaptureComponent2D;
 class UTextureRenderTarget2D;
 class UMaterialInstanceDynamic;
@@ -74,8 +75,7 @@ private:
     UPROPERTY() TObjectPtr<USceneComponent> Root;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> MapComp;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> PulseComp;
-    UPROPERTY() TObjectPtr<UProceduralMeshComponent> ShowroomComp;
-    UPROPERTY() TObjectPtr<UProceduralMeshComponent> SoftboxComp;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> ShowroomGalleryComp;
     UPROPERTY() TObjectPtr<USceneCaptureComponent2D> Capture;
     UPROPERTY() TObjectPtr<UTextureRenderTarget2D> PreviewTarget;
     UPROPERTY() TObjectPtr<ATourCarBody> PreviewCar;

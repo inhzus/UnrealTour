@@ -361,20 +361,20 @@ namespace TourMenu
                 Mesh.Ground.QuadFacing(A2v, B2v, B3, A3, Outward);
             }
         };
-        TArray<FVector2D> Edge;
+        TArray<FVector2D> SkirtEdge;
         const int32 Seg = 48;
-        Edge.Reset();
-        for (int32 I = 0; I <= Seg; ++I) Edge.Add(FVector2D(FMath::Lerp(-TileHalfX, TileHalfX, double(I) / Seg), -TileHalfY));
-        AddSkirtWall(Edge, FVector(0, -1, 0));
-        Edge.Reset();
-        for (int32 I = 0; I <= Seg; ++I) Edge.Add(FVector2D(FMath::Lerp(TileHalfX, -TileHalfX, double(I) / Seg), TileHalfY));
-        AddSkirtWall(Edge, FVector(0, 1, 0));
-        Edge.Reset();
-        for (int32 I = 0; I <= Seg; ++I) Edge.Add(FVector2D(-TileHalfX, FMath::Lerp(TileHalfY, -TileHalfY, double(I) / Seg)));
-        AddSkirtWall(Edge, FVector(-1, 0, 0));
-        Edge.Reset();
-        for (int32 I = 0; I <= Seg; ++I) Edge.Add(FVector2D(TileHalfX, FMath::Lerp(-TileHalfY, TileHalfY, double(I) / Seg)));
-        AddSkirtWall(Edge, FVector(1, 0, 0));
+        SkirtEdge.Reset();
+        for (int32 I = 0; I <= Seg; ++I) SkirtEdge.Add(FVector2D(FMath::Lerp(-TileHalfX, TileHalfX, double(I) / Seg), -TileHalfY));
+        AddSkirtWall(SkirtEdge, FVector(0, -1, 0));
+        SkirtEdge.Reset();
+        for (int32 I = 0; I <= Seg; ++I) SkirtEdge.Add(FVector2D(FMath::Lerp(TileHalfX, -TileHalfX, double(I) / Seg), TileHalfY));
+        AddSkirtWall(SkirtEdge, FVector(0, 1, 0));
+        SkirtEdge.Reset();
+        for (int32 I = 0; I <= Seg; ++I) SkirtEdge.Add(FVector2D(-TileHalfX, FMath::Lerp(TileHalfY, -TileHalfY, double(I) / Seg)));
+        AddSkirtWall(SkirtEdge, FVector(-1, 0, 0));
+        SkirtEdge.Reset();
+        for (int32 I = 0; I <= Seg; ++I) SkirtEdge.Add(FVector2D(TileHalfX, FMath::Lerp(-TileHalfY, TileHalfY, double(I) / Seg)));
+        AddSkirtWall(SkirtEdge, FVector(1, 0, 0));
 
         // ---- Studio table under the diorama, with a thin emissive rim ring ----
         const double TableRadius = FMath::Sqrt(Mesh.FitWidth * Mesh.FitWidth + Mesh.FitHeight * Mesh.FitHeight) * 0.86 + 60.;

@@ -9,6 +9,8 @@
 #include "Components/RectLightComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "ContentStreaming.h"
 #include "Engine/World.h"
@@ -28,129 +30,37 @@ namespace
             Mesh.Tangents, false);
     }
 
-    // Disc with normalized [0..1] radial UV coordinates centered at (0.5, 0.5)
-    // so M_ShowroomFloor smoothly fades reflections into infinite studio darkness.
-    void AddStudioFloorDisc(TourMenu::FMeshSection& Mesh, double Radius, double CenterZ, int32 Rings, int32 Sides)
+    // Rotate the entire showroom rig (car, 70mm telephoto camera & studio lights) around
+    // the pavilion center so the world's golden afternoon sun (+134 deg azimuth, 31 deg
+    // elevation) rakes at a 48-degree sculptural cross-light angle across the car's hero
+    // front-left 3/4 flank AND warmly sunlit-washes the pale limestone gallery colonnade
+    // behind the car against a serene azure sky (zero harsh backlit silhouette!).
+    constexpr double ShowroomRigYawDeg = 220.0;
+    constexpr float ShowroomCarHeroYaw = float(6.0 + ShowroomRigYawDeg);
+
+    FVector RotateShowroomOffset(const FVector& LocalOffset)
     {
-        const FLinearColor White(1.f, 1.f, 1.f, 1.f);
-        auto AddPt = [&](double X, double Y)
-        {
-            const int32 Idx = Mesh.Positions.Add(FVector(X, Y, CenterZ));
-            Mesh.Normals.Add(FVector::UpVector);
-            Mesh.Colors.Add(White);
-            Mesh.UVs.Add(FVector2D(0.5 + X / (2. * Radius), 0.5 + Y / (2. * Radius)));
-            Mesh.Tangents.Emplace(FVector(1., 0., 0.), false);
-            return Idx;
-        };
-        const int32 Center = AddPt(0., 0.);
-        TArray<TArray<int32>> RingIdx;
-        RingIdx.SetNum(Rings);
-        for (int32 R = 0; R < Rings; ++R)
-        {
-            const double Frac = double(R + 1) / Rings;
-            const double Rad = Radius * (Frac * Frac * 0.65 + Frac * 0.35);
-            RingIdx[R].Reserve(Sides);
-            for (int32 S = 0; S < Sides; ++S)
-            {
-                const double A = 2. * UE_DOUBLE_PI * S / Sides;
-                RingIdx[R].Add(AddPt(FMath::Cos(A) * Rad, FMath::Sin(A) * Rad));
-            }
-        }
-        for (int32 S = 0; S < Sides; ++S)
-            Mesh.TriFacing(Center, RingIdx[0][S], RingIdx[0][(S + 1) % Sides], FVector::UpVector);
-        for (int32 R = 1; R < Rings; ++R)
-        {
-            for (int32 S = 0; S < Sides; ++S)
-            {
-                const int32 Next = (S + 1) % Sides;
-                Mesh.QuadFacing(RingIdx[R - 1][S], RingIdx[R][S], RingIdx[R][Next], RingIdx[R - 1][Next], FVector::UpVector);
-            }
-        }
+        return FRotator(0.0, ShowroomRigYawDeg, 0.0).RotateVector(LocalOffset);
     }
 
-    // Enclosed matte-black infinity cyclorama dome (walls + solid roof cap) with
-    // azimuthal UV0.x in [0..1] and elevation UV0.y in [0..1] so M_ShowroomDome keeps
-    // the background behind the car velvety black while wrapping soft studio reflection
-    // cards behind the camera and overhead for metallic & clear-coat finishes.
-    void AddStudioDome(TourMenu::FMeshSection& Mesh, double Radius, double ZLow, double ZHigh, int32 Sides)
-    {
-        const FLinearColor White(1.f, 1.f, 1.f, 1.f);
-        auto AddDomeVert = [&](const FVector& Pos, const FVector& Normal, double U, double V)
-        {
-            const int32 Idx = Mesh.Positions.Add(Pos);
-            Mesh.Normals.Add(Normal);
-            Mesh.Colors.Add(White);
-            Mesh.UVs.Add(FVector2D(U, V));
-            Mesh.Tangents.Emplace(FVector(1., 0., 0.), false);
-            return Idx;
-        };
-        constexpr int32 Rings = 10;
-        TArray<TArray<int32>> Grid;
-        Grid.SetNum(Rings + 1);
-        for (int32 R = 0; R <= Rings; ++R)
-        {
-            const double V = double(R) / Rings;
-            const double Z = FMath::Lerp(ZLow, ZHigh, V);
-            Grid[R].Reserve(Sides + 1);
-            for (int32 I = 0; I <= Sides; ++I)
-            {
-                const double U = double(I) / Sides;
-                const double A = 2. * UE_DOUBLE_PI * U;
-                const FVector Inward(-FMath::Cos(A), -FMath::Sin(A), 0.);
-                Grid[R].Add(AddDomeVert(FVector(FMath::Cos(A) * Radius, FMath::Sin(A) * Radius, Z), Inward, U, V * 0.85));
-            }
-        }
-        for (int32 R = 0; R < Rings; ++R)
-        {
-            for (int32 I = 0; I < Sides; ++I)
-            {
-                const double Am = 2. * UE_DOUBLE_PI * (I + 0.5) / Sides;
-                const FVector Inward(-FMath::Cos(Am), -FMath::Sin(Am), 0.);
-                Mesh.QuadFacing(Grid[R][I], Grid[R][I + 1], Grid[R + 1][I + 1], Grid[R + 1][I], Inward);
-            }
-        }
-        // Solid roof cap at ZHigh (UV.y = 0.85..1.0)
-        const int32 CapCenter = AddDomeVert(FVector(0., 0., ZHigh), -FVector::UpVector, 0.5, 1.0);
-        for (int32 I = 0; I < Sides; ++I)
-            Mesh.TriFacing(CapCenter, Grid[Rings][I], Grid[Rings][I + 1], -FVector::UpVector);
-    }
-
-    // Clean feathered studio softbox diffuser panel with UV0 in [0..1]^2.
-    void AddSoftboxQuad(TourMenu::FMeshSection& Mesh, const FVector& Center, const FVector& RightAxis,
-                        const FVector& UpAxis, double HalfW, double HalfH, const FVector& Normal)
-    {
-        const FLinearColor White(1.f, 1.f, 1.f, 1.f);
-        auto AddCorner = [&](const FVector& Pos, double U, double V)
-        {
-            const int32 Idx = Mesh.Positions.Add(Pos);
-            Mesh.Normals.Add(Normal);
-            Mesh.Colors.Add(White);
-            Mesh.UVs.Add(FVector2D(U, V));
-            Mesh.Tangents.Emplace(RightAxis, false);
-            return Idx;
-        };
-        const int32 A = AddCorner(Center - RightAxis * HalfW - UpAxis * HalfH, 0., 0.);
-        const int32 B = AddCorner(Center + RightAxis * HalfW - UpAxis * HalfH, 1., 0.);
-        const int32 C = AddCorner(Center + RightAxis * HalfW + UpAxis * HalfH, 1., 1.);
-        const int32 D = AddCorner(Center - RightAxis * HalfW + UpAxis * HalfH, 0., 1.);
-        Mesh.QuadFacing(A, B, C, D, Normal);
-    }
-
-    void SetStudioChannelOnly(UPrimitiveComponent* Prim)
+    // Enable BOTH Channel 0 (daylight Sun & Sky) and Channel 1 (studio softbox RectLights)
+    // on the showroom car and gallery so natural HDR daylight + precision automotive studio
+    // light banks sculpt the car together while studio lights stay isolated from the track.
+    void EnableShowroomLightingChannels(UPrimitiveComponent* Prim)
     {
         if (!Prim) return;
-        Prim->LightingChannels.bChannel0 = false;
+        Prim->LightingChannels.bChannel0 = true;
         Prim->LightingChannels.bChannel1 = true;
         Prim->LightingChannels.bChannel2 = false;
         Prim->MarkRenderStateDirty();
     }
 
-    void ApplyStudioChannelToActor(AActor* Actor)
+    void ApplyShowroomChannelsToActor(AActor* Actor)
     {
         if (!Actor) return;
         TInlineComponentArray<UPrimitiveComponent*> Prims;
         Actor->GetComponents<UPrimitiveComponent>(Prims);
-        for (UPrimitiveComponent* P : Prims) SetStudioChannelOnly(P);
+        for (UPrimitiveComponent* P : Prims) EnableShowroomLightingChannels(P);
         TArray<AActor*> Children;
         Actor->GetAttachedActors(Children, true, true);
         for (AActor* Child : Children)
@@ -158,7 +68,7 @@ namespace
             if (!Child) continue;
             TInlineComponentArray<UPrimitiveComponent*> ChildPrims;
             Child->GetComponents<UPrimitiveComponent>(ChildPrims);
-            for (UPrimitiveComponent* P : ChildPrims) SetStudioChannelOnly(P);
+            for (UPrimitiveComponent* P : ChildPrims) EnableShowroomLightingChannels(P);
         }
     }
 }
@@ -183,15 +93,15 @@ ATourMenuStage::ATourMenuStage()
     };
     MapComp = MakeProcMesh(TEXT("TrackRelief"));
     PulseComp = MakeProcMesh(TEXT("LapPulse"));
-    ShowroomComp = MakeProcMesh(TEXT("Showroom"));
-    ShowroomComp->SetRelativeLocation(FVector(0, ShowroomOffsetY, 0));
-    SetStudioChannelOnly(ShowroomComp);
 
-    SoftboxComp = MakeProcMesh(TEXT("ShowroomSoftboxes"));
-    SoftboxComp->SetupAttachment(Root);
-    SoftboxComp->SetRelativeLocation(FVector(0, ShowroomOffsetY, 0));
-    SoftboxComp->SetCastShadow(false);
-    SetStudioChannelOnly(SoftboxComp);
+    ShowroomGalleryComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShowroomGallery"));
+    ShowroomGalleryComp->SetupAttachment(Root);
+    ShowroomGalleryComp->SetRelativeLocation(FVector(0, ShowroomOffsetY, 0));
+    ShowroomGalleryComp->SetMobility(EComponentMobility::Movable);
+    ShowroomGalleryComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ShowroomGalleryComp->SetGenerateOverlapEvents(false);
+    ShowroomGalleryComp->SetCanEverAffectNavigation(false);
+    EnableShowroomLightingChannels(ShowroomGalleryComp);
 
     auto MakeStudioLight = [this](const TCHAR* Name)
     {
@@ -199,7 +109,8 @@ ATourMenuStage::ATourMenuStage()
         Light->SetupAttachment(Root);
         Light->SetMobility(EComponentMobility::Movable);
         Light->SetIntensityUnits(ELightUnits::Candelas);
-        Light->SetAttenuationRadius(2400.f);
+        Light->SetAttenuationRadius(2600.f);
+        // Channel 1 only so studio fill/rim softboxes never spill onto the diorama or track.
         Light->LightingChannels.bChannel0 = false;
         Light->LightingChannels.bChannel1 = true;
         Light->LightingChannels.bChannel2 = false;
@@ -220,20 +131,25 @@ ATourMenuStage::ATourMenuStage()
     Capture->bAlwaysPersistRenderingState = true;
     Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
     Capture->FOVAngle = 30.f;
-    // Isolate the showroom studio from outdoor sky/atmosphere/fog while enabling
-    // full Lumen GI & reflections so paint clear-coat, glass, carbon, calipers, and
-    // the seamless dark studio floor gleam with crisp automotive softbox reflections.
-    Capture->ShowFlags.SetAtmosphere(false);
-    Capture->ShowFlags.SetFog(false);
+    // Full sunlit GT7 Brand Central glass-atrium environment: real SkyAtmosphere,
+    // Volumetric Clouds, 512px real-time SkyLight, and Lumen GI/Reflections so every
+    // paint finish reflects luminous sky, clouds, gallery architecture & linear light banks.
+    Capture->ShowFlags.SetAtmosphere(true);
+    Capture->ShowFlags.SetFog(true);
     Capture->ShowFlags.SetVolumetricFog(false);
-    Capture->ShowFlags.SetCloud(false);
-    Capture->ShowFlags.SetSkyLighting(false);
+    Capture->ShowFlags.SetCloud(true);
+    Capture->ShowFlags.SetSkyLighting(true);
     Capture->ShowFlags.SetLumenGlobalIllumination(true);
     Capture->ShowFlags.SetLumenReflections(true);
 }
 
 void ATourMenuStage::ConfigureStudioLights()
 {
+    const FVector Origin(0., ShowroomOffsetY, 0.);
+    auto ToStage = [&Origin](const FVector& Offset)
+    {
+        return Origin + RotateShowroomOffset(Offset);
+    };
     auto AimAt = [](USceneComponent* Comp, const FVector& Pos, const FVector& Target)
     {
         Comp->SetRelativeLocation(Pos);
@@ -241,96 +157,88 @@ void ATourMenuStage::ConfigureStudioLights()
     };
     const FVector CarMid(0., ShowroomOffsetY, 56.);
 
-    // 1) Overhead primary automotive softbox bank: paints a crisp longitudinal
-    //    highlight ribbon across roof, bonnet, glazing, and fender shoulders.
+    // Layered cleanly on top of the glass-atrium natural daylight (Sun + SkyLight):
+    // 1) Overhead linear studio softbox bank: paints crisp elongated GT7 light-bar
+    //    highlights down the hood, roof, windscreen, and fenders.
     if (StudioOverhead)
     {
-        StudioOverhead->SetRelativeLocation(FVector(10., ShowroomOffsetY, 440.));
-        StudioOverhead->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
-        StudioOverhead->SetSourceWidth(620.f);
-        StudioOverhead->SetSourceHeight(140.f);
-        StudioOverhead->SetBarnDoorAngle(52.f);
-        StudioOverhead->SetBarnDoorLength(44.f);
-        StudioOverhead->SetLightColor(FLinearColor(1.0f, 0.985f, 0.96f));
-        StudioOverhead->SetIntensity(34.f);
-        StudioOverhead->SetSpecularScale(0.75f);
-        StudioOverhead->SetCastShadows(true);
-        StudioOverhead->ShadowBias = 0.25f;
-        StudioOverhead->ContactShadowLengthInWS = true;
-        StudioOverhead->ContactShadowLength = 14.f;
+        StudioOverhead->SetRelativeLocation(FVector(0., ShowroomOffsetY, 475.));
+        StudioOverhead->SetRelativeRotation(FRotator(-90.f, float(ShowroomRigYawDeg), 0.f));
+        StudioOverhead->SetSourceWidth(780.f);
+        StudioOverhead->SetSourceHeight(190.f);
+        StudioOverhead->SetBarnDoorAngle(60.f);
+        StudioOverhead->SetBarnDoorLength(36.f);
+        StudioOverhead->SetLightColor(FLinearColor(1.0f, 0.99f, 0.97f));
+        StudioOverhead->SetIntensity(36.f);
+        StudioOverhead->SetSpecularScale(1.30f);
+        StudioOverhead->SetCastShadows(false);
     }
 
-    // 2) Front-left hero key softbox: sculpts nose, front fenders, headlamps,
-    //    doors, and brings clean definition to rims, discs, and calipers.
+    // 2) Front-left hero key softbox: models nose creases, splitter, headlamps, and cabin.
     if (StudioKey)
     {
-        AimAt(StudioKey, FVector(560., ShowroomOffsetY - 490., 280.), CarMid + FVector(15., 0., 12.));
-        StudioKey->SetSourceWidth(420.f);
+        AimAt(StudioKey, ToStage(FVector(580., -510., 265.)), CarMid + RotateShowroomOffset(FVector(20., 0., 10.)));
+        StudioKey->SetSourceWidth(440.f);
         StudioKey->SetSourceHeight(180.f);
-        StudioKey->SetBarnDoorAngle(50.f);
-        StudioKey->SetLightColor(FLinearColor(1.0f, 0.975f, 0.935f));
-        StudioKey->SetIntensity(50.f);
-        StudioKey->SetSpecularScale(0.85f);
-        StudioKey->SetCastShadows(true);
-        StudioKey->ShadowBias = 0.30f;
+        StudioKey->SetBarnDoorAngle(54.f);
+        StudioKey->SetLightColor(FLinearColor(1.0f, 0.98f, 0.95f));
+        StudioKey->SetIntensity(44.f);
+        StudioKey->SetSpecularScale(1.05f);
+        StudioKey->SetCastShadows(false);
     }
 
-    // 3) Elevated rear-right sculpting cool rim strip: positioned high & steep so its
-    //    floor reflection falls off-camera while carving a razor-sharp cool highlight
-    //    along roofline, rear wing, C-pillar, and haunches against the dark void.
+    // 3) Elevated rear-right sculpting rim strip: crisp specular edge highlight along
+    //    roofline, rear wing, C-pillar, and haunches.
     if (StudioRim)
     {
-        AimAt(StudioRim, FVector(-360., ShowroomOffsetY + 340., 430.), CarMid + FVector(-20., 0., 22.));
-        StudioRim->SetSourceWidth(540.f);
-        StudioRim->SetSourceHeight(95.f);
-        StudioRim->SetBarnDoorAngle(40.f);
-        StudioRim->SetBarnDoorLength(45.f);
-        StudioRim->SetLightColor(FLinearColor(0.74f, 0.87f, 1.0f));
-        StudioRim->SetIntensity(76.f);
-        StudioRim->SetSpecularScale(0.95f);
+        AimAt(StudioRim, ToStage(FVector(-410., 370., 390.)), CarMid + RotateShowroomOffset(FVector(-20., 0., 22.)));
+        StudioRim->SetSourceWidth(560.f);
+        StudioRim->SetSourceHeight(110.f);
+        StudioRim->SetBarnDoorAngle(46.f);
+        StudioRim->SetLightColor(FLinearColor(0.88f, 0.94f, 1.0f));
+        StudioRim->SetIntensity(48.f);
+        StudioRim->SetSpecularScale(1.30f);
         StudioRim->SetCastShadows(false);
     }
 
-    // 4) Low-height wheel, caliper & lower aero kicker: lifts dark forged rims,
-    //    carbon splitters, and brake hardware cleanly without floor hotspot glare.
+    // 4) Low wheel, caliper & carbon splitter fill: lifts dark forged rims, rotors,
+    //    and yellow/red calipers out of wheel-arch shadow cleanly.
     if (StudioWheelFill)
     {
-        AimAt(StudioWheelFill, FVector(310., ShowroomOffsetY - 520., 76.), FVector(0., ShowroomOffsetY, 52.));
-        StudioWheelFill->SetSourceWidth(480.f);
-        StudioWheelFill->SetSourceHeight(90.f);
-        StudioWheelFill->SetBarnDoorAngle(58.f);
-        StudioWheelFill->SetLightColor(FLinearColor(0.95f, 0.97f, 1.0f));
+        AimAt(StudioWheelFill, ToStage(FVector(310., -540., 74.)), FVector(0., ShowroomOffsetY, 48.));
+        StudioWheelFill->SetSourceWidth(520.f);
+        StudioWheelFill->SetSourceHeight(95.f);
+        StudioWheelFill->SetBarnDoorAngle(62.f);
+        StudioWheelFill->SetLightColor(FLinearColor(0.96f, 0.98f, 1.0f));
         StudioWheelFill->SetIntensity(28.f);
-        StudioWheelFill->SetSpecularScale(0.28f);
+        StudioWheelFill->SetSpecularScale(0.45f);
         StudioWheelFill->SetCastShadows(false);
     }
 
-    // 5) Rear-left cool counter-rim: keeps rear wing endplates, C-pillar, diffuser,
-    //    and rear flank sculptural throughout the turntable rotation.
+    // 5) Rear-left counter-rim for continuous rear-quarter definition.
     if (StudioCounterRim)
     {
-        AimAt(StudioCounterRim, FVector(-460., ShowroomOffsetY - 410., 240.), CarMid + FVector(-110., 0., 18.));
-        StudioCounterRim->SetSourceWidth(520.f);
-        StudioCounterRim->SetSourceHeight(165.f);
+        AimAt(StudioCounterRim, ToStage(FVector(-460., -410., 230.)), CarMid + RotateShowroomOffset(FVector(-110., 0., 16.)));
+        StudioCounterRim->SetSourceWidth(480.f);
+        StudioCounterRim->SetSourceHeight(150.f);
         StudioCounterRim->SetBarnDoorAngle(56.f);
-        StudioCounterRim->SetLightColor(FLinearColor(0.84f, 0.91f, 1.0f));
-        StudioCounterRim->SetIntensity(44.f);
-        StudioCounterRim->SetSpecularScale(1.15f);
+        StudioCounterRim->SetLightColor(FLinearColor(0.90f, 0.94f, 1.0f));
+        StudioCounterRim->SetIntensity(22.f);
+        StudioCounterRim->SetSpecularScale(0.95f);
         StudioCounterRim->SetCastShadows(false);
     }
 
-    // 6) Broad analytical flank softbox scrim (evaluated directly on metallic PBR
-    //    coachwork so high-metallic Space Silver & Obsidian Black pick up silky
-    //    continuous automotive studio gradients along doors, haunches, and hood).
+    // 6) Broad flank linear softbox scrim: draws a silky horizontal automotive highlight
+    //    streak across curved metallic doors and fender haunches.
     if (StudioFlankBank)
     {
-        AimAt(StudioFlankBank, FVector(120., ShowroomOffsetY - 640., 210.), CarMid + FVector(0., 0., 16.));
+        AimAt(StudioFlankBank, ToStage(FVector(120., -650., 210.)), CarMid + RotateShowroomOffset(FVector(0., 0., 16.)));
         StudioFlankBank->SetSourceWidth(840.f);
-        StudioFlankBank->SetSourceHeight(260.f);
-        StudioFlankBank->SetBarnDoorAngle(76.f);
-        StudioFlankBank->SetLightColor(FLinearColor(0.91f, 0.95f, 1.0f));
-        StudioFlankBank->SetIntensity(26.f);
-        StudioFlankBank->SetSpecularScale(1.65f);
+        StudioFlankBank->SetSourceHeight(210.f);
+        StudioFlankBank->SetBarnDoorAngle(72.f);
+        StudioFlankBank->SetLightColor(FLinearColor(0.97f, 0.985f, 1.0f));
+        StudioFlankBank->SetIntensity(20.f);
+        StudioFlankBank->SetSpecularScale(1.45f);
         StudioFlankBank->SetCastShadows(false);
     }
 }
@@ -377,32 +285,13 @@ bool ATourMenuStage::EnsureInitialized()
     MatAccents = MakeCarMaterial(White, 0.22f, 0.88f, 0.64f, 0.50f, 0.05f, 0.20f);
     MatPulse = MakeCarMaterial(White, 0.18f, 0.08f, 0.60f, 0.40f, 0.05f, 10.5f);
 
-    if (UMaterialInterface* FloorBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_ShowroomFloor.M_ShowroomFloor")))
-        MatShowroomFloor = UMaterialInstanceDynamic::Create(FloorBase, this);
-    else
-        MatShowroomFloor = MakeCarMaterial(White, 0.18f, 0.04f, 0.50f, 0.55f, 0.06f, 0.0f);
-
-    if (UMaterialInterface* DomeBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_ShowroomDome.M_ShowroomDome")))
-        MatShowroomDome = UMaterialInstanceDynamic::Create(DomeBase, this);
-    else
-        MatShowroomDome = MakeCarMaterial(White, 1.0f, 0.0f, 0.0f, 0.0f, 0.10f, 0.0f);
-
-    if (UMaterialInterface* SoftBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_ShowroomSoftbox.M_ShowroomSoftbox")))
-    {
-        MatShowroomSoftbox = UMaterialInstanceDynamic::Create(SoftBase, this);
-        MatShowroomSoftbox->SetVectorParameterValue(TEXT("SoftboxColor"), FLinearColor(1.0f, 0.985f, 0.96f, 1.f));
-        MatShowroomSoftbox->SetScalarParameterValue(TEXT("Intensity"), 2.8f);
-    }
-    else
-    {
-        MatShowroomSoftbox = MakeCarMaterial(FLinearColor(1.f, 0.985f, 0.96f, 1.f), 0.4f, 0.f, 0.2f, 0.f, 0.1f, 8.f);
-    }
-
     BuildShowroom();
 
     PreviewTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("MenuShowroomRT"));
     PreviewTarget->RenderTargetFormat = RTF_RGBA8;
-    PreviewTarget->ClearColor = FLinearColor(0.001f, 0.0012f, 0.002f, 1.f);
+    PreviewTarget->ClearColor = FLinearColor(0.22f, 0.25f, 0.30f, 1.f);
+    PreviewTarget->AddressX = TA_Clamp;
+    PreviewTarget->AddressY = TA_Clamp;
     PreviewTarget->bAutoGenerateMips = false;
     PreviewTarget->InitAutoFormat(PreviewWidth, PreviewHeight);
     PreviewTarget->UpdateResourceImmediate(true);
@@ -410,11 +299,13 @@ bool ATourMenuStage::EnsureInitialized()
     FTourLookDev::ConfigureShowroomPostProcess(Capture->PostProcessSettings);
     Capture->PostProcessBlendWeight = 1.f;
 
-    // Flagship 70mm telephoto front-left three-quarter automotive framing.
-    const FVector CarTargetLocal(10., ShowroomOffsetY, 54.);
-    const FVector CamLocal(710., ShowroomOffsetY - 600., 146.);
+    // Flagship 70mm telephoto front-left three-quarter automotive framing (sun-lit orientation).
+    const FVector Origin(0., ShowroomOffsetY, 0.);
+    const FVector CarTargetLocal = Origin + RotateShowroomOffset(FVector(10., 0., 56.));
+    const FVector CamLocal = Origin + RotateShowroomOffset(FVector(785., -620., 134.));
     const FRotator Look = FRotationMatrix::MakeFromX(CarTargetLocal - CamLocal).Rotator();
     Capture->SetRelativeLocationAndRotation(CamLocal, Look);
+    Capture->PostProcessSettings.DepthOfFieldFocalDistance = float(FVector::Dist(CamLocal, CarTargetLocal));
     PreviewLocation = GetActorLocation() + FVector(0, ShowroomOffsetY, 50.5);
 
     return true;
@@ -422,35 +313,15 @@ bool ATourMenuStage::EnsureInitialized()
 
 void ATourMenuStage::BuildShowroom()
 {
-    ShowroomComp->ClearAllMeshSections();
-    SoftboxComp->ClearAllMeshSections();
-
-    TourMenu::FMeshSection Floor, Dome, Softboxes;
-    // Seamless dark obsidian studio floor (fades smoothly to void with zero horizon line).
-    AddStudioFloorDisc(Floor, 2400., 0., 18, 96);
-    // Enclosed matte-black infinity dome that shields the studio from outdoor light.
-    AddStudioDome(Dome, 2500., -20., 1350., 64);
-
-    // Overhead studio softbox reflection panels positioned strictly ABOVE the 30-deg
-    // telephoto camera frustum (high enough that floor specular stays dark & moody).
-    AddSoftboxQuad(Softboxes, FVector(10., 0., 455.), FVector(1., 0., 0.), FVector(0., 1., 0.),
-                   310., 85., -FVector::UpVector);
-    // High far-side shoulder accent strip for crisp roofline/haunch contour.
-    const FVector SideNorm = FVector(0., -0.50, -0.866).GetSafeNormal();
-    const FVector SideUp = (FVector(1., 0., 0.) ^ SideNorm).GetSafeNormal();
-    AddSoftboxQuad(Softboxes, FVector(-20., 310., 420.), FVector(1., 0., 0.), SideUp,
-                   300., 38., SideNorm);
-
-    UploadSection(ShowroomComp, 0, Floor);
-    UploadSection(ShowroomComp, 1, Dome);
-    ShowroomComp->SetMaterial(0, MatShowroomFloor);
-    ShowroomComp->SetMaterial(1, MatShowroomDome);
-    SetStudioChannelOnly(ShowroomComp);
-
-    UploadSection(SoftboxComp, 0, Softboxes);
-    SoftboxComp->SetMaterial(0, MatShowroomSoftbox);
-    SoftboxComp->SetCastShadow(false);
-    SetStudioChannelOnly(SoftboxComp);
+    if (ShowroomGalleryComp)
+    {
+        if (UStaticMesh* GalleryMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Surface/SM_ShowroomGallery.SM_ShowroomGallery")))
+        {
+            ShowroomGalleryComp->SetStaticMesh(GalleryMesh);
+            ShowroomGalleryComp->SetRelativeRotation(FRotator(0.f, float(ShowroomRigYawDeg), 0.f));
+            EnableShowroomLightingChannels(ShowroomGalleryComp);
+        }
+    }
 }
 
 void ATourMenuStage::UploadMap()
@@ -481,8 +352,8 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
         PreviewVehicleId.Reset();
     }
     const TourVehicleRegistry::FVehicleEntry* RegEntry = TourVehicleRegistry::Find(Vehicle.RegistryId);
-    // Classic 41-degree automotive front-left three-quarter hero pose.
-    PreviewYaw = 6.f;
+    // Classic 41-degree automotive front-left three-quarter hero pose (aligned with sun-lit rig).
+    PreviewYaw = ShowroomCarHeroYaw;
     const FTransform SpawnTx(FRotator(0, PreviewYaw, 0), PreviewLocation);
     PreviewCar = GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), SpawnTx,
         this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -502,7 +373,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
             1.f, false, 0.f, PreviewCar, GetWorld());
         IStreamingManager::Get().StreamAllResources(0.4f);
     }
-    ApplyStudioChannelToActor(PreviewCar);
+    ApplyShowroomChannelsToActor(PreviewCar);
     if (UDecalComponent* Shadow = FTourLookDev::AttachCarGroundingShadow(PreviewCar))
     {
         const double Stretch = Layout.Base() / KestrelLayout.Base();
@@ -513,10 +384,12 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
     {
         const auto& Loaded = PreviewCar->Vehicle();
         const double Scale = Loaded.CameraScale > 0. ? Loaded.CameraScale : 1.;
-        const FVector CarTargetLocal(Loaded.BodyCentreCm * 0.25, ShowroomOffsetY, 54. * Scale);
-        const FVector CamLocal(785. * Scale, ShowroomOffsetY - 620. * Scale, 134. * Scale);
+        const FVector Origin(0., ShowroomOffsetY, 0.);
+        const FVector CarTargetLocal = Origin + RotateShowroomOffset(FVector(Loaded.BodyCentreCm * 0.25, 0., 56. * Scale));
+        const FVector CamLocal = Origin + RotateShowroomOffset(FVector(785. * Scale, -620. * Scale, 134. * Scale));
         const FRotator Look = FRotationMatrix::MakeFromX(CarTargetLocal - CamLocal).Rotator();
         Capture->SetRelativeLocationAndRotation(CamLocal, Look);
+        Capture->PostProcessSettings.DepthOfFieldFocalDistance = float(FVector::Dist(CamLocal, CarTargetLocal));
     }
     bForceCapture = true;
 }
@@ -592,8 +465,6 @@ void ATourMenuStage::TickCamera(float Dt)
     {
         case TourMenu::EMapView::TopDown:
         {
-            // Elevated helicopter showcase over the entire Silverstone venue, filled
-            // central infield, 3D woodlands, and rolling Northamptonshire horizon.
             const FVector Target(34000., 14000., 0.);
             const double Az = FMath::DegreesToRadians(-132. + 14. * FMath::Sin(T * 0.14));
             const double Dist = 104000.;
@@ -608,8 +479,6 @@ void ATourMenuStage::TickCamera(float Dt)
         }
         case TourMenu::EMapView::Cinematic:
         {
-            // Low-angle telephoto trackside sweep through Maggotts, Becketts, and Chapel
-            // looking across the filled infield & Stowe grandstands toward wooded hills.
             const FVector Target(76000., 31500., 550.);
             const double Az = FMath::DegreesToRadians(32. + 22. * FMath::Sin(T * 0.18));
             const double Dist = 24500.;
@@ -745,13 +614,12 @@ void ATourMenuStage::Tick(float Dt)
         if (!bSnap)
             PreviewYaw = FMath::Fmod(PreviewYaw + Dt * 7.5f, 360.f);
         else
-            PreviewYaw = 6.f;
+            PreviewYaw = ShowroomCarHeroYaw;
         PreviewCar->SetActorLocationAndRotation(PreviewLocation, FRotator(0, PreviewYaw, 0));
     }
     TickCamera(Dt);
     UpdatePulse();
     // Skip showroom render-target work when on the Circuit Select page.
-    // On Home/Vehicle, refresh at 30 Hz during smooth rotation or immediately on state change.
     if (Capture && PreviewTarget && bCaptureEnabled && (bShowroomVisible || bForceCapture))
     {
         if (PreviewCar && PreviewCar->IsGT3())

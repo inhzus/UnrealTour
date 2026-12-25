@@ -976,8 +976,8 @@ bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
         CueCenter.Update(16000.,589092.,0.,65.,14.1,0.,&Gt3Env,CenterOnly);
         Print(FString::Printf(TEXT("abbey_cue racing_line=%.1fkph (margin=%.1fm) vs centerline=%.1fkph (margin=%.1fm)"),
             CueLine.TargetKph,CueLine.MarginM,CueCenter.TargetKph,CueCenter.MarginM));
-        TestTrue(TEXT("Racing-line widening raises Abbey T1 cue into realistic 111-130 kph range (~91% of GT3 124.5 kph apex)"),
-            CueLine.Turn==1&&CueLine.TargetKph>111.&&CueLine.TargetKph<130.&&CueLine.TargetKph>CueCenter.TargetKph+7.);
+        TestTrue(TEXT("Racing-line widening raises FIA-aligned Abbey T1 cue into realistic 142-165 kph range"),
+            CueLine.Turn==1&&CueLine.TargetKph>142.&&CueLine.TargetKph<165.&&CueLine.TargetKph>CueCenter.TargetKph+10.);
     }
 
     // 6. Step 6 live-driving subsystem coupling: tire thermal/wear evolution (cold warmup +

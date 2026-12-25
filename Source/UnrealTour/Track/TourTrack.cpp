@@ -314,6 +314,24 @@ bool FTourCircuitTest::RunTest(const FString&)
         }
     }
     TestTrue(TEXT("5891 metre GP loop"),FMath::Abs(Length-589100.)<100.);
+    // Guard FIA-aligned high-speed corner radii (Abbey, Copse, Maggotts, Becketts) against regression.
+    auto MinRadius4M = [&](double StartM, double EndM)
+    {
+        double MaxK = 0.;
+        for (int32 I = Course.Sample(StartM * 100.); I <= Course.Sample(EndM * 100.); ++I)
+        {
+            const FVector A = Course.At(I) - Course.At(I - 4);
+            const FVector B = Course.At(I + 4) - Course.At(I);
+            const double Denom = A.Size2D() * B.Size2D() * (A + B).Size2D();
+            if (Denom > 1e-6)
+                MaxK = FMath::Max(MaxK, 200. * FMath::Abs(A.X * B.Y - A.Y * B.X) / Denom);
+        }
+        return MaxK > 1e-6 ? 1. / MaxK : 9999.;
+    };
+    TestTrue(TEXT("Abbey Min R4 >= 88 m"),    MinRadius4M(225., 345.) >= 88.);
+    TestTrue(TEXT("Copse Min R4 >= 88 m"),    MinRadius4M(2850., 3080.) >= 88.);
+    TestTrue(TEXT("Maggotts Min R4 >= 88 m"), MinRadius4M(3410., 3650.) >= 88.);
+    TestTrue(TEXT("Becketts Min R4 >= 75 m"), MinRadius4M(3680., 3980.) >= 75.);
     FBatch Road,Trim,Windows;
     Pave(Course,Road,Trim);
     TestEqual(TEXT("Road UVs"),Road.UVs.Num(),Road.Points.Num());

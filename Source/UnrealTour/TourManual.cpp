@@ -291,11 +291,11 @@ bool FTourManualChecks::RunTest(const FString&)
         TestTrue(TEXT("Reversal by 100ms"),Hold(1,-1,Hz/10)<-.21);
     }
     FBrakeCue Dry,Low;
-    Dry.Update(16000.,589092.,0.,40.,12.,0.);
-    Low.Update(16000.,589092.,2.,40.,9.,0.);
+    Dry.Update(16000.,589030.,0.,50.,12.,0.);
+    Low.Update(16000.,589030.,2.,50.,9.,0.);
     TestTrue(TEXT("Grippy straight still needs braking"),Dry.bBrake && Dry.Turn==1);
     TestTrue(TEXT("Less grip needs more distance"),Low.MarginM<Dry.MarginM && Low.TargetKph<Dry.TargetKph);
-    Dry.Update(588000.,589092.,0.,65.,12.,0.);
+    Dry.Update(588000.,589030.,0.,72.,12.,0.);
     TestTrue(TEXT("Look through finish"),Dry.Turn==1 && Dry.bBrake);
     return true;
 }

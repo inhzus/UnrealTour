@@ -18,6 +18,9 @@ venue converter and gives it a fast KD-tree). From the repository root run
 python Tools/Track/BuildSilverstone.py ..\_silverstone-src\silverstone.glb
 # Render venue -> Content/Silverstone/Venue.bin + Saved/SilverstoneImport
 & 'C:\Program Files\Blender Foundation\Blender 5.3\5.3\python\bin\python.exe' Tools/Track/BuildSilverstoneVenue.py ..\_silverstone-src\silverstone.glb
+# Refine Abbey / Copse / Maggotts / Becketts high-speed splines to FIA Silverstone radii within Venue.bin clearances
+python Tools/Track/RefineSilverstoneCorners.py --apply
+python Tools/Track/RefineSilverstoneCorners.py --check
 .\Build.cmd
 $ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 & $ue "$PWD/UnrealTour.uproject" -nullrhi -unattended -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportSilverstone.py"

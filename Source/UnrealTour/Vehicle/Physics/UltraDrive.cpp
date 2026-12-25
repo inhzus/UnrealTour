@@ -1023,7 +1023,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double ShaftRpm=FMath::Abs(ShaftOmega)*RadSToRpm;
 
         double TargetClutch=1.;
-        if (VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
+        if (VS.Gear==0 || bLaunchPreload || VS.ShiftCutTimer>0. || VS.ShiftBlipTimer>0.)
             TargetClutch=0.;
         else if (AbsV<10. && VS.Gear==1)
         {
@@ -1057,7 +1057,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // Semi-implicit spring-damper clutch coupling: locks smoothly without
             // high-rate chatter at 30..1920 Hz while respecting physical slip cap.
             const double KClutch=EngineInertia/FMath::Max(Dt,.008);
-            const double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*.85;
+            double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*.85;
+            // During dog-ring re-engagement after an upshift cut, ramp positive
+            // inertial torque smoothly instead of slamming full clutch capacity.
+            if (VS.ShiftEngageTimer>0. && RawClutch>0.)
+                RawClutch*=ShiftTorqueScale;
+            // Strict brake priority: never dump positive forward drive torque
+            // into the rear wheels while braking (engine braking < 0 stays active).
+            if (Stop>.02 && RawClutch>0.)
+                RawClutch=0.;
             ClutchTorqueNm=FMath::Clamp(RawClutch,-ClutchCapNm,ClutchCapNm);
         }
         const double NextOmegaEngine=FMath::Clamp(

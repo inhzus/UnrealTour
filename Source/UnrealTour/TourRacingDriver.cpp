@@ -140,8 +140,9 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     // Braking/cornering uses the selected compound; forward drive stays on the
     // calibrated road traction envelope when the launch envelope is enabled so
     // 0-400 m calibration is preserved.
-    Grip=Profile.Compound.DryMu*GripScale;
-    DriveGrip=Profile.Launch.bEnabled ? Profile.Launch.RoadMu*GripScale : Grip;
+    const double WetFactor=(Mode==TourBrakeModes::EBrakeMode::Wet) ? .78 : 1.;
+    Grip=Profile.Compound.DryMu*GripScale*WetFactor;
+    DriveGrip=Profile.Launch.bEnabled ? Profile.Launch.RoadMu*GripScale*WetFactor : Grip;
     DrivenGripFraction=1.;
     AvailableDCWatts=FSpec::PeakW;
     DriveForce=FullDriveN(0.,AvailableDCWatts);
@@ -171,8 +172,9 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     bGT3=true;
     Mass=E.MassKg;
     const auto& Compound=State.Compound;
-    Grip=Compound.DryMu*GripScale;
-    DriveGrip=Compound.DryMu*GripScale;
+    const double WetFactor=State.BrakeControllerConfig.bWetMode ? .78 : 1.;
+    Grip=Compound.DryMu*GripScale*WetFactor;
+    DriveGrip=Compound.DryMu*GripScale*WetFactor;
     // Preserve the calibrated conservative traction cap on corner exit.
     // Physical rear axle share is 58%, the planner budgets 42%.
     DrivenGripFraction=FMath::Min(E.StaticFrontShare,1.-E.StaticFrontShare);

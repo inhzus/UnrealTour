@@ -178,6 +178,8 @@ void ATourDriver::ApplyPhysicsSettings(bool bLog)
         else if (TireState.BrakeControllerConfig.Abs.Mode == TourBrakeController::EAbsMode::Off)
             TireState.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Default;
         TireState.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
+        TireState.BrakeControllerConfig.bWetMode =
+            Settings.BrakeMode.Equals(TEXT("wet"), ESearchCase::IgnoreCase);
         TireState.AssistConfig.TcLevel = Settings.TcLevel;
         TireState.AssistConfig.EscLevel = Settings.EscLevel;
         TireState.AssistConfig.VectorLevel = Settings.VectorLevel;
@@ -1704,6 +1706,7 @@ void ATourDriver::Tick(float Dt)
         Chassis->AddForceAtLocation((Longs[I]*Force.X+Lats[I]*Force.Y+FVector::UpVector*Patch.LoadN)*100.,Points[I]);
         TotalSpinRate+=FMath::Abs(SpinRate);
         Spin[I]=FMath::Fmod(Spin[I]+FMath::RadiansToDegrees(SpinRate*Dt),360.);
+        if (Spin[I]<0.f) Spin[I]+=360.f;
     }
     if (Live && !bStraight)
     {

@@ -37,13 +37,20 @@ void StartDisplayProbe(ATourDriver& Driver)
 {
     const bool Sequence=FParse::Param(FCommandLine::Get(),TEXT("TourSequence"));
     const bool Measure=FParse::Param(FCommandLine::Get(),TEXT("TourMeasure"));
-    if (!Sequence && !Measure && !FParse::Param(FCommandLine::Get(),TEXT("TourDisplayInfo"))) return;
+    const bool HudShot=FParse::Param(FCommandLine::Get(),TEXT("TourHudShot"));
+    if (!Sequence && !Measure && !HudShot && !FParse::Param(FCommandLine::Get(),TEXT("TourDisplayInfo"))) return;
     static auto Probe=FSceneViewExtensions::NewExtension<FTourDisplayProbe>();
-    if (!Sequence && !Measure) return;
+    if (!Sequence && !Measure && !HudShot) return;
     const bool Stability=FParse::Param(FCommandLine::Get(),TEXT("TourStability"));
+    FString HudShotTag=TEXT("default");
+    if (HudShot)
+    {
+        FParse::Value(FCommandLine::Get(),TEXT("TourHudShotTag="),HudShotTag);
+        IFileManager::Get().MakeDirectory(*(FPaths::ProjectSavedDir()/TEXT("HudShots")),true);
+    }
     if (Stability && !Measure)
         IFileManager::Get().MakeDirectory(*(FPaths::ProjectSavedDir()/TEXT("Rendering")),true);
-    FCoreDelegates::OnBeginFrame.AddWeakLambda(&Driver,[&Driver,Measure,Stability,Frame=0,Start=0.]() mutable
+    FCoreDelegates::OnBeginFrame.AddWeakLambda(&Driver,[&Driver,Measure,Stability,HudShot,HudShotTag,Frame=0,Start=0.,bGotNormal=false,bGotBrake=false,bGotShift=false,DoneFrame=0]() mutable
     {
         auto* PC=Cast<APlayerController>(Driver.GetController());
         if (!PC) return;
@@ -54,6 +61,43 @@ void StartDisplayProbe(ATourDriver& Driver)
             PC->InputKey(FInputKeyEventArgs(nullptr,Device,Button,Down?IE_Pressed:IE_Released,
                 Down?1.f:0.f,false,FPlatformTime::Cycles64()));
         };
+        if (HudShot)
+        {
+            if (Frame==30) Key(EKeys::W,true);
+            const auto& P=Driver.Powertrain;
+            const auto& Cue=Driver.Cue;
+            const auto& Inst=Driver.Instruments;
+            if (!bGotShift && Driver.IsGT3() && P.ShiftCut<.5)
+            {
+                bGotShift=true;
+                UE_LOG(LogTemp,Display,TEXT("TOUR HUDSHOT_SHIFT tag=%s frame=%d speed=%.1f phys_rpm=%.0f hud_rpm=%.0f phys_gear=%d hud_gear=%d phys_cut=%.2f hud_cut=%.2f lim=%d"),
+                    *HudShotTag,Frame,Driver.Speed,P.EngineRpm,Inst.Rpm,P.Gear,Inst.Gear,P.ShiftCut,Inst.ShiftCut,int32(P.bLimiterActive));
+            }
+            if (!bGotNormal && Frame>=90 && Driver.Speed>70. && !Cue.bBrake && (Cue.Turn>0 || !Driver.bShowCue))
+            {
+                bGotNormal=true;
+                const FString Path=FPaths::ProjectSavedDir()/TEXT("HudShots")/FString::Printf(TEXT("%s-normal.png"),*HudShotTag);
+                FScreenshotRequest::RequestScreenshot(Path,true,false);
+                UE_LOG(LogTemp,Display,TEXT("TOUR HUDSHOT tag=%s state=normal frame=%d speed=%.1f phys_rpm=%.0f hud_rpm=%.0f gear=%d/%d cue_show=%d cue_turn=%d cue_kph=%.1f cue_margin=%.1f cue_brake=%d path=%s"),
+                    *HudShotTag,Frame,Driver.Speed,P.EngineRpm,Inst.Rpm,P.Gear,Inst.Gear,int32(Driver.bShowCue),Cue.Turn,Cue.TargetKph,Cue.MarginM,int32(Cue.bBrake),*Path);
+                if (!Driver.bShowCue) DoneFrame=Frame+15;
+            }
+            if (bGotNormal && !bGotBrake && Driver.bShowCue && Cue.bBrake)
+            {
+                bGotBrake=true;
+                const FString Path=FPaths::ProjectSavedDir()/TEXT("HudShots")/FString::Printf(TEXT("%s-brake.png"),*HudShotTag);
+                FScreenshotRequest::RequestScreenshot(Path,true,false);
+                UE_LOG(LogTemp,Display,TEXT("TOUR HUDSHOT tag=%s state=brake frame=%d speed=%.1f phys_rpm=%.0f hud_rpm=%.0f gear=%d/%d cue_show=%d cue_turn=%d cue_kph=%.1f cue_margin=%.1f cue_brake=%d path=%s"),
+                    *HudShotTag,Frame,Driver.Speed,P.EngineRpm,Inst.Rpm,P.Gear,Inst.Gear,int32(Driver.bShowCue),Cue.Turn,Cue.TargetKph,Cue.MarginM,int32(Cue.bBrake),*Path);
+                DoneFrame=Frame+15;
+            }
+            if ((DoneFrame>0 && Frame>=DoneFrame) || Frame>=780)
+            {
+                Key(EKeys::W,false);
+                FPlatformMisc::RequestExit(false);
+            }
+            return;
+        }
         if (Frame==50)
         {
             for (const TCHAR* CVar : {TEXT("r.ScreenPercentage"),TEXT("r.MaxAnisotropy"),TEXT("r.Tonemapper.Sharpen"),

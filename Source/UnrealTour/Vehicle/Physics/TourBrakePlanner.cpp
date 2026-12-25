@@ -123,23 +123,37 @@ double LateralAccelG(const FBrakeEnvelope& Env, double SpeedMps, double LateralU
 {
     const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
     const double Mass = FMath::Max(100., Env.MassKg);
+    const double G = FMath::Max(1., Env.Gravity);
     const double Q = .5 * FMath::Max(.2, Env.AirDensity) * V * V;
     const double Down = Q * FMath::Max(0., Env.BaseClA) * FMath::Clamp(Env.DownforceUse, 0., 1.2);
-    const double N = Mass * Env.Gravity + Down;
+    const double N = Mass * G + Down;
     const double LoadPerWheel = N * .25;
     const double Mu = Env.Mu * LoadMu(LoadPerWheel, Env) * FMath::Clamp(Env.LateralUse, 0., 1.) *
         FMath::Clamp(FiniteOr(LateralUseScale, 1.), .2, 1.5);
-    return Mu;
+    // Lateral acceleration in g is effective friction times total normal load
+    // divided by static weight: a_y / g = mu_eff * (m*g + F_down) / (m*g).
+    return Mu * (N / (Mass * G));
 }
 
 double CornerSpeedMps(const FBrakeEnvelope& Env, double RadiusM, double LateralUseScale)
 {
     const double Radius = FMath::Max(.5, FiniteOr(RadiusM, 10.));
-    double V = FMath::Sqrt(FMath::Max(.1, Env.Mu * Env.LateralUse * 9.81) * Radius);
+    const double Mass = FMath::Max(100., Env.MassKg);
+    const double G = FMath::Max(1., Env.Gravity);
+    const double Rho = FMath::Max(.2, Env.AirDensity);
+    const double ClA = FMath::Max(0., Env.BaseClA) * FMath::Clamp(Env.DownforceUse, 0., 1.2);
+    const double Use = FMath::Clamp(Env.LateralUse, 0., 1.) * FMath::Clamp(FiniteOr(LateralUseScale, 1.), .2, 1.5);
+    constexpr double MaxFlatOutMps = 100.; // 360 km/h ceiling when downforce exceeds centrifugal demand
+    double V = FMath::Min(MaxFlatOutMps, FMath::Sqrt(FMath::Max(.1, Env.Mu * Use * G) * Radius));
     for (int32 It = 0; It < 10; ++It)
     {
-        const double A = LateralAccelG(Env, V, LateralUseScale) * 9.81;
-        V = FMath::Sqrt(FMath::Max(.1, A * Radius));
+        const double Q = .5 * Rho * V * V;
+        const double N = Mass * G + Q * ClA;
+        const double MuEff = FMath::Max(.05, Env.Mu * LoadMu(N * .25, Env) * Use);
+        // Solve m*v^2/R = (m*g + 0.5*rho*ClA*v^2) * MuEff for v^2.
+        const double Denom = Mass / Radius - .5 * Rho * ClA * MuEff;
+        if (Denom <= 1.e-6) { V = MaxFlatOutMps; break; }
+        V = FMath::Min(MaxFlatOutMps, FMath::Sqrt(FMath::Max(.1, Mass * G * MuEff / Denom)));
     }
     return V;
 }

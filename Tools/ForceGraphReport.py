@@ -151,6 +151,7 @@ HEADER_ALIASES = {
     "assist_tc_active": ("assist_tc_active",),
     "steer_ffb": ("steer_ffb",),
     "steer_torque_Nm": ("steer_torque_nm",),
+    "loop_force_lag_frames": ("loop_force_lag_frames",),
 }
 for _w in WHEELS:
     for _f in ("load_N", "vx_mps", "slip_rad", "kappa", "fx_N", "fy_N", "grip_N"):
@@ -547,15 +548,18 @@ def derive_capture(d, params, steering_mode):
         r0 = math.radians(d["yaw_rate_dps"][i])
         r1 = math.radians(d["yaw_rate_dps"][i + 1])
         alpha = (r1 - r0) / dt
-        # Trapezoid (interval-average forces) is the primary estimator because
-        # each power.csv row logs the interval-start force sample.
-        avg_fx = 0.5 * (fx_body[i] + fx_body[i + 1])
-        avg_fy = 0.5 * (fy_body[i] + fy_body[i + 1])
-        avg_load = 0.5 * (sum_load[i] + sum_load[i + 1])
-        avg_mz = 0.5 * (mz0 + mz1)
-        avg_drag = 0.5 * (drag0 + drag1)
-        avg_side = 0.5 * (side0 + side1)
-        avg_down = 0.5 * (down0 + down1)
+        # When ContactSim owns the substepped solve (loop_force_lag_frames == 1),
+        # row i+1 logs the exact substep-averaged force ledger that moved v[i]->v[i+1].
+        # Legacy/straight captures (lag == 0 or absent) use the trapezoid average.
+        lag_col = d.get("loop_force_lag_frames")
+        use_ledger_bwd = (lag_col is not None and lag_col[i + 1] >= 0.5)
+        avg_fx = fx_body[i + 1] if use_ledger_bwd else 0.5 * (fx_body[i] + fx_body[i + 1])
+        avg_fy = fy_body[i + 1] if use_ledger_bwd else 0.5 * (fy_body[i] + fy_body[i + 1])
+        avg_load = sum_load[i + 1] if use_ledger_bwd else 0.5 * (sum_load[i] + sum_load[i + 1])
+        avg_mz = mz1 if use_ledger_bwd else 0.5 * (mz0 + mz1)
+        avg_drag = drag1 if use_ledger_bwd else 0.5 * (drag0 + drag1)
+        avg_side = side1 if use_ledger_bwd else 0.5 * (side0 + side1)
+        avg_down = down1 if use_ledger_bwd else 0.5 * (down0 + down1)
         residual["long_N"].append(avg_fx - avg_drag - mass * a_long)
         residual["lat_N"].append(mass * a_lat - (avg_fy + avg_side))
         residual["vert_N"].append(avg_load - (mass * grav + avg_down) - mass * az)
@@ -948,11 +952,16 @@ def evaluate_capture(capture_dir: Path, log_path: Path, params, steering_overrid
         "p50<=0.5%W, p99<=2%W, frac(|r|>10%W)<=0.5%",
         "Uses UE gravity 9.8 m/s^2 and includes vertical acceleration m*a_z.",
     ))
-    # peak loads vs weight + downforce
+    # peak loads vs weight + downforce (+ vertical inertial force m*a_z)
     peak_idx = max(range(n), key=lambda i: deriv["sum_load"][i])
     peak_load = deriv["sum_load"][peak_idx]
     peak_down = d["down_N"][peak_idx]
-    peak_expected = params["mass_kg"] * params["gravity_mps2"] + peak_down
+    peak_az = 0.0
+    if "vz_mps" in d and peak_idx > 0:
+        dt_p = d["dt_s"][peak_idx - 1] if "dt_s" in d else (times[peak_idx] - times[peak_idx - 1])
+        if math.isfinite(dt_p) and dt_p > 0.0:
+            peak_az = (d["vz_mps"][peak_idx] - d["vz_mps"][peak_idx - 1]) / dt_p
+    peak_expected = params["mass_kg"] * params["gravity_mps2"] + peak_down + params["mass_kg"] * peak_az
     peak_speed_kph = 3.6 * deriv["speed_mps"][peak_idx]
     peak_excess = peak_load - peak_expected
     peak_ok = abs(peak_excess) <= 0.05 * W
@@ -1129,7 +1138,9 @@ def evaluate_capture(capture_dir: Path, log_path: Path, params, steering_overrid
         if substeps_bad:
             unit_fail.append(f"{substeps_bad} solver_substeps values not integer >= 1")
     power_info = {"present": False}
-    if all(d.get(k) is not None for k in ("drive_kW", "regen_kW", "dc_kW")):
+    if params.get("is_gt3"):
+        power_info = {"present": False, "status": "N/A (ICE GT3, no EV battery bus)"}
+    elif all(d.get(k) is not None for k in ("drive_kW", "regen_kW", "dc_kW")):
         pr = []
         start = 0
         if times[0] <= 1e-9 and d["dc_kW"][0] == 0.0 and d["drive_kW"][0] == 0.0 and d["regen_kW"][0] == 0.0:

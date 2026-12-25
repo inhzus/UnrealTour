@@ -53,12 +53,24 @@ namespace TourSteering
         double FovOffsetDeg=0., HorizonRollDeg=0., BoomPitchDeg=0., HeaveOffsetM=0., ShakeAmplitude=0.;
     };
 
+    struct FSteerEnvelopeParams
+    {
+        // [Rationale] 1.15x peak slick slip angle (7.16 deg -> 8.23 deg) added to
+        // Ackermann kinematic angle atan(L*a_y/v^2) so the driver can reach and
+        // modulate past peak front lateral force at all speeds (30-250+ km/h).
+        double SlipAngleReserveScale=1.15; // dimensionless multiplier on PeakSlipAngleDeg
+        // [Rationale] Lower clamp floor (85% of PeakSlipAngleDeg) prevents high-speed
+        // road-wheel lock collapse below usable slip authority.
+        double MinSlipFloorScale=.85;      // dimensionless multiplier on PeakSlipAngleDeg
+    };
+
     FAnglePair Ackermann(double CenterAngleRad,const FSteerGeometry& G);
     // Physics-derived speed-dependent road-wheel steering envelope (degrees):
     // Ackermann kinematic angle atan(L * a_y_max / v^2) + slick peak slip angle
-    // reserve, clamped to [0.85 * PeakSlipAngleDeg, MaxLockDeg].
+    // reserve, clamped to [MinSlipFloorScale * PeakSlipAngleDeg, MaxLockDeg].
     double PhysicalSteerLimitDeg(double SpeedMps,double WheelbaseM,double MaxLockDeg,
-        double PeakSlipAngleDeg,double MaxLatAccelMps2);
+        double PeakSlipAngleDeg,double MaxLatAccelMps2,
+        const FSteerEnvelopeParams& Params=FSteerEnvelopeParams{});
     double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G);
     double SteeringWheelFromCenterAngle(double CenterAngleRad,const FSteerGeometry& G);
     FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,double SlipAngleRad,

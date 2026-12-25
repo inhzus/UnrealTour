@@ -75,13 +75,27 @@ Status: **complete on `orca/physics-overhaul`** (based on merged `main` `c7fdff0
 | Wheel+tire+rotor inertia (`I_w`) | `1.2 kg·m²` | Estimated | Shared across B1 wheel ODE and front-wheel gyroscopic torque |
 | ABS tone-ring sensor / valve dwell | `48 teeth @ 100 Hz` / `3 ms` min dwell | Real/Estimated | Standard 48-tooth wheel-speed encoder + 1920 Hz solenoid guard |
 | Hydroplaning onset / max loss | `22–75 m/s`, `Wet > 0.35`, max `-22%` | Estimated/Tuned | Standing-water speed-squared grip decay (neutral when dry) |
-| Active low-speed slip floor | `2.0 m/s` (7.2 km/h) | Real/Standard | Pacejka/MF-Tyre 960 Hz low-speed slip regularisation (compat keeps 9.0 m/s) |
-| Steering envelope (`PhysicalSteerLimitDeg`) | `26°` GT3 lock, `1.15×α_peak` reserve | Real/Derived | Bicycle kinematics `atan(L·a_y/v²) + 1.15·α_peak`; tested at 36/144/252 km/h |
-| Corner braking cue utilization | `LateralUse=0.88`, `BrakeUse=0.88`, `Reaction=0.25 s` | Real/Tuned | 12% safety margin under live aero+tire limit; tested vs legacy zero-aero cue |
+| Active low-speed slip floor | `TourContact::ActiveSlipFloorMps = 2.0 m/s` (7.2 km/h) | Real/Standard | Pacejka/MF-Tyre 960 Hz low-speed slip regularisation (`GT3GearboxAndStep4` 14.4 km/h test: +29.5% turn-in vs 9.0 m/s compat) |
+| Steering envelope (`FSteerEnvelopeParams`) | `SlipAngleReserveScale = 1.15`, `MinSlipFloorScale = 0.85`, `26°` GT3 lock | Real/Derived | Bicycle kinematics `atan(L·a_y/v²) + 1.15·α_peak`; tested in `GT3GearboxAndStep4` & `SteeringHandlingAcceptance` (30–250 km/h) |
+| Corner braking cue (`FBrakeCueConfig`) | `LateralUse = 0.88`, `BrakeUse = 0.88`, `ReactionTimeS = 0.25 s` | Real/Tuned | Alerted human reaction (250 ms) + 12% margin under live tire+aero limit (`TourBrakePlanner::LateralAccelG` downforce fix); tested across GT3/SU7 dry & wet |
+| GT3 aero splitter stall height | `TourAero::GT3Race().StallRideHeightM = 0.018 m` | Estimated/Tuned | Race splitter stalls on floor bottoming (18 mm) rather than road-car 30 mm during 260 km/h braking dive |
 | V10 audio firing cadence | `RPM / 24 Hz` per bank (5 cyl/bank) | Real | 4-stroke 10-cylinder kinematics `(5/2)*(RPM/60)` vs 6-cyl `RPM / 40 Hz` |
 | Tire relaxation / SU7 launch cap | `RelaxLong=0.03 m`, `LaunchEnvelope` | Tuned | Isolated empirical calibration preserving SU7 0–100/400 m baselines |
 
-## 4. Remaining Follow-Ups
-- Update `Tools/ForceGraphReport.py` and `Tools/DriverAssistBench.py` with a GT3 vehicle profile mode (1,300 kg, `CdA=0.95`, `ClA=2.40`, no EV battery identity) so GT3 captures pass all vehicle-specific balance gates automatically.
-- Capture visual HUD/audio clips in a windowed GPU session if owner requests a live visual review of shift lights/tach/blip cues.
-- Optional future polish: dedicated V10 10-cylinder firing-order audio voice (currently shares the racing-six synth driven by true V10 RPM/cut/blip/limiter), full 3D anti-dive/anti-squat pitch-jacking geometry, and per-car assist map UI.
+## 4. Final Acceptance Verification (Items 58, 60–63, Merged `main` `d880cc0`)
+
+- **Steering & Handling (`UnrealTour.Drive.SteeringHandlingAcceptance`, simulated inputs — no physical DirectInput/RawInput FFB wheel hardware attached)**:
+  - `keyboard_sim`: 30 km/h `limit=26.00°`, `lock95=0.583 s` (down from `4.25 s`), `ret05=0.283 s`, `overshoot=0`, `R=10.32 m` (`0.65 g` @ 60% lock); 120/200/250 km/h lane change `peakYaw=26.1/34.5/40.4 dps`, `finalYaw=0.00 dps`, `flips=0`.
+  - `gamepad_sim`: 30 km/h `lock95=0.283 s`, `ret05=0.283 s`, `overshoot=0`, `R=10.32 m`; 120/200/250 km/h `peakYaw=19.2/27.4/34.7 dps`, `finalYaw=0.00 dps`, `flips=0`.
+  - `wheel_sim`: 30 km/h `lock95=0.167 s`, `ret05=0.167 s`, `overshoot=0`, `R=10.32 m`; 120/200/250 km/h `peakYaw=35.8/39.8/42.2 dps`, `finalYaw=0.00 dps`, `flips=0`, `peakFfb=1.000`.
+- **Independent Silverstone Corner Speeds vs `FBrakeCue` (after `TourBrakePlanner::LateralAccelG` downforce fix `Mu * N/(m*g)`)**:
+  - **GT3 Dry**: Mean `Cue/Actual` = **0.963** (T1 Abbey `104.9` vs `124.5 km/h`, braking `+87.8 m` later than legacy `90.1 km/h`; T3 Village `64.0` vs `66.0`; T4 Loop `60.2` vs `60.1`; T9 Copse `117.9` vs `124.9`; T15 Stowe `124.5` vs `115.0`).
+  - **GT3 Wet** (`161.889 / 158.331 s`, `contactLoss=0`): Mean `Cue/Actual` = **0.949** (T1 Abbey `91.8` vs `110.3`; T3 Village `56.3` vs `59.4`; T4 Loop `53.0` vs `53.1`; T9 Copse `103.0` vs `110.7`).
+  - **SU7 Dry**: Mean `Cue/Actual` = **0.901** (T1 Abbey `100.0` vs `125.4`; T3 Village `62.4` vs `68.4`; T9 Copse `111.5` vs `125.4`; T15 Stowe `117.2` vs `116.0`).
+- **ForceGraphReport (zero loosened thresholds)**:
+  - Fixed `TourPowerLog.cpp` / `FForceLedger::WheelGripN` (log substep-averaged `ContactSim->Ledger` matching Chaos impulse), `TourContactSim.cpp` spin-angle `[0,360)` wrap, `UltraDrive.cpp` GT3 upshift clutch disengagement + brake priority, and `ForceGraphReport.py` ICE GT3 battery-bus N/A + `loop_force_lag_frames==1` alignment + `m*a_z` at peak load.
+  - **GT3 uncapped 2-lap**: **10/10 PASS** (`longitudinal_balance` p95 `115.9 N` / p99 `191.1 N`, `peak_load` excess `0.0 N`, `units_signs` PASS), `DriverAssistBench` **129/129 PASS**.
+  - **SU7 uncapped 2-lap & straight 120 Hz**: **10/10 PASS** (`longitudinal_balance` max `177.9 N`), `DriverAssistBench` **132/132** & **80/80 PASS**, `PhysicsBench` active & compat **PASS**.
+- **Multi-Resolution HUD Screenshots & FPS (`Docs/HUD/`)**:
+  - Verified normal vs red/amber braking pill, `-TourNoCue` toggle, zero overlap (two-row bottom-left hint bar), and GT3 RPM/gear/shift-cut sync across `720p`, `900p`, `16x10` (`1920x1200`), `ultrawide` (`2560x1080`), and `4k` (`3840x2160`).
+  - Rendered FPS (`-TourMeasure`, 1600x900, 300 frames): **GT3 92.10 FPS**, **SU7 83.40 FPS**.

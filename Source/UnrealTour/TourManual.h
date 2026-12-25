@@ -46,13 +46,31 @@ inline float ManualSteer(float Current,float Target,float Dt,bool Digital)
     return ManualSteer(Current,Target,Dt,Digital,Filter);
 }
 
+struct FBrakeCueConfig
+{
+    // [Source] Alerted track driver visual-to-brake reaction time: 0.25 s (250 ms;
+    // published human alerted simple reaction time 200-250 ms).
+    double ReactionTimeS=.25;          // seconds
+    // [Rationale] 88% of live tire+aero lateral grip (12% safety margin for human
+    // steering modulation & line variation; matches TourBrakePlanner::GT3Race).
+    double LateralUse=.88;             // dimensionless fraction of peak lateral grip
+    // [Rationale] 88% of live tire+aero+brake deceleration capacity (12% margin
+    // for human threshold braking & ABS modulation).
+    double BrakeUse=.88;               // dimensionless fraction of peak braking decel
+    // Legacy stateless zero-aero fallback (only when caller omits VehicleEnv).
+    double LegacyReactionTimeS=.45;    // seconds
+    double LegacyLateralUse=.72;       // dimensionless
+    double LegacyBrakeUse=.75;         // dimensionless
+};
+
 struct FBrakeCue
 {
     int32 Turn=0;
     bool bRight=false, bBrake=false;
     double TargetKph=0., MarginM=0.;
     void Update(double Station,double Length,double OffsetM,double SpeedMps,double Grip,double Accel,
-        const TourBrakePlanner::FBrakeEnvelope* VehicleEnv=nullptr);
+        const TourBrakePlanner::FBrakeEnvelope* VehicleEnv=nullptr,
+        const FBrakeCueConfig& Config=FBrakeCueConfig{});
 };
 
 struct FManualLog

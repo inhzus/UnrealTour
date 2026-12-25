@@ -567,26 +567,207 @@ bool FTourGT3GearboxAndStep4Test::RunTest(const FString&)
             FMath::IsFinite(Lut.RollCenterHeightM[0]));
     }
 
-    // 7. Item 62 steering envelope & Item 63 physics-accurate corner braking cue.
+    // 7. Item 62 steering envelope, ActiveSlipFloorMps (2.0 m/s), FSteerEnvelopeParams (1.15/0.85),
+    //    and Item 63 physics-accurate corner braking cue (0.88/0.88/0.25 s + LateralAccelG downforce).
     {
-        const double LockLow=TourSteering::PhysicalSteerLimitDeg(10.,2.65,26.,7.16,20.1);
-        const double LockMid=TourSteering::PhysicalSteerLimitDeg(40.,2.65,26.,7.16,20.1);
-        const double LockHi=TourSteering::PhysicalSteerLimitDeg(70.,2.65,26.,7.16,20.1);
-        Print(FString::Printf(TEXT("steer limit deg: 36kph=%.2f 144kph=%.2f 252kph=%.2f"),
-            LockLow,LockMid,LockHi));
+        TourSteering::FSteerEnvelopeParams DefEnv, LowReserveEnv;
+        LowReserveEnv.SlipAngleReserveScale=.90;
+        const double LockLow=TourSteering::PhysicalSteerLimitDeg(10.,2.65,26.,7.16,20.1,DefEnv);
+        const double LockMid=TourSteering::PhysicalSteerLimitDeg(40.,2.65,26.,7.16,20.1,DefEnv);
+        const double LockHi=TourSteering::PhysicalSteerLimitDeg(70.,2.65,26.,7.16,20.1,DefEnv);
+        const double LockHiLowRes=TourSteering::PhysicalSteerLimitDeg(70.,2.65,26.,7.16,20.1,LowReserveEnv);
+        Print(FString::Printf(TEXT("steer limit deg: 36kph=%.2f 144kph=%.2f 252kph=%.2f (lowRes=%.2f)"),
+            LockLow,LockMid,LockHi,LockHiLowRes));
         TestTrue(TEXT("Physical steering limit preserves low-speed lock and high-speed authority > peak slip"),
             LockLow>=24.&&LockLow<=26.01&&LockMid>8.&&LockMid<LockLow&&LockHi>=7.16&&LockHi<LockMid);
+        TestTrue(TEXT("FSteerEnvelopeParams SlipAngleReserveScale (1.15) directly governs high-speed slip reserve"),
+            LockHi>LockHiLowRes+1.0);
 
-        // Accurate GT3 aero-aware brake cue vs legacy zero-aero cue at Silverstone T1 approach.
+        // Behavioral test for TourContact::ActiveSlipFloorMps (2.0 m/s vs 9.0 m/s compat):
+        // At 4 m/s (~14.4 km/h) with 6 deg front steer (linear tire region), active
+        // 2.0 m/s floor develops substantially higher front slip and yaw rate than 9.0 m/s compat.
+        auto RunLowSpeedTurn=[&](bool bCompat)
+        {
+            FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+            VS.bPhysicsCompat=bCompat;
+            TourContact::FBody B;
+            B.X=FVector(0.,0.,.50); B.V=FVector(4.,0.,0.); B.W=FVector::ZeroVector; B.R=FQuat::Identity;
+            B.MassKg=Gt3Prof.MassKg;
+            B.Moment=FVector(800.,2400.,2808.);
+            B.Gravity=-9.81;
+            FBattery Pack; TourContact::FControls C; C.Pedal=.14; C.Steer=6.;
+            auto Flat=[](FVector,double& Beyond){ Beyond=-1.; return 0.; };
+            double MaxYaw=0.;
+            for (int32 K=0; K<60; ++K)
+            {
+                TourContact::FResult Res;
+                TourContact::Solve(B,C,Pack,Dt,8,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                B.Advance(Res.Force,Res.Torque,Dt);
+                MaxYaw=FMath::Max(MaxYaw,FMath::Abs(B.W.Z));
+            }
+            return MaxYaw;
+        };
+        const double YawActive=RunLowSpeedTurn(false);
+        const double YawCompat=RunLowSpeedTurn(true);
+        Print(FString::Printf(TEXT("low-speed turn (14.4kph, 6deg): active(2m/s) yaw=%.3f rad/s vs compat(9m/s) yaw=%.3f rad/s"),
+            YawActive,YawCompat));
+        TestTrue(TEXT("ActiveSlipFloorMps (2.0 m/s) delivers crisper low-speed turn-in than 9.0 m/s compat"),
+            YawActive>YawCompat*1.12&&YawActive<1.5);
+
+        // GT3 upshift completion during braking must respect strict brake priority (zero positive drive).
+        {
+            FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+            VS.bManualShiftMode=true;
+            VS.Gear=4; VS.PendingGear=5; VS.ShiftCutTimer=.004; VS.EngineRpm=8000.; VS.ClutchEngagement=0.;
+            FOutput BrkShift;
+            for (int32 K=0; K<6; ++K) BrkShift=RunStep(VS,50.,0.,0.15,Dt);
+            TestTrue(TEXT("GT3 upshift completion while braking never injects positive drive force"),
+                BrkShift.Gear==5&&BrkShift.DriveN<=1.0);
+        }
+
+        // Behavioral test for TourBrakePlanner::LateralAccelG downforce boost & FBrakeCueConfig (0.88/0.88/0.25s).
         TourBrakePlanner::FBrakeEnvelope Gt3Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
         Gt3Env.MassKg=1300.; Gt3Env.BaseClA=2.40; Gt3Env.BaseCdA=0.95;
-        TourDrive::FBrakeCue CueLegacy, CueGt3;
+        const double LatLow=TourBrakePlanner::LateralAccelG(Gt3Env,15.);
+        const double LatHigh=TourBrakePlanner::LateralAccelG(Gt3Env,65.);
+        Print(FString::Printf(TEXT("GT3 LateralAccelG: 54kph=%.3f g | 234kph=%.3f g (downforce boost)"),LatLow,LatHigh));
+        TestTrue(TEXT("Downforce increases LateralAccelG at high speed"),LatHigh>LatLow*1.25);
+
+        TourDrive::FBrakeCue CueLegacy, CueGt3, CueGt3Wet, CueSlowReact;
+        TourDrive::FBrakeCueConfig SlowCfg; SlowCfg.ReactionTimeS=.60; SlowCfg.LateralUse=.72; SlowCfg.BrakeUse=.72;
         CueLegacy.Update(16000.,589092.,0.,65.,14.1,0.,nullptr);
         CueGt3.Update(16000.,589092.,0.,65.,14.1,0.,&Gt3Env);
-        Print(FString::Printf(TEXT("brake cue T1: legacy=%.1f kph (margin=%.1f m) | gt3=%.1f kph (margin=%.1f m)"),
-            CueLegacy.TargetKph,CueLegacy.MarginM,CueGt3.TargetKph,CueGt3.MarginM));
+        CueGt3Wet.Update(16000.,589092.,0.,65.,14.1*.78,0.,&Gt3Env);
+        CueSlowReact.Update(16000.,589092.,0.,65.,14.1,0.,&Gt3Env,SlowCfg);
+        Print(FString::Printf(TEXT("brake cue T1: legacy=%.1f kph (margin=%.1f m) | gt3_dry=%.1f kph (margin=%.1f m) | gt3_wet=%.1f kph (margin=%.1f m)"),
+            CueLegacy.TargetKph,CueLegacy.MarginM,CueGt3.TargetKph,CueGt3.MarginM,CueGt3Wet.TargetKph,CueGt3Wet.MarginM));
         TestTrue(TEXT("GT3 aero-aware corner cue predicts higher realistic corner speed and later braking"),
-            CueGt3.Turn==1&&CueGt3.TargetKph>CueLegacy.TargetKph+8.&&CueGt3.MarginM>CueLegacy.MarginM+40.);
+            CueGt3.Turn==1&&CueGt3.TargetKph>CueLegacy.TargetKph+12.&&CueGt3.MarginM>CueLegacy.MarginM+80.);
+        TestTrue(TEXT("Wet surface lowers cue target speed and moves braking point earlier"),
+            CueGt3Wet.TargetKph<CueGt3.TargetKph-10.&&CueGt3Wet.MarginM<CueGt3.MarginM-10.);
+        TestTrue(TEXT("FBrakeCueConfig (0.88/0.88/0.25s) directly governs target speed and brake margin"),
+            CueGt3.TargetKph>CueSlowReact.TargetKph+5.&&CueGt3.MarginM>CueSlowReact.MarginM+25.);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSteeringHandlingAcceptanceTest,"UnrealTour.Drive.SteeringHandlingAcceptance",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourSteeringHandlingAcceptanceTest::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    const auto Print=[](const FString& T){ UE_LOG(LogTemp,Display,TEXT("TOUR HANDLING %s"),*T); };
+    const double Dt=1./60.;
+    const FVehicleProfile Gt3Prof=TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3);
+    auto Flat=[](FVector,double& Beyond){ Beyond=-1.; return 0.; };
+    auto MakeGt3Body=[&](double SpeedMps)
+    {
+        TourContact::FBody B;
+        B.X=FVector(0.,0.,.50); B.V=FVector(SpeedMps,0.,0.);
+        B.W=FVector::ZeroVector; B.R=FQuat::Identity;
+        B.MassKg=Gt3Prof.MassKg;
+        B.Moment=FVector(800.,2400.,2808.);
+        B.Gravity=-9.81;
+        return B;
+    };
+
+    // 1. Simulated input paths: Keyboard (digital), Gamepad (analog quadratic mix),
+    //    Wheel (simulated direct linear analog; hardware limitation: no physical FFB wheel attached).
+    struct FInputProfile { const TCHAR* Name; bool bDigital; TourSteering::FInputFilter Filter; };
+    TourSteering::FInputFilter KbF; KbF.Deadzone=.11; KbF.QuadraticMix=.48;
+    TourSteering::FInputFilter PadF; PadF.Deadzone=.11; PadF.QuadraticMix=.48;
+    TourSteering::FInputFilter WhlF; WhlF.Deadzone=0.; WhlF.QuadraticMix=0.; WhlF.WheelRatePerS=18.; WhlF.ReturnRatePerS=18.;
+    const FInputProfile Profiles[]={
+        {TEXT("keyboard_sim"), true,  KbF},
+        {TEXT("gamepad_sim"),  false, PadF},
+        {TEXT("wheel_sim"),    false, WhlF},
+    };
+    const double PeakAlphaDeg=FMath::RadiansToDegrees(TourTire::FParams{}.PeakSlipAngle);
+    for (const auto& P : Profiles)
+    {
+        // A. Low-speed (30 km/h = 8.33 m/s): lock acquisition time, return time, turning radius.
+        const double Vlow=30./3.6;
+        const double LimitLow=TourSteering::PhysicalSteerLimitDeg(Vlow,Gt3Prof.WheelbaseM,26.,PeakAlphaDeg,2.05*9.81);
+        float Norm=0.f;
+        double LockTimeS=0., ReturnTimeS=0.;
+        for (int32 K=1; K<=120; ++K)
+        {
+            Norm=TourDrive::ManualSteer(Norm,1.f,float(Dt),P.bDigital,P.Filter);
+            if (LockTimeS==0. && Norm>=.95f) LockTimeS=K*Dt;
+        }
+        bool bReturnOvershoot=false;
+        for (int32 K=1; K<=120; ++K)
+        {
+            Norm=TourDrive::ManualSteer(Norm,0.f,float(Dt),P.bDigital,P.Filter);
+            if (Norm<-1e-4f) bReturnOvershoot=true;
+            if (ReturnTimeS==0. && Norm<=.05f) ReturnTimeS=K*Dt;
+        }
+        // Steady-state 30 km/h turning radius at 60% lock.
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        TourContact::FBody B=MakeGt3Body(Vlow);
+        FBattery Pack;
+        double SteadyYaw=0., SteadyLatG=0.;
+        for (int32 K=0; K<180; ++K)
+        {
+            const double SpeedNow=B.V.Size2D();
+            const double Pedal=FMath::Clamp(.18+(Vlow-SpeedNow)*.15,0.,1.);
+            TourContact::FControls C; C.Pedal=Pedal; C.Steer=.6*LimitLow;
+            TourContact::FResult Res;
+            TourContact::Solve(B,C,Pack,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                Res,&VS);
+            B.Advance(Res.Force,Res.Torque,Dt);
+            if (K>=120) { SteadyYaw=FMath::Abs(B.W.Z); SteadyLatG=FMath::Abs(B.W.Z*B.V.Size2D())/9.81; }
+        }
+        const double TurnRadiusM=SteadyYaw>1e-3 ? B.V.Size2D()/SteadyYaw : 999.;
+        Print(FString::Printf(TEXT("path=%s 30kph limit=%.2fdeg lock95=%.3fs ret05=%.3fs overshoot=%d R=%.2fm latG=%.2f"),
+            P.Name,LimitLow,LockTimeS,ReturnTimeS,int32(bReturnOvershoot),TurnRadiusM,SteadyLatG));
+        const double LockLimitS=P.bDigital ? .65 : .35;
+        TestTrue(FString::Printf(TEXT("%s low-speed lock (<%.2fs), clean return (<0.35s, no overshoot), usable turning radius (<15m)"),P.Name,LockLimitS),
+            LockTimeS>0.&&LockTimeS<LockLimitS&&ReturnTimeS>0.&&ReturnTimeS<.35&&!bReturnOvershoot&&TurnRadiusM>4.&&TurnRadiusM<15.);
+
+        // B. High-speed lane change (+cmd -> -cmd -> 0) & stability at 120, 200, 250 km/h.
+        // Direct linear wheel uses 0.25 (~30 deg steering wheel) at 250 km/h; keyboard/gamepad use 0.35.
+        for (double Kph : {120., 200., 250.})
+        {
+            const double Vhi=Kph/3.6;
+            const float PulseAmp=(!P.bDigital && P.Filter.QuadraticMix==0. && Kph>=240.) ? .25f : .35f;
+            FVehicleState VHi; VHi.ApplyProfile(Gt3Prof);
+            TourContact::FBody BH=MakeGt3Body(Vhi);
+            FBattery PackH;
+            float CurNorm=0.f;
+            double PeakYawDps=0., FinalYawDps=0., PeakFfb=0., MaxSlipDeg=0.;
+            int32 SignFlipsAfterZero=0;
+            double PrevYaw=0.;
+            for (int32 K=0; K<240; ++K)
+            {
+                const double T=K*Dt;
+                const float RawCmd=T<.40 ? PulseAmp : (T<.80 ? -PulseAmp : 0.f);
+                const float Cmd=P.bDigital ? RawCmd : float(TourSteering::ApplyCurve(RawCmd,P.Filter));
+                const double Lim=TourSteering::PhysicalSteerLimitDeg(BH.V.Size2D(),Gt3Prof.WheelbaseM,26.,PeakAlphaDeg,2.05*9.81);
+                CurNorm=TourDrive::ManualSteer(CurNorm,Cmd,float(Dt),P.bDigital,P.Filter);
+                TourContact::FControls C; C.Pedal=.45; C.Steer=CurNorm*Lim;
+                TourContact::FResult Res;
+                TourContact::Solve(BH,C,PackH,Dt,16,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VHi);
+                BH.Advance(Res.Force,Res.Torque,Dt);
+                const double YawDps=FMath::RadiansToDegrees(BH.W.Z);
+                PeakYawDps=FMath::Max(PeakYawDps,FMath::Abs(YawDps));
+                PeakFfb=FMath::Max(PeakFfb,FMath::Abs(Res.Power.FfbNormalized));
+                MaxSlipDeg=FMath::Max(MaxSlipDeg,FMath::RadiansToDegrees(FMath::Abs(VHi.AssistSideslipRad)));
+                if (T>=1.20 && PrevYaw*YawDps<0. && FMath::Abs(YawDps)>1.0) ++SignFlipsAfterZero;
+                PrevYaw=YawDps;
+                if (K==239) FinalYawDps=FMath::Abs(YawDps);
+            }
+            Print(FString::Printf(TEXT("path=%s %.0fkph lane-change peakYaw=%.1fdps finalYaw=%.2fdps maxSlip=%.2fdeg flips=%d peakFfb=%.3f"),
+                P.Name,Kph,PeakYawDps,FinalYawDps,MaxSlipDeg,SignFlipsAfterZero,PeakFfb));
+            TestTrue(FString::Printf(TEXT("%s %.0fkph lane change is responsive, damped (<2.5 dps settled) with no overcorrection/spin"),P.Name,Kph),
+                PeakYawDps>3.&&PeakYawDps<65.&&FinalYawDps<2.5&&MaxSlipDeg<15.&&SignFlipsAfterZero<=1&&PeakFfb>0.01);
+        }
     }
     return true;
 }

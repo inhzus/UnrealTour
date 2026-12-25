@@ -85,23 +85,37 @@ void ATourDriver::BeginPowerLog()
 void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 Contacts,
     const TourUltra::FContact (&Patches)[4],double Station)
 {
-    // Pose and velocity at the beginning of interval. Forces for that interval,
-    // battery state after its energy debit. Positive regen is part of total braking.
+    // Pose and velocity at the beginning of interval. When ContactSim owns the
+    // substepped force solve, log its exact substep-averaged force ledger so
+    // power.csv matches the impulse actually integrated by Chaos (including
+    // fast hydraulic brake ramps and sequential shift cuts).
     const auto& A=Powertrain;
+    const bool bUseLedger=ContactSim.IsValid() && ContactSim->Ledger.NormalSumN>1.;
+    const auto& CL=ContactSim.IsValid() ? ContactSim->Ledger : TourContact::FForceLedger{};
+    const double LogDriveN=bUseLedger ? CL.AppliedDriveN : A.AppliedDriveN;
+    const double LogBrakeN=bUseLedger ? CL.BrakeN : A.BrakeN;
+    const double LogRegenN=bUseLedger ? CL.RegenN : A.RegenN;
+    const double LogRollingN=bUseLedger ? CL.RollingN : A.RollingN;
+    const double LogDragN=bUseLedger ? CL.DragN : A.DragN;
+    const double LogDownN=bUseLedger ? CL.DownforceN : A.DownN;
     FString Row=FString::Printf(
         TEXT("%.8f,%.8f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%d,")
         TEXT("%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f,%.9f,%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"),
         Time-Dt,Dt,P.X*.01,P.Y*.01,P.Z*.01,V.X,V.Y,V.Z,GetActorRotation().Yaw,
         Chassis->GetPhysicsAngularVelocityInDegrees().Z,Station*.01,ThrottleInput,BrakeInput,Steer,Contacts,
-        A.AppliedDriveN,A.BrakeN,A.RegenN,A.RollingN,A.DragN,A.DownN,A.DriveW*.001,A.RegenW*.001,A.DCWatts*.001,
+        LogDriveN,LogBrakeN,LogRegenN,LogRollingN,LogDragN,LogDownN,A.DriveW*.001,A.RegenW*.001,A.DCWatts*.001,
         A.LimitW*.001,Battery.Soc,Battery.BoostJ*1.e-6,A.Rpm[0],A.Rpm[1],A.Rpm[2],
         A.TorqueNm[0],A.TorqueNm[1],A.TorqueNm[2]);
     for (int32 I=0; I<4; ++I)
     {
         const auto& W=A.Wheel[I];
+        const double WLoad=bUseLedger ? CL.WheelFz[I] : Patches[I].LoadN;
+        const double WFx=bUseLedger ? CL.WheelFx[I] : W.LongitudinalN();
+        const double WFy=bUseLedger ? CL.WheelFy[I] : W.LateralN;
+        const double WGrip=bUseLedger ? CL.WheelGripN[I] : W.GripN;
         Row+=FString::Printf(TEXT(",%.3f,%.6f,%.6f,%.6f,%.3f,%.3f,%.3f"),
-            Patches[I].LoadN,Patches[I].SpeedMps,Patches[I].SlipAngleRad,W.SlipRatio,
-            W.LongitudinalN(),W.LateralN,W.GripN);
+            WLoad,Patches[I].SpeedMps,Patches[I].SlipAngleRad,W.SlipRatio,
+            WFx,WFy,WGrip);
     }
     const FVector W=Chassis->GetPhysicsAngularVelocityInRadians();
     const FVector LocalW=GetActorRotation().UnrotateVector(W);
@@ -142,8 +156,9 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
         const auto& TireW=A.Wheel[I];
         Row+=FString::Printf(TEXT(",%.2f,%.4f,%d"),TireW.DiscTempC,TireW.BrakeFade,int32(TireW.bAbsActive));
     }
-    Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),A.DragN,
-        A.AeroWheelDownN[0]+A.AeroWheelDownN[1],A.AeroWheelDownN[2]+A.AeroWheelDownN[3],
+    const double DownScale=(bUseLedger && A.DownN>1.) ? (LogDownN/A.DownN) : 1.;
+    Row+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f"),LogDragN,
+        (A.AeroWheelDownN[0]+A.AeroWheelDownN[1])*DownScale,(A.AeroWheelDownN[2]+A.AeroWheelDownN[3])*DownScale,
         A.AeroCopFromFrontM);
     Row+=FString::Printf(TEXT(",%.5f,%.5f,%.2f,%.3f,%d,%d,%.3f,%.3f,%.5f,%.4f,%d"),
         A.AssistTcCut,A.AssistDriveCut,A.AssistEscYawMomentNm,A.AssistLaunchScale,

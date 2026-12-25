@@ -688,23 +688,25 @@ void ATourDisplay::DrawHUD()
 
     if (Car->IsManualDrive())
     {
-        const float BarW=Car->IsGT3() ? 648.f : 516.f;
-        Rect(36,H-54,BarW,28,FLinearColor(.005f,.012f,.024f,.56f));
-        Label(TEXT("RMB drag / RS"),94,H-40,11,Ice);
-        Label(TEXT("Look"),170,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("C / R3"),228,H-40,11,Ice);
-        Label(TEXT("Rear"),275,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("Q / E"),327,H-40,11,Ice);
-        Label(TEXT("Sides"),369,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("V"),414,H-40,11,Ice);
-        Label(TEXT("View"),440,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("M"),472,H-40,11,Ice);
-        Label(TEXT("Menu"),496,H-40,11,White,TEXT("Regular"));
+        // Compact two-row bottom-left control bar (<= 340 px wide) so it never
+        // overlaps the bottom-center TIRES / BRK cluster at 16:10, 16:9 or 720p.
         if (Car->IsGT3())
         {
-            Label(TEXT("Shift/Ctrl / LB/RB"),578,H-40,11,Ice);
-            Label(TEXT("Shift"),655,H-40,11,White,TEXT("Regular"));
+            Rect(36,H-86,260,26,FLinearColor(.005f,.012f,.024f,.56f));
+            Label(TEXT("Shift/Ctrl / LB/RB"),124,H-73,11,Ice);
+            Label(TEXT("Shift"),238,H-73,11,White,TEXT("Regular"));
         }
+        Rect(36,H-54,352,28,FLinearColor(.005f,.012f,.024f,.56f));
+        Label(TEXT("RMB"),62,H-40,11,Ice);
+        Label(TEXT("Look"),98,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("C"),134,H-40,11,Ice);
+        Label(TEXT("Rear"),162,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("Q/E"),202,H-40,11,Ice);
+        Label(TEXT("Sides"),238,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("V"),274,H-40,11,Ice);
+        Label(TEXT("View"),302,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("M"),336,H-40,11,Ice);
+        Label(TEXT("Menu"),364,H-40,11,White,TEXT("Regular"));
     }
     else if (Car->IsInteractiveAutoDrive())
     {

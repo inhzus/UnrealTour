@@ -88,6 +88,9 @@ FAeroMap FAeroMap::GT3Race()
     Map.RideHeightRefFrontM = .10;
     Map.RideHeightRefRearM = .10;
     Map.RideHeightSensitivity = .55;
+    // [Rationale] GT3 race splitter stalls only near ground bottoming (18 mm)
+    // rather than road-car 30 mm so hard 260 km/h braking dive stays smooth.
+    Map.StallRideHeightM = .018;
     Map.PitchSensitivity = .35;
     Map.PitchTotalSensitivity = -.05;
     Map.RollSensitivity = .20;

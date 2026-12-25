@@ -17,6 +17,11 @@ constexpr int32 Intervals=8;
 // this limit. The solver plan targets a constant 1/960 s inner step for
 // 30/60/120/240 Hz outer frames (32/16/8/4 substeps).
 constexpr int32 MaxSubsteps=32;
+// [Source] Pacejka / MF-Tyre low-speed slip-angle regularisation velocity (m/s):
+// 2.0 m/s (7.2 km/h) is unconditionally stable in the 960 Hz fixed-tick solver
+// and preserves accurate low-speed turn-in, whereas legacy 30 Hz compat keeps
+// TourVehicle::SlipRegularisation (9.0 m/s).
+constexpr double ActiveSlipFloorMps=2.0;
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
@@ -129,6 +134,7 @@ struct FForceLedger
     double WheelFx[4]={0.,0.,0.,0.};
     double WheelFy[4]={0.,0.,0.,0.};
     double WheelFz[4]={0.,0.,0.,0.};
+    double WheelGripN[4]={0.,0.,0.,0.};
     double NormalSumN=0.,DownforceN=0.,DragN=0.,GravityN=0.;
     double AppliedDriveN=0.,BrakeN=0.,RollingN=0.,RegenN=0.;
     // Steering-system self-aligning torque sum (N*m about body Up). This is an
@@ -160,6 +166,7 @@ struct FForceLedger
             WheelFx[I]+=O.WheelFx[I]*Weight;
             WheelFy[I]+=O.WheelFy[I]*Weight;
             WheelFz[I]+=O.WheelFz[I]*Weight;
+            WheelGripN[I]+=O.WheelGripN[I]*Weight;
         }
         NormalSumN+=O.NormalSumN*Weight;
         DownforceN+=O.DownforceN*Weight;
@@ -177,7 +184,7 @@ struct FForceLedger
         AeroDownforce*=S; AeroSide*=S; Kerb*=S; Floor*=S; Applied*=S;
         Gravity*=S; Total*=S; TorqueTire*=S; TorqueNormal*=S;
         TorqueAero*=S; TorqueKerb*=S; TorqueFloor*=S; Torque*=S;
-        for (int32 I=0; I<4; ++I) { WheelFx[I]*=S; WheelFy[I]*=S; WheelFz[I]*=S; }
+        for (int32 I=0; I<4; ++I) { WheelFx[I]*=S; WheelFy[I]*=S; WheelFz[I]*=S; WheelGripN[I]*=S; }
         NormalSumN*=S; DownforceN*=S; DragN*=S; GravityN*=S;
         AppliedDriveN*=S; BrakeN*=S; RollingN*=S; RegenN*=S;
         AlignTorqueSumNm*=S;
@@ -738,10 +745,6 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 DynamicCamber=CDelta*SideSign;
                 DynamicToe=TDelta*SideSign;
             }
-            // [Source] Pacejka/MF-Tyre low-speed slip floor: 2.0 m/s (7.2 km/h) is
-            // stable at 960 Hz and preserves crisp low-speed turn-in (vs 9.0 m/s
-            // legacy floor needed only for the explicit 30 Hz compat straight path).
-            constexpr double ActiveSlipFloorMps=2.0;
             const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
             const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
@@ -870,6 +873,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Step.WheelFx[I]=Wheel.LongitudinalN();
                 Step.WheelFy[I]=Wheel.LateralN;
                 Step.WheelFz[I]=LoadN;
+                Step.WheelGripN[I]=Wheel.GripN;
                 Step.NormalSumN+=LoadN;
                 Step.AlignTorqueSumNm+=Wheel.AlignTorqueNm;
             }
@@ -884,6 +888,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Step.WheelFx[I]=Wheel.LongitudinalN();
                 Step.WheelFy[I]=Wheel.LateralN;
                 Step.WheelFz[I]=Result.Tires[I].LoadN;
+                Step.WheelGripN[I]=Wheel.GripN;
                 Step.NormalSumN+=Result.Tires[I].LoadN;
                 Step.AlignTorqueSumNm+=Wheel.AlignTorqueNm;
                 Force+=Fl+Flat+Fn;

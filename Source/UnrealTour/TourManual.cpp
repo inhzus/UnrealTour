@@ -15,29 +15,22 @@ static const TArray<TourCircuit::FBend>& Turns()
 }
 
 void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,double Grip,double Accel,
-    const TourBrakePlanner::FBrakeEnvelope* VehicleEnv)
+    const TourBrakePlanner::FBrakeEnvelope* VehicleEnv,const FBrakeCueConfig& Config)
 {
     const int32 Previous=bBrake ? Turn : 0;
     *this={};
     if (V<3. || Grip<1.) return;
-    // Named SI cue parameters:
-    // [Source/Rationale] Human visual-to-pedal reaction time 0.25 s; 88% tire+aero
-    // lateral & braking utilization gives a realistic ~12% safety margin under the
-    // car's true physics limit (previous 0.56/0.62 with zero aero was 30-45% too slow).
-    constexpr double CueReactionTimeS=.25;
-    constexpr double CueLateralUse=.88;
-    constexpr double CueBrakeUse=.88;
-    const double Approach=V+CueReactionTimeS*FMath::Max(0.,Accel);
+    const double ReactionS=VehicleEnv ? Config.ReactionTimeS : Config.LegacyReactionTimeS;
+    const double Approach=V+ReactionS*FMath::Max(0.,Accel);
     TourBrakePlanner::FBrakeEnvelope Env=VehicleEnv ? *VehicleEnv : TourBrakePlanner::FBrakeEnvelope::GT3Race();
     Env.Mu=FMath::Clamp(Grip/9.81,.5,1.65);
-    Env.LateralUse=CueLateralUse;
-    Env.BrakeUse=CueBrakeUse;
-    Env.ReactionTimeS=CueReactionTimeS;
+    Env.LateralUse=VehicleEnv ? Config.LateralUse : Config.LegacyLateralUse;
+    Env.BrakeUse=VehicleEnv ? Config.BrakeUse : Config.LegacyBrakeUse;
+    Env.ReactionTimeS=ReactionS;
     if (!VehicleEnv)
     {
         // Legacy stateless callers without vehicle aero keep conservative zero-aero fallback.
         Env.BaseClA=0.; Env.BrakeDeltaClA=0.; Env.BaseCdA=0.; Env.BrakeDeltaCdA=0.;
-        Env.LateralUse=.72; Env.BrakeUse=.75; Env.ReactionTimeS=.45;
     }
     double Best=TNumericLimits<double>::Max();
     for (int32 I=0; I<Turns().Num(); ++I)

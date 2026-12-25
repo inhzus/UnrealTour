@@ -345,6 +345,7 @@ void FTourContactSim::Finish(double Dt)
         if (!Lost[I]) ++Contacts;
         Slip=FMath::Max(Slip,FMath::Abs(Patches[I].SlipAngleRad));
         Car.Spin[I]=FMath::Fmod(Car.Spin[I]+FMath::RadiansToDegrees(Radians[I]),360.);
+        if (Car.Spin[I]<0.f) Car.Spin[I]+=360.f;
         Rate+=FMath::Abs(Radians[I])/Time;
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck) Car.GroundCheck->StepResult(I,Count,double(Hits[I])/Count,Loads[I]/Time);

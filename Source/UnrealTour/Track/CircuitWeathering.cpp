@@ -1,4 +1,5 @@
 #include "CircuitWeathering.h"
+#include "CircuitElevation.h"
 #include "CircuitVerge.h"
 
 namespace TourCircuit
@@ -76,10 +77,10 @@ void AppendSplineStrip(FBatch& Batch, const FLayout& Course,
         const double ZLeft = bConformKerb ? (WeatherKerbBaseZ(FMath::Abs(LatLeftCm)) + ZCm) : ZCm;
         const double ZRight = bConformKerb ? (WeatherKerbBaseZ(FMath::Abs(LatRightCm)) + ZCm) : ZCm;
 
-        const FVector P00 = Course.Offset(I, L0, ZLeft);
-        const FVector P01 = Course.Offset(I, R0, ZRight);
-        const FVector P10 = Course.Offset(J, L1, ZLeft);
-        const FVector P11 = Course.Offset(J, R1, ZRight);
+        const FVector P00 = Course.OffsetSurface(I, L0, ZLeft);
+        const FVector P01 = Course.OffsetSurface(I, R0, ZRight);
+        const FVector P10 = Course.OffsetSurface(J, L1, ZLeft);
+        const FVector P11 = Course.OffsetSurface(J, R1, ZRight);
 
         // Keep upward winding regardless of whether LatLeft < LatRight or reversed
         if (EdgeSide >= 0)
@@ -177,10 +178,10 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
             const double U1 = double(J - S0) * InvSpan;
             const double WI = Course.Width(I);
             const double WJ = Course.Width(J);
-            const FVector EdgeI = Course.Offset(I, T.Side * (WI + 10.0), 0.36);
-            const FVector InI = Course.Offset(I, T.Side * (WI - T.WidthCm), 0.36);
-            const FVector EdgeJ = Course.Offset(J, T.Side * (WJ + 10.0), 0.36);
-            const FVector InJ = Course.Offset(J, T.Side * (WJ - T.WidthCm), 0.36);
+            const FVector EdgeI = Course.OffsetSurface(I, T.Side * (WI + 10.0), 0.36);
+            const FVector InI = Course.OffsetSurface(I, T.Side * (WI - T.WidthCm), 0.36);
+            const FVector EdgeJ = Course.OffsetSurface(J, T.Side * (WJ + 10.0), 0.36);
+            const FVector InJ = Course.OffsetSurface(J, T.Side * (WJ - T.WidthCm), 0.36);
             if (T.Side > 0)
                 AppendDecalQuad(OutWeathering, InI, InJ, EdgeJ, EdgeI, U0, U1, 1.0, 0.0, 2.0, 1.0, DustTint, T.Alpha);
             else
@@ -190,17 +191,18 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
 
     // ------------------------------------------------------------------ 4. Pit-Lane Box Oil & Carbon Brake-Dust Stains (Type 3)
     // Positioned cleanly inside Silverstone Hamilton Straight pit boxes (L52 pit lane Y = -8224..-5121 cm, Z = -1.15 cm).
+    const FElevationSampler& Elev = GetSilverstoneElevation();
     for (int32 Box = 0; Box < 14; ++Box)
     {
         const double X = -10500.0 + double(Box) * 1650.0;
         const double Y = -5950.0;
-        const double Z = -0.82; // +0.33 cm above L52 pit lane (-1.15 cm)
+        const double ZOff = -0.82; // +0.33 cm above L52 pit lane (-1.15 cm)
         const double HalfLen = 290.0;
         const double HalfWid = 165.0;
-        const FVector P00(X - HalfLen, Y - HalfWid, Z);
-        const FVector P10(X + HalfLen, Y - HalfWid, Z);
-        const FVector P11(X + HalfLen, Y + HalfWid, Z);
-        const FVector P01(X - HalfLen, Y + HalfWid, Z);
+        const FVector P00(X - HalfLen, Y - HalfWid, Elev.GroundElevationCm(X - HalfLen, Y - HalfWid) + ZOff);
+        const FVector P10(X + HalfLen, Y - HalfWid, Elev.GroundElevationCm(X + HalfLen, Y - HalfWid) + ZOff);
+        const FVector P11(X + HalfLen, Y + HalfWid, Elev.GroundElevationCm(X + HalfLen, Y + HalfWid) + ZOff);
+        const FVector P01(X - HalfLen, Y + HalfWid, Elev.GroundElevationCm(X - HalfLen, Y + HalfWid) + ZOff);
         AppendDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.46f);
     }
 
@@ -276,10 +278,15 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
                     const double RI = double(C.Side) * (Course.Width(I) + SmoothOut[K]);
                     const double LJ = double(C.Side) * (Course.Width(J) + C.InnerOffCm);
                     const double RJ = double(C.Side) * (Course.Width(J) + SmoothOut[K + 1]);
-                    const FVector P00 = Course.Offset(I, LI, -1.42);
-                    const FVector P01 = Course.Offset(I, RI, -1.42);
-                    const FVector P10 = Course.Offset(J, LJ, -1.42);
-                    const FVector P11 = Course.Offset(J, RJ, -1.42);
+                    auto PlaceOnL55 = [&](int32 Row, double Lat) -> FVector
+                    {
+                        const FVector Base = Course.Offset(Row, Lat, 0.0);
+                        return FVector(Base.X, Base.Y, Elev.GroundElevationCm(Base.X, Base.Y) - 1.42);
+                    };
+                    const FVector P00 = PlaceOnL55(I, LI);
+                    const FVector P01 = PlaceOnL55(I, RI);
+                    const FVector P10 = PlaceOnL55(J, LJ);
+                    const FVector P11 = PlaceOnL55(J, RJ);
                     if (C.Side >= 0)
                         AppendDecalQuad(OutWeathering, P00, P10, P11, P01, U0, U1, 0.0, 1.0, 4.0, C.Repeats, C.bRed ? FiaRed : FiaSlate, 0.86f);
                     else

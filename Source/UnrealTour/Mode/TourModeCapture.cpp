@@ -111,14 +111,19 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         const TourDrive::FProjection Proj = Route.Project(Center2D);
         const double HalfW = Route.HalfWidthAtEdge(Proj.Edge);
         const double AnchorLat = V.EdgeSide == 0 ? 0. : V.EdgeSide * HalfW;
-        const FVector Anchor(Center2D + Right2D * AnchorLat, Route.ElevationAt(D));
+        const FVector2D Anchor2D = Center2D + Right2D * AnchorLat;
+        const double Camber = Route.CamberAt(D);
+        const double AnchorZ = Route.ElevationAt(D) - AnchorLat * FMath::Tan(Camber);
+        const FVector Anchor(Anchor2D, AnchorZ);
         const FVector Fwd3(Fwd2D.X, Fwd2D.Y, 0.);
         const FVector Right3(Right2D.X, Right2D.Y, 0.);
         const FRotator Facing = Fwd3.Rotation();
         bInspect = true;
         if (PhotoStage == Stage * 2)
         {
-            const FVector CarPos = Anchor + Right3 * V.CarLatFromEdgeCm + FVector(0, 0, 51.);
+            const FVector2D Car2D = Anchor2D + Right2D * V.CarLatFromEdgeCm;
+            const double CarZ = Route.ElevationAt(D) - (AnchorLat + V.CarLatFromEdgeCm) * FMath::Tan(Camber) + 51.;
+            const FVector CarPos(Car2D, CarZ);
             SetActorLocationAndRotation(CarPos, Facing, false, nullptr, ETeleportType::TeleportPhysics);
             Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
             Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
@@ -156,7 +161,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             ++PhotoStage;
         }
         const FRotator Look(-View.PitchDeg, View.bOverview ? 90. : Facing.Yaw + View.YawOffsetDeg, 0);
-        const FVector Target = View.bOverview ? FVector(Route.Bounds.GetCenter(), Route.MinZCm) : Focus;
+        const FVector Target = View.bOverview ? FVector(Route.Bounds.GetCenter(), 0.5 * (Route.MinZCm + Route.MaxZCm)) : Focus;
         Camera->SetWorldLocationAndRotation(Target - Look.Vector() * View.RangeCm, Look);
         Camera->SetFieldOfView(View.FovDeg);
         if (Time > 2. * Stage + 1.8 && PhotoStage == Stage * 2 + 1)
@@ -188,7 +193,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             const FRotator Heading = FVector(Direction, 0).Rotation();
             // Turn the car on the mark so both profiles get the same sunlight,
             // framing and background. Keep the usual overview facing forward.
-            SetActorLocationAndRotation(FVector(Spot, 51.), bProfiles ? Heading + FRotator(0, 180, 0) : Heading,
+            SetActorLocationAndRotation(FVector(Spot, Route.ElevationAt(Station) + 51.), bProfiles ? Heading + FRotator(0, 180, 0) : Heading,
                 false, nullptr, ETeleportType::TeleportPhysics);
             if (bProfiles)
             {

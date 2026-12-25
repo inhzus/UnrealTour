@@ -1,5 +1,6 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
+#include "CircuitElevation.h"
 #include "CircuitVerge.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -306,28 +307,9 @@ struct FCountryside
     }
 
     // Height above the flat physics plane (cm).
-    // Strictly 0 within 200 m of the circuit; gentle viewing berms in deep infield;
-    // rolling Northamptonshire hills rising to 55-120 m across the 1.2-5 km horizon.
     double Rise(double X, double Y, double Dist, bool bInside) const
     {
-        if (bInside)
-        {
-            if (Dist < 9500.) return 0.;
-            const double Clear = FMath::SmoothStep(9500., 14500., Dist);
-            return Clear * InfieldMound(X, Y);
-        }
-        if (Dist < 28000.) return 0.;
-        const double Mid = FMath::SmoothStep(28000., 115000., Dist);
-        const double Far = FMath::SmoothStep(85000., 290000., Dist);
-        const double Horizon = FMath::SmoothStep(220000., 460000., Dist);
-        const double Broad = 0.5 + 0.5 * FMath::PerlinNoise2D(FVector2D(X / 92000., Y / 92000.));
-        const double Ridge = 0.5 + 0.5 * FMath::PerlinNoise2D(FVector2D(X / 48000. + 5.7, Y / 48000. - 3.2));
-        const double Detail = FMath::PerlinNoise2D(FVector2D(X / 19500. + 3.1, Y / 19500. + 7.7));
-        // Gentle local swells (8-22 m) + sweeping rolling Northamptonshire hills (45-115 m)
-        const double H = Mid * (520. + 1350. * Ridge + 420. * Detail)
-            + Far * (2200. + 4400. * Broad + 2400. * Ridge * Broad)
-            + Horizon * (1800. + 2600. * Broad);
-        return FMath::Max(0., H);
+        return CountrysideRiseCm(X, Y, Dist, bInside);
     }
 };
 
@@ -336,20 +318,14 @@ struct FCountryside
 // so the world never terminates in a flat cut-off edge while keeping triangle count lean.
 double StretchCoord(double U, double Center, double InnerHalf, double OuterHalf)
 {
-    // U in [-1, +1]; linear inside [-0.66, +0.66], smooth cubic stretch to OuterHalf.
-    const double A = FMath::Abs(U);
-    const double S = U < 0. ? -1. : 1.;
-    constexpr double Split = 0.66;
-    if (A <= Split)
-        return Center + S * (A / Split) * InnerHalf;
-    const double T = (A - Split) / (1. - Split);
-    return Center + S * (InnerHalf + (OuterHalf - InnerHalf) * (0.28 * T + 0.72 * T * T));
+    return TerrainStretchCoord(U, Center, InnerHalf, OuterHalf);
 }
 
-void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* GroundMask)
+void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* GroundMask,
+             bool bHasNaniteNearTerrain, FBatch* OutTerrainCollision)
 {
-    constexpr int32 NX = 240;
-    constexpr int32 NY = 220;
+    constexpr int32 NX = TerrainGridNX;
+    constexpr int32 NY = TerrainGridNY;
     TArray<double> XS, YS;
     XS.SetNumUninitialized(NX + 1);
     YS.SetNumUninitialized(NY + 1);
@@ -371,11 +347,7 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
             const double Dist = Land.Distance(X, Y);
             const int32 K = Iy * (NX + 1) + Ix;
             const double H = Land.Rise(X, Y, Dist, bIn);
-            // Attenuate flat-ground meadow micro-relief smoothly wherever InfieldMounds
-            // or rolling outfield hills rise so placed architecture/trees stay flush.
-            const double MicroFade = 1. - FMath::SmoothStep(10., 120., H);
-            const double MicroCm = GroundMask ? GroundMask->MicroReliefCm(X, Y) * MicroFade : 0.;
-            Z[K] = FieldHeight + H + MicroCm;
+            Z[K] = TerrainSurfaceZCm(X, Y, GroundMask, Dist, bIn);
             Mask[K] = Land.TurfFactor(X, Y, Dist, bIn);
             // Unified collision-free UV1.y encoding:
             //   +EdgeDirtFactor [0..+1] near trackside verges/borders (H == 0)
@@ -383,6 +355,25 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
             const double Dirt = (GroundMask && H < 1.) ? GroundMask->EdgeDirtFactor(X, Y) : 0.;
             const double Hill = bIn ? 0. : FMath::SmoothStep(1800., 6500., H);
             DetailY[K] = Dirt - Hill;
+        }
+    }
+
+    // Track which coarse cells are rendered at 2.5 m by offline-cooked Nanite NearTerrain tiles
+    // so FarTerrain omits those exact quads (zero overlap, zero Z-fighting).
+    TArray<uint8> NearCells;
+    NearCells.SetNumZeroed(NX * NY);
+    if (bHasNaniteNearTerrain || OutTerrainCollision)
+    {
+        for (int32 Iy = 0; Iy < NY; ++Iy)
+        {
+            const double Cy = 0.5 * (YS[Iy] + YS[Iy + 1]);
+            for (int32 Ix = 0; Ix < NX; ++Ix)
+            {
+                const double Cx = 0.5 * (XS[Ix] + XS[Ix + 1]);
+                const double D = Land.Distance(Cx, Cy);
+                if (D <= NearTerrainCorridorCm)
+                    NearCells[Iy * NX + Ix] = (D <= 3200.0) ? 3u : ((D <= 5600.0) ? 2u : 1u);
+            }
         }
     }
 
@@ -417,6 +408,8 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
             Fields.UV1.Emplace(Mask[K], DetailY[K]);
             if (Ix > 0 && Iy > 0)
             {
+                if (bHasNaniteNearTerrain && NearCells[(Iy - 1) * NX + (Ix - 1)] != 0u)
+                    continue;
                 const int32 A = Base + K - (NX + 1) - 1;
                 const int32 B = Base + K - (NX + 1);
                 const int32 C = Base + K;
@@ -425,34 +418,98 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
             }
         }
     }
+
+    // Build hidden off-track 3D terrain collision mesh covering the racing corridor
+    // (~4.8 m resolution within 52 m of centerline for drainage ditches & verges, ~20 m out to 135 m).
+    if (OutTerrainCollision)
+    {
+        for (int32 Iy = 0; Iy < NY; ++Iy)
+        {
+            const double Y0 = YS[Iy], Y1 = YS[Iy + 1];
+            for (int32 Ix = 0; Ix < NX; ++Ix)
+            {
+                const uint8 Tier = NearCells[Iy * NX + Ix];
+                if (Tier == 0u) continue;
+                const double X0 = XS[Ix], X1 = XS[Ix + 1];
+                const int32 Sub = (Tier == 3u) ? 6 : ((Tier == 2u) ? 3 : 1);
+                const int32 ColBase = OutTerrainCollision->Points.Num();
+                const int32 Stride = Sub + 1;
+                for (int32 Sy = 0; Sy <= Sub; ++Sy)
+                {
+                    const double Fy = double(Sy) / double(Sub);
+                    const double Py = FMath::Lerp(Y0, Y1, Fy);
+                    for (int32 Sx = 0; Sx <= Sub; ++Sx)
+                    {
+                        const double Fx = double(Sx) / double(Sub);
+                        const double Px = FMath::Lerp(X0, X1, Fx);
+                        const bool bIn = Land.Inside(Px, Py);
+                        const double Dist = Land.Distance(Px, Py);
+                        const double Pz = TerrainSurfaceZCm(Px, Py, GroundMask, Dist, bIn);
+                        OutTerrainCollision->Points.Emplace(Px, Py, Pz);
+                        OutTerrainCollision->Normals.Add(FVector::UpVector);
+                        OutTerrainCollision->Tangents.Emplace(FVector::ForwardVector, false);
+                        OutTerrainCollision->Colors.Add(FColor::White);
+                        OutTerrainCollision->UVs.Emplace(Px * 0.01, Py * 0.01);
+                    }
+                }
+                for (int32 Sy = 0; Sy < Sub; ++Sy)
+                {
+                    for (int32 Sx = 0; Sx < Sub; ++Sx)
+                    {
+                        const int32 A = ColBase + Sy * Stride + Sx;
+                        const int32 B = A + 1;
+                        const int32 C = A + Stride + 1;
+                        const int32 D = A + Stride;
+                        OutTerrainCollision->Indices.Append({A, C, B, A, D, C});
+                    }
+                }
+            }
+        }
+    }
 }
 
-// Helper to emit a flat oriented UV-mapped visual quad onto the infield paving batch.
+// Helper to emit a UV-mapped visual quad onto the infield paving batch,
+// automatically subdivided to <= 20 m cells so large aprons & runways drape smoothly
+// over the 3D Silverstone elevation with zero floating or terrain poke-through.
 void AddPavedQuad(FBatch& Batch, const FVector& Center, double Length, double Width,
-                  double YawDeg, double Z, const FLinearColor& Color)
+                  double YawDeg, double ZOffset, const FLinearColor& Color)
 {
+    const FElevationSampler& Elev = GetSilverstoneElevation();
     const double Rad = FMath::DegreesToRadians(YawDeg);
     const FVector Fwd(FMath::Cos(Rad), FMath::Sin(Rad), 0.);
     const FVector Right(-Fwd.Y, Fwd.X, 0.);
-    const FVector HL = Fwd * (Length * 0.5);
-    const FVector HW = Right * (Width * 0.5);
-    const FVector A = Center - HL - HW + FVector(0, 0, Z);
-    const FVector B = Center + HL - HW + FVector(0, 0, Z);
-    const FVector C = Center + HL + HW + FVector(0, 0, Z);
-    const FVector D = Center - HL + HW + FVector(0, 0, Z);
-    const int32 First = Batch.Points.Num();
-    // Clockwise from above (UE front-facing upward normal)
-    Batch.Points.Append({A, D, C, B});
-    Batch.Indices.Append({First, First + 1, First + 2, First, First + 2, First + 3});
+    const int32 SegL = FMath::Clamp(FMath::CeilToInt(Length / 2000.0), 1, 24);
+    const int32 SegW = FMath::Clamp(FMath::CeilToInt(Width / 2000.0), 1, 16);
     const FColor Tint = Color.ToFColor(false);
-    for (int32 I = 0; I < 4; ++I)
+    const int32 First = Batch.Points.Num();
+    const int32 Stride = SegW + 1;
+    for (int32 Il = 0; Il <= SegL; ++Il)
     {
-        const FVector& P = Batch.Points[First + I];
-        Batch.Normals.Add(FVector::UpVector);
-        Batch.Tangents.Emplace(Fwd, false);
-        Batch.Colors.Add(Tint);
-        Batch.UVs.Emplace(P.X * 0.01, P.Y * 0.01);
-        Batch.UV1.Emplace(0., 0.);
+        const double Fl = (double(Il) / double(SegL) - 0.5) * Length;
+        for (int32 Iw = 0; Iw <= SegW; ++Iw)
+        {
+            const double Fw = (double(Iw) / double(SegW) - 0.5) * Width;
+            const FVector P = Center + Fwd * Fl + Right * Fw;
+            const double Z = Elev.GroundElevationCm(P.X, P.Y) + ZOffset;
+            Batch.Points.Emplace(P.X, P.Y, Z);
+            Batch.Normals.Add(FVector::UpVector);
+            Batch.Tangents.Emplace(Fwd, false);
+            Batch.Colors.Add(Tint);
+            Batch.UVs.Emplace(P.X * 0.01, P.Y * 0.01);
+            Batch.UV1.Emplace(0., 0.);
+        }
+    }
+    for (int32 Il = 0; Il < SegL; ++Il)
+    {
+        for (int32 Iw = 0; Iw < SegW; ++Iw)
+        {
+            // Clockwise from above (UE front-facing upward normal): (Il,Iw) -> (Il,Iw+1) -> (Il+1,Iw+1) -> (Il+1,Iw)
+            const int32 A = First + Il * Stride + Iw;
+            const int32 D = First + Il * Stride + (Iw + 1);
+            const int32 C = First + (Il + 1) * Stride + (Iw + 1);
+            const int32 B = First + (Il + 1) * Stride + Iw;
+            Batch.Indices.Append({A, D, C, A, C, B});
+        }
     }
 }
 
@@ -578,11 +635,12 @@ void BuildInfieldPaving(FBatch& Paving)
 // timing towers, trackside big screens, covered grandstands, marshal posts, floodlight masts).
 void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, const FLayout& Course)
 {
+    const FElevationSampler& Elev = GetSilverstoneElevation();
     auto GroundZ = [&](double X, double Y)
     {
         const bool bIn = Land.Inside(X, Y);
         const double Dist = Land.Distance(X, Y);
-        return FieldHeight + Land.Rise(X, Y, Dist, bIn) - 2.;
+        return Elev.GroundElevationCm(X, Y) + FieldHeight + Land.Rise(X, Y, Dist, bIn) - 2.;
     };
     auto Place = [&](TArray<FTransform>& List, double X, double Y, double YawDeg, double Scale = 1.0)
     {
@@ -709,6 +767,11 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
 // with a small marshal equipment cache (extinguisher and cones) behind the fence.
 void TracksideProps(FRoadside& Plants, const FLayout& Course)
 {
+    const FElevationSampler& Elev = GetSilverstoneElevation();
+    auto GroundAt = [&Elev](const FVector& P, double ZOff) -> FVector
+    {
+        return FVector(P.X, P.Y, Elev.GroundElevationCm(P.X, P.Y) + ZOff);
+    };
     struct FWall { double Start, End; int32 Side; double Cache; };
     const FWall Walls[] = {
         {250., 335., -1, 292.}, {1775., 1925., 1, 1850.}, {2870., 3065., -1, 2965.},
@@ -721,16 +784,16 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         {
             const double Wall = Course.Wall(K, W.Side > 0 ? 1 : 0);
             const FVector A = Course.Along(K);
-            const FVector Centre = Course.Offset(K, W.Side * (Wall + 95.), FieldHeight - 0.6);
+            const FVector Centre = Course.Offset(K, W.Side * (Wall + 95.), 0.);
             for (int32 J = 0; J < 2; ++J)
             {
-                const FVector P = Centre + A * (J ? 50.0 : -50.0);
+                const FVector P = GroundAt(Centre + A * (J ? 50.0 : -50.0), FieldHeight - 0.6);
                 const double S = Plants.Variation.FRandRange(.96, 1.04);
                 Plants.TyreStacks.Emplace(FRotator(0, Plants.Variation.FRandRange(0., 360.), 0), P, FVector(S, S, S));
             }
             // P1.2: Wrap exposed corner SM_TyreStack fronts with FIA black rubber conveyor belts
             // (placed cleanly 46 cm track-side of tyre stack center, tangent-aligned, zero collision impact).
-            const FVector BeltPos = Course.Offset(K, W.Side * (Wall + 49.), FieldHeight - 0.5);
+            const FVector BeltPos = GroundAt(Course.Offset(K, W.Side * (Wall + 49.), 0.), FieldHeight - 0.5);
             const double BeltYaw = A.Rotation().Yaw + (W.Side > 0 ? 0.0 : 180.0);
             Plants.TyreConveyorBelts.Emplace(FRotator(0., BeltYaw, 0.), BeltPos, FVector(1.0, 1.0, 1.0));
         }
@@ -738,12 +801,12 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         const double Wall = Course.Wall(M, W.Side > 0 ? 1 : 0);
         const FVector A = Course.Along(M);
         const FVector R = Course.Right(M) * W.Side;
-        const FVector Base = Course.Offset(M, W.Side * (Wall + 190.), FieldHeight - 0.5);
+        const FVector Base = Course.Offset(M, W.Side * (Wall + 190.), 0.);
         Plants.Extinguishers.Emplace(FRotator(0, Plants.Variation.FRandRange(-25., 25.), 0),
-                                     Base + R * 16., FVector(1, 1, 1));
+                                     GroundAt(Base + R * 16., FieldHeight - 0.5), FVector(1, 1, 1));
         for (int32 J = -1; J <= 1; J += 2)
             Plants.Cones.Emplace(FRotator(0, Plants.Variation.FRandRange(0., 360.), 0),
-                                 Base + A * (J * 78.) - R * 12., FVector(1, 1, 1));
+                                 GroundAt(Base + A * (J * 78.) - R * 12., FieldHeight - 0.5), FVector(1, 1, 1));
     }
 
     // ------------------------------------------------------------------ P1.2 FIA Trackside Micro-Furniture
@@ -769,7 +832,7 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
             // Keep signs readable even where the surveyed wall recedes 40 m into runoff.
             const double Lat = FMath::Min(HalfW + 480.0, Wall - 190.0);
             if (Lat < HalfW + 380.0) return;
-            const FVector Pos = Course.Offset(K, double(BZ.Side) * Lat, FieldHeight + 2.0);
+            const FVector Pos = GroundAt(Course.Offset(K, double(BZ.Side) * Lat, 0.0), FieldHeight + 2.0);
             const double Yaw = Course.Along(K).Rotation().Yaw;
             Dest.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
         };
@@ -785,11 +848,11 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         // Low, flexible apex markers outside the kerb and drainage channel.
         const int32 Apex = Course.Sample((B.Entry + B.Exit) * 0.5);
         Plants.ApexMarkers.Emplace(FRotator::ZeroRotator,
-            Course.Offset(Apex, -OuterSide * (Course.Width(Apex) + 185.0), FieldHeight), FVector(0.85));
+            Course.OffsetSurface(Apex, -OuterSide * (Course.Width(Apex) + 185.0), -0.5), FVector(0.85));
         const double PanelM = (B.Entry * 0.65 + B.Exit * 0.35) * 0.01;
         const int32 K = Course.Sample(PanelM * 100.0);
         const double Wall = Course.Wall(K, OuterSide > 0 ? 1 : 0);
-        const FVector Pos = Course.Offset(K, double(OuterSide) * (Wall + 145.0), FieldHeight - 1.0);
+        const FVector Pos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + 145.0), 0.0), FieldHeight - 1.0);
         const double Yaw = Course.Along(K).Rotation().Yaw + double(OuterSide) * 14.0;
         Plants.MarshalLEDPanels.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
     }
@@ -798,15 +861,19 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
     for (int32 I = 0; I < 8; ++I)
     {
         const double X = -9600.0 + double(I) * 2650.0;
-        Plants.PitWallStands.Emplace(FRotator(0.0, 0.0, 0.0), FVector(X, -8440.0, -1.4), FVector(1.0, 1.0, 1.15));
+        Plants.PitWallStands.Emplace(FRotator(0.0, 0.0, 0.0),
+            FVector(X, -8440.0, Elev.GroundElevationCm(X, -8440.0) - 1.4), FVector(1.0, 1.0, 1.15));
     }
 
     // 4. FIA Pit-Lane 80 km/h Speed Limit Signs at Pit Entry & Pit Exit
-    Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0), FVector(-15200.0, -8300.0, -1.4), FVector(1.0, 1.0, 1.0));
-    Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0), FVector( 16800.0, -8300.0, -1.4), FVector(1.0, 1.0, 1.0));
+    Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0),
+        FVector(-15200.0, -8300.0, Elev.GroundElevationCm(-15200.0, -8300.0) - 1.4), FVector(1.0, 1.0, 1.0));
+    Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0),
+        FVector( 16800.0, -8300.0, Elev.GroundElevationCm( 16800.0, -8300.0) - 1.4), FVector(1.0, 1.0, 1.0));
 
     // 5. FIA 5-Pod Start Light Housing snapped directly onto Hamilton Straight Start Gantry (L41: X=-10..22, Z=667..747)
-    Plants.StartLightPods.Emplace(FRotator(0.0, 0.0, 0.0), FVector(-12.0, -9820.0, 692.0), FVector(1.0, 1.0, 1.0));
+    Plants.StartLightPods.Emplace(FRotator(0.0, 0.0, 0.0),
+        FVector(-12.0, -9820.0, Elev.GroundElevationCm(-12.0, -9820.0) + 692.0), FVector(1.0, 1.0, 1.0));
 
     // 6. Galvanized Armco Guardrail H-Posts & Red/White FIA Reflectors are populated AFTER GroundMask->Finalize()
     // so every single post is verified strictly adjacent to a real barrier/Armco structure (zero stray posts in open grass/runoff!).
@@ -821,7 +888,7 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
             const double Yaw = Course.Along(K).Rotation().Yaw;
             const int32 InnerSide = B.SignedAngle > 0.0 ? +1 : -1;
             const double HalfW = Course.Width(K);
-            const FVector Pos = Course.Offset(K, double(InnerSide) * (HalfW + 112.0), -0.85);
+            const FVector Pos = Course.OffsetSurface(K, double(InnerSide) * (HalfW + 112.0), -0.85);
             Plants.DrainageGrates.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
         }
     }
@@ -830,6 +897,7 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
 void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, const FVenueGroundMask& Mask)
 {
     if (!Mask.bBuilt) return;
+    const FElevationSampler& Elev = GetSilverstoneElevation();
     for (int32 K = 0; K < Samples; K += 7)
     {
         const double Yaw = Course.Along(K).Rotation().Yaw;
@@ -839,7 +907,8 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
             if (Side > 0 && (K < 120 || K > 2850)) continue;
             const double Wall = Course.Wall(K, Side > 0 ? 1 : 0);
             if (Wall > 3600.0) continue;
-            const FVector Pos = Course.Offset(K, double(Side) * (Wall + 26.0), FieldHeight - 1.0);
+            const FVector BasePos = Course.Offset(K, double(Side) * (Wall + 26.0), 0.0);
+            const FVector Pos(BasePos.X, BasePos.Y, Elev.GroundElevationCm(BasePos.X, BasePos.Y) + FieldHeight - 1.0);
             // Strictly require real barrier structure proximity (< 1.25 m) and never place inside open L55 runoff or road
             const uint8 F = Mask.SampleFlags(Pos.X, Pos.Y);
             if ((F & (FVenueGroundMask::FlagPaved | FVenueGroundMask::FlagRoad)) != 0) continue;
@@ -852,7 +921,7 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
 // P1.3: Scatter 3D Nanite British hawthorn hedgerow strips right along M_Verge's exact
 // 235 m warped Voronoi outfield pasture boundaries (205..1,150 m outside the circuit)
 // so elevated & aerial views read lush 3D countryside field borders with zero flat polygon edges.
-void PopulateOutfieldHedgerows(FRoadside& Plants, const FCountryside& Land)
+void PopulateOutfieldHedgerows(FRoadside& Plants, const FCountryside& Land, const FVenueGroundMask* Mask)
 {
     auto Frac = [](double V) { return V - FMath::FloorToDouble(V); };
     auto H21 = [&Frac](double Px, double Py) -> double
@@ -927,7 +996,7 @@ void PopulateOutfieldHedgerows(FRoadside& Plants, const FCountryside& Land)
             // Align strip tangentially along the Voronoi cell boundary (perpendicular to P2 - P1)
             const FVector2D Normal = (P2 - P1).GetSafeNormal();
             const double YawDeg = FMath::RadiansToDegrees(FMath::Atan2(-Normal.X, Normal.Y));
-            const double Z = FieldHeight + Land.Rise(X, Y, Dist, false) - 24.0;
+            const double Z = TerrainSurfaceZCm(X, Y, Mask, Dist, false) - 24.0;
             const double Jitter = H21(Ux * 0.13, Uy * 0.17);
             const double Sx = 1.85 + 0.75 * Jitter;
             const double Sy = 0.95 + 0.40 * Frac(Jitter * 7.3);
@@ -937,7 +1006,7 @@ void PopulateOutfieldHedgerows(FRoadside& Plants, const FCountryside& Land)
     }
 }
 
-void HayBales(FRoadside& Plants, const FCountryside& Land)
+void HayBales(FRoadside& Plants, const FCountryside& Land, const FVenueGroundMask* Mask)
 {
     auto Hash = [](int32 X, int32 Y, uint32 Seed)
     {
@@ -953,7 +1022,7 @@ void HayBales(FRoadside& Plants, const FCountryside& Land)
             const double Dist = Land.Distance(X, Y);
             if (Dist < 20000. || Dist > 62000.) continue;
             if (Hash(Ix, Iy, 17u) > .11) continue;
-            const double Z = FieldHeight + Land.Rise(X, Y, Dist, false) - 12.;
+            const double Z = TerrainSurfaceZCm(X, Y, Mask, Dist, false) - 12.;
             const double Yaw = Hash(Ix, Iy, 31u) * 360.;
             const double S = .85 + .3 * Hash(Ix, Iy, 53u);
             if (Hash(Ix, Iy, 71u) < .5)
@@ -970,7 +1039,7 @@ void HayBales(FRoadside& Plants, const FCountryside& Land)
 }
 
 // Curated true-3D woodland groves on infield landscaped mounds & distant Northamptonshire hillcrests.
-void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandomStream& Rand)
+void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandomStream& Rand, const FVenueGroundMask* Mask)
 {
     struct FCopse { double CX, CY, Rad; int32 Count; bool bFar; };
     static constexpr FCopse InfieldCopses[] = {
@@ -996,14 +1065,18 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
             const bool bIn = Land.Inside(X, Y);
             const double Dist = Land.Distance(X, Y);
             if (Dist < 5800.) continue;
-            const FVector Root(X, Y, FieldHeight + Land.Rise(X, Y, Dist, bIn) - 18.);
+            const FVector Root(X, Y, TerrainSurfaceZCm(X, Y, Mask, Dist, bIn) - 18.);
             const double Height = Rand.FRandRange(720., 1480.);
             const bool bPine = Rand.FRand() < 0.08;
             const int32 Species = Rand.FRand() < 0.06 ? 1 : (Rand.FRand() < 0.48 ? 2 : 0);
             Plants.Plant(Root, Height, bPine, Species, C.bFar);
             if (Rand.FRand() < 0.45)
-                Plants.Plant(Root + FVector(Rand.FRandRange(-280., 280.), Rand.FRandRange(-280., 280.), 0.),
+            {
+                const double SX = X + Rand.FRandRange(-280., 280.);
+                const double SY = Y + Rand.FRandRange(-280., 280.);
+                Plants.Plant(FVector(SX, SY, TerrainSurfaceZCm(SX, SY, Mask, Dist, bIn) - 16.),
                              Rand.FRandRange(130., 260.), false, 0, false);
+            }
         }
     }
 
@@ -1032,7 +1105,7 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
                 const double Y = CY + FMath::Sin(A) * R;
                 const double Dist = Land.Distance(X, Y);
                 if (Dist < 32000.) continue;
-                const FVector Root(X, Y, FieldHeight + Land.Rise(X, Y, Dist, false) - 24.);
+                const FVector Root(X, Y, TerrainSurfaceZCm(X, Y, Mask, Dist, false) - 24.);
                 const double Height = Rand.FRandRange(950., 1850.);
                 const bool bPine = Rand.FRand() < 0.14;
                 const int32 Species = Rand.FRand() < 0.45 ? 2 : 0;
@@ -1043,9 +1116,32 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
 }
 }
 
+double TerrainStretchCoord(double U, double Center, double InnerHalf, double OuterHalf)
+{
+    const double A = FMath::Abs(U);
+    const double S = U < 0. ? -1. : 1.;
+    constexpr double Split = 0.66;
+    if (A <= Split)
+        return Center + S * (A / Split) * InnerHalf;
+    const double T = (A - Split) / (1. - Split);
+    return Center + S * (InnerHalf + (OuterHalf - InnerHalf) * (0.28 * T + 0.72 * T * T));
+}
+
+void MarkSilverstoneSceneryInGroundMask(const FLayout& Course, FVenueGroundMask& InOutMask)
+{
+    const FCountryside Land(Course);
+    FBatch InfieldPaving;
+    BuildInfieldPaving(InfieldPaving);
+    FRoadside Plants;
+    PopulateInfieldArchitecture(Plants, Land, Course);
+    TracksideProps(Plants, Course);
+    InOutMask.MarkBatch(InfieldPaving, FVenueGroundMask::FlagPaved);
+    Plants.MarkGroundMask(InOutMask);
+}
+
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
                  FBatch& Fields, FBatch& InfieldPaving, const FSceneryCollisionSink* CollisionSink,
-                 FVenueGroundMask* GroundMask)
+                 FVenueGroundMask* GroundMask, bool bHasNaniteNearTerrain, FBatch* OutTerrainCollision)
 {
     const FCountryside Land(Course);
     BuildInfieldPaving(InfieldPaving);
@@ -1053,7 +1149,6 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
     FRoadside Plants;
     PopulateInfieldArchitecture(Plants, Land, Course);
     TracksideProps(Plants, Course);
-    HayBales(Plants, Land);
 
     if (GroundMask)
     {
@@ -1063,7 +1158,8 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         PopulateArmcoPostsOnBarriers(Plants, Course, *GroundMask);
     }
 
-    Terrain(Land, Fields, GroundMask);
+    HayBales(Plants, Land, GroundMask);
+    Terrain(Land, Fields, GroundMask, bHasNaniteNearTerrain, OutTerrainCollision);
 
     // Replace 100% of Silverstone's venue tree belt sites with true-3D Nanite trees
     // (ZERO 2D billboards / crossed cards!). Use a 12 m spatial hash cell so dense
@@ -1080,7 +1176,7 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
 
         const bool bIn = Land.Inside(Site.X, Site.Y);
         const double Dist = Land.Distance(Site.X, Site.Y);
-        const FVector Root(Site.X, Site.Y, FieldHeight + Land.Rise(Site.X, Site.Y, Dist, bIn) - 10.);
+        const FVector Root(Site.X, Site.Y, TerrainSurfaceZCm(Site.X, Site.Y, GroundMask, Dist, bIn) - 10.);
         const double Height = Random.FRandRange(700., 1580.);
         const bool bPine = Random.FRand() < 0.08;
         // English parkland mix: beech & old oak carry the bulk at ~6-7k tris (Nanite),
@@ -1101,8 +1197,9 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         {
             for (int32 I = -1; I <= 1; ++I)
             {
-                Plants.Plant(Root + FVector(I * 210. + Random.FRandRange(-80., 80.),
-                                            Random.FRandRange(-180., 180.), 0.),
+                const double SX = Site.X + I * 210. + Random.FRandRange(-80., 80.);
+                const double SY = Site.Y + Random.FRandRange(-180., 180.);
+                Plants.Plant(FVector(SX, SY, TerrainSurfaceZCm(SX, SY, GroundMask, Dist, bIn) - 10.),
                              Random.FRandRange(125., 265.), false);
             }
         }
@@ -1110,8 +1207,8 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
             Plants.Ledges.Emplace(FRotator(0, Random.FRand() * 360., 0), Root - FVector(0, 0, 62), FVector(.24, .28, .12));
     }
 
-    PopulateWoodlandGroves(Plants, Land, Random);
-    PopulateOutfieldHedgerows(Plants, Land);
+    PopulateWoodlandGroves(Plants, Land, Random, GroundMask);
+    PopulateOutfieldHedgerows(Plants, Land, GroundMask);
     Plants.Publish(Scene, CollisionSink);
     if (GroundMask && GroundMask->bBuilt)
         ScatterTracksideGrass(Course, Scene, *GroundMask);

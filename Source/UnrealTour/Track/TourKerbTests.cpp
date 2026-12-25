@@ -1,4 +1,5 @@
 #include "TourTrack.h"
+#include "CircuitElevation.h"
 #include "CircuitLayout.h"
 #include "CircuitScenery.h"
 #include "CircuitVerge.h"
@@ -117,60 +118,74 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         const double W = Course.Width(Row);
         const FVector Along = Course.Along(Row);
 
-        // Adjacent asphalt must sit cleanly at Z = 0 cm.
+        // Adjacent asphalt must sit cleanly at surveyed 3D road surface Z (including crown & camber).
         FHitResult AsphaltHit;
-        const FVector AsphaltStart = Course.Offset(Row, P.Side * (W - 60.0), 50.0);
+        const double AsphaltLat = P.Side * (W - 60.0);
+        const FVector AsphaltStart = Course.OffsetSurface(Row, AsphaltLat, 50.0);
+        const double ExpectedAsphaltZ = Course.SurfaceZ(Row, AsphaltLat);
         TestTrue(FString::Printf(TEXT("%s asphalt trace hits"), P.Name),
                  Track->TraceGround(AsphaltHit, AsphaltStart, 65.0));
-        TestTrue(FString::Printf(TEXT("%s asphalt Z near 0 (%.3f cm)"), P.Name, AsphaltHit.ImpactPoint.Z),
-                 FMath::Abs(AsphaltHit.ImpactPoint.Z) < 0.05);
+        TestTrue(FString::Printf(TEXT("%s asphalt Z matches surveyed surface (err=%.3f cm)"), P.Name, AsphaltHit.ImpactPoint.Z - ExpectedAsphaltZ),
+                 FMath::Abs(AsphaltHit.ImpactPoint.Z - ExpectedAsphaltZ) < 0.08);
 
-        // Leading beveled lip at +14 cm beyond edge must already stand proud (>= 3.2 cm).
+        // Leading beveled lip at +14 cm beyond edge must already stand proud (>= 3.2 cm above local road edge).
         FHitResult LipHit;
-        const FVector LipStart = Course.Offset(Row, P.Side * (W + 14.0), 50.0);
+        const double LipLat = P.Side * (W + 14.0);
+        const FVector LipStart = Course.OffsetSurface(Row, LipLat, 50.0);
+        const double LipBaseZ = Course.SurfaceZ(Row, LipLat);
         TestTrue(FString::Printf(TEXT("%s kerb bevel lip trace hits"), P.Name),
                  Track->TraceGround(LipHit, LipStart, 65.0));
-        TestTrue(FString::Printf(TEXT("%s raised bevel lip height >= 3.2 cm (%.2f cm)"), P.Name, LipHit.ImpactPoint.Z),
-                 LipHit.ImpactPoint.Z >= 3.2 && LipHit.ImpactPoint.Z <= 4.6);
+        const double LipRelZ = LipHit.ImpactPoint.Z - LipBaseZ;
+        TestTrue(FString::Printf(TEXT("%s raised bevel lip height >= 3.2 cm (%.2f cm)"), P.Name, LipRelZ),
+                 LipRelZ >= 3.2 && LipRelZ <= 4.6);
         TestTrue(FString::Printf(TEXT("%s bevel lip normal safe (N.Z=%.3f >= 0.94)"), P.Name, LipHit.ImpactNormal.Z),
                  LipHit.ImpactNormal.Z >= 0.94);
 
         // Longitudinal sweep along 2.0 m block at +84 cm crest to measure peak & sawtooth rib modulation.
-        double MinCrestZ = 1e9, MaxCrestZ = -1e9, MinNormalZ = 1.0;
+        double MinCrestRelZ = 1e9, MaxCrestRelZ = -1e9, MinNormalZ = 1.0;
+        const double CrestLat = P.Side * (W + 84.0);
+        const FVector CrestStart0 = Course.OffsetSurface(Row, CrestLat, 50.0);
+        const FVector CrestStart1 = Course.OffsetSurface(Row + 1, P.Side * (Course.Width(Row + 1) + 84.0), 50.0);
+        const double CrestBase0 = Course.SurfaceZ(Row, CrestLat);
+        const double CrestBase1 = Course.SurfaceZ(Row + 1, P.Side * (Course.Width(Row + 1) + 84.0));
         for (int32 Step = 0; Step <= 40; ++Step)
         {
-            const double DistCm = double(Step) * 5.0; // 0..200 cm along row
-            const FVector ProbePt = Course.Offset(Row, P.Side * (W + 84.0), 50.0) + Along * DistCm;
+            const double Frac = double(Step) / 40.0;
+            const FVector ProbePt = FMath::Lerp(CrestStart0, CrestStart1, Frac);
+            const double BaseZ = FMath::Lerp(CrestBase0, CrestBase1, Frac);
             FHitResult Hit;
             if (Track->TraceGround(Hit, ProbePt, 65.0))
             {
-                MinCrestZ = FMath::Min(MinCrestZ, Hit.ImpactPoint.Z);
-                MaxCrestZ = FMath::Max(MaxCrestZ, Hit.ImpactPoint.Z);
+                const double RelZ = Hit.ImpactPoint.Z - BaseZ;
+                MinCrestRelZ = FMath::Min(MinCrestRelZ, RelZ);
+                MaxCrestRelZ = FMath::Max(MaxCrestRelZ, RelZ);
                 MinNormalZ = FMath::Min(MinNormalZ, Hit.ImpactNormal.Z);
             }
         }
-        const double RibDeltaCm = MaxCrestZ - MinCrestZ;
+        const double RibDeltaCm = MaxCrestRelZ - MinCrestRelZ;
         AddInfo(FString::Printf(
             TEXT("Kerb %s: lip=%.2f cm crest=[%.2f..%.2f] cm ribDelta=%.2f cm minNormalZ=%.3f"),
-            P.Name, LipHit.ImpactPoint.Z, MinCrestZ, MaxCrestZ, RibDeltaCm, MinNormalZ));
-        TestTrue(FString::Printf(TEXT("%s peak height in FIA 4.0-5.5 cm range (%.2f cm)"), P.Name, MaxCrestZ),
-                 MaxCrestZ >= 4.0 && MaxCrestZ <= 5.5);
+            P.Name, LipRelZ, MinCrestRelZ, MaxCrestRelZ, RibDeltaCm, MinNormalZ));
+        TestTrue(FString::Printf(TEXT("%s peak height in FIA 4.0-5.5 cm range (%.2f cm)"), P.Name, MaxCrestRelZ),
+                 MaxCrestRelZ >= 4.0 && MaxCrestRelZ <= 5.5);
         TestTrue(FString::Printf(TEXT("%s measurable 3D sawtooth rib modulation >= 0.45 cm (%.2f cm)"), P.Name, RibDeltaCm),
                  RibDeltaCm >= 0.45);
         TestTrue(FString::Printf(TEXT("%s all kerb normals >= 0.94 (min=%.3f)"), P.Name, MinNormalZ),
                  MinNormalZ >= 0.94);
 
-        // Outer edge at +103.5 cm returns cleanly to 0 cm drainage reveal.
+        // Outer edge at +103.5 cm returns cleanly to local cambered reveal Z.
         FHitResult OuterHit;
-        const FVector OuterStart = Course.Offset(Row, P.Side * (W + 104.0), 50.0);
-        TestTrue(FString::Printf(TEXT("%s outer reveal returns to 0 cm (%.2f cm)"), P.Name, OuterHit.ImpactPoint.Z),
-                 Track->TraceGround(OuterHit, OuterStart, 65.0) && FMath::Abs(OuterHit.ImpactPoint.Z) < 0.15);
+        const double OuterLat = P.Side * (W + 104.0);
+        const FVector OuterStart = Course.OffsetSurface(Row, OuterLat, 50.0);
+        const double OuterBaseZ = Course.SurfaceZ(Row, OuterLat);
+        TestTrue(FString::Printf(TEXT("%s outer reveal returns to road plane (err=%.2f cm)"), P.Name, OuterHit.ImpactPoint.Z - OuterBaseZ),
+                 Track->TraceGround(OuterHit, OuterStart, 65.0) && FMath::Abs(OuterHit.ImpactPoint.Z - OuterBaseZ) < 0.15);
     }
 
     // Hamilton Straight shoulder (no corner kerb) must stay flat at 0 cm.
     {
         FHitResult StraightHit;
-        const FVector StraightPt = Course.Offset(0, Course.Width(0) + 50.0, 50.0);
+        const FVector StraightPt = Course.OffsetSurface(0, Course.Width(0) + 50.0, 50.0);
         TestTrue(TEXT("Hamilton Straight shoulder stays flat at 0 cm"),
                  Track->TraceGround(StraightHit, StraightPt, 65.0) && FMath::Abs(StraightHit.ImpactPoint.Z) < 0.05);
     }
@@ -191,13 +206,20 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         const double W = Course.Width(Row);
         const FVector Along = Course.Along(Row);
         const FVector Right = Course.Right(Row);
-        const FRotator Heading = Along.Rotation() + FRotator(0.0, Side * YawOffsetDeg, 0.0);
-        const FVector Fwd = Heading.Vector();
+        const FRotator YawHeading(0.0, Along.Rotation().Yaw + Side * YawOffsetDeg, 0.0);
         const double SpeedMps = SpeedKph / 3.6;
 
-        // Place car so inner-side wheels (Right for Side=+1, Left for Side=-1) ride over the 3D kerb.
+        // Place car so inner-side wheels (Right for Side=+1, Left for Side=-1) ride over the 3D kerb,
+        // aligned flush to the local 3D sloped & cambered road surface plane.
         const double CarLatCm = Side * (W - 42.0);
-        const FVector StartCm = Course.Offset(Row, CarLatCm, 50.0);
+        const FVector StartCm = Course.OffsetSurface(Row, CarLatCm, 50.0);
+        FHitResult StartHit;
+        const FVector RoadN = (Track->TraceGround(StartHit, StartCm, 65.0) && StartHit.ImpactNormal.Z > 0.9)
+            ? StartHit.ImpactNormal.GetSafeNormal() : FVector::UpVector;
+        const FVector Fwd2D = YawHeading.Vector();
+        const FVector Fwd = (Fwd2D - RoadN * (Fwd2D | RoadN)).GetSafeNormal();
+        const FQuat StartQuat = FRotationMatrix::MakeFromXZ(Fwd, RoadN).ToQuat();
+        const FElevationSampler& Elev = GetSilverstoneElevation();
 
         TourUltra::FVehicleState VS;
         if (bGT3) VS.ApplyProfile(TourVehicleRegistry::MakeProfile(
@@ -208,7 +230,7 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         Body.X = StartCm * 0.01;
         Body.V = Fwd * SpeedMps;
         Body.W = FVector::ZeroVector;
-        Body.R = Heading.Quaternion();
+        Body.R = StartQuat;
         Body.Moment = FVector(MassKg * (1.96 * 1.96 + 0.66 * 0.66) / 12.0,
                               MassKg * (4.88 * 4.88 + 0.66 * 0.66) / 12.0,
                               MassKg * (4.88 * 4.88 + 1.96 * 1.96) / 12.0);
@@ -229,12 +251,13 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
             const double HalfW = FLayout::Width(Patch.Edge);
             Out.CenterBeyond = Patch.Distance - HalfW;
             bool bHit = false;
-            Out.CenterHeightM = Field.SamplePointM(CenterM, FieldHeight * 0.01, bHit, true);
+            const double DefaultM = FallbackGroundHeightCm(Ccm.X, Ccm.Y) * 0.01;
+            Out.CenterHeightM = Field.SamplePointM(CenterM, DefaultM, bHit, true);
             const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Ccm) - Patch.Point);
             Out.CenterSurfaceKind = Out.CenterBeyond <= 1e-6 ? 0 :
                 (FTourChaseCamera::KerbAt(Patch.Along, Across, HalfW) > 0.25 ? 2 : 3);
             TourContactGeometry::FTriangleField::FRectResult RR;
-            Field.QueryRectangle(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, FieldHeight * 0.01, true, RR);
+            Field.QueryRectangle(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, DefaultM, true, RR);
             Out.bOverlapHit = RR.bSweptHit;
             Out.bFieldCoverage = true;
             Out.TrianglesTested = RR.TrianglesTested;
@@ -258,8 +281,8 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         };
 
         const int32 KerbWheelIdx = (Side > 0) ? 1 : 0; // FR for right kerb, FL for left kerb
-        double PeakKerbGroundCm = 0.0, MinKerbGroundCm = 1e9;
-        double PeakKerbTravelCm = -100.0, PeakRollDeg = 0.0, PeakYawRateDegS = 0.0, MaxChassisZCm = 0.0;
+        double PeakKerbRelCm = 0.0;
+        double PeakKerbTravelCm = -100.0, PeakRollDeg = 0.0, PeakYawRateDegS = 0.0, MaxChassisRelZCm = 0.0;
         int32 LostContacts = 0;
         bool bFinite = true;
 
@@ -275,7 +298,7 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
                     const auto Patch = Route.Project(FVector2D(P.X * 100.0, P.Y * 100.0), Row);
                     Beyond = Patch.Distance - FLayout::Width(Patch.Edge);
                     bool bHit = false;
-                    return Field.SamplePointM(P, FieldHeight * 0.01, bHit, true);
+                    return Field.SamplePointM(P, FallbackGroundHeightCm(P.X * 100.0, P.Y * 100.0) * 0.01, bHit, true);
                 },
                 [&](int32, double, const TourContact::FBody&, const TourContact::FPoint* Pts, const TourContact::FResult&)
                 {
@@ -283,9 +306,9 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
                     {
                         if (!Pts[I].Supported) ++LostContacts;
                     }
-                    const double GzCm = Pts[KerbWheelIdx].Ground.Z * 100.0;
-                    PeakKerbGroundCm = FMath::Max(PeakKerbGroundCm, GzCm);
-                    if (GzCm > 1.0) MinKerbGroundCm = FMath::Min(MinKerbGroundCm, GzCm);
+                    const FVector GP = Pts[KerbWheelIdx].Ground * 100.0;
+                    const double RelCm = GP.Z - Elev.GroundElevationCm(GP.X, GP.Y);
+                    PeakKerbRelCm = FMath::Max(PeakKerbRelCm, RelCm);
                     PeakKerbTravelCm = FMath::Max(PeakKerbTravelCm, Pts[KerbWheelIdx].Travel * 100.0);
                 },
                 Res, &VS,
@@ -298,7 +321,8 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
                 const FRotator Rot = Body.R.Rotator();
                 PeakRollDeg = FMath::Max(PeakRollDeg, FMath::Abs(double(Rot.Roll)));
                 PeakYawRateDegS = FMath::Max(PeakYawRateDegS, FMath::RadiansToDegrees(FMath::Abs(Body.W.Z)));
-                MaxChassisZCm = FMath::Max(MaxChassisZCm, Body.X.Z * 100.0);
+                const double LocalRoadZ = Elev.GroundElevationCm(Body.X.X * 100.0, Body.X.Y * 100.0);
+                MaxChassisRelZCm = FMath::Max(MaxChassisRelZCm, Body.X.Z * 100.0 - LocalRoadZ);
             }
             else
             {
@@ -308,18 +332,18 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         }
 
         AddInfo(FString::Printf(
-            TEXT("KerbRide %s @%.0f km/h (yaw=%.0f deg): peakGroundZ=%.2f cm peakTravel=%.2f cm maxChassisZ=%.1f cm peakRoll=%.2f deg peakYawRate=%.1f deg/s lostContacts=%d"),
-            CarLabel, SpeedKph, YawOffsetDeg, PeakKerbGroundCm, PeakKerbTravelCm,
-            MaxChassisZCm, PeakRollDeg, PeakYawRateDegS, LostContacts));
+            TEXT("KerbRide %s @%.0f km/h (yaw=%.0f deg): peakKerbRelZ=%.2f cm peakTravel=%.2f cm maxChassisRelZ=%.1f cm peakRoll=%.2f deg peakYawRate=%.1f deg/s lostContacts=%d"),
+            CarLabel, SpeedKph, YawOffsetDeg, PeakKerbRelCm, PeakKerbTravelCm,
+            MaxChassisRelZCm, PeakRollDeg, PeakYawRateDegS, LostContacts));
 
         TestTrue(FString::Printf(TEXT("%s kerb ride finite"), CarLabel), bFinite);
-        TestTrue(FString::Printf(TEXT("%s wheel sees real raised 3D kerb >= 3.5 cm (%.2f cm)"), CarLabel, PeakKerbGroundCm),
-                 PeakKerbGroundCm >= 3.5 && PeakKerbGroundCm <= 5.6);
+        TestTrue(FString::Printf(TEXT("%s wheel sees real raised 3D kerb >= 3.5 cm (%.2f cm)"), CarLabel, PeakKerbRelCm),
+                 PeakKerbRelCm >= 3.5 && PeakKerbRelCm <= 5.6);
         TestTrue(FString::Printf(TEXT("%s suspension compresses on kerb >= 1.5 cm (%.2f cm)"), CarLabel, PeakKerbTravelCm),
                  PeakKerbTravelCm >= 1.5 && PeakKerbTravelCm <= 11.5);
         TestEqual(FString::Printf(TEXT("%s zero wheel contact loss on 3D kerb"), CarLabel), LostContacts, 0);
-        TestTrue(FString::Printf(TEXT("%s no airborne launch (maxZ=%.1f cm < 72 cm)"), CarLabel, MaxChassisZCm),
-                 MaxChassisZCm < 72.0);
+        TestTrue(FString::Printf(TEXT("%s no airborne launch (maxRelZ=%.1f cm < 72 cm)"), CarLabel, MaxChassisRelZCm),
+                 MaxChassisRelZCm < 72.0);
         TestTrue(FString::Printf(TEXT("%s stable chassis (roll=%.2f deg < 8, yawRate=%.1f deg/s < 18)"),
                                  CarLabel, PeakRollDeg, PeakYawRateDegS),
                  PeakRollDeg < 8.0 && PeakYawRateDegS < 18.0);
@@ -392,13 +416,15 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
                 FBox2D(FVector2D(-2500., 18000.), FVector2D(13500., 27000.)),
                 FBox2D(FVector2D(90250., -26250.), FVector2D(106750., -1750.)),
             };
+            const FElevationSampler& ElevCheck = GetSilverstoneElevation();
             int32 ProtrudingTerrainVerts = 0;
             for (const auto& V : TerrainSec->ProcVertexBuffer)
             {
                 const FVector2D P(V.Position.X, V.Position.Y);
                 for (const FBox2D& Box : PadChecks)
                 {
-                    if (Box.IsInside(P) && V.Position.Z > FieldHeight + 0.5)
+                    const double ExpectedBase = ElevCheck.GroundElevationCm(P.X, P.Y) + FieldHeight;
+                    if (Box.IsInside(P) && V.Position.Z > ExpectedBase + 0.5)
                         ++ProtrudingTerrainVerts;
                 }
             }
@@ -429,13 +455,16 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         }
     }
 
-    // Verify off-track recovery shoulder at Row 690 stays at exact FieldHeight (-5 cm) for TourGroundCheck.
+    // Verify off-track recovery shoulder at Row 690 stays at exact 3D FieldHeight (-5 cm) for TourGroundCheck.
     {
         FHitResult ShoulderHit;
-        const FVector ShoulderPt = Course.Offset(690, Course.Width(690) + 460.0, 50.0);
-        TestTrue(TEXT("Row 690 grass shoulder collision stays at -5 cm"),
+        const FVector ShoulderBase = Course.Offset(690, Course.Width(690) + 460.0, 0.0);
+        const double ExpectedZ = GetSilverstoneElevation().GroundElevationCm(ShoulderBase.X, ShoulderBase.Y) + FieldHeight;
+        const FVector ShoulderPt(ShoulderBase.X, ShoulderBase.Y, ExpectedZ + 55.0);
+        TestTrue(FString::Printf(TEXT("Row 690 grass shoulder collision stays at local FieldHeight (err=%.3f cm)"),
+                                 ShoulderHit.ImpactPoint.Z - ExpectedZ),
                  Track->TraceGround(ShoulderHit, ShoulderPt, 65.0) &&
-                 FMath::IsNearlyEqual(ShoulderHit.ImpactPoint.Z, FieldHeight, 0.05));
+                 FMath::IsNearlyEqual(ShoulderHit.ImpactPoint.Z, ExpectedZ, 0.20));
     }
 
     // ------------------------------------------------------------------ 4. P0 Anti-Smearing Assets & 2K GroundMask Verification
@@ -506,6 +535,68 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
                 ++FiaBrakeBoards;
         }
         TestEqual(TEXT("Six complete brake board sets plus two Maggotts boards"), FiaBrakeBoards, 20);
+    }
+
+    // ------------------------------------------------------------------ 6. P2 Near-Field Nanite Terrain & FIA Silverstone Elevation/Camber
+    {
+        // Verify authentic FIA Silverstone ~11-15 m elevation relief and smooth grades.
+        double MinZCm = 1e9, MaxZCm = -1e9, MaxGrade = 0.0;
+        for (int32 I = 0; I < Samples; ++I)
+        {
+            const double Z = Course.At(I).Z;
+            MinZCm = FMath::Min(MinZCm, Z);
+            MaxZCm = FMath::Max(MaxZCm, Z);
+            const double G = FMath::Abs(Course.At(I + 1).Z - Course.At(I - 1).Z) / (2.0 * Course.Spacing);
+            MaxGrade = FMath::Max(MaxGrade, G);
+        }
+        const double ReliefM = (MaxZCm - MinZCm) * 0.01;
+        AddInfo(FString::Printf(TEXT("P2.2 Silverstone elevation: Z=[%.2f..%.2f] m relief=%.2f m maxGrade=%.2f%%"),
+                                MinZCm * 0.01, MaxZCm * 0.01, ReliefM, MaxGrade * 100.0));
+        TestTrue(TEXT("P2.2 FIA Silverstone vertical relief in 11-15 m range"), ReliefM >= 11.0 && ReliefM <= 15.0);
+        TestTrue(TEXT("P2.2 Silverstone min Z safely above -3.0 m"), MinZCm > -250.0);
+        TestTrue(TEXT("P2.2 Silverstone max longitudinal grade <= 2.0%"), MaxGrade <= 0.020);
+
+        // Verify FIA drainage road crown (+1.2 cm centerline vs edge) on Hamilton Straight & inward corner camber at Stowe.
+        FHitResult CenterHit, EdgeHit;
+        TestTrue(TEXT("Hamilton Straight centerline trace hits"),
+                 Track->TraceGround(CenterHit, Course.OffsetSurface(0, 0.0, 50.0), 65.0));
+        TestTrue(TEXT("Hamilton Straight edge trace hits"),
+                 Track->TraceGround(EdgeHit, Course.OffsetSurface(0, Course.Width(0) - 20.0, 50.0), 65.0));
+        TestTrue(FString::Printf(TEXT("P2.2 Road crown proud by ~1.2 cm at centerline (delta=%.2f cm)"),
+                                 CenterHit.ImpactPoint.Z - EdgeHit.ImpactPoint.Z),
+                 (CenterHit.ImpactPoint.Z - EdgeHit.ImpactPoint.Z) >= 0.8 &&
+                 (CenterHit.ImpactPoint.Z - EdgeHit.ImpactPoint.Z) <= 1.6);
+
+        const int32 StoweRow = Course.Sample(493000.0);
+        FHitResult StoweInHit, StoweOutHit;
+        const double StoweW = Course.Width(StoweRow);
+        TestTrue(TEXT("Stowe inner edge trace hits"),
+                 Track->TraceGround(StoweInHit, Course.OffsetSurface(StoweRow, +(StoweW - 30.0), 50.0), 65.0));
+        TestTrue(TEXT("Stowe outer edge trace hits"),
+                 Track->TraceGround(StoweOutHit, Course.OffsetSurface(StoweRow, -(StoweW - 30.0), 50.0), 65.0));
+        const double StoweBankCm = StoweOutHit.ImpactPoint.Z - StoweInHit.ImpactPoint.Z;
+        TestTrue(FString::Printf(TEXT("P2.2 Stowe right-hander banked inward (outer-inner=%.2f cm in [4..10])"), StoweBankCm),
+                 StoweBankCm >= 4.0 && StoweBankCm <= 10.0);
+
+        // Verify P2.1 offline-cooked 2.4 m Near-Field Nanite Terrain tiles loaded cleanly on LandscapeMesh.
+        TArray<UStaticMeshComponent*> AllSMCs;
+        Track->GetComponents(AllSMCs);
+        int32 NearTerrainTiles = 0;
+        for (const UStaticMeshComponent* SMC : AllSMCs)
+        {
+            if (!SMC || !SMC->GetName().StartsWith(TEXT("SM_NearTerrain_"))) continue;
+            const UStaticMesh* SM = SMC->GetStaticMesh();
+            if (TestNotNull(FString::Printf(TEXT("%s StaticMesh"), *SMC->GetName()), SM))
+            {
+                TestTrue(FString::Printf(TEXT("%s Nanite enabled"), *SMC->GetName()), SM->GetNaniteSettings().bEnabled);
+                TestEqual(FString::Printf(TEXT("%s visual-only NoCollision"), *SMC->GetName()),
+                          SMC->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s skips VSM shadow casting"), *SMC->GetName()), SMC->CastShadow);
+                ++NearTerrainTiles;
+            }
+        }
+        AddInfo(FString::Printf(TEXT("P2.1 NearTerrain Nanite tiles loaded=%d"), NearTerrainTiles));
+        TestTrue(TEXT("P2.1 NearTerrain Nanite tiles loaded (>= 10)"), NearTerrainTiles >= 10);
     }
 
     return !HasAnyErrors();

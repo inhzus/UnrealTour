@@ -1,4 +1,5 @@
 #include "CircuitCollisions.h"
+#include "CircuitElevation.h"
 #include "Components/BoxComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -221,6 +222,7 @@ int32 AppendStructureCollision(TourCircuit::FBatch& OutBatch, int32 LayerId,
     constexpr double MaxCarHeightCm = 360.0;
     const bool bFilterLowSkirt = (LayerId == 50);
 
+    const TourCircuit::FElevationSampler& Elev = TourCircuit::GetSilverstoneElevation();
     TMap<int32, int32> Remap;
     int32 AddedTris = 0;
     const FColor NeutralColor(128, 128, 128, 255);
@@ -234,8 +236,13 @@ int32 AppendStructureCollision(TourCircuit::FBatch& OutBatch, int32 LayerId,
         const FVector& P1 = SourceBatch.Points[I1];
         const FVector& P2 = SourceBatch.Points[I2];
 
-        const double ZMin = FMath::Min3(P0.Z, P1.Z, P2.Z);
-        const double ZMax = FMath::Max3(P0.Z, P1.Z, P2.Z);
+        // Evaluate height relative to Silverstone's 3D ground elevation at the triangle centroid
+        // so barriers/enclosures on elevated corners (+5..+9.7 m) stay properly collidable.
+        const double Cx = (P0.X + P1.X + P2.X) * (1.0 / 3.0);
+        const double Cy = (P0.Y + P1.Y + P2.Y) * (1.0 / 3.0);
+        const double GroundZ = Elev.GroundElevationCm(Cx, Cy);
+        const double ZMin = FMath::Min3(P0.Z, P1.Z, P2.Z) - GroundZ;
+        const double ZMax = FMath::Max3(P0.Z, P1.Z, P2.Z) - GroundZ;
         if (ZMax < MinCarHeightCm || ZMin > MaxCarHeightCm) continue;
         if (bFilterLowSkirt && ZMin < 14.0) continue;
 
@@ -316,8 +323,8 @@ int32 SpawnKnockableMeshProps(AActor* Owner, USceneComponent* Parent, const Tour
 
         FVector WorldCenter = Cluster.Bounds.GetCenter();
         const FVector LocalExtent = FVector::Max(Cluster.Bounds.GetExtent(), FVector(8.0, 8.0, 8.0));
-        // Ensure the resting hull sits cleanly above the -5 cm ground plane.
-        constexpr double GroundTopCm = -5.0;
+        // Ensure the resting hull sits cleanly above the local 3D ground plane.
+        const double GroundTopCm = TourCircuit::GetSilverstoneElevation().GroundElevationCm(WorldCenter.X, WorldCenter.Y) - 5.0;
         const double MinCenterZ = GroundTopCm + 0.5 + LocalExtent.Z;
         const double LiftZ = FMath::Max(0.0, MinCenterZ - WorldCenter.Z);
         WorldCenter.Z += LiftZ;
@@ -414,7 +421,7 @@ int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticM
             FMath::Max(6.0, LocalExtent.Y * FMath::Abs(Scale.Y)),
             FMath::Max(6.0, LocalExtent.Z * FMath::Abs(Scale.Z)));
         FVector WorldCenter = Tx.TransformPosition(LocalCenter);
-        constexpr double GroundTopCm = -5.0;
+        const double GroundTopCm = TourCircuit::GetSilverstoneElevation().GroundElevationCm(WorldCenter.X, WorldCenter.Y) - 5.0;
         const double MinCenterZ = GroundTopCm + 0.5 + ScaledExtent.Z;
         const double LiftZ = FMath::Max(0.0, MinCenterZ - WorldCenter.Z);
         WorldCenter.Z += LiftZ;

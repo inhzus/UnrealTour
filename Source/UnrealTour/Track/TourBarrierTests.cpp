@@ -1,5 +1,6 @@
 #include "TourTrack.h"
 #include "CircuitCollisions.h"
+#include "CircuitElevation.h"
 #include "CircuitLayout.h"
 #include "../Vehicle/Physics/TourSurface.h"
 
@@ -332,9 +333,10 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
 
     // Verify representative TrackStructures (The Loop L9 enclosure, National Straight L33).
     {
-        // L9 (serraglio.001) sits at world (595.5 m, 317.6 m, Z=4..120 cm) at The Loop.
-        const FVector LoopStart(59550.0, 31200.0, 65.0);
-        const FVector LoopEnd(59550.0, 32300.0, 65.0);
+        // L9 (serraglio.001) sits at world (595.5 m, 317.6 m, local Z=4..120 cm) at The Loop.
+        const double LoopElev = GetSilverstoneElevation().GroundElevationCm(59550.0, 31760.0);
+        const FVector LoopStart(59550.0, 31200.0, LoopElev + 65.0);
+        const FVector LoopEnd(59550.0, 32300.0, LoopElev + 65.0);
         FHitResult LoopHit;
         TestTrue(TEXT("The Loop L9 enclosure blocks TrackStructures ray"),
                  Structures->LineTraceComponent(LoopHit, LoopStart, LoopEnd, RayParams));
@@ -446,7 +448,9 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
                          MaxAlongPastWallCm < 150.0);
                 TestTrue(TEXT("Turn 1 high energy absorption (>80% KE absorbed, no pinball bounce)"),
                          EnergyAbsorbedPct > 80.0 && ReboundSpeedMps < 8.0);
-                TestTrue(TEXT("Turn 1 car stays vertically bounded"), MinZCm > 5.0 && MaxZCm < 140.0);
+                const double RefBaseZ = LaunchPos.Z - 52.0;
+                TestTrue(TEXT("Turn 1 car stays vertically bounded"),
+                         MinZCm > RefBaseZ + 5.0 && MaxZCm < RefBaseZ + 140.0);
                 Probe.Destroy();
             }
         }
@@ -493,7 +497,8 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
                 TestTrue(TEXT("Armco zero pass-through"), MaxPastArmcoCm < 120.0 && MaxPastArmcoCm > -250.0);
                 TestTrue(TEXT("Armco deflects outward velocity and scrubs cleanly"),
                          FinalOutMps < 5.0 && FinalFwdMps > 12.0 && FinalSpeedMps < LaunchSpeedMps);
-                TestTrue(TEXT("Armco scrape stays vertically bounded"), MaxZCm < 140.0);
+                const double ArmcoBaseZ = LaunchPos.Z - 52.0;
+                TestTrue(TEXT("Armco scrape stays vertically bounded"), MaxZCm < ArmcoBaseZ + 140.0);
                 Probe.Destroy();
             }
         }
@@ -516,7 +521,10 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
         if (ClearTestSpot)
         {
             const FVector CurrentPos = Target->GetComponentLocation();
-            Target->SetWorldLocation(FVector(ClearTestSpot->X, ClearTestSpot->Y, CurrentPos.Z),
+            const double OldGroundZ = GetSilverstoneElevation().GroundElevationCm(CurrentPos.X, CurrentPos.Y);
+            const double NewGroundZ = GetSilverstoneElevation().GroundElevationCm(ClearTestSpot->X, ClearTestSpot->Y);
+            const double HeightAboveGround = FMath::Max(25.0, CurrentPos.Z - OldGroundZ);
+            Target->SetWorldLocation(FVector(ClearTestSpot->X, ClearTestSpot->Y, NewGroundZ + HeightAboveGround),
                                      false, nullptr, ETeleportType::TeleportPhysics);
             Target->SetPhysicsLinearVelocity(FVector::ZeroVector);
             Target->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
@@ -526,7 +534,8 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
 
         const FVector InitialPos = Target->GetComponentLocation();
         const FVector DriveDir = FVector::ForwardVector;
-        const FVector LaunchPos = InitialPos - DriveDir * 550.0 + FVector(0, 0, 52.0 - InitialPos.Z);
+        const double PropGroundZ = GetSilverstoneElevation().GroundElevationCm(InitialPos.X, InitialPos.Y);
+        const FVector LaunchPos = FVector(InitialPos.X, InitialPos.Y, PropGroundZ + 52.0) - DriveDir * 550.0;
         const double LaunchSpeedMps = 25.0; // 90 km/h
         FDynamicProbe Probe;
         if (!TestTrue(FString::Printf(TEXT("Spawn %s impact probe"), Label),

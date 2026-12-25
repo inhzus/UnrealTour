@@ -1,4 +1,5 @@
 #include "CircuitVerge.h"
+#include "CircuitElevation.h"
 #include "CircuitScenery.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -203,6 +204,7 @@ void FVenueGroundMask::MarkVenueLayer(int32 LayerId, const FBatch& Batch)
     const uint8 Flag = ClassifyMaskFlagForVenueLayer(LayerId);
     if (Flag == 0u || Flags.IsEmpty()) return;
     const bool bStructure = (Flag == FlagStructure);
+    const FElevationSampler& Elev = GetSilverstoneElevation();
     for (int32 I = 0; I + 2 < Batch.Indices.Num(); I += 3)
     {
         const FVector& A = Batch.Points[Batch.Indices[I]];
@@ -210,8 +212,10 @@ void FVenueGroundMask::MarkVenueLayer(int32 LayerId, const FBatch& Batch)
         const FVector& C = Batch.Points[Batch.Indices[I + 2]];
         if (bStructure)
         {
-            const double ZMin = FMath::Min3(A.Z, B.Z, C.Z);
-            if (ZMin > 450.0) continue; // ignore elevated bridge decks/roofs
+            const double Cx = (A.X + B.X + C.X) * (1.0 / 3.0);
+            const double Cy = (A.Y + B.Y + C.Y) * (1.0 / 3.0);
+            const double LocalZMin = FMath::Min3(A.Z, B.Z, C.Z) - Elev.GroundElevationCm(Cx, Cy);
+            if (LocalZMin > 450.0) continue; // ignore elevated bridge decks/roofs relative to 3D ground
         }
         MarkTriangle(A, B, C, Flag);
     }
@@ -406,6 +410,7 @@ void BuildVergeApronSkirt(const FLayout& Course, const FVenueGroundMask& Mask, F
     static constexpr double Zs[4]    = {-0.18, -4.35, -4.85, -5.06};
     static constexpr double Dirt[4]  = {0.92,  0.60,  0.18,  0.00};
 
+    const FElevationSampler& Elev = GetSilverstoneElevation();
     for (int32 I = 0; I < Samples; ++I)
     {
         const int32 J = (I + 1) % Samples;
@@ -431,10 +436,15 @@ void BuildVergeApronSkirt(const FLayout& Course, const FVenueGroundMask& Mask, F
                 const double W0J = Course.Width(J) + Bands[K] + (K >= 2 ? WobJ : 0.0);
                 const double W1J = Course.Width(J) + Bands[K + 1] + (K + 1 >= 2 ? WobJ : 0.0);
 
-                const FVector P0I = Course.Offset(I, S * W0I, Zs[K]);
-                const FVector P1I = Course.Offset(I, S * W1I, Zs[K + 1]);
-                const FVector P0J = Course.Offset(J, S * W0J, Zs[K]);
-                const FVector P1J = Course.Offset(J, S * W1J, Zs[K + 1]);
+                auto SkirtPt = [&](int32 Row, double Lat, double ZOff) -> FVector
+                {
+                    const FVector Base = Course.Offset(Row, S * Lat, 0.0);
+                    return FVector(Base.X, Base.Y, Elev.GroundElevationCm(Base.X, Base.Y) + ZOff);
+                };
+                const FVector P0I = SkirtPt(I, W0I, Zs[K]);
+                const FVector P1I = SkirtPt(I, W1I, Zs[K + 1]);
+                const FVector P0J = SkirtPt(J, W0J, Zs[K]);
+                const FVector P1J = SkirtPt(J, W1J, Zs[K + 1]);
 
                 const int32 First = OutSkirt.Points.Num();
                 // Keep consistent upward-facing winding on both sides.
@@ -488,13 +498,31 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
     CloverXforms.Reserve(7000);
 
     FRandomStream Rng(202612);
-
-    auto SurfaceRot = [&Mask](double X, double Y, double YawDeg) -> FRotator
+    FBox2D CourseBounds(ForceInit);
+    for (const FVector& P : Course.Line) CourseBounds += FVector2D(P.X, P.Y);
+    auto IsInsideCircuit = [&Course, &CourseBounds](double X, double Y) -> bool
     {
-        const double Hc = Mask.MicroReliefCm(X, Y);
-        const double Hx = Mask.MicroReliefCm(X + 150.0, Y);
-        const double Hy = Mask.MicroReliefCm(X, Y + 150.0);
-        const FVector N = FVector(-(Hx - Hc) / 150.0, -(Hy - Hc) / 150.0, 1.0).GetSafeNormal();
+        if (!CourseBounds.IsInside(FVector2D(X, Y))) return false;
+        bool bIn = false;
+        for (int32 I = 0, J = Samples - 1; I < Samples; J = I++)
+        {
+            const FVector& A = Course.Line[I];
+            const FVector& B = Course.Line[J];
+            if ((A.Y > Y) != (B.Y > Y) && X < (B.X - A.X) * (Y - A.Y) / (B.Y - A.Y) + A.X) bIn = !bIn;
+        }
+        return bIn;
+    };
+    auto GrassZ = [&Mask, &IsInsideCircuit](double X, double Y, double ApproxTrackDistCm) -> double
+    {
+        const bool bIn = IsInsideCircuit(X, Y);
+        return TerrainSurfaceZCm(X, Y, &Mask, ApproxTrackDistCm, bIn);
+    };
+    auto SurfaceRot = [&GrassZ](double X, double Y, double ApproxTrackDistCm, double YawDeg) -> FRotator
+    {
+        const double Hc = GrassZ(X, Y, ApproxTrackDistCm);
+        const double Hx = GrassZ(X + 120.0, Y, ApproxTrackDistCm);
+        const double Hy = GrassZ(X, Y + 120.0, ApproxTrackDistCm);
+        const FVector N = FVector(-(Hx - Hc) / 120.0, -(Hy - Hc) / 120.0, 1.0).GetSafeNormal();
         const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, N);
         const FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(YawDeg));
         return (Tilt * Spin).Rotator();
@@ -518,12 +546,12 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                     const FVector P = Course.Offset(I, S * LatOff) + Along * AlongOff;
                     if (Mask.IsGrass(P.X, P.Y))
                     {
-                        const double Z = FieldHeight + Mask.MicroReliefCm(P.X, P.Y) - 0.3;
+                        const double Z = GrassZ(P.X, P.Y, LatOff) - 0.3;
                         const double Yaw = Rng.FRandRange(0.0, 360.0);
                         const double Roll = Rng.FRand();
                         const double Sxy = Rng.FRandRange(0.95, 1.32);
                         const double Sz = Rng.FRandRange(0.80, 1.12);
-                        const FTransform Tx(SurfaceRot(P.X, P.Y, Yaw), FVector(P.X, P.Y, Z), FVector(Sxy, Sxy, Sz));
+                        const FTransform Tx(SurfaceRot(P.X, P.Y, LatOff, Yaw), FVector(P.X, P.Y, Z), FVector(Sxy, Sxy, Sz));
                         if (Roll < 0.52) VergeXforms.Add(Tx);
                         else if (Roll < 0.78) CloverXforms.Add(Tx);
                         else ShortXforms.Add(Tx);
@@ -535,12 +563,12 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                     const FVector P = Course.Offset(I, S * LatOff) + Along * AlongOff;
                     if (Mask.IsGrass(P.X, P.Y))
                     {
-                        const double Z = FieldHeight + Mask.MicroReliefCm(P.X, P.Y) - 0.3;
+                        const double Z = GrassZ(P.X, P.Y, LatOff) - 0.3;
                         const double Yaw = Rng.FRandRange(0.0, 360.0);
                         const double Roll = Rng.FRand();
                         const double Sxy = Rng.FRandRange(1.05, 1.42);
                         const double Sz = Rng.FRandRange(0.82, 1.14);
-                        const FTransform Tx(SurfaceRot(P.X, P.Y, Yaw), FVector(P.X, P.Y, Z), FVector(Sxy, Sxy, Sz));
+                        const FTransform Tx(SurfaceRot(P.X, P.Y, LatOff, Yaw), FVector(P.X, P.Y, Z), FVector(Sxy, Sxy, Sz));
                         if (Roll < 0.16) VergeXforms.Add(Tx);
                         else if (Roll < 0.38) CloverXforms.Add(Tx);
                         else ShortXforms.Add(Tx);
@@ -574,6 +602,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
             const double H1 = Hash21(Ix, Iy, 29u);
             const double H2 = Hash21(Ix, Iy, 47u);
             const double H3 = Hash21(Ix, Iy, 73u);
+            const double ApproxTrackDistCm = (RoadM + 9.5) * 100.0;
 
             if (bNearBorderOrBarrier)
             {
@@ -581,10 +610,10 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 const double Px = BaseX + (H1 - 0.5) * 145.0;
                 const double Py = BaseY + (H2 - 0.5) * 145.0;
                 if (!Mask.IsGrass(Px, Py)) continue;
-                const double Z = FieldHeight + Mask.MicroReliefCm(Px, Py) - 0.3;
+                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.3;
                 const double Sxy = 1.00 + 0.42 * H3;
                 const double Sz = 0.82 + 0.32 * Hash21(Ix, Iy, 97u);
-                const FTransform Tx(SurfaceRot(Px, Py, H1 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
+                const FTransform Tx(SurfaceRot(Px, Py, ApproxTrackDistCm, H1 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
                 if (H0 < 0.36) VergeXforms.Add(Tx);
                 else if (H0 < 0.58) CloverXforms.Add(Tx);
                 else ShortXforms.Add(Tx);
@@ -598,12 +627,12 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 const double Px = BaseX + (H1 - 0.5) * 165.0;
                 const double Py = BaseY + (H2 - 0.5) * 165.0;
                 if (!Mask.IsGrass(Px, Py)) continue;
-                const double Z = FieldHeight + Mask.MicroReliefCm(Px, Py) - 0.3;
+                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.3;
                 const double MidStretch = RoadM > 28.0 ? 1.22 : 1.0;
                 const double MidFlatten = RoadM > 28.0 ? 0.78 : 1.0;
                 const double Sxy = (1.12 + 0.48 * H3) * MidStretch;
                 const double Sz = (0.85 + 0.30 * Hash21(Ix, Iy, 131u)) * MidFlatten;
-                const FTransform Tx(SurfaceRot(Px, Py, H2 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
+                const FTransform Tx(SurfaceRot(Px, Py, ApproxTrackDistCm, H2 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
                 if (H0 < KeepProb * 0.22) CloverXforms.Add(Tx);
                 else ShortXforms.Add(Tx);
             }

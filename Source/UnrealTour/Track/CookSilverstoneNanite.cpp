@@ -2,7 +2,10 @@
 
 #if WITH_EDITOR
 #include "CircuitCollisions.h"
+#include "CircuitElevation.h"
 #include "CircuitMesh.h"
+#include "CircuitScenery.h"
+#include "CircuitVerge.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
@@ -50,7 +53,8 @@ enum class ECookCategory : uint8
 	StructWire,
 	Guardrail,
 	TyreWall,
-	Glass
+	Glass,
+	NearTerrain
 };
 
 const TCHAR* CategoryTag(ECookCategory Cat)
@@ -62,6 +66,7 @@ const TCHAR* CategoryTag(ECookCategory Cat)
 	case ECookCategory::Guardrail:    return TEXT("Guardrail");
 	case ECookCategory::TyreWall:     return TEXT("TyreWall");
 	case ECookCategory::Glass:        return TEXT("Glass");
+	case ECookCategory::NearTerrain:  return TEXT("NearTerrain");
 	default:                          return TEXT("Unknown");
 	}
 }
@@ -72,6 +77,7 @@ struct FCookVertex
 	FVector3f Normal;
 	FVector3f Tangent;
 	FVector2f UV;
+	FVector2f UV1 = FVector2f::ZeroVector;
 	FColor Color;
 };
 
@@ -81,6 +87,7 @@ struct FCookLayerData
 	int32 Style = 0;
 	bool bWire = false;
 	bool bGlass = false;
+	bool bHasUV1 = false;
 	TArray<FCookVertex> Verts;
 	TArray<int32> Indices;
 };
@@ -89,7 +96,7 @@ struct FCookTileBucket
 {
 	ECookCategory Category = ECookCategory::StructOpaque;
 	FString AssetName;
-	// Map from LayerId (or -1 for Glass) -> triangle index triples referencing LayerData
+	// Map from LayerId (or -1 for Glass / -2 for NearTerrain) -> triangle index triples referencing LayerData
 	TMap<int32, TArray<int32>> LayerTriIndices;
 	TMap<int32, const FCookLayerData*> LayerSources;
 };
@@ -112,6 +119,8 @@ FString TileAssetName(ECookCategory Cat, FIntPoint Key)
 		return FString::Printf(TEXT("SM_TyreWall_%s_%s"), *AxisStr(Key.X), *AxisStr(Key.Y));
 	case ECookCategory::Glass:
 		return TEXT("SM_VenueGlass");
+	case ECookCategory::NearTerrain:
+		return FString::Printf(TEXT("SM_NearTerrain_%s_%s"), *AxisStr(Key.X), *AxisStr(Key.Y));
 	default:
 		return TEXT("SM_VenueUnknown");
 	}
@@ -147,7 +156,8 @@ bool EnsureNaniteUsageOnMaterial(const TCHAR* AssetPath)
 
 bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRoot,
                             UMaterialInterface* MatOpaque, UMaterialInterface* MatWire,
-                            UMaterialInterface* MatGlass, FVector& OutOrigin, int32& OutTris)
+                            UMaterialInterface* MatGlass, UMaterialInterface* MatVerge,
+                            FVector& OutOrigin, int32& OutTris)
 {
 	OutOrigin = FVector::ZeroVector;
 	OutTris = 0;
@@ -196,6 +206,7 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 
 	const bool bIsWire = (Bucket.Category == ECookCategory::StructWire);
 	const bool bIsOpaqueStruct = (Bucket.Category == ECookCategory::StructOpaque);
+	const bool bIsNearTerrain = (Bucket.Category == ECookCategory::NearTerrain);
 
 	FStaticMeshSourceModel& SrcModel = StaticMesh->GetSourceModel(0);
 	SrcModel.BuildSettings.bRecomputeNormals = false;
@@ -205,9 +216,9 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 	SrcModel.BuildSettings.bBuildReversedIndexBuffer = false;
 	SrcModel.BuildSettings.bGenerateLightmapUVs = false;
 	SrcModel.BuildSettings.bUseFullPrecisionUVs = true;
-	SrcModel.BuildSettings.bGenerateDistanceFieldAsIfTwoSided = !bIsWire;
-	SrcModel.BuildSettings.DistanceFieldResolutionScale = bIsWire ? 0.0f : 1.0f;
-	SrcModel.BuildSettings.MaxLumenMeshCards = bIsOpaqueStruct ? 24 : (bIsWire ? 0 : 12);
+	SrcModel.BuildSettings.bGenerateDistanceFieldAsIfTwoSided = !bIsWire && !bIsNearTerrain;
+	SrcModel.BuildSettings.DistanceFieldResolutionScale = (bIsWire || bIsNearTerrain) ? 0.0f : 1.0f;
+	SrcModel.BuildSettings.MaxLumenMeshCards = bIsOpaqueStruct ? 24 : ((bIsWire || bIsNearTerrain) ? 0 : 12);
 
 	FMeshNaniteSettings Nanite = StaticMesh->GetNaniteSettings();
 	Nanite.bEnabled = true;
@@ -217,8 +228,8 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 	Nanite.ShapePreservation = bIsWire ? ENaniteShapePreservation::PreserveArea : ENaniteShapePreservation::None;
 	StaticMesh->SetNaniteSettings(Nanite);
 
-	StaticMesh->bGenerateMeshDistanceField = !bIsWire;
-	StaticMesh->bSupportRayTracing = true;
+	StaticMesh->bGenerateMeshDistanceField = !bIsWire && !bIsNearTerrain;
+	StaticMesh->bSupportRayTracing = !bIsNearTerrain;
 	StaticMesh->SetLightingGuid();
 
 	FMeshDescription* MD = StaticMesh->CreateMeshDescription(0);
@@ -231,7 +242,7 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 	TVertexInstanceAttributesRef<float> BinormalSigns = Attrs.GetVertexInstanceBinormalSigns();
 	TVertexInstanceAttributesRef<FVector4f> Colors = Attrs.GetVertexInstanceColors();
 	TVertexInstanceAttributesRef<FVector2f> UVs = Attrs.GetVertexInstanceUVs();
-	UVs.SetNumChannels(1);
+	UVs.SetNumChannels(bIsNearTerrain ? 2 : 1);
 	TPolygonGroupAttributesRef<FName> PolyGroupMatNames = Attrs.GetPolygonGroupMaterialSlotNames();
 
 	TArray<FStaticMaterial>& StaticMaterials = StaticMesh->GetStaticMaterials();
@@ -248,17 +259,17 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 
 		const FName SlotName = (Bucket.Category == ECookCategory::Glass)
 			? FName(TEXT("Glass"))
-			: FName(*FString::Printf(TEXT("L%d"), Key));
+			: (bIsNearTerrain ? FName(TEXT("Verge")) : FName(*FString::Printf(TEXT("L%d"), Key)));
 		UMaterialInterface* DefaultMat = (Bucket.Category == ECookCategory::Glass)
 			? MatGlass
-			: (Src->bWire ? MatWire : MatOpaque);
+			: (bIsNearTerrain ? MatVerge : (Src->bWire ? MatWire : MatOpaque));
 
 		const FPolygonGroupID PolyGroupID = MD->CreatePolygonGroup();
 		PolyGroupMatNames[PolyGroupID] = SlotName;
 		StaticMaterials.Add(FStaticMaterial(DefaultMat, SlotName, SlotName));
 
 		FMeshSectionInfo SecInfo(SlotIndex);
-		SecInfo.bCastShadow = true;
+		SecInfo.bCastShadow = !bIsNearTerrain;
 		SecInfo.bEnableCollision = false;
 		StaticMesh->GetSectionInfoMap().Set(0, SlotIndex, SecInfo);
 		++SlotIndex;
@@ -285,6 +296,10 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 			Tangents[VIID] = V.Tangent;
 			BinormalSigns[VIID] = 1.0f;
 			UVs.Set(VIID, 0, V.UV);
+			if (bIsNearTerrain)
+			{
+				UVs.Set(VIID, 1, V.UV1);
+			}
 			// StaticMeshBuilder encodes VertexInstanceColors via FLinearColor::ToFColor(true) (sRGB).
 			// FLinearColor(FColor) applies the exact inverse (sRGB -> Linear) so the cooked
 			// GPU FColorVertexBuffer / Nanite vertex colors match ProceduralMesh's Tint.ToFColor(false)
@@ -381,10 +396,11 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 {
 	UE_LOG(LogTemp, Display, TEXT("CookSilverstoneNanite: Starting offline Nanite cook from Content/Silverstone/Venue.bin"));
 
-	// 1. Ensure shared venue/glass master materials have MATUSAGE_Nanite enabled & saved.
+	// 1. Ensure shared venue/glass/verge master materials have MATUSAGE_Nanite enabled & saved.
 	if (!EnsureNaniteUsageOnMaterial(TEXT("/Game/Track/Silverstone/M_Venue.M_Venue")) ||
 		!EnsureNaniteUsageOnMaterial(TEXT("/Game/Track/Silverstone/M_Wire.M_Wire")) ||
-		!EnsureNaniteUsageOnMaterial(TEXT("/Game/Surface/M_Car.M_Car")))
+		!EnsureNaniteUsageOnMaterial(TEXT("/Game/Surface/M_Car.M_Car")) ||
+		!EnsureNaniteUsageOnMaterial(TEXT("/Game/Track/M_Verge.M_Verge")))
 	{
 		return 1;
 	}
@@ -392,13 +408,20 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 	UMaterialInterface* MatOpaque = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
 	UMaterialInterface* MatWire   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
 	UMaterialInterface* MatGlass  = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Car.M_Car"));
-	if (!MatOpaque || !MatWire || !MatGlass)
+	UMaterialInterface* MatVerge  = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Verge.M_Verge"));
+	if (!MatOpaque || !MatWire || !MatGlass || !MatVerge)
 	{
 		UE_LOG(LogTemp, Error, TEXT("CookSilverstoneNanite: Missing master material(s)"));
 		return 1;
 	}
 
-	// 2. Read Venue.bin with the exact same layout as CircuitVenue.cpp.
+	// 2. Read Venue.bin with the exact same layout as CircuitVenue.cpp and shift
+	//    every vertex by Silverstone's single-source-of-truth 3D elevation + road camber.
+	const TourCircuit::FLayout Course;
+	const TourCircuit::FElevationSampler& Elev = TourCircuit::GetSilverstoneElevation();
+	TourCircuit::FVenueGroundMask GroundMask;
+	GroundMask.Initialize();
+
 	TArray<uint8> Data;
 	const FString VenuePath = FPaths::ProjectContentDir() / TEXT("Silverstone/Venue.bin");
 	if (!FFileHelper::LoadFileToArray(Data, *VenuePath))
@@ -444,13 +467,18 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 		const FLinearColor Tint = bGlass ? TourCircuit::Glass : VenueLayerTint(Id);
 		const FColor ByteColor = Tint.ToFColor(false);
 
+		TourCircuit::FBatch MaskBatch;
+		if (!bGlass) MaskBatch.Points.Reserve(N);
+
 		for (int32 I = 0; I < N; ++I)
 		{
 			float V[5];
 			Input.Serialize(V, sizeof(V));
-			LD.Verts[I].Pos = FVector3f(V[0], V[1], V[2]);
+			const float ShiftedZ = float(double(V[2]) + Elev.GroundElevationCm(V[0], V[1]));
+			LD.Verts[I].Pos = FVector3f(V[0], V[1], ShiftedZ);
 			LD.Verts[I].UV = (Id == 55) ? FVector2f(V[0] / 1200.f, V[1] / 1200.f) : FVector2f(V[3], V[4]);
 			LD.Verts[I].Color = ByteColor;
+			if (!bGlass) MaskBatch.Points.Emplace(V[0], V[1], ShiftedZ); // Matches CircuitVenue.cpp shifted Z for GroundMask
 		}
 		for (int32 I = 0; I < N; ++I)
 		{
@@ -471,6 +499,11 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 				return 1;
 			}
 		}
+		if (!bGlass)
+		{
+			MaskBatch.Indices = LD.Indices;
+			GroundMask.MarkVenueLayer(Id, MaskBatch);
+		}
 
 		// Skip layers that stay procedural (ground surfaces on LandscapeMesh + dynamic knockable boards).
 		if (Role == TourTrackCollision::EVenueLayerRole::Ground ||
@@ -479,6 +512,12 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 			ParsedLayers.Pop(EAllowShrinking::No);
 		}
 	}
+
+	// Finalize exact bit-identical GroundMask (Venue + Road + InfieldPaving + InfieldArchitecture)
+	// before generating the P2.1 2.5 m Near-Field Nanite Terrain mesh.
+	GroundMask.MarkRoad(Course);
+	TourCircuit::MarkSilverstoneSceneryInGroundMask(Course, GroundMask);
+	GroundMask.Finalize();
 
 	// 3. Spatially partition each category into tight tiles:
 	//    - StructOpaque: 400m tiles (crisp Lumen Surface Cache cards + tight SDFs on Wing/Hilton/stands)
@@ -572,6 +611,251 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 		GlassBucket->LayerSources.Add(-1, &MergedGlass);
 	}
 
+	// 3b. P2.1: Generate 2.4 m x 2.3 m Near-Field Nanite Terrain tiles covering every
+	//     coarse cell within NearTerrainCorridorCm (135 m) of the Silverstone corridor,
+	//     with watertight linear Z-stitching along outer FarTerrain boundaries.
+	FCookLayerData NearTerrainData;
+	NearTerrainData.LayerId = -2;
+	NearTerrainData.bHasUV1 = true;
+	{
+		constexpr int32 NX = TourCircuit::TerrainGridNX;
+		constexpr int32 NY = TourCircuit::TerrainGridNY;
+		constexpr int32 Sub = 8; // 8x8 subdivision of ~19.5 m x 18.5 m cells -> 2.44 m x 2.31 m!
+
+		TArray<double> XS, YS;
+		XS.SetNumUninitialized(NX + 1);
+		YS.SetNumUninitialized(NY + 1);
+		for (int32 Ix = 0; Ix <= NX; ++Ix)
+			XS[Ix] = TourCircuit::TerrainStretchCoord(2. * Ix / NX - 1., 45000., 155000., 520000.);
+		for (int32 Iy = 0; Iy <= NY; ++Iy)
+			YS[Iy] = TourCircuit::TerrainStretchCoord(2. * Iy / NY - 1., 0., 135000., 490000.);
+
+		FBox2D CourseBounds(ForceInit);
+		for (const FVector& P : Course.Line) CourseBounds += FVector2D(P.X, P.Y);
+		auto InsideCourse = [&Course, &CourseBounds](double X, double Y) -> bool
+		{
+			if (!CourseBounds.IsInside(FVector2D(X, Y))) return false;
+			bool bIn = false;
+			for (int32 I = 0, J = TourCircuit::Samples - 1; I < TourCircuit::Samples; J = I++)
+			{
+				const FVector& A = Course.Line[I];
+				const FVector& B = Course.Line[J];
+				if ((A.Y > Y) != (B.Y > Y) && X < (B.X - A.X) * (Y - A.Y) / (B.Y - A.Y) + A.X) bIn = !bIn;
+			}
+			return bIn;
+		};
+		auto DistCourse = [&Course](double X, double Y) -> double
+		{
+			double Best = TNumericLimits<double>::Max();
+			for (int32 I = 0; I < TourCircuit::Samples; I += 4)
+			{
+				const double DX = X - Course.Line[I].X, DY = Y - Course.Line[I].Y;
+				Best = FMath::Min(Best, DX * DX + DY * DY);
+			}
+			return FMath::Sqrt(Best);
+		};
+
+		TArray<uint8> IsNearCell;
+		IsNearCell.SetNumZeroed(NX * NY);
+		int32 MinIx = NX, MaxIx = -1, MinIy = NY, MaxIy = -1;
+		for (int32 Iy = 0; Iy < NY; ++Iy)
+		{
+			const double Cy = 0.5 * (YS[Iy] + YS[Iy + 1]);
+			for (int32 Ix = 0; Ix < NX; ++Ix)
+			{
+				const double Cx = 0.5 * (XS[Ix] + XS[Ix + 1]);
+				if (DistCourse(Cx, Cy) <= TourCircuit::NearTerrainCorridorCm)
+				{
+					IsNearCell[Iy * NX + Ix] = 1u;
+					MinIx = FMath::Min(MinIx, Ix);
+					MaxIx = FMath::Max(MaxIx, Ix);
+					MinIy = FMath::Min(MinIy, Iy);
+					MaxIy = FMath::Max(MaxIy, Iy);
+				}
+			}
+		}
+
+		// Precompute exact coarse FarTerrain corner Zs for watertight boundary stitching.
+		TArray<double> CoarseZ;
+		CoarseZ.SetNumZeroed((NX + 1) * (NY + 1));
+		for (int32 Iy = FMath::Max(0, MinIy); Iy <= FMath::Min(NY, MaxIy + 1); ++Iy)
+		{
+			for (int32 Ix = FMath::Max(0, MinIx); Ix <= FMath::Min(NX, MaxIx + 1); ++Ix)
+			{
+				const double X = XS[Ix], Y = YS[Iy];
+				const bool bIn = InsideCourse(X, Y);
+				const double D = DistCourse(X, Y);
+				CoarseZ[Iy * (NX + 1) + Ix] = TourCircuit::TerrainSurfaceZCm(X, Y, &GroundMask, D, bIn);
+			}
+		}
+
+		// Build one shared high-res vertex lattice across [MinIx..MaxIx+1] x [MinIy..MaxIy+1]
+		// so adjacent cells share vertices cleanly with exact smooth finite-difference normals.
+		if (MinIx <= MaxIx && MinIy <= MaxIy)
+		{
+			const int32 FineNX = (MaxIx - MinIx + 1) * Sub;
+			const int32 FineNY = (MaxIy - MinIy + 1) * Sub;
+			const int32 FineW = FineNX + 1;
+			const int32 FineH = FineNY + 1;
+
+			TArray<double> FineX, FineY;
+			FineX.SetNumUninitialized(FineW);
+			FineY.SetNumUninitialized(FineH);
+			for (int32 Fx = 0; Fx < FineW; ++Fx)
+			{
+				const int32 CIx = MinIx + FMath::Min(Fx / Sub, MaxIx - MinIx);
+				const double T = double(Fx - (CIx - MinIx) * Sub) / double(Sub);
+				FineX[Fx] = FMath::Lerp(XS[CIx], XS[CIx + 1], T);
+			}
+			for (int32 Fy = 0; Fy < FineH; ++Fy)
+			{
+				const int32 CIy = MinIy + FMath::Min(Fy / Sub, MaxIy - MinIy);
+				const double T = double(Fy - (CIy - MinIy) * Sub) / double(Sub);
+				FineY[Fy] = FMath::Lerp(YS[CIy], YS[CIy + 1], T);
+			}
+
+			// Mark which fine vertices belong to at least one active near-field cell.
+			TArray<uint8> ActiveFineVert;
+			ActiveFineVert.SetNumZeroed(FineW * FineH);
+			for (int32 Iy = MinIy; Iy <= MaxIy; ++Iy)
+			{
+				for (int32 Ix = MinIx; Ix <= MaxIx; ++Ix)
+				{
+					if (!IsNearCell[Iy * NX + Ix]) continue;
+					const int32 Fx0 = (Ix - MinIx) * Sub;
+					const int32 Fy0 = (Iy - MinIy) * Sub;
+					for (int32 Dy = 0; Dy <= Sub; ++Dy)
+						for (int32 Dx = 0; Dx <= Sub; ++Dx)
+							ActiveFineVert[(Fy0 + Dy) * FineW + (Fx0 + Dx)] = 1u;
+				}
+			}
+
+			TArray<double> FineZ;
+			FineZ.SetNumZeroed(FineW * FineH);
+			TArray<int32> FineVertIndex;
+			FineVertIndex.Init(INDEX_NONE, FineW * FineH);
+
+			// Evaluate height on all active fine vertices (plus 1-ring for crisp normals).
+			for (int32 Fy = 0; Fy < FineH; ++Fy)
+			{
+				for (int32 Fx = 0; Fx < FineW; ++Fx)
+				{
+					if (!ActiveFineVert[Fy * FineW + Fx]) continue;
+					const double X = FineX[Fx], Y = FineY[Fy];
+					const bool bIn = InsideCourse(X, Y);
+					const double D = DistCourse(X, Y);
+					FineZ[Fy * FineW + Fx] = TourCircuit::TerrainSurfaceZCm(X, Y, &GroundMask, D, bIn);
+				}
+			}
+
+			// Watertight boundary stitching: along any coarse cell edge bordering an inactive
+			// FarTerrain cell, linearly interpolate fine Z between the two coarse corner Zs.
+			for (int32 Iy = MinIy; Iy <= MaxIy; ++Iy)
+			{
+				for (int32 Ix = MinIx; Ix <= MaxIx; ++Ix)
+				{
+					if (!IsNearCell[Iy * NX + Ix]) continue;
+					const int32 Fx0 = (Ix - MinIx) * Sub;
+					const int32 Fy0 = (Iy - MinIy) * Sub;
+					const double Z00 = CoarseZ[Iy * (NX + 1) + Ix];
+					const double Z10 = CoarseZ[Iy * (NX + 1) + (Ix + 1)];
+					const double Z01 = CoarseZ[(Iy + 1) * (NX + 1) + Ix];
+					const double Z11 = CoarseZ[(Iy + 1) * (NX + 1) + (Ix + 1)];
+
+					if (Iy == 0 || !IsNearCell[(Iy - 1) * NX + Ix])
+						for (int32 Dx = 0; Dx <= Sub; ++Dx)
+							FineZ[Fy0 * FineW + (Fx0 + Dx)] = FMath::Lerp(Z00, Z10, double(Dx) / double(Sub));
+					if (Iy + 1 >= NY || !IsNearCell[(Iy + 1) * NX + Ix])
+						for (int32 Dx = 0; Dx <= Sub; ++Dx)
+							FineZ[(Fy0 + Sub) * FineW + (Fx0 + Dx)] = FMath::Lerp(Z01, Z11, double(Dx) / double(Sub));
+					if (Ix == 0 || !IsNearCell[Iy * NX + (Ix - 1)])
+						for (int32 Dy = 0; Dy <= Sub; ++Dy)
+							FineZ[(Fy0 + Dy) * FineW + Fx0] = FMath::Lerp(Z00, Z01, double(Dy) / double(Sub));
+					if (Ix + 1 >= NX || !IsNearCell[Iy * NX + (Ix + 1)])
+						for (int32 Dy = 0; Dy <= Sub; ++Dy)
+							FineZ[(Fy0 + Dy) * FineW + (Fx0 + Sub)] = FMath::Lerp(Z10, Z11, double(Dy) / double(Sub));
+				}
+			}
+
+			// Populate FCookVertex buffer with exact normals, UV0, UV1, and VertexColor matching M_Verge.
+			for (int32 Fy = 0; Fy < FineH; ++Fy)
+			{
+				for (int32 Fx = 0; Fx < FineW; ++Fx)
+				{
+					const int32 K = Fy * FineW + Fx;
+					if (!ActiveFineVert[K]) continue;
+					const double X = FineX[Fx], Y = FineY[Fy], Z = FineZ[K];
+					const int32 FxL = (Fx > 0 && ActiveFineVert[Fy * FineW + (Fx - 1)]) ? (Fx - 1) : Fx;
+					const int32 FxR = (Fx + 1 < FineW && ActiveFineVert[Fy * FineW + (Fx + 1)]) ? (Fx + 1) : Fx;
+					const int32 FyD = (Fy > 0 && ActiveFineVert[(Fy - 1) * FineW + Fx]) ? (Fy - 1) : Fy;
+					const int32 FyU = (Fy + 1 < FineH && ActiveFineVert[(Fy + 1) * FineW + Fx]) ? (Fy + 1) : Fy;
+					const double DX = FMath::Max(1.0, FineX[FxR] - FineX[FxL]);
+					const double DY = FMath::Max(1.0, FineY[FyU] - FineY[FyD]);
+					const double DzDx = (FxR > FxL) ? (FineZ[Fy * FineW + FxR] - FineZ[Fy * FineW + FxL]) / DX : 0.0;
+					const double DzDy = (FyU > FyD) ? (FineZ[FyU * FineW + Fx] - FineZ[FyD * FineW + Fx]) / DY : 0.0;
+					const FVector3f N = FVector3f(float(-DzDx), float(-DzDy), 1.0f).GetSafeNormal();
+					const FVector3f T = (FVector3f::ForwardVector - N * (FVector3f::ForwardVector | N)).GetSafeNormal();
+
+					const bool bIn = InsideCourse(X, Y);
+					const double Dist = DistCourse(X, Y);
+					const double H = TourCircuit::CountrysideRiseCm(X, Y, Dist, bIn);
+					const double TurfMask = bIn ? 1.0 : (1.0 - FMath::SmoothStep(16000.0, 29000.0, Dist));
+					const double Dirt = (H < 1.0) ? GroundMask.EdgeDirtFactor(X, Y) : 0.0;
+					const double Hill = bIn ? 0.0 : FMath::SmoothStep(1800.0, 6500.0, H);
+					const FVector2D XY(X, Y);
+					const double Tone = 1.0 + 0.08 * FMath::PerlinNoise2D(XY / 9100.0)
+					                        + 0.04 * FMath::PerlinNoise2D(XY / 2900.0 + 5.3);
+
+					FCookVertex V;
+					V.Pos = FVector3f(float(X), float(Y), float(Z));
+					V.Normal = N;
+					V.Tangent = T.IsNearlyZero() ? FVector3f::ForwardVector : T;
+					V.UV = FVector2f(float(X * 0.01), float(Y * 0.01));
+					V.UV1 = FVector2f(float(TurfMask), float(Dirt - Hill));
+					V.Color = (TourCircuit::Turf * float(Tone)).ToFColor(false);
+					FineVertIndex[K] = NearTerrainData.Verts.Add(V);
+				}
+			}
+
+			// Partition active 2.4 m quads into 400 m spatial Nanite terrain buckets.
+			for (int32 Iy = MinIy; Iy <= MaxIy; ++Iy)
+			{
+				for (int32 Ix = MinIx; Ix <= MaxIx; ++Ix)
+				{
+					if (!IsNearCell[Iy * NX + Ix]) continue;
+					const int32 Fx0 = (Ix - MinIx) * Sub;
+					const int32 Fy0 = (Iy - MinIy) * Sub;
+					const double Cx = 0.5 * (XS[Ix] + XS[Ix + 1]);
+					const double Cy = 0.5 * (YS[Iy] + YS[Iy + 1]);
+					const FIntPoint TileKey(FMath::FloorToInt(Cx / OpaqueStructTileCm),
+					                        FMath::FloorToInt(Cy / OpaqueStructTileCm));
+					const FString Name = TileAssetName(ECookCategory::NearTerrain, TileKey);
+					FCookTileBucket& B = Buckets.FindOrAdd(Name);
+					B.Category = ECookCategory::NearTerrain;
+					B.AssetName = Name;
+					B.LayerSources.Add(-2, &NearTerrainData);
+					TArray<int32>& Dest = B.LayerTriIndices.FindOrAdd(-2);
+					for (int32 Dy = 0; Dy < Sub; ++Dy)
+					{
+						for (int32 Dx = 0; Dx < Sub; ++Dx)
+						{
+							const int32 A = FineVertIndex[(Fy0 + Dy) * FineW + (Fx0 + Dx)];
+							const int32 Bv = FineVertIndex[(Fy0 + Dy) * FineW + (Fx0 + Dx + 1)];
+							const int32 C = FineVertIndex[(Fy0 + Dy + 1) * FineW + (Fx0 + Dx + 1)];
+							const int32 D = FineVertIndex[(Fy0 + Dy + 1) * FineW + (Fx0 + Dx)];
+							if (A != INDEX_NONE && Bv != INDEX_NONE && C != INDEX_NONE && D != INDEX_NONE)
+							{
+								Dest.Append({A, C, Bv, A, D, C});
+							}
+						}
+					}
+				}
+			}
+			UE_LOG(LogTemp, Display, TEXT("CookSilverstoneNanite: Built NearTerrain 2.4m mesh verts=%d"),
+				NearTerrainData.Verts.Num());
+		}
+	}
+
 	// 4. Clean stale .uasset files in Content/Track/Silverstone/Nanite before saving.
 	const FString DestRoot = TEXT("/Game/Track/Silverstone/Nanite");
 	const FString DestDiskDir = FPaths::ProjectContentDir() / TEXT("Track/Silverstone/Nanite");
@@ -602,7 +886,7 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 	{
 		FVector Origin = FVector::ZeroVector;
 		int32 Tris = 0;
-		if (!CookBucketToStaticMesh(Buckets[Name], DestRoot, MatOpaque, MatWire, MatGlass, Origin, Tris))
+		if (!CookBucketToStaticMesh(Buckets[Name], DestRoot, MatOpaque, MatWire, MatGlass, MatVerge, Origin, Tris))
 		{
 			UE_LOG(LogTemp, Error, TEXT("CookSilverstoneNanite: Failed cooking %s"), *Name);
 			return 1;

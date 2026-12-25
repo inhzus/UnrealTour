@@ -112,10 +112,10 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
                            bool bBevelShade = false)
         {
             const int32 First=Road.Points.Num();
-            const FVector P0R = Course.Offset(I, Across(I, Right));
-            const FVector P1R = Course.Offset(J, Across(J, Right));
-            const FVector P0L = Course.Offset(I, Across(I, Left));
-            const FVector P1L = Course.Offset(J, Across(J, Left));
+            const FVector P0R = Course.OffsetSurface(I, Across(I, Right));
+            const FVector P1R = Course.OffsetSurface(J, Across(J, Right));
+            const FVector P0L = Course.OffsetSurface(I, Across(I, Left));
+            const FVector P1L = Course.OffsetSurface(J, Across(J, Left));
             FVector V0 = FMath::Lerp(P0R, P1R, F0);
             FVector V1 = FMath::Lerp(P0R, P1R, F1);
             FVector V2 = FMath::Lerp(P0L, P1L, F1);
@@ -188,7 +188,11 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             SubQuad(Left, Right, 0., 1., Color, false);
         };
         const FLinearColor Asphalt(.050f,.050f,.051f);
-        Strip(-Edge+16,Edge-16,Asphalt);
+        // Subdivide asphalt carriageway into 6 lateral bands so the +2.6 cm parabolic
+        // FIA drainage crown and subtle corner camber form smooth 3D geometry.
+        static constexpr double CrownCuts[] = {-Edge+16., -500., -250., 0., 250., 500., Edge-16.};
+        for (int32 C = 1; C < UE_ARRAY_COUNT(CrownCuts); ++C)
+            Strip(CrownCuts[C - 1], CrownCuts[C], Asphalt);
 
         for (int32 Side = 0; Side < 2; ++Side)
         {
@@ -244,21 +248,30 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             }
         }
     }
-    // Hamilton Straight grid boxes and chequered timing line (weathered painted albedo).
+    // Hamilton Straight grid boxes and chequered timing line (weathered painted albedo,
+    // conforming to the crowned 3D asphalt surface on Hamilton Straight).
     const FLinearColor GridPaint(.60f,.60f,.57f);
     const FLinearColor GridDark(.032f,.035f,.039f);
     for (int32 X=0; X<2; ++X)
         for (int32 Y=-20; Y<20; ++Y)
-            Trim.Box({X*35.-17.5,GridY+Y*35.+17.5,.45},{35,35,.6},(X+Y)%2 ? GridPaint : GridDark);
+        {
+            const double Lat = Y * 35. + 17.5;
+            const double Z = Course.SurfaceZ(0, Lat) + 0.45;
+            Trim.Box({X*35.-17.5,GridY+Lat,Z},{35,35,.6},(X+Y)%2 ? GridPaint : GridDark);
+        }
     for (int32 I=0; I<20; ++I)
     {
         const int32 K=Samples-6-I*4;
         const int32 Side=I%2 ? 1 : -1;
-        const FVector Centre=Course.Offset(K,Side*347.,.45);
+        const FVector Centre=Course.OffsetSurface(K,Side*347.,.45);
         const double Yaw=FMath::Atan2(Course.Along(K).Y,Course.Along(K).X);
         Trim.Box(Centre,{12,268,.5},GridPaint,Yaw);
         for (int32 Sign : {-1,1})
-            Trim.Box(Centre-Course.Along(K)*61+Course.Right(K)*(Sign*128),{122,12,.5},GridPaint,Yaw);
+        {
+            const double BoxLat = Side * 347. + Sign * 128.;
+            const FVector ArmPos = Course.OffsetSurface(K, BoxLat, .45) - Course.Along(K) * 61.;
+            Trim.Box(ArmPos,{122,12,.5},GridPaint,Yaw);
+        }
     }
 }
 }

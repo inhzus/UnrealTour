@@ -49,11 +49,14 @@ ATourTrack::ATourTrack()
     RootComponent->SetMobility(EComponentMobility::Static);
 
     // The continuous field sits underneath the paved strips and venue layers.
+    // On 3D elevated circuits, Section 5 TerrainCollision owns off-track driving
+    // collision; keep Ground as a deep safety net below the lowest basin (or exact
+    // flat surface in -TourStraight mode).
     Ground = CreateDefaultSubobject<UBoxComponent>(TEXT("ContactSurface"));
     Ground->SetupAttachment(RootComponent);
     Ground->SetMobility(EComponentMobility::Static);
     Ground->InitBoxExtent(FVector(201600,160000,100));
-    Ground->SetRelativeLocation(FVector(48000,0,TourCircuit::FieldHeight-100));
+    Ground->SetRelativeLocation(FVector(48000,0,-5000.));
     if (FParse::Param(FCommandLine::Get(),TEXT("TourStraight")))
     {
         Ground->InitBoxExtent(FVector(510000.,2000.,100.));
@@ -305,7 +308,9 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     bTyreBarriersUsingNanite = NaniteResult.bLoadedTyreWalls;
     GroundMask.MarkRoad(Course);
     FSceneryCollisionSink SceneryCollision{TyreStackCollision, KnockablePropPhysMat, &KnockableProps};
-    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask);
+    FBatch TerrainCollision;
+    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask,
+                NaniteResult.bLoadedNearTerrain,&TerrainCollision);
     GroundMaskTexture = GroundMask.CreateDistanceTexture(this);
     const FLinearColor MaskBounds = FVenueGroundMask::DistanceTextureBounds();
     auto BindGroundMask = [&](UMaterialInterface* BaseMat, UObject* Outer) -> UMaterialInterface*
@@ -333,6 +338,10 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     auto* Grass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Verge.M_Verge"));
     UMaterialInterface* GrassMat = Grass ? BindGroundMask(Grass, this) : Surface;
     LandscapeMesh->SetMaterial(6,GrassMat);
+    for (UStaticMeshComponent* NearComp : NaniteResult.NearTerrainComponents)
+    {
+        if (NearComp) NearComp->SetMaterial(0, GrassMat);
+    }
     FBatch VergeSkirt;
     BuildVergeApronSkirt(Course,GroundMask,VergeSkirt);
     if (!VergeSkirt.Indices.IsEmpty())
@@ -340,9 +349,9 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
         VergeSkirt.Publish(LandscapeMesh,false,7);
         LandscapeMesh->SetMaterial(7,GrassMat);
     }
-    UE_LOG(LogTemp,Display,TEXT("TOUR terrain points=%d uv1=%d indices=%d sections=%d material=%s"),
+    UE_LOG(LogTemp,Display,TEXT("TOUR terrain points=%d uv1=%d indices=%d sections=%d nearNanite=%d material=%s"),
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
-           *GetNameSafe(LandscapeMesh->GetMaterial(6)));
+           NaniteResult.NearTerrainMeshCount,*GetNameSafe(LandscapeMesh->GetMaterial(6)));
     Trim.Publish(LandscapeMesh,false,1);
     LandscapeMesh->SetMaterial(1,Surface);
     int32 WindowSection = INDEX_NONE;
@@ -371,6 +380,15 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
         Weathering.Publish(LandscapeMesh, false, 2);
         auto* WeatherMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering"));
         LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
+    }
+    // P2.1/P2.2: Hidden off-track 3D terrain collision mesh in Section 5 so Chaos,
+    // TraceGround, and 960 Hz FTourTiles feel exact 3D elevation & ditches off-track
+    // with zero visual draw cost or Z-fighting against Nanite NearTerrain tiles.
+    if (!TerrainCollision.Indices.IsEmpty())
+    {
+        TerrainCollision.Publish(LandscapeMesh, false, 5);
+        LandscapeMesh->SetMeshSectionVisible(5, false);
+        GroundSections.Add(5);
     }
     // CreateMeshSection rebuilds the entire body. Enable the imported sections
     // immediately before the final publish to cook all driving surfaces once.

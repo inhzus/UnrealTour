@@ -1,5 +1,6 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
+#include "CircuitElevation.h"
 #include "CircuitVerge.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -59,7 +60,8 @@ enum class EVenueNaniteCat : uint8
     StructWire,
     Guardrail,
     TyreWall,
-    Glass
+    Glass,
+    NearTerrain
 };
 
 struct FVenueNaniteEntry
@@ -73,10 +75,11 @@ struct FVenueNaniteEntry
 
 bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
                              bool& bOutHasStructures, bool& bOutHasGuardrails,
-                             bool& bOutHasTyreWalls, bool& bOutHasGlass)
+                             bool& bOutHasTyreWalls, bool& bOutHasGlass,
+                             bool& bOutHasNearTerrain)
 {
     OutEntries.Reset();
-    bOutHasStructures = bOutHasGuardrails = bOutHasTyreWalls = bOutHasGlass = false;
+    bOutHasStructures = bOutHasGuardrails = bOutHasTyreWalls = bOutHasGlass = bOutHasNearTerrain = false;
 
     FString Text;
     const FString ManifestPath = FPaths::ProjectContentDir() / TEXT("Silverstone/VenueNanite.manifest");
@@ -85,8 +88,8 @@ bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
         return false;
     }
 
-    int32 StructOpaqueCount = 0, StructWireCount = 0, GuardrailCount = 0, TyreWallCount = 0, GlassCount = 0;
-    bool bStructFailed = false, bGuardrailFailed = false, bTyreFailed = false, bGlassFailed = false;
+    int32 StructOpaqueCount = 0, StructWireCount = 0, GuardrailCount = 0, TyreWallCount = 0, GlassCount = 0, NearTerrainCount = 0;
+    bool bStructFailed = false, bGuardrailFailed = false, bTyreFailed = false, bGlassFailed = false, bNearTerrainFailed = false;
     bool bVersionOk = false;
 
     TArray<FString> Lines;
@@ -110,6 +113,7 @@ bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
         else if (Tokens[0] == TEXT("Guardrail")) Entry.Category = EVenueNaniteCat::Guardrail;
         else if (Tokens[0] == TEXT("TyreWall")) Entry.Category = EVenueNaniteCat::TyreWall;
         else if (Tokens[0] == TEXT("Glass")) Entry.Category = EVenueNaniteCat::Glass;
+        else if (Tokens[0] == TEXT("NearTerrain")) Entry.Category = EVenueNaniteCat::NearTerrain;
         else continue;
 
         Entry.AssetName = Tokens[1];
@@ -127,6 +131,7 @@ bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
             else if (Entry.Category == EVenueNaniteCat::Guardrail) bGuardrailFailed = true;
             else if (Entry.Category == EVenueNaniteCat::TyreWall) bTyreFailed = true;
             else if (Entry.Category == EVenueNaniteCat::Glass) bGlassFailed = true;
+            else if (Entry.Category == EVenueNaniteCat::NearTerrain) bNearTerrainFailed = true;
             continue;
         }
 
@@ -137,6 +142,7 @@ bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
         case EVenueNaniteCat::Guardrail:    ++GuardrailCount; break;
         case EVenueNaniteCat::TyreWall:     ++TyreWallCount; break;
         case EVenueNaniteCat::Glass:        ++GlassCount; break;
+        case EVenueNaniteCat::NearTerrain:  ++NearTerrainCount; break;
         }
         OutEntries.Add(MoveTemp(Entry));
     }
@@ -146,7 +152,8 @@ bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
     bOutHasGuardrails = !bGuardrailFailed && GuardrailCount > 0;
     bOutHasTyreWalls  = !bTyreFailed && TyreWallCount > 0;
     bOutHasGlass      = !bGlassFailed && GlassCount > 0;
-    return bOutHasStructures || bOutHasGuardrails || bOutHasTyreWalls || bOutHasGlass;
+    bOutHasNearTerrain = !bNearTerrainFailed && NearTerrainCount > 0;
+    return bOutHasStructures || bOutHasGuardrails || bOutHasTyreWalls || bOutHasGlass || bOutHasNearTerrain;
 }
 }
 
@@ -183,11 +190,13 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     bool bUseNaniteGuardrails = false;
     bool bUseNaniteTyreWalls  = false;
     bool bUseNaniteGlass      = false;
+    bool bUseNaniteNearTerrain = false;
     if (Structures)
     {
         LoadVenueNaniteManifest(NaniteEntries, bUseNaniteStructures, bUseNaniteGuardrails,
-                                bUseNaniteTyreWalls, bUseNaniteGlass);
+                                bUseNaniteTyreWalls, bUseNaniteGlass, bUseNaniteNearTerrain);
     }
+    const FElevationSampler& Elev = GetSilverstoneElevation();
 
     // Shared layer MID builder (single hook point for M_Venue/M_Wire/Runoff/Gravel
     // parameters including NormalStrength / GroundAO / SatScale / DetailKind).
@@ -320,7 +329,8 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         {
             float V[5];
             Input.Serialize(V,sizeof(V));
-            const double Z = (Role == TourTrackCollision::EVenueLayerRole::Ground) ? GroundLayerZ(Id, V[2]) : double(V[2]);
+            const double LocalZ = (Role == TourTrackCollision::EVenueLayerRole::Ground) ? GroundLayerZ(Id, V[2]) : double(V[2]);
+            const double Z = LocalZ + Elev.GroundElevationCm(V[0], V[1]);
             Batch.Points.Emplace(V[0],V[1],Z);
             // The original shared runoff UVs stretch across fan triangles.
             if (Id==55) Batch.UVs.Emplace(V[0]/1200.,V[1]/1200.);
@@ -463,40 +473,53 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     }
 
     // Spawn offline-cooked Nanite StaticMesh components for VenueStructures,
-    // Guardrails, TyreWalls, and Glass with full VSM + Lumen Surface Cache support.
+    // Guardrails, TyreWalls, Glass, and NearTerrain (P2.1 2.5 m sculpted corridor).
     if (Structures && !NaniteEntries.IsEmpty())
     {
         int32 SpawnedMeshes = 0;
         int32 SpawnedTris = 0;
+        int32 NearTerrainMeshes = 0;
+        int32 NearTerrainTris = 0;
         UStaticMeshComponent* GlassComp = nullptr;
 
         for (const FVenueNaniteEntry& Entry : NaniteEntries)
         {
+            const bool bIsNearTerrain = (Entry.Category == EVenueNaniteCat::NearTerrain);
             const bool bActive =
                 ((Entry.Category == EVenueNaniteCat::StructOpaque || Entry.Category == EVenueNaniteCat::StructWire) && bUseNaniteStructures) ||
                 (Entry.Category == EVenueNaniteCat::Guardrail && bUseNaniteGuardrails) ||
                 (Entry.Category == EVenueNaniteCat::TyreWall && bUseNaniteTyreWalls) ||
-                (Entry.Category == EVenueNaniteCat::Glass && bUseNaniteGlass);
+                (Entry.Category == EVenueNaniteCat::Glass && bUseNaniteGlass) ||
+                (bIsNearTerrain && bUseNaniteNearTerrain && Scene != nullptr);
             if (!bActive || !Entry.Mesh) continue;
 
             const bool bIsWire = (Entry.Category == EVenueNaniteCat::StructWire);
             auto* Comp = NewObject<UStaticMeshComponent>(Structures->GetOwner(), *Entry.AssetName);
             Comp->SetMobility(EComponentMobility::Static);
-            Comp->SetupAttachment(Structures);
+            // Attach NearTerrain to LandscapeMesh (non-shadow-casting ground) and venue/barriers to VenueStructures.
+            Comp->SetupAttachment(bIsNearTerrain ? Scene : Structures);
             Comp->SetRelativeLocation(Entry.Origin);
             Comp->SetStaticMesh(Entry.Mesh);
             Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Comp->SetGenerateOverlapEvents(false);
             Comp->SetCanEverAffectNavigation(false);
-            Comp->SetCastShadow(true);
+            Comp->SetCastShadow(!bIsNearTerrain);
             // Solid buildings, guardrails, tyre walls, and glazing contribute to
             // Lumen Surface Cache / Mesh Distance Fields for real GI bounce.
-            // Masked catch-fencing (M_Wire) skips SDF so thin wire panels do not
-            // create false opaque-wall ambient occlusion bands.
-            Comp->bAffectDistanceFieldLighting = !bIsWire;
+            // Masked catch-fencing (M_Wire) and flat terrain skip SDF.
+            Comp->bAffectDistanceFieldLighting = !bIsWire && !bIsNearTerrain;
             Comp->bAffectDynamicIndirectLighting = true;
-            Comp->bVisibleInRayTracing = true;
+            Comp->bVisibleInRayTracing = !bIsNearTerrain;
             Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+
+            if (bIsNearTerrain)
+            {
+                Comp->RegisterComponent();
+                ++NearTerrainMeshes;
+                NearTerrainTris += Entry.Tris;
+                if (NaniteResult) NaniteResult->NearTerrainComponents.Add(Comp);
+                continue;
+            }
 
             if (Entry.Category == EVenueNaniteCat::Glass)
             {
@@ -544,14 +567,17 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             NaniteResult->bLoadedStructures = bUseNaniteStructures;
             NaniteResult->bLoadedGuardrails = bUseNaniteGuardrails;
             NaniteResult->bLoadedTyreWalls = bUseNaniteTyreWalls;
+            NaniteResult->bLoadedNearTerrain = bUseNaniteNearTerrain && NearTerrainMeshes > 0;
             NaniteResult->MeshCount = SpawnedMeshes;
             NaniteResult->TotalTris = SpawnedTris;
+            NaniteResult->NearTerrainMeshCount = NearTerrainMeshes;
+            NaniteResult->NearTerrainTris = NearTerrainTris;
         }
 
         UE_LOG(LogTemp, Display,
-            TEXT("TOUR venue Nanite loaded meshes=%d tris=%d structs=%d guardrails=%d tyrewalls=%d glass=%d"),
-            SpawnedMeshes, SpawnedTris, int32(bUseNaniteStructures), int32(bUseNaniteGuardrails),
-            int32(bUseNaniteTyreWalls), int32(GlassComp != nullptr));
+            TEXT("TOUR venue Nanite loaded meshes=%d tris=%d nearTerrain=%d (%d tris) structs=%d guardrails=%d tyrewalls=%d glass=%d"),
+            SpawnedMeshes, SpawnedTris, NearTerrainMeshes, NearTerrainTris, int32(bUseNaniteStructures),
+            int32(bUseNaniteGuardrails), int32(bUseNaniteTyreWalls), int32(GlassComp != nullptr));
     }
 
     if (CollisionSink && CollisionSink->Structures && !StructureCollision.Indices.IsEmpty())

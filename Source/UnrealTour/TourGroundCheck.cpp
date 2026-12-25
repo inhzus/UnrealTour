@@ -86,9 +86,8 @@ FTourGroundCheck::FTourGroundCheck(ATourDriver& InCar) : Car(InCar)
             {
                 auto* Part=Mesh->GetProcMeshSection(S);
                 if (!Part || Part->ProcVertexBuffer.IsEmpty()) continue;
-                // Paved strips, meadow and the six flat imported ground layers.
-                if (S!=4 && S!=6 && !(S>=8 && Part->SectionLocalBox.Max.Z<0 &&
-                    Part->SectionLocalBox.GetSize().Z<.001)) continue;
+                // Paved strips, off-track terrain collision (5), meadow (6) and the six imported ground layers (>= 8).
+                if (S!=4 && S!=5 && S!=6 && !(S>=8 && Part->bEnableCollision)) continue;
                 const auto& Id=Part->ProcIndexBuffer;
                 auto P=[&](int32 K){ return Part->ProcVertexBuffer[Id[K]].Position; };
                 for (int32 K=0; K<Id.Num(); K+=3)

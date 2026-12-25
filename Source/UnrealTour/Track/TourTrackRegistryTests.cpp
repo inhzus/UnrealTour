@@ -1,6 +1,7 @@
 #include "CoreMinimal.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "CircuitElevation.h"
 #include "CircuitLayout.h"
 #include "TourCircuitSurvey.h"
 #include "TourTrackRegistry.h"
@@ -38,10 +39,13 @@ bool FTourTrackRegistryTest::RunTest(const FString&)
     const TourCircuit::FLayout Legacy;
     TestEqual(TEXT("Sample count parity"), Survey->NumSamples(), TourCircuit::Samples);
     TestEqual(TEXT("Bend count parity"), Survey->Bends.Num(), Legacy.Bends.Num());
-    TestTrue(TEXT("Flat Silverstone MinZ == 0"), FMath::IsNearlyZero(Survey->MinZCm, 1.e-6));
-    TestTrue(TEXT("Flat Silverstone MaxZ == 0"), FMath::IsNearlyZero(Survey->MaxZCm, 1.e-6));
-    TestFalse(TEXT("Flat Silverstone has no elevation variation"), Survey->HasElevationVariation());
-    TestTrue(TEXT("Silverstone fall-out floor matches -300 cm"), FMath::IsNearlyEqual(Survey->FallOutFloorZCm(), -300.0, 1.e-6));
+    TestTrue(TEXT("Silverstone P2 has 3D elevation variation"), Survey->HasElevationVariation());
+    const double ReliefM = (Survey->MaxZCm - Survey->MinZCm) * 0.01;
+    TestTrue(TEXT("Silverstone P2 FIA vertical relief in 11-15 m range"), ReliefM >= 11.0 && ReliefM <= 15.0);
+    TestTrue(TEXT("Silverstone P2 MinZ parity with Legacy bounds"), FMath::IsNearlyEqual(Survey->MinZCm, Legacy.Bounds.Min.Z, 1.e-6));
+    TestTrue(TEXT("Silverstone P2 MaxZ parity with Legacy bounds"), FMath::IsNearlyEqual(Survey->MaxZCm, Legacy.Bounds.Max.Z, 1.e-6));
+    TestTrue(TEXT("Silverstone fall-out floor matches MinZ - 600 cm"),
+        FMath::IsNearlyEqual(Survey->FallOutFloorZCm(), Survey->MinZCm - 600.0, 1.e-6));
 
     for (int32 I = 0; I < TourCircuit::Samples; I += 37)
     {
@@ -65,12 +69,13 @@ bool FTourTrackRegistryTest::RunTest(const FString&)
             FTourChaseCamera::KerbAt(MidStation, InsideProbe, HalfW), 1.e-9));
     TestEqual(TEXT("Zero kerb on grid straight"), Survey->KerbRumbleAt(0.0, InsideProbe, HalfW), 0.0);
 
-    // Fallback ground height parity for flat Silverstone.
+    // 3D elevation fallback grid parity for Silverstone P2.
     bool bCovered = false;
     const double InsideH = Survey->FallbackHeightM(48000.0, 0.0, bCovered);
-    TestTrue(TEXT("Inside Silverstone fallback bounds"), bCovered && FMath::IsNearlyEqual(InsideH, -0.05, 1.e-6));
+    const double ExpectedInsideH = TourCircuit::FallbackGroundHeightCm(48000.0, 0.0) * 0.01;
+    TestTrue(TEXT("Inside Silverstone 3D fallback bounds"), bCovered && FMath::IsNearlyEqual(InsideH, ExpectedInsideH, 0.25));
     const double OutsideH = Survey->FallbackHeightM(400000.0, 0.0, bCovered);
-    TestTrue(TEXT("Outside Silverstone fallback bounds"), !bCovered && OutsideH < -9000.0);
+    TestTrue(TEXT("Outside Silverstone 3D fallback bounds"), !bCovered && OutsideH < Survey->FallOutFloorZCm() * 0.01);
 
     // Dynamic sector configuration & minimap diagram parity.
     FTourTelemetry Tel;

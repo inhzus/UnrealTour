@@ -14,11 +14,15 @@ struct FVenueNaniteResult
 {
     UStaticMeshComponent* GlassComponent = nullptr;
     TArray<UMaterialInstanceDynamic*> GroundMaskMIDs;
+    TArray<UStaticMeshComponent*> NearTerrainComponents;
     bool bLoadedStructures = false;
     bool bLoadedGuardrails = false;
     bool bLoadedTyreWalls = false;
+    bool bLoadedNearTerrain = false;
     int32 MeshCount = 0;
     int32 TotalTris = 0;
+    int32 NearTerrainMeshCount = 0;
+    int32 NearTerrainTris = 0;
 };
 
 struct FVenueCollisionSink
@@ -43,11 +47,23 @@ bool LoadVenue(UProceduralMeshComponent* Scene, UProceduralMeshComponent* Walls,
                FVenueGroundMask* GroundMask = nullptr,
                FVenueNaniteResult* NaniteResult = nullptr);
 constexpr double FieldHeight = -5.;
+
+// Shared terrain grid coordinate mapping & near-field corridor predicate used identically
+// by offline CookSilverstoneNaniteCommandlet (2.5 m Nanite tiles) and runtime Countryside
+// (far-field horizon + hidden off-track collision) for 0.000 mm stitched zero-overlap seams.
+constexpr int32 TerrainGridNX = 240;
+constexpr int32 TerrainGridNY = 220;
+constexpr double NearTerrainCorridorCm = 13500.0; // ~135 m high-precision corridor
+double TerrainStretchCoord(double U, double Center, double InnerHalf, double OuterHalf);
+void MarkSilverstoneSceneryInGroundMask(const FLayout& Course, FVenueGroundMask& InOutMask);
+
 // Builds the adaptive terrain with distant Northamptonshire rolling hills,
 // procedural infield paddock paving/runways/service roads, and 100% true-3D
 // Nanite trees, shrubs, props, and Silverstone infield architecture (zero 2D cards).
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
                  FBatch& Fields, FBatch& InfieldPaving,
                  const FSceneryCollisionSink* CollisionSink = nullptr,
-                 FVenueGroundMask* GroundMask = nullptr);
+                 FVenueGroundMask* GroundMask = nullptr,
+                 bool bHasNaniteNearTerrain = false,
+                 FBatch* OutTerrainCollision = nullptr);
 }

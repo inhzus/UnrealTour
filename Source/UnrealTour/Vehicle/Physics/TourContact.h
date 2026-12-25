@@ -680,8 +680,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                                      Active[K].Weight>Active[Rep].Weight+1.e-12))
                                     Rep=K;
                             }
-                            const FVector Centroid(Center.X+LongWheel[I].X*OffL+LatWheel.X*OffWt,
-                                Center.Y+LongWheel[I].Y*OffL+LatWheel.Y*OffWt,GroundZ);
+                            const FVector MidShift = Speed * (.5 * H);
+                            const FVector Centroid(Mount.X+LongWheel[I].X*OffL+LatWheel.X*OffWt,
+                                Mount.Y+LongWheel[I].Y*OffL+LatWheel.Y*OffWt,GroundZ);
                             P.Ground=Active[Rep].Ground;
                             P.Beyond=Active[Rep].Beyond;
                             P.Travel=Travel;
@@ -697,10 +698,14 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             P.Coverage=FMath::Clamp(TotalW>0. ? SumW/TotalW : 0.,0.,1.);
                             P.bFootprint=true;
                             SurfaceKind[I]=BestKind;
+                            // Project strut compression velocity onto the road surface normal so
+                            // steady uphill/downhill motion on 3D slopes produces zero spurious
+                            // damper force (exact match to -Speed.Z on flat ground where Navg=(0,0,1)).
+                            const double VcompPatch = -(Speed | Navg) / FMath::Max(.5, Navg.Z);
                             const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
-                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,Vcomp,I<2)
-                    : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
-                            TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
+                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,VcompPatch,I<2)
+                    : TourVehicle::CornerLoad(Static,P.Travel,VcompPatch,MassRatio);
+                            TravelAll[I]=P.Travel; VcompAll[I]=VcompPatch;
                             SpringAll[I]=Corner.Spring; DamperAll[I]=Corner.Damper;
                             BumpAll[I]=Corner.BumpStop; LoadAll[I]=Corner.Load;
                             PatchForce[I].bDistributed=true;
@@ -710,7 +715,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             PatchForce[I].ContactCentroid=Centroid;
                             for (int32 K=0; K<ActiveN; ++K)
                             {
-                                PatchForce[I].Points[K]=Active[K].Ground;
+                                PatchForce[I].Points[K]=Active[K].Ground-FVector(MidShift.X,MidShift.Y,0.);
                                 PatchForce[I].Normals[K]=Active[K].Normal;
                                 PatchForce[I].Weights[K]=Active[K].Weight;
                             }
@@ -957,10 +962,16 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Vehicle->PendingShiftRequest=Input.ShiftRequest;
             if (Vehicle->bAeroGT)
             {
+                // Ground-plane-relative aerodynamic pitch & roll (bit-identical to world Z
+                // on flat circuits while keeping ground-effect pitch accurate on 3D slopes).
+                FVector RoadUpSum = FVector::ZeroVector;
+                for (int32 I = 0; I < 4; ++I)
+                    if (Samples[I].Supported) RoadUpSum += Samples[I].Normal;
+                const FVector RoadUp = RoadUpSum.SizeSquared() > 1.e-6 ? RoadUpSum.GetSafeNormal() : FVector::UpVector;
                 Vehicle->AeroRideHeightFrontM=FMath::Clamp(.10-.5*(TravelAll[0]+TravelAll[1]),.015,.45);
                 Vehicle->AeroRideHeightRearM=FMath::Clamp(.10-.5*(TravelAll[2]+TravelAll[3]),.015,.45);
-                Vehicle->AeroPitchRad=FMath::Asin(FMath::Clamp(Forward.Z,-.35,.35));
-                Vehicle->AeroRollRad=FMath::Atan2(-Right.Z,FMath::Max(.1,Up.Z));
+                Vehicle->AeroPitchRad=FMath::Asin(FMath::Clamp(Forward | RoadUp,-.35,.35));
+                Vehicle->AeroRollRad=FMath::Atan2(-(Right | RoadUp),FMath::Max(.1,Up | RoadUp));
                 Vehicle->AeroYawRad=FMath::Atan2(State.V|Right,
                     FMath::Max(1.,FMath::Abs(State.V|Fwd2)));
             }

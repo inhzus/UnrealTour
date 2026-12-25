@@ -1,10 +1,11 @@
 #include "CircuitLayout.h"
+#include "CircuitElevation.h"
 #include "CircuitScenery.h"
 #include "TourTrackRegistry.h"
 
 namespace TourCircuit
 {
-struct FSurveyRow { double X,Y,HalfWidth,LeftWall,RightWall; };
+struct FSurveyRow { double X,Y,HalfWidth,LeftWall,RightWall,Z,CamberRad; };
 static constexpr FSurveyRow Survey[] = {
 #include "Silverstone.inl"
 };
@@ -16,6 +17,17 @@ double FLayout::Wall(int32 I,int32 Side)
     const auto& Row=Survey[(I+Samples)%Samples];
     return Side ? Row.RightWall : Row.LeftWall;
 }
+double FLayout::Camber(int32 I) { return Survey[(I+Samples)%Samples].CamberRad; }
+
+double FLayout::SurfaceZ(int32 I, double Y) const
+{
+    const auto& Row = Survey[(I + Samples) % Samples];
+    const double ClampedY = FMath::Clamp(Y, -(Row.HalfWidth + 215.0), Row.HalfWidth + 215.0);
+    const double BankZ = -ClampedY * FMath::Tan(Row.CamberRad);
+    const double Norm = Row.HalfWidth > 1e-3 ? FMath::Abs(Y) / Row.HalfWidth : 1.0;
+    const double CrownZ = RoadCrownCm(Norm, Row.CamberRad);
+    return Row.Z + BankZ + CrownZ;
+}
 
 FLayout::FLayout()
 {
@@ -24,14 +36,15 @@ FLayout::FLayout()
     HalfWidths.Reserve(Samples);
     LeftWalls.Reserve(Samples);
     RightWalls.Reserve(Samples);
-    CamberRad.Init(0.,Samples);
+    CamberRad.Reserve(Samples);
     for (const auto& Row : Survey)
     {
-        const FVector P(Row.X,Row.Y,0);
+        const FVector P(Row.X,Row.Y,Row.Z);
         Line.Add(P);
         HalfWidths.Add(Row.HalfWidth);
         LeftWalls.Add(Row.LeftWall);
         RightWalls.Add(Row.RightWall);
+        CamberRad.Add(Row.CamberRad);
         Bounds+=P;
     }
     // Measured approach and release windows in metres. The tightest
@@ -88,7 +101,7 @@ TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
     Rows.Reserve(Samples);
     for (const auto& Row : Survey)
     {
-        Rows.Add({Row.X, Row.Y, 0.0, Row.HalfWidth, Row.LeftWall, Row.RightWall, 0.0});
+        Rows.Add({Row.X, Row.Y, Row.Z, Row.HalfWidth, Row.LeftWall, Row.RightWall, Row.CamberRad});
     }
     static const TCHAR* BendNames[] = {
         TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("TheLoop"), TEXT("Aintree"),
@@ -110,11 +123,31 @@ TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
     Out->BuildFromRows(Rows, BendSpecs);
     Out->NominalHalfWidthCm = ATourTrack::HalfWidth;
     Out->FieldHeightCm = FieldHeight;
-    Out->bHasFlatFallbackGround = true;
+    Out->bHasFlatFallbackGround = false;
     Out->GroundFallbackBoundsCm = FBox2D(
         FVector2D(48000.0 - 201600.0, -160000.0),
         FVector2D(48000.0 + 201600.0, 160000.0));
-    Out->OutOfWorldDropMarginCm = 300.0;
+    Out->OutOfWorldDropMarginCm = 600.0;
+    // Populate lock-free 3D elevation fallback grid for 960 Hz Chaos FTourTiles
+    // using the exact same single-source-of-truth Silverstone 3D elevation field.
+    {
+        FElevationFallbackGrid& Grid = Out->ElevationFallback;
+        Grid.BoundsCm = Out->GroundFallbackBoundsCm;
+        Grid.CellCm = 1600.0;
+        const FVector2D Size = Grid.BoundsCm.GetSize();
+        Grid.NX = FMath::CeilToInt(Size.X / Grid.CellCm) + 1;
+        Grid.NY = FMath::CeilToInt(Size.Y / Grid.CellCm) + 1;
+        Grid.HeightsCm.SetNumUninitialized(Grid.NX * Grid.NY);
+        for (int32 Iy = 0; Iy < Grid.NY; ++Iy)
+        {
+            const double Y = Grid.BoundsCm.Min.Y + Iy * Grid.CellCm;
+            for (int32 Ix = 0; Ix < Grid.NX; ++Ix)
+            {
+                const double X = Grid.BoundsCm.Min.X + Ix * Grid.CellCm;
+                Grid.HeightsCm[Iy * Grid.NX + Ix] = static_cast<float>(FallbackGroundHeightCm(X, Y));
+            }
+        }
+    }
     Out->StartLineTransform = FTransform(FRotator::ZeroRotator, FVector(0.0, -ATourTrack::Radius, 0.0));
     return Out;
 }

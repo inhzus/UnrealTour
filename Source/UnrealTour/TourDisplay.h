@@ -52,6 +52,7 @@ public:
     void DrawSettingsScreen(const ATourDriver& Car);
 
     // Main-menu rendering and mouse hitbox routing live in Menu/TourMenuUI.cpp.
+    float MenuMarker=-1.f;
     void DrawMainMenu();
     bool HandleMenuHitBox(FName BoxName);
 };

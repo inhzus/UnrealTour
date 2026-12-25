@@ -1,6 +1,6 @@
 # Settings visual redesign
 
-[Before, d48c523](Settings/before/settings-physics.png) · [Current](Settings/settings-physics.png) · [Main Menu design handoff](UI/MainMenuRedesign.md)
+[Before, d48c523](Settings/before/settings-physics.png) · [Current](Settings/settings-physics.png) · [Main Menu design system](UI/MainMenuRedesign.md)
 
 ![Settings with the Physics and Brakes category selected](Settings/settings-physics.png)
 

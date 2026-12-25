@@ -80,7 +80,7 @@ ATourMenuStage::ATourMenuStage()
     Capture->bCaptureOnMovement = false;
     Capture->bAlwaysPersistRenderingState = true;
     Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
-    Capture->FOVAngle = 36.f;
+    Capture->FOVAngle = 42.f;
     // Keep the showroom preview cheap: sky light and direct sun still light
     // the car through the coachwork clear coat without a second Lumen pass.
     Capture->ShowFlags.SetLumenGlobalIllumination(false);
@@ -128,7 +128,7 @@ bool ATourMenuStage::EnsureInitialized()
     MatLines = MakeCarMaterial(White, 0.30f, 0.10f, 0.60f, 0.40f, 0.06f, 2.4f);
     MatAccents = MakeCarMaterial(White, 0.24f, 0.85f, 0.60f, 0.50f, 0.06f, 0.15f);
     MatPulse = MakeCarMaterial(White, 0.20f, 0.10f, 0.60f, 0.40f, 0.06f, 9.0f);
-    MatShowroomFloor = MakeCarMaterial(White, 0.28f, 0.40f, 0.26f, 0.40f, 0.07f, 0.0f);
+    MatShowroomFloor = MakeCarMaterial(White, 0.57f, 0.16f, 0.13f, 0.10f, 0.07f, 0.0f);
     MatShowroomWall = MakeCarMaterial(White, 0.90f, 0.0f, 0.03f, 0.0f, 0.08f, 0.0f);
     MatShowroomGlow = MakeCarMaterial(White, 0.30f, 0.10f, 0.60f, 0.30f, 0.06f, 3.2f);
 
@@ -159,16 +159,16 @@ void ATourMenuStage::BuildShowroom()
     ShowroomComp->ClearAllMeshSections();
     TourMenu::FMeshSection Floor, Glow, Wall;
     // Glossy showroom turntable floor.
-    AddDisc(Floor, 520., 0., FLinearColor(0.0014f, 0.0020f, 0.0038f, 1.f), 72);
-    AddFlatRing(Glow, 438., 445., 0.06, FLinearColor(0.09f, 0.42f, 0.68f, 1.f), 96);
+    AddDisc(Floor, 1460., 0., FLinearColor(0.013f, 0.014f, 0.018f, 1.f), 72);
+    AddFlatRing(Glow, 438., 445., 0.06, FLinearColor(0.32f, 0.29f, 0.25f, 1.f), 96);
     AddFlatRing(Glow, 492., 495., 0.06, FLinearColor(0.28f, 0.17f, 0.055f, 1.f), 96);
     // Cylindrical studio backdrop, unfaceted enough at this radius, with a
     // soft vertical gradient and thin vertical light slits.
     const int32 Sides = 72;
     const double WallR = 1450.;
     const double ZLow = -4., ZHigh = 1250.;
-    const FLinearColor WallLow(0.0008f, 0.0011f, 0.0022f, 1.f);
-    const FLinearColor WallHigh(0.0030f, 0.0045f, 0.0090f, 1.f);
+    const FLinearColor WallLow(0.034f, 0.038f, 0.046f, 1.f);
+    const FLinearColor WallHigh(0.010f, 0.012f, 0.016f, 1.f);
     for (int32 I = 0; I < Sides; ++I)
     {
         const double A0 = 2. * UE_DOUBLE_PI * I / Sides, A1 = 2. * UE_DOUBLE_PI * (I + 1) / Sides;
@@ -183,14 +183,14 @@ void ATourMenuStage::BuildShowroom()
         const int32 V2 = Wall.AddVertex(T1, Inward, WallHigh);
         const int32 V3 = Wall.AddVertex(T0, Inward, WallHigh);
         Wall.QuadFacing(V0, V1, V2, V3, Inward);
-        // Light slits every 45 degrees, offset from the camera axis.
-        if (I % 9 == 0)
+        // Paired strip lights flank the car and leave the roofline clear.
+        if (I == 24 || I == 25 || I == 30 || I == 31)
         {
-            const double Half = 0.035;
+            const double Half = 0.005;
             const double R = WallR - 8.;
-            const FLinearColor Slit(0.03f, 0.13f, 0.22f, 1.f);
-            const FVector A(FMath::Cos(Am - Half) * R, FMath::Sin(Am - Half) * R, 120.);
-            const FVector B(FMath::Cos(Am + Half) * R, FMath::Sin(Am + Half) * R, 120.);
+            const FLinearColor Slit(0.19f, 0.16f, 0.12f, 1.f);
+            const FVector A(FMath::Cos(Am - Half) * R, FMath::Sin(Am - Half) * R, 0.);
+            const FVector B(FMath::Cos(Am + Half) * R, FMath::Sin(Am + Half) * R, 0.);
             const FVector C(FMath::Cos(Am + Half) * R, FMath::Sin(Am + Half) * R, 1120.);
             const FVector D(FMath::Cos(Am - Half) * R, FMath::Sin(Am - Half) * R, 1120.);
             const int32 V4 = Glow.AddVertex(A, Inward, Slit);
@@ -300,7 +300,7 @@ void ATourMenuStage::TickCamera(float Dt)
             TargetZoom = 1.02f + 0.022f * FMath::Sin(float(StageClock) * 0.33f);
             break;
     }
-    if (!bCameraInit)
+    if (!bCameraInit || GIsAutomationTesting || FParse::Param(FCommandLine::Get(),TEXT("TourMenuCapture")))
     {
         CurYaw = FRotator::NormalizeAxis(TargetYaw);
         CurPitch = TargetPitch;
@@ -404,17 +404,26 @@ void ATourMenuStage::Tick(float Dt)
 }
 
 void ATourMenuStage::GetCameraView(float AspectRatio, FVector& OutLocation, FRotator& OutRotation,
-                                   float& OutOrthoWidth, float& OutNear, float& OutFar) const
+                                   float& OutOrthoWidth, float& OutNear, float& OutFar, bool bTrackPage) const
 {
     const float Aspect = FMath::Max(0.5f, AspectRatio);
-    const float FitWidth = MapMesh.FitWidth > 0.f ? MapMesh.FitWidth : 3600.f;
-    const float FitHeight = MapMesh.FitHeight > 0.f ? MapMesh.FitHeight : 3200.f;
-    const float Margin = 1.12f;
-    // OrthoWidth spans the horizontal view extent in landscape.
-    OutOrthoWidth = FMath::Max(FitWidth * Margin, FitHeight * Margin * Aspect) / FMath::Clamp(CurZoom, 0.4f, 2.5f);
-    OutRotation = FRotator(CurPitch, CurYaw, 0.f);
-    const FVector Target = GetActorLocation() + FVector(0.f, 0.f, 4.f);
-    OutLocation = Target - OutRotation.Vector() * 3200.f;
-    OutNear = 1.f;
-    OutFar = 12000.f;
+    OutRotation = FRotator(CurPitch, CurYaw+(bTrackPage?90.f:0.f), 0.f);
+    const FRotationMatrix Frame(OutRotation);
+    const FVector Right=Frame.GetUnitAxis(EAxis::Y), Up=Frame.GetUnitAxis(EAxis::Z);
+    // Project the surveyed route, including its relief, into the rotating camera plane.
+    FBox2D Bounds(ForceInit);
+    for (const FVector& P : MapMesh.PulsePath)
+        Bounds+=FVector2D(P|Right,P|Up);
+    if (!Bounds.bIsValid) Bounds=FBox2D(FVector2D(-900,-750),FVector2D(900,750));
+    const FVector2D Center=Bounds.GetCenter(), Size=Bounds.GetSize();
+    const float LogicalW=FMath::Max(1600.f,900.f*Aspect);
+    const float Width=bTrackPage?1034.f:660.f, Height=bTrackPage?470.f:610.f;
+    const float Zoom=FMath::Clamp(CurZoom,0.86f,1.06f);
+    const double Units=FMath::Max(Size.X/Width,Size.Y/Height)*1.29/Zoom;
+    OutOrthoWidth=LogicalW*Units;
+    const FVector Target=GetActorLocation()+Right*(Center.X-(bTrackPage?223.:0.)*Units)
+        +Up*(Center.Y-(bTrackPage?53.:0.)*Units);
+    OutLocation=Target-OutRotation.Vector()*3200.f;
+    OutNear=1.f;
+    OutFar=12000.f;
 }

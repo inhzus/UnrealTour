@@ -8,19 +8,11 @@ the surveyed Silverstone layout that animates continuously. Everything is
 driven by the existing project data (`TourCircuit::FLayout`, `Silverstone.inl`,
 `TourUltra::FSpec`/`FMotor`, `ATourCarBody` and `M_Car`, `M_Coachwork`).
 
-![Default menu: live 3D Silverstone relief map and 3D showroom preview](MainMenu/menu-01-default.png)
+![Home with the live circuit and showroom](MainMenu/900p/home.png)
 
-| State | Screenshot |
-| --- | --- |
-| Default: Lightning Yellow, Orbit view, Start Drive focused | [menu-01-default.png](MainMenu/menu-01-default.png) |
-| Space Silver selected, Paint row focused | [menu-02-paint-silver.png](MainMenu/menu-02-paint-silver.png) |
-| Obsidian Black, Top-Down map view, Circuit row focused | [menu-03-track-topdown.png](MainMenu/menu-03-track-topdown.png) |
-| Lightning Yellow, Cinematic map view, Map View row focused | [menu-04-cinematic.png](MainMenu/menu-04-cinematic.png) |
-| 3840x2160 capture (JPEG) | [menu-4k-default.jpg](MainMenu/menu-4k-default.jpg) |
-
-The 1600x900 PNGs and the 4K JPEG were captured in the real standalone game
-process (`UnrealEditor.exe ... -game -RenderOffscreen -TourMenu -TourMenuCapture`)
-through the engine's screenshot request; they are not offline or tool renders.
+See the [visual redesign and viewport gallery](MainMenuVisualRedesign.md) for the current
+screens, original captures, integration decisions and verification. Home keeps all eight
+quick controls available. Open Vehicle or Circuit for a larger preview and details.
 
 ## Opening, bypassing and automation
 
@@ -49,7 +41,7 @@ start unchanged.
 | --- | --- |
 | `-TourMenu` | Open the main menu in a standalone `-game` session (not editor/PIE). |
 | `-TourNoMenuSave` | Read config/CLI but never write `Saved/Config/MainMenu.ini` (used by tests and captures). |
-| `-TourMenuCapture` | Scripted real in-game screenshot capture: default, Space Silver/Paint focus, Obsidian Black/Top-Down/Circuit focus, Cinematic/Map View focus; exits when done and never saves config. |
+| `-TourMenuCapture` | Capture Home, two vehicle states, four circuit states, Settings and the return to Home. Exits without saving selections. |
 | `-TourMenuShotDir=<dir>` | Output folder for capture shots (default `Saved/MainMenu`). |
 | `-TourMenuBench=<seconds>` | Warm up 45 frames, then log `TOUR MENU BENCH seconds=.. frames=.. avgMs=.. p99Ms=.. fps=.. viewport=WxH` after the sample window and exit. Combine with `-ExecCmds="t.MaxFPS 0"` to remove the 120 FPS cap. |
 | `-TourVehicle=`, `-TourPaint=`, `-TourTrack=`, `-TourVariation=`, `-TourMapView=` | Highest-precedence selection overrides (IDs are case-insensitive). |
@@ -78,15 +70,18 @@ Quit (default focus is **Start Drive**).
 | --- | --- | --- | --- |
 | Move focus between rows | Up/Down or W/S | - | D-pad Up/Down |
 | Change focused selector (vehicle, paint, circuit, layout, map view) | Left/Right or A/D | `<` / `>` arrows, paint swatches | D-pad Left/Right, LB/RB (vehicle/circuit) |
-| Activate focused row (Start/Settings/Quit, or cycle a selector) | Enter or Space | Click button | A (bottom face button) |
-| Focus Start Drive and activate | - | Click **Start Drive** | Start (Special Right) |
-| Jump between vehicle and circuit columns | Tab | - | - |
-| Open Settings (hook, see below) | G | Click **Settings** | - |
-| Quit game | Esc | Click **Quit** | B (right face button) |
+| Activate, open Vehicle or Circuit, or confirm a preview | Enter or Space | Click button | A (bottom face button) |
+| Start Drive on Home | - | Click **Start Drive** | Start (Special Right) |
+| Jump between Vehicle and Circuit on Home | Tab | - | - |
+| Open Settings | G or F1 | Click **Settings** | Start on a selection page |
+| Quit from Home or go back on a selection page | Esc | **Quit** or **Back** | B (right face button) |
 | Back to menu while driving | M | - | - |
 
-On-screen hints repeat the keyboard/gamepad/mouse controls along the bottom bar
-and the panel footers.
+On Vehicle and Circuit, use Up/Down or Left/Right to preview a paint or camera.
+Tab or gamepad X switches between the options and details. Enter or A saves the
+preview. Esc or B restores the prior choice. The checkmark identifies the committed
+selection. Home arrows and swatches apply immediately. Holding a navigation key
+repeats after 420 ms at 135 ms intervals. Confirm and Back never auto-repeat.
 
 ## File map
 
@@ -179,9 +174,8 @@ launches without the menu.
 | Sectors | 3, split at `FTourTelemetry::SplitOne/Bins` (178/600) and `SplitTwo/Bins` (419/600) | `TourDisplay.h` |
 | Layout source | `Tools/Track/BuildSilverstone.py` -> `Source/UnrealTour/Track/Silverstone.inl` | documented in `Tools/Track/README.md` |
 
-The right panel shows length, corner count, sector count, the layout row,
-description, region, the 18 bend labels (`T01`..`T18`, matching the in-game
-brake-cue turn numbers), a sector/start/turn legend and the map-view selector.
+The Circuit page shows the selected camera, track width, layout, region, direction,
+length, turns and sector count. Open Corner guide to see all 18 numbered bends.
 
 ### Extending tracks
 
@@ -225,7 +219,7 @@ brake-cue turn numbers), a sector/start/turn legend and the map-view selector.
   `UProceduralMeshComponent`:
   1. **Ground** (`M_Car` matte MID, vertex-coloured): 120 x ~100 terrain grid
      conformed to the circuit corridor (terrain meets the road edge 1.9 cm
-     below the road surface), turf/field/mown-verge colour variation, extruded
+     below the road surface), graphite field and verge shading, extruded
      diorama skirt with soil/slate strata, and 74 deterministic low-poly
      parkland trees grouped in the same matte material.
   2. **Road** (`M_Car` glossy clear-coat MID): 5-station asphalt ribbon per
@@ -235,10 +229,10 @@ brake-cue turn numbers), a sector/start/turn legend and the map-view selector.
      samples inside each bend range (plus 3 samples before/after), on both
      sides, with outer faces.
   4. **Lines** (`M_Car` emissive MID, Glow 2.4): 1.95 cm sector-coloured edge
-     lines (S1 ice, S2 amber, S3 mint), dashed centre line, white sector gate
+     lines (S1 silver, S2 amber, S3 steel), dashed centre line, white sector gate
      bars at the two split bins, 10 x 2 start/finish checker, 18 floating gold
      octahedral corner-apex markers on the outside of each bend, the emissive
-     strip under the start gantry and the thin cyan rim ring on the table.
+     amber notch above the start gantry and the neutral rim ring on the table.
   5. **Accents** (`M_Car` metallic MID): start/finish gantry with two pylons
      and a beam across the track.
 - All quad/triangle windings are oriented with `FMeshSection::QuadFacing` /
@@ -263,15 +257,16 @@ brake-cue turn numbers), a sector/start/turn legend and the map-view selector.
 - Camera pose comes from `ATourMenuStage::GetCameraView()`:
   target = stage origin (map origin at X = 600,000 cm, 6 km from the
   Silverstone venue, so the real venue is never in frame), distance 3,200 cm
-  along the view axis, fitted ortho width
-  `max(FitWidth * 1.12, FitHeight * 1.12 * aspect) / zoom`, so the whole
-  diorama fits at 16:9, 16:10 and ultrawide.
+  along the view axis. Each frame projects the route samples onto camera right and
+  up, fits their bounding box inside the available stage with about 10% padding
+  per side, then offsets the view to center the route. The Circuit page rotates
+  the view by a further 90 degrees to use the landscape preview area.
 - Three selectable views are smooth functions of the stage clock, blended
   with an exponential (`1 - exp(-dt * 2.6)`) pitch/zoom interpolation and
   shortest-angle yaw blending:
   - **Orbit** (default): pitch -66 deg, continuous turntable yaw 4.2 deg/s,
     breathing zoom 1.02 +/- 0.022.
-  - **Top-Down**: pitch -86 deg, north-up yaw sweep +/-20 deg at 0.16 rad/s,
+  - **Top-Down**: pitch -86 deg, near-vertical yaw sweep +/-20 deg at 0.16 rad/s,
     zoom 1.03 +/- 0.012.
   - **Cinematic**: pitch -53 deg, yaw -34 +/- 34 deg at 0.20 rad/s, closer
     zoom 0.86 +/- 0.018.
@@ -290,7 +285,7 @@ brake-cue turn numbers), a sector/start/turn legend and the map-view selector.
   floor rings and vertical backdrop slits. The preview uses the same
   `SetPaintVariant` call as the drive body.
 - A `USceneCaptureComponent2D` at a front-left three-quarter position
-  (FOV 36 deg) renders the showroom to a 768 x 480 `UTextureRenderTarget2D`
+  (FOV 36 deg) renders the showroom to a 1152 x 720 `UTextureRenderTarget2D`
   (`SCS_FinalColorLDR`, `FTourLookDev` post-process settings). Capture is
   forced on selection changes and otherwise runs every second frame (`(CaptureFrame % 2) == 0`,
   about 30 Hz at 60 FPS). Lumen GI/reflections are disabled on the capture's
@@ -316,7 +311,7 @@ Command=
 ```
 
 User selections persist in `Saved/Config/MainMenu.ini`, written by
-`TourMenu::WriteUserConfig()` on every menu selection change (suppressed by
+`TourMenu::WriteUserConfig()` on Home changes or selection confirmation (suppressed by
 `-TourNoMenuSave`, capture and benchmark modes). Precedence, lowest to highest:
 
 1. Built-in registry defaults (first vehicle, first paint, first track, first
@@ -337,54 +332,18 @@ body.
 
 ## Settings page integration
 
-The menu exposes a dedicated Settings entry (row between Start Drive and Quit,
-key **G**, click **Settings**) without depending on the settings-page branch's
-files:
+The pawn resolves Settings once at startup, before the menu or direct-drive branch.
+The registered `TourMenu::SetSettingsHook` calls `ATourDriver::OpenSettings()`.
+A custom hook may take over. If a hook is cleared or declines, a configured
+`[Settings] Command` runs, otherwise the built-in panel opens.
 
-- **Hook API** (`Menu/TourMenuUI.h`):
-  ```cpp
-  namespace TourMenu {
-      using FSettingsHook = TFunction<bool(ATourDriver&)>;
-      void SetSettingsHook(FSettingsHook Hook);
-      bool OpenSettings(ATourDriver& Owner);
-  }
-  ```
-  `OpenSettings()` calls the registered hook; a `true` return means the panel
-  handled the request. If no hook is registered it executes the `[Settings] Command`
-  console command from the menu config if non-empty; otherwise it logs
-  `TOUR MENU settings requested (no settings provider registered)` and shows
-  the status line `SETTINGS PANEL NOT INSTALLED / SEE Docs/MainMenu.md` for
-  3.5 s.
-- **Wiring the settings panel** (settings-page branch, two options):
-  1. Register a hook after the settings system is ready, for example in
-     `ATourDriver::BeginPlay()` or from the settings module's init:
-     ```cpp
-     TourMenu::SetSettingsHook([](ATourDriver& Car) {
-         // open the settings panel for Car; draw it in ATourDisplay::DrawHUD
-         Car.bMenuOverlay = true; // suspend menu navigation until it closes
-         return true;
-     });
-     ```
-  2. Or register a console command such as `OpenTourSettings` and set
-     `[Settings] Command=OpenTourSettings` in `Config/DefaultMenu.ini` or
-     `Saved/Config/MainMenu.ini`.
-- **Overlay suspension**: while `ATourDriver::bMenuOverlay` is true the menu
-  still renders its 3D background and panels, but `TickMenu` ignores keyboard
-  and gamepad input after the animation/capture/benchmark blocks and
-  `ATourDisplay::HandleMenuHitBox` ignores menu clicks (`return false`), so
-  the settings panel can own input and hitboxes. Clear the flag when the
-  settings panel closes.
-- **Drawing order**: the settings page can draw its panel after
-  `ATourDisplay::DrawMainMenu()` in `ATourDisplay::DrawHUD()` (the natural
-  merge point is the `if (Car->IsInMenu()) { DrawMainMenu(); return; }` line
-  in `TourDisplay.cpp`), or replace the body of `ATourDisplay::DrawMainMenu()`
-  / `TourMenu::OpenSettings()` in `Menu/TourMenuUI.cpp`.
-- **Config isolation**: the menu owns only `Config/DefaultMenu.ini` and
-  `Saved/Config/MainMenu.ini` and the Helpers in `Menu/TourMenuModel.*`. It
-  does not write `GameUserSettings.ini` or any settings config, so the
-  settings page's config file and precedence can remain separate. If the
-  settings page wants a persisted menu hint, use the existing `[Settings]`
-  section (`Command=`).
+While Settings is open, `bMenuOverlay` suppresses menu drawing and hit targets.
+`TickMenu` handles only the overlay controls and returns on the closing frame.
+The stage, page, draft, focus and camera selection survive the round trip. F1,
+Esc, Start or B closes Settings. Start on Home still launches a drive. During a
+drive, F1 or Start opens Settings and M returns to Home outside Settings.
+`Saved/UserSettings.ini` and `Saved/Config/MainMenu.ini` remain independent.
+See [Settings](Settings.md) for the option and override reference.
 
 ## Validation and tests
 
@@ -421,44 +380,9 @@ selected paint retained, perspective camera restored, menu hitboxes gone),
 **M** returns to the menu with selection intact, Enter restarts the drive, and
 Esc exits cleanly. The test logs `TOUR VERIFY MenuFlow PASS`.
 
-### Results
-
-- `Build.cmd`: succeeded.
-- `UnrealTour.Menu.Registry/State/Config/Map`: 4/4 Success in the full
-  `Automation RunTests UnrealTour.` pass (and exit 0 when run as a filter).
-- `UnrealTour.Menu.Flow`: `TOUR VERIFY MenuFlow PASS`, exit 0, clean
-  `LogExit: Exiting.`
-- Full `Automation RunTests UnrealTour.` (the first step of `Check.cmd`):
-  52 of 53 tests Success, including all four menu tests and every test name
-  listed in `Check.cmd`. The single failure is
-  `UnrealTour.Drive.ActiveDefaults` ("Active 400 m time stays in calibrated
-  tolerance": measured `time400=9.25866 s`, baseline `9.245327 s`, tolerance
-  `0.012 s`; `to100=2.38246`, `time400` delta about 13 ms). This is a
-  pre-existing failure on the base commit `6477b1b`: the branch does not
-  change any physics file (`git diff 6477b1b -- Source/UnrealTour/Vehicle/Physics`
-  is empty) and `TourActiveDefaultsTests` only exercises
-  `TourPhysicsCore`/`UltraDrive`. Because `Check.cmd` stops on the first
-  failed automation test, `Check.cmd -ExistingBuild` exits 1 after that step;
-  its remaining stages were run individually with the same commands:
-  - Smoke: exit 0, `TOUR SMOKE PASS contacts=4 pos=X=2924.467 Y=-9709.864 Z=49.979 speed=0.00`
-  - Probe: exit 0, `TOUR PROBE PASS ticks=1261 dtMs=8.3333..8.3333 maxKph=156.407 yawDegS=7.668 offsetM=1.710 brakeXM=62.035 finalKph=0.000 contactLoss=0`
-  - LapTest: exit 0, `TOUR LAP PASS time=261.874 s station=0.0 m maxError=0.805 m contactLoss=0 ticks=31425 dtMs=8.3333..8.3333`
-  - AutoDrive: exit 0, `TOUR AI PASS laps=2 station=0.5 m time=276.350 s` (laps 138.431 s / 137.911 s, 0 contact losses)
-- Existing ClientContext tests (same offscreen commands as `README.md`):
-  `UnrealTour.AutoDrive.ExitEsc` PASS, `UnrealTour.AutoDrive.ExitButton`
-  PASS, `UnrealTour.AutoDrive.ManualStartup` PASS (exit 0 each).
-- Performance (`-TourMenuBench=5 -ExecCmds="t.MaxFPS 0"`, rendered offscreen,
-  shared machine with parallel work running):
-
-| Resolution | Frames / seconds | Avg frame | p99 frame | FPS |
-| --- | --- | ---: | ---: | ---: |
-| 1920x1080 | 536 / 5.00 s | 9.35 ms | 16.82 ms | 106.9 |
-| 3840x2160 | 249 / 5.00 s | 20.18 ms | 23.64 ms | 49.6 |
-
-The 4K path is GPU-bound by the full-screen 3D scene; the HUD and panels are
-drawn at native 4K and remain crisp. The showroom capture with Lumen disabled
-adds little to those numbers; enabling Lumen on the capture added roughly
-8-10 ms at 1080p and was removed for that reason.
+The expanded flow also checks Settings taking exclusive control and restoring Home,
+mouse preview and rollback on Vehicle, camera confirmation, the corner guide and
+a Settings round trip from that guide. See [current results](MainMenuVisualRedesign.md).
 
 ## Limitations
 
@@ -480,31 +404,3 @@ adds little to those numbers; enabling Lumen on the capture added roughly
 - Benchmark numbers were measured with the project's offscreen renderer on a
   machine also running other agents' work; interactive vsync, OS focus and
   physical gamepad hardware were not measured.
-- `Check.cmd` currently reports the pre-existing
-  `UnrealTour.Drive.ActiveDefaults` physics-calibration failure described
-  above; it is unrelated to the menu and should be resolved by the physics /
-  braking owners (or the calibrated baseline/tolerance updated on main).
-- The settings panel itself is not part of this branch; the menu provides the
-  entry, hook API, overlay guard and `[Settings] Command` fallback documented
-  above.
-
-## Merge guidance and expected conflicts
-
-- New files are confined to `Menu.cmd`, `Config/DefaultMenu.ini`,
-  `Source/UnrealTour/Menu/*`, `Docs/MainMenu.md` and `Docs/MainMenu/*`.
-  `Source/UnrealTour/Vehicle/TourCarBody.*` adds only the paint API.
-- The settings-page branch likely also touches `TourMode.*`, `TourDisplay.*`,
-  `Config/` and `README.md`. Keep both sides' hooks when merging:
-  - `TourMode::BeginPlay`: keep our `LoadMenuState`/`-TourMenu` block and
-    `InitDrive()` split; settings initialisation/precedence goes after or in
-    `BeginPlay` without removing the menu opt-in. Our `bMenuOverlay` guard in
-    `TickMenu`/`HandleMenuHitBox` is the intended settings overlay hook.
-  - `TourDisplay::DrawHUD` / `NotifyHitBoxClick`: keep
-    `if (Car->IsInMenu()) { DrawMainMenu(); return; }` and
-    `if (HandleMenuHitBox(BoxName)) return;`; add the settings panel draw/click
-    around them (draw settings after `DrawMainMenu()` when `bMenuOverlay`).
-  - `README.md`: both branches add a section near Quick Start; keep both.
-  - `Check.cmd`: keep `Menu.Config Menu.Map Menu.Registry Menu.State` in the
-    test-name list alongside any new settings test names.
-- Nothing in physics, AI, audio, telemetry, replay, track or vehicle geometry
-  was modified, so braking/track/vehicle work should merge cleanly.

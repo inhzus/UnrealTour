@@ -61,6 +61,14 @@ public:
     bool IsInMenu() const { return bMenu; }
     void EnterMenu();
     void StartDriveFromMenu();
+    void OpenMenuPage(TourMenu::EPage Page);
+    void FinishMenuPage(bool bConfirm);
+    TourMenu::EPage MenuPage=TourMenu::EPage::Home;
+    TourMenu::FMenuState MenuBeforeEdit;
+    bool bMenuDetails=false;
+    double MenuPreviewAt=0., MenuRepeatAt=0.;
+    FKey MenuRepeatKey;
+    uint64 SettingsOpenedFrame=0;
     void MenuMoveFocus(int32 Delta);
     void MenuAdjust(int32 Delta);
     void MenuActivate();
@@ -71,8 +79,7 @@ public:
     void MenuOpenSettings();
     void MenuShowStatus(const FString& Text, double Seconds = 3.0);
     bool bMenu=false;
-    // Settings/overlay integration: while true the menu still renders but its
-    // keyboard, gamepad and hitbox navigation is suspended for another panel.
+    // The active overlay owns all HUD drawing, input and hit targets.
     bool bMenuOverlay=false;
     TourMenu::FMenuState Menu;
     FString MenuSettingsCommand;

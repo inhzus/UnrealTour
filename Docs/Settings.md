@@ -5,11 +5,6 @@ UnrealTour now has a real, persistent Settings screen rendered by the existing C
 game. It exposes only parameters that map to real gameplay, vehicle, camera, display, audio or
 input behaviour; there are no placeholder toggles.
 
-Branch: `orca/settings-page`, based on `main` at `6477b1b` (the braking-overhaul integration
-merge) after fast-forwarding from `e92c510`. The braking package options (`Brake Package`,
-`Corner Brake Assist`, ABS/EBD) use the merged `TourBrakeModes`/`TourBrakeController` API and are
-available in this branch.
-
 ## Visual design
 
 See [Settings visual redesign](SettingsVisualRedesign.md) for the Canvas style helpers,
@@ -54,38 +49,13 @@ Categories and pages:
 (physics state is reset only when a physics/brake/assist setting changed). `Reset Defaults` stages
 factory defaults; choose `Save & Apply` to persist them.
 
-## Integration notes for a main menu / pause menu
+## Main Menu integration
 
-The settings page is self-contained in `TourSettings.{h,cpp}` plus the existing Canvas HUD/pawn
-files; it does not depend on, edit, or create any main-menu/pause-menu files, widgets or Slate
-assets. A parallel main-menu worker can integrate it without sharing layout code:
-
-- **Open/close hook:** call `ATourDriver::OpenSettings()` and `ATourDriver::CloseSettings()` on the
-  owning pawn (or send F1 / `Gamepad_Special_Right` through the normal viewport input path).
-  `ATourDriver::IsSettingsOpen()` / `ATourDriver::SettingsMenu.bOpen` reports whether the settings
-  overlay owns the screen; add a Settings entry that calls `OpenSettings()` if you want the main
-  menu to be the only entry point.
-- **Input ownership:** while the settings overlay is open, `ATourDisplay::DrawHUD` draws it instead
-  of the HUD, and `ATourDriver::Tick` blocks driving/menu shortcuts for that frame. Esc/B/F1/Start
-  close it (discarding staged edits) even if the main menu owns opening. If your menu handles
-  F1/Start itself, set `Car->bEnableSettingsKey = false` while your menu is active and call
-  `OpenSettings()` from your Settings button; the built-in key is then disabled for opening but
-  still closes an open panel. Keep your own main-menu drawing/input disabled while
-  `Car->IsSettingsOpen()` is true.
-- **Config/persistence reuse:** `TourSettings::FTourSettings`, `LoadFromFile`, `SaveToFile`,
-  `Resolve`, `ApplyPhysics`, and `FTourSettingsMenu` are plain non-UObject C++ and can be called by
-  a future UMG/Slate menu too. The default file remains `Saved/UserSettings.ini` and the
-  precedence/deterministic-test rules above are unchanged.
-- **Shared helpers:** `ATourDisplay::DrawSettingsScreen` uses the header-only `TourMenu::FSurface`
-  in `TourDisplayMenu.h`. Other Canvas menus can reuse its palette, text, shapes and centered
-  1600x900 logical coordinates without using the settings model.
-  `FTourLookDev::SetCloudsVisible` is the only new look-dev hook.
-- **Conflict-minimal surface:** the integration points are the public members/methods added to
-  `ATourDriver` in `TourMode.h`, the settings-toggle block near the top of `ATourDriver::Tick`, the
-  `ATourDriver::BeginPlay` settings load/apply call, `ATourDriver::ReturnToGrid`'s
-  `ApplyPhysicsSettings(false)`, and the `ATourDisplay::DrawHUD` settings-open branch. A
-  main-menu branch should avoid editing those hunks or merge after this branch; no engine config,
-  content asset or launcher file needs to change.
+[Main Menu](MainMenu.md) uses the same `TourMenu::FSurface` kit. Its Settings entry,
+G and F1 use the registered hook on the owning pawn. The panel owns all HUD and
+controller input through the closing frame. Home keeps Start as its drive shortcut.
+On a selection page Start opens Settings. The public `OpenSettings()`, `CloseSettings()`,
+`IsSettingsOpen()` and `bEnableSettingsKey` integration points remain available.
 
 ## Persistence, loading and precedence
 
@@ -302,35 +272,8 @@ Original implementation results (see [redesign verification](SettingsVisualRedes
   `settings-system.png`, plus `settings-720p-physics.png` and `settings-4k-physics.png` scaling
   samples.
 
-## Merge guidance / conflicts
+## Known limitations
 
-- The branch was fast-forwarded to local `main` `6477b1b` (which includes the braking-overhaul
-  merge) before implementation, so all braking parameters are real and tested in-branch. There
-  should be no braking-overhaul merge conflict.
-- Shared files touched vs `main` `6477b1b`: `Source/UnrealTour/TourMode.h/.cpp`,
-  `Source/UnrealTour/TourDisplay.h/.cpp`, `Source/UnrealTour/TourManual.h`,
-  `Source/UnrealTour/Rendering/TourLookDev.h/.cpp`,
-  `Source/UnrealTour/Vehicle/Physics/TourActiveDefaultsTests.cpp` (one-line tolerance update,
-  see below), `Check.cmd`, `README.md`; new files
-  `TourSettings.*`, `TourSettingsTests.cpp`, `TourSettingsUiTests.cpp`, `Docs/Settings.md`,
-  `Docs/Settings/*.png`. No engine ini or content assets are changed.
-- If `main` moves again and conflicts in `TourMode.cpp`, keep the settings calls in
-  `ATourDriver::BeginPlay` (`LoadResolvedSettings`, `ApplyRuntimeSettings(true,nullptr)`), the menu
-  toggle/block in `Tick`, the `ApplyPhysicsSettings` call in `ReturnToGrid`, and the camera/FOV and
-  input-filter hunks. `Check.cmd` conflict is just adding `Settings.Model Settings.Apply` to the
-  expected automation test list.
-- If cherry-picked onto a tree without the braking-overhaul merge, `TourSettings.cpp`'s
-  `ApplyPhysics` and `TourMode.cpp`'s brake-assist tick require `TourBrakeModes`/`TourBrakeGrip`/
-  `TourBrakeController`/`TourBrakeAero`/`TourBrakeDrivetrain`; merge on top of `6477b1b` (or later)
-  instead.
-- Known limits: changing Window Mode/Resolution from an explicit value back to `Launch Default`
-  does not undo the current process's `r.SetRes` until the next launch (documented in the UI
-  description); all other options apply live on Save & Apply. Manual-to-AutoDrive default is not
-  persisted (the launcher scripts still choose manual vs AI, and `-TourAI`/`-TourAILaps` remain
-  CLI flags).
-- Baseline note: `main` `6477b1b` (braking-overhaul merge on top of the Step 1 loop) measures the
-  120 Hz active 400 m straight at 9.25866 s in `UnrealTour.Drive.ActiveDefaults`, 0.0013 s outside
-  the old `.012` s unit gate but inside the documented `.02` s envelope tolerance. This branch
-  updates that single gate to `.02` so `Check.cmd` passes; no physics code or calibration was
-  changed. If `main` already carries an equivalent tolerance update, keep the reconciliation on
-  merge.
+Changing an explicit window mode or resolution back to Launch Default takes effect
+on the next launch. Manual and AutoDrive modes are still chosen by the launcher.
+See [combined verification](MainMenuVisualRedesign.md) for the integrated build.

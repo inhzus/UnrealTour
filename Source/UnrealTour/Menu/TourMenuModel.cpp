@@ -93,6 +93,7 @@ namespace TourMenu
             FTrackEntry Silver;
             Silver.Id = TEXT("silverstone-2024-gp");
             Silver.Name = TEXT("Silverstone Circuit");
+            Silver.Direction = TEXT("Clockwise");
             Silver.Region = TEXT("Northamptonshire, United Kingdom");
             Silver.LayoutName = TEXT("2024 Grand Prix");
             Silver.Description = TEXT("Surveyed 2024 Grand Prix loop. Clockwise, flat asphalt, 18 numbered bends from Abbey to Club with variable 12.4-17.2 m road width and kerbed corner complexes.");
@@ -137,11 +138,15 @@ namespace TourMenu
 
     const FPaintVariant& FVehicleEntry::Paint(int32 Index) const
     {
+        static const FPaintVariant Empty;
+        if (Paints.IsEmpty()) return Empty;
         return Paints[WrapIndex(Index, Paints.Num())];
     }
 
     const FTrackVariant& FTrackEntry::Variation(int32 Index) const
     {
+        static const FTrackVariant Empty;
+        if (Variations.IsEmpty()) return Empty;
         return Variations[WrapIndex(Index, Variations.Num())];
     }
 
@@ -171,9 +176,9 @@ namespace TourMenu
     {
         switch (View)
         {
-            case EMapView::TopDown: return TEXT("Near-vertical north-up map sweep");
-            case EMapView::Cinematic: return TEXT("Lower tilt, closer sweep across the relief");
-            default: return TEXT("Slow turntable orbit over the relief model");
+            case EMapView::TopDown: return TEXT("Near-vertical sweep over the circuit");
+            case EMapView::Cinematic: return TEXT("Low-angle sweep over the circuit");
+            default: return TEXT("Slow orbit over the relief model");
         }
     }
 
@@ -301,11 +306,15 @@ namespace TourMenu
 
     const FVehicleEntry& GetVehicle(const FMenuState& State)
     {
+        static const FVehicleEntry Empty;
+        if (Vehicles().IsEmpty()) return Empty;
         return Vehicles()[WrapIndex(State.Vehicle, Vehicles().Num())];
     }
 
     const FTrackEntry& GetTrack(const FMenuState& State)
     {
+        static const FTrackEntry Empty;
+        if (Tracks().IsEmpty()) return Empty;
         return Tracks()[WrapIndex(State.Track, Tracks().Num())];
     }
 

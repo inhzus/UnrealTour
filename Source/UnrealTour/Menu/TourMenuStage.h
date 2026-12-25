@@ -31,7 +31,7 @@ public:
 
     // Orthographic camera pose for the selected map view and current clock.
     void GetCameraView(float AspectRatio, FVector& OutLocation, FRotator& OutRotation,
-                       float& OutOrthoWidth, float& OutNear, float& OutFar) const;
+                       float& OutOrthoWidth, float& OutNear, float& OutFar, bool bTrackPage=false) const;
 
     UTextureRenderTarget2D* GetPreviewTexture() const { return PreviewTarget; }
     const TourMenu::FMapMesh& GetMapMesh() const { return MapMesh; }
@@ -47,8 +47,8 @@ public:
     // Diorama and showroom sit 6 km from the Silverstone venue in the same world.
     static constexpr double MapOriginX = 600000.;
     static constexpr double ShowroomOffsetY = 12000.;
-    static constexpr int32 PreviewWidth = 768;
-    static constexpr int32 PreviewHeight = 480;
+    static constexpr int32 PreviewWidth = 1152;
+    static constexpr int32 PreviewHeight = 720;
 
 private:
     bool EnsureInitialized();

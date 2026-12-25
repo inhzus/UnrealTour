@@ -74,6 +74,9 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
     {
         const FTrackEntry& Track = Tracks[SilverIndex];
         TestTrue(TEXT("Surveyed length 5891 m"), FMath::IsNearlyEqual(Track.LengthM, 5891., 1.5));
+        TestEqual(TEXT("Silverstone direction"),Track.Direction,FString(TEXT("Clockwise")));
+        TestTrue(TEXT("An empty paint list resolves safely"),FVehicleEntry{}.Paint(0).Id.IsEmpty());
+        TestTrue(TEXT("An empty layout list resolves safely"),FTrackEntry{}.Variation(0).Id.IsEmpty());
         TestEqual(TEXT("18 numbered GP bends"), Track.CornerCount, 18);
         TestEqual(TEXT("2946 survey samples"), Track.SampleCount, TourCircuit::Samples);
         TestTrue(TEXT("Surveyed minimum width 12.38 m"), FMath::IsNearlyEqual(Track.MinWidthM, 12.38, 0.05));

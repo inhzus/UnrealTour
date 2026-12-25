@@ -159,7 +159,7 @@ namespace
                 Steps.Add([this, ReferencePoint, HitName](const FMenuHarness& H)
                 {
                     const float S = FMath::Min(H.Size.X / 1600.f, H.Size.Y / 900.f);
-                    const FVector2D Pixel = ReferencePoint * S;
+                    const FVector2D Pixel = ReferencePoint*S + FVector2D((H.Size.X-1600*S)/2,(H.Size.Y-900*S)/2);
                     const FHUDHitBox* Box = H.Hud->GetHitBoxWithName(FName(HitName));
                     if (!Box) return Fail(TEXT("Expected menu hitbox missing on click"));
                     if (!Box->Contains(Pixel)) return Fail(TEXT("Computed click point falls outside its hitbox"));
@@ -202,6 +202,19 @@ namespace
             {
                 if (!bHookCalled) return Fail(TEXT("Settings hook was not invoked from the menu"));
                 TourMenu::SetSettingsHook(TourMenu::FSettingsHook());
+                DispatchKeyDown(H, EKeys::F1);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || !H.Car->bMenuOverlay || H.Hud->GetHitBoxWithName(TEXT("MenuStart")))
+                    return Fail(TEXT("Settings did not take exclusive control"));
+                DispatchKeyDown(H,EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || H.Car->IsSettingsOpen() || H.Car->bMenuOverlay ||
+                    H.Car->Menu.Focus!=int32(TourMenu::EFocus::Start) || !H.Hud->GetHitBoxWithName(TEXT("MenuStart")))
+                    return Fail(TEXT("Closing Settings lost home focus or menu input"));
                 DispatchKeyDown(H, EKeys::Down);
             });
             Check([this](const FMenuHarness& H)
@@ -275,14 +288,57 @@ namespace
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit) return Fail(TEXT("Gamepad D-pad Left did not return to Orbit"));
             });
-            Click(FVector2D(252, 432), TEXT("MenuPaint2"));
+            Click({256,210},TEXT("OpenVehicle"));
+            Click({230,435},TEXT("MenuPaint1"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=1)
+                    return Fail(TEXT("Showroom preview did not follow the pointer"));
+                DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage!=TourMenu::EPage::Home || H.Car->Menu.Paint!=0)
+                    return Fail(TEXT("Back did not restore the original paint"));
+            });
+            Click({256,345},TEXT("OpenTrack"));
+            Click({200,438},TEXT("View1"));
+            Click({250,662},TEXT("Details"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Track guide did not follow view selection"));
+                DispatchKeyDown(H,EKeys::G);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || H.Hud->GetHitBoxWithName(TEXT("Confirm")))
+                    return Fail(TEXT("Settings failed to suspend the track guide"));
+                DispatchKeyDown(H,EKeys::Gamepad_Special_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Track ||
+                    !H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Start did not close Settings and restore the track guide"));
+            });
+            Click({250,737},TEXT("Confirm"));
+            Click({256,670},TEXT("MenuSettings"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home ||
+                    H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Settings click or camera confirmation failed"));
+                DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
+            });
+            Click(FVector2D(336, 277), TEXT("MenuPaint2"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Paint != 2) return Fail(TEXT("Paint swatch click did not select the third paint"));
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint)) return Fail(TEXT("Paint swatch click did not focus Paint"));
             });
             // Click Start Drive: the menu closes and the real drive session begins on the grid.
-            Click(FVector2D(1388, 672), TEXT("MenuStart"));
+            Click(FVector2D(256, 596), TEXT("MenuStart"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive did not close the menu"));

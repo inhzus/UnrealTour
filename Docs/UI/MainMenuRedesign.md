@@ -1,10 +1,16 @@
 # UnrealTour main menu design handoff
 
-The Settings screen is the implemented reference. Apply this specification on the menu
-branch after integration. Keep its vehicle and circuit data, scene, camera, selection
-state, input routing, launch actions and tests. Replace its HUD background fills, titles,
-list and button drawing, focus indicators and hints with the components below. Do not
-duplicate the settings model or create a second renderer for the 3D scene.
+The [implemented Main Menu](../MainMenuVisualRedesign.md) and [Settings](../SettingsVisualRedesign.md)
+share the same Canvas kit. The menu keeps its live stage, controller, selection model,
+registry and configuration. The original HUD drawing has been replaced.
+
+Home keeps quick adjustments and live previews visible together. The full Vehicle
+and Circuit pages preview paint and camera changes before confirmation. The registry
+has one drivable car and one circuit. The numbered lists therefore expose the four
+paints and three views, with vehicle, circuit and layout selectors on Home. Both
+pages toggle details with Tab or controller X. Circuit shows direction and width.
+Back restores the committed preview. Start on Home launches the drive. On a selection
+page it opens Settings and on the overlay it closes Settings.
 
 ## Common frame
 
@@ -33,7 +39,7 @@ to the physical viewport edges on wider or taller screens.
 
 | Screen | Geometry (x, y, width, height) | Contents |
 | --- | --- | --- |
-| Home | 60, 162, 392, 628 | Stack vehicle and circuit summary buttons above the existing drive actions and Settings. Each button shows the current selection with one chevron. Keep Start as the primary action. |
+| Home | 60, 162, 392, 628 | Stack vehicle and circuit summary buttons above the existing drive actions and Settings. Selectors show the current value between stepper arrows. Keep Start as the primary action. |
 | Vehicle select | 60, 162, 430, 628 | Scrollable numbered list, 64 high rows, 12 inset. Show the selected car in the existing scene to the right, centered near 1010, 410. Keep the silhouette clear of type. |
 | Vehicle details | 506, 644, 1034, 146 | Display the model and only available class or drivetrain data. Align real statistics along the right edge. Omit missing fields. |
 | Track select | 60, 162, 430, 628 | Same row component. Display the layout name and a persistent selected marker. Leave the right side open for the track. |

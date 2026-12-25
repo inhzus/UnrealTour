@@ -5,11 +5,11 @@ namespace TourMenu
 {
     namespace
     {
-        const FLinearColor TurfDark(0.016f, 0.058f, 0.013f, 1.f);
-        const FLinearColor TurfMid(0.034f, 0.102f, 0.024f, 1.f);
-        const FLinearColor TurfLight(0.058f, 0.138f, 0.036f, 1.f);
-        const FLinearColor Arable(0.072f, 0.064f, 0.026f, 1.f);
-        const FLinearColor VergeEarth(0.036f, 0.042f, 0.020f, 1.f);
+        const FLinearColor TurfDark(0.022f, 0.024f, 0.030f, 1.f);
+        const FLinearColor TurfMid(0.043f, 0.048f, 0.057f, 1.f);
+        const FLinearColor TurfLight(0.063f, 0.068f, 0.079f, 1.f);
+        const FLinearColor Arable(0.058f, 0.055f, 0.052f, 1.f);
+        const FLinearColor VergeEarth(0.032f, 0.034f, 0.042f, 1.f);
         const FLinearColor Soil(0.028f, 0.020f, 0.013f, 1.f);
         const FLinearColor SkirtMid(0.022f, 0.024f, 0.028f, 1.f);
         const FLinearColor SkirtLow(0.007f, 0.008f, 0.011f, 1.f);
@@ -18,17 +18,17 @@ namespace TourMenu
         const FLinearColor KerbRed(0.56f, 0.016f, 0.010f, 1.f);
         const FLinearColor KerbWhite(0.72f, 0.71f, 0.66f, 1.f);
         const FLinearColor SectorColor[3] = {
-            FLinearColor(0.10f, 0.62f, 1.00f, 1.f),   // S1 ice
+            FLinearColor(0.84f, 0.86f, 0.93f, 1.f),   // S1 silver
             FLinearColor(1.00f, 0.42f, 0.05f, 1.f),   // S2 amber
-            FLinearColor(0.10f, 0.95f, 0.55f, 1.f),   // S3 mint
+            FLinearColor(0.45f, 0.47f, 0.56f, 1.f),   // S3 steel
         };
         const FLinearColor CenterDash(0.42f, 0.48f, 0.54f, 1.f);
         const FLinearColor MarkerGold(1.00f, 0.76f, 0.30f, 1.f);
         const FLinearColor CheckerLight(0.88f, 0.92f, 1.00f, 1.f);
         const FLinearColor CheckerDark(0.010f, 0.011f, 0.014f, 1.f);
-        const FLinearColor GateWhite(0.86f, 0.95f, 1.00f, 1.f);
-        const FLinearColor TableColor(0.003f, 0.004f, 0.008f, 1.f);
-        const FLinearColor RimColor(0.020f, 0.10f, 0.16f, 1.f);
+        const FLinearColor GateAmber(1.0f, 0.39f, 0.025f, 1.f);
+        const FLinearColor TableColor(0.004f, 0.004f, 0.005f, 1.f);
+        const FLinearColor RimColor(0.045f, 0.042f, 0.040f, 1.f);
         const FLinearColor GantryMetal(0.20f, 0.22f, 0.26f, 1.f);
 
         constexpr double TerrainMargin = 170.;
@@ -729,10 +729,10 @@ namespace TourMenu
             const FVector BeamCenter(C.X, C.Y, TopZ);
             Box(Mesh.Accents, BeamCenter, FVector(L.X * Span * 0.5, L.Y * Span * 0.5, 0), FVector(Fwd3.X * 1.6, Fwd3.Y * 1.6, 0),
                 FVector(0, 0, 2.4), GantryMetal);
-            // Emissive strip under the beam.
-            const FVector StripCenter(C.X, C.Y, TopZ - 3.0);
-            Box(Mesh.Lines, StripCenter, FVector(L.X * Span * 0.46, L.Y * Span * 0.46, 0), FVector(Fwd3.X * 0.5, Fwd3.Y * 0.5, 0),
-                FVector(0, 0, 0.55), GateWhite);
+            // Amber start notch on top of the beam, visible from overhead.
+            const FVector StripCenter(C.X, C.Y, TopZ + 3.0);
+            Box(Mesh.Lines, StripCenter, FVector(L.X * Span * 0.46, L.Y * Span * 0.46, 0), FVector(Fwd3.X * 4.0, Fwd3.Y * 4.0, 0),
+                FVector(0, 0, 0.55), GateAmber);
         }
 
         // ---- Parkland trees on the relief ----
@@ -767,8 +767,8 @@ namespace TourMenu
                 const double Height = 19. + 12. * Rand();
                 const double Radius = 6.2 + 4.0 * Rand();
                 const double Tone = Rand();
-                const FLinearColor Leaf = FMath::Lerp(FLinearColor(0.022f, 0.078f, 0.020f, 1.f),
-                    FLinearColor(0.060f, 0.150f, 0.040f, 1.f), Tone);
+                const FLinearColor Leaf = FMath::Lerp(FLinearColor(0.012f, 0.015f, 0.019f, 1.f),
+                    FLinearColor(0.055f, 0.057f, 0.066f, 1.f), Tone);
                 AddTree(Mesh.Ground, FVector(X, Y, Z), Height, Radius, Leaf);
                 ++Planted;
             }

@@ -7,6 +7,8 @@
 // precedence can be unit-tested deterministically.
 namespace TourMenu
 {
+    enum class EPage : uint8 { Home, Vehicle, Track };
+
     enum class EMapView : uint8
     {
         Orbit = 0,
@@ -79,6 +81,7 @@ namespace TourMenu
         FString Id;
         FString Name;
         FString Region;
+        FString Direction;
         FString LayoutName;
         FString Description;
         FString LayoutSource;

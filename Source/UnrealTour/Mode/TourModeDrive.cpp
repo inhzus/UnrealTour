@@ -1,0 +1,788 @@
+#include "../TourMode.h"
+#include "TourModeInternal.h"
+#include "../Track/CircuitLayout.h"
+#include "../Vehicle/TourCarBody.h"
+#include "../Vehicle/TourSuspension.h"
+#include "../Vehicle/Physics/TourBrakeHardware.h"
+#include "../Vehicle/Physics/TourBrakeModes.h"
+#include "../Vehicle/Physics/TourContactSim.h"
+#include "../Vehicle/Physics/TourSteering.h"
+#include "../Vehicle/Physics/TourVehicle.h"
+#include "Camera/CameraComponent.h"
+#include "Components/BoxComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "../TourGroundCheck.h"
+#endif
+
+namespace TourModeDriveInternal
+{
+    double BenchmarkTargetKph(double Station, double Length)
+    {
+        static const TourCircuit::FLayout Circuit;
+        // Work in metres and seconds. Reserve grip for steering corrections
+        // and allow a little extra braking distance for the pedal response.
+        constexpr double LateralAccel = 7.4, Deceleration = 5.4, Margin = 13.;
+        double SpeedSquared = 48. * 48.;
+        for (const auto& Bend : Circuit.Bends)
+        {
+            const double Radius = (Bend.Exit - Bend.Entry) * .01 / FMath::Abs(Bend.SignedAngle);
+            const double ToEntry = (Bend.Entry - Station + (Station > Bend.Exit ? Length : 0.)) * .01;
+            const double BrakingDistance = FMath::Max(0., ToEntry - Margin);
+            SpeedSquared = FMath::Min(SpeedSquared, LateralAccel * Radius + 2. * Deceleration * BrakingDistance);
+        }
+        // Brake on the straight before Maggotts. Waiting until the second
+        // apex would load the rear tires during the steering reversal.
+        if (Station < 353500.)
+            SpeedSquared = FMath::Min(SpeedSquared, 21. * 21. + 2. * Deceleration * FMath::Max(0., 3450. - Station * .01));
+        // Leave steering reserve for the curving approach to Vale.
+        if (Station > 505000. && Station < 535500.) SpeedSquared = FMath::Min(SpeedSquared, 30. * 30.);
+        return FMath::Sqrt(SpeedSquared) * 3.6;
+    }
+}
+
+void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
+{
+    if (GetWorld() != World || !IsValid(Body)) return;
+    if (ContactSim) ContactSim->Finish(Dt);
+    if (ManualLog.Pending > 0.f)
+    {
+        RecordManual(TEXT("sample"), ManualLog.Pending, ContactSim->Contacts, ContactSim->Slip);
+        ManualLog.Pending = 0.f;
+    }
+    // Chaos has advanced the mounts since force evaluation. Sample at the
+    // final transform, then undo the extra cosmetic shell lean in all axes.
+    const auto& Layout = Body->Layout();
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const FVector Mount = GetActorTransform().TransformPosition(Layout.Axle(I));
+        FHitResult Hit;
+        float Travel;
+        TourDrive::SampleWheel(Circuit, Mount, Hit, Travel);
+        const FVector Hub = Mount + FVector(0, 0, Layout.Radius - 50. + Travel);
+        Body->SetWheelPose(I, I < 2 ? Steer : 0.f, Spin[I], Body->GetActorTransform().InverseTransformPosition(Hub));
+    }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (GroundCheck) GroundCheck->Measure(World, TickType, Dt);
+#endif
+}
+
+bool ATourDriver::UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive)
+{
+    const auto& Layout = Body->Layout();
+    double WheelExcessCm[4] = {0., 0., 0., 0.};
+    const FVector2D Pos2D(Position.X, Position.Y);
+    const FVector2D Fwd2D = FVector2D(Forward.X, Forward.Y).GetSafeNormal();
+    const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
+    const double LongOff[4] = {Layout.Front, Layout.Front, -Layout.Rear, -Layout.Rear};
+    const double LatOff[4] = {-Layout.HalfTrack, Layout.HalfTrack, -Layout.HalfTrack, Layout.HalfTrack};
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
+        const auto WP = Route.Project(WheelPos, NearEdge);
+        const double HalfW = TourCircuit::FLayout::Width(WP.Edge);
+        const double SignedAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
+        const double KerbProbe = SignedAcross >= 0. ? (HalfW + 51.5) : -(HalfW + 51.5);
+        const bool bHasKerb = FTourChaseCamera::KerbAt(WP.Along, KerbProbe, HalfW) > .05;
+        const double LegalEdge = HalfW + (bHasKerb ? TourDrive::FTrackLimits::KerbWidthCm : 0.)
+            + TourDrive::FTrackLimits::TireTreadHalfCm;
+        WheelExcessCm[I] = WP.Distance - LegalEdge;
+    }
+    if (bActive) return TrackLimits.Update(Dt, WheelExcessCm);
+    TrackLimits.Reset();
+    return true;
+}
+
+void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const FVector& Velocity,
+    double BodyKg, float Pedal, bool bUseChaseG)
+{
+    if (bUseChaseG)
+    {
+        Instruments.LongitudinalG = Chase.LongitudinalG;
+        Instruments.LateralG = Chase.LateralG;
+    }
+    else
+    {
+        const double LongAccelMps2 = (Powertrain.AppliedDriveN - Powertrain.BrakeN - Powertrain.DragN) / FMath::Max(100., BodyKg);
+        const double LatAccelMps2 = Chassis->GetPhysicsAngularVelocityInRadians().Z * Velocity.Size2D();
+        Instruments.LongitudinalG = FMath::FInterpTo(Instruments.LongitudinalG, LongAccelMps2 / 9.81, double(Dt), 12.);
+        Instruments.LateralG = FMath::FInterpTo(Instruments.LateralG, LatAccelMps2 / 9.81, double(Dt), 12.);
+    }
+    Instruments.BrakePressureFrontBar = Powertrain.BrakePressureFront;
+    Instruments.BrakePressureRearBar = Powertrain.BrakePressureRear;
+    Instruments.BrakePadFrontC = FMath::Max(Powertrain.Wheel[0].BrakePadC, Powertrain.Wheel[1].BrakePadC);
+    Instruments.BrakeDiscFrontC = FMath::Max(Powertrain.Wheel[0].BrakeDiscSurfaceC, Powertrain.Wheel[1].BrakeDiscSurfaceC);
+    Instruments.BrakeFluidC = FMath::Max(FMath::Max(Powertrain.Wheel[0].BrakeFluidC, Powertrain.Wheel[1].BrakeFluidC),
+        FMath::Max(Powertrain.Wheel[2].BrakeFluidC, Powertrain.Wheel[3].BrakeFluidC));
+    Instruments.BrakeFadeMin = Powertrain.BrakePadFadeMin;
+    Instruments.bBrakeWarning = Powertrain.bBrakeWarning;
+    Instruments.bBrakeAbs = Powertrain.bBrakeAbsActive;
+    Instruments.bBrakeAssist = Powertrain.bBrakeAssistActive;
+    Instruments.AbsMode = Powertrain.AbsMode ? Powertrain.AbsLevel : 0;
+    Instruments.AssistPreset = Powertrain.AssistPreset;
+    Instruments.LaunchStage = Powertrain.AssistLaunchStage;
+    Instruments.bAssistTc = Powertrain.bAssistTcActive || Powertrain.AssistDriveCut > .01;
+    Instruments.bAssistEsc = Powertrain.bAssistEscActive;
+    Instruments.bAssistLaunch = Powertrain.bAssistLaunchActive;
+    Instruments.bWheelLocked = Powertrain.WheelLockedCount > .5;
+    Instruments.AssistDriveCut = Powertrain.AssistDriveCut;
+    Instruments.AssistEscYawNm = Powertrain.AssistEscYawMomentNm;
+    Instruments.AssistVectorBias = Powertrain.AssistVectorBias;
+    Instruments.AssistLaunchScale = Powertrain.AssistLaunchScale;
+    if (bGT3)
+    {
+        Instruments.Gear = Powertrain.Gear;
+        Instruments.Rpm = Powertrain.EngineRpm > 0. ? Powertrain.EngineRpm : Powertrain.Rpm[0];
+        Instruments.ClutchEngagement = Powertrain.ClutchEngagement;
+        Instruments.ShiftCut = Powertrain.ShiftCut;
+        Instruments.ShiftBlip = Powertrain.ShiftBlip;
+        Instruments.bLimiterActive = Powertrain.bLimiterActive;
+        Instruments.bOverRevProtected = Powertrain.bOverRevProtected;
+    }
+    else Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
+}
+
+bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking)
+{
+    if (!bInputReady && !GIsEditor && (Live || bAutoDrive))
+    {
+        if (bAutoDrive)
+        {
+            PC->bShowMouseCursor = true;
+            PC->bEnableClickEvents = true;
+            // Keep the clickable exit button, but use relative motion during a drag.
+            PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::LockOnCapture)
+                .SetHideCursorDuringCapture(true));
+        }
+        else
+        {
+            // Deliver the first press even when it also reacquires viewport focus.
+            PC->SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
+        }
+        bInputReady = true;
+    }
+    if (bPendingWindowApply)
+    {
+        ApplyWindowResCommand();
+        bPendingWindowApply = false;
+    }
+    // In-game Settings screen: F1 on keyboard, Start/Options on gamepad.
+    // Esc keeps its existing quit / AI-exit meaning when the menu is closed.
+    const bool ToggleSettings = (bEnableSettingsKey || SettingsMenu.bOpen) &&
+        (PC->WasInputKeyJustPressed(EKeys::F1) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right));
+    const bool bMenuWasOpen = SettingsMenu.bOpen;
+    if (ToggleSettings)
+    {
+        if (SettingsMenu.bOpen) CloseSettings();
+        else OpenSettings();
+    }
+    if (SettingsMenu.bOpen && !ToggleSettings) HandleSettingsInput(PC);
+    const bool bMenuBlocking = SettingsMenu.bOpen || bMenuWasOpen || ToggleSettings;
+    bOutMenuBlocking = bMenuBlocking;
+
+    // M returns to the main menu from manual or interactive AI driving.
+    if (!bMenuBlocking && !bTest && !bProbe && !bLapTest && !bPhoto && !bStraightTest && !bStraight
+        && (Live || IsInteractiveAutoDrive()) && PC->WasInputKeyJustPressed(EKeys::M))
+    {
+        EnterMenu();
+        return false;
+    }
+    if (bAutoDrive && !bMenuBlocking && PC->WasInputKeyJustPressed(EKeys::Escape))
+    {
+        ExitAutoDrive(TEXT("Esc"));
+        return false;
+    }
+    const auto Press = [PC, Live](FKey Key) { return Live && PC->WasInputKeyJustPressed(Key); };
+    if (!bMenuBlocking && (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < -300.)))
+        ReturnToGrid();
+    if (!bMenuBlocking && (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right)))
+    {
+        bInspect = !bInspect;
+        Azimuth = 0;
+        Elevation = 14;
+        Distance = 660;
+        Camera->SetFieldOfView(80.f);
+    }
+    if (!bMenuBlocking && !bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
+    if (!bMenuBlocking && IsSpectatorSession() && RaceCars.Num() > 1)
+    {
+        if (PC->WasInputKeyJustPressed(EKeys::Tab) || PC->WasInputKeyJustPressed(EKeys::RightBracket)
+            || PC->WasInputKeyJustPressed(EKeys::Gamepad_RightShoulder))
+            CycleFocusCar(1);
+        else if (PC->WasInputKeyJustPressed(EKeys::LeftBracket)
+            || PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftShoulder))
+            CycleFocusCar(-1);
+        else
+        {
+            static const FKey NumKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+                EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+            for (int32 K = 0; K < UE_ARRAY_COUNT(NumKeys) && K < RaceCars.Num(); ++K)
+                if (PC->WasInputKeyJustPressed(NumKeys[K])) { SetFocusCar(K); break; }
+        }
+    }
+    if (!bMenuBlocking && Press(EKeys::B)) bShowCue = !bShowCue;
+    if (!GIsEditor && !bMenuBlocking && !bMenu && PC->WasInputKeyJustPressed(EKeys::F3))
+    {
+        using TourSettings::EPerfOverlayMode;
+        Settings.PerfOverlay = Settings.PerfOverlay == EPerfOverlayMode::Compact ? EPerfOverlayMode::Detailed
+            : Settings.PerfOverlay == EPerfOverlayMode::Detailed ? EPerfOverlayMode::Off
+            : EPerfOverlayMode::Compact;
+        if (PerfOverlay) PerfOverlay->SetEnabled(Settings.PerfOverlay != EPerfOverlayMode::Off);
+    }
+    if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
+    if (!bMenuBlocking && Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
+    return true;
+}
+
+void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,
+    bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos)
+{
+    const auto Down = [PC, Live](FKey Key) { return Live && PC->IsInputKeyDown(Key) ? 1.f : 0.f; };
+    const auto Axis = [PC, Live](FKey Key) { return Live ? PC->GetInputAnalogKeyState(Key) : 0.f; };
+    const auto Press = [PC, Live](FKey Key) { return Live && PC->WasInputKeyJustPressed(Key); };
+
+    const FTransform T = GetActorTransform();
+    const FVector Position = T.GetLocation(), Forward = GetActorForwardVector();
+    const FVector Velocity = Chassis->GetPhysicsLinearVelocity() * .01;
+    const TourDrive::FProjection Road = bStraight ?
+        TourDrive::FProjection{Position.X, FMath::Abs(Position.Y - TourModeInternal::GridOrigin.Y), {1., 0.}, {Position.X, TourModeInternal::GridOrigin.Y}, 0} :
+        Route.Project(FVector2D(Position));
+    bWrongWay = (FVector2D(Velocity) | Road.Tangent) < -3.;
+    Speed = Velocity.Size2D() * 3.6;
+    // Physics-derived speed-dependent road-wheel steering envelope (degrees):
+    // Ackermann kinematics + slick peak slip angle reserve so low speed keeps
+    // full lock (~26 deg GT3 / ~31 deg SU7) and high speed retains cornering
+    // authority (~8.9 deg @ 250 km/h instead of collapsed 0.97 deg).
+    // Legacy compat and open-loop Probe keep historical 33/(1+0.00053*kph^2).
+    const double MaxLockDeg = bGT3 ? 26.0 : 31.0;
+    const double PeakAlphaDeg = FMath::RadiansToDegrees(TireState.Params.PeakSlipAngle);
+    const double EstMaxLatMps2 = (bGT3 ? 2.05 : 1.55) * 9.81;
+    const float Limit = (bUltra && !bPhysicsCompat && !bProbe)
+        ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
+            bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
+        : FMath::Clamp(33.0 / (1.f + .00053f * Speed * Speed), bUltra ? .35 : 3., 33.0);
+    // Read the unprocessed steering axis so the local dead zone is applied once.
+    const bool ManualUltra = Live && bUltra && !bStraight
+#if WITH_DEV_AUTOMATION_TESTS
+        && !GroundCheck
+#endif
+        ;
+    const float Wheel = ManualUltra && PC->PlayerInput ? PC->PlayerInput->GetRawKeyValue(EKeys::Gamepad_LeftX)
+        : Axis(EKeys::Gamepad_LeftX);
+    TourSteering::FInputFilter SteeringFilter;
+    SteeringFilter.Deadzone = Settings.SteeringDeadzone;
+    SteeringFilter.CurveExponent = Settings.SteeringCurve;
+    SteeringFilter.LinearScale = Settings.SteeringSensitivity;
+    SteeringFilter.QuadraticMix = .48;
+    TourDrive::FManualInput Controls;
+    if (!bMenuBlocking)
+        Controls = {Down(EKeys::D) - Down(EKeys::A), Wheel,
+            FMath::Max(Down(EKeys::W), Axis(EKeys::Gamepad_RightTriggerAxis)),
+            FMath::Max(Down(EKeys::S), Axis(EKeys::Gamepad_LeftTriggerAxis))};
+    if (bBrakeAssistAid && !bMenuBlocking && Live && bUltra && !bStraight)
+    {
+        // Optional corner-entry aid: automatically applies brake when the
+        // planner cue asks for braking and releases once below target speed.
+        const double V = Velocity.Size2D();
+        const double TargetMps = Cue.TargetKph / 3.6;
+        const double Want = (Cue.bBrake && Cue.TargetKph > 0. && V > TargetMps + .5) ? 1. : 0.;
+        AutoBrakeAidPedal = TourBrakeModes::KeyboardBrakeStep(AutoBrakeAidPedal, Want, Dt, 6., 10.);
+        Controls.Brake = FMath::Max(Controls.Brake, float(AutoBrakeAidPedal));
+    }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (ManualReplay)
+    {
+        const int32 Test = ManualReplay->Test;
+        Controls = {};
+        ManualReplay->Read(*this, Road, Time, Limit, Controls);
+        if (Test != ManualReplay->Test) return;
+    }
+#endif
+    float Pedal = bTest ? (Time < 2.5f ? .60f : 0.f) : Controls.Throttle;
+    float Brake = bTest ? (Time > 2.5f ? 1.f : 0.f) : Controls.Brake;
+    float Input = bTest ? .055f : Controls.Demand(SteeringFilter);
+    ManualLimit = Limit;
+    if (bStraightTest)
+    {
+        // Open-loop normalized controls only. Settle, launch, coast, full brake.
+        const double Seconds = Time - Dt + 1.e-6;
+        Pedal = Seconds >= 2. && Seconds < 62. ? 1.f : 0.f;
+        Brake = Seconds >= 72. ? 1.f : 0.f;
+        Input = 0.f;
+    }
+    if (bProbe || bLapTest)
+    {
+        MinDt = FMath::Min(MinDt, double(Dt));
+        MaxDt = FMath::Max(MaxDt, double(Dt));
+        ++Ticks;
+    }
+    if (bProbe)
+    {
+        // Open-loop lane change on the grid straight. Commands are applied at
+        // the start of each time interval, before this tick's physics step.
+        const double Seconds = Time - Dt + 1.e-6;
+        Pedal = Seconds < 4. ? 1.f : 0.f;
+        Input = Seconds < 4. ? 0.f : Seconds < 4.5 ? .28f : Seconds < 5. ? -.28f : 0.f;
+        Brake = Seconds < 6. ? 0.f : .90f;
+        if (Brake > 0 && BrakeStation < 0) BrakeStation = Position.X;
+        PeakSpeed = FMath::Max(PeakSpeed, Speed);
+        PeakYaw = FMath::Max(PeakYaw, FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
+    }
+    if (bMenuBlocking && Live)
+    {
+        // Hold the manual car stationary while settings are being edited.
+        Pedal = 0.f;
+        Brake = 1.f;
+        Input = 0.f;
+    }
+    const auto& Layout = Body->Layout();
+    // Aim from the rear axle at a point ahead on the road. Both drivers
+    // feed normalized controls through the same filter and tires as a gamepad.
+    if (Racer)
+    {
+        if (bUltra && !bGT3)
+        {
+            Racer->Car.AvailableDCWatts = Battery.AvailableW(Dt);
+            Racer->SetPowerBudget(Battery.AvailableW(1.0));
+        }
+        Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
+            Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
+            Limit, Input, Pedal, Brake, TargetSpeed);
+    }
+    else if (bLapTest || bAutoDrive)
+    {
+        const double LookAhead = bAutoDrive ? FMath::Clamp(Speed * 15., 1050., 2350.) : 1150.;
+        const FVector2D Rear = FVector2D(Position - Forward * Layout.Rear);
+        const FVector2D Delta = Route.At(Road.Along + LookAhead) - Rear;
+        const double Lateral = Delta | FVector2D(GetActorRightVector());
+        const double Requested = FMath::RadiansToDegrees(FMath::Atan2(2. * Layout.Base() * Lateral, Delta.SizeSquared()));
+        Input = FMath::Clamp(Requested / Limit, -1., 1.);
+        if (bAutoDrive)
+        {
+            TargetSpeed = FMath::Min(double(SpeedCap), TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length));
+            const double Error = TargetSpeed - Speed;
+            Pedal = FMath::Clamp(.10 + Error * .08, 0., 1.);
+            Brake = FMath::Clamp((-Error - 1.5) * .08, 0., .70);
+        }
+        else
+        {
+            TargetSpeed = FMath::Min(95., TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length));
+            Pedal = FMath::Clamp(.08 + (TargetSpeed - Speed) * .06, 0., .72);
+            Brake = FMath::Clamp((Speed - TargetSpeed - 1.) * .05, 0., .5);
+        }
+    }
+    if (bAutoDrive)
+    {
+        PeakThrottle = FMath::Max(PeakThrottle, Pedal);
+        PeakBrake = FMath::Max(PeakBrake, Brake);
+        PeakSpeed = FMath::Max(PeakSpeed, Speed);
+    }
+    if (bLapTest || bAutoDrive) MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (GroundCheck) GroundCheck->Drive(Input, Pedal, Brake);
+#endif
+    if (ManualUltra)
+    {
+        // Filter normalized [-1, +1] steering command through ManualSteer
+        // (rates 5.25/18/22/16 s^-1 are normalized, not degrees/s), then scale
+        // by the physical speed-dependent road-wheel limit. Apply physics-derived
+        // high-speed manual taper (full unlock on countersteer).
+        const double YawRateRadS = Chassis->GetPhysicsAngularVelocityInRadians().Z;
+        const double SideslipRad = FMath::Atan2(Velocity | GetActorRightVector(),
+            FMath::Max(1., FMath::Abs(Velocity | Forward.GetSafeNormal2D())));
+        const float ScaledInput = float(TourSteering::SpeedScaledDemand(Input, Velocity.Size2D(), YawRateRadS, SideslipRad));
+        const float CurrentNorm = FMath::Clamp(Steer / FMath::Max(.1f, Limit), -1.f, 1.f);
+        const float NextNorm = TourDrive::ManualSteer(CurrentNorm, ScaledInput, Dt, Controls.Keys != 0.f, SteeringFilter);
+        Steer = NextNorm * Limit;
+    }
+    else Steer = FMath::FInterpTo(Steer, Input * Limit, Dt, 7.f);
+    ThrottleInput = Pedal;
+    BrakeInput = Brake;
+    // The front tires use the filtered angle, which can lag a reversal.
+    SteeringInput = bAutoDrive ? FMath::Clamp(Steer / Limit, -1.f, 1.f) : Input;
+    bRunning |= Pedal > .05f || Speed > 1.;
+    bool OnRoad = true;
+    if (!bStraight)
+        OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning);
+    const int32 PreviousCount = Lap.Count;
+    const double PreviousLapProgress = Lap.Progress;
+    if (bRunning && !bStraight)
+    {
+        Lap.Advance(Dt, Road.Along, Route.Length, OnRoad);
+        // Reset off-track debounce cleanly on crossing Start/Finish onto a fresh lap.
+        if (Lap.Count != PreviousCount || Lap.Progress + Route.Length * .5 < PreviousLapProgress)
+            TrackLimits.Reset();
+    }
+    if (bAutoDrive)
+    {
+        Leftmost = FMath::Min(Leftmost, SteeringInput);
+        Rightmost = FMath::Max(Rightmost, SteeringInput);
+        // Use signed lap progress so rocking back and forth cannot mask a stall.
+        if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+        {
+            LastProgress = Lap.Progress;
+            StalledSeconds = 0;
+        }
+        else StalledSeconds += Dt;
+        if (!Lap.bValid || Position.Z < -300. || StalledSeconds > 5.)
+        {
+            if (!bRecovering)
+                UE_LOG(LogTemp, Warning, TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
+                    Road.Along * .01, Road.Distance * .01, StalledSeconds);
+            bRecovering = true;
+            Lap.bValid = false;
+        }
+        else bRecovering = false;
+    }
+
+    // Springs supply vertical load. Tire forces act at the contact patch so
+    // braking and cornering transfer weight through the rigid body.
+    int32 Contacts = 0;
+    double MaxSlip = 0;
+    double Kerb = 0.;
+    TourSound::FFrame Sound;
+    Body->SetBrakeIntensity(BrakeInput);
+    double TotalSpinRate = 0.;
+    TourUltra::FContact Patches[4];
+    FVector Points[4], Longs[4], Lats[4];
+    TourDrive::FWheelStep Steps[4];
+    double GripBudget[4] = {}, BeyondEdge[4] = {}, WheelKerb[4] = {};
+    const double BodyKg = bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
+    // Only sweep mounts near a surface transition or during rapid vertical motion.
+    const bool NearEdge = !bStraight && Road.Distance + 200. + 100. * Velocity.Size2D() * Dt >= 600.;
+    // In the transition envelope Chaos owns all four contacts, aero and
+    // battery. Presentation consumes the last completed physics snapshot.
+    // Circuit Ultra always runs on the Chaos substep solver so centerline and
+    // edge/kerb contact use the same suspension and tire integration.
+    const float Wetness = float((TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1. : 0.);
+    int32 ManualShift = 0;
+    if (bGT3 && Live && !bMenuBlocking && !bAutoDrive)
+    {
+        if (Press(EKeys::LeftShift) || Press(EKeys::Gamepad_RightShoulder)) ManualShift = 1;
+        else if (Press(EKeys::LeftControl) || Press(EKeys::Gamepad_LeftShoulder)) ManualShift = -1;
+    }
+    if (ManualShift != 0 && !ContactSim) TireState.PendingShiftRequest = ManualShift;
+    const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, {Pedal, Brake, Steer, GripScale, Wetness, ManualShift});
+    if (Scheduled)
+    {
+        Contacts = ContactSim->Contacts;
+        MaxSlip = ContactSim->Slip;
+        Kerb = ContactSim->Kerb;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            Patches[I] = ContactSim->Patches[I];
+            BeyondEdge[I] = ContactSim->Beyond[I];
+            WheelKerb[I] = ContactSim->Amount[I];
+        }
+    }
+    else
+    {
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const bool Front = I < 2;
+            const FVector Hub = T.TransformPosition(Layout.Axle(I));
+            const FVector At = Chassis->GetPhysicsLinearVelocityAtPoint(FVector(Hub.X, Hub.Y, 0.)) * .01;
+            const double Static = BodyKg * 9.81 * (Front ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
+            if (Front && bUltra && TireState.bSteeringActive)
+            {
+                TourSteering::FSteerGeometry SG;
+                SG.WheelbaseM = .01 * Layout.Base();
+                SG.TrackM = .02 * Layout.HalfTrack;
+                SG.AckermannFactor = 1.;
+                const auto Pair = TourSteering::Ackermann(FMath::DegreesToRadians(double(Steer)), SG);
+                const bool bRight = Steer >= 0.f;
+                const double Angle = FMath::Abs(Steer) < 1.e-5 ? 0. :
+                    (I == 0 ? (bRight ? Pair.OuterRad : Pair.InnerRad) : (bRight ? Pair.InnerRad : Pair.OuterRad));
+                Longs[I] = Forward.RotateAngleAxis(FMath::RadiansToDegrees(Angle), FVector::UpVector).GetSafeNormal2D();
+            }
+            else
+                Longs[I] = Forward.RotateAngleAxis(Front ? Steer : 0.f, FVector::UpVector).GetSafeNormal2D();
+            Lats[I] = FVector::CrossProduct(FVector::UpVector, Longs[I]);
+            const double SpeedX = At.Dot(Longs[I]);
+            const double Slip = TourVehicle::SlipAngle(At.Dot(Lats[I]), SpeedX);
+            const bool FastVertical = FMath::Abs(At.Z) * 100. * Dt > 1.5;
+            const FVector Delta = (NearEdge || FastVertical) ? Chassis->GetPhysicsLinearVelocityAtPoint(Hub) * Dt : FVector::ZeroVector;
+            auto& Step = Steps[I];
+            Step.Integrate(Circuit, Hub, Delta, Static, At.Z, [&](FVector Point, float Offset, double Load)
+            {
+    #if WITH_DEV_AUTOMATION_TESTS
+                if (GroundCheck) GroundCheck->Support(I, Point, Offset);
+    #endif
+                const auto Patch = NearEdge ? Route.Project(FVector2D(Point), Road.Edge) : Road;
+                const double Beyond = NearEdge ? Patch.Distance - TourCircuit::FLayout::Width(Patch.Edge) : 0.;
+                const bool Asphalt = Beyond <= 0.;
+                BeyondEdge[I] += Load * Beyond;
+                if (!Asphalt && Load > 0.)
+                {
+                    const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Point) - Patch.Point);
+                    const double Amount = FTourChaseCamera::KerbAt(Patch.Along, Across, TourCircuit::FLayout::Width(Patch.Edge));
+                    WheelKerb[I] += Load * Amount;
+                    Kerb = FMath::Max(Kerb, Amount);
+                }
+                // At constant slip angle the lateral demand is linear in grip.
+                // Average each sample's nonlinear load capacity before motor allocation.
+                if (bUltra)
+                {
+                    GripBudget[I] += TourTire::GripAtLoad(Load,
+                        Asphalt ? TourTire::ESurface::DryAsphalt : TourTire::ESurface::Grass, 0., TireState.Params);
+                    return FVector2D::ZeroVector;
+                }
+                GripBudget[I] += Load * (Asphalt ? 1.34 : .61);
+                const double Power = Front ? 0. : Pedal * FMath::Min(4400., 175000. / FMath::Max(1., FMath::Abs(SpeedX)));
+                const double Retard = (Brake * (Front ? 5500. : 4100.) + 60.) * FMath::Clamp(SpeedX * 1.7, -1., 1.);
+                return TourDrive::ContactForce(Load, Power - Retard, Slip, Asphalt);
+            }, BodyKg / TourModeInternal::LegacyCarMassKg, bUltra);
+    #if WITH_DEV_AUTOMATION_TESTS
+            if (GroundCheck) GroundCheck->StepResult(I, Step.Count, Step.Fraction, Step.Force.Z);
+    #endif
+            if (Step.Fraction <= 0.)
+            {
+                Instruments.Tires[I].Update(Dt, 0., 0., 0.);
+                continue;
+            }
+            ++Contacts;
+            MaxSlip = FMath::Max(MaxSlip, FMath::Abs(Slip));
+            Points[I] = FVector(Hub.X, Hub.Y, Step.Height);
+            const double Weight = FMath::Max(1., Step.Force.Z * Step.Count);
+            BeyondEdge[I] /= Weight;
+            WheelKerb[I] /= Weight;
+            GripBudget[I] /= Step.Count;
+            const double BaseLoad = Step.Fraction > 0. ? Step.Force.Z / Step.Fraction : 0.;
+            Patches[I] = {BaseLoad, SpeedX, Slip, BeyondEdge[I] <= 0., GripScale, GripBudget[I]};
+            Patches[I].TravelM = Step.TravelM;
+            Patches[I].VcompMps = Step.VcompMps;
+            Patches[I].SpringN = Step.SpringN;
+            Patches[I].DamperN = Step.DamperN;
+            Patches[I].BumpStopN = Step.BumpStopN;
+            Patches[I].SurfaceKind = (bUltra && TireState.bSurfaceActive) ?
+                (Patches[I].Asphalt ? 0 : (WheelKerb[I] > .25 ? 2 : 3)) : -1;
+            Patches[I].Wetness = Wetness;
+        }
+        if (bUltra)
+        {
+            double Tr[4] = {}, Ld[4] = {}, Arb[4] = {};
+            for (int32 I = 0; I < 4; ++I)
+            {
+                Tr[I] = Steps[I].Fraction > 0. ? Steps[I].TravelM : -TourVehicle::TravelLimit;
+                Ld[I] = Steps[I].Fraction > 0. ? Patches[I].LoadN : 0.;
+            }
+            TourVehicle::AntiRoll(BodyKg / TourModeInternal::LegacyCarMassKg, Tr, Ld, Arb);
+            for (int32 I = 0; I < 4; ++I)
+            {
+                if (Steps[I].Fraction <= 0.) continue;
+                Patches[I].LoadN = Ld[I];
+                Patches[I].ArbN = Arb[I];
+                GripBudget[I] = TourTire::GripAtLoad(Ld[I],
+                    Patches[I].Asphalt ? TourTire::ESurface::DryAsphalt : TourTire::ESurface::Grass, 0., TireState.Params);
+                Patches[I].MeanGripN = GripBudget[I];
+            }
+        }
+        if (bUltra)
+        {
+            if (TireState.bAeroGT)
+            {
+                const FVector Up = GetActorUpVector(), Right = GetActorRightVector(), Fwd2 = Forward.GetSafeNormal2D();
+                TireState.AeroRideHeightFrontM = FMath::Clamp(.10 - .5 * (Patches[0].TravelM + Patches[1].TravelM), .015, .45);
+                TireState.AeroRideHeightRearM = FMath::Clamp(.10 - .5 * (Patches[2].TravelM + Patches[3].TravelM), .015, .45);
+                TireState.AeroPitchRad = FMath::Asin(FMath::Clamp(Forward.Z, -.35, .35));
+                TireState.AeroRollRad = FMath::Atan2(-Right.Z, FMath::Max(.1, Up.Z));
+                TireState.AeroYawRad = FMath::Atan2(Velocity | Right, FMath::Max(1., FMath::Abs(Velocity | Fwd2)));
+            }
+            TireState.AssistYawRateRad = Chassis->GetPhysicsAngularVelocityInRadians().Z;
+            TireState.AssistSteerRad = FMath::DegreesToRadians(double(Steer));
+            TireState.AssistSideslipRad = FMath::Atan2(Velocity | GetActorRightVector(),
+                FMath::Max(1., FMath::Abs(Velocity | Forward.GetSafeNormal2D())));
+            Powertrain = TourUltra::Step(Patches, Velocity.Size2D(), Pedal, Brake, Battery, &TireState, Dt);
+        }
+        if (ContactSim)
+        {
+            ContactSim->Contacts = Contacts;
+            ContactSim->Slip = MaxSlip;
+            ContactSim->Kerb = Kerb;
+            for (int32 I = 0; I < 4; ++I)
+            {
+                ContactSim->Patches[I] = Patches[I];
+                ContactSim->Beyond[I] = BeyondEdge[I];
+                ContactSim->Amount[I] = WheelKerb[I];
+            }
+        }
+    }
+    for (int32 I = 0; I < 4; ++I)
+    {
+        if (!Scheduled && Steps[I].Fraction <= 0.) continue;
+        const auto& Patch = Patches[I];
+        const double Static = BodyKg * 9.81 * (I < 2 ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
+        const auto& Tire = Powertrain.Wheel[I];
+        const FVector2D Force = bUltra ? FVector2D(Tire.LongitudinalN(), Tire.LateralN) : FVector2D(Steps[I].Force);
+        const double GripN = bUltra ? Tire.GripN : GripBudget[I];
+        const double SpinRate = (bUltra ? Tire.TreadMps / TireState.Profile.WheelRadiusM : Patch.SpeedMps * 100. / Layout.Radius) * Steps[I].Fraction;
+        Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
+            BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
+        Instruments.Tires[I].Update(Dt, Patch.LoadN / Static, Force.Size() / FMath::Max(1., GripN), Patch.SlipAngleRad);
+        if (Scheduled) continue;
+        Chassis->AddForceAtLocation((Longs[I] * Force.X + Lats[I] * Force.Y + FVector::UpVector * Patch.LoadN) * 100., Points[I]);
+        TotalSpinRate += FMath::Abs(SpinRate);
+        Spin[I] = FMath::Fmod(Spin[I] + FMath::RadiansToDegrees(SpinRate * Dt), 360.);
+        if (Spin[I] < 0.f) Spin[I] += 360.f;
+    }
+    if (Live && !bStraight)
+    {
+        if (bUltra)
+        {
+            double Capacity = 0.;
+            for (const auto& Tire : Powertrain.Wheel) Capacity += Tire.GripN;
+            TourBrakePlanner::FBrakeEnvelope CueEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
+            CueEnv.MassKg = BodyKg;
+            CueEnv.LoadRefN = TireState.Compound.LoadRefN;
+            CueEnv.RearLoadRefN = TireState.RearLoadRefN;
+            CueEnv.LoadSlope = TireState.Compound.LoadSlope;
+            CueEnv.WheelRadiusM = TireState.Profile.WheelRadiusM;
+            CueEnv.WheelbaseM = TireState.Profile.WheelbaseM;
+            CueEnv.StaticFrontShare = TireState.Profile.StaticFrontShare;
+            CueEnv.BaseClA = bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
+            CueEnv.BrakeDeltaClA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA;
+            CueEnv.BaseCdA = bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
+            CueEnv.BrakeDeltaCdA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaCdA;
+            CueEnv.BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, true);
+            CueEnv.BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, false);
+            const double WetFactor = TireState.BrakeControllerConfig.bWetMode ? .78 : 1.;
+            const double Grip = FMath::Min(Capacity / BodyKg, TireState.Compound.DryMu * 9.81 * GripScale * WetFactor);
+            Cue.Update(Road.Along, Route.Length, FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * .01,
+                Velocity.Size2D(), Grip, Powertrain.DriveN / BodyKg, &CueEnv, TourDrive::FBrakeCueConfig{},
+                SharedHighBrakePlan.IsValid() ? &SharedHighBrakePlan : nullptr);
+        }
+        // Sample commands and location before physics. For a solver-owned
+        // step wait for its actual tire forces before writing this same row.
+        if (Scheduled && ManualLog.File)
+        {
+            ManualLog.At = T;
+            ManualLog.YawRate = Chassis->GetPhysicsAngularVelocityInDegrees().Z;
+            ManualLog.Pending = Dt;
+        }
+        else RecordManual(TEXT("sample"), Dt, Contacts, MaxSlip);
+    }
+    if (!Scheduled) Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate / Contacts : 0.);
+    if (bUltra)
+    {
+        TourSteering::FSteerGeometry SG;
+        SG.WheelbaseM = .01 * Layout.Base();
+        SG.TrackM = .02 * Layout.HalfTrack;
+        const double Fy = Powertrain.Wheel[0].LateralN + Powertrain.Wheel[1].LateralN;
+        const double Mz = Powertrain.Wheel[0].AlignTorqueNm + Powertrain.Wheel[1].AlignTorqueNm;
+        const auto Fb = TourSteering::FeedbackFromTire(Fy, Mz, FMath::DegreesToRadians(double(Steer)), SG,
+            TourSteering::DefaultFfbPeakTorqueNm, 30.);
+        // Step 3 feedback: ABS/TC pulse overlaid on the physical steering
+        // torque (bounded, presentation only; physics unaffected).
+        double AbsPulse = 0.;
+        if (Powertrain.bBrakeAbsActive || Powertrain.WheelLockedCount > .5)
+        {
+            const double Duty = FMath::Clamp(.25 * (Powertrain.Wheel[0].BrakeAbsDuty +
+                Powertrain.Wheel[1].BrakeAbsDuty + Powertrain.Wheel[2].BrakeAbsDuty +
+                Powertrain.Wheel[3].BrakeAbsDuty), .15, 1.);
+            const double Hz = 5. + 9. * Duty;
+            AbsPulse = .08 * Duty * FMath::Sin(Time * 2. * UE_DOUBLE_PI * Hz);
+        }
+        if (Powertrain.bAssistTcActive)
+            AbsPulse += .02 * FMath::Clamp(Powertrain.AssistDriveCut, 0., 1.) *
+                FMath::Sin(Time * 2. * UE_DOUBLE_PI * 18.);
+        SteeringWheelTorqueNm = FMath::Clamp(Fb.SteeringWheelTorqueNm + AbsPulse * 24., -35., 35.);
+        FfbNormalized = FMath::Clamp(Fb.FfbNormalized + AbsPulse, -1., 1.);
+    }
+    if (Scheduled)
+    {
+        if (ContactSim->SubstepsLast > 0) SolverSubsteps = ContactSim->SubstepsLast;
+        if (PowerLog) SamplePower(Dt, Position, Velocity, Contacts, Patches, Road.Along);
+    }
+    else if (bUltra)
+    {
+        SolverSubsteps = 1;
+        if (TireState.bAeroGT)
+        {
+            const FVector Up = GetActorUpVector(), Right = GetActorRightVector();
+            for (int32 I = 0; I < 4; ++I)
+                Chassis->AddForceAtLocation(-Up * Powertrain.AeroWheelDownN[I] * 100.,
+                    T.TransformPosition(Layout.Axle(I)));
+            Chassis->AddForce(Right * Powertrain.AeroSideN * 100.);
+            Chassis->AddTorqueInRadians(FVector(0., 0., Powertrain.AeroYawMomentNm * 10000.));
+        }
+        Chassis->AddForce(-Velocity.GetSafeNormal2D() * Powertrain.DragN * 100.);
+        if (!TireState.bAeroGT)
+            Chassis->AddForceAtLocation(-GetActorUpVector() * Powertrain.DownN * 100.,
+                Position + Forward * (.40 * Layout.Base() - Layout.Rear));
+        if (PowerLog) SamplePower(Dt, Position, Velocity, Contacts, Patches, Road.Along);
+        if (bStraightTest) FinishStraight(Time - Dt, Position, Velocity, Contacts);
+    }
+    else Chassis->AddForce(-Velocity * Velocity.Size() * 46.);
+
+    if (!bPhoto)
+    {
+        UpdateChaseCamera(PC, Dt, Live, Kerb, Road);
+        UpdateCarInstruments(Dt, Forward, Velocity, BodyKg, Pedal, GetFocusedCar() == this);
+        BuildCarSoundFrame(Sound);
+        LastSoundFrame = Sound;
+        PublishFocusedAudio();
+        Instruments.UpdateSplit(Lap, Route.Length);
+        // Active physical suspension already rolls and pitches the Chaos chassis;
+        // do not stack fake camera BodyLean on top of real suspension roll.
+        const FRotator VisualLean = (bUltra && !TireState.bPhysicsCompat) ? FRotator::ZeroRotator : Chase.BodyLean;
+        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0, 0, Chase.BodyHeave), VisualLean);
+    }
+    UpdateInspectAndPhotoCamera(PC, Dt, Live, bReference, bKerbGrassPhotos, bCircuitPhotos);
+
+    if ((bLapTest || bProbe || bAutoDrive) && Contacts != 4) ++LostContactFrames;
+    if (bAutoDrive)
+    {
+        PreviousSlip = MaxSlip;
+        if (Racer)
+            RaceStats.Record(Dt, Lap.Count, Road.Along * .01, Speed, ThrottleInput, BrakeInput, SteeringInput,
+                Racer->LastTelemetry, CurrentRacecraftState);
+        if (Telemetry) RecordFrame(Dt, Road, Contacts, MaxSlip, !Lap.bValid, Patches);
+        if (Lap.Count != PreviousCount)
+        {
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),
+                Lap.Count, Lap.Last, PeakSpeed, MaxDeviation * .01, LostContactFrames, PeakThrottle, PeakBrake, Leftmost, Rightmost);
+        }
+        if (IsSpectatorSession() && RaceCars.Num() > 1)
+        {
+            CheckMultiCarCompletion();
+        }
+        else if (AutoLapGoal > 0 && (Lap.Count >= AutoLapGoal || !Lap.bValid || Collisions || LostContactFrames
+            || Time > 420. * AutoLapGoal || (Telemetry && Telemetry->IsError())))
+        {
+            const bool Recorded = !Telemetry || (Telemetry->Close() && CaptureStations.IsEmpty());
+            const bool Ok = Recorded && Lap.bValid && !Collisions && Lap.Count >= AutoLapGoal && LostContactFrames == 0 && MaxDeviation < 600.
+                && PeakThrottle > .5f && PeakBrake > .05f && Leftmost < -.05f && Rightmost > .05f;
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI %s laps=%d station=%.1f m time=%.3f s"),
+                Ok ? TEXT("PASS") : TEXT("FAIL"), Lap.Count, Road.Along * .01, Time);
+            FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
+        }
+    }
+    // Same full-throttle lane change and brake schedule. Ultra reaches ~160 km/h
+    // before the reversal and needs more than three seconds to stop.
+    if (bProbe && Time - Dt + 1.e-6 >= (bUltra ? 10.5 : 9.))
+    {
+        const bool Ok = (!bUltra || (PeakSpeed > 140. && Position.X - BrakeStation < 9500.))
+            && LostContactFrames == 0 && PeakSpeed > 70. && Speed < 1. && BrakeStation > 0 && OnRoad && PeakYaw > 1.;
+        UE_LOG(LogTemp, Display, TEXT("TOUR PROBE %s ticks=%d dtMs=%.4f..%.4f maxKph=%.3f yawDegS=%.3f offsetM=%.3f brakeXM=%.3f finalKph=%.3f contactLoss=%d"),
+            Ok ? TEXT("PASS") : TEXT("FAIL"), Ticks, MinDt * 1000., MaxDt * 1000., PeakSpeed, PeakYaw, (Position.Y - TourModeInternal::GridOrigin.Y) * .01,
+            (Position.X - BrakeStation) * .01, Speed, LostContactFrames);
+        FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
+    }
+    if (bLapTest)
+    {
+        if (Lap.Count || Time > 420. || !Lap.bValid || MaxDeviation > 600.)
+        {
+            const bool Ok = Lap.Count == 1 && LostContactFrames == 0 && MaxDeviation < 600.;
+            UE_LOG(LogTemp, Display, TEXT("TOUR LAP %s time=%.3f s station=%.1f m maxError=%.3f m contactLoss=%d ticks=%d dtMs=%.4f..%.4f"),
+                Ok ? TEXT("PASS") : TEXT("FAIL"), Lap.Last, Road.Along * .01, MaxDeviation * .01, LostContactFrames, Ticks, MinDt * 1000., MaxDt * 1000.);
+            FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
+        }
+    }
+    if (bTest && Time > 4.5f)
+    {
+        const bool Ok = Contacts == 4 && Position.X > 1000. && Speed < 10. && FMath::Abs(Position.Z - 50.) < 5.;
+        UE_LOG(LogTemp, Display, TEXT("TOUR SMOKE %s contacts=%d pos=%s speed=%.2f"), Ok ? TEXT("PASS") : TEXT("FAIL"), Contacts, *Position.ToString(), Speed);
+        FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
+    }
+}

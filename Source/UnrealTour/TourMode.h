@@ -1,4 +1,5 @@
 #pragma once
+
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/GameModeBase.h"
@@ -13,13 +14,14 @@
 #include "TourSettings.h"
 #include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
-
 #include "Menu/TourMenuModel.h"
 #include "Vehicle/TourVehicleRegistry.h"
 #include "TourMode.generated.h"
 
+class APlayerController;
 class ATourCarBody;
 class ATourMenuStage;
+class ATourTrack;
 class UBoxComponent;
 class UCameraComponent;
 class UTourAudioComponent;
@@ -34,11 +36,23 @@ public:
     virtual void RestartPlayer(AController* Player) override;
 };
 
+// Thin coordinator header for UnrealTour's primary vehicle pawn & session controller.
+// Domain implementations live in focused translation units under Source/UnrealTour/Mode/:
+//   - TourMode.cpp              : ATourMode, lifecycle (BeginPlay/InitDrive/EndPlay/Tick/ReturnToGrid)
+//   - Mode/TourModeSettings.cpp : F1 Settings menu, INI/CLI load, physics/display/upscaling sync
+//   - Mode/TourModeMenu.cpp     : Main menu state transitions, showroom & track showcase flow
+//   - Mode/TourModeRace.cpp     : Multi-car grid spawn, participant tick, standings & spectator focus
+//   - Mode/TourModeDrive.cpp    : Input routing, steering/assist/FFB, contact step, telemetry & gates
+//   - Mode/TourModeCamera.cpp   : Chase/orbit/hood/menu/inspect camera rigs & fence avoidance
+//   - Mode/TourModeAudio.cpp    : UTourAudioComponent lifecycle, 3D rival mixer, impact & focused audio
+//   - Mode/TourModeCapture.cpp  : LookDev/track photo sweeps & screenshot automation hooks
+//   - TourPowerLog.cpp / TourRecording.cpp : CSV power/telemetry loggers & collision recording
 UCLASS()
 class ATourDriver : public APawn
 {
     GENERATED_BODY()
 public:
+    // --- Lifecycle & Core Overrides (TourMode.cpp / TourRecording.cpp / Mode/TourModeCamera.cpp) ---
     ATourDriver();
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -48,24 +62,27 @@ public:
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
+
+    // --- Settings & Physics Sync (Mode/TourModeSettings.cpp) ---
     void LoadResolvedSettings();
     void OpenSettings();
     void CloseSettings();
     void SaveAndApplySettings();
     void HandleSettingsInput(APlayerController* PC);
-    void ApplyPhysicsSettings(bool bLog=false);
+    void ApplyPhysicsSettings(bool bLog = false);
     void ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous);
     // Integration hook for a main/pause menu: call OpenSettings()/CloseSettings()
     // or set bEnableSettingsKey=false if the menu owns F1/Start while closed.
-    bool bEnableSettingsKey=true;
+    bool bEnableSettingsKey = true;
     bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
     bool IsManualDrive() const { return !bParticipantCar && !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
-    bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
-    // Multi-car race session & spectator switching contract (consumed by HUD & UI Item 90).
+    bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal == 0; }
+
+    // --- Multi-Car Race Session & Spectator Contract (Mode/TourModeRace.cpp & Mode/TourModeMenu.cpp) ---
     void MenuSetRaceMode(TourMenu::ERaceMode Mode);
     void MenuMoveRaceMode(int32 Delta);
     void CycleMenuDifficulty();
-    TourSettings::EAIDifficulty DifficultyBeforeEdit=TourSettings::EAIDifficulty::Medium;
+    TourSettings::EAIDifficulty DifficultyBeforeEdit = TourSettings::EAIDifficulty::Medium;
     void MenuSetAICount(int32 Count);
     void MenuMoveAICount(int32 Delta);
     TourMenu::ERaceMode GetActiveRaceMode() const { return ActiveRaceMode; }
@@ -89,18 +106,19 @@ public:
     const TourRace::FCarTelemetryStats& GetTelemetryStats() const { return RaceStats; }
     TourRace::ERacecraftState GetRacecraftState() const { return CurrentRacecraftState; }
     bool IsParticipantCar() const { return bParticipantCar; }
-    // Main menu state and actions (implementation in TourMode.cpp / Menu).
+
+    // --- Main Menu State & Actions (Mode/TourModeMenu.cpp) ---
     bool IsInMenu() const { return bMenu; }
     void EnterMenu();
     void StartDriveFromMenu();
     void OpenMenuPage(TourMenu::EPage Page);
     void FinishMenuPage(bool bConfirm);
-    TourMenu::EPage MenuPage=TourMenu::EPage::Home;
+    TourMenu::EPage MenuPage = TourMenu::EPage::Home;
     TourMenu::FMenuState MenuBeforeEdit;
-    bool bMenuDetails=false;
-    double MenuPreviewAt=0., MenuRepeatAt=0.;
+    bool bMenuDetails = false;
+    double MenuPreviewAt = 0., MenuRepeatAt = 0.;
     FKey MenuRepeatKey;
-    uint64 SettingsOpenedFrame=0;
+    uint64 SettingsOpenedFrame = 0;
     void MenuMoveFocus(int32 Delta);
     void MenuAdjust(int32 Delta);
     void MenuActivate();
@@ -110,24 +128,26 @@ public:
     void MenuQuit();
     void MenuOpenSettings();
     void MenuShowStatus(const FString& Text, double Seconds = 3.0);
-    bool bMenu=false;
+    bool bMenu = false;
     // The active overlay owns all HUD drawing, input and hit targets.
-    bool bMenuOverlay=false;
+    bool bMenuOverlay = false;
     TourMenu::FMenuState Menu;
     FString MenuSettingsCommand;
     UPROPERTY(Transient) TObjectPtr<ATourMenuStage> MenuStage;
+
+    // --- Public Vehicle, Telemetry & Settings State (read by HUD / Slate / Tests) ---
     const TourVehicleRegistry::FVehicleEntry& Vehicle() const { return *ActiveCar; }
     bool IsGT3() const { return bGT3; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     TourDrive::FTrackLimits TrackLimits;
     FTourTelemetry Instruments;
-    float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
+    float ThrottleInput = 0, BrakeInput = 0, SteeringInput = 0;
     TourDrive::FBrakeCue Cue;
-    bool bShowCue=true;
-    bool bAutoDrive=false;
-    bool bRecovering=false;
-    bool bWrongWay=false;
+    bool bShowCue = true;
+    bool bAutoDrive = false;
+    bool bRecovering = false;
+    bool bWrongWay = false;
     // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
     TourSettings::FTourSettings Settings;
     TourSettings::FTourSettingsMenu SettingsMenu;
@@ -135,17 +155,18 @@ public:
     const TourPerf::FTourPerfOverlayStats& GetPerfOverlayStats() const;
     FString SettingsPath;
     FString SettingsStatus;
-    float SettingsStatusUntil=0.f;
-    double Speed=0;
-    bool bInspect=false;
+    float SettingsStatusUntil = 0.f;
+    double Speed = 0;
+    bool bInspect = false;
     const TourVehicleRegistry::FVehicleEntry* ActiveCar = &TourVehicleRegistry::All()[0];
-    bool bUltra=false, bStraight=false, bGT3=false;
-    bool bBrakeAssistAid=false;
-    double AutoBrakeAidPedal=0.;
-    double GripScale=1.;
+    bool bUltra = false, bStraight = false, bGT3 = false;
+    bool bBrakeAssistAid = false;
+    double AutoBrakeAidPedal = 0.;
+    double GripScale = 1.;
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;
     TourUltra::FVehicleState TireState;
+
 private:
     friend struct FTourContactSim;
     TSharedPtr<struct FTourContactSim> ContactSim;
@@ -160,10 +181,17 @@ private:
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
-    UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
-    void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
-    void InitDrive();
-    void InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
+    UPROPERTY() TObjectPtr<ATourTrack> Circuit;
+
+    // --- Domain Internal Entry Points ---
+    void InitDrive();                                                        // TourMode.cpp
+    void PoseWheels(UWorld* World, ELevelTick TickType, float Dt);           // Mode/TourModeDrive.cpp
+    bool UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive);
+    void UpdateCarInstruments(float Dt, const FVector& Forward, const FVector& Velocity, double BodyKg, float Pedal, bool bUseChaseG);
+    bool HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking);
+    void StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,
+        bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos);
+    void InitParticipantCar(const TourRace::FGridSlotSpec& Slot,             // Mode/TourModeRace.cpp
         TSharedPtr<const struct FTourTiles> SharedTiles,
         const TourSettings::FTourSettings& SessionSettings,
         int32 SessionLapGoal, int32 SessionSpeedCap, bool bForceHighDiff);
@@ -171,100 +199,113 @@ private:
     void DestroyGridParticipants();
     void UpdateRaceSession(float Dt);
     void TickParticipantCar(float Dt);
+    void CheckMultiCarCompletion();
+    void InitDriveAudio();                                                   // Mode/TourModeAudio.cpp
+    void BuildCarSoundFrame(TourSound::FFrame& Sound) const;
     void ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const;
     void TriggerImpactAudio(const FVector& WorldLocation, TourSound::EImpactMaterial Material, float Intensity, float Scrape);
     void PublishFocusedAudio();
-    void CheckMultiCarCompletion();
-    void TickMenu(float Dt);
-    void ApplyMenuCamera();
+    void TickMenu(float Dt);                                                 // Mode/TourModeMenu.cpp
     void HandleMenuCommand(TourMenu::EMenuCommand Command);
     void SyncMenuStage(bool bSave);
     void RequestMenuShot(const FString& Name);
+    void ApplyMenuCamera();                                                  // Mode/TourModeCamera.cpp
+    void UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, double Kerb, const TourDrive::FProjection& Road);
+    void UpdateInspectAndPhotoCamera(APlayerController* PC, float Dt, bool Live,
+        bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos);
+    bool TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,           // Mode/TourModeCapture.cpp
+        bool& bOutReference, bool& bOutKerbGrassPhotos, bool& bOutCircuitPhotos);
+    void RebuildSharedBrakePlan();                                           // Mode/TourModeSettings.cpp
+    void ApplyWindowResCommand();
+    void ExecuteSettingsCommands(const TArray<FString>& Commands);
+    void BeginPowerLog();                                                    // TourPowerLog.cpp
+    void SamplePower(double Dt, const FVector& Position, const FVector& Velocity, int32 Contacts,
+                     const TourUltra::FContact (&Patches)[4], double Station);
+    void FinishStraight(double T, const FVector& Position, const FVector& Velocity, int32 Contacts);
+    void RecordManual(const TCHAR* Event, float Dt = 0, int32 Contacts = -1, double Slip = 0.); // TourRecording.cpp
+    void StartRecording();
+    void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset,
+        const TourUltra::FContact (&Patches)[4]);
+
+    // --- Camera & Vehicle Runtime State ---
     FTourChaseCamera Chase;
-    float Steer=0, Azimuth=0, Elevation=14, Distance=660;
-    float Spin[4]={};
-    double Time=0;
-    bool bTest=false, bRunning=false, bLapTest=false, bPhoto=false;
-    int32 PhotoStage=0;
-    double MaxDeviation=0.;
-    int32 LostContactFrames=0;
-    bool bProbe=false;
-    bool bStraightTest=false;
-    double HoldStart=-1., HoldX=0., HoldDuration=0., HoldDistance=0., MaxDrift=0.;
+    float Steer = 0, Azimuth = 0, Elevation = 14, Distance = 660;
+    float Spin[4] = {};
+    double Time = 0;
+    bool bTest = false, bRunning = false, bLapTest = false, bPhoto = false;
+    int32 PhotoStage = 0;
+    double MaxDeviation = 0.;
+    int32 LostContactFrames = 0;
+    bool bProbe = false;
+    bool bStraightTest = false;
+    double HoldStart = -1., HoldX = 0., HoldDuration = 0., HoldDistance = 0., MaxDrift = 0.;
     TUniquePtr<FArchive> PowerLog;
-    void BeginPowerLog();
-    void SamplePower(double Dt,const FVector& Position,const FVector& Velocity,int32 Contacts,
-                     const TourUltra::FContact (&Patches)[4],double Station);
-    void FinishStraight(double T,const FVector& Position,const FVector& Velocity,int32 Contacts);
-    double PeakSpeed=0, PeakYaw=0, BrakeStation=-1;
-    double MinDt=1, MaxDt=0;
-    int32 Ticks=0;
-    int32 SolverSubsteps=1;
-    bool bPhysicsCompat=false;
-    double SteeringWheelTorqueNm=0., FfbNormalized=0.;
-    int32 AutoLapGoal=0;
-    int32 SpeedCap=173, Collisions=0;
-    int32 CarContacts=0, SevereCarCollisions=0;
-    double LastCarContactTime=-10.;
-    // Multi-car session state (session manager on primary pawn; role/identity on every car).
-    bool bParticipantCar=false;
+    double PeakSpeed = 0, PeakYaw = 0, BrakeStation = -1;
+    double MinDt = 1, MaxDt = 0;
+    int32 Ticks = 0;
+    int32 SolverSubsteps = 1;
+    bool bPhysicsCompat = false;
+    double SteeringWheelTorqueNm = 0., FfbNormalized = 0.;
+    int32 AutoLapGoal = 0;
+    int32 SpeedCap = 173, Collisions = 0;
+    int32 CarContacts = 0, SevereCarCollisions = 0;
+    double LastCarContactTime = -10.;
+
+    // --- Multi-Car Session State (session manager on primary pawn; role/identity on every car) ---
+    bool bParticipantCar = false;
     UPROPERTY(Transient) TObjectPtr<ATourDriver> SessionOwner;
     UPROPERTY(Transient) TArray<TObjectPtr<ATourDriver>> RaceCars;
-    TourMenu::ERaceMode ActiveRaceMode=TourMenu::ERaceMode::Solo;
-    int32 FocusCarIndex=0;
+    TourMenu::ERaceMode ActiveRaceMode = TourMenu::ERaceMode::Solo;
+    int32 FocusCarIndex = 0;
     TourRace::FDriverIdentity DriverIdentity;
     TourRace::FGridSlotSpec ActiveGridSlot;
     TArray<TourRace::FCarTrackState> CarTrackStates;
     TArray<TourRace::FDriverIdentity> CarIdentities;
     TArray<TourRace::FCarStanding> Standings;
     TourRace::FRacecraftMemory RacecraftMemory;
-    TourRace::ERacecraftState CurrentRacecraftState=TourRace::ERacecraftState::FreeAir;
+    TourRace::ERacecraftState CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     TourRace::FCarTelemetryStats RaceStats;
     TourSound::FFrame LastSoundFrame;
-    double LastKerb=0.;
-    int32 LastAudioFocusCarIndex=0;
-    double LastAudioRpm=950.;
+    double LastKerb = 0.;
+    int32 LastAudioFocusCarIndex = 0;
+    double LastAudioRpm = 950.;
     TArray<int32> LastAudioRivalIndices;
-    double LastImpactAudioTime=-10.;
-    double LastGlobalImpactAudioTime=-10.;
-    float LastGlobalImpactIntensity=0.f;
-    bool bMultiCarFinished=false;
+    double LastImpactAudioTime = -10.;
+    double LastGlobalImpactAudioTime = -10.;
+    float LastGlobalImpactIntensity = 0.f;
+    bool bMultiCarFinished = false;
+
+    // --- AI, Recording & Settings Runtime State ---
     TOptional<TourDrive::FRacingDriver> Racer;
     TourBrakePlanner::FRouteBrakePlan SharedHighBrakePlan;
-    void RebuildSharedBrakePlan();
-    double PreviousSlip=0.;
-    double TargetSpeed=0, PreviousWallTime=0;
+    double PreviousSlip = 0.;
+    double TargetSpeed = 0, PreviousWallTime = 0;
     FString AutoOutput;
     TArray<int32> CaptureStations;
     TUniquePtr<FArchive> Telemetry;
     TourDrive::FManualLog ManualLog;
-    float ManualLimit=0;
-    void RecordManual(const TCHAR* Event,float Dt=0,int32 Contacts=-1,double Slip=0.);
-    void StartRecording();
-    void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset,
-        const TourUltra::FContact (&Patches)[4]);
-    bool bInputReady=false;
+    float ManualLimit = 0;
+    bool bInputReady = false;
     TourSettings::FCliOverrides SettingsCli;
-    bool bSettingsOwnCursor=false;
-    bool bSettingsLoadedFile=false;
-    bool bPendingWindowApply=false;
-    int32 DefaultScalabilityLevel=3;
-    bool bSettingsRuntimeApplied=false;
-    void ApplyWindowResCommand();
-    void ExecuteSettingsCommands(const TArray<FString>& Commands);
-    double LastProgress=0, StalledSeconds=0;
-    float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
-    // Main-menu runtime state (kept out of the pure model).
-    double MenuCaptureAt=0.;
-    int32 MenuCaptureStep=0;
-    double MenuBenchStart=0., MenuBenchSeconds=0., MenuBenchWarmup=0., MenuBenchFirst=0.;
-    int32 MenuBenchFrames=0;
-    int32 MenuBenchWarmFrames=0;
+    bool bSettingsOwnCursor = false;
+    bool bSettingsLoadedFile = false;
+    bool bPendingWindowApply = false;
+    int32 DefaultScalabilityLevel = 3;
+    bool bSettingsRuntimeApplied = false;
+    double LastProgress = 0, StalledSeconds = 0;
+    float PeakThrottle = 0, PeakBrake = 0, Leftmost = 0, Rightmost = 0;
+
+    // --- Main-Menu & Telemetry Runtime State (kept out of the pure model) ---
+    double MenuCaptureAt = 0.;
+    int32 MenuCaptureStep = 0;
+    double MenuBenchStart = 0., MenuBenchSeconds = 0., MenuBenchWarmup = 0., MenuBenchFirst = 0.;
+    int32 MenuBenchFrames = 0;
+    int32 MenuBenchWarmFrames = 0;
     TArray<double> MenuBenchTimes;
     FString MenuShotDir;
-    bool bMenuCapture=false;
-    bool bMenuBench=false;
-    bool bMenuNoSave=false;
+    bool bMenuCapture = false;
+    bool bMenuBench = false;
+    bool bMenuNoSave = false;
     TOptional<bool> MenuTrackShowcaseState;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
 };

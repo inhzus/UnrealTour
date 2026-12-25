@@ -1,0 +1,271 @@
+#include "../TourMode.h"
+#include "../Track/CircuitLayout.h"
+#include "Camera/CameraComponent.h"
+#include "Components/BoxComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UnrealClient.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "../TourGroundCheck.h"
+#endif
+
+bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
+    bool& bOutReference, bool& bOutKerbGrassPhotos, bool& bOutCircuitPhotos)
+{
+#if WITH_DEV_AUTOMATION_TESTS
+    if (!GIsEditor && FParse::Param(FCommandLine::Get(), TEXT("TourSettingsShot")))
+    {
+        static int32 ShotStage = -1;
+        const int32 Stage = FMath::Clamp(int32((Time - 0.8) / 1.0), 0, 7);
+        if (Time >= 0.8 && ShotStage != Stage)
+        {
+            if (Stage < 7)
+            {
+                if (!SettingsMenu.bOpen) OpenSettings();
+                SettingsMenu.Category = Stage;
+                SettingsMenu.Selection = 0;
+                static const TCHAR* Names[] = {TEXT("physics"), TEXT("driving"), TEXT("camera-display"), TEXT("audio"),
+                    TEXT("controls"), TEXT("system"), TEXT("credits")};
+                const FString Dir = FPaths::ProjectSavedDir() / TEXT("Settings");
+                IFileManager::Get().MakeDirectory(*Dir, true);
+                const FString ShotPath = Dir / (FString(TEXT("settings-")) + Names[Stage] + TEXT(".png"));
+                FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
+                UE_LOG(LogTemp, Display, TEXT("TOUR SETTINGS SHOT %s category=%d"), *ShotPath, Stage);
+            }
+            ShotStage = Stage;
+        }
+        if (Time > 8.6)
+        {
+            SettingsMenu.Close();
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
+    }
+    if (GroundCheck && !GroundCheck->PositionCar(Dt)) return true;
+#endif
+    const bool bReference = bPhoto && FParse::Param(FCommandLine::Get(), TEXT("TourReference"));
+    const bool bKerbGrassPhotos = bPhoto && FParse::Param(FCommandLine::Get(), TEXT("TourKerbGrass"));
+    const bool bCircuitPhotos = bPhoto && FParse::Param(FCommandLine::Get(), TEXT("TourSilverstone"));
+    bOutReference = bReference;
+    bOutKerbGrassPhotos = bKerbGrassPhotos;
+    bOutCircuitPhotos = bCircuitPhotos;
+
+    if (bKerbGrassPhotos)
+    {
+        struct FKerbView
+        {
+            const TCHAR* Name;
+            double StationM;
+            double CarLatFromEdgeCm; // signed: <0 left, >0 right; offset from track edge toward/onto kerb
+            int32 EdgeSide;          // -1 left edge, +1 right edge, 0 centerline
+            double CamAheadCm, CamLatCm, CamHeightCm;
+            double LookAheadCm, LookLatCm, LookHeightCm;
+            float Fov;
+            bool bHideCar;
+        };
+        static constexpr FKerbView Views[] = {
+            // 1. Low-angle grazing close-up on Club inner apex kerb + grass verge behind it
+            {TEXT("01-kerb-club-closeup"),    5565., -95., +1, -460.,  +52.,  38., +450.,  +56.,   8., 42.f, false},
+            // 2. Low-angle close-up on Becketts inner kerb, anti-cut strip & trackside grass edge
+            {TEXT("02-kerb-becketts-closeup"),3742., +110.,-1, -460.,  -65.,  44., +420.,  -90.,   8., 44.f, false},
+            // 3. Driving chase view at Becketts with left wheels riding the kerb & grass verges in frame
+            {TEXT("03-chase-becketts-kerb"),  3735.,  +35.,-1, -760.,  +65., 180., +900.,  -40.,  55., 62.f, false},
+            // 4. Close-medium trackside grass & verge framing at Club infield + kerb border
+            {TEXT("04-grass-verge-club"),     5545., -260.,+1, -780., +260., 165., +950., +560.,  10., 56.f, false},
+            // 5. Elevated Club-Becketts corner overview showing kerbs + whole-corner grass/verge
+            {TEXT("05-overview-becketts"),    3720.,   0.,  0, -3950., -750., 1850., +600., +150.,  0., 68.f, false},
+        };
+        static double LastWallS = 0.;
+        static double WallAccumS = 0.;
+        static int32 WallFrames = 0;
+        const double NowWallS = FPlatformTime::Seconds();
+        if (LastWallS > 0. && PhotoStage > 0)
+        {
+            const double DeltaWall = NowWallS - LastWallS;
+            if (DeltaWall > 0. && DeltaWall < 0.5)
+            {
+                WallAccumS += DeltaWall;
+                ++WallFrames;
+            }
+        }
+        LastWallS = NowWallS;
+
+        const int32 Stage = int32(Time / 1.6);
+        if (Stage >= UE_ARRAY_COUNT(Views))
+        {
+            const double AvgMs = WallFrames > 0 ? (WallAccumS / WallFrames) * 1000. : 0.;
+            const double AvgFps = AvgMs > 0. ? 1000. / AvgMs : 0.;
+            UE_LOG(LogTemp, Display, TEXT("TOUR KERBGRASS PERF frames=%d avg_ms=%.2f avg_fps=%.1f"),
+                   WallFrames, AvgMs, AvgFps);
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
+        const FKerbView& V = Views[Stage];
+        const double D = V.StationM * 100.;
+        const FVector2D Center2D = Route.At(D);
+        const FVector2D Fwd2D = (Route.At(D + 200.) - Route.At(D - 200.)).GetSafeNormal();
+        const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
+        const TourDrive::FProjection Proj = Route.Project(Center2D);
+        const double HalfW = TourCircuit::FLayout::Width(Proj.Edge);
+        const double AnchorLat = V.EdgeSide == 0 ? 0. : V.EdgeSide * HalfW;
+        const FVector Anchor(Center2D + Right2D * AnchorLat, 0.);
+        const FVector Fwd3(Fwd2D.X, Fwd2D.Y, 0.);
+        const FVector Right3(Right2D.X, Right2D.Y, 0.);
+        const FRotator Facing = Fwd3.Rotation();
+        bInspect = true;
+        if (PhotoStage == Stage * 2)
+        {
+            const FVector CarPos = Anchor + Right3 * V.CarLatFromEdgeCm + FVector(0, 0, 51.);
+            SetActorLocationAndRotation(CarPos, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+            Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+            Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+            ++PhotoStage;
+        }
+        const FVector CamPos = Anchor + Fwd3 * V.CamAheadCm + Right3 * V.CamLatCm + FVector(0, 0, V.CamHeightCm);
+        const FVector LookAt = Anchor + Fwd3 * V.LookAheadCm + Right3 * V.LookLatCm + FVector(0, 0, V.LookHeightCm);
+        Camera->SetWorldLocationAndRotation(CamPos, (LookAt - CamPos).Rotation());
+        Camera->SetFieldOfView(V.Fov);
+        if (Time > 1.6 * Stage + 1.35 && PhotoStage == Stage * 2 + 1)
+        {
+            ++PhotoStage;
+            FString OutDir = FPaths::ProjectSavedDir() / TEXT("KerbGrassShots");
+            FParse::Value(FCommandLine::Get(), TEXT("TourOutput="), OutDir, false);
+            IFileManager::Get().MakeDirectory(*OutDir, true);
+            const FString ShotPath = OutDir / (FString(V.Name) + TEXT(".png"));
+            FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR KERBGRASS SHOT %s"), *ShotPath);
+        }
+    }
+    else if (bCircuitPhotos)
+    {
+        struct FView { double Station, Yaw, Pitch, Range, Fov; };
+        static constexpr FView Views[] = {
+            {-33., -7., 10., 1680., 70.}, {3720., -11., 26., 6200., 72.},
+            {4860., 15., 21., 4500., 72.}, {5460., 12., 18., 3400., 73.},
+            {0., 0., 78., 155000., 79.}
+        };
+        const int32 Stage = int32(Time / 2.);
+        if (Stage >= UE_ARRAY_COUNT(Views)) { FPlatformMisc::RequestExit(false); return true; }
+        const FView& View = Views[Stage];
+        const double D = View.Station * 100.;
+        const FVector Focus(Route.At(D), 51.);
+        const FRotator Facing = FVector(Route.At(D + 200.) - Route.At(D - 200.), 0).Rotation();
+        bInspect = true;
+        if (PhotoStage == Stage * 2)
+        {
+            SetActorLocationAndRotation(Focus, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+            ++PhotoStage;
+        }
+        const bool bOverview = Stage == UE_ARRAY_COUNT(Views) - 1;
+        const FRotator Look(-View.Pitch, bOverview ? 90. : Facing.Yaw + View.Yaw, 0);
+        const FVector Target = bOverview ? FVector(Route.Bounds.GetCenter(), 0.) : Focus;
+        Camera->SetWorldLocationAndRotation(Target - Look.Vector() * View.Range, Look);
+        Camera->SetFieldOfView(View.Fov);
+        if (Time > 2. * Stage + 1.8 && PhotoStage == Stage * 2 + 1)
+        {
+            ++PhotoStage;
+            PC->ConsoleCommand(TEXT("Shot"));
+        }
+    }
+    else if (bPhoto)
+    {
+        if (Time > 2 && PhotoStage == 0) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 3 && PhotoStage == 1) { ++PhotoStage; bInspect = true; Azimuth = 132; Elevation = 11; Distance = 530; }
+        if (Time > 4 && PhotoStage == 2) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 5 && PhotoStage == 3)
+        {
+            ++PhotoStage;
+            Azimuth = 40;
+            Distance = 580;
+            Elevation = 9;
+        }
+        if (Time > 6 && PhotoStage == 4) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 7 && PhotoStage == 5)
+        {
+            ++PhotoStage;
+            const double Station = 380000.;
+            const auto Spot = Route.At(Station);
+            const auto Direction = (Route.At(Station + 300.) - Spot).GetSafeNormal();
+            const bool bProfiles = FParse::Param(FCommandLine::Get(), TEXT("TourSide"));
+            const FRotator Heading = FVector(Direction, 0).Rotation();
+            // Turn the car on the mark so both profiles get the same sunlight,
+            // framing and background. Keep the usual overview facing forward.
+            SetActorLocationAndRotation(FVector(Spot, 51.), bProfiles ? Heading + FRotator(0, 180, 0) : Heading,
+                false, nullptr, ETeleportType::TeleportPhysics);
+            if (bProfiles)
+            {
+                Azimuth = 90;
+                // Reconstruct the side views from projected hub spacing and
+                // overhang. The showroom shot uses a wider lens than the left.
+                Camera->SetFieldOfView(bReference ? 25.3f : 37.f);
+                Distance = bReference ? 1150 : 980;
+                Elevation = bReference ? .3f : 3.f;
+            }
+            else
+            {
+                Azimuth = 10;
+                Distance = 1900;
+                Elevation = 21;
+            }
+        }
+        if (Time > 8 && PhotoStage == 6) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 9 && PhotoStage == 7)
+        {
+            if (!FParse::Param(FCommandLine::Get(), TEXT("TourSide")))
+            {
+                FPlatformMisc::RequestExit(false);
+                return true;
+            }
+            ++PhotoStage;
+            SetActorRotation(GetActorRotation() + FRotator(0, 180, 0), ETeleportType::TeleportPhysics);
+            Azimuth = -90;
+            if (bReference)
+            {
+                Camera->SetFieldOfView(57.8f);
+                Distance = 560;
+                Elevation = .4f;
+            }
+        }
+        if (Time > 10 && PhotoStage == 8) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 11 && PhotoStage == 9)
+        {
+            if (!FParse::Param(FCommandLine::Get(), TEXT("TourDetails")))
+            {
+                FPlatformMisc::RequestExit(false);
+                return true;
+            }
+            ++PhotoStage;
+            Azimuth = 0;
+            Camera->SetFieldOfView(bReference ? 19.6f : 37.f);
+            Elevation = bReference ? 1.1f : 3.f;
+            Distance = bReference ? 1040 : 810;
+        }
+        if (Time > 12 && PhotoStage == 10) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 13 && PhotoStage == 11)
+        {
+            ++PhotoStage;
+            // Inspect dry road roughness almost parallel to the grid.
+            Elevation = 3;
+            const FVector2D Mark = Route.At(7600.);
+            SetActorLocationAndRotation(FVector(Mark, 51.), FRotator::ZeroRotator,
+                false, nullptr, ETeleportType::TeleportPhysics);
+            Azimuth = -22;
+            Distance = 860;
+            Camera->SetFieldOfView(49.f);
+        }
+        if (Time > 14 && PhotoStage == 12) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 15 && PhotoStage == 13)
+        {
+            ++PhotoStage;
+            Azimuth = 180;
+            Elevation = 4;
+            Distance = 825;
+            Camera->SetFieldOfView(34.f);
+        }
+        if (Time > 16 && PhotoStage == 14) { ++PhotoStage; PC->ConsoleCommand(TEXT("Shot")); }
+        if (Time > 17) FPlatformMisc::RequestExit(false);
+    }
+    return false;
+}

@@ -12,6 +12,7 @@
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Vehicle/Physics/TourVehicle.h"
 #include "Vehicle/Physics/TourSteering.h"
+#include "Vehicle/Physics/TourBrakeHardware.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourAssists.h"
 #include "Camera/CameraComponent.h"
@@ -1779,11 +1780,17 @@ void ATourDriver::Tick(float Dt)
             TourBrakePlanner::FBrakeEnvelope CueEnv=TourBrakePlanner::FBrakeEnvelope::GT3Race();
             CueEnv.MassKg=BodyKg;
             CueEnv.LoadRefN=TireState.Compound.LoadRefN;
+            CueEnv.RearLoadRefN=TireState.RearLoadRefN;
             CueEnv.LoadSlope=TireState.Compound.LoadSlope;
+            CueEnv.WheelRadiusM=TireState.Profile.WheelRadiusM;
+            CueEnv.WheelbaseM=TireState.Profile.WheelbaseM;
+            CueEnv.StaticFrontShare=TireState.Profile.StaticFrontShare;
             CueEnv.BaseClA=bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
             CueEnv.BrakeDeltaClA=bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA;
             CueEnv.BaseCdA=bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
             CueEnv.BrakeDeltaCdA=bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaCdA;
+            CueEnv.BrakeTorqueFrontNm=TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware,true);
+            CueEnv.BrakeTorqueRearNm=TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware,false);
             const double WetFactor=TireState.BrakeControllerConfig.bWetMode ? .78 : 1.;
             const double Grip=FMath::Min(Capacity/BodyKg,TireState.Compound.DryMu*9.81*GripScale*WetFactor);
             Cue.Update(Road.Along,Route.Length,FVector2D::CrossProduct(Road.Tangent,FVector2D(Position)-Road.Point)*.01,

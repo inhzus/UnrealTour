@@ -15,6 +15,7 @@ namespace TourBrakePlanner
         double AirDensity = 1.225;
         double Mu = 1.44;
         double LoadRefN = 6600.;
+        double RearLoadRefN = 0.; // Optional staggered rear-axle load reference (N); 0 = use LoadRefN
         double LoadSlope = .06;
         double LoadClampMin = .74;
         double LoadClampMax = 1.08;

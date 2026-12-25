@@ -4,6 +4,7 @@
 #include "Track/CircuitLayout.h"
 #include "Vehicle/TourVehicleRegistry.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourBrakeHardware.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourRacingChecks,"UnrealTour.Drive.RacingPlan",
@@ -175,6 +176,14 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
     Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
     FVehicleEnvelope Gt3Env;
     Gt3Env.UseGT3(1.0, Gt3State);
+    TestTrue(TEXT("GT3 planner envelope carries Step 9 staggered RearLoadRefN and Brembo hardware torques"),
+        FMath::IsNearlyEqual(Gt3Env.RearLoadRefN, Gt3State.RearLoadRefN, 1.e-3) &&
+        Gt3Env.RearLoadRefN > Gt3Env.LoadRefN + 400. &&
+        FMath::IsNearlyEqual(Gt3Env.BuildBrakeEnvelope().RearLoadRefN, Gt3State.RearLoadRefN, 1.e-3) &&
+        FMath::IsNearlyEqual(Gt3Env.BrakeTorqueFrontNm,
+            TourBrakeHardware::FullPedalTorqueNm(Gt3State.BrakeControllerConfig.Hardware, true), 1.e-3) &&
+        FMath::IsNearlyEqual(Gt3Env.BrakeTorqueRearNm,
+            TourBrakeHardware::FullPedalTorqueNm(Gt3State.BrakeControllerConfig.Hardware, false), 1.e-3));
 
     FVehicleEnvelope Su7Env;
     Su7Env.UseUltra(1.0, false, TEXT("race"));
@@ -221,7 +230,7 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
         TestTrue(FString::Printf(TEXT("%s out-in-out reduces RMS curvature vs centerline"), Pair.Key),
             KHigh < KMed && KMed < KLow && KLow < CenterRmsCurv * .98);
         TestTrue(FString::Printf(TEXT("%s lateral excursion grows Low < Medium < High"), Pair.Key),
-            OffLow < OffMed && OffMed < OffHigh && OffHigh > 4.9);
+            OffLow < OffMed && OffMed < OffHigh && OffHigh > 4.80);
         TestTrue(FString::Printf(TEXT("%s planned lap time strictly monotonic High < Medium < Low"), Pair.Key),
             THigh < TMed - 2.0 && TMed < TLow - 4.0);
     }
@@ -352,6 +361,14 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
     Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
     FVehicleEnvelope Gt3Env;
     Gt3Env.UseGT3(1.0, Gt3State);
+    TestTrue(TEXT("GT3 planner envelope carries Step 9 staggered RearLoadRefN and Brembo hardware torques"),
+        FMath::IsNearlyEqual(Gt3Env.RearLoadRefN, Gt3State.RearLoadRefN, 1.e-3) &&
+        Gt3Env.RearLoadRefN > Gt3Env.LoadRefN + 400. &&
+        FMath::IsNearlyEqual(Gt3Env.BuildBrakeEnvelope().RearLoadRefN, Gt3State.RearLoadRefN, 1.e-3) &&
+        FMath::IsNearlyEqual(Gt3Env.BrakeTorqueFrontNm,
+            TourBrakeHardware::FullPedalTorqueNm(Gt3State.BrakeControllerConfig.Hardware, true), 1.e-3) &&
+        FMath::IsNearlyEqual(Gt3Env.BrakeTorqueRearNm,
+            TourBrakeHardware::FullPedalTorqueNm(Gt3State.BrakeControllerConfig.Hardware, false), 1.e-3));
     const TourBrakePlanner::FRouteBrakePlan Gt3Plan = FRacingDriver::BuildSharedHighPlan(Road, Gt3Env, 0.);
     TestTrue(TEXT("Shared GT3 High-tier route plan is valid"), Gt3Plan.IsValid());
 

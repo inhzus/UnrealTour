@@ -184,7 +184,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         // strategic apex kerb proximity, full friction-ellipse trail-braking, near-limit
         // cornering & early progressive throttle with active slip/countersteer stabilization.
         P.EdgeMarginM = 0.90;
-        P.MaxOffsetM = 4.95;
+        P.MaxOffsetM = 4.85;
         P.ApexKerbAllowanceM = 0.45;
         P.ExitCurvatureWeight = 0.95;
         P.CorridorBlend = 1.00;
@@ -353,6 +353,7 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     BrakeDeltaClA = 0.; // Fixed GT3 wing (no airbrake)
     BrakeDeltaCdA = 0.;
     LoadRefN = Compound.LoadRefN;
+    RearLoadRefN = State.RearLoadRefN;
     LoadSlope = Compound.LoadSlope;
     LoadClampMin = Compound.LoadClampMin;
     LoadClampMax = Compound.LoadClampMax;
@@ -379,6 +380,7 @@ TourBrakePlanner::FBrakeEnvelope FVehicleEnvelope::BuildBrakeEnvelope() const
     Env.Mu = FMath::Max(.1, Grip);
     Env.DriveMu = FMath::Max(.1, DriveGrip);
     Env.LoadRefN = FMath::Max(100., LoadRefN);
+    Env.RearLoadRefN = (RearLoadRefN > 1.) ? RearLoadRefN : 0.;
     Env.LoadSlope = FMath::Max(0., LoadSlope);
     Env.LoadClampMin = LoadClampMin;
     Env.LoadClampMax = LoadClampMax;

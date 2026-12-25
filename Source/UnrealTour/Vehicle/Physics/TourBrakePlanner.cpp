@@ -9,11 +9,16 @@ inline double FiniteOr(double V, double Fallback)
     return FMath::IsFinite(V) ? V : Fallback;
 }
 
-double LoadMu(double LoadPerWheel, const FBrakeEnvelope& Env)
+double LoadMuWithRef(double LoadPerWheel, double RefN, const FBrakeEnvelope& Env)
 {
-    const double Ref = FMath::Max(1., FiniteOr(Env.LoadRefN, 6600.));
+    const double Ref = FMath::Max(1., FiniteOr(RefN, 6600.));
     return FMath::Clamp(1. - FMath::Max(0., Env.LoadSlope) * (LoadPerWheel / Ref - 1.),
         Env.LoadClampMin, Env.LoadClampMax);
+}
+
+double LoadMu(double LoadPerWheel, const FBrakeEnvelope& Env)
+{
+    return LoadMuWithRef(LoadPerWheel, Env.LoadRefN, Env);
 }
 }
 
@@ -498,14 +503,16 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         }
         else
         {
-            // Rear-driven axle: static rear weight + rear aero downforce + dynamic acceleration squat.
+            // Rear-driven axle: static rear weight + rear aero downforce + dynamic acceleration squat,
+            // evaluated against the staggered rear tire load reference (e.g. GT3 325/705-18 RearLoadRefN).
+            const double RearRefN = (Env.RearLoadRefN > 1.) ? Env.RearLoadRefN : Env.LoadRefN;
             const double BaseRearN = Mass * G * DrivenFrac + RearAeroShare * DownUsed;
             double Ax = 0.;
             for (int32 It = 0; It < 2; ++It)
             {
                 const double SquatN = FMath::Clamp(Mass * FMath::Max(0., Ax) * CgH / Wb, 0., Mass * G * .22);
                 const double RearN = BaseRearN + SquatN;
-                const double MuEff = DriveMuEff * LoadMu(RearN * .5, Env) * ThrUse;
+                const double MuEff = DriveMuEff * LoadMuWithRef(RearN * .5, RearRefN, Env) * ThrUse;
                 TractionCapN = RearN * MuEff * Share;
                 Ax = (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass;
             }

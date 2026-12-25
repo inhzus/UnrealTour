@@ -31,7 +31,7 @@ All empirical parameters live as named fields in `TourDrive::FAIDifficultyProfil
 | Parameter | Unit | Low | Medium (Default) | High | Rationale / Source |
 |---|---|---:|---:|---:|---|
 | `EdgeMarginM` | m | 2.60 | 1.80 | 0.90 | Lateral edge reserve; Medium preserves $\ge 1.80\text{ m}$ baseline invariant |
-| `MaxOffsetM` | m | 3.10 | 4.75 | 4.95 | Centerline excursion ceiling (strictly $< 6.0\text{ m}$ `MaxDeviation` gate) |
+| `MaxOffsetM` | m | 3.10 | 4.75 | 4.85 | Centerline excursion ceiling (strictly $< 6.0\text{ m}$ `MaxDeviation` gate) |
 | `ApexKerbAllowanceM` | m | 0.00 | 0.00 | 0.45 | Inward clearance bonus on inside apex kerb zones (`CircuitRoad` kerb windows) |
 | `ExitCurvatureWeight` | — | 0.30 | 0.65 | 0.95 | Asymmetric exit-opening penalty prioritizing late-apex / early throttle |
 | `CorridorBlend` | — | 0.72 | 1.00 | 1.00 | Pulls `Low` closer to centerline without artificial steering noise |
@@ -58,25 +58,26 @@ All empirical parameters live as named fields in `TourDrive::FAIDifficultyProfil
 
 ---
 
-## 3. Verified Silverstone Results (BEFORE vs AFTER, 60 FPS Fixed-Timestep 2-Lap Runs)
+## 3. Verified Silverstone Results (Step 9 Main `3ea621d`, 60 FPS Fixed-Timestep 2-Lap Runs)
 
 All 6 AFTER runs passed both `TOUR AI PASS laps=2` (zero contact loss, zero collisions, zero off-track, `MaxDeviation < 6.00 m`) and strict `Tools/TestRacingDriver.py` 5×2 m corner-clearance verification (`min gap > 0`):
 
 | Vehicle | Tier | Lap 1 (Standing) | Lap 2 (Flying) | Delta vs BEFORE (Lap 2) | Max Offset | Min Edge Gap (5×2 m) | Deep Trail-Brake Frames (`brk>0.15 & \|str\|>0.15`) | Peak Brake |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| **Huracan GT3** | BEFORE | 143.218 s | 139.731 s | — | 5.11 m | 1.145 m | — | 0.89 |
-| **Huracan GT3** | **Low** | 151.875 s | **148.722 s** | +8.991 s | 2.84 m | 3.288 m | 272 | 0.78 |
-| **Huracan GT3** | **Medium** | 139.159 s | **135.874 s** | **-3.857 s** | 5.18 m | 0.988 m | 477 | 0.90 |
-| **Huracan GT3** | **High** | 136.097 s | **133.050 s** | **-6.681 s** | 5.73 m | 0.390 m | **867** | **1.00** |
-| **SU7 Ultra** | BEFORE | 138.119 s | 137.673 s | — | 5.29 m | 0.870 m | — | 0.84 |
+| **Huracan GT3** | BEFORE (`71d6673`) | 143.218 s | 139.731 s | — | 5.11 m | 1.145 m | — | 0.89 |
+| **Huracan GT3** | **Low** | 152.733 s | **149.348 s** | +9.617 s | 2.84 m | 3.274 m | 221 | 0.78 |
+| **Huracan GT3** | **Medium** | 140.142 s | **136.575 s** | **-3.156 s** | 5.25 m | 0.919 m | 509 | 0.65 |
+| **Huracan GT3** | **High** | 137.079 s | **133.575 s** | **-6.156 s** | 5.92 m | 0.189 m | **1,114** | **1.00** |
+| **SU7 Ultra** | BEFORE (`71d6673`) | 138.119 s | 137.673 s | — | 5.29 m | 0.870 m | — | 0.84 |
 | **SU7 Ultra** | **Low** | 149.532 s | **149.472 s** | +11.799 s | 3.07 m | 3.063 m | 260 | 0.78 |
 | **SU7 Ultra** | **Medium** | 139.576 s | **139.089 s** | +1.416 s | 5.27 m | 0.887 m | 584 | 0.90 |
-| **SU7 Ultra** | **High** | 136.603 s | **136.561 s** | **-1.112 s** | 5.92 m | 0.173 m | **1,197** | **1.00** |
+| **SU7 Ultra** | **High** | 136.744 s | **136.715 s** | **-0.958 s** | 5.80 m | 0.304 m | **1,197** | **1.00** |
 
-### Out-in-Out Curvature & Shared Brake-Cue Alignment
-- **Out-in-out RMS curvature** across Silverstone (2,946 samples): Centerline `0.00917 1/m` → `Low 0.00836` (-8.8%) → `Medium 0.00793` (-13.5%) → `High 0.00791` (-13.7%).
-- **Abbey (T1) GT3 Brake-Cue Synergy**: High-tier AI apex `139.3 km/h`, zero-reaction High-aligned shared cue `139.3 km/h` (0.0 km/h delta), player cue (`0.25 s` reaction, `0.88` use) `134.6 km/h`, wet cue `117.2 km/h`, legacy zero-aero cue `90.1 km/h`.
-- **Stowe (T15) GT3 Brake-Cue Alignment**: High-tier AI braking initiation `4,711.1 m`, zero-reaction High-aligned shared cue trigger `4,688.0 m` (23.1 m alignment on a 268 km/h approach).
+### Out-in-Out Curvature & Shared Brake-Cue Alignment (Step 9 Physics)
+- **Step 9 Physics Alignment**: `TourBrakePlanner::SolveSpeedProfile` RWD `DriveAccelAt` uses staggered `RearLoadRefN = 3725 N` (`TourUltra::FVehicleState::RearLoadRefN`), and `TourMode.cpp` fallback `CueEnv` syncs front/rear brake torques dynamically via `TourBrakeHardware::FullPedalTorqueNm` (Step 9's 102 bar / 23.5–22.5 mm Brembo hardware).
+- **Out-in-out RMS curvature** across Silverstone (2,946 samples): Centerline `0.00917 1/m` → `Low 0.00836` (-8.8%) → `Medium 0.00793` (-13.5%) → `High 0.00793` (-13.5%, with apex-kerb inside widening up to `4.85 m`).
+- **Abbey (T1) GT3 Brake-Cue Synergy**: High-tier AI apex `139.2 km/h`, zero-reaction High-aligned shared cue `139.2 km/h` (0.0 km/h delta), player cue (`0.25 s` reaction, `0.88` use) `134.5 km/h`, wet cue `117.1 km/h`, legacy zero-aero cue `90.1 km/h`, braking initiation `152.0 m`.
+- **Stowe (T15) GT3 Brake-Cue Alignment**: High-tier AI braking initiation `4,729.1 m`, zero-reaction High-aligned shared cue trigger `4,708.0 m` (21.1 m alignment on a 269 km/h approach).
 
 ---
 

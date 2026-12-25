@@ -541,7 +541,7 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
         { 260.,  1, 34.,  180.}, // Abbey infield facing Abbey grandstand
         {1880., -1, 34.,    0.}, // Brooklands / Luffield
         {2980.,  1, 38.,  180.}, // Copse infield facing Copse grandstand
-        {3720.,  1, 36.,  180.}, // Becketts infield facing Becketts grandstand
+        {3720.,  1, 14.,  180.}, // Becketts infield (behind L67 fence, clear of Aintree L32 gravel)
         {4920.,  1, 38.,  180.}, // Stowe infield facing Stowe grandstands
         {5560.,  1, 34.,  180.}, // Club infield facing Club grandstands
     };
@@ -554,14 +554,25 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
         Place(Props.BigScreens, Pos.X, Pos.Y, Yaw, 1.05);
     }
 
-    // --- 6. Trackside Marshal Observation Posts set safely behind outer barriers ---
-    for (double StationM : {230., 760., 1120., 1820., 2280., 2920., 4860., 5380., 5640.})
+    // --- 6. Trackside Marshal Observation Posts set strictly behind barrier fences ---
+    struct FMarshalSpec { double StationM; int32 Side; double OffsetM; };
+    static constexpr FMarshalSpec Marshals[] = {
+        { 230., -1, 12.}, // Abbey approach outer barrier (clear of Turn 1 L55 pit exit)
+        { 680., -1, 16.}, // Village outer barrier (clear of Village/Loop infield)
+        {1120., -1, 12.}, // Aintree outer barrier (clear of Aintree L55/L1 tyre wall)
+        {1820., -1, 14.}, // Brooklands behind L67 fence (clear of L55 runoff)
+        {2280., -1, 12.}, // Luffield/Woodcote outer barrier (clear of L32 gravel)
+        {2920.,  1, 16.}, // Copse infield behind L67 fence
+        {4860., -1, 12.}, // Stowe outer barrier
+        {5380.,  1, 12.}, // Vale infield behind L67 fence
+        {5640., -1, 12.}, // Club outer barrier
+    };
+    for (const FMarshalSpec& M : Marshals)
     {
-        const int32 K = Course.Sample(StationM * 100.);
-        const int32 Side = (int32(StationM) % 2 == 0) ? 1 : -1;
-        const double Wall = Course.Wall(K, Side > 0 ? 1 : 0);
-        const FVector Pos = Course.Offset(K, Side * (Wall + 1150.), 0.);
-        const double Yaw = Course.Along(K).Rotation().Yaw + (Side > 0 ? -90. : 90.);
+        const int32 K = Course.Sample(M.StationM * 100.);
+        const double Wall = Course.Wall(K, M.Side > 0 ? 1 : 0);
+        const FVector Pos = Course.Offset(K, M.Side * (Wall + M.OffsetM * 100.), 0.);
+        const double Yaw = Course.Along(K).Rotation().Yaw + (M.Side > 0 ? -90. : 90.);
         Place(Props.MarshalPosts, Pos.X, Pos.Y, Yaw, 1.0);
     }
 }
@@ -647,9 +658,9 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
         {97500.,  -36500.,  6600., 34, false}, // Upper-right knoll grove (toward Woodcote)
         {-7500.,   15500.,  4800., 22, false}, // Parkland belt south of Wing Paddock
         {30500.,    5500.,  4600., 20, false}, // Farm infield grove
-        {47500.,  -28000.,  7200., 36, false}, // North parkland trees near National link
+        {44000.,  -18000.,  5000., 32, false}, // North parkland trees (grass clear of National link L55)
         {106500.,    2500.,  5200., 24, false}, // Heritage National south woodland belt
-        { 58000.,  -32000.,  6400., 28, false}, // Brooklands approach infield woodland
+        { 69000.,  -18500.,  5200., 28, false}, // Brooklands approach infield woodland (grass clear of National link L55)
     };
     for (const FCopse& C : InfieldCopses)
     {

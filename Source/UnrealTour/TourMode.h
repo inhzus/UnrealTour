@@ -71,6 +71,7 @@ public:
     void OpenSettings();
     void CloseSettings();
     void SaveAndApplySettings();
+    void StageResetSettingsDefaults();
     void HandleSettingsInput(APlayerController* PC);
     void ApplyPhysicsSettings(bool bLog = false);
     void ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous);
@@ -84,7 +85,7 @@ public:
     // --- Multi-Car Race Session & Spectator Contract (Mode/TourModeRace.cpp & Mode/TourModeMenu.cpp) ---
     void MenuSetRaceMode(TourMenu::ERaceMode Mode);
     void MenuMoveRaceMode(int32 Delta);
-    void CycleMenuDifficulty();
+    void CycleMenuDifficulty(int32 Delta = 1);
     TourSettings::EAIDifficulty DifficultyBeforeEdit = TourSettings::EAIDifficulty::Medium;
     void MenuSetAICount(int32 Count);
     void MenuMoveAICount(int32 Delta);

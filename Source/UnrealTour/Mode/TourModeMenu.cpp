@@ -34,10 +34,10 @@ void ATourDriver::MenuMoveRaceMode(int32 Delta)
     SyncMenuStage(true);
 }
 
-void ATourDriver::CycleMenuDifficulty()
+void ATourDriver::CycleMenuDifficulty(int32 Delta)
 {
     if (Menu.RaceMode != TourMenu::ERaceMode::Solo)
-        TourSettings::AdjustValue(Settings, TourSettings::ESettingId::AiDifficulty, 1);
+        TourSettings::AdjustValue(Settings, TourSettings::ESettingId::AiDifficulty, Delta >= 0 ? 1 : -1);
 }
 
 void ATourDriver::MenuSetAICount(int32 Count)
@@ -82,7 +82,7 @@ void ATourDriver::OpenMenuPage(TourMenu::EPage Page)
     MenuPage = Page;
     bMenuDetails = false;
     MenuPreviewAt = Menu.Clock;
-    MenuSetFocus(Page == TourMenu::EPage::Vehicle ? TourMenu::EFocus::Paint : TourMenu::EFocus::MapView);
+    MenuSetFocus(Page == TourMenu::EPage::Vehicle ? TourMenu::EFocus::Paint : TourMenu::EFocus::Track);
 }
 
 void ATourDriver::FinishMenuPage(bool bConfirm)
@@ -100,7 +100,19 @@ void ATourDriver::FinishMenuPage(bool bConfirm)
 
 void ATourDriver::MenuMoveFocus(int32 Delta)
 {
-    if (MenuPage == TourMenu::EPage::Home) TourMenu::MoveFocus(Menu, Delta);
+    if (MenuPage == TourMenu::EPage::Home)
+    {
+        const int32 Step = Delta >= 0 ? 1 : -1;
+        const bool bMultiVariation = TourMenu::GetTrack(Menu).Variations.Num() > 1;
+        for (int32 Attempt = 0; Attempt < int32(TourMenu::EFocus::Count); ++Attempt)
+        {
+            TourMenu::MoveFocus(Menu, Step);
+            const auto F = TourMenu::EFocus(Menu.Focus);
+            if (F == TourMenu::EFocus::MapView) continue;
+            if (F == TourMenu::EFocus::Variation && !bMultiVariation) continue;
+            break;
+        }
+    }
     else MenuAdjust(Delta);
 }
 
@@ -273,21 +285,33 @@ void ATourDriver::TickMenu(float Dt)
     if (bMenuCapture)
     {
         using namespace TourMenu;
-        struct FStep { EPage Page; int Paint; EMapView View; bool Details; const TCHAR* Name; };
+        struct FStep
+        {
+            EPage Page;
+            int32 Paint;
+            ERaceMode RaceMode;
+            int32 AiCount;
+            bool Details;
+            int32 SettingsCat; // -1 = closed, 0..5 = Settings category
+            TourSettings::ESettingId FocusSetting;
+            const TCHAR* Name;
+        };
         static const FStep Steps[] = {
-            {EPage::Home, 0, EMapView::Orbit, false, TEXT("home")},
-            {EPage::Vehicle, 1, EMapView::Orbit, false, TEXT("vehicle")},
-            {EPage::Vehicle, 3, EMapView::Orbit, true, TEXT("vehicle-details")},
-            {EPage::Track, 0, EMapView::Orbit, false, TEXT("track")},
-            {EPage::Track, 0, EMapView::TopDown, false, TEXT("top-down")},
-            {EPage::Track, 0, EMapView::Cinematic, false, TEXT("cinematic")},
-            {EPage::Track, 0, EMapView::TopDown, true, TEXT("track-details")},
-            {EPage::Home, 0, EMapView::Orbit, false, TEXT("settings")},
-            {EPage::Home, 0, EMapView::Orbit, false, TEXT("credits")},
-            {EPage::Home, 0, EMapView::Orbit, false, TEXT("return")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("home")},
+            {EPage::Home,    0, ERaceMode::Race, 7, false, -1, TourSettings::ESettingId::Count,    TEXT("home-race")},
+            {EPage::Vehicle, 1, ERaceMode::Solo, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("vehicle")},
+            {EPage::Vehicle, 3, ERaceMode::Solo, 0, true,  -1, TourSettings::ESettingId::Count,    TEXT("vehicle-details")},
+            {EPage::Track,   0, ERaceMode::Race, 7, false, -1, TourSettings::ESettingId::Count,    TEXT("track")},
+            {EPage::Track,   0, ERaceMode::Race, 7, true,  -1, TourSettings::ESettingId::Count,    TEXT("track-details")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false,  0, TourSettings::ESettingId::Count,    TEXT("settings-physics")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false,  1, TourSettings::ESettingId::Count,    TEXT("settings-driving")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false,  2, TourSettings::ESettingId::Upscaler, TEXT("settings-display")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false,  4, TourSettings::ESettingId::Count,    TEXT("settings-controls")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false,  5, TourSettings::ESettingId::Count,    TEXT("credits")},
+            {EPage::Home,    0, ERaceMode::Solo, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("return")},
         };
         constexpr int32 StepCount = UE_ARRAY_COUNT(Steps);
-        const double T0 = .65, Period = 1.15, Settle = .65;
+        const double T0 = .65, Period = 1.10, Settle = .60;
         if (MenuCaptureStep < StepCount * 2)
         {
             const int32 I = MenuCaptureStep / 2;
@@ -297,22 +321,25 @@ void ATourDriver::TickMenu(float Dt)
             {
                 if (bApply)
                 {
+                    const FStep& St = Steps[I];
                     if (IsSettingsOpen()) CloseSettings();
                     FinishMenuPage(false);
-                    MenuSetFocus(I >= 7 ? EFocus::Settings : EFocus::Start);
-                    OpenMenuPage(Steps[I].Page);
-                    bMenuDetails = Steps[I].Details;
-                    TourMenu::SetPaint(Menu, Steps[I].Paint);
-                    if (I == 7 || I == 8)
+                    MenuSetFocus(St.SettingsCat >= 0 ? EFocus::Settings : EFocus::Start);
+                    TourMenu::SetMapView(Menu, EMapView::Orbit);
+                    TourMenu::SetRaceMode(Menu, St.RaceMode);
+                    if (St.AiCount > 0) TourMenu::SetAICount(Menu, St.AiCount);
+                    OpenMenuPage(St.Page);
+                    bMenuDetails = St.Details;
+                    TourMenu::SetPaint(Menu, St.Paint);
+                    if (St.SettingsCat >= 0)
                     {
                         MenuOpenSettings();
-                        SettingsMenu.MoveCategory((I == 7 ? 2 : 6) - SettingsMenu.Category);
-                        if (I == 7)
+                        SettingsMenu.MoveCategory(St.SettingsCat - SettingsMenu.Category);
+                        if (St.FocusSetting != TourSettings::ESettingId::Count)
                         {
-                            // Focus Upscaler so all 4 DLSS 4.5 / Reflex / RR / FG rows are in view.
                             for (int32 RowIdx = 0; RowIdx < SettingsMenu.RowCount(); ++RowIdx)
                             {
-                                if (SettingsMenu.RowId(RowIdx) == TourSettings::ESettingId::Upscaler)
+                                if (SettingsMenu.RowId(RowIdx) == St.FocusSetting)
                                 {
                                     SettingsMenu.MoveSelection(RowIdx - SettingsMenu.Selection);
                                     break;
@@ -320,7 +347,6 @@ void ATourDriver::TickMenu(float Dt)
                             }
                         }
                     }
-                    TourMenu::SetMapView(Menu, Steps[I].View);
                     SyncMenuStage(false);
                 }
                 else RequestMenuShot(Steps[I].Name);
@@ -420,16 +446,40 @@ void ATourDriver::TickMenu(float Dt)
         else if (Press(EKeys::G) || (bEnableSettingsKey && Press(EKeys::F1)) || Press(EKeys::Gamepad_Special_Right))
             MenuOpenSettings();
         else if (Press(EKeys::Enter) || Press(EKeys::SpaceBar) || Press(EKeys::Gamepad_FaceButton_Bottom)) FinishMenuPage(true);
-        else if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up) ||
-                 Nav(EKeys::Left) || Nav(EKeys::A) || Nav(EKeys::Gamepad_DPad_Left)) MenuAdjust(-1);
-        else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down) ||
-                 Nav(EKeys::Right) || Nav(EKeys::D) || Nav(EKeys::Gamepad_DPad_Right)) MenuAdjust(1);
-        else if (Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::Gamepad_LeftShoulder) || Press(EKeys::Gamepad_RightShoulder))
+        else if (MenuPage == TourMenu::EPage::Vehicle)
         {
-            const int Delta = (Press(EKeys::Q) || Press(EKeys::Gamepad_LeftShoulder)) ? -1 : 1;
-            if (MenuPage == TourMenu::EPage::Vehicle) TourMenu::MoveVehicle(Menu, Delta);
-            else TourMenu::MoveTrack(Menu, Delta);
-            SyncMenuStage(false);
+            if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up) ||
+                Nav(EKeys::Left) || Nav(EKeys::A) || Nav(EKeys::Gamepad_DPad_Left)) MenuAdjust(-1);
+            else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down) ||
+                     Nav(EKeys::Right) || Nav(EKeys::D) || Nav(EKeys::Gamepad_DPad_Right)) MenuAdjust(1);
+            else if (Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::Gamepad_LeftShoulder) || Press(EKeys::Gamepad_RightShoulder))
+            {
+                const int Delta = (Press(EKeys::Q) || Press(EKeys::Gamepad_LeftShoulder)) ? -1 : 1;
+                TourMenu::MoveVehicle(Menu, Delta);
+                SyncMenuStage(false);
+            }
+        }
+        else
+        {
+            // Circuit page: Left/Right cycles Session Mode, Up/Down adjusts AI Grid (or mode in Solo).
+            if (Nav(EKeys::Left) || Nav(EKeys::A) || Nav(EKeys::Gamepad_DPad_Left)) MenuMoveRaceMode(-1);
+            else if (Nav(EKeys::Right) || Nav(EKeys::D) || Nav(EKeys::Gamepad_DPad_Right)) MenuMoveRaceMode(1);
+            else if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up))
+            {
+                if (Menu.RaceMode != TourMenu::ERaceMode::Solo) MenuMoveAICount(1);
+                else MenuMoveRaceMode(-1);
+            }
+            else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down))
+            {
+                if (Menu.RaceMode != TourMenu::ERaceMode::Solo) MenuMoveAICount(-1);
+                else MenuMoveRaceMode(1);
+            }
+            else if (Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::Gamepad_LeftShoulder) || Press(EKeys::Gamepad_RightShoulder))
+            {
+                const int Delta = (Press(EKeys::Q) || Press(EKeys::Gamepad_LeftShoulder)) ? -1 : 1;
+                if (TourMenu::Tracks().Num() > 1) { TourMenu::MoveTrack(Menu, Delta); SyncMenuStage(false); }
+                else MenuMoveRaceMode(Delta);
+            }
         }
         return;
     }

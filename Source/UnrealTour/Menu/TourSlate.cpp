@@ -105,6 +105,7 @@ void ATourDisplay::DrawHUD()
 {
     Super::DrawHUD();
     using namespace TourUI;
+    using namespace TourMenu;
     auto* Car=Cast<ATourDriver>(GetOwningPawn());
     auto* Viewport=GetWorld()->GetGameViewport();
     if (!Canvas || !Viewport || !FSlateApplication::IsInitialized()) return;
@@ -131,11 +132,31 @@ void ATourDisplay::DrawHUD()
         if (Pointer)
         {
             const V P=(V(MX,MY)-Offset)/S;
-            if (Car->SettingsMenu.bDirty && ApplyBtn.Contains(P)) Root->Hover(ApplyBtn);
-            else if (Car->SettingsMenu.Category==int(TourSettings::ECategory::CameraDisplay))
+            const bool IsCredits=Car->SettingsMenu.Category==int(TourSettings::ECategory::Credits);
+            if (!IsCredits && Car->SettingsMenu.bDirty && ApplyBtn.Contains(P)) Root->Hover(ApplyBtn);
+            else if (!IsCredits && ResetBtn.Contains(P)) Root->Hover(ResetBtn);
+            else if (SettingsBackBtn.Contains(P)) Root->Hover(SettingsBackBtn);
+            else if (Car->IsInMenu() && P.Y>=25 && P.Y<=91)
             {
-                for (const FArea& Tile:UpscaleTiles)
-                    if (Tile.Contains(P)) { Root->Hover(Tile); break; }
+                for (int I=0;I<3;++I)
+                {
+                    const FArea TabBox{Tabs[I]-70,25,140,66};
+                    if (TabBox.Contains(P)) { Root->Hover(TabBox); break; }
+                }
+            }
+            else if (P.Y>=226 && P.Y<291)
+            {
+                for (int I=0;I<CategoryCount;++I)
+                {
+                    const FArea CatBox{Categories[I]-110,226,220,63};
+                    if (CatBox.Contains(P)) { Root->Hover(CatBox); break; }
+                }
+            }
+            else if (!IsCredits && P.X>=96 && P.X<=936 && P.Y>=315 && P.Y<779)
+            {
+                const int VisRow=int((P.Y-315)/58);
+                if (FirstRow(Car->SettingsMenu)+VisRow<Car->SettingsMenu.RowCount())
+                    Root->Hover(FArea{96,318.f+VisRow*58.f,840,52});
             }
         }
         return;
@@ -158,19 +179,25 @@ void ATourDisplay::DrawHUD()
         if (Car->bAutoDrive) Hit("ExitAutoDrive",48,Car->IsMultiCarSession()?121+43*Car->GetStandings().Num():111,190,40);
         return;
     }
-    const bool Home=Car->MenuPage==TourMenu::EPage::Home, Garage=Car->MenuPage==TourMenu::EPage::Vehicle;
+    const bool Home=Car->MenuPage==EPage::Home, Garage=Car->MenuPage==EPage::Vehicle;
+    const bool Solo=Car->Menu.RaceMode==ERaceMode::Solo;
     Hit("Home",470,25,140,66); Hit("OpenVehicle",620,25,140,66);
     Hit("OpenTrack",770,25,140,66); Hit("MenuSettings",920,25,140,66);
     Hit(Home?"MenuStart":"Confirm",1216,729,324,94);
     Hit(Home?"MenuQuit":"PageBack",1370,840,170,42);
     if (Home)
     {
-        Hit("Mode",612,729,209,94);
-        Hit("LessAI",822,729,81,94); Hit("MoreAI",904,729,91,94); Hit("Difficulty",996,729,200,94);
+        Hit("ModePrev",600,729,108,94); Hit("ModeNext",708,729,108,94);
+        if (!Solo)
+        {
+            Hit("LessAI",822,729,84,94); Hit("MoreAI",906,729,84,94);
+            Hit("DiffPrev",996,729,96,94); Hit("DiffNext",1092,729,104,94);
+        }
     }
-    else if (!Garage)
+    else if (!Garage && !Solo)
     {
-        Hit("LessAI",620,729,180,94); Hit("MoreAI",801,729,187,94); Hit("Difficulty",996,729,200,94);
+        Hit("LessAI",620,729,186,94); Hit("MoreAI",806,729,182,94);
+        Hit("DiffPrev",996,729,96,94); Hit("DiffNext",1092,729,104,94);
     }
     if (Home || Garage)
     {
@@ -179,26 +206,25 @@ void ATourDisplay::DrawHUD()
     }
     if (Home)
     {
-        Hit("MenuVehiclePrev",461,161,38,48); Hit("MenuVehicleNext",500,161,42,48);
-        Hit("GarageCard",60,119,400,124); Hit("TrackCard",60,729,428,47);
-        Hit("MenuTrackPrev",505,735,41,40); Hit("MenuTrackNext",547,735,42,40);
-        Hit("MenuVariationPrev",184,777,110,42); Hit("MenuVariationNext",295,777,108,42);
-        Hit("MenuMapViewPrev",404,777,97,42); Hit("MenuMapViewNext",502,777,102,42);
+        if (Vehicles().Num()>1) { Hit("MenuVehiclePrev",461,161,38,48); Hit("MenuVehicleNext",500,161,42,48); }
+        Hit("GarageCard",60,119,400,124);
+        const bool MultiTrack=Tracks().Num()>1;
+        const bool MultiVar=GetTrack(Car->Menu).Variations.Num()>1;
+        Hit("TrackCard",60,729,MultiTrack?442:526,MultiVar?47:94);
+        if (MultiTrack) { Hit("MenuTrackPrev",505,735,41,40); Hit("MenuTrackNext",547,735,42,40); }
+        if (MultiVar) { Hit("MenuVariationPrev",184,777,110,42); Hit("MenuVariationNext",295,777,108,42); }
     }
     else if (Garage)
     {
-        for (int I=0;I<TourMenu::Vehicles().Num();++I)
+        for (int I=0;I<Vehicles().Num();++I)
             Hit(FName(*FString::Printf(TEXT("VehicleCard%d"),I)),70+269*I,739,261,74);
-        Hit("Details",470,840,277,42);
+        Hit("Details",526,840,198,42);
     }
     else
     {
         for (int I=0;I<3;++I)
-        {
-            Hit(FName(*FString::Printf(TEXT("View%d"),I)),88+120*I,658,118,51);
             Hit(FName(*FString::Printf(TEXT("RaceMode%d"),I)),72+174*I,741,170,70);
-        }
-        Hit("Details",462,658,200,51);
+        Hit("Details",526,840,218,42);
     }
 }
 
@@ -214,8 +240,10 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
     X=(X-W*.5f)/S+800;
     Y=(Y-H*.5f)/S+450;
     auto& M=Car.SettingsMenu;
-    if (X>=1370 && Y>=840 && Y<=882) { Car.CloseSettings(); return false; }
-    if (M.bDirty && ApplyBtn.Contains(V(X,Y))) { Car.SaveAndApplySettings(); return false; }
+    const bool IsCredits=M.Category==int(ECategory::Credits);
+    if (SettingsBackBtn.Contains(V(X,Y))) { Car.CloseSettings(); return false; }
+    if (!IsCredits && ResetBtn.Contains(V(X,Y))) { Car.StageResetSettingsDefaults(); return false; }
+    if (!IsCredits && M.bDirty && ApplyBtn.Contains(V(X,Y))) { Car.SaveAndApplySettings(); return false; }
     if (Y>=25 && Y<=91 && Car.IsInMenu())
     {
         if (X>=470 && X<610) { Car.CloseSettings(); Car.FinishMenuPage(true); return false; }
@@ -224,22 +252,11 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
     }
     if (Y>=226 && Y<291)
     {
-        for (int I=0;I<7;++I)
-            if (FMath::Abs(X-Categories[I])<(I==2?120:90)) M.MoveCategory(I-M.Category);
+        for (int I=0;I<CategoryCount;++I)
+            if (FMath::Abs(X-Categories[I])<112) { M.MoveCategory(I-M.Category); break; }
         return false;
     }
-    if (M.Category==int(ECategory::CameraDisplay))
-    {
-        for (int T=0;T<4;++T)
-        {
-            if (UpscaleTiles[T].Contains(V(X,Y)))
-            {
-                Car.ApplyUpscalingQuickControl(UpscaleIds[T],1);
-                return false;
-            }
-        }
-    }
-    if (X<96 || X>936 || Y<315 || Y>=779) return false;
+    if (IsCredits || X<96 || X>936 || Y<315 || Y>=779) return false;
     const int Row=FirstRow(M)+int((Y-315)/58);
     if (Row>=M.RowCount()) return false;
     M.MoveSelection(Row-M.Selection);
@@ -247,7 +264,7 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
     if (!Def) return false;
     if (Def->Kind==EOptionKind::Choice || Def->Kind==EOptionKind::Slider)
     {
-        Car.AdjustSettingsDraft(Def->Id,X<750?-1:1);
+        if (X>=575) Car.AdjustSettingsDraft(Def->Id,X<750?-1:1);
         return false;
     }
     return true;

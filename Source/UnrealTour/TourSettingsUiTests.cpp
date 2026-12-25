@@ -115,8 +115,9 @@ namespace
                     H.Car->SettingsMenu.Selection==0 &&
                     H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
+                // Cycle through all 6 categories with E and verify wrap back to 0.
                 LoopKey=EKeys::E;
-                LoopCount=5;
+                LoopCount=6;
                 Stage=3;
                 return false;
             case 3:
@@ -129,73 +130,64 @@ namespace
                 Stage=4;
                 return false;
             case 4:
-                if (!CheckText(TEXT("Q/E changes category to System"),
-                    H.Car->SettingsMenu.Category==5 && H.Car->SettingsMenu.Selection==0)) return true;
-                Tap(H, EKeys::Enter, 5);
+                if (!CheckText(TEXT("Q/E cycles all 6 categories cleanly and wraps to 0"),
+                    H.Car->SettingsMenu.Category==0 && H.Car->SettingsMenu.Selection==0 &&
+                    H.Car->SettingsMenu.bDirty)) return true;
+                // Unified Apply & Save hotkey (F) works directly from any editable tab.
+                Tap(H, EKeys::F, 5);
                 return false;
             case 5:
             {
                 FString FileText;
                 const bool bRead=FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
-                if (!CheckText(TEXT("Save & Apply commits Corner Brake Assist and writes UserSettings.ini"),
+                if (!CheckText(TEXT("Apply & Save (F) commits Corner Brake Assist and writes UserSettings.ini"),
                     H.Car->Settings.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty==false && !H.Car->SettingsStatus.IsEmpty() &&
                     bRead && FileText.Contains(TEXT("[Brakes]")) && FileText.Contains(TEXT("Assist=1"))))
                     return true;
-                Tap(H, EKeys::Down, 6);
+                // Unified Reset Defaults hotkey (R) stages factory defaults from any editable tab.
+                Tap(H, EKeys::R, 6);
                 return false;
             }
             case 6:
-                if (!CheckText(TEXT("Reset Defaults row selected"),
-                    H.Car->SettingsMenu.Selection==1 &&
-                    H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::ActionResetDefaults))
-                    return true;
-                Tap(H, EKeys::Enter, 7);
-                return false;
-            case 7:
-                if (!CheckText(TEXT("Reset Defaults stages default draft"),
+                if (!CheckText(TEXT("Reset Defaults (R) stages default draft and marks dirty"),
                     !H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
-                Tap(H, EKeys::Up, 8);
+                Tap(H, EKeys::F, 7);
                 return false;
-            case 8:
-                if (!CheckText(TEXT("Save & Apply row selected for defaults"),
-                    H.Car->SettingsMenu.Selection==0)) return true;
-                Tap(H, EKeys::Enter, 9);
-                return false;
-            case 9:
+            case 7:
             {
                 FString FileText;
                 const bool bRead=FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
-                if (!CheckText(TEXT("Reset Defaults + Save & Apply persists defaults"),
+                if (!CheckText(TEXT("Reset Defaults + Apply & Save (F) persists defaults"),
                     !H.Car->Settings.bBrakeAssist &&
                     !H.Car->SettingsMenu.bDirty && bRead && FileText.Contains(TEXT("Assist=0"))))
                     return true;
-                Tap(H, EKeys::Escape, 10);
+                Tap(H, EKeys::Escape, 8);
                 return false;
             }
-            case 10:
+            case 8:
                 if (!CheckText(TEXT("Escape closes menu without quitting the game"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
-                Tap(H, EKeys::Gamepad_Special_Right, 11);
+                Tap(H, EKeys::Gamepad_Special_Right, 9);
                 return false;
-            case 11:
+            case 9:
                 if (!CheckText(TEXT("Gamepad Start opens Settings"),H.Car->SettingsMenu.bOpen)) return true;
-                Tap(H, EKeys::Gamepad_DPad_Right, 12);
+                Tap(H, EKeys::Gamepad_DPad_Right, 10);
                 return false;
-            case 12:
+            case 10:
                 if (!CheckText(TEXT("Gamepad D-pad adjusts staged setting"),
                     H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
-                Tap(H, EKeys::Gamepad_FaceButton_Right, 13);
+                Tap(H, EKeys::Gamepad_FaceButton_Right, 11);
                 return false;
-            case 13:
+            case 11:
                 if (!CheckText(TEXT("Gamepad B closes and discards unsaved edits"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested() &&
                     !H.Car->Settings.bBrakeAssist)) return true;
-                Tap(H, EKeys::F1, 14);
+                Tap(H, EKeys::F1, 12);
                 return false;
-            case 14:
+            case 12:
             {
                 if (!CheckText(TEXT("F1 re-opens Settings for DLSS/Upscaling UI check"),
                     H.Car->SettingsMenu.bOpen)) return true;
@@ -220,10 +212,10 @@ namespace
                     H.Car->Settings.Upscaler == TourSettings::EUpscaler::Native &&
                     H.Car->LastUpscalingApply.AppliedMode == TourSettings::EUpscaler::Native))
                     return true;
-                Tap(H, EKeys::Escape, 15);
+                Tap(H, EKeys::Escape, 13);
                 return false;
             }
-            case 15:
+            case 13:
                 if (!CheckText(TEXT("Escape closes Settings after Upscaling check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));

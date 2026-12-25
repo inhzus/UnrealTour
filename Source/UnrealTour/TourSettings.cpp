@@ -674,24 +674,24 @@ const TArray<FOptionDef>& Options()
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::LaunchControl, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Launch Control"), TEXT("Assists"), TEXT("Launch"),
             TEXT("Standstill full-throttle launch ramp and traction limiting (on by default).")},
+        {ESettingId::CameraView, ECategory::Driving, EOptionKind::Choice, TEXT("Driving Camera"), TEXT("Camera"), TEXT("View"),
+            TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V while driving to cycle).")},
+        {ESettingId::FovOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
+            TEXT("Added to the dynamic chase/hood driving FOV in degrees."),
+            -12.0, 18.0, 1.0, false, TEXT("DEG")},
+        {ESettingId::HeightOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Camera Height Offset"), TEXT("Camera"), TEXT("HeightOffsetCm"),
+            TEXT("Raises or lowers the chase/hood driving camera mount by centimetres."),
+            -30.0, 50.0, 5.0, false, TEXT("CM")},
+        {ESettingId::Hud, ECategory::Driving, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
+            TEXT("Show the in-game driving HUD. Settings (F1) and its overlay stay available.")},
+        {ESettingId::PerfOverlay, ECategory::Driving, EOptionKind::Choice, TEXT("Performance Overlay"), TEXT("Display"), TEXT("PerfOverlay"),
+            TEXT("Real-time top-left performance telemetry (FPS, 1% low, frame times, GPU load & VRAM). Press F3 in-game to cycle.")},
         {ESettingId::CornerAdvice, ECategory::Driving, EOptionKind::Toggle, TEXT("Corner Advice"), TEXT("Driving"), TEXT("CornerAdvice"),
             TEXT("Show the manual corner/brake guidance panel (B toggles for the current drive).")},
         {ESettingId::AiDifficulty, ECategory::Driving, EOptionKind::Choice, TEXT("AI Driver Difficulty"), TEXT("AI"), TEXT("Difficulty"),
             TEXT("Racing AI skill tier: Low (conservative), Medium (clean out-in-out), High (full trail-braking & apex kerb). -TourAIDifficulty overrides.")},
         {ESettingId::AiSpeedCap, ECategory::Driving, EOptionKind::Choice, TEXT("AI Speed Cap"), TEXT("AI"), TEXT("SpeedCapKph"),
             TEXT("Speed cap for interactive -TourAI runs; Script Default is uncapped (benchmark 173). -TourCap overrides.")},
-        {ESettingId::CameraView, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Camera View"), TEXT("Camera"), TEXT("View"),
-            TEXT("Default chase camera on start: Close, Far or Hood (V cycles during a drive).")},
-        {ESettingId::FovOffset, ECategory::CameraDisplay, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
-            TEXT("Added to the dynamic chase/hood FOV in degrees."),
-            -12.0, 18.0, 1.0, false, TEXT("DEG")},
-        {ESettingId::HeightOffset, ECategory::CameraDisplay, EOptionKind::Slider, TEXT("Camera Height Offset"), TEXT("Camera"), TEXT("HeightOffsetCm"),
-            TEXT("Raises or lowers the chase/hood camera mount by centimetres."),
-            -30.0, 50.0, 5.0, false, TEXT("CM")},
-        {ESettingId::Hud, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
-            TEXT("Show the in-game HUD. Settings (F1) and its overlay stay available.")},
-        {ESettingId::PerfOverlay, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Performance Overlay"), TEXT("Display"), TEXT("PerfOverlay"),
-            TEXT("Real-time top-left performance telemetry (FPS, 1% low, frame times, GPU load & VRAM). Press F3 in-game to cycle.")},
         {ESettingId::WindowMode, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Window Mode"), TEXT("Display"), TEXT("WindowMode"),
             TEXT("Launch Default keeps launcher/engine windowing; Fullscreen/Windowed are applied with r.SetRes.")},
         {ESettingId::Resolution, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Resolution"), TEXT("Display"), TEXT("Resolution"),
@@ -747,12 +747,6 @@ const TArray<FOptionDef>& Options()
             TEXT("Invert DirectInput8 steering-wheel constant-force polarity for reversed wheel drivers.")},
         {ESettingId::WheelRotationDeg, ECategory::Controls, EOptionKind::Choice, TEXT("Wheel Rotation"), TEXT("Controls"), TEXT("WheelRotationDeg"),
             TEXT("Hardware steering-wheel lock-to-lock rotation angle (540 DEG Huracan GT3 default).")},
-        {ESettingId::ActionApplySave, ECategory::System, EOptionKind::Action, TEXT("Save & Apply"), TEXT(""), TEXT(""),
-            TEXT("Apply all pending changes live and write Saved/UserSettings.ini.")},
-        {ESettingId::ActionResetDefaults, ECategory::System, EOptionKind::Action, TEXT("Reset Defaults"), TEXT(""), TEXT(""),
-            TEXT("Stage factory defaults (current behavior); press Save & Apply to persist.")},
-        {ESettingId::ActionClose, ECategory::System, EOptionKind::Action, TEXT("Close"), TEXT(""), TEXT(""),
-            TEXT("Close the settings screen; unsaved edits are discarded.")},
     };
     return Table;
 }
@@ -768,12 +762,11 @@ const TCHAR* CategoryName(ECategory Category)
 {
     switch (Category)
     {
-    case ECategory::PhysicsBrakes: return TEXT("PHYSICS & BRAKES");
-    case ECategory::Driving: return TEXT("DRIVING & ASSISTS");
-    case ECategory::CameraDisplay: return TEXT("CAMERA & DISPLAY");
+    case ECategory::PhysicsBrakes: return TEXT("ASSISTS & PHYSICS");
+    case ECategory::Driving: return TEXT("DRIVING & CAMERA");
+    case ECategory::CameraDisplay: return TEXT("DISPLAY & DLSS");
     case ECategory::Audio: return TEXT("AUDIO");
     case ECategory::Controls: return TEXT("CONTROLS");
-    case ECategory::System: return TEXT("SYSTEM");
     case ECategory::Credits: return TEXT("CREDITS");
     default: return TEXT("");
     }
@@ -1117,7 +1110,7 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
     if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
     FString Content;
     Content += TEXT("; UnrealTour user settings (in-game Settings screen, F1 / gamepad Start).\n");
-    Content += TEXT("; Delete this file, or use Settings > System > Reset Defaults + Save & Apply, to restore defaults.\n");
+    Content += TEXT("; Delete this file, or use Reset Defaults (R) + Apply & Save (F) in Settings, to restore defaults.\n");
     Content += TEXT("; Command-line flags override these values for that launch.\n\n");
     int32 SectionCount = 0;
     const TCHAR* const* Sections = SectionOrder(SectionCount);
@@ -1743,13 +1736,7 @@ EMenuAction FTourSettingsMenu::ActivateSelected()
 {
     if (!bOpen) return EMenuAction::None;
     const ESettingId Id = SelectedId();
-    if (Id == ESettingId::ActionApplySave) return EMenuAction::ApplyAndSave;
-    if (Id == ESettingId::ActionResetDefaults)
-    {
-        ResetDefaults();
-        return EMenuAction::ResetDefaults;
-    }
-    if (Id == ESettingId::ActionClose) return EMenuAction::Close;
+    if (Id == ESettingId::Count) return EMenuAction::None;
     if (ActivateValue(Draft, Id)) bDirty = true;
     return EMenuAction::None;
 }

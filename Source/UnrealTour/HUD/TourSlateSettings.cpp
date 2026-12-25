@@ -26,26 +26,33 @@ void FPanel::Settings(const ATourDriver& Car) const
     using namespace TourSettings;
     const auto& M=Car.SettingsMenu;
     const auto& Caps=Car.CachedUpscalingCaps;
-    HeaderBar(3);
+    const bool IsCredits=M.Category==int(ECategory::Credits);
+    HeaderBar(3,Car.IsInMenu());
     GlassBox(60,130,1480,680,RGB(0x09111c,.76f),22);
     Text(100,187,TEXT("Settings"),38,Paper,430,false,"BoldItalic");
-    if (M.bDirty)
+    if (!IsCredits)
     {
-        Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Lime,10);
-        Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,TEXT("APPLY & SAVE   (F)"),13,Ink,ApplyBtn.W-16,true);
+        GlassBox(ResetBtn.X,ResetBtn.Y,ResetBtn.W,ResetBtn.H,RGB(0x0d1724,.82f),10,Edge);
+        Text(ResetBtn.X+ResetBtn.W*.5f,ResetBtn.Y+ResetBtn.H*.5f,TEXT("RESET DEFAULTS  (R)"),11,Mist,ResetBtn.W-16,true);
+        if (M.bDirty)
+        {
+            Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Lime,10);
+            Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,TEXT("APPLY & SAVE  (F)"),13,Ink,ApplyBtn.W-16,true);
+        }
+        else
+        {
+            GlassBox(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,RGB(0x0b131e,.55f),10,RGB(0xffffff,.08f));
+            Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,TEXT("SAVED"),12,RGB(0x64748b),ApplyBtn.W-16,true);
+        }
     }
-    else
+    Text(1445,186,FString::Printf(TEXT("%02d  /  %02d"),M.Category+1,CategoryCount),14,Lime,90,true);
+    for (int I=0;I<CategoryCount;++I)
     {
-        Text(1185,186,TEXT("CURRENT PROFILE"),12,Mist,195);
-    }
-    Text(1445,186,FString::Printf(TEXT("%02d  /  07"),M.Category+1),14,Lime,90,true);
-    for (int I=0;I<7;++I)
-    {
-        Text(Categories[I],258,FString::Printf(TEXT("%02d   %s"),I+1,*FString(CategoryName(ECategory(I))).ToUpper()),13,I==M.Category?Lime:Paper,I==2?246:165,true);
-        if (I==M.Category) Box(Categories[I]-70,286,140,3,Lime);
+        Text(Categories[I],258,FString::Printf(TEXT("%02d   %s"),I+1,*FString(CategoryName(ECategory(I))).ToUpper()),13,I==M.Category?Lime:Paper,212,true);
+        if (I==M.Category) Box(Categories[I]-76,286,152,3,Lime);
     }
     Box(100,289,1400,1,Rule);
-    if (M.Category==int(ECategory::Credits))
+    if (IsCredits)
     {
 #include "../Menu/TourCredits.inl"
         for (int I=0;I<5;++I)
@@ -63,7 +70,7 @@ void FPanel::Settings(const ATourDriver& Car) const
     }
     else
     {
-        const bool IsCamDisplay=M.Category==int(ECategory::CameraDisplay);
+        const bool IsDisplayDlss=M.Category==int(ECategory::CameraDisplay);
         auto RowAvailable=[&](ESettingId Id,FString* OutReason=nullptr) -> bool
         {
             if (Id==ESettingId::Upscaler)
@@ -103,12 +110,11 @@ void FPanel::Settings(const ATourDriver& Car) const
                 GlassBox(666,Y-14,168,28,RGB(0x0b121c,.75f),14,On?RGB(0xff9846,.55f):RGB(0xffffff,.10f));
                 Text(750,Y,TEXT("UNAVAILABLE"),11,On?Amber:MutedText,148,true);
             }
-            else if (D->Kind!=EOptionKind::Action)
+            else
             {
                 Arrow(599,Y,-1,On?Ink:Paper); Arrow(900,Y,1,On?Ink:Paper);
                 Text(750,Y,CleanValue(ValueText(M.Draft,Id)),15,On?Ink:Paper,251,true);
             }
-            else Arrow(900,Y,1,On?Ink:Paper);
         }
         Box(980,323,1,445,Rule);
         if (const auto* D=FindOption(M.SelectedId()))
@@ -121,7 +127,7 @@ void FPanel::Settings(const ATourDriver& Car) const
             FString(D->Description).ParseIntoArrayWS(Words);
             FString Line;
             int Y=416;
-            const int MaxLines=IsCamDisplay?3:5;
+            const int MaxLines=IsDisplayDlss?3:5;
             int Drawn=0;
             for (const auto& Word:Words)
             {
@@ -135,62 +141,56 @@ void FPanel::Settings(const ATourDriver& Car) const
             if (!Line.IsEmpty() && Drawn<MaxLines) { Text(1012,Y,Line,13,Mist,470,false,"Regular"); Y+=22; }
             if (!SelAvail && !SelReason.IsEmpty())
             {
-                const float BannerY=IsCamDisplay?462.f:float(Y+12);
+                const float BannerY=IsDisplayDlss?478.f:float(Y+12);
                 GlassBox(1012,BannerY,476,34,RGB(0x2a180d,.88f),9,RGB(0xff9846,.55f));
                 Text(1026,BannerY+17,FString::Printf(TEXT("LOCKED  ·  %s"),*SelReason),11,Amber,448);
             }
             else if (D->Id==ESettingId::Upscaler && !Caps.bDlssAvailable && !SelReason.IsEmpty())
             {
-                GlassBox(1012,462,476,34,RGB(0x1e2430,.85f),9,RGB(0xffffff,.16f));
-                Text(1026,479,FString::Printf(TEXT("DLSS INFO  ·  %s"),*SelReason),11,Mist,448);
+                GlassBox(1012,478,476,34,RGB(0x1e2430,.85f),9,RGB(0xffffff,.16f));
+                Text(1026,495,FString::Printf(TEXT("DLSS INFO  ·  %s"),*SelReason),11,Mist,448);
             }
         }
-        if (IsCamDisplay)
+        if (IsDisplayDlss)
         {
-            GlassBox(1012,504,476,236,RGB(0x050c15,.68f),14,RGB(0xffffff,.16f));
-            Text(1028,526,TEXT("DLSS 4.5  ·  UPSCALING"),11,Lime,190);
+            // Read-only live upscaling telemetry summary (no duplicate buttons; left list is the single source of truth).
+            GlassBox(1012,524,476,210,RGB(0x050c15,.62f),14,RGB(0xffffff,.12f));
+            Text(1028,546,TEXT("UPSCALING & LATENCY"),11,Lime,185);
             const FString LiveStatus=FormatLiveUpscaling(Car.LastUpscalingApply);
             const bool DlssLive=Car.LastUpscalingApply.bDlssActive;
-            GlassBox(1216,513,258,26,RGB(0x0d1826,.92f),13,DlssLive?RGB(0xdcff39,.50f):RGB(0xffffff,.14f));
-            Box(1228,523,6,6,DlssLive?Lime:Mist,3,1);
-            Text(1242,526,LiveStatus,10,DlssLive?Paper:Mist,222);
+            GlassBox(1214,533,260,26,RGB(0x0d1826,.92f),13,DlssLive?RGB(0xdcff39,.50f):RGB(0xffffff,.14f));
+            Box(1226,543,6,6,DlssLive?Lime:Mist,3,1);
+            Text(1240,546,LiveStatus,10,DlssLive?Paper:Mist,224);
+            Box(1028,570,444,1,Rule);
 
-            const TCHAR* TileTitles[4]={TEXT("UPSCALER"),TEXT("NVIDIA REFLEX"),TEXT("RAY RECONSTRUCTION"),TEXT("FRAME GENERATION")};
+            const TCHAR* RowNames[4]={TEXT("Upscaler"),TEXT("NVIDIA Reflex"),TEXT("Ray Reconstruction"),TEXT("Frame Generation")};
             for (int T=0;T<4;++T)
             {
                 const ESettingId Tid=UpscaleIds[T];
-                const FArea& BoxR=UpscaleTiles[T];
+                const float RY=592.f+T*35.f;
                 FString TReason;
                 const bool TAvail=RowAvailable(Tid,&TReason);
-                const bool TSelected=M.SelectedId()==Tid;
                 const bool TActive=(Tid==ESettingId::Upscaler && IsDlssUpscaler(M.Draft.Upscaler)) ||
                     (Tid==ESettingId::Reflex && M.Draft.bReflex) ||
                     (Tid==ESettingId::RayReconstruction && M.Draft.bRayReconstruction) ||
                     (Tid==ESettingId::FrameGeneration && M.Draft.FrameGeneration>=2);
-                const C TileFill=!TAvail?RGB(0x070d16,.55f):TActive?RGB(0x132018,.86f):RGB(0x0c1522,.82f);
-                const C TileEdge=TSelected?Lime:(!TAvail?RGB(0xffffff,.08f):TActive?RGB(0xdcff39,.48f):RGB(0xffffff,.16f));
-                GlassBox(BoxR.X,BoxR.Y,BoxR.W,BoxR.H,TileFill,10,TileEdge);
-                Text(BoxR.X+14,BoxR.Y+18,TileTitles[T],10,!TAvail?MutedText:(TActive?Lime:Mist),BoxR.W-28);
-                const FString ValText=!TAvail?FString(TEXT("UNAVAILABLE")):CleanValue(ValueText(M.Draft,Tid));
-                Text(BoxR.X+14,BoxR.Y+42,ValText,14,!TAvail?MutedText:Paper,BoxR.W-28);
-                FString SubText;
-                if (!TAvail) SubText=TReason;
-                else if (Tid==ESettingId::Upscaler) SubText=Caps.bDlssAvailable?TEXT("Click to cycle · Live"):TEXT("TSR modes · Click to cycle");
-                else if (Tid==ESettingId::Reflex) SubText=TEXT("Low-latency · Click to toggle");
-                else if (Tid==ESettingId::RayReconstruction) SubText=TEXT("DLSS-RR denoiser · Live");
-                else SubText=TEXT("2x/3x/4x · Auto-enables Reflex");
-                Text(BoxR.X+14,BoxR.Y+64,SubText,9,!TAvail?Amber:Mist,BoxR.W-26,false,"Regular");
+                Text(1030,RY,RowNames[T],12,TAvail?Mist:MutedText,200);
+                const FString ValText=!TAvail?FString(TEXT("Unavailable")):CleanValue(ValueText(M.Draft,Tid));
+                Text(1246,RY,ValText,12,!TAvail?Amber:(TActive?Lime:Paper),226);
             }
         }
         const bool StatusWarn=Car.SettingsStatus.StartsWith(TEXT("Save failed")) || Car.SettingsStatus.Contains(TEXT("Unavailable")) ||
             Car.SettingsStatus.Contains(TEXT("Requires")) || Car.SettingsStatus.Contains(TEXT("Disabled"));
         const C StatusCol=Car.SettingsStatus.IsEmpty()?Mist:(StatusWarn?Amber:Lime);
-        const FString DefaultHint=IsCamDisplay?TEXT("Click any upscaling tile to apply live, or press F to Apply & Save.")
-            :TEXT("Press F / Y or click Apply & Save (or 06 System) to persist.");
+        const FString DefaultHint=M.bDirty
+            ?TEXT("Unsaved changes staged — click Apply & Save or press F.")
+            :TEXT("Press R to stage factory defaults, or ESC / B to return.");
         Text(1012,768,Car.SettingsStatus.IsEmpty()?DefaultHint:Car.SettingsStatus,12,StatusCol,476);
     }
     GlassBox(60,840,1480,42,Glass,18);
-    Text(88,861,TEXT("Q E / LB RB   Category       W S   Select       A D   Adjust       ENTER / A   Activate       F / Y   Apply & Save"),12,Paper,1160);
+    Text(88,861,IsCredits
+        ?TEXT("Q E / LB RB   Category")
+        :TEXT("Q E / LB RB   Category       W S   Select       A D   Adjust       R   Reset       F / Y   Apply & Save"),12,Paper,1210);
     Text(1380,861,TEXT("ESC  /  B    Back"),12,Paper,142);
 }
 }

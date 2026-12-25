@@ -60,10 +60,17 @@ namespace
         return H.Geometry.LocalToAbsolute(Normalized * FVector2D(H.Geometry.GetLocalSize()));
     }
 
-    void DispatchKeyDown(const FMenuHarness& H, FKey Key)
+    void DispatchKey(const FMenuHarness& H, FKey Key, bool bDown)
     {
         const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
-        H.Viewport->OnKeyDown(H.Geometry, Event);
+        if (bDown) H.Viewport->OnKeyDown(H.Geometry, Event);
+        else H.Viewport->OnKeyUp(H.Geometry, Event);
+    }
+
+    void DispatchKeyDown(const FMenuHarness& H, FKey Key)
+    {
+        DispatchKey(H, Key, true);
+        DispatchKey(H, Key, false);
     }
 
     void DispatchLeftClick(const FMenuHarness& H, FVector2D Pixel)
@@ -185,11 +192,20 @@ namespace
                 const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
                 if (POV.ProjectionMode != ECameraProjectionMode::Perspective || POV.FOV < 30.f || POV.FOV > 65.f)
                     return Fail(TEXT("Menu camera is not framed on the live showroom"));
-                for (const TCHAR* Name : {TEXT("MenuStart"), TEXT("MenuSettings"), TEXT("MenuQuit"), TEXT("MenuVehiclePrev"), TEXT("MenuVehicleNext"),
-                     TEXT("MenuTrackPrev"), TEXT("MenuTrackNext"), TEXT("MenuVariationPrev"), TEXT("MenuVariationNext"),
-                     TEXT("MenuMapViewPrev"), TEXT("MenuMapViewNext"), TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3")})
+                for (const TCHAR* Name : {TEXT("MenuStart"), TEXT("MenuSettings"), TEXT("MenuQuit"),
+                     TEXT("MenuVehiclePrev"), TEXT("MenuVehicleNext"), TEXT("TrackCard"),
+                     TEXT("ModePrev"), TEXT("ModeNext"),
+                     TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3")})
                 {
                     if (!H.Hud->GetHitBoxWithName(FName(Name))) return Fail(TEXT("Expected menu hitbox missing"));
+                }
+                // Context-inappropriate camera-angle buttons, dead single-track/variation arrows, and Solo-disabled AI controls must not exist on Home.
+                for (const TCHAR* Removed : {TEXT("MenuMapViewPrev"), TEXT("MenuMapViewNext"),
+                     TEXT("MenuTrackPrev"), TEXT("MenuTrackNext"),
+                     TEXT("MenuVariationPrev"), TEXT("MenuVariationNext"),
+                     TEXT("LessAI"), TEXT("MoreAI"), TEXT("DiffPrev"), TEXT("DiffNext")})
+                {
+                    if (H.Hud->GetHitBoxWithName(FName(Removed))) return Fail(TEXT("Removed or disabled hitbox still present on Home"));
                 }
                 TourMenu::SetSettingsHook([this](ATourDriver&)
                 {
@@ -239,17 +255,7 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::MapView)) return Fail(TEXT("Up did not move focus to Map View"));
-                DispatchKeyDown(H, EKeys::Up);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Variation)) return Fail(TEXT("Up did not move focus to Layout"));
-                DispatchKeyDown(H, EKeys::Up);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Track)) return Fail(TEXT("Up did not move focus to Circuit"));
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Track)) return Fail(TEXT("Up did not skip removed MapView/single-variation and focus Track"));
                 DispatchKeyDown(H, EKeys::Up);
             });
             Check([this](const FMenuHarness& H)
@@ -265,28 +271,20 @@ namespace
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Paint != 0) return Fail(TEXT("Left did not return to the first paint"));
-                // Gamepad map-view navigation: focus Map View and press D-pad Right twice.
-                H.Car->MenuSetFocus(TourMenu::EFocus::MapView);
             });
-            Steps.Add([](const FMenuHarness& H) { DispatchKeyDown(H, EKeys::Gamepad_DPad_Right); });
+            // Bidirectional session mode arrows on Home.
+            Click({750,777},TEXT("ModeNext"));
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown) return Fail(TEXT("Gamepad D-pad Right did not change map view"));
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Race) return Fail(TEXT("ModeNext did not advance to Race vs AI"));
+                if (!H.Hud->GetHitBoxWithName(TEXT("LessAI")) || !H.Hud->GetHitBoxWithName(TEXT("MoreAI")) ||
+                    !H.Hud->GetHitBoxWithName(TEXT("DiffPrev")) || !H.Hud->GetHitBoxWithName(TEXT("DiffNext")))
+                    return Fail(TEXT("AI/Difficulty hitboxes did not activate in Race vs AI"));
             });
+            Click({640,777},TEXT("ModePrev"));
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic) return Fail(TEXT("Gamepad D-pad Right did not advance map view"));
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Left);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown) return Fail(TEXT("Gamepad D-pad Left did not step back to Top-Down"));
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Left);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit) return Fail(TEXT("Gamepad D-pad Left did not return to Orbit"));
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Solo) return Fail(TEXT("ModePrev did not step back to Solo"));
             });
             Click({690,55},TEXT("OpenVehicle"));
             Click({888,776},TEXT("MenuPaint1"));
@@ -302,9 +300,15 @@ namespace
                     return Fail(TEXT("Back did not restore the original paint"));
             });
             Click({844,55},TEXT("OpenTrack"));
+            Check([this](const FMenuHarness& H)
+            {
+                // Circuit page must have zero Orbit/Top-Down/Cinematic camera buttons.
+                for (const TCHAR* Removed : {TEXT("View0"), TEXT("View1"), TEXT("View2")})
+                    if (H.Hud->GetHitBoxWithName(FName(Removed))) return Fail(TEXT("Camera view button still present on Circuit page"));
+            });
             Click({326,776},TEXT("RaceMode1"));
-            Click({960,790},TEXT("MoreAI"));
-            Click({1092,790},TEXT("Difficulty"));
+            Click({920,790},TEXT("MoreAI"));
+            Click({1130,790},TEXT("DiffNext"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race || H.Car->Menu.AICount!=3 ||
@@ -324,35 +328,37 @@ namespace
                     return Fail(TEXT("Cancel did not restore the session"));
             });
             Click({844,55},TEXT("OpenTrack"));
-            Click({268,684},TEXT("View1"));
-            Click({554,684},TEXT("Details"));
+            Click({326,776},TEXT("RaceMode1"));
+            Click({635,861},TEXT("Details"));
             Check([this](const FMenuHarness& H)
             {
-                if (!H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
-                    return Fail(TEXT("Track guide did not follow view selection"));
+                if (!H.Car->bMenuDetails || H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
+                    return Fail(TEXT("Circuit guide toggle or race mode selection failed"));
                 DispatchKeyDown(H,EKeys::G);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->IsSettingsOpen() || H.Hud->GetHitBoxWithName(TEXT("Confirm")))
-                    return Fail(TEXT("Settings failed to suspend the track guide"));
+                    return Fail(TEXT("Settings failed to suspend the circuit page"));
                 DispatchKeyDown(H,EKeys::Gamepad_Special_Right);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Track ||
-                    !H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
-                    return Fail(TEXT("Start did not close Settings and restore the track guide"));
+                    !H.Car->bMenuDetails || H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
+                    return Fail(TEXT("Start did not close Settings and restore the circuit page"));
             });
             Click({1350,773},TEXT("Confirm"));
             Click({995,55},TEXT("MenuSettings"));
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home ||
-                    H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
-                    return Fail(TEXT("Settings click or camera confirmation failed"));
+                    H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
+                    return Fail(TEXT("Settings click or circuit confirmation failed"));
                 DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
             });
+            // Reset to Solo before Start Drive so single-car assertions stay exact.
+            Click({640,777},TEXT("ModePrev"));
             Click(FVector2D(185, 269), TEXT("MenuPaint2"));
             Check([this](const FMenuHarness& H)
             {

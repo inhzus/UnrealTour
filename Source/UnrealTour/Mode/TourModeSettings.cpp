@@ -443,6 +443,14 @@ bool ATourDriver::ApplyUpscalingQuickControl(TourSettings::ESettingId Id, int32 
     return true;
 }
 
+void ATourDriver::StageResetSettingsDefaults()
+{
+    if (!SettingsMenu.bOpen) return;
+    SettingsMenu.ResetDefaults();
+    SettingsStatus = TEXT("Defaults staged — press Apply & Save (F) to persist");
+    SettingsStatusUntil = float(Time) + 4.f;
+}
+
 void ATourDriver::HandleSettingsInput(APlayerController* PC)
 {
     if (!PC || !SettingsMenu.bOpen || SettingsOpenedFrame == GFrameCounter) return;
@@ -464,6 +472,12 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
         AdjustSettingsDraft(SettingsMenu.SelectedId(), -1);
     if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right))
         AdjustSettingsDraft(SettingsMenu.SelectedId(), 1);
+    if ((Pressed(EKeys::R) || Pressed(EKeys::Gamepad_FaceButton_Left)) &&
+        SettingsMenu.Category != int32(TourSettings::ECategory::Credits))
+    {
+        StageResetSettingsDefaults();
+        return;
+    }
     if ((Pressed(EKeys::F) || Pressed(EKeys::Gamepad_FaceButton_Top)) && SettingsMenu.bDirty)
     {
         SaveAndApplySettings();
@@ -474,21 +488,7 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
     if (ClickActivate || Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
     {
         const TourSettings::ESettingId SelId = SettingsMenu.SelectedId();
-        if (SelId == TourSettings::ESettingId::ActionApplySave)
-        {
-            SaveAndApplySettings();
-        }
-        else if (SelId == TourSettings::ESettingId::ActionResetDefaults)
-        {
-            SettingsMenu.ResetDefaults();
-            SettingsStatus = TEXT("Defaults staged - select Save & Apply to persist");
-            SettingsStatusUntil = float(Time) + 4.f;
-        }
-        else if (SelId == TourSettings::ESettingId::ActionClose)
-        {
-            CloseSettings();
-        }
-        else
+        if (SelId != TourSettings::ESettingId::Count)
         {
             AdjustSettingsDraft(SelId, 1, true);
         }

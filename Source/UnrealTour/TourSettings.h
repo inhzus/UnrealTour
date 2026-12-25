@@ -83,9 +83,8 @@ namespace TourSettings
         CameraDisplay = 2,
         Audio = 3,
         Controls = 4,
-        System = 5,
-        Credits = 6,
-        Count = 7
+        Credits = 5,
+        Count = 6
     };
 
     enum class ESettingId : uint8
@@ -129,9 +128,6 @@ namespace TourSettings
         FfbDamping,
         FfbInvert,
         WheelRotationDeg,
-        ActionApplySave,
-        ActionResetDefaults,
-        ActionClose,
         Count
     };
 

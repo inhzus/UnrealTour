@@ -83,19 +83,22 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
     }
 
-    // Descriptor schema and category counts (GT3-only setup: PhysicsMode/BrakeMode retired from Settings UI).
-    TestEqual(TEXT("Option count"),Options().Num(),42);
-    TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
-    TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),3);
-    TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),16);
+    // Descriptor schema and category counts (6 clean tabs: Assists & Physics, Driving & Camera,
+    // Display & DLSS, Audio, Controls, Credits; redundant System action rows removed).
+    TestEqual(TEXT("Option count"),Options().Num(),39);
+    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
+    TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),8);
+    TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),11);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
-    TestEqual(TEXT("System options"),CategoryOptions(ECategory::System).Num(),3);
+    TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
     TestEqual(TEXT("PerfOverlay choice count"),ChoiceKeys(ESettingId::PerfOverlay).Num(),3);
     TestEqual(TEXT("Upscaler choice count"),ChoiceKeys(ESettingId::Upscaler).Num(),6);
     TestEqual(TEXT("WheelRotationDeg choice count"),ChoiceKeys(ESettingId::WheelRotationDeg).Num(),4);
     TestEqual(TEXT("FrameGeneration choice count"),ChoiceKeys(ESettingId::FrameGeneration).Num(),4);
-    TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("PHYSICS & BRAKES"));
+    TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("ASSISTS & PHYSICS"));
+    TestTrue(TEXT("Driving & Camera category name"),FString(CategoryName(ECategory::Driving))==TEXT("DRIVING & CAMERA"));
+    TestTrue(TEXT("Display & DLSS category name"),FString(CategoryName(ECategory::CameraDisplay))==TEXT("DISPLAY & DLSS"));
     TestTrue(TEXT("Grip value text"),ValueText(D,ESettingId::GripScale)==TEXT("100%"));
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
     TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%"));
@@ -156,26 +159,27 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Edit.TcLevel=.55;
     FTourSettingsMenu Menu;
     Menu.Open(Edit);
-    TestTrue(TEXT("Menu opens on physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
-    TestEqual(TEXT("Physics row count"),Menu.RowCount(),8);
+    TestTrue(TEXT("Menu opens on Assists & Physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
+    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),8);
     Menu.MoveSelection(99);
     TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,7);
     Menu.MoveSelection(-99);
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
-    TestTrue(TEXT("Driving category"),Menu.Category==1&&Menu.Selection==0);
-    TestTrue(TEXT("Adjust selected marks dirty"),Menu.AdjustSelected(-1)&&Menu.bDirty&&!Menu.Draft.bCornerAdvice);
-    Menu.MoveCategory(4);
-    TestTrue(TEXT("System category"),Menu.Category==5);
-    TestEqual(TEXT("System row count"),Menu.RowCount(),3);
-    Menu.MoveSelection(1);
-    TestTrue(TEXT("Reset action selected"),Menu.SelectedId()==ESettingId::ActionResetDefaults);
-    TestTrue(TEXT("Reset action stages defaults"),Menu.ActivateSelected()==EMenuAction::ResetDefaults&&
-        Menu.Draft.Equals(D)&&Menu.bDirty);
-    Menu.Selection=0;
-    TestTrue(TEXT("Apply action returned"),Menu.ActivateSelected()==EMenuAction::ApplyAndSave);
-    Menu.Selection=2;
-    TestTrue(TEXT("Close action returned"),Menu.ActivateSelected()==EMenuAction::Close);
+    TestTrue(TEXT("Driving & Camera category"),Menu.Category==1&&Menu.Selection==0);
+    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),8);
+    TestTrue(TEXT("Adjust selected driving camera marks dirty"),Menu.AdjustSelected(1)&&Menu.bDirty&&
+        Menu.Draft.CameraView==ECameraView::Far);
+    Menu.MoveCategory(1);
+    TestTrue(TEXT("Display & DLSS category"),Menu.Category==2&&Menu.Selection==0);
+    TestEqual(TEXT("Display & DLSS row count"),Menu.RowCount(),11);
+    Menu.MoveCategory(3);
+    TestTrue(TEXT("Credits category"),Menu.Category==int32(ECategory::Credits));
+    TestEqual(TEXT("Credits row count"),Menu.RowCount(),0);
+    Menu.MoveCategory(1);
+    TestTrue(TEXT("Category wraps back to 0"),Menu.Category==0);
+    Menu.ResetDefaults();
+    TestTrue(TEXT("ResetDefaults stages factory defaults and marks dirty"),Menu.Draft.Equals(D)&&Menu.bDirty);
     Menu.Close();
     TestTrue(TEXT("Close clears menu"),!Menu.bOpen&&!Menu.bDirty);
 

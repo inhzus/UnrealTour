@@ -37,13 +37,7 @@ struct FArea
     bool Contains(V P) const { return P.X>=X && P.X<X+W && P.Y>=Y && P.Y<Y+H; }
 };
 inline constexpr FArea Dock{60,729,1136,94}, Header{60,25,1480,66}, Drawer{60,130,1480,680};
-inline constexpr FArea ApplyBtn{1150,166,206,40};
-inline constexpr FArea UpscaleTiles[4]={
-    {1026,554,220,78},
-    {1254,554,220,78},
-    {1026,642,220,78},
-    {1254,642,220,78}
-};
+inline constexpr FArea ResetBtn{952,166,184,40}, ApplyBtn{1150,166,206,40}, SettingsBackBtn{1370,840,170,42};
 inline constexpr TourSettings::ESettingId UpscaleIds[4]={
     TourSettings::ESettingId::Upscaler,
     TourSettings::ESettingId::Reflex,
@@ -51,7 +45,8 @@ inline constexpr TourSettings::ESettingId UpscaleIds[4]={
     TourSettings::ESettingId::FrameGeneration
 };
 inline constexpr float Tabs[]={540,690,840,990};
-inline constexpr float Categories[]={175,365,605,825,1005,1195,1395};
+inline constexpr float Categories[]={216,450,683,917,1150,1384};
+inline constexpr int CategoryCount=6;
 inline int FirstRow(const TourSettings::FTourSettingsMenu& M)
 {
     return FMath::Clamp(M.Selection-4,0,FMath::Max(0,M.RowCount()-8));
@@ -126,7 +121,7 @@ struct FPanel
     void Map(float X,float Y,float W,double Progress=0.,const TArray<double>* Others=nullptr,
              TourTrackRegistry::ETourCircuitId TrackId=TourTrackRegistry::ETourCircuitId::SilverstoneGP,
              double Sector1Frac=double(FTourTelemetry::SplitOne)/FTourTelemetry::Bins) const;
-    void HeaderBar(int Selected) const;
+    void HeaderBar(int Selected,bool bInMenu=true) const;
     void Menu(const ATourDriver& Car) const;
     void Settings(const ATourDriver& Car) const;
     void Broadcast(const ATourDriver& Car) const;

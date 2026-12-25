@@ -15,8 +15,6 @@ namespace
     const FName HitTrackNext(TEXT("MenuTrackNext"));
     const FName HitVariationPrev(TEXT("MenuVariationPrev"));
     const FName HitVariationNext(TEXT("MenuVariationNext"));
-    const FName HitMapViewPrev(TEXT("MenuMapViewPrev"));
-    const FName HitMapViewNext(TEXT("MenuMapViewNext"));
 
     TFunction<bool(ATourDriver&)>& SettingsHookStorage()
     {
@@ -74,10 +72,12 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
         Car->MenuSetFocus(EFocus::Paint);
         return true;
     }
-    if (BoxName == TEXT("Mode")) { Car->MenuMoveRaceMode(1); return true; }
+    if (BoxName == TEXT("ModePrev")) { Car->MenuMoveRaceMode(-1); return true; }
+    if (BoxName == TEXT("ModeNext") || BoxName == TEXT("Mode")) { Car->MenuMoveRaceMode(1); return true; }
     if (BoxName == TEXT("LessAI")) { Car->MenuMoveAICount(-1); return true; }
     if (BoxName == TEXT("MoreAI")) { Car->MenuMoveAICount(1); return true; }
-    if (BoxName == TEXT("Difficulty")) { Car->CycleMenuDifficulty(); return true; }
+    if (BoxName == TEXT("DiffPrev")) { Car->CycleMenuDifficulty(-1); return true; }
+    if (BoxName == TEXT("DiffNext") || BoxName == TEXT("Difficulty")) { Car->CycleMenuDifficulty(1); return true; }
     if (BoxName == TEXT("Home")) { Car->FinishMenuPage(true); return true; }
     if (BoxName == TEXT("OpenVehicle") || BoxName == TEXT("OpenTrack")) Car->FinishMenuPage(true);
     if (BoxName == TEXT("OpenVehicle") || BoxName == TEXT("GarageCard"))
@@ -93,15 +93,9 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
         return true;
     }
     if (BoxName == TEXT("CycleLayout")) { Select(EFocus::Variation, 1); return true; }
-    if (BoxName == TEXT("CycleView")) { Select(EFocus::MapView, 1); return true; }
     if (BoxName == TEXT("Details")) { Car->bMenuDetails = !Car->bMenuDetails; return true; }
     if (BoxName == TEXT("Confirm")) { Car->FinishMenuPage(true); return true; }
     if (BoxName == TEXT("PageBack")) { Car->FinishMenuPage(false); return true; }
-    if (BoxName.ToString().StartsWith(TEXT("View")))
-    {
-        Car->MenuSetMapView(EMapView(FCString::Atoi(*BoxName.ToString().Mid(4))));
-        return true;
-    }
     if (BoxName == HitStart)
     {
         Car->MenuSetFocus(TourMenu::EFocus::Start);
@@ -126,8 +120,6 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     if (BoxName == HitTrackNext) { Select(TourMenu::EFocus::Track, 1); return true; }
     if (BoxName == HitVariationPrev) { Select(TourMenu::EFocus::Variation, -1); return true; }
     if (BoxName == HitVariationNext) { Select(TourMenu::EFocus::Variation, 1); return true; }
-    if (BoxName == HitMapViewPrev) { Select(TourMenu::EFocus::MapView, -1); return true; }
-    if (BoxName == HitMapViewNext) { Select(TourMenu::EFocus::MapView, 1); return true; }
     const FString Name = BoxName.ToString();
     if (Name.StartsWith(TEXT("MenuPaint")))
     {

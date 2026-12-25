@@ -23,6 +23,7 @@
 #include "CircuitCollisions.h"
 #include "CircuitVerge.h"
 #include "CircuitWeathering.h"
+#include "SpaCircuitBuilder.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -411,6 +412,119 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
         if (VenueGlass) VenueGlass->SetMaterial(0,MID);
         else VenueStructures->SetMaterial(WindowSection,MID);
     }
+}
+
+void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
+{
+    using namespace TourCircuit;
+    UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
+    if (!Surface)
+        Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
+    UMaterialInterface* Asphalt = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Circuit.M_Circuit"));
+    UMaterialInterface* RunoffAsphMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"));
+    UMaterialInterface* RunoffGravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"));
+    UMaterialInterface* SpaCoreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaCore.M_SpaCore"));
+    UMaterialInterface* SpaTerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
+
+    LandscapeMesh->SetMaterial(0, Surface);
+    Guardrails->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+    TyreBarriers->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+
+    ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
+    KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
+    Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ArmcoPhysMat);
+    TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
+    TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
+
+    FSpaBuildGeometry Geo;
+    BuildSpaGeometry(Survey, Geo);
+
+    FSpaNaniteLoadResult NaniteRes;
+    LoadSpaNaniteAssets(*this, VenueStructures, LandscapeMesh, NaniteRes);
+    bGuardrailsUsingNanite = NaniteRes.bLoadedGuardrails;
+    bTyreBarriersUsingNanite = NaniteRes.bLoadedTyreWalls;
+
+    // Publish watertight Chaos barrier collision meshes; hide procedural visuals when Nanite tiles replace them.
+    if (!Geo.Guardrails.Indices.IsEmpty())
+    {
+        Geo.Guardrails.Publish(Guardrails, true, 0);
+        Guardrails->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+        if (bGuardrailsUsingNanite)
+        {
+            Guardrails->SetVisibility(false, false);
+            Guardrails->SetCastShadow(false);
+        }
+    }
+    if (!Geo.TyreBarriers.Indices.IsEmpty())
+    {
+        Geo.TyreBarriers.Publish(TyreBarriers, true, 0);
+        TyreBarriers->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+        if (bTyreBarriersUsingNanite)
+        {
+            TyreBarriers->SetVisibility(false, false);
+            TyreBarriers->SetCastShadow(false);
+        }
+    }
+    if (!NaniteRes.bLoadedStructures && !Geo.Structures.Indices.IsEmpty())
+    {
+        Geo.Structures.Publish(VenueStructures, false, 0);
+        VenueStructures->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+    }
+
+    // Visual-only S/F chequered line & 3D slope-conforming grid boxes in Section 1.
+    if (!Geo.Trim.Indices.IsEmpty())
+    {
+        Geo.Trim.Publish(LandscapeMesh, false, 1);
+        LandscapeMesh->SetMaterial(1, Surface);
+    }
+
+    // Off-track base Ardennes 3D terrain collision (Section 5, hidden) + visual fallback (Section 6 if no Nanite).
+    TArray<int32> GroundSections;
+    if (!Geo.Terrain.Indices.IsEmpty())
+    {
+        Geo.Terrain.Publish(LandscapeMesh, false, 5);
+        LandscapeMesh->SetMeshSectionVisible(5, false);
+        GroundSections.Add(5);
+        if (!NaniteRes.bLoadedTerrain)
+        {
+            Geo.Terrain.Publish(LandscapeMesh, false, 6);
+            LandscapeMesh->SetMaterial(6, SpaTerrainMat ? SpaTerrainMat : Surface);
+        }
+    }
+
+    // Continuous 3D asphalt & gravel runoff zones (Sections 8 & 9, zero seam from road edge).
+    if (!Geo.RunoffAsphalt.Indices.IsEmpty())
+    {
+        Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
+        LandscapeMesh->SetMaterial(8, RunoffAsphMat ? RunoffAsphMat : Surface);
+        GroundSections.Add(8);
+    }
+    if (!Geo.RunoffGravel.Indices.IsEmpty())
+    {
+        Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
+        LandscapeMesh->SetMaterial(9, RunoffGravelMat ? RunoffGravelMat : Surface);
+        GroundSections.Add(9);
+    }
+
+    // Enable collision on all runoff & terrain sections right before final Road publish so Chaos cooks once.
+    for (int32 Sec : GroundSections)
+    {
+        if (FProcMeshSection* Part = LandscapeMesh->GetProcMeshSection(Sec))
+            Part->bEnableCollision = true;
+    }
+
+    Geo.Road.Publish(LandscapeMesh, true, 4);
+    LandscapeMesh->SetMaterial(4, Asphalt ? Asphalt : Surface);
+
+    UE_LOG(LogTemp, Display,
+           TEXT("TOUR Spa world built: length=%.1f m relief=%.1f m roadVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d Ter:%d)"),
+           Survey.LengthCm * 0.01, (Survey.MaxZCm - Survey.MinZCm) * 0.01,
+           Geo.Road.Points.Num(), Geo.RunoffAsphalt.Indices.Num() / 3, Geo.RunoffGravel.Indices.Num() / 3,
+           Geo.Guardrails.Indices.Num() / 3, Geo.TyreBarriers.Indices.Num() / 3,
+           NaniteRes.GuardrailTileCount, NaniteRes.TyreWallTileCount,
+           NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

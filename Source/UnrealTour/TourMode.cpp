@@ -261,7 +261,18 @@ void ATourDriver::InitDrive()
     ActiveRaceMode = SessionMenu.RaceMode;
 
     // Ensure the world track actor matches the selected circuit and build its 3D route & sectors.
-    const TourTrackRegistry::ETourCircuitId TargetTrackId = TourMenu::GetTrack(SessionMenu).CircuitId;
+    // Explicit -TourTrack= / -Track= CLI overrides take precedence even for circuits not yet exposed in Main Menu.
+    TourTrackRegistry::ETourCircuitId TargetTrackId = TourMenu::GetTrack(SessionMenu).CircuitId;
+    {
+        FString CliTrack;
+        if (!FParse::Value(CmdLine, TEXT("TourTrack="), CliTrack) || CliTrack.IsEmpty())
+            FParse::Value(CmdLine, TEXT("Track="), CliTrack);
+        if (!CliTrack.IsEmpty())
+        {
+            if (const TourTrackRegistry::FTourTrackDescriptor* Found = TourTrackRegistry::Find(CliTrack))
+                TargetTrackId = Found->CircuitId;
+        }
+    }
     EnsureActiveTrack(TargetTrackId);
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> ActiveSurvey =
         IsValid(Circuit) ? Circuit->GetSurvey() : TourTrackRegistry::GetSurvey(TargetTrackId);

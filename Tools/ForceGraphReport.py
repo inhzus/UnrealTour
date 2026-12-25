@@ -161,7 +161,8 @@ for _w in WHEELS:
                "bump_N", "qx", "qy", "combined_g", "tire_temp_C", "tire_carcass_C",
                "tire_wear_pct", "tire_grain_pct", "mu_scale", "relax_alpha_deg",
                "relax_kappa", "align_torque_Nm", "camber_deg", "toe_deg",
-               "brake_disc_C", "brake_fade", "abs_active"):
+               "brake_disc_C", "brake_fade", "abs_active",
+               "contact_nx", "contact_ny", "contact_nz"):
         _c = f"{_w}_{_f}"
         HEADER_ALIASES[_c] = (_c.lower(),)
 
@@ -249,7 +250,8 @@ def read_capture(csv_path: Path):
         needed.add("drag_N")
     for w in WHEELS:
         for suffix in ("deg", "align_torque_Nm", "brake_fade", "abs_active",
-                       "tire_temp_C", "mu_scale", "relax_alpha_deg", "relax_kappa"):
+                       "tire_temp_C", "mu_scale", "relax_alpha_deg", "relax_kappa",
+                       "contact_nx", "contact_ny", "contact_nz"):
             key = f"{w}_{suffix}"
             if key in canon_at:
                 needed.add(key)
@@ -523,6 +525,77 @@ def derive_capture(d, params, steering_mode):
     speed = [math.hypot(d["vx_mps"][i], d["vy_mps"][i]) for i in range(n)]
     side = d.get("aero_side_N")
     ayaw = d.get("aero_yaw_Nm")
+    has_3d_normals = (
+        "pitch_deg" in d and "roll_deg" in d
+        and all(f"{w}_contact_nx" in d and f"{w}_contact_ny" in d and f"{w}_contact_nz" in d for w in WHEELS)
+    )
+    arms_3d = {
+        "fl": (params["front_arm_m"], -params["half_track_m"]),
+        "fr": (params["front_arm_m"], params["half_track_m"]),
+        "rl": (-params["rear_arm_m"], -params["half_track_m"]),
+        "rr": (-params["rear_arm_m"], params["half_track_m"]),
+    }
+
+    def forces_3d_at(row_idx, yaw_rad, pitch_rad, roll_rad):
+        """Exact 3D world-frame tire + road-normal + aero projection matching TourContact.h.
+        Reduces identically to the 2D flat-plane equations when contact_n == (0,0,1) and pitch==roll==0."""
+        cy_l, sy_l = math.cos(yaw_rad), math.sin(yaw_rad)
+        cp_l, sp_l = math.cos(pitch_rad), math.sin(pitch_rad)
+        cr_l, sr_l = math.cos(roll_rad), math.sin(roll_rad)
+        up_b = (-(cr_l * sp_l * cy_l + sr_l * sy_l), -(cr_l * sp_l * sy_l - sr_l * cy_l), cr_l * cp_l)
+        rt_b = (sr_l * sp_l * cy_l - cr_l * sy_l, sr_l * sp_l * sy_l + cr_l * cy_l, -sr_l * cp_l)
+        fl_d, fr_d = deltas[row_idx]
+        st = {"fl": fl_d, "fr": fr_d, "rl": 0.0, "rr": 0.0}
+        fx_w = fy_w = fz_w = mz_z = 0.0
+        for w in WHEELS:
+            cd, sd = math.cos(st[w]), math.sin(st[w])
+            lx, ly = cy_l * cd - sy_l * sd, sy_l * cd + cy_l * sd
+            nx, ny, nz = d[f"{w}_contact_nx"][row_idx], d[f"{w}_contact_ny"][row_idx], d[f"{w}_contact_nz"][row_idx]
+            nl = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nl > 1e-9:
+                nx, ny, nz = nx / nl, ny / nl, nz / nl
+            else:
+                nx, ny, nz = 0.0, 0.0, 1.0
+            d_ln = lx * nx + ly * ny
+            px, py, pz = lx - nx * d_ln, ly - ny * d_ln, -nz * d_ln
+            pl = math.sqrt(px * px + py * py + pz * pz)
+            if pl > 1e-9:
+                px, py, pz = px / pl, py / pl, pz / pl
+            else:
+                px, py, pz = lx, ly, 0.0
+            qx = ny * pz - nz * py
+            qy = nz * px - nx * pz
+            qz = nx * py - ny * px
+            ql = math.sqrt(qx * qx + qy * qy + qz * qz)
+            if ql > 1e-9:
+                qx, qy, qz = qx / ql, qy / ql, qz / ql
+            wfx = d[f"{w}_fx_N"][row_idx]
+            wfy = d[f"{w}_fy_N"][row_idx]
+            wfn = d[f"{w}_load_N"][row_idx]
+            wx = px * wfx + qx * wfy + nx * wfn
+            wy = py * wfx + qy * wfy + ny * wfn
+            wz = pz * wfx + qz * wfy + nz * wfn
+            fx_w += wx; fy_w += wy; fz_w += wz
+            rx_a, ry_a = arms_3d[w]
+            ax_w = rx_a * cy_l - ry_a * sy_l
+            ay_w = rx_a * sy_l + ry_a * cy_l
+            mz_z += ax_w * wy - ay_w * wx
+        v2 = math.hypot(d["vx_mps"][row_idx], d["vy_mps"][row_idx])
+        dr = d["drag_N"][row_idx]
+        dn = d["down_N"][row_idx]
+        sd_a = side[row_idx] if side is not None else 0.0
+        ay_a = ayaw[row_idx] if ayaw is not None else 0.0
+        if v2 > 1e-6:
+            fx_w -= dr * d["vx_mps"][row_idx] / v2
+            fy_w -= dr * d["vy_mps"][row_idx] / v2
+        fx_w += -up_b[0] * dn + rt_b[0] * sd_a
+        fy_w += -up_b[1] * dn + rt_b[1] * sd_a
+        fz_w += -up_b[2] * dn + rt_b[2] * sd_a
+        mz_z += ay_a
+        f_long = fx_w * cy_l + fy_w * sy_l
+        f_lat = -fx_w * sy_l + fy_w * cy_l
+        return f_long, f_lat, fz_w, mz_z
+
     for i in range(n - 1):
         t0, t1 = d["time_s"][i], d["time_s"][i + 1]
         dt = d["dt_s"][i] if "dt_s" in d else (t1 - t0)
@@ -555,17 +628,30 @@ def derive_capture(d, params, steering_mode):
         # Legacy/straight captures (lag == 0 or absent) use the trapezoid average.
         lag_col = d.get("loop_force_lag_frames")
         use_ledger_bwd = (lag_col is not None and lag_col[i + 1] >= 0.5)
-        avg_fx = fx_body[i + 1] if use_ledger_bwd else 0.5 * (fx_body[i] + fx_body[i + 1])
-        avg_fy = fy_body[i + 1] if use_ledger_bwd else 0.5 * (fy_body[i] + fy_body[i + 1])
-        avg_load = sum_load[i + 1] if use_ledger_bwd else 0.5 * (sum_load[i] + sum_load[i + 1])
-        avg_mz = mz1 if use_ledger_bwd else 0.5 * (mz0 + mz1)
-        avg_drag = drag1 if use_ledger_bwd else 0.5 * (drag0 + drag1)
-        avg_side = side1 if use_ledger_bwd else 0.5 * (side0 + side1)
-        avg_down = down1 if use_ledger_bwd else 0.5 * (down0 + down1)
-        residual["long_N"].append(avg_fx - avg_drag - mass * a_long)
-        residual["lat_N"].append(mass * a_lat - (avg_fy + avg_side))
-        residual["vert_N"].append(avg_load - (mass * grav + avg_down) - mass * az)
-        residual["yaw_Nm"].append(avg_mz - (izz * alpha + izz * damping * 0.5 * (r0 + r1)))
+        use_3d = has_3d_normals and use_ledger_bwd and (
+            abs(d["pitch_deg"][i + 1]) > 0.25 or abs(d["roll_deg"][i + 1]) > 0.25
+            or any(abs(d[f"{w}_contact_nz"][i + 1] - 1.0) > 1e-4 for w in WHEELS)
+        )
+        if use_3d:
+            pitch_m = math.radians(0.5 * (d["pitch_deg"][i] + d["pitch_deg"][i + 1]))
+            roll_m = math.radians(0.5 * (d["roll_deg"][i] + d["roll_deg"][i + 1]))
+            f3_long, f3_lat, f3_z, f3_mz = forces_3d_at(i + 1, yaw, pitch_m, roll_m)
+            residual["long_N"].append(f3_long - mass * a_long)
+            residual["lat_N"].append(mass * a_lat - f3_lat)
+            residual["vert_N"].append(f3_z - mass * grav - mass * az)
+            residual["yaw_Nm"].append(f3_mz - (izz * alpha + izz * damping * 0.5 * (r0 + r1)))
+        else:
+            avg_fx = fx_body[i + 1] if use_ledger_bwd else 0.5 * (fx_body[i] + fx_body[i + 1])
+            avg_fy = fy_body[i + 1] if use_ledger_bwd else 0.5 * (fy_body[i] + fy_body[i + 1])
+            avg_load = sum_load[i + 1] if use_ledger_bwd else 0.5 * (sum_load[i] + sum_load[i + 1])
+            avg_mz = mz1 if use_ledger_bwd else 0.5 * (mz0 + mz1)
+            avg_drag = drag1 if use_ledger_bwd else 0.5 * (drag0 + drag1)
+            avg_side = side1 if use_ledger_bwd else 0.5 * (side0 + side1)
+            avg_down = down1 if use_ledger_bwd else 0.5 * (down0 + down1)
+            residual["long_N"].append(avg_fx - avg_drag - mass * a_long)
+            residual["lat_N"].append(mass * a_lat - (avg_fy + avg_side))
+            residual["vert_N"].append(avg_load - (mass * grav + avg_down) - mass * az)
+            residual["yaw_Nm"].append(avg_mz - (izz * alpha + izz * damping * 0.5 * (r0 + r1)))
         # Forward estimator (row i force vs interval velocity change) for reference.
         residual["long_fwd_N"].append(fx_body[i] - drag0 - mass * a_long)
         residual["lat_fwd_N"].append(mass * a_lat - (fy_body[i] + side0))
@@ -966,6 +1052,13 @@ def evaluate_capture(capture_dir: Path, log_path: Path, params, steering_overrid
     peak_expected = params["mass_kg"] * params["gravity_mps2"] + peak_down + params["mass_kg"] * peak_az
     peak_speed_kph = 3.6 * deriv["speed_mps"][peak_idx]
     peak_excess = peak_load - peak_expected
+    # On 3D sloped/banked circuits (e.g. Spa Eau Rouge/Raidillon), use the exact 3D vertical
+    # equilibrium residual at peak_idx when contact normals are logged (bit-identical when flat).
+    if ("pitch_deg" in d and "roll_deg" in d and peak_idx > 0
+            and all(f"{w}_contact_nz" in d for w in WHEELS)
+            and any(abs(d[f"{w}_contact_nz"][peak_idx] - 1.0) > 1e-4 for w in WHEELS)):
+        peak_excess = res["vert_N"][min(peak_idx - 1, len(res["vert_N"]) - 1)]
+        peak_expected = peak_load - peak_excess
     peak_ok = abs(peak_excess) <= 0.05 * W
     checks.append(make_check(
         "peak_load_vs_weight_downforce",

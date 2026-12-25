@@ -68,6 +68,20 @@ namespace TourMenu
                     {TEXT("CLUB"),       ToNorm(2780), FVector2D(-28.,  -4.), false},
                 };
             }
+            else if (Id == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            {
+                Out.Landmarks = {
+                    {TEXT("S/F"),         ToNorm(0),                         FVector2D(-22., -14.), true},
+                    {TEXT("LA SOURCE"),   ToNorm(Survey->SampleIndex(29000.)), FVector2D( 14., -16.), false},
+                    {TEXT("EAU ROUGE"),   ToNorm(Survey->SampleIndex(84000.)), FVector2D( 18., -14.), false},
+                    {TEXT("LES COMBES"),  ToNorm(Survey->SampleIndex(225000.)),FVector2D( 26.,  -8.), false},
+                    {TEXT("BRUXELLES"),   ToNorm(Survey->SampleIndex(288000.)),FVector2D( 24.,  12.), false},
+                    {TEXT("POUHON"),      ToNorm(Survey->SampleIndex(374000.)),FVector2D( 16., -14.), false},
+                    {TEXT("STAVELOT"),    ToNorm(Survey->SampleIndex(498000.)),FVector2D( 18.,  14.), false},
+                    {TEXT("BLANCHIMONT"), ToNorm(Survey->SampleIndex(598000.)),FVector2D(-46.,  -6.), false},
+                    {TEXT("BUS STOP"),    ToNorm(Survey->SampleIndex(669000.)),FVector2D(-32.,  14.), false},
+                };
+            }
             else
             {
                 Out.Landmarks = {

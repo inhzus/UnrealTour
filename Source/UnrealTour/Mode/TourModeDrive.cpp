@@ -465,7 +465,9 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Pedal = Seconds < 4. ? 1.f : 0.f;
         Input = Seconds < 4. ? 0.f : Seconds < 4.5 ? .28f : Seconds < 5. ? -.28f : 0.f;
         Brake = Seconds < 6. ? 0.f : .90f;
-        if (Brake > 0 && BrakeStation < 0) BrakeStation = Position.X;
+        const double ProbeAlong = (bStraight || ActiveTrackId() == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+            ? Position.X : Road.Along;
+        if (Brake > 0 && BrakeStation < 0) BrakeStation = ProbeAlong;
         PeakSpeed = FMath::Max(PeakSpeed, Speed);
         PeakYaw = FMath::Max(PeakYaw, FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
     }
@@ -916,11 +918,16 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     // before the reversal and needs more than three seconds to stop.
     if (bProbe && Time - Dt + 1.e-6 >= (bUltra ? 10.5 : 9.))
     {
-        const bool Ok = (!bUltra || (PeakSpeed > 140. && Position.X - BrakeStation < 9500.))
+        const bool bSilverstoneProbe = bStraight || ActiveTrackId() == TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+        const double ProbeAlong = bSilverstoneProbe ? Position.X : Road.Along;
+        const double ProbeOffsetCm = bSilverstoneProbe
+            ? (Position.Y - TourModeInternal::GridOrigin.Y)
+            : FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point);
+        const bool Ok = (!bUltra || (PeakSpeed > 140. && ProbeAlong - BrakeStation < 9500.))
             && LostContactFrames == 0 && PeakSpeed > 70. && Speed < 1. && BrakeStation > 0 && OnRoad && PeakYaw > 1.;
         UE_LOG(LogTemp, Display, TEXT("TOUR PROBE %s ticks=%d dtMs=%.4f..%.4f maxKph=%.3f yawDegS=%.3f offsetM=%.3f brakeXM=%.3f finalKph=%.3f contactLoss=%d"),
-            Ok ? TEXT("PASS") : TEXT("FAIL"), Ticks, MinDt * 1000., MaxDt * 1000., PeakSpeed, PeakYaw, (Position.Y - TourModeInternal::GridOrigin.Y) * .01,
-            (Position.X - BrakeStation) * .01, Speed, LostContactFrames);
+            Ok ? TEXT("PASS") : TEXT("FAIL"), Ticks, MinDt * 1000., MaxDt * 1000., PeakSpeed, PeakYaw, ProbeOffsetCm * .01,
+            (ProbeAlong - BrakeStation) * .01, Speed, LostContactFrames);
         FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
     }
     if (bLapTest)
@@ -935,10 +942,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
     if (bTest && Time > 4.5f)
     {
+        const bool bSilverstoneSmoke = bStraight || ActiveTrackId() == TourTrackRegistry::ETourCircuitId::SilverstoneGP;
         const double ExpectedZ = (IsValid(Circuit) && !bStraight)
-            ? Circuit->GetStartGridTransform(50.0).GetLocation().Z
+            ? (Route.ElevationAt(Road.Along) + 50.0)
             : 50.;
-        const bool Ok = Contacts == 4 && Position.X > 1000. && Speed < 10. && FMath::Abs(Position.Z - ExpectedZ) < 5.;
+        const bool bMovedForward = bSilverstoneSmoke
+            ? (Position.X > 1000.)
+            : (Road.Along > 1000. && Road.Along < Route.Length * 0.5);
+        const bool Ok = Contacts == 4 && bMovedForward && Speed < 10. && FMath::Abs(Position.Z - ExpectedZ) < 5.;
         UE_LOG(LogTemp, Display, TEXT("TOUR SMOKE %s contacts=%d pos=%s speed=%.2f"), Ok ? TEXT("PASS") : TEXT("FAIL"), Contacts, *Position.ToString(), Speed);
         FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
     }

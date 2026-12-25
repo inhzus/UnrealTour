@@ -167,7 +167,18 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         if (Time > 2. * Stage + 1.8 && PhotoStage == Stage * 2 + 1)
         {
             ++PhotoStage;
-            PC->ConsoleCommand(TEXT("Shot"));
+            FString OutDir;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourOutput="), OutDir, false) && !OutDir.IsEmpty())
+            {
+                IFileManager::Get().MakeDirectory(*OutDir, true);
+                const FString ShotPath = OutDir / (FString(View.ShotName && *View.ShotName ? View.ShotName : TEXT("shot")) + TEXT(".png"));
+                FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
+                UE_LOG(LogTemp, Display, TEXT("TOUR CIRCUIT SHOT %s"), *ShotPath);
+            }
+            else
+            {
+                PC->ConsoleCommand(TEXT("Shot"));
+            }
         }
     }
     else if (bPhoto)

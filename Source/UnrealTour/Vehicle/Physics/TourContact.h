@@ -956,18 +956,18 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         const FVector Up=State.R.GetUpVector();
         const FVector Right=State.R.GetRightVector();
         const FVector Fwd2=Forward.GetSafeNormal2D();
+        // Ground-plane surface normal averaged over supported wheels (exact UpVector on flat
+        // ground; keeps aero pitch/roll and underbody floor-bottoming accurate on 3D slopes).
+        FVector RoadUpSum = FVector::ZeroVector;
+        for (int32 I = 0; I < 4; ++I)
+            if (Samples[I].Supported) RoadUpSum += Samples[I].Normal;
+        const FVector RoadUp = RoadUpSum.SizeSquared() > 1.e-6 ? RoadUpSum.GetSafeNormal() : FVector::UpVector;
         if (Vehicle)
         {
             if (J==0 && Input.ShiftRequest!=0)
                 Vehicle->PendingShiftRequest=Input.ShiftRequest;
             if (Vehicle->bAeroGT)
             {
-                // Ground-plane-relative aerodynamic pitch & roll (bit-identical to world Z
-                // on flat circuits while keeping ground-effect pitch accurate on 3D slopes).
-                FVector RoadUpSum = FVector::ZeroVector;
-                for (int32 I = 0; I < 4; ++I)
-                    if (Samples[I].Supported) RoadUpSum += Samples[I].Normal;
-                const FVector RoadUp = RoadUpSum.SizeSquared() > 1.e-6 ? RoadUpSum.GetSafeNormal() : FVector::UpVector;
                 Vehicle->AeroRideHeightFrontM=FMath::Clamp(.10-.5*(TravelAll[0]+TravelAll[1]),.015,.45);
                 Vehicle->AeroRideHeightRearM=FMath::Clamp(.10-.5*(TravelAll[2]+TravelAll[3]),.015,.45);
                 Vehicle->AeroPitchRad=FMath::Asin(FMath::Clamp(Forward | RoadUp,-.35,.35));
@@ -1163,11 +1163,12 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             // nominal 0.10 m minus mean travel (positive = compression).
             const double AvgTravel=.25*(TravelAll[0]+TravelAll[1]+TravelAll[2]+TravelAll[3]);
             const double RideProxy=FMath::Max(.01,.10-AvgTravel);
-            const double Pitch=FMath::Asin(FMath::Clamp(Forward.Z,-.25,.25));
-            // EvaluateFloor uses dive-positive pitch; production floor contact
-            // uses the average (centreline) ride height so asymmetric roll does
-            // not double-count with suspension roll stiffness.
-            const auto Floor=TourSurface::EvaluateFloor(RideProxy,-Pitch,0.,State.V.Z,
+            const double Pitch=FMath::Asin(FMath::Clamp(Forward | RoadUp,-.25,.25));
+            const double VzRel=State.V | RoadUp;
+            // EvaluateFloor uses dive-positive pitch relative to the local 3D road plane
+            // (bit-identical to Forward.Z/State.V.Z on flat ground; prevents phantom
+            // bottoming on steep 3D grades like Spa's Endurance descent & Raidillon).
+            const auto Floor=TourSurface::EvaluateFloor(RideProxy,-Pitch,0.,VzRel,
                 State.V.Size2D(),FloorCfg);
             if (Floor.bTouching)
             {

@@ -6,6 +6,7 @@
 namespace TourCircuit
 {
     TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey();
+    TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey();
 }
 
 namespace TourTrackRegistry
@@ -126,10 +127,149 @@ namespace
         return D;
     }
 
+    FTourTrackDescriptor MakeSpaDescriptor()
+    {
+        FTourTrackDescriptor D;
+        D.CircuitId = ETourCircuitId::SpaFrancorchamps;
+        D.TrackId = FName(TEXT("spa-francorchamps-gp"));
+        D.DisplayName = TEXT("Circuit de Spa-Francorchamps");
+        D.ShortName = TEXT("Spa-Francorchamps");
+        D.CountryTag = TEXT("BELGIUM");
+        D.Region = TEXT("Stavelot, Ardennes, Belgium");
+        D.LayoutId = TEXT("gp-24h");
+        D.LayoutName = TEXT("FIA GT3 24h Grand Prix");
+        D.LayoutTag = TEXT("FIA 24H GP");
+        D.LayoutDescription = TEXT("7.004 km FIA Grade 1 Ardennes GP layout with 19 corners and 102.2 m vertical relief");
+        D.Direction = TEXT("Clockwise");
+        D.Description = TEXT("Iconic 7.004 km Belgian Ardennes Grand Prix circuit featuring 102.2 m of elevation change, 19 flowing corners including La Source, Eau Rouge/Raidillon, Pouhon, Blanchimont, and the Bus Stop chicane.");
+        D.LayoutSource = TEXT("Tools/Track/Spa/BuildSpaSurvey.py  /  Source/UnrealTour/Track/SpaSurvey.inl");
+        D.Aliases = {
+            TEXT("spa"), TEXT("spa-gp"), TEXT("spa-francorchamps"),
+            TEXT("spa-francorchamps-gp"), TEXT("francorchamps"), TEXT("be")
+        };
+
+        D.LengthM = 7004.0;
+        D.ElevationGainM = 102.2;
+        D.CornerCount = 19;
+        D.SectorCount = 3;
+        D.SectorFractions[0] = 2210.0 / 7004.0;
+        D.SectorFractions[1] = 5180.0 / 7004.0;
+        // Stage 1 keeps Spa accessible via -Track=Spa / -TourTrack=Spa while Stage 2 UI opens the menu selector.
+        D.bExposedInMenu = false;
+        D.bUseRealElevationInDiorama = true;
+
+        D.ContentBinDir = TEXT("Spa");
+        D.ContentTrackRoot = TEXT("/Game/Track/Spa");
+        D.AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
+        D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
+        D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+        D.MinimapAspectBias = 1.15;
+
+        // Classic Spa Red-Yellow FIA Kerbs
+        D.KerbStyle.WidthCm = 103.0;
+        D.KerbStyle.PeakHeightCm = 4.95;
+        D.KerbStyle.RibPitchCm = 66.7;
+        D.KerbStyle.InnerLipCm = 14.0;
+        D.KerbStyle.PrimaryColor = FLinearColor(0.60f, 0.024f, 0.018f);
+        D.KerbStyle.SecondaryColor = FLinearColor(0.86f, 0.60f, 0.015f);
+        D.KerbStyle.AntiCutColor = FLinearColor(0.026f, 0.138f, 0.076f);
+        D.KerbStyle.bUseAntiCutAstro = true;
+
+        // Ardennes crisp afternoon atmosphere
+        D.Atmosphere.SunPitchDeg = -28.f;
+        D.Atmosphere.SunYawDeg = 152.f;
+        D.Atmosphere.SunIntensityLux = 10.2f;
+        D.Atmosphere.SunTint = FLinearColor(0.98f, 0.96f, 0.92f);
+        D.Atmosphere.FogDensity = 0.0022f;
+        D.Atmosphere.FogHeightFalloff = 0.20f;
+        D.Atmosphere.CloudCoverage = 0.46f;
+        D.Atmosphere.SkyIntensity = 1.0f;
+
+        // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase
+        D.ShowcaseCameras[0].TargetCm = FVector(-29500.0, -76500.0, 1400.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = -135.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 18.0;
+        D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
+        D.ShowcaseCameras[0].DistanceCm = 28000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 11500.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 650.0;
+        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
+        D.ShowcaseCameras[0].RightFrameBiasCm = 3500.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = 600.0;
+        D.ShowcaseCameras[0].FovDeg = 46.f;
+        D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  EAU ROUGE & RAIDILLON");
+        D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial sweep over Eau Rouge & Raidillon climb");
+
+        // [1] TopDown: Full Ardennes 7.004 km circuit overview
+        D.ShowcaseCameras[1].TargetCm = FVector(0.0, 0.0, 3500.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = -110.0;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 12.0;
+        D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
+        D.ShowcaseCameras[1].DistanceCm = 115000.0;
+        D.ShowcaseCameras[1].AltitudeCm = 92000.0;
+        D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
+        D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
+        D.ShowcaseCameras[1].RightFrameBiasCm = 8000.0;
+        D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
+        D.ShowcaseCameras[1].FovDeg = 46.f;
+        D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SPA-FRANCORCHAMPS");
+        D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of the 7.004 km Ardennes loop");
+
+        // [2] Cinematic: Pouhon fast double-apex downhill left
+        D.ShowcaseCameras[2].TargetCm = FVector(22000.0, -24000.0, 3900.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = 35.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 18.0;
+        D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
+        D.ShowcaseCameras[2].DistanceCm = 24000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 9500.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 500.0;
+        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.24;
+        D.ShowcaseCameras[2].RightFrameBiasCm = 2800.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = 250.0;
+        D.ShowcaseCameras[2].FovDeg = 45.f;
+        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  POUHON DOUBLE APEX");
+        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over Pouhon double-apex left");
+
+        D.CornerNames = {
+            TEXT("La Source"), TEXT("Eau Rouge"), TEXT("Raidillon"), TEXT("Les Combes"),
+            TEXT("Malmedy"), TEXT("Bruxelles"), TEXT("Speaker's Corner"), TEXT("Pouhon"),
+            TEXT("Fagnes"), TEXT("Campus"), TEXT("Stavelot"), TEXT("Paul Frere"),
+            TEXT("Blanchimont"), TEXT("Bus Stop")
+        };
+        D.BendLabels = {
+            TEXT("La Source"), TEXT("Eau Rouge"), TEXT("Raidillon"), TEXT("Raidillon Exit"),
+            TEXT("Les Combes"), TEXT("Les Combes"), TEXT("Malmedy"), TEXT("Bruxelles"),
+            TEXT("Speaker's Corner"), TEXT("Pouhon"), TEXT("Pouhon"), TEXT("Fagnes"),
+            TEXT("Fagnes"), TEXT("Campus"), TEXT("Stavelot"), TEXT("Blanchimont"),
+            TEXT("Blanchimont"), TEXT("Bus Stop"), TEXT("Bus Stop")
+        };
+
+        D.TelemetryZones[0] = {TEXT("LaSource"), 135.0, 265.0, 255.0, 335.0, 335.0, 415.0};
+        D.TelemetryZones[1] = {TEXT("LesCombes"), 2010.0, 2200.0, 2190.0, 2345.0, 2345.0, 2430.0};
+        D.TelemetryZones[2] = {TEXT("BusStop"), 6460.0, 6640.0, 6630.0, 6755.0, 6755.0, 6840.0};
+
+        D.PhotoAuditViews = {
+            {TEXT("01-lasource"),    280.0,  -22.0, 17.0,   4200.0, 68.f, false},
+            {TEXT("02-eaurouge"),    830.0,   -8.0, 12.0,   5200.0, 70.f, false},
+            {TEXT("03-raidillon"),   960.0,  168.0, 14.0,   5600.0, 70.f, false},
+            {TEXT("04-pouhon"),     3720.0,  -16.0, 20.0,   5800.0, 72.f, false},
+            {TEXT("05-blanchimont"),6020.0,  -12.0, 18.0,   5200.0, 72.f, false},
+            {TEXT("06-overview"),      0.0,    0.0, 74.0, 215000.0, 76.f, true},
+        };
+
+        D.BuildSurvey = []() { return TourCircuit::BuildSpaSurvey(); };
+        D.BuildWorldTrack = [](ATourTrack& Track, const TourCircuit::FTourCircuitSurvey& Survey)
+        {
+            Track.BuildSpaWorld(Survey);
+        };
+        return D;
+    }
+
     const TArray<FTourTrackDescriptor>& BuildRegistry()
     {
         static const TArray<FTourTrackDescriptor> Entries = {
             MakeSilverstoneDescriptor(),
+            MakeSpaDescriptor(),
         };
         return Entries;
     }

@@ -193,6 +193,39 @@ namespace
                 if (!CheckText(TEXT("Gamepad B closes and discards unsaved edits"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested() &&
                     !H.Car->Settings.bBrakeAssist)) return true;
+                Tap(H, EKeys::F1, 14);
+                return false;
+            case 14:
+            {
+                if (!CheckText(TEXT("F1 re-opens Settings for DLSS/Upscaling UI check"),
+                    H.Car->SettingsMenu.bOpen)) return true;
+                const bool bApplied = H.Car->ApplyUpscalingQuickControl(TourSettings::ESettingId::Upscaler, 1);
+                FString FileText;
+                const bool bRead = FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
+                if (!CheckText(TEXT("Interactive Upscaler quick-control applies live and persists to INI"),
+                    bApplied &&
+                    H.Car->SettingsMenu.Category == int32(TourSettings::ECategory::CameraDisplay) &&
+                    H.Car->Settings.Upscaler == TourSettings::EUpscaler::TsrQuality &&
+                    H.Car->LastUpscalingApply.AppliedMode == TourSettings::EUpscaler::TsrQuality &&
+                    !H.Car->SettingsMenu.bDirty && bRead &&
+                    FileText.Contains(TEXT("[Upscaling]")) && FileText.Contains(TEXT("Mode=tsr_quality"))))
+                    return true;
+                const bool bRrBlocked = !H.Car->AdjustSettingsDraft(TourSettings::ESettingId::RayReconstruction, 1, true);
+                if (!CheckText(TEXT("Ray Reconstruction is gated with reason while TSR is active"),
+                    bRrBlocked && !H.Car->SettingsMenu.Draft.bRayReconstruction && !H.Car->SettingsStatus.IsEmpty()))
+                    return true;
+                // Restore Native upscaler cleanly before exiting test.
+                H.Car->ApplyUpscalingQuickControl(TourSettings::ESettingId::Upscaler, -1);
+                if (!CheckText(TEXT("Restoring Upscaler to Native succeeds cleanly"),
+                    H.Car->Settings.Upscaler == TourSettings::EUpscaler::Native &&
+                    H.Car->LastUpscalingApply.AppliedMode == TourSettings::EUpscaler::Native))
+                    return true;
+                Tap(H, EKeys::Escape, 15);
+                return false;
+            }
+            case 15:
+                if (!CheckText(TEXT("Escape closes Settings after Upscaling check"),
+                    !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
                 return true;
             default:

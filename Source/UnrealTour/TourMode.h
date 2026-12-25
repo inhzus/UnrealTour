@@ -151,7 +151,10 @@ public:
     // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
     TourSettings::FTourSettings Settings;
     TourSettings::FTourSettingsMenu SettingsMenu;
+    TourSettings::FUpscalingCapabilities CachedUpscalingCaps;
     TourSettings::FUpscalingApplyResult LastUpscalingApply;
+    bool AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Direction, bool bToggleOnly = false);
+    bool ApplyUpscalingQuickControl(TourSettings::ESettingId Id, int32 Direction);
     const TourPerf::FTourPerfOverlayStats& GetPerfOverlayStats() const;
     FString SettingsPath;
     FString SettingsStatus;

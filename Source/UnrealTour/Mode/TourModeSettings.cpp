@@ -252,6 +252,7 @@ void ATourDriver::OpenSettings()
 {
     if (SettingsMenu.bOpen) return;
     SettingsMenu.Open(Settings);
+    CachedUpscalingCaps = TourSettings::QueryUpscalingCapabilities();
     SettingsOpenedFrame = GFrameCounter;
     bMenuOverlay = bMenu;
     MenuRepeatKey = FKey();
@@ -315,6 +316,127 @@ void ATourDriver::SaveAndApplySettings()
         Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat ? TEXT("compat") : TEXT("active"), *Settings.BrakeMode);
 }
 
+bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Direction, bool bToggleOnly)
+{
+    using namespace TourSettings;
+    if (!SettingsMenu.bOpen || Id == ESettingId::Count) return false;
+    auto& Draft = SettingsMenu.Draft;
+    const FTourSettings Before = Draft;
+    FString Reason;
+
+    if (Id == ESettingId::Upscaler)
+    {
+        static const EUpscaler Order[] = {
+            EUpscaler::Native, EUpscaler::TsrQuality, EUpscaler::TsrBalanced,
+            EUpscaler::DlssQuality, EUpscaler::DlssBalanced, EUpscaler::DlssPerformance
+        };
+        auto ModeOk = [this](EUpscaler M) -> bool
+        {
+            if (!IsDlssUpscaler(M)) return true;
+            if (!CachedUpscalingCaps.bDlssAvailable) return false;
+            return (M == EUpscaler::DlssQuality && CachedUpscalingCaps.bDlssQualitySupported) ||
+                (M == EUpscaler::DlssBalanced && CachedUpscalingCaps.bDlssBalancedSupported) ||
+                (M == EUpscaler::DlssPerformance && CachedUpscalingCaps.bDlssPerformanceSupported);
+        };
+        constexpr int32 N = UE_ARRAY_COUNT(Order);
+        int32 Cur = 0;
+        for (int32 I = 0; I < N; ++I) if (Order[I] == Draft.Upscaler) { Cur = I; break; }
+        const int32 Step = Direction >= 0 ? 1 : -1;
+        for (int32 Attempt = 1; Attempt <= N; ++Attempt)
+        {
+            const EUpscaler Cand = Order[(Cur + Step * Attempt + N * 4) % N];
+            if (ModeOk(Cand))
+            {
+                Draft.Upscaler = Cand;
+                if (!IsDlssUpscaler(Cand)) Draft.bRayReconstruction = false;
+                break;
+            }
+        }
+        Validate(Draft);
+        const bool bChanged = !Draft.Equals(Before);
+        if (bChanged) SettingsMenu.bDirty = true;
+        if (!CachedUpscalingCaps.bDlssAvailable && !CachedUpscalingCaps.DlssUnavailableReason.IsEmpty())
+        {
+            SettingsStatus = CachedUpscalingCaps.DlssUnavailableReason;
+            SettingsStatusUntil = float(Time) + 4.f;
+        }
+        return bChanged;
+    }
+
+    if (Id == ESettingId::Reflex || Id == ESettingId::RayReconstruction || Id == ESettingId::FrameGeneration)
+    {
+        if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, &Reason))
+        {
+            SettingsStatus = Reason.IsEmpty() ? TEXT("Option unavailable on this configuration") : Reason;
+            SettingsStatusUntil = float(Time) + 4.f;
+            return false;
+        }
+        if (Id == ESettingId::Reflex)
+        {
+            const bool bNext = bToggleOnly ? !Draft.bReflex : (Direction >= 0);
+            Draft.bReflex = bNext;
+            if (!bNext) Draft.FrameGeneration = 0;
+        }
+        else if (Id == ESettingId::RayReconstruction)
+        {
+            Draft.bRayReconstruction = bToggleOnly ? !Draft.bRayReconstruction : (Direction >= 0);
+        }
+        else if (Id == ESettingId::FrameGeneration)
+        {
+            static const int32 Mults[] = {0, 2, 3, 4};
+            auto MultOk = [this](int32 M) -> bool
+            {
+                if (M == 0) return true;
+                if (!CachedUpscalingCaps.bFrameGenerationAvailable) return false;
+                return (M == 2 && CachedUpscalingCaps.bFg2xSupported) ||
+                    (M == 3 && CachedUpscalingCaps.bFg3xSupported) ||
+                    (M == 4 && CachedUpscalingCaps.bFg4xSupported);
+            };
+            constexpr int32 N = UE_ARRAY_COUNT(Mults);
+            int32 Cur = 0;
+            for (int32 I = 0; I < N; ++I) if (Mults[I] == Draft.FrameGeneration) { Cur = I; break; }
+            const int32 Step = Direction >= 0 ? 1 : -1;
+            for (int32 Attempt = 1; Attempt <= N; ++Attempt)
+            {
+                const int32 Cand = Mults[(Cur + Step * Attempt + N * 4) % N];
+                if (MultOk(Cand))
+                {
+                    Draft.FrameGeneration = Cand;
+                    break;
+                }
+            }
+        }
+        Validate(Draft);
+        const bool bChanged = !Draft.Equals(Before);
+        if (bChanged) SettingsMenu.bDirty = true;
+        return bChanged;
+    }
+
+    const bool bChanged = bToggleOnly ? ActivateValue(Draft, Id) : AdjustValue(Draft, Id, Direction);
+    if (bChanged) SettingsMenu.bDirty = true;
+    return bChanged;
+}
+
+bool ATourDriver::ApplyUpscalingQuickControl(TourSettings::ESettingId Id, int32 Direction)
+{
+    using namespace TourSettings;
+    if (!SettingsMenu.bOpen) return false;
+    const int32 CamCat = int32(ECategory::CameraDisplay);
+    if (SettingsMenu.Category != CamCat) SettingsMenu.MoveCategory(CamCat - SettingsMenu.Category);
+    for (int32 I = 0; I < SettingsMenu.RowCount(); ++I)
+    {
+        if (SettingsMenu.RowId(I) == Id)
+        {
+            SettingsMenu.MoveSelection(I - SettingsMenu.Selection);
+            break;
+        }
+    }
+    const bool bToggle = (Id == ESettingId::Reflex || Id == ESettingId::RayReconstruction);
+    if (!AdjustSettingsDraft(Id, Direction, bToggle)) return false;
+    SaveAndApplySettings();
+    return true;
+}
+
 void ATourDriver::HandleSettingsInput(APlayerController* PC)
 {
     if (!PC || !SettingsMenu.bOpen || SettingsOpenedFrame == GFrameCounter) return;
@@ -333,22 +455,36 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
     if (Pressed(EKeys::MouseScrollDown) || Pressed(EKeys::Down) || Pressed(EKeys::S) || Pressed(EKeys::Gamepad_DPad_Down))
         SettingsMenu.MoveSelection(1);
     if (Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left))
-        SettingsMenu.AdjustSelected(-1);
+        AdjustSettingsDraft(SettingsMenu.SelectedId(), -1);
     if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right))
-        SettingsMenu.AdjustSelected(1);
+        AdjustSettingsDraft(SettingsMenu.SelectedId(), 1);
+    if ((Pressed(EKeys::F) || Pressed(EKeys::Gamepad_FaceButton_Top)) && SettingsMenu.bDirty)
+    {
+        SaveAndApplySettings();
+        return;
+    }
     const bool ClickActivate = Pressed(EKeys::LeftMouseButton) && ATourDisplay::HandleSettingsClick(*this, PC);
     if (!SettingsMenu.bOpen) return;
     if (ClickActivate || Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
     {
-        const TourSettings::EMenuAction Action = SettingsMenu.ActivateSelected();
-        if (Action == TourSettings::EMenuAction::ApplyAndSave)
-            SaveAndApplySettings();
-        else if (Action == TourSettings::EMenuAction::ResetDefaults)
+        const TourSettings::ESettingId SelId = SettingsMenu.SelectedId();
+        if (SelId == TourSettings::ESettingId::ActionApplySave)
         {
+            SaveAndApplySettings();
+        }
+        else if (SelId == TourSettings::ESettingId::ActionResetDefaults)
+        {
+            SettingsMenu.ResetDefaults();
             SettingsStatus = TEXT("Defaults staged - select Save & Apply to persist");
             SettingsStatusUntil = float(Time) + 4.f;
         }
-        else if (Action == TourSettings::EMenuAction::Close)
+        else if (SelId == TourSettings::ESettingId::ActionClose)
+        {
             CloseSettings();
+        }
+        else
+        {
+            AdjustSettingsDraft(SelId, 1, true);
+        }
     }
 }

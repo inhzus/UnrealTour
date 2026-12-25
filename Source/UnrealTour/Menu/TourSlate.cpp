@@ -39,12 +39,49 @@ const TCHAR* PersonalityTag(TourDrive::EAIPersonality P)
         :P==TourDrive::EAIPersonality::PrecisionPace?TEXT("PRECISION"):TEXT("BALANCED");
 }
 
+FString GridRoleTag(ERaceMode Mode,int32 AiCount)
+{
+    if (Mode==ERaceMode::Spectate) return FString::Printf(TEXT("AI ONLY  ·  %d CARS"),AiCount);
+    if (Mode==ERaceMode::Race) return FString::Printf(TEXT("YOU + %d AI"),AiCount);
+    return TEXT("YOU ONLY  ·  1 CAR");
+}
+
+FString FormatLiveUpscaling(const TourSettings::FUpscalingApplyResult& R)
+{
+    using TourSettings::EUpscaler;
+    static const TCHAR* ModeNames[]={
+        TEXT("TSR Native"),TEXT("TSR Quality"),TEXT("TSR Balanced"),
+        TEXT("DLSS Quality"),TEXT("DLSS Balanced"),TEXT("DLSS Perf")
+    };
+    const int32 Idx=FMath::Clamp(int32(R.AppliedMode),0,int32(UE_ARRAY_COUNT(ModeNames))-1);
+    FString Out=FString::Printf(TEXT("ACTIVE: %s"),ModeNames[Idx]);
+    if (!R.bDlssActive)
+        Out+=FString::Printf(TEXT(" (%.0f%%)"),R.AppliedScreenPercentage>0.f?R.AppliedScreenPercentage:100.f);
+    if (R.bRayReconstructionActive) Out+=TEXT(" · RR");
+    if (R.bReflexActive) Out+=TEXT(" · Reflex");
+    if (R.AppliedFrameGeneration>=2) Out+=FString::Printf(TEXT(" · FG %dx"),R.AppliedFrameGeneration);
+    return Out;
+}
+
 struct FArea
 {
     float X,Y,W,H;
     bool Contains(V P) const { return P.X>=X && P.X<X+W && P.Y>=Y && P.Y<Y+H; }
 };
 constexpr FArea Dock{60,729,1136,94}, Header{60,25,1480,66}, Drawer{60,130,1480,680};
+constexpr FArea ApplyBtn{1150,166,206,40};
+constexpr FArea UpscaleTiles[4]={
+    {1026,554,220,78},
+    {1254,554,220,78},
+    {1026,642,220,78},
+    {1254,642,220,78}
+};
+constexpr TourSettings::ESettingId UpscaleIds[4]={
+    TourSettings::ESettingId::Upscaler,
+    TourSettings::ESettingId::Reflex,
+    TourSettings::ESettingId::RayReconstruction,
+    TourSettings::ESettingId::FrameGeneration
+};
 constexpr float Tabs[]={540,690,840,990};
 constexpr float Categories[]={175,365,605,825,1005,1195,1395};
 int FirstRow(const TourSettings::FTourSettingsMenu& M)
@@ -84,14 +121,27 @@ struct FPanel
     {
         if (Value.IsEmpty()) return;
         FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle(Face,Size);
-        auto Extent=Measure->Measure(Value,Font);
+        FString Shown=Value;
+        auto Extent=Measure->Measure(Shown,Font);
         if (Extent.X>MaxW)
         {
             Font.Size=FMath::Max(7.f,FMath::FloorToFloat(Size*MaxW/Extent.X));
-            Extent=Measure->Measure(Value,Font);
+            Extent=Measure->Measure(Shown,Font);
+            while (Extent.X>MaxW && Font.Size>7.f)
+            {
+                Font.Size=FMath::Max(7.f,Font.Size-1.f);
+                Extent=Measure->Measure(Shown,Font);
+            }
+            if (Extent.X>MaxW)
+            {
+                while (Shown.Len()>4 && Measure->Measure(Shown+TEXT("…"),Font).X>MaxW)
+                    Shown.LeftChopInline(1,EAllowShrinking::No);
+                Shown+=TEXT("…");
+                Extent=Measure->Measure(Shown,Font);
+            }
         }
         FSlateDrawElement::MakeText(List,Z+1,At(X-(Center?Extent.X*.5f:0.f),Y-Extent.Y*.5f,Extent.X,Extent.Y),
-            Value,Font,ESlateDrawEffect::None,Color);
+            Shown,Font,ESlateDrawEffect::None,Color);
     }
     void Path(TArray<V> Points,C Color,float Width) const
     {
@@ -235,22 +285,27 @@ void FPanel::Menu(const ATourDriver& Car) const
                     Focus==(I?EFocus::MapView:EFocus::Variation)?Lime:Mist,143,true);
             }
             Box(604,747,1,58,Rule);
-            Text(636,759,TEXT("SESSION   /   R"),11,Lime,166);
-            Text(636,791,RaceModeLabel(M.RaceMode),17,Paper,178);
+            Text(714,750,TEXT("SESSION   /   R"),10,Lime,190,true);
+            Text(714,777,RaceModeLabel(M.RaceMode),16,Paper,142,true);
+            Arrow(626,777,-1); Arrow(802,777,1);
+            Text(714,803,GridRoleTag(M.RaceMode,EffectiveAICount(M)),10,Mist,186,true);
             Text(908,759,M.RaceMode==ERaceMode::Spectate?TEXT("AI CARS   /   N"):TEXT("OPPONENTS   /   N"),11,Mist,160,true);
             Text(908,791,FString::Printf(TEXT("%02d"),EffectiveAICount(M)),18,Solo?Mist:Paper,65,true);
             if (!Solo) { Arrow(851,791,-1); Arrow(965,791,1); }
             Text(1092,759,TEXT("DIFFICULTY   /   H"),11,Mist,164,true);
-            Text(1092,791,DiffText,17,Paper,170,true);
+            Text(1092,791,DiffText,17,Solo?Mist:Paper,126,true);
+            if (!Solo) { Arrow(1022,791,-1); Arrow(1162,791,1); }
         }
         else
         {
             const TCHAR* Modes[]={TEXT("Solo"),TEXT("Race vs AI"),TEXT("AI Spectator")};
+            const TCHAR* Sub[]={TEXT("You only"),TEXT("You + AI"),TEXT("Watch AI only")};
             for (int I=0;I<3;++I)
             {
                 const bool On=I==int(M.RaceMode);
                 if (On) Box(72+I*174,741,170,70,Paper,10);
-                Text(157+I*174,776,Modes[I],16,On?Ink:Paper,156,true);
+                Text(157+I*174,767,Modes[I],15,On?Ink:Paper,156,true);
+                Text(157+I*174,791,Sub[I],10,On?RGB(0x475569):Mist,156,true);
             }
             Box(612,747,1,58,Rule);
             Text(806,759,M.RaceMode==ERaceMode::Spectate?TEXT("AI CARS   /   N"):TEXT("OPPONENTS   /   N"),11,Lime,210,true);
@@ -268,7 +323,7 @@ void FPanel::Menu(const ATourDriver& Car) const
     Path({{1471,776},{1504,776}},Ink,3); Arrow(1502,776,1,Ink);
     GlassBox(60,840,1480,42,Glass,18);
     Text(84,861,Garage?TEXT("Q E  /  LB RB    Car         A D  /  D-PAD    Paint         TAB  /  X    Technical data"):
-        TEXT("R  /  Y    Mode        N  /  LT RT    Grid        H  /  RS    Difficulty        G  /  F1    Settings"),12,Focus==EFocus::Settings?Lime:Paper,820);
+        TEXT("R / Y   Mode       N / LT RT   Grid       H / RS   Difficulty       G / F1   Settings (DLSS & Display)"),12,Focus==EFocus::Settings?Lime:Paper,880);
     Text(1398,861,Home?TEXT("ESC  /  B     Quit"):TEXT("ESC  /  B     Back"),12,Focus==EFocus::Quit?Lime:Paper,130);
     if (HasStatus(M)) Text(954,861,M.Status,12,Lime,400);
     if (Car.bMenuDetails)
@@ -286,10 +341,19 @@ void FPanel::Settings(const ATourDriver& Car) const
 {
     using namespace TourSettings;
     const auto& M=Car.SettingsMenu;
+    const auto& Caps=Car.CachedUpscalingCaps;
     HeaderBar(3);
     GlassBox(60,130,1480,680,RGB(0x09111c,.76f),22);
     Text(100,187,TEXT("Settings"),38,Paper,430,false,"BoldItalic");
-    Text(1185,186,M.bDirty?TEXT("UNSAVED CHANGES"):TEXT("CURRENT PROFILE"),12,M.bDirty?Amber:Mist,195);
+    if (M.bDirty)
+    {
+        Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Lime,10);
+        Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,TEXT("APPLY & SAVE   (F)"),13,Ink,ApplyBtn.W-16,true);
+    }
+    else
+    {
+        Text(1185,186,TEXT("CURRENT PROFILE"),12,Mist,195);
+    }
     Text(1445,186,FString::Printf(TEXT("%02d  /  07"),M.Category+1),14,Lime,90,true);
     for (int I=0;I<7;++I)
     {
@@ -315,12 +379,23 @@ void FPanel::Settings(const ATourDriver& Car) const
     }
     else
     {
+        const bool IsCamDisplay=M.Category==int(ECategory::CameraDisplay);
+        auto RowAvailable=[&](ESettingId Id,FString* OutReason=nullptr) -> bool
+        {
+            if (Id==ESettingId::Upscaler)
+            {
+                if (OutReason && !Caps.bDlssAvailable) *OutReason=Caps.DlssUnavailableReason;
+                return true;
+            }
+            return IsSettingAvailable(Id,M.Draft,Caps,OutReason);
+        };
         const int First=FirstRow(M);
         if (M.RowCount()>8)
         {
             Box(951,320,3,457,Rule);
             Box(951,320+457.f*First/M.RowCount(),3,457.f*8/M.RowCount(),Lime);
         }
+        const C MutedText=RGB(0x64748b);
         for (int I=First;I<FMath::Min(First+8,M.RowCount());++I)
         {
             const auto Id=M.RowId(I);
@@ -328,50 +403,110 @@ void FPanel::Settings(const ATourDriver& Car) const
             if (!D) continue;
             const float Y=344+(I-First)*58;
             const bool On=I==M.Selection;
-            if (On) Box(96,Y-26,840,52,Paper,10);
+            FString RowReason;
+            const bool Avail=RowAvailable(Id,&RowReason);
+            if (On && Avail) Box(96,Y-26,840,52,Paper,10);
+            else if (On && !Avail)
+            {
+                GlassBox(96,Y-26,840,52,RGB(0x182334,.94f),10,RGB(0xff9846,.45f));
+                Box(96,Y-26,4,52,Amber,2,1);
+            }
             else Box(112,Y+28,809,1,Rule);
-            Text(122,Y,D->Label,16,On?Ink:Paper,425);
-            if (D->Kind!=EOptionKind::Action)
+            const C LabelCol=!Avail?(On?Mist:MutedText):(On?Ink:Paper);
+            Text(122,Y,D->Label,16,LabelCol,425);
+            if (!Avail)
+            {
+                GlassBox(666,Y-14,168,28,RGB(0x0b121c,.75f),14,On?RGB(0xff9846,.55f):RGB(0xffffff,.10f));
+                Text(750,Y,TEXT("UNAVAILABLE"),11,On?Amber:MutedText,148,true);
+            }
+            else if (D->Kind!=EOptionKind::Action)
             {
                 Arrow(599,Y,-1,On?Ink:Paper); Arrow(900,Y,1,On?Ink:Paper);
                 Text(750,Y,CleanValue(ValueText(M.Draft,Id)),15,On?Ink:Paper,251,true);
             }
             else Arrow(900,Y,1,On?Ink:Paper);
         }
-        Box(980,323,1,433,Rule);
+        Box(980,323,1,445,Rule);
         if (const auto* D=FindOption(M.SelectedId()))
         {
-            Text(1020,352,FString::Printf(TEXT("OPTION   %02d   /   %02d"),M.Selection+1,M.RowCount()),13,Lime,435);
-            Text(1020,411,D->Label,24,Paper,445);
+            FString SelReason;
+            const bool SelAvail=RowAvailable(D->Id,&SelReason);
+            Text(1012,340,FString::Printf(TEXT("OPTION   %02d   /   %02d"),M.Selection+1,M.RowCount()),12,Lime,450);
+            Text(1012,378,D->Label,22,Paper,468);
             TArray<FString> Words;
             FString(D->Description).ParseIntoArrayWS(Words);
             FString Line;
-            int Y=467;
+            int Y=416;
+            const int MaxLines=IsCamDisplay?3:5;
+            int Drawn=0;
             for (const auto& Word:Words)
             {
-                if (Line.Len()+Word.Len()>46) { Text(1020,Y,Line,15,Mist,450,false,"Regular"); Y+=27; Line.Reset(); }
+                if (Line.Len()+Word.Len()>48)
+                {
+                    if (Drawn<MaxLines) { Text(1012,Y,Line,13,Mist,470,false,"Regular"); Y+=22; ++Drawn; }
+                    Line.Reset();
+                }
                 Line+=Word+TEXT(" ");
             }
-            Text(1020,Y,Line,15,Mist,450,false,"Regular");
+            if (!Line.IsEmpty() && Drawn<MaxLines) { Text(1012,Y,Line,13,Mist,470,false,"Regular"); Y+=22; }
+            if (!SelAvail && !SelReason.IsEmpty())
+            {
+                const float BannerY=IsCamDisplay?462.f:float(Y+12);
+                GlassBox(1012,BannerY,476,34,RGB(0x2a180d,.88f),9,RGB(0xff9846,.55f));
+                Text(1026,BannerY+17,FString::Printf(TEXT("LOCKED  ·  %s"),*SelReason),11,Amber,448);
+            }
+            else if (D->Id==ESettingId::Upscaler && !Caps.bDlssAvailable && !SelReason.IsEmpty())
+            {
+                GlassBox(1012,462,476,34,RGB(0x1e2430,.85f),9,RGB(0xffffff,.16f));
+                Text(1026,479,FString::Printf(TEXT("DLSS INFO  ·  %s"),*SelReason),11,Mist,448);
+            }
         }
-        if (M.Category==int(ECategory::CameraDisplay))
+        if (IsCamDisplay)
         {
-            const auto Upscaling=M.Draft.GetUpscaling();
-            const TCHAR* Names[]={TEXT("Native"),TEXT("TSR Quality"),TEXT("TSR Balanced"),TEXT("DLSS 4.5 Quality"),TEXT("DLSS 4.5 Balanced"),TEXT("DLSS 4.5 Performance")};
-            const int32 ModeIdx=FMath::Clamp(int32(Upscaling.Mode),0,int32(UE_ARRAY_COUNT(Names))-1);
-            FString Flags;
-            if (Upscaling.bReflex) Flags+=TEXT("Reflex  ");
-            if (Upscaling.bRayReconstruction) Flags+=TEXT("RR  ");
-            if (Upscaling.FrameGeneration>=2) Flags+=FString::Printf(TEXT("FG %dx"),Upscaling.FrameGeneration);
-            GlassBox(1020,636,464,82,RGB(0x050c15,.65f),12,RGB(0xffffff,.14f));
-            Text(1042,661,TEXT("UPSCALING   ·   [Upscaling]"),11,Lime,420);
-            Text(1042,694,Names[ModeIdx],16,Paper,250);
-            Text(1300,694,Flags.IsEmpty()?FString(TEXT("TSR / DLSS 4.5 Ready")):Flags,12,Mist,172);
+            GlassBox(1012,504,476,236,RGB(0x050c15,.68f),14,RGB(0xffffff,.16f));
+            Text(1028,526,TEXT("DLSS 4.5  ·  UPSCALING"),11,Lime,190);
+            const FString LiveStatus=FormatLiveUpscaling(Car.LastUpscalingApply);
+            const bool DlssLive=Car.LastUpscalingApply.bDlssActive;
+            GlassBox(1216,513,258,26,RGB(0x0d1826,.92f),13,DlssLive?RGB(0xdcff39,.50f):RGB(0xffffff,.14f));
+            Box(1228,523,6,6,DlssLive?Lime:Mist,3,1);
+            Text(1242,526,LiveStatus,10,DlssLive?Paper:Mist,222);
+
+            const TCHAR* TileTitles[4]={TEXT("UPSCALER"),TEXT("NVIDIA REFLEX"),TEXT("RAY RECONSTRUCTION"),TEXT("FRAME GENERATION")};
+            for (int T=0;T<4;++T)
+            {
+                const ESettingId Tid=UpscaleIds[T];
+                const FArea& BoxR=UpscaleTiles[T];
+                FString TReason;
+                const bool TAvail=RowAvailable(Tid,&TReason);
+                const bool TSelected=M.SelectedId()==Tid;
+                const bool TActive=(Tid==ESettingId::Upscaler && IsDlssUpscaler(M.Draft.Upscaler)) ||
+                    (Tid==ESettingId::Reflex && M.Draft.bReflex) ||
+                    (Tid==ESettingId::RayReconstruction && M.Draft.bRayReconstruction) ||
+                    (Tid==ESettingId::FrameGeneration && M.Draft.FrameGeneration>=2);
+                const C TileFill=!TAvail?RGB(0x070d16,.55f):TActive?RGB(0x132018,.86f):RGB(0x0c1522,.82f);
+                const C TileEdge=TSelected?Lime:(!TAvail?RGB(0xffffff,.08f):TActive?RGB(0xdcff39,.48f):RGB(0xffffff,.16f));
+                GlassBox(BoxR.X,BoxR.Y,BoxR.W,BoxR.H,TileFill,10,TileEdge);
+                Text(BoxR.X+14,BoxR.Y+18,TileTitles[T],10,!TAvail?MutedText:(TActive?Lime:Mist),BoxR.W-28);
+                const FString ValText=!TAvail?FString(TEXT("UNAVAILABLE")):CleanValue(ValueText(M.Draft,Tid));
+                Text(BoxR.X+14,BoxR.Y+42,ValText,14,!TAvail?MutedText:Paper,BoxR.W-28);
+                FString SubText;
+                if (!TAvail) SubText=TReason;
+                else if (Tid==ESettingId::Upscaler) SubText=Caps.bDlssAvailable?TEXT("Click to cycle · Live"):TEXT("TSR modes · Click to cycle");
+                else if (Tid==ESettingId::Reflex) SubText=TEXT("Low-latency · Click to toggle");
+                else if (Tid==ESettingId::RayReconstruction) SubText=TEXT("DLSS-RR denoiser · Live");
+                else SubText=TEXT("2x/3x/4x · Auto-enables Reflex");
+                Text(BoxR.X+14,BoxR.Y+64,SubText,9,!TAvail?Amber:Mist,BoxR.W-26,false,"Regular");
+            }
         }
-        Text(1020,753,Car.SettingsStatus.IsEmpty()?FString(TEXT("Save & Apply in 06 System to keep changes.")):Car.SettingsStatus,13,Mist,450);
+        const bool StatusWarn=Car.SettingsStatus.StartsWith(TEXT("Save failed")) || Car.SettingsStatus.Contains(TEXT("Unavailable")) ||
+            Car.SettingsStatus.Contains(TEXT("Requires")) || Car.SettingsStatus.Contains(TEXT("Disabled"));
+        const C StatusCol=Car.SettingsStatus.IsEmpty()?Mist:(StatusWarn?Amber:Lime);
+        const FString DefaultHint=IsCamDisplay?TEXT("Click any upscaling tile to apply live, or press F to Apply & Save.")
+            :TEXT("Press F / Y or click Apply & Save (or 06 System) to persist.");
+        Text(1012,768,Car.SettingsStatus.IsEmpty()?DefaultHint:Car.SettingsStatus,12,StatusCol,476);
     }
     GlassBox(60,840,1480,42,Glass,18);
-    Text(88,861,TEXT("Q E  /  LB RB    Category        W S    Select        A D    Adjust        ENTER  /  A    Activate"),12,Paper,1050);
+    Text(88,861,TEXT("Q E / LB RB   Category       W S   Select       A D   Adjust       ENTER / A   Activate       F / Y   Apply & Save"),12,Paper,1160);
     Text(1380,861,TEXT("ESC  /  B    Back"),12,Paper,142);
 }
 
@@ -616,11 +751,24 @@ void ATourDisplay::DrawHUD()
     }
     Layer->SetVisibility(EVisibility::HitTestInvisible);
     Root->Present(*Car);
-    if (Car->IsSettingsOpen()) return;
     const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
     const V Offset((Canvas->SizeX-1600*S)/2,(Canvas->SizeY-900*S)/2);
     float MX=0, MY=0;
     const bool Pointer=S>0 && PlayerOwner && PlayerOwner->bShowMouseCursor && PlayerOwner->GetMousePosition(MX,MY);
+    if (Car->IsSettingsOpen())
+    {
+        if (Pointer)
+        {
+            const V P=(V(MX,MY)-Offset)/S;
+            if (Car->SettingsMenu.bDirty && ApplyBtn.Contains(P)) Root->Hover(ApplyBtn);
+            else if (Car->SettingsMenu.Category==int(TourSettings::ECategory::CameraDisplay))
+            {
+                for (const FArea& Tile:UpscaleTiles)
+                    if (Tile.Contains(P)) { Root->Hover(Tile); break; }
+            }
+        }
+        return;
+    }
     auto Hit=[&](FName Id,float X,float Y,float W,float H)
     {
         const FArea Bounds{X,Y,W,H};
@@ -696,6 +844,7 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
     Y=(Y-H*.5f)/S+450;
     auto& M=Car.SettingsMenu;
     if (X>=1370 && Y>=840 && Y<=882) { Car.CloseSettings(); return false; }
+    if (M.bDirty && ApplyBtn.Contains(V(X,Y))) { Car.SaveAndApplySettings(); return false; }
     if (Y>=25 && Y<=91 && Car.IsInMenu())
     {
         if (X>=470 && X<610) { Car.CloseSettings(); Car.FinishMenuPage(true); return false; }
@@ -703,8 +852,22 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
         if (X>=770 && X<910) { Car.CloseSettings(); Car.FinishMenuPage(true); Car.OpenMenuPage(EPage::Track); return false; }
     }
     if (Y>=226 && Y<291)
+    {
         for (int I=0;I<7;++I)
             if (FMath::Abs(X-Categories[I])<(I==2?120:90)) M.MoveCategory(I-M.Category);
+        return false;
+    }
+    if (M.Category==int(ECategory::CameraDisplay))
+    {
+        for (int T=0;T<4;++T)
+        {
+            if (UpscaleTiles[T].Contains(V(X,Y)))
+            {
+                Car.ApplyUpscalingQuickControl(UpscaleIds[T],1);
+                return false;
+            }
+        }
+    }
     if (X<96 || X>936 || Y<315 || Y>=779) return false;
     const int Row=FirstRow(M)+int((Y-315)/58);
     if (Row>=M.RowCount()) return false;
@@ -713,7 +876,7 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
     if (!Def) return false;
     if (Def->Kind==EOptionKind::Choice || Def->Kind==EOptionKind::Slider)
     {
-        M.AdjustSelected(X<750?-1:1);
+        Car.AdjustSettingsDraft(Def->Id,X<750?-1:1);
         return false;
     }
     return true;

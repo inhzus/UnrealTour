@@ -299,6 +299,18 @@ void ATourDriver::TickMenu(float Dt)
                     {
                         MenuOpenSettings();
                         SettingsMenu.MoveCategory((I == 7 ? 2 : 6) - SettingsMenu.Category);
+                        if (I == 7)
+                        {
+                            // Focus Upscaler so all 4 DLSS 4.5 / Reflex / RR / FG rows are in view.
+                            for (int32 RowIdx = 0; RowIdx < SettingsMenu.RowCount(); ++RowIdx)
+                            {
+                                if (SettingsMenu.RowId(RowIdx) == TourSettings::ESettingId::Upscaler)
+                                {
+                                    SettingsMenu.MoveSelection(RowIdx - SettingsMenu.Selection);
+                                    break;
+                                }
+                            }
+                        }
                     }
                     TourMenu::SetMapView(Menu, Steps[I].View);
                     SyncMenuStage(false);

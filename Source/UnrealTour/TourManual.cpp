@@ -14,27 +14,31 @@ static const TArray<TourCircuit::FBend>& Turns()
     return Track.Bends;
 }
 
-void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,double Grip,double Accel)
+void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,double Grip,double Accel,
+    const TourBrakePlanner::FBrakeEnvelope* VehicleEnv)
 {
     const int32 Previous=bBrake ? Turn : 0;
     *this={};
     if (V<3. || Grip<1.) return;
-    // Planning reserve for combined slip and reaction. Consider every bend,
-    // including tighter entries hidden behind the next fast kink and lap wrap.
-    constexpr double Reaction=.60;
-    const double Approach=V+Reaction*Accel;
-    // Conservative planner envelope: uses the active compound grip passed in
-    // from TourMode (capped by measured capacity) with reduced lateral/brake
-    // use factors so the cue stays a safe advance warning.
-    TourBrakePlanner::FBrakeEnvelope Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
-    Env.Mu=FMath::Clamp(Grip/9.81,.5,1.6);
-    Env.LateralUse=.56;
-    Env.BrakeUse=.62;
-    Env.BaseClA=0.;
-    Env.BrakeDeltaClA=0.;
-    Env.BaseCdA=0.;
-    Env.BrakeDeltaCdA=0.;
-    Env.ReactionTimeS=Reaction;
+    // Named SI cue parameters:
+    // [Source/Rationale] Human visual-to-pedal reaction time 0.25 s; 88% tire+aero
+    // lateral & braking utilization gives a realistic ~12% safety margin under the
+    // car's true physics limit (previous 0.56/0.62 with zero aero was 30-45% too slow).
+    constexpr double CueReactionTimeS=.25;
+    constexpr double CueLateralUse=.88;
+    constexpr double CueBrakeUse=.88;
+    const double Approach=V+CueReactionTimeS*FMath::Max(0.,Accel);
+    TourBrakePlanner::FBrakeEnvelope Env=VehicleEnv ? *VehicleEnv : TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    Env.Mu=FMath::Clamp(Grip/9.81,.5,1.65);
+    Env.LateralUse=CueLateralUse;
+    Env.BrakeUse=CueBrakeUse;
+    Env.ReactionTimeS=CueReactionTimeS;
+    if (!VehicleEnv)
+    {
+        // Legacy stateless callers without vehicle aero keep conservative zero-aero fallback.
+        Env.BaseClA=0.; Env.BrakeDeltaClA=0.; Env.BaseCdA=0.; Env.BrakeDeltaCdA=0.;
+        Env.LateralUse=.72; Env.BrakeUse=.75; Env.ReactionTimeS=.45;
+    }
     double Best=TNumericLimits<double>::Max();
     for (int32 I=0; I<Turns().Num(); ++I)
     {

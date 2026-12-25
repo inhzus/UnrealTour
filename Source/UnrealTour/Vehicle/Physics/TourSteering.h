@@ -54,6 +54,11 @@ namespace TourSteering
     };
 
     FAnglePair Ackermann(double CenterAngleRad,const FSteerGeometry& G);
+    // Physics-derived speed-dependent road-wheel steering envelope (degrees):
+    // Ackermann kinematic angle atan(L * a_y_max / v^2) + slick peak slip angle
+    // reserve, clamped to [0.85 * PeakSlipAngleDeg, MaxLockDeg].
+    double PhysicalSteerLimitDeg(double SpeedMps,double WheelbaseM,double MaxLockDeg,
+        double PeakSlipAngleDeg,double MaxLatAccelMps2);
     double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G);
     double SteeringWheelFromCenterAngle(double CenterAngleRad,const FSteerGeometry& G);
     FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,double SlipAngleRad,

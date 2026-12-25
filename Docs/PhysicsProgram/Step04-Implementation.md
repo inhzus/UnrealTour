@@ -32,6 +32,20 @@ Status: **complete on `orca/physics-overhaul`** (based on merged `main` `c7fdff0
 - **Physical Steering Feedback & Wheel Gyroscopic Precession**: `TourSteering::FeedbackFromTire` computes kingpin/aligning-torque FFB in the fixed loop; steered front wheels apply bounded gyroscopic roll precession torque under steering rate.
 - **Continuous Wetness & Hydroplaning**: `MixedSurfaceMu` blends kerb/grass/off-track fractions and applies continuous wetness + high-speed standing-water hydroplaning grip decay (`> 22 m/s`, `Wetness > 0.35`, neutral when dry).
 
+### 1.5 Low/High-Speed Steering & Handling Diagnosis + Upgrade (`TourContact.h`, `TourSteering.{h,cpp}`, `TourMode.cpp`)
+- **Objective Root-Cause Confirmation (game physics/input bugs, NOT user setup)**:
+  1. **Low-speed steering 22× too slow**: `TourMode.cpp` passed `Input * Limit` (degrees, up to 33°) into `TourDrive::ManualSteer`, whose rates (`5.25 / 11 / 13 / 11 s⁻¹`) are normalized `[-1, +1]` rates — taking **4.25 s** to reach full lock at 30 km/h and **2.0 s** to unwind! Fixed by filtering normalized `Steer / Limit` through `ManualSteer`, then scaling by `Limit` (~0.19 s to full lock, ~0.09 s unwind at every speed).
+  2. **Low-speed slip regularisation crushed front grip**: `TourVehicle::SlipRegularisation = 9.0 m/s` (32.4 km/h) cut slip angles by 2–3× below 30 km/h. In the active 960 Hz fixed-tick solver (`TourContact.h`), lowered to `ActiveSlipFloorMps = 2.0 m/s` (7.2 km/h, Pacejka/MF-Tyre standard; compat/30 Hz keeps `9.0 m/s`).
+  3. **High-speed steering limit collapsed**: `33 / (1 + 0.00053 * kph²)` clamped road-wheel angle to **1.49° at 200 km/h** and **0.97° at 250 km/h** (< 15% of slick peak slip angle `7.16°`). Replaced on active driving with `TourSteering::PhysicalSteerLimitDeg` (`atan(L·a_y/v²) + 1.15·α_peak`), giving **26.0° @ 36 km/h**, **10.1° @ 144 km/h**, **8.9° @ 252 km/h** (compat and open-loop `Probe` keep historical formula).
+
+### 1.6 Accurate Corner Braking Cue & GT7-Style Bottom-Center HUD (`TourManual.{h,cpp}`, `TourMode.cpp`, `TourDisplay.cpp`)
+- **Root Cause**: `FBrakeCue::Update` previously zeroed all aero (`BaseClA = BrakeDeltaClA = BaseCdA = 0`) and slashed grip utilization to `LateralUse = 0.56`, `BrakeUse = 0.62`, `Reaction = 0.60 s`, predicting corner speeds 10–45% slower and braking 85+ m too early.
+- **Upgrade**: `TourMode.cpp` now passes the vehicle's actual `FBrakeEnvelope` (`MassKg`, `BaseClA`, `BrakeDeltaClA`, `BaseCdA`, `BrakeDeltaCdA`, wet factor) into `FBrakeCue::Update`, using realistic `CueLateralUse = 0.88`, `CueBrakeUse = 0.88`, `CueReactionTimeS = 0.25 s`. On Silverstone T1 approach: target speed rises from `90.1` → `100.7 km/h` and braking point shifts `+85.6 m` later.
+- **GT7-Style Bottom-Center HUD**: moved cue from top-left (`36, 119`) to a compact bottom-center pill (`Mid-146, Y-122`) above the brake/rev cluster that shifts to high-contrast pulsing red/amber (`HudRed`/`Amber`) + red bottom accent line when braking is needed.
+
+### 1.7 Batch 2 Physics & Tooling (`UltraDrive.cpp`, `TourContact.h`, `Audio/TourSound.cpp`, `Tools/`)
+- Single-source-of-truth 7-surface lookup (`TourSurface::Lookup`) in `MixedSurfaceMu`; `FSuspensionLut` extended with `AntiDivePct`/`AntiSquatPct`/`RollCenterHeightM`; GT3 10-cylinder 4-stroke V10 audio firing cadence (`RPM / 24 Hz` per bank = 5 cyl/bank vs 6-cyl `RPM / 40 Hz`); GT3 auto-detection added to `Tools/ForceGraphReport.py` and `Tools/DriverAssistBench.py`.
+
 ## 2. Verification & Results
 
 - **Build**: `Build.cmd` succeeded (0 errors).
@@ -61,6 +75,10 @@ Status: **complete on `orca/physics-overhaul`** (based on merged `main` `c7fdff0
 | Wheel+tire+rotor inertia (`I_w`) | `1.2 kg·m²` | Estimated | Shared across B1 wheel ODE and front-wheel gyroscopic torque |
 | ABS tone-ring sensor / valve dwell | `48 teeth @ 100 Hz` / `3 ms` min dwell | Real/Estimated | Standard 48-tooth wheel-speed encoder + 1920 Hz solenoid guard |
 | Hydroplaning onset / max loss | `22–75 m/s`, `Wet > 0.35`, max `-22%` | Estimated/Tuned | Standing-water speed-squared grip decay (neutral when dry) |
+| Active low-speed slip floor | `2.0 m/s` (7.2 km/h) | Real/Standard | Pacejka/MF-Tyre 960 Hz low-speed slip regularisation (compat keeps 9.0 m/s) |
+| Steering envelope (`PhysicalSteerLimitDeg`) | `26°` GT3 lock, `1.15×α_peak` reserve | Real/Derived | Bicycle kinematics `atan(L·a_y/v²) + 1.15·α_peak`; tested at 36/144/252 km/h |
+| Corner braking cue utilization | `LateralUse=0.88`, `BrakeUse=0.88`, `Reaction=0.25 s` | Real/Tuned | 12% safety margin under live aero+tire limit; tested vs legacy zero-aero cue |
+| V10 audio firing cadence | `RPM / 24 Hz` per bank (5 cyl/bank) | Real | 4-stroke 10-cylinder kinematics `(5/2)*(RPM/60)` vs 6-cyl `RPM / 40 Hz` |
 | Tire relaxation / SU7 launch cap | `RelaxLong=0.03 m`, `LaunchEnvelope` | Tuned | Isolated empirical calibration preserving SU7 0–100/400 m baselines |
 
 ## 4. Remaining Follow-Ups

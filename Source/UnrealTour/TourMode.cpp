@@ -1344,7 +1344,18 @@ void ATourDriver::Tick(float Dt)
         Route.Project(FVector2D(Position));
     bWrongWay=(FVector2D(Velocity)|Road.Tangent)<-3.;
     Speed=Velocity.Size2D()*3.6;
-    const float Limit=FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
+    // Physics-derived speed-dependent road-wheel steering envelope (degrees):
+    // Ackermann kinematics + slick peak slip angle reserve so low speed keeps
+    // full lock (~26 deg GT3 / ~31 deg SU7) and high speed retains cornering
+    // authority (~8.9 deg @ 250 km/h instead of collapsed 0.97 deg).
+    // Legacy compat and open-loop Probe keep historical 33/(1+0.00053*kph^2).
+    const double MaxLockDeg=bGT3 ? 26.0 : 31.0;
+    const double PeakAlphaDeg=FMath::RadiansToDegrees(TireState.Params.PeakSlipAngle);
+    const double EstMaxLatMps2=(bGT3 ? 2.05 : 1.55)*9.81;
+    const float Limit=(bUltra && !bPhysicsCompat && !bProbe)
+        ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
+            bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
+        : FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
     // Read the unprocessed steering axis so the local dead zone is applied once.
     const bool ManualUltra=Live && bUltra && !bStraight
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1465,9 +1476,16 @@ void ATourDriver::Tick(float Dt)
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck) GroundCheck->Drive(Input,Pedal,Brake);
 #endif
-    Steer=ManualUltra
-        ? TourDrive::ManualSteer(Steer,Input*Limit,Dt,Controls.Keys!=0.f,SteeringFilter)
-        : FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
+    if (ManualUltra)
+    {
+        // Filter normalized [-1, +1] steering command through ManualSteer
+        // (rates 5.25/11/13/11 s^-1 are normalized, not degrees/s), then scale
+        // by the physical speed-dependent road-wheel limit.
+        const float CurrentNorm=FMath::Clamp(Steer/FMath::Max(.1f,Limit),-1.f,1.f);
+        const float NextNorm=TourDrive::ManualSteer(CurrentNorm,Input,Dt,Controls.Keys!=0.f,SteeringFilter);
+        Steer=NextNorm*Limit;
+    }
+    else Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
     ThrottleInput=Pedal;
     BrakeInput=Brake;
     // The front tires use the filtered angle, which can lag a reversal.
@@ -1693,10 +1711,16 @@ void ATourDriver::Tick(float Dt)
         {
             double Capacity=0.;
             for (const auto& Tire : Powertrain.Wheel) Capacity+=Tire.GripN;
-            // Do not count transient compression or downforce as guaranteed grip.
-            const double Grip=FMath::Min(Capacity/BodyKg,TireState.Compound.DryMu*9.81*GripScale);
+            TourBrakePlanner::FBrakeEnvelope CueEnv=TourBrakePlanner::FBrakeEnvelope::GT3Race();
+            CueEnv.MassKg=BodyKg;
+            CueEnv.BaseClA=bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
+            CueEnv.BrakeDeltaClA=TireState.AeroBrakeSpec.BrakeDeltaClA;
+            CueEnv.BaseCdA=bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
+            CueEnv.BrakeDeltaCdA=TireState.AeroBrakeSpec.BrakeDeltaCdA;
+            const double WetFactor=TireState.BrakeControllerConfig.bWetMode ? .78 : 1.;
+            const double Grip=FMath::Min(Capacity/BodyKg,TireState.Compound.DryMu*9.81*GripScale*WetFactor);
             Cue.Update(Road.Along,Route.Length,FVector2D::CrossProduct(Road.Tangent,FVector2D(Position)-Road.Point)*.01,
-                Velocity.Size2D(),Grip,Powertrain.DriveN/BodyKg);
+                Velocity.Size2D(),Grip,Powertrain.DriveN/BodyKg,&CueEnv);
         }
         // Sample commands and location before physics. For a solver-owned
         // step wait for its actual tire forces before writing this same row.

@@ -566,17 +566,7 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("[ Esc ]"),166,139,12,Mist);
     }
 
-    const auto& Cue=Car->Cue;
-    if (Car->bShowCue && Cue.Turn && !Car->bWrongWay && Car->IsManualDrive())
-    {
-        const FLinearColor Ink=Cue.bBrake ? HudRed : Ice;
-        Rect(36,119,192,60,FLinearColor(.005f,.012f,.024f,.77f));
-        Rect(36,119,3,60,Ink);
-        Label(FString::Printf(TEXT("T%02d   %s"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L")),79,136,13,White);
-        Label(FString::Printf(TEXT("%.0f KM/H"),Cue.TargetKph),167,136,14,White);
-        Label(Cue.bBrake ? FString(TEXT("BRAKE")) : Cue.MarginM>0. && Car->Speed>Cue.TargetKph ?
-            FString::Printf(TEXT("BRAKE IN %.0f M"),Cue.MarginM) : FString(TEXT("TARGET   /   B")),132,161,14,Ink);
-    }
+    // Corner braking cue moved to bottom-center GT7-style HUD strip below.
 
     // Running time and best-lap reference, with a signed live sector comparison.
     Label(ClockText(Lap.Elapsed),Mid,51,27,Lap.bValid ? White : Amber,TEXT("Regular"),1.14f);
@@ -598,6 +588,29 @@ void ATourDisplay::DrawHUD()
     }
 
     const float Y=H-75;
+    // GT7-style bottom-center corner braking cue: compact graphite pill centered
+    // above the telemetry/rev cluster; turns high-contrast red/amber with subtle
+    // pulse when braking is needed.
+    const auto& Cue=Car->Cue;
+    const bool bDrawBottomCue=Car->bShowCue && Cue.Turn && !Car->bWrongWay && Car->IsManualDrive();
+    if (bDrawBottomCue)
+    {
+        const float Pulse=Cue.bBrake ? (.78f+.22f*float(FMath::Sin(Lap.Elapsed*24.))) : 1.f;
+        const FLinearColor Bg=Cue.bBrake
+            ? FLinearColor(.78f*Pulse,.06f,.04f,.88f)
+            : FLinearColor(.012f,.014f,.018f,.74f);
+        const FLinearColor AccentBar=Cue.bBrake ? Amber : FLinearColor(.82f,.86f,.92f,.45f);
+        Rect(Mid-146,Y-122,292,24,Bg);
+        Rect(Mid-146,Y-122,292,2,AccentBar);
+        const FString CueText=Cue.bBrake
+            ? FString::Printf(TEXT("BRAKE   T%02d %s   %.0f KM/H"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L"),Cue.TargetKph)
+            : (Cue.MarginM>0. && Car->Speed>Cue.TargetKph
+                ? FString::Printf(TEXT("T%02d %s   %.0f KM/H   BRK %.0f M"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L"),Cue.TargetKph,Cue.MarginM)
+                : FString::Printf(TEXT("T%02d %s   %.0f KM/H"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L"),Cue.TargetKph));
+        Label(CueText,Mid,Y-109,12,Cue.bBrake ? White : Mist,Cue.bBrake ? TEXT("Bold") : TEXT("Regular"));
+    }
+    // Bottom cluster accent line shifts to braking red when cue warns.
+    Rect(Mid-140,Y+46,280,2,bDrawBottomCue && Cue.bBrake ? HudRed : HudLine);
     // Keep physical motor telemetry separate from the seven-stage sound tach.
     if (Car->bUltra && !Car->IsGT3())
         Label(FString::Printf(TEXT("MOTOR  %.0f RPM     /     SOC  %.0f%%"),

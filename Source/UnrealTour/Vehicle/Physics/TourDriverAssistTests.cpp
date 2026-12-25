@@ -1,9 +1,12 @@
 #include "TourAssists.h"
 #include "TourBrakeController.h"
 #include "TourBrakeModes.h"
+#include "TourBrakePlanner.h"
 #include "TourContact.h"
+#include "TourSteering.h"
 #include "UltraDrive.h"
 #include "../TourVehicleRegistry.h"
+#include "../../TourManual.h"
 #include "../../Audio/TourSound.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -562,6 +565,28 @@ bool FTourGT3GearboxAndStep4Test::RunTest(const FString&)
             FMath::IsNearlyZero(CamberZero,1e-9)&&FMath::IsNearlyZero(ToeZero,1e-9)&&
             FMath::IsFinite(CamberBump)&&FMath::Abs(CamberBump)>1e-4&&
             FMath::IsFinite(Lut.RollCenterHeightM[0]));
+    }
+
+    // 7. Item 62 steering envelope & Item 63 physics-accurate corner braking cue.
+    {
+        const double LockLow=TourSteering::PhysicalSteerLimitDeg(10.,2.65,26.,7.16,20.1);
+        const double LockMid=TourSteering::PhysicalSteerLimitDeg(40.,2.65,26.,7.16,20.1);
+        const double LockHi=TourSteering::PhysicalSteerLimitDeg(70.,2.65,26.,7.16,20.1);
+        Print(FString::Printf(TEXT("steer limit deg: 36kph=%.2f 144kph=%.2f 252kph=%.2f"),
+            LockLow,LockMid,LockHi));
+        TestTrue(TEXT("Physical steering limit preserves low-speed lock and high-speed authority > peak slip"),
+            LockLow>=24.&&LockLow<=26.01&&LockMid>8.&&LockMid<LockLow&&LockHi>=7.16&&LockHi<LockMid);
+
+        // Accurate GT3 aero-aware brake cue vs legacy zero-aero cue at Silverstone T1 approach.
+        TourBrakePlanner::FBrakeEnvelope Gt3Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
+        Gt3Env.MassKg=1300.; Gt3Env.BaseClA=2.40; Gt3Env.BaseCdA=0.95;
+        TourDrive::FBrakeCue CueLegacy, CueGt3;
+        CueLegacy.Update(16000.,589092.,0.,65.,14.1,0.,nullptr);
+        CueGt3.Update(16000.,589092.,0.,65.,14.1,0.,&Gt3Env);
+        Print(FString::Printf(TEXT("brake cue T1: legacy=%.1f kph (margin=%.1f m) | gt3=%.1f kph (margin=%.1f m)"),
+            CueLegacy.TargetKph,CueLegacy.MarginM,CueGt3.TargetKph,CueGt3.MarginM));
+        TestTrue(TEXT("GT3 aero-aware corner cue predicts higher realistic corner speed and later braking"),
+            CueGt3.Turn==1&&CueGt3.TargetKph>CueLegacy.TargetKph+8.&&CueGt3.MarginM>CueLegacy.MarginM+40.);
     }
     return true;
 }

@@ -738,7 +738,12 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 DynamicCamber=CDelta*SideSign;
                 DynamicToe=TDelta*SideSign;
             }
-            const double Slip=TourVehicle::SlipAngle(Long.X*At.Y-Long.Y*At.X,U)+DynamicToe;
+            // [Source] Pacejka/MF-Tyre low-speed slip floor: 2.0 m/s (7.2 km/h) is
+            // stable at 960 Hz and preserves crisp low-speed turn-in (vs 9.0 m/s
+            // legacy floor needed only for the explicit 30 Hz compat straight path).
+            constexpr double ActiveSlipFloorMps=2.0;
+            const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
+            const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
             Result.Tires[I].CamberRad=DynamicCamber;

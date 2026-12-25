@@ -29,6 +29,23 @@ FAnglePair Ackermann(double CenterAngleRad,const FSteerGeometry& G)
     return Out;
 }
 
+double PhysicalSteerLimitDeg(double SpeedMps,double WheelbaseM,double MaxLockDeg,
+    double PeakSlipAngleDeg,double MaxLatAccelMps2)
+{
+    // [Source] Bicycle kinematics: delta_kin = atan(L * a_y / v^2) plus slick
+    // peak slip angle reserve (1.15x PeakSlipAngleDeg so driver can reach and
+    // modulate past peak lateral grip at any speed without dead high-speed lock).
+    constexpr double SlipAngleReserveScale=1.15;
+    constexpr double MinSlipFloorScale=.85;
+    const double V=FMath::Max(1.,FMath::Abs(FiniteOr(SpeedMps,0.)));
+    const double L=FMath::Max(1.,FiniteOr(WheelbaseM,2.65));
+    const double Ay=FMath::Max(2.,FiniteOr(MaxLatAccelMps2,20.));
+    const double PeakAlpha=FMath::Max(2.,FiniteOr(PeakSlipAngleDeg,7.16));
+    const double MaxLock=FMath::Clamp(FiniteOr(MaxLockDeg,26.),PeakAlpha,40.);
+    const double KinDeg=FMath::RadiansToDegrees(FMath::Atan(L*Ay/(V*V)));
+    return FMath::Clamp(KinDeg+PeakAlpha*SlipAngleReserveScale,PeakAlpha*MinSlipFloorScale,MaxLock);
+}
+
 double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G)
 {
     const double Ratio=FMath::Max(.5,FiniteOr(G.SteeringRatio,13.5));

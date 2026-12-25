@@ -464,20 +464,18 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
     TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
 
-    FSpaBuildGeometry Geo;
-    BuildSpaGeometry(Survey, Geo);
+    // Load offline-cooked Nanite assets first so we can skip building redundant procedural
+    // visual terrain meshes whenever both FarTerrain and P2 2.67 m NearTerrain Nanite tiles exist.
+    FSpaNaniteLoadResult NaniteRes;
+    LoadSpaNaniteAssets(*this, VenueStructures, LandscapeMesh, NaniteRes);
+    bGuardrailsUsingNanite = NaniteRes.bLoadedGuardrails;
+    bTyreBarriersUsingNanite = NaniteRes.bLoadedTyreWalls;
 
-    // Build 2048x2048 Spa GroundMask distance field for Height-Lerp grass/verge/mud & gravel/runoff seams.
+    FSpaBuildGeometry Geo;
     FSpaGroundMask SpaMask;
-    SpaMask.Initialize(Survey.BoundsCm);
-    SpaMask.MarkBatch(Geo.Road, FSpaGroundMask::FlagRoad);
-    SpaMask.MarkBatch(Geo.Kerbs, FSpaGroundMask::FlagRoad);
-    SpaMask.MarkBatch(Geo.RunoffAsphalt, FSpaGroundMask::FlagPaved);
-    SpaMask.MarkBatch(Geo.RunoffGravel, FSpaGroundMask::FlagGravel);
-    SpaMask.MarkBatch(Geo.Guardrails, FSpaGroundMask::FlagStructure);
-    SpaMask.MarkBatch(Geo.TyreBarriers, FSpaGroundMask::FlagStructure);
-    SpaMask.MarkBatch(Geo.Structures, FSpaGroundMask::FlagStructure);
-    SpaMask.Finalize();
+    FSpaTerrainEvaluator TerrainEval;
+    const bool bNeedVisualFallback = !(NaniteRes.bLoadedTerrain && NaniteRes.bLoadedNearTerrain);
+    BuildSpaGeometry(Survey, Geo, &SpaMask, &TerrainEval, bNeedVisualFallback);
 
     GroundMaskTexture = SpaMask.CreateDistanceTexture(this);
     const FLinearColor MaskBounds = SpaMask.DistanceTextureBounds();
@@ -494,14 +492,13 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     UMaterialInterface* RunoffBoundMat = SpaRunoffMat ? BindSpaGroundMask(SpaRunoffMat) : Surface;
     UMaterialInterface* GravelBoundMat = SpaGravelMat ? BindSpaGroundMask(SpaGravelMat) : Surface;
 
-    FSpaNaniteLoadResult NaniteRes;
-    LoadSpaNaniteAssets(*this, VenueStructures, LandscapeMesh, NaniteRes);
-    bGuardrailsUsingNanite = NaniteRes.bLoadedGuardrails;
-    bTyreBarriersUsingNanite = NaniteRes.bLoadedTyreWalls;
-
-    // Bind live 2048x2048 GroundMask Height-Lerp MID onto every cooked Nanite terrain tile,
+    // Bind live 2048x2048 GroundMask Height-Lerp MID onto every cooked Nanite far & near terrain tile,
     // and ensure biplanar P0 materials are applied across all Spa Nanite barrier/venue tiles.
     for (UStaticMeshComponent* Comp : NaniteRes.TerrainComponents)
+    {
+        if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.NearTerrainComponents)
     {
         if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
     }
@@ -563,12 +560,12 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         LandscapeMesh->SetMaterial(2, SpaWeatherMat ? SpaWeatherMat : Surface);
     }
 
-    // Spa P1.2 & P1.3: Knockable FIA brake boards, Nanite ISM micro-furniture,
-    // iconic Belgian Spa landmarks & lush Ardennes 3D conifer forest belts.
+    // Spa P1.2 & P1.3 (+ P2 terrain seating): Knockable FIA brake boards, Nanite ISM micro-furniture,
+    // iconic Belgian Spa landmarks & lush Ardennes 3D conifer forest belts seated onto sculpted P2 terrain.
     FSpaSceneryStats SceneryStats;
-    BuildSpaScenery(*this, Survey, SpaMask, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
+    BuildSpaScenery(*this, Survey, SpaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
 
-    // Off-track base Ardennes 3D terrain collision (Section 5, hidden) + visual fallback (Section 6 if no Nanite).
+    // Off-track sculpted Ardennes 3D terrain collision (Section 5, hidden) + visual fallback if no Nanite.
     TArray<int32> GroundSections;
     const FBatch& CollisionTerrain = !Geo.TerrainCollision.Indices.IsEmpty() ? Geo.TerrainCollision : Geo.Terrain;
     if (!CollisionTerrain.Indices.IsEmpty())
@@ -580,6 +577,11 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         {
             Geo.Terrain.Publish(LandscapeMesh, false, 6);
             LandscapeMesh->SetMaterial(6, TerrainBoundMat);
+        }
+        if (!NaniteRes.bLoadedNearTerrain && !Geo.NearTerrain.Indices.IsEmpty())
+        {
+            Geo.NearTerrain.Publish(LandscapeMesh, false, 7);
+            LandscapeMesh->SetMaterial(7, TerrainBoundMat);
         }
     }
 
@@ -615,13 +617,14 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     LandscapeMesh->SetMaterial(4, SpaAsphaltMat ? SpaAsphaltMat : Surface);
 
     UE_LOG(LogTemp, Display,
-           TEXT("TOUR Spa P0 world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d Ter:%d) groundMask=%dx%d"),
+           TEXT("TOUR Spa P2 world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d FarTer:%d NearTer:%d[%d tris]) groundMask=%dx%d"),
            Survey.LengthCm * 0.01, (Survey.MaxZCm - Survey.MinZCm) * 0.01,
            Geo.Road.Points.Num(), Geo.Kerbs.Points.Num(),
            Geo.RunoffAsphalt.Indices.Num() / 3, Geo.RunoffGravel.Indices.Num() / 3,
            Geo.Guardrails.Indices.Num() / 3, Geo.TyreBarriers.Indices.Num() / 3,
            NaniteRes.GuardrailTileCount, NaniteRes.TyreWallTileCount,
            NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount,
+           NaniteRes.NearTerrainTileCount, NaniteRes.NearTerrainTriCount,
            GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
            GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0);
 }

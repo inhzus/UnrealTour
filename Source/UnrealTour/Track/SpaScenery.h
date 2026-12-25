@@ -11,6 +11,7 @@ class UProceduralMeshComponent;
 namespace TourCircuit
 {
 struct FSpaGroundMask;
+struct FSpaTerrainEvaluator;
 
 struct FSpaSceneryStats
 {
@@ -29,14 +30,15 @@ struct FSpaSceneryStats
     int32 Shrubs = 0;
 };
 
-// Spa P1.2 & P1.3: Populate FIA micro-furniture (knockable brake boards + Nanite ISM),
+// Spa P1.2 & P1.3 (+ P2 terrain seating): Populate FIA micro-furniture (knockable brake boards + Nanite ISM),
 // iconic Belgian Spa architectural landmarks (Eau Rouge hillside Grandstand, Main/La Source
 // Grandstands, F1 Pits, Race Control Tower, classic red-roofed Endurance Pits, Start Gantry),
-// and lush Ardennes 3D conifer pine forest belts with authentic Spa sightlines.
+// and lush Ardennes 3D conifer pine forest belts cleanly seated onto the P2 sculpted terrain.
 UNREALTOUR_API void BuildSpaScenery(
     ATourTrack& Track,
     const FTourCircuitSurvey& Survey,
     const FSpaGroundMask& SpaMask,
+    const FSpaTerrainEvaluator& TerrainEval,
     UProceduralMeshComponent* VisualRoot,
     UPhysicalMaterial* KnockablePhysMat,
     TArray<TObjectPtr<UPrimitiveComponent>>& OutKnockableProps,

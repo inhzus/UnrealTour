@@ -344,7 +344,513 @@ TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey()
     return Out;
 }
 
-void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
+void BuildSpaGroundMask(const FTourCircuitSurvey& Survey, const FSpaBuildGeometry& Geo, FSpaGroundMask& OutMask)
+{
+    OutMask.Initialize(Survey.BoundsCm);
+    OutMask.MarkBatch(Geo.Road, FSpaGroundMask::FlagRoad);
+    OutMask.MarkBatch(Geo.Kerbs, FSpaGroundMask::FlagRoad);
+    OutMask.MarkBatch(Geo.RunoffAsphalt, FSpaGroundMask::FlagPaved);
+    OutMask.MarkBatch(Geo.RunoffGravel, FSpaGroundMask::FlagGravel);
+    OutMask.MarkBatch(Geo.Guardrails, FSpaGroundMask::FlagStructure);
+    OutMask.MarkBatch(Geo.TyreBarriers, FSpaGroundMask::FlagStructure);
+    OutMask.MarkBatch(Geo.Structures, FSpaGroundMask::FlagStructure);
+    OutMask.Finalize();
+}
+
+void FSpaTerrainEvaluator::Initialize(const FTourCircuitSurvey& InSurvey, const FSpaGroundMask* InGroundMask)
+{
+    Survey = &InSurvey;
+    GroundMask = InGroundMask;
+    HashCellCm = 4500.0;
+    TrackHash.Reset();
+    LandmarkPads.Reset();
+
+    const int32 N = Survey->NumSamples();
+    if (N < 3) return;
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector& P = Survey->Line[I];
+        const FIntPoint Key(FMath::FloorToInt32(P.X / HashCellCm), FMath::FloorToInt32(P.Y / HashCellCm));
+        TrackHash.FindOrAdd(Key).Add(I);
+    }
+
+    // Register exact landmark architectural footprints matching SpaScenery.cpp so sculpted
+    // Ardennes hillsides, embankments & drainage swales wrap cleanly around every grandstand
+    // and pit complex with ZERO terrain poke-through and ZERO floating corners.
+    auto AddPad = [&](double StationM, int32 Side, double BackFromWallCm, double ExtraYawDeg,
+                      double HalfLenCm, double HalfWidCm, double MarginCm)
+    {
+        const double LenM = Survey->LengthCm * 0.01;
+        double M = FMath::Fmod(StationM, LenM);
+        if (M < 0.0) M += LenM;
+        const int32 Row = Survey->SampleIndex(M * 100.0);
+        const double Wall = Survey->Wall(Row, Side > 0 ? 1 : 0);
+        const FVector Base = SpaRoadOffsetSurface(*Survey, Row, double(Side) * (Wall + BackFromWallCm), 0.0);
+        const double YawRad = FMath::DegreesToRadians(Survey->Along2D(Row).Rotation().Yaw + ExtraYawDeg);
+        const FVector2D Fwd(FMath::Cos(YawRad), FMath::Sin(YawRad));
+        const FVector2D Right(-Fwd.Y, Fwd.X);
+        LandmarkPads.Add({FVector2D(Base.X, Base.Y), Fwd, Right, HalfLenCm, HalfWidCm, MarginCm});
+    };
+
+    // Eau Rouge Hillside Grandstand (96 m x 22 m): keep footprint + front apron graded while
+    // steep Ardennes hillside rock-cutting rises dramatically immediately behind its rear wall!
+    AddPad( 925.0, -1, 1850.0,  -4.0, 5600.0, 1550.0, 1100.0);
+    // Main Straight Covered Grandstands (x2) & La Source Hairpin Grandstand
+    AddPad(6905.0, -1, 1420.0,   0.0, 4400.0, 1250.0, 1200.0);
+    AddPad(6990.0, -1, 1420.0,   0.0, 4400.0, 1250.0, 1200.0);
+    AddPad( 285.0, -1, 1580.0, -10.0, 4400.0, 1250.0, 1650.0);
+    // Modern F1 Pit Complex (x2) & Race Control Timing Tower
+    AddPad(6895.0, +1, 2250.0,   0.0, 5200.0, 1500.0, 1200.0);
+    AddPad(6992.0, +1, 2250.0,   0.0, 5200.0, 1500.0, 1200.0);
+    AddPad(  48.0, +1, 2050.0,   0.0, 1900.0, 1400.0, 1000.0);
+    // Classic Red-Roofed Historic Endurance Pit Buildings (x2)
+    AddPad( 488.0, +1, 2080.0,   0.0, 5200.0, 1500.0, 1100.0);
+    AddPad( 602.0, +1, 2080.0,   0.0, 5200.0, 1500.0, 1100.0);
+}
+
+double FSpaTerrainEvaluator::LandmarkClearMask(double X, double Y) const
+{
+    double Clear = 1.0;
+    const FVector2D P(X, Y);
+    for (const FLandmarkPad& Pad : LandmarkPads)
+    {
+        const FVector2D Rel = P - Pad.CenterCm;
+        const double Along = FMath::Abs(Rel | Pad.Fwd2D) - Pad.HalfLenCm;
+        const double Across = FMath::Abs(Rel | Pad.Right2D) - Pad.HalfWidCm;
+        const double OutsideDist = FVector2D(FMath::Max(Along, 0.0), FMath::Max(Across, 0.0)).Size();
+        const double InsideDist = FMath::Min(FMath::Max(Along, Across), 0.0);
+        const double SignedDist = OutsideDist + InsideDist;
+        if (SignedDist < Pad.MarginCm)
+        {
+            Clear = FMath::Min(Clear, FMath::SmoothStep(0.0, Pad.MarginCm, SignedDist));
+            if (Clear <= 1e-4) return 0.0;
+        }
+    }
+    return Clear;
+}
+
+double FSpaTerrainEvaluator::EvalZCm(double X, double Y, double* OutAbsDistCm, double* OutClearWallM) const
+{
+    if (!Survey || !Survey->ElevationFallback.IsValid())
+    {
+        if (OutAbsDistCm) *OutAbsDistCm = 1e6;
+        if (OutClearWallM) *OutClearWallM = 1e4;
+        return 0.0;
+    }
+
+    bool bCov = false;
+    const double FallbackZCm = Survey->FallbackHeightM(X, Y, bCov) * 100.0;
+    const int32 N = Survey->NumSamples();
+    const double LengthM = Survey->LengthCm * 0.01;
+
+    // Query nearest track centerline segment AND optional second distinct track leg (for
+    // C2-smooth hairpin island blending inside La Source & Bus Stop chicanes!).
+    const FIntPoint CenterKey(FMath::FloorToInt32(X / HashCellCm), FMath::FloorToInt32(Y / HashCellCm));
+    const double SearchCutoff2 = FMath::Square(15000.0); // 150 m cutoff covers 125 m NearCorridor cleanly
+    int32 BestIdx = INDEX_NONE;
+    double BestD2 = SearchCutoff2;
+    int32 SecondIdx = INDEX_NONE;
+    double SecondD2 = FMath::Square(4800.0); // 48 m cutoff for opposing hairpin legs
+
+    for (int32 Dy = -3; Dy <= 3; ++Dy)
+    {
+        for (int32 Dx = -3; Dx <= 3; ++Dx)
+        {
+            if (const TArray<int32>* Bucket = TrackHash.Find(FIntPoint(CenterKey.X + Dx, CenterKey.Y + Dy)))
+            {
+                for (int32 Idx : *Bucket)
+                {
+                    const FVector& C = Survey->Line[Idx];
+                    const double D2 = FMath::Square(X - C.X) + FMath::Square(Y - C.Y);
+                    if (D2 < BestD2)
+                    {
+                        BestD2 = D2;
+                        BestIdx = Idx;
+                    }
+                }
+            }
+        }
+    }
+
+    if (BestIdx == INDEX_NONE)
+    {
+        if (OutAbsDistCm) *OutAbsDistCm = 1e6;
+        if (OutClearWallM) *OutClearWallM = 1e4;
+        return FallbackZCm;
+    }
+
+    // Check for an opposing distinct track leg within 48 m (e.g., inside La Source or Bus Stop hairpin).
+    if (BestD2 < FMath::Square(4800.0))
+    {
+        for (int32 Dy = -1; Dy <= 1; ++Dy)
+        {
+            for (int32 Dx = -1; Dx <= 1; ++Dx)
+            {
+                if (const TArray<int32>* Bucket = TrackHash.Find(FIntPoint(CenterKey.X + Dx, CenterKey.Y + Dy)))
+                {
+                    for (int32 Idx : *Bucket)
+                    {
+                        const int32 RawGap = FMath::Abs(Idx - BestIdx);
+                        const int32 RingGap = FMath::Min(RawGap, N - RawGap);
+                        if (RingGap <= 45) continue;
+                        const FVector& C = Survey->Line[Idx];
+                        const double D2 = FMath::Square(X - C.X) + FMath::Square(Y - C.Y);
+                        if (D2 < SecondD2)
+                        {
+                            SecondD2 = D2;
+                            SecondIdx = Idx;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    struct FSegProj
+    {
+        double StationM = 0.0;
+        double SignedLatCm = 0.0;
+        double AbsDistCm = 1e6;
+        double WallDistCm = 1600.0;
+        double ClearWallM = 1e4;
+        double RoadZCm = 0.0;
+        int32 SideSign = 1;
+    };
+
+    auto ProjectLeg = [&](int32 HintIdx) -> FSegProj
+    {
+        FSegProj R;
+        int32 SegI = HintIdx;
+        double SegT = 0.0;
+        double BestSegD2 = TNumericLimits<double>::Max();
+        const FVector2D P2(X, Y);
+        for (int32 Cand : {(HintIdx + N - 1) % N, HintIdx})
+        {
+            const int32 Next = (Cand + 1) % N;
+            const FVector2D A(Survey->Line[Cand].X, Survey->Line[Cand].Y);
+            const FVector2D B(Survey->Line[Next].X, Survey->Line[Next].Y);
+            const FVector2D AB = B - A;
+            const double Len2 = AB.SizeSquared();
+            const double T = Len2 > 1e-6 ? FMath::Clamp(((P2 - A) | AB) / Len2, 0.0, 1.0) : 0.0;
+            const double D2 = FVector2D::DistSquared(P2, A + AB * T);
+            if (D2 < BestSegD2)
+            {
+                BestSegD2 = D2;
+                SegI = Cand;
+                SegT = T;
+            }
+        }
+        const int32 SegJ = (SegI + 1) % N;
+        const FVector2D C2 = FMath::Lerp(FVector2D(Survey->Line[SegI].X, Survey->Line[SegI].Y),
+                                         FVector2D(Survey->Line[SegJ].X, Survey->Line[SegJ].Y), SegT);
+        const FVector FwdI = Survey->Along2D(SegI);
+        const FVector FwdJ = Survey->Along2D(SegJ);
+        const FVector2D Fwd2 = FMath::Lerp(FVector2D(FwdI.X, FwdI.Y), FVector2D(FwdJ.X, FwdJ.Y), SegT).GetSafeNormal();
+        const FVector2D Right2(-Fwd2.Y, Fwd2.X);
+
+        R.SignedLatCm = (P2 - C2) | Right2;
+        R.AbsDistCm = FMath::Sqrt(BestSegD2);
+        R.SideSign = (R.SignedLatCm >= 0.0) ? +1 : -1;
+        const int32 SideIdx = (R.SideSign > 0) ? 1 : 0;
+        R.WallDistCm = FMath::Lerp(Survey->Wall(SegI, SideIdx), Survey->Wall(SegJ, SideIdx), SegT);
+        R.ClearWallM = (R.AbsDistCm - R.WallDistCm) * 0.01;
+
+        const double StI = Survey->StationsCm[SegI] * 0.01;
+        const double StJ = (SegJ == 0) ? LengthM : (Survey->StationsCm[SegJ] * 0.01);
+        R.StationM = FMath::Fmod(FMath::Lerp(StI, StJ, SegT), LengthM);
+
+        const double ZI = SpaRoadSurfaceZCm(*Survey, SegI, R.SignedLatCm);
+        const double ZJ = SpaRoadSurfaceZCm(*Survey, SegJ, R.SignedLatCm);
+        R.RoadZCm = FMath::Lerp(ZI, ZJ, SegT);
+        return R;
+    };
+
+    const FSegProj Leg1 = ProjectLeg(BestIdx);
+    double MinClearWallM = Leg1.ClearWallM;
+    double CorridorRoadZCm = Leg1.RoadZCm;
+    double TwoLegFade = 1.0;
+
+    if (SecondIdx != INDEX_NONE)
+    {
+        const FSegProj Leg2 = ProjectLeg(SecondIdx);
+        MinClearWallM = FMath::Min(Leg1.ClearWallM, Leg2.ClearWallM);
+        // Smooth inverse-distance weight across narrow hairpin islands (La Source, Bus Stop)
+        const double W1 = 1.0 / FMath::Square(FMath::Max(Leg1.ClearWallM, 0.0) + 1.25);
+        const double W2 = 1.0 / FMath::Square(FMath::Max(Leg2.ClearWallM, 0.0) + 1.25);
+        CorridorRoadZCm = (W1 * Leg1.RoadZCm + W2 * Leg2.RoadZCm) / (W1 + W2);
+        TwoLegFade = FMath::SmoothStep(4.5, 19.0, Leg2.ClearWallM);
+    }
+
+    if (OutAbsDistCm) *OutAbsDistCm = Leg1.AbsDistCm;
+    if (OutClearWallM) *OutClearWallM = MinClearWallM;
+
+    // -----------------------------------------------------------------------
+    // 1. Watertight Corridor & Armco Barrier Seating (0.00 mm gaps, ZERO poke-through!)
+    //    - Inside road/kerbs/runoff/gravel (ClearWallM <= 0.35 m): strictly -38 cm below road/runoff
+    //    - Across 48 cm Armco base (0.35..1.15 m): rises cleanly to RoadZ - 12 cm (23 cm above -35 cm wall embed!)
+    //    - Outside barrier (1.6..15.0 m): blends smoothly into natural Ardennes valley FallbackZCm
+    // -----------------------------------------------------------------------
+    if (MinClearWallM <= 0.35)
+    {
+        return CorridorRoadZCm - 38.0;
+    }
+
+    double BaseZCm = FallbackZCm;
+    if (MinClearWallM < 1.15)
+    {
+        const double T = FMath::SmoothStep(0.35, 1.15, MinClearWallM);
+        return FMath::Lerp(CorridorRoadZCm - 38.0, CorridorRoadZCm - 12.0, T);
+    }
+    else if (MinClearWallM < 15.0)
+    {
+        const double T = FMath::SmoothStep(1.5, 15.0, MinClearWallM);
+        BaseZCm = FMath::Lerp(CorridorRoadZCm - 12.0, FallbackZCm, T);
+    }
+
+    // Strictly fade all P2 sculpted relief to 0 before the 125 m NearTerrain corridor boundary
+    // so both heights & normals across the 2.67 m NearTerrain <-> 8 m FarTerrain seam are invisible!
+    const double NearEnv = 1.0 - FMath::SmoothStep(9800.0, 12000.0, Leg1.AbsDistCm);
+    if (NearEnv <= 1e-4)
+        return BaseZCm;
+
+    // Protect all paved/gravel/structure GroundMask cells from ever receiving positive uplift.
+    double MaskGrassGate = 1.0;
+    float GravelDistM = 99.0f;
+    float BorderDistM = 99.0f;
+    if (GroundMask && GroundMask->bBuilt)
+    {
+        if (GroundMask->SampleFlags(X, Y) != 0u)
+            return BaseZCm;
+        BorderDistM = GroundMask->BorderDistM(X, Y);
+        GravelDistM = GroundMask->GravelDistM(X, Y);
+        MaskGrassGate = FMath::SmoothStep(0.45, 1.85, double(BorderDistM));
+    }
+
+    const double PadClear = LandmarkClearMask(X, Y);
+    const double ClearM = MinClearWallM;
+    const double StM = Leg1.StationM;
+    const int32 Side = Leg1.SideSign;
+    const FVector2D Pm(X * 0.01, Y * 0.01);
+
+    auto StEnv = [&](double StartM, double EndM, double BlendM) -> double
+    {
+        return EnvelopeWrap(StM, LengthM, StartM, EndM, BlendM);
+    };
+
+    // Smooth C2 terraced hillside profile (K flat grass spectator viewing benches separated
+    // by crisp sunlit grass risers — iconic Spa-Francorchamps natural amphitheater silhouette!).
+    auto TieredRamp = [](double U, double Tiers) -> double
+    {
+        const double C = FMath::Clamp(U, 0.0, 1.0);
+        const double Base = FMath::SmoothStep(0.0, 1.0, C);
+        const double Ripple = FMath::Sin(2.0 * UE_DOUBLE_PI * Tiers * C) / (2.0 * UE_DOUBLE_PI * Tiers);
+        return FMath::Clamp(Base - 0.62 * Ripple * FMath::Sin(UE_DOUBLE_PI * C), 0.0, 1.0);
+    };
+
+    // Steep geological Ardennes rock-cut embankment profile (38..47 deg cut faces triggering
+    // M_SpaTerrain's stratified Belgian shale/slate rock Height-Lerp, with subtle rock benches!).
+    auto RockCutProfile = [&](double CStartM, double CPeakM, double CFadeEndM, double HeightCm) -> double
+    {
+        if (ClearM <= CStartM || ClearM >= CFadeEndM) return 0.0;
+        const double RiseU = FMath::Clamp((ClearM - CStartM) / FMath::Max(1.0, CPeakM - CStartM), 0.0, 1.0);
+        const double SteepRise = FMath::SmoothStep(0.0, 1.0, RiseU);
+        // Subtle 2-ledge stratified Belgian shale shelf modulation
+        const double Ledge = -0.065 * FMath::Sin(4.0 * UE_DOUBLE_PI * RiseU) * FMath::Sin(UE_DOUBLE_PI * RiseU);
+        const double CrestFade = 1.0 - FMath::SmoothStep(CPeakM + 10.0, CFadeEndM, ClearM);
+        const double Organic = 0.88 + 0.24 * FMath::PerlinNoise2D(Pm / 28.0 + FVector2D(4.3, 11.7));
+        return HeightCm * FMath::Clamp(SteepRise + Ledge, 0.0, 1.05) * CrestFade * Organic;
+    };
+
+    auto TieredBankProfile = [&](double CStartM, double CPeakM, double CFadeEndM, double HeightCm, double Tiers) -> double
+    {
+        if (ClearM <= CStartM || ClearM >= CFadeEndM) return 0.0;
+        const double RiseU = FMath::Clamp((ClearM - CStartM) / FMath::Max(1.0, CPeakM - CStartM), 0.0, 1.0);
+        const double StepShape = TieredRamp(RiseU, Tiers);
+        const double CrestFade = 1.0 - FMath::SmoothStep(CPeakM + 12.0, CFadeEndM, ClearM);
+        const double Organic = 0.92 + 0.16 * FMath::PerlinNoise2D(Pm / 34.0 + FVector2D(17.1, 6.2));
+        return HeightCm * StepShape * CrestFade * Organic;
+    };
+
+    double SculptCm = 0.0;
+
+    // -----------------------------------------------------------------------
+    // 2. FIA Roadside Drainage Swales & Kerb-to-Verge Graded Shoulders (All 7.004 km!)
+    //    U-shaped grass-lined Ardennes drainage swale at ClearWallM in [1.8, 7.2] m,
+    //    framed by a crisp graded outer verge shoulder at [6.4, 15.0] m.
+    // -----------------------------------------------------------------------
+    const double SwaleGate = PadClear * MaskGrassGate * TwoLegFade;
+    if (ClearM > 1.8 && ClearM < 7.2 && SwaleGate > 1e-4)
+    {
+        const double Phase = (ClearM - 1.8) / (7.2 - 1.8);
+        const double Bell = 0.5 - 0.5 * FMath::Cos(2.0 * UE_DOUBLE_PI * Phase);
+        const double RainBoost = 1.0 + 0.28 * FMath::Max3(
+            StEnv(550.0, 1150.0, 80.0),
+            StEnv(1200.0, 2150.0, 100.0),
+            FMath::Max(StEnv(3550.0, 4000.0, 80.0), StEnv(5450.0, 6450.0, 100.0)));
+        const double Mod = 0.86 + 0.26 * FMath::PerlinNoise2D(Pm / 24.0 + FVector2D(2.9, 14.3));
+        SculptCm -= 60.0 * Bell * RainBoost * Mod * SwaleGate;
+    }
+
+    // Graded catchment basins behind Spa's outer gravel traps
+    if (GravelDistM > 2.2f && GravelDistM < 11.5f && ClearM > 2.0 && ClearM < 11.0 && SwaleGate > 1e-4)
+    {
+        const double BPhase = (double(GravelDistM) - 2.2) / (11.5 - 2.2);
+        const double Dish = FMath::Sin(UE_DOUBLE_PI * BPhase);
+        SculptCm -= 42.0 * Dish * Dish * SwaleGate;
+    }
+
+    // Subtle universal kerb-to-verge graded embankment shoulder right behind drainage swale
+    double EmbankmentCm = 0.0;
+    if (ClearM > 6.2 && ClearM < 22.0)
+    {
+        const double LipRise = FMath::SmoothStep(6.2, 11.2, ClearM) * (1.0 - FMath::SmoothStep(15.5, 22.0, ClearM));
+        const double LipMod = 0.78 + 0.34 * FMath::PerlinNoise2D(Pm / 32.0 + FVector2D(9.4, 3.8));
+        EmbankmentCm = FMath::Max(EmbankmentCm, 95.0 * LipRise * LipMod);
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. Eau Rouge / Raidillon Valley Bowl & Steep Ardennes Hillside Rock-Cuttings
+    // -----------------------------------------------------------------------
+    if (Side < 0)
+    {
+        // Concave Eau Rouge valley floor creek basin (left side at valley bottom, st=730..865 m)
+        const double ErBowl = StEnv(735.0, 860.0, 55.0);
+        if (ErBowl > 1e-4 && ClearM > 2.0 && ClearM < 24.0)
+        {
+            const double BowlU = (ClearM - 2.0) / 22.0;
+            const double Dish = FMath::Sin(UE_DOUBLE_PI * FMath::Clamp(BowlU, 0.0, 1.0));
+            SculptCm -= 135.0 * Dish * Dish * ErBowl * SwaleGate;
+        }
+
+        // Steep Raidillon left-side Ardennes hillside cutting rising behind Eau Rouge Stand & crest exit!
+        const double RaidLeft = StEnv(780.0, 1175.0, 75.0);
+        if (RaidLeft > 1e-4)
+        {
+            EmbankmentCm = FMath::Max(EmbankmentCm, RaidLeft * RockCutProfile(7.5, 29.0, 88.0, 1420.0));
+        }
+    }
+    else
+    {
+        // Iconic steep right-hand Ardennes rock-cutting flanking Eau Rouge & the 16.8% Raidillon climb!
+        // 16 m rise over 19 m horizontal -> ~40..47 deg cut faces revealing Belgian shale/slate rock!
+        const double RaidRight = StEnv(665.0, 1135.0, 75.0);
+        if (RaidRight > 1e-4)
+        {
+            EmbankmentCm = FMath::Max(EmbankmentCm, RaidRight * RockCutProfile(6.5, 26.5, 86.0, 1600.0));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. Ardennes Forest Gorge & Hillside Cuttings (Kemmel, Bruxelles, Stavelot, Blanchimont)
+    // -----------------------------------------------------------------------
+    // Kemmel Straight towering pine-gorge cutting on BOTH sides
+    {
+        const double Kemmel = StEnv(1135.0, 2075.0, 85.0);
+        if (Kemmel > 1e-4)
+        {
+            const double H = (Side < 0) ? 920.0 : 720.0;
+            EmbankmentCm = FMath::Max(EmbankmentCm, Kemmel * RockCutProfile(7.5, 31.0, 86.0, H));
+        }
+    }
+
+    // Bruxelles / Rivage downhill outer hillside cutting & Speaker's Corner wooded bank
+    if (Side < 0)
+    {
+        const double Brux = StEnv(2650.0, 3055.0, 75.0);
+        if (Brux > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, Brux * RockCutProfile(8.0, 30.0, 84.0, 980.0));
+    }
+    else
+    {
+        const double Spk = StEnv(3080.0, 3380.0, 65.0);
+        if (Spk > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, Spk * RockCutProfile(8.0, 32.0, 80.0, 680.0));
+    }
+
+    // Fagnes, Campus & Stavelot valley embankments on both sides
+    {
+        const double Stav = StEnv(4250.0, 5320.0, 80.0);
+        if (Stav > 1e-4)
+        {
+            const double H = (Side < 0) ? 780.0 : 620.0;
+            EmbankmentCm = FMath::Max(EmbankmentCm, Stav * RockCutProfile(8.0, 34.0, 82.0, H));
+        }
+    }
+
+    // Blanchimont 1 & 2 iconic fast Ardennes pine-gorge cutting on BOTH sides
+    {
+        const double Blanch = StEnv(5385.0, 6455.0, 85.0);
+        if (Blanch > 1e-4)
+        {
+            const double H = (Side > 0) ? 1040.0 : 820.0;
+            EmbankmentCm = FMath::Max(EmbankmentCm, Blanch * RockCutProfile(7.5, 29.0, 86.0, H));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. Natural Tiered Grassy Spectator Viewing Banks & Amphitheaters
+    //    (Pouhon, La Source, Kemmel/Les Combes, and Bus Stop Chicane!)
+    // -----------------------------------------------------------------------
+    // (a) Pouhon Iconic Natural Amphitheater (outer right 3-tiered grassy viewing bowl!)
+    if (Side > 0)
+    {
+        const double PouhonOut = StEnv(3515.0, 4040.0, 75.0);
+        if (PouhonOut > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, PouhonOut * TieredBankProfile(6.2, 38.0, 88.0, 1450.0, 3.0));
+    }
+    else
+    {
+        const double PouhonIn = StEnv(3570.0, 3950.0, 65.0);
+        if (PouhonIn > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, PouhonIn * TieredBankProfile(8.5, 32.0, 68.0, 260.0, 1.0));
+    }
+
+    // (b) La Source Hairpin Outer Tiered Grassy Spectator Bank (wraps cleanly behind La Source Stand!)
+    if (Side < 0)
+    {
+        const double LaSrc = StEnv(185.0, 420.0, 55.0);
+        if (LaSrc > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, LaSrc * TieredBankProfile(8.0, 42.0, 84.0, 880.0, 3.0));
+    }
+
+    // (c) Kemmel Braking / Les Combes Outer Tiered Spectator Embankment
+    if (Side < 0)
+    {
+        const double Combes = StEnv(2060.0, 2485.0, 65.0);
+        if (Combes > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, Combes * TieredBankProfile(7.8, 44.0, 86.0, 960.0, 3.0));
+    }
+
+    // (d) Bus Stop Chicane Stadium Grassy Spectator Viewing Banks (both sides, PadClear protects F1 Pits/Stands!)
+    {
+        const double BusStop = (Side < 0) ? StEnv(6480.0, 6785.0, 55.0) : StEnv(6545.0, 6805.0, 50.0);
+        if (BusStop > 1e-4)
+            EmbankmentCm = FMath::Max(EmbankmentCm, BusStop * TieredBankProfile(7.4, 38.0, 76.0, 800.0, 2.5));
+    }
+
+    // Apply PadClear & TwoLegFade strictly to positive embankment rises so grandstands,
+    // pits & narrow hairpin islands stay 100% crisp and unclipped!
+    SculptCm += EmbankmentCm * PadClear * MaskGrassGate * TwoLegFade;
+
+    // -----------------------------------------------------------------------
+    // 6. Crisp 2.67 m Ardennes Rolling Meadow & Forest Floor Micro-Relief
+    // -----------------------------------------------------------------------
+    const double MicroGate = FMath::SmoothStep(6.0, 14.0, ClearM) * PadClear * MaskGrassGate * TwoLegFade;
+    if (MicroGate > 1e-4)
+    {
+        const double Swell = FMath::PerlinNoise2D(Pm / 26.0 + FVector2D(6.1, 13.7));
+        const double Mound = FMath::PerlinNoise2D(Pm / 11.5 + FVector2D(21.4, 3.9));
+        const double Micro = FMath::PerlinNoise2D(Pm / 5.2 + FVector2D(11.8, 29.2));
+        const double RawMicro = 24.0 * Swell + 12.0 * Mound + 5.5 * Micro;
+        SculptCm += MicroGate * FMath::Clamp(RawMicro, -26.0, 42.0);
+    }
+
+    return BaseZCm + SculptCm * NearEnv;
+}
+
+void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
+                      FSpaGroundMask* OutMask, FSpaTerrainEvaluator* OutTerrainEval,
+                      bool bBuildVisualTerrain)
 {
     const int32 N = Survey.NumSamples();
     if (N < 3) return;
@@ -842,150 +1348,403 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
     }
 
     // -----------------------------------------------------------------------
-    // 8. 3D Ardennes Terrain Skirt: Crisp 8 m Nanite Visual + Fast 16 m Chaos Collision
+    // 8. P2 Single-Source-of-Truth 2048x2048 GroundMask + Sculpted Ardennes
+    //    2.67 m Near-Field Nanite Terrain (within 125 m) + 8 m FarTerrain
+    //    (zero overlap, watertight linear Z-stitching) + 4 m/16 m Chaos Collision
     // -----------------------------------------------------------------------
+    FSpaGroundMask LocalMask;
+    FSpaGroundMask& ActiveMask = OutMask ? *OutMask : LocalMask;
+    BuildSpaGroundMask(Survey, Out, ActiveMask);
+
+    FSpaTerrainEvaluator LocalEval;
+    FSpaTerrainEvaluator& ActiveEval = OutTerrainEval ? *OutTerrainEval : LocalEval;
+    ActiveEval.Initialize(Survey, &ActiveMask);
+
     {
         const FElevationFallbackGrid& Grid = Survey.ElevationFallback;
         if (Grid.IsValid())
         {
-            // Spatial hash on centerline samples (40 m cells) for fast corridor depression check
-            constexpr double HashCellCm = 4000.0;
-            TMap<FIntPoint, TArray<int32>> TrackHash;
-            for (int32 I = 0; I < N; I += 2)
+            const int32 NX = Grid.NX;
+            const int32 NY = Grid.NY;
+            const int32 CellX = NX - 1;
+            const int32 CellY = NY - 1;
+            constexpr int32 Sub = FSpaTerrainEvaluator::NearSubdiv; // 8.0 m / 3 = 2.667 m!
+
+            // Classify which 8 m coarse cells lie inside the 125 m NearTerrain corridor
+            // (Tier 2 = within 56 m for 4 m Chaos collision; Tier 1 = 56..125 m).
+            TArray<uint8> NearCellTier;
+            NearCellTier.SetNumZeroed(CellX * CellY);
+            int32 MinCx = CellX, MaxCx = -1, MinCy = CellY, MaxCy = -1;
+
+            for (int32 Cy = 0; Cy < CellY; ++Cy)
             {
-                const FVector& P = Survey.Line[I];
-                const FIntPoint Key(FMath::FloorToInt32(P.X / HashCellCm), FMath::FloorToInt32(P.Y / HashCellCm));
-                TrackHash.FindOrAdd(Key).Add(I);
+                const double Y = Grid.BoundsCm.Min.Y + (double(Cy) + 0.5) * Grid.CellCm;
+                for (int32 Cx = 0; Cx < CellX; ++Cx)
+                {
+                    const double X = Grid.BoundsCm.Min.X + (double(Cx) + 0.5) * Grid.CellCm;
+                    double AbsDistCm = 1e6;
+                    ActiveEval.EvalZCm(X, Y, &AbsDistCm);
+                    if (AbsDistCm <= FSpaTerrainEvaluator::NearCorridorCm)
+                    {
+                        NearCellTier[Cy * CellX + Cx] = (AbsDistCm <= 5600.0) ? 2u : 1u;
+                        MinCx = FMath::Min(MinCx, Cx);
+                        MaxCx = FMath::Max(MaxCx, Cx);
+                        MinCy = FMath::Min(MinCy, Cy);
+                        MaxCy = FMath::Max(MaxCy, Cy);
+                    }
+                }
             }
 
-            auto BuildTerrainGrid = [&](int32 Step, FBatch& Target)
+            auto MakeTerrainColor = [](double ZCm, double DistM) -> FColor
             {
-                const int32 GX = (Grid.NX - 1) / Step + 1;
-                const int32 GY = (Grid.NY - 1) / Step + 1;
+                const float ElevFrac = float(FMath::Clamp(ZCm / 10220.0, 0.0, 1.0));
+                const float ForestMix = float(FMath::SmoothStep(24.0, 105.0, DistM));
+                FLinearColor Grass = FMath::Lerp(
+                    FLinearColor(0.036f, 0.088f, 0.030f),
+                    FLinearColor(0.020f, 0.056f, 0.022f),
+                    ForestMix);
+                Grass *= FMath::Lerp(0.86f, 1.08f, ElevFrac);
+                Grass.A = 1.f;
+                return Grass.ToFColor(false);
+            };
 
-                TArray<FVector> GridPts;
-                GridPts.SetNumUninitialized(GX * GY);
-                TArray<FColor> GridCols;
-                GridCols.SetNumUninitialized(GX * GY);
-
-                for (int32 Jy = 0; Jy < GY; ++Jy)
+            // (A) Visual 8 m FarTerrain (omits active NearCells) + 2.67 m NearTerrain (watertight Z-stitched!)
+            if (bBuildVisualTerrain)
+            {
+                TArray<double> CoarseZ;
+                CoarseZ.SetNumUninitialized(NX * NY);
+                TArray<FColor> CoarseCols;
+                CoarseCols.SetNumUninitialized(NX * NY);
+                for (int32 Iy = 0; Iy < NY; ++Iy)
                 {
-                    const int32 Sy = FMath::Min(Jy * Step, Grid.NY - 1);
-                    const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
-                    for (int32 Jx = 0; Jx < GX; ++Jx)
+                    const double Y = Grid.BoundsCm.Min.Y + double(Iy) * Grid.CellCm;
+                    for (int32 Ix = 0; Ix < NX; ++Ix)
                     {
-                        const int32 Sx = FMath::Min(Jx * Step, Grid.NX - 1);
-                        const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
-                        double Z = double(Grid.HeightsCm[Sy * Grid.NX + Sx]);
+                        const double X = Grid.BoundsCm.Min.X + double(Ix) * Grid.CellCm;
+                        double AbsDistCm = 1e6;
+                        const double Z = ActiveEval.EvalZCm(X, Y, &AbsDistCm);
+                        CoarseZ[Iy * NX + Ix] = Z;
+                        CoarseCols[Iy * NX + Ix] = MakeTerrainColor(Z, FMath::Min(AbsDistCm * 0.01, 140.0));
+                    }
+                }
 
-                        const FIntPoint CenterKey(FMath::FloorToInt32(X / HashCellCm), FMath::FloorToInt32(Y / HashCellCm));
-                        double BestD2 = FMath::Square(8000.0);
-                        int32 BestIdx = INDEX_NONE;
-                        for (int32 Dy = -2; Dy <= 2; ++Dy)
+                // Emit 8 m FarTerrain omitting every cell owned by 2.67 m NearTerrain (ZERO overlap!)
+                Out.Terrain.Points.Reserve(NX * NY);
+                Out.Terrain.Normals.Reserve(NX * NY);
+                Out.Terrain.Tangents.Reserve(NX * NY);
+                Out.Terrain.UVs.Reserve(NX * NY);
+                Out.Terrain.UV1.Reserve(NX * NY);
+                Out.Terrain.Colors.Reserve(NX * NY);
+                Out.Terrain.Indices.Reserve(CellX * CellY * 6);
+
+                for (int32 Iy = 0; Iy < NY; ++Iy)
+                {
+                    const double Y = Grid.BoundsCm.Min.Y + double(Iy) * Grid.CellCm;
+                    for (int32 Ix = 0; Ix < NX; ++Ix)
+                    {
+                        const double X = Grid.BoundsCm.Min.X + double(Ix) * Grid.CellCm;
+                        const double Z = CoarseZ[Iy * NX + Ix];
+                        const int32 IxL = FMath::Max(0, Ix - 1), IxR = FMath::Min(NX - 1, Ix + 1);
+                        const int32 IyD = FMath::Max(0, Iy - 1), IyU = FMath::Min(NY - 1, Iy + 1);
+                        const double DX = FMath::Max(1.0, double(IxR - IxL) * Grid.CellCm);
+                        const double DY = FMath::Max(1.0, double(IyU - IyD) * Grid.CellCm);
+                        const double DzDx = (CoarseZ[Iy * NX + IxR] - CoarseZ[Iy * NX + IxL]) / DX;
+                        const double DzDy = (CoarseZ[IyU * NX + Ix] - CoarseZ[IyD * NX + Ix]) / DY;
+                        const FVector Nrm = FVector(-DzDx, -DzDy, 1.0).GetSafeNormal();
+                        const FVector Tang = (FVector::ForwardVector - Nrm * (FVector::ForwardVector | Nrm)).GetSafeNormal();
+
+                        Out.Terrain.Points.Emplace(X, Y, Z);
+                        Out.Terrain.Normals.Add(Nrm);
+                        Out.Terrain.Tangents.Emplace(Tang.IsNearlyZero() ? FVector::ForwardVector : Tang, false);
+                        Out.Terrain.UVs.Emplace(X * 0.001, Y * 0.001);
+                        Out.Terrain.UV1.Emplace(0.0, 0.0);
+                        Out.Terrain.Colors.Add(CoarseCols[Iy * NX + Ix]);
+                    }
+                }
+                for (int32 Cy = 0; Cy < CellY; ++Cy)
+                {
+                    for (int32 Cx = 0; Cx < CellX; ++Cx)
+                    {
+                        if (NearCellTier[Cy * CellX + Cx] != 0u) continue;
+                        const int32 I00 = Cy * NX + Cx;
+                        const int32 I10 = I00 + 1;
+                        const int32 I01 = I00 + NX;
+                        const int32 I11 = I01 + 1;
+                        Out.Terrain.Indices.Append({I00, I11, I10, I00, I01, I11});
+                    }
+                }
+
+                // Emit 2.67 m High-Precision NearTerrain on one shared fine lattice with exact
+                // finite-difference normals and watertight linear Z-stitching along FarTerrain edges!
+                if (MinCx <= MaxCx && MinCy <= MaxCy)
+                {
+                    const int32 FineW = (MaxCx - MinCx + 1) * Sub + 1;
+                    const int32 FineH = (MaxCy - MinCy + 1) * Sub + 1;
+                    const double FineStep = Grid.CellCm / double(Sub);
+                    const double FineMinX = Grid.BoundsCm.Min.X + double(MinCx) * Grid.CellCm;
+                    const double FineMinY = Grid.BoundsCm.Min.Y + double(MinCy) * Grid.CellCm;
+
+                    TArray<uint8> ActiveFine;
+                    ActiveFine.SetNumZeroed(FineW * FineH);
+                    int32 ActiveCellCount = 0;
+                    for (int32 Cy = MinCy; Cy <= MaxCy; ++Cy)
+                    {
+                        for (int32 Cx = MinCx; Cx <= MaxCx; ++Cx)
                         {
-                            for (int32 Dx = -2; Dx <= 2; ++Dx)
+                            if (NearCellTier[Cy * CellX + Cx] == 0u) continue;
+                            ++ActiveCellCount;
+                            const int32 Fx0 = (Cx - MinCx) * Sub;
+                            const int32 Fy0 = (Cy - MinCy) * Sub;
+                            for (int32 Dy = 0; Dy <= Sub; ++Dy)
+                                for (int32 Dx = 0; Dx <= Sub; ++Dx)
+                                    ActiveFine[(Fy0 + Dy) * FineW + (Fx0 + Dx)] = 1u;
+                        }
+                    }
+
+                    TArray<double> FineZ;
+                    FineZ.SetNumZeroed(FineW * FineH);
+                    TArray<uint8> FineSmoothMask;
+                    FineSmoothMask.SetNumZeroed(FineW * FineH);
+                    TArray<FColor> FineCols;
+                    FineCols.SetNumZeroed(FineW * FineH);
+                    TArray<int32> FineVertIdx;
+                    FineVertIdx.Init(INDEX_NONE, FineW * FineH);
+
+                    for (int32 Fy = 0; Fy < FineH; ++Fy)
+                    {
+                        const double Y = FineMinY + double(Fy) * FineStep;
+                        for (int32 Fx = 0; Fx < FineW; ++Fx)
+                        {
+                            const int32 K = Fy * FineW + Fx;
+                            if (!ActiveFine[K]) continue;
+                            const double X = FineMinX + double(Fx) * FineStep;
+                            double AbsDistCm = 1e6;
+                            double ClearWallM = 1e4;
+                            const double Z = ActiveEval.EvalZCm(X, Y, &AbsDistCm, &ClearWallM);
+                            FineZ[K] = Z;
+                            FineSmoothMask[K] = (ClearWallM > 2.6 && AbsDistCm < 11200.0) ? 1u : 0u;
+                            FineCols[K] = MakeTerrainColor(Z, FMath::Min(AbsDistCm * 0.01, 140.0));
+                        }
+                    }
+
+                    // 2 passes of gentle 3x3 binomial smoothing strictly on interior open-grass sculpted
+                    // vertices (ClearWallM > 2.6 m) so 45-deg diagonal rock-cut slopes & terraced banks
+                    // render buttery-smooth with zero grid stair-stepping, before watertight FarTerrain stitching!
+                    TArray<double> FineZScratch = FineZ;
+                    for (int32 Pass = 0; Pass < 2; ++Pass)
+                    {
+                        for (int32 Fy = 1; Fy < FineH - 1; ++Fy)
+                        {
+                            for (int32 Fx = 1; Fx < FineW - 1; ++Fx)
                             {
-                                if (const TArray<int32>* Bucket = TrackHash.Find(FIntPoint(CenterKey.X + Dx, CenterKey.Y + Dy)))
+                                const int32 K = Fy * FineW + Fx;
+                                if (!FineSmoothMask[K]) continue;
+                                // Require all 8 neighbors active so boundary edges stay untouched
+                                if (!ActiveFine[(Fy - 1) * FineW + (Fx - 1)] || !ActiveFine[(Fy - 1) * FineW + Fx] ||
+                                    !ActiveFine[(Fy - 1) * FineW + (Fx + 1)] || !ActiveFine[Fy * FineW + (Fx - 1)] ||
+                                    !ActiveFine[Fy * FineW + (Fx + 1)] || !ActiveFine[(Fy + 1) * FineW + (Fx - 1)] ||
+                                    !ActiveFine[(Fy + 1) * FineW + Fx] || !ActiveFine[(Fy + 1) * FineW + (Fx + 1)])
                                 {
-                                    for (int32 Idx : *Bucket)
+                                    continue;
+                                }
+                                const double S =
+                                    4.0 * FineZ[K] +
+                                    2.0 * (FineZ[K - 1] + FineZ[K + 1] + FineZ[K - FineW] + FineZ[K + FineW]) +
+                                    1.0 * (FineZ[K - FineW - 1] + FineZ[K - FineW + 1] + FineZ[K + FineW - 1] + FineZ[K + FineW + 1]);
+                                FineZScratch[K] = S * (1.0 / 16.0);
+                            }
+                        }
+                        Swap(FineZ, FineZScratch);
+                    }
+
+                    // Watertight linear Z-stitching along every coarse 8 m boundary edge bordering FarTerrain
+                    for (int32 Cy = MinCy; Cy <= MaxCy; ++Cy)
+                    {
+                        for (int32 Cx = MinCx; Cx <= MaxCx; ++Cx)
+                        {
+                            if (NearCellTier[Cy * CellX + Cx] == 0u) continue;
+                            const int32 Fx0 = (Cx - MinCx) * Sub;
+                            const int32 Fy0 = (Cy - MinCy) * Sub;
+                            const double Z00 = CoarseZ[Cy * NX + Cx];
+                            const double Z10 = CoarseZ[Cy * NX + (Cx + 1)];
+                            const double Z01 = CoarseZ[(Cy + 1) * NX + Cx];
+                            const double Z11 = CoarseZ[(Cy + 1) * NX + (Cx + 1)];
+
+                            if (Cy == 0 || NearCellTier[(Cy - 1) * CellX + Cx] == 0u)
+                                for (int32 Dx = 0; Dx <= Sub; ++Dx)
+                                    FineZ[Fy0 * FineW + (Fx0 + Dx)] = FMath::Lerp(Z00, Z10, double(Dx) / double(Sub));
+                            if (Cy + 1 >= CellY || NearCellTier[(Cy + 1) * CellX + Cx] == 0u)
+                                for (int32 Dx = 0; Dx <= Sub; ++Dx)
+                                    FineZ[(Fy0 + Sub) * FineW + (Fx0 + Dx)] = FMath::Lerp(Z01, Z11, double(Dx) / double(Sub));
+                            if (Cx == 0 || NearCellTier[Cy * CellX + (Cx - 1)] == 0u)
+                                for (int32 Dy = 0; Dy <= Sub; ++Dy)
+                                    FineZ[(Fy0 + Dy) * FineW + Fx0] = FMath::Lerp(Z00, Z01, double(Dy) / double(Sub));
+                            if (Cx + 1 >= CellX || NearCellTier[Cy * CellX + (Cx + 1)] == 0u)
+                                for (int32 Dy = 0; Dy <= Sub; ++Dy)
+                                    FineZ[(Fy0 + Dy) * FineW + (Fx0 + Sub)] = FMath::Lerp(Z10, Z11, double(Dy) / double(Sub));
+                        }
+                    }
+
+                    const int32 EstVerts = ActiveCellCount * Sub * Sub;
+                    Out.NearTerrain.Points.Reserve(EstVerts);
+                    Out.NearTerrain.Normals.Reserve(EstVerts);
+                    Out.NearTerrain.Tangents.Reserve(EstVerts);
+                    Out.NearTerrain.UVs.Reserve(EstVerts);
+                    Out.NearTerrain.UV1.Reserve(EstVerts);
+                    Out.NearTerrain.Colors.Reserve(EstVerts);
+                    Out.NearTerrain.Indices.Reserve(ActiveCellCount * Sub * Sub * 6);
+
+                    for (int32 Fy = 0; Fy < FineH; ++Fy)
+                    {
+                        const double Y = FineMinY + double(Fy) * FineStep;
+                        for (int32 Fx = 0; Fx < FineW; ++Fx)
+                        {
+                            const int32 K = Fy * FineW + Fx;
+                            if (!ActiveFine[K]) continue;
+                            const double X = FineMinX + double(Fx) * FineStep;
+                            const double Z = FineZ[K];
+
+                            const int32 FxL = (Fx > 0 && ActiveFine[Fy * FineW + (Fx - 1)]) ? (Fx - 1) : Fx;
+                            const int32 FxR = (Fx + 1 < FineW && ActiveFine[Fy * FineW + (Fx + 1)]) ? (Fx + 1) : Fx;
+                            const int32 FyD = (Fy > 0 && ActiveFine[(Fy - 1) * FineW + Fx]) ? (Fy - 1) : Fy;
+                            const int32 FyU = (Fy + 1 < FineH && ActiveFine[(Fy + 1) * FineW + Fx]) ? (Fy + 1) : Fy;
+                            const double DX = FMath::Max(1.0, double(FxR - FxL) * FineStep);
+                            const double DY = FMath::Max(1.0, double(FyU - FyD) * FineStep);
+                            const double DzDx = (FxR > FxL) ? (FineZ[Fy * FineW + FxR] - FineZ[Fy * FineW + FxL]) / DX : 0.0;
+                            const double DzDy = (FyU > FyD) ? (FineZ[FyU * FineW + Fx] - FineZ[FyD * FineW + Fx]) / DY : 0.0;
+                            const FVector Nrm = FVector(-DzDx, -DzDy, 1.0).GetSafeNormal();
+                            const FVector Tang = (FVector::ForwardVector - Nrm * (FVector::ForwardVector | Nrm)).GetSafeNormal();
+
+                            const int32 VIdx = Out.NearTerrain.Points.Emplace(X, Y, Z);
+                            Out.NearTerrain.Normals.Add(Nrm);
+                            Out.NearTerrain.Tangents.Emplace(Tang.IsNearlyZero() ? FVector::ForwardVector : Tang, false);
+                            Out.NearTerrain.UVs.Emplace(X * 0.001, Y * 0.001);
+                            Out.NearTerrain.UV1.Emplace(0.0, 0.0);
+                            Out.NearTerrain.Colors.Add(FineCols[K]);
+                            FineVertIdx[K] = VIdx;
+                        }
+                    }
+
+                    for (int32 Cy = MinCy; Cy <= MaxCy; ++Cy)
+                    {
+                        for (int32 Cx = MinCx; Cx <= MaxCx; ++Cx)
+                        {
+                            if (NearCellTier[Cy * CellX + Cx] == 0u) continue;
+                            const int32 Fx0 = (Cx - MinCx) * Sub;
+                            const int32 Fy0 = (Cy - MinCy) * Sub;
+                            for (int32 Dy = 0; Dy < Sub; ++Dy)
+                            {
+                                for (int32 Dx = 0; Dx < Sub; ++Dx)
+                                {
+                                    const int32 I00 = FineVertIdx[(Fy0 + Dy) * FineW + (Fx0 + Dx)];
+                                    const int32 I10 = FineVertIdx[(Fy0 + Dy) * FineW + (Fx0 + Dx + 1)];
+                                    const int32 I01 = FineVertIdx[(Fy0 + Dy + 1) * FineW + (Fx0 + Dx)];
+                                    const int32 I11 = FineVertIdx[(Fy0 + Dy + 1) * FineW + (Fx0 + Dx + 1)];
+                                    if (I00 != INDEX_NONE && I10 != INDEX_NONE && I01 != INDEX_NONE && I11 != INDEX_NONE)
                                     {
-                                        const FVector& C = Survey.Line[Idx];
-                                        const double D2 = FMath::Square(X - C.X) + FMath::Square(Y - C.Y);
-                                        if (D2 < BestD2)
-                                        {
-                                            BestD2 = D2;
-                                            BestIdx = Idx;
-                                        }
+                                        Out.NearTerrain.Indices.Append({I00, I11, I10, I00, I01, I11});
                                     }
                                 }
                             }
                         }
-
-                        double DistM = 120.0;
-                        if (BestIdx != INDEX_NONE)
-                        {
-                            const FVector& C = Survey.Line[BestIdx];
-                            const FVector Fwd2 = Survey.Along2D(BestIdx);
-                            const FVector2D Right2(-Fwd2.Y, Fwd2.X);
-                            const double SignedLat = ((X - C.X) * Right2.X + (Y - C.Y) * Right2.Y);
-                            const int32 SideIdx = SignedLat >= 0.0 ? 1 : 0;
-                            const double WallDist = Survey.Wall(BestIdx, SideIdx);
-                            const double AbsDist = FMath::Sqrt(BestD2);
-                            DistM = AbsDist * 0.01;
-                            // Smoothly tuck beneath road+runoff corridor while rising flush right outside barriers
-                            const double ClearFromWall = AbsDist - (WallDist + 140.0);
-                            if (ClearFromWall < 700.0)
-                            {
-                                const double Depress = 42.0 * (1.0 - FMath::SmoothStep(-160.0, 700.0, ClearFromWall));
-                                Z -= Depress;
-                            }
-                        }
-
-                        GridPts[Jy * GX + Jx] = FVector(X, Y, Z);
-                        const float ElevFrac = float(FMath::Clamp(Z / 10220.0, 0.0, 1.0));
-                        const float ForestMix = float(FMath::SmoothStep(24.0, 105.0, DistM));
-                        FLinearColor Grass = FMath::Lerp(
-                            FLinearColor(0.036f, 0.088f, 0.030f), // Rich Ardennes trackside meadow
-                            FLinearColor(0.020f, 0.056f, 0.022f), // Deep Ardennes pine hillside
-                            ForestMix);
-                        Grass *= FMath::Lerp(0.86f, 1.08f, ElevFrac);
-                        Grass.A = 1.f;
-                        GridCols[Jy * GX + Jx] = Grass.ToFColor(false);
                     }
                 }
+            }
 
-                Target.Points.Reserve(GX * GY);
-                Target.Normals.Reserve(GX * GY);
-                Target.Tangents.Reserve(GX * GY);
-                Target.UVs.Reserve(GX * GY);
-                Target.UV1.Reserve(GX * GY);
-                Target.Colors.Reserve(GX * GY);
-                Target.Indices.Reserve((GX - 1) * (GY - 1) * 6);
+            // (B) Fast Off-Track Chaos TerrainCollision (hidden Section 5):
+            //     4.0 m resolution within 56 m of centerline (exact swales & verge embankments),
+            //     16.0 m across the remaining Ardennes valley!
+            {
+                const int32 Step = 2;
+                const int32 GX = (NX - 1) / Step + 1;
+                const int32 GY = (NY - 1) / Step + 1;
+                TArray<int32> FarIdx;
+                FarIdx.SetNumUninitialized(GX * GY);
+
+                Out.TerrainCollision.Points.Reserve(GX * GY + 24000);
+                Out.TerrainCollision.Normals.Reserve(GX * GY + 24000);
+                Out.TerrainCollision.Tangents.Reserve(GX * GY + 24000);
+                Out.TerrainCollision.UVs.Reserve(GX * GY + 24000);
+                Out.TerrainCollision.UV1.Reserve(GX * GY + 24000);
+                Out.TerrainCollision.Colors.Reserve(GX * GY + 24000);
 
                 for (int32 Jy = 0; Jy < GY; ++Jy)
                 {
+                    const int32 Sy = FMath::Min(Jy * Step, NY - 1);
+                    const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
                     for (int32 Jx = 0; Jx < GX; ++Jx)
                     {
-                        const FVector& P = GridPts[Jy * GX + Jx];
-                        const FVector& PL = GridPts[Jy * GX + FMath::Max(0, Jx - 1)];
-                        const FVector& PR = GridPts[Jy * GX + FMath::Min(GX - 1, Jx + 1)];
-                        const FVector& PD = GridPts[FMath::Max(0, Jy - 1) * GX + Jx];
-                        const FVector& PU = GridPts[FMath::Min(GY - 1, Jy + 1) * GX + Jx];
-                        const FVector TX = (PR - PL).GetSafeNormal();
-                        const FVector TY = (PU - PD).GetSafeNormal();
-                        FVector Nrm = (TY ^ TX).GetSafeNormal();
-                        if (Nrm.Z < 0.0) Nrm = -Nrm;
-                        if (Nrm.IsNearlyZero()) Nrm = FVector::UpVector;
-                        const FVector Tang = (TX - Nrm * (TX | Nrm)).GetSafeNormal();
-
-                        Target.Points.Add(P);
-                        Target.Normals.Add(Nrm);
-                        Target.Tangents.Emplace(Tang, false);
-                        Target.UVs.Emplace(P.X * 0.001, P.Y * 0.001);
-                        Target.UV1.Emplace(0.0, 0.0);
-                        Target.Colors.Add(GridCols[Jy * GX + Jx]);
+                        const int32 Sx = FMath::Min(Jx * Step, NX - 1);
+                        const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
+                        const double Z = ActiveEval.EvalZCm(X, Y);
+                        const int32 VIdx = Out.TerrainCollision.Points.Emplace(X, Y, Z);
+                        Out.TerrainCollision.Normals.Add(FVector::UpVector);
+                        Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
+                        Out.TerrainCollision.UVs.Emplace(X * 0.001, Y * 0.001);
+                        Out.TerrainCollision.UV1.Emplace(0.0, 0.0);
+                        Out.TerrainCollision.Colors.Add(FColor::White);
+                        FarIdx[Jy * GX + Jx] = VIdx;
                     }
                 }
-
                 for (int32 Jy = 0; Jy < GY - 1; ++Jy)
                 {
+                    const int32 Cy0 = FMath::Min(Jy * Step, CellY - 1);
+                    const int32 Cy1 = FMath::Min(Cy0 + 1, CellY - 1);
                     for (int32 Jx = 0; Jx < GX - 1; ++Jx)
                     {
-                        const int32 I00 = Jy * GX + Jx;
-                        const int32 I10 = I00 + 1;
-                        const int32 I01 = I00 + GX;
-                        const int32 I11 = I01 + 1;
-                        const FVector CheckN = (GridPts[I01] - GridPts[I00]) ^ (GridPts[I10] - GridPts[I00]);
-                        if (CheckN.Z >= 0.0)
-                            Target.Indices.Append({I00, I10, I11, I00, I11, I01});
+                        const int32 Cx0 = FMath::Min(Jx * Step, CellX - 1);
+                        const int32 Cx1 = FMath::Min(Cx0 + 1, CellX - 1);
+                        const bool bHighRes =
+                            (NearCellTier[Cy0 * CellX + Cx0] == 2u) || (NearCellTier[Cy0 * CellX + Cx1] == 2u) ||
+                            (NearCellTier[Cy1 * CellX + Cx0] == 2u) || (NearCellTier[Cy1 * CellX + Cx1] == 2u);
+                        if (!bHighRes)
+                        {
+                            const int32 I00 = FarIdx[Jy * GX + Jx];
+                            const int32 I10 = FarIdx[Jy * GX + (Jx + 1)];
+                            const int32 I01 = FarIdx[(Jy + 1) * GX + Jx];
+                            const int32 I11 = FarIdx[(Jy + 1) * GX + (Jx + 1)];
+                            Out.TerrainCollision.Indices.Append({I00, I11, I10, I00, I01, I11});
+                        }
                         else
-                            Target.Indices.Append({I00, I11, I10, I00, I01, I11});
+                        {
+                            // 4x4 subdivision of 16 m cell -> 4.0 m exact Chaos drainage swales & embankments
+                            constexpr int32 CSub = 4;
+                            const double X0 = Grid.BoundsCm.Min.X + double(Cx0) * Grid.CellCm;
+                            const double Y0 = Grid.BoundsCm.Min.Y + double(Cy0) * Grid.CellCm;
+                            const double X1 = Grid.BoundsCm.Min.X + double(FMath::Min(Cx0 + Step, NX - 1)) * Grid.CellCm;
+                            const double Y1 = Grid.BoundsCm.Min.Y + double(FMath::Min(Cy0 + Step, NY - 1)) * Grid.CellCm;
+                            const int32 Base = Out.TerrainCollision.Points.Num();
+                            const int32 Stride = CSub + 1;
+                            for (int32 Sy = 0; Sy <= CSub; ++Sy)
+                            {
+                                const double Py = FMath::Lerp(Y0, Y1, double(Sy) / double(CSub));
+                                for (int32 Sx = 0; Sx <= CSub; ++Sx)
+                                {
+                                    const double Px = FMath::Lerp(X0, X1, double(Sx) / double(CSub));
+                                    const double Pz = ActiveEval.EvalZCm(Px, Py);
+                                    Out.TerrainCollision.Points.Emplace(Px, Py, Pz);
+                                    Out.TerrainCollision.Normals.Add(FVector::UpVector);
+                                    Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
+                                    Out.TerrainCollision.UVs.Emplace(Px * 0.001, Py * 0.001);
+                                    Out.TerrainCollision.UV1.Emplace(0.0, 0.0);
+                                    Out.TerrainCollision.Colors.Add(FColor::White);
+                                }
+                            }
+                            for (int32 Sy = 0; Sy < CSub; ++Sy)
+                            {
+                                for (int32 Sx = 0; Sx < CSub; ++Sx)
+                                {
+                                    const int32 A = Base + Sy * Stride + Sx;
+                                    const int32 B = A + 1;
+                                    const int32 C = A + Stride + 1;
+                                    const int32 D = A + Stride;
+                                    Out.TerrainCollision.Indices.Append({A, C, B, A, D, C});
+                                }
+                            }
+                        }
                     }
                 }
-            };
-
-            BuildTerrainGrid(1, Out.Terrain);          // 8 m crisp visual Nanite Ardennes valley
-            BuildTerrainGrid(2, Out.TerrainCollision); // 16 m fast Chaos collision surface
+            }
         }
     }
 }
@@ -1271,7 +2030,9 @@ bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot
             continue;
         }
 
-        const bool bIsTerrain = (Category == TEXT("Terrain"));
+        const bool bIsNearTerrain = (Category == TEXT("NearTerrain"));
+        const bool bIsTerrain = (Category == TEXT("Terrain")) || bIsNearTerrain;
+        const int32 EntryTris = FCString::Atoi(*Parts[5]);
         USceneComponent* ParentComp = bIsTerrain ? static_cast<USceneComponent*>(TerrainRoot)
                                                  : static_cast<USceneComponent*>(VisualRoot);
         UStaticMeshComponent* Comp = NewObject<UStaticMeshComponent>(&Track, FName(*AssetName));
@@ -1284,6 +2045,7 @@ bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot
         Comp->SetCanEverAffectNavigation(false);
         Comp->SetCastShadow(!bIsTerrain);
         Comp->bAffectDistanceFieldLighting = !bIsTerrain;
+        Comp->bVisibleInRayTracing = !bIsTerrain;
         Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
         Comp->RegisterComponent();
 
@@ -1305,6 +2067,13 @@ bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot
             ++OutResult.StructureTileCount;
             OutResult.StructureComponents.Add(Comp);
         }
+        else if (bIsNearTerrain)
+        {
+            OutResult.bLoadedNearTerrain = true;
+            ++OutResult.NearTerrainTileCount;
+            OutResult.NearTerrainTriCount += EntryTris;
+            OutResult.NearTerrainComponents.Add(Comp);
+        }
         else if (bIsTerrain)
         {
             OutResult.bLoadedTerrain = true;
@@ -1315,9 +2084,10 @@ bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot
     }
 
     UE_LOG(LogTemp, Display,
-           TEXT("TOUR Spa Nanite loaded=%d (guardrail=%d tyre=%d struct=%d terrain=%d)"),
+           TEXT("TOUR Spa Nanite loaded=%d (guardrail=%d tyre=%d struct=%d farTerrain=%d nearTerrain=%d[%d tris])"),
            LoadedCount, OutResult.GuardrailTileCount, OutResult.TyreWallTileCount,
-           OutResult.StructureTileCount, OutResult.TerrainTileCount);
+           OutResult.StructureTileCount, OutResult.TerrainTileCount,
+           OutResult.NearTerrainTileCount, OutResult.NearTerrainTriCount);
     return LoadedCount > 0;
 }
 } // namespace TourCircuit

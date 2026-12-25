@@ -44,8 +44,11 @@ void PublishSpaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TCHAR
     ISM->RegisterComponent();
 }
 
-double EvalTerrainZCm(const FTourCircuitSurvey& Survey, double X, double Y, double FallbackZCm)
+double EvalTerrainZCm(const FTourCircuitSurvey& Survey, const FSpaTerrainEvaluator& TerrainEval,
+                      double X, double Y, double FallbackZCm)
 {
+    if (TerrainEval.IsValid())
+        return TerrainEval.EvalZCm(X, Y);
     bool bCov = false;
     const double H = Survey.FallbackHeightM(X, Y, bCov);
     return bCov ? (H * 100.0) : FallbackZCm;
@@ -56,6 +59,7 @@ void BuildSpaScenery(
     ATourTrack& Track,
     const FTourCircuitSurvey& Survey,
     const FSpaGroundMask& SpaMask,
+    const FSpaTerrainEvaluator& TerrainEval,
     UProceduralMeshComponent* VisualRoot,
     UPhysicalMaterial* KnockablePhysMat,
     TArray<TObjectPtr<UPrimitiveComponent>>& OutKnockableProps,
@@ -150,7 +154,9 @@ void BuildSpaScenery(
             const double PanelM = (B.EntryCm * 0.62 + B.ExitCm * 0.38) * 0.01;
             const int32 Row = Survey.SampleIndex(WrapStationCm(PanelM));
             const double Wall = Survey.Wall(Row, SideIdx);
-            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + 115.0), -12.0);
+            FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + 115.0), -12.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z);
+            Pos.Z = FMath::Max(Pos.Z, TerZ - 12.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw + double(OuterSide) * 14.0;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
         }
@@ -167,7 +173,9 @@ void BuildSpaScenery(
             const int32 Row = Survey.SampleIndex(WrapStationCm(P[0]));
             const int32 Side = int32(P[1]);
             const double Wall = Survey.Wall(Row, Side > 0 ? 1 : 0);
-            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(Side) * (Wall + 115.0), -12.0);
+            FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(Side) * (Wall + 115.0), -12.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z);
+            Pos.Z = FMath::Max(Pos.Z, TerZ - 12.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw + double(Side) * 14.0;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
         }
@@ -261,7 +269,9 @@ void BuildSpaScenery(
     {
         const int32 Row = Survey.SampleIndex(WrapStationCm(S.StationM));
         const double Wall = Survey.Wall(Row, S.Side > 0 ? 1 : 0);
-        const FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(S.Side) * (Wall + S.BackFromWallCm), -20.0);
+        FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(S.Side) * (Wall + S.BackFromWallCm), -20.0);
+        // Seat concrete pedestal flush into the sculpted P2 Ardennes embankment / swale rim
+        Pos.Z = EvalTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z) - 28.0;
         const double Yaw = Survey.Along2D(Row).Rotation().Yaw + S.YawBiasDeg;
         BigScreens.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
         ForestExclusions.Add({FVector2D(Pos.X, Pos.Y), 1400.0});
@@ -280,8 +290,8 @@ void BuildSpaScenery(
         const int32 Row = Survey.SampleIndex(WrapStationCm(StationM));
         const double Wall = Survey.Wall(Row, Side > 0 ? 1 : 0);
         const FVector Base = SpaRoadOffsetSurface(Survey, Row, double(Side) * (Wall + BackFromWallCm), 0.0);
-        const double TerrainZ = EvalTerrainZCm(Survey, Base.X, Base.Y, Base.Z);
-        // Anchor seamlessly to the higher of road-projected Z or actual Ardennes hillside Z
+        const double TerrainZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+        // Anchor seamlessly to the higher of road-projected Z or actual P2 Ardennes hillside Z
         const double AnchorZ = FMath::Max(Base.Z, TerrainZ) + ZOffsetCm;
         const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (Side > 0 ? 180.0 : 0.0) + ExtraYawDeg;
         Dest.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, AnchorZ), Scale);
@@ -350,15 +360,16 @@ void BuildSpaScenery(
             const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
             if (Occupied.Contains(Key)) return;
             bool bCov = false;
-            const double GroundM = Survey.FallbackHeightM(X, Y, bCov);
+            const double FallbackM = Survey.FallbackHeightM(X, Y, bCov);
             if (!bCov) return;
+            const double GroundCm = EvalTerrainZCm(Survey, TerrainEval, X, Y, FallbackM * 100.0);
             Occupied.Add(Key);
 
             const double ScaleZ = HeightCm / 1200.0;
             const double ScaleXY = ScaleZ * Rng.FRandRange(0.84, 1.18);
             const FRotator Rot(Rng.FRandRange(-2.2, 2.2), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.2, 2.2));
-            // Embed root 45 cm into Ardennes hillside so steep slopes never show floating trunks
-            const FVector Loc(X, Y, GroundM * 100.0 - 45.0);
+            // Embed root 55 cm into sculpted P2 Ardennes hillsides so steep 40+ deg cuttings never show floating trunks
+            const FVector Loc(X, Y, GroundCm - 55.0);
             const bool bPine = Rng.FRand() < 0.28; // 72% tall conical Norway Spruce, 28% Scots Pine
             if (bCastShadow)
             {
@@ -381,9 +392,10 @@ void BuildSpaScenery(
                     const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
                     if (bSCov)
                     {
+                        const double SGroundCm = EvalTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
                         const double SS = Rng.FRandRange(0.75, 1.45);
                         Shrubs.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0),
-                                       FVector(SX, SY, SM * 100.0 - 20.0),
+                                       FVector(SX, SY, SGroundCm - 22.0),
                                        FVector(SS, SS, SS * Rng.FRandRange(0.8, 1.2)));
                     }
                 }

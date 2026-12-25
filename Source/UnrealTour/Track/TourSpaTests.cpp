@@ -251,9 +251,11 @@ bool FTourSpaCircuitTest::RunTest(const FString&)
     TestTrue(TEXT("Spa minimap diagram high-res (>1000 pts)"), Diag.Num() > 1000);
     TestTrue(TEXT("Spa minimap landmarks populated (>=8)"), Landmarks.Num() >= 8);
 
-    // Verify BuildSpaGeometry normals/tangents & classic red-yellow FIA kerb vertex colors (Geo.Kerbs)
+    // Verify BuildSpaGeometry normals/tangents, classic red-yellow FIA kerbs & P2 2.67 m NearTerrain
     FSpaBuildGeometry Geo;
-    BuildSpaGeometry(*Survey, Geo);
+    FSpaGroundMask SpaMask;
+    FSpaTerrainEvaluator TerrainEval;
+    BuildSpaGeometry(*Survey, Geo, &SpaMask, &TerrainEval, true);
     TestTrue(TEXT("Spa road mesh built"), Geo.Road.Points.Num() > 100000);
     TestTrue(TEXT("Spa dedicated kerb mesh built"), Geo.Kerbs.Points.Num() > 15000);
     TestEqual(TEXT("Spa road UV count"), Geo.Road.UVs.Num(), Geo.Road.Points.Num());
@@ -288,8 +290,57 @@ bool FTourSpaCircuitTest::RunTest(const FString&)
              Geo.RunoffAsphalt.Indices.Num() > 10000 && Geo.RunoffGravel.Indices.Num() > 3000);
     TestTrue(TEXT("Spa watertight Armco & Tyre barrier meshes built"),
              Geo.Guardrails.Indices.Num() > 50000 && Geo.TyreBarriers.Indices.Num() > 5000);
-    TestTrue(TEXT("Spa crisp 8 m visual & 16 m collision Ardennes terrain built"),
-             Geo.Terrain.Indices.Num() > 100000 && Geo.TerrainCollision.Indices.Num() > 30000);
+    TestTrue(TEXT("Spa P2 2.67 m NearTerrain, 8 m FarTerrain & 4 m/16 m Collision built"),
+             Geo.NearTerrain.Indices.Num() > 600000 && Geo.Terrain.Indices.Num() > 100000 &&
+             Geo.TerrainCollision.Indices.Num() > 40000);
+
+    // Spa P2 terrain audit: zero poke-through under tarmac/kerbs/runoff/gravel & sculpted Ardennes topography!
+    {
+        int32 PokeThroughCount = 0;
+        for (int32 I = 0; I < Survey->NumSamples(); I += 5)
+        {
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const double Sign = (SideIdx == 0) ? -1.0 : +1.0;
+                const double Wall = Survey->Wall(I, SideIdx);
+                for (double Frac : {0.0, 0.5, 0.92})
+                {
+                    const double Lat = Sign * Wall * Frac;
+                    const FVector Pt = SpaRoadOffsetSurface(*Survey, I, Lat, 0.0);
+                    const double TerZ = TerrainEval.EvalZCm(Pt.X, Pt.Y);
+                    if (TerZ > Pt.Z - 18.0) ++PokeThroughCount;
+                }
+            }
+        }
+        TestEqual(TEXT("Spa P2 zero terrain poke-through beneath road/kerbs/runoff/gravel"), PokeThroughCount, 0);
+
+        auto SampleOffWallDeltaM = [&](double StationM, int32 SideSign, double BackFromWallM) -> double
+        {
+            const int32 Row = Survey->SampleIndex(StationM * 100.0);
+            const double Wall = Survey->Wall(Row, SideSign > 0 ? 1 : 0);
+            const FVector Pt = SpaRoadOffsetSurface(*Survey, Row, double(SideSign) * (Wall + BackFromWallM * 100.0), 0.0);
+            bool bCov = false;
+            const double BaseM = Survey->FallbackHeightM(Pt.X, Pt.Y, bCov);
+            const double TerM = TerrainEval.EvalZCm(Pt.X, Pt.Y) * 0.01;
+            return TerM - BaseM;
+        };
+
+        const double RaidillonCutM = SampleOffWallDeltaM(920.0, +1, 26.0);
+        const double PouhonBankM   = SampleOffWallDeltaM(3740.0, +1, 44.0);
+        const double KemmelGorgeM  = SampleOffWallDeltaM(1580.0, -1, 30.0);
+        const double BlanchGorgeM  = SampleOffWallDeltaM(6000.0, +1, 28.0);
+        const double BusStopBankM  = SampleOffWallDeltaM(6660.0, -1, 36.0);
+        const double KemmelSwaleM  = SampleOffWallDeltaM(1580.0, -1, 4.5);
+        AddInfo(FString::Printf(
+            TEXT("Spa P2 topography deltas: RaidillonCut=%+.2fm PouhonBank=%+.2fm KemmelGorge=%+.2fm BlanchGorge=%+.2fm BusStopBank=%+.2fm KemmelSwale=%+.2fm"),
+            RaidillonCutM, PouhonBankM, KemmelGorgeM, BlanchGorgeM, BusStopBankM, KemmelSwaleM));
+        TestTrue(TEXT("Spa P2 Eau Rouge/Raidillon steep hillside cutting (>= +8 m)"), RaidillonCutM >= 8.0);
+        TestTrue(TEXT("Spa P2 Pouhon tiered spectator amphitheater (>= +7 m)"), PouhonBankM >= 7.0);
+        TestTrue(TEXT("Spa P2 Kemmel Straight gorge cutting (>= +5 m)"), KemmelGorgeM >= 5.0);
+        TestTrue(TEXT("Spa P2 Blanchimont forest gorge cutting (>= +5 m)"), BlanchGorgeM >= 5.0);
+        TestTrue(TEXT("Spa P2 Bus Stop spectator embankment (>= +4 m)"), BusStopBankM >= 4.0);
+        TestTrue(TEXT("Spa P2 Kemmel roadside drainage swale depressed (<= -0.30 m)"), KemmelSwaleM <= -0.30);
+    }
 
     // Verify all Spa Stage 3 P0 materials exist cleanly under /Game/Track/Spa/Materials/
     for (const TCHAR* MatPath : {
@@ -348,11 +399,11 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
     TestTrue(TEXT("Spa TyreBarriers tagged TourTyreBarrier"), TourTrackCollision::IsTyreBarrier(TyreWalls));
     TestFalse(TEXT("Spa Guardrails not tagged TourTyreBarrier"), TourTrackCollision::IsTyreBarrier(Armco));
 
-    // Verify offline-cooked Nanite StaticMeshes loaded under /Game/Track/Spa/Nanite
+    // Verify offline-cooked Nanite StaticMeshes loaded under /Game/Track/Spa/Nanite (incl. P2 NearTerrain)
     {
         TArray<UStaticMeshComponent*> SMCs;
         Track->GetComponents(SMCs);
-        int32 NaniteGuardrail = 0, NaniteTyre = 0, NaniteVenue = 0, NaniteTerrain = 0;
+        int32 NaniteGuardrail = 0, NaniteTyre = 0, NaniteVenue = 0, NaniteTerrain = 0, NaniteNearTerrain = 0;
         for (const UStaticMeshComponent* SMC : SMCs)
         {
             if (!SMC || !SMC->GetStaticMesh()) continue;
@@ -365,19 +416,26 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             if (Name.StartsWith(TEXT("SM_SpaGuardrail_"))) ++NaniteGuardrail;
             else if (Name.StartsWith(TEXT("SM_SpaTyreWall_"))) ++NaniteTyre;
             else if (Name.StartsWith(TEXT("SM_SpaVenue_"))) ++NaniteVenue;
+            else if (Name.StartsWith(TEXT("SM_SpaNearTerrain_"))) ++NaniteNearTerrain;
             else if (Name.StartsWith(TEXT("SM_SpaTerrain_"))) ++NaniteTerrain;
         }
         AddInfo(FString::Printf(
-            TEXT("Spa Nanite tiles: guardrail=%d tyre=%d venue=%d terrain=%d"),
-            NaniteGuardrail, NaniteTyre, NaniteVenue, NaniteTerrain));
+            TEXT("Spa Nanite tiles: guardrail=%d tyre=%d venue=%d farTerrain=%d nearTerrain=%d"),
+            NaniteGuardrail, NaniteTyre, NaniteVenue, NaniteTerrain, NaniteNearTerrain));
         TestTrue(TEXT("Spa Nanite guardrail tiles loaded (>=6)"), NaniteGuardrail >= 6);
         TestTrue(TEXT("Spa Nanite tyre wall tiles loaded (>=4)"), NaniteTyre >= 4);
         TestTrue(TEXT("Spa Nanite venue tiles loaded (>=1)"), NaniteVenue >= 1);
-        TestTrue(TEXT("Spa Nanite terrain tiles loaded (>=8)"), NaniteTerrain >= 8);
+        TestTrue(TEXT("Spa Nanite far terrain tiles loaded (>=8)"), NaniteTerrain >= 8);
+        TestTrue(TEXT("Spa P2 2.67 m NearTerrain Nanite tiles loaded (>=16)"), NaniteNearTerrain >= 16);
     }
 
-    // Verify Spa Stage 4 P1.2/P1.3 knockable brake boards, Nanite ISM furniture, iconic landmarks & Ardennes conifers
+    // Verify Spa Stage 4/5 knockable brake boards, Nanite ISM furniture, landmarks & 8,504 conifers seated cleanly on P2 terrain
     {
+        FSpaBuildGeometry GeoRef;
+        FSpaGroundMask MaskRef;
+        FSpaTerrainEvaluator EvalRef;
+        BuildSpaGeometry(*Survey, GeoRef, &MaskRef, &EvalRef, false);
+
         int32 KnockableBrakeBoards = 0;
         for (UPrimitiveComponent* Prop : Track->GetKnockableProps())
         {
@@ -390,6 +448,7 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
         TArray<UInstancedStaticMeshComponent*> ISMs;
         Track->GetComponents(ISMs);
         int32 ConiferInstances = 0, FurnitureInstances = 0, LandmarkInstances = 0;
+        int32 FloatingTrees = 0, FloatingScreens = 0;
         bool bHasEauRougeStand = false, bHasEndurancePits = false, bHasBigScreen = false;
         for (const UInstancedStaticMeshComponent* ISM : ISMs)
         {
@@ -399,7 +458,19 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             TestEqual(FString::Printf(TEXT("Spa P1 ISM %s NoCollision"), *MeshName),
                       ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
             if (MeshName == TEXT("SM_SpaArdennesSpruce") || MeshName == TEXT("SM_SpaArdennesPine"))
+            {
                 ConiferInstances += Count;
+                for (int32 K = 0; K < Count; ++K)
+                {
+                    FTransform Tx;
+                    if (ISM->GetInstanceTransform(K, Tx, true))
+                    {
+                        const FVector P = Tx.GetLocation();
+                        const double TerZ = EvalRef.EvalZCm(P.X, P.Y);
+                        if (P.Z > TerZ - 10.0 || P.Z < TerZ - 180.0) ++FloatingTrees;
+                    }
+                }
+            }
             else if (MeshName.StartsWith(TEXT("SM_SpaEauRouge")) || MeshName.StartsWith(TEXT("SM_SpaMain")) ||
                      MeshName.StartsWith(TEXT("SM_SpaF1Pit")) || MeshName.StartsWith(TEXT("SM_SpaRaceControl")) ||
                      MeshName.StartsWith(TEXT("SM_SpaEndurance")) || MeshName.StartsWith(TEXT("SM_SpaStartGantry")))
@@ -411,18 +482,33 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             else if (MeshName.StartsWith(TEXT("SM_Spa")))
             {
                 FurnitureInstances += Count;
-                if (MeshName == TEXT("SM_SpaBigScreen") && Count >= 4) bHasBigScreen = true;
+                if (MeshName == TEXT("SM_SpaBigScreen") && Count >= 4)
+                {
+                    bHasBigScreen = true;
+                    for (int32 K = 0; K < Count; ++K)
+                    {
+                        FTransform Tx;
+                        if (ISM->GetInstanceTransform(K, Tx, true))
+                        {
+                            const FVector P = Tx.GetLocation();
+                            const double TerZ = EvalRef.EvalZCm(P.X, P.Y);
+                            if (FMath::Abs(P.Z - (TerZ - 28.0)) > 25.0) ++FloatingScreens;
+                        }
+                    }
+                }
             }
         }
         AddInfo(FString::Printf(
-            TEXT("Spa P1 ISM audit: brakeBoards=%d furniture=%d landmarks=%d conifers=%d"),
-            KnockableBrakeBoards, FurnitureInstances, LandmarkInstances, ConiferInstances));
+            TEXT("Spa P2 scenery seating audit: brakeBoards=%d furniture=%d landmarks=%d conifers=%d floatingTrees=%d floatingScreens=%d"),
+            KnockableBrakeBoards, FurnitureInstances, LandmarkInstances, ConiferInstances, FloatingTrees, FloatingScreens));
         TestTrue(TEXT("Spa P1 Eau Rouge hillside Grandstand spawned"), bHasEauRougeStand);
         TestTrue(TEXT("Spa P1 classic red-roofed Endurance Pits spawned"), bHasEndurancePits);
         TestTrue(TEXT("Spa P1 SpaBigScreen jumbotrons spawned (>=4)"), bHasBigScreen);
         TestTrue(TEXT("Spa P1 FIA micro-furniture instanced (>=1000)"), FurnitureInstances >= 1000);
         TestTrue(TEXT("Spa P1 iconic architectural landmarks instanced (>=8)"), LandmarkInstances >= 8);
         TestTrue(TEXT("Spa P1 Ardennes 3D conifer forest instanced (>=2000)"), ConiferInstances >= 2000);
+        TestEqual(TEXT("Spa P2 ZERO floating Ardennes conifers on sculpted terrain"), FloatingTrees, 0);
+        TestEqual(TEXT("Spa P2 ZERO floating Spa BigScreens on sculpted terrain"), FloatingScreens, 0);
     }
 
     // Verify Spa Stage 3 P0 materials & 2048x2048 GroundMask bindings on live runtime components

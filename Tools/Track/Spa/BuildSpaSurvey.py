@@ -461,10 +461,10 @@ def build_terrain_fallback(
     gx, gy = np.meshgrid(xs, ys)  # shape (ny, nx)
     pts = np.column_stack([gx.ravel(), gy.ravel()])
 
-    # Nearest point gives road terrace height; inverse-distance weighted average of k=16
-    # gives natural smooth Ardennes topography far from the road.
+    # Nearest point gives exact road terrace height; global smooth IDW over subsampled
+    # centerline points across the ENTIRE 7.004 km circuit eliminates k-NN Voronoi cliffs
+    # in far-field valleys (Pouhon-Blanchimont, Les Combes-Eau Rouge, etc.)!
     d1, idx1 = tree.query(pts, k=1)
-    dk, idxk = tree.query(pts, k=24)
 
     rel = pts - xy_m[idx1]
     signed_lat = np.sum(rel * right[idx1], axis=1)
@@ -472,19 +472,29 @@ def build_terrain_fallback(
     clamped_lat = np.clip(signed_lat, -apron_edge, apron_edge)
     road_z = z_m[idx1] - clamped_lat * np.tan(camber_rad[idx1]) - 0.05  # -5 cm FieldHeight off-track
 
-    # Smooth macro valley elevation from k-nearest road heights (IDW power 1.8) + gentle hills outside
-    w = 1.0 / np.power(dk + 35.0, 1.8)
-    macro_z = np.sum(w * z_m[idxk], axis=1) / np.sum(w, axis=1)
+    # Global smooth IDW across every 10th sample (~350 control points spaced 20 m around the loop)
+    # computed in chunks to keep RAM tiny while guaranteeing C^infinity smoothness across the whole map!
+    ctrl_xy = xy_m[::10]
+    ctrl_z = z_m[::10]
+    macro_z = np.empty(len(pts), dtype=np.float64)
+    chunk = 8192
+    for start in range(0, len(pts), chunk):
+        end = min(start + chunk, len(pts))
+        diff = pts[start:end, None, :] - ctrl_xy[None, :, :]
+        dist2 = np.sum(diff * diff, axis=2)
+        w = 1.0 / np.power(dist2 + 4225.0, 1.35)  # core radius 65 m, power 2.7 -> ultra-smooth!
+        macro_z[start:end] = (w @ ctrl_z) / np.sum(w, axis=1)
+
     # Subtle natural Ardennes rolling relief far from track (> 70 m away)
-    far_blend = _smoothstep(60.0, 180.0, d1)
+    far_blend = _smoothstep(65.0, 195.0, d1)
     ardenne_hills = (
         6.5 * np.sin(pts[:, 0] * 0.0038 + 0.7) * np.cos(pts[:, 1] * 0.0042 - 0.4)
         + 4.0 * np.sin((pts[:, 0] - pts[:, 1]) * 0.0029 + 1.1)
     )
     macro_z = macro_z + far_blend * ardenne_hills
 
-    # Smooth blend from exact road terrace (d <= 20 m) to macro Ardennes surface (d >= 55 m)
-    t_blend = _smoothstep(18.0, 58.0, d1)
+    # Smooth blend from exact road terrace (d <= 22 m) to globally smooth Ardennes surface (d >= 75 m)
+    t_blend = _smoothstep(22.0, 75.0, d1)
     heights_m = road_z * (1.0 - t_blend) + macro_z * t_blend
     heights_cm = (heights_m * 100.0).astype(np.float32)
 

@@ -23,8 +23,9 @@ struct FSpaBuildGeometry
     FBatch Guardrails;       // Watertight 3D Armco / concrete perimeter & pit walls (collision + Nanite visual)
     FBatch TyreBarriers;     // FIA red/white/black tyre walls at key corners (collision + Nanite visual)
     FBatch Structures;       // Architectural landmark massing (F1/Endurance pits, Eau Rouge stand, gantry)
-    FBatch Terrain;          // Crisp 8 m 3D Ardennes valley terrain visual mesh (cooked into Nanite tiles)
-    FBatch TerrainCollision; // 16 m 3D Ardennes valley terrain collision mesh (hidden Section 5 Chaos surface)
+    FBatch Terrain;          // 8 m Far Ardennes valley terrain (omits near-field cells when NearTerrain is built)
+    FBatch NearTerrain;      // P2: High-precision 2.67 m Nanite near-field terrain within 125 m of 7.004 km ribbon
+    FBatch TerrainCollision; // P2: 4 m near / 16 m far Chaos collision surface (hidden Section 5)
 };
 
 struct FSpaNaniteLoadResult
@@ -33,14 +34,18 @@ struct FSpaNaniteLoadResult
     bool bLoadedTyreWalls = false;
     bool bLoadedStructures = false;
     bool bLoadedTerrain = false;
+    bool bLoadedNearTerrain = false;
     int32 GuardrailTileCount = 0;
     int32 TyreWallTileCount = 0;
     int32 StructureTileCount = 0;
     int32 TerrainTileCount = 0;
+    int32 NearTerrainTileCount = 0;
+    int32 NearTerrainTriCount = 0;
     TArray<UStaticMeshComponent*> GuardrailComponents;
     TArray<UStaticMeshComponent*> TyreWallComponents;
     TArray<UStaticMeshComponent*> StructureComponents;
     TArray<UStaticMeshComponent*> TerrainComponents;
+    TArray<UStaticMeshComponent*> NearTerrainComponents;
 };
 
 struct FSpaTyreZoneDef
@@ -49,6 +54,45 @@ struct FSpaTyreZoneDef
     double EndM;
     int32 Side; // -1 left, +1 right
     bool bGravel;
+};
+
+struct FSpaGroundMask;
+
+// Single-source-of-truth P2 Spa-Francorchamps Ardennes 3D terrain evaluator.
+// Drives 2.67 m NearTerrain Nanite tiles, 8 m FarTerrain tiles, Section 5 Chaos
+// TerrainCollision, and 100% seating of all landmarks, BigScreens, props & 8,504 conifers.
+struct UNREALTOUR_API FSpaTerrainEvaluator
+{
+    static constexpr double NearCorridorCm = 12500.0; // 125 m high-precision 2.67 m corridor
+    static constexpr int32 NearSubdiv = 3;            // 8.0 m / 3 = 2.667 m Nanite quads
+
+    struct FLandmarkPad
+    {
+        FVector2D CenterCm;
+        FVector2D Fwd2D;
+        FVector2D Right2D;
+        double HalfLenCm;
+        double HalfWidCm;
+        double MarginCm;
+    };
+
+    const FTourCircuitSurvey* Survey = nullptr;
+    const FSpaGroundMask* GroundMask = nullptr;
+    double HashCellCm = 4500.0;
+    TMap<FIntPoint, TArray<int32>> TrackHash;
+    TArray<FLandmarkPad> LandmarkPads;
+
+    void Initialize(const FTourCircuitSurvey& InSurvey, const FSpaGroundMask* InGroundMask = nullptr);
+    bool IsValid() const { return Survey != nullptr && Survey->ElevationFallback.IsValid(); }
+
+    // Evaluate smooth BuildingClearMask in [0, 1] (0 inside landmark footprints, 1 outside).
+    double LandmarkClearMask(double X, double Y) const;
+
+    // Evaluate exact P2 sculpted Belgian Ardennes terrain surface Z (cm) at world (X, Y).
+    // Guarantees zero poke-through under tarmac/kerbs/runoff/gravel (-38 cm), watertight
+    // Armco barrier seating (-12 cm vs -35 cm wall embed), crisp roadside drainage swales,
+    // Eau Rouge/Raidillon hillside rock-cuttings, forest gorges, and tiered spectator banks.
+    double EvalZCm(double X, double Y, double* OutAbsDistCm = nullptr, double* OutClearWallM = nullptr) const;
 };
 
 // 1.5 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 7.004 km Spa-Francorchamps
@@ -108,9 +152,17 @@ UNREALTOUR_API double SpaRoadSurfaceZCm(const FTourCircuitSurvey& Survey, int32 
 UNREALTOUR_API FVector SpaRoadOffsetSurface(const FTourCircuitSurvey& Survey, int32 Row,
                                             double LateralCm, double ExtraUpCm = 0.0);
 
+// Build 2048x2048 Spa GroundMask distance field from track, kerbs, runoffs & barriers.
+UNREALTOUR_API void BuildSpaGroundMask(const FTourCircuitSurvey& Survey, const FSpaBuildGeometry& Geo,
+                                       FSpaGroundMask& OutMask);
+
 // Build all Spa procedural/drivable/kerb/barrier/terrain batches from a single source of truth.
 // Used identically by runtime ATourTrack::BuildSpaWorld and offline UCookSpaNaniteCommandlet.
-UNREALTOUR_API void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out);
+// Optionally exports the constructed GroundMask and P2 FSpaTerrainEvaluator for reuse.
+UNREALTOUR_API void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
+                                     FSpaGroundMask* OutMask = nullptr,
+                                     FSpaTerrainEvaluator* OutTerrainEval = nullptr,
+                                     bool bBuildVisualTerrain = true);
 
 // Load offline-cooked Nanite StaticMeshes listed in Content/Spa/VenueNanite.manifest if present.
 bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot,

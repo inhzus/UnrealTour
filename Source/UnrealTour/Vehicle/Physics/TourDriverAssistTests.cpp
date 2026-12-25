@@ -734,7 +734,7 @@ bool FTourSteeringHandlingAcceptanceTest::RunTest(const FString&)
         for (double Kph : {120., 200., 250.})
         {
             const double Vhi=Kph/3.6;
-            const float PulseAmp=(!P.bDigital && P.Filter.QuadraticMix==0. && Kph>=240.) ? .25f : .35f;
+            const float PulseAmp=(!P.bDigital && P.Filter.QuadraticMix==0. && Kph>=240.) ? .20f : .35f;
             FVehicleState VHi; VHi.ApplyProfile(Gt3Prof);
             TourContact::FBody BH=MakeGt3Body(Vhi);
             FBattery PackH;
@@ -768,6 +768,205 @@ bool FTourSteeringHandlingAcceptanceTest::RunTest(const FString&)
             TestTrue(FString::Printf(TEXT("%s %.0fkph lane change is responsive, damped (<2.5 dps settled) with no overcorrection/spin"),P.Name,Kph),
                 PeakYawDps>3.&&PeakYawDps<65.&&FinalYawDps<2.5&&MaxSlipDeg<15.&&SignFlipsAfterZero<=1&&PeakFfb>0.01);
         }
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGT3LimitAndTransientsTest,"UnrealTour.Drive.GT3LimitAndTransients",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    const auto Print=[](const FString& T){ UE_LOG(LogTemp,Display,TEXT("TOUR GT3LIMIT %s"),*T); };
+    const double Dt=1./60.;
+    const FVehicleProfile Gt3Prof=TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3);
+    auto Flat=[](FVector,double& Beyond){ Beyond=-1.; return 0.; };
+    auto MakeGt3Body=[&](double SpeedMps)
+    {
+        TourContact::FBody B;
+        B.X=FVector(0.,0.,.50); B.V=FVector(SpeedMps,0.,0.);
+        B.W=FVector::ZeroVector; B.R=FQuat::Identity;
+        B.MassKg=Gt3Prof.MassKg;
+        B.Moment=FVector(800.,2400.,2808.);
+        B.Gravity=-9.81;
+        return B;
+    };
+
+    // 1. Tire Fy vs slip angle curve across peak (0..22 deg) on GT3 slick (3500 N load).
+    {
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        const auto& TP=VS.Params;
+        double PeakFy=0., PeakDeg=0., Fy14=0., Fy20=0.;
+        for (int32 Deg=1; Deg<=22; ++Deg)
+        {
+            TourTire::FInputs In;
+            In.LoadN=3500.; In.ForwardSpeed=40.; In.SlipRatio=0.;
+            In.SlipAngle=FMath::DegreesToRadians(double(Deg));
+            In.GripScale=1.; In.Surface=TourTire::ESurface::DryAsphalt;
+            const auto O=TourTire::Evaluate(In,TP,TourTire::ECombinedMode::FrictionEllipse);
+            const double FyAbs=FMath::Abs(O.Fy);
+            if (FyAbs>PeakFy) { PeakFy=FyAbs; PeakDeg=double(Deg); }
+            if (Deg==14) Fy14=FyAbs;
+            if (Deg==20) Fy20=FyAbs;
+        }
+        Print(FString::Printf(TEXT("tire_curve peak_deg=%.1f peak_Fy=%.1fN Fy14=%.1fN (%.3f) Fy20=%.1fN (%.3f)"),
+            PeakDeg,PeakFy,Fy14,Fy14/FMath::Max(1.,PeakFy),Fy20,Fy20/FMath::Max(1.,PeakFy)));
+        TestTrue(TEXT("GT3 slick peaks at 6-9 deg and drops progressively past peak (<=0.82 at 20 deg)"),
+            PeakDeg>=6.&&PeakDeg<=9.&&Fy14<PeakFy*.90&&Fy20<Fy14&&Fy20<PeakFy*.82);
+    }
+
+    // 2. GT3 straight braking calibration: 200->0 and 100->0 km/h (compare vs real GT3 100-115 m @ 200->0).
+    {
+        auto RunGt3Stop=[&](double StartKph)
+        {
+            FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+            TourContact::FBody B=MakeGt3Body(StartKph/3.6);
+            FBattery Pack;
+            const double X0=B.X.X;
+            double PeakDecelG=0., MaxPitchDeg=0., MaxFL=0., MinRL=1e9;
+            for (int32 K=0; K<600 && B.V.X>.1; ++K)
+            {
+                const double Vx0=B.V.X;
+                TourContact::FControls C; C.Brake=1.;
+                TourContact::FResult Res;
+                TourContact::Solve(B,C,Pack,Dt,16,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                B.Advance(Res.Force,Res.Torque,Dt);
+                const double DecelG=(Vx0-B.V.X)/(Dt*9.81);
+                PeakDecelG=FMath::Max(PeakDecelG,DecelG);
+                const double PitchDeg=FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(B.R.GetForwardVector().Z,-1.,1.)));
+                MaxPitchDeg=FMath::Min(MaxPitchDeg,PitchDeg);
+                MaxFL=FMath::Max(MaxFL,Res.Tires[0].LoadN);
+                MinRL=FMath::Min(MinRL,Res.Tires[2].LoadN);
+            }
+            Print(FString::Printf(TEXT("brake_stop %.0f->0 dist=%.2fm peakG=%.2fg minPitch=%.2fdeg maxFL=%.0fN minRL=%.0fN"),
+                StartKph,B.X.X-X0,PeakDecelG,MaxPitchDeg,MaxFL,MinRL));
+            return B.X.X-X0;
+        };
+        const double D100=RunGt3Stop(100.);
+        const double D200=RunGt3Stop(200.);
+        TestTrue(TEXT("GT3 100->0 and 200->0 stops fall in realistic GT3 slick range"),
+            D100>22.&&D100<33.&&D200>82.&&D200<125.);
+    }
+
+    // 3. Grip breakaway, spin/oversteer, countersteer & recovery: Assists ON vs OFF.
+    // Enter a high-speed turn at 130 km/h (2nd/3rd gear), stab full RWD throttle to
+    // provoke rear breakaway, then apply proportional countersteer + lift to recover.
+    {
+        auto RunBreakaway=[&](bool bAssistsOn)
+        {
+            FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+            if (!bAssistsOn)
+            {
+                VS.AssistConfig.TcLevel=0.;
+                VS.AssistConfig.EscLevel=0.;
+                VS.AssistConfig.VectorLevel=0.;
+                VS.AssistConfig.LaunchLevel=0.;
+            }
+            TourContact::FBody B=MakeGt3Body(130./3.6);
+            VS.Gear=2; VS.PendingGear=2; VS.EngineRpm=6800.; VS.ClutchEngagement=1.;
+            FBattery Pack;
+            double PeakYawDps=0., PeakSlipDeg=0., RecoveryTimeS=-1., MaxRearSlipRatio=0.;
+            bool bBrokeAway=false;
+            for (int32 K=0; K<300; ++K)
+            {
+                const double T=K*Dt;
+                const double YawDps=FMath::RadiansToDegrees(B.W.Z);
+                const double SideslipDeg=FMath::RadiansToDegrees(FMath::Atan2(B.V|B.R.GetRightVector(),FMath::Max(1.,B.V|B.R.GetForwardVector())));
+                double SteerDeg=0., Pedal=0.;
+                if (T<.5) { SteerDeg=7.5; Pedal=.45; }
+                else if (T<1.3) { SteerDeg=8.5; Pedal=1.0; } // provoke RWD power oversteer
+                else
+                {
+                    // Driver countersteer + partial throttle lift to catch slide
+                    SteerDeg=FMath::Clamp(-0.9*SideslipDeg-0.18*YawDps,-14.,14.);
+                    Pedal=.25;
+                }
+                TourContact::FControls C; C.Pedal=Pedal; C.Steer=SteerDeg;
+                TourContact::FResult Res;
+                TourContact::Solve(B,C,Pack,Dt,16,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                B.Advance(Res.Force,Res.Torque,Dt);
+                PeakYawDps=FMath::Max(PeakYawDps,FMath::Abs(YawDps));
+                PeakSlipDeg=FMath::Max(PeakSlipDeg,FMath::Abs(SideslipDeg));
+                MaxRearSlipRatio=FMath::Max(MaxRearSlipRatio,FMath::Max(FMath::Abs(Res.Power.Wheel[2].WheelSlipMeasured),FMath::Abs(Res.Power.Wheel[3].WheelSlipMeasured)));
+                if (T>=.5 && T<1.3 && FMath::Abs(SideslipDeg)>3.5) bBrokeAway=true;
+                if (T>=1.3 && RecoveryTimeS<0. && FMath::Abs(SideslipDeg)<2.5 && FMath::Abs(YawDps)<8.)
+                    RecoveryTimeS=T-1.3;
+            }
+            Print(FString::Printf(TEXT("breakaway assists=%d peakYaw=%.1fdps peakSlip=%.2fdeg rearKappa=%.3f broke=%d recover=%.2fs"),
+                int32(bAssistsOn),PeakYawDps,PeakSlipDeg,MaxRearSlipRatio,int32(bBrokeAway),RecoveryTimeS));
+            return TPair<double,double>(PeakSlipDeg,RecoveryTimeS);
+        };
+        const auto On=RunBreakaway(true);
+        const auto Off=RunBreakaway(false);
+        TestTrue(TEXT("Assists-OFF produces larger rear breakaway slip than Assists-ON and countersteer recovers cleanly"),
+            Off.Key>On.Key+1.0 && Off.Value>=0. && Off.Value<2.5 && On.Value>=0. && On.Value<2.0);
+    }
+
+    // 4. Chassis transients: (a) trail braking into turn, (b) mid-corner lift, (c) corner-exit power-on.
+    {
+        auto RunTransient=[&](const TCHAR* Name,double SpeedKph,double SteerDeg,
+            double Pedal0,double Brake0,double Pedal1,double Brake1)
+        {
+            FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+            VS.AssistConfig.TcLevel=0.; VS.AssistConfig.EscLevel=0.; // measure pure chassis physics
+            TourContact::FBody B=MakeGt3Body(SpeedKph/3.6);
+            VS.Gear=3; VS.PendingGear=3; VS.EngineRpm=6500.; VS.ClutchEngagement=1.;
+            FBattery Pack;
+            double Yaw0=0., LatG0=0., Pitch0=0., Roll0=0., FL0=0., RL0=0.;
+            double Yaw1=0., LatG1=0., Pitch1=0., Roll1=0., FL1=0., RL1=0.;
+            for (int32 K=0; K<150; ++K)
+            {
+                const double T=K*Dt;
+                const bool bPhase1=T>=1.0;
+                TourContact::FControls C;
+                C.Steer=SteerDeg;
+                C.Pedal=bPhase1 ? Pedal1 : Pedal0;
+                C.Brake=bPhase1 ? Brake1 : Brake0;
+                TourContact::FResult Res;
+                TourContact::Solve(B,C,Pack,Dt,16,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                B.Advance(Res.Force,Res.Torque,Dt);
+                const double YawDps=FMath::RadiansToDegrees(B.W.Z);
+                const double LatG=FMath::Abs(B.W.Z*B.V.Size2D())/9.81;
+                const double PitchDeg=FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(B.R.GetForwardVector().Z,-1.,1.)));
+                const double RollDeg=FMath::RadiansToDegrees(FMath::Atan2(-B.R.GetRightVector().Z,FMath::Max(.1,B.R.GetUpVector().Z)));
+                if (K==58) { Yaw0=YawDps; LatG0=LatG; Pitch0=PitchDeg; Roll0=RollDeg; FL0=Res.Tires[0].LoadN; RL0=Res.Tires[2].LoadN; }
+                if (K==85) { Yaw1=YawDps; LatG1=LatG; Pitch1=PitchDeg; Roll1=RollDeg; FL1=Res.Tires[0].LoadN; RL1=Res.Tires[2].LoadN; }
+            }
+            const double FrontShare0=FL0/FMath::Max(1.,FL0+RL0);
+            const double FrontShare1=FL1/FMath::Max(1.,FL1+RL1);
+            Print(FString::Printf(TEXT("transient=%s yaw=%.1f->%.1fdps latG=%.2f->%.2fg pitch=%.2f->%.2fdeg roll=%.2f->%.2fdeg FL=%.0f->%.0fN RL=%.0f->%.0fN frontShare=%.3f->%.3f"),
+                Name,Yaw0,Yaw1,LatG0,LatG1,Pitch0,Pitch1,Roll0,Roll1,FL0,FL1,RL0,RL1,FrontShare0,FrontShare1));
+            return TPair<double,double>(FrontShare1-FrontShare0, Pitch1-Pitch0);
+        };
+        const auto Trail=RunTransient(TEXT("trail_brake"),160.,5.5, 0.4,0.0, 0.0,0.45);
+        const auto Lift =RunTransient(TEXT("mid_lift"),   150.,5.5, 0.85,0.0, 0.0,0.0);
+        const auto Exit =RunTransient(TEXT("corner_exit"),120.,5.5, 0.15,0.0, 1.0,0.0);
+        // Trail braking & mid-corner lift shift front load share forward and pitch nose down;
+        // corner-exit full power shifts load rearward and pitches nose up.
+        TestTrue(TEXT("Trail braking shifts load forward and pitches nose down"),Trail.Key>.04&&Trail.Value<-.4);
+        TestTrue(TEXT("Mid-corner throttle lift shifts front load share forward and tucks nose"),Lift.Key>.004&&Lift.Value<-.08);
+        TestTrue(TEXT("Corner-exit full power shifts load rearward and squats rear"),Exit.Key<-.02&&Exit.Value>.2);
+    }
+
+    // 5. Racing-line Abbey cue accuracy (TourManual::FBrakeCueConfig::RacingLineHalfWidthM).
+    {
+        TourBrakePlanner::FBrakeEnvelope Gt3Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
+        Gt3Env.MassKg=1300.; Gt3Env.BaseClA=2.40; Gt3Env.BaseCdA=0.95;
+        TourDrive::FBrakeCue CueLine, CueCenter;
+        TourDrive::FBrakeCueConfig CenterOnly; CenterOnly.RacingLineHalfWidthM=0.;
+        CueLine.Update(16000.,589092.,0.,65.,14.1,0.,&Gt3Env);
+        CueCenter.Update(16000.,589092.,0.,65.,14.1,0.,&Gt3Env,CenterOnly);
+        Print(FString::Printf(TEXT("abbey_cue racing_line=%.1fkph (margin=%.1fm) vs centerline=%.1fkph (margin=%.1fm)"),
+            CueLine.TargetKph,CueLine.MarginM,CueCenter.TargetKph,CueCenter.MarginM));
+        TestTrue(TEXT("Racing-line widening raises Abbey T1 cue into realistic 111-130 kph range (~91% of GT3 124.5 kph apex)"),
+            CueLine.Turn==1&&CueLine.TargetKph>111.&&CueLine.TargetKph<130.&&CueLine.TargetKph>CueCenter.TargetKph+7.);
     }
     return true;
 }

@@ -408,6 +408,16 @@ namespace TourUltra
                 TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
                 AssistConfig=TourAssists::FConfig::ProductionGT();
                 AssistConfig.WheelbaseM=Profile.WheelbaseM;
+                // Named GT3 Pirelli slick limit-handling constants:
+                // [Source/Rationale] GT3 race slicks exhibit sharper post-peak grip dropoff
+                // (~24% drop past 7.16 deg peak vs 18% road/track tire) and stronger combined
+                // longitudinal-lateral friction-ellipse coupling for trail-braking and RWD exit.
+                static constexpr double Gt3SlickSlideGrip=.76;          // dimensionless sliding plateau fraction
+                static constexpr double Gt3SlickSlideWidth=.65;         // dimensionless post-peak falloff width
+                static constexpr double Gt3CombinedLateralYield=.55;    // dimensionless FrictionEllipse lateral yield
+                Params.SlideGrip=Gt3SlickSlideGrip;
+                Params.SlideWidth=Gt3SlickSlideWidth;
+                CombinedLateralYield=Gt3CombinedLateralYield;
                 AssistConfig.TrackM=Profile.TrackM;
                 AssistConfig.TcTargetSlipRatio=.12;
                 AssistConfig.TcMaxCut=.55;

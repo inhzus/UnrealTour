@@ -1110,9 +1110,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         VS.WheelDriveTorqueRequestNm[0]=VS.WheelDriveTorqueRequestNm[1]=0.;
         VS.WheelDriveTorqueRequestNm[2]=FMath::Max(0.,LsdOut.TorqueLeftNm);
         VS.WheelDriveTorqueRequestNm[3]=FMath::Max(0.,LsdOut.TorqueRightNm);
+        // When TC is off, allow rear axle torque up to full tire grip (instead of
+        // pre-clamping to LongitudinalLimit(Qy)) so excess RWD throttle consumes
+        // the friction ellipse and drives emergent corner-exit wheelspin/oversteer.
+        const bool bGt3TcOff=VS.bAssists && VS.AssistConfig.TcLevel<.05;
+        const double RearCapL=bGt3TcOff ? Out.Wheel[2].GripN : Capacity[2];
+        const double RearCapR=bGt3TcOff ? Out.Wheel[3].GripN : Capacity[3];
         const double Low[4]={0.,0.,
-            FMath::Clamp(LsdOut.TorqueLeftNm/WheelRadius,-Capacity[2],Capacity[2]),
-            FMath::Clamp(LsdOut.TorqueRightNm/WheelRadius,-Capacity[3],Capacity[3])};
+            FMath::Clamp(LsdOut.TorqueLeftNm/WheelRadius,-RearCapL,RearCapL),
+            FMath::Clamp(LsdOut.TorqueRightNm/WheelRadius,-RearCapR,RearCapR)};
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];

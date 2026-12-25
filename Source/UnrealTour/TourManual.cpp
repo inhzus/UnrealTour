@@ -37,9 +37,17 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
     {
         const auto& Bend=Turns()[I];
         const double Ahead=(Bend.Entry-Station+(Station>Bend.Exit ? Length : 0.))*.01;
-        const double Radius=(Bend.Exit-Bend.Entry)*.01/FMath::Abs(Bend.SignedAngle);
+        const double ArcRad=FMath::Abs(Bend.SignedAngle);
+        const double Radius=(Bend.Exit-Bend.Entry)*.01/ArcRad;
         const double Inside=FMath::Clamp(OffsetM*FMath::Sign(Bend.SignedAngle),0.,7.);
-        const double Goal=TourBrakePlanner::CornerSpeedMps(Env,FMath::Max(5.,Radius-Inside));
+        // Outside-inside-outside racing line widening for live vehicle cue
+        // (legacy stateless callers without VehicleEnv keep centerline radius).
+        const double LineGain=VehicleEnv
+            ? FMath::Min(Radius*Config.MaxRacingLineRadiusGain,
+                Config.RacingLineHalfWidthM/FMath::Max(.12,1.-FMath::Cos(.5*FMath::Min(ArcRad,UE_DOUBLE_PI))))
+            : 0.;
+        const double EffRadius=FMath::Max(5.,Radius+LineGain-Inside);
+        const double Goal=TourBrakePlanner::CornerSpeedMps(Env,EffRadius);
         const double Stop=TourBrakePlanner::StopDistanceM(Env,Approach,Goal);
         const double Margin=FMath::Max(0.,Ahead)-TourBrakePlanner::ReactionDistanceM(Env,Approach)-Stop;
         if (Margin>FMath::Max(90.,3.*V)) continue;

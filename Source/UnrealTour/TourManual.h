@@ -57,6 +57,12 @@ struct FBrakeCueConfig
     // [Rationale] 88% of live tire+aero+brake deceleration capacity (12% margin
     // for human threshold braking & ABS modulation).
     double BrakeUse=.88;               // dimensionless fraction of peak braking decel
+    // [Source/Rationale] Circular-arc outside-inside-outside racing line widening:
+    // on a ~15 m track, ~4.2 m usable half-width enlarges effective corner radius
+    // by DeltaR = min(R * MaxGain, w / (1 - cos(theta/2))), matching Silverstone
+    // Abbey (R_ctr=61.3 m -> R_line~94 m) and Loop (21.2 -> 27.0 m).
+    double RacingLineHalfWidthM=4.2;   // metres of usable track half-width
+    double MaxRacingLineRadiusGain=.55;// dimensionless cap on DeltaR / R_center
     // Legacy stateless zero-aero fallback (only when caller omits VehicleEnv).
     double LegacyReactionTimeS=.45;    // seconds
     double LegacyLateralUse=.72;       // dimensionless

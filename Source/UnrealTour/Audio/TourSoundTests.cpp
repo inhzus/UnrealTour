@@ -231,6 +231,11 @@ bool FTourSoundTest::RunTest(const FString&)
         for (float Value : LimitBuffer) LimitPeak=FMath::Max(LimitPeak,FMath::Abs(Value));
     }
     TestTrue(TEXT("Rev limiter pulses ignition cut and backfires"),LimitMax>.5f && LimitPeak<.48f);
+    TourSound::FVoice RaceVoice(48000);
+    LimitFrame.RedlineRpm=8600.f;
+    for (int32 Block=0; Block<30; ++Block)
+        RaceVoice.Render(LimitFrame,LimitBuffer,512);
+    TestTrue(TEXT("GT3 limiter stays clear of the 8200 rpm power band"),RaceVoice.GetLimiterCut()==0.f);
     AddInfo(FString::Printf(TEXT("Layered steady: 2k RMS %.4f high %.4f low %.4f ratio %.3f | 7.8k RMS %.4f high %.4f low %.4f ratio %.3f high/mid %.3f side/mid %.3f peak %.4f | coast RMS %.4f | limiter cut %.2f"),
         LowRpm.Rms,LowRpm.High,LowRpm.Low,LowRpm.High/FMath::Max(LowRpm.Low,1e-9),
         HighRpm.Rms,HighRpm.High,HighRpm.Low,HighRpm.High/FMath::Max(HighRpm.Low,1e-9),

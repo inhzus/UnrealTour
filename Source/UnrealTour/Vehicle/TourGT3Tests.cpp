@@ -27,6 +27,14 @@ bool FTourGT3AssetTest::RunTest(const FString&)
     TestTrue(TEXT("GT3 alias resolves to GT3 entry"), TourVehicleRegistry::Find(TEXT("Huracan")) == Gt3);
     TestNull(TEXT("Unknown car id is rejected"), TourVehicleRegistry::Find(TEXT("NOT_A_CAR")));
     if (!Gt3 || !Su7) return false;
+    TestTrue(TEXT("SU7 braking uses calibrated loaded radius"),
+        TourVehicleRegistry::MakeProfile(*Su7).WheelRadiusM == TourUltra::FSpec::Radius);
+    TestTrue(TEXT("SU7 motor data"), Su7->PeakPowerW == TourUltra::FSpec::PeakW);
+    TestTrue(TEXT("GT3 asset naming"), Gt3->AssetPath(TEXT("SM"), TEXT("Wheel"), 3) ==
+        TEXT("/Game/Vehicle/GT3/SM_GT3_WheelRR.SM_GT3_WheelRR"));
+    for (const auto& Entry : TourVehicleRegistry::All())
+        for (const FString& Alias : Entry.Aliases)
+            TestTrue(Alias, TourVehicleRegistry::Find(Alias.ToLower()) == &Entry);
     TestFalse(TEXT("SU7 is not GT3"), Su7->bGT3());
     TestTrue(TEXT("GT3 entry flagged"), Gt3->bGT3());
     FString RequestedCar;
@@ -38,8 +46,8 @@ bool FTourGT3AssetTest::RunTest(const FString&)
     TestTrue(TEXT("GT3 peak torque 570 Nm"), FMath::IsNearlyEqual(Gt3->PeakTorqueNm, 570., .01));
     TestTrue(TEXT("GT3 6-speed gearbox"), Gt3->GearRatios[5] > 0. && Gt3->GearRatios[0] > Gt3->GearRatios[1]);
     TestTrue(TEXT("GT3 rear-wheel drive layout 42/58"),
-        FMath::IsNearlyEqual(Gt3->FrontCm + Gt3->RearCm, 265., .01) &&
-        FMath::IsNearlyEqual(Gt3->RearCm / (Gt3->FrontCm + Gt3->RearCm), .42, .001));
+        FMath::IsNearlyEqual(100. * (Gt3->FrontAxleM + Gt3->RearAxleM), 265., .01) &&
+        FMath::IsNearlyEqual(100. * Gt3->RearAxleM / (100. * (Gt3->FrontAxleM + Gt3->RearAxleM)), .42, .001));
 
     // --- Chassis layout ------------------------------------------------------
     TestTrue(TEXT("GT3 wheelbase 265 cm"), FMath::IsNearlyEqual(GT3Layout.Base(), 265., .01));
@@ -90,7 +98,6 @@ bool FTourGT3AssetTest::RunTest(const FString&)
     TestTrue(TEXT("GT3 shell ground clearance and roof height"), ShellBox.Min.Z > -50. && ShellBox.Min.Z < -40. &&
         ShellBox.Max.Z > 95. && ShellBox.Max.Z < 112.);
 
-    int32 TotalTriangles = 0;
     for (int32 I = 0; I < 4; ++I)
     {
         UStaticMesh* Wheel = Load(WheelNames[I]);
@@ -124,7 +131,7 @@ bool FTourGT3AssetTest::RunTest(const FString&)
     AddInfo(FString::Printf(TEXT("GT3 shell slots: %s; bounds (%0.1f, %0.1f, %0.1f)"),
         *FString::Join(ShellSlots, TEXT(", ")), ShellBox.GetSize().X, ShellBox.GetSize().Y, ShellBox.GetSize().Z));
     AddInfo(FString::Printf(TEXT("GT3 static geometry: shell plus 4 wheels and 4 calipers validated (%d triangles reported in manifest)"),
-        818329));
+        818327));
     return !HasAnyErrors();
 }
 
@@ -139,6 +146,7 @@ bool FTourGT3PhysicsTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("GT3 registry entry"), Gt3)) return false;
     TourUltra::FVehicleState State;
     State.ApplyProfile(TourVehicleRegistry::MakeProfile(*Gt3));
+    TestTrue(TEXT("GT3 uses Step 2 contact"), State.bContactFootprint);
     TestTrue(TEXT("GT3 state profile active"), State.Profile.bGT3());
     TestTrue(TEXT("GT3 starts in first gear at idle"), State.Gear == 1 && FMath::IsNearlyEqual(State.EngineRpm, 1300., 1.));
     TestTrue(TEXT("GT3 uses slick compound"), FMath::IsNearlyEqual(State.Compound.DryMu, 1.44, .01));

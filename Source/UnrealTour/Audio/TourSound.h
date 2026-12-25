@@ -17,6 +17,7 @@ struct FFrame
 {
     FRoad Road;
     float SpeedKph=0, Rpm=950, Throttle=0, ForwardG=0;
+    float RedlineRpm=8200.f;
     int32 Gear=0;
     float Hood=0, Far=0;
     float Master=1, Engine=1, Wind=1, Tires=1;

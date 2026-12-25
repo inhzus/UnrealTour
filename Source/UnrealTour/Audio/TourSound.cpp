@@ -221,7 +221,7 @@ void FVoice::EngineSample(float N, float& OutL, float& OutR)
     Overrun+=Slow*(OverrunWant-Overrun);
 
     // Hard ignition-cut limiter with a short on/off cycle and edge backfires.
-    const bool bLimWant=RawTach>=8080.f && RawThrottle>.55f;
+    const bool bLimWant=RawTach>=State.RedlineRpm-120.f && RawThrottle>.55f;
     if (bLimWant)
     {
         LimiterPhase+=Dt*(15.f+8.f*Rev);
@@ -491,6 +491,7 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
         *this=FVoice(Rate);
         State.ResetId=Target.ResetId;
     }
+    State.RedlineRpm=Target.RedlineRpm;
     SelectGear(Target);
     if (State.Throttle>.5f && Target.Throttle<.12f)
     {

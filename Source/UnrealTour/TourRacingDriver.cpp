@@ -3,7 +3,7 @@
 #include "Vehicle/Physics/TourBrakeGrip.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
-#include "Vehicle/TourVehicleRegistry.h"
+#include "Vehicle/Physics/UltraDrive.h"
 #include "Track/CircuitLayout.h"
 
 namespace TourDrive
@@ -164,21 +164,22 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     RedlineMps=FMath::Min(FrontMotor.MaxRpm/FrontMotor.Rpm(1.),RearMotor.MaxRpm/RearMotor.Rpm(1.));
 }
 
-void FVehicleEnvelope::UseGT3(double GripScale)
+void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& State)
 {
     // Planner envelope for the Huracan GT3: 470 kW / 570 Nm V10, rear-drive
     // traction share 42/58, slick tyres and fixed-wing drag.
-    const TourVehicleRegistry::FVehicleEntry& E =
-        TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3);
+    const auto& E = State.Profile;
     bUltra=true;
     bGT3=true;
     Mass=E.MassKg;
-    const TourBrakeGrip::FCompoundSpec Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
+    const auto& Compound=State.Compound;
     Grip=Compound.DryMu*GripScale;
     DriveGrip=Compound.DryMu*GripScale;
-    DrivenGripFraction=E.RearCm/FMath::Max(1e-6,E.FrontCm+E.RearCm);
+    // Preserve the calibrated conservative traction cap on corner exit.
+    // Physical rear axle share is 58%, the planner budgets 42%.
+    DrivenGripFraction=FMath::Min(E.StaticFrontShare,1.-E.StaticFrontShare);
     AvailableDCWatts=0.;
-    const double R=E.RadiusCm*.01;
+    const double R=E.WheelRadiusM;
     DriveForce=E.PeakTorqueNm*E.GearRatios[0]*E.FinalDrive*E.DrivetrainEfficiency/FMath::Max(.05,R);
     Power=E.PeakPowerW*E.DrivetrainEfficiency;
     Rolling=Compound.RollingCrr*Mass*9.81;
@@ -194,8 +195,7 @@ double FVehicleEnvelope::Resistance(double V) const
 
 double FVehicleEnvelope::Drive(double V) const
 {
-    if (bGT3) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
-    if (!bUltra) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
+    if (bGT3 || !bUltra) return FMath::Min(DriveForce,Power/FMath::Max(1.,V));
     const double AvailableGrip=DriveGrip*(Mass*TourUltra::FSpec::Gravity+TourUltra::Downforce(V));
     // Estimate slip at full demand, then use the same shaft maps and battery cap as the pawn.
     const double Use=FMath::Min(1.,TourUltra::FullDriveN(V,AvailableDCWatts)/AvailableGrip);

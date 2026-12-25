@@ -115,7 +115,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     if (bGT3)
     {
         // Fixed-wing GT3 race aero: high downforce (ClA 2.40), no airbrake.
-        static const TourAero::FAeroMap GT3Map=TourAero::FAeroMap::GT3Race();
+        TourAero::FAeroMap GT3Map=TourAero::FAeroMap::GT3Race();
+        GT3Map.CdA=Prof.BaseCdA;
+        GT3Map.DownArea=Prof.BaseClA;
+        GT3Map.FrontBalance=Prof.FrontAeroBalance;
+        GT3Map.WheelbaseM=Prof.WheelbaseM;
+        GT3Map.CgFromFrontAxleM=Prof.CgFromFrontAxleM;
         TourAero::FAeroState AS;
         AS.SpeedMps=SpeedMps;
         AS.RideHeightFrontM=VS.AeroRideHeightFrontM;

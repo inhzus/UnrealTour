@@ -18,31 +18,27 @@ namespace TourVehicleRegistry
         HuracanGT3 = 1,
     };
 
-    struct FVehicleEntry
+    struct FVehicleEntry : TourUltra::FVehicleProfile
     {
         const TCHAR* Id = TEXT("");
         const TCHAR* DisplayName = TEXT("");
         const TCHAR* ShortName = TEXT("");
         const TCHAR* CreditLine = TEXT("");
-        EKind Kind = EKind::SU7Ultra;
-        double MassKg = 2435.;
-        // Wheel layout in centimetres (shared with FTourWheelLayout in TourCarBody.h).
-        double FrontCm = 155., RearCm = 145., HalfTrackCm = 85., RadiusCm = 36.;
-        // Engine and 6-speed sequential gearbox (GT3; unused by the electric SU7).
-        double IdleRpm = 1200., RedlineRpm = 8600., UpshiftRpm = 8400., DownshiftRpm = 4300.;
-        double PeakTorqueNm = 570., TorquePeakRpm = 6500.;
-        double PeakPowerW = 470700., PowerPeakRpm = 8250.;
-        double GearRatios[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};
-        double FinalDrive = 4.37;
-        double DrivetrainEfficiency = 0.92;
-        double ShiftTimeS = 0.04;
-        double EngineBrakeNm = 55.;
-        // Fixed-wing aero map (GT3).
-        double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.44;
-        // Published catalogue dimensions (metres, for docs/HUD).
-        double LengthM = 0., WidthM = 0., HeightM = 0., WheelbaseM = 0.;
+        EKind Model = EKind::SU7Ultra;
+        const TCHAR* Category = TEXT("Performance EV");
+        const TCHAR* Drivetrain = TEXT("AWD");
+        const TCHAR* DriveLog = TEXT("Ultra2025");
+        const TCHAR* Finish = TEXT("Yellow");
+        const TCHAR* SourceUrl = TEXT("");
+        const TCHAR* Adaptation = TEXT("");
+        const TCHAR* AssetRoot = TEXT("");
+        double CameraScale = 1., BodyCentreCm = 0.;
+        double LengthM = 0., WidthM = 0., HeightM = 0.;
+        FVector CollisionExtentCm = FVector::ZeroVector;
+        TArray<FString> Aliases;
 
-        bool bGT3() const { return Kind == EKind::HuracanGT3; }
+        // Standard split meshes use the same corner order as the contact solver.
+        FString AssetPath(const TCHAR* Prefix, const TCHAR* Part, int32 Corner = INDEX_NONE) const;
     };
 
     UNREALTOUR_API const TArray<FVehicleEntry>& All();

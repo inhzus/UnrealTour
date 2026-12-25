@@ -229,7 +229,7 @@ void ATourDisplay::DrawHUD()
     Canvas->DrawItem(Overlay.Mesh);
 
     Label(Car->bStraight ? TEXT("TEST STRAIGHT    /    10 KM") : TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
-    Label(Car->IsGT3() ? TEXT("LAMBORGHINI HURACAN GT3") : TEXT("XIAOMI SU7 ULTRA"),W-170,214,10,Mist,TEXT("Regular"));
+    Label(FString(Car->Vehicle().DisplayName).ToUpper(),W-170,214,10,Mist,TEXT("Regular"));
     // The credits are also available on demand after the opening grid view.
     const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
     if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
@@ -244,18 +244,10 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X,H-126,10,Mist,TEXT("Regular"));
         Label(TEXT("Resampled road, flat terrain, new materials and trees"),X,H-110,10,Mist,TEXT("Regular"));
         Rect(Left+16,H-97,PanelWidth-32,1,HudLine);
-        if (Car->IsGT3())
-        {
-            Label(TEXT("Lamborghini Huracan GT3  /  toddeppe  /  CC BY 4.0"),X,H-82,11,White);
-            Label(TEXT("sketchfab.com/models/96b91c8d81ba4152bb4c7e3c0e59a110"),X,H-65,10,Mist,TEXT("Regular"));
-            Label(TEXT("Iron Dames livery, PBR textures remapped for UnrealTour"),X,H-48,10,Mist,TEXT("Regular"));
-        }
-        else
-        {
-            Label(TEXT("Xiaomi SU7  /  Mona x Supercars  /  Inferred source"),X,H-82,11,White);
-            Label(TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9"),X,H-65,10,Mist,TEXT("Regular"));
-            Label(TEXT("SU7 Max with added wing, calipers, yellow paint and stripes"),X,H-48,10,Mist,TEXT("Regular"));
-        }
+        const auto& Model = Car->Vehicle();
+        Label(Model.CreditLine,X,H-82,11,White);
+        Label(Model.SourceUrl,X,H-65,10,Mist,TEXT("Regular"));
+        Label(Model.Adaptation,X,H-48,10,Mist,TEXT("Regular"));
     }
 
     // Position, lap and driver. Preserve the tested viewport hit target.

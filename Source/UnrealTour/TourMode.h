@@ -9,6 +9,7 @@
 #include "Vehicle/Physics/UltraDrive.h"
 #include "TourRacingDriver.h"
 #include "TourManual.h"
+#include "Vehicle/TourVehicleRegistry.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
@@ -42,6 +43,7 @@ public:
     void ExitAutoDrive(const TCHAR* Source);
     bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
+    const TourVehicleRegistry::FVehicleEntry& Vehicle() const { return *ActiveCar; }
     bool IsGT3() const { return bGT3; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
@@ -54,6 +56,7 @@ public:
     bool bWrongWay=false;
     double Speed=0;
     bool bInspect=false;
+    const TourVehicleRegistry::FVehicleEntry* ActiveCar = &TourVehicleRegistry::All()[0];
     bool bUltra=false, bStraight=false, bGT3=false;
     bool bBrakeAssistAid=false;
     double AutoBrakeAidPedal=0.;

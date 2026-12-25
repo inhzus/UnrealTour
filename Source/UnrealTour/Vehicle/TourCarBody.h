@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "TourCarBody.generated.h"
 
+namespace TourVehicleRegistry { struct FVehicleEntry; }
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
@@ -31,10 +32,11 @@ class UNREALTOUR_API ATourCarBody : public AActor
 
 public:
 	ATourCarBody();
-	const FTourWheelLayout& Layout() const { return bGT3 ? GT3Layout : (bKestrel ? KestrelLayout : SU7Layout); }
-	bool IsGT3() const { return bGT3; }
+	const FTourWheelLayout& Layout() const { return IsGT3() ? GT3Layout : (bKestrel ? KestrelLayout : SU7Layout); }
+	bool IsGT3() const;
+	const TourVehicleRegistry::FVehicleEntry& Vehicle() const;
 	// Extra height above the forward hood mount to see past the SU7 roof and lidar.
-	double RearSightlineLift() const { return bKestrel ? 0. : (bGT3 ? 15. : 95.); }
+	double RearSightlineLift() const { return bKestrel ? 0. : (IsGT3() ? 15. : 95.); }
 
 	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward.
 	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, const FVector& LocalHub);
@@ -60,7 +62,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
 	bool bKestrel = false;
-	bool bGT3 = false;
+	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;
 	bool bUsingStaticMeshes = false;
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;

@@ -290,24 +290,15 @@ namespace TourUltra
             ShiftEvents=0;
             if (Profile.bGT3())
             {
-                // Mid-engine GT3 profile: slick tyres, no hybrid regen, fixed-wing
-                // aero is evaluated against TourAero::FAeroMap::GT3Race() in Step.
-                Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
-                TourBrakeGrip::ApplyCompound(Compound,Params);
-                Params.RelaxLatM=Compound.RelaxLatM;
-                Params.RelaxLongM=Compound.RelaxLongM;
-                LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
+                // Both active vehicles share slicks, controller and brake hardware.
+                // The sequential drivetrain has no EV launch envelope or regeneration.
                 LaunchEnvelope.bEnabled=false;
-                AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::GT3Race();
-                TourBrakeAero::ResetState(AeroBrakeState);
-                BrakeControllerConfig=TourBrakeController::FControllerConfig::GT3Race();
                 BrakeControllerConfig.Ebd.BaseFrontShare=.58;
                 BrakeControllerConfig.Ebd.MinFrontShare=.42;
                 BrakeControllerConfig.Ebd.MaxFrontShare=.78;
                 BrakeControllerConfig.Ebd.ReferenceShare=Profile.StaticFrontShare;
                 BrakeControllerConfig.Regen.bEnabled=false;
                 TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig);
-                RegenSpec=TourBrakeDrivetrain::FRegenSpec::Production();
                 RegenSpec.PeakRegenW=0.;
                 RegenSpec.PeakRegenG=0.;
                 RegenSpec.FrontMotorPeakW=0.;

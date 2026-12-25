@@ -1,9 +1,30 @@
 #include "TourVehicleRegistry.h"
+#include "TourCarBody.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
 namespace TourVehicleRegistry
 {
+    FString FVehicleEntry::AssetPath(const TCHAR* Prefix, const TCHAR* Part, int32 Corner) const
+    {
+        static const TCHAR* Corners[] = {TEXT("FL"), TEXT("FR"), TEXT("RL"), TEXT("RR")};
+        check(Corner == INDEX_NONE || (Corner >= 0 && Corner < 4));
+        const FString Name = FString::Printf(TEXT("%s_%s_%s%s"), Prefix, Id, Part,
+            Corner == INDEX_NONE ? TEXT("") : Corners[Corner]);
+        return FString::Printf(TEXT("%s/%s.%s"), AssetRoot, *Name, *Name);
+    }
+
+    static void SetLayout(FVehicleEntry& Car, const FTourWheelLayout& Layout)
+    {
+        Car.WheelRadiusM = Layout.Radius * .01;
+        Car.FrontAxleM = Car.CgFromFrontAxleM = Layout.Front * .01;
+        Car.RearAxleM = Layout.Rear * .01;
+        Car.WheelbaseM = Car.FrontAxleM + Car.RearAxleM;
+        Car.HalfTrackM = Layout.HalfTrack * .01;
+        Car.TrackM = 2. * Car.HalfTrackM;
+        Car.StaticFrontShare = Car.RearAxleM / Car.WheelbaseM;
+    }
+
     const TArray<FVehicleEntry>& All()
     {
         static const TArray<FVehicleEntry> Entries = []()
@@ -14,36 +35,43 @@ namespace TourVehicleRegistry
             Su7.Id = TEXT("SU7");
             Su7.DisplayName = TEXT("Xiaomi SU7 Ultra");
             Su7.ShortName = TEXT("SU7 ULTRA");
-            Su7.CreditLine = TEXT("Xiaomi SU7 by Mona x Supercars (adapted Ultra)");
-            Su7.Kind = EKind::SU7Ultra;
-            Su7.MassKg = 2435.;
-            Su7.FrontCm = 155.; Su7.RearCm = 145.; Su7.HalfTrackCm = 85.; Su7.RadiusCm = 36.;
-            Su7.LengthM = 5.112; Su7.WidthM = 1.970; Su7.HeightM = 1.467; Su7.WheelbaseM = 3.0;
+            Su7.CreditLine = TEXT("Xiaomi SU7  /  Mona x Supercars  /  Inferred source");
+            Su7.SourceUrl = TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9");
+            Su7.Adaptation = TEXT("SU7 Max with added wing, calipers, yellow paint and stripes");
+            Su7.Aliases = {TEXT("ULTRA"), TEXT("SU7_ULTRA"), TEXT("XIAOMI")};
+            SetLayout(Su7, SU7Layout);
+            // 36 cm visual hub height, 35 cm calibrated effective radius under load.
+            Su7.WheelRadiusM = TourUltra::FSpec::Radius;
+            Su7.RedlineRpm = 8200.; // Display tach, independent of physical motor speed.
+            Su7.PeakPowerW = TourUltra::FSpec::PeakW;
+            Su7.PeakTorqueNm = TourUltra::FrontMotor.StallNm + 2. * TourUltra::RearMotor.StallNm;
+            Su7.BaseCdA = TourUltra::FSpec::CdA;
+            Su7.BaseClA = TourUltra::FSpec::DownArea;
+            Su7.LengthM = 5.112; Su7.WidthM = 1.970; Su7.HeightM = 1.467;
             List.Add(Su7);
 
             FVehicleEntry Gt3;
             Gt3.Id = TEXT("GT3");
             Gt3.DisplayName = TEXT("Lamborghini Huracan GT3");
             Gt3.ShortName = TEXT("HURACAN GT3");
-            Gt3.CreditLine = TEXT("Lamborghini Huracan GT3 by toddeppe / CC BY 4.0");
-            Gt3.Kind = EKind::HuracanGT3;
-            // 1,300 kg with driver/fuel (base 1,250 kg; BoP min 1,330-1,370 kg).
+            Gt3.CreditLine = TEXT("Lamborghini Huracan GT3  /  toddeppe  /  CC BY 4.0");
+            Gt3.SourceUrl = TEXT("sketchfab.com/models/96b91c8d81ba4152bb4c7e3c0e59a110");
+            Gt3.Adaptation = TEXT("Iron Dames livery, PBR textures remapped for UnrealTour");
+            Gt3.Model = EKind::HuracanGT3;
+            Gt3.Kind = TourUltra::EVehicleKind::GT3RWD;
+            Gt3.Category = TEXT("GT3");
+            Gt3.Drivetrain = TEXT("RWD");
+            Gt3.DriveLog = TEXT("GT3V10RWD");
+            Gt3.Finish = TEXT("Iron Dames #83");
+            Gt3.AssetRoot = TEXT("/Game/Vehicle/GT3");
+            Gt3.CameraScale = .90;
+            Gt3.BodyCentreCm = 34.5;
+            Gt3.CollisionExtentCm = FVector(230, 100, 30);
+            Gt3.Aliases = {TEXT("HURACAN"), TEXT("HURACAN_GT3"), TEXT("LAMBORGHINI"),
+                TEXT("LAMBO"), TEXT("LAMBORGHINI_HURACAN_GT3")};
+            SetLayout(Gt3, GT3Layout);
             Gt3.MassKg = 1300.;
-            // Normalized from the Sketchfab model: 2,650 mm wheelbase, 42/58 weight split.
-            Gt3.FrontCm = 153.7; Gt3.RearCm = 111.3; Gt3.HalfTrackCm = 79.92; Gt3.RadiusCm = 34.0;
-            // 5.2 L naturally aspirated V10: 470 kW / 640 PS at 8,250 rpm, 570 Nm at 6,500 rpm.
-            Gt3.IdleRpm = 1300.; Gt3.RedlineRpm = 8600.; Gt3.UpshiftRpm = 8400.; Gt3.DownshiftRpm = 4300.;
-            Gt3.PeakTorqueNm = 570.; Gt3.TorquePeakRpm = 6500.;
-            Gt3.PeakPowerW = 470700.; Gt3.PowerPeakRpm = 8250.;
-            const double Gears[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};
-            for (int32 I = 0; I < 6; ++I) Gt3.GearRatios[I] = Gears[I];
-            Gt3.FinalDrive = 4.37;
-            Gt3.DrivetrainEfficiency = 0.92;
-            Gt3.ShiftTimeS = 0.04;
-            Gt3.EngineBrakeNm = 55.;
-            // Fixed-wing GT3 aero (estimated ClA 2.4 / CdA 0.95, 44% front).
-            Gt3.BaseCdA = 0.95; Gt3.BaseClA = 2.40; Gt3.FrontAeroBalance = 0.44;
-            Gt3.LengthM = 4.66; Gt3.WidthM = 2.05; Gt3.HeightM = 1.17; Gt3.WheelbaseM = 2.65;
+            Gt3.LengthM = 4.66; Gt3.WidthM = 2.05; Gt3.HeightM = 1.17;
             List.Add(Gt3);
             return List;
         }();
@@ -55,11 +83,9 @@ namespace TourVehicleRegistry
         FString Id = Raw.TrimStartAndEnd().ToUpper();
         Id.ReplaceInline(TEXT("-"), TEXT("_"));
         Id.ReplaceInline(TEXT(" "), TEXT("_"));
-        if (Id == TEXT("GT3") || Id == TEXT("HURACAN") || Id == TEXT("HURACAN_GT3") ||
-            Id == TEXT("LAMBORGHINI") || Id == TEXT("LAMBO") || Id == TEXT("LAMBORGHINI_HURACAN_GT3"))
-            return TEXT("GT3");
-        if (Id == TEXT("SU7") || Id == TEXT("ULTRA") || Id == TEXT("SU7_ULTRA") || Id == TEXT("XIAOMI"))
-            return TEXT("SU7");
+        for (const FVehicleEntry& Entry : All())
+            if (Id == Entry.Id || Entry.Aliases.Contains(Id))
+                return Entry.Id;
         return Id;
     }
 
@@ -78,7 +104,7 @@ namespace TourVehicleRegistry
     {
         for (const FVehicleEntry& Entry : All())
         {
-            if (Entry.Kind == Kind)
+            if (Entry.Model == Kind)
                 return Entry;
         }
         return All()[0];
@@ -113,33 +139,6 @@ namespace TourVehicleRegistry
 
     TourUltra::FVehicleProfile MakeProfile(const FVehicleEntry& Entry)
     {
-        TourUltra::FVehicleProfile P;
-        P.Kind = Entry.bGT3() ? TourUltra::EVehicleKind::GT3RWD : TourUltra::EVehicleKind::UltraEV;
-        P.MassKg = Entry.MassKg;
-        P.WheelRadiusM = Entry.RadiusCm * 0.01;
-        P.FrontAxleM = Entry.FrontCm * 0.01;
-        P.RearAxleM = Entry.RearCm * 0.01;
-        P.HalfTrackM = Entry.HalfTrackCm * 0.01;
-        P.WheelbaseM = P.FrontAxleM + P.RearAxleM;
-        P.CgFromFrontAxleM = P.FrontAxleM;
-        P.TrackM = 2.0 * P.HalfTrackM;
-        P.StaticFrontShare = P.WheelbaseM > 0. ? P.RearAxleM / P.WheelbaseM : 0.5;
-        P.IdleRpm = Entry.IdleRpm;
-        P.RedlineRpm = Entry.RedlineRpm;
-        P.UpshiftRpm = Entry.UpshiftRpm;
-        P.DownshiftRpm = Entry.DownshiftRpm;
-        P.PeakTorqueNm = Entry.PeakTorqueNm;
-        P.TorquePeakRpm = Entry.TorquePeakRpm;
-        P.PeakPowerW = Entry.PeakPowerW;
-        P.PowerPeakRpm = Entry.PowerPeakRpm;
-        for (int32 I = 0; I < 6; ++I) P.GearRatios[I] = Entry.GearRatios[I];
-        P.FinalDrive = Entry.FinalDrive;
-        P.DrivetrainEfficiency = Entry.DrivetrainEfficiency;
-        P.ShiftTimeS = Entry.ShiftTimeS;
-        P.EngineBrakeNm = Entry.EngineBrakeNm;
-        P.BaseCdA = Entry.BaseCdA;
-        P.BaseClA = Entry.BaseClA;
-        P.FrontAeroBalance = Entry.FrontAeroBalance;
-        return P;
+        return Entry;
     }
 }

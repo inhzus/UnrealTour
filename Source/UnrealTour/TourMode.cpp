@@ -133,8 +133,10 @@ void ATourDriver::BeginPlay()
     FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ATourDriver::PoseWheels);
     Body=GetWorld()->SpawnActor<ATourCarBody>(GetActorLocation(),GetActorRotation());
     if (Body) Body->AttachToActor(this, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-    const TourVehicleRegistry::FVehicleEntry& CarSpec=TourVehicleRegistry::Selected();
-    bGT3=Body && CarSpec.bGT3() && (&Body->Layout()==&GT3Layout);
+    // Use the loaded vehicle even when an unavailable mesh triggered a fallback.
+    if (Body) ActiveCar = &Body->Vehicle();
+    const auto& CarSpec = Vehicle();
+    bGT3 = CarSpec.bGT3();
     const bool bLegacy=FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
     bUltra=Body && (bGT3 || ((&Body->Layout()==&SU7Layout) && !bLegacy));
     bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
@@ -145,7 +147,7 @@ void ATourDriver::BeginPlay()
     bPhysicsCompat=FParse::Param(FCommandLine::Get(),TEXT("TourPhysicsCompat")) && !bGT3;
     if (bPhysicsCompat) TireState.ResetCompat();
     else TireState.ApplyProfile(TourVehicleRegistry::MakeProfile(CarSpec));
-    if (bGT3) Chassis->SetBoxExtent(FVector(230,100,30), false);
+    if (!CarSpec.CollisionExtentCm.IsZero()) Chassis->SetBoxExtent(CarSpec.CollisionExtentCm, false);
     Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TireState.Profile.MassKg : Mass);
     if (bUltra)
     {
@@ -154,7 +156,7 @@ void ATourDriver::BeginPlay()
             GripScale=FMath::Clamp(GripScale,.6,1.);
         UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
     }
-    Instruments.DisplayRedline=bGT3 ? 8600. : 8200.;
+    Instruments.DisplayRedline=CarSpec.RedlineRpm;
     // Optional braking setup/mode override and manual corner-entry brake aid.
     bBrakeAssistAid=FParse::Param(FCommandLine::Get(),TEXT("TourBrakeAssist"));
     FString BrakeModeName;
@@ -227,7 +229,7 @@ void ATourDriver::BeginPlay()
             {
                 SpeedCap=Capped ? FMath::Max(100,SpeedCap) : 0;
                 TourDrive::FVehicleEnvelope Car;
-                if (bGT3) Car.UseGT3(GripScale);
+                if (bGT3) Car.UseGT3(GripScale,TireState);
                 else if (bUltra) Car.UseUltra(GripScale,bPhysicsCompat,BrakeModeName.IsEmpty()?nullptr:*BrakeModeName);
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
@@ -256,7 +258,7 @@ void ATourDriver::BeginPlay()
         ManualLog.Open(bManualReplay);
     }
     if (bUltra) BeginPowerLog();
-    UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bGT3 ? TEXT("GT3V10RWD") : (bUltra ? TEXT("Ultra2025") : TEXT("Legacy")));
+    UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
     UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
 }
 
@@ -355,7 +357,7 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         if (Body && Chase.View==FTourChaseCamera::EView::Hood)
             Mount.Z+=Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
         // The GT3 car is shorter and lower than the SU7; pull the boom in to keep similar framing.
-        if (bGT3) Mount*=0.90;
+        Mount*=Vehicle().CameraScale;
         Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Mount),Heading+Chase.Aim);
         Camera->SetFieldOfView(Chase.Fov);
     }
@@ -620,11 +622,11 @@ void ATourDriver::Tick(float Dt)
     // feed normalized controls through the same filter and tires as a gamepad.
     if (Racer)
     {
-            if (bUltra && !bGT3)
-            {
-                Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
-                Racer->SetPowerBudget(Battery.AvailableW(1.0));
-            }
+        if (bUltra && !bGT3)
+        {
+            Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
+            Racer->SetPowerBudget(Battery.AvailableW(1.0));
+        }
         Racer->Drive(Dt,Road.Edge,FVector2D(Position),FVector2D(Forward),FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z,PreviousSlip,Layout.Rear,Layout.Base(),
             Limit,Input,Pedal,Brake,TargetSpeed);
@@ -967,17 +969,18 @@ void ATourDriver::Tick(float Dt)
         Instruments.bBrakeWarning=Powertrain.bBrakeWarning;
         Instruments.bBrakeAbs=Powertrain.bBrakeAbsActive;
         Instruments.bBrakeAssist=Powertrain.bBrakeAssistActive;
-            if (bGT3)
-            {
-                Instruments.Gear=Powertrain.Gear;
-                Instruments.Rpm=Powertrain.Rpm[0];
-            }
-            else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
+        if (bGT3)
+        {
+            Instruments.Gear=Powertrain.Gear;
+            Instruments.Rpm=Powertrain.Rpm[0];
+        }
+        else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
         {
             Sound.SpeedKph=Speed;
             Sound.Gear=Instruments.Gear;
             Sound.Rpm=Instruments.Rpm;
+            Sound.RedlineRpm=Instruments.DisplayRedline;
             Sound.Throttle=ThrottleInput;
             Sound.ForwardG=Instruments.LongitudinalG;
             Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
@@ -998,7 +1001,7 @@ void ATourDriver::Tick(float Dt)
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
         // The GT3 chassis origin sits at its CG, 34.5 cm behind the body's
         // geometric midpoint, so shift orbit/photo targets forward to frame it.
-        const double BodyCentreShift=bGT3 ? 34.5 : 0.;
+        const double BodyCentreShift=Vehicle().BodyCentreCm;
         double TargetZ=bPhoto && PhotoStage>=12 && PhotoStage<14 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
         double TargetX=BodyCentreShift;
         if (bReference && PhotoStage>=6 && PhotoStage<12)

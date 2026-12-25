@@ -180,7 +180,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
         {
             SubQuad(Left, Right, 0., 1., Color, false);
         };
-        const FLinearColor Asphalt(.081f,.080f,.079f);
+        const FLinearColor Asphalt(.050f,.050f,.051f);
         Strip(-Edge+16,Edge-16,Asphalt);
 
         for (int32 Side = 0; Side < 2; ++Side)
@@ -237,19 +237,21 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             }
         }
     }
-    // Hamilton Straight grid boxes and chequered timing line.
+    // Hamilton Straight grid boxes and chequered timing line (weathered painted albedo).
+    const FLinearColor GridPaint(.60f,.60f,.57f);
+    const FLinearColor GridDark(.032f,.035f,.039f);
     for (int32 X=0; X<2; ++X)
         for (int32 Y=-20; Y<20; ++Y)
-            Trim.Box({X*35.-17.5,GridY+Y*35.+17.5,.45},{35,35,.6},(X+Y)%2 ? Chalk : Ink);
+            Trim.Box({X*35.-17.5,GridY+Y*35.+17.5,.45},{35,35,.6},(X+Y)%2 ? GridPaint : GridDark);
     for (int32 I=0; I<20; ++I)
     {
         const int32 K=Samples-6-I*4;
         const int32 Side=I%2 ? 1 : -1;
         const FVector Centre=Course.Offset(K,Side*347.,.45);
         const double Yaw=FMath::Atan2(Course.Along(K).Y,Course.Along(K).X);
-        Trim.Box(Centre,{12,268,.5},Chalk,Yaw);
+        Trim.Box(Centre,{12,268,.5},GridPaint,Yaw);
         for (int32 Sign : {-1,1})
-            Trim.Box(Centre-Course.Along(K)*61+Course.Right(K)*(Sign*128),{122,12,.5},Chalk,Yaw);
+            Trim.Box(Centre-Course.Along(K)*61+Course.Right(K)*(Sign*128),{122,12,.5},GridPaint,Yaw);
     }
 }
 }

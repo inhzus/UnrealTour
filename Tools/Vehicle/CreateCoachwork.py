@@ -157,10 +157,10 @@ if (Carbon > 0.01)
     float towCrown = sin(uAcross * 3.14159265);
     float towArch = sin(uAlong * 3.14159265);
     float weaveVal = (0.30 + 0.70 * towCrown) * (0.75 + 0.25 * towArch);
-    // Alternating anisotropic glint between warp & weft tows
+    // Alternating anisotropic glint between warp & weft tows (calibrated to avoid frosted backlit wing blowout)
     float ndv = saturate(dot(normalize(N), normalize(V)));
-    float glint = lerp(0.55, 1.75, isWarp) * (0.70 + 0.50 * ndv);
-    float cMul = lerp(0.26, 2.00, weaveVal) * lerp(0.84, 1.16, saturate(glint * 0.65)) * 1.70;
+    float glint = lerp(0.62, 1.48, isWarp) * (0.75 + 0.40 * ndv);
+    float cMul = lerp(0.30, 1.52, weaveVal) * lerp(0.86, 1.12, saturate(glint * 0.65)) * 1.10;
     colorMul = lerp(colorMul, cMul, Carbon);
     // Crisp subtle twill bump normal so sunlight plays across alternating fiber bands
     float slope = (uAcross - 0.5) * 0.32;

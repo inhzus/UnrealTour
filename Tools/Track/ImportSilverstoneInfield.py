@@ -9,6 +9,7 @@ Run after BuildSilverstoneInfield.py:
   UnrealEditor-Cmd.exe UnrealTour.uproject -nullrhi -nosound -unattended -nosplash -nop4 \
       -run=pythonscript -script=Tools/Track/ImportSilverstoneInfield.py
 """
+import os
 from pathlib import Path
 import unreal as u
 
@@ -201,7 +202,8 @@ def import_infield_meshes(instances):
 
 def upgrade_parkland_leaf_materials():
     """Upgrade M_ParklandLeaf & M_ParklandLeafFlat to Two-Sided Foliage with
-    per-instance natural English woodland hue variation and sun-transmitted subsurface."""
+    spherical bent canopy normals, cohesive UK woodland hue bounds (zero neon-lime
+    outliers), and strong warm-green sun-transmitted subsurface scattering."""
     folder = "/Game/Track"
     for mat_name, with_normal in (("M_ParklandLeaf", True), ("M_ParklandLeafFlat", False)):
         path = f"{folder}/{mat_name}"
@@ -220,49 +222,101 @@ def upgrade_parkland_leaf_materials():
         tint = node(mat, "VectorParameter", -900, -480, parameter_name="Tint",
                     default_value=u.LinearColor(1.0, 1.0, 1.0, 1.0))
         rand = node(mat, "PerInstanceRandom", -900, -640)
+        wpos = node(mat, "WorldPosition", -1240, 80)
+        local_pos = node(
+            mat, "TransformPosition", -1020, 80,
+            transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+            transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+        )
+        wire(wpos, local_pos, "")
 
+        # Cohesive natural Northamptonshire woodland palette (clamped to eliminate neon-lime outliers)
         pins = []
-        for pname in ("Tex", "Tint", "Rand"):
+        for pname in ("Tex", "Tint", "Rand", "LP"):
             pin = u.CustomInput()
             pin.set_editor_property("input_name", pname)
             pins.append(pin)
         leaf_col = node(
-            mat, "Custom", -440, -280, description="Natural UK woodland foliage tint variation",
+            mat, "Custom", -440, -280, description="Natural UK woodland foliage tint & crown AO",
             inputs=pins, output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
             code="""
-// Subtle organic hue/value variation across individual 3D trees: deep English oak,
-// fresh beech olive, and occasional sun-warmed late-summer crown notes.
-float3 coolLeaf = float3(0.84, 0.96, 0.82);
-float3 warmLeaf = float3(1.10, 1.02, 0.74);
-float3 vary = lerp(coolLeaf, warmLeaf, smoothstep(0.15, 0.88, Rand));
-float lum = 0.82 + 0.34 * frac(Rand * 3.71);
-return Tex * Tint * vary * lum;
+float3 coolLeaf = float3(0.86, 0.94, 0.84);
+float3 warmLeaf = float3(0.98, 0.96, 0.80);
+float3 vary = lerp(coolLeaf, warmLeaf, smoothstep(0.18, 0.85, Rand));
+float lum = 0.84 + 0.18 * frac(Rand * 3.71);
+// Subtle crown-height self-occlusion grounds lower branches while keeping upper canopy bright
+float heightAO = lerp(0.82, 1.06, saturate((LP.z - 180.0) / 720.0));
+return Tex * Tint * vary * lum * heightAO;
 """,
         )
         wire(base, leaf_col, "Tex", "RGB")
         wire(tint, leaf_col, "Tint")
         wire(rand, leaf_col, "Rand")
+        wire(local_pos, leaf_col, "LP")
         output(leaf_col, "BASE_COLOR")
         output(base, "OPACITY_MASK", "A")
 
-        if with_normal and default_norm:
-            norm = node(mat, "TextureSampleParameter2D", -900, 180, parameter_name="Normal",
-                        texture=default_norm, sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-            output(norm, "NORMAL", "RGB")
+        # Upward-biased spherical canopy normal in tree-local space -> transformed to tangent space
+        c_pins = []
+        pin_lp = u.CustomInput()
+        pin_lp.set_editor_property("input_name", "LP")
+        c_pins.append(pin_lp)
+        crown_local = node(
+            mat, "Custom", -760, 80, description="Spherical upward-biased canopy normal (local)",
+            inputs=c_pins, output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+            code="return normalize(LP - float3(0.0, 0.0, 420.0) + float3(0.0, 0.0, 190.0));",
+        )
+        wire(local_pos, crown_local, "LP")
+        crown_ts = node(
+            mat, "Transform", -540, 80,
+            transform_source_type=u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
+            transform_type=u.MaterialVectorCoordTransform.TRANSFORM_TANGENT,
+        )
+        wire(crown_local, crown_ts, "")
 
-        # Physically transmitted sunlight through sunlit leaves (MSM_TWO_SIDED_FOLIAGE)
+        if with_normal and default_norm:
+            norm = node(mat, "TextureSampleParameter2D", -900, 240, parameter_name="Normal",
+                        texture=default_norm, sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+            n_pins = []
+            for pname in ("LeafN", "CrownN"):
+                p = u.CustomInput()
+                p.set_editor_property("input_name", pname)
+                n_pins.append(p)
+            blended_n = node(
+                mat, "Custom", -280, 160, description="Blended leaf & spherical canopy normal",
+                inputs=n_pins, output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+                code="return normalize(lerp(LeafN, normalize(CrownN), 0.45));",
+            )
+            wire(norm, blended_n, "LeafN", "RGB")
+            wire(crown_ts, blended_n, "CrownN")
+            output(blended_n, "NORMAL")
+        else:
+            n_pins = []
+            p = u.CustomInput()
+            p.set_editor_property("input_name", "CrownN")
+            n_pins.append(p)
+            blended_n = node(
+                mat, "Custom", -280, 160, description="Spherical canopy normal",
+                inputs=n_pins, output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+                code="return normalize(lerp(float3(0.0, 0.0, 1.0), normalize(CrownN), 0.55));",
+            )
+            wire(crown_ts, blended_n, "CrownN")
+            output(blended_n, "NORMAL")
+
+        # Strong warm-green backlit sunlight transmission (MSM_TWO_SIDED_FOLIAGE)
         sub_pins = []
-        for pname in ("Col",):
-            pin = u.CustomInput()
-            pin.set_editor_property("input_name", pname)
-            sub_pins.append(pin)
-        sub = node(mat, "Custom", -420, 280, description="Sunlit foliage subsurface transmission",
-                   inputs=sub_pins, output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
-                   code="return Col * float3(0.62, 0.85, 0.34);")
+        p_col = u.CustomInput()
+        p_col.set_editor_property("input_name", "Col")
+        sub_pins.append(p_col)
+        sub = node(
+            mat, "Custom", -420, 320, description="Sunlit foliage subsurface transmission",
+            inputs=sub_pins, output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+            code="return (Col * 1.65 + float3(0.022, 0.036, 0.010)) * float3(0.82, 1.00, 0.42);",
+        )
         wire(leaf_col, sub, "Col")
         output(sub, "SUBSURFACE_COLOR")
 
-        output(node(mat, "ScalarParameter", -420, 440, parameter_name="Roughness", default_value=0.68), "ROUGHNESS")
+        output(node(mat, "ScalarParameter", -420, 440, parameter_name="Roughness", default_value=0.66), "ROUGHNESS")
         output(node(mat, "ScalarParameter", -420, 540, parameter_name="Specular", default_value=0.28), "SPECULAR")
 
         edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
@@ -272,6 +326,10 @@ return Tex * Tint * vary * lum;
 
 
 def main():
+    if os.getenv("INFIELD_LEAVES_ONLY") == "1":
+        upgrade_parkland_leaf_materials()
+        u.log("Parkland 3D foliage materials upgraded.")
+        return
     parent = build_base_infield_material()
     instances = build_infield_instances(parent)
     import_infield_meshes(instances)

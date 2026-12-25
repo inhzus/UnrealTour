@@ -278,21 +278,21 @@ void ATourTrack::PostInitializeComponents()
     for (int32 Section : GroundSections)
         LandscapeMesh->GetProcMeshSection(Section)->bEnableCollision=true;
     Road.Publish(LandscapeMesh,true,4);
+    // Keep section 1 (start/finish grid & chequered timing line) on M_Track so
+    // painted markings inherit world-space asphalt aggregate wear and matte roughness.
+    // VenueGlass (or procedural fallback WindowSection) gets M_Car with architectural mullions.
     if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
     {
-        for (int32 I : {1,2})
-        {
-            auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
-            MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);
-            MID->SetScalarParameterValue(TEXT("Roughness"),I==1 ? .52f : .05f);
-            MID->SetScalarParameterValue(TEXT("Metallic"),I==1 ? .08f : .14f);
-            MID->SetScalarParameterValue(TEXT("Specular"),I==1 ? .48f : .68f);
-            MID->SetScalarParameterValue(TEXT("ClearCoat"),I==1 ? .08f : 1.f);
-            MID->SetScalarParameterValue(TEXT("CoatRoughness"),I==1 ? .18f : .03f);
-            if (I==1) LandscapeMesh->SetMaterial(1,MID);
-            else if (VenueGlass) VenueGlass->SetMaterial(0,MID);
-            else VenueStructures->SetMaterial(WindowSection,MID);
-        }
+        auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
+        MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);
+        MID->SetScalarParameterValue(TEXT("Roughness"),.055f);
+        MID->SetScalarParameterValue(TEXT("Metallic"),.12f);
+        MID->SetScalarParameterValue(TEXT("Specular"),.72f);
+        MID->SetScalarParameterValue(TEXT("ClearCoat"),1.f);
+        MID->SetScalarParameterValue(TEXT("CoatRoughness"),.03f);
+        MID->SetScalarParameterValue(TEXT("GlassMullions"),1.f);
+        if (VenueGlass) VenueGlass->SetMaterial(0,MID);
+        else VenueStructures->SetMaterial(WindowSection,MID);
     }
 }
 

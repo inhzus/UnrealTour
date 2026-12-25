@@ -206,10 +206,10 @@ def build_coachwork_multiuv(tex, name, masked):
         blend("BASE_COLOR", base, "RGB", color, -630)
         blend("ROUGHNESS", mr, "G", scalar(mat, "Roughness", .25, -920, 740), -310)
         blend("METALLIC", mr, "B", scalar(mat, "Metallic", .4, -920, 920), -100)
-        blend("CUSTOM_DATA0", scalar(mat, "ClearCoat", .38, -610, 740), "",
-              scalar(mat, "PaintCoat", .7, -610, 920), 720)
-        blend("CUSTOM_DATA1", scalar(mat, "CoatRoughness", .19, -610, 1100), "",
-              scalar(mat, "PaintCoatRoughness", .15, -610, 1280), 1100)
+        blend("CUSTOM_DATA0", scalar(mat, "ClearCoat", .85, -610, 740), "",
+              scalar(mat, "PaintCoat", .85, -610, 920), 720)
+        blend("CUSTOM_DATA1", scalar(mat, "CoatRoughness", .035, -610, 1100), "",
+              scalar(mat, "PaintCoatRoughness", .04, -610, 1280), 1100)
     else:
         output(base, "BASE_COLOR", "RGB")
         output(mr, "ROUGHNESS", "G")
@@ -224,22 +224,60 @@ def build_coachwork_multiuv(tex, name, masked):
 
 
 def build_glass(tex):
-    """Translucent PBR with emissive texture: GLASS and BRAKELIGHT slots."""
+    """Translucent PBR with front-layer Lumen reflections, Fresnel & emissive: GLASS and BRAKELIGHT."""
     mat = get_material("M_GT3Glass")
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
     mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    mat.set_editor_property("allow_front_layer_translucency", True)
+    mat.set_editor_property("screen_space_reflections", True)
     base = tex_param(mat, "BaseColorTex", tex[("GLASS", "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
     mr = tex_param(mat, "MRTex", tex[("GLASS", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
     nrm = tex_param(mat, "NormalTex", tex[("GLASS", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
     emis = tex_param(mat, "EmissiveTex", tex[("GLASS", "Emissive")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, 420)
     op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
     em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
-    opacity = mul(mat, base, op_scale, -300, -560, a_pin="A", b_pin="")
+    cam_vec = expression(mat, "CameraVectorWS", -980, -320)
+    norm_ws = expression(mat, "VertexNormalWS", -980, -220)
+    op_inputs = []
+    for pname in ("BaseA", "OpScale", "N", "V"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        op_inputs.append(pin)
+    opacity = expression(
+        mat, "Custom", -260, -560,
+        description="Fresnel automotive glass opacity",
+        inputs=op_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="""
+float ndv = saturate(abs(dot(normalize(N), normalize(V))));
+float fresnel = pow(1.0 - ndv, 2.8);
+float baseOp = saturate(BaseA * OpScale);
+return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
+""",
+    )
+    wire(base, opacity, "BaseA", "A")
+    wire(op_scale, opacity, "OpScale")
+    wire(norm_ws, opacity, "N")
+    wire(cam_vec, opacity, "V")
+    rough_inputs = []
+    for pname in ("R",):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        rough_inputs.append(pin)
+    rough = expression(
+        mat, "Custom", -260, -140,
+        description="Crisp optical glass roughness",
+        inputs=rough_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="return clamp(min(R, 0.055), 0.012, 0.08);",
+    )
+    wire(mr, rough, "R", "G")
     emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
     output(base, "BASE_COLOR", "RGB")
-    output(mr, "ROUGHNESS", "G")
+    output(rough, "ROUGHNESS")
+    output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
     output(mr, "METALLIC", "B")
     output(nrm, "NORMAL", "RGB")
     output(emissive, "EMISSIVE_COLOR")

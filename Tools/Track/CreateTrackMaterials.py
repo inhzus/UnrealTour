@@ -99,12 +99,16 @@ aggregate = shader(-1710, -140, 'Displaced grain', """
 return Road + float2(0.46, -0.34) * (Patch - 0.5);
 """, 2, Road=uv, Patch=patch)
 fine = grain(aggregate, 0, 1.85, 1.85)
+# High-frequency cm-scale tarmac stone aggregate layers break up grazing glare
+# and deliver crisp close-range motorsport asphalt texture without tiling.
+micro = grain(aggregate, -400, 14.5, 14.5)
 # Two non-aligned aggregate scales keep both near and mid-distance tarmac crisp
 # and free of visible tiling. All X multipliers complete whole periods over 3000 m.
 rotated = shader(-1440, 1180, 'Oblique aggregate', """
 return float2(1.16 * UV.x - 0.73 * UV.y, 0.73 * UV.x + 1.16 * UV.y);
 """, 2, UV=aggregate)
 stone = grain(rotated, 1180, 1.0, 1.0)
+micro2 = grain(rotated, -760, 19.0, 19.0)
 macro_coord = shader(-1440, 1540, 'Macro tarmac wear', """
 return float2(0.14 * UV.x + 0.11 * UV.y, -0.09 * UV.x + 0.17 * UV.y);
 """, 2, UV=aggregate)
@@ -147,24 +151,29 @@ float edge = abs(Road.y);
 float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
 float isKerb = smoothstep(7.48, 7.54, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
 float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.44, 9.50, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
-float tarmacGrain = 0.96 + 0.38 * (Fine - 0.5) + 0.36 * (Stone - 0.5) + 0.28 * (Macro - 0.5) + 0.18 * (Patch - 0.5) + 0.08 * (Streak - 0.5);
+float microFade = 1.0 - smoothstep(0.06, 0.35, fwidth(Road.x));
+float chip = ((Micro - 0.5) * 0.24 + (Micro2 - 0.5) * 0.18) * microFade;
+float tarmacGrain = 0.97 + 0.18 * (Fine - 0.5) + 0.16 * (Stone - 0.5) + 0.20 * (Macro - 0.5) + 0.16 * (Patch - 0.5) + 0.06 * (Streak - 0.5) + chip;
 // Tighter molded-concrete micro-grain on painted FIA kerbs (avoids coarse blotchy speckles).
 float kerbGrain = 0.97 + 0.14 * (Fine - 0.5) + 0.12 * (Stone - 0.5) + 0.10 * (Macro - 0.5);
 float grain = lerp(tarmacGrain, kerbGrain, isKerb);
 // Subtle road crown brightness and weathered outer gutter dusting.
-float crown = 1.04 - 0.085 * smoothstep(2.2, 7.3, edge);
+float crown = 1.03 - 0.075 * smoothstep(2.2, 7.3, edge);
 // Tyre-scuffed white track edge lines and chipped concrete on kerb shoulders/crests.
 float chipNoise = Stone + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear;
-float whiteLineChip = smoothstep(0.60, 0.86, chipNoise) * smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
+float whiteLineChip = smoothstep(0.54, 0.84, chipNoise) * smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
 float kerbChip = smoothstep(0.70, 0.92, chipNoise) * smoothstep(7.52, 7.66, edge) * (1.0 - smoothstep(8.46, 8.56, edge));
-float3 binder = lerp(float3(.085,.083,.082), float3(.245,.232,.215), step(7.50, edge));
+float3 binder = lerp(float3(.052,.052,.053), float3(.225,.214,.198), step(7.50, edge));
 // Weathered runway-style escape chevrons with tarmac aggregate visible through paint.
 float apron = edge - 9.57;
 float bars = abs(frac((Road.x + apron * 0.82) / 6.0) - 0.5);
 float aa = clamp(fwidth(bars), 0.002, 0.2);
 float hatch = (1.0 - smoothstep(0.135 - aa, 0.135 + aa, bars)) * smoothstep(0.85, 1.05, apron);
-float3 escapeStripe = lerp(Tint, float3(0.48, 0.50, 0.46), hatch * (0.76 + 0.20 * (Fine - 0.5)));
-float3 coat = lerp(escapeStripe, binder, saturate(whiteLineChip * 0.55 + kerbChip * 0.48));
+float3 escapeStripe = lerp(Tint, float3(0.42, 0.44, 0.41), hatch * (0.72 + 0.20 * (Fine - 0.5)));
+// Slightly weather pure white track boundary lines so they sit naturally into charcoal asphalt.
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+escapeStripe *= lerp(1.0, 0.82, isWhiteLine);
+float3 coat = lerp(escapeStripe, binder, saturate(whiteLineChip * 0.58 + kerbChip * 0.48));
 // Green Silverstone anti-cut astroturf mat weave & subtle dirt dusting near verge edge.
 float astroWeave = 0.90 + 0.18 * sin(Road.x * 26.0) * sin(edge * 34.0) + 0.16 * (Fine - 0.5);
 coat = lerp(coat, coat * lerp(astroWeave, 1.0, saturate(fwidth(Road.x) * 6.0)), isAstro);
@@ -194,36 +203,39 @@ float seam = saturate(seamL + 0.75 * seamR) * (1.0 - smoothstep(0.02, 0.16, fwid
 float tCrack = abs(frac(Road.x / 37.5 + 0.03 * (Macro - 0.5)) - 0.5);
 float transverse = (1.0 - smoothstep(0.0, 0.0035 + fwidth(Road.x / 37.5), tCrack)) * (1.0 - smoothstep(0.02, 0.12, fwidth(Road.x))) * onRoad * 0.45;
 // Scattered rubber marbles off the racing line.
-float flecks = smoothstep(0.83, 0.96, Fine + 0.34 * (Stone - 0.5) + 0.16 * (Patch - 0.5));
+float flecks = smoothstep(0.83, 0.96, Micro + 0.34 * (Stone - 0.5) + 0.16 * (Patch - 0.5));
 float marbles = flecks * smoothstep(4.6, 7.35, edge) * (0.35 + 0.65 * Lane.y) * onRoad;
 // Irregular tar repairs following fatigue cracks and old milling patches.
 float fracture = abs(Patch + .090 * (Macro-.5) + .035 * (Stone-.5) - .412);
 float tar = (1.-smoothstep(.002,.013,fracture)) * smoothstep(.42,.72,Macro) * onRoad;
 float repair = smoothstep(.45,.56,Patch+.05*(Macro-.5)) * onRoad;
-coat *= (1.-.4*tar) * lerp(float3(1.,.992,.983),float3(.845,.864,.887),repair);
-float rubberDark = lerp(.55,.79,onRoad);
-return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.31 * seam - 0.36 * transverse) * (1.0 - 0.78 * marbles);
-""", 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line, Macro=macro), 'BASE_COLOR')
-# Dry rubber modifies microfacet roughness within the existing wear field.
-# Preserve aggregate normals and a single dielectric specular response so
-# only the broad grazing highlight changes, with no camera-relative rim.
-output(node('Constant', -260, 215, r=.34), 'SPECULAR')
+coat *= (1.-.36*tar) * lerp(float3(1.,.994,.986),float3(.86,.875,.895),repair);
+float rubberDark = lerp(.40,.54,onRoad);
+return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.28 * seam - 0.32 * transverse) * (1.0 - 0.68 * marbles);
+""", 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line, Macro=macro, Micro=micro, Micro2=micro2), 'BASE_COLOR')
+# Physical dielectric asphalt specular (0.50) paired with balanced off-line (0.64-0.76)
+# vs dry-rubbered racing-line (0.48-0.58) roughness and cm-scale aggregate micro-normals
+# gives rich grazing sky sheen without wet bowling-lane glare into the sun.
+output(node('Constant', -260, 215, r=.50), 'SPECULAR')
 output(shader(-240, 80, 'Dry tyre polish and painted kerbs', """
 float edge = abs(Road.y);
 float isKerb = smoothstep(7.46, 7.56, edge) * (1.0 - smoothstep(8.50, 8.60, edge));
 float isAstro = smoothstep(8.66, 8.74, edge) * (1.0 - smoothstep(9.44, 9.52, edge));
 float isPaint = smoothstep(7.28, 7.42, edge) * (1.0 - smoothstep(9.55, 9.70, edge));
+float microFade = 1.0 - smoothstep(0.08, 0.45, fwidth(Road.x));
 float ribPhase = frac(Road.x * 1.5);
 float ribCrest = smoothstep(0.18, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.52, ribPhase));
-float baseRough = lerp(.78 + .11 * smoothstep(3.5,7.2,edge), .58 - .10 * ribCrest, isKerb*.85 + isPaint*.15);
+float baseRough = lerp(.69 + .07 * smoothstep(3.5,7.2,edge), .58 - .10 * ribCrest, isKerb*.85 + isPaint*.15);
 baseRough = lerp(baseRough, .86, isAstro * .80);
-float polish = smoothstep(.02,.92,Wear) * lerp(.24,.12,isKerb);
-return clamp(baseRough - polish + (Fine-.5)*.14 + (Macro-.5)*.09, .38, .96);
-""", 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro), 'ROUGHNESS')
+float polish = smoothstep(.05,.92,Wear) * lerp(.11,.06,isKerb);
+return clamp(baseRough - polish + (Micro-.5)*.14*microFade + (Fine-.5)*.08 + (Macro-.5)*.06, .46, .94);
+""", 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro, Micro=micro), 'ROUGHNESS')
 output(shader(-250, 410, 'Stone and kerb relief', """
 float edge = abs(Road.y);
 float isKerb = smoothstep(7.48, 7.56, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
-float scale = lerp(0.85, 0.28, isKerb);
+float microFade = 1.0 - smoothstep(0.06, 0.38, fwidth(Road.x));
+float coarseScale = lerp(0.24, 0.16, isKerb);
+float microScale = lerp(0.54, 0.18, isKerb) * microFade;
 float joint = frac(.5 * Road.x + .5) - .5;
 float relief = sign(joint) * (1. - smoothstep(.003,.023,abs(joint))) * isKerb;
 // Subtle synchronized 3-ribs-per-2m concrete micro-bevel normal (lets real 3D geometry carry sun shading cleanly).
@@ -231,10 +243,10 @@ float ribPhase = frac(Road.x * 1.5);
 float ribRamp = (1.0 - smoothstep(0.0, 0.33, ribPhase)) * 0.09 - smoothstep(0.33, 0.95, ribPhase) * 0.04;
 float ribFade = 1.0 - smoothstep(0.06, 0.42, fwidth(Road.x));
 float lipEdge = (1.0 - smoothstep(0.0, 0.05, abs(edge - 7.54))) * 0.20 - (1.0 - smoothstep(0.0, 0.06, abs(edge - 8.48))) * 0.20;
-float nx = (Fine - .5)*scale + (Macro-.5)*.18 + (.46*relief + ribRamp * isKerb) * ribFade;
-float ny = (GrainY - 0.5) * scale + (Patch - 0.5) * 0.12 + lipEdge * sign(Road.y) * ribFade;
+float nx = (Micro - .5)*microScale + (Fine - .5)*coarseScale + (Macro-.5)*.10 + (.46*relief + ribRamp * isKerb) * ribFade;
+float ny = (Micro2 - .5)*microScale + (GrainY - 0.5)*coarseScale + (Patch - 0.5)*0.08 + lipEdge * sign(Road.y) * ribFade;
 return normalize(float3(nx, ny, 1.0));
-""", 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch), 'NORMAL')
+""", 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch, Micro=micro, Micro2=micro2), 'NORMAL')
 save()
 
 mat = material('M_DebrisFence')

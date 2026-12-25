@@ -14,40 +14,42 @@ namespace
 struct FVenueStyle
 {
     float Roughness, Metallic, Specular, Emissive;
+    float NormalStrength, GroundAO, SatScale;
     bool bWire;
 };
 
 // Indexed by the style integer stored for every layer in Venue.bin
 // (Tools/Track/BuildSilverstoneVenue.py STYLE).
 constexpr FVenueStyle Styles[]={
-    {.76f, .00f, .50f, .00f, false}, // 0  printed and painted props
-    {.42f, .72f, .62f, .00f, false}, // 1  galvanised steel
-    {.94f, .00f, .22f, .00f, false}, // 2  tyre rubber
-    {.86f, .00f, .38f, .00f, false}, // 3  concrete and painted barriers
-    {.96f, .00f, .14f, .00f, false}, // 4  gravel and sand
-    {.84f, .00f, .34f, .00f, false}, // 5  asphalt runoff and pit lane
-    {.66f, .00f, .44f, .00f, false}, // 6  painted kerbs
-    {.55f, .25f, .55f, .00f, true},  // 7  wire catch fence (masked)
-    {.76f, .00f, .50f, .00f, true},  // 8  masked structures
-    {.05f, .14f, .68f, .00f, false}, // 9  glazing (Surface glass material)
-    {.82f, .00f, .35f, .04f, false}, // 10 cloth flags and tents
-    {.88f, .00f, .25f, .16f, true},  // 11 foliage (masked)
-    {.90f, .00f, .28f, .00f, true},  // 12 rubber skid marks (masked)
-    {.70f, .00f, .45f, .00f, true},  // 13 masked printed signage
+    {.76f, .00f, .46f, .00f, .16f, .24f, .86f, false}, // 0  printed/painted props & stands (tame neon blue)
+    {.42f, .72f, .62f, .00f, .14f, .22f, .95f, false}, // 1  galvanised steel
+    {.92f, .00f, .24f, .00f, .30f, .32f, .95f, false}, // 2  tyre rubber
+    {.84f, .00f, .40f, .00f, .32f, .34f, .92f, false}, // 3  concrete and painted barriers
+    {.94f, .00f, .18f, .00f, .52f, .00f, .92f, false}, // 4  gravel and sand (raked micro-relief)
+    {.78f, .00f, .44f, .00f, .28f, .00f, .96f, false}, // 5  asphalt runoff and pit lane
+    {.66f, .00f, .46f, .00f, .22f, .00f, .92f, false}, // 6  painted kerbs
+    {.55f, .25f, .55f, .00f, .00f, .12f, .95f, true},  // 7  wire catch fence (masked)
+    {.76f, .00f, .48f, .00f, .00f, .18f, .90f, true},  // 8  masked structures
+    {.05f, .14f, .68f, .00f, .00f, .00f, 1.0f, false}, // 9  glazing (Surface glass material)
+    {.82f, .00f, .35f, .02f, .10f, .14f, .90f, false}, // 10 cloth flags and tents
+    {.88f, .00f, .25f, .10f, .00f, .10f, .92f, true},  // 11 foliage (masked)
+    {.88f, .00f, .32f, .00f, .00f, .00f, 1.0f, true},  // 12 rubber skid marks (masked)
+    {.70f, .00f, .45f, .00f, .00f, .14f, .92f, true},  // 13 masked printed signage
 };
 
 FLinearColor LayerTint(int32 Id)
 {
     switch (Id)
     {
-    case 55: return FLinearColor(.56f,.59f,.61f);
+    case 55: return FLinearColor(.42f,.44f,.46f);
+    case 32: return FLinearColor(.46f,.44f,.41f); // silverstone raked pea-gravel (down from washed-out 0.74)
     case 35: case 3: case 31: case 0: return TourCircuit::Silver*.84f;
     case 1: case 34: return FLinearColor(.18f,.20f,.22f);
-    case 59: return FLinearColor(.33f,.29f,.23f);
+    case 59: return FLinearColor(.36f,.33f,.28f);
     case 7: case 48: case 62: case 63: case 64: case 65:
-        return FLinearColor(.86f,.86f,.86f);
-    case 47: return FLinearColor(.80f,.80f,.80f);
-    default: return FLinearColor(.74f,.74f,.74f);
+        return FLinearColor(.84f,.84f,.84f);
+    case 47: return FLinearColor(.78f,.78f,.78f);
+    default: return FLinearColor(.72f,.72f,.72f);
     }
 }
 
@@ -182,7 +184,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     }
 
     // Shared layer MID builder (single hook point for M_Venue/M_Wire parameters
-    // including NormalStrength / GroundAO / SatScale).
+    // including NormalStrength / GroundAO / SatScale for all 50 Nanite + procedural meshes).
     auto CreateLayerMat = [&](int32 Id, int32 Style, UTexture2D* Texture, UObject* Outer) -> UMaterialInstanceDynamic*
     {
         const bool bMask = Styles[Style].bWire;
@@ -192,6 +194,9 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         Mat->SetScalarParameterValue(TEXT("Metallic"), Styles[Style].Metallic);
         Mat->SetScalarParameterValue(TEXT("Specular"), Styles[Style].Specular);
         Mat->SetScalarParameterValue(TEXT("Emissive"), Styles[Style].Emissive);
+        Mat->SetScalarParameterValue(TEXT("NormalStrength"), Styles[Style].NormalStrength);
+        Mat->SetScalarParameterValue(TEXT("GroundAO"), Styles[Style].GroundAO);
+        Mat->SetScalarParameterValue(TEXT("SatScale"), Styles[Style].SatScale);
         return Mat;
     };
 

@@ -59,12 +59,12 @@ namespace
 				}
 				if (MID)
 				{
-					MID->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), -0.10f);
-					MID->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), 0.007f);
-					MID->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"), 230.0f);
-					MID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), FLinearColor(0.98f, 0.985f, 1.0f, 0.6f));
+					MID->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), -0.04f);
+					MID->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), 0.015f);
+					MID->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"), 190.0f);
+					MID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), FLinearColor(0.99f, 0.992f, 1.0f, 0.84f));
 					Clouds->SetMaterial(MID);
-					UE_LOG(LogTemp, Display, TEXT("TOUR clouds configured material=%s coverage=-0.10 density=0.007"),
+					UE_LOG(LogTemp, Display, TEXT("TOUR clouds configured material=%s coverage=-0.04 density=0.015"),
 						*GetNameSafe(Base));
 				}
 			}
@@ -142,89 +142,88 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 	if (Sun)
 	{
 		Sun->SetMobility(EComponentMobility::Movable);
-		// Crisp golden-afternoon raking angle: carves fender haunches, wing,
-		// curb profiles, and asphalt grain while keeping cool shadow contrast.
+		// Crisp British afternoon raking angle: carves fender haunches, wing,
+		// curb profiles, and asphalt grain while keeping Showroom rig alignment intact.
 		Sun->SetRelativeRotation(FRotator(-31.0f, -46.0f, 0.0f));
 		Sun->SetAtmosphereSunLight(true);
 		Sun->SetAtmosphereSunLightIndex(0);
-		Sun->SetLightColor(FLinearColor(1.0f, 0.955f, 0.875f));
-		Sun->SetIntensity(11.8f);
-		// Tight solar angular diameter (1.3 deg) produces crisp contact shadows
-		// at tires/curbs and naturally softening penumbrae at distance.
-		Sun->SetLightSourceAngle(1.3f);
+		Sun->SetLightColor(FLinearColor(1.0f, 0.968f, 0.915f));
+		Sun->SetIntensity(11.4f);
+		// Physically proportioned solar penumbra (2.0 deg) softens tall grandstand/Wing
+		// shadow edges while keeping tire and kerb contact grounding crisp.
+		Sun->SetLightSourceAngle(2.0f);
 		Sun->SetDynamicShadowDistanceMovableLight(22000.0f);
 		Sun->SetDynamicShadowCascades(4);
 		Sun->CascadeDistributionExponent = 3.0f;
 		Sun->ShadowBias = 0.35f;
 		Sun->ShadowSlopeBias = 0.45f;
 		// World-space contact shadows ground tires, splitter, curbs, and guardrails
-		// consistently across chase, 3/4, and side camera distances.
+		// without creating dark screen-space banding under diffusers.
 		Sun->ContactShadowLengthInWS = true;
-		Sun->ContactShadowLength = 22.0f;
+		Sun->ContactShadowLength = 16.0f;
 		Sun->ContactShadowCastingIntensity = 1.0f;
-		Sun->ContactShadowNonCastingIntensity = 0.45f;
+		Sun->ContactShadowNonCastingIntensity = 0.30f;
 		Sun->bEnableLightShaftBloom = true;
-		Sun->BloomScale = 0.032f;
-		Sun->BloomThreshold = 3.2f;
-		Sun->BloomTint = FColor(255, 242, 220, 255);
+		Sun->BloomScale = 0.024f;
+		Sun->BloomThreshold = 3.8f;
+		Sun->BloomTint = FColor(255, 246, 230, 255);
 		Sun->bEnableLightShaftOcclusion = true;
-		Sun->OcclusionMaskDarkness = 0.10f;
+		Sun->OcclusionMaskDarkness = 0.08f;
 		Sun->bCastCloudShadows = true;
-		Sun->CloudShadowStrength = 0.48f;
+		Sun->CloudShadowStrength = 0.30f;
 	}
 
 	if (Atmosphere)
 	{
-		// Clean alpine Rayleigh scattering with restrained Mie forward scatter so
-		// distant hills/trees take on crisp blue depth without washing out backlit horizons.
-		Atmosphere->SetRayleighScatteringScale(0.043f);
+		// Earth-physical Rayleigh/Mie balance: natural azure dome without stacked zenith
+		// blue shift or milky backlit horizon washout.
+		Atmosphere->SetRayleighScatteringScale(0.0345f);
 		Atmosphere->SetRayleighExponentialDistribution(8.0f);
-		Atmosphere->SetMieScatteringScale(0.0024f);
-		Atmosphere->SetMieAbsorptionScale(0.00032f);
-		Atmosphere->SetMieAnisotropy(0.78f);
+		Atmosphere->SetMieScatteringScale(0.0018f);
+		Atmosphere->SetMieAbsorptionScale(0.00028f);
+		Atmosphere->SetMieAnisotropy(0.74f);
 		Atmosphere->SetMultiScatteringFactor(1.0f);
-		Atmosphere->SetAerialPespectiveViewDistanceScale(1.16f);
-		Atmosphere->SetAerialPerspectiveStartDepth(0.12f);
-		// Rich azure dome with a luminous horizon drives clear-coat, glass and metal
-		// reflections while avoiding the washed-out near-white sky of the old balance.
-		Atmosphere->SetSkyLuminanceFactor(FLinearColor(0.76f, 0.88f, 1.07f));
+		Atmosphere->SetAerialPespectiveViewDistanceScale(0.95f);
+		Atmosphere->SetAerialPerspectiveStartDepth(0.14f);
+		Atmosphere->SetGroundAlbedo(FColor(118, 112, 100, 255));
+		Atmosphere->SetSkyLuminanceFactor(FLinearColor(0.95f, 0.985f, 1.03f));
 	}
 
 	if (SkyLight)
 	{
 		SkyLight->SetMobility(EComponentMobility::Movable);
 		SkyLight->SetRealTimeCapture(true);
-		// Default 128px real-time sky capture blurs clouds and horizon detail into
-		// flat ambient. A 512px capture keeps sky/cloud/sun structure crisp in
-		// Lumen hit-lighting skylight and translucent front-layer reflections.
+		// 512px real-time sky capture preserves crisp cumulus cloud structure in
+		// Lumen hit-lighting reflections and translucent automotive glazing.
 		if (FIntProperty* ResolutionProp = FindFProperty<FIntProperty>(USkyLightComponent::StaticClass(), TEXT("CubemapResolution")))
 		{
 			ResolutionProp->SetPropertyValue_InContainer(SkyLight, 512);
 		}
-		// Stronger open-sky fill against the warm sun lifts shaded bodywork and stands
-		// out of crushed black, and feeds Lumen HWRT hit-lighting skylight so paint,
-		// glass and alloy pick up bright blue-sky reflections.
-		SkyLight->SetIntensity(2.5f);
-		SkyLight->SetLightColor(FLinearColor(0.975f, 0.99f, 1.03f));
+		// Balanced open-sky fill paired with warm asphalt/turf lower-hemisphere bounce
+		// eliminates electric-blue shadows (B/R > 6) and pitch-black roof/wheel voids
+		// while leaving headroom for real Nanite Lumen Surface Cache GI bounce on buildings.
+		SkyLight->SetIntensity(1.50f);
+		SkyLight->SetLightColor(FLinearColor(1.035f, 1.005f, 0.955f));
 		SkyLight->bLowerHemisphereIsBlack = true;
-		SkyLight->SetLowerHemisphereColor(FLinearColor(0.065f, 0.070f, 0.080f));
+		SkyLight->SetLowerHemisphereColor(FLinearColor(0.22f, 0.205f, 0.185f));
 		SkyLight->bCloudAmbientOcclusion = true;
-		SkyLight->CloudAmbientOcclusionStrength = 0.5f;
+		SkyLight->CloudAmbientOcclusionStrength = 0.26f;
 	}
 
 	if (Fog)
 	{
-		// Aerial perspective haze starts beyond 170 m via ExponentialHeightFog +
-		// SkyAtmosphere; VolumetricFog's 60 m frustum voxel grid adds ~2.85 ms at 4K
-		// with no local lights inside its range, so keep it disabled.
-		Fog->SetFogDensity(0.0050f);
-		Fog->SetFogHeightFalloff(0.20f);
-		Fog->SetStartDistance(17000.0f);
-		Fog->SetFogMaxOpacity(0.38f);
-		Fog->SetFogInscatteringColor(FLinearColor(0.24f, 0.37f, 0.60f));
+		// Unified SkyAtmosphere-driven aerial perspective (Black inscattering lets
+		// r.SupportSkyAtmosphereAffectsHeightFog drive horizon color physically).
+		// VolumetricFog's 60 m frustum voxel grid adds ~2.85 ms at 4K with no local
+		// lights inside its range, so keep it disabled for clear daytime racing.
+		Fog->SetFogDensity(0.0026f);
+		Fog->SetFogHeightFalloff(0.26f);
+		Fog->SetStartDistance(22000.0f);
+		Fog->SetFogMaxOpacity(0.22f);
+		Fog->SetFogInscatteringColor(FLinearColor::Black);
 		Fog->SetDirectionalInscatteringExponent(6.0f);
-		Fog->SetDirectionalInscatteringStartDistance(18000.0f);
-		Fog->SetDirectionalInscatteringColor(FLinearColor(0.50f, 0.46f, 0.38f));
+		Fog->SetDirectionalInscatteringStartDistance(24000.0f);
+		Fog->SetDirectionalInscatteringColor(FLinearColor::Black);
 		Fog->SetVolumetricFog(false);
 	}
 
@@ -243,60 +242,77 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 
 void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 {
-	// Calibrated manual exposure aligned with afternoon sun/sky luminance.
+	// Tightly constrained Histogram Auto-Exposure (-0.50..+0.55 EV around crisp daylight)
+	// with ExtendDefaultLuminanceRange=True so sunlit Silverstone feels vibrant while
+	// backlit horizons stay controlled and shaded car rears/diffusers remain legible.
 	PP.bOverride_AutoExposureMethod = true;
-	PP.AutoExposureMethod = AEM_Manual;
+	PP.AutoExposureMethod = AEM_Histogram;
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = -0.16f;
+	PP.AutoExposureBias = 0.32f;
+	PP.bOverride_AutoExposureMinBrightness = true;
+	PP.AutoExposureMinBrightness = -0.50f;
+	PP.bOverride_AutoExposureMaxBrightness = true;
+	PP.AutoExposureMaxBrightness = 0.55f;
+	PP.bOverride_AutoExposureLowPercent = true;
+	PP.AutoExposureLowPercent = 45.0f;
+	PP.bOverride_AutoExposureHighPercent = true;
+	PP.AutoExposureHighPercent = 90.0f;
+	PP.bOverride_AutoExposureSpeedUp = true;
+	PP.AutoExposureSpeedUp = 2.5f;
+	PP.bOverride_AutoExposureSpeedDown = true;
+	PP.AutoExposureSpeedDown = 1.2f;
+	PP.bOverride_HistogramLogMin = true;
+	PP.HistogramLogMin = -6.0f;
+	PP.bOverride_HistogramLogMax = true;
+	PP.HistogramLogMax = 8.0f;
 
-	// GT7-inspired ACES filmic tone curve: grounded blacks, crisp midtone separation,
-	// and smooth specular highlight rolloff on clear-coat paint and brake lamps.
+	// Neutral GT7-inspired ACES filmic tone curve: relaxed toe preserves tire,
+	// carbon, and shadowed architecture detail without crushing red/dark channels.
 	PP.bOverride_FilmSlope = true;
-	PP.FilmSlope = 0.93f;
+	PP.FilmSlope = 0.89f;
 	PP.bOverride_FilmToe = true;
-	PP.FilmToe = 0.52f;
+	PP.FilmToe = 0.42f;
 	PP.bOverride_FilmShoulder = true;
-	PP.FilmShoulder = 0.33f;
+	PP.FilmShoulder = 0.30f;
 	PP.bOverride_FilmBlackClip = true;
 	PP.FilmBlackClip = 0.0f;
 	PP.bOverride_FilmWhiteClip = true;
-	PP.FilmWhiteClip = 0.05f;
+	PP.FilmWhiteClip = 0.04f;
 
-	// Subtle photographic grading: neutral-cool alpine shadows, natural saturation
-	// (avoids neon CG turf/paint), and crisp warm afternoon highlight sheen.
+	// Neutral photographic grading: eliminates artificial blue shadow cast and
+	// over-baked shadow contrast while preserving vivid motorsport paint.
 	PP.bOverride_ColorSaturation = true;
-	PP.ColorSaturation = FVector4(1.05f, 1.05f, 1.05f, 1.0f);
+	PP.ColorSaturation = FVector4(1.03f, 1.03f, 1.03f, 1.0f);
 	PP.bOverride_ColorContrast = true;
-	PP.ColorContrast = FVector4(1.06f, 1.06f, 1.06f, 1.0f);
+	PP.ColorContrast = FVector4(1.025f, 1.025f, 1.025f, 1.0f);
 	PP.bOverride_ColorGamma = true;
 	PP.ColorGamma = FVector4(1.00f, 1.00f, 1.00f, 1.0f);
 	PP.bOverride_ColorSaturationShadows = true;
-	PP.ColorSaturationShadows = FVector4(1.04f, 1.04f, 1.04f, 1.0f);
+	PP.ColorSaturationShadows = FVector4(0.98f, 0.98f, 0.98f, 1.0f);
 	PP.bOverride_ColorGammaShadows = true;
-	PP.ColorGammaShadows = FVector4(0.985f, 1.00f, 1.015f, 1.0f);
+	PP.ColorGammaShadows = FVector4(1.00f, 1.00f, 1.00f, 1.0f);
 	PP.bOverride_ColorGainHighlights = true;
-	PP.ColorGainHighlights = FVector4(1.02f, 1.005f, 0.985f, 1.0f);
+	PP.ColorGainHighlights = FVector4(1.01f, 1.002f, 0.992f, 1.0f);
 	PP.bOverride_ColorCorrectionShadowsMax = true;
 	PP.ColorCorrectionShadowsMax = 0.16f;
 	PP.bOverride_ColorCorrectionHighlightsMin = true;
 	PP.ColorCorrectionHighlightsMin = 0.55f;
 
-	// Optical HDR bloom: bright taillights/brake lamps and clear-coat sun glints glow
-	// cleanly while sunlit sky and trackside structures remain crisp.
+	// Optical HDR bloom: clean brake lamps & clear-coat sun glints without milky horizon bloom.
 	PP.bOverride_BloomMethod = true;
 	PP.BloomMethod = BM_SOG;
 	PP.bOverride_BloomIntensity = true;
-	PP.BloomIntensity = 0.55f;
+	PP.BloomIntensity = 0.36f;
 	PP.bOverride_BloomThreshold = true;
-	PP.BloomThreshold = 1.15f;
+	PP.BloomThreshold = 1.45f;
 	PP.bOverride_BloomSizeScale = true;
-	PP.BloomSizeScale = 3.2f;
+	PP.BloomSizeScale = 2.8f;
 
 	// Keep fine edges aligned across all colour channels.
 	PP.bOverride_VignetteIntensity = true;
-	PP.VignetteIntensity = 0.16f;
+	PP.VignetteIntensity = 0.12f;
 	PP.bOverride_SceneFringeIntensity = true;
 	PP.SceneFringeIntensity = 0.f;
 
@@ -324,7 +340,7 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_LumenSceneLightingQuality = true;
 	PP.LumenSceneLightingQuality = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
-	PP.LumenAmbientOcclusionIntensity = 0.8f;
+	PP.LumenAmbientOcclusionIntensity = 0.55f;
 }
 
 void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
@@ -339,7 +355,7 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = -0.26f;
+	PP.AutoExposureBias = -0.14f;
 
 	// Photographic GT7-style ACES filmic curve: smooth highlight rolloff on bright
 	// paints & sunlit sky while keeping deep metallic/carbon shadow tones crisp.

@@ -859,7 +859,9 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
             const double Pick = Random.FRand();
             Species = Pick < 0.04 ? 1 : (Pick < 0.50 ? 2 : 0);
         }
-        const bool bFarSite = !bIn && Dist > 45000.;
+        // Extend shadow-casting tree belts out to 650 m so trackside trees visible behind
+        // Stowe, Club, and Copse stay grounded on turf; distant hillcrest rings remain shadowless.
+        const bool bFarSite = !bIn && Dist > 65000.;
         Plants.Plant(Root, Height, bPine, Species, bFarSite);
 
         // Add natural 3D hedgerow shrubs around near/mid woodland edges.

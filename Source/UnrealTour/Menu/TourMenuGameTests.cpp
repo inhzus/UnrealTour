@@ -1,0 +1,410 @@
+#include "../TourMode.h"
+#include "../TourDisplay.h"
+#include "TourMenuUI.h"
+#include "TourMenuStage.h"
+#include "TourMenuModel.h"
+#include "../Vehicle/TourCarBody.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/HUDHitBox.h"
+#include "GameFramework/PlayerController.h"
+#include "Input/Events.h"
+#include "Misc/AutomationTest.h"
+#include "Slate/SceneViewport.h"
+
+namespace
+{
+    struct FMenuHarness
+    {
+        UWorld* World = nullptr;
+        APlayerController* PC = nullptr;
+        ATourDriver* Car = nullptr;
+        ATourDisplay* Hud = nullptr;
+        FSceneViewport* Viewport = nullptr;
+        FGeometry Geometry;
+        FIntPoint Size = FIntPoint::ZeroValue;
+    };
+
+    bool FindMenuHarness(FMenuHarness& Out)
+    {
+        if (!GEngine) return false;
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            if (Context.WorldType == EWorldType::Game && Context.World())
+            {
+                Out.World = Context.World();
+                break;
+            }
+        }
+        if (!Out.World) return false;
+        Out.PC = Out.World->GetFirstPlayerController();
+        if (!Out.PC) return false;
+        Out.Car = Cast<ATourDriver>(Out.PC->GetPawn());
+        Out.Hud = Cast<ATourDisplay>(Out.PC->GetHUD());
+        UGameViewportClient* Client = Out.World->GetGameViewport();
+        Out.Viewport = Client ? Client->GetGameViewport() : nullptr;
+        if (!Out.Car || !Out.Hud || !Out.Viewport) return false;
+        Out.Size = Out.Viewport->GetSizeXY();
+        Out.Geometry = Out.Viewport->GetCachedGeometry();
+        return Out.Size.X > 0 && Out.Size.Y > 0 && Out.Geometry.GetLocalSize().X > 0.f && Out.Geometry.GetLocalSize().Y > 0.f;
+    }
+
+    FVector2D ViewportPixelToScreen(const FMenuHarness& H, FVector2D Pixel)
+    {
+        const FVector2D Normalized(Pixel.X / double(H.Size.X), Pixel.Y / double(H.Size.Y));
+        return H.Geometry.LocalToAbsolute(Normalized * FVector2D(H.Geometry.GetLocalSize()));
+    }
+
+    void DispatchKeyDown(const FMenuHarness& H, FKey Key)
+    {
+        const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+        H.Viewport->OnKeyDown(H.Geometry, Event);
+    }
+
+    void DispatchLeftClick(const FMenuHarness& H, FVector2D Pixel)
+    {
+        const FVector2D ScreenPos = ViewportPixelToScreen(H, Pixel);
+        TSet<FKey> Pressed;
+        Pressed.Add(EKeys::LeftMouseButton);
+        const FPointerEvent Event(0, ScreenPos, ScreenPos, Pressed, EKeys::LeftMouseButton, 0.f, FModifierKeysState());
+        H.Viewport->OnMouseButtonDown(H.Geometry, Event);
+    }
+
+    int32 CountCarBodies(UWorld* World)
+    {
+        int32 Count = 0;
+        for (TActorIterator<ATourCarBody> It(World); It; ++It) ++Count;
+        return Count;
+    }
+
+    class FTourMenuFlowCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FTourMenuFlowCommand(FAutomationTestBase* InTest)
+            : Test(InTest), StartedAt(FPlatformTime::Seconds())
+        {
+            BuildSteps();
+        }
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds() - StartedAt > 150.0)
+            {
+                Fail(TEXT("Timed out waiting for menu flow"));
+                return true;
+            }
+            if (IsEngineExitRequested())
+            {
+                UE_LOG(LogTemp, Display, TEXT("TOUR VERIFY MenuFlow PASS"));
+                return true;
+            }
+            FMenuHarness H;
+            if (!FindMenuHarness(H)) return false;
+            if (!bReady)
+            {
+                // Wait for the HUD, stage and orthographic view to be live.
+                if (!H.Car->IsInMenu() || H.Hud->LastHUDRenderTime <= 0.f || H.World->TimeSeconds < 0.35f) return false;
+                ATourMenuStage* Stage = H.Car->MenuStage;
+                if (!Stage || !Stage->IsInitialized() || Stage->GetMapMesh().TriangleCount() < 40000) return false;
+                if (!H.PC->PlayerCameraManager) return false;
+                const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
+                if (POV.ProjectionMode != ECameraProjectionMode::Orthographic || POV.OrthoWidth < 1500.f) return false;
+                if (FVector::Dist(POV.Location, FVector(ATourMenuStage::MapOriginX, 0., 0.)) > 6000.) return false;
+                if (Stage->GetStageClock() < 0.2) return false;
+                bReady = true;
+            }
+            if (bWaitingForExit)
+            {
+                if (++ExitFrames > 90)
+                {
+                    Fail(TEXT("Escape in started drive did not request engine exit"));
+                    return true;
+                }
+                return false;
+            }
+            if (Cooldown > 0)
+            {
+                --Cooldown;
+                return false;
+            }
+            if (StepIndex >= Steps.Num())
+            {
+                Fail(TEXT("Menu flow ran past the scripted steps"));
+                return true;
+            }
+            Steps[StepIndex++](H);
+            if (bFailed) return true;
+            Cooldown = 4;
+            return false;
+        }
+
+    private:
+        void BuildSteps()
+        {
+            auto Check = [this](TFunction<void(const FMenuHarness&)> Fn)
+            {
+                Steps.Add(MoveTemp(Fn));
+            };
+            auto Key = [this](FKey InKey)
+            {
+                Steps.Add([InKey](const FMenuHarness& H) { DispatchKeyDown(H, InKey); });
+            };
+            auto Click = [this](FVector2D ReferencePoint, const TCHAR* HitName)
+            {
+                Steps.Add([this, ReferencePoint, HitName](const FMenuHarness& H)
+                {
+                    const float S = FMath::Min(H.Size.X / 1600.f, H.Size.Y / 900.f);
+                    const FVector2D Pixel = ReferencePoint*S + FVector2D((H.Size.X-1600*S)/2,(H.Size.Y-900*S)/2);
+                    const FHUDHitBox* Box = H.Hud->GetHitBoxWithName(FName(HitName));
+                    if (!Box) return Fail(TEXT("Expected menu hitbox missing on click"));
+                    if (!Box->Contains(Pixel)) return Fail(TEXT("Computed click point falls outside its hitbox"));
+                    DispatchLeftClick(H, Pixel);
+                });
+            };
+
+            // Initial state and live 3D background.
+            Check([this](const FMenuHarness& H)
+            {
+                const TourMenu::FMenuState& Menu = H.Car->Menu;
+                if (!H.Car->IsInMenu()) return Fail(TEXT("Expected runtime menu state"));
+                if (!H.PC->bShowMouseCursor || !H.PC->bEnableClickEvents) return Fail(TEXT("Menu did not enable mouse cursor and click events"));
+                if (Menu.Focus != int32(TourMenu::EFocus::Start)) return Fail(TEXT("Default focus is not Start"));
+                if (Menu.Vehicle != 0 || Menu.Paint != 0 || Menu.Track != 0 || Menu.Variation != 0 || Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("Default menu selections are wrong"));
+                ATourMenuStage* Stage = H.Car->MenuStage;
+                if (!Stage) return Fail(TEXT("Menu stage is missing"));
+                if (Stage->GetMapMesh().TriangleCount() < 40000) return Fail(TEXT("Track relief mesh is too small"));
+                if (Stage->GetRebuildCount() < 1 || Stage->GetBuiltTrackId() != TEXT("silverstone-2024-gp")) return Fail(TEXT("Track relief was not built from Silverstone data"));
+                if (!Stage->GetPreviewTexture() || !Stage->HasPreviewCar()) return Fail(TEXT("3D showroom preview is not live"));
+                if (Stage->GetMapMesh().MaxZ - Stage->GetMapMesh().MinZ < 25.f) return Fail(TEXT("Track relief lacks elevation"));
+                const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
+                if (POV.ProjectionMode != ECameraProjectionMode::Orthographic || POV.OrthoWidth < 1500.f)
+                    return Fail(TEXT("Menu camera is not orthographic over the track"));
+                for (const TCHAR* Name : {TEXT("MenuStart"), TEXT("MenuSettings"), TEXT("MenuQuit"), TEXT("MenuVehiclePrev"), TEXT("MenuVehicleNext"),
+                     TEXT("MenuTrackPrev"), TEXT("MenuTrackNext"), TEXT("MenuVariationPrev"), TEXT("MenuVariationNext"),
+                     TEXT("MenuMapViewPrev"), TEXT("MenuMapViewNext"), TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3")})
+                {
+                    if (!H.Hud->GetHitBoxWithName(FName(Name))) return Fail(TEXT("Expected menu hitbox missing"));
+                }
+                TourMenu::SetSettingsHook([this](ATourDriver&)
+                {
+                    bHookCalled = true;
+                    return true;
+                });
+                DispatchKeyDown(H, EKeys::G);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!bHookCalled) return Fail(TEXT("Settings hook was not invoked from the menu"));
+                TourMenu::SetSettingsHook(TourMenu::FSettingsHook());
+                DispatchKeyDown(H, EKeys::F1);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || !H.Car->bMenuOverlay || H.Hud->GetHitBoxWithName(TEXT("MenuStart")))
+                    return Fail(TEXT("Settings did not take exclusive control"));
+                DispatchKeyDown(H,EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || H.Car->IsSettingsOpen() || H.Car->bMenuOverlay ||
+                    H.Car->Menu.Focus!=int32(TourMenu::EFocus::Start) || !H.Hud->GetHitBoxWithName(TEXT("MenuStart")))
+                    return Fail(TEXT("Closing Settings lost home focus or menu input"));
+                DispatchKeyDown(H, EKeys::Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Settings)) return Fail(TEXT("Down did not move focus to Settings"));
+                DispatchKeyDown(H, EKeys::Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Quit)) return Fail(TEXT("Down did not move focus to Quit"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Settings)) return Fail(TEXT("Up did not move focus to Settings"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Start)) return Fail(TEXT("Up did not return focus to Start"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::MapView)) return Fail(TEXT("Up did not move focus to Map View"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Variation)) return Fail(TEXT("Up did not move focus to Layout"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Track)) return Fail(TEXT("Up did not move focus to Circuit"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint)) return Fail(TEXT("Up did not move focus to Paint"));
+                DispatchKeyDown(H, EKeys::Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Paint != 1) return Fail(TEXT("Right did not cycle the paint variant"));
+                DispatchKeyDown(H, EKeys::Left);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Paint != 0) return Fail(TEXT("Left did not return to the first paint"));
+                // Gamepad map-view navigation: focus Map View and press D-pad Right twice.
+                H.Car->MenuSetFocus(TourMenu::EFocus::MapView);
+            });
+            Steps.Add([](const FMenuHarness& H) { DispatchKeyDown(H, EKeys::Gamepad_DPad_Right); });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown) return Fail(TEXT("Gamepad D-pad Right did not change map view"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic) return Fail(TEXT("Gamepad D-pad Right did not advance map view"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Left);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown) return Fail(TEXT("Gamepad D-pad Left did not step back to Top-Down"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Left);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit) return Fail(TEXT("Gamepad D-pad Left did not return to Orbit"));
+            });
+            Click({256,210},TEXT("OpenVehicle"));
+            Click({230,435},TEXT("MenuPaint1"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=1)
+                    return Fail(TEXT("Showroom preview did not follow the pointer"));
+                DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage!=TourMenu::EPage::Home || H.Car->Menu.Paint!=0)
+                    return Fail(TEXT("Back did not restore the original paint"));
+            });
+            Click({256,345},TEXT("OpenTrack"));
+            Click({200,438},TEXT("View1"));
+            Click({250,662},TEXT("Details"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Track guide did not follow view selection"));
+                DispatchKeyDown(H,EKeys::G);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || H.Hud->GetHitBoxWithName(TEXT("Confirm")))
+                    return Fail(TEXT("Settings failed to suspend the track guide"));
+                DispatchKeyDown(H,EKeys::Gamepad_Special_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Track ||
+                    !H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Start did not close Settings and restore the track guide"));
+            });
+            Click({250,737},TEXT("Confirm"));
+            Click({256,670},TEXT("MenuSettings"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home ||
+                    H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Settings click or camera confirmation failed"));
+                DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
+            });
+            Click(FVector2D(336, 277), TEXT("MenuPaint2"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Paint != 2) return Fail(TEXT("Paint swatch click did not select the third paint"));
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint)) return Fail(TEXT("Paint swatch click did not focus Paint"));
+            });
+            // Click Start Drive: the menu closes and the real drive session begins on the grid.
+            Click(FVector2D(256, 596), TEXT("MenuStart"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive did not close the menu"));
+                if (H.Car->MenuStage) return Fail(TEXT("Menu stage was not torn down on drive start"));
+                if (CountCarBodies(H.World) != 1) return Fail(TEXT("Drive body was not spawned exactly once"));
+                if (H.Car->Route.Length < 580000.) return Fail(TEXT("Drive route was not initialised"));
+                if (!FMath::IsNearlyZero(H.Car->ThrottleInput) || !FMath::IsNearlyZero(H.Car->BrakeInput) || !FMath::IsNearlyZero(H.Car->SteeringInput))
+                    return Fail(TEXT("Menu start produced non-zero control inputs"));
+                if (H.Car->Speed >= 1.0) return Fail(TEXT("Car moved on menu start without input"));
+                if (H.PC->bShowMouseCursor) return Fail(TEXT("Drive start left the mouse cursor visible"));
+                if (H.Car->Menu.Paint != 2) return Fail(TEXT("Selected paint was not applied to the drive"));
+                const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
+                if (POV.ProjectionMode != ECameraProjectionMode::Perspective) return Fail(TEXT("Drive camera did not restore perspective"));
+                if (H.Hud->GetHitBoxWithName(TEXT("MenuStart")) != nullptr) return Fail(TEXT("Menu hitboxes survived into the drive"));
+                H.Car->MenuSetFocus(TourMenu::EFocus::Start);
+                DispatchKeyDown(H, EKeys::M);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu()) return Fail(TEXT("M did not return to the main menu from driving"));
+                if (!H.Car->MenuStage || !H.Car->MenuStage->IsInitialized()) return Fail(TEXT("Menu stage was not restored by M"));
+                if (!H.PC->bShowMouseCursor) return Fail(TEXT("Returning to the menu did not restore the mouse cursor"));
+                if (H.Car->Menu.Paint != 2) return Fail(TEXT("Menu paint selection was lost after returning to the menu"));
+                if (CountCarBodies(H.World) != 1) return Fail(TEXT("Showroom preview car was not respawned"));
+                // Enter/A on the default Start focus begins a second drive.
+                DispatchKeyDown(H, EKeys::Enter);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsInMenu()) return Fail(TEXT("Enter did not start the drive after returning to the menu"));
+                if (H.Car->Route.Length < 580000.) return Fail(TEXT("Restarted drive route missing"));
+                if (CountCarBodies(H.World) != 1) return Fail(TEXT("Restarted drive body count is wrong"));
+                // Manual Esc quits the game through the normal path.
+                DispatchKeyDown(H, EKeys::Escape);
+                bWaitingForExit = true;
+            });
+        }
+
+        void Fail(const TCHAR* Message)
+        {
+            if (bFailed) return;
+            bFailed = true;
+            UE_LOG(LogTemp, Error, TEXT("TOUR VERIFY MenuFlow FAIL: %s"), Message);
+            Test->AddError(Message);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+        }
+
+        FAutomationTestBase* Test = nullptr;
+        TArray<TFunction<void(const FMenuHarness&)>> Steps;
+        int32 StepIndex = 0;
+        int32 Cooldown = 0;
+        int32 ExitFrames = 0;
+        bool bReady = false;
+        bool bWaitingForExit = false;
+        bool bHookCalled = false;
+        bool bFailed = false;
+        double StartedAt = 0.0;
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuFlowTest, "UnrealTour.Menu.Flow",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuFlowTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FTourMenuFlowCommand(this));
+    return true;
+}
+
+#endif

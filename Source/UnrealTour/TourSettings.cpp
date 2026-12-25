@@ -1,0 +1,1138 @@
+#include "TourSettings.h"
+#include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourBrakeModes.h"
+#include "Vehicle/Physics/TourBrakeGrip.h"
+#include "Vehicle/Physics/TourBrakeController.h"
+#include "Vehicle/Physics/TourBrakeAero.h"
+#include "Vehicle/Physics/TourBrakeDrivetrain.h"
+#include "HAL/FileManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+
+namespace TourSettings
+{
+namespace
+{
+    inline bool Nearly(double A, double B) { return FMath::IsNearlyEqual(A, B, 1.0e-6); }
+    inline double ClampFinite(double V, double Lo, double Hi, double Fallback)
+    {
+        return FMath::Clamp(FMath::IsFinite(V) ? V : Fallback, Lo, Hi);
+    }
+    inline FString LowerTrim(const FString& In) { return In.TrimStartAndEnd().ToLower(); }
+
+    bool IsNumericText(const FString& Text)
+    {
+        if (Text.IsEmpty()) return false;
+        for (int32 I = 0; I < Text.Len(); ++I)
+        {
+            const TCHAR C = Text[I];
+            if (!FChar::IsDigit(C) && C != TEXT('+') && C != TEXT('-') && C != TEXT('.') &&
+                C != TEXT('e') && C != TEXT('E'))
+                return false;
+        }
+        return true;
+    }
+
+    bool ParseBoolText(const FString& Raw, bool& Out)
+    {
+        const FString Text = LowerTrim(Raw);
+        if (Text == TEXT("1") || Text == TEXT("true") || Text == TEXT("on") || Text == TEXT("yes"))
+        {
+            Out = true;
+            return true;
+        }
+        if (Text == TEXT("0") || Text == TEXT("false") || Text == TEXT("off") || Text == TEXT("no"))
+        {
+            Out = false;
+            return true;
+        }
+        return false;
+    }
+
+    struct FChoiceSet
+    {
+        TArray<FString> Keys;
+        TArray<FString> Labels;
+    };
+
+    FChoiceSet MakeChoices(std::initializer_list<const TCHAR*> Keys, std::initializer_list<const TCHAR*> Labels)
+    {
+        FChoiceSet Out;
+        for (const TCHAR* Key : Keys) Out.Keys.Add(Key);
+        for (const TCHAR* Label : Labels) Out.Labels.Add(Label);
+        return Out;
+    }
+
+    const FChoiceSet& GetChoices(ESettingId Id)
+    {
+        static const FChoiceSet Physics = MakeChoices(
+            {TEXT("overhaul"), TEXT("compat")},
+            {TEXT("Overhaul (Default)"), TEXT("Compat (Rollback)")});
+        static const FChoiceSet Brake = MakeChoices(
+            {TEXT("race"), TEXT("road"), TEXT("sport"), TEXT("wet"), TEXT("endurance"), TEXT("custom")},
+            {TEXT("Race / GT3 (Default)"), TEXT("Road"), TEXT("Sport"), TEXT("Wet"), TEXT("Endurance"), TEXT("Custom")});
+        static const FChoiceSet Camera = MakeChoices(
+            {TEXT("close"), TEXT("far"), TEXT("hood")},
+            {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
+        static const FChoiceSet Window = MakeChoices(
+            {TEXT("default"), TEXT("fullscreen"), TEXT("windowed")},
+            {TEXT("Launch Default"), TEXT("Fullscreen"), TEXT("Windowed")});
+        static const FChoiceSet Resolution = MakeChoices(
+            {TEXT("default"), TEXT("1280x720"), TEXT("1600x900"), TEXT("1920x1080"), TEXT("2560x1440"), TEXT("3840x2160")},
+            {TEXT("Launch Default (Native)"), TEXT("1280 x 720"), TEXT("1600 x 900"), TEXT("1920 x 1080"),
+             TEXT("2560 x 1440"), TEXT("3840 x 2160")});
+        static const FChoiceSet Fps = MakeChoices(
+            {TEXT("30"), TEXT("60"), TEXT("120"), TEXT("144"), TEXT("240"), TEXT("0")},
+            {TEXT("30"), TEXT("60"), TEXT("120 (Default)"), TEXT("144"), TEXT("240"), TEXT("Unlimited")});
+        static const FChoiceSet Quality = MakeChoices(
+            {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
+            {TEXT("Engine Default"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic")});
+        static const FChoiceSet AiCap = MakeChoices(
+            {TEXT("0"), TEXT("100"), TEXT("110"), TEXT("120"), TEXT("130"), TEXT("140"), TEXT("150"), TEXT("160"),
+             TEXT("170"), TEXT("173")},
+            {TEXT("Script Default"), TEXT("100 km/h"), TEXT("110 km/h"), TEXT("120 km/h"), TEXT("130 km/h"),
+             TEXT("140 km/h"), TEXT("150 km/h"), TEXT("160 km/h"), TEXT("170 km/h"), TEXT("173 km/h")});
+        switch (Id)
+        {
+        case ESettingId::PhysicsMode: return Physics;
+        case ESettingId::BrakeMode: return Brake;
+        case ESettingId::CameraView: return Camera;
+        case ESettingId::WindowMode: return Window;
+        case ESettingId::Resolution: return Resolution;
+        case ESettingId::FpsCap: return Fps;
+        case ESettingId::Quality: return Quality;
+        case ESettingId::AiSpeedCap: return AiCap;
+        default: break;
+        }
+        static const FChoiceSet Empty;
+        return Empty;
+    }
+
+    bool IsValidResolution(const FString& Value)
+    {
+        const FString Lower = LowerTrim(Value);
+        for (const FString& Key : GetChoices(ESettingId::Resolution).Keys)
+            if (Lower == Key) return true;
+        return false;
+    }
+
+    bool IsValidFps(int32 Value)
+    {
+        return Value == 0 || Value == 30 || Value == 60 || Value == 120 || Value == 144 || Value == 240;
+    }
+
+    const TCHAR* PhysicsKey(EPhysicsMode Mode) { return Mode == EPhysicsMode::Compat ? TEXT("compat") : TEXT("overhaul"); }
+    const TCHAR* CameraKey(ECameraView View)
+    {
+        return View == ECameraView::Far ? TEXT("far") : View == ECameraView::Hood ? TEXT("hood") : TEXT("close");
+    }
+    const TCHAR* WindowKey(ETourWindowMode Mode)
+    {
+        return Mode == ETourWindowMode::Fullscreen ? TEXT("fullscreen") : Mode == ETourWindowMode::Windowed ? TEXT("windowed") : TEXT("default");
+    }
+    const TCHAR* QualityKey(EQualityPreset Quality)
+    {
+        switch (Quality)
+        {
+        case EQualityPreset::Low: return TEXT("low");
+        case EQualityPreset::Medium: return TEXT("medium");
+        case EQualityPreset::High: return TEXT("high");
+        case EQualityPreset::Epic: return TEXT("epic");
+        case EQualityPreset::Cinematic: return TEXT("cinematic");
+        default: return TEXT("default");
+        }
+    }
+
+    bool SetBoolField(FTourSettings& S, ESettingId Id, bool bValue)
+    {
+        switch (Id)
+        {
+        case ESettingId::BrakeAssist: S.bBrakeAssist = bValue; return true;
+        case ESettingId::Abs: S.bAbs = bValue; return true;
+        case ESettingId::Ebd: S.bEbd = bValue; return true;
+        case ESettingId::LaunchControl: S.bLaunchControl = bValue; return true;
+        case ESettingId::CornerAdvice: S.bCornerAdvice = bValue; return true;
+        case ESettingId::Hud: S.bHud = bValue; return true;
+        case ESettingId::VSync: S.bVSync = bValue; return true;
+        case ESettingId::Reflections: S.bReflections = bValue; return true;
+        case ESettingId::Clouds: S.bClouds = bValue; return true;
+        default: return false;
+        }
+    }
+
+    bool GetBoolField(const FTourSettings& S, ESettingId Id, bool& bOut)
+    {
+        switch (Id)
+        {
+        case ESettingId::BrakeAssist: bOut = S.bBrakeAssist; return true;
+        case ESettingId::Abs: bOut = S.bAbs; return true;
+        case ESettingId::Ebd: bOut = S.bEbd; return true;
+        case ESettingId::LaunchControl: bOut = S.bLaunchControl; return true;
+        case ESettingId::CornerAdvice: bOut = S.bCornerAdvice; return true;
+        case ESettingId::Hud: bOut = S.bHud; return true;
+        case ESettingId::VSync: bOut = S.bVSync; return true;
+        case ESettingId::Reflections: bOut = S.bReflections; return true;
+        case ESettingId::Clouds: bOut = S.bClouds; return true;
+        default: return false;
+        }
+    }
+
+    bool GetDoubleField(const FTourSettings& S, ESettingId Id, double& Out)
+    {
+        switch (Id)
+        {
+        case ESettingId::GripScale: Out = S.GripScale; return true;
+        case ESettingId::TcLevel: Out = S.TcLevel; return true;
+        case ESettingId::EscLevel: Out = S.EscLevel; return true;
+        case ESettingId::VectorLevel: Out = S.VectorLevel; return true;
+        case ESettingId::FovOffset: Out = S.FovOffsetDeg; return true;
+        case ESettingId::HeightOffset: Out = S.HeightOffsetCm; return true;
+        case ESettingId::AudioMaster: Out = S.MasterVolume; return true;
+        case ESettingId::AudioEngine: Out = S.EngineVolume; return true;
+        case ESettingId::AudioTires: Out = S.TireVolume; return true;
+        case ESettingId::AudioWind: Out = S.WindVolume; return true;
+        case ESettingId::SteeringSensitivity: Out = S.SteeringSensitivity; return true;
+        case ESettingId::SteeringCurve: Out = S.SteeringCurve; return true;
+        case ESettingId::SteeringDeadzone: Out = S.SteeringDeadzone; return true;
+        default: return false;
+        }
+    }
+
+    bool SetDoubleField(FTourSettings& S, ESettingId Id, double Value)
+    {
+        switch (Id)
+        {
+        case ESettingId::GripScale: S.GripScale = Value; return true;
+        case ESettingId::TcLevel: S.TcLevel = Value; return true;
+        case ESettingId::EscLevel: S.EscLevel = Value; return true;
+        case ESettingId::VectorLevel: S.VectorLevel = Value; return true;
+        case ESettingId::FovOffset: S.FovOffsetDeg = Value; return true;
+        case ESettingId::HeightOffset: S.HeightOffsetCm = Value; return true;
+        case ESettingId::AudioMaster: S.MasterVolume = Value; return true;
+        case ESettingId::AudioEngine: S.EngineVolume = Value; return true;
+        case ESettingId::AudioTires: S.TireVolume = Value; return true;
+        case ESettingId::AudioWind: S.WindVolume = Value; return true;
+        case ESettingId::SteeringSensitivity: S.SteeringSensitivity = Value; return true;
+        case ESettingId::SteeringCurve: S.SteeringCurve = Value; return true;
+        case ESettingId::SteeringDeadzone: S.SteeringDeadzone = Value; return true;
+        default: return false;
+        }
+    }
+
+    FString GetStringValue(const FTourSettings& S, ESettingId Id)
+    {
+        bool bBool = false;
+        if (GetBoolField(S, Id, bBool)) return bBool ? TEXT("1") : TEXT("0");
+        double Value = 0.0;
+        if (GetDoubleField(S, Id, Value)) return FString::Printf(TEXT("%.4f"), Value);
+        switch (Id)
+        {
+        case ESettingId::PhysicsMode: return PhysicsKey(S.PhysicsMode);
+        case ESettingId::BrakeMode: return S.BrakeMode;
+        case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
+        case ESettingId::CameraView: return CameraKey(S.CameraView);
+        case ESettingId::WindowMode: return WindowKey(S.WindowMode);
+        case ESettingId::Resolution: return S.Resolution;
+        case ESettingId::FpsCap: return FString::FromInt(S.FpsCap);
+        case ESettingId::Quality: return QualityKey(S.Quality);
+        default: return FString();
+        }
+    }
+
+    bool SetStringValue(FTourSettings& S, ESettingId Id, const FString& Raw)
+    {
+        bool bBool = false;
+        if (GetBoolField(S, Id, bBool))
+        {
+            if (!ParseBoolText(Raw, bBool)) return false;
+            return SetBoolField(S, Id, bBool);
+        }
+        double Value = 0.0;
+        if (GetDoubleField(S, Id, Value))
+        {
+            if (!IsNumericText(Raw)) return false;
+            const double Parsed = FCString::Atod(*Raw);
+            if (!FMath::IsFinite(Parsed)) return false;
+            return SetDoubleField(S, Id, Parsed);
+        }
+        const FString Lower = LowerTrim(Raw);
+        switch (Id)
+        {
+        case ESettingId::PhysicsMode:
+            if (Lower == TEXT("overhaul") || Lower == TEXT("active") || Lower == TEXT("full"))
+            {
+                S.PhysicsMode = EPhysicsMode::Overhaul;
+                return true;
+            }
+            if (Lower == TEXT("compat") || Lower == TEXT("compatibility") || Lower == TEXT("rollback"))
+            {
+                S.PhysicsMode = EPhysicsMode::Compat;
+                return true;
+            }
+            return false;
+        case ESettingId::BrakeMode:
+        {
+            const FString Normalized = NormalizeBrakeMode(Raw, false);
+            if (Lower != Normalized) return false;
+            S.BrakeMode = Normalized;
+            return true;
+        }
+        case ESettingId::AiSpeedCap:
+        {
+            if (!IsNumericText(Raw)) return false;
+            const int32 Parsed = FCString::Atoi(*Raw);
+            if (Parsed < 0) return false;
+            S.AiSpeedCapKph = Parsed;
+            return true;
+        }
+        case ESettingId::CameraView:
+            if (Lower == TEXT("close")) { S.CameraView = ECameraView::Close; return true; }
+            if (Lower == TEXT("far")) { S.CameraView = ECameraView::Far; return true; }
+            if (Lower == TEXT("hood")) { S.CameraView = ECameraView::Hood; return true; }
+            return false;
+        case ESettingId::WindowMode:
+            if (Lower == TEXT("default")) { S.WindowMode = ETourWindowMode::Default; return true; }
+            if (Lower == TEXT("fullscreen")) { S.WindowMode = ETourWindowMode::Fullscreen; return true; }
+            if (Lower == TEXT("windowed")) { S.WindowMode = ETourWindowMode::Windowed; return true; }
+            return false;
+        case ESettingId::Resolution:
+            if (!IsValidResolution(Lower)) return false;
+            S.Resolution = Lower;
+            return true;
+        case ESettingId::FpsCap:
+        {
+            if (!IsNumericText(Raw)) return false;
+            const int32 Parsed = FCString::Atoi(*Raw);
+            if (!IsValidFps(Parsed)) return false;
+            S.FpsCap = Parsed;
+            return true;
+        }
+        case ESettingId::Quality:
+            if (Lower == TEXT("default")) { S.Quality = EQualityPreset::EngineDefault; return true; }
+            if (Lower == TEXT("low")) { S.Quality = EQualityPreset::Low; return true; }
+            if (Lower == TEXT("medium")) { S.Quality = EQualityPreset::Medium; return true; }
+            if (Lower == TEXT("high")) { S.Quality = EQualityPreset::High; return true; }
+            if (Lower == TEXT("epic")) { S.Quality = EQualityPreset::Epic; return true; }
+            if (Lower == TEXT("cinematic")) { S.Quality = EQualityPreset::Cinematic; return true; }
+            return false;
+        default:
+            return false;
+        }
+    }
+
+    const TCHAR* const* SectionOrder(int32& OutCount)
+    {
+        static const TCHAR* const Sections[] = {
+            TEXT("Physics"), TEXT("Brakes"), TEXT("Assists"), TEXT("Driving"), TEXT("AI"),
+            TEXT("Camera"), TEXT("Display"), TEXT("Audio"), TEXT("Controls")
+        };
+        OutCount = UE_ARRAY_COUNT(Sections);
+        return Sections;
+    }
+
+    int32 ChoiceIndex(ESettingId Id, const FString& Key)
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        for (int32 I = 0; I < Set.Keys.Num(); ++I)
+            if (Set.Keys[I] == Key) return I;
+        return INDEX_NONE;
+    }
+
+    FString CurrentChoiceKey(const FTourSettings& S, ESettingId Id)
+    {
+        bool bBool = false;
+        if (GetBoolField(S, Id, bBool)) return bBool ? TEXT("1") : TEXT("0");
+        double Value = 0.0;
+        if (GetDoubleField(S, Id, Value)) return FString::SanitizeFloat(Value);
+        switch (Id)
+        {
+        case ESettingId::BrakeMode: return S.BrakeMode;
+        case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
+        default: return GetStringValue(S, Id);
+        }
+    }
+}
+
+const TArray<FOptionDef>& Options()
+{
+    static const TArray<FOptionDef> Table = {
+        {ESettingId::PhysicsMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Physics Mode"), TEXT("Physics"), TEXT("Mode"),
+            TEXT("Overhaul (default) enables the full GT physics package; Compat restores the pre-overhaul rollback profile.")},
+        {ESettingId::BrakeMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Brake Package"), TEXT("Brakes"), TEXT("Mode"),
+            TEXT("Brake/tire/aero setup (race = GT3-class default; ignores mode in Compat). -TourBrakeMode overrides.")},
+        {ESettingId::BrakeAssist, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Corner Brake Assist"), TEXT("Brakes"), TEXT("Assist"),
+            TEXT("Optional corner-entry brake aid using the corner planner cue; off by default (-TourBrakeAssist overrides).")},
+        {ESettingId::GripScale, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Grip Level"), TEXT("Physics"), TEXT("GripScale"),
+            TEXT("Tire capacity scale used by physics, planner and brake cue (60-100%). -TourGripScale overrides."),
+            0.60, 1.00, 0.05, true, TEXT("")},
+        {ESettingId::Abs, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("ABS (Slip-Target)"), TEXT("Brakes"), TEXT("ABS"),
+            TEXT("Per-wheel slip-target anti-lock cycling in the active brake controller.")},
+        {ESettingId::Ebd, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("EBD (Brake Balance)"), TEXT("Brakes"), TEXT("EBD"),
+            TEXT("Dynamic front/rear brake torque split from tire load and capacity.")},
+        {ESettingId::TcLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Traction Control"), TEXT("Assists"), TEXT("TC"),
+            TEXT("TC intervention strength (0% off, 25% production GT default)."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::EscLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Stability Control (ESC)"), TEXT("Assists"), TEXT("ESC"),
+            TEXT("ESC yaw-moment and brake-vectoring strength (0% off, 35% default)."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::VectorLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Torque Vectoring"), TEXT("Assists"), TEXT("Vector"),
+            TEXT("Assist yaw-moment request scaled into vectoring level (30% default)."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::LaunchControl, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Launch Control"), TEXT("Assists"), TEXT("Launch"),
+            TEXT("Standstill full-throttle launch ramp and traction limiting (on by default).")},
+        {ESettingId::CornerAdvice, ECategory::Driving, EOptionKind::Toggle, TEXT("Corner Advice"), TEXT("Driving"), TEXT("CornerAdvice"),
+            TEXT("Show the manual corner/brake guidance panel (B toggles for the current drive).")},
+        {ESettingId::AiSpeedCap, ECategory::Driving, EOptionKind::Choice, TEXT("AI Speed Cap"), TEXT("AI"), TEXT("SpeedCapKph"),
+            TEXT("Speed cap for interactive -TourAI runs; Script Default is uncapped (benchmark 173). -TourCap overrides.")},
+        {ESettingId::CameraView, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Camera View"), TEXT("Camera"), TEXT("View"),
+            TEXT("Default chase camera on start: Close, Far or Hood (V cycles during a drive).")},
+        {ESettingId::FovOffset, ECategory::CameraDisplay, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
+            TEXT("Added to the dynamic chase/hood FOV in degrees."),
+            -12.0, 18.0, 1.0, false, TEXT("DEG")},
+        {ESettingId::HeightOffset, ECategory::CameraDisplay, EOptionKind::Slider, TEXT("Camera Height Offset"), TEXT("Camera"), TEXT("HeightOffsetCm"),
+            TEXT("Raises or lowers the chase/hood camera mount by centimetres."),
+            -30.0, 50.0, 5.0, false, TEXT("CM")},
+        {ESettingId::Hud, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
+            TEXT("Show the in-game HUD. Settings (F1) and its overlay stay available.")},
+        {ESettingId::WindowMode, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Window Mode"), TEXT("Display"), TEXT("WindowMode"),
+            TEXT("Launch Default keeps launcher/engine windowing; Fullscreen/Windowed are applied with r.SetRes.")},
+        {ESettingId::Resolution, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Resolution"), TEXT("Display"), TEXT("Resolution"),
+            TEXT("Render resolution applied with r.SetRes. Launch Default keeps the native/launcher size.")},
+        {ESettingId::VSync, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("VSync"), TEXT("Display"), TEXT("VSync"),
+            TEXT("Engine r.VSync (0 off / 1 on).")},
+        {ESettingId::FpsCap, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("FPS Limit"), TEXT("Display"), TEXT("FpsCap"),
+            TEXT("Engine t.MaxFPS cap (120 default matches Config/DefaultEngine.ini).")},
+        {ESettingId::Quality, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Graphics Quality"), TEXT("Display"), TEXT("Quality"),
+            TEXT("Scalability preset (Low..Cinematic). Engine Default leaves startup scalability untouched.")},
+        {ESettingId::Reflections, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("Lumen Reflections"), TEXT("Display"), TEXT("Reflections"),
+            TEXT("r.Lumen.Reflections.Allow for Lumen HWRT/SSR reflections (applied after the quality preset).")},
+        {ESettingId::Clouds, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("Volumetric Clouds"), TEXT("Display"), TEXT("Clouds"),
+            TEXT("Show or hide the volumetric cloud layer for a clear-sky performance option.")},
+        {ESettingId::AudioMaster, ECategory::Audio, EOptionKind::Slider, TEXT("Master Volume"), TEXT("Audio"), TEXT("Master"),
+            TEXT("Master gain for the synthesized driving mix (0% = mute)."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::AudioEngine, ECategory::Audio, EOptionKind::Slider, TEXT("Engine Volume"), TEXT("Audio"), TEXT("Engine"),
+            TEXT("Virtual engine, exhaust, induction and drivetrain layer gain."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::AudioTires, ECategory::Audio, EOptionKind::Slider, TEXT("Tyres & Surface Volume"), TEXT("Audio"), TEXT("Tires"),
+            TEXT("Tyres, road, kerbs, gravel, surface and brake texture layer gain."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::AudioWind, ECategory::Audio, EOptionKind::Slider, TEXT("Wind Volume"), TEXT("Audio"), TEXT("Wind"),
+            TEXT("Aerodynamic wind rush gain."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::SteeringSensitivity, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Sensitivity"), TEXT("Controls"), TEXT("SteeringSensitivity"),
+            TEXT("Manual steering lock scale for gamepad stick and keyboard targets (100% default)."),
+            0.50, 1.50, 0.05, true, TEXT("")},
+        {ESettingId::SteeringCurve, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Curve"), TEXT("Controls"), TEXT("SteeringCurve"),
+            TEXT("Gamepad stick curve exponent (1.00 default keeps linear+quadratic feel; lower = quicker response)."),
+            0.60, 2.00, 0.05, false, TEXT("")},
+        {ESettingId::SteeringDeadzone, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Deadzone"), TEXT("Controls"), TEXT("SteeringDeadzone"),
+            TEXT("Manual steering stick dead zone (11% default)."),
+            0.0, 0.30, 0.01, true, TEXT("")},
+        {ESettingId::ActionApplySave, ECategory::System, EOptionKind::Action, TEXT("Save & Apply"), TEXT(""), TEXT(""),
+            TEXT("Apply all pending changes live and write Saved/UserSettings.ini.")},
+        {ESettingId::ActionResetDefaults, ECategory::System, EOptionKind::Action, TEXT("Reset Defaults"), TEXT(""), TEXT(""),
+            TEXT("Stage factory defaults (current behavior); press Save & Apply to persist.")},
+        {ESettingId::ActionClose, ECategory::System, EOptionKind::Action, TEXT("Close"), TEXT(""), TEXT(""),
+            TEXT("Close the settings screen; unsaved edits are discarded.")},
+    };
+    return Table;
+}
+
+const FOptionDef* FindOption(ESettingId Id)
+{
+    for (const FOptionDef& Def : Options())
+        if (Def.Id == Id) return &Def;
+    return nullptr;
+}
+
+const TCHAR* CategoryName(ECategory Category)
+{
+    switch (Category)
+    {
+    case ECategory::PhysicsBrakes: return TEXT("PHYSICS & BRAKES");
+    case ECategory::Driving: return TEXT("DRIVING & ASSISTS");
+    case ECategory::CameraDisplay: return TEXT("CAMERA & DISPLAY");
+    case ECategory::Audio: return TEXT("AUDIO");
+    case ECategory::Controls: return TEXT("CONTROLS");
+    case ECategory::System: return TEXT("SYSTEM");
+    default: return TEXT("");
+    }
+}
+
+TArray<ESettingId> CategoryOptions(ECategory Category)
+{
+    TArray<ESettingId> Out;
+    for (const FOptionDef& Def : Options())
+        if (Def.Category == Category) Out.Add(Def.Id);
+    return Out;
+}
+
+TArray<FString> ChoiceKeys(ESettingId Id)
+{
+    return GetChoices(Id).Keys;
+}
+
+TArray<FString> ChoiceLabels(ESettingId Id)
+{
+    return GetChoices(Id).Labels;
+}
+
+FString ValueText(const FTourSettings& Settings, ESettingId Id)
+{
+    const FOptionDef* Def = FindOption(Id);
+    if (!Def) return FString();
+    if (Def->Kind == EOptionKind::Action) return FString();
+    bool bBool = false;
+    if (GetBoolField(Settings, Id, bBool))
+        return bBool ? TEXT("ON") : TEXT("OFF");
+    double Value = 0.0;
+    if (GetDoubleField(Settings, Id, Value))
+    {
+        if (Def->bPercent) return FString::Printf(TEXT("%.0f%%"), Value * 100.0);
+        if (FCString::Stricmp(Def->Unit, TEXT("DEG")) == 0)
+            return FString::Printf(TEXT("%+d DEG"), int32(FMath::RoundToInt(Value)));
+        if (FCString::Stricmp(Def->Unit, TEXT("CM")) == 0)
+            return FString::Printf(TEXT("%+d CM"), int32(FMath::RoundToInt(Value)));
+        return FString::Printf(TEXT("%.2f"), Value);
+    }
+    switch (Id)
+    {
+    case ESettingId::PhysicsMode:
+        return Settings.PhysicsMode == EPhysicsMode::Compat ? TEXT("Compat (Rollback)") : TEXT("Overhaul (Default)");
+    case ESettingId::BrakeMode:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, Settings.BrakeMode);
+        return Index != INDEX_NONE ? Set.Labels[Index] : Settings.BrakeMode;
+    }
+    case ESettingId::CameraView:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, CameraKey(Settings.CameraView));
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Close Chase (Default)");
+    }
+    case ESettingId::WindowMode:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, WindowKey(Settings.WindowMode));
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Launch Default");
+    }
+    case ESettingId::Resolution:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, Settings.Resolution);
+        return Index != INDEX_NONE ? Set.Labels[Index] : Settings.Resolution;
+    }
+    case ESettingId::FpsCap:
+        return Settings.FpsCap == 0 ? FString(TEXT("Unlimited")) : FString::Printf(TEXT("%d FPS"), Settings.FpsCap);
+    case ESettingId::Quality:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, QualityKey(Settings.Quality));
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Engine Default");
+    }
+    case ESettingId::AiSpeedCap:
+        return Settings.AiSpeedCapKph <= 0 ? FString(TEXT("Script Default"))
+            : FString::Printf(TEXT("%d km/h"), Settings.AiSpeedCapKph);
+    default:
+        return FString();
+    }
+}
+
+bool IsAdjustable(ESettingId Id)
+{
+    const FOptionDef* Def = FindOption(Id);
+    return Def && Def->Kind != EOptionKind::Action;
+}
+
+double NumericValue(const FTourSettings& Settings, ESettingId Id)
+{
+    double Value = 0.0;
+    return GetDoubleField(Settings, Id, Value) ? Value : 0.0;
+}
+
+bool AdjustValue(FTourSettings& Settings, ESettingId Id, int32 Direction)
+{
+    const FOptionDef* Def = FindOption(Id);
+    if (!Def || Def->Kind == EOptionKind::Action) return false;
+    const FTourSettings Before = Settings;
+    if (Def->Kind == EOptionKind::Toggle)
+    {
+        SetBoolField(Settings, Id, Direction >= 0);
+    }
+    else if (Def->Kind == EOptionKind::Slider)
+    {
+        double Value = 0.0;
+        if (!GetDoubleField(Settings, Id, Value)) return false;
+        const double Step = FMath::Max(1.0e-9, Def->Step);
+        double Target = Value + Direction * Step;
+        // Snap to the descriptor grid so repeated adjustments never drift.
+        Target = Def->Min + FMath::RoundToDouble((Target - Def->Min) / Step) * Step;
+        Target = FMath::Clamp(Target, Def->Min, Def->Max);
+        SetDoubleField(Settings, Id, Target);
+    }
+    else if (Def->Kind == EOptionKind::Choice)
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        if (Set.Keys.Num() <= 0) return false;
+        int32 Index = ChoiceIndex(Id, CurrentChoiceKey(Settings, Id));
+        if (Index == INDEX_NONE) Index = 0;
+        Index = (Index + (Direction >= 0 ? 1 : -1) + Set.Keys.Num()) % Set.Keys.Num();
+        if (!SetStringValue(Settings, Id, Set.Keys[Index])) return false;
+    }
+    Validate(Settings);
+    return !Settings.Equals(Before);
+}
+
+bool ActivateValue(FTourSettings& Settings, ESettingId Id)
+{
+    const FOptionDef* Def = FindOption(Id);
+    if (!Def || Def->Kind == EOptionKind::Action) return false;
+    if (Def->Kind == EOptionKind::Toggle)
+    {
+        bool bValue = false;
+        if (!GetBoolField(Settings, Id, bValue)) return false;
+        const bool bChanged = bValue != !bValue;
+        SetBoolField(Settings, Id, !bValue);
+        return bChanged;
+    }
+    return AdjustValue(Settings, Id, 1);
+}
+
+void ResetToDefaults(FTourSettings& Settings)
+{
+    Settings = FTourSettings();
+}
+
+FString NormalizeBrakeMode(const FString& Mode, bool bFromCommandLine)
+{
+    const FString Lower = LowerTrim(Mode);
+    for (const FString& Key : GetChoices(ESettingId::BrakeMode).Keys)
+        if (Lower == Key) return Lower;
+    return bFromCommandLine ? FString(TEXT("custom")) : FString(TEXT("race"));
+}
+
+void Validate(FTourSettings& S)
+{
+    if (static_cast<uint8>(S.PhysicsMode) > static_cast<uint8>(EPhysicsMode::Compat)) S.PhysicsMode = EPhysicsMode::Overhaul;
+    S.BrakeMode = NormalizeBrakeMode(S.BrakeMode, false);
+    if (static_cast<uint8>(S.CameraView) > static_cast<uint8>(ECameraView::Hood)) S.CameraView = ECameraView::Close;
+    if (static_cast<uint8>(S.WindowMode) > static_cast<uint8>(ETourWindowMode::Windowed)) S.WindowMode = ETourWindowMode::Default;
+    if (static_cast<uint8>(S.Quality) > static_cast<uint8>(EQualityPreset::Cinematic)) S.Quality = EQualityPreset::EngineDefault;
+    S.Resolution = LowerTrim(S.Resolution);
+    if (!IsValidResolution(S.Resolution)) S.Resolution = TEXT("default");
+    if (!IsValidFps(S.FpsCap)) S.FpsCap = 120;
+    if (S.AiSpeedCapKph <= 0) S.AiSpeedCapKph = 0;
+    else S.AiSpeedCapKph = FMath::Clamp(S.AiSpeedCapKph, 100, 173);
+    S.GripScale = ClampFinite(S.GripScale, 0.60, 1.00, 1.00);
+    S.TcLevel = ClampFinite(S.TcLevel, 0.0, 1.0, 0.25);
+    S.EscLevel = ClampFinite(S.EscLevel, 0.0, 1.0, 0.35);
+    S.VectorLevel = ClampFinite(S.VectorLevel, 0.0, 1.0, 0.30);
+    S.FovOffsetDeg = ClampFinite(S.FovOffsetDeg, -12.0, 18.0, 0.0);
+    S.HeightOffsetCm = ClampFinite(S.HeightOffsetCm, -30.0, 50.0, 0.0);
+    S.MasterVolume = ClampFinite(S.MasterVolume, 0.0, 1.0, 1.0);
+    S.EngineVolume = ClampFinite(S.EngineVolume, 0.0, 1.0, 1.0);
+    S.TireVolume = ClampFinite(S.TireVolume, 0.0, 1.0, 1.0);
+    S.WindVolume = ClampFinite(S.WindVolume, 0.0, 1.0, 1.0);
+    S.SteeringSensitivity = ClampFinite(S.SteeringSensitivity, 0.50, 1.50, 1.00);
+    S.SteeringCurve = ClampFinite(S.SteeringCurve, 0.60, 2.00, 1.00);
+    S.SteeringDeadzone = ClampFinite(S.SteeringDeadzone, 0.0, 0.30, 0.11);
+}
+
+bool FTourSettings::Equals(const FTourSettings& O) const
+{
+    return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
+        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && bEbd == O.bEbd &&
+        Nearly(TcLevel, O.TcLevel) && Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
+        bLaunchControl == O.bLaunchControl && bCornerAdvice == O.bCornerAdvice && AiSpeedCapKph == O.AiSpeedCapKph &&
+        CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
+        bHud == O.bHud && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
+        FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
+        Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
+        Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
+        Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
+        Nearly(SteeringDeadzone, O.SteeringDeadzone);
+}
+
+bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
+{
+    return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
+        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && bEbd == O.bEbd &&
+        Nearly(TcLevel, O.TcLevel) && Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
+        bLaunchControl == O.bLaunchControl;
+}
+
+FString DefaultConfigPath()
+{
+    FString Path = FPaths::ProjectSavedDir() / TEXT("UserSettings.ini");
+    Path.ReplaceInline(TEXT("\\"), TEXT("/"));
+    return Path;
+}
+
+FString ResolveConfigPath(const TCHAR* CommandLine)
+{
+    FString Path;
+    if (CommandLine && FParse::Value(CommandLine, TEXT("TourSettingsFile="), Path, false) && !Path.IsEmpty())
+    {
+        if (FPaths::IsRelative(Path)) Path = FPaths::ProjectDir() / Path;
+        FString Full = FPaths::ConvertRelativePathToFull(Path);
+        Full.ReplaceInline(TEXT("\\"), TEXT("/"));
+        return Full;
+    }
+    FString Full = FPaths::ConvertRelativePathToFull(DefaultConfigPath());
+    Full.ReplaceInline(TEXT("\\"), TEXT("/"));
+    return Full;
+}
+
+FString FriendlyPath(const FString& AbsolutePath)
+{
+    FString Path = AbsolutePath;
+    Path.ReplaceInline(TEXT("\\"), TEXT("/"));
+    FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+    Project.ReplaceInline(TEXT("\\"), TEXT("/"));
+    if (Path.StartsWith(Project, ESearchCase::IgnoreCase))
+        return Path.Mid(Project.Len());
+    return Path;
+}
+
+bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
+{
+    FString Content;
+    if (!IFileManager::Get().FileExists(*Path) || !FFileHelper::LoadFileToString(Content, *Path))
+    {
+        if (OutError) *OutError = FString::Printf(TEXT("Cannot read settings file %s"), *Path);
+        return false;
+    }
+    if (Content.StartsWith(TEXT("\xFEFF"))) Content.RightInline(Content.Len() - 1);
+    TArray<FString> Lines;
+    Content.ParseIntoArrayLines(Lines, false);
+    FString Section;
+    TArray<FString> Warnings;
+    for (int32 LineIndex = 0; LineIndex < Lines.Num(); ++LineIndex)
+    {
+        FString Line = Lines[LineIndex].TrimStartAndEnd();
+        if (Line.IsEmpty() || Line.StartsWith(TEXT(";")) || Line.StartsWith(TEXT("#"))) continue;
+        if (Line.StartsWith(TEXT("[")) && Line.EndsWith(TEXT("]")))
+        {
+            Section = Line.Mid(1, Line.Len() - 2).TrimStartAndEnd();
+            continue;
+        }
+        int32 Eq = INDEX_NONE;
+        if (!Line.FindChar(TEXT('='), Eq) || Eq <= 0)
+        {
+            Warnings.Add(FString::Printf(TEXT("line %d: malformed"), LineIndex + 1));
+            continue;
+        }
+        const FString Key = Line.Left(Eq).TrimStartAndEnd();
+        const FString Value = Line.Mid(Eq + 1).TrimStartAndEnd();
+        const FOptionDef* Match = nullptr;
+        for (const FOptionDef& Def : Options())
+        {
+            if (Def.Key[0] == 0 || !Def.Section || FCString::Stricmp(*Section, Def.Section) != 0 ||
+                FCString::Stricmp(*Key, Def.Key) != 0)
+                continue;
+            Match = &Def;
+            break;
+        }
+        if (!Match)
+        {
+            Warnings.Add(FString::Printf(TEXT("line %d: unknown key [%s] %s"), LineIndex + 1, *Section, *Key));
+            continue;
+        }
+        if (!SetStringValue(InOut, Match->Id, Value))
+        {
+            Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            continue;
+        }
+    }
+    Validate(InOut);
+    if (OutError) *OutError = FString::Join(Warnings, TEXT("; "));
+    return true;
+}
+
+bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* OutError)
+{
+    FTourSettings Settings = InSettings;
+    Validate(Settings);
+    const FString Dir = FPaths::GetPath(Path);
+    if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
+    FString Content;
+    Content += TEXT("; UnrealTour user settings (in-game Settings screen, F1 / gamepad Start).\n");
+    Content += TEXT("; Delete this file, or use Settings > System > Reset Defaults + Save & Apply, to restore defaults.\n");
+    Content += TEXT("; Command-line flags override these values for that launch.\n\n");
+    int32 SectionCount = 0;
+    const TCHAR* const* Sections = SectionOrder(SectionCount);
+    for (int32 S = 0; S < SectionCount; ++S)
+    {
+        bool bWroteSection = false;
+        for (const FOptionDef& Def : Options())
+        {
+            if (Def.Key[0] == 0 || FCString::Stricmp(Def.Section, Sections[S]) != 0) continue;
+            if (!bWroteSection)
+            {
+                Content += FString::Printf(TEXT("[%s]\n"), Sections[S]);
+                bWroteSection = true;
+            }
+            Content += FString::Printf(TEXT("%s=%s\n"), Def.Key, *GetStringValue(Settings, Def.Id));
+        }
+        if (bWroteSection) Content += TEXT("\n");
+    }
+    const bool bOk = FFileHelper::SaveStringToFile(Content, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    if (!bOk && OutError) *OutError = FString::Printf(TEXT("Cannot write settings file %s"), *Path);
+    if (bOk && OutError) OutError->Reset();
+    return bOk;
+}
+
+FCliOverrides ParseCommandLine(const TCHAR* Args)
+{
+    FCliOverrides Cli;
+    const TCHAR* Stream = Args ? Args : TEXT("");
+    auto Add = [&Cli](const FString& Name) { Cli.ActiveOverrides.Add(Name); };
+
+    const bool bPhysicsCompat = FParse::Param(Stream, TEXT("TourPhysicsCompat"));
+    FString PhysicsText;
+    if (FParse::Value(Stream, TEXT("TourPhysicsMode="), PhysicsText))
+    {
+        const FString Lower = LowerTrim(PhysicsText);
+        if (Lower == TEXT("active") || Lower == TEXT("overhaul") || Lower == TEXT("full"))
+        {
+            Cli.PhysicsMode = EPhysicsMode::Overhaul;
+            Add(FString::Printf(TEXT("TourPhysicsMode=%s"), *Lower));
+        }
+        else if (Lower == TEXT("compat") || Lower == TEXT("rollback"))
+        {
+            Cli.PhysicsMode = EPhysicsMode::Compat;
+            Add(FString::Printf(TEXT("TourPhysicsMode=%s"), *Lower));
+        }
+    }
+    if (bPhysicsCompat)
+    {
+        Cli.PhysicsMode = EPhysicsMode::Compat;
+        Add(TEXT("TourPhysicsCompat"));
+    }
+
+    FString BrakeText;
+    if (FParse::Value(Stream, TEXT("TourBrakeMode="), BrakeText))
+    {
+        Cli.BrakeMode = NormalizeBrakeMode(BrakeText, true);
+        Add(FString::Printf(TEXT("TourBrakeMode=%s"), *Cli.BrakeMode.GetValue()));
+    }
+
+    const bool bBrakeAssistFlag = FParse::Param(Stream, TEXT("TourBrakeAssist"));
+    FString AssistText;
+    const bool bBrakeAssistValue = FParse::Value(Stream, TEXT("TourBrakeAssist="), AssistText);
+    if (bBrakeAssistFlag || bBrakeAssistValue)
+    {
+        bool bValue = true;
+        if (bBrakeAssistValue) ParseBoolText(AssistText, bValue);
+        Cli.BrakeAssist = bValue;
+        Add(FString::Printf(TEXT("TourBrakeAssist=%d"), bValue ? 1 : 0));
+    }
+    if (FParse::Param(Stream, TEXT("TourNoBrakeAssist")))
+    {
+        Cli.BrakeAssist = false;
+        Add(TEXT("TourNoBrakeAssist"));
+    }
+
+    double GripValue = 0.0;
+    if (FParse::Value(Stream, TEXT("TourGripScale="), GripValue) && FMath::IsFinite(GripValue))
+    {
+        Cli.GripScale = FMath::Clamp(GripValue, 0.60, 1.00);
+        Add(FString::Printf(TEXT("TourGripScale=%.3f"), *Cli.GripScale));
+    }
+
+    int32 CapValue = 0;
+    if (FParse::Value(Stream, TEXT("TourCap="), CapValue))
+    {
+        Cli.AiSpeedCap = FMath::Clamp(CapValue, 100, 173);
+        Add(FString::Printf(TEXT("TourCap=%d"), *Cli.AiSpeedCap));
+    }
+
+    if (FParse::Param(Stream, TEXT("TourNoCue")))
+    {
+        Cli.CornerAdvice = false;
+        Add(TEXT("TourNoCue"));
+    }
+    else if (FParse::Param(Stream, TEXT("TourCue")))
+    {
+        Cli.CornerAdvice = true;
+        Add(TEXT("TourCue"));
+    }
+
+    int32 Dummy = 0;
+    // Play.cmd/DriveAI.cmd always pass -fullscreen as the launcher default, so
+    // only -windowed/-ResX/-ResY count as explicit display overrides. Saved
+    // Window Mode/Resolution still apply via r.SetRes under the launchers.
+    if (FParse::Param(Stream, TEXT("windowed")) ||
+        FParse::Value(Stream, TEXT("ResX="), Dummy) || FParse::Value(Stream, TEXT("ResY="), Dummy))
+    {
+        Cli.bDisplayCliOverride = true;
+        Add(TEXT("DisplayWindowFlags"));
+    }
+
+    FString Exec;
+    if (FParse::Value(Stream, TEXT("ExecCmds="), Exec, false) && !Exec.IsEmpty())
+    {
+        const FString Lower = Exec.ToLower();
+        if (Lower.Contains(TEXT("scalability")) || Lower.Contains(TEXT("sg.")))
+        {
+            Cli.bQualityCliOverride = true;
+            Add(TEXT("ExecCmds:Scalability"));
+        }
+        if (Lower.Contains(TEXT("t.maxfps")))
+        {
+            Cli.bFpsCliOverride = true;
+            Add(TEXT("ExecCmds:MaxFPS"));
+        }
+        if (Lower.Contains(TEXT("r.vsync")))
+        {
+            Cli.bVsyncCliOverride = true;
+            Add(TEXT("ExecCmds:VSync"));
+        }
+        if (Lower.Contains(TEXT("tour.audio.")))
+        {
+            Cli.bAudioCliOverride = true;
+            Add(TEXT("ExecCmds:Audio"));
+        }
+    }
+
+    FString SettingsFile;
+    const bool bHasSettingsFile = FParse::Value(Stream, TEXT("TourSettingsFile="), SettingsFile, false) && !SettingsFile.IsEmpty();
+    Cli.bUseUserSettings = FParse::Param(Stream, TEXT("TourUseUserSettings"));
+    Cli.bResetSettings = FParse::Param(Stream, TEXT("TourResetSettings"));
+    const bool bForceIgnore = FParse::Param(Stream, TEXT("TourIgnoreUserSettings"));
+
+    bool bAutomated = false;
+    for (const TCHAR* Flag : {TEXT("TourSmoke"), TEXT("TourProbe"), TEXT("TourLapTest"), TEXT("TourStraight"),
+        TEXT("TourStraightTest"), TEXT("TourPhoto"), TEXT("TourGroundCheck"), TEXT("TourManualReplay"), TEXT("TourC4"),
+        TEXT("TourSequence"), TEXT("TourMeasure"), TEXT("TourDisplayInfo"), TEXT("TourAudioPreview"), TEXT("TourLookShots"),
+        TEXT("TourReference"), TEXT("TourSilverstone"), TEXT("TourDetails"), TEXT("TourSide"), TEXT("TourSettingsShot"),
+        TEXT("benchmark"), TEXT("UseFixedTimeStep")})
+    {
+        if (FParse::Param(Stream, Flag)) { bAutomated = true; break; }
+    }
+    if (!bAutomated && FParse::Value(Stream, TEXT("TourAILaps="), Dummy)) bAutomated = true;
+    FString Unused;
+    if (!bAutomated && FParse::Value(Stream, TEXT("TourC4Replay="), Unused, false)) bAutomated = true;
+    if (!bAutomated && FParse::Value(Stream, TEXT("ExecCmds="), Exec, false) &&
+        (Exec.Contains(TEXT("Automation"), ESearchCase::IgnoreCase) || Exec.Contains(TEXT("RunTests"), ESearchCase::IgnoreCase)))
+        bAutomated = true;
+    Cli.bIgnoreUserSettings = bForceIgnore || (bAutomated && !Cli.bUseUserSettings && !bHasSettingsFile);
+    return Cli;
+}
+
+FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved, const FCliOverrides& Cli)
+{
+    FTourSettings Out = Defaults;
+    if (!Cli.bIgnoreUserSettings)
+    {
+        Out = Saved;
+        if (Cli.bDisplayCliOverride)
+        {
+            Out.WindowMode = Defaults.WindowMode;
+            Out.Resolution = Defaults.Resolution;
+        }
+        if (Cli.bQualityCliOverride)
+        {
+            Out.Quality = Defaults.Quality;
+            Out.bReflections = Defaults.bReflections;
+            Out.bClouds = Defaults.bClouds;
+        }
+        if (Cli.bFpsCliOverride) Out.FpsCap = Defaults.FpsCap;
+        if (Cli.bVsyncCliOverride) Out.bVSync = Defaults.bVSync;
+        if (Cli.bAudioCliOverride)
+        {
+            Out.MasterVolume = Defaults.MasterVolume;
+            Out.EngineVolume = Defaults.EngineVolume;
+            Out.TireVolume = Defaults.TireVolume;
+            Out.WindVolume = Defaults.WindVolume;
+        }
+    }
+    if (Cli.PhysicsMode.IsSet()) Out.PhysicsMode = Cli.PhysicsMode.GetValue();
+    if (Cli.BrakeMode.IsSet()) Out.BrakeMode = Cli.BrakeMode.GetValue();
+    if (Cli.BrakeAssist.IsSet()) Out.bBrakeAssist = Cli.BrakeAssist.GetValue();
+    if (Cli.GripScale.IsSet()) Out.GripScale = Cli.GripScale.GetValue();
+    if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
+    if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
+    Validate(Out);
+    return Out;
+}
+
+void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State)
+{
+    if (Settings.PhysicsMode == EPhysicsMode::Compat)
+    {
+        State.ResetCompat();
+        return;
+    }
+    State.Reset();
+    // Reset() already configures the default race (GT3-class) braking package.
+    if (Settings.BrakeMode != TEXT("race"))
+    {
+        const TourBrakeModes::EBrakeMode Mode = TourBrakeModes::FSetupProfile::ParseMode(Settings.BrakeMode);
+        const TourBrakeModes::FSetupProfile Profile = TourBrakeModes::FSetupProfile::ForMode(Mode, Settings.GripScale);
+        State.Compound = Profile.Compound;
+        TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+        State.Params.RelaxLatM = State.Compound.RelaxLatM;
+        State.Params.RelaxLongM = State.Compound.RelaxLongM;
+        State.BrakeControllerConfig = Profile.Controller;
+        State.BrakeControllerConfig.Hardware = Profile.Hardware;
+        State.BrakeControllerConfig.Thermal = Profile.Thermal;
+        State.AeroBrakeSpec = Profile.Aero;
+        TourBrakeAero::ResetState(State.AeroBrakeState);
+        State.LaunchEnvelope = Profile.Launch;
+        State.RegenSpec = Profile.Regen;
+        TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
+    }
+    State.BrakeControllerConfig.Abs.bEnabled = Settings.bAbs;
+    State.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
+    State.AssistConfig.TcLevel = Settings.TcLevel;
+    State.AssistConfig.EscLevel = Settings.EscLevel;
+    State.AssistConfig.VectorLevel = Settings.VectorLevel;
+    State.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
+}
+
+TArray<FString> BuildAudioCommands(const FTourSettings& Settings)
+{
+    TArray<FString> Commands;
+    Commands.Add(FString::Printf(TEXT("tour.Audio.Master %.3f"), Settings.MasterVolume));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.Engine %.3f"), Settings.EngineVolume));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.Tires %.3f"), Settings.TireVolume));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.Wind %.3f"), Settings.WindVolume));
+    return Commands;
+}
+
+TArray<FString> BuildDisplayCommands(const FTourSettings& Settings, int32 DefaultQualityLevel,
+    int32 CurrentWidth, int32 CurrentHeight, bool bApplyWindow)
+{
+    TArray<FString> Commands;
+    if (Settings.Quality != EQualityPreset::EngineDefault)
+    {
+        // EngineDefault=0, Low=1..Cinematic=5 maps to Scalability 0..4.
+        const int32 Scale = FMath::Clamp(static_cast<int32>(Settings.Quality) - 1, 0, 4);
+        Commands.Add(FString::Printf(TEXT("Scalability %d"), Scale));
+    }
+    Commands.Add(FString::Printf(TEXT("r.Lumen.Reflections.Allow %d"), Settings.bReflections ? 1 : 0));
+    Commands.Add(FString::Printf(TEXT("r.VSync %d"), Settings.bVSync ? 1 : 0));
+    Commands.Add(FString::Printf(TEXT("t.MaxFPS %d"), Settings.FpsCap));
+    if (bApplyWindow)
+    {
+        int32 Width = CurrentWidth, Height = CurrentHeight;
+        if (Settings.Resolution != TEXT("default"))
+        {
+            FString Left, Right;
+            if (Settings.Resolution.Split(TEXT("x"), &Left, &Right))
+            {
+                const int32 ParsedW = FCString::Atoi(*Left);
+                const int32 ParsedH = FCString::Atoi(*Right);
+                if (ParsedW > 0 && ParsedH > 0) { Width = ParsedW; Height = ParsedH; }
+            }
+        }
+        if (Width <= 0 || Height <= 0) { Width = 1920; Height = 1080; }
+        if (Settings.Resolution != TEXT("default") || Settings.WindowMode != ETourWindowMode::Default)
+        {
+            const TCHAR* Suffix = Settings.WindowMode == ETourWindowMode::Windowed ? TEXT("w") :
+                Settings.WindowMode == ETourWindowMode::Fullscreen ? TEXT("f") : TEXT("");
+            Commands.Add(FString::Printf(TEXT("r.SetRes %dx%d%s"), Width, Height, Suffix));
+        }
+    }
+    (void)DefaultQualityLevel;
+    return Commands;
+}
+
+FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoadedFile,
+    bool bIgnoredSaved, const FCliOverrides& Cli)
+{
+    const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
+        FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
+        *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
+        S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
+        S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, S.AiSpeedCapKph, CameraKey(S.CameraView),
+        S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, WindowKey(S.WindowMode), *S.Resolution,
+        S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
+        S.MasterVolume, S.EngineVolume, S.TireVolume, S.WindVolume,
+        S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone, *Overrides);
+}
+
+void FTourSettingsMenu::Open(const FTourSettings& Active)
+{
+    bOpen = true;
+    bDirty = false;
+    Category = 0;
+    Selection = 0;
+    Draft = Active;
+}
+
+void FTourSettingsMenu::Close()
+{
+    bOpen = false;
+    bDirty = false;
+}
+
+void FTourSettingsMenu::MoveCategory(int32 Delta)
+{
+    if (!bOpen) return;
+    const int32 Count = static_cast<int32>(ECategory::Count);
+    Category = ((Category + Delta) % Count + Count) % Count;
+    Selection = 0;
+}
+
+void FTourSettingsMenu::MoveSelection(int32 Delta)
+{
+    if (!bOpen) return;
+    const int32 Rows = RowCount();
+    if (Rows <= 0) { Selection = 0; return; }
+    Selection = FMath::Clamp(Selection + Delta, 0, Rows - 1);
+}
+
+int32 FTourSettingsMenu::RowCount() const
+{
+    return CategoryOptions(static_cast<ECategory>(Category)).Num();
+}
+
+ESettingId FTourSettingsMenu::RowId(int32 Index) const
+{
+    const TArray<ESettingId> Rows = CategoryOptions(static_cast<ECategory>(Category));
+    return Rows.IsValidIndex(Index) ? Rows[Index] : ESettingId::Count;
+}
+
+ESettingId FTourSettingsMenu::SelectedId() const
+{
+    return RowId(Selection);
+}
+
+bool FTourSettingsMenu::AdjustSelected(int32 Direction)
+{
+    if (!bOpen) return false;
+    const ESettingId Id = SelectedId();
+    if (Id == ESettingId::Count) return false;
+    const bool bChanged = AdjustValue(Draft, Id, Direction);
+    if (bChanged) bDirty = true;
+    return bChanged;
+}
+
+EMenuAction FTourSettingsMenu::ActivateSelected()
+{
+    if (!bOpen) return EMenuAction::None;
+    const ESettingId Id = SelectedId();
+    if (Id == ESettingId::ActionApplySave) return EMenuAction::ApplyAndSave;
+    if (Id == ESettingId::ActionResetDefaults)
+    {
+        ResetDefaults();
+        return EMenuAction::ResetDefaults;
+    }
+    if (Id == ESettingId::ActionClose) return EMenuAction::Close;
+    if (ActivateValue(Draft, Id)) bDirty = true;
+    return EMenuAction::None;
+}
+
+void FTourSettingsMenu::ResetDefaults()
+{
+    TourSettings::ResetToDefaults(Draft);
+    bDirty = true;
+}
+}

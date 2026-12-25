@@ -1,4 +1,5 @@
 #include "TourDisplay.h"
+#include "TourDisplayMenu.h"
 #include "TourMode.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
@@ -191,16 +192,307 @@ namespace
 void ATourDisplay::NotifyHitBoxClick(FName BoxName)
 {
     Super::NotifyHitBoxClick(BoxName);
+    if (HandleMenuHitBox(BoxName)) return;
     if (BoxName==ExitButton)
         if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
             Car->ExitAutoDrive(TEXT("button"));
+}
+
+namespace
+{
+    // Instrument drawings use the same logical coordinates and palette as the UI.
+    void DrawInstrument(const TourMenu::FSurface& U,int Category)
+    {
+        using namespace TourMenu;
+        constexpr float X=1354,Y=286;
+        const Color Dim(.14f,.15f,.18f), Bright(.53f,.56f,.62f);
+        for (int I=-8;I<=8;++I) U.Box(X+I*20,Y-100,1,200,Rule*.45f);
+        for (int I=-5;I<=5;++I) U.Box(X-160,Y+I*20,320,1,Rule*.45f);
+        auto Spoke=[&](float Angle,float A,float B,Color C,float Width=2)
+        {
+            const float Dx=FMath::Cos(Angle),Dy=FMath::Sin(Angle);
+            U.Line(X+A*Dx,Y+A*Dy,X+B*Dx,Y+B*Dy,C,Width);
+        };
+        auto Ring=[&](float R,Color C,float Width=2,float Start=0,float Sweep=2*PI)
+        {
+            for (int I=0;I<80;++I)
+            {
+                const float A=Start+I*Sweep/80,B=A+Sweep/80;
+                U.Line(X+R*FMath::Cos(A),Y+R*FMath::Sin(A),X+R*FMath::Cos(B),Y+R*FMath::Sin(B),C,Width);
+            }
+        };
+        switch (TourSettings::ECategory(Category))
+        {
+        case TourSettings::ECategory::PhysicsBrakes:
+            Ring(86,Bright); Ring(80,Dim); Ring(48,Dim); Ring(40,Bright); Ring(16,Accent,3);
+            for (int I=0;I<30;++I)
+            {
+                Spoke(I*PI/15,55,59,Bright,4);
+                Spoke((I+.4f)*PI/15,67,71,Bright,4);
+                if (I%6==0) Spoke(I*PI/15,25,32,Accent,7);
+            }
+            Ring(77,Ink,44,-.74f,1.35f);
+            Ring(77,Accent,35,-.72f,1.31f);
+            Ring(76,Dim,4,-.56f,1.f);
+            break;
+        case TourSettings::ECategory::Driving:
+            Ring(88,Bright,2,2.35f,4.72f);
+            for (int I=0;I<=40;++I) Spoke(2.35f+I*.118f,I%4?70:58,81,I<32?Bright:Accent,4);
+            Spoke(-.6f,-15,71,Accent,5);
+            Ring(12,Paper,3);
+            U.Text(TEXT("km/h"),X,Y+42,15,Paper,TEXT("BoldItalic"),true);
+            break;
+        case TourSettings::ECategory::CameraDisplay:
+            for (int I:{-1,1}) for (int J:{-1,1})
+            {
+                U.Line(X+I*110,Y+J*72,X+I*75,Y+J*72,Accent,4);
+                U.Line(X+I*110,Y+J*72,X+I*110,Y+J*40,Accent,4);
+            }
+            Ring(67,Bright); Ring(61,Dim,4);
+            for (int I=0;I<6;++I)
+            {
+                const float A=I*PI/3;
+                U.Line(X+60*FMath::Cos(A),Y+60*FMath::Sin(A),X+30*FMath::Cos(A+1.5f),Y+30*FMath::Sin(A+1.5f),Accent,3);
+            }
+            break;
+        case TourSettings::ECategory::Audio:
+            for (int I=-24;I<=24;++I)
+            {
+                const float H=4+(24-FMath::Abs(I))*3.6f*FMath::Abs(FMath::Cos(I*.39f)*FMath::Cos(I*.12f));
+                U.Box(X+I*6-2,Y-H,4,H*2,FMath::Abs(I)<13?Accent:Bright);
+            }
+            break;
+        case TourSettings::ECategory::Controls:
+            Ring(80,Bright,12); Ring(25,Accent,4);
+            for (float A:{-.2f,PI+.2f,PI/2}) Spoke(A,27,78,Bright,14);
+            Spoke(-PI/2,73,87,Accent,10);
+            break;
+        default:
+            for (int I=-1;I<=1;++I)
+            {
+                U.Box(X-102,Y+I*48-2,204,4,Bright);
+                U.Pill(X+I*52-16,Y+I*48-16,32,32,Ink);
+                U.Pill(X+I*52-11,Y+I*48-11,22,22,Accent);
+            }
+        }
+    }
+}
+
+namespace
+{
+    struct FSettingsPointer
+    {
+        int Category=-1, Row=-1;
+        float X=0, Pitch;
+        bool Exit=false;
+
+        FSettingsPointer(APlayerController* PC,int Count)
+            : Pitch(Count>4?FMath::Min(55.f,550.f/Count):75)
+        {
+            float Y;
+            if (!PC || !PC->bShowMouseCursor || GIsAutomationTesting ||
+                FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot")) || !PC->GetMousePosition(X,Y)) return;
+            int W,H;
+            PC->GetViewportSize(W,H);
+            const float Scale=FMath::Min(W/1600.f,H/900.f);
+            if (Scale<=0) return;
+            X=(X-W*.5f)/Scale+800;
+            Y=(Y-H*.5f)/Scale+450;
+            Exit=X>=1284 && X<=1540 && Y>=836 && Y<=882;
+            if (Y<229) return;
+            if (X>=60 && X<366 && Y<649) Category=int((Y-229)/70);
+            if (X>=394 && X<1140 && Y<229+Pitch*Count) Row=int((Y-229)/Pitch);
+        }
+    };
+}
+
+// Return true for clicks that should use the normal Enter / A activation path.
+bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
+{
+    using namespace TourSettings;
+    auto& Menu=Car.SettingsMenu;
+    const FSettingsPointer Hit(PC,Menu.RowCount());
+    if (Hit.Exit) Car.CloseSettings();
+    if (Hit.Category>=0) Menu.MoveCategory(Hit.Category-Menu.Category);
+    if (Hit.Row<0) return false;
+    Menu.MoveSelection(Hit.Row-Menu.Selection);
+    const auto Id=Menu.SelectedId();
+    const auto* Def=FindOption(Id);
+    if (!Def) return false;
+    if (Def->Kind==EOptionKind::Choice)
+        Menu.AdjustSelected(Hit.X>=770 && Hit.X<955?-1:1);
+    else if (Def->Kind==EOptionKind::Slider)
+    {
+        if (Hit.X>=755)
+        {
+            const double Target=FMath::Lerp(Def->Min,Def->Max,FMath::Clamp((Hit.X-771)/231,0.f,1.f));
+            Menu.AdjustSelected(FMath::RoundToInt((Target-NumericValue(Menu.Draft,Id))/Def->Step));
+        }
+    }
+    else return true;
+    return false;
+}
+
+void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
+{
+    using namespace TourMenu;
+    using namespace TourSettings;
+    if (!Canvas || !GEngine || !Canvas->SizeX || !Canvas->SizeY) return;
+    FSurface U(*this,*Canvas);
+    const auto& Menu=Car.SettingsMenu;
+    const auto Cat=ECategory(Menu.Category);
+    const auto Rows=CategoryOptions(Cat);
+    const FSettingsPointer Pointer(PlayerOwner,Rows.Num());
+    const TCHAR* Bold=BoldFace;
+    const TCHAR* Fast=DisplayFace;
+    DrawRect(Color(.003f,.0035f,.005f,.74f),0,0,Canvas->SizeX,Canvas->SizeY);
+    U.Brand();
+    U.Text(TEXT("SETTINGS"),60,104,TitleSize,Paper,Fast);
+    const Color State=Menu.bDirty?Accent:Paper;
+    const float Badge=Menu.bDirty?237:128;
+    U.Pill(1540-Badge,75,Badge,42,Ink);
+    U.Pill(1560-Badge,91,10,10,State);
+    U.Text(Menu.bDirty?TEXT("UNSAVED CHANGES"):TEXT("SAVED"),1549-Badge/2,96,14,State,Bold,true);
+
+    U.Card(60,162,306,628);
+    U.Text(TEXT("CATEGORIES"),82,197,CaptionSize,Soft,Bold);
+    const float Target=229+Menu.Category*70;
+    const bool Snap=FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot")) || GIsAutomationTesting;
+    CategoryMarker=Snap || CategoryMarker<0 ? Target :
+        FMath::FInterpTo(CategoryMarker,Target,GetWorld()->GetDeltaSeconds(),22.f);
+    U.Round(69,CategoryMarker+14,4,38,2,Accent);
+    for (int I=0;I<int(ECategory::Count);++I)
+    {
+        const float Y=229+I*70;
+        const bool Active=I==Menu.Category;
+        if (Active || Pointer.Category==I) U.Round(78,Y+3,278,60,9,Active?Selected:Hover);
+        U.Text(FString::Printf(TEXT("%02d"),I+1),89,Y+33,14,Active?Accent:Soft,Fast);
+        U.Text(CategoryName(ECategory(I)),126,Y+33,15,Active?Accent:Paper,Bold);
+    }
+    U.Box(82,668,260,1,Rule);
+    U.Paragraph(Car.SettingsStatus.IsEmpty()?TEXT("Save changes in System before closing."):Car.SettingsStatus,
+        82,700,260,14,Car.SettingsStatus.StartsWith(TEXT("Save failed"))?Warning:Menu.bDirty?Accent:Soft,4);
+
+    const bool ShortList=Cat==ECategory::Driving || Cat==ECategory::Audio;
+    U.Card(382,162,770,ShortList?81+75*Rows.Num():628);
+    U.Text(CategoryName(Cat),406,196,SectionSize,Paper,Fast);
+    U.Text(FString::Printf(TEXT("%02d  /  %02d"),Menu.Selection+1,Rows.Num()),1083,196,14,Soft,Bold,true);
+    const float Pitch=Pointer.Pitch;
+    for (int I=0;I<Rows.Num();++I)
+    {
+        const auto Id=Rows[I];
+        const auto* Def=FindOption(Id);
+        if (!Def) continue;
+        const bool Active=Menu.Selection==I;
+        const float Y=229+(I+.5f)*Pitch;
+        const Color Fore=Active?Ink:Paper, Mark=Active?Ink:Accent;
+        U.Round(394,Y-Pitch/2,746,Pitch-4,8,Active?Paper:Pointer.Row==I?Hover:Raised);
+        U.Text(Def->Label,414,Y,LabelSize,Fore,Bold);
+        const FString Value=ValueText(Menu.Draft,Id).Replace(TEXT(" (Default)"),TEXT(""));
+        switch (Def->Kind)
+        {
+        case EOptionKind::Toggle:
+        {
+            const bool On=Value==TEXT("ON");
+            U.Text(Value,1022,Y,14,Active?Ink:On?Accent:Soft,Bold,true);
+            U.Pill(1058,Y-12,56,24,Active?Ink:On?Accent:Rule);
+            U.Pill(On?1093:1061,Y-9,18,18,Active?Paper:On?Ink:Paper);
+            break;
+        }
+        case EOptionKind::Choice:
+            for (int J:{-1,1})
+            {
+                U.Line(955+J*159,Y,955+J*152,Y-7,Mark,2.5f);
+                U.Line(955+J*159,Y,955+J*152,Y+7,Mark,2.5f);
+            }
+            U.Text(Value,955,Y,16,Fore,Bold,true);
+            break;
+        case EOptionKind::Action:
+            U.Pill(957,Y-18,158,36,Ink);
+            U.Text(TEXT("ENTER  /  A"),1036,Y,14,Accent,Bold,true);
+            break;
+        case EOptionKind::Slider:
+        {
+            const float F=FMath::Clamp((NumericValue(Menu.Draft,Id)-Def->Min)/(Def->Max-Def->Min),0.,1.);
+            U.Box(771,Y-3,231,6,Active?Color(.42f,.44f,.47f):Rule);
+            U.Box(771,Y-3,231*F,6,Mark);
+            for (int J=1;J<10;++J) U.Box(771+23.1f*J,Y-3,2,6,Active?Paper:Ink);
+            U.Pill(762+231*F,Y-9,18,18,Fore);
+            U.Pill(1021,Y-16,102,32,Ink);
+            U.Text(Value,1072,Y,15,Active?Accent:Paper,Bold,true);
+            break;
+        }
+        }
+    }
+    if (Cat==ECategory::System || Cat==ECategory::Controls)
+    {
+        const bool Keys=Cat==ECategory::Controls;
+        U.Text(Keys?TEXT("DRIVING CONTROLS"):TEXT("USER PROFILE"),410,501,15,Accent,Bold);
+        const TCHAR* Bindings[][2]={
+            {TEXT("Throttle / brake"),TEXT("W / S     or     RT / LT")},
+            {TEXT("Steer"),TEXT("A / D     or     Left stick")},
+            {TEXT("Look around"),TEXT("Right mouse drag     or     Right stick")},
+            {TEXT("Rear view"),TEXT("C     or     R3 / X")},
+            {TEXT("Reset car"),TEXT("R     or     Y")},
+            {TEXT("Camera / advice / inspect"),TEXT("V / B / I")}};
+        if (Keys)
+        {
+            for (int I=0;I<6;++I)
+            {
+                U.Text(Bindings[I][0],410,548+I*39,15,Soft);
+                U.Text(Bindings[I][1],738,548+I*39,15,Paper);
+            }
+        }
+        else
+        {
+            U.Paragraph(FriendlyPath(Car.SettingsPath),410,549,710,16,Paper,2);
+            U.Paragraph(TEXT("Manual and AI drives load this profile at startup. Saved values override factory defaults. Launch flags take priority for that drive."),410,622,700,16,Soft);
+            U.Paragraph(TEXT("Tests and benchmarks ignore saved settings unless you pass -TourUseUserSettings or specify a settings file."),410,718,700,15,Soft);
+        }
+    }
+    U.Card(1168,162,372,628);
+    U.Round(1180,174,348,224,10,Raised);
+    DrawInstrument(U,Menu.Category);
+    if (const auto* Def=FindOption(Menu.SelectedId()))
+    {
+        U.Text(TEXT("DETAILS"),1194,449,14,Accent,Bold);
+        U.Paragraph(Def->Label,1194,494,320,21,Paper,2);
+        U.Paragraph(Def->Description,1194,565,320,15,Soft);
+        U.Box(1194,727,320,1,Rule);
+        if (Def->Kind==EOptionKind::Slider)
+        {
+            auto Format=[&](double V){ return Def->bPercent?FString::Printf(TEXT("%.0f%%"),V*100):
+                FString::SanitizeFloat(V,0)+TEXT(" ")+Def->Unit; };
+            U.Text(Format(Def->Min)+TEXT("  -  ")+Format(Def->Max)+TEXT("    /    Step ")+Format(Def->Step),
+                1194,757,13,Paper,Bold);
+        }
+        else if (Def->Kind!=EOptionKind::Action)
+            U.Text(TEXT("Default    ")+ValueText(FTourSettings{},Menu.SelectedId()).Replace(TEXT(" (Default)"),TEXT("")),1194,757,14,Paper,Bold);
+        else U.Text(TEXT("ENTER  /  A     Confirm"),1194,757,14,Paper,Bold);
+    }
+
+    DrawRect(Ink,0,U.Top+818*U.S,Canvas->SizeX,Canvas->SizeY);
+    U.Hint(60,142,TEXT("Q E  /  LB RB"),TEXT("Category"));
+    U.Hint(378,136,TEXT("W S  /  D-PAD"),TEXT("Select"));
+    U.Hint(671,136,TEXT("A D  /  D-PAD"),TEXT("Adjust"));
+    U.Hint(987,112,TEXT("ENTER  /  A"),TEXT("Activate"));
+    if (Pointer.Exit) U.Round(1277,835,270,48,9,Hover);
+    U.Hint(1284,98,TEXT("ESC  /  B"),TEXT("Discard & exit"));
 }
 
 void ATourDisplay::DrawHUD()
 {
     Super::DrawHUD();
     const auto* Car=Cast<ATourDriver>(GetOwningPawn());
-    if (!Car || !Canvas || Car->bInspect || Car->Route.Length<=0.) return;
+    if (!Car || !Canvas) return;
+    if (Car->SettingsMenu.bOpen)
+    {
+        DrawSettingsScreen(*Car);
+        return;
+    }
+    CategoryMarker=-1.f;
+    if (Car->IsInMenu()) { if (!Car->bMenuOverlay) DrawMainMenu(); return; }
+    if (!Car->Settings.bHud || Car->bInspect || Car->Route.Length<=0.) return;
     const auto& Lap=Car->Lap;
     const auto& Data=Car->Instruments;
     const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
@@ -229,6 +521,7 @@ void ATourDisplay::DrawHUD()
     Canvas->DrawItem(Overlay.Mesh);
 
     Label(Car->bStraight ? TEXT("TEST STRAIGHT    /    10 KM") : TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
+    Label(TEXT("F1   SETTINGS"),W-170,215,10,Mist,TEXT("Bold"));
     // The credits are also available on demand after the opening grid view.
     const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
     if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
@@ -362,7 +655,7 @@ void ATourDisplay::DrawHUD()
 
     if (Car->IsManualDrive())
     {
-        Rect(36,H-54,429,28,FLinearColor(.005f,.012f,.024f,.56f));
+        Rect(36,H-54,516,28,FLinearColor(.005f,.012f,.024f,.56f));
         Label(TEXT("RMB drag / RS"),94,H-40,11,Ice);
         Label(TEXT("Look"),170,H-40,11,White,TEXT("Regular"));
         Label(TEXT("C / R3"),228,H-40,11,Ice);
@@ -371,14 +664,18 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("Sides"),369,H-40,11,White,TEXT("Regular"));
         Label(TEXT("V"),414,H-40,11,Ice);
         Label(TEXT("View"),440,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("M"),472,H-40,11,Ice);
+        Label(TEXT("Menu"),496,H-40,11,White,TEXT("Regular"));
     }
     else if (Car->IsInteractiveAutoDrive())
     {
-        Rect(36,H-54,350,28,FLinearColor(.005f,.012f,.024f,.66f));
+        Rect(36,H-54,430,28,FLinearColor(.005f,.012f,.024f,.66f));
         Label(TEXT("Hold right mouse + drag"),134,H-40,11,Ice);
         Label(TEXT("Look"),248,H-40,11,White,TEXT("Regular"));
         Label(TEXT("V"),302,H-40,11,Ice);
         Label(TEXT("View"),342,H-40,11,White,TEXT("Regular"));
+        Label(TEXT("M"),374,H-40,11,Ice);
+        Label(TEXT("Menu"),398,H-40,11,White,TEXT("Regular"));
     }
 
     const float Meter=Mid+290;

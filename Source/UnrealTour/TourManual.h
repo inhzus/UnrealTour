@@ -8,6 +8,12 @@ namespace TourDrive
 struct FManualInput
 {
     float Keys=0, Stick=0, Throttle=0, Brake=0;
+    float Demand(const TourSteering::FInputFilter& Filter) const
+    {
+        // User steering sensitivity scales keyboard targets too; the default
+        // filter (1.0) reproduces the original Demand() law exactly.
+        return FMath::Clamp(Keys*float(Filter.LinearScale)+float(TourSteering::ApplyCurve(Stick,Filter)),-1.f,1.f);
+    }
     float Demand() const
     {
         // Canonical TourSteering input curve: .11 deadzone plus the historical
@@ -17,12 +23,18 @@ struct FManualInput
         Filter.CurveExponent=1.;
         Filter.LinearScale=1.;
         Filter.QuadraticMix=.48;
-        return FMath::Clamp(Keys+float(TourSteering::ApplyCurve(Stick,Filter)),-1.f,1.f);
+        return Demand(Filter);
     }
 };
 
 // A short key tap uses less lock than a hold. Unwind faster and integrate
 // across zero so reversing lock does not depend on the render step.
+inline float ManualSteer(float Current,float Target,float Dt,bool Digital,const TourSteering::FInputFilter& Filter)
+{
+    TourSteering::FSteerState State;
+    State.AngleRad=Current;
+    return float(TourSteering::StepSteer(State,Target,Dt,Digital,Filter));
+}
 inline float ManualSteer(float Current,float Target,float Dt,bool Digital)
 {
     TourSteering::FInputFilter Filter;
@@ -30,9 +42,7 @@ inline float ManualSteer(float Current,float Target,float Dt,bool Digital)
     Filter.ReturnRatePerS=11.;
     Filter.ReverseRatePerS=13.;
     Filter.WheelRatePerS=11.;
-    TourSteering::FSteerState State;
-    State.AngleRad=Current;
-    return float(TourSteering::StepSteer(State,Target,Dt,Digital,Filter));
+    return ManualSteer(Current,Target,Dt,Digital,Filter);
 }
 
 struct FBrakeCue

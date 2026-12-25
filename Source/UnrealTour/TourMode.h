@@ -9,9 +9,13 @@
 #include "Vehicle/Physics/UltraDrive.h"
 #include "TourRacingDriver.h"
 #include "TourManual.h"
+#include "TourSettings.h"
+
+#include "Menu/TourMenuModel.h"
 #include "TourMode.generated.h"
 
 class ATourCarBody;
+class ATourMenuStage;
 class UBoxComponent;
 class UCameraComponent;
 class UTourAudioComponent;
@@ -40,8 +44,46 @@ public:
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
     void ExitAutoDrive(const TCHAR* Source);
+    void LoadResolvedSettings();
+    void OpenSettings();
+    void CloseSettings();
+    void SaveAndApplySettings();
+    void HandleSettingsInput(APlayerController* PC);
+    void ApplyPhysicsSettings(bool bLog=false);
+    void ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous);
+    // Integration hook for a main/pause menu: call OpenSettings()/CloseSettings()
+    // or set bEnableSettingsKey=false if the menu owns F1/Start while closed.
+    bool bEnableSettingsKey=true;
+    bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
     bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
+    // Main menu state and actions (implementation in TourMode.cpp / Menu).
+    bool IsInMenu() const { return bMenu; }
+    void EnterMenu();
+    void StartDriveFromMenu();
+    void OpenMenuPage(TourMenu::EPage Page);
+    void FinishMenuPage(bool bConfirm);
+    TourMenu::EPage MenuPage=TourMenu::EPage::Home;
+    TourMenu::FMenuState MenuBeforeEdit;
+    bool bMenuDetails=false;
+    double MenuPreviewAt=0., MenuRepeatAt=0.;
+    FKey MenuRepeatKey;
+    uint64 SettingsOpenedFrame=0;
+    void MenuMoveFocus(int32 Delta);
+    void MenuAdjust(int32 Delta);
+    void MenuActivate();
+    void MenuSelectPaint(int32 Index);
+    void MenuSetMapView(TourMenu::EMapView View);
+    void MenuSetFocus(TourMenu::EFocus Focus);
+    void MenuQuit();
+    void MenuOpenSettings();
+    void MenuShowStatus(const FString& Text, double Seconds = 3.0);
+    bool bMenu=false;
+    // The active overlay owns all HUD drawing, input and hit targets.
+    bool bMenuOverlay=false;
+    TourMenu::FMenuState Menu;
+    FString MenuSettingsCommand;
+    UPROPERTY(Transient) TObjectPtr<ATourMenuStage> MenuStage;
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
     FTourTelemetry Instruments;
@@ -51,6 +93,12 @@ public:
     bool bAutoDrive=false;
     bool bRecovering=false;
     bool bWrongWay=false;
+    // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
+    TourSettings::FTourSettings Settings;
+    TourSettings::FTourSettingsMenu SettingsMenu;
+    FString SettingsPath;
+    FString SettingsStatus;
+    float SettingsStatusUntil=0.f;
     double Speed=0;
     bool bInspect=false;
     bool bUltra=false, bStraight=false;
@@ -76,6 +124,12 @@ private:
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
     UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
     void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
+    void InitDrive();
+    void TickMenu(float Dt);
+    void ApplyMenuCamera();
+    void HandleMenuCommand(TourMenu::EMenuCommand Command);
+    void SyncMenuStage(bool bSave);
+    void RequestMenuShot(const FString& Name);
     FTourChaseCamera Chase;
     float Steer=0, Azimuth=0, Elevation=14, Distance=660;
     float Spin[4]={};
@@ -113,6 +167,25 @@ private:
     void RecordFrame(float Dt, const TourDrive::FProjection& Road, int32 Contacts, double MaxSlip, bool NeedsReset,
         const TourUltra::FContact (&Patches)[4]);
     bool bInputReady=false;
+    TourSettings::FCliOverrides SettingsCli;
+    bool bSettingsOwnCursor=false;
+    bool bSettingsLoadedFile=false;
+    bool bPendingWindowApply=false;
+    int32 DefaultScalabilityLevel=3;
+    bool bSettingsRuntimeApplied=false;
+    void ApplyWindowResCommand();
+    void ExecuteSettingsCommands(const TArray<FString>& Commands);
     double LastProgress=0, StalledSeconds=0;
     float PeakThrottle=0, PeakBrake=0, Leftmost=0, Rightmost=0;
+    // Main-menu runtime state (kept out of the pure model).
+    double MenuCaptureAt=0.;
+    int32 MenuCaptureStep=0;
+    double MenuBenchStart=0., MenuBenchSeconds=0., MenuBenchWarmup=0., MenuBenchFirst=0.;
+    int32 MenuBenchFrames=0;
+    int32 MenuBenchWarmFrames=0;
+    TArray<double> MenuBenchTimes;
+    FString MenuShotDir;
+    bool bMenuCapture=false;
+    bool bMenuBench=false;
+    bool bMenuNoSave=false;
 };

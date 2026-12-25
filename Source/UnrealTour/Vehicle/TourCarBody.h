@@ -39,6 +39,8 @@ public:
 	void SetBrakeIntensity(float Intensity);
 	// Wheel angular speed in rad/s driving subtle radial motion sheen/roughness (safe default 0).
 	void SetWheelSpinSpeed(float RadiansPerSecond);
+	// Main-menu paint selection: recolours the shared Paint finish material.
+	void SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness);
 
 protected:
 	virtual void BeginPlay() override;
@@ -55,6 +57,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailBrakeLights;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
 	bool bKestrel = false;
 	bool bUsingStaticMeshes = false;
 	bool bBraking = false;

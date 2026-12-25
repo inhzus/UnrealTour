@@ -1,0 +1,168 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+// Pure main-menu data, selection state and config persistence.
+// No UObject or world dependency so the registry, navigation and config
+// precedence can be unit-tested deterministically.
+namespace TourMenu
+{
+    enum class EPage : uint8 { Home, Vehicle, Track };
+
+    enum class EMapView : uint8
+    {
+        Orbit = 0,
+        TopDown = 1,
+        Cinematic = 2,
+        Count = 3
+    };
+
+    enum class EFocus : uint8
+    {
+        Vehicle = 0,
+        Paint,
+        Track,
+        Variation,
+        MapView,
+        Start,
+        Settings,
+        Quit,
+        Count
+    };
+
+    enum class EMenuCommand : uint8
+    {
+        None = 0,
+        Changed,
+        Start,
+        Settings,
+        Quit
+    };
+
+    struct FPaintVariant
+    {
+        FString Id;
+        FString Name;
+        FLinearColor Color = FLinearColor::White;
+        float Metallic = 0.f;
+        float Roughness = 0.2f;
+    };
+
+    struct FVehicleEntry
+    {
+        FString Id;
+        FString Name;
+        FString Category;
+        FString Drivetrain;
+        FString PhysicsModel;
+        int32 MotorCount = 0;
+        double PeakPowerKw = 0.;
+        double RatedPowerKw = 0.;
+        double MotorPowerKw = 0.;
+        double TorqueNm = 0.;
+        double MassKg = 0.;
+        double ZeroTo100S = 0.;
+        double TopSpeedKph = 0.;
+        double BatteryKwh = 0.;
+        double InitialSoc = 0.;
+        TArray<FPaintVariant> Paints;
+        const FPaintVariant& Paint(int32 Index) const;
+    };
+
+    struct FTrackVariant
+    {
+        FString Id;
+        FString Name;
+        FString Description;
+    };
+
+    struct FTrackEntry
+    {
+        FString Id;
+        FString Name;
+        FString Region;
+        FString Direction;
+        FString LayoutName;
+        FString Description;
+        FString LayoutSource;
+        double LengthM = 0.;
+        int32 CornerCount = 0;
+        int32 SectorCount = 3;
+        int32 SampleCount = 0;
+        double MinWidthM = 0.;
+        double MaxWidthM = 0.;
+        TArray<FString> CornerNames;
+        TArray<FString> BendLabels;
+        TArray<FTrackVariant> Variations;
+        const FTrackVariant& Variation(int32 Index) const;
+    };
+
+    struct FMenuState
+    {
+        int32 Vehicle = 0;
+        int32 Paint = 0;
+        int32 Track = 0;
+        int32 Variation = 0;
+        EMapView MapView = EMapView::Orbit;
+        int32 Focus = int32(EFocus::Start);
+        double Clock = 0.;
+        FString Status;
+        double StatusUntil = -1.;
+    };
+
+    // Registries. New vehicles/tracks are new entries here.
+    const TArray<FVehicleEntry>& Vehicles();
+    const TArray<FTrackEntry>& Tracks();
+    const TArray<FString>& MapViewNames();
+
+    FString MapViewId(EMapView View);
+    FString MapViewLabel(EMapView View);
+    FString MapViewDescription(EMapView View);
+    bool ParseMapView(const FString& Text, EMapView& Out);
+    FString FocusLabel(EFocus Focus);
+
+    const FVehicleEntry& GetVehicle(const FMenuState& State);
+    const FTrackEntry& GetTrack(const FMenuState& State);
+    const FPaintVariant& GetPaint(const FMenuState& State);
+    const FTrackVariant& GetVariation(const FMenuState& State);
+
+    int32 WrapIndex(int32 Value, int32 Count);
+    void MoveVehicle(FMenuState& State, int32 Delta);
+    void MovePaint(FMenuState& State, int32 Delta);
+    void SetPaint(FMenuState& State, int32 Index);
+    void MoveTrack(FMenuState& State, int32 Delta);
+    void MoveVariation(FMenuState& State, int32 Delta);
+    void MoveMapView(FMenuState& State, int32 Delta);
+    void SetMapView(FMenuState& State, EMapView View);
+    void MoveFocus(FMenuState& State, int32 Delta);
+    void SetFocus(FMenuState& State, EFocus Focus);
+    // Left/right on the focused row. Returns true when a selection changed.
+    bool AdjustFocus(FMenuState& State, int32 Delta);
+    EMenuCommand ActivateFocus(FMenuState& State);
+    bool HasStatus(const FMenuState& State);
+
+    struct FConfigValues
+    {
+        FString Vehicle;
+        FString Paint;
+        FString Track;
+        FString Variation;
+        FString MapView;
+        FString SettingsCommand;
+
+        bool AnySelection() const;
+    };
+
+    FConfigValues ReadConfigFile(const FString& Path);
+    bool WriteUserConfig(const FString& Path, const FMenuState& State, const FString& SettingsCommand);
+    // Layers are applied in argument order; unknown values leave the current
+    // valid selection untouched.
+    void ApplyConfig(FMenuState& State, const FConfigValues& Layer);
+    void ResolveConfig(FMenuState& State, const FConfigValues& Defaults, const FConfigValues& User,
+                       const FConfigValues& Cli, FString* OutSettingsCommand = nullptr);
+    FConfigValues CliConfig();
+    FString DefaultMenuConfigPath();
+    FString UserMenuConfigPath();
+    void LoadMenuState(FMenuState& State, FString* OutSettingsCommand = nullptr);
+    bool SaveMenuState(const FMenuState& State, const FString& SettingsCommand);
+}

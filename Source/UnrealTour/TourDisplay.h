@@ -5,6 +5,8 @@
 #include "TourRoute.h"
 #include "TourDisplay.generated.h"
 
+class ATourDriver;
+
 // Presentation estimates only. Never feed the gearbox or tire display back into physics.
 struct FTourTelemetry
 {
@@ -45,4 +47,12 @@ class ATourDisplay : public AHUD
 public:
     virtual void DrawHUD() override;
     virtual void NotifyHitBoxClick(FName BoxName) override;
+    static bool HandleSettingsClick(ATourDriver& Car,APlayerController* PC);
+    float CategoryMarker=-1.f;
+    void DrawSettingsScreen(const ATourDriver& Car);
+
+    // Main-menu rendering and mouse hitbox routing live in Menu/TourMenuUI.cpp.
+    float MenuMarker=-1.f;
+    void DrawMainMenu();
+    bool HandleMenuHitBox(FName BoxName);
 };

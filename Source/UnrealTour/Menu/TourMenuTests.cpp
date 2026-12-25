@@ -1,0 +1,393 @@
+#include "CoreMinimal.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "TourMenuModel.h"
+#include "TourMenuMap.h"
+#include "../TourDisplay.h"
+#include "../Track/CircuitLayout.h"
+#include "../Vehicle/Physics/UltraDrive.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+    FString MenuTestDir()
+    {
+        return FPaths::ProjectSavedDir() / TEXT("MenuTest") / FString::Printf(TEXT("%d"), FPlatformProcess::GetCurrentProcessId());
+    }
+
+    bool Finite(const FVector& V)
+    {
+        return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
+    }
+
+    bool Finite(const FLinearColor& C)
+    {
+        return FMath::IsFinite(C.R) && FMath::IsFinite(C.G) && FMath::IsFinite(C.B) && FMath::IsFinite(C.A);
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuRegistryTest, "UnrealTour.Menu.Registry",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuRegistryTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    const TArray<FVehicleEntry>& Vehicles = TourMenu::Vehicles();
+    TestTrue(TEXT("At least one vehicle is registered"), Vehicles.Num() >= 1);
+    int32 Su7Index = INDEX_NONE;
+    for (int32 I = 0; I < Vehicles.Num(); ++I)
+        if (Vehicles[I].Id == TEXT("su7-ultra")) Su7Index = I;
+    TestTrue(TEXT("Xiaomi SU7 Ultra is registered"), Su7Index != INDEX_NONE);
+    if (Su7Index != INDEX_NONE)
+    {
+        const FVehicleEntry& Car = Vehicles[Su7Index];
+        TestTrue(TEXT("Peak power matches drivetrain constants"), FMath::IsNearlyEqual(Car.PeakPowerKw, TourUltra::FSpec::PeakW * 0.001, 0.01));
+        TestTrue(TEXT("Rated power matches drivetrain constants"), FMath::IsNearlyEqual(Car.RatedPowerKw, 600., 0.01));
+        TestTrue(TEXT("Motor power matches motor map"), FMath::IsNearlyEqual(Car.MotorPowerKw, 1138., 0.01));
+        TestTrue(TEXT("Torque matches motor map"), FMath::IsNearlyEqual(Car.TorqueNm, 1770., 0.01));
+        TestTrue(TEXT("Mass matches curb + driver"), FMath::IsNearlyEqual(Car.MassKg, TourUltra::FSpec::Mass, 0.01));
+        TestTrue(TEXT("Usable battery"), FMath::IsNearlyEqual(Car.BatteryKwh, 90., 0.01));
+        TestTrue(TEXT("0-100 estimate"), FMath::IsNearlyEqual(Car.ZeroTo100S, 2.39, 0.001));
+        TestTrue(TEXT("Top speed estimate"), FMath::IsNearlyEqual(Car.TopSpeedKph, 362., 0.001));
+        TestEqual(TEXT("Three motors"), Car.MotorCount, 3);
+        TestTrue(TEXT("Paint variants available"), Car.Paints.Num() >= 2);
+        TSet<FString> PaintIds;
+        for (const FPaintVariant& Paint : Car.Paints)
+        {
+            TestFalse(TEXT("Paint id non-empty"), Paint.Id.IsEmpty());
+            TestFalse(TEXT("Paint name non-empty"), Paint.Name.IsEmpty());
+            PaintIds.Add(Paint.Id);
+        }
+        TestEqual(TEXT("Paint ids unique"), PaintIds.Num(), Car.Paints.Num());
+        TestEqual(TEXT("Default paint is Lightning Yellow"), Car.Paint(0).Id, FString(TEXT("lightning-yellow")));
+        TestEqual(TEXT("Paint index wraps"), Car.Paint(999).Id, Car.Paint(999 % Car.Paints.Num()).Id);
+    }
+
+    const TArray<FTrackEntry>& Tracks = TourMenu::Tracks();
+    TestTrue(TEXT("At least one track is registered"), Tracks.Num() >= 1);
+    int32 SilverIndex = INDEX_NONE;
+    for (int32 I = 0; I < Tracks.Num(); ++I)
+        if (Tracks[I].Id == TEXT("silverstone-2024-gp")) SilverIndex = I;
+    TestTrue(TEXT("Silverstone 2024 GP is registered"), SilverIndex != INDEX_NONE);
+    if (SilverIndex != INDEX_NONE)
+    {
+        const FTrackEntry& Track = Tracks[SilverIndex];
+        TestTrue(TEXT("Surveyed length 5891 m"), FMath::IsNearlyEqual(Track.LengthM, 5891., 1.5));
+        TestEqual(TEXT("Silverstone direction"),Track.Direction,FString(TEXT("Clockwise")));
+        TestTrue(TEXT("An empty paint list resolves safely"),FVehicleEntry{}.Paint(0).Id.IsEmpty());
+        TestTrue(TEXT("An empty layout list resolves safely"),FTrackEntry{}.Variation(0).Id.IsEmpty());
+        TestEqual(TEXT("18 numbered GP bends"), Track.CornerCount, 18);
+        TestEqual(TEXT("2946 survey samples"), Track.SampleCount, TourCircuit::Samples);
+        TestTrue(TEXT("Surveyed minimum width 12.38 m"), FMath::IsNearlyEqual(Track.MinWidthM, 12.38, 0.05));
+        TestTrue(TEXT("Surveyed maximum width 17.18 m"), FMath::IsNearlyEqual(Track.MaxWidthM, 17.18, 0.05));
+        TestEqual(TEXT("One label per bend"), Track.BendLabels.Num(), Track.CornerCount);
+        TestEqual(TEXT("One surveyed variation"), Track.Variations.Num(), 1);
+        TestEqual(TEXT("Current GP variation"), Track.Variation(0).Id, FString(TEXT("gp-2024")));
+        TestTrue(TEXT("Variation wraps"), Track.Variation(-1).Id == Track.Variation(0).Id);
+        TestFalse(TEXT("Description present"), Track.Description.IsEmpty());
+        TestTrue(TEXT("Named corner complexes"), Track.CornerNames.Num() >= 15);
+    }
+
+    for (int32 I = 0; I < int32(EMapView::Count); ++I)
+    {
+        const EMapView View = EMapView(I);
+        EMapView Parsed = EMapView::Count;
+        TestTrue(TEXT("Map view id round-trips"), ParseMapView(MapViewId(View), Parsed) && Parsed == View);
+        TestTrue(TEXT("Map view label round-trips"), ParseMapView(MapViewLabel(View), Parsed) && Parsed == View);
+    }
+    EMapView Ignored = EMapView::Orbit;
+    TestFalse(TEXT("Unknown map view rejected"), ParseMapView(TEXT("sideways"), Ignored));
+
+    // Visual data accepts the real survey and rejects unknown tracks.
+    FTrackVisualData Visual;
+    TestTrue(TEXT("Silverstone visual data builds"), BuildTrackVisualData(Tracks[SilverIndex], Visual));
+    TestEqual(TEXT("All survey samples converted"), Visual.Points.Num(), TourCircuit::Samples);
+    TestEqual(TEXT("All bends converted"), Visual.Bends.Num(), 18);
+    TestTrue(TEXT("Real length preserved"), FMath::IsNearlyEqual(Visual.RealLengthM, Tracks[SilverIndex].LengthM, 0.5));
+    TestTrue(TEXT("Display scale 1:100"), FMath::IsNearlyEqual(Visual.Length, Visual.RealLengthM * 100. * MapDisplayScale, 2.));
+    TestTrue(TEXT("Widths use visual exaggeration"), FMath::IsNearlyEqual(Visual.HalfWidths[0], Visual.RealHalfWidthM[0] * 100. * MapDisplayScale * MapWidthExaggeration, 0.01));
+    for (const FTrackBendVisual& Bend : Visual.Bends)
+    {
+        TestTrue(TEXT("Apex inside bend range"), Bend.ApexIndex >= Bend.StartIndex && Bend.ApexIndex <= Bend.EndIndex);
+        TestFalse(TEXT("Bend label present"), Bend.Label.IsEmpty());
+    }
+    FTrackEntry Unknown;
+    Unknown.Id = TEXT("unknown-track");
+    FTrackVisualData UnknownVisual;
+    TestFalse(TEXT("Unknown track has no provider"), BuildTrackVisualData(Unknown, UnknownVisual));
+    TestTrue(TEXT("Unknown provider leaves empty data"), UnknownVisual.Points.IsEmpty());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuStateTest, "UnrealTour.Menu.State",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuStateTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    FMenuState State;
+    TestEqual(TEXT("Default vehicle"), State.Vehicle, 0);
+    TestEqual(TEXT("Default paint"), State.Paint, 0);
+    TestEqual(TEXT("Default track"), State.Track, 0);
+    TestEqual(TEXT("Default variation"), State.Variation, 0);
+    TestTrue(TEXT("Default view is Orbit"), State.MapView == EMapView::Orbit);
+    TestEqual(TEXT("Default focus is Start"), State.Focus, int32(EFocus::Start));
+    TestFalse(TEXT("No initial status"), HasStatus(State));
+
+    const int32 PaintCount = GetVehicle(State).Paints.Num();
+    MovePaint(State, -1);
+    TestEqual(TEXT("Paint wraps backwards"), State.Paint, PaintCount - 1);
+    MovePaint(State, 1);
+    TestEqual(TEXT("Paint wraps forwards"), State.Paint, 0);
+    SetPaint(State, 1000);
+    TestEqual(TEXT("SetPaint wraps"), State.Paint, 1000 % PaintCount);
+    MoveVehicle(State, 1);
+    TestTrue(TEXT("Vehicle index stays valid"), State.Vehicle >= 0 && State.Vehicle < Vehicles().Num());
+    TestTrue(TEXT("Paint stays valid for vehicle"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
+
+    MoveMapView(State, 1);
+    TestTrue(TEXT("Map view advances"), State.MapView == EMapView::TopDown);
+    MoveMapView(State, -1);
+    TestTrue(TEXT("Map view wraps"), State.MapView == EMapView::Orbit);
+    MoveMapView(State, -1);
+    TestTrue(TEXT("Map view wraps backwards"), State.MapView == EMapView::Cinematic);
+    SetMapView(State, EMapView::TopDown);
+    TestTrue(TEXT("SetMapView"), State.MapView == EMapView::TopDown);
+
+    SetFocus(State, EFocus::Start);
+    MoveFocus(State, 1);
+    TestEqual(TEXT("Focus advances"), State.Focus, int32(EFocus::Settings));
+    MoveFocus(State, 1);
+    TestEqual(TEXT("Focus advances to Quit"), State.Focus, int32(EFocus::Quit));
+    MoveFocus(State, 1);
+    TestEqual(TEXT("Focus wraps to Vehicle"), State.Focus, int32(EFocus::Vehicle));
+    MoveFocus(State, -1);
+    TestEqual(TEXT("Focus wraps back to Quit"), State.Focus, int32(EFocus::Quit));
+
+    // Selector rows consume left/right; action rows do not.
+    SetFocus(State, EFocus::Paint);
+    const int32 BeforePaint = State.Paint;
+    TestTrue(TEXT("Paint row adjusts"), AdjustFocus(State, 1));
+    TestEqual(TEXT("Paint changed"), State.Paint, (BeforePaint + 1) % PaintCount);
+    SetFocus(State, EFocus::MapView);
+    TestTrue(TEXT("Map view row adjusts"), AdjustFocus(State, 1));
+    SetFocus(State, EFocus::Start);
+    TestFalse(TEXT("Start row has no left/right adjustment"), AdjustFocus(State, 1));
+    TestEqual(TEXT("Start activates"), ActivateFocus(State), EMenuCommand::Start);
+    SetFocus(State, EFocus::Settings);
+    TestEqual(TEXT("Settings activates"), ActivateFocus(State), EMenuCommand::Settings);
+    SetFocus(State, EFocus::Quit);
+    TestEqual(TEXT("Quit activates"), ActivateFocus(State), EMenuCommand::Quit);
+    SetFocus(State, EFocus::Vehicle);
+    TestEqual(TEXT("Selector activates as change"), ActivateFocus(State), EMenuCommand::Changed);
+
+    State.Status = TEXT("hello");
+    State.StatusUntil = 5.;
+    State.Clock = 2.;
+    TestTrue(TEXT("Status visible before expiry"), HasStatus(State));
+    State.Clock = 6.;
+    TestFalse(TEXT("Status expires"), HasStatus(State));
+
+    // Out-of-range persisted indices must resolve safely.
+    State.Vehicle = 12345;
+    State.Track = -77;
+    State.Paint = 999;
+    State.Variation = -5;
+    TestFalse(TEXT("Wrapped vehicle resolves"), GetVehicle(State).Id.IsEmpty());
+    TestFalse(TEXT("Wrapped paint resolves"), GetPaint(State).Id.IsEmpty());
+    TestFalse(TEXT("Wrapped track resolves"), GetTrack(State).Id.IsEmpty());
+    TestFalse(TEXT("Wrapped variation resolves"), GetVariation(State).Id.IsEmpty());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuConfigTest, "UnrealTour.Menu.Config",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuConfigTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    const FString Dir = MenuTestDir();
+    const FString UserPath = Dir / TEXT("MainMenu.ini");
+    IFileManager::Get().DeleteDirectory(*Dir, false, true);
+
+    TestTrue(TEXT("Checked-in default menu config exists"), IFileManager::Get().FileExists(*DefaultMenuConfigPath()));
+    const FConfigValues Shipped = ReadConfigFile(DefaultMenuConfigPath());
+    TestEqual(TEXT("Default vehicle"), Shipped.Vehicle, FString(TEXT("su7-ultra")));
+    TestEqual(TEXT("Default paint"), Shipped.Paint, FString(TEXT("lightning-yellow")));
+    TestEqual(TEXT("Default track"), Shipped.Track, FString(TEXT("silverstone-2024-gp")));
+    TestEqual(TEXT("Default variation"), Shipped.Variation, FString(TEXT("gp-2024")));
+    TestEqual(TEXT("Default map view"), Shipped.MapView, FString(TEXT("orbit")));
+
+    const FConfigValues Missing = ReadConfigFile(Dir / TEXT("does-not-exist.ini"));
+    TestFalse(TEXT("Missing file yields empty config"), Missing.AnySelection());
+    TestTrue(TEXT("Missing file has empty settings command"), Missing.SettingsCommand.IsEmpty());
+
+    // User persistence round-trip.
+    FMenuState Saved;
+    SetPaint(Saved, 2);
+    SetMapView(Saved, EMapView::TopDown);
+    TestTrue(TEXT("User config writes"), WriteUserConfig(UserPath, Saved, TEXT("OpenTourSettings")));
+    TestTrue(TEXT("User config exists"), IFileManager::Get().FileExists(*UserPath));
+    const FConfigValues Reloaded = ReadConfigFile(UserPath);
+    TestEqual(TEXT("Saved paint id"), Reloaded.Paint, FString(TEXT("pearl-white")));
+    TestEqual(TEXT("Saved map view id"), Reloaded.MapView, FString(TEXT("topdown")));
+    TestEqual(TEXT("Saved track id"), Reloaded.Track, FString(TEXT("silverstone-2024-gp")));
+    TestEqual(TEXT("Saved settings command"), Reloaded.SettingsCommand, FString(TEXT("OpenTourSettings")));
+
+    // Precedence: shipped defaults < user file < CLI overrides.
+    FConfigValues Defaults;
+    Defaults.Vehicle = TEXT("su7-ultra");
+    Defaults.Paint = TEXT("space-silver");
+    Defaults.Track = TEXT("silverstone-2024-gp");
+    Defaults.Variation = TEXT("gp-2024");
+    Defaults.MapView = TEXT("topdown");
+    Defaults.SettingsCommand = TEXT("DefaultSettingsCommand");
+    FConfigValues User;
+    User.Paint = TEXT("obsidian-black");
+    User.MapView = TEXT("cinematic");
+    User.SettingsCommand = TEXT("UserSettingsCommand");
+    FConfigValues Cli;
+    Cli.Paint = TEXT("pearl-white");
+    Cli.Track = TEXT("missing-track");
+    Cli.Variation = TEXT("missing-variation");
+    Cli.MapView = TEXT("orbit");
+    FMenuState Resolved;
+    FString SettingsCommand;
+    ResolveConfig(Resolved, Defaults, User, Cli, &SettingsCommand);
+    TestEqual(TEXT("Defaults apply"), GetVehicle(Resolved).Id, FString(TEXT("su7-ultra")));
+    TestEqual(TEXT("User overrides defaults"), GetTrack(Resolved).Id, FString(TEXT("silverstone-2024-gp")));
+    TestEqual(TEXT("CLI overrides user paint"), GetPaint(Resolved).Id, FString(TEXT("pearl-white")));
+    TestTrue(TEXT("CLI overrides user map view"), Resolved.MapView == EMapView::Orbit);
+    TestEqual(TEXT("Unknown track is ignored"), GetTrack(Resolved).Id, FString(TEXT("silverstone-2024-gp")));
+    TestEqual(TEXT("Unknown variation keeps default"), GetVariation(Resolved).Id, FString(TEXT("gp-2024")));
+    TestEqual(TEXT("User settings command wins"), SettingsCommand, FString(TEXT("UserSettingsCommand")));
+
+    FConfigValues Bad;
+    Bad.Vehicle = TEXT("not-a-car");
+    Bad.Paint = TEXT("not-a-paint");
+    Bad.MapView = TEXT("sideways");
+    FMenuState Safe;
+    ApplyConfig(Safe, Bad);
+    TestEqual(TEXT("Bad vehicle stays default"), Safe.Vehicle, 0);
+    TestEqual(TEXT("Bad paint stays default"), Safe.Paint, 0);
+    TestTrue(TEXT("Bad map view stays default"), Safe.MapView == EMapView::Orbit);
+
+    // Layer ordering: paint from an earlier layer survives if a later layer only sets map view.
+    FConfigValues Later;
+    Later.MapView = TEXT("topdown");
+    ApplyConfig(Safe, Later);
+    TestTrue(TEXT("Partial layer keeps other selections"), Safe.MapView == EMapView::TopDown && Safe.Paint == 0);
+
+    // Case-insensitive matching.
+    FConfigValues Upper;
+    Upper.Paint = TEXT("SPACE-SILVER");
+    Upper.MapView = TEXT("CINEMATIC");
+    ApplyConfig(Safe, Upper);
+    TestEqual(TEXT("Config ids are case-insensitive"), GetPaint(Safe).Id, FString(TEXT("space-silver")));
+    TestTrue(TEXT("Map view ids are case-insensitive"), Safe.MapView == EMapView::Cinematic);
+
+    IFileManager::Get().DeleteDirectory(*Dir, false, true);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuMapTest, "UnrealTour.Menu.Map",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuMapTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    const TArray<FTrackEntry>& Tracks = TourMenu::Tracks();
+    TestTrue(TEXT("Tracks available"), Tracks.Num() > 0);
+    FTrackVisualData Visual;
+    TestTrue(TEXT("Silverstone visual data"), BuildTrackVisualData(Tracks[0], Visual));
+    TestTrue(TEXT("Sector fractions match HUD split bins"),
+        FMath::IsNearlyEqual(Visual.SectorFractions[0], double(FTourTelemetry::SplitOne) / FTourTelemetry::Bins, 1e-9)
+        && FMath::IsNearlyEqual(Visual.SectorFractions[1], double(FTourTelemetry::SplitTwo) / FTourTelemetry::Bins, 1e-9));
+    TestTrue(TEXT("Display path centred on origin"),
+        FMath::Abs(Visual.BoundsMin.X + Visual.BoundsMax.X) < 5. && FMath::Abs(Visual.BoundsMin.Y + Visual.BoundsMax.Y) < 5.);
+
+    const FMapMesh Mesh = BuildTrackMapMesh(Visual);
+    TestTrue(TEXT("Terrain and relief generated"), Mesh.Ground.Positions.Num() > 10000 && Mesh.Ground.Indices.Num() > 30000);
+    TestTrue(TEXT("Road generated"), Mesh.Road.Positions.Num() > 10000 && Mesh.Road.Indices.Num() > 20000);
+    TestTrue(TEXT("Kerbs generated"), Mesh.Kerbs.Positions.Num() > 500 && Mesh.Kerbs.Indices.Num() > 500);
+    TestTrue(TEXT("Emissive lines and markers generated"), Mesh.Lines.Positions.Num() > 10000);
+    TestTrue(TEXT("Start gantry generated"), Mesh.Accents.Positions.Num() > 50);
+    TestTrue(TEXT("Total geometry budget"), Mesh.TriangleCount() > 40000 && Mesh.TriangleCount() < 250000);
+
+    // Every vertex stream must be finite, normalised and indexed in range.
+    auto Validate = [this](const TCHAR* Name, const FMeshSection& Section)
+    {
+        TestEqual(*FString::Printf(TEXT("%s normals count"), Name), Section.Normals.Num(), Section.Positions.Num());
+        TestEqual(*FString::Printf(TEXT("%s colors count"), Name), Section.Colors.Num(), Section.Positions.Num());
+        TestEqual(*FString::Printf(TEXT("%s tangents count"), Name), Section.Tangents.Num(), Section.Positions.Num());
+        TestEqual(*FString::Printf(TEXT("%s indices multiple of three"), Name), Section.Indices.Num() % 3, 0);
+        for (const FVector& P : Section.Positions)
+            if (!Finite(P)) { AddError(FString::Printf(TEXT("%s has non-finite position"), Name)); return; }
+        for (const FVector& N : Section.Normals)
+            if (!Finite(N) || !N.IsNormalized()) { AddError(FString::Printf(TEXT("%s has invalid normal"), Name)); return; }
+        for (const FLinearColor& C : Section.Colors)
+            if (!Finite(C)) { AddError(FString::Printf(TEXT("%s has non-finite color"), Name)); return; }
+        for (int32 Index : Section.Indices)
+            if (!Section.Positions.IsValidIndex(Index)) { AddError(FString::Printf(TEXT("%s index out of range"), Name)); return; }
+    };
+    Validate(TEXT("Ground"), Mesh.Ground);
+    Validate(TEXT("Road"), Mesh.Road);
+    Validate(TEXT("Kerbs"), Mesh.Kerbs);
+    Validate(TEXT("Lines"), Mesh.Lines);
+    Validate(TEXT("Accents"), Mesh.Accents);
+
+    TestTrue(TEXT("Fit width covers tile"), Mesh.FitWidth > Visual.BoundsMax.X - Visual.BoundsMin.X);
+    TestTrue(TEXT("Fit height covers tile"), Mesh.FitHeight > Visual.BoundsMax.Y - Visual.BoundsMin.Y);
+    TestTrue(TEXT("Elevation relief varies"), Mesh.MaxZ - Mesh.MinZ > 25.f);
+    TestTrue(TEXT("Table sits below terrain"), Mesh.TableZ < Mesh.MinZ);
+    TestTrue(TEXT("Pulse path sampled along lap"), Mesh.PulsePath.Num() > 300);
+    TestTrue(TEXT("Pulse path is closed"), Mesh.PulsePath[0].Equals(Mesh.PulsePath.Last(), 0.01));
+    TestTrue(TEXT("Pulse arc is monotonic"), Mesh.PulseArc.Last() > 5000.f);
+    for (int32 I = 1; I < Mesh.PulseArc.Num(); ++I)
+        TestTrue(TEXT("Pulse arc increases"), Mesh.PulseArc[I] >= Mesh.PulseArc[I - 1]);
+    TestTrue(TEXT("Pulse length visible"), Mesh.PulseLength > 200.f && Mesh.PulseLength < 800.f);
+
+    // Deterministic rebuild.
+    const FMapMesh Again = BuildTrackMapMesh(Visual);
+    TestEqual(TEXT("Deterministic ground"), Again.Ground.Positions.Num(), Mesh.Ground.Positions.Num());
+    TestEqual(TEXT("Deterministic road"), Again.Road.Indices.Num(), Mesh.Road.Indices.Num());
+    TestEqual(TEXT("Deterministic lines"), Again.Lines.Positions.Num(), Mesh.Lines.Positions.Num());
+    TestTrue(TEXT("Deterministic bounds"), Again.Ground.Positions[0].Equals(Mesh.Ground.Positions[0], 0.001));
+
+    // Renderer accepts a different track layout supplied as data.
+    FTrackVisualData Fixture;
+    Fixture.TrackId = TEXT("fixture-oval");
+    const int32 Samples = 180;
+    for (int32 I = 0; I < Samples; ++I)
+    {
+        const double A = 2. * UE_DOUBLE_PI * I / Samples;
+        Fixture.Points.Add(FVector2D(FMath::Cos(A) * 900., FMath::Sin(A) * 520.));
+        Fixture.HalfWidths.Add(18.);
+        Fixture.RealHalfWidthM.Add(8.);
+    }
+    Fixture.Length = 2. * UE_DOUBLE_PI * FMath::Sqrt((900. * 900. + 520. * 520.) * 0.5);
+    Fixture.RealLengthM = Fixture.Length;
+    Fixture.BoundsMin = FVector2D(-900., -520.);
+    Fixture.BoundsMax = FVector2D(900., 520.);
+    FTrackBendVisual Bend;
+    Bend.Label = TEXT("Test Bend");
+    Bend.StartIndex = 10; Bend.ApexIndex = 45; Bend.EndIndex = 80;
+    Bend.bRight = true;
+    Fixture.Bends.Add(Bend);
+    const FMapMesh FixtureMesh = BuildTrackMapMesh(Fixture);
+    TestTrue(TEXT("Fixture track builds"), FixtureMesh.TriangleCount() > 5000);
+    TestFalse(TEXT("Fixture differs from Silverstone"), FixtureMesh.FitWidth == Mesh.FitWidth && FixtureMesh.FitHeight == Mesh.FitHeight);
+    TestTrue(TEXT("Fixture bounds follow its data"), FMath::IsNearlyEqual(FixtureMesh.FitWidth, 900. * 2. + 340., 1.));
+
+    // Facing helper orients front faces with the requested outward direction.
+    FMeshSection Facing;
+    const int32 A = Facing.AddVertex(FVector(0, 0, 0), FVector::UpVector, FLinearColor::White);
+    const int32 B = Facing.AddVertex(FVector(0, 100, 0), FVector::UpVector, FLinearColor::White);
+    const int32 C = Facing.AddVertex(FVector(100, 100, 0), FVector::UpVector, FLinearColor::White);
+    const int32 D = Facing.AddVertex(FVector(100, 0, 0), FVector::UpVector, FLinearColor::White);
+    Facing.QuadFacing(A, B, C, D, FVector::UpVector);
+    const FVector Front = (Facing.Positions[Facing.Indices[2]] - Facing.Positions[Facing.Indices[0]])
+        ^ (Facing.Positions[Facing.Indices[1]] - Facing.Positions[Facing.Indices[0]]);
+    TestTrue(TEXT("QuadFacing points up"), Front.Z > 0.);
+    return true;
+}
+
+#endif

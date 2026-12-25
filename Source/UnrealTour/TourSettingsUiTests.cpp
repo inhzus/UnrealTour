@@ -1,0 +1,238 @@
+#include "TourMode.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "Input/Events.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Slate/SceneViewport.h"
+
+namespace
+{
+    struct FSettingsUiHarness
+    {
+        UWorld* World=nullptr;
+        APlayerController* PC=nullptr;
+        ATourDriver* Car=nullptr;
+        ATourDisplay* Hud=nullptr;
+        FSceneViewport* Viewport=nullptr;
+        FGeometry Geometry;
+        FIntPoint Size=FIntPoint::ZeroValue;
+    };
+
+    bool FindSettingsUiHarness(FSettingsUiHarness& Out)
+    {
+        if (!GEngine) return false;
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            if (Context.WorldType==EWorldType::Game && Context.World())
+            {
+                Out.World=Context.World();
+                break;
+            }
+        }
+        if (!Out.World) return false;
+        Out.PC=Out.World->GetFirstPlayerController();
+        if (!Out.PC) return false;
+        Out.Car=Cast<ATourDriver>(Out.PC->GetPawn());
+        Out.Hud=Cast<ATourDisplay>(Out.PC->GetHUD());
+        UGameViewportClient* Client=Out.World->GetGameViewport();
+        Out.Viewport=Client ? Client->GetGameViewport() : nullptr;
+        if (!Out.Car || !Out.Hud || !Out.Viewport) return false;
+        Out.Size=Out.Viewport->GetSizeXY();
+        Out.Geometry=Out.Viewport->GetCachedGeometry();
+        return Out.Size.X>0 && Out.Size.Y>0 && Out.Geometry.GetLocalSize().X>0.f && Out.Geometry.GetLocalSize().Y>0.f;
+    }
+
+    void SendViewportKey(const FSettingsUiHarness& H, FKey Key, bool bDown)
+    {
+        const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+        if (bDown) H.Viewport->OnKeyDown(H.Geometry, Event);
+        else H.Viewport->OnKeyUp(H.Geometry, Event);
+    }
+
+    class FVerifySettingsUiCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FVerifySettingsUiCommand(FAutomationTestBase* InTest)
+            : Test(InTest), StartedAt(FPlatformTime::Seconds())
+        {
+        }
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds()-StartedAt > 35.0)
+                return Fail(TEXT("Timed out waiting for the settings UI workflow"));
+
+            FSettingsUiHarness H;
+            if (Stage>0 && !FindSettingsUiHarness(H))
+                return Fail(TEXT("Lost the game harness during the settings UI workflow"));
+
+            if (bKeyHeld)
+            {
+                SendViewportKey(H, HeldKey, false);
+                bKeyHeld=false;
+                WaitFrames=2;
+                return false;
+            }
+            if (WaitFrames>0)
+            {
+                --WaitFrames;
+                return false;
+            }
+            if (!FindSettingsUiHarness(H)) return false;
+            if (H.Car->bAutoDrive)
+                return Fail(TEXT("Settings UI test expects a normal manual session"));
+
+            auto CheckText = [&](const TCHAR* Name, bool bCondition) -> bool
+            {
+                if (!bCondition) return Fail(Name);
+                return true;
+            };
+
+            switch (Stage)
+            {
+            case 0:
+                if (H.World->TimeSeconds < 0.7 || H.Hud->LastHUDRenderTime <= 0.f) return false;
+                if (!CheckText(TEXT("Expected defaults before UI test (delete Saved/Settings/UiTest.ini)"),
+                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Overhaul &&
+                    !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested()))
+                    return true;
+                if (!H.Car->SettingsPath.EndsWith(TEXT("UiTest.ini")))
+                    return Fail(TEXT("UI test must be launched with -TourSettingsFile=Saved/Settings/UiTest.ini"));
+                Tap(H, EKeys::F1, 1);
+                return false;
+            case 1:
+                if (!CheckText(TEXT("F1 opens the Settings menu without quitting"),
+                    H.Car->SettingsMenu.bOpen && H.Car->SettingsMenu.Category==0 &&
+                    !IsEngineExitRequested())) return true;
+                Tap(H, EKeys::Right, 2);
+                return false;
+            case 2:
+                if (!CheckText(TEXT("Right adjusts selected choice and marks dirty"),
+                    H.Car->SettingsMenu.Selection==0 &&
+                    H.Car->SettingsMenu.Draft.PhysicsMode==TourSettings::EPhysicsMode::Compat &&
+                    H.Car->SettingsMenu.bDirty)) return true;
+                LoopKey=EKeys::E;
+                LoopCount=5;
+                Stage=3;
+                return false;
+            case 3:
+                if (LoopCount>0)
+                {
+                    --LoopCount;
+                    Tap(H, LoopKey, 3);
+                    return false;
+                }
+                Stage=4;
+                return false;
+            case 4:
+                if (!CheckText(TEXT("Q/E changes category to System"),
+                    H.Car->SettingsMenu.Category==5 && H.Car->SettingsMenu.Selection==0)) return true;
+                Tap(H, EKeys::Enter, 5);
+                return false;
+            case 5:
+            {
+                FString FileText;
+                const bool bRead=FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
+                if (!CheckText(TEXT("Save & Apply commits physics compat and writes UserSettings.ini"),
+                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Compat &&
+                    H.Car->SettingsMenu.bDirty==false && !H.Car->SettingsStatus.IsEmpty() &&
+                    bRead && FileText.Contains(TEXT("[Physics]")) && FileText.Contains(TEXT("Mode=compat"))))
+                    return true;
+                Tap(H, EKeys::Down, 6);
+                return false;
+            }
+            case 6:
+                if (!CheckText(TEXT("Reset Defaults row selected"),
+                    H.Car->SettingsMenu.Selection==1 &&
+                    H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::ActionResetDefaults))
+                    return true;
+                Tap(H, EKeys::Enter, 7);
+                return false;
+            case 7:
+                if (!CheckText(TEXT("Reset Defaults stages default overhaul draft"),
+                    H.Car->SettingsMenu.Draft.PhysicsMode==TourSettings::EPhysicsMode::Overhaul &&
+                    H.Car->SettingsMenu.bDirty)) return true;
+                Tap(H, EKeys::Up, 8);
+                return false;
+            case 8:
+                if (!CheckText(TEXT("Save & Apply row selected for defaults"),
+                    H.Car->SettingsMenu.Selection==0)) return true;
+                Tap(H, EKeys::Enter, 9);
+                return false;
+            case 9:
+            {
+                FString FileText;
+                const bool bRead=FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
+                if (!CheckText(TEXT("Reset Defaults + Save & Apply persists overhaul defaults"),
+                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Overhaul &&
+                    !H.Car->SettingsMenu.bDirty && bRead && FileText.Contains(TEXT("Mode=overhaul"))))
+                    return true;
+                Tap(H, EKeys::Escape, 10);
+                return false;
+            }
+            case 10:
+                if (!CheckText(TEXT("Escape closes menu without quitting the game"),
+                    !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
+                Tap(H, EKeys::Gamepad_Special_Right, 11);
+                return false;
+            case 11:
+                if (!CheckText(TEXT("Gamepad Start opens Settings"),H.Car->SettingsMenu.bOpen)) return true;
+                Tap(H, EKeys::Gamepad_DPad_Right, 12);
+                return false;
+            case 12:
+                if (!CheckText(TEXT("Gamepad D-pad adjusts staged setting"),
+                    H.Car->SettingsMenu.Draft.PhysicsMode==TourSettings::EPhysicsMode::Compat &&
+                    H.Car->SettingsMenu.bDirty)) return true;
+                Tap(H, EKeys::Gamepad_FaceButton_Right, 13);
+                return false;
+            case 13:
+                if (!CheckText(TEXT("Gamepad B closes and discards unsaved edits"),
+                    !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested() &&
+                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Overhaul)) return true;
+                UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
+                return true;
+            default:
+                return Fail(TEXT("Invalid settings UI stage"));
+            }
+        }
+
+    private:
+        void Tap(const FSettingsUiHarness& H, FKey Key, int32 NextStage)
+        {
+            SendViewportKey(H, Key, true);
+            HeldKey=Key;
+            bKeyHeld=true;
+            Stage=NextStage;
+        }
+
+        bool Fail(const TCHAR* Message)
+        {
+            UE_LOG(LogTemp,Error,TEXT("TOUR VERIFY SettingsUI FAIL: %s"),Message);
+            Test->AddError(Message);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+            return true;
+        }
+
+        FAutomationTestBase* Test=nullptr;
+        double StartedAt=0.0;
+        int32 Stage=0;
+        int32 WaitFrames=0;
+        int32 LoopCount=0;
+        FKey LoopKey=EKeys::Invalid;
+        FKey HeldKey=EKeys::Invalid;
+        bool bKeyHeld=false;
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsUiTest,"UnrealTour.Settings.UI",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTourSettingsUiTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FVerifySettingsUiCommand(this));
+    return true;
+}
+#endif

@@ -102,5 +102,6 @@ for name in ["M_Venue", "M_Wire"]:
         )
         mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
         mat.set_editor_property("opacity_mask_clip_value", 0.38)
+    lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
     assert editor.save_loaded_asset(mat, False)
 u.log("Silverstone venue materials and textures imported")

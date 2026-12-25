@@ -5,8 +5,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/OverlapResult.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
@@ -163,6 +165,63 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
     TestTrue(TEXT("TyreBarriers tagged TourTyreBarrier"), TourTrackCollision::IsTyreBarrier(TyreWalls));
     TestTrue(TEXT("TyreStackCollision tagged TourTyreBarrier"), TourTrackCollision::IsTyreBarrier(TyreStacks));
     TestFalse(TEXT("Guardrails not tagged TourTyreBarrier"), TourTrackCollision::IsTyreBarrier(Armco));
+
+    // Verify offline-cooked Nanite StaticMeshes replace procedural VenueStructures & Guardrails visuals
+    // with zero duplicate procedural geometry left on VenueStructures and Lumen SDF enabled on solid tiles.
+    if (auto* VenueRoot = Track->GetVenueStructures())
+    {
+        TestEqual(TEXT("VenueStructures has zero duplicate procedural sections"), VenueRoot->GetNumSections(), 0);
+        TestFalse(TEXT("Collision-only Guardrails hidden from VSM shadow pass"), Armco->CastShadow);
+        TestFalse(TEXT("Collision-only TyreBarriers hidden from VSM shadow pass"), TyreWalls->CastShadow);
+
+        TArray<UStaticMeshComponent*> VenueMeshes;
+        Track->GetComponents(VenueMeshes);
+        int32 NaniteStructCount = 0, NaniteWireCount = 0, NaniteGuardrailCount = 0, NaniteTyreCount = 0, NaniteGlassCount = 0;
+        for (const UStaticMeshComponent* SMC : VenueMeshes)
+        {
+            if (!SMC || SMC->GetAttachParent() != VenueRoot) continue;
+            const UStaticMesh* SM = SMC->GetStaticMesh();
+            if (!TestNotNull(FString::Printf(TEXT("%s has StaticMesh"), *SMC->GetName()), SM)) continue;
+            TestTrue(FString::Printf(TEXT("%s Nanite enabled"), *SMC->GetName()), SM->GetNaniteSettings().bEnabled);
+            TestEqual(FString::Printf(TEXT("%s visual-only NoCollision"), *SMC->GetName()),
+                      SMC->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+            TestTrue(FString::Printf(TEXT("%s CastShadow enabled"), *SMC->GetName()), SMC->CastShadow);
+            const FString Name = SMC->GetName();
+            if (Name.StartsWith(TEXT("SM_VenueStruct_")))
+            {
+                ++NaniteStructCount;
+                TestTrue(FString::Printf(TEXT("%s AffectDistanceFieldLighting for Lumen GI"), *Name),
+                         SMC->bAffectDistanceFieldLighting);
+            }
+            else if (Name.StartsWith(TEXT("SM_VenueWire_")))
+            {
+                ++NaniteWireCount;
+                TestFalse(FString::Printf(TEXT("%s wire fence skips SDF"), *Name),
+                          SMC->bAffectDistanceFieldLighting);
+            }
+            else if (Name.StartsWith(TEXT("SM_Guardrail_")))
+            {
+                ++NaniteGuardrailCount;
+                TestTrue(FString::Printf(TEXT("%s AffectDistanceFieldLighting"), *Name),
+                         SMC->bAffectDistanceFieldLighting);
+            }
+            else if (Name.StartsWith(TEXT("SM_TyreWall_")))
+            {
+                ++NaniteTyreCount;
+            }
+            else if (Name == TEXT("SM_VenueGlass"))
+            {
+                ++NaniteGlassCount;
+                TestTrue(TEXT("SM_VenueGlass AffectDistanceFieldLighting"), SMC->bAffectDistanceFieldLighting);
+            }
+        }
+        TestTrue(TEXT("Nanite opaque venue structure tiles loaded (>=15)"), NaniteStructCount >= 15);
+        TestTrue(TEXT("Nanite wire structure tiles loaded (>=8)"), NaniteWireCount >= 8);
+        TestTrue(TEXT("Nanite guardrail tiles loaded (>=8)"), NaniteGuardrailCount >= 8);
+        TestTrue(TEXT("Nanite tyre wall tiles loaded (>=8)"), NaniteTyreCount >= 8);
+        TestEqual(TEXT("Nanite dedicated VenueGlass mesh loaded"), NaniteGlassCount, 1);
+        TestNotNull(TEXT("ATourTrack::GetVenueGlass bound"), Track->GetVenueGlass());
+    }
 
     const UPhysicalMaterial* TyrePM = Track->GetTyreBarrierPhysMat();
     const UPhysicalMaterial* ArmcoPM = Track->GetArmcoPhysMat();

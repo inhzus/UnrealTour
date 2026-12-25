@@ -18,6 +18,7 @@ class UBoxComponent;
 class UDirectionalLightComponent;
 class UPhysicalMaterial;
 class UPrimitiveComponent;
+class UStaticMeshComponent;
 
 // Coordinates are centimetres. Start on the -Y axis driving toward +X.
 UCLASS()
@@ -42,6 +43,8 @@ public:
     UProceduralMeshComponent* GetTyreBarriers() const { return TyreBarriers; }
     UProceduralMeshComponent* GetTyreStackCollision() const { return TyreStackCollision; }
     UProceduralMeshComponent* GetTrackStructures() const { return TrackStructures; }
+    UProceduralMeshComponent* GetVenueStructures() const { return VenueStructures; }
+    UStaticMeshComponent* GetVenueGlass() const { return VenueGlass; }
     const TArray<TObjectPtr<UPrimitiveComponent>>& GetKnockableProps() const { return KnockableProps; }
     UPhysicalMaterial* GetTyreBarrierPhysMat() const { return TyreBarrierPhysMat; }
     UPhysicalMaterial* GetArmcoPhysMat() const { return ArmcoPhysMat; }
@@ -58,6 +61,9 @@ private:
 
     UPROPERTY()
     TObjectPtr<UProceduralMeshComponent> VenueStructures;
+
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> VenueGlass;
 
     UPROPERTY()
     TObjectPtr<UProceduralMeshComponent> Guardrails;
@@ -87,4 +93,6 @@ private:
     TObjectPtr<UDirectionalLightComponent> SunLight;
 
     bool bTrackRenderingVisible = true;
+    bool bGuardrailsUsingNanite = false;
+    bool bTyreBarriersUsingNanite = false;
 };

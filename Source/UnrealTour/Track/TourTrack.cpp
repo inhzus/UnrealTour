@@ -9,6 +9,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -149,8 +150,8 @@ void ATourTrack::SetTrackRenderingVisible(bool bVisible)
     bTrackRenderingVisible = bVisible;
     if (LandscapeMesh) LandscapeMesh->SetVisibility(bVisible, true);
     if (VenueStructures) VenueStructures->SetVisibility(bVisible, true);
-    if (Guardrails) Guardrails->SetVisibility(bVisible, true);
-    if (TyreBarriers) TyreBarriers->SetVisibility(bVisible, true);
+    if (!bGuardrailsUsingNanite && Guardrails) Guardrails->SetVisibility(bVisible, true);
+    if (!bTyreBarriersUsingNanite && TyreBarriers) TyreBarriers->SetVisibility(bVisible, true);
     for (UPrimitiveComponent* Prop : KnockableProps)
         if (Prop) Prop->SetVisibility(bVisible, true);
     if (SunLight)
@@ -229,8 +230,12 @@ void ATourTrack::PostInitializeComponents()
     FVenueGroundMask GroundMask;
     GroundMask.Initialize();
     FVenueCollisionSink VenueCollision{TyreBarriers, TrackStructures, KnockablePropPhysMat, &KnockableProps};
-    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision,&GroundMask))
+    FVenueNaniteResult NaniteResult;
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision,&GroundMask,&NaniteResult))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
+    VenueGlass = NaniteResult.GlassComponent;
+    bGuardrailsUsingNanite = NaniteResult.bLoadedGuardrails;
+    bTyreBarriersUsingNanite = NaniteResult.bLoadedTyreWalls;
     GroundMask.MarkRoad(Course);
     FSceneryCollisionSink SceneryCollision{TyreStackCollision, KnockablePropPhysMat, &KnockableProps};
     Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask);
@@ -250,10 +255,18 @@ void ATourTrack::PostInitializeComponents()
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
            *GetNameSafe(LandscapeMesh->GetMaterial(6)));
     Trim.Publish(LandscapeMesh,false,1);
-    const int32 WindowSection=VenueStructures->GetNumSections();
-    Windows.Publish(VenueStructures,false,WindowSection);
     LandscapeMesh->SetMaterial(1,Surface);
-    VenueStructures->SetMaterial(WindowSection,Surface);
+    int32 WindowSection = INDEX_NONE;
+    if (VenueGlass)
+    {
+        VenueGlass->SetMaterial(0, Surface);
+    }
+    else
+    {
+        WindowSection = VenueStructures->GetNumSections();
+        Windows.Publish(VenueStructures,false,WindowSection);
+        VenueStructures->SetMaterial(WindowSection,Surface);
+    }
     if (!InfieldPaving.Indices.IsEmpty())
     {
         InfieldPaving.Publish(LandscapeMesh,false,3);
@@ -277,6 +290,7 @@ void ATourTrack::PostInitializeComponents()
             MID->SetScalarParameterValue(TEXT("ClearCoat"),I==1 ? .08f : 1.f);
             MID->SetScalarParameterValue(TEXT("CoatRoughness"),I==1 ? .18f : .03f);
             if (I==1) LandscapeMesh->SetMaterial(1,MID);
+            else if (VenueGlass) VenueGlass->SetMaterial(0,MID);
             else VenueStructures->SetMaterial(WindowSection,MID);
         }
     }

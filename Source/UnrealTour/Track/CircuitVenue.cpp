@@ -1,9 +1,12 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
 #include "CircuitVerge.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Serialization/MemoryReader.h"
 
 namespace
@@ -47,6 +50,102 @@ FLinearColor LayerTint(int32 Id)
     default: return FLinearColor(.74f,.74f,.74f);
     }
 }
+
+enum class EVenueNaniteCat : uint8
+{
+    StructOpaque,
+    StructWire,
+    Guardrail,
+    TyreWall,
+    Glass
+};
+
+struct FVenueNaniteEntry
+{
+    EVenueNaniteCat Category = EVenueNaniteCat::StructOpaque;
+    FString AssetName;
+    FVector Origin = FVector::ZeroVector;
+    int32 Tris = 0;
+    UStaticMesh* Mesh = nullptr;
+};
+
+bool LoadVenueNaniteManifest(TArray<FVenueNaniteEntry>& OutEntries,
+                             bool& bOutHasStructures, bool& bOutHasGuardrails,
+                             bool& bOutHasTyreWalls, bool& bOutHasGlass)
+{
+    OutEntries.Reset();
+    bOutHasStructures = bOutHasGuardrails = bOutHasTyreWalls = bOutHasGlass = false;
+
+    FString Text;
+    const FString ManifestPath = FPaths::ProjectContentDir() / TEXT("Silverstone/VenueNanite.manifest");
+    if (!FFileHelper::LoadFileToString(Text, *ManifestPath))
+    {
+        return false;
+    }
+
+    int32 StructOpaqueCount = 0, StructWireCount = 0, GuardrailCount = 0, TyreWallCount = 0, GlassCount = 0;
+    bool bStructFailed = false, bGuardrailFailed = false, bTyreFailed = false, bGlassFailed = false;
+    bool bVersionOk = false;
+
+    TArray<FString> Lines;
+    Text.ParseIntoArrayLines(Lines, true);
+    for (const FString& RawLine : Lines)
+    {
+        const FString Line = RawLine.TrimStartAndEnd();
+        if (Line.IsEmpty() || Line.StartsWith(TEXT("#"))) continue;
+        if (Line == TEXT("VERSION 1"))
+        {
+            bVersionOk = true;
+            continue;
+        }
+        TArray<FString> Tokens;
+        Line.ParseIntoArrayWS(Tokens);
+        if (Tokens.Num() < 6) continue;
+
+        FVenueNaniteEntry Entry;
+        if (Tokens[0] == TEXT("StructOpaque")) Entry.Category = EVenueNaniteCat::StructOpaque;
+        else if (Tokens[0] == TEXT("StructWire")) Entry.Category = EVenueNaniteCat::StructWire;
+        else if (Tokens[0] == TEXT("Guardrail")) Entry.Category = EVenueNaniteCat::Guardrail;
+        else if (Tokens[0] == TEXT("TyreWall")) Entry.Category = EVenueNaniteCat::TyreWall;
+        else if (Tokens[0] == TEXT("Glass")) Entry.Category = EVenueNaniteCat::Glass;
+        else continue;
+
+        Entry.AssetName = Tokens[1];
+        Entry.Origin = FVector(FCString::Atod(*Tokens[2]), FCString::Atod(*Tokens[3]), FCString::Atod(*Tokens[4]));
+        Entry.Tris = FCString::Atoi(*Tokens[5]);
+
+        const FString AssetPath = FString::Printf(TEXT("/Game/Track/Silverstone/Nanite/%s.%s"),
+            *Entry.AssetName, *Entry.AssetName);
+        Entry.Mesh = LoadObject<UStaticMesh>(nullptr, *AssetPath);
+        if (!Entry.Mesh)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("TOUR Nanite venue asset missing: %s"), *AssetPath);
+            if (Entry.Category == EVenueNaniteCat::StructOpaque || Entry.Category == EVenueNaniteCat::StructWire)
+                bStructFailed = true;
+            else if (Entry.Category == EVenueNaniteCat::Guardrail) bGuardrailFailed = true;
+            else if (Entry.Category == EVenueNaniteCat::TyreWall) bTyreFailed = true;
+            else if (Entry.Category == EVenueNaniteCat::Glass) bGlassFailed = true;
+            continue;
+        }
+
+        switch (Entry.Category)
+        {
+        case EVenueNaniteCat::StructOpaque: ++StructOpaqueCount; break;
+        case EVenueNaniteCat::StructWire:   ++StructWireCount; break;
+        case EVenueNaniteCat::Guardrail:    ++GuardrailCount; break;
+        case EVenueNaniteCat::TyreWall:     ++TyreWallCount; break;
+        case EVenueNaniteCat::Glass:        ++GlassCount; break;
+        }
+        OutEntries.Add(MoveTemp(Entry));
+    }
+
+    if (!bVersionOk) return false;
+    bOutHasStructures = !bStructFailed && StructOpaqueCount > 0 && StructWireCount > 0;
+    bOutHasGuardrails = !bGuardrailFailed && GuardrailCount > 0;
+    bOutHasTyreWalls  = !bTyreFailed && TyreWallCount > 0;
+    bOutHasGlass      = !bGlassFailed && GlassCount > 0;
+    return bOutHasStructures || bOutHasGuardrails || bOutHasTyreWalls || bOutHasGlass;
+}
 }
 
 namespace TourCircuit
@@ -54,8 +153,10 @@ namespace TourCircuit
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections,
                UProceduralMeshComponent* Structures, const FVenueCollisionSink* CollisionSink,
-               FVenueGroundMask* GroundMask)
+               FVenueGroundMask* GroundMask, FVenueNaniteResult* NaniteResult)
 {
+    if (NaniteResult) *NaniteResult = FVenueNaniteResult{};
+
     TArray<uint8> Data;
     if (!FFileHelper::LoadFileToArray(Data,*(FPaths::ProjectContentDir()/TEXT("Silverstone/Venue.bin")))) return false;
     FMemoryReader Input(Data);
@@ -65,12 +166,41 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     auto* Opaque=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
     auto* Wire=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
     if (!Opaque || !Wire) return false;
+
+    // Load offline-cooked Nanite StaticMesh assets when spawning the visual track.
+    // Every category loaded via Nanite skips procedural visual publishing so zero
+    // duplicate geometry is ever uploaded to the GPU.
+    TArray<FVenueNaniteEntry> NaniteEntries;
+    bool bUseNaniteStructures = false;
+    bool bUseNaniteGuardrails = false;
+    bool bUseNaniteTyreWalls  = false;
+    bool bUseNaniteGlass      = false;
+    if (Structures)
+    {
+        LoadVenueNaniteManifest(NaniteEntries, bUseNaniteStructures, bUseNaniteGuardrails,
+                                bUseNaniteTyreWalls, bUseNaniteGlass);
+    }
+
+    // Shared layer MID builder (single hook point for M_Venue/M_Wire parameters
+    // including NormalStrength / GroundAO / SatScale).
+    auto CreateLayerMat = [&](int32 Id, int32 Style, UTexture2D* Texture, UObject* Outer) -> UMaterialInstanceDynamic*
+    {
+        const bool bMask = Styles[Style].bWire;
+        auto* Mat = UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque, Outer);
+        Mat->SetTextureParameterValue(TEXT("Artwork"), Texture);
+        Mat->SetScalarParameterValue(TEXT("Roughness"), Styles[Style].Roughness);
+        Mat->SetScalarParameterValue(TEXT("Metallic"), Styles[Style].Metallic);
+        Mat->SetScalarParameterValue(TEXT("Specular"), Styles[Style].Specular);
+        Mat->SetScalarParameterValue(TEXT("Emissive"), Styles[Style].Emissive);
+        return Mat;
+    };
+
+    TMap<int32, UMaterialInstanceDynamic*> NaniteLayerMaterials;
     int32 Solid=0,HardSolid=0,TyreSolid=0,Decor=8;
     FBatch StructureCollision;
     int32 StructureCollisionTris=0, KnockableBoards=0;
-    // Spatially partition vertical non-collision venue structures into 600 m tiles
-    // so camera frustum culling and VSM shadow-page marking only touch nearby
-    // buildings instead of rasterizing all 1.07M venue triangles into every page.
+
+    // Procedural fallback tiling (only populated if offline-cooked Nanite assets are absent).
     constexpr double TileSizeCm = 60000.0;
     TMap<FIntPoint, UProceduralMeshComponent*> VenueTiles;
     TMap<FIntPoint, int32> TileSections;
@@ -91,6 +221,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         TileSections.Add(Key, 0);
         return Comp;
     };
+
     for (int32 Layer=0; Layer<Count; ++Layer)
     {
         int32 Id=0,N=0,M=0,Style=0;
@@ -103,7 +234,6 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         const bool bHardWall=Role==TourTrackCollision::EVenueLayerRole::HardWall;
         const bool bTyreWall=Role==TourTrackCollision::EVenueLayerRole::TyreWall;
         const bool bWall=bHardWall || bTyreWall;
-        const bool bMask=Styles[Style].bWire;
         FBatch Local;
         FBatch& Batch=bGlass ? GlassBatch : Local;
         const int32 Start=Batch.Points.Num();
@@ -148,12 +278,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         if (Role==TourTrackCollision::EVenueLayerRole::KnockableBoard &&
             Scene && CollisionSink && CollisionSink->KnockableProps)
         {
-            auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Scene->GetOwner());
-            Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
-            Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
-            Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
-            Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
-            Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
+            auto* Mat = CreateLayerMat(Id, Style, Texture, Scene->GetOwner());
             KnockableBoards+=TourTrackCollision::SpawnKnockableMeshProps(
                 Scene->GetOwner(),Scene->GetAttachParent(),Batch,Mat,
                 CollisionSink->KnockablePhysMat,4.5f,*CollisionSink->KnockableProps);
@@ -162,50 +287,52 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
 
         if (!bWall && !bGround && Structures)
         {
-            auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Structures);
-            Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
-            Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
-            Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
-            Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
-            Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
-            TMap<FIntPoint, TArray<int32>> CellTris;
-            for (int32 T = 0; T < Batch.Indices.Num(); T += 3)
+            auto* Mat = CreateLayerMat(Id, Style, Texture, Structures);
+            if (bUseNaniteStructures)
             {
-                const int32 I0 = Batch.Indices[T], I1 = Batch.Indices[T+1], I2 = Batch.Indices[T+2];
-                const FVector Centroid = (Batch.Points[I0] + Batch.Points[I1] + Batch.Points[I2]) * (1.0 / 3.0);
-                const FIntPoint Key(FMath::FloorToInt(Centroid.X / TileSizeCm), FMath::FloorToInt(Centroid.Y / TileSizeCm));
-                TArray<int32>& Dest = CellTris.FindOrAdd(Key);
-                Dest.Append({I0, I1, I2});
+                NaniteLayerMaterials.Add(Id, Mat);
             }
-            for (const TPair<FIntPoint, TArray<int32>>& Pair : CellTris)
+            else
             {
-                UProceduralMeshComponent* TileComp = GetVenueTile(Pair.Key);
-                int32& SecIdx = TileSections[Pair.Key];
-                FBatch CellBatch;
-                TMap<int32, int32> Remap;
-                const TArray<int32>& SrcIdx = Pair.Value;
-                CellBatch.Indices.Reserve(SrcIdx.Num());
-                for (int32 VIdx : SrcIdx)
+                TMap<FIntPoint, TArray<int32>> CellTris;
+                for (int32 T = 0; T < Batch.Indices.Num(); T += 3)
                 {
-                    int32* Mapped = Remap.Find(VIdx);
-                    if (!Mapped)
-                    {
-                        const int32 NewIdx = CellBatch.Points.Add(Batch.Points[VIdx]);
-                        CellBatch.Normals.Add(Batch.Normals[VIdx]);
-                        CellBatch.Tangents.Add(Batch.Tangents[VIdx]);
-                        CellBatch.Colors.Add(Batch.Colors[VIdx]);
-                        CellBatch.UVs.Add(Batch.UVs[VIdx]);
-                        Remap.Add(VIdx, NewIdx);
-                        CellBatch.Indices.Add(NewIdx);
-                    }
-                    else
-                    {
-                        CellBatch.Indices.Add(*Mapped);
-                    }
+                    const int32 I0 = Batch.Indices[T], I1 = Batch.Indices[T+1], I2 = Batch.Indices[T+2];
+                    const FVector Centroid = (Batch.Points[I0] + Batch.Points[I1] + Batch.Points[I2]) * (1.0 / 3.0);
+                    const FIntPoint Key(FMath::FloorToInt(Centroid.X / TileSizeCm), FMath::FloorToInt(Centroid.Y / TileSizeCm));
+                    TArray<int32>& Dest = CellTris.FindOrAdd(Key);
+                    Dest.Append({I0, I1, I2});
                 }
-                CellBatch.Publish(TileComp, false, SecIdx);
-                TileComp->SetMaterial(SecIdx, Mat);
-                ++SecIdx;
+                for (const TPair<FIntPoint, TArray<int32>>& Pair : CellTris)
+                {
+                    UProceduralMeshComponent* TileComp = GetVenueTile(Pair.Key);
+                    int32& SecIdx = TileSections[Pair.Key];
+                    FBatch CellBatch;
+                    TMap<int32, int32> Remap;
+                    const TArray<int32>& SrcIdx = Pair.Value;
+                    CellBatch.Indices.Reserve(SrcIdx.Num());
+                    for (int32 VIdx : SrcIdx)
+                    {
+                        int32* Mapped = Remap.Find(VIdx);
+                        if (!Mapped)
+                        {
+                            const int32 NewIdx = CellBatch.Points.Add(Batch.Points[VIdx]);
+                            CellBatch.Normals.Add(Batch.Normals[VIdx]);
+                            CellBatch.Tangents.Add(Batch.Tangents[VIdx]);
+                            CellBatch.Colors.Add(Batch.Colors[VIdx]);
+                            CellBatch.UVs.Add(Batch.UVs[VIdx]);
+                            Remap.Add(VIdx, NewIdx);
+                            CellBatch.Indices.Add(NewIdx);
+                        }
+                        else
+                        {
+                            CellBatch.Indices.Add(*Mapped);
+                        }
+                    }
+                    CellBatch.Publish(TileComp, false, SecIdx);
+                    TileComp->SetMaterial(SecIdx, Mat);
+                    ++SecIdx;
+                }
             }
         }
         else
@@ -231,17 +358,23 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                 Mesh=Scene;
                 Section=Decor++;
             }
+
+            if (Structures && ((bHardWall && bUseNaniteGuardrails) || (bTyreWall && bUseNaniteTyreWalls)))
+            {
+                NaniteLayerMaterials.Add(Id, CreateLayerMat(Id, Style, Texture, Structures));
+            }
+
             if (Mesh)
             {
-                auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Mesh);
-                Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
-                Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
-                Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
-                Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
-                Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
                 Batch.Publish(Mesh,bWall,Section);
                 if (bGround && GroundSections) GroundSections->Add(Section);
-                Mesh->SetMaterial(Section,Mat);
+                const bool bCollisionOnlyWall =
+                    (bHardWall && bUseNaniteGuardrails) || (bTyreWall && bUseNaniteTyreWalls);
+                if (!bCollisionOnlyWall)
+                {
+                    auto* Mat = CreateLayerMat(Id, Style, Texture, Mesh);
+                    Mesh->SetMaterial(Section,Mat);
+                }
             }
         }
         if (Role==TourTrackCollision::EVenueLayerRole::SolidStructure &&
@@ -250,6 +383,99 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             StructureCollisionTris+=TourTrackCollision::AppendStructureCollision(StructureCollision,Id,Batch);
         }
     }
+
+    // Spawn offline-cooked Nanite StaticMesh components for VenueStructures,
+    // Guardrails, TyreWalls, and Glass with full VSM + Lumen Surface Cache support.
+    if (Structures && !NaniteEntries.IsEmpty())
+    {
+        int32 SpawnedMeshes = 0;
+        int32 SpawnedTris = 0;
+        UStaticMeshComponent* GlassComp = nullptr;
+
+        for (const FVenueNaniteEntry& Entry : NaniteEntries)
+        {
+            const bool bActive =
+                ((Entry.Category == EVenueNaniteCat::StructOpaque || Entry.Category == EVenueNaniteCat::StructWire) && bUseNaniteStructures) ||
+                (Entry.Category == EVenueNaniteCat::Guardrail && bUseNaniteGuardrails) ||
+                (Entry.Category == EVenueNaniteCat::TyreWall && bUseNaniteTyreWalls) ||
+                (Entry.Category == EVenueNaniteCat::Glass && bUseNaniteGlass);
+            if (!bActive || !Entry.Mesh) continue;
+
+            const bool bIsWire = (Entry.Category == EVenueNaniteCat::StructWire);
+            auto* Comp = NewObject<UStaticMeshComponent>(Structures->GetOwner(), *Entry.AssetName);
+            Comp->SetMobility(EComponentMobility::Static);
+            Comp->SetupAttachment(Structures);
+            Comp->SetRelativeLocation(Entry.Origin);
+            Comp->SetStaticMesh(Entry.Mesh);
+            Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Comp->SetGenerateOverlapEvents(false);
+            Comp->SetCanEverAffectNavigation(false);
+            Comp->SetCastShadow(true);
+            // Solid buildings, guardrails, tyre walls, and glazing contribute to
+            // Lumen Surface Cache / Mesh Distance Fields for real GI bounce.
+            // Masked catch-fencing (M_Wire) skips SDF so thin wire panels do not
+            // create false opaque-wall ambient occlusion bands.
+            Comp->bAffectDistanceFieldLighting = !bIsWire;
+            Comp->bAffectDynamicIndirectLighting = true;
+            Comp->bVisibleInRayTracing = true;
+            Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+
+            if (Entry.Category == EVenueNaniteCat::Glass)
+            {
+                GlassComp = Comp;
+            }
+            else
+            {
+                const TArray<FStaticMaterial>& Slots = Entry.Mesh->GetStaticMaterials();
+                for (int32 SlotIdx = 0; SlotIdx < Slots.Num(); ++SlotIdx)
+                {
+                    const FString SlotName = Slots[SlotIdx].MaterialSlotName.ToString();
+                    if (SlotName.StartsWith(TEXT("L")))
+                    {
+                        const int32 LayerId = FCString::Atoi(*SlotName.Mid(1));
+                        if (UMaterialInstanceDynamic** FoundMID = NaniteLayerMaterials.Find(LayerId))
+                        {
+                            Comp->SetMaterial(SlotIdx, *FoundMID);
+                        }
+                    }
+                }
+            }
+            Comp->RegisterComponent();
+            ++SpawnedMeshes;
+            SpawnedTris += Entry.Tris;
+        }
+
+        // Convert collision-only barrier procedural meshes to invisible non-shadow-casters
+        // so VSM never marks a 5.89 km non-Nanite barrier into shadow pages.
+        if (bUseNaniteGuardrails && Walls)
+        {
+            Walls->SetVisibility(false);
+            Walls->SetHiddenInGame(true);
+            Walls->SetCastShadow(false);
+        }
+        if (bUseNaniteTyreWalls && CollisionSink && CollisionSink->TyreWalls)
+        {
+            CollisionSink->TyreWalls->SetVisibility(false);
+            CollisionSink->TyreWalls->SetHiddenInGame(true);
+            CollisionSink->TyreWalls->SetCastShadow(false);
+        }
+
+        if (NaniteResult)
+        {
+            NaniteResult->GlassComponent = GlassComp;
+            NaniteResult->bLoadedStructures = bUseNaniteStructures;
+            NaniteResult->bLoadedGuardrails = bUseNaniteGuardrails;
+            NaniteResult->bLoadedTyreWalls = bUseNaniteTyreWalls;
+            NaniteResult->MeshCount = SpawnedMeshes;
+            NaniteResult->TotalTris = SpawnedTris;
+        }
+
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR venue Nanite loaded meshes=%d tris=%d structs=%d guardrails=%d tyrewalls=%d glass=%d"),
+            SpawnedMeshes, SpawnedTris, int32(bUseNaniteStructures), int32(bUseNaniteGuardrails),
+            int32(bUseNaniteTyreWalls), int32(GlassComp != nullptr));
+    }
+
     if (CollisionSink && CollisionSink->Structures && !StructureCollision.Indices.IsEmpty())
     {
         StructureCollision.Publish(CollisionSink->Structures,true,0);

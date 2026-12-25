@@ -73,6 +73,7 @@ emit = node("Multiply",-260,540)
 wire(color,emit,"A")
 wire(scalar("Glow",0,-540,560),emit,"B")
 output(emit,"EMISSIVE_COLOR")
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
 save()
 
 # Physically based translucent automotive glazing preserving the existing

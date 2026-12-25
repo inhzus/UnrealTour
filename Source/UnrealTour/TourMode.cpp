@@ -744,7 +744,7 @@ void ATourDriver::EnterMenu()
     bTest=bProbe=bLapTest=bStraightTest=false;
     ThrottleInput=BrakeInput=SteeringInput=0.f;
     Speed=0.;
-    Lap.ResetRun(); Cue={}; Instruments.ResetRun(); Chase.Reset();
+    Lap.ResetRun(); TrackLimits.Reset(); Cue={}; Instruments.ResetRun(); Chase.Reset();
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     Chassis->SetSimulatePhysics(false);
@@ -1113,6 +1113,7 @@ void ATourDriver::ReturnToGrid()
     LastProgress=StalledSeconds=0;
     bRunning=false;
     Lap.ResetRun();
+    TrackLimits.Reset();
     Chase.Reset();
     Cue={};
     Instruments.ResetRun();
@@ -1555,10 +1556,40 @@ void ATourDriver::Tick(float Dt)
     BrakeInput=Brake;
     // The front tires use the filtered angle, which can lag a reversal.
     SteeringInput=bAutoDrive ? FMath::Clamp(Steer/Limit,-1.f,1.f) : Input;
-    const bool OnRoad=Road.Distance <= TourCircuit::FLayout::Width(Road.Edge);
     bRunning |= Pedal>.05f || Speed>1.;
+    bool OnRoad=true;
+    if (!bStraight)
+    {
+        double WheelExcessCm[4]={0.,0.,0.,0.};
+        const FVector2D Pos2D(Position.X,Position.Y);
+        const FVector2D Fwd2D=FVector2D(Forward.X,Forward.Y).GetSafeNormal();
+        const FVector2D Right2D(-Fwd2D.Y,Fwd2D.X);
+        const double LongOff[4]={Layout.Front,Layout.Front,-Layout.Rear,-Layout.Rear};
+        const double LatOff[4]={-Layout.HalfTrack,Layout.HalfTrack,-Layout.HalfTrack,Layout.HalfTrack};
+        for (int32 I=0; I<4; ++I)
+        {
+            const FVector2D WheelPos=Pos2D+Fwd2D*LongOff[I]+Right2D*LatOff[I];
+            const auto WP=Route.Project(WheelPos,Road.Edge);
+            const double HalfW=TourCircuit::FLayout::Width(WP.Edge);
+            const double SignedAcross=FVector2D::CrossProduct(WP.Tangent,WheelPos-WP.Point);
+            const double KerbProbe=SignedAcross>=0. ? (HalfW+51.5) : -(HalfW+51.5);
+            const bool bHasKerb=FTourChaseCamera::KerbAt(WP.Along,KerbProbe,HalfW)>.05;
+            const double LegalEdge=HalfW+(bHasKerb ? TourDrive::FTrackLimits::KerbWidthCm : 0.)
+                +TourDrive::FTrackLimits::TireTreadHalfCm;
+            WheelExcessCm[I]=WP.Distance-LegalEdge;
+        }
+        if (bRunning) OnRoad=TrackLimits.Update(Dt,WheelExcessCm);
+        else TrackLimits.Reset();
+    }
     const int32 PreviousCount=Lap.Count;
-    if (bRunning && !bStraight) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
+    const double PreviousLapProgress=Lap.Progress;
+    if (bRunning && !bStraight)
+    {
+        Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
+        // Reset off-track debounce cleanly on crossing Start/Finish onto a fresh lap.
+        if (Lap.Count!=PreviousCount || Lap.Progress+Route.Length*.5<PreviousLapProgress)
+            TrackLimits.Reset();
+    }
     if (bAutoDrive)
     {
         Leftmost=FMath::Min(Leftmost,SteeringInput);
@@ -2067,6 +2098,105 @@ bool FTourChecks::RunTest(const FString&)
     TestTrue(TEXT("50 m/s after a long frame stays valid"),L.bValid);
     L.Advance(.10,1000.,R.Length,true);
     TestFalse(TEXT("A long next frame cannot excuse a teleport"),L.bValid);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTrackLimitsTest,"UnrealTour.Drive.TrackLimits",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourTrackLimitsTest::RunTest(const FString&)
+{
+    using namespace TourDrive;
+    TArray<FVector> Samples;
+    ATourTrack::BuildCenterline(Samples);
+    FRoute R;
+    R.Init(Samples,ATourTrack::HalfWidth);
+    const TourCircuit::FLayout Course;
+
+    auto EvalCar = [&](FTrackLimits& Limits, double Dt, double Station, double LatOffsetCm)
+    {
+        const int32 EdgeIdx=Course.Sample(Station);
+        const FVector Center=Course.At(EdgeIdx);
+        const FVector Fwd=Course.Along(EdgeIdx);
+        const FVector Right=Course.Right(EdgeIdx);
+        const FVector2D Pos2D(Center.X+Right.X*LatOffsetCm,Center.Y+Right.Y*LatOffsetCm);
+        const FVector2D Fwd2D=FVector2D(Fwd.X,Fwd.Y).GetSafeNormal();
+        const FVector2D Right2D(-Fwd2D.Y,Fwd2D.X);
+        constexpr double Front=138., Rear=132., HalfTrack=92.;
+        const double LongOff[4]={Front,Front,-Rear,-Rear};
+        const double LatOff[4]={-HalfTrack,HalfTrack,-HalfTrack,HalfTrack};
+        double Excess[4]={};
+        for (int32 I=0; I<4; ++I)
+        {
+            const FVector2D WPos=Pos2D+Fwd2D*LongOff[I]+Right2D*LatOff[I];
+            const auto WP=R.Project(WPos,EdgeIdx);
+            const double HalfW=TourCircuit::FLayout::Width(WP.Edge);
+            const double Across=FVector2D::CrossProduct(WP.Tangent,WPos-WP.Point);
+            const double Probe=Across>=0. ? (HalfW+51.5) : -(HalfW+51.5);
+            const bool bKerb=FTourChaseCamera::KerbAt(WP.Along,Probe,HalfW)>.05;
+            const double Edge=HalfW+(bKerb ? FTrackLimits::KerbWidthCm : 0.)+FTrackLimits::TireTreadHalfCm;
+            Excess[I]=WP.Distance-Edge;
+        }
+        return Limits.Update(Dt,Excess);
+    };
+
+    // 1. Normal driving on Hamilton Straight stays valid.
+    FTrackLimits Limits;
+    FLap Lap;
+    Lap.ResetRun();
+    const double StraightHalfW=TourCircuit::FLayout::Width(Course.Sample(10000.));
+    TestTrue(TEXT("Centerline driving stays valid"),EvalCar(Limits,.05,10000.,0.));
+    // 2. Two wheels over the white line on a straight (inner 2 wheels still on asphalt) stays valid.
+    TestTrue(TEXT("Two wheels over white line stays valid (FIA rule)"),EvalCar(Limits,.05,10000.,StraightHalfW));
+
+    // 3. Drive smoothly from grid to Abbey (Bend 0) and ride the legal apex kerb:
+    // car center is past asphalt HalfWidth, yet inner wheels remain on asphalt/kerb -> strictly legal!
+    const auto& Bend=Course.Bends[0];
+    const double ApexStation=(Bend.Entry+Bend.Exit)*.5;
+    const double ApexHalfW=TourCircuit::FLayout::Width(Course.Sample(ApexStation));
+    const double InsideSign=Bend.SignedAngle>=0. ? 1. : -1.;
+    for (double S=200.; S<ApexStation; S+=200.)
+        Lap.Advance(.05,S,R.Length,true);
+    for (int32 K=0; K<10; ++K)
+    {
+        const bool Ok=EvalCar(Limits,.05,ApexStation,InsideSign*(ApexHalfW+85.));
+        TestTrue(TEXT("Riding legal painted kerb stays valid"),Ok);
+        Lap.Advance(.05,ApexStation+K*50.,R.Length,Ok);
+    }
+    TestTrue(TEXT("Lap remains valid after kerb riding"),Lap.bValid);
+
+    // 4. Brief <0.25s tiny 4-wheel graze does not falsely invalidate.
+    Limits.Reset();
+    const double SlightOut=StraightHalfW+92.+FTrackLimits::TireTreadHalfCm+25.; // all 4 wheels 25cm past white line
+    TestTrue(TEXT("Single-frame 25cm graze absorbed by debounce"),EvalCar(Limits,.05,12000.,SlightOut));
+    TestTrue(TEXT("Returning to asphalt resets debounce"),EvalCar(Limits,.05,12100.,0.));
+
+    // 5. Sustained >=0.25s 4-wheel off-track excursion invalidates the lap.
+    Limits.Reset();
+    bool SustainedOk=true;
+    for (int32 K=0; K<6; ++K) SustainedOk=EvalCar(Limits,.05,13000.+K*40.,SlightOut);
+    TestFalse(TEXT("Sustained 4-wheel off-track triggers invalid"),SustainedOk);
+    Lap.Advance(.05,13300.,R.Length,SustainedOk);
+    TestFalse(TEXT("Lap marked invalid after sustained 4-wheel off-track"),Lap.bValid);
+
+    // 6. Deep 4-wheel corner cut (>=1.0 m beyond limit) invalidates immediately.
+    Limits.Reset();
+    const double DeepCut=StraightHalfW+92.+FTrackLimits::TireTreadHalfCm+120.;
+    TestFalse(TEXT("Deep 4-wheel corner cut invalidates immediately"),EvalCar(Limits,.01,15000.,DeepCut));
+
+    // 7. Crossing Start/Finish resets cleanly so the next lap starts valid and counts cleanly.
+    Limits.Reset();
+    Lap.Advance(.05,R.Length-150.,R.Length,true);
+    Lap.Advance(.05,50.,R.Length,true);
+    TestTrue(TEXT("Crossing Start/Finish resets Lap.bValid for the next lap"),Lap.bValid);
+    TestEqual(TEXT("Invalidated lap did not increment completed count"),Lap.Count,0);
+    // Complete a full clean lap after reset and confirm it is credited.
+    for (int32 I=1; I<=Samples.Num(); ++I)
+    {
+        const auto OnRoute=R.Project(FVector2D(Samples[I%Samples.Num()]));
+        Lap.Advance(.1,OnRoute.Along,R.Length,true);
+    }
+    TestTrue(TEXT("Subsequent clean lap stays valid"),Lap.bValid);
+    TestEqual(TEXT("Subsequent clean lap is credited"),Lap.Count,1);
     return true;
 }
 #endif

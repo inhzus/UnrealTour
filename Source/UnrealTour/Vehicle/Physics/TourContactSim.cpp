@@ -335,7 +335,10 @@ void FTourContactSim::Finish(double Dt)
     {
         if (!Count && SkippedStale>0) return;
         UE_LOG(LogTemp,Warning,TEXT("TOUR contact time mismatch step=%.6f frame=%.6f samples=%d"),Time,Dt,Count);
-        Car.Lap.bValid=false;
+        // Only invalidate in deterministic fixed-step benchmarks; real-time GPU/UI
+        // frame hitches cap Chaos substep time < Dt and must never falsely flag LAP INVALID.
+        if (Car.bRunning && (Car.bLapTest || Car.AutoLapGoal>0))
+            Car.Lap.bValid=false;
         if (!Count) return;
     }
     Contacts=0;

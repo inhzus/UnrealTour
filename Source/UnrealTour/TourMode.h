@@ -89,6 +89,7 @@ public:
     bool IsGT3() const { return bGT3; }
     TourDrive::FRoute Route;
     TourDrive::FLap Lap;
+    TourDrive::FTrackLimits TrackLimits;
     FTourTelemetry Instruments;
     float ThrottleInput=0, BrakeInput=0, SteeringInput=0;
     TourDrive::FBrakeCue Cue;

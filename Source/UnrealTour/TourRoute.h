@@ -131,4 +131,42 @@ namespace TourDrive
             }
         }
     };
+
+    // FIA-style four-wheels-out track-limit evaluator.
+    // A wheel stays in-bounds while touching the asphalt, white line, or active
+    // painted kerb band. Only when all four wheels cross outside does the car
+    // leave track limits (with a brief debounce for tiny grazes and immediate
+    // invalidation for clear corner cuts / deep off-track excursions).
+    struct FTrackLimits
+    {
+        static constexpr double KerbWidthCm = 103.0;
+        static constexpr double TireTreadHalfCm = 16.0;
+        static constexpr double ImmediateCutCm = 100.0;
+        static constexpr double GraceSeconds = 0.25;
+
+        double OffTrackSeconds = 0.0;
+
+        void Reset() { OffTrackSeconds = 0.0; }
+
+        // Each wheel supplies its excess distance past its legal track edge in cm
+        // (<= 0 means inside track limits on asphalt or legal kerb).
+        // Returns true while within track limits, false once violated.
+        bool Update(double Dt, const double WheelExcessCm[4])
+        {
+            double MinExcess = WheelExcessCm[0];
+            for (int32 I = 1; I < 4; ++I) MinExcess = FMath::Min(MinExcess, WheelExcessCm[I]);
+            if (MinExcess <= 0.0)
+            {
+                OffTrackSeconds = 0.0;
+                return true;
+            }
+            if (MinExcess >= ImmediateCutCm)
+            {
+                OffTrackSeconds = GraceSeconds;
+                return false;
+            }
+            OffTrackSeconds += FMath::Max(0.0, Dt);
+            return OffTrackSeconds < GraceSeconds;
+        }
+    };
 }

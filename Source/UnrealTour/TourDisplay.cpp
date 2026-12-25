@@ -906,15 +906,16 @@ void ATourDisplay::DrawHUD()
     }
 
     // --- TOP-CENTER: Flagship Lap Timing Telemetry ---
+    const bool bLapInvalid = !Lap.bValid && Lap.Elapsed > 0.;
     Rect(Mid - 120, 22, 240, 1, HudSpec);
-    Label(ClockText(Lap.Elapsed), Mid, 44, 27, Lap.bValid ? White : Amber, TEXT("Bold"), true, 20, true);
+    Label(ClockText(Lap.Elapsed), Mid, 44, 27, bLapInvalid ? Amber : White, TEXT("Bold"), true, 20, true);
     // Razor-thin glowing lap progress bar
     Rect(Mid - 130, 64, 260, 2.5f, HudSrgb(255, 255, 255, 0.14f));
     const float Prog = FMath::Clamp(float(Lap.Previous / Car->Route.Length), 0.f, 1.f);
     if (Prog > 0.002f)
     {
         const float PW = FMath::Max(3.f, 260 * Prog);
-        Rect(Mid - 130, 64, PW, 2.5f, Lap.bValid ? Ice : Amber);
+        Rect(Mid - 130, 64, PW, 2.5f, bLapInvalid ? Amber : Ice);
         Rect(Mid - 130 + PW - 2, 63, 2, 4.5f, White);
     }
     Label(TEXT("LAST"), Mid - 114, 83, 8.5f, HudDim, TEXT("Bold"), true, 140);
@@ -924,7 +925,7 @@ void ATourDisplay::DrawHUD()
     Label(Lap.Best > 0 ? ClockText(Lap.Best) : TEXT("-:--.---"), Mid + 86, 83, 11.5f, White, TEXT("Regular"), true, 10, true);
 
     // Docked Sector + Live Delta Micro-Ribbon
-    if (!Lap.bValid || Car->bWrongWay)
+    if (bLapInvalid || Car->bWrongWay)
     {
         Rect(Mid - 68, 98, 136, 23, HudSrgb(168, 28, 22, 0.88f));
         Rect(Mid - 68, 98, 136, 1.5f, HudRed);

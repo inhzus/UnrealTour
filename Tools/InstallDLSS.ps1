@@ -8,6 +8,7 @@ param(
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Plugins = @('DLSS', 'StreamlineCore', 'StreamlineNGXCommon', 'StreamlineDLSSG', 'StreamlineReflex')
@@ -39,11 +40,14 @@ function Test-HasNvidiaGpu {
 
 function Test-ArchiveValid([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path) -or !(Test-Path -LiteralPath $Path)) { return $false }
-    try {
-        return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $ExpectedSha256
-    } catch {
-        return $false
+    for ($Attempt = 0; $Attempt -lt 2; ++$Attempt) {
+        try {
+            return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $ExpectedSha256
+        } catch {
+            if ($Attempt -eq 0) { Start-Sleep -Milliseconds 300 }
+        }
     }
+    return $false
 }
 
 try {
@@ -86,7 +90,12 @@ try {
             New-Item -ItemType Directory -Force $SharedCacheDir | Out-Null
             $TempZip = "$SharedCacheZip.part"
             Write-Host "Provisioning NVIDIA DLSS 4.5 UE 5.9 plugins into local cache ($SharedCacheZip)..."
-            Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip
+            if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                & curl.exe -fsSL --retry 2 -o $TempZip $DownloadUrl
+                if ($LASTEXITCODE) { throw "curl.exe failed with exit code $LASTEXITCODE" }
+            } else {
+                Invoke-WebRequest -UseBasicParsing -Uri $DownloadUrl -OutFile $TempZip
+            }
             if (!(Test-ArchiveValid $TempZip)) {
                 Remove-Item -Force $TempZip -ErrorAction SilentlyContinue
                 throw 'Unexpected NVIDIA archive SHA-256. Verify the download before proceeding.'

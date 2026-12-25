@@ -107,14 +107,14 @@ namespace
             if (!FindMenuHarness(H)) return false;
             if (!bReady)
             {
-                // Wait for the HUD, stage and orthographic view to be live.
+                // Wait for the HUD, stage and perspective showroom to be live.
                 if (!H.Car->IsInMenu() || H.Hud->LastHUDRenderTime <= 0.f || H.World->TimeSeconds < 0.35f) return false;
                 ATourMenuStage* Stage = H.Car->MenuStage;
                 if (!Stage || !Stage->IsInitialized() || Stage->GetMapMesh().TriangleCount() < 40000) return false;
                 if (!H.PC->PlayerCameraManager) return false;
                 const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
-                if (POV.ProjectionMode != ECameraProjectionMode::Orthographic || POV.OrthoWidth < 1500.f) return false;
-                if (FVector::Dist(POV.Location, FVector(ATourMenuStage::MapOriginX, 0., 0.)) > 6000.) return false;
+                if (POV.ProjectionMode != ECameraProjectionMode::Perspective || POV.FOV < 30.f || POV.FOV > 65.f) return false;
+                if (FVector::Dist(POV.Location, Stage->GetShowroomView().GetLocation()) > 1.) return false;
                 if (Stage->GetStageClock() < 0.2) return false;
                 bReady = true;
             }
@@ -180,11 +180,11 @@ namespace
                 if (!Stage) return Fail(TEXT("Menu stage is missing"));
                 if (Stage->GetMapMesh().TriangleCount() < 40000) return Fail(TEXT("Track relief mesh is too small"));
                 if (Stage->GetRebuildCount() < 1 || Stage->GetBuiltTrackId() != TEXT("silverstone-2024-gp")) return Fail(TEXT("Track relief was not built from Silverstone data"));
-                if (!Stage->GetPreviewTexture() || !Stage->HasPreviewCar()) return Fail(TEXT("3D showroom preview is not live"));
+                if (FVector::Dist(Stage->GetShowroomView().GetLocation(),Stage->GetPreviewCarLocation()) < 500. || !Stage->HasPreviewCar()) return Fail(TEXT("3D showroom preview is not live"));
                 if (Stage->GetMapMesh().MaxZ - Stage->GetMapMesh().MinZ < 25.f) return Fail(TEXT("Track relief lacks elevation"));
                 const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
-                if (POV.ProjectionMode != ECameraProjectionMode::Orthographic || POV.OrthoWidth < 1500.f)
-                    return Fail(TEXT("Menu camera is not orthographic over the track"));
+                if (POV.ProjectionMode != ECameraProjectionMode::Perspective || POV.FOV < 30.f || POV.FOV > 65.f)
+                    return Fail(TEXT("Menu camera is not framed on the live showroom"));
                 for (const TCHAR* Name : {TEXT("MenuStart"), TEXT("MenuSettings"), TEXT("MenuQuit"), TEXT("MenuVehiclePrev"), TEXT("MenuVehicleNext"),
                      TEXT("MenuTrackPrev"), TEXT("MenuTrackNext"), TEXT("MenuVariationPrev"), TEXT("MenuVariationNext"),
                      TEXT("MenuMapViewPrev"), TEXT("MenuMapViewNext"), TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3")})
@@ -288,8 +288,8 @@ namespace
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit) return Fail(TEXT("Gamepad D-pad Left did not return to Orbit"));
             });
-            Click({256,210},TEXT("OpenVehicle"));
-            Click({230,435},TEXT("MenuPaint1"));
+            Click({690,55},TEXT("OpenVehicle"));
+            Click({888,776},TEXT("MenuPaint1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=1)
@@ -301,9 +301,31 @@ namespace
                 if (H.Car->MenuPage!=TourMenu::EPage::Home || H.Car->Menu.Paint!=0)
                     return Fail(TEXT("Back did not restore the original paint"));
             });
-            Click({256,345},TEXT("OpenTrack"));
-            Click({200,438},TEXT("View1"));
-            Click({250,662},TEXT("Details"));
+            Click({844,55},TEXT("OpenTrack"));
+            Click({326,776},TEXT("RaceMode1"));
+            Click({960,790},TEXT("MoreAI"));
+            Click({1092,790},TEXT("Difficulty"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race || H.Car->Menu.AICount!=3 ||
+                    H.Car->Settings.AiDifficulty==H.Car->DifficultyBeforeEdit)
+                    return Fail(TEXT("Session controls did not change grid and difficulty"));
+            });
+            Click({500,776},TEXT("RaceMode2"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Spectate || TourMenu::TotalGridCars(H.Car->Menu)!=3)
+                    return Fail(TEXT("Spectator grid included a human player"));
+                DispatchKeyDown(H,EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Solo || H.Car->Settings.AiDifficulty!=H.Car->DifficultyBeforeEdit)
+                    return Fail(TEXT("Cancel did not restore the session"));
+            });
+            Click({844,55},TEXT("OpenTrack"));
+            Click({268,684},TEXT("View1"));
+            Click({554,684},TEXT("Details"));
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
@@ -322,8 +344,8 @@ namespace
                     !H.Car->bMenuDetails || H.Car->Menu.MapView!=TourMenu::EMapView::TopDown)
                     return Fail(TEXT("Start did not close Settings and restore the track guide"));
             });
-            Click({250,737},TEXT("Confirm"));
-            Click({256,670},TEXT("MenuSettings"));
+            Click({1350,773},TEXT("Confirm"));
+            Click({995,55},TEXT("MenuSettings"));
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home ||
@@ -331,14 +353,14 @@ namespace
                     return Fail(TEXT("Settings click or camera confirmation failed"));
                 DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
             });
-            Click(FVector2D(336, 277), TEXT("MenuPaint2"));
+            Click(FVector2D(185, 269), TEXT("MenuPaint2"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Paint != 2) return Fail(TEXT("Paint swatch click did not select the third paint"));
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint)) return Fail(TEXT("Paint swatch click did not focus Paint"));
             });
             // Click Start Drive: the menu closes and the real drive session begins on the grid.
-            Click(FVector2D(256, 596), TEXT("MenuStart"));
+            Click(FVector2D(1350, 773), TEXT("MenuStart"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive did not close the menu"));
@@ -364,8 +386,8 @@ namespace
                 if (H.Car->Menu.Paint != 2) return Fail(TEXT("Menu paint selection was lost after returning to the menu"));
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Showroom preview car was not respawned"));
             });
-            Click({413,211},TEXT("MenuVehicleNext"));
-            Click({254,208},TEXT("OpenVehicle"));
+            Click({515,185},TEXT("MenuVehicleNext"));
+            Click({690,55},TEXT("OpenVehicle"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Vehicle != 1 || H.Car->Menu.Paint != 0)

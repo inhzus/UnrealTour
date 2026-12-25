@@ -438,6 +438,7 @@ void ATourDriver::SaveAndApplySettings()
 {
     const TourSettings::FTourSettings Previous = Settings;
     Settings = SettingsMenu.Draft;
+    DifficultyBeforeEdit = Settings.AiDifficulty;
     TourSettings::Validate(Settings);
     SettingsMenu.Draft = Settings;
     FString Error;
@@ -476,9 +477,9 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
         SettingsMenu.MoveCategory(-1);
     if (Pressed(EKeys::E) || Pressed(EKeys::PageDown) || Pressed(EKeys::Gamepad_RightShoulder))
         SettingsMenu.MoveCategory(1);
-    if (Pressed(EKeys::Up) || Pressed(EKeys::W) || Pressed(EKeys::Gamepad_DPad_Up))
+    if (Pressed(EKeys::MouseScrollUp) || Pressed(EKeys::Up) || Pressed(EKeys::W) || Pressed(EKeys::Gamepad_DPad_Up))
         SettingsMenu.MoveSelection(-1);
-    if (Pressed(EKeys::Down) || Pressed(EKeys::S) || Pressed(EKeys::Gamepad_DPad_Down))
+    if (Pressed(EKeys::MouseScrollDown) || Pressed(EKeys::Down) || Pressed(EKeys::S) || Pressed(EKeys::Gamepad_DPad_Down))
         SettingsMenu.MoveSelection(1);
     if (Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left))
         SettingsMenu.AdjustSelected(-1);
@@ -939,6 +940,12 @@ void ATourDriver::MenuMoveRaceMode(int32 Delta)
     SyncMenuStage(true);
 }
 
+void ATourDriver::CycleMenuDifficulty()
+{
+    if (Menu.RaceMode!=TourMenu::ERaceMode::Solo)
+        TourSettings::AdjustValue(Settings,TourSettings::ESettingId::AiDifficulty,1);
+}
+
 void ATourDriver::MenuSetAICount(int32 Count)
 {
     TourMenu::SetAICount(Menu,Count);
@@ -1350,6 +1357,7 @@ void ATourDriver::OpenMenuPage(TourMenu::EPage Page)
     if (Page==TourMenu::EPage::Home || MenuPage!=TourMenu::EPage::Home) return;
     MenuRepeatKey=FKey();
     MenuBeforeEdit=Menu;
+    DifficultyBeforeEdit=Settings.AiDifficulty;
     MenuPage=Page;
     bMenuDetails=false;
     MenuPreviewAt=Menu.Clock;
@@ -1360,7 +1368,7 @@ void ATourDriver::FinishMenuPage(bool bConfirm)
 {
     if (MenuPage==TourMenu::EPage::Home) return;
     const double Clock=Menu.Clock;
-    if (!bConfirm) Menu=MenuBeforeEdit;
+    if (!bConfirm) { Menu=MenuBeforeEdit; Settings.AiDifficulty=DifficultyBeforeEdit; }
     Menu.Clock=Clock;
     Menu.Focus=MenuBeforeEdit.Focus;
     bMenuDetails=false;
@@ -1460,7 +1468,6 @@ void ATourDriver::EnterMenu()
     MenuBenchStart=0.; MenuBenchFirst=0.; MenuBenchFrames=0; MenuBenchTimes.Reset();
     MenuBenchWarmFrames=0;
     SyncMenuStage(false);
-    if (MenuStage && FParse::Param(Cmd,TEXT("TourMenuNoCapture"))) MenuStage->SetCaptureEnabled(false);
     if (APlayerController* PC=Cast<APlayerController>(GetController()))
     {
         PC->bShowMouseCursor=true;
@@ -1526,7 +1533,7 @@ void ATourDriver::ApplyMenuCamera()
         MenuTrackShowcaseState=bTrackShowcase;
         if (Circuit) Circuit->SetTrackRenderingVisible(bTrackShowcase);
         if (bTrackShowcase) FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
-        else FTourLookDev::ConfigureMenuCameraPostProcess(Camera->PostProcessSettings);
+        else FTourLookDev::ConfigureShowroomPostProcess(Camera->PostProcessSettings);
     }
     if (bTrackShowcase)
     {
@@ -1539,17 +1546,11 @@ void ATourDriver::ApplyMenuCamera()
         Camera->SetFieldOfView(Fov);
         return;
     }
-    FVector Location; FRotator Rotation;
-    float OrthoWidth=4000.f, Near=1.f, Far=12000.f;
-    MenuStage->GetCameraView(Aspect,Location,Rotation,OrthoWidth,Near,Far,false);
-    Camera->SetProjectionMode(ECameraProjectionMode::Orthographic);
-    Camera->SetAutoCalculateOrthoPlanes(false);
-    Camera->SetUpdateOrthoPlanes(false);
-    Camera->SetWorldLocationAndRotation(Location,Rotation);
-    Camera->SetOrthoWidth(OrthoWidth);
-    Camera->SetOrthoNearClipPlane(Near);
-    Camera->SetOrthoFarClipPlane(Far);
-    Camera->SetFieldOfView(80.f);
+    const FTransform& Hero=MenuStage->GetShowroomView();
+    Camera->SetProjectionMode(ECameraProjectionMode::Perspective);
+    Camera->SetWorldLocationAndRotation(Hero.GetLocation(),Hero.GetRotation());
+    Camera->SetFieldOfView(2.f*FMath::RadiansToDegrees(FMath::Atan(.303f*FMath::Max(1.f,Aspect/1.778f))));
+    Camera->PostProcessSettings.DepthOfFieldFocalDistance=1000.f;
 }
 
 void ATourDriver::RequestMenuShot(const FString& Name)
@@ -1557,7 +1558,7 @@ void ATourDriver::RequestMenuShot(const FString& Name)
     if (MenuShotDir.IsEmpty()) return;
     IFileManager::Get().MakeDirectory(*MenuShotDir,true);
     const FString Path=FPaths::Combine(MenuShotDir,Name+TEXT(".png"));
-    FScreenshotRequest::RequestScreenshot(Path,false,false);
+    FScreenshotRequest::RequestScreenshot(Path,true,false);
     UE_LOG(LogTemp,Display,TEXT("TOUR MENU shot %s paint=%s focus=%d view=%s stageClock=%.2f"),
         *Path,*TourMenu::GetPaint(Menu).Id,Menu.Focus,*TourMenu::MapViewId(Menu.MapView),MenuStage?MenuStage->GetStageClock():0.);
 }
@@ -1582,6 +1583,7 @@ void ATourDriver::TickMenu(float Dt)
             {EPage::Track,0,EMapView::Cinematic,false,TEXT("cinematic")},
             {EPage::Track,0,EMapView::TopDown,true,TEXT("track-details")},
             {EPage::Home,0,EMapView::Orbit,false,TEXT("settings")},
+            {EPage::Home,0,EMapView::Orbit,false,TEXT("credits")},
             {EPage::Home,0,EMapView::Orbit,false,TEXT("return")},
         };
         constexpr int32 StepCount=UE_ARRAY_COUNT(Steps);
@@ -1601,7 +1603,11 @@ void ATourDriver::TickMenu(float Dt)
                     OpenMenuPage(Steps[I].Page);
                     bMenuDetails=Steps[I].Details;
                     TourMenu::SetPaint(Menu,Steps[I].Paint);
-                    if (I==7) MenuOpenSettings();
+                    if (I==7 || I==8)
+                    {
+                        MenuOpenSettings();
+                        SettingsMenu.MoveCategory((I==7?2:6)-SettingsMenu.Category);
+                    }
                     TourMenu::SetMapView(Menu,Steps[I].View);
                     SyncMenuStage(false);
                 }
@@ -1689,6 +1695,13 @@ void ATourDriver::TickMenu(float Dt)
         MenuRepeatAt=Menu.Clock+.135;
         return true;
     };
+    if (MenuPage!=TourMenu::EPage::Vehicle)
+    {
+        if (Press(EKeys::R)||Press(EKeys::Gamepad_FaceButton_Top)) { MenuMoveRaceMode(1); return; }
+        if (Press(EKeys::N)||Press(EKeys::Gamepad_RightTrigger)) { MenuMoveAICount(1); return; }
+        if (Press(EKeys::Gamepad_LeftTrigger)) { MenuMoveAICount(-1); return; }
+        if (Press(EKeys::H)||Press(EKeys::Gamepad_RightThumbstick)) { CycleMenuDifficulty(); return; }
+    }
     if (MenuPage!=TourMenu::EPage::Home)
     {
         if (Press(EKeys::Tab)||Press(EKeys::Gamepad_FaceButton_Left)) bMenuDetails=!bMenuDetails;
@@ -1699,9 +1712,9 @@ void ATourDriver::TickMenu(float Dt)
                  Nav(EKeys::Left)||Nav(EKeys::A)||Nav(EKeys::Gamepad_DPad_Left)) MenuAdjust(-1);
         else if (Nav(EKeys::Down)||Nav(EKeys::S)||Nav(EKeys::Gamepad_DPad_Down)||
                  Nav(EKeys::Right)||Nav(EKeys::D)||Nav(EKeys::Gamepad_DPad_Right)) MenuAdjust(1);
-        else if (Press(EKeys::Gamepad_LeftShoulder)||Press(EKeys::Gamepad_RightShoulder))
+        else if (Press(EKeys::Q)||Press(EKeys::E)||Press(EKeys::Gamepad_LeftShoulder)||Press(EKeys::Gamepad_RightShoulder))
         {
-            const int Delta=Press(EKeys::Gamepad_LeftShoulder)?-1:1;
+            const int Delta=(Press(EKeys::Q)||Press(EKeys::Gamepad_LeftShoulder))?-1:1;
             if (MenuPage==TourMenu::EPage::Vehicle) TourMenu::MoveVehicle(Menu,Delta);
             else TourMenu::MoveTrack(Menu,Delta);
             SyncMenuStage(false);

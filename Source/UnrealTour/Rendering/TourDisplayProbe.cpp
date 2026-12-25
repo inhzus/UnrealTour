@@ -66,6 +66,13 @@ void StartDisplayProbe(ATourDriver& Driver)
         };
         if (HudShot)
         {
+            if (Driver.IsSpectatorSession())
+            {
+                if (Frame==165)
+                    FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HudShots")/(HudShotTag+TEXT("-normal.png")),true,false);
+                if (Frame>=180) FPlatformMisc::RequestExit(false);
+                return;
+            }
             if (Frame==30) Key(EKeys::W,true);
             const auto& P=Driver.Powertrain;
             const auto& Cue=Driver.Cue;

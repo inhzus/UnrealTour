@@ -57,11 +57,9 @@ public:
     virtual void DrawHUD() override;
     virtual void NotifyHitBoxClick(FName BoxName) override;
     static bool HandleSettingsClick(ATourDriver& Car,APlayerController* PC);
-    float CategoryMarker=-1.f;
-    void DrawSettingsScreen(const ATourDriver& Car);
-
-    // Main-menu rendering and mouse hitbox routing live in Menu/TourMenuUI.cpp.
-    float MenuMarker=-1.f;
-    void DrawMainMenu();
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     bool HandleMenuHitBox(FName BoxName);
+private:
+    TSharedPtr<class STourRoot> Root;
+    TSharedPtr<class SWidget> Layer;
 };

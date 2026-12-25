@@ -63,6 +63,8 @@ public:
     // Multi-car race session & spectator switching contract (consumed by HUD & UI Item 90).
     void MenuSetRaceMode(TourMenu::ERaceMode Mode);
     void MenuMoveRaceMode(int32 Delta);
+    void CycleMenuDifficulty();
+    TourSettings::EAIDifficulty DifficultyBeforeEdit=TourSettings::EAIDifficulty::Medium;
     void MenuSetAICount(int32 Count);
     void MenuMoveAICount(int32 Delta);
     TourMenu::ERaceMode GetActiveRaceMode() const { return ActiveRaceMode; }

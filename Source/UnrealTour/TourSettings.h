@@ -74,6 +74,7 @@ namespace TourSettings
     enum class ECameraView : uint8 { Close = 0, Far = 1, Hood = 2 };
     enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
     enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
+    enum class EPerfOverlayMode : uint8 { Off = 0, Compact = 1, Detailed = 2 };
 
     enum class ECategory : uint8
     {
@@ -104,6 +105,7 @@ namespace TourSettings
         FovOffset,
         HeightOffset,
         Hud,
+        PerfOverlay,
         WindowMode,
         Resolution,
         VSync,
@@ -154,6 +156,7 @@ namespace TourSettings
         double FovOffsetDeg = 0.0;
         double HeightOffsetCm = 0.0;
         bool bHud = true;
+        EPerfOverlayMode PerfOverlay = EPerfOverlayMode::Compact;
         ETourWindowMode WindowMode = ETourWindowMode::Default;
         FString Resolution = TEXT("default");
         bool bVSync = false;
@@ -255,6 +258,7 @@ namespace TourSettings
         TOptional<EAIDifficulty> AiDifficulty;
         TOptional<int32> AiSpeedCap;
         TOptional<bool> CornerAdvice;
+        TOptional<EPerfOverlayMode> PerfOverlay;
         TOptional<EUpscaler> Upscaler;
         TOptional<bool> RayReconstruction;
         TOptional<bool> Reflex;

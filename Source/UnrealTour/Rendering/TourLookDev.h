@@ -1,13 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../TourSettings.h"
 
-namespace TourSettings
-{
-	struct FUpscaling;
-	struct FUpscalingCapabilities;
-	struct FUpscalingApplyResult;
-}
 class AActor;
 class UDecalComponent;
 class UDirectionalLightComponent;
@@ -20,6 +15,16 @@ struct FPostProcessSettings;
 
 namespace TourLookDev
 {
+	struct FTourUpscalingState
+	{
+		TourSettings::EUpscaler ResolvedMode = TourSettings::EUpscaler::Native;
+		bool bActiveDlss = false;
+		bool bRayReconstruction = false;
+		bool bReflex = false;
+		int32 FrameGenMultiplier = 0; // 0 (off), 2, 3, or 4
+		float ScreenPercentage = 100.0f;
+	};
+
 	struct FAtmosphereComponents
 	{
 		UDirectionalLightComponent* Sun = nullptr;
@@ -38,6 +43,7 @@ class UNREALTOUR_API FTourLookDev
 {
 public:
 	static TourSettings::FUpscalingCapabilities QueryUpscalingCapabilities();
+	static TourLookDev::FTourUpscalingState GetActiveUpscalingState();
 	static TourSettings::FUpscalingApplyResult ApplyUpscaling(const TourSettings::FUpscaling& Options,
 		bool bRuntimeSwitch = false);
 	/**

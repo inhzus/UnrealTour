@@ -389,6 +389,10 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     {
         LastUpscalingApply = FTourLookDev::ApplyUpscaling(Settings.GetUpscaling(), !bStartup);
     }
+    if (PerfOverlay)
+    {
+        PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off && !bMenu);
+    }
     if (bStartup)
     {
         bPendingWindowApply = !SettingsCli.bDisplayCliOverride &&
@@ -501,11 +505,18 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
             CloseSettings();
     }
 }
+const TourPerf::FTourPerfOverlayStats& ATourDriver::GetPerfOverlayStats() const
+{
+    static const TourPerf::FTourPerfOverlayStats EmptyStats;
+    return PerfOverlay ? PerfOverlay->GetStats() : EmptyStats;
+}
+
 void ATourDriver::BeginPlay()
 {
     Super::BeginPlay();
     if (bParticipantCar) return;
     SessionOwner=this;
+    PerfOverlay=MakeUnique<TourPerf::FTourPerfOverlayCollector>(true);
 #if WITH_DEV_AUTOMATION_TESTS
     extern void StartDisplayProbe(ATourDriver&);
     if (!GIsEditor) StartDisplayProbe(*this);
@@ -566,6 +577,11 @@ void ATourDriver::InitDrive()
     // to the menu with M) is identical to the original BeginPlay path.
     DestroyGridParticipants();
     bMenu=false;
+    if (PerfOverlay)
+    {
+        PerfOverlay->Reset();
+        PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off);
+    }
     bInputReady=false;
     bUltra=bStraight=false;
     bBrakeAssistAid=false;
@@ -1410,6 +1426,7 @@ void ATourDriver::EnterMenu()
 {
     if (bMenu) return;
     // Tear down any active multi-car grid and drive session before showing the menu.
+    if (PerfOverlay) PerfOverlay->SetEnabled(false);
     DestroyGridParticipants();
     if (ContactSim) { ContactSim->Stop(); ContactSim.Reset(); }
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1748,6 +1765,19 @@ void ATourDriver::TickMenu(float Dt)
 
 void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (PerfOverlay)
+    {
+        const TourPerf::FTourPerfOverlayStats& S = PerfOverlay->GetStats();
+        if (PerfOverlay->IsEnabled() && S.bHasValidTiming && !GUsingNullRHI)
+        {
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR perf overlay summary fps=%.1f low1pct=%.1f frameMs=%.2f gtMs=%.2f rtMs=%.2f rhiMs=%.2f gpuMs=%.2f gpuUtil=%.0f%% validUtil=%d vram=%.0f/%.0fMB validVram=%d src=%d mode=%s samples=%u"),
+                S.FpsSmoothed, S.FpsOnePercentLow, S.FrameTimeMs, S.GameThreadMs, S.RenderThreadMs,
+                S.RhiThreadMs, S.GpuTimeMs, S.GpuUtilPercent, S.bGpuUtilValid ? 1 : 0,
+                S.VramUsedMb, S.VramBudgetMb, S.bVramValid ? 1 : 0, int32(S.GpuUtilSource), S.ModeTag, S.SampleCount);
+        }
+        PerfOverlay.Reset();
+    }
     if (!bParticipantCar) DestroyGridParticipants();
 #if WITH_DEV_AUTOMATION_TESTS
     if (Replay) Replay->Stop();
@@ -1980,6 +2010,15 @@ void ATourDriver::Tick(float Dt)
         }
     }
     if (!bMenuBlocking && Press(EKeys::B)) bShowCue=!bShowCue;
+    if (!GIsEditor && !bMenuBlocking && !bMenu && PC->WasInputKeyJustPressed(EKeys::F3))
+    {
+        using TourSettings::EPerfOverlayMode;
+        Settings.PerfOverlay = Settings.PerfOverlay == EPerfOverlayMode::Compact ? EPerfOverlayMode::Detailed
+            : Settings.PerfOverlay == EPerfOverlayMode::Detailed ? EPerfOverlayMode::Off
+            : EPerfOverlayMode::Compact;
+        if (PerfOverlay) PerfOverlay->SetEnabled(Settings.PerfOverlay != EPerfOverlayMode::Off);
+    }
+    if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
     if (!bMenuBlocking && Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
     if (RaceCars.Num()>1) UpdateRaceSession(Dt);

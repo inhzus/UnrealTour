@@ -294,6 +294,9 @@ namespace
         static const FChoiceSet Camera = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
+        static const FChoiceSet PerfOverlay = MakeChoices(
+            {TEXT("off"), TEXT("compact"), TEXT("detailed")},
+            {TEXT("Off"), TEXT("Compact (Default)"), TEXT("Detailed")});
         static const FChoiceSet Window = MakeChoices(
             {TEXT("default"), TEXT("fullscreen"), TEXT("windowed")},
             {TEXT("Launch Default"), TEXT("Fullscreen"), TEXT("Windowed")});
@@ -326,6 +329,7 @@ namespace
         switch (Id)
         {
         case ESettingId::CameraView: return Camera;
+        case ESettingId::PerfOverlay: return PerfOverlay;
         case ESettingId::WindowMode: return Window;
         case ESettingId::Resolution: return Resolution;
         case ESettingId::FpsCap: return Fps;
@@ -362,6 +366,11 @@ namespace
     const TCHAR* CameraKey(ECameraView View)
     {
         return View == ECameraView::Far ? TEXT("far") : View == ECameraView::Hood ? TEXT("hood") : TEXT("close");
+    }
+    const TCHAR* PerfOverlayKey(EPerfOverlayMode Mode)
+    {
+        return Mode == EPerfOverlayMode::Off ? TEXT("off")
+            : Mode == EPerfOverlayMode::Detailed ? TEXT("detailed") : TEXT("compact");
     }
     const TCHAR* WindowKey(ETourWindowMode Mode)
     {
@@ -486,6 +495,7 @@ namespace
         case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
+        case ESettingId::PerfOverlay: return PerfOverlayKey(S.PerfOverlay);
         case ESettingId::WindowMode: return WindowKey(S.WindowMode);
         case ESettingId::Resolution: return S.Resolution;
         case ESettingId::FpsCap: return FString::FromInt(S.FpsCap);
@@ -532,6 +542,11 @@ namespace
             if (Lower == TEXT("close")) { S.CameraView = ECameraView::Close; return true; }
             if (Lower == TEXT("far")) { S.CameraView = ECameraView::Far; return true; }
             if (Lower == TEXT("hood")) { S.CameraView = ECameraView::Hood; return true; }
+            return false;
+        case ESettingId::PerfOverlay:
+            if (Lower == TEXT("off") || Lower == TEXT("0") || Lower == TEXT("false")) { S.PerfOverlay = EPerfOverlayMode::Off; return true; }
+            if (Lower == TEXT("compact") || Lower == TEXT("1") || Lower == TEXT("on") || Lower == TEXT("default")) { S.PerfOverlay = EPerfOverlayMode::Compact; return true; }
+            if (Lower == TEXT("detailed") || Lower == TEXT("full") || Lower == TEXT("2")) { S.PerfOverlay = EPerfOverlayMode::Detailed; return true; }
             return false;
         case ESettingId::WindowMode:
             if (Lower == TEXT("default")) { S.WindowMode = ETourWindowMode::Default; return true; }
@@ -649,6 +664,8 @@ const TArray<FOptionDef>& Options()
             -30.0, 50.0, 5.0, false, TEXT("CM")},
         {ESettingId::Hud, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
             TEXT("Show the in-game HUD. Settings (F1) and its overlay stay available.")},
+        {ESettingId::PerfOverlay, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Performance Overlay"), TEXT("Display"), TEXT("PerfOverlay"),
+            TEXT("Real-time top-left performance telemetry (FPS, 1% low, frame times, GPU load & VRAM). Press F3 in-game to cycle.")},
         {ESettingId::WindowMode, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Window Mode"), TEXT("Display"), TEXT("WindowMode"),
             TEXT("Launch Default keeps launcher/engine windowing; Fullscreen/Windowed are applied with r.SetRes.")},
         {ESettingId::Resolution, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Resolution"), TEXT("Display"), TEXT("Resolution"),
@@ -767,6 +784,12 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, CameraKey(Settings.CameraView));
         return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Close Chase (Default)");
+    }
+    case ESettingId::PerfOverlay:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, PerfOverlayKey(Settings.PerfOverlay));
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Compact (Default)");
     }
     case ESettingId::WindowMode:
     {
@@ -891,6 +914,7 @@ void Validate(FTourSettings& S)
     if (static_cast<uint8>(S.AiDifficulty) > static_cast<uint8>(EAIDifficulty::High)) S.AiDifficulty = EAIDifficulty::Medium;
     S.BrakeMode = NormalizeBrakeMode(S.BrakeMode, false);
     if (static_cast<uint8>(S.CameraView) > static_cast<uint8>(ECameraView::Hood)) S.CameraView = ECameraView::Close;
+    if (static_cast<uint8>(S.PerfOverlay) > static_cast<uint8>(EPerfOverlayMode::Detailed)) S.PerfOverlay = EPerfOverlayMode::Compact;
     if (static_cast<uint8>(S.WindowMode) > static_cast<uint8>(ETourWindowMode::Windowed)) S.WindowMode = ETourWindowMode::Default;
     if (static_cast<uint8>(S.Quality) > static_cast<uint8>(EQualityPreset::Cinematic)) S.Quality = EQualityPreset::EngineDefault;
     if (static_cast<uint8>(S.Upscaler) > static_cast<uint8>(EUpscaler::DlssPerformance)) S.Upscaler = EUpscaler::Native;
@@ -924,7 +948,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         bLaunchControl == O.bLaunchControl && bCornerAdvice == O.bCornerAdvice &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
-        bHud == O.bHud && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
+        bHud == O.bHud && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
         UpscalingEquals(O) &&
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
@@ -1263,6 +1287,32 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(TEXT("TourCue"));
     }
 
+    FString PerfOverlayText;
+    if (FParse::Value(Stream, TEXT("TourPerfOverlay="), PerfOverlayText))
+    {
+        const FString Lower = LowerTrim(PerfOverlayText);
+        if (Lower == TEXT("off") || Lower == TEXT("0") || Lower == TEXT("false"))
+        {
+            Cli.PerfOverlay = EPerfOverlayMode::Off;
+            Add(TEXT("TourPerfOverlay=off"));
+        }
+        else if (Lower == TEXT("compact") || Lower == TEXT("1") || Lower == TEXT("on") || Lower == TEXT("default"))
+        {
+            Cli.PerfOverlay = EPerfOverlayMode::Compact;
+            Add(TEXT("TourPerfOverlay=compact"));
+        }
+        else if (Lower == TEXT("detailed") || Lower == TEXT("full") || Lower == TEXT("2"))
+        {
+            Cli.PerfOverlay = EPerfOverlayMode::Detailed;
+            Add(TEXT("TourPerfOverlay=detailed"));
+        }
+    }
+    if (FParse::Param(Stream, TEXT("TourNoPerfOverlay")))
+    {
+        Cli.PerfOverlay = EPerfOverlayMode::Off;
+        Add(TEXT("TourNoPerfOverlay"));
+    }
+
     FString UpscalerText;
     if (FParse::Value(Stream, TEXT("TourUpscaler="), UpscalerText))
     {
@@ -1403,6 +1453,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.AiDifficulty.IsSet()) Out.AiDifficulty = Cli.AiDifficulty.GetValue();
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
     if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
+    if (Cli.PerfOverlay.IsSet()) Out.PerfOverlay = Cli.PerfOverlay.GetValue();
     if (Cli.Upscaler.IsSet()) Out.Upscaler = Cli.Upscaler.GetValue();
     if (Cli.RayReconstruction.IsSet()) Out.bRayReconstruction = Cli.RayReconstruction.GetValue();
     if (Cli.Reflex.IsSet())
@@ -1569,11 +1620,11 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
-        S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, WindowKey(S.WindowMode), *S.Resolution,
+        S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
         S.MasterVolume, S.EngineVolume, S.TireVolume, S.WindVolume,

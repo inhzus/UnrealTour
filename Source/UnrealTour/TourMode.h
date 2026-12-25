@@ -11,6 +11,7 @@
 #include "TourRaceSession.h"
 #include "TourManual.h"
 #include "TourSettings.h"
+#include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
 
 #include "Menu/TourMenuModel.h"
@@ -131,6 +132,7 @@ public:
     TourSettings::FTourSettings Settings;
     TourSettings::FTourSettingsMenu SettingsMenu;
     TourSettings::FUpscalingApplyResult LastUpscalingApply;
+    const TourPerf::FTourPerfOverlayStats& GetPerfOverlayStats() const;
     FString SettingsPath;
     FString SettingsStatus;
     float SettingsStatusUntil=0.f;
@@ -258,4 +260,5 @@ private:
     bool bMenuBench=false;
     bool bMenuNoSave=false;
     TOptional<bool> MenuTrackShowcaseState;
+    TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
 };

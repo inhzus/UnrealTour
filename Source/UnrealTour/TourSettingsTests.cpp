@@ -43,7 +43,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         D.bCornerAdvice&&D.AiDifficulty==EAIDifficulty::Medium&&D.AiSpeedCapKph==0);
     TestTrue(TEXT("Default camera/display"),
         D.CameraView==ECameraView::Close&&FMath::IsNearlyZero(D.FovOffsetDeg)&&
-        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.WindowMode==ETourWindowMode::Default&&
+        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.PerfOverlay==EPerfOverlayMode::Compact&&
+        D.WindowMode==ETourWindowMode::Default&&
         D.Resolution==TEXT("default")&&!D.bVSync&&D.FpsCap==120&&
         D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds&&
         D.Upscaler==EUpscaler::Native&&!D.bReflex&&!D.bRayReconstruction&&D.FrameGeneration==0);
@@ -81,13 +82,14 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     }
 
     // Descriptor schema and category counts (GT3-only setup: PhysicsMode/BrakeMode retired from Settings UI).
-    TestEqual(TEXT("Option count"),Options().Num(),36);
+    TestEqual(TEXT("Option count"),Options().Num(),37);
     TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),3);
-    TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),15);
+    TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),16);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),3);
     TestEqual(TEXT("System options"),CategoryOptions(ECategory::System).Num(),3);
+    TestEqual(TEXT("PerfOverlay choice count"),ChoiceKeys(ESettingId::PerfOverlay).Num(),3);
     TestEqual(TEXT("Upscaler choice count"),ChoiceKeys(ESettingId::Upscaler).Num(),6);
     TestEqual(TEXT("FrameGeneration choice count"),ChoiceKeys(ESettingId::FrameGeneration).Num(),4);
     TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("PHYSICS & BRAKES"));
@@ -112,6 +114,10 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Edit=D;
     TestTrue(TEXT("Camera choice cycles"),AdjustValue(Edit,ESettingId::CameraView,1)&&
         Edit.CameraView==ECameraView::Far);
+    TestTrue(TEXT("PerfOverlay cycles Compact -> Detailed -> Off -> Compact"),
+        AdjustValue(Edit,ESettingId::PerfOverlay,1)&&Edit.PerfOverlay==EPerfOverlayMode::Detailed&&
+        AdjustValue(Edit,ESettingId::PerfOverlay,1)&&Edit.PerfOverlay==EPerfOverlayMode::Off&&
+        AdjustValue(Edit,ESettingId::PerfOverlay,1)&&Edit.PerfOverlay==EPerfOverlayMode::Compact);
     TestTrue(TEXT("Upscaler cycles through TSR and DLSS modes including Performance"),
         AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::TsrQuality&&
         AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::TsrBalanced&&
@@ -181,7 +187,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.TcLevel=.10; Custom.EscLevel=.60; Custom.VectorLevel=.50; Custom.bLaunchControl=false;
     Custom.bCornerAdvice=false; Custom.AiDifficulty=EAIDifficulty::High; Custom.AiSpeedCapKph=130;
     Custom.CameraView=ECameraView::Hood; Custom.FovOffsetDeg=6.; Custom.HeightOffsetCm=-15.;
-    Custom.bHud=false; Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
+    Custom.bHud=false; Custom.PerfOverlay=EPerfOverlayMode::Detailed;
+    Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
     Custom.bVSync=true; Custom.FpsCap=60; Custom.Quality=EQualityPreset::High;
     Custom.bReflections=false; Custom.bClouds=false;
     Custom.Upscaler=EUpscaler::DlssPerformance; Custom.bReflex=true;
@@ -201,6 +208,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Content.Contains(TEXT("[Brakes]"))&&Content.Contains(TEXT("Assist=1")));
     TestTrue(TEXT("File has assists/display/upscaling/audio/controls sections"),
         Content.Contains(TEXT("[Assists]"))&&Content.Contains(TEXT("[Display]"))&&
+        Content.Contains(TEXT("PerfOverlay=detailed"))&&
         Content.Contains(TEXT("[Upscaling]"))&&Content.Contains(TEXT("Mode=dlss_performance"))&&
         Content.Contains(TEXT("FrameGeneration=3"))&&
         Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]")));
@@ -224,7 +232,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Missing file leaves fallback"),Fallback.Equals(Custom));
     const FString BadPath=Dir/TEXT("BadSettingsTest.ini");
     FFileHelper::SaveStringToFile(
-        FString(TEXT("; comment\r\n[Physics]\r\nMode=bogus\r\nGripScale=2.5\r\nUnknown=1\r\n[Brakes]\r\nMode=weird\r\nABS=0\r\n[Audio]\r\nMaster=abc\r\nEngine=0.25\r\n[Display]\r\nFpsCap=17\r\nResolution=999x999\r\nmalformed line\r\n")),
+        FString(TEXT("; comment\r\n[Physics]\r\nMode=bogus\r\nGripScale=2.5\r\nUnknown=1\r\n[Brakes]\r\nMode=weird\r\nABS=0\r\n[Audio]\r\nMaster=abc\r\nEngine=0.25\r\n[Display]\r\nPerfOverlay=bogus\r\nFpsCap=17\r\nResolution=999x999\r\nmalformed line\r\n")),
         *BadPath,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     FTourSettings Bad=D;
     TestTrue(TEXT("Malformed file still loads"),LoadFromFile(Bad,BadPath,&Error));
@@ -234,6 +242,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestFalse(TEXT("Valid ABS key applied"),Bad.bAbs);
     TestTrue(TEXT("Invalid audio keeps default"),FMath::IsNearlyEqual(Bad.MasterVolume,1.));
     TestTrue(TEXT("Valid engine volume applied"),FMath::IsNearlyEqual(Bad.EngineVolume,.25));
+    TestTrue(TEXT("Invalid PerfOverlay keeps Compact default"),Bad.PerfOverlay==EPerfOverlayMode::Compact);
     TestTrue(TEXT("Invalid fps resolves to 120"),Bad.FpsCap==120);
     TestTrue(TEXT("Invalid resolution resolves to default"),Bad.Resolution==TEXT("default"));
     IFileManager::Get().Delete(*Path,false,true,true);
@@ -250,6 +259,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.AiDifficulty=static_cast<EAIDifficulty>(99);
     Bad2.PhysicsMode=static_cast<EPhysicsMode>(99);
     Bad2.CameraView=static_cast<ECameraView>(99);
+    Bad2.PerfOverlay=static_cast<EPerfOverlayMode>(99);
     Bad2.WindowMode=static_cast<ETourWindowMode>(99);
     Bad2.Quality=static_cast<EQualityPreset>(99);
     Bad2.Upscaler=static_cast<EUpscaler>(99);
@@ -266,6 +276,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
         Bad2.AiDifficulty==EAIDifficulty::Medium&&
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
+        Bad2.PerfOverlay==EPerfOverlayMode::Compact&&
         Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault&&
         Bad2.Upscaler==EUpscaler::Native&&Bad2.FrameGeneration==0);
     TestTrue(TEXT("Retired/unknown brake mode normalizes to race"),NormalizeBrakeMode(TEXT("road"),true)==TEXT("race")&&
@@ -387,6 +398,14 @@ bool FTourSettingsModelTest::RunTest(const FString&)
             SmokeResolved.Upscaler == EUpscaler::TsrBalanced &&
             !SmokeResolved.bRayReconstruction && !SmokeResolved.bReflex &&
             SmokeResolved.FrameGeneration == 0);
+
+        // PerfOverlay CLI overrides (-TourPerfOverlay=off|compact|detailed and -TourNoPerfOverlay).
+        const FCliOverrides PerfDetailedCli = ParseCommandLine(TEXT("-TourPerfOverlay=DETAILED"));
+        TestTrue(TEXT("CLI -TourPerfOverlay=DETAILED overrides saved"),
+            Resolve(D, SavedUpscale, PerfDetailedCli).PerfOverlay == EPerfOverlayMode::Detailed);
+        const FCliOverrides PerfOffCli = ParseCommandLine(TEXT("-TourNoPerfOverlay"));
+        TestTrue(TEXT("CLI -TourNoPerfOverlay sets Off"),
+            Resolve(D, SavedUpscale, PerfOffCli).PerfOverlay == EPerfOverlayMode::Off);
 
         // Capability probing must never crash in headless/nullrhi mode and returns clear reasons.
         FString Reason;

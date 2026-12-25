@@ -523,6 +523,26 @@ namespace
 			!FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) &&
 			!FApp::IsBenchmarking() && !FApp::UseFixedTimeStep();
 	}
+
+	TourLookDev::FTourUpscalingState GActiveUpscalingState;
+}
+
+TourLookDev::FTourUpscalingState FTourLookDev::GetActiveUpscalingState()
+{
+	TourLookDev::FTourUpscalingState Out = GActiveUpscalingState;
+	if (!Out.bActiveDlss && Out.ResolvedMode == TourSettings::EUpscaler::Native)
+	{
+		static const IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+		if (ScreenPct)
+		{
+			const float Pct = ScreenPct->GetFloat();
+			if (FMath::IsFinite(Pct) && Pct > 0.0f)
+			{
+				Out.ScreenPercentage = Pct;
+			}
+		}
+	}
+	return Out;
 }
 
 TourSettings::FUpscalingCapabilities FTourLookDev::QueryUpscalingCapabilities()
@@ -641,6 +661,12 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 		Result.StatusMessage = bRequestedDlss
 			? TEXT("TSR Native (100%) - DLSS unavailable in headless mode")
 			: FString::Printf(TEXT("TSR (%.0f%%)"), Result.AppliedScreenPercentage);
+		GActiveUpscalingState.ResolvedMode = Result.AppliedMode;
+		GActiveUpscalingState.bActiveDlss = false;
+		GActiveUpscalingState.bRayReconstruction = false;
+		GActiveUpscalingState.bReflex = false;
+		GActiveUpscalingState.FrameGenMultiplier = 0;
+		GActiveUpscalingState.ScreenPercentage = Result.AppliedScreenPercentage;
 		return Result;
 	}
 
@@ -739,6 +765,13 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 	Result.bReflexActive = bReflex;
 	Result.AppliedFrameGeneration = Multiplier;
 	Result.bRequiresRestart = false;
+
+	GActiveUpscalingState.ResolvedMode = Result.AppliedMode;
+	GActiveUpscalingState.bActiveDlss = bDlss;
+	GActiveUpscalingState.bRayReconstruction = bRR;
+	GActiveUpscalingState.bReflex = bReflex;
+	GActiveUpscalingState.FrameGenMultiplier = Multiplier;
+	GActiveUpscalingState.ScreenPercentage = Scale;
 
 	TArray<FString> Parts;
 	Parts.Add(FString::Printf(TEXT("%s (%.0f%%)"), bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale));

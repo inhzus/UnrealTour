@@ -71,6 +71,8 @@ struct FSuspensionLut
     double AntiDivePct[4]={};
     double AntiSquatPct[4]={};
     double RollCenterHeightM[4]={};
+    double TrailM[2]={};
+    double ScrubRadiusM[2]={};
     explicit FSuspensionLut(const TourSuspension::FVehicleGeometry& Geom)
     {
         for (int32 I=0; I<4; ++I)
@@ -79,6 +81,11 @@ struct FSuspensionLut
             AntiDivePct[I]=S0.AntiDivePct;
             AntiSquatPct[I]=S0.AntiSquatPct;
             RollCenterHeightM[I]=S0.RollCenterHeightM;
+            if (I<2)
+            {
+                TrailM[I]=S0.TrailM;
+                ScrubRadiusM[I]=S0.ScrubRadiusM;
+            }
             for (int32 K=0; K<Nodes; ++K)
             {
                 const double T=-.12+.24*(double(K)/double(Nodes-1));
@@ -972,18 +979,26 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             }
             Result.Rotation[I]+=Wheel.TreadMps*H/(bGT3Profile ? Prof.WheelRadiusM : TourUltra::FSpec::Radius);
         }
-        // Step 5: physical steering kingpin/aligning torque FFB & front-wheel
+        // Step 5 / Step 11B-3: physical steering kingpin/tie-rod torque FFB
+        // (front TrailM + ScrubRadiusM + GT3 speed-sensitive EPS) & front-wheel
         // gyroscopic precession torque under steering rate.
         if (Vehicle && Vehicle->bSteeringActive && !Vehicle->bPhysicsCompat)
         {
             TourSteering::FSteerGeometry SteerGeo;
             SteerGeo.WheelbaseM=WheelbaseM;
             SteerGeo.TrackM=bGT3Profile ? Prof.TrackM : 1.70;
-            const double FrontLatN=Power.Wheel[0].LateralN+Power.Wheel[1].LateralN;
-            const double FrontAlignNm=Power.Wheel[0].AlignTorqueNm+Power.Wheel[1].AlignTorqueNm;
-            const double MeanSlip=.5*(Result.Tires[0].SlipAngleRad+Result.Tires[1].SlipAngleRad);
-            const auto Ffb=TourSteering::FeedbackFromTire(FrontLatN,FrontAlignNm,MeanSlip,SteerGeo,
-                TourSteering::DefaultFfbPeakTorqueNm);
+            SteerGeo.MechanicalTrailM=.5*(SuspLut.TrailM[0]+SuspLut.TrailM[1]);
+            SteerGeo.ScrubRadiusM=.5*(SuspLut.ScrubRadiusM[0]+SuspLut.ScrubRadiusM[1]);
+            TourSteering::FAxleSteerForces Axle;
+            Axle.LeftFxN=Power.Wheel[0].LongitudinalN();
+            Axle.LeftFyN=Power.Wheel[0].LateralN;
+            Axle.LeftAlignTorqueNm=Power.Wheel[0].AlignTorqueNm;
+            Axle.RightFxN=Power.Wheel[1].LongitudinalN();
+            Axle.RightFyN=Power.Wheel[1].LateralN;
+            Axle.RightAlignTorqueNm=Power.Wheel[1].AlignTorqueNm;
+            Axle.MeanSlipAngleRad=.5*(Result.Tires[0].SlipAngleRad+Result.Tires[1].SlipAngleRad);
+            TourSteering::FEpsParams EpsParams;
+            const auto Ffb=TourSteering::FeedbackFromFrontAxle(Axle,SteerGeo,State.V.Size2D(),EpsParams);
             Power.SteeringWheelTorqueNm=Ffb.SteeringWheelTorqueNm;
             Power.FfbNormalized=Ffb.FfbNormalized;
             if (FMath::Abs(Vehicle->AssistSteerRateRadS)>1.e-4)

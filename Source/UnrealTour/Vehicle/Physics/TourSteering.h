@@ -7,16 +7,40 @@
 // keyboard/gamepad/pedal curves and bounded camera/vehicle motion feel hooks.
 namespace TourSteering
 {
+    // Step 11B-3 named SI constants with explicit provenance ([Real] / [Estimated] / [Tuned]).
+    inline constexpr double Gt3MechanicalTrailM=0.02467;           // [Real] m, MakeGT3() front caster 6.340 deg, R=0.340 m
+    inline constexpr double Gt3ScrubRadiusM=-0.01644;              // [Real] m, MakeGT3() front KPI 4.236 deg (negative = self-stabilizing)
+    inline constexpr double Su7MechanicalTrailM=0.01673;           // [Real] m, MakeSU7() front caster 4.160 deg, R=0.350 m
+    inline constexpr double Su7ScrubRadiusM=-0.01673;              // [Real] m, MakeSU7() front KPI 4.160 deg
+    inline constexpr double DefaultSteeringRatio=13.5;             // [Real] rad/rad, Huracan GT3 EVO2 rack ratio
+    inline constexpr double DefaultServoTorqueLimitNm=35.0;        // [Estimated] N*m, absolute rim torque safety clamp
+    inline constexpr double DefaultColumnInertiaKgM2=0.045;        // [Estimated] kg*m^2, GT3 rim + column + reflected rack/EPS rotor
+    inline constexpr double DefaultColumnDampingNmsPerRad=0.35;    // [Estimated] N*m*s/rad, column bearing + rack viscous seal damping
+    inline constexpr double DefaultColumnCoulombFrictionNm=0.65;   // [Estimated] N*m, rack pinion & tie-rod seal dry friction
+    inline constexpr double DefaultColumnFrictionVelRadS=0.25;     // [Estimated] rad/s, smooth tanh friction regularization width
+    inline constexpr double DefaultColumnMaxWheelRad=4.71238898038469; // [Real] rad, +/-270 deg = 540 deg GT3 lock-to-lock
+    inline constexpr double DefaultColumnStopStiffnessNmPerRad=120.0;  // [Estimated] N*m/rad, progressive rack mechanical bump-stop
+    inline constexpr double DefaultColumnStopDampingNmsPerRad=4.0;     // [Estimated] N*m*s/rad, rack end-stop damping
+    inline constexpr double DefaultColumnHardClampMarginRad=0.15;      // [Tuned] rad, hard safety margin past MaxWheelRad
+    inline constexpr double DefaultColumnMaxSubstepS=1.0/960.0;        // [Real] s, matches 960 Hz Chaos inner substep rate
+    inline constexpr double DefaultEpsAssistLowSpeed=0.72;         // [Estimated] dimensionless, GT3 pit/hairpin assist <= 10 m/s
+    inline constexpr double DefaultEpsAssistHighSpeed=0.54;        // [Estimated] dimensionless, GT3 high-speed assist >= 65 m/s
+    inline constexpr double DefaultEpsSpeedLowMps=10.0;            // [Estimated] m/s (36 km/h), EPS speed taper onset
+    inline constexpr double DefaultEpsSpeedHighMps=65.0;           // [Estimated] m/s (234 km/h), EPS speed taper plateau
+    inline constexpr double DefaultEpsMaxAssistTorqueNm=26.0;      // [Estimated] N*m, soft tanh EPS motor saturation knee
+    inline constexpr double DefaultEpsMaxAssistFraction=0.95;      // [Tuned] dimensionless, cap ensures |T_eps| < |T_rack|
+
     struct FSteerGeometry
     {
-        double SteeringRatio=13.5;      // steering-wheel degrees per road-wheel degree
+        double SteeringRatio=DefaultSteeringRatio; // steering-wheel degrees per road-wheel degree
         double MaxSteerRad=.55;         // road-wheel centre lock at low speed
         double WheelbaseM=3.0;
         double TrackM=1.70;
         double AckermannFactor=1.0;     // 0 = parallel steering, 1 = full Ackermann
-        double MechanicalTrailM=.017;   // kingpin scrub/trail from Stage 4
-        double CasterTrailM=.02;
+        double MechanicalTrailM=.017;   // kingpin trail from Stage 4 (overridden from SuspLut in TourContact)
+        double CasterTrailM=.02;        // legacy FeedbackFromTire additive trail (unused by FeedbackFromFrontAxle)
         double KingpinInclinationRad=.10;
+        double ScrubRadiusM=Gt3ScrubRadiusM; // [Real] m, negative = kingpin ground intercept outboard of patch
     };
     struct FAnglePair
     {
@@ -125,12 +149,68 @@ namespace TourSteering
     // [Source/Rationale] GT3 & performance road-car steering-wheel peak torque
     // (18.0 N*m) matching TourMode.cpp FFB normalization range so mid-corner
     // front rack loads map linearly into (-1, 1) without 514x saturation clipping.
-    inline constexpr double DefaultFfbPeakTorqueNm=18.0; // N*m, full-scale FFB normalization torque
+    inline constexpr double DefaultFfbPeakTorqueNm=18.0; // [Real] N*m, full-scale FFB normalization torque
+
+    struct FAxleSteerForces
+    {
+        double LeftFxN=0., LeftFyN=0., LeftAlignTorqueNm=0.;
+        double RightFxN=0., RightFyN=0., RightAlignTorqueNm=0.;
+        double MeanSlipAngleRad=0.;
+    };
+
+    struct FEpsParams
+    {
+        bool bEnabled=true;
+        double AssistLowSpeed=DefaultEpsAssistLowSpeed;       // [Estimated] dimensionless boost fraction <= SpeedLowMps
+        double AssistHighSpeed=DefaultEpsAssistHighSpeed;     // [Estimated] dimensionless boost fraction >= SpeedHighMps
+        double SpeedLowMps=DefaultEpsSpeedLowMps;             // [Estimated] m/s (36 km/h)
+        double SpeedHighMps=DefaultEpsSpeedHighMps;           // [Estimated] m/s (234 km/h)
+        double MaxAssistTorqueNm=DefaultEpsMaxAssistTorqueNm; // [Estimated] N*m soft tanh assist ceiling at steering wheel
+        double FfbPeakTorqueNm=DefaultFfbPeakTorqueNm;        // [Real] N*m full-scale FFB reference (FIA GT3 rim effort)
+        double ServoTorqueLimitNm=DefaultServoTorqueLimitNm;  // [Estimated] N*m absolute safety clamp
+    };
+
+    struct FColumnParams
+    {
+        double InertiaKgM2=DefaultColumnInertiaKgM2;                     // [Estimated] kg*m^2
+        double DampingNmsPerRad=DefaultColumnDampingNmsPerRad;           // [Estimated] N*m*s/rad
+        double CoulombFrictionNm=DefaultColumnCoulombFrictionNm;         // [Estimated] N*m
+        double FrictionVelRadS=DefaultColumnFrictionVelRadS;             // [Estimated] rad/s
+        double MaxWheelRad=DefaultColumnMaxWheelRad;                     // [Real] rad (+/-270 deg = 540 deg lock-to-lock)
+        double StopStiffnessNmPerRad=DefaultColumnStopStiffnessNmPerRad; // [Estimated] N*m/rad
+        double StopDampingNmsPerRad=DefaultColumnStopDampingNmsPerRad;   // [Estimated] N*m*s/rad
+    };
+
+    struct FColumnState
+    {
+        double AngleRad=0.;         // steering-wheel angle (rad, + = right)
+        double OmegaRadS=0.;        // steering-wheel angular velocity (rad/s)
+        double LastRoadTorqueNm=0.; // road torque acting on column shaft (-KingpinMomentNm / Ratio)
+        double LastEpsTorqueNm=0.;  // EPS assist torque assisting driver against road load
+        double LastFeltTorqueNm=0.; // driver-resisting felt rim torque (RackTorque - EpsTorque)
+        void Reset() { *this = FColumnState{}; }
+    };
 
     double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G);
     double SteeringWheelFromCenterAngle(double CenterAngleRad,const FSteerGeometry& G);
     FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,double SlipAngleRad,
-        const FSteerGeometry& G,double FfbPeakTorqueNm=DefaultFfbPeakTorqueNm,double ServoTorqueLimitNm=35.);
+        const FSteerGeometry& G,double FfbPeakTorqueNm=DefaultFfbPeakTorqueNm,double ServoTorqueLimitNm=DefaultServoTorqueLimitNm);
+    // Physical per-wheel front-axle tie-rod & kingpin feedback (UE +X fwd / +Y right / +Z up):
+    //   T_road,kp = -(Fy_L*t_m + Mz_L + Fy_R*t_m + Mz_R) + (Fx_L - Fx_R)*r_scrub
+    //   M_kp      = -T_road,kp = Fy_L*t_m + Mz_L + Fy_R*t_m + Mz_R - (Fx_L - Fx_R)*r_scrub
+    // Note: Mz_i from TourTire already equals t_p,i * Fy_i, so MechanicalTrailM
+    // alone is multiplied by Fy_i (zero pneumatic-trail double counting).
+    FSteerFeedback FeedbackFromFrontAxle(const FAxleSteerForces& Axle,
+        const FSteerGeometry& Geom,double SpeedMps,
+        const FEpsParams& Eps=FEpsParams{});
+    // Huracan GT3 speed-sensitive EPS assist torque (N*m at steering-wheel shaft).
+    double EvalEpsTorqueNm(double RackTorqueNm,double SpeedMps,const FEpsParams& Eps);
+    // Unconditionally stable semi-implicit 2nd-order steering-column ODE step
+    // (internally substepped <= 1/960 s for frame-rate invariance across 60-960 Hz).
+    // Returns updated steering-wheel angle in radians.
+    double StepColumn(FColumnState& State,double DriverTorqueNm,double KingpinMomentNm,
+        double SpeedMps,double Dt,const FSteerGeometry& Geom,
+        const FColumnParams& Col=FColumnParams{},const FEpsParams& Eps=FEpsParams{});
     double ApplyCurve(double Raw,const FInputFilter& F);
     double ApplyPedalCurve(double Raw,double Exponent,double Deadzone=0.);
     // Integrates the steering filter toward Target (radians). Digital keys use

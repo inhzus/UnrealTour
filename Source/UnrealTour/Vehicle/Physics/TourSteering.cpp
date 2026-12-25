@@ -113,6 +113,117 @@ FSteerFeedback FeedbackFromTire(double LateralForceN,double TireAlignTorqueNm,do
     return Out;
 }
 
+double EvalEpsTorqueNm(double RackTorqueNm,double SpeedMps,const FEpsParams& Eps)
+{
+    const double Rack=FiniteOr(RackTorqueNm,0.);
+    if (!Eps.bEnabled || FMath::Abs(Rack)<=1.e-12) return 0.;
+    const double V=FMath::Abs(FiniteOr(SpeedMps,0.));
+    const double VLo=FMath::Max(0.,FiniteOr(Eps.SpeedLowMps,DefaultEpsSpeedLowMps));
+    const double VHi=FMath::Max(VLo+1.,FiniteOr(Eps.SpeedHighMps,DefaultEpsSpeedHighMps));
+    const double AlphaLo=Clamp(Eps.AssistLowSpeed,0.,DefaultEpsMaxAssistFraction);
+    const double AlphaHi=Clamp(Eps.AssistHighSpeed,0.,DefaultEpsMaxAssistFraction);
+    const double Blend=FMath::SmoothStep(VLo,VHi,V);
+    const double Alpha=FMath::Lerp(AlphaLo,AlphaHi,Blend);
+    const double MaxAssist=FMath::Max(1.e-3,FiniteOr(Eps.MaxAssistTorqueNm,DefaultEpsMaxAssistTorqueNm));
+    return MaxAssist*FMath::Tanh((Alpha*Rack)/MaxAssist);
+}
+
+FSteerFeedback FeedbackFromFrontAxle(const FAxleSteerForces& Axle,
+    const FSteerGeometry& Geom,double SpeedMps,const FEpsParams& Eps)
+{
+    FSteerFeedback Out;
+    const double Ratio=FMath::Max(.5,FiniteOr(Geom.SteeringRatio,DefaultSteeringRatio));
+    const double TrailM=FiniteOr(Geom.MechanicalTrailM,Gt3MechanicalTrailM);
+    const double ScrubM=FiniteOr(Geom.ScrubRadiusM,Gt3ScrubRadiusM);
+    const double LeftFx=FiniteOr(Axle.LeftFxN,0.);
+    const double LeftFy=FiniteOr(Axle.LeftFyN,0.);
+    const double LeftMz=FiniteOr(Axle.LeftAlignTorqueNm,0.);
+    const double RightFx=FiniteOr(Axle.RightFxN,0.);
+    const double RightFy=FiniteOr(Axle.RightFyN,0.);
+    const double RightMz=FiniteOr(Axle.RightAlignTorqueNm,0.);
+
+    Out.TireAlignTorqueNm=LeftMz+RightMz;
+    // UE (+X fwd, +Y right, +Z up) driver-resisting kingpin moment:
+    //   M_kp = Fy_L*t_m + Mz_L + Fy_R*t_m + Mz_R - (Fx_L - Fx_R)*r_scrub
+    // Pneumatic trail is already embedded in LeftMz/RightMz from TourTire.
+    Out.KingpinMomentNm=(LeftFy+RightFy)*TrailM+Out.TireAlignTorqueNm-(LeftFx-RightFx)*ScrubM;
+
+    const double RackTorqueNm=Out.KingpinMomentNm/Ratio;
+    const double EpsTorqueNm=EvalEpsTorqueNm(RackTorqueNm,SpeedMps,Eps);
+    const double FeltTorqueNm=RackTorqueNm-EpsTorqueNm;
+    const double ServoLimit=FMath::Max(1.e-3,FMath::Abs(FiniteOr(Eps.ServoTorqueLimitNm,DefaultServoTorqueLimitNm)));
+    Out.SteeringWheelTorqueNm=FMath::Clamp(FeltTorqueNm,-ServoLimit,ServoLimit);
+    const double Peak=FMath::Max(1.e-6,FiniteOr(Eps.FfbPeakTorqueNm,DefaultFfbPeakTorqueNm));
+    Out.FfbNormalized=FMath::Clamp(Out.SteeringWheelTorqueNm/Peak,-1.,1.);
+    return Out;
+}
+
+double StepColumn(FColumnState& State,double DriverTorqueNm,double KingpinMomentNm,
+    double SpeedMps,double Dt,const FSteerGeometry& Geom,
+    const FColumnParams& Col,const FEpsParams& Eps)
+{
+    State.AngleRad=FiniteOr(State.AngleRad,0.);
+    State.OmegaRadS=FiniteOr(State.OmegaRadS,0.);
+    if (!FMath::IsFinite(Dt) || !(Dt>0.)) return State.AngleRad;
+
+    const double Ratio=FMath::Max(.5,FiniteOr(Geom.SteeringRatio,DefaultSteeringRatio));
+    const double Inertia=FMath::Max(1.e-4,FiniteOr(Col.InertiaKgM2,DefaultColumnInertiaKgM2));
+    const double ViscDamp=FMath::Max(0.,FiniteOr(Col.DampingNmsPerRad,DefaultColumnDampingNmsPerRad));
+    const double Coulomb=FMath::Max(0.,FiniteOr(Col.CoulombFrictionNm,DefaultColumnCoulombFrictionNm));
+    const double FricVel=FMath::Max(1.e-3,FiniteOr(Col.FrictionVelRadS,DefaultColumnFrictionVelRadS));
+    const double MaxWheel=FMath::Max(.1,FiniteOr(Col.MaxWheelRad,DefaultColumnMaxWheelRad));
+    const double StopK=FMath::Max(0.,FiniteOr(Col.StopStiffnessNmPerRad,DefaultColumnStopStiffnessNmPerRad));
+    const double StopC=FMath::Max(0.,FiniteOr(Col.StopDampingNmsPerRad,DefaultColumnStopDampingNmsPerRad));
+    const double HardClampRad=MaxWheel+DefaultColumnHardClampMarginRad;
+
+    const double DriverT=FiniteOr(DriverTorqueNm,0.);
+    const double RackTorqueNm=FiniteOr(KingpinMomentNm,0.)/Ratio;
+    const double EpsTorqueNm=EvalEpsTorqueNm(RackTorqueNm,SpeedMps,Eps);
+    const double ServoLimit=FMath::Max(1.e-3,FMath::Abs(FiniteOr(Eps.ServoTorqueLimitNm,DefaultServoTorqueLimitNm)));
+
+    // Substep to <= 1/960 s so 60/120/240/960 Hz callers stay frame-rate
+    // invariant (< 1%) and unconditionally stable at mechanical end-stops.
+    const int32 Substeps=FMath::Clamp(FMath::CeilToInt32(Dt/DefaultColumnMaxSubstepS),1,64);
+    const double H=Dt/double(Substeps);
+    const double HOverI=H/Inertia;
+
+    for (int32 K=0; K<Substeps; ++K)
+    {
+        double StopSpringNm=0.;
+        double StopDamp=0.;
+        double ActiveStopK=0.;
+        if (State.AngleRad>MaxWheel)
+        {
+            StopSpringNm=-StopK*(State.AngleRad-MaxWheel);
+            StopDamp=StopC;
+            ActiveStopK=StopK;
+        }
+        else if (State.AngleRad<-MaxWheel)
+        {
+            StopSpringNm=-StopK*(State.AngleRad+MaxWheel);
+            StopDamp=StopC;
+            ActiveStopK=StopK;
+        }
+
+        const double FricDamp=(FMath::Abs(State.OmegaRadS)>1.e-6)
+            ? (Coulomb*FMath::Tanh(State.OmegaRadS/FricVel)/State.OmegaRadS)
+            : (Coulomb/FricVel);
+        const double TotalDamp=ViscDamp+FricDamp+StopDamp;
+        const double NetTorque=DriverT+EpsTorqueNm-RackTorqueNm+StopSpringNm;
+
+        // Implicit damping + implicit end-stop stiffness guarantees spectral
+        // radius < 1 for all positive H.
+        State.OmegaRadS=(State.OmegaRadS+HOverI*NetTorque)
+            /(1.+HOverI*(TotalDamp+H*ActiveStopK));
+        State.AngleRad=FMath::Clamp(State.AngleRad+State.OmegaRadS*H,-HardClampRad,HardClampRad);
+    }
+
+    State.LastRoadTorqueNm=-RackTorqueNm;
+    State.LastEpsTorqueNm=EpsTorqueNm;
+    State.LastFeltTorqueNm=FMath::Clamp(RackTorqueNm-EpsTorqueNm,-ServoLimit,ServoLimit);
+    return State.AngleRad;
+}
+
 double ApplyCurve(double Raw,const FInputFilter& F)
 {
     const double X=Clamp(Raw,-1.,1.);

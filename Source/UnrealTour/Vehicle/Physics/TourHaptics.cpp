@@ -1,0 +1,326 @@
+#include "TourHaptics.h"
+
+namespace TourHaptics
+{
+namespace
+{
+inline double FiniteOr(double V, double Fallback = 0.0)
+{
+    return FMath::IsFinite(V) ? V : Fallback;
+}
+
+inline double NonNeg(double V)
+{
+    return FMath::Max(0.0, FiniteOr(V, 0.0));
+}
+
+inline double UnitClamp(double V)
+{
+    return FMath::Clamp(FiniteOr(V, 0.0), 0.0, 1.0);
+}
+
+inline double Smooth01(double Lo, double Hi, double X)
+{
+    const double Val = FiniteOr(X, Lo);
+    if (Hi <= Lo + 1e-12)
+    {
+        return Val >= Hi ? 1.0 : 0.0;
+    }
+    const double U = FMath::Clamp((Val - Lo) / (Hi - Lo), 0.0, 1.0);
+    return U * U * (3.0 - 2.0 * U);
+}
+
+inline double WrapPhase(double PhaseRad)
+{
+    constexpr double TwoPi = UE_DOUBLE_TWO_PI;
+    if (!FMath::IsFinite(PhaseRad))
+    {
+        return 0.0;
+    }
+    double P = FMath::Fmod(PhaseRad, TwoPi);
+    if (P < 0.0)
+    {
+        P += TwoPi;
+    }
+    return P;
+}
+
+inline double SmoothAsymmetric(double Current, double Target, double Dt, double AttackTauS, double ReleaseTauS)
+{
+    const double Cur = UnitClamp(Current);
+    const double Tgt = UnitClamp(Target);
+    if (!(Dt > 0.0))
+    {
+        return Tgt;
+    }
+    const double Tau = (Tgt >= Cur)
+        ? FMath::Max(1e-5, FiniteOr(AttackTauS, Defaults::AttackTauS))
+        : FMath::Max(1e-5, FiniteOr(ReleaseTauS, Defaults::ReleaseTauS));
+    const double Alpha = 1.0 - FMath::Exp(-Dt / Tau);
+    return UnitClamp(Cur + (Tgt - Cur) * Alpha);
+}
+} // namespace
+
+FHapticsOutput Step(const FHapticsInput& In, double Dt,
+    const FHapticsConfig& Cfg, FHapticsState& State)
+{
+    FHapticsOutput Out;
+
+    const double SafeDt = (FMath::IsFinite(Dt) && Dt > 0.0) ? Dt : 0.0;
+    const double MasterGain = FMath::Clamp(FiniteOr(Cfg.MasterGain, 0.0), 0.0, Defaults::MaxMasterGain);
+
+    // Sanitize per-wheel telemetry up front so state history never stores NaNs.
+    double LoadN[4] = {};
+    double SlipAngleRad[4] = {};
+    double SlipMeas[4] = {};
+    double HeightRangeM[4] = {};
+    double KerbFrac[4] = {};
+    double AbsDuty[4] = {};
+    for (int32 I = 0; I < 4; ++I)
+    {
+        LoadN[I] = NonNeg(In.WheelLoadN[I]);
+        SlipAngleRad[I] = FMath::Abs(FiniteOr(In.WheelSlipAngleRad[I], 0.0));
+        SlipMeas[I] = FiniteOr(In.WheelSlipMeasured[I], 0.0);
+        HeightRangeM[I] = NonNeg(In.WheelHeightRangeM[I]);
+        KerbFrac[I] = UnitClamp(In.WheelKerbFraction[I]);
+        AbsDuty[I] = UnitClamp(In.WheelAbsDuty[I]);
+    }
+
+    if (!State.bInitialized)
+    {
+        for (int32 I = 0; I < 4; ++I)
+        {
+            State.PrevLoadN[I] = LoadN[I];
+            State.PrevAbsCycles[I] = In.WheelAbsCycles[I];
+        }
+        State.bInitialized = true;
+    }
+
+    // Automatic silence gate: immediately mute and clear smoothing state when
+    // disabled, zero-gain, headless, menu, paused, AI, or unfocused.
+    if (!Cfg.bEnabled || In.bSuppressOutput || MasterGain <= Defaults::MinActiveGain)
+    {
+        State.SmoothLL = 0.0;
+        State.SmoothLS = 0.0;
+        State.SmoothRL = 0.0;
+        State.SmoothRS = 0.0;
+        State.HitEnvelope = 0.0;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            State.PrevLoadN[I] = LoadN[I];
+            State.PrevAbsCycles[I] = In.WheelAbsCycles[I];
+        }
+        return Out;
+    }
+
+    const double SpeedMps = FMath::Abs(FiniteOr(In.SpeedMps, 0.0));
+    const int32 Contacts = FMath::Clamp(In.Contacts, 0, 4);
+    const double PeakSlipRad = FMath::Max(Defaults::MinPeakSlipAngleRad,
+        FiniteOr(In.PeakSlipAngleRad, Defaults::DefaultPeakSlipAngleRad));
+
+    // Advance deterministic oscillator clocks & phases.
+    State.ClockS = FiniteOr(State.ClockS, 0.0) + SafeDt;
+    const double PitchM = FMath::Max(0.10, FiniteOr(Cfg.KerbBlockPitchM, Defaults::KerbBlockPitchM));
+    const double KerbMinHz = FMath::Max(1.0, FiniteOr(Cfg.KerbCarrierMinHz, Defaults::KerbCarrierMinHz));
+    const double KerbMaxHz = FMath::Max(KerbMinHz, FiniteOr(Cfg.KerbCarrierMaxHz, Defaults::KerbCarrierMaxHz));
+    const double KerbHz = FMath::Clamp(SpeedMps / PitchM, KerbMinHz, KerbMaxHz);
+    State.KerbPhaseRad = WrapPhase(State.KerbPhaseRad + UE_DOUBLE_TWO_PI * KerbHz * SafeDt);
+
+    const double MeanAbsDuty = 0.25 * (AbsDuty[0] + AbsDuty[1] + AbsDuty[2] + AbsDuty[3]);
+    const double AbsFreqHz = FMath::Max(1.0, FiniteOr(Cfg.AbsBaseHz, Defaults::AbsBaseHz))
+        + FMath::Max(0.0, FiniteOr(Cfg.AbsSpanHz, Defaults::AbsSpanHz))
+        * FMath::Clamp(MeanAbsDuty, Defaults::AbsDutyMin, 1.0);
+    State.AbsPhaseRad = WrapPhase(State.AbsPhaseRad + UE_DOUBLE_TWO_PI * AbsFreqHz * SafeDt);
+
+    // -------------------------------------------------------------------------
+    // 1. Heavy Low-Frequency Layer (LeftLarge, RightLarge)
+    // -------------------------------------------------------------------------
+
+    // 1a. Kerb impact & step rumble (16-28 Hz rhythmic carrier, L/R spatial split).
+    const double KerbSpeedGate = Smooth01(Cfg.KerbSpeedOnsetMps, Cfg.KerbSpeedFullMps, SpeedMps);
+    const double KerbForceNorm = Smooth01(Cfg.KerbForceOnsetN, Cfg.KerbForceFullN,
+        FMath::Abs(FiniteOr(In.KerbVerticalForceN, 0.0)));
+
+    double SideRelief[2] = {0.0, 0.0};    // 0 = Left (FL, RL), 1 = Right (FR, RR)
+    double SideLoadSpike[2] = {0.0, 0.0};
+    double SideKerbSum[2] = {0.0, 0.0};
+    const double InvDt = (SafeDt > 1e-6) ? (1.0 / SafeDt) : 0.0;
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const int32 Side = (I & 1); // 0,2 -> Left(0); 1,3 -> Right(1)
+        const double HNorm = Smooth01(Cfg.KerbHeightOnsetM, Cfg.KerbHeightFullM, HeightRangeM[I]);
+        SideRelief[Side] = FMath::Max(SideRelief[Side], KerbFrac[I] * HNorm);
+        SideKerbSum[Side] += KerbFrac[I];
+
+        const double LoadRateNPerS = FMath::Abs(LoadN[I] - State.PrevLoadN[I]) * InvDt;
+        const double Spike = Smooth01(Cfg.LoadRateOnsetNPerS, Cfg.LoadRateFullNPerS, LoadRateNPerS);
+        SideLoadSpike[Side] = FMath::Max(SideLoadSpike[Side], Spike);
+    }
+
+    const double TotalKerbSum = SideKerbSum[0] + SideKerbSum[1];
+    double SideForceWeight[2] = {1.0, 1.0};
+    if (TotalKerbSum > 1e-4)
+    {
+        SideForceWeight[0] = (SideKerbSum[0] > 1e-4) ? 1.0 : 0.0;
+        SideForceWeight[1] = (SideKerbSum[1] > 1e-4) ? 1.0 : 0.0;
+    }
+
+    const double KerbCarrier = Defaults::KerbCarrierBase + Defaults::KerbCarrierMod * FMath::Sin(State.KerbPhaseRad);
+    const double KerbCap = UnitClamp(Cfg.KerbMaxAmp);
+    double KerbSide[2] = {0.0, 0.0};
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        const double ReliefTerm = FMath::Max(SideRelief[Side],
+            Defaults::KerbForceWeight * KerbForceNorm * SideForceWeight[Side]);
+        const double RawKerb = FMath::Min(KerbCap,
+            (Defaults::KerbReliefGain * ReliefTerm + Defaults::KerbLoadRateWeight * SideLoadSpike[Side]) * KerbSpeedGate);
+        KerbSide[Side] = FMath::Min(KerbCap, RawKerb * KerbCarrier);
+    }
+
+    // 1b. TC / rear wheelspin rumble (18 Hz symmetric heavy pulse).
+    double TcRumble = 0.0;
+    if (SpeedMps > Defaults::TcMinSpeedMps)
+    {
+        const double DriveCut = NonNeg(In.AssistDriveCut);
+        const double RearSpin = FMath::Max(NonNeg(SlipMeas[2]), NonNeg(SlipMeas[3]));
+        const bool bTriggered = In.bTcActive || (DriveCut > Cfg.TcCutOnset) || (RearSpin > Cfg.SpinSlipOnset);
+        if (bTriggered)
+        {
+            const double CutEnv = Smooth01(Cfg.TcCutOnset, Cfg.TcCutFull, DriveCut);
+            const double SpinEnv = Smooth01(Cfg.SpinSlipOnset, Cfg.SpinSlipFull, RearSpin);
+            const double TcEnv = FMath::Max(CutEnv, SpinEnv);
+            const double TcHz = FMath::Max(1.0, FiniteOr(Cfg.TcRumbleHz, Defaults::TcRumbleHz));
+            const double TcCarrier = Defaults::TcCarrierBase
+                + Defaults::TcCarrierMod * FMath::Sin(UE_DOUBLE_TWO_PI * TcHz * State.ClockS);
+            TcRumble = UnitClamp(Cfg.TcMaxAmp) * TcEnv * TcCarrier;
+        }
+    }
+
+    // 1c. Floor bottoming & barrier impact decay.
+    const double FloorHeavy = UnitClamp(Cfg.FloorMaxAmp)
+        * Smooth01(Cfg.FloorOnsetN, Cfg.FloorFullN, NonNeg(In.FloorVerticalForceN));
+
+    const double HitTau = FMath::Max(1e-4, FiniteOr(Cfg.HitDecayTauS, Defaults::HitDecayTauS));
+    State.HitEnvelope = UnitClamp(State.HitEnvelope) * FMath::Exp(-SafeDt / HitTau);
+    const double HitAdd = Smooth01(Cfg.HitDeltaVOnsetMps, Cfg.HitDeltaVFullMps, NonNeg(In.ImpactDeltaVMps));
+    if (HitAdd > 0.0)
+    {
+        State.HitEnvelope = UnitClamp(State.HitEnvelope + HitAdd);
+    }
+    const double HitHeavy = State.HitEnvelope;
+
+    const double RawLL = UnitClamp(
+        FMath::Max(FMath::Max(KerbSide[0], TcRumble), FMath::Max(FloorHeavy, HitHeavy))
+        + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[0], TcRumble));
+    const double RawRL = UnitClamp(
+        FMath::Max(FMath::Max(KerbSide[1], TcRumble), FMath::Max(FloorHeavy, HitHeavy))
+        + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[1], TcRumble));
+
+    // -------------------------------------------------------------------------
+    // 2. Light High-Frequency Layer (LeftSmall, RightSmall)
+    // -------------------------------------------------------------------------
+
+    // 2a. Front tire slip saturation warning (0.78..1.00..1.50 peak slip).
+    const double SlipSpeedGate = Smooth01(Cfg.SlipSpeedOnsetMps, Cfg.SlipSpeedFullMps, SpeedMps);
+    const double ScrubHz = FMath::Max(1.0, FiniteOr(Cfg.SlipScrubModHz, Defaults::SlipScrubModHz));
+    const double ScrubCarrier = Defaults::SlipScrubCarrierBase
+        + Defaults::SlipScrubCarrierMod * FMath::Sin(UE_DOUBLE_TWO_PI * ScrubHz * State.ClockS);
+    const double SlipPeakAmp = UnitClamp(Cfg.SlipPeakAmp);
+    const double SlipScrubAmp = FMath::Max(SlipPeakAmp, UnitClamp(Cfg.SlipScrubAmp));
+
+    double FrontSlipSig[2] = {0.0, 0.0};
+    for (int32 I = 0; I < 2; ++I)
+    {
+        const double U = SlipAngleRad[I] / PeakSlipRad;
+        const double LoadGate = Smooth01(Cfg.SlipLoadOnsetN, Cfg.SlipLoadFullN, LoadN[I]);
+        const double Gate = SlipSpeedGate * LoadGate;
+        double Curve = 0.0;
+        if (U >= Cfg.SlipOnsetRatio)
+        {
+            if (U < Cfg.SlipPeakRatio)
+            {
+                Curve = SlipPeakAmp * Smooth01(Cfg.SlipOnsetRatio, Cfg.SlipPeakRatio, U);
+            }
+            else
+            {
+                const double ScrubFrac = Smooth01(Cfg.SlipPeakRatio, Cfg.SlipScrubRatio, U);
+                Curve = SlipPeakAmp + (SlipScrubAmp - SlipPeakAmp) * ScrubFrac * ScrubCarrier;
+            }
+        }
+        FrontSlipSig[I] = UnitClamp(Curve * Gate);
+    }
+
+    const double SlipLeftSmall = UnitClamp(
+        Defaults::SlipSameSideWeight * FrontSlipSig[0] + Defaults::SlipCrossSideWeight * FrontSlipSig[1]);
+    const double SlipRightSmall = UnitClamp(
+        Defaults::SlipSameSideWeight * FrontSlipSig[1] + Defaults::SlipCrossSideWeight * FrontSlipSig[0]);
+
+    // 2b. Bosch M5 ABS hydraulic valve pulse (8-16 Hz) & ABS-off front lockup scrub.
+    double AbsPulse = 0.0;
+    const double AbsSpeedGate = Smooth01(Defaults::AbsMinSpeedOnsetMps, Defaults::AbsMinSpeedFullMps, SpeedMps);
+    if (AbsSpeedGate > 0.0)
+    {
+        bool bDumpOrCycle = false;
+        bool bAnyLocked = false;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            if (In.WheelAbsValveState[I] == 2 || In.WheelAbsCycles[I] > State.PrevAbsCycles[I])
+            {
+                bDumpOrCycle = true;
+            }
+            if (In.bWheelLocked[I])
+            {
+                bAnyLocked = true;
+            }
+        }
+
+        if (In.bAbsActive)
+        {
+            const double SoftSq = FMath::Tanh(Defaults::AbsSoftSquareGain * FMath::Sin(State.AbsPhaseRad));
+            const double Wave = Defaults::AbsWaveBase + Defaults::AbsWaveMod * SoftSq;
+            const double BaseAmp = Defaults::AbsAmpBase + Defaults::AbsAmpDutyScale * MeanAbsDuty;
+            const double DumpAdd = bDumpOrCycle ? NonNeg(Cfg.AbsDumpBoost) : 0.0;
+            AbsPulse = FMath::Min(UnitClamp(Cfg.AbsMaxAmp), (BaseAmp * Wave + DumpAdd) * AbsSpeedGate);
+        }
+        else if (In.bWheelLocked[0] || In.bWheelLocked[1] || bAnyLocked)
+        {
+            const bool bFrontLock = In.bWheelLocked[0] || In.bWheelLocked[1];
+            const double LockScale = bFrontLock ? 1.0 : Defaults::RearLockScrubScale;
+            AbsPulse = UnitClamp(Cfg.LockScrubAmp) * LockScale * AbsSpeedGate;
+        }
+    }
+
+    // 2c. High-speed aero micro-buzz (> 40 m/s).
+    double AeroBuzz = 0.0;
+    if (Contacts > 0 && SpeedMps > Cfg.AeroBuzzStartMps)
+    {
+        const double Span = FMath::Max(1.0, FiniteOr(Cfg.AeroBuzzSpanMps, Defaults::AeroBuzzSpanMps));
+        const double AeroNorm = FMath::Clamp((SpeedMps - Cfg.AeroBuzzStartMps) / Span, 0.0, 1.0);
+        AeroBuzz = UnitClamp(Cfg.AeroBuzzMaxAmp) * AeroNorm * AeroNorm;
+    }
+
+    const double RawLS = UnitClamp(FMath::Max(FMath::Max(SlipLeftSmall, AbsPulse), AeroBuzz));
+    const double RawRS = UnitClamp(FMath::Max(FMath::Max(SlipRightSmall, AbsPulse), AeroBuzz));
+
+    // -------------------------------------------------------------------------
+    // 3. Asymmetric Attack/Release Smoothing & Master Gain
+    // -------------------------------------------------------------------------
+    State.SmoothLL = SmoothAsymmetric(State.SmoothLL, RawLL, SafeDt, Cfg.AttackTauS, Cfg.ReleaseTauS);
+    State.SmoothLS = SmoothAsymmetric(State.SmoothLS, RawLS, SafeDt, Cfg.AttackTauS, Cfg.ReleaseTauS);
+    State.SmoothRL = SmoothAsymmetric(State.SmoothRL, RawRL, SafeDt, Cfg.AttackTauS, Cfg.ReleaseTauS);
+    State.SmoothRS = SmoothAsymmetric(State.SmoothRS, RawRS, SafeDt, Cfg.AttackTauS, Cfg.ReleaseTauS);
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        State.PrevLoadN[I] = LoadN[I];
+        State.PrevAbsCycles[I] = In.WheelAbsCycles[I];
+    }
+
+    Out.LeftLarge = static_cast<float>(UnitClamp(State.SmoothLL * MasterGain));
+    Out.LeftSmall = static_cast<float>(UnitClamp(State.SmoothLS * MasterGain));
+    Out.RightLarge = static_cast<float>(UnitClamp(State.SmoothRL * MasterGain));
+    Out.RightSmall = static_cast<float>(UnitClamp(State.SmoothRS * MasterGain));
+    return Out;
+}
+} // namespace TourHaptics

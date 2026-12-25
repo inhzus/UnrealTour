@@ -767,17 +767,38 @@ p_base2 = tex_sample(t_runoff_base, uv_p2, -1340, 140, u.MaterialSamplerType.SAM
 p_soil = tex_sample(t_soil_base, uv_psoil, -1340, 300, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 p_soil_orm = tex_sample(t_soil_orm, uv_psoil, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
-output(shader(-420, -280, '2K PBR weathered paddock tarmac with GroundMask edge blend', """
+output(shader(-420, -280, '2K PBR weathered paddock tarmac, concrete expansion joints & edge blend', """
 float3 mixBase = lerp(Base1, Base2, 0.35);
 float3 grainFac = clamp(mixBase / 0.088, 0.65, 1.42) * lerp(0.86, 1.08, ORM.r);
-float isPaint = smoothstep(0.45, 0.72, dot(Tint, float3(0.3, 0.59, 0.11)));
+float luma = dot(Tint, float3(0.3, 0.59, 0.11));
+float isPaint = smoothstep(0.45, 0.72, luma);
+float isConcrete = smoothstep(0.115, 0.165, luma) * (1.0 - isPaint);
+
+// Crisp 4.5 m x 4.5 m heritage concrete expansion joints + micro-spalling on concrete aprons/runways
+float2 m = Pos.xy * 0.01;
+float2 jGrid = abs(frac(m / 4.5) - 0.5) * 4.5;
+float jDist = min(jGrid.x, jGrid.y);
+float jAA = max(0.012, length(fwidth(m)) * 1.4);
+float expJoint = (1.0 - smoothstep(0.012, 0.032 + jAA, jDist)) * (1.0 - smoothstep(0.08, 0.45, length(fwidth(m)))) * isConcrete;
+
+// Subtle dark asphalt repair patches on paddock tarmac (world-aligned non-repeating hash cells)
+float2 pCell = floor(m / 11.0);
+float ph = frac(sin(dot(pCell, float2(127.1, 311.7))) * 43758.5453);
+float2 pFrac = frac(m / 11.0);
+float patchBox = step(0.76, ph) * smoothstep(0.10, 0.16, pFrac.x) * (1.0 - smoothstep(0.78, 0.86, pFrac.x))
+                                * smoothstep(0.14, 0.22, pFrac.y) * (1.0 - smoothstep(0.72, 0.80, pFrac.y));
+float tarmacPatch = patchBox * (1.0 - isConcrete) * (1.0 - isPaint);
+
 float3 col = Tint * lerp(grainFac, lerp(float3(1.,1.,1.), grainFac, 0.35), isPaint);
+col *= (1.0 - 0.36 * expJoint);
+col *= lerp(1.0, 0.78, tarmacPatch);
+
 // Organic soil/verge feathering along outer paddock edges (gm.a = inward distance from grass, 32 m range)
 float grassDistM = GM.a * 32.0;
 float rim = (1.0 - smoothstep(0.05, 1.15, grassDistM)) * (1.0 - isPaint);
 float soilMask = saturate((rim * 0.92 + (SoilORM.b - ORM.b) * 0.45 - 0.25) / 0.30) * smoothstep(0.02, 0.20, rim);
 return lerp(col, SoilBase * 0.80, soilMask * 0.78);
-""", 3, Tint=tint, Base1=(p_base1, 'RGB'), Base2=(p_base2, 'RGB'), ORM=(p_orm1, 'RGB'),
+""", 3, Pos=wpos, Tint=tint, Base1=(p_base1, 'RGB'), Base2=(p_base2, 'RGB'), ORM=(p_orm1, 'RGB'),
               SoilBase=(p_soil, 'RGB'), SoilORM=(p_soil_orm, 'RGB'), GM=gm4), 'BASE_COLOR')
 
 output(shader(-420, 40, '2K PBR paddock asphalt roughness', """
@@ -790,4 +811,119 @@ output(shader(-420, 380, '2K PBR paddock surface normal', """
 float distFade = 1.0 - smoothstep(0.06, 0.42, length(fwidth(Pos.xy) * 0.01));
 return normalize(float3(Norm.xy * 0.72 * distFade, 1.0));
 """, 3, Pos=wpos, Norm=(p_norm1, 'RGB')), 'NORMAL')
+save()
+
+
+# ==============================================================================
+# M_TrackWeathering — P1.1 Batched Zero-Collision Surface Weathering & FIA Runoff Decals
+#   Single translucent draw call driven by VertexColor(tint, alpha), UV0(local patch u,v),
+#   and UV1.x = Type:
+#     0 = Asymmetric heavy-braking lockup skidmarks (6 primary braking zones)
+#     1 = Apex kerb diagonal black rubber tyre-scuff marks (18 corners)
+#     2 = Gravel-trap exit dust & pebble drag trails onto tarmac edge
+#     3 = Pit-lane box oil & carbon brake-dust staining
+#     4 = Authentic FIA Silverstone anti-slip painted runoff chevrons (red-white / grey-white)
+# ==============================================================================
+mat = material('M_TrackWeathering')
+mat.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
+mat.set_editor_property('two_sided', False)
+uv0 = node('TextureCoordinate', -1680, -320, coordinate_index=0)
+uv1 = node('TextureCoordinate', -1680, -140, coordinate_index=1)
+vcol = node('VertexColor', -1680, -520)
+vcol4 = node('AppendVector', -1380, -520)
+assert edit.connect_material_expressions(vcol, '', vcol4, 'A')
+assert edit.connect_material_expressions(vcol, 'A', vcol4, 'B')
+wpos = node('WorldPosition', -1680, 120)
+
+uv_w_asp = shader(-1380, 40, 'Weathering 2K asphalt ORM UV', 'return Pos.xy * 0.01 * 0.62;', 2, Pos=wpos)
+uv_w_grv = shader(-1380, 220, 'Weathering 2K gravel ORM UV', 'return Pos.xy * 0.01 * 0.58;', 2, Pos=wpos)
+w_asp_orm = tex_sample(t_asphalt_orm, uv_w_asp, -1060, 40, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+w_grv_orm = tex_sample(t_gravel_orm, uv_w_grv, -1060, 220, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+# Compute float4(R, G, B, Opacity) once for all 5 weathering decal classes
+weather_rgba = shader(-520, -240, 'P1.1 Skidmarks, kerb scuffs, gravel trails, pit oil & FIA chevrons', """
+float u = UV0.x;
+float v = UV0.y;
+float kind = UV1.x;
+float param = UV1.y; // extra per-patch variation / chevron count
+float3 col = Tint.rgb;
+float alpha = 0.0;
+
+if (kind < 0.5)
+{
+    // Type 0: Asymmetric heavy-braking lockup skidmarks (dual front-wheel rubber streaks)
+    float edgeFade = smoothstep(0.0, 0.18, u) * smoothstep(1.0, 0.72, u);
+    float wobble = (AspORM.b - 0.5) * 0.055;
+    // Left & right tyres slightly staggered in start/intensity (asymmetric inside-wheel lock)
+    float t1 = 1.0 - smoothstep(0.055, 0.135, abs(v - (0.28 + wobble)));
+    float t2 = (1.0 - smoothstep(0.050, 0.125, abs(v - (0.72 - wobble * 0.8)))) * (0.55 + 0.45 * smoothstep(0.12, 0.45, u));
+    float striation = 0.68 + 0.32 * sin((v * 58.0 + AspORM.r * 3.0) * 3.14159);
+    float micro = 0.62 + 0.58 * AspORM.b;
+    alpha = saturate(max(t1, t2) * edgeFade * striation * micro) * Tint.a;
+    col = float3(0.014, 0.014, 0.016);
+}
+else if (kind < 1.5)
+{
+    // Type 1: Apex kerb diagonal black rubber tyre-scuff marks
+    float alongFade = smoothstep(0.0, 0.22, u) * smoothstep(1.0, 0.78, u);
+    float acrossFade = smoothstep(0.04, 0.24, v) * smoothstep(0.98, 0.76, v);
+    // Diagonal scrub bands sweeping across the kerb crown
+    float diag = frac(u * max(param, 5.0) + v * 0.72 + (AspORM.b - 0.5) * 0.22);
+    float band = (1.0 - smoothstep(0.08, 0.36, abs(diag - 0.5)));
+    float scrub = smoothstep(0.28, 0.78, AspORM.r * 0.65 + AspORM.b * 0.55);
+    alpha = saturate(alongFade * acrossFade * (0.35 + 0.65 * band) * scrub) * Tint.a;
+    col = float3(0.018, 0.018, 0.020);
+}
+else if (kind < 2.5)
+{
+    // Type 2: Gravel-trap exit dust & pebble drag trails spilling onto tarmac edge
+    float alongFade = smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.22, u);
+    // Dense near track edge (v=0), tapering inward toward racing line (v=1)
+    float edgeTaper = 1.0 - smoothstep(0.08, 0.92, v + (GrvORM.b - 0.5) * 0.32);
+    float streak = 0.55 + 0.45 * smoothstep(0.25, 0.78, GrvORM.r + 0.35 * (AspORM.b - 0.5));
+    float pebbles = smoothstep(0.68, 0.92, GrvORM.b) * (1.0 - smoothstep(0.0, 0.72, v));
+    alpha = saturate(alongFade * edgeTaper * streak + pebbles * alongFade * 0.55) * Tint.a;
+    col = lerp(float3(0.145, 0.132, 0.106), float3(0.185, 0.168, 0.138), pebbles);
+}
+else if (kind < 3.5)
+{
+    // Type 3: Pit-lane box oil & carbon brake-dust staining
+    float2 q = (float2(u, v) - 0.5) * float2(2.0, 2.0);
+    float r2 = dot(q, q);
+    float blob = (1.0 - smoothstep(0.18, 0.92, r2 + (AspORM.b - 0.5) * 0.38));
+    // Two tyre-stop carbon dust ovals + central engine oil drip
+    float oil = 1.0 - smoothstep(0.04, 0.32, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
+    alpha = saturate((blob * 0.65 + oil * 0.55) * (0.65 + 0.55 * AspORM.r)) * Tint.a;
+    col = lerp(float3(0.024, 0.024, 0.026), float3(0.012, 0.013, 0.015), oil);
+}
+else
+{
+    // Type 4: Authentic FIA Silverstone anti-slip painted runoff chevrons (red-white / grey-white)
+    float repeatN = max(param, 6.0);
+    float chevronCoord = u * repeatN + abs(v - 0.5) * 1.45;
+    float bar = abs(frac(chevronCoord) - 0.5);
+    float aa = clamp(fwidth(chevronCoord) * 1.15, 0.008, 0.22);
+    float stripe = 1.0 - smoothstep(0.23 - aa, 0.23 + aa, bar);
+    // Clean anti-aliased border inset inside runoff chevron panel
+    float frame = smoothstep(0.01, 0.04, u) * smoothstep(0.99, 0.96, u)
+                * smoothstep(0.02, 0.06, v) * smoothstep(0.98, 0.94, v);
+    // Realistic anti-slip paint aggregate wear-through from 2K asphalt ORM
+    float paintWear = 0.80 + 0.26 * AspORM.b;
+    // Alternate between Tint.rgb (FIA red or charcoal-grey) and crisp weathered FIA white
+    float3 whiteCol = float3(0.66, 0.67, 0.64) * paintWear;
+    col = lerp(whiteCol, Tint.rgb * paintWear, stripe);
+    // Slight dark perimeter keyline
+    alpha = frame * (0.76 + 0.14 * AspORM.r) * Tint.a;
+}
+return float4(max(col, 0.0), saturate(alpha));
+""", 4, UV0=uv0, UV1=uv1, Tint=vcol4, AspORM=(w_asp_orm, 'RGB'), GrvORM=(w_grv_orm, 'RGB'))
+
+output(shader(-180, -240, 'Weathering RGB', 'return RGBA.rgb;', 3, RGBA=weather_rgba), 'BASE_COLOR')
+output(shader(-180, -40, 'Weathering Opacity', 'return RGBA.a;', 1, RGBA=weather_rgba), 'OPACITY')
+output(shader(-180, 140, 'Weathering Roughness', """
+float kind = UV1.x;
+float r = (kind < 0.5) ? 0.56 : ((kind < 1.5) ? 0.62 : ((kind < 2.5) ? 0.92 : ((kind < 3.5) ? 0.44 : 0.72)));
+return r;
+""", 1, UV1=uv1), 'ROUGHNESS')
+output(node('Constant', -180, 300, r=0.38), 'SPECULAR')
 save()

@@ -23,6 +23,7 @@ def build_grass_tuft_material():
 
     uv = EDIT.create_material_expression(mat, u.MaterialExpressionTextureCoordinate, -1100, -180)
     pos = EDIT.create_material_expression(mat, u.MaterialExpressionWorldPosition, -1100, 120)
+    cam = EDIT.create_material_expression(mat, u.MaterialExpressionCameraPositionWS, -1100, 680)
 
     def make_custom(x, y, desc, code, out_size):
         node = EDIT.create_material_expression(mat, u.MaterialExpressionCustom, x, y)
@@ -125,6 +126,34 @@ return float3(0.11, 0.19, 0.042) * smoothstep(0.20, 0.95, h);
 """, 3)
     assert EDIT.connect_material_property(sss, '', u.MaterialProperty.MP_SUBSURFACE_COLOR)
 
+    # P1.3 Seamless Mid-Field Grass Fade: smoothly taper blade height down into the 2K M_Verge turf
+    # between 38 m and 86 m from camera so the ISM cull boundary (94-118 m) is 100% invisible!
+    pos_no_wpo = EDIT.create_material_expression(mat, u.MaterialExpressionWorldPosition, -1100, 560)
+    pos_no_wpo.set_editor_property(
+        'world_position_shader_offset',
+        u.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS,
+    )
+    wpo = EDIT.create_material_expression(mat, u.MaterialExpressionCustom, -560, 680)
+    wpo_pins = []
+    for name in ('BladeUV', 'WorldPos', 'CamPos'):
+        pin = u.CustomInput()
+        pin.set_editor_property('input_name', name)
+        wpo_pins.append(pin)
+    wpo.set_editor_property('description', 'Seamless mid-field distance height-taper into 2K M_Verge')
+    wpo.set_editor_property('inputs', wpo_pins)
+    wpo.set_editor_property('output_type', u.CustomMaterialOutputType.CMOT_FLOAT3)
+    wpo.set_editor_property('code', """
+float dist = length(WorldPos - CamPos);
+float fade = smoothstep(3800.0, 8800.0, dist);
+// Smoothly sink blade tips (BladeUV.x in [0..1]) flush into turf before EndCullCm
+float sink = fade * saturate(BladeUV.x) * 24.0;
+return float3(0.0, 0.0, -sink);
+""")
+    assert EDIT.connect_material_expressions(uv, '', wpo, 'BladeUV')
+    assert EDIT.connect_material_expressions(pos_no_wpo, '', wpo, 'WorldPos')
+    assert EDIT.connect_material_expressions(cam, '', wpo, 'CamPos')
+    assert EDIT.connect_material_property(wpo, '', u.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
     assert ASSETS.save_loaded_asset(mat, False)
@@ -171,7 +200,10 @@ def import_clumps(mat):
 
 
 def main():
+    import os
     mat = build_grass_tuft_material()
+    if os.getenv('GRASS_MATERIAL_ONLY') == '1':
+        return
     import_clumps(mat)
 
 

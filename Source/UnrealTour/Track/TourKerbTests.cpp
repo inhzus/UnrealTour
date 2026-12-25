@@ -469,6 +469,45 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         }
     }
 
+    // ------------------------------------------------------------------ 5. P1 Weathering, FIA Furniture & 3D Hedgerows Verification
+    {
+        if (CircuitMesh)
+        {
+            const auto* WeatherSec = CircuitMesh->GetProcMeshSection(2);
+            TestTrue(TEXT("P1.1 zero-collision TrackWeathering built in Section 2"),
+                     WeatherSec != nullptr && WeatherSec->ProcIndexBuffer.Num() > 300 && !WeatherSec->bEnableCollision);
+        }
+        TestNotNull(TEXT("M_TrackWeathering loaded"),
+                    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering")));
+        TestNotNull(TEXT("M_SilverstoneBigScreen loaded"),
+                    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Infield/M_SilverstoneBigScreen.M_SilverstoneBigScreen")));
+        const TCHAR* P1Meshes[] = {
+            TEXT("/Game/Track/Furniture/SM_BrakeBoard_150.SM_BrakeBoard_150"),
+            TEXT("/Game/Track/Furniture/SM_BrakeBoard_100.SM_BrakeBoard_100"),
+            TEXT("/Game/Track/Furniture/SM_BrakeBoard_50.SM_BrakeBoard_50"),
+            TEXT("/Game/Track/Furniture/SM_TyreConveyorBelt.SM_TyreConveyorBelt"),
+            TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"),
+            TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"),
+            TEXT("/Game/Track/Furniture/SM_PitSpeedSign_80.SM_PitSpeedSign_80"),
+            TEXT("/Game/Track/Furniture/SM_StartLightPod.SM_StartLightPod"),
+            TEXT("/Game/Track/Furniture/SM_ArmcoPostReflector.SM_ArmcoPostReflector"),
+            TEXT("/Game/Track/Furniture/SM_DrainageGrate.SM_DrainageGrate"),
+            TEXT("/Game/Track/Furniture/SM_HedgerowStrip.SM_HedgerowStrip"),
+        };
+        for (const TCHAR* Path : P1Meshes)
+        {
+            TestNotNull(FString::Printf(TEXT("P1 mesh loaded: %s"), Path),
+                        LoadObject<UStaticMesh>(nullptr, Path));
+        }
+        int32 FiaBrakeBoards = 0;
+        for (const auto& Prop : Track->GetKnockableProps())
+        {
+            if (Prop && Prop->GetName().StartsWith(TEXT("KnockableBrake")))
+                ++FiaBrakeBoards;
+        }
+        TestEqual(TEXT("Six complete brake board sets plus two Maggotts boards"), FiaBrakeBoards, 20);
+    }
+
     return !HasAnyErrors();
 }
 #endif

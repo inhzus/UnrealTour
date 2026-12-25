@@ -21,6 +21,11 @@ struct FRoadside
     // True-3D Silverstone infield & venue architecture (Blender-crafted Nanite meshes)
     TArray<FTransform> Pavilions, TeamGarages, Transporters, Tents;
     TArray<FTransform> TimingTowers, BigScreens, Stands, MarshalPosts, LightMasts;
+    // P1.2 FIA Silverstone trackside micro-furniture & P1.3 3D British hedgerows
+    TArray<FTransform> BrakeBoards150, BrakeBoards100, BrakeBoards50;
+    TArray<FTransform> TyreConveyorBelts, MarshalLEDPanels, PitWallStands;
+    TArray<FTransform> PitSpeedSigns, StartLightPods, ArmcoPosts, DrainageGrates;
+    TArray<FTransform> Hedgerows, ApexMarkers;
     FRandomStream Variation{8349};
 
     // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak.
@@ -73,6 +78,8 @@ struct FRoadside
         Mark(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, 80.0);
         Mark(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, 80.0);
         Mark(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, 25.0);
+        Mark(TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"), PitWallStands, 40.0);
+        Mark(TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"), MarshalLEDPanels, 35.0);
     }
 
     void Publish(UProceduralMeshComponent* Parent, const FSceneryCollisionSink* CollisionSink) const
@@ -149,7 +156,7 @@ struct FRoadside
         }
         if (CollisionSink && CollisionSink->KnockableProps)
         {
-            int32 SpawnedCones = 0, SpawnedExtinguishers = 0;
+            int32 SpawnedCones = 0, SpawnedExtinguishers = 0, SpawnedBrakeBoards = 0;
             if (UStaticMesh* ConeAsset = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone")))
                 SpawnedCones = TourTrackCollision::SpawnKnockableStaticProps(
                     Parent->GetOwner(), Parent->GetAttachParent(), ConeAsset, Cones,
@@ -158,13 +165,27 @@ struct FRoadside
                 SpawnedExtinguishers = TourTrackCollision::SpawnKnockableStaticProps(
                     Parent->GetOwner(), Parent->GetAttachParent(), ExtAsset, Extinguishers,
                     CollisionSink->KnockablePhysMat, 9.0f, TEXT("KnockableExtinguisher"), *CollisionSink->KnockableProps);
-            UE_LOG(LogTemp, Display, TEXT("TOUR knockable props cones=%d extinguishers=%d"),
-                   SpawnedCones, SpawnedExtinguishers);
+            auto SpawnBoards = [&](const TCHAR* AssetPath, const TArray<FTransform>& Xforms, const TCHAR* Prefix)
+            {
+                if (Xforms.IsEmpty()) return;
+                if (UStaticMesh* BoardAsset = LoadObject<UStaticMesh>(nullptr, AssetPath))
+                    SpawnedBrakeBoards += TourTrackCollision::SpawnKnockableStaticProps(
+                        Parent->GetOwner(), Parent->GetAttachParent(), BoardAsset, Xforms,
+                        CollisionSink->KnockablePhysMat, 3.8f, Prefix, *CollisionSink->KnockableProps);
+            };
+            SpawnBoards(TEXT("/Game/Track/Furniture/SM_BrakeBoard_150.SM_BrakeBoard_150"), BrakeBoards150, TEXT("KnockableBrake150"));
+            SpawnBoards(TEXT("/Game/Track/Furniture/SM_BrakeBoard_100.SM_BrakeBoard_100"), BrakeBoards100, TEXT("KnockableBrake100"));
+            SpawnBoards(TEXT("/Game/Track/Furniture/SM_BrakeBoard_50.SM_BrakeBoard_50"), BrakeBoards50, TEXT("KnockableBrake50"));
+            UE_LOG(LogTemp, Display, TEXT("TOUR knockable props cones=%d extinguishers=%d fiaBrakeBoards=%d"),
+                   SpawnedCones, SpawnedExtinguishers, SpawnedBrakeBoards);
         }
         else
         {
             BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), Cones, false, 45000, 60000, false, false);
             BatchProp(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"), Extinguishers, false, 45000, 60000, false, false);
+            BatchProp(TEXT("/Game/Track/Furniture/SM_BrakeBoard_150.SM_BrakeBoard_150"), BrakeBoards150, true, 65000, 90000, false, false);
+            BatchProp(TEXT("/Game/Track/Furniture/SM_BrakeBoard_100.SM_BrakeBoard_100"), BrakeBoards100, true, 65000, 90000, false, false);
+            BatchProp(TEXT("/Game/Track/Furniture/SM_BrakeBoard_50.SM_BrakeBoard_50"), BrakeBoards50, true, 65000, 90000, false, false);
         }
         BatchProp(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, false, 115000, 140000, false, false);
         BatchProp(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, false, 115000, 140000, false, false);
@@ -180,9 +201,24 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, true, 115000, 130000, true, false);
         BatchNanite(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, true, 0, 0, true, true);
 
-        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D fir=%d+%d beech=%d+%d oak=%d oldOak=%d+%d shrub=%d (0 billboards)"),
+        BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), ApexMarkers, false, 24000, 38000, false, false);
+        // P1.2 FIA Silverstone micro-furniture (Nanite ISM batched, zero Chaos collision overhead)
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_TyreConveyorBelt.SM_TyreConveyorBelt"), TyreConveyorBelts, true, 90000, 120000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"), MarshalLEDPanels, true, 90000, 120000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"), PitWallStands, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_PitSpeedSign_80.SM_PitSpeedSign_80"), PitSpeedSigns, true, 70000, 95000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_StartLightPod.SM_StartLightPod"), StartLightPods, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_ArmcoPostReflector.SM_ArmcoPostReflector"), ArmcoPosts, false, 45000, 68000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_DrainageGrate.SM_DrainageGrate"), DrainageGrates, false, 24000, 38000, false, false);
+        // P1.3 Outfield 3D British countryside hedgerows along Voronoi pasture borders (Nanite ISM, zero shadow cost)
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_HedgerowStrip.SM_HedgerowStrip"), Hedgerows, false, 160000, 240000, false, false);
+
+        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D fir=%d+%d beech=%d+%d oak=%d oldOak=%d+%d shrub=%d hedgerows=%d (0 billboards)"),
                Firs.Num(), FarFirs.Num(), Beeches.Num(), FarBeeches.Num(),
-               Oaks.Num(), OldOaks.Num(), FarOldOaks.Num(), Shrubs.Num());
+               Oaks.Num(), OldOaks.Num(), FarOldOaks.Num(), Shrubs.Num(), Hedgerows.Num());
+        UE_LOG(LogTemp, Display, TEXT("TOUR fiaFurniture belts=%d ledPanels=%d pitStands=%d speedSigns=%d startPods=%d armcoPosts=%d grates=%d"),
+               TyreConveyorBelts.Num(), MarshalLEDPanels.Num(), PitWallStands.Num(),
+               PitSpeedSigns.Num(), StartLightPods.Num(), ArmcoPosts.Num(), DrainageGrates.Num());
         UE_LOG(LogTemp, Display, TEXT("TOUR infield3D pavilions=%d garages=%d transporters=%d tents=%d towers=%d screens=%d stands=%d marshals=%d masts=%d"),
                Pavilions.Num(), TeamGarages.Num(), Transporters.Num(), Tents.Num(),
                TimingTowers.Num(), BigScreens.Num(), Stands.Num(), MarshalPosts.Num(), LightMasts.Num());
@@ -692,6 +728,11 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
                 const double S = Plants.Variation.FRandRange(.96, 1.04);
                 Plants.TyreStacks.Emplace(FRotator(0, Plants.Variation.FRandRange(0., 360.), 0), P, FVector(S, S, S));
             }
+            // P1.2: Wrap exposed corner SM_TyreStack fronts with FIA black rubber conveyor belts
+            // (placed cleanly 46 cm track-side of tyre stack center, tangent-aligned, zero collision impact).
+            const FVector BeltPos = Course.Offset(K, W.Side * (Wall + 49.), FieldHeight - 0.5);
+            const double BeltYaw = A.Rotation().Yaw + (W.Side > 0 ? 0.0 : 180.0);
+            Plants.TyreConveyorBelts.Emplace(FRotator(0., BeltYaw, 0.), BeltPos, FVector(1.0, 1.0, 1.0));
         }
         const int32 M = Course.Sample(W.Cache * 100.);
         const double Wall = Course.Wall(M, W.Side > 0 ? 1 : 0);
@@ -703,6 +744,196 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         for (int32 J = -1; J <= 1; J += 2)
             Plants.Cones.Emplace(FRotator(0, Plants.Variation.FRandRange(0., 360.), 0),
                                  Base + A * (J * 78.) - R * 12., FVector(1, 1, 1));
+    }
+
+    // ------------------------------------------------------------------ P1.2 FIA Trackside Micro-Furniture
+    // 1. Knockable FIA 150 / 100 / 50 m brake distance boards before all major Silverstone braking zones.
+    // Strictly placed >= 3.8 m beyond track edge and >= 1.2 m clear of walls (zero BarrierCollisions intrusions).
+    struct FBrakeZoneSpec { double TurnInM; int32 Side; bool bHas150; };
+    static constexpr FBrakeZoneSpec BrakeZones[] = {
+        { 225.0, -1, true  }, // Abbey T1
+        { 720.0, -1, true  }, // Village T3
+        {1760.0, +1, true  }, // Brooklands T6
+        {2850.0, -1, true  }, // Copse T9
+        {3410.0, +1, false }, // Maggotts T10 (100m & 50m)
+        {4800.0, -1, true  }, // Stowe T15
+        {5355.0, +1, true  }, // Vale T16
+    };
+    for (const FBrakeZoneSpec& BZ : BrakeZones)
+    {
+        auto PlaceBoard = [&](double DistM, TArray<FTransform>& Dest)
+        {
+            const int32 K = Course.Sample((BZ.TurnInM - DistM) * 100.0);
+            const double HalfW = Course.Width(K);
+            const double Wall = Course.Wall(K, BZ.Side > 0 ? 1 : 0);
+            // Keep signs readable even where the surveyed wall recedes 40 m into runoff.
+            const double Lat = FMath::Min(HalfW + 480.0, Wall - 190.0);
+            if (Lat < HalfW + 380.0) return;
+            const FVector Pos = Course.Offset(K, double(BZ.Side) * Lat, FieldHeight + 2.0);
+            const double Yaw = Course.Along(K).Rotation().Yaw;
+            Dest.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
+        };
+        if (BZ.bHas150) PlaceBoard(150.0, Plants.BrakeBoards150);
+        PlaceBoard(100.0, Plants.BrakeBoards100);
+        PlaceBoard( 50.0, Plants.BrakeBoards50);
+    }
+
+    // 2. FIA Glowing Green LED Marshal Flag Panels at all 18 Silverstone GP corners (behind outer barrier)
+    for (const FBend& B : Course.Bends)
+    {
+        const int32 OuterSide = B.SignedAngle > 0.0 ? -1 : +1;
+        // Low, flexible apex markers outside the kerb and drainage channel.
+        const int32 Apex = Course.Sample((B.Entry + B.Exit) * 0.5);
+        Plants.ApexMarkers.Emplace(FRotator::ZeroRotator,
+            Course.Offset(Apex, -OuterSide * (Course.Width(Apex) + 185.0), FieldHeight), FVector(0.85));
+        const double PanelM = (B.Entry * 0.65 + B.Exit * 0.35) * 0.01;
+        const int32 K = Course.Sample(PanelM * 100.0);
+        const double Wall = Course.Wall(K, OuterSide > 0 ? 1 : 0);
+        const FVector Pos = Course.Offset(K, double(OuterSide) * (Wall + 145.0), FieldHeight - 1.0);
+        const double Yaw = Course.Along(K).Rotation().Yaw + double(OuterSide) * 14.0;
+        Plants.MarshalLEDPanels.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
+    }
+
+    // 3. Multi-team Pit Wall Timing Stands along Hamilton Straight (rising cleanly behind L50 pit wall)
+    for (int32 I = 0; I < 8; ++I)
+    {
+        const double X = -9600.0 + double(I) * 2650.0;
+        Plants.PitWallStands.Emplace(FRotator(0.0, 0.0, 0.0), FVector(X, -8440.0, -1.4), FVector(1.0, 1.0, 1.15));
+    }
+
+    // 4. FIA Pit-Lane 80 km/h Speed Limit Signs at Pit Entry & Pit Exit
+    Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0), FVector(-15200.0, -8300.0, -1.4), FVector(1.0, 1.0, 1.0));
+    Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0), FVector( 16800.0, -8300.0, -1.4), FVector(1.0, 1.0, 1.0));
+
+    // 5. FIA 5-Pod Start Light Housing snapped directly onto Hamilton Straight Start Gantry (L41: X=-10..22, Z=667..747)
+    Plants.StartLightPods.Emplace(FRotator(0.0, 0.0, 0.0), FVector(-12.0, -9820.0, 692.0), FVector(1.0, 1.0, 1.0));
+
+    // 6. Galvanized Armco Guardrail H-Posts & Red/White FIA Reflectors are populated AFTER GroundMask->Finalize()
+    // so every single post is verified strictly adjacent to a real barrier/Armco structure (zero stray posts in open grass/runoff!).
+
+    // 7. 3D Slotted FIA Cast-Iron Drainage Grates flush inside corner kerb reveal gutter (~16 m spacing)
+    for (const FBend& B : Course.Bends)
+    {
+        const int32 S0 = Course.Sample(B.Entry);
+        const int32 S1 = Course.Sample(B.Exit);
+        for (int32 K = S0; K <= S1; K += 8)
+        {
+            const double Yaw = Course.Along(K).Rotation().Yaw;
+            const int32 InnerSide = B.SignedAngle > 0.0 ? +1 : -1;
+            const double HalfW = Course.Width(K);
+            const FVector Pos = Course.Offset(K, double(InnerSide) * (HalfW + 112.0), -0.85);
+            Plants.DrainageGrates.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
+        }
+    }
+}
+
+void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, const FVenueGroundMask& Mask)
+{
+    if (!Mask.bBuilt) return;
+    for (int32 K = 0; K < Samples; K += 7)
+    {
+        const double Yaw = Course.Along(K).Rotation().Yaw;
+        for (int32 Side : {-1, +1})
+        {
+            // Skip Hamilton Straight pit-wall section on right side (L50 concrete pit wall)
+            if (Side > 0 && (K < 120 || K > 2850)) continue;
+            const double Wall = Course.Wall(K, Side > 0 ? 1 : 0);
+            if (Wall > 3600.0) continue;
+            const FVector Pos = Course.Offset(K, double(Side) * (Wall + 26.0), FieldHeight - 1.0);
+            // Strictly require real barrier structure proximity (< 1.25 m) and never place inside open L55 runoff or road
+            const uint8 F = Mask.SampleFlags(Pos.X, Pos.Y);
+            if ((F & (FVenueGroundMask::FlagPaved | FVenueGroundMask::FlagRoad)) != 0) continue;
+            if (Mask.BarrierDistM(Pos.X, Pos.Y) > 1.25) continue;
+            Plants.ArmcoPosts.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
+        }
+    }
+}
+
+// P1.3: Scatter 3D Nanite British hawthorn hedgerow strips right along M_Verge's exact
+// 235 m warped Voronoi outfield pasture boundaries (205..1,150 m outside the circuit)
+// so elevated & aerial views read lush 3D countryside field borders with zero flat polygon edges.
+void PopulateOutfieldHedgerows(FRoadside& Plants, const FCountryside& Land)
+{
+    auto Frac = [](double V) { return V - FMath::FloorToDouble(V); };
+    auto H21 = [&Frac](double Px, double Py) -> double
+    {
+        double X = Frac(Px * 127.1);
+        double Y = Frac(Py * 311.7);
+        const double Dot = X * (X + 34.7) + Y * (Y + 34.7);
+        X += Dot; Y += Dot;
+        return Frac(X * Y);
+    };
+    auto H22 = [&Frac](double Px, double Py) -> FVector2D
+    {
+        double Ax = Frac(Px * 123.34), Ay = Frac(Py * 234.34), Az = Frac(Px * 345.65);
+        const double D = Ax * (Ax + 34.45) + Ay * (Ay + 34.45) + Az * (Az + 34.45);
+        Ax += D; Ay += D; Az += D;
+        return FVector2D(Frac(Ax * Ay), Frac(Ay * Az));
+    };
+    auto VN = [&H21](double Px, double Py) -> double
+    {
+        const double Ix = FMath::FloorToDouble(Px), Iy = FMath::FloorToDouble(Py);
+        double Fx = Px - Ix, Fy = Py - Iy;
+        Fx = Fx * Fx * (3.0 - 2.0 * Fx);
+        Fy = Fy * Fy * (3.0 - 2.0 * Fy);
+        const double A = H21(Ix, Iy), B = H21(Ix + 1.0, Iy);
+        const double C = H21(Ix, Iy + 1.0), D = H21(Ix + 1.0, Iy + 1.0);
+        return FMath::Lerp(FMath::Lerp(A, B, Fx), FMath::Lerp(C, D, Fx), Fy);
+    };
+    auto FBM = [&VN](double Px, double Py) -> double
+    {
+        return 0.55 * VN(Px, Py) + 0.28 * VN(Px * 2.03 + 13.1, Py * 2.03 + 13.1)
+             + 0.17 * VN(Px * 4.07 + 5.3, Py * 4.07 + 5.3);
+    };
+
+    // Sample outfield grid at 22 m spacing across [-1500..+2400 m] x [-1600..+1600 m]
+    constexpr double StepCm = 2200.0;
+    for (double Y = -155000.0; Y <= 155000.0; Y += StepCm)
+    {
+        for (double X = -145000.0; X <= 235000.0; X += StepCm)
+        {
+            if (Land.Inside(X, Y)) continue;
+            const double Dist = Land.Distance(X, Y);
+            if (Dist < 21000.0 || Dist > 118000.0) continue;
+
+            const double Ux = X * 0.01, Uy = Y * 0.01;
+            const double Wx = (FBM(Ux * 0.0028 + 4.7, Uy * 0.0028 + 4.7) - 0.5) * 165.0;
+            const double Wy = (FBM(Ux * 0.0028 + 29.3, Uy * 0.0028 + 29.3) - 0.5) * 165.0;
+            const double Qx = (Ux + Wx) / 235.0;
+            const double Qy = (Uy + Wy) / 235.0;
+            const double Ipx = FMath::FloorToDouble(Qx), Ipy = FMath::FloorToDouble(Qy);
+            const double Fpx = Qx - Ipx, Fpy = Qy - Ipy;
+
+            double D1 = 8.0, D2 = 8.0;
+            FVector2D P1(0, 0), P2(0, 0);
+            for (int32 Oy = -1; Oy <= 1; ++Oy)
+            {
+                for (int32 Ox = -1; Ox <= 1; ++Ox)
+                {
+                    const FVector2D O = FVector2D(0.14, 0.14) + 0.72 * H22(Ipx + Ox, Ipy + Oy);
+                    const FVector2D Diff(double(Ox) + O.X - Fpx, double(Oy) + O.Y - Fpy);
+                    const double D = Diff.SizeSquared();
+                    if (D < D1) { D2 = D1; P2 = P1; D1 = D; P1 = Diff; }
+                    else if (D < D2) { D2 = D; P2 = Diff; }
+                }
+            }
+            const double BorderDistM = (FMath::Sqrt(D2) - FMath::Sqrt(D1)) * 235.0;
+            if (BorderDistM > 6.5) continue;
+
+            // Slight natural gaps for farm gates (~15%) so hedgerows look genuinely organic
+            const double GateHash = H21(FMath::FloorToDouble(Ux * 0.05), FMath::FloorToDouble(Uy * 0.05));
+            if (GateHash < 0.16) continue;
+
+            // Align strip tangentially along the Voronoi cell boundary (perpendicular to P2 - P1)
+            const FVector2D Normal = (P2 - P1).GetSafeNormal();
+            const double YawDeg = FMath::RadiansToDegrees(FMath::Atan2(-Normal.X, Normal.Y));
+            const double Z = FieldHeight + Land.Rise(X, Y, Dist, false) - 24.0;
+            const double Jitter = H21(Ux * 0.13, Uy * 0.17);
+            const double Sx = 1.85 + 0.75 * Jitter;
+            const double Sy = 0.95 + 0.40 * Frac(Jitter * 7.3);
+            const double Sz = 0.90 + 0.45 * Frac(Jitter * 13.7);
+            Plants.Hedgerows.Emplace(FRotator(0.0, YawDeg, 0.0), FVector(X, Y, Z), FVector(Sx, Sy, Sz));
+        }
     }
 }
 
@@ -829,6 +1060,7 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         GroundMask->MarkBatch(InfieldPaving, FVenueGroundMask::FlagPaved);
         Plants.MarkGroundMask(*GroundMask);
         GroundMask->Finalize();
+        PopulateArmcoPostsOnBarriers(Plants, Course, *GroundMask);
     }
 
     Terrain(Land, Fields, GroundMask);
@@ -879,6 +1111,7 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
     }
 
     PopulateWoodlandGroves(Plants, Land, Random);
+    PopulateOutfieldHedgerows(Plants, Land);
     Plants.Publish(Scene, CollisionSink);
     if (GroundMask && GroundMask->bBuilt)
         ScatterTracksideGrass(Course, Scene, *GroundMask);

@@ -22,6 +22,7 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
 #include "CircuitVerge.h"
+#include "CircuitWeathering.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -295,6 +296,16 @@ void ATourTrack::PostInitializeComponents()
         InfieldPaving.Publish(LandscapeMesh,false,3);
         auto* PavingMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_InfieldPaving.M_InfieldPaving"));
         LandscapeMesh->SetMaterial(3,PavingMat ? BindGroundMask(PavingMat, this) : Surface);
+    }
+    // P1.1: Publish batched zero-collision surface weathering & FIA runoff decals to Section 2.
+    // (TourGroundCheck inspects Sections 4, 6, and >= 8 only, so Section 2 has zero physics overhead.)
+    FBatch Weathering;
+    BuildTrackWeathering(Course, GroundMask, Weathering);
+    if (!Weathering.Indices.IsEmpty())
+    {
+        Weathering.Publish(LandscapeMesh, false, 2);
+        auto* WeatherMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering"));
+        LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
     }
     // CreateMeshSection rebuilds the entire body. Enable the imported sections
     // immediately before the final publish to cook all driving surfaces once.

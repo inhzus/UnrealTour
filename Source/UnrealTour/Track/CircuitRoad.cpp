@@ -171,6 +171,13 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
                 if (bBevelShade)
                 {
                     FLinearColor Mod = Color * Shade[K];
+                    // Intermittent exposed concrete at the two battered kerb lips.
+                    const double AcrossCm = FMath::Abs(Y) - Edge;
+                    if (AcrossCm < 1.0 || AcrossCm > 102.0)
+                    {
+                        const float Wear = 0.12f + 0.48f * float(FMath::Square(FMath::Sin(RowF * 2.73 + Y * .13)));
+                        Mod = FMath::Lerp(Mod, FLinearColor(.34f, .32f, .29f), Wear);
+                    }
                     Mod.A = 1.f;
                     Road.Colors[First + K] = Mod.ToFColor(false);
                 }

@@ -560,7 +560,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
             if (Mask.Flags[Idx] != 0u) continue; // strictly grass only
 
             const double RoadM = double(Mask.DistRoadCenter[Idx]) * FVenueGroundMask::DistUnitM;
-            if (RoadM > 40.0) continue;
+            if (RoadM > 52.0) continue;
 
             const double BorderM = double(Mask.DistBorder[Idx]) * FVenueGroundMask::DistUnitM;
             const double BarrM = double(Mask.DistBarrier[Idx]) * FVenueGroundMask::DistUnitM;
@@ -591,15 +591,18 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
             }
             else
             {
-                // Overlapping closely-mown turf inside 18 m, tapering cleanly to M_Verge further out.
-                const double KeepProb = RoadM < 18.0 ? 0.74 : (RoadM < 30.0 ? 0.42 : 0.18);
+                // P1.3: Gradual mid-field taper out to 52 m with wide low-profile grass clumps
+                // that pair invisibly with M_GrassTuft's 36-86 m WPO height-scale fade-out.
+                const double KeepProb = RoadM < 18.0 ? 0.74 : (RoadM < 32.0 ? 0.42 : (RoadM < 44.0 ? 0.20 : 0.10));
                 if (H0 > KeepProb) continue;
                 const double Px = BaseX + (H1 - 0.5) * 165.0;
                 const double Py = BaseY + (H2 - 0.5) * 165.0;
                 if (!Mask.IsGrass(Px, Py)) continue;
                 const double Z = FieldHeight + Mask.MicroReliefCm(Px, Py) - 0.3;
-                const double Sxy = 1.12 + 0.48 * H3;
-                const double Sz = 0.85 + 0.30 * Hash21(Ix, Iy, 131u);
+                const double MidStretch = RoadM > 28.0 ? 1.22 : 1.0;
+                const double MidFlatten = RoadM > 28.0 ? 0.78 : 1.0;
+                const double Sxy = (1.12 + 0.48 * H3) * MidStretch;
+                const double Sz = (0.85 + 0.30 * Hash21(Ix, Iy, 131u)) * MidFlatten;
                 const FTransform Tx(SurfaceRot(Px, Py, H2 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
                 if (H0 < KeepProb * 0.22) CloverXforms.Add(Tx);
                 else ShortXforms.Add(Tx);
@@ -629,9 +632,11 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
         return Transforms.Num();
     };
 
-    const int32 NShort = PublishGrass(ShortMesh, ShortXforms, 4500, 7800, false);
-    const int32 NVerge = PublishGrass(VergeMesh, VergeXforms, 6500, 10800, false);
-    const int32 NClover = PublishGrass(CloverMesh, CloverXforms, 3800, 6800, false);
+    // Extended cull windows sit cleanly beyond M_GrassTuft's 36-86 m WPO height-taper
+    // so blades shrink invisibly into the 2K M_Verge turf before culling.
+    const int32 NShort = PublishGrass(ShortMesh, ShortXforms, 5500, 9400, false);
+    const int32 NVerge = PublishGrass(VergeMesh, VergeXforms, 7200, 11800, false);
+    const int32 NClover = PublishGrass(CloverMesh, CloverXforms, 4500, 8200, false);
     UE_LOG(LogTemp, Display, TEXT("TOUR grass tufts short=%d verge=%d clover=%d total=%d"),
            NShort, NVerge, NClover, NShort + NVerge + NClover);
     return NShort + NVerge + NClover;

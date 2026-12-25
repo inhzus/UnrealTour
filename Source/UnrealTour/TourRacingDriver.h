@@ -17,6 +17,82 @@ enum class EAIDifficulty : uint8
 const TCHAR* DifficultyName(EAIDifficulty Difficulty);
 bool ParseDifficulty(const FString& Text, EAIDifficulty& Out);
 
+// Named, physically meaningful AI driving personalities.
+// Differentiation comes from cornering geometry, braking/trail-braking physics,
+// steering/throttle dynamics, and racecraft tendencies — never fake speed multipliers.
+enum class EAIPersonality : uint8
+{
+    Balanced = 0,      // Neutral baseline (preserves existing single-car 3-tier AI exactly)
+    ApexHunter = 1,    // Aggressive / late-braker: deeper trail-braking, tighter kerb attack, inside dives
+    PrecisionPace = 2, // Smooth / exit-focused: earlier braking, late-apex square-off, stronger exit traction
+    Count = 3
+};
+
+const TCHAR* PersonalityName(EAIPersonality Personality);
+const TCHAR* PersonalityShortTag(EAIPersonality Personality);
+bool ParsePersonality(const FString& Text, EAIPersonality& Out);
+
+struct FAIPersonalityProfile
+{
+    EAIPersonality Kind = EAIPersonality::Balanced;
+
+    // --- Out-in-out geometry modifiers ---
+    // [Rationale] Shift in asphalt edge clearance (m); negative = tighter edge attack.
+    double EdgeMarginDeltaM = 0.0;
+    // [Rationale] Shift in inside apex kerb allowance (m); positive = rides more apex kerb.
+    double ApexKerbDeltaM = 0.0;
+    // [Rationale] Shift in exit-curvature weighting; positive = later apex to straighten exit earlier.
+    double ExitCurvatureWeightDelta = 0.0;
+
+    // --- Friction-circle braking, cornering & traction modifiers ---
+    // [Rationale] Multiplicative trim on straight/entry braking utilization (>1 = later braking point).
+    double BrakeUseScale = 1.0;
+    // [Rationale] Multiplicative trim on mid-corner lateral grip utilization.
+    double LateralUseScale = 1.0;
+    // [Rationale] Multiplicative trim on corner-exit driven-axle traction utilization (>1 = earlier exit drive).
+    double ThrottleGripUseScale = 1.0;
+    // [Physical] Delta on friction-ellipse combined-slip exponent p (negative = deeper trail-braking).
+    double TrailBrakeExponentDelta = 0.0;
+
+    // --- Closed-loop pedal & steering shaping ---
+    // [Rationale] Delta on active trail-braking blend (0..1).
+    double TrailBrakeBlendDelta = 0.0;
+    // [Rationale] Scale on turn-in front-load yaw-trim gain.
+    double TrailBrakeYawTrimScale = 1.0;
+    // [Rationale] Scale on straight-line peak brake pedal ceiling.
+    double MaxBrakePedalScale = 1.0;
+    // [Rationale] Scale on hydraulic brake anticipation horizon (<1 = later brake attack).
+    double BrakeAnticipationScale = 1.0;
+    // [Rationale] Scale on progressive throttle slew rate (>1 = sharper, <1 = smoother).
+    double ThrottleRampScale = 1.0;
+    // [Rationale] Scale on brake release slew rate into apex.
+    double BrakeReleaseRateScale = 1.0;
+    // [Rationale] Scale on steering command bandwidth (>1 = snappier turn-in, <1 = silky smooth).
+    double SteerBandwidthScale = 1.0;
+    // [Rationale] Scale on pure-pursuit preview horizon (<1 = sharper attack, >1 = smoother arc).
+    double LookaheadScale = 1.0;
+    // [Rationale] Delta on tire slip reserve threshold (rad).
+    double SlipReserveDeltaRad = 0.0;
+    // [Rationale] Scale on active oversteer countersteer gain.
+    double CountersteerScale = 1.0;
+
+    // --- Multi-car racecraft tendencies ---
+    // [Rationale] Target slipstream following time gap when trailing inline (s).
+    double FollowingGapTimeS = 0.55;
+    // [Rationale] Hard minimum bumper-to-bumper following gap when inline (m).
+    double MinFollowGapM = 7.5;
+    // [Rationale] Closing speed required to commit to an overtaking lane change (m/s).
+    double OvertakeCommitThresholdMps = 0.9;
+    // [Rationale] Passing lane preference into corners (+1 = aggressive inside dive, -1 = outside/switchback).
+    double InsideDiveBias = 0.0;
+    // [Rationale] Defensive inside-line shift assertiveness when challenged from behind (0..1).
+    double DefenseAssertiveness = 0.55;
+    // [Rationale] Lateral door-to-door clearance kept when side-by-side with another car (m).
+    double SideBySideClearanceM = 1.05;
+
+    static FAIPersonalityProfile ForPersonality(EAIPersonality Personality);
+};
+
 // Named, SI-annotated racing-AI calibration profile per difficulty tier.
 // Differentiation is physical (racing line, friction-circle utilization,
 // trail-braking depth, throttle/steering dynamics), never artificial top-speed caps.
@@ -93,6 +169,22 @@ struct FAIDifficultyProfile
     TourBrakePlanner::FSpeedProfileConfig ToSpeedConfig(double MaxSpeedCapMps) const;
 
     static FAIDifficultyProfile ForDifficulty(EAIDifficulty Difficulty);
+    FAIDifficultyProfile ApplyPersonality(EAIPersonality Personality) const;
+};
+
+// External multi-car racecraft command fed cleanly into FRacingDriver each tick.
+struct FRacecraftInput
+{
+    // Desired lateral offset from optimal racing line (m, + = right).
+    double LateralOffsetM = 0.0;
+    // Lateral offset slew rate (m/s).
+    double BlendRateMps = 2.5;
+    // Optional longitudinal safety speed cap (m/s; 0 = uncapped).
+    double LongitudinalSpeedCapMps = 0.0;
+    // Active racecraft state tag (mirrors TourRace::ERacecraftState).
+    uint8 State = 0;
+    // True when actively running a passing/defending/side-by-side offset.
+    bool bActive = false;
 };
 
 // Per-tick observability snapshot from the closed-loop AI controller.
@@ -108,7 +200,11 @@ struct FDriverTelemetry
     double LateralOffsetM = 0.;
     double CurvatureInvM = 0.;
     double Confidence = 1.;
+    double OffLineSpeedCapMps = 0.;
+    double RacecraftSpeedCapMps = 0.;
+    uint8 RacecraftState = 0;
     bool bTrailBraking = false;
+    bool bOffLineBrakeCompActive = false;
 };
 
 // Planning estimates only. SI units, totals across all driven/braked wheels.
@@ -149,15 +245,18 @@ struct FRacingDriver
 {
     FVehicleEnvelope Car;
     FRoute Line;
-    TArray<double> Speed, Curvature;
+    TArray<double> Speed, Curvature, SignedCurvature;
     TourBrakePlanner::FRouteBrakePlan SharedPlan;
     EAIDifficulty Difficulty = EAIDifficulty::Medium;
+    EAIPersonality Personality = EAIPersonality::Balanced;
     FAIDifficultyProfile Profile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::Medium);
+    FAIPersonalityProfile PersonalityProfile = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
     FDriverTelemetry LastTelemetry;
     double Confidence = 1.;
 
     void Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
-        EAIDifficulty InDifficulty = EAIDifficulty::Medium);
+        EAIDifficulty InDifficulty = EAIDifficulty::Medium,
+        EAIPersonality InPersonality = EAIPersonality::Balanced);
     // Build the High-tier physics-coupled out-in-out route plan shared with TourBrakePlanner / FBrakeCue.
     static TourBrakePlanner::FRouteBrakePlan BuildSharedHighPlan(const FRoute& Road,
         const FVehicleEnvelope& Vehicle, double CapKph = 0.);
@@ -169,8 +268,12 @@ struct FRacingDriver
     // Racecraft lateral-offset hook (metres, + = right of racing line).
     // Smoothly blended and clamped inside safe track margins during Drive().
     void SetLateralOffset(double OffsetMeters, double BlendRateMps = 2.5);
+    void SetRacecraftInput(const FRacecraftInput& Input);
     double GetCurrentLateralOffsetM() const { return CurrentLateralOffsetM; }
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
+    double SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const;
+    double SamplePlannedLateralOffsetM(int32 EdgeIndex) const;
+    double SampleHalfWidthM(int32 EdgeIndex) const;
 
     // Position and axle geometry in UE cm, velocity in m/s, yaw in rad/s,
     // measured absolute tire slip in radians and steering limit in degrees.
@@ -187,6 +290,7 @@ private:
     double TargetLateralOffsetM = 0.;
     double CurrentLateralOffsetM = 0.;
     double LateralOffsetBlendRateMps = 2.5;
+    FRacecraftInput ActiveRacecraft;
     double FilteredSteerRad = 0.;
     double PrevThrottle = 0.;
     double PrevBrake = 0.;

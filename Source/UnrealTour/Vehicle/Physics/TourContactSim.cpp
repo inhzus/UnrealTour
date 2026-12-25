@@ -206,7 +206,7 @@ class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact:
     }
 };
 
-FTourContactSim::FTourContactSim(ATourDriver& Driver) : Car(Driver)
+FTourContactSim::FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTiles> SharedTiles) : Car(Driver)
 {
     // Optional inner-rate override for loop benchmarks (default 1/960 s).
     int32 InnerHz=960;
@@ -214,7 +214,7 @@ FTourContactSim::FTourContactSim(ATourDriver& Driver) : Car(Driver)
         SolverInnerHz=FMath::Clamp(InnerHz,120,1920);
     Policy.MaxSubstep=1./double(SolverInnerHz);
     Policy.MaxSubsteps=TourContact::MaxSubsteps;
-    Tiles=MakeShared<FTourTiles>(Car.Circuit,Car.Route);
+    Tiles=SharedTiles ? MoveTemp(SharedTiles) : MakeShared<FTourTiles>(Car.Circuit,Car.Route);
     Callback=Car.GetWorld()->GetPhysicsScene()->GetSolver()->CreateAndRegisterSimCallbackObject_External<FTourContactCallback>();
 }
 void FTourContactSim::Stop()

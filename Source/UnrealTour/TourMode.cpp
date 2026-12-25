@@ -53,6 +53,22 @@ namespace
         }
     }
 
+    const TourMenu::FVehicleEntry& FindMenuVehicleEntry(const FString& VehicleId, const TourMenu::FMenuState& FallbackMenu)
+    {
+        for (const auto& Entry : TourMenu::Vehicles())
+            if (Entry.Id.Equals(VehicleId, ESearchCase::IgnoreCase) || Entry.RegistryId.Equals(VehicleId, ESearchCase::IgnoreCase))
+                return Entry;
+        return TourMenu::GetVehicle(FallbackMenu);
+    }
+
+    const TourMenu::FPaintVariant* FindMenuPaintVariant(const TourMenu::FVehicleEntry& Veh, const FString& PaintId)
+    {
+        for (const auto& Paint : Veh.Paints)
+            if (Paint.Id.Equals(PaintId, ESearchCase::IgnoreCase))
+                return &Paint;
+        return Veh.Paints.IsEmpty() ? nullptr : &Veh.Paints[0];
+    }
+
     const FVector Grid(0,-ATourTrack::Radius, 51.);
     constexpr double Mass = 1300.;
 
@@ -287,7 +303,12 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     {
         SpeedCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
         const TourDrive::EAIDifficulty Diff = ToDriverDifficulty(Settings.AiDifficulty);
-        Racer->Plan(Route, Racer->Car, SpeedCap, Diff);
+        Racer->Plan(Route, Racer->Car, SpeedCap, Diff, DriverIdentity.Personality);
+        for (ATourDriver* Car : RaceCars)
+        {
+            if (Car && Car != this && Car->Racer)
+                Car->Racer->Plan(Route, Car->Racer->Car, SpeedCap, Diff, Car->DriverIdentity.Personality);
+        }
         UE_LOG(LogTemp, Display, TEXT("TOUR settings AI difficulty=%s cap=%d"),
             TourDrive::DifficultyName(Diff), SpeedCap);
     }
@@ -438,6 +459,8 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
 void ATourDriver::BeginPlay()
 {
     Super::BeginPlay();
+    if (bParticipantCar) return;
+    SessionOwner=this;
 #if WITH_DEV_AUTOMATION_TESTS
     extern void StartDisplayProbe(ATourDriver&);
     if (!GIsEditor) StartDisplayProbe(*this);
@@ -495,6 +518,7 @@ void ATourDriver::InitDrive()
 {
     // Reset per-session state so a menu-driven start (including after returning
     // to the menu with M) is identical to the original BeginPlay path.
+    DestroyGridParticipants();
     bMenu=false;
     bInputReady=false;
     bUltra=bStraight=false;
@@ -508,11 +532,25 @@ void ATourDriver::InitDrive()
     bTest=bLapTest=bPhoto=bProbe=bStraightTest=false;
     Time=0.;
     AutoLapGoal=0; SpeedCap=173; Collisions=0;
+    CarContacts=0; SevereCarCollisions=0; LastCarContactTime=-10.;
     LostContactFrames=0; MaxDeviation=0.; MaxDrift=0.;
     PeakSpeed=PeakYaw=0.; BrakeStation=-1.;
     MinDt=1.; MaxDt=0.; Ticks=0;
     PeakThrottle=PeakBrake=Leftmost=Rightmost=0.f;
     LastProgress=StalledSeconds=0.;
+    FocusCarIndex=0;
+    LastKerb=0.;
+    LastSoundFrame={};
+    LastAudioFocusCarIndex=0;
+    LastAudioRpm=950.;
+    bMultiCarFinished=false;
+    RacecraftMemory={};
+    CurrentRacecraftState=TourRace::ERacecraftState::FreeAir;
+    RaceStats.Reset();
+    Standings.Reset();
+    CarTrackStates.Reset();
+    CarIdentities.Reset();
+    RaceCars.Reset();
     Racer.Reset();
     ContactSim.Reset();
 #if WITH_DEV_AUTOMATION_TESTS
@@ -523,8 +561,48 @@ void ATourDriver::InitDrive()
     PowerLog.Reset();
     Telemetry.Reset();
     ManualLog.File.Reset();
-    const TourVehicleRegistry::FVehicleEntry* RequestedCar =
-        TourVehicleRegistry::Find(TourMenu::GetVehicle(Menu).RegistryId);
+
+    const TCHAR* CmdLine=FCommandLine::Get();
+    bStraight=FParse::Param(CmdLine,TEXT("TourStraight"));
+    bStraightTest=FParse::Param(CmdLine,TEXT("TourStraightTest"));
+    bLapTest=FParse::Param(CmdLine,TEXT("TourLapTest"));
+    bProbe=FParse::Param(CmdLine,TEXT("TourProbe"));
+    bPhoto=FParse::Param(CmdLine,TEXT("TourPhoto"));
+    bTest=FParse::Param(CmdLine,TEXT("TourSmoke"));
+
+    // Build circuit route before grid placement so staggered slots project cleanly.
+    TArray<FVector> Samples;
+    ATourTrack::BuildCenterline(Samples);
+    Route.Init(Samples,ATourTrack::HalfWidth);
+
+    // Single-car automation/smoke/straight modes always stay Solo to preserve all existing gates.
+    const bool bSingleCarAutomation=bTest||bProbe||bLapTest||bPhoto||bStraight||bStraightTest
+        ||FParse::Param(CmdLine,TEXT("TourManualReplay"))||FParse::Param(CmdLine,TEXT("TourGroundCheck"))
+        ||FParse::Param(CmdLine,TEXT("TourC4Replay"));
+    TourMenu::FMenuState SessionMenu=Menu;
+    if (bSingleCarAutomation)
+        TourMenu::SetRaceMode(SessionMenu,TourMenu::ERaceMode::Solo);
+    ActiveRaceMode=SessionMenu.RaceMode;
+
+    FString CliGridSpec;
+    FParse::Value(CmdLine,TEXT("TourGridCars="),CliGridSpec,false);
+    const TArray<TourRace::FGridSlotSpec> GridSpec=TourRace::BuildGrid(SessionMenu,CliGridSpec);
+    ActiveGridSlot=GridSpec[0];
+    DriverIdentity=ActiveGridSlot.Identity;
+
+    // Position Car 0 on its staggered grid slot in multi-car sessions (Solo keeps exact Grid).
+    if (GridSpec.Num()>1 && !bStraight)
+    {
+        const FTransform SlotTx=TourRace::ComputeGridTransform(Route,ActiveGridSlot,Grid.Z);
+        SetActorLocationAndRotation(SlotTx.GetLocation(),SlotTx.GetRotation().Rotator(),
+            false,nullptr,ETeleportType::TeleportPhysics);
+        Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+        Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+        Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM*100.,Route.Length);
+    }
+
+    const TourMenu::FVehicleEntry& CarMenuEntry=FindMenuVehicleEntry(DriverIdentity.VehicleId,SessionMenu);
+    const TourVehicleRegistry::FVehicleEntry* RequestedCar=TourVehicleRegistry::Find(CarMenuEntry.RegistryId);
     const FTransform BodyTx(GetActorRotation(), GetActorLocation());
     Body=GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), BodyTx, this);
     if (Body)
@@ -537,15 +615,16 @@ void ATourDriver::InitDrive()
     if (Body) ActiveCar = &Body->Vehicle();
     const auto& CarSpec = Vehicle();
     bGT3 = CarSpec.bGT3();
-    if (Body && !TourMenu::GetVehicle(Menu).Paints.IsEmpty())
+    if (Body)
     {
-        const TourMenu::FPaintVariant& Paint=TourMenu::GetPaint(Menu);
-        Body->SetPaintVariant(Paint.Color,Paint.Metallic,Paint.Roughness,Paint.Coat,Paint.CoatRoughness);
+        if (const TourMenu::FPaintVariant* Paint=FindMenuPaintVariant(CarMenuEntry,DriverIdentity.PaintId))
+        {
+            Body->SetPaintVariant(Paint->Color,Paint->Metallic,Paint->Roughness,Paint->Coat,Paint->CoatRoughness);
+            DriverIdentity.AccentColor=Paint->Color;
+        }
     }
-    const bool bLegacy=FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
+    const bool bLegacy=FParse::Param(CmdLine,TEXT("TourLegacy"));
     bUltra=Body && (bGT3 || ((&Body->Layout()==&SU7Layout) && !bLegacy));
-    bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
-    bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
     Instruments.DisplayRedline=CarSpec.RedlineRpm;
     if (!CarSpec.CollisionExtentCm.IsZero()) Chassis->SetBoxExtent(CarSpec.CollisionExtentCm, false);
     else Chassis->SetBoxExtent(FVector(244,98,33), false);
@@ -566,17 +645,10 @@ void ATourDriver::InitDrive()
         Shadow->SetRelativeScale3D(FVector(1.,Layout.HalfTrack/KestrelLayout.HalfTrack,Stretch));
         Shadow->SetRelativeLocation(FVector((Layout.Front-Layout.Rear)*.5-3.*Stretch,0.,-50.));
     }
-    TArray<FVector> Samples;
-    ATourTrack::BuildCenterline(Samples);
-    Route.Init(Samples,ATourTrack::HalfWidth);
     RebuildSharedBrakePlan();
     if (bUltra && !bStraight && Circuit) ContactSim=MakeShared<FTourContactSim>(*this);
-    bLapTest=FParse::Param(FCommandLine::Get(),TEXT("TourLapTest"));
-    bProbe=FParse::Param(FCommandLine::Get(),TEXT("TourProbe"));
-    bPhoto=FParse::Param(FCommandLine::Get(),TEXT("TourPhoto"));
     UE_LOG(LogTemp,Display,TEXT("TOUR circuit %.2f m, %d stations"),Route.Length/100.,Samples.Num());
-    bTest=FParse::Param(FCommandLine::Get(),TEXT("TourSmoke"));
-    if (!bPhoto && GetWorld()->GetAudioDeviceRaw() && !FParse::Param(FCommandLine::Get(),TEXT("NoTourAudio")))
+    if (!bPhoto && GetWorld()->GetAudioDeviceRaw() && !FParse::Param(CmdLine,TEXT("NoTourAudio")))
     {
         DriveSound=NewObject<UTourAudioComponent>(this);
         DriveSound->SetupAttachment(Chassis);
@@ -585,23 +657,24 @@ void ATourDriver::InitDrive()
     }
 #if WITH_DEV_AUTOMATION_TESTS
     FString Capture;
-    if (bStraight && !GIsEditor && FParse::Value(FCommandLine::Get(),TEXT("TourC4Replay="),Capture,false))
+    if (bStraight && !GIsEditor && FParse::Value(CmdLine,TEXT("TourC4Replay="),Capture,false))
         Replay=FTourC4Replay::Create(*this,Capture);
-    if (FParse::Param(FCommandLine::Get(),TEXT("TourGroundCheck")) && Body)
+    if (FParse::Param(CmdLine,TEXT("TourGroundCheck")) && Body)
     {
         GroundCheck=MakeShared<FTourGroundCheck>(*this);
     }
 #endif
     if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game && !(bTest || bProbe || bLapTest || bPhoto))
     {
-        FParse::Value(FCommandLine::Get(),TEXT("TourAILaps="),AutoLapGoal);
-        bAutoDrive=FParse::Param(FCommandLine::Get(),TEXT("TourAI")) || AutoLapGoal>0;
+        FParse::Value(CmdLine,TEXT("TourAILaps="),AutoLapGoal);
+        const bool bSpectateMode=(ActiveRaceMode==TourMenu::ERaceMode::Spectate);
+        bAutoDrive=bSpectateMode || (ActiveRaceMode==TourMenu::ERaceMode::Solo && (FParse::Param(CmdLine,TEXT("TourAI")) || AutoLapGoal>0));
         if (bAutoDrive)
         {
-            const bool Capped=FParse::Value(FCommandLine::Get(),TEXT("TourCap="),SpeedCap);
-            const bool bTourAI=FParse::Param(FCommandLine::Get(),TEXT("TourAI"));
-            // Preserve the bounded AutoDrive benchmark. -TourAI selects the
-            // interactive driver, optionally recording it for N laps.
+            const bool Capped=FParse::Value(CmdLine,TEXT("TourCap="),SpeedCap);
+            const bool bTourAI=bSpectateMode || FParse::Param(CmdLine,TEXT("TourAI"));
+            // Preserve the bounded AutoDrive benchmark. -TourAI and Spectate select
+            // the interactive racing driver, optionally recording for N laps.
             if (bTourAI)
             {
                 SpeedCap=Capped ? FMath::Max(100,SpeedCap) :
@@ -612,17 +685,19 @@ void ATourDriver::InitDrive()
                 else Car.Mass=Mass;
                 Car.HalfWidth=FMath::Max(Car.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
                 const TourDrive::EAIDifficulty Diff=ToDriverDifficulty(Settings.AiDifficulty);
-                Racer.Emplace().Plan(Route,Car,SpeedCap,Diff);
+                Racer.Emplace().Plan(Route,Car,SpeedCap,Diff,DriverIdentity.Personality);
             }
             else
             {
                 if (!Capped && Settings.AiSpeedCapKph>0) SpeedCap=Settings.AiSpeedCapKph;
                 SpeedCap=FMath::Clamp(SpeedCap,100,173);
             }
-            if (AutoLapGoal>0) StartRecording();
-            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, lap goal=%d (0 = unlimited), cap=%d (0 = uncapped), driver=%s, difficulty=%s"),
-                AutoLapGoal,SpeedCap,Racer ? TEXT("racing") : TEXT("benchmark"),
-                TourDrive::DifficultyName(ToDriverDifficulty(Settings.AiDifficulty)));
+            if (bSpectateMode) Chassis->SetNotifyRigidBodyCollision(true);
+            if (AutoLapGoal>0 && !bSpectateMode) StartRecording();
+            UE_LOG(LogTemp,Display,TEXT("TOUR AI enabled, mode=%s lap goal=%d (0 = unlimited), cap=%d (0 = uncapped), driver=%s, difficulty=%s, personality=%s"),
+                *TourMenu::RaceModeId(ActiveRaceMode),AutoLapGoal,SpeedCap,Racer ? TEXT("racing") : TEXT("benchmark"),
+                TourDrive::DifficultyName(ToDriverDifficulty(Settings.AiDifficulty)),
+                TourDrive::PersonalityName(DriverIdentity.Personality));
         }
     }
     if ((bStraightTest && (!bStraight || !bUltra)) || (bStraight && (bTest || bProbe || bPhoto || bLapTest || bAutoDrive)))
@@ -631,19 +706,527 @@ void ATourDriver::InitDrive()
         FPlatformMisc::RequestExitWithStatus(false,1);
         return;
     }
-    if (!GIsEditor && IsManualDrive() && !bStraight && !FParse::Param(FCommandLine::Get(),TEXT("TourGroundCheck")))
+    if (!GIsEditor && IsManualDrive() && !bStraight && !FParse::Param(CmdLine,TEXT("TourGroundCheck")))
     {
         bool bManualReplay=false;
 #if WITH_DEV_AUTOMATION_TESTS
-        bManualReplay=FParse::Param(FCommandLine::Get(),TEXT("TourManualReplay")) && FParse::Param(FCommandLine::Get(),TEXT("nullrhi"));
+        bManualReplay=FParse::Param(CmdLine,TEXT("TourManualReplay")) && FParse::Param(CmdLine,TEXT("nullrhi"));
         if (bManualReplay) ManualReplay.Emplace();
 #endif
         Chassis->SetNotifyRigidBodyCollision(true);
         ManualLog.Open(bManualReplay);
     }
     if (bUltra) BeginPowerLog();
+
+    RaceCars.Add(this);
+    CarIdentities.Add(DriverIdentity);
+    if (GridSpec.Num()>1 && !bStraight)
+    {
+        Chassis->SetNotifyRigidBodyCollision(true);
+        SpawnGridParticipants(GridSpec);
+    }
+
     UE_LOG(LogTemp,Display,TEXT("TOUR drivetrain=%s"),bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
-    UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f"), IsValid(Body.Get()),Chassis->GetMass());
+    UE_LOG(LogTemp,Display,TEXT("TOUR ready, body=%d mass=%.1f raceMode=%s cars=%d"),
+        IsValid(Body.Get()),Chassis->GetMass(),*TourMenu::RaceModeId(ActiveRaceMode),RaceCars.Num());
+}
+
+void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
+    TSharedPtr<const FTourTiles> SharedTiles,
+    const TourSettings::FTourSettings& SessionSettings,
+    int32 SessionLapGoal, int32 SessionSpeedCap, bool /*bForceHighDiff*/)
+{
+    bParticipantCar=true;
+    bMenu=false;
+    bAutoDrive=true;
+    bRunning=false;
+    bRecovering=bWrongWay=bInspect=false;
+    Time=0.;
+    AutoLapGoal=SessionLapGoal;
+    SpeedCap=SessionSpeedCap;
+    Collisions=0; CarContacts=0; SevereCarCollisions=0; LastCarContactTime=-10.;
+    LostContactFrames=0; MaxDeviation=0.; PeakSpeed=0.;
+    PeakThrottle=PeakBrake=Leftmost=Rightmost=0.f;
+    LastProgress=StalledSeconds=0.;
+    LastKerb=0.;
+    LastSoundFrame={};
+    RacecraftMemory={};
+    CurrentRacecraftState=TourRace::ERacecraftState::FreeAir;
+    RaceStats.Reset();
+    Settings=SessionSettings;
+    ActiveGridSlot=Slot;
+    DriverIdentity=Slot.Identity;
+    if (SessionOwner)
+    {
+        Circuit=SessionOwner->Circuit;
+        Route=SessionOwner->Route;
+        ActiveRaceMode=SessionOwner->ActiveRaceMode;
+        Menu=SessionOwner->Menu;
+    }
+
+    FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ATourDriver::PoseWheels);
+    const FTransform SlotTx=TourRace::ComputeGridTransform(Route,ActiveGridSlot,Grid.Z);
+    SetActorLocationAndRotation(SlotTx.GetLocation(),SlotTx.GetRotation().Rotator(),
+        false,nullptr,ETeleportType::TeleportPhysics);
+    Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+    Chassis->SetNotifyRigidBodyCollision(true);
+
+    const TourMenu::FVehicleEntry& CarMenuEntry=FindMenuVehicleEntry(DriverIdentity.VehicleId,Menu);
+    const TourVehicleRegistry::FVehicleEntry* RequestedCar=TourVehicleRegistry::Find(CarMenuEntry.RegistryId);
+    Body=GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(),SlotTx,this);
+    if (Body)
+    {
+        Body->SetRequestedVehicle(RequestedCar);
+        Body->FinishSpawning(SlotTx);
+        Body->AttachToActor(this,FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    }
+    if (Body) ActiveCar=&Body->Vehicle();
+    const auto& CarSpec=Vehicle();
+    bGT3=CarSpec.bGT3();
+    if (Body)
+    {
+        if (const TourMenu::FPaintVariant* Paint=FindMenuPaintVariant(CarMenuEntry,DriverIdentity.PaintId))
+        {
+            Body->SetPaintVariant(Paint->Color,Paint->Metallic,Paint->Roughness,Paint->Coat,Paint->CoatRoughness);
+            DriverIdentity.AccentColor=Paint->Color;
+        }
+    }
+    const bool bLegacy=FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
+    bUltra=Body && (bGT3 || ((&Body->Layout()==&SU7Layout) && !bLegacy));
+    Instruments.ResetRun();
+    Instruments.DisplayRedline=CarSpec.RedlineRpm;
+    if (!CarSpec.CollisionExtentCm.IsZero()) Chassis->SetBoxExtent(CarSpec.CollisionExtentCm,false);
+    else Chassis->SetBoxExtent(FVector(244,98,33),false);
+    Powertrain={};
+    Battery={};
+    ApplyPhysicsSettings(false);
+    Chassis->SetMassOverrideInKg(NAME_None,bUltra ? TireState.Profile.MassKg : Mass);
+    if (bUltra) Chassis->SetLinearDamping(0.f);
+
+    if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
+    {
+        const auto& Layout=Body->Layout();
+        const double Stretch=Layout.Base()/KestrelLayout.Base();
+        Shadow->SetRelativeScale3D(FVector(1.,Layout.HalfTrack/KestrelLayout.HalfTrack,Stretch));
+        Shadow->SetRelativeLocation(FVector((Layout.Front-Layout.Rear)*.5-3.*Stretch,0.,-50.));
+    }
+
+    if (bUltra && Circuit) ContactSim=MakeShared<FTourContactSim>(*this,MoveTemp(SharedTiles));
+    Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM*100.,Route.Length);
+
+    TourDrive::FVehicleEnvelope CarEnv;
+    if (bGT3) CarEnv.UseGT3(GripScale,TireState);
+    else if (bUltra) CarEnv.UseUltra(GripScale,bPhysicsCompat,*Settings.BrakeMode);
+    else CarEnv.Mass=Mass;
+    CarEnv.HalfWidth=FMath::Max(CarEnv.HalfWidth,.01*Chassis->GetScaledBoxExtent().Y);
+    const TourDrive::EAIDifficulty Diff=ToDriverDifficulty(Settings.AiDifficulty);
+    Racer.Emplace().Plan(Route,CarEnv,SpeedCap,Diff,DriverIdentity.Personality);
+
+    UE_LOG(LogTemp,Display,TEXT("TOUR RACE participant car=%d grid=P%d driver=%s vehicle=%s paint=%s personality=%s station=%.1f m lat=%.2f m"),
+        DriverIdentity.CarIndex,DriverIdentity.GridSlot+1,*DriverIdentity.DisplayName,*DriverIdentity.VehicleId,
+        *DriverIdentity.PaintId,TourDrive::PersonalityName(DriverIdentity.Personality),
+        ActiveGridSlot.StationOffsetM,ActiveGridSlot.LateralOffsetM);
+}
+
+void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& GridSpec)
+{
+    if (!GetWorld() || GridSpec.Num()<=1) return;
+    const TSharedPtr<const FTourTiles> SharedTiles=ContactSim ? ContactSim->GetTiles() : nullptr;
+    const int32 AiCap=Settings.AiSpeedCapKph>0 ? FMath::Clamp(Settings.AiSpeedCapKph,100,173) : 0;
+    int32 ParsedCap=AiCap;
+    if (FParse::Value(FCommandLine::Get(),TEXT("TourCap="),ParsedCap))
+        ParsedCap=FMath::Max(100,ParsedCap);
+
+    for (int32 I=1; I<GridSpec.Num(); ++I)
+    {
+        const FTransform SlotTx=TourRace::ComputeGridTransform(Route,GridSpec[I],Grid.Z);
+        FActorSpawnParameters Params;
+        Params.Owner=this;
+        Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        ATourDriver* Car=GetWorld()->SpawnActorDeferred<ATourDriver>(ATourDriver::StaticClass(),SlotTx,this,nullptr,
+            ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        if (!Car) continue;
+        Car->bParticipantCar=true;
+        Car->SessionOwner=this;
+        Car->FinishSpawning(SlotTx);
+        Car->AddTickPrerequisiteActor(this);
+        Car->InitParticipantCar(GridSpec[I],SharedTiles,Settings,AutoLapGoal,ParsedCap,false);
+        RaceCars.Add(Car);
+        CarIdentities.Add(Car->DriverIdentity);
+    }
+    UpdateRaceSession(1.f/60.f);
+    UE_LOG(LogTemp,Display,TEXT("TOUR RACE GRID ready mode=%s cars=%d"),
+        *TourMenu::RaceModeId(ActiveRaceMode),RaceCars.Num());
+}
+
+void ATourDriver::DestroyGridParticipants()
+{
+    for (int32 I=1; I<RaceCars.Num(); ++I)
+    {
+        if (ATourDriver* Car=RaceCars[I].Get())
+        {
+            if (IsValid(Car) && !Car->IsActorBeingDestroyed())
+                Car->Destroy();
+        }
+    }
+    RaceCars.Reset();
+    CarIdentities.Reset();
+    CarTrackStates.Reset();
+    Standings.Reset();
+    FocusCarIndex=0;
+}
+
+void ATourDriver::MenuSetRaceMode(TourMenu::ERaceMode Mode)
+{
+    TourMenu::SetRaceMode(Menu,Mode);
+    SyncMenuStage(true);
+}
+
+void ATourDriver::MenuMoveRaceMode(int32 Delta)
+{
+    TourMenu::MoveRaceMode(Menu,Delta);
+    SyncMenuStage(true);
+}
+
+void ATourDriver::MenuSetAICount(int32 Count)
+{
+    TourMenu::SetAICount(Menu,Count);
+    SyncMenuStage(true);
+}
+
+void ATourDriver::MenuMoveAICount(int32 Delta)
+{
+    TourMenu::MoveAICount(Menu,Delta);
+    SyncMenuStage(true);
+}
+
+const ATourDriver* ATourDriver::GetFocusedCar() const
+{
+    if (RaceCars.IsValidIndex(FocusCarIndex) && IsValid(RaceCars[FocusCarIndex]))
+        return RaceCars[FocusCarIndex].Get();
+    return this;
+}
+
+ATourDriver* ATourDriver::GetFocusedCarMutable()
+{
+    if (RaceCars.IsValidIndex(FocusCarIndex) && IsValid(RaceCars[FocusCarIndex]))
+        return RaceCars[FocusCarIndex].Get();
+    return this;
+}
+
+ATourDriver* ATourDriver::GetRaceCar(int32 Index) const
+{
+    return (RaceCars.IsValidIndex(Index) && IsValid(RaceCars[Index])) ? RaceCars[Index].Get() : nullptr;
+}
+
+int32 ATourDriver::GetCarRank(int32 CarIndex) const
+{
+    for (const auto& Entry : Standings)
+        if (Entry.CarIndex==CarIndex) return Entry.Rank;
+    return 1;
+}
+
+void ATourDriver::SetFocusCar(int32 Index)
+{
+    if (RaceCars.Num()<=0) return;
+    const int32 Clamped=TourMenu::WrapIndex(Index,RaceCars.Num());
+    if (Clamped==FocusCarIndex) return;
+    if (!IsValid(RaceCars[Clamped])) return;
+    FocusCarIndex=Clamped;
+    const FTourChaseCamera::EView PreservedView=Chase.View;
+    Chase.Reset();
+    Chase.View=PreservedView;
+    if (APlayerController* PC=Cast<APlayerController>(GetController()))
+        if (PC->PlayerCameraManager)
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+    if (DriveSound) DriveSound->ResetDrive();
+    const ATourDriver* Focus=GetFocusedCar();
+    UE_LOG(LogTemp,Display,TEXT("TOUR SPECTATE focus car=%d/%d driver=%s personality=%s"),
+        FocusCarIndex,RaceCars.Num(),*Focus->DriverIdentity.DisplayName,
+        TourDrive::PersonalityName(Focus->DriverIdentity.Personality));
+}
+
+void ATourDriver::CycleFocusCar(int32 Delta)
+{
+    if (RaceCars.Num()<=1) return;
+    SetFocusCar(FocusCarIndex+Delta);
+}
+
+void ATourDriver::UpdateRaceSession(float Dt)
+{
+    if (RaceCars.Num()<=1 || Route.Length<=0.) return;
+    const double TrackLengthM=Route.Length*.01;
+    CarTrackStates.SetNum(RaceCars.Num());
+    TArray<int32> CarEdges;
+    CarEdges.SetNumZeroed(RaceCars.Num());
+
+    for (int32 I=0; I<RaceCars.Num(); ++I)
+    {
+        ATourDriver* Car=RaceCars[I].Get();
+        TourRace::FCarTrackState& St=CarTrackStates[I];
+        St={};
+        St.CarIndex=I;
+        if (!IsValid(Car) || !Car->Chassis) continue;
+        const FVector Pos=Car->GetActorLocation();
+        const FVector Vel=Car->Chassis->GetPhysicsLinearVelocity()*.01;
+        const auto Proj=Route.Project(FVector2D(Pos));
+        CarEdges[I]=Proj.Edge;
+        St.StationM=Proj.Along*.01;
+        St.LateralM=FVector2D::CrossProduct(Proj.Tangent,FVector2D(Pos)-Proj.Point)*.01;
+        St.SpeedMps=FMath::Max(0.,FVector2D(Vel)|Proj.Tangent);
+        const FVector Ext=Car->Chassis->GetScaledBoxExtent()*.01;
+        St.HalfLengthM=FMath::Max(1.8,Ext.X);
+        St.HalfWidthM=FMath::Max(.85,Ext.Y);
+        St.LapCount=Car->Lap.Count;
+        St.LapProgressM=Car->Lap.Progress*.01;
+        St.TotalProgressM=Car->Lap.Count*TrackLengthM+St.LapProgressM;
+        St.bLapValid=Car->Lap.bValid;
+        St.bRecovering=Car->bRecovering;
+        St.RacecraftState=Car->CurrentRacecraftState;
+    }
+
+    TourRace::ComputeStandings(CarTrackStates,CarIdentities,Standings);
+
+    for (int32 I=0; I<RaceCars.Num(); ++I)
+    {
+        ATourDriver* Car=RaceCars[I].Get();
+        if (!IsValid(Car) || !Car->Racer) continue;
+        const int32 Edge=CarEdges[I];
+        const double PlanLatM=Car->Racer->SamplePlannedLateralOffsetM(Edge);
+        const double HalfWM=Car->Racer->SampleHalfWidthM(Edge);
+        // Look ahead across 25..85 m to detect upcoming corner turn direction for passing/defending choice.
+        double UpcomingK=0.;
+        for (double DistM : {25., 55., 85.})
+        {
+            const double K=Car->Racer->SampleSignedCurvatureAhead(Edge,DistM);
+            if (FMath::Abs(K)>FMath::Abs(UpcomingK)) UpcomingK=K;
+        }
+        const TourRace::FRacecraftDecision Decision=TourRace::EvaluateRacecraft(
+            CarTrackStates[I],CarTrackStates,TrackLengthM,HalfWM,PlanLatM,UpcomingK,
+            Car->Racer->PersonalityProfile,Dt,Car->RacecraftMemory);
+        Car->Racer->SetRacecraftInput(Decision.DriverInput);
+        Car->CurrentRacecraftState=Decision.State;
+        CarTrackStates[I].RacecraftState=Decision.State;
+    }
+}
+
+void ATourDriver::PublishFocusedAudio()
+{
+    const ATourDriver* Focus=GetFocusedCar();
+    if (!Focus) return;
+    TourSound::FFrame Sound=Focus->LastSoundFrame;
+    Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
+    Sound.Far=bInspect || Chase.View==FTourChaseCamera::EView::Far;
+    LastAudioFocusCarIndex=FocusCarIndex;
+    LastAudioRpm=Sound.Rpm;
+    if (DriveSound) DriveSound->Publish(Sound);
+}
+
+void ATourDriver::CheckMultiCarCompletion()
+{
+    if (bMultiCarFinished || !IsSpectatorSession() || AutoLapGoal<=0 || RaceCars.Num()<=1) return;
+    bool bAllDone=true;
+    bool bAnyFailed=false;
+    for (ATourDriver* Car : RaceCars)
+    {
+        if (!IsValid(Car)) { bAnyFailed=true; continue; }
+        if (Car->Lap.Count<AutoLapGoal) bAllDone=false;
+        if (!Car->Lap.bValid || Car->Collisions>0 || Car->SevereCarCollisions>0
+            || Car->LostContactFrames>0 || Car->MaxDeviation>=600.)
+            bAnyFailed=true;
+    }
+    const bool bTimedOut=Time>420.*AutoLapGoal;
+    if (!bAllDone && !bAnyFailed && !bTimedOut) return;
+
+    bMultiCarFinished=true;
+    bool bOk=bAllDone && !bAnyFailed && !bTimedOut;
+    for (int32 I=0; I<RaceCars.Num(); ++I)
+    {
+        const ATourDriver* Car=RaceCars[I].Get();
+        if (!IsValid(Car)) continue;
+        const auto& S=Car->RaceStats;
+        const bool bCarControls=Car->PeakThrottle>.5f && Car->PeakBrake>.05f
+            && Car->Leftmost<-.05f && Car->Rightmost>.05f;
+        if (!bCarControls) bOk=false;
+        UE_LOG(LogTemp,Display,
+            TEXT("TOUR MULTI AI CAR[%d] rank=%d driver=%s personality=%s laps=%d last=%.3fs best=%.3fs maxKph=%.1f maxErr=%.2fm contactLoss=%d walls=%d carContacts=%d severe=%d trailFrac=%.3f trailShare=%.3f steerRms=%.3f abbeyBrk=%.1fm brookBrk=%.1fm brookMin=%.1f stoweBrk=%.1fm stoweMin=%.1f stoweExit=%.1f rcActive=%d sideBySide=%d overtake=%d defend=%d offComp=%d maxRcOff=%.2fm"),
+            I,GetCarRank(I),*Car->DriverIdentity.DisplayName,TourDrive::PersonalityName(Car->DriverIdentity.Personality),
+            Car->Lap.Count,Car->Lap.Last,Car->Lap.Best,Car->PeakSpeed,Car->MaxDeviation*.01,
+            Car->LostContactFrames,Car->Collisions,Car->CarContacts,Car->SevereCarCollisions,
+            S.TrailBrakeFraction(),S.MeanTrailBrakeShare(),S.SteerRateRms(),
+            S.AbbeyBrakeStartM,S.BrooklandsBrakeStartM,S.BrooklandsMinKph<900.?S.BrooklandsMinKph:0.,
+            S.StoweBrakeStartM,S.StoweMinKph<900.?S.StoweMinKph:0.,S.StoweExitKph,
+            S.RacecraftActiveSamples,S.SideBySideSamples,S.OvertakeSamples,S.DefendSamples,
+            S.OffLineCompSamples,S.MaxRacecraftOffsetAbsM);
+    }
+    UE_LOG(LogTemp,Display,TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
+        bOk?TEXT("PASS"):TEXT("FAIL"),RaceCars.Num(),AutoLapGoal,Time);
+    FPlatformMisc::RequestExitWithStatus(false,bOk?0:1);
+}
+
+void ATourDriver::TickParticipantCar(float Dt)
+{
+    if (!Body || Dt<=0.f || !Racer) return;
+    Time+=Dt;
+    const FTransform T=GetActorTransform();
+    const FVector Position=T.GetLocation(), Forward=GetActorForwardVector();
+    const FVector Velocity=Chassis->GetPhysicsLinearVelocity()*.01;
+    const TourDrive::FProjection Road=Route.Project(FVector2D(Position));
+    bWrongWay=(FVector2D(Velocity)|Road.Tangent)<-3.;
+    Speed=Velocity.Size2D()*3.6;
+    const double MaxLockDeg=bGT3 ? 26.0 : 31.0;
+    const double PeakAlphaDeg=FMath::RadiansToDegrees(TireState.Params.PeakSlipAngle);
+    const double EstMaxLatMps2=(bGT3 ? 2.05 : 1.55)*9.81;
+    const float Limit=(bUltra && !bPhysicsCompat)
+        ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
+            bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
+        : FMath::Clamp(33.0/(1.f+.00053f*Speed*Speed),bUltra ? .35 : 3.,33.0);
+
+    if (bUltra && !bGT3)
+    {
+        Racer->Car.AvailableDCWatts=Battery.AvailableW(Dt);
+        Racer->SetPowerBudget(Battery.AvailableW(1.0));
+    }
+    const auto& Layout=Body->Layout();
+    float Input=0.f, Pedal=0.f, Brake=0.f;
+    Racer->Drive(Dt,Road.Edge,FVector2D(Position),FVector2D(Forward),FVector2D(Velocity),
+        Chassis->GetPhysicsAngularVelocityInRadians().Z,PreviousSlip,Layout.Rear,Layout.Base(),
+        Limit,Input,Pedal,Brake,TargetSpeed);
+    PeakThrottle=FMath::Max(PeakThrottle,Pedal);
+    PeakBrake=FMath::Max(PeakBrake,Brake);
+    PeakSpeed=FMath::Max(PeakSpeed,Speed);
+    MaxDeviation=FMath::Max(MaxDeviation,Road.Distance);
+
+    Steer=FMath::FInterpTo(Steer,Input*Limit,Dt,7.f);
+    ThrottleInput=Pedal;
+    BrakeInput=Brake;
+    SteeringInput=FMath::Clamp(Steer/Limit,-1.f,1.f);
+    const bool OnRoad=Road.Distance<=TourCircuit::FLayout::Width(Road.Edge);
+    bRunning|=Pedal>.05f || Speed>1.;
+    const int32 PreviousCount=Lap.Count;
+    if (bRunning) Lap.Advance(Dt,Road.Along,Route.Length,OnRoad);
+    Leftmost=FMath::Min(Leftmost,SteeringInput);
+    Rightmost=FMath::Max(Rightmost,SteeringInput);
+    if (Lap.Count!=PreviousCount || Lap.Progress>=LastProgress+200.)
+    {
+        LastProgress=Lap.Progress;
+        StalledSeconds=0.;
+    }
+    else StalledSeconds+=Dt;
+    if (!Lap.bValid || Position.Z<-300. || StalledSeconds>5.)
+    {
+        if (!bRecovering)
+            UE_LOG(LogTemp,Warning,TEXT("TOUR AI[%s] recovery station=%.1f m error=%.2f m stalled=%.2f s"),
+                *DriverIdentity.ShortCode,Road.Along*.01,Road.Distance*.01,StalledSeconds);
+        bRecovering=true;
+        Lap.bValid=false;
+    }
+    else bRecovering=false;
+
+    int32 Contacts=0;
+    double MaxSlip=0.;
+    double Kerb=0.;
+    TourSound::FFrame Sound;
+    Body->SetBrakeIntensity(BrakeInput);
+    TourUltra::FContact Patches[4];
+    double BeyondEdge[4]={}, WheelKerb[4]={};
+    const double BodyKg=bUltra ? TireState.Profile.MassKg : Mass;
+    const float Wetness=float((TireState.bBrakePackage&&TireState.BrakeControllerConfig.bWetMode)?1.:0.);
+    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale,Wetness,0});
+    if (Scheduled)
+    {
+        Contacts=ContactSim->Contacts;
+        MaxSlip=ContactSim->Slip;
+        Kerb=ContactSim->Kerb;
+        for (int32 I=0; I<4; ++I)
+        {
+            Patches[I]=ContactSim->Patches[I];
+            BeyondEdge[I]=ContactSim->Beyond[I];
+            WheelKerb[I]=ContactSim->Amount[I];
+        }
+        if (ContactSim->SubstepsLast>0) SolverSubsteps=ContactSim->SubstepsLast;
+    }
+    LastKerb=Kerb;
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& Patch=Patches[I];
+        const double Static=BodyKg*9.81*(I<2?Layout.Rear:Layout.Front)/(2.*Layout.Base());
+        const auto& Tire=Powertrain.Wheel[I];
+        const FVector2D Force(Tire.LongitudinalN(),Tire.LateralN);
+        Sound.Road.AddWheel(Patch.LoadN/Static,Patch.SlipAngleRad,Brake,
+            BeyondEdge[I],WheelKerb[I],bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
+        Instruments.Tires[I].Update(Dt,Patch.LoadN/Static,Force.Size()/FMath::Max(1.,Tire.GripN),Patch.SlipAngleRad);
+    }
+
+    // Populate live HUD & audio telemetry snapshot for spectator focus switching.
+    const double LongAccelMps2=(Powertrain.AppliedDriveN-Powertrain.BrakeN-Powertrain.DragN)/FMath::Max(100.,BodyKg);
+    const double LatAccelMps2=Chassis->GetPhysicsAngularVelocityInRadians().Z*Velocity.Size2D();
+    Instruments.LongitudinalG=FMath::FInterpTo(Instruments.LongitudinalG,LongAccelMps2/9.81,double(Dt),12.);
+    Instruments.LateralG=FMath::FInterpTo(Instruments.LateralG,LatAccelMps2/9.81,double(Dt),12.);
+    Instruments.BrakePressureFrontBar=Powertrain.BrakePressureFront;
+    Instruments.BrakePressureRearBar=Powertrain.BrakePressureRear;
+    Instruments.BrakePadFrontC=FMath::Max(Powertrain.Wheel[0].BrakePadC,Powertrain.Wheel[1].BrakePadC);
+    Instruments.BrakeDiscFrontC=FMath::Max(Powertrain.Wheel[0].BrakeDiscSurfaceC,Powertrain.Wheel[1].BrakeDiscSurfaceC);
+    Instruments.BrakeFluidC=FMath::Max(FMath::Max(Powertrain.Wheel[0].BrakeFluidC,Powertrain.Wheel[1].BrakeFluidC),
+        FMath::Max(Powertrain.Wheel[2].BrakeFluidC,Powertrain.Wheel[3].BrakeFluidC));
+    Instruments.BrakeFadeMin=Powertrain.BrakePadFadeMin;
+    Instruments.bBrakeWarning=Powertrain.bBrakeWarning;
+    Instruments.bBrakeAbs=Powertrain.bBrakeAbsActive;
+    Instruments.bBrakeAssist=Powertrain.bBrakeAssistActive;
+    Instruments.AbsMode=Powertrain.AbsMode ? Powertrain.AbsLevel : 0;
+    Instruments.AssistPreset=Powertrain.AssistPreset;
+    Instruments.LaunchStage=Powertrain.AssistLaunchStage;
+    Instruments.bAssistTc=Powertrain.bAssistTcActive||Powertrain.AssistDriveCut>.01;
+    Instruments.bAssistEsc=Powertrain.bAssistEscActive;
+    Instruments.bAssistLaunch=Powertrain.bAssistLaunchActive;
+    Instruments.bWheelLocked=Powertrain.WheelLockedCount>.5;
+    Instruments.AssistDriveCut=Powertrain.AssistDriveCut;
+    Instruments.AssistEscYawNm=Powertrain.AssistEscYawMomentNm;
+    Instruments.AssistVectorBias=Powertrain.AssistVectorBias;
+    Instruments.AssistLaunchScale=Powertrain.AssistLaunchScale;
+    if (bGT3)
+    {
+        Instruments.Gear=Powertrain.Gear;
+        Instruments.Rpm=Powertrain.EngineRpm>0. ? Powertrain.EngineRpm : Powertrain.Rpm[0];
+        Instruments.ClutchEngagement=Powertrain.ClutchEngagement;
+        Instruments.ShiftCut=Powertrain.ShiftCut;
+        Instruments.ShiftBlip=Powertrain.ShiftBlip;
+        Instruments.bLimiterActive=Powertrain.bLimiterActive;
+        Instruments.bOverRevProtected=Powertrain.bOverRevProtected;
+    }
+    else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
+    Instruments.UpdateSplit(Lap,Route.Length);
+
+    Sound.Profile=bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
+    Sound.SpeedKph=Speed;
+    Sound.Gear=Instruments.Gear;
+    Sound.Rpm=Instruments.Rpm;
+    Sound.RedlineRpm=Instruments.DisplayRedline;
+    Sound.Throttle=ThrottleInput;
+    Sound.ForwardG=Instruments.LongitudinalG;
+    Sound.bPhysicsGearbox=bGT3;
+    Sound.PhysicsShiftCut=bGT3 ? float(FMath::Clamp(1.-Powertrain.ShiftCut,0.,1.)) : 0.f;
+    Sound.PhysicsBlip=bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
+    Sound.bPhysicsLimiter=bGT3 && Powertrain.bLimiterActive;
+    if (!bGT3)
+    {
+        const double MeanMotorRpm=(FMath::Abs(Powertrain.Rpm[0])+FMath::Abs(Powertrain.Rpm[1])+FMath::Abs(Powertrain.Rpm[2]))/3.;
+        Sound.MotorRpm=float(MeanMotorRpm);
+        Sound.MotorLoad=float(FMath::Clamp(Powertrain.DriveW/TourUltra::FSpec::PeakW,0.,1.));
+        Sound.RegenLoad=float(FMath::Clamp(Powertrain.RegenW/TourUltra::FSpec::PeakRegenW,0.,1.));
+    }
+    LastSoundFrame=Sound;
+
+    if (Contacts!=4) ++LostContactFrames;
+    PreviousSlip=MaxSlip;
+    RaceStats.Record(Dt,Lap.Count,Road.Along*.01,Speed,ThrottleInput,BrakeInput,SteeringInput,
+        Racer->LastTelemetry,CurrentRacecraftState);
+    if (Lap.Count!=PreviousCount)
+    {
+        UE_LOG(LogTemp,Display,TEXT("TOUR AI[%s] lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d"),
+            *DriverIdentity.ShortCode,Lap.Count,Lap.Last,PeakSpeed,MaxDeviation*.01,LostContactFrames);
+    }
 }
 
 void ATourDriver::SyncMenuStage(bool bSave)
@@ -722,7 +1305,8 @@ void ATourDriver::MenuQuit()
 void ATourDriver::EnterMenu()
 {
     if (bMenu) return;
-    // Tear down an active drive session before showing the menu.
+    // Tear down any active multi-car grid and drive session before showing the menu.
+    DestroyGridParticipants();
     if (ContactSim) { ContactSim->Stop(); ContactSim.Reset(); }
 #if WITH_DEV_AUTOMATION_TESTS
     if (Replay) { Replay->Stop(); Replay.Reset(); }
@@ -1055,10 +1639,12 @@ void ATourDriver::TickMenu(float Dt)
 
 void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (!bParticipantCar) DestroyGridParticipants();
 #if WITH_DEV_AUTOMATION_TESTS
     if (Replay) Replay->Stop();
 #endif
     if (ContactSim) ContactSim->Stop();
+    if (Body && !Body->IsActorBeingDestroyed()) { Body->Destroy(); Body=nullptr; }
     if (MenuStage) { MenuStage->Destroy(); MenuStage=nullptr; }
     FWorldDelegates::OnWorldPostActorTick.RemoveAll(this);
     ManualLog.File.Reset();
@@ -1118,7 +1704,16 @@ void ATourDriver::ReturnToGrid()
     }
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
-    SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
+    const bool bMultiReset=IsMultiCarSession() && !bStraight && Route.Length>0.;
+    if (bMultiReset)
+    {
+        const FTransform SlotTx=TourRace::ComputeGridTransform(Route,ActiveGridSlot,Grid.Z);
+        SetActorLocationAndRotation(SlotTx.GetLocation(),SlotTx.GetRotation().Rotator(),false,nullptr,ETeleportType::TeleportPhysics);
+    }
+    else
+    {
+        SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
+    }
     Battery={};
     Powertrain={};
     ApplyPhysicsSettings(false);
@@ -1129,13 +1724,20 @@ void ATourDriver::ReturnToGrid()
     ThrottleInput=BrakeInput=SteeringInput=0;
     LastProgress=StalledSeconds=0;
     bRunning=false;
-    Lap.ResetRun();
+    if (bMultiReset) Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM*100.,Route.Length);
+    else Lap.ResetRun();
     TrackLimits.Reset();
     Chase.Reset();
     Cue={};
     Instruments.ResetRun();
     if (DriveSound) DriveSound->ResetDrive();
     if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector,FRotator::ZeroRotator);
+    if (!bParticipantCar && IsSpectatorSession())
+    {
+        for (int32 I=1; I<RaceCars.Num(); ++I)
+            if (ATourDriver* Car=RaceCars[I].Get())
+                Car->ReturnToGrid();
+    }
 }
 
 void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
@@ -1148,18 +1750,19 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             ? AspectRatio_MaintainYFOV : AspectRatio_MaintainXFOV;
         return;
     }
-    // Compose after physics, using the final heading. The long boom must not
+    // Compose after physics, using the final heading of the focused car. The long boom must not
     // amplify suspension pitch and roll or trail the car by one physics step.
     if (!bPhoto && !bInspect)
     {
-        const FRotator Heading(0,GetActorRotation().Yaw,0);
+        const ATourDriver* Focus=GetFocusedCar();
+        const FRotator Heading(0,Focus->GetActorRotation().Yaw,0);
         FVector Mount=Chase.Offset;
-        if (Body && Chase.View==FTourChaseCamera::EView::Hood)
-            Mount.Z+=Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
+        if (Focus->Body && Chase.View==FTourChaseCamera::EView::Hood)
+            Mount.Z+=Focus->Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
         // The GT3 car is shorter and lower than the SU7; pull the boom in to keep similar framing.
-        Mount*=Vehicle().CameraScale;
+        Mount*=Focus->Vehicle().CameraScale;
         Mount.Z+=float(Settings.HeightOffsetCm);
-        Camera->SetWorldLocationAndRotation(GetActorLocation()+Heading.RotateVector(Mount),Heading+Chase.Aim);
+        Camera->SetWorldLocationAndRotation(Focus->GetActorLocation()+Heading.RotateVector(Mount),Heading+Chase.Aim);
         Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov+Settings.FovOffsetDeg),35.f,110.f));
     }
     Super::CalcCamera(DeltaTime,OutResult);
@@ -1169,6 +1772,11 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void ATourDriver::Tick(float Dt)
 {
     Super::Tick(Dt);
+    if (bParticipantCar)
+    {
+        TickParticipantCar(Dt);
+        return;
+    }
 #if WITH_DEV_AUTOMATION_TESTS
     if (Replay) { Replay->Tick(Dt); return; }
 #endif
@@ -1242,9 +1850,26 @@ void ATourDriver::Tick(float Dt)
         Camera->SetFieldOfView(80.f);
     }
     if (!bMenuBlocking && !bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
+    if (!bMenuBlocking && IsSpectatorSession() && RaceCars.Num()>1)
+    {
+        if (PC->WasInputKeyJustPressed(EKeys::Tab) || PC->WasInputKeyJustPressed(EKeys::RightBracket)
+            || PC->WasInputKeyJustPressed(EKeys::Gamepad_RightShoulder))
+            CycleFocusCar(1);
+        else if (PC->WasInputKeyJustPressed(EKeys::LeftBracket)
+            || PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftShoulder))
+            CycleFocusCar(-1);
+        else
+        {
+            static const FKey NumKeys[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,
+                EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+            for (int32 K=0; K<UE_ARRAY_COUNT(NumKeys) && K<RaceCars.Num(); ++K)
+                if (PC->WasInputKeyJustPressed(NumKeys[K])) { SetFocusCar(K); break; }
+        }
+    }
     if (!bMenuBlocking && Press(EKeys::B)) bShowCue=!bShowCue;
     if (!bMenuBlocking && Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     Time+=Dt;
+    if (RaceCars.Num()>1) UpdateRaceSession(Dt);
     if (SettingsStatusUntil>0.f && Time>SettingsStatusUntil)
     {
         SettingsStatus.Reset();
@@ -2011,13 +2636,32 @@ void ATourDriver::Tick(float Dt)
             Look.MouseDelta=FVector2D(PC->PlayerInput->GetRawKeyValue(EKeys::MouseX),
                                       PC->PlayerInput->GetRawKeyValue(EKeys::MouseY));
         }
-        Chase.Update(Dt,Velocity,GetActorRotation().Yaw,Chassis->GetPhysicsAngularVelocityInDegrees().Z,Kerb,Look);
+        LastKerb=Kerb;
+        const ATourDriver* FocusCar=GetFocusedCar();
+        const bool bWatchingSelf=(FocusCar==this);
+        const FVector FocusPos=FocusCar->GetActorLocation();
+        const FVector FocusVel=FocusCar->Chassis->GetPhysicsLinearVelocity()*.01;
+        const double FocusYaw=FocusCar->GetActorRotation().Yaw;
+        const double FocusYawRateDeg=FocusCar->Chassis->GetPhysicsAngularVelocityInDegrees().Z;
+        const double FocusKerb=FocusCar->LastKerb;
+        const int32 FocusEdge=bWatchingSelf ? Road.Edge : Route.Project(FVector2D(FocusPos)).Edge;
+        Chase.Update(Dt,FocusVel,FocusYaw,FocusYawRateDeg,FocusKerb,Look);
         if (CanOrbit && !bStraight && Chase.IsOrbiting())
-            ClearFence(Chase,Route,Road.Edge,FVector2D(Position),GetActorRotation().Yaw);
+            ClearFence(Chase,Route,FocusEdge,FVector2D(FocusPos),FocusYaw);
         if (Chase.bGlanceCut && PC->PlayerCameraManager)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();
-        Instruments.LongitudinalG=Chase.LongitudinalG;
-        Instruments.LateralG=Chase.LateralG;
+        if (bWatchingSelf)
+        {
+            Instruments.LongitudinalG=Chase.LongitudinalG;
+            Instruments.LateralG=Chase.LateralG;
+        }
+        else
+        {
+            const double LongAccelMps2=(Powertrain.AppliedDriveN-Powertrain.BrakeN-Powertrain.DragN)/FMath::Max(100.,BodyKg);
+            const double LatAccelMps2=Chassis->GetPhysicsAngularVelocityInRadians().Z*Velocity.Size2D();
+            Instruments.LongitudinalG=FMath::FInterpTo(Instruments.LongitudinalG,LongAccelMps2/9.81,double(Dt),12.);
+            Instruments.LateralG=FMath::FInterpTo(Instruments.LateralG,LatAccelMps2/9.81,double(Dt),12.);
+        }
         Instruments.BrakePressureFrontBar=Powertrain.BrakePressureFront;
         Instruments.BrakePressureRearBar=Powertrain.BrakePressureRear;
         Instruments.BrakePadFrontC=FMath::Max(Powertrain.Wheel[0].BrakePadC,Powertrain.Wheel[1].BrakePadC);
@@ -2050,30 +2694,26 @@ void ATourDriver::Tick(float Dt)
             Instruments.bOverRevProtected=Powertrain.bOverRevProtected;
         }
         else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
-        if (DriveSound)
+        Sound.Profile=bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
+        Sound.SpeedKph=Speed;
+        Sound.Gear=Instruments.Gear;
+        Sound.Rpm=Instruments.Rpm;
+        Sound.RedlineRpm=Instruments.DisplayRedline;
+        Sound.Throttle=ThrottleInput;
+        Sound.ForwardG=Instruments.LongitudinalG;
+        Sound.bPhysicsGearbox=bGT3;
+        Sound.PhysicsShiftCut=bGT3 ? float(FMath::Clamp(1.-Powertrain.ShiftCut,0.,1.)) : 0.f;
+        Sound.PhysicsBlip=bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
+        Sound.bPhysicsLimiter=bGT3 && Powertrain.bLimiterActive;
+        if (!bGT3)
         {
-            Sound.Profile=bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
-            Sound.SpeedKph=Speed;
-            Sound.Gear=Instruments.Gear;
-            Sound.Rpm=Instruments.Rpm;
-            Sound.RedlineRpm=Instruments.DisplayRedline;
-            Sound.Throttle=ThrottleInput;
-            Sound.ForwardG=Instruments.LongitudinalG;
-            Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
-            Sound.Far=bInspect || Chase.View==FTourChaseCamera::EView::Far;
-            Sound.bPhysicsGearbox=bGT3;
-            Sound.PhysicsShiftCut=bGT3 ? float(FMath::Clamp(1.-Powertrain.ShiftCut,0.,1.)) : 0.f;
-            Sound.PhysicsBlip=bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
-            Sound.bPhysicsLimiter=bGT3 && Powertrain.bLimiterActive;
-            if (!bGT3)
-            {
-                const double MeanMotorRpm=(FMath::Abs(Powertrain.Rpm[0])+FMath::Abs(Powertrain.Rpm[1])+FMath::Abs(Powertrain.Rpm[2]))/3.;
-                Sound.MotorRpm=float(MeanMotorRpm);
-                Sound.MotorLoad=float(FMath::Clamp(Powertrain.DriveW/TourUltra::FSpec::PeakW,0.,1.));
-                Sound.RegenLoad=float(FMath::Clamp(Powertrain.RegenW/TourUltra::FSpec::PeakRegenW,0.,1.));
-            }
-            DriveSound->Publish(Sound);
+            const double MeanMotorRpm=(FMath::Abs(Powertrain.Rpm[0])+FMath::Abs(Powertrain.Rpm[1])+FMath::Abs(Powertrain.Rpm[2]))/3.;
+            Sound.MotorRpm=float(MeanMotorRpm);
+            Sound.MotorLoad=float(FMath::Clamp(Powertrain.DriveW/TourUltra::FSpec::PeakW,0.,1.));
+            Sound.RegenLoad=float(FMath::Clamp(Powertrain.RegenW/TourUltra::FSpec::PeakRegenW,0.,1.));
         }
+        LastSoundFrame=Sound;
+        PublishFocusedAudio();
         Instruments.UpdateSplit(Lap,Route.Length);
         // Active physical suspension already rolls and pitches the Chaos chassis;
         // do not stack fake camera BodyLean on top of real suspension roll.
@@ -2088,10 +2728,13 @@ void ATourDriver::Tick(float Dt)
     }
     if (!bCircuitPhotos && !bKerbGrassPhotos && (bPhoto || bInspect))
     {
-        const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
+        const ATourDriver* FocusCar=GetFocusedCar();
+        const FVector InspectPos=FocusCar->GetActorLocation();
+        const FVector InspectFwd=FocusCar->GetActorForwardVector();
+        const FRotator Aim(-Elevation,FocusCar->GetActorRotation().Yaw+Azimuth,0);
         // The GT3 chassis origin sits at its CG, 34.5 cm behind the body's
         // geometric midpoint, so shift orbit/photo targets forward to frame it.
-        const double BodyCentreShift=Vehicle().BodyCentreCm;
+        const double BodyCentreShift=FocusCar->Vehicle().BodyCentreCm;
         double TargetZ=bPhoto && PhotoStage>=12 && PhotoStage<14 ? -24. : bPhoto && PhotoStage>=6 ? 17. : 50.;
         double TargetX=BodyCentreShift;
         if (bReference && PhotoStage>=6 && PhotoStage<12)
@@ -2099,20 +2742,27 @@ void ATourDriver::Tick(float Dt)
             TargetZ=PhotoStage<8 ? 21. : PhotoStage<10 ? 36. : 9.;
             if (PhotoStage<10) TargetX=BodyCentreShift+(PhotoStage<8 ? -4. : 5.);
         }
-        const FVector Focus=Position+Forward*TargetX+FVector(0,0,TargetZ);
+        const FVector Focus=InspectPos+InspectFwd*TargetX+FVector(0,0,TargetZ);
         Camera->SetWorldLocationAndRotation(Focus-Aim.Vector()*Distance,Aim);
     }
     if ((bLapTest || bProbe || bAutoDrive) && Contacts!=4) ++LostContactFrames;
     if (bAutoDrive)
     {
         PreviousSlip=MaxSlip;
+        if (Racer)
+            RaceStats.Record(Dt,Lap.Count,Road.Along*.01,Speed,ThrottleInput,BrakeInput,SteeringInput,
+                Racer->LastTelemetry,CurrentRacecraftState);
         if (Telemetry) RecordFrame(Dt,Road,Contacts,MaxSlip,!Lap.bValid,Patches);
         if (Lap.Count!=PreviousCount)
         {
             UE_LOG(LogTemp,Display,TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),
                 Lap.Count,Lap.Last,PeakSpeed,MaxDeviation*.01,LostContactFrames,PeakThrottle,PeakBrake,Leftmost,Rightmost);
         }
-        if (AutoLapGoal>0 && (Lap.Count>=AutoLapGoal || !Lap.bValid || Collisions || LostContactFrames
+        if (IsSpectatorSession() && RaceCars.Num()>1)
+        {
+            CheckMultiCarCompletion();
+        }
+        else if (AutoLapGoal>0 && (Lap.Count>=AutoLapGoal || !Lap.bValid || Collisions || LostContactFrames
             || Time>420.*AutoLapGoal || (Telemetry && Telemetry->IsError())))
         {
             const bool Recorded=!Telemetry || (Telemetry->Close() && CaptureStations.IsEmpty());

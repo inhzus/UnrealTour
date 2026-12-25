@@ -211,16 +211,37 @@ namespace
             for (int Side : {-1,1})
                 Band(A-U*6.*S+Along*(Side*2.2*S),A-U*6.*S,A+U*6.*S,A+U*6.*S+Along*(Side*2.2*S),
                     Side<0 ? HudShadow : White, Side<0 ? HudShadow : White);
-            const FVector2D P=Screen(FVector2D(Car.GetActorLocation()));
-            const FVector2D D=FVector2D(Car.GetActorForwardVector()).GetSafeNormal();
-            const FVector2D L(-D.Y,D.X);
-            for (int Pass=0; Pass<2; ++Pass)
+            auto DrawChevron=[&](const ATourDriver* Target, const FLinearColor& FillCol, double ScaleMul)
             {
-                const FLinearColor Ink=Pass ? HudVermilion : HudShadow;
-                const double R=(Pass ? 1. : 1.38)*S;
-                for (int Side : {-1,1})
-                    Triangle(P+D*10.5*R,P-D*7.2*R+L*(Side*7.2*R),P-D*3.5*R,Ink,Ink,Ink);
+                if (!Target) return;
+                const FVector2D P=Screen(FVector2D(Target->GetActorLocation()));
+                const FVector2D D=FVector2D(Target->GetActorForwardVector()).GetSafeNormal();
+                const FVector2D L(-D.Y,D.X);
+                for (int Pass=0; Pass<2; ++Pass)
+                {
+                    const FLinearColor Ink=Pass ? FillCol : HudShadow;
+                    const double R=(Pass ? 1. : 1.38)*S*ScaleMul;
+                    for (int Side : {-1,1})
+                        Triangle(P+D*10.5*R,P-D*7.2*R+L*(Side*7.2*R),P-D*3.5*R,Ink,Ink,Ink);
+                }
+            };
+            const ATourDriver* Focused=Car.GetFocusedCar();
+            if (Car.IsMultiCarSession())
+            {
+                for (int32 I=0; I<Car.GetRaceCarCount(); ++I)
+                {
+                    const ATourDriver* Other=Car.GetRaceCar(I);
+                    if (!Other || Other==Focused) continue;
+                    FLinearColor Marker=Other->GetDriverIdentity().AccentColor;
+                    Marker.A=1.f;
+                    // Lift dark paints so markers stay legible on the dark minimap glass.
+                    Marker.R=FMath::Clamp(Marker.R*0.75f+0.25f,0.f,1.f);
+                    Marker.G=FMath::Clamp(Marker.G*0.75f+0.25f,0.f,1.f);
+                    Marker.B=FMath::Clamp(Marker.B*0.75f+0.25f,0.f,1.f);
+                    DrawChevron(Other,Marker,0.82);
+                }
             }
+            DrawChevron(Focused,HudVermilion,1.0);
         }
     };
 }
@@ -229,9 +250,20 @@ void ATourDisplay::NotifyHitBoxClick(FName BoxName)
 {
     Super::NotifyHitBoxClick(BoxName);
     if (HandleMenuHitBox(BoxName)) return;
-    if (BoxName==ExitButton)
-        if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
+    if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
+    {
+        if (BoxName==ExitButton)
+        {
             Car->ExitAutoDrive(TEXT("button"));
+            return;
+        }
+        const FString NameStr=BoxName.ToString();
+        if (NameStr.StartsWith(TEXT("SpectateCar")) && Car->IsSpectatorSession())
+        {
+            const int32 TargetIdx=FCString::Atoi(*NameStr.Mid(11));
+            Car->SetFocusCar(TargetIdx);
+        }
+    }
 }
 
 namespace
@@ -747,8 +779,12 @@ void ATourDisplay::DrawHUD()
     if (Car->IsInMenu()) { if (!Car->bMenuOverlay) DrawMainMenu(); return; }
     if (!Car->Settings.bHud || Car->bInspect || Car->Route.Length <= 0.) return;
 
-    const auto& Lap = Car->Lap;
-    const auto& Data = Car->Instruments;
+    const ATourDriver* View = Car->GetFocusedCar();
+    if (!View) View = Car;
+    const bool bMultiCar = Car->IsMultiCarSession();
+    const bool bSpectate = Car->IsSpectatorSession();
+    const auto& Lap = View->Lap;
+    const auto& Data = View->Instruments;
     const float S = FMath::Min(Canvas->SizeX / 1600.f, Canvas->SizeY / 900.f);
     if (S <= 0) return;
     const float W = Canvas->SizeX / S, H = Canvas->SizeY / S, Mid = W * .5f;
@@ -850,7 +886,13 @@ void ATourDisplay::DrawHUD()
                  FLinearColor::Transparent, HudSrgb(4, 6, 11, 0.66f));
 
     // Top-Left Race Tower feathered backing
-    Overlay.QuadH(26*S, 22*S, 198*S, 76*S, HudObsidian, HudSrgb(7, 9, 14, 0.52f));
+    const float TowerW = bMultiCar ? 236.f : 198.f;
+    Overlay.QuadH(26*S, 22*S, TowerW*S, 76*S, HudObsidian, HudSrgb(7, 9, 14, 0.52f));
+    if (bMultiCar && !Car->GetStandings().IsEmpty())
+    {
+        const float BoardH = Car->GetStandings().Num() * 24.f + 10.f;
+        Overlay.QuadH(26*S, 102*S, TowerW*S, BoardH*S, HudObsidian, HudSrgb(7, 9, 14, 0.44f));
+    }
 
     // Top-Center Lap Timing feathered backing
     Overlay.FeatheredDeck((Mid - 158)*S, 22*S, 316*S, 76*S, 46*S, HudObsidian, HudSrgb(7, 9, 14, 0.42f));
@@ -867,9 +909,10 @@ void ATourDisplay::DrawHUD()
     // Bottom-Left Discreet Control Bar feathered strip
     if (Car->IsManualDrive() || Car->IsInteractiveAutoDrive())
     {
-        if (Car->IsManualDrive() && Car->IsGT3())
+        if (Car->IsManualDrive() && View->IsGT3())
             Overlay.QuadH(26*S, (H - 80)*S, 212*S, 24*S, HudSrgb(6, 8, 13, 0.72f), HudSrgb(6, 8, 13, 0.16f));
-        Overlay.QuadH(26*S, (H - 52)*S, 340*S, 26*S, HudSrgb(6, 8, 13, 0.72f), HudSrgb(6, 8, 13, 0.16f));
+        const float HintW = bSpectate ? 430.f : 340.f;
+        Overlay.QuadH(26*S, (H - 52)*S, HintW*S, 26*S, HudSrgb(6, 8, 13, 0.72f), HudSrgb(6, 8, 13, 0.16f));
     }
 
     // Draw crisp Silverstone minimap vector onto the same overlay batch
@@ -891,35 +934,91 @@ void ATourDisplay::DrawHUD()
     const float MapInfoY = Car->bStraight ? MapY + 20 : MapY + 136;
     Label(Car->bStraight ? TEXT("TEST STRAIGHT  ·  10 KM") : TEXT("SILVERSTONE  ·  5.891 KM"),
           MapMid, MapInfoY, 9.5f, White, TEXT("Bold"), true, 90);
-    Label(FString(Car->Vehicle().DisplayName).ToUpper(), MapMid, MapInfoY + 15, 8.5f, Mist, TEXT("Regular"), true, 90);
+    Label(FString(View->Vehicle().DisplayName).ToUpper(), MapMid, MapInfoY + 15, 8.5f, Mist, TEXT("Regular"), true, 90);
     MiniKey(MapMid - 54, MapInfoY + 30, 24, TEXT("F1"));
     Label(TEXT("SETTINGS"), MapMid + 14, MapInfoY + 30, 8.5f, Mist, TEXT("Bold"), true, 130);
 
     // --- TOP-LEFT: Broadcast Race Tower ---
-    const FLinearColor ModeCol = Car->bRecovering ? Amber : Car->bAutoDrive ? Ice : HudVermilion;
+    const FLinearColor ModeCol = View->bRecovering ? Amber : bSpectate ? Ice : Car->bAutoDrive ? Ice : HudVermilion;
     Rect(26, 22, 3, 76, ModeCol);
-    Rect(29, 22, 195, 1, HudSpec);
+    Rect(29, 22, TowerW - 3.f, 1, HudSpec);
+    const int32 FocusRank = bMultiCar ? Car->GetCarRank(View->GetDriverIdentity().CarIndex) : 1;
+    const int32 TotalCars = FMath::Max(1, Car->GetRaceCarCount());
     Label(TEXT("POS"), 68, 34, 8.5f, HudDim, TEXT("Bold"), true, 160);
-    Label(TEXT("1"), 56, 56, 28, White, TEXT("BoldItalic"));
-    Label(TEXT("/1"), 78, 61, 12, Mist, TEXT("Light"));
+    Label(FString::FromInt(FocusRank), 56, 56, 28, White, TEXT("BoldItalic"));
+    Label(FString::Printf(TEXT("/%d"), TotalCars), 78, 61, 12, Mist, TEXT("Light"));
     Rect(114, 32, 1, 38, HudLine);
     Label(TEXT("LAP"), 154, 34, 8.5f, HudDim, TEXT("Bold"), true, 160);
     Label(FString::FromInt(Lap.Count + 1), 154, 56, 24, White, TEXT("BoldItalic"));
-    Rect(36, 76, 178, 1, HudLine);
-    Round(38, 85, 5, 5, 2.5f, Car->bRecovering ? Amber : Car->bAutoDrive ? Ice : Mint);
-    Label(Car->bRecovering ? TEXT("RECOVERING") : Car->bAutoDrive ? TEXT("AI DRIVER") : TEXT("MANUAL DRIVE"),
-          50, 87.5f, 8.5f, Car->bRecovering ? Amber : Mist, TEXT("Bold"), false, 140);
+    Rect(36, 76, TowerW - 20.f, 1, HudLine);
+    Round(38, 85, 5, 5, 2.5f, View->bRecovering ? Amber : (bSpectate || Car->bAutoDrive) ? Ice : Mint);
+    if (bMultiCar)
+    {
+        const auto& Id = View->GetDriverIdentity();
+        const FString SubTag = View->bRecovering ? TEXT("RECOVERING")
+            : (Id.Role == TourRace::ECarRole::Human ? TEXT("PLAYER")
+               : FString::Printf(TEXT("%s · %s"), *Id.ShortCode, TourDrive::PersonalityShortTag(Id.Personality)));
+        Label(SubTag, 50, 87.5f, 8.5f, View->bRecovering ? Amber : White, TEXT("Bold"), false, 90);
+    }
+    else
+    {
+        Label(View->bRecovering ? TEXT("RECOVERING") : Car->bAutoDrive ? TEXT("AI DRIVER") : TEXT("MANUAL DRIVE"),
+              50, 87.5f, 8.5f, View->bRecovering ? Amber : Mist, TEXT("Bold"), false, 140);
+    }
+
+    float NextTowerY = 106.f;
+    if (bMultiCar && !Car->GetStandings().IsEmpty())
+    {
+        const auto& Rows = Car->GetStandings();
+        const float BoardTop = 102.f;
+        Rect(26, BoardTop, TowerW, 1, HudLine);
+        for (int32 R = 0; R < Rows.Num(); ++R)
+        {
+            const auto& Entry = Rows[R];
+            const float RowY = BoardTop + 5.f + R * 24.f;
+            const bool bWatched = (Entry.CarIndex == Car->GetFocusCarIndex());
+            if (bWatched)
+            {
+                Rect(27, RowY, TowerW - 2.f, 22.f, HudSrgb(232, 54, 28, 0.22f));
+                Rect(26, RowY, 3.f, 22.f, HudVermilion);
+            }
+            else
+            {
+                FLinearColor Swatch = Entry.Identity.AccentColor;
+                Swatch.A = 1.f;
+                Rect(28, RowY + 4.f, 3.f, 14.f, Swatch);
+            }
+            if (bSpectate)
+            {
+                const FName RowBox(*FString::Printf(TEXT("SpectateCar%d"), Entry.CarIndex));
+                AddHitBox({26*S, RowY*S}, {TowerW*S, 22*S}, RowBox, true);
+            }
+            Label(FString::Printf(TEXT("P%d"), Entry.Rank), 44, RowY + 11.f, 9.5f, bWatched ? White : Mist, TEXT("Bold"), true, 60);
+            const FString Tag = (Entry.Identity.Role == TourRace::ECarRole::Human)
+                ? TEXT("PLAYER")
+                : FString::Printf(TEXT("%s  %s"), *Entry.Identity.ShortCode,
+                    Entry.Identity.Personality == TourDrive::EAIPersonality::ApexHunter ? TEXT("APEX")
+                    : Entry.Identity.Personality == TourDrive::EAIPersonality::PrecisionPace ? TEXT("PREC") : TEXT("BAL"));
+            Label(Tag, 62, RowY + 11.f, 9.5f, bWatched ? White : Mist, TEXT("Bold"), false, 50);
+            const FString GapTxt = (Entry.Rank == 1)
+                ? TEXT("LEADER")
+                : FString::Printf(TEXT("+%.2fs"), Entry.GapToLeaderS);
+            LabelRight(GapTxt, 26 + TowerW - 10.f, RowY + 11.f, 9.f,
+                Entry.Rank == 1 ? Mint : (bWatched ? White : HudDim), TEXT("Bold"), 30, true);
+        }
+        NextTowerY = BoardTop + Rows.Num() * 24.f + 16.f;
+    }
 
     if (Car->bAutoDrive)
     {
-        AddHitBox({30*S, 106*S}, {194*S, 38*S}, ExitButton, true);
+        AddHitBox({30*S, NextTowerY*S}, {(TowerW - 4.f)*S, 38*S}, ExitButton, true);
         float MX = 0, MY = 0;
         const bool Hover = PlayerOwner && PlayerOwner->GetMousePosition(MX, MY) && GetHitBoxAtCoordinates({MX, MY}, true);
-        Rect(26, 106, 198, 34, Hover ? HudSrgb(180, 26, 30, 0.92f) : HudObsidian);
-        Rect(26, 106, 3, 34, HudRed);
-        Rect(29, 106, 195, 1, Hover ? HudRed : HudLine);
-        Label(TEXT("EXIT AI"), 90, 123, 11, White, TEXT("Bold"), true, 120);
-        MiniKey(154, 123, 38, TEXT("ESC"));
+        Rect(26, NextTowerY, TowerW, 34, Hover ? HudSrgb(180, 26, 30, 0.92f) : HudObsidian);
+        Rect(26, NextTowerY, 3, 34, HudRed);
+        Rect(29, NextTowerY, TowerW - 3.f, 1, Hover ? HudRed : HudLine);
+        Label(bSpectate ? TEXT("EXIT SPECTATE") : TEXT("EXIT AI"), 98, NextTowerY + 17.f, 10.5f, White, TEXT("Bold"), true, 100);
+        MiniKey(26 + TowerW - 44.f, NextTowerY + 17.f, 36, TEXT("ESC"));
     }
 
     // --- TOP-CENTER: Flagship Lap Timing Telemetry ---
@@ -942,11 +1041,11 @@ void ATourDisplay::DrawHUD()
     Label(Lap.Best > 0 ? ClockText(Lap.Best) : TEXT("-:--.---"), Mid + 86, 83, 11.5f, White, TEXT("Regular"), true, 10, true);
 
     // Docked Sector + Live Delta Micro-Ribbon
-    if (bLapInvalid || Car->bWrongWay)
+    if (bLapInvalid || View->bWrongWay)
     {
         Rect(Mid - 68, 98, 136, 23, HudSrgb(168, 28, 22, 0.88f));
         Rect(Mid - 68, 98, 136, 1.5f, HudRed);
-        Label(Car->bWrongWay ? TEXT("WRONG WAY") : TEXT("LAP INVALID"), Mid, 110, 9.5f, White, TEXT("Bold"), true, 140);
+        Label(View->bWrongWay ? TEXT("WRONG WAY") : TEXT("LAP INVALID"), Mid, 110, 9.5f, White, TEXT("Bold"), true, 140);
     }
     else
     {
@@ -1016,7 +1115,7 @@ void ATourDisplay::DrawHUD()
 
     // Hero Center Readout: Unstretched Crisp Speed + Motorsport Gear Monolith
     const float CoreY = PodTop + 54;
-    LabelRight(FString::FromInt(FMath::RoundToInt(Car->Speed)), Mid + 2, CoreY - 3, 46, White, TEXT("Bold"), 0, true);
+    LabelRight(FString::FromInt(FMath::RoundToInt(View->Speed)), Mid + 2, CoreY - 3, 46, White, TEXT("Bold"), 0, true);
     LabelRight(TEXT("KM/H"), Mid + 1, CoreY + 25, 9.f, Mist, TEXT("Bold"), 170);
 
     // Hairline divider between Speed and Gear Monolith
@@ -1027,31 +1126,31 @@ void ATourDisplay::DrawHUD()
     Rect(GearX, PodTop + 28, GearW, 56, Flash ? HudSrgb(190, 22, 30, 0.92f) : HudWell);
     Rect(GearX, PodTop + 82, GearW, 2.5f, Flash ? White : bAlertBrake ? HudRed : HudVermilion);
     const FString Gear = Data.Gear < 0 ? TEXT("R") : Data.Gear == 0 ? TEXT("N") :
-        (Car->bUltra && !Car->IsGT3()) ? FString::Printf(TEXT("D%d"), Data.Gear) : FString::FromInt(Data.Gear);
-    Label(Gear, GearX + GearW*.5f, CoreY - 8, Car->bUltra && !Car->IsGT3() ? 34 : 42, White, TEXT("BoldItalic"));
-    const FString PowerText = Car->IsGT3() ? FString::Printf(TEXT("%.0f KW"), Car->Powertrain.DriveW * .001) :
-        (Car->bUltra ? FString::Printf(TEXT("%+.0f KW"), Car->Powertrain.DCWatts * .001) : FString(TEXT("GEAR")));
+        (View->bUltra && !View->IsGT3()) ? FString::Printf(TEXT("D%d"), Data.Gear) : FString::FromInt(Data.Gear);
+    Label(Gear, GearX + GearW*.5f, CoreY - 8, View->bUltra && !View->IsGT3() ? 34 : 42, White, TEXT("BoldItalic"));
+    const FString PowerText = View->IsGT3() ? FString::Printf(TEXT("%.0f KW"), View->Powertrain.DriveW * .001) :
+        (View->bUltra ? FString::Printf(TEXT("%+.0f KW"), View->Powertrain.DCWatts * .001) : FString(TEXT("GEAR")));
     Label(PowerText, GearX + GearW*.5f, CoreY + 17, 9.f, Flash ? White : Mist, TEXT("Bold"), true, 90, true);
 
     // Integrated Bottom Micro-Telemetry & Sleek Assist Status Chips
     Rect(Mid - 140, PodTop + 89, 280, 1, HudLine);
     FString SubLine;
     FLinearColor SubCol = Mist;
-    if (Car->IsGT3())
+    if (View->IsGT3())
     {
         SubLine = FString::Printf(TEXT("V10 5.2  ·  %.0f RPM  ·  6-SEQ"), Data.Rpm);
     }
-    else if (Car->bUltra)
+    else if (View->bUltra)
     {
         SubLine = FString::Printf(TEXT("EV  ·  %.0f RPM  ·  SOC %.0f%%"),
-                                  FMath::Max(Car->Powertrain.Rpm[1], Car->Powertrain.Rpm[2]),
-                                  Car->Battery.Soc * 100.);
+                                  FMath::Max(View->Powertrain.Rpm[1], View->Powertrain.Rpm[2]),
+                                  View->Battery.Soc * 100.);
     }
 
     // Collect active dynamic telemetry badges
     struct FChip { const TCHAR* Name; FLinearColor Col; };
     TArray<FChip, TInlineAllocator<6>> Chips;
-    if (Car->IsGT3())
+    if (View->IsGT3())
     {
         if (Data.bLimiterActive) Chips.Add({TEXT("LIMIT"), HudRed});
         else if (Data.ShiftCut < .5) Chips.Add({TEXT("CUT"), Ice});
@@ -1059,7 +1158,7 @@ void ATourDisplay::DrawHUD()
         else if (Data.bOverRevProtected) Chips.Add({TEXT("OVR-REV"), Amber});
         if (Data.BrakeFadeMin < .95) Chips.Add({TEXT("FADE"), Amber});
     }
-    else if (Car->bUltra && Data.bBrakeWarning)
+    else if (View->bUltra && Data.bBrakeWarning)
     {
         Chips.Add({TEXT("BRK HOT"), HudRed});
     }
@@ -1106,8 +1205,8 @@ void ATourDisplay::DrawHUD()
         }
         Label(Name, X, PodTop + 97, 8.5f, Amount > .01f ? Ink : Mist, TEXT("Bold"), true, 120);
     };
-    Pedal(Mid - 170, Car->BrakeInput, HudRed, TEXT("BRK"));
-    Pedal(Mid + 170, Car->ThrottleInput, Ice, TEXT("THR"));
+    Pedal(Mid - 170, View->BrakeInput, HudRed, TEXT("BRK"));
+    Pedal(Mid + 170, View->ThrottleInput, Ice, TEXT("THR"));
 
     // Left Wing: Minimalist 4-Wheel Tire Load & Thermal Matrix
     const float TiresX = Mid - 238, TiresY = PodTop + 49;
@@ -1135,7 +1234,7 @@ void ATourDisplay::DrawHUD()
     Rect(MeterX - 0.5f, MeterY - 4, 1, 12, HudLine);
     const float Side = FMath::Clamp(float(Data.LateralG * 28.), -42.f, 42.f);
     if (FMath::Abs(Side) > .5f) Rect(MeterX + FMath::Min(0.f, Side), MeterY + 0.5f, FMath::Abs(Side), 3, Ice);
-    const float SteerX = MeterX + FMath::Clamp(Car->SteeringInput, -1.f, 1.f) * 42.f;
+    const float SteerX = MeterX + FMath::Clamp(View->SteeringInput, -1.f, 1.f) * 42.f;
     Rect(SteerX - 1.5f, MeterY - 5, 3, 14, HudVermilion);
     Rect(SteerX - 0.5f, MeterY - 3, 1, 10, White);
     Label(TEXT("STEER"), MeterX, PodTop + 97, 8.5f, Mist, TEXT("Bold"), true, 140);
@@ -1143,7 +1242,7 @@ void ATourDisplay::DrawHUD()
     // --- BOTTOM-LEFT: Ultra-Discreet Control Hints (<= 330px wide -> zero overlap at 16:10 or 720p) ---
     if (Car->IsManualDrive())
     {
-        if (Car->IsGT3())
+        if (View->IsGT3())
         {
             Rect(26, H - 80, 2.5f, 24, HudLine);
             MiniKey(36, H - 68, 82, TEXT("SHIFT / CTRL"));
@@ -1160,9 +1259,20 @@ void ATourDisplay::DrawHUD()
     else if (Car->IsInteractiveAutoDrive())
     {
         Rect(26, H - 52, 2.5f, 26, HudLine);
-        MiniKey(36, H - 39, 76, TEXT("RMB DRAG")); Label(TEXT("Look"), 128, H - 39, 9.5f, Mist, TEXT("Regular"));
-        MiniKey(154, H - 39, 16, TEXT("V"));       Label(TEXT("View"), 186, H - 39, 9.5f, Mist, TEXT("Regular"));
-        MiniKey(214, H - 39, 18, TEXT("M"));       Label(TEXT("Menu"), 250, H - 39, 9.5f, Mist, TEXT("Regular"));
+        if (bSpectate)
+        {
+            MiniKey(36, H - 39, 48, TEXT("TAB/[ ]")); Label(TEXT("Car"), 102, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(124, H - 39, 26, TEXT("1-9"));    Label(TEXT("Pick"), 168, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(192, H - 39, 32, TEXT("RMB"));    Label(TEXT("Look"), 244, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(268, H - 39, 16, TEXT("V"));      Label(TEXT("View"), 300, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(324, H - 39, 18, TEXT("M"));      Label(TEXT("Menu"), 360, H - 39, 9.5f, Mist, TEXT("Regular"));
+        }
+        else
+        {
+            MiniKey(36, H - 39, 76, TEXT("RMB DRAG")); Label(TEXT("Look"), 128, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(154, H - 39, 16, TEXT("V"));       Label(TEXT("View"), 186, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(214, H - 39, 18, TEXT("M"));       Label(TEXT("Menu"), 250, H - 39, 9.5f, Mist, TEXT("Regular"));
+        }
     }
 }
 

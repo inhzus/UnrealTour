@@ -8,8 +8,10 @@
 #include "TourRoute.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "TourRacingDriver.h"
+#include "TourRaceSession.h"
 #include "TourManual.h"
 #include "TourSettings.h"
+#include "Audio/TourSound.h"
 
 #include "Menu/TourMenuModel.h"
 #include "Vehicle/TourVehicleRegistry.h"
@@ -56,8 +58,34 @@ public:
     // or set bEnableSettingsKey=false if the menu owns F1/Start while closed.
     bool bEnableSettingsKey=true;
     bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
-    bool IsManualDrive() const { return !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
+    bool IsManualDrive() const { return !bParticipantCar && !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal==0; }
+    // Multi-car race session & spectator switching contract (consumed by HUD & UI Item 90).
+    void MenuSetRaceMode(TourMenu::ERaceMode Mode);
+    void MenuMoveRaceMode(int32 Delta);
+    void MenuSetAICount(int32 Count);
+    void MenuMoveAICount(int32 Delta);
+    TourMenu::ERaceMode GetActiveRaceMode() const { return ActiveRaceMode; }
+    bool IsSpectatorSession() const { return ActiveRaceMode == TourMenu::ERaceMode::Spectate && !bParticipantCar; }
+    bool IsMultiCarSession() const { return RaceCars.Num() > 1; }
+    int32 GetRaceCarCount() const { return RaceCars.Num(); }
+    int32 GetFocusCarIndex() const { return FocusCarIndex; }
+    const ATourDriver* GetFocusedCar() const;
+    ATourDriver* GetFocusedCarMutable();
+    ATourDriver* GetRaceCar(int32 Index) const;
+    void CycleFocusCar(int32 Delta);
+    void SetFocusCar(int32 Index);
+    const TArray<TourRace::FCarStanding>& GetStandings() const { return Standings; }
+    const TourRace::FDriverIdentity& GetDriverIdentity() const { return DriverIdentity; }
+    int32 GetCarRank(int32 CarIndex) const;
+    int32 GetLastAudioFocusCarIndex() const { return LastAudioFocusCarIndex; }
+    double GetLastAudioRpm() const { return LastAudioRpm; }
+    int32 GetCarContactCount() const { return CarContacts; }
+    int32 GetWallCollisionCount() const { return Collisions; }
+    int32 GetLostContactFrames() const { return LostContactFrames; }
+    const TourRace::FCarTelemetryStats& GetTelemetryStats() const { return RaceStats; }
+    TourRace::ERacecraftState GetRacecraftState() const { return CurrentRacecraftState; }
+    bool IsParticipantCar() const { return bParticipantCar; }
     // Main menu state and actions (implementation in TourMode.cpp / Menu).
     bool IsInMenu() const { return bMenu; }
     void EnterMenu();
@@ -130,6 +158,16 @@ private:
     UPROPERTY() TObjectPtr<class ATourTrack> Circuit;
     void PoseWheels(UWorld* World,ELevelTick TickType,float Dt);
     void InitDrive();
+    void InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
+        TSharedPtr<const struct FTourTiles> SharedTiles,
+        const TourSettings::FTourSettings& SessionSettings,
+        int32 SessionLapGoal, int32 SessionSpeedCap, bool bForceHighDiff);
+    void SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& Grid);
+    void DestroyGridParticipants();
+    void UpdateRaceSession(float Dt);
+    void TickParticipantCar(float Dt);
+    void PublishFocusedAudio();
+    void CheckMultiCarCompletion();
     void TickMenu(float Dt);
     void ApplyMenuCamera();
     void HandleMenuCommand(TourMenu::EMenuCommand Command);
@@ -159,6 +197,27 @@ private:
     double SteeringWheelTorqueNm=0., FfbNormalized=0.;
     int32 AutoLapGoal=0;
     int32 SpeedCap=173, Collisions=0;
+    int32 CarContacts=0, SevereCarCollisions=0;
+    double LastCarContactTime=-10.;
+    // Multi-car session state (session manager on primary pawn; role/identity on every car).
+    bool bParticipantCar=false;
+    UPROPERTY(Transient) TObjectPtr<ATourDriver> SessionOwner;
+    UPROPERTY(Transient) TArray<TObjectPtr<ATourDriver>> RaceCars;
+    TourMenu::ERaceMode ActiveRaceMode=TourMenu::ERaceMode::Solo;
+    int32 FocusCarIndex=0;
+    TourRace::FDriverIdentity DriverIdentity;
+    TourRace::FGridSlotSpec ActiveGridSlot;
+    TArray<TourRace::FCarTrackState> CarTrackStates;
+    TArray<TourRace::FDriverIdentity> CarIdentities;
+    TArray<TourRace::FCarStanding> Standings;
+    TourRace::FRacecraftMemory RacecraftMemory;
+    TourRace::ERacecraftState CurrentRacecraftState=TourRace::ERacecraftState::FreeAir;
+    TourRace::FCarTelemetryStats RaceStats;
+    TourSound::FFrame LastSoundFrame;
+    double LastKerb=0.;
+    int32 LastAudioFocusCarIndex=0;
+    double LastAudioRpm=950.;
+    bool bMultiCarFinished=false;
     TOptional<TourDrive::FRacingDriver> Racer;
     TourBrakePlanner::FRouteBrakePlan SharedHighBrakePlan;
     void RebuildSharedBrakePlan();

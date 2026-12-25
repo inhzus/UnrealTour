@@ -4,7 +4,8 @@
 class ATourDriver;
 struct FTourContactSim
 {
-    explicit FTourContactSim(ATourDriver& Driver);
+    explicit FTourContactSim(ATourDriver& Driver, TSharedPtr<const struct FTourTiles> SharedTiles = nullptr);
+    TSharedPtr<const struct FTourTiles> GetTiles() const { return Tiles; }
     void Stop();
     bool Begin(bool Active,int32 Edge,const TourContact::FControls& Controls);
     void Finish(double Dt);

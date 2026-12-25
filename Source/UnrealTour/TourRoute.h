@@ -98,6 +98,29 @@ namespace TourDrive
             bValid=Station==0.;
         }
 
+        // Initialise a car placed on a staggered standing-start grid slot.
+        // Slots behind the start/finish stripe wrap to near Length and begin
+        // with negative Progress so crossing the stripe at launch does not
+        // prematurely credit Lap 1.
+        void ResetGridSlot(double StartStationCm, double LengthCm)
+        {
+            Elapsed=0;
+            PreviousDt=0;
+            Count=0;
+            Last=0;
+            Best=0;
+            bValid=true;
+            if (LengthCm<=0.)
+            {
+                Previous=0;
+                Progress=0;
+                return;
+            }
+            const double Wrapped=FMath::Fmod(FMath::Fmod(StartStationCm,LengthCm)+LengthCm,LengthCm);
+            Previous=Wrapped;
+            Progress=(Wrapped > LengthCm*.5) ? (Wrapped-LengthCm) : Wrapped;
+        }
+
         // Signed route distance prevents credit for oscillating over the line.
         // Clock interpolation avoids rounding the finish to the next frame.
         void Advance(double Dt, double Station, double Length, bool bOnTrack)

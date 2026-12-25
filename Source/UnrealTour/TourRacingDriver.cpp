@@ -113,6 +113,123 @@ bool ParseDifficulty(const FString& Text, EAIDifficulty& Out)
     return false;
 }
 
+const TCHAR* PersonalityName(EAIPersonality Personality)
+{
+    switch (Personality)
+    {
+    case EAIPersonality::ApexHunter: return TEXT("Apex Hunter");
+    case EAIPersonality::PrecisionPace: return TEXT("Precision Pace");
+    case EAIPersonality::Balanced:
+    default: return TEXT("Balanced");
+    }
+}
+
+const TCHAR* PersonalityShortTag(EAIPersonality Personality)
+{
+    switch (Personality)
+    {
+    case EAIPersonality::ApexHunter: return TEXT("LATE BRAKER");
+    case EAIPersonality::PrecisionPace: return TEXT("EXIT FOCUS");
+    case EAIPersonality::Balanced:
+    default: return TEXT("BALANCED");
+    }
+}
+
+bool ParsePersonality(const FString& Text, EAIPersonality& Out)
+{
+    const FString Lower = Text.TrimStartAndEnd().ToLower();
+    if (Lower == TEXT("balanced") || Lower == TEXT("neutral") || Lower == TEXT("default") || Lower == TEXT("0"))
+    {
+        Out = EAIPersonality::Balanced;
+        return true;
+    }
+    if (Lower == TEXT("apexhunter") || Lower == TEXT("apex-hunter") || Lower == TEXT("apex hunter")
+        || Lower == TEXT("aggressive") || Lower == TEXT("latebraker") || Lower == TEXT("1"))
+    {
+        Out = EAIPersonality::ApexHunter;
+        return true;
+    }
+    if (Lower == TEXT("precisionpace") || Lower == TEXT("precision-pace") || Lower == TEXT("precision pace")
+        || Lower == TEXT("smooth") || Lower == TEXT("exitfocus") || Lower == TEXT("2"))
+    {
+        Out = EAIPersonality::PrecisionPace;
+        return true;
+    }
+    return false;
+}
+
+FAIPersonalityProfile FAIPersonalityProfile::ForPersonality(EAIPersonality Personality)
+{
+    FAIPersonalityProfile P;
+    P.Kind = Personality;
+    switch (Personality)
+    {
+    case EAIPersonality::ApexHunter:
+        // Aggressive / Late-Braker: attacks braking zones deeper, trails brake
+        // further into turn-in, hugs inside apex kerbs, sharper turn-in response,
+        // and commits assertively to inside dive passes with tighter gaps.
+        P.EdgeMarginDeltaM = -0.25;
+        P.ApexKerbDeltaM = 0.28;
+        P.ExitCurvatureWeightDelta = -0.35;
+        P.BrakeUseScale = 1.05;
+        P.LateralUseScale = 1.015;
+        P.ThrottleGripUseScale = 0.96;
+        P.TrailBrakeExponentDelta = -0.14;
+        P.TrailBrakeBlendDelta = 0.25;
+        P.TrailBrakeYawTrimScale = 1.25;
+        P.MaxBrakePedalScale = 1.05;
+        P.BrakeAnticipationScale = 0.85;
+        P.ThrottleRampScale = 1.20;
+        P.BrakeReleaseRateScale = 1.20;
+        P.SteerBandwidthScale = 1.18;
+        P.LookaheadScale = 0.92;
+        P.SlipReserveDeltaRad = 0.010;
+        P.CountersteerScale = 1.10;
+        P.FollowingGapTimeS = 0.45;
+        P.MinFollowGapM = 6.5;
+        P.OvertakeCommitThresholdMps = 0.60;
+        P.InsideDiveBias = 0.80;
+        P.DefenseAssertiveness = 0.72;
+        P.SideBySideClearanceM = 0.90;
+        break;
+
+    case EAIPersonality::PrecisionPace:
+        // Smooth / Exit-Focused: brakes slightly earlier in a straight line to
+        // settle the chassis, squares off corners with stronger late-apex weighting
+        // for superior corner-exit traction, silky steering/throttle ramps, and
+        // disciplined outside/switchback overtaking with generous side-by-side room.
+        P.EdgeMarginDeltaM = 0.22;
+        P.ApexKerbDeltaM = -0.15;
+        P.ExitCurvatureWeightDelta = 0.50;
+        P.BrakeUseScale = 0.92;
+        P.LateralUseScale = 1.00;
+        P.ThrottleGripUseScale = 1.08;
+        P.TrailBrakeExponentDelta = 0.18;
+        P.TrailBrakeBlendDelta = -0.18;
+        P.TrailBrakeYawTrimScale = 0.72;
+        P.MaxBrakePedalScale = 0.93;
+        P.BrakeAnticipationScale = 1.20;
+        P.ThrottleRampScale = 0.76;
+        P.BrakeReleaseRateScale = 0.80;
+        P.SteerBandwidthScale = 0.80;
+        P.LookaheadScale = 1.10;
+        P.SlipReserveDeltaRad = -0.008;
+        P.CountersteerScale = 0.92;
+        P.FollowingGapTimeS = 0.68;
+        P.MinFollowGapM = 8.5;
+        P.OvertakeCommitThresholdMps = 1.30;
+        P.InsideDiveBias = -0.60;
+        P.DefenseAssertiveness = 0.45;
+        P.SideBySideClearanceM = 1.20;
+        break;
+
+    case EAIPersonality::Balanced:
+    default:
+        break;
+    }
+    return P;
+}
+
 TourBrakePlanner::FRacingLineConfig FAIDifficultyProfile::ToLineConfig(double VehicleHalfWidthM) const
 {
     TourBrakePlanner::FRacingLineConfig C;
@@ -252,6 +369,31 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         break;
     }
     return P;
+}
+
+FAIDifficultyProfile FAIDifficultyProfile::ApplyPersonality(EAIPersonality Personality) const
+{
+    if (Personality == EAIPersonality::Balanced) return *this;
+    const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForPersonality(Personality);
+    FAIDifficultyProfile Out = *this;
+    Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, 0.70, 3.00);
+    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.65);
+    Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.25, 1.45);
+    Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, 0.965);
+    Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, 0.945);
+    Out.ThrottleGripUse = FMath::Clamp(ThrottleGripUse * Mod.ThrottleGripUseScale, 0.70, 0.985);
+    Out.TrailBrakeExponent = FMath::Clamp(TrailBrakeExponent + Mod.TrailBrakeExponentDelta, 0.45, 1.50);
+    Out.TrailBrakeBlend = FMath::Clamp(TrailBrakeBlend + Mod.TrailBrakeBlendDelta, 0.10, 1.00);
+    Out.TrailBrakeYawTrimGain = FMath::Clamp(TrailBrakeYawTrimGain * Mod.TrailBrakeYawTrimScale, 0.04, 0.55);
+    Out.MaxBrakePedal = FMath::Clamp(MaxBrakePedal * Mod.MaxBrakePedalScale, 0.72, 1.00);
+    Out.BrakeAnticipationS = FMath::Clamp(BrakeAnticipationS * Mod.BrakeAnticipationScale, 0.075, 0.22);
+    Out.ThrottleRampPerS = FMath::Clamp(ThrottleRampPerS * Mod.ThrottleRampScale, 1.40, 11.0);
+    Out.BrakeReleaseRatePerS = FMath::Clamp(BrakeReleaseRatePerS * Mod.BrakeReleaseRateScale, 3.00, 13.0);
+    Out.SteerBandwidthHz = FMath::Clamp(SteerBandwidthHz * Mod.SteerBandwidthScale, 6.0, 30.0);
+    Out.LookaheadTimeS = FMath::Clamp(LookaheadTimeS * Mod.LookaheadScale, 0.36, 0.68);
+    Out.SlipReserveStartRad = FMath::Clamp(SlipReserveStartRad + Mod.SlipReserveDeltaRad, 0.065, 0.130);
+    Out.CountersteerGain = FMath::Clamp(CountersteerGain * Mod.CountersteerScale, 0.40, 1.25);
+    return Out;
 }
 
 void FVehicleEnvelope::UseUltra(double GripScale)
@@ -461,16 +603,19 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
 }
 
 void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
-    EAIDifficulty InDifficulty)
+    EAIDifficulty InDifficulty, EAIPersonality InPersonality)
 {
     Car = Vehicle;
     Difficulty = InDifficulty;
-    Profile = FAIDifficultyProfile::ForDifficulty(InDifficulty);
+    Personality = InPersonality;
+    PersonalityProfile = FAIPersonalityProfile::ForPersonality(InPersonality);
+    Profile = FAIDifficultyProfile::ForDifficulty(InDifficulty).ApplyPersonality(InPersonality);
     Confidence = 1.;
     SpeedCapKph = CapKph;
     PlanPowerWatts = Car.AvailableDCWatts;
     TargetLateralOffsetM = 0.;
     CurrentLateralOffsetM = 0.;
+    ActiveRacecraft = {};
     FilteredSteerRad = 0.;
     PrevThrottle = 0.;
     PrevBrake = 0.;
@@ -497,11 +642,13 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     LinePointsM.SetNum(N);
     Speed.SetNum(N);
     Curvature.SetNum(N);
+    SignedCurvature.SetNum(N);
     for (int32 I = 0; I < N; ++I)
     {
         LinePointsM[I] = SharedPlan.Samples[I].PointM;
         PointsCm.Emplace(LinePointsM[I] * 100., 0.);
         Curvature[I] = SharedPlan.Samples[I].CurvatureInvM;
+        SignedCurvature[I] = SharedPlan.Samples[I].SignedCurvatureInvM;
         Speed[I] = SharedPlan.Samples[I].TargetSpeedMps;
     }
     Line.Init(PointsCm, Road.HalfWidth);
@@ -521,6 +668,35 @@ void FRacingDriver::SetLateralOffset(double OffsetMeters, double BlendRateMps)
 {
     TargetLateralOffsetM = FMath::IsFinite(OffsetMeters) ? FMath::Clamp(OffsetMeters, -6.0, 6.0) : 0.;
     LateralOffsetBlendRateMps = FMath::Clamp(FMath::IsFinite(BlendRateMps) ? BlendRateMps : 2.5, 0.25, 10.0);
+}
+
+void FRacingDriver::SetRacecraftInput(const FRacecraftInput& Input)
+{
+    ActiveRacecraft = Input;
+    SetLateralOffset(Input.LateralOffsetM, Input.BlendRateMps);
+}
+
+double FRacingDriver::SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const
+{
+    const int32 N = SignedCurvature.Num();
+    if (N < 3 || Line.Length <= 0.) return 0.;
+    const int32 BaseEdge = FMath::Clamp(NearEdge, 0, N - 1);
+    const double BaseCm = Line.Stations[BaseEdge];
+    const double TargetCm = FMath::Fmod(FMath::Fmod(BaseCm + AheadMeters * 100., Line.Length) + Line.Length, Line.Length);
+    const int32 Idx = FMath::Clamp(Algo::UpperBound(Line.Stations, TargetCm) - 1, 0, N - 1);
+    return SignedCurvature[Idx];
+}
+
+double FRacingDriver::SamplePlannedLateralOffsetM(int32 EdgeIndex) const
+{
+    if (SharedPlan.Samples.IsEmpty()) return 0.;
+    return SharedPlan.Samples[FMath::Clamp(EdgeIndex, 0, SharedPlan.Samples.Num() - 1)].LateralOffsetM;
+}
+
+double FRacingDriver::SampleHalfWidthM(int32 EdgeIndex) const
+{
+    if (CenterHalfWidthsM.IsEmpty()) return Line.HalfWidth * .01;
+    return CenterHalfWidthsM[FMath::Clamp(EdgeIndex, 0, CenterHalfWidthsM.Num() - 1)];
 }
 
 void FRacingDriver::UpdateSpeeds()
@@ -609,9 +785,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const int32 LookIdx = FMath::Clamp(Line.Project(LookPoint, Here.Edge).Edge, 0, N - 1);
         const double PlanOff = SharedPlan.Samples[LookIdx].LateralOffsetM;
         const double HalfW = CenterHalfWidthsM.IsValidIndex(LookIdx) ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
-        // [Rationale] Keep at least 0.55 m between chassis edge and asphalt edge during lateral avoidance/passing.
-        constexpr double RacecraftSafeMarginM = 0.55;
-        const double SafeBound = FMath::Max(0., FMath::Min(HalfW - Car.HalfWidth - RacecraftSafeMarginM, 5.50));
+        // [Rationale] Keep >= 0.85 m between chassis edge and asphalt edge and <= 4.90 m centerline
+        // target during lateral avoidance/passing so high-speed slip stays strictly inside track limits.
+        constexpr double RacecraftSafeMarginM = 0.85;
+        const double SafeBound = FMath::Max(0., FMath::Min(HalfW - Car.HalfWidth - RacecraftSafeMarginM, 4.90));
         const double ClampedTotal = FMath::Clamp(PlanOff + AppliedOffsetM, -SafeBound, SafeBound);
         AppliedOffsetM = ClampedTotal - PlanOff;
     }
@@ -676,16 +853,67 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         ? (1. - Profile.PaceJitterAmplitude * .5 * (1. - FMath::Cos(2. * UE_DOUBLE_PI * StationM / 730.)))
         : 1.;
 
-    // Trim corner target slightly if an external racecraft lateral offset pushes off optimal radius.
+    // Off-line curvature & braking re-compensation:
+    // Taking an inside passing line shrinks corner radius (R_eff = R_opt - d_in),
+    // lowering apex speed and requiring an earlier braking point so the passing
+    // car stays tight on the inside instead of understeering into the outside car.
     const double LocalCurv = FMath::Lerp(Curvature[I], Curvature[J], Fraction);
+    double OffLineSpeedCap = 0.;
+    bool bOffLineBrakeComp = false;
+    const double ActiveOffsetM = AppliedOffsetM;
+    if (FMath::Abs(ActiveOffsetM) > 0.25 && SignedCurvature.Num() == N)
+    {
+        // Conservative deceleration for backward braking envelope on an inside pass.
+        // Entering a corner off-line on the inside sacrifices out-in-out radius widening,
+        // shrinking effective radius by ~2.2 * InsideM so the car brakes slightly earlier
+        // and stays tight on the inside without understeering into the outside car.
+        const double SafeBrakeDecelMps2 = FMath::Max(5.5,
+            (Car.BrakeCapacityN(FMath::Max(15., V)) / FMath::Max(100., Car.Mass)) * Profile.BrakeUse * 0.78);
+        static constexpr double PreviewDistsM[] = {0., 12., 24., 38., 54., 72., 90., 108.};
+        for (double DistM : PreviewDistsM)
+        {
+            const double SampleCm = FMath::Fmod(Here.Along + DistM * 100., Line.Length);
+            const int32 SIdx = FMath::Clamp(Algo::UpperBound(Line.Stations, SampleCm) - 1, 0, N - 1);
+            const double Sk = SignedCurvature[SIdx];
+            const double AbsK = FMath::Abs(Sk);
+            // Positive Sk*Offset means offset is toward the INSIDE of that bend.
+            const double InsideM = (Sk * ActiveOffsetM > 0.) ? FMath::Abs(ActiveOffsetM) : 0.;
+            if (InsideM > 0.25 && AbsK > 0.0020)
+            {
+                const double ROpt = 1. / AbsK;
+                const double REff = FMath::Max(8.0, ROpt - InsideM * 2.2);
+                const double VCornerEff = Speed[SIdx] * FMath::Sqrt(REff / ROpt);
+                const double VApproach = FMath::Sqrt(VCornerEff * VCornerEff + 2. * SafeBrakeDecelMps2 * DistM);
+                if (OffLineSpeedCap <= 0. || VApproach < OffLineSpeedCap)
+                    OffLineSpeedCap = VApproach;
+            }
+        }
+    }
+
     const double OffsetTrim = 1. - FMath::Clamp(.025 * FMath::Abs(CurrentLateralOffsetM) * FMath::Clamp(LocalCurv * 35., 0., 1.), 0., .12);
     const double Recovery = FMath::Clamp((Here.Distance * .01 - Profile.RecoveryStartM) * .10, 0., .24);
-    const double Goal = VPlan * Confidence * (1. - Recovery) * PaceJitter * OffsetTrim;
+    double Goal = VPlan * Confidence * (1. - Recovery) * PaceJitter * OffsetTrim;
+    if (OffLineSpeedCap > 0. && OffLineSpeedCap < Goal)
+    {
+        Goal = OffLineSpeedCap;
+        bOffLineBrakeComp = true;
+    }
+    double AppliedRacecraftCap = 0.;
+    if (ActiveRacecraft.bActive && ActiveRacecraft.LongitudinalSpeedCapMps > 0.
+        && ActiveRacecraft.LongitudinalSpeedCapMps < Goal)
+    {
+        Goal = ActiveRacecraft.LongitudinalSpeedCapMps;
+        AppliedRacecraftCap = ActiveRacecraft.LongitudinalSpeedCapMps;
+    }
     TargetKph = Goal * 3.6;
 
     // Closed-loop longitudinal force demand.
+    // When off-line braking compensation or longitudinal traffic cap is active,
+    // prevent a positive nominal AccelPlan from fighting the braking request.
+    const double EffectiveAccelPlan = (bOffLineBrakeComp || AppliedRacecraftCap > 0.)
+        ? FMath::Min(AccelPlan, 0.) : AccelPlan;
     constexpr double SpeedFeedbackGainPerS = 3.2;
-    const double Force = Car.Mass * (AccelPlan + SpeedFeedbackGainPerS * (Goal - V)) + Car.Resistance(V);
+    const double Force = Car.Mass * (EffectiveAccelPlan + SpeedFeedbackGainPerS * (Goal - V)) + Car.Resistance(V);
 
     // Compute live friction-ellipse lateral utilization ratio r_lat in [0, 1].
     // Use actual measured lateral acceleration + planned racing-line curvature (never transient
@@ -775,6 +1003,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LastTelemetry.LateralOffsetM = AppliedOffsetM;
     LastTelemetry.CurvatureInvM = LocalCurv;
     LastTelemetry.Confidence = Confidence;
+    LastTelemetry.OffLineSpeedCapMps = OffLineSpeedCap;
+    LastTelemetry.RacecraftSpeedCapMps = AppliedRacecraftCap;
+    LastTelemetry.RacecraftState = ActiveRacecraft.bActive ? ActiveRacecraft.State : 0;
     LastTelemetry.bTrailBraking = (Brake > .05f) && (FMath::Abs(Steering) > .08f) && (RLat > .12);
+    LastTelemetry.bOffLineBrakeCompActive = bOffLineBrakeComp;
 }
 }

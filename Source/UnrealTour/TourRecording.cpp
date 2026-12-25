@@ -27,10 +27,45 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
         }
         ManualLog.LastContact=Time;
     }
-    if (bAutoDrive && MyComp==Chassis)
+    if (MyComp==Chassis)
     {
-        ++Collisions;
-        UE_LOG(LogTemp,Warning,TEXT("TOUR AI chassis hit %s at %.3f s"),*GetNameSafe(OtherComp),Time);
+        if (ATourDriver* OtherCar = Cast<ATourDriver>(Other))
+        {
+            // Light door-to-door car contact safety: damp spurious vertical/roll/pitch
+            // impulse so Chaos rigid-body box corners never launch or flip a car.
+            if (Chassis && Chassis->IsSimulatingPhysics())
+            {
+                FVector Vel = Chassis->GetPhysicsLinearVelocity();
+                if (FMath::Abs(Vel.Z) > 80.f)
+                {
+                    Vel.Z = FMath::Clamp(Vel.Z, -80.f, 80.f);
+                    Chassis->SetPhysicsLinearVelocity(Vel);
+                }
+                FVector AngVel = Chassis->GetPhysicsAngularVelocityInRadians();
+                if (FMath::Abs(AngVel.X) > 0.8f || FMath::Abs(AngVel.Y) > 0.8f)
+                {
+                    AngVel.X = FMath::Clamp(AngVel.X, -0.8f, 0.8f);
+                    AngVel.Y = FMath::Clamp(AngVel.Y, -0.8f, 0.8f);
+                    Chassis->SetPhysicsAngularVelocityInRadians(AngVel);
+                }
+            }
+            if (Time - LastCarContactTime > 0.35)
+            {
+                ++CarContacts;
+                LastCarContactTime = Time;
+                const double RelSpeedMps = Chassis && OtherCar->Chassis
+                    ? (Chassis->GetPhysicsLinearVelocity() - OtherCar->Chassis->GetPhysicsLinearVelocity()).Size() * .01
+                    : 0.;
+                if (RelSpeedMps > 12.0) ++SevereCarCollisions;
+                UE_LOG(LogTemp, Display, TEXT("TOUR RACE car contact %s <-> %s rel=%.2f m/s at %.2f s"),
+                    *DriverIdentity.ShortCode, *OtherCar->DriverIdentity.ShortCode, RelSpeedMps, Time);
+            }
+        }
+        else if (bAutoDrive)
+        {
+            ++Collisions;
+            UE_LOG(LogTemp,Warning,TEXT("TOUR AI chassis hit %s at %.3f s"),*GetNameSafe(OtherComp),Time);
+        }
     }
     // Active TourSurface barrier coupling: regulate tyre-barrier energy
     // absorption and Armco/structure sliding friction when pre-impact velocity

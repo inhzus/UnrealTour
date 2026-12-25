@@ -17,6 +17,17 @@ namespace TourMenu
         Count = 3
     };
 
+    // Decoupled race session mode contract shared with Menu UI (Item 90) and CLI/INI.
+    enum class ERaceMode : uint8
+    {
+        Solo = 0,     // 1 human player, 0 AI (default; preserves all existing single-car paths)
+        Race = 1,     // 1 human player + 1..N AI opponents on staggered grid slots
+        Spectate = 2, // 0 human player, 2..N AI cars racing with live camera/HUD/audio car switching
+        Count = 3
+    };
+
+    inline constexpr int32 MaxGridCars = 8;
+
     enum class EFocus : uint8
     {
         Vehicle = 0,
@@ -115,6 +126,8 @@ namespace TourMenu
         int32 Track = 0;
         int32 Variation = 0;
         EMapView MapView = EMapView::Orbit;
+        ERaceMode RaceMode = ERaceMode::Solo;
+        int32 AICount = 0;
         int32 Focus = int32(EFocus::Start);
         double Clock = 0.;
         FString Status;
@@ -130,6 +143,10 @@ namespace TourMenu
     FString MapViewLabel(EMapView View);
     FString MapViewDescription(EMapView View);
     bool ParseMapView(const FString& Text, EMapView& Out);
+    FString RaceModeId(ERaceMode Mode);
+    FString RaceModeLabel(ERaceMode Mode);
+    FString RaceModeDescription(ERaceMode Mode);
+    bool ParseRaceMode(const FString& Text, ERaceMode& Out);
     FString FocusLabel(EFocus Focus);
 
     const FVehicleEntry& GetVehicle(const FMenuState& State);
@@ -145,6 +162,12 @@ namespace TourMenu
     void MoveVariation(FMenuState& State, int32 Delta);
     void MoveMapView(FMenuState& State, int32 Delta);
     void SetMapView(FMenuState& State, EMapView View);
+    void SetRaceMode(FMenuState& State, ERaceMode Mode);
+    void MoveRaceMode(FMenuState& State, int32 Delta);
+    void SetAICount(FMenuState& State, int32 Count);
+    void MoveAICount(FMenuState& State, int32 Delta);
+    int32 EffectiveAICount(const FMenuState& State);
+    int32 TotalGridCars(const FMenuState& State);
     void MoveFocus(FMenuState& State, int32 Delta);
     void SetFocus(FMenuState& State, EFocus Focus);
     // Left/right on the focused row. Returns true when a selection changed.
@@ -160,6 +183,8 @@ namespace TourMenu
         FString Track;
         FString Variation;
         FString MapView;
+        FString RaceMode;
+        FString AICount;
         FString SettingsCommand;
 
         bool AnySelection() const;

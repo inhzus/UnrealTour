@@ -14,7 +14,7 @@ Close any running UnrealTour game or editor before rebuilding. The car and circu
 
 ## Python tooling environment
 
-The Python analysis and benchmark scripts under `Tools/` use a Python 3.14 environment managed by [mise](https://mise.jdx.dev/). The repository pins the interpreter in `.mise.toml` and the required packages (`numpy`, `scipy`) in `Tools/requirements.txt`. From the repository root (or a worktree after `mise trust`):
+The Python analysis and benchmark scripts under `Tools/` use a Python 3.14 environment managed by [mise](https://mise.jdx.dev/). The repository pins the interpreter in `.mise.toml` and the required packages (`numpy`, `scipy`, `Pillow`) in `Tools/requirements.txt`. From the repository root (or a worktree after `mise trust`):
 
 ~~~powershell
 mise trust
@@ -123,6 +123,8 @@ Manual circuit drives save car state and normalized demands locally at up to 10 
 Start on Hamilton Straight and follow the right-hander at Abbey. A clockwise lap of the [Silverstone GP circuit](Tools/Track/README.md) measures 5,890.92 m. Crossing the road edge invalidates that lap. A reset preserves your session best. Inspection hides the HUD and leaves the car live, so brake first. See [credits](CREDITS.md) for the model attributions.
 
 ## Camera and profile checks
+
+TSR now retains up to 32 samples to reduce shimmer on thin trackside geometry. See the [render stability report](Docs/Rendering/RenderQualityReport.md) for the stationary and moving capture check.
 
 For a repeatable moving wheel check, run `.\Play.cmd -TourSequence -benchmark -UseFixedTimeStep -FPS=60`. This development check uses the player controller to accelerate and glance to both sides. It saves 29 frames in `Saved/Screenshots/WindowsEditor` and exits. Frames 120 and 150 show stationary wheels, 210–215 and 240–245 show low speed, and 476–481 and 508–513 show high speed. Keep the same 60 Hz simulation step across comparisons. Run `.\DriveAI.cmd -TourMeasure -benchmark -UseFixedTimeStep -FPS=60` separately for 300 timed frames after a 100-frame warmup.
 

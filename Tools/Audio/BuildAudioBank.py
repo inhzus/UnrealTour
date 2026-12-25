@@ -247,14 +247,23 @@ def periodic_noise(n: int, rng: np.random.Generator, lo_hz: float, hi_hz: float,
 
 
 def normalize_and_master(x: np.ndarray, target_rms_db: float = -16.0, max_peak_db: float = -2.0) -> np.ndarray:
-    """Remove DC, normalize RMS, soft-limit peaks cleanly."""
+    """Remove DC, normalize RMS, soft-limit peaks cleanly without squashing RMS."""
     x = x - np.mean(x, axis=0, keepdims=True)
     rms = float(np.sqrt(np.mean(x**2)))
     if rms > 1e-9:
         target_rms = 10.0 ** (target_rms_db / 20.0)
         x = x * (target_rms / rms)
-    # Gentle soft-clip only above max_peak_db
+    # Soft-knee limiter above 78% of ceiling preserves target RMS while capping transients cleanly
     ceil = 10.0 ** (max_peak_db / 20.0)
+    knee = ceil * 0.78
+    a = np.abs(x)
+    over = a > knee
+    if np.any(over):
+        head = ceil - knee
+        y = knee + head * np.tanh((a[over] - knee) / max(head, 1e-6))
+        x = x.copy()
+        x[over] = np.sign(x[over]) * y
+    # Safety linear trim if still above ceiling
     peak = float(np.max(np.abs(x)))
     if peak > ceil:
         x = x * (ceil / peak)
@@ -263,8 +272,22 @@ def normalize_and_master(x: np.ndarray, target_rms_db: float = -16.0, max_peak_d
     return x
 
 
+def align_loop_seam(x: np.ndarray) -> np.ndarray:
+    """Rotate a seamless periodic loop to start at the minimum-curvature point (lossless, zero click)."""
+    if len(x) < 16:
+        return x
+    # 2nd finite difference across circular wrap: d2[i] = x[i] - (2*x[i-1] - x[i-2])
+    xm1 = np.roll(x, 1, axis=0)
+    xm2 = np.roll(x, 2, axis=0)
+    d2 = np.max(np.abs(x - (2.0 * xm1 - xm2)), axis=1)
+    best = int(np.argmin(d2))
+    return np.roll(x, -best, axis=0)
+
+
 def write_sample(name: str, x: np.ndarray, is_loop: bool, report: list[str]) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    if is_loop:
+        x = align_loop_seam(x)
     pcm = np.clip(np.round(x * 32767.0), -32767, 32767).astype(np.int16)
     path = OUT_DIR / name
     wavfile.write(path, SR, pcm)
@@ -300,154 +323,328 @@ def build_gt3_v10_bank(auto_wav: np.ndarray, fi_wav: np.ndarray, report: list[st
     def sl(wav: np.ndarray, t0: float, t1: float) -> np.ndarray:
         return wav[int(t0 * SR) : int(t1 * SR)].copy()
 
-    # --- ON-THROTTLE 5-BAND V10 LOOPS (from real Huracan 5.2L V10 dyno/exhaust) ---
-    # Band 1: 1450 RPM race idle (huracan_auto 0.50..2.45s, bank ~65Hz -> 1560 RPM)
+    def high_shelf_circular(x: np.ndarray, hz: float, gain_db: float) -> np.ndarray:
+        if abs(gain_db) < 0.05 or len(x) < 256:
+            return x
+        a = 10.0 ** (gain_db / 40.0)
+        w0 = 2.0 * math.pi * hz / SR
+        cos_w = math.cos(w0)
+        sin_w = math.sin(w0)
+        alpha = sin_w / math.sqrt(2.0)
+        sq = 2.0 * math.sqrt(a) * alpha
+        b0 = a * ((a + 1.0) + (a - 1.0) * cos_w + sq)
+        b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w)
+        b2 = a * ((a + 1.0) + (a - 1.0) * cos_w - sq)
+        a0 = (a + 1.0) - (a - 1.0) * cos_w + sq
+        a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cos_w)
+        a2 = (a + 1.0) - (a - 1.0) * cos_w - sq
+        b = np.array([b0 / a0, b1 / a0, b2 / a0])
+        a_coef = np.array([1.0, a1 / a0, a2 / a0])
+        pad = min(len(x), 4096)
+        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
+        y = filtfilt(b, a_coef, ext, axis=0)
+        return y[pad : pad + len(x)]
+
+    def circular_bandpass(x: np.ndarray, lo: float, hi: float, order: int = 2) -> np.ndarray:
+        pad = min(len(x), 4096)
+        sos = butter(order, [lo / (SR * 0.5), min(hi / (SR * 0.5), 0.94)], btype="bandpass", output="sos")
+        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
+        return sosfiltfilt(sos, ext, axis=0)[pad : pad + len(x)]
+
+    def circular_highpass(x: np.ndarray, hz: float, order: int = 2) -> np.ndarray:
+        pad = min(len(x), 4096)
+        sos = butter(order, min(hz / (SR * 0.5), 0.94), btype="highpass", output="sos")
+        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
+        return sosfiltfilt(sos, ext, axis=0)[pad : pad + len(x)]
+
+    def circular_lowpass(x: np.ndarray, hz: float, order: int = 2) -> np.ndarray:
+        pad = min(len(x), 4096)
+        sos = butter(order, min(hz / (SR * 0.5), 0.94), btype="lowpass", output="sos")
+        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
+        return sosfiltfilt(sos, ext, axis=0)[pad : pad + len(x)]
+
+    def enhance_v10_close_mic(
+        loop: np.ndarray,
+        rpm: float,
+        sat_drive: float,
+        sat_mix: float,
+        harm_mix: float,
+        rasp_mix: float,
+        presence_db: float,
+        is_off: bool = False,
+    ) -> np.ndarray:
+        """Restore close-mic race-exhaust upper harmonics, bite, and dual-bank stereo width.
+
+        All added components are strictly periodic over len(loop) (exact integer cycles)
+        and modulated by the real Huracan recording's instantaneous combustion envelope so
+        the result stays raw, organic, and screaming with zero synthetic buzz or loop seam.
+        """
+        n = len(loop)
+        t = np.arange(n) / SR
+        f5 = rpm / 12.0  # 5th firing order (main V10 combustion frequency)
+        f25 = rpm / 24.0  # 2.5th single-bank firing order
+
+        # Quantize base frequencies to exact integer cycles in the loop for zero seam click.
+        cyc_25 = max(1, int(round(f25 * n / SR)))
+        f25_q = cyc_25 * SR / n
+        f5_q = 2.0 * f25_q
+
+        # Normalize base recording before enhancement so ratios are predictable across bands.
+        base = loop - np.mean(loop, axis=0, keepdims=True)
+        base_rms = float(np.sqrt(np.mean(base**2))) + 1e-9
+        base = base / base_rms
+
+        # Natural dual-bank / twin-tailpipe close-mic micro-delay (~0.21 ms L/R spread)
+        # preserves full mono compatibility while opening up close rear stereo width.
+        shift_samples = 10
+        base_stereo = np.stack([base[:, 0], np.roll(base[:, 1], shift_samples)], axis=1)
+        base = 0.72 * base + 0.28 * base_stereo
+
+        # Smooth combustion envelope extracted from the real recording (circular LP at 45 Hz)
+        env_raw = np.abs(base.mean(axis=1))
+        env_lp = circular_lowpass(env_raw[:, None], 45.0, order=2)[:, 0]
+        env_norm = env_lp / (float(np.mean(env_lp)) + 1e-9)
+        env_mod = np.clip(0.55 + 0.45 * env_norm, 0.35, 1.65)
+
+        # (1) Asymmetric race-header waveshaping on the real recording's combustion core:
+        # generates authentic cycle-accurate upper harmonics (10/12.5/15/20+ orders) locked to the real V10.
+        core = circular_bandpass(base, max(55.0, f5 * 0.65), min(f5 * 4.2, 6500.0), order=2)
+        driven = core * sat_drive
+        shaped = np.tanh(driven + 0.22 * driven * driven) - 0.14 * driven
+        hp_cut = max(750.0, min(f5 * 2.1, 2100.0))
+        sat_upper = circular_bandpass(shaped, hp_cut, 7400.0, order=2)
+        sat_rms = float(np.sqrt(np.mean(sat_upper**2))) + 1e-9
+        sat_upper = sat_upper / sat_rms
+
+        # (2) Phase-locked odd-firing V10 harmonic sheen (5, 7.5, 10, 12.5, 15, 17.5, 20 orders)
+        # with combustion-rate FM jitter & real-recording envelope modulation so it breathes organically.
+        rev_norm = min(max((rpm - 1450.0) / 6350.0, 0.0), 1.0)
+        # Relative order ratios to f25_q: 2=5th, 3=7.5th, 4=10th, 5=12.5th, 6=15th, 7=17.5th, 8=20th, 10=25th
+        if is_off:
+            order_specs = [
+                (2, 0.12),
+                (3, 0.18),
+                (4, 0.34),
+                (5, 0.24),
+                (6, 0.26),
+                (7, 0.15),
+                (8, 0.16),
+                (10, 0.08),
+            ]
+        else:
+            order_specs = [
+                (2, 0.20 * (1.0 - 0.35 * rev_norm)),
+                (3, 0.24 + 0.10 * rev_norm),
+                (4, 0.42 + 0.22 * rev_norm),
+                (5, 0.28 + 0.18 * rev_norm),
+                (6, 0.34 + 0.30 * rev_norm),
+                (7, 0.18 + 0.18 * rev_norm),
+                (8, 0.22 + 0.28 * rev_norm),
+                (10, 0.10 + 0.18 * rev_norm),
+                (12, 0.05 + 0.10 * rev_norm),
+            ]
+        # Subtle organic combustion-cycle FM jitter (exact periodic over loop)
+        fm_l = (
+            0.09 * np.sin(2.0 * math.pi * f25_q * t + 0.2)
+            + 0.05 * np.sin(2.0 * math.pi * (max(1, cyc_25 // 6) * SR / n) * t + 1.1)
+        )
+        fm_r = (
+            0.09 * np.sin(2.0 * math.pi * f25_q * t + 0.85)
+            + 0.05 * np.sin(2.0 * math.pi * (max(1, cyc_25 // 6) * SR / n) * t + 2.4)
+        )
+        # Micro-roughness AM from narrowband periodic noise so harmonics have raw exhaust grit
+        am_grit = 1.0 + 0.28 * periodic_noise(n, rng, 18.0, 140.0, tilt=-0.2)
+        harm = np.zeros((n, 2), dtype=np.float64)
+        for mult, wt in order_specs:
+            fk = mult * f25_q
+            if fk < 180.0 or fk > 7600.0:
+                continue
+            # Emphasize screaming 1.4-6.2 kHz region naturally
+            band_tilt = 1.0
+            if 1200.0 <= fk <= 5800.0:
+                band_tilt = 1.25 + 0.45 * rev_norm
+            elif fk > 5800.0:
+                band_tilt = 0.72
+            ph0 = float(rng.uniform(0.0, 2.0 * math.pi))
+            bank_diff = 0.38 * (mult / 6.0)
+            harm[:, 0] += (wt * band_tilt) * np.sin(2.0 * math.pi * fk * t + (mult * 0.12) * fm_l + ph0)
+            harm[:, 1] += (wt * band_tilt) * np.sin(2.0 * math.pi * fk * t + (mult * 0.12) * fm_r + ph0 + bank_diff)
+        harm = harm * env_mod[:, None] * am_grit
+        # Keep only upper-mid/screaming harmonics above ~1.4*f5 so the real Huracan fundamental leads
+        harm = circular_bandpass(harm, max(420.0, f5 * 1.45), 7600.0, order=2)
+        harm_rms = float(np.sqrt(np.mean(harm**2))) + 1e-9
+        harm = harm / harm_rms
+
+        # (3) Firing-rate-pulsed close-mic straight-pipe exhaust rasp / titanium gas bite (1.5-6.8 kHz)
+        # Pulsing noise at f5 + f25 creates authentic raw GT3 race-exhaust tearing texture + stereo width.
+        pulse_l = 0.42 + 0.38 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f5_q * t)) + 0.20 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f25_q * t))
+        pulse_r = 0.42 + 0.38 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f5_q * t + 0.45)) + 0.20 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f25_q * t + 0.22))
+        rasp_lo = 1100.0 + 550.0 * rev_norm
+        rasp_hi = 5400.0 + 1800.0 * rev_norm
+        n_mid = periodic_noise(n, rng, rasp_lo, 3200.0, tilt=-0.1)
+        n_hi = periodic_noise(n, rng, 2800.0, rasp_hi, tilt=-0.35)
+        rasp = (n_mid * 0.68 + n_hi * (0.48 + 0.36 * rev_norm)) * env_mod[:, None]
+        rasp[:, 0] *= pulse_l
+        rasp[:, 1] *= pulse_r
+        # Slight mid/side blend keeps rasp cohesive & mono-compatible (not detached stereo static)
+        rm = 0.5 * (rasp[:, 0] + rasp[:, 1])
+        rs = 0.5 * (rasp[:, 0] - rasp[:, 1])
+        rasp[:, 0] = rm + 0.55 * rs
+        rasp[:, 1] = rm - 0.55 * rs
+        rasp_rms = float(np.sqrt(np.mean(rasp**2))) + 1e-9
+        rasp = rasp / rasp_rms
+
+        out = base + sat_upper * sat_mix + harm * harm_mix + rasp * rasp_mix
+        if presence_db > 0.1:
+            out = high_shelf_circular(out, 1800.0 + 700.0 * rev_norm, presence_db)
+        # Clean roll-off above 8.5 kHz so close-mic grit stays fierce and metallic without harsh fizz
+        out = circular_lowpass(out, 8800.0, order=2)
+        return out
+
+    # --- ON-THROTTLE 5-BAND V10 LOOPS (strictly 5th-order pitch-aligned to RPM / 12 Hz) ---
+    # Band 1: 1450 RPM race idle (f5 = 120.8 Hz) — huracan_auto 0.50..2.45s (measured f5 = 98.5 Hz)
     seg_idle = sl(auto_wav, 0.50, 2.45)
-    seg_idle = resample_pitch(seg_idle, 1450.0 / 1560.0)
-    seg_idle = highpass(seg_idle, 32.0)
-    seg_idle = peaking_eq(seg_idle, 120.0, 1.2, 2.5)
-    seg_idle = peaking_eq(seg_idle, 360.0, 1.0, 2.0)
-    seg_idle = peaking_eq(seg_idle, 3600.0, 1.4, -3.0)
+    seg_idle = resample_pitch(seg_idle, (1450.0 / 12.0) / 98.5)
+    seg_idle = highpass(seg_idle, 36.0)
+    seg_idle = peaking_eq(seg_idle, 121.0, 1.4, 2.0)
+    seg_idle = peaking_eq(seg_idle, 362.0, 1.1, 2.2)
     loop_idle = make_seamless_loop(seg_idle, 1.50, period_hz=1450.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_on_1450.wav", normalize_and_master(loop_idle, -16.5, -2.5), True, report)
+    loop_idle = enhance_v10_close_mic(loop_idle, 1450.0, sat_drive=2.4, sat_mix=0.25, harm_mix=0.18, rasp_mix=0.15, presence_db=1.2)
+    write_sample("gt3_v10_on_1450.wav", normalize_and_master(loop_idle, -15.5, -2.5), True, report)
 
-    # Band 2: 2800 RPM low-mid bark (huracan_auto 19.35..20.55s, ~2400 RPM -> pitch to 2800)
-    seg_2800 = sl(auto_wav, 19.35, 20.55)
-    seg_2800 = resample_pitch(seg_2800, 2800.0 / 2400.0)
-    seg_2800 = highpass(seg_2800, 42.0)
-    seg_2800 = peaking_eq(seg_2800, 233.0, 1.4, 2.5)
-    seg_2800 = peaking_eq(seg_2800, 700.0, 1.2, 3.0)
-    seg_2800 = peaking_eq(seg_2800, 3800.0, 1.5, -2.5)
+    # Band 2: 2800 RPM low-mid bark (f5 = 233.3 Hz) — huracan_auto 10.22..11.12s (measured f5 = 240.0 Hz)
+    seg_2800 = sl(auto_wav, 10.22, 11.12)
+    seg_2800 = resample_pitch(seg_2800, (2800.0 / 12.0) / 240.0)
+    seg_2800 = highpass(seg_2800, 50.0)
+    seg_2800 = peaking_eq(seg_2800, 233.0, 1.4, 1.8)
+    seg_2800 = peaking_eq(seg_2800, 700.0, 1.1, 2.8)
     loop_2800 = make_seamless_loop(seg_2800, 1.35, period_hz=2800.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_on_2800.wav", normalize_and_master(loop_2800, -15.5, -2.0), True, report)
+    loop_2800 = enhance_v10_close_mic(loop_2800, 2800.0, sat_drive=3.0, sat_mix=0.38, harm_mix=0.34, rasp_mix=0.24, presence_db=1.6)
+    write_sample("gt3_v10_on_2800.wav", normalize_and_master(loop_2800, -14.5, -2.0), True, report)
 
-    # Band 3: 4400 RPM muscular mid-range V10 roar (huracan_auto 9.65..10.85s, ~4600 RPM -> 4400)
-    seg_4400 = sl(auto_wav, 9.65, 10.85)
-    seg_4400 = resample_pitch(seg_4400, 4400.0 / 4600.0)
-    seg_4400 = highpass(seg_4400, 55.0)
-    seg_4400 = peaking_eq(seg_4400, 367.0, 1.3, 2.5)
-    seg_4400 = peaking_eq(seg_4400, 1100.0, 1.1, 3.5)
-    seg_4400 = peaking_eq(seg_4400, 4200.0, 1.5, -2.5)
+    # Band 3: 4400 RPM muscular mid-range V10 roar (f5 = 366.7 Hz) — huracan_fi_1 247.45..248.40s (measured f5 = 345.0 Hz)
+    # Replaces mis-ordered 182 Hz slice so pitch & spectral centroid climb strictly monotonically!
+    seg_4400 = sl(fi_wav, 247.45, 248.40)
+    seg_4400 = resample_pitch(seg_4400, (4400.0 / 12.0) / 345.0)
+    seg_4400 = highpass(seg_4400, 68.0)
+    seg_4400 = peaking_eq(seg_4400, 367.0, 1.4, 2.0)
+    seg_4400 = peaking_eq(seg_4400, 1100.0, 1.1, 2.5)
     loop_4400 = make_seamless_loop(seg_4400, 1.30, period_hz=4400.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_on_4400.wav", normalize_and_master(loop_4400, -15.0, -2.0), True, report)
+    loop_4400 = enhance_v10_close_mic(loop_4400, 4400.0, sat_drive=3.4, sat_mix=0.46, harm_mix=0.42, rasp_mix=0.30, presence_db=2.0)
+    write_sample("gt3_v10_on_4400.wav", normalize_and_master(loop_4400, -14.0, -2.0), True, report)
 
-    # Band 4: 6200 RPM piercing upper-mid V10 wail (huracan_auto 5.65..6.35s, ~6350 RPM -> 6200)
-    seg_6200 = sl(auto_wav, 5.65, 6.35)
-    seg_6200 = resample_pitch(seg_6200, 6200.0 / 6350.0)
-    seg_6200 = highpass(seg_6200, 70.0)
-    seg_6200 = peaking_eq(seg_6200, 517.0, 1.4, 2.0)
-    seg_6200 = peaking_eq(seg_6200, 1550.0, 1.2, 3.0)
-    seg_6200 = peaking_eq(seg_6200, 4500.0, 1.4, -3.0)
+    # Band 4: 6200 RPM piercing upper-mid V10 wail (f5 = 516.7 Hz) — huracan_auto 6.58..7.32s (measured f5 = 502.0 Hz)
+    seg_6200 = sl(auto_wav, 6.58, 7.32)
+    seg_6200 = resample_pitch(seg_6200, (6200.0 / 12.0) / 502.0)
+    seg_6200 = highpass(seg_6200, 90.0)
+    seg_6200 = peaking_eq(seg_6200, 517.0, 1.4, 2.5)
+    seg_6200 = peaking_eq(seg_6200, 1550.0, 1.1, 2.2)
     loop_6200 = make_seamless_loop(seg_6200, 1.25, period_hz=6200.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_on_6200.wav", normalize_and_master(loop_6200, -14.5, -2.0), True, report)
+    loop_6200 = enhance_v10_close_mic(loop_6200, 6200.0, sat_drive=3.6, sat_mix=0.50, harm_mix=0.44, rasp_mix=0.32, presence_db=2.2)
+    write_sample("gt3_v10_on_6200.wav", normalize_and_master(loop_6200, -13.6, -2.0), True, report)
 
-    # Band 5: 7800 RPM screaming GT3 V10 redline howl (huracan_auto 7.50..8.12s, ~7150 RPM -> 7800)
-    seg_7800 = sl(auto_wav, 7.50, 8.12)
-    seg_7800 = resample_pitch(seg_7800, 7800.0 / 7150.0)
-    seg_7800 = highpass(seg_7800, 85.0)
-    seg_7800 = peaking_eq(seg_7800, 650.0, 1.3, 2.0)
-    seg_7800 = peaking_eq(seg_7800, 1950.0, 1.1, 3.5)
-    seg_7800 = peaking_eq(seg_7800, 4800.0, 1.4, -3.5)
+    # Band 5: 7800 RPM screaming GT3 V10 redline howl (f5 = 650.0 Hz) — huracan_fi_1 241.72..242.40s (measured f5 = 593.0 Hz)
+    seg_7800 = sl(fi_wav, 241.72, 242.40)
+    seg_7800 = resample_pitch(seg_7800, (7800.0 / 12.0) / 593.0)
+    seg_7800 = highpass(seg_7800, 110.0)
+    seg_7800 = peaking_eq(seg_7800, 650.0, 1.4, 2.2)
+    seg_7800 = peaking_eq(seg_7800, 1950.0, 1.0, 2.5)
     loop_7800 = make_seamless_loop(seg_7800, 1.25, period_hz=7800.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_on_7800.wav", normalize_and_master(loop_7800, -14.0, -2.0), True, report)
+    loop_7800 = enhance_v10_close_mic(loop_7800, 7800.0, sat_drive=4.0, sat_mix=0.58, harm_mix=0.54, rasp_mix=0.36, presence_db=2.5)
+    write_sample("gt3_v10_on_7800.wav", normalize_and_master(loop_7800, -13.4, -2.0), True, report)
 
     # --- OFF-THROTTLE OVERRUN / DECELERATION 3-BAND LOOPS ---
-    # Derived from real Huracan off-load/coast segments + hollow exhaust EQ shaping
-    # so lifting off throttle drops upper-mid combustion pressure and reveals metallic bank overrun.
-    seg_off_lo = sl(fi_wav, 398.6, 400.2)
-    seg_off_lo = resample_pitch(seg_off_lo, 2600.0 / 1800.0)
-    seg_off_lo = highpass(seg_off_lo, 45.0)
-    seg_off_lo = lowpass(seg_off_lo, 2800.0)
-    seg_off_lo = peaking_eq(seg_off_lo, 190.0, 1.3, 3.0)
-    seg_off_lo = peaking_eq(seg_off_lo, 950.0, 1.1, -4.5)
+    # Strictly 5th-order pitch-aligned (216.7 / 400.0 / 600.0 Hz) with crisp metallic overrun character.
+    seg_off_lo = sl(fi_wav, 398.60, 400.15)
+    seg_off_lo = resample_pitch(seg_off_lo, (2600.0 / 12.0) / 150.5)
+    seg_off_lo = highpass(seg_off_lo, 50.0)
+    seg_off_lo = peaking_eq(seg_off_lo, 217.0, 1.3, 2.0)
+    seg_off_lo = peaking_eq(seg_off_lo, 620.0, 1.2, -2.5)
     loop_off_2600 = make_seamless_loop(seg_off_lo, 1.35, period_hz=2600.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_off_2600.wav", normalize_and_master(loop_off_2600, -17.5, -3.0), True, report)
+    loop_off_2600 = enhance_v10_close_mic(loop_off_2600, 2600.0, sat_drive=2.0, sat_mix=0.22, harm_mix=0.18, rasp_mix=0.18, presence_db=1.0, is_off=True)
+    write_sample("gt3_v10_off_2600.wav", normalize_and_master(loop_off_2600, -16.0, -2.5), True, report)
 
-    seg_off_mid = sl(auto_wav, 11.95, 12.65)
-    seg_off_mid = resample_pitch(seg_off_mid, 4800.0 / 5400.0)
-    seg_off_mid = highpass(seg_off_mid, 65.0)
-    seg_off_mid = lowpass(seg_off_mid, 3400.0)
-    seg_off_mid = peaking_eq(seg_off_mid, 380.0, 1.4, 2.5)
-    seg_off_mid = peaking_eq(seg_off_mid, 1400.0, 1.0, -4.0)
+    seg_off_mid = sl(fi_wav, 263.70, 264.45)  # Real Huracan off-load/coast at measured f5 = 400.0 Hz
+    seg_off_mid = highpass(seg_off_mid, 72.0)
+    seg_off_mid = peaking_eq(seg_off_mid, 400.0, 1.4, 2.0)
+    seg_off_mid = peaking_eq(seg_off_mid, 920.0, 1.1, -2.5)
     loop_off_4800 = make_seamless_loop(seg_off_mid, 1.25, period_hz=4800.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_off_4800.wav", normalize_and_master(loop_off_4800, -17.0, -3.0), True, report)
+    loop_off_4800 = enhance_v10_close_mic(loop_off_4800, 4800.0, sat_drive=2.4, sat_mix=0.32, harm_mix=0.28, rasp_mix=0.24, presence_db=1.5, is_off=True)
+    write_sample("gt3_v10_off_4800.wav", normalize_and_master(loop_off_4800, -15.5, -2.5), True, report)
 
-    seg_off_hi = sl(auto_wav, 8.15, 8.65)
-    seg_off_hi = resample_pitch(seg_off_hi, 7200.0 / 6100.0)
-    seg_off_hi = highpass(seg_off_hi, 85.0)
-    seg_off_hi = lowpass(seg_off_hi, 4200.0)
-    seg_off_hi = peaking_eq(seg_off_hi, 600.0, 1.5, 2.0)
-    seg_off_hi = peaking_eq(seg_off_hi, 2100.0, 1.1, -4.0)
+    seg_off_hi = sl(auto_wav, 8.18, 8.82)  # Measured f5 = 498.0 Hz -> exact 600.0 Hz (7200 RPM)
+    seg_off_hi = resample_pitch(seg_off_hi, (7200.0 / 12.0) / 498.0)
+    seg_off_hi = highpass(seg_off_hi, 95.0)
+    seg_off_hi = peaking_eq(seg_off_hi, 600.0, 1.5, 1.5)
+    seg_off_hi = peaking_eq(seg_off_hi, 1250.0, 1.1, -2.0)
     loop_off_7200 = make_seamless_loop(seg_off_hi, 1.20, period_hz=7200.0 / 24.0, rng=rng)
-    write_sample("gt3_v10_off_7200.wav", normalize_and_master(loop_off_7200, -16.5, -3.0), True, report)
+    loop_off_7200 = enhance_v10_close_mic(loop_off_7200, 7200.0, sat_drive=2.8, sat_mix=0.42, harm_mix=0.38, rasp_mix=0.32, presence_db=2.0, is_off=True)
+    write_sample("gt3_v10_off_7200.wav", normalize_and_master(loop_off_7200, -15.0, -2.5), True, report)
 
     # --- STRAIGHT-CUT SEQUENTIAL GEARBOX WHINE (GT3 Xtrac transmission) ---
     # Exact periodic 1.2s stereo loop with nominal 1000 Hz primary spur-gear mesh,
-    # 2nd/3rd harmonics, shaft-rate sidebands (exact integer cycles), and aluminium casing air.
+    # 2nd/3rd/4th harmonics, shaft-rate sidebands (exact integer cycles), and aluminium casing air.
     n_gb = int(1.20 * SR)
     t = np.arange(n_gb) / SR
     f_mesh = 1000.0  # exact integer cycles in 1.2s (1200 cycles)
     f_shaft = 50.0   # exact integer cycles (60 cycles) -> sidebands at 950/1050 Hz
     gb = np.zeros((n_gb, 2), dtype=np.float64)
     for ch, ph_off in enumerate((0.0, 0.37)):
-        # Slight FM modulation from tooth-spacing eccentricity
         fm = 0.045 * np.sin(2.0 * math.pi * f_shaft * t + ph_off)
         s1 = 1.00 * np.sin(2.0 * math.pi * f_mesh * t + fm + ph_off)
-        s1_sb = 0.22 * np.sin(2.0 * math.pi * (f_mesh - f_shaft) * t + ph_off * 1.3) + \
-                0.22 * np.sin(2.0 * math.pi * (f_mesh + f_shaft) * t + ph_off * 0.7)
-        s2 = 0.36 * np.sin(2.0 * math.pi * 2.0 * f_mesh * t + 1.8 * fm + 0.5 + ph_off)
-        s3 = 0.11 * np.sin(2.0 * math.pi * 3.0 * f_mesh * t + 2.4 * fm + 1.1 + ph_off)
-        # Secondary pinion whine at 0.65x
+        s1_sb = 0.24 * np.sin(2.0 * math.pi * (f_mesh - f_shaft) * t + ph_off * 1.3) + \
+                0.24 * np.sin(2.0 * math.pi * (f_mesh + f_shaft) * t + ph_off * 0.7)
+        s2 = 0.42 * np.sin(2.0 * math.pi * 2.0 * f_mesh * t + 1.8 * fm + 0.5 + ph_off)
+        s3 = 0.18 * np.sin(2.0 * math.pi * 3.0 * f_mesh * t + 2.4 * fm + 1.1 + ph_off)
+        s4 = 0.08 * np.sin(2.0 * math.pi * 4.0 * f_mesh * t + 2.8 * fm + 1.7 + ph_off)
         s_pin = 0.28 * np.sin(2.0 * math.pi * 650.0 * t + ph_off * 1.7)
-        gb[:, ch] = s1 + s1_sb + s2 + s3 + s_pin
-    # Add subtle metallic gear-casing friction noise around mesh band
-    gb_noise = periodic_noise(n_gb, rng, 650.0, 3200.0, tilt=-0.3) * 0.16
+        gb[:, ch] = s1 + s1_sb + s2 + s3 + s4 + s_pin
+    gb_noise = periodic_noise(n_gb, rng, 800.0, 4800.0, tilt=-0.2) * 0.20
     gb = gb + gb_noise
-    gb = peaking_eq(gb, 1000.0, 2.2, 2.5, circular=True)
-    gb = peaking_eq(gb, 3400.0, 1.5, -4.0, circular=True)
-    write_sample("gt3_gearbox_whine.wav", normalize_and_master(gb, -16.0, -2.5), True, report)
+    gb = peaking_eq(gb, 1000.0, 2.0, 2.0, circular=True)
+    gb = peaking_eq(gb, 2800.0, 1.4, 2.0, circular=True)
+    write_sample("gt3_gearbox_whine.wav", normalize_and_master(gb, -15.0, -2.5), True, report)
 
     # --- CRISP ONE-SHOTS: UPSHIFT BARK, DOWNSHIFT BLIP, EXHAUST POP ---
     # 1) Upshift ignition-cut bark + pneumatic dog-ring clunk (0.28s)
     n_up = int(0.28 * SR)
     tu = np.arange(n_up) / SR
-    # Real Huracan upshift transient blended with crisp mechanical clunk + exhaust crack
     real_shift = sl(auto_wav, 5.06, 5.34)[:n_up]
-    env_up = np.exp(-tu / 0.065) * (1.0 - np.exp(-tu / 0.0025))
-    clunk_f = 165.0 * (1.0 + 0.45 * np.exp(-tu / 0.015))
-    clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.022)[:, None]
+    env_up = np.exp(-tu / 0.065) * (1.0 - np.exp(-tu / 0.0020))
+    clunk_f = 175.0 * (1.0 + 0.50 * np.exp(-tu / 0.014))
+    clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.020)[:, None]
     crack_n = rng.standard_normal((n_up, 2))
     crack = (
-        bandpass(crack_n, 140.0, 650.0) * 1.1
-        + bandpass(crack_n, 900.0, 3200.0) * 0.75
-    ) * (np.exp(-tu / 0.018)[:, None] * (1.0 - np.exp(-tu / 0.0012))[:, None])
-    up = real_shift * env_up[:, None] * 0.65 + clunk * 0.55 + crack * 0.95
-    # Clean zero fade-out at tail
+        bandpass(crack_n, 160.0, 750.0) * 1.05
+        + bandpass(crack_n, 1200.0, 5600.0) * 0.95
+    ) * (np.exp(-tu / 0.016)[:, None] * (1.0 - np.exp(-tu / 0.0010))[:, None])
+    up = real_shift * env_up[:, None] * 0.65 + clunk * 0.55 + crack * 1.05
     fade = np.linspace(1.0, 0.0, int(0.03 * SR))[:, None]
     up[-len(fade):] *= fade
-    write_sample("gt3_upshift_bark.wav", normalize_and_master(up, -14.0, -1.5), False, report)
+    write_sample("gt3_upshift_bark.wav", normalize_and_master(up, -13.0, -1.5), False, report)
 
     # 2) Downshift auto-blip throttle bark (0.32s)
     n_dn = int(0.32 * SR)
     td = np.arange(n_dn) / SR
     real_blip = sl(auto_wav, 6.18, 6.50)[:n_dn]
     env_dn = np.sin(math.pi * np.minimum(td / 0.24, 1.0)) ** 1.3 * np.exp(-td / 0.14)
-    mech_dn = np.sin(2.0 * math.pi * 128.0 * td)[:, None] * np.exp(-td / 0.024)[:, None]
-    dn = real_blip * env_dn[:, None] * 1.15 + mech_dn * 0.45
-    dn = highpass(dn, 45.0)
+    mech_dn = np.sin(2.0 * math.pi * 135.0 * td)[:, None] * np.exp(-td / 0.022)[:, None]
+    blip_bite = bandpass(rng.standard_normal((n_dn, 2)), 1400.0, 5400.0) * (env_dn[:, None] ** 1.2) * 0.32
+    dn = real_blip * env_dn[:, None] * 1.15 + mech_dn * 0.45 + blip_bite
+    dn = highpass(dn, 48.0)
     dn[-len(fade):] *= fade
-    write_sample("gt3_downshift_blip.wav", normalize_and_master(dn, -14.5, -1.5), False, report)
+    write_sample("gt3_downshift_blip.wav", normalize_and_master(dn, -13.5, -1.5), False, report)
 
     # 3) Overrun exhaust pop / crackle (0.24s)
     n_pop = int(0.24 * SR)
     tp = np.arange(n_pop) / SR
     pn = rng.standard_normal((n_pop, 2))
-    pop_body = bandpass(pn, 90.0, 420.0) * np.exp(-tp / 0.028)[:, None] * 1.4
-    pop_snap = bandpass(pn, 700.0, 3400.0) * np.exp(-tp / 0.009)[:, None] * 1.1
-    pop_tail = bandpass(pn, 180.0, 1200.0) * np.exp(-tp / 0.060)[:, None] * 0.35
-    pop = (pop_body + pop_snap + pop_tail) * (1.0 - np.exp(-tp / 0.0010))[:, None]
+    pop_body = bandpass(pn, 100.0, 480.0) * np.exp(-tp / 0.026)[:, None] * 1.35
+    pop_snap = bandpass(pn, 1100.0, 5800.0) * np.exp(-tp / 0.0085)[:, None] * 1.35
+    pop_tail = bandpass(pn, 220.0, 1600.0) * np.exp(-tp / 0.055)[:, None] * 0.38
+    pop = (pop_body + pop_snap + pop_tail) * (1.0 - np.exp(-tp / 0.0009))[:, None]
     pop[-len(fade):] *= fade
-    write_sample("gt3_exhaust_pop.wav", normalize_and_master(pop, -15.0, -1.5), False, report)
+    write_sample("gt3_exhaust_pop.wav", normalize_and_master(pop, -13.8, -1.5), False, report)
 
 
 def build_su7_ultra_ev_bank(report: list[str]) -> None:
@@ -458,28 +655,34 @@ def build_su7_ultra_ev_bank(report: list[str]) -> None:
     n_lo = int(1.50 * SR)
     t = np.arange(n_lo) / SR
     ev_lo = np.zeros((n_lo, 2), dtype=np.float64)
-    # Tri-motor harmonic stack: base 400 Hz + sub-stator 200 Hz + 5th/7th/12th orders
-    # with subtle L/R dual-rear-motor chorus detuning (exact integer cycles over 1.50s -> 0.667 Hz step!)
+    # Tri-motor harmonic stack: base 400 Hz + sub-stator 200 Hz + crisp 800V SiC inverter metallic presence (2.5-6.4 kHz)
     for ch, detune in enumerate((0.0, 4.0 / 3.0)):
         f0 = 400.0 + detune
         s = (
-            0.42 * np.sin(2.0 * math.pi * (200.0 + detune * 0.5) * t)
+            0.38 * np.sin(2.0 * math.pi * (200.0 + detune * 0.5) * t)
             + 1.00 * np.sin(2.0 * math.pi * f0 * t)
             + 0.48 * np.sin(2.0 * math.pi * (f0 * 1.5) * t + 0.4)
-            + 0.32 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.9)
-            + 0.16 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 1.5)
-            + 0.08 * np.sin(2.0 * math.pi * (f0 * 4.5) * t + 2.1)
+            + 0.36 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.9)
+            + 0.24 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 1.5)
+            + 0.16 * np.sin(2.0 * math.pi * (f0 * 4.5) * t + 2.1)
+            + 0.14 * np.sin(2.0 * math.pi * (f0 * 6.0) * t + 0.7)
+            + 0.10 * np.sin(2.0 * math.pi * (f0 * 9.0) * t + 1.3)
         )
-        # Subtle 800V inverter PWM sideband shimmer
-        pwm = 0.07 * np.sin(2.0 * math.pi * (2400.0 + detune * 3.0) * t) * (0.7 + 0.3 * np.sin(2.0 * math.pi * 4.0 * t))
+        # 800V SiC inverter PWM carrier sideband shimmer (2.8 / 4.4 / 5.6 kHz exact integer cycles)
+        mod = 0.72 + 0.28 * np.sin(2.0 * math.pi * 4.0 * t + ch * 0.6)
+        pwm = (
+            0.18 * np.sin(2.0 * math.pi * (2800.0 + detune * 3.0) * t + 0.2)
+            + 0.14 * np.sin(2.0 * math.pi * (4400.0 + detune * 4.5) * t + 1.1)
+            + 0.08 * np.sin(2.0 * math.pi * (5600.0 + detune * 6.0) * t + 2.0)
+        ) * mod
         ev_lo[:, ch] = s + pwm
-    ev_lo += periodic_noise(n_lo, rng, 180.0, 1800.0, tilt=-0.4) * 0.14
-    ev_lo = peaking_eq(ev_lo, 400.0, 1.4, 2.0, circular=True)
-    ev_lo = peaking_eq(ev_lo, 3200.0, 1.5, -4.5, circular=True)
-    write_sample("ev_su7_inverter_low.wav", normalize_and_master(ev_lo, -16.5, -2.5), True, report)
+    ev_lo += periodic_noise(n_lo, rng, 280.0, 4800.0, tilt=-0.25) * 0.16
+    ev_lo = peaking_eq(ev_lo, 400.0, 1.4, 1.5, circular=True)
+    ev_lo = peaking_eq(ev_lo, 3600.0, 1.2, 2.0, circular=True)
+    write_sample("ev_su7_inverter_low.wav", normalize_and_master(ev_lo, -14.5, -2.0), True, report)
 
     # 2) High-speed tri-motor rotor whine (nominal 1100 Hz, 1.50s exact periodic)
-    # Distinct futuristic hyper-EV track shriek (rear dual V8s + front V6s slight ratio spread!)
+    # Distinct futuristic 27,200 RPM hyper-EV track shriek with crisp 800V SiC 2.5-7 kHz metallic sheen!
     n_hi = int(1.50 * SR)
     t = np.arange(n_hi) / SR
     ev_hi = np.zeros((n_hi, 2), dtype=np.float64)
@@ -487,57 +690,70 @@ def build_su7_ultra_ev_bank(report: list[str]) -> None:
         f_rear = 1100.0 + detune
         f_front = 960.0 - detune * 0.5  # front motor different gear ratio -> iconic tri-motor chord!
         s = (
-            0.95 * np.sin(2.0 * math.pi * f_rear * t)
-            + 0.55 * np.sin(2.0 * math.pi * f_front * t + 0.7)
-            + 0.38 * np.sin(2.0 * math.pi * (f_rear * 2.0) * t + 0.3)
-            + 0.22 * np.sin(2.0 * math.pi * (f_front * 2.0) * t + 1.1)
-            + 0.14 * np.sin(2.0 * math.pi * (f_rear * 0.5) * t + 0.2)
-            + 0.10 * np.sin(2.0 * math.pi * (f_rear * 3.0) * t + 1.9)
+            0.85 * np.sin(2.0 * math.pi * f_rear * t)
+            + 0.50 * np.sin(2.0 * math.pi * f_front * t + 0.7)
+            + 0.48 * np.sin(2.0 * math.pi * (f_rear * 2.0) * t + 0.3)
+            + 0.30 * np.sin(2.0 * math.pi * (f_front * 2.0) * t + 1.1)
+            + 0.10 * np.sin(2.0 * math.pi * (f_rear * 0.5) * t + 0.2)
+            + 0.36 * np.sin(2.0 * math.pi * (f_rear * 3.0) * t + 1.9)
+            + 0.24 * np.sin(2.0 * math.pi * (f_front * 3.0) * t + 0.5)
+            + 0.24 * np.sin(2.0 * math.pi * (f_rear * 4.0) * t + 2.4)
+            + 0.16 * np.sin(2.0 * math.pi * (f_rear * 5.0) * t + 1.0)
+            + 0.10 * np.sin(2.0 * math.pi * (f_rear * 6.0) * t + 0.4)
         )
-        ev_hi[:, ch] = s
-    ev_hi += periodic_noise(n_hi, rng, 500.0, 3800.0, tilt=-0.5) * 0.12
-    ev_hi = peaking_eq(ev_hi, 1100.0, 1.8, 2.0, circular=True)
-    ev_hi = peaking_eq(ev_hi, 3800.0, 1.4, -4.0, circular=True)
-    write_sample("ev_su7_motor_high.wav", normalize_and_master(ev_hi, -16.0, -2.5), True, report)
+        # 800V SiC switching metallic air
+        sic = (
+            0.16 * np.sin(2.0 * math.pi * (4800.0 + detune * 3.0) * t + 0.4)
+            + 0.10 * np.sin(2.0 * math.pi * (6200.0 + detune * 4.5) * t + 1.3)
+        ) * (0.75 + 0.25 * np.sin(2.0 * math.pi * 6.0 * t + ch))
+        ev_hi[:, ch] = s + sic
+    ev_hi += periodic_noise(n_hi, rng, 1500.0, 6800.0, tilt=-0.15) * 0.18
+    ev_hi = peaking_eq(ev_hi, 1100.0, 1.6, 1.0, circular=True)
+    ev_hi = peaking_eq(ev_hi, 4200.0, 1.1, 3.0, circular=True)
+    write_sample("ev_su7_motor_high.wav", normalize_and_master(ev_hi, -14.5, -2.0), True, report)
 
-    # 3) Regenerative braking pitch/timbre whine (nominal 850 Hz, 1.50s exact periodic)
-    # Slightly hollow, phase-inverted upper-harmonic character unmistakable under braking/lift.
+    # 3) Regenerative braking pitch/timbre whine (nominal 848 Hz, 1.50s exact periodic)
+    # Hollow, inverted upper-harmonic regen signature with crisp SiC inverter bite.
     n_rg = int(1.50 * SR)
     t = np.arange(n_rg) / SR
     ev_rg = np.zeros((n_rg, 2), dtype=np.float64)
     for ch, detune in enumerate((0.0, -8.0 / 3.0)):
-        f0 = 848.0 + detune  # every harmonic (0.5x, 1x, 1.25x, 2x, 3x) has exact integer cycles in 1.50s!
+        f0 = 848.0 + detune  # every harmonic (0.5x, 1x, 1.25x, 2x, 3x, 4x, 5x) has exact integer cycles in 1.50s!
         s = (
-            0.85 * np.sin(2.0 * math.pi * f0 * t)
-            + 0.52 * np.sin(2.0 * math.pi * (f0 * 1.25) * t + 0.5)  # minor-third/fourth regen interval
-            + 0.30 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 1.2)
-            + 0.18 * np.sin(2.0 * math.pi * (f0 * 0.5) * t + 0.8)
-            + 0.10 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 2.0)
+            0.82 * np.sin(2.0 * math.pi * f0 * t)
+            + 0.54 * np.sin(2.0 * math.pi * (f0 * 1.25) * t + 0.5)
+            + 0.36 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 1.2)
+            + 0.16 * np.sin(2.0 * math.pi * (f0 * 0.5) * t + 0.8)
+            + 0.24 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 2.0)
+            + 0.15 * np.sin(2.0 * math.pi * (f0 * 4.0) * t + 0.9)
+            + 0.09 * np.sin(2.0 * math.pi * (f0 * 5.0) * t + 1.6)
         )
         ev_rg[:, ch] = s
-    ev_rg += periodic_noise(n_rg, rng, 400.0, 2800.0, tilt=-0.3) * 0.15
-    ev_rg = peaking_eq(ev_rg, 3500.0, 1.5, -4.5, circular=True)
-    write_sample("ev_su7_regen_whine.wav", normalize_and_master(ev_rg, -16.5, -2.5), True, report)
+    ev_rg += periodic_noise(n_rg, rng, 800.0, 5800.0, tilt=-0.2) * 0.17
+    ev_rg = peaking_eq(ev_rg, 3600.0, 1.2, 2.0, circular=True)
+    write_sample("ev_su7_regen_whine.wav", normalize_and_master(ev_rg, -14.5, -2.0), True, report)
 
     # 4) High-torque electric power surge resonance (nominal 520 Hz, 1.50s exact periodic)
-    # Visceral electromagnetic load growl/harmonic enrichment when flooring 1,330 kW!
+    # Visceral electromagnetic load growl + 800V SiC upper harmonic bite when flooring 1,330 kW!
     n_tq = int(1.50 * SR)
     t = np.arange(n_tq) / SR
     ev_tq = np.zeros((n_tq, 2), dtype=np.float64)
     for ch, detune in enumerate((0.0, 4.0 / 3.0)):
         f0 = 520.0 + detune
         raw = (
-            0.85 * np.sin(2.0 * math.pi * (f0 * 0.5) * t)
+            0.34 * np.sin(2.0 * math.pi * (f0 * 0.5) * t)
             + 1.00 * np.sin(2.0 * math.pi * f0 * t)
-            + 0.55 * np.sin(2.0 * math.pi * (f0 * 1.5) * t + 0.3)
-            + 0.30 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.8)
+            + 0.68 * np.sin(2.0 * math.pi * (f0 * 1.5) * t + 0.3)
+            + 0.48 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.8)
+            + 0.32 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 1.4)
+            + 0.22 * np.sin(2.0 * math.pi * (f0 * 5.0) * t + 2.0)
+            + 0.14 * np.sin(2.0 * math.pi * (f0 * 7.0) * t + 0.6)
         )
-        # Gentle magnetic-saturation odd harmonics (clean, warm, zero buzz)
         ev_tq[:, ch] = np.tanh(raw * 1.25)
-    ev_tq += periodic_noise(n_tq, rng, 120.0, 1400.0, tilt=-0.5) * 0.22
-    ev_tq = peaking_eq(ev_tq, 260.0, 1.2, 3.0, circular=True)
-    ev_tq = peaking_eq(ev_tq, 3000.0, 1.4, -5.0, circular=True)
-    write_sample("ev_su7_torque_surge.wav", normalize_and_master(ev_tq, -16.0, -2.5), True, report)
+    ev_tq += periodic_noise(n_tq, rng, 380.0, 5200.0, tilt=-0.2) * 0.20
+    ev_tq = peaking_eq(ev_tq, 1560.0, 1.2, 2.0, circular=True)
+    ev_tq = peaking_eq(ev_tq, 3200.0, 1.2, 2.5, circular=True)
+    write_sample("ev_su7_torque_surge.wav", normalize_and_master(ev_tq, -14.5, -2.0), True, report)
 
 
 def build_track_and_chassis_bank(report: list[str]) -> None:

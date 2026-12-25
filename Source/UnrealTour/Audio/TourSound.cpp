@@ -16,12 +16,12 @@ FORCEINLINE float Limit(float X)
     return X/FMath::Sqrt(1.f+X*X);
 }
 
-// Transparent below 0.40 full scale and smoothly rounded to a 0.47 ceiling.
+// Transparent below 0.76 full scale and smoothly rounded to a 0.88 ceiling (~ -1.1 dBFS headroom).
 FORCEINLINE float SoftCeil(float X)
 {
     const float A=FMath::Abs(X);
-    if (A<=.40f) return X;
-    const float Y=.40f+.07f*FMath::Tanh((A-.40f)/.07f);
+    if (A<=.76f) return X;
+    const float Y=.76f+.12f*FMath::Tanh((A-.76f)/.12f);
     return X<0.f ? -Y : Y;
 }
 
@@ -213,12 +213,20 @@ FVoice::FVoice(float SampleRate)
 {
     State.Master=0.f;
     DcCoef=1.f-FMath::Exp(-2.f*UE_PI*22.f*Dt);
-    RefCoef=1.f-FMath::Exp(-2.f*UE_PI*3600.f*Dt);
-    HoodLpCoef=1.f-FMath::Exp(-2.f*UE_PI*1800.f*Dt);
+    RefCoef=1.f-FMath::Exp(-2.f*UE_PI*4200.f*Dt);
+    HoodLpCoef=1.f-FMath::Exp(-2.f*UE_PI*1650.f*Dt);
 
     // Offset initial loop phases slightly so layers never align mechanically.
     for (int32 I=0; I<FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I]=double(I*1733);
     for (int32 I=0; I<FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I]=double(I*2111);
+}
+
+float FVoice::GetReflectWet() const
+{
+    const float DryHood=1.f-Unit(State.Hood);
+    if (State.Profile==EVehicleProfile::EV_SU7Ultra)
+        return DryHood*(.07f+.45f*Unit(State.Far));
+    return DryHood*(.08f+.48f*Unit(State.Far));
 }
 
 float FVoice::Noise()
@@ -423,15 +431,28 @@ void FVoice::Gt3EngineSample(float& OutL, float& OutR)
     const float OnWeight=FMath::Cos(OffMix*.5f*UE_PI);
     const float OffWeight=FMath::Sin(OffMix*.5f*UE_PI);
 
-    // Dynamic envelope: idle is warm & present, full-load redline surges dramatically.
-    const float IdleFloor=.32f+.14f*FMath::SmoothStep(900.f,1800.f,Rpm);
-    const float RpmBuild=.36f+.92f*FMath::Pow(Rev,.85f);
-    const float LoadBoost=.70f+.55f*LoadSmooth;
+    // Dynamic envelope: warm close idle surging dramatically into a visceral redline scream.
+    const float IdleFloor=.22f+.14f*FMath::SmoothStep(900.f,1800.f,Rpm);
+    const float RpmBuild=.26f+1.04f*FMath::Pow(Rev,.85f);
+    const float LoadBoost=.64f+.64f*LoadSmooth;
     const float CutMul=(1.f-.68f*Cut)*(1.f-.82f*LimiterCut);
-    const float V10Gain=(IdleFloor+RpmBuild*LoadBoost)*CutMul*.78f;
+    const float V10Gain=(IdleFloor+RpmBuild*LoadBoost)*CutMul*.71f;
 
     float EngL=(OnL*OnWeight+OffL*OffWeight)*V10Gain;
     float EngR=(OnR*OnWeight+OffR*OffWeight)*V10Gain;
+
+    // Load-coupled asymmetric race-exhaust saturation: adds close-mic bite and
+    // upper-harmonic punch under throttle while remaining clean at idle/cruise.
+    const float SatDrive=1.f+LoadSmooth*(.32f+.68f*Rev);
+    const float SatAsym=.14f*LoadSmooth*(.40f+.60f*Rev);
+    const float SatNorm=1.f/(1.f+.36f*(SatDrive-1.f));
+    auto ExhaustSat=[&](float X)->float
+    {
+        const float D=X*SatDrive;
+        return FMath::Tanh(D+SatAsym*D*D)*SatNorm;
+    };
+    EngL=ExhaustSat(EngL);
+    EngR=ExhaustSat(EngR);
 
     // 3) Straight-cut sequential gearbox whine (authentic GT3 cockpit/race transmission).
     float GbL=0.f, GbR=0.f;
@@ -443,7 +464,7 @@ void FVoice::Gt3EngineSample(float& OutL, float& OutR)
         SampleLoopCubic(Bank->Gt3Gearbox,Gt3GearboxPos,double(GbPitch)*double(RateScale),GbL,GbR);
         // Stronger under load and coasting deceleration, louder inside Hood/cockpit view.
         const float GbLoad=.32f+.68f*FMath::Max(LoadSmooth,Overrun*.85f);
-        const float GbGain=Unit(State.SpeedKph/28.f)*(.16f+.28f*SpeedNorm)*GbLoad*(1.f+.55f*State.Hood);
+        const float GbGain=Unit(State.SpeedKph/28.f)*(.16f+.28f*SpeedNorm)*GbLoad*(1.f+.60f*State.Hood);
         GbL*=GbGain;
         GbR*=GbGain;
     }
@@ -452,13 +473,19 @@ void FVoice::Gt3EngineSample(float& OutL, float& OutR)
     float ShotL=0.f, ShotR=0.f;
     RenderOneShots(ShotL,ShotR);
 
-    // Perspective shaping: Hood emphasizes cockpit mechanicals & trims sub-rear boom;
-    // Chase emphasizes rear V10 exhaust roar + slight stereo width.
-    const float RearPersp=1.f-.28f*State.Hood;
-    float L=EngL*RearPersp+GbL+ShotL*(1.f-.20f*State.Hood);
-    float R=EngR*RearPersp+GbR+ShotR*(1.f-.20f*State.Hood);
+    // Perspective shaping: Close chase delivers full dry rear V10 exhaust roar;
+    // Hood trims sub-rear boom while bringing forward crisp close-mic intake & mechanical presence.
+    HoodLpL+=HoodLpCoef*(EngL-HoodLpL);
+    HoodLpR+=HoodLpCoef*(EngR-HoodLpR);
+    const float IntakeHiL=EngL-HoodLpL;
+    const float IntakeHiR=EngR-HoodLpR;
+    const float RearPersp=1.f-.18f*State.Hood;
+    const float IntakePresence=.36f*State.Hood;
+    float L=EngL*RearPersp+IntakeHiL*IntakePresence+GbL+ShotL*(1.f-.18f*State.Hood);
+    float R=EngR*RearPersp+IntakeHiR*IntakePresence+GbR+ShotR*(1.f-.18f*State.Hood);
 
-    // Slight stereo decorrelation + open-track early reflections.
+    // Open-track early reflections: bone-dry in Hood (0.0), minimal close air in Close chase (0.08),
+    // and natural open-track ambiance only in Far/external camera views (0.56).
     const float Send=.5f*(L+R);
     Reflect[ReflectCursor]=Send;
     auto Tap=[&](float Ms)->float
@@ -473,8 +500,8 @@ void FVoice::Gt3EngineSample(float& OutL, float& OutR)
     if (++ReflectCursor>=ReflectSize) ReflectCursor=0;
     RefLpL+=RefCoef*(WetL-RefLpL);
     RefLpR+=RefCoef*(WetR-RefLpR);
-    const float Wet=(1.f-.55f*State.Hood)*(1.f+.30f*State.Far);
-    const float FarRoll=1.f-.12f*State.Far;
+    const float Wet=GetReflectWet();
+    const float FarRoll=1.f-.18f*State.Far;
     OutL=(L+RefLpL*Wet*FarRoll)*FarRoll;
     OutR=(R+RefLpR*Wet*FarRoll)*FarRoll;
 }
@@ -501,40 +528,40 @@ void FVoice::EvPowertrainSample(float& OutL, float& OutR)
     const float LowPitch=FMath::Clamp(.42f+1.85f*FMath::Pow(MotorNorm,.75f),.40f,2.35f);
     SampleLoopCubic(Bank->EvInverterLow,EvLowPos,double(LowPitch)*double(RateScale),LowL,LowR);
     const float LowPresence=Unit(SpeedKph/6.f)*(1.f-.55f*FMath::SmoothStep(.45f,.95f,MotorNorm));
-    const float LowGain=(.05f+.42f*LowPresence)*(.45f+.55f*FMath::Max(LoadSmooth,Overrun));
+    const float LowGain=(.07f+.58f*LowPresence)*(.45f+.55f*FMath::Max(LoadSmooth,Overrun));
 
     // 2) High-speed tri-motor rotor whine (futuristic Formula-E / hyper-EV harmonic sweep).
     float HiL=0.f, HiR=0.f;
     const float HiPitch=FMath::Clamp(.40f+1.95f*FMath::Pow(MotorNorm,.85f),.38f,2.40f);
     SampleLoopCubic(Bank->EvMotorHigh,EvHighPos,double(HiPitch)*double(RateScale),HiL,HiR);
     const float HiFade=FMath::SmoothStep(.04f,.35f,MotorNorm);
-    const float HiGain=HiFade*(.28f+.68f*MotorNorm)*(.40f+.75f*LoadSmooth);
+    const float HiGain=HiFade*(.52f+1.26f*MotorNorm)*(.44f+.82f*LoadSmooth);
 
     // 3) Electromagnetic torque surge resonance under heavy acceleration (1,330 kW push!).
     float TqL=0.f, TqR=0.f;
     const float TqPitch=FMath::Clamp(.50f+1.55f*MotorNorm,.48f,2.10f);
     SampleLoopCubic(Bank->EvTorqueSurge,EvTorquePos,double(TqPitch)*double(RateScale),TqL,TqR);
-    const float TqGain=LoadSmooth*LoadSmooth*(.18f+.62f*Unit(SpeedKph/25.f));
+    const float TqGain=LoadSmooth*LoadSmooth*(.26f+.88f*Unit(SpeedKph/25.f));
 
     // 4) Regenerative braking inverted harmonic whine (unmistakable pitch/timbre shift on lift/brake!).
     float RgL=0.f, RgR=0.f;
     const float RgPitch=FMath::Clamp(.52f+1.65f*MotorNorm*(1.f-.08f*Overrun),.45f,2.20f);
     SampleLoopCubic(Bank->EvRegenWhine,EvRegenPos,double(RgPitch)*double(RateScale),RgL,RgR);
-    const float RgGain=Overrun*Unit(SpeedKph/12.f)*(.55f+.35f*MotorNorm);
+    const float RgGain=Overrun*Unit(SpeedKph/12.f)*(.88f+.56f*MotorNorm);
 
-    // Subtle EV cabin/chassis readiness hum at zero speed so standstill feels alive, not dead.
-    const float CabinBoost=1.f+.30f*State.Hood;
-    const float FarRoll=1.f-.14f*State.Far;
+    // Crisp cabin/close-chase EV presence with zero distant wash.
+    const float CabinBoost=1.f+.26f*State.Hood;
+    const float FarRoll=1.f-.18f*State.Far;
     float L=(LowL*LowGain+HiL*HiGain+TqL*TqGain+RgL*RgGain)*CabinBoost;
     float R=(LowR*LowGain+HiR*HiGain+TqR*TqGain+RgR*RgGain)*CabinBoost;
 
     // Gentle center-weighted stereo blend keeps tri-motor chorus lush while mono-compatible.
     const float Mid=.5f*(L+R);
     const float Side=.5f*(L-R);
-    L=Mid+.35f*Side;
-    R=Mid-.35f*Side;
+    L=Mid+.42f*Side;
+    R=Mid-.42f*Side;
 
-    // Gentle early reflections for external chase perspective.
+    // Minimal early reflections in Close chase (0.07), dry in Hood (0.0), open-track ambiance in Far (0.52).
     const float Send=.5f*(L+R);
     Reflect[ReflectCursor]=Send;
     auto Tap=[&](float Ms)->float
@@ -549,7 +576,7 @@ void FVoice::EvPowertrainSample(float& OutL, float& OutR)
     if (++ReflectCursor>=ReflectSize) ReflectCursor=0;
     RefLpL+=RefCoef*(WetL-RefLpL);
     RefLpR+=RefCoef*(WetR-RefLpR);
-    const float Wet=(1.f-.65f*State.Hood)*(1.f+.25f*State.Far);
+    const float Wet=GetReflectWet();
 
     OutL=(L+RefLpL*Wet*FarRoll)*FarRoll;
     OutR=(R+RefLpR*Wet*FarRoll)*FarRoll;
@@ -642,8 +669,8 @@ void FVoice::RoadSample(float& OutL, float& OutR)
         BrkR*=G;
     }
 
-    OutL=RollL+SlipL+KerbL+GrassL+GravelL+BrkL;
-    OutR=RollR+SlipR+KerbR+GrassR+GravelR+BrkR;
+    OutL=(RollL+SlipL+KerbL+GrassL+GravelL+BrkL)*.72f;
+    OutR=(RollR+SlipR+KerbR+GrassR+GravelR+BrkR)*.72f;
 }
 
 void FVoice::WindSample(float& OutL, float& OutR)
@@ -664,7 +691,7 @@ void FVoice::WindSample(float& OutL, float& OutR)
     GustPhase+=Dt*(1.8f+2.4f*V);
     if (GustPhase>=1.f) GustPhase-=1.f;
     const float Gust=1.f+.14f*FMath::Sin(2.f*UE_PI*GustPhase);
-    const float Gain=.78f*V*(.55f+.85f*V)*(1.f+.22f*State.Hood)*Gust;
+    const float Gain=.58f*V*(.55f+.85f*V)*(1.f+.22f*State.Hood)*Gust;
     OutL=WL*Gain;
     OutR=WR*Gain;
 }
@@ -754,7 +781,7 @@ void FVoice::Mix(float* Stereo)
     else
         Gt3EngineSample(EL,ER);
 
-    const float EngineScale=State.Engine*(1.f-.20f*State.Far);
+    const float EngineScale=State.Engine*(1.f-.22f*State.Far);
     EL*=EngineScale;
     ER*=EngineScale;
 
@@ -777,7 +804,7 @@ void FVoice::Mix(float* Stereo)
     L-=DcLpL;
     R-=DcLpR;
 
-    const float Bus=.41f*State.Master;
+    const float Bus=.72f*State.Master;
     L=Bus*Limit(L);
     R=Bus*Limit(R);
 

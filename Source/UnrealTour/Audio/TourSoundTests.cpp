@@ -149,8 +149,8 @@ bool FTourSoundTest::RunTest(const FString&)
     TestTrue(TEXT("Air rush grows through 350 km/h in flight"),Breeze>.002 && Fast>Breeze && MaxWind>Fast);
     Input.Master=0;
     TestTrue(TEXT("Mute fades to silence"),Render(100)<.00001);
-    TestTrue(TEXT("Finite mix with six dB headroom"),bFinite && Peak<.50f);
-    TestTrue(TEXT("Smooth ceiling keeps extra headroom"),Peak<.48f);
+    TestTrue(TEXT("Finite mix with clean anti-clipping headroom"),bFinite && Peak<.92f);
+    TestTrue(TEXT("Smooth ceiling keeps anti-clipping headroom"),Peak<.90f);
     AddInfo(FString::Printf(TEXT("Stereo RMS idle %.4f, 350 %.4f, stress %.4f, roll %.4f, brake %.4f, skid %.4f, kerb %.4f, turf %.4f, loose %.4f, wind 110/300/350 %.4f/%.4f/%.4f, peak %.4f, mean %.3f ms/512 frames over %d blocks"),
         Idle,Top,Stress,Roll,Braking,Slide,Kerb,Turf,Loose,Breeze,Fast,MaxWind,Peak,Cost*1000./Blocks,Blocks));
     TestTrue(TEXT("DSP stays within the 0.5 ms per 512 frame budget"),Cost*1000./Blocks<.5);
@@ -216,7 +216,7 @@ bool FTourSoundTest::RunTest(const FString&)
     TestTrue(TEXT("Engine is stereo yet mono compatible"),HighRpm.Side>HighRpm.Mid*.06 && HighRpm.Side<HighRpm.Mid*.8);
     TestTrue(TEXT("Layered mix has no DC offset"),FMath::Abs(HighRpm.Mean)<.002 && FMath::Abs(Coast.Mean)<.002);
     TestTrue(TEXT("Overrun remains audible but lighter than full load"),Coast.Rms>.008 && Coast.Rms<HighRpm.Rms*.95);
-    TestTrue(TEXT("Steady layered voice stays finite under ceiling"),HighRpm.bFinite && HighRpm.Peak<.48f);
+    TestTrue(TEXT("Steady layered voice stays finite under ceiling"),HighRpm.bFinite && HighRpm.Peak<.90f);
 
     TourSound::FVoice LimitVoice(48000);
     TourSound::FFrame LimitFrame;
@@ -230,7 +230,7 @@ bool FTourSoundTest::RunTest(const FString&)
         LimitMax=FMath::Max(LimitMax,LimitVoice.GetLimiterCut());
         for (float Value : LimitBuffer) LimitPeak=FMath::Max(LimitPeak,FMath::Abs(Value));
     }
-    TestTrue(TEXT("Rev limiter pulses ignition cut and backfires"),LimitMax>.5f && LimitPeak<.48f);
+    TestTrue(TEXT("Rev limiter pulses ignition cut and backfires"),LimitMax>.5f && LimitPeak<.90f);
     TourSound::FVoice RaceVoice(48000);
     LimitFrame.RedlineRpm=8600.f;
     for (int32 Block=0; Block<30; ++Block)
@@ -351,8 +351,8 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
 
     const auto Gt3=MeasureProfile(Gt3Frame);
     const auto Ev=MeasureProfile(EvFrame);
-    TestTrue(TEXT("GT3 V10 is audible and stays under ceiling"),Gt3.Rms>.03 && Gt3.Peak<.48f);
-    TestTrue(TEXT("SU7 Ultra EV is audible and stays under ceiling"),Ev.Rms>.02 && Ev.Peak<.48f);
+    TestTrue(TEXT("GT3 V10 is audible and stays under ceiling"),Gt3.Rms>.08 && Gt3.Peak<.90f);
+    TestTrue(TEXT("SU7 Ultra EV is audible and stays under ceiling"),Ev.Rms>.08 && Ev.Peak<.90f);
     const double Gt3HiLo=Gt3.Hi/FMath::Max(Gt3.Lo,1e-9);
     const double EvHiLo=Ev.Hi/FMath::Max(Ev.Lo,1e-9);
     TestTrue(TEXT("GT3 V10 and SU7 Ultra EV have distinct spectral balance"),
@@ -379,7 +379,7 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         ShiftVoice.Render(F,ShiftBuf,512);
         for (float X : ShiftBuf) ShiftPeak=FMath::Max(ShiftPeak,FMath::Abs(X));
     }
-    TestTrue(TEXT("GT3 physics upshift cut and downshift blip stay under ceiling"),ShiftPeak>.04f && ShiftPeak<.48f);
+    TestTrue(TEXT("GT3 physics upshift cut and downshift blip stay under ceiling"),ShiftPeak>.08f && ShiftPeak<.90f);
 
     // Owner grass feedback checks:
     // 1) Grass is completely silent at 0 km/h (strictly speed-gated).
@@ -415,9 +415,216 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     TestTrue(TEXT("Grass sound cleanly fades out on asphalt return"),
         FMath::Abs(AsphaltRms-PureAsphalt.Rms)<.0025);
 
+    // Spectral regression gates (Step 5):
+    // 1) Monotonic V10 5-band on-throttle and 3-band off-throttle spectral centroids (no 4400 RPM inversion).
+    // 2) Screaming close-mic 1.5-6 kHz & 3-8 kHz energy at high RPM (sample + live FVoice WOT).
+    // 3) Close-camera low reverb (dry Hood, minimal Close early reflection, ambient Far).
+    // 4) SU7 Ultra EV loudness & crisp 2.5-7 kHz 800V SiC inverter metallic presence.
+    struct FSpectrumMetrics
+    {
+        double CentroidHz=0.;
+        double Frac1To3k=0.;
+        double Frac3To8k=0.;
+        double Frac15To6k=0.;
+        double Frac25To7k=0.;
+        double Rms=0.;
+        float Peak=0.f;
+        bool bFinite=true;
+    };
+    auto ComputeSpectrum=[](const float* Mono, int32 Count, int32 SampleRate)->FSpectrumMetrics
+    {
+        // Radix-2 Cooley-Tukey FFT on a 4096-sample Hann-windowed slice for fast, exact band energy.
+        constexpr int32 N=4096;
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        FSpectrumMetrics Out;
+        double SumSq=0.;
+        const int32 Start=FMath::Max(0,(Count-N)/2);
+        const int32 Len=FMath::Min(N,Count);
+        for (int32 I=0; I<Len; ++I)
+        {
+            const float X=Mono[Start+I];
+            Out.bFinite &= FMath::IsFinite(X);
+            Out.Peak=FMath::Max(Out.Peak,FMath::Abs(X));
+            SumSq+=double(X)*X;
+            const double W=0.5*(1.0-FMath::Cos(2.0*UE_DOUBLE_PI*double(I)/double(N-1)));
+            Re[I]=double(X)*W;
+        }
+        Out.Rms=FMath::Sqrt(SumSq/double(FMath::Max(Len,1)));
+
+        // Bit-reversal permutation
+        for (int32 I=1, J=0; I<N; ++I)
+        {
+            int32 Bit=N>>1;
+            for (; J&Bit; Bit>>=1) J^=Bit;
+            J^=Bit;
+            if (I<J) { Swap(Re[I],Re[J]); Swap(Im[I],Im[J]); }
+        }
+        for (int32 Step=2; Step<=N; Step<<=1)
+        {
+            const double Ang=-2.0*UE_DOUBLE_PI/double(Step);
+            const double WLenR=FMath::Cos(Ang), WLenI=FMath::Sin(Ang);
+            for (int32 I=0; I<N; I+=Step)
+            {
+                double WR=1.0, WI=0.0;
+                const int32 Half=Step>>1;
+                for (int32 J=0; J<Half; ++J)
+                {
+                    const double UR=Re[I+J], UI=Im[I+J];
+                    const double VR=Re[I+J+Half]*WR-Im[I+J+Half]*WI;
+                    const double VI=Re[I+J+Half]*WI+Im[I+J+Half]*WR;
+                    Re[I+J]=UR+VR; Im[I+J]=UI+VI;
+                    Re[I+J+Half]=UR-VR; Im[I+J+Half]=UI-VI;
+                    const double NextWR=WR*WLenR-WI*WLenI;
+                    WI=WR*WLenI+WI*WLenR;
+                    WR=NextWR;
+                }
+            }
+        }
+        double Total=1e-18, NumCent=0., E13=0., E38=0., E156=0., E257=0.;
+        const double BinHz=double(SampleRate)/double(N);
+        for (int32 K=1; K<=N/2; ++K)
+        {
+            const double F=double(K)*BinHz;
+            const double P=Re[K]*Re[K]+Im[K]*Im[K];
+            Total+=P;
+            NumCent+=F*P;
+            if (F>=1000. && F<3000.) E13+=P;
+            if (F>=3000. && F<8000.) E38+=P;
+            if (F>=1500. && F<6000.) E156+=P;
+            if (F>=2500. && F<7000.) E257+=P;
+        }
+        Out.CentroidHz=NumCent/Total;
+        Out.Frac1To3k=E13/Total;
+        Out.Frac3To8k=E38/Total;
+        Out.Frac15To6k=E156/Total;
+        Out.Frac25To7k=E257/Total;
+        return Out;
+    };
+    auto SampleSpec=[&](const TourSound::FSample& S)->FSpectrumMetrics
+    {
+        TArray<float> Mono;
+        Mono.SetNumUninitialized(S.NumFrames);
+        for (int32 I=0; I<S.NumFrames; ++I) Mono[I]=.5f*(S.Left[I]+S.Right[I]);
+        return ComputeSpectrum(Mono.GetData(),Mono.Num(),S.SampleRate);
+    };
+    auto VoiceSpec=[&](TourSound::FFrame Frame)->FSpectrumMetrics
+    {
+        TourSound::FVoice V(48000);
+        constexpr int32 Blocks=60;
+        constexpr int32 Blk=512;
+        float Buf[Blk*2];
+        TArray<float> Mono;
+        Mono.Reserve((Blocks/2)*Blk);
+        float Peak=0.f;
+        bool bFinite=true;
+        double SumSq=0.;
+        int32 Samples=0;
+        for (int32 B=0; B<Blocks; ++B)
+        {
+            V.Render(Frame,Buf,Blk);
+            for (int32 I=0; I<Blk; ++I)
+            {
+                const float L=Buf[I*2], R=Buf[I*2+1];
+                bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                Peak=FMath::Max(Peak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                if (B>=Blocks/2)
+                {
+                    Mono.Add(.5f*(L+R));
+                    SumSq+=double(L)*L+double(R)*R;
+                    ++Samples;
+                }
+            }
+        }
+        FSpectrumMetrics M=ComputeSpectrum(Mono.GetData(),Mono.Num(),48000);
+        M.Rms=FMath::Sqrt(SumSq/(2.*FMath::Max(Samples,1)));
+        M.Peak=Peak;
+        M.bFinite=bFinite && M.bFinite;
+        return M;
+    };
+
+    FSpectrumMetrics OnSpec[TourSound::FSampleBank::Gt3OnCount];
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3OnCount; ++I) OnSpec[I]=SampleSpec(Bank->Gt3On[I]);
+    for (int32 I=1; I<TourSound::FSampleBank::Gt3OnCount; ++I)
+    {
+        TestTrue(FString::Printf(TEXT("GT3 V10 on-throttle centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
+            I,OnSpec[I].CentroidHz,I-1,OnSpec[I-1].CentroidHz),
+            OnSpec[I].CentroidHz>OnSpec[I-1].CentroidHz*1.15);
+    }
+    TestTrue(TEXT("GT3 V10 7800 RPM sample has strong screaming 1.5-6 kHz and 3-8 kHz energy"),
+        OnSpec[4].CentroidHz>1400. && OnSpec[4].Frac15To6k>.25 && OnSpec[4].Frac3To8k>.10);
+
+    FSpectrumMetrics OffSpec[TourSound::FSampleBank::Gt3OffCount];
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3OffCount; ++I) OffSpec[I]=SampleSpec(Bank->Gt3Off[I]);
+    TestTrue(TEXT("GT3 V10 off-throttle centroids climb monotonically"),
+        OffSpec[1].CentroidHz>OffSpec[0].CentroidHz*1.2 && OffSpec[2].CentroidHz>OffSpec[1].CentroidHz*1.2);
+
+    // Live FVoice WOT checks at 8200 RPM (GT3) and 250 km/h (SU7 Ultra EV).
+    TourSound::FFrame Gt3Wot=Gt3Frame;
+    Gt3Wot.Rpm=8200.f; Gt3Wot.SpeedKph=240.f; Gt3Wot.Gear=5; Gt3Wot.Throttle=1.f;
+    const FSpectrumMetrics Gt3WotSpec=VoiceSpec(Gt3Wot);
+    TestTrue(TEXT("GT3 8200 RPM WOT lands in racing-sim loudness band with screaming 1.5-6 kHz presence and zero clipping"),
+        Gt3WotSpec.bFinite && Gt3WotSpec.Peak<.90f && Gt3WotSpec.Rms>.17 && Gt3WotSpec.Rms<.27 &&
+        Gt3WotSpec.Frac15To6k>.25 && Gt3WotSpec.Frac3To8k>.10);
+
+    TourSound::FFrame EvWot=EvFrame;
+    EvWot.SpeedKph=250.f; EvWot.MotorRpm=19400.f; EvWot.MotorLoad=.92f;
+    const FSpectrumMetrics EvWotSpec=VoiceSpec(EvWot);
+    const FSpectrumMetrics EvHiSampleSpec=SampleSpec(Bank->EvMotorHigh);
+    TestTrue(TEXT("SU7 Ultra EV WOT matches loudness target with crisp 2.5-7 kHz SiC presence and zero clipping"),
+        EvWotSpec.bFinite && EvWotSpec.Peak<.90f && EvWotSpec.Rms>.14 && EvWotSpec.Rms<.26 &&
+        EvHiSampleSpec.Frac25To7k>.10 && EvWotSpec.Frac25To7k>.18);
+
+    // Close-view low reverb regression gate:
+    // Verify exact Reflect wet mix per camera (Hood=0.0, Close=0.06..0.10, Far>=0.35) AND measure
+    // early-reflection tail retention during block 1 (10.7..21.3 ms) right after a physics shift cut.
+    auto MeasureCameraReverb=[&](float Hood, float Far, float& OutWet)->double
+    {
+        TourSound::FVoice V(48000);
+        TourSound::FFrame F=Gt3Wot;
+        F.Gear=0; F.SpeedKph=0.f; F.Rpm=7200.f; F.Throttle=0.f; F.Engine=.25f;
+        F.Hood=Hood; F.Far=Far; F.PhysicsShiftCut=0.f; F.bPhysicsLimiter=false;
+        float Buf[512*2];
+        double PreSq=0., TailSq=0.;
+        int32 PreN=0, TailN=0;
+        for (int32 B=0; B<60; ++B)
+        {
+            V.Render(F,Buf,512);
+            if (B>=45) for (float X : Buf) { PreSq+=double(X)*X; ++PreN; }
+        }
+        OutWet=V.GetReflectWet();
+        // Cut dry V10 via physics shift cut; measure block 1 (10.7..21.3 ms) while all Reflect taps still hold pre-cut audio.
+        F.PhysicsShiftCut=1.f;
+        for (int32 B=0; B<2; ++B)
+        {
+            V.Render(F,Buf,512);
+            if (B==1) for (float X : Buf) { TailSq+=double(X)*X; ++TailN; }
+        }
+        return FMath::Sqrt(TailSq/double(TailN))/FMath::Max(FMath::Sqrt(PreSq/double(PreN)),1e-9);
+    };
+    float HoodWet=0.f, CloseWet=0.f, FarWet=0.f;
+    const double HoodTail=MeasureCameraReverb(1.f,0.f,HoodWet);
+    const double CloseTail=MeasureCameraReverb(0.f,0.f,CloseWet);
+    const double FarTail=MeasureCameraReverb(0.f,1.f,FarWet);
+    TestTrue(TEXT("Close and Hood views stay dry while Far retains ambient reflection"),
+        HoodWet<.001f && CloseWet>=.05f && CloseWet<=.11f && FarWet>=.35f &&
+        CloseTail<FarTail && FMath::Abs(CloseTail-HoodTail)<.015);
+
+    // Hood perspective preserves close intake/mechanical high-frequency presence (never muffled).
+    TourSound::FFrame Gt3Hood=Gt3Wot;
+    Gt3Hood.Hood=1.f;
+    const FSpectrumMetrics Gt3HoodSpec=VoiceSpec(Gt3Hood);
+    TestTrue(TEXT("Hood view maintains crisp close intake/mechanical presence"),
+        Gt3HoodSpec.CentroidHz>=Gt3WotSpec.CentroidHz*.98 && Gt3HoodSpec.Frac15To6k>=Gt3WotSpec.Frac15To6k*.98);
+
     AddInfo(FString::Printf(TEXT("Profiles: GT3 RMS=%.4f hi/lo=%.2f | EV RMS=%.4f hi/lo=%.2f | EV coast=%.4f regen=%.4f | GT3 shift peak=%.4f | Grass 0kph=%.6f 95kph=%.4f lo/hi=%.1f asphaltReturn=%.4f/%.4f"),
         Gt3.Rms,Gt3HiLo,Ev.Rms,EvHiLo,CoastEv.Rms,RegenEv.Rms,ShiftPeak,
         GrassZero.Rms,GrassMoving.Rms,GrassMoving.Lo/FMath::Max(GrassMoving.Hi,1e-9),AsphaltRms,PureAsphalt.Rms));
+    AddInfo(FString::Printf(TEXT("Spectral gates: OnCent=%.0f/%.0f/%.0f/%.0f/%.0f Hz | GT3 8.2k WOT rms=%.4f cent=%.0fHz 1-3k=%.1f%% 3-8k=%.1f%% 1.5-6k=%.1f%% pk=%.4f | EV WOT rms=%.4f 2.5-7k=%.1f%% | CutTail Hood=%.3f Close=%.3f Far=%.3f"),
+        OnSpec[0].CentroidHz,OnSpec[1].CentroidHz,OnSpec[2].CentroidHz,OnSpec[3].CentroidHz,OnSpec[4].CentroidHz,
+        Gt3WotSpec.Rms,Gt3WotSpec.CentroidHz,Gt3WotSpec.Frac1To3k*100.,Gt3WotSpec.Frac3To8k*100.,Gt3WotSpec.Frac15To6k*100.,Gt3WotSpec.Peak,
+        EvWotSpec.Rms,EvWotSpec.Frac25To7k*100.,HoodTail,CloseTail,FarTail));
     return true;
 }
 #endif

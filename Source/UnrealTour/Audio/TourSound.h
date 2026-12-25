@@ -111,6 +111,7 @@ public:
     int32 GetGear() const { return State.Gear; }
     float GetShiftCut() const { return Cut; }
     float GetLimiterCut() const { return LimiterCut; }
+    float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
 

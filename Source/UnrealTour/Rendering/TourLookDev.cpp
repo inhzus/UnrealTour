@@ -321,6 +321,15 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_MotionBlurAmount = true;
 	PP.MotionBlurAmount = 0.f;
 
+	// Explicitly disable Showroom diaphragm DOF so Circuit Showcase and on-track
+	// cameras never inherit the 10 m studio focal plane (which otherwise blurs
+	// distant 300-1200 m circuit geometry into severe out-of-focus bokeh at 4K).
+	PP.bOverride_DepthOfFieldFstop = false;
+	PP.bOverride_DepthOfFieldSensorWidth = false;
+	PP.bOverride_DepthOfFieldFocalDistance = true;
+	PP.DepthOfFieldFocalDistance = 0.f;
+	PP.bOverride_Sharpen = false;
+
 	// High-stability Lumen reflection and GI overrides (scalability presets clamp per tier).
 	PP.bOverride_ReflectionMethod = false;
 	PP.bOverride_DynamicGlobalIlluminationMethod = false;
@@ -415,6 +424,62 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
 	PP.LumenAmbientOcclusionIntensity = 0.68f;
+}
+
+void FTourLookDev::ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP)
+{
+	ConfigureCameraPostProcess(PP);
+
+	// Crisp 4K daylight exposure & micro-contrast for elevated Silverstone views:
+	// keeps sunlit concrete runoff, gravel, and white Wing roofs from washing out
+	// while preserving dark charcoal racing tarmac and red/white kerb separation.
+	PP.bOverride_AutoExposureBias = true;
+	PP.AutoExposureBias = 0.14f;
+	PP.bOverride_ColorSaturation = true;
+	PP.ColorSaturation = FVector4(1.05f, 1.05f, 1.05f, 1.0f);
+	PP.bOverride_ColorContrast = true;
+	PP.ColorContrast = FVector4(1.06f, 1.06f, 1.06f, 1.0f);
+	PP.bOverride_BloomIntensity = true;
+	PP.BloomIntensity = 0.20f;
+	PP.bOverride_BloomThreshold = true;
+	PP.BloomThreshold = 1.90f;
+	PP.bOverride_VignetteIntensity = true;
+	PP.VignetteIntensity = 0.06f;
+	// Subtle post-tonemapper crispness so fine kerbs, edge lines, and distant
+	// grandstands stay razor-sharp on native 4K displays without edge ringing.
+	PP.bOverride_Sharpen = true;
+	PP.Sharpen = 0.65f;
+}
+
+void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase)
+{
+	if (World)
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!Actor) continue;
+			if (UDirectionalLightComponent* Sun = Actor->FindComponentByClass<UDirectionalLightComponent>())
+			{
+				Sun->SetDynamicShadowDistanceMovableLight(bAerialShowcase ? 120000.0f : 22000.0f);
+			}
+			if (USkyAtmosphereComponent* Atmosphere = Actor->FindComponentByClass<USkyAtmosphereComponent>())
+			{
+				Atmosphere->SetAerialPerspectiveStartDepth(bAerialShowcase ? 0.90f : 0.14f);
+				Atmosphere->SetAerialPespectiveViewDistanceScale(bAerialShowcase ? 0.45f : 0.95f);
+			}
+			if (UExponentialHeightFogComponent* Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>())
+			{
+				Fog->SetFogDensity(bAerialShowcase ? 0.00045f : 0.0026f);
+				Fog->SetStartDistance(bAerialShowcase ? 140000.0f : 22000.0f);
+				Fog->SetFogMaxOpacity(bAerialShowcase ? 0.08f : 0.22f);
+			}
+		}
+	}
+	if (IConsoleVariable* MipBias = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MipMapLODBias")))
+	{
+		MipBias->Set(bAerialShowcase ? -0.50f : -0.25f, ECVF_SetByCode);
+	}
 }
 
 void FTourLookDev::ConfigureMenuCameraPostProcess(FPostProcessSettings& PP)

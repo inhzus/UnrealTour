@@ -51,8 +51,9 @@ void ATourDriver::ApplyMenuCamera()
     {
         MenuTrackShowcaseState = bTrackShowcase;
         if (Circuit) Circuit->SetTrackRenderingVisible(bTrackShowcase);
-        if (bTrackShowcase) FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
+        if (bTrackShowcase) FTourLookDev::ConfigureCircuitShowcasePostProcess(Camera->PostProcessSettings);
         else FTourLookDev::ConfigureShowroomPostProcess(Camera->PostProcessSettings);
+        FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), bTrackShowcase);
     }
     if (bTrackShowcase)
     {

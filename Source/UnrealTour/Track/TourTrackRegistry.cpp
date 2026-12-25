@@ -47,50 +47,50 @@ namespace
         D.AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
         D.VergeMaterial = TEXT("/Game/Track/M_Verge.M_Verge");
         D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
-        D.MinimapAspectBias = 1.48;
+        D.MinimapAspectBias = 1.32;
 
-        // [0] Orbit: Hero Wing, Hamilton Straight & International Paddock showcase
-        D.ShowcaseCameras[0].TargetCm = FVector(7500.0, -3500.0, 900.0);
-        D.ShowcaseCameras[0].AzimuthBaseDeg = -146.0;
-        D.ShowcaseCameras[0].AzimuthSwingDeg = 20.0;
+        // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of foreground roofs)
+        D.ShowcaseCameras[0].TargetCm = FVector(12000.0, -7500.0, 400.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = -124.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 18.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 29500.0;
-        D.ShowcaseCameras[0].AltitudeCm = 7800.0;
-        D.ShowcaseCameras[0].AltitudeSwingCm = 800.0;
+        D.ShowcaseCameras[0].DistanceCm = 23500.0;
+        D.ShowcaseCameras[0].AltitudeCm = 10200.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 600.0;
         D.ShowcaseCameras[0].AltitudeFreqRadS = 0.22;
-        D.ShowcaseCameras[0].RightFrameBiasCm = 5600.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = 400.0;
-        D.ShowcaseCameras[0].FovDeg = 46.f;
+        D.ShowcaseCameras[0].RightFrameBiasCm = 3500.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = 200.0;
+        D.ShowcaseCameras[0].FovDeg = 45.f;
         D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  HAMILTON STRAIGHT & THE WING");
         D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial hero sweep over The Wing & Abbey");
 
-        // [1] TopDown: Helicopter overview of Silverstone GP
-        D.ShowcaseCameras[1].TargetCm = FVector(34000.0, 14000.0, 0.0);
-        D.ShowcaseCameras[1].AzimuthBaseDeg = -132.0;
-        D.ShowcaseCameras[1].AzimuthSwingDeg = 14.0;
+        // [1] TopDown: Focused helicopter overview within trackside prop/shadow range
+        D.ShowcaseCameras[1].TargetCm = FVector(31000.0, 8500.0, 0.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = -126.0;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 12.0;
         D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
-        D.ShowcaseCameras[1].DistanceCm = 104000.0;
-        D.ShowcaseCameras[1].AltitudeCm = 60000.0;
+        D.ShowcaseCameras[1].DistanceCm = 70000.0;
+        D.ShowcaseCameras[1].AltitudeCm = 50000.0;
         D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
         D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
-        D.ShowcaseCameras[1].RightFrameBiasCm = 16500.0;
-        D.ShowcaseCameras[1].TargetZBiasCm = -1500.0;
-        D.ShowcaseCameras[1].FovDeg = 50.f;
+        D.ShowcaseCameras[1].RightFrameBiasCm = 7500.0;
+        D.ShowcaseCameras[1].TargetZBiasCm = -800.0;
+        D.ShowcaseCameras[1].FovDeg = 46.f;
         D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SILVERSTONE GP VENUE");
         D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of Silverstone GP");
 
-        // [2] Cinematic: Trackside sweep of Maggotts & Becketts
-        D.ShowcaseCameras[2].TargetCm = FVector(76000.0, 31500.0, 550.0);
-        D.ShowcaseCameras[2].AzimuthBaseDeg = 32.0;
-        D.ShowcaseCameras[2].AzimuthSwingDeg = 22.0;
+        // [2] Cinematic: Elevated Maggotts-Becketts-Chapel sweep clearing foreground barrier
+        D.ShowcaseCameras[2].TargetCm = FVector(70000.0, 28000.0, 200.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = 26.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 18.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
-        D.ShowcaseCameras[2].DistanceCm = 24500.0;
-        D.ShowcaseCameras[2].AltitudeCm = 4600.0;
-        D.ShowcaseCameras[2].AltitudeSwingCm = 600.0;
+        D.ShowcaseCameras[2].DistanceCm = 21500.0;
+        D.ShowcaseCameras[2].AltitudeCm = 8400.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 500.0;
         D.ShowcaseCameras[2].AltitudeFreqRadS = 0.25;
-        D.ShowcaseCameras[2].RightFrameBiasCm = 4400.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = 250.0;
-        D.ShowcaseCameras[2].FovDeg = 42.f;
+        D.ShowcaseCameras[2].RightFrameBiasCm = 2800.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = 150.0;
+        D.ShowcaseCameras[2].FovDeg = 45.f;
         D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  MAGGOTTS & BECKETTS");
         D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside view of Maggotts & Becketts");
 

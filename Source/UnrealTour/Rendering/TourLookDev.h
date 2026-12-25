@@ -67,6 +67,19 @@ public:
 	static void ConfigureShowroomPostProcess(FPostProcessSettings& PP);
 
 	/**
+	 * Configures zero-DOF, high-clarity daylight ACES tone mapping and subtle
+	 * post-tonemapper sharpening for the live 3D Circuit Showcase menu views at 4K.
+	 */
+	static void ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP);
+
+	/**
+	 * Adjusts aerial haze, height fog start distance, directional shadow reach,
+	 * and texture mip bias while viewing the elevated Menu Circuit Showcase, and
+	 * restores exact on-track world atmosphere defaults when leaving it.
+	 */
+	static void SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase);
+
+	/**
 	 * Configures lightweight post-processing for the orthographic Main Menu map camera
 	 * (preserves ACES grading/bloom while skipping unnecessary Lumen HWRT passes).
 	 */

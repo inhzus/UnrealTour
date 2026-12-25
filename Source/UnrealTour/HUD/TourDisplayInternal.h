@@ -111,9 +111,13 @@ struct FPanel
         FSlateDrawElement::MakeText(List,Z+1,At(X-(Center?Extent.X*.5f:0.f),Y-Extent.Y*.5f,Extent.X,Extent.Y),
             Shown,Font,ESlateDrawEffect::None,Color);
     }
-    void Path(TArray<V> Points,C Color,float Width) const
+    void Path(TArray<V> Points,C Color,float Width,int Depth=0) const
     {
-        FSlateDrawElement::MakeLines(List,Z,Geo.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Color,true,Width);
+        // FSlateDrawElement::MakeLines interprets Thickness in physical screen pixels
+        // rather than SScaleBox layout units; scale by accumulated layout transform so
+        // map strokes and vector icons stay crisp and proportional on 4K displays.
+        const float Scale=FMath::Max(1.f,Geo.GetAccumulatedLayoutTransform().GetScale());
+        FSlateDrawElement::MakeLines(List,Z+Depth,Geo.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Color,true,Width*Scale);
     }
     void Arrow(float X,float Y,int Dir,C Color=Paper) const
     {

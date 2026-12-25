@@ -56,6 +56,11 @@ public:
             {
                 Blur(TourUI::Header,15,10.f,33);
                 Blur(TourUI::Dock,16,10.f,33);
+                if (Page==2)
+                {
+                    Blur(TourUI::FArea{60,119,493,146},17,18.f,64);
+                    Blur(TourUI::FArea{1190,123,350,305},18,28.f,96);
+                }
             }
             ChildSlot[Panels];
             if (Page!=4) Sequence.Play(AsShared());

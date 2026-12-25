@@ -228,6 +228,7 @@ void ATourDriver::StartDriveFromMenu()
     Camera->SetAbsolute(false, true, false);
     MenuTrackShowcaseState.Reset();
     FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
+    FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), false);
     EnsureActiveTrack(TourMenu::GetTrack(Menu).CircuitId);
     if (Circuit) Circuit->SetTrackRenderingVisible(true);
     FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);

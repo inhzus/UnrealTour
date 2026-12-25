@@ -55,6 +55,57 @@ FCompoundSpec FCompoundSpec::RaceSlickGT3()
     return C;
 }
 
+FCompoundSpec FCompoundSpec::PirelliDheGT3()
+{
+    // [Real/Estimated] Pirelli P Zero DHE FIA GT3 dry racing slick (305/645-18 F,
+    // 325/705-18 R) on rubbered-in Silverstone circuit asphalt.
+    // Separate from RaceSlickGT3() (DryMu 1.44, retained exclusively for Xiaomi
+    // SU7 Ultra active-mode calibration).
+    // Estimated dry peak and load slope, co-fitted to the Step 10 braking
+    // distances and aero-assisted sweeper targets. See Step10 for provenance.
+    // - KerbMu (1.30): dry painted FIA circuit kerb (~82% of rubbered-in asphalt;
+    //   softer slick rubber grips better than street PS4S 1.08 on dry kerbs, but
+    //   painted/ribbed kerb surface remains well below rubbered-in asphalt).
+    // - WetMu (0.78): un-grooved dry racing slick on wet asphalt — physically
+    //   below grooved road PS4S (0.92) and WetIntermediate (1.20) because zero
+    //   tread grooves cannot evacuate water film.
+    // - GravelMu (0.58): loose FIA circuit gravel trap — governed by loose-stone
+    //   bed shear rather than rubber adhesion, slightly below treaded road (0.60).
+    // - GrassMu (0.46): circuit grass verge — treadless slick has no tread blocks
+    //   to bite turf, slightly below treaded road (0.50).
+    static constexpr double PirelliDheDryMu = 1.58;          // dimensionless, rubbered-in track slick peak mu
+    static constexpr double PirelliDheWetMu = 0.78;          // dimensionless, un-grooved dry slick on wet asphalt
+    static constexpr double PirelliDheKerbMu = 1.30;         // dimensionless, dry painted FIA kerb mu
+    static constexpr double PirelliDheGrassMu = 0.46;        // dimensionless, treadless slick on grass verge
+    static constexpr double PirelliDheGravelMu = 0.58;       // dimensionless, treadless slick on loose gravel
+    static constexpr double PirelliDheLoadRefN = 3200.;      // N, avg static GT3 wheel load (1300 kg * 9.81 / 4 = 3188 N)
+    static constexpr double PirelliDheLoadSlope = 0.104;     // dimensionless, race-slick load sensitivity (-pDy2 ~0.104)
+    static constexpr double PirelliDheLoadClampMin = 0.74;   // dimensionless, heavy-load sensitivity floor
+    static constexpr double PirelliDheLoadClampMax = 1.04;   // dimensionless, light-load sensitivity ceiling (unloaded slick)
+    static constexpr double PirelliDhePeakSlipRatio = 0.10;  // dimensionless, longitudinal peak slip ratio
+    static constexpr double PirelliDheRelaxLongM = 0.03;     // m, stiff race-slick longitudinal relaxation length
+    static constexpr double PirelliDheRelaxLatM = 0.24;      // m, stiff race-slick lateral relaxation length
+    static constexpr double PirelliDheRollingCrr = 0.013;    // dimensionless, slick rolling resistance coefficient
+
+    FCompoundSpec C;
+    C.DryMu = PirelliDheDryMu;
+    C.WetMu = PirelliDheWetMu;
+    C.KerbMu = PirelliDheKerbMu;
+    C.GrassMu = PirelliDheGrassMu;
+    C.GravelMu = PirelliDheGravelMu;
+    C.LoadRefN = PirelliDheLoadRefN;
+    C.LoadSlope = PirelliDheLoadSlope;
+    C.LoadClampMin = PirelliDheLoadClampMin;
+    C.LoadClampMax = PirelliDheLoadClampMax;
+    C.PeakSlipRatio = PirelliDhePeakSlipRatio;
+    C.RelaxLongM = PirelliDheRelaxLongM;
+    C.RelaxLatM = PirelliDheRelaxLatM;
+    C.RollingCrr = PirelliDheRollingCrr;
+    C.BrakeMuScale = 1.;
+    C.CornerMuScale = 1.;
+    return C;
+}
+
 FCompoundSpec FCompoundSpec::WetIntermediate()
 {
     FCompoundSpec C = RaceSlickGT3();

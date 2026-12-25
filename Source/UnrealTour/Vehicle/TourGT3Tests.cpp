@@ -42,8 +42,10 @@ bool FTourGT3AssetTest::RunTest(const FString&)
     TestTrue(TEXT("Default selection is SU7 unless -TourCar is passed"),
         bCarOverride || TourVehicleRegistry::Selected().Id == Su7->Id);
     TestTrue(TEXT("GT3 mass 1300 kg"), FMath::IsNearlyEqual(Gt3->MassKg, 1300., .01));
-    TestTrue(TEXT("GT3 power 470.7 kW / 640 PS"), FMath::IsNearlyEqual(Gt3->PeakPowerW, 470700., 1.));
-    TestTrue(TEXT("GT3 peak torque 570 Nm"), FMath::IsNearlyEqual(Gt3->PeakTorqueNm, 570., .01));
+    TestTrue(TEXT("GT3 FIA GT3 Silverstone BoP power 424.7 kW / 577.5 PS"),
+        FMath::IsNearlyEqual(Gt3->PeakPowerW, 424743., 1.));
+    TestTrue(TEXT("GT3 FIA GT3 Silverstone BoP peak torque 554 Nm"),
+        FMath::IsNearlyEqual(Gt3->PeakTorqueNm, 554., .01));
     TestTrue(TEXT("GT3 6-speed gearbox"), Gt3->GearRatios[5] > 0. && Gt3->GearRatios[0] > Gt3->GearRatios[1]);
     TestTrue(TEXT("GT3 rear-wheel drive layout 42/58"),
         FMath::IsNearlyEqual(100. * (Gt3->FrontAxleM + Gt3->RearAxleM), 265., .01) &&
@@ -149,7 +151,7 @@ bool FTourGT3PhysicsTest::RunTest(const FString&)
     TestTrue(TEXT("GT3 uses Step 2 contact"), State.bContactFootprint);
     TestTrue(TEXT("GT3 state profile active"), State.Profile.bGT3());
     TestTrue(TEXT("GT3 starts in first gear at idle"), State.Gear == 1 && FMath::IsNearlyEqual(State.EngineRpm, State.Profile.IdleRpm, 1.));
-    TestTrue(TEXT("GT3 uses slick compound"), FMath::IsNearlyEqual(State.Compound.DryMu, 1.44, .01));
+    TestTrue(TEXT("GT3 uses Pirelli P Zero DHE dry slick compound"), FMath::IsNearlyEqual(State.Compound.DryMu, 1.58, .01));
     TestTrue(TEXT("GT3 launch traction envelope disabled"), !State.LaunchEnvelope.bEnabled);
     TestTrue(TEXT("GT3 has no regen"), State.RegenSpec.PeakRegenW == 0. && !State.BrakeControllerConfig.Regen.bEnabled);
     TestTrue(TEXT("GT3 active brake package enabled"), State.bBrakePackage && State.bAeroGT && State.bThermal);
@@ -207,6 +209,231 @@ bool FTourGT3PhysicsTest::RunTest(const FString&)
     TestTrue(TEXT("GT3 does not drain the EV battery"), FMath::IsNearlyEqual(Pack.Soc, StartSoc, 1.e-12));
     AddInfo(FString::Printf(TEXT("GT3 straight-line sim: 0-100=%.2fs 0-200=%.2fs max=%.1f km/h gear=%d rpmMax=%.0f shifts=%d"),
         T100, T200, MaxKph, MaxGear, MaxRpm, State.ShiftEvents));
+    return !HasAnyErrors();
+}
+
+// Step 10 Part 2: Huracan GT3 EVO2 FIA GT3 / SRO GTWC Europe Silverstone BoP
+// twin-restrictor power curve consistency and straight-line speed verification
+// (Hangar Straight & Wellington Straight full-aero exits + 0-100 / 0-200).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGT3Step10BoPPowerTest, "UnrealTour.Drive.GT3Step10BoPPower",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourGT3Step10BoPPowerTest::RunTest(const FString&)
+{
+    const TourVehicleRegistry::FVehicleEntry* Gt3 = TourVehicleRegistry::Find(TEXT("GT3"));
+    const TourVehicleRegistry::FVehicleEntry* Su7 = TourVehicleRegistry::Find(TEXT("SU7"));
+    if (!TestNotNull(TEXT("GT3 registry entry"), Gt3) || !TestNotNull(TEXT("SU7 registry entry"), Su7))
+        return false;
+
+    // 0. SU7 Ultra drivetrain spec remains 100% untouched.
+    TestTrue(TEXT("SU7 Ultra PeakW untouched at 1,330 kW"),
+        FMath::IsNearlyEqual(TourUltra::FSpec::PeakW, 1330000., 1.e-6) &&
+        FMath::IsNearlyEqual(Su7->PeakPowerW, TourUltra::FSpec::PeakW, 1.e-6));
+
+    const TourUltra::FVehicleProfile Prof = TourVehicleRegistry::MakeProfile(*Gt3);
+    const double RpmToRadS = 2. * UE_DOUBLE_PI / 60.;
+
+    // 1. Probe runtime V10Table[] directly through TourUltra::Step (neutral, WOT,
+    //    no shift cut/limiter) to verify mathematical consistency with FVehicleProfile.
+    auto ProbeEngineTorqueNm = [&](double Rpm) -> double
+    {
+        TourUltra::FVehicleState VS;
+        VS.ApplyProfile(Prof);
+        VS.bManualShiftMode = true;
+        VS.Gear = 0;
+        VS.PendingGear = 0;
+        VS.EngineRpm = Rpm;
+        VS.EngineThrottle = 1.0;
+        VS.bLimiterActive = false;
+        VS.ShiftCutTimer = 0.;
+        VS.ShiftEngageTimer = 0.;
+        VS.ShiftBlipTimer = 0.;
+        TourUltra::FContact C[4];
+        const double StaticF = Prof.MassKg * 9.81 * Prof.StaticFrontShare * .5;
+        const double StaticR = Prof.MassKg * 9.81 * (1. - Prof.StaticFrontShare) * .5;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            C[I].LoadN = (I < 2) ? StaticF : StaticR;
+            C[I].SpeedMps = 0.;
+            C[I].Asphalt = true;
+            C[I].GripScale = 1.;
+            C[I].SurfaceKind = 0;
+            C[I].MeanGripN = -1.;
+        }
+        TourUltra::FBattery Pack;
+        const TourUltra::FOutput O = TourUltra::Step(C, 0., 1.0, 0.0, Pack, &VS, 1.e-4);
+        return O.TorqueNm[0];
+    };
+
+    double MeasuredPeakTorqueNm = 0., MeasuredPeakTorqueRpm = 0.;
+    double MeasuredPeakPowerW = 0., MeasuredPeakPowerRpm = 0.;
+    bool bMonotonicPostPeak = true;
+    double PrevPostPeakTorque = 1.e9;
+    for (int32 RpmInt = 1000; RpmInt <= 8500; RpmInt += 50)
+    {
+        const double Rpm = double(RpmInt);
+        const double T = ProbeEngineTorqueNm(Rpm);
+        const double P = T * Rpm * RpmToRadS;
+        if (T > MeasuredPeakTorqueNm)
+        {
+            MeasuredPeakTorqueNm = T;
+            MeasuredPeakTorqueRpm = Rpm;
+        }
+        if (P > MeasuredPeakPowerW)
+        {
+            MeasuredPeakPowerW = P;
+            MeasuredPeakPowerRpm = Rpm;
+        }
+        if (Rpm >= Prof.TorquePeakRpm)
+        {
+            if (Rpm > Prof.TorquePeakRpm && !(T < PrevPostPeakTorque))
+                bMonotonicPostPeak = false;
+            PrevPostPeakTorque = T;
+        }
+    }
+    const double TorqueAt6000 = ProbeEngineTorqueNm(6000.);
+    const double TorqueAt7500 = ProbeEngineTorqueNm(7500.);
+    const double TorqueAt8250 = ProbeEngineTorqueNm(8250.);
+    const double PowerAtProfilePeakW = ProbeEngineTorqueNm(Prof.PowerPeakRpm) * Prof.PowerPeakRpm * RpmToRadS;
+
+    TestTrue(TEXT("V10Table peak torque matches FVehicleProfile::PeakTorqueNm (545-555 Nm)"),
+        FMath::IsNearlyEqual(MeasuredPeakTorqueNm, Prof.PeakTorqueNm, 0.5) &&
+        FMath::IsNearlyEqual(MeasuredPeakTorqueRpm, Prof.TorquePeakRpm, 50.) &&
+        Prof.PeakTorqueNm >= 545. && Prof.PeakTorqueNm <= 555.);
+    TestTrue(TEXT("V10Table peak power matches FVehicleProfile::PeakPowerW within < 0.5 kW"),
+        FMath::Abs(MeasuredPeakPowerW - Prof.PeakPowerW) < 500. &&
+        FMath::Abs(PowerAtProfilePeakW - Prof.PeakPowerW) < 500. &&
+        FMath::IsNearlyEqual(MeasuredPeakPowerRpm, Prof.PowerPeakRpm, 50.));
+    TestTrue(TEXT("GT3 BoP peak power lies strictly inside FIA GT3 Silverstone BoP window [415, 435] kW"),
+        MeasuredPeakPowerW >= 415000. && MeasuredPeakPowerW <= 435000.);
+    TestTrue(TEXT("Air-restrictor high-RPM torque roll-off is strictly monotonic past peak torque (T(8250) < T(6000))"),
+        bMonotonicPostPeak && TorqueAt8250 < TorqueAt7500 && TorqueAt7500 < TorqueAt6000);
+
+    // Helper: deterministic straight-line acceleration pass with real GT3 aero drag & downforce.
+    struct FStraightResult
+    {
+        double PeakKph = 0.;
+        double EndKph = 0.;
+        double MaxRpm = 0.;
+        double T100 = -1.;
+        double T200 = -1.;
+        int32 MaxGear = 0;
+        int32 Shifts = 0;
+        bool bNaN = false;
+    };
+
+    auto RunStraightPass = [&](double StartKph, double DistanceM, double MaxTimeS) -> FStraightResult
+    {
+        FStraightResult Res;
+        TourUltra::FVehicleState VS;
+        VS.ApplyProfile(Prof);
+        const double V0 = StartKph / 3.6;
+        if (V0 > 1.0)
+        {
+            int32 StartGear = 1;
+            for (int32 G = 1; G <= 6; ++G)
+            {
+                const double GearRpm = (V0 / Prof.WheelRadiusM) * Prof.GearRatios[G - 1] * Prof.FinalDrive * 60. / (2. * UE_DOUBLE_PI);
+                if (GearRpm < Prof.UpshiftRpm - 300.)
+                {
+                    StartGear = G;
+                    break;
+                }
+            }
+            VS.Gear = StartGear;
+            VS.PendingGear = StartGear;
+            VS.EngineRpm = FMath::Max(Prof.IdleRpm,
+                (V0 / Prof.WheelRadiusM) * Prof.GearRatios[StartGear - 1] * Prof.FinalDrive * 60. / (2. * UE_DOUBLE_PI));
+            VS.ClutchEngagement = 1.0;
+            VS.EngineThrottle = 1.0;
+        }
+
+        TourUltra::FBattery Pack;
+        const double Dt = 1. / 240.;
+        const double StaticF = Prof.MassKg * 9.81 * Prof.StaticFrontShare * .5;
+        const double StaticR = Prof.MassKg * 9.81 * (1. - Prof.StaticFrontShare) * .5;
+        constexpr double Gt3CgHeightM = 0.42; // [Real] Huracan GT3 EVO2 CG height (m) for longitudinal load transfer
+        double V = V0, Dist = 0., Time = 0., PrevAx = 0.;
+        while ((DistanceM > 0. ? Dist < DistanceM : true) && Time < MaxTimeS)
+        {
+            const double DownEst = .5 * 1.225 * Prof.BaseClA * V * V;
+            const double FrontShare = Prof.FrontAeroBalance;
+            const double LoadTransferAxleN = FMath::Clamp(Prof.MassKg * PrevAx * Gt3CgHeightM / Prof.WheelbaseM,
+                -StaticF * 1.5, StaticF * 1.5);
+            const double LoadF = FMath::Max(100., StaticF + DownEst * FrontShare * .5 - LoadTransferAxleN * .5);
+            const double LoadR = FMath::Max(100., StaticR + DownEst * (1. - FrontShare) * .5 + LoadTransferAxleN * .5);
+            TourUltra::FContact C[4];
+            for (int32 I = 0; I < 4; ++I)
+            {
+                C[I].LoadN = (I < 2) ? LoadF : LoadR;
+                C[I].SpeedMps = V;
+                C[I].SlipAngleRad = 0.;
+                C[I].Asphalt = true;
+                C[I].GripScale = 1.;
+                C[I].SurfaceKind = 0;
+                C[I].MeanGripN = -1.;
+            }
+            const TourUltra::FOutput O = TourUltra::Step(C, V, 1.0, 0.0, Pack, &VS, Dt);
+            double SumFx = 0.;
+            for (int32 I = 0; I < 4; ++I)
+            {
+                if (!FMath::IsFinite(O.Wheel[I].Fx) || !FMath::IsFinite(O.Wheel[I].LateralN)) Res.bNaN = true;
+                SumFx += O.Wheel[I].Fx;
+            }
+            if (!FMath::IsFinite(O.DragN) || !FMath::IsFinite(O.DownN) || !FMath::IsFinite(O.EngineRpm)) Res.bNaN = true;
+            if (O.Wheel[0].DriveN != 0. || O.Wheel[1].DriveN != 0.) Res.bNaN = true;
+            const double Ax = (SumFx - O.DragN) / Prof.MassKg;
+            PrevAx = Ax;
+            V = FMath::Max(0., V + Ax * Dt);
+            Dist += V * Dt;
+            Time += Dt;
+            const double Kph = V * 3.6;
+            Res.PeakKph = FMath::Max(Res.PeakKph, Kph);
+            Res.EndKph = Kph;
+            Res.MaxRpm = FMath::Max(Res.MaxRpm, VS.EngineRpm);
+            Res.MaxGear = FMath::Max(Res.MaxGear, VS.Gear);
+            if (Res.T100 < 0. && Kph >= 100.) Res.T100 = Time;
+            if (Res.T200 < 0. && Kph >= 200.) Res.T200 = Time;
+        }
+        Res.Shifts = VS.ShiftEvents;
+        return Res;
+    };
+
+    // 2. Hangar Straight (Chapel exit s=4150 m -> Stowe braking point s=4712 m, 562 m surveyed acceleration run).
+    //    Check both realistic full-aero Chapel exit (195 km/h) and current AI exit (190 km/h).
+    const FStraightResult HangarFullAero = RunStraightPass(195., 562., 20.);
+    const FStraightResult HangarAiExit = RunStraightPass(190., 562., 20.);
+    TestFalse(TEXT("Hangar Straight passes have zero NaN"), HangarFullAero.bNaN || HangarAiExit.bNaN);
+    TestTrue(TEXT("Hangar Straight full-aero Chapel exit (195 km/h, 562 m) peaks inside real FIA GT3 255-265 km/h"),
+        HangarFullAero.PeakKph >= 255. && HangarFullAero.PeakKph <= 265.);
+    TestTrue(TEXT("Hangar Straight AI Chapel exit (190 km/h, 562 m) peaks inside real FIA GT3 255-265 km/h"),
+        HangarAiExit.PeakKph >= 255. && HangarAiExit.PeakKph <= 265.);
+
+    // 3. Wellington Straight (Aintree exit s=1180 m -> Brooklands braking s=1656..1700 m, 476-520 m acceleration run).
+    const FStraightResult WellingtonAiExit = RunStraightPass(153., 476., 20.);
+    const FStraightResult WellingtonFullAero = RunStraightPass(165., 520., 20.);
+    TestFalse(TEXT("Wellington Straight passes have zero NaN"), WellingtonAiExit.bNaN || WellingtonFullAero.bNaN);
+    TestTrue(TEXT("Wellington Straight AI Aintree exit (153 km/h, 476 m) peaks inside real FIA GT3 245-258 km/h"),
+        WellingtonAiExit.PeakKph >= 245. && WellingtonAiExit.PeakKph <= 258.);
+    TestTrue(TEXT("Wellington Straight full-aero Aintree exit (165 km/h, 520 m) peaks inside real FIA GT3 245-258 km/h"),
+        WellingtonFullAero.PeakKph >= 245. && WellingtonFullAero.PeakKph <= 258.);
+
+    // 4. Standing-start acceleration (0-100, 0-200, Vmax) & clean 6-speed shifts without redline overrun.
+    const FStraightResult Standing = RunStraightPass(0., 0., 40.);
+    TestFalse(TEXT("Standing-start pass has zero NaN"), Standing.bNaN);
+    TestTrue(TEXT("GT3 BoP 0-100 km/h in realistic 2.8-4.0 s"), Standing.T100 >= 2.8 && Standing.T100 <= 4.0);
+    TestTrue(TEXT("GT3 BoP 0-200 km/h in realistic 8.0-11.5 s (1,300 kg / 424.7 kW energy balance)"),
+        Standing.T200 >= 8.0 && Standing.T200 <= 11.5);
+    TestTrue(TEXT("GT3 BoP shifts cleanly through 6th gear without redline overrun"),
+        Standing.MaxGear == 6 && Standing.Shifts >= 5 && Standing.MaxRpm <= Prof.RedlineRpm + 120.);
+
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR GT3STEP10_BOP peak=%.2fkW(%.1fPS)@%.0frpm torque=%.1fNm@%.0frpm T6000=%.1f T7500=%.1f T8250=%.1f | Hangar(195/562)=%.2f Hangar(190/562)=%.2f | Wellington(153/476)=%.2f Wellington(165/520)=%.2f | 0-100=%.2fs 0-200=%.2fs Vmax=%.2f gear=%d maxRpm=%.0f shifts=%d"),
+        MeasuredPeakPowerW * .001, MeasuredPeakPowerW * .001 * 1.3596216, MeasuredPeakPowerRpm,
+        MeasuredPeakTorqueNm, MeasuredPeakTorqueRpm, TorqueAt6000, TorqueAt7500, TorqueAt8250,
+        HangarFullAero.PeakKph, HangarAiExit.PeakKph,
+        WellingtonAiExit.PeakKph, WellingtonFullAero.PeakKph,
+        Standing.T100, Standing.T200, Standing.PeakKph, Standing.MaxGear, Standing.MaxRpm, Standing.Shifts);
     return !HasAnyErrors();
 }
 

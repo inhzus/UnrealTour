@@ -857,12 +857,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         constexpr double LsdViscousNmPerRadS=40.;       // [Estimated] LSD viscous speed-diff damping (N*m/(rad/s))
 
         // 5.2L NA V10 full-load torque table (RPM -> N*m).
-        // [Real] Shape matches 5,204 cc NA V10 dyno curve: 570 N*m peak @ 6,500 rpm,
-        // 545 N*m (470.7 kW / 640 PS) @ 8,250 rpm, 8,600 rpm redline.
+        // Estimated Silverstone restricted V10 tune. Intake flow limits high-rpm
+        // torque, giving peak power at 7800 rpm. See Step10 for provenance.
+        constexpr double Gt3BoPPeakTorqueNm=554.;         // Estimated BoP-restricted peak crank torque @ 5,750 rpm (N*m)
+        constexpr double Gt3BoPPeakPowerTorqueNm=520.;    // Estimated BoP-restricted crank torque @ 7,800 rpm = 424.74 kW / 577.5 PS (N*m)
         struct FRpmTorque { double Rpm, TorqueNm; };
         static constexpr FRpmTorque V10Table[]={
-            {1000., 330.}, {2000., 385.}, {3000., 445.}, {4000., 505.},
-            {5000., 545.}, {6500., 570.}, {7500., 560.}, {8250., 545.}, {8700., 480.}
+            {1000., 330.}, {2000., 385.}, {3000., 445.}, {4000., 502.},
+            {5000., 542.}, {5750., Gt3BoPPeakTorqueNm}, {6500., 544.}, {7000., 539.},
+            {7500., 536.}, {7800., Gt3BoPPeakPowerTorqueNm}, {8000., 504.},
+            {8250., 480.}, {8700., 418.}
         };
         auto V10CombustionTorque=[](double Rpm) -> double
         {

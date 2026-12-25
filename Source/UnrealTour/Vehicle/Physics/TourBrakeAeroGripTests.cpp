@@ -176,12 +176,18 @@ bool FTourBrakeGripTest::RunTest(const FString&)
     {
         const FCompoundSpec Road = FCompoundSpec::RoadPS4S();
         const FCompoundSpec Race = FCompoundSpec::RaceSlickGT3();
+        const FCompoundSpec Dhe = FCompoundSpec::PirelliDheGT3();
         const FCompoundSpec Wet = FCompoundSpec::WetIntermediate();
         const FCompoundSpec End = FCompoundSpec::EnduranceSlick();
-        Print(FString::Printf(TEXT("mu road=%.2f race=%.2f wet=%.2f endurance=%.2f race_grass/dry=%.4f"),
-            Road.DryMu, Race.DryMu, Wet.DryMu, End.DryMu, Race.GrassMu / Race.DryMu));
-        TestTrue(TEXT("Race compound raises dry grip 18 percent"),
-            FMath::Abs(Race.DryMu / Road.DryMu - 1.18) < .005);
+        Print(FString::Printf(TEXT("mu road=%.2f race=%.2f dhe=%.2f wet=%.2f endurance=%.2f race_grass/dry=%.4f"),
+            Road.DryMu, Race.DryMu, Dhe.DryMu, Wet.DryMu, End.DryMu, Race.GrassMu / Race.DryMu));
+        TestTrue(TEXT("Race compound raises dry grip 18 percent and stays 1.44 for SU7 Ultra"),
+            FMath::Abs(Race.DryMu - 1.44) < 1e-9 && FMath::Abs(Race.DryMu / Road.DryMu - 1.18) < .005);
+        TestTrue(TEXT("Pirelli P Zero DHE GT3 compound sits in real FIA GT3 rubbered-in slick band [1.58, 1.62] with realistic surface ordering"),
+            Dhe.DryMu >= 1.58 && Dhe.DryMu <= 1.62 &&
+            Dhe.DryMu > Dhe.KerbMu && Dhe.KerbMu > Dhe.WetMu &&
+            Dhe.WetMu > Dhe.GravelMu && Dhe.GravelMu > Dhe.GrassMu &&
+            Dhe.WetMu < Road.WetMu && Dhe.GrassMu <= Road.GrassMu);
         TestTrue(TEXT("Race compound lowers load sensitivity"),
             Race.LoadSlope < Road.LoadSlope && Race.LoadRefN > Road.LoadRefN);
         TestTrue(TEXT("Surface ratios are preserved for the race compound"),
@@ -190,6 +196,18 @@ bool FTourBrakeGripTest::RunTest(const FString&)
         TestTrue(TEXT("Wet and endurance compounds sit between road and race"),
             Wet.WetMu > Race.WetMu && Wet.DryMu < Race.DryMu && End.DryMu < Race.DryMu && End.DryMu > Road.DryMu);
         TourTire::FParams Params;
+        ApplyCompound(Dhe, Params);
+        TestTrue(TEXT("ApplyCompound writes PirelliDheGT3 parameters cleanly"),
+            FMath::Abs(Params.SurfaceMu[0] - Dhe.DryMu) < 1e-9 &&
+            FMath::Abs(Params.SurfaceMu[1] - Dhe.WetMu) < 1e-9 &&
+            FMath::Abs(Params.SurfaceMu[2] - Dhe.KerbMu) < 1e-9 &&
+            FMath::Abs(Params.SurfaceMu[3] - Dhe.GrassMu) < 1e-9 &&
+            FMath::Abs(Params.SurfaceMu[4] - Dhe.GravelMu) < 1e-9 &&
+            FMath::Abs(Params.LoadRefN - Dhe.LoadRefN) < 1e-9 &&
+            FMath::Abs(Params.LoadSlope - Dhe.LoadSlope) < 1e-9 &&
+            FMath::Abs(Params.LoadClampMin - Dhe.LoadClampMin) < 1e-9 &&
+            FMath::Abs(Params.LoadClampMax - Dhe.LoadClampMax) < 1e-9 &&
+            FMath::Abs(Params.RelaxLatM - Dhe.RelaxLatM) < 1e-9);
         ApplyCompound(Race, Params);
         TestTrue(TEXT("ApplyCompound writes the tire parameters"),
             FMath::Abs(Params.SurfaceMu[0] - 1.44) < 1e-9 && FMath::Abs(Params.LoadRefN - 6600.) < 1e-9 &&

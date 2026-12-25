@@ -30,6 +30,7 @@ namespace TourBrakeGrip
 
         static FCompoundSpec RoadPS4S();
         static FCompoundSpec RaceSlickGT3();
+        static FCompoundSpec PirelliDheGT3();
         static FCompoundSpec WetIntermediate();
         static FCompoundSpec EnduranceSlick();
     };

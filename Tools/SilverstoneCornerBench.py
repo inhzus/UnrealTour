@@ -46,43 +46,44 @@ GRAVITY = 9.81
 AIR_DENSITY = 1.225
 REAL_SILVERSTONE_LENGTH_M = 5891.0
 
-# Current Huracan GT3 EVO2 vehicle profile (commit 8670cdf:
-# Source/UnrealTour/Vehicle/Physics/{UltraDrive.h,TourAero.cpp,TourVehicle.h}).
+# Current Huracan GT3 EVO2 vehicle profile (Step 10 Pirelli P Zero DHE + FIA GT3 BoP:
+# Source/UnrealTour/Vehicle/Physics/{UltraDrive.h,UltraDrive.cpp,TourBrakeGrip.cpp,TourAero.cpp,TourVehicle.h}).
 GT3_SIM_SPEC = {
     "mass_kg": 1300.0,
     "cla_m2": 2.40,
     "cda_m2": 0.95,
     "static_front_share": 0.42,
-    "aero_front_share": 0.44,
-    "front_roll_share": 0.52,
+    "aero_front_share": 0.39,
+    "front_roll_share": 0.54,
     "track_m": 1.60,
     "cg_height_m": 0.42,
     "wheel_radius_m": 0.34,
-    "dry_mu": 1.44,
-    "active_lat_scale": 1.016,
+    "dry_mu": 1.58,
+    "active_lat_scale": 1.0,
     "load_ref_n": 3200.0,
-    "load_slope": 0.085,
+    "load_slope": 0.104,
     "load_clamp_min": 0.74,
-    "load_clamp_max": 1.08,
+    "load_clamp_max": 1.04,
     "crr": 0.013,
-    "peak_power_w": 470700.0,
+    "peak_power_w": 424743.0,  # Estimated restricted V10, 520 N*m at 7800 rpm
     "drivetrain_eff": 0.92,
     "gear_ratios": (2.85, 1.95, 1.48, 1.20, 1.00, 0.86),
     "final_drive": 4.37,
     "planner_lat_use": 0.88,
     "planner_brake_force_n": 19200.0,  # FVehicleEnvelope default (unset in UseGT3)
-    "hardware_max_brake_n": 22865.0,   # 72 bar cast-iron 6F/4R measured ceiling
+    "hardware_max_brake_n": 34340.0,   # Step 10 112 bar cast-iron 6x23.5/4x22.5 mm Brembo ceiling
     "tire_window_low_c": 72.0,
     "tire_window_high_c": 102.0,
 }
 
-# Real-world FIA GT3 slick reference constants (Pirelli P Zero DHE on dry
+# Real-world FIA GT3 qualifying-peak slick reference constants (Pirelli P Zero DHE on dry
 # rubbered-in Silverstone GP tarmac) for radius-adjusted physics cross-check.
 GT3_REAL_SLICK_SPEC = {
     **GT3_SIM_SPEC,
     "dry_mu": 1.62,
     "load_slope": 0.075,
-    "hardware_max_brake_n": 26500.0,
+    "load_clamp_max": 1.08,
+    "hardware_max_brake_n": 34340.0,
 }
 
 
@@ -269,7 +270,7 @@ def _signed_curvature(p0: tuple[float, float], p1: tuple[float, float], p2: tupl
 def gt3_physical_corner_limit(radius_m: float, spec: dict[str, Any] = GT3_SIM_SPEC) -> tuple[float, float]:
     """Steady-state yaw-balanced GT3 tire + aero cornering speed (km/h) & lateral G.
 
-    Includes 42/58 static weight, 44/56 aero balance, 52% front roll transfer,
+    Includes 42/58 static weight, 39/61 aero balance, 54% front roll transfer,
     load-sensitive Pirelli slick mu, and modest high-speed ride-height aero gain.
     """
     if radius_m <= 1.0:
@@ -1081,12 +1082,21 @@ def run_self_test() -> int:
     v_plan_100, g_plan_100 = planner_corner_limit(100.0)
     v_phys_100, g_phys_100 = gt3_physical_corner_limit(100.0, GT3_SIM_SPEC)
     v_real_100, g_real_100 = gt3_physical_corner_limit(100.0, GT3_REAL_SLICK_SPEC)
-    assert_check(120.0 < v_plan_100 < 135.0 and abs(g_plan_100 - 1.2672) < 0.01,
+    expected_plan_g = GT3_SIM_SPEC["planner_lat_use"] * GT3_SIM_SPEC["dry_mu"]
+    assert_check(120.0 < v_plan_100 < 135.0 and abs(g_plan_100 - expected_plan_g) < 0.01,
                  f"Planner R=100m limit out of range: {v_plan_100:.1f} kph / {g_plan_100:.2f} g")
-    assert_check(v_phys_100 > v_plan_100 + 10.0 and g_phys_100 > 1.55,
+    assert_check(v_phys_100 > v_plan_100 + 10.0 and g_phys_100 > 1.65,
                  f"GT3 physical limit must exceed planner with aero: {v_phys_100:.1f} vs {v_plan_100:.1f}")
-    assert_check(v_real_100 > v_phys_100 + 5.0 and g_real_100 > g_phys_100,
-                 f"Real slick limit must exceed sim dry_mu=1.44: {v_real_100:.1f} vs {v_phys_100:.1f}")
+    # Retain the Step 9 comparison against the 1.44 baseline. The new race
+    # compound is closer to the reference, so pin its calculated limit too.
+    step9 = dict(GT3_SIM_SPEC, dry_mu=1.44, active_lat_scale=1.016,
+                 load_slope=0.085, load_clamp_max=1.08, front_roll_share=0.52,
+                 aero_front_share=0.44)
+    v_step9, _ = gt3_physical_corner_limit(100.0, step9)
+    assert_check(v_real_100 > v_step9 + 5.0 and abs(v_phys_100 - 146.65) < 0.05,
+                 "Step 9 reference gap or DHE 100 m corner speed changed")
+    assert_check(v_real_100 > v_phys_100 and g_real_100 > g_phys_100,
+                 f"Real quali slick limit (mu=1.62) must exceed sim dry_mu=1.58: {v_real_100:.1f} vs {v_phys_100:.1f}")
 
     # 2. Track geometry parser check (if Silverstone.inl present in workspace)
     if DEFAULT_TRACK_INL.is_file():

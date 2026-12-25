@@ -49,8 +49,8 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         const FVehicleEntry& Gt3 = Vehicles[Gt3Index];
         TestEqual(TEXT("GT3 registry id"), Gt3.RegistryId, FString(TEXT("GT3")));
         TestTrue(TEXT("GT3 combustion flag"), Gt3.bCombustion && FMath::IsNearlyZero(Gt3.BatteryKwh));
-        TestTrue(TEXT("GT3 peak power 470.7 kW"), FMath::IsNearlyEqual(Gt3.PeakPowerKw, 470.7, 0.1));
-        TestTrue(TEXT("GT3 torque 570 Nm"), FMath::IsNearlyEqual(Gt3.TorqueNm, 570., 0.1));
+        TestTrue(TEXT("GT3 FIA GT3 Silverstone BoP peak power 424.7 kW"), FMath::IsNearlyEqual(Gt3.PeakPowerKw, 424.743, 0.1));
+        TestTrue(TEXT("GT3 FIA GT3 Silverstone BoP torque 554 Nm"), FMath::IsNearlyEqual(Gt3.TorqueNm, 554., 0.1));
         TestTrue(TEXT("GT3 mass 1300 kg"), FMath::IsNearlyEqual(Gt3.MassKg, 1300., 0.1));
         TestFalse(TEXT("GT3 credit line present"), Gt3.CreditLine.IsEmpty());
         TestEqual(TEXT("GT3 default livery"), Gt3.Paint(0).Id, FString(TEXT("iron-dames-83")));

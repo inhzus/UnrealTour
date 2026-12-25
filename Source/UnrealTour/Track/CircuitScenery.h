@@ -6,6 +6,8 @@ class UPrimitiveComponent;
 
 namespace TourCircuit
 {
+struct FVenueGroundMask;
+
 struct FVenueCollisionSink
 {
     UProceduralMeshComponent* TyreWalls = nullptr;
@@ -24,12 +26,14 @@ struct FSceneryCollisionSink
 bool LoadVenue(UProceduralMeshComponent* Scene, UProceduralMeshComponent* Walls,
                FBatch& Glass, TArray<FVector>& TreeSites, TArray<int32>* GroundSections = nullptr,
                UProceduralMeshComponent* Structures = nullptr,
-               const FVenueCollisionSink* CollisionSink = nullptr);
+               const FVenueCollisionSink* CollisionSink = nullptr,
+               FVenueGroundMask* GroundMask = nullptr);
 constexpr double FieldHeight = -5.;
 // Builds the adaptive terrain with distant Northamptonshire rolling hills,
 // procedural infield paddock paving/runways/service roads, and 100% true-3D
 // Nanite trees, shrubs, props, and Silverstone infield architecture (zero 2D cards).
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
                  FBatch& Fields, FBatch& InfieldPaving,
-                 const FSceneryCollisionSink* CollisionSink = nullptr);
+                 const FSceneryCollisionSink* CollisionSink = nullptr,
+                 FVenueGroundMask* GroundMask = nullptr);
 }

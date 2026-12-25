@@ -20,6 +20,7 @@
 #include "CircuitMesh.h"
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
+#include "CircuitVerge.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 
@@ -225,16 +226,26 @@ void ATourTrack::PostInitializeComponents()
     TArray<FVector> TreeSites;
     Pave(Course,Road,Trim);
     TArray<int32> GroundSections;
+    FVenueGroundMask GroundMask;
+    GroundMask.Initialize();
     FVenueCollisionSink VenueCollision{TyreBarriers, TrackStructures, KnockablePropPhysMat, &KnockableProps};
-    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision))
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision,&GroundMask))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
+    GroundMask.MarkRoad(Course);
     FSceneryCollisionSink SceneryCollision{TyreStackCollision, KnockablePropPhysMat, &KnockableProps};
-    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision);
+    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);
     auto* Grass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Verge.M_Verge"));
     LandscapeMesh->SetMaterial(6,Grass ? Grass : Surface);
+    FBatch VergeSkirt;
+    BuildVergeApronSkirt(Course,GroundMask,VergeSkirt);
+    if (!VergeSkirt.Indices.IsEmpty())
+    {
+        VergeSkirt.Publish(LandscapeMesh,false,7);
+        LandscapeMesh->SetMaterial(7,Grass ? Grass : Surface);
+    }
     UE_LOG(LogTemp,Display,TEXT("TOUR terrain points=%d uv1=%d indices=%d sections=%d material=%s"),
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
            *GetNameSafe(LandscapeMesh->GetMaterial(6)));

@@ -1,5 +1,6 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
+#include "CircuitVerge.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -47,6 +48,31 @@ struct FRoadside
             auto& Broadleaf = Species == 1 ? Oaks : Species == 2 ? OldOaks : Beeches;
             Broadleaf.Emplace(Rotation, Root, FVector(Width, Width, Scale));
         }
+    }
+
+    // Mark all infield 3D architecture and trackside tyre stacks in FVenueGroundMask
+    // before finalizing so MicroReliefCm stays 0 under buildings/stands/screens/posts
+    // and 3D grass tufts never sprout through marshal posts, screens or structures.
+    void MarkGroundMask(FVenueGroundMask& Mask) const
+    {
+        auto Mark = [&Mask](const TCHAR* Path, const TArray<FTransform>& Transforms, double PadCm)
+        {
+            if (Transforms.IsEmpty()) return;
+            UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
+            const FBox Bounds = Asset ? Asset->GetBoundingBox()
+                                      : FBox(FVector(-150., -150., 0.), FVector(150., 150., 300.));
+            Mask.MarkMeshInstances(Transforms, Bounds, FVenueGroundMask::FlagStructure, PadCm);
+        };
+        Mark(TEXT("/Game/Track/Infield/SM_InfieldPavilion.SM_InfieldPavilion"), Pavilions, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_TeamGarage.SM_TeamGarage"), TeamGarages, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_RaceTransporter.SM_RaceTransporter"), Transporters, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_HospitalityTent.SM_HospitalityTent"), Tents, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_TimingTower.SM_TimingTower"), TimingTowers, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_BigScreen.SM_BigScreen"), BigScreens, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_SpectatorStand.SM_SpectatorStand"), Stands, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, 80.0);
+        Mark(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, 80.0);
+        Mark(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, 25.0);
     }
 
     void Publish(UProceduralMeshComponent* Parent, const FSceneryCollisionSink* CollisionSink) const
@@ -274,20 +300,20 @@ struct FCountryside
 // so the world never terminates in a flat cut-off edge while keeping triangle count lean.
 double StretchCoord(double U, double Center, double InnerHalf, double OuterHalf)
 {
-    // U in [-1, +1]; linear inside [-0.62, +0.62], smooth cubic stretch to OuterHalf.
+    // U in [-1, +1]; linear inside [-0.66, +0.66], smooth cubic stretch to OuterHalf.
     const double A = FMath::Abs(U);
     const double S = U < 0. ? -1. : 1.;
-    constexpr double Split = 0.62;
+    constexpr double Split = 0.66;
     if (A <= Split)
         return Center + S * (A / Split) * InnerHalf;
     const double T = (A - Split) / (1. - Split);
     return Center + S * (InnerHalf + (OuterHalf - InnerHalf) * (0.28 * T + 0.72 * T * T));
 }
 
-void Terrain(const FCountryside& Land, FBatch& Fields)
+void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* GroundMask)
 {
-    constexpr int32 NX = 210;
-    constexpr int32 NY = 200;
+    constexpr int32 NX = 240;
+    constexpr int32 NY = 220;
     TArray<double> XS, YS;
     XS.SetNumUninitialized(NX + 1);
     YS.SetNumUninitialized(NY + 1);
@@ -296,10 +322,10 @@ void Terrain(const FCountryside& Land, FBatch& Fields)
     for (int32 Iy = 0; Iy <= NY; ++Iy)
         YS[Iy] = StretchCoord(2. * Iy / NY - 1., 0., 135000., 490000.);
 
-    TArray<double> Z, Mask, Hill;
+    TArray<double> Z, Mask, DetailY;
     Z.SetNumUninitialized((NX + 1) * (NY + 1));
     Mask.SetNumUninitialized((NX + 1) * (NY + 1));
-    Hill.SetNumUninitialized((NX + 1) * (NY + 1));
+    DetailY.SetNumUninitialized((NX + 1) * (NY + 1));
     for (int32 Iy = 0; Iy <= NY; ++Iy)
     {
         for (int32 Ix = 0; Ix <= NX; ++Ix)
@@ -309,9 +335,18 @@ void Terrain(const FCountryside& Land, FBatch& Fields)
             const double Dist = Land.Distance(X, Y);
             const int32 K = Iy * (NX + 1) + Ix;
             const double H = Land.Rise(X, Y, Dist, bIn);
-            Z[K] = FieldHeight + H;
+            // Attenuate flat-ground meadow micro-relief smoothly wherever InfieldMounds
+            // or rolling outfield hills rise so placed architecture/trees stay flush.
+            const double MicroFade = 1. - FMath::SmoothStep(10., 120., H);
+            const double MicroCm = GroundMask ? GroundMask->MicroReliefCm(X, Y) * MicroFade : 0.;
+            Z[K] = FieldHeight + H + MicroCm;
             Mask[K] = Land.TurfFactor(X, Y, Dist, bIn);
-            Hill[K] = bIn ? 0. : FMath::SmoothStep(1800., 6500., H);
+            // Unified collision-free UV1.y encoding:
+            //   +EdgeDirtFactor [0..+1] near trackside verges/borders (H == 0)
+            //   -hillFactor     [-1..0] on distant outfield hills (Dist > 280 m, Dirt == 0)
+            const double Dirt = (GroundMask && H < 1.) ? GroundMask->EdgeDirtFactor(X, Y) : 0.;
+            const double Hill = bIn ? 0. : FMath::SmoothStep(1800., 6500., H);
+            DetailY[K] = Dirt - Hill;
         }
     }
 
@@ -343,7 +378,7 @@ void Terrain(const FCountryside& Land, FBatch& Fields)
             Fields.Tangents.Emplace(FVector::ForwardVector, false);
             Fields.Colors.Add((Turf * float(Tone)).ToFColor(false));
             Fields.UVs.Emplace(X * .01, Y * .01);
-            Fields.UV1.Emplace(Mask[K], Hill[K]);
+            Fields.UV1.Emplace(Mask[K], DetailY[K]);
             if (Ix > 0 && Iy > 0)
             {
                 const int32 A = Base + K - (NX + 1) - 1;
@@ -778,16 +813,25 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
 }
 
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
-                 FBatch& Fields, FBatch& InfieldPaving, const FSceneryCollisionSink* CollisionSink)
+                 FBatch& Fields, FBatch& InfieldPaving, const FSceneryCollisionSink* CollisionSink,
+                 FVenueGroundMask* GroundMask)
 {
     const FCountryside Land(Course);
-    Terrain(Land, Fields);
     BuildInfieldPaving(InfieldPaving);
 
     FRoadside Plants;
     PopulateInfieldArchitecture(Plants, Land, Course);
     TracksideProps(Plants, Course);
     HayBales(Plants, Land);
+
+    if (GroundMask)
+    {
+        GroundMask->MarkBatch(InfieldPaving, FVenueGroundMask::FlagPaved);
+        Plants.MarkGroundMask(*GroundMask);
+        GroundMask->Finalize();
+    }
+
+    Terrain(Land, Fields, GroundMask);
 
     // Replace 100% of Silverstone's venue tree belt sites with true-3D Nanite trees
     // (ZERO 2D billboards / crossed cards!). Use a 12 m spatial hash cell so dense
@@ -834,5 +878,7 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
 
     PopulateWoodlandGroves(Plants, Land, Random);
     Plants.Publish(Scene, CollisionSink);
+    if (GroundMask && GroundMask->bBuilt)
+        ScatterTracksideGrass(Course, Scene, *GroundMask);
 }
 }

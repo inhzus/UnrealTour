@@ -1284,8 +1284,95 @@ void ATourDriver::Tick(float Dt)
     if (GroundCheck && !GroundCheck->PositionCar(Dt)) return;
 #endif
     const bool bReference=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourReference"));
+    const bool bKerbGrassPhotos=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourKerbGrass"));
     const bool bCircuitPhotos=bPhoto && FParse::Param(FCommandLine::Get(),TEXT("TourSilverstone"));
-    if (bCircuitPhotos)
+    if (bKerbGrassPhotos)
+    {
+        struct FKerbView
+        {
+            const TCHAR* Name;
+            double StationM;
+            double CarLatFromEdgeCm; // signed: <0 left, >0 right; offset from track edge toward/onto kerb
+            int32 EdgeSide;          // -1 left edge, +1 right edge, 0 centerline
+            double CamAheadCm, CamLatCm, CamHeightCm;
+            double LookAheadCm, LookLatCm, LookHeightCm;
+            float Fov;
+            bool bHideCar;
+        };
+        static constexpr FKerbView Views[]={
+            // 1. Low-angle grazing close-up on Club inner apex kerb + grass verge behind it
+            {TEXT("01-kerb-club-closeup"),    5565., -95., +1, -460.,  +52.,  38., +450.,  +56.,   8., 42.f, false},
+            // 2. Low-angle close-up on Becketts inner kerb, anti-cut strip & trackside grass edge
+            {TEXT("02-kerb-becketts-closeup"),3742., +110.,-1, -460.,  -65.,  44., +420.,  -90.,   8., 44.f, false},
+            // 3. Driving chase view at Becketts with left wheels riding the kerb & grass verges in frame
+            {TEXT("03-chase-becketts-kerb"),  3735.,  +35.,-1, -760.,  +65., 180., +900.,  -40.,  55., 62.f, false},
+            // 4. Close-medium trackside grass & verge framing at Club infield + kerb border
+            {TEXT("04-grass-verge-club"),     5545., -260.,+1, -780., +260., 165., +950., +560.,  10., 56.f, false},
+            // 5. Elevated Club-Becketts corner overview showing kerbs + whole-corner grass/verge
+            {TEXT("05-overview-becketts"),    3720.,   0.,  0, -3950., -750., 1850., +600., +150.,  0., 68.f, false},
+        };
+        static double LastWallS=0.;
+        static double WallAccumS=0.;
+        static int32 WallFrames=0;
+        const double NowWallS=FPlatformTime::Seconds();
+        if (LastWallS>0. && PhotoStage>0)
+        {
+            const double DeltaWall=NowWallS-LastWallS;
+            if (DeltaWall>0. && DeltaWall<0.5)
+            {
+                WallAccumS+=DeltaWall;
+                ++WallFrames;
+            }
+        }
+        LastWallS=NowWallS;
+
+        const int32 Stage=int32(Time/1.6);
+        if (Stage>=UE_ARRAY_COUNT(Views))
+        {
+            const double AvgMs=WallFrames>0 ? (WallAccumS/WallFrames)*1000. : 0.;
+            const double AvgFps=AvgMs>0. ? 1000./AvgMs : 0.;
+            UE_LOG(LogTemp,Display,TEXT("TOUR KERBGRASS PERF frames=%d avg_ms=%.2f avg_fps=%.1f"),
+                   WallFrames,AvgMs,AvgFps);
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+        const FKerbView& V=Views[Stage];
+        const double D=V.StationM*100.;
+        const FVector2D Center2D=Route.At(D);
+        const FVector2D Fwd2D=(Route.At(D+200.)-Route.At(D-200.)).GetSafeNormal();
+        const FVector2D Right2D(-Fwd2D.Y,Fwd2D.X);
+        const TourDrive::FProjection Proj=Route.Project(Center2D);
+        const double HalfW=TourCircuit::FLayout::Width(Proj.Edge);
+        const double AnchorLat=V.EdgeSide==0 ? 0. : V.EdgeSide*HalfW;
+        const FVector Anchor(Center2D+Right2D*AnchorLat,0.);
+        const FVector Fwd3(Fwd2D.X,Fwd2D.Y,0.);
+        const FVector Right3(Right2D.X,Right2D.Y,0.);
+        const FRotator Facing=Fwd3.Rotation();
+        bInspect=true;
+        if (PhotoStage==Stage*2)
+        {
+            const FVector CarPos=Anchor+Right3*V.CarLatFromEdgeCm+FVector(0,0,51.);
+            SetActorLocationAndRotation(CarPos,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+            Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+            Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+            ++PhotoStage;
+        }
+        const FVector CamPos=Anchor+Fwd3*V.CamAheadCm+Right3*V.CamLatCm+FVector(0,0,V.CamHeightCm);
+        const FVector LookAt=Anchor+Fwd3*V.LookAheadCm+Right3*V.LookLatCm+FVector(0,0,V.LookHeightCm);
+        Camera->SetWorldLocationAndRotation(CamPos,(LookAt-CamPos).Rotation());
+        Camera->SetFieldOfView(V.Fov);
+        if (Time>1.6*Stage+1.35 && PhotoStage==Stage*2+1)
+        {
+            ++PhotoStage;
+            FString OutDir=FPaths::ProjectSavedDir()/TEXT("KerbGrassShots");
+            FParse::Value(FCommandLine::Get(),TEXT("TourOutput="),OutDir,false);
+            IFileManager::Get().MakeDirectory(*OutDir,true);
+            const FString ShotPath=OutDir/(FString(V.Name)+TEXT(".png"));
+            FScreenshotRequest::RequestScreenshot(ShotPath,false,false);
+            UE_LOG(LogTemp,Display,TEXT("TOUR KERBGRASS SHOT %s"),*ShotPath);
+        }
+    }
+    else if (bCircuitPhotos)
     {
         struct FView { double Station,Yaw,Pitch,Range,Fov; };
         static constexpr FView Views[]={
@@ -1999,7 +2086,7 @@ void ATourDriver::Tick(float Dt)
         Elevation=FMath::Clamp(Elevation+Dt*48*(Stick(Axis(EKeys::Gamepad_RightY))+Down(EKeys::Up)-Down(EKeys::Down)),3.f,78.f);
         Distance=FMath::Clamp(Distance+Dt*380*(Down(EKeys::PageDown)-Down(EKeys::PageUp)),395.f,1700.f);
     }
-    if (!bCircuitPhotos && (bPhoto || bInspect))
+    if (!bCircuitPhotos && !bKerbGrassPhotos && (bPhoto || bInspect))
     {
         const FRotator Aim(-Elevation,GetActorRotation().Yaw+Azimuth,0);
         // The GT3 chassis origin sits at its CG, 34.5 cm behind the body's

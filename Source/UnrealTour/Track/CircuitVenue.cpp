@@ -1,5 +1,6 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
+#include "CircuitVerge.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
@@ -52,7 +53,8 @@ namespace TourCircuit
 {
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections,
-               UProceduralMeshComponent* Structures, const FVenueCollisionSink* CollisionSink)
+               UProceduralMeshComponent* Structures, const FVenueCollisionSink* CollisionSink,
+               FVenueGroundMask* GroundMask)
 {
     TArray<uint8> Data;
     if (!FFileHelper::LoadFileToArray(Data,*(FPaths::ProjectContentDir()/TEXT("Silverstone/Venue.bin")))) return false;
@@ -134,6 +136,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             Batch.Indices[I]+=Start;
         }
         if (bGlass) continue;
+        if (GroundMask) GroundMask->MarkVenueLayer(Id, Batch);
         // Exactly the flat driving surfaces in BuildSilverstoneVenue.py (sand,
         // kerbs, pit lane, paved runoff and sand borders). No walls or props.
         const bool bGround=Role==TourTrackCollision::EVenueLayerRole::Ground;

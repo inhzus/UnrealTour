@@ -145,25 +145,41 @@ return saturate(polish + skid + kerbScrub + .38 * debris);
 output(shader(-250, -420, 'Aggregate, resurfacing and abraded paint', """
 float edge = abs(Road.y);
 float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
-float grain = 0.96 + 0.38 * (Fine - 0.5) + 0.36 * (Stone - 0.5) + 0.28 * (Macro - 0.5) + 0.18 * (Patch - 0.5) + 0.08 * (Streak - 0.5);
+float isKerb = smoothstep(7.48, 7.54, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.44, 9.50, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float tarmacGrain = 0.96 + 0.38 * (Fine - 0.5) + 0.36 * (Stone - 0.5) + 0.28 * (Macro - 0.5) + 0.18 * (Patch - 0.5) + 0.08 * (Streak - 0.5);
+// Tighter molded-concrete micro-grain on painted FIA kerbs (avoids coarse blotchy speckles).
+float kerbGrain = 0.97 + 0.14 * (Fine - 0.5) + 0.12 * (Stone - 0.5) + 0.10 * (Macro - 0.5);
+float grain = lerp(tarmacGrain, kerbGrain, isKerb);
 // Subtle road crown brightness and weathered outer gutter dusting.
 float crown = 1.04 - 0.085 * smoothstep(2.2, 7.3, edge);
-// Tyre-scuffed white track edge lines and chipped paint on kerb shoulders.
+// Tyre-scuffed white track edge lines and chipped concrete on kerb shoulders/crests.
 float chipNoise = Stone + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear;
 float whiteLineChip = smoothstep(0.60, 0.86, chipNoise) * smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
-float kerbChip = smoothstep(0.66, 0.90, chipNoise) * smoothstep(7.48, 7.62, edge) * (1.0 - smoothstep(8.55, 8.70, edge));
-float3 binder = lerp(float3(.085,.083,.082), float3(.225,.212,.198), step(7.50, edge));
+float kerbChip = smoothstep(0.70, 0.92, chipNoise) * smoothstep(7.52, 7.66, edge) * (1.0 - smoothstep(8.46, 8.56, edge));
+float3 binder = lerp(float3(.085,.083,.082), float3(.245,.232,.215), step(7.50, edge));
 // Weathered runway-style escape chevrons with tarmac aggregate visible through paint.
 float apron = edge - 9.57;
 float bars = abs(frac((Road.x + apron * 0.82) / 6.0) - 0.5);
 float aa = clamp(fwidth(bars), 0.002, 0.2);
 float hatch = (1.0 - smoothstep(0.135 - aa, 0.135 + aa, bars)) * smoothstep(0.85, 1.05, apron);
 float3 escapeStripe = lerp(Tint, float3(0.48, 0.50, 0.46), hatch * (0.76 + 0.20 * (Fine - 0.5)));
-float3 coat = lerp(escapeStripe, binder, saturate(whiteLineChip * 0.55 + kerbChip * 0.72));
-// Concrete kerb block joints every 2 m and drainage slots along the kerb face.
+float3 coat = lerp(escapeStripe, binder, saturate(whiteLineChip * 0.55 + kerbChip * 0.48));
+// Green Silverstone anti-cut astroturf mat weave & subtle dirt dusting near verge edge.
+float astroWeave = 0.90 + 0.18 * sin(Road.x * 26.0) * sin(edge * 34.0) + 0.16 * (Fine - 0.5);
+coat = lerp(coat, coat * lerp(astroWeave, 1.0, saturate(fwidth(Road.x) * 6.0)), isAstro);
+float outerDust = smoothstep(9.38, 9.57, edge) * (0.35 + 0.45 * Macro);
+coat = lerp(coat, float3(0.17, 0.145, 0.105), outerDust * 0.38);
+// Synchronized 3-ribs-per-2m sawtooth kerb trough AO, mortar contact seams & 2 m block joints.
+float ribPhase = frac(Road.x * 1.5);
+float ribTrough = (1.0 - smoothstep(0.0, 0.10, ribPhase)) + smoothstep(0.90, 1.0, ribPhase);
+float ribCrest = smoothstep(0.24, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.48, ribPhase));
+float ribFade = 1.0 - smoothstep(0.06, 0.40, fwidth(Road.x));
+float lipCrease = (1.0 - smoothstep(0.0, 0.040, abs(edge - 7.505))) + 1.00 * (1.0 - smoothstep(0.0, 0.048, abs(edge - 8.525)));
 float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
 float groove = (1.0 - smoothstep(0.0, 0.022, key)) * (1.0 - smoothstep(0.01, 0.12, fwidth(Road.x)));
-coat *= 1.0 - 0.44 * groove * step(7.50, edge) * step(edge, 8.55);
+coat *= 1.0 - saturate(0.38 * groove + 0.055 * ribTrough * ribFade + 0.24 * lipCrease) * isKerb;
+coat *= 1.0 + 0.045 * ribCrest * ribFade * isKerb;
 // Slotted drainage channels in the black curb reveal and concrete apron.
 float drain = max(1.-smoothstep(.043,.067,abs(edge-8.60)),(1.-smoothstep(.042,.065,abs(edge-9.49))) * step(Tint.g,.3));
 float slot = abs(frac(10.*Road.x)-.5);
@@ -185,7 +201,7 @@ float fracture = abs(Patch + .090 * (Macro-.5) + .035 * (Stone-.5) - .412);
 float tar = (1.-smoothstep(.002,.013,fracture)) * smoothstep(.42,.72,Macro) * onRoad;
 float repair = smoothstep(.45,.56,Patch+.05*(Macro-.5)) * onRoad;
 coat *= (1.-.4*tar) * lerp(float3(1.,.992,.983),float3(.845,.864,.887),repair);
-float rubberDark = lerp(.61,.79,onRoad);
+float rubberDark = lerp(.55,.79,onRoad);
 return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.31 * seam - 0.36 * transverse) * (1.0 - 0.78 * marbles);
 """, 3, Tint=paint, Road=uv, Fine=fine, Stone=stone, Patch=patch, Streak=streak, Wear=rubber, Lane=line, Macro=macro), 'BASE_COLOR')
 # Dry rubber modifies microfacet roughness within the existing wear field.
@@ -194,19 +210,29 @@ return coat * grain * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.31 * seam - 
 output(node('Constant', -260, 215, r=.34), 'SPECULAR')
 output(shader(-240, 80, 'Dry tyre polish and painted kerbs', """
 float edge = abs(Road.y);
-float isKerb = smoothstep(7.45, 7.58, edge) * (1.0 - smoothstep(8.50, 8.64, edge));
+float isKerb = smoothstep(7.46, 7.56, edge) * (1.0 - smoothstep(8.50, 8.60, edge));
+float isAstro = smoothstep(8.66, 8.74, edge) * (1.0 - smoothstep(9.44, 9.52, edge));
 float isPaint = smoothstep(7.28, 7.42, edge) * (1.0 - smoothstep(9.55, 9.70, edge));
-float baseRough = lerp(.78 + .11 * smoothstep(3.5,7.2,edge), .62, isKerb*.75 + isPaint*.25);
-float polish = smoothstep(.02,.92,Wear) * lerp(.24,.11,isKerb);
-return clamp(baseRough - polish + (Fine-.5)*.15 + (Macro-.5)*.10, .40, .96);
+float ribPhase = frac(Road.x * 1.5);
+float ribCrest = smoothstep(0.18, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.52, ribPhase));
+float baseRough = lerp(.78 + .11 * smoothstep(3.5,7.2,edge), .58 - .10 * ribCrest, isKerb*.85 + isPaint*.15);
+baseRough = lerp(baseRough, .86, isAstro * .80);
+float polish = smoothstep(.02,.92,Wear) * lerp(.24,.12,isKerb);
+return clamp(baseRough - polish + (Fine-.5)*.14 + (Macro-.5)*.09, .38, .96);
 """, 1, Road=uv, Fine=fine, Wear=rubber, Macro=macro), 'ROUGHNESS')
 output(shader(-250, 410, 'Stone and kerb relief', """
 float edge = abs(Road.y);
-float scale = lerp(0.85, 0.40, smoothstep(7.45, 7.60, edge) * (1.0 - smoothstep(8.55, 8.70, edge)));
-float joint = frac(.5 * Road.x+.5)-.5;
-float relief = sign(joint) * (1. - smoothstep(.003,.023,abs(joint))) * step(7.50,edge) * step(edge,8.53);
-float nx = (Fine - .5)*scale + (Macro-.5)*.21 + .46*relief * (1.-smoothstep(.02,.13,fwidth(Road.x)));
-float ny = (GrainY - 0.5) * scale + (Patch - 0.5) * 0.14;
+float isKerb = smoothstep(7.48, 7.56, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
+float scale = lerp(0.85, 0.28, isKerb);
+float joint = frac(.5 * Road.x + .5) - .5;
+float relief = sign(joint) * (1. - smoothstep(.003,.023,abs(joint))) * isKerb;
+// Subtle synchronized 3-ribs-per-2m concrete micro-bevel normal (lets real 3D geometry carry sun shading cleanly).
+float ribPhase = frac(Road.x * 1.5);
+float ribRamp = (1.0 - smoothstep(0.0, 0.33, ribPhase)) * 0.09 - smoothstep(0.33, 0.95, ribPhase) * 0.04;
+float ribFade = 1.0 - smoothstep(0.06, 0.42, fwidth(Road.x));
+float lipEdge = (1.0 - smoothstep(0.0, 0.05, abs(edge - 7.54))) * 0.20 - (1.0 - smoothstep(0.0, 0.06, abs(edge - 8.48))) * 0.20;
+float nx = (Fine - .5)*scale + (Macro-.5)*.18 + (.46*relief + ribRamp * isKerb) * ribFade;
+float ny = (GrainY - 0.5) * scale + (Patch - 0.5) * 0.12 + lipEdge * sign(Road.y) * ribFade;
 return normalize(float3(nx, ny, 1.0));
 """, 3, Road=uv, Fine=fine, GrainY=stone, Macro=macro, Patch=patch), 'NORMAL')
 save()
@@ -267,7 +293,9 @@ struct LandNoise {
 LandNoise n;
 float2 uv = UV;
 float turfMask = saturate(Mask.x);
-float hillFactor = saturate(Mask.y);
+// Unified collision-free UV1.y: +EdgeDirtFactor near trackside borders, -hillFactor on distant hills.
+float edgeDirt = saturate(Mask.y);
+float hillFactor = saturate(-Mask.y);
 
 // Organic irregular Voronoi countryside pastures with multi-scale organic boundary feathering
 float2 warp = (float2(n.FBM(uv * 0.0028 + 4.7), n.FBM(uv * 0.0028 + 29.3)) - 0.5) * 165.
@@ -320,35 +348,71 @@ float hillWood = smoothstep(0.30, 0.78, n.FBM(uv * 0.0065 + 7.1));
 float3 hillCol = lerp(float3(0.060, 0.092, 0.038), float3(0.036, 0.062, 0.028), hillWood);
 field = lerp(field, hillCol, hillFactor * 0.62);
 
-// Manicured Silverstone parkland infield & verge turf: natural desaturated UK summer olive-green,
-// subtle wide mower stripes, and warm dry-clover patches (zero plastic neon green).
-float macroTurf = n.FBM(uv * 0.0082 + 4.1);
-float midTurf = n.FBM(uv * 0.034 + 12.7);
-float dryPatch = smoothstep(0.46, 0.82, n.FBM(uv * 0.0058 + 21.3));
-float3 baseGrass = float3(0.072, 0.106, 0.036);
-float3 grass = baseGrass * (0.74 + 0.50 * macroTurf) * (0.86 + 0.28 * midTurf);
-grass = lerp(grass, float3(0.132, 0.132, 0.056), dryPatch * 0.46);
-// Subtle stadium-style wide mown bands (16 m pitch) aligned with Hamilton Straight
-float mow = sin(dot(uv, float2(0.96, 0.28)) * 0.39);
-grass *= 1.0 + 0.055 * mow * (0.45 + 0.55 * macroTurf);
-grass *= lerp(float3(1.0, 1.0, 1.0), Tint / max(float3(0.112, 0.183, 0.055), 0.001), 0.38);
+// Manicured Silverstone parkland infield & verge turf calibrated to match
+// the muted Northamptonshire Voronoi outfield pastures (zero bright seam),
+// with synchronized near-field micro-blades, mower stripes & worn-earth seams.
+float macro = n.FBM(uv * 0.014 + 4.1);
+float dry = smoothstep(0.48, 0.80, n.FBM(uv * 0.0095 + 21.3));
+float medClump = n.FBM(uv * 0.11 + 7.7);
+float fineTurf = n.FBM(uv * 0.85 + 19.4);
+float detailFade = 1.0 - smoothstep(0.04, 0.28, length(fwidth(uv)));
+float microBlade = n.VN(uv * 6.5 + float2(n.VN(uv * 2.2) * 0.6, 3.1));
+float microSpeck = n.VN(uv * 16.0 + 7.3);
+float thatch = smoothstep(0.54, 0.84, n.FBM(uv * 0.38 + 3.2));
+float stripeWave = sin(dot(uv, float2(0.89, 0.456)) * 0.5712); // ~5.5 m parallel mower stripes
+float stripe = 1.0 + 0.095 * smoothstep(-0.62, 0.62, stripeWave) - 0.0475;
+
+// Darkened ~30% vs initial 40ea766 palette so post-grain parkland luminance
+// matches Voronoi lowland pasture & M_GrassTuft seamlessly (no 1.7x step).
+float3 deepTurf = float3(0.046, 0.076, 0.023);
+float3 midTurf  = float3(0.070, 0.102, 0.031);
+float3 dryOlive = float3(0.114, 0.116, 0.045);
+float3 dryStraw = float3(0.148, 0.126, 0.066);
+float3 wornSoil = float3(0.102, 0.084, 0.058);
+float3 dampSoil = float3(0.060, 0.052, 0.035);
+
+float3 grass = lerp(deepTurf, midTurf, saturate(macro * 0.72 + medClump * 0.42));
+grass = lerp(grass, dryOlive, dry * 0.52);
+grass = lerp(grass, dryStraw, thatch * (0.22 + 0.28 * dry));
+float bladeMod = lerp(1.0, 0.80 + 0.28 * microBlade + 0.16 * microSpeck, detailFade);
+grass *= (0.86 + 0.28 * fineTurf) * bladeMod * stripe;
+grass *= lerp(float3(1.0, 1.0, 1.0), Tint / max(float3(0.112, 0.183, 0.055), 0.001), 0.28);
+
+// Crisp organic dry-earth & pebble transition only along immediate kerb/apron/gravel seams.
+float edgeNoise = n.FBM(uv * 1.15 + 11.7);
+float edgeWear = saturate(edgeDirt * (0.78 + 0.55 * edgeNoise) - 0.18 * (1.0 - edgeDirt));
+float grit = lerp(1.0, 0.76 + 0.48 * microSpeck, detailFade);
+float3 soilCol = lerp(dampSoil, wornSoil, saturate(0.40 + 0.55 * fineTurf + 0.30 * (edgeNoise - 0.5))) * grit;
+grass = lerp(grass, soilCol, smoothstep(0.28, 0.85, edgeWear));
 
 float blend = smoothstep(0.18, 0.82, turfMask);
 return lerp(field, grass, blend);
 """, 3, UV=uv, Tint=tint, Mask=uv1)
 output(shader(-430, -310, 'Turf, hedgerow and crop grain', """
-float grain = 0.68 + 0.44 * (Blade - 0.5) + 0.36 * (Pebble - 0.5) + 0.34 * (Tuft - 0.5) + 0.18 * (Patch - 0.5);
-return max(Land * grain, 0.);
-""", 3, Land=land, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'BASE_COLOR')
+float turfMask = smoothstep(0.18, 0.82, saturate(Mask.x));
+float farmGrain = 0.68 + 0.44 * (Blade - 0.5) + 0.36 * (Pebble - 0.5) + 0.34 * (Tuft - 0.5) + 0.18 * (Patch - 0.5);
+// Subtle grain so high-frequency HLSL grass fibers carry crisp near detail without blurry sponge tiling.
+float turfGrain = 0.92 + 0.16 * (Blade - 0.5) + 0.18 * (Pebble - 0.5) + 0.12 * (Tuft - 0.5);
+return max(Land * lerp(farmGrain, turfGrain, turfMask), 0.);
+""", 3, Land=land, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch, Mask=uv1), 'BASE_COLOR')
 output(shader(-410, 120, 'Turf and crop relief', """
-float nx = (Blade - 0.5) * 0.55 + (Pebble - 0.5) * 0.25 + (Patch - 0.5) * 0.10;
-float ny = (Tuft - 0.5) * 0.60 + (Blade - 0.5) * 0.20;
-return normalize(float3(nx, ny, 1.35));
+float nx = (Blade - 0.5) * 0.60 + (Pebble - 0.5) * 0.28 + (Patch - 0.5) * 0.10;
+float ny = (Tuft - 0.5) * 0.60 + (Blade - 0.5) * 0.22 + (Pebble - 0.5) * 0.16;
+return normalize(float3(nx, ny, 1.25));
 """, 3, Blade=blade, Pebble=pebble, Tuft=tuft, Patch=patch), 'NORMAL')
 output(shader(-280, 440, 'Verge roughness', """
-return clamp(0.93 + (Pebble - 0.5) * 0.07, 0.84, 0.99);
-""", 1, Pebble=pebble), 'ROUGHNESS')
-output(node('Constant', -280, 620, r=.12), 'SPECULAR')
+float turfMask = smoothstep(0.18, 0.82, saturate(Mask.x));
+float edgeDirt = saturate(Mask.y);
+float stripeWave = sin(dot(UV, float2(0.89, 0.456)) * 0.5712);
+float stripeRough = -0.045 * smoothstep(-0.65, 0.65, stripeWave);
+float baseRough = lerp(0.93, 0.87 + stripeRough, turfMask);
+return clamp(baseRough + edgeDirt * 0.07 + (Patch - 0.5) * 0.10 + (Pebble - 0.5) * 0.08, 0.74, 0.98);
+""", 1, UV=uv, Pebble=pebble, Patch=patch, Mask=uv1), 'ROUGHNESS')
+output(shader(-280, 620, 'Verge specular', """
+float turfMask = smoothstep(0.18, 0.82, saturate(Mask.x));
+float edgeDirt = saturate(Mask.y);
+return lerp(0.12, lerp(0.18, 0.12, edgeDirt), turfMask);
+""", 1, Mask=uv1), 'SPECULAR')
 save()
 
 mat = material('M_Highlands')

@@ -46,6 +46,12 @@ public:
 	static void ConfigureCameraPostProcess(FPostProcessSettings& PP);
 
 	/**
+	 * Configures calibrated ACES tone mapping, manual studio exposure, optical bloom,
+	 * and high-quality Lumen GI/reflections for the dark-studio Vehicle Showroom.
+	 */
+	static void ConfigureShowroomPostProcess(FPostProcessSettings& PP);
+
+	/**
 	 * Attaches an under-chassis contact AO and four-tire grounding decal tightly
 	 * beneath the vehicle footprint, and prevents decal projection onto the car itself.
 	 */

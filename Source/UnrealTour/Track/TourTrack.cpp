@@ -124,7 +124,7 @@ void ATourTrack::PostInitializeComponents()
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
 
-    FBatch Road, Trim, Windows, Groves, Verge;
+    FBatch Road, Trim, Windows, InfieldPaving, Verge;
     // Optional level runway. Reuse the normal static ground, sky and material.
     if (FParse::Param(FCommandLine::Get(),TEXT("TourStraight")))
     {
@@ -147,7 +147,7 @@ void ATourTrack::PostInitializeComponents()
     TArray<int32> GroundSections;
     if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
-    Countryside(Course,LandscapeMesh,TreeSites,Verge,Groves);
+    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);
@@ -160,10 +160,11 @@ void ATourTrack::PostInitializeComponents()
     Windows.Publish(LandscapeMesh,false,2);
     LandscapeMesh->SetMaterial(1,Surface);
     LandscapeMesh->SetMaterial(2,Surface);
-    if (auto* Foliage=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Grove.M_Grove")))
+    if (!InfieldPaving.Indices.IsEmpty())
     {
-        Groves.Publish(LandscapeMesh,false,3);
-        LandscapeMesh->SetMaterial(3,Foliage);
+        InfieldPaving.Publish(LandscapeMesh,false,3);
+        auto* PavingMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_InfieldPaving.M_InfieldPaving"));
+        LandscapeMesh->SetMaterial(3,PavingMat ? PavingMat : Surface);
     }
     // CreateMeshSection rebuilds the entire body. Enable the imported sections
     // immediately before the final publish to cook all driving surfaces once.

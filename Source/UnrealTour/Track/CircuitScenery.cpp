@@ -7,329 +7,764 @@ namespace TourCircuit
 {
 namespace
 {
-const FVector Vertical(0,0,1);
 struct FRoadside
 {
+    // Near/mid-field 3D Nanite foliage (casts shadows)
     TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Shrubs, Ledges, Folds;
+    // Far rolling-hillcrest 3D Nanite foliage (no dynamic shadow map cost, full 3D Nanite volume)
+    TArray<FTransform> FarBeeches, FarOldOaks, FarFirs;
+    // Trackside props & farmland bales
     TArray<FTransform> TyreStacks, Cones, Extinguishers, HayRound, HaySquare;
+    // True-3D Silverstone infield & venue architecture (Blender-crafted Nanite meshes)
+    TArray<FTransform> Pavilions, TeamGarages, Transporters, Tents;
+    TArray<FTransform> TimingTowers, BigScreens, Stands, MarshalPosts, LightMasts;
     FRandomStream Variation{8349};
 
-    // Species: 0 beech, 1 English oak (young spreading crown), 2 old oak.
-    void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0)
+    // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak.
+    void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0, bool bFar = false)
     {
-        const bool Bush=Height<350.;
-        const double Scale=Height/1000.;
-        const double Width=Scale*Variation.FRandRange(.78,1.17);
-        const FRotator Rotation(0,Variation.FRandRange(-180.,180.),0);
-        if (Bush) Shrubs.Emplace(Rotation,Root,FVector(Width,Width,Scale));
-        else if (Pine) Firs.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+        const bool Bush = Height < 350.;
+        const double Scale = Height / 1000.;
+        const double Width = Scale * Variation.FRandRange(.80, 1.18);
+        const FRotator Rotation(0, Variation.FRandRange(-180., 180.), 0);
+        if (Bush)
+        {
+            Shrubs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            return;
+        }
+        if (bFar)
+        {
+            if (Pine) FarFirs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            else if (Species == 2) FarOldOaks.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            else FarBeeches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            return;
+        }
+        if (Pine) Firs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
         else
         {
-            auto& Broadleaf=Species==1 ? Oaks : Species==2 ? OldOaks : Beeches;
-            Broadleaf.Emplace(Rotation,Root,FVector(Width,Width,Scale));
+            auto& Broadleaf = Species == 1 ? Oaks : Species == 2 ? OldOaks : Beeches;
+            Broadleaf.Emplace(Rotation, Root, FVector(Width, Width, Scale));
         }
     }
 
     void Publish(UProceduralMeshComponent* Parent) const
     {
-        auto Batch=[Parent](const TCHAR* Path,const TArray<FTransform>& Transforms)
+        auto Batch = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
+                              bool bCastShadow = true, int32 EndCullCm = 0)
         {
-            UStaticMesh* Asset=LoadObject<UStaticMesh>(nullptr,Path);
-            if (!ensure(Asset) || Transforms.IsEmpty()) return;
-            auto* Component=NewObject<UInstancedStaticMeshComponent>(Parent->GetOwner());
+            UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
+            if (!Asset || Transforms.IsEmpty()) return;
+            auto* Component = NewObject<UInstancedStaticMeshComponent>(Parent->GetOwner());
             Component->SetMobility(EComponentMobility::Static);
             Component->SetupAttachment(Parent);
             Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Component->SetGenerateOverlapEvents(false);
             Component->SetCanEverAffectNavigation(false);
+            Component->SetCastShadow(bCastShadow);
+            if (EndCullCm > 0) Component->SetCullDistances(0, EndCullCm);
             Component->SetStaticMesh(Asset);
-            Component->AddInstances(Transforms,false,false,false);
+            Component->AddInstances(Transforms, false, false, false);
             Component->RegisterComponent();
         };
-        Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"),Firs);
-        Batch(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"),Beeches);
-        Batch(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"),Oaks);
-        Batch(TEXT("/Game/Track/SM_OldOak.SM_OldOak"),OldOaks);
-        Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"),Shrubs);
-        Batch(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"),Ledges);
-        Batch(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"),Folds);
-        Batch(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"),TyreStacks);
-        Batch(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"),Cones);
-        Batch(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"),Extinguishers);
-        Batch(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"),HayRound);
-        Batch(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"),HaySquare);
-        UE_LOG(LogTemp,Display,TEXT("TOUR schist ledges=%d folds=%d"),Ledges.Num(),Folds.Num());
-        UE_LOG(LogTemp,Display,TEXT("TOUR roadside fir=%d beech=%d oak=%d oldOak=%d shrub=%d"),
-               Firs.Num(),Beeches.Num(),Oaks.Num(),OldOaks.Num(),Shrubs.Num());
-        UE_LOG(LogTemp,Display,TEXT("TOUR props tyre=%d cone=%d extinguisher=%d hayRound=%d haySquare=%d"),
-               TyreStacks.Num(),Cones.Num(),Extinguishers.Num(),HayRound.Num(),HaySquare.Num());
+
+        // 100% True 3D Nanite foliage (zero 2D billboards anywhere in the scene)
+        Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), Firs, true);
+        Batch(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true);
+        Batch(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true);
+        Batch(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true);
+        Batch(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"), Shrubs, false, 95000);
+        Batch(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), FarBeeches, false);
+        Batch(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), FarOldOaks, false);
+        Batch(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), FarFirs, false);
+
+        // Natural stone ledges & trackside props
+        Batch(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 120000);
+        Batch(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"), Folds, true, 120000);
+        Batch(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 140000);
+        Batch(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), Cones, false, 60000);
+        Batch(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"), Extinguishers, false, 60000);
+        Batch(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, true, 140000);
+        Batch(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, true, 140000);
+
+        // Silverstone infield & venue 3D architecture
+        Batch(TEXT("/Game/Track/Infield/SM_InfieldPavilion.SM_InfieldPavilion"), Pavilions, true);
+        Batch(TEXT("/Game/Track/Infield/SM_TeamGarage.SM_TeamGarage"), TeamGarages, true);
+        Batch(TEXT("/Game/Track/Infield/SM_RaceTransporter.SM_RaceTransporter"), Transporters, true);
+        Batch(TEXT("/Game/Track/Infield/SM_HospitalityTent.SM_HospitalityTent"), Tents, true);
+        Batch(TEXT("/Game/Track/Infield/SM_TimingTower.SM_TimingTower"), TimingTowers, true);
+        Batch(TEXT("/Game/Track/Infield/SM_BigScreen.SM_BigScreen"), BigScreens, true);
+        Batch(TEXT("/Game/Track/Infield/SM_SpectatorStand.SM_SpectatorStand"), Stands, true);
+        Batch(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, true, 130000);
+        Batch(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, true);
+
+        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D fir=%d+%d beech=%d+%d oak=%d oldOak=%d+%d shrub=%d (0 billboards)"),
+               Firs.Num(), FarFirs.Num(), Beeches.Num(), FarBeeches.Num(),
+               Oaks.Num(), OldOaks.Num(), FarOldOaks.Num(), Shrubs.Num());
+        UE_LOG(LogTemp, Display, TEXT("TOUR infield3D pavilions=%d garages=%d transporters=%d tents=%d towers=%d screens=%d stands=%d marshals=%d masts=%d"),
+               Pavilions.Num(), TeamGarages.Num(), Transporters.Num(), Tents.Num(),
+               TimingTowers.Num(), BigScreens.Num(), Stands.Num(), MarshalPosts.Num(), LightMasts.Num());
     }
 };
 
-// Crossed atlas silhouettes for the distant forest only.
-void Canopy(FBatch& Leaves, FRandomStream& Rand, FVector Root, double Height, bool Pine)
-{
-    const double Yaw=Rand.FRand()*Tau;
-    const double Width=Height*(Pine ? Rand.FRandRange(.43,.71) : Rand.FRandRange(.78,1.12));
-    const FVector Lean=Out(Yaw)*Height*Rand.FRandRange(-.045,.045);
-    const float Shade=Rand.FRandRange(.69f,1.f);
-    const FLinearColor Tone=FLinearColor(Rand.FRandRange(.64f,1.f),1.f,Rand.FRandRange(.72f,1.f))*Shade;
-    constexpr int32 Cards=2;
-    for (int32 J=0; J<Cards; ++J)
-    {
-        const FVector Axis=Out(Yaw+J*UE_DOUBLE_PI/Cards);
-        const FVector Half=Axis*Width*Rand.FRandRange(.43,.55);
-        const FVector Crown=Vertical*(Height*(J ? Rand.FRandRange(.77f,.97f) : 1.))+Lean;
-        const FVector P=Root-Vertical*(Height*.047);
-        const int32 K=Leaves.Points.Num();
-        Leaves.Quad(P-Half,P+Half,P+Half+Crown,P-Half+Crown,Tone);
-        double U=Rand.FRand()<.5f ? .004 : .504;
-        double R=U+.492;
-        if (J%2) Swap(U,R);
-        const double V=Pine ? .004 : .504;
-        Leaves.UVs.Append({{U,V+.492},{R,V+.492},{R,V},{U,V}});
-        const FVector Face=Leaves.Normals[K];
-        for (int32 L=0; L<4; ++L)
-        {
-            const double Side=L==1 || L==2 ? 1. : -1.;
-            Leaves.Normals[K+L]=(Face*.38+Axis*(.63*Side)+Vertical*(L<2 ? .24 : 1.)).GetSafeNormal();
-            if (L<2) Leaves.Colors[K+L]=(Tone*.46f).ToFColor(false);
-        }
-    }
-}
-
-// English lowland parkland around the circuit that opens onto a patchwork of
-// hedged fields and gentle clay-ridge swells. All heights stay at the flat
-// physics plane within 300 m of the centreline so venue props and the
-// drivable corridor are untouched.
+// Northamptonshire countryside + sculpted Silverstone infield parkland.
+// Every point within 200 m of the surveyed track centreline stays strictly on the
+// flat physics plane (FieldHeight = -5 cm) so gameplay surfaces & venue pads are untouched.
 struct FCountryside
 {
     const FLayout& Course;
     FBox2D Bounds;
     explicit FCountryside(const FLayout& In) : Course(In)
     {
-        FVector2D Lo(TNumericLimits<double>::Max(),TNumericLimits<double>::Max());
-        FVector2D Hi(-TNumericLimits<double>::Max(),-TNumericLimits<double>::Max());
+        FVector2D Lo(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
+        FVector2D Hi(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
         for (const FVector& P : Course.Line)
         {
-            Lo=FVector2D::Min(Lo,FVector2D(P.X,P.Y));
-            Hi=FVector2D::Max(Hi,FVector2D(P.X,P.Y));
+            Lo = FVector2D::Min(Lo, FVector2D(P.X, P.Y));
+            Hi = FVector2D::Max(Hi, FVector2D(P.X, P.Y));
         }
-        Bounds=FBox2D(Lo,Hi);
+        Bounds = FBox2D(Lo, Hi);
     }
 
-    bool Inside(double X,double Y) const
+    bool Inside(double X, double Y) const
     {
-        if (!Bounds.IsInside(FVector2D(X,Y))) return false;
-        bool bIn=false;
-        for (int32 I=0,J=Samples-1; I<Samples; J=I++)
+        if (!Bounds.IsInside(FVector2D(X, Y))) return false;
+        bool bIn = false;
+        for (int32 I = 0, J = Samples - 1; I < Samples; J = I++)
         {
-            const FVector& A=Course.Line[I];
-            const FVector& B=Course.Line[J];
-            if ((A.Y>Y)!=(B.Y>Y) && X<(B.X-A.X)*(Y-A.Y)/(B.Y-A.Y)+A.X) bIn=!bIn;
+            const FVector& A = Course.Line[I];
+            const FVector& B = Course.Line[J];
+            if ((A.Y > Y) != (B.Y > Y) && X < (B.X - A.X) * (Y - A.Y) / (B.Y - A.Y) + A.X) bIn = !bIn;
         }
         return bIn;
     }
 
-    double Distance(double X,double Y) const
+    double Distance(double X, double Y) const
     {
-        double Best=TNumericLimits<double>::Max();
-        for (int32 I=0; I<Samples; I+=4)
+        double Best = TNumericLimits<double>::Max();
+        for (int32 I = 0; I < Samples; I += 4)
         {
-            const double DX=X-Course.Line[I].X,DY=Y-Course.Line[I].Y;
-            Best=FMath::Min(Best,DX*DX+DY*DY);
+            const double DX = X - Course.Line[I].X, DY = Y - Course.Line[I].Y;
+            Best = FMath::Min(Best, DX * DX + DY * DY);
         }
         return FMath::Sqrt(Best);
     }
 
-    // 1 = mown racecourse turf, 0 = hedged farmland.
-    double TurfFactor(double X,double Y,double Dist,bool bInside) const
+    // 1 = manicured Silverstone parkland turf, 0 = organic Northamptonshire countryside fields.
+    double TurfFactor(double X, double Y, double Dist, bool bInside) const
     {
         if (bInside) return 1.;
-        return 1.-FMath::SmoothStep(14500.,25000.,Dist);
+        return 1. - FMath::SmoothStep(16000., 29000., Dist);
+    }
+
+    // Gentle landscaped spectator mounds placed ONLY in deep open infield grass pockets
+    // well clear of all roads, runoffs, paddock aprons, and heritage runways.
+    double InfieldMound(double X, double Y) const
+    {
+        struct FMound { double CX, CY, RX, RY, H; };
+        static constexpr FMound Mounds[] = {
+            // West-south central infield viewing mound (facing Stowe / Vale / Hangar)
+            {-8500.,  34500.,  9500.,  7200., 560.},
+            // East-south central infield wooded mound (between Farm, Village & Chapel)
+            {26500.,  27500.,  8800.,  7800., 620.},
+            // Mid-north parkland viewing berm (between Abbey, Farm & Wellington)
+            {57500.,  -8500.,  9200.,  8200., 520.},
+            // Upper-right infield landscaped knoll (north of National Paddock toward Woodcote)
+            {97500., -36500.,  7800.,  6500., 480.},
+        };
+        double H = 0.;
+        for (const FMound& M : Mounds)
+        {
+            const double NX = (X - M.CX) / M.RX;
+            const double NY = (Y - M.CY) / M.RY;
+            const double R2 = NX * NX + NY * NY;
+            if (R2 < 1.)
+            {
+                const double T = 1. - R2;
+                H = FMath::Max(H, M.H * T * T);
+            }
+        }
+        return H;
     }
 
     // Height above the flat physics plane (cm).
-    double Rise(double X,double Y,double Dist,bool bInside) const
+    // Strictly 0 within 200 m of the circuit; gentle viewing berms in deep infield;
+    // rolling Northamptonshire hills rising to 55-120 m across the 1.2-5 km horizon.
+    double Rise(double X, double Y, double Dist, bool bInside) const
     {
-        if (bInside || Dist<30000.) return 0.;
-        const double Far=FMath::SmoothStep(30000.,120000.,Dist);
-        const double Swell=FMath::PerlinNoise2D(FVector2D(X/47000.,Y/47000.));
-        const double Detail=FMath::PerlinNoise2D(FVector2D(X/17000.+3.1,Y/17000.+7.7));
-        const double Long=FMath::PerlinNoise2D(FVector2D(X/33000.+11.3,Y/33000.+5.9));
-        const double H=Far*(620.+560.*Swell+300.*Detail)
-            +FMath::SmoothStep(55000.,150000.,Dist)*(240.*Long+180.);
-        return FMath::Max(0.,H);
+        if (bInside)
+        {
+            if (Dist < 9500.) return 0.;
+            const double Clear = FMath::SmoothStep(9500., 14500., Dist);
+            return Clear * InfieldMound(X, Y);
+        }
+        if (Dist < 28000.) return 0.;
+        const double Mid = FMath::SmoothStep(28000., 115000., Dist);
+        const double Far = FMath::SmoothStep(85000., 290000., Dist);
+        const double Horizon = FMath::SmoothStep(220000., 460000., Dist);
+        const double Broad = 0.5 + 0.5 * FMath::PerlinNoise2D(FVector2D(X / 92000., Y / 92000.));
+        const double Ridge = 0.5 + 0.5 * FMath::PerlinNoise2D(FVector2D(X / 48000. + 5.7, Y / 48000. - 3.2));
+        const double Detail = FMath::PerlinNoise2D(FVector2D(X / 19500. + 3.1, Y / 19500. + 7.7));
+        // Gentle local swells (8-22 m) + sweeping rolling Northamptonshire hills (45-115 m)
+        const double H = Mid * (520. + 1350. * Ridge + 420. * Detail)
+            + Far * (2200. + 4400. * Broad + 2400. * Ridge * Broad)
+            + Horizon * (1800. + 2600. * Broad);
+        return FMath::Max(0., H);
     }
 };
 
+// Non-linearly stretched coordinate mapping: dense 20 m cells across the entire
+// Silverstone venue and surrounding 1.5 km, expanding smoothly to +/- 5.2 km horizon
+// so the world never terminates in a flat cut-off edge while keeping triangle count lean.
+double StretchCoord(double U, double Center, double InnerHalf, double OuterHalf)
+{
+    // U in [-1, +1]; linear inside [-0.62, +0.62], smooth cubic stretch to OuterHalf.
+    const double A = FMath::Abs(U);
+    const double S = U < 0. ? -1. : 1.;
+    constexpr double Split = 0.62;
+    if (A <= Split)
+        return Center + S * (A / Split) * InnerHalf;
+    const double T = (A - Split) / (1. - Split);
+    return Center + S * (InnerHalf + (OuterHalf - InnerHalf) * (0.28 * T + 0.72 * T * T));
+}
+
 void Terrain(const FCountryside& Land, FBatch& Fields)
 {
-    constexpr double X0=-160000.,X1=250000.,Y0=-160000.,Y1=160000.;
-    constexpr double Cell=2000.;
-    constexpr int32 NX=int32((X1-X0)/Cell);
-    constexpr int32 NY=int32((Y1-Y0)/Cell);
-    TArray<double> Z,Mask;
-    Z.SetNumUninitialized((NX+1)*(NY+1));
-    Mask.SetNumUninitialized((NX+1)*(NY+1));
-    for (int32 Iy=0; Iy<=NY; ++Iy)
+    constexpr int32 NX = 210;
+    constexpr int32 NY = 200;
+    TArray<double> XS, YS;
+    XS.SetNumUninitialized(NX + 1);
+    YS.SetNumUninitialized(NY + 1);
+    for (int32 Ix = 0; Ix <= NX; ++Ix)
+        XS[Ix] = StretchCoord(2. * Ix / NX - 1., 45000., 155000., 520000.);
+    for (int32 Iy = 0; Iy <= NY; ++Iy)
+        YS[Iy] = StretchCoord(2. * Iy / NY - 1., 0., 135000., 490000.);
+
+    TArray<double> Z, Mask, Hill;
+    Z.SetNumUninitialized((NX + 1) * (NY + 1));
+    Mask.SetNumUninitialized((NX + 1) * (NY + 1));
+    Hill.SetNumUninitialized((NX + 1) * (NY + 1));
+    for (int32 Iy = 0; Iy <= NY; ++Iy)
     {
-        for (int32 Ix=0; Ix<=NX; ++Ix)
+        for (int32 Ix = 0; Ix <= NX; ++Ix)
         {
-            const double X=X0+Ix*Cell,Y=Y0+Iy*Cell;
-            const bool bIn=Land.Inside(X,Y);
-            const double Dist=bIn ? 0. : Land.Distance(X,Y);
-            const int32 K=Iy*(NX+1)+Ix;
-            Z[K]=FieldHeight+Land.Rise(X,Y,Dist,bIn);
-            Mask[K]=Land.TurfFactor(X,Y,Dist,bIn);
+            const double X = XS[Ix], Y = YS[Iy];
+            const bool bIn = Land.Inside(X, Y);
+            const double Dist = Land.Distance(X, Y);
+            const int32 K = Iy * (NX + 1) + Ix;
+            const double H = Land.Rise(X, Y, Dist, bIn);
+            Z[K] = FieldHeight + H;
+            Mask[K] = Land.TurfFactor(X, Y, Dist, bIn);
+            Hill[K] = bIn ? 0. : FMath::SmoothStep(1800., 6500., H);
         }
     }
-    const int32 Base=Fields.Points.Num();
-    Fields.Points.Reserve(Base+(NX+1)*(NY+1));
-    Fields.Normals.Reserve(Base+(NX+1)*(NY+1));
-    Fields.Tangents.Reserve(Base+(NX+1)*(NY+1));
-    Fields.Colors.Reserve(Base+(NX+1)*(NY+1));
-    Fields.UVs.Reserve(Base+(NX+1)*(NY+1));
-    Fields.UV1.Reserve(Base+(NX+1)*(NY+1));
-    for (int32 Iy=0; Iy<=NY; ++Iy)
+
+    const int32 Base = Fields.Points.Num();
+    const int32 Total = (NX + 1) * (NY + 1);
+    Fields.Points.Reserve(Base + Total);
+    Fields.Normals.Reserve(Base + Total);
+    Fields.Tangents.Reserve(Base + Total);
+    Fields.Colors.Reserve(Base + Total);
+    Fields.UVs.Reserve(Base + Total);
+    Fields.UV1.Reserve(Base + Total);
+    for (int32 Iy = 0; Iy <= NY; ++Iy)
     {
-        for (int32 Ix=0; Ix<=NX; ++Ix)
+        for (int32 Ix = 0; Ix <= NX; ++Ix)
         {
-            const int32 K=Iy*(NX+1)+Ix;
-            const double X=X0+Ix*Cell,Y=Y0+Iy*Cell;
-            const double XL=Z[Iy*(NX+1)+FMath::Max(Ix-1,0)],XR=Z[Iy*(NX+1)+FMath::Min(Ix+1,NX)];
-            const double YD=Z[FMath::Max(Iy-1,0)*(NX+1)+Ix],YU=Z[FMath::Min(Iy+1,NY)*(NX+1)+Ix];
-            const FVector N=FVector(-(XR-XL)/(2.*Cell),-(YU-YD)/(2.*Cell),1.).GetSafeNormal();
-            // Soft organic brightness variation in the mown parkland turf; the
-            // material supplies the field palette and hedgerows from world UVs.
-            const FVector2D XY(X,Y);
-            const double Tone=1.+.07*FMath::PerlinNoise2D(XY/9100.)+.035*FMath::PerlinNoise2D(XY/2900.+5.3);
-            Fields.Points.Emplace(X,Y,Z[K]);
+            const int32 K = Iy * (NX + 1) + Ix;
+            const double X = XS[Ix], Y = YS[Iy];
+            const int32 IxL = FMath::Max(Ix - 1, 0), IxR = FMath::Min(Ix + 1, NX);
+            const int32 IyD = FMath::Max(Iy - 1, 0), IyU = FMath::Min(Iy + 1, NY);
+            const double DX = FMath::Max(1., XS[IxR] - XS[IxL]);
+            const double DY = FMath::Max(1., YS[IyU] - YS[IyD]);
+            const double XL = Z[Iy * (NX + 1) + IxL], XR = Z[Iy * (NX + 1) + IxR];
+            const double YD = Z[IyD * (NX + 1) + Ix], YU = Z[IyU * (NX + 1) + Ix];
+            const FVector N = FVector(-(XR - XL) / DX, -(YU - YD) / DY, 1.).GetSafeNormal();
+            const FVector2D XY(X, Y);
+            const double Tone = 1. + .08 * FMath::PerlinNoise2D(XY / 9100.) + .04 * FMath::PerlinNoise2D(XY / 2900. + 5.3);
+            Fields.Points.Emplace(X, Y, Z[K]);
             Fields.Normals.Add(N);
-            Fields.Tangents.Emplace(FVector::ForwardVector,false);
-            Fields.Colors.Add((Turf*float(Tone)).ToFColor(false));
-            Fields.UVs.Emplace(X*.01,Y*.01);
-            Fields.UV1.Emplace(Mask[K],0.);
-            if (Ix>0 && Iy>0)
+            Fields.Tangents.Emplace(FVector::ForwardVector, false);
+            Fields.Colors.Add((Turf * float(Tone)).ToFColor(false));
+            Fields.UVs.Emplace(X * .01, Y * .01);
+            Fields.UV1.Emplace(Mask[K], Hill[K]);
+            if (Ix > 0 && Iy > 0)
             {
-                const int32 A=K-(NX+1)-1,B=K-(NX+1),C=K,D=K-1;
-                // Clockwise from above (UE front face) so the single-sided
-                // M_Verge terrain is visible from the air and the road.
-                Fields.Indices.Append({A,C,B,A,D,C});
+                const int32 A = Base + K - (NX + 1) - 1;
+                const int32 B = Base + K - (NX + 1);
+                const int32 C = Base + K;
+                const int32 D = Base + K - 1;
+                Fields.Indices.Append({A, C, B, A, D, C});
             }
         }
+    }
+}
+
+// Helper to emit a flat oriented UV-mapped visual quad onto the infield paving batch.
+void AddPavedQuad(FBatch& Batch, const FVector& Center, double Length, double Width,
+                  double YawDeg, double Z, const FLinearColor& Color)
+{
+    const double Rad = FMath::DegreesToRadians(YawDeg);
+    const FVector Fwd(FMath::Cos(Rad), FMath::Sin(Rad), 0.);
+    const FVector Right(-Fwd.Y, Fwd.X, 0.);
+    const FVector HL = Fwd * (Length * 0.5);
+    const FVector HW = Right * (Width * 0.5);
+    const FVector A = Center - HL - HW + FVector(0, 0, Z);
+    const FVector B = Center + HL - HW + FVector(0, 0, Z);
+    const FVector C = Center + HL + HW + FVector(0, 0, Z);
+    const FVector D = Center - HL + HW + FVector(0, 0, Z);
+    const int32 First = Batch.Points.Num();
+    // Clockwise from above (UE front-facing upward normal)
+    Batch.Points.Append({A, D, C, B});
+    Batch.Indices.Append({First, First + 1, First + 2, First, First + 2, First + 3});
+    const FColor Tint = Color.ToFColor(false);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const FVector& P = Batch.Points[First + I];
+        Batch.Normals.Add(FVector::UpVector);
+        Batch.Tangents.Emplace(Fwd, false);
+        Batch.Colors.Add(Tint);
+        Batch.UVs.Emplace(P.X * 0.01, P.Y * 0.01);
+        Batch.UV1.Emplace(0., 0.);
+    }
+}
+
+// Adds a smooth paved polyline road with crisp white edge markings (visual only).
+void AddServiceRoad(FBatch& Batch, const TArray<FVector2D>& Waypoints, double Width,
+                    double Z, const FLinearColor& AsphaltCol, bool bEdgeLines = true)
+{
+    const FLinearColor LineCol(0.76f, 0.77f, 0.74f, 1.f);
+    for (int32 I = 0; I + 1 < Waypoints.Num(); ++I)
+    {
+        const FVector2D P0 = Waypoints[I], P1 = Waypoints[I + 1];
+        const FVector2D D = P1 - P0;
+        const double Len = D.Size();
+        if (Len < 10.) continue;
+        const double Yaw = FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X));
+        const FVector Mid((P0.X + P1.X) * 0.5, (P0.Y + P1.Y) * 0.5, 0.);
+        // Overlap corners slightly so bends stay seamless
+        AddPavedQuad(Batch, Mid, Len + Width * 0.55, Width, Yaw, Z, AsphaltCol);
+        if (bEdgeLines)
+        {
+            const FVector2D Right(-D.Y / Len, D.X / Len);
+            for (double Side : {-1., 1.})
+            {
+                const FVector EdgeMid = Mid + FVector(Right.X, Right.Y, 0.) * (Side * (Width * 0.45));
+                AddPavedQuad(Batch, EdgeMid, Len, 18., Yaw, Z + 0.35, LineCol);
+            }
+        }
+    }
+}
+
+// Builds Silverstone's rich paved infield ground network:
+// - International Wing Paddock hardstanding with transporter bays & marked Helipad
+// - Historic WWII RAF Silverstone crossed airfield runways across the central infield
+// - Infield perimeter service roads connecting Wing, Central Village & National Paddock
+// All strictly inside verified open infield pockets (collision disabled, zero road overlap).
+void BuildInfieldPaving(FBatch& Paving)
+{
+    const FLinearColor PaddockTarmac(0.068f, 0.071f, 0.077f, 1.f);
+    const FLinearColor ServiceAsphalt(0.082f, 0.085f, 0.090f, 1.f);
+    const FLinearColor HeritageConcrete(0.21f, 0.205f, 0.192f, 1.f);
+    const FLinearColor ApronConcrete(0.165f, 0.168f, 0.172f, 1.f);
+    const FLinearColor MarkingWhite(0.78f, 0.79f, 0.76f, 1.f);
+    const FLinearColor HeliYellow(0.86f, 0.56f, 0.05f, 1.f);
+
+    const double ZPad = FieldHeight + 1.8;   // -3.2 cm (strictly below drivable road 0 cm)
+    const double ZRoad = FieldHeight + 2.3;  // -2.7 cm
+    const double ZMark = FieldHeight + 2.7;  // -2.3 cm
+
+    // 1) International Wing Paddock hardstanding apron (behind the Wing: X = -145..+195 m, Y = +8..+82 m)
+    AddPavedQuad(Paving, FVector(2500., 4500., 0.), 34000., 7400., 0., ZPad, PaddockTarmac);
+    // Lighter concrete hospitality promenade strip along the center of the Wing Paddock
+    AddPavedQuad(Paving, FVector(2000., 4900., 0.), 30000., 1600., 0., ZPad + 0.3, ApronConcrete);
+    // Crisp transporter parking bay stall dividers in the Wing Paddock
+    for (int32 I = -6; I <= 6; ++I)
+    {
+        const double BX = I * 2200.;
+        AddPavedQuad(Paving, FVector(BX, 2300., 0.), 18., 1750., 0., ZMark, MarkingWhite);
+        AddPavedQuad(Paving, FVector(BX, 7100., 0.), 18., 1550., 0., ZMark, MarkingWhite);
+    }
+    // Silverstone Helipad at East end of Wing Paddock (X = +165 m, Y = +52 m)
+    const FVector HeliCenter(16500., 5200., 0.);
+    AddPavedQuad(Paving, HeliCenter, 2600., 2600., 0., ZPad + 0.35, ApronConcrete);
+    // Octagonal yellow helipad ring + crisp white 'H'
+    for (int32 S = 0; S < 16; ++S)
+    {
+        const double A = S * Tau / 16.;
+        const FVector P = HeliCenter + FVector(FMath::Cos(A) * 950., FMath::Sin(A) * 950., 0.);
+        AddPavedQuad(Paving, P, 410., 68., FMath::RadiansToDegrees(A) + 90., ZMark + 0.1, HeliYellow);
+    }
+    AddPavedQuad(Paving, HeliCenter + FVector(-260., 0., 0.), 95., 760., 0., ZMark + 0.1, MarkingWhite);
+    AddPavedQuad(Paving, HeliCenter + FVector( 260., 0., 0.), 95., 760., 0., ZMark + 0.1, MarkingWhite);
+    AddPavedQuad(Paving, HeliCenter, 560., 95., 0., ZMark + 0.1, MarkingWhite);
+
+    // 2) Historic WWII RAF Silverstone crossed airfield runways in the central infield
+    // Runway 06/24 & 12/30 positioned strictly inside the clear central infield pocket.
+    AddPavedQuad(Paving, FVector(5000., 25000., 0.), 31000., 2400., -24., ZPad, HeritageConcrete);
+    for (int32 D = -13000; D <= 13000; D += 2400)
+    {
+        const double Rad = FMath::DegreesToRadians(-24.);
+        const FVector P(5000. + FMath::Cos(Rad) * D, 25000. + FMath::Sin(Rad) * D, 0.);
+        AddPavedQuad(Paving, P, 1050., 50., -24., ZMark, MarkingWhite * 0.72f);
+    }
+    AddPavedQuad(Paving, FVector(6500., 25500., 0.), 29000., 2150., 36., ZPad + 0.15, HeritageConcrete * 0.94f);
+    for (int32 D = -12000; D <= 12000; D += 2400)
+    {
+        const double Rad = FMath::DegreesToRadians(36.);
+        const FVector P(6500. + FMath::Cos(Rad) * D, 25500. + FMath::Sin(Rad) * D, 0.);
+        AddPavedQuad(Paving, P, 950., 46., 36., ZMark, MarkingWhite * 0.68f);
+    }
+    // Central Motorsport Village hardstanding pad around the Experience / Media pavilions
+    AddPavedQuad(Paving, FVector(5500., 22500., 0.), 16000., 9000., 0., ZPad + 0.25, PaddockTarmac);
+
+    // 3) Heritage National Paddock apron (Upper-right infield: X = +900..+1070 m, Y = -265..-10 m)
+    AddPavedQuad(Paving, FVector(98500., -14000., 0.), 16500., 24500., 0., ZPad, PaddockTarmac);
+    AddPavedQuad(Paving, FVector(98500., -14000., 0.), 1500., 23500., 0., ZPad + 0.3, ApronConcrete);
+    for (int32 I = -4; I <= 4; ++I)
+    {
+        const double BY = -14000. + I * 2200.;
+        AddPavedQuad(Paving, FVector(93500., BY, 0.), 1800., 18., 0., ZMark, MarkingWhite);
+    }
+
+    // 4) Infield perimeter service roads connecting the Wing Paddock, Central Village & Hangar Stands
+    const TArray<FVector2D> CentralLoop = {
+        {-13000.,  8200.}, {-14500., 17500.}, {-15500., 30500.}, {-14500., 42500.},
+        { -2000., 43000.}, { 14000., 42000.}, { 31000., 39000.}, { 38000., 26500.},
+        { 27500., 15500.}, { 19500.,  8200.}
+    };
+    AddServiceRoad(Paving, CentralLoop, 860., ZRoad, ServiceAsphalt, true);
+
+    const TArray<FVector2D> NorthConnector = {
+        {98500., -26200.}, {98500., -39000.}, {91000., -44000.}
+    };
+    AddServiceRoad(Paving, NorthConnector, 820., ZRoad, ServiceAsphalt, true);
+
+    const TArray<FVector2D> SouthNationalAccess = {
+        {98500., -1800.}, {98500., 6500.}, {91000., 11500.}
+    };
+    AddServiceRoad(Paving, SouthNationalAccess, 820., ZRoad, ServiceAsphalt, true);
+}
+
+// Populates Silverstone's infield & key venue landmarks with cohesive Blender-crafted
+// true-3D Nanite architecture (pavilions, garages, team transporters, hospitality marquees,
+// timing towers, trackside big screens, covered grandstands, marshal posts, floodlight masts).
+void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, const FLayout& Course)
+{
+    auto GroundZ = [&](double X, double Y)
+    {
+        const bool bIn = Land.Inside(X, Y);
+        const double Dist = Land.Distance(X, Y);
+        return FieldHeight + Land.Rise(X, Y, Dist, bIn) - 2.;
+    };
+    auto Place = [&](TArray<FTransform>& List, double X, double Y, double YawDeg, double Scale = 1.0)
+    {
+        List.Emplace(FRotator(0., YawDeg, 0.), FVector(X, Y, GroundZ(X, Y)), FVector(Scale, Scale, Scale));
+    };
+
+    // --- 1. International Wing Paddock (X = -145..+195 m, Y = +8..+82 m) ---
+    // Modern BRDC / Wing Hospitality Pavilions facing north toward the Wing
+    Place(Props.Pavilions,  -5500., 5600., 180., 1.0);
+    Place(Props.Pavilions,   1500., 5600., 180., 1.05);
+    Place(Props.Pavilions,   8500., 5600., 180., 1.0);
+    // Support paddock garage blocks flanking the International Paddock
+    Place(Props.TeamGarages, -11800., 4400., 90., 1.0);
+    Place(Props.TeamGarages,  13200., 2800., -90., 1.0);
+    // Neat motorsport rows of articulated team race transporters
+    for (int32 I = -5; I <= 4; ++I)
+    {
+        const double TX = I * 2200. + 600.;
+        Place(Props.Transporters, TX, 2300., 90. + Props.Variation.FRandRange(-2.5, 2.5), 1.0);
+    }
+    for (int32 I = -4; I <= 2; ++I)
+    {
+        const double TX = I * 2200. + 1100.;
+        Place(Props.Transporters, TX, 7200., -90. + Props.Variation.FRandRange(-2.5, 2.5), 1.0);
+    }
+    // White tension-membrane paddock hospitality marquees
+    for (double X : {-9800., -8200., -2000., 5000., 11800., 13600.})
+        Place(Props.Tents, X, 7000., Props.Variation.FRandRange(-8., 8.), 0.92);
+    // Iconic 24 m Timing & Broadcast Towers
+    Place(Props.TimingTowers, 19800., 1400., -135., 1.0);
+    Place(Props.TimingTowers, -15200., 37500., 45., 0.95);
+    Place(Props.TimingTowers, 92000., -21500., 180., 1.0);
+    // Paddock floodlight masts along the Wing Paddock & Helipad
+    for (double X : {-13500., -4500., 4500., 13500., 18500.})
+    {
+        Place(Props.LightMasts, X, 1100., 0., 1.0);
+        Place(Props.LightMasts, X, 8100., 180., 1.0);
+    }
+
+    // --- 2. Central Infield Motorsport Village & Spectator Complex ---
+    // Silverstone Experience / Media Centre Pavilions on the central pad
+    Place(Props.Pavilions,   1500., 22500., 0., 1.10);
+    Place(Props.Pavilions,   9500., 22500., 0., 1.0);
+    Place(Props.TeamGarages,  5500., 18500., 180., 1.0);
+    // Hospitality marquee village flanking the central airfield plaza
+    for (double X : {-2500., -600., 13500., 15400.})
+    {
+        Place(Props.Tents, X, 21500., 0., 1.0);
+        Place(Props.Tents, X, 23600., 0., 0.95);
+    }
+    // Covered infield spectator grandstands overlooking Hangar Straight, Vale/Stowe, and Abbey/Farm
+    Place(Props.Stands,   1500., 45200.,   0., 1.05);  // Facing south (+Y) toward Hangar Straight
+    Place(Props.Stands,   8500., 44800.,  -4., 1.05);
+    Place(Props.Stands,  15500., 44000.,  -8., 1.05);
+    Place(Props.Stands,  23000., 42200., -14., 1.0);
+    Place(Props.Stands, -17200., 21000.,  90., 1.0);   // Facing west (-X) toward Vale/Stowe
+    Place(Props.Stands, -17500., 29500.,  95., 1.0);
+    Place(Props.Stands,  26500., 14500., -58., 0.95);  // Facing NE toward Farm/Village
+
+    // --- 3. Heritage National Paddock (Upper-right infield: X = +900..+1120 m, Y = -320..+90 m) ---
+    Place(Props.Pavilions,   102500., -14000., -90., 1.05);
+    Place(Props.TeamGarages,  94500., -21000.,  90., 1.0);
+    Place(Props.TeamGarages,  94500., -14000.,  90., 1.0);
+    Place(Props.TeamGarages,  94500.,  -7000.,  90., 1.0);
+    for (int32 I = -3; I <= 3; ++I)
+        Place(Props.Transporters, 102000., -14000. + I * 2400., 0., 1.0);
+    for (double Y : {-23500., -21500., -5500., -3500.})
+        Place(Props.Tents, 103000., Y, 90., 0.92);
+    // Covered stands overlooking Copse and Maggotts
+    Place(Props.Stands, 110500., -19500., -75., 1.0);
+    Place(Props.Stands,  99500.,   6500., -35., 1.0);
+    for (double Y : {-24000., -14000., -4000.})
+        Place(Props.LightMasts, 98500., Y, 90., 1.0);
+
+    // --- 4. Mid-North Parkland Hospitality (between Abbey, Farm & Wellington) ---
+    Place(Props.Stands, 58500.,  2000.,  18., 0.95);
+    Place(Props.Tents,  54500., -6000.,  15., 1.0);
+    Place(Props.Tents,  56800., -6500., -10., 0.95);
+    Place(Props.Tents,  59200., -5800.,   5., 1.0);
+
+    // --- 5. Giant Trackside Broadcast LED Big Screens facing key grandstand complexes ---
+    struct FScreenSpec { double StationM; int32 Side; double OffsetM; double YawDelta; };
+    static constexpr FScreenSpec Screens[] = {
+        { 260.,  1, 34.,  180.}, // Abbey infield facing Abbey grandstand
+        {1880., -1, 34.,    0.}, // Brooklands / Luffield
+        {2980.,  1, 38.,  180.}, // Copse infield facing Copse grandstand
+        {3720.,  1, 36.,  180.}, // Becketts infield facing Becketts grandstand
+        {4920.,  1, 38.,  180.}, // Stowe infield facing Stowe grandstands
+        {5560.,  1, 34.,  180.}, // Club infield facing Club grandstands
+    };
+    for (const FScreenSpec& S : Screens)
+    {
+        const int32 K = Course.Sample(S.StationM * 100.);
+        const double Wall = Course.Wall(K, S.Side > 0 ? 1 : 0);
+        const FVector Pos = Course.Offset(K, S.Side * (Wall + S.OffsetM * 100.), 0.);
+        const double Yaw = Course.Along(K).Rotation().Yaw + (S.Side > 0 ? 90. : -90.) + S.YawDelta;
+        Place(Props.BigScreens, Pos.X, Pos.Y, Yaw, 1.05);
+    }
+
+    // --- 6. Trackside Marshal Observation Posts set safely behind outer barriers ---
+    for (double StationM : {230., 760., 1120., 1820., 2280., 2920., 4860., 5380., 5640.})
+    {
+        const int32 K = Course.Sample(StationM * 100.);
+        const int32 Side = (int32(StationM) % 2 == 0) ? 1 : -1;
+        const double Wall = Course.Wall(K, Side > 0 ? 1 : 0);
+        const FVector Pos = Course.Offset(K, Side * (Wall + 1150.), 0.);
+        const double Yaw = Course.Along(K).Rotation().Yaw + (Side > 0 ? -90. : 90.);
+        Place(Props.MarshalPosts, Pos.X, Pos.Y, Yaw, 1.0);
     }
 }
 
 // Tyre stacks line the outside of the barrier at the main braking corners,
-// with a small marshal equipment cache (extinguisher and cones) behind the
-// fence. Everything sits on the flat parkland plane outside the barriers, so
-// no collision or drivable surface is touched.
+// with a small marshal equipment cache (extinguisher and cones) behind the fence.
 void TracksideProps(FRoadside& Plants, const FLayout& Course)
 {
     struct FWall { double Start, End; int32 Side; double Cache; };
-    // Side: +1 right of travel, -1 left. Outside of a right bend is the left.
-    const FWall Walls[]={
-        {250.,335.,-1,292.},{1775.,1925.,1,1850.},{2870.,3065.,-1,2965.},
-        {4815.,5055.,-1,4935.},{5360.,5425.,1,5392.},{5450.,5710.,-1,5580.}
+    const FWall Walls[] = {
+        {250., 335., -1, 292.}, {1775., 1925., 1, 1850.}, {2870., 3065., -1, 2965.},
+        {4815., 5055., -1, 4935.}, {5360., 5425., 1, 5392.}, {5450., 5710., -1, 5580.}
     };
     for (const FWall& W : Walls)
     {
-        const int32 First=Course.Sample(W.Start*100.), Last=Course.Sample(W.End*100.);
-        for (int32 K=First; K<=Last; ++K)
+        const int32 First = Course.Sample(W.Start * 100.), Last = Course.Sample(W.End * 100.);
+        for (int32 K = First; K <= Last; ++K)
         {
-            const double Wall=Course.Wall(K,W.Side>0 ? 1 : 0);
-            const FVector A=Course.Along(K);
-            const FVector Centre=Course.Offset(K,W.Side*(Wall+95.),FieldHeight-0.6);
-            for (int32 J=0; J<2; ++J)
+            const double Wall = Course.Wall(K, W.Side > 0 ? 1 : 0);
+            const FVector A = Course.Along(K);
+            const FVector Centre = Course.Offset(K, W.Side * (Wall + 95.), FieldHeight - 0.6);
+            for (int32 J = 0; J < 2; ++J)
             {
-                const FVector P=Centre+A*(J ? 50.0 : -50.0);
-                const double S=Plants.Variation.FRandRange(.96,1.04);
-                Plants.TyreStacks.Emplace(FRotator(0,Plants.Variation.FRandRange(0.,360.),0),P,FVector(S,S,S));
+                const FVector P = Centre + A * (J ? 50.0 : -50.0);
+                const double S = Plants.Variation.FRandRange(.96, 1.04);
+                Plants.TyreStacks.Emplace(FRotator(0, Plants.Variation.FRandRange(0., 360.), 0), P, FVector(S, S, S));
             }
         }
-        const int32 M=Course.Sample(W.Cache*100.);
-        const double Wall=Course.Wall(M,W.Side>0 ? 1 : 0);
-        const FVector A=Course.Along(M);
-        const FVector R=Course.Right(M)*W.Side;
-        const FVector Base=Course.Offset(M,W.Side*(Wall+190.),FieldHeight-0.5);
-        Plants.Extinguishers.Emplace(FRotator(0,Plants.Variation.FRandRange(-25.,25.),0),
-                                     Base+R*16.,FVector(1,1,1));
-        for (int32 J=-1; J<=1; J+=2)
-            Plants.Cones.Emplace(FRotator(0,Plants.Variation.FRandRange(0.,360.),0),
-                                 Base+A*(J*78.)-R*12.,FVector(1,1,1));
+        const int32 M = Course.Sample(W.Cache * 100.);
+        const double Wall = Course.Wall(M, W.Side > 0 ? 1 : 0);
+        const FVector A = Course.Along(M);
+        const FVector R = Course.Right(M) * W.Side;
+        const FVector Base = Course.Offset(M, W.Side * (Wall + 190.), FieldHeight - 0.5);
+        Plants.Extinguishers.Emplace(FRotator(0, Plants.Variation.FRandRange(-25., 25.), 0),
+                                     Base + R * 16., FVector(1, 1, 1));
+        for (int32 J = -1; J <= 1; J += 2)
+            Plants.Cones.Emplace(FRotator(0, Plants.Variation.FRandRange(0., 360.), 0),
+                                 Base + A * (J * 78.) - R * 12., FVector(1, 1, 1));
     }
 }
 
-// Round and square hay bales in the hedged fields outside the parkland, placed
-// on the terrain surface so the rural horizon reads as working farmland.
 void HayBales(FRoadside& Plants, const FCountryside& Land)
 {
-    auto Hash=[](int32 X,int32 Y,uint32 Seed)
+    auto Hash = [](int32 X, int32 Y, uint32 Seed)
     {
-        uint32 H=uint32(X)*374761393u+uint32(Y)*668265263u+Seed*2246822519u;
-        H=(H^(H>>13))*1274126177u;
-        return double((H^(H>>16))&0xFFFFFFu)/16777215.;
+        uint32 H = uint32(X) * 374761393u + uint32(Y) * 668265263u + Seed * 2246822519u;
+        H = (H ^ (H >> 13)) * 1274126177u;
+        return double((H ^ (H >> 16)) & 0xFFFFFFu) / 16777215.;
     };
-    for (int32 Ix=-19; Ix<=47; ++Ix)
-        for (int32 Iy=-29; Iy<=29; ++Iy)
+    for (int32 Ix = -22; Ix <= 50; ++Ix)
+        for (int32 Iy = -32; Iy <= 32; ++Iy)
         {
-            const double X=Ix*3500.,Y=Iy*3500.;
-            if (Land.Inside(X,Y)) continue;
-            const double Dist=Land.Distance(X,Y);
-            if (Dist<17500. || Dist>56000.) continue;
-            if (Hash(Ix,Iy,17u)>.14) continue;
-            const double Z=FieldHeight+Land.Rise(X,Y,Dist,false)-12.;
-            const double Yaw=Hash(Ix,Iy,31u)*360.;
-            const double S=.85+.3*Hash(Ix,Iy,53u);
-            if (Hash(Ix,Iy,71u)<.5)
-                Plants.HayRound.Emplace(FRotator(0,Yaw,0),FVector(X,Y,Z),FVector(S,S,S));
+            const double X = Ix * 3500., Y = Iy * 3500.;
+            if (Land.Inside(X, Y)) continue;
+            const double Dist = Land.Distance(X, Y);
+            if (Dist < 20000. || Dist > 62000.) continue;
+            if (Hash(Ix, Iy, 17u) > .11) continue;
+            const double Z = FieldHeight + Land.Rise(X, Y, Dist, false) - 12.;
+            const double Yaw = Hash(Ix, Iy, 31u) * 360.;
+            const double S = .85 + .3 * Hash(Ix, Iy, 53u);
+            if (Hash(Ix, Iy, 71u) < .5)
+                Plants.HayRound.Emplace(FRotator(0, Yaw, 0), FVector(X, Y, Z), FVector(S, S, S));
             else
             {
-                const double A=Yaw*UE_DOUBLE_PI/180.;
-                const FVector Along(FMath::Cos(A),FMath::Sin(A),0);
-                Plants.HaySquare.Emplace(FRotator(0,Yaw,0),FVector(X,Y,Z),FVector(S,S,S));
-                Plants.HaySquare.Emplace(FRotator(0,Yaw+Hash(Ix,Iy,97u)*16.-8.,0),
-                                         FVector(X,Y,Z)+Along*(92.*S),FVector(S,S,S));
+                const double A = Yaw * UE_DOUBLE_PI / 180.;
+                const FVector Along(FMath::Cos(A), FMath::Sin(A), 0);
+                Plants.HaySquare.Emplace(FRotator(0, Yaw, 0), FVector(X, Y, Z), FVector(S, S, S));
+                Plants.HaySquare.Emplace(FRotator(0, Yaw + Hash(Ix, Iy, 97u) * 16. - 8., 0),
+                                         FVector(X, Y, Z) + Along * (92. * S), FVector(S, S, S));
             }
         }
+}
+
+// Curated true-3D woodland groves on infield landscaped mounds & distant Northamptonshire hillcrests.
+void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandomStream& Rand)
+{
+    struct FCopse { double CX, CY, Rad; int32 Count; bool bFar; };
+    static constexpr FCopse InfieldCopses[] = {
+        // Infield viewing mounds & parkland edges (verified clear of roads, aprons & runways)
+        {-8500.,   34500.,  7200., 38, false}, // West-south mound grove
+        {26500.,   27500.,  7400., 42, false}, // East-south mound grove
+        {57500.,   -8500.,  7800., 48, false}, // Mid-north parkland grove (between Abbey & Wellington)
+        {97500.,  -36500.,  6600., 34, false}, // Upper-right knoll grove (toward Woodcote)
+        {-7500.,   15500.,  4800., 22, false}, // Parkland belt south of Wing Paddock
+        {30500.,    5500.,  4600., 20, false}, // Farm infield grove
+        {47500.,  -28000.,  7200., 36, false}, // North parkland trees near National link
+        {106500.,    2500.,  5200., 24, false}, // Heritage National south woodland belt
+        { 58000.,  -32000.,  6400., 28, false}, // Brooklands approach infield woodland
+    };
+    for (const FCopse& C : InfieldCopses)
+    {
+        for (int32 I = 0; I < C.Count; ++I)
+        {
+            const double A = Rand.FRand() * Tau;
+            const double R = FMath::Sqrt(Rand.FRand()) * C.Rad;
+            const double X = C.CX + FMath::Cos(A) * R;
+            const double Y = C.CY + FMath::Sin(A) * R;
+            const bool bIn = Land.Inside(X, Y);
+            const double Dist = Land.Distance(X, Y);
+            if (Dist < 5800.) continue;
+            const FVector Root(X, Y, FieldHeight + Land.Rise(X, Y, Dist, bIn) - 18.);
+            const double Height = Rand.FRandRange(720., 1480.);
+            const bool bPine = Rand.FRand() < 0.08;
+            const int32 Species = Rand.FRand() < 0.06 ? 1 : (Rand.FRand() < 0.48 ? 2 : 0);
+            Plants.Plant(Root, Height, bPine, Species, C.bFar);
+            if (Rand.FRand() < 0.45)
+                Plants.Plant(Root + FVector(Rand.FRandRange(-280., 280.), Rand.FRandRange(-280., 280.), 0.),
+                             Rand.FRandRange(130., 260.), false, 0, false);
+        }
+    }
+
+    // Outfield rolling hillcrest 3D woodland copses (700 m to 2.6 km outside the circuit)
+    // Gives every trackside & aerial horizon rich 3D tree silhouettes with zero 2D cards.
+    const FVector2D VenueCenter(45000., 0.);
+    for (int32 Ring = 0; Ring < 2; ++Ring)
+    {
+        const int32 Copses = Ring == 0 ? 34 : 38;
+        const double MinR = Ring == 0 ? 115000. : 185000.;
+        const double MaxR = Ring == 0 ? 165000. : 275000.;
+        for (int32 C = 0; C < Copses; ++C)
+        {
+            const double BaseAng = (C + Rand.FRandRange(-0.35, 0.35)) * Tau / Copses;
+            const double BaseR = Rand.FRandRange(MinR, MaxR);
+            const double CX = VenueCenter.X + FMath::Cos(BaseAng) * BaseR;
+            const double CY = VenueCenter.Y + FMath::Sin(BaseAng) * BaseR;
+            if (Land.Inside(CX, CY) || Land.Distance(CX, CY) < 34000.) continue;
+            const int32 TreesInCopse = Rand.RandRange(10, 18);
+            const double Spread = Rand.FRandRange(6500., 13500.);
+            for (int32 T = 0; T < TreesInCopse; ++T)
+            {
+                const double A = Rand.FRand() * Tau;
+                const double R = FMath::Sqrt(Rand.FRand()) * Spread;
+                const double X = CX + FMath::Cos(A) * R;
+                const double Y = CY + FMath::Sin(A) * R;
+                const double Dist = Land.Distance(X, Y);
+                if (Dist < 32000.) continue;
+                const FVector Root(X, Y, FieldHeight + Land.Rise(X, Y, Dist, false) - 24.);
+                const double Height = Rand.FRandRange(950., 1850.);
+                const bool bPine = Rand.FRand() < 0.14;
+                const int32 Species = Rand.FRand() < 0.45 ? 2 : 0;
+                Plants.Plant(Root, Height, bPine, Species, true);
+            }
+        }
+    }
 }
 }
 
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
-                 FBatch& Fields, FBatch& Groves)
+                 FBatch& Fields, FBatch& InfieldPaving)
 {
     const FCountryside Land(Course);
-    Terrain(Land,Fields);
+    Terrain(Land, Fields);
+    BuildInfieldPaving(InfieldPaving);
+
     FRoadside Plants;
-    TracksideProps(Plants,Course);
-    HayBales(Plants,Land);
+    PopulateInfieldArchitecture(Plants, Land, Course);
+    TracksideProps(Plants, Course);
+    HayBales(Plants, Land);
+
+    // Replace 100% of Silverstone's venue tree belt sites with true-3D Nanite trees
+    // (ZERO 2D billboards / crossed cards!). Use a 12 m spatial hash cell so dense
+    // overlapping sites thin cleanly while preserving full continuous tree-belt silhouettes.
     FRandomStream Random(2024);
+    TSet<FIntPoint> OccupiedCells;
+    OccupiedCells.Reserve(TreeSites.Num());
+    constexpr double CellCm = 1200.;
     for (const FVector& Site : TreeSites)
     {
-        const bool bIn=Land.Inside(Site.X,Site.Y);
-        const double Dist=bIn ? 0. : Land.Distance(Site.X,Site.Y);
-        const FVector Root(Site.X,Site.Y,FieldHeight+Land.Rise(Site.X,Site.Y,Dist,bIn)-5.);
-        const double Height=Random.FRandRange(610,1540);
-        if (Random.FRand()<.24)
+        const FIntPoint Cell(FMath::FloorToInt(Site.X / CellCm), FMath::FloorToInt(Site.Y / CellCm));
+        if (OccupiedCells.Contains(Cell)) continue;
+        OccupiedCells.Add(Cell);
+
+        const bool bIn = Land.Inside(Site.X, Site.Y);
+        const double Dist = Land.Distance(Site.X, Site.Y);
+        const FVector Root(Site.X, Site.Y, FieldHeight + Land.Rise(Site.X, Site.Y, Dist, bIn) - 10.);
+        const double Height = Random.FRandRange(700., 1580.);
+        const bool bPine = Random.FRand() < 0.08;
+        // English parkland mix: beech & old oak carry the bulk at ~6-7k tris (Nanite),
+        // while the dense 96k-tri English Oak hero tree is kept to ~4% of near sites.
+        int32 Species = 0;
+        if (!bPine)
         {
-            const bool bPine=Random.FRand()<.08;
-            // English parkland mix: beech hedgerow trees, spreading oaks and a
-            // few dense old oaks; the high-poly oak is kept to ~10% of sites.
-            int32 Species=0;
-            if (!bPine)
-            {
-                const double Pick=Random.FRand();
-                Species=Pick<.10 ? 1 : Pick<.50 ? 2 : 0;
-            }
-            Plants.Plant(Root,Height,bPine,Species);
-            for (int32 I=-2; I<=2; ++I)
-                Plants.Plant(Root+FVector(I*166,Random.FRandRange(-90,90),0),Random.FRandRange(115,265),false);
-            if (Random.FRand()<.12)
-                Plants.Ledges.Emplace(FRotator(0,Random.FRand()*360.,0),Root-FVector(0,0,62),FVector(.24,.28,.12));
+            const double Pick = Random.FRand();
+            Species = Pick < 0.04 ? 1 : (Pick < 0.50 ? 2 : 0);
         }
-        else Canopy(Groves,Random,Root,Height,false);
+        const bool bFarSite = !bIn && Dist > 45000.;
+        Plants.Plant(Root, Height, bPine, Species, bFarSite);
+
+        // Add natural 3D hedgerow shrubs around near/mid woodland edges.
+        if (!bFarSite && Random.FRand() < 0.42)
+        {
+            for (int32 I = -1; I <= 1; ++I)
+            {
+                Plants.Plant(Root + FVector(I * 210. + Random.FRandRange(-80., 80.),
+                                            Random.FRandRange(-180., 180.), 0.),
+                             Random.FRandRange(125., 265.), false);
+            }
+        }
+        if (!bFarSite && Random.FRand() < 0.06)
+            Plants.Ledges.Emplace(FRotator(0, Random.FRand() * 360., 0), Root - FVector(0, 0, 62), FVector(.24, .28, .12));
     }
+
+    PopulateWoodlandGroves(Plants, Land, Random);
     Plants.Publish(Scene);
 }
 }

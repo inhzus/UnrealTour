@@ -1,6 +1,7 @@
 #include "TourMenuUI.h"
 #include "TourMenuModel.h"
 #include "TourMenuStage.h"
+#include "TourCircuitDiagram.h"
 #include "../TourDisplay.h"
 #include "../TourMode.h"
 #include "CanvasItem.h"
@@ -343,6 +344,10 @@ void ATourDisplay::DrawMainMenu()
         {
             U.Card(506,162,1034,470);
             Preview(518,174,1010,446);
+        }
+        else
+        {
+            DrawCircuitDiagram(U,M,Car->MenuStage.Get());
         }
         U.Card(506,644,1034,146);
         Label(Garage?TEXT("SELECTED FINISH"):TEXT("SELECTED CIRCUIT"),534,672,11,AccentBright);

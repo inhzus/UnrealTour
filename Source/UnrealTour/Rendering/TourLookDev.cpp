@@ -317,6 +317,63 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.LumenAmbientOcclusionIntensity = 0.8f;
 }
 
+void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
+{
+	ConfigureCameraPostProcess(PP);
+
+	// Studio exposure calibrated for physical candela RectLights inside the enclosed
+	// dark infinity cyclorama: preserves deep velvety obsidian blacks, rich metallic
+	// paint saturation, legible dark forged wheels/calipers, and silky highlight rolloff.
+	PP.bOverride_AutoExposureMethod = true;
+	PP.AutoExposureMethod = AEM_Manual;
+	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	PP.AutoExposureApplyPhysicalCameraExposure = false;
+	PP.bOverride_AutoExposureBias = true;
+	PP.AutoExposureBias = -0.35f;
+
+	// Photographic studio ACES curve with silky highlight rolloff on overhead softboxes.
+	PP.bOverride_FilmSlope = true;
+	PP.FilmSlope = 0.90f;
+	PP.bOverride_FilmToe = true;
+	PP.FilmToe = 0.52f;
+	PP.bOverride_FilmShoulder = true;
+	PP.FilmShoulder = 0.32f;
+	PP.bOverride_FilmWhiteClip = true;
+	PP.FilmWhiteClip = 0.04f;
+
+	// Neutral-clean studio color response without outdoor alpine blue shadow bias.
+	PP.bOverride_ColorSaturation = true;
+	PP.ColorSaturation = FVector4(1.06f, 1.06f, 1.06f, 1.0f);
+	PP.bOverride_ColorContrast = true;
+	PP.ColorContrast = FVector4(1.05f, 1.05f, 1.05f, 1.0f);
+	PP.bOverride_ColorGammaShadows = true;
+	PP.ColorGammaShadows = FVector4(1.00f, 1.00f, 1.01f, 1.0f);
+	PP.bOverride_ColorGainHighlights = true;
+	PP.ColorGainHighlights = FVector4(1.00f, 1.00f, 1.00f, 1.0f);
+
+	// Tight optical bloom only on headlamps, brake lamps, and crisp specular glints.
+	PP.bOverride_BloomIntensity = true;
+	PP.BloomIntensity = 0.22f;
+	PP.bOverride_BloomThreshold = true;
+	PP.BloomThreshold = 2.0f;
+	PP.bOverride_BloomSizeScale = true;
+	PP.BloomSizeScale = 2.2f;
+
+	// Crisp studio edge framing without artificial dark corners over the seamless void.
+	PP.bOverride_VignetteIntensity = true;
+	PP.VignetteIntensity = 0.12f;
+
+	// High-precision Lumen reflections for clear-coat bodywork, glazing, and glossy studio floor.
+	PP.bOverride_LumenReflectionQuality = true;
+	PP.LumenReflectionQuality = 1.75f;
+	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
+	PP.LumenMaxRoughnessToTraceReflections = 0.65f;
+	PP.bOverride_LumenMaxReflectionBounces = true;
+	PP.LumenMaxReflectionBounces = 2;
+	PP.bOverride_LumenRayLightingMode = true;
+	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
+}
+
 UDecalComponent* FTourLookDev::AttachCarGroundingShadow(AActor* CarActor)
 {
 	if (!CarActor || !CarActor->GetRootComponent())

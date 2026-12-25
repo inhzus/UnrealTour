@@ -245,12 +245,15 @@ return float2(0.89 * UV.x - 0.53 * UV.y, 0.53 * UV.x + 0.89 * UV.y);
 """, 2, UV=soil)
 pebble = grain(oblique, 820, 1.9, 1.9)
 tuft = grain(soil, 400, .18, .21)
-land = shader(-900, -300, 'English parkland, hedgerows and field patchwork', """
-// Custom material bodies cannot declare free functions; a local struct with
-// member functions is the supported HLSL form (see M_Schist above).
+land = shader(-900, -300, 'Natural Northamptonshire parkland, organic Voronoi fields and wooded hills', """
 struct LandNoise {
     float H21(float2 p) {
         p = frac(p * float2(127.1, 311.7)); p += dot(p, p + 34.7); return frac(p.x * p.y);
+    }
+    float2 H22(float2 p) {
+        float3 a = frac(p.xyx * float3(123.34, 234.34, 345.65));
+        a += dot(a, a + 34.45);
+        return frac(float2(a.x * a.y, a.y * a.z));
     }
     float VN(float2 p) {
         float2 i = floor(p), f = frac(p); f = f * f * (3. - 2. * f);
@@ -264,44 +267,73 @@ struct LandNoise {
 LandNoise n;
 float2 uv = UV;
 float turfMask = saturate(Mask.x);
-// Irregular English field patchwork warped away from a rigid lattice.
-float2 warp = (float2(n.FBM(uv * 0.0047 + 5.3), n.FBM(uv * 0.0047 + 31.7)) - 0.5) * 95.;
-float2 p = uv + warp;
-float cs = cos(0.31), sn = sin(0.31);
-float2 q = float2(cs * p.x - sn * p.y, sn * p.x + cs * p.y) / float2(122., 88.);
-float2 cell = floor(q);
-float2 f = frac(q);
-float2 edge = min(f, 1. - f) * float2(122., 88.);
-float r1 = n.H21(cell + 3.7), r2 = n.H21(cell * 1.7 + 9.2), r3 = n.H21(cell + 21.3);
+float hillFactor = saturate(Mask.y);
+
+// Organic irregular Voronoi countryside pastures with multi-scale organic boundary feathering
+float2 warp = (float2(n.FBM(uv * 0.0028 + 4.7), n.FBM(uv * 0.0028 + 29.3)) - 0.5) * 165.
+            + (float2(n.FBM(uv * 0.011 + 11.2), n.FBM(uv * 0.011 + 43.1)) - 0.5) * 38.;
+float2 q = (uv + warp) / 235.0;
+float2 ip = floor(q);
+float2 fp = frac(q);
+float d1 = 8.0, d2 = 8.0;
+float2 bestCell = ip;
+for (int oy = -1; oy <= 1; ++oy) {
+    for (int ox = -1; ox <= 1; ++ox) {
+        float2 g = float2(ox, oy);
+        float2 o = 0.14 + 0.72 * n.H22(ip + g);
+        float2 diff = g + o - fp;
+        float d = dot(diff, diff);
+        if (d < d1) { d2 = d1; d1 = d; bestCell = ip + g; }
+        else if (d < d2) { d2 = d; }
+    }
+}
+float borderDist = (sqrt(d2) - sqrt(d1)) * 235.0;
+float r1 = n.H21(bestCell + 3.7);
+float r2 = n.H21(bestCell * 1.7 + 9.2);
+float r3 = n.H21(bestCell + 21.3);
+
+// Cohesive, realistic muted Northamptonshire late-summer palette (natural organic continuity)
 float3 field;
-if (r1 < 0.24) field = float3(0.118, 0.188, 0.058);
-else if (r1 < 0.46) field = float3(0.086, 0.156, 0.045);
-else if (r1 < 0.62) field = float3(0.168, 0.212, 0.066);
-else if (r1 < 0.77) field = float3(0.250, 0.236, 0.124);
-else if (r1 < 0.89) field = float3(0.284, 0.234, 0.100);
-else field = float3(0.120, 0.092, 0.058);
-field *= 0.82 + 0.38 * r3;
+if (r1 < 0.34)      field = float3(0.076, 0.108, 0.039); // lush lowland pasture
+else if (r1 < 0.62) field = float3(0.062, 0.094, 0.034); // deeper meadow olive
+else if (r1 < 0.78) field = float3(0.104, 0.124, 0.050); // sunlit sage meadow
+else if (r1 < 0.90) field = float3(0.148, 0.138, 0.074); // warm golden harvest grass
+else                field = float3(0.114, 0.104, 0.062); // mellow stubble / loam
+field *= 0.88 + 0.24 * r3;
+
+// Subtle directional plough/mow texture inside larger pastures
 float rowAngle = r2 * 6.2831853;
-float rows = sin(dot(uv, float2(cos(rowAngle), sin(rowAngle))) * 0.85);
-float arable = smoothstep(0.50, 0.64, r1) * (1. - smoothstep(0.86, 0.94, r1));
-field *= 1. + 0.06 * rows * lerp(0.3, 1., arable);
-field *= 0.84 + 0.34 * n.FBM(uv * 0.021 + r3 * 20.);
-field *= 0.92 + 0.16 * n.FBM(uv * 0.16);
-// Hedgerows along field boundaries with organic width and gate gaps.
-float hn = n.FBM(uv * 0.28 + 17.);
-float hd = min(edge.x, edge.y) + (hn - 0.5) * 3.4;
-float hedge = 1. - smoothstep(1.6, 4.0, hd);
-float gate = smoothstep(0.34, 0.6, n.VN(uv * 0.085 + cell * 3.1));
-hedge *= lerp(0.55, 1., gate);
-float3 hedgeCol = lerp(float3(0.022, 0.044, 0.016), float3(0.054, 0.084, 0.030), hn);
-field = lerp(field, hedgeCol, hedge);
-// Mown parkland turf inside the circuit and along the verge.
-float inv = n.FBM(uv * 0.013 + 4.1);
-float dry = smoothstep(0.52, 0.82, n.FBM(uv * 0.0085 + 21.3));
-float3 grass = Tint * (0.82 + 0.44 * inv);
-grass = lerp(grass, grass * float3(1.22, 1.06, 0.72), dry * 0.5);
-grass *= 1. + 0.03 * sin(dot(uv, float2(0.94, 0.34)) * 0.12);
-float blend = smoothstep(0.30, 0.72, turfMask);
+float rows = sin(dot(uv, float2(cos(rowAngle), sin(rowAngle))) * 0.42);
+float arable = smoothstep(0.68, 0.88, r1);
+field *= 1.0 + 0.032 * rows * lerp(0.20, 1.0, arable);
+field *= 0.84 + 0.32 * n.FBM(uv * 0.011 + r3 * 19.0);
+field *= 0.90 + 0.20 * n.FBM(uv * 0.085);
+
+// Soft natural feathered tree-line / hedgerow earth margin (no harsh dark polygon lines)
+float hn = n.FBM(uv * 0.11 + 17.0);
+float hedge = 1.0 - smoothstep(1.5, 11.0, borderDist + (hn - 0.5) * 6.0);
+float3 hedgeCol = lerp(float3(0.034, 0.056, 0.022), float3(0.060, 0.084, 0.034), hn);
+field = lerp(field, hedgeCol, hedge * 0.46);
+
+// Distant rolling hills pick up deeper wooded-ridge olive/heather tones
+float hillWood = smoothstep(0.30, 0.78, n.FBM(uv * 0.0065 + 7.1));
+float3 hillCol = lerp(float3(0.060, 0.092, 0.038), float3(0.036, 0.062, 0.028), hillWood);
+field = lerp(field, hillCol, hillFactor * 0.62);
+
+// Manicured Silverstone parkland infield & verge turf: natural desaturated UK summer olive-green,
+// subtle wide mower stripes, and warm dry-clover patches (zero plastic neon green).
+float macroTurf = n.FBM(uv * 0.0082 + 4.1);
+float midTurf = n.FBM(uv * 0.034 + 12.7);
+float dryPatch = smoothstep(0.46, 0.82, n.FBM(uv * 0.0058 + 21.3));
+float3 baseGrass = float3(0.072, 0.106, 0.036);
+float3 grass = baseGrass * (0.74 + 0.50 * macroTurf) * (0.86 + 0.28 * midTurf);
+grass = lerp(grass, float3(0.132, 0.132, 0.056), dryPatch * 0.46);
+// Subtle stadium-style wide mown bands (16 m pitch) aligned with Hamilton Straight
+float mow = sin(dot(uv, float2(0.96, 0.28)) * 0.39);
+grass *= 1.0 + 0.055 * mow * (0.45 + 0.55 * macroTurf);
+grass *= lerp(float3(1.0, 1.0, 1.0), Tint / max(float3(0.112, 0.183, 0.055), 0.001), 0.38);
+
+float blend = smoothstep(0.18, 0.82, turfMask);
 return lerp(field, grass, blend);
 """, 3, UV=uv, Tint=tint, Mask=uv1)
 output(shader(-430, -310, 'Turf, hedgerow and crop grain', """
@@ -458,3 +490,24 @@ output(shader(-490, 620, 'Trace canopy bounce fill', """
 return (Tex * .035 + float3(.001, .0015, .0008)) * Tint;
 """, 3, Tex=(atlas, 'RGB'), Tint=tint), 'EMISSIVE_COLOR')
 save(True)
+
+# Weathered paddock asphalt, heritage airfield concrete, and painted infield markings.
+mat = material('M_InfieldPaving')
+uv = node('TextureCoordinate', -1600, -200)
+tint = node('VertexColor', -900, -400)
+fine_p = grain(uv, -60, 0.85, 0.85)
+coarse_p = grain(uv, 260, 0.08, 0.08)
+output(shader(-420, -280, 'Weathered paddock tarmac and concrete', """
+float g = 0.86 + 0.24 * (Fine - 0.5) + 0.28 * (Coarse - 0.5);
+// Preserve crisp bright paint lines (high luminance vertex colors) with mild tyre scuffing.
+float isPaint = smoothstep(0.45, 0.72, dot(Tint, float3(0.3, 0.59, 0.11)));
+return Tint * lerp(g, 0.92 + 0.14 * (Fine - 0.5), isPaint);
+""", 3, Tint=tint, Fine=fine_p, Coarse=coarse_p), 'BASE_COLOR')
+output(shader(-420, 40, 'Paddock asphalt roughness', """
+return clamp(0.84 + (Coarse - 0.5) * 0.14 + (Fine - 0.5) * 0.08, 0.62, 0.96);
+""", 1, Fine=fine_p, Coarse=coarse_p), 'ROUGHNESS')
+output(node('Constant', -420, 220, r=0.28), 'SPECULAR')
+output(shader(-420, 380, 'Paddock surface grain normal', """
+return normalize(float3((Fine - 0.5) * 0.36, (Coarse - 0.5) * 0.24, 1.0));
+""", 3, Fine=fine_p, Coarse=coarse_p), 'NORMAL')
+save()

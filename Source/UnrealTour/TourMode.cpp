@@ -793,9 +793,25 @@ void ATourDriver::ApplyMenuCamera()
         const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();
         if (Size.X>0 && Size.Y>0) Aspect=float(Size.X)/float(Size.Y);
     }
+    const bool bTrackShowcase=(MenuPage==TourMenu::EPage::Track);
+    MenuStage->SetShowroomVisible(!bTrackShowcase);
+    if (bTrackShowcase)
+    {
+        FVector Location; FRotator Rotation; float Fov=48.f;
+        MenuStage->GetCircuitCameraView(Aspect,Location,Rotation,Fov);
+        Camera->SetProjectionMode(ECameraProjectionMode::Perspective);
+        Camera->SetAutoCalculateOrthoPlanes(true);
+        Camera->SetUpdateOrthoPlanes(true);
+        Camera->SetWorldLocationAndRotation(Location,Rotation);
+        Camera->SetFieldOfView(Fov);
+        return;
+    }
     FVector Location; FRotator Rotation;
     float OrthoWidth=4000.f, Near=1.f, Far=12000.f;
-    MenuStage->GetCameraView(Aspect,Location,Rotation,OrthoWidth,Near,Far,MenuPage==TourMenu::EPage::Track);
+    MenuStage->GetCameraView(Aspect,Location,Rotation,OrthoWidth,Near,Far,false);
+    Camera->SetProjectionMode(ECameraProjectionMode::Orthographic);
+    Camera->SetAutoCalculateOrthoPlanes(false);
+    Camera->SetUpdateOrthoPlanes(false);
     Camera->SetWorldLocationAndRotation(Location,Rotation);
     Camera->SetOrthoWidth(OrthoWidth);
     Camera->SetOrthoNearClipPlane(Near);
@@ -1074,7 +1090,8 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     {
         ApplyMenuCamera();
         Super::CalcCamera(DeltaTime,OutResult);
-        OutResult.AspectRatioAxisConstraint=AspectRatio_MaintainXFOV;
+        OutResult.AspectRatioAxisConstraint=(MenuPage==TourMenu::EPage::Track)
+            ? AspectRatio_MaintainYFOV : AspectRatio_MaintainXFOV;
         return;
     }
     // Compose after physics, using the final heading. The long boom must not

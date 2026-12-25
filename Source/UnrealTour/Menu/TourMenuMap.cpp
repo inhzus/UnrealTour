@@ -5,31 +5,31 @@ namespace TourMenu
 {
     namespace
     {
-        const FLinearColor TurfDark(0.022f, 0.024f, 0.030f, 1.f);
-        const FLinearColor TurfMid(0.043f, 0.048f, 0.057f, 1.f);
-        const FLinearColor TurfLight(0.063f, 0.068f, 0.079f, 1.f);
-        const FLinearColor Arable(0.058f, 0.055f, 0.052f, 1.f);
-        const FLinearColor VergeEarth(0.032f, 0.034f, 0.042f, 1.f);
-        const FLinearColor Soil(0.028f, 0.020f, 0.013f, 1.f);
-        const FLinearColor SkirtMid(0.022f, 0.024f, 0.028f, 1.f);
-        const FLinearColor SkirtLow(0.007f, 0.008f, 0.011f, 1.f);
-        const FLinearColor AsphaltDark(0.012f, 0.014f, 0.019f, 1.f);
-        const FLinearColor AsphaltEdge(0.022f, 0.025f, 0.031f, 1.f);
-        const FLinearColor KerbRed(0.56f, 0.016f, 0.010f, 1.f);
-        const FLinearColor KerbWhite(0.72f, 0.71f, 0.66f, 1.f);
+        const FLinearColor TurfDark(0.008f, 0.010f, 0.016f, 1.f);
+        const FLinearColor TurfMid(0.013f, 0.016f, 0.024f, 1.f);
+        const FLinearColor TurfLight(0.019f, 0.023f, 0.034f, 1.f);
+        const FLinearColor Arable(0.011f, 0.014f, 0.021f, 1.f);
+        const FLinearColor VergeEarth(0.022f, 0.027f, 0.040f, 1.f);
+        const FLinearColor Soil(0.010f, 0.012f, 0.018f, 1.f);
+        const FLinearColor SkirtMid(0.006f, 0.008f, 0.012f, 1.f);
+        const FLinearColor SkirtLow(0.003f, 0.004f, 0.007f, 1.f);
+        const FLinearColor AsphaltDark(0.014f, 0.017f, 0.024f, 1.f);
+        const FLinearColor AsphaltEdge(0.028f, 0.033f, 0.045f, 1.f);
+        const FLinearColor KerbRed(0.68f, 0.025f, 0.018f, 1.f);
+        const FLinearColor KerbWhite(0.84f, 0.85f, 0.88f, 1.f);
         const FLinearColor SectorColor[3] = {
-            FLinearColor(0.84f, 0.86f, 0.93f, 1.f),   // S1 silver
-            FLinearColor(1.00f, 0.42f, 0.05f, 1.f),   // S2 amber
-            FLinearColor(0.45f, 0.47f, 0.56f, 1.f),   // S3 steel
+            FLinearColor(0.92f, 0.94f, 1.00f, 1.f),   // S1 pearl white
+            FLinearColor(1.00f, 0.44f, 0.06f, 1.f),   // S2 motorsport amber
+            FLinearColor(0.28f, 0.68f, 1.00f, 1.f),   // S3 electric ice-blue
         };
-        const FLinearColor CenterDash(0.42f, 0.48f, 0.54f, 1.f);
-        const FLinearColor MarkerGold(1.00f, 0.76f, 0.30f, 1.f);
-        const FLinearColor CheckerLight(0.88f, 0.92f, 1.00f, 1.f);
+        const FLinearColor CenterDash(0.36f, 0.44f, 0.56f, 1.f);
+        const FLinearColor MarkerGold(1.00f, 0.72f, 0.24f, 1.f);
+        const FLinearColor CheckerLight(0.94f, 0.96f, 1.00f, 1.f);
         const FLinearColor CheckerDark(0.010f, 0.011f, 0.014f, 1.f);
-        const FLinearColor GateAmber(1.0f, 0.39f, 0.025f, 1.f);
-        const FLinearColor TableColor(0.004f, 0.004f, 0.005f, 1.f);
-        const FLinearColor RimColor(0.045f, 0.042f, 0.040f, 1.f);
-        const FLinearColor GantryMetal(0.20f, 0.22f, 0.26f, 1.f);
+        const FLinearColor GateAmber(1.0f, 0.42f, 0.04f, 1.f);
+        const FLinearColor TableColor(0.002f, 0.0025f, 0.004f, 1.f);
+        const FLinearColor RimColor(0.018f, 0.022f, 0.032f, 1.f);
+        const FLinearColor GantryMetal(0.24f, 0.28f, 0.34f, 1.f);
 
         constexpr double TerrainMargin = 170.;
         constexpr int32 TerrainCells = 120;
@@ -124,72 +124,19 @@ namespace TourMenu
 
         FLinearColor TurfColor(double X, double Y, double Distance, double HalfWidth)
         {
-            const double Field = 0.5 + 0.5 * FMath::Sin(X * 0.0042 + FMath::Sin(Y * 0.0031) * 1.6)
-                * FMath::Cos(Y * 0.0036 + 0.7);
-            const double Cloud = 0.5 + 0.5 * FMath::Sin((X + Y) * 0.0061 + 1.9);
-            FLinearColor C = FMath::Lerp(TurfDark, TurfMid, Field * 0.75 + Cloud * 0.25);
-            const double Light = Smooth01((Field * 0.55 + Cloud * 0.45 - 0.55) / 0.35);
-            C = FMath::Lerp(C, TurfLight, Light * 0.55);
-            // Subtle arable patches far from the circuit, echoing the venue fields.
-            const double Far = Smooth01((Distance - (HalfWidth + 190.)) / 80.);
-            const double Patch = 0.5 + 0.5 * FMath::Sin(X * 0.011 + 1.2) * FMath::Sin(Y * 0.008 + 0.4);
-            if (Far > 0.) C = FMath::Lerp(C, Arable, Far * Smooth01((Patch - 0.35) / 0.4) * 0.55);
-            // Darker mown verge hugging the circuit.
-            const double Verge = 1. - Smooth01((Distance - (HalfWidth + 3.)) / 24.);
-            C = FMath::Lerp(C, VergeEarth, Verge * 0.75);
+            const double Z = MapHeightAt(X, Y);
+            // Architectural dark-obsidian topographic contour lines instead of noisy mud.
+            const double ContourPhase = FMath::Abs(FMath::Frac((Z + 120.) / 7.5) - 0.5);
+            const double Contour = 1. - Smooth01((ContourPhase - 0.025) / 0.055);
+            const double SubtleGrad = Smooth01((Z + 32.) / 64.);
+            FLinearColor C = FMath::Lerp(TurfDark, TurfMid, SubtleGrad * 0.65);
+            // Crisp architectural contour elevation line highlight.
+            C = FMath::Lerp(C, TurfLight * 1.45f, Contour * 0.42);
+            // Subtle technical grid shimmer and clean luminous halo hugging the circuit corridor.
+            const double Verge = 1. - Smooth01((Distance - (HalfWidth + 4.)) / 32.);
+            C = FMath::Lerp(C, VergeEarth, Verge * 0.68);
             C.A = 1.f;
             return C;
-        }
-
-        void AddTree(FMeshSection& Section, const FVector& Base, double Height, double Radius,
-                     const FLinearColor& Leaf)
-        {
-            // Trunk: four-sided pillar.
-            const double Tw = Radius * 0.16;
-            const double TrunkTop = Height * 0.42;
-            const FVector B = Base;
-            const FLinearColor Bark(0.055f, 0.038f, 0.022f, 1.f);
-            for (int32 Side = 0; Side < 4; ++Side)
-            {
-                const double A0 = Side * UE_DOUBLE_PI * 0.5;
-                const double A1 = A0 + UE_DOUBLE_PI * 0.5;
-                const FVector D0(FMath::Cos(A0), FMath::Sin(A0), 0.);
-                const FVector D1(FMath::Cos(A1), FMath::Sin(A1), 0.);
-                const FVector N((D0 + D1).GetSafeNormal());
-                const int32 V0 = Section.AddVertex(B + D0 * Tw, N, Bark);
-                const int32 V1 = Section.AddVertex(B + D1 * Tw, N, Bark);
-                const int32 V2 = Section.AddVertex(B + D1 * Tw + FVector(0, 0, TrunkTop), N, Bark);
-                const int32 V3 = Section.AddVertex(B + D0 * Tw + FVector(0, 0, TrunkTop), N, Bark);
-                Section.QuadFacing(V0, V1, V2, V3, N);
-            }
-            // Broadleaf crown: two stacked six-sided bipyramids.
-            const FLinearColor LeafDark = Leaf * 0.72f;
-            for (int32 Tier = 0; Tier < 2; ++Tier)
-            {
-                const double CenterZ = Height * (Tier == 0 ? 0.58 : 0.78);
-                const double R = Radius * (Tier == 0 ? 1.0 : 0.68);
-                const double H = Height * (Tier == 0 ? 0.34 : 0.26);
-                const FLinearColor C0 = Tier == 0 ? Leaf : LeafDark;
-                const FVector Top(Base.X, Base.Y, Base.Z + CenterZ + H);
-                const FVector Bottom(Base.X, Base.Y, Base.Z + CenterZ - H);
-                constexpr int32 Sides = 6;
-                for (int32 S = 0; S < Sides; ++S)
-                {
-                    const double A0 = (S + 0.5) * UE_DOUBLE_PI * 2. / Sides;
-                    const double A1 = (S + 1.5) * UE_DOUBLE_PI * 2. / Sides;
-                    const FVector P0(Base.X + FMath::Cos(A0) * R, Base.Y + FMath::Sin(A0) * R, Base.Z + CenterZ);
-                    const FVector P1(Base.X + FMath::Cos(A1) * R, Base.Y + FMath::Sin(A1) * R, Base.Z + CenterZ);
-                    const FVector NA = (P0 - Top).GetSafeNormal() + FVector(FMath::Cos(A0), FMath::Sin(A0), 0.4);
-                    const FVector NB = (P1 - Top).GetSafeNormal() + FVector(FMath::Cos(A1), FMath::Sin(A1), 0.4);
-                    const int32 VT = Section.AddVertex(Top, NA.GetSafeNormal(), C0);
-                    const int32 V0 = Section.AddVertex(P0, NA.GetSafeNormal(), C0);
-                    const int32 V1 = Section.AddVertex(P1, NB.GetSafeNormal(), C0);
-                    Section.TriFacing(VT, V0, V1, NA + NB);
-                    const FVector ND = (Bottom - P0).GetSafeNormal() + FVector(FMath::Cos(A0), FMath::Sin(A0), -0.3);
-                    const int32 VB = Section.AddVertex(Bottom, ND.GetSafeNormal(), LeafDark);
-                    Section.TriFacing(V0, VB, V1, NA + NB - FVector(0, 0, 1.2));
-                }
-            }
         }
     }
 
@@ -735,44 +682,8 @@ namespace TourMenu
                 FVector(0, 0, 0.55), GateAmber);
         }
 
-        // ---- Parkland trees on the relief ----
-        {
-            uint32 Seed = 0x51A7E51u;
-            auto Rand = [&Seed]()
-            {
-                Seed = Seed * 1664525u + 1013904223u;
-                return double((Seed >> 8) & 0xFFFFFF) / double(0xFFFFFF);
-            };
-            int32 Planted = 0;
-            for (int32 Try = 0; Try < 260 && Planted < 74; ++Try)
-            {
-                const double X = FMath::Lerp(-TileHalfX + 46., TileHalfX - 46., Rand());
-                const double Y = FMath::Lerp(-TileHalfY + 46., TileHalfY - 46., Rand());
-                double Best = TNumericLimits<double>::Max();
-                double NearHalfWidth = 0.;
-                for (int32 I = 0; I < N; I += 16)
-                {
-                    const double D = FVector2D::DistSquared(FVector2D(X, Y), Track.Points[I]);
-                    if (D < Best)
-                    {
-                        Best = D;
-                        NearHalfWidth = Track.HalfWidths[I];
-                    }
-                }
-                const double Distance = FMath::Sqrt(Best);
-                if (Distance < NearHalfWidth + 42.) continue;
-                // Keep the start/finish gantry and its camera sightline clear.
-                if (FVector2D::Distance(FVector2D(X, Y), Track.Points[0]) < 110.) continue;
-                const double Z = Field.Height(X, Y);
-                const double Height = 19. + 12. * Rand();
-                const double Radius = 6.2 + 4.0 * Rand();
-                const double Tone = Rand();
-                const FLinearColor Leaf = FMath::Lerp(FLinearColor(0.012f, 0.015f, 0.019f, 1.f),
-                    FLinearColor(0.055f, 0.057f, 0.066f, 1.f), Tone);
-                AddTree(Mesh.Ground, FVector(X, Y, Z), Height, Radius, Leaf);
-                ++Planted;
-            }
-        }
+        // Architectural obsidian relief omits scattered low-poly bipyramid trees so the
+        // surveyed circuit silhouette and topographic contours remain clean and uncluttered.
 
         // ---- Animated pulse path along the centreline ----
         {

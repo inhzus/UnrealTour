@@ -215,9 +215,9 @@ namespace TourMenu
     {
         switch (View)
         {
-            case EMapView::TopDown: return TEXT("Near-vertical sweep over the circuit");
-            case EMapView::Cinematic: return TEXT("Low-angle sweep over the circuit");
-            default: return TEXT("Slow orbit over the relief model");
+            case EMapView::TopDown: return TEXT("Helicopter overview of Silverstone GP");
+            case EMapView::Cinematic: return TEXT("Trackside sweep over Maggotts & Becketts");
+            default: return TEXT("Aerial hero sweep over The Wing & Abbey");
         }
     }
 

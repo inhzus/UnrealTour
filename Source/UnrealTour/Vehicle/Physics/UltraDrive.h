@@ -55,11 +55,32 @@ namespace TourUltra
     // [Real/Estimated] Half-shaft/mount torsional unloading time constant when the clutch opens
     // at downshift auto-blip initiation (symmetric to upshift ShiftCutDrivelineTauS = 0.020 s).
     inline constexpr double ShiftBlipUnloadTauS=.020;      // s, downshift clutch-open unload tau
-    // [Tuned] High-lateral-G (> 8.5 m/s^2) corner auto-downshift guards:
-    // require deep straight-like braking (> 55%) or lugging (< 3500 rpm) to shift mid-corner,
-    // plus 250 rpm hysteresis to prevent threshold hunting under pedal modulation.
-    inline constexpr double AutoDownLatGBrakeBypass=.55;   // dimensionless brake pedal bypass threshold
+    // [Estimated] Post-downshift negative back-torque limiter persistence window:
+    // covers the 62 ms dog-ring engagement ramp plus a residual crank-sync tail so
+    // ShiftEngageTimer expiry never drops the cap abruptly while EngineRpm < ShaftRpm
+    // (eliminates the High Loop 3->2 7.6 g/s post-engagement torque cliff).
+    inline constexpr double DownshiftSyncDurationS=.180;   // s, post-downshift negative back-torque sync window
+    // [Real/Estimated] Bosch MS6.4-style post-downshift driveline anti-shunt ramp:
+    // caps positive drive-torque re-application and power-on blip unload rate to
+    // <= 36.0 m/s^3 (~3.67 g/s, margin below the 5.0 g/s RFC G3 gate) across a 280 ms
+    // post-downshift window (enough for full 2nd-gear torque ~0.88 g at 3.67 g/s).
+    inline constexpr double DownshiftTorqueRampDurationS=.280; // s, post-downshift positive torque slew window
+    inline constexpr double DownshiftMaxAccelRateMps3=36.0;    // m/s^3 (~3.67 g/s), max post-downshift driveline jerk
+    // [Tuned] Corner-braking vs corner-exit auto-downshift guards (RFC-AI-2.0 G3):
+    // - AutoDownLatGBrakeBypass (0.16 = BrakePriorityFull + AnalogDeadzone margin) permits
+    //   active corner-entry / trail braking (> 16% pedal, strictly zero throttle authority)
+    //   to downshift cleanly without stranding the car in 5th-6th gear, while high-lat-G
+    //   coasting and final brake-release tails (<= 0.16) stay inhibited unless lugging
+    //   (< 3500 rpm); 250 rpm hysteresis prevents threshold hunting under pedal modulation.
+    // - AutoDownFirstGearRpm (3500 rpm, ~52 km/h in 2nd) reserves the short 2.85 1st gear
+    //   for launch and slow hairpins rather than mid-corner 65 km/h sweepers (e.g. Loop).
+    // - AutoDownThrottleInhibit (0.35) blocks abrupt full-throttle corner-exit kickdowns
+    //   unless genuinely lugging below AutoDownPowerLugRpm (2800 rpm, below the V10 3000 rpm knee).
+    inline constexpr double AutoDownLatGBrakeBypass=.16;   // dimensionless active corner-braking bypass threshold
     inline constexpr double AutoDownHysteresisRpm=250.;    // rpm, high-lat-G downshift threshold hysteresis
+    inline constexpr double AutoDownFirstGearRpm=3500.;    // rpm, 2->1 downshift ceiling reserving 1st for launch/hairpins
+    inline constexpr double AutoDownThrottleInhibit=.35;   // dimensionless throttle fraction inhibiting exit kickdown
+    inline constexpr double AutoDownPowerLugRpm=2800.;     // rpm, power-on severe lugging recovery downshift floor
     // [Tuned] Standstill speed below which coasting resets RelaxKappa directly to steady KappaTarget.
     inline constexpr double CoastRelaxResetSpeedMps=1.0;   // m/s, standstill coast relaxation reset ceiling
 
@@ -275,6 +296,8 @@ namespace TourUltra
         double ShiftCutTimer=0.;
         double ShiftBlipTimer=0.;
         double ShiftEngageTimer=0.;
+        double DownshiftSyncTimer=0.;
+        double DownshiftTorqueRampTimer=0.;
         double ShiftCooldown=0.;
         double ManualShiftHoldTimer=0.;
         double BlipThrottle=0.;
@@ -451,6 +474,8 @@ namespace TourUltra
             ShiftCutTimer=0.;
             ShiftBlipTimer=0.;
             ShiftEngageTimer=0.;
+            DownshiftSyncTimer=0.;
+            DownshiftTorqueRampTimer=0.;
             ShiftCooldown=0.;
             ManualShiftHoldTimer=0.;
             BlipThrottle=0.;

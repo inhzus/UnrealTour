@@ -940,12 +940,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         constexpr double OverRevGuardFrac=.96;          // [Real] ECU downshift over-rev protection (96% redline)
         constexpr double UpSyncGainNmPerRadS=14.0;      // [Estimated] ECU upshift ignition-retard crank sync damping (N*m/(rad/s))
         constexpr double BlipThrottleTauS=.010;         // [Estimated] fast ECU auto-blip throttle actuator lag (s)
-        constexpr double BlipPropBandRpm=600.;          // [Tuned] tight proportional rev-match throttle error band (rpm)
+        constexpr double BlipPropBandRpm=350.;          // [Tuned] tight proportional rev-match band holding full blip authority up to -350 rpm so 3->2 low-RPM shifts arrive inside 80 ms (rpm)
         constexpr double BlipMatchTolRpm=60.;           // [Estimated] tight dog-ring engagement rev-match tolerance (rpm)
         constexpr double AutoUpMinRpm=5600.;            // [Tuned] light-throttle cruise upshift threshold (rpm)
-        constexpr double AutoDownBaseRpm=4400.;         // [Tuned] coasting auto-downshift threshold (rpm)
+        constexpr double AutoDownBaseRpm=4300.;         // [Tuned] coasting auto-downshift threshold keeping high-speed sweepers settled while catching medium/slow corners (rpm)
         constexpr double AutoDownLugRpm=3500.;          // [Tuned] mid-corner lugging floor bypassing lat-G downshift inhibit (rpm)
-        constexpr double AutoDownBrakeRpm=5600.;        // [Tuned] full-braking auto-downshift threshold (rpm)
+        constexpr double AutoDownBrakeRpm=5250.;        // [Tuned] full-braking auto-downshift threshold centering post-shift speed in the V10 6100-7000 rpm powerband (rpm)
         constexpr double AutoShiftLatGInhibitMps2=8.5;  // [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit (m/s^2)
         constexpr double AutoShiftRedlineBypassRpm=180.; // [Estimated] allow upshift near redline even at high lat-G (rpm)
         constexpr double LaunchPreloadRpm=4800.;        // [Estimated] standstill brake+throttle launch hold (rpm)
@@ -1017,6 +1017,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             {
                 VS.Gear=VS.PendingGear;
                 VS.ShiftEngageTimer=ShiftEngageDurationS;
+                VS.DownshiftSyncTimer=0.;
+                VS.DownshiftTorqueRampTimer=0.;
                 ++VS.ShiftEvents;
             }
         }
@@ -1035,12 +1037,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 VS.ShiftBlipTimer=0.;
                 VS.Gear=VS.PendingGear;
                 VS.ShiftEngageTimer=ShiftEngageDurationS;
+                VS.DownshiftSyncTimer=DownshiftSyncDurationS;
+                VS.DownshiftTorqueRampTimer=DownshiftTorqueRampDurationS;
                 VS.BlipThrottle=0.;
                 ++VS.ShiftEvents;
             }
         }
         if (VS.ShiftEngageTimer>0.)
             VS.ShiftEngageTimer=FMath::Max(0.,VS.ShiftEngageTimer-Dt);
+        if (VS.DownshiftSyncTimer>0.)
+            VS.DownshiftSyncTimer=FMath::Max(0.,VS.DownshiftSyncTimer-Dt);
+        if (VS.DownshiftTorqueRampTimer>0.)
+            VS.DownshiftTorqueRampTimer=FMath::Max(0.,VS.DownshiftTorqueRampTimer-Dt);
         VS.ShiftTimer=FMath::Max(VS.ShiftCutTimer,VS.ShiftBlipTimer);
 
         const bool bShiftInFlight=(VS.ShiftCutTimer>0. || VS.ShiftBlipTimer>0.);
@@ -1092,6 +1100,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const int32 AdvReq=VS.AdvisoryShiftRequest;
         VS.AdvisoryShiftRequest=0;
         const bool bHighLatG=FMath::Abs(VS.AssistLateralAccelMps2)>AutoShiftLatGInhibitMps2;
+        const bool bPowerOnThrottle=(Gas>AutoDownThrottleInhibit);
+        const bool bCornerDownAllowed=bPowerOnThrottle
+            ? (VS.EngineRpm<AutoDownPowerLugRpm)
+            : (!bHighLatG || Stop>AutoDownLatGBrakeBypass || VS.EngineRpm<AutoDownLugRpm);
         if (ManReq!=0 && !bShiftInFlight)
         {
             const int32 Want=FMath::Clamp(VS.Gear+FMath::Sign(ManReq),0,6);
@@ -1104,7 +1116,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
             const bool bAdvSafe=bAdvUp
                 ? (!bHighLatG || bNearRedline)
-                : (!bHighLatG || Stop>AutoDownLatGBrakeBypass || VS.EngineRpm<AutoDownLugRpm);
+                : bCornerDownAllowed;
             if (bAdvSafe)
                 StartShift(Want,false);
         }
@@ -1118,12 +1130,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             {
                 const double UpThresh=FMath::Lerp(AutoUpMinRpm,Prof.UpshiftRpm,FMath::Clamp((Gas-.10)/.65,0.,1.));
                 const double BaseDownThresh=FMath::Lerp(AutoDownBaseRpm,AutoDownBrakeRpm,FMath::Clamp(Stop,0.,1.));
-                const double DownThresh=BaseDownThresh-(bHighLatG ? AutoDownHysteresisRpm : 0.);
+                const double CoastBrakeDownThresh=BaseDownThresh-(bHighLatG ? AutoDownHysteresisRpm : 0.);
+                double DownThresh=bPowerOnThrottle ? AutoDownPowerLugRpm : CoastBrakeDownThresh;
+                if (VS.Gear==2) DownThresh=FMath::Min(DownThresh,AutoDownFirstGearRpm);
                 const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
                 if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline))
                     StartShift(VS.Gear+1,false);
                 else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90 &&
-                    (!bHighLatG || Stop>AutoDownLatGBrakeBypass || VS.EngineRpm<AutoDownLugRpm))
+                    bCornerDownAllowed)
                     StartShift(VS.Gear-1,false);
                 else if (VS.Gear>1 && AbsV<.5 && WheelRpmForGear(VS.Gear)<Prof.IdleRpm)
                 {
@@ -1231,12 +1245,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (VS.ShiftEngageTimer>0. && RawClutch>0.)
                 RawClutch=FMath::Min(RawClutch,FMath::Max(CombTorqueNm*1.08,40.));
             // Symmetric downshift negative inertia cap: smoothly ramp engine-braking
-            // re-engagement via ShiftTorqueScale so under-blipped crank inertia never
-            // slams a -3 kN single-frame torque spike into the rear wheels.
-            if (VS.ShiftEngageTimer>0. && RawClutch<0.)
+            // re-engagement via ShiftTorqueScale during dog engagement, then hold the
+            // steady back-torque ceiling through DownshiftSyncTimer so ShiftEngageTimer
+            // expiry never drops the cap abruptly while EngineRpm finishes syncing.
+            if ((VS.ShiftEngageTimer>0. || VS.DownshiftSyncTimer>0.) && RawClutch<0.)
             {
+                const double NegScale=(VS.ShiftEngageTimer>0.) ? ShiftTorqueScale : 1.;
                 const double NegCapNm=FMath::Max(FrictionTorqueNm*DownshiftClutchCapFactor,DownshiftClutchMinNm)
-                    *ShiftTorqueScale;
+                    *NegScale;
                 RawClutch=FMath::Max(RawClutch,-NegCapNm);
             }
             // Continuous brake priority: attenuate positive forward drive torque
@@ -1258,14 +1274,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // discontinuity in axle torque on sequential upshifts while combustion
         // ShiftCut drops immediately to 0.
         constexpr double ShiftCutDrivelineTauS=.020; // s, rear driveshaft/mount torsional unload tau
+        const double MaxDownshiftAxleRateNmPerS=DownshiftMaxAccelRateMps3*Prof.MassKg*WheelRadius;
         double AxleTorqueNm=0.;
         if (AbsTotalRatio>1e-6)
         {
             if (VS.ShiftBlipTimer>0.)
             {
                 // Symmetric torsional unload when clutch opens for downshift blip,
-                // preventing a single-frame step discontinuity to 0 N*m.
-                AxleTorqueNm=VS.LastAxleTorqueNm*FMath::Exp(-Dt/ShiftBlipUnloadTauS);
+                // preventing a single-frame step discontinuity to 0 N*m; bound positive
+                // power-on unload rate by MaxDownshiftAxleRateNmPerS (<= 3.67 g/s).
+                const double UnloadDecay=VS.LastAxleTorqueNm*FMath::Exp(-Dt/ShiftBlipUnloadTauS);
+                AxleTorqueNm=(VS.LastAxleTorqueNm>0. && Stop<=BrakePriorityStart)
+                    ? FMath::Max(UnloadDecay,VS.LastAxleTorqueNm-MaxDownshiftAxleRateNmPerS*Dt)
+                    : UnloadDecay;
             }
             else if (VS.ShiftCutTimer>0.)
             {
@@ -1286,6 +1307,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             {
                 // Smoothly fade engine braking near standstill.
                 AxleTorqueNm*=FMath::SmoothStep(.6,2.5,AbsV);
+            }
+            // Bosch-style post-downshift positive driveline anti-shunt ramp:
+            // smoothly shape positive drive-torque re-application (and coast-free
+            // positive handoff) after a downshift while strictly honoring brake priority.
+            if (VS.DownshiftTorqueRampTimer>0. && VS.ShiftBlipTimer<=0. && VS.ShiftCutTimer<=0.)
+            {
+                const double MaxStepNm=MaxDownshiftAxleRateNmPerS*Dt;
+                if (AxleTorqueNm>VS.LastAxleTorqueNm && AxleTorqueNm>0.)
+                    AxleTorqueNm=FMath::Min(AxleTorqueNm,VS.LastAxleTorqueNm+MaxStepNm);
+                else if (VS.LastAxleTorqueNm>0. && AxleTorqueNm<VS.LastAxleTorqueNm && Stop<=BrakePriorityStart)
+                    AxleTorqueNm=FMath::Max(AxleTorqueNm,VS.LastAxleTorqueNm-MaxStepNm);
+                if (AxleTorqueNm>0. && ThrottleAuth<1.)
+                    AxleTorqueNm*=ThrottleAuth;
             }
         }
         VS.LastAxleTorqueNm=AxleTorqueNm;

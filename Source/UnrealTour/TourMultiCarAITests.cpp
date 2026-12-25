@@ -365,6 +365,40 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
         TestTrue(TEXT("Gap to leader in seconds is ~0.50 s"), FMath::IsNearlyEqual(Board[1].GapToLeaderS, 0.50, 0.05));
         TestEqual(TEXT("Lapped car is ranked P3 and 1 lap behind"), Board[2].CarIndex, 2);
         TestEqual(TEXT("Lapped car reports LapsBehind == 1"), Board[2].LapsBehind, 1);
+
+        // F. Aerodynamic slipstream wake (AeroDraft), slipstream overtake, 3rd-car lane guard & safe rejoin.
+        {
+            FCarTrackState Trail, Lead;
+            Trail.CarIndex = 0; Trail.StationM = 4400.0; Trail.LateralM = 0.0; Trail.SpeedMps = 66.0; Trail.HalfWidthM = 1.0; Trail.HalfLengthM = 2.3;
+            Lead.CarIndex = 1; Lead.StationM = 4414.6; Lead.LateralM = 0.0; Lead.SpeedMps = 64.6; Lead.HalfWidthM = 1.0; Lead.HalfLengthM = 2.3; // 10 m bumper gap
+            FRacecraftMemory MemClose, MemFar, MemOffLat;
+            const FRacecraftDecision DecClose = EvaluateRacecraft(Trail, {Trail, Lead}, TrackLenM, 7.2, 0.0, 0.0, PApex, 1. / 60., MemClose);
+            Lead.StationM = 4434.6; // 30 m bumper gap
+            const FRacecraftDecision DecFar = EvaluateRacecraft(Trail, {Trail, Lead}, TrackLenM, 7.2, 0.0, 0.0, PApex, 1. / 60., MemFar);
+            Lead.StationM = 4414.6; Lead.LateralM = 4.5; // Well outside lateral wake
+            const FRacecraftDecision DecOffLat = EvaluateRacecraft(Trail, {Trail, Lead}, TrackLenM, 7.2, 0.0, 0.0, PApex, 1. / 60., MemOffLat);
+            TestTrue(TEXT("Inline 10 m slipstream produces strong normalized AeroDraft decaying with gap and lateral offset"),
+                DecClose.AeroDraft > 0.50 && DecClose.AeroDraft <= 1.0 &&
+                DecClose.DriverInput.AeroDraft == DecClose.AeroDraft &&
+                DecFar.AeroDraft > 0.15 && DecFar.AeroDraft < DecClose.AeroDraft &&
+                DecOffLat.AeroDraft < 0.20);
+            TestTrue(TEXT("Slipstream tow with +1.4 m/s closing triggers straight-line overtake commit"),
+                DecClose.State == ERacecraftState::Overtaking && FMath::Abs(DecClose.DriverInput.LateralOffsetM) > 2.0);
+
+            // Safe rejoin: do not snap back across a passed car's nose when bumper gap < 4.0 m.
+            FCarTrackState PassedBehind = Lead;
+            PassedBehind.StationM = 4393.0; // 2.4 m behind Trail's rear bumper
+            PassedBehind.LateralM = 0.0;
+            Trail.LateralM = 2.6;
+            FRacecraftMemory MemRejoin;
+            MemRejoin.ChosenPassSign = +1;
+            MemRejoin.TargetCarIndex = PassedBehind.CarIndex;
+            MemRejoin.HoldTimerS = 1.0;
+            MemRejoin.LastDesiredOffsetM = 2.6;
+            const FRacecraftDecision DecRejoin = EvaluateRacecraft(Trail, {Trail, PassedBehind}, TrackLenM, 7.2, 0.0, 0.0, PApex, 1. / 60., MemRejoin);
+            TestTrue(TEXT("Safe rejoin holds passing lane offset until passed car clears rear bumper"),
+                DecRejoin.DriverInput.LateralOffsetM > 2.0 && DecRejoin.DriverInput.BlendRateMps <= 1.5);
+        }
     }
 
     return true;

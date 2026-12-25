@@ -1,5 +1,6 @@
 #include "TourRaceSession.h"
 #include "Vehicle/TourVehicleRegistry.h"
+#include "Vehicle/Physics/TourAero.h"
 
 namespace TourRace
 {
@@ -348,6 +349,7 @@ FRacecraftDecision EvaluateRacecraft(
 
     const double SafeDt = FMath::Max(1.e-4, Dt);
     InOutMemory.HoldTimerS = FMath::Max(0.0, InOutMemory.HoldTimerS - SafeDt);
+    InOutMemory.DefendHoldTimerS = FMath::Max(0.0, InOutMemory.DefendHoldTimerS - SafeDt);
 
     // [Rationale] Maintain >= 1.35 m between chassis edge and asphalt edge and keep centerline
     // target <= 3.45 m during multi-car avoidance so cars stay strictly on asphalt (<6.0 m maxErr).
@@ -357,6 +359,9 @@ FRacecraftDecision EvaluateRacecraft(
     constexpr double SideBySideBufferM = 2.2;
     // [Rationale] Maximum lookahead distance to react to cars ahead (m).
     constexpr double AheadSenseRangeM = 58.0;
+    // [Rationale] Maximum slipstream wake distance (m) & minimum activation speed (m/s).
+    constexpr double DraftSenseRangeM = 48.0;
+    constexpr double DraftMinSpeedMps = 15.0;
     // [Rationale] Maximum mirror distance to defend against a closing car behind (m).
     constexpr double RearSenseRangeM = 24.0;
     // [Rationale] Realistic GT3 kinematic braking budget for anti-rear-end following (m/s^2).
@@ -366,14 +371,17 @@ FRacecraftDecision EvaluateRacecraft(
     constexpr double FollowBrakeDecelCornerMps2 = 7.4;
     constexpr double FollowBrakeDecelApexMps2 = 5.5;
     // [Rationale] Hard minimum inline bumper-to-bumper buffer (m) below which speed is capped below lead car.
-    // [Tuned] Scales with speed (0.055 s allowance, 1.85 m minimum at hairpins, 3.00 m max in fast braking zones)
+    // [Tuned] Scales with speed (0.060 s allowance, 2.20 m minimum at hairpins, 3.25 m max in fast braking zones)
     // for zero rear-end collisions across both identical-pace and mixed-personality packs.
-    const double HardBumperBufferM = FMath::Clamp(0.055 * Ego.SpeedMps, 1.85, 3.00);
+    const double HardBumperBufferM = FMath::Clamp(0.060 * Ego.SpeedMps, 2.20, 3.25);
     // [Rationale] Standing-start launch corridor (m / s): cars hold staggered grid lanes off the line,
     // then blend smoothly onto the racing line before Abbey braking (~155 m) so P2 enters T1 settled.
     constexpr double LaunchHoldEndM = 55.0;
     constexpr double LaunchBlendEndM = 145.0;
     constexpr double LaunchMaxTimeS = 4.8;
+
+    const TourAero::FAeroMap DraftMap = TourAero::FAeroMap::GT3Race();
+    double ComputedAeroDraft = 0.0;
 
     const FCarTrackState* ClosestSide = nullptr;
     double BestSideAbsDs = 1.e9;
@@ -399,6 +407,21 @@ FRacecraftDecision EvaluateRacecraft(
 
         const double DnSigned = Other.LateralM - Ego.LateralM;
         const double AbsDnOther = FMath::Abs(DnSigned);
+
+        // Aerodynamic slipstream wake from any car ahead within DraftSenseRangeM (normalized [0, 1]).
+        // Longitudinal decay uses TourAero::DraftStrengthAtGap; lateral overlap uses a smooth
+        // expanding wake Gaussian so clean pull-outs shed tow naturally as Ego moves alongside.
+        if (Ds > 0.0 && BumperGapM >= 0.0 && BumperGapM < DraftSenseRangeM && Ego.SpeedMps >= DraftMinSpeedMps)
+        {
+            const double WakeHalfW = Ego.HalfWidthM + Other.HalfWidthM + 0.035 * BumperGapM;
+            if (AbsDnOther < WakeHalfW * 2.2)
+            {
+                const double LongWake = TourAero::DraftStrengthAtGap(BumperGapM, Ego.SpeedMps, DraftMap);
+                const double LatRatio = AbsDnOther / FMath::Max(0.5, WakeHalfW);
+                const double LatOverlap = FMath::Exp(-0.5 * LatRatio * LatRatio);
+                ComputedAeroDraft = FMath::Max(ComputedAeroDraft, FMath::Clamp(LongWake * LatOverlap, 0.0, 1.0));
+            }
+        }
         // Side-by-side requires genuine lateral separation so a car directly ahead nose-to-tail
         // (BumperGapM <= 0.5 m, AbsDn < 1.5 m) is NEVER misclassified as ClosestSide (which would
         // drop the anti-rear-end longitudinal speed cap and swerve into the lead car's rear bumper).
@@ -445,6 +468,9 @@ FRacecraftDecision EvaluateRacecraft(
         }
     }
 
+    Out.AeroDraft = ComputedAeroDraft;
+    Out.DriverInput.AeroDraft = ComputedAeroDraft;
+
     auto FinalizeTargetTrackLateral = [&](double DesiredTrackLatM, double BlendRateMps, ERacecraftState State,
         double SpeedCapMps, int32 OpponentIdx, bool bSideBySide,
         bool bHasLead = false, double LeadAccelMps2 = 0.0, double GapErrorM = 0.0)
@@ -456,11 +482,13 @@ FRacecraftDecision EvaluateRacecraft(
         Out.State = State;
         Out.PrimaryOpponentIndex = OpponentIdx;
         Out.bSideBySide = bSideBySide;
+        Out.AeroDraft = ComputedAeroDraft;
         Out.DriverInput.LateralOffsetM = LineOffsetM;
         Out.DriverInput.BlendRateMps = BlendRateMps;
         Out.DriverInput.LongitudinalSpeedCapMps = SpeedCapMps;
         Out.DriverInput.LeadAccelMps2 = LeadAccelMps2;
         Out.DriverInput.GapErrorM = GapErrorM;
+        Out.DriverInput.AeroDraft = ComputedAeroDraft;
         Out.DriverInput.bHasLongitudinalLead = bHasLead;
         Out.DriverInput.State = uint8(State);
         Out.DriverInput.bActive = true;
@@ -501,13 +529,16 @@ FRacecraftDecision EvaluateRacecraft(
         FinalizeTargetTrackLateral(DesiredLat, 2.8,
             SpeedCapMps > 0.0 ? ERacecraftState::Drafting : ERacecraftState::FreeAir,
             SpeedCapMps, OppIdx, false, bHasLead, LeadAccel, GapErr);
+        // Launch-corridor grid lane is NOT an overtaking offset; never carry it into post-pass rejoin.
+        InOutMemory.LastDesiredOffsetM = 0.0;
         return Out;
     }
 
     // 1. Highest priority: SIDE-BY-SIDE "LEAVE ROOM" rule (with bilateral 3-wide squeeze arbitration).
     if (ClosestSide)
     {
-        const double MinLatSpacingM = Ego.HalfWidthM + ClosestSide->HalfWidthM + Personality.SideBySideClearanceM;
+        const double CornerExtraClearM = (FMath::Abs(UpcomingSignedCurvatureInvM) > 0.0040) ? 0.22 : 0.0;
+        const double MinLatSpacingM = Ego.HalfWidthM + ClosestSide->HalfWidthM + Personality.SideBySideClearanceM + CornerExtraClearM;
         double DesiredTrackLat = PlannedLineLateralM;
         double SqueezeYieldCapMps = 0.0;
         if (ClosestLeftSide && ClosestRightSide)
@@ -585,24 +616,53 @@ FRacecraftDecision EvaluateRacecraft(
         const double AbsUpcomingK = FMath::Abs(UpcomingSignedCurvatureInvM);
         const bool bOnStraight = AbsUpcomingK < 0.0040;
         const bool bTightHairpin = AbsUpcomingK > 0.017;
+        // Track-agnostic high-speed sweeper / S-chicane guard (e.g. Maggotts-Becketts, Eau Rouge, Pouhon):
+        // do not initiate marginal slipstream or close-pace dives when entering a high-speed sweeper
+        // (curvature 0.0030..0.012, >150 km/h, >1.20 g lateral demand); genuine large speed-delta passes
+        // (>3.5 m/s into a heavy-braking corner like Stowe) remain allowed.
+        const double HighSpeedCornerLatG = (Ego.SpeedMps * Ego.SpeedMps * AbsUpcomingK) / 9.81;
+        const bool bHighSpeedSweeper = (Ego.SpeedMps > 42.0 && HighSpeedCornerLatG > 1.20
+            && AbsUpcomingK < 0.012 && ClosingMps < 3.5);
         const double PhaseLeadS = FMath::Clamp(BestAheadDs / FMath::Max(Ego.SpeedMps, 12.0), 0.0, 0.45);
         const double AheadAccelClamped = FMath::Clamp(ClosestAhead->AccelMps2, -16.0, 10.0);
         const double TrueClosingMps = ClosingMps + AheadAccelClamped * PhaseLeadS;
         const bool bAheadBraking = AheadAccelClamped < -1.2;
-        // [Tuned] Require an actual speed advantage as well as phase-corrected
-        // closing. A leader accelerating out of a bend alone is no passing signal.
-        const bool bHasClosingPace = !bTightHairpin && !bAheadBraking
-            && ClosingMps > 3.0 && Ego.AccelMps2 > -1.2 && TrueClosingMps > Personality.OvertakeCommitThresholdMps;
-        const bool bStraightCloseAttack = bOnStraight && !bAheadBraking
-            && BestAheadGapM < 10.0 && ClosingMps > 2.0 && Ego.AccelMps2 > -1.2 && TrueClosingMps > 2.0;
-        const bool bCloseEnoughToAttack = (BestAheadGapM < FMath::Max(22.0, DesiredFollowGapM * 1.35))
-            && (bHasClosingPace || bStraightCloseAttack);
+        // [Tuned] Slipstream-aware overtaking commit:
+        //  1) Strong pure pace advantage (ClosingMps > 2.2) into any non-hairpin, non-sweeper bend;
+        //  2) Slipstream tow attack (AeroDraft >= 0.22) on true straights/fast kinks (AbsUpcomingK < 0.0038)
+        //     when genuinely closing > 0.85 m/s (lets towed cars pull out cleanly down straights without diving late into braking zones);
+        //  3) Close straight-line run (< 10.0 m) with > 0.70 m/s true closing speed.
+        const bool bHasClosingPace = !bTightHairpin && !bHighSpeedSweeper && !bAheadBraking
+            && ClosingMps > 2.2 && Ego.AccelMps2 > -1.2 && TrueClosingMps > Personality.OvertakeCommitThresholdMps;
+        const bool bSlipstreamAttack = (AbsUpcomingK < 0.0038) && !bHighSpeedSweeper && !bAheadBraking
+            && ComputedAeroDraft >= 0.22 && BestAheadGapM < 18.0
+            && ClosingMps > 0.85 && Ego.AccelMps2 > -0.8
+            && TrueClosingMps > (Personality.OvertakeCommitThresholdMps * 0.75);
+        const bool bStraightCloseAttack = bOnStraight && !bHighSpeedSweeper && !bAheadBraking
+            && BestAheadGapM < 10.0 && ClosingMps > 0.70 && Ego.AccelMps2 > -0.8 && TrueClosingMps > 0.70;
+        const bool bCloseEnoughToAttack = (BestAheadGapM < FMath::Max(22.0, DesiredFollowGapM * 1.45))
+            && (bHasClosingPace || bSlipstreamAttack || bStraightCloseAttack);
 
-        // Evaluate Left (-1) and Right (+1) passing lanes around the car ahead.
+        // Evaluate Left (-1) and Right (+1) passing lanes around the car ahead,
+        // verifying that no third car occupies the target lane in dense 4-8 car packs.
         const double LeftLaneLat = ClosestAhead->LateralM - MinLatSpacingM;
         const double RightLaneLat = ClosestAhead->LateralM + MinLatSpacingM;
-        const bool bLeftOpen = LeftLaneLat >= -SafeHalfW;
-        const bool bRightOpen = RightLaneLat <= SafeHalfW;
+        auto IsLaneClearOfThirdCars = [&](double CandidateLatM) -> bool
+        {
+            for (const FCarTrackState& Third : AllCars)
+            {
+                if (Third.CarIndex == Ego.CarIndex || Third.CarIndex == ClosestAhead->CarIndex) continue;
+                const double Ds3 = WrapStationDeltaM(Ego.StationM, Third.StationM, TrackLengthM);
+                if (Ds3 > -(Ego.HalfLengthM + Third.HalfLengthM + 2.5) && Ds3 < BestAheadDs + 10.0)
+                {
+                    if (FMath::Abs(Third.LateralM - CandidateLatM) < (Ego.HalfWidthM + Third.HalfWidthM + 0.75))
+                        return false;
+                }
+            }
+            return true;
+        };
+        const bool bLeftOpen = (LeftLaneLat >= -SafeHalfW) && IsLaneClearOfThirdCars(LeftLaneLat);
+        const bool bRightOpen = (RightLaneLat <= SafeHalfW) && IsLaneClearOfThirdCars(RightLaneLat);
 
         int32 PassSign = 0;
         if (bCloseEnoughToAttack && (bLeftOpen || bRightOpen))
@@ -648,7 +708,10 @@ FRacecraftDecision EvaluateRacecraft(
         const double EffectiveInlineM = Ego.HalfWidthM + ClosestAhead->HalfWidthM + CornerConvergeMarginM;
         const bool bStillInline = (PassSign == 0) ? (AbsDn < EffectiveInlineM) : (AbsDn < InlineThresholdM);
         const double GapErr = BestAheadGapM - DesiredFollowGapM;
-        if (bStillInline && BestAheadGapM < 16.0)
+        // Extend braking-zone reaction horizon to 26 m when the lead car is actively braking so
+        // late-braking slipstream chasers smoothly match early-braking leaders with zero rear taps.
+        const double InlineGuardRangeM = bAheadBraking ? 26.0 : 18.0;
+        if (bStillInline && BestAheadGapM < InlineGuardRangeM)
         {
             if (BestAheadGapM <= HardBumperBufferM)
             {
@@ -730,30 +793,63 @@ FRacecraftDecision EvaluateRacecraft(
         }
     }
 
-    // 3. Third priority: CAR BEHIND CHALLENGING — disciplined defensive inside positioning.
-    // Uses phase-compensated closing speed so braking-zone accordion compression behind an identical
-    // car never causes the leader to weave off-line, and respects "no late chop" (<7 m) & tight hairpins.
-    if (ClosestBehind && BestBehindGapM >= 7.0 && BestBehindGapM < 20.0)
+    // 3. Third priority: SAFE REJOIN GUARD strictly after completing an overtake on ClosestBehind,
+    // followed by disciplined defensive inside positioning without sudden swerves or phantom braking.
+    const bool bJustPassedBehind = ClosestBehind
+        && (BestBehindGapM < 4.0)
+        && (InOutMemory.HoldTimerS > 0.0)
+        && (InOutMemory.ChosenPassSign != 0)
+        && (InOutMemory.TargetCarIndex == ClosestBehind->CarIndex);
+    if (bJustPassedBehind)
+    {
+        const double RejoinClearM = Ego.HalfWidthM + ClosestBehind->HalfWidthM + Personality.SideBySideClearanceM;
+        const double DnBehind = FMath::Abs(ClosestBehind->LateralM - Ego.LateralM);
+        if (FMath::Abs(InOutMemory.LastDesiredOffsetM) > 0.35 && DnBehind < RejoinClearM + 0.8)
+        {
+            // Hold our passing lane gently until the passed car is safely behind our rear bumper (>= 4.0 m)
+            // instead of chopping back across its front splitter.
+            const double HoldTrackLat = FMath::Clamp(PlannedLineLateralM + InOutMemory.LastDesiredOffsetM, -SafeHalfW, SafeHalfW);
+            FinalizeTargetTrackLateral(HoldTrackLat, 1.2, ERacecraftState::Overtaking,
+                0.0, ClosestBehind->CarIndex, false);
+            return Out;
+        }
+    }
+
+    // Disciplined defensive inside positioning: ONLY on straight fast approach well before braking
+    // (BestBehindGapM >= 11.0 m, Ego not braking, AbsUpK < 0.0045) — immediately releases once
+    // braking begins or challenger closes < 9.0 m so we never move across a late-braker's nose.
+    if (Ego.AccelMps2 < -0.8 || !ClosestBehind || BestBehindGapM < 9.0)
+        InOutMemory.DefendHoldTimerS = 0.0;
+
+    if (ClosestBehind && BestBehindGapM >= 11.0 && BestBehindGapM < 24.0 && Ego.AccelMps2 > -0.3)
     {
         const double BehindDs = BestBehindGapM + Ego.HalfLengthM + ClosestBehind->HalfLengthM;
         const double BehindPhaseS = FMath::Clamp(BehindDs / FMath::Max(ClosestBehind->SpeedMps, 12.0), 0.0, 0.45);
         const double EgoAccelClamped = FMath::Clamp(Ego.AccelMps2, -16.0, 10.0);
         const double TrueChallengerClosingMps = (ClosestBehind->SpeedMps - Ego.SpeedMps) + EgoAccelClamped * BehindPhaseS;
         const double AbsUpK = FMath::Abs(UpcomingSignedCurvatureInvM);
-        if (EgoAccelClamped > -0.5 && ClosestBehind->SpeedMps - Ego.SpeedMps > 2.5 && TrueChallengerClosingMps > 2.5 && AbsUpK > 0.0018 && AbsUpK < 0.014)
+        const bool bShouldDefend = (ClosestBehind->SpeedMps - Ego.SpeedMps > 2.0)
+            && (TrueChallengerClosingMps > 2.0)
+            && (AbsUpK > 0.0018) && (AbsUpK < 0.0045);
+        if (bShouldDefend || InOutMemory.DefendHoldTimerS > 0.0)
         {
-            const double CornerInsideSign = (UpcomingSignedCurvatureInvM > 0.0) ? 1.0 : -1.0;
-            const double DefendShiftM = CornerInsideSign * (0.6 + Personality.DefenseAssertiveness * 0.8);
-            const double TargetLat = FMath::Clamp(PlannedLineLateralM + DefendShiftM, -SafeHalfW, SafeHalfW);
-            FinalizeTargetTrackLateral(TargetLat, 1.8, ERacecraftState::Defending,
+            if (InOutMemory.DefendHoldTimerS <= 0.0)
+            {
+                const double CornerInsideSign = (UpcomingSignedCurvatureInvM > 0.0) ? 1.0 : -1.0;
+                InOutMemory.DefendShiftM = CornerInsideSign * (0.55 + Personality.DefenseAssertiveness * 0.65);
+                InOutMemory.DefendHoldTimerS = 1.4;
+            }
+            const double TargetLat = FMath::Clamp(PlannedLineLateralM + InOutMemory.DefendShiftM, -SafeHalfW, SafeHalfW);
+            FinalizeTargetTrackLateral(TargetLat, 1.4, ERacecraftState::Defending,
                 0.0, ClosestBehind->CarIndex, false);
             return Out;
         }
     }
 
-    // 4. Free air: smoothly return onto optimal personality racing line.
+    // 4. Free air: smoothly return onto optimal personality racing line (while retaining any long-range AeroDraft).
     InOutMemory.ChosenPassSign = 0;
     InOutMemory.TargetCarIndex = INDEX_NONE;
+    InOutMemory.LastDesiredOffsetM = 0.0;
     return Out;
 }
 

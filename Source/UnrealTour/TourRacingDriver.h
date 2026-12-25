@@ -279,9 +279,17 @@ struct FRacingDriver
     void SetRacecraftInput(const FRacecraftInput& Input);
     double GetCurrentLateralOffsetM() const { return CurrentLateralOffsetM; }
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
+    double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }
     double SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const;
     double SamplePlannedLateralOffsetM(int32 EdgeIndex) const;
     double SampleHalfWidthM(int32 EdgeIndex) const;
+
+    // Straight-line pre-downshift advisory (-1 downshift, 0 none) for sequential GT3 gearboxes.
+    // Triggers only during heavy low-lat-G straight braking when planned corner target speed
+    // requires a lower gear and predicted next-gear RPM stays safely below redline.
+    int32 ComputeAdvisoryShift(int32 RoadEdge, double SpeedMps, double BrakePedal,
+        double LatAccelMps2, int32 CurrentGear, double WheelRadiusM, double FinalDrive,
+        const double* GearRatios, int32 NumGears, double RedlineRpm, bool bShiftActive) const;
 
     // Position and axle geometry in UE cm, velocity in m/s, yaw in rad/s,
     // measured absolute tire slip in radians and steering limit in degrees.

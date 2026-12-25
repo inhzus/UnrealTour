@@ -106,12 +106,14 @@ namespace TourRace
     void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
         TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0);
 
-    // Per-car persistent hysteresis memory preventing passing-lane oscillation.
+    // Per-car persistent hysteresis memory preventing passing-lane and defense oscillation.
     struct FRacecraftMemory
     {
         int32 ChosenPassSign = 0; // -1 = left, +1 = right, 0 = none
         int32 TargetCarIndex = INDEX_NONE;
         double HoldTimerS = 0.0;
+        double DefendHoldTimerS = 0.0;
+        double DefendShiftM = 0.0;
         double LastDesiredOffsetM = 0.0;
     };
 
@@ -121,6 +123,7 @@ namespace TourRace
         TourDrive::FRacecraftInput DriverInput;
         int32 PrimaryOpponentIndex = INDEX_NONE;
         double NearestGapM = 999.0;
+        double AeroDraft = 0.0; // Normalized slipstream wake [0..1] forwarded to TourAero
         bool bSideBySide = false;
     };
 

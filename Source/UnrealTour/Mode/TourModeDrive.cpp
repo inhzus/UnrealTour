@@ -619,7 +619,25 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Settings.FfbGain > TourHaptics::Defaults::MinActiveGain;
         ContactSim->SetFfbConfig(bFfbActive, float(Settings.FfbGain), float(Settings.FfbDamping), Settings.bFfbInvert);
     }
-    const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, {Pedal, Brake, Steer, GripScale, Wetness, ManualShift});
+    const double PrimaryDraft = (bAutoDrive && Racer && RaceCars.Num() > 1) ? Racer->GetActiveAeroDraft() : 0.;
+    if (bAutoDrive && Racer) TireState.AeroDraft = PrimaryDraft;
+    const bool bPrimaryShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
+    const double PrimaryLatAccelMps2 = Chassis->GetPhysicsAngularVelocityInRadians().Z * Velocity.Size2D();
+    const int32 PrimaryAdvisoryShift = (bGT3 && bAutoDrive && Racer)
+        ? Racer->ComputeAdvisoryShift(Road.Edge, Velocity.Size2D(), Brake, PrimaryLatAccelMps2,
+            TireState.Gear, TireState.Profile.WheelRadiusM, TireState.Profile.FinalDrive,
+            TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bPrimaryShiftActive)
+        : 0;
+    TourContact::FControls PrimaryControls{Pedal, Brake, Steer, GripScale, Wetness, ManualShift};
+    auto ApplyPrimaryAI2Controls = [](auto& Controls, double Draft, int32 AdvShift)
+    {
+        if constexpr (requires { Controls.AeroDraft; })
+            Controls.AeroDraft = FMath::Clamp(Draft, 0., 1.);
+        if constexpr (requires { Controls.AdvisoryShiftRequest; })
+            Controls.AdvisoryShiftRequest = AdvShift;
+    };
+    ApplyPrimaryAI2Controls(PrimaryControls, PrimaryDraft, PrimaryAdvisoryShift);
+    const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, PrimaryControls);
     if (Scheduled)
     {
         Contacts = ContactSim->Contacts;

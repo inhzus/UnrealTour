@@ -66,10 +66,22 @@ namespace TourBrakePlanner
         double ExitCurvatureWeight = 0.65;
         // [Rationale] Fraction of computed lateral corridor used (0..1; <1 pulls novice lines closer to center).
         double CorridorBlend = 1.0;
-        // [Numerical] Step-size coefficient for Nesterov-accelerated projected gradient on integral(w * k^2 ds).
+        // [Numerical] Step-size coefficient retained for config compatibility.
         double GradientStepScale = 0.006;
-        // [Numerical] Projected-gradient iterations per coarse-to-fine multigrid stride {8, 4, 2, 1}.
+        // [Numerical] Projected-gradient iterations retained for config compatibility.
         int32 IterationsPerLevel = 250;
+        // [Tuned] Curvature-rate regularization lambda (m^2) in integral(w*k^2 + lambda*(dk/ds)^2 ds).
+        // Suppresses entry/apex V-kinks and sharp steering-rate spikes across all circuit geometries.
+        double CurvatureRateWeight = 10.0;
+        // [Tuned] Local-peak IRLS curvature exponent in [0, 1.2] flattening corner curvature peaks
+        // so corners sweep smooth near-constant-radius arcs (optimal Copse/Maggotts/Abbey balance at 0.50).
+        double PeakCurvatureWeightPower = 0.50;
+        // [Tuned] Track-agnostic coarse QP spline knot spacing (m); adapts automatically to any loop length.
+        double TargetKnotSpacingM = 6.0;
+        // [Numerical] Outer SQP re-linearization passes for exact nonlinear discrete Frenet curvature.
+        int32 QpOuterIterations = 4;
+        // [Numerical] Maximum Primal-Dual Active Set iterations per SQP pass.
+        int32 ActiveSetMaxIterations = 24;
     };
 
     // Named parameters for the shared forward-backward speed & braking profile solver.

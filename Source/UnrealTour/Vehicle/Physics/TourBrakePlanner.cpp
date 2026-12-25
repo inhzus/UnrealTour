@@ -267,6 +267,156 @@ double SamplePlanByCenterStation(const FRouteBrakePlan& Plan, double CenterStati
     const double Alpha = FMath::Clamp((S - S0) / Span, 0., 1.);
     return FMath::Lerp(Get(Plan.Samples[Lo]), Get(Plan.Samples[Next]), Alpha);
 }
+// Track-agnostic cyclic banded SPD solver (half-bandwidth B <= 3, i.e. 7-diagonal matrix).
+// Splits the N x N cyclic SPD system into a non-cyclic banded (N-B) x (N-B) block M11
+// plus a tiny B x B Schur complement S = M22 - M12^T M11^-1 M12, solving in O(N * B^2).
+struct FCyclicBandedSpdSolver
+{
+    static constexpr int32 MaxB = 3;
+    int32 N = 0;
+    int32 B = 0;
+    int32 M = 0;
+    TArray<double> LMat; // M * (B+1)
+    TArray<double> M12;  // M * B
+    TArray<double> Z;    // M * B
+    double Ls[MaxB][MaxB] = {};
+
+    void SolveM11InPlace(TArray<double>& Y) const
+    {
+        const int32 Stride = B + 1;
+        for (int32 I = 0; I < M; ++I)
+        {
+            const double Yi = Y[I] / LMat[I * Stride];
+            Y[I] = Yi;
+            const int32 MaxD = FMath::Min(B, M - 1 - I);
+            for (int32 D = 1; D <= MaxD; ++D)
+                Y[I + D] -= LMat[I * Stride + D] * Yi;
+        }
+        for (int32 I = M - 1; I >= 0; --I)
+        {
+            double Val = Y[I];
+            const int32 MaxD = FMath::Min(B, M - 1 - I);
+            for (int32 D = 1; D <= MaxD; ++D)
+                Val -= LMat[I * Stride + D] * Y[I + D];
+            Y[I] = Val / LMat[I * Stride];
+        }
+    }
+
+    bool Factor(const TArray<double> (&Bands)[MaxB + 1], int32 InN, int32 InB)
+    {
+        N = InN;
+        B = FMath::Clamp(InB, 1, MaxB);
+        if (N <= 2 * B + 1) return false;
+        M = N - B;
+        const int32 Stride = B + 1;
+        LMat.SetNumZeroed(M * Stride);
+
+        for (int32 I = 0; I < M; ++I)
+        {
+            const int32 MaxD = FMath::Min(B, M - 1 - I);
+            for (int32 D = 0; D <= MaxD; ++D)
+            {
+                double Sum = Bands[D][I];
+                const int32 KStart = FMath::Max(0, I + D - B);
+                for (int32 K = KStart; K < I; ++K)
+                    Sum -= LMat[K * Stride + (I - K)] * LMat[K * Stride + (I + D - K)];
+                if (D == 0)
+                    LMat[I * Stride] = FMath::Sqrt(FMath::Max(1.e-14, Sum));
+                else
+                    LMat[I * Stride + D] = Sum / LMat[I * Stride];
+            }
+        }
+
+        M12.SetNumZeroed(M * B);
+        for (int32 J = 0; J < B; ++J)
+        {
+            const int32 ColIdx = M + J;
+            for (int32 I = 0; I < M; ++I)
+            {
+                const int32 D1 = (ColIdx - I + N) % N;
+                const int32 D2 = (I - ColIdx + N) % N;
+                if (D1 <= B) M12[I * B + J] = Bands[D1][I];
+                else if (D2 <= B) M12[I * B + J] = Bands[D2][ColIdx];
+            }
+        }
+
+        Z.SetNumZeroed(M * B);
+        TArray<double> Col;
+        Col.SetNumUninitialized(M);
+        for (int32 J = 0; J < B; ++J)
+        {
+            for (int32 I = 0; I < M; ++I) Col[I] = M12[I * B + J];
+            SolveM11InPlace(Col);
+            for (int32 I = 0; I < M; ++I) Z[I * B + J] = Col[I];
+        }
+
+        double S[MaxB][MaxB] = {};
+        for (int32 R = 0; R < B; ++R)
+        {
+            for (int32 C = R; C < B; ++C)
+            {
+                const int32 D = C - R;
+                double Val = (D <= B) ? Bands[D][M + R] : 0.;
+                for (int32 I = 0; I < M; ++I)
+                    Val -= M12[I * B + R] * Z[I * B + C];
+                S[R][C] = Val;
+                S[C][R] = Val;
+            }
+        }
+
+        for (int32 R = 0; R < B; ++R)
+        {
+            for (int32 C = R; C < B; ++C)
+            {
+                double Val = S[R][C];
+                for (int32 K = 0; K < R; ++K) Val -= Ls[R][K] * Ls[C][K];
+                if (R == C)
+                    Ls[R][R] = FMath::Sqrt(FMath::Max(1.e-14, Val));
+                else
+                    Ls[C][R] = Val / Ls[R][R];
+            }
+        }
+        return true;
+    }
+
+    void Solve(const TArray<double>& Rhs, TArray<double>& OutX) const
+    {
+        OutX.SetNumUninitialized(N);
+        TArray<double> Y1;
+        Y1.SetNumUninitialized(M);
+        for (int32 I = 0; I < M; ++I) Y1[I] = Rhs[I];
+        SolveM11InPlace(Y1);
+
+        double R2[MaxB] = {};
+        for (int32 J = 0; J < B; ++J)
+        {
+            double Dot = 0.;
+            for (int32 I = 0; I < M; ++I) Dot += M12[I * B + J] * Y1[I];
+            R2[J] = Rhs[M + J] - Dot;
+        }
+        double Z2[MaxB] = {};
+        for (int32 R = 0; R < B; ++R)
+        {
+            double Val = R2[R];
+            for (int32 K = 0; K < R; ++K) Val -= Ls[R][K] * Z2[K];
+            Z2[R] = Val / Ls[R][R];
+        }
+        double X2[MaxB] = {};
+        for (int32 R = B - 1; R >= 0; --R)
+        {
+            double Val = Z2[R];
+            for (int32 K = R + 1; K < B; ++K) Val -= Ls[K][R] * X2[K];
+            X2[R] = Val / Ls[R][R];
+        }
+        for (int32 I = 0; I < M; ++I)
+        {
+            double Corr = 0.;
+            for (int32 J = 0; J < B; ++J) Corr += Z[I * B + J] * X2[J];
+            OutX[I] = Y1[I] - Corr;
+        }
+        for (int32 J = 0; J < B; ++J) OutX[M + J] = X2[J];
+    }
+};
 }
 
 double FRouteBrakePlan::SpeedAtCenterStationM(double CenterStationM) const
@@ -300,108 +450,311 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     OutSignedCurvatureInvM.Reset();
     if (N < 3) return;
 
-    struct FKnot
-    {
-        FVector2D Center, Normal, Segment, Gradient;
-        double LeftBound = 0., RightBound = 0., Weight = 1.;
-        double Offset = 0., Trial = 0., Length = 1., K = 0.;
-        FVector2D Point() const { return Center + Trial * Normal; }
-    };
-
     double CenterLengthM = 0.;
     for (int32 I = 0; I < N; ++I)
         CenterLengthM += (CenterPointsM[(I + 1) % N] - CenterPointsM[I]).Size();
+    const double AvgSpacingM = FMath::Max(0.25, CenterLengthM / N);
 
     const double HalfWidth = FMath::Max(0., FiniteOr(Config.VehicleHalfWidthM, 1.0));
     const double EdgeMargin = FMath::Max(0., FiniteOr(Config.EdgeMarginM, 1.80));
     const double MaxOffset = FMath::Max(0., FiniteOr(Config.MaxOffsetM, 4.75));
     const double KerbAllow = FMath::Max(0., FiniteOr(Config.ApexKerbAllowanceM, 0.0));
-    const double ExitWeight = FMath::Max(0., FiniteOr(Config.ExitCurvatureWeight, 0.65));
+    const double ExitWeight = FMath::Max(0., FiniteOr(Config.ExitCurvatureWeight, 0.35));
     const double Blend = FMath::Clamp(FiniteOr(Config.CorridorBlend, 1.0), 0., 1.);
-    const double StepScale = FMath::Clamp(FiniteOr(Config.GradientStepScale, 0.006), 1.e-4, 0.05);
-    const int32 Iters = FMath::Clamp(Config.IterationsPerLevel, 20, 600);
+    const double LamDk = FMath::Max(0., FiniteOr(Config.CurvatureRateWeight, 10.0));
+    const double IrlsPower = FMath::Clamp(FiniteOr(Config.PeakCurvatureWeightPower, 0.75), 0., 1.25);
+    const double TargetKnotSpacingM = FMath::Clamp(FiniteOr(Config.TargetKnotSpacingM, 6.0), 1.5, 16.0);
+    const int32 SqpPasses = FMath::Clamp(Config.QpOuterIterations, 1, 6);
+    const int32 PdasMaxIters = FMath::Clamp(Config.ActiveSetMaxIterations, 4, 40);
 
-    const int32 BendBack = FMath::Clamp(N / 290, 1, 10);
-    const int32 BendAhead = FMath::Clamp(N / 245, 1, 12);
-    const int32 BendSpan = FMath::Clamp(N / 490, 1, 6);
-
-    TArray<FKnot> Knots;
-    Knots.SetNum(N);
-    double MaxWeight = 1.0;
+    // Per-sample legal lateral bounds [-FineLeftBound, +FineRightBound] (metres).
+    // Even with apex-kerb allowance, retain >= 0.30 m margin from the asphalt-edge + vehicle half-width
+    // bound so the solved racing line stays strictly inside track limits on every circuit.
+    constexpr double HardAsphaltMinMarginM = 0.30;
+    TArray<double> FineLeftBound, FineRightBound;
+    FineLeftBound.SetNum(N);
+    FineRightBound.SetNum(N);
+    double MaxAnyBound = 0.;
     for (int32 I = 0; I < N; ++I)
     {
-        FKnot& P = Knots[I];
-        P.Center = CenterPointsM[I];
-        P.Normal = RightNormal((CenterPointsM[(I + 1) % N] - CenterPointsM[(I + N - 1) % N]).GetSafeNormal());
         const double W0 = HalfWidthsM.IsValidIndex(I) ? HalfWidthsM[I] : 7.5;
         const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
         const double Width = FMath::Min(W0, WPrev);
         const double BaseBound = FMath::Max(0., Width - HalfWidth - EdgeMargin);
+        const double HardCap = FMath::Max(0., FMath::Min(Width - HalfWidth - HardAsphaltMinMarginM, MaxOffset));
         const double LBonus = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0., 1.) : 0.;
         const double RBonus = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0., 1.) : 0.;
-        P.LeftBound = FMath::Clamp(FMath::Min(BaseBound + LBonus * KerbAllow, MaxOffset), 0., MaxOffset) * Blend;
-        P.RightBound = FMath::Clamp(FMath::Min(BaseBound + RBonus * KerbAllow, MaxOffset), 0., MaxOffset) * Blend;
-
-        // Smoothly penalize curvature as the corner opens to prioritize late-apex exits
-        // without over-pinching entry curvature into high-curvature V-kinks.
-        const double Opening = FMath::Abs(SignedBendM(CenterPointsM, (I + N - BendBack) % N, BendSpan))
-            - FMath::Abs(SignedBendM(CenterPointsM, (I + BendAhead) % N, BendSpan));
-        P.Weight = 1. + ExitWeight * FMath::Clamp(Opening / .025, 0., 1.);
-        MaxWeight = FMath::Max(MaxWeight, P.Weight);
+        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LBonus * KerbAllow, HardCap), 0., MaxOffset) * Blend;
+        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RBonus * KerbAllow, HardCap), 0., MaxOffset) * Blend;
+        MaxAnyBound = FMath::Max(MaxAnyBound, FMath::Max(FineLeftBound[I], FineRightBound[I]));
     }
 
-    // Multigrid Nesterov-accelerated projected gradient on integral(w * k^2 ds).
-    // Normalize step by MaxWeight so non-uniform exit weights remain unconditionally stable.
-    for (int32 Stride : {8, 4, 2, 1})
+    // Track-agnostic coarse knot discretization for the TUMFTM Minimum-Curvature QP.
+    const int32 Stride = FMath::Max(1, FMath::RoundToInt(TargetKnotSpacingM / AvgSpacingM));
+    const int32 K = (N >= 16) ? FMath::Clamp(N / Stride, 12, N) : N;
+    const int32 HalfBand = (LamDk > 1.e-9) ? 3 : 2;
+
+    TArray<double> AlphaFine;
+    AlphaFine.Init(0., N);
+
+    if (MaxAnyBound > 1.e-4 && K > 2 * HalfBand + 2)
     {
-        const int32 Count = N / Stride;
-        if (Count < 6) continue;
-        const double Spacing = CenterLengthM * Stride / N;
-        auto At = [&](int32 Idx) -> FKnot& { return Knots[((Idx % Count + Count) % Count) * Stride]; };
-        for (int32 Iter = 0; Iter < Iters; ++Iter)
+        TArray<int32> IdxMap;
+        IdxMap.SetNum(K);
+        TArray<FVector2D> CoarseC, CoarseNrm;
+        CoarseC.SetNum(K);
+        CoarseNrm.SetNum(K);
+        TArray<double> Lb, Rb, WExit;
+        Lb.SetNum(K);
+        Rb.SetNum(K);
+        WExit.SetNum(K);
+
+        const int32 HalfWin = FMath::Max(0, Stride / 2);
+        for (int32 I = 0; I < K; ++I)
         {
-            for (int32 I = 0; I < Count; ++I)
+            const int32 Idx = FMath::RoundToInt(double(I) * N / K) % N;
+            IdxMap[I] = Idx;
+            CoarseC[I] = CenterPointsM[Idx];
+            double MinL = FineLeftBound[Idx];
+            double MinR = FineRightBound[Idx];
+            for (int32 O = -HalfWin; O <= HalfWin; ++O)
             {
-                FKnot& P = At(I);
-                P.Segment = At(I + 1).Point() - P.Point();
-                P.Length = FMath::Max(1.e-4, P.Segment.Size());
-                P.Segment /= P.Length;
+                const int32 J = (Idx + O + N) % N;
+                MinL = FMath::Min(MinL, FineLeftBound[J]);
+                MinR = FMath::Min(MinR, FineRightBound[J]);
             }
-            for (int32 I = 0; I < Count; ++I)
-            {
-                FKnot& P = At(I);
-                const FKnot& Prev = At(I - 1);
-                const double Angle = FMath::Atan2(FVector2D::CrossProduct(Prev.Segment, P.Segment),
-                    Prev.Segment | P.Segment);
-                P.K = 2. * Angle / (P.Length + Prev.Length);
-            }
-            for (int32 I = 0; I < Count; ++I)
-            {
-                FKnot& P = At(I);
-                const FKnot& Next = At(I + 1);
-                const double A = P.Weight * P.K;
-                const double B = Next.Weight * Next.K;
-                P.Gradient = RightNormal(P.Segment) * ((A - B) / P.Length)
-                    - P.Segment * (.25 * (A * P.K + B * Next.K));
-            }
-            const double Step = (StepScale / MaxWeight) * Spacing * Spacing * Spacing;
-            for (int32 I = 0; I < Count; ++I)
-            {
-                FKnot& P = At(I);
-                const double Derivative = (At(I - 1).Gradient - P.Gradient) | P.Normal;
-                const double Value = FMath::Clamp(P.Trial - Step * Derivative, -P.LeftBound, P.RightBound);
-                P.Trial = Value + (Value - P.Offset) * Iter / (Iter + 3.);
-                P.Offset = Value;
-            }
+            Lb[I] = -MinL;
+            Rb[I] = MinR;
         }
-        for (int32 I = 0; I < Count; ++I)
+        for (int32 I = 0; I < K; ++I)
         {
-            const int32 Gap = (I + 1 == Count) ? (N - I * Stride) : Stride;
+            const FVector2D Tang = (CoarseC[(I + 1) % K] - CoarseC[(I + K - 1) % K]).GetSafeNormal();
+            CoarseNrm[I] = RightNormal(Tang);
+        }
+
+        const double CoarseSpacingM = FMath::Max(1., CenterLengthM / K);
+        const int32 OpenLook = FMath::Clamp(FMath::RoundToInt(18.0 / CoarseSpacingM), 1, FMath::Max(1, K / 6));
+        const int32 OpenSpan = FMath::Clamp(OpenLook / 2, 1, FMath::Max(1, K / 12));
+        for (int32 I = 0; I < K; ++I)
+        {
+            const double Opening = FMath::Abs(SignedBendM(CoarseC, (I + K - OpenLook) % K, OpenSpan))
+                - FMath::Abs(SignedBendM(CoarseC, (I + OpenLook) % K, OpenSpan));
+            WExit[I] = 1. + ExitWeight * FMath::Clamp(Opening / .025, 0., 1.);
+        }
+
+        TArray<double> Alpha;
+        Alpha.Init(0., K);
+        TArray<FVector2D> R;
+        R.SetNum(K);
+        TArray<double> K0, HBar, HpArr, WIrls;
+        K0.SetNum(K);
+        HBar.SetNum(K);
+        HpArr.SetNum(K);
+        WIrls.SetNum(K);
+        TArray<double> Jm, J0, Jp;
+        Jm.SetNum(K);
+        J0.SetNum(K);
+        Jp.SetNum(K);
+
+        TArray<double> H[FCyclicBandedSpdSolver::MaxB + 1];
+        TArray<double> HMod[FCyclicBandedSpdSolver::MaxB + 1];
+        for (int32 D = 0; D <= FCyclicBandedSpdSolver::MaxB; ++D)
+        {
+            H[D].SetNumZeroed(K);
+            HMod[D].SetNumZeroed(K);
+        }
+        TArray<double> G, Rhs, StepD, Grad, Dlb, Drb;
+        G.SetNum(K);
+        Rhs.SetNum(K);
+        StepD.SetNum(K);
+        Grad.SetNum(K);
+        Dlb.SetNum(K);
+        Drb.SetNum(K);
+        TArray<int8> Active, NewActive;
+        Active.SetNum(K);
+        NewActive.SetNum(K);
+
+        FCyclicBandedSpdSolver Solver;
+        const int32 IrlsHalfWin = FMath::Clamp(FMath::RoundToInt(60.0 / CoarseSpacingM), 3, FMath::Max(3, K / 6));
+
+        // Sequential Quadratic Programming (TUMFTM Minimum-Curvature QP with dk/ds smoothness):
+        // min sum_k W_k h_k k_k(alpha)^2 + lam_dk sum_k (k_{k+1} - k_k)^2 / h_k  s.t. alpha in [Lb, Rb].
+        for (int32 Sqp = 0; Sqp < SqpPasses; ++Sqp)
+        {
+            for (int32 I = 0; I < K; ++I)
+                R[I] = CoarseC[I] + Alpha[I] * CoarseNrm[I];
+
+            for (int32 I = 0; I < K; ++I)
+            {
+                const int32 Im = (I + K - 1) % K;
+                const int32 Ip = (I + 1) % K;
+                const FVector2D A = R[I] - R[Im];
+                const FVector2D BVec = R[Ip] - R[I];
+                const double Hm = FMath::Max(1.e-3, A.Size());
+                const double Hp = FMath::Max(1.e-3, BVec.Size());
+                const double Hb = 0.5 * (Hm + Hp);
+                HBar[I] = Hb;
+                HpArr[I] = Hp;
+                const double Ang = FMath::Atan2(FVector2D::CrossProduct(A, BVec), A | BVec);
+                const double Kk = Ang / Hb;
+                K0[I] = Kk;
+
+                const FVector2D Tang = (A / Hm + BVec / Hp).GetSafeNormal();
+                const FVector2D LocalM = RightNormal(Tang);
+                const double Cm = CoarseNrm[Im] | LocalM;
+                const double C0 = CoarseNrm[I] | LocalM;
+                const double Cp = CoarseNrm[Ip] | LocalM;
+                // Exact discrete Frenet curvature Jacobian including the +k^2*c0 radius-metric term.
+                Jm[I] = Cm / (Hb * Hm);
+                J0[I] = -(1. / Hm + 1. / Hp) * C0 / Hb + Kk * Kk * C0;
+                Jp[I] = Cp / (Hb * Hp);
+            }
+
+            if (Sqp >= 1 && IrlsPower > 1.e-4)
+            {
+                for (int32 I = 0; I < K; ++I)
+                {
+                    double LocalMaxK = 0.0025;
+                    for (int32 O = -IrlsHalfWin; O <= IrlsHalfWin; ++O)
+                        LocalMaxK = FMath::Max(LocalMaxK, FMath::Abs(K0[(I + O + K) % K]));
+                    WIrls[I] = FMath::Pow(0.35 + FMath::Abs(K0[I]) / LocalMaxK, IrlsPower);
+                }
+            }
+            else
+            {
+                for (int32 I = 0; I < K; ++I) WIrls[I] = 1.0;
+            }
+
+            for (int32 D = 0; D <= HalfBand; ++D)
+                FMemory::Memzero(H[D].GetData(), sizeof(double) * K);
+            FMemory::Memzero(G.GetData(), sizeof(double) * K);
+
+            auto AddQuad = [&](const int32* Idxs, const double* Coeffs, int32 Len, double RhsConst, double Weight)
+            {
+                for (int32 AIdx = 0; AIdx < Len; ++AIdx)
+                {
+                    const int32 Ia = Idxs[AIdx];
+                    const double Ca = Coeffs[AIdx];
+                    G[Ia] += Weight * RhsConst * Ca;
+                    for (int32 BIdx = AIdx; BIdx < Len; ++BIdx)
+                    {
+                        const int32 Ib = Idxs[BIdx];
+                        const double Cb = Coeffs[BIdx];
+                        const int32 D1 = (Ib - Ia + K) % K;
+                        const int32 D2 = (Ia - Ib + K) % K;
+                        if (D1 <= HalfBand) H[D1][Ia] += Weight * Ca * Cb;
+                        else if (D2 <= HalfBand) H[D2][Ib] += Weight * Ca * Cb;
+                    }
+                }
+            };
+
+            for (int32 I = 0; I < K; ++I)
+            {
+                const int32 Idxs3[3] = {(I + K - 1) % K, I, (I + 1) % K};
+                const double Coeffs3[3] = {Jm[I], J0[I], Jp[I]};
+                AddQuad(Idxs3, Coeffs3, 3, K0[I], WExit[I] * WIrls[I] * HBar[I]);
+            }
+
+            if (LamDk > 1.e-9)
+            {
+                for (int32 I = 0; I < K; ++I)
+                {
+                    const int32 Im = (I + K - 1) % K;
+                    const int32 Ip = (I + 1) % K;
+                    const int32 Ipp = (I + 2) % K;
+                    const int32 Idxs4[4] = {Im, I, Ip, Ipp};
+                    const double Coeffs4[4] = {-Jm[I], Jm[Ip] - J0[I], J0[Ip] - Jp[I], Jp[Ip]};
+                    AddQuad(Idxs4, Coeffs4, 4, K0[Ip] - K0[I], LamDk / HpArr[I]);
+                }
+            }
+
+            double MaxDiag = 1.e-6;
+            for (int32 I = 0; I < K; ++I)
+            {
+                H[0][I] += 1.e-7;
+                MaxDiag = FMath::Max(MaxDiag, H[0][I]);
+                Dlb[I] = Lb[I] - Alpha[I];
+                Drb[I] = Rb[I] - Alpha[I];
+                Active[I] = 0;
+            }
+
+            // Primal-Dual Active Set (Hintermuller-Ito-Kunisch) box-QP solver.
+            const double PenaltyBig = 1.e6 * MaxDiag;
+            StepD.Init(0., K);
+            for (int32 It = 0; It < PdasMaxIters; ++It)
+            {
+                for (int32 D = 0; D <= HalfBand; ++D)
+                    FMemory::Memcpy(HMod[D].GetData(), H[D].GetData(), sizeof(double) * K);
+                for (int32 I = 0; I < K; ++I)
+                {
+                    Rhs[I] = -G[I];
+                    if (Active[I] < 0)
+                    {
+                        HMod[0][I] += PenaltyBig;
+                        Rhs[I] += PenaltyBig * Dlb[I];
+                    }
+                    else if (Active[I] > 0)
+                    {
+                        HMod[0][I] += PenaltyBig;
+                        Rhs[I] += PenaltyBig * Drb[I];
+                    }
+                }
+                if (!Solver.Factor(HMod, K, HalfBand)) break;
+                Solver.Solve(Rhs, StepD);
+
+                for (int32 I = 0; I < K; ++I) Grad[I] = G[I] + H[0][I] * StepD[I];
+                for (int32 D = 1; D <= HalfBand; ++D)
+                {
+                    for (int32 I = 0; I < K; ++I)
+                    {
+                        const int32 In = (I + D) % K;
+                        const double Val = H[D][I];
+                        Grad[I] += Val * StepD[In];
+                        Grad[In] += Val * StepD[I];
+                    }
+                }
+
+                int32 Changed = 0;
+                for (int32 I = 0; I < K; ++I)
+                {
+                    int8 Act = 0;
+                    if (StepD[I] < Dlb[I] - 1.e-8 || (Active[I] < 0 && Grad[I] > 1.e-8)) Act = -1;
+                    else if (StepD[I] > Drb[I] + 1.e-8 || (Active[I] > 0 && Grad[I] < -1.e-8)) Act = 1;
+                    NewActive[I] = Act;
+                    if (Act != Active[I]) ++Changed;
+                }
+                Swap(Active, NewActive);
+                if (Changed == 0) break;
+            }
+
+            const double Damp = (Sqp == 0) ? 1.0 : 0.75;
+            for (int32 I = 0; I < K; ++I)
+                Alpha[I] = FMath::Clamp(Alpha[I] + Damp * StepD[I], Lb[I], Rb[I]);
+        }
+
+        // Smooth C^1 Catmull-Rom cubic spline upsampling from K coarse QP knots to all N samples,
+        // clamped strictly inside per-sample track & apex-kerb bounds.
+        for (int32 I = 0; I < K; ++I)
+        {
+            const int32 I0 = IdxMap[I];
+            const int32 I1 = IdxMap[(I + 1) % K];
+            const int32 Gap = ((I1 - I0 + N) % N) > 0 ? ((I1 - I0 + N) % N) : N;
+            const double Am1 = Alpha[(I + K - 1) % K];
+            const double A0 = Alpha[I];
+            const double A1 = Alpha[(I + 1) % K];
+            const double A2 = Alpha[(I + 2) % K];
             for (int32 J = 0; J < Gap; ++J)
             {
-                FKnot& P = Knots[I * Stride + J];
-                const double Interp = FMath::Lerp(At(I).Offset, At(I + 1).Offset, double(J) / Gap);
-                P.Trial = P.Offset = FMath::Clamp(Interp, -P.LeftBound, P.RightBound);
+                const double T = double(J) / Gap;
+                const double T2 = T * T;
+                const double T3 = T2 * T;
+                const double Interp = 0.5 * (
+                    (2. * A0)
+                    + (-Am1 + A1) * T
+                    + (2. * Am1 - 5. * A0 + 4. * A1 - A2) * T2
+                    + (-Am1 + 3. * A0 - 3. * A1 + A2) * T3);
+                const int32 FineIdx = (I0 + J) % N;
+                AlphaFine[FineIdx] = FMath::Clamp(Interp, -FineLeftBound[FineIdx], FineRightBound[FineIdx]);
             }
         }
     }
@@ -411,10 +764,11 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     OutSignedCurvatureInvM.SetNum(N);
     for (int32 I = 0; I < N; ++I)
     {
-        OutOffsetsM[I] = Knots[I].Offset;
-        OutLinePointsM[I] = Knots[I].Center + Knots[I].Offset * Knots[I].Normal;
+        const FVector2D Nrm = RightNormal((CenterPointsM[(I + 1) % N] - CenterPointsM[(I + N - 1) % N]).GetSafeNormal());
+        OutOffsetsM[I] = AlphaFine[I];
+        OutLinePointsM[I] = CenterPointsM[I] + AlphaFine[I] * Nrm;
     }
-    const int32 CurvSpan = FMath::Clamp(N / 700, 1, 4);
+    const int32 CurvSpan = FMath::Clamp(FMath::RoundToInt(8.0 / AvgSpacingM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
     for (int32 I = 0; I < N; ++I)
         OutSignedCurvatureInvM[I] = SignedBendM(OutLinePointsM, I, CurvSpan);
 }
@@ -472,11 +826,11 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     PeakLatEnv.LateralUse = 1.0;
     PeakLatEnv.DownforceUse = DfUse;
 
-    // [Estimated] Axle-limited lateral ceiling for trail-braking friction ellipse.
-    // Prevents High-tier backward braking from overestimating combined braking at peak lateral G
-    // while keeping Medium/Low braking zones crisp and physically realistic.
+    // [Estimated] Axle-limited lateral ceiling for combined braking+turning friction ellipse.
+    // Calibrated sweet spot [0.91, 0.92]: crisp braking on Medium/Low while keeping High-tier
+    // heavy combined braking (Brooklands, Stowe) inside peak front-tire turn-in grip.
     FBrakeEnvelope BrakeLatEnv = Env;
-    BrakeLatEnv.LateralUse = FMath::Clamp(FMath::Max(LatUse * 1.04, 0.94), 0.90, 0.96);
+    BrakeLatEnv.LateralUse = FMath::Clamp(FMath::Max(LatUse * 0.99, 0.91), 0.91, 0.92);
     BrakeLatEnv.DownforceUse = DfUse;
 
     FBrakeEnvelope BrakeEnv = Env;
@@ -540,6 +894,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double RawDriveN = FMath::Max(0., DriveForceN(V));
         const double ResN = FMath::Max(0., ResistanceN(V));
 
+        const double GradeResist = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
         double TractionCapN = 0.;
         if (bAllWheelDrive)
         {
@@ -550,20 +905,39 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         else
         {
             // Rear-driven axle: static rear weight + rear aero downforce + dynamic acceleration squat,
-            // evaluated against the staggered rear tire load reference (e.g. GT3 325/705-18 RearLoadRefN).
+            // evaluated against the staggered rear tire load reference (e.g. GT3 325/705-18 RearLoadRefN),
+            // AND coupled with front-axle lateral load retention so acceleration squat never unloads the
+            // front tires past their corner-exit steering limit (prevents low-speed exit push-wide).
             const double RearRefN = (Env.RearLoadRefN > 1.) ? Env.RearLoadRefN : Env.LoadRefN;
             const double BaseRearN = Mass * G * DrivenFrac + RearAeroShare * DownUsed;
+            const double FrontAeroShare = 1. - RearAeroShare;
+            const double BaseFrontN = Mass * G * Env.StaticFrontShare + FrontAeroShare * DownUsed;
+            const double FrontLatDemandN = Env.StaticFrontShare * Mass * V * V * K;
             double Ax = 0.;
-            for (int32 It = 0; It < 2; ++It)
+            for (int32 It = 0; It < 3; ++It)
             {
                 const double SquatN = FMath::Clamp(Mass * FMath::Max(0., Ax) * CgH / Wb, 0., Mass * G * .22);
                 const double RearN = BaseRearN + SquatN;
                 const double MuEff = DriveMuEff * LoadMuWithRef(RearN * .5, RearRefN, Env) * ThrUse;
                 TractionCapN = RearN * MuEff * Share;
-                Ax = (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass;
+                double CandidateAx = (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass - GradeResist;
+                if (CandidateAx > 0. && FrontLatDemandN > 500.)
+                {
+                    const double FrontN = FMath::Max(100., BaseFrontN - SquatN);
+                    const double FrontLatCapN = FrontN * Env.Mu * LoadMu(FrontN * .5, Env) * LatUse;
+                    if (FrontLatDemandN > FrontLatCapN * 0.92)
+                    {
+                        // Limit squat to preserve front-axle corner-exit lateral grip.
+                        const double MaxSquatN = FMath::Max(0.,
+                            BaseFrontN - (FrontLatDemandN / FMath::Max(0.2, Env.Mu * LoadMu(BaseFrontN * .5, Env) * LatUse * 0.92)));
+                        const double FrontLimitedAx = (MaxSquatN * Wb) / FMath::Max(1., Mass * CgH);
+                        CandidateAx = FMath::Min(CandidateAx, FMath::Max(0., FrontLimitedAx));
+                    }
+                }
+                Ax = CandidateAx;
             }
+            return Ax;
         }
-        const double GradeResist = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
         return (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass - GradeResist;
     };
 

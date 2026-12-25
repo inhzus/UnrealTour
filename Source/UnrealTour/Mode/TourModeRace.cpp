@@ -290,12 +290,18 @@ void ATourDriver::UpdateRaceSession(float Dt)
         const int32 Edge = CarEdges[I];
         const double PlanLatM = Car->Racer->SamplePlannedLateralOffsetM(Edge);
         const double HalfWM = Car->Racer->SampleHalfWidthM(Edge);
-        // Look ahead across 25..85 m to detect upcoming corner turn direction for passing/defending choice.
+        // Look ahead across 0..85 m (extending to 125 m above 180 km/h) so high-speed S-chicanes
+        // like Maggotts-Becketts or Eau Rouge are anticipated before committing a late pass.
         double UpcomingK = 0.;
-        for (double DistM : {25., 55., 85.})
+        for (double DistM : {0., 25., 55., 85.})
         {
             const double K = Car->Racer->SampleSignedCurvatureAhead(Edge, DistM);
             if (FMath::Abs(K) > FMath::Abs(UpcomingK)) UpcomingK = K;
+        }
+        if (CarTrackStates[I].SpeedMps > 50.0)
+        {
+            const double KFar = Car->Racer->SampleSignedCurvatureAhead(Edge, 125.);
+            if (FMath::Abs(KFar) > FMath::Abs(UpcomingK)) UpcomingK = KFar;
         }
         const TourRace::FRacecraftDecision Decision = TourRace::EvaluateRacecraft(
             CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
@@ -424,7 +430,25 @@ void ATourDriver::TickParticipantCar(float Dt)
     double BeyondEdge[4] = {}, WheelKerb[4] = {};
     const double BodyKg = bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
     const float Wetness = float((TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1. : 0.);
-    const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, {Pedal, Brake, Steer, GripScale, Wetness, 0});
+    const bool bInMultiCarRace = (SessionOwner && SessionOwner->GetRaceCarCount() > 1) || RaceCars.Num() > 1;
+    const double ActiveDraft = (Racer && bInMultiCarRace) ? Racer->GetActiveAeroDraft() : 0.;
+    TireState.AeroDraft = ActiveDraft;
+    const double LatAccelMps2Pre = Chassis->GetPhysicsAngularVelocityInRadians().Z * Velocity.Size2D();
+    const int32 AdvisoryShift = (bGT3 && Racer)
+        ? Racer->ComputeAdvisoryShift(Road.Edge, Velocity.Size2D(), Brake, LatAccelMps2Pre,
+            TireState.Gear, TireState.Profile.WheelRadiusM, TireState.Profile.FinalDrive,
+            TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bShiftActive)
+        : 0;
+    TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, 0};
+    auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift)
+    {
+        if constexpr (requires { Controls.AeroDraft; })
+            Controls.AeroDraft = FMath::Clamp(Draft, 0., 1.);
+        if constexpr (requires { Controls.AdvisoryShiftRequest; })
+            Controls.AdvisoryShiftRequest = AdvShift;
+    };
+    ApplyAI2Controls(ParticipantControls, ActiveDraft, AdvisoryShift);
+    const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, ParticipantControls);
     if (Scheduled)
     {
         Contacts = ContactSim->Contacts;

@@ -343,6 +343,72 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
         const double TotalApplied = FMath::Abs(PlanOff0 + Racecraft.LastTelemetry.LateralOffsetM);
         TestTrue(TEXT("Extreme racecraft offset clamps safely inside track bounds"), TotalApplied <= 5.51);
     }
+
+    // 5. Track-agnostic TUMFTM Minimum-Curvature QP on a synthetic 3,502-point Spa-scale circuit
+    //    plus straight-line pre-downshift advisory safety checks.
+    {
+        constexpr int32 SpaSamples = 3502;
+        TArray<FVector2D> SynthCenter;
+        TArray<double> SynthHalfW, EmptyKerb;
+        SynthCenter.Reserve(SpaSamples);
+        SynthHalfW.Init(7.0, SpaSamples);
+        for (int32 I = 0; I < SpaSamples; ++I)
+        {
+            const double T = 2. * UE_DOUBLE_PI * double(I) / SpaSamples;
+            // Smooth cusp-free closed polar circuit (~6.1 km, 3,502 samples, min radius ~46 m).
+            const double Rad = 820. + 240. * FMath::Cos(2. * T) + 140. * FMath::Sin(3. * T) + 55. * FMath::Cos(7. * T);
+            SynthCenter.Emplace(Rad * FMath::Cos(T), Rad * FMath::Sin(T));
+        }
+        TArray<FVector2D> QpLine;
+        TArray<double> QpOff, QpCurv;
+        const TourBrakePlanner::FRacingLineConfig HighLineCfg = PHigh.ToLineConfig(1.0);
+        TourBrakePlanner::SolveOutInOutLine(SynthCenter, SynthHalfW, EmptyKerb, EmptyKerb, HighLineCfg,
+            QpLine, QpOff, QpCurv);
+        TestEqual(TEXT("Track-agnostic TUMFTM QP solves arbitrary 3,502-sample loop"), QpLine.Num(), SpaSamples);
+        double CtrSq = 0., QpSq = 0., MaxSynthOff = 0.;
+        bool bAllFiniteAndBounded = true;
+        for (int32 I = 0; I < SpaSamples; ++I)
+        {
+            const FVector2D A = SynthCenter[I] - SynthCenter[(I + SpaSamples - 4) % SpaSamples];
+            const FVector2D B = SynthCenter[(I + 4) % SpaSamples] - SynthCenter[I];
+            const double Denom = A.Size() * B.Size() * (A + B).Size();
+            const double Kc = Denom > 1.e-9 ? (2. * FMath::Abs(FVector2D::CrossProduct(A, B)) / Denom) : 0.;
+            CtrSq += Kc * Kc;
+            QpSq += QpCurv[I] * QpCurv[I];
+            MaxSynthOff = FMath::Max(MaxSynthOff, FMath::Abs(QpOff[I]));
+            if (!FMath::IsFinite(QpOff[I]) || !FMath::IsFinite(QpCurv[I]) || FMath::Abs(QpOff[I]) > HighLineCfg.MaxOffsetM + 1.e-4)
+                bAllFiniteAndBounded = false;
+        }
+        TestTrue(TEXT("Track-agnostic QP outputs finite, strictly bounded offsets on 7 km loop"), bAllFiniteAndBounded && MaxSynthOff > 3.5);
+        TestTrue(TEXT("Track-agnostic QP strictly reduces RMS curvature on arbitrary circuit"), FMath::Sqrt(QpSq / SpaSamples) < FMath::Sqrt(CtrSq / SpaSamples) * 0.96);
+
+        // Straight-line pre-downshift advisory check on GT3 mid-way through Stowe straight braking zone.
+        FRacingDriver Gt3High;
+        Gt3High.Plan(Road, Gt3Env, 0., EAIDifficulty::High);
+        int32 StoweBrkIdx = 0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double Cs = Gt3High.SharedPlan.Samples[I].CenterStationM;
+            if (Cs >= 4800. && Cs <= 4845. && Gt3High.SharedPlan.Samples[I].bBrakingZone)
+            {
+                StoweBrkIdx = I;
+                break;
+            }
+        }
+        TestTrue(TEXT("Found GT3 Stowe straight braking knot for advisory shift test"), StoweBrkIdx > 0);
+        const auto& Prof = Gt3State.Profile;
+        // At 54 m/s (194 km/h) in 6th gear entering Stowe braking zone, 5th gear RPM is ~6,438 rpm (safe <= 86% redline)
+        // while planned speed 54 m ahead drops well below 50 m/s -> advisory -1 triggers cleanly.
+        const int32 AdvStraight = Gt3High.ComputeAdvisoryShift(StoweBrkIdx, 54.0, 0.75, 1.2, 6,
+            Prof.WheelRadiusM, Prof.FinalDrive, Prof.GearRatios, 6, Prof.RedlineRpm, false);
+        const int32 AdvHighLat = Gt3High.ComputeAdvisoryShift(StoweBrkIdx, 54.0, 0.75, 10.5, 6,
+            Prof.WheelRadiusM, Prof.FinalDrive, Prof.GearRatios, 6, Prof.RedlineRpm, false);
+        const int32 AdvOverRev = Gt3High.ComputeAdvisoryShift(StoweBrkIdx, 65.0, 0.80, 1.0, 4,
+            Prof.WheelRadiusM, Prof.FinalDrive, Prof.GearRatios, 6, Prof.RedlineRpm, false);
+        TestEqual(TEXT("Advisory shift requests -1 during straight heavy braking at safe RPM"), AdvStraight, -1);
+        TestEqual(TEXT("Advisory shift suppresses mid-corner high-lat-G downshift"), AdvHighLat, 0);
+        TestEqual(TEXT("Advisory shift blocks downshift that would exceed safe RPM margin"), AdvOverRev, 0);
+    }
     return true;
 }
 

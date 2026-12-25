@@ -260,9 +260,11 @@ void ATourDriver::BeginPlay()
     if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
     ApplyAssistCommandLine(TireState);
     Powertrain={};
-    Powertrain.AbsMode=bPhysicsCompat?0:1;
-    Powertrain.AbsLevel=bPhysicsCompat?0:2;
-    Powertrain.bEbdEnabled=!bPhysicsCompat;
+    const bool bAbsEnabledInit=!bPhysicsCompat && TireState.BrakeControllerConfig.Abs.bEnabled &&
+        TireState.BrakeControllerConfig.Abs.Mode!=TourBrakeController::EAbsMode::Off;
+    Powertrain.AbsMode=bAbsEnabledInit?1:0;
+    Powertrain.AbsLevel=bAbsEnabledInit?int32(TireState.BrakeControllerConfig.Abs.Mode):0;
+    Powertrain.bEbdEnabled=!bPhysicsCompat && TireState.BrakeControllerConfig.Ebd.bEnabled;
     UE_LOG(LogTemp,Display,TEXT("TOUR physics mode=%s"),bPhysicsCompat?TEXT("compat"):TEXT("active"));
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow=FTourLookDev::AttachCarGroundingShadow(Body.Get()))
@@ -414,9 +416,11 @@ void ATourDriver::ReturnToGrid()
     if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
     ApplyAssistCommandLine(TireState);
     Powertrain={};
-    Powertrain.AbsMode=bPhysicsCompat?0:1;
-    Powertrain.AbsLevel=bPhysicsCompat?0:2;
-    Powertrain.bEbdEnabled=!bPhysicsCompat;
+    const bool bAbsEnabledInit=!bPhysicsCompat && TireState.BrakeControllerConfig.Abs.bEnabled &&
+        TireState.BrakeControllerConfig.Abs.Mode!=TourBrakeController::EAbsMode::Off;
+    Powertrain.AbsMode=bAbsEnabledInit?1:0;
+    Powertrain.AbsLevel=bAbsEnabledInit?int32(TireState.BrakeControllerConfig.Abs.Mode):0;
+    Powertrain.bEbdEnabled=!bPhysicsCompat && TireState.BrakeControllerConfig.Ebd.bEnabled;
     if (ContactSim) ContactSim->Invalidate();
     for (float& S : Spin) S=0.f;
     Steer=0;
@@ -1068,7 +1072,7 @@ void ATourDriver::Tick(float Dt)
         Instruments.bBrakeWarning=Powertrain.bBrakeWarning;
         Instruments.bBrakeAbs=Powertrain.bBrakeAbsActive;
         Instruments.bBrakeAssist=Powertrain.bBrakeAssistActive;
-        Instruments.AbsMode=Powertrain.AbsMode;
+        Instruments.AbsMode=Powertrain.AbsMode ? Powertrain.AbsLevel : 0;
         Instruments.AssistPreset=Powertrain.AssistPreset;
         Instruments.LaunchStage=Powertrain.AssistLaunchStage;
         Instruments.bAssistTc=Powertrain.bAssistTcActive||Powertrain.AssistDriveCut>.01;

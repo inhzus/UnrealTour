@@ -372,7 +372,11 @@ bool FTourDriverAssistContractTest::RunTest(const FString&)
     const auto Off=Step(C,20.,1.,0.,Pack,&VS,1./120.);
     TestTrue(TEXT("Settings-style zero assists/ABS/EBD fields disable intervention"),
         Off.AssistDriveCut==0.&&Off.AssistVectorBias==0.&&Off.AssistLaunchScale==1.&&
-        !Off.bBrakeAbsActive&&Off.Wheel[0].EbdScale==1.);
+        !Off.bBrakeAbsActive&&Off.AbsMode==0&&Off.Wheel[0].EbdScale==1.);
+    FVehicleState VSDef; VSDef.Reset();
+    const auto DefOut=Step(C,20.,0.,0.,Pack,&VSDef,1./120.);
+    TestTrue(TEXT("Default ABS reports enabled mode=1 and Default level=2 for HUD/telemetry"),
+        DefOut.AbsMode==1&&DefOut.AbsLevel==int32(EAbsMode::Default));
     // Preset names/order and default production map.
     const FConfig Def=FConfig::ForPreset(EPreset::Default);
     const FConfig Comfort=FConfig::ForPreset(EPreset::Comfort);

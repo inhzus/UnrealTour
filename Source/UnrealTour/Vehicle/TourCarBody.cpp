@@ -1413,6 +1413,20 @@ void ATourCarBody::BeginPlay()
 		if (bComplete)
 		{
 			StaticShell->SetStaticMesh(GT3Shell);
+			if (bShowroomHeroLOD)
+			{
+				// Showroom 70mm telephoto hero: pin lossless LOD0 (729,713 tris).
+				StaticShell->bOverrideMinLOD = false;
+				StaticShell->SetForcedLodModel(1);
+			}
+			else if (GT3Shell->GetNumLODs() > 1)
+			{
+				// Track racing (1-8 cars): start at silhouette-preserving LOD1 (~146k tris,
+				// 2x SU7 detail) and step down automatically to LOD2/LOD3 for mid/far AI cars.
+				StaticShell->bOverrideMinLOD = true;
+				StaticShell->MinLOD = 1;
+				StaticShell->SetForcedLodModel(0);
+			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
 			StaticShell->SetRelativeLocation(FVector::ZeroVector);
@@ -1430,8 +1444,10 @@ void ATourCarBody::BeginPlay()
 			{
 				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
 				StaticWheels[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				StaticWheels[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
 				StaticCalipers[I]->SetStaticMesh(BrakeMeshes[I]);
 				StaticCalipers[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				StaticCalipers[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
 				Wheels[I]->SetVisibility(false, false);
 				Calipers[I]->SetVisibility(false, false);
 			}

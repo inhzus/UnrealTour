@@ -93,6 +93,7 @@ bool FTourGT3AssetTest::RunTest(const FString&)
         TestNotNull(FString::Printf(TEXT("GT3 shell slot %d uses a material instance"), I), MI);
     }
     const FBox ShellBox = Shell->GetBoundingBox();
+    TestTrue(TEXT("GT3 shell has 4 precision LODs (lossless LOD0 + LOD1-3)"), Shell->GetNumLODs() >= 4);
     TestTrue(TEXT("GT3 shell length 466 cm"), FMath::IsNearlyEqual(ShellBox.GetSize().X, 466., 4.));
     TestTrue(TEXT("GT3 shell width 219 cm with mirrors"), FMath::IsNearlyEqual(ShellBox.GetSize().Y, 219., 4.));
     TestTrue(TEXT("GT3 shell nose ahead of CG"), ShellBox.Max.X > 260. && ShellBox.Max.X < 275.);

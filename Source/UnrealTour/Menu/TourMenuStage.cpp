@@ -250,6 +250,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
         this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if (!PreviewCar) return;
     PreviewCar->SetRequestedVehicle(RegEntry);
+    PreviewCar->SetShowroomHeroLOD(true);
     PreviewCar->FinishSpawning(SpawnTx);
     PreviewVehicleId = Vehicle.Id;
     const FTourWheelLayout& Layout = PreviewCar->Layout();

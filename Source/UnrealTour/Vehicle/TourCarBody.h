@@ -49,6 +49,8 @@ public:
 	void SetWheelSpinSpeed(float RadiansPerSecond);
 	// Main-menu paint selection: recolours the shared Paint finish material.
 	void SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness);
+	// Pin Showroom preview vehicles to lossless LOD0 (730k tris); track cars use multi-LOD (LOD1+ shell).
+	void SetShowroomHeroLOD(bool bHero) { bShowroomHeroLOD = bHero; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -70,6 +72,7 @@ private:
 	const TourVehicleRegistry::FVehicleEntry* RequestedEntry = nullptr;
 	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;
 	bool bUsingStaticMeshes = false;
+	bool bShowroomHeroLOD = false;
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;
 	float WheelSpinSpeedRad = -1.f;

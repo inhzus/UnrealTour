@@ -154,6 +154,7 @@ def main():
         assert assets.save_loaded_asset(sm, False), f"Failed saving {DEST}/{name}"
 
     u.log("[ImportGT3Assets] All 9 GT3 UStaticMesh assets imported, materialized and verified.")
+    u.log("[ImportGT3Assets] Run Tools/Vehicle/OptimizeGT3LODs.py via -ExecutePythonScript= to rebuild precision multi-LODs.")
 
 
 main()

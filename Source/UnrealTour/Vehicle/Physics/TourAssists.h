@@ -118,6 +118,10 @@ namespace TourAssists
         double DownforceN=0.;
         double WheelRadiusM=.350;
         bool bUseMeasuredWheelSlip=false;
+        // Step 4: SOC/thermal-aware TV and explicit launch preload/hold.
+        double BatterySoc=.85;
+        double MotorThermalScale=1.;
+        bool bLaunchHold=false;
     };
     struct FOutput
     {
@@ -142,6 +146,8 @@ namespace TourAssists
         double EscBrakeRearShare=.45;
         double EscDriveCut=0.;
         int32 Preset=0;
+        // Step 4: coast/regen rear-motor torque vectoring bias.
+        double RegenVectorBias=0.;
     };
     double YawRateTarget(double SpeedMps,double SteerRad,const FConfig&);
     FOutput Step(FState& State,const FConfig& Config,const FInput& In);

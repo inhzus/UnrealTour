@@ -146,9 +146,7 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     AvailableDCWatts=FSpec::PeakW;
     DriveForce=FullDriveN(0.,AvailableDCWatts);
     Power=(FrontMotor.PeakW+2.*RearMotor.PeakW)*FSpec::GearEfficiency;
-    const bool bRoadMode=Mode==TourBrakeModes::EBrakeMode::Road||Mode==TourBrakeModes::EBrakeMode::Sport;
-    TourBrakePlanner::FBrakeEnvelope Env=bRoadMode?
-        TourBrakePlanner::FBrakeEnvelope::RoadLegacy():TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    TourBrakePlanner::FBrakeEnvelope Env=TourBrakePlanner::FBrakeEnvelope::GT3Race();
     Env.Mu=Profile.Compound.DryMu;
     Env.LoadRefN=Profile.Compound.LoadRefN;
     Env.LoadSlope=Profile.Compound.LoadSlope;

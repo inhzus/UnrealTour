@@ -1518,7 +1518,14 @@ void ATourDriver::Tick(float Dt)
     // Circuit Ultra always runs on the Chaos substep solver so centerline and
     // edge/kerb contact use the same suspension and tire integration.
     const float Wetness=float((TireState.bBrakePackage&&TireState.BrakeControllerConfig.bWetMode)?1.:0.);
-    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale,Wetness});
+    int32 ManualShift=0;
+    if (bGT3 && Live && !bMenuBlocking && !bAutoDrive)
+    {
+        if (Press(EKeys::LeftShift) || Press(EKeys::Gamepad_RightShoulder)) ManualShift=1;
+        else if (Press(EKeys::LeftControl) || Press(EKeys::Gamepad_LeftShoulder)) ManualShift=-1;
+    }
+    if (ManualShift!=0 && !ContactSim) TireState.PendingShiftRequest=ManualShift;
+    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale,Wetness,ManualShift});
     if (Scheduled)
     {
         Contacts=ContactSim->Contacts;
@@ -1801,7 +1808,12 @@ void ATourDriver::Tick(float Dt)
         if (bGT3)
         {
             Instruments.Gear=Powertrain.Gear;
-            Instruments.Rpm=Powertrain.Rpm[0];
+            Instruments.Rpm=Powertrain.EngineRpm>0. ? Powertrain.EngineRpm : Powertrain.Rpm[0];
+            Instruments.ClutchEngagement=Powertrain.ClutchEngagement;
+            Instruments.ShiftCut=Powertrain.ShiftCut;
+            Instruments.ShiftBlip=Powertrain.ShiftBlip;
+            Instruments.bLimiterActive=Powertrain.bLimiterActive;
+            Instruments.bOverRevProtected=Powertrain.bOverRevProtected;
         }
         else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
@@ -1814,6 +1826,10 @@ void ATourDriver::Tick(float Dt)
             Sound.ForwardG=Instruments.LongitudinalG;
             Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
             Sound.Far=bInspect || Chase.View==FTourChaseCamera::EView::Far;
+            Sound.bPhysicsGearbox=bGT3;
+            Sound.PhysicsShiftCut=bGT3 ? float(FMath::Clamp(1.-Powertrain.ShiftCut,0.,1.)) : 0.f;
+            Sound.PhysicsBlip=bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
+            Sound.bPhysicsLimiter=bGT3 && Powertrain.bLimiterActive;
             DriveSound->Publish(Sound);
         }
         Instruments.UpdateSplit(Lap,Route.Length);

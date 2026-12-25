@@ -3,6 +3,7 @@
 #include "TourVehicle.h"
 #include "TourPhysicsCore.h"
 #include "TourSteering.h"
+#include "TourSuspensionGeometry.h"
 #include "TourSurface.h"
 #include "TourContactGeometry.h"
 #include "../TourCarBody.h"
@@ -41,7 +42,46 @@ struct FBody
 struct FControls
 {
     double Pedal=0.,Brake=0.,Steer=0.,Grip=1.,Wetness=0.;
+    int32 ShiftRequest=0; // -1 down, 0 none, +1 up (GT3 sequential paddles)
 };
+
+// Precomputed suspension camber/toe delta LUT from TourSuspensionGeometry
+// (17 nodes across [-0.12, +0.12] m) so the 960 Hz inner substep loop stays
+// well under the 750 us contact budget.
+struct FSuspensionLut
+{
+    static constexpr int32 Nodes=17;
+    double CamberDelta[4][Nodes]={};
+    double ToeDelta[4][Nodes]={};
+    FSuspensionLut()
+    {
+        const auto Geom=TourSuspension::FVehicleGeometry::MakeSU7();
+        for (int32 I=0; I<4; ++I)
+        {
+            const auto S0=Geom.Kinematics(I,0.);
+            for (int32 K=0; K<Nodes; ++K)
+            {
+                const double T=-.12+.24*(double(K)/double(Nodes-1));
+                const auto SK=Geom.Kinematics(I,T);
+                CamberDelta[I][K]=SK.CamberRad-S0.CamberRad;
+                ToeDelta[I][K]=SK.ToeRad-S0.ToeRad;
+            }
+        }
+    }
+    void Eval(int32 I,double Travel,double& OutCamber,double& OutToe) const
+    {
+        const double U=FMath::Clamp((Travel+.12)/.24,0.,1.)*double(Nodes-1);
+        const int32 Lo=FMath::Clamp(int32(U),0,Nodes-2);
+        const double F=U-double(Lo);
+        OutCamber=FMath::Lerp(CamberDelta[I][Lo],CamberDelta[I][Lo+1],F);
+        OutToe=FMath::Lerp(ToeDelta[I][Lo],ToeDelta[I][Lo+1],F);
+    }
+};
+inline const FSuspensionLut& GetSuspensionLut()
+{
+    static const FSuspensionLut Lut;
+    return Lut;
+}
 
 struct FPoint
 {
@@ -669,6 +709,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 FVector(Speed.X,Speed.Y,0.).Size()*H : 0.;
         }
         TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
+        const auto& SuspLut=GetSuspensionLut();
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -680,9 +721,21 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const FVector At=State.V+(State.W^ContactArm[I]);
             const FVector Long=LongWheel[I];
             const double U=At|Long;
-            const double Slip=TourVehicle::SlipAngle(Long.X*At.Y-Long.Y*At.X,U);
+            // Step 5: suspension geometry camber & bump-steer toe coupling.
+            // Delta from static travel=0 keeps flat straight-line calibration exact.
+            double DynamicCamber=0., DynamicToe=0.;
+            if (Vehicle && !Vehicle->bPhysicsCompat && FMath::Abs(P.Travel)>1.e-6)
+            {
+                double CDelta=0., TDelta=0.;
+                SuspLut.Eval(I,P.Travel,CDelta,TDelta);
+                const double SideSign=(I%2) ? 1. : -1.;
+                DynamicCamber=CDelta*SideSign;
+                DynamicToe=TDelta*SideSign;
+            }
+            const double Slip=TourVehicle::SlipAngle(Long.X*At.Y-Long.Y*At.X,U)+DynamicToe;
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
+            Result.Tires[I].CamberRad=DynamicCamber;
             Result.Tires[I].SurfaceKind=(Vehicle&&Vehicle->bSurfaceActive) ? SurfaceKind[I] : -1;
             Result.Tires[I].Wetness=FMath::Max(Input.Wetness,
                 (Vehicle&&Vehicle->BrakeControllerConfig.bWetMode)?1.:0.);
@@ -695,6 +748,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         const FVector Fwd2=Forward.GetSafeNormal2D();
         if (Vehicle)
         {
+            if (J==0 && Input.ShiftRequest!=0)
+                Vehicle->PendingShiftRequest=Input.ShiftRequest;
             if (Vehicle->bAeroGT)
             {
                 Vehicle->AeroRideHeightFrontM=FMath::Clamp(.10-.5*(TravelAll[0]+TravelAll[1]),.015,.45);
@@ -840,6 +895,29 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Torque+=Arm[I]^Fv;
             }
             Result.Rotation[I]+=Wheel.TreadMps*H/(bGT3Profile ? Prof.WheelRadiusM : TourUltra::FSpec::Radius);
+        }
+        // Step 5: physical steering kingpin/aligning torque FFB & front-wheel
+        // gyroscopic precession torque under steering rate.
+        if (Vehicle && Vehicle->bSteeringActive && !Vehicle->bPhysicsCompat)
+        {
+            TourSteering::FSteerGeometry SteerGeo;
+            SteerGeo.WheelbaseM=WheelbaseM;
+            SteerGeo.TrackM=bGT3Profile ? Prof.TrackM : 1.70;
+            const double FrontLatN=Power.Wheel[0].LateralN+Power.Wheel[1].LateralN;
+            const double FrontAlignNm=Power.Wheel[0].AlignTorqueNm+Power.Wheel[1].AlignTorqueNm;
+            const double MeanSlip=.5*(Result.Tires[0].SlipAngleRad+Result.Tires[1].SlipAngleRad);
+            const auto Ffb=TourSteering::FeedbackFromTire(FrontLatN,FrontAlignNm,MeanSlip,SteerGeo);
+            Power.SteeringWheelTorqueNm=Ffb.SteeringWheelTorqueNm;
+            Power.FfbNormalized=Ffb.FfbNormalized;
+            if (FMath::Abs(Vehicle->AssistSteerRateRadS)>1.e-4)
+            {
+                const double AvgFrontOmega=.5*(Power.Wheel[0].WheelOmegaRad+Power.Wheel[1].WheelOmegaRad);
+                // Gyroscopic precession: tau = I_w * (omega_spin x omega_steer) along longitudinal roll axis.
+                const double GyroRollNm=FMath::Clamp(2.*1.2*AvgFrontOmega*Vehicle->AssistSteerRateRadS,-400.,400.);
+                const FVector Tgyro=Forward*GyroRollNm;
+                Step.TorqueTire+=Tgyro;
+                Torque+=Tgyro;
+            }
         }
         // Floor/bottoming contact coupling for extreme compression/dive.
         if (Vehicle&&Vehicle->bSurfaceActive)

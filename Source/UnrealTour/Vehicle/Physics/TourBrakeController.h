@@ -82,6 +82,13 @@ namespace TourBrakeController
         EAbsMode Mode = EAbsMode::Default;
         bool bAllowEscWithoutPedal = true;
         bool bUseWheelSlipSensor = false;
+        // Step 4: wheel-speed tone-ring sensor & hydraulic valve/pump model.
+        int32 SensorTeeth = 48;
+        double SensorPeriodS = .01;
+        double SensorNoiseSigma = 0.;
+        double ValveMinDwellS = .003;      // 1920 Hz chatter guard
+        double PumpRecoveryPerS = 6.0;
+        bool bEnableSensorModel = true;
     };
 
     struct FAbsWheelState
@@ -102,6 +109,13 @@ namespace TourBrakeController
         bool bLocked = false;
         bool bFault = false;
         bool bInitialized = false;
+        // Step 4: sensor quantization/latency & hydraulic valve/accumulator state.
+        double SensorTimerS = 0.;
+        double SensorQuantizedSpeedMps = 0.;
+        double ValveDwellS = 0.;
+        double AccumulatorPressure = 1.;
+        int32 ValveState = 0; // 0=Apply, 1=Hold, 2=Dump
+        uint32 SensorTick = 0;
     };
 
     struct FEbdConfig
@@ -221,6 +235,9 @@ namespace TourBrakeController
         double EbdScale = 1.;
         double EbdDeltaNm = 0.;
         bool bEscModulated = false;
+        double ThermalArbitrationScale = 1.;
+        double AccumulatorPressure = 1.;
+        int32 ValveState = 0;
         bool bPadFadeWarning = false;
         bool bFluidWarning = false;
         bool bDiscGlow = false;

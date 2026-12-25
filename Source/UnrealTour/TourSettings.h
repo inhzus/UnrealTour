@@ -26,9 +26,7 @@ namespace TourSettings
 
     enum class ESettingId : uint8
     {
-        PhysicsMode = 0,
-        BrakeMode,
-        BrakeAssist,
+        BrakeAssist = 0,
         GripScale,
         Abs,
         Ebd,

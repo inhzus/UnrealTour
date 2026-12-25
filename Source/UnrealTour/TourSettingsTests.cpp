@@ -65,16 +65,15 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
     }
 
-    // Descriptor schema and category counts.
-    TestEqual(TEXT("Option count"),Options().Num(),33);
-    TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),10);
+    // Descriptor schema and category counts (GT3-only setup: PhysicsMode/BrakeMode retired from Settings UI).
+    TestEqual(TEXT("Option count"),Options().Num(),31);
+    TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),2);
     TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),11);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),3);
     TestEqual(TEXT("System options"),CategoryOptions(ECategory::System).Num(),3);
     TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("PHYSICS & BRAKES"));
-    TestTrue(TEXT("Physics mode value text"),ValueText(D,ESettingId::PhysicsMode)==TEXT("Overhaul (Default)"));
     TestTrue(TEXT("Grip value text"),ValueText(D,ESettingId::GripScale)==TEXT("100%"));
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
     TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%"));
@@ -94,10 +93,6 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestFalse(TEXT("Left on OFF is no-op"),AdjustValue(Edit,ESettingId::Abs,-1));
     TestTrue(TEXT("Activate flips toggle"),ActivateValue(Edit,ESettingId::Abs)&&Edit.bAbs);
     Edit=D;
-    TestTrue(TEXT("Physics choice to compat"),AdjustValue(Edit,ESettingId::PhysicsMode,1)&&
-        Edit.PhysicsMode==EPhysicsMode::Compat);
-    TestTrue(TEXT("Physics choice wraps to overhaul"),AdjustValue(Edit,ESettingId::PhysicsMode,1)&&
-        Edit.PhysicsMode==EPhysicsMode::Overhaul);
     TestTrue(TEXT("Camera choice cycles"),AdjustValue(Edit,ESettingId::CameraView,1)&&
         Edit.CameraView==ECameraView::Far);
     TestTrue(TEXT("Resolution cycles"),AdjustValue(Edit,ESettingId::Resolution,1)&&
@@ -119,9 +114,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     FTourSettingsMenu Menu;
     Menu.Open(Edit);
     TestTrue(TEXT("Menu opens on physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
-    TestEqual(TEXT("Physics row count"),Menu.RowCount(),10);
+    TestEqual(TEXT("Physics row count"),Menu.RowCount(),8);
     Menu.MoveSelection(99);
-    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,9);
+    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,7);
     Menu.MoveSelection(-99);
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
@@ -166,15 +161,18 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     FString Content;
     TestTrue(TEXT("Saved settings file readable"),FFileHelper::LoadFileToString(Content,*Path));
     TestTrue(TEXT("File has sections and keys"),
-        Content.Contains(TEXT("[Physics]"))&&Content.Contains(TEXT("Mode=compat"))&&
-        Content.Contains(TEXT("GripScale=0.7500"))&&Content.Contains(TEXT("[Brakes]"))&&
-        Content.Contains(TEXT("Mode=wet"))&&Content.Contains(TEXT("Assist=1")));
+        Content.Contains(TEXT("[Physics]"))&&Content.Contains(TEXT("GripScale=0.7500"))&&
+        Content.Contains(TEXT("[Brakes]"))&&Content.Contains(TEXT("Assist=1")));
     TestTrue(TEXT("File has assists/display/audio/controls sections"),
         Content.Contains(TEXT("[Assists]"))&&Content.Contains(TEXT("[Display]"))&&
         Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]")));
     FTourSettings Loaded=D;
     TestTrue(TEXT("Load custom settings"),LoadFromFile(Loaded,Path,&Error));
-    TestTrue(TEXT("Round-trip equals custom"),Loaded.Equals(Custom));
+    // User INI does not override locked GT3 setup (PhysicsMode/BrakeMode stay overhaul/race).
+    FTourSettings ExpectedLoaded=Custom;
+    ExpectedLoaded.PhysicsMode=EPhysicsMode::Overhaul;
+    ExpectedLoaded.BrakeMode=TEXT("race");
+    TestTrue(TEXT("Round-trip equals custom user settings"),Loaded.Equals(ExpectedLoaded));
     FString Content2;
     TestTrue(TEXT("Re-save settings"),SaveToFile(Loaded,Path,&Error));
     TestTrue(TEXT("Saved file readable again"),FFileHelper::LoadFileToString(Content2,*Path));
@@ -227,8 +225,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
         Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault);
-    TestTrue(TEXT("CLI unknown brake mode -> custom"),NormalizeBrakeMode(TEXT("weird"),true)==TEXT("custom"));
-    TestTrue(TEXT("Config unknown brake mode -> race"),NormalizeBrakeMode(TEXT("weird"),false)==TEXT("race"));
+    TestTrue(TEXT("Retired/unknown brake mode normalizes to race"),NormalizeBrakeMode(TEXT("road"),true)==TEXT("race")&&
+        NormalizeBrakeMode(TEXT("weird"),false)==TEXT("race")&&NormalizeBrakeMode(TEXT("wet"),false)==TEXT("wet"));
 
     // Command-line parsing and precedence over saved settings.
     FTourSettings Saved=D;
@@ -249,7 +247,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         "-TourCap=130 -TourNoCue -windowed -ResX=1600 -ResY=900"));
     TestTrue(TEXT("CLI flags parsed"),
         Cli.PhysicsMode.IsSet()&&Cli.PhysicsMode.GetValue()==EPhysicsMode::Compat&&
-        Cli.BrakeMode.IsSet()&&Cli.BrakeMode.GetValue()==TEXT("road")&&
+        Cli.BrakeMode.IsSet()&&Cli.BrakeMode.GetValue()==TEXT("race")&&
         Cli.BrakeAssist.IsSet()&&Cli.BrakeAssist.GetValue()&&
         Cli.GripScale.IsSet()&&FMath::IsNearlyEqual(Cli.GripScale.GetValue(),.75)&&
         Cli.AiSpeedCap.IsSet()&&Cli.AiSpeedCap.GetValue()==130&&
@@ -259,7 +257,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestFalse(TEXT("Launcher -fullscreen alone does not override saved display"),ParseCommandLine(TEXT("-game -fullscreen")).bDisplayCliOverride);
     FTourSettings Resolved=Resolve(D,Saved,Cli);
     TestTrue(TEXT("CLI overrides physics/brake/assist/grip/AI/cue"),
-        Resolved.PhysicsMode==EPhysicsMode::Compat&&Resolved.BrakeMode==TEXT("road")&&
+        Resolved.PhysicsMode==EPhysicsMode::Compat&&Resolved.BrakeMode==TEXT("race")&&
         Resolved.bBrakeAssist&&FMath::IsNearlyEqual(Resolved.GripScale,.75)&&
         Resolved.AiSpeedCapKph==130&&!Resolved.bCornerAdvice);
     TestTrue(TEXT("Display CLI override resets saved window/resolution"),
@@ -437,23 +435,21 @@ bool FTourSettingsApplyTest::RunTest(const FString&)
         !CompatState.BrakeControllerConfig.Abs.bEnabled&&
         CompatState.AssistConfig.TcLevel==CompatRef.AssistConfig.TcLevel);
 
-    // Brake mode road changes hardware/compound/aero/launch; ABS/EBD toggles apply.
-    FTourSettings Road=Defaults;
-    Road.BrakeMode=TEXT("road");
-    Road.bAbs=false; Road.bEbd=false;
-    TourUltra::FVehicleState RoadState;
-    ApplyPhysics(Road,RoadState);
-    const TourBrakeModes::FSetupProfile RoadProfile=TourBrakeModes::FSetupProfile::ForMode(TourBrakeModes::EBrakeMode::Road,1.);
-    TestTrue(TEXT("Road mode compound/controller/aero/launch"),
-        RoadState.bBrakePackage&&
-        FMath::IsNearlyEqual(RoadState.Params.SurfaceMu[0],RoadProfile.Compound.DryMu,1e-6)&&
-        FMath::IsNearlyEqual(RoadState.BrakeControllerConfig.Abs.TargetSlip,RoadProfile.Controller.Abs.TargetSlip,1e-9)&&
-        FMath::IsNearlyEqual(RoadState.AeroBrakeSpec.BrakeDeltaClA,RoadProfile.Aero.BrakeDeltaClA,1e-9)&&
-        RoadState.LaunchEnvelope.bEnabled==RoadProfile.Launch.bEnabled);
+    // Retired non-GT3 brake modes stay on GT3 race package; ABS/EBD toggles apply.
+    FTourSettings Gt3Only=Defaults;
+    Gt3Only.BrakeMode=TEXT("road");
+    Gt3Only.bAbs=false; Gt3Only.bEbd=false;
+    TourUltra::FVehicleState Gt3State;
+    ApplyPhysics(Gt3Only,Gt3State);
+    TestTrue(TEXT("Retired road mode keeps GT3 track compound/controller/aero/launch"),
+        Gt3State.bBrakePackage&&
+        FMath::IsNearlyEqual(Gt3State.Params.SurfaceMu[0],Baseline.Params.SurfaceMu[0],1e-6)&&
+        FMath::IsNearlyEqual(Gt3State.AeroBrakeSpec.BrakeDeltaClA,Baseline.AeroBrakeSpec.BrakeDeltaClA,1e-9)&&
+        Gt3State.LaunchEnvelope.bEnabled==Baseline.LaunchEnvelope.bEnabled);
     TestTrue(TEXT("ABS/EBD toggles applied"),
-        !RoadState.BrakeControllerConfig.Abs.bEnabled&&
-        RoadState.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Off&&
-        !RoadState.BrakeControllerConfig.Ebd.bEnabled);
+        !Gt3State.BrakeControllerConfig.Abs.bEnabled&&
+        Gt3State.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Off&&
+        !Gt3State.BrakeControllerConfig.Ebd.bEnabled);
 
     // Wet brake mode enables wet controller flag.
     FTourSettings Wet=Defaults;

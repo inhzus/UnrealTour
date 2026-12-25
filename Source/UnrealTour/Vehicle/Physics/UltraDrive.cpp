@@ -1,5 +1,7 @@
 #include "UltraDrive.h"
 #include "TourAero.h"
+#include "TourDrivetrain.h"
+#include "TourSurface.h"
 #include <new>
 
 namespace TourUltra
@@ -275,16 +277,35 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double FK=FMath::Clamp(C[I].KerbFraction,0.,1.);
         const double FG=FMath::Clamp(C[I].GrassFraction,0.,1.);
         const double FOff=FMath::Clamp(C[I].OffTrackFraction,0.,1.);
-        if (FK+FG+FOff<=1.e-4) return 1.;
-        const double DryMu=TP.SurfaceMu[0];
-        const double KerbMu=TP.SurfaceMu[2];
-        const double GrassMu=TP.SurfaceMu[3];
-        const double FDry=FMath::Max(0.,1.-FK-FG);
-        const double BlendMu=FDry*DryMu+FK*KerbMu+FG*GrassMu+
-            FMath::Clamp(FOff-FG,0.,1.)*TP.SurfaceMu[4];
-        const double DomMu=C[I].SurfaceKind==2 ? KerbMu :
-            (C[I].SurfaceKind==3 ? GrassMu : DryMu);
-        return DomMu>1.e-6 ? FMath::Clamp(BlendMu/FMath::Max(.5,DomMu),.55,1.15) : 1.;
+        const double WetFrac=FMath::Clamp(C[I].Wetness,0.,1.);
+        if (FK+FG+FOff<=1.e-4 && WetFrac<=1.e-6) return 1.;
+        double Scale=1.;
+        if (FK+FG+FOff>1.e-4)
+        {
+            const double DryMu=TP.SurfaceMu[0];
+            const double KerbMu=TP.SurfaceMu[2];
+            const double GrassMu=TP.SurfaceMu[3];
+            const double FDry=FMath::Max(0.,1.-FK-FG);
+            const double BlendMu=FDry*DryMu+FK*KerbMu+FG*GrassMu+
+                FMath::Clamp(FOff-FG,0.,1.)*TP.SurfaceMu[4];
+            const double DomMu=C[I].SurfaceKind==2 ? KerbMu :
+                (C[I].SurfaceKind==3 ? GrassMu : DryMu);
+            Scale=DomMu>1.e-6 ? FMath::Clamp(BlendMu/FMath::Max(.5,DomMu),.55,1.15) : 1.;
+        }
+        // Step 6: continuous wetness + speed-dependent hydroplaning decay
+        // above 22 m/s in standing water (strictly neutral when Wetness == 0).
+        if (WetFrac>1.e-6 && !bUseBrakeSurface)
+        {
+            const double WetDrop=FMath::Lerp(1.,.78,WetFrac);
+            Scale*=WetDrop;
+        }
+        if (WetFrac>.35 && FMath::Abs(C[I].SpeedMps)>22.)
+        {
+            const double Hydro=FMath::SmoothStep(22.,75.,FMath::Abs(C[I].SpeedMps))*
+                FMath::Clamp((WetFrac-.35)/.65,0.,1.);
+            Scale*=1.-.22*Hydro;
+        }
+        return Scale;
     };
     // Pre-assist wheel drive torque demand (before TC/ESC/launch cuts) used by
     // TC feed-forward and wheel rotational dynamics.
@@ -335,9 +356,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AIn.RollRad=VS.AssistRollRad;
         AIn.SteerRateRadS=VS.AssistSteerRateRadS;
         AIn.DownforceN=VS.AssistDownforceN;
-        AIn.WheelRadiusM=FSpec::Radius;
+        AIn.WheelRadiusM=WheelRadius;
         AIn.bUseMeasuredWheelSlip=VS.AssistConfig.bUseWheelSlipSensor;
-        AIn.bLaunchArmed=(Gas>.9&&Stop<.05&&FMath::Abs(SpeedMps)<1.);
+        const double RawPedal=FMath::Clamp(Pedal,0.,1.);
+        AIn.bLaunchHold=(RawPedal>.85&&Stop>.20&&FMath::Abs(SpeedMps)<1.);
+        AIn.bLaunchArmed=((Gas>.9&&Stop<.05)||AIn.bLaunchHold)&&FMath::Abs(SpeedMps)<1.;
+        AIn.BatterySoc=bGT3 ? 1. : Pack.Soc;
+        AIn.MotorThermalScale=bGT3 ? 1. : FMath::Clamp(1.-FMath::Max(0.,VS.RegenState.BatteryTempC-55.)*.015,.5,1.);
         AOut=TourAssists::Step(VS.AssistState,VS.AssistConfig,AIn);
         double MaxCut=0.;
         for (int32 I=0; I<4; ++I)
@@ -752,6 +777,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             Available=TourBrakeDrivetrain::AvailableRegenForceN(M==0?0:(M==1?2:3),Tread,Dt,
                 Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec);
             Available*=FMath::Clamp(VS.AssistRegenScale,0.,1.);
+            // Step 4 coast/regen rear-motor torque vectoring bias.
+            if (M==1) Available*=FMath::Clamp(1.-AOut.RegenVectorBias,.5,1.5);
+            else if (M==2) Available*=FMath::Clamp(1.+AOut.RegenVectorBias,.5,1.5);
         }
         else
         {
@@ -783,102 +811,286 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     }
     if (bGT3)
     {
-        // --- GT3 RWD: 5.2 L naturally aspirated V10, 6-speed sequential ---
-        // Engine speed follows the driven rear wheels; below the launch
-        // threshold the clutch slips and lets the engine rev with throttle.
+        // --- GT3 RWD: realistic 5.2L NA V10 engine, race clutch, 6-speed
+        // sequential dog-ring gearbox, over-rev protection, rev-match blip,
+        // ignition-cut limiter, throttle/brake priority and mechanical LSD ---
         const double TwoPi=UE_DOUBLE_PI*2.;
+        const double RpmToRadS=TwoPi/60.;
+        const double RadSToRpm=60./TwoPi;
         const double Vrear=.5*(C[2].SpeedMps+C[3].SpeedMps);
         const double AbsV=FMath::Abs(Vrear);
-        auto WheelRpmForGear=[&](int32 G)
+        const double RawPedal=FMath::Clamp(Pedal,0.,1.);
+        const bool bLaunchPreload=(RawPedal>.85 && Stop>.20 && AbsV<1.);
+        auto GearRatioAt=[&](int32 G) -> double
         {
-            const int32 Index=FMath::Clamp(G,1,6)-1;
-            return AbsV*Prof.GearRatios[Index]*Prof.FinalDrive*60./(TwoPi*WheelRadius);
+            if (G==0) return 0.;
+            if (G<0) return -FMath::Max(1.,Prof.ReverseRatio);
+            return Prof.GearRatios[FMath::Clamp(G,1,6)-1];
         };
-        if (VS.ShiftTimer>0.) VS.ShiftTimer=FMath::Max(0.,VS.ShiftTimer-Dt);
-        const double WheelRpm=WheelRpmForGear(VS.Gear);
-        if (VS.ShiftTimer<=0.)
+        auto WheelRpmForGear=[&](int32 G) -> double
         {
-            if (VS.Gear<6 && VS.EngineRpm>=Prof.UpshiftRpm && Gas>.05)
+            const double R=FMath::Abs(GearRatioAt(G));
+            return R>1e-6 ? AbsV*R*Prof.FinalDrive*RadSToRpm/WheelRadius : 0.;
+        };
+
+        // 1. Advance shift ECU timers & process manual / automatic shift logic.
+        VS.ShiftCooldown=FMath::Max(0.,VS.ShiftCooldown-Dt);
+        VS.ManualShiftHoldTimer=FMath::Max(0.,VS.ManualShiftHoldTimer-Dt);
+        VS.bOverRevProtected=false;
+
+        // Pending shift completion (dog-ring engagement after cut or blip).
+        if (VS.ShiftCutTimer>0.)
+        {
+            VS.ShiftCutTimer=FMath::Max(0.,VS.ShiftCutTimer-Dt);
+            if (VS.ShiftCutTimer<=0.)
             {
-                ++VS.Gear;
-                VS.ShiftTimer=Prof.ShiftTimeS;
+                VS.Gear=VS.PendingGear;
+                VS.ShiftEngageTimer=.025;
                 ++VS.ShiftEvents;
             }
-            else if (VS.Gear>1 && VS.EngineRpm<Prof.DownshiftRpm)
+        }
+        if (VS.ShiftBlipTimer>0.)
+        {
+            VS.ShiftBlipTimer=FMath::Max(0.,VS.ShiftBlipTimer-Dt);
+            if (VS.ShiftBlipTimer<=0.)
             {
-                const double LowerRpm=WheelRpmForGear(VS.Gear-1);
-                if (LowerRpm<Prof.UpshiftRpm*.94)
+                VS.Gear=VS.PendingGear;
+                VS.ShiftEngageTimer=.025;
+                VS.BlipThrottle=0.;
+                ++VS.ShiftEvents;
+            }
+        }
+        if (VS.ShiftEngageTimer>0.)
+            VS.ShiftEngageTimer=FMath::Max(0.,VS.ShiftEngageTimer-Dt);
+        VS.ShiftTimer=FMath::Max(VS.ShiftCutTimer,VS.ShiftBlipTimer);
+
+        const bool bShiftInFlight=(VS.ShiftCutTimer>0. || VS.ShiftBlipTimer>0.);
+        auto StartShift=[&](int32 TargetGear,bool bManual) -> bool
+        {
+            TargetGear=FMath::Clamp(TargetGear,-1,6);
+            if (TargetGear==VS.Gear || bShiftInFlight) return false;
+            // Disallow reverse above walking pace; disallow forward-from-reverse while rolling back.
+            if (TargetGear<0 && Vrear>1.0) return false;
+            if (TargetGear>0 && Vrear<-1.0) return false;
+            if (TargetGear>VS.Gear)
+            {
+                // Upshift: flat-shift ignition torque cut (45-55 ms).
+                if (TargetGear>1 && AbsV<2. && VS.Gear>=1 && !bManual) return false;
+                VS.PendingGear=TargetGear;
+                VS.ShiftCutTimer=FMath::Clamp(Prof.ShiftTimeS,.035,.075);
+                VS.ShiftCooldown=.14;
+                if (bManual) VS.ManualShiftHoldTimer=2.5;
+                return true;
+            }
+            // Downshift: over-rev protection against predicted post-shift wheel RPM.
+            if (TargetGear>=1)
+            {
+                const double PostRpm=WheelRpmForGear(TargetGear);
+                if (PostRpm>Prof.RedlineRpm*.96)
                 {
-                    --VS.Gear;
-                    VS.ShiftTimer=Prof.ShiftTimeS;
-                    ++VS.ShiftEvents;
+                    VS.bOverRevProtected=true;
+                    return false;
+                }
+                VS.PendingGear=TargetGear;
+                VS.ShiftBlipTimer=.035;
+                const double Deficit=FMath::Max(0.,PostRpm-VS.EngineRpm);
+                VS.BlipThrottle=FMath::Clamp(.45+Deficit/3200.,.45,.95);
+                VS.ShiftCooldown=.14;
+                if (bManual) VS.ManualShiftHoldTimer=2.5;
+                return true;
+            }
+            // Neutral or reverse engagement near rest.
+            VS.Gear=TargetGear;
+            VS.PendingGear=TargetGear;
+            VS.ShiftCooldown=.14;
+            if (bManual) VS.ManualShiftHoldTimer=2.5;
+            return true;
+        };
+
+        // Consume manual paddle shift request (+1 up, -1 down) first.
+        const int32 ManReq=VS.PendingShiftRequest;
+        VS.PendingShiftRequest=0;
+        if (ManReq!=0 && !bShiftInFlight)
+        {
+            const int32 Want=FMath::Clamp(VS.Gear+FMath::Sign(ManReq),0,6);
+            StartShift(Want,true);
+        }
+        else if (!VS.bManualShiftMode && !bShiftInFlight && VS.ShiftCooldown<=0. && VS.ManualShiftHoldTimer<=0.)
+        {
+            if (VS.Gear<=0 && (Gas>.05 || bLaunchPreload))
+            {
+                VS.Gear=1; VS.PendingGear=1;
+            }
+            else if (VS.Gear>=1)
+            {
+                const double UpThresh=FMath::Lerp(6800.,Prof.UpshiftRpm,FMath::Clamp((Gas-.15)/.55,0.,1.));
+                const double DownThresh=Stop>.30 ? FMath::Min(5400.,Prof.DownshiftRpm+900.) : Prof.DownshiftRpm;
+                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05)
+                    StartShift(VS.Gear+1,false);
+                else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90)
+                    StartShift(VS.Gear-1,false);
+                else if (VS.Gear>1 && AbsV<.5 && WheelRpmForGear(VS.Gear)<Prof.IdleRpm)
+                {
+                    VS.Gear=1; VS.PendingGear=1;
                 }
             }
-            else if (VS.Gear>1 && AbsV<.5 && WheelRpm<Prof.IdleRpm)
-            {
-                VS.Gear=1;
-            }
         }
-        const double LaunchRpm=Prof.IdleRpm+Gas*1600.;
-        const double RpmTarget=FMath::Max(WheelRpmForGear(VS.Gear),LaunchRpm);
-        VS.EngineRpm+=(RpmTarget-VS.EngineRpm)*FMath::Clamp(Dt/.035,0.,1.);
-        VS.EngineRpm=FMath::Clamp(VS.EngineRpm,Prof.IdleRpm,Prof.RedlineRpm);
-        const double OmegaPeak=Prof.PowerPeakRpm*TwoPi/60.;
+
+        // 2. Electronic throttle body + strict brake priority + rev-match blip.
+        // Brake overrides driver throttle (no throttle-brake fighting), except:
+        // - Launch preload hold at standstill (clutch open, revs held at 4800 rpm)
+        // - ECU downshift rev-match blip (even while braking!).
+        double TargetThrottle=0.;
+        if (VS.ShiftBlipTimer>0.)
+            TargetThrottle=VS.BlipThrottle;
+        else if (bLaunchPreload)
+            TargetThrottle=VS.EngineRpm<4800. ? .70 : 0.;
+        else if (Stop>.02)
+            TargetThrottle=0.;
+        else
+            TargetThrottle=Demand;
+        const double ThrAlpha=1.-FMath::Exp(-Dt/.022);
+        VS.EngineThrottle+=(TargetThrottle-VS.EngineThrottle)*ThrAlpha;
+
+        // 3. 5.2L NA V10 torque curve, pumping/friction losses, idle control & hard limiter.
+        const double OmegaPeak=Prof.PowerPeakRpm*RpmToRadS;
         const double PowerTorque=Prof.PeakPowerW/FMath::Max(1.,OmegaPeak);
-        auto EngineTorque=[&](double Rpm)
+        auto V10CombustionTorque=[&](double Rpm) -> double
         {
-            const double R=FMath::Clamp(Rpm,Prof.IdleRpm,Prof.RedlineRpm);
-            double T;
-            if (R<=Prof.TorquePeakRpm+500.)
-                T=Prof.PeakTorqueNm*(.62+.38*FMath::SmoothStep(Prof.IdleRpm,4200.,R));
+            const double R=FMath::Clamp(Rpm,800.,Prof.RedlineRpm+200.);
+            if (R<=Prof.TorquePeakRpm+400.)
+                return Prof.PeakTorqueNm*(.60+.40*FMath::SmoothStep(1200.,4500.,R));
+            const double From=Prof.TorquePeakRpm+400.;
+            if (R<=Prof.PowerPeakRpm)
+                return FMath::Lerp(Prof.PeakTorqueNm,PowerTorque,
+                    FMath::Clamp((R-From)/FMath::Max(1.,Prof.PowerPeakRpm-From),0.,1.));
+            return FMath::Lerp(PowerTorque,PowerTorque*.88,
+                FMath::Clamp((R-Prof.PowerPeakRpm)/FMath::Max(1.,Prof.RedlineRpm-Prof.PowerPeakRpm),0.,1.));
+        };
+
+        // Hard ignition-cut rev limiter with realistic hysteresis bounce.
+        if (VS.EngineRpm>=Prof.RedlineRpm) VS.bLimiterActive=true;
+        else if (VS.EngineRpm<=Prof.RedlineRpm-130.) VS.bLimiterActive=false;
+        const double LimiterScale=VS.bLimiterActive ? 0. : 1.;
+
+        // Shift cut / engagement torque multiplier.
+        double ShiftTorqueScale=1.;
+        if (VS.ShiftCutTimer>0.) ShiftTorqueScale=0.;
+        else if (VS.ShiftEngageTimer>0.)
+            ShiftTorqueScale=FMath::Lerp(1.,.45,FMath::Clamp(VS.ShiftEngageTimer/.025,0.,1.));
+
+        // Idle / anti-stall controller.
+        const double IdleError=FMath::Max(0.,Prof.IdleRpm-VS.EngineRpm);
+        const double IdleTorque=FMath::Clamp(IdleError*.35,0.,140.);
+
+        // Engine friction & pumping loss (always present off-throttle, INCLUDING while braking).
+        const double RpmNorm=FMath::Clamp((VS.EngineRpm-1000.)/FMath::Max(1.,Prof.RedlineRpm-1000.),0.,1.1);
+        const double FrictionTorqueNm=(18.+Prof.EngineBrakeNm*FMath::Pow(RpmNorm,1.15))*(1.-.85*VS.EngineThrottle);
+
+        // Net internal combustion torque before clutch transfer.
+        const double CombTorqueNm=V10CombustionTorque(VS.EngineRpm)*VS.EngineThrottle*LimiterScale*ShiftTorqueScale;
+        const double NetEngineTorqueNm=CombTorqueNm+IdleTorque-FrictionTorqueNm;
+
+        // 4. Race clutch coupling & crankshaft rotational ODE (I_e * d(omega_e)/dt).
+        const double GearRatio=GearRatioAt(VS.Gear);
+        const double TotalRatio=GearRatio*Prof.FinalDrive;
+        const double AbsTotalRatio=FMath::Abs(TotalRatio);
+        const double WheelOmegaAvg=.5*(C[2].SpeedMps+C[3].SpeedMps)/WheelRadius;
+        const double ShaftOmega=WheelOmegaAvg*TotalRatio;
+        const double ShaftRpm=FMath::Abs(ShaftOmega)*RadSToRpm;
+
+        double TargetClutch=1.;
+        if (VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
+            TargetClutch=0.;
+        else if (AbsV<10. && VS.Gear==1)
+        {
+            if (Gas>.05)
+            {
+                // Progressive launch clutch engagement with RPM & road speed.
+                const double RpmEngage=FMath::SmoothStep(Prof.IdleRpm+150.,3400.,VS.EngineRpm);
+                const double SpdEngage=FMath::SmoothStep(.5,7.5,AbsV);
+                TargetClutch=FMath::Clamp(FMath::Max(RpmEngage*.85,SpdEngage),0.,1.);
+            }
             else
             {
-                const double From=Prof.TorquePeakRpm+500.;
-                const double ToPeak=FMath::Lerp(Prof.PeakTorqueNm,PowerTorque,
-                    FMath::Clamp((R-From)/FMath::Max(1.,Prof.PowerPeakRpm-From),0.,1.));
-                T=R<=Prof.PowerPeakRpm ? ToPeak
-                    : FMath::Lerp(PowerTorque,PowerTorque*.80,
-                        FMath::Clamp((R-Prof.PowerPeakRpm)/FMath::Max(1.,Prof.RedlineRpm-Prof.PowerPeakRpm),0.,1.));
+                // Anti-stall disengagement near rest.
+                TargetClutch=FMath::SmoothStep(Prof.IdleRpm*.75,Prof.IdleRpm*1.25,ShaftRpm);
             }
-            // Soft limiter.
-            T*=1.-FMath::SmoothStep(Prof.RedlineRpm-180.,Prof.RedlineRpm,R);
-            return T;
-        };
-        const double GearTotal=Prof.GearRatios[FMath::Clamp(VS.Gear,1,6)-1]*Prof.FinalDrive;
-        const double EngineT=EngineTorque(VS.EngineRpm);
-        VS.EngineTorqueNm=EngineT*Demand;
-        const bool bShifting=VS.ShiftTimer>0.;
-        double FdriveTotal=bShifting ? 0. :
-            EngineT*GearTotal*Prof.DrivetrainEfficiency/WheelRadius*Demand;
-        // Off-throttle engine braking (fades out near walking pace).
-        if (!bShifting && Gas<.02 && Stop<.02 && AbsV>1.)
-        {
-            const double RpmFrac=FMath::Clamp((VS.EngineRpm-2000.)/FMath::Max(1.,Prof.RedlineRpm-2000.),0.,1.);
-            const double BrakeNm=Prof.EngineBrakeNm*(.35+.65*RpmFrac);
-            FdriveTotal-=BrakeNm*GearTotal*Prof.DrivetrainEfficiency/WheelRadius*
-                FMath::SmoothStep(.8,3.,AbsV);
         }
-        // Mechanical limited-slip differential: share rear drive force by
-        // loaded capacity, clamped so one wheel can carry at most 75 %.
-        double RearShare[2]={.5,.5};
-        const double CapSum=Capacity[2]+Capacity[3];
-        if (CapSum>1.e-6)
+        else if (ShaftRpm<Prof.IdleRpm*1.1 && Gas<.05)
         {
-            RearShare[0]=FMath::Clamp(Capacity[2]/CapSum,.25,.75);
-            RearShare[1]=1.-RearShare[0];
+            TargetClutch=FMath::SmoothStep(Prof.IdleRpm*.7,Prof.IdleRpm*1.15,ShaftRpm);
         }
+        const double ClutchTau=TargetClutch>VS.ClutchEngagement ? .045 : .020;
+        VS.ClutchEngagement+=(TargetClutch-VS.ClutchEngagement)*(1.-FMath::Exp(-Dt/ClutchTau));
+        VS.ClutchEngagement=FMath::Clamp(VS.ClutchEngagement,0.,1.);
+
+        const double EngineInertia=FMath::Max(.10,Prof.EngineInertiaKgM2);
+        const double OmegaEngine=VS.EngineRpm*RpmToRadS;
+        const double ClutchCapNm=VS.ClutchEngagement*Prof.ClutchMaxTorqueNm;
+        double ClutchTorqueNm=0.;
+        if (AbsTotalRatio>1e-6 && ClutchCapNm>1e-3)
+        {
+            // Semi-implicit spring-damper clutch coupling: locks smoothly without
+            // high-rate chatter at 30..1920 Hz while respecting physical slip cap.
+            const double KClutch=EngineInertia/FMath::Max(Dt,.008);
+            const double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*.85;
+            ClutchTorqueNm=FMath::Clamp(RawClutch,-ClutchCapNm,ClutchCapNm);
+        }
+        const double NextOmegaEngine=FMath::Clamp(
+            OmegaEngine+(NetEngineTorqueNm-ClutchTorqueNm)*Dt/EngineInertia,
+            900.*RpmToRadS,(Prof.RedlineRpm+120.)*RpmToRadS);
+        VS.EngineRpm=NextOmegaEngine*RadSToRpm;
+        VS.EngineTorqueNm=FMath::Max(0.,CombTorqueNm);
+
+        // 5. Rear-axle torque with TC/Launch cuts and mechanical RWD LSD.
+        double AxleTorqueNm=0.;
+        if (AbsTotalRatio>1e-6 && VS.ShiftCutTimer<=0. && VS.ShiftBlipTimer<=0.)
+        {
+            AxleTorqueNm=ClutchTorqueNm*TotalRatio*Prof.DrivetrainEfficiency;
+            // Apply TC & Launch cuts to positive drive torque only (never cut engine braking).
+            if (AxleTorqueNm>0.)
+            {
+                const double RearCut=FMath::Max(AOut.DriveCut[2],AOut.DriveCut[3]);
+                const double LScale=FMath::Clamp(AOut.LaunchScale,0.,1.);
+                AxleTorqueNm*=FMath::Clamp(1.-RearCut,0.,1.)*LScale;
+            }
+            else
+            {
+                // Smoothly fade engine braking near standstill.
+                AxleTorqueNm*=FMath::SmoothStep(.6,2.5,AbsV);
+            }
+        }
+        TourDrivetrain::FDifferentialConfig LsdCfg;
+        LsdCfg.Mode=TourDrivetrain::FDifferentialConfig::EMode::Lsd;
+        LsdCfg.PreloadNm=Prof.LsdPreloadNm;
+        LsdCfg.PowerLock=Prof.LsdPowerLock;
+        LsdCfg.CoastLock=Prof.LsdCoastLock;
+        LsdCfg.LockingTorqueCapNm=650.;
+        LsdCfg.ViscousNmPerRadPerSec=40.;
+        TourDrivetrain::FDifferentialState LsdState;
+        const double OmegaRL=VS.bWheelDynamics&&VS.WheelDynInitialized[2] ? VS.WheelOmega[2] : C[2].SpeedMps/WheelRadius;
+        const double OmegaRR=VS.bWheelDynamics&&VS.WheelDynInitialized[3] ? VS.WheelOmega[3] : C[3].SpeedMps/WheelRadius;
+        const TourDrivetrain::FDifferentialOutput LsdOut=TourDrivetrain::Split(
+            LsdCfg,&LsdState,AxleTorqueNm,OmegaRL,OmegaRR,
+            Capacity[2]*WheelRadius,Capacity[3]*WheelRadius,WheelRadius,0.,Prof.HalfTrackM);
+        VS.LsdLockTorqueNm=LsdOut.LockTorqueNm;
+
         VS.WheelDriveTorqueRequestNm[0]=VS.WheelDriveTorqueRequestNm[1]=0.;
-        VS.WheelDriveTorqueRequestNm[2]=FMath::Max(0.,FdriveTotal*RearShare[0])*WheelRadius;
-        VS.WheelDriveTorqueRequestNm[3]=FMath::Max(0.,FdriveTotal*RearShare[1])*WheelRadius;
+        VS.WheelDriveTorqueRequestNm[2]=FMath::Max(0.,LsdOut.TorqueLeftNm);
+        VS.WheelDriveTorqueRequestNm[3]=FMath::Max(0.,LsdOut.TorqueRightNm);
         const double Low[4]={0.,0.,
-            FMath::Clamp(FdriveTotal*RearShare[0],-Capacity[2],Capacity[2]),
-            FMath::Clamp(FdriveTotal*RearShare[1],-Capacity[3],Capacity[3])};
+            FMath::Clamp(LsdOut.TorqueLeftNm/WheelRadius,-Capacity[2],Capacity[2]),
+            FMath::Clamp(LsdOut.TorqueRightNm/WheelRadius,-Capacity[3],Capacity[3])};
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];
             TourTire::FTireState& TS=VS.Tire[I];
             W.DriveN=Low[I];
             W.RegenN=0.;
+            W.TcCutPerWheel=I>=2 ? AOut.DriveCut[I] : 0.;
+            W.DriveCutPerWheel=W.TcCutPerWheel;
+            W.WheelDriveTorqueRequestNm=VS.WheelDriveTorqueRequestNm[I];
             W.SlipRatio=TP.PeakSlipRatio*(Low[I]-W.BrakeN)/FMath::Max(1.,W.GripN);
             W.TreadMps=C[I].SpeedMps+Compliance[I]*(Low[I]-W.BrakeN);
             const double Request=Low[I]-W.BrakeN-W.RollingN;
@@ -954,21 +1166,28 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (I>=2)
                 Out.DriveW+=FMath::Max(0.,Low[I])*FMath::Abs(W.TreadMps);
         }
-        // Telemetry: Rpm[0..2] carry engine rpm; Gear is the sequential gear.
+        // Telemetry: true engine crankshaft RPM, sequential gear, clutch, shift cut, blip, limiter, LSD.
         Out.Rpm[0]=Out.Rpm[1]=Out.Rpm[2]=VS.EngineRpm;
         Out.TorqueNm[0]=Out.TorqueNm[1]=Out.TorqueNm[2]=VS.EngineTorqueNm;
         Out.Gear=VS.Gear;
+        Out.DiffMode=int32(TourDrivetrain::FDifferentialConfig::EMode::Lsd);
+        Out.ShiftCut=ShiftTorqueScale;
+        Out.EngineRpm=VS.EngineRpm;
+        Out.ClutchEngagement=VS.ClutchEngagement;
+        Out.ShiftBlip=VS.BlipThrottle;
+        Out.LsdLockTorqueNm=VS.LsdLockTorqueNm;
+        Out.bLimiterActive=VS.bLimiterActive;
+        Out.bOverRevProtected=VS.bOverRevProtected;
         Out.RegenN=0.;
         Out.RegenW=0.;
         Out.BrakeRegenEnergyJ=0.;
     }
-    // --- Step 3 production wheel rotational dynamics -------------------------
-    // I_w * d(omega)/dt = T_drive - T_brake - F_x * R. The state produces
-    // measured wheel slip for ABS/TC/launch (1 substep sensor lag) and an
-    // emergent lockup/spin flag. Sliding beyond the peak window reduces the
-    // tire grip scale (peak -> SlideGrip) on subsequent substeps, so ABS-off
-    // lockup and uncontrolled wheelspin are physically visible in the
-    // production force path while ABS/TC keep the calibrated envelope.
+    // --- Step 4 B1 continuous semi-implicit wheel rotational dynamics --------
+    // (I_w + Dt * R * K_slip) * d(omega) = Dt * (T_drive - T_brake - F_x * R).
+    // Integrates physical wheel inertia on EVERY substep (no B0 bypass hack),
+    // unconditionally stable at 30..1920 Hz. Under active ABS/TC authority the
+    // post-assist torque drives the wheel ODE near equilibrium; off-controller
+    // braking/drive uses raw brake/motor request so lockup & wheelspin emerge.
     if (VS.bWheelDynamics)
     {
         constexpr double WheelInertiaKgM2=1.2;
@@ -983,54 +1202,27 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];
-            if (bAbsAuthority||bTcAuthority)
-            {
-                // Calibrated operating regime: ABS/TC/launch are the force
-                // authority. The observer publishes a coherent omega/slip pair
-                // derived from the calibrated relaxed slip command; no
-                // lockup/spin slide coupling is applied, preserving the
-                // calibrated envelope bit-for-bit.
-                const double KappaCal=FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0);
-                const double OmegaV=C[I].SpeedMps/WheelRadius;
-                double Omega=OmegaV*(1.+KappaCal);
-                if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
-                if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
-                VS.WheelOmega[I]=Omega;
-                VS.WheelSlipMeasured[I]=KappaCal;
-                VS.WheelLockTime[I]=FMath::Max(0.,VS.WheelLockTime[I]-2.*Dt);
-                VS.WheelSpinTime[I]=FMath::Max(0.,VS.WheelSpinTime[I]-2.*Dt);
-                VS.WheelLocked[I]=false;
-                VS.WheelSpinning[I]=false;
-                VS.WheelSlideScale[I]=1.;
-                W.WheelOmegaRad=Omega;
-                W.WheelSlipMeasured=KappaCal;
-                W.TireSlideScale=1.;
-                W.bWheelLocked=false;
-                W.bWheelSpinning=false;
-                continue;
-            }
-            // Off-controller physical regime: integrated wheel inertia with
-            // actual brake torque, uncapped motor torque request and tire Fx.
             const double Dir=C[I].SpeedMps>=0. ? 1. : -1.;
             const double BrakeTorque=Dir*FMath::Max(0.,FMath::IsFinite(W.BrakeTotalTorqueNm)?W.BrakeTotalTorqueNm:0.);
             const double Fx=FMath::IsFinite(W.Fx) ? W.Fx : 0.;
-            const double ReqTorque=FMath::IsFinite(VS.WheelDriveTorqueRequestNm[I]) ?
+            const double RawReqTorque=FMath::IsFinite(VS.WheelDriveTorqueRequestNm[I]) ?
                 VS.WheelDriveTorqueRequestNm[I] : 0.;
-            const double DOmega=(ReqTorque-BrakeTorque-Fx*WheelRadius)/
-                FMath::Max(.1,WheelInertiaKgM2);
-            double Omega=VS.WheelOmega[I]+DOmega*Dt;
+            const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
+            const double DriveTorque=(bAbsAuthority||bTcAuthority) ? (W.DriveN*WheelRadius) : RawReqTorque;
+            const double BrakeEff=(bAbsAuthority) ? (W.BrakeN*WheelRadius) : BrakeTorque;
+            // Semi-implicit linearized tire-slip damping prevents 1920 Hz chatter.
+            const double OmegaRef=(C[I].SpeedMps/WheelRadius)*(1.+FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0));
+            const double KSlip=(bAbsAuthority||bTcAuthority) ?
+                (FMath::Max(100.,W.GripN)*WheelRadius/FMath::Max(.05,TP.PeakSlipRatio*Den)) : 0.;
+            const double Residual=DriveTorque-BrakeEff-Fx*WheelRadius+KSlip*(OmegaRef-VS.WheelOmega[I]);
+            const double Denom=FMath::Max(.1,WheelInertiaKgM2+Dt*KSlip);
+            double Omega=VS.WheelOmega[I]+(Residual/Denom)*Dt;
             if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
             if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
             const double MaxOmega=FMath::Abs(C[I].SpeedMps)/WheelRadius*2.5+30.;
             Omega=FMath::Clamp(Omega,-MaxOmega,MaxOmega);
             VS.WheelOmega[I]=Omega;
-            const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
-            double Kappa=FMath::Clamp((Omega*WheelRadius-C[I].SpeedMps)/
-                FMath::Max(.1,Den),-1.5,2.0);
-            // Without a brake or lock request a driven wheel cannot roll slower
-            // than the vehicle; clamp the off-controller observer's negative
-            // slip so TC-off acceleration shows genuine spin instead of a
-            // numerical rolling-speed lag.
+            double Kappa=FMath::Clamp((Omega*WheelRadius-C[I].SpeedMps)/FMath::Max(.1,Den),-1.5,2.0);
             if (Stop<.01 && Gas>.01 && C[I].SpeedMps>=0. && Kappa<0.)
             {
                 Omega=C[I].SpeedMps/WheelRadius;
@@ -1038,24 +1230,31 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 Kappa=0.;
             }
             VS.WheelSlipMeasured[I]=Kappa;
+            if (bAbsAuthority||bTcAuthority)
+            {
+                VS.WheelLockTime[I]=FMath::Max(0.,VS.WheelLockTime[I]-2.*Dt);
+                VS.WheelSpinTime[I]=FMath::Max(0.,VS.WheelSpinTime[I]-2.*Dt);
+                VS.WheelLocked[I]=false;
+                VS.WheelSpinning[I]=false;
+                VS.WheelSlideScale[I]=1.;
+                W.WheelOmegaRad=Omega;
+                W.WheelSlipMeasured=Kappa;
+                W.TireSlideScale=1.;
+                W.bWheelLocked=false;
+                W.bWheelSpinning=false;
+                continue;
+            }
             const bool bLockCandidate=C[I].SpeedMps>1.5 && Kappa<-.55 && BrakeTorque>1.;
             VS.WheelLockTime[I]=bLockCandidate ? VS.WheelLockTime[I]+Dt :
                 FMath::Max(0.,VS.WheelLockTime[I]-2.*Dt);
             VS.WheelLocked[I]=VS.WheelLockTime[I]>.02;
-            const bool bSpinCandidate=C[I].SpeedMps>=0. && Kappa>.20 && ReqTorque>1.;
+            const bool bSpinCandidate=C[I].SpeedMps>=0. && Kappa>.20 && RawReqTorque>1.;
             VS.WheelSpinTime[I]=bSpinCandidate ? VS.WheelSpinTime[I]+Dt :
                 FMath::Max(0.,VS.WheelSpinTime[I]-2.*Dt);
             VS.WheelSpinning[I]=VS.WheelSpinTime[I]>.02;
             const double Onset=FMath::Max(.18,TP.PeakSlipRatio*2.0);
             const double Full=.60;
             double SlideAmount=0.;
-            // Calibrated hybrid: with ABS/TC enabled the existing calibrated
-            // slip-target controllers remain the force-control authority, so
-            // the wheel observer does not perturb the baseline. Lockup/spin
-            // slide coupling is active when ABS is disabled (or a lock persists
-            // past the 80 ms hydraulic recovery window) and when TC/launch are
-            // disabled (uncontrolled wheelspin). With both controllers active
-            // the observer still reports real omega/slip/lock/spin telemetry.
             if (VS.WheelLocked[I])
                 SlideAmount=1.;
             else if (!bSpinControlled && FMath::Abs(Kappa)>Onset)
@@ -1067,12 +1266,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.WheelOmegaRad=Omega;
             W.WheelSlipMeasured=Kappa;
             W.TireSlideScale=VS.WheelSlideScale[I];
-            const bool bLockCoupled=VS.WheelLocked[I];
-            const bool bSpinCoupled=VS.WheelSpinning[I];
-            W.bWheelLocked=bLockCoupled;
-            W.bWheelSpinning=bSpinCoupled;
-            if (bLockCoupled) ++LockedCount;
-            if (bSpinCoupled) ++SpinningCount;
+            W.bWheelLocked=VS.WheelLocked[I];
+            W.bWheelSpinning=VS.WheelSpinning[I];
+            if (W.bWheelLocked) ++LockedCount;
+            if (W.bWheelSpinning) ++SpinningCount;
         }
         Out.WheelLockedCount=double(LockedCount);
         Out.WheelSpinningCount=double(SpinningCount);

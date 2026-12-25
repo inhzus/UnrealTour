@@ -148,7 +148,7 @@ bool FTourGT3PhysicsTest::RunTest(const FString&)
     State.ApplyProfile(TourVehicleRegistry::MakeProfile(*Gt3));
     TestTrue(TEXT("GT3 uses Step 2 contact"), State.bContactFootprint);
     TestTrue(TEXT("GT3 state profile active"), State.Profile.bGT3());
-    TestTrue(TEXT("GT3 starts in first gear at idle"), State.Gear == 1 && FMath::IsNearlyEqual(State.EngineRpm, 1300., 1.));
+    TestTrue(TEXT("GT3 starts in first gear at idle"), State.Gear == 1 && FMath::IsNearlyEqual(State.EngineRpm, State.Profile.IdleRpm, 1.));
     TestTrue(TEXT("GT3 uses slick compound"), FMath::IsNearlyEqual(State.Compound.DryMu, 1.44, .01));
     TestTrue(TEXT("GT3 launch traction envelope disabled"), !State.LaunchEnvelope.bEnabled);
     TestTrue(TEXT("GT3 has no regen"), State.RegenSpec.PeakRegenW == 0. && !State.BrakeControllerConfig.Regen.bEnabled);

@@ -3,6 +3,8 @@
 #include "TourBrakeModes.h"
 #include "TourContact.h"
 #include "UltraDrive.h"
+#include "../TourVehicleRegistry.h"
+#include "../../Audio/TourSound.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -398,6 +400,132 @@ bool FTourDriverAssistContractTest::RunTest(const FString&)
         Wet.TcLevel,Comfort.TcLevel,Sport.TcLevel,Race.TcLevel,OffP.TcLevel,
         Wet.EscLevel,Comfort.EscLevel,Sport.EscLevel,Race.EscLevel,OffP.EscLevel,
         Race.LaunchMode,Sport.LaunchMode,Wet.LaunchMode));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGT3GearboxAndStep4Test,"UnrealTour.Drive.GT3GearboxAndStep4",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourGT3GearboxAndStep4Test::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    const auto Print=[](const FString& T){ UE_LOG(LogTemp,Display,TEXT("TOUR GT3GBX %s"),*T); };
+    const double Dt=1./120.;
+    const FVehicleProfile Gt3Prof=TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3);
+    auto RunStep=[](FVehicleState& VS,double SpeedMps,double Pedal,double Brake,double DtStep,double Wetness=0.)
+    {
+        FContact C[4];
+        for (int32 I=0;I<4;++I)
+        {
+            C[I]=FContact{};
+            C[I].LoadN=3200.; C[I].SpeedMps=SpeedMps; C[I].Asphalt=true;
+            C[I].GripScale=1.; C[I].MeanGripN=-1.; C[I].Wetness=Wetness;
+        }
+        FBattery Pack;
+        return Step(C,SpeedMps,Pedal,Brake,Pack,&VS,DtStep);
+    };
+
+    // 1. GT3 launch preload hold: brake+throttle at standstill opens clutch, revs toward ~4800 rpm, zero drive.
+    {
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        FOutput O;
+        for (int32 K=0;K<60;++K) O=RunStep(VS,0.,1.,1.,Dt);
+        Print(FString::Printf(TEXT("preload rpm=%.0f clutch=%.3f driveN=%.1f launchStage=%d"),
+            O.EngineRpm,O.ClutchEngagement,O.DriveN,O.AssistLaunchStage));
+        TestTrue(TEXT("GT3 launch preload revs engine with open clutch and zero drive torque"),
+            O.EngineRpm>3000.&&O.EngineRpm<5300.&&O.ClutchEngagement<.1&&
+            FMath::Abs(O.DriveN)<1.&&O.AssistLaunchStage==3);
+    }
+
+    // 2. GT3 manual upshift cut, downshift rev-match blip while braking, and over-rev protection.
+    {
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        VS.bManualShiftMode=true;
+        VS.Gear=3; VS.PendingGear=3; VS.EngineRpm=6800.; VS.ClutchEngagement=1.;
+        // Upshift 3->4: triggers ignition cut (ShiftCut == 0) then engages 4th.
+        VS.PendingShiftRequest=1;
+        const FOutput CutOut=RunStep(VS,48.,1.,0.,Dt);
+        TestTrue(TEXT("Upshift triggers ignition torque cut before gear engagement"),
+            CutOut.ShiftCut<.1&&CutOut.Gear==3);
+        FOutput AfterUp=CutOut;
+        for (int32 K=0;K<12;++K) AfterUp=RunStep(VS,48.,1.,0.,Dt);
+        TestTrue(TEXT("Upshift completes into 4th gear with restored torque"),
+            AfterUp.Gear==4&&AfterUp.ShiftCut>.9);
+
+        // Over-rev protection: trying to downshift to 2nd at 55 m/s (would exceed redline) is refused.
+        VS.Gear=3; VS.PendingGear=3; VS.ShiftCooldown=0.; VS.EngineRpm=7800.;
+        VS.PendingShiftRequest=-1;
+        const FOutput OvrOut=RunStep(VS,55.,0.,1.,Dt);
+        TestTrue(TEXT("Over-rev protection refuses unsafe downshift"),
+            OvrOut.bOverRevProtected&&OvrOut.Gear==3);
+
+        // Safe downshift while braking: fires rev-match blip even with Brake=1!
+        VS.Gear=3; VS.PendingGear=3; VS.ShiftCooldown=0.; VS.EngineRpm=5200.;
+        VS.PendingShiftRequest=-1;
+        const FOutput BlipOut=RunStep(VS,30.,0.,1.,Dt);
+        TestTrue(TEXT("Downshift while braking fires throttle rev-match blip"),
+            BlipOut.ShiftBlip>.4);
+        FOutput AfterDown=BlipOut;
+        for (int32 K=0;K<10;++K) AfterDown=RunStep(VS,30.,0.,1.,Dt);
+        Print(FString::Printf(TEXT("shift up->%d down->%d blip=%.2f overRev=%d"),
+            AfterUp.Gear,AfterDown.Gear,BlipOut.ShiftBlip,int32(OvrOut.bOverRevProtected)));
+        TestTrue(TEXT("Safe downshift completes into 2nd gear"),AfterDown.Gear==2);
+    }
+
+    // 3. Throttle/brake priority & engine braking during braking + hard rev limiter bounce.
+    {
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        VS.bManualShiftMode=true;
+        VS.Gear=3; VS.PendingGear=3; VS.EngineRpm=7200.; VS.ClutchEngagement=1.;
+        const FOutput BrkOut=RunStep(VS,45.,1.,0.6,Dt);
+        TestTrue(TEXT("Brake priority suppresses positive drive torque while engine braking remains active"),
+            BrkOut.DriveN<=0.&&BrkOut.BrakeN>100.);
+
+        // Hard rev limiter bounce at redline.
+        VS.Gear=1; VS.PendingGear=1; VS.EngineRpm=8620.; VS.ClutchEngagement=0.;
+        const FOutput LimOut=RunStep(VS,10.,1.,0.,Dt);
+        TestTrue(TEXT("Hard ignition-cut limiter activates at redline"),LimOut.bLimiterActive);
+    }
+
+    // 4. Step 4 thermal-hydraulic EBD/ESC arbitration, coast/regen TV, and Step 6 hydroplaning.
+    {
+        TourBrakeController::FControllerConfig Cfg=TourBrakeController::FControllerConfig::GT3Race();
+        TourBrakeController::FControllerState S; TourBrakeController::ResetState(S,Cfg);
+        S.Thermal[0].PadC=900.; S.Thermal[0].DiscSurfaceC=950.; // Hot faded FL corner
+        TourBrakeController::FControllerInput In; In.Pedal=1.; In.SpeedMps=50.; In.Dt=Dt;
+        for (int32 I=0;I<4;++I){ In.WheelSpeedMps[I]=50.; In.TireCapacityN[I]=8000.; In.TireLoadN[I]=4000.; In.SlipRatio[I]=-.08; }
+        TourBrakeController::FControllerOutput Out;
+        for (int32 K=0;K<40;++K) Out=TourBrakeController::Step(S,Cfg,In);
+        TestTrue(TEXT("Thermal-hydraulic EBD shifts load away from faded corner"),
+            Out.Wheel[0].ThermalArbitrationScale<Out.Wheel[1].ThermalArbitrationScale&&
+            Out.Wheel[0].EbdScale<1.&&Out.Wheel[1].EbdScale>1.);
+
+        TourAssists::FConfig AC=TourAssists::FConfig::ProductionGT();
+        TourAssists::FState AS; TourAssists::FInput AI;
+        AI.SpeedMps=35.; AI.SteerRad=.06; AI.YawRateRad=0.; AI.Throttle=0.; AI.Brake=.1; AI.Dt=Dt;
+        const auto AO=TourAssists::Step(AS,AC,AI);
+        TestTrue(TEXT("Coast/regen torque vectoring produces bounded rear regen bias"),
+            FMath::Abs(AO.RegenVectorBias)>1e-3&&FMath::Abs(AO.RegenVectorBias)<=AC.VectorBiasMax+1e-9);
+
+        FVehicleState VDry, VWet; VDry.Reset(); VWet.Reset();
+        VDry.bBrakeSurfaceActive=false; VWet.bBrakeSurfaceActive=false;
+        const FOutput ODry=RunStep(VDry,60.,0.,0.,Dt,0.);
+        const FOutput OWet=RunStep(VWet,60.,0.,0.,Dt,1.);
+        TestTrue(TEXT("Standing-water hydroplaning reduces high-speed tire grip"),
+            OWet.Wheel[0].GripN<ODry.Wheel[0].GripN*.75);
+    }
+
+    // 5. Audio physics-gearbox sync (no synthetic blip offset, tracks physics limiter/cut).
+    {
+        TourSound::FVoice Voice(48000.f);
+        TourSound::FFrame F;
+        F.Gear=3; F.Rpm=8580.f; F.RedlineRpm=8600.f; F.Throttle=1.f; F.SpeedKph=190.f;
+        F.bPhysicsGearbox=true; F.PhysicsShiftCut=1.f; F.PhysicsBlip=0.f; F.bPhysicsLimiter=true;
+        float Buf[512]={};
+        for (int32 K=0;K<20;++K) Voice.Render(F,Buf,256);
+        TestTrue(TEXT("Physics-driven audio tracks shift cut and limiter directly"),
+            Voice.GetShiftCut()>.5f&&FMath::IsFinite(Voice.GetRpm())&&Voice.GetRpm()>7000.f);
+    }
     return true;
 }
 #endif

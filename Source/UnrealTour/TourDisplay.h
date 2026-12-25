@@ -31,6 +31,9 @@ struct FTourTelemetry
     bool bAssistTc=false, bAssistEsc=false, bAssistLaunch=false, bWheelLocked=false;
     int32 AssistPreset=0, AbsMode=2, LaunchStage=0;
     double AssistDriveCut=0., AssistEscYawNm=0., AssistVectorBias=0., AssistLaunchScale=1.;
+    // Step 4 GT3 sequential gearbox/engine state (read-only presentation).
+    double ClutchEngagement=1., ShiftCut=1., ShiftBlip=0.;
+    bool bLimiterActive=false, bOverRevProtected=false;
 
     void UpdateGear(double SignedKph, float Throttle);
     void UpdateSplit(const TourDrive::FLap& Lap, double Length);

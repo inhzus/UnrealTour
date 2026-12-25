@@ -603,9 +603,17 @@ void ATourDisplay::DrawHUD()
         Label(FString::Printf(TEXT("MOTOR  %.0f RPM     /     SOC  %.0f%%"),
             FMath::Max(Car->Powertrain.Rpm[1],Car->Powertrain.Rpm[2]),Car->Battery.Soc*100.),Mid,Y-65,11,Mist);
     else if (Car->IsGT3())
-        Label(FString::Printf(TEXT("V10 5.2  /  %.0f RPM     /     6-SPEED SEQUENTIAL"),Data.Rpm),Mid,Y-65,11,Mist);
+    {
+        const FString ShiftTag=Data.bLimiterActive ? TEXT("   LIMIT") :
+            (Data.ShiftCut<.5 ? TEXT("   CUT") :
+            (Data.ShiftBlip>.1 ? TEXT("   BLIP") :
+            (Data.bOverRevProtected ? TEXT("   OVR-REV") :
+            (Data.ClutchEngagement<.85 ? TEXT("   CLUTCH") : TEXT("")))));
+        Label(FString::Printf(TEXT("V10 5.2  /  %.0f RPM     /     6-SPEED SEQUENTIAL%s"),Data.Rpm,*ShiftTag),Mid,Y-65,11,
+            Data.bLimiterActive ? HudRed : (Data.ShiftBlip>.1 || Data.bOverRevProtected ? Amber : Mist));
+    }
     const float Rev=Data.Rpm/FMath::Max(1.,Data.DisplayRedline);
-    const bool Flash=Rev>.955f && FMath::Sin(Lap.Elapsed*32.)>0.;
+    const bool Flash=(Data.bLimiterActive || Rev>.955f) && FMath::Sin(Lap.Elapsed*32.)>0.;
     // A segmented rev strip lights progressively, with a full-width shift flash.
     for (int32 I=0; I<40; ++I)
     {
@@ -667,7 +675,8 @@ void ATourDisplay::DrawHUD()
 
     if (Car->IsManualDrive())
     {
-        Rect(36,H-54,516,28,FLinearColor(.005f,.012f,.024f,.56f));
+        const float BarW=Car->IsGT3() ? 648.f : 516.f;
+        Rect(36,H-54,BarW,28,FLinearColor(.005f,.012f,.024f,.56f));
         Label(TEXT("RMB drag / RS"),94,H-40,11,Ice);
         Label(TEXT("Look"),170,H-40,11,White,TEXT("Regular"));
         Label(TEXT("C / R3"),228,H-40,11,Ice);
@@ -678,6 +687,11 @@ void ATourDisplay::DrawHUD()
         Label(TEXT("View"),440,H-40,11,White,TEXT("Regular"));
         Label(TEXT("M"),472,H-40,11,Ice);
         Label(TEXT("Menu"),496,H-40,11,White,TEXT("Regular"));
+        if (Car->IsGT3())
+        {
+            Label(TEXT("Shift/Ctrl / LB/RB"),578,H-40,11,Ice);
+            Label(TEXT("Shift"),655,H-40,11,White,TEXT("Regular"));
+        }
     }
     else if (Car->IsInteractiveAutoDrive())
     {

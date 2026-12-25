@@ -348,26 +348,54 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
     // --- Rear independent-motor torque vectoring -----------------------------
     // Positive right-turn yaw moment is produced by adding rear-left drive and
     // reducing rear-right drive (left y<0: forward force gives +yaw; right
-    // y>0: forward force gives -yaw). Zero steering/yaw error yields exactly
-    // zero bias, preserving straight-line calibration.
-    if (C.VectorLevel>1.e-6 && Brake<.05 && Speed>=C.TcMinSpeedMps &&
+    // y>0: forward force gives -yaw). Step 4 adds SOC/thermal headroom scaling
+    // and coast/regen differential vectoring when off-throttle. Zero steering /
+    // yaw error yields exactly zero bias, preserving straight-line calibration.
+    const double TvHeadroom=Clamp((FiniteOr(In.BatterySoc,.85)-.08)/.15,.25,1.)*
+        Clamp(FiniteOr(In.MotorThermalScale,1.),.25,1.);
+    if (C.VectorLevel>1.e-6 && Speed>=C.TcMinSpeedMps &&
         (In.bDrivenWheel[2]||In.bDrivenWheel[3]))
     {
         const double YawScale=FMath::Max(.05,C.EscYawDeadbandRad*4.);
         const double YawNorm=Clamp(Out.YawRateErrorRad/YawScale,-3.,3.);
         const double SteerNorm=Clamp(Steer/.25,-1.,1.);
-        Out.VectorBias=Clamp(C.VectorLevel*(.75*YawNorm+.35*SteerNorm),
-            -FMath::Max(0.,C.VectorBiasMax),FMath::Max(0.,C.VectorBiasMax));
-        const double RearGrip=FMath::Max(0.,In.WheelGripN[2]+In.WheelGripN[3]);
-        const double VectorLimit=FMath::Min(FMath::Abs(C.EscMaxYawMomentNm)*2.,1800.);
-        Out.VectorYawMomentNm=FMath::Clamp(
-            .5*FMath::Max(.5,C.TrackM)*Out.VectorBias*RearGrip,-VectorLimit,VectorLimit);
+        const double RawBias=C.VectorLevel*(.75*YawNorm+.35*SteerNorm)*TvHeadroom;
+        if (Brake<.05)
+        {
+            Out.VectorBias=Clamp(RawBias,-FMath::Max(0.,C.VectorBiasMax),FMath::Max(0.,C.VectorBiasMax));
+            const double RearGrip=FMath::Max(0.,In.WheelGripN[2]+In.WheelGripN[3]);
+            const double VectorLimit=FMath::Min(FMath::Abs(C.EscMaxYawMomentNm)*2.,1800.);
+            Out.VectorYawMomentNm=FMath::Clamp(
+                .5*FMath::Max(.5,C.TrackM)*Out.VectorBias*RearGrip,-VectorLimit,VectorLimit);
+        }
+        // Coast / regen torque vectoring: on lift-off or trail-braking, bias
+        // rear regen toward the inside rear wheel (positive right-turn moment
+        // = more regen on RR, less on RL -> negative RL/positive RR regen bias).
+        if (Throttle<.05 && Speed>=C.EscMinSpeedMps)
+        {
+            Out.RegenVectorBias=Clamp(RawBias*.6,-FMath::Max(0.,C.VectorBiasMax),FMath::Max(0.,C.VectorBiasMax));
+        }
     }
 
-    // --- Launch control: armed standstill ramp -------------------------------
+    // --- Launch control: preload/hold + armed standstill ramp ----------------
     if (C.LaunchLevel>1.e-6)
     {
-        if (!S.bLaunchActive && !S.bLaunchArmed && In.bLaunchArmed && Throttle>.9 && Brake<.05 && Speed<1.)
+        const bool bPreloadHold=(In.bLaunchHold || (Throttle>.85 && Brake>.20 && In.bLaunchArmed)) && Speed<1.;
+        if (bPreloadHold)
+        {
+            S.bLaunchActive=true;
+            S.bLaunchArmed=true;
+            S.bLaunchAborted=false;
+            S.LaunchTimer=0.;
+            S.LaunchAbortTime=0.;
+            S.LaunchHoldTime+=Dt;
+            S.LaunchStage=3; // Preload / brake-hold staging
+            Out.LaunchScale=FMath::Clamp(C.LaunchInitialScale*.5,.05,1.);
+            const double BaseTarget=(C.LaunchMode>0 && C.LaunchTargetSlipRatio>0.) ?
+                C.LaunchTargetSlipRatio : C.TcTargetSlipRatio;
+            Out.LaunchTargetSlipRatio=WheelTarget(0,BaseTarget);
+        }
+        else if (!S.bLaunchActive && !S.bLaunchArmed && In.bLaunchArmed && Throttle>.9 && Brake<.05 && Speed<1.)
         {
             S.bLaunchActive=true;
             S.bLaunchArmed=true;
@@ -378,9 +406,10 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
             S.LaunchStage=1;
             ++S.LaunchRuns;
         }
-        if (Speed<1. && !In.bLaunchArmed && Throttle<.1) { S.bLaunchArmed=false; S.bLaunchAborted=false; }
-        if (S.bLaunchActive)
+        if (Speed<1. && !In.bLaunchArmed && !bPreloadHold && Throttle<.1) { S.bLaunchArmed=false; S.bLaunchAborted=false; }
+        if (S.bLaunchActive && !bPreloadHold)
         {
+            if (S.LaunchStage==3) { ++S.LaunchRuns; S.LaunchStage=1; }
             const double Slip=FMath::Max(FMath::Max(WheelSlip(0),WheelSlip(1)),
                 FMath::Max(WheelSlip(2),WheelSlip(3)));
             S.LaunchTimer+=Dt;

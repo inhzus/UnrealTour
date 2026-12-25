@@ -10,23 +10,6 @@ inline double FiniteOr(double V, double Fallback)
 }
 }
 
-FSetupProfile FSetupProfile::Road()
-{
-    FSetupProfile P;
-    P.Preset = ESetupPreset::RoadCarbonCeramic;
-    P.Compound = TourBrakeGrip::FCompoundSpec::RoadPS4S();
-    P.Hardware = TourBrakeHardware::FPackageSpec::RoadCarbonCeramic();
-    P.Thermal = TourBrakeThermal::FTuning::RoadCarbonCeramic();
-    P.Aero = TourBrakeAero::FActiveAeroSpec::Baseline();
-    P.Regen = TourBrakeDrivetrain::FRegenSpec::Production();
-    P.Controller = TourBrakeController::FControllerConfig::Road();
-    P.Launch = TourBrakeGrip::FLaunchEnvelopeSpec::Default();
-    P.Launch.bEnabled = false;
-    P.InitialTempC = 40.;
-    P.GripScale = 1.;
-    return P;
-}
-
 FSetupProfile FSetupProfile::GT3Race()
 {
     FSetupProfile P;
@@ -40,21 +23,6 @@ FSetupProfile FSetupProfile::GT3Race()
     P.Launch = TourBrakeGrip::FLaunchEnvelopeSpec::Default();
     P.InitialTempC = 40.;
     P.GripScale = 1.;
-    return P;
-}
-
-FSetupProfile FSetupProfile::GT3Endurance()
-{
-    FSetupProfile P = GT3Race();
-    P.Preset = ESetupPreset::GT3Endurance;
-    P.Compound = TourBrakeGrip::FCompoundSpec::EnduranceSlick();
-    P.Thermal.SurfaceMassShare = .25;
-    P.Thermal.DiscToAirBaseWPerK = 15.;
-    P.Thermal.DiscToAirSpeedWPerKPerMps = 2.25;
-    P.Thermal.FadeWarnFraction = .18;
-    P.Controller.Thermal = P.Thermal;
-    P.Controller.Abs.TargetSlip = .09;
-    P.Controller.Pedal.AssistPressThreshold = .78;
     return P;
 }
 
@@ -78,17 +46,9 @@ FSetupProfile FSetupProfile::Wet()
 
 FSetupProfile FSetupProfile::ForMode(EBrakeMode Mode, double GripScale)
 {
-    FSetupProfile P;
-    switch (Mode)
-    {
-    case EBrakeMode::Road:
-    case EBrakeMode::Sport: P = Road(); break;
-    case EBrakeMode::Wet: P = Wet(); break;
-    case EBrakeMode::Endurance: P = GT3Endurance(); break;
-    case EBrakeMode::Race:
-    case EBrakeMode::Custom:
-    default: P = GT3Race(); break;
-    }
+    // GT3 track setup is the sole production vehicle package; Wet overlays
+    // wet-track weather conditions on the GT3 package.
+    FSetupProfile P = (Mode == EBrakeMode::Wet) ? Wet() : GT3Race();
     P.GripScale = FMath::Clamp(FiniteOr(GripScale, 1.), .5, 1.2);
     return P;
 }

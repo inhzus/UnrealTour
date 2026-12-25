@@ -44,9 +44,7 @@ namespace TourBrakeModes
         int32 Surface = 0; // TourBrakeSurface::EBrakeSurface
         double GripScale = 1.;
 
-        static FSetupProfile Road();
         static FSetupProfile GT3Race();
-        static FSetupProfile GT3Endurance();
         static FSetupProfile Wet();
         static FSetupProfile ForMode(EBrakeMode Mode, double GripScale = 1.);
         static const TCHAR* ModeName(EBrakeMode Mode);

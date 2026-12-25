@@ -22,6 +22,12 @@ struct FFrame
     float Hood=0, Far=0;
     float Master=1, Engine=1, Wind=1, Tires=1;
     uint32 ResetId=0;
+    // Step 4: physics-driven GT3 gearbox/limiter state (false on EV preserves
+    // the legacy presentation-derived audio timing).
+    bool bPhysicsGearbox=false;
+    float PhysicsShiftCut=0.f;
+    float PhysicsBlip=0.f;
+    bool bPhysicsLimiter=false;
 };
 
 // A constant-peak bandpass. Coefficients depend only on the device sample rate.

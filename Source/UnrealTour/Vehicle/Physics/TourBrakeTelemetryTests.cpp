@@ -212,20 +212,16 @@ bool FTourBrakeTelemetryTest::RunTest(const FString&)
             FMath::Abs(FA - FC) / FMath::Max(100., FC) < .15 && FA <= FC * 1.05);
     }
 
-    // 7. Mode profiles drive the production package selection without touching compat.
+    // 7. GT3-only production package + wet track condition without touching compat.
     {
         const TourBrakeModes::FSetupProfile Race = TourBrakeModes::FSetupProfile::ForMode(TourBrakeModes::EBrakeMode::Race);
-        const TourBrakeModes::FSetupProfile Road = TourBrakeModes::FSetupProfile::ForMode(TourBrakeModes::EBrakeMode::Road);
         const TourBrakeModes::FSetupProfile Wet = TourBrakeModes::FSetupProfile::ForMode(TourBrakeModes::EBrakeMode::Wet);
-        Print(FString::Printf(TEXT("modes: race mu=%.2f aero=%.2f | road mu=%.2f aero=%.2f | wet mu=%.2f wet=%.1f"),
-            Race.Compound.DryMu, Race.Aero.BrakeDeltaClA, Road.Compound.DryMu,
-            Road.Aero.BrakeDeltaClA, Wet.Compound.DryMu, Wet.Wetness));
-        TestTrue(TEXT("Mode profiles are ordered and complete"),
-            Race.Compound.DryMu > Road.Compound.DryMu && Race.Aero.BrakeDeltaClA > Road.Aero.BrakeDeltaClA &&
+        Print(FString::Printf(TEXT("modes: race mu=%.2f aero=%.2f | wet mu=%.2f wet=%.1f"),
+            Race.Compound.DryMu, Race.Aero.BrakeDeltaClA, Wet.Compound.DryMu, Wet.Wetness));
+        TestTrue(TEXT("GT3 race and wet track profiles are ordered and complete"),
+            Race.Compound.DryMu > 1.4 && Race.Aero.BrakeDeltaClA > Wet.Aero.BrakeDeltaClA &&
             Wet.Wetness == 1. && Wet.Surface == int32(TourBrakeSurface::EBrakeSurface::WetAsphalt) &&
-            Race.Controller.Hardware.Front.Pad.MuOptimal > Road.Controller.Hardware.Front.Pad.MuOptimal * .95);
-        TestTrue(TEXT("Road mode disables launch cap and active braking aero"),
-            !Road.Launch.bEnabled && Road.Aero.BrakeDeltaClA == 0.);
+            Wet.Controller.bWetMode);
     }
 
     // 8. Trace determinism: two identical stops produce identical traces.

@@ -344,10 +344,19 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
     Out.EbdEnabled = Config.Ebd.bEnabled ? 1 : 0;
     Out.EbdBaseShare = Config.Ebd.BaseFrontShare;
 
-    // Step 3 per-wheel EBD: left/right trim inside each axle from relative
-    // tire capacity (which already includes load and surface μ). With equal
-    // left/right capacities the target and state trim are exactly zero.
+    // Step 3/4 per-wheel EBD: left/right trim inside each axle from relative
+    // tire capacity (load * surface μ) AND thermal-hydraulic fade headroom.
+    // With equal left/right capacities and temperatures the trim is zero.
     double EbdTrim[4] = {1., 1., 1., 1.};
+    double CornerFade[4] = {1., 1., 1., 1.};
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const bool bFront = I < 2;
+        const TourBrakeHardware::FBrakeCornerSpec& Corner = bFront ? Config.Hardware.Front : Config.Hardware.Rear;
+        const TourBrakeThermal::FTuning& Tuning = TourBrakeThermal::TuningForCorner(Corner, Config.Thermal, bFront);
+        const TourBrakeThermal::FOutput TPre = TourBrakeThermal::Describe(State.Thermal[I], Corner, Config.Hardware.Fluid, Tuning);
+        CornerFade[I] = FMath::Clamp(TPre.CombinedFade * TPre.FluidPressureScale, .25, 1.);
+    }
     if (Config.Ebd.bEnabled && Config.Ebd.bPerWheel)
     {
         const double Slew = FMath::Max(0., Config.Ebd.LeftRightSlewPerS) * Dt;
@@ -356,9 +365,9 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         {
             const int32 L = Axle * 2, R = L + 1;
             const double CapL = FMath::Max(1., FiniteOr(In.TireCapacityN[L], 0.)) *
-                Clamp(In.SurfaceMuScale[L], .2, 1.5);
+                Clamp(In.SurfaceMuScale[L], .2, 1.5) * CornerFade[L];
             const double CapR = FMath::Max(1., FiniteOr(In.TireCapacityN[R], 0.)) *
-                Clamp(In.SurfaceMuScale[R], .2, 1.5);
+                Clamp(In.SurfaceMuScale[R], .2, 1.5) * CornerFade[R];
             const double Diff = (CapL - CapR) / FMath::Max(1., CapL + CapR);
             const double Want = FMath::Clamp(Diff * Config.Ebd.LeftRightGain, -MaxTrim, MaxTrim);
             double& Trim = Axle == 0 ? State.Ebd.FrontLeftTrim : State.Ebd.RearLeftTrim;
@@ -419,12 +428,42 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         const double AbsWheelSpeed = FMath::Abs(WheelSpeed);
         const double CapN = FMath::Max(0., FiniteOr(In.TireCapacityN[I], 0.));
         const double CapTorque = CapN > 0. ? CapN * Radius : 1.e9;
-        const double Esc = FMath::Clamp(FiniteOr(In.EscTorqueDeltaNm[I], 0.),
+        // Step 4 thermal-hydraulic ESC arbitration: scale ESC brake demand by
+        // corner thermal-hydraulic headroom so faded corners do not over-demand.
+        const double ThermalArb = CornerFade[I];
+        const double Esc = FMath::Clamp(FiniteOr(In.EscTorqueDeltaNm[I], 0.) * ThermalArb,
             -FMath::Max(0., Config.MaxEscDeltaNm), FMath::Max(0., Config.MaxEscDeltaNm));
         const double RequestTotal = FMath::Max(0., Hyd.TorqueAtPressureNm * EbdTrim[I] + Esc);
 
-        // Slip estimate: measured relaxed slip when available, otherwise a
-        // demand/capacity estimate used only before the tire model responds.
+        // Step 4 wheel-speed tone-ring sensor model (quantization + optional
+        // deterministic hash noise + sample hold) and slip estimate.
+        ++Abs.SensorTick;
+        if (Config.Abs.bEnableSensorModel && Config.Abs.SensorTeeth > 4 && Config.Abs.SensorPeriodS > 1e-4)
+        {
+            Abs.SensorTimerS += Dt;
+            if (!Abs.bInitialized || Abs.SensorTimerS >= Config.Abs.SensorPeriodS)
+            {
+                Abs.SensorTimerS = FMath::Fmod(Abs.SensorTimerS, Config.Abs.SensorPeriodS);
+                const double ToothArcM = (2. * UE_DOUBLE_PI * Radius) / double(Config.Abs.SensorTeeth);
+                const double QuantStep = ToothArcM / Config.Abs.SensorPeriodS;
+                double QSpeed = QuantStep > 1e-6 ?
+                    FMath::RoundToDouble(AbsWheelSpeed / QuantStep) * QuantStep : AbsWheelSpeed;
+                if (Config.Abs.SensorNoiseSigma > 1e-9)
+                {
+                    const uint32 H = (Abs.SensorTick * 2654435761u) ^ (uint32(I + 1) * 2246822519u);
+                    const double U = (double(H & 0xFFFFu) / 32767.5) - 1.0;
+                    QSpeed = FMath::Max(0., QSpeed + U * Config.Abs.SensorNoiseSigma);
+                }
+                Abs.SensorQuantizedSpeedMps = QSpeed;
+            }
+        }
+        else
+        {
+            Abs.SensorQuantizedSpeedMps = AbsWheelSpeed;
+        }
+
+        // Slip estimate: measured relaxed/wheel slip when available, otherwise
+        // a demand/capacity estimate used only before the tire model responds.
         double Measured = FMath::Clamp(-FiniteOr(In.SlipRatio[I], 0.), 0., 2.);
         if (Measured < 0.002 && RequestTotal > 1. && CapTorque > 1.)
             Measured = FMath::Clamp(.10 * RequestTotal / FMath::Max(1., CapTorque), 0., .5);
@@ -463,6 +502,27 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
                 NewScale = 1.;
             const double Change = NewScale - Old;
             const double Dir = Change < -1e-4 ? -1. : (Change > 1e-4 ? 1. : 0.);
+            // Step 4 hydraulic valve dwell (1920 Hz chatter guard) + accumulator.
+            const int32 DesiredValve = Change < -1e-4 ? 2 : (Change > 1e-4 ? 0 : 1);
+            Abs.ValveDwellS += Dt;
+            if (DesiredValve != Abs.ValveState)
+            {
+                if (Abs.ValveDwellS >= FMath::Max(0., Config.Abs.ValveMinDwellS) || DesiredValve == 2)
+                {
+                    Abs.ValveState = DesiredValve;
+                    Abs.ValveDwellS = 0.;
+                }
+                else
+                {
+                    // Hold current pressure scale during minimum solenoid dwell.
+                    NewScale = Old;
+                }
+            }
+            if (Abs.ValveState == 2)
+                Abs.AccumulatorPressure = FMath::Clamp(Abs.AccumulatorPressure - .35 * Dt, .65, 1.);
+            else
+                Abs.AccumulatorPressure = FMath::Clamp(
+                    Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .15 * Dt, .65, 1.);
             if (Dir != 0.)
             {
                 if (Abs.Direction != 0. && Dir != Abs.Direction &&
@@ -490,6 +550,10 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             Abs.EstimatedSlip = Measured;
             Abs.bLocked = bLocked;
             Abs.bInitialized = true;
+            Abs.ValveState = 0;
+            Abs.ValveDwellS = 0.;
+            Abs.AccumulatorPressure = FMath::Clamp(
+                Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .25 * Dt, .65, 1.);
         }
         else
         {
@@ -503,6 +567,10 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             Abs.FeedForward = 1.;
             Abs.bLocked = bLocked;
             Abs.bInitialized = true;
+            Abs.ValveState = 0;
+            Abs.ValveDwellS = 0.;
+            Abs.AccumulatorPressure = FMath::Clamp(
+                Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .25 * Dt, .65, 1.);
         }
         Abs.bActive = bActive;
         Abs.PressureBar = Hyd.LinePressureBar * FMath::Clamp(EbdTrim[I], 0., 1.5) * Scale;
@@ -562,6 +630,9 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         W.EbdScale = EbdTrim[I];
         W.EbdDeltaNm = (EbdTrim[I] - 1.) * Hyd.TorqueAtPressureNm;
         W.bEscModulated = bActive && PedalEff <= .01 && FMath::Abs(Esc) > 1.;
+        W.ThermalArbitrationScale = ThermalArb;
+        W.AccumulatorPressure = Abs.AccumulatorPressure;
+        W.ValveState = Abs.ValveState;
         W.bPadFadeWarning = TOut.bPadFadeWarning;
         W.bFluidWarning = TOut.bFluidWarning;
         W.bDiscGlow = TOut.bDiscGlow;

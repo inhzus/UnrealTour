@@ -97,7 +97,7 @@ namespace
             case 0:
                 if (H.World->TimeSeconds < 0.7 || H.Hud->LastHUDRenderTime <= 0.f) return false;
                 if (!CheckText(TEXT("Expected defaults before UI test (delete Saved/Settings/UiTest.ini)"),
-                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Overhaul &&
+                    !H.Car->Settings.bBrakeAssist &&
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested()))
                     return true;
                 if (!H.Car->SettingsPath.EndsWith(TEXT("UiTest.ini")))
@@ -111,9 +111,9 @@ namespace
                 Tap(H, EKeys::Right, 2);
                 return false;
             case 2:
-                if (!CheckText(TEXT("Right adjusts selected choice and marks dirty"),
+                if (!CheckText(TEXT("Right adjusts selected toggle and marks dirty"),
                     H.Car->SettingsMenu.Selection==0 &&
-                    H.Car->SettingsMenu.Draft.PhysicsMode==TourSettings::EPhysicsMode::Compat &&
+                    H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
                 LoopKey=EKeys::E;
                 LoopCount=5;
@@ -137,10 +137,10 @@ namespace
             {
                 FString FileText;
                 const bool bRead=FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
-                if (!CheckText(TEXT("Save & Apply commits physics compat and writes UserSettings.ini"),
-                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Compat &&
+                if (!CheckText(TEXT("Save & Apply commits Corner Brake Assist and writes UserSettings.ini"),
+                    H.Car->Settings.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty==false && !H.Car->SettingsStatus.IsEmpty() &&
-                    bRead && FileText.Contains(TEXT("[Physics]")) && FileText.Contains(TEXT("Mode=compat"))))
+                    bRead && FileText.Contains(TEXT("[Brakes]")) && FileText.Contains(TEXT("Assist=1"))))
                     return true;
                 Tap(H, EKeys::Down, 6);
                 return false;
@@ -153,8 +153,8 @@ namespace
                 Tap(H, EKeys::Enter, 7);
                 return false;
             case 7:
-                if (!CheckText(TEXT("Reset Defaults stages default overhaul draft"),
-                    H.Car->SettingsMenu.Draft.PhysicsMode==TourSettings::EPhysicsMode::Overhaul &&
+                if (!CheckText(TEXT("Reset Defaults stages default draft"),
+                    !H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
                 Tap(H, EKeys::Up, 8);
                 return false;
@@ -167,9 +167,9 @@ namespace
             {
                 FString FileText;
                 const bool bRead=FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
-                if (!CheckText(TEXT("Reset Defaults + Save & Apply persists overhaul defaults"),
-                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Overhaul &&
-                    !H.Car->SettingsMenu.bDirty && bRead && FileText.Contains(TEXT("Mode=overhaul"))))
+                if (!CheckText(TEXT("Reset Defaults + Save & Apply persists defaults"),
+                    !H.Car->Settings.bBrakeAssist &&
+                    !H.Car->SettingsMenu.bDirty && bRead && FileText.Contains(TEXT("Assist=0"))))
                     return true;
                 Tap(H, EKeys::Escape, 10);
                 return false;
@@ -185,14 +185,14 @@ namespace
                 return false;
             case 12:
                 if (!CheckText(TEXT("Gamepad D-pad adjusts staged setting"),
-                    H.Car->SettingsMenu.Draft.PhysicsMode==TourSettings::EPhysicsMode::Compat &&
+                    H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
                 Tap(H, EKeys::Gamepad_FaceButton_Right, 13);
                 return false;
             case 13:
                 if (!CheckText(TEXT("Gamepad B closes and discards unsaved edits"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested() &&
-                    H.Car->Settings.PhysicsMode==TourSettings::EPhysicsMode::Overhaul)) return true;
+                    !H.Car->Settings.bBrakeAssist)) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
                 return true;
             default:

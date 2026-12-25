@@ -68,12 +68,6 @@ namespace
 
     const FChoiceSet& GetChoices(ESettingId Id)
     {
-        static const FChoiceSet Physics = MakeChoices(
-            {TEXT("overhaul"), TEXT("compat")},
-            {TEXT("Overhaul (Default)"), TEXT("Compat (Rollback)")});
-        static const FChoiceSet Brake = MakeChoices(
-            {TEXT("race"), TEXT("road"), TEXT("sport"), TEXT("wet"), TEXT("endurance"), TEXT("custom")},
-            {TEXT("Race / GT3 (Default)"), TEXT("Road"), TEXT("Sport"), TEXT("Wet"), TEXT("Endurance"), TEXT("Custom")});
         static const FChoiceSet Camera = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
@@ -97,8 +91,6 @@ namespace
              TEXT("140 km/h"), TEXT("150 km/h"), TEXT("160 km/h"), TEXT("170 km/h"), TEXT("173 km/h")});
         switch (Id)
         {
-        case ESettingId::PhysicsMode: return Physics;
-        case ESettingId::BrakeMode: return Brake;
         case ESettingId::CameraView: return Camera;
         case ESettingId::WindowMode: return Window;
         case ESettingId::Resolution: return Resolution;
@@ -230,8 +222,6 @@ namespace
         if (GetDoubleField(S, Id, Value)) return FString::Printf(TEXT("%.4f"), Value);
         switch (Id)
         {
-        case ESettingId::PhysicsMode: return PhysicsKey(S.PhysicsMode);
-        case ESettingId::BrakeMode: return S.BrakeMode;
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
         case ESettingId::WindowMode: return WindowKey(S.WindowMode);
@@ -261,25 +251,6 @@ namespace
         const FString Lower = LowerTrim(Raw);
         switch (Id)
         {
-        case ESettingId::PhysicsMode:
-            if (Lower == TEXT("overhaul") || Lower == TEXT("active") || Lower == TEXT("full"))
-            {
-                S.PhysicsMode = EPhysicsMode::Overhaul;
-                return true;
-            }
-            if (Lower == TEXT("compat") || Lower == TEXT("compatibility") || Lower == TEXT("rollback"))
-            {
-                S.PhysicsMode = EPhysicsMode::Compat;
-                return true;
-            }
-            return false;
-        case ESettingId::BrakeMode:
-        {
-            const FString Normalized = NormalizeBrakeMode(Raw, false);
-            if (Lower != Normalized) return false;
-            S.BrakeMode = Normalized;
-            return true;
-        }
         case ESettingId::AiSpeedCap:
         {
             if (!IsNumericText(Raw)) return false;
@@ -349,7 +320,6 @@ namespace
         if (GetDoubleField(S, Id, Value)) return FString::SanitizeFloat(Value);
         switch (Id)
         {
-        case ESettingId::BrakeMode: return S.BrakeMode;
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         default: return GetStringValue(S, Id);
         }
@@ -359,10 +329,6 @@ namespace
 const TArray<FOptionDef>& Options()
 {
     static const TArray<FOptionDef> Table = {
-        {ESettingId::PhysicsMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Physics Mode"), TEXT("Physics"), TEXT("Mode"),
-            TEXT("Overhaul (default) enables the full GT physics package; Compat restores the pre-overhaul rollback profile.")},
-        {ESettingId::BrakeMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Brake Package"), TEXT("Brakes"), TEXT("Mode"),
-            TEXT("Brake/tire/aero setup (race = GT3-class default; ignores mode in Compat). -TourBrakeMode overrides.")},
         {ESettingId::BrakeAssist, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Corner Brake Assist"), TEXT("Brakes"), TEXT("Assist"),
             TEXT("Optional corner-entry brake aid using the corner planner cue; off by default (-TourBrakeAssist overrides).")},
         {ESettingId::GripScale, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Grip Level"), TEXT("Physics"), TEXT("GripScale"),
@@ -501,14 +467,6 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     }
     switch (Id)
     {
-    case ESettingId::PhysicsMode:
-        return Settings.PhysicsMode == EPhysicsMode::Compat ? TEXT("Compat (Rollback)") : TEXT("Overhaul (Default)");
-    case ESettingId::BrakeMode:
-    {
-        const FChoiceSet& Set = GetChoices(Id);
-        const int32 Index = ChoiceIndex(Id, Settings.BrakeMode);
-        return Index != INDEX_NONE ? Set.Labels[Index] : Settings.BrakeMode;
-    }
     case ESettingId::CameraView:
     {
         const FChoiceSet& Set = GetChoices(Id);
@@ -608,12 +566,13 @@ void ResetToDefaults(FTourSettings& Settings)
     Settings = FTourSettings();
 }
 
-FString NormalizeBrakeMode(const FString& Mode, bool bFromCommandLine)
+FString NormalizeBrakeMode(const FString& Mode, bool /*bFromCommandLine*/)
 {
+    // GT3 track setup ("race") is the sole car setup; "wet" overlays wet-track
+    // weather conditions on the GT3 package. Retired road/sport/endurance/custom
+    // modes resolve to "race".
     const FString Lower = LowerTrim(Mode);
-    for (const FString& Key : GetChoices(ESettingId::BrakeMode).Keys)
-        if (Lower == Key) return Lower;
-    return bFromCommandLine ? FString(TEXT("custom")) : FString(TEXT("race"));
+    return Lower == TEXT("wet") ? FString(TEXT("wet")) : FString(TEXT("race"));
 }
 
 void Validate(FTourSettings& S)
@@ -1086,11 +1045,12 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
         return;
     }
     State.Reset();
-    // Reset() already configures the default race (GT3-class) braking package.
-    if (Settings.BrakeMode != TEXT("race"))
+    // Reset() already configures the GT3-class track setup; only "wet" overlays
+    // wet-track weather conditions on the GT3 package.
+    if (Settings.BrakeMode == TEXT("wet"))
     {
-        const TourBrakeModes::EBrakeMode Mode = TourBrakeModes::FSetupProfile::ParseMode(Settings.BrakeMode);
-        const TourBrakeModes::FSetupProfile Profile = TourBrakeModes::FSetupProfile::ForMode(Mode, Settings.GripScale);
+        const TourBrakeModes::FSetupProfile Profile = TourBrakeModes::FSetupProfile::ForMode(
+            TourBrakeModes::EBrakeMode::Wet, Settings.GripScale);
         State.Compound = Profile.Compound;
         TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
         State.Params.RelaxLatM = State.Compound.RelaxLatM;

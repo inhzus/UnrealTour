@@ -17,43 +17,30 @@ bool FTourBrakeModesTest::RunTest(const FString&)
         UE_LOG(LogTemp, Display, TEXT("TOUR BRAKEMODE %s"), *Text);
     };
 
-    // 1. Setup profiles and mode resolution.
+    // 1. Setup profiles and mode resolution (GT3-only production setup + Wet track condition).
     {
-        const FSetupProfile Road = FSetupProfile::Road();
         const FSetupProfile Race = FSetupProfile::GT3Race();
-        const FSetupProfile End = FSetupProfile::GT3Endurance();
         const FSetupProfile Wet = FSetupProfile::Wet();
-        Print(FString::Printf(TEXT("profiles: road mu=%.2f aero=%.2f abs=%.3f | race mu=%.2f aero=%.2f torque=%.0f | end mu=%.2f | wet mu=%.2f/wet=%.1f"),
-            Road.Compound.DryMu, Road.Aero.BrakeDeltaClA, Road.Controller.Abs.TargetSlip,
+        Print(FString::Printf(TEXT("profiles: race mu=%.2f aero=%.2f piston=%.3f | wet mu=%.2f/wet=%.1f"),
             Race.Compound.DryMu, Race.Aero.BrakeDeltaClA, Race.Controller.Hardware.Front.Caliper.PistonDiameterM,
-            End.Compound.DryMu, Wet.Compound.DryMu, Wet.Wetness));
-        TestTrue(TEXT("GT3 race profile is the active default setup"),
+            Wet.Compound.DryMu, Wet.Wetness));
+        TestTrue(TEXT("GT3 race profile is the sole production car setup"),
             Race.Preset == ESetupPreset::GT3Sprint && Race.Compound.DryMu > 1.4 &&
             Race.Aero.BrakeDeltaClA > .9 && Race.Controller.Abs.bEnabled &&
             Race.Controller.Hardware.Front.Pad.MuOptimal > .55);
-        TestTrue(TEXT("Road profile disables active braking aero and launch envelope"),
-            Road.Aero.BrakeDeltaClA == 0. && !Road.Launch.bEnabled &&
-            FMath::Abs(Road.Compound.DryMu - 1.22) < 1e-9);
-        TestTrue(TEXT("Endurance profile uses a milder compound and larger cooling"),
-            End.Compound.DryMu < Race.Compound.DryMu && End.Thermal.DiscToAirSpeedWPerKPerMps >
-            Race.Thermal.DiscToAirSpeedWPerKPerMps && End.Preset == ESetupPreset::GT3Endurance);
-        TestTrue(TEXT("Wet profile sets wetness, wet surface and reduced aero"),
+        TestTrue(TEXT("Wet profile sets wetness, wet surface and reduced aero on GT3 package"),
             Wet.Wetness == 1. && Wet.Surface == int32(TourBrakeSurface::EBrakeSurface::WetAsphalt) &&
-            Wet.Aero.BrakeDeltaClA < Race.Aero.BrakeDeltaClA && Wet.Compound.WetMu > Race.Compound.WetMu);
-        const FSetupProfile ModeRoad = FSetupProfile::ForMode(EBrakeMode::Road);
+            Wet.Aero.BrakeDeltaClA < Race.Aero.BrakeDeltaClA && Wet.Compound.WetMu > Race.Compound.WetMu &&
+            Wet.Controller.bWetMode);
         const FSetupProfile ModeRace = FSetupProfile::ForMode(EBrakeMode::Race, .9);
         const FSetupProfile ModeWet = FSetupProfile::ForMode(EBrakeMode::Wet);
-        const FSetupProfile ModeEnd = FSetupProfile::ForMode(EBrakeMode::Endurance);
-        const FSetupProfile ModeCustom = FSetupProfile::ForMode(EBrakeMode::Custom);
-        TestTrue(TEXT("ForMode maps all modes"),
-            ModeRoad.Preset == ESetupPreset::RoadCarbonCeramic && ModeRace.Preset == ESetupPreset::GT3Sprint &&
-            ModeWet.Preset == ESetupPreset::Wet && ModeEnd.Preset == ESetupPreset::GT3Endurance &&
-            ModeCustom.Preset == ESetupPreset::GT3Sprint && FMath::Abs(ModeRace.GripScale - .9) < 1e-9);
+        const FSetupProfile ModeRetired = FSetupProfile::ForMode(EBrakeMode::Road);
+        TestTrue(TEXT("ForMode resolves GT3Race for dry modes and Wet for wet weather"),
+            ModeRace.Preset == ESetupPreset::GT3Sprint && ModeWet.Preset == ESetupPreset::Wet &&
+            ModeRetired.Preset == ESetupPreset::GT3Sprint && FMath::Abs(ModeRace.GripScale - .9) < 1e-9);
         TestTrue(TEXT("Mode names round-trip"),
             FString(FSetupProfile::ModeName(EBrakeMode::Race)) == TEXT("race") &&
-            FSetupProfile::ParseMode(TEXT("WET")) == EBrakeMode::Wet &&
-            FSetupProfile::ParseMode(TEXT("endurance")) == EBrakeMode::Endurance &&
-            FSetupProfile::ParseMode(TEXT("anything")) == EBrakeMode::Custom);
+            FSetupProfile::ParseMode(TEXT("WET")) == EBrakeMode::Wet);
     }
 
     // 2. HUD and audio cues from live controller output.

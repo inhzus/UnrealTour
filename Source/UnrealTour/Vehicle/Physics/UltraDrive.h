@@ -53,15 +53,22 @@ namespace TourUltra
         double HalfTrackM = 0.85;
         double StaticFrontShare = 0.48333333333333334; // RearAxle / Wheelbase
         // GT3 engine / sequential gearbox (ignored by the UltraEV path).
-        double IdleRpm = 1300., RedlineRpm = 8600., UpshiftRpm = 8400., DownshiftRpm = 4300.;
+        double IdleRpm = 1450., RedlineRpm = 8600., UpshiftRpm = 8400., DownshiftRpm = 4500.;
         double PeakTorqueNm = 570., TorquePeakRpm = 6500.;
         double PeakPowerW = 470700., PowerPeakRpm = 8250.;
         double GearRatios[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};
         double FinalDrive = 4.37;
         double DrivetrainEfficiency = 0.92;
-        double ShiftTimeS = 0.04;
-        double EngineBrakeNm = 55.;
+        double ShiftTimeS = 0.050;
+        double EngineBrakeNm = 62.;
         double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.44;
+        // Step 4 GT3 realistic engine/clutch/LSD parameters.
+        double EngineInertiaKgM2 = 0.22;
+        double ClutchMaxTorqueNm = 950.;
+        double ReverseRatio = 2.90;
+        double LsdPreloadNm = 80.;
+        double LsdPowerLock = 0.45;
+        double LsdCoastLock = 0.30;
 
         bool bGT3() const { return Kind == EVehicleKind::GT3RWD; }
         double AxleX(int32 Wheel) const { return Wheel < 2 ? FrontAxleM : -RearAxleM; }
@@ -174,6 +181,9 @@ namespace TourUltra
         int32 AssistTcEvents=0, AssistEscEvents=0, AssistLaunchRuns=0, AssistLaunchAborts=0;
         int32 AbsLevel=2;
         bool bAssistLaunchAborted=false, bEbdEnabled=true;
+        // Step 4 GT3 realistic engine/clutch/gearbox/LSD observability.
+        double EngineRpm=0., ClutchEngagement=1., ShiftBlip=0., LsdLockTorqueNm=0.;
+        bool bLimiterActive=false, bOverRevProtected=false;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -217,10 +227,25 @@ namespace TourUltra
         FVehicleProfile Profile;
         // GT3 drivetrain state (ignored by the UltraEV path).
         int32 Gear=1;
-        double EngineRpm=1300.;
+        int32 PendingGear=1;
+        int32 PendingShiftRequest=0; // -1 down, 0 none, +1 up (consumed per step)
+        double EngineRpm=1450.;
+        double EngineThrottle=0.;
+        double ClutchEngagement=0.;
         double ShiftTimer=0.;
+        double ShiftCutTimer=0.;
+        double ShiftBlipTimer=0.;
+        double ShiftEngageTimer=0.;
+        double ShiftCooldown=0.;
+        double ManualShiftHoldTimer=0.;
+        double BlipThrottle=0.;
+        double LimiterPhase=0.;
         double EngineTorqueNm=0.;
+        double LsdLockTorqueNm=0.;
         int32 ShiftEvents=0;
+        bool bLimiterActive=false;
+        bool bOverRevProtected=false;
+        bool bManualShiftMode=false;
         // Step 2: active footprint/swept contact geometry (compat rollback uses
         // the original single midpoint ray).
         bool bContactFootprint=false;
@@ -340,10 +365,25 @@ namespace TourUltra
             TourBrakeSurface::ResetState(BrakeSurfaceState);
             bBrakeSurfaceActive=true;
             Gear=1;
+            PendingGear=1;
+            PendingShiftRequest=0;
             EngineRpm=Profile.IdleRpm;
+            EngineThrottle=0.;
+            ClutchEngagement=0.;
             ShiftTimer=0.;
+            ShiftCutTimer=0.;
+            ShiftBlipTimer=0.;
+            ShiftEngageTimer=0.;
+            ShiftCooldown=0.;
+            ManualShiftHoldTimer=0.;
+            BlipThrottle=0.;
+            LimiterPhase=0.;
             EngineTorqueNm=0.;
+            LsdLockTorqueNm=0.;
             ShiftEvents=0;
+            bLimiterActive=false;
+            bOverRevProtected=false;
+            bManualShiftMode=false;
             if (Profile.bGT3())
             {
                 // Both active vehicles share slicks, controller and brake hardware.

@@ -221,7 +221,8 @@ void FVoice::EngineSample(float N, float& OutL, float& OutR)
     Overrun+=Slow*(OverrunWant-Overrun);
 
     // Hard ignition-cut limiter with a short on/off cycle and edge backfires.
-    const bool bLimWant=RawTach>=State.RedlineRpm-120.f && RawThrottle>.55f;
+    const bool bLimWant=State.bPhysicsGearbox ? State.bPhysicsLimiter :
+        (RawTach>=State.RedlineRpm-120.f && RawThrottle>.55f);
     if (bLimWant)
     {
         LimiterPhase+=Dt*(15.f+8.f*Rev);
@@ -492,6 +493,8 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
         State.ResetId=Target.ResetId;
     }
     State.RedlineRpm=Target.RedlineRpm;
+    State.bPhysicsGearbox=Target.bPhysicsGearbox;
+    State.bPhysicsLimiter=Target.bPhysicsLimiter;
     SelectGear(Target);
     if (State.Throttle>.5f && Target.Throttle<.12f)
     {
@@ -506,10 +509,18 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     for (int32 I=0; I<Frames; ++I)
     {
         ShiftTime=FMath::Max(0.f,ShiftTime-Dt);
-        Cut+=Fast*((ShiftTime>.058f ? 1.f : 0.f)-Cut);
-        // Cap at 9000 rpm so the GT3 V10 (8600 rpm redline) drives the voice;
-        // the SU7 tach never exceeds 8200 so its sound is unchanged.
-        const float RpmTarget=FMath::Clamp(Tach+Blip*480.f,950.f,9000.f);
+        if (Target.bPhysicsGearbox)
+        {
+            Cut+=Fast*(FMath::Clamp(Target.PhysicsShiftCut,0.f,1.f)-Cut);
+            Blip+=Fast*(FMath::Clamp(Target.PhysicsBlip,0.f,1.f)-Blip);
+        }
+        else
+        {
+            Cut+=Fast*((ShiftTime>.058f ? 1.f : 0.f)-Cut);
+        }
+        // On physics-driven GT3 gearbox, Tach IS already true crankshaft RPM
+        // (including physical rev-match blips), so do not add a synthetic blip offset.
+        const float RpmTarget=FMath::Clamp(Target.bPhysicsGearbox ? Tach : (Tach+Blip*480.f),950.f,9000.f);
         RawTach=RpmTarget;
         State.Rpm+=Slow*(RpmTarget-State.Rpm);
         State.Throttle+=Slow*(Target.Throttle-State.Throttle);

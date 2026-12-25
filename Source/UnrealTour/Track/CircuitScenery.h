@@ -1,6 +1,7 @@
 #pragma once
 #include "CircuitMesh.h"
 
+class UMaterialInstanceDynamic;
 class UPhysicalMaterial;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
@@ -12,6 +13,7 @@ struct FVenueGroundMask;
 struct FVenueNaniteResult
 {
     UStaticMeshComponent* GlassComponent = nullptr;
+    TArray<UMaterialInstanceDynamic*> GroundMaskMIDs;
     bool bLoadedStructures = false;
     bool bLoadedGuardrails = false;
     bool bLoadedTyreWalls = false;

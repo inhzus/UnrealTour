@@ -12,7 +12,9 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
 
 namespace
@@ -434,6 +436,37 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
         TestTrue(TEXT("Row 690 grass shoulder collision stays at -5 cm"),
                  Track->TraceGround(ShoulderHit, ShoulderPt, 65.0) &&
                  FMath::IsNearlyEqual(ShoulderHit.ImpactPoint.Z, FieldHeight, 0.05));
+    }
+
+    // ------------------------------------------------------------------ 4. P0 Anti-Smearing Assets & 2K GroundMask Verification
+    {
+        UTexture2D* MaskTex = Track->GetGroundMaskTexture();
+        TestNotNull(TEXT("2K GroundMask distance-field texture created"), MaskTex);
+        if (MaskTex)
+        {
+            TestEqual(TEXT("GroundMask width is 2048"), MaskTex->GetSizeX(), 2048);
+            TestEqual(TEXT("GroundMask height is 2048"), MaskTex->GetSizeY(), 2048);
+        }
+        TestNotNull(TEXT("M_SilverstoneRunoff loaded"),
+                    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff")));
+        TestNotNull(TEXT("M_SilverstoneGravel loaded"),
+                    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel")));
+        const TCHAR* PbrTextures[] = {
+            TEXT("/Game/Track/PBR/T_PBR_AsphaltRace_Base.T_PBR_AsphaltRace_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_AsphaltRunoff_Base.T_PBR_AsphaltRunoff_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_GravelSilverstone_Base.T_PBR_GravelSilverstone_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_GrassParkland_Base.T_PBR_GrassParkland_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_SoilVerge_Base.T_PBR_SoilVerge_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_Astroturf_Base.T_PBR_Astroturf_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_ConcreteFormwork_Base.T_PBR_ConcreteFormwork_Base"),
+            TEXT("/Game/Track/PBR/T_PBR_RubberTread_Normal.T_PBR_RubberTread_Normal"),
+            TEXT("/Game/Track/PBR/T_PBR_GalvanizedSteel_Normal.T_PBR_GalvanizedSteel_Normal"),
+        };
+        for (const TCHAR* Path : PbrTextures)
+        {
+            TestNotNull(FString::Printf(TEXT("PBR texture loaded: %s"), Path),
+                        LoadObject<UTexture2D>(nullptr, Path));
+        }
     }
 
     return !HasAnyErrors();

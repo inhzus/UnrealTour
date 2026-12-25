@@ -2,12 +2,15 @@
 #include "CircuitScenery.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
 
 namespace TourCircuit
 {
 namespace
 {
-constexpr uint8 MaxDistCells = 60u;
+// 3-4 Euclidean Chamfer distance stored in 1/3-cell units (max 60 m = 180 <= 255).
+constexpr uint8 MaxDistThirds = 180u;
 
 double Hash21(int32 X, int32 Y, uint32 Seed)
 {
@@ -16,16 +19,17 @@ double Hash21(int32 X, int32 Y, uint32 Seed)
     return double((H ^ (H >> 16)) & 0xFFFFFFu) / 16777215.0;
 }
 
-void ComputeDistanceField(const TArray<uint8>& Flags, uint8 TargetMask, TArray<uint8>& OutDist)
+void ComputeDistanceField(const TArray<uint8>& Flags, uint8 TargetMask, bool bZeroIsTarget, TArray<uint8>& OutDist)
 {
     const int32 NX = FVenueGroundMask::NX;
     const int32 NY = FVenueGroundMask::NY;
     OutDist.SetNumUninitialized(NX * NY);
     for (int32 I = 0; I < NX * NY; ++I)
     {
-        OutDist[I] = (Flags[I] & TargetMask) ? 0u : MaxDistCells;
+        const bool bHit = bZeroIsTarget ? (Flags[I] == 0u) : ((Flags[I] & TargetMask) != 0u);
+        OutDist[I] = bHit ? 0u : MaxDistThirds;
     }
-    // Forward pass (bottom-left to top-right).
+    // Forward pass (bottom-left to top-right) with 3-4 isotropic Euclidean Chamfer weights.
     for (int32 Iy = 0; Iy < NY; ++Iy)
     {
         const int32 Row = Iy * NX;
@@ -33,10 +37,10 @@ void ComputeDistanceField(const TArray<uint8>& Flags, uint8 TargetMask, TArray<u
         {
             uint8 D = OutDist[Row + Ix];
             if (D == 0u) continue;
-            if (Ix > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row + Ix - 1] + 1)));
-            if (Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row - NX + Ix] + 1)));
-            if (Ix > 0 && Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row - NX + Ix - 1] + 2)));
-            if (Ix + 1 < NX && Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row - NX + Ix + 1] + 2)));
+            if (Ix > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row + Ix - 1] + 3)));
+            if (Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row - NX + Ix] + 3)));
+            if (Ix > 0 && Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row - NX + Ix - 1] + 4)));
+            if (Ix + 1 < NX && Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row - NX + Ix + 1] + 4)));
             OutDist[Row + Ix] = D;
         }
     }
@@ -48,13 +52,34 @@ void ComputeDistanceField(const TArray<uint8>& Flags, uint8 TargetMask, TArray<u
         {
             uint8 D = OutDist[Row + Ix];
             if (D == 0u) continue;
-            if (Ix + 1 < NX) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row + Ix + 1] + 1)));
-            if (Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row + NX + Ix] + 1)));
-            if (Ix + 1 < NX && Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row + NX + Ix + 1] + 2)));
-            if (Ix > 0 && Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistCells, OutDist[Row + NX + Ix - 1] + 2)));
+            if (Ix + 1 < NX) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row + Ix + 1] + 3)));
+            if (Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row + NX + Ix] + 3)));
+            if (Ix + 1 < NX && Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row + NX + Ix + 1] + 4)));
+            if (Ix > 0 && Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(MaxDistThirds, OutDist[Row + NX + Ix - 1] + 4)));
             OutDist[Row + Ix] = D;
         }
     }
+}
+
+float SampleBilinearM(const TArray<uint8>& Field, double Gx, double Gy)
+{
+    const int32 NX = FVenueGroundMask::NX;
+    const int32 NY = FVenueGroundMask::NY;
+    const double Cx = FMath::Clamp(Gx, 0.0, double(NX - 1));
+    const double Cy = FMath::Clamp(Gy, 0.0, double(NY - 1));
+    const int32 X0 = FMath::FloorToInt(Cx);
+    const int32 Y0 = FMath::FloorToInt(Cy);
+    const int32 X1 = FMath::Min(X0 + 1, NX - 1);
+    const int32 Y1 = FMath::Min(Y0 + 1, NY - 1);
+    const double Fx = Cx - X0;
+    const double Fy = Cy - Y0;
+    const double D00 = Field[Y0 * NX + X0];
+    const double D10 = Field[Y0 * NX + X1];
+    const double D01 = Field[Y1 * NX + X0];
+    const double D11 = Field[Y1 * NX + X1];
+    const double Top = D00 + (D10 - D00) * Fx;
+    const double Bot = D01 + (D11 - D01) * Fx;
+    return float((Top + (Bot - Top) * Fy) * FVenueGroundMask::DistUnitM);
 }
 
 uint8 ClassifyMaskFlagForVenueLayer(int32 LayerId)
@@ -212,11 +237,80 @@ void FVenueGroundMask::MarkRoad(const FLayout& Course)
 void FVenueGroundMask::Finalize()
 {
     if (Flags.IsEmpty()) return;
-    ComputeDistanceField(Flags, FlagPaved | FlagGravel | FlagStructure | FlagRoad, DistNonGrass);
-    ComputeDistanceField(Flags, FlagPaved | FlagGravel | FlagRoad, DistBorder);
-    ComputeDistanceField(Flags, FlagStructure, DistBarrier);
-    ComputeDistanceField(Flags, FlagRoad, DistRoadCenter);
+    ComputeDistanceField(Flags, FlagPaved | FlagGravel | FlagStructure | FlagRoad, false, DistNonGrass);
+    ComputeDistanceField(Flags, FlagPaved | FlagGravel | FlagRoad, false, DistBorder);
+    ComputeDistanceField(Flags, FlagStructure, false, DistBarrier);
+    ComputeDistanceField(Flags, FlagRoad, false, DistRoadCenter);
+    ComputeDistanceField(Flags, FlagGravel, false, DistGravel);
+    ComputeDistanceField(Flags, 0u, true, DistGrass);
     bBuilt = true;
+}
+
+FLinearColor FVenueGroundMask::DistanceTextureBounds()
+{
+    return FLinearColor(
+        float(MinX),
+        float(MinY),
+        float(1.0 / (MaxX - MinX)),
+        float(1.0 / (MaxY - MinY)));
+}
+
+UTexture2D* FVenueGroundMask::CreateDistanceTexture(UObject* Outer) const
+{
+    if (!bBuilt || DistBorder.IsEmpty() || DistBarrier.IsEmpty() ||
+        DistGravel.IsEmpty() || DistGrass.IsEmpty())
+    {
+        return nullptr;
+    }
+
+    constexpr int32 Size = 2048;
+    UTexture2D* Tex = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8, TEXT("T_SilverstoneGroundMask"));
+    if (!Tex) return nullptr;
+    if (Outer && Tex->GetOuter() != Outer)
+    {
+        Tex->Rename(nullptr, Outer, REN_DontCreateRedirectors | REN_NonTransactional);
+    }
+
+    Tex->SRGB = false;
+    Tex->CompressionSettings = TC_VectorDisplacementmap;
+    Tex->Filter = TF_Bilinear;
+    Tex->AddressX = TA_Clamp;
+    Tex->AddressY = TA_Clamp;
+    Tex->MipGenSettings = TMGS_NoMipmaps;
+    Tex->NeverStream = true;
+    Tex->LODGroup = TEXTUREGROUP_Pixels2D;
+
+    FTexturePlatformData* PlatformData = Tex->GetPlatformData();
+    if (!PlatformData || PlatformData->Mips.IsEmpty()) return nullptr;
+
+    FTexture2DMipMap& Mip = PlatformData->Mips[0];
+    FColor* Pixels = static_cast<FColor*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
+    if (!Pixels) return nullptr;
+
+    const double ScaleX = double(NX - 1) / double(Size);
+    const double ScaleY = double(NY - 1) / double(Size);
+    for (int32 Ty = 0; Ty < Size; ++Ty)
+    {
+        const double Gy = (double(Ty) + 0.5) * ScaleY;
+        FColor* RowOut = Pixels + Ty * Size;
+        for (int32 Tx = 0; Tx < Size; ++Tx)
+        {
+            const double Gx = (double(Tx) + 0.5) * ScaleX;
+            const float BorderN  = FMath::Clamp(SampleBilinearM(DistBorder,  Gx, Gy) / 16.0f, 0.0f, 1.0f);
+            const float BarrierN = FMath::Clamp(SampleBilinearM(DistBarrier, Gx, Gy) / 10.0f, 0.0f, 1.0f);
+            const float GravelN  = FMath::Clamp(SampleBilinearM(DistGravel,  Gx, Gy) / 12.0f, 0.0f, 1.0f);
+            const float GrassN   = FMath::Clamp(SampleBilinearM(DistGrass,   Gx, Gy) / 32.0f, 0.0f, 1.0f);
+            RowOut[Tx] = FColor(
+                uint8(FMath::RoundToInt(BorderN  * 255.0f)),
+                uint8(FMath::RoundToInt(BarrierN * 255.0f)),
+                uint8(FMath::RoundToInt(GravelN  * 255.0f)),
+                uint8(FMath::RoundToInt(GrassN   * 255.0f)));
+        }
+    }
+    Mip.BulkData.Unlock();
+    Tex->UpdateResource();
+    UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture built %dx%d BGRA8"), Size, Size);
+    return Tex;
 }
 
 uint8 FVenueGroundMask::SampleFlags(double X, double Y) const
@@ -236,29 +330,43 @@ bool FVenueGroundMask::IsGrass(double X, double Y) const
 double FVenueGroundMask::ClearanceM(double X, double Y) const
 {
     int32 Ix = 0, Iy = 0;
-    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistCells * CellCm * 0.01;
-    return double(DistNonGrass[Iy * NX + Ix]) * CellCm * 0.01;
+    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistThirds * DistUnitM;
+    return double(DistNonGrass[Iy * NX + Ix]) * DistUnitM;
 }
 
 double FVenueGroundMask::BorderDistM(double X, double Y) const
 {
     int32 Ix = 0, Iy = 0;
-    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistCells * CellCm * 0.01;
-    return double(DistBorder[Iy * NX + Ix]) * CellCm * 0.01;
+    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistThirds * DistUnitM;
+    return double(DistBorder[Iy * NX + Ix]) * DistUnitM;
 }
 
 double FVenueGroundMask::BarrierDistM(double X, double Y) const
 {
     int32 Ix = 0, Iy = 0;
-    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistCells * CellCm * 0.01;
-    return double(DistBarrier[Iy * NX + Ix]) * CellCm * 0.01;
+    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistThirds * DistUnitM;
+    return double(DistBarrier[Iy * NX + Ix]) * DistUnitM;
 }
 
 double FVenueGroundMask::RoadDistM(double X, double Y) const
 {
     int32 Ix = 0, Iy = 0;
-    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistCells * CellCm * 0.01;
-    return double(DistRoadCenter[Iy * NX + Ix]) * CellCm * 0.01;
+    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistThirds * DistUnitM;
+    return double(DistRoadCenter[Iy * NX + Ix]) * DistUnitM;
+}
+
+double FVenueGroundMask::GravelDistM(double X, double Y) const
+{
+    int32 Ix = 0, Iy = 0;
+    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistThirds * DistUnitM;
+    return double(DistGravel[Iy * NX + Ix]) * DistUnitM;
+}
+
+double FVenueGroundMask::GrassDistM(double X, double Y) const
+{
+    int32 Ix = 0, Iy = 0;
+    if (!bBuilt || !WorldToGrid(X, Y, Ix, Iy)) return MaxDistThirds * DistUnitM;
+    return double(DistGrass[Iy * NX + Ix]) * DistUnitM;
 }
 
 double FVenueGroundMask::MicroReliefCm(double X, double Y) const
@@ -451,11 +559,11 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
             const int32 Idx = Iy * FVenueGroundMask::NX + Ix;
             if (Mask.Flags[Idx] != 0u) continue; // strictly grass only
 
-            const double RoadM = double(Mask.DistRoadCenter[Idx]) * FVenueGroundMask::CellCm * 0.01;
+            const double RoadM = double(Mask.DistRoadCenter[Idx]) * FVenueGroundMask::DistUnitM;
             if (RoadM > 40.0) continue;
 
-            const double BorderM = double(Mask.DistBorder[Idx]) * FVenueGroundMask::CellCm * 0.01;
-            const double BarrM = double(Mask.DistBarrier[Idx]) * FVenueGroundMask::CellCm * 0.01;
+            const double BorderM = double(Mask.DistBorder[Idx]) * FVenueGroundMask::DistUnitM;
+            const double BarrM = double(Mask.DistBarrier[Idx]) * FVenueGroundMask::DistUnitM;
             const double BaseX = FVenueGroundMask::MinX + (Ix + 0.5) * FVenueGroundMask::CellCm;
             const double BaseY = FVenueGroundMask::MinY + (Iy + 0.5) * FVenueGroundMask::CellCm;
 

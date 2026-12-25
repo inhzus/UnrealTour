@@ -22,6 +22,7 @@
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
 #include "CircuitVerge.h"
+#include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 
@@ -239,17 +240,39 @@ void ATourTrack::PostInitializeComponents()
     GroundMask.MarkRoad(Course);
     FSceneryCollisionSink SceneryCollision{TyreStackCollision, KnockablePropPhysMat, &KnockableProps};
     Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask);
+    GroundMaskTexture = GroundMask.CreateDistanceTexture(this);
+    const FLinearColor MaskBounds = FVenueGroundMask::DistanceTextureBounds();
+    auto BindGroundMask = [&](UMaterialInterface* BaseMat, UObject* Outer) -> UMaterialInterface*
+    {
+        if (!BaseMat || !GroundMaskTexture) return BaseMat;
+        auto* MID = UMaterialInstanceDynamic::Create(BaseMat, Outer);
+        MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
+        MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        return MID;
+    };
+    if (GroundMaskTexture)
+    {
+        for (UMaterialInstanceDynamic* MID : NaniteResult.GroundMaskMIDs)
+        {
+            if (MID)
+            {
+                MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
+                MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+            }
+        }
+    }
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);
     auto* Grass=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Verge.M_Verge"));
-    LandscapeMesh->SetMaterial(6,Grass ? Grass : Surface);
+    UMaterialInterface* GrassMat = Grass ? BindGroundMask(Grass, this) : Surface;
+    LandscapeMesh->SetMaterial(6,GrassMat);
     FBatch VergeSkirt;
     BuildVergeApronSkirt(Course,GroundMask,VergeSkirt);
     if (!VergeSkirt.Indices.IsEmpty())
     {
         VergeSkirt.Publish(LandscapeMesh,false,7);
-        LandscapeMesh->SetMaterial(7,Grass ? Grass : Surface);
+        LandscapeMesh->SetMaterial(7,GrassMat);
     }
     UE_LOG(LogTemp,Display,TEXT("TOUR terrain points=%d uv1=%d indices=%d sections=%d material=%s"),
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
@@ -271,7 +294,7 @@ void ATourTrack::PostInitializeComponents()
     {
         InfieldPaving.Publish(LandscapeMesh,false,3);
         auto* PavingMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_InfieldPaving.M_InfieldPaving"));
-        LandscapeMesh->SetMaterial(3,PavingMat ? PavingMat : Surface);
+        LandscapeMesh->SetMaterial(3,PavingMat ? BindGroundMask(PavingMat, this) : Surface);
     }
     // CreateMeshSection rebuilds the entire body. Enable the imported sections
     // immediately before the final publish to cook all driving surfaces once.

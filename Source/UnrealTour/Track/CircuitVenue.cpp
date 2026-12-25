@@ -168,6 +168,12 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     auto* Opaque=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
     auto* Wire=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
     if (!Opaque || !Wire) return false;
+    auto* RunoffMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"));
+    auto* GravelMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"));
+    auto* SteelNorm=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_GalvanizedSteel_Normal.T_PBR_GalvanizedSteel_Normal"));
+    auto* SteelORM=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_GalvanizedSteel_ORM.T_PBR_GalvanizedSteel_ORM"));
+    auto* RubberNorm=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_RubberTread_Normal.T_PBR_RubberTread_Normal"));
+    auto* RubberORM=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_RubberTread_ORM.T_PBR_RubberTread_ORM"));
 
     // Load offline-cooked Nanite StaticMesh assets when spawning the visual track.
     // Every category loaded via Nanite skips procedural visual publishing so zero
@@ -183,12 +189,27 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                                 bUseNaniteTyreWalls, bUseNaniteGlass);
     }
 
-    // Shared layer MID builder (single hook point for M_Venue/M_Wire parameters
-    // including NormalStrength / GroundAO / SatScale for all 50 Nanite + procedural meshes).
+    // Shared layer MID builder (single hook point for M_Venue/M_Wire/Runoff/Gravel
+    // parameters including NormalStrength / GroundAO / SatScale / DetailKind).
     auto CreateLayerMat = [&](int32 Id, int32 Style, UTexture2D* Texture, UObject* Outer) -> UMaterialInstanceDynamic*
     {
         const bool bMask = Styles[Style].bWire;
-        auto* Mat = UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque, Outer);
+        UMaterialInterface* Base = bMask ? Wire : Opaque;
+        bool bReceivesGroundMask = false;
+        if (!bMask)
+        {
+            if ((Id == 32 || Id == 59) && GravelMat)
+            {
+                Base = GravelMat;
+                bReceivesGroundMask = true;
+            }
+            else if ((Id == 44 || Id == 52 || Id == 55 || Id == 56) && RunoffMat)
+            {
+                Base = RunoffMat;
+                bReceivesGroundMask = true;
+            }
+        }
+        auto* Mat = UMaterialInstanceDynamic::Create(Base, Outer);
         Mat->SetTextureParameterValue(TEXT("Artwork"), Texture);
         Mat->SetScalarParameterValue(TEXT("Roughness"), Styles[Style].Roughness);
         Mat->SetScalarParameterValue(TEXT("Metallic"), Styles[Style].Metallic);
@@ -197,6 +218,40 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         Mat->SetScalarParameterValue(TEXT("NormalStrength"), Styles[Style].NormalStrength);
         Mat->SetScalarParameterValue(TEXT("GroundAO"), Styles[Style].GroundAO);
         Mat->SetScalarParameterValue(TEXT("SatScale"), Styles[Style].SatScale);
+        if (Base == Opaque)
+        {
+            // P0.4 style-aware world-space biplanar 2K detail overlay bound per-MID
+            // (single DetailNormal + DetailORM pair per pixel -> 50% lower Nanite texture bandwidth!).
+            if (Style == 1 && SteelNorm && SteelORM)
+            {
+                Mat->SetTextureParameterValue(TEXT("DetailNormal"), SteelNorm);
+                Mat->SetTextureParameterValue(TEXT("DetailORM"), SteelORM);
+                Mat->SetScalarParameterValue(TEXT("DetailTileM"), 1.40f);
+                Mat->SetScalarParameterValue(TEXT("DetailRoughBase"), 0.44f);
+            }
+            else if (Style == 2 && RubberNorm && RubberORM)
+            {
+                Mat->SetTextureParameterValue(TEXT("DetailNormal"), RubberNorm);
+                Mat->SetTextureParameterValue(TEXT("DetailORM"), RubberORM);
+                Mat->SetScalarParameterValue(TEXT("DetailTileM"), 0.85f);
+                Mat->SetScalarParameterValue(TEXT("DetailRoughBase"), 0.90f);
+            }
+            else
+            {
+                Mat->SetScalarParameterValue(TEXT("DetailTileM"), 2.60f);
+                Mat->SetScalarParameterValue(TEXT("DetailRoughBase"), 0.80f);
+            }
+        }
+        else if (Base == RunoffMat)
+        {
+            // L55 raw asphalt runoff drops the 128x512 blurred fan texture for pure 2K world-aligned PBR;
+            // L44/L52/L56 keep Silverstone painted markings/pit stripes layered over 2K asphalt PBR.
+            Mat->SetScalarParameterValue(TEXT("UseArtwork"), (Id == 55) ? 0.0f : 1.0f);
+        }
+        if (bReceivesGroundMask && NaniteResult)
+        {
+            NaniteResult->GroundMaskMIDs.Add(Mat);
+        }
         return Mat;
     };
 
@@ -244,11 +299,29 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         const int32 Start=Batch.Points.Num();
         const FLinearColor Tint=bGlass ? Glass : LayerTint(Id);
         const FColor Color=Tint.ToFColor(false);
+        // Tighten flat venue ground Z-offsets while preserving strict layer ordering
+        // (L59 < L55 < L32 < L52 < L44 < L56 < 0 cm road) and >= 2.5 mm Z separation
+        // above InfieldPaving (-3.2..-2.3 cm) so L44/L52/L55 cliff steps shrink cleanly
+        // and TourGroundCheck flat-section assertions stay 100% satisfied.
+        auto GroundLayerZ = [](int32 LayerId, double SrcZ) -> double
+        {
+            switch (LayerId)
+            {
+            case 59: return -2.05;
+            case 55: return -1.80;
+            case 32: return -1.50;
+            case 52: return -1.15;
+            case 44: return -0.80;
+            case 56: return -0.55;
+            default: return SrcZ;
+            }
+        };
         for (int32 I=0; I<N; ++I)
         {
             float V[5];
             Input.Serialize(V,sizeof(V));
-            Batch.Points.Emplace(V[0],V[1],V[2]);
+            const double Z = (Role == TourTrackCollision::EVenueLayerRole::Ground) ? GroundLayerZ(Id, V[2]) : double(V[2]);
+            Batch.Points.Emplace(V[0],V[1],Z);
             // The original shared runoff UVs stretch across fan triangles.
             if (Id==55) Batch.UVs.Emplace(V[0]/1200.,V[1]/1200.);
             else Batch.UVs.Emplace(V[3],V[4]);

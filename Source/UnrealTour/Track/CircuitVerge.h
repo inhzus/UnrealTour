@@ -3,11 +3,13 @@
 #include "CoreMinimal.h"
 #include "CircuitMesh.h"
 
+class UTexture2D;
+
 namespace TourCircuit
 {
-// 1.5 m occupancy and Chamfer edge-distance mask over Silverstone so trackside
-// micro-topography, worn-earth borders and 3D grass tufts stay strictly on grass
-// and never poke through asphalt runoff, pit lanes, gravel traps or buildings.
+// 1.0 m occupancy and 3-4 Euclidean Chamfer edge-distance mask over Silverstone so
+// trackside micro-topography, pixel-level Height-Lerp transitions (2K GroundMask texture),
+// worn-earth borders and 3D grass tufts stay strictly accurate across road/runoff/gravel/grass.
 struct FVenueGroundMask
 {
     static constexpr double MinX = -70000.0;
@@ -17,6 +19,7 @@ struct FVenueGroundMask
     static constexpr double CellCm = 100.0;
     static constexpr int32 NX = int32((MaxX - MinX) / CellCm) + 1;
     static constexpr int32 NY = int32((MaxY - MinY) / CellCm) + 1;
+    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 3-4 Chamfer thirds-of-a-cell
 
     static constexpr uint8 FlagPaved = 1u << 0;     // Venue asphalt runoff, pit lane, venue kerbs
     static constexpr uint8 FlagGravel = 1u << 1;    // Venue gravel / sand traps
@@ -24,10 +27,12 @@ struct FVenueGroundMask
     static constexpr uint8 FlagRoad = 1u << 3;      // Procedural circuit road + apron
 
     TArray<uint8> Flags;
-    TArray<uint8> DistNonGrass;   // Chamfer distance in cells to any non-grass flag
-    TArray<uint8> DistBorder;     // Chamfer distance in cells to road/paved/gravel edge
-    TArray<uint8> DistBarrier;    // Chamfer distance in cells to structures/barriers
-    TArray<uint8> DistRoadCenter; // Distance in cells to procedural road centerline (capped)
+    TArray<uint8> DistNonGrass;   // 3-4 Chamfer distance (in 1/3 cells) to any non-grass flag
+    TArray<uint8> DistBorder;     // 3-4 Chamfer distance (in 1/3 cells) to road/paved/gravel edge
+    TArray<uint8> DistBarrier;    // 3-4 Chamfer distance (in 1/3 cells) to structures/barriers
+    TArray<uint8> DistRoadCenter; // 3-4 Chamfer distance (in 1/3 cells) to procedural road
+    TArray<uint8> DistGravel;     // 3-4 Chamfer distance (in 1/3 cells) to gravel traps
+    TArray<uint8> DistGrass;      // 3-4 Chamfer distance (in 1/3 cells) inward from grass edge
     bool bBuilt = false;
 
     void Initialize();
@@ -39,6 +44,11 @@ struct FVenueGroundMask
     void MarkRoad(const FLayout& Course);
     void Finalize();
 
+    // Pack R=DistBorder/16m, G=DistBarrier/10m, B=DistGravel/12m, A=DistGrass/10m
+    // into a 2048x2048 linear RGBA8 runtime distance-field texture for Height-Lerp shaders.
+    UTexture2D* CreateDistanceTexture(UObject* Outer) const;
+    static FLinearColor DistanceTextureBounds();
+
     bool WorldToGrid(double X, double Y, int32& OutIx, int32& OutIy) const;
     uint8 SampleFlags(double X, double Y) const;
     bool IsGrass(double X, double Y) const;
@@ -46,6 +56,8 @@ struct FVenueGroundMask
     double BorderDistM(double X, double Y) const;
     double BarrierDistM(double X, double Y) const;
     double RoadDistM(double X, double Y) const;
+    double GravelDistM(double X, double Y) const;
+    double GrassDistM(double X, double Y) const;
 
     // Smooth rolling English meadow micro-topography (cm) on open grass islands & verges.
     // Strictly 0 within 26.5 m of any road, paved runoff, infield paving, gravel trap, barrier or building

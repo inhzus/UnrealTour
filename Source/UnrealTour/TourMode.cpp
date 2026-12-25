@@ -605,6 +605,10 @@ void ATourDriver::InitDrive()
     LastSoundFrame={};
     LastAudioFocusCarIndex=0;
     LastAudioRpm=950.;
+    LastAudioRivalIndices.Reset();
+    LastImpactAudioTime=-10.;
+    LastGlobalImpactAudioTime=-10.;
+    LastGlobalImpactIntensity=0.f;
     bMultiCarFinished=false;
     RacecraftMemory={};
     CurrentRacecraftState=TourRace::ERacecraftState::FreeAir;
@@ -807,6 +811,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     AutoLapGoal=SessionLapGoal;
     SpeedCap=SessionSpeedCap;
     Collisions=0; CarContacts=0; SevereCarCollisions=0; LastCarContactTime=-10.;
+    LastImpactAudioTime=-10.; LastGlobalImpactAudioTime=-10.; LastGlobalImpactIntensity=0.f;
     LostContactFrames=0; MaxDeviation=0.; PeakSpeed=0.;
     PeakThrottle=PeakBrake=Leftmost=Rightmost=0.f;
     LastProgress=StalledSeconds=0.;
@@ -942,6 +947,7 @@ void ATourDriver::DestroyGridParticipants()
     CarTrackStates.Reset();
     Standings.Reset();
     FocusCarIndex=0;
+    LastAudioRivalIndices.Reset();
 }
 
 void ATourDriver::MenuSetRaceMode(TourMenu::ERaceMode Mode)
@@ -1014,6 +1020,7 @@ void ATourDriver::SetFocusCar(int32 Index)
         if (PC->PlayerCameraManager)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();
     if (DriveSound) DriveSound->ResetDrive();
+    LastAudioRivalIndices.Reset();
     const ATourDriver* Focus=GetFocusedCar();
     UE_LOG(LogTemp,Display,TEXT("TOUR SPECTATE focus car=%d/%d driver=%s personality=%s"),
         FocusCarIndex,RaceCars.Num(),*Focus->DriverIdentity.DisplayName,
@@ -1102,6 +1109,72 @@ void ATourDriver::UpdateRaceSession(float Dt)
     }
 }
 
+void ATourDriver::ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const
+{
+    const ATourDriver* Focus=GetFocusedCar();
+    if (!Focus)
+    {
+        OutPos=GetActorLocation();
+        OutRot=GetActorRotation();
+        OutVelMps=FVector::ZeroVector;
+        return;
+    }
+    OutPos=Focus->GetActorLocation();
+    OutRot=FRotator(0.,Focus->GetActorRotation().Yaw,0.);
+    if (!bPhoto && !bInspect)
+    {
+        FVector Mount=Chase.Offset;
+        if (Focus->Body && Chase.View==FTourChaseCamera::EView::Hood)
+            Mount.Z+=Focus->Body->RearSightlineLift()*FMath::SmoothStep(95.,155.,FMath::Abs(Chase.Aim.Yaw));
+        Mount*=Focus->Vehicle().CameraScale;
+        Mount.Z+=float(Settings.HeightOffsetCm);
+        OutPos=Focus->GetActorLocation()+OutRot.RotateVector(Mount);
+        OutRot=OutRot+Chase.Aim;
+    }
+    else if (Camera)
+    {
+        OutPos=Camera->GetComponentLocation();
+        OutRot=Camera->GetComponentRotation();
+    }
+    OutVelMps=(Focus->Chassis) ? (Focus->Chassis->GetPhysicsLinearVelocity()*.01) : FVector::ZeroVector;
+    if (!FMath::IsFinite(OutVelMps.X) || !FMath::IsFinite(OutVelMps.Y) || !FMath::IsFinite(OutVelMps.Z))
+        OutVelMps=FVector::ZeroVector;
+}
+
+void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EImpactMaterial Material,
+    float Intensity, float Scrape)
+{
+    if (!DriveSound || !FMath::IsFinite(Intensity) || !FMath::IsFinite(Scrape) ||
+        !FMath::IsFinite(WorldLocation.X) || !FMath::IsFinite(WorldLocation.Y) || !FMath::IsFinite(WorldLocation.Z))
+        return;
+    const float ClampedIntensity=FMath::Clamp(Intensity,0.f,1.f);
+    if (ClampedIntensity<=.02f) return;
+
+    // Anti-flood cooldown across simultaneous multi-car contacts; allow stronger hits to cut through.
+    if (Time-LastGlobalImpactAudioTime<.035 && ClampedIntensity<=LastGlobalImpactIntensity*1.15f)
+        return;
+
+    FVector ListenerPos, ListenerVelMps;
+    FRotator ListenerRot;
+    ComputeAudioListener(ListenerPos,ListenerRot,ListenerVelMps);
+    const FVector DeltaM=(WorldLocation-ListenerPos)*.01;
+    const double DistM=DeltaM.Size();
+    if (!FMath::IsFinite(DistM) || DistM>145.) return;
+
+    const FVector CamRight=FRotationMatrix(ListenerRot).GetScaledAxis(EAxis::Y);
+    const float Pan=float(FMath::Clamp((DeltaM|CamRight)/FMath::Max(DistM,1.5),-1.,1.));
+
+    TourSound::FImpactEvent Ev;
+    Ev.Material=Material;
+    Ev.Intensity=ClampedIntensity;
+    Ev.Pan=Pan;
+    Ev.DistanceM=float(DistM);
+    Ev.Scrape=FMath::Clamp(Scrape,0.f,1.f);
+    DriveSound->TriggerImpact(Ev);
+    LastGlobalImpactAudioTime=Time;
+    LastGlobalImpactIntensity=ClampedIntensity;
+}
+
 void ATourDriver::PublishFocusedAudio()
 {
     const ATourDriver* Focus=GetFocusedCar();
@@ -1109,6 +1182,85 @@ void ATourDriver::PublishFocusedAudio()
     TourSound::FFrame Sound=Focus->LastSoundFrame;
     Sound.Hood=!bInspect && Chase.View==FTourChaseCamera::EView::Hood;
     Sound.Far=bInspect || Chase.View==FTourChaseCamera::EView::Far;
+    Sound.NumRivals=0;
+
+    if (RaceCars.Num()>1)
+    {
+        FVector ListenerPos, ListenerVelMps;
+        FRotator ListenerRot;
+        ComputeAudioListener(ListenerPos,ListenerRot,ListenerVelMps);
+        const FRotationMatrix CamMat(ListenerRot);
+        const FVector CamFwd=CamMat.GetScaledAxis(EAxis::X);
+        const FVector CamRight=CamMat.GetScaledAxis(EAxis::Y);
+
+        struct FRivalCandidate
+        {
+            int32 CarIndex=0;
+            const ATourDriver* Car=nullptr;
+            double DistM=0.;
+            double ScoreDistM=0.;
+            FVector DeltaM=FVector::ZeroVector;
+        };
+        TArray<FRivalCandidate,TInlineAllocator<16>> Candidates;
+        constexpr double MaxRivalDistM=148.;
+        constexpr double HysteresisBonusM=4.;
+
+        for (int32 I=0; I<RaceCars.Num(); ++I)
+        {
+            const ATourDriver* Car=RaceCars[I].Get();
+            if (!IsValid(Car) || Car==Focus || !Car->Chassis) continue;
+            const FVector DeltaM=(Car->GetActorLocation()-ListenerPos)*.01;
+            const double DistM=DeltaM.Size();
+            if (!FMath::IsFinite(DistM) || DistM>MaxRivalDistM) continue;
+            const bool bWasActive=LastAudioRivalIndices.Contains(I);
+            Candidates.Add({I, Car, DistM, bWasActive ? (DistM-HysteresisBonusM) : DistM, DeltaM});
+        }
+        Candidates.Sort([](const FRivalCandidate& A, const FRivalCandidate& B)
+        {
+            return A.ScoreDistM<B.ScoreDistM;
+        });
+
+        LastAudioRivalIndices.Reset();
+        const int32 Selected=FMath::Min(Candidates.Num(),TourSound::MaxRivals);
+        Sound.NumRivals=uint8(Selected);
+        for (int32 S=0; S<Selected; ++S)
+        {
+            const FRivalCandidate& C=Candidates[S];
+            LastAudioRivalIndices.Add(C.CarIndex);
+            const ATourDriver* Car=C.Car;
+            const TourSound::FFrame& Src=Car->LastSoundFrame;
+            const FVector Dir=(C.DistM>1.e-3) ? (C.DeltaM/C.DistM) : CamFwd;
+            FVector RivalVelMps=Car->Chassis->GetPhysicsLinearVelocity()*.01;
+            if (!FMath::IsFinite(RivalVelMps.X) || !FMath::IsFinite(RivalVelMps.Y) || !FMath::IsFinite(RivalVelMps.Z))
+                RivalVelMps=FVector::ZeroVector;
+
+            TourSound::FRivalFrame& Dst=Sound.RivalSlots[S];
+            Dst={};
+            Dst.CarIndex=C.CarIndex;
+            Dst.Profile=Src.Profile;
+            Dst.DistanceM=float(C.DistM);
+            Dst.Pan=float(FMath::Clamp((C.DeltaM|CamRight)/FMath::Max(C.DistM,1.5),-1.,1.));
+            Dst.FrontDot=float(FMath::Clamp(Dir|CamFwd,-1.,1.));
+            Dst.ExhaustDot=float(FMath::Clamp(Dir|Car->GetActorForwardVector(),-1.,1.));
+            // Positive closing velocity (approaching) raises Doppler pitch; negative (receding) lowers it.
+            Dst.RadialVelMps=float(FMath::Clamp(-((RivalVelMps-ListenerVelMps)|Dir),-95.,95.));
+            Dst.SpeedKph=Src.SpeedKph;
+            Dst.Rpm=Src.Rpm;
+            Dst.RedlineRpm=Src.RedlineRpm;
+            Dst.Throttle=Src.Throttle;
+            Dst.Gear=Src.Gear;
+            Dst.bPhysicsGearbox=Src.bPhysicsGearbox;
+            Dst.PhysicsShiftCut=Src.PhysicsShiftCut;
+            Dst.PhysicsBlip=Src.PhysicsBlip;
+            Dst.bPhysicsLimiter=Src.bPhysicsLimiter;
+            Dst.MotorRpm=Src.MotorRpm;
+            Dst.MotorLoad=Src.MotorLoad;
+            Dst.RegenLoad=Src.RegenLoad;
+            Dst.TireScrub=Src.Road.Scrub;
+            Dst.Kerb=Src.Road.Kerb;
+        }
+    }
+
     LastAudioFocusCarIndex=FocusCarIndex;
     LastAudioRpm=Sound.Rpm;
     if (DriveSound) DriveSound->Publish(Sound);
@@ -1873,6 +2025,10 @@ void ATourDriver::ReturnToGrid()
     LastSoundFrame.Profile=bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
     LastSoundFrame.RedlineRpm=Instruments.DisplayRedline;
     LastSoundFrame.Rpm=Instruments.Rpm;
+    LastAudioRivalIndices.Reset();
+    LastImpactAudioTime=-10.;
+    LastGlobalImpactAudioTime=-10.;
+    LastGlobalImpactIntensity=0.f;
     if (DriveSound) DriveSound->ResetDrive();
     if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector,FRotator::ZeroRotator);
     if (!bParticipantCar && IsSpectatorSession())

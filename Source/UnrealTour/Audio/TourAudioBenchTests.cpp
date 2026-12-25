@@ -257,6 +257,53 @@ bool FTourAudioBenchTest::RunTest(const FString&)
             F.ForwardG=-.55f;
         }
     });
+
+    // 9. Multi-car GT3 spatial rival overtake (Doppler flyby from rear-left to front-left + door rub).
+    Render(TEXT("Mix_MultiCar_Rivals"),8.0,[&](TourSound::FFrame& F, double T)
+    {
+        F.Profile=TourSound::EVehicleProfile::GT3_V10;
+        F.Engine=1.f; F.Wind=1.f; F.Tires=1.f; F.Rivals=.82f; F.Impacts=.92f;
+        F.SpeedKph=215.f; F.Rpm=6900.f; F.Gear=4; F.Throttle=.88f; F.ForwardG=.45f; F.bPhysicsGearbox=true;
+        F.Road={};
+        for (int32 W=0; W<4; ++W) F.Road.AddWheel(1.f,.02f,0.f,0.f,0.f,.015f);
+
+        // Rival 1 passes on the left from -45m behind to +45m ahead (closing +22 m/s -> receding -22 m/s).
+        const float Along1=float((T-3.2)*22.0);
+        const float Lat1=-3.6f;
+        const float Dist1=FMath::Sqrt(Along1*Along1+Lat1*Lat1);
+        const float DirX1=Along1/FMath::Max(Dist1,.5f);
+        F.NumRivals=2;
+        TourSound::FRivalFrame& R1=F.RivalSlots[0];
+        R1={};
+        R1.CarIndex=1; R1.Profile=TourSound::EVehicleProfile::GT3_V10;
+        R1.DistanceM=Dist1;
+        R1.Pan=FMath::Clamp(Lat1/FMath::Max(Dist1,1.5f),-1.f,1.f);
+        R1.FrontDot=DirX1;
+        R1.ExhaustDot=DirX1;
+        R1.RadialVelMps=-22.f*DirX1;
+        R1.SpeedKph=255.f; R1.Rpm=7700.f; R1.Gear=5; R1.Throttle=1.f; R1.bPhysicsGearbox=true;
+        if (T>3.8 && T<3.92) R1.PhysicsShiftCut=.9f;
+
+        // Rival 2 battles close on the right door with slight tire scrub.
+        TourSound::FRivalFrame& R2=F.RivalSlots[1];
+        R2={};
+        R2.CarIndex=2; R2.Profile=TourSound::EVehicleProfile::GT3_V10;
+        R2.DistanceM=7.5f; R2.Pan=.78f; R2.FrontDot=.35f; R2.ExhaustDot=.35f; R2.RadialVelMps=2.f;
+        R2.SpeedKph=218.f; R2.Rpm=7100.f; R2.Gear=4; R2.Throttle=.95f; R2.bPhysicsGearbox=true;
+        R2.TireScrub=(T>5.0 && T<6.2) ? .65f : .05f;
+
+        F.NumImpacts=0;
+        if (T>=3.15 && T<3.35)
+        {
+            F.NumImpacts=1;
+            F.ImpactEvents[0]={1u, TourSound::EImpactMaterial::CarToCar, .62f, -.82f, 4.2f, .55f};
+        }
+        else if (T>=6.10 && T<6.30)
+        {
+            F.NumImpacts=1;
+            F.ImpactEvents[0]={2u, TourSound::EImpactMaterial::TyreBarrier, .78f, .75f, 6.0f, .15f};
+        }
+    });
     return true;
 }
 #endif

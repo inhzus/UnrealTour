@@ -10,6 +10,8 @@ static TAutoConsoleVariable<float> MasterGain(TEXT("tour.Audio.Master"),1.f,TEXT
 static TAutoConsoleVariable<float> EngineGain(TEXT("tour.Audio.Engine"),1.f,TEXT("Virtual engine gain [0,1]"));
 static TAutoConsoleVariable<float> WindGain(TEXT("tour.Audio.Wind"),1.f,TEXT("Air rush gain [0,1]"));
 static TAutoConsoleVariable<float> TireGain(TEXT("tour.Audio.Tires"),1.f,TEXT("Tire and surface gain [0,1]"));
+static TAutoConsoleVariable<float> RivalGain(TEXT("tour.Audio.Rivals"),0.78f,TEXT("Multi-car spatial rival gain [0,1]"));
+static TAutoConsoleVariable<float> ImpactGain(TEXT("tour.Audio.Impacts"),0.90f,TEXT("Collision impact SFX gain [0,1]"));
 
 class FGenerator final : public ISoundGenerator
 {
@@ -46,6 +48,22 @@ ISoundGeneratorPtr UTourAudioComponent::CreateSoundGenerator(const FSoundGenerat
     return MakeShared<TourSound::FGenerator,ESPMode::ThreadSafe>(Params.SampleRate,Frames);
 }
 
+void UTourAudioComponent::TriggerImpact(TourSound::FImpactEvent Event)
+{
+    if (!FMath::IsFinite(Event.Intensity) || !FMath::IsFinite(Event.Pan) ||
+        !FMath::IsFinite(Event.DistanceM) || !FMath::IsFinite(Event.Scrape))
+        return;
+    Event.Intensity=FMath::Clamp(Event.Intensity,0.f,1.f);
+    Event.Pan=FMath::Clamp(Event.Pan,-1.f,1.f);
+    Event.DistanceM=FMath::Max(Event.DistanceM,0.f);
+    Event.Scrape=FMath::Clamp(Event.Scrape,0.f,1.f);
+    if (Event.Intensity<=0.01f) return;
+    Event.EventId=++NextImpactEventId;
+    RecentImpacts[NextImpactSlot]=Event;
+    NextImpactSlot=(NextImpactSlot+1)%TourSound::MaxImpactEvents;
+    RecentImpactCount=FMath::Min(RecentImpactCount+1,TourSound::MaxImpactEvents);
+}
+
 void UTourAudioComponent::Publish(TourSound::FFrame Frame)
 {
     Frame.ResetId=ResetId;
@@ -53,6 +71,14 @@ void UTourAudioComponent::Publish(TourSound::FFrame Frame)
     Frame.Engine=FMath::Clamp(TourSound::EngineGain.GetValueOnGameThread(),0.f,1.f);
     Frame.Wind=FMath::Clamp(TourSound::WindGain.GetValueOnGameThread(),0.f,1.f);
     Frame.Tires=FMath::Clamp(TourSound::TireGain.GetValueOnGameThread(),0.f,1.f);
+    Frame.Rivals=FMath::Clamp(TourSound::RivalGain.GetValueOnGameThread(),0.f,1.f);
+    Frame.Impacts=FMath::Clamp(TourSound::ImpactGain.GetValueOnGameThread(),0.f,1.f);
+    Frame.NumImpacts=uint8(RecentImpactCount);
+    for (int32 I=0; I<RecentImpactCount; ++I)
+    {
+        const int32 Idx=(NextImpactSlot-RecentImpactCount+I+TourSound::MaxImpactEvents)%TourSound::MaxImpactEvents;
+        Frame.ImpactEvents[I]=RecentImpacts[Idx];
+    }
     Frames->WriteAndSwap(Frame);
 
 #if !UE_BUILD_SHIPPING

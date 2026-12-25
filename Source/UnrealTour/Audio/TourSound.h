@@ -4,10 +4,20 @@
 
 namespace TourSound
 {
+static constexpr int32 MaxRivals = 4;
+static constexpr int32 MaxImpactEvents = 4;
+
 enum class EVehicleProfile : uint8
 {
     GT3_V10 = 0,     // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
     EV_SU7Ultra = 1  // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
+};
+
+enum class EImpactMaterial : uint8
+{
+    CarToCar = 0,    // Metallic bodywork crunch + carbon chassis thump + door scrape
+    HardBarrier = 1, // Armco/concrete sharp slap + metallic resonance + rail scrape
+    TyreBarrier = 2  // Deep rubber tyre-stack low-frequency thud + muted bounce
 };
 
 // Accumulate per-wheel contributions on the game thread. A miss contributes nothing.
@@ -19,6 +29,43 @@ struct FRoad
     void AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight, float SlipRatio=-1.f);
 };
 
+// Spatialized collision impact event delivered lock-free through the frame triple buffer.
+struct FImpactEvent
+{
+    uint32 EventId=0;
+    EImpactMaterial Material=EImpactMaterial::CarToCar;
+    float Intensity=0.f;  // Normalized severity [0..1]
+    float Pan=0.f;        // Listener-relative lateral pan [-1 = left, +1 = right]
+    float DistanceM=0.f;  // 3D distance from listener camera (m)
+    float Scrape=0.f;     // Tangential sliding scrape intensity [0..1]
+};
+
+// Listener-relative telemetry for a single nearby rival car in the closest-N spatial pool.
+struct FRivalFrame
+{
+    int32 CarIndex=-1;
+    EVehicleProfile Profile=EVehicleProfile::GT3_V10;
+    float DistanceM=1000.f;   // 3D distance from active camera (m)
+    float Pan=0.f;            // Right projection in [-1, +1]
+    float FrontDot=0.f;       // ListenerForward dot DirToRival in [-1, +1] (+1 ahead, -1 behind)
+    float ExhaustDot=0.f;     // RivalForward dot DirToRival in [-1, +1] (+1 behind exhaust, -1 facing nose)
+    float RadialVelMps=0.f;   // Closing velocity (m/s): >0 approaching, <0 receding
+    float SpeedKph=0.f;
+    float Rpm=950.f;
+    float RedlineRpm=8200.f;
+    float Throttle=0.f;
+    int32 Gear=0;
+    bool bPhysicsGearbox=false;
+    float PhysicsShiftCut=0.f;
+    float PhysicsBlip=0.f;
+    bool bPhysicsLimiter=false;
+    float MotorRpm=0.f;
+    float MotorLoad=0.f;
+    float RegenLoad=0.f;
+    float TireScrub=0.f;
+    float Kerb=0.f;
+};
+
 struct FFrame
 {
     FRoad Road;
@@ -28,6 +75,7 @@ struct FFrame
     int32 Gear=0;
     float Hood=0, Far=0;
     float Master=1, Engine=1, Wind=1, Tires=1;
+    float Rivals=0.78f, Impacts=0.90f;
     uint32 ResetId=0;
     // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
     bool bPhysicsGearbox=false;
@@ -38,6 +86,11 @@ struct FFrame
     float MotorRpm=0.f;    // Mean tri-motor rotor RPM (0..27200)
     float MotorLoad=0.f;   // Normalized traction power [0..1]
     float RegenLoad=0.f;   // Normalized regenerative braking power [0..1]
+    // Multi-car 3D spatial rival pool (closest N non-focused cars) & collision impact queue.
+    uint8 NumRivals=0;
+    FRivalFrame RivalSlots[MaxRivals];
+    uint8 NumImpacts=0;
+    FImpactEvent ImpactEvents[MaxImpactEvents];
 };
 
 // A constant-peak bandpass. Coefficients depend only on the device sample rate.
@@ -45,6 +98,7 @@ struct FBand
 {
     float A=0, B=0, C=0, X1=0, X2=0, Y1=0, Y2=0;
     void Tune(float Rate, float Hz, float Q);
+    void Reset() { X1=X2=Y1=Y2=0.f; }
     float Tick(float Input)
     {
         const float Y=A*(Input-X2)+B*Y1+C*Y2;
@@ -100,8 +154,9 @@ struct FSampleBank
     bool IsComplete() const { return LoadedCount == ExpectedCount; }
 };
 
-// Sample-driven multi-profile stereo racing voice. Fixed-size state only:
-// no allocation or locking happens inside Render.
+// Sample-driven multi-profile stereo racing voice with integrated 3D spatial rival pool
+// and material-aware collision impact voices. Fixed-size state only: zero allocation
+// or locking inside Render.
 class FVoice
 {
 public:
@@ -114,10 +169,18 @@ public:
     float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
+    int32 GetActiveRivalCount() const;
+    int32 GetActiveImpactCount() const;
+    static float DetuneForCar(int32 CarIndex);
 
 private:
     static constexpr int32 ReflectSize=4096;
+    static constexpr int32 RivalReflectSize=2048;
     static constexpr int32 MaxOneShots=6;
+    static constexpr int32 MaxRivalOneShots=2;
+    static constexpr int32 ItdBufSize=32;
+    static constexpr int32 MaxImpactVoices=4;
+    static constexpr int32 SubBlockMax=32;
 
     struct FOneShot
     {
@@ -128,14 +191,79 @@ private:
         bool bActive=false;
     };
 
+    struct FRivalVoice
+    {
+        int32 CarIndex=-1;
+        EVehicleProfile Profile=EVehicleProfile::GT3_V10;
+        bool bActive=false;
+        bool bReleasing=false;
+        float SlotEnv=0.f;
+        float Detune=1.f;
+        float TimbreTilt=0.f;
+
+        // Smoothed kinematic & powertrain state.
+        float Rpm=950.f, SpeedKph=0.f, Throttle=0.f;
+        float LoadSmooth=0.f, Overrun=0.f;
+        float MotorRpm=0.f, MotorLoad=0.f, RegenLoad=0.f;
+        float TireScrub=0.f, Kerb=0.f;
+        float DistanceM=100.f, Pan=0.f, FrontDot=0.f, ExhaustDot=0.f;
+        float Doppler=1.f;
+        float Cut=0.f, Blip=0.f;
+        int32 Gear=0;
+        bool bCutEngaged=false;
+        bool bBlipEngaged=false;
+
+        // Playback cursors (mono point-source lookup).
+        double Gt3OnPos[FSampleBank::Gt3OnCount]={};
+        double Gt3OffPos[FSampleBank::Gt3OffCount]={};
+        double EvLowPos=0.0, EvHighPos=0.0, EvRegenPos=0.0;
+        double SquealPos=0.0, KerbPos=0.0;
+        FOneShot OneShots[MaxRivalOneShots]={};
+
+        // Spatial filters: 1-pole air-absorption LPF + 32-sample micro-ITD ring buffer.
+        float AirLp=0.f;
+        float PrevGainL=0.f, PrevGainR=0.f, PrevRefGain=0.f;
+        float ItdBuf[ItdBufSize]={};
+        int32 ItdCursor=0;
+
+        // Cached frame snapshot used while releasing after leaving the top-N pool.
+        FRivalFrame LastTarget;
+
+        void Reset();
+        void BindNewCar(const FRivalFrame& Target);
+        void TriggerOneShot(const FSample& Sample, float Pitch, float Gain);
+    };
+
+    struct FImpactVoice
+    {
+        bool bActive=false;
+        EImpactMaterial Material=EImpactMaterial::CarToCar;
+        float Time=0.f, Duration=0.f;
+        float Gain=0.f, PanL=0.707f, PanR=0.707f;
+        float AirCoef=0.5f, AirLp=0.f;
+        float SubPhase=0.f, RingPhase1=0.f, RingPhase2=0.f;
+        float SubFreq0=120.f, SubFreq1=42.f, SubDecay=18.f;
+        float RingFreq1=430.f, RingFreq2=1180.f, RingDecay=8.f, RingMix=0.f;
+        float NoiseDecay=22.f, NoiseMix=0.f, ScrapeMix=0.f, ScrapeDecay=7.f;
+        float BounceDelay=0.f, BounceMix=0.f;
+        FBand CrunchBp;
+        FBand ScrapeBp;
+    };
+
     float Noise();
+    void ResetVoiceState(const FFrame& Target);
     void TriggerOneShot(const FSample& Sample, float Pitch, float Gain);
     void RenderOneShots(float& OutL, float& OutR);
     void Gt3EngineSample(float& OutL, float& OutR);
     void EvPowertrainSample(float& OutL, float& OutR);
     void RoadSample(float& OutL, float& OutR);
     void WindSample(float& OutL, float& OutR);
-    void Mix(float* Stereo);
+    void UpdateRivalSlots(const FFrame& Target);
+    void RenderRivalSubBlock(const FFrame& Target, float* OutL, float* OutR, int32 Count);
+    void IngestImpactEvents(const FFrame& Target);
+    void TriggerImpactVoice(const FImpactEvent& Event);
+    void RenderImpactsSample(float& OutL, float& OutR);
+    void Mix(float* Stereo, float RivalInL=0.f, float RivalInR=0.f);
     void SelectGear(const FFrame& Target);
 
     TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Bank;
@@ -171,6 +299,7 @@ private:
     float LimiterPhase=0.f, LimiterCut=0.f;
     float PopCooldown=0.f;
     float GustPhase=0.f;
+    float PlayerEngEnv=0.f;
     bool bLimiterCutting=false;
     bool bCutEngaged=false;
     bool bBlipEngaged=false;
@@ -182,5 +311,15 @@ private:
     int32 ReflectCursor=0;
     float RefLpL=0.f, RefLpR=0.f, RefCoef=0.f;
     float DcLpL=0.f, DcLpR=0.f, DcOutL=0.f, DcOutR=0.f, DcCoef=0.f;
+
+    // Multi-car 3D spatial rival pool + shared early reflection bus.
+    FRivalVoice RivalVoices[MaxRivals];
+    float RivalReflect[RivalReflectSize]={};
+    int32 RivalReflectCursor=0;
+    float RivalRefLpL=0.f, RivalRefLpR=0.f;
+
+    // Spatialized collision impact voice pool + monotonic event deduper.
+    FImpactVoice ImpactVoices[MaxImpactVoices];
+    uint32 LastConsumedImpactId=0;
 };
 }

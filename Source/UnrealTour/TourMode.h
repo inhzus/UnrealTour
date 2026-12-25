@@ -171,6 +171,8 @@ private:
     void DestroyGridParticipants();
     void UpdateRaceSession(float Dt);
     void TickParticipantCar(float Dt);
+    void ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const;
+    void TriggerImpactAudio(const FVector& WorldLocation, TourSound::EImpactMaterial Material, float Intensity, float Scrape);
     void PublishFocusedAudio();
     void CheckMultiCarCompletion();
     void TickMenu(float Dt);
@@ -222,6 +224,10 @@ private:
     double LastKerb=0.;
     int32 LastAudioFocusCarIndex=0;
     double LastAudioRpm=950.;
+    TArray<int32> LastAudioRivalIndices;
+    double LastImpactAudioTime=-10.;
+    double LastGlobalImpactAudioTime=-10.;
+    float LastGlobalImpactIntensity=0.f;
     bool bMultiCarFinished=false;
     TOptional<TourDrive::FRacingDriver> Racer;
     TourBrakePlanner::FRouteBrakePlan SharedHighBrakePlan;

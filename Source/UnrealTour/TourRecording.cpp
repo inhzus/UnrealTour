@@ -67,11 +67,64 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
                 UE_LOG(LogTemp, Display, TEXT("TOUR RACE car contact %s <-> %s rel=%.2f m/s at %.2f s"),
                     *DriverIdentity.ShortCode, *OtherCar->DriverIdentity.ShortCode, RelSpeedMps, Time);
             }
+            // Spatialized car-to-car impact audio: deduplicated by lower pointer address and cooldown-gated.
+            if (this < OtherCar && Time - LastImpactAudioTime > 0.14 && Chassis && OtherCar->Chassis)
+            {
+                const FVector RelVelMps = (Chassis->GetPhysicsLinearVelocity() - OtherCar->Chassis->GetPhysicsLinearVelocity()) * .01;
+                const FVector N = Normal.GetSafeNormal();
+                if (N.SizeSquared() > 1.e-8 && FMath::IsFinite(RelVelMps.X) && FMath::IsFinite(RelVelMps.Y) && FMath::IsFinite(RelVelMps.Z))
+                {
+                    const double Vn = FMath::Abs(RelVelMps | N);
+                    const double Vt = (RelVelMps - N * (RelVelMps | N)).Size();
+                    if (Vn > 1.0 || Vt > 3.0)
+                    {
+                        const float Intensity = (Vn > 1.0)
+                            ? float(FMath::Clamp((Vn - 0.6) / 13.0, 0.14, 1.0))
+                            : float(FMath::Clamp(Vt / 18.0, 0.10, 0.42));
+                        const float Scrape = float(FMath::Clamp(Vt / 15.0, 0.0, 1.0));
+                        ATourDriver* AudioHost = SessionOwner ? SessionOwner.Get() : this;
+                        const FVector ImpactLoc = FMath::IsFinite(Hit.ImpactPoint.X) && FMath::IsFinite(Hit.ImpactPoint.Y) && FMath::IsFinite(Hit.ImpactPoint.Z)
+                            ? FVector(Hit.ImpactPoint) : Location;
+                        AudioHost->TriggerImpactAudio(ImpactLoc, TourSound::EImpactMaterial::CarToCar, Intensity, Scrape);
+                        LastImpactAudioTime = Time;
+                    }
+                }
+            }
         }
         else if (bAutoDrive)
         {
             ++Collisions;
             UE_LOG(LogTemp,Warning,TEXT("TOUR AI chassis hit %s at %.3f s"),*GetNameSafe(OtherComp),Time);
+        }
+        // Spatialized barrier collision impact audio (soft rubber tyre-wall vs hard Armco/wall crunch).
+        if (bSolidBarrier && Time - LastImpactAudioTime > 0.16)
+        {
+            const double CarMass = FMath::Max(1., double(Chassis->GetMass()) > 100. ? double(Chassis->GetMass()) : TourUltra::FSpec::Mass);
+            const FVector N = Normal.GetSafeNormal();
+            const FVector DeltaVMps = Impulse / CarMass * .01;
+            const FVector VelMps = Chassis->GetPhysicsLinearVelocity() * .01;
+            if (N.SizeSquared() > 1.e-8 &&
+                FMath::IsFinite(DeltaVMps.X) && FMath::IsFinite(DeltaVMps.Y) && FMath::IsFinite(DeltaVMps.Z) &&
+                FMath::IsFinite(VelMps.X) && FMath::IsFinite(VelMps.Y) && FMath::IsFinite(VelMps.Z))
+            {
+                const double ImpactVn = FMath::Abs(DeltaVMps | N);
+                const double ScrapeVt = (VelMps - N * (VelMps | N)).Size();
+                if (ImpactVn > 1.2 || ScrapeVt > 4.5)
+                {
+                    const float Intensity = (ImpactVn > 1.2)
+                        ? float(FMath::Clamp((ImpactVn - 0.8) / 14.0, 0.16, 1.0))
+                        : float(FMath::Clamp(ScrapeVt / 22.0, 0.10, 0.45));
+                    const float Scrape = float(FMath::Clamp(ScrapeVt / 18.0, 0.0, 1.0));
+                    const TourSound::EImpactMaterial Mat = bTyreBarrier
+                        ? TourSound::EImpactMaterial::TyreBarrier
+                        : TourSound::EImpactMaterial::HardBarrier;
+                    ATourDriver* AudioHost = SessionOwner ? SessionOwner.Get() : this;
+                    const FVector ImpactLoc = FMath::IsFinite(Hit.ImpactPoint.X) && FMath::IsFinite(Hit.ImpactPoint.Y) && FMath::IsFinite(Hit.ImpactPoint.Z)
+                        ? FVector(Hit.ImpactPoint) : Location;
+                    AudioHost->TriggerImpactAudio(ImpactLoc, Mat, Intensity, Scrape);
+                    LastImpactAudioTime = Time;
+                }
+            }
         }
     }
     // Active TourSurface barrier coupling: regulate tyre-barrier energy

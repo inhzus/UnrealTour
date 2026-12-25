@@ -627,4 +627,404 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         EvWotSpec.Rms,EvWotSpec.Frac25To7k*100.,HoodTail,CloseTail,FarTail));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSpatialRivalsAndImpactsTest,"UnrealTour.Audio.SpatialRivalsAndImpacts",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourSpatialRivalsAndImpactsTest::RunTest(const FString&)
+{
+    constexpr int32 Rate=48000;
+    constexpr int32 Blk=512;
+
+    auto ComputeCentroidHz=[](const TArray<float>& Mono)->double
+    {
+        constexpr int32 N=4096;
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        const int32 Start=FMath::Max(0,(Mono.Num()-N)/2);
+        const int32 Len=FMath::Min(N,Mono.Num());
+        for (int32 I=0; I<Len; ++I)
+        {
+            const double W=0.5*(1.0-FMath::Cos(2.0*UE_DOUBLE_PI*double(I)/double(N-1)));
+            Re[I]=double(Mono[Start+I])*W;
+        }
+        for (int32 I=1, J=0; I<N; ++I)
+        {
+            int32 Bit=N>>1;
+            for (; J&Bit; Bit>>=1) J^=Bit;
+            J^=Bit;
+            if (I<J) { Swap(Re[I],Re[J]); Swap(Im[I],Im[J]); }
+        }
+        for (int32 Step=2; Step<=N; Step<<=1)
+        {
+            const double Ang=-2.0*UE_DOUBLE_PI/double(Step);
+            const double WLenR=FMath::Cos(Ang), WLenI=FMath::Sin(Ang);
+            for (int32 I=0; I<N; I+=Step)
+            {
+                double WR=1.0, WI=0.0;
+                const int32 Half=Step>>1;
+                for (int32 J=0; J<Half; ++J)
+                {
+                    const double UR=Re[I+J], UI=Im[I+J];
+                    const double VR=Re[I+J+Half]*WR-Im[I+J+Half]*WI;
+                    const double VI=Re[I+J+Half]*WI+Im[I+J+Half]*WR;
+                    Re[I+J]=UR+VR; Im[I+J]=UI+VI;
+                    Re[I+J+Half]=UR-VR; Im[I+J+Half]=UI-VI;
+                    const double NextWR=WR*WLenR-WI*WLenI;
+                    WI=WR*WLenI+WI*WLenR;
+                    WR=NextWR;
+                }
+            }
+        }
+        double Total=1e-18, NumCent=0.;
+        const double BinHz=double(Rate)/double(N);
+        for (int32 K=1; K<=N/2; ++K)
+        {
+            const double P=Re[K]*Re[K]+Im[K]*Im[K];
+            Total+=P;
+            NumCent+=double(K)*BinHz*P;
+        }
+        return NumCent/Total;
+    };
+
+    struct FSpatialMetrics
+    {
+        double RmsL=0., RmsR=0., Rms=0., CentroidHz=0.;
+        float Peak=0.f;
+        bool bFinite=true;
+    };
+
+    // Helper: quiet EV primary at standstill so rival / impact energy is measured cleanly.
+    auto MakeQuietHostFrame=[]()
+    {
+        TourSound::FFrame F;
+        F.Profile=TourSound::EVehicleProfile::EV_SU7Ultra;
+        F.SpeedKph=0.f; F.MotorRpm=0.f; F.MotorLoad=0.f; F.Throttle=0.f;
+        F.Master=1.f; F.Engine=1.f; F.Wind=0.f; F.Tires=1.f;
+        F.Rivals=0.85f; F.Impacts=0.95f;
+        return F;
+    };
+
+    auto MakeGt3Rival=[](int32 CarIdx, float DistM, float Pan, float ExhaustDot, float RadialVelMps, float Rpm=6800.f)
+    {
+        TourSound::FRivalFrame R;
+        R.CarIndex=CarIdx;
+        R.Profile=TourSound::EVehicleProfile::GT3_V10;
+        R.DistanceM=DistM;
+        R.Pan=Pan;
+        R.FrontDot=.5f;
+        R.ExhaustDot=ExhaustDot;
+        R.RadialVelMps=RadialVelMps;
+        R.SpeedKph=210.f;
+        R.Rpm=Rpm;
+        R.Throttle=1.f;
+        R.Gear=4;
+        R.bPhysicsGearbox=true;
+        return R;
+    };
+
+    auto MeasureFrame=[&](const TourSound::FFrame& Frame, int32 Blocks=40, int32 SkipBlocks=16)->FSpatialMetrics
+    {
+        TourSound::FVoice V(Rate);
+        float Buf[Blk*2];
+        FSpatialMetrics M;
+        TArray<float> Mono;
+        Mono.Reserve((Blocks-SkipBlocks)*Blk);
+        double SumL=0., SumR=0.;
+        int32 Samples=0;
+        for (int32 B=0; B<Blocks; ++B)
+        {
+            V.Render(Frame,Buf,Blk);
+            for (int32 I=0; I<Blk; ++I)
+            {
+                const float L=Buf[I*2], R=Buf[I*2+1];
+                M.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                M.Peak=FMath::Max(M.Peak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                if (B>=SkipBlocks)
+                {
+                    SumL+=double(L)*L;
+                    SumR+=double(R)*R;
+                    Mono.Add(.5f*(L+R));
+                    ++Samples;
+                }
+            }
+        }
+        M.RmsL=FMath::Sqrt(SumL/double(FMath::Max(Samples,1)));
+        M.RmsR=FMath::Sqrt(SumR/double(FMath::Max(Samples,1)));
+        M.Rms=FMath::Sqrt((SumL+SumR)/(2.*double(FMath::Max(Samples,1))));
+        M.CentroidHz=ComputeCentroidHz(Mono);
+        return M;
+    };
+
+    // 1) 3D Stereo Panning (Left vs Right energy separation).
+    TourSound::FFrame LeftFrame=MakeQuietHostFrame();
+    LeftFrame.NumRivals=1;
+    LeftFrame.RivalSlots[0]=MakeGt3Rival(1,8.f,-.95f,.5f,0.f);
+    const FSpatialMetrics LeftM=MeasureFrame(LeftFrame);
+
+    TourSound::FFrame RightFrame=MakeQuietHostFrame();
+    RightFrame.NumRivals=1;
+    RightFrame.RivalSlots[0]=MakeGt3Rival(1,8.f,+.95f,.5f,0.f);
+    const FSpatialMetrics RightM=MeasureFrame(RightFrame);
+
+    TestTrue(TEXT("Left-panned rival concentrates energy in left channel"),
+        LeftM.bFinite && LeftM.RmsL>LeftM.RmsR*2.5 && LeftM.RmsL>.04);
+    TestTrue(TEXT("Right-panned rival concentrates energy in right channel"),
+        RightM.bFinite && RightM.RmsR>RightM.RmsL*2.5 && RightM.RmsR>.04);
+
+    // 2) Physical 1/r Distance Attenuation + Air-Absorption HF LPF + Cull Floor.
+    TourSound::FFrame NearF=MakeQuietHostFrame();
+    NearF.NumRivals=1; NearF.RivalSlots[0]=MakeGt3Rival(1,6.f,0.f,.5f,0.f);
+    TourSound::FFrame MidF=NearF;  MidF.RivalSlots[0].DistanceM=25.f;
+    TourSound::FFrame FarF=NearF;  FarF.RivalSlots[0].DistanceM=75.f;
+    TourSound::FFrame CullF=NearF; CullF.RivalSlots[0].DistanceM=160.f;
+
+    const FSpatialMetrics BaseQuietM=MeasureFrame(MakeQuietHostFrame());
+    const FSpatialMetrics NearM=MeasureFrame(NearF);
+    const FSpatialMetrics MidM=MeasureFrame(MidF);
+    const FSpatialMetrics FarM=MeasureFrame(FarF);
+    const FSpatialMetrics CullM=MeasureFrame(CullF);
+
+    TestTrue(TEXT("1/r distance attenuation rolls off monotonically from 6m -> 25m -> 75m"),
+        NearM.Rms>MidM.Rms*2.0 && MidM.Rms>FarM.Rms*1.8 && FarM.Rms>BaseQuietM.Rms+.002);
+    TestTrue(TEXT("High-frequency air-absorption LPF darkens distant rival vs close rival"),
+        NearM.CentroidHz>FarM.CentroidHz*1.15);
+    TestTrue(TEXT("Rivals beyond 145 m cull cleanly to silence"),FMath::Abs(CullM.Rms-BaseQuietM.Rms)<1e-4);
+
+    // 3) Rear exhaust directivity lobe (behind tailpipes louder than facing nose).
+    TourSound::FFrame BehindExh=NearF; BehindExh.RivalSlots[0].DistanceM=10.f; BehindExh.RivalSlots[0].ExhaustDot=1.f;
+    TourSound::FFrame FrontNose=BehindExh; FrontNose.RivalSlots[0].ExhaustDot=-1.f;
+    const FSpatialMetrics ExhM=MeasureFrame(BehindExh);
+    const FSpatialMetrics NoseM=MeasureFrame(FrontNose);
+    TestTrue(TEXT("Rival exhaust rear lobe is louder than front grille approach"),
+        ExhM.Rms>NoseM.Rms*1.25);
+
+    // 4) Doppler shift polarity: approaching > static > receding spectral pitch.
+    TourSound::FFrame DopApp=NearF; DopApp.RivalSlots[0]=MakeGt3Rival(1,12.f,0.f,.5f,+55.f,5200.f);
+    TourSound::FFrame DopMid=NearF; DopMid.RivalSlots[0]=MakeGt3Rival(1,12.f,0.f,.5f,0.f,5200.f);
+    TourSound::FFrame DopRec=NearF; DopRec.RivalSlots[0]=MakeGt3Rival(1,12.f,0.f,.5f,-55.f,5200.f);
+    const FSpatialMetrics AppM=MeasureFrame(DopApp);
+    const FSpatialMetrics StaM=MeasureFrame(DopMid);
+    const FSpatialMetrics RecM=MeasureFrame(DopRec);
+    TestTrue(TEXT("Doppler raises pitch on approach and lowers pitch while receding"),
+        AppM.CentroidHz>StaM.CentroidHz*1.08 && StaM.CentroidHz>RecM.CentroidHz*1.08);
+
+    // 5) Per-car detuning prevents phase cancellation across identical GT3 V10s.
+    bool bDistinctDetunes=true;
+    for (int32 A=1; A<=4; ++A)
+    {
+        const float DA=TourSound::FVoice::DetuneForCar(A);
+        bDistinctDetunes &= (DA>=.96f && DA<=1.04f);
+        for (int32 B=A+1; B<=4; ++B)
+            bDistinctDetunes &= FMath::Abs(DA-TourSound::FVoice::DetuneForCar(B))>.005f;
+    }
+    TestTrue(TEXT("Per-car detune ratios are distinct and realistic"),bDistinctDetunes);
+
+    TourSound::FFrame TwoIdentical=NearF;
+    TwoIdentical.NumRivals=2;
+    TwoIdentical.RivalSlots[0]=MakeGt3Rival(1,10.f,0.f,.5f,0.f,6800.f);
+    TwoIdentical.RivalSlots[1]=MakeGt3Rival(2,10.f,0.f,.5f,0.f,6800.f);
+    TourSound::FFrame OneIdentical=NearF;
+    OneIdentical.NumRivals=1;
+    OneIdentical.RivalSlots[0]=MakeGt3Rival(1,10.f,0.f,.5f,0.f,6800.f);
+    const FSpatialMetrics OneM=MeasureFrame(OneIdentical);
+    const FSpatialMetrics TwoM=MeasureFrame(TwoIdentical);
+    TestTrue(TEXT("Two identical GT3 V10 rivals sum incoherently without phase cancellation"),
+        TwoM.Rms>OneM.Rms*1.15 && TwoM.Peak<.90f);
+
+    // 6) Rival tire squeal & kerb rumble spatialized cleanly.
+    TourSound::FFrame RivalTireF=MakeQuietHostFrame();
+    RivalTireF.Engine=0.f; RivalTireF.Tires=1.f;
+    RivalTireF.NumRivals=1;
+    RivalTireF.RivalSlots[0]=MakeGt3Rival(3,8.f,.9f,0.f,0.f,5500.f);
+    RivalTireF.RivalSlots[0].TireScrub=.85f;
+    RivalTireF.RivalSlots[0].Kerb=.90f;
+    const FSpatialMetrics RivalTireM=MeasureFrame(RivalTireF);
+    TestTrue(TEXT("Rival tire squeal and kerb rumble render audibly on right channel"),
+        RivalTireM.bFinite && RivalTireM.RmsR>.008 && RivalTireM.RmsR>RivalTireM.RmsL*2.0);
+
+    // 7) Focus switch (SetFocusCar) & rival pool voice stealing: zero clicks, zero NaNs, zero pitch swoop.
+    {
+        TourSound::FVoice SwitchVoice(Rate);
+        TourSound::FFrame F;
+        F.Profile=TourSound::EVehicleProfile::GT3_V10;
+        F.Engine=1.f; F.Tires=1.f; F.Wind=1.f; F.Master=1.f; F.Rivals=.8f;
+        F.SpeedKph=95.f; F.Rpm=2800.f; F.Gear=2; F.Throttle=.4f; F.bPhysicsGearbox=true;
+        F.NumRivals=4;
+        for (int32 I=0; I<4; ++I)
+            F.RivalSlots[I]=MakeGt3Rival(I+1,10.f+5.f*I,I%2 ? .6f : -.6f,.4f,12.f,7000.f);
+        float Buf[Blk*2];
+        for (int32 B=0; B<20; ++B) SwitchVoice.Render(F,Buf,Blk);
+        TestEqual(TEXT("All 4 rival voice slots active prior to switch"),SwitchVoice.GetActiveRivalCount(),4);
+
+        // Simulate SetFocusCar to a fast car at 7200 RPM, Gear 5, plus rival pool swap (Car 4 out, Car 5 in).
+        F.ResetId=1;
+        F.Rpm=7200.f; F.SpeedKph=235.f; F.Gear=5; F.Throttle=1.f;
+        F.RivalSlots[3]=MakeGt3Rival(5,9.f,-.7f,.8f,-18.f,7400.f);
+        bool bSwitchFinite=true;
+        float SwitchPeak=0.f, MaxStep=0.f;
+        float PrevL=Buf[(Blk-1)*2], PrevR=Buf[(Blk-1)*2+1];
+        float RpmRightAfterReset=0.f;
+        for (int32 B=0; B<16; ++B)
+        {
+            SwitchVoice.Render(F,Buf,Blk);
+            if (B==1) RpmRightAfterReset=SwitchVoice.GetRpm();
+            for (int32 I=0; I<Blk; ++I)
+            {
+                const float L=Buf[I*2], R=Buf[I*2+1];
+                bSwitchFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                SwitchPeak=FMath::Max(SwitchPeak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                MaxStep=FMath::Max(MaxStep,FMath::Max(FMath::Abs(L-PrevL),FMath::Abs(R-PrevR)));
+                PrevL=L; PrevR=R;
+            }
+        }
+        TestTrue(TEXT("Focus switch is finite, click-free, and snaps directly to target RPM without idle swoop"),
+            bSwitchFinite && SwitchPeak<.90f && MaxStep<.35f &&
+            FMath::Abs(RpmRightAfterReset-7200.f)<150.f && SwitchVoice.GetGear()==5);
+    }
+
+    // 8) Collision impact audio: impulse scaling, material contrast, spatial pan, dedup, and NaN resilience.
+    auto MeasureImpact=[&](TourSound::EImpactMaterial Mat, float Intensity, float Pan, float DistM, float Scrape)
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F=MakeQuietHostFrame();
+        F.Engine=0.f; F.Tires=0.f; F.Wind=0.f; F.Rivals=0.f; F.Impacts=1.f;
+        float Buf[Blk*2];
+        // Prime Master to 1.0 before triggering impact.
+        for (int32 B=0; B<20; ++B) V.Render(F,Buf,Blk);
+
+        F.NumImpacts=1;
+        F.ImpactEvents[0]={1u, Mat, Intensity, Pan, DistM, Scrape};
+        FSpatialMetrics M;
+        TArray<float> Mono;
+        Mono.Reserve(24*Blk);
+        double SumL=0., SumR=0.;
+        int32 Samples=0;
+        for (int32 B=0; B<24; ++B)
+        {
+            V.Render(F,Buf,Blk);
+            for (int32 I=0; I<Blk; ++I)
+            {
+                const float L=Buf[I*2], R=Buf[I*2+1];
+                M.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                M.Peak=FMath::Max(M.Peak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                SumL+=double(L)*L;
+                SumR+=double(R)*R;
+                Mono.Add(.5f*(L+R));
+                ++Samples;
+            }
+        }
+        M.RmsL=FMath::Sqrt(SumL/double(Samples));
+        M.RmsR=FMath::Sqrt(SumR/double(Samples));
+        M.Rms=FMath::Sqrt((SumL+SumR)/(2.*double(Samples)));
+        M.CentroidHz=ComputeCentroidHz(Mono);
+        // After 50 blocks (~533 ms) with the same EventId repeated, impact must have decayed (no machine-gun retrigger!).
+        double TailSq=0.;
+        for (int32 B=0; B<30; ++B)
+        {
+            V.Render(F,Buf,Blk);
+            if (B>=24) for (float X : Buf) TailSq+=double(X)*X;
+        }
+        TestTrue(TEXT("Repeated EventId does not retrigger impact voice"),FMath::Sqrt(TailSq/(6.*Blk*2))<.0005);
+        return M;
+    };
+
+    const FSpatialMetrics SoftCar=MeasureImpact(TourSound::EImpactMaterial::CarToCar,.22f,0.f,4.f,.1f);
+    const FSpatialMetrics HardCar=MeasureImpact(TourSound::EImpactMaterial::CarToCar,.95f,0.f,4.f,.7f);
+    const FSpatialMetrics TyreHit=MeasureImpact(TourSound::EImpactMaterial::TyreBarrier,.85f,0.f,4.f,.1f);
+    const FSpatialMetrics WallHit=MeasureImpact(TourSound::EImpactMaterial::HardBarrier,.85f,0.f,4.f,.6f);
+    const FSpatialMetrics LeftHit=MeasureImpact(TourSound::EImpactMaterial::CarToCar,.80f,-.9f,5.f,.3f);
+    const FSpatialMetrics RightHit=MeasureImpact(TourSound::EImpactMaterial::CarToCar,.80f,+.9f,5.f,.3f);
+
+    TestTrue(TEXT("Collision impact scales cleanly with velocity/impulse intensity"),
+        HardCar.bFinite && SoftCar.bFinite && HardCar.Rms>SoftCar.Rms*1.6 && HardCar.Peak<.90f);
+    TestTrue(TEXT("Hard metallic barrier impact is spectrally brighter than soft rubber tyre wall"),
+        WallHit.bFinite && TyreHit.bFinite && WallHit.CentroidHz>TyreHit.CentroidHz*1.5 && TyreHit.Rms>.03);
+    TestTrue(TEXT("Collision impact audio pans accurately to left and right impact side"),
+        LeftHit.RmsL>LeftHit.RmsR*2.0 && RightHit.RmsR>RightHit.RmsL*2.0);
+
+    // NaN / Inf guard check on rival and impact inputs.
+    {
+        TourSound::FVoice GuardVoice(Rate);
+        TourSound::FFrame Bad;
+        Bad.Rpm=NAN; Bad.SpeedKph=INFINITY; Bad.Throttle=NAN;
+        Bad.NumRivals=1;
+        Bad.RivalSlots[0].CarIndex=2;
+        Bad.RivalSlots[0].DistanceM=NAN;
+        Bad.RivalSlots[0].Pan=INFINITY;
+        Bad.RivalSlots[0].RadialVelMps=NAN;
+        Bad.NumImpacts=1;
+        Bad.ImpactEvents[0]={99u, TourSound::EImpactMaterial::HardBarrier, NAN, INFINITY, NAN, NAN};
+        float Buf[Blk*2];
+        bool bGuardFinite=true;
+        for (int32 B=0; B<6; ++B)
+        {
+            GuardVoice.Render(Bad,Buf,Blk);
+            for (float X : Buf) bGuardFinite &= FMath::IsFinite(X);
+        }
+        TestTrue(TEXT("Non-finite rival and impact telemetry never produce NaN audio"),bGuardFinite);
+    }
+
+    // 9) Full-load 512-frame DSP benchmark: Player GT3 WOT + Tires + Wind + 4 Active Rivals + Impact (< 0.5 ms!).
+    {
+        TourSound::FVoice BenchVoice(Rate);
+        TourSound::FFrame Bench;
+        Bench.Profile=TourSound::EVehicleProfile::GT3_V10;
+        Bench.Master=1.f; Bench.Engine=1.f; Bench.Wind=1.f; Bench.Tires=1.f;
+        Bench.Rivals=.78f; Bench.Impacts=.90f;
+        Bench.SpeedKph=248.f; Bench.Rpm=8000.f; Bench.Gear=5; Bench.Throttle=1.f; Bench.ForwardG=.75f;
+        Bench.bPhysicsGearbox=true;
+        for (int32 W=0; W<4; ++W) Bench.Road.AddWheel(1.f,.09f,0.f,0.f,.5f,.05f);
+        Bench.NumRivals=4;
+        Bench.RivalSlots[0]=MakeGt3Rival(1,6.f,-.85f,.9f,+22.f,7600.f);
+        Bench.RivalSlots[0].TireScrub=.75f; Bench.RivalSlots[0].Kerb=.6f;
+        Bench.RivalSlots[1]=MakeGt3Rival(2,12.f,+.75f,.6f,-18.f,7100.f);
+        Bench.RivalSlots[1].TireScrub=.55f;
+        Bench.RivalSlots[2]=MakeGt3Rival(3,22.f,-.40f,-.5f,+35.f,6500.f);
+        Bench.RivalSlots[3]=MakeGt3Rival(4,16.f,+.35f,.2f,+10.f,5500.f);
+        Bench.RivalSlots[3].Profile=TourSound::EVehicleProfile::EV_SU7Ultra;
+        Bench.RivalSlots[3].MotorRpm=19500.f; Bench.RivalSlots[3].MotorLoad=.90f; Bench.RivalSlots[3].SpeedKph=252.f;
+
+        float Buf[Blk*2];
+        // Warmup 20 blocks so all 4 rivals are fully active.
+        for (int32 B=0; B<20; ++B) BenchVoice.Render(Bench,Buf,Blk);
+
+        constexpr int32 BenchBlocks=400;
+        double TotalSec=0.;
+        float BenchPeak=0.f;
+        bool bBenchFinite=true;
+        uint32 NextEvId=1;
+        for (int32 B=0; B<BenchBlocks; ++B)
+        {
+            // Periodically fire spatialized impacts during the benchmark so impact DSP is exercised too.
+            if (B%40==0)
+            {
+                Bench.NumImpacts=1;
+                Bench.ImpactEvents[0]={NextEvId++, TourSound::EImpactMaterial::CarToCar, .75f, (B%80==0)?-.7f:.7f, 5.f, .5f};
+            }
+            const double Start=FPlatformTime::Seconds();
+            BenchVoice.Render(Bench,Buf,Blk);
+            TotalSec+=FPlatformTime::Seconds()-Start;
+            for (float X : Buf)
+            {
+                bBenchFinite &= FMath::IsFinite(X);
+                BenchPeak=FMath::Max(BenchPeak,FMath::Abs(X));
+            }
+        }
+        const double MeanMs=TotalSec*1000./double(BenchBlocks);
+        TestTrue(TEXT("Player + 4 active spatial rivals + impacts stay finite and under headroom ceiling"),
+            bBenchFinite && BenchPeak<.90f);
+        TestTrue(FString::Printf(TEXT("Multi-car DSP (1 player + 4 rivals + impact) stays under 0.5 ms/512 frames (%.3f ms)"),MeanMs),
+            MeanMs<.5);
+        AddInfo(FString::Printf(TEXT("Spatial Rivals: Pan L(%.4f/%.4f) R(%.4f/%.4f) | Dist 6/25/75m=%.4f/%.4f/%.4f Cent 6/75m=%.0f/%.0fHz | Exh/Nose=%.4f/%.4f | Doppler App/Sta/Rec=%.0f/%.0f/%.0fHz | Impacts CarSoft/Hard=%.4f/%.4f Tyre/WallCent=%.0f/%.0fHz | MultiCar 1+4+Impact mean %.3f ms/512 frames peak %.4f"),
+            LeftM.RmsL,LeftM.RmsR,RightM.RmsL,RightM.RmsR,
+            NearM.Rms,MidM.Rms,FarM.Rms,NearM.CentroidHz,FarM.CentroidHz,
+            ExhM.Rms,NoseM.Rms,AppM.CentroidHz,StaM.CentroidHz,RecM.CentroidHz,
+            SoftCar.Rms,HardCar.Rms,TyreHit.CentroidHz,WallHit.CentroidHz,
+            MeanMs,BenchPeak));
+    }
+
+    return true;
+}
 #endif

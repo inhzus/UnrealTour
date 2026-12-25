@@ -311,6 +311,9 @@ private:
     FRacecraftInput ActiveRacecraft;
     double FilteredSteerRad = 0.;
     double FilteredCmdAccelMps2 = 0.;
+    double FilteredLatAccelMps2 = 0.;
+    double FilteredFrontSlipAbs = 0.;
+    double SteadyBrakeTimeS = 0.;
     double SmoothedUndersteerTrim = 0.;
     double PrevThrottle = 0.;
     double PrevBrake = 0.;

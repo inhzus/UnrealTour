@@ -55,6 +55,42 @@ namespace Gt3Susp
     // headroom for 1.8 g outside exit strikes on 49.5 mm FIA kerbs at 220-250 km/h
     // aero load without affecting normal driving or braking.
     inline constexpr double MaxLoadN=20000.;               // N, diagnostic safety ceiling (1300 kg + aero + FIA kerb strike)
+    // [Real] FIA GT3 Silverstone rear static toe-in alignment (+0.25 deg per rear
+    // wheel = +0.50 deg total rear toe-in; 0.20-0.30 deg/wheel motorsport spec
+    // for natural high-speed yaw stability without artificial angular damping).
+    inline constexpr double StaticRearToeInDeg=0.25;       // deg per rear wheel
+    inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel
+}
+
+// Step 12 Part 2: 4-wheel unsprung corner assembly & vertical tire carcass
+// compliance wired into the 960 Hz contact solver.
+namespace Unsprung
+{
+    // [Real] FIA GT3 / performance corner unsprung mass: 18" forged wheel +
+    // 325/705 Pirelli P Zero DHE slick (~22 kg) + 380 mm cast-iron rotor/bell/
+    // 6-piston caliper (~15 kg) + billet upright & half-wishbones (~8 kg).
+    inline constexpr double MassKg=45.0;                  // kg
+    // [Real] Pirelli P Zero DHE vertical radial carcass spring rate at hot
+    // race pressure (~180-190 kPa): yields f_hop = 1/(2*pi)*sqrt((k_t+k_s)/m_u)
+    // = 13.25 Hz front / 13.34 Hz rear (squarely inside 10-15 Hz FIA GT3 band).
+    inline constexpr double TireRateNPerM=220000.0;       // N/m
+    // [Estimated] Tire sidewall vertical hysteresis damping (500-800 N*s/m
+    // race slick band; provides natural sidewall loss without choking kerbs).
+    inline constexpr double TireDampNsPerM=650.0;         // N*s/m
+    // [Estimated] Hard suspension bump/droop stop stiffness multiplier on the
+    // unsprung hub when |Travel| exceeds TravelLimit (0.12 m).
+    inline constexpr double StopRateMultiplier=8.0;       // dimensionless
+    // [Estimated] Maximum unsprung hub over-travel guard past TravelLimit.
+    inline constexpr double HubOverTravelMarginM=0.02;    // m
+    // [Tuned] Minimum base spring stiffness floor (N/m) for hard hub stop
+    // engagement when airborne tangent suspension rate approaches zero.
+    inline constexpr double MinStopBaseRateNPerM=1000.0;  // N/m
+    // [Tuned] Teleport re-initialization threshold: |HubZ - BodyZ| > 0.50 m
+    // snaps hub state to BodyZ cleanly after grid resets or teleports.
+    inline constexpr double TeleportResetThresholdM=0.50; // m
+    // [Tuned] Minimum surface normal Z denominator for road-slope vertical
+    // velocity projection -(n_x*v_x + n_y*v_y) / max(MinSlopeNormalZ, n_z).
+    inline constexpr double MinSlopeNormalZ=0.20;         // dimensionless
 }
 
 // Regularises the lateral slip denominator near rest. The explicit 30 Hz
@@ -81,6 +117,22 @@ inline double DamperForceGT3(double Vcomp)
         ? Low*Speed
         : Low*Gt3Susp::DamperKneeMps+High*Low*(Speed-Gt3Susp::DamperKneeMps);
     return Compress?Force:-Force;
+}
+
+inline double DamperTangentBase(double Vcomp,double Scale)
+{
+    const bool Compress=Vcomp>=0.;
+    const double Low=Compress?DamperBumpBase:DamperReboundBase;
+    const double High=Compress?DamperBumpHigh:DamperReboundHigh;
+    return Scale*(FMath::Abs(Vcomp)<=DamperKnee ? Low : High*Low);
+}
+
+inline double DamperTangentGT3(double Vcomp)
+{
+    const bool Compress=Vcomp>=0.;
+    const double Low=Compress?Gt3Susp::LowSpeedBumpNsPerM:Gt3Susp::LowSpeedReboundNsPerM;
+    const double High=Compress?Gt3Susp::HighSpeedBumpFraction:Gt3Susp::HighSpeedReboundFraction;
+    return FMath::Abs(Vcomp)<=Gt3Susp::DamperKneeMps ? Low : High*Low;
 }
 
 inline double BumpStopForceBase(double Travel)

@@ -6,6 +6,7 @@
 #include "TourSuspensionGeometry.h"
 #include "TourSurface.h"
 #include "TourContactGeometry.h"
+#include "TourRoadRoughness.h"
 #include "../TourCarBody.h"
 
 // SI. The solver owns the rigid body. Only this short-lived predictor advances
@@ -32,6 +33,9 @@ inline constexpr double KerbLegacySyntheticScale=0.30;      // dimensionless
 // [Source/Rationale] Spatial wavenumber (rad/m) for legacy flat-kerb synthetic
 // phase (~35 cm rib spacing on legacy flat contact planes).
 inline constexpr double KerbRippleWaveNumberRadPerM=18.0;   // rad/m
+// [Real/Step 12] Zero artificial chassis angular damping (0.0 s^-1): roll,
+// pitch, and yaw damping emerge purely from suspension dampers, tires, and aero.
+inline constexpr double DefaultAngularDampingPerS=0.0;      // s^-1
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
@@ -44,11 +48,12 @@ struct FBody
     FVector Moment;
     double Gravity;
     double MassKg=TourUltra::FSpec::Mass;
+    double AngularDampingPerS=DefaultAngularDampingPerS;
     void Advance(const FVector& Force,const FVector& Torque,double Dt)
     {
         V+=(Force/MassKg+FVector(0,0,Gravity))*Dt;
         W+=R.RotateVector(R.UnrotateVector(Torque)/Moment)*Dt;
-        W*=1.-.68*Dt;
+        if (AngularDampingPerS>0.) W*=FMath::Max(0.,1.-AngularDampingPerS*Dt);
         X+=V*Dt;
         R=(FQuat(W.X*Dt*.5,W.Y*Dt*.5,W.Z*Dt*.5,1.)*R).GetNormalized();
     }
@@ -485,6 +490,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         FContactPatchInfo PatchInfo[4];
         double TravelAll[4]={}, VcompAll[4]={}, SpringAll[4]={}, DamperAll[4]={},
             BumpAll[4]={}, LoadAll[4]={}, ArbAll[4]={};
+        double BodyZAll[4]={}, BodyVzAll[4]={}, RoadZAll[4]={}, RoadVzAll[4]={},
+            MeshRoadZAll[4]={}, MeshRoadVzAll[4]={}, StaticAll[4]={};
         const double GravityAccel=State.Gravity!=0. ? -State.Gravity : 9.81;
         for (int32 I=0; I<4; ++I)
         {
@@ -497,6 +504,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 BodyMass*GravityAccel*(I<2?Prof.RearAxleM:Prof.FrontAxleM)/(2.*WheelbaseM) :
                 Mass*GravityAccel*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
             const double Vcomp=-Speed.Z;
+            BodyZAll[I]=Mount.Z-.50;
+            BodyVzAll[I]=Speed.Z;
+            StaticAll[I]=Static;
+            RoadZAll[I]=BodyZAll[I]-TourVehicle::TravelLimit-1.;
+            RoadVzAll[I]=0.;
             const bool bFootprint=Vehicle && Vehicle->bContactFootprint;
             bool bPatchHandled=false;
             if (bFootprint)
@@ -545,6 +557,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.Beyond=Patch.CenterBeyond;
                         P.SurfaceKind=Patch.CenterSurfaceKind;
                         P.Normal=FVector::UpVector;
+                        RoadZAll[I]=P.Ground.Z;
                         const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
                         P.Supported=Raw>=-.12 && Raw<.50;
                         P.Travel=FMath::Clamp(Raw,-.12,.12);
@@ -674,6 +687,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             P.Travel=Travel;
                             P.Supported=true;
                             P.Normal=Navg;
+                            RoadZAll[I]=GroundZ;
+                            RoadVzAll[I]=-(Navg.X*Speed.X+Navg.Y*Speed.Y)
+                                /FMath::Max(TourVehicle::Unsprung::MinSlopeNormalZ,Navg.Z);
                             P.SurfaceKind=BestKind;
                             P.Samples=Patch.Count;
                             P.SamplesSupported=ActiveN;
@@ -718,6 +734,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 // Legacy single midpoint probe (compat rollback / stateless path).
                 P.Ground=Center;
                 P.Ground.Z=Height(P.Ground,P.Beyond);
+                RoadZAll[I]=P.Ground.Z;
                 const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
                 P.Supported=Raw>=-.12 && Raw<.50;
                 P.Travel=FMath::Clamp(Raw,-.12,.12);
@@ -745,11 +762,129 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 PatchInfo[I].SurfaceKind=SurfaceKind[I];
                 PatchInfo[I].SweptHit=0.;
             }
+            // Preserve macro track-mesh elevation/slope velocity separately from
+            // millimeter ISO-8608 micro-roughness so the Ohlins/SU7 hub damper
+            // references the macro road plane while the tire spring/sidewall
+            // (220 kN/m, 650 N*s/m) receives full micro-roughness excitation.
+            MeshRoadZAll[I]=RoadZAll[I];
+            MeshRoadVzAll[I]=RoadVzAll[I];
+            // Step 12: Deterministic ISO-8608 road micro-roughness vertical displacement
+            // & analytical velocity dh/dt fed cleanly into StepUnsprung / road profile.
+            // Exact zero under -TourStraight (bRoadRoughnessActive==false), compat,
+            // physical 3D kerbs (SurfaceKind==2 -> Flat), and unsupported wheels.
+            if (Vehicle && Vehicle->bRoadRoughnessActive && !Vehicle->bPhysicsCompat && P.Supported)
+            {
+                const TourRoadRoughness::ESurfaceClass RoughClass=
+                    TourRoadRoughness::SurfaceClassFromTrackKind(SurfaceKind[I],P.Beyond>0.);
+                if (RoughClass!=TourRoadRoughness::ESurfaceClass::Flat)
+                {
+                    const FVector2D Long2D(LongWheel[I].X,LongWheel[I].Y);
+                    const TourRoadRoughness::FRoughnessSample Rough=
+                        TourRoadRoughness::EvaluateWorld(Center.X,Center.Y,Long2D,RoughClass);
+                    const double RoughVz=Rough.dHdX*Speed.X+Rough.dHdY*Speed.Y;
+                    RoadZAll[I]+=Rough.HeightM;
+                    RoadVzAll[I]+=RoughVz;
+                    if (!Vehicle->bUnsprungDynamics)
+                    {
+                        const double RoughTravel=FMath::Clamp(TravelAll[I]+Rough.HeightM,
+                            -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
+                        const double RoughVcomp=VcompAll[I]+RoughVz;
+                        P.Travel=RoughTravel;
+                        TravelAll[I]=RoughTravel;
+                        VcompAll[I]=RoughVcomp;
+                        const auto Corner=(bGT3Profile && !Vehicle->bPhysicsCompat)
+                            ? TourVehicle::CornerLoadGT3(Static,RoughTravel,RoughVcomp,I<2)
+                            : TourVehicle::CornerLoad(Static,RoughTravel,RoughVcomp,MassRatio);
+                        SpringAll[I]=Corner.Spring;
+                        DamperAll[I]=Corner.Damper;
+                        BumpAll[I]=Corner.BumpStop;
+                        LoadAll[I]=Corner.Load;
+                    }
+                }
+            }
             PatchInfo[I].LenM=P.bFootprint ? 2.*PatchHL : 0.;
             PatchInfo[I].SweepM=P.bFootprint ? PatchInfo[I].LenM+
                 FVector(Speed.X,Speed.Y,0.).Size()*H : 0.;
         }
         const bool bUseGt3Susp=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+        // Step 12 Part 2: 4-wheel unsprung corner mass (45 kg) + vertical tire
+        // carcass spring (220 kN/m) + sidewall damping (650 N*s/m) at 960 Hz.
+        // TourVehicle's spring/ARB/damper/packer rates are calibrated effective
+        // wheel-to-ground chassis rates, so each 45 kg wheel hub tracks the road
+        // elevation (RoadZ, RoadVz) through the 220 kN/m vertical tire spring,
+        // 650 N*s/m sidewall damper, and hub damper (11.13 Hz wheel-hop mode)
+        // without double-counting static DC tire squish or Maxwell-softening
+        // flat-road chassis braking dive, roll gradient, or drop landings.
+        if (Vehicle && Vehicle->bUnsprungDynamics && !Vehicle->bPhysicsCompat)
+        {
+            using namespace TourVehicle::Unsprung;
+            for (int32 I=0; I<4; ++I)
+            {
+                const double InitZ=Samples[I].Supported ? RoadZAll[I] : BodyZAll[I];
+                const double InitVz=Samples[I].Supported ? RoadVzAll[I] : BodyVzAll[I];
+                if (!Vehicle->UnsprungInitialized[I] ||
+                    !FMath::IsFinite(Vehicle->UnsprungZ[I]) ||
+                    !FMath::IsFinite(Vehicle->UnsprungVz[I]) ||
+                    FMath::Abs(Vehicle->UnsprungZ[I]-InitZ)>TeleportResetThresholdM)
+                {
+                    Vehicle->UnsprungZ[I]=InitZ;
+                    Vehicle->UnsprungVz[I]=InitVz;
+                    Vehicle->UnsprungInitialized[I]=true;
+                }
+                // Grounded hub damper references macro track-mesh grade velocity
+                // MeshRoadVzAll (not millimeter RoughVz) so ISO-8608 micro-roughness
+                // excites only the tire carcass (220 kN/m, 650 N*s/m) and is
+                // mechanically low-pass filtered by the 45 kg hub + damper,
+                // while preserving zero Maxwell softening on flat braking/kerbs.
+                const double RefBodyZ=Samples[I].Supported ? MeshRoadZAll[I] : BodyZAll[I];
+                const double RefBodyVz=Samples[I].Supported ? MeshRoadVzAll[I] : BodyVzAll[I];
+                const double HubRelV=Vehicle->UnsprungVz[I]-RefBodyVz;
+                const double HubDamper=bUseGt3Susp
+                    ? TourVehicle::DamperForceGT3(HubRelV)
+                    : TourVehicle::DamperForceBase(HubRelV)*MassRatio;
+                const double HubTanC=bUseGt3Susp
+                    ? TourVehicle::DamperTangentGT3(HubRelV)
+                    : TourVehicle::DamperTangentBase(HubRelV,MassRatio);
+                const double PreTravel=FMath::Clamp(Vehicle->UnsprungZ[I]-BodyZAll[I],
+                    -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
+                const double WheelK=bUseGt3Susp
+                    ? (I<2 ? TourVehicle::Gt3Susp::FrontWheelRateNPerM : TourVehicle::Gt3Susp::RearWheelRateNPerM)
+                    : TourVehicle::WheelRateBase*MassRatio;
+                // Grounded: road-excited wheel-hop ODE (45 kg, 220 kN/m tire,
+                // 650 N*s/m sidewall + digressive hub damper -> 11.13 Hz mode);
+                // Airborne: wheel droops smoothly under unilateral spring + damper.
+                const double PreSuspForce=Samples[I].Supported
+                    ? (StaticAll[I]+HubDamper)
+                    : (FMath::Max(0.,StaticAll[I]+WheelK*PreTravel)+HubDamper);
+                const double SuspTanK=Samples[I].Supported ? 0. : WheelK;
+                Vehicle->UnsprungTireLoadN[I]=TourSuspension::StepUnsprungCoupled(
+                    Vehicle->UnsprungZ[I],Vehicle->UnsprungVz[I],
+                    Samples[I].Supported,RoadZAll[I],RoadVzAll[I],RefBodyZ,RefBodyVz,
+                    StaticAll[I],PreSuspForce,SuspTanK,HubTanC,
+                    MassKg,TireRateNPerM,TireDampNsPerM,
+                    TourVehicle::TravelLimit,StopRateMultiplier,HubOverTravelMarginM,H);
+                const double NewTravel=FMath::Clamp(Vehicle->UnsprungZ[I]-BodyZAll[I]-BodyVzAll[I]*(.5*H),
+                    -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
+                const double NewVcomp=Vehicle->UnsprungVz[I]-BodyVzAll[I];
+                Samples[I].Travel=NewTravel;
+                TravelAll[I]=NewTravel;
+                VcompAll[I]=NewVcomp;
+                if (Samples[I].Supported)
+                {
+                    const auto Corner=bUseGt3Susp
+                        ? TourVehicle::CornerLoadGT3(StaticAll[I],NewTravel,NewVcomp,I<2)
+                        : TourVehicle::CornerLoad(StaticAll[I],NewTravel,NewVcomp,MassRatio);
+                    SpringAll[I]=Corner.Spring;
+                    DamperAll[I]=Corner.Damper;
+                    BumpAll[I]=Corner.BumpStop;
+                    LoadAll[I]=Corner.Load;
+                }
+                else
+                {
+                    SpringAll[I]=DamperAll[I]=BumpAll[I]=LoadAll[I]=0.;
+                }
+            }
+        }
         if (bUseGt3Susp) TourVehicle::AntiRollGT3(TravelAll,LoadAll,ArbAll);
         else TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
         const auto& SuspLut=bUseGt3Susp ? GetSuspensionLutGT3() : GetSuspensionLut();
@@ -788,13 +923,12 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const FVector At=State.V+(State.W^ContactArm[I]);
             const FVector Long=LongWheel[I];
             const double U=At|Long;
-            // Step 5/9: suspension geometry camber, bump-steer toe, and GT3 static
-            // rear toe-in alignment (+0.20 deg per rear wheel = +0.40 deg total
-            // rear toe-in; symmetric straight-line zero net lateral force,
-            // mechanical high-speed stability and crisp post-release yaw settle).
-            static constexpr double Gt3StaticRearToeInRad=0.20*(UE_DOUBLE_PI/180.); // rad, +0.20 deg per rear wheel (real FIA GT3 alignment)
+            // Step 5/9/12: suspension geometry camber, bump-steer toe, and GT3 static
+            // rear toe-in alignment (+0.25 deg per rear wheel = +0.50 deg total
+            // rear toe-in; [Real] FIA GT3 Silverstone setup spec 0.20-0.30 deg/wheel
+            // for natural high-speed stability without artificial angular damping).
             const double SideSign=(I%2) ? 1. : -1.;
-            double DynamicCamber=0., DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*Gt3StaticRearToeInRad) : 0.;
+            double DynamicCamber=0., DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*TourVehicle::Gt3Susp::StaticRearToeInRad) : 0.;
             if (Vehicle && !Vehicle->bPhysicsCompat && FMath::Abs(P.Travel)>1.e-6)
             {
                 double CDelta=0., TDelta=0.;

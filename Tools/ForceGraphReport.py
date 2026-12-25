@@ -44,7 +44,7 @@ WHEEL_LABEL = {"fl": "FL", "fr": "FR", "rl": "RL", "rr": "RR"}
 # FSpec::Mass = 2435 kg, UE gravity = 9.8 m/s^2, SU7 layout wheelbase 3.0 m,
 # track 1.7 m (front arm 1.55 m, rear arm 1.45 m, half track 0.85 m),
 # box inertia Z = 5611.863 kg m^2 (also logged by TOUR C4 reference inertia),
-# Chassis->SetAngularDamping(0.68).
+# Chassis->SetAngularDamping(0.0) (Step 12: artificial 0.68 s^-1 crutch removed).
 DEFAULT_PARAMS = {
     "mass_kg": 2435.0,
     "gravity_mps2": 9.8,
@@ -54,7 +54,7 @@ DEFAULT_PARAMS = {
     "rear_arm_m": 1.45,
     "half_track_m": 0.85,
     "inertia_zz_kgm2": 5611.863,
-    "angular_damping": 0.68,
+    "angular_damping": 0.0,
     "air_density": 1.225,
     "cda_expected": 0.72,
     "down_area_baseline": 0.48,
@@ -498,7 +498,9 @@ def derive_capture(d, params, steering_mode):
             grip = d[f"{w}_grip_N"][i]
             ld += load
             gs += grip
-            if grip > 1e-6:
+            # Guard against %.3f CSV decimal quantization noise (0.0005 N on a
+            # 0.002 N unloaded inside-wheel denominator can round 0.989 -> 1.118).
+            if grip > 0.1:
                 util[w][i] = math.hypot(d[f"{w}_fx_N"][i], d[f"{w}_fy_N"][i]) / grip
             else:
                 util[w][i] = 0.0
@@ -1016,7 +1018,7 @@ def evaluate_capture(capture_dir: Path, log_path: Path, params, steering_overrid
         {**yaw_stats, "inertia_zz_kgm2": params["inertia_zz_kgm2"],
          "angular_damping_per_s": params["angular_damping"]},
         "p50<=150 Nm, p95<=500 Nm, p99<=1500 Nm",
-        "Izz from chassis box inertia (TOUR C4 reference inertia Z=5611.863); damping 0.68 from TourMode.cpp.",
+        "Izz from chassis box inertia (TOUR C4 reference inertia Z=5611.863); damping 0.0 from TourMode.cpp (Step 12).",
     ))
     if d.get("aero_yaw_Nm") is None:
         warnings.append("aero_yaw_Nm not logged: yaw balance assumes 0 aero yaw moment.")
@@ -1651,7 +1653,7 @@ def build_svgs(out_dir: Path, result, d, deriv):
                 {"label": "Mz_tire + aero_yaw_Nm", "xs": bx2, "ys": by2[0], "color": COLORS["mz"]},
                 {"label": "Izz*alpha + Izz*c*r", "xs": bx2, "ys": by2[1], "color": COLORS["mz_req"], "dash": "5,3"},
             ],
-            "note": "Izz=5611.863 kg m^2, c=0.68/s",
+            "note": f"Izz={izz:.3f} kg m^2, c={damp:.2f}/s",
         }
         svg_b = render_svg(
             [[(left_panel, 1, 340), (right_panel, 1, 340)]], [], 1120, 380,
@@ -1738,7 +1740,7 @@ def build_svgs(out_dir: Path, result, d, deriv):
              "ys": deriv["residual"]["yaw_Nm"], "color": COLORS["yawres"]},
         ],
         "decimate": "extrema", "max_points": 420,
-        "note": "Izz=5611.863 kg m^2, c=0.68/s",
+        "note": f"Izz={result['params']['inertia_zz_kgm2']:.3f} kg m^2, c={result['params']['angular_damping']:.2f}/s",
     }
     svg_d = render_svg(
         [[(force_panel, 1, 270)], [(yaw_panel, 1, 210)]], [], 1100, 520,
@@ -2478,7 +2480,7 @@ def main(argv=None):
     parser.add_argument("--inertia-zz", type=float, default=DEFAULT_PARAMS["inertia_zz_kgm2"],
                         help="Yaw inertia kg m^2 (default 5611.863).")
     parser.add_argument("--angular-damping", type=float, default=DEFAULT_PARAMS["angular_damping"],
-                        help="Chassis angular damping 1/s (default 0.68).")
+                        help="Chassis angular damping 1/s (default 0.0; Step 12 removed artificial 0.68 crutch).")
     parser.add_argument("--quiet", action="store_true", help="Suppress per-check summary lines.")
     args = parser.parse_args(argv)
 

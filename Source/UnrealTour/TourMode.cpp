@@ -57,7 +57,10 @@ ATourDriver::ATourDriver()
     // the wake tick and cause a continuous stationary vertical bounce loop.
     Chassis->BodyInstance.SleepFamily = ESleepFamily::Custom;
     Chassis->BodyInstance.CustomSleepThresholdMultiplier = 0.f;
-    Chassis->SetAngularDamping(.68f);
+    // [Real/Step 12] Zero artificial chassis angular damping (0.0 s^-1): roll,
+    // pitch, and yaw damping emerge purely from physical suspension dampers
+    // (Ohlins TTX36 / SU7 dampers), tire cornering stiffness, and aero moments.
+    Chassis->SetAngularDamping(float(TourContact::DefaultAngularDampingPerS));
     Chassis->SetLinearDamping(.008f);
     Chassis->SetUseCCD(true);
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Follow"));

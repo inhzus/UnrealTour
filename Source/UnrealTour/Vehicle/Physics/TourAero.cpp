@@ -106,6 +106,7 @@ FAeroMap FAeroMap::GT3Race()
     Map.SideForceCoeff = 1.55;
     Map.SideForceMaxCoeff = 1.10;
     Map.AeroCpBehindCgM = .10;
+    Map.YawRateDampingCoeff = Gt3YawRateDampingCoeff;
     Map.CoolingDragCdA = 0.;
     Map.DraftingStrength = .36;
     Map.DraftingDownforceLoss = .14;
@@ -240,10 +241,15 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     Out.RollMomentNm = .5 * Map.TrackM * (Out.RightDownN - Out.LeftDownN);
 
     // Sideslip: side force resists lateral velocity; CP behind CG makes the
-    // yaw moment restoring (weathervane stable).
+    // yaw moment restoring (weathervane stable). Aerodynamic yaw-rate damping
+    // from rear wing endplates / body sides opposes rotation and vanishes at V=0.
     const double Cy = FMath::Clamp(-Map.SideForceCoeff * Yaw, -Map.SideForceMaxCoeff, Map.SideForceMaxCoeff);
     Out.SideForceN = Q * Map.SideArea * Cy;
-    Out.YawMomentNm = -Out.CpBehindCgM * Out.SideForceN;
+    const double YawRate = FMath::Clamp(FMath::IsFinite(State.YawRateRadS) ? State.YawRateRadS : 0.,
+        -MaxAeroYawRateRadS, MaxAeroYawRateRadS);
+    const double YawDampNm = -Q * Map.SideArea * FMath::Max(0., Map.YawRateDampingCoeff)
+        * Map.WheelbaseM * Map.WheelbaseM * (YawRate / FMath::Max(1., Gt3YawDampRefSpeedMps));
+    Out.YawMomentNm = -Out.CpBehindCgM * Out.SideForceN + YawDampNm;
 
     Out.CdAEffective = Q > 1.e-9 ? Out.DragN / Q : Map.CdA;
     return Out;

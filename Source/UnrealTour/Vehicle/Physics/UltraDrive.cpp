@@ -130,6 +130,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AS.PitchRad=VS.AeroPitchRad;
         AS.RollRad=VS.AeroRollRad;
         AS.YawRad=VS.AeroYawRad;
+        AS.YawRateRadS=VS.AssistYawRateRad;
         AS.DraftFactor=VS.AeroDraft;
         AS.CoolantTempC=VS.AeroCoolantTempC;
         const TourAero::FAeroOutput Aero=TourAero::Evaluate(AS,GT3Map);
@@ -185,6 +186,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AS.PitchRad=VS.AeroPitchRad;
         AS.RollRad=VS.AeroRollRad;
         AS.YawRad=VS.AeroYawRad;
+        AS.YawRateRadS=VS.AssistYawRateRad;
         AS.DraftFactor=VS.AeroDraft;
         AS.CoolantTempC=VS.AeroCoolantTempC;
         const TourAero::FAeroOutput Aero=TourAero::Evaluate(AS,GTMap);

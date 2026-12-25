@@ -79,9 +79,26 @@ namespace TourSuspension
         double Z=0., Vz=0., LoadN=0., TravelM=0.;
         void Reset(){Z=Vz=LoadN=TravelM=0.;}
     };
+    // Named SI unsprung hard-stop defaults matching TourVehicle::Unsprung.
+    inline constexpr double UnsprungStopRateMultiplier=8.0;     // [Estimated] dimensionless, hard stop stiffness multiplier
+    inline constexpr double UnsprungOverTravelMarginM=0.02;     // [Estimated] m, max hub over-travel past bump/droop limit
+    inline constexpr double UnsprungMinStopBaseRateNPerM=1000.; // [Tuned] N/m, min stop base stiffness floor
+
     // RoadZ/body Z/body Vz are in metres relative to the corner reference at
     // zero travel. Integrates semi-implicitly with substeps <= 1/960 s and
     // returns the tire contact load (never negative).
     FUnsprungState StepUnsprung(FUnsprungState& State,double RoadZ,double BodyZ,double BodyVz,
         const FUnsprungParams& Params,double Dt);
+
+    // Production 960 Hz coupled unsprung hub step using the vehicle's exact
+    // nonlinear suspension force (spring + digressive damper + bump stop +
+    // ARB + heave packer) and exact tangent stiffness/damping. Coordinates
+    // RoadZ, BodyZ (= Mount.Z - 0.50), and HubZ are in matching world Z so any
+    // track elevation is invariant. Unconditionally stable via linearized
+    // implicit Euler; returns tire-to-road contact load (>= 0).
+    double StepUnsprungCoupled(double& InOutHubZ,double& InOutHubVz,
+        bool bHasGround,double RoadZ,double RoadVz,double BodyZ,double BodyVz,
+        double StaticLoadN,double SuspForceN,double SuspTangentK,double SuspTangentC,
+        double MassKg,double TireRateNPerM,double TireDampNsPerM,
+        double TravelLimitM,double StopRateMultiplier,double OverTravelMarginM,double Dt);
 }

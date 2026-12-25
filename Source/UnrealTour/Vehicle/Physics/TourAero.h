@@ -21,6 +21,16 @@ namespace TourAero
 {
 using TourUltra::FSpec;
 
+// [Estimated] GT3 downforce-coupled aerodynamic yaw-rate damping derivative
+// referenced to WheelbaseM^2 and Gt3YawDampRefSpeedMps (50 m/s = 180 km/h):
+// Mz_damp = -Q * SideArea * C_nr * WheelbaseM^2 * (r / V_ref). Scales with
+// dynamic pressure Q = 0.5*rho*V^2 (rear wing endplates + diffuser strakes),
+// vanishes at V=0, preserves low-speed agility, and logs directly into
+// Out.YawMomentNm for exact ForceGraphReport 10/10 closure.
+inline constexpr double Gt3YawRateDampingCoeff = 3.60; // [Estimated] dimensionless
+inline constexpr double Gt3YawDampRefSpeedMps = 50.0;  // [Estimated] m/s (180 km/h aero-dominant reference speed)
+inline constexpr double MaxAeroYawRateRadS = 8.0;      // [Tuned] rad/s, safety clamp on yaw-rate aero damping input
+
 struct FAeroMapPoint
 {
     double HeightM = 0.;
@@ -69,6 +79,7 @@ struct FAeroMap
     double SideForceCoeff = 0.;
     double SideForceMaxCoeff = 1.2;
     double AeroCpBehindCgM = .25;
+    double YawRateDampingCoeff = 0.; // dimensionless C_nr, Mz_damp = -Q*SideArea*C_nr*L^2*(r/V_ref)
 
     // Cooling drag: extra drag proportional to dynamic pressure and duct opening.
     double CoolingDragCdA = 0.;
@@ -103,6 +114,7 @@ struct FAeroState
     double PitchRad = 0.;    // nose-up positive
     double RollRad = 0.;     // right-side-down positive
     double YawRad = 0.;      // sideslip to the right positive
+    double YawRateRadS = 0.; // chassis yaw rate (+ = turning right, rad/s)
     double DraftFactor = 0.; // 0 free air .. 1 full tow
     double CoolantTempC = 90.;
 };

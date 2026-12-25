@@ -398,28 +398,120 @@ FUnsprungState StepUnsprung(FUnsprungState& State,double RoadZ,double BodyZ,doub
     const double H=Dt/Substeps;
     const double M=FMath::Max(1.,P.MassKg);
     const double Road=FMath::IsFinite(RoadZ) ? RoadZ : 0.;
+    const double Body=FMath::IsFinite(BodyZ) ? BodyZ : 0.;
     const double BodyV=FMath::IsFinite(BodyVz) ? BodyVz : 0.;
     for (int32 K=0; K<Substeps; ++K)
     {
-        // State.Z is the unsprung vertical displacement from static ride
-        // height (positive bump). The tire compression change relative to
-        // static is RoadZ - State.Z.
+        // State.Z is the unsprung hub vertical position (matching BodyZ/RoadZ
+        // frame, positive up). Relative suspension travel is State.Z - BodyZ;
+        // tire compression change relative to static is RoadZ - State.Z.
+        const double Travel=State.Z-Body;
+        const double Vcomp=State.Vz-BodyV;
+        const double SuspForce=P.StaticLoadN+P.WheelRateNPerM*Travel+P.DamperRateNsPerM*Vcomp;
+        double StopK=0.;
+        double StopForce=0.;
+        if (Travel>P.BumpTravelM)
+        {
+            StopK=P.WheelRateNPerM*UnsprungStopRateMultiplier;
+            StopForce=-StopK*(Travel-P.BumpTravelM);
+        }
+        else if (Travel<-P.DroopTravelM)
+        {
+            StopK=P.WheelRateNPerM*UnsprungStopRateMultiplier;
+            StopForce=-StopK*(Travel+P.DroopTravelM);
+        }
         const double TireDef=Road-State.Z;
-        const double TireForce=P.StaticLoadN+P.TireRateNPerM*TireDef+
-            P.TireDampNsPerM*(0.-State.Vz-BodyV);
-        const double ContactLoad=FMath::Max(0.,TireForce);
-        const double SuspForce=P.WheelRateNPerM*State.Z+P.DamperRateNsPerM*(State.Vz-BodyV);
-        double Stop=0.;
-        if (State.Z>P.BumpTravelM) Stop=-P.WheelRateNPerM*8.*(State.Z-P.BumpTravelM);
-        if (State.Z<-P.DroopTravelM) Stop=-P.WheelRateNPerM*8.*(State.Z+P.DroopTravelM);
-        const double Force=ContactLoad-P.StaticLoadN-SuspForce+Stop;
-        State.Vz+=Force/M*H;
+        const double TireForceRaw=P.StaticLoadN+P.TireRateNPerM*TireDef-P.TireDampNsPerM*State.Vz;
+        const bool bContact=TireForceRaw>0.;
+        const double ContactLoad=bContact ? TireForceRaw : 0.;
+        const double EffTireK=bContact ? P.TireRateNPerM : 0.;
+        const double EffTireC=bContact ? P.TireDampNsPerM : 0.;
+        const double TotalK=EffTireK+P.WheelRateNPerM+StopK;
+        const double TotalC=EffTireC+P.DamperRateNsPerM;
+        const double NetForce=ContactLoad-SuspForce+StopForce;
+        const double StiffPredict=H*(EffTireK*State.Vz+(P.WheelRateNPerM+StopK)*Vcomp);
+        const double DeltaV=(H*(NetForce-StiffPredict))/(M+H*TotalC+H*H*TotalK);
+        State.Vz+=DeltaV;
         State.Z+=State.Vz*H;
-        State.Z=FMath::Clamp(State.Z,-P.DroopTravelM-.02,P.BumpTravelM+.02);
-        State.TravelM=State.Z;
+        const double MinZ=Body-P.DroopTravelM-UnsprungOverTravelMarginM;
+        const double MaxZ=Body+P.BumpTravelM+UnsprungOverTravelMarginM;
+        if (State.Z<MinZ) { State.Z=MinZ; if (State.Vz<BodyV) State.Vz=BodyV; }
+        if (State.Z>MaxZ) { State.Z=MaxZ; if (State.Vz>BodyV) State.Vz=BodyV; }
+        State.TravelM=State.Z-Body;
         State.LoadN=ContactLoad;
     }
-    (void)BodyZ;
     return State;
+}
+
+double StepUnsprungCoupled(double& InOutHubZ,double& InOutHubVz,
+    bool bHasGround,double RoadZ,double RoadVz,double BodyZ,double BodyVz,
+    double StaticLoadN,double SuspForceN,double SuspTangentK,double SuspTangentC,
+    double MassKg,double TireRateNPerM,double TireDampNsPerM,
+    double TravelLimitM,double StopRateMultiplier,double OverTravelMarginM,double Dt)
+{
+    if (!FMath::IsFinite(InOutHubZ)) InOutHubZ=FMath::IsFinite(BodyZ) ? BodyZ : 0.;
+    if (!FMath::IsFinite(InOutHubVz)) InOutHubVz=FMath::IsFinite(BodyVz) ? BodyVz : 0.;
+    if (!FMath::IsFinite(Dt) || !(Dt>0.)) return FMath::Max(0.,StaticLoadN);
+
+    const double M=FMath::Max(1.,MassKg);
+    const double Body=FMath::IsFinite(BodyZ) ? BodyZ : 0.;
+    const double BodyV=FMath::IsFinite(BodyVz) ? BodyVz : 0.;
+    const double Road=FMath::IsFinite(RoadZ) ? RoadZ : Body;
+    const double RoadV=FMath::IsFinite(RoadVz) ? RoadVz : 0.;
+    const double Travel=InOutHubZ-Body;
+    const double Vcomp=InOutHubVz-BodyV;
+
+    // Tire-to-road vertical contact force (non-negative unilateral spring+damper).
+    const double TireDef=Road-InOutHubZ;
+    const double TireRelV=RoadV-InOutHubVz;
+    const double TireForceRaw=bHasGround
+        ? (StaticLoadN+TireRateNPerM*TireDef+TireDampNsPerM*TireRelV)
+        : 0.;
+    const bool bContact=bHasGround && (TireForceRaw>0.);
+    const double ContactLoad=bContact ? TireForceRaw : 0.;
+    const double EffTireK=bContact ? TireRateNPerM : 0.;
+    const double EffTireC=bContact ? TireDampNsPerM : 0.;
+
+    // Hard bump/droop stop on the unsprung hub past +/-TravelLimitM.
+    double StopK=0.;
+    double StopForce=0.;
+    if (Travel>TravelLimitM)
+    {
+        StopK=FMath::Max(UnsprungMinStopBaseRateNPerM,SuspTangentK)*StopRateMultiplier;
+        StopForce=-StopK*(Travel-TravelLimitM);
+    }
+    else if (Travel<-TravelLimitM)
+    {
+        StopK=FMath::Max(UnsprungMinStopBaseRateNPerM,SuspTangentK)*StopRateMultiplier;
+        StopForce=-StopK*(Travel+TravelLimitM);
+    }
+
+    const double SuspK=FMath::Max(0.,SuspTangentK)+StopK;
+    const double SuspC=FMath::Max(0.,SuspTangentC);
+    const double TotalK=EffTireK+SuspK;
+    const double TotalC=EffTireC+SuspC;
+    const double NetForce=ContactLoad-SuspForceN+StopForce;
+
+    // Exact linearized implicit Euler (1-step Rosenbrock) in relative
+    // coordinates: unconditionally stable and exact 0.000 N residual on flat
+    // rest and constant-grade slopes.
+    const double StiffPredict=Dt*(EffTireK*(InOutHubVz-RoadV)+SuspK*Vcomp);
+    const double DeltaV=(Dt*(NetForce-StiffPredict))/(M+Dt*TotalC+Dt*Dt*TotalK);
+    InOutHubVz+=DeltaV;
+    InOutHubZ+=InOutHubVz*Dt;
+
+    const double MinZ=Body-TravelLimitM-OverTravelMarginM;
+    const double MaxZ=Body+TravelLimitM+OverTravelMarginM;
+    if (InOutHubZ<MinZ)
+    {
+        InOutHubZ=MinZ;
+        if (InOutHubVz<BodyV) InOutHubVz=BodyV;
+    }
+    else if (InOutHubZ>MaxZ)
+    {
+        InOutHubZ=MaxZ;
+        if (InOutHubVz>BodyV) InOutHubVz=BodyV;
+    }
+    return ContactLoad;
 }
 }

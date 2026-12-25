@@ -279,7 +279,7 @@ struct FRunner : FTourC4Replay
                 Box->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
                 Box->SetCollisionResponseToAllChannels(ECR_Ignore);
                 Box->SetGenerateOverlapEvents(false);
-                Box->SetAngularDamping(.68f);
+                Box->SetAngularDamping(float(TourContact::DefaultAngularDampingPerS));
                 Box->SetLinearDamping(0.f);
                 Box->SetSimulatePhysics(true);
                 Box->RegisterComponent();

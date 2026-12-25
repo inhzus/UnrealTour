@@ -278,6 +278,15 @@ namespace TourUltra
         double AssistLastYawRateRad=0., AssistLastSteerRad=0.;
         bool bAssistInputsInitialized=false;
         double AssistRegenScale=1.;
+        // Step 12: 4-wheel unsprung corner mass (45 kg) + vertical tire spring
+        // (220 kN/m) state persisted across 960 Hz substeps, plus ISO-8608 road
+        // micro-roughness gate (disabled under -TourStraight / flat benchmarks).
+        bool bUnsprungDynamics=false;
+        bool bRoadRoughnessActive=false;
+        double UnsprungZ[4]={0.,0.,0.,0.};
+        double UnsprungVz[4]={0.,0.,0.,0.};
+        double UnsprungTireLoadN[4]={0.,0.,0.,0.};
+        bool UnsprungInitialized[4]={false,false,false,false};
         void Reset()
         {
             Params=TourTire::FParams();
@@ -323,6 +332,13 @@ namespace TourUltra
             bPhysicsCompat=false;
             bContactFootprint=true;
             bWheelDynamics=true;
+            bUnsprungDynamics=true;
+            bRoadRoughnessActive=false;
+            for (int32 I=0; I<4; ++I)
+            {
+                UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
+                UnsprungInitialized[I]=false;
+            }
             for (int32 I=0; I<4; ++I)
             {
                 WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
@@ -588,6 +604,13 @@ namespace TourUltra
             bPhysicsCompat=true;
             bContactFootprint=false;
             bWheelDynamics=false;
+            bUnsprungDynamics=false;
+            bRoadRoughnessActive=false;
+            for (int32 I=0; I<4; ++I)
+            {
+                UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
+                UnsprungInitialized[I]=false;
+            }
             for (int32 I=0; I<4; ++I)
             {
                 WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;

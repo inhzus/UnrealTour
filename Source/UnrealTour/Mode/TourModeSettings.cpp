@@ -3,6 +3,7 @@
 #include "../Rendering/TourLookDev.h"
 #include "../Vehicle/Physics/TourAssists.h"
 #include "../Vehicle/Physics/TourBrakeController.h"
+#include "../Vehicle/Physics/TourRoadRoughness.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
@@ -72,6 +73,8 @@ void ATourDriver::ApplyPhysicsSettings(bool bLog)
         TourSettings::ApplyPhysics(Settings, TireState);
     }
     if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) TireState.bContactFootprint = false;
+    TireState.bRoadRoughnessActive = !bStraight && !bStraightTest &&
+        TourRoadRoughness::ShouldEnableRoadRoughness(false, bPhysicsCompat);
     TourSettings::ApplyCliAssistOverrides(SettingsCli, Settings, TireState);
     bBrakeAssistAid = Settings.bBrakeAssist;
     GripScale = Settings.GripScale;

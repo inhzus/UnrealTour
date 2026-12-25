@@ -19,7 +19,9 @@
 
 #include "CircuitMesh.h"
 #include "CircuitScenery.h"
+#include "CircuitCollisions.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 
 void UTourBarrierMesh::GetMeshId(FString& OutMeshId)
 {
@@ -85,6 +87,43 @@ ATourTrack::ATourTrack()
     Guardrails->bUseComplexAsSimpleCollision = true;
     Guardrails->bUseAsyncCooking = false;
     Guardrails->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+    Guardrails->ComponentTags.Add(TourTrackCollision::TagBarrier);
+
+    TyreBarriers = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("TyreBarriers"));
+    TyreBarriers->SetupAttachment(RootComponent);
+    TyreBarriers->SetMobility(EComponentMobility::Static);
+    TyreBarriers->SetCollisionProfileName(TEXT("BlockAll"));
+    TyreBarriers->SetGenerateOverlapEvents(false);
+    TyreBarriers->bUseComplexAsSimpleCollision = true;
+    TyreBarriers->bUseAsyncCooking = false;
+    TyreBarriers->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+    TyreBarriers->ComponentTags.Add(TourTrackCollision::TagBarrier);
+    TyreBarriers->ComponentTags.Add(TourTrackCollision::TagTyreBarrier);
+
+    TyreStackCollision = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("TyreStackCollision"));
+    TyreStackCollision->SetupAttachment(RootComponent);
+    TyreStackCollision->SetMobility(EComponentMobility::Static);
+    TyreStackCollision->SetCollisionProfileName(TEXT("BlockAll"));
+    TyreStackCollision->SetGenerateOverlapEvents(false);
+    TyreStackCollision->SetVisibility(false);
+    TyreStackCollision->SetHiddenInGame(true);
+    TyreStackCollision->SetCastShadow(false);
+    TyreStackCollision->bUseComplexAsSimpleCollision = true;
+    TyreStackCollision->bUseAsyncCooking = false;
+    TyreStackCollision->ComponentTags.Add(TourTrackCollision::TagBarrier);
+    TyreStackCollision->ComponentTags.Add(TourTrackCollision::TagTyreBarrier);
+
+    TrackStructures = CreateDefaultSubobject<UTourBarrierMesh>(TEXT("TrackStructures"));
+    TrackStructures->SetupAttachment(RootComponent);
+    TrackStructures->SetMobility(EComponentMobility::Static);
+    TrackStructures->SetCollisionProfileName(TEXT("BlockAll"));
+    TrackStructures->SetGenerateOverlapEvents(false);
+    TrackStructures->SetVisibility(false);
+    TrackStructures->SetHiddenInGame(true);
+    TrackStructures->SetCastShadow(false);
+    TrackStructures->bUseComplexAsSimpleCollision = true;
+    TrackStructures->bUseAsyncCooking = false;
+    TrackStructures->ComponentTags.Add(TourTrackCollision::TagBarrier);
 
     SunLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("AfternoonSun"));
     SunLight->SetupAttachment(RootComponent);
@@ -110,6 +149,9 @@ void ATourTrack::SetTrackRenderingVisible(bool bVisible)
     if (LandscapeMesh) LandscapeMesh->SetVisibility(bVisible, true);
     if (VenueStructures) VenueStructures->SetVisibility(bVisible, true);
     if (Guardrails) Guardrails->SetVisibility(bVisible, true);
+    if (TyreBarriers) TyreBarriers->SetVisibility(bVisible, true);
+    for (UPrimitiveComponent* Prop : KnockableProps)
+        if (Prop) Prop->SetVisibility(bVisible, true);
     if (SunLight)
     {
         SunLight->bCastCloudShadows = bVisible;
@@ -152,6 +194,15 @@ void ATourTrack::PostInitializeComponents()
         Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
     LandscapeMesh->SetMaterial(0,Surface);
     Guardrails->SetMaterial(0,Surface);
+    TyreBarriers->SetMaterial(0,Surface);
+
+    ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
+    KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
+    Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ArmcoPhysMat);
+    TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
+    TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
 
     FBatch Road, Trim, Windows, InfieldPaving, Verge;
     // Optional level runway. Reuse the normal static ground, sky and material.
@@ -174,9 +225,11 @@ void ATourTrack::PostInitializeComponents()
     TArray<FVector> TreeSites;
     Pave(Course,Road,Trim);
     TArray<int32> GroundSections;
-    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures))
+    FVenueCollisionSink VenueCollision{TyreBarriers, TrackStructures, KnockablePropPhysMat, &KnockableProps};
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
-    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving);
+    FSceneryCollisionSink SceneryCollision{TyreStackCollision, KnockablePropPhysMat, &KnockableProps};
+    Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision);
     auto* Asphalt=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_Circuit.M_Circuit"));
     LandscapeMesh->SetMaterial(4,Asphalt ? Asphalt : Surface);
     Verge.Publish(LandscapeMesh,false,6);

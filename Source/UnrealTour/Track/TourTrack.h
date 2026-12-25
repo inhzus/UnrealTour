@@ -16,6 +16,8 @@ public:
 };
 class UBoxComponent;
 class UDirectionalLightComponent;
+class UPhysicalMaterial;
+class UPrimitiveComponent;
 
 // Coordinates are centimetres. Start on the -Y axis driving toward +X.
 UCLASS()
@@ -36,6 +38,14 @@ public:
     static constexpr double Radius = 10000.0;
     static constexpr double HalfWidth = 750.0;
 
+    UProceduralMeshComponent* GetGuardrails() const { return Guardrails; }
+    UProceduralMeshComponent* GetTyreBarriers() const { return TyreBarriers; }
+    UProceduralMeshComponent* GetTyreStackCollision() const { return TyreStackCollision; }
+    UProceduralMeshComponent* GetTrackStructures() const { return TrackStructures; }
+    const TArray<TObjectPtr<UPrimitiveComponent>>& GetKnockableProps() const { return KnockableProps; }
+    UPhysicalMaterial* GetTyreBarrierPhysMat() const { return TyreBarrierPhysMat; }
+    UPhysicalMaterial* GetArmcoPhysMat() const { return ArmcoPhysMat; }
+
 protected:
     virtual void PostInitializeComponents() override;
 
@@ -51,6 +61,27 @@ private:
 
     UPROPERTY()
     TObjectPtr<UProceduralMeshComponent> Guardrails;
+
+    UPROPERTY()
+    TObjectPtr<UProceduralMeshComponent> TyreBarriers;
+
+    UPROPERTY()
+    TObjectPtr<UProceduralMeshComponent> TyreStackCollision;
+
+    UPROPERTY()
+    TObjectPtr<UProceduralMeshComponent> TrackStructures;
+
+    UPROPERTY()
+    TObjectPtr<UPhysicalMaterial> TyreBarrierPhysMat;
+
+    UPROPERTY()
+    TObjectPtr<UPhysicalMaterial> ArmcoPhysMat;
+
+    UPROPERTY()
+    TObjectPtr<UPhysicalMaterial> KnockablePropPhysMat;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UPrimitiveComponent>> KnockableProps;
 
     UPROPERTY()
     TObjectPtr<UDirectionalLightComponent> SunLight;

@@ -1,4 +1,5 @@
 #include "CircuitScenery.h"
+#include "CircuitCollisions.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -48,7 +49,7 @@ struct FRoadside
         }
     }
 
-    void Publish(UProceduralMeshComponent* Parent) const
+    void Publish(UProceduralMeshComponent* Parent, const FSceneryCollisionSink* CollisionSink) const
     {
         // Plain ISM + Static VSM shadow cache for Nanite meshes (Nanite performs
         // GPU cluster culling natively); HISM for non-Nanite props for cluster
@@ -77,10 +78,10 @@ struct FRoadside
 
         auto BatchProp = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
                                   bool bCastShadow = true, int32 StartCullCm = 0, int32 EndCullCm = 0,
-                                  bool bRayTracing = false, bool bAffectDF = false)
+                                  bool bRayTracing = false, bool bAffectDF = false) -> UStaticMesh*
         {
             UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
-            if (!Asset || Transforms.IsEmpty()) return;
+            if (!Asset || Transforms.IsEmpty()) return Asset;
             auto* Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(Parent->GetOwner());
             Component->SetMobility(EComponentMobility::Static);
             Component->SetupAttachment(Parent);
@@ -95,6 +96,7 @@ struct FRoadside
             Component->SetStaticMesh(Asset);
             Component->AddInstances(Transforms, false, false, false);
             Component->RegisterComponent();
+            return Asset;
         };
 
         // 100% True 3D Nanite foliage (zero 2D billboards; EndCullCm=0 on all trees)
@@ -110,9 +112,34 @@ struct FRoadside
         // Natural stone ledges (Nanite) & non-Nanite trackside/farmland props (HISM)
         BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
         BatchNanite(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"), Folds, true, 100000, 120000, false, false);
-        BatchProp(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, true, false);
-        BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), Cones, false, 45000, 60000, false, false);
-        BatchProp(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"), Extinguishers, false, 45000, 60000, false, false);
+        UStaticMesh* TyreMesh = BatchProp(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, true, false);
+        if (TyreMesh && CollisionSink && CollisionSink->TyreStacks && !TyreStacks.IsEmpty())
+        {
+            FBatch TyreCollision;
+            TourTrackCollision::AppendTyreStackCollision(TyreCollision, TyreStacks, TyreMesh->GetBoundingBox());
+            TyreCollision.Publish(CollisionSink->TyreStacks, true, 0);
+            UE_LOG(LogTemp, Display, TEXT("TOUR tyre stack collision stacks=%d tris=%d"),
+                   TyreStacks.Num(), TyreCollision.Indices.Num() / 3);
+        }
+        if (CollisionSink && CollisionSink->KnockableProps)
+        {
+            int32 SpawnedCones = 0, SpawnedExtinguishers = 0;
+            if (UStaticMesh* ConeAsset = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone")))
+                SpawnedCones = TourTrackCollision::SpawnKnockableStaticProps(
+                    Parent->GetOwner(), Parent->GetAttachParent(), ConeAsset, Cones,
+                    CollisionSink->KnockablePhysMat, 3.5f, TEXT("KnockableCone"), *CollisionSink->KnockableProps);
+            if (UStaticMesh* ExtAsset = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher")))
+                SpawnedExtinguishers = TourTrackCollision::SpawnKnockableStaticProps(
+                    Parent->GetOwner(), Parent->GetAttachParent(), ExtAsset, Extinguishers,
+                    CollisionSink->KnockablePhysMat, 9.0f, TEXT("KnockableExtinguisher"), *CollisionSink->KnockableProps);
+            UE_LOG(LogTemp, Display, TEXT("TOUR knockable props cones=%d extinguishers=%d"),
+                   SpawnedCones, SpawnedExtinguishers);
+        }
+        else
+        {
+            BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), Cones, false, 45000, 60000, false, false);
+            BatchProp(TEXT("/Game/Track/SM_FireExtinguisher.SM_FireExtinguisher"), Extinguishers, false, 45000, 60000, false, false);
+        }
         BatchProp(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, false, 115000, 140000, false, false);
         BatchProp(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, false, 115000, 140000, false, false);
 
@@ -751,7 +778,7 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
 }
 
 void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const TArray<FVector>& TreeSites,
-                 FBatch& Fields, FBatch& InfieldPaving)
+                 FBatch& Fields, FBatch& InfieldPaving, const FSceneryCollisionSink* CollisionSink)
 {
     const FCountryside Land(Course);
     Terrain(Land, Fields);
@@ -806,6 +833,6 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
     }
 
     PopulateWoodlandGroves(Plants, Land, Random);
-    Plants.Publish(Scene);
+    Plants.Publish(Scene, CollisionSink);
 }
 }

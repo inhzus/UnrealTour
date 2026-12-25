@@ -1,4 +1,5 @@
 #include "CircuitScenery.h"
+#include "CircuitCollisions.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
@@ -51,7 +52,7 @@ namespace TourCircuit
 {
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections,
-               UProceduralMeshComponent* Structures)
+               UProceduralMeshComponent* Structures, const FVenueCollisionSink* CollisionSink)
 {
     TArray<uint8> Data;
     if (!FFileHelper::LoadFileToArray(Data,*(FPaths::ProjectContentDir()/TEXT("Silverstone/Venue.bin")))) return false;
@@ -62,7 +63,9 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     auto* Opaque=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
     auto* Wire=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
     if (!Opaque || !Wire) return false;
-    int32 Solid=0,Decor=8;
+    int32 Solid=0,HardSolid=0,TyreSolid=0,Decor=8;
+    FBatch StructureCollision;
+    int32 StructureCollisionTris=0, KnockableBoards=0;
     // Spatially partition vertical non-collision venue structures into 600 m tiles
     // so camera frustum culling and VSM shadow-page marking only touch nearby
     // buildings instead of rasterizing all 1.07M venue triangles into every page.
@@ -94,7 +97,10 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             Style<0 || Style>=UE_ARRAY_COUNT(Styles) ||
             Input.TotalSize()-Input.Tell()<23LL*N+4LL*M) return false;
         const bool bGlass=Id==21 || Id==25 || Id==26 || Id==29 || Id==37;
-        const bool bWall=Id==0 || Id==1 || Id==2 || Id==13 || Id==31 || Id==34;
+        const TourTrackCollision::EVenueLayerRole Role=TourTrackCollision::ClassifyVenueLayer(Id);
+        const bool bHardWall=Role==TourTrackCollision::EVenueLayerRole::HardWall;
+        const bool bTyreWall=Role==TourTrackCollision::EVenueLayerRole::TyreWall;
+        const bool bWall=bHardWall || bTyreWall;
         const bool bMask=Styles[Style].bWire;
         FBatch Local;
         FBatch& Batch=bGlass ? GlassBatch : Local;
@@ -130,10 +136,27 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         if (bGlass) continue;
         // Exactly the flat driving surfaces in BuildSilverstoneVenue.py (sand,
         // kerbs, pit lane, paved runoff and sand borders). No walls or props.
-        const bool bGround=Id==32 || Id==44 || Id==52 || Id==55 || Id==56 || Id==59;
+        const bool bGround=Role==TourTrackCollision::EVenueLayerRole::Ground;
         const FString Path=FString::Printf(TEXT("/Game/Track/Silverstone/T_SS_%d.T_SS_%d"),Id,Id);
         auto* Texture=LoadObject<UTexture2D>(nullptr,*Path);
         if (!Texture) return false;
+
+        // Lightweight trackside braking marker boards become dynamic knockable props.
+        if (Role==TourTrackCollision::EVenueLayerRole::KnockableBoard &&
+            Scene && CollisionSink && CollisionSink->KnockableProps)
+        {
+            auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Scene->GetOwner());
+            Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
+            Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
+            Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
+            Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
+            Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
+            KnockableBoards+=TourTrackCollision::SpawnKnockableMeshProps(
+                Scene->GetOwner(),Scene->GetAttachParent(),Batch,Mat,
+                CollisionSink->KnockablePhysMat,4.5f,*CollisionSink->KnockableProps);
+            continue;
+        }
+
         if (!bWall && !bGround && Structures)
         {
             auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Structures);
@@ -181,23 +204,54 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                 TileComp->SetMaterial(SecIdx, Mat);
                 ++SecIdx;
             }
-            continue;
         }
-        // Reuse actual wall triangles in Chaos, including the pit lane gaps.
-        auto* Mesh=bWall ? Walls : Scene;
-        const int32 Section=bWall ? Solid++ : Decor++;
-        if (Mesh)
+        else
         {
-            auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Mesh);
-            Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
-            Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
-            Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
-            Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
-            Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
-            Batch.Publish(Mesh,bWall,Section);
-            if (bGround && GroundSections) GroundSections->Add(Section);
-            Mesh->SetMaterial(Section,Mat);
+            // Route rubber tyre walls to the dedicated TyreBarriers component when present,
+            // keeping HardWalls on Armco (section 0 stays L0 for TourGroundCheck).
+            UProceduralMeshComponent* Mesh=nullptr;
+            int32 Section=0;
+            if (bTyreWall && CollisionSink && CollisionSink->TyreWalls)
+            {
+                Mesh=CollisionSink->TyreWalls;
+                Section=TyreSolid++;
+                ++Solid;
+            }
+            else if (bWall)
+            {
+                Mesh=Walls;
+                Section=HardSolid++;
+                ++Solid;
+            }
+            else
+            {
+                Mesh=Scene;
+                Section=Decor++;
+            }
+            if (Mesh)
+            {
+                auto* Mat=UMaterialInstanceDynamic::Create(bMask ? Wire : Opaque,Mesh);
+                Mat->SetTextureParameterValue(TEXT("Artwork"),Texture);
+                Mat->SetScalarParameterValue(TEXT("Roughness"),Styles[Style].Roughness);
+                Mat->SetScalarParameterValue(TEXT("Metallic"),Styles[Style].Metallic);
+                Mat->SetScalarParameterValue(TEXT("Specular"),Styles[Style].Specular);
+                Mat->SetScalarParameterValue(TEXT("Emissive"),Styles[Style].Emissive);
+                Batch.Publish(Mesh,bWall,Section);
+                if (bGround && GroundSections) GroundSections->Add(Section);
+                Mesh->SetMaterial(Section,Mat);
+            }
         }
+        if (Role==TourTrackCollision::EVenueLayerRole::SolidStructure &&
+            CollisionSink && CollisionSink->Structures)
+        {
+            StructureCollisionTris+=TourTrackCollision::AppendStructureCollision(StructureCollision,Id,Batch);
+        }
+    }
+    if (CollisionSink && CollisionSink->Structures && !StructureCollision.Indices.IsEmpty())
+    {
+        StructureCollision.Publish(CollisionSink->Structures,true,0);
+        UE_LOG(LogTemp,Display,TEXT("TOUR venue structure collision tris=%d knockableBoards=%d"),
+               StructureCollisionTris,KnockableBoards);
     }
     int32 Trees=0;
     Input << Trees;

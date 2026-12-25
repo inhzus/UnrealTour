@@ -98,6 +98,13 @@ def main():
     shell_hi = manifest["shell_bounds_m"]["max"]
     origin_z = layout["chassis_origin_height_cm"]
 
+    # Validate the complete export before replacing any existing mesh.
+    expected = {name + ".fbx" for name in ASSETS}
+    assert {asset["fbx"] for asset in manifest["assets"]} == expected
+    for asset in manifest["assets"]:
+        path = MESH_DIR / asset["fbx"]
+        assert path.stat().st_size == asset["fbx_bytes"], f"Stale or incomplete export: {path}"
+
     slot_map = {}
     for slot, mi_name in SLOT_MATERIALS.items():
         mi = assets.load_asset(f"{DEST}/{mi_name}")
@@ -123,7 +130,7 @@ def main():
             # Blender metres (+X forward, +Y left) -> Unreal cm (x, -y, z - 0.50 m chassis origin)
             exp_min_x, exp_max_x = shell_lo[0] * 100.0, shell_hi[0] * 100.0
             exp_max_y = max(abs(shell_lo[1]), abs(shell_hi[1])) * 100.0
-            exp_min_z, exp_max_z = (shell_lo[2] - 0.50) * 100.0, (shell_hi[2] - 0.50) * 100.0
+            exp_min_z, exp_max_z = (shell_lo[2] - origin_z / 100) * 100.0, (shell_hi[2] - origin_z / 100) * 100.0
             assert abs(bb.min.x - exp_min_x) < 4.0 and abs(bb.max.x - exp_max_x) < 4.0, \
                 f"Shell X bounds wrong: {bb.min.x:.1f}..{bb.max.x:.1f} expected {exp_min_x:.1f}..{exp_max_x:.1f}"
             assert abs(bb.max.y - exp_max_y) < 4.0 and abs(bb.min.y + exp_max_y) < 4.0, \

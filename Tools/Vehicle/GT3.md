@@ -12,6 +12,9 @@ git-ignored `Saved/GT3Vehicle/`; only the processed Unreal assets
 
 ## Pipeline
 
+See [the reproducible recipe](../../Docs/GT3Vehicle/Pipeline.md) for prerequisites,
+alternate exports, material-only rebuilds and measurement.
+
 | Step | Script / command | Output |
 |---|---|---|
 | 1. Download | `Tools/Sketchfab/sketchfab.ps1 download 96b91c8d81ba4152bb4c7e3c0e59a110 --out Saved/GT3Vehicle/source --force` | `Saved/GT3Vehicle/source/` (glTF + 19 textures + `ATTRIBUTION.txt/json`) |
@@ -25,8 +28,8 @@ git-ignored `Saved/GT3Vehicle/`; only the processed Unreal assets
 Exact commands (PowerShell, from the worktree root):
 
 ```powershell
-$bl = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
-$ue = 'C:\Program Files\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+$bl = (Get-Command blender.exe -ErrorAction Stop).Source
+$ue = Join-Path $env:UE_ROOT 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 
 & Tools/Sketchfab/sketchfab.ps1 doctor
 & Tools/Sketchfab/sketchfab.ps1 download 96b91c8d81ba4152bb4c7e3c0e59a110 --out Saved/GT3Vehicle/source --force
@@ -108,9 +111,9 @@ only ~2-3% at 1600x900 and ~1% at 4K; see `Docs/GT3Vehicle/Vehicle.md`.
 | `TIRE` | `MI_GT3_Tire` | `M_GT3Coachwork` | `TIRE` base/ORM/normal 1K |
 | `WHEEL` | `MI_GT3_Wheel` | `M_GT3Coachwork` | `WHEEL` base/ORM/normal 1K |
 
-All material parameters are `BaseColorTex`, `MRTex`, `NormalTex` (and
+Texture inputs include `BaseColorTex`, `MRTex`, `NormalTex` (and
 `AOTex`, `EmissiveTex`, `OpacityScale`, `EmissiveStrength` for the masked /
-translucent parents). The runtime `ATourCarBody` loads the nine static
+translucent parents). The masked body exposes `ClearCoat` and `CoatRoughness`. Shared single-UV surfaces expose `MinRoughness`. The runtime `ATourCarBody` loads the nine static
 meshes, creates a dynamic instance of `MI_GT3_BrakeLight` for the
 `BRAKELIGHT` slot and drives its `EmissiveStrength` from `SetBrakeIntensity`
 (2.4 idle to 9.0 under braking).

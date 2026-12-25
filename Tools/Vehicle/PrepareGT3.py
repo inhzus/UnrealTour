@@ -23,6 +23,7 @@ What it does:
     Saved/GT3Vehicle/gt3_manifest.json with every measured dimension.
 """
 import argparse
+from array import array
 import json
 import math
 import sys
@@ -34,8 +35,6 @@ from mathutils import Matrix, Vector
 ROOT = Path(__file__).resolve().parents[2]
 MAT_ORDER = ["BODY", "CHASSIS", "GLASS", "BRAKELIGHT", "INTERIOR", "TIRE", "WHEEL"]
 MULTI_UV_MATERIALS = {"BODY", "INTERIOR"}
-CORNERS = [("FL", True, True), ("FR", True, False), ("RL", False, True), ("RR", False, False)]
-LEFT = {"LF": True, "LR": True, "RF": False, "RR": False}
 
 # Game vehicle constants (metres unless noted). Keep in sync with
 # Source/UnrealTour/Vehicle/TourVehicleRegistry.cpp and TourCarBody.h.
@@ -67,7 +66,7 @@ def parse_args():
     ap.add_argument("source", help="scene.gltf (or its package directory)")
     ap.add_argument("--out", default=str(ROOT / "Saved" / "GT3Vehicle"))
     ap.add_argument("--decimate", default="none", choices=["none", "balanced", "game"])
-    ap.add_argument("--materialize-decimation", action="store_true",
+    ap.add_argument("--plan-only", "--materialize-decimation", dest="plan_only", action="store_true",
                     help="Print the per-object decimation plan and exit.")
     return ap.parse_args(argv)
 
@@ -84,7 +83,6 @@ def mesh_bbox(obj):
 
 def classify_parent(chain):
     """Classify a mesh from its ancestor-empty names (nearest first)."""
-    parent = chain[0] if chain else ""
     full = "/".join(chain)
     corner = None
     for tag in ("LF", "RF", "LR", "RR"):
@@ -249,7 +247,7 @@ def main():
         ratio = decimate_ratio(d, tris)
         plan[obj.name] = {"parent": d["parent"], "tris": tris, "ratio": round(ratio, 4),
                           "target": int(round(tris * ratio))}
-    if args.materialize_decimation:
+    if args.plan_only:
         print(json.dumps(plan, indent=1))
         return
     if args.decimate != "none":
@@ -284,8 +282,6 @@ def main():
             layer.name = "UV" + str(i)
 
     # --- 6. Organize editable collections in GT3.blend ----------------------
-    for coll in list(bpy.data.collections):
-        pass
     coll_names = ["01 Shell", "02 Wheel FL", "02 Wheel FR", "02 Wheel RL", "02 Wheel RR",
                   "03 Brake FL", "03 Brake FR", "03 Brake RL", "03 Brake RR"]
     colls = {}
@@ -317,7 +313,9 @@ def main():
         mats_present.sort(key=lambda m: MAT_ORDER.index(m))
         n_uv = 4 if asset_name == "SM_GT3_Shell" else 1
         verts, faces, face_mats, loop_normals = [], [], [], []
-        uv_data = [[], [], [], []][:n_uv]
+        # The shell alone has 8.75M UV pairs. Keep contiguous float32
+        # buffers for foreach_set instead of building millions of tuples.
+        uv_data = [array("f") for _ in range(n_uv)]
         for d in objects:
             obj = d["object"]
             mat_idx = mats_present.index(d["slot"])
@@ -342,7 +340,7 @@ def main():
                     layer = uv_layers[min(layer_i, len(uv_layers) - 1)]
                     for k in range(3):
                         uv = layer.data[loops[k]].uv
-                        uv_data[layer_i].append((uv.x, uv.y))
+                        uv_data[layer_i].extend(uv)
         me = bpy.data.meshes.new(asset_name)
         me.from_pydata(verts, [], faces)
         for m in mats_present:
@@ -355,8 +353,7 @@ def main():
         me.update()
         for layer_i in range(n_uv):
             layer = me.uv_layers.new(name="UV" + str(layer_i))
-            flat = [c for uv in uv_data[layer_i] for c in uv]
-            layer.data.foreach_set("uv", flat)
+            layer.data.foreach_set("uv", uv_data[layer_i])
         me.normals_split_custom_set(loop_normals)
         me.update()
         ob = bpy.data.objects.new(asset_name, me)
@@ -401,6 +398,7 @@ def main():
 
     # --- 8. Save GT3.blend and the manifest ---------------------------------
     blend_path = out_dir / "GT3.blend"
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), check_existing=False, compress=False)
 
     def world_bounds(objects):
@@ -424,7 +422,7 @@ def main():
             tris += len(o.data.loop_triangles)
         material_stats[m] = {"objects": len(objs), "tris": tris}
     manifest = {
-        "source": str(src),
+        "source": src.name,
         "attribution": {
             "title": "Lamborghini Huracan GT3",
             "author": "toddeppe",
@@ -464,7 +462,7 @@ def main():
         "materials": material_stats,
         "assets": assets,
         "total_tris": sum(a["tris"] for a in assets),
-        "blend": str(blend_path),
+        "blend": blend_path.name,
     }
     (out_dir / "gt3_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print("GT3_MANIFEST " + json.dumps({k: manifest[k] for k in ("layout", "shell_dimensions_m", "total_tris", "decimate")}))

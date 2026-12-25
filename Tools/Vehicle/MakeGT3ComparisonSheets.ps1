@@ -4,7 +4,7 @@
 # photo (Wikimedia Commons, CC BY-SA; cropped to 16:9).
 param(
     [string]$RenderDir = (Join-Path $PSScriptRoot '..\..\Saved\GT3Vehicle\renders'),
-    [string]$RefDir = (Join-Path $PSScriptRoot '..\..\Saved\GT3Vehicle\refs'),
+    [string]$RefDir = (Join-Path $PSScriptRoot '..\..\Docs\GT3Vehicle\references'),
     [string]$OutDir = (Join-Path $PSScriptRoot '..\..\Docs\GT3Vehicle\comparisons')
 )
 $ErrorActionPreference = 'Stop'
@@ -26,21 +26,21 @@ function Draw-Fit($graphics, $image, [int]$x, [int]$y, [int]$w, [int]$h) {
 
 # name -> render file, reference file, crop (x, y, w, h) in the 1920x1440 reference, mirror, labels
 $sheets = @(
-    @{ name = 'side_right_vs_reference'; render = 'right_profile.jpg'; ref = 'ref_01.jpg'; crop = @(230, 480, 1360, 765); mirror = $false;
+    @{ name = 'side_right_vs_reference'; render = 'right_profile.jpg'; ref = 'ref_01_wgi23_02.jpg'; crop = @(210, 405, 1360, 765); mirror = $false;
        top = 'UnrealTour Blender render: right profile (Huracan GT3, Iron Dames #83; model by toddeppe, CC BY 4.0)';
-       bottom = 'Real reference: Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' },
-    @{ name = 'side_left_vs_reference'; render = 'left_profile.jpg'; ref = 'ref_01.jpg'; crop = @(230, 480, 1360, 765); mirror = $true;
+       bottom = 'Track photo - Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' },
+    @{ name = 'side_left_vs_reference'; render = 'left_profile.jpg'; ref = 'ref_01_wgi23_02.jpg'; crop = @(210, 405, 1360, 765); mirror = $true;
        top = 'UnrealTour Blender render: left profile (Huracan GT3, Iron Dames #83; model by toddeppe, CC BY 4.0)';
        bottom = 'Real reference (mirrored): Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, CC BY-SA 4.0; cropped, flipped)' },
-    @{ name = 'rear34_vs_reference'; render = 'rear34.jpg'; ref = 'ref_06.jpg'; crop = @(120, 550, 1680, 945); mirror = $false;
+    @{ name = 'rear34_vs_reference'; render = 'rear34.jpg'; ref = 'ref_04_wgi23_07.jpg'; crop = @(494, 480, 992, 558); mirror = $false;
        top = 'UnrealTour Blender render: rear three-quarter (Huracan GT3, Iron Dames #83; model by toddeppe, CC BY 4.0)';
-       bottom = 'Real reference: Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2024 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' },
-    @{ name = 'rear_vs_reference'; render = 'rear.jpg'; ref = 'ref_07.jpg'; crop = @(230, 640, 1360, 765); mirror = $false;
+       bottom = 'Track photo - Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' },
+    @{ name = 'rear_vs_reference'; render = 'rear.jpg'; ref = 'ref_04_wgi23_07.jpg'; crop = @(360, 437, 1136, 639); mirror = $false;
        top = 'UnrealTour Blender render: rear view (Huracan GT3, Iron Dames #83; model by toddeppe, CC BY 4.0)';
-       bottom = 'Real reference: Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2024 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' },
-    @{ name = 'front34_vs_reference'; render = 'front34.jpg'; ref = 'ref_03.jpg'; crop = @(400, 650, 700, 394); mirror = $false;
+       bottom = 'Track photo - Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' },
+    @{ name = 'front34_vs_reference'; render = 'front34.jpg'; ref = 'ref_03_wgi23_05.jpg'; crop = @(186, 503, 560, 315); mirror = $false;
        top = 'UnrealTour Blender render: front three-quarter (Huracan GT3, Iron Dames #83; model by toddeppe, CC BY 4.0)';
-       bottom = 'Real reference: Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' }
+       bottom = 'Track photo - Iron Dames Huracan GT3 EVO2 #83, Watkins Glen 2023 (SmackJam, Wikimedia Commons, CC BY-SA 4.0; cropped)' }
 )
 
 foreach ($s in $sheets) {
@@ -66,6 +66,9 @@ foreach ($s in $sheets) {
     $refImg = [System.Drawing.Image]::FromFile($refPath)
     try {
         $crop = $s.crop
+        if ($crop[0] + $crop[2] -gt $refImg.Width -or $crop[1] + $crop[3] -gt $refImg.Height) {
+            throw "Crop outside reference bounds for $($s.name)"
+        }
         if ($s.mirror) {
             $panel = New-Object System.Drawing.Bitmap($W, $H)
             $pg = [System.Drawing.Graphics]::FromImage($panel)
@@ -89,6 +92,7 @@ foreach ($s in $sheets) {
     $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]88)
     $outPath = Join-Path $OutDir ($s.name + '.jpg')
     $canvas.Save($outPath, $encoder, $params)
+    $params.Dispose()
     $canvas.Dispose()
     Write-Host "Wrote $outPath"
 }

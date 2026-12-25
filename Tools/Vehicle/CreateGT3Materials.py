@@ -19,6 +19,7 @@ the other materials sample everything on UV0. Normal maps are OpenGL-style in
 glTF, so Flip Green Channel is enabled on import for Unreal's DirectX layout.
 """
 from pathlib import Path
+import os
 import unreal as u
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -152,7 +153,11 @@ def build_coachwork_standard(tex):
     mr = tex_param(mat, "MRTex", tex[("CHASSIS", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
     nrm = tex_param(mat, "NormalTex", tex[("CHASSIS", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
     output(base, "BASE_COLOR", "RGB")
-    output(mr, "ROUGHNESS", "G")
+    floor = scalar(mat, "MinRoughness", .16, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
     output(mr, "METALLIC", "B")
     output(mr, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
@@ -167,6 +172,9 @@ def build_coachwork_multiuv(tex, name, masked):
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
     if masked:
         mat.set_editor_property("opacity_mask_clip_value", 0.333)
+        mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
+        output(scalar(mat, "ClearCoat", .38, -240, 620), "CUSTOM_DATA0")
+        output(scalar(mat, "CoatRoughness", .19, -240, 800), "CUSTOM_DATA1")
     material_key = "BODY" if masked else "INTERIOR"
     base = tex_param(mat, "BaseColorTex", tex[(material_key, "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
     mr = tex_param(mat, "MRTex", tex[(material_key, "MetallicRoughness")], 1, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
@@ -227,10 +235,12 @@ def build_instance(name, parent, tex, pairs, scalars=None):
 
 
 def main():
-    # Remove the temporary probe material folder if a previous probe created it.
-    if assets.does_directory_exist("/Game/Vehicle/GT3Probe"):
-        assets.delete_directory("/Game/Vehicle/GT3Probe")
-    tex = import_textures()
+    # Material-only rebuilds leave cooked texture inputs untouched.
+    if os.getenv("GT3_MATERIALS_ONLY") == "1":
+        tex = {(m, k): assets.load_asset(tex_path(m, k)) for m, k, _ in TEXTURES}
+        assert all(tex.values()), "Missing GT3 textures. Run the full import first."
+    else:
+        tex = import_textures()
     build_coachwork_standard(tex)
     build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
     build_coachwork_multiuv(tex, "M_GT3Interior", masked=False)
@@ -248,14 +258,13 @@ def main():
     build_instance("MI_GT3_Interior", interior_m, tex,
                    {k: ("INTERIOR", v) for k, v in common.items()})
     build_instance("MI_GT3_Tire", coachwork, tex,
-                   {k: ("TIRE", v) for k, v in common.items()})
+                   {k: ("TIRE", v) for k, v in common.items()}, {"MinRoughness": .54})
     build_instance("MI_GT3_Wheel", coachwork, tex,
                    {k: ("WHEEL", v) for k, v in common.items()})
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
-    glass_pairs["AOTex"] = ("GLASS", "MetallicRoughness")
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
     build_instance("MI_GT3_Glass", glass_m, tex, glass_pairs,
-                   {"OpacityScale": 1.0, "EmissiveStrength": 1.2})
+                   {"OpacityScale": .91, "EmissiveStrength": 1.05})
     build_instance("MI_GT3_BrakeLight", glass_m, tex, glass_pairs,
                    {"OpacityScale": 1.0, "EmissiveStrength": 2.4})
     u.log("[CreateGT3Materials] All GT3 textures and materials created.")

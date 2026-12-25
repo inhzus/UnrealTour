@@ -78,3 +78,13 @@ the #83 livery with Michelin tire markings.
   `Docs/PhysicsUpgrade.md`, `Docs/BrakingResults.md`,
   `Docs/DrivetrainAeroModel.md`, `Docs/UltraRuntime.md`.
 - Sketchfab tooling and policy: `Tools/Sketchfab/README.md`.
+
+## Comparison sheets
+
+The profile sheets use ref_01 (mirrored for the left view), the front
+three-quarter sheet uses ref_03 and both rear sheets use ref_04. The latter
+shows a rear quarter. The cropped SmackJam photographs retain
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+Use them to compare stance, wing placement and livery, allowing for the
+different perspective and focal length. The upper panels are Blender views
+of toddeppe's model under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

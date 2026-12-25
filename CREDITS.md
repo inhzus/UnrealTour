@@ -102,7 +102,9 @@ The source carries the Iron Dames #83 livery. UnrealTour normalised the
 model to a 2.65 m wheelbase and 42/58 layout, split it into a body shell,
 four centre-lock wheels (tire, rim, hub, rotor and nut) and four calipers,
 resized the secondary PBR maps to 1K, created Unreal coachwork/glass
-materials with a dedicated brake-light slot, and added the GT3 physics and
+materials with a dedicated brake-light slot, added a masked clear coat,
+adjusted rubber roughness and glazing opacity, relit the studio views,
+and added the GT3 physics and
 HUD profile. See [Docs/GT3Vehicle/Vehicle.md](Docs/GT3Vehicle/Vehicle.md)
 for the processing notes, and [Docs/GT3Vehicle/SketchfabEvaluation.md](Docs/GT3Vehicle/SketchfabEvaluation.md)
 for the candidate comparison. The Iron Dames livery, team names and sponsor

@@ -11,7 +11,7 @@ Blender's bundled Python:
       -P Tools/Vehicle/PrepareGT3Textures.py
 """
 from pathlib import Path
-import shutil
+import argparse
 import sys
 
 import bpy
@@ -46,27 +46,33 @@ NON_COLOR_MAPS = {"MetallicRoughness", "Normal"}
 
 
 def main():
-    if not SRC_DIR.is_dir():
-        raise FileNotFoundError(SRC_DIR)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=SRC_DIR)
+    parser.add_argument("--out", type=Path, default=OUT_DIR)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    args.source = args.source.resolve()
+    args.out = args.out.resolve()
+    missing = [name for _, _, name, _ in TEX_PLAN if not (args.source / name).is_file()]
+    if missing:
+        raise FileNotFoundError(f"Missing textures in {args.source}: {missing}")
+    args.out.mkdir(parents=True, exist_ok=True)
     for material, map_name, src_name, size in TEX_PLAN:
-        src = SRC_DIR / src_name
-        if not src.is_file():
-            raise FileNotFoundError(src)
-        dst = OUT_DIR / f"T_GT3_{material}_{map_name}.png"
+        src = args.source / src_name
+        dst = args.out / f"T_GT3_{material}_{map_name}.png"
         img = bpy.data.images.load(str(src), check_existing=False)
         try:
             img.colorspace_settings.name = "Non-Color" if map_name in NON_COLOR_MAPS else "sRGB"
             w, h = int(img.size[0]), int(img.size[1])
             if max(w, h) > size:
-                img.scale(size, size)
+                scale = size / max(w, h)
+                img.scale(round(w * scale), round(h * scale))
             img.filepath_raw = str(dst)
             img.file_format = "PNG"
             img.save()
             print(f"TEX {dst.name}: {w}x{h} -> {int(img.size[0])}x{int(img.size[1])} ({dst.stat().st_size} bytes)")
         finally:
             bpy.data.images.remove(img)
-    print(f"Prepared {len(TEX_PLAN)} textures in {OUT_DIR}")
+    print(f"Prepared {len(TEX_PLAN)} textures in {args.out}")
 
 
 if __name__ == "__main__":

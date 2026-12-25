@@ -21,22 +21,22 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Camera views: name -> (location, look-at target, focal length mm)
 VIEWS = {
-    "front34": ((6.0, 5.2, 2.1), (0.35, 0.0, 0.55), 58),
-    "rear34": ((-5.6, 5.0, 2.0), (0.10, 0.0, 0.55), 58),
+    "front34": ((6.0, 5.2, 2.1), (0.35, 0.0, 0.55), 49),
+    "rear34": ((-5.6, 5.0, 2.0), (0.10, 0.0, 0.55), 49),
     "left_profile": ((0.35, 10.2, 1.0), (0.35, 0.0, 0.62), 65),
     "right_profile": ((0.35, -10.2, 1.0), (0.35, 0.0, 0.62), 65),
-    "front": ((9.4, 0.0, 0.85), (0.35, 0.0, 0.58), 75),
-    "rear": ((-9.3, 0.0, 0.85), (-0.10, 0.0, 0.58), 75),
+    "front": ((9.4, 0.0, 0.85), (0.35, 0.0, 0.58), 88),
+    "rear": ((-9.3, 0.0, 0.85), (-0.10, 0.0, 0.58), 88),
     "top": ((0.35, 0.02, 12.0), (0.35, 0.0, 0.50), 60),
-    "low_front": ((6.8, 1.8, 0.55), (1.0, 0.0, 0.45), 62),
-    "low_rear": ((-6.0, -2.1, 0.60), (-1.0, 0.0, 0.45), 62),
-    "wheel_front": ((2.35, 2.45, 0.55), (1.537, 0.80, 0.34), 85),
-    "wheel_rear": ((-0.35, 2.35, 0.60), (-1.113, 0.80, 0.34), 85),
-    "caliper": ((2.15, 2.25, 0.50), (1.50, 0.80, 0.31), 120),
-    "wing": ((-3.6, 1.8, 1.9), (-1.6, 0.0, 1.02), 75),
-    "rear_detail": ((-4.3, 0.0, 0.75), (-1.85, 0.0, 0.45), 70),
-    "front_detail": ((4.4, 1.0, 0.80), (1.9, 0.0, 0.50), 70),
-    "roof_side": ((0.3, 4.4, 2.3), (0.1, 0.0, 0.72), 80),
+    "low_front": ((6.8, 1.8, 0.55), (1.0, 0.0, 0.55), 49),
+    "low_rear": ((-6.0, -2.1, 0.60), (-1.0, 0.0, 0.55), 49),
+    "wheel_front": ((2.35, 2.45, 0.55), (1.537, 0.80, 0.34), 40),
+    "wheel_rear": ((-0.35, 2.35, 0.60), (-1.113, 0.80, 0.34), 40),
+    "caliper": ((2.15, 2.25, 0.50), (1.50, 0.80, 0.31), 77),
+    "wing": ((-3.6, 1.8, 1.9), (-1.6, 0.0, 1.02), 38),
+    "rear_detail": ((-4.3, 0.0, 0.75), (-1.85, 0.0, 0.54), 41),
+    "front_detail": ((4.4, 1.0, 0.80), (1.9, 0.0, 0.50), 45),
+    "roof_side": ((0.3, 4.4, 2.3), (0.1, 0.0, 0.72), 61),
 }
 VIEW_SETS = {
     "all": list(VIEWS.keys()),
@@ -71,7 +71,18 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(args.blend))
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
+    prefs = bpy.context.preferences.addons["cycles"].preferences
     scene.cycles.device = "CPU"
+    try:
+        prefs.compute_device_type = "OPTIX"
+        prefs.refresh_devices()
+        for device in prefs.devices:
+            device.use = device.type == "OPTIX"
+            if device.use:
+                scene.cycles.device = "GPU"
+    except TypeError:
+        pass  # CPU fallback on non-NVIDIA hosts
+    scene.render.use_persistent_data = True
     scene.cycles.samples = args.samples
     scene.cycles.use_denoising = True
     scene.cycles.max_bounces = 6
@@ -82,13 +93,13 @@ def main():
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = False
     scene.render.image_settings.file_format = "JPEG"
-    scene.render.image_settings.quality = 92
+    scene.render.image_settings.quality = 97
     scene.view_settings.view_transform = "AgX"
     try:
         scene.view_settings.look = "AgX - Medium High Contrast"
     except Exception:
         pass
-    scene.view_settings.exposure = 0.65
+    scene.view_settings.exposure = -1.45
 
     # World: soft dark grey studio gradient
     world = bpy.data.worlds.new("GT3Studio")
@@ -96,37 +107,59 @@ def main():
     world.use_nodes = True
     bg = world.node_tree.nodes["Background"]
     bg.inputs["Color"].default_value = (0.045, 0.05, 0.06, 1.0)
-    bg.inputs["Strength"].default_value = 0.75
+    bg.inputs["Strength"].default_value = 2.5
 
-    # Studio floor
-    bpy.ops.mesh.primitive_plane_add(size=60.0, location=(0.0, 0.0, -0.004))
-    ground = bpy.context.object
-    ground.name = "StudioFloor"
-    gm = bpy.data.materials.new("StudioFloorMat")
+    # Seamless circular cove for every azimuth. Inward normals on the sweep.
+    rings = [(8 + 3 * math.sin(i * math.pi / 48), 3 - 3 * math.cos(i * math.pi / 48))
+             for i in range(25)] + [(11, 20)]
+    count = 128
+    verts = [(r * math.cos(math.tau * i / count), r * math.sin(math.tau * i / count), z - .001)
+             for r, z in rings for i in range(count)]
+    faces = [tuple(range(count))]
+    for row in range(len(rings) - 1):
+        for i in range(count):
+            a, b = row * count + i, row * count + (i + 1) % count
+            faces.append((b, a, a + count, b + count))
+    mesh = bpy.data.meshes.new("Cove")
+    mesh.from_pydata(verts, [], faces)
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    ground = bpy.data.objects.new("Cove", mesh)
+    scene.collection.objects.link(ground)
+    gm = bpy.data.materials.new("Graphite")
     gm.use_nodes = True
     gb = gm.node_tree.nodes["Principled BSDF"]
-    gb.inputs["Base Color"].default_value = (0.035, 0.037, 0.041, 1.0)
-    gb.inputs["Roughness"].default_value = 0.32
-    ground.data.materials.append(gm)
+    gb.inputs["Base Color"].default_value = (.043, .051, .064, 1)
+    gb.inputs["Roughness"].default_value = .37
+    mesh.materials.append(gm)
 
-    def add_area(name, loc, rot_deg, energy, size, color=(1.0, 1.0, 1.0)):
+    for mat in bpy.data.materials:
+        if not mat.node_tree or not mat.name.upper().startswith("BODY"):
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type == "BSDF_PRINCIPLED":
+                node.inputs["Coat Weight"].default_value = .38
+                node.inputs["Coat Roughness"].default_value = .19
+
+    def panel(name, loc, energy, width, height, color=(1, 1, 1), aim=(0, 0, .5)):
         data = bpy.data.lights.new(name, "AREA")
-        data.energy = energy
-        data.size = size
-        data.color = color
+        data.energy, data.color = energy, color
+        data.shape, data.size, data.size_y = "RECTANGLE", width, height
+        data.specular_factor = .55
         obj = bpy.data.objects.new(name, data)
         scene.collection.objects.link(obj)
         obj.location = loc
-        obj.rotation_euler = [math.radians(a) for a in rot_deg]
-        return obj
+        obj.rotation_euler = (Vector(aim) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
 
-    # Large soft boxes: key front-left, fill right, rim behind, overhead, low bounce
-    add_area("KeyLight", (4.8, 5.6, 6.8), (-48, 0, 140), 2600, 6.0, (1.0, 0.98, 0.95))
-    add_area("FillLight", (1.5, -6.2, 4.2), (-55, 0, -15), 1300, 6.0, (0.86, 0.91, 1.0))
-    add_area("RimLight", (-6.5, 2.8, 5.0), (-55, 0, 250), 2200, 5.0, (1.0, 0.97, 0.94))
-    add_area("TopLight", (0.3, 0.0, 8.2), (0, 0, 0), 1500, 7.0)
-    add_area("RearLight", (-5.5, -3.5, 3.2), (-65, 0, -140), 900, 4.0, (0.9, 0.94, 1.0))
-    add_area("FrontBounce", (6.5, 0.0, 1.2), (-80, 0, 90), 450, 3.0)
+    cool = (.78, .87, 1)
+    panel("Roof ribbon", (.4, -1, 5), 650, 6, 1.3)
+    panel("Key", (5, 3, 4), 760, 4, 2, (1, .95, .88))
+    panel("Wing", (-5, 2, 3), 850, 3, 1)
+    panel("Shoulder", (0, -4, 2.8), 900, 7, .6, cool)
+    panel("Sill", (0, 4, 1), 270, 5, 1.4, cool)
+    panel("Diffuser", (-5, -1, .8), 370, 3, 1.3)
+    panel("Splitter", (5, -2, 1), 290, 3, .8)
+    panel("Sweep", (0, 0, 5), 380, 5, 3, cool, (-6, -6, 2))
 
     cam_data = bpy.data.cameras.new("GT3Cam")
     cam = bpy.data.objects.new("GT3Cam", cam_data)
@@ -134,9 +167,11 @@ def main():
     scene.camera = cam
     cam.data.sensor_width = 36.0
 
-    names = view_sets = VIEW_SETS.get(args.views, None)
-    if view_sets is None:
-        names = [v.strip() for v in args.views.split(",") if v.strip() in VIEWS]
+    names = VIEW_SETS.get(args.views)
+    if names is None:
+        names = [v.strip() for v in args.views.split(",")]
+        if not set(names) <= VIEWS.keys():
+            raise ValueError(f"Unknown views: {set(names) - VIEWS.keys()}")
     for name in names:
         loc, target, lens = VIEWS[name]
         look_at(cam, loc, target, lens)

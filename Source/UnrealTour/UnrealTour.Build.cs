@@ -16,7 +16,7 @@ public class UnrealTour : ModuleRules
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent" });
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
-            PublicSystemLibraries.Add("dxgi.lib");
+            PublicSystemLibraries.AddRange(new[] { "dxgi.lib", "dinput8.lib", "dxguid.lib" });
         }
         if (Target.bBuildEditor)
         {

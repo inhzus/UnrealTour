@@ -483,56 +483,272 @@ void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
 	}
 }
 
-void FTourLookDev::ApplyUpscaling(const TourSettings::FUpscaling& Options)
+namespace
+{
+#if TOUR_WITH_NVIDIA
+	FString DescribeDlssSupport(UDLSSSupport Support)
+	{
+		switch (Support)
+		{
+		case UDLSSSupport::Supported: return FString();
+		case UDLSSSupport::NotSupportedIncompatibleHardware: return TEXT("Requires an NVIDIA RTX GPU");
+		case UDLSSSupport::NotSupportedDriverOutOfDate: return TEXT("NVIDIA driver update required");
+		case UDLSSSupport::NotSupportedOperatingSystemOutOfDate: return TEXT("Windows 10 1709+ 64-bit required");
+		case UDLSSSupport::NotSupportedByPlatformAtBuildTime: return TEXT("Unsupported on this platform");
+		case UDLSSSupport::NotSupportedIncompatibleAPICaptureToolActive: return TEXT("Disabled while a GPU capture tool is active");
+		default: return TEXT("Not supported on this system");
+		}
+	}
+
+	FString DescribeStreamlineSupport(EStreamlineFeatureSupport Support)
+	{
+		switch (Support)
+		{
+		case EStreamlineFeatureSupport::Supported: return FString();
+		case EStreamlineFeatureSupport::NotSupportedIncompatibleHardware: return TEXT("Requires a supported NVIDIA RTX GPU");
+		case EStreamlineFeatureSupport::NotSupportedDriverOutOfDate: return TEXT("NVIDIA driver update required");
+		case EStreamlineFeatureSupport::NotSupportedOperatingSystemOutOfDate: return TEXT("Newer Windows version required");
+		case EStreamlineFeatureSupport::NotSupportedHardewareSchedulingDisabled: return TEXT("Requires Windows Hardware-Accelerated GPU Scheduling (HAGS)");
+		case EStreamlineFeatureSupport::NotSupportedByRHI: return TEXT("Requires DX12 RHI");
+		case EStreamlineFeatureSupport::NotSupportedByPlatformAtBuildTime: return TEXT("Unsupported on this platform");
+		case EStreamlineFeatureSupport::NotSupportedIncompatibleAPICaptureToolActive: return TEXT("Disabled while a GPU capture tool is active");
+		default: return TEXT("Not supported on this system");
+		}
+	}
+#endif
+
+	bool IsRealTimePresentSession()
+	{
+		return !GUsingNullRHI && FApp::IsGame() &&
+			!FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) &&
+			!FApp::IsBenchmarking() && !FApp::UseFixedTimeStep();
+	}
+}
+
+TourSettings::FUpscalingCapabilities FTourLookDev::QueryUpscalingCapabilities()
+{
+	TourSettings::FUpscalingCapabilities Caps;
+	Caps.bNvidiaPluginsCompiled = (TOUR_WITH_NVIDIA != 0);
+	Caps.bRealTimePresent = IsRealTimePresentSession();
+
+	if (GUsingNullRHI || !FApp::IsGame())
+	{
+		const FString Reason = TEXT("Unavailable in headless / null-RHI mode");
+		Caps.DlssUnavailableReason = Reason;
+		Caps.RayReconstructionUnavailableReason = Reason;
+		Caps.ReflexUnavailableReason = Reason;
+		Caps.FrameGenerationUnavailableReason = Reason;
+		return Caps;
+	}
+
+#if TOUR_WITH_NVIDIA
+	const UDLSSSupport DlssSupport = UDLSSLibrary::QueryDLSSSupport();
+	Caps.bDlssAvailable = (DlssSupport == UDLSSSupport::Supported);
+	if (Caps.bDlssAvailable)
+	{
+		Caps.bDlssQualitySupported = UDLSSLibrary::IsDLSSModeSupported(UDLSSMode::Quality);
+		Caps.bDlssBalancedSupported = UDLSSLibrary::IsDLSSModeSupported(UDLSSMode::Balanced);
+		Caps.bDlssPerformanceSupported = UDLSSLibrary::IsDLSSModeSupported(UDLSSMode::Performance);
+		if (!Caps.bDlssQualitySupported && !Caps.bDlssBalancedSupported && !Caps.bDlssPerformanceSupported)
+		{
+			Caps.bDlssAvailable = false;
+			Caps.DlssUnavailableReason = TEXT("No DLSS quality modes reported supported");
+		}
+	}
+	else
+	{
+		Caps.DlssUnavailableReason = DescribeDlssSupport(DlssSupport);
+	}
+
+	if (!UDLSSLibrary::IsRayTracingAvailable())
+	{
+		Caps.bRayReconstructionAvailable = false;
+		Caps.RayReconstructionUnavailableReason = TEXT("Requires hardware ray tracing");
+	}
+	else
+	{
+		const UDLSSSupport RrSupport = UDLSSLibrary::QueryDLSSRRSupport();
+		Caps.bRayReconstructionAvailable = Caps.bDlssAvailable && (RrSupport == UDLSSSupport::Supported);
+		if (!Caps.bRayReconstructionAvailable)
+		{
+			Caps.RayReconstructionUnavailableReason = !Caps.bDlssAvailable
+				? Caps.DlssUnavailableReason
+				: DescribeDlssSupport(RrSupport);
+		}
+	}
+
+	if (!Caps.bRealTimePresent)
+	{
+		const FString Reason = TEXT("Disabled in offscreen or fixed-timestep benchmark mode");
+		Caps.bReflexAvailable = false;
+		Caps.ReflexUnavailableReason = Reason;
+		Caps.bFrameGenerationAvailable = false;
+		Caps.FrameGenerationUnavailableReason = Reason;
+	}
+	else
+	{
+		const EStreamlineFeatureSupport ReflexSupport = UStreamlineLibraryReflex::QueryReflexSupport();
+		Caps.bReflexAvailable = (ReflexSupport == EStreamlineFeatureSupport::Supported);
+		if (!Caps.bReflexAvailable)
+		{
+			Caps.ReflexUnavailableReason = DescribeStreamlineSupport(ReflexSupport);
+		}
+
+		const EStreamlineFeatureSupport FgSupport = UStreamlineLibraryDLSSG::QueryDLSSGSupport();
+		if (!Caps.bReflexAvailable)
+		{
+			Caps.bFrameGenerationAvailable = false;
+			Caps.FrameGenerationUnavailableReason = FString::Printf(TEXT("Requires NVIDIA Reflex (%s)"), *Caps.ReflexUnavailableReason);
+		}
+		else if (FgSupport != EStreamlineFeatureSupport::Supported)
+		{
+			Caps.bFrameGenerationAvailable = false;
+			Caps.FrameGenerationUnavailableReason = DescribeStreamlineSupport(FgSupport);
+		}
+		else
+		{
+			Caps.bFg2xSupported = UStreamlineLibraryDLSSG::IsDLSSGModeSupported(EStreamlineDLSSGMode::On2X);
+			Caps.bFg3xSupported = UStreamlineLibraryDLSSG::IsDLSSGModeSupported(EStreamlineDLSSGMode::On3X);
+			Caps.bFg4xSupported = UStreamlineLibraryDLSSG::IsDLSSGModeSupported(EStreamlineDLSSGMode::On4X);
+			Caps.bFrameGenerationAvailable = Caps.bFg2xSupported || Caps.bFg3xSupported || Caps.bFg4xSupported;
+			if (!Caps.bFrameGenerationAvailable)
+			{
+				Caps.FrameGenerationUnavailableReason = TEXT("No DLSS Frame Generation multipliers supported on this GPU");
+			}
+		}
+	}
+#else
+	Caps.DlssUnavailableReason = TEXT("NVIDIA DLSS plugins not installed in this build (using native TSR)");
+	Caps.RayReconstructionUnavailableReason = TEXT("NVIDIA DLSS plugins not installed in this build");
+	Caps.ReflexUnavailableReason = TEXT("NVIDIA Streamline Reflex plugin not installed in this build");
+	Caps.FrameGenerationUnavailableReason = TEXT("NVIDIA Streamline Frame Generation plugin not installed in this build");
+#endif
+	return Caps;
+}
+
+TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSettings::FUpscaling& Options, bool bRuntimeSwitch)
 {
 	using TourSettings::EUpscaler;
-	if (GUsingNullRHI || !FApp::IsGame()) return;
-	const bool bRequested = Options.Mode == EUpscaler::DlssQuality || Options.Mode == EUpscaler::DlssBalanced;
-	float Scale = Options.Mode == EUpscaler::TsrQuality ? 75.f : Options.Mode == EUpscaler::TsrBalanced ? 67.f : 100.f;
+	TourSettings::FUpscalingApplyResult Result;
+	const bool bRequestedDlss = TourSettings::IsDlssUpscaler(Options.Mode);
+	float Scale = Options.Mode == EUpscaler::TsrQuality ? 75.f
+		: Options.Mode == EUpscaler::TsrBalanced ? 67.f : 100.f;
+
+	if (GUsingNullRHI || !FApp::IsGame())
+	{
+		Result.AppliedMode = bRequestedDlss ? EUpscaler::Native : Options.Mode;
+		Result.AppliedScreenPercentage = bRequestedDlss ? 100.f : Scale;
+		Result.StatusMessage = bRequestedDlss
+			? TEXT("TSR Native (100%) - DLSS unavailable in headless mode")
+			: FString::Printf(TEXT("TSR (%.0f%%)"), Result.AppliedScreenPercentage);
+		return Result;
+	}
+
 	bool bDlss = false, bRR = false, bReflex = false;
 	int32 Multiplier = 0;
 #if TOUR_WITH_NVIDIA
-	const UDLSSMode Mode = Options.Mode == EUpscaler::DlssBalanced ? UDLSSMode::Balanced : UDLSSMode::Quality;
-	bool bSupported = false, bFixed = false;
-	float MinScale, MaxScale, DeprecatedSharpness;
-	// Only Auto uses the output resolution. Ask NGX for the named mode's scale.
-	if (bRequested)
+	if (bRequestedDlss)
+	{
+		const UDLSSMode Mode = Options.Mode == EUpscaler::DlssPerformance ? UDLSSMode::Performance
+			: Options.Mode == EUpscaler::DlssBalanced ? UDLSSMode::Balanced : UDLSSMode::Quality;
+		bool bSupported = false, bFixed = false;
+		float MinScale = 0.f, MaxScale = 0.f, DeprecatedSharpness = 0.f;
+		// Only Auto uses the output resolution. Ask NGX for the named mode's scale.
 		UDLSSLibrary::GetDLSSModeInformation(Mode, FVector2D::ZeroVector, bSupported, Scale,
 			bFixed, MinScale, MaxScale, DeprecatedSharpness);
-	if (bSupported && Scale > 0.f)
-	{
-		IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset"))->Set(13, ECVF_SetByCode);
-		UDLSSLibrary::EnableDLSS(true);
-		bDlss = UDLSSLibrary::IsDLSSEnabled();
-		if (bDlss && Options.bRayReconstruction && UDLSSLibrary::IsRayTracingAvailable() && UDLSSLibrary::IsDLSSRRSupported())
+		if (bSupported && Scale > 0.f)
 		{
-			UDLSSLibrary::EnableDLSSRR(true);
-			bRR = UDLSSLibrary::IsDLSSRREnabled();
+			if (IConsoleVariable* PresetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset")))
+				PresetVar->Set(13, ECVF_SetByCode);
+			UDLSSLibrary::EnableDLSS(true);
+			bDlss = UDLSSLibrary::IsDLSSEnabled();
+			if (bDlss && Options.bRayReconstruction && UDLSSLibrary::IsRayTracingAvailable() && UDLSSLibrary::IsDLSSRRSupported())
+			{
+				UDLSSLibrary::EnableDLSSRR(true);
+				bRR = UDLSSLibrary::IsDLSSRREnabled();
+			}
+			else
+			{
+				UDLSSLibrary::EnableDLSSRR(false);
+			}
+		}
+		else
+		{
+			UDLSSLibrary::EnableDLSSRR(false);
+			UDLSSLibrary::EnableDLSS(false);
 		}
 	}
+	else
+	{
+		// Explicitly disable DLSS when switching back to native/TSR at runtime.
+		UDLSSLibrary::EnableDLSSRR(false);
+		UDLSSLibrary::EnableDLSS(false);
+	}
+
 	// UE bypasses Reflex's max tick rate handler with fixed time. Streamline
 	// would assert eFailReflexNotDetectedAtRuntime after ~200 presents.
-	const bool bPresent = !FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) &&
-		!FApp::IsBenchmarking() && !FApp::UseFixedTimeStep();
-	if (bPresent && (Options.bReflex || Options.FrameGeneration) && UStreamlineLibraryReflex::IsReflexSupported())
+	const bool bPresent = IsRealTimePresentSession();
+	const bool bWantReflex = bPresent && (Options.bReflex || Options.FrameGeneration > 0);
+	const bool bWantFG = bPresent && Options.FrameGeneration >= 2 && Options.FrameGeneration <= 4;
+
+	// Disable Frame Generation BEFORE disabling Reflex so Streamline never sees FG without Reflex.
+	if (!bWantFG && UStreamlineLibraryDLSSG::IsDLSSGSupported())
 	{
-		UStreamlineLibraryReflex::SetReflexMode(EStreamlineReflexMode::Enabled);
-		bReflex = UStreamlineLibraryReflex::GetReflexMode() != EStreamlineReflexMode::Off;
+		UStreamlineLibraryDLSSG::SetDLSSGMode(EStreamlineDLSSGMode::Off);
 	}
-	if (bPresent && bReflex && Options.FrameGeneration && UStreamlineLibraryDLSSG::IsDLSSGSupported())
+
+	if (UStreamlineLibraryReflex::IsReflexSupported())
 	{
-		const auto FG = Options.FrameGeneration == 4 ? EStreamlineDLSSGMode::On4X :
-			Options.FrameGeneration == 3 ? EStreamlineDLSSGMode::On3X : EStreamlineDLSSGMode::On2X;
+		if (bWantReflex)
+		{
+			UStreamlineLibraryReflex::SetReflexMode(EStreamlineReflexMode::Enabled);
+			bReflex = UStreamlineLibraryReflex::GetReflexMode() != EStreamlineReflexMode::Off;
+		}
+		else
+		{
+			UStreamlineLibraryReflex::SetReflexMode(EStreamlineReflexMode::Off);
+		}
+	}
+
+	if (bWantFG && bReflex && UStreamlineLibraryDLSSG::IsDLSSGSupported())
+	{
+		const auto FG = Options.FrameGeneration == 4 ? EStreamlineDLSSGMode::On4X
+			: Options.FrameGeneration == 3 ? EStreamlineDLSSGMode::On3X : EStreamlineDLSSGMode::On2X;
 		if (UStreamlineLibraryDLSSG::IsDLSSGModeSupported(FG))
 		{
 			UStreamlineLibraryDLSSG::SetDLSSGMode(FG);
 			if (UStreamlineLibraryDLSSG::GetDLSSGMode() == FG) Multiplier = Options.FrameGeneration;
 		}
+		else
+		{
+			UStreamlineLibraryDLSSG::SetDLSSGMode(EStreamlineDLSSGMode::Off);
+		}
 	}
 #endif
-	if (bRequested && !bDlss) Scale = 100.f;
-	if (Options.Mode != EUpscaler::Native)
-		IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"))->Set(Scale, ECVF_SetByCode);
-	UE_LOG(LogTemp, Display, TEXT("TOUR upscaler=%s scale=%.2f RR=%d Reflex=%d FG=%d"),
-		bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale, bRR, bReflex, Multiplier);
+	if (bRequestedDlss && !bDlss) Scale = 100.f;
+	if (bRuntimeSwitch || Options.Mode != EUpscaler::Native || bDlss)
+	{
+		if (IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
+			ScreenPct->Set(Scale, ECVF_SetByCode);
+	}
+
+	Result.AppliedMode = (bRequestedDlss && !bDlss) ? EUpscaler::Native : Options.Mode;
+	Result.AppliedScreenPercentage = Scale;
+	Result.bDlssActive = bDlss;
+	Result.bRayReconstructionActive = bRR;
+	Result.bReflexActive = bReflex;
+	Result.AppliedFrameGeneration = Multiplier;
+	Result.bRequiresRestart = false;
+
+	TArray<FString> Parts;
+	Parts.Add(FString::Printf(TEXT("%s (%.0f%%)"), bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale));
+	if (bRR) Parts.Add(TEXT("RR"));
+	if (bReflex) Parts.Add(TEXT("Reflex"));
+	if (Multiplier > 0) Parts.Add(FString::Printf(TEXT("FG %dx"), Multiplier));
+	if (bRequestedDlss && !bDlss) Parts.Add(TEXT("DLSS fallback to TSR"));
+	Result.StatusMessage = FString::Join(Parts, TEXT(" + "));
+
+	UE_LOG(LogTemp, Display, TEXT("TOUR upscaler=%s scale=%.2f RR=%d Reflex=%d FG=%d runtime=%d"),
+		bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale, bRR, bReflex, Multiplier, bRuntimeSwitch ? 1 : 0);
+	return Result;
 }

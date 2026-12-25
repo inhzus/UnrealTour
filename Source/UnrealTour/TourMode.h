@@ -128,6 +128,7 @@ public:
     // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
     TourSettings::FTourSettings Settings;
     TourSettings::FTourSettingsMenu SettingsMenu;
+    TourSettings::FUpscalingApplyResult LastUpscalingApply;
     FString SettingsPath;
     FString SettingsStatus;
     float SettingsStatusUntil=0.f;

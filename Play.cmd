@@ -18,4 +18,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" "%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor.exe" "%~dp0UnrealTour.uproject" -game -fullscreen -NoSplash -NoLiveCoding %*
+rem Launches directly into the Main Menu (choose car, track, race mode/AI count,
+rem and DLSS/Reflex/Frame Gen in Settings). Pass -TourDirect for quick dev grid start.
+start "" "%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor.exe" "%~dp0UnrealTour.uproject" -game -fullscreen -NoSplash -NoLiveCoding -TourMenu %*

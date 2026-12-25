@@ -8,16 +8,66 @@ namespace TourUltra { struct FVehicleState; }
 // Defaults reproduce the existing gameplay/visual/audio behaviour exactly.
 namespace TourSettings
 {
-    enum class EUpscaler : uint8 { Native, TsrQuality, TsrBalanced, DlssQuality, DlssBalanced };
+    enum class EUpscaler : uint8 { Native, TsrQuality, TsrBalanced, DlssQuality, DlssBalanced, DlssPerformance };
     struct FUpscaling
     {
         EUpscaler Mode = EUpscaler::Native;
         bool bRayReconstruction = false;
         bool bReflex = false;
-        int32 FrameGeneration = 0;
+        int32 FrameGeneration = 0; // 0 = Off, 2 = 2x, 3 = 3x, 4 = 4x
+
+        bool operator==(const FUpscaling& Other) const
+        {
+            return Mode == Other.Mode && bRayReconstruction == Other.bRayReconstruction &&
+                bReflex == Other.bReflex && FrameGeneration == Other.FrameGeneration;
+        }
+        bool operator!=(const FUpscaling& Other) const { return !(*this == Other); }
     };
+
+    struct FUpscalingCapabilities
+    {
+        bool bNvidiaPluginsCompiled = false;
+        bool bDlssAvailable = false;
+        bool bDlssQualitySupported = false;
+        bool bDlssBalancedSupported = false;
+        bool bDlssPerformanceSupported = false;
+        bool bRayReconstructionAvailable = false;
+        bool bReflexAvailable = false;
+        bool bFrameGenerationAvailable = false;
+        bool bFg2xSupported = false;
+        bool bFg3xSupported = false;
+        bool bFg4xSupported = false;
+        bool bRealTimePresent = false;
+        FString DlssUnavailableReason;
+        FString RayReconstructionUnavailableReason;
+        FString ReflexUnavailableReason;
+        FString FrameGenerationUnavailableReason;
+    };
+
+    struct FUpscalingApplyResult
+    {
+        EUpscaler AppliedMode = EUpscaler::Native;
+        float AppliedScreenPercentage = 100.f;
+        bool bDlssActive = false;
+        bool bRayReconstructionActive = false;
+        bool bReflexActive = false;
+        int32 AppliedFrameGeneration = 0;
+        bool bRequiresRestart = false;
+        FString StatusMessage;
+    };
+
+    bool IsDlssUpscaler(EUpscaler Mode);
+    FUpscaling ReadDefaultGameUpscaling();
     FUpscaling ResolveUpscaling(const TCHAR* Args, const FUpscaling& Defaults = {});
     FUpscaling ReadUpscaling();
+
+    FUpscalingCapabilities QueryUpscalingCapabilities();
+    bool IsDLSSAvailable(FString* OutReason = nullptr);
+    bool IsRRAvailable(FString* OutReason = nullptr);
+    bool IsFGAvailable(FString* OutReason = nullptr);
+    bool IsReflexAvailable(FString* OutReason = nullptr);
+    bool IsUpscalerModeAvailable(EUpscaler Mode, FString* OutReason = nullptr);
+    bool IsFGMultiplierAvailable(int32 Multiplier, FString* OutReason = nullptr);
 
     enum class EPhysicsMode : uint8 { Overhaul = 0, Compat = 1 };
     enum class EAIDifficulty : uint8 { Low = 0, Medium = 1, High = 2 };
@@ -61,6 +111,10 @@ namespace TourSettings
         Quality,
         Reflections,
         Clouds,
+        Upscaler,
+        Reflex,
+        RayReconstruction,
+        FrameGeneration,
         AudioMaster,
         AudioEngine,
         AudioTires,
@@ -107,6 +161,11 @@ namespace TourSettings
         EQualityPreset Quality = EQualityPreset::EngineDefault;
         bool bReflections = true;
         bool bClouds = true;
+        // Upscaling & NVIDIA DLSS 4.5 (persisted in Saved/UserSettings.ini [Upscaling])
+        EUpscaler Upscaler = EUpscaler::Native;
+        bool bReflex = false;
+        bool bRayReconstruction = false;
+        int32 FrameGeneration = 0; // 0 = Off, 2 = 2x, 3 = 3x, 4 = 4x
         // Audio
         double MasterVolume = 1.0;
         double EngineVolume = 1.0;
@@ -117,8 +176,17 @@ namespace TourSettings
         double SteeringCurve = 1.0;
         double SteeringDeadzone = 0.11;
 
+        FUpscaling GetUpscaling() const { return {Upscaler, bRayReconstruction, bReflex, FrameGeneration}; }
+        void SetUpscaling(const FUpscaling& U)
+        {
+            Upscaler = U.Mode;
+            bRayReconstruction = U.bRayReconstruction;
+            bReflex = U.bReflex;
+            FrameGeneration = U.FrameGeneration;
+        }
         bool Equals(const FTourSettings& Other) const;
         bool PhysicsEquals(const FTourSettings& Other) const;
+        bool UpscalingEquals(const FTourSettings& Other) const;
     };
 
     struct FOptionDef
@@ -146,6 +214,9 @@ namespace TourSettings
     FString ValueText(const FTourSettings& Settings, ESettingId Id);
     double NumericValue(const FTourSettings& Settings, ESettingId Id);
     bool IsAdjustable(ESettingId Id);
+    bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps,
+        FString* OutReason = nullptr);
+    bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, FString* OutReason = nullptr);
     bool AdjustValue(FTourSettings& Settings, ESettingId Id, int32 Direction);
     bool ActivateValue(FTourSettings& Settings, ESettingId Id);
     void ResetToDefaults(FTourSettings& Settings);
@@ -184,6 +255,10 @@ namespace TourSettings
         TOptional<EAIDifficulty> AiDifficulty;
         TOptional<int32> AiSpeedCap;
         TOptional<bool> CornerAdvice;
+        TOptional<EUpscaler> Upscaler;
+        TOptional<bool> RayReconstruction;
+        TOptional<bool> Reflex;
+        TOptional<int32> FrameGeneration;
         bool bDisplayCliOverride = false;
         bool bQualityCliOverride = false;
         bool bFpsCliOverride = false;

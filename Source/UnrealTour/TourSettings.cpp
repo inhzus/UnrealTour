@@ -1,4 +1,5 @@
 #include "TourSettings.h"
+#include "Rendering/TourLookDev.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourAssists.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
@@ -15,31 +16,73 @@
 
 namespace TourSettings
 {
-static EUpscaler ParseUpscaler(const FString& Value)
+bool IsDlssUpscaler(EUpscaler Mode)
 {
-    if (Value.Equals(TEXT("DLSSQuality"), ESearchCase::IgnoreCase)) return EUpscaler::DlssQuality;
-    if (Value.Equals(TEXT("DLSSBalanced"), ESearchCase::IgnoreCase)) return EUpscaler::DlssBalanced;
-    if (Value.Equals(TEXT("TSRQuality"), ESearchCase::IgnoreCase)) return EUpscaler::TsrQuality;
-    if (Value.Equals(TEXT("TSRBalanced"), ESearchCase::IgnoreCase)) return EUpscaler::TsrBalanced;
-    return EUpscaler::Native;
+    return Mode == EUpscaler::DlssQuality || Mode == EUpscaler::DlssBalanced || Mode == EUpscaler::DlssPerformance;
 }
 
-FUpscaling ResolveUpscaling(const TCHAR* Args, const FUpscaling& Defaults)
+static bool TryParseUpscaler(const FString& Raw, EUpscaler& Out)
 {
-    FUpscaling Out = Defaults;
-    FString Value;
-    if (FParse::Value(Args, TEXT("TourUpscaler="), Value)) Out.Mode = ParseUpscaler(Value);
-    FParse::Bool(Args, TEXT("TourRR="), Out.bRayReconstruction);
-    FParse::Bool(Args, TEXT("TourReflex="), Out.bReflex);
-    if (FParse::Value(Args, TEXT("TourFG="), Value))
-        Out.FrameGeneration = Value == TEXT("2") ? 2 : Value == TEXT("3") ? 3 : Value == TEXT("4") ? 4 : 0;
-    if (Out.FrameGeneration < 2 || Out.FrameGeneration > 4) Out.FrameGeneration = 0;
+    const FString Key = Raw.TrimStartAndEnd();
+    if (Key.Equals(TEXT("Native"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("TSRNative"), ESearchCase::IgnoreCase) ||
+        Key.Equals(TEXT("tsr_native"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("off"), ESearchCase::IgnoreCase))
+    {
+        Out = EUpscaler::Native;
+        return true;
+    }
+    if (Key.Equals(TEXT("TSRQuality"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("tsr_quality"), ESearchCase::IgnoreCase))
+    {
+        Out = EUpscaler::TsrQuality;
+        return true;
+    }
+    if (Key.Equals(TEXT("TSRBalanced"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("tsr_balanced"), ESearchCase::IgnoreCase))
+    {
+        Out = EUpscaler::TsrBalanced;
+        return true;
+    }
+    if (Key.Equals(TEXT("DLSSQuality"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("dlss_quality"), ESearchCase::IgnoreCase))
+    {
+        Out = EUpscaler::DlssQuality;
+        return true;
+    }
+    if (Key.Equals(TEXT("DLSSBalanced"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("dlss_balanced"), ESearchCase::IgnoreCase))
+    {
+        Out = EUpscaler::DlssBalanced;
+        return true;
+    }
+    if (Key.Equals(TEXT("DLSSPerformance"), ESearchCase::IgnoreCase) || Key.Equals(TEXT("dlss_performance"), ESearchCase::IgnoreCase))
+    {
+        Out = EUpscaler::DlssPerformance;
+        return true;
+    }
+    return false;
+}
+
+static EUpscaler ParseUpscaler(const FString& Value)
+{
+    EUpscaler Out = EUpscaler::Native;
+    TryParseUpscaler(Value, Out);
     return Out;
 }
 
-FUpscaling ReadUpscaling()
+static bool TryParseFrameGen(const FString& Raw, int32& Out)
+{
+    const FString Key = Raw.TrimStartAndEnd().ToLower();
+    if (Key == TEXT("0") || Key == TEXT("off") || Key == TEXT("false") || Key == TEXT("no"))
+    {
+        Out = 0;
+        return true;
+    }
+    if (Key == TEXT("2") || Key == TEXT("2x")) { Out = 2; return true; }
+    if (Key == TEXT("3") || Key == TEXT("3x")) { Out = 3; return true; }
+    if (Key == TEXT("4") || Key == TEXT("4x")) { Out = 4; return true; }
+    return false;
+}
+
+FUpscaling ReadDefaultGameUpscaling()
 {
     FUpscaling Defaults;
+    if (!GConfig) return Defaults;
     const TCHAR* Section = TEXT("Tour.Upscaling");
     FString Mode;
     GConfig->GetString(Section, TEXT("Mode"), Mode, GGameIni);
@@ -47,7 +90,151 @@ FUpscaling ReadUpscaling()
     GConfig->GetBool(Section, TEXT("RayReconstruction"), Defaults.bRayReconstruction, GGameIni);
     GConfig->GetBool(Section, TEXT("Reflex"), Defaults.bReflex, GGameIni);
     GConfig->GetInt(Section, TEXT("FrameGeneration"), Defaults.FrameGeneration, GGameIni);
-    return ResolveUpscaling(FCommandLine::Get(), Defaults);
+    if (Defaults.FrameGeneration < 2 || Defaults.FrameGeneration > 4) Defaults.FrameGeneration = 0;
+    return Defaults;
+}
+
+FUpscaling ResolveUpscaling(const TCHAR* Args, const FUpscaling& Defaults)
+{
+    FUpscaling Out = Defaults;
+    const TCHAR* Stream = Args ? Args : TEXT("");
+    FString Value;
+    if (FParse::Value(Stream, TEXT("TourUpscaler="), Value)) Out.Mode = ParseUpscaler(Value);
+    FParse::Bool(Stream, TEXT("TourRR="), Out.bRayReconstruction);
+    FParse::Bool(Stream, TEXT("TourReflex="), Out.bReflex);
+    if (FParse::Value(Stream, TEXT("TourFG="), Value))
+    {
+        int32 ParsedFg = 0;
+        Out.FrameGeneration = TryParseFrameGen(Value, ParsedFg) ? ParsedFg : 0;
+    }
+    if (Out.FrameGeneration < 2 || Out.FrameGeneration > 4) Out.FrameGeneration = 0;
+    return Out;
+}
+
+FUpscaling ReadUpscaling()
+{
+    return ResolveUpscaling(FCommandLine::Get(), ReadDefaultGameUpscaling());
+}
+
+FUpscalingCapabilities QueryUpscalingCapabilities()
+{
+    return FTourLookDev::QueryUpscalingCapabilities();
+}
+
+bool IsDLSSAvailable(FString* OutReason)
+{
+    const FUpscalingCapabilities Caps = QueryUpscalingCapabilities();
+    if (OutReason) *OutReason = Caps.bDlssAvailable ? FString() : Caps.DlssUnavailableReason;
+    return Caps.bDlssAvailable;
+}
+
+bool IsRRAvailable(FString* OutReason)
+{
+    const FUpscalingCapabilities Caps = QueryUpscalingCapabilities();
+    if (OutReason) *OutReason = Caps.bRayReconstructionAvailable ? FString() : Caps.RayReconstructionUnavailableReason;
+    return Caps.bRayReconstructionAvailable;
+}
+
+bool IsReflexAvailable(FString* OutReason)
+{
+    const FUpscalingCapabilities Caps = QueryUpscalingCapabilities();
+    if (OutReason) *OutReason = Caps.bReflexAvailable ? FString() : Caps.ReflexUnavailableReason;
+    return Caps.bReflexAvailable;
+}
+
+bool IsFGAvailable(FString* OutReason)
+{
+    const FUpscalingCapabilities Caps = QueryUpscalingCapabilities();
+    if (OutReason) *OutReason = Caps.bFrameGenerationAvailable ? FString() : Caps.FrameGenerationUnavailableReason;
+    return Caps.bFrameGenerationAvailable;
+}
+
+bool IsUpscalerModeAvailable(EUpscaler Mode, FString* OutReason)
+{
+    if (!IsDlssUpscaler(Mode))
+    {
+        if (OutReason) OutReason->Reset();
+        return true;
+    }
+    const FUpscalingCapabilities Caps = QueryUpscalingCapabilities();
+    if (!Caps.bDlssAvailable)
+    {
+        if (OutReason) *OutReason = Caps.DlssUnavailableReason;
+        return false;
+    }
+    const bool bOk = (Mode == EUpscaler::DlssQuality && Caps.bDlssQualitySupported) ||
+        (Mode == EUpscaler::DlssBalanced && Caps.bDlssBalancedSupported) ||
+        (Mode == EUpscaler::DlssPerformance && Caps.bDlssPerformanceSupported);
+    if (OutReason) *OutReason = bOk ? FString() : FString(TEXT("Selected DLSS quality mode not supported on this GPU"));
+    return bOk;
+}
+
+bool IsFGMultiplierAvailable(int32 Multiplier, FString* OutReason)
+{
+    if (Multiplier == 0)
+    {
+        if (OutReason) OutReason->Reset();
+        return true;
+    }
+    const FUpscalingCapabilities Caps = QueryUpscalingCapabilities();
+    if (!Caps.bFrameGenerationAvailable)
+    {
+        if (OutReason) *OutReason = Caps.FrameGenerationUnavailableReason;
+        return false;
+    }
+    const bool bOk = (Multiplier == 2 && Caps.bFg2xSupported) ||
+        (Multiplier == 3 && Caps.bFg3xSupported) ||
+        (Multiplier == 4 && Caps.bFg4xSupported);
+    if (OutReason) *OutReason = bOk ? FString() : FString::Printf(TEXT("DLSS Frame Generation %dx not supported on this GPU"), Multiplier);
+    return bOk;
+}
+
+bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps, FString* OutReason)
+{
+    if (OutReason) OutReason->Reset();
+    switch (Id)
+    {
+    case ESettingId::Upscaler:
+        if (IsDlssUpscaler(Draft.Upscaler) && !Caps.bDlssAvailable)
+        {
+            if (OutReason) *OutReason = Caps.DlssUnavailableReason;
+            return false;
+        }
+        return true;
+    case ESettingId::Reflex:
+        if (!Caps.bReflexAvailable)
+        {
+            if (OutReason) *OutReason = Caps.ReflexUnavailableReason;
+            return false;
+        }
+        return true;
+    case ESettingId::RayReconstruction:
+        if (!Caps.bRayReconstructionAvailable)
+        {
+            if (OutReason) *OutReason = Caps.RayReconstructionUnavailableReason;
+            return false;
+        }
+        if (!IsDlssUpscaler(Draft.Upscaler))
+        {
+            if (OutReason) *OutReason = TEXT("Requires a DLSS upscaler mode");
+            return false;
+        }
+        return true;
+    case ESettingId::FrameGeneration:
+        if (!Caps.bFrameGenerationAvailable)
+        {
+            if (OutReason) *OutReason = Caps.FrameGenerationUnavailableReason;
+            return false;
+        }
+        return true;
+    default:
+        return true;
+    }
+}
+
+bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, FString* OutReason)
+{
+    return IsSettingAvailable(Id, Draft, QueryUpscalingCapabilities(), OutReason);
 }
 
 namespace
@@ -120,6 +307,14 @@ namespace
         static const FChoiceSet Quality = MakeChoices(
             {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
             {TEXT("Engine Default"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic")});
+        static const FChoiceSet Upscaler = MakeChoices(
+            {TEXT("native"), TEXT("tsr_quality"), TEXT("tsr_balanced"),
+             TEXT("dlss_quality"), TEXT("dlss_balanced"), TEXT("dlss_performance")},
+            {TEXT("TSR Native (Default)"), TEXT("TSR Quality"), TEXT("TSR Balanced"),
+             TEXT("DLSS Quality"), TEXT("DLSS Balanced"), TEXT("DLSS Performance")});
+        static const FChoiceSet FrameGen = MakeChoices(
+            {TEXT("0"), TEXT("2"), TEXT("3"), TEXT("4")},
+            {TEXT("Off (Default)"), TEXT("2x"), TEXT("3x"), TEXT("4x")});
         static const FChoiceSet AiDifficulty = MakeChoices(
             {TEXT("low"), TEXT("medium"), TEXT("high")},
             {TEXT("Low"), TEXT("Medium (Default)"), TEXT("High")});
@@ -135,6 +330,8 @@ namespace
         case ESettingId::Resolution: return Resolution;
         case ESettingId::FpsCap: return Fps;
         case ESettingId::Quality: return Quality;
+        case ESettingId::Upscaler: return Upscaler;
+        case ESettingId::FrameGeneration: return FrameGen;
         case ESettingId::AiDifficulty: return AiDifficulty;
         case ESettingId::AiSpeedCap: return AiCap;
         default: break;
@@ -182,6 +379,18 @@ namespace
         default: return TEXT("default");
         }
     }
+    const TCHAR* UpscalerKey(EUpscaler Mode)
+    {
+        switch (Mode)
+        {
+        case EUpscaler::TsrQuality: return TEXT("tsr_quality");
+        case EUpscaler::TsrBalanced: return TEXT("tsr_balanced");
+        case EUpscaler::DlssQuality: return TEXT("dlss_quality");
+        case EUpscaler::DlssBalanced: return TEXT("dlss_balanced");
+        case EUpscaler::DlssPerformance: return TEXT("dlss_performance");
+        default: return TEXT("native");
+        }
+    }
 
     bool SetBoolField(FTourSettings& S, ESettingId Id, bool bValue)
     {
@@ -196,6 +405,11 @@ namespace
         case ESettingId::VSync: S.bVSync = bValue; return true;
         case ESettingId::Reflections: S.bReflections = bValue; return true;
         case ESettingId::Clouds: S.bClouds = bValue; return true;
+        case ESettingId::Reflex:
+            S.bReflex = bValue;
+            if (!bValue) S.FrameGeneration = 0;
+            return true;
+        case ESettingId::RayReconstruction: S.bRayReconstruction = bValue; return true;
         default: return false;
         }
     }
@@ -213,6 +427,8 @@ namespace
         case ESettingId::VSync: bOut = S.bVSync; return true;
         case ESettingId::Reflections: bOut = S.bReflections; return true;
         case ESettingId::Clouds: bOut = S.bClouds; return true;
+        case ESettingId::Reflex: bOut = S.bReflex; return true;
+        case ESettingId::RayReconstruction: bOut = S.bRayReconstruction; return true;
         default: return false;
         }
     }
@@ -274,6 +490,8 @@ namespace
         case ESettingId::Resolution: return S.Resolution;
         case ESettingId::FpsCap: return FString::FromInt(S.FpsCap);
         case ESettingId::Quality: return QualityKey(S.Quality);
+        case ESettingId::Upscaler: return UpscalerKey(S.Upscaler);
+        case ESettingId::FrameGeneration: return FString::FromInt(S.FrameGeneration);
         default: return FString();
         }
     }
@@ -340,6 +558,21 @@ namespace
             if (Lower == TEXT("epic")) { S.Quality = EQualityPreset::Epic; return true; }
             if (Lower == TEXT("cinematic")) { S.Quality = EQualityPreset::Cinematic; return true; }
             return false;
+        case ESettingId::Upscaler:
+        {
+            EUpscaler Parsed = EUpscaler::Native;
+            if (!TryParseUpscaler(Raw, Parsed)) return false;
+            S.Upscaler = Parsed;
+            return true;
+        }
+        case ESettingId::FrameGeneration:
+        {
+            int32 Parsed = 0;
+            if (!TryParseFrameGen(Raw, Parsed)) return false;
+            S.FrameGeneration = Parsed;
+            if (Parsed > 0) S.bReflex = true;
+            return true;
+        }
         default:
             return false;
         }
@@ -349,7 +582,7 @@ namespace
     {
         static const TCHAR* const Sections[] = {
             TEXT("Physics"), TEXT("Brakes"), TEXT("Assists"), TEXT("Driving"), TEXT("AI"),
-            TEXT("Camera"), TEXT("Display"), TEXT("Audio"), TEXT("Controls")
+            TEXT("Camera"), TEXT("Display"), TEXT("Upscaling"), TEXT("Audio"), TEXT("Controls")
         };
         OutCount = UE_ARRAY_COUNT(Sections);
         return Sections;
@@ -430,6 +663,14 @@ const TArray<FOptionDef>& Options()
             TEXT("r.Lumen.Reflections.Allow for Lumen HWRT/SSR reflections (applied after the quality preset).")},
         {ESettingId::Clouds, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("Volumetric Clouds"), TEXT("Display"), TEXT("Clouds"),
             TEXT("Show or hide the volumetric cloud layer for a clear-sky performance option.")},
+        {ESettingId::Upscaler, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Upscaler"), TEXT("Upscaling"), TEXT("Mode"),
+            TEXT("TSR or NVIDIA DLSS 4.5 Super Resolution (Quality 67%, Balanced 58%, Performance 50%). Falls back to TSR if DLSS is unavailable.")},
+        {ESettingId::Reflex, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("NVIDIA Reflex"), TEXT("Upscaling"), TEXT("Reflex"),
+            TEXT("NVIDIA Streamline Reflex low-latency pacing (required for DLSS Frame Generation; applies live).")},
+        {ESettingId::RayReconstruction, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("DLSS Ray Reconstruction"), TEXT("Upscaling"), TEXT("RayReconstruction"),
+            TEXT("NVIDIA DLSS-RR denoiser for Lumen ray-traced reflections (requires active DLSS mode and hardware ray tracing).")},
+        {ESettingId::FrameGeneration, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("DLSS Frame Generation"), TEXT("Upscaling"), TEXT("FrameGeneration"),
+            TEXT("NVIDIA DLSS Multi Frame Generation (Off, 2x, 3x, 4x). Automatically enables NVIDIA Reflex in real-time windowed/fullscreen play.")},
         {ESettingId::AudioMaster, ECategory::Audio, EOptionKind::Slider, TEXT("Master Volume"), TEXT("Audio"), TEXT("Master"),
             TEXT("Master gain for the synthesized driving mix (0% = mute)."),
             0.0, 1.0, 0.05, true, TEXT("")},
@@ -547,6 +788,15 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const int32 Index = ChoiceIndex(Id, QualityKey(Settings.Quality));
         return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Engine Default");
     }
+    case ESettingId::Upscaler:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, UpscalerKey(Settings.Upscaler));
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("TSR Native (Default)");
+    }
+    case ESettingId::FrameGeneration:
+        return Settings.FrameGeneration >= 2 && Settings.FrameGeneration <= 4
+            ? FString::Printf(TEXT("%dx"), Settings.FrameGeneration) : FString(TEXT("Off (Default)"));
     case ESettingId::AiDifficulty:
     {
         const FChoiceSet& Set = GetChoices(Id);
@@ -643,6 +893,9 @@ void Validate(FTourSettings& S)
     if (static_cast<uint8>(S.CameraView) > static_cast<uint8>(ECameraView::Hood)) S.CameraView = ECameraView::Close;
     if (static_cast<uint8>(S.WindowMode) > static_cast<uint8>(ETourWindowMode::Windowed)) S.WindowMode = ETourWindowMode::Default;
     if (static_cast<uint8>(S.Quality) > static_cast<uint8>(EQualityPreset::Cinematic)) S.Quality = EQualityPreset::EngineDefault;
+    if (static_cast<uint8>(S.Upscaler) > static_cast<uint8>(EUpscaler::DlssPerformance)) S.Upscaler = EUpscaler::Native;
+    if (S.FrameGeneration < 2 || S.FrameGeneration > 4) S.FrameGeneration = 0;
+    if (S.FrameGeneration > 0) S.bReflex = true;
     S.Resolution = LowerTrim(S.Resolution);
     if (!IsValidResolution(S.Resolution)) S.Resolution = TEXT("default");
     if (!IsValidFps(S.FpsCap)) S.FpsCap = 120;
@@ -673,6 +926,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
         bHud == O.bHud && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
+        UpscalingEquals(O) &&
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
         Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
@@ -685,6 +939,12 @@ bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && bEbd == O.bEbd &&
         Nearly(TcLevel, O.TcLevel) && Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
         bLaunchControl == O.bLaunchControl;
+}
+
+bool FTourSettings::UpscalingEquals(const FTourSettings& O) const
+{
+    return Upscaler == O.Upscaler && bReflex == O.bReflex &&
+        bRayReconstruction == O.bRayReconstruction && FrameGeneration == O.FrameGeneration;
 }
 
 FString DefaultConfigPath()
@@ -1003,6 +1263,32 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(TEXT("TourCue"));
     }
 
+    FString UpscalerText;
+    if (FParse::Value(Stream, TEXT("TourUpscaler="), UpscalerText))
+    {
+        const EUpscaler Mode = ParseUpscaler(UpscalerText);
+        Cli.Upscaler = Mode;
+        Add(FString::Printf(TEXT("TourUpscaler=%s"), UpscalerKey(Mode)));
+    }
+    if (ReadCliBool(TEXT("TourRR="), bToggle))
+    {
+        Cli.RayReconstruction = bToggle;
+        Add(FString::Printf(TEXT("TourRR=%d"), bToggle ? 1 : 0));
+    }
+    if (ReadCliBool(TEXT("TourReflex="), bToggle))
+    {
+        Cli.Reflex = bToggle;
+        Add(FString::Printf(TEXT("TourReflex=%d"), bToggle ? 1 : 0));
+    }
+    FString FgText;
+    if (FParse::Value(Stream, TEXT("TourFG="), FgText))
+    {
+        int32 ParsedFg = 0;
+        const int32 Fg = TryParseFrameGen(FgText, ParsedFg) ? ParsedFg : 0;
+        Cli.FrameGeneration = Fg;
+        Add(FString::Printf(TEXT("TourFG=%d"), Fg));
+    }
+
     int32 Dummy = 0;
     // Play.cmd/DriveAI.cmd always pass -fullscreen as the launcher default, so
     // only -windowed/-ResX/-ResY count as explicit display overrides. Saved
@@ -1117,6 +1403,14 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.AiDifficulty.IsSet()) Out.AiDifficulty = Cli.AiDifficulty.GetValue();
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
     if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
+    if (Cli.Upscaler.IsSet()) Out.Upscaler = Cli.Upscaler.GetValue();
+    if (Cli.RayReconstruction.IsSet()) Out.bRayReconstruction = Cli.RayReconstruction.GetValue();
+    if (Cli.Reflex.IsSet())
+    {
+        Out.bReflex = Cli.Reflex.GetValue();
+        if (!Out.bReflex && !Cli.FrameGeneration.IsSet()) Out.FrameGeneration = 0;
+    }
+    if (Cli.FrameGeneration.IsSet()) Out.FrameGeneration = Cli.FrameGeneration.GetValue();
     Validate(Out);
     return Out;
 }
@@ -1251,12 +1545,13 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
         S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
+        UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
         S.MasterVolume, S.EngineVolume, S.TireVolume, S.WindVolume,
         S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone, *Overrides);
 }

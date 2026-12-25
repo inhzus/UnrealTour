@@ -1,4 +1,5 @@
 #include "TourSettings.h"
+#include "Rendering/TourLookDev.h"
 #include "TourManual.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourAssists.h"
@@ -19,6 +20,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     const auto Quality = ResolveUpscaling(TEXT("-TourUpscaler=DLSSQuality -TourRR=1 -TourReflex=1 -TourFG=3"));
     TestTrue(TEXT("DLSS flags"), Quality.Mode == EUpscaler::DlssQuality && Quality.bRayReconstruction &&
         Quality.bReflex && Quality.FrameGeneration == 3);
+    const auto Perf = ResolveUpscaling(TEXT("-TourUpscaler=DLSSPerformance -TourFG=4"), Quality);
+    TestTrue(TEXT("DLSS Performance and 4x FG"), Perf.Mode == EUpscaler::DlssPerformance &&
+        Perf.FrameGeneration == 4 && Perf.bReflex);
     const auto Balanced = ResolveUpscaling(TEXT("-TourUpscaler=TSRBalanced -TourFG=off"), Quality);
     TestTrue(TEXT("Override mode while preserving INI flags"), Balanced.Mode == EUpscaler::TsrBalanced &&
         Balanced.FrameGeneration == 0 && Balanced.bReflex);
@@ -41,7 +45,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         D.CameraView==ECameraView::Close&&FMath::IsNearlyZero(D.FovOffsetDeg)&&
         FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.WindowMode==ETourWindowMode::Default&&
         D.Resolution==TEXT("default")&&!D.bVSync&&D.FpsCap==120&&
-        D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds);
+        D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds&&
+        D.Upscaler==EUpscaler::Native&&!D.bReflex&&!D.bRayReconstruction&&D.FrameGeneration==0);
     TestTrue(TEXT("Default audio unity"),FMath::IsNearlyEqual(D.MasterVolume,1.)&&
         FMath::IsNearlyEqual(D.EngineVolume,1.)&&FMath::IsNearlyEqual(D.TireVolume,1.)&&
         FMath::IsNearlyEqual(D.WindVolume,1.));
@@ -76,13 +81,15 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     }
 
     // Descriptor schema and category counts (GT3-only setup: PhysicsMode/BrakeMode retired from Settings UI).
-    TestEqual(TEXT("Option count"),Options().Num(),32);
+    TestEqual(TEXT("Option count"),Options().Num(),36);
     TestEqual(TEXT("Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Driving options"),CategoryOptions(ECategory::Driving).Num(),3);
-    TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),11);
+    TestEqual(TEXT("Camera/display options"),CategoryOptions(ECategory::CameraDisplay).Num(),15);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),3);
     TestEqual(TEXT("System options"),CategoryOptions(ECategory::System).Num(),3);
+    TestEqual(TEXT("Upscaler choice count"),ChoiceKeys(ESettingId::Upscaler).Num(),6);
+    TestEqual(TEXT("FrameGeneration choice count"),ChoiceKeys(ESettingId::FrameGeneration).Num(),4);
     TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("PHYSICS & BRAKES"));
     TestTrue(TEXT("Grip value text"),ValueText(D,ESettingId::GripScale)==TEXT("100%"));
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
@@ -105,6 +112,19 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Edit=D;
     TestTrue(TEXT("Camera choice cycles"),AdjustValue(Edit,ESettingId::CameraView,1)&&
         Edit.CameraView==ECameraView::Far);
+    TestTrue(TEXT("Upscaler cycles through TSR and DLSS modes including Performance"),
+        AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::TsrQuality&&
+        AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::TsrBalanced&&
+        AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::DlssQuality&&
+        AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::DlssBalanced&&
+        AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::DlssPerformance&&
+        AdjustValue(Edit,ESettingId::Upscaler,1)&&Edit.Upscaler==EUpscaler::Native);
+    TestTrue(TEXT("FrameGeneration enables Reflex automatically"),
+        AdjustValue(Edit,ESettingId::FrameGeneration,1)&&Edit.FrameGeneration==2&&Edit.bReflex&&
+        AdjustValue(Edit,ESettingId::FrameGeneration,1)&&Edit.FrameGeneration==3&&
+        AdjustValue(Edit,ESettingId::FrameGeneration,1)&&Edit.FrameGeneration==4);
+    TestTrue(TEXT("Turning Reflex off clears FrameGeneration"),
+        AdjustValue(Edit,ESettingId::Reflex,-1)&&!Edit.bReflex&&Edit.FrameGeneration==0);
     TestTrue(TEXT("Resolution cycles"),AdjustValue(Edit,ESettingId::Resolution,1)&&
         Edit.Resolution==TEXT("1280x720"));
     TestTrue(TEXT("AI difficulty cycles Medium -> High -> Low -> Medium"),
@@ -164,6 +184,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bHud=false; Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
     Custom.bVSync=true; Custom.FpsCap=60; Custom.Quality=EQualityPreset::High;
     Custom.bReflections=false; Custom.bClouds=false;
+    Custom.Upscaler=EUpscaler::DlssPerformance; Custom.bReflex=true;
+    Custom.bRayReconstruction=true; Custom.FrameGeneration=3;
     Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.TireVolume=.4; Custom.WindVolume=.6;
     Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05;
     const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings/Tests");
@@ -177,8 +199,10 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("File has sections and keys"),
         Content.Contains(TEXT("[Physics]"))&&Content.Contains(TEXT("GripScale=0.7500"))&&
         Content.Contains(TEXT("[Brakes]"))&&Content.Contains(TEXT("Assist=1")));
-    TestTrue(TEXT("File has assists/display/audio/controls sections"),
+    TestTrue(TEXT("File has assists/display/upscaling/audio/controls sections"),
         Content.Contains(TEXT("[Assists]"))&&Content.Contains(TEXT("[Display]"))&&
+        Content.Contains(TEXT("[Upscaling]"))&&Content.Contains(TEXT("Mode=dlss_performance"))&&
+        Content.Contains(TEXT("FrameGeneration=3"))&&
         Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]")));
     FTourSettings Loaded=D;
     TestTrue(TEXT("Load custom settings"),LoadFromFile(Loaded,Path,&Error));
@@ -228,6 +252,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.CameraView=static_cast<ECameraView>(99);
     Bad2.WindowMode=static_cast<ETourWindowMode>(99);
     Bad2.Quality=static_cast<EQualityPreset>(99);
+    Bad2.Upscaler=static_cast<EUpscaler>(99);
+    Bad2.FrameGeneration=7;
     Validate(Bad2);
     TestTrue(TEXT("Validate normalises all fields"),
         Bad2.BrakeMode==TEXT("race")&&FMath::IsNearlyEqual(Bad2.GripScale,.6)&&
@@ -240,7 +266,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
         Bad2.AiDifficulty==EAIDifficulty::Medium&&
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
-        Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault);
+        Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault&&
+        Bad2.Upscaler==EUpscaler::Native&&Bad2.FrameGeneration==0);
     TestTrue(TEXT("Retired/unknown brake mode normalizes to race"),NormalizeBrakeMode(TEXT("road"),true)==TEXT("race")&&
         NormalizeBrakeMode(TEXT("weird"),false)==TEXT("race")&&NormalizeBrakeMode(TEXT("wet"),false)==TEXT("wet"));
 
@@ -334,6 +361,91 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("DriveMode=off zeroes assists in resolved settings"),
         FMath::IsNearlyZero(PresetResolved.TcLevel)&&FMath::IsNearlyZero(PresetResolved.EscLevel)&&
         FMath::IsNearlyZero(PresetResolved.VectorLevel)&&!PresetResolved.bLaunchControl);
+    // Upscaling CLI backdoor override precedence & capability probing.
+    {
+        FTourSettings SavedUpscale = D;
+        SavedUpscale.Upscaler = EUpscaler::DlssQuality;
+        SavedUpscale.bReflex = true;
+        SavedUpscale.bRayReconstruction = true;
+        SavedUpscale.FrameGeneration = 2;
+
+        const FCliOverrides UpscaleCli = ParseCommandLine(TEXT("-TourUpscaler=DLSSPerformance -TourRR=0 -TourFG=4"));
+        const FTourSettings UpscaleResolved = Resolve(D, SavedUpscale, UpscaleCli);
+        TestTrue(TEXT("CLI upscaling backdoor overrides saved upscaling"),
+            UpscaleResolved.Upscaler == EUpscaler::DlssPerformance &&
+            !UpscaleResolved.bRayReconstruction && UpscaleResolved.bReflex &&
+            UpscaleResolved.FrameGeneration == 4);
+
+        const FCliOverrides ReflexOffCli = ParseCommandLine(TEXT("-TourReflex=0"));
+        const FTourSettings ReflexOffResolved = Resolve(D, SavedUpscale, ReflexOffCli);
+        TestTrue(TEXT("CLI -TourReflex=0 clears saved FrameGeneration"),
+            !ReflexOffResolved.bReflex && ReflexOffResolved.FrameGeneration == 0);
+
+        const FCliOverrides SmokeCli = ParseCommandLine(TEXT("-TourSmoke -TourUpscaler=TSRBalanced"));
+        const FTourSettings SmokeResolved = Resolve(D, SavedUpscale, SmokeCli);
+        TestTrue(TEXT("Automated run ignores saved upscaling but honors explicit CLI override"),
+            SmokeResolved.Upscaler == EUpscaler::TsrBalanced &&
+            !SmokeResolved.bRayReconstruction && !SmokeResolved.bReflex &&
+            SmokeResolved.FrameGeneration == 0);
+
+        // Capability probing must never crash in headless/nullrhi mode and returns clear reasons.
+        FString Reason;
+        const FUpscalingCapabilities LiveCaps = QueryUpscalingCapabilities();
+        TestTrue(TEXT("Live capability probe populates reason when unavailable"),
+            LiveCaps.bDlssAvailable || !LiveCaps.DlssUnavailableReason.IsEmpty());
+        TestTrue(TEXT("TSR modes always available"), IsUpscalerModeAvailable(EUpscaler::Native) &&
+            IsUpscalerModeAvailable(EUpscaler::TsrQuality) && IsUpscalerModeAvailable(EUpscaler::TsrBalanced));
+        TestTrue(TEXT("FG Off always available"), IsFGMultiplierAvailable(0));
+        (void)IsDLSSAvailable(&Reason);
+        (void)IsRRAvailable(&Reason);
+        (void)IsFGAvailable(&Reason);
+        (void)IsReflexAvailable(&Reason);
+
+        // Pure UI availability rules against synthetic full-RTX and TSR-only capability profiles.
+        FUpscalingCapabilities RtxCaps;
+        RtxCaps.bNvidiaPluginsCompiled = true;
+        RtxCaps.bDlssAvailable = RtxCaps.bDlssQualitySupported = RtxCaps.bDlssBalancedSupported = RtxCaps.bDlssPerformanceSupported = true;
+        RtxCaps.bRayReconstructionAvailable = true;
+        RtxCaps.bReflexAvailable = true;
+        RtxCaps.bFrameGenerationAvailable = RtxCaps.bFg2xSupported = RtxCaps.bFg3xSupported = RtxCaps.bFg4xSupported = true;
+        RtxCaps.bRealTimePresent = true;
+
+        FTourSettings Draft = D;
+        TestFalse(TEXT("RR gated when upscaler is Native TSR"),
+            IsSettingAvailable(ESettingId::RayReconstruction, Draft, RtxCaps, &Reason) || Reason.IsEmpty());
+        Draft.Upscaler = EUpscaler::DlssQuality;
+        TestTrue(TEXT("RR available when upscaler is DLSS Quality on RTX"),
+            IsSettingAvailable(ESettingId::RayReconstruction, Draft, RtxCaps, &Reason) && Reason.IsEmpty());
+        TestTrue(TEXT("FG and Reflex available on RTX"),
+            IsSettingAvailable(ESettingId::Reflex, Draft, RtxCaps) &&
+            IsSettingAvailable(ESettingId::FrameGeneration, Draft, RtxCaps));
+
+        FUpscalingCapabilities TsrOnlyCaps;
+        TsrOnlyCaps.DlssUnavailableReason = TEXT("Requires an NVIDIA RTX GPU");
+        TsrOnlyCaps.RayReconstructionUnavailableReason = TEXT("Requires an NVIDIA RTX GPU");
+        TsrOnlyCaps.ReflexUnavailableReason = TEXT("Requires an NVIDIA RTX GPU");
+        TsrOnlyCaps.FrameGenerationUnavailableReason = TEXT("Requires an NVIDIA RTX GPU");
+        TestFalse(TEXT("DLSS Quality reports unavailable on TSR-only profile"),
+            IsSettingAvailable(ESettingId::Upscaler, Draft, TsrOnlyCaps, &Reason) || Reason.IsEmpty());
+        Draft.Upscaler = EUpscaler::TsrQuality;
+        TestTrue(TEXT("TSR Quality remains available on TSR-only profile"),
+            IsSettingAvailable(ESettingId::Upscaler, Draft, TsrOnlyCaps));
+        TestFalse(TEXT("FG unavailable on TSR-only profile with reason"),
+            IsSettingAvailable(ESettingId::FrameGeneration, Draft, TsrOnlyCaps, &Reason) || Reason.IsEmpty());
+
+        // Runtime ApplyUpscaling must gracefully fall back to TSR without crashing in nullrhi/editor tests.
+        const FUpscalingApplyResult DlssAttempt = FTourLookDev::ApplyUpscaling({EUpscaler::DlssPerformance, true, true, 4}, true);
+        TestTrue(TEXT("ApplyUpscaling returns finite scale and non-empty status"),
+            FMath::IsFinite(DlssAttempt.AppliedScreenPercentage) &&
+            DlssAttempt.AppliedScreenPercentage >= 50.f && DlssAttempt.AppliedScreenPercentage <= 100.f &&
+            !DlssAttempt.StatusMessage.IsEmpty());
+        const FUpscalingApplyResult TsrAttempt = FTourLookDev::ApplyUpscaling({EUpscaler::TsrBalanced, false, false, 0}, true);
+        TestTrue(TEXT("ApplyUpscaling TSR Balanced resolves to 67%"),
+            TsrAttempt.AppliedMode == EUpscaler::TsrBalanced &&
+            FMath::IsNearlyEqual(TsrAttempt.AppliedScreenPercentage, 67.f, 0.1f));
+    }
+
+    // Compat ignores CLI assist overrides in Resolve.
     const FCliOverrides CliCompatAssist=ParseCommandLine(TEXT("-TourPhysicsCompat -TourTC=0.9 -TourABS=0"));
     const FTourSettings CompatAssistResolved=Resolve(D,Saved,CliCompatAssist);
     TestTrue(TEXT("Compat ignores CLI assist overrides in Resolve"),

@@ -6,25 +6,33 @@
 
 The [public 8.9.1 archive](https://developer.nvidia.com/downloads/assets/gameworks/downloads/secure/dlss/ue-dlss-5.9/8.9.1/2026.11.24_ue5.9_preview2_dlss4.5plugin_v8.9.1_beta.zip) downloaded without authentication. It contains NGX 310.9.16 and Streamline 2.14.16. Its editor binaries target CL 60738873. The local UE 5.9.0 editor uses CL 61469031. The installer checks SHA-256, extracts DLSS, StreamlineCore, StreamlineNGXCommon, StreamlineDLSSG and StreamlineReflex, and omits prebuilt editor modules and Intermediate files. Build locally. Do not change module build IDs. No separate SDK installation is needed.
 
-From a fresh checkout with a UE C++ toolchain, run the following in PowerShell.
+## Automatic zero-touch provisioning
 
-```powershell
-.\Tools\InstallDLSS.ps1
-.\Build.cmd
-```
+Users never need to run a setup script manually. `Build.cmd` (called by `Play.cmd`, `DriveAI.cmd`, and `Check.cmd`) automatically invokes `Tools\InstallDLSS.ps1 -Ensure` whenever any of the 5 NVIDIA plugin descriptors is absent:
 
-Pass `-Archive <zip-path>` to reuse the same official package. This worktree already has the plugins. The installer refuses to overwrite existing plugin directories. The five directories stay outside Git. Skip installation on machines using only TSR. Rebuild after changing the plugin set.
+- Checks for an NVIDIA GPU and reuses a machine-local verified cache at `%LOCALAPPDATA%\UnrealTour\Cache\2026.11.24_ue5.9_preview2_dlss4.5plugin_v8.9.1_beta.zip` (downloading once with SHA-256 verification if uncached).
+- Extracts the five plugin directories into local `Plugins/` (which stays outside Git via `.gitignore`) so every checkout on the machine builds with DLSS 4.5 ready out of the box.
+- Gracefully falls back to native TSR (`TOUR_WITH_NVIDIA=0`) without failing the build if `TOUR_NO_DLSS=1`, no NVIDIA GPU is detected, or the machine is offline without a cached archive.
 
-## Startup controls
+`Play.cmd` is the single clean user entry point: it launches directly into the Main Menu (`-TourMenu`) so users choose vehicle, track, race mode / AI count, and DLSS / Reflex / RR / Frame Generation in-game without CLI flags (pass `-TourDirect` for a quick dev grid start).
 
-CLI values override the `[Tour.Upscaling]` section of `Config/DefaultGame.ini`. The defaults leave existing rendering intact.
+## Persistent Settings & C++ UI Contract (for `ui` / Item 90)
 
-| INI key | CLI | Values |
-|---|---|---|
-| Mode | `-TourUpscaler=` | Native, TSRQuality (75%), TSRBalanced (67%), DLSSQuality (66.7%), DLSSBalanced (58%) |
-| RayReconstruction | `-TourRR=` | 0 or 1, requires active DLSS and ray tracing |
-| Reflex | `-TourReflex=` | 0 or 1 |
-| FrameGeneration | `-TourFG=` | 0 (off), 2, 3 or 4. Requires Reflex and a supported presentation mode |
+Upscaling settings are first-class fields on `TourSettings::FTourSettings`, persisted under `[Upscaling]` in `Saved/UserSettings.ini` and applied live at runtime in `ATourDriver::ApplyRuntimeSettings()`. Existing CLI flags (`-TourUpscaler`, `-TourRR`, `-TourReflex`, `-TourFG`) remain intact strictly as automated test/dev backdoor overrides (`DefaultGame.ini` < `Saved/UserSettings.ini` < CLI).
+
+| `ESettingId` | `FTourSettings` field | `UserSettings.ini` (`[Upscaling]`) | CLI backdoor override | Values |
+|---|---|---|---|---|
+| `Upscaler` | `EUpscaler Upscaler` | `Mode` | `-TourUpscaler=` | `Native` (`native`), `TsrQuality` (`tsr_quality`, 75%), `TsrBalanced` (`tsr_balanced`, 67%), `DlssQuality` (`dlss_quality`), `DlssBalanced` (`dlss_balanced`), `DlssPerformance` (`dlss_performance`) |
+| `Reflex` | `bool bReflex` | `Reflex` | `-TourReflex=` | `0` / `1` (auto-enabled when FG > 0; disabling clears FG to `0`) |
+| `RayReconstruction` | `bool bRayReconstruction` | `RayReconstruction` | `-TourRR=` | `0` / `1` (requires active DLSS mode and hardware ray tracing) |
+| `FrameGeneration` | `int32 FrameGeneration` | `FrameGeneration` | `-TourFG=` | `0` (Off), `2` (2x), `3` (3x), `4` (4x); requires Reflex and real-time window present |
+
+**Capability & runtime status API (`Source/UnrealTour/TourSettings.h`, `TourLookDev.h`)**:
+
+- `TourSettings::QueryUpscalingCapabilities()` returns `FUpscalingCapabilities` (`bNvidiaPluginsCompiled`, `bDlssAvailable`, `bDlssQualitySupported` / `Balanced` / `Performance`, `bRayReconstructionAvailable`, `bReflexAvailable`, `bFrameGenerationAvailable`, `bFg2xSupported` / `3x` / `4x`, `bRealTimePresent`, plus human-readable `*UnavailableReason` strings).
+- Convenience queries: `IsDLSSAvailable(&Reason)`, `IsRRAvailable(&Reason)`, `IsReflexAvailable(&Reason)`, `IsFGAvailable(&Reason)`, `IsUpscalerModeAvailable(Mode, &Reason)`, `IsFGMultiplierAvailable(Mult, &Reason)`.
+- UI row gating helper: `IsSettingAvailable(ESettingId, Draft, [Caps,] &Reason)` (flags `RayReconstruction` unavailable when `Draft.Upscaler` is TSR, and propagates hardware/plugin unavailability reasons).
+- Runtime apply result: `ATourDriver::LastUpscalingApply` (`FUpscalingApplyResult` returned by `FTourLookDev::ApplyUpscaling(Options, bRuntimeSwitch)`) reports `AppliedMode`, `AppliedScreenPercentage`, `bDlssActive`, `bRayReconstructionActive`, `bReflexActive`, `AppliedFrameGeneration`, `bRequiresRestart` (`false` — all four switch live), and `StatusMessage`.
 
 Use `-TourUpscaler=DLSSQuality -TourReflex=1` for SR transformer preset M. Add `-TourRR=1` for NVIDIA's RR denoiser and `-TourFG=2` for 2×. RR uses its own model selection. The plugin manages Lumen reflection reconstruction and denoiser CVars. Missing DLSS support falls back to native TSR. Offscreen rendering lacks Reflex markers. Fixed-time benchmarks skip the max tick rate handler that runs Reflex, causing Streamline's eFailReflexNotDetectedAtRuntime assertion after about 200 frames. The integration keeps Reflex and FG off in those modes. Runtime checks remain enabled.
 

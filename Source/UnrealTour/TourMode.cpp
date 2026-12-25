@@ -181,6 +181,8 @@ void ATourDriver::LoadResolvedSettings()
     SettingsCli = TourSettings::ParseCommandLine(Args);
     TourSettings::FTourSettings Defaults;
     TourSettings::ResetToDefaults(Defaults);
+    Defaults.SetUpscaling(TourSettings::ReadDefaultGameUpscaling());
+    TourSettings::Validate(Defaults);
     if (SettingsCli.bResetSettings)
     {
         TourSettings::SaveToFile(Defaults, SettingsPath);
@@ -382,9 +384,13 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
         if (!(bStartup && SettingsCli.bQualityCliOverride))
             FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
     }
+    const bool bUpscalingChanged = bStartup || !Previous || !Previous->UpscalingEquals(Settings);
+    if (bUpscalingChanged)
+    {
+        LastUpscalingApply = FTourLookDev::ApplyUpscaling(Settings.GetUpscaling(), !bStartup);
+    }
     if (bStartup)
     {
-        FTourLookDev::ApplyUpscaling(TourSettings::ReadUpscaling());
         bPendingWindowApply = !SettingsCli.bDisplayCliOverride &&
             (Settings.WindowMode != ETourWindowMode::Default || Settings.Resolution != TEXT("default"));
     }
@@ -436,10 +442,21 @@ void ATourDriver::SaveAndApplySettings()
     SettingsMenu.Draft = Settings;
     FString Error;
     const bool bSaved = TourSettings::SaveToFile(Settings, SettingsPath, &Error);
+    const bool bUpscalingChanged = !Previous.UpscalingEquals(Settings);
     ApplyRuntimeSettings(false, &Previous);
     SettingsMenu.bDirty = !bSaved;
-    SettingsStatus = bSaved ? FString::Printf(TEXT("Saved to %s"), *TourSettings::FriendlyPath(SettingsPath))
-        : FString::Printf(TEXT("Save failed: %s"), *Error);
+    if (!bSaved)
+    {
+        SettingsStatus = FString::Printf(TEXT("Save failed: %s"), *Error);
+    }
+    else if (bUpscalingChanged && !LastUpscalingApply.StatusMessage.IsEmpty())
+    {
+        SettingsStatus = FString::Printf(TEXT("Saved (%s)"), *LastUpscalingApply.StatusMessage);
+    }
+    else
+    {
+        SettingsStatus = FString::Printf(TEXT("Saved to %s"), *TourSettings::FriendlyPath(SettingsPath));
+    }
     SettingsStatusUntil = float(Time) + 4.f;
     UE_LOG(LogTemp, Display, TEXT("TOUR settings apply saved=%d path=%s physics=%s brake_mode=%s"),
         bSaved ? 1 : 0, *TourSettings::FriendlyPath(SettingsPath),
@@ -507,7 +524,8 @@ void ATourDriver::BeginPlay()
     // Main menu is opt-in with -TourMenu. Tests, photos and bounded AI runs
     // always bypass it so existing automation keeps its direct grid start.
     bool bWantMenu=false;
-    if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game && FParse::Param(CmdLine,TEXT("TourMenu")))
+    if (!GIsEditor && GetWorld()->WorldType==EWorldType::Game &&
+        FParse::Param(CmdLine,TEXT("TourMenu")) && !FParse::Param(CmdLine,TEXT("TourDirect")))
     {
         int32 Laps=0;
         const bool bAutomation=FParse::Param(CmdLine,TEXT("TourSmoke"))||FParse::Param(CmdLine,TEXT("TourProbe"))

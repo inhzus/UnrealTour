@@ -37,6 +37,14 @@ rem   CheckFast.cmd [options]
 rem
 rem OPTIONS:
 rem   -ExistingBuild      Skip Build.cmd when UnrealEditor-UnrealTour.dll is fresh.
+rem   -Domain=<Team>      Domain-scoped test preset (Item 121):
+rem                         Physics -> UnrealTour.Drive.
+rem                         UI      -> UnrealTour.Menu.+UnrealTour.Settings.
+rem                         Audio   -> UnrealTour.Audio.
+rem                         Track   -> UnrealTour.Track.
+rem                         AI      -> UnrealTour.Drive.Racing+UnrealTour.Drive.MultiCar+UnrealTour.Drive.BrakeCue+UnrealTour.Drive.TrackLimits
+rem                         Perf    -> UnrealTour.PerfOverlay.+UnrealTour.Settings.
+rem                       Note: Accepts both -Domain=UI and -Domain UI.
 rem   -Filter=<Prefix>    Automation test prefix (default: UnrealTour.Drive.).
 rem                       Examples: -Filter=UnrealTour.Drive.GT3
 rem                                 -Filter=UnrealTour.
@@ -52,11 +60,16 @@ rem   -WithGT3Lap         Also run 1-lap GT3 AutoDrive (-TourAI -TourCar=GT3
 rem                       -TourAILaps=1, 60 FPS) for fast track verification.
 rem   -WithSU7            Also run SU7 smoke + 2-lap SU7 AutoDrive (required
 rem                       during iteration when shared GT3/SU7 physics changed).
+rem   -WithGpuLock        Serialize Smoke/Lap/AutoDrive game stages through
+rem                       Tools\WithGpuLock.ps1 (Global\UnrealTourGpuBench).
 rem   -DryRun             Print resolved stages and commands without running
 rem                       Build.cmd or UnrealEditor-Cmd.exe.
 rem   -Help / -h / /?     Show this usage banner and exit 0.
 rem
 rem EXAMPLES:
+rem   CheckFast.cmd -ExistingBuild -Domain=Physics
+rem   CheckFast.cmd -ExistingBuild -Domain=UI
+rem   CheckFast.cmd -ExistingBuild -Domain=AI -WithSmoke -WithGpuLock
 rem   CheckFast.cmd -ExistingBuild -Filter=UnrealTour.Drive.GT3
 rem   CheckFast.cmd -ExistingBuild -FullAuto -WithSmoke
 rem   CheckFast.cmd -Filter=UnrealTour.Drive. -WithGT3Lap
@@ -69,15 +82,20 @@ if not defined UE_ROOT set "UE_ROOT=C:\Program Files\Epic Games\UE_5.9"
 set "UE_CMD=%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 set "PROJECT_PATH=!REPO_DIR!UnrealTour.uproject"
 set "LOG_DIR=!REPO_DIR!Saved\Logs"
+set "GPU_LOCK_SCRIPT=!REPO_DIR!Tools\WithGpuLock.ps1"
+if not defined UE-SharedDataCachePath if defined LOCALAPPDATA set "UE-SharedDataCachePath=%LOCALAPPDATA%\UnrealTour\SharedDDC"
 
 rem --- Default CLI flags ---
 set "EXISTING_BUILD=0"
+set "DOMAIN="
+set "DOMAIN_FILTER="
 set "FILTER=UnrealTour.Drive."
 set "FILTER_EXPLICIT=0"
 set "FULL_AUTO=0"
 set "WITH_SMOKE=0"
 set "WITH_GT3_LAP=0"
 set "WITH_SU7=0"
+set "WITH_GPU_LOCK=0"
 set "DRY_RUN=0"
 
 rem --- Parse CLI arguments (handles -Filter=X, "-Filter=X", and -Filter X) ---
@@ -113,8 +131,25 @@ if /i "!ARG!"=="-WithSU7" (
     shift /1
     goto parse_args
 )
+if /i "!ARG!"=="-WithGpuLock" (
+    set "WITH_GPU_LOCK=1"
+    shift /1
+    goto parse_args
+)
 if /i "!ARG!"=="-DryRun" (
     set "DRY_RUN=1"
+    shift /1
+    goto parse_args
+)
+if /i "!ARG!"=="-Domain" goto parse_domain_next
+if /i "!ARG:~0,8!"=="-Domain=" (
+    set "DOMAIN_RAW=!ARG:~8!"
+    if "!DOMAIN_RAW!"=="" (
+        echo [CheckFast] ERROR: -Domain= requires a team domain ^(Physics^|UI^|Audio^|Track^|AI^|Perf^).
+        exit /b 2
+    )
+    call :resolve_domain "!DOMAIN_RAW!"
+    if errorlevel 1 exit /b 2
     shift /1
     goto parse_args
 )
@@ -130,6 +165,57 @@ if /i "!ARG:~0,8!"=="-Filter=" (
     goto parse_args
 )
 echo [CheckFast] ERROR: Unknown option "!ARG!". Run CheckFast.cmd -Help for usage.
+exit /b 2
+
+:parse_domain_next
+shift /1
+if "%~1"=="" (
+    echo [CheckFast] ERROR: -Domain requires a team domain ^(Physics^|UI^|Audio^|Track^|AI^|Perf^).
+    exit /b 2
+)
+set "NEXT_ARG=%~1"
+if "!NEXT_ARG:~0,1!"=="-" (
+    echo [CheckFast] ERROR: -Domain requires a team domain value, got option "!NEXT_ARG!".
+    exit /b 2
+)
+call :resolve_domain "!NEXT_ARG!"
+if errorlevel 1 exit /b 2
+shift /1
+goto parse_args
+
+:resolve_domain
+set "D_IN=%~1"
+if /i "!D_IN!"=="Physics" (
+    set "DOMAIN=Physics"
+    set "DOMAIN_FILTER=UnrealTour.Drive."
+    exit /b 0
+)
+if /i "!D_IN!"=="UI" (
+    set "DOMAIN=UI"
+    set "DOMAIN_FILTER=UnrealTour.Menu.+UnrealTour.Settings."
+    exit /b 0
+)
+if /i "!D_IN!"=="Audio" (
+    set "DOMAIN=Audio"
+    set "DOMAIN_FILTER=UnrealTour.Audio."
+    exit /b 0
+)
+if /i "!D_IN!"=="Track" (
+    set "DOMAIN=Track"
+    set "DOMAIN_FILTER=UnrealTour.Track."
+    exit /b 0
+)
+if /i "!D_IN!"=="AI" (
+    set "DOMAIN=AI"
+    set "DOMAIN_FILTER=UnrealTour.Drive.Racing+UnrealTour.Drive.MultiCar+UnrealTour.Drive.BrakeCue+UnrealTour.Drive.TrackLimits"
+    exit /b 0
+)
+if /i "!D_IN!"=="Perf" (
+    set "DOMAIN=Perf"
+    set "DOMAIN_FILTER=UnrealTour.PerfOverlay.+UnrealTour.Settings."
+    exit /b 0
+)
+echo [CheckFast] ERROR: Unknown -Domain="!D_IN!". Valid domains: Physics, UI, Audio, Track, AI, Perf.
 exit /b 2
 
 :parse_filter_next
@@ -149,25 +235,42 @@ shift /1
 goto parse_args
 
 :show_help
-echo CheckFast.cmd - Owner-Approved Tiered Iteration Gate (Item 97)
+echo CheckFast.cmd - Owner-Approved Tiered Iteration Gate (Item 97 + Item 121)
 echo.
-echo Usage: CheckFast.cmd [-ExistingBuild] [-Filter=Prefix] [-FullAuto] [-WithSmoke] [-WithGT3Lap] [-WithSU7] [-DryRun]
+echo Usage: CheckFast.cmd [-ExistingBuild] [-Domain=Team] [-Filter=Prefix] [-FullAuto] [-WithSmoke] [-WithGT3Lap] [-WithSU7] [-WithGpuLock] [-DryRun]
 echo.
 echo   -ExistingBuild      Skip Build.cmd when UnrealEditor-UnrealTour.dll is already fresh.
+echo   -Domain=Team        Domain-scoped Automation test preset:
+echo                         Physics : UnrealTour.Drive.
+echo                         UI      : UnrealTour.Menu.+UnrealTour.Settings.
+echo                         Audio   : UnrealTour.Audio.
+echo                         Track   : UnrealTour.Track.
+echo                         AI      : UnrealTour.Drive.Racing+UnrealTour.Drive.MultiCar+UnrealTour.Drive.BrakeCue+UnrealTour.Drive.TrackLimits
+echo                         Perf    : UnrealTour.PerfOverlay.+UnrealTour.Settings.
 echo   -Filter=Prefix      Automation test filter prefix (default: UnrealTour.Drive.).
 echo   -FullAuto           Run ALL UnrealTour. Automation tests in 1 UE boot and verify all 49 Check.cmd tests.
 echo   -WithSmoke          Run GT3 smoke (-TourSmoke -TourCar=GT3 -FPS=120).
 echo   -WithGT3Lap         Run 1-lap GT3 AutoDrive (-TourAI -TourCar=GT3 -TourAILaps=1 -FPS=60).
 echo   -WithSU7            Run SU7 smoke + 2-lap SU7 AutoDrive (use when touching shared GT3/SU7 physics).
+echo   -WithGpuLock        Wrap Smoke/Lap/AutoDrive game stages with Tools\WithGpuLock.ps1.
 echo   -DryRun             Show resolved stages/commands without invoking Build.cmd or UnrealEditor-Cmd.exe.
 echo.
 echo Policy reminder: Full unmodified Check.cmd ALWAYS gates merging into main.
 exit /b 0
 
 :args_done
+if not "!DOMAIN!"=="" (
+    if "!FILTER_EXPLICIT!"=="1" (
+        echo [CheckFast] NOTE: Explicit -Filter="!FILTER!" overrides -Domain=!DOMAIN!.
+    ) else (
+        set "FILTER=!DOMAIN_FILTER!"
+    )
+)
 if "!FULL_AUTO!"=="1" (
     if "!FILTER_EXPLICIT!"=="1" (
         echo [CheckFast] NOTE: -FullAuto overrides -Filter="!FILTER!" to "UnrealTour."
+    ) else if not "!DOMAIN!"=="" (
+        echo [CheckFast] NOTE: -FullAuto overrides -Domain=!DOMAIN! ^("!FILTER!"^) to "UnrealTour."
     )
     set "FILTER=UnrealTour."
 )
@@ -177,12 +280,15 @@ echo ===========================================================================
 echo [CheckFast] START !TOTAL_START_STR!
 echo [CheckFast] Repo           : !REPO_DIR!
 echo [CheckFast] ExistingBuild  : !EXISTING_BUILD!   DryRun      : !DRY_RUN!
-echo [CheckFast] Filter         : !FILTER!   FullAuto    : !FULL_AUTO!
-echo [CheckFast] WithSmoke GT3  : !WITH_SMOKE!   WithGT3Lap  : !WITH_GT3_LAP!   WithSU7 : !WITH_SU7!
+echo [CheckFast] Domain         : !DOMAIN!   FullAuto    : !FULL_AUTO!
+echo [CheckFast] Filter         : !FILTER!
+echo [CheckFast] WithSmoke GT3  : !WITH_SMOKE!   WithGT3Lap  : !WITH_GT3_LAP!   WithSU7 : !WITH_SU7!   WithGpuLock : !WITH_GPU_LOCK!
+echo [CheckFast] SharedDDC      : !UE-SharedDataCachePath!
 echo ============================================================================
 
 if not "!DRY_RUN!"=="1" (
     if not exist "!LOG_DIR!" mkdir "!LOG_DIR!"
+    if defined UE-SharedDataCachePath if not exist "!UE-SharedDataCachePath!" mkdir "!UE-SharedDataCachePath!" >nul 2>&1
 )
 
 rem ----------------------------------------------------------------------------
@@ -279,10 +385,18 @@ if "!WITH_SMOKE!"=="1" (
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: GT3 Smoke] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
-        echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+        ) else (
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+        )
     ) else (
         if exist "!SMOKE_GT3_LOG!" del /f /q "!SMOKE_GT3_LOG!" >nul 2>&1
-        "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+        ) else (
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+        )
         if errorlevel 1 (
             call :fail_stage "GT3 Smoke" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !SMOKE_GT3_LOG!"
             exit /b 1
@@ -304,10 +418,18 @@ if "!WITH_GT3_LAP!"=="1" (
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: GT3 1-Lap AI] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
-        echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+        ) else (
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+        )
     ) else (
         if exist "!LAP_GT3_LOG!" del /f /q "!LAP_GT3_LOG!" >nul 2>&1
-        "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+        ) else (
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+        )
         if errorlevel 1 (
             call :fail_stage "GT3 1-Lap AI" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !LAP_GT3_LOG!"
             exit /b 1
@@ -329,10 +451,18 @@ if "!WITH_SU7!"=="1" (
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: SU7 Smoke] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
-        echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+        ) else (
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+        )
     ) else (
         if exist "!SMOKE_SU7_LOG!" del /f /q "!SMOKE_SU7_LOG!" >nul 2>&1
-        "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+        ) else (
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+        )
         if errorlevel 1 (
             call :fail_stage "SU7 Smoke" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !SMOKE_SU7_LOG!"
             exit /b 1
@@ -349,10 +479,18 @@ if "!WITH_SU7!"=="1" (
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: SU7 2-Lap AI] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
-        echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+        ) else (
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+        )
     ) else (
         if exist "!AI_SU7_LOG!" del /f /q "!AI_SU7_LOG!" >nul 2>&1
-        "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+        if "!WITH_GPU_LOCK!"=="1" (
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+        ) else (
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+        )
         if errorlevel 1 (
             call :fail_stage "SU7 2-Lap AI" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !AI_SU7_LOG!"
             exit /b 1

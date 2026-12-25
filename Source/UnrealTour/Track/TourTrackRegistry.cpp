@@ -160,7 +160,7 @@ namespace
 
         D.ContentBinDir = TEXT("Spa");
         D.ContentTrackRoot = TEXT("/Game/Track/Spa");
-        D.AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
+        D.AsphaltMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt");
         D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
         D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
         D.MinimapAspectBias = 1.45;
@@ -170,18 +170,18 @@ namespace
         D.KerbStyle.PeakHeightCm = 4.95;
         D.KerbStyle.RibPitchCm = 66.7;
         D.KerbStyle.InnerLipCm = 14.0;
-        D.KerbStyle.PrimaryColor = FLinearColor(0.60f, 0.024f, 0.018f);
-        D.KerbStyle.SecondaryColor = FLinearColor(0.86f, 0.60f, 0.015f);
+        D.KerbStyle.PrimaryColor = FLinearColor(0.64f, 0.022f, 0.016f);
+        D.KerbStyle.SecondaryColor = FLinearColor(0.90f, 0.62f, 0.014f);
         D.KerbStyle.AntiCutColor = FLinearColor(0.026f, 0.138f, 0.076f);
         D.KerbStyle.bUseAntiCutAstro = true;
 
-        // Ardennes crisp afternoon atmosphere
-        D.Atmosphere.SunPitchDeg = -28.f;
-        D.Atmosphere.SunYawDeg = 152.f;
-        D.Atmosphere.SunIntensityLux = 10.2f;
-        D.Atmosphere.SunTint = FLinearColor(0.98f, 0.96f, 0.92f);
-        D.Atmosphere.FogDensity = 0.0022f;
-        D.Atmosphere.FogHeightFalloff = 0.20f;
+        // Ardennes crisp afternoon atmosphere (raking cross-light sculpting Eau Rouge/Raidillon & Kemmel)
+        D.Atmosphere.SunPitchDeg = -30.f;
+        D.Atmosphere.SunYawDeg = -58.f;
+        D.Atmosphere.SunIntensityLux = 11.0f;
+        D.Atmosphere.SunTint = FLinearColor(0.985f, 0.972f, 0.945f);
+        D.Atmosphere.FogDensity = 0.0019f;
+        D.Atmosphere.FogHeightFalloff = 0.22f;
         D.Atmosphere.CloudCoverage = 0.46f;
         D.Atmosphere.SkyIntensity = 1.0f;
 
@@ -249,12 +249,14 @@ namespace
         D.TelemetryZones[2] = {TEXT("BusStop"), 6460.0, 6640.0, 6630.0, 6755.0, 6755.0, 6840.0};
 
         D.PhotoAuditViews = {
-            {TEXT("01-lasource"),    280.0,  -22.0, 17.0,   4200.0, 68.f, false},
-            {TEXT("02-eaurouge"),    830.0,   -8.0, 12.0,   5200.0, 70.f, false},
-            {TEXT("03-raidillon"),   960.0,  168.0, 14.0,   5600.0, 70.f, false},
-            {TEXT("04-pouhon"),     3720.0,  -16.0, 20.0,   5800.0, 72.f, false},
-            {TEXT("05-blanchimont"),6020.0,  -12.0, 18.0,   5200.0, 72.f, false},
-            {TEXT("06-overview"),      0.0,    0.0, 74.0, 215000.0, 76.f, true},
+            {TEXT("01-lasource"),     280.0,  -22.0, 17.0,   4200.0, 68.f, false},
+            {TEXT("02-eaurouge"),     835.0,   -8.0, 13.0,   5200.0, 70.f, false},
+            {TEXT("03-kemmel"),      1580.0,  -12.0, 14.0,   4800.0, 68.f, false},
+            {TEXT("04-pouhon"),      3720.0,  -16.0, 20.0,   5800.0, 72.f, false},
+            {TEXT("05-stavelot"),    4850.0,  -18.0, 18.0,   5000.0, 70.f, false},
+            {TEXT("06-blanchimont"), 6020.0,  -12.0, 18.0,   5200.0, 72.f, false},
+            {TEXT("07-busstop"),     6675.0,  -16.0, 18.0,   4600.0, 70.f, false},
+            {TEXT("08-overview"),       0.0,    0.0, 74.0, 215000.0, 76.f, true},
         };
 
         D.BuildSurvey = []() { return TourCircuit::BuildSpaSurvey(); };

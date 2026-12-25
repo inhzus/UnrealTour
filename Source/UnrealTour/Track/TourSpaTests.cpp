@@ -15,8 +15,11 @@
 #include "Engine/Engine.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 
@@ -247,13 +250,15 @@ bool FTourSpaCircuitTest::RunTest(const FString&)
     TestTrue(TEXT("Spa minimap diagram high-res (>1000 pts)"), Diag.Num() > 1000);
     TestTrue(TEXT("Spa minimap landmarks populated (>=8)"), Landmarks.Num() >= 8);
 
-    // Verify BuildSpaGeometry normals/tangents & red-yellow kerb vertex colors
+    // Verify BuildSpaGeometry normals/tangents & classic red-yellow FIA kerb vertex colors (Geo.Kerbs)
     FSpaBuildGeometry Geo;
     BuildSpaGeometry(*Survey, Geo);
     TestTrue(TEXT("Spa road mesh built"), Geo.Road.Points.Num() > 100000);
+    TestTrue(TEXT("Spa dedicated kerb mesh built"), Geo.Kerbs.Points.Num() > 15000);
     TestEqual(TEXT("Spa road UV count"), Geo.Road.UVs.Num(), Geo.Road.Points.Num());
     TestEqual(TEXT("Spa road UV1 count"), Geo.Road.UV1.Num(), Geo.Road.Points.Num());
-    int32 RedKerbVerts = 0, YellowKerbVerts = 0;
+    TestEqual(TEXT("Spa kerb UV count"), Geo.Kerbs.UVs.Num(), Geo.Kerbs.Points.Num());
+    TestEqual(TEXT("Spa kerb UV1 count"), Geo.Kerbs.UV1.Num(), Geo.Kerbs.Points.Num());
     for (int32 K = 0; K < Geo.Road.Points.Num(); ++K)
     {
         const FVector& N = Geo.Road.Normals[K];
@@ -262,7 +267,17 @@ bool FTourSpaCircuitTest::RunTest(const FString&)
             AddError(FString::Printf(TEXT("Bad Spa road normal/tangent at %d (N=%s)"), K, *N.ToString()));
             return false;
         }
-        const FColor C = Geo.Road.Colors[K];
+    }
+    int32 RedKerbVerts = 0, YellowKerbVerts = 0;
+    for (int32 K = 0; K < Geo.Kerbs.Points.Num(); ++K)
+    {
+        const FVector& N = Geo.Kerbs.Normals[K];
+        if (!N.IsNormalized() || N.Z < 0.88 || FMath::Abs(N | Geo.Kerbs.Tangents[K].TangentX) > 0.002)
+        {
+            AddError(FString::Printf(TEXT("Bad Spa kerb normal/tangent at %d (N=%s)"), K, *N.ToString()));
+            return false;
+        }
+        const FColor C = Geo.Kerbs.Colors[K];
         if (C.R > 120 && C.G < 45 && C.B < 45) ++RedKerbVerts;
         if (C.R > 170 && C.G > 110 && C.B < 45) ++YellowKerbVerts;
     }
@@ -272,7 +287,24 @@ bool FTourSpaCircuitTest::RunTest(const FString&)
              Geo.RunoffAsphalt.Indices.Num() > 10000 && Geo.RunoffGravel.Indices.Num() > 3000);
     TestTrue(TEXT("Spa watertight Armco & Tyre barrier meshes built"),
              Geo.Guardrails.Indices.Num() > 50000 && Geo.TyreBarriers.Indices.Num() > 5000);
-    TestTrue(TEXT("Spa base Ardennes terrain skirt built"), Geo.Terrain.Indices.Num() > 30000);
+    TestTrue(TEXT("Spa crisp 8 m visual & 16 m collision Ardennes terrain built"),
+             Geo.Terrain.Indices.Num() > 100000 && Geo.TerrainCollision.Indices.Num() > 30000);
+
+    // Verify all Spa Stage 3 P0 materials exist cleanly under /Game/Track/Spa/Materials/
+    for (const TCHAR* MatPath : {
+        TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"),
+    })
+    {
+        TestNotNull(FString::Printf(TEXT("Spa P0 material loaded: %s"), MatPath),
+                    LoadObject<UMaterialInterface>(nullptr, MatPath));
+    }
     return !HasAnyErrors();
 }
 
@@ -339,6 +371,38 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
         TestTrue(TEXT("Spa Nanite tyre wall tiles loaded (>=4)"), NaniteTyre >= 4);
         TestTrue(TEXT("Spa Nanite venue tiles loaded (>=1)"), NaniteVenue >= 1);
         TestTrue(TEXT("Spa Nanite terrain tiles loaded (>=8)"), NaniteTerrain >= 8);
+    }
+
+    // Verify Spa Stage 3 P0 materials & 2048x2048 GroundMask bindings on live runtime components
+    {
+        auto* CircuitMesh = FindObject<UProceduralMeshComponent>(Track, TEXT("Circuit"));
+        TestNotNull(TEXT("Spa Circuit procedural mesh"), CircuitMesh);
+        if (CircuitMesh)
+        {
+            auto MatBaseName = [](UMaterialInterface* M) -> FString
+            {
+                return M && M->GetMaterial() ? M->GetMaterial()->GetName() : FString();
+            };
+            TestEqual(TEXT("Spa Section 4 uses M_SpaAsphalt"), MatBaseName(CircuitMesh->GetMaterial(4)), FString(TEXT("M_SpaAsphalt")));
+            TestEqual(TEXT("Spa Section 8 uses M_SpaRunoff"), MatBaseName(CircuitMesh->GetMaterial(8)), FString(TEXT("M_SpaRunoff")));
+            TestEqual(TEXT("Spa Section 9 uses M_SpaGravel"), MatBaseName(CircuitMesh->GetMaterial(9)), FString(TEXT("M_SpaGravel")));
+            TestEqual(TEXT("Spa Section 10 uses M_SpaKerb"), MatBaseName(CircuitMesh->GetMaterial(10)), FString(TEXT("M_SpaKerb")));
+            if (UMaterialInstanceDynamic* RunoffMID = Cast<UMaterialInstanceDynamic>(CircuitMesh->GetMaterial(8)))
+            {
+                UTexture* GMTex = nullptr;
+                TestTrue(TEXT("Spa Runoff GroundMask texture parameter bound"),
+                         RunoffMID->GetTextureParameterValue(TEXT("GroundMask"), GMTex) && GMTex != nullptr);
+                if (UTexture2D* GM2D = Cast<UTexture2D>(GMTex))
+                {
+                    TestEqual(TEXT("Spa GroundMask width == 2048"), GM2D->GetSizeX(), 2048);
+                    TestEqual(TEXT("Spa GroundMask height == 2048"), GM2D->GetSizeY(), 2048);
+                }
+            }
+            else
+            {
+                AddError(TEXT("Spa Section 8 Runoff material is not a GroundMask MID"));
+            }
+        }
     }
 
     // Full 7.004 km zero racing-line barrier intrusion sweep

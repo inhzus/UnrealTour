@@ -1,0 +1,1320 @@
+"""Import Spa-Francorchamps P0 2K/1K PBR textures into /Game/Track/Spa/Textures/
+and author all Spa P0 materials under /Game/Track/Spa/Materials/:
+  - M_SpaAsphalt   : 2K anti-smear Belgian SMA asphalt + rubber racing line + woven emerald astroturf
+  - M_SpaKerb      : Classic Spa bright FIA Red-Yellow painted concrete kerbs with bevel wear & scuffing
+  - M_SpaRunoff    : 2K world-aligned runoff tarmac + Spa green/red-yellow edge markings + GroundMask Height-Lerp
+  - M_SpaGravel    : 2K Ardennes pebbles + curve-following FIA raked furrows + GroundMask Height-Lerp
+  - M_SpaTerrain   : Nanite 2K lush dark-green Ardennes forest turf + 2048x2048 Height-Lerp verge/mud + slate slopes
+  - M_SpaArmco     : Nanite biplanar galvanized corrugated Armco guardrail
+  - M_SpaTyreWall  : Nanite biplanar stacked FIA rubber tyre barrier
+  - M_SpaStructure : Nanite biplanar cast formwork concrete for Spa pits/stands/gantry
+  - M_SpaCore      : Nanite general biplanar fallback material
+
+Run as an Unreal Python commandlet after BuildSpaPBRTextures.py:
+    UnrealEditor-Cmd.exe UnrealTour.uproject -nullrhi -nosound -unattended \
+        -nosplash -nop4 -run=pythonscript -script=Tools/Track/Spa/CreateSpaMaterials.py
+"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from pathlib import Path
+import unreal as u
+
+ROOT = Path(__file__).resolve().parents[3]
+SRC = ROOT / "Saved" / "SpaPBR"
+TEX_FOLDER = "/Game/Track/Spa/Textures"
+MAT_FOLDER = "/Game/Track/Spa/Materials"
+
+edit = u.MaterialEditingLibrary
+assets = u.EditorAssetLibrary
+tools = u.AssetToolsHelpers.get_asset_tools()
+noise = assets.load_asset("/Engine/EngineMaterials/Good64x64TilingNoiseHighFreq")
+assert noise, "Missing engine tiling noise"
+
+WRAP_SHARED = u.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS
+CLAMP_SHARED = u.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+
+
+def import_spa_textures() -> dict[str, u.Texture2D]:
+    pngs = [p for p in sorted(SRC.glob("T_Spa_*.png")) if p.stem != "T_Spa_GroundMask_Default"]
+    assert pngs, f"No staged T_Spa_*.png found in {SRC}; run BuildSpaPBRTextures.py first"
+
+    tasks = []
+    for png in pngs:
+        task = u.AssetImportTask()
+        task.filename = str(png.resolve())
+        task.destination_path = TEX_FOLDER
+        task.destination_name = png.stem
+        task.replace_existing = True
+        task.automated = True
+        task.save = False
+        tasks.append(task)
+    tools.import_asset_tasks(tasks)
+
+    loaded: dict[str, u.Texture2D] = {}
+    for png in pngs:
+        asset_path = f"{TEX_FOLDER}/{png.stem}"
+        tex = assets.load_asset(asset_path)
+        assert tex, f"Failed importing {asset_path}"
+        if png.stem.endswith("_Normal"):
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
+            tex.set_editor_property("srgb", False)
+        elif png.stem.endswith("_ORM"):
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
+            tex.set_editor_property("srgb", False)
+        else:
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("srgb", True)
+        tex.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
+        assert assets.save_loaded_asset(tex, False)
+        loaded[png.stem] = tex
+        u.log(f"Imported {asset_path} ({tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()})")
+    return loaded
+
+
+def ensure_spa_ground_mask_default() -> u.Texture2D:
+    asset_path = f"{TEX_FOLDER}/T_Spa_GroundMask_Default"
+    tex = assets.load_asset(asset_path) if assets.does_asset_exist(asset_path) else None
+    if not tex:
+        SRC.mkdir(parents=True, exist_ok=True)
+        png_path = SRC / "T_Spa_GroundMask_Default.png"
+
+        def chunk(tag: bytes, data: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(data))
+                + tag
+                + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            )
+
+        w, h = 4, 4
+        raw = b"".join(b"\x00" + b"\xff\xff\xff\xff" * w for _ in range(h))
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b"")
+        )
+        png_path.write_bytes(png)
+
+        task = u.AssetImportTask()
+        task.filename = str(png_path.resolve())
+        task.destination_path = TEX_FOLDER
+        task.destination_name = "T_Spa_GroundMask_Default"
+        task.replace_existing = True
+        task.automated = True
+        task.save = False
+        tools.import_asset_tasks([task])
+
+        tex = assets.load_asset(asset_path)
+    assert tex, "Failed creating T_Spa_GroundMask_Default"
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+    tex.set_editor_property("filter", u.TextureFilter.TF_BILINEAR)
+    tex.set_editor_property("address_x", u.TextureAddress.TA_CLAMP)
+    tex.set_editor_property("address_y", u.TextureAddress.TA_CLAMP)
+    tex.set_editor_property("mip_gen_settings", u.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    assert assets.save_loaded_asset(tex, False)
+    return tex
+
+
+tex = import_spa_textures()
+gm_default = ensure_spa_ground_mask_default()
+
+
+def open_mat(name: str, nanite: bool = False, two_sided: bool = False) -> u.Material:
+    path = f"{MAT_FOLDER}/{name}"
+    m = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset(name, MAT_FOLDER, u.Material, u.MaterialFactoryNew())
+    )
+    edit.delete_all_material_expressions(m)
+    m.set_editor_property("two_sided", two_sided)
+    m.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    if nanite:
+        edit.set_base_material_usage(m, u.MaterialUsage.MATUSAGE_NANITE)
+    return m
+
+
+def make_builder(mat: u.Material):
+    def node(kind: str, x: int, y: int, **props):
+        n = edit.create_material_expression(mat, getattr(u, "MaterialExpression" + kind), x, y)
+        for key, value in props.items():
+            n.set_editor_property(key, value)
+        return n
+
+    def output(expr, key: str):
+        assert edit.connect_material_property(expr, "", getattr(u.MaterialProperty, "MP_" + key))
+
+    def shader(x: int, y: int, label: str, code: str, size: int, **sources):
+        inputs = []
+        for sname in sources:
+            pin = u.CustomInput()
+            pin.set_editor_property("input_name", sname)
+            inputs.append(pin)
+        n = node(
+            "Custom",
+            x,
+            y,
+            description=label,
+            code=code,
+            inputs=inputs,
+            output_type=getattr(u.CustomMaterialOutputType, "CMOT_FLOAT" + str(size)),
+        )
+        for sname, source in sources.items():
+            expression, channel = source if isinstance(source, tuple) else (source, "")
+            assert edit.connect_material_expressions(expression, channel, n, sname)
+        return n
+
+    def tex_sample(texture, uv_expr, x: int, y: int, stype, shared=WRAP_SHARED):
+        n = node("TextureSample", x, y, texture=texture, sampler_type=stype, sampler_source=shared)
+        assert edit.connect_material_expressions(uv_expr, "", n, "UVs")
+        return n
+
+    def sample_ground_mask(wpos, x: int, y: int):
+        bounds = node(
+            "VectorParameter",
+            x - 480,
+            y + 120,
+            parameter_name="GroundMaskBounds",
+            default_value=u.LinearColor(-150000.0, -150000.0, 1.0 / 300000.0, 1.0 / 300000.0),
+        )
+        bounds4 = node("AppendVector", x - 260, y + 120)
+        assert edit.connect_material_expressions(bounds, "", bounds4, "A")
+        assert edit.connect_material_expressions(bounds, "A", bounds4, "B")
+        gm_uv = shader(
+            x - 80,
+            y,
+            "Spa GroundMask world UV",
+            "return saturate((Pos.xy - Bounds.xy) * Bounds.zw);",
+            2,
+            Pos=wpos,
+            Bounds=bounds4,
+        )
+        gm_tex = node(
+            "TextureSampleParameter2D",
+            x + 160,
+            y,
+            texture=gm_default,
+            parameter_name="GroundMask",
+            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+            sampler_source=CLAMP_SHARED,
+        )
+        assert edit.connect_material_expressions(gm_uv, "", gm_tex, "UVs")
+        gm4 = node("AppendVector", x + 400, y)
+        assert edit.connect_material_expressions(gm_tex, "", gm4, "A")
+        assert edit.connect_material_expressions(gm_tex, "A", gm4, "B")
+        return gm4
+
+    return node, output, shader, tex_sample, sample_ground_mask
+
+
+def save_mat(mat: u.Material):
+    assert assets.save_loaded_asset(mat, False)
+    u.log("Saved " + mat.get_path_name())
+
+
+# ==============================================================================
+# 1. M_SpaAsphalt — 2K Anti-Smear Belgian SMA Asphalt + Racing Rubber + Woven Astroturf
+#    Multi-scale non-harmonic detail (1.72 m micro + 5.65 m oblique rotated macro)
+#    eliminates smearing and 280+ km/h tiling along Kemmel Straight & Blanchimont.
+# ==============================================================================
+mat = open_mat("M_SpaAsphalt", nanite=False, two_sided=False)
+node, output, shader, tex_sample, _ = make_builder(mat)
+
+uv = node("TextureCoordinate", -2280, -280)
+line = node("TextureCoordinate", -1040, -340, coordinate_index=1)
+paint = node("VertexColor", -1040, -580)
+
+# Seamless 3500 m periodic macro resurfacing patch noise (matches Spa's 2 x 3.5 km period)
+patch = shader(
+    -1960,
+    380,
+    "Spa 3.5km periodic resurfacing and moisture",
+    """
+float2 p = UV * float2(0.14, 0.32);
+p.y += 0.42 * sin(0.05385587 * UV.x);
+float2 f = smoothstep(0., 1., frac(p));
+float2 base = floor(p);
+float2 x = frac((base.x + float2(0., 1.)) / 490.) * 490.;
+float4 h = frac(x.xyxy * 0.1031 + (base.y + float4(0., 0., 1., 1.)) * 0.3179);
+h *= h + 31.7;
+h = frac(h * (h + 9.1));
+float2 row = lerp(h.xz, h.yw, f.x);
+float coarse = lerp(row.x, row.y, f.y);
+
+float2 p2 = UV * float2(0.42, 0.74);
+p2.y += 0.27 * cos(0.10771175 * UV.x);
+float2 f2 = smoothstep(0., 1., frac(p2));
+float2 b2 = floor(p2);
+float2 x2 = frac((b2.x + float2(0., 1.)) / 1470.) * 1470.;
+float4 h2 = frac(x2.xyxy * 0.1373 + (b2.y + float4(0., 0., 1., 1.)) * 0.2931);
+h2 *= h2 + 27.3;
+h2 = frac(h2 * (h2 + 11.7));
+float2 r2 = lerp(h2.xz, h2.yw, f2.x);
+return 0.62 * coarse + 0.38 * lerp(r2.x, r2.y, f2.y);
+""",
+    1,
+    UV=uv,
+)
+
+displaced = shader(
+    -1720,
+    -180,
+    "Anti-tiling displaced road UV",
+    "return Road + float2(0.48, -0.36) * (Patch - 0.5);",
+    2,
+    Road=uv,
+    Patch=patch,
+)
+
+# Dual non-harmonic 2K asphalt UVs (1.72 m micro + 5.65 m oblique rotated 37 deg -> ZERO 280 km/h tiling!)
+uv_asp1 = shader(-1480, -520, "2K Spa Asphalt 1.72m micro UV", "return UV * 0.58;", 2, UV=displaced)
+uv_asp2 = shader(
+    -1480,
+    -340,
+    "2K Spa Asphalt 5.65m oblique macro UV",
+    "return float2(0.798 * UV.x - 0.602 * UV.y, 0.602 * UV.x + 0.798 * UV.y) * 0.177;",
+    2,
+    UV=displaced,
+)
+uv_astro = shader(-1480, 120, "2K Spa Astroturf UV", "return UV * 0.66;", 2, UV=uv)
+uv_streak = shader(-1480, 620, "Longitudinal rubber streak UV", "return UV * float2(0.024, 0.78);", 2, UV=uv)
+uv_macro = shader(
+    -1480,
+    800,
+    "Oblique macro tarmac wear UV",
+    "return float2(0.13 * UV.x + 0.10 * UV.y, -0.09 * UV.x + 0.16 * UV.y);",
+    2,
+    UV=displaced,
+)
+
+asp_base1 = tex_sample(tex["T_Spa_Asphalt_Base"], uv_asp1, -1140, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+asp_norm1 = tex_sample(tex["T_Spa_Asphalt_Normal"], uv_asp1, -1140, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+asp_orm1 = tex_sample(tex["T_Spa_Asphalt_ORM"], uv_asp1, -1140, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+asp_base2 = tex_sample(tex["T_Spa_Asphalt_Base"], uv_asp2, -1140, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+astro_base = tex_sample(tex["T_Spa_Astroturf_Base"], uv_astro, -1140, 80, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+astro_norm = tex_sample(tex["T_Spa_Astroturf_Normal"], uv_astro, -1140, 240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+streak = tex_sample(noise, uv_streak, -1140, 620, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+macro = tex_sample(noise, uv_macro, -1140, 800, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+
+rubber = shader(
+    -560,
+    40,
+    "Spa racing line rubber, braking zones & off-line marbles",
+    """
+float s = Road.x;
+float edge = abs(Road.y);
+float wobble = 0.24 * (Patch - 0.5) + 0.06 * sin(s * 0.10771175);
+float d = Lane.x + wobble;
+float wheels = abs(abs(d) - 0.84);
+float path = 1.0 - smoothstep(0.75, 2.75, abs(d) + 0.35 * (Streak - 0.5));
+float tracks = 1.0 - smoothstep(0.06, 0.60, wheels);
+float braking = saturate(Lane.y - 1.0);
+float polish = (0.22 * path + 0.18 * tracks) * (0.76 + 0.92 * saturate(Lane.y)) * (0.64 + 0.72 * Streak);
+float brakeOff = 0.22 * (Macro - 0.5) + 0.14 * sin(s * 0.0837758);
+float w1 = abs(abs(d + brakeOff) - 0.84);
+float w2 = abs(abs(d - brakeOff * 0.7 + 0.42) - 0.82);
+float skidGate = smoothstep(0.24, 0.78, Lane.y) * smoothstep(0.32, 0.78, Streak + 0.35 * (Patch - 0.5));
+float skid = (1.0 - smoothstep(0.055, 0.15, w1)) * skidGate * 0.46;
+skid += (1.0 - smoothstep(0.06, 0.17, w2)) * skidGate * 0.24 * smoothstep(0.35, 0.80, Macro);
+float drift = 0.11 * sin(s * 0.104719755) + 0.13 * (Patch - 0.5);
+float locks = 1.0 - smoothstep(0.085, 0.146, abs(abs(Lane.x + drift - 0.18) - 0.815));
+locks += 0.62 * (1.0 - smoothstep(0.074, 0.16, abs(abs(Lane.x - drift + 0.29) - 0.86)));
+skid += braking * (0.50 * locks + 0.16 * tracks) * smoothstep(0.19, 0.62, Streak + 0.24 * Patch);
+float offLine = smoothstep(4.85, 7.35, edge) * (1.0 - smoothstep(7.45, 8.20, edge));
+float debris = offLine * (0.20 + 0.36 * Lane.y) * (0.35 * Streak + 0.45 * smoothstep(0.55, 0.88, AspH));
+return saturate(polish + skid + 0.38 * debris);
+""",
+    1,
+    Road=uv,
+    Lane=line,
+    Patch=patch,
+    Streak=(streak, "R"),
+    AspH=(asp_orm1, "B"),
+    Macro=(macro, "R"),
+)
+
+output(
+    shader(
+        -220,
+        -420,
+        "2K Belgian SMA asphalt albedo, white lines, drainage & woven astroturf",
+        """
+float edge = abs(Road.y);
+float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+
+// Dual-scale non-harmonic Belgian basalt/porphyry SMA normalized around ~0.044 linear
+float3 aspMix = lerp(AspBase1, AspBase2, 0.36);
+float3 aspFactor = clamp(aspMix / 0.042, 0.60, 1.52);
+float tarmacMod = (0.98 + 0.14 * (Macro - 0.5) + 0.14 * (Patch - 0.5) + 0.06 * (Streak - 0.5)) * lerp(0.82, 1.08, AspORM.r);
+float3 grainCol = aspFactor * tarmacMod;
+
+float crown = 1.03 - 0.075 * smoothstep(2.2, 7.3, edge);
+float chipNoise = AspORM.b + 0.32 * (Macro - 0.5) + 0.26 * (Patch - 0.5) + 0.34 * Wear;
+float whiteLineChip = smoothstep(0.56, 0.86, chipNoise) * isWhiteLine;
+float3 coat = Tint * lerp(1.0, 0.86, isWhiteLine);
+coat = lerp(coat, float3(0.042, 0.043, 0.046), saturate(whiteLineChip * 0.52));
+
+// High-res 2K woven emerald FIA astroturf anti-cut strip with outer verge dust
+float3 astroCol = AstroBase * (0.94 + 0.16 * (Macro - 0.5));
+float outerDust = smoothstep(9.26, 9.54, edge) * (0.36 + 0.46 * Macro);
+astroCol = lerp(astroCol, float3(0.064, 0.058, 0.048), outerDust * 0.44);
+
+// Slotted drainage grates along kerb reveal & concrete apron
+float drain = max(
+    1.0 - smoothstep(0.043, 0.067, abs(edge - 8.60)),
+    (1.0 - smoothstep(0.042, 0.065, abs(edge - 9.49))) * step(Tint.g, 0.30));
+float slot = abs(frac(10.0 * Road.x) - 0.5);
+float slat = lerp(1.0 - smoothstep(0.15, 0.23, slot), 0.38, saturate(fwidth(Road.x) * 12.0));
+coat = lerp(coat, lerp(float3(0.13, 0.14, 0.142), float3(0.008, 0.009, 0.010), slat),
+            drain * (1.0 - smoothstep(0.05, 0.21, fwidth(edge))));
+
+// Longitudinal paver joints, transverse thermal cracks, rubber marbles & tar repairs
+float jointL = abs(edge - 2.55 + 0.042 * (Patch - 0.5) + 0.018 * (AspORM.b - 0.5));
+float jointR = abs(edge - 5.15 - 0.036 * (Macro - 0.5));
+float seamL = 1.0 - smoothstep(0.006, 0.044 + fwidth(edge), jointL);
+float seamR = 1.0 - smoothstep(0.006, 0.048 + fwidth(edge), jointR);
+float seam = saturate(seamL + 0.72 * seamR) * (1.0 - smoothstep(0.02, 0.16, fwidth(edge))) * onRoad;
+float tCrack = abs(frac(Road.x / 41.0 + 0.03 * (Macro - 0.5)) - 0.5);
+float transverse = (1.0 - smoothstep(0.0, 0.0034 + fwidth(Road.x / 41.0), tCrack)) * (1.0 - smoothstep(0.02, 0.12, fwidth(Road.x))) * onRoad * 0.42;
+float flecks = smoothstep(0.76, 0.93, AspORM.b + 0.24 * (Patch - 0.5) + 0.14 * (Macro - 0.5));
+float marbles = flecks * smoothstep(4.6, 7.35, edge) * (0.35 + 0.65 * Lane.y) * onRoad;
+float fracture = abs(Patch + 0.090 * (Macro - 0.5) + 0.035 * (AspORM.b - 0.5) - 0.412);
+float tar = (1.0 - smoothstep(0.002, 0.013, fracture)) * smoothstep(0.42, 0.72, Macro) * onRoad;
+float repair = smoothstep(0.46, 0.58, Patch + 0.05 * (Macro - 0.5)) * onRoad;
+
+coat *= (1.0 - 0.34 * tar) * lerp(float3(1.0, 0.996, 0.992), float3(0.84, 0.86, 0.89), repair);
+float3 roadOut = coat * grainCol * crown * (1.01 - 0.52 * onRoad * Wear) * (1.0 - 0.26 * seam - 0.30 * transverse) * (1.0 - 0.65 * marbles);
+return lerp(roadOut, astroCol, isAstro * (1.0 - drain));
+""",
+        3,
+        Tint=paint,
+        Road=uv,
+        AspBase1=(asp_base1, "RGB"),
+        AspBase2=(asp_base2, "RGB"),
+        AspORM=(asp_orm1, "RGB"),
+        AstroBase=(astro_base, "RGB"),
+        Patch=patch,
+        Streak=(streak, "R"),
+        Wear=rubber,
+        Lane=line,
+        Macro=(macro, "R"),
+    ),
+    "BASE_COLOR",
+)
+
+output(node("Constant", -260, 215, r=0.50), "SPECULAR")
+
+output(
+    shader(
+        -220,
+        80,
+        "2K Spa asphalt rubber polish & woven astroturf roughness",
+        """
+float edge = abs(Road.y);
+float isAstro = smoothstep(8.64, 8.72, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float isWhiteLine = smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
+float aspR = lerp(0.62, 0.75, smoothstep(3.5, 7.2, edge)) + (AspORM.g - 0.66) * 0.48;
+float baseR = lerp(aspR, 0.54, isWhiteLine * 0.65);
+float polish = smoothstep(0.05, 0.92, Wear) * 0.14;
+float roadR = clamp(baseR - polish + (Macro - 0.5) * 0.06, 0.44, 0.92);
+float astroR = clamp(0.86 + (Macro - 0.5) * 0.08, 0.78, 0.96);
+return lerp(roadR, astroR, isAstro);
+""",
+        1,
+        Tint=paint,
+        Road=uv,
+        AspORM=(asp_orm1, "RGB"),
+        Wear=rubber,
+        Macro=(macro, "R"),
+    ),
+    "ROUGHNESS",
+)
+
+output(
+    shader(
+        -220,
+        410,
+        "2K Spa asphalt & astroturf micro-grain normal",
+        """
+float edge = abs(Road.y);
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float distFade = 1.0 - smoothstep(0.05, 0.36, fwidth(Road.x));
+float3 nAsp = float3(AspNorm.xy * 0.86 * distFade, 1.0);
+float3 nAstro = float3(AstroNorm.xy * 0.96 * distFade, 1.0);
+return normalize(lerp(nAsp, nAstro, isAstro));
+""",
+        3,
+        Tint=paint,
+        Road=uv,
+        AspNorm=(asp_norm1, "RGB"),
+        AstroNorm=(astro_norm, "RGB"),
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 2. M_SpaKerb — Iconic Classic Spa Bright Red & Yellow Painted Concrete FIA Kerbs
+#    - High-contrast FIA red & Belgian yellow paint over 2K poured concrete grain
+#    - Realistic concrete bevel wear & chipped edge paint exposing raw concrete
+#    - 2 m block expansion seam grooves, 3-ribs-per-2m sawtooth trough AO & crest sheen
+#    - Apex diagonal black rubber tyre scuffing
+# ==============================================================================
+mat = open_mat("M_SpaKerb", nanite=False, two_sided=False)
+node, output, shader, tex_sample, _ = make_builder(mat)
+
+uv = node("TextureCoordinate", -1920, -240)
+line = node("TextureCoordinate", -1920, -60, coordinate_index=1)
+paint = node("VertexColor", -1920, -440)
+
+uv_conc = shader(-1560, -240, "2K Kerb concrete micro UV", "return UV * 0.88;", 2, UV=uv)
+uv_macro = shader(-1560, 20, "Kerb wear macro UV", "return float2(UV.x * 0.16, UV.y * 0.45);", 2, UV=uv)
+uv_scuff = shader(-1560, 200, "Kerb diagonal scuff UV", "return float2(UV.x * 0.42 + UV.y * 0.25, UV.y * 1.15);", 2, UV=uv)
+
+k_norm = tex_sample(tex["T_Spa_KerbConcrete_Normal"], uv_conc, -1220, -320, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+k_orm = tex_sample(tex["T_Spa_KerbConcrete_ORM"], uv_conc, -1220, -140, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+k_macro = tex_sample(noise, uv_macro, -1220, 40, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+k_scuff = tex_sample(noise, uv_scuff, -1220, 220, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+
+# Shared kerb surface wear/scuff/seam pack: float4(concreteChip, rubberScuff, seamGroove, ribCrest)
+kerb_fx = shader(
+    -760,
+    80,
+    "Spa red-yellow kerb concrete bevel wear, block joints & apex rubber scuff",
+    """
+float edge = abs(Road.y);
+// Local lateral coordinate across the 1.03 m kerb [0 = inner road lip, 1 = outer drop]
+float kFrac = saturate((edge - 7.50) / 1.03);
+float innerBevel = 1.0 - smoothstep(0.02, 0.22, kFrac);
+float outerBevel = smoothstep(0.76, 0.98, kFrac);
+float bevelZone = max(innerBevel * 0.95, outerBevel * 0.80);
+
+// Chipped paint along concrete bevel lips & sawtooth rib crests driven by 2K concrete ORM
+float ribPhase = frac(Road.x * 1.5);
+float ribCrest = smoothstep(0.22, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.50, ribPhase));
+float chipField = KORM.b * 0.62 + Macro * 0.38;
+float chip = smoothstep(0.56, 0.84, chipField + bevelZone * 0.34 + ribCrest * 0.10) * (0.28 + 0.72 * bevelZone);
+
+// 2.0 m precast concrete block expansion seam grooves
+float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
+float distFade = 1.0 - smoothstep(0.015, 0.14, fwidth(Road.x));
+float groove = (1.0 - smoothstep(0.0, 0.024, key)) * distFade;
+
+// Diagonal black rubber tyre-scuffing at apexes (strongest where racing line hugs kerb)
+float nearLine = 1.0 - smoothstep(1.8, 5.2, abs(Lane.x));
+float loadMask = smoothstep(0.12, 0.85, saturate(Lane.y));
+float crownBand = smoothstep(0.08, 0.26, kFrac) * (1.0 - smoothstep(0.72, 0.94, kFrac));
+float scuffBand = smoothstep(0.34, 0.82, Scuff * 0.65 + Macro * 0.35) * (0.45 + 0.55 * KORM.b);
+float rubberScuff = saturate(nearLine * (0.25 + 0.75 * loadMask) * crownBand * scuffBand * 0.72);
+return float4(chip, rubberScuff, groove, ribCrest);
+""",
+    4,
+    Road=uv,
+    Lane=line,
+    KORM=(k_orm, "RGB"),
+    Macro=(k_macro, "R"),
+    Scuff=(k_scuff, "R"),
+)
+
+output(
+    shader(
+        -320,
+        -260,
+        "Classic Spa FIA Red-Yellow kerb painted concrete albedo",
+        """
+float edge = abs(Road.y);
+float ribPhase = frac(Road.x * 1.5);
+float ribFade = 1.0 - smoothstep(0.06, 0.40, fwidth(Road.x));
+float ribTrough = ((1.0 - smoothstep(0.0, 0.10, ribPhase)) + smoothstep(0.90, 1.0, ribPhase)) * ribFade;
+float lipCrease = (1.0 - smoothstep(0.0, 0.042, abs(edge - 7.505))) + (1.0 - smoothstep(0.0, 0.050, abs(edge - 8.525)));
+
+// Vibrant classic Spa red & yellow paint with realistic poured-concrete micro-cavity AO
+float concreteAO = lerp(0.84, 1.06, KORM.r);
+float paintVar = 0.94 + 0.12 * (Macro - 0.5);
+float3 col = Tint * concreteAO * paintVar;
+
+// Raw weathered Belgian precast concrete showing through chipped bevel edges
+float3 rawConcrete = float3(0.245, 0.238, 0.222) * lerp(0.82, 1.12, KORM.r);
+col = lerp(col, rawConcrete, FX.x * 0.68);
+
+// Deepened mortar contact seams, 2 m block expansion grooves & sawtooth trough AO
+col *= 1.0 - saturate(0.46 * FX.z + 0.085 * ribTrough + 0.26 * lipCrease);
+col *= 1.0 + 0.055 * FX.w * ribFade;
+
+// Subtle dark rubber tyre scrub across apex kerb crowns
+col = lerp(col, float3(0.024, 0.024, 0.026), FX.y * 0.68);
+return max(col, 0.0);
+""",
+        3,
+        Tint=paint,
+        Road=uv,
+        KORM=(k_orm, "RGB"),
+        Macro=(k_macro, "R"),
+        FX=kerb_fx,
+    ),
+    "BASE_COLOR",
+)
+
+output(node("Constant", -320, 220, r=0.46), "SPECULAR")
+
+output(
+    shader(
+        -320,
+        40,
+        "Spa kerb painted concrete & rubber scuff roughness",
+        """
+float paintR = 0.56 - 0.08 * FX.w + (KORM.g - 0.62) * 0.45 + (Macro - 0.5) * 0.08;
+float r = lerp(paintR, 0.84, FX.x * 0.72);
+r = lerp(r, 0.66, FX.y * 0.60);
+r = lerp(r, 0.92, FX.z * 0.80);
+return clamp(r, 0.42, 0.94);
+""",
+        1,
+        KORM=(k_orm, "RGB"),
+        Macro=(k_macro, "R"),
+        FX=kerb_fx,
+    ),
+    "ROUGHNESS",
+)
+
+output(
+    shader(
+        -320,
+        380,
+        "Spa kerb 2K molded concrete + block joint & rib bevel normal",
+        """
+float edge = abs(Road.y);
+float distFade = 1.0 - smoothstep(0.05, 0.38, fwidth(Road.x));
+float joint = frac(0.5 * Road.x + 0.5) - 0.5;
+float relief = sign(joint) * (1.0 - smoothstep(0.003, 0.024, abs(joint)));
+float ribPhase = frac(Road.x * 1.5);
+float ribRamp = (1.0 - smoothstep(0.0, 0.33, ribPhase)) * 0.10 - smoothstep(0.33, 0.95, ribPhase) * 0.042;
+float lipEdge = (1.0 - smoothstep(0.0, 0.055, abs(edge - 7.54))) * 0.22 - (1.0 - smoothstep(0.0, 0.065, abs(edge - 8.48))) * 0.22;
+float3 n = float3(
+    KNorm.x * 0.62 * distFade + (0.48 * relief + ribRamp) * distFade,
+    KNorm.y * 0.62 * distFade + lipEdge * sign(Road.y) * distFade,
+    1.0);
+return normalize(n);
+""",
+        3,
+        Road=uv,
+        KNorm=(k_norm, "RGB"),
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 3. M_SpaRunoff — 2K World-Aligned Belgian Runoff Asphalt + Classic Spa Painted
+#    Green & Red-Yellow Edge Markings + 2048x2048 GroundMask Height-Lerp
+#    UV1.x = distance from road apron edge (metres)
+#    UV1.y = painted Spa runoff zone weight [0 = raw tarmac/pit, 1 = FIA green + red/yellow stripes]
+# ==============================================================================
+mat = open_mat("M_SpaRunoff", nanite=False, two_sided=False)
+node, output, shader, tex_sample, sample_gm = make_builder(mat)
+
+wpos = node("WorldPosition", -2160, 40)
+uv0 = node("TextureCoordinate", -2160, -340, coordinate_index=0)
+uv1 = node("TextureCoordinate", -2160, -180, coordinate_index=1)
+tint = node("VertexColor", -2160, -480)
+gm4 = sample_gm(wpos, -1660, 660)
+
+uv_r1 = shader(-1700, -280, "2K Spa Runoff 1.55m micro UV", "return Pos.xy * 0.01 / 1.55;", 2, Pos=wpos)
+uv_r2 = shader(
+    -1700,
+    -120,
+    "2K Spa Runoff 4.5m rotated UV",
+    """
+float2 m = Pos.xy * 0.01;
+return float2(0.851 * m.x - 0.525 * m.y, 0.525 * m.x + 0.851 * m.y) / 4.50;
+""",
+    2,
+    Pos=wpos,
+)
+uv_rmacro = shader(-1700, 40, "Spa Runoff 15m macro UV", "return Pos.xy * 0.01 / 15.0;", 2, Pos=wpos)
+uv_rsoil = shader(-1700, 220, "2K Spa Runoff rim soil UV", "return Pos.xy * 0.01 / 2.15;", 2, Pos=wpos)
+uv_rgrav = shader(-1700, 380, "2K Spa Runoff gravel spill UV", "return Pos.xy * 0.01 / 1.85;", 2, Pos=wpos)
+
+r_base1 = tex_sample(tex["T_Spa_AsphaltRunoff_Base"], uv_r1, -1340, -340, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_norm1 = tex_sample(tex["T_Spa_AsphaltRunoff_Normal"], uv_r1, -1340, -180, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+r_orm1 = tex_sample(tex["T_Spa_AsphaltRunoff_ORM"], uv_r1, -1340, -20, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+r_base2 = tex_sample(tex["T_Spa_AsphaltRunoff_Base"], uv_r2, -1340, 140, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_macro = tex_sample(noise, uv_rmacro, -1340, 300, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+r_soil_b = tex_sample(tex["T_Spa_SoilArdennes_Base"], uv_rsoil, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_soil_n = tex_sample(tex["T_Spa_SoilArdennes_Normal"], uv_rsoil, -1340, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+r_soil_orm = tex_sample(tex["T_Spa_SoilArdennes_ORM"], uv_rsoil, -1340, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+r_grav_b = tex_sample(tex["T_Spa_GravelArdennes_Base"], uv_rgrav, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_grav_orm = tex_sample(tex["T_Spa_GravelArdennes_ORM"], uv_rgrav, -1340, 1100, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+# Compute Height-Lerp rim weights once: float3(soilRim, gravelSpill, barrierDark)
+runoff_rim = shader(
+    -760,
+    460,
+    "Spa Runoff GroundMask Height-Lerp rim weights",
+    """
+float grassDistM   = GM.a * 32.0;
+float gravelDistM  = GM.b * 12.0;
+float barrierDistM = GM.g * 10.0;
+float rimZone = 1.0 - smoothstep(0.05, 1.35, grassDistM);
+float soilRim = saturate((rimZone * 0.96 + (SoilORM.b - AspORM.b) * 0.50 - 0.28) / 0.26) * smoothstep(0.02, 0.22, rimZone);
+float gravZone = 1.0 - smoothstep(0.05, 1.85, gravelDistM);
+float gravelSpill = saturate((gravZone * 0.96 + (GravORM.b - AspORM.b) * 0.58 - 0.34) / 0.22) * smoothstep(0.03, 0.22, gravZone);
+float barrierDark = (1.0 - smoothstep(0.10, 1.95, barrierDistM)) * 0.24;
+return float3(soilRim, gravelSpill, barrierDark);
+""",
+    3,
+    GM=gm4,
+    AspORM=(r_orm1, "RGB"),
+    SoilORM=(r_soil_orm, "RGB"),
+    GravORM=(r_grav_orm, "RGB"),
+)
+
+output(
+    shader(
+        -320,
+        -260,
+        "2K Spa runoff tarmac + classic green & red-yellow painted edge markings + Height-Lerp rims",
+        """
+float3 aspMix = lerp(Base1, Base2, 0.36);
+float macroPatch = lerp(0.80, 1.18, Macro);
+float3 aspCol = aspMix * macroPatch * lerp(0.82, 1.12, AspORM.r);
+// Calibrate dark weathered Belgian runoff tarmac (~0.056 linear)
+float3 col = aspCol * 0.80 * clamp(Tint / 0.070, 0.78, 1.18);
+
+// Classic Spa-Francorchamps painted asphalt runoff aprons & red-yellow edge markings!
+// UV1.x = metres from road apron edge, UV1.y = painted corner zone flag [0..1]
+float edgeM = UV1.x;
+float paintZone = smoothstep(0.15, 0.85, UV1.y);
+if (paintZone > 0.005)
+{
+    // Exact along-track StationM (UV0.x) ensures uniform crisp 45-deg Spa diagonal stripes
+    // around all 360 deg of circuit orientation (zero stretching at Pouhon or Stavelot!)
+    float diagCoord = (UV0.x + edgeM * 0.92) / 3.4;
+    float bar = abs(frac(diagCoord) - 0.5);
+    float aa = clamp(fwidth(diagCoord) * 1.15, 0.006, 0.22);
+    float isRedBar = 1.0 - smoothstep(0.24 - aa, 0.24 + aa, bar);
+
+    // Asphalt grain wear-through so paint looks like real high-friction runway tarmac paint
+    float paintGrain = (0.78 + 0.30 * AspORM.b) * lerp(0.86, 1.08, AspORM.r) * (0.92 + 0.16 * Macro);
+
+    // Inner 0.12..1.55 m: Belgian FIA dark-emerald painted asphalt border strip
+    float greenBand = smoothstep(0.04, 0.16, edgeM) * (1.0 - smoothstep(1.42, 1.56, edgeM));
+    float3 spaGreen = float3(0.022, 0.125, 0.058) * paintGrain;
+
+    // Outer 1.65..5.65 m: Iconic Spa red-yellow painted diagonal high-friction runoff zone
+    float stripeBand = smoothstep(1.58, 1.72, edgeM) * (1.0 - smoothstep(5.35, 5.75, edgeM));
+    float3 spaRed    = float3(0.46, 0.032, 0.024) * paintGrain;
+    float3 spaYellow = float3(0.68, 0.45, 0.026) * paintGrain;
+    float3 redYellow = lerp(spaYellow, spaRed, isRedBar);
+
+    // Crisp weathered white separator keylines at 1.56 m and 5.72 m
+    float keyLine1 = (1.0 - smoothstep(0.04, 0.11 + fwidth(edgeM), abs(edgeM - 1.56)));
+    float keyLine2 = (1.0 - smoothstep(0.04, 0.11 + fwidth(edgeM), abs(edgeM - 5.72)));
+    float keyLine = saturate(keyLine1 + keyLine2) * 0.82;
+
+    float3 painted = col;
+    painted = lerp(painted, spaGreen, greenBand * 0.88);
+    painted = lerp(painted, redYellow, stripeBand * 0.84);
+    painted = lerp(painted, float3(0.58, 0.59, 0.56) * paintGrain, keyLine);
+    col = lerp(col, painted, paintZone);
+}
+
+// 2K Height-Lerp Ardennes gravel spill along gravel trap borders & damp mud along grass edges
+col = lerp(col, GravBase * 0.86, Rim.y * 0.76);
+col = lerp(col, SoilBase * 0.78, Rim.x * 0.78);
+col *= (1.0 - Rim.z);
+return max(col, 0.0);
+""",
+        3,
+        Pos=wpos,
+        UV0=uv0,
+        UV1=uv1,
+        Tint=tint,
+        Base1=(r_base1, "RGB"),
+        Base2=(r_base2, "RGB"),
+        AspORM=(r_orm1, "RGB"),
+        Macro=(r_macro, "R"),
+        SoilBase=(r_soil_b, "RGB"),
+        GravBase=(r_grav_b, "RGB"),
+        Rim=runoff_rim,
+    ),
+    "BASE_COLOR",
+)
+
+output(
+    shader(
+        -320,
+        80,
+        "2K Spa Runoff roughness",
+        """
+float paintZone = smoothstep(0.15, 0.85, UV1.y) * (1.0 - smoothstep(5.4, 5.9, UV1.x));
+float r = clamp(0.79 + (AspORM.g - 0.76) * 0.46 + (Macro - 0.5) * 0.12 - paintZone * 0.06, 0.56, 0.96);
+r = lerp(r, 0.91, Rim.x * 0.78);
+r = lerp(r, 0.90, Rim.y * 0.35);
+return r;
+""",
+        1,
+        UV1=uv1,
+        AspORM=(r_orm1, "RGB"),
+        Macro=(r_macro, "R"),
+        Rim=runoff_rim,
+    ),
+    "ROUGHNESS",
+)
+output(node("Constant", -320, 220, r=0.44), "SPECULAR")
+
+output(
+    shader(
+        -320,
+        380,
+        "2K Spa Runoff aggregate & verge soil normal",
+        """
+float distFade = 1.0 - smoothstep(0.05, 0.42, length(fwidth(Pos.xy) * 0.01));
+float3 n = lerp(AspN.xyz * 1.06, SoilN.xyz * 0.78, Rim.x * 0.80);
+return normalize(float3(n.xy * distFade, 1.0));
+""",
+        3,
+        Pos=wpos,
+        AspN=(r_norm1, "RGB"),
+        SoilN=(r_soil_n, "RGB"),
+        Rim=runoff_rim,
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 4. M_SpaGravel — 2K Raked Ardennes Gravel Traps + GroundMask Height-Lerp Borders
+#    UV1.x = smooth lateral distance from inner gravel trap edge (metres)
+#    UV1.y = normalized distance [0..1] across trap width (0 = tarmac lip, 1 = outer wall)
+# ==============================================================================
+mat = open_mat("M_SpaGravel", nanite=False, two_sided=False)
+node, output, shader, tex_sample, sample_gm = make_builder(mat)
+
+wpos = node("WorldPosition", -2160, 40)
+uv1 = node("TextureCoordinate", -2160, -240, coordinate_index=1)
+gm4 = sample_gm(wpos, -1660, 660)
+
+uv_gr1 = shader(-1700, -280, "2K Ardennes Gravel 1.80m micro UV", "return Pos.xy * 0.01 / 1.80;", 2, Pos=wpos)
+uv_gr2 = shader(
+    -1700,
+    -120,
+    "2K Ardennes Gravel 4.85m rotated UV",
+    """
+float2 m = Pos.xy * 0.01;
+return float2(0.751 * m.x - 0.660 * m.y, 0.660 * m.x + 0.751 * m.y) / 4.85;
+""",
+    2,
+    Pos=wpos,
+)
+uv_grmacro = shader(-1700, 40, "Gravel 18m damp/dry macro UV", "return Pos.xy * 0.01 / 18.0;", 2, Pos=wpos)
+uv_grsoil = shader(-1700, 220, "2K Gravel border soil UV", "return Pos.xy * 0.01 / 2.15;", 2, Pos=wpos)
+
+gr_base1 = tex_sample(tex["T_Spa_GravelArdennes_Base"], uv_gr1, -1340, -340, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+gr_norm1 = tex_sample(tex["T_Spa_GravelArdennes_Normal"], uv_gr1, -1340, -180, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+gr_orm1 = tex_sample(tex["T_Spa_GravelArdennes_ORM"], uv_gr1, -1340, -20, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+gr_base2 = tex_sample(tex["T_Spa_GravelArdennes_Base"], uv_gr2, -1340, 140, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+gr_norm2 = tex_sample(tex["T_Spa_GravelArdennes_Normal"], uv_gr2, -1340, 300, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+gr_macro = tex_sample(noise, uv_grmacro, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+gr_soil_b = tex_sample(tex["T_Spa_SoilArdennes_Base"], uv_grsoil, -1340, 620, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+gr_soil_n = tex_sample(tex["T_Spa_SoilArdennes_Normal"], uv_grsoil, -1340, 780, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+gr_soil_orm = tex_sample(tex["T_Spa_SoilArdennes_ORM"], uv_grsoil, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+gravel_field = shader(
+    -760,
+    440,
+    "Curve-following FIA raked harrow furrows & Height-Lerp border",
+    """
+float trapM        = UV1.x;
+float trapFrac     = UV1.y;
+float grassDistM   = GM.a * 32.0;
+float barrierDistM = GM.g * 10.0;
+
+// Parallel 0.58 m FIA raked harrow furrows curving cleanly with every Spa corner!
+float phase = (trapM + 0.22 * (Macro - 0.5)) * (6.2831853 / 0.58);
+float fw = fwidth(trapM);
+float edgeMargin = smoothstep(0.45, 1.35, trapM) * (1.0 - smoothstep(0.86, 0.98, trapFrac)) * smoothstep(0.35, 1.15, barrierDistM);
+float furrowFade = (1.0 - smoothstep(0.05, 0.24, fw)) * edgeMargin;
+float furrowWave = sin(phase) * (0.74 + 0.26 * sin(phase * 0.19 + Macro * 6.283));
+
+// Height-Lerp dark damp Ardennes verge soil along outer grass/barrier rim
+float rimZone = max(1.0 - smoothstep(0.05, 1.25, grassDistM), smoothstep(0.91, 0.995, trapFrac) * 0.72);
+float soilBorder = saturate((rimZone * 0.94 + (SoilORM.b - GravORM.b) * 0.55 - 0.30) / 0.24) * smoothstep(0.03, 0.22, rimZone);
+return float4(furrowWave, furrowFade, soilBorder, trapM);
+""",
+    4,
+    UV1=uv1,
+    GM=gm4,
+    GravORM=(gr_orm1, "RGB"),
+    SoilORM=(gr_soil_orm, "RGB"),
+    Macro=(gr_macro, "R"),
+)
+
+output(
+    shader(
+        -320,
+        -240,
+        "2K Ardennes raked gravel trap albedo",
+        """
+float3 gMix = lerp(Base1, Base2, 0.40);
+float moisture = 0.84 + 0.28 * Macro;
+float3 col = gMix * moisture * lerp(0.76, 1.15, ORM.r) * 1.16;
+// Crisp FIA harrow furrow trough cavity AO & crest sunlit catch
+col *= 1.0 + Field.x * Field.y * 0.140;
+// Height-Lerp damp Ardennes humus/mud border along outer rim
+col = lerp(col, SoilBase * 0.80, Field.z * 0.78);
+return max(col, 0.0);
+""",
+        3,
+        Base1=(gr_base1, "RGB"),
+        Base2=(gr_base2, "RGB"),
+        ORM=(gr_orm1, "RGB"),
+        Macro=(gr_macro, "R"),
+        SoilBase=(gr_soil_b, "RGB"),
+        Field=gravel_field,
+    ),
+    "BASE_COLOR",
+)
+
+output(
+    shader(
+        -320,
+        80,
+        "2K Ardennes gravel roughness",
+        """
+float r = clamp(0.92 + (ORM.g - 0.88) * 0.40 - (Macro - 0.5) * 0.08, 0.78, 0.98);
+return lerp(r, 0.90, Field.z * 0.75);
+""",
+        1,
+        ORM=(gr_orm1, "RGB"),
+        Macro=(gr_macro, "R"),
+        Field=gravel_field,
+    ),
+    "ROUGHNESS",
+)
+output(node("Constant", -320, 220, r=0.20), "SPECULAR")
+
+output(
+    shader(
+        -320,
+        380,
+        "2K Ardennes pebbles + curve-following FIA raked furrow normal",
+        """
+float distFade = 1.0 - smoothstep(0.05, 0.44, length(fwidth(Pos.xy) * 0.01));
+float2 n2Rot = float2(0.751 * N2.x + 0.660 * N2.y, -0.660 * N2.x + 0.751 * N2.y);
+float2 pebbleN = (N1.xy * 0.84 + n2Rot * 0.46) * 1.38 * distFade;
+
+float relief = Field.x * Field.y * 2.65;
+float3 a = ddx(Pos);
+float3 b = ddy(Pos);
+float3 surfN = normalize(cross(a, b));
+float denom = max(0.25, length(cross(a, b)));
+float3 slopeWS = (cross(b, surfN) * ddx(relief) + cross(surfN, a) * ddy(relief)) / denom;
+float2 furrowN = -clamp(mul(Parameters.TangentToWorld, slopeWS).xy, -0.36, 0.36) * Field.y;
+
+float2 totalN = lerp(pebbleN + furrowN, SoilN.xy * 0.78 * distFade, Field.z * 0.80);
+return normalize(float3(totalN, 1.0));
+""",
+        3,
+        Pos=wpos,
+        N1=(gr_norm1, "RGB"),
+        N2=(gr_norm2, "RGB"),
+        SoilN=(gr_soil_n, "RGB"),
+        Field=gravel_field,
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 5. M_SpaTerrain — Nanite 2K Lush Dark-Green Belgian Ardennes Forest Turf,
+#    2048x2048 GroundMask Height-Lerp Grass/Verge/Mud Transitions & Slate Slopes
+# ==============================================================================
+mat = open_mat("M_SpaTerrain", nanite=True, two_sided=False)
+node, output, shader, tex_sample, sample_gm = make_builder(mat)
+
+wpos = node("WorldPosition", -2320, 40)
+vnorm = node("VertexNormalWS", -2320, 260)
+gm4 = sample_gm(wpos, -1800, 720)
+
+uv_g1 = shader(-1840, -520, "2K Ardennes Grass 2.8m micro UV", "return Pos.xy * 0.01 / 2.80;", 2, Pos=wpos)
+uv_g2 = shader(
+    -1840,
+    -360,
+    "2K Ardennes Grass 9.7m oblique macro UV",
+    """
+float2 m = Pos.xy * 0.01;
+return float2(0.819 * m.x - 0.574 * m.y, 0.574 * m.x + 0.819 * m.y) / 9.70;
+""",
+    2,
+    Pos=wpos,
+)
+uv_soil = shader(-1840, -160, "2K Ardennes Soil/Mud 2.1m UV", "return Pos.xy * 0.01 / 2.10;", 2, Pos=wpos)
+uv_rock = shader(
+    -1840,
+    20,
+    "2K Ardennes Slate Rock 4.2m biplanar UV",
+    """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / 4.20;
+""",
+    2,
+    Pos=wpos,
+    N=vnorm,
+)
+
+g1_base = tex_sample(tex["T_Spa_GrassArdennes_Base"], uv_g1, -1480, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+g1_norm = tex_sample(tex["T_Spa_GrassArdennes_Normal"], uv_g1, -1480, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+g1_orm = tex_sample(tex["T_Spa_GrassArdennes_ORM"], uv_g1, -1480, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+g2_base = tex_sample(tex["T_Spa_GrassArdennes_Base"], uv_g2, -1480, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+soil_base = tex_sample(tex["T_Spa_SoilArdennes_Base"], uv_soil, -1480, -20, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+soil_norm = tex_sample(tex["T_Spa_SoilArdennes_Normal"], uv_soil, -1480, 140, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+soil_orm = tex_sample(tex["T_Spa_SoilArdennes_ORM"], uv_soil, -1480, 300, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+rock_base = tex_sample(tex["T_Spa_SlateRock_Base"], uv_rock, -1480, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+rock_norm = tex_sample(tex["T_Spa_SlateRock_Normal"], uv_rock, -1480, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+rock_orm = tex_sample(tex["T_Spa_SlateRock_ORM"], uv_rock, -1480, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+# Compute pixel-accurate 2048x2048 GroundMask Height-Lerp weights once:
+# Returns float4(soilBlend, gravelBlend, rockSlopeBlend, nearVergeMask)
+terrain_weights = shader(
+    -920,
+    240,
+    "Spa 2048x2048 GroundMask Height-Lerp grass/verge/mud & slate slope weights",
+    """
+float borderM  = GM.r * 16.0;
+float barrierM = GM.g * 10.0;
+float gravelM  = GM.b * 12.0;
+
+// Smooth, organic 0.10..2.20 m damp Ardennes mud/loam border along runoff & Armco walls
+float borderWear  = 1.0 - smoothstep(0.10, 2.20, borderM);
+float barrierWear = 1.0 - smoothstep(0.10, 1.90, barrierM);
+float rawWear = max(borderWear * 0.90, barrierWear * 0.78);
+
+// Natural Ardennes pebble spill 0.05..1.85 m outside raked gravel traps
+float gravelProx = 1.0 - smoothstep(0.05, 1.85, gravelM);
+
+float hGrass = GrassORM.b;
+float hSoil  = SoilORM.b;
+float hRock  = RockORM.b;
+
+// True Height-Lerp: grass blades interlock organically with damp mud/soil & slate grit
+float soilBlend   = saturate((rawWear * 1.12 + (hSoil - hGrass) * 0.54 - 0.34) / 0.24) * smoothstep(0.04, 0.24, rawWear);
+float gravelBlend = saturate((gravelProx * 0.96 + (hSoil - hGrass) * 0.58 - 0.38) / 0.22) * smoothstep(0.05, 0.26, gravelProx);
+
+// Steep Ardennes valley cuts (>28 deg slope) reveal stratified Belgian shale/slate rock via Height-Lerp
+float steep = smoothstep(0.14, 0.38, 1.0 - saturate(N.z));
+float rockBlend = saturate((steep * 1.08 + (hRock - hGrass) * 0.48 - 0.30) / 0.26) * smoothstep(0.04, 0.22, steep);
+
+// Near trackside meadow zone (0..18 m) vs outer deep Ardennes forest valley hills
+float nearMask = 1.0 - smoothstep(10.0, 16.0, borderM);
+return float4(soilBlend, gravelBlend, rockBlend, nearMask);
+""",
+    4,
+    N=vnorm,
+    GM=gm4,
+    GrassORM=(g1_orm, "RGB"),
+    SoilORM=(soil_orm, "RGB"),
+    RockORM=(rock_orm, "RGB"),
+)
+
+output(
+    shader(
+        -420,
+        -280,
+        "2K Lush Dark-Green Ardennes Turf + Height-Lerp Verge Mud + Forest Hillside Macro",
+        """
+struct ArdennesNoise {
+    float H21(float2 p) {
+        p = frac(p * float2(127.1, 311.7));
+        p += dot(p, p + 34.7);
+        return frac(p.x * p.y);
+    }
+    float VN(float2 p) {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = H21(i), b = H21(i + float2(1., 0.)), c = H21(i + float2(0., 1.)), d = H21(i + float2(1., 1.));
+        return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+    }
+    float FBM(float2 p) {
+        return 0.54 * VN(p) + 0.29 * VN(p * 2.07 + 13.7) + 0.17 * VN(p * 4.11 + 5.9);
+    }
+};
+ArdennesNoise n;
+float2 m = Pos.xy * 0.01;
+float soilBlend   = W.x;
+float gravelBlend = W.y;
+float rockBlend   = W.z;
+float nearMask    = W.w;
+
+// Dual-scale 2K Belgian Ardennes forest-meadow grass (deep cool emerald, distinct from Silverstone!)
+float3 gMix = lerp(Grass1, Grass2, 0.38) * float3(0.76, 1.06, 0.84);
+float macroPatch = n.FBM(m * 0.022 + 3.4);
+float medClump   = n.VN(m * 0.14 + 17.2);
+float forestCanopy = n.FBM(m * 0.0062 + 29.1);
+float gladeNoise   = n.VN(m * 0.0034 + 9.3);
+
+gMix *= lerp(0.70, 1.28, macroPatch) * lerp(0.86, 1.14, medClump) * lerp(0.78, 1.10, GrassORM.r);
+
+// Subtle mown trackside stripes within 14 m of the track, fading organically into wild Ardennes turf
+float stripeWave = sin(dot(m, float2(0.84, 0.54)) * 0.56);
+float stripe = smoothstep(-0.62, 0.62, stripeWave);
+gMix *= 1.0 + (stripe - 0.5) * 0.085 * nearMask * (1.0 - soilBlend * 0.85);
+
+// Outer Ardennes conifer-forest & mossy hillside variation (breaks up aerial/valley green completely!)
+float elevFrac = saturate(Pos.z / 10220.0);
+float spruceBand = smoothstep(0.28, 0.72, forestCanopy + (1.0 - nearMask) * 0.18);
+float3 spruceDeep = gMix * float3(0.46, 0.62, 0.54);
+float3 fernMoss   = gMix * float3(0.88, 0.98, 0.68);
+float3 hillside = lerp(fernMoss, spruceDeep, spruceBand);
+// Natural forest clearings & heather/bracken patches on high Ardennes ridges (Les Combes / Malmedy)
+float bracken = smoothstep(0.56, 0.85, gladeNoise) * (0.35 + 0.65 * elevFrac) * (1.0 - nearMask);
+hillside = lerp(hillside, hillside * float3(1.22, 1.04, 0.72), bracken * 0.44);
+// Cool atmospheric valley-floor damp moss tint near Eau Rouge & Stavelot basins
+float valleyDamp = (1.0 - smoothstep(0.0, 0.28, elevFrac));
+hillside *= lerp(float3(1.0, 1.0, 1.0), float3(0.82, 0.94, 0.88), valleyDamp * 0.36);
+
+float3 turfCol = lerp(hillside, gMix, nearMask * 0.68);
+
+// Damp Ardennes humus/mud & Ardennes slate-gravel edge Height-Lerp transitions
+float3 soilCol = SoilBase * lerp(0.76, 1.08, SoilORM.r) * 0.88;
+float3 gravCol = SoilBase * float3(1.42, 1.48, 1.56) * lerp(0.82, 1.12, SoilORM.b);
+float3 col = lerp(turfCol, soilCol, soilBlend);
+col = lerp(col, gravCol, gravelBlend * 0.82);
+
+// Steep Ardennes valley embankments blend into stratified Belgian shale/slate rock
+float3 rockCol = RockBase * lerp(0.78, 1.12, RockORM.r) * lerp(0.84, 1.14, macroPatch);
+col = lerp(col, rockCol, rockBlend * 0.82);
+return max(col, 0.0);
+""",
+        3,
+        Pos=wpos,
+        W=terrain_weights,
+        Grass1=(g1_base, "RGB"),
+        Grass2=(g2_base, "RGB"),
+        GrassORM=(g1_orm, "RGB"),
+        SoilBase=(soil_base, "RGB"),
+        SoilORM=(soil_orm, "RGB"),
+        RockBase=(rock_base, "RGB"),
+        RockORM=(rock_orm, "RGB"),
+    ),
+    "BASE_COLOR",
+)
+
+output(
+    shader(
+        -420,
+        120,
+        "2K Ardennes Height-Lerp turf, mud & slate rock normal",
+        """
+float distFade = 1.0 - smoothstep(0.06, 0.44, length(fwidth(Pos.xy) * 0.01));
+float2 n = lerp(GrassN.xy * 0.92, SoilN.xy * 0.86, max(W.x, W.y * 0.75));
+n = lerp(n, RockN.xy * 1.15, W.z * 0.85);
+return normalize(float3(n * distFade, 1.0));
+""",
+        3,
+        Pos=wpos,
+        W=terrain_weights,
+        GrassN=(g1_norm, "RGB"),
+        SoilN=(soil_norm, "RGB"),
+        RockN=(rock_norm, "RGB"),
+    ),
+    "NORMAL",
+)
+
+output(
+    shader(
+        -420,
+        340,
+        "2K Ardennes terrain roughness",
+        """
+float grassR = clamp(0.84 + (GrassORM.g - 0.82) * 0.55, 0.72, 0.96);
+float soilR  = clamp(0.86 + (SoilORM.g - 0.86) * 0.50, 0.70, 0.96);
+float rockR  = clamp(0.82 + (RockORM.g - 0.82) * 0.45, 0.64, 0.96);
+float r = lerp(grassR, soilR, max(W.x, W.y * 0.7));
+r = lerp(r, rockR, W.z * 0.82);
+return r;
+""",
+        1,
+        W=terrain_weights,
+        GrassORM=(g1_orm, "RGB"),
+        SoilORM=(soil_orm, "RGB"),
+        RockORM=(rock_orm, "RGB"),
+    ),
+    "ROUGHNESS",
+)
+
+output(
+    shader(
+        -420,
+        520,
+        "Ardennes terrain specular",
+        "return lerp(lerp(0.18, 0.14, W.x), 0.24, W.z);",
+        1,
+        W=terrain_weights,
+    ),
+    "SPECULAR",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 6. Nanite Biplanar Detail Materials for Spa Guardrails, Tyre Walls & Structures
+#    (M_SpaArmco, M_SpaTyreWall, M_SpaStructure, M_SpaCore)
+# ==============================================================================
+def build_biplanar_nanite_mat(
+    mat_name: str,
+    det_norm_tex: u.Texture2D,
+    det_orm_tex: u.Texture2D,
+    tile_m: float,
+    base_rough: float,
+    metallic: float,
+    specular: float,
+    norm_strength: float,
+):
+    m = open_mat(mat_name, nanite=True, two_sided=False)
+    n_fn, out_fn, sh_fn, t_fn, _ = make_builder(m)
+
+    tint = n_fn("VertexColor", -1240, -420)
+    wpos = n_fn("WorldPosition", -1800, 80)
+    vnorm = n_fn("VertexNormalWS", -1800, 280)
+
+    uv_bi = sh_fn(
+        -1360,
+        140,
+        f"{mat_name} biplanar world UV",
+        f"""
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / {tile_m:.3f};
+""",
+        2,
+        Pos=wpos,
+        N=vnorm,
+    )
+    uv_c = sh_fn(
+        -1360,
+        -60,
+        f"{mat_name} macro weather UV",
+        "return float2(Pos.x + Pos.z * 0.45, Pos.y - Pos.z * 0.35) * 0.00055;",
+        2,
+        Pos=wpos,
+    )
+
+    det_n = t_fn(det_norm_tex, uv_bi, -980, 120, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    det_orm = t_fn(det_orm_tex, uv_bi, -980, 300, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    coarse = t_fn(noise, uv_c, -980, -80, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+
+    out_fn(
+        sh_fn(
+            -420,
+            -220,
+            f"{mat_name} biplanar weathered albedo",
+            """
+float distFade = 1.0 - smoothstep(0.08, 0.55, length(fwidth(Pos.xyz) * 0.01));
+float microAO = lerp(1.0, lerp(0.80, 1.08, ORM.r), distFade * 0.85);
+float weather = (0.94 + 0.12 * (Coarse - 0.5)) * microAO;
+return max(Tint * weather, 0.0);
+""",
+            3,
+            Tint=tint,
+            Pos=wpos,
+            ORM=(det_orm, "RGB"),
+            Coarse=(coarse, "R"),
+        ),
+        "BASE_COLOR",
+    )
+    out_fn(
+        sh_fn(
+            -420,
+            40,
+            f"{mat_name} roughness",
+            f"""
+float distFade = 1.0 - smoothstep(0.10, 0.55, length(fwidth(Pos.xyz) * 0.01));
+return clamp({base_rough:.3f} + (Coarse - 0.5) * 0.12 + (ORM.g - {base_rough:.3f}) * 0.48 * distFade, 0.18, 0.98);
+""",
+            1,
+            Pos=wpos,
+            ORM=(det_orm, "RGB"),
+            Coarse=(coarse, "R"),
+        ),
+        "ROUGHNESS",
+    )
+    out_fn(n_fn("Constant", -420, 200, r=metallic), "METALLIC")
+    out_fn(n_fn("Constant", -420, 320, r=specular), "SPECULAR")
+    out_fn(
+        sh_fn(
+            -420,
+            460,
+            f"{mat_name} biplanar normal",
+            f"""
+float distFade = 1.0 - smoothstep(0.06, 0.48, length(fwidth(Pos.xyz) * 0.01));
+return normalize(float3(DetN.xy * {norm_strength:.3f} * distFade, 1.0));
+""",
+            3,
+            Pos=wpos,
+            DetN=(det_n, "RGB"),
+        ),
+        "NORMAL",
+    )
+    save_mat(m)
+
+
+build_biplanar_nanite_mat(
+    "M_SpaArmco",
+    tex["T_Spa_Armco_Normal"],
+    tex["T_Spa_Armco_ORM"],
+    tile_m=1.40,
+    base_rough=0.40,
+    metallic=0.66,
+    specular=0.55,
+    norm_strength=0.90,
+)
+build_biplanar_nanite_mat(
+    "M_SpaTyreWall",
+    tex["T_Spa_RubberTyre_Normal"],
+    tex["T_Spa_RubberTyre_ORM"],
+    tile_m=1.15,
+    base_rough=0.88,
+    metallic=0.0,
+    specular=0.28,
+    norm_strength=1.15,
+)
+build_biplanar_nanite_mat(
+    "M_SpaStructure",
+    tex["T_Spa_Concrete_Normal"],
+    tex["T_Spa_Concrete_ORM"],
+    tile_m=3.00,
+    base_rough=0.82,
+    metallic=0.0,
+    specular=0.36,
+    norm_strength=0.95,
+)
+build_biplanar_nanite_mat(
+    "M_SpaCore",
+    tex["T_Spa_Concrete_Normal"],
+    tex["T_Spa_Concrete_ORM"],
+    tile_m=2.60,
+    base_rough=0.72,
+    metallic=0.05,
+    specular=0.42,
+    norm_strength=0.85,
+)
+
+u.log("All Spa-Francorchamps P0 textures and materials created cleanly.")

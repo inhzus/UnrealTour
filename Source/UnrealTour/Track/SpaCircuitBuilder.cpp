@@ -4,10 +4,12 @@
 #include "TourTrack.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "TextureResource.h"
 
 namespace TourCircuit
 {
@@ -335,9 +337,9 @@ TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey()
     Out->KerbStyle.PeakHeightCm = 4.95;
     Out->KerbStyle.RibPitchCm = 66.7;
     Out->KerbStyle.InnerLipCm = 14.0;
-    Out->KerbStyle.PrimaryColor = FLinearColor(0.60f, 0.024f, 0.018f);    // FIA Red
-    Out->KerbStyle.SecondaryColor = FLinearColor(0.86f, 0.60f, 0.015f);   // Belgian Yellow
-    Out->KerbStyle.AntiCutColor = FLinearColor(0.026f, 0.138f, 0.076f);
+    Out->KerbStyle.PrimaryColor = FLinearColor(0.64f, 0.022f, 0.016f);    // Classic FIA Spa Red
+    Out->KerbStyle.SecondaryColor = FLinearColor(0.90f, 0.62f, 0.014f);   // Classic Belgian Yellow
+    Out->KerbStyle.AntiCutColor = FLinearColor(0.022f, 0.132f, 0.068f);
     Out->KerbStyle.bUseAntiCutAstro = true;
 
     const FString FallbackPath = FPaths::ProjectContentDir() / TEXT("Spa") / TEXT("TerrainFallback.bin");
@@ -432,10 +434,10 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
             return Y + FMath::Sign(Y) * (Survey.Width(Row) - Edge);
         };
 
-        auto SubQuad = [&](double Left, double Right, double F0, double F1, FLinearColor Color,
-                           bool bBevelShade = false)
+        auto SubQuadTo = [&](FBatch& Target, double Left, double Right, double F0, double F1, FLinearColor Color,
+                             bool bBevelShade = false)
         {
-            const int32 First = Out.Road.Points.Num();
+            const int32 First = Target.Points.Num();
             const FVector P0R = SpaRoadOffsetSurface(Survey, I, Across(I, Right));
             const FVector P1R = SpaRoadOffsetSurface(Survey, J, Across(J, Right));
             const FVector P0L = SpaRoadOffsetSurface(Survey, I, Across(I, Left));
@@ -477,7 +479,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
                 }
             }
 
-            Out.Road.Quad(V0, V1, V2, V3, Color);
+            Target.Quad(V0, V1, V2, V3, Color);
             FVector FaceN = ((V3 - V1) ^ (V2 - V0)).GetSafeNormal();
             if (FaceN.IsNearlyZero()) FaceN = FVector::UpVector;
             if (FaceN.Z < 0.0) FaceN = -FaceN;
@@ -489,12 +491,12 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
                 const double Rubber = FMath::Lerp(A.Rubber, B.Rubber, F);
                 const double Load = FMath::Lerp(A.Load, B.Load, F);
                 const double WInterp = FMath::Lerp(Across(I, Y), Across(J, Y), F);
-                Out.Road.UVs.Emplace(RowF * (PeriodLength / double(N)) - PeriodShift, Y * 0.01);
-                Out.Road.UV1.Emplace((WInterp - Rubber) * 0.01, Load);
+                Target.UVs.Emplace(RowF * (PeriodLength / double(N)) - PeriodShift, Y * 0.01);
+                Target.UV1.Emplace((WInterp - Rubber) * 0.01, Load);
                 const FVector X = FMath::Lerp(Survey.Along(I), Survey.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
-                Out.Road.Normals[First + K] = FaceN;
-                Out.Road.Tangents[First + K] = FProcMeshTangent(Tang, false);
+                Target.Normals[First + K] = FaceN;
+                Target.Tangents[First + K] = FProcMeshTangent(Tang, false);
                 if (bBevelShade)
                 {
                     FLinearColor Mod = Color * Shade[K];
@@ -505,14 +507,14 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
                         Mod = FMath::Lerp(Mod, FLinearColor(0.32f, 0.30f, 0.27f), Wear);
                     }
                     Mod.A = 1.f;
-                    Out.Road.Colors[First + K] = Mod.ToFColor(false);
+                    Target.Colors[First + K] = Mod.ToFColor(false);
                 }
             }
         };
 
         auto Strip = [&](double Left, double Right, FLinearColor Color)
         {
-            SubQuad(Left, Right, 0.0, 1.0, Color, false);
+            SubQuadTo(Out.Road, Left, Right, 0.0, 1.0, Color, false);
         };
 
         for (int32 C = 1; C < UE_ARRAY_COUNT(CrownCuts); ++C)
@@ -521,52 +523,53 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
         for (int32 Side = 0; Side < 2; ++Side)
         {
             const int32 S = Side * 2 - 1;
-            auto Band = [&](double Start, double End, FLinearColor C)
+            auto BandTo = [&](FBatch& Target, double Start, double End, FLinearColor C)
             {
-                if (S > 0) Strip(Start, End, C);
-                else Strip(-End, -Start, C);
+                if (S > 0) SubQuadTo(Target, Start, End, 0.0, 1.0, C, false);
+                else SubQuadTo(Target, -End, -Start, 0.0, 1.0, C, false);
             };
-            auto SubBand = [&](double Start, double End, double F0, double F1, FLinearColor C, bool bShade)
+            auto SubBandTo = [&](FBatch& Target, double Start, double End, double F0, double F1, FLinearColor C, bool bShade)
             {
-                if (S > 0) SubQuad(Start, End, F0, F1, C, bShade);
-                else SubQuad(-End, -Start, F0, F1, C, bShade);
+                if (S > 0) SubQuadTo(Target, Start, End, F0, F1, C, bShade);
+                else SubQuadTo(Target, -End, -Start, F0, F1, C, bShade);
             };
 
-            const bool bCorner = A.Kerb[Side] > 0.2;
+            const bool bCorner = FMath::Max(A.Kerb[Side], B.Kerb[Side]) > 0.05;
             const bool bRaised = FMath::Max(A.Kerb[Side], B.Kerb[Side]) > 0.005;
-            // Classic alternating 2 m Spa red & Belgian yellow FIA kerb blocks
+            // Classic alternating 2 m Spa bright red & Belgian yellow FIA kerb blocks
             const FLinearColor Paint = bCorner ? ((I % 2) ? KerbRed : KerbYellow) : SpaAsphalt * 0.86f;
+            FBatch& KerbTarget = bCorner ? Out.Kerbs : Out.Road;
             if (bRaised)
             {
                 for (int32 Sub = 0; Sub < UE_ARRAY_COUNT(RibSub) - 1; ++Sub)
                 {
                     const double F0 = RibSub[Sub];
                     const double F1 = RibSub[Sub + 1];
-                    SubBand(Edge - 16.0, Edge, F0, F1, Chalk * 0.95f, false);
+                    SubBandTo(Out.Road, Edge - 16.0, Edge, F0, F1, Chalk * 0.95f, false);
                     for (int32 K = 1; K < UE_ARRAY_COUNT(KerbCuts); ++K)
-                        SubBand(Edge + KerbCuts[K - 1], Edge + KerbCuts[K], F0, F1, Paint, true);
-                    SubBand(Edge + 103.0, Edge + 117.0, F0, F1, bCorner ? Ink : SpaAsphalt * 0.82f, false);
+                        SubBandTo(KerbTarget, Edge + KerbCuts[K - 1], Edge + KerbCuts[K], F0, F1, Paint, true);
+                    SubBandTo(Out.Road, Edge + 103.0, Edge + 117.0, F0, F1, bCorner ? Ink : SpaAsphalt * 0.82f, false);
                 }
             }
             else
             {
-                Band(Edge - 16.0, Edge, Chalk * 0.95f);
+                BandTo(Out.Road, Edge - 16.0, Edge, Chalk * 0.95f);
                 for (int32 K = 1; K < UE_ARRAY_COUNT(KerbCuts); ++K)
-                    Band(Edge + KerbCuts[K - 1], Edge + KerbCuts[K], Paint);
-                Band(Edge + 103.0, Edge + 117.0, bCorner ? Ink : SpaAsphalt * 0.82f);
+                    BandTo(KerbTarget, Edge + KerbCuts[K - 1], Edge + KerbCuts[K], Paint);
+                BandTo(Out.Road, Edge + 103.0, Edge + 117.0, bCorner ? Ink : SpaAsphalt * 0.82f);
             }
 
             if (bCorner)
             {
-                Band(Edge + 117.0, Edge + 191.0, AntiCutGreen);
-                Band(Edge + 191.0, Edge + 196.0, AntiCutGreen);
-                Band(Edge + 196.0, Edge + 207.0, Chalk * 0.84f);
+                BandTo(Out.Road, Edge + 117.0, Edge + 191.0, AntiCutGreen);
+                BandTo(Out.Road, Edge + 191.0, Edge + 196.0, AntiCutGreen);
+                BandTo(Out.Road, Edge + 196.0, Edge + 207.0, Chalk * 0.84f);
             }
             else
             {
-                Band(Edge + 117.0, Edge + 191.0, SpaAsphalt * 0.82f);
-                Band(Edge + 191.0, Edge + 196.0, FLinearColor(0.155f, 0.162f, 0.158f));
-                Band(Edge + 196.0, Edge + 207.0, FLinearColor(0.155f, 0.162f, 0.158f));
+                BandTo(Out.Road, Edge + 117.0, Edge + 191.0, SpaAsphalt * 0.82f);
+                BandTo(Out.Road, Edge + 191.0, Edge + 196.0, FLinearColor(0.155f, 0.162f, 0.158f));
+                BandTo(Out.Road, Edge + 196.0, Edge + 207.0, FLinearColor(0.155f, 0.162f, 0.158f));
             }
         }
     }
@@ -602,12 +605,12 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
     }
 
     // -----------------------------------------------------------------------
-    // 4. Continuous 3D Asphalt & Gravel Runoff Zones (0.00 mm Road Seam!)
+    // 4. Continuous 3D Asphalt & Raked Ardennes Gravel Runoff Zones (0.00 mm Road Seam!)
     // -----------------------------------------------------------------------
     {
         const FLinearColor RunoffAsphColor(0.070f, 0.072f, 0.076f);
         const FLinearColor RunoffGravelColor(0.36f, 0.34f, 0.31f);
-        const FLinearColor PitAsphColor(0.062f, 0.064f, 0.068f);
+        const FLinearColor PitAsphColor(0.060f, 0.062f, 0.066f);
 
         auto HasGravelAt = [&](double StationM, int32 SideSign) -> bool
         {
@@ -619,69 +622,115 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
             return false;
         };
 
-        auto EmitRunoffQuad = [&](FBatch& Target, const FVector& P0, const FVector& P1,
-                                  const FVector& P2, const FVector& P3, const FLinearColor& Col)
+        auto PaintedRunoffWeight = [&](double StationCm, int32 SideSign) -> double
         {
-            // Ensure upward-facing winding regardless of side
-            FVector N = ((P3 - P0) ^ (P1 - P0)).GetSafeNormal();
-            if (N.Z < 0.0)
-                Target.Quad(P0, P3, P2, P1, Col);
-            else
-                Target.Quad(P0, P1, P2, P3, Col);
+            double W = 0.0;
+            for (const FSpaTyreZone& Z : SpaTyreZones)
+            {
+                if (Z.Side == SideSign)
+                {
+                    W = FMath::Max(W, EnvelopeWrap(StationCm, LengthCm, Z.StartM * 100.0, Z.EndM * 100.0, 2200.0));
+                }
+            }
+            return W;
+        };
 
-            const int32 Base = Target.Points.Num() - 4;
+        auto EmitRunoffQuadUV = [&](FBatch& Target, const FVector& P0, const FVector& P1,
+                                    const FVector& P2, const FVector& P3, const FLinearColor& Col,
+                                    const FVector2D& UV0_0, const FVector2D& UV0_1,
+                                    const FVector2D& UV0_2, const FVector2D& UV0_3,
+                                    const FVector2D& UV1_0, const FVector2D& UV1_1,
+                                    const FVector2D& UV1_2, const FVector2D& UV1_3)
+        {
+            // Ensure upward-facing winding regardless of side and keep UV0/UV1 paired with each vertex!
+            FVector N = ((P3 - P0) ^ (P1 - P0)).GetSafeNormal();
+            FVector2D UV0s[4], UV1s[4];
+            if (N.Z < 0.0)
+            {
+                UV0s[0] = UV0_0; UV0s[1] = UV0_3; UV0s[2] = UV0_2; UV0s[3] = UV0_1;
+                UV1s[0] = UV1_0; UV1s[1] = UV1_3; UV1s[2] = UV1_2; UV1s[3] = UV1_1;
+                Target.Quad(P0, P3, P2, P1, Col);
+            }
+            else
+            {
+                UV0s[0] = UV0_0; UV0s[1] = UV0_1; UV0s[2] = UV0_2; UV0s[3] = UV0_3;
+                UV1s[0] = UV1_0; UV1s[1] = UV1_1; UV1s[2] = UV1_2; UV1s[3] = UV1_3;
+                Target.Quad(P0, P1, P2, P3, Col);
+            }
+
             for (int32 K = 0; K < 4; ++K)
             {
-                const FVector& V = Target.Points[Base + K];
-                Target.UVs.Emplace(V.X * 0.0025, V.Y * 0.0025);
-                Target.UV1.Emplace(0.0, 0.0);
+                Target.UVs.Add(UV0s[K]);
+                Target.UV1.Add(UV1s[K]);
             }
         };
 
         for (int32 I = 0; I < N; ++I)
         {
             const int32 J = (I + 1) % N;
-            const double StM = Survey.StationsCm[I] * 0.01;
-            const FVector UpI = Survey.RoadUp(I);
-            const FVector UpJ = Survey.RoadUp(J);
+            const double StCmI = Survey.StationsCm[I];
+            const double StCmJ = (I + 1 < N) ? Survey.StationsCm[J] : Survey.LengthCm;
+            const double StMI = StCmI * 0.01;
+            const double StMJ = StCmJ * 0.01;
 
             for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
             {
                 const int32 SideSign = (SideIdx == 0) ? -1 : +1;
                 const double InnerLatI = double(SideSign) * (Survey.Width(I) + 207.0);
                 const double InnerLatJ = double(SideSign) * (Survey.Width(J) + 207.0);
-                // Extend 240 cm beyond the wall line so runoff ground seals cleanly beneath every barrier.
-                const double OuterLatI = double(SideSign) * (Survey.Wall(I, SideIdx) + 240.0);
-                const double OuterLatJ = double(SideSign) * (Survey.Wall(J, SideIdx) + 240.0);
+                // Tuck 42 cm under the 48 cm Armco wall so runoff seals cleanly beneath barriers
+                // without poking 2 m outside the barrier onto the Ardennes grass verge.
+                const double OuterLatI = double(SideSign) * (Survey.Wall(I, SideIdx) + 42.0);
+                const double OuterLatJ = double(SideSign) * (Survey.Wall(J, SideIdx) + 42.0);
 
                 const FVector InI = SpaRoadOffsetSurface(Survey, I, InnerLatI, 0.0);
                 const FVector InJ = SpaRoadOffsetSurface(Survey, J, InnerLatJ, 0.0);
 
-                // Smoothly grade outer runoff toward local fallback terrain height (max -8 cm drop)
                 const double WallSpanI = FMath::Abs(OuterLatI - InnerLatI);
                 const double WallSpanJ = FMath::Abs(OuterLatJ - InnerLatJ);
                 const FVector OutI = SpaRoadOffsetSurface(Survey, I, OuterLatI, -FMath::Min(6.0, WallSpanI * 0.002));
                 const FVector OutJ = SpaRoadOffsetSurface(Survey, J, OuterLatJ, -FMath::Min(6.0, WallSpanJ * 0.002));
 
-                const bool bGravel = HasGravelAt(StM, SideSign) && (WallSpanI > 800.0);
-                const bool bF1Pit = (SideSign > 0) && (StM > 6780.0 || StM < 210.0);
-                const bool bEndurancePit = (SideSign > 0) && (StM > 365.0 && StM < 735.0);
+                const bool bGravel = HasGravelAt(StMI, SideSign) && (WallSpanI > 800.0);
+                const bool bF1Pit = (SideSign > 0) && (StMI > 6780.0 || StMI < 210.0);
+                const bool bEndurancePit = (SideSign > 0) && (StMI > 365.0 && StMI < 735.0);
+                const double PaintI = (bF1Pit || bEndurancePit) ? 0.0 : PaintedRunoffWeight(StCmI, SideSign);
+                const double PaintJ = (bF1Pit || bEndurancePit) ? 0.0 : PaintedRunoffWeight(StCmJ, SideSign);
+
+                const FVector2D StUV0_I(StMI, double(SideSign));
+                const FVector2D StUV0_J(StMJ, double(SideSign));
 
                 if (bGravel)
                 {
-                    // Inner 42% paved FIA asphalt apron, outer 58% deep FIA gravel trap
+                    // Inner 42% paved FIA asphalt apron (with Spa green/red-yellow edge markings),
+                    // outer 58% deep curve-following raked Ardennes gravel trap
                     const FVector MidI = FMath::Lerp(InI, OutI, 0.42);
                     const FVector MidJ = FMath::Lerp(InJ, OutJ, 0.42);
-                    EmitRunoffQuad(Out.RunoffAsphalt, InI, InJ, MidJ, MidI, RunoffAsphColor);
-                    EmitRunoffQuad(Out.RunoffGravel, MidI, MidJ, OutJ, OutI, RunoffGravelColor);
+                    const double AsphSpanMI = WallSpanI * 0.42 * 0.01;
+                    const double AsphSpanMJ = WallSpanJ * 0.42 * 0.01;
+                    const double GravSpanMI = WallSpanI * 0.58 * 0.01;
+                    const double GravSpanMJ = WallSpanJ * 0.58 * 0.01;
+
+                    EmitRunoffQuadUV(
+                        Out.RunoffAsphalt, InI, InJ, MidJ, MidI, RunoffAsphColor,
+                        StUV0_I, StUV0_J, StUV0_J, StUV0_I,
+                        FVector2D(0.0, PaintI), FVector2D(0.0, PaintJ),
+                        FVector2D(AsphSpanMJ, PaintJ), FVector2D(AsphSpanMI, PaintI));
+                    EmitRunoffQuadUV(
+                        Out.RunoffGravel, MidI, MidJ, OutJ, OutI, RunoffGravelColor,
+                        StUV0_I, StUV0_J, StUV0_J, StUV0_I,
+                        FVector2D(0.0, 0.0), FVector2D(0.0, 0.0),
+                        FVector2D(GravSpanMJ, 1.0), FVector2D(GravSpanMI, 1.0));
                 }
                 else
                 {
                     const FLinearColor Col = (bF1Pit || bEndurancePit) ? PitAsphColor : RunoffAsphColor;
-                    EmitRunoffQuad(Out.RunoffAsphalt, InI, InJ, OutJ, OutI, Col);
+                    EmitRunoffQuadUV(
+                        Out.RunoffAsphalt, InI, InJ, OutJ, OutI, Col,
+                        StUV0_I, StUV0_J, StUV0_J, StUV0_I,
+                        FVector2D(0.0, PaintI), FVector2D(0.0, PaintJ),
+                        FVector2D(WallSpanJ * 0.01, PaintJ), FVector2D(WallSpanI * 0.01, PaintI));
                 }
-                (void)UpI;
-                (void)UpJ;
             }
         }
     }
@@ -826,18 +875,12 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
     }
 
     // -----------------------------------------------------------------------
-    // 8. Base 3D Ardennes Terrain Skirt (Zero Void Holes Across 102.2 m Relief!)
+    // 8. 3D Ardennes Terrain Skirt: Crisp 8 m Nanite Visual + Fast 16 m Chaos Collision
     // -----------------------------------------------------------------------
     {
         const FElevationFallbackGrid& Grid = Survey.ElevationFallback;
         if (Grid.IsValid())
         {
-            // Downsample 2x (16 m cells -> ~178 x 170 = ~60k tris) for fast, smooth Stage 1
-            // continuous Ardennes valley base with zero void holes anywhere.
-            const int32 Step = 2;
-            const int32 GX = (Grid.NX - 1) / Step + 1;
-            const int32 GY = (Grid.NY - 1) / Step + 1;
-
             // Spatial hash on centerline samples (40 m cells) for fast corridor depression check
             constexpr double HashCellCm = 4000.0;
             TMap<FIntPoint, TArray<int32>> TrackHash;
@@ -848,131 +891,347 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
                 TrackHash.FindOrAdd(Key).Add(I);
             }
 
-            TArray<FVector> GridPts;
-            GridPts.SetNumUninitialized(GX * GY);
-            TArray<FColor> GridCols;
-            GridCols.SetNumUninitialized(GX * GY);
-
-            for (int32 Jy = 0; Jy < GY; ++Jy)
+            auto BuildTerrainGrid = [&](int32 Step, FBatch& Target)
             {
-                const int32 Sy = FMath::Min(Jy * Step, Grid.NY - 1);
-                const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
-                for (int32 Jx = 0; Jx < GX; ++Jx)
-                {
-                    const int32 Sx = FMath::Min(Jx * Step, Grid.NX - 1);
-                    const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
-                    double Z = double(Grid.HeightsCm[Sy * Grid.NX + Sx]);
+                const int32 GX = (Grid.NX - 1) / Step + 1;
+                const int32 GY = (Grid.NY - 1) / Step + 1;
 
-                    // Find closest centerline sample within 80 m to depress terrain cleanly beneath paved
-                    // road & runoffs so zero terrain triangles poke through the driving surface.
-                    const FIntPoint CenterKey(FMath::FloorToInt32(X / HashCellCm), FMath::FloorToInt32(Y / HashCellCm));
-                    double BestD2 = FMath::Square(8000.0);
-                    int32 BestIdx = INDEX_NONE;
-                    for (int32 Dy = -2; Dy <= 2; ++Dy)
+                TArray<FVector> GridPts;
+                GridPts.SetNumUninitialized(GX * GY);
+                TArray<FColor> GridCols;
+                GridCols.SetNumUninitialized(GX * GY);
+
+                for (int32 Jy = 0; Jy < GY; ++Jy)
+                {
+                    const int32 Sy = FMath::Min(Jy * Step, Grid.NY - 1);
+                    const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
+                    for (int32 Jx = 0; Jx < GX; ++Jx)
                     {
-                        for (int32 Dx = -2; Dx <= 2; ++Dx)
+                        const int32 Sx = FMath::Min(Jx * Step, Grid.NX - 1);
+                        const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
+                        double Z = double(Grid.HeightsCm[Sy * Grid.NX + Sx]);
+
+                        const FIntPoint CenterKey(FMath::FloorToInt32(X / HashCellCm), FMath::FloorToInt32(Y / HashCellCm));
+                        double BestD2 = FMath::Square(8000.0);
+                        int32 BestIdx = INDEX_NONE;
+                        for (int32 Dy = -2; Dy <= 2; ++Dy)
                         {
-                            if (const TArray<int32>* Bucket = TrackHash.Find(FIntPoint(CenterKey.X + Dx, CenterKey.Y + Dy)))
+                            for (int32 Dx = -2; Dx <= 2; ++Dx)
                             {
-                                for (int32 Idx : *Bucket)
+                                if (const TArray<int32>* Bucket = TrackHash.Find(FIntPoint(CenterKey.X + Dx, CenterKey.Y + Dy)))
                                 {
-                                    const FVector& C = Survey.Line[Idx];
-                                    const double D2 = FMath::Square(X - C.X) + FMath::Square(Y - C.Y);
-                                    if (D2 < BestD2)
+                                    for (int32 Idx : *Bucket)
                                     {
-                                        BestD2 = D2;
-                                        BestIdx = Idx;
+                                        const FVector& C = Survey.Line[Idx];
+                                        const double D2 = FMath::Square(X - C.X) + FMath::Square(Y - C.Y);
+                                        if (D2 < BestD2)
+                                        {
+                                            BestD2 = D2;
+                                            BestIdx = Idx;
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    double DistM = 120.0;
-                    if (BestIdx != INDEX_NONE)
-                    {
-                        const FVector& C = Survey.Line[BestIdx];
-                        const FVector Fwd2 = Survey.Along2D(BestIdx);
-                        const FVector2D Right2(-Fwd2.Y, Fwd2.X);
-                        const double SignedLat = ((X - C.X) * Right2.X + (Y - C.Y) * Right2.Y);
-                        const int32 SideIdx = SignedLat >= 0.0 ? 1 : 0;
-                        const double WallDist = Survey.Wall(BestIdx, SideIdx);
-                        const double AbsDist = FMath::Sqrt(BestD2);
-                        DistM = AbsDist * 0.01;
-                        // Depress smoothly beneath road + runoff corridor (0..WallDist + 180 cm)
-                        const double ClearFromWall = AbsDist - (WallDist + 180.0);
-                        if (ClearFromWall < 800.0)
+                        double DistM = 120.0;
+                        if (BestIdx != INDEX_NONE)
                         {
-                            const double Depress = 48.0 * (1.0 - FMath::SmoothStep(-200.0, 800.0, ClearFromWall));
-                            Z -= Depress;
+                            const FVector& C = Survey.Line[BestIdx];
+                            const FVector Fwd2 = Survey.Along2D(BestIdx);
+                            const FVector2D Right2(-Fwd2.Y, Fwd2.X);
+                            const double SignedLat = ((X - C.X) * Right2.X + (Y - C.Y) * Right2.Y);
+                            const int32 SideIdx = SignedLat >= 0.0 ? 1 : 0;
+                            const double WallDist = Survey.Wall(BestIdx, SideIdx);
+                            const double AbsDist = FMath::Sqrt(BestD2);
+                            DistM = AbsDist * 0.01;
+                            // Smoothly tuck beneath road+runoff corridor while rising flush right outside barriers
+                            const double ClearFromWall = AbsDist - (WallDist + 140.0);
+                            if (ClearFromWall < 700.0)
+                            {
+                                const double Depress = 42.0 * (1.0 - FMath::SmoothStep(-160.0, 700.0, ClearFromWall));
+                                Z -= Depress;
+                            }
                         }
+
+                        GridPts[Jy * GX + Jx] = FVector(X, Y, Z);
+                        const float ElevFrac = float(FMath::Clamp(Z / 10220.0, 0.0, 1.0));
+                        const float ForestMix = float(FMath::SmoothStep(24.0, 105.0, DistM));
+                        FLinearColor Grass = FMath::Lerp(
+                            FLinearColor(0.036f, 0.088f, 0.030f), // Rich Ardennes trackside meadow
+                            FLinearColor(0.020f, 0.056f, 0.022f), // Deep Ardennes pine hillside
+                            ForestMix);
+                        Grass *= FMath::Lerp(0.86f, 1.08f, ElevFrac);
+                        Grass.A = 1.f;
+                        GridCols[Jy * GX + Jx] = Grass.ToFColor(false);
                     }
-
-                    GridPts[Jy * GX + Jx] = FVector(X, Y, Z);
-                    // Deep Ardennes cool pine-forest green with subtle altitude & distance shading
-                    const float ElevFrac = float(FMath::Clamp(Z / 10220.0, 0.0, 1.0));
-                    const float ForestMix = float(FMath::SmoothStep(28.0, 110.0, DistM));
-                    FLinearColor Grass = FMath::Lerp(
-                        FLinearColor(0.055f, 0.115f, 0.038f), // Verge meadow green
-                        FLinearColor(0.028f, 0.068f, 0.026f), // Deep Ardennes pine hillside
-                        ForestMix);
-                    Grass *= FMath::Lerp(0.86f, 1.08f, ElevFrac);
-                    Grass.A = 1.f;
-                    GridCols[Jy * GX + Jx] = Grass.ToFColor(false);
                 }
-            }
 
-            Out.Terrain.Points.Reserve(GX * GY);
-            Out.Terrain.Normals.Reserve(GX * GY);
-            Out.Terrain.Tangents.Reserve(GX * GY);
-            Out.Terrain.UVs.Reserve(GX * GY);
-            Out.Terrain.UV1.Reserve(GX * GY);
-            Out.Terrain.Colors.Reserve(GX * GY);
-            Out.Terrain.Indices.Reserve((GX - 1) * (GY - 1) * 6);
+                Target.Points.Reserve(GX * GY);
+                Target.Normals.Reserve(GX * GY);
+                Target.Tangents.Reserve(GX * GY);
+                Target.UVs.Reserve(GX * GY);
+                Target.UV1.Reserve(GX * GY);
+                Target.Colors.Reserve(GX * GY);
+                Target.Indices.Reserve((GX - 1) * (GY - 1) * 6);
 
-            for (int32 Jy = 0; Jy < GY; ++Jy)
-            {
-                for (int32 Jx = 0; Jx < GX; ++Jx)
+                for (int32 Jy = 0; Jy < GY; ++Jy)
                 {
-                    const FVector& P = GridPts[Jy * GX + Jx];
-                    const FVector& PL = GridPts[Jy * GX + FMath::Max(0, Jx - 1)];
-                    const FVector& PR = GridPts[Jy * GX + FMath::Min(GX - 1, Jx + 1)];
-                    const FVector& PD = GridPts[FMath::Max(0, Jy - 1) * GX + Jx];
-                    const FVector& PU = GridPts[FMath::Min(GY - 1, Jy + 1) * GX + Jx];
-                    const FVector TX = (PR - PL).GetSafeNormal();
-                    const FVector TY = (PU - PD).GetSafeNormal();
-                    FVector Nrm = (TY ^ TX).GetSafeNormal();
-                    if (Nrm.Z < 0.0) Nrm = -Nrm;
-                    if (Nrm.IsNearlyZero()) Nrm = FVector::UpVector;
-                    const FVector Tang = (TX - Nrm * (TX | Nrm)).GetSafeNormal();
+                    for (int32 Jx = 0; Jx < GX; ++Jx)
+                    {
+                        const FVector& P = GridPts[Jy * GX + Jx];
+                        const FVector& PL = GridPts[Jy * GX + FMath::Max(0, Jx - 1)];
+                        const FVector& PR = GridPts[Jy * GX + FMath::Min(GX - 1, Jx + 1)];
+                        const FVector& PD = GridPts[FMath::Max(0, Jy - 1) * GX + Jx];
+                        const FVector& PU = GridPts[FMath::Min(GY - 1, Jy + 1) * GX + Jx];
+                        const FVector TX = (PR - PL).GetSafeNormal();
+                        const FVector TY = (PU - PD).GetSafeNormal();
+                        FVector Nrm = (TY ^ TX).GetSafeNormal();
+                        if (Nrm.Z < 0.0) Nrm = -Nrm;
+                        if (Nrm.IsNearlyZero()) Nrm = FVector::UpVector;
+                        const FVector Tang = (TX - Nrm * (TX | Nrm)).GetSafeNormal();
 
-                    Out.Terrain.Points.Add(P);
-                    Out.Terrain.Normals.Add(Nrm);
-                    Out.Terrain.Tangents.Emplace(Tang, false);
-                    Out.Terrain.UVs.Emplace(P.X * 0.001, P.Y * 0.001);
-                    Out.Terrain.UV1.Emplace(0.0, 0.0);
-                    Out.Terrain.Colors.Add(GridCols[Jy * GX + Jx]);
+                        Target.Points.Add(P);
+                        Target.Normals.Add(Nrm);
+                        Target.Tangents.Emplace(Tang, false);
+                        Target.UVs.Emplace(P.X * 0.001, P.Y * 0.001);
+                        Target.UV1.Emplace(0.0, 0.0);
+                        Target.Colors.Add(GridCols[Jy * GX + Jx]);
+                    }
                 }
-            }
 
-            for (int32 Jy = 0; Jy < GY - 1; ++Jy)
-            {
-                for (int32 Jx = 0; Jx < GX - 1; ++Jx)
+                for (int32 Jy = 0; Jy < GY - 1; ++Jy)
                 {
-                    const int32 I00 = Jy * GX + Jx;
-                    const int32 I10 = I00 + 1;
-                    const int32 I01 = I00 + GX;
-                    const int32 I11 = I01 + 1;
-                    // Verify +Z upward winding
-                    const FVector CheckN = (GridPts[I01] - GridPts[I00]) ^ (GridPts[I10] - GridPts[I00]);
-                    if (CheckN.Z >= 0.0)
-                        Out.Terrain.Indices.Append({I00, I10, I11, I00, I11, I01});
-                    else
-                        Out.Terrain.Indices.Append({I00, I11, I10, I00, I01, I11});
+                    for (int32 Jx = 0; Jx < GX - 1; ++Jx)
+                    {
+                        const int32 I00 = Jy * GX + Jx;
+                        const int32 I10 = I00 + 1;
+                        const int32 I01 = I00 + GX;
+                        const int32 I11 = I01 + 1;
+                        const FVector CheckN = (GridPts[I01] - GridPts[I00]) ^ (GridPts[I10] - GridPts[I00]);
+                        if (CheckN.Z >= 0.0)
+                            Target.Indices.Append({I00, I10, I11, I00, I11, I01});
+                        else
+                            Target.Indices.Append({I00, I11, I10, I00, I01, I11});
+                    }
                 }
-            }
+            };
+
+            BuildTerrainGrid(1, Out.Terrain);          // 8 m crisp visual Nanite Ardennes valley
+            BuildTerrainGrid(2, Out.TerrainCollision); // 16 m fast Chaos collision surface
         }
     }
+}
+
+namespace
+{
+constexpr uint8 SpaMaxDistThirds = 180u;
+
+void ComputeSpaDistanceField(const TArray<uint8>& Flags, int32 NX, int32 NY,
+                             uint8 TargetMask, bool bZeroIsTarget, TArray<uint8>& OutDist)
+{
+    OutDist.SetNumUninitialized(NX * NY);
+    for (int32 I = 0; I < NX * NY; ++I)
+    {
+        const bool bHit = bZeroIsTarget ? (Flags[I] == 0u) : ((Flags[I] & TargetMask) != 0u);
+        OutDist[I] = bHit ? 0u : SpaMaxDistThirds;
+    }
+    for (int32 Iy = 0; Iy < NY; ++Iy)
+    {
+        const int32 Row = Iy * NX;
+        for (int32 Ix = 0; Ix < NX; ++Ix)
+        {
+            uint8 D = OutDist[Row + Ix];
+            if (D == 0u) continue;
+            if (Ix > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row + Ix - 1] + 3)));
+            if (Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row - NX + Ix] + 3)));
+            if (Ix > 0 && Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row - NX + Ix - 1] + 4)));
+            if (Ix + 1 < NX && Iy > 0) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row - NX + Ix + 1] + 4)));
+            OutDist[Row + Ix] = D;
+        }
+    }
+    for (int32 Iy = NY - 1; Iy >= 0; --Iy)
+    {
+        const int32 Row = Iy * NX;
+        for (int32 Ix = NX - 1; Ix >= 0; --Ix)
+        {
+            uint8 D = OutDist[Row + Ix];
+            if (D == 0u) continue;
+            if (Ix + 1 < NX) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row + Ix + 1] + 3)));
+            if (Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row + NX + Ix] + 3)));
+            if (Ix + 1 < NX && Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row + NX + Ix + 1] + 4)));
+            if (Ix > 0 && Iy + 1 < NY) D = FMath::Min<uint8>(D, uint8(FMath::Min<int32>(SpaMaxDistThirds, OutDist[Row + NX + Ix - 1] + 4)));
+            OutDist[Row + Ix] = D;
+        }
+    }
+}
+
+float SampleSpaBilinearM(const TArray<uint8>& Field, int32 NX, int32 NY, double Gx, double Gy)
+{
+    const double Cx = FMath::Clamp(Gx, 0.0, double(NX - 1));
+    const double Cy = FMath::Clamp(Gy, 0.0, double(NY - 1));
+    const int32 X0 = FMath::FloorToInt(Cx);
+    const int32 Y0 = FMath::FloorToInt(Cy);
+    const int32 X1 = FMath::Min(X0 + 1, NX - 1);
+    const int32 Y1 = FMath::Min(Y0 + 1, NY - 1);
+    const double Fx = Cx - X0;
+    const double Fy = Cy - Y0;
+    const double D00 = Field[Y0 * NX + X0];
+    const double D10 = Field[Y0 * NX + X1];
+    const double D01 = Field[Y1 * NX + X0];
+    const double D11 = Field[Y1 * NX + X1];
+    const double Top = D00 + (D10 - D00) * Fx;
+    const double Bot = D01 + (D11 - D01) * Fx;
+    return float((Top + (Bot - Top) * Fy) * FSpaGroundMask::DistUnitM);
+}
+} // namespace
+
+void FSpaGroundMask::Initialize(const FBox& SurveyBoundsCm)
+{
+    constexpr double PadCm = 16000.0;
+    MinX = FMath::FloorToDouble((SurveyBoundsCm.Min.X - PadCm) / CellCm) * CellCm;
+    MaxX = FMath::CeilToDouble((SurveyBoundsCm.Max.X + PadCm) / CellCm) * CellCm;
+    MinY = FMath::FloorToDouble((SurveyBoundsCm.Min.Y - PadCm) / CellCm) * CellCm;
+    MaxY = FMath::CeilToDouble((SurveyBoundsCm.Max.Y + PadCm) / CellCm) * CellCm;
+    NX = FMath::CeilToInt((MaxX - MinX) / CellCm) + 1;
+    NY = FMath::CeilToInt((MaxY - MinY) / CellCm) + 1;
+    Flags.Init(0u, NX * NY);
+    bBuilt = false;
+}
+
+void FSpaGroundMask::MarkTriangle(const FVector& A, const FVector& B, const FVector& C, uint8 Flag)
+{
+    if (Flags.IsEmpty() || Flag == 0u) return;
+    const double LoX = FMath::Min3(A.X, B.X, C.X);
+    const double HiX = FMath::Max3(A.X, B.X, C.X);
+    const double LoY = FMath::Min3(A.Y, B.Y, C.Y);
+    const double HiY = FMath::Max3(A.Y, B.Y, C.Y);
+    if (HiX < MinX || LoX > MaxX || HiY < MinY || LoY > MaxY) return;
+
+    const int32 Ix0 = FMath::Clamp(FMath::FloorToInt((LoX - MinX) / CellCm), 0, NX - 1);
+    const int32 Ix1 = FMath::Clamp(FMath::FloorToInt((HiX - MinX) / CellCm), 0, NX - 1);
+    const int32 Iy0 = FMath::Clamp(FMath::FloorToInt((LoY - MinY) / CellCm), 0, NY - 1);
+    const int32 Iy1 = FMath::Clamp(FMath::FloorToInt((HiY - MinY) / CellCm), 0, NY - 1);
+
+    const double ABx = B.X - A.X, ABy = B.Y - A.Y;
+    const double BCx = C.X - B.X, BCy = C.Y - B.Y;
+    const double CAx = A.X - C.X, CAy = A.Y - C.Y;
+    const double Area2 = ABx * (C.Y - A.Y) - ABy * (C.X - A.X);
+    if (FMath::Abs(Area2) < 1.0)
+    {
+        for (int32 Iy = Iy0; Iy <= Iy1; ++Iy)
+            for (int32 Ix = Ix0; Ix <= Ix1; ++Ix)
+                Flags[Iy * NX + Ix] |= Flag;
+        return;
+    }
+    const double Sign = Area2 > 0.0 ? 1.0 : -1.0;
+    const double PadFactor = (Flag == FlagStructure) ? 0.55 : 0.18;
+    const double PadAB = PadFactor * CellCm * FMath::Sqrt(ABx * ABx + ABy * ABy);
+    const double PadBC = PadFactor * CellCm * FMath::Sqrt(BCx * BCx + BCy * BCy);
+    const double PadCA = PadFactor * CellCm * FMath::Sqrt(CAx * CAx + CAy * CAy);
+
+    for (int32 Iy = Iy0; Iy <= Iy1; ++Iy)
+    {
+        const double Py = MinY + (Iy + 0.5) * CellCm;
+        const int32 Row = Iy * NX;
+        for (int32 Ix = Ix0; Ix <= Ix1; ++Ix)
+        {
+            const double Px = MinX + (Ix + 0.5) * CellCm;
+            if (Sign * (ABx * (Py - A.Y) - ABy * (Px - A.X)) < -PadAB) continue;
+            if (Sign * (BCx * (Py - B.Y) - BCy * (Px - B.X)) < -PadBC) continue;
+            if (Sign * (CAx * (Py - C.Y) - CAy * (Px - C.X)) < -PadCA) continue;
+            Flags[Row + Ix] |= Flag;
+        }
+    }
+}
+
+void FSpaGroundMask::MarkBatch(const FBatch& Batch, uint8 Flag)
+{
+    if (Flag == 0u || Flags.IsEmpty()) return;
+    for (int32 I = 0; I + 2 < Batch.Indices.Num(); I += 3)
+    {
+        MarkTriangle(Batch.Points[Batch.Indices[I]],
+                     Batch.Points[Batch.Indices[I + 1]],
+                     Batch.Points[Batch.Indices[I + 2]], Flag);
+    }
+}
+
+void FSpaGroundMask::Finalize()
+{
+    if (Flags.IsEmpty()) return;
+    ComputeSpaDistanceField(Flags, NX, NY, FlagPaved | FlagGravel | FlagRoad, false, DistBorder);
+    ComputeSpaDistanceField(Flags, NX, NY, FlagStructure, false, DistBarrier);
+    ComputeSpaDistanceField(Flags, NX, NY, FlagGravel, false, DistGravel);
+    ComputeSpaDistanceField(Flags, NX, NY, 0u, true, DistGrass);
+    bBuilt = true;
+}
+
+FLinearColor FSpaGroundMask::DistanceTextureBounds() const
+{
+    return FLinearColor(
+        float(MinX),
+        float(MinY),
+        float(1.0 / FMath::Max(1.0, MaxX - MinX)),
+        float(1.0 / FMath::Max(1.0, MaxY - MinY)));
+}
+
+UTexture2D* FSpaGroundMask::CreateDistanceTexture(UObject* Outer) const
+{
+    if (!bBuilt || DistBorder.IsEmpty() || DistBarrier.IsEmpty() ||
+        DistGravel.IsEmpty() || DistGrass.IsEmpty())
+    {
+        return nullptr;
+    }
+
+    constexpr int32 Size = 2048;
+    UTexture2D* Tex = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8, TEXT("T_SpaGroundMask"));
+    if (!Tex) return nullptr;
+    if (Outer && Tex->GetOuter() != Outer)
+    {
+        Tex->Rename(nullptr, Outer, REN_DontCreateRedirectors | REN_NonTransactional);
+    }
+
+    Tex->SRGB = false;
+    Tex->CompressionSettings = TC_VectorDisplacementmap;
+    Tex->Filter = TF_Bilinear;
+    Tex->AddressX = TA_Clamp;
+    Tex->AddressY = TA_Clamp;
+    Tex->MipGenSettings = TMGS_NoMipmaps;
+    Tex->NeverStream = true;
+    Tex->LODGroup = TEXTUREGROUP_Pixels2D;
+
+    FTexturePlatformData* PlatformData = Tex->GetPlatformData();
+    if (!PlatformData || PlatformData->Mips.IsEmpty()) return nullptr;
+
+    FTexture2DMipMap& Mip = PlatformData->Mips[0];
+    FColor* Pixels = static_cast<FColor*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
+    if (!Pixels) return nullptr;
+
+    const double ScaleX = double(NX - 1) / double(Size);
+    const double ScaleY = double(NY - 1) / double(Size);
+    for (int32 Ty = 0; Ty < Size; ++Ty)
+    {
+        const double Gy = (double(Ty) + 0.5) * ScaleY;
+        FColor* RowOut = Pixels + Ty * Size;
+        for (int32 Tx = 0; Tx < Size; ++Tx)
+        {
+            const double Gx = (double(Tx) + 0.5) * ScaleX;
+            const float BorderN  = FMath::Clamp(SampleSpaBilinearM(DistBorder,  NX, NY, Gx, Gy) / 16.0f, 0.0f, 1.0f);
+            const float BarrierN = FMath::Clamp(SampleSpaBilinearM(DistBarrier, NX, NY, Gx, Gy) / 10.0f, 0.0f, 1.0f);
+            const float GravelN  = FMath::Clamp(SampleSpaBilinearM(DistGravel,  NX, NY, Gx, Gy) / 12.0f, 0.0f, 1.0f);
+            const float GrassN   = FMath::Clamp(SampleSpaBilinearM(DistGrass,   NX, NY, Gx, Gy) / 32.0f, 0.0f, 1.0f);
+            RowOut[Tx] = FColor(
+                uint8(FMath::RoundToInt(BorderN  * 255.0f)),
+                uint8(FMath::RoundToInt(BarrierN * 255.0f)),
+                uint8(FMath::RoundToInt(GravelN  * 255.0f)),
+                uint8(FMath::RoundToInt(GrassN   * 255.0f)));
+        }
+    }
+    Mip.BulkData.Unlock();
+    Tex->UpdateResource();
+    UE_LOG(LogTemp, Display, TEXT("TOUR Spa GroundMask distance texture built %dx%d BGRA8 (grid=%dx%d)"),
+           Size, Size, NX, NY);
+    return Tex;
 }
 
 bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot,
@@ -1028,21 +1287,25 @@ bool LoadSpaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot
         {
             OutResult.bLoadedGuardrails = true;
             ++OutResult.GuardrailTileCount;
+            OutResult.GuardrailComponents.Add(Comp);
         }
         else if (Category == TEXT("TyreWall"))
         {
             OutResult.bLoadedTyreWalls = true;
             ++OutResult.TyreWallTileCount;
+            OutResult.TyreWallComponents.Add(Comp);
         }
         else if (Category == TEXT("Structure"))
         {
             OutResult.bLoadedStructures = true;
             ++OutResult.StructureTileCount;
+            OutResult.StructureComponents.Add(Comp);
         }
         else if (bIsTerrain)
         {
             OutResult.bLoadedTerrain = true;
             ++OutResult.TerrainTileCount;
+            OutResult.TerrainComponents.Add(Comp);
         }
         ++LoadedCount;
     }

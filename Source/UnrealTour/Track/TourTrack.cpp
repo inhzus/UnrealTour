@@ -417,18 +417,42 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
 void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 {
     using namespace TourCircuit;
+    // Apply Spa-Francorchamps Ardennes crisp afternoon atmosphere preset (Silverstone remains untouched).
+    const TourTrackRegistry::FAtmospherePreset& Atmos = GetDescriptor().Atmosphere;
+    if (SunLight)
+    {
+        SunLight->SetRelativeRotation(FRotator(Atmos.SunPitchDeg, Atmos.SunYawDeg, 0.0f));
+        SunLight->SetLightColor(Atmos.SunTint);
+        SunLight->SetIntensity(11.2f);
+    }
+    if (UExponentialHeightFogComponent* Fog = FindComponentByClass<UExponentialHeightFogComponent>())
+    {
+        Fog->SetFogDensity(Atmos.FogDensity);
+        Fog->SetFogHeightFalloff(Atmos.FogHeightFalloff);
+        Fog->SetStartDistance(26000.0f);
+        Fog->SetFogMaxOpacity(0.24f);
+    }
+
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)
         Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
-    UMaterialInterface* Asphalt = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Circuit.M_Circuit"));
-    UMaterialInterface* RunoffAsphMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"));
-    UMaterialInterface* RunoffGravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"));
-    UMaterialInterface* SpaCoreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaCore.M_SpaCore"));
+    UMaterialInterface* SpaAsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"));
+    if (!SpaAsphaltMat)
+        SpaAsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Circuit.M_Circuit"));
+    UMaterialInterface* SpaKerbMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"));
+    if (!SpaKerbMat)
+        SpaKerbMat = SpaAsphaltMat;
+    UMaterialInterface* SpaRunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"));
+    UMaterialInterface* SpaGravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"));
     UMaterialInterface* SpaTerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
+    UMaterialInterface* SpaArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"));
+    UMaterialInterface* SpaTyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"));
+    UMaterialInterface* SpaStructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"));
+    UMaterialInterface* SpaCoreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaCore.M_SpaCore"));
 
     LandscapeMesh->SetMaterial(0, Surface);
-    Guardrails->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
-    TyreBarriers->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+    Guardrails->SetMaterial(0, SpaArmcoMat ? SpaArmcoMat : (SpaCoreMat ? SpaCoreMat : Surface));
+    TyreBarriers->SetMaterial(0, SpaTyreMat ? SpaTyreMat : (SpaCoreMat ? SpaCoreMat : Surface));
 
     ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
     TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
@@ -441,16 +465,62 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     FSpaBuildGeometry Geo;
     BuildSpaGeometry(Survey, Geo);
 
+    // Build 2048x2048 Spa GroundMask distance field for Height-Lerp grass/verge/mud & gravel/runoff seams.
+    FSpaGroundMask SpaMask;
+    SpaMask.Initialize(Survey.BoundsCm);
+    SpaMask.MarkBatch(Geo.Road, FSpaGroundMask::FlagRoad);
+    SpaMask.MarkBatch(Geo.Kerbs, FSpaGroundMask::FlagRoad);
+    SpaMask.MarkBatch(Geo.RunoffAsphalt, FSpaGroundMask::FlagPaved);
+    SpaMask.MarkBatch(Geo.RunoffGravel, FSpaGroundMask::FlagGravel);
+    SpaMask.MarkBatch(Geo.Guardrails, FSpaGroundMask::FlagStructure);
+    SpaMask.MarkBatch(Geo.TyreBarriers, FSpaGroundMask::FlagStructure);
+    SpaMask.MarkBatch(Geo.Structures, FSpaGroundMask::FlagStructure);
+    SpaMask.Finalize();
+
+    GroundMaskTexture = SpaMask.CreateDistanceTexture(this);
+    const FLinearColor MaskBounds = SpaMask.DistanceTextureBounds();
+    auto BindSpaGroundMask = [&](UMaterialInterface* BaseMat) -> UMaterialInterface*
+    {
+        if (!BaseMat || !GroundMaskTexture) return BaseMat;
+        auto* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
+        MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
+        MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        return MID;
+    };
+
+    UMaterialInterface* TerrainBoundMat = SpaTerrainMat ? BindSpaGroundMask(SpaTerrainMat) : Surface;
+    UMaterialInterface* RunoffBoundMat = SpaRunoffMat ? BindSpaGroundMask(SpaRunoffMat) : Surface;
+    UMaterialInterface* GravelBoundMat = SpaGravelMat ? BindSpaGroundMask(SpaGravelMat) : Surface;
+
     FSpaNaniteLoadResult NaniteRes;
     LoadSpaNaniteAssets(*this, VenueStructures, LandscapeMesh, NaniteRes);
     bGuardrailsUsingNanite = NaniteRes.bLoadedGuardrails;
     bTyreBarriersUsingNanite = NaniteRes.bLoadedTyreWalls;
 
+    // Bind live 2048x2048 GroundMask Height-Lerp MID onto every cooked Nanite terrain tile,
+    // and ensure biplanar P0 materials are applied across all Spa Nanite barrier/venue tiles.
+    for (UStaticMeshComponent* Comp : NaniteRes.TerrainComponents)
+    {
+        if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.GuardrailComponents)
+    {
+        if (Comp && SpaArmcoMat) Comp->SetMaterial(0, SpaArmcoMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.TyreWallComponents)
+    {
+        if (Comp && SpaTyreMat) Comp->SetMaterial(0, SpaTyreMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.StructureComponents)
+    {
+        if (Comp && SpaStructMat) Comp->SetMaterial(0, SpaStructMat);
+    }
+
     // Publish watertight Chaos barrier collision meshes; hide procedural visuals when Nanite tiles replace them.
     if (!Geo.Guardrails.Indices.IsEmpty())
     {
         Geo.Guardrails.Publish(Guardrails, true, 0);
-        Guardrails->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+        Guardrails->SetMaterial(0, SpaArmcoMat ? SpaArmcoMat : (SpaCoreMat ? SpaCoreMat : Surface));
         if (bGuardrailsUsingNanite)
         {
             Guardrails->SetVisibility(false, false);
@@ -460,7 +530,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     if (!Geo.TyreBarriers.Indices.IsEmpty())
     {
         Geo.TyreBarriers.Publish(TyreBarriers, true, 0);
-        TyreBarriers->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+        TyreBarriers->SetMaterial(0, SpaTyreMat ? SpaTyreMat : (SpaCoreMat ? SpaCoreMat : Surface));
         if (bTyreBarriersUsingNanite)
         {
             TyreBarriers->SetVisibility(false, false);
@@ -470,7 +540,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     if (!NaniteRes.bLoadedStructures && !Geo.Structures.Indices.IsEmpty())
     {
         Geo.Structures.Publish(VenueStructures, false, 0);
-        VenueStructures->SetMaterial(0, SpaCoreMat ? SpaCoreMat : Surface);
+        VenueStructures->SetMaterial(0, SpaStructMat ? SpaStructMat : (SpaCoreMat ? SpaCoreMat : Surface));
     }
 
     // Visual-only S/F chequered line & 3D slope-conforming grid boxes in Section 1.
@@ -482,33 +552,41 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 
     // Off-track base Ardennes 3D terrain collision (Section 5, hidden) + visual fallback (Section 6 if no Nanite).
     TArray<int32> GroundSections;
-    if (!Geo.Terrain.Indices.IsEmpty())
+    const FBatch& CollisionTerrain = !Geo.TerrainCollision.Indices.IsEmpty() ? Geo.TerrainCollision : Geo.Terrain;
+    if (!CollisionTerrain.Indices.IsEmpty())
     {
-        Geo.Terrain.Publish(LandscapeMesh, false, 5);
+        CollisionTerrain.Publish(LandscapeMesh, false, 5);
         LandscapeMesh->SetMeshSectionVisible(5, false);
         GroundSections.Add(5);
-        if (!NaniteRes.bLoadedTerrain)
+        if (!NaniteRes.bLoadedTerrain && !Geo.Terrain.Indices.IsEmpty())
         {
             Geo.Terrain.Publish(LandscapeMesh, false, 6);
-            LandscapeMesh->SetMaterial(6, SpaTerrainMat ? SpaTerrainMat : Surface);
+            LandscapeMesh->SetMaterial(6, TerrainBoundMat);
         }
     }
 
-    // Continuous 3D asphalt & gravel runoff zones (Sections 8 & 9, zero seam from road edge).
+    // Continuous 3D asphalt & raked Ardennes gravel runoff zones (Sections 8 & 9, zero seam from road edge).
     if (!Geo.RunoffAsphalt.Indices.IsEmpty())
     {
         Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
-        LandscapeMesh->SetMaterial(8, RunoffAsphMat ? RunoffAsphMat : Surface);
+        LandscapeMesh->SetMaterial(8, RunoffBoundMat);
         GroundSections.Add(8);
     }
     if (!Geo.RunoffGravel.Indices.IsEmpty())
     {
         Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
-        LandscapeMesh->SetMaterial(9, RunoffGravelMat ? RunoffGravelMat : Surface);
+        LandscapeMesh->SetMaterial(9, GravelBoundMat);
         GroundSections.Add(9);
     }
+    // Iconic classic Spa red-yellow 3D corrugated FIA kerbs (Section 10, collision enabled, M_SpaKerb).
+    if (!Geo.Kerbs.Indices.IsEmpty())
+    {
+        Geo.Kerbs.Publish(LandscapeMesh, false, 10);
+        LandscapeMesh->SetMaterial(10, SpaKerbMat ? SpaKerbMat : Surface);
+        GroundSections.Add(10);
+    }
 
-    // Enable collision on all runoff & terrain sections right before final Road publish so Chaos cooks once.
+    // Enable collision on all runoff, kerb & terrain sections right before final Road publish so Chaos cooks once.
     for (int32 Sec : GroundSections)
     {
         if (FProcMeshSection* Part = LandscapeMesh->GetProcMeshSection(Sec))
@@ -516,15 +594,18 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     }
 
     Geo.Road.Publish(LandscapeMesh, true, 4);
-    LandscapeMesh->SetMaterial(4, Asphalt ? Asphalt : Surface);
+    LandscapeMesh->SetMaterial(4, SpaAsphaltMat ? SpaAsphaltMat : Surface);
 
     UE_LOG(LogTemp, Display,
-           TEXT("TOUR Spa world built: length=%.1f m relief=%.1f m roadVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d Ter:%d)"),
+           TEXT("TOUR Spa P0 world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d Ter:%d) groundMask=%dx%d"),
            Survey.LengthCm * 0.01, (Survey.MaxZCm - Survey.MinZCm) * 0.01,
-           Geo.Road.Points.Num(), Geo.RunoffAsphalt.Indices.Num() / 3, Geo.RunoffGravel.Indices.Num() / 3,
+           Geo.Road.Points.Num(), Geo.Kerbs.Points.Num(),
+           Geo.RunoffAsphalt.Indices.Num() / 3, Geo.RunoffGravel.Indices.Num() / 3,
            Geo.Guardrails.Indices.Num() / 3, Geo.TyreBarriers.Indices.Num() / 3,
            NaniteRes.GuardrailTileCount, NaniteRes.TyreWallTileCount,
-           NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount);
+           NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount,
+           GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
+           GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

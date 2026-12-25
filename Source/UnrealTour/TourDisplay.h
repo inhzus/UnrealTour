@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "TourRoute.h"
+#include "TourSettings.h"
 #include "TourDisplay.generated.h"
 
 class ATourDriver;
@@ -53,6 +54,39 @@ private:
     double PreviousBin=0., PreviousTime=0.;
     int32 Recorded=0, Completed=0;
 };
+
+struct FTourPerfOverlayRect
+{
+    float X = 0.f, Y = 0.f, W = 0.f, H = 0.f;
+    bool bVisible = false;
+};
+
+namespace TourHudLayout
+{
+    // Stage 2 Slate Broadcast HUD 1600x900 safe-frame constants (shared between renderer & layout tests).
+    inline constexpr float SafeFrameW = 1600.f;
+    inline constexpr float SafeFrameH = 900.f;
+    inline constexpr float TowerX = 48.f;
+    inline constexpr float TowerY = 39.f;
+    inline constexpr float TowerW = 348.f;
+    inline constexpr float TowerH = 58.f;
+    inline constexpr float PerfGapX = 10.f;
+    inline constexpr float AlertBannerX = 700.f;
+    inline constexpr float AlertBannerY = 47.f;
+    inline constexpr float AlertBannerW = 200.f;
+    inline constexpr float AlertBannerH = 44.f;
+    inline constexpr float CompactW = 248.f;
+    inline constexpr float CompactH = 40.f;
+    inline constexpr float DetailedW = 286.f;
+    inline constexpr float DetailedH = 76.f;
+
+    UNREALTOUR_API FTourPerfOverlayRect ComputePerfOverlayRect(
+        float VirtualW, float VirtualH,
+        TourSettings::EPerfOverlayMode Mode,
+        bool bHudVisible, bool bMultiCar, bool bInMenu, bool bSettingsOpen, bool bInspect);
+
+    UNREALTOUR_API TourSettings::EPerfOverlayMode NextPerfOverlayMode(TourSettings::EPerfOverlayMode Current);
+}
 
 UCLASS()
 class ATourDisplay : public AHUD

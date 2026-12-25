@@ -134,6 +134,37 @@ bool FTourInstrumentChecks::RunTest(const FString&)
     Lap.Advance(.1,125500.,300000.,false);
     Data.UpdateSplit(Lap,300000.);
     TestFalse(TEXT("Invalid lap suppresses split"),Data.Delta.IsSet());
+
+    // Item 103 Phase 2B: PerfOverlay placement, zero-overlap, mode cycling, and menu-hidden checks.
+    using TourSettings::EPerfOverlayMode;
+    using namespace TourHudLayout;
+    TestEqual(TEXT("F3 cycle Compact -> Detailed"), NextPerfOverlayMode(EPerfOverlayMode::Compact), EPerfOverlayMode::Detailed);
+    TestEqual(TEXT("F3 cycle Detailed -> Off"), NextPerfOverlayMode(EPerfOverlayMode::Detailed), EPerfOverlayMode::Off);
+    TestEqual(TEXT("F3 cycle Off -> Compact"), NextPerfOverlayMode(EPerfOverlayMode::Off), EPerfOverlayMode::Compact);
+
+    const FTourPerfOverlayRect CompactInRace = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
+        EPerfOverlayMode::Compact, true, true, false, false, false);
+    const FTourPerfOverlayRect DetailedInRace = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
+        EPerfOverlayMode::Detailed, true, true, false, false, false);
+    TestTrue(TEXT("Compact PerfOverlay visible in-race with RFC size"),
+        CompactInRace.bVisible && FMath::IsNearlyEqual(CompactInRace.W, CompactW) && FMath::IsNearlyEqual(CompactInRace.H, CompactH));
+    TestTrue(TEXT("Detailed PerfOverlay visible in-race with RFC size"),
+        DetailedInRace.bVisible && FMath::IsNearlyEqual(DetailedInRace.W, DetailedW) && FMath::IsNearlyEqual(DetailedInRace.H, DetailedH));
+    TestTrue(TEXT("PerfOverlay anchored cleanly right of Race Tower and left of Alert Banner"),
+        DetailedInRace.X >= TowerX + TowerW + PerfGapX &&
+        DetailedInRace.X + DetailedInRace.W < AlertBannerX);
+    TestFalse(TEXT("PerfOverlay hidden in Main Menu"),
+        ComputePerfOverlayRect(SafeFrameW, SafeFrameH, EPerfOverlayMode::Compact, true, false, true, false, false).bVisible);
+    TestFalse(TEXT("PerfOverlay hidden when Settings open"),
+        ComputePerfOverlayRect(SafeFrameW, SafeFrameH, EPerfOverlayMode::Detailed, true, false, false, true, false).bVisible);
+    TestFalse(TEXT("PerfOverlay hidden in Inspect mode"),
+        ComputePerfOverlayRect(SafeFrameW, SafeFrameH, EPerfOverlayMode::Compact, true, false, false, false, true).bVisible);
+    TestFalse(TEXT("PerfOverlay hidden when Off"),
+        ComputePerfOverlayRect(SafeFrameW, SafeFrameH, EPerfOverlayMode::Off, true, false, false, false, false).bVisible);
+    const FTourPerfOverlayRect HiddenHudRect = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
+        EPerfOverlayMode::Compact, false, false, false, false, false);
+    TestTrue(TEXT("PerfOverlay snaps to top-left when HUD hidden"),
+        HiddenHudRect.bVisible && FMath::IsNearlyEqual(HiddenHudRect.X, TowerX) && FMath::IsNearlyEqual(HiddenHudRect.Y, TowerY));
     return true;
 }
 #endif

@@ -179,6 +179,9 @@ namespace
             {
                 const TourMenu::FMenuState& Menu = H.Car->Menu;
                 if (!H.Car->IsInMenu()) return Fail(TEXT("Expected runtime menu state"));
+                if (TourHudLayout::ComputePerfOverlayRect(TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
+                    H.Car->Settings.PerfOverlay, H.Car->Settings.bHud, false, H.Car->IsInMenu(), H.Car->IsSettingsOpen(), H.Car->bInspect).bVisible)
+                    return Fail(TEXT("PerfOverlay must remain hidden in Main Menu"));
                 if (!H.PC->bShowMouseCursor || !H.PC->bEnableClickEvents) return Fail(TEXT("Menu did not enable mouse cursor and click events"));
                 if (Menu.Focus != int32(TourMenu::EFocus::Start)) return Fail(TEXT("Default focus is not Start"));
                 if (Menu.Vehicle != 0 || Menu.Paint != 0 || Menu.Track != 0 || Menu.Variation != 0 || Menu.MapView != TourMenu::EMapView::Orbit)
@@ -370,6 +373,9 @@ namespace
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive did not close the menu"));
+                if (!TourHudLayout::ComputePerfOverlayRect(TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
+                    H.Car->Settings.PerfOverlay, H.Car->Settings.bHud, false, H.Car->IsInMenu(), H.Car->IsSettingsOpen(), H.Car->bInspect).bVisible)
+                    return Fail(TEXT("PerfOverlay should become visible in-race after Start Drive"));
                 if (H.Car->MenuStage) return Fail(TEXT("Menu stage was not torn down on drive start"));
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Drive body was not spawned exactly once"));
                 if (H.Car->Route.Length < 580000.) return Fail(TEXT("Drive route was not initialised"));

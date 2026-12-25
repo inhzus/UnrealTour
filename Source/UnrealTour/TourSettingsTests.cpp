@@ -87,11 +87,13 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     // Display & DLSS, Audio, Controls, Credits; redundant System action rows removed).
     TestEqual(TEXT("Option count"),Options().Num(),39);
     TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
-    TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),8);
-    TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),11);
+    TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),7);
+    TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
+    TestTrue(TEXT("PerfOverlay lives in Display & DLSS"),
+        FindOption(ESettingId::PerfOverlay) && FindOption(ESettingId::PerfOverlay)->Category==ECategory::CameraDisplay);
     TestEqual(TEXT("PerfOverlay choice count"),ChoiceKeys(ESettingId::PerfOverlay).Num(),3);
     TestEqual(TEXT("Upscaler choice count"),ChoiceKeys(ESettingId::Upscaler).Num(),6);
     TestEqual(TEXT("WheelRotationDeg choice count"),ChoiceKeys(ESettingId::WheelRotationDeg).Num(),4);
@@ -167,12 +169,12 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Driving & Camera category"),Menu.Category==1&&Menu.Selection==0);
-    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),8);
+    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),7);
     TestTrue(TEXT("Adjust selected driving camera marks dirty"),Menu.AdjustSelected(1)&&Menu.bDirty&&
         Menu.Draft.CameraView==ECameraView::Far);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Display & DLSS category"),Menu.Category==2&&Menu.Selection==0);
-    TestEqual(TEXT("Display & DLSS row count"),Menu.RowCount(),11);
+    TestEqual(TEXT("Display & DLSS row count"),Menu.RowCount(),12);
     Menu.MoveCategory(3);
     TestTrue(TEXT("Credits category"),Menu.Category==int32(ECategory::Credits));
     TestEqual(TEXT("Credits row count"),Menu.RowCount(),0);

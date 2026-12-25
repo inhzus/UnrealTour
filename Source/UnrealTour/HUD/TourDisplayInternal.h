@@ -19,6 +19,7 @@ inline C RGB(uint32 Hex,float A=1.f)
 }
 inline const C Paper=RGB(0xffffff), Lime=RGB(0xdcff39), Ink=RGB(0x10161d), Mist=RGB(0xd1d9e2);
 inline const C Glass=RGB(0x0b121c,.84f), Rule=RGB(0xffffff,.22f), Edge=RGB(0xffffff,.16f), Amber=RGB(0xff9846);
+inline const C Ice=RGB(0x63d2ff), Crimson=RGB(0xff4d4f), Muted=RGB(0x64748b);
 
 inline FString CleanValue(FString Text)
 {
@@ -80,10 +81,11 @@ struct FPanel
         if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius),Border,1.f);
         FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
     }
-    void Text(float X,float Y,const FString& Value,int Size,C Color,float MaxW,bool Center=false,FName Face="Bold") const
+    void Text(float X,float Y,const FString& Value,int Size,C Color,float MaxW,bool Center=false,FName Face="Bold",bool bMonospaced=false) const
     {
         if (Value.IsEmpty()) return;
         FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle(Face,Size);
+        if (bMonospaced) Font.bForceMonospaced=true;
         FString Shown=Value;
         auto Extent=Measure->Measure(Shown,Font);
         if (Extent.X>MaxW)
@@ -131,5 +133,6 @@ private:
     void DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32 FocusRank) const;
     void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
+    void DrawPerfOverlay(const ATourDriver& Car) const;
 };
 }

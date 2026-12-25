@@ -62,7 +62,7 @@ void FPanel::DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32
     else
     {
         GlassBox(48,798,523,60,Glass,16);
-        Text(73,828,Car.IsManualDrive()?TEXT("M   Menu     V   View     RMB   Look     F1   Settings"):TEXT("M   Menu     V   View     RMB   Look"),13,Paper,474);
+        Text(73,828,Car.IsManualDrive()?TEXT("M  Menu   V  View   RMB  Look   F1  Settings   F3  Perf"):TEXT("M   Menu     V   View     RMB   Look     F3   Perf"),13,Paper,474);
     }
 }
 }

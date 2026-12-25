@@ -4,6 +4,11 @@ namespace TourUI
 {
 void FPanel::Broadcast(const ATourDriver& Car) const
 {
+    if (!Car.Settings.bHud)
+    {
+        DrawPerfOverlay(Car);
+        return;
+    }
     const auto* View=Car.GetFocusedCar();
     if (!View) View=&Car;
 
@@ -12,6 +17,6 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     DrawMinimap(Car,View);
     DrawControlBar(Car,View,FocusRank);
     DrawInstrumentCluster(Car,View);
-    // Item 103 Phase 2B: call DrawPerfOverlay(Car) here (HUD/TourDisplayPerfOverlay.cpp).
+    DrawPerfOverlay(Car);
 }
 }

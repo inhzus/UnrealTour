@@ -21,8 +21,9 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver* View) const
     Text(1390,122,Data.Delta?FString::Printf(TEXT("%+.3f"),Data.Delta.GetValue()):TEXT("SPLIT  —"),13,Data.Delta.Get(0.)>0?Amber:Lime,140);
     if (Bad || View->bWrongWay || View->bRecovering)
     {
-        Box(670,47,260,44,Amber,22);
-        Text(800,69,View->bWrongWay?TEXT("WRONG WAY"):Bad?TEXT("LAP INVALID"):TEXT("RECOVERY"),16,Ink,238,true);
+        Box(TourHudLayout::AlertBannerX,TourHudLayout::AlertBannerY,TourHudLayout::AlertBannerW,TourHudLayout::AlertBannerH,Amber,22);
+        Text(TourHudLayout::AlertBannerX+TourHudLayout::AlertBannerW*.5f,TourHudLayout::AlertBannerY+TourHudLayout::AlertBannerH*.5f,
+            View->bWrongWay?TEXT("WRONG WAY"):Bad?TEXT("LAP INVALID"):TEXT("RECOVERY"),16,Ink,TourHudLayout::AlertBannerW-22.f,true);
     }
 }
 

@@ -218,6 +218,39 @@ namespace
             case 13:
                 if (!CheckText(TEXT("Escape closes Settings after Upscaling check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
+                if (!CheckText(TEXT("PerfOverlay defaults to Compact in-race"),
+                    H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Compact)) return true;
+                Tap(H, EKeys::F3, 14);
+                return false;
+            case 14:
+                if (!CheckText(TEXT("F3 cycles PerfOverlay Compact -> Detailed"),
+                    H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Detailed)) return true;
+                Tap(H, EKeys::F3, 15);
+                return false;
+            case 15:
+                if (!CheckText(TEXT("F3 cycles PerfOverlay Detailed -> Off"),
+                    H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Off)) return true;
+                Tap(H, EKeys::F3, 16);
+                return false;
+            case 16:
+                if (!CheckText(TEXT("F3 cycles PerfOverlay Off -> Compact"),
+                    H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Compact)) return true;
+                Tap(H, EKeys::F3, 17);
+                return false;
+            case 17:
+                if (!CheckText(TEXT("F3 cycles to Detailed before Settings sync check"),
+                    H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Detailed)) return true;
+                Tap(H, EKeys::F1, 18);
+                return false;
+            case 18:
+                if (!CheckText(TEXT("Opening F1 Settings syncs Draft.PerfOverlay with F3 state"),
+                    H.Car->SettingsMenu.bOpen &&
+                    H.Car->SettingsMenu.Draft.PerfOverlay == TourSettings::EPerfOverlayMode::Detailed)) return true;
+                Tap(H, EKeys::Escape, 19);
+                return false;
+            case 19:
+                if (!CheckText(TEXT("Escape closes Settings after PerfOverlay sync check"),
+                    !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
                 return true;
             default:

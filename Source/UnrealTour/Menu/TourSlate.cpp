@@ -109,8 +109,11 @@ void ATourDisplay::DrawHUD()
     auto* Car=Cast<ATourDriver>(GetOwningPawn());
     auto* Viewport=GetWorld()->GetGameViewport();
     if (!Canvas || !Viewport || !FSlateApplication::IsInitialized()) return;
+    const bool bPerfOnly=!Car ? false : (!Car->IsInMenu() && !Car->IsSettingsOpen() &&
+        !Car->Settings.bHud && Car->Settings.PerfOverlay!=TourSettings::EPerfOverlayMode::Off &&
+        !Car->bInspect && Car->Route.Length>0.);
     if (!Car || (!Car->IsSettingsOpen() && (Car->IsInMenu()?Car->bMenuOverlay:
-        !Car->Settings.bHud || Car->bInspect || Car->Route.Length<=0.)))
+        ((!Car->Settings.bHud && !bPerfOnly) || Car->bInspect || Car->Route.Length<=0.))))
     {
         if (Layer) Layer->SetVisibility(EVisibility::Collapsed);
         return;
@@ -169,6 +172,7 @@ void ATourDisplay::DrawHUD()
     };
     if (!Car->IsInMenu())
     {
+        if (!Car->Settings.bHud) return;
         if (Car->IsSpectatorSession())
         {
             int I=0;

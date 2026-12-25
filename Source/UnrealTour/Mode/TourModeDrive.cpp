@@ -1,4 +1,5 @@
 #include "../TourMode.h"
+#include "../TourDisplay.h"
 #include "TourModeInternal.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/TourCarBody.h"
@@ -339,11 +340,8 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
     if (!bMenuBlocking && Press(EKeys::B)) bShowCue = !bShowCue;
     if (!GIsEditor && !bMenuBlocking && !bMenu && PC->WasInputKeyJustPressed(EKeys::F3))
     {
-        using TourSettings::EPerfOverlayMode;
-        Settings.PerfOverlay = Settings.PerfOverlay == EPerfOverlayMode::Compact ? EPerfOverlayMode::Detailed
-            : Settings.PerfOverlay == EPerfOverlayMode::Detailed ? EPerfOverlayMode::Off
-            : EPerfOverlayMode::Compact;
-        if (PerfOverlay) PerfOverlay->SetEnabled(Settings.PerfOverlay != EPerfOverlayMode::Off);
+        Settings.PerfOverlay = TourHudLayout::NextPerfOverlayMode(Settings.PerfOverlay);
+        if (PerfOverlay) PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off);
     }
     if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
     if (!bMenuBlocking && Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));

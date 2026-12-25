@@ -106,9 +106,13 @@ void ATourDisplay::DrawMainMenu()
             Label(TEXT("Preparing vehicle"),X+W/2,Y+H/2,LabelSize,Soft,true);
             return;
         }
-        const float V=.5f*(1.f-H*RT->SizeX/(W*RT->SizeY));
+        const float TargetAspect=W/FMath::Max(1.f,H);
+        const float SourceAspect=float(RT->SizeX)/FMath::Max(1.f,float(RT->SizeY));
+        float U0=0.f,V0=0.f;
+        if (TargetAspect>SourceAspect) V0=.5f*(1.f-SourceAspect/TargetAspect);
+        else U0=.5f*(1.f-TargetAspect/SourceAspect);
         FCanvasTileItem Tile({U.Left+X*U.S,U.Top+Y*U.S},RT->GetResource(),{W*U.S,H*U.S},
-            {0,V},{1,1-V},FLinearColor::White);
+            {U0,V0},{1.f-U0,1.f-V0},FLinearColor::White);
         Tile.BlendMode=SE_BLEND_Opaque;
         Canvas->DrawItem(Tile);
         // Subtle studio glass edge vignettes + crisp hairline frame
@@ -132,11 +136,13 @@ void ATourDisplay::DrawMainMenu()
 
     // Atmospheric backdrop scrim
     DrawRect(Garage?Color(.004f,.005f,.009f,1.f):Color(.003f,.005f,.010f,.22f),0,0,Canvas->SizeX,Canvas->SizeY);
+    const float ScrimH=(!Home && !Garage)?210.f:185.f;
+    const float ScrimA=(!Home && !Garage)?.94f:.86f;
     for (int I=0;I<28;++I)
     {
         const float A=1-I/28.f;
-        const float BandH=(U.Top/U.S+185)/28;
-        U.Box(-U.Left/U.S,-U.Top/U.S+I*BandH,Canvas->SizeX/U.S,BandH+.2f,Color(.003f,.004f,.008f,A*A*.86f));
+        const float BandH=(U.Top/U.S+ScrimH)/28;
+        U.Box(-U.Left/U.S,-U.Top/U.S+I*BandH,Canvas->SizeX/U.S,BandH+.2f,Color(.003f,.004f,.008f,A*A*ScrimA));
     }
     U.Brand();
     U.Text(Home?TEXT("MAIN MENU"):Garage?TEXT("SHOWROOM"):TEXT("CIRCUIT"),60,104,TitleSize,Paper,DisplayFace);

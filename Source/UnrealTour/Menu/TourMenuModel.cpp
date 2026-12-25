@@ -216,7 +216,7 @@ namespace TourMenu
         switch (View)
         {
             case EMapView::TopDown: return TEXT("Helicopter overview of Silverstone GP");
-            case EMapView::Cinematic: return TEXT("Trackside sweep over Maggotts & Becketts");
+            case EMapView::Cinematic: return TEXT("Trackside view of Maggotts & Becketts");
             default: return TEXT("Aerial hero sweep over The Wing & Abbey");
         }
     }

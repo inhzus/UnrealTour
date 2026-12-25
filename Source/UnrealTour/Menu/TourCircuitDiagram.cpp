@@ -68,7 +68,7 @@ namespace TourMenu
                 // Key iconic Silverstone corners with clean non-overlapping label offsets.
                 Pins = {
                     {TEXT("ABBEY"),      ToIdx(280.),  FVector2D( 12., -17.)},
-                    {TEXT("BROOKLANDS"), ToIdx(1850.), FVector2D(-52., -13.)},
+                    {TEXT("BROOKLANDS"), ToIdx(1850.), FVector2D(-60., -20.)},
                     {TEXT("COPSE"),      ToIdx(2960.), FVector2D( 25.,  -8.)},
                     {TEXT("MAGGOTTS"),   ToIdx(3650.), FVector2D( 34.,  13.)},
                     {TEXT("STOWE"),      ToIdx(4930.), FVector2D(  0.,  17.)},

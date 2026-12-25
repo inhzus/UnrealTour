@@ -17,8 +17,9 @@ class ATourCarBody;
 // - Builds a procedural 1:100 architectural obsidian relief model of the selected track
 //   for the Home orthographic backdrop, and provides curated perspective hero cameras
 //   over the real Silverstone circuit for the Circuit Select showcase.
-// - Spawns the real ATourCarBody inside an isolated dark-studio infinity cyclorama lit
-//   by physical automotive softbox RectLights + Lumen reflections into a render target.
+// - Spawns the real ATourCarBody inside a sunlit GT7-style glass-atrium architectural
+//   gallery (SM_ShowroomGallery) lit by natural daylight + studio softbox RectLights
+//   and Lumen reflections into a clamped 1280x720 render target.
 UCLASS()
 class ATourMenuStage : public AActor
 {
@@ -91,9 +92,6 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MatLines;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MatAccents;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MatPulse;
-    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MatShowroomFloor;
-    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MatShowroomDome;
-    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MatShowroomSoftbox;
 
     TourMenu::FMapMesh MapMesh;
     FString BuiltTrackId;

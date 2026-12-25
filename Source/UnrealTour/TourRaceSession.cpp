@@ -255,7 +255,7 @@ FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotS
 }
 
 void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
-    TArray<FCarStanding>& OutStandings)
+    TArray<FCarStanding>& OutStandings, double TrackLengthM)
 {
     OutStandings.Reset();
     const int32 N = States.Num();
@@ -285,12 +285,16 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
     });
 
     const double LeaderProgressM = OutStandings[0].TotalProgressM;
+    const int32 LeaderLapCount = OutStandings[0].LapCount;
     const double LeaderSpeedMps = FMath::Max(15.0, OutStandings[0].SpeedKph / 3.6);
     for (int32 RankIdx = 0; RankIdx < OutStandings.Num(); ++RankIdx)
     {
         auto& Row = OutStandings[RankIdx];
         Row.Rank = RankIdx + 1;
         Row.GapToLeaderM = FMath::Max(0.0, LeaderProgressM - Row.TotalProgressM);
+        Row.LapsBehind = (TrackLengthM > 1.0)
+            ? FMath::Max(0, int32(FMath::FloorToDouble(Row.GapToLeaderM / TrackLengthM)))
+            : FMath::Max(0, LeaderLapCount - Row.LapCount);
         const double RefSpeedMps = FMath::Max(15.0, 0.5 * (LeaderSpeedMps + Row.SpeedKph / 3.6));
         Row.GapToLeaderS = Row.GapToLeaderM / RefSpeedMps;
     }

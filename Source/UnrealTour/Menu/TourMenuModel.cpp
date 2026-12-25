@@ -353,15 +353,39 @@ namespace TourMenu
         State.MapView = EMapView(WrapIndex(int32(View), int32(EMapView::Count)));
     }
 
+    int32 MinAICount(ERaceMode Mode)
+    {
+        switch (Mode)
+        {
+            case ERaceMode::Race: return 1;
+            case ERaceMode::Spectate: return 2;
+            case ERaceMode::Solo:
+            default: return 0;
+        }
+    }
+
+    int32 MaxAICount(ERaceMode Mode)
+    {
+        switch (Mode)
+        {
+            case ERaceMode::Race: return MaxGridCars - 1;
+            case ERaceMode::Spectate: return MaxGridCars;
+            case ERaceMode::Solo:
+            default: return 0;
+        }
+    }
+
     void SetRaceMode(FMenuState& State, ERaceMode Mode)
     {
         State.RaceMode = ERaceMode(WrapIndex(int32(Mode), int32(ERaceMode::Count)));
+        const int32 MinAi = MinAICount(State.RaceMode);
+        const int32 MaxAi = MaxAICount(State.RaceMode);
         if (State.RaceMode == ERaceMode::Solo)
             State.AICount = 0;
         else if (State.RaceMode == ERaceMode::Race)
-            State.AICount = FMath::Clamp(State.AICount <= 0 ? 2 : State.AICount, 1, MaxGridCars - 1);
+            State.AICount = FMath::Clamp(State.AICount <= 0 ? 2 : State.AICount, MinAi, MaxAi);
         else
-            State.AICount = FMath::Clamp(State.AICount < 2 ? 2 : State.AICount, 2, MaxGridCars);
+            State.AICount = FMath::Clamp(State.AICount < MinAi ? MinAi : State.AICount, MinAi, MaxAi);
     }
 
     void MoveRaceMode(FMenuState& State, int32 Delta)
@@ -371,22 +395,14 @@ namespace TourMenu
 
     void SetAICount(FMenuState& State, int32 Count)
     {
-        if (State.RaceMode == ERaceMode::Solo)
-        {
-            State.AICount = 0;
-            return;
-        }
-        if (State.RaceMode == ERaceMode::Race)
-            State.AICount = FMath::Clamp(Count, 1, MaxGridCars - 1);
-        else
-            State.AICount = FMath::Clamp(Count, 2, MaxGridCars);
+        State.AICount = FMath::Clamp(Count, MinAICount(State.RaceMode), MaxAICount(State.RaceMode));
     }
 
     void MoveAICount(FMenuState& State, int32 Delta)
     {
-        if (State.RaceMode == ERaceMode::Solo) return;
-        const int32 MinAi = State.RaceMode == ERaceMode::Spectate ? 2 : 1;
-        const int32 MaxAi = State.RaceMode == ERaceMode::Spectate ? MaxGridCars : (MaxGridCars - 1);
+        const int32 MinAi = MinAICount(State.RaceMode);
+        const int32 MaxAi = MaxAICount(State.RaceMode);
+        if (MaxAi <= MinAi) return;
         const int32 Span = MaxAi - MinAi + 1;
         const int32 Cur = FMath::Clamp(State.AICount, MinAi, MaxAi) - MinAi;
         State.AICount = MinAi + WrapIndex(Cur + Delta, Span);
@@ -394,9 +410,10 @@ namespace TourMenu
 
     int32 EffectiveAICount(const FMenuState& State)
     {
-        if (State.RaceMode == ERaceMode::Solo) return 0;
-        if (State.RaceMode == ERaceMode::Race) return FMath::Clamp(State.AICount <= 0 ? 1 : State.AICount, 1, MaxGridCars - 1);
-        return FMath::Clamp(State.AICount < 2 ? 2 : State.AICount, 2, MaxGridCars);
+        const int32 MinAi = MinAICount(State.RaceMode);
+        const int32 MaxAi = MaxAICount(State.RaceMode);
+        if (MaxAi <= 0) return 0;
+        return FMath::Clamp(State.AICount < MinAi ? MinAi : State.AICount, MinAi, MaxAi);
     }
 
     int32 TotalGridCars(const FMenuState& State)

@@ -162,6 +162,8 @@ namespace TourMenu
     void MoveVariation(FMenuState& State, int32 Delta);
     void MoveMapView(FMenuState& State, int32 Delta);
     void SetMapView(FMenuState& State, EMapView View);
+    int32 MinAICount(ERaceMode Mode);
+    int32 MaxAICount(ERaceMode Mode);
     void SetRaceMode(FMenuState& State, ERaceMode Mode);
     void MoveRaceMode(FMenuState& State, int32 Delta);
     void SetAICount(FMenuState& State, int32 Count);

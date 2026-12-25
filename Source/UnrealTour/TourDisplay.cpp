@@ -4,6 +4,7 @@
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "GameFramework/HUDHitBox.h"
 #include "GameFramework/PlayerController.h"
 
 void FTourTelemetry::FTire::Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians)
@@ -911,7 +912,7 @@ void ATourDisplay::DrawHUD()
     {
         if (Car->IsManualDrive() && View->IsGT3())
             Overlay.QuadH(26*S, (H - 80)*S, 212*S, 24*S, HudSrgb(6, 8, 13, 0.72f), HudSrgb(6, 8, 13, 0.16f));
-        const float HintW = bSpectate ? 430.f : 340.f;
+        const float HintW = bSpectate ? 456.f : 340.f;
         Overlay.QuadH(26*S, (H - 52)*S, HintW*S, 26*S, HudSrgb(6, 8, 13, 0.72f), HudSrgb(6, 8, 13, 0.16f));
     }
 
@@ -1002,7 +1003,9 @@ void ATourDisplay::DrawHUD()
             Label(Tag, 62, RowY + 11.f, 9.5f, bWatched ? White : Mist, TEXT("Bold"), false, 50);
             const FString GapTxt = (Entry.Rank == 1)
                 ? TEXT("LEADER")
-                : FString::Printf(TEXT("+%.2fs"), Entry.GapToLeaderS);
+                : (Entry.LapsBehind > 0
+                    ? FString::Printf(TEXT("+%d LAP%s"), Entry.LapsBehind, Entry.LapsBehind == 1 ? TEXT("") : TEXT("S"))
+                    : FString::Printf(TEXT("+%.2fs"), Entry.GapToLeaderS));
             LabelRight(GapTxt, 26 + TowerW - 10.f, RowY + 11.f, 9.f,
                 Entry.Rank == 1 ? Mint : (bWatched ? White : HudDim), TEXT("Bold"), 30, true);
         }
@@ -1013,11 +1016,14 @@ void ATourDisplay::DrawHUD()
     {
         AddHitBox({30*S, NextTowerY*S}, {(TowerW - 4.f)*S, 38*S}, ExitButton, true);
         float MX = 0, MY = 0;
-        const bool Hover = PlayerOwner && PlayerOwner->GetMousePosition(MX, MY) && GetHitBoxAtCoordinates({MX, MY}, true);
+        const FHUDHitBox* Hit = (PlayerOwner && PlayerOwner->GetMousePosition(MX, MY))
+            ? GetHitBoxAtCoordinates({MX, MY}, true) : nullptr;
+        const bool Hover = Hit && Hit->GetName() == ExitButton;
         Rect(26, NextTowerY, TowerW, 34, Hover ? HudSrgb(180, 26, 30, 0.92f) : HudObsidian);
         Rect(26, NextTowerY, 3, 34, HudRed);
         Rect(29, NextTowerY, TowerW - 3.f, 1, Hover ? HudRed : HudLine);
-        Label(bSpectate ? TEXT("EXIT SPECTATE") : TEXT("EXIT AI"), 98, NextTowerY + 17.f, 10.5f, White, TEXT("Bold"), true, 100);
+        const float ExitLabelX = bSpectate ? 124.f : 90.f;
+        Label(bSpectate ? TEXT("EXIT SPECTATE") : TEXT("EXIT AI"), ExitLabelX, NextTowerY + 17.f, 10.5f, White, TEXT("Bold"), true, 100);
         MiniKey(26 + TowerW - 44.f, NextTowerY + 17.f, 36, TEXT("ESC"));
     }
 
@@ -1261,11 +1267,11 @@ void ATourDisplay::DrawHUD()
         Rect(26, H - 52, 2.5f, 26, HudLine);
         if (bSpectate)
         {
-            MiniKey(36, H - 39, 48, TEXT("TAB/[ ]")); Label(TEXT("Car"), 102, H - 39, 9.5f, Mist, TEXT("Regular"));
-            MiniKey(124, H - 39, 26, TEXT("1-9"));    Label(TEXT("Pick"), 168, H - 39, 9.5f, Mist, TEXT("Regular"));
-            MiniKey(192, H - 39, 32, TEXT("RMB"));    Label(TEXT("Look"), 244, H - 39, 9.5f, Mist, TEXT("Regular"));
-            MiniKey(268, H - 39, 16, TEXT("V"));      Label(TEXT("View"), 300, H - 39, 9.5f, Mist, TEXT("Regular"));
-            MiniKey(324, H - 39, 18, TEXT("M"));      Label(TEXT("Menu"), 360, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(36, H - 39, 64, TEXT("TAB/[ ]")); Label(TEXT("Car"), 118, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(140, H - 39, 26, TEXT("1-8"));    Label(TEXT("Pick"), 184, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(208, H - 39, 32, TEXT("RMB"));    Label(TEXT("Look"), 260, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(284, H - 39, 16, TEXT("V"));      Label(TEXT("View"), 316, H - 39, 9.5f, Mist, TEXT("Regular"));
+            MiniKey(340, H - 39, 18, TEXT("M"));      Label(TEXT("Menu"), 376, H - 39, 9.5f, Mist, TEXT("Regular"));
         }
         else
         {

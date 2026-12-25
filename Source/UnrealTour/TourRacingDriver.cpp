@@ -890,13 +890,14 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         }
     }
 
-    const double OffsetTrim = 1. - FMath::Clamp(.025 * FMath::Abs(CurrentLateralOffsetM) * FMath::Clamp(LocalCurv * 35., 0., 1.), 0., .12);
+    const double OffsetTrim = 1. - FMath::Clamp(.045 * FMath::Abs(CurrentLateralOffsetM) * FMath::Clamp(LocalCurv * 35., 0., 1.), 0., .15);
     const double Recovery = FMath::Clamp((Here.Distance * .01 - Profile.RecoveryStartM) * .10, 0., .24);
-    double Goal = VPlan * Confidence * (1. - Recovery) * PaceJitter * OffsetTrim;
-    if (OffLineSpeedCap > 0. && OffLineSpeedCap < Goal)
+    const double BaseGoal = VPlan * Confidence * (1. - Recovery) * PaceJitter;
+    double Goal = BaseGoal * OffsetTrim;
+    if (OffLineSpeedCap > 0. && OffLineSpeedCap < BaseGoal)
     {
-        Goal = OffLineSpeedCap;
         bOffLineBrakeComp = true;
+        Goal = FMath::Min(Goal, OffLineSpeedCap);
     }
     double AppliedRacecraftCap = 0.;
     if (ActiveRacecraft.bActive && ActiveRacecraft.LongitudinalSpeedCapMps > 0.

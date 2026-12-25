@@ -36,6 +36,12 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
         TestTrue(TEXT("Default race mode is Solo"), State.RaceMode == ERaceMode::Solo);
         TestEqual(TEXT("Solo effective AI count is 0"), EffectiveAICount(State), 0);
         TestEqual(TEXT("Solo total grid cars is 1"), TotalGridCars(State), 1);
+        TestEqual(TEXT("Solo MinAICount is 0"), MinAICount(ERaceMode::Solo), 0);
+        TestEqual(TEXT("Solo MaxAICount is 0"), MaxAICount(ERaceMode::Solo), 0);
+        TestEqual(TEXT("Race MinAICount is 1"), MinAICount(ERaceMode::Race), 1);
+        TestEqual(TEXT("Race MaxAICount is MaxGridCars-1"), MaxAICount(ERaceMode::Race), MaxGridCars - 1);
+        TestEqual(TEXT("Spectate MinAICount is 2"), MinAICount(ERaceMode::Spectate), 2);
+        TestEqual(TEXT("Spectate MaxAICount is MaxGridCars"), MaxAICount(ERaceMode::Spectate), MaxGridCars);
 
         ERaceMode Parsed = ERaceMode::Solo;
         TestTrue(TEXT("Parse solo"), ParseRaceMode(TEXT("solo"), Parsed) && Parsed == ERaceMode::Solo);
@@ -320,17 +326,22 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
         TestTrue(TEXT("Inside passing line lowers target speed and increases braking compensation"),
             DriverInside.LastTelemetry.bOffLineBrakeCompActive && Kph2 < Kph1 - 2.0 && B2 > B1);
 
-        // E. Wrap-safe standings across start/finish line.
-        FCarTrackState Leader, Chaser;
-        Leader.CarIndex = 1; Leader.LapCount = 1; Leader.StationM = 12.0; Leader.TotalProgressM = TrackLenM + 12.0; Leader.SpeedMps = 60.0;
-        Chaser.CarIndex = 0; Chaser.LapCount = 0; Chaser.StationM = TrackLenM - 18.0; Chaser.TotalProgressM = TrackLenM - 18.0; Chaser.SpeedMps = 60.0;
-        FDriverIdentity Id0, Id1; Id0.CarIndex = 0; Id1.CarIndex = 1;
+        // E. Wrap-safe standings & LapsBehind across start/finish line.
+        FCarTrackState Leader, Chaser, Lapped;
+        Leader.CarIndex = 1; Leader.LapCount = 2; Leader.StationM = 12.0; Leader.TotalProgressM = 2.0 * TrackLenM + 12.0; Leader.SpeedMps = 60.0;
+        Chaser.CarIndex = 0; Chaser.LapCount = 1; Chaser.StationM = TrackLenM - 18.0; Chaser.TotalProgressM = 2.0 * TrackLenM - 18.0; Chaser.SpeedMps = 60.0;
+        Lapped.CarIndex = 2; Lapped.LapCount = 0; Lapped.StationM = TrackLenM - 200.0; Lapped.TotalProgressM = TrackLenM - 200.0; Lapped.SpeedMps = 55.0;
+        FDriverIdentity Id0, Id1, Id2; Id0.CarIndex = 0; Id1.CarIndex = 1; Id2.CarIndex = 2;
         TArray<FCarStanding> Board;
-        ComputeStandings({Chaser, Leader}, {Id0, Id1}, Board);
-        TestEqual(TEXT("Standings has 2 entries"), Board.Num(), 2);
+        ComputeStandings({Chaser, Leader, Lapped}, {Id0, Id1, Id2}, Board, TrackLenM);
+        TestEqual(TEXT("Standings has 3 entries"), Board.Num(), 3);
         TestEqual(TEXT("Car 1 ranked P1 after crossing stripe"), Board[0].CarIndex, 1);
+        TestEqual(TEXT("Leader is 0 laps behind"), Board[0].LapsBehind, 0);
+        TestEqual(TEXT("Lead-lap chaser is 0 laps behind"), Board[1].LapsBehind, 0);
         TestTrue(TEXT("Gap to leader is exact 30 m across stripe"), FMath::IsNearlyEqual(Board[1].GapToLeaderM, 30.0, 0.5));
         TestTrue(TEXT("Gap to leader in seconds is ~0.50 s"), FMath::IsNearlyEqual(Board[1].GapToLeaderS, 0.50, 0.05));
+        TestEqual(TEXT("Lapped car is ranked P3 and 1 lap behind"), Board[2].CarIndex, 2);
+        TestEqual(TEXT("Lapped car reports LapsBehind == 1"), Board[2].LapsBehind, 1);
     }
 
     return true;

@@ -87,6 +87,7 @@ namespace TourRace
         int32 CarIndex = 0;
         int32 Rank = 1; // 1-based live race position
         int32 LapCount = 0;
+        int32 LapsBehind = 0; // Full laps behind P1 (0 when on lead lap)
         double StationM = 0.0;
         double TotalProgressM = 0.0;
         double GapToLeaderM = 0.0;
@@ -98,9 +99,9 @@ namespace TourRace
         FDriverIdentity Identity;
     };
 
-    // Rank all cars by TotalProgressM descending and compute live gap to P1.
+    // Rank all cars by TotalProgressM descending and compute live gap & laps behind P1.
     void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
-        TArray<FCarStanding>& OutStandings);
+        TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0);
 
     // Per-car persistent hysteresis memory preventing passing-lane oscillation.
     struct FRacecraftMemory

@@ -48,7 +48,7 @@ public:
 	// Wheel angular speed in rad/s driving subtle radial motion sheen/roughness (safe default 0).
 	void SetWheelSpinSpeed(float RadiansPerSecond);
 	// Main-menu paint selection: recolours the shared Paint finish material.
-	void SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness);
+	void SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness);
 
 protected:
 	virtual void BeginPlay() override;

@@ -173,16 +173,47 @@ def build_coachwork_multiuv(tex, name, masked):
     if masked:
         mat.set_editor_property("opacity_mask_clip_value", 0.333)
         mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
-        output(scalar(mat, "ClearCoat", .38, -240, 620), "CUSTOM_DATA0")
-        output(scalar(mat, "CoatRoughness", .19, -240, 800), "CUSTOM_DATA1")
     material_key = "BODY" if masked else "INTERIOR"
     base = tex_param(mat, "BaseColorTex", tex[(material_key, "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
     mr = tex_param(mat, "MRTex", tex[(material_key, "MetallicRoughness")], 1, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
     nrm = tex_param(mat, "NormalTex", tex[(material_key, "Normal")], 2, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
     ao = tex_param(mat, "AOTex", tex[(material_key, "MetallicRoughness")], 3, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, 420)
-    output(base, "BASE_COLOR", "RGB")
-    output(mr, "ROUGHNESS", "G")
-    output(mr, "METALLIC", "B")
+    if masked:
+        # The #83 colour is sRGB (154, 0, 102). Require both red and blue
+        # above green, so white lettering, yellow stripes and red badges stay.
+        # Linear chroma also gives fractional coverage at filtered edges.
+        def chroma(channel, gain, y):
+            diff = expression(mat, "Subtract", -1850, y)
+            wire(base, diff, "A", channel)
+            wire(base, diff, "B", "G")
+            return mul(mat, diff, expression(mat, "Constant", -1850, y+140, r=gain), -1630, y)
+
+        minimum = expression(mat, "Min", -1400, -940)
+        wire(chroma("R", 3.24, -1100), minimum, "A")
+        wire(chroma("B", 8.15, -780), minimum, "B")
+        coverage = wire(minimum, expression(mat, "Saturate", -1190, -940), "Input")
+        mask = mul(mat, coverage, scalar(mat, "Repaint", 0., -1180, -730), -940, -940)
+
+        def blend(slot, original, pin, replacement, y):
+            mix = expression(mat, "LinearInterpolate", -230, y)
+            wire(original, mix, "A", pin)
+            wire(replacement, mix, "B")
+            wire(mask, mix, "Alpha")
+            output(mix, slot)
+
+        color = expression(mat, "VectorParameter", -650, -920, parameter_name="Color",
+                           default_value=u.LinearColor(1., 1., 1., 1.))
+        blend("BASE_COLOR", base, "RGB", color, -630)
+        blend("ROUGHNESS", mr, "G", scalar(mat, "Roughness", .25, -920, 740), -310)
+        blend("METALLIC", mr, "B", scalar(mat, "Metallic", .4, -920, 920), -100)
+        blend("CUSTOM_DATA0", scalar(mat, "ClearCoat", .38, -610, 740), "",
+              scalar(mat, "PaintCoat", .7, -610, 920), 720)
+        blend("CUSTOM_DATA1", scalar(mat, "CoatRoughness", .19, -610, 1100), "",
+              scalar(mat, "PaintCoatRoughness", .15, -610, 1280), 1100)
+    else:
+        output(base, "BASE_COLOR", "RGB")
+        output(mr, "ROUGHNESS", "G")
+        output(mr, "METALLIC", "B")
     output(ao, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
     if masked:
@@ -241,6 +272,9 @@ def main():
         assert all(tex.values()), "Missing GT3 textures. Run the full import first."
     else:
         tex = import_textures()
+    if os.getenv("GT3_BODY_ONLY") == "1":
+        build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
+        return
     build_coachwork_standard(tex)
     build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
     build_coachwork_multiuv(tex, "M_GT3Interior", masked=False)

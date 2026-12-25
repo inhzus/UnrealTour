@@ -105,7 +105,7 @@ repeats after 420 ms at 135 ms intervals. Confirm and Back never auto-repeat.
 | --- | --- |
 | `Source/UnrealTour/TourMode.h/.cpp` | `BeginPlay` split into menu opt-in + `InitDrive()`; added `EnterMenu`, `StartDriveFromMenu`, `TickMenu`, `ApplyMenuCamera`, menu action helpers, `M` key return-to-menu, paint application in `InitDrive`, `Camera` ortho handling in `CalcCamera`, and the `bMenuOverlay` integration guard. No physics, AI, audio, replay or telemetry logic was changed. |
 | `Source/UnrealTour/TourDisplay.h/.cpp` | Menu draw/click hooks in `DrawHUD`/`NotifyHitBoxClick`; manual and AI hint bars gained `M Menu`. Driving HUD unchanged. |
-| `Source/UnrealTour/Vehicle/TourCarBody.h/.cpp` | Added `SetPaintVariant(Color, Metallic, Roughness)` and a cached `PaintMaterial` MID pointer for the Paint finish. Geometry and existing material setup untouched. |
+| `Source/UnrealTour/Vehicle/TourCarBody.h/.cpp` | `SetPaintVariant` drives the SU7 Paint or GT3 BODY dynamic material. |
 | `Check.cmd` | Test-name list now also requires `Menu.Config`, `Menu.Map`, `Menu.Registry`, `Menu.State`. |
 | `README.md` | Short Main Menu section and `M` key row. |
 
@@ -131,7 +131,21 @@ The UI labels the 0-100 and top-speed figures as project simulation estimates.
 
 ### Paint variants
 
-Paint variants are real supported variants: each recolours the shared Paint
+The Huracan GT3 opens in Iron Dames #83 (`iron-dames-83`). Choose Alba Pearl
+(`alba`), Blu Abissale (`abissale`), Arancio Corsa (`corsa`), Verde Smeraldo
+(`smeraldo`), Titanio Satin (`titanio`) or Giallo Volt (`volt`). For example,
+`Menu.cmd -TourCar=GT3 -TourPaint=smeraldo` previews the emerald finish.
+The active car uses the existing `[MainMenu]` Paint key. Selections for
+other vehicles are stored by vehicle ID in `[VehiclePaint]`.
+
+The GT3 BODY material isolates magenta in the #83 texture and blends colour,
+metallic, roughness and clear coat only within that coverage. The original
+finish sets Repaint to zero. If the source livery changes, check the chroma
+thresholds in `Tools/Vehicle/CreateGT3Materials.py` against the new artwork.
+To rebuild only the body material from imported textures, run that commandlet
+with both `GT3_MATERIALS_ONLY=1` and `GT3_BODY_ONLY=1`.
+
+Each SU7 variant recolours the shared Paint
 finish on the coachwork material (body paint and the paint-coloured livery
 stripes) through `ATourCarBody::SetPaintVariant`. The livery decals, carbon,
 wheels and calipers are unchanged.

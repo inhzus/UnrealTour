@@ -9,7 +9,7 @@ requires a new body and driver. The current selector reads the command line.
 |---|---|---|
 | Name / compact label | DisplayName / ShortName | Lamborghini Huracan GT3 / HURACAN GT3 |
 | Class / drive | Category / Drivetrain | GT3 / RWD |
-| Finish | Finish | Iron Dames #83, fixed artwork |
+| Finish | TourMenu::GetPaint | Iron Dames #83 by default, six optional finishes |
 | Simulation inputs | MassKg, PeakPowerW, PeakTorqueNm | 1,300 kg, 470.7 kW, 570 Nm |
 | Geometry | LengthM, WidthM, HeightM, WheelbaseM | 4.66, 2.05, 1.17, 2.65 m |
 | Attribution | CreditLine, SourceUrl, Adaptation | Show all three in credits |
@@ -30,8 +30,14 @@ The root is 50 cm above the road. Frame the body centre at +34.5 cm along
 local X (BodyCentreCm). Allow 2.19 m across mirrors and 1.57 m for the antenna.
 For a thumbnail use [front three-quarter](renders/front34.jpg). Keep soft
 side illumination on the wheel faces and a long reflection over the shoulders.
-Avoid applying a colour multiplier to the sponsored artwork. No alternate
-paint masks are supplied. Use the SU7 preview path for an empty AssetRoot.
+Use `ATourCarBody::SetPaintVariant` to replace the magenta base and matching
+wing lettering through the BODY material mask. Keep the other slots intact.
+See [paint IDs and persistence](../MainMenu.md#paint-variants).
+
+[Compare all seven finishes](comparisons/paint.jpg) from two angles in the
+showroom and in daylight at Silverstone. Blu Abissale and Verde Smeraldo show
+the shoulder reflections especially well. Arancio Corsa offers the strongest
+contrast with the black graphics.
 
 For the live car read `ATourDriver::Vehicle()` after BeginPlay. The loaded
 body supplies that entry even if GT3 mesh loading fell back to SU7.

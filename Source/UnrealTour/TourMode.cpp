@@ -498,10 +498,10 @@ void ATourDriver::InitDrive()
     if (Body) ActiveCar = &Body->Vehicle();
     const auto& CarSpec = Vehicle();
     bGT3 = CarSpec.bGT3();
-    if (Body && !bGT3 && !TourMenu::GetVehicle(Menu).Paints.IsEmpty())
+    if (Body && !TourMenu::GetVehicle(Menu).Paints.IsEmpty())
     {
         const TourMenu::FPaintVariant& Paint=TourMenu::GetPaint(Menu);
-        Body->SetPaintVariant(Paint.Color,Paint.Metallic,Paint.Roughness);
+        Body->SetPaintVariant(Paint.Color,Paint.Metallic,Paint.Roughness,Paint.Coat,Paint.CoatRoughness);
     }
     const bool bLegacy=FParse::Param(FCommandLine::Get(),TEXT("TourLegacy"));
     bUltra=Body && (bGT3 || ((&Body->Layout()==&SU7Layout) && !bLegacy));

@@ -110,6 +110,12 @@ namespace TourMenu
                     Entry.TopSpeedKph = 290.;
                     Entry.Paints = {
                         {TEXT("iron-dames-83"), TEXT("Iron Dames #83"), FLinearColor(0.86f, 0.14f, 0.42f), 0.30f, 0.18f},
+                        {TEXT("alba"), TEXT("Alba Pearl"), FLinearColor(.78f,.76f,.69f), .28f,.26f,.72f,.14f},
+                        {TEXT("abissale"), TEXT("Blu Abissale"), FLinearColor(.016f,.108f,.47f), .53f,.24f,.85f,.12f},
+                        {TEXT("corsa"), TEXT("Arancio Corsa"), FLinearColor(.96f,.125f,.006f), .24f,.25f,.76f,.14f},
+                        {TEXT("smeraldo"), TEXT("Verde Smeraldo"), FLinearColor(.008f,.32f,.132f), .48f,.22f,.86f,.13f},
+                        {TEXT("titanio"), TEXT("Titanio Satin"), FLinearColor(.385f,.365f,.34f), .73f,.42f,.32f,.33f},
+                        {TEXT("volt"), TEXT("Giallo Volt"), FLinearColor(.58f,.82f,.012f), .14f,.27f,.68f,.16f},
                     };
                 }
                 Out.Add(MoveTemp(Entry));
@@ -253,9 +259,12 @@ namespace TourMenu
 
     void MoveVehicle(FMenuState& State, int32 Delta)
     {
+        State.PaintByVehicle.Add(GetVehicle(State).Id, GetPaint(State).Id);
         State.Vehicle = WrapIndex(State.Vehicle + Delta, Vehicles().Num());
         const FVehicleEntry& Vehicle = GetVehicle(State);
-        State.Paint = WrapIndex(State.Paint, Vehicle.Paints.Num());
+        const FString Saved = State.PaintByVehicle.FindRef(Vehicle.Id);
+        State.Paint = FMath::Max(0, Vehicle.Paints.IndexOfByPredicate(
+            [&](const FPaintVariant& P) { return P.Id == Saved; }));
     }
 
     void MovePaint(FMenuState& State, int32 Delta)
@@ -363,7 +372,7 @@ namespace TourMenu
 
     bool FConfigValues::AnySelection() const
     {
-        return !Vehicle.IsEmpty() || !Paint.IsEmpty() || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty();
+        return !Vehicle.IsEmpty() || !PaintByVehicle.IsEmpty() || !Paint.IsEmpty() || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty();
     }
 
     FConfigValues ReadConfigFile(const FString& Path)
@@ -374,6 +383,11 @@ namespace TourMenu
         File.Read(Path);
         Values.Vehicle = ReadValue(File, SectionMenu, TEXT("Vehicle"));
         Values.Paint = ReadValue(File, SectionMenu, TEXT("Paint"));
+        for (const auto& Vehicle : Vehicles())
+        {
+            const FString Id = ReadValue(File, TEXT("VehiclePaint"), *Vehicle.Id);
+            if (!Id.IsEmpty()) Values.PaintByVehicle.Add(Vehicle.Id, Id);
+        }
         Values.Track = ReadValue(File, SectionMenu, TEXT("Track"));
         Values.Variation = ReadValue(File, SectionMenu, TEXT("Variation"));
         Values.MapView = ReadValue(File, SectionMenu, TEXT("MapView"));
@@ -388,6 +402,9 @@ namespace TourMenu
         FConfigFile File;
         File.SetString(SectionMenu, TEXT("Vehicle"), *GetVehicle(State).Id);
         File.SetString(SectionMenu, TEXT("Paint"), *GetPaint(State).Id);
+        for (const auto& Pair : State.PaintByVehicle)
+            if (Pair.Key != GetVehicle(State).Id)
+                File.SetString(TEXT("VehiclePaint"), *Pair.Key, *Pair.Value);
         File.SetString(SectionMenu, TEXT("Track"), *GetTrack(State).Id);
         File.SetString(SectionMenu, TEXT("Variation"), *GetVariation(State).Id);
         File.SetString(SectionMenu, TEXT("MapView"), *MapViewId(State.MapView));
@@ -426,11 +443,10 @@ namespace TourMenu
             }
             if (Found != INDEX_NONE)
             {
-                State.Vehicle = Found;
-                const FVehicleEntry& Vehicle = GetVehicle(State);
-                State.Paint = WrapIndex(State.Paint, Vehicle.Paints.Num());
+                MoveVehicle(State, Found - State.Vehicle);
             }
         }
+        State.PaintByVehicle.Append(Layer.PaintByVehicle);
         if (!Layer.Paint.IsEmpty())
         {
             const FVehicleEntry& Vehicle = GetVehicle(State);

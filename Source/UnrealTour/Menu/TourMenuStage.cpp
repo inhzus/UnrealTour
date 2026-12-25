@@ -7,6 +7,7 @@
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/SceneComponent.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "ContentStreaming.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -263,8 +264,8 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
 
 void ATourMenuStage::ApplyPaint(const TourMenu::FPaintVariant& Paint)
 {
-    if (PreviewCar && !PreviewCar->IsGT3())
-        PreviewCar->SetPaintVariant(Paint.Color, Paint.Metallic, Paint.Roughness);
+    if (PreviewCar)
+        PreviewCar->SetPaintVariant(Paint.Color, Paint.Metallic, Paint.Roughness, Paint.Coat, Paint.CoatRoughness);
 }
 
 void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
@@ -416,6 +417,12 @@ void ATourMenuStage::Tick(float Dt)
     // keeping the preview smooth. State changes force an immediate refresh.
     if (Capture && PreviewTarget && bCaptureEnabled)
     {
+        // The player camera is over the circuit map. Stream the livery
+        // for the separate turntable view, including its small sponsor text.
+        if (PreviewCar && PreviewCar->IsGT3())
+            IStreamingManager::Get().AddViewInformation(Capture->GetComponentLocation(), PreviewWidth,
+                PreviewWidth / FMath::Tan(FMath::DegreesToRadians(Capture->FOVAngle * .5f)),
+                1.f, false, 0.f, PreviewCar, GetWorld());
         if (bForceCapture || (CaptureFrame % 2) == 0)
         {
             Capture->CaptureScene();

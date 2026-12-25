@@ -1413,6 +1413,8 @@ void ATourCarBody::BeginPlay()
 		if (bComplete)
 		{
 			StaticShell->SetStaticMesh(GT3Shell);
+			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
+			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
 			StaticShell->SetRelativeLocation(FVector::ZeroVector);
 			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), TEXT("BrakeLight"))))
 			{
@@ -1613,9 +1615,16 @@ void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
 	}
 }
 
-void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness)
+void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness)
 {
-	if (IsGT3() || !PaintMaterial) return;
+	if (!PaintMaterial) return;
+	if (IsGT3())
+	{
+		// Zero coat selects the unmodified #83 maps and their original clear coat.
+		PaintMaterial->SetScalarParameterValue(TEXT("Repaint"), Coat > 0.f ? 1.f : 0.f);
+		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoat"), Coat);
+		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoatRoughness"), CoatRoughness);
+	}
 	PaintMaterial->SetVectorParameterValue(TEXT("Color"), Color);
 	PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Metallic);
 	PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Roughness);

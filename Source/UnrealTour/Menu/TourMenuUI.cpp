@@ -223,26 +223,29 @@ void ATourDisplay::DrawMainMenu()
             const int Count=Garage?Vehicle.Paints.Num():MapViewNames().Num();
             const int Current=Garage?M.Paint:int(M.MapView);
             const int Saved=Garage?Car->MenuBeforeEdit.Paint:int(Car->MenuBeforeEdit.MapView);
-            const int First=FMath::Clamp(Current-2,0,FMath::Max(0,Count-4));
-            for (int I=First;I<FMath::Min(First+4,Count);++I)
+            const float Step=FMath::Min(67.f,288.f/FMath::Max(1,Count));
+            for (int I=0;I<Count;++I)
             {
-                const float Y=340+(I-First)*67;
+                const float Y=340+I*Step;
+                const float Mid=Y+(Step-4)*.5f;
                 const bool Active=Current==I;
                 const FName Name=Garage?HitPaint(I):FName(*FString::Printf(TEXT("View%d"),I));
-                const bool Over=Hit(78,Y,394,63,Name);
-                U.Round(78,Y,394,63,9,Active?Paper:Over?Hover:Raised);
-                if (Active) Rail(Y+31);
-                Label(FString::Printf(TEXT("%02d"),I+1),96,Y+31,CaptionSize,Active?Ink:Soft);
+                const bool Over=Hit(78,Y,394,Step-4,Name);
+                U.Round(78,Y,394,Step-4,9,Active?Paper:Over?Hover:Raised);
+                if (Active) Rail(Mid);
+                Label(FString::Printf(TEXT("%02d"),I+1),96,Mid,CaptionSize,Active?Ink:Soft);
                 if (Garage)
                 {
-                    U.Pill(137,Y+16,30,30,Rule);
-                    U.Pill(139,Y+18,26,26,Vehicle.Paints[I].Color);
+                    U.Pill(137,Mid-15,30,30,Rule);
+                    U.Pill(139,Mid-13,26,26,Vehicle.Paints[I].Color);
                 }
-                Label(Garage?Vehicle.Paints[I].Name:MapViewNames()[I],Garage?182:141,Y+31,LabelSize,Active?Ink:Paper);
-                if (Saved==I)
+                Label(Garage?Vehicle.Paints[I].Name:MapViewNames()[I],Garage?182:141,Mid,LabelSize,Active?Ink:Paper);
+                if (Garage && !Active && Saved==I && M.Vehicle==Car->MenuBeforeEdit.Vehicle)
+                    Label(TEXT("SAVED"),425,Mid,CaptionSize,Soft,true);
+                if (Garage ? Active : Saved==I)
                 {
-                    U.Line(428,Y+31,435,Y+38,Active?Ink:Accent,3);
-                    U.Line(435,Y+38,449,Y+23,Active?Ink:Accent,3);
+                    U.Line(428,Mid,435,Mid+7,Active?Ink:Accent,3);
+                    U.Line(435,Mid+7,449,Mid-8,Active?Ink:Accent,3);
                 }
             }
             if (!Garage)
@@ -262,7 +265,7 @@ void ATourDisplay::DrawMainMenu()
                     FString::Printf(TEXT("%.0f kg"),Vehicle.MassKg),
                     FString::Printf(TEXT("%.2f x %.2f x %.2f m"),Vehicle.LengthM,Vehicle.WidthM,Vehicle.HeightM),
                     FString::Printf(TEXT("%.2f m"),Vehicle.WheelbaseM),
-                    Vehicle.Finish.IsEmpty()?Paint.Name:Vehicle.Finish};
+                    Paint.Name};
                 const TCHAR* Names[]={TEXT("Drivetrain"),TEXT("Peak power"),TEXT("Peak torque"),
                     TEXT("Mass"),TEXT("Dimensions"),TEXT("Wheelbase"),TEXT("Finish")};
                 for (int I=0;I<UE_ARRAY_COUNT(Names);++I)

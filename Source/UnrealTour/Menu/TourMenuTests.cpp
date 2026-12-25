@@ -308,14 +308,23 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     FConfigValues Gt3Alias;
     Gt3Alias.Vehicle = TEXT("GT3");
     FMenuState Gt3State;
+    SetPaint(Gt3State, 2);
     ApplyConfig(Gt3State, Gt3Alias);
     TestEqual(TEXT("GT3 alias selects huracan-gt3"), GetVehicle(Gt3State).Id, FString(TEXT("huracan-gt3")));
     TestEqual(TEXT("GT3 paint wraps to livery"), GetPaint(Gt3State).Id, FString(TEXT("iron-dames-83")));
+    MovePaint(Gt3State, -1);
+    TestEqual(TEXT("GT3 reverse wrap"), GetPaint(Gt3State).Id, FString(TEXT("volt")));
+    SetPaint(Gt3State, 4);
     TestTrue(TEXT("GT3 user config writes"), WriteUserConfig(UserPath, Gt3State, TEXT("")));
     const FConfigValues Gt3Reloaded = ReadConfigFile(UserPath);
     TestEqual(TEXT("GT3 saved vehicle id"), Gt3Reloaded.Vehicle, FString(TEXT("huracan-gt3")));
     FMenuState Gt3Restored;
     ApplyConfig(Gt3Restored, Gt3Reloaded);
+    TestEqual(TEXT("GT3 paint reload"), GetPaint(Gt3Restored).Id, FString(TEXT("smeraldo")));
+    MoveVehicle(Gt3Restored, -1);
+    TestEqual(TEXT("Independent SU7 paint"), GetPaint(Gt3Restored).Id, FString(TEXT("pearl-white")));
+    MoveVehicle(Gt3Restored, 1);
+    TestEqual(TEXT("GT3 paint retained"), GetPaint(Gt3Restored).Id, FString(TEXT("smeraldo")));
     TestEqual(TEXT("GT3 restores from user config"), GetVehicle(Gt3Restored).Id, FString(TEXT("huracan-gt3")));
 
     IFileManager::Get().DeleteDirectory(*Dir, false, true);

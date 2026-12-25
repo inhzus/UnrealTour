@@ -46,6 +46,8 @@ namespace TourMenu
         FLinearColor Color = FLinearColor::White;
         float Metallic = 0.f;
         float Roughness = 0.2f;
+        float Coat = 0.f;
+        float CoatRoughness = .19f;
     };
 
     struct FVehicleEntry
@@ -109,6 +111,7 @@ namespace TourMenu
     {
         int32 Vehicle = 0;
         int32 Paint = 0;
+        TMap<FString, FString> PaintByVehicle;
         int32 Track = 0;
         int32 Variation = 0;
         EMapView MapView = EMapView::Orbit;
@@ -153,6 +156,7 @@ namespace TourMenu
     {
         FString Vehicle;
         FString Paint;
+        TMap<FString, FString> PaintByVehicle;
         FString Track;
         FString Variation;
         FString MapView;

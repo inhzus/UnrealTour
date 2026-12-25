@@ -363,7 +363,26 @@ namespace
                 if (!H.PC->bShowMouseCursor) return Fail(TEXT("Returning to the menu did not restore the mouse cursor"));
                 if (H.Car->Menu.Paint != 2) return Fail(TEXT("Menu paint selection was lost after returning to the menu"));
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Showroom preview car was not respawned"));
-                // Enter/A on the default Start focus begins a second drive.
+            });
+            Click({413,211},TEXT("MenuVehicleNext"));
+            Click({254,208},TEXT("OpenVehicle"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Vehicle != 1 || H.Car->Menu.Paint != 0)
+                    return Fail(TEXT("GT3 did not start with the original livery"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("D-pad did not wrap to the last GT3 paint"));
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Bottom);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage != TourMenu::EPage::Home)
+                    return Fail(TEXT("Gamepad confirmation failed"));
+                H.Car->MenuSetFocus(TourMenu::EFocus::Start);
                 DispatchKeyDown(H, EKeys::Enter);
             });
             Check([this](const FMenuHarness& H)
@@ -371,6 +390,21 @@ namespace
                 if (H.Car->IsInMenu()) return Fail(TEXT("Enter did not start the drive after returning to the menu"));
                 if (H.Car->Route.Length < 580000.) return Fail(TEXT("Restarted drive route missing"));
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Restarted drive body count is wrong"));
+                if (!H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("Race lost the selected GT3 finish"));
+                DispatchKeyDown(H, EKeys::M);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("GT3 paint lost on return to showroom"));
+                H.Car->MenuSetFocus(TourMenu::EFocus::Start);
+                DispatchKeyDown(H, EKeys::Enter);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsInMenu() || !H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("GT3 paint lost on drive restart"));
                 // Manual Esc quits the game through the normal path.
                 DispatchKeyDown(H, EKeys::Escape);
                 bWaitingForExit = true;

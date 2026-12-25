@@ -24,6 +24,24 @@
     {
       "Name": "AndroidFileServer",
       "Enabled": false
+    },
+    {
+      "Name": "DLSS",
+      "Optional": true,
+      "PlatformAllowList": ["Win64"],
+      "Enabled": true
+    },
+    {
+      "Name": "StreamlineDLSSG",
+      "Optional": true,
+      "PlatformAllowList": ["Win64"],
+      "Enabled": true
+    },
+    {
+      "Name": "StreamlineReflex",
+      "Optional": true,
+      "PlatformAllowList": ["Win64"],
+      "Enabled": true
     }
   ]
 }

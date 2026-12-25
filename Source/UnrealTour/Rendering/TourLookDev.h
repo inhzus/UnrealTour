@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+namespace TourSettings { struct FUpscaling; }
 class AActor;
 class UDecalComponent;
 class UDirectionalLightComponent;
@@ -31,6 +32,7 @@ namespace TourLookDev
 class UNREALTOUR_API FTourLookDev
 {
 public:
+	static void ApplyUpscaling(const TourSettings::FUpscaling& Options);
 	/**
 	 * Tunes directional sun, sky atmosphere, skylight, height fog, and volumetric
 	 * clouds for crisp alpine-afternoon lighting, contact shadows, and aerial depth.

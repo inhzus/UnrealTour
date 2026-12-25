@@ -8,12 +8,48 @@
 #include "Vehicle/Physics/TourBrakeDrivetrain.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 
 namespace TourSettings
 {
+static EUpscaler ParseUpscaler(const FString& Value)
+{
+    if (Value.Equals(TEXT("DLSSQuality"), ESearchCase::IgnoreCase)) return EUpscaler::DlssQuality;
+    if (Value.Equals(TEXT("DLSSBalanced"), ESearchCase::IgnoreCase)) return EUpscaler::DlssBalanced;
+    if (Value.Equals(TEXT("TSRQuality"), ESearchCase::IgnoreCase)) return EUpscaler::TsrQuality;
+    if (Value.Equals(TEXT("TSRBalanced"), ESearchCase::IgnoreCase)) return EUpscaler::TsrBalanced;
+    return EUpscaler::Native;
+}
+
+FUpscaling ResolveUpscaling(const TCHAR* Args, const FUpscaling& Defaults)
+{
+    FUpscaling Out = Defaults;
+    FString Value;
+    if (FParse::Value(Args, TEXT("TourUpscaler="), Value)) Out.Mode = ParseUpscaler(Value);
+    FParse::Bool(Args, TEXT("TourRR="), Out.bRayReconstruction);
+    FParse::Bool(Args, TEXT("TourReflex="), Out.bReflex);
+    if (FParse::Value(Args, TEXT("TourFG="), Value))
+        Out.FrameGeneration = Value == TEXT("2") ? 2 : Value == TEXT("3") ? 3 : Value == TEXT("4") ? 4 : 0;
+    if (Out.FrameGeneration < 2 || Out.FrameGeneration > 4) Out.FrameGeneration = 0;
+    return Out;
+}
+
+FUpscaling ReadUpscaling()
+{
+    FUpscaling Defaults;
+    const TCHAR* Section = TEXT("Tour.Upscaling");
+    FString Mode;
+    GConfig->GetString(Section, TEXT("Mode"), Mode, GGameIni);
+    Defaults.Mode = ParseUpscaler(Mode);
+    GConfig->GetBool(Section, TEXT("RayReconstruction"), Defaults.bRayReconstruction, GGameIni);
+    GConfig->GetBool(Section, TEXT("Reflex"), Defaults.bReflex, GGameIni);
+    GConfig->GetInt(Section, TEXT("FrameGeneration"), Defaults.FrameGeneration, GGameIni);
+    return ResolveUpscaling(FCommandLine::Get(), Defaults);
+}
+
 namespace
 {
     inline bool Nearly(double A, double B) { return FMath::IsNearlyEqual(A, B, 1.0e-6); }

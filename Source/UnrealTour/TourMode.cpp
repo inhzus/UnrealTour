@@ -336,6 +336,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     }
     if (bStartup)
     {
+        FTourLookDev::ApplyUpscaling(TourSettings::ReadUpscaling());
         bPendingWindowApply = !SettingsCli.bDisplayCliOverride &&
             (Settings.WindowMode != ETourWindowMode::Default || Settings.Resolution != TEXT("default"));
     }

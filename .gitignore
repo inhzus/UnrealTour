@@ -7,3 +7,10 @@ Saved/
 *.slnx
 *.VC.db
 *.blend[0-9]*
+
+# Local NVIDIA UE Preview plugins (Tools/InstallDLSS.ps1)
+/Plugins/DLSS/
+/Plugins/StreamlineCore/
+/Plugins/StreamlineDLSSG/
+/Plugins/StreamlineNGXCommon/
+/Plugins/StreamlineReflex/

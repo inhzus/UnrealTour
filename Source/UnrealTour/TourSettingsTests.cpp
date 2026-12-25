@@ -16,6 +16,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsModelTest,"UnrealTour.Settings.Mod
 bool FTourSettingsModelTest::RunTest(const FString&)
 {
     using namespace TourSettings;
+    const auto Quality = ResolveUpscaling(TEXT("-TourUpscaler=DLSSQuality -TourRR=1 -TourReflex=1 -TourFG=3"));
+    TestTrue(TEXT("DLSS flags"), Quality.Mode == EUpscaler::DlssQuality && Quality.bRayReconstruction &&
+        Quality.bReflex && Quality.FrameGeneration == 3);
+    const auto Balanced = ResolveUpscaling(TEXT("-TourUpscaler=TSRBalanced -TourFG=off"), Quality);
+    TestTrue(TEXT("Override mode while preserving INI flags"), Balanced.Mode == EUpscaler::TsrBalanced &&
+        Balanced.FrameGeneration == 0 && Balanced.bReflex);
+    const auto Invalid = ResolveUpscaling(TEXT("-TourUpscaler=bad -TourFG=5 -TourRR=0"), Quality);
+    TestTrue(TEXT("Invalid values fail closed"), Invalid.Mode == EUpscaler::Native &&
+        !Invalid.bRayReconstruction && Invalid.FrameGeneration == 0);
     FTourSettings D;
     ResetToDefaults(D);
     TestTrue(TEXT("Default physics overhaul"),D.PhysicsMode==EPhysicsMode::Overhaul);

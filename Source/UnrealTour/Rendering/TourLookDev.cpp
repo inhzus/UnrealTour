@@ -1,4 +1,12 @@
 #include "TourLookDev.h"
+#include "../TourSettings.h"
+#include "HAL/IConsoleManager.h"
+#include "RHI.h"
+#if TOUR_WITH_NVIDIA
+#include "DLSSLibrary.h"
+#include "StreamlineLibraryDLSSG.h"
+#include "StreamlineLibraryReflex.h"
+#endif
 
 #include "Components/DecalComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -457,4 +465,58 @@ void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
 			Clouds->SetVisibility(bVisible, true);
 		}
 	}
+}
+
+void FTourLookDev::ApplyUpscaling(const TourSettings::FUpscaling& Options)
+{
+	using TourSettings::EUpscaler;
+	if (GUsingNullRHI || !FApp::IsGame()) return;
+	const bool bRequested = Options.Mode == EUpscaler::DlssQuality || Options.Mode == EUpscaler::DlssBalanced;
+	float Scale = Options.Mode == EUpscaler::TsrQuality ? 75.f : Options.Mode == EUpscaler::TsrBalanced ? 67.f : 100.f;
+	bool bDlss = false, bRR = false, bReflex = false;
+	int32 Multiplier = 0;
+#if TOUR_WITH_NVIDIA
+	const UDLSSMode Mode = Options.Mode == EUpscaler::DlssBalanced ? UDLSSMode::Balanced : UDLSSMode::Quality;
+	bool bSupported = false, bFixed = false;
+	float MinScale, MaxScale, DeprecatedSharpness;
+	// Only Auto uses the output resolution. Ask NGX for the named mode's scale.
+	if (bRequested)
+		UDLSSLibrary::GetDLSSModeInformation(Mode, FVector2D::ZeroVector, bSupported, Scale,
+			bFixed, MinScale, MaxScale, DeprecatedSharpness);
+	if (bSupported && Scale > 0.f)
+	{
+		IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset"))->Set(13, ECVF_SetByCode);
+		UDLSSLibrary::EnableDLSS(true);
+		bDlss = UDLSSLibrary::IsDLSSEnabled();
+		if (bDlss && Options.bRayReconstruction && UDLSSLibrary::IsRayTracingAvailable() && UDLSSLibrary::IsDLSSRRSupported())
+		{
+			UDLSSLibrary::EnableDLSSRR(true);
+			bRR = UDLSSLibrary::IsDLSSRREnabled();
+		}
+	}
+	// UE bypasses Reflex's max tick rate handler with fixed time. Streamline
+	// would assert eFailReflexNotDetectedAtRuntime after ~200 presents.
+	const bool bPresent = !FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) &&
+		!FApp::IsBenchmarking() && !FApp::UseFixedTimeStep();
+	if (bPresent && (Options.bReflex || Options.FrameGeneration) && UStreamlineLibraryReflex::IsReflexSupported())
+	{
+		UStreamlineLibraryReflex::SetReflexMode(EStreamlineReflexMode::Enabled);
+		bReflex = UStreamlineLibraryReflex::GetReflexMode() != EStreamlineReflexMode::Off;
+	}
+	if (bPresent && bReflex && Options.FrameGeneration && UStreamlineLibraryDLSSG::IsDLSSGSupported())
+	{
+		const auto FG = Options.FrameGeneration == 4 ? EStreamlineDLSSGMode::On4X :
+			Options.FrameGeneration == 3 ? EStreamlineDLSSGMode::On3X : EStreamlineDLSSGMode::On2X;
+		if (UStreamlineLibraryDLSSG::IsDLSSGModeSupported(FG))
+		{
+			UStreamlineLibraryDLSSG::SetDLSSGMode(FG);
+			if (UStreamlineLibraryDLSSG::GetDLSSGMode() == FG) Multiplier = Options.FrameGeneration;
+		}
+	}
+#endif
+	if (bRequested && !bDlss) Scale = 100.f;
+	if (Options.Mode != EUpscaler::Native)
+		IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"))->Set(Scale, ECVF_SetByCode);
+	UE_LOG(LogTemp, Display, TEXT("TOUR upscaler=%s scale=%.2f RR=%d Reflex=%d FG=%d"),
+		bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale, bRR, bReflex, Multiplier);
 }

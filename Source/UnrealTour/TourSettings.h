@@ -8,6 +8,17 @@ namespace TourUltra { struct FVehicleState; }
 // Defaults reproduce the existing gameplay/visual/audio behaviour exactly.
 namespace TourSettings
 {
+    enum class EUpscaler : uint8 { Native, TsrQuality, TsrBalanced, DlssQuality, DlssBalanced };
+    struct FUpscaling
+    {
+        EUpscaler Mode = EUpscaler::Native;
+        bool bRayReconstruction = false;
+        bool bReflex = false;
+        int32 FrameGeneration = 0;
+    };
+    FUpscaling ResolveUpscaling(const TCHAR* Args, const FUpscaling& Defaults = {});
+    FUpscaling ReadUpscaling();
+
     enum class EPhysicsMode : uint8 { Overhaul = 0, Compat = 1 };
     enum class EAIDifficulty : uint8 { Low = 0, Medium = 1, High = 2 };
     enum class ECameraView : uint8 { Close = 0, Far = 1, Hood = 2 };

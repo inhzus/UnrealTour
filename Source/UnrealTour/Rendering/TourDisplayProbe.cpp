@@ -1,5 +1,8 @@
 #include "CoreMinimal.h"
 #if WITH_DEV_AUTOMATION_TESTS
+#if TOUR_WITH_NVIDIA
+#include "StreamlineLibraryDLSSG.h"
+#endif
 #include "SceneViewExtension.h"
 #include "FXRenderingUtils.h"
 #include "Engine/Engine.h"
@@ -108,6 +111,17 @@ void StartDisplayProbe(ATourDriver& Driver)
         if (Measure)
         {
             if (Frame==100) Start=FPlatformTime::Seconds();
+#if TOUR_WITH_NVIDIA
+            if (Frame>=100 && Frame<400 && Frame%30==0 && UStreamlineLibraryDLSSG::IsDLSSGSupported())
+            {
+                float Hz = 0;
+                int32 Presented = 0;
+                UStreamlineLibraryDLSSG::GetDLSSGFrameTiming(Hz, Presented);
+                UE_LOG(LogTemp, Display, TEXT("TOUR Streamline presented=%d"), Presented);
+            }
+#endif
+            if (Frame==80 && FParse::Param(FCommandLine::Get(), TEXT("TourScaleShot")))
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectDir()/TEXT("Saved/Upscale.png"),false,false);
             if (Frame==400)
             {
                 UE_LOG(LogTemp,Display,TEXT("TOUR PERFORMANCE %.2f FPS 300 frames"),300./(FPlatformTime::Seconds()-Start));

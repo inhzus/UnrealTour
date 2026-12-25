@@ -255,8 +255,13 @@ void UpdateThermalWear(FTireState& State, const FInputs& In, const FOutputs& Out
         State.bWasHot = false;
     }
 
+    // [Source/Rationale] Ideal-gas hot tire pressure tracks bulk cavity gas
+    // temperature, which couples predominantly to the carcass/inner-liner (70%)
+    // with a smaller contribution from the outer tread surface (30%).
+    static constexpr double CavityGasCarcassWeight = .70;
+    const double GasTempC = CavityGasCarcassWeight * State.CarcassC + (1. - CavityGasCarcassWeight) * State.TreadC;
     const double ColdP = State.ColdPressureKPa > 0. ? State.ColdPressureKPa : P.ColdPressureKPa;
-    const double HotP = ColdP * (Tt + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
+    const double HotP = ColdP * (GasTempC + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
     State.PressureKPa = FMath::Clamp(FiniteOr(HotP, ColdP), ColdP * .5, ColdP * 2.);
     State.LastThermalScale = ThermalGripScale(State.TreadC, P);
     State.LastWearScale = WearGripScale(State, P);

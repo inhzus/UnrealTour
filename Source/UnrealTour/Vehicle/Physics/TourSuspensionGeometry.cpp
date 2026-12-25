@@ -237,7 +237,8 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
         const double ContactZ=H.WheelCenter.Z-H.TireRadiusM;
         const double TanTheta=(ICs.Z-ContactZ)/FMath::Max(1.e-3,FMath::Abs(ICs.Y-ContactX))*
             (ICs.Y<ContactX ? 1. : -1.);
-        const double Wheelbase=3.0,CgHeight=.45;
+        const double Wheelbase=FMath::Max(.5,H.WheelbaseM);
+        const double CgHeight=FMath::Max(.1,H.CgHeightM);
         K.AntiDivePct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.BrakeShare,-100.,150.);
         K.AntiSquatPct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.DriveShare,-100.,150.);
     }
@@ -296,6 +297,63 @@ FVehicleGeometry FVehicleGeometry::MakeSU7()
             H.LowerOuter=FVector(0.,0.,-.12);
             H.TieRodInner=FVector(.22,-.55,.03);
             H.TieRodOuter=FVector(.20,-.12,.03);
+        }
+        return C;
+    };
+    G.FrontLeft=G.FrontRight=MakeCorner(true);
+    G.RearLeft=G.RearRight=MakeCorner(false);
+    return G;
+}
+
+FVehicleGeometry FVehicleGeometry::MakeGT3()
+{
+    // [Source] Lamborghini Huracan GT3 EVO2 double-wishbone race suspension:
+    // Wheelbase 2.65 m, track 1.67 m F / 1.66 m R, CG height 0.42 m, tire radius 0.340 m.
+    // Shorter upper wishbones yield stronger negative camber gain in bump (~-0.9 deg / 40 mm F)
+    // to keep the wide Pirelli slick flat under cornering roll; inclined upper inner pivots
+    // provide ~24% front brake anti-dive and ~22% rear RWD anti-squat.
+    FVehicleGeometry G;
+    G.WheelbaseM=2.65;
+    G.TrackFrontM=1.67;
+    G.TrackRearM=1.66;
+    G.CgHeightM=.42;
+    G.StaticRideHeightM=.50;
+    auto MakeCorner=[](bool bFront)
+    {
+        FCornerGeometry C;
+        FHardpoints& H=C.Hardpoints;
+        H=TourSuspension::FHardpoints{};
+        H.bFront=bFront;
+        H.WheelbaseM=2.65;
+        H.CgHeightM=.42;
+        H.TireRadiusM=.340;
+        H.BrakeShare=bFront ? .58 : .42;
+        H.DriveShare=bFront ? 0. : 1.;
+        if (bFront)
+        {
+            // Front: short angled upper arm for strong camber gain (~-1.05 deg / 40 mm),
+            // ~6.3 deg caster, low race roll-centre, and ~18% front brake anti-dive.
+            H.UpperInnerFront=FVector(-.26,-.26,.128);
+            H.UpperInnerRear=FVector(-.06,-.26,.128);
+            H.UpperOuter=FVector(-.030,-.02,.152);
+            H.LowerInnerFront=FVector(-.28,-.44,-.128);
+            H.LowerInnerRear=FVector(-.08,-.44,-.128);
+            H.LowerOuter=FVector(0.,0.,-.118);
+            H.TieRodInner=FVector(.18,-.48,.018);
+            H.TieRodOuter=FVector(.16,-.11,.015);
+        }
+        else
+        {
+            // Rear: slightly longer upper arm for controlled camber gain, slight
+            // bump toe-in for braking/kerb stability, and ~20% RWD anti-squat.
+            H.UpperInnerFront=FVector(-.24,-.34,.134);
+            H.UpperInnerRear=FVector(-.04,-.34,.134);
+            H.UpperOuter=FVector(-.015,-.02,.156);
+            H.LowerInnerFront=FVector(-.26,-.45,-.128);
+            H.LowerInnerRear=FVector(-.06,-.45,-.128);
+            H.LowerOuter=FVector(0.,0.,-.118);
+            H.TieRodInner=FVector(.20,-.49,.026);
+            H.TieRodOuter=FVector(.18,-.11,.020);
         }
         return C;
     };

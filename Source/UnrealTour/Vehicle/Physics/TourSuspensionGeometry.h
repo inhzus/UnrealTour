@@ -22,6 +22,8 @@ namespace TourSuspension
         double TireRadiusM=.350;
         double BrakeShare=.62;
         double DriveShare=.38; // fraction of drive torque handled by this axle
+        double WheelbaseM=3.0; // m, vehicle wheelbase for side-view anti-dive/squat
+        double CgHeightM=.45;  // m, CG height above ground for anti-dive/squat
         double BumpTravelM=.12, DroopTravelM=.12;
     };
 
@@ -53,6 +55,7 @@ namespace TourSuspension
         FKinematics Kinematics(int32 Wheel,double TravelM) const;
         double AxleRollCenterHeight(bool bFront,double LeftTravel,double RightTravel) const;
         static FVehicleGeometry MakeSU7();
+        static FVehicleGeometry MakeGT3();
     };
 
     // 3D rigid-body mass properties. Box inertia plus parallel-axis terms for

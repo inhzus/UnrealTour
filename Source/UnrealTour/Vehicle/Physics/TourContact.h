@@ -61,9 +61,8 @@ struct FSuspensionLut
     double AntiDivePct[4]={};
     double AntiSquatPct[4]={};
     double RollCenterHeightM[4]={};
-    FSuspensionLut()
+    explicit FSuspensionLut(const TourSuspension::FVehicleGeometry& Geom)
     {
-        const auto Geom=TourSuspension::FVehicleGeometry::MakeSU7();
         for (int32 I=0; I<4; ++I)
         {
             const auto S0=Geom.Kinematics(I,0.);
@@ -79,6 +78,7 @@ struct FSuspensionLut
             }
         }
     }
+    FSuspensionLut() : FSuspensionLut(TourSuspension::FVehicleGeometry::MakeSU7()) {}
     void Eval(int32 I,double Travel,double& OutCamber,double& OutToe) const
     {
         const double U=FMath::Clamp((Travel+.12)/.24,0.,1.)*double(Nodes-1);
@@ -90,7 +90,12 @@ struct FSuspensionLut
 };
 inline const FSuspensionLut& GetSuspensionLut()
 {
-    static const FSuspensionLut Lut;
+    static const FSuspensionLut Lut(TourSuspension::FVehicleGeometry::MakeSU7());
+    return Lut;
+}
+inline const FSuspensionLut& GetSuspensionLutGT3()
+{
+    static const FSuspensionLut Lut(TourSuspension::FVehicleGeometry::MakeGT3());
     return Lut;
 }
 
@@ -527,7 +532,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.Supported=Raw>=-.12 && Raw<.50;
                         P.Travel=FMath::Clamp(Raw,-.12,.12);
                         SurfaceKind[I]=P.Supported ? Patch.CenterSurfaceKind : -1;
-                        const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
+                        const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
+                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,Vcomp,I<2)
+                    : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
                         TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                         SpringAll[I]=P.Supported ? Corner.Spring : 0.;
                         DamperAll[I]=P.Supported ? Corner.Damper : 0.;
@@ -657,7 +664,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             P.Coverage=FMath::Clamp(TotalW>0. ? SumW/TotalW : 0.,0.,1.);
                             P.bFootprint=true;
                             SurfaceKind[I]=BestKind;
-                            const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
+                            const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
+                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,Vcomp,I<2)
+                    : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
                             TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                             SpringAll[I]=Corner.Spring; DamperAll[I]=Corner.Damper;
                             BumpAll[I]=Corner.BumpStop; LoadAll[I]=Corner.Load;
@@ -696,7 +705,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 P.Supported=Raw>=-.12 && Raw<.50;
                 P.Travel=FMath::Clamp(Raw,-.12,.12);
                 SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
-                const auto Corner=TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
+                const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
+                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,Vcomp,I<2)
+                    : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
                 TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                 SpringAll[I]=P.Supported ? Corner.Spring : 0.;
                 DamperAll[I]=P.Supported ? Corner.Damper : 0.;
@@ -721,8 +732,32 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             PatchInfo[I].SweepM=P.bFootprint ? PatchInfo[I].LenM+
                 FVector(Speed.X,Speed.Y,0.).Size()*H : 0.;
         }
-        TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
-        const auto& SuspLut=GetSuspensionLut();
+        const bool bUseGt3Susp=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+        if (bUseGt3Susp) TourVehicle::AntiRollGT3(TravelAll,LoadAll,ArbAll);
+        else TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
+        const auto& SuspLut=bUseGt3Susp ? GetSuspensionLutGT3() : GetSuspensionLut();
+        // Step 7: zero-sum wishbone anti-dive / anti-squat load transfer for GT3.
+        // Transfers a kinematic fraction of longitudinal pitch load through the
+        // suspension links (opposing nose dive under braking and rear squat under
+        // acceleration) while preserving exact total vertical normal force.
+        if (bUseGt3Susp && Samples[0].Supported && Samples[1].Supported &&
+            Samples[2].Supported && Samples[3].Supported)
+        {
+            static constexpr double Gt3CgHeightM=.42; // m, Huracan GT3 EVO2 CG height
+            const double AntiDiveFrac=FMath::Clamp(SuspLut.AntiDivePct[0]/100.,0.,.50);
+            const double AntiSquatFrac=FMath::Clamp(SuspLut.AntiSquatPct[2]/100.,0.,.50);
+            double AxleTransfer=0.;
+            if (Vehicle->LastAxleFxFrontN<0.)
+                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(Gt3CgHeightM/FMath::Max(.5,WheelbaseM));
+            if (Vehicle->LastAxleFxRearN>0.)
+                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(Gt3CgHeightM/FMath::Max(.5,WheelbaseM));
+            const double HalfTransfer=.5*AxleTransfer;
+            const double MaxF=FMath::Min(LoadAll[2],LoadAll[3]);
+            const double MaxR=FMath::Min(LoadAll[0],LoadAll[1]);
+            const double Clamped=FMath::Clamp(HalfTransfer,-MaxR,MaxF);
+            LoadAll[0]+=Clamped; LoadAll[1]+=Clamped;
+            LoadAll[2]-=Clamped; LoadAll[3]-=Clamped;
+        }
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -800,7 +835,12 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         }
         auto& Power=Result.Power;
         Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,Vehicle,H);
-        if (Vehicle) Vehicle->AssistDownforceN=Power.DownN;
+        if (Vehicle)
+        {
+            Vehicle->AssistDownforceN=Power.DownN;
+            Vehicle->LastAxleFxFrontN=Power.Wheel[0].Fx+Power.Wheel[1].Fx;
+            Vehicle->LastAxleFxRearN=Power.Wheel[2].Fx+Power.Wheel[3].Fx;
+        }
         FVector Force,Torque;
         FForceLedger Step;
         if (Vehicle&&Vehicle->bAeroGT)

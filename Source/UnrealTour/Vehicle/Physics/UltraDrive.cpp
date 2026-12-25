@@ -1092,6 +1092,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 AxleTorqueNm*=FMath::SmoothStep(.6,2.5,AbsV);
             }
         }
+        // [Source/Rationale] GT3 Drexler mechanical clutch-pack LSD engagement
+        // reference wheel-speed differential (rad/s): 1.5 rad/s (~0.5 m/s across
+        // rear track) gives crisp progressive locking without low-speed chatter.
+        static constexpr double Gt3LsdLockSpeedRefRadS=1.5;
         TourDrivetrain::FDifferentialConfig LsdCfg;
         LsdCfg.Mode=TourDrivetrain::FDifferentialConfig::EMode::Lsd;
         LsdCfg.PreloadNm=Prof.LsdPreloadNm;
@@ -1099,6 +1103,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         LsdCfg.CoastLock=Prof.LsdCoastLock;
         LsdCfg.LockingTorqueCapNm=LsdLockCapNm;
         LsdCfg.ViscousNmPerRadPerSec=LsdViscousNmPerRadS;
+        LsdCfg.LockSpeedRefRadPerSec=Gt3LsdLockSpeedRefRadS;
         TourDrivetrain::FDifferentialState LsdState;
         const double OmegaRL=VS.bWheelDynamics&&VS.WheelDynInitialized[2] ? VS.WheelOmega[2] : C[2].SpeedMps/WheelRadius;
         const double OmegaRR=VS.bWheelDynamics&&VS.WheelDynInitialized[3] ? VS.WheelOmega[3] : C[3].SpeedMps/WheelRadius;

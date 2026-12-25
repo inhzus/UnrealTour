@@ -3,6 +3,7 @@
 #include "TourBrakeModes.h"
 #include "TourBrakePlanner.h"
 #include "TourContact.h"
+#include "TourDrivetrain.h"
 #include "TourSteering.h"
 #include "UltraDrive.h"
 #include "../TourVehicleRegistry.h"
@@ -1050,6 +1051,177 @@ bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
             RBrake.Power.AeroCopFromFrontM<RLevel.Power.AeroCopFromFrontM-.01&&
             FMath::Abs(RTurn.Power.AeroWheelDownN[0]-RTurn.Power.AeroWheelDownN[1])>25.&&
             FMath::Abs(RTurn.Power.AeroSideN)>100.&&FMath::Abs(RTurn.Power.AeroYawMomentNm)>10.);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGt3Step7SuspStintLsdTest,
+    "UnrealTour.Drive.GT3Step7SuspStintLsd",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FTourGt3Step7SuspStintLsdTest::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    const FVehicleProfile Gt3Prof=TourVehicleRegistry::MakeProfile(
+        TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    const double Dt=1./60.;
+    auto Flat=[](FVector,double& Beyond){ Beyond=-1.; return 0.; };
+    auto MakeGt3Body=[&](double SpeedMps)
+    {
+        TourContact::FBody B;
+        B.X=FVector(0.,0.,.50);
+        B.V=FVector(SpeedMps,0.,0.);
+        B.W=FVector::ZeroVector;
+        B.R=FQuat::Identity;
+        B.Moment=FVector(650.,2200.,2350.);
+        B.Gravity=-9.81;
+        B.MassKg=Gt3Prof.MassKg;
+        return B;
+    };
+    auto Print=[](const FString& Line)
+    {
+        UE_LOG(LogTemp,Display,TEXT("TOUR GT3STEP7 %s"),*Line);
+    };
+
+    // 1. GT3 double-wishbone kinematics & Ohlins TTX36 4-way digressive damper curves.
+    {
+        const auto Gt3Geom=TourSuspension::FVehicleGeometry::MakeGT3();
+        const auto Su7Geom=TourSuspension::FVehicleGeometry::MakeSU7();
+        const auto GF0=Gt3Geom.Kinematics(0,0.), GF40=Gt3Geom.Kinematics(0,.04);
+        const auto SF0=Su7Geom.Kinematics(0,0.), SF40=Su7Geom.Kinematics(0,.04);
+        const auto GR0=Gt3Geom.Kinematics(2,0.);
+        const double Gt3CamberGainDeg=FMath::RadiansToDegrees(GF40.CamberRad-GF0.CamberRad);
+        const double Su7CamberGainDeg=FMath::RadiansToDegrees(SF40.CamberRad-SF0.CamberRad);
+        const double Gt3CasterDeg=FMath::RadiansToDegrees(GF0.CasterRad);
+
+        // Damper curve: low-speed rebound > bump, high-speed blow-off slope < low-speed slope.
+        const double LowBump=TourVehicle::DamperForceGT3(.08);
+        const double LowReb=FMath::Abs(TourVehicle::DamperForceGT3(-.08));
+        const double HighBumpSlope=(TourVehicle::DamperForceGT3(.60)-TourVehicle::DamperForceGT3(.20))/.40;
+        const double LowBumpSlope=LowBump/.08;
+
+        // Live kerb strike at 120 km/h over a 50 mm raised kerb strip: absorbs cleanly,
+        // ledger stays exact, zero NaN/launch.
+        auto KerbGround=[](FVector P,double& Beyond)
+        {
+            Beyond=(P.X>=15.&&P.X<=16.5&&P.Y>0.) ? .5 : -1.;
+            return (P.X>=15.&&P.X<=16.5&&P.Y>0.) ? .050 : 0.;
+        };
+        FVehicleState VK; VK.ApplyProfile(Gt3Prof);
+        TourContact::FBody BK=MakeGt3Body(120./3.6);
+        FBattery PackK;
+        bool bLedgerOk=true;
+        double PeakKerbLoadN=0., MinZ=1e9, MaxZ=-1e9;
+        for (int32 K=0; K<60; ++K)
+        {
+            TourContact::FControls C; C.Pedal=.25;
+            TourContact::FResult Res;
+            TourContact::Solve(BK,C,PackK,Dt,16,KerbGround,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                Res,&VK);
+            BK.Advance(Res.Force,Res.Torque,Dt);
+            bLedgerOk=bLedgerOk && Res.Ledger.Validate(1e-4);
+            PeakKerbLoadN=FMath::Max(PeakKerbLoadN,Res.Tires[1].LoadN);
+            MinZ=FMath::Min(MinZ,BK.X.Z);
+            MaxZ=FMath::Max(MaxZ,BK.X.Z);
+        }
+        Print(FString::Printf(TEXT("susp_gt3 camberGain40mm=%.2fdeg (su7=%.2fdeg) caster=%.2fdeg rcF=%.3fm antiDive=%.1f%% antiSquat=%.1f%% dampLowB=%.0fN lowR=%.0fN hiSlope=%.0f/%.0f kerbPeak=%.0fN z=%.3f..%.3fm"),
+            Gt3CamberGainDeg,Su7CamberGainDeg,Gt3CasterDeg,GF0.RollCenterHeightM,
+            GF0.AntiDivePct,GR0.AntiSquatPct,LowBump,LowReb,HighBumpSlope,LowBumpSlope,
+            PeakKerbLoadN,MinZ,MaxZ));
+        TestTrue(TEXT("GT3 double-wishbone has stronger negative camber gain than SU7, realistic caster/RC/anti-dive/anti-squat"),
+            Gt3CamberGainDeg<Su7CamberGainDeg && Gt3CamberGainDeg<-.4 &&
+            Gt3CasterDeg>4. && Gt3CasterDeg<10. &&
+            GF0.RollCenterHeightM>-.05 && GF0.RollCenterHeightM<.15 &&
+            GF0.AntiDivePct>5. && GR0.AntiSquatPct>5.);
+        TestTrue(TEXT("GT3 Ohlins TTX36 damper is asymmetric (rebound > bump) with high-speed blow-off and clean kerb absorption"),
+            LowReb>LowBump*1.2 && HighBumpSlope<LowBumpSlope*.45 &&
+            bLedgerOk && PeakKerbLoadN>3000. && PeakKerbLoadN<=TourVehicle::Gt3Susp::MaxLoadN &&
+            MinZ>.35 && MaxZ<.70);
+    }
+
+    // 2. Full multi-lap GT3 tire thermal / pressure / wear stint model:
+    //    cold (40 C) -> optimal window (72-102 C, hot pressure rise toward 186 kPa) -> overheat (>102 C falloff) + wear.
+    {
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        const TourTire::FParams& TP=VS.Params;
+        TourTire::FTireState TS;
+        TourTire::InitState(TS,TP,40.);
+        const double ColdTemp=TS.TreadC;
+        const double ColdPress=TS.PressureKPa;
+        const double ColdScale=TourTire::ThermalGripScale(TS.TreadC,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP);
+
+        // Phase A: Warm-up stint under race-pace cornering/braking load (150 s at 0.5 s steps).
+        TourTire::FInputs InWarm;
+        InWarm.LoadN=4800.; InWarm.ForwardSpeed=50.; InWarm.SlipRatio=.07; InWarm.SlipAngle=.11;
+        InWarm.GripScale=1.; InWarm.Surface=TourTire::ESurface::DryAsphalt;
+        double PeakWindowScale=ColdScale;
+        double PeakWindowTemp=ColdTemp;
+        double PeakWindowPress=ColdPress;
+        for (int32 K=0; K<300; ++K)
+        {
+            const auto O=TourTire::EvaluateStateful(TS,InWarm,TP,TourTire::ECombinedMode::FrictionEllipse,.5);
+            const double S=O.ThermalScale*O.PressureScale;
+            if (S>PeakWindowScale)
+            {
+                PeakWindowScale=S;
+                PeakWindowTemp=TS.TreadC;
+                PeakWindowPress=TS.PressureKPa;
+            }
+        }
+        const double MidWear=TS.Wear;
+        const double MidCarcass=TS.CarcassC;
+
+        // Phase B: Push into overheat via heavy sustained sliding (high slip angle + wheelspin).
+        TourTire::FInputs InPush=InWarm;
+        InPush.LoadN=5200.; InPush.ForwardSpeed=55.; InPush.SlipRatio=.22; InPush.SlipAngle=.22;
+        for (int32 K=0; K<180; ++K)
+            TourTire::EvaluateStateful(TS,InPush,TP,TourTire::ECombinedMode::FrictionEllipse,.5);
+        const double OverheatTemp=TS.TreadC;
+        const double OverheatPress=TS.PressureKPa;
+        const double OverheatScale=TourTire::ThermalGripScale(TS.TreadC,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP);
+        const double EndWear=TS.Wear;
+        const double EndWearScale=TourTire::WearGripScale(TS,TP);
+
+        Print(FString::Printf(TEXT("tire_stint cold=%.1fC/%.1fkPa (%.3f) -> peak=%.1fC/%.1fkPa (%.3f) -> hot=%.1fC/%.1fkPa (%.3f) carcass=%.1fC wear=%.4f->%.4f (scale=%.3f)"),
+            ColdTemp,ColdPress,ColdScale,PeakWindowTemp,PeakWindowPress,PeakWindowScale,
+            OverheatTemp,OverheatPress,OverheatScale,MidCarcass,MidWear,EndWear,EndWearScale));
+        TestTrue(TEXT("GT3 slick stint shows cold->optimal warmup, hot pressure rise, overheat grip falloff, and progressive wear"),
+            PeakWindowTemp>=TP.WindowLowC && PeakWindowTemp<=TP.WindowHighC &&
+            PeakWindowScale>ColdScale+.04 &&
+            PeakWindowPress>ColdPress+12. &&
+            OverheatTemp>TP.WindowHighC+5. &&
+            OverheatScale<PeakWindowScale-.03 &&
+            MidCarcass>ColdTemp+10. &&
+            EndWear>MidWear && EndWearScale<1.);
+    }
+
+    // 3. GT3 Drexler mechanical LSD: preload, power ramp (RWD exit), and coast ramp (trail-brake/lift).
+    {
+        TourDrivetrain::FDifferentialConfig Lsd;
+        Lsd.Mode=TourDrivetrain::FDifferentialConfig::EMode::Lsd;
+        Lsd.PreloadNm=Gt3Prof.LsdPreloadNm;
+        Lsd.PowerLock=Gt3Prof.LsdPowerLock;
+        Lsd.CoastLock=Gt3Prof.LsdCoastLock;
+        Lsd.LockingTorqueCapNm=1600.;
+        Lsd.ViscousNmPerRadPerSec=12.;
+        Lsd.LockSpeedRefRadPerSec=1.5;
+
+        // Preload at zero axle torque with wheel speed differential (left faster than right).
+        const auto Pre=TourDrivetrain::Split(Lsd,nullptr,0.,83.,80.,3000.,3000.,Gt3Prof.WheelRadiusM,0.,Gt3Prof.HalfTrackM);
+        // Power lock under RWD exit (+1800 Nm) with inside left wheel spinning faster.
+        const auto Pow=TourDrivetrain::Split(Lsd,nullptr,1800.,85.,80.,3000.,3000.,Gt3Prof.WheelRadiusM,0.,Gt3Prof.HalfTrackM);
+        // Coast lock under trail-braking / lift (-600 Nm) vs same magnitude power (+600 Nm).
+        const auto Cst=TourDrivetrain::Split(Lsd,nullptr,-600.,83.,80.,3000.,3000.,Gt3Prof.WheelRadiusM,0.,Gt3Prof.HalfTrackM);
+        const auto Pow600=TourDrivetrain::Split(Lsd,nullptr,600.,83.,80.,3000.,3000.,Gt3Prof.WheelRadiusM,0.,Gt3Prof.HalfTrackM);
+
+        Print(FString::Printf(TEXT("lsd_gt3 preload=%.1fNm power_lock=%.1fNm (TL=%.0f TR=%.0f) coast600=%.1fNm vs power600=%.1fNm"),
+            Pre.LockTorqueNm,Pow.LockTorqueNm,Pow.TorqueLeftNm,Pow.TorqueRightNm,
+            Cst.LockTorqueNm,Pow600.LockTorqueNm));
+        TestTrue(TEXT("GT3 Drexler LSD has positive preload, transfers power torque to slower outside wheel, and engages steeper coast ramp under lift/braking"),
+            Pre.LockTorqueNm>=Gt3Prof.LsdPreloadNm &&
+            Pow.TorqueRightNm>Pow.TorqueLeftNm+500. &&
+            Pow.LockTorqueNm>Pre.LockTorqueNm+400. &&
+            Cst.LockTorqueNm>Pow600.LockTorqueNm+40.);
     }
     return true;
 }

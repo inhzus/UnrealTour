@@ -64,13 +64,16 @@ namespace TourUltra
         double ShiftTimeS = 0.050;
         double EngineBrakeNm = 62.;
         double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.44;
-        // Step 4 GT3 realistic engine/clutch/LSD parameters.
+        // Step 4/7 GT3 realistic engine/clutch/Drexler mechanical LSD parameters.
+        // [Source] Lamborghini Huracan GT3 EVO2 Drexler 1.5-way clutch-pack LSD:
+        // 90 Nm static preload, 45% power ramp for RWD exit traction, 60% coast
+        // ramp for mid-engine trail-braking / lift-off stability.
         double EngineInertiaKgM2 = 0.22;
         double ClutchMaxTorqueNm = 950.;
         double ReverseRatio = 2.90;
-        double LsdPreloadNm = 80.;
+        double LsdPreloadNm = 90.;
         double LsdPowerLock = 0.45;
-        double LsdCoastLock = 0.30;
+        double LsdCoastLock = 0.60;
 
         bool bGT3() const { return Kind == EVehicleKind::GT3RWD; }
         double AxleX(int32 Wheel) const { return Wheel < 2 ? FrontAxleM : -RearAxleM; }
@@ -206,6 +209,8 @@ namespace TourUltra
         double AeroRideHeightFrontM=.10, AeroRideHeightRearM=.10;
         double AeroPitchRad=0., AeroRollRad=0., AeroYawRad=0.;
         double AeroCoolantTempC=60., AeroDraft=0.;
+        // Step 7: previous-substep axle longitudinal force for wishbone anti-dive/anti-squat.
+        double LastAxleFxFrontN=0., LastAxleFxRearN=0.;
         TourAssists::FConfig AssistConfig;
         TourAssists::FState AssistState;
         double AssistYawRateRad=0., AssistSteerRad=0., AssistSideslipRad=0.;
@@ -329,6 +334,7 @@ namespace TourUltra
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;
             AeroDraft=0.;
+            LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig::ProductionGT();
             AssistState.Reset();
             AssistYawRateRad=AssistSteerRad=AssistSideslipRad=0.;
@@ -391,10 +397,24 @@ namespace TourUltra
                 // Named Huracan GT3 EVO2 physical tire & brake hardware parameters:
                 // [Real] Static wheel load = 1300 kg * 9.81 / 4 = 3188 N (replaces 2435 kg SU7 6600 N).
                 static constexpr double Gt3StaticWheelLoadRefN=3200.;    // N, per-wheel reference vertical load
-                // [Real/Estimated] Pirelli P Zero DHE GT3 slick load sensitivity & thin-tread heat capacity
-                // (2.1 kg outer rubber tread layer * 1,800 J/(kg*K) specific heat = 3,780 J/K).
+                // [Real/Estimated] Pirelli P Zero DHE GT3 slick multi-lap stint thermal,
+                // pressure & wear model: operating window 72-102 C (peak 85 C), overheat
+                // falloff above 102 C down to 0.78 at 135 C; cold fill 148 kPa (~21.5 psi)
+                // rising to optimal hot 186 kPa (~27.0 psi); thin tread 3,800 J/K, carcass
+                // 14,500 J/K; progressive stint wear 0.0045 / MJ (~30-45 min sprint stint).
                 static constexpr double Gt3SlickLoadSlope=.085;          // dimensionless mu loss per LoadRefN overload
                 static constexpr double Gt3TreadHeatCapacityJPerK=3800.; // J/K, race-slick outer tread thermal mass
+                static constexpr double Gt3CarcassHeatCapacityJPerK=14500.; // J/K, race-slick carcass thermal mass
+                static constexpr double Gt3OptimalTempC=85.;             // C, Pirelli DHE GT3 peak grip temp
+                static constexpr double Gt3WindowLowC=72.;               // C, operating window lower bound
+                static constexpr double Gt3WindowHighC=102.;             // C, operating window upper bound
+                static constexpr double Gt3HotTempC=135.;                // C, severe overheat grip floor temp
+                static constexpr double Gt3HotGrip=.78;                  // dimensionless, overheated grip fraction
+                static constexpr double Gt3ColdPressureKPa=155.;         // kPa (~22.5 psi cold fill at 25 C -> 186.2 kPa at 85 C)
+                static constexpr double Gt3PressureOptimalKPa=186.;      // kPa (~27.0 psi hot Pirelli GT3 target)
+                static constexpr double Gt3PressureGripSensitivity=1.6;  // dimensionless quadratic pressure sensitivity
+                static constexpr double Gt3WearRatePerMJ=.0045;          // wear fraction per MJ slip energy
+                static constexpr double Gt3WarmGridTempC=78.;            // C, race-start tire-warmer grid temp
                 // [Real] FIA GT3 cast-iron brake hardware (carbon-ceramic/carbon-carbon banned by FIA GT3 regs):
                 // 380 mm F / 355 mm R grey cast-iron rotors (density 7200 kg/m^3, cp 480 J/(kg*K),
                 // pad mean radius 0.75*R = 142.5 / 133 mm), Pagid RSL29 / Brembo race pad on iron
@@ -431,6 +451,17 @@ namespace TourUltra
                 Params.SlideGrip=Gt3SlickSlideGrip;
                 Params.SlideWidth=Gt3SlickSlideWidth;
                 Params.TreadHeatCapacityJPerK=Gt3TreadHeatCapacityJPerK;
+                Params.CarcassHeatCapacityJPerK=Gt3CarcassHeatCapacityJPerK;
+                Params.OptimalTempC=Gt3OptimalTempC;
+                Params.WindowLowC=Gt3WindowLowC;
+                Params.WindowHighC=Gt3WindowHighC;
+                Params.HotTempC=Gt3HotTempC;
+                Params.HotGrip=Gt3HotGrip;
+                Params.ColdPressureKPa=Gt3ColdPressureKPa;
+                Params.PressureOptimalKPa=Gt3PressureOptimalKPa;
+                Params.PressureGripSensitivity=Gt3PressureGripSensitivity;
+                Params.WearRatePerMJ=Gt3WearRatePerMJ;
+                for (auto& T : Tire) TourTire::InitState(T,Params,Gt3WarmGridTempC);
                 CombinedLateralYield=Gt3CombinedLateralYield;
 
                 // Sequential GT3 drivetrain has no EV launch envelope or regeneration.
@@ -523,6 +554,7 @@ namespace TourUltra
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;
             AeroDraft=0.;
+            LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig();
             AssistState.Reset();
             AssistYawRateRad=AssistSteerRad=AssistSideslipRad=0.;

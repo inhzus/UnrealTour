@@ -1852,6 +1852,7 @@ void ATourDriver::Tick(float Dt)
         else Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
         {
+            Sound.Profile=bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
             Sound.SpeedKph=Speed;
             Sound.Gear=Instruments.Gear;
             Sound.Rpm=Instruments.Rpm;
@@ -1864,6 +1865,13 @@ void ATourDriver::Tick(float Dt)
             Sound.PhysicsShiftCut=bGT3 ? float(FMath::Clamp(1.-Powertrain.ShiftCut,0.,1.)) : 0.f;
             Sound.PhysicsBlip=bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
             Sound.bPhysicsLimiter=bGT3 && Powertrain.bLimiterActive;
+            if (!bGT3)
+            {
+                const double MeanMotorRpm=(FMath::Abs(Powertrain.Rpm[0])+FMath::Abs(Powertrain.Rpm[1])+FMath::Abs(Powertrain.Rpm[2]))/3.;
+                Sound.MotorRpm=float(MeanMotorRpm);
+                Sound.MotorLoad=float(FMath::Clamp(Powertrain.DriveW/TourUltra::FSpec::PeakW,0.,1.));
+                Sound.RegenLoad=float(FMath::Clamp(Powertrain.RegenW/TourUltra::FSpec::PeakRegenW,0.,1.));
+            }
             DriveSound->Publish(Sound);
         }
         Instruments.UpdateSplit(Lap,Route.Length);

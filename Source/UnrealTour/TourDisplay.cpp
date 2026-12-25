@@ -292,7 +292,7 @@ namespace
             U.Text(TEXT("STEERING INPUT"),X,Y+94,10,Soft,BoldFace,true);
             break;
         case TourSettings::ECategory::Credits:
-            // Precision CC BY 4.0 attribution emblem wireframe
+            // Precision CC BY attribution emblem wireframe
             Ring(78,WireDim,1.4f); Ring(66,Cyan,1.8f,-.9f,4.5f); Ring(52,Wire,1.4f); Ring(36,Accent,2.f);
             for (int I=0;I<12;++I)
             {
@@ -300,7 +300,7 @@ namespace
                 Spoke(A,56,64,I%3==0?AccentBright:WireDim,I%3==0?2.2f:1.2f);
             }
             U.Text(TEXT("CC"),X,Y-4,22,Paper,DisplayFace,true);
-            U.Text(TEXT("BY 4.0"),X,Y+18,11,AccentBright,BoldFace,true);
+            U.Text(TEXT("BY"),X,Y+18,11,AccentBright,BoldFace,true);
             U.Text(TEXT("ATTRIBUTIONS"),X,Y+94,10,Soft,BoldFace,true);
             break;
         default:
@@ -433,8 +433,8 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
     U.Text(CategoryName(Cat),406,196,SectionSize,Paper,Fast);
     if (Cat==ECategory::Credits)
     {
-        U.RoundBorder(1032,182,100,28,14,PanelDeep,Color(.16f,.78f,1.f,.45f));
-        U.Text(TEXT("CC BY 4.0"),1082,196,11.5f,Cyan,Bold,true);
+        U.RoundBorder(990,182,142,28,14,PanelDeep,Color(.16f,.78f,1.f,.45f));
+        U.Text(TEXT("CC BY 4.0 / 3.0"),1061,196,11.5f,Cyan,Bold,true);
 
         struct FCreditCard { const TCHAR* Tag; const TCHAR* Title; const TCHAR* Author; const TCHAR* Source; const TCHAR* Note; Color AccentCol; };
         const FCreditCard Cards[]={
@@ -457,18 +457,23 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
              TEXT("evolveduk, sattorov-murodjon, massive-graphisme, ZiemniaQ, Miguel Teixeira, Loic, FrodoUndead"),
              TEXT("Sketchfab CC BY 4.0  (see CREDITS.md & Docs/TrackUpgrade/SketchfabAssets.md)"),
              TEXT("Beech & English oak Nanite trees, tyre walls, traffic cones, fire extinguishers & hay bales."),
-             TourMenu::Mint}
+             TourMenu::Mint},
+            {TEXT("AUDIO  ·  V10"), TEXT("Lamborghini Huracan 5.2L V10 Engine & Exhaust"),
+             TEXT("Auto-chippen.nl (chiptuning), FiExhaust (YouTube)   ·   CC BY 3.0"),
+             TEXT("Wikimedia Commons  (see CREDITS.md & Tools/Audio/BuildAudioBank.py)"),
+             TEXT("Extracted, pitch-stabilized multi-RPM seamless loops & shift/overrun transients for Huracan GT3."),
+             Cyan}
         };
         for (int I=0;I<UE_ARRAY_COUNT(Cards);++I)
         {
-            const float Y=230+I*136;
-            U.RoundBorder(400,Y,734,124,10,PanelDeep,Edge);
-            U.Round(406,Y+12,3.5f,100,1.75f,Cards[I].AccentCol);
-            U.Text(Cards[I].Tag,422,Y+21,10.5f,Cards[I].AccentCol,Bold);
-            U.Text(Cards[I].Title,422,Y+44,16,Paper,DisplayFace);
-            U.Text(Cards[I].Author,422,Y+67,I==3?11.5f:12.5f,Paper,Bold);
-            U.Text(Cards[I].Source,422,Y+87,11.5f,Cyan);
-            U.Text(Cards[I].Note,422,Y+106,11.5f,Soft);
+            const float Y=224+I*111;
+            U.RoundBorder(400,Y,734,104,10,PanelDeep,Edge);
+            U.Round(406,Y+10,3.5f,84,1.75f,Cards[I].AccentCol);
+            U.Text(Cards[I].Tag,422,Y+13,9.5f,Cards[I].AccentCol,Bold);
+            U.Text(Cards[I].Title,422,Y+32,14.0f,Paper,DisplayFace);
+            U.Text(Cards[I].Author,422,Y+53,11.0f,Paper,Bold);
+            U.Text(Cards[I].Source,422,Y+72,10.5f,Cyan);
+            U.Text(Cards[I].Note,422,Y+90,10.5f,Soft);
         }
     }
     else
@@ -565,8 +570,8 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
     if (Cat==ECategory::Credits)
     {
         U.Text(TEXT("LICENSING"),1194,440,11,AccentBright,Bold);
-        U.Paragraph(TEXT("Open Model Credits"),1194,478,320,20,Paper,2);
-        U.Paragraph(TEXT("Third-party 3D circuits, vehicles, trees, and trackside props are credited under CC BY 4.0 International. No endorsement by authors, circuits, or teams is implied."),1194,540,320,14,Soft,6);
+        U.Paragraph(TEXT("Open Asset Credits"),1194,478,320,20,Paper,2);
+        U.Paragraph(TEXT("Third-party 3D circuits, vehicles, trees, props, and V10 engine audio are credited under CC BY 4.0 and CC BY 3.0. No endorsement by authors, circuits, or teams is implied."),1194,540,320,14,Soft,6);
         U.Box(1194,724,320,1,Rule);
         U.Text(TEXT("FULL RECORD"),1194,755,11,Soft,Bold);
         U.Text(TEXT("CREDITS.md"),1304,755,13,Paper,Bold);

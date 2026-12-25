@@ -230,6 +230,33 @@ bool FTourAudioBenchTest::RunTest(const FString&)
         for (int32 I=0; I<4; ++I)
             F.Road.AddWheel(1.f,Slip,Brake,Edge,Kerb,SlipRatio);
     });
+
+    // 8. Xiaomi SU7 Ultra tri-motor EV sweep + regenerative braking excerpt.
+    Render(TEXT("EV_SU7_Sweep"),12.0,[&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        F.Profile=TourSound::EVehicleProfile::EV_SU7Ultra;
+        if (T<7.5)
+        {
+            const float U=float(T/7.5);
+            F.SpeedKph=340.f*FMath::Pow(U,.65f);
+            F.MotorRpm=F.SpeedKph/350.f*27200.f;
+            F.Throttle=1.f;
+            F.MotorLoad=.92f;
+            F.RegenLoad=0.f;
+            F.ForwardG=.95f;
+        }
+        else
+        {
+            const float U=float((T-7.5)/4.5);
+            F.SpeedKph=FMath::Max(0.f,340.f*(1.f-U));
+            F.MotorRpm=F.SpeedKph/350.f*27200.f;
+            F.Throttle=0.f;
+            F.MotorLoad=0.f;
+            F.RegenLoad=F.SpeedKph>15.f ? .85f : 0.f;
+            F.ForwardG=-.55f;
+        }
+    });
     return true;
 }
 #endif

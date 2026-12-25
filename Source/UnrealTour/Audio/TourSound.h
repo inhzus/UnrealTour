@@ -4,10 +4,16 @@
 
 namespace TourSound
 {
+enum class EVehicleProfile : uint8
+{
+    GT3_V10 = 0,     // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
+    EV_SU7Ultra = 1  // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
+};
+
 // Accumulate per-wheel contributions on the game thread. A miss contributes nothing.
 struct FRoad
 {
-    float Contact=0, Scrub=0, Turf=0, Loose=0, Kerb=0;
+    float Contact=0, Scrub=0, Turf=0, TurfSlip=0, Loose=0, Kerb=0;
     // Independent brake weight feeds the brake texture layer.
     float BrakeLoad=0;
     void AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight, float SlipRatio=-1.f);
@@ -16,18 +22,22 @@ struct FRoad
 struct FFrame
 {
     FRoad Road;
+    EVehicleProfile Profile=EVehicleProfile::GT3_V10;
     float SpeedKph=0, Rpm=950, Throttle=0, ForwardG=0;
     float RedlineRpm=8200.f;
     int32 Gear=0;
     float Hood=0, Far=0;
     float Master=1, Engine=1, Wind=1, Tires=1;
     uint32 ResetId=0;
-    // Step 4: physics-driven GT3 gearbox/limiter state (false on EV preserves
-    // the legacy presentation-derived audio timing).
+    // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
     bool bPhysicsGearbox=false;
     float PhysicsShiftCut=0.f;
     float PhysicsBlip=0.f;
     bool bPhysicsLimiter=false;
+    // Live EV tri-motor telemetry (used by EV_SU7Ultra profile).
+    float MotorRpm=0.f;    // Mean tri-motor rotor RPM (0..27200)
+    float MotorLoad=0.f;   // Normalized traction power [0..1]
+    float RegenLoad=0.f;   // Normalized regenerative braking power [0..1]
 };
 
 // A constant-peak bandpass. Coefficients depend only on the device sample rate.
@@ -46,9 +56,52 @@ struct FBand
     }
 };
 
-// A single stereo racing-six voice. Fixed-size state only: no allocation or
-// locking happens inside Render. All layers share the same firing model so
-// engine, induction, mechanical, turbo and overrun events stay phase-locked.
+// Immutable stereo PCM sample loaded once from Content/Audio/Samples/*.wav.
+struct FSample
+{
+    TArray<float> Left;
+    TArray<float> Right;
+    int32 SampleRate=48000;
+    int32 NumFrames=0;
+    bool bLoaded=false;
+};
+
+// Shared immutable sample bank (thread-safe read on audio thread, zero runtime allocation).
+struct FSampleBank
+{
+    static constexpr int32 Gt3OnCount=5;
+    static constexpr int32 Gt3OffCount=3;
+
+    FSample Gt3On[Gt3OnCount];     // 1450, 2800, 4400, 6200, 7800 RPM
+    FSample Gt3Off[Gt3OffCount];   // 2600, 4800, 7200 RPM
+    FSample Gt3Gearbox;
+    FSample Gt3UpshiftBark;
+    FSample Gt3DownshiftBlip;
+    FSample Gt3ExhaustPop;
+
+    FSample EvInverterLow;
+    FSample EvMotorHigh;
+    FSample EvRegenWhine;
+    FSample EvTorqueSurge;
+
+    FSample TrackTireRoll;
+    FSample TrackTireScrub;
+    FSample TrackTireSqueal;
+    FSample TrackKerbRumble;
+    FSample TrackGrassTurf;
+    FSample TrackGravelLoose;
+    FSample TrackAeroWind;
+    FSample TrackBrakeBite;
+
+    int32 LoadedCount=0;
+    int32 ExpectedCount=24;
+
+    static TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Get();
+    bool IsComplete() const { return LoadedCount == ExpectedCount; }
+};
+
+// Sample-driven multi-profile stereo racing voice. Fixed-size state only:
+// no allocation or locking happens inside Render.
 class FVoice
 {
 public:
@@ -58,70 +111,75 @@ public:
     int32 GetGear() const { return State.Gear; }
     float GetShiftCut() const { return Cut; }
     float GetLimiterCut() const { return LimiterCut; }
+    EVehicleProfile GetProfile() const { return State.Profile; }
+    bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
 
 private:
-    static constexpr int32 ExhaustModes=7;
-    static constexpr int32 IntakeModes=5;
     static constexpr int32 ReflectSize=4096;
+    static constexpr int32 MaxOneShots=6;
+
+    struct FOneShot
+    {
+        const FSample* Sample=nullptr;
+        double Cursor=0.0;
+        float Pitch=1.0f;
+        float Gain=0.0f;
+        bool bActive=false;
+    };
 
     float Noise();
-    void Fire(int32 Bank);
-    void EngineSample(float N, float& OutL, float& OutR);
-    void RoadSample(float NL, float NR, float& OutL, float& OutR);
-    float WindSample(int32 Side, float N);
+    void TriggerOneShot(const FSample& Sample, float Pitch, float Gain);
+    void RenderOneShots(float& OutL, float& OutR);
+    void Gt3EngineSample(float& OutL, float& OutR);
+    void EvPowertrainSample(float& OutL, float& OutR);
+    void RoadSample(float& OutL, float& OutR);
+    void WindSample(float& OutL, float& OutR);
     void Mix(float* Stereo);
     void SelectGear(const FFrame& Target);
 
+    TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Bank;
     FFrame State;
-    float Rate, Dt, Fast, Slow, Release;
+    float Rate, Dt, Fast, Slow;
     uint32 Random=0x952ce931;
 
-    // Firing phases and per-bank combustion pulse state.
-    float BankPhase[2]={0.f,.5f};
-    float BankGain[2]={1.f,1.f}, BankAttack[2]={.012f,.012f};
-    float BankInvW[2]={7.f,7.f}, BankEndD[2]={0.f,0.f}, BankNorm[2]={1.f,1.f};
-    int32 NextCyl[2]={0,1};
-    float CylinderJitter=0.f, Wander=0.f;
+    // Loop playback cursors (double precision for drift-free long sessions).
+    double Gt3OnPos[FSampleBank::Gt3OnCount]={};
+    double Gt3OffPos[FSampleBank::Gt3OffCount]={};
+    double Gt3GearboxPos=0.0;
 
-    // Drive envelopes and one-shot triggers.
-    float ShiftTime=0, Cut=0, Blip=0, Lift=0;
-    float PopEnv=0, PopSnap=0;
-    float ClunkEnv=0, ClunkHi=0, ClunkPhase=0, ClunkPitch=150.f;
-    bool bCutEngaged=false;
-    float BlowEnv=0, BlowPhase=0;
-    float TurboPhase=0, WhinePhase=0;
-    float ValveEnv=0, ValvePhase1=0, ValvePhase2=0;
-    float LimiterPhase=0, LimiterCut=0;
-    bool bLimiterCutting=false;
-    float Overrun=0, LoadSmooth=0;
+    double EvLowPos=0.0;
+    double EvHighPos=0.0;
+    double EvRegenPos=0.0;
+    double EvTorquePos=0.0;
+
+    double TireRollPos=0.0;
+    double TireScrubPos=0.0;
+    double TireSquealPos=0.0;
+    double KerbPos=0.0;
+    double GrassPos=0.0;
+    double GravelPos=0.0;
+    double WindPos=0.0;
+    double BrakePos=0.0;
+
+    FOneShot OneShots[MaxOneShots]={};
+
+    // Drive envelopes and event detectors.
+    float ShiftTime=0.f, Cut=0.f, Blip=0.f, Lift=0.f;
+    float Overrun=0.f, LoadSmooth=0.f;
     float RawTach=950.f, RawThrottle=0.f;
-    float ValveDecay=0, PopDecay=0, PopSnapDecay=0, ClunkDecay=0, ClunkHiDecay=0;
-    float BlowDecay=0, DcCoef=0, RefCoef=0;
+    float LimiterPhase=0.f, LimiterCut=0.f;
+    float PopCooldown=0.f;
+    float GustPhase=0.f;
+    bool bLimiterCutting=false;
+    bool bCutEngaged=false;
+    bool bBlipEngaged=false;
 
-    // Exhaust, induction, mechanical, turbo and transient filters.
-    FBand ExhaustA[ExhaustModes], ExhaustB[ExhaustModes];
-    FBand SubBand;
-    FBand IntakeBand[IntakeModes];
-    FBand IntakeAir[2];
-    FBand ExhaustAir[3];
-    FBand ValveBand[2];
-    FBand PopLow, PopMid, PopHigh;
-    FBand BlowBand[2];
-    FBand SpoolBand;
-    FBand ClunkBand[2];
-
-    // Short open-track reflection taps and bus conditioning.
+    // Perspective / presence shaping and short open-track reflections.
+    float HoodLpL=0.f, HoodLpR=0.f;
+    float HoodLpCoef=0.f;
     float Reflect[ReflectSize]={};
     int32 ReflectCursor=0;
-    float RefLpL=0, RefLpR=0, DcLpL=0, DcLpR=0, DcOutL=0, DcOutR=0;
-
-    // Road, tyre, kerb and wind layers.
-    float KerbPhase=0, Stone=0, SkidPhase=0, SkidPhase2=0, Flutter=0;
-    FBand TreadLow, Tread, TreadL, TreadR, TreadHissL, TreadHissR;
-    FBand Drumming, GrassRustle, Gravel, GravelHi;
-    FBand RibsLow, Ribs, RibsHi;
-    FBand Rubber, Rubber2, SquealNoiseBand;
-    FBand BrakeBand, BrakeHiss;
-    FBand Air[2], AirMid[2], Hiss[2], AirHigh[2], Gust;
+    float RefLpL=0.f, RefLpR=0.f, RefCoef=0.f;
+    float DcLpL=0.f, DcLpR=0.f, DcOutL=0.f, DcOutR=0.f, DcCoef=0.f;
 };
 }

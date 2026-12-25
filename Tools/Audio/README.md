@@ -1,8 +1,25 @@
 # Audio QA tools
 
-The driving sound is synthesized in `Source/UnrealTour/Audio/TourSound.*` and
-played through one `AudioMixer` stereo synth (`UTourAudioComponent`). No
-sample assets are used.
+The driving sound is rendered by a sample-driven, multi-profile DSP engine in
+`Source/UnrealTour/Audio/TourSound.*` and played through one `AudioMixer`
+stereo synth (`UTourAudioComponent`). Processed 48 kHz stereo PCM samples live
+in `Content/Audio/Samples/` and are built/validated by:
+
+```powershell
+mise exec -- python Tools/Audio/BuildAudioBank.py
+```
+
+Vehicle profiles:
+- **Huracán GT3 EVO2 (`GT3_V10`)**: 5-band on-throttle + 3-band off-throttle
+  seamless V10 loops (derived from CC BY 3.0 Huracán 5.2L V10 recordings, see
+  `CREDITS.md`), straight-cut sequential gearbox whine, crisp upshift
+  ignition-cut bark, downshift auto-blip, and overrun exhaust pops.
+- **Xiaomi SU7 Ultra (`EV_SU7Ultra`)**: multi-harmonic 800V SiC inverter hum,
+  high-speed tri-motor rotor whine, electromagnetic torque surge, and
+  regenerative braking pitch/timbre shift.
+- **Shared track & chassis layers**: asphalt tire roll, progressive tire scrub,
+  high-slip tire squeal, speed-locked serrated kerb rumble, off-track
+  grass/gravel, aerodynamic wind rush, and race brake disc bite.
 
 ## Regenerate deterministic renders
 
@@ -17,6 +34,8 @@ stereo WAVs to `Saved/AudioEvidence/Latest/` (also run by `Check.cmd`):
 - `Engine_SteadyRpm.wav`: 2000/4000/6200/8000 rpm full-load steps for timbre.
 - `Mix_GT_Demo.wav`: 24 s scripted lap excerpt with tyres, kerb, reverb,
   hood/far perspectives, overrun, braking and idle.
+- `EV_SU7_Sweep.wav`: 12 s Xiaomi SU7 Ultra tri-motor acceleration sweep and
+  regenerative braking deceleration.
 
 The engine-only stems mute wind, tyres and road; `Mix_GT_Demo` keeps the full
 mix. Run from the repository root after `Build.cmd`:

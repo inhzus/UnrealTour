@@ -1,27 +1,23 @@
 #include "TourSound.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 namespace TourSound
 {
 namespace
 {
-float Unit(float X) { return FMath::Clamp(X,0.f,1.f); }
+constexpr float Gt3OnRpms[FSampleBank::Gt3OnCount]={1450.f, 2800.f, 4400.f, 6200.f, 7800.f};
+constexpr float Gt3OffRpms[FSampleBank::Gt3OffCount]={2600.f, 4800.f, 7200.f};
 
-float Limit(float X)
+FORCEINLINE float Unit(float X) { return FMath::Clamp(X,0.f,1.f); }
+
+FORCEINLINE float Limit(float X)
 {
     return X/FMath::Sqrt(1.f+X*X);
 }
 
-// Rational tanh approximation, accurate to about 1e-3 on [-3, 3] and free of
-// libm calls on the audio thread.
-float FastTanh(float X)
-{
-    X=FMath::Clamp(X,-3.f,3.f);
-    const float X2=X*X;
-    return X*(27.f+X2)/(27.f+9.f*X2);
-}
-
 // Transparent below 0.40 full scale and smoothly rounded to a 0.47 ceiling.
-float SoftCeil(float X)
+FORCEINLINE float SoftCeil(float X)
 {
     const float A=FMath::Abs(X);
     if (A<=.40f) return X;
@@ -29,10 +25,156 @@ float SoftCeil(float X)
     return X<0.f ? -Y : Y;
 }
 
-float Wrap(float Phase)
+// 4-point Catmull-Rom / cubic Hermite interpolation on a circular stereo loop.
+FORCEINLINE void SampleLoopCubic(const FSample& S, double& Cursor, double Step, float& OutL, float& OutR)
 {
-    return Phase-FMath::FloorToFloat(Phase);
+    if (!S.bLoaded || S.NumFrames<4)
+    {
+        OutL=0.f;
+        OutR=0.f;
+        return;
+    }
+    const int32 N=S.NumFrames;
+    Cursor+=Step;
+    if (Cursor>=double(N)) Cursor=FMath::Fmod(Cursor,double(N));
+    else if (Cursor<0.0) Cursor+=double(N);
+
+    const int32 I1=int32(Cursor);
+    const float T=float(Cursor-double(I1));
+    const int32 I0=(I1==0) ? (N-1) : (I1-1);
+    const int32 I2=(I1+1>=N) ? 0 : (I1+1);
+    const int32 I3=(I2+1>=N) ? 0 : (I2+1);
+
+    const float T2=T*T;
+    const float T3=T2*T;
+    const float* L=S.Left.GetData();
+    const float* R=S.Right.GetData();
+
+    auto Interp=[&](const float* P)->float
+    {
+        const float Y0=P[I0], Y1=P[I1], Y2=P[I2], Y3=P[I3];
+        const float A=-.5f*Y0+1.5f*Y1-1.5f*Y2+.5f*Y3;
+        const float B=Y0-2.5f*Y1+2.f*Y2-.5f*Y3;
+        const float C=-.5f*Y0+.5f*Y2;
+        return ((A*T+B)*T+C)*T+Y1;
+    };
+    OutL=Interp(L);
+    OutR=Interp(R);
 }
+
+bool LoadWav16(const FString& Path, FSample& Out)
+{
+    TArray<uint8> Bytes;
+    if (!FFileHelper::LoadFileToArray(Bytes,*Path) || Bytes.Num()<44) return false;
+    auto U16=[&](int32 At)->uint16 { return uint16(Bytes[At])|(uint16(Bytes[At+1])<<8); };
+    auto U32=[&](int32 At)->uint32
+    {
+        return uint32(Bytes[At])|(uint32(Bytes[At+1])<<8)|(uint32(Bytes[At+2])<<16)|(uint32(Bytes[At+3])<<24);
+    };
+    if (U32(0)!=0x46464952u || U32(8)!=0x45564157u) return false; // RIFF / WAVE
+
+    int32 Channels=0, Rate=48000, Bits=0;
+    int32 DataOffset=-1, DataSize=0;
+    int32 Pos=12;
+    while (Pos+8<=Bytes.Num())
+    {
+        const uint32 Id=U32(Pos);
+        const uint32 Size=U32(Pos+4);
+        Pos+=8;
+        if (Pos+int32(Size)>Bytes.Num()) break;
+        if (Id==0x20746d66u && Size>=16) // fmt
+        {
+            const uint16 Format=U16(Pos);
+            if (Format!=1) return false; // PCM only
+            Channels=U16(Pos+2);
+            Rate=int32(U32(Pos+4));
+            Bits=U16(Pos+14);
+        }
+        else if (Id==0x61746164u) // data
+        {
+            DataOffset=Pos;
+            DataSize=int32(Size);
+        }
+        Pos+=int32(Size)+(Size&1);
+    }
+    if (DataOffset<0 || Bits!=16 || (Channels!=1 && Channels!=2) || Rate<8000) return false;
+    const int32 FrameBytes=Channels*2;
+    const int32 Frames=DataSize/FrameBytes;
+    if (Frames<16) return false;
+
+    Out.SampleRate=Rate;
+    Out.NumFrames=Frames;
+    Out.Left.SetNumUninitialized(Frames);
+    Out.Right.SetNumUninitialized(Frames);
+    const int16* Pcm=reinterpret_cast<const int16*>(Bytes.GetData()+DataOffset);
+    constexpr float Inv=1.f/32768.f;
+    if (Channels==2)
+    {
+        for (int32 I=0; I<Frames; ++I)
+        {
+            Out.Left[I]=float(Pcm[I*2])*Inv;
+            Out.Right[I]=float(Pcm[I*2+1])*Inv;
+        }
+    }
+    else
+    {
+        for (int32 I=0; I<Frames; ++I)
+        {
+            const float V=float(Pcm[I])*Inv;
+            Out.Left[I]=V;
+            Out.Right[I]=V;
+        }
+    }
+    Out.bLoaded=true;
+    return true;
+}
+
+TSharedRef<const FSampleBank, ESPMode::ThreadSafe> BuildSampleBank()
+{
+    TSharedRef<FSampleBank, ESPMode::ThreadSafe> B=MakeShared<FSampleBank, ESPMode::ThreadSafe>();
+    const FString Dir=FPaths::Combine(FPaths::ProjectContentDir(),TEXT("Audio"),TEXT("Samples"));
+    auto Load=[&](const TCHAR* Name, FSample& Dest)
+    {
+        if (LoadWav16(FPaths::Combine(Dir,Name),Dest)) ++B->LoadedCount;
+    };
+
+    Load(TEXT("gt3_v10_on_1450.wav"), B->Gt3On[0]);
+    Load(TEXT("gt3_v10_on_2800.wav"), B->Gt3On[1]);
+    Load(TEXT("gt3_v10_on_4400.wav"), B->Gt3On[2]);
+    Load(TEXT("gt3_v10_on_6200.wav"), B->Gt3On[3]);
+    Load(TEXT("gt3_v10_on_7800.wav"), B->Gt3On[4]);
+
+    Load(TEXT("gt3_v10_off_2600.wav"), B->Gt3Off[0]);
+    Load(TEXT("gt3_v10_off_4800.wav"), B->Gt3Off[1]);
+    Load(TEXT("gt3_v10_off_7200.wav"), B->Gt3Off[2]);
+
+    Load(TEXT("gt3_gearbox_whine.wav"),  B->Gt3Gearbox);
+    Load(TEXT("gt3_upshift_bark.wav"),   B->Gt3UpshiftBark);
+    Load(TEXT("gt3_downshift_blip.wav"), B->Gt3DownshiftBlip);
+    Load(TEXT("gt3_exhaust_pop.wav"),    B->Gt3ExhaustPop);
+
+    Load(TEXT("ev_su7_inverter_low.wav"), B->EvInverterLow);
+    Load(TEXT("ev_su7_motor_high.wav"),   B->EvMotorHigh);
+    Load(TEXT("ev_su7_regen_whine.wav"),  B->EvRegenWhine);
+    Load(TEXT("ev_su7_torque_surge.wav"), B->EvTorqueSurge);
+
+    Load(TEXT("track_tire_roll.wav"),    B->TrackTireRoll);
+    Load(TEXT("track_tire_scrub.wav"),   B->TrackTireScrub);
+    Load(TEXT("track_tire_squeal.wav"),  B->TrackTireSqueal);
+    Load(TEXT("track_kerb_rumble.wav"),  B->TrackKerbRumble);
+    Load(TEXT("track_grass_turf.wav"),   B->TrackGrassTurf);
+    Load(TEXT("track_gravel_loose.wav"), B->TrackGravelLoose);
+    Load(TEXT("track_aero_wind.wav"),    B->TrackAeroWind);
+    Load(TEXT("track_brake_bite.wav"),   B->TrackBrakeBite);
+
+    return B;
+}
+}
+
+TSharedRef<const FSampleBank, ESPMode::ThreadSafe> FSampleBank::Get()
+{
+    static TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Instance=BuildSampleBank();
+    return Instance;
 }
 
 void FRoad::AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight, float SlipRatio)
@@ -46,6 +188,7 @@ void FRoad::AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEd
     const float Demand=SlipRatio>=0.f ? .38f*LongSlip : .30f*FMath::SmoothStep(.68f,1.f,Brake);
     Contact+=Weight;
     Turf+=Weight*Soft;
+    TurfSlip+=Weight*Soft*FMath::SmoothStep(.025f,.22f,AbsSlip);
     Loose+=Weight*FMath::SmoothStep(320.f,650.f,BeyondEdgeCm);
     Kerb+=Weight*KerbWeight;
     Scrub+=Weight*Unit(Lateral+Demand)*(1.f-Soft);
@@ -62,80 +205,20 @@ void FBand::Tune(float Rate, float Hz, float Q)
 }
 
 FVoice::FVoice(float SampleRate)
-    : Rate(FMath::Max(SampleRate,8000.f)), Dt(1.f/Rate),
-      Fast(1.f-FMath::Exp(-Dt*140.f)), Slow(1.f-FMath::Exp(-Dt*24.f)), Release(FMath::Exp(-Dt*220.f))
+    : Bank(FSampleBank::Get()),
+      Rate(FMath::Max(SampleRate,8000.f)),
+      Dt(1.f/Rate),
+      Fast(1.f-FMath::Exp(-Dt*140.f)),
+      Slow(1.f-FMath::Exp(-Dt*26.f))
 {
-    State.Master=0;
-    ValveDecay=FMath::Exp(-Dt*240.f);
-    PopDecay=FMath::Exp(-Dt*46.f);
-    PopSnapDecay=FMath::Exp(-Dt*210.f);
-    ClunkDecay=FMath::Exp(-Dt*42.f);
-    ClunkHiDecay=FMath::Exp(-Dt*160.f);
-    BlowDecay=FMath::Exp(-Dt*10.f);
+    State.Master=0.f;
     DcCoef=1.f-FMath::Exp(-2.f*UE_PI*22.f*Dt);
-    RefCoef=1.f-FMath::Exp(-2.f*UE_PI*3800.f*Dt);
+    RefCoef=1.f-FMath::Exp(-2.f*UE_PI*3600.f*Dt);
+    HoodLpCoef=1.f-FMath::Exp(-2.f*UE_PI*1800.f*Dt);
 
-    static constexpr float ExFreqA[ExhaustModes]={86,172,330,610,1150,2150,3900};
-    static constexpr float ExFreqB[ExhaustModes]={99,194,372,695,1310,2430,4400};
-    static constexpr float ExQ[ExhaustModes]={1.25f,1.35f,1.45f,1.55f,1.65f,1.45f,1.15f};
-    for (int32 I=0; I<ExhaustModes; ++I)
-    {
-        ExhaustA[I].Tune(Rate,ExFreqA[I],ExQ[I]);
-        ExhaustB[I].Tune(Rate,ExFreqB[I],ExQ[I]);
-    }
-    SubBand.Tune(Rate,58,1.1f);
-
-    static constexpr float InFreq[IntakeModes]={240,470,880,1550,2600};
-    static constexpr float InQ[IntakeModes]={1.10f,1.35f,1.45f,1.35f,1.05f};
-    for (int32 I=0; I<IntakeModes; ++I) IntakeBand[I].Tune(Rate,InFreq[I],InQ[I]);
-    IntakeAir[0].Tune(Rate,900,.55f);
-    IntakeAir[1].Tune(Rate,2500,.65f);
-    ExhaustAir[0].Tune(Rate,500,.70f);
-    ExhaustAir[1].Tune(Rate,1650,.80f);
-    ExhaustAir[2].Tune(Rate,3900,.90f);
-    ValveBand[0].Tune(Rate,1200,1.35f);
-    ValveBand[1].Tune(Rate,2700,1.25f);
-    PopLow.Tune(Rate,120,.9f);
-    PopMid.Tune(Rate,620,1.1f);
-    PopHigh.Tune(Rate,2600,1.4f);
-    BlowBand[0].Tune(Rate,3000,1.1f);
-    BlowBand[1].Tune(Rate,5600,1.0f);
-    SpoolBand.Tune(Rate,2200,.8f);
-    ClunkBand[0].Tune(Rate,1800,1.2f);
-    ClunkBand[1].Tune(Rate,4200,1.2f);
-
-    TreadLow.Tune(Rate,110,1.0f);
-    Tread.Tune(Rate,420,.80f);
-    TreadL.Tune(Rate,690,.85f);
-    TreadR.Tune(Rate,760,.85f);
-    TreadHissL.Tune(Rate,1900,.65f);
-    TreadHissR.Tune(Rate,2200,.65f);
-    Drumming.Tune(Rate,89,2.0f);
-    GrassRustle.Tune(Rate,1300,.80f);
-    Gravel.Tune(Rate,2750,1.45f);
-    GravelHi.Tune(Rate,4600,1.2f);
-    RibsLow.Tune(Rate,95,1.2f);
-    Ribs.Tune(Rate,620,1.5f);
-    RibsHi.Tune(Rate,2300,1.2f);
-    Rubber.Tune(Rate,1200,4.0f);
-    Rubber2.Tune(Rate,880,5.0f);
-    SquealNoiseBand.Tune(Rate,1650,1.0f);
-    BrakeBand.Tune(Rate,1450,2.4f);
-    BrakeHiss.Tune(Rate,3400,.90f);
-    Air[0].Tune(Rate,205,.55f);
-    Air[1].Tune(Rate,225,.55f);
-    AirMid[0].Tune(Rate,620,.60f);
-    AirMid[1].Tune(Rate,680,.60f);
-    Hiss[0].Tune(Rate,2050,.65f);
-    Hiss[1].Tune(Rate,2300,.65f);
-    AirHigh[0].Tune(Rate,5100,.60f);
-    AirHigh[1].Tune(Rate,5500,.60f);
-    Gust.Tune(Rate,3.5f,.65f);
-
-    // Seed per-bank pulse parameters so the voice is ready on the first sample.
-    Fire(0);
-    Fire(1);
-    ValveEnv=PopEnv=PopSnap=0.f;
+    // Offset initial loop phases slightly so layers never align mechanically.
+    for (int32 I=0; I<FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I]=double(I*1733);
+    for (int32 I=0; I<FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I]=double(I*2111);
 }
 
 float FVoice::Noise()
@@ -146,92 +229,85 @@ float FVoice::Noise()
     return float(Random>>8)*(1.f/8388608.f)-1.f;
 }
 
+void FVoice::TriggerOneShot(const FSample& Sample, float Pitch, float Gain)
+{
+    if (!Sample.bLoaded || Sample.NumFrames<16 || Gain<=.001f) return;
+    int32 Slot=0;
+    double BestCursor=-1.0;
+    for (int32 I=0; I<MaxOneShots; ++I)
+    {
+        if (!OneShots[I].bActive) { Slot=I; break; }
+        if (OneShots[I].Cursor>BestCursor) { BestCursor=OneShots[I].Cursor; Slot=I; }
+    }
+    OneShots[Slot]={&Sample, 0.0, FMath::Clamp(Pitch,.5f,2.0f), Gain, true};
+}
+
+void FVoice::RenderOneShots(float& OutL, float& OutR)
+{
+    OutL=0.f;
+    OutR=0.f;
+    for (int32 I=0; I<MaxOneShots; ++I)
+    {
+        FOneShot& OS=OneShots[I];
+        if (!OS.bActive || !OS.Sample) continue;
+        const FSample& S=*OS.Sample;
+        const int32 Idx=int32(OS.Cursor);
+        if (Idx>=S.NumFrames-1)
+        {
+            OS.bActive=false;
+            continue;
+        }
+        const float Frac=float(OS.Cursor-double(Idx));
+        const float L=S.Left[Idx]+Frac*(S.Left[Idx+1]-S.Left[Idx]);
+        const float R=S.Right[Idx]+Frac*(S.Right[Idx+1]-S.Right[Idx]);
+        OutL+=L*OS.Gain;
+        OutR+=R*OS.Gain;
+        OS.Cursor+=double(OS.Pitch)*(double(S.SampleRate)/double(Rate));
+    }
+}
+
 void FVoice::SelectGear(const FFrame& Target)
 {
-    // Signed forward speed and shift hysteresis are resolved by the dash.
-    // Lateral speed belongs to the wind and tire mix, never the gearbox.
     const int32 Next=Target.Gear;
-    if (Next!=State.Gear && Next>0 && State.Gear>0)
+    if (State.Profile==EVehicleProfile::GT3_V10 && Next!=State.Gear && Next>0 && State.Gear>0)
     {
         ShiftTime=.135f;
-        Blip=Next<State.Gear ? 1.f : 0.f;
-        ClunkEnv=Next<State.Gear ? 1.15f : .95f;
-        ClunkHi=1.f;
-        ClunkPhase=0.f;
-        ClunkPitch=Next<State.Gear ? 124.f : 158.f;
-        if (State.Throttle>.35f) BlowEnv=FMath::Max(BlowEnv,.45f*State.Throttle);
+        const bool bDown=Next<State.Gear;
+        if (!Target.bPhysicsGearbox)
+        {
+            Blip=bDown ? 1.f : 0.f;
+            if (bDown)
+                TriggerOneShot(Bank->Gt3DownshiftBlip, .94f+.10f*Unit(State.Rpm/8600.f), .72f);
+            else
+                TriggerOneShot(Bank->Gt3UpshiftBark, .95f+.12f*Unit(State.Throttle), .78f);
+        }
     }
     State.Gear=Next;
 }
 
-void FVoice::Fire(int32 Bank)
+void FVoice::Gt3EngineSample(float& OutL, float& OutR)
 {
-    static constexpr float Balance[6]={1.07f,.93f,1.02f,.94f,1.06f,.98f};
-    const int32 C=NextCyl[Bank];
-    NextCyl[Bank]=(C+2)%6;
-    const float Rpm=State.Rpm;
-    const float Load=Unit(State.Throttle*(.86f+.22f*State.ForwardG)+.72f*Blip);
-    CylinderJitter=Noise();
-    float Var=1.f+.035f*Noise();
-    if (Rpm<1900.f)
-    {
-        const float M=Noise();
-        if (M>.52f) Var*=.80f+.24f*(M-.52f);
-    }
-    if (Overrun>.08f) Var*=.84f+.30f*Noise();
-    if (Cut>.15f) Var*=.34f+.26f*Noise();
-    if (LimiterCut>.1f) Var*=.30f;
-    BankGain[Bank]=FMath::Clamp(Balance[C]*Var,.22f,1.5f);
-    const float Width=FMath::Clamp((.085f+.105f*Load)*(1.f+.07f*Noise()),.055f,.26f);
-    BankInvW[Bank]=1.f/Width;
-    BankEndD[Bank]=FMath::Exp(-1.f/Width);
-    BankNorm[Bank]=1.f/FMath::Max(1.f-BankEndD[Bank],.05f);
-    const float Sharp=FMath::Clamp(.012f-.0000007f*Rpm,.006f,.012f);
-    BankAttack[Bank]=Sharp*(Bank==0 ? .90f : 1.05f)*(1.f+.18f*Noise());
-
-    // Every firing opens and closes valves; a small percentage become overrun
-    // pops or rev-limiter backfires.
-    ValveEnv=FMath::Max(ValveEnv,.55f+.45f*Noise());
-    if (Overrun>.12f && State.Throttle<.22f)
-    {
-        const float PopRate=(.007f+.015f*Overrun)*(1.f+.5f*Lift);
-        if (Noise()>1.f-PopRate)
-        {
-            PopEnv=FMath::Max(PopEnv,.55f+.45f*Noise());
-            PopSnap=FMath::Max(PopSnap,.65f+.35f*Noise());
-        }
-    }
-    if (LimiterCut>.55f && Noise()>.72f)
-    {
-        PopEnv=FMath::Max(PopEnv,.5f+.3f*Noise());
-        PopSnap=FMath::Max(PopSnap,.8f);
-    }
-}
-
-void FVoice::EngineSample(float N, float& OutL, float& OutR)
-{
-    const float Rpm=State.Rpm;
-    const float Rev=Unit((Rpm-950.f)/7250.f);
+    const float Rpm=FMath::Clamp(State.Rpm,900.f,9200.f);
+    const float Rev=Unit((Rpm-1200.f)/7400.f);
     const float Thr=Unit(State.Throttle);
-    Wander+=Slow*(CylinderJitter-Wander);
-    const float FireRpm=FMath::Max(650.f,Rpm+Wander*(Rpm<1700.f ? 48.f : 16.f));
-    const float TargetLoad=Unit(Thr*(.86f+.22f*State.ForwardG)+.72f*Blip);
+    const float TargetLoad=Unit(Thr*(.88f+.20f*FMath::Max(State.ForwardG,0.f))+.78f*Blip);
     LoadSmooth+=Slow*(TargetLoad-LoadSmooth);
-    const float OverrunWant=Unit((Rev-.10f)*1.8f)*Unit(1.f-4.f*Thr);
+    const float OverrunWant=Unit((Rev-.12f)*1.9f)*Unit(1.f-3.8f*Thr);
     Overrun+=Slow*(OverrunWant-Overrun);
+    const float RateScale=48000.f/Rate;
 
-    // Hard ignition-cut limiter with a short on/off cycle and edge backfires.
+    // Hard ignition-cut limiter (physics-driven on GT3, presentation fallback on legacy).
     const bool bLimWant=State.bPhysicsGearbox ? State.bPhysicsLimiter :
         (RawTach>=State.RedlineRpm-120.f && RawThrottle>.55f);
     if (bLimWant)
     {
-        LimiterPhase+=Dt*(15.f+8.f*Rev);
+        LimiterPhase+=Dt*(16.f+7.f*Rev);
         if (LimiterPhase>=1.f) LimiterPhase-=1.f;
-        const bool bCut=LimiterPhase<.52f;
-        if (bCut!=bLimiterCutting)
+        const bool bCut=LimiterPhase<.50f;
+        if (bCut!=bLimiterCutting && PopCooldown<=0.f)
         {
-            if (bLimiterCutting && !bCut) { PopEnv=FMath::Max(PopEnv,.9f); PopSnap=1.f; }
-            else if (!bLimiterCutting && bCut) { PopEnv=FMath::Max(PopEnv,.55f); PopSnap=.75f; }
+            TriggerOneShot(Bank->Gt3ExhaustPop, 1.05f+.12f*Noise(), .65f);
+            PopCooldown=.065f;
         }
         bLimiterCutting=bCut;
     }
@@ -242,160 +318,148 @@ void FVoice::EngineSample(float N, float& OutL, float& OutR)
     }
     LimiterCut+=Fast*((bLimiterCutting ? 1.f : 0.f)-LimiterCut);
 
-    // Per-bank 4-stroke combustion pulse rate: (CylindersPerBank / 2) * (RPM / 60).
-    // [Real] Huracan GT3 5.2L V10: 5 cyl/bank -> RPM/24 Hz; 6-cyl racing voice: 3 cyl/bank -> RPM/40 Hz.
-    constexpr float V10BankDivisor=24.f;
-    constexpr float SixBankDivisor=40.f;
-    const float PulseRate=FireRpm*Dt/(State.bPhysicsGearbox ? V10BankDivisor : SixBankDivisor);
-    float Raw[2];
-    for (int32 B=0; B<2; ++B)
-    {
-        BankPhase[B]+=PulseRate;
-        if (BankPhase[B]>=1.f)
-        {
-            BankPhase[B]-=1.f;
-            Fire(B);
-        }
-        const float P=BankPhase[B];
-        const float Attack=P/(P+BankAttack[B]);
-        const float Tail=FMath::Max(FMath::Exp(-P*BankInvW[B])-BankEndD[B],0.f)*BankNorm[B];
-        Raw[B]=Attack*Tail*BankGain[B];
-    }
-    const float Drive=1.25f+2.1f*LoadSmooth+.85f*Rev;
-    const float Bias=.17f*Drive;
-    const float Rest=FastTanh(-Bias);
-    float Shape[2];
-    for (int32 B=0; B<2; ++B)
-    {
-        const float X=Raw[B]*Drive;
-        Shape[B]=FastTanh(X+.10f*X*X-Bias)-Rest;
-    }
-
-    // Two three-into-one exhaust banks with slightly different pipe resonances.
-    static constexpr float ExWeight[ExhaustModes]={.45f,.82f,.94f,.94f,1.18f,1.14f,.62f};
-    float ExA=0.f, ExB=0.f;
-    // The exhaust gets leaner in the lows and much brighter in the upper
-    // resonances as the engine climbs toward redline.
-    const float TiltLow=.96f-.16f*Rev;
-    const float TiltMid=.94f+.18f*Rev;
-    const float TiltHigh=.90f+.80f*Rev;
-    for (int32 I=0; I<ExhaustModes; ++I)
-    {
-        const float W=ExWeight[I]*(I<3 ? TiltLow : I==3 ? TiltMid : TiltHigh);
-        ExA+=W*ExhaustA[I].Tick(Shape[0]);
-        ExB+=W*ExhaustB[I].Tick(Shape[1]);
-    }
-    const float Sub=SubBand.Tick(.5f*(Shape[0]+Shape[1]));
-
-    // Firing-order reinforcement keeps the note locked to RPM.
-    const float FP=Wrap(BankPhase[0]*2.f);
-    const float FireTone=FMath::Sin(2.f*UE_PI*FP);
-    const float Fire2=FMath::Sin(4.f*UE_PI*FP);
-    const float Half0=FMath::Sin(2.f*UE_PI*BankPhase[0]);
-    const float Half1=FMath::Sin(2.f*UE_PI*BankPhase[1]);
-    const float Tone=(.055f*FireTone+.035f*Fire2+.060f*(BankGain[0]*Half0+BankGain[1]*Half1)*.5f)
-        *(.35f+.65f*LoadSmooth);
-
-    // Induction honk and air.
-    const float IntakeExcite=Shape[0]+Shape[1];
-    static constexpr float InWeight[IntakeModes]={.62f,.88f,.94f,.86f,.62f};
-    float Intake=0.f;
-    for (int32 I=0; I<IntakeModes; ++I) Intake+=InWeight[I]*IntakeBand[I].Tick(IntakeExcite);
-    const float AirIn=IntakeAir[0].Tick(N)*.9f+IntakeAir[1].Tick(N)*.7f;
-
-    // Exhaust turbulence, gated by combustion pulses.
-    const float Flow=(.10f+.90f*LoadSmooth)*(.22f+.78f*Rev)*(1.f-.25f*Cut);
-    const float Mod=.78f+.22f*Unit(Raw[0]+Raw[1]);
-    const float ExhAir=(ExhaustAir[0].Tick(N)*.55f+ExhaustAir[1].Tick(N)*.80f+ExhaustAir[2].Tick(N)*.38f)
-        *Flow*Mod;
-
-    // Valve train taps.
-    ValveEnv*=ValveDecay;
-    ValvePhase1+=Dt*(1800.f+400.f*Rev); if (ValvePhase1>=1.f) ValvePhase1-=1.f;
-    ValvePhase2+=Dt*(3300.f+500.f*Rev); if (ValvePhase2>=1.f) ValvePhase2-=1.f;
-    const float ValveTick=ValveEnv*(.65f*FMath::Sin(2.f*UE_PI*ValvePhase1)+.45f*FMath::Sin(2.f*UE_PI*ValvePhase2));
-    const float ValveNoise=ValveBand[0].Tick(N*ValveEnv)+ValveBand[1].Tick(N*.25f*ValveEnv+N*.03f*Rev*LoadSmooth);
-    const float Valves=ValveTick*.75f+ValveNoise*.45f;
-
-    // Straight-cut gear mesh whine.
-    float Whine=0.f;
-    if (State.Gear>0)
-    {
-        const float Teeth=26.f+2.f*FMath::Clamp(State.Gear,1,7);
-        WhinePhase=Wrap(WhinePhase+Dt*(Rpm/60.f)*Teeth);
-        const float S1=FMath::Sin(2.f*UE_PI*WhinePhase);
-        const float S2=FMath::Sin(4.f*UE_PI*WhinePhase);
-        const float GearTone=FMath::Clamp(1.f+.10f*(4-State.Gear),.7f,1.25f);
-        Whine=(S1+.35f*S2)*GearTone*Unit(State.SpeedKph*.05f)*(.35f+.65f*LoadSmooth)*(.3f+.7f*Rev);
-    }
-
-    // Turbo spool and lift-off flutter.
-    const float TurboFreq=1200.f+3900.f*Rev*(.35f+.65f*LoadSmooth);
-    TurboPhase=Wrap(TurboPhase+Dt*TurboFreq);
-    const float TurboTone=(FMath::Sin(2.f*UE_PI*TurboPhase)+.30f*FMath::Sin(4.f*UE_PI*TurboPhase))
-        *LoadSmooth*(.25f+.75f*Rev);
-    const float Spool=SpoolBand.Tick(N)*(.35f+.65f*Rev)*LoadSmooth;
-    BlowEnv*=BlowDecay;
-    BlowPhase=Wrap(BlowPhase+Dt*32.f);
-    const float BlowFlutter=.60f+.40f*FMath::Sin(2.f*UE_PI*BlowPhase);
-    const float Blow=(BlowBand[0].Tick(N)*.85f+BlowBand[1].Tick(N)*.65f)*BlowEnv*BlowFlutter;
-
-    // Overrun pops, afterfires and the shift cut re-engagement bang.
-    PopEnv*=PopDecay;
-    PopSnap*=PopSnapDecay;
-    const float PopSrc=N*PopEnv+.85f*PopSnap;
-    const float Pops=PopLow.Tick(PopSrc)*1.25f+PopMid.Tick(PopSrc)*.95f+PopHigh.Tick(PopSrc*.7f)*.65f;
-    Lift*=1.f-2.9f*Dt;
-
-    // Shift clunk.
-    ClunkEnv*=ClunkDecay;
-    ClunkHi*=ClunkHiDecay;
-    ClunkPhase=Wrap(ClunkPhase+Dt*(ClunkPitch*(1.f+.35f*ClunkEnv)));
-    const float Clunk=ClunkEnv*FMath::Sin(2.f*UE_PI*ClunkPhase)*.8f
-        +ClunkBand[0].Tick(N*ClunkHi)*1.3f+ClunkBand[1].Tick(N*ClunkHi)*.8f;
-
-    if (Cut>.55f) bCutEngaged=true;
-    else if (bCutEngaged && Cut<.32f)
+    // Physics-driven shift cut & auto-blip one-shot triggers.
+    if (Cut>.48f) bCutEngaged=true;
+    else if (bCutEngaged && Cut<.22f)
     {
         bCutEngaged=false;
-        if (Thr>.25f) { PopEnv=FMath::Max(PopEnv,.75f); PopSnap=1.f; }
+        if (State.bPhysicsGearbox)
+            TriggerOneShot(Bank->Gt3UpshiftBark, .94f+.14f*Rev, .82f);
+        else if (Thr>.25f)
+            TriggerOneShot(Bank->Gt3ExhaustPop, .98f+.10f*Noise(), .58f);
     }
 
-    // Layer gain staging. Master remains a post-limiter linear trim.
-    const float Dyn=((1.62f-.65f*FMath::SmoothStep(0.f,.25f,LoadSmooth)+.13f*LoadSmooth)+.12f*Overrun)
-        *(1.f-.66f*Cut)*(1.f-.82f*LimiterCut);
-    const float ExGain=.46f*Dyn;
-    const float SubGain=.34f*Dyn;
-    const float ToneGain=.64f*Dyn;
-    const float ExhaustAirGain=1.00f;
-    const float IntakeGain=.44f*(.35f+.95f*LoadSmooth)*(.70f+.45f*Rev)*(1.f-.45f*Cut);
-    const float IntakeAirGain=.16f*(.06f+.45f*LoadSmooth)*(.25f+.75f*Rev);
-    const float ValveGain=.075f*(.55f+.45f*Rev)*(.70f+.30f*LoadSmooth);
-    const float WhineGain=.020f;
-    const float TurboGain=.016f;
-    const float SpoolGain=.065f;
-    const float BlowGain=.30f;
-    const float PopGain=1.15f;
-    const float ClunkGain=.21f;
+    if (State.bPhysicsGearbox)
+    {
+        if (Blip>.35f && !bBlipEngaged)
+        {
+            bBlipEngaged=true;
+            TriggerOneShot(Bank->Gt3DownshiftBlip, .92f+.14f*Rev, .78f);
+        }
+        else if (Blip<.12f)
+        {
+            bBlipEngaged=false;
+        }
+    }
 
-    const float RearL=ExA*ExGain+Sub*SubGain*.75f+Tone*ToneGain*.60f;
-    const float RearR=ExB*ExGain+Sub*SubGain*.75f+Tone*ToneGain*.60f;
-    const float RearShared=ExhAir*ExhaustAirGain+Pops*PopGain+Sub*SubGain*.25f+Tone*ToneGain*.40f;
-    const float FrontShared=Intake*IntakeGain+AirIn*IntakeAirGain;
-    const float Mechs=Valves*ValveGain+Whine*WhineGain+TurboTone*TurboGain+Spool*SpoolGain
-        +Blow*BlowGain+Clunk*ClunkGain;
+    // Occasional overrun exhaust pops on high-RPM lift-off.
+    PopCooldown=FMath::Max(0.f,PopCooldown-Dt);
+    if (Overrun>.22f && Thr<.18f && PopCooldown<=0.f)
+    {
+        const float Prob=(.65f+2.2f*Overrun+1.6f*Lift)*Dt;
+        if (.5f*(Noise()+1.f)<Prob)
+        {
+            TriggerOneShot(Bank->Gt3ExhaustPop, .86f+.28f*Rev+.08f*Noise(), .42f+.28f*Overrun);
+            PopCooldown=.11f+.14f*FMath::Abs(Noise());
+        }
+    }
+    Lift*=1.f-2.8f*Dt;
 
-    const float Hood=State.Hood, Far=State.Far;
-    const float RearPersp=1.f-.43f*Hood;
-    const float FrontPersp=.77f+.56f*Hood;
-    float L=RearL*RearPersp*.82f+RearR*RearPersp*.28f+RearShared*RearPersp*.62f
-        +(FrontShared+Mechs)*FrontPersp;
-    float R=RearL*RearPersp*.28f+RearR*RearPersp*.82f+RearShared*RearPersp*.62f
-        +(FrontShared+Mechs)*FrontPersp;
+    // 1) Multi-RPM-band ON-THROTTLE 5.2L V10 crossfade (adjacent bands equal-power blend).
+    float OnL=0.f, OnR=0.f;
+    {
+        int32 HiIdx=FSampleBank::Gt3OnCount-1;
+        for (int32 I=0; I<FSampleBank::Gt3OnCount; ++I)
+        {
+            if (Rpm<=Gt3OnRpms[I]) { HiIdx=I; break; }
+        }
+        const int32 LoIdx=FMath::Max(0,HiIdx-1);
+        const float Span=FMath::Max(Gt3OnRpms[HiIdx]-Gt3OnRpms[LoIdx],1.f);
+        const float Alpha=(LoIdx==HiIdx) ? 0.f : Unit((Rpm-Gt3OnRpms[LoIdx])/Span);
+        const float WLo=FMath::Cos(Alpha*.5f*UE_PI);
+        const float WHi=FMath::Sin(Alpha*.5f*UE_PI);
 
-    // Short open-track early reflections: inexpensive, decorrelated per side and
-    // low enough to add depth without smearing the exhaust transient.
-    const float Send=(L+R)*.5f;
+        float L0=0.f, R0=0.f, L1=0.f, R1=0.f;
+        const double Pitch0=double(FMath::Clamp(Rpm/Gt3OnRpms[LoIdx],.55f,1.45f))*double(RateScale);
+        SampleLoopCubic(Bank->Gt3On[LoIdx],Gt3OnPos[LoIdx],Pitch0,L0,R0);
+        if (HiIdx!=LoIdx)
+        {
+            const double Pitch1=double(FMath::Clamp(Rpm/Gt3OnRpms[HiIdx],.55f,1.45f))*double(RateScale);
+            SampleLoopCubic(Bank->Gt3On[HiIdx],Gt3OnPos[HiIdx],Pitch1,L1,R1);
+            OnL=L0*WLo+L1*WHi;
+            OnR=R0*WLo+R1*WHi;
+        }
+        else
+        {
+            OnL=L0;
+            OnR=R0;
+        }
+    }
+
+    // 2) Multi-RPM-band OFF-THROTTLE overrun/deceleration V10 crossfade.
+    float OffL=0.f, OffR=0.f;
+    if (Overrun>.01f || LoadSmooth<.75f)
+    {
+        int32 HiIdx=FSampleBank::Gt3OffCount-1;
+        for (int32 I=0; I<FSampleBank::Gt3OffCount; ++I)
+        {
+            if (Rpm<=Gt3OffRpms[I]) { HiIdx=I; break; }
+        }
+        const int32 LoIdx=FMath::Max(0,HiIdx-1);
+        const float Span=FMath::Max(Gt3OffRpms[HiIdx]-Gt3OffRpms[LoIdx],1.f);
+        const float Alpha=(LoIdx==HiIdx) ? 0.f : Unit((Rpm-Gt3OffRpms[LoIdx])/Span);
+        const float WLo=FMath::Cos(Alpha*.5f*UE_PI);
+        const float WHi=FMath::Sin(Alpha*.5f*UE_PI);
+
+        float L0=0.f, R0=0.f, L1=0.f, R1=0.f;
+        const double Pitch0=double(FMath::Clamp(Rpm/Gt3OffRpms[LoIdx],.55f,1.45f))*double(RateScale);
+        SampleLoopCubic(Bank->Gt3Off[LoIdx],Gt3OffPos[LoIdx],Pitch0,L0,R0);
+        if (HiIdx!=LoIdx)
+        {
+            const double Pitch1=double(FMath::Clamp(Rpm/Gt3OffRpms[HiIdx],.55f,1.45f))*double(RateScale);
+            SampleLoopCubic(Bank->Gt3Off[HiIdx],Gt3OffPos[HiIdx],Pitch1,L1,R1);
+            OffL=L0*WLo+L1*WHi;
+            OffR=R0*WLo+R1*WHi;
+        }
+        else
+        {
+            OffL=L0;
+            OffR=R0;
+        }
+    }
+
+    // Blend ON-throttle load roar vs OFF-throttle hollow overrun.
+    const float OffMix=Unit(Overrun*.88f+(1.f-LoadSmooth)*.28f*Unit((Rpm-1800.f)/2000.f));
+    const float OnWeight=FMath::Cos(OffMix*.5f*UE_PI);
+    const float OffWeight=FMath::Sin(OffMix*.5f*UE_PI);
+
+    // Dynamic envelope: idle is warm & present, full-load redline surges dramatically.
+    const float IdleFloor=.32f+.14f*FMath::SmoothStep(900.f,1800.f,Rpm);
+    const float RpmBuild=.36f+.92f*FMath::Pow(Rev,.85f);
+    const float LoadBoost=.70f+.55f*LoadSmooth;
+    const float CutMul=(1.f-.68f*Cut)*(1.f-.82f*LimiterCut);
+    const float V10Gain=(IdleFloor+RpmBuild*LoadBoost)*CutMul*.78f;
+
+    float EngL=(OnL*OnWeight+OffL*OffWeight)*V10Gain;
+    float EngR=(OnR*OnWeight+OffR*OffWeight)*V10Gain;
+
+    // 3) Straight-cut sequential gearbox whine (authentic GT3 cockpit/race transmission).
+    float GbL=0.f, GbR=0.f;
+    if (State.Gear>0 && State.SpeedKph>4.f)
+    {
+        const float SpeedNorm=Unit(State.SpeedKph/280.f);
+        const float GearRatioFactor=FMath::Clamp(.62f+.085f*float(State.Gear),.65f,1.18f);
+        const float GbPitch=FMath::Clamp((.38f+1.65f*SpeedNorm)*GearRatioFactor,.35f,2.35f);
+        SampleLoopCubic(Bank->Gt3Gearbox,Gt3GearboxPos,double(GbPitch)*double(RateScale),GbL,GbR);
+        // Stronger under load and coasting deceleration, louder inside Hood/cockpit view.
+        const float GbLoad=.32f+.68f*FMath::Max(LoadSmooth,Overrun*.85f);
+        const float GbGain=Unit(State.SpeedKph/28.f)*(.16f+.28f*SpeedNorm)*GbLoad*(1.f+.55f*State.Hood);
+        GbL*=GbGain;
+        GbR*=GbGain;
+    }
+
+    // 4) Crisp shift/overrun one-shots.
+    float ShotL=0.f, ShotR=0.f;
+    RenderOneShots(ShotL,ShotR);
+
+    // Perspective shaping: Hood emphasizes cockpit mechanicals & trims sub-rear boom;
+    // Chase emphasizes rear V10 exhaust roar + slight stereo width.
+    const float RearPersp=1.f-.28f*State.Hood;
+    float L=EngL*RearPersp+GbL+ShotL*(1.f-.20f*State.Hood);
+    float R=EngR*RearPersp+GbR+ShotR*(1.f-.20f*State.Hood);
+
+    // Slight stereo decorrelation + open-track early reflections.
+    const float Send=.5f*(L+R);
     Reflect[ReflectCursor]=Send;
     auto Tap=[&](float Ms)->float
     {
@@ -404,85 +468,211 @@ void FVoice::EngineSample(float N, float& OutL, float& OutR)
         if (Idx<0) Idx+=ReflectSize;
         return Reflect[Idx];
     };
-    const float WetL=.125f*Tap(13.1f)+.100f*Tap(21.7f)+.075f*Tap(33.4f)+.052f*Tap(47.2f);
-    const float WetR=.119f*Tap(15.9f)+.100f*Tap(25.3f)+.075f*Tap(36.8f)+.052f*Tap(51.1f);
+    const float WetL=.13f*Tap(13.1f)+.10f*Tap(21.7f)+.07f*Tap(33.4f)+.05f*Tap(47.2f);
+    const float WetR=.12f*Tap(15.9f)+.10f*Tap(25.3f)+.07f*Tap(36.8f)+.05f*Tap(51.1f);
     if (++ReflectCursor>=ReflectSize) ReflectCursor=0;
     RefLpL+=RefCoef*(WetL-RefLpL);
     RefLpR+=RefCoef*(WetR-RefLpR);
-    const float Wet=(1.f-.58f*Hood)*(1.f+.28f*Far);
-    const float FarRoll=1.f-.08f*Far;
-    L=(L+RefLpL*Wet*FarRoll)*FarRoll;
-    R=(R+RefLpR*Wet*FarRoll)*FarRoll;
-    OutL=L;
-    OutR=R;
+    const float Wet=(1.f-.55f*State.Hood)*(1.f+.30f*State.Far);
+    const float FarRoll=1.f-.12f*State.Far;
+    OutL=(L+RefLpL*Wet*FarRoll)*FarRoll;
+    OutR=(R+RefLpR*Wet*FarRoll)*FarRoll;
 }
 
-void FVoice::RoadSample(float NL, float NR, float& OutL, float& OutR)
+void FVoice::EvPowertrainSample(float& OutL, float& OutR)
+{
+    const float SpeedKph=FMath::Clamp(State.SpeedKph,0.f,360.f);
+    const float SpeedNorm=Unit(SpeedKph/350.f);
+    // Use real tri-motor RPM if provided, otherwise derive smoothly from vehicle speed (27,200 RPM @ 350 km/h).
+    const float MotorRpm=(State.MotorRpm>10.f) ? State.MotorRpm : (SpeedNorm*27200.f);
+    const float MotorNorm=Unit(MotorRpm/27200.f);
+    const float DriveLoad=FMath::Clamp(
+        (State.MotorLoad>.001f) ? State.MotorLoad : (Unit(State.Throttle)*(.35f+.65f*Unit(SpeedKph/18.f))),
+        0.f,1.f);
+    const float RegenLoad=FMath::Clamp(
+        (State.RegenLoad>.001f) ? State.RegenLoad : (Unit(-State.ForwardG*.85f)*Unit(SpeedKph/20.f)),
+        0.f,1.f);
+    LoadSmooth+=Slow*(DriveLoad-LoadSmooth);
+    Overrun+=Slow*(RegenLoad-Overrun);
+    const float RateScale=48000.f/Rate;
+
+    // 1) Low/mid-speed 800V SiC inverter hum (scales smoothly from standstill creep to ~180 km/h).
+    float LowL=0.f, LowR=0.f;
+    const float LowPitch=FMath::Clamp(.42f+1.85f*FMath::Pow(MotorNorm,.75f),.40f,2.35f);
+    SampleLoopCubic(Bank->EvInverterLow,EvLowPos,double(LowPitch)*double(RateScale),LowL,LowR);
+    const float LowPresence=Unit(SpeedKph/6.f)*(1.f-.55f*FMath::SmoothStep(.45f,.95f,MotorNorm));
+    const float LowGain=(.05f+.42f*LowPresence)*(.45f+.55f*FMath::Max(LoadSmooth,Overrun));
+
+    // 2) High-speed tri-motor rotor whine (futuristic Formula-E / hyper-EV harmonic sweep).
+    float HiL=0.f, HiR=0.f;
+    const float HiPitch=FMath::Clamp(.40f+1.95f*FMath::Pow(MotorNorm,.85f),.38f,2.40f);
+    SampleLoopCubic(Bank->EvMotorHigh,EvHighPos,double(HiPitch)*double(RateScale),HiL,HiR);
+    const float HiFade=FMath::SmoothStep(.04f,.35f,MotorNorm);
+    const float HiGain=HiFade*(.28f+.68f*MotorNorm)*(.40f+.75f*LoadSmooth);
+
+    // 3) Electromagnetic torque surge resonance under heavy acceleration (1,330 kW push!).
+    float TqL=0.f, TqR=0.f;
+    const float TqPitch=FMath::Clamp(.50f+1.55f*MotorNorm,.48f,2.10f);
+    SampleLoopCubic(Bank->EvTorqueSurge,EvTorquePos,double(TqPitch)*double(RateScale),TqL,TqR);
+    const float TqGain=LoadSmooth*LoadSmooth*(.18f+.62f*Unit(SpeedKph/25.f));
+
+    // 4) Regenerative braking inverted harmonic whine (unmistakable pitch/timbre shift on lift/brake!).
+    float RgL=0.f, RgR=0.f;
+    const float RgPitch=FMath::Clamp(.52f+1.65f*MotorNorm*(1.f-.08f*Overrun),.45f,2.20f);
+    SampleLoopCubic(Bank->EvRegenWhine,EvRegenPos,double(RgPitch)*double(RateScale),RgL,RgR);
+    const float RgGain=Overrun*Unit(SpeedKph/12.f)*(.55f+.35f*MotorNorm);
+
+    // Subtle EV cabin/chassis readiness hum at zero speed so standstill feels alive, not dead.
+    const float CabinBoost=1.f+.30f*State.Hood;
+    const float FarRoll=1.f-.14f*State.Far;
+    float L=(LowL*LowGain+HiL*HiGain+TqL*TqGain+RgL*RgGain)*CabinBoost;
+    float R=(LowR*LowGain+HiR*HiGain+TqR*TqGain+RgR*RgGain)*CabinBoost;
+
+    // Gentle center-weighted stereo blend keeps tri-motor chorus lush while mono-compatible.
+    const float Mid=.5f*(L+R);
+    const float Side=.5f*(L-R);
+    L=Mid+.35f*Side;
+    R=Mid-.35f*Side;
+
+    // Gentle early reflections for external chase perspective.
+    const float Send=.5f*(L+R);
+    Reflect[ReflectCursor]=Send;
+    auto Tap=[&](float Ms)->float
+    {
+        const int32 D=FMath::Clamp(FMath::RoundToInt(Ms*.001f*Rate),1,ReflectSize-2);
+        int32 Idx=ReflectCursor-D;
+        if (Idx<0) Idx+=ReflectSize;
+        return Reflect[Idx];
+    };
+    const float WetL=.09f*Tap(14.5f)+.06f*Tap(26.0f);
+    const float WetR=.09f*Tap(17.1f)+.06f*Tap(29.4f);
+    if (++ReflectCursor>=ReflectSize) ReflectCursor=0;
+    RefLpL+=RefCoef*(WetL-RefLpL);
+    RefLpR+=RefCoef*(WetR-RefLpR);
+    const float Wet=(1.f-.65f*State.Hood)*(1.f+.25f*State.Far);
+
+    OutL=(L+RefLpL*Wet*FarRoll)*FarRoll;
+    OutR=(R+RefLpR*Wet*FarRoll)*FarRoll;
+}
+
+void FVoice::RoadSample(float& OutL, float& OutR)
 {
     const FRoad& Road=State.Road;
-    const float Speed=State.SpeedKph/350.f;
+    const float Speed=FMath::Clamp(State.SpeedKph/350.f,0.f,1.2f);
     const float Moving=Unit(State.SpeedKph*.11f);
-    const float Roll=Moving*(.24f+.76f*FMath::Sqrt(FMath::Max(Speed,0.f)));
+    const float Roll=Moving*(.22f+.78f*FMath::Sqrt(FMath::Max(Speed,0.f)));
     const float Hard=FMath::Max(Road.Contact-Road.Turf,0.f);
-    const float SharedN=Noise();
+    const float RateScale=48000.f/Rate;
 
-    const float Rumble=TreadLow.Tick(SharedN)*Hard*(.35f+.85f*Speed);
-    const float Mid=Tread.Tick(SharedN)*Hard*.72f;
-    const float RoarL=TreadL.Tick(NL)*Hard*.48f;
-    const float RoarR=TreadR.Tick(NR)*Hard*.48f;
-    const float HissL=TreadHissL.Tick(NL)*Hard*(.08f+.30f*Speed)*.60f;
-    const float HissR=TreadHissR.Tick(NR)*Hard*(.08f+.30f*Speed)*.60f;
+    // 1) Asphalt tire-tread rolling bed.
+    float RollL=0.f, RollR=0.f;
+    if (Hard>.001f && Moving>.001f)
+    {
+        const float RollPitch=FMath::Clamp(.75f+.60f*Speed,.70f,1.45f);
+        SampleLoopCubic(Bank->TrackTireRoll,TireRollPos,double(RollPitch)*double(RateScale),RollL,RollR);
+        const float G=Roll*Hard*.34f;
+        RollL*=G;
+        RollR*=G;
+    }
 
-    const float Grass=Drumming.Tick(SharedN)*Road.Turf*2.6f
-        +GrassRustle.Tick(NL)*Road.Turf*(.5f+.9f*Speed)*1.1f;
-    if (Noise()>1.f-.016f*Speed) Stone=1.f;
-    Stone*=Release;
-    const float Debris=Gravel.Tick(SharedN)*(.20f*Road.Turf+Stone*Road.Loose*1.35f)
-        +GravelHi.Tick(NR)*(Stone*Road.Loose*.85f);
+    // 2) Progressive tire scrub & slip-angle squeal (silent when gripping cleanly!).
+    float SlipL=0.f, SlipR=0.f;
+    if (Road.Scrub>.002f && Moving>.001f)
+    {
+        const float ScrubAmt=FMath::SmoothStep(.02f,.55f,Road.Scrub);
+        const float SquealAmt=FMath::SmoothStep(.28f,.95f,Road.Scrub);
+        float ScL=0.f, ScR=0.f, SqL=0.f, SqR=0.f;
+        const float ScPitch=FMath::Clamp(.85f+.35f*Speed+.18f*Road.Scrub,.80f,1.45f);
+        SampleLoopCubic(Bank->TrackTireScrub,TireScrubPos,double(ScPitch)*double(RateScale),ScL,ScR);
+        if (SquealAmt>.001f)
+        {
+            const float SqPitch=FMath::Clamp(.88f+.26f*Speed+.22f*Road.Scrub,.82f,1.48f);
+            SampleLoopCubic(Bank->TrackTireSqueal,TireSquealPos,double(SqPitch)*double(RateScale),SqL,SqR);
+        }
+        SlipL=Moving*(ScL*ScrubAmt*.62f+SqL*SquealAmt*.78f);
+        SlipR=Moving*(ScR*ScrubAmt*.62f+SqR*SquealAmt*.78f);
+    }
 
-    // Kerb ribs about every half metre: low thump, mid knock, top rattle.
-    KerbPhase+=State.SpeedKph*Dt/1.8f;
-    if (KerbPhase>=1.f) KerbPhase-=1.f;
-    const float RibPulse=Unit(1.f-KerbPhase*6.f);
-    const float RibEnv=RibPulse*RibPulse;
-    const float RibL=RibsLow.Tick(RibEnv+SharedN*.15f)*2.6f;
-    const float RibM=Ribs.Tick(RibEnv+SharedN*.30f)*2.2f;
-    const float RibH=RibsHi.Tick(RibEnv*.7f+NL*.20f)*1.4f;
-    const float Rib=(RibL+RibM+RibH)*Road.Kerb;
+    // 3) Serrated kerb rumble / thump (playback rate locked to speed -> real rib cadence!).
+    float KerbL=0.f, KerbR=0.f;
+    if (Road.Kerb>.001f && Moving>.001f)
+    {
+        // Reference sample has 30 ribs/sec (~54 km/h for 0.5m ribs). Scale proportionally with speed.
+        const float KerbPitch=FMath::Clamp(State.SpeedKph/54.f,.35f,3.2f);
+        SampleLoopCubic(Bank->TrackKerbRumble,KerbPos,double(KerbPitch)*double(RateScale),KerbL,KerbR);
+        const float G=Moving*Road.Kerb*(.75f+.45f*Speed)*1.15f;
+        KerbL*=G;
+        KerbR*=G;
+    }
 
-    // Rubber squeal: two wandering tonal modes plus broad friction noise.
-    Flutter+=Fast*(NR-Flutter);
-    SkidPhase+=Dt*(720.f+250.f*Road.Scrub+135.f*Speed+500.f*Flutter);
-    if (SkidPhase>=1.f) SkidPhase-=1.f;
-    SkidPhase2+=Dt*(1010.f+300.f*Road.Scrub+165.f*Speed+430.f*Flutter);
-    if (SkidPhase2>=1.f) SkidPhase2-=1.f;
-    const float SquealTone=.62f*FMath::Sin(2.f*UE_PI*SkidPhase)+.34f*FMath::Sin(2.f*UE_PI*SkidPhase2);
-    const float SquealNoise=Rubber.Tick(NL)*1.85f+Rubber2.Tick(NR)*1.05f+SquealNoiseBand.Tick(NL)*.20f;
-    const float Slide=SquealNoise+SquealTone*(.12f+.08f*Road.Scrub);
+    // 4) Off-track grass/turf rolling rumble: strictly speed-gated (0 at <=3 km/h),
+    // warm low-mid soil/turf thrum with ZERO harsh high-frequency hiss, subtly modulated by slip.
+    float GrassL=0.f, GrassR=0.f;
+    const float TurfSpeed=FMath::SmoothStep(3.f,22.f,State.SpeedKph);
+    if (Road.Turf>.001f && TurfSpeed>.001f)
+    {
+        const float TurfPitch=FMath::Clamp(.70f+.55f*Speed,.68f,1.35f);
+        SampleLoopCubic(Bank->TrackGrassTurf,GrassPos,double(TurfPitch)*double(RateScale),GrassL,GrassR);
+        const float SlipMod=1.f+.35f*Unit(Road.TurfSlip);
+        const float G=TurfSpeed*(.38f+.62f*FMath::Sqrt(FMath::Max(Speed,0.f)))*Road.Turf*SlipMod*.52f;
+        GrassL*=G;
+        GrassR*=G;
+    }
 
-    const float BrakeLayer=(BrakeBand.Tick(NR)*.08f+BrakeHiss.Tick(NL)*.16f)
-        *Road.BrakeLoad*(.25f+.75f*Speed);
+    // 5) Distinct gravel trap texture: strictly speed-gated, crisp discrete pebble pings.
+    float GravelL=0.f, GravelR=0.f;
+    const float LooseSpeed=FMath::SmoothStep(4.f,26.f,State.SpeedKph);
+    if (Road.Loose>.001f && LooseSpeed>.001f)
+    {
+        const float GrPitch=FMath::Clamp(.80f+.55f*Speed,.75f,1.50f);
+        SampleLoopCubic(Bank->TrackGravelLoose,GravelPos,double(GrPitch)*double(RateScale),GravelL,GravelR);
+        const float G=LooseSpeed*(.40f+.60f*FMath::Sqrt(FMath::Max(Speed,0.f)))*Road.Loose*.92f;
+        GravelL*=G;
+        GravelR*=G;
+    }
 
-    const float SideL=Rumble+Mid+RoarL+HissL;
-    const float SideR=Rumble+Mid+RoarR+HissR;
-    OutL=Roll*(SideL+Grass+Debris+Rib+BrakeLayer)+Moving*Road.Scrub*Slide;
-    OutR=Roll*(SideR+Grass*.72f+Debris+Rib+BrakeLayer)+Moving*Road.Scrub*Slide;
+    // 6) Subtle cast-iron / carbon race brake bite & pad friction.
+    float BrkL=0.f, BrkR=0.f;
+    if (Road.BrakeLoad>.005f && Moving>.001f)
+    {
+        const float BrkPitch=FMath::Clamp(.80f+.45f*Speed,.75f,1.35f);
+        SampleLoopCubic(Bank->TrackBrakeBite,BrakePos,double(BrkPitch)*double(RateScale),BrkL,BrkR);
+        const float G=Roll*Road.BrakeLoad*(.24f+.42f*Speed);
+        BrkL*=G;
+        BrkR*=G;
+    }
+
+    OutL=RollL+SlipL+KerbL+GrassL+GravelL+BrkL;
+    OutR=RollR+SlipR+KerbR+GrassR+GravelR+BrkR;
 }
 
-float FVoice::WindSample(int32 Side, float N)
+void FVoice::WindSample(float& OutL, float& OutR)
 {
-    const float V=State.SpeedKph/350.f;
-    const float Base=.94f*V*(.72f+.68f*V);
-    const float Rush=Air[Side].Tick(N)*1.25f+AirMid[Side].Tick(N)*.95f
-        +Hiss[Side].Tick(N)*(.22f+.32f*V)+AirHigh[Side].Tick(N)*(.05f+.22f*V);
-    return Base*Rush*(1.f+.2f*State.Hood);
+    const float V=FMath::Clamp(State.SpeedKph/350.f,0.f,1.2f);
+    if (V<.005f)
+    {
+        OutL=0.f;
+        OutR=0.f;
+        return;
+    }
+    const float RateScale=48000.f/Rate;
+    const float Pitch=FMath::Clamp(.72f+.65f*V,.70f,1.50f);
+    float WL=0.f, WR=0.f;
+    SampleLoopCubic(Bank->TrackAeroWind,WindPos,double(Pitch)*double(RateScale),WL,WR);
+
+    // Subtle organic aerodynamic turbulence modulation.
+    GustPhase+=Dt*(1.8f+2.4f*V);
+    if (GustPhase>=1.f) GustPhase-=1.f;
+    const float Gust=1.f+.14f*FMath::Sin(2.f*UE_PI*GustPhase);
+    const float Gain=.78f*V*(.55f+.85f*V)*(1.f+.22f*State.Hood)*Gust;
+    OutL=WL*Gain;
+    OutR=WR*Gain;
 }
 
 void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
 {
-    // Fade briefly before clearing the filters, even if reset and a new tick
-    // arrive in the same callback. The reset counter survives dropped snapshots.
-    if (State.ResetId!=Target.ResetId)
+    // Fade briefly before clearing state on reset (or vehicle profile swap).
+    if (State.ResetId!=Target.ResetId || State.Profile!=Target.Profile)
     {
         while (Frames>0 && State.Master>.001f)
         {
@@ -494,20 +684,23 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
         if (!Frames) return;
         *this=FVoice(Rate);
         State.ResetId=Target.ResetId;
+        State.Profile=Target.Profile;
     }
     State.RedlineRpm=Target.RedlineRpm;
     State.bPhysicsGearbox=Target.bPhysicsGearbox;
     State.bPhysicsLimiter=Target.bPhysicsLimiter;
     SelectGear(Target);
-    if (State.Throttle>.5f && Target.Throttle<.12f)
+    if (State.Profile==EVehicleProfile::GT3_V10 && State.Throttle>.5f && Target.Throttle<.12f)
     {
         Lift=1.f;
-        BlowEnv=FMath::Max(BlowEnv,.85f*State.Throttle);
-        PopEnv=FMath::Max(PopEnv,.55f);
-        PopSnap=FMath::Max(PopSnap,.45f);
+        if (PopCooldown<=0.f && State.Rpm>3400.f)
+        {
+            TriggerOneShot(Bank->Gt3ExhaustPop, .94f+.16f*Unit(State.Rpm/8600.f), .52f);
+            PopCooldown=.12f;
+        }
     }
     const float Tach=Target.Rpm;
-    const float Speed=FMath::Clamp(Target.SpeedKph,0.f,350.f);
+    const float Speed=FMath::Clamp(Target.SpeedKph,0.f,360.f);
     RawThrottle=Target.Throttle;
     for (int32 I=0; I<Frames; ++I)
     {
@@ -517,18 +710,24 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
             Cut+=Fast*(FMath::Clamp(Target.PhysicsShiftCut,0.f,1.f)-Cut);
             Blip+=Fast*(FMath::Clamp(Target.PhysicsBlip,0.f,1.f)-Blip);
         }
-        else
+        else if (State.Profile==EVehicleProfile::GT3_V10)
         {
             Cut+=Fast*((ShiftTime>.058f ? 1.f : 0.f)-Cut);
         }
-        // On physics-driven GT3 gearbox, Tach IS already true crankshaft RPM
-        // (including physical rev-match blips), so do not add a synthetic blip offset.
+        else
+        {
+            Cut=0.f;
+            Blip=0.f;
+        }
         const float RpmTarget=FMath::Clamp(Target.bPhysicsGearbox ? Tach : (Tach+Blip*480.f),950.f,9000.f);
         RawTach=RpmTarget;
         State.Rpm+=Slow*(RpmTarget-State.Rpm);
         State.Throttle+=Slow*(Target.Throttle-State.Throttle);
         State.ForwardG+=Slow*(Target.ForwardG-State.ForwardG);
         State.SpeedKph+=Slow*(Speed-State.SpeedKph);
+        State.MotorRpm+=Slow*(Target.MotorRpm-State.MotorRpm);
+        State.MotorLoad+=Slow*(Target.MotorLoad-State.MotorLoad);
+        State.RegenLoad+=Slow*(Target.RegenLoad-State.RegenLoad);
         State.Hood+=Slow*(Target.Hood-State.Hood);
         State.Far+=Slow*(Target.Far-State.Far);
         State.Engine+=Slow*(Target.Engine-State.Engine);
@@ -539,6 +738,7 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
         State.Road.Scrub+=Fast*(Target.Road.Scrub-State.Road.Scrub);
         State.Road.Kerb+=Fast*(Target.Road.Kerb-State.Road.Kerb);
         State.Road.Turf+=Fast*(Target.Road.Turf-State.Road.Turf);
+        State.Road.TurfSlip+=Fast*(Target.Road.TurfSlip-State.Road.TurfSlip);
         State.Road.Loose+=Fast*(Target.Road.Loose-State.Road.Loose);
         State.Road.BrakeLoad+=Fast*(Target.Road.BrakeLoad-State.Road.BrakeLoad);
         Mix(Stereo);
@@ -548,30 +748,39 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
 
 void FVoice::Mix(float* Stereo)
 {
-    float EL, ER;
-    EngineSample(Noise(),EL,ER);
-    const float EngineScale=State.Engine*(1.f-.24f*State.Far);
+    float EL=0.f, ER=0.f;
+    if (State.Profile==EVehicleProfile::EV_SU7Ultra)
+        EvPowertrainSample(EL,ER);
+    else
+        Gt3EngineSample(EL,ER);
+
+    const float EngineScale=State.Engine*(1.f-.20f*State.Far);
     EL*=EngineScale;
     ER*=EngineScale;
-    float RL, RR;
-    RoadSample(Noise(),Noise(),RL,RR);
+
+    float RL=0.f, RR=0.f;
+    RoadSample(RL,RR);
     RL*=State.Tires;
     RR*=State.Tires;
-    const float Gusts=FMath::Clamp(1.f+11.f*Gust.Tick(Noise()),.62f,1.38f);
-    const float WL=WindSample(0,Noise())*State.Wind*Gusts;
-    const float WR=WindSample(1,Noise())*State.Wind*Gusts;
+
+    float WL=0.f, WR=0.f;
+    WindSample(WL,WR);
+    WL*=State.Wind;
+    WR*=State.Wind;
+
     float L=EL+RL+WL;
     float R=ER+RR+WR;
+
     // Remove DC and sub-sonic rumble before the bus limiter.
     DcLpL+=DcCoef*(L-DcLpL);
     DcLpR+=DcCoef*(R-DcLpR);
     L-=DcLpL;
     R-=DcLpR;
-    const float Bus=.405f*State.Master;
+
+    const float Bus=.41f*State.Master;
     L=Bus*Limit(L);
     R=Bus*Limit(R);
-    // The asymmetric exhaust bus can be driven into the smooth limiter, which
-    // shifts its mean slightly; remove that DC again after the limiter.
+
     DcOutL+=DcCoef*(L-DcOutL);
     DcOutR+=DcCoef*(R-DcOutR);
     *Stereo++=SoftCeil(L-DcOutL);

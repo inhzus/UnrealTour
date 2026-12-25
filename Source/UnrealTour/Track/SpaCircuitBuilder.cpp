@@ -53,16 +53,8 @@ static constexpr FSpaCornerDef SpaCornerDefs[] = {
     {TEXT("BusStop2"),       6694.0, 6762.0, -1,  24.0, true, true},
 };
 
-struct FSpaTyreZone
-{
-    double StartM;
-    double EndM;
-    int32 Side; // -1 left, +1 right
-    bool bGravel;
-};
-
 // FIA outer tyre walls & gravel traps at every high-speed and heavy-braking Spa corner.
-static constexpr FSpaTyreZone SpaTyreZones[] = {
+static constexpr FSpaTyreZoneDef SpaTyreZones[] = {
     { 225.0,  375.0, -1, true },  // T1 La Source outer (left)
     { 765.0,  860.0, +1, false},  // T2 Eau Rouge outer (right)
     { 855.0, 1020.0, -1, true },  // T3 Raidillon outer (left, 2022 runoff expansion)
@@ -614,7 +606,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
 
         auto HasGravelAt = [&](double StationM, int32 SideSign) -> bool
         {
-            for (const FSpaTyreZone& Z : SpaTyreZones)
+            for (const FSpaTyreZoneDef& Z : SpaTyreZones)
             {
                 if (Z.bGravel && Z.Side == SideSign && StationM >= Z.StartM && StationM <= Z.EndM)
                     return true;
@@ -625,7 +617,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
         auto PaintedRunoffWeight = [&](double StationCm, int32 SideSign) -> double
         {
             double W = 0.0;
-            for (const FSpaTyreZone& Z : SpaTyreZones)
+            for (const FSpaTyreZoneDef& Z : SpaTyreZones)
             {
                 if (Z.Side == SideSign)
                 {
@@ -780,7 +772,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
         const double TyreHeightCm = 118.0;
         const double TyreEmbedCm = -25.0;
 
-        for (const FSpaTyreZone& Z : SpaTyreZones)
+        for (const FSpaTyreZoneDef& Z : SpaTyreZones)
         {
             const int32 SideIdx = (Z.Side > 0) ? 1 : 0;
             const int32 I0 = FMath::Clamp(Survey.SampleIndex(Z.StartM * 100.0), 0, N - 1);
@@ -812,7 +804,10 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
     }
 
     // -----------------------------------------------------------------------
-    // 7. Stage 1 Iconic Architectural Massing (Strictly Behind Barriers!)
+    // 7. Venue Retaining Terraces & Pit Wall Foundations (Strictly Behind Barriers!)
+    //    Detailed P1.2 multi-material Nanite Landmarks (Eau Rouge Stand, F1 Pits,
+    //    Endurance Pits, Main/La Source Grandstands, Race Control Tower & Start Gantry)
+    //    mount cleanly atop these concrete venue plinths via SpaScenery.cpp.
     // -----------------------------------------------------------------------
     {
         auto EmitStructureBox = [&](double StationM, double LateralFromWallCm, int32 SideSign,
@@ -833,45 +828,17 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out)
             }
         };
 
-        const FLinearColor PitConcrete(0.55f, 0.56f, 0.58f);
-        const FLinearColor PitRoofDark(0.14f, 0.16f, 0.19f);
-        const FLinearColor SpaRoofRed(0.54f, 0.05f, 0.04f);
-        const FLinearColor StandConcrete(0.48f, 0.49f, 0.51f);
+        const FLinearColor PlinthConcrete(0.42f, 0.43f, 0.44f);
+        const FLinearColor PitWallConcrete(0.50f, 0.51f, 0.53f);
 
-        // (a) F1 Pit Complex & Race Control on right of Start/Finish straight
-        EmitStructureBox(6940.0, 2200.0, +1, FVector(18000.0, 1600.0, 1150.0), -100.0, PitConcrete);
-        EmitStructureBox(6940.0, 2000.0, +1, FVector(18400.0, 2000.0,  180.0), 1050.0, PitRoofDark);
-        // (b) Main F1 Grandstand opposite pits (left of Start/Finish straight)
-        EmitStructureBox(6960.0, 1400.0, -1, FVector(15000.0, 1400.0, 1050.0), -100.0, StandConcrete);
-        EmitStructureBox(6960.0, 1300.0, -1, FVector(15400.0, 1750.0,  160.0),  950.0, SpaRoofRed);
-        // (c) Start/Finish Timing Gantry spanning cleanly over S/F straight (clear height 7.8 m)
-        {
-            const FTransform GantryFrame = Survey.TransformAtStationCm(0.0, 0.0, 0.0);
-            const FRotator YawOnly(0.0, Survey.Along2D(0).Rotation().Yaw, 0.0);
-            const FTransform LevelFrame(YawOnly, GantryFrame.GetLocation());
-            const int32 Before = Out.Structures.Points.Num();
-            const double LeftPillar = -(Survey.Wall(0, 0) + 120.0);
-            const double RightPillar = +(Survey.Wall(0, 1) + 120.0);
-            const double SpanY = RightPillar - LeftPillar + 120.0;
-            const double MidY = 0.5 * (LeftPillar + RightPillar);
-            AppendRotatedBox(Out.Structures, LevelFrame, FVector(0.0, LeftPillar, 420.0), FVector(120.0, 120.0, 920.0), PitRoofDark);
-            AppendRotatedBox(Out.Structures, LevelFrame, FVector(0.0, RightPillar, 420.0), FVector(120.0, 120.0, 920.0), PitRoofDark);
-            AppendRotatedBox(Out.Structures, LevelFrame, FVector(0.0, MidY, 830.0), FVector(160.0, SpanY, 170.0), SpaRoofRed);
-            for (int32 K = Before; K < Out.Structures.Points.Num(); ++K)
-            {
-                const FVector& V = Out.Structures.Points[K];
-                Out.Structures.UVs.Emplace((V.X + V.Y) * 0.002, V.Z * 0.002);
-            }
-        }
-        // (d) Historic Red-Roofed Endurance Pit Complex (right side descending from La Source to Eau Rouge)
-        EmitStructureBox(550.0, 2100.0, +1, FVector(17000.0, 1500.0, 950.0), -150.0, PitConcrete * 0.92f);
-        EmitStructureBox(550.0, 2000.0, +1, FVector(17400.0, 1850.0, 200.0),  800.0, SpaRoofRed);
-        // (e) Iconic Eau Rouge / Raidillon Hilltop Grandstand (left side overlooking the 16.8% climb!)
-        EmitStructureBox(930.0, 1600.0, -1, FVector(11500.0, 1500.0, 1200.0), -150.0, StandConcrete);
-        EmitStructureBox(930.0, 1500.0, -1, FVector(12000.0, 1900.0,  220.0), 1050.0, SpaRoofRed);
-        // (f) La Source Outer Spectator Grandstand
-        EmitStructureBox(290.0, 1600.0, -1, FVector(9500.0, 1300.0, 950.0), -120.0, StandConcrete);
-        EmitStructureBox(290.0, 1500.0, -1, FVector(9900.0, 1650.0, 180.0),  830.0, PitRoofDark);
+        // Low-profile architectural concrete paddock terraces & retaining foundations
+        // seated flush below P1.2 landmarks so SM_SpaVenue_* Nanite tiles provide solid
+        // hillside foundation support with zero crude Stage 1 block silhouettes.
+        EmitStructureBox(6940.0, 2150.0, +1, FVector(18000.0, 2000.0, 220.0), -260.0, PlinthConcrete);
+        EmitStructureBox(6950.0, 1450.0, -1, FVector(15200.0, 1750.0, 220.0), -260.0, PlinthConcrete);
+        EmitStructureBox( 550.0, 2100.0, +1, FVector(16800.0, 1800.0, 260.0), -340.0, PlinthConcrete);
+        // Low F1 Pit Wall concrete parapet backing the Pit Wall timing stands (strictly outside track wall)
+        EmitStructureBox(6945.0,  220.0, +1, FVector(24000.0,  110.0, 118.0),  -35.0, PitWallConcrete);
     }
 
     // -----------------------------------------------------------------------
@@ -1164,6 +1131,43 @@ void FSpaGroundMask::Finalize()
     ComputeSpaDistanceField(Flags, NX, NY, FlagGravel, false, DistGravel);
     ComputeSpaDistanceField(Flags, NX, NY, 0u, true, DistGrass);
     bBuilt = true;
+}
+
+uint8 FSpaGroundMask::SampleFlags(double X, double Y) const
+{
+    if (Flags.IsEmpty()) return 0u;
+    const int32 Ix = FMath::FloorToInt((X - MinX) / CellCm);
+    const int32 Iy = FMath::FloorToInt((Y - MinY) / CellCm);
+    if (Ix < 0 || Ix >= NX || Iy < 0 || Iy >= NY) return 0u;
+    return Flags[Iy * NX + Ix];
+}
+
+float FSpaGroundMask::BorderDistM(double X, double Y) const
+{
+    if (!bBuilt || DistBorder.IsEmpty()) return 999.0f;
+    return SampleSpaBilinearM(DistBorder, NX, NY, (X - MinX) / CellCm, (Y - MinY) / CellCm);
+}
+
+float FSpaGroundMask::BarrierDistM(double X, double Y) const
+{
+    if (!bBuilt || DistBarrier.IsEmpty()) return 999.0f;
+    return SampleSpaBilinearM(DistBarrier, NX, NY, (X - MinX) / CellCm, (Y - MinY) / CellCm);
+}
+
+float FSpaGroundMask::GravelDistM(double X, double Y) const
+{
+    if (!bBuilt || DistGravel.IsEmpty()) return 999.0f;
+    return SampleSpaBilinearM(DistGravel, NX, NY, (X - MinX) / CellCm, (Y - MinY) / CellCm);
+}
+
+TArrayView<const FSpaTyreZoneDef> GetSpaTyreZones()
+{
+    return MakeArrayView(SpaTyreZones, UE_ARRAY_COUNT(SpaTyreZones));
+}
+
+double SpaKerbBaseProfileCm(double AcrossCm)
+{
+    return SpaKerbBaseHeightCm(AcrossCm);
 }
 
 FLinearColor FSpaGroundMask::DistanceTextureBounds() const

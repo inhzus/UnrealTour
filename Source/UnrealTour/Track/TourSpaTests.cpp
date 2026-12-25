@@ -11,6 +11,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/OverlapResult.h"
@@ -300,9 +301,11 @@ bool FTourSpaCircuitTest::RunTest(const FString&)
         TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"),
         TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"),
         TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"),
+        TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"),
+        TEXT("/Game/Track/Spa/Foliage/M_SpaArdennesFoliage.M_SpaArdennesFoliage"),
     })
     {
-        TestNotNull(FString::Printf(TEXT("Spa P0 material loaded: %s"), MatPath),
+        TestNotNull(FString::Printf(TEXT("Spa P0/P1 material loaded: %s"), MatPath),
                     LoadObject<UMaterialInterface>(nullptr, MatPath));
     }
     return !HasAnyErrors();
@@ -373,6 +376,55 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
         TestTrue(TEXT("Spa Nanite terrain tiles loaded (>=8)"), NaniteTerrain >= 8);
     }
 
+    // Verify Spa Stage 4 P1.2/P1.3 knockable brake boards, Nanite ISM furniture, iconic landmarks & Ardennes conifers
+    {
+        int32 KnockableBrakeBoards = 0;
+        for (UPrimitiveComponent* Prop : Track->GetKnockableProps())
+        {
+            if (Prop && TourTrackCollision::IsKnockableProp(Prop))
+                ++KnockableBrakeBoards;
+        }
+        TestTrue(FString::Printf(TEXT("Spa knockable FIA brake boards spawned (>=12, got %d)"), KnockableBrakeBoards),
+                 KnockableBrakeBoards >= 12);
+
+        TArray<UInstancedStaticMeshComponent*> ISMs;
+        Track->GetComponents(ISMs);
+        int32 ConiferInstances = 0, FurnitureInstances = 0, LandmarkInstances = 0;
+        bool bHasEauRougeStand = false, bHasEndurancePits = false, bHasBigScreen = false;
+        for (const UInstancedStaticMeshComponent* ISM : ISMs)
+        {
+            if (!ISM || !ISM->GetStaticMesh()) continue;
+            const FString MeshName = ISM->GetStaticMesh()->GetName();
+            const int32 Count = ISM->GetInstanceCount();
+            TestEqual(FString::Printf(TEXT("Spa P1 ISM %s NoCollision"), *MeshName),
+                      ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+            if (MeshName == TEXT("SM_SpaArdennesSpruce") || MeshName == TEXT("SM_SpaArdennesPine"))
+                ConiferInstances += Count;
+            else if (MeshName.StartsWith(TEXT("SM_SpaEauRouge")) || MeshName.StartsWith(TEXT("SM_SpaMain")) ||
+                     MeshName.StartsWith(TEXT("SM_SpaF1Pit")) || MeshName.StartsWith(TEXT("SM_SpaRaceControl")) ||
+                     MeshName.StartsWith(TEXT("SM_SpaEndurance")) || MeshName.StartsWith(TEXT("SM_SpaStartGantry")))
+            {
+                LandmarkInstances += Count;
+                if (MeshName == TEXT("SM_SpaEauRougeStand") && Count >= 1) bHasEauRougeStand = true;
+                if (MeshName == TEXT("SM_SpaEndurancePits") && Count >= 1) bHasEndurancePits = true;
+            }
+            else if (MeshName.StartsWith(TEXT("SM_Spa")))
+            {
+                FurnitureInstances += Count;
+                if (MeshName == TEXT("SM_SpaBigScreen") && Count >= 4) bHasBigScreen = true;
+            }
+        }
+        AddInfo(FString::Printf(
+            TEXT("Spa P1 ISM audit: brakeBoards=%d furniture=%d landmarks=%d conifers=%d"),
+            KnockableBrakeBoards, FurnitureInstances, LandmarkInstances, ConiferInstances));
+        TestTrue(TEXT("Spa P1 Eau Rouge hillside Grandstand spawned"), bHasEauRougeStand);
+        TestTrue(TEXT("Spa P1 classic red-roofed Endurance Pits spawned"), bHasEndurancePits);
+        TestTrue(TEXT("Spa P1 SpaBigScreen jumbotrons spawned (>=4)"), bHasBigScreen);
+        TestTrue(TEXT("Spa P1 FIA micro-furniture instanced (>=1000)"), FurnitureInstances >= 1000);
+        TestTrue(TEXT("Spa P1 iconic architectural landmarks instanced (>=8)"), LandmarkInstances >= 8);
+        TestTrue(TEXT("Spa P1 Ardennes 3D conifer forest instanced (>=2000)"), ConiferInstances >= 2000);
+    }
+
     // Verify Spa Stage 3 P0 materials & 2048x2048 GroundMask bindings on live runtime components
     {
         auto* CircuitMesh = FindObject<UProceduralMeshComponent>(Track, TEXT("Circuit"));
@@ -383,6 +435,11 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             {
                 return M && M->GetMaterial() ? M->GetMaterial()->GetName() : FString();
             };
+            TestEqual(TEXT("Spa Section 2 uses M_SpaWeathering"), MatBaseName(CircuitMesh->GetMaterial(2)), FString(TEXT("M_SpaWeathering")));
+            TestTrue(TEXT("Spa Section 2 weathering decals zero-collision"),
+                     CircuitMesh->GetProcMeshSection(2) != nullptr &&
+                     !CircuitMesh->GetProcMeshSection(2)->bEnableCollision &&
+                     CircuitMesh->GetProcMeshSection(2)->ProcIndexBuffer.Num() > 1000);
             TestEqual(TEXT("Spa Section 4 uses M_SpaAsphalt"), MatBaseName(CircuitMesh->GetMaterial(4)), FString(TEXT("M_SpaAsphalt")));
             TestEqual(TEXT("Spa Section 8 uses M_SpaRunoff"), MatBaseName(CircuitMesh->GetMaterial(8)), FString(TEXT("M_SpaRunoff")));
             TestEqual(TEXT("Spa Section 9 uses M_SpaGravel"), MatBaseName(CircuitMesh->GetMaterial(9)), FString(TEXT("M_SpaGravel")));

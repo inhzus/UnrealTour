@@ -43,6 +43,14 @@ struct FSpaNaniteLoadResult
     TArray<UStaticMeshComponent*> TerrainComponents;
 };
 
+struct FSpaTyreZoneDef
+{
+    double StartM;
+    double EndM;
+    int32 Side; // -1 left, +1 right
+    bool bGravel;
+};
+
 // 1.5 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 7.004 km Spa-Francorchamps
 // circuit so 2048x2048 Height-Lerp grass/verge/mud and gravel/runoff transitions have zero hard seams.
 struct FSpaGroundMask
@@ -73,11 +81,22 @@ struct FSpaGroundMask
     void MarkBatch(const FBatch& Batch, uint8 Flag);
     void Finalize();
 
+    uint8 SampleFlags(double X, double Y) const;
+    float BorderDistM(double X, double Y) const;
+    float BarrierDistM(double X, double Y) const;
+    float GravelDistM(double X, double Y) const;
+
     // Pack R=DistBorder/16m, G=DistBarrier/10m, B=DistGravel/12m, A=DistGrass/32m
     // into a 2048x2048 linear BGRA8 runtime texture for Spa P0 Height-Lerp shaders.
     UTexture2D* CreateDistanceTexture(UObject* Outer) const;
     FLinearColor DistanceTextureBounds() const;
 };
+
+// Shared FIA outer tyre-wall & gravel-trap zones around Spa-Francorchamps.
+UNREALTOUR_API TArrayView<const FSpaTyreZoneDef> GetSpaTyreZones();
+
+// Exact FIA 49.5 mm corrugated sawtooth kerb base height profile (cm) for decal conformity.
+UNREALTOUR_API double SpaKerbBaseProfileCm(double AcrossCm);
 
 // Build the immutable 7.004 km / 19-corner / 102.2 m 3D Spa-Francorchamps survey & 8 m fallback grid.
 UNREALTOUR_API TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey();

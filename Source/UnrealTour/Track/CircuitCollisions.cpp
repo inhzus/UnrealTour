@@ -402,7 +402,8 @@ int32 SpawnKnockableMeshProps(AActor* Owner, USceneComponent* Parent, const Tour
 int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticMesh* Asset,
                                 const TArray<FTransform>& Transforms, UPhysicalMaterial* PhysMat,
                                 float MassKg, const TCHAR* NamePrefix,
-                                TArray<TObjectPtr<UPrimitiveComponent>>& OutProps)
+                                TArray<TObjectPtr<UPrimitiveComponent>>& OutProps,
+                                bool bUseTransformGroundZ)
 {
     if (!Owner || !Parent || !Asset || Transforms.IsEmpty()) return 0;
 
@@ -421,7 +422,9 @@ int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticM
             FMath::Max(6.0, LocalExtent.Y * FMath::Abs(Scale.Y)),
             FMath::Max(6.0, LocalExtent.Z * FMath::Abs(Scale.Z)));
         FVector WorldCenter = Tx.TransformPosition(LocalCenter);
-        const double GroundTopCm = TourCircuit::GetSilverstoneElevation().GroundElevationCm(WorldCenter.X, WorldCenter.Y) - 5.0;
+        const double GroundTopCm = bUseTransformGroundZ
+            ? Tx.GetLocation().Z
+            : (TourCircuit::GetSilverstoneElevation().GroundElevationCm(WorldCenter.X, WorldCenter.Y) - 5.0);
         const double MinCenterZ = GroundTopCm + 0.5 + ScaledExtent.Z;
         const double LiftZ = FMath::Max(0.0, MinCenterZ - WorldCenter.Z);
         WorldCenter.Z += LiftZ;

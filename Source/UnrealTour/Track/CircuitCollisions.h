@@ -69,10 +69,11 @@ int32 SpawnKnockableMeshProps(AActor* Owner, USceneComponent* Parent, const Tour
                               UMaterialInterface* Material, UPhysicalMaterial* PhysMat,
                               float MassKg, TArray<TObjectPtr<UPrimitiveComponent>>& OutProps);
 
-// Spawn dynamic lightweight knockable props (cones, fire extinguishers) using
+// Spawn dynamic lightweight knockable props (cones, fire extinguishers, FIA brake boards) using
 // a tight simulating box hull with the visual static mesh attached as a child.
 int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticMesh* Asset,
                                 const TArray<FTransform>& Transforms, UPhysicalMaterial* PhysMat,
                                 float MassKg, const TCHAR* NamePrefix,
-                                TArray<TObjectPtr<UPrimitiveComponent>>& OutProps);
+                                TArray<TObjectPtr<UPrimitiveComponent>>& OutProps,
+                                bool bUseTransformGroundZ = false);
 }

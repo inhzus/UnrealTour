@@ -24,6 +24,8 @@
 #include "CircuitVerge.h"
 #include "CircuitWeathering.h"
 #include "SpaCircuitBuilder.h"
+#include "SpaScenery.h"
+#include "SpaWeathering.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -549,6 +551,22 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         Geo.Trim.Publish(LandscapeMesh, false, 1);
         LandscapeMesh->SetMaterial(1, Surface);
     }
+
+    // Spa P1.1: Batched zero-collision weathering & FIA runoff decals in Section 2 (M_SpaWeathering).
+    FBatch SpaWeathering;
+    BuildSpaWeathering(Survey, SpaWeathering);
+    if (!SpaWeathering.Indices.IsEmpty())
+    {
+        SpaWeathering.Publish(LandscapeMesh, false, 2);
+        UMaterialInterface* SpaWeatherMat = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"));
+        LandscapeMesh->SetMaterial(2, SpaWeatherMat ? SpaWeatherMat : Surface);
+    }
+
+    // Spa P1.2 & P1.3: Knockable FIA brake boards, Nanite ISM micro-furniture,
+    // iconic Belgian Spa landmarks & lush Ardennes 3D conifer forest belts.
+    FSpaSceneryStats SceneryStats;
+    BuildSpaScenery(*this, Survey, SpaMask, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
 
     // Off-track base Ardennes 3D terrain collision (Section 5, hidden) + visual fallback (Section 6 if no Nanite).
     TArray<int32> GroundSections;

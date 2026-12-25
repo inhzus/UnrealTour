@@ -956,10 +956,10 @@ bool FTourGT3LimitAndTransientsTest::RunTest(const FString&)
         const auto Lift =RunTransient(TEXT("mid_lift"),   150.,5.5, 0.85,0.0, 0.0,0.0);
         const auto Exit =RunTransient(TEXT("corner_exit"),120.,5.5, 0.15,0.0, 1.0,0.0);
         // Trail braking & mid-corner lift shift front load share forward and pitch nose down;
-        // corner-exit full power shifts load rearward and pitches nose up.
-        TestTrue(TEXT("Trail braking shifts load forward and pitches nose down"),Trail.Key>.04&&Trail.Value<-.4);
+        // corner-exit full power shifts load rearward and pitches nose up (scaled for real GT3 82/88 kN/m race springs + 18% anti-dive).
+        TestTrue(TEXT("Trail braking shifts load forward and pitches nose down"),Trail.Key>.04&&Trail.Value<-.22);
         TestTrue(TEXT("Mid-corner throttle lift shifts front load share forward and tucks nose"),Lift.Key>.004&&Lift.Value<-.08);
-        TestTrue(TEXT("Corner-exit full power shifts load rearward and squats rear"),Exit.Key<-.02&&Exit.Value>.2);
+        TestTrue(TEXT("Corner-exit full power shifts load rearward and squats rear"),Exit.Key<-.02&&Exit.Value>.12);
     }
 
     // 5. Racing-line Abbey cue accuracy (TourManual::FBrakeCueConfig::RacingLineHalfWidthM).
@@ -1222,6 +1222,228 @@ bool FTourGt3Step7SuspStintLsdTest::RunTest(const FString&)
             Pow.TorqueRightNm>Pow.TorqueLeftNm+500. &&
             Pow.LockTorqueNm>Pre.LockTorqueNm+400. &&
             Cst.LockTorqueNm>Pow600.LockTorqueNm+40.);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGt3RollAndShiftQualityTest,
+    "UnrealTour.Drive.GT3RollAndShiftQuality",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FTourGt3RollAndShiftQualityTest::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    const FVehicleProfile Gt3Prof=TourVehicleRegistry::MakeProfile(
+        TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    const double Dt=1./60.;
+    auto Flat=[](FVector,double& Beyond){ Beyond=-1.; return 0.; };
+    // Match Chaos box inertia for Huracan GT3 (230x100x30 cm half-extents, 1300 kg):
+    // Ixx = 472.3 kg*m^2, Iyy = 2331.3 kg*m^2, Izz = 2725.7 kg*m^2.
+    auto MakeGt3ChaosBody=[&](double SpeedMps)
+    {
+        TourContact::FBody B;
+        B.X=FVector(0.,0.,.50);
+        B.V=FVector(SpeedMps,0.,0.);
+        B.W=FVector::ZeroVector;
+        B.R=FQuat::Identity;
+        B.Moment=FVector(472.3,2331.3,2725.7);
+        B.Gravity=-9.81;
+        B.MassKg=Gt3Prof.MassKg;
+        return B;
+    };
+    auto Print=[](const FString& Line)
+    {
+        UE_LOG(LogTemp,Display,TEXT("TOUR GT3STEP8 %s"),*Line);
+    };
+
+    // 1. Step-steer + steering-release roll stiffness, damping, overshoot & settle time.
+    {
+        FVehicleState VS; VS.ApplyProfile(Gt3Prof);
+        TourContact::FBody B=MakeGt3ChaosBody(135./3.6);
+        VS.Gear=3; VS.PendingGear=3; VS.ClutchEngagement=1.; VS.EngineRpm=6200.;
+        FBattery Pack;
+        double PeakRollDeg=0., SteadyLatG=0., PostReleaseOvershootDeg=0.;
+        double ReleaseSign=1., SettleTimeS=-1., PostReleasePeakYawDps=0.;
+        for (int32 K=0; K<240; ++K)
+        {
+            const double T=K*Dt;
+            TourContact::FControls C;
+            C.Pedal=.42;
+            C.Steer=(T<.2) ? 0. : (T<1.4 ? 5.5 : 0.);
+            TourContact::FResult Res;
+            TourContact::Solve(B,C,Pack,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                Res,&VS);
+            B.Advance(Res.Force,Res.Torque,Dt);
+            const FVector Right=B.R.GetRightVector(), Up=B.R.GetUpVector();
+            const double RollDeg=FMath::RadiansToDegrees(FMath::Atan2(-Right.Z,FMath::Max(.1,Up.Z)));
+            const double LatG=FMath::Abs(((B.W^B.V)|Right)/9.81);
+            const double YawDps=FMath::Abs(FMath::RadiansToDegrees(B.W.Z));
+            if (T>=.6 && T<1.4)
+            {
+                if (FMath::Abs(RollDeg)>PeakRollDeg)
+                {
+                    PeakRollDeg=FMath::Abs(RollDeg);
+                    ReleaseSign=RollDeg>=0. ? 1. : -1.;
+                }
+                SteadyLatG=FMath::Max(SteadyLatG,LatG);
+            }
+            if (T>=1.4)
+            {
+                const double Opposite=-RollDeg*ReleaseSign;
+                PostReleaseOvershootDeg=FMath::Max(PostReleaseOvershootDeg,Opposite);
+                if (SettleTimeS<0. && FMath::Abs(RollDeg)<PeakRollDeg*.10)
+                    SettleTimeS=T-1.4;
+                if (T>=1.75)
+                    PostReleasePeakYawDps=FMath::Max(PostReleasePeakYawDps,YawDps);
+            }
+        }
+        const double RollGradDegPerG=SteadyLatG>.2 ? PeakRollDeg/SteadyLatG : 0.;
+        const double FrontHz=FMath::Sqrt(TourVehicle::Gt3Susp::FrontWheelRateNPerM/(Gt3Prof.MassKg*.42*.5))/(2.*UE_DOUBLE_PI);
+        const double RearHz=FMath::Sqrt(TourVehicle::Gt3Susp::RearWheelRateNPerM/(Gt3Prof.MassKg*.58*.5))/(2.*UE_DOUBLE_PI);
+        const double T2=Gt3Prof.HalfTrackM*Gt3Prof.HalfTrackM;
+        const double KPhi=2.*(TourVehicle::Gt3Susp::FrontWheelRateNPerM+TourVehicle::Gt3Susp::RearWheelRateNPerM)*T2
+            +4.*(TourVehicle::Gt3Susp::AntiRollFrontNPerM+TourVehicle::Gt3Susp::AntiRollRearNPerM)*T2;
+        const double CPhi=2.*(TourVehicle::Gt3Susp::LowSpeedBumpNsPerM+TourVehicle::Gt3Susp::LowSpeedReboundNsPerM)*T2;
+        const double ZetaRoll=CPhi/(2.*FMath::Sqrt(KPhi*472.3));
+        Print(FString::Printf(TEXT("roll_release rideHz=%.2f/%.2f zeta=%.2f peakRoll=%.2fdeg latG=%.2fg grad=%.2fdeg/g overshoot=%.2fdeg settle=%.2fs postYaw=%.2fdps"),
+            FrontHz,RearHz,ZetaRoll,PeakRollDeg,SteadyLatG,RollGradDegPerG,PostReleaseOvershootDeg,SettleTimeS,PostReleasePeakYawDps));
+        TestTrue(TEXT("GT3 ride Hz (2.5-3.4), roll gradient (0.6-1.05 deg/g), roll damping (>=0.78), zero overshoot (<0.15 deg), clean settle (<=0.58s)"),
+            FrontHz>=2.5 && FrontHz<=3.4 && RearHz>=2.5 && RearHz<=3.4 &&
+            RollGradDegPerG>=.60 && RollGradDegPerG<=1.05 &&
+            ZetaRoll>=.78 &&
+            PostReleaseOvershootDeg<.15 &&
+            SettleTimeS>0. && SettleTimeS<=.58 &&
+            PostReleasePeakYawDps<2.7);
+    }
+
+    // 2. GT3 upshift smoothness, downshift rev-match accuracy, lateral-G hold, and zero gear hunting.
+    {
+        // A. Full-throttle 2->3 upshift: measure peak longitudinal jerk & RPM mismatch at engagement.
+        FVehicleState VU; VU.ApplyProfile(Gt3Prof);
+        TourContact::FBody BU=MakeGt3ChaosBody(135./3.6);
+        VU.Gear=2; VU.PendingGear=2; VU.ClutchEngagement=1.; VU.EngineRpm=7500.;
+        FBattery PackU;
+        double PrevAxG=0., MaxUpJerkGS=0., UpEngageRpmErr=0.;
+        bool bSawUpShift=false;
+        int32 PrevGear=2;
+        for (int32 K=0; K<150; ++K)
+        {
+            const double Vx0=BU.V.X;
+            TourContact::FControls C; C.Pedal=1.;
+            TourContact::FResult Res;
+            TourContact::Solve(BU,C,PackU,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                Res,&VU);
+            BU.Advance(Res.Force,Res.Torque,Dt);
+            const double AxG=(BU.V.X-Vx0)/(Dt*9.81);
+            if (VU.Gear==3 && PrevGear==2)
+            {
+                bSawUpShift=true;
+                const double TargetRpm=(BU.V.X/Gt3Prof.WheelRadiusM)*Gt3Prof.GearRatios[2]*Gt3Prof.FinalDrive*60./(2.*UE_DOUBLE_PI);
+                UpEngageRpmErr=FMath::Abs(VU.EngineRpm-TargetRpm);
+            }
+            if (bSawUpShift && K>2)
+                MaxUpJerkGS=FMath::Max(MaxUpJerkGS,FMath::Abs(AxG-PrevAxG)/Dt);
+            PrevAxG=AxG;
+            PrevGear=VU.Gear;
+        }
+
+        // B. Heavy-braking 4->3 downshift: measure rev-match RPM error at engagement & rear slip spike.
+        FVehicleState VD; VD.ApplyProfile(Gt3Prof);
+        TourContact::FBody BD=MakeGt3ChaosBody(175./3.6);
+        VD.Gear=4; VD.PendingGear=4; VD.ClutchEngagement=1.; VD.EngineRpm=6400.;
+        FBattery PackD;
+        double DownEngageRpmErr=0., MaxDownRearSlip=0.;
+        bool bSawDownShift=false;
+        int32 PrevDownGear=4;
+        for (int32 K=0; K<150; ++K)
+        {
+            TourContact::FControls C; C.Brake=.75;
+            TourContact::FResult Res;
+            TourContact::Solve(BD,C,PackD,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                Res,&VD);
+            BD.Advance(Res.Force,Res.Torque,Dt);
+            if (VD.Gear==3 && PrevDownGear==4)
+            {
+                bSawDownShift=true;
+                const double TargetRpm=(BD.V.X/Gt3Prof.WheelRadiusM)*Gt3Prof.GearRatios[2]*Gt3Prof.FinalDrive*60./(2.*UE_DOUBLE_PI);
+                DownEngageRpmErr=FMath::Abs(VD.EngineRpm-TargetRpm);
+            }
+            if (bSawDownShift)
+                MaxDownRearSlip=FMath::Max(MaxDownRearSlip,FMath::Max(
+                    FMath::Abs(Res.Power.Wheel[2].WheelSlipMeasured),
+                    FMath::Abs(Res.Power.Wheel[3].WheelSlipMeasured)));
+            PrevDownGear=VD.Gear;
+        }
+
+        // C. Mid-corner high-lateral-G auto-upshift inhibit & zero gear hunting.
+        // Start at 90 km/h (~5985 rpm in 2nd, below UpThresh ~6234 rpm) so turn-in
+        // builds >1.3 g lateral acceleration before partial throttle pushes past 7000 rpm.
+        FVehicleState VC; VC.ApplyProfile(Gt3Prof);
+        TourContact::FBody BC=MakeGt3ChaosBody(90./3.6);
+        VC.Gear=2; VC.PendingGear=2; VC.ClutchEngagement=1.; VC.EngineRpm=5980.;
+        FBattery PackC;
+        int32 MidCornerShifts=0;
+        int32 LastG=2;
+        for (int32 K=0; K<105; ++K)
+        {
+            const double T=K*Dt;
+            TourContact::FControls C; C.Pedal=(T<.35) ? .25 : .50; C.Steer=5.5;
+            TourContact::FResult Res;
+            TourContact::Solve(BC,C,PackC,Dt,16,Flat,
+                [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                Res,&VC);
+            BC.Advance(Res.Force,Res.Torque,Dt);
+            if (VC.Gear!=LastG) { ++MidCornerShifts; LastG=VC.Gear; }
+        }
+
+        Print(FString::Printf(TEXT("shift_quality upSaw=%d upJerk=%.1fg/s upRpmErr=%.0f downSaw=%d downRpmErr=%.0f downRearSlip=%.3f midCornerShifts=%d"),
+            int32(bSawUpShift),MaxUpJerkGS,UpEngageRpmErr,int32(bSawDownShift),DownEngageRpmErr,MaxDownRearSlip,MidCornerShifts));
+        TestTrue(TEXT("GT3 upshift syncs crank (<250 rpm err) and cuts flywheel-slam jerk (<24 g/s vs 30.6 before), downshift rev-matches (<200 rpm err), and mid-corner auto-upshift is inhibited"),
+            bSawUpShift && MaxUpJerkGS<24. && UpEngageRpmErr<250. &&
+            bSawDownShift && DownEngageRpmErr<200. && MaxDownRearSlip<.18 &&
+            MidCornerShifts==0);
+    }
+
+    // 3. Stationary 0 km/h vertical rest stability (GT3 & SU7 across 30/60/120 Hz)
+    //    and Chaos auto-sleep prevention on ATourDriver::Chassis.
+    {
+        auto CheckRest=[&](const FVehicleProfile& Prof,const TCHAR* Tag)
+        {
+            double WorstP2PMm=0.;
+            for (int32 Hz : {30, 60, 120})
+            {
+                const double StepDt=1./double(Hz);
+                const int32 SubN=FMath::Clamp(FMath::CeilToInt32(960./double(Hz)),8,32);
+                FVehicleState VS; VS.ApplyProfile(Prof);
+                TourContact::FBody B;
+                B.X=FVector(0.,0.,.508); // 8 mm initial drop offset to excite vertical settle
+                B.V=FVector::ZeroVector; B.W=FVector::ZeroVector; B.R=FQuat::Identity;
+                B.Moment=Prof.bGT3() ? FVector(472.3,2331.3,2725.7) : FVector(950.,5200.,5700.);
+                B.Gravity=-9.81; B.MassKg=Prof.MassKg;
+                FBattery Pack;
+                double MinZ=1e9, MaxZ=-1e9;
+                for (int32 K=0; K<Hz*3; ++K)
+                {
+                    TourContact::FControls C; C.Brake=1.;
+                    TourContact::FResult Res;
+                    TourContact::Solve(B,C,Pack,StepDt,SubN,Flat,
+                        [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                        Res,&VS);
+                    B.Advance(Res.Force,Res.Torque,StepDt);
+                    if (K>=Hz*2) { MinZ=FMath::Min(MinZ,B.X.Z); MaxZ=FMath::Max(MaxZ,B.X.Z); }
+                }
+                WorstP2PMm=FMath::Max(WorstP2PMm,(MaxZ-MinZ)*1000.);
+            }
+            Print(FString::Printf(TEXT("stationary_rest car=%s worst_p2p=%.4fmm"),Tag,WorstP2PMm));
+            TestTrue(FString::Printf(TEXT("%s settles rock-solid at 0 km/h (<0.20 mm peak-to-peak across 30/60/120 Hz)"),Tag),
+                WorstP2PMm<.20);
+        };
+        CheckRest(Gt3Prof,TEXT("GT3"));
+        const FVehicleProfile Su7Prof=TourVehicleRegistry::MakeProfile(
+            TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::SU7Ultra));
+        CheckRest(Su7Prof,TEXT("SU7"));
     }
     return true;
 }

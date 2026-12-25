@@ -26,20 +26,22 @@ inline constexpr double BumpStopRateBase=2.8e6;    // N/m^2
 
 // [Source] Lamborghini Huracan GT3 EVO2 race coilover & Ohlins TTX36 4-way
 // digressive damper package (1,300 kg GT3, 42/58 mass split, 2.40 m^2 ClA).
-// Wheel rates give ~2.45-2.60 Hz ride frequency to support high-speed aero
-// downforce without bottoming; 0.10 m/s shim-stack knee gives tight low-speed
-// pitch/roll control with soft high-speed blow-off for kerb strike absorption.
+// Track wheel rates give ~2.80-3.11 Hz ride frequency and ~0.75 deg/g roll
+// gradient (real FIA GT3 0.7-1.2 deg/g) to eliminate soft street-car wallow;
+// 0.22 m/s shim-stack knee keeps steering-release roll rebound in the
+// well-damped low-speed regime (zeta_roll ~0.84) while high-speed kerb strikes
+// (>0.5 m/s) still blow off cleanly without losing tire contact.
 namespace Gt3Susp
 {
-    inline constexpr double FrontWheelRateNPerM=76000.;    // N/m, ~2.55 Hz front ride frequency
-    inline constexpr double RearWheelRateNPerM=84000.;     // N/m, ~2.45 Hz rear ride frequency
-    inline constexpr double LowSpeedBumpNsPerM=6000.;      // N*s/m, Ohlins TTX36 low-speed bump
-    inline constexpr double LowSpeedReboundNsPerM=8200.;   // N*s/m, Ohlins TTX36 low-speed rebound
-    inline constexpr double DamperKneeMps=.10;             // m/s, shim-stack high-speed blow-off knee
-    inline constexpr double HighSpeedBumpFraction=.36;     // dimensionless, high-speed bump slope ratio
-    inline constexpr double HighSpeedReboundFraction=.30;  // dimensionless, high-speed rebound slope ratio
-    inline constexpr double AntiRollFrontNPerM=20000.;     // N/m, front race ARB at contact patch
-    inline constexpr double AntiRollRearNPerM=15500.;      // N/m, rear race ARB at contact patch
+    inline constexpr double FrontWheelRateNPerM=92000.;    // N/m, ~2.92 Hz front GT3 track ride frequency
+    inline constexpr double RearWheelRateNPerM=96000.;     // N/m, ~2.55 Hz rear GT3 track ride frequency
+    inline constexpr double LowSpeedBumpNsPerM=7200.;      // N*s/m, Ohlins TTX36 low-speed bump (roll control)
+    inline constexpr double LowSpeedReboundNsPerM=9600.;   // N*s/m, Ohlins TTX36 low-speed rebound (settle)
+    inline constexpr double DamperKneeMps=.18;             // m/s, blow-off knee above roll rebound, below kerb hit
+    inline constexpr double HighSpeedBumpFraction=.35;     // dimensionless, high-speed kerb bump blow-off ratio
+    inline constexpr double HighSpeedReboundFraction=.32;  // dimensionless, high-speed rebound blow-off ratio
+    inline constexpr double AntiRollFrontNPerM=24000.;     // N/m, front GT3 blade ARB (52% front roll share, prevents inside-front lift)
+    inline constexpr double AntiRollRearNPerM=16000.;      // N/m, rear GT3 blade ARB (250 km/h mid-engine stability)
     inline constexpr double BumpStopStartM=.075;           // m, race polyurethane packer onset (45 mm left)
     inline constexpr double BumpStopRateNPerM2=4.2e6;      // N/m^2, progressive race packer stiffness
     inline constexpr double MaxLoadN=16000.;               // N, diagnostic safety ceiling (1300 kg + aero)

@@ -120,6 +120,11 @@ ATourDriver::ATourDriver()
     Chassis->InitBoxExtent(FVector(244,98,33));
     Chassis->SetCollisionProfileName(TEXT("PhysicsActor"));
     Chassis->SetSimulatePhysics(true);
+    // Disable Chaos auto-sleep: TourContactSim cancels gravity every substep,
+    // so Chaos sleep/wake transitions at |v| < 1 cm/s otherwise skip gravity on
+    // the wake tick and cause a continuous stationary vertical bounce loop.
+    Chassis->BodyInstance.SleepFamily=ESleepFamily::Custom;
+    Chassis->BodyInstance.CustomSleepThresholdMultiplier=0.f;
     Chassis->SetAngularDamping(.68f);
     Chassis->SetLinearDamping(.008f);
     Chassis->SetUseCCD(true);
@@ -1862,7 +1867,10 @@ void ATourDriver::Tick(float Dt)
             DriveSound->Publish(Sound);
         }
         Instruments.UpdateSplit(Lap,Route.Length);
-        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0,0,Chase.BodyHeave),Chase.BodyLean);
+        // Active physical suspension already rolls and pitches the Chaos chassis;
+        // do not stack fake camera BodyLean on top of real suspension roll.
+        const FRotator VisualLean=(bUltra && !TireState.bPhysicsCompat) ? FRotator::ZeroRotator : Chase.BodyLean;
+        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0,0,Chase.BodyHeave),VisualLean);
     }
     if (bInspect && !bPhoto)
     {

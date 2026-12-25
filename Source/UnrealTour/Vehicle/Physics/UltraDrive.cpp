@@ -825,11 +825,22 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // Xtrac 6-speed dog-ring sequential, mechanical RWD LSD ---
         // Named SI constants: [Real] = published Huracan GT3/V10 spec;
         // [Estimated] = race-engineering typical; [Tuned] = drivability calibration.
-        constexpr double ShiftEngageDurationS=.025;     // [Estimated] dog-ring torque re-engagement ramp (s)
-        constexpr double ShiftBlipDurationS=.035;       // [Estimated] ECU downshift throttle-blip window (s)
-        constexpr double ShiftCooldownS=.140;           // [Estimated] minimum sequential shift interval (s)
+        constexpr double ShiftCutDurationS=.036;        // [Real] pneumatic sequential upshift ignition cut (s)
+        constexpr double ShiftEngageDurationS=.062;     // [Estimated] smooth dog-ring torque restoration ramp (s)
+        constexpr double ShiftBlipDurationS=.072;       // [Real] closed-loop V10 auto-blip rev-match window (s)
+        constexpr double ManualShiftCooldownS=.140;     // [Estimated] minimum manual paddle shift interval (s)
+        constexpr double AutoShiftCooldownS=.300;       // [Tuned] anti-hunting minimum auto-shift hold (s)
         constexpr double ManualShiftHoldS=2.5;          // [Tuned] hold manual gear before auto-shift assists (s)
         constexpr double OverRevGuardFrac=.96;          // [Real] ECU downshift over-rev protection (96% redline)
+        constexpr double UpSyncGainNmPerRadS=14.0;      // [Estimated] ECU upshift ignition-retard crank sync damping (N*m/(rad/s))
+        constexpr double BlipThrottleTauS=.010;         // [Estimated] fast ECU auto-blip throttle actuator lag (s)
+        constexpr double BlipPropBandRpm=900.;          // [Tuned] proportional rev-match throttle error band (rpm)
+        constexpr double BlipMatchTolRpm=140.;          // [Estimated] early dog-ring engagement rev-match tolerance (rpm)
+        constexpr double AutoUpMinRpm=5600.;            // [Tuned] light-throttle cruise upshift threshold (rpm)
+        constexpr double AutoDownBaseRpm=4400.;         // [Tuned] coasting auto-downshift threshold (rpm)
+        constexpr double AutoDownBrakeRpm=5600.;        // [Tuned] full-braking auto-downshift threshold (rpm)
+        constexpr double AutoShiftLatGInhibitMps2=8.5;  // [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit (m/s^2)
+        constexpr double AutoShiftRedlineBypassRpm=180.; // [Estimated] allow upshift near redline even at high lat-G (rpm)
         constexpr double LaunchPreloadRpm=4800.;        // [Estimated] standstill brake+throttle launch hold (rpm)
         constexpr double ThrottleBodyTauS=.022;         // [Estimated] electronic throttle actuator lag (s)
         constexpr double LimiterHysteresisRpm=130.;     // [Estimated] hard ignition-cut restore band (rpm)
@@ -901,8 +912,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         if (VS.ShiftBlipTimer>0.)
         {
             VS.ShiftBlipTimer=FMath::Max(0.,VS.ShiftBlipTimer-Dt);
-            if (VS.ShiftBlipTimer<=0.)
+            const double BlipTargetRpm=WheelRpmForGear(VS.PendingGear);
+            const double BlipErr=BlipTargetRpm-VS.EngineRpm;
+            // Closed-loop proportional rev-match: match target gear RPM cleanly
+            // and engage as soon as crank speed arrives within tolerance.
+            VS.BlipThrottle=FMath::Clamp(BlipErr/BlipPropBandRpm,0.,1.);
+            if (VS.ShiftBlipTimer<=0. || FMath::Abs(BlipErr)<=BlipMatchTolRpm)
             {
+                VS.ShiftBlipTimer=0.;
                 VS.Gear=VS.PendingGear;
                 VS.ShiftEngageTimer=ShiftEngageDurationS;
                 VS.BlipThrottle=0.;
@@ -920,12 +937,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (TargetGear==VS.Gear || bShiftInFlight) return false;
             if (TargetGear<0 && Vrear>1.0) return false;
             if (TargetGear>0 && Vrear<-1.0) return false;
+            const bool bEmergencyRedline=(TargetGear>VS.Gear && VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm);
+            const double Cooldown=(bManual || bEmergencyRedline) ? ManualShiftCooldownS : AutoShiftCooldownS;
             if (TargetGear>VS.Gear)
             {
                 if (TargetGear>1 && AbsV<2. && VS.Gear>=1 && !bManual) return false;
                 VS.PendingGear=TargetGear;
-                VS.ShiftCutTimer=FMath::Clamp(Prof.ShiftTimeS,.035,.075);
-                VS.ShiftCooldown=ShiftCooldownS;
+                VS.ShiftCutTimer=FMath::Clamp(Prof.ShiftTimeS,.035,ShiftCutDurationS);
+                VS.ShiftCooldown=Cooldown;
                 if (bManual) VS.ManualShiftHoldTimer=ManualShiftHoldS;
                 return true;
             }
@@ -940,14 +959,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 VS.PendingGear=TargetGear;
                 VS.ShiftBlipTimer=ShiftBlipDurationS;
                 const double Deficit=FMath::Max(0.,PostRpm-VS.EngineRpm);
-                VS.BlipThrottle=FMath::Clamp(.45+Deficit/3200.,.45,.95);
-                VS.ShiftCooldown=ShiftCooldownS;
+                VS.BlipThrottle=FMath::Clamp(Deficit/BlipPropBandRpm,0.,1.);
+                VS.ShiftCooldown=Cooldown;
                 if (bManual) VS.ManualShiftHoldTimer=ManualShiftHoldS;
                 return true;
             }
             VS.Gear=TargetGear;
             VS.PendingGear=TargetGear;
-            VS.ShiftCooldown=ShiftCooldownS;
+            VS.ShiftCooldown=Cooldown;
             if (bManual) VS.ManualShiftHoldTimer=ManualShiftHoldS;
             return true;
         };
@@ -968,9 +987,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
             else if (VS.Gear>=1)
             {
-                const double UpThresh=FMath::Lerp(6800.,Prof.UpshiftRpm,FMath::Clamp((Gas-.15)/.55,0.,1.));
-                const double DownThresh=Stop>.30 ? FMath::Min(5400.,Prof.DownshiftRpm+900.) : Prof.DownshiftRpm;
-                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05)
+                const double UpThresh=FMath::Lerp(AutoUpMinRpm,Prof.UpshiftRpm,FMath::Clamp((Gas-.10)/.65,0.,1.));
+                const double DownThresh=FMath::Lerp(AutoDownBaseRpm,AutoDownBrakeRpm,FMath::Clamp(Stop,0.,1.));
+                const bool bHighLatG=FMath::Abs(VS.AssistLateralAccelMps2)>AutoShiftLatGInhibitMps2;
+                const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
+                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline))
                     StartShift(VS.Gear+1,false);
                 else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90)
                     StartShift(VS.Gear-1,false);
@@ -991,7 +1012,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             TargetThrottle=0.;
         else
             TargetThrottle=Demand;
-        const double ThrAlpha=1.-FMath::Exp(-Dt/ThrottleBodyTauS);
+        const double EffThrTau=VS.ShiftBlipTimer>0. ? BlipThrottleTauS : ThrottleBodyTauS;
+        const double ThrAlpha=1.-FMath::Exp(-Dt/EffThrTau);
         VS.EngineThrottle+=(TargetThrottle-VS.EngineThrottle)*ThrAlpha;
 
         // 3. Hard ignition-cut rev limiter, shift cut, idle control & pumping losses.
@@ -1000,9 +1022,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double LimiterScale=VS.bLimiterActive ? 0. : 1.;
 
         double ShiftTorqueScale=1.;
-        if (VS.ShiftCutTimer>0.) ShiftTorqueScale=0.;
+        if (VS.ShiftCutTimer>0.)
+        {
+            ShiftTorqueScale=0.;
+        }
         else if (VS.ShiftEngageTimer>0.)
-            ShiftTorqueScale=FMath::Lerp(1.,.45,FMath::Clamp(VS.ShiftEngageTimer/ShiftEngageDurationS,0.,1.));
+        {
+            const double Prog=1.-FMath::Clamp(VS.ShiftEngageTimer/ShiftEngageDurationS,0.,1.);
+            ShiftTorqueScale=FMath::Lerp(.25,1.,FMath::SmoothStep(0.,1.,Prog));
+        }
 
         const double IdleError=FMath::Max(0.,Prof.IdleRpm-VS.EngineRpm);
         const double IdleTorque=FMath::Clamp(IdleError*IdleGainNmPerRpm,0.,IdleTorqueCapNm);
@@ -1012,7 +1040,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             (1.-.85*VS.EngineThrottle);
 
         const double CombTorqueNm=V10CombustionTorque(VS.EngineRpm)*VS.EngineThrottle*LimiterScale*ShiftTorqueScale;
-        const double NetEngineTorqueNm=CombTorqueNm+IdleTorque-FrictionTorqueNm;
+        double NetEngineTorqueNm=CombTorqueNm+IdleTorque-FrictionTorqueNm;
+        // Active ECU upshift crank synchronization: decelerate crank smoothly
+        // toward target gear speed during the 42 ms cut so dog engagement has
+        // minimal RPM mismatch and zero harsh flywheel-slam jerk.
+        if (VS.ShiftCutTimer>0.)
+        {
+            const double TargetOmega=WheelRpmForGear(VS.PendingGear)*RpmToRadS;
+            const double ExcessOmega=FMath::Max(0.,VS.EngineRpm*RpmToRadS-TargetOmega);
+            NetEngineTorqueNm-=UpSyncGainNmPerRadS*ExcessOmega;
+        }
 
         // 4. Race clutch coupling & crankshaft rotational ODE (I_e * d(omega_e)/dt).
         const double GearRatio=GearRatioAt(VS.Gear);
@@ -1023,7 +1060,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double ShaftRpm=FMath::Abs(ShaftOmega)*RadSToRpm;
 
         double TargetClutch=1.;
-        if (VS.Gear==0 || bLaunchPreload || VS.ShiftCutTimer>0. || VS.ShiftBlipTimer>0.)
+        // Pneumatic dog-ring upshift keeps clutch engaged (ignition cut unloads dogs);
+        // only neutral, launch preload, and downshift rev-match blip open the clutch.
+        if (VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
             TargetClutch=0.;
         else if (AbsV<10. && VS.Gear==1)
         {
@@ -1052,16 +1091,17 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double OmegaEngine=VS.EngineRpm*RpmToRadS;
         const double ClutchCapNm=VS.ClutchEngagement*Prof.ClutchMaxTorqueNm;
         double ClutchTorqueNm=0.;
-        if (AbsTotalRatio>1e-6 && ClutchCapNm>1e-3)
+        if (AbsTotalRatio>1e-6 && ClutchCapNm>1e-3 && VS.ShiftCutTimer<=0.)
         {
             // Semi-implicit spring-damper clutch coupling: locks smoothly without
             // high-rate chatter at 30..1920 Hz while respecting physical slip cap.
             const double KClutch=EngineInertia/FMath::Max(Dt,.008);
             double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*.85;
-            // During dog-ring re-engagement after an upshift cut, ramp positive
-            // inertial torque smoothly instead of slamming full clutch capacity.
+            // During dog-ring re-engagement after an upshift cut, cap positive
+            // inertial torque to the ramped combustion torque (which already
+            // includes ShiftTorqueScale) so flywheel excess never slams the axle.
             if (VS.ShiftEngageTimer>0. && RawClutch>0.)
-                RawClutch*=ShiftTorqueScale;
+                RawClutch=FMath::Min(RawClutch,FMath::Max(CombTorqueNm*1.08,40.));
             // Strict brake priority: never dump positive forward drive torque
             // into the rear wheels while braking (engine braking < 0 stays active).
             if (Stop>.02 && RawClutch>0.)
@@ -1076,9 +1116,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
 
         // 5. Rear-axle torque with TC/Launch cuts and mechanical RWD LSD.
         double AxleTorqueNm=0.;
-        if (AbsTotalRatio>1e-6 && VS.ShiftCutTimer<=0. && VS.ShiftBlipTimer<=0.)
+        if (AbsTotalRatio>1e-6 && VS.ShiftBlipTimer<=0.)
         {
-            AxleTorqueNm=ClutchTorqueNm*TotalRatio*Prof.DrivetrainEfficiency;
+            if (VS.ShiftCutTimer>0.)
+            {
+                // Shaped pneumatic upshift cut: pass only smooth ramped-down positive
+                // combustion torque (never negative engine braking during upshift cut).
+                AxleTorqueNm=FMath::Max(0.,CombTorqueNm)*TotalRatio*Prof.DrivetrainEfficiency;
+            }
+            else
+            {
+                AxleTorqueNm=ClutchTorqueNm*TotalRatio*Prof.DrivetrainEfficiency;
+            }
             // Apply TC & Launch cuts to positive drive torque only (never cut engine braking).
             if (AxleTorqueNm>0.)
             {

@@ -242,8 +242,11 @@ void FVoice::EngineSample(float N, float& OutL, float& OutR)
     }
     LimiterCut+=Fast*((bLimiterCutting ? 1.f : 0.f)-LimiterCut);
 
-    // Per-bank combustion pulses.
-    const float PulseRate=FireRpm*Dt/40.f;
+    // Per-bank 4-stroke combustion pulse rate: (CylindersPerBank / 2) * (RPM / 60).
+    // [Real] Huracan GT3 5.2L V10: 5 cyl/bank -> RPM/24 Hz; 6-cyl racing voice: 3 cyl/bank -> RPM/40 Hz.
+    constexpr float V10BankDivisor=24.f;
+    constexpr float SixBankDivisor=40.f;
+    const float PulseRate=FireRpm*Dt/(State.bPhysicsGearbox ? V10BankDivisor : SixBankDivisor);
     float Raw[2];
     for (int32 B=0; B<2; ++B)
     {

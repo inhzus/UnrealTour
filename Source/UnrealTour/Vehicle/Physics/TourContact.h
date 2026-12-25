@@ -53,12 +53,18 @@ struct FSuspensionLut
     static constexpr int32 Nodes=17;
     double CamberDelta[4][Nodes]={};
     double ToeDelta[4][Nodes]={};
+    double AntiDivePct[4]={};
+    double AntiSquatPct[4]={};
+    double RollCenterHeightM[4]={};
     FSuspensionLut()
     {
         const auto Geom=TourSuspension::FVehicleGeometry::MakeSU7();
         for (int32 I=0; I<4; ++I)
         {
             const auto S0=Geom.Kinematics(I,0.);
+            AntiDivePct[I]=S0.AntiDivePct;
+            AntiSquatPct[I]=S0.AntiSquatPct;
+            RollCenterHeightM[I]=S0.RollCenterHeightM;
             for (int32 K=0; K<Nodes; ++K)
             {
                 const double T=-.12+.24*(double(K)/double(Nodes-1));

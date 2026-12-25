@@ -197,6 +197,23 @@ DEFAULT_TARGETS = {
     "autodrive_required_laps": 2,
     "force_graph_identity_max_n": 0.5,
     "progress_epsilon": 0.0,
+    "is_ice_vehicle": False,
+}
+
+# Huracan GT3 EVO2 target overrides (1300 kg ICE RWD, EBD [0.42..0.78], no EV battery).
+GT3_TARGET_OVERRIDES = {
+    "mass_kg": 1300.0,
+    "wheel_radius_m": 0.34,
+    "ebd_min_share": 0.42,
+    "ebd_max_share": 0.78,
+    "ebd_base_share": 0.58,
+    "ebd_slew_per_s": 15.0,
+    "autodrive_lap1_max_s": 146.0,
+    "autodrive_lap2_max_s": 143.0,
+    "autodrive_other_lap_max_s": 145.0,
+    # GT3 2.40 m^2 downforce ~2x static weight at 250 km/h -> 5% total load ~= 8% static weight.
+    "loop_normal_max_frac_weight": 0.08,
+    "is_ice_vehicle": True,
 }
 
 # Check.cmd named gate tests on merged main (2dd6429, 27 names) + settings branch
@@ -1233,7 +1250,10 @@ def evaluate_capture(b, cap, cfg, src, log_info):
     _, dc_kw = col(cap, "dc_kW")
     _, drive_kw = col(cap, "drive_kW")
     _, regen_kw = col(cap, "regen_kW")
-    if dc_kw is not None and drive_kw is not None and regen_kw is not None:
+    if t.get("is_ice_vehicle"):
+        b.gate("battery_energy_identity", True, "ICE vehicle (GT3 V10) has no EV battery bus; not applicable",
+               category="identity", applicable=False)
+    elif dc_kw is not None and drive_kw is not None and regen_kw is not None:
         max_res = 0.0
         for i in range(n):
             if all(_finite(x[i]) for x in (dc_kw, drive_kw, regen_kw)):
@@ -4821,6 +4841,8 @@ def main(argv=None):
                         help="straight-line baseline gates (default) or none (identity/assist only)")
     parser.add_argument("--baseline", type=Path, default=None,
                         help="JSON file with active baseline metrics/tolerance (default embedded)")
+    parser.add_argument("--vehicle", choices=("auto", "su7", "gt3"), default="auto",
+                        help="vehicle profile targets (auto detects GT3 from log/gravity)")
     parser.add_argument("--target", action="append", default=[], metavar="KEY=VALUE",
                         help="override a target (repeatable or comma separated)")
     args = parser.parse_args(argv)
@@ -4836,6 +4858,24 @@ def main(argv=None):
         return 2
     try:
         overrides = _parse_target_overrides(args.target)
+        is_gt3 = (args.vehicle == "gt3")
+        if args.vehicle == "auto":
+            for p in args.paths:
+                logs = [p] if (p.is_file() and p.suffix.lower() == ".log") else (list(p.glob("*.log")) if p.is_dir() else [])
+                for lp in logs:
+                    try:
+                        txt = lp.read_text(encoding="utf-8", errors="ignore")
+                        if "GT3V10RWD" in txt or "mass=1300." in txt:
+                            is_gt3 = True
+                            break
+                    except OSError:
+                        pass
+                if is_gt3:
+                    break
+        if is_gt3:
+            merged = dict(GT3_TARGET_OVERRIDES)
+            merged.update(overrides)
+            overrides = merged
         baseline_override = None
         if args.baseline is not None:
             baseline_override = load_json_baseline(args.baseline)

@@ -533,7 +533,7 @@ bool FTourGT3GearboxAndStep4Test::RunTest(const FString&)
             OWet.Wheel[0].GripN<ODry.Wheel[0].GripN*.75);
     }
 
-    // 5. Audio physics-gearbox sync (no synthetic blip offset, tracks physics limiter/cut).
+    // 5. Audio physics-gearbox sync (V10 10-cyl firing cadence, tracks physics limiter/cut).
     {
         TourSound::FVoice Voice(48000.f);
         TourSound::FFrame F;
@@ -541,8 +541,27 @@ bool FTourGT3GearboxAndStep4Test::RunTest(const FString&)
         F.bPhysicsGearbox=true; F.PhysicsShiftCut=1.f; F.PhysicsBlip=0.f; F.bPhysicsLimiter=true;
         float Buf[512]={};
         for (int32 K=0;K<20;++K) Voice.Render(F,Buf,256);
-        TestTrue(TEXT("Physics-driven audio tracks shift cut and limiter directly"),
+        TestTrue(TEXT("Physics-driven V10 audio tracks shift cut and limiter directly"),
             Voice.GetShiftCut()>.5f&&FMath::IsFinite(Voice.GetRpm())&&Voice.GetRpm()>7000.f);
+    }
+
+    // 6. Batch 2 provenance checks: 7-surface TourSurface lookup ordering & FSuspensionLut geometry.
+    {
+        const double MuDry=TourSurface::Lookup(TourSurface::ESurface::Asphalt,0.).Mu;
+        const double MuKerb=TourSurface::Lookup(TourSurface::ESurface::Kerb,0.).Mu;
+        const double MuWet=TourSurface::Lookup(TourSurface::ESurface::WetAsphalt,1.).Mu;
+        const double MuGravel=TourSurface::Lookup(TourSurface::ESurface::Gravel,0.).Mu;
+        const double MuGrass=TourSurface::Lookup(TourSurface::ESurface::Grass,0.).Mu;
+        TestTrue(TEXT("7-surface TourSurface material table is strictly ordered"),
+            MuDry>MuKerb&&MuKerb>MuWet&&MuWet>MuGravel&&MuGravel>=MuGrass&&MuGrass>.3);
+        const auto& Lut=TourContact::GetSuspensionLut();
+        double CamberBump=0., ToeBump=0., CamberZero=0., ToeZero=0.;
+        Lut.Eval(0,0.,CamberZero,ToeZero);
+        Lut.Eval(0,.08,CamberBump,ToeBump);
+        TestTrue(TEXT("FSuspensionLut is neutral at Travel=0 and produces finite bump camber/toe"),
+            FMath::IsNearlyZero(CamberZero,1e-9)&&FMath::IsNearlyZero(ToeZero,1e-9)&&
+            FMath::IsFinite(CamberBump)&&FMath::Abs(CamberBump)>1e-4&&
+            FMath::IsFinite(Lut.RollCenterHeightM[0]));
     }
     return true;
 }

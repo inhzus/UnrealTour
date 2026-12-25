@@ -282,21 +282,25 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         double Scale=1.;
         if (FK+FG+FOff>1.e-4)
         {
-            const double DryMu=TP.SurfaceMu[0];
-            const double KerbMu=TP.SurfaceMu[2];
-            const double GrassMu=TP.SurfaceMu[3];
+            // Data-driven 7-surface material table lookup (single source of truth
+            // in TourSurface::Lookup; zero duplicated friction literals).
+            const double DryMu=TourSurface::Lookup(TourSurface::ESurface::Asphalt,0.).Mu;
+            const double KerbMu=TourSurface::Lookup(TourSurface::ESurface::Kerb,0.).Mu;
+            const double GrassMu=TourSurface::Lookup(TourSurface::ESurface::Grass,0.).Mu;
+            const double GravelMu=TourSurface::Lookup(TourSurface::ESurface::Gravel,0.).Mu;
             const double FDry=FMath::Max(0.,1.-FK-FG);
-            const double BlendMu=FDry*DryMu+FK*KerbMu+FG*GrassMu+
-                FMath::Clamp(FOff-FG,0.,1.)*TP.SurfaceMu[4];
+            const double FGravel=FMath::Clamp(FOff-FG,0.,1.);
+            const double BlendMu=FDry*DryMu+FK*KerbMu+FG*GrassMu+FGravel*GravelMu;
             const double DomMu=C[I].SurfaceKind==2 ? KerbMu :
-                (C[I].SurfaceKind==3 ? GrassMu : DryMu);
+                (C[I].SurfaceKind==3 ? GrassMu : (C[I].SurfaceKind==4 ? GravelMu : DryMu));
             Scale=DomMu>1.e-6 ? FMath::Clamp(BlendMu/FMath::Max(.5,DomMu),.55,1.15) : 1.;
         }
         // Step 6: continuous wetness + speed-dependent standing-water hydroplaning.
-        // [Estimated/Tuned] Wet asphalt dry->wet base scale 0.78; hydroplaning onset 22 m/s (79 km/h)
-        // to full 75 m/s (270 km/h), max 22% additional grip loss above 0.35 standing water.
-        // Strictly neutral (1.0) when Wetness == 0.
-        constexpr double WetBaseGripScale=.78;
+        // [Source] Dry->wet base mu ratio derived from TourSurface::Lookup(WetAsphalt/Asphalt);
+        // [Estimated/Tuned] hydroplaning onset 22 m/s (79 km/h) to full 75 m/s (270 km/h),
+        // max 22% additional grip loss above 0.35 standing water. Neutral (1.0) when Wetness == 0.
+        const double WetBaseGripScale=TourSurface::Lookup(TourSurface::ESurface::WetAsphalt,1.).Mu/
+            FMath::Max(.1,TourSurface::Lookup(TourSurface::ESurface::Asphalt,0.).Mu);
         constexpr double HydroplaningWetThreshold=.35;
         constexpr double HydroplaningStartMps=22.;
         constexpr double HydroplaningFullMps=75.;

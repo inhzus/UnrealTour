@@ -63,6 +63,27 @@ DEFAULT_PARAMS = {
     "regen_efficiency": 0.80,
     "aux_kw": 2.0,
     "ackermann_factor": 1.0,
+    "cda_range": (0.60, 0.85),
+    "k_down_range": (0.40, 0.56),
+}
+
+# Huracan GT3 EVO2 profile (Source/UnrealTour/Vehicle/TourVehicleRegistry.cpp):
+# Mass 1300 kg, wheelbase 2.65 m (front 1.54 m, rear 1.11 m), half-track 0.84 m,
+# box inertia Z = 1300*(4.66^2+2.05^2)/12 = 2807.78 kg*m^2, CdA 0.95, ClA 2.40.
+GT3_PARAMS = {
+    **DEFAULT_PARAMS,
+    "mass_kg": 1300.0,
+    "wheelbase_m": 2.65,
+    "track_m": 1.68,
+    "front_arm_m": 1.54,
+    "rear_arm_m": 1.11,
+    "half_track_m": 0.84,
+    "inertia_zz_kgm2": 1300.0 * (4.66 * 4.66 + 2.05 * 2.05) / 12.0,
+    "cda_expected": 0.95,
+    "down_area_baseline": 2.40,
+    "cda_range": (0.80, 1.10),
+    "k_down_range": (2.00, 2.90),
+    "is_gt3": True,
 }
 
 # canonical -> accepted header spellings (normalised: BOM stripped, lower-case,
@@ -815,8 +836,12 @@ def evaluate_capture(capture_dir: Path, log_path: Path, params, steering_overrid
         log_path = csv_path.with_name("game.log")
     log_info = parse_game_log(log_path)
     if log_info.get("mass_kg") and params.get("_mass_from_cli") is not True:
-        params = dict(params)
-        params["mass_kg"] = float(log_info["mass_kg"])
+        detected_mass = float(log_info["mass_kg"])
+        if detected_mass < 1600.0:
+            params = dict(GT3_PARAMS)
+        else:
+            params = dict(params)
+        params["mass_kg"] = detected_mass
         params["_mass_source"] = f"game.log mass={log_info['mass_kg']}"
     elif "_mass_source" not in params:
         params = dict(params)
@@ -999,12 +1024,14 @@ def evaluate_capture(capture_dir: Path, log_path: Path, params, steering_overrid
         aero_status = "not logged"
         aero_detail = "No samples above 15 m/s for drag/downforce vs v^2 fit."
     else:
-        if not (0.60 <= aero["cda_median_m2"] <= 0.85):
+        cda_lo, cda_hi = params.get("cda_range", (0.60, 0.85))
+        kd_lo, kd_hi = params.get("k_down_range", (0.40, 0.56))
+        if not (cda_lo <= aero["cda_median_m2"] <= cda_hi):
             aero_ok = False
-            aero_sub_status.append(f"CdA median {aero['cda_median_m2']:.4f} outside [0.60,0.85]")
-        if not (0.40 <= aero["k_down_median_m2"] <= 0.56):
+            aero_sub_status.append(f"CdA median {aero['cda_median_m2']:.4f} outside [{cda_lo:.2f},{cda_hi:.2f}]")
+        if not (kd_lo <= aero["k_down_median_m2"] <= kd_hi):
             aero_ok = False
-            aero_sub_status.append(f"downforce coefficient {aero['k_down_median_m2']:.4f} outside [0.40,0.56]")
+            aero_sub_status.append(f"downforce coefficient {aero['k_down_median_m2']:.4f} outside [{kd_lo:.2f},{kd_hi:.2f}]")
         if aero["max_drag_vs_aero_drag_N"] is not None and aero["max_drag_vs_aero_drag_N"] > 1.0:
             aero_ok = False
             aero_sub_status.append("drag_N != aero_drag_N by >1 N")

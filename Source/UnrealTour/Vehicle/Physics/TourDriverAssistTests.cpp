@@ -1,0 +1,403 @@
+#include "TourAssists.h"
+#include "TourBrakeController.h"
+#include "TourBrakeModes.h"
+#include "TourContact.h"
+#include "UltraDrive.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+// Step 3 driver-assist acceptance: multi-level ABS/EBD/TC/ESC/launch maps,
+// per-wheel TC and rear-motor torque vectoring, richer ESC inputs, mixed-
+// surface blending, and emergent production lockup/spin coupling.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDriverAssistControlTest,"UnrealTour.Drive.DriverAssistControl",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourDriverAssistControlTest::RunTest(const FString&)
+{
+    using namespace TourBrakeController;
+    using namespace TourAssists;
+    const auto Print=[](const FString& T){ UE_LOG(LogTemp,Display,TEXT("TOUR ASSISTCTL %s"),*T); };
+    const double Dt=1./120.;
+
+    // 1. ABS multi-level maps and EBD per-wheel split-mu trim.
+    {
+        FControllerConfig Cfg=FControllerConfig::GT3Race();
+        TestTrue(TEXT("GT3Race ABS defaults to the calibrated Default map"),
+            Cfg.Abs.Mode==EAbsMode::Default&&Cfg.Abs.bEnabled&&FMath::Abs(Cfg.Abs.TargetSlip-.10)<1e-9);
+        FAbsConfig Weak=Cfg.Abs, Default=Cfg.Abs, Strong=Cfg.Abs, Comp=Cfg.Abs, Off=Cfg.Abs;
+        ApplyAbsMode(Weak,EAbsMode::Weak); ApplyAbsMode(Default,EAbsMode::Default);
+        ApplyAbsMode(Strong,EAbsMode::Strong); ApplyAbsMode(Comp,EAbsMode::Competition);
+        ApplyAbsMode(Off,EAbsMode::Off);
+        TestTrue(TEXT("ABS modes order intervention Weak>Default>Strong>Competition"),
+            Weak.TargetSlip>Default.TargetSlip&&Default.TargetSlip>Strong.TargetSlip&&
+            Strong.TargetSlip>Comp.TargetSlip);
+        TestTrue(TEXT("ABS Off disables the controller and keeps finite targets"),
+            !Off.bEnabled&&Off.Mode==EAbsMode::Off&&Off.TargetSlip>.05&&Off.TargetSlip<.15);
+        TestTrue(TEXT("ABS mode names/parse round-trip"),
+            ParseAbsMode(TEXT("weak"))==EAbsMode::Weak&&ParseAbsMode(TEXT("strong"))==EAbsMode::Strong&&
+            ParseAbsMode(TEXT("off"))==EAbsMode::Off&&
+            FString(AbsModeName(EAbsMode::Competition))==TEXT("competition"));
+
+        FControllerState S; ResetState(S,Cfg);
+        FControllerInput In; In.Pedal=1.; In.SpeedMps=40.; In.Dt=Dt;
+        for (int32 I=0;I<4;++I){ In.WheelSpeedMps[I]=40.; In.TireCapacityN[I]=9000.; In.TireLoadN[I]=4000.; In.SlipRatio[I]=-.06; }
+        FControllerOutput Sym;
+        for (int32 K=0;K<60;++K) Sym=Step(S,Cfg,In);
+        TestTrue(TEXT("Symmetric EBD per-wheel trim is exactly neutral"),
+            Sym.Wheel[0].EbdScale==1.&&Sym.Wheel[1].EbdScale==1.&&
+            FMath::Abs(Sym.EbdFrontLeftTrim)<1e-9);
+        FControllerState Split; ResetState(Split,Cfg);
+        FControllerInput Sp=In;
+        Sp.TireCapacityN[0]=4000.; Sp.TireCapacityN[1]=12000.;
+        Sp.SurfaceMuScale[0]=1.; Sp.SurfaceMuScale[1]=1.;
+        FControllerOutput SO;
+        for (int32 K=0;K<120;++K) SO=Step(Split,Cfg,Sp);
+        Print(FString::Printf(TEXT("ebd split scales=%.3f/%.3f trim=%.3f/%.3f"),
+            SO.Wheel[0].EbdScale,SO.Wheel[1].EbdScale,SO.EbdFrontLeftTrim,SO.EbdRearLeftTrim));
+        TestTrue(TEXT("Split-mu EBD shifts brake torque toward the high-capacity wheel"),
+            SO.Wheel[0].EbdScale<1.&&SO.Wheel[1].EbdScale>1.&&
+            FMath::Abs(SO.Wheel[0].EbdScale+SO.Wheel[1].EbdScale-2.)<1e-9);
+        TestTrue(TEXT("Split-mu EBD front/rear trims stay bounded"),
+            FMath::Abs(SO.EbdFrontLeftTrim)<=Cfg.Ebd.MaxLeftRightTrim+1e-9);
+    }
+
+    // 2. ESC/ABS shared hydraulics at zero pedal: ESC delta gets ABS modulation.
+    {
+        FControllerConfig Cfg=FControllerConfig::GT3Race();
+        FControllerState S; ResetState(S,Cfg);
+        FControllerInput In; In.Pedal=0.; In.SpeedMps=40.; In.Dt=Dt;
+        for (int32 I=0;I<4;++I){ In.WheelSpeedMps[I]=40.; In.TireCapacityN[I]=3000.; In.TireLoadN[I]=4000.; In.SlipRatio[I]=-.50; }
+        In.EscTorqueDeltaNm[1]=1200.;
+        FControllerOutput Out;
+        for (int32 K=0;K<40;++K) Out=Step(S,Cfg,In);
+        Print(FString::Printf(TEXT("esc/abs pedal0 escMod=%d abs=%d scale=%.3f total=%.0f"),
+            int32(Out.Wheel[1].bEscModulated),int32(Out.Wheel[1].bAbsActive),
+            Out.Wheel[1].AbsScale,Out.Wheel[1].TotalTorqueNm));
+        TestTrue(TEXT("ESC-only brake delta is ABS-modulated at zero pedal"),
+            Out.Wheel[1].bEscModulated&&Out.Wheel[1].AbsScale<=1.0&&
+            Out.Wheel[1].TotalTorqueNm<=FMath::Max(1.,Out.Wheel[1].EscTorqueNm)+1.);
+        FControllerState Base; ResetState(Base,Cfg);
+        FControllerInput NoEsc=In; NoEsc.EscTorqueDeltaNm[1]=0.;
+        FControllerOutput BOut;
+        for (int32 K=0;K<10;++K) BOut=Step(Base,Cfg,NoEsc);
+        TestTrue(TEXT("Zero pedal without ESC leaves ABS inactive"),
+            !BOut.Wheel[1].bAbsActive&&BOut.Wheel[1].AbsScale==1.);
+    }
+
+    // 3. Per-wheel TC, surface target, ESC richer inputs, vectoring, launch.
+    {
+        FConfig C=FConfig::ProductionGT();
+        C.TcIntegralGainPerS=0.; C.TcFeedForwardGain=0.;
+        FState S; FInput In; In.SpeedMps=25.; In.Throttle=1.; In.Dt=Dt;
+        In.WheelSlipRatio[0]=.05; In.WheelSlipRatio[1]=.30;
+        In.WheelSlipRatio[2]=.30; In.WheelSlipRatio[3]=.05;
+        FOutput O;
+        for (int32 K=0;K<40;++K) O=Step(S,C,In);
+        Print(FString::Printf(TEXT("tc per-wheel cuts=%.3f %.3f %.3f %.3f target=%.3f"),
+            O.DriveCut[0],O.DriveCut[1],O.DriveCut[2],O.DriveCut[3],O.TcCut));
+        TestTrue(TEXT("TC produces per-wheel cuts (slipping wheels cut, gripping wheels low)"),
+            O.DriveCut[1]>.05&&O.DriveCut[2]>.05&&O.DriveCut[0]<O.DriveCut[1]&&
+            O.DriveCut[3]<O.DriveCut[2]);
+        TestTrue(TEXT("Per-wheel TC target slip is reported"),O.TcTargetSlip[0]>.01);
+        FState SW; In.Wetness=1.; In.SurfaceKind[2]=3; In.SurfaceKind[3]=3;
+        FOutput OW=Step(SW,C,In);
+        TestTrue(TEXT("Wet/grass conditions raise the TC target slip"),
+            OW.TcTargetSlip[0]>C.TcTargetSlipRatio&&OW.TcTargetSlip[2]>OW.TcTargetSlip[0]);
+
+        // ESC new input paths (non-zero presets) and zero in the deadband.
+        FConfig CR=FConfig::ForPreset(EPreset::Race);
+        FState SR; FInput IR; IR.SpeedMps=30.; IR.Dt=Dt;
+        IR.SteerRad=.02; IR.YawRateRad=YawRateTarget(30.,.02,CR);
+        FOutput OR;
+        for (int32 K=0;K<80;++K) OR=Step(SR,CR,IR);
+        TestTrue(TEXT("ESC deadband stays idle without aux inputs"),
+            FMath::Abs(OR.YawMomentRequestNm)<1e-9);
+        CR.EscLateralGainNmPerMps2=1.0; CR.EscYawAccelGainNmPerRadS2=1.0;
+        CR.EscRollGainNmPerRad=1.0; CR.EscSteerRateGainNmPerRad=.5;
+        CR.EscSpeedScheduleMps=60.; CR.EscHighSpeedGainScale=1.4;
+        CR.EscLevel=.80;
+        FState SA; FInput IA=IR; IA.LateralAccelMps2=3.; IA.YawAccelRadS2=.5;
+        IA.RollRad=.05; IA.SteerRateRadS=.2;
+        FOutput OA;
+        for (int32 K=0;K<10;++K) OA=Step(SA,CR,IA);
+        TestTrue(TEXT("ESC uses lateral-g/yaw-accel/roll/steer-rate inputs"),
+            FMath::Abs(OA.YawMomentRequestNm)>1.&&OA.bEscActive&&
+            FMath::Abs(OA.YawMomentRequestNm)<=CR.EscMaxYawMomentNm+1e-6);
+        // ESC brake delta capacity clipping.
+        IA.WheelBrakeCapacityNm[1]=200.;
+        FOutput OC=Step(SA,CR,IA);
+        TestTrue(TEXT("ESC brake delta respects per-wheel capacity"),
+            FMath::Abs(OC.BrakeDeltaNm[1])<=CR.EscMaxBrakeCapacityShare*200.+1e-6);
+
+        // Vector bias: straight zero, turning nonzero bounded.
+        FConfig CV=FConfig::ProductionGT();
+        FState SV; FInput IV; IV.SpeedMps=30.; IV.SteerRad=.05; IV.YawRateRad=0.; IV.Dt=Dt;
+        for (int32 I=0;I<4;++I) IV.WheelGripN[I]=5000.;
+        FOutput OV;
+        for (int32 K=0;K<10;++K) OV=Step(SV,CV,IV);
+        Print(FString::Printf(TEXT("vector bias=%.3f moment=%.1f"),OV.VectorBias,OV.VectorYawMomentNm));
+        TestTrue(TEXT("Torque vectoring biases rear motors under yaw error"),
+            OV.VectorBias>0.&&OV.VectorBias<=CV.VectorBiasMax+1e-9&&OV.VectorYawMomentNm>0.);
+        FState SStraight; FInput IS; IS.SpeedMps=30.; IS.Dt=Dt;
+        for (int32 I=0;I<4;++I) IS.WheelGripN[I]=5000.;
+        const FOutput OS=Step(SStraight,CV,IS);
+        TestTrue(TEXT("Torque vectoring is exactly neutral straight"),OS.VectorBias==0.);
+
+        // Launch modes/staging and surface-aware target.
+        FConfig CL=FConfig::ForPreset(EPreset::Race);
+        FState SL; FInput IL; IL.Throttle=1.; IL.Dt=Dt; IL.SpeedMps=.2;
+        IL.bLaunchArmed=true; IL.WheelSlipRatio[0]=IL.WheelSlipRatio[1]=IL.WheelSlipRatio[2]=IL.WheelSlipRatio[3]=0.;
+        FOutput OL;
+        for (int32 K=0;K<20;++K){ IL.SpeedMps=.2+.01*K; OL=Step(SL,CL,IL); }
+        Print(FString::Printf(TEXT("launch staged stage=%d scale=%.3f target=%.3f"),
+            OL.LaunchStage,OL.LaunchScale,OL.LaunchTargetSlipRatio));
+        TestTrue(TEXT("Staged launch reports stage/scale/target"),
+            OL.bLaunchActive&&OL.LaunchStage>=1&&OL.LaunchStage<=3&&
+            OL.LaunchScale>=CL.LaunchInitialScale-1e-9&&OL.LaunchScale<=1.&&
+            OL.LaunchTargetSlipRatio>0.);
+        FConfig COff=FConfig::ForPreset(EPreset::Off);
+        FState SO; FInput IO=IL; IO.WheelSlipRatio[0]=.6;
+        FOutput OO=Step(SO,COff,IO);
+        TestTrue(TEXT("Off preset stays exactly neutral"),OO.DriveCut[0]==0.&&
+            OO.VectorBias==0.&&OO.LaunchScale==1.&&!OO.bLaunchActive);
+    }
+
+    // 4. Audio/HUD cue hooks for TC/ESC/launch.
+    {
+        TourBrakeModes::FHudState Hud;
+        Hud.bTcActive=true; Hud.TcCut=.4; Hud.bEscActive=true; Hud.EscYawMomentNm=450.;
+        Hud.bLaunchActive=true;
+        TourBrakeModes::FAudioCueState Cue;
+        FControllerState S; FControllerConfig Cfg=FControllerConfig::GT3Race(); ResetState(S,Cfg);
+        FControllerInput In; In.Dt=Dt; In.SpeedMps=20.;
+        const auto Out=Step(S,Cfg,In);
+        TourBrakeModes::UpdateAudioCues(Cue,Hud,Out,20.,Dt);
+        TestTrue(TEXT("TC/ESC/launch audio cues are exposed"),
+            Cue.TcPulseLevel>.35&&Cue.EscBeep>.1&&Cue.LaunchBeep>.1&&Cue.bActive);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDriverAssistVehicleTest,"UnrealTour.Drive.DriverAssistVehicle",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourDriverAssistVehicleTest::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    const auto Print=[](const FString& T){ UE_LOG(LogTemp,Display,TEXT("TOUR ASSISTVEH %s"),*T); };
+    const double Dt=1./120.;
+    auto Flat=[](FVector,double& Beyond){ Beyond=-1.; return 0.; };
+    auto MakeBody=[](double SpeedMps)
+    {
+        TourContact::FBody B;
+        B.X=FVector(0.,0.,.50);
+        B.V=FVector(SpeedMps,0.,0.);
+        B.W=FVector::ZeroVector; B.R=FQuat::Identity;
+        const double M=FSpec::Mass;
+        B.Moment=FVector(M*(1.96*1.96+.66*.66)/12.,M*(4.88*4.88+.66*.66)/12.,
+            M*(4.88*4.88+1.96*1.96)/12.);
+        B.Gravity=-9.81;
+        return B;
+    };
+
+    // 1. Production ABS-off lockup is emergent: wheel locks, sliding scale
+    // drops, stop distance increases; ABS-on keeps the calibrated envelope.
+    {
+        struct FStop { double Dist=0.; bool bWheelLocked=false; double MinSlide=1.; double MaxSlip=0.; };
+        auto RunStop=[&](bool bAbs)
+        {
+            FVehicleState VS; VS.Reset();
+            if (!bAbs)
+            {
+                TourBrakeController::ApplyAbsMode(VS.BrakeControllerConfig.Abs,
+                    TourBrakeController::EAbsMode::Off);
+                VS.BrakeControllerState.Abs[0].Scale=1.;
+            }
+            TourContact::FBody Body=MakeBody(100./3.6);
+            FBattery Pack; TourContact::FControls C; C.Brake=1.;
+            FStop R; const double X0=Body.X.X;
+            for (int32 K=0;K<1200&&Body.V.X>.05;++K)
+            {
+                TourContact::FResult Res;
+                TourContact::Solve(Body,C,Pack,Dt,8,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                for (int32 I=0;I<4;++I)
+                {
+                    const auto& W=Res.Power.Wheel[I];
+                    R.bWheelLocked=R.bWheelLocked||W.bWheelLocked;
+                    R.MinSlide=FMath::Min(R.MinSlide,W.TireSlideScale);
+                    R.MaxSlip=FMath::Max(R.MaxSlip,FMath::Abs(W.WheelSlipMeasured));
+                }
+                Body.Advance(Res.Force,Res.Torque,Dt);
+            }
+            R.Dist=Body.X.X-X0;
+            return R;
+        };
+        const FStop AbsOn=RunStop(true);
+        const FStop AbsOff=RunStop(false);
+        Print(FString::Printf(TEXT("stop100 abs_on dist=%.2f lock=%d minSlide=%.3f | abs_off dist=%.2f lock=%d minSlide=%.3f"),
+            AbsOn.Dist,int32(AbsOn.bWheelLocked),AbsOn.MinSlide,AbsOff.Dist,int32(AbsOff.bWheelLocked),AbsOff.MinSlide));
+        TestTrue(TEXT("ABS-on production stop stays in the calibrated 25-30 m band"),
+            AbsOn.Dist>25.&&AbsOn.Dist<30.&&AbsOn.MinSlide>.985);
+        TestTrue(TEXT("ABS-off production stop is longer and reports emergent wheel lock/slide"),
+            AbsOff.Dist>AbsOn.Dist*1.08&&AbsOff.bWheelLocked&&AbsOff.MinSlide<.95);
+    }
+
+    // 2. Production TC-off wheelspin: measured slip/spin and sliding scale rise;
+    // TC-on keeps the calibrated path (slide scale stays 1).
+    {
+        struct FRun { double Speed=0.; double MaxSlip=0.; double MinSlide=1.; int32 SpinFrames=0; };
+        auto RunAccel=[&](double TcLevel)
+        {
+            FVehicleState VS; VS.Reset();
+            VS.AssistConfig.TcLevel=TcLevel;
+            VS.AssistConfig.LaunchLevel=0.;
+            TourContact::FBody Body=MakeBody(10.);
+            FBattery Pack; TourContact::FControls C; C.Pedal=1.;
+            FRun R;
+            for (int32 K=0;K<240;++K)
+            {
+                TourContact::FResult Res;
+                TourContact::Solve(Body,C,Pack,Dt,8,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                for (int32 I=0;I<4;++I)
+                {
+                    const auto& W=Res.Power.Wheel[I];
+                    R.MaxSlip=FMath::Max(R.MaxSlip,W.WheelSlipMeasured);
+                    R.MinSlide=FMath::Min(R.MinSlide,W.TireSlideScale);
+                    if (W.bWheelSpinning) ++R.SpinFrames;
+                }
+                Body.Advance(Res.Force,Res.Torque,Dt);
+            }
+            R.Speed=Body.V.X;
+            return R;
+        };
+        const FRun On=RunAccel(1.0);
+        const FRun Off=RunAccel(0.);
+        Print(FString::Printf(TEXT("tc accel on v=%.2f slip=%.3f slide=%.3f spin=%d | off v=%.2f slip=%.3f slide=%.3f spin=%d"),
+            On.Speed,On.MaxSlip,On.MinSlide,On.SpinFrames,Off.Speed,Off.MaxSlip,Off.MinSlide,Off.SpinFrames));
+        TestTrue(TEXT("TC-on production acceleration keeps slide scale neutral"),On.MinSlide>.985);
+        TestTrue(TEXT("TC-off wheelspin is emergent in production force path"),
+            Off.MinSlide<.95&&Off.MaxSlip>On.MaxSlip&&Off.SpinFrames>0);
+    }
+
+    // 3. Mixed-surface friction blend from Step 2 footprint fractions.
+    {
+        auto GripFor=[&](int32 Kind,double Kerb,double Grass)
+        {
+            FVehicleState VS; VS.Reset();
+            FContact C[4];
+            for (int32 I=0;I<4;++I)
+            {
+                C[I]=FContact{};
+                C[I].LoadN=4000.; C[I].SpeedMps=30.; C[I].Asphalt=Kind==0;
+                C[I].GripScale=1.; C[I].MeanGripN=-1.;
+                C[I].SurfaceKind=Kind; C[I].KerbFraction=Kerb; C[I].GrassFraction=Grass;
+            }
+            FBattery Pack;
+            const auto O=Step(C,30.,0.,0.,Pack,&VS,Dt);
+            return O.Wheel[0].GripN;
+        };
+        const double Dry=GripFor(0,0.,0.);
+        const double DryAgain=GripFor(0,0.,0.);
+        const double MixedKerb=GripFor(0,.5,0.);
+        const double MixedGrass=GripFor(0,0.,.5);
+        const double PureGrass=GripFor(3,0.,1.);
+        Print(FString::Printf(TEXT("mixed grip dry=%.1f kerb50=%.1f grass50=%.1f pureGrass=%.1f"),
+            Dry,MixedKerb,MixedGrass,PureGrass));
+        TestTrue(TEXT("Dry patch grip is deterministic and neutral"),Dry==DryAgain);
+        TestTrue(TEXT("Mixed-surface grip blends between dry and low-mu surfaces"),
+            MixedKerb<Dry&&MixedGrass<MixedKerb&&PureGrass<MixedGrass*.9);
+    }
+
+    // 4. ESC intervenes in a full-vehicle steer maneuver (production callbacks).
+    {
+        auto RunSteer=[&](double EscLevel,double& MaxMoment,double& MaxVector)
+        {
+            FVehicleState VS; VS.Reset();
+            VS.AssistConfig.EscLevel=EscLevel;
+            TourContact::FBody Body=MakeBody(30.);
+            FBattery Pack; TourContact::FControls C; C.Pedal=.35; C.Steer=4.;
+            double PeakYaw=0.;
+            for (int32 K=0;K<180;++K)
+            {
+                TourContact::FResult Res;
+                TourContact::Solve(Body,C,Pack,Dt,8,Flat,
+                    [](int32,double,const TourContact::FBody&,const TourContact::FPoint*,const TourContact::FResult&){},
+                    Res,&VS);
+                MaxMoment=FMath::Max(MaxMoment,FMath::Abs(Res.Power.AssistEscYawMomentNm));
+                MaxVector=FMath::Max(MaxVector,FMath::Abs(Res.Power.AssistVectorYawMomentNm));
+                PeakYaw=FMath::Max(PeakYaw,FMath::Abs(Body.W.Z));
+                Body.Advance(Res.Force,Res.Torque,Dt);
+            }
+            return PeakYaw;
+        };
+        double MOn=0., MOff=0., VOn=0., VOff=0.;
+        const double YawOn=RunSteer(.35,MOn,VOn);
+        const double YawOff=RunSteer(0.,MOff,VOff);
+        Print(FString::Printf(TEXT("esc steer yawOn=%.4f yawOff=%.4f momentOn=%.1f momentOff=%.1f vectorOn=%.1f"),
+            YawOn,YawOff,MOn,MOff,VOn));
+        TestTrue(TEXT("ESC is active and bounded in full-vehicle steering"),
+            MOn>1.&&MOff==0.&&YawOn>0.&&YawOn<YawOff*1.2);
+        TestTrue(TEXT("Production torque vectoring is active, bounded and off-neutral"),
+            VOn>1.&&VOn<=1800.+1e-6&&VOff<=1800.+1e-6);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDriverAssistContractTest,"UnrealTour.Drive.DriverAssistContract",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourDriverAssistContractTest::RunTest(const FString&)
+{
+    using namespace TourUltra;
+    using namespace TourAssists;
+    using namespace TourBrakeController;
+    const auto Print=[](const FString& T){ UE_LOG(LogTemp,Display,TEXT("TOUR ASSISTCONTRACT %s"),*T); };
+    // Settings-page ApplyPhysics compatible fields (the settings branch sets
+    // these exact members; Step 3 keeps them and adds only trailing fields).
+    FVehicleState VS; VS.Reset();
+    VS.BrakeControllerConfig.Abs.bEnabled=false;
+    VS.BrakeControllerConfig.Ebd.bEnabled=false;
+    VS.AssistConfig.TcLevel=0.;
+    VS.AssistConfig.EscLevel=0.;
+    VS.AssistConfig.VectorLevel=0.;
+    VS.AssistConfig.LaunchLevel=0.;
+    FBattery Pack;
+    FContact C[4];
+    for (int32 I=0;I<4;++I){ C[I]=FContact{}; C[I].LoadN=4000.; C[I].SpeedMps=20.; C[I].Asphalt=true; C[I].GripScale=1.; C[I].MeanGripN=-1.; }
+    const auto Off=Step(C,20.,1.,0.,Pack,&VS,1./120.);
+    TestTrue(TEXT("Settings-style zero assists/ABS/EBD fields disable intervention"),
+        Off.AssistDriveCut==0.&&Off.AssistVectorBias==0.&&Off.AssistLaunchScale==1.&&
+        !Off.bBrakeAbsActive&&Off.AbsMode==0&&Off.Wheel[0].EbdScale==1.);
+    FVehicleState VSDef; VSDef.Reset();
+    const auto DefOut=Step(C,20.,0.,0.,Pack,&VSDef,1./120.);
+    TestTrue(TEXT("Default ABS reports enabled mode=1 and Default level=2 for HUD/telemetry"),
+        DefOut.AbsMode==1&&DefOut.AbsLevel==int32(EAbsMode::Default));
+    // Preset names/order and default production map.
+    const FConfig Def=FConfig::ForPreset(EPreset::Default);
+    const FConfig Comfort=FConfig::ForPreset(EPreset::Comfort);
+    const FConfig Sport=FConfig::ForPreset(EPreset::Sport);
+    const FConfig Race=FConfig::ForPreset(EPreset::Race);
+    const FConfig Wet=FConfig::ForPreset(EPreset::Wet);
+    const FConfig OffP=FConfig::ForPreset(EPreset::Off);
+    TestTrue(TEXT("Preset names parse"),
+        ParsePreset(TEXT("race"))==EPreset::Race&&ParsePreset(TEXT("off"))==EPreset::Off&&
+        FString(PresetName(EPreset::Wet))==TEXT("wet"));
+    TestTrue(TEXT("Production default preserves calibrated TC/ESC/vector levels"),
+        FMath::Abs(Def.TcLevel-.25)<1e-9&&FMath::Abs(Def.EscLevel-.35)<1e-9&&
+        FMath::Abs(Def.VectorLevel-.30)<1e-9);
+    TestTrue(TEXT("Preset launch modes/slips are configured"),
+        Race.LaunchMode==2&&Sport.LaunchMode==1&&Wet.LaunchMode==0&&OffP.LaunchLevel==0.);
+    TestTrue(TEXT("Preset intervention ordering is consistent"),
+        Wet.TcLevel>Comfort.TcLevel&&Comfort.TcLevel>Sport.TcLevel&&Sport.TcLevel>Race.TcLevel&&Race.TcLevel>OffP.TcLevel);
+    Print(FString::Printf(TEXT("presets tc=[%.2f %.2f %.2f %.2f %.2f] esc=[%.2f %.2f %.2f %.2f %.2f] launch=[%d %d %d]"),
+        Wet.TcLevel,Comfort.TcLevel,Sport.TcLevel,Race.TcLevel,OffP.TcLevel,
+        Wet.EscLevel,Comfort.EscLevel,Sport.EscLevel,Race.EscLevel,OffP.EscLevel,
+        Race.LaunchMode,Sport.LaunchMode,Wet.LaunchMode));
+    return true;
+}
+#endif

@@ -1,6 +1,7 @@
 #include "TourSettings.h"
 #include "TourManual.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourAssists.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakeGrip.h"
 #include "HAL/FileManager.h"
@@ -278,6 +279,53 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     const FCliOverrides CliCompat=ParseCommandLine(TEXT("-TourPhysicsMode=active -TourPhysicsCompat"));
     TestTrue(TEXT("TourPhysicsCompat wins over mode"),CliCompat.PhysicsMode.GetValue()==EPhysicsMode::Compat);
 
+    // Step 3 assist CLI flags and settings-key aliases.
+    const FCliOverrides CliAssist=ParseCommandLine(TEXT(
+        "-TourDriveMode=wet -TourABS=weak -TourEBD=0 -TourEbdPerWheel=0 "
+        "-TourTC=0.45 -TourESC=0.60 -TourVector=0.20 -TourLaunch=0 -TourLaunchMode=pro "
+        "-TourWetness=0.8 -TourWheelDynamics=0 -TourWheelSensor=0"));
+    TestTrue(TEXT("Step 3 CLI assist flags parsed"),
+        CliAssist.AssistPreset.IsSet()&&CliAssist.AssistPreset.GetValue()==TEXT("wet")&&
+        CliAssist.Abs.IsSet()&&CliAssist.Abs.GetValue()&&
+        CliAssist.AbsMode.IsSet()&&CliAssist.AbsMode.GetValue()==TEXT("weak")&&
+        CliAssist.Ebd.IsSet()&&!CliAssist.Ebd.GetValue()&&
+        CliAssist.EbdPerWheel.IsSet()&&!CliAssist.EbdPerWheel.GetValue()&&
+        CliAssist.TcLevel.IsSet()&&FMath::IsNearlyEqual(CliAssist.TcLevel.GetValue(),.45)&&
+        CliAssist.EscLevel.IsSet()&&FMath::IsNearlyEqual(CliAssist.EscLevel.GetValue(),.60)&&
+        CliAssist.VectorLevel.IsSet()&&FMath::IsNearlyEqual(CliAssist.VectorLevel.GetValue(),.20)&&
+        CliAssist.LaunchControl.IsSet()&&!CliAssist.LaunchControl.GetValue()&&
+        CliAssist.LaunchMode.IsSet()&&CliAssist.LaunchMode.GetValue()==2&&
+        CliAssist.Wetness.IsSet()&&FMath::IsNearlyEqual(CliAssist.Wetness.GetValue(),.8)&&
+        CliAssist.WheelDynamics.IsSet()&&!CliAssist.WheelDynamics.GetValue()&&
+        CliAssist.WheelSensor.IsSet()&&!CliAssist.WheelSensor.GetValue());
+    const FTourSettings AssistResolved=Resolve(D,Saved,CliAssist);
+    TestTrue(TEXT("Step 3 CLI overrides saved assists"),
+        AssistResolved.bAbs&&!AssistResolved.bEbd&&
+        FMath::IsNearlyEqual(AssistResolved.TcLevel,.45)&&
+        FMath::IsNearlyEqual(AssistResolved.EscLevel,.60)&&
+        FMath::IsNearlyEqual(AssistResolved.VectorLevel,.20)&&
+        !AssistResolved.bLaunchControl);
+    const FCliOverrides CliAlias=ParseCommandLine(TEXT(
+        "-TourAssistPreset=sport ABS=0 EBD=1 TC=0.10 ESC=0.15 Vector=0.35 Launch=1"));
+    const FTourSettings AliasResolved=Resolve(D,Saved,CliAlias);
+    TestTrue(TEXT("Step 3 settings-key aliases parsed and resolved"),
+        !AliasResolved.bAbs&&AliasResolved.bEbd&&
+        FMath::IsNearlyEqual(AliasResolved.TcLevel,.10)&&
+        FMath::IsNearlyEqual(AliasResolved.EscLevel,.15)&&
+        FMath::IsNearlyEqual(AliasResolved.VectorLevel,.35)&&
+        AliasResolved.bLaunchControl);
+    const FCliOverrides CliPresetOnly=ParseCommandLine(TEXT("-TourDriveMode=off"));
+    const FTourSettings PresetResolved=Resolve(D,Saved,CliPresetOnly);
+    TestTrue(TEXT("DriveMode=off zeroes assists in resolved settings"),
+        FMath::IsNearlyZero(PresetResolved.TcLevel)&&FMath::IsNearlyZero(PresetResolved.EscLevel)&&
+        FMath::IsNearlyZero(PresetResolved.VectorLevel)&&!PresetResolved.bLaunchControl);
+    const FCliOverrides CliCompatAssist=ParseCommandLine(TEXT("-TourPhysicsCompat -TourTC=0.9 -TourABS=0"));
+    const FTourSettings CompatAssistResolved=Resolve(D,Saved,CliCompatAssist);
+    TestTrue(TEXT("Compat ignores CLI assist overrides in Resolve"),
+        CompatAssistResolved.PhysicsMode==EPhysicsMode::Compat&&
+        FMath::IsNearlyEqual(CompatAssistResolved.TcLevel,Saved.TcLevel)&&
+        CompatAssistResolved.bAbs==Saved.bAbs);
+
     // Automated test/benchmark sessions ignore saved settings but keep explicit overrides.
     const FCliOverrides SavedCalc=ParseCommandLine(TEXT("-TourSmoke -UseFixedTimeStep -FPS=120 -TourPhysicsCompat"));
     TestTrue(TEXT("Test mode ignores saved file"),SavedCalc.bIgnoreUserSettings);
@@ -403,7 +451,48 @@ bool FTourSettingsApplyTest::RunTest(const FString&)
         FMath::IsNearlyEqual(RoadState.AeroBrakeSpec.BrakeDeltaClA,RoadProfile.Aero.BrakeDeltaClA,1e-9)&&
         RoadState.LaunchEnvelope.bEnabled==RoadProfile.Launch.bEnabled);
     TestTrue(TEXT("ABS/EBD toggles applied"),
-        !RoadState.BrakeControllerConfig.Abs.bEnabled&&!RoadState.BrakeControllerConfig.Ebd.bEnabled);
+        !RoadState.BrakeControllerConfig.Abs.bEnabled&&
+        RoadState.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Off&&
+        !RoadState.BrakeControllerConfig.Ebd.bEnabled);
+
+    // Wet brake mode enables wet controller flag.
+    FTourSettings Wet=Defaults;
+    Wet.BrakeMode=TEXT("wet");
+    TourUltra::FVehicleState WetState;
+    ApplyPhysics(Wet,WetState);
+    TestTrue(TEXT("Wet brake mode sets bWetMode"),WetState.BrakeControllerConfig.bWetMode);
+
+    // Step 3 CLI assist extras apply cleanly and respect Compat rollback.
+    const FCliOverrides ExtrasCli=ParseCommandLine(TEXT(
+        "-TourDriveMode=wet -TourAbsMode=competition -TourEbdPerWheel=0 "
+        "-TourLaunchMode=staged -TourWheelDynamics=0 -TourWheelSensor=0 -TourWetness=1"));
+    FTourSettings ExtrasSettings=Resolve(Defaults,Defaults,ExtrasCli);
+    TourUltra::FVehicleState ExtrasState;
+    ApplyPhysics(ExtrasSettings,ExtrasState);
+    ApplyCliAssistOverrides(ExtrasCli,ExtrasSettings,ExtrasState);
+    TestTrue(TEXT("Step 3 CLI extras applied to FVehicleState"),
+        ExtrasState.AssistConfig.Preset==int32(TourAssists::EPreset::Wet)&&
+        ExtrasState.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Competition&&
+        !ExtrasState.BrakeControllerConfig.Ebd.bPerWheel&&
+        ExtrasState.AssistConfig.LaunchMode==1&&
+        !ExtrasState.bWheelDynamics&&
+        !ExtrasState.AssistConfig.bUseWheelSlipSensor&&
+        !ExtrasState.BrakeControllerConfig.Abs.bUseWheelSlipSensor&&
+        ExtrasState.BrakeControllerConfig.bWetMode);
+    // Live Settings UI toggle ABS off overrides startup AbsMode.
+    ExtrasSettings.bAbs=false;
+    ApplyPhysics(ExtrasSettings,ExtrasState);
+    ApplyCliAssistOverrides(ExtrasCli,ExtrasSettings,ExtrasState);
+    TestTrue(TEXT("Live ABS off overrides startup AbsMode"),
+        !ExtrasState.BrakeControllerConfig.Abs.bEnabled&&
+        ExtrasState.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Off);
+    // Compat ignores CLI assist extras.
+    TourUltra::FVehicleState CompatExtras;
+    ApplyPhysics(Compat,CompatExtras);
+    ApplyCliAssistOverrides(ExtrasCli,Compat,CompatExtras);
+    TestTrue(TEXT("Compat ignores Step 3 CLI extras"),
+        CompatExtras.bPhysicsCompat&&!CompatExtras.bWheelDynamics&&
+        !CompatExtras.BrakeControllerConfig.Abs.bEnabled);
 
     // Assists and grip values map into FVehicleState.
     FTourSettings Assists=Defaults;

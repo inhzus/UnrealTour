@@ -1,0 +1,17 @@
+TOUR ASSIST BENCH v1.0
+Sources: 5
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120\power.csv rows=9296 cols=400
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\race60\power.csv rows=16594 cols=400
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\race60\telemetry.csv rows=16594 cols=358
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120\game.log bytes=221349
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\race60\game.log bytes=225992
+Checks: 212 passed, 0 failed, 2 not logged, 2 not applicable, 9 info
+  capture power.csv (power): rows=9296 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0 0-100=2.382016274756784 400m=9.253649866506922 300-100=186.02060288186567 100-0=26.89651958333434
+  capture power.csv (power): rows=16594 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0
+  capture telemetry.csv (telemetry): rows=16594 cols=358 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0
+Not logged / not available:
+  [NOT LOGGED] force_identity: drive_N/brake_N/rolling_N/{w}_fx_N not logged
+  [NOT LOGGED] battery_energy_identity: dc_kW/drive_kW/regen_kW not logged
+  [NOT APPLICABLE] straight_metrics: not a standing-start straight capture (no full stop); not applicable
+  [NOT APPLICABLE] straight_metrics: not a standing-start straight capture (no full stop); not applicable
+TOUR ASSIST BENCH PASS

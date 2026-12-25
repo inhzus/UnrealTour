@@ -13,6 +13,26 @@
 // exponential/linear pedal ramps) and never allocates.
 namespace TourBrakeController
 {
+    struct FAbsConfig;
+
+    // Driver-selectable ABS maps (Step 3): Off / Weak / Default / Strong /
+    // Competition. Default is the calibrated GT3Race map. The numeric
+    // clamp/feedforward/feedback values are derived from the same controller
+    // structure; higher intervention lowers target slip and increases release
+    // authority. `bEnabled` remains the settings-page on/off switch so
+    // TourSettings::ApplyPhysics stays binary-compatible.
+    enum class EAbsMode : uint8
+    {
+        Off = 0,
+        Weak = 1,
+        Default = 2,
+        Strong = 3,
+        Competition = 4
+    };
+    const TCHAR* AbsModeName(EAbsMode Mode);
+    EAbsMode ParseAbsMode(const FString& Name);
+    void ApplyAbsMode(FAbsConfig& Abs, EAbsMode Mode);
+
     struct FPedalConfig
     {
         double AnalogDeadzone = .04;
@@ -58,6 +78,10 @@ namespace TourBrakeController
         double SplitMuGain = .15;
         double DutySmoothingPerS = 20.;
         bool bCycling = true;
+        // Step 3: multi-level map and ESC/ABS shared-hydraulics coordination.
+        EAbsMode Mode = EAbsMode::Default;
+        bool bAllowEscWithoutPedal = true;
+        bool bUseWheelSlipSensor = false;
     };
 
     struct FAbsWheelState
@@ -91,11 +115,21 @@ namespace TourBrakeController
         double ReferenceShare = .60;
         double SlewRatePerS = .85;
         double RearSlipProtection = .90;
+        // Step 3: per-wheel left/right EBD trim inside each axle. Symmetric
+        // straight-line inputs produce exactly zero trim (bit-identical
+        // baseline); split-mu/kerb/load-imbalance inputs shift brake torque
+        // toward the higher-capacity wheel while preserving the axle total.
+        bool bPerWheel = true;
+        double LeftRightGain = .35;
+        double MaxLeftRightTrim = .20;
+        double LeftRightSlewPerS = 6.0;
     };
 
     struct FEbdState
     {
         double FrontShare = .668;
+        double FrontLeftTrim = 0.;
+        double RearLeftTrim = 0.;
         bool bInitialized = false;
     };
 
@@ -126,6 +160,7 @@ namespace TourBrakeController
         bool bEnableThermal = true;
         bool bHardwarePackage = true;
         double MaxEscDeltaNm = 2500.;
+        bool bWetMode = false;
 
         static FControllerConfig GT3Race();
         static FControllerConfig Road();
@@ -183,6 +218,9 @@ namespace TourBrakeController
         double FluidFade = 1.;
         double CombinedFade = 1.;
         double CoolingPowerW = 0.;
+        double EbdScale = 1.;
+        double EbdDeltaNm = 0.;
+        bool bEscModulated = false;
         bool bPadFadeWarning = false;
         bool bFluidWarning = false;
         bool bDiscGlow = false;
@@ -204,6 +242,13 @@ namespace TourBrakeController
         bool bAnyLocked = false;
         bool bWarning = false;
         double ThermalFadeMin = 1.;
+        int32 AbsMode = int32(EAbsMode::Default);
+        int32 AbsLevel = int32(EAbsMode::Default);
+        int32 AbsEnabled = 0;
+        int32 EbdEnabled = 1;
+        double EbdBaseShare = .668;
+        double EbdFrontLeftTrim = 0.;
+        double EbdRearLeftTrim = 0.;
     };
 
     struct FControllerState

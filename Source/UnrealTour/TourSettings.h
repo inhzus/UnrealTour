@@ -155,6 +155,19 @@ namespace TourSettings
         TOptional<FString> BrakeMode;
         TOptional<bool> BrakeAssist;
         TOptional<double> GripScale;
+        TOptional<FString> AssistPreset;
+        TOptional<bool> Abs;
+        TOptional<FString> AbsMode;
+        TOptional<bool> Ebd;
+        TOptional<bool> EbdPerWheel;
+        TOptional<double> TcLevel;
+        TOptional<double> EscLevel;
+        TOptional<double> VectorLevel;
+        TOptional<bool> LaunchControl;
+        TOptional<int32> LaunchMode;
+        TOptional<double> Wetness;
+        TOptional<bool> WheelDynamics;
+        TOptional<bool> WheelSensor;
         TOptional<int32> AiSpeedCap;
         TOptional<bool> CornerAdvice;
         bool bDisplayCliOverride = false;
@@ -170,6 +183,11 @@ namespace TourSettings
     // Apply physics/brake/assist settings to the persistent vehicle state.
     // Active defaults leave FVehicleState identical to FVehicleState::Reset().
     void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State);
+    // Apply Step 3 CLI assist extras (preset internals, ABS mode, EBD per-wheel,
+    // launch mode, wetness, wheel dynamics/sensor) while respecting resolved
+    // Settings and leaving Compat untouched.
+    void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Settings,
+        TourUltra::FVehicleState& State);
 
     TArray<FString> BuildAudioCommands(const FTourSettings& Settings);
     TArray<FString> BuildDisplayCommands(const FTourSettings& Settings, int32 DefaultQualityLevel,

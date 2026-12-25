@@ -1,0 +1,7 @@
+TOUR ASSIST BENCH v1.0
+Sources: 2
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120-tc_off\power.csv rows=9294 cols=400
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120-tc_off\game.log bytes=221425
+Checks: 64 passed, 0 failed, 0 not logged, 0 not applicable, 6 info
+  capture power.csv (power): rows=9294 cols=400 cfg=abs=True,ebd=True,tc=0.0,esc=0.35,vector=0.3,launch=0.0 0-100=2.6078473028496005 400m=9.469076907638076 300-100=186.32001196136025 100-0=26.896327760682652
+TOUR ASSIST BENCH PASS

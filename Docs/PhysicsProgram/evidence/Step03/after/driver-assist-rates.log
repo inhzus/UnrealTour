@@ -1,0 +1,16 @@
+TOUR ASSIST BENCH v1.0
+Sources: 8
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight30\power.csv rows=2324 cols=400
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight60\power.csv rows=4648 cols=400
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120\power.csv rows=9296 cols=400
+  capture C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight240\power.csv rows=18591 cols=400
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight30\game.log bytes=221343
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight60\game.log bytes=221342
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight120\game.log bytes=221349
+  log     C:\Users\suun\orca\workspaces\UnrealTour\physics-overhaul\Saved\PhysicsProgram\step3\straight240\game.log bytes=222833
+Checks: 261 passed, 0 failed, 0 not logged, 0 not applicable, 20 info
+  capture power.csv (power): rows=2324 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0 0-100=2.3802178275286567 400m=9.248692457015412 300-100=186.2430450476495 100-0=26.88767587001803
+  capture power.csv (power): rows=4648 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0 0-100=2.380689407111111 400m=9.251270366806962 300-100=186.21607068564208 100-0=26.89381287299875
+  capture power.csv (power): rows=9296 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0 0-100=2.382016274756784 400m=9.253649866506922 300-100=186.02060288186567 100-0=26.89651958333434
+  capture power.csv (power): rows=18591 cols=400 cfg=abs=True,ebd=True,tc=0.25,esc=0.35,vector=0.3,launch=1.0 0-100=2.3833240384372796 400m=9.257571117950548 300-100=186.0684406923392 100-0=26.955579945572936
+TOUR ASSIST BENCH PASS

@@ -65,6 +65,20 @@ void ATourDriver::BeginPowerLog()
     Columns+=TEXT(",brake_eff_pedal,brake_assist,brake_ebd_front_share,regen_blend,brake_pad_fade_min,brake_disc_fade_min,brake_fluid_fade_min,brake_fluid_max_C,aero_brake_deploy,aero_brake_down_N,aero_brake_drag_N,brake_abs_active,brake_locked,brake_warning");
     for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
         Columns+=FString::Printf(TEXT(",%s_brake_bar,%s_brake_torque_Nm,%s_brake_regen_Nm,%s_brake_surface_C,%s_brake_pad_C,%s_brake_caliper_C,%s_brake_fluid_C,%s_brake_pad_fade,%s_abs_duty,%s_abs_cycles"),Name,Name,Name,Name,Name,Name,Name,Name,Name,Name);
+    // Step 3 driver-assist / wheel-dynamics observability: W4 contract
+    // 91-column append-only block (15 per wheel + 31 aggregate).
+    for (const TCHAR* Name : {TEXT("fl"),TEXT("fr"),TEXT("rl"),TEXT("rr")})
+        for (const TCHAR* Field : {TEXT("wheel_omega_rads"),TEXT("omega_slip_ratio"),TEXT("lockup"),
+            TEXT("wheelspin"),TEXT("assist_tc_cut"),TEXT("assist_drive_cut"),TEXT("assist_esc_brake_Nm"),
+            TEXT("assist_tv_brake_Nm"),TEXT("abs_target_slip"),TEXT("abs_slip"),TEXT("abs_scale"),
+            TEXT("ebd_brake_delta_Nm"),TEXT("surface_wet_frac"),TEXT("surface_mu_scale"),TEXT("drive_torque_Nm")})
+            Columns+=FString::Printf(TEXT(",%s_%s"),Name,Field);
+    Columns+=TEXT(",abs_mode,abs_enabled,ebd_enabled,ebd_base_share,ebd_rear_share,ebd_front_delta_Nm,ebd_rear_delta_Nm,"
+        "assist_mode,assist_tc_level,assist_tc_target_slip,assist_esc_level,assist_vector_level,assist_launch_level,"
+        "assist_vector_Nm,assist_launch_active,assist_launch_stage,assist_launch_aborted,assist_yaw_target_rads,"
+        "assist_yaw_error_rads,assist_sideslip_rad,assist_tc_events,assist_esc_events,assist_launch_runs,"
+        "assist_launch_aborts,hud_abs_active,hud_ebd_active,hud_tc_active,hud_esc_active,hud_vector_active,"
+        "hud_launch_active,hud_assist_warning");
     WritePowerRow(*PowerLog,Columns+TEXT("\n"));
 }
 
@@ -186,6 +200,31 @@ void ATourDriver::SamplePower(double Dt,const FVector& P,const FVector& V,int32 
             TireW.BrakeDiscSurfaceC,TireW.BrakePadC,TireW.BrakeCaliperC,TireW.BrakeFluidC,
             TireW.BrakePadFade,TireW.BrakeAbsDuty,TireW.BrakeAbsCycles);
     }
+    for (int32 I=0; I<4; ++I)
+    {
+        const auto& AW=A.Wheel[I];
+        Row+=FString::Printf(TEXT(",%.4f,%.4f,%d,%d,%.4f,%.4f,%.2f,%.2f,%.4f,%.4f,%.4f,%.2f,%.4f,%.4f,%.2f"),
+            AW.WheelOmegaRad,AW.WheelSlipMeasured,int32(AW.bWheelLocked),int32(AW.bWheelSpinning),
+            AW.TcCutPerWheel,AW.DriveCutPerWheel,AW.EscBrakeDeltaNm,AW.TvBrakeDeltaNm,AW.AbsTargetSlip,
+            AW.AbsSlip,AW.AbsScale,AW.EbdDeltaNm,Patches[I].Wetness,AW.SurfaceMuScale,AW.WheelDriveTorqueRequestNm);
+    }
+    const double EbdFrontDelta=A.Wheel[0].EbdDeltaNm+A.Wheel[1].EbdDeltaNm;
+    const double EbdRearDelta=A.Wheel[2].EbdDeltaNm+A.Wheel[3].EbdDeltaNm;
+    const int32 HudEbd=(A.bEbdEnabled&&A.BrakeInput>.05&&
+        FMath::Abs(A.BrakeEbdFrontShare-A.EbdBaseShare)>.002)?1:0;
+    const int32 HudAbs=A.bBrakeAbsActive?1:0;
+    const int32 HudTc=A.bAssistTcActive?1:0;
+    const int32 HudEsc=A.bAssistEscActive?1:0;
+    const int32 HudVector=FMath::Abs(A.AssistVectorYawMomentNm)>1.?1:0;
+    const int32 HudLaunch=A.bAssistLaunchActive?1:0;
+    Row+=FString::Printf(TEXT(",%d,%d,%d,%.4f,%.4f,%.2f,%.2f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%d,%d,%d,"
+        "%.4f,%.4f,%.4f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"),
+        A.AbsMode,int32(A.AbsMode!=0),int32(A.bEbdEnabled),A.EbdBaseShare,1.-A.BrakeEbdFrontShare,
+        EbdFrontDelta,EbdRearDelta,A.AssistMode,A.AssistTcLevel,A.AssistTargetSlip[0],A.AssistEscLevel,
+        A.AssistVectorLevel,A.AssistLaunchLevel,A.AssistVectorYawMomentNm,int32(A.bAssistLaunchActive),
+        A.AssistLaunchStage,int32(A.bAssistLaunchAborted),A.AssistYawTargetRad,A.AssistYawErrorRad,
+        A.AssistSideslipRad,A.AssistTcEvents,A.AssistEscEvents,A.AssistLaunchRuns,A.AssistLaunchAborts,
+        HudAbs,HudEbd,HudTc,HudEsc,HudVector,HudLaunch,int32(A.bBrakeWarning));
     WritePowerRow(*PowerLog,Row+TEXT("\n"));
     if (PowerLog->IsError())
     {

@@ -1,0 +1,35 @@
+Step 3 final build: merged main 73e332d + Step 3 driver-assist changes
+Editor tests: 53 Success / 0 Fail
+TOUR SMOKE PASS contacts=4 pos=X=2924.326 Y=-9707.045 Z=49.979 speed=0.00
+TOUR PROBE PASS ticks=1261 dtMs=8.3333..8.3333 maxKph=156.407 yawDegS=7.668 offsetM=1.593 brakeXM=62.033 finalKph=0.000 contactLoss=0
+TOUR LAP PASS time=261.877 s station=0.2 m maxError=0.807 m contactLoss=0 ticks=31426 dtMs=8.3333..8.3333
+TOUR AI lap=1 time=138.536 s maxKph=270.9 maxError=5.272 m contactLoss=0 RTmax=1.00 LTmax=0.85 steer=-1.00..1.00
+TOUR AI lap=2 time=138.024 s maxKph=270.9 maxError=5.277 m contactLoss=0 RTmax=1.00 LTmax=0.86 steer=-1.00..1.00
+TOUR AI PASS laps=2 station=0.4 m time=276.567 s
+TOUR ASSISTCONTRACT presets tc=[0.90 0.75 0.45 0.20 0.00] esc=[0.95 0.80 0.45 0.20 0.00] launch=[2 1 0]
+TOUR ASSISTCTL ebd split scales=0.825/1.175 trim=-0.175/0.000
+TOUR ASSISTCTL esc/abs pedal0 escMod=1 abs=1 scale=0.481 total=578
+TOUR ASSISTCTL tc per-wheel cuts=0.000 0.259 0.259 0.000 target=0.259
+TOUR ASSISTCTL vector bias=0.250 moment=1800.0
+TOUR ASSISTCTL launch staged stage=1 scale=0.815 target=0.130
+TOUR ASSISTVEH stop100 abs_on dist=27.65 lock=0 minSlide=1.000 | abs_off dist=33.03 lock=1 minSlide=0.820
+TOUR ASSISTVEH tc accel on v=32.69 slip=0.079 slide=1.000 spin=0 | off v=31.27 slip=2.000 slide=0.820 spin=538
+TOUR ASSISTVEH mixed grip dry=5896.1 kerb50=5557.8 grass50=4156.3 pureGrass=2414.3
+TOUR ASSISTVEH esc steer yawOn=0.4422 yawOff=0.4420 momentOn=125.4 momentOff=0.0 vectorOn=1800.0
+--- Ground/C4 final ---
+TOUR ground cache triangles=261707 cells=17410 bytes=42067016
+TOUR C4 fixed mount cases=3072 misses=0 outsideTolerance=0
+TOUR seams and crossings samples=101610 mismatches=0 wallRejected=1
+TOUR contact cost steps=3876 evaluations=32 p99_us=214.197 max_us=337.400 worst8_us=1741.502
+TOUR GROUND PASS frames=969 errors=0
+TOUR ground cache triangles=261707 cells=17410 bytes=42067016
+TOUR C4 fixed mount cases=3072 misses=0 outsideTolerance=0
+TOUR seams and crossings samples=101610 mismatches=0 wallRejected=1
+TOUR contact cost steps=3876 evaluations=32 p99_us=238.098 max_us=409.901 worst8_us=2171.498
+TOUR GROUND PASS frames=1938 errors=0
+TOUR ground cache triangles=261707 cells=17410 bytes=42067016
+TOUR C4 fixed mount cases=3072 misses=0 outsideTolerance=0
+TOUR seams and crossings samples=101610 mismatches=0 wallRejected=1
+TOUR contact cost steps=3876 evaluations=32 p99_us=236.601 max_us=478.201 worst8_us=2257.701
+TOUR GROUND PASS frames=3876 errors=0
+TOUR C4 replay PASS cases=3072 failures=0

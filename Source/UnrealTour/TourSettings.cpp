@@ -1,5 +1,6 @@
 #include "TourSettings.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourAssists.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakeGrip.h"
 #include "Vehicle/Physics/TourBrakeController.h"
@@ -844,6 +845,104 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(FString::Printf(TEXT("TourGripScale=%.3f"), *Cli.GripScale));
     }
 
+    FString PresetText;
+    if (FParse::Value(Stream, TEXT("TourDriveMode="), PresetText) ||
+        FParse::Value(Stream, TEXT("TourAssistPreset="), PresetText))
+    {
+        Cli.AssistPreset = LowerTrim(PresetText);
+        Add(FString::Printf(TEXT("TourDriveMode=%s"), *Cli.AssistPreset.GetValue()));
+    }
+
+    auto ReadCliBool = [&](const TCHAR* Key, bool& bOut) -> bool
+    {
+        FString S;
+        if (!FParse::Value(Stream, Key, S)) return false;
+        return ParseBoolText(S, bOut);
+    };
+    auto IsAbsModeName = [](const FString& Lower) -> bool
+    {
+        return Lower == TEXT("off") || Lower == TEXT("weak") || Lower == TEXT("default") ||
+            Lower == TEXT("strong") || Lower == TEXT("competition") || Lower == TEXT("race");
+    };
+
+    bool bToggle = false;
+    if (ReadCliBool(TEXT("TourABS="), bToggle) || ReadCliBool(TEXT("ABS="), bToggle))
+    {
+        Cli.Abs = bToggle;
+        Add(FString::Printf(TEXT("TourABS=%d"), bToggle ? 1 : 0));
+    }
+    FString AbsModeText;
+    if (FParse::Value(Stream, TEXT("TourAbsMode="), AbsModeText) ||
+        FParse::Value(Stream, TEXT("TourABS="), AbsModeText) ||
+        FParse::Value(Stream, TEXT("ABS="), AbsModeText))
+    {
+        const FString Lower = LowerTrim(AbsModeText);
+        if (IsAbsModeName(Lower))
+        {
+            Cli.AbsMode = Lower;
+            Cli.Abs = (Lower != TEXT("off"));
+            Add(FString::Printf(TEXT("TourAbsMode=%s"), *Lower));
+        }
+    }
+    if (ReadCliBool(TEXT("TourEBD="), bToggle) || ReadCliBool(TEXT("EBD="), bToggle))
+    {
+        Cli.Ebd = bToggle;
+        Add(FString::Printf(TEXT("TourEBD=%d"), bToggle ? 1 : 0));
+    }
+    if (ReadCliBool(TEXT("TourEbdPerWheel="), bToggle))
+    {
+        Cli.EbdPerWheel = bToggle;
+        Add(FString::Printf(TEXT("TourEbdPerWheel=%d"), bToggle ? 1 : 0));
+    }
+    double AssistNum = 0.0;
+    if ((FParse::Value(Stream, TEXT("TourTC="), AssistNum) || FParse::Value(Stream, TEXT("TC="), AssistNum)) &&
+        FMath::IsFinite(AssistNum))
+    {
+        Cli.TcLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
+        Add(FString::Printf(TEXT("TourTC=%.2f"), *Cli.TcLevel));
+    }
+    if ((FParse::Value(Stream, TEXT("TourESC="), AssistNum) || FParse::Value(Stream, TEXT("ESC="), AssistNum)) &&
+        FMath::IsFinite(AssistNum))
+    {
+        Cli.EscLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
+        Add(FString::Printf(TEXT("TourESC=%.2f"), *Cli.EscLevel));
+    }
+    if ((FParse::Value(Stream, TEXT("TourVector="), AssistNum) || FParse::Value(Stream, TEXT("Vector="), AssistNum)) &&
+        FMath::IsFinite(AssistNum))
+    {
+        Cli.VectorLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
+        Add(FString::Printf(TEXT("TourVector=%.2f"), *Cli.VectorLevel));
+    }
+    if (ReadCliBool(TEXT("TourLaunch="), bToggle) || ReadCliBool(TEXT("Launch="), bToggle))
+    {
+        Cli.LaunchControl = bToggle;
+        Add(FString::Printf(TEXT("TourLaunch=%d"), bToggle ? 1 : 0));
+    }
+    FString LaunchModeText;
+    if (FParse::Value(Stream, TEXT("TourLaunchMode="), LaunchModeText))
+    {
+        const FString Lower = LowerTrim(LaunchModeText);
+        const int32 Mode = (Lower == TEXT("staged") || Lower == TEXT("1")) ? 1 :
+            ((Lower == TEXT("pro") || Lower == TEXT("race") || Lower == TEXT("2")) ? 2 : 0);
+        Cli.LaunchMode = Mode;
+        Add(FString::Printf(TEXT("TourLaunchMode=%d"), Mode));
+    }
+    if (FParse::Value(Stream, TEXT("TourWetness="), AssistNum) && FMath::IsFinite(AssistNum))
+    {
+        Cli.Wetness = FMath::Clamp(AssistNum, 0.0, 1.0);
+        Add(FString::Printf(TEXT("TourWetness=%.2f"), *Cli.Wetness));
+    }
+    if (ReadCliBool(TEXT("TourWheelDynamics="), bToggle))
+    {
+        Cli.WheelDynamics = bToggle;
+        Add(FString::Printf(TEXT("TourWheelDynamics=%d"), bToggle ? 1 : 0));
+    }
+    if (ReadCliBool(TEXT("TourWheelSensor="), bToggle))
+    {
+        Cli.WheelSensor = bToggle;
+        Add(FString::Printf(TEXT("TourWheelSensor=%d"), bToggle ? 1 : 0));
+    }
+
     int32 CapValue = 0;
     if (FParse::Value(Stream, TEXT("TourCap="), CapValue))
     {
@@ -955,6 +1054,24 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.BrakeMode.IsSet()) Out.BrakeMode = Cli.BrakeMode.GetValue();
     if (Cli.BrakeAssist.IsSet()) Out.bBrakeAssist = Cli.BrakeAssist.GetValue();
     if (Cli.GripScale.IsSet()) Out.GripScale = Cli.GripScale.GetValue();
+    if (Out.PhysicsMode != EPhysicsMode::Compat)
+    {
+        if (Cli.AssistPreset.IsSet())
+        {
+            const TourAssists::EPreset Preset = TourAssists::ParsePreset(Cli.AssistPreset.GetValue());
+            const TourAssists::FConfig Cfg = TourAssists::FConfig::ForPreset(Preset);
+            Out.TcLevel = Cfg.TcLevel;
+            Out.EscLevel = Cfg.EscLevel;
+            Out.VectorLevel = Cfg.VectorLevel;
+            Out.bLaunchControl = Cfg.LaunchLevel > 0.5;
+        }
+        if (Cli.Abs.IsSet()) Out.bAbs = Cli.Abs.GetValue();
+        if (Cli.Ebd.IsSet()) Out.bEbd = Cli.Ebd.GetValue();
+        if (Cli.TcLevel.IsSet()) Out.TcLevel = Cli.TcLevel.GetValue();
+        if (Cli.EscLevel.IsSet()) Out.EscLevel = Cli.EscLevel.GetValue();
+        if (Cli.VectorLevel.IsSet()) Out.VectorLevel = Cli.VectorLevel.GetValue();
+        if (Cli.LaunchControl.IsSet()) Out.bLaunchControl = Cli.LaunchControl.GetValue();
+    }
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
     if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
     Validate(Out);
@@ -981,6 +1098,8 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
         State.BrakeControllerConfig = Profile.Controller;
         State.BrakeControllerConfig.Hardware = Profile.Hardware;
         State.BrakeControllerConfig.Thermal = Profile.Thermal;
+        TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
+            Profile.InitialTempC);
         State.AeroBrakeSpec = Profile.Aero;
         TourBrakeAero::ResetState(State.AeroBrakeState);
         State.LaunchEnvelope = Profile.Launch;
@@ -988,11 +1107,51 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
         TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
     }
     State.BrakeControllerConfig.Abs.bEnabled = Settings.bAbs;
+    if (!Settings.bAbs)
+        State.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Off;
+    else if (State.BrakeControllerConfig.Abs.Mode == TourBrakeController::EAbsMode::Off)
+        State.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Default;
     State.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
     State.AssistConfig.TcLevel = Settings.TcLevel;
     State.AssistConfig.EscLevel = Settings.EscLevel;
     State.AssistConfig.VectorLevel = Settings.VectorLevel;
     State.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
+}
+
+void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Settings,
+    TourUltra::FVehicleState& State)
+{
+    if (State.bPhysicsCompat) return;
+    if (Cli.AssistPreset.IsSet())
+    {
+        const TourAssists::EPreset Preset = TourAssists::ParsePreset(Cli.AssistPreset.GetValue());
+        State.AssistConfig = TourAssists::FConfig::ForPreset(Preset);
+        State.AssistState.Reset();
+        if (Preset == TourAssists::EPreset::Wet) State.BrakeControllerConfig.bWetMode = true;
+        // Re-apply resolved Settings assist levels so live Settings UI edits win over startup preset.
+        State.AssistConfig.TcLevel = Settings.TcLevel;
+        State.AssistConfig.EscLevel = Settings.EscLevel;
+        State.AssistConfig.VectorLevel = Settings.VectorLevel;
+        State.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
+    }
+    if (Cli.AbsMode.IsSet() && Settings.bAbs)
+    {
+        TourBrakeController::ApplyAbsMode(State.BrakeControllerConfig.Abs,
+            TourBrakeController::ParseAbsMode(Cli.AbsMode.GetValue()));
+    }
+    if (Cli.EbdPerWheel.IsSet())
+        State.BrakeControllerConfig.Ebd.bPerWheel = Cli.EbdPerWheel.GetValue();
+    if (Cli.LaunchMode.IsSet())
+        State.AssistConfig.LaunchMode = Cli.LaunchMode.GetValue();
+    if (Cli.WheelDynamics.IsSet())
+        State.bWheelDynamics = Cli.WheelDynamics.GetValue();
+    if (Cli.WheelSensor.IsSet())
+    {
+        State.AssistConfig.bUseWheelSlipSensor = Cli.WheelSensor.GetValue();
+        State.BrakeControllerConfig.Abs.bUseWheelSlipSensor = Cli.WheelSensor.GetValue();
+    }
+    if (Cli.Wetness.IsSet())
+        State.BrakeControllerConfig.bWetMode = Cli.Wetness.GetValue() > 0.5;
 }
 
 TArray<FString> BuildAudioCommands(const FTourSettings& Settings)

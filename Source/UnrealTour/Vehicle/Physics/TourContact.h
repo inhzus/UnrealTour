@@ -673,7 +673,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
             Result.Tires[I].SurfaceKind=(Vehicle&&Vehicle->bSurfaceActive) ? SurfaceKind[I] : -1;
-            Result.Tires[I].Wetness=Input.Wetness;
+            Result.Tires[I].Wetness=FMath::Max(Input.Wetness,
+                (Vehicle&&Vehicle->BrakeControllerConfig.bWetMode)?1.:0.);
+            Result.Tires[I].KerbFraction=PatchInfo[I].KerbFraction;
+            Result.Tires[I].GrassFraction=PatchInfo[I].GrassFraction;
+            Result.Tires[I].OffTrackFraction=PatchInfo[I].OffTrackFraction;
         }
         const FVector Up=State.R.GetUpVector();
         const FVector Right=State.R.GetRightVector();
@@ -693,9 +697,30 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Vehicle->AssistSteerRad=FMath::DegreesToRadians(Input.Steer);
             Vehicle->AssistSideslipRad=FMath::Atan2(State.V|Right,
                 FMath::Max(1.,FMath::Abs(State.V|Fwd2)));
+            const double InvH=H>1.e-6 ? 1./H : 0.;
+            if (Vehicle->bAssistInputsInitialized)
+            {
+                Vehicle->AssistYawAccelRadS2=FMath::Clamp(
+                    (State.W.Z-Vehicle->AssistLastYawRateRad)*InvH,-100.,100.);
+                Vehicle->AssistSteerRateRadS=FMath::Clamp(
+                    (Vehicle->AssistSteerRad-Vehicle->AssistLastSteerRad)*InvH,-20.,20.);
+            }
+            else
+            {
+                Vehicle->AssistYawAccelRadS2=0.;
+                Vehicle->AssistSteerRateRadS=0.;
+            }
+            Vehicle->AssistLastYawRateRad=State.W.Z;
+            Vehicle->AssistLastSteerRad=Vehicle->AssistSteerRad;
+            Vehicle->AssistRollRad=FMath::Atan2(-Right.Z,FMath::Max(.1,Up.Z));
+            // Body-frame centripetal lateral acceleration (positive to the
+            // right under a positive right-turn yaw rate).
+            Vehicle->AssistLateralAccelMps2=(State.W^State.V)|Right;
+            Vehicle->bAssistInputsInitialized=true;
         }
         auto& Power=Result.Power;
         Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,Vehicle,H);
+        if (Vehicle) Vehicle->AssistDownforceN=Power.DownN;
         FVector Force,Torque;
         FForceLedger Step;
         if (Vehicle&&Vehicle->bAeroGT)

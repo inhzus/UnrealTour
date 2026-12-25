@@ -629,10 +629,17 @@ void ATourDisplay::DrawHUD()
     if (Car->bUltra)
     {
         const FLinearColor BrakeInk=Data.bBrakeWarning ? HudRed : (Data.bBrakeAbs ? Amber : Mist);
-        Label(FString::Printf(TEXT("BRK %.0f/%.0f BAR   DISC %.0f C   PAD %.0f C   FLUID %.0f C   FADE %.0f%%%s%s"),
+        const FString Assist=Data.bBrakeAbs ? (Data.AbsMode==2 ? TEXT("  ABS") : TEXT("  ABS*")) :
+            (Data.AbsMode==0 ? TEXT("  ABS OFF") : TEXT(""));
+        Label(FString::Printf(TEXT("BRK %.0f/%.0f BAR   DISC %.0f C   PAD %.0f C   FLUID %.0f C   FADE %.0f%%%s%s%s%s%s%s%s"),
             Data.BrakePressureFrontBar,Data.BrakePressureRearBar,Data.BrakeDiscFrontC,Data.BrakePadFrontC,
-            Data.BrakeFluidC,Data.BrakeFadeMin*100.,Data.bBrakeAbs?TEXT("   ABS"):TEXT(""),
-            Data.bBrakeAssist?TEXT("   ASSIST"):TEXT("")),Mid,Y-88,11,BrakeInk);
+            Data.BrakeFluidC,Data.BrakeFadeMin*100.,*Assist,
+            Data.bBrakeAssist?TEXT("   ASSIST"):TEXT(""),
+            Data.bAssistTc?TEXT("   TC"):TEXT(""),
+            Data.bAssistEsc?TEXT("   ESC"):TEXT(""),
+            FMath::Abs(Data.AssistVectorBias)>.02?TEXT("   TV"):TEXT(""),
+            Data.bAssistLaunch?TEXT("   LAUNCH"):TEXT(""),
+            Data.bWheelLocked?TEXT("   LOCK"):TEXT("")),Mid,Y-88,11,BrakeInk);
     }
 
     // FL / FR / RL / RR. Fill shows vertical load, hue tracks scrub.

@@ -25,6 +25,10 @@ struct FTourTelemetry
     double BrakePressureFrontBar=0., BrakePressureRearBar=0.;
     double BrakePadFrontC=40., BrakeDiscFrontC=40., BrakeFluidC=40., BrakeFadeMin=1.;
     bool bBrakeWarning=false, bBrakeAbs=false, bBrakeAssist=false;
+    // Step 3 driver-assist indicators (read-only presentation).
+    bool bAssistTc=false, bAssistEsc=false, bAssistLaunch=false, bWheelLocked=false;
+    int32 AssistPreset=0, AbsMode=2, LaunchStage=0;
+    double AssistDriveCut=0., AssistEscYawNm=0., AssistVectorBias=0., AssistLaunchScale=1.;
 
     void UpdateGear(double SignedKph, float Throttle);
     void UpdateSplit(const TourDrive::FLap& Lap, double Length);

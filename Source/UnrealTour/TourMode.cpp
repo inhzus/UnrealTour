@@ -12,6 +12,7 @@
 #include "Vehicle/Physics/TourVehicle.h"
 #include "Vehicle/Physics/TourSteering.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
+#include "Vehicle/Physics/TourAssists.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -168,14 +169,35 @@ void ATourDriver::ApplyPhysicsSettings(bool bLog)
 {
     TourSettings::ApplyPhysics(Settings, TireState);
     if (FParse::Param(FCommandLine::Get(),TEXT("TourContactLegacy"))) TireState.bContactFootprint=false;
+    TourSettings::ApplyCliAssistOverrides(SettingsCli, Settings, TireState);
     bPhysicsCompat = Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat;
     bBrakeAssistAid = Settings.bBrakeAssist;
     GripScale = Settings.GripScale;
+    const bool bAbsEnabledInit = !bPhysicsCompat && TireState.BrakeControllerConfig.Abs.bEnabled &&
+        TireState.BrakeControllerConfig.Abs.Mode != TourBrakeController::EAbsMode::Off;
+    Powertrain.AbsMode = bAbsEnabledInit ? 1 : 0;
+    Powertrain.AbsLevel = bAbsEnabledInit ? int32(TireState.BrakeControllerConfig.Abs.Mode) : 0;
+    Powertrain.bEbdEnabled = !bPhysicsCompat && TireState.BrakeControllerConfig.Ebd.bEnabled;
     if (bLog)
     {
         UE_LOG(LogTemp, Display, TEXT("TOUR physics mode=%s"), bPhysicsCompat ? TEXT("compat") : TEXT("active"));
-        if (!bPhysicsCompat)
+        if (bPhysicsCompat)
+        {
+            UE_LOG(LogTemp, Display, TEXT("TOUR assists compat rollback (CLI overrides ignored)"));
+        }
+        else
+        {
             UE_LOG(LogTemp, Display, TEXT("TOUR brake mode=%s"), *Settings.BrakeMode);
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR assists preset=%s abs=%d abs_mode=%s ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%.2f launch_mode=%d wheel_dyn=%d wheel_sensor=%d wet=%d"),
+                TourAssists::PresetName(TourAssists::EPreset(TireState.AssistConfig.Preset)),
+                int32(TireState.BrakeControllerConfig.Abs.bEnabled),
+                TourBrakeController::AbsModeName(TireState.BrakeControllerConfig.Abs.Mode),
+                int32(TireState.BrakeControllerConfig.Ebd.bEnabled), TireState.AssistConfig.TcLevel,
+                TireState.AssistConfig.EscLevel, TireState.AssistConfig.VectorLevel, TireState.AssistConfig.LaunchLevel,
+                TireState.AssistConfig.LaunchMode, int32(TireState.bWheelDynamics),
+                int32(TireState.AssistConfig.bUseWheelSlipSensor), int32(TireState.BrakeControllerConfig.bWetMode));
+        }
     }
 }
 
@@ -443,6 +465,7 @@ void ATourDriver::InitDrive()
 
     bStraight=FParse::Param(FCommandLine::Get(),TEXT("TourStraight"));
     bStraightTest=FParse::Param(FCommandLine::Get(),TEXT("TourStraightTest"));
+    Powertrain={};
     ApplyRuntimeSettings(true,nullptr);
     if (bUltra) UE_LOG(LogTemp,Display,TEXT("TOUR grip scale %.3f"),GripScale);
     // Follow the visual shell's heave and roll, including the static mesh path.
@@ -972,9 +995,9 @@ void ATourDriver::ReturnToGrid()
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     SetActorLocationAndRotation(Grid,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
     Battery={};
+    Powertrain={};
     ApplyPhysicsSettings(false);
     AutoBrakeAidPedal=0.;
-    Powertrain={};
     if (ContactSim) ContactSim->Invalidate();
     for (float& S : Spin) S=0.f;
     Steer=0;
@@ -1443,7 +1466,8 @@ void ATourDriver::Tick(float Dt)
     // battery. Presentation consumes the last completed physics snapshot.
     // Circuit Ultra always runs on the Chaos substep solver so centerline and
     // edge/kerb contact use the same suspension and tire integration.
-    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale});
+    const float Wetness=float((TireState.bBrakePackage&&TireState.BrakeControllerConfig.bWetMode)?1.:0.);
+    const bool Scheduled=ContactSim && ContactSim->Begin(true,Road.Edge,{Pedal,Brake,Steer,GripScale,Wetness});
     if (Scheduled)
     {
         Contacts=ContactSim->Contacts;
@@ -1537,6 +1561,7 @@ void ATourDriver::Tick(float Dt)
             Patches[I].BumpStopN=Step.BumpStopN;
             Patches[I].SurfaceKind=(bUltra&&TireState.bSurfaceActive) ?
                 (Patches[I].Asphalt ? 0 : (WheelKerb[I]>.25 ? 2 : 3)) : -1;
+            Patches[I].Wetness=Wetness;
         }
         if (bUltra)
         {
@@ -1634,8 +1659,22 @@ void ATourDriver::Tick(float Dt)
         const double Fy=Powertrain.Wheel[0].LateralN+Powertrain.Wheel[1].LateralN;
         const double Mz=Powertrain.Wheel[0].AlignTorqueNm+Powertrain.Wheel[1].AlignTorqueNm;
         const auto Fb=TourSteering::FeedbackFromTire(Fy,Mz,FMath::DegreesToRadians(double(Steer)),SG,18.,30.);
-        SteeringWheelTorqueNm=Fb.SteeringWheelTorqueNm;
-        FfbNormalized=Fb.FfbNormalized;
+        // Step 3 feedback: ABS/TC pulse overlaid on the physical steering
+        // torque (bounded, presentation only; physics unaffected).
+        double AbsPulse=0.;
+        if (Powertrain.bBrakeAbsActive || Powertrain.WheelLockedCount>.5)
+        {
+            const double Duty=FMath::Clamp(.25*(Powertrain.Wheel[0].BrakeAbsDuty+
+                Powertrain.Wheel[1].BrakeAbsDuty+Powertrain.Wheel[2].BrakeAbsDuty+
+                Powertrain.Wheel[3].BrakeAbsDuty),.15,1.);
+            const double Hz=5.+9.*Duty;
+            AbsPulse=.08*Duty*FMath::Sin(Time*2.*UE_DOUBLE_PI*Hz);
+        }
+        if (Powertrain.bAssistTcActive)
+            AbsPulse+=.02*FMath::Clamp(Powertrain.AssistDriveCut,0.,1.)*
+                FMath::Sin(Time*2.*UE_DOUBLE_PI*18.);
+        SteeringWheelTorqueNm=FMath::Clamp(Fb.SteeringWheelTorqueNm+AbsPulse*24.,-35.,35.);
+        FfbNormalized=FMath::Clamp(Fb.FfbNormalized+AbsPulse,-1.,1.);
     }
     if (Scheduled)
     {
@@ -1697,6 +1736,17 @@ void ATourDriver::Tick(float Dt)
         Instruments.bBrakeWarning=Powertrain.bBrakeWarning;
         Instruments.bBrakeAbs=Powertrain.bBrakeAbsActive;
         Instruments.bBrakeAssist=Powertrain.bBrakeAssistActive;
+        Instruments.AbsMode=Powertrain.AbsMode ? Powertrain.AbsLevel : 0;
+        Instruments.AssistPreset=Powertrain.AssistPreset;
+        Instruments.LaunchStage=Powertrain.AssistLaunchStage;
+        Instruments.bAssistTc=Powertrain.bAssistTcActive||Powertrain.AssistDriveCut>.01;
+        Instruments.bAssistEsc=Powertrain.bAssistEscActive;
+        Instruments.bAssistLaunch=Powertrain.bAssistLaunchActive;
+        Instruments.bWheelLocked=Powertrain.WheelLockedCount>.5;
+        Instruments.AssistDriveCut=Powertrain.AssistDriveCut;
+        Instruments.AssistEscYawNm=Powertrain.AssistEscYawMomentNm;
+        Instruments.AssistVectorBias=Powertrain.AssistVectorBias;
+        Instruments.AssistLaunchScale=Powertrain.AssistLaunchScale;
         Instruments.UpdateGear(Velocity.Dot(Forward)*3.6,Pedal);
         if (DriveSound)
         {

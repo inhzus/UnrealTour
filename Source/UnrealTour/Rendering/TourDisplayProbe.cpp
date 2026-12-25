@@ -40,7 +40,10 @@ void StartDisplayProbe(ATourDriver& Driver)
     if (!Sequence && !Measure && !FParse::Param(FCommandLine::Get(),TEXT("TourDisplayInfo"))) return;
     static auto Probe=FSceneViewExtensions::NewExtension<FTourDisplayProbe>();
     if (!Sequence && !Measure) return;
-    FCoreDelegates::OnBeginFrame.AddWeakLambda(&Driver,[&Driver,Measure,Frame=0,Start=0.]() mutable
+    const bool Stability=FParse::Param(FCommandLine::Get(),TEXT("TourStability"));
+    if (Stability && !Measure)
+        IFileManager::Get().MakeDirectory(*(FPaths::ProjectSavedDir()/TEXT("Rendering")),true);
+    FCoreDelegates::OnBeginFrame.AddWeakLambda(&Driver,[&Driver,Measure,Stability,Frame=0,Start=0.]() mutable
     {
         auto* PC=Cast<APlayerController>(Driver.GetController());
         if (!PC) return;
@@ -54,7 +57,8 @@ void StartDisplayProbe(ATourDriver& Driver)
         if (Frame==50)
         {
             for (const TCHAR* CVar : {TEXT("r.ScreenPercentage"),TEXT("r.MaxAnisotropy"),TEXT("r.Tonemapper.Sharpen"),
-                 TEXT("r.TSR.History.ScreenPercentage"),TEXT("sg.ShadowQuality"),TEXT("r.DepthOfFieldQuality")})
+                 TEXT("r.TSR.History.ScreenPercentage"),TEXT("r.TSR.History.SampleCount"),
+                 TEXT("sg.ShadowQuality"),TEXT("r.DepthOfFieldQuality")})
                 PC->ConsoleCommand(CVar,true);
         }
         if (Measure)
@@ -65,6 +69,20 @@ void StartDisplayProbe(ATourDriver& Driver)
                 UE_LOG(LogTemp,Display,TEXT("TOUR PERFORMANCE %.2f FPS 300 frames"),300./(FPlatformTime::Seconds()-Start));
                 FPlatformMisc::RequestExit(false);
             }
+            return;
+        }
+
+        // -TourSequence -TourStability uses the same chase view at rest and under power.
+        if (Stability)
+        {
+            if (Frame==160) Key(EKeys::W,true);
+            if ((Frame>=128 && Frame<144) || (Frame>=360 && Frame<376))
+            {
+                UE_LOG(LogTemp,Display,TEXT("TOUR STABILITY frame=%d speed=%.2f"),Frame,Driver.Speed);
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Rendering")/
+                    FString::Printf(TEXT("frame-%03d.png"),Frame),false,false);
+            }
+            if (Frame==380) FPlatformMisc::RequestExit(false);
             return;
         }
 

@@ -87,13 +87,13 @@ void ATourDisplay::DrawMainMenu()
     };
     auto Metric=[&](float X,float Y,const FString& Title,const FString& Value)
     {
-        Label(Title,X,Y,CaptionSize,Soft);
-        U.Text(Value,X,Y+39,SectionSize,Paper,DisplayFace);
+        Label(Title,X,Y,11,Soft);
+        U.Text(Value,X,Y+34,SectionSize,Paper,DisplayFace);
     };
     auto Arrow=[&](float X,float Y,int Sign,Color C)
     {
-        U.Line(X+Sign*4,Y,X-Sign*3,Y-7,C,2.4f);
-        U.Line(X+Sign*4,Y,X-Sign*3,Y+7,C,2.4f);
+        U.Line(X+Sign*3.5f,Y,X-Sign*2.5f,Y-6,C,2.0f);
+        U.Line(X+Sign*3.5f,Y,X-Sign*2.5f,Y+6,C,2.0f);
     };
     auto Preview=[&](float X,float Y,float W,float H)
     {
@@ -101,6 +101,7 @@ void ATourDisplay::DrawMainMenu()
         auto* RT=Stage?Stage->GetPreviewTexture():nullptr;
         if (!RT || !RT->GetResource())
         {
+            U.RoundBorder(X,Y,W,H,10,PanelDeep,Edge);
             Label(TEXT("Preparing vehicle"),X+W/2,Y+H/2,LabelSize,Soft,true);
             return;
         }
@@ -109,29 +110,43 @@ void ATourDisplay::DrawMainMenu()
             {0,V},{1,1-V},FLinearColor::White);
         Tile.BlendMode=SE_BLEND_Opaque;
         Canvas->DrawItem(Tile);
-        if (Fade>0) U.Box(X,Y,W,H,Color(.004f,.004f,.006f,.65f*Fade));
+        // Subtle studio glass edge vignettes + crisp hairline frame
+        for (int I=0;I<8;++I)
+        {
+            const float A=.32f*(8-I)/8;
+            U.Box(X,Y+I*4,W,4,Color(.003f,.004f,.008f,A));
+            U.Box(X,Y+H-(I+1)*5,W,5,Color(.003f,.004f,.008f,A*1.35f));
+        }
+        U.Box(X,Y,W,1,EdgeBright);
+        U.Box(X,Y+H-1,W,1,Edge);
+        U.Box(X,Y,1,H,Edge);
+        U.Box(X+W-1,Y,1,H,Edge);
+        if (Fade>0) U.Box(X,Y,W,H,Color(.004f,.005f,.009f,.65f*Fade));
     };
     auto Rail=[&](float Y)
     {
         MenuMarker=Snap || MenuMarker<0 ? Y : FMath::FInterpTo(MenuMarker,Y,GetWorld()->GetDeltaSeconds(),22.f);
-        U.Round(68,MenuMarker-19,4,38,2,Accent);
+        U.Round(68,MenuMarker-18,3.5f,36,1.75f,Accent);
     };
 
-    DrawRect(Garage?Ink:Color(.003f,.0035f,.005f,.16f),0,0,Canvas->SizeX,Canvas->SizeY);
-    for (int I=0;I<32;++I)
+    // Atmospheric backdrop scrim
+    DrawRect(Garage?Color(.004f,.005f,.009f,1.f):Color(.003f,.005f,.010f,.22f),0,0,Canvas->SizeX,Canvas->SizeY);
+    for (int I=0;I<28;++I)
     {
-        const float A=1-I/32.f;
-        U.Box(-U.Left/U.S,-U.Top/U.S+I*(U.Top/U.S+195)/32,Canvas->SizeX/U.S,
-            (U.Top/U.S+195)/32+.1f,Color(.004f,.004f,.006f,A*.85f));
+        const float A=1-I/28.f;
+        const float BandH=(U.Top/U.S+185)/28;
+        U.Box(-U.Left/U.S,-U.Top/U.S+I*BandH,Canvas->SizeX/U.S,BandH+.2f,Color(.003f,.004f,.008f,A*A*.86f));
     }
     U.Brand();
-    U.Text(Home?TEXT("MAIN MENU"):Garage?TEXT("VEHICLE"):TEXT("CIRCUIT"),60,104,TitleSize,Paper,DisplayFace);
-    U.Pill(1320,75,220,42,Ink);
-    U.Pill(1340,91,10,10,Accent);
-    Label(AI?TEXT("AUTO DRIVE"):TEXT("MANUAL DRIVE"),1442,96,CaptionSize,Paper,true);
+    U.Text(Home?TEXT("MAIN MENU"):Garage?TEXT("SHOWROOM"):TEXT("CIRCUIT"),60,104,TitleSize,Paper,DisplayFace);
+    U.Box(60,136,44,2.5f,Accent);
+    U.Box(110,136,120,1,Edge);
+
+    U.Badge(1332,76,208,38,AI?TEXT("AUTO DRIVE"):TEXT("MANUAL DRIVE"),AI?Cyan:Accent,Paper);
     if (GetVehicle(M).Paints.IsEmpty() || GetTrack(M).Variations.IsEmpty())
     {
         Label(TEXT("No vehicle or circuit available"),800,450,SectionSize,Warning,true);
+        U.Footer();
         U.Hint(1284,98,TEXT("ESC  /  B"),TEXT("Quit"));
         Hit(1272,830,235,58,HitQuit);
         return;
@@ -155,24 +170,28 @@ void ATourDisplay::DrawMainMenu()
             const bool CenterOver=Hit(121,Y,270,66,Center);
             const bool RightOver=Hit(391,Y,45,66,Next);
             const bool Over=LeftOver || CenterOver || RightOver;
-            U.Round(76,Y,360,66,9,Active?Paper:Over?Hover:Raised);
+            U.Row(76,Y,360,66,10,Active,Over,false);
             if (Active) Rail(Y+33);
-            Label(Title,256,Y+17,13,Active?Ink:Soft,true);
-            Label(Value,256,Y+44,LabelSize,Active?Ink:Paper,true);
-            Arrow(99,Y+33,-1,Active?Ink:Accent);
-            Arrow(413,Y+33,1,Active?Ink:Accent);
+            Label(Title,256,Y+18,11,Active?AccentBright:Soft,true);
+            Label(Value,256,Y+44,LabelSize,Paper,true);
+            Arrow(99,Y+33,-1,Active||LeftOver?AccentBright:Soft);
+            Arrow(413,Y+33,1,Active||RightOver?AccentBright:Soft);
         };
         Selector(EFocus::Vehicle,178,TEXT("VEHICLE"),Vehicle.Name,HitVehiclePrev,HitVehicleNext,TEXT("OpenVehicle"));
         const bool PaintFocus=M.Focus==int32(EFocus::Paint);
         if (PaintFocus) Rail(278);
-        Label(TEXT("PAINT"),88,277,CaptionSize,PaintFocus?Accent:Soft);
+        Label(TEXT("FINISH"),88,277,11,PaintFocus?AccentBright:Soft);
         const float Swatch=258.f/FMath::Max(1,Vehicle.Paints.Num());
         for (int I=0;I<Vehicle.Paints.Num();++I)
         {
             const float X=178+Swatch*I;
             const bool Over=Hit(X,253,Swatch,49,HitPaint(I));
-            U.Round(X,256,Swatch-5,42,8,I==M.Paint?Accent:Over?Paper:Rule);
-            U.Round(X+3,259,Swatch-11,36,6,Vehicle.Paints[I].Color);
+            const bool Picked=I==M.Paint;
+            U.RoundBorder(X,259,Swatch-6,36,8,PanelDeep,Picked?AccentBright:Over?EdgeBright:Edge);
+            U.Round(X+3,262,Swatch-12,30,6,Vehicle.Paints[I].Color);
+            // Subtle gloss reflection across top third of swatch
+            U.Box(X+6,263,Swatch-18,4,Color(1,1,1,.14f));
+            if (Picked) U.Box(X+10,292,Swatch-26,2,AccentBright);
         }
         Selector(EFocus::Track,312,TEXT("CIRCUIT"),Track.Name,HitTrackPrev,HitTrackNext,TEXT("OpenTrack"));
         Selector(EFocus::Variation,386,TEXT("LAYOUT"),Layout.Name,HitVariationPrev,HitVariationNext,TEXT("CycleLayout"));
@@ -182,44 +201,54 @@ void ATourDisplay::DrawMainMenu()
         {
             const bool Active=M.Focus==int32(Focus), Primary=Focus==EFocus::Start;
             const bool Over=Hit(76,Y,360,62,Name);
-            U.Round(76,Y,360,62,9,Active?Paper:Over?Hover:Primary?Selected:Raised);
+            U.Row(76,Y,360,62,10,Active,Over,Primary);
             if (Active) Rail(Y+31);
-            const Color Fore=Active?Ink:Primary?Accent:Paper;
-            U.Text(Title,100,Y+31,Primary?21:17,Fore,Primary?DisplayFace:BoldFace);
+            const Color Fore=Primary && Active ? Ink : Primary ? AccentBright : Paper;
+            U.Text(Title,100,Y+31,Primary?20:LabelSize,Fore,Primary?DisplayFace:BoldFace);
             if (Primary)
-                for (int J=0;J<3;++J) Arrow(383+J*12,Y+31,1,Active?Ink:Accent);
-            else Label(Focus==EFocus::Settings?TEXT("F1"):TEXT("ESC"),395,Y+31,14,Active?Ink:Soft,true);
+            {
+                for (int J=0;J<3;++J) Arrow(383+J*11,Y+31,1,Active?Ink:AccentBright);
+            }
+            else
+            {
+                U.RoundBorder(372,Y+18,48,26,6,PanelDeep,Active?Color(1.f,.52f,.18f,.5f):Edge);
+                Label(Focus==EFocus::Settings?TEXT("F1"):TEXT("ESC"),396,Y+31,11,Active?AccentBright:Soft,true);
+            }
         };
         Action(EFocus::Start,565,HitStart,TEXT("START DRIVE"));
         Action(EFocus::Settings,639,HitSettings,TEXT("Settings"));
         Action(EFocus::Quit,713,HitQuit,TEXT("Quit"));
 
-        // The diorama stays live between the two edge panels.
+        // Right-hand showroom & circuit preview cards
+        const bool OverGarage=Hit(1148,162,392,366,TEXT("GarageCard"));
         U.Card(1148,162,392,366);
         Preview(1160,174,368,224);
-        U.Text(Vehicle.Name,1174,438,SectionSize,Paper,DisplayFace);
-        U.Pill(1175,475,18,18,Paint.Color);
-        Label(Paint.Name,1206,484,BodySize,Soft);
-        if (Hit(1148,162,392,366,TEXT("GarageCard"))) U.Box(1166,524,356,2,Accent);
+        Label(Vehicle.bCombustion?TEXT("GT3 RACE"):TEXT("HYPER EV"),1174,418,11,AccentBright);
+        U.Text(Vehicle.Name,1174,447,SectionSize,Paper,DisplayFace);
+        U.RoundBorder(1174,475,18,18,9,Paint.Color,EdgeBright);
+        Label(Paint.Name,1204,484,14,Soft);
+        if (OverGarage) U.Box(1166,525,356,2,AccentBright);
+
+        const bool OverTrack=Hit(1148,544,392,246,TEXT("TrackCard"));
         U.Card(1148,544,392,246);
-        Label(TEXT("CIRCUIT"),1174,580,CaptionSize,Accent);
-        U.Text(Track.Name,1174,619,SectionSize,Paper,DisplayFace);
-        U.Paragraph(Layout.Name,1174,656,340,BodySize,Soft,1);
-        U.Box(1174,685,340,1,Rule);
-        Metric(1174,714,TEXT("DISTANCE"),Distance);
-        Metric(1380,714,TEXT("TURNS"),FString::FromInt(Track.CornerCount));
-        if (Hit(1148,544,392,246,TEXT("TrackCard"))) U.Box(1166,786,356,2,Accent);
+        Label(TEXT("CIRCUIT"),1174,578,11,AccentBright);
+        U.Text(Track.Name,1174,613,SectionSize,Paper,DisplayFace);
+        U.Paragraph(Layout.Name,1174,648,340,14,Soft,1);
+        U.Box(1174,678,340,1,Rule);
+        Metric(1174,704,TEXT("DISTANCE"),Distance);
+        Metric(1380,704,TEXT("TURNS"),FString::FromInt(Track.CornerCount));
+        if (OverTrack) U.Box(1166,787,356,2,AccentBright);
     }
     else
     {
         U.Card(60,162,430,628);
         const bool Detail=Car->bMenuDetails;
-        Label(Garage?TEXT("SHOWROOM"):TEXT("TRACK GUIDE"),86,200,CaptionSize,Accent);
-        U.Text(Garage?Vehicle.Name:Track.Name,86,240,SectionSize,Paper,DisplayFace);
-        U.Box(86,275,378,1,Rule);
+        Label(Garage?TEXT("SHOWROOM"):TEXT("TRACK GUIDE"),86,198,11,AccentBright);
+        U.Text(Garage?Vehicle.Name:Track.Name,86,236,SectionSize,Paper,DisplayFace);
+        U.Box(86,272,378,1,Rule);
         if (!Detail)
         {
-            Label(Garage?TEXT("BODY COLOUR"):TEXT("CAMERA"),86,310,CaptionSize,Soft);
+            Label(Garage?TEXT("BODY FINISH"):TEXT("CAMERA PRESET"),86,308,11,Soft);
             const int Count=Garage?Vehicle.Paints.Num():MapViewNames().Num();
             const int Current=Garage?M.Paint:int(M.MapView);
             const int Saved=Garage?Car->MenuBeforeEdit.Paint:int(Car->MenuBeforeEdit.MapView);
@@ -231,26 +260,26 @@ void ATourDisplay::DrawMainMenu()
                 const bool Active=Current==I;
                 const FName Name=Garage?HitPaint(I):FName(*FString::Printf(TEXT("View%d"),I));
                 const bool Over=Hit(78,Y,394,Step-4,Name);
-                U.Round(78,Y,394,Step-4,9,Active?Paper:Over?Hover:Raised);
+                U.Row(78,Y,394,Step-4,10,Active,Over,false);
                 if (Active) Rail(Mid);
-                Label(FString::Printf(TEXT("%02d"),I+1),96,Mid,CaptionSize,Active?Ink:Soft);
+                Label(FString::Printf(TEXT("%02d"),I+1),98,Mid,13,Active?AccentBright:Soft);
                 if (Garage)
                 {
-                    U.Pill(137,Mid-15,30,30,Rule);
-                    U.Pill(139,Mid-13,26,26,Vehicle.Paints[I].Color);
+                    const float SwatchD=FMath::Min(30.f,Step-16.f);
+                    U.RoundBorder(137,Mid-SwatchD*.5f,SwatchD,SwatchD,SwatchD*.5f,Vehicle.Paints[I].Color,Active?AccentBright:EdgeBright);
                 }
-                Label(Garage?Vehicle.Paints[I].Name:MapViewNames()[I],Garage?182:141,Mid,LabelSize,Active?Ink:Paper);
+                Label(Garage?Vehicle.Paints[I].Name:MapViewNames()[I],Garage?182:141,Mid,LabelSize,Paper);
                 if (Garage && !Active && Saved==I && M.Vehicle==Car->MenuBeforeEdit.Vehicle)
-                    Label(TEXT("SAVED"),425,Mid,CaptionSize,Soft,true);
+                    Label(TEXT("SAVED"),425,Mid,11,Soft,true);
                 if (Garage ? Active : Saved==I)
                 {
-                    U.Line(428,Mid,435,Mid+7,Active?Ink:Accent,3);
-                    U.Line(435,Mid+7,449,Mid-8,Active?Ink:Accent,3);
+                    U.Line(428,Mid,435,Mid+7,Active?AccentBright:Mint,2.6f);
+                    U.Line(435,Mid+7,449,Mid-8,Active?AccentBright:Mint,2.6f);
                 }
             }
             if (!Garage)
             {
-                U.Paragraph(MapViewDescription(M.MapView),88,567,375,BodySize,Soft,1);
+                U.Paragraph(MapViewDescription(M.MapView),88,567,375,14,Soft,1);
                 Label(FString::Printf(TEXT("Road width    %.1f - %.1f m"),Track.MinWidthM,Track.MaxWidthM),
                     88,605,CaptionSize,Paper);
             }
@@ -270,8 +299,9 @@ void ATourDisplay::DrawMainMenu()
                     TEXT("Mass"),TEXT("Dimensions"),TEXT("Wheelbase"),TEXT("Finish")};
                 for (int I=0;I<UE_ARRAY_COUNT(Names);++I)
                 {
-                    U.Text(Names[I],86,315+I*42,BodySize,Soft);
-                    Label(Values[I],232,315+I*42,BodySize,Paper);
+                    if (I>0) U.Box(86,294+I*42,378,1,Color(.13f,.16f,.22f,.45f));
+                    U.Text(Names[I],86,315+I*42,14,Soft);
+                    Label(Values[I],232,315+I*42,14,Paper);
                 }
             }
             else
@@ -284,8 +314,9 @@ void ATourDisplay::DrawMainMenu()
                     TEXT("Mass with driver"),TEXT("Usable battery"),TEXT("Starting charge")};
                 for (int I=0;I<UE_ARRAY_COUNT(Names);++I)
                 {
-                    U.Text(Names[I],86,315+I*44,BodySize,Soft);
-                    Label(Values[I],282,315+I*44,BodySize,Paper);
+                    if (I>0) U.Box(86,293+I*44,378,1,Color(.13f,.16f,.22f,.45f));
+                    U.Text(Names[I],86,315+I*44,14,Soft);
+                    Label(Values[I],282,315+I*44,14,Paper);
                 }
             }
         }
@@ -294,38 +325,43 @@ void ATourDisplay::DrawMainMenu()
             for (int I=0;I<Track.BendLabels.Num() && I<18;++I)
             {
                 const float X=86+(I/9)*193,Y=310+(I%9)*35;
-                Label(FString::Printf(TEXT("%02d"),I+1),X,Y,CaptionSize,Accent);
-                U.Text(Track.BendLabels[I],X+37,Y,BodySize,Paper);
+                Label(FString::Printf(TEXT("%02d"),I+1),X,Y,12,AccentBright);
+                U.Text(Track.BendLabels[I],X+34,Y,14,Paper);
             }
         }
         const bool OverDetails=Hit(78,630,394,62,TEXT("Details"));
-        U.Round(78,630,394,62,9,OverDetails?Hover:Raised);
+        U.Row(78,630,394,62,10,false,OverDetails,false);
         Label(Detail?TEXT("Show options"):Garage?TEXT("Technical data"):TEXT("Corner guide"),98,661,LabelSize,Paper);
-        Label(TEXT("TAB"),430,661,CaptionSize,Soft,true);
+        U.RoundBorder(406,648,48,26,6,PanelDeep,Edge);
+        Label(TEXT("TAB"),430,661,11,Soft,true);
+
         const bool OverConfirm=Hit(78,706,394,65,TEXT("Confirm"));
-        U.Round(78,706,394,65,9,OverConfirm?Paper:Accent);
+        U.Row(78,706,394,65,10,true,OverConfirm,true);
         Label(Garage?TEXT("Confirm vehicle"):TEXT("Confirm circuit"),275,738,LabelSize,Ink,true);
+
         if (Garage)
         {
             U.Card(506,162,1034,470);
             Preview(518,174,1010,446);
         }
         U.Card(506,644,1034,146);
-        U.Text(Garage?Paint.Name:Layout.Name,534,688,SectionSize,Paper,DisplayFace);
+        Label(Garage?TEXT("SELECTED FINISH"):TEXT("SELECTED CIRCUIT"),534,672,11,AccentBright);
+        U.Text(Garage?Paint.Name:Layout.Name,534,704,SectionSize,Paper,DisplayFace);
         if (!Garage && !Track.Direction.IsEmpty())
-            Label(Track.Direction.ToUpper(),534,728,CaptionSize,Accent);
-        U.Paragraph(Garage?TEXT("Simulation estimates"):Track.Region,534,Garage?743:759,375,BodySize,Soft,1);
-        Metric(927,693,Garage?TEXT("PEAK POWER"):TEXT("DISTANCE"),Garage?Power:Distance);
-        Metric(1126,693,Garage?TEXT("0-100 KM/H"):TEXT("TURNS"),Garage?Sprint:FString::FromInt(Track.CornerCount));
-        Metric(1327,693,Garage?TEXT("TOP SPEED"):TEXT("SECTORS"),Garage?Top:FString::FromInt(Track.SectorCount));
+            Label(Track.Direction.ToUpper(),534,736,12,Cyan);
+        U.Paragraph(Garage?TEXT("Simulation estimates"):Track.Region,534,Garage?745:762,360,14,Soft,1);
+        U.Box(898,672,1,90,Rule);
+        Metric(927,692,Garage?TEXT("PEAK POWER"):TEXT("DISTANCE"),Garage?Power:Distance);
+        Metric(1126,692,Garage?TEXT("0-100 KM/H"):TEXT("TURNS"),Garage?Sprint:FString::FromInt(Track.CornerCount));
+        Metric(1327,692,Garage?TEXT("TOP SPEED"):TEXT("SECTORS"),Garage?Top:FString::FromInt(Track.SectorCount));
     }
-    if (HasStatus(M)) U.Paragraph(M.Status,520,100,760,BodySize,Accent,2);
-    DrawRect(Ink,0,U.Top+818*U.S,Canvas->SizeX,Canvas->SizeY);
+    if (HasStatus(M)) U.Paragraph(M.Status,520,100,760,BodySize,AccentBright,2);
+    U.Footer();
     U.Hint(60,Home?96:118,Home?TEXT("TAB"):TEXT("TAB  /  X"),Home?TEXT("Switch panel"):TEXT("Details"));
     U.Hint(378,136,TEXT("W S  /  D-PAD"),TEXT("Select"));
     U.Hint(671,Home?136:96,Home?TEXT("A D  /  D-PAD"):TEXT("G  /  F1"),Home?TEXT("Adjust"):TEXT("Settings"));
     U.Hint(987,112,TEXT("ENTER  /  A"),Home?TEXT("Activate"):TEXT("Confirm"));
-    if (!Home && Hit(1272,830,235,58,TEXT("PageBack"))) U.Round(1272,830,235,58,9,Hover);
+    if (!Home && Hit(1272,830,235,58,TEXT("PageBack"))) U.RoundBorder(1272,832,235,54,9,Hover,EdgeBright);
     U.Hint(1284,98,TEXT("ESC  /  B"),Home?TEXT("Quit"):TEXT("Back"));
 }
 

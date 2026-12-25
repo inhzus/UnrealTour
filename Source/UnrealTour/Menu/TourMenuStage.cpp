@@ -160,17 +160,17 @@ void ATourMenuStage::BuildShowroom()
 {
     ShowroomComp->ClearAllMeshSections();
     TourMenu::FMeshSection Floor, Glow, Wall;
-    // Glossy showroom turntable floor.
-    AddDisc(Floor, 1460., 0., FLinearColor(0.013f, 0.014f, 0.018f, 1.f), 72);
-    AddFlatRing(Glow, 438., 445., 0.06, FLinearColor(0.32f, 0.29f, 0.25f, 1.f), 96);
-    AddFlatRing(Glow, 492., 495., 0.06, FLinearColor(0.28f, 0.17f, 0.055f, 1.f), 96);
-    // Cylindrical studio backdrop, unfaceted enough at this radius, with a
-    // soft vertical gradient and thin vertical light slits.
+    // Glossy dark-graphite showroom turntable floor with subtle studio accent rings.
+    AddDisc(Floor, 1460., 0., FLinearColor(0.010f, 0.012f, 0.018f, 1.f), 72);
+    AddFlatRing(Glow, 438., 442., 0.06, FLinearColor(0.14f, 0.17f, 0.22f, 1.f), 96);
+    AddFlatRing(Glow, 492., 494., 0.06, FLinearColor(0.24f, 0.11f, 0.03f, 1.f), 96);
+    // Cylindrical studio backdrop with a smooth deep-slate horizon gradient
+    // and subtle atmospheric accent slits (no harsh stark white bars).
     const int32 Sides = 72;
     const double WallR = 1450.;
     const double ZLow = -4., ZHigh = 1250.;
-    const FLinearColor WallLow(0.034f, 0.038f, 0.046f, 1.f);
-    const FLinearColor WallHigh(0.010f, 0.012f, 0.016f, 1.f);
+    const FLinearColor WallLow(0.022f, 0.028f, 0.042f, 1.f);
+    const FLinearColor WallHigh(0.005f, 0.007f, 0.012f, 1.f);
     for (int32 I = 0; I < Sides; ++I)
     {
         const double A0 = 2. * UE_DOUBLE_PI * I / Sides, A1 = 2. * UE_DOUBLE_PI * (I + 1) / Sides;
@@ -185,20 +185,21 @@ void ATourMenuStage::BuildShowroom()
         const int32 V2 = Wall.AddVertex(T1, Inward, WallHigh);
         const int32 V3 = Wall.AddVertex(T0, Inward, WallHigh);
         Wall.QuadFacing(V0, V1, V2, V3, Inward);
-        // Paired strip lights flank the car and leave the roofline clear.
-        if (I == 24 || I == 25 || I == 30 || I == 31)
+        // Subtle architectural studio rim slits flanking the car.
+        if (I == 23 || I == 32)
         {
-            const double Half = 0.005;
+            const double Half = 0.0022;
             const double R = WallR - 8.;
-            const FLinearColor Slit(0.19f, 0.16f, 0.12f, 1.f);
+            const FLinearColor SlitLow(0.065f, 0.085f, 0.125f, 1.f);
+            const FLinearColor SlitHigh(0.012f, 0.016f, 0.024f, 1.f);
             const FVector A(FMath::Cos(Am - Half) * R, FMath::Sin(Am - Half) * R, 0.);
             const FVector B(FMath::Cos(Am + Half) * R, FMath::Sin(Am + Half) * R, 0.);
-            const FVector C(FMath::Cos(Am + Half) * R, FMath::Sin(Am + Half) * R, 1120.);
-            const FVector D(FMath::Cos(Am - Half) * R, FMath::Sin(Am - Half) * R, 1120.);
-            const int32 V4 = Glow.AddVertex(A, Inward, Slit);
-            const int32 V5 = Glow.AddVertex(B, Inward, Slit);
-            const int32 V6 = Glow.AddVertex(C, Inward, Slit);
-            const int32 V7 = Glow.AddVertex(D, Inward, Slit);
+            const FVector C(FMath::Cos(Am + Half) * R, FMath::Sin(Am + Half) * R, 860.);
+            const FVector D(FMath::Cos(Am - Half) * R, FMath::Sin(Am - Half) * R, 860.);
+            const int32 V4 = Glow.AddVertex(A, Inward, SlitLow);
+            const int32 V5 = Glow.AddVertex(B, Inward, SlitLow);
+            const int32 V6 = Glow.AddVertex(C, Inward, SlitHigh);
+            const int32 V7 = Glow.AddVertex(D, Inward, SlitHigh);
             Glow.QuadFacing(V4, V5, V6, V7, Inward);
         }
     }

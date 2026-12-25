@@ -92,10 +92,12 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
 namespace
 {
     const FName ExitButton(TEXT("ExitAutoDrive"));
-    const FLinearColor White(.98f,.99f,1), Mist(.74f,.83f,.92f);
-    const FLinearColor HudShadow(.002f,.006f,.012f,.76f), HudLine(1,1,1,.32f);
-    const FLinearColor Mint(.12f,1.f,.63f), HudRed(1.f,.045f,.03f), Amber(1.f,.48f,.055f);
-    const FLinearColor Ice(.19f,.79f,1.f);
+    const FLinearColor White(.96f,.97f,.99f,1.f), Mist(.62f,.70f,.80f,1.f);
+    const FLinearColor HudShadow(.002f,.004f,.009f,.72f), HudLine(.74f,.82f,.98f,.16f);
+    const FLinearColor HudGlass(.006f,.009f,.015f,.78f), HudWell(.003f,.005f,.009f,.88f);
+    const FLinearColor HudBorder(.74f,.82f,.98f,.15f), HudSpec(.88f,.93f,1.f,.26f);
+    const FLinearColor Mint(.10f,.92f,.58f,1.f), HudRed(.98f,.14f,.12f,1.f), Amber(1.f,.44f,.075f,1.f);
+    const FLinearColor Ice(.16f,.78f,1.f,1.f);
 
     FString ClockText(double Seconds)
     {
@@ -134,7 +136,7 @@ namespace
         {
             const auto& Road=Car.Route;
             const FVector2D Span=Road.Bounds.GetSize();
-            const double Scale=FMath::Min(268./Span.X,142./Span.Y)*S;
+            const double Scale=FMath::Min(212./Span.X,112./Span.Y)*S;
             const auto Screen=[&](FVector2D P) {return Centre+(P-Road.Bounds.GetCenter())*Scale;};
             const int32 N=Road.Points.Num()-1;
             Mesh.TriangleList.Reserve(10*((N+4)/5)+12);
@@ -143,8 +145,8 @@ namespace
                 const auto D=(Road.Points[(I+2)%N]-Road.Points[(I+N-2)%N]).GetSafeNormal();
                 return FVector2D(-D.Y,D.X);
             };
-            const double Radius=FMath::Max(1.45*S,.8);
-            const FLinearColor Track(.96f,.98f,1.f,.92f);
+            const double Radius=FMath::Max(1.4*S,.8);
+            const FLinearColor Track(.94f,.96f,1.f,.92f);
             FVector2D A=Screen(Road.Points[0]), U=Normal(0);
             for (int32 I=0; I<N; I+=5)
             {
@@ -158,7 +160,7 @@ namespace
                 for (int Side : {-1,1})
                 {
                     Strip(Side*(Radius-.5),Side*(Radius+.5),Track,HudShadow);
-                    Strip(Side*(Radius+.5),Side*(Radius+2.),HudShadow,FLinearColor::Transparent);
+                    Strip(Side*(Radius+.5),Side*(Radius+1.8),HudShadow,FLinearColor::Transparent);
                 }
                 A=B;
                 U=V;
@@ -166,24 +168,24 @@ namespace
             for (int32 Bin : {FTourTelemetry::SplitOne,FTourTelemetry::SplitTwo})
             {
                 const int32 K=FMath::RoundToInt(double(N)*Bin/FTourTelemetry::Bins);
-                const FVector2D Mark=Screen(Road.Points[K]),Across=Normal(K)*5.*S;
+                const FVector2D Mark=Screen(Road.Points[K]),Across=Normal(K)*4.5*S;
                 const FVector2D LineDir(Across.Y*.24,-Across.X*.24);
                 Band(Mark-Across-LineDir,Mark+Across-LineDir,Mark+Across+LineDir,Mark-Across+LineDir,Ice,Ice);
             }
             // Start stripe runs across the local track normal.
             const FVector2D Along(U.Y,-U.X);
             for (int Side : {-1,1})
-                Band(A-U*7.*S+Along*(Side*2.5*S),A-U*7.*S,A+U*7.*S,A+U*7.*S+Along*(Side*2.5*S),
+                Band(A-U*6.*S+Along*(Side*2.2*S),A-U*6.*S,A+U*6.*S,A+U*6.*S+Along*(Side*2.2*S),
                     Side<0 ? HudShadow : White, Side<0 ? HudShadow : White);
             const FVector2D P=Screen(FVector2D(Car.GetActorLocation()));
             const FVector2D D=FVector2D(Car.GetActorForwardVector()).GetSafeNormal();
             const FVector2D L(-D.Y,D.X);
             for (int Pass=0; Pass<2; ++Pass)
             {
-                const FLinearColor Ink=Pass ? HudRed : HudShadow;
-                const double R=(Pass ? 1. : 1.3)*S;
+                const FLinearColor Ink=Pass ? Amber : HudShadow;
+                const double R=(Pass ? 1. : 1.35)*S;
                 for (int Side : {-1,1})
-                    Triangle(P+D*12.*R,P-D*8.*R+L*(Side*8.*R),P-D*4.*R,Ink,Ink,Ink);
+                    Triangle(P+D*10.*R,P-D*7.*R+L*(Side*7.*R),P-D*3.5*R,Ink,Ink,Ink);
             }
         }
     };
@@ -200,80 +202,105 @@ void ATourDisplay::NotifyHitBoxClick(FName BoxName)
 
 namespace
 {
-    // Instrument drawings use the same logical coordinates and palette as the UI.
+    // Precision technical schematic illustrations for the Settings inspector card.
     void DrawInstrument(const TourMenu::FSurface& U,int Category)
     {
         using namespace TourMenu;
-        constexpr float X=1354,Y=286;
-        const Color Dim(.14f,.15f,.18f), Bright(.53f,.56f,.62f);
-        for (int I=-8;I<=8;++I) U.Box(X+I*20,Y-100,1,200,Rule*.45f);
-        for (int I=-5;I<=5;++I) U.Box(X-160,Y+I*20,320,1,Rule*.45f);
-        auto Spoke=[&](float Angle,float A,float B,Color C,float Width=2)
+        constexpr float X=1354, Y=286;
+        const Color Grid(.14f,.18f,.26f,.30f), Axis(.28f,.34f,.46f,.55f);
+        const Color Wire(.62f,.70f,.82f,.82f), WireDim(.30f,.36f,.46f,.65f);
+        // Subtle technical reticle grid
+        for (int I=-7;I<=7;++I) U.Box(X+I*22,Y-96,1,192,Grid);
+        for (int I=-4;I<=4;++I) U.Box(X-154,Y+I*22,308,1,Grid);
+        U.Box(X-154,Y,308,1,Axis*.5f);
+        U.Box(X,Y-96,1,192,Axis*.5f);
+        auto Spoke=[&](float Angle,float A,float B,Color C,float Width=1.5f)
         {
-            const float Dx=FMath::Cos(Angle),Dy=FMath::Sin(Angle);
+            const float Dx=FMath::Cos(Angle), Dy=FMath::Sin(Angle);
             U.Line(X+A*Dx,Y+A*Dy,X+B*Dx,Y+B*Dy,C,Width);
         };
-        auto Ring=[&](float R,Color C,float Width=2,float Start=0,float Sweep=2*PI)
+        auto Ring=[&](float R,Color C,float Width=1.5f,float Start=0,float Sweep=2*PI,int Segs=72)
         {
-            for (int I=0;I<80;++I)
+            for (int I=0;I<Segs;++I)
             {
-                const float A=Start+I*Sweep/80,B=A+Sweep/80;
+                const float A=Start+I*Sweep/Segs, B=A+Sweep/Segs;
                 U.Line(X+R*FMath::Cos(A),Y+R*FMath::Sin(A),X+R*FMath::Cos(B),Y+R*FMath::Sin(B),C,Width);
             }
         };
         switch (TourSettings::ECategory(Category))
         {
         case TourSettings::ECategory::PhysicsBrakes:
-            Ring(86,Bright); Ring(80,Dim); Ring(48,Dim); Ring(40,Bright); Ring(16,Accent,3);
-            for (int I=0;I<30;++I)
+            // Precision ventilated brake rotor + wireframe monoblock caliper
+            Ring(82,Wire,1.8f); Ring(75,WireDim,1.2f); Ring(46,WireDim,1.4f); Ring(38,Wire,1.6f); Ring(15,Cyan,2.f);
+            for (int I=0;I<24;++I)
             {
-                Spoke(I*PI/15,55,59,Bright,4);
-                Spoke((I+.4f)*PI/15,67,71,Bright,4);
-                if (I%6==0) Spoke(I*PI/15,25,32,Accent,7);
+                const float A=I*PI/12.f;
+                Spoke(A,52,58,WireDim,2.f);
+                Spoke(A+.11f,63,69,Wire,2.f);
+                if (I%4==0) Spoke(A,22,33,Accent,2.5f);
             }
-            Ring(77,Ink,44,-.74f,1.35f);
-            Ring(77,Accent,35,-.72f,1.31f);
-            Ring(76,Dim,4,-.56f,1.f);
+            Ring(72,Accent,14,-.68f,1.22f,36);
+            Ring(72,PanelDeep,9,-.64f,1.14f,36);
+            Ring(85,AccentBright,2,-.72f,1.30f,36);
+            Ring(59,Accent,1.5f,-.68f,1.22f,36);
+            U.Text(TEXT("BRAKE TELEMETRY"),X,Y+94,10,Soft,BoldFace,true);
             break;
         case TourSettings::ECategory::Driving:
-            Ring(88,Bright,2,2.35f,4.72f);
-            for (int I=0;I<=40;++I) Spoke(2.35f+I*.118f,I%4?70:58,81,I<32?Bright:Accent,4);
-            Spoke(-.6f,-15,71,Accent,5);
-            Ring(12,Paper,3);
-            U.Text(TEXT("km/h"),X,Y+42,15,Paper,TEXT("BoldItalic"),true);
+            // Modern motorsport tachometer arc
+            Ring(82,WireDim,1.5f,2.35f,4.72f);
+            Ring(76,Cyan,2.2f,2.35f,3.3f);
+            Ring(76,Accent,2.6f,5.65f,1.42f);
+            for (int I=0;I<=32;++I)
+            {
+                const float A=2.35f+I*(4.72f/32.f);
+                Spoke(A,I%4?66:56,74,I<23?Wire:AccentBright,I%4?1.4f:2.2f);
+            }
+            Spoke(-.45f,-12,68,AccentBright,2.5f);
+            Ring(9,Paper,2.f);
+            U.Text(TEXT("KM/H"),X,Y+38,12,Soft,BoldFace,true);
             break;
         case TourSettings::ECategory::CameraDisplay:
+            // Precision cinema framing reticle + optical iris
             for (int I:{-1,1}) for (int J:{-1,1})
             {
-                U.Line(X+I*110,Y+J*72,X+I*75,Y+J*72,Accent,4);
-                U.Line(X+I*110,Y+J*72,X+I*110,Y+J*40,Accent,4);
+                U.Line(X+I*108,Y+J*68,X+I*78,Y+J*68,Cyan,2.2f);
+                U.Line(X+I*108,Y+J*68,X+I*108,Y+J*42,Cyan,2.2f);
             }
-            Ring(67,Bright); Ring(61,Dim,4);
+            Ring(60,Wire,1.6f); Ring(52,WireDim,1.2f); Ring(20,Accent,1.6f);
             for (int I=0;I<6;++I)
             {
-                const float A=I*PI/3;
-                U.Line(X+60*FMath::Cos(A),Y+60*FMath::Sin(A),X+30*FMath::Cos(A+1.5f),Y+30*FMath::Sin(A+1.5f),Accent,3);
+                const float A=I*PI/3.f;
+                U.Line(X+52*FMath::Cos(A),Y+52*FMath::Sin(A),X+24*FMath::Cos(A+1.25f),Y+24*FMath::Sin(A+1.25f),Wire,1.6f);
             }
+            U.Text(TEXT("OPTICS & VIEWPORT"),X,Y+94,10,Soft,BoldFace,true);
             break;
         case TourSettings::ECategory::Audio:
-            for (int I=-24;I<=24;++I)
+            // Precision spectrum analyzer bars
+            for (int I=-20;I<=20;++I)
             {
-                const float H=4+(24-FMath::Abs(I))*3.6f*FMath::Abs(FMath::Cos(I*.39f)*FMath::Cos(I*.12f));
-                U.Box(X+I*6-2,Y-H,4,H*2,FMath::Abs(I)<13?Accent:Bright);
+                const float H=4+(20-FMath::Abs(I))*3.2f*FMath::Abs(FMath::Cos(I*.42f)*FMath::Cos(I*.14f));
+                const Color Bar=FMath::Abs(I)<8?AccentBright:FMath::Abs(I)<14?Cyan:WireDim;
+                U.Round(X+I*6.5f-1.5f,Y-H,3,H*2,1.5f,Bar);
             }
+            U.Text(TEXT("ACOUSTIC MIX"),X,Y+94,10,Soft,BoldFace,true);
             break;
         case TourSettings::ECategory::Controls:
-            Ring(80,Bright,12); Ring(25,Accent,4);
-            for (float A:{-.2f,PI+.2f,PI/2}) Spoke(A,27,78,Bright,14);
-            Spoke(-PI/2,73,87,Accent,10);
+            // Motorsport GT wheel wireframe
+            Ring(76,Wire,3.5f); Ring(68,WireDim,1.2f); Ring(22,Cyan,2.f);
+            for (float A:{-.16f,PI+.16f,PI/2.f}) Spoke(A,24,70,Wire,4.f);
+            Spoke(-PI/2.f,69,82,AccentBright,4.5f);
+            U.Text(TEXT("STEERING INPUT"),X,Y+94,10,Soft,BoldFace,true);
             break;
         default:
+            // System profile matrix
             for (int I=-1;I<=1;++I)
             {
-                U.Box(X-102,Y+I*48-2,204,4,Bright);
-                U.Pill(X+I*52-16,Y+I*48-16,32,32,Ink);
-                U.Pill(X+I*52-11,Y+I*48-11,22,22,Accent);
+                U.Round(X-96,Y+I*40-2,192,4,2,WireDim);
+                U.Round(X-96,Y+I*40-2,96+I*48,4,2,I==0?Cyan:Accent);
+                U.RoundBorder(X+I*48-11,Y+I*40-11,22,22,11,PanelDeep,I==0?Cyan:AccentBright);
+                U.Pill(X+I*48-4,Y+I*40-4,8,8,Paper);
             }
+            U.Text(TEXT("PROFILE & STORAGE"),X,Y+94,10,Soft,BoldFace,true);
         }
     }
 }
@@ -345,38 +372,55 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
     const FSettingsPointer Pointer(PlayerOwner,Rows.Num());
     const TCHAR* Bold=BoldFace;
     const TCHAR* Fast=DisplayFace;
-    DrawRect(Color(.003f,.0035f,.005f,.74f),0,0,Canvas->SizeX,Canvas->SizeY);
+
+    // Frosted full-screen backdrop scrim
+    DrawRect(Color(.003f,.005f,.010f,.78f),0,0,Canvas->SizeX,Canvas->SizeY);
+    for (int I=0;I<22;++I)
+    {
+        const float A=1-I/22.f;
+        const float BandH=(U.Top/U.S+170)/22;
+        U.Box(-U.Left/U.S,-U.Top/U.S+I*BandH,Canvas->SizeX/U.S,BandH+.2f,Color(.002f,.003f,.007f,A*.72f));
+    }
     U.Brand();
     U.Text(TEXT("SETTINGS"),60,104,TitleSize,Paper,Fast);
-    const Color State=Menu.bDirty?Accent:Paper;
-    const float Badge=Menu.bDirty?237:128;
-    U.Pill(1540-Badge,75,Badge,42,Ink);
-    U.Pill(1560-Badge,91,10,10,State);
-    U.Text(Menu.bDirty?TEXT("UNSAVED CHANGES"):TEXT("SAVED"),1549-Badge/2,96,14,State,Bold,true);
+    U.Box(60,136,44,2.5f,Accent);
+    U.Box(110,136,120,1,Edge);
 
+    const Color State=Menu.bDirty?AccentBright:TourMenu::Mint;
+    const float BadgeW=Menu.bDirty?226:124;
+    U.Badge(1540-BadgeW,76,BadgeW,38,Menu.bDirty?TEXT("UNSAVED CHANGES"):TEXT("SAVED"),State,Menu.bDirty?AccentBright:Paper);
+
+    // Left Column: Categories
     U.Card(60,162,306,628);
-    U.Text(TEXT("CATEGORIES"),82,197,CaptionSize,Soft,Bold);
+    U.Text(TEXT("CATEGORIES"),82,197,11,Soft,Bold);
     const float Target=229+Menu.Category*70;
     const bool Snap=FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot")) || GIsAutomationTesting;
     CategoryMarker=Snap || CategoryMarker<0 ? Target :
         FMath::FInterpTo(CategoryMarker,Target,GetWorld()->GetDeltaSeconds(),22.f);
-    U.Round(69,CategoryMarker+14,4,38,2,Accent);
+    U.Round(69,CategoryMarker+15,3.5f,36,1.75f,Accent);
     for (int I=0;I<int(ECategory::Count);++I)
     {
         const float Y=229+I*70;
         const bool Active=I==Menu.Category;
-        if (Active || Pointer.Category==I) U.Round(78,Y+3,278,60,9,Active?Selected:Hover);
-        U.Text(FString::Printf(TEXT("%02d"),I+1),89,Y+33,14,Active?Accent:Soft,Fast);
-        U.Text(CategoryName(ECategory(I)),126,Y+33,15,Active?Accent:Paper,Bold);
+        const bool Over=Pointer.Category==I;
+        if (Active || Over)
+            U.RoundBorder(78,Y+3,278,60,9,Active?ActiveGlass:Hover,Active?Color(1.f,.52f,.18f,.48f):Edge);
+        if (Active)
+            for (int K=0;K<6;++K) U.Box(80+K*18,Y+5,18,56,Color(1.f,.44f,.075f,.055f*(6-K)/6));
+        U.Text(FString::Printf(TEXT("%02d"),I+1),92,Y+33,13,Active?AccentBright:Soft,Fast);
+        U.Text(CategoryName(ECategory(I)),128,Y+33,14,Active?Paper:Soft,Bold);
     }
     U.Box(82,668,260,1,Rule);
     U.Paragraph(Car.SettingsStatus.IsEmpty()?TEXT("Save changes in System before closing."):Car.SettingsStatus,
-        82,700,260,14,Car.SettingsStatus.StartsWith(TEXT("Save failed"))?Warning:Menu.bDirty?Accent:Soft,4);
+        82,700,260,13,Car.SettingsStatus.StartsWith(TEXT("Save failed"))?Warning:Menu.bDirty?AccentBright:Soft,4);
 
+    // Center Column: Options
     const bool ShortList=Cat==ECategory::Driving || Cat==ECategory::Audio;
     U.Card(382,162,770,ShortList?81+75*Rows.Num():628);
     U.Text(CategoryName(Cat),406,196,SectionSize,Paper,Fast);
-    U.Text(FString::Printf(TEXT("%02d  /  %02d"),Menu.Selection+1,Rows.Num()),1083,196,14,Soft,Bold,true);
+    U.RoundBorder(1046,182,86,28,14,PanelDeep,Edge);
+    U.Text(FString::Printf(TEXT("%02d / %02d"),Menu.Selection+1,Rows.Num()),1089,196,12,Soft,Bold,true);
+
     const float Pitch=Pointer.Pitch;
     for (int I=0;I<Rows.Num();++I)
     {
@@ -385,41 +429,46 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
         if (!Def) continue;
         const bool Active=Menu.Selection==I;
         const float Y=229+(I+.5f)*Pitch;
-        const Color Fore=Active?Ink:Paper, Mark=Active?Ink:Accent;
-        U.Round(394,Y-Pitch/2,746,Pitch-4,8,Active?Paper:Pointer.Row==I?Hover:Raised);
-        U.Text(Def->Label,414,Y,LabelSize,Fore,Bold);
+        const bool Over=Pointer.Row==I;
+        U.Row(394,Y-Pitch/2+2,746,Pitch-6,9,Active,Over,false);
+        U.Text(Def->Label,416,Y,LabelSize,Paper,Bold);
         const FString Value=ValueText(Menu.Draft,Id).Replace(TEXT(" (Default)"),TEXT(""));
         switch (Def->Kind)
         {
         case EOptionKind::Toggle:
         {
             const bool On=Value==TEXT("ON");
-            U.Text(Value,1022,Y,14,Active?Ink:On?Accent:Soft,Bold,true);
-            U.Pill(1058,Y-12,56,24,Active?Ink:On?Accent:Rule);
-            U.Pill(On?1093:1061,Y-9,18,18,Active?Paper:On?Ink:Paper);
+            U.Text(Value,1022,Y,12,On?AccentBright:Soft,Bold,true);
+            U.RoundBorder(1058,Y-12,56,24,12,On?Color(.32f,.14f,.03f,.95f):PanelDeep,On?AccentBright:Edge);
+            if (On) U.Pill(1060,Y-10,52,20,Accent);
+            U.Pill(On?1093:1062,Y-8.5f,17,17,Paper);
             break;
         }
         case EOptionKind::Choice:
+            U.RoundBorder(814,Y-16,282,32,8,PanelDeep,Active?Color(1.f,.52f,.18f,.45f):Edge);
             for (int J:{-1,1})
             {
-                U.Line(955+J*159,Y,955+J*152,Y-7,Mark,2.5f);
-                U.Line(955+J*159,Y,955+J*152,Y+7,Mark,2.5f);
+                U.Line(955+J*126,Y,955+J*120,Y-5.5f,Active?AccentBright:Soft,2.f);
+                U.Line(955+J*126,Y,955+J*120,Y+5.5f,Active?AccentBright:Soft,2.f);
             }
-            U.Text(Value,955,Y,16,Fore,Bold,true);
+            U.Text(Value,955,Y,15,Paper,Bold,true);
             break;
         case EOptionKind::Action:
-            U.Pill(957,Y-18,158,36,Ink);
-            U.Text(TEXT("ENTER  /  A"),1036,Y,14,Accent,Bold,true);
+            U.RoundBorder(957,Y-17,158,34,8,Active?Accent:PanelDeep,Active?AccentBright:Edge);
+            U.Text(TEXT("ENTER  /  A"),1036,Y,12,Active?Ink:AccentBright,Bold,true);
             break;
         case EOptionKind::Slider:
         {
             const float F=FMath::Clamp((NumericValue(Menu.Draft,Id)-Def->Min)/(Def->Max-Def->Min),0.,1.);
-            U.Box(771,Y-3,231,6,Active?Color(.42f,.44f,.47f):Rule);
-            U.Box(771,Y-3,231*F,6,Mark);
-            for (int J=1;J<10;++J) U.Box(771+23.1f*J,Y-3,2,6,Active?Paper:Ink);
-            U.Pill(762+231*F,Y-9,18,18,Fore);
-            U.Pill(1021,Y-16,102,32,Ink);
-            U.Text(Value,1072,Y,15,Active?Accent:Paper,Bold,true);
+            U.Round(771,Y-3,231,6,3,PanelDeep);
+            U.RoundBorder(771,Y-3,231,6,3,Color(.04f,.05f,.08f,.95f),Edge);
+            if (F>0.005f) U.Round(771,Y-3,FMath::Max(6.f,231*F),6,3,Active?AccentBright:Accent);
+            // Precision thumb
+            U.RoundBorder(763+231*F,Y-8,16,16,8,PanelDeep,Active?AccentBright:Paper);
+            U.Pill(767+231*F,Y-4,8,8,Paper);
+            // Value pill
+            U.RoundBorder(1021,Y-15,102,30,8,PanelDeep,Active?Color(1.f,.52f,.18f,.48f):Edge);
+            U.Text(Value,1072,Y,14,Active?AccentBright:Paper,Bold,true);
             break;
         }
         }
@@ -427,7 +476,8 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
     if (Cat==ECategory::System || Cat==ECategory::Controls)
     {
         const bool Keys=Cat==ECategory::Controls;
-        U.Text(Keys?TEXT("DRIVING CONTROLS"):TEXT("USER PROFILE"),410,501,15,Accent,Bold);
+        U.Box(406,472,720,1,Rule);
+        U.Text(Keys?TEXT("DRIVING CONTROLS"):TEXT("USER PROFILE"),410,501,12,AccentBright,Bold);
         const TCHAR* Bindings[][2]={
             {TEXT("Throttle / brake"),TEXT("W / S     or     RT / LT")},
             {TEXT("Steer"),TEXT("A / D     or     Left stick")},
@@ -439,44 +489,50 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
         {
             for (int I=0;I<6;++I)
             {
-                U.Text(Bindings[I][0],410,548+I*39,15,Soft);
-                U.Text(Bindings[I][1],738,548+I*39,15,Paper);
+                if (I>0) U.Box(410,528+I*39,710,1,Color(.13f,.16f,.22f,.35f));
+                U.Text(Bindings[I][0],410,548+I*39,14,Soft);
+                U.Text(Bindings[I][1],738,548+I*39,14,Paper,Bold);
             }
         }
         else
         {
-            U.Paragraph(FriendlyPath(Car.SettingsPath),410,549,710,16,Paper,2);
-            U.Paragraph(TEXT("Manual and AI drives load this profile at startup. Saved values override factory defaults. Launch flags take priority for that drive."),410,622,700,16,Soft);
-            U.Paragraph(TEXT("Tests and benchmarks ignore saved settings unless you pass -TourUseUserSettings or specify a settings file."),410,718,700,15,Soft);
+            U.Paragraph(FriendlyPath(Car.SettingsPath),410,549,710,15,Paper,2);
+            U.Paragraph(TEXT("Manual and AI drives load this profile at startup. Saved values override factory defaults. Launch flags take priority for that drive."),410,622,700,14,Soft);
+            U.Paragraph(TEXT("Tests and benchmarks ignore saved settings unless you pass -TourUseUserSettings or specify a settings file."),410,712,700,14,Soft);
         }
     }
+
+    // Right Column: Technical Inspector Card
     U.Card(1168,162,372,628);
-    U.Round(1180,174,348,224,10,Raised);
+    U.RoundBorder(1180,174,348,224,10,PanelDeep,Edge);
     DrawInstrument(U,Menu.Category);
     if (const auto* Def=FindOption(Menu.SelectedId()))
     {
-        U.Text(TEXT("DETAILS"),1194,449,14,Accent,Bold);
-        U.Paragraph(Def->Label,1194,494,320,21,Paper,2);
-        U.Paragraph(Def->Description,1194,565,320,15,Soft);
-        U.Box(1194,727,320,1,Rule);
+        U.Text(TEXT("DETAILS"),1194,440,11,AccentBright,Bold);
+        U.Paragraph(Def->Label,1194,478,320,20,Paper,2);
+        U.Paragraph(Def->Description,1194,548,320,14,Soft);
+        U.Box(1194,724,320,1,Rule);
         if (Def->Kind==EOptionKind::Slider)
         {
             auto Format=[&](double V){ return Def->bPercent?FString::Printf(TEXT("%.0f%%"),V*100):
                 FString::SanitizeFloat(V,0)+TEXT(" ")+Def->Unit; };
             U.Text(Format(Def->Min)+TEXT("  -  ")+Format(Def->Max)+TEXT("    /    Step ")+Format(Def->Step),
-                1194,757,13,Paper,Bold);
+                1194,755,12,Paper,Bold);
         }
         else if (Def->Kind!=EOptionKind::Action)
-            U.Text(TEXT("Default    ")+ValueText(FTourSettings{},Menu.SelectedId()).Replace(TEXT(" (Default)"),TEXT("")),1194,757,14,Paper,Bold);
-        else U.Text(TEXT("ENTER  /  A     Confirm"),1194,757,14,Paper,Bold);
+        {
+            U.Text(TEXT("DEFAULT"),1194,755,11,Soft,Bold);
+            U.Text(ValueText(FTourSettings{},Menu.SelectedId()).Replace(TEXT(" (Default)"),TEXT("")),1272,755,13,Paper,Bold);
+        }
+        else U.Text(TEXT("ENTER  /  A     Confirm"),1194,755,13,AccentBright,Bold);
     }
 
-    DrawRect(Ink,0,U.Top+818*U.S,Canvas->SizeX,Canvas->SizeY);
+    U.Footer();
     U.Hint(60,142,TEXT("Q E  /  LB RB"),TEXT("Category"));
     U.Hint(378,136,TEXT("W S  /  D-PAD"),TEXT("Select"));
     U.Hint(671,136,TEXT("A D  /  D-PAD"),TEXT("Adjust"));
     U.Hint(987,112,TEXT("ENTER  /  A"),TEXT("Activate"));
-    if (Pointer.Exit) U.Round(1277,835,270,48,9,Hover);
+    if (Pointer.Exit) U.RoundBorder(1277,835,270,48,9,Hover,EdgeBright);
     U.Hint(1284,98,TEXT("ESC  /  B"),TEXT("Discard & exit"));
 }
 
@@ -498,235 +554,295 @@ void ATourDisplay::DrawHUD()
     const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
     if (S<=0) return;
     const float W=Canvas->SizeX/S, H=Canvas->SizeY/S, Mid=W*.5f;
+
     auto Rect=[&](float X,float Y,float Width,float Height,FLinearColor Ink)
     {
-        if (Width>0 && Height>0) DrawRect(Ink,X*S,Y*S,Width*S,Height*S);
+        if (Width>0 && Height>0) DrawRect(Ink,X*S,Y*S,Width*S,FMath::Max(1.f,Height*S));
+    };
+    auto Round=[&](float X,float Y,float Width,float Height,float Radius,FLinearColor Ink)
+    {
+        if (Width<=0 || Height<=0) return;
+        const float R=FMath::Min(Radius,FMath::Min(Width,Height)*.5f);
+        const int N=FMath::Max(1,FMath::RoundToInt(S*R));
+        const float Y0=FMath::RoundToFloat(Y*S), Y1=FMath::RoundToFloat((Y+Height)*S);
+        if (Y1-Y0-2*N>0) DrawRect(Ink,X*S,Y0+N,Width*S,Y1-Y0-2*N);
+        for (int I=0;I<N;++I)
+        {
+            const float T=(I+.5f)/N-1;
+            const float D=N*(1-FMath::Sqrt(FMath::Max(0.f,1-T*T)));
+            DrawRect(Ink,X*S+D,Y0+I,Width*S-D*2,1);
+            DrawRect(Ink,X*S+D,Y1-I-1,Width*S-D*2,1);
+        }
+    };
+    auto GlassCard=[&](float X,float Y,float Width,float Height,float Radius=10.f,
+                       FLinearColor Fill=HudGlass,FLinearColor Border=HudBorder)
+    {
+        Round(X,Y+2,Width,Height,Radius,FLinearColor(.001f,.002f,.004f,.30f));
+        Round(X,Y,Width,Height,Radius,Border);
+        Round(X+1,Y+1,Width-2,Height-2,FMath::Max(1.f,Radius-1),Fill);
+        Rect(X+Radius,Y,Width-Radius*2,1,HudSpec);
     };
     auto Label=[&](const FString& Str,float X,float Y,float Size,FLinearColor Ink,
-                   const TCHAR* Style=TEXT("Bold"),float Stretch=1.f)
+                   const TCHAR* Style=TEXT("Bold"),float Stretch=1.f,bool bCenterX=true)
     {
         const FSlateFontInfo Font(GEngine->GetLargeFont(),FMath::Max(6.f,FMath::RoundToFloat(Size*S*Stretch)),FName(Style));
         FCanvasTextStringViewItem Text(FVector2D(FMath::RoundToFloat(X*S),FMath::RoundToFloat(Y*S)),
             FStringView(Str),Font,Ink);
-        Text.bCentreX=Text.bCentreY=true;
+        Text.bCentreX=bCenterX;
+        Text.bCentreY=true;
         Text.Scale.Y=1.f/Stretch;
         Text.EnableShadow(HudShadow,FVector2D(0,FMath::Max(1.f,S)));
         Canvas->DrawItem(Text);
     };
+    auto MiniKey=[&](float X,float Y,float Width,const TCHAR* KeyText)
+    {
+        Round(X,Y-9,Width,18,4,HudBorder);
+        Round(X+1,Y-8,Width-2,16,3,HudWell);
+        Label(KeyText,X+Width*.5f,Y,9.5f,Ice,TEXT("Bold"));
+    };
+
+    // Subtle top and bottom edge vignettes for crisp HUD legibility
     FOverlay Overlay;
     const double Width=Canvas->SizeX, Height=Canvas->SizeY;
-    Overlay.Band({0,0},{Width,0},{Width,190*S},{0,190*S},HudShadow,FLinearColor::Transparent);
-    Overlay.Band({0,Height-164*S},{Width,Height-164*S},{Width,Height},{0,Height},FLinearColor::Transparent,HudShadow);
-    if (!Car->bStraight) Overlay.DrawMap(*Car,S,{(W-170)*S,105*S});
+    Overlay.Band({0,0},{Width,0},{Width,148*S},{0,148*S},FLinearColor(.002f,.004f,.009f,.52f),FLinearColor::Transparent);
+    Overlay.Band({0,Height-150*S},{Width,Height-150*S},{Width,Height},{0,Height},FLinearColor::Transparent,FLinearColor(.002f,.004f,.009f,.64f));
+
+    // Top-right minimap glass card drawn BEFORE Overlay.Mesh so track lines render cleanly on top
+    const float MapW=248, MapH=Car->bStraight?74:188;
+    const float MapX=W-28-MapW, MapY=24;
+    GlassCard(MapX,MapY,MapW,MapH,11);
+    if (!Car->bStraight) Overlay.DrawMap(*Car,S,{(MapX+MapW*.5f)*S,(MapY+66)*S});
     Canvas->DrawItem(Overlay.Mesh);
 
-    Label(Car->bStraight ? TEXT("TEST STRAIGHT    /    10 KM") : TEXT("SILVERSTONE    /    5.891 KM"),W-170,197,11,White);
-    Label(FString(Car->Vehicle().DisplayName).ToUpper(),W-170,214,10,Mist,TEXT("Regular"));
-    Label(TEXT("F1   SETTINGS"),W-170,228,10,Mist,TEXT("Bold"));
-    // The credits are also available on demand after the opening grid view.
-    const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
-    if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
-    {
-        // Leave space for the steering scale, which ends at Mid+350.
-        constexpr float PanelWidth=414;
-        const float Left=W-18-PanelWidth, X=Left+PanelWidth*.5f;
-        Rect(Left,H-182,PanelWidth,156,FLinearColor(.005f,.012f,.024f,.80f));
-        Rect(Left,H-182,3,156,Ice);
-        Label(TEXT("MODEL CREDITS    /    CC BY 4.0    /    HOLD K TO VIEW"),X,H-166,11,Ice);
-        Label(TEXT("Silverstone Circuit 2024 layout  /  Dave Love SketchFab"),X,H-143,11,White);
-        Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X,H-126,10,Mist,TEXT("Regular"));
-        Label(TEXT("Resampled road, flat terrain, new materials and trees"),X,H-110,10,Mist,TEXT("Regular"));
-        Rect(Left+16,H-97,PanelWidth-32,1,HudLine);
-        const auto& Model = Car->Vehicle();
-        Label(Model.CreditLine,X,H-82,11,White);
-        Label(Model.SourceUrl,X,H-65,10,Mist,TEXT("Regular"));
-        Label(Model.Adaptation,X,H-48,10,Mist,TEXT("Regular"));
-    }
+    const float MapMid=MapX+MapW*.5f;
+    if (!Car->bStraight) Rect(MapX+16,MapY+132,MapW-32,1,HudLine);
+    const float MapInfoY=Car->bStraight?MapY+24:MapY+146;
+    Label(Car->bStraight ? TEXT("TEST STRAIGHT  ·  10 KM") : TEXT("SILVERSTONE  ·  5.891 KM"),MapMid,MapInfoY,10,White);
+    Label(FString(Car->Vehicle().DisplayName).ToUpper(),MapMid,MapInfoY+16,9,Mist,TEXT("Regular"));
+    MiniKey(MapMid-56,MapInfoY+32,26,TEXT("F1"));
+    Label(TEXT("SETTINGS"),MapMid+14,MapInfoY+32,9.5f,Mist,TEXT("Bold"));
 
-    // Position, lap and driver. Preserve the tested viewport hit target.
-    Rect(36,33,3,44,Car->bAutoDrive ? Ice : White);
-    Label(TEXT("1"),61,55,35,White,TEXT("BoldItalic"));
-    Label(TEXT("POSITION"),122,42,10,Mist);
-    Label(TEXT("/  1"),109,65,17,White,TEXT("Regular"));
-    Rect(170,34,1,42,HudLine);
-    Label(TEXT("LAP"),202,42,10,Mist);
-    Label(FString::FromInt(Lap.Count+1),202,66,19,White,TEXT("BoldItalic"));
-    Rect(36,87,192,24,FLinearColor(.01f,.02f,.035f,.5f));
-    Rect(36,87,3,24,Car->bAutoDrive ? Ice : White);
-    Label(Car->bRecovering ? TEXT("RECOVERING") : Car->bAutoDrive ? TEXT("AI DRIVER") : TEXT("MANUAL"),
-        132,99,12,Car->bRecovering ? Amber : White,TEXT("BoldItalic"));
+    // Top-Left: Compact Race Status & Mode Card
+    GlassCard(28,24,208,86,11);
+    Round(36,34,3.5f,40,1.75f,Car->bAutoDrive ? Ice : Amber);
+    Label(TEXT("POS"),70,38,9,Mist);
+    Label(TEXT("1"),59,59,28,White,TEXT("BoldItalic"));
+    Label(TEXT("/ 1"),84,63,13,Mist,TEXT("Regular"));
+    Rect(120,34,1,40,HudLine);
+    Label(TEXT("LAP"),158,38,9,Mist);
+    Label(FString::FromInt(Lap.Count+1),158,59,22,White,TEXT("BoldItalic"));
+    Rect(38,81,188,1,HudLine);
+    Round(40,91,6,6,3,Car->bRecovering ? Amber : Car->bAutoDrive ? Ice : Mint);
+    Label(Car->bRecovering ? TEXT("RECOVERING") : Car->bAutoDrive ? TEXT("AI DRIVER") : TEXT("MANUAL DRIVE"),
+        54,94,10,Car->bRecovering ? Amber : White,TEXT("Bold"),1.f,false);
+
     if (Car->bAutoDrive)
     {
         AddHitBox({36*S,116*S},{192*S,46*S},ExitButton,true);
-        float X=0,Y=0;
-        const bool Hover=PlayerOwner->GetMousePosition(X,Y) && GetHitBoxAtCoordinates({X,Y},true);
-        Rect(36,120,192,38,Hover ? FLinearColor(.8f,.04f,.02f,.85f) : FLinearColor(.012f,.016f,.023f,.64f));
-        Rect(36,120,3,38,HudRed);
-        Label(TEXT("EXIT"),98,139,14,White);
-        Label(TEXT("[ Esc ]"),166,139,12,Mist);
+        float MX=0,MY=0;
+        const bool Hover=PlayerOwner && PlayerOwner->GetMousePosition(MX,MY) && GetHitBoxAtCoordinates({MX,MY},true);
+        GlassCard(28,118,208,38,9,Hover ? FLinearColor(.65f,.08f,.05f,.92f) : HudGlass,
+            Hover ? HudRed : FLinearColor(.98f,.18f,.14f,.45f));
+        Round(36,126,3,22,1.5f,HudRed);
+        Label(TEXT("EXIT AI"),96,137,12,White);
+        MiniKey(158,137,42,TEXT("ESC"));
     }
 
-    // Corner braking cue moved to bottom-center GT7-style HUD strip below.
+    // Top-Center: Motorsport Lap Timing Capsule
+    GlassCard(Mid-162,24,324,84,12);
+    Label(ClockText(Lap.Elapsed),Mid,48,26,Lap.bValid ? White : Amber,TEXT("Regular"),1.12f);
+    // Progress track
+    Round(Mid-136,70,272,3,1.5f,HudWell);
+    const float Prog=FMath::Clamp(float(Lap.Previous/Car->Route.Length),0.f,1.f);
+    if (Prog>0.002f) Round(Mid-136,70,FMath::Max(4.f,272*Prog),3,1.5f,Lap.bValid ? Ice : Amber);
+    Label(TEXT("LAST"),Mid-118,89,9.5f,Mist);
+    Label(Lap.Last>0 ? ClockText(Lap.Last) : TEXT("-:--.---"),Mid-58,89,12,White);
+    Rect(Mid,82,1,14,HudLine);
+    Label(TEXT("BEST"),Mid+24,89,9.5f,Mist);
+    Label(Lap.Best>0 ? ClockText(Lap.Best) : TEXT("-:--.---"),Mid+88,89,12,White);
 
-    // Running time and best-lap reference, with a signed live sector comparison.
-    Label(ClockText(Lap.Elapsed),Mid,51,27,Lap.bValid ? White : Amber,TEXT("Regular"),1.14f);
-    Rect(Mid-155,76,310,1,HudLine);
-    Rect(Mid-155,76,310*Lap.Previous/Car->Route.Length,2,Lap.bValid ? Ice : Amber);
-    Label(TEXT("LAST"),Mid-132,93,10,Mist);
-    Label(Lap.Last>0 ? ClockText(Lap.Last) : TEXT("-:--.---"),Mid-58,93,13,White);
-    Label(TEXT("BEST"),Mid+24,93,10,Mist);
-    Label(Lap.Best>0 ? ClockText(Lap.Best) : TEXT("-:--.---"),Mid+99,93,13,White);
     if (!Lap.bValid || Car->bWrongWay)
-        Label(Car->bWrongWay ? TEXT("WRONG WAY") : TEXT("LAP INVALID"),Mid,122,14,Amber);
+    {
+        GlassCard(Mid-76,114,152,24,12,FLinearColor(.26f,.10f,.02f,.88f),Amber);
+        Label(Car->bWrongWay ? TEXT("WRONG WAY") : TEXT("LAP INVALID"),Mid,126,11,Amber);
+    }
     else
     {
         const double Delta=Data.Delta.Get(0.);
-        Rect(Mid-61,109,122,26,FLinearColor(.005f,.012f,.024f,.5f));
-        Label(FString::Printf(TEXT("S%d"),Data.Sector),Mid-40,122,12,Mist);
-        Label(Data.Delta ? FString::Printf(TEXT("%+.3f"),Delta) : TEXT("--.---"),Mid+15,122,14,
-            !Data.Delta ? Mist : Delta<=0 ? Mint : HudRed);
+        const FLinearColor DeltaCol=!Data.Delta ? Mist : Delta<=0 ? Mint : HudRed;
+        GlassCard(Mid-64,114,128,24,12,HudGlass,!Data.Delta ? HudBorder : DeltaCol*.55f);
+        Label(FString::Printf(TEXT("S%d"),Data.Sector),Mid-38,126,10.5f,Mist);
+        Rect(Mid-20,119,1,14,HudLine);
+        Label(Data.Delta ? FString::Printf(TEXT("%+.3f"),Delta) : TEXT("--.---"),Mid+16,126,12,DeltaCol);
     }
 
-    const float Y=H-75;
-    // GT7-style bottom-center corner braking cue: compact graphite pill centered
-    // above the telemetry/rev cluster; turns high-contrast red/amber with subtle
-    // pulse when braking is needed.
+    // Bottom-Center: GT7-Inspired Glass Cockpit Telemetry Pod
+    // Compact vertical footprint (H-134 .. H-20) stays cleanly below the car's rear bumper.
+    const float PodTop=H-134, PodH=114, PodW=612, PodL=Mid-PodW*.5f;
     const auto& Cue=Car->Cue;
     const bool bDrawBottomCue=Car->bShowCue && Cue.Turn && !Car->bWrongWay && Car->IsManualDrive();
     if (bDrawBottomCue)
     {
         const float Pulse=Cue.bBrake ? (.78f+.22f*float(FMath::Sin(Lap.Elapsed*24.))) : 1.f;
-        const FLinearColor Bg=Cue.bBrake
-            ? FLinearColor(.78f*Pulse,.06f,.04f,.88f)
-            : FLinearColor(.012f,.014f,.018f,.74f);
-        const FLinearColor AccentBar=Cue.bBrake ? Amber : FLinearColor(.82f,.86f,.92f,.45f);
-        Rect(Mid-146,Y-122,292,24,Bg);
-        Rect(Mid-146,Y-122,292,2,AccentBar);
+        const FLinearColor CueFill=Cue.bBrake
+            ? FLinearColor(.58f*Pulse,.05f,.04f,.92f)
+            : HudGlass;
+        const FLinearColor CueBorder=Cue.bBrake ? Amber : HudBorder;
+        GlassCard(Mid-140,PodTop-32,280,26,13,CueFill,CueBorder);
         const FString CueText=Cue.bBrake
             ? FString::Printf(TEXT("BRAKE   T%02d %s   %.0f KM/H"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L"),Cue.TargetKph)
             : (Cue.MarginM>0. && Car->Speed>Cue.TargetKph
                 ? FString::Printf(TEXT("T%02d %s   %.0f KM/H   BRK %.0f M"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L"),Cue.TargetKph,Cue.MarginM)
                 : FString::Printf(TEXT("T%02d %s   %.0f KM/H"),Cue.Turn,Cue.bRight ? TEXT("R") : TEXT("L"),Cue.TargetKph));
-        Label(CueText,Mid,Y-109,12,Cue.bBrake ? White : Mist,Cue.bBrake ? TEXT("Bold") : TEXT("Regular"));
-    }
-    // Bottom cluster accent line shifts to braking red when cue warns.
-    Rect(Mid-140,Y+46,280,2,bDrawBottomCue && Cue.bBrake ? HudRed : HudLine);
-    // Keep physical motor telemetry separate from the seven-stage sound tach.
-    if (Car->bUltra && !Car->IsGT3())
-        Label(FString::Printf(TEXT("MOTOR  %.0f RPM     /     SOC  %.0f%%"),
-            FMath::Max(Car->Powertrain.Rpm[1],Car->Powertrain.Rpm[2]),Car->Battery.Soc*100.),Mid,Y-65,11,Mist);
-    else if (Car->IsGT3())
-    {
-        const FString ShiftTag=Data.bLimiterActive ? TEXT("   LIMIT") :
-            (Data.ShiftCut<.5 ? TEXT("   CUT") :
-            (Data.ShiftBlip>.1 ? TEXT("   BLIP") :
-            (Data.bOverRevProtected ? TEXT("   OVR-REV") :
-            (Data.ClutchEngagement<.85 ? TEXT("   CLUTCH") : TEXT("")))));
-        Label(FString::Printf(TEXT("V10 5.2  /  %.0f RPM     /     6-SPEED SEQUENTIAL%s"),Data.Rpm,*ShiftTag),Mid,Y-65,11,
-            Data.bLimiterActive ? HudRed : (Data.ShiftBlip>.1 || Data.bOverRevProtected ? Amber : Mist));
-    }
-    const float Rev=Data.Rpm/FMath::Max(1.,Data.DisplayRedline);
-    const bool Flash=(Data.bLimiterActive || Rev>.955f) && FMath::Sin(Lap.Elapsed*32.)>0.;
-    // A segmented rev strip lights progressively, with a full-width shift flash.
-    for (int32 I=0; I<40; ++I)
-    {
-        const float X=Mid-140+7*I;
-        const FLinearColor Ink=Flash || I>=37 ? HudRed : I>=31 ? Amber : White;
-        Rect(X,Y-50,6,7,I<Rev*40 || Flash ? Ink : FLinearColor(1,1,1,.2f));
-    }
-    Label(FString::FromInt(FMath::RoundToInt(Car->Speed)),Mid-44,Y-4,45,White,TEXT("Regular"),1.16f);
-    Label(TEXT("KM/H"),Mid-44,Y+33,11,Mist);
-    Rect(Mid+30,Y-26,1,62,HudLine);
-    const FString Gear=Data.Gear<0 ? TEXT("R") : Data.Gear==0 ? TEXT("N") :
-        (Car->bUltra && !Car->IsGT3()) ? FString::Printf(TEXT("D%d"),Data.Gear) : FString::FromInt(Data.Gear);
-    Label(Gear,Mid+83,Y-4,Car->bUltra ? 39 : 47,Flash ? HudRed : White,TEXT("BoldItalic"),1.12f);
-    Label(Car->IsGT3() ? FString::Printf(TEXT("%.0f kW"),Car->Powertrain.DriveW*.001) :
-        (Car->bUltra ? FString::Printf(TEXT("%+.0f kW"),Car->Powertrain.DCWatts*.001) : FString(TEXT("GEAR"))),Mid+83,Y+33,11,Mist);
-    auto Pedal=[&](float X,float Amount,FLinearColor Ink,const TCHAR* Name)
-    {
-        Rect(X-8,Y-50,16,78,HudLine);
-        Rect(X-6,Y-48,12,74,HudShadow);
-        Rect(X-6,Y+26-74*Amount,12,74*Amount,Ink);
-        for (int I=1; I<5; ++I) Rect(X-6,Y+26-14.8f*I,12,1,HudLine);
-        Label(Name,X,Y+43,10,Amount>.01f ? Ink : Mist);
-    };
-    Pedal(Mid-174,Car->BrakeInput,HudRed,TEXT("BRK"));
-    Pedal(Mid+174,Car->ThrottleInput,Ice,TEXT("THR"));
-    if (Car->bUltra)
-    {
-        const FLinearColor BrakeInk=Data.bBrakeWarning ? HudRed : (Data.bBrakeAbs ? Amber : Mist);
-        const FString Assist=Data.bBrakeAbs ? (Data.AbsMode==2 ? TEXT("  ABS") : TEXT("  ABS*")) :
-            (Data.AbsMode==0 ? TEXT("  ABS OFF") : TEXT(""));
-        Label(FString::Printf(TEXT("BRK %.0f/%.0f BAR   DISC %.0f C   PAD %.0f C   FLUID %.0f C   FADE %.0f%%%s%s%s%s%s%s%s"),
-            Data.BrakePressureFrontBar,Data.BrakePressureRearBar,Data.BrakeDiscFrontC,Data.BrakePadFrontC,
-            Data.BrakeFluidC,Data.BrakeFadeMin*100.,*Assist,
-            Data.bBrakeAssist?TEXT("   ASSIST"):TEXT(""),
-            Data.bAssistTc?TEXT("   TC"):TEXT(""),
-            Data.bAssistEsc?TEXT("   ESC"):TEXT(""),
-            FMath::Abs(Data.AssistVectorBias)>.02?TEXT("   TV"):TEXT(""),
-            Data.bAssistLaunch?TEXT("   LAUNCH"):TEXT(""),
-            Data.bWheelLocked?TEXT("   LOCK"):TEXT("")),Mid,Y-88,11,BrakeInk);
+        Label(CueText,Mid,PodTop-19,11,Cue.bBrake ? White : Mist,Cue.bBrake ? TEXT("Bold") : TEXT("Regular"));
     }
 
-    // FL / FR / RL / RR. Fill shows vertical load, hue tracks scrub.
-    const float Tires=Mid-272;
-    Rect(Tires-19,Y-23,38,2,HudLine);
-    Rect(Tires-19,Y+12,38,2,HudLine);
-    Rect(Tires-1,Y-23,2,36,HudLine);
+    GlassCard(PodL,PodTop,PodW,PodH,14,HudGlass,bDrawBottomCue && Cue.bBrake ? FLinearColor(.98f,.18f,.14f,.65f) : HudBorder);
+    // Subtle top accent bar on the pod
+    if (bDrawBottomCue && Cue.bBrake) Rect(PodL+24,PodTop,PodW-48,2,HudRed);
+
+    // Graduated 40-segment motorsport rev strip (smoothly steps up toward redline)
+    const float Rev=FMath::Clamp(float(Data.Rpm/FMath::Max(1.,Data.DisplayRedline)),0.f,1.f);
+    const bool Flash=(Data.bLimiterActive || Rev>.955f) && FMath::Sin(Lap.Elapsed*32.)>0.;
+    const float RevX0=Mid-140, RevBaseY=PodTop+22;
+    for (int32 I=0; I<40; ++I)
+    {
+        const float Frac=I/39.f;
+        const float SegH=5.f+6.f*Frac*Frac;
+        const float SX=RevX0+7.f*I;
+        const bool Lit=I<Rev*40.f || Flash;
+        const FLinearColor SegCol=Flash || I>=36 ? HudRed : I>=30 ? Amber : White;
+        Round(SX,RevBaseY-SegH,5.2f,SegH,1.5f,Lit ? SegCol : FLinearColor(.74f,.82f,.98f,.12f));
+    }
+
+    // Center Digital Speed + Gear Well
+    const float CoreY=PodTop+58;
+    Label(FString::FromInt(FMath::RoundToInt(Car->Speed)),Mid-56,CoreY-2,42,White,TEXT("Regular"),1.14f);
+    Label(TEXT("KM/H"),Mid-56,CoreY+26,9.5f,Mist);
+    Rect(Mid+14,PodTop+32,1,52,HudLine);
+
+    // Gear well
+    Round(Mid+28,PodTop+30,104,56,9,Flash ? FLinearColor(.65f,.06f,.04f,.92f) : HudWell);
+    Rect(Mid+38,PodTop+30,84,1,Flash ? HudRed : HudLine);
+    const FString Gear=Data.Gear<0 ? TEXT("R") : Data.Gear==0 ? TEXT("N") :
+        (Car->bUltra && !Car->IsGT3()) ? FString::Printf(TEXT("D%d"),Data.Gear) : FString::FromInt(Data.Gear);
+    Label(Gear,Mid+80,CoreY-4,Car->bUltra && !Car->IsGT3() ? 34 : 40,White,TEXT("BoldItalic"),1.08f);
+    const FString PowerText=Car->IsGT3() ? FString::Printf(TEXT("%.0f kW"),Car->Powertrain.DriveW*.001) :
+        (Car->bUltra ? FString::Printf(TEXT("%+.0f kW"),Car->Powertrain.DCWatts*.001) : FString(TEXT("GEAR")));
+    Label(PowerText,Mid+80,CoreY+20,10,Mist);
+
+    // Bottom micro-telemetry strip inside pod (concise, scannable — no debug text wall)
+    Rect(Mid-140,PodTop+92,280,1,HudLine);
+    FString SubLine;
+    FLinearColor SubCol=Mist;
+    if (Car->IsGT3())
+    {
+        SubLine=FString::Printf(TEXT("V10 5.2  ·  %.0f RPM"),Data.Rpm);
+        if (Data.bLimiterActive) { SubLine+=TEXT("  ·  LIMIT"); SubCol=HudRed; }
+        else if (Data.ShiftCut<.5) { SubLine+=TEXT("  ·  CUT"); SubCol=Ice; }
+        else if (Data.ShiftBlip>.1) { SubLine+=TEXT("  ·  BLIP"); SubCol=Amber; }
+        else if (Data.bOverRevProtected) { SubLine+=TEXT("  ·  OVR-REV"); SubCol=Amber; }
+        else if (Data.BrakeFadeMin<.95) { SubLine+=FString::Printf(TEXT("  ·  FADE %.0f%%"),Data.BrakeFadeMin*100.); SubCol=Amber; }
+        else SubLine+=TEXT("  ·  6-SEQ");
+    }
+    else if (Car->bUltra)
+    {
+        SubLine=FString::Printf(TEXT("EV  ·  %.0f RPM  ·  SOC %.0f%%"),
+            FMath::Max(Car->Powertrain.Rpm[1],Car->Powertrain.Rpm[2]),Car->Battery.Soc*100.);
+        if (Data.bBrakeWarning) { SubLine+=TEXT("  ·  BRK HOT"); SubCol=HudRed; }
+    }
+    // Append active dynamic assist tags concisely
+    if (Data.bBrakeAbs) { SubLine+=TEXT("  [ABS]"); SubCol=Amber; }
+    if (Data.bAssistTc) { SubLine+=TEXT("  [TC]"); SubCol=Amber; }
+    if (Data.bAssistEsc) { SubLine+=TEXT("  [ESC]"); SubCol=Amber; }
+    if (Data.bWheelLocked) { SubLine+=TEXT("  [LOCK]"); SubCol=HudRed; }
+    if (!SubLine.IsEmpty()) Label(SubLine,Mid,PodTop+103,9.5f,SubCol,TEXT("Bold"));
+
+    // Vertical dividers between center core and flanking telemetry bays
+    Rect(Mid-154,PodTop+14,1,PodH-28,HudLine);
+    Rect(Mid+154,PodTop+14,1,PodH-28,HudLine);
+
+    // Sleek Rounded Pedal Bars (BRK left, THR right)
+    auto Pedal=[&](float X,float Amount,FLinearColor Ink,const TCHAR* Name)
+    {
+        Round(X-6,PodTop+16,12,72,5,HudWell);
+        const float FillH=68.f*FMath::Clamp(Amount,0.f,1.f);
+        if (FillH>1.f) Round(X-4,PodTop+86-FillH,8,FillH,3,Ink);
+        Label(Name,X,PodTop+101,9.5f,Amount>.01f ? Ink : Mist);
+    };
+    Pedal(Mid-172,Car->BrakeInput,HudRed,TEXT("BRK"));
+    Pedal(Mid+172,Car->ThrottleInput,Ice,TEXT("THR"));
+
+    // Left Bay: 4-Wheel Tire Load & Thermal Indicator
+    const float TiresX=Mid-242, TiresY=PodTop+52;
+    Rect(TiresX-16,TiresY-16,32,1.5f,HudLine);
+    Rect(TiresX-16,TiresY+15,32,1.5f,HudLine);
+    Rect(TiresX-.75f,TiresY-16,1.5f,32,HudLine);
     for (int32 I=0; I<4; ++I)
     {
         const auto& Tire=Data.Tires[I];
-        const float X=Tires+(I%2 ? 19 : -19), Top=Y+(I<2 ? -35 : 0);
-        const float Fill=22*FMath::Clamp(Tire.Load*.72,0.,1.);
-        const FLinearColor Ink=Tire.Heat<.55 ? FMath::Lerp(Ice,White,Tire.Heat/.55)
+        const float TX=TiresX+(I%2 ? 17 : -17), TTop=TiresY+(I<2 ? -28 : 4);
+        const float Fill=20.f*FMath::Clamp(float(Tire.Load*.72),0.f,1.f);
+        const FLinearColor TCol=Tire.Heat<.55 ? FMath::Lerp(Ice,White,Tire.Heat/.55)
             : FMath::Lerp(White,HudRed,(Tire.Heat-.55)/.45);
-        Rect(X-7,Top,14,26,HudLine);
-        Rect(X-5,Top+2,10,22,HudShadow);
-        Rect(X-5,Top+24-Fill,10,Fill,Ink);
+        Round(TX-6,TTop,12,24,4,HudBorder);
+        Round(TX-5,TTop+1,10,22,3,HudWell);
+        if (Fill>1.f) Round(TX-4,TTop+22-Fill,8,Fill,2.5f,TCol);
     }
-    Label(TEXT("TIRES"),Tires,Y+43,10,Mist);
+    Label(TEXT("TIRES"),TiresX,PodTop+101,9.5f,Mist);
 
+    // Right Bay: Lateral G & Steering Indicator
+    const float MeterX=Mid+244, MeterY=PodTop+58;
+    Label(FString::Printf(TEXT("%.2f G"),FMath::Abs(Data.LateralG)),MeterX,PodTop+34,15,White,TEXT("Regular"));
+    Round(MeterX-46,MeterY,92,6,3,HudWell);
+    Rect(MeterX-.5f,MeterY-3,1,12,HudLine);
+    const float Side=FMath::Clamp(float(Data.LateralG*28.),-44.f,44.f);
+    if (FMath::Abs(Side)>.5f) Round(MeterX+FMath::Min(0.f,Side),MeterY+1,FMath::Abs(Side),4,2,Ice);
+    Round(MeterX+FMath::Clamp(Car->SteeringInput,-1.f,1.f)*44.f-2.5f,MeterY-5,5,16,2.5f,Amber);
+    Label(TEXT("STEER"),MeterX,PodTop+101,9.5f,Mist);
+
+    // Bottom-Left: Compact Keycap Control Bar (<= 336 px wide -> zero overlap at 16:10 or 720p)
     if (Car->IsManualDrive())
     {
-        // Compact two-row bottom-left control bar (<= 340 px wide) so it never
-        // overlaps the bottom-center TIRES / BRK cluster at 16:10, 16:9 or 720p.
         if (Car->IsGT3())
         {
-            Rect(36,H-86,260,26,FLinearColor(.005f,.012f,.024f,.56f));
-            Label(TEXT("Shift/Ctrl / LB/RB"),124,H-73,11,Ice);
-            Label(TEXT("Shift"),238,H-73,11,White,TEXT("Regular"));
+            GlassCard(28,H-90,224,28,8);
+            MiniKey(36,H-76,94,TEXT("SHIFT / CTRL"));
+            Label(TEXT("Shift"),152,H-76,10.5f,White,TEXT("Regular"));
+            MiniKey(178,H-76,48,TEXT("LB/RB"));
         }
-        Rect(36,H-54,352,28,FLinearColor(.005f,.012f,.024f,.56f));
-        Label(TEXT("RMB"),62,H-40,11,Ice);
-        Label(TEXT("Look"),98,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("C"),134,H-40,11,Ice);
-        Label(TEXT("Rear"),162,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("Q/E"),202,H-40,11,Ice);
-        Label(TEXT("Sides"),238,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("V"),274,H-40,11,Ice);
-        Label(TEXT("View"),302,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("M"),336,H-40,11,Ice);
-        Label(TEXT("Menu"),364,H-40,11,White,TEXT("Regular"));
+        GlassCard(28,H-56,336,30,8);
+        MiniKey(36,H-41,34,TEXT("RMB"));  Label(TEXT("Look"),84,H-41,10,Mist,TEXT("Regular"));
+        MiniKey(104,H-41,18,TEXT("C"));   Label(TEXT("Rear"),136,H-41,10,Mist,TEXT("Regular"));
+        MiniKey(156,H-41,28,TEXT("Q/E")); Label(TEXT("Side"),198,H-41,10,Mist,TEXT("Regular"));
+        MiniKey(218,H-41,18,TEXT("V"));   Label(TEXT("View"),250,H-41,10,Mist,TEXT("Regular"));
+        MiniKey(270,H-41,20,TEXT("M"));   Label(TEXT("Menu"),308,H-41,10,Mist,TEXT("Regular"));
     }
     else if (Car->IsInteractiveAutoDrive())
     {
-        Rect(36,H-54,430,28,FLinearColor(.005f,.012f,.024f,.66f));
-        Label(TEXT("Hold right mouse + drag"),134,H-40,11,Ice);
-        Label(TEXT("Look"),248,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("V"),302,H-40,11,Ice);
-        Label(TEXT("View"),342,H-40,11,White,TEXT("Regular"));
-        Label(TEXT("M"),374,H-40,11,Ice);
-        Label(TEXT("Menu"),398,H-40,11,White,TEXT("Regular"));
+        GlassCard(28,H-56,336,30,8);
+        MiniKey(36,H-41,82,TEXT("RMB DRAG")); Label(TEXT("Look"),134,H-41,10,Mist,TEXT("Regular"));
+        MiniKey(160,H-41,18,TEXT("V"));       Label(TEXT("View"),194,H-41,10,Mist,TEXT("Regular"));
+        MiniKey(224,H-41,20,TEXT("M"));       Label(TEXT("Menu"),264,H-41,10,Mist,TEXT("Regular"));
     }
 
-    const float Meter=Mid+290;
-    Label(FString::Printf(TEXT("%.2f G"),FMath::Abs(Data.LateralG)),Meter,Y-24,17,White,TEXT("Regular"));
-    Rect(Meter-60,Y+6,120,2,HudLine);
-    for (int I=-2; I<=2; ++I) Rect(Meter+I*30-1,Y+3,2,8,HudLine);
-    const double Side=Data.LateralG*40.;
-    Rect(Meter+FMath::Min(0.,Side),Y+5,FMath::Abs(Side),4,Ice);
-    Rect(Meter+Car->SteeringInput*60-2,Y-1,4,16,White);
-    Label(TEXT("STEER"),Meter,Y+43,10,Mist);
+    // Bottom-Right: Refined Compact Model Attribution Card (opening 12s or hold K)
+    const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
+    if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
+    {
+        constexpr float PanelWidth=376;
+        const float Left=W-24-PanelWidth, X=Left+PanelWidth*.5f;
+        GlassCard(Left,H-152,PanelWidth,132,11);
+        Round(Left+8,H-142,3,112,1.5f,Ice);
+        Label(TEXT("MODEL CREDITS  ·  CC BY 4.0  ·  HOLD K"),X+4,H-137,9.5f,Ice);
+        Label(TEXT("Silverstone 2024  /  Dave Love (Sketchfab)"),X+4,H-117,10,White);
+        Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X+4,H-103,8.5f,Mist,TEXT("Regular"));
+        Rect(Left+20,H-90,PanelWidth-34,1,HudLine);
+        const auto& Model=Car->Vehicle();
+        Label(Model.CreditLine,X+4,H-76,10,White);
+        Label(Model.SourceUrl,X+4,H-61,8.5f,Mist,TEXT("Regular"));
+        Label(Model.Adaptation,X+4,H-46,8.5f,Mist,TEXT("Regular"));
+    }
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

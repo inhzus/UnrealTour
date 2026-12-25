@@ -23,6 +23,7 @@ public:
     void ApplyState(const TourMenu::FMenuState& State);
 
     const FTransform& GetShowroomView() const { return ShowroomView; }
+    float GetShowroomFocalDistance() const { return ShowroomFocalDistance; }
 
     // Perspective hero camera pose over the real upgraded 3D Silverstone circuit (Circuit Select).
     void GetCircuitCameraView(float AspectRatio, FVector& OutLocation, FRotator& OutRotation,
@@ -80,5 +81,6 @@ private:
     FRotator CurCircuitRot = FRotator::ZeroRotator;
     float CurCircuitFov = 48.f;
     FTransform ShowroomView;
+    float ShowroomFocalDistance = 1000.f;
     FVector PreviewLocation = FVector::ZeroVector;
 };

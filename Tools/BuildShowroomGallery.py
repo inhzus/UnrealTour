@@ -103,37 +103,42 @@ class GalleryBuilder:
     def build_and_export(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
 
-        # 1) Expansive satin polished architectural concrete floor (R = 26 m, top at Z = 0.0)
+        # 1) Expansive satin honed architectural basalt-concrete floor (R = 26 m, top at Z = 0.0)
         self.cylinder(0, 0, -0.25, 26.0, 26.0, 0.50, 96, 0)
         # Ultra-clean flush brushed-aluminum turntable trim ring (R = 3.25 m)
         self.ring_wall(3.22, 3.29, -0.01, 0.008, 96, 2)
-        # Outer sunlit architectural stone terrace extending cleanly toward the horizon
-        # (low flush curb, NO tall dark parapet blocking the sky/horizon behind the car!)
-        self.ring_wall(16.2, 30.0, -0.25, 0.14, 96, 1)
-        self.ring_wall(29.2, 29.8, 0.14, 0.36, 96, 1)
+        # Outer architectural stone terrace extending cleanly to the perimeter horizon wall
+        self.ring_wall(16.2, 23.0, -0.25, 0.12, 96, 0)
+
+        # Calm museum-grade outer architectural horizon wall (R = 22.0..22.8 m, Z = 0.0..2.35 m)
+        # Sits cleanly behind the sunlit glass colonnade so the horizon line behind the car is
+        # serene architectural stone (eliminating void/cloud-bottom horizon banding) while
+        # keeping the upper panoramic sky & clouds wide open above Z = 2.35 m!
+        self.ring_wall(22.0, 22.8, 0.0, 2.35, 96, 1)
+        self.ring_wall(21.95, 22.85, 2.35, 2.43, 96, 2)  # Crisp anodized coping rail
+        # Subtle warm architectural wall-wash cove at the base of the outer horizon wall
+        # so dark paints (Obsidian Black) and carbon wings separate cleanly from the backdrop!
+        self.ring_wall(21.90, 22.00, 0.12, 0.28, 96, 4)
 
         # 2) Airy GT7 Brand Central / Porsche Museum Glass-Atrium Colonnade (R = 15.8 m)
-        # Low, sleek knee-high pale-stone perimeter plinth (Z = 0.0..0.38 m) so it NEVER
-        # cuts across the car's rear wing or roofline, topped with a recessed warm-luminous
-        # architectural LED cove strip that softly lifts the gallery horizon!
+        # Low, sleek knee-high perimeter plinth (Z = 0.0..0.38 m) topped with a subtle recessed
+        # warm architectural LED toe-wash cove that softly grounds the gallery perimeter.
         self.ring_wall(15.45, 16.25, 0.0, 0.34, 96, 1)
         self.ring_wall(15.42, 16.28, 0.34, 0.40, 96, 2)
-        # Soft luminous floor-wash cove strip tucked cleanly along the inner plinth toe
-        self.ring_wall(15.38, 15.46, 0.04, 0.24, 96, 4)
+        # Subtle warm floor-wash cove strip tucked cleanly along the inner plinth toe
+        self.ring_wall(15.38, 15.46, 0.04, 0.16, 96, 4)
 
-        # Wide, serene panoramic gallery bays: 12 graceful pale-limestone architectural
-        # columns spaced 30 degrees apart (over 8 m wide open panoramic glass bays!) so
-        # the backdrop feels monumental, bright, and calm — NEVER busy jail-bar stripes!
+        # Wide, serene panoramic gallery bays: 12 graceful architectural concrete columns
+        # spaced 30 degrees apart (over 8 m wide open panoramic glass bays!)
         num_piers = 12
         for i in range(num_piers):
-            # Offset by +15 deg so a wide panoramic sunlit bay sits cleanly behind the car
             ang = i * (360.0 / num_piers) + 15.0
             rad = math.radians(ang)
             r = 15.85
             px, py = math.cos(rad) * r, math.sin(rad) * r
-            # Slender sculptural light-limestone architectural column (0.72 m deep x 0.42 m wide)
+            # Slender sculptural architectural column (0.72 m deep x 0.42 m wide)
             self.box(px, py, 3.45, 0.72, 0.42, 6.20, 1, rz=ang)
-            # Subtle brushed-aluminum base collar & capital reveal
+            # Subtle anodized aluminum base collar & capital reveal
             self.box(px, py, 0.46, 0.78, 0.48, 0.12, 2, rz=ang)
             self.box(px, py, 6.32, 0.78, 0.48, 0.12, 2, rz=ang)
 
@@ -147,36 +152,25 @@ class GalleryBuilder:
         self.ring_wall(15.78, 15.92, 4.92, 5.02, 96, 2)
         self.ring_wall(15.55, 16.15, 6.38, 6.52, 96, 2)
 
-        # Luminous frosted architectural clerestory frieze along upper crown (Z = 5.04..6.36 m)
+        # Subtle frosted architectural clerestory frieze along upper crown (Z = 5.04..6.36 m)
         self.ring_wall(15.82, 15.90, 5.04, 6.36, 96, 4)
 
-        # 3) Wide-Open Daylight Atrium Cantilevered Perimeter Roof Canopy (R = 12.6..17.6 m)
-        # Opening the central skylight to 25.2 m diameter allows golden afternoon sun to pour
-        # cleanly across the car, the satin concrete floor, and the pale limestone columns!
-        self.ring_wall(12.6, 17.6, 6.52, 7.16, 96, 1)
-        self.ring_wall(12.48, 12.68, 6.44, 7.22, 96, 2)  # Inner skylight brushed-aluminum curb
-        self.ring_wall(17.52, 17.75, 6.46, 7.22, 96, 2)  # Outer fascia trim
+        # 3) Wide-Open Daylight Atrium Cantilevered Perimeter Roof Canopy (R = 12.8..17.8 m)
+        # Opening the central skylight to 25.6 m diameter lets golden afternoon sun rake cleanly
+        # across the car, casting crisp grounding shadows on the dark basalt floor.
+        self.ring_wall(12.8, 17.8, 6.52, 7.16, 96, 1)
+        self.ring_wall(12.68, 12.88, 6.44, 7.22, 96, 2)  # Inner skylight brushed-aluminum curb
+        self.ring_wall(17.72, 17.95, 6.46, 7.22, 96, 2)  # Outer fascia trim
 
-        # 4) Iconic GT7 / Porsche Studio Suspended Overhead Linear Softbox Light Rig (Z = 4.95 m)
-        # Above the 30-deg telephoto camera frustum so it stays cleanly out of frame while
-        # painting crisp elongated studio highlight ribbons down the hood, roof, glass & doors!
-        rig_z = 4.95
-        self.box(0.0, 0.0, rig_z + 0.24, 9.6, 0.12, 0.12, 2)
-        for sx in (-3.8, 0.0, 3.8):
-            self.box(sx, 0.0, rig_z + 0.24, 0.12, 5.4, 0.12, 2)
-        # 5 parallel glowing linear studio softbox diffusers spanning over the car
-        for sy in (-2.4, -1.2, 0.0, 1.2, 2.4):
-            self.box(0.0, sy, rig_z + 0.11, 8.8, 0.48, 0.12, 2)
-            self.box(0.0, sy, rig_z + 0.01, 8.6, 0.42, 0.05, 3)
-
-        # High-mounted angled flank linear reflection strips (Z = 4.25 m, R = 8.4 m) — outside
-        # the telephoto backdrop view while drawing silky horizontal light ribbons across the
-        # curved metallic side doors and rear haunches!
-        for ang_deg in (0.0, 90.0, 180.0, 270.0):
-            rad = math.radians(ang_deg)
-            rx, ry = math.cos(rad) * 8.4, math.sin(rad) * 8.4
-            self.box(rx, ry, 4.30, 0.16, 6.6, 0.62, 2, ry=32.0, rz=ang_deg)
-            self.box(rx * 0.985, ry * 0.985, 4.26, 0.07, 6.3, 0.50, 3, ry=32.0, rz=ang_deg)
+        # 4) Iconic GT7 / Porsche Studio Continuous Overhead Automotive Softbox Canopy (Z = 4.65 m)
+        # One seamless, smoothly-feathered diffuser bank (9.4 m x 3.6 m) instead of choppy narrow
+        # slats: paints a single silky, uninterrupted highlight ribbon down the hood, windscreen,
+        # roof, and fender crowns with ZERO harsh zebra-stripe reflections!
+        rig_z = 4.65
+        # Recessed dark-anodized outer bezel framing the seamless diffuser panel
+        self.box(0.0, 0.0, rig_z + 0.14, 9.64, 3.84, 0.16, 2)
+        # Continuous glowing softbox diffuser face (bottom sits at rig_z + 0.02)
+        self.box(0.0, 0.0, rig_z + 0.04, 9.36, 3.56, 0.05, 3)
 
         bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
         mesh = bpy.data.meshes.new("SM_ShowroomGallery")
@@ -186,9 +180,17 @@ class GalleryBuilder:
         for mname in MAT_SLOTS:
             mesh.materials.append(bpy.data.materials.new(mname))
 
-        # World-scale box-projected UVs (1 UV unit = 2.4 m so concrete tile joints align cleanly!)
+        # World-scale box-projected UVs (1 UV unit = 2.4 m so concrete tile joints align cleanly!),
+        # except SoftboxLight (slot 3) which gets normalized [0..1] x [0..1] UVs for smooth edge feathering.
         uv_layer = mesh.uv_layers.new(name="UVMap")
         for poly in mesh.polygons:
+            if poly.material_index == 3:
+                for li in poly.loop_indices:
+                    co = mesh.vertices[mesh.loops[li].vertex_index].co
+                    u = (co.x / 9.36) + 0.5
+                    v = (co.y / 3.56) + 0.5
+                    uv_layer.data[li].uv = (u, v)
+                continue
             n = poly.normal
             ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
             for li in poly.loop_indices:

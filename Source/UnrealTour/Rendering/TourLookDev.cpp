@@ -347,67 +347,74 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 {
 	ConfigureCameraPostProcess(PP);
 
-	// Calibrated daylight + studio gallery exposure for the GT7-inspired glass-atrium
-	// motorsport pavilion: luminous architectural concrete & sunlit sky backdrop with
-	// rich clearcoat highlights, legible dark tires/carbon, and clean ACES rolloff.
+	// Calibrated manual exposure matching on-track Silverstone dynamic range: eliminates
+	// highlight clipping on bright paints (Lightning Yellow, Iron Dames #83, Alba Pearl,
+	// Pearl White) while keeping dark basalt concrete, carbon weave, and tires rich and stable
+	// across paint switches.
 	PP.bOverride_AutoExposureMethod = true;
 	PP.AutoExposureMethod = AEM_Manual;
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = -0.14f;
+	PP.AutoExposureBias = -0.86f;
 
-	// Photographic GT7-style ACES filmic curve: smooth highlight rolloff on bright
-	// paints & sunlit sky while keeping deep metallic/carbon shadow tones crisp.
+	// Neutral GT7-inspired ACES filmic curve matching on-track look-dev: smooth highlight
+	// rolloff without neon channel clipping and relaxed toe preserving tire/carbon detail.
 	PP.bOverride_FilmSlope = true;
-	PP.FilmSlope = 0.92f;
+	PP.FilmSlope = 0.89f;
 	PP.bOverride_FilmToe = true;
-	PP.FilmToe = 0.52f;
+	PP.FilmToe = 0.42f;
 	PP.bOverride_FilmShoulder = true;
-	PP.FilmShoulder = 0.34f;
+	PP.FilmShoulder = 0.30f;
+	PP.bOverride_FilmBlackClip = true;
+	PP.FilmBlackClip = 0.0f;
 	PP.bOverride_FilmWhiteClip = true;
-	PP.FilmWhiteClip = 0.05f;
+	PP.FilmWhiteClip = 0.04f;
 
-	// Clean photographic gallery grading: neutral daylight whites, vivid paint saturation.
+	// Clean photographic gallery grading: neutral whites, true-to-life automotive pigment.
 	PP.bOverride_ColorSaturation = true;
-	PP.ColorSaturation = FVector4(1.06f, 1.06f, 1.06f, 1.0f);
+	PP.ColorSaturation = FVector4(1.03f, 1.03f, 1.03f, 1.0f);
 	PP.bOverride_ColorContrast = true;
-	PP.ColorContrast = FVector4(1.05f, 1.05f, 1.05f, 1.0f);
+	PP.ColorContrast = FVector4(1.025f, 1.025f, 1.025f, 1.0f);
 	PP.bOverride_ColorGammaShadows = true;
-	PP.ColorGammaShadows = FVector4(0.995f, 1.00f, 1.01f, 1.0f);
+	PP.ColorGammaShadows = FVector4(1.00f, 1.00f, 1.00f, 1.0f);
 	PP.bOverride_ColorGainHighlights = true;
-	PP.ColorGainHighlights = FVector4(1.015f, 1.005f, 0.99f, 1.0f);
+	PP.ColorGainHighlights = FVector4(1.01f, 1.002f, 0.992f, 1.0f);
 
-	// Subtle optical bloom on linear softbox reflections, headlamps, and sunlit edges.
+	// Subtle optical bloom on headlamps, tail lamps, and crisp clearcoat sun glints.
 	PP.bOverride_BloomIntensity = true;
-	PP.BloomIntensity = 0.28f;
+	PP.BloomIntensity = 0.24f;
 	PP.bOverride_BloomThreshold = true;
-	PP.BloomThreshold = 1.65f;
+	PP.BloomThreshold = 1.85f;
 	PP.bOverride_BloomSizeScale = true;
-	PP.BloomSizeScale = 2.6f;
+	PP.BloomSizeScale = 2.4f;
 
-	// Gentle photographic vignette focusing the eye cleanly on the vehicle.
+	// Subtle framing vignette focusing the eye cleanly on the vehicle.
 	PP.bOverride_VignetteIntensity = true;
-	PP.VignetteIntensity = 0.22f;
+	PP.VignetteIntensity = 0.16f;
 
-	// Gentle 70mm telephoto Depth-of-Field: keeps the entire car tack-sharp while
-	// softly melting the 16 m distant atrium colonnade & sunlit sky into creamy bokeh.
+	// Commercial automotive studio aperture (f/8 on ~60mm telephoto): keeps the entire car
+	// razor-sharp from front splitter & tire lettering to rear wing while subtly softening
+	// the distant architectural gallery wall.
 	PP.bOverride_DepthOfFieldFstop = true;
-	PP.DepthOfFieldFstop = 2.8f;
+	PP.DepthOfFieldFstop = 8.0f;
 	PP.bOverride_DepthOfFieldSensorWidth = true;
 	PP.DepthOfFieldSensorWidth = 36.f;
 	PP.bOverride_DepthOfFieldFocalDistance = true;
 	PP.DepthOfFieldFocalDistance = 980.f;
 
-	// High-precision Lumen reflections & GI for clear-coat paint, glass, and satin concrete floor.
+	// High-precision Lumen reflections, GI & short-range AO for clear-coat paint, glass,
+	// and satin basalt concrete floor without exceeding showroom frame-time budget.
 	PP.bOverride_LumenReflectionQuality = true;
-	PP.LumenReflectionQuality = 1.75f;
+	PP.LumenReflectionQuality = 1.50f;
 	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
-	PP.LumenMaxRoughnessToTraceReflections = 0.65f;
+	PP.LumenMaxRoughnessToTraceReflections = 0.55f;
 	PP.bOverride_LumenMaxReflectionBounces = true;
 	PP.LumenMaxReflectionBounces = 2;
 	PP.bOverride_LumenRayLightingMode = true;
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
+	PP.bOverride_LumenAmbientOcclusionIntensity = true;
+	PP.LumenAmbientOcclusionIntensity = 0.68f;
 }
 
 void FTourLookDev::ConfigureMenuCameraPostProcess(FPostProcessSettings& PP)

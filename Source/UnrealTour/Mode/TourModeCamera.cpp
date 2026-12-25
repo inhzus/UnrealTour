@@ -70,7 +70,7 @@ void ATourDriver::ApplyMenuCamera()
     Camera->SetProjectionMode(ECameraProjectionMode::Perspective);
     Camera->SetWorldLocationAndRotation(Hero.GetLocation(), Hero.GetRotation());
     Camera->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(.303f * FMath::Max(1.f, Aspect / 1.778f))));
-    Camera->PostProcessSettings.DepthOfFieldFocalDistance = 1000.f;
+    Camera->PostProcessSettings.DepthOfFieldFocalDistance = MenuStage->GetShowroomFocalDistance();
 }
 
 void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)

@@ -110,10 +110,11 @@ float seam = max(seamX, seamY) * (1.0 - smoothstep(0.08, 0.35, max(fw.x, fw.y)))
 float2 cell = floor(UV + 0.5);
 float tileRand = frac(sin(dot(cell, float2(127.1, 311.7))) * 43758.5453);
 float trowel = 0.88 + 0.14 * (Macro - 0.5) + 0.08 * (Fine - 0.5) + 0.05 * (tileRand - 0.5);
-// Clean neutral-cool architectural satin-polished concrete (balanced mid-light slate
-// so BOTH Alba Pearl white AND Obsidian Black / Blu Abissale pop with luxury contrast!)
-float3 concrete = float3(0.115, 0.122, 0.134) * trowel;
-return concrete * (1.0 - 0.28 * seam);
+// Deep honed architectural basalt-slate concrete (GT7 Brand Central / Porsche Studio
+// aesthetic): anchors grounding shadows cleanly while making EVERY paint — from Pearl White
+// and Alba Pearl to Lightning Yellow, Iron Dames #83, Space Silver & Obsidian Black — pop!
+float3 concrete = float3(0.040, 0.043, 0.049) * trowel;
+return concrete * (1.0 - 0.34 * seam);
 """, 3, UV=uv, Fine=(fine_t, "R"), Macro=(macro_t, "R"),
 ), "BASE_COLOR")
 
@@ -122,12 +123,12 @@ output(custom(
     """
 float2 f = abs(frac(UV + 0.5) - 0.5);
 float seam = 1.0 - smoothstep(0.003, 0.011, min(f.x, f.y));
-float r = 0.25 + (Macro - 0.5) * 0.07 + (Fine - 0.5) * 0.04 + seam * 0.34;
-return clamp(r, 0.19, 0.68);
+float r = 0.29 + (Macro - 0.5) * 0.08 + (Fine - 0.5) * 0.04 + seam * 0.34;
+return clamp(r, 0.22, 0.70);
 """, 1, UV=uv, Fine=(fine_t, "R"), Macro=(macro_t, "R"),
 ), "ROUGHNESS")
 
-output(node(mat_floor, "Constant", -440, 220, r=0.46), "SPECULAR")
+output(node(mat_floor, "Constant", -440, 220, r=0.44), "SPECULAR")
 output(node(mat_floor, "Constant", -440, 340, r=0.02), "METALLIC")
 
 output(custom(
@@ -141,7 +142,7 @@ return normalize(float3(nx, ny, 1.0));
 save(mat_floor)
 
 # ------------------------------------------------------- 1. M_GalleryConcrete
-# Bright warm-alabaster museum limestone/concrete for piers, low plinth, roof & terrace.
+# Calm museum-grade architectural warm-grey limestone for piers, plinth, roof & backdrop wall.
 mat_arch = new_material("M_GalleryConcrete")
 uv_a = node(mat_arch, "TextureCoordinate", -1250, -100)
 n_uv = node(mat_arch, "Multiply", -980, 120)
@@ -151,50 +152,55 @@ n_t = node(mat_arch, "TextureSample", -740, 120, texture=noise,
            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
 wire(n_uv, n_t, "UVs")
 output(custom(
-    mat_arch, -380, -200, "Architectural warm alabaster limestone",
+    mat_arch, -380, -200, "Architectural warm-grey limestone",
     """
 float2 seam = abs(frac(UV * 1.0 + 0.5) - 0.5);
 float joint = 1.0 - smoothstep(0.002, 0.009, min(seam.x, seam.y));
-float3 col = float3(0.46, 0.455, 0.445) * (0.95 + 0.10 * (Grain - 0.5));
-return col * (1.0 - 0.14 * joint);
+float3 col = float3(0.245, 0.250, 0.260) * (0.94 + 0.12 * (Grain - 0.5));
+return col * (1.0 - 0.16 * joint);
 """, 3, UV=uv_a, Grain=(n_t, "R"),
 ), "BASE_COLOR")
-output(custom(mat_arch, -380, 40, "Concrete roughness", "return clamp(0.72 + (Grain - 0.5) * 0.10, 0.60, 0.86);", 1, Grain=(n_t, "R")), "ROUGHNESS")
-output(node(mat_arch, "Constant", -380, 200, r=0.35), "SPECULAR")
+output(custom(mat_arch, -380, 40, "Concrete roughness", "return clamp(0.76 + (Grain - 0.5) * 0.10, 0.66, 0.88);", 1, Grain=(n_t, "R")), "ROUGHNESS")
+output(node(mat_arch, "Constant", -380, 200, r=0.32), "SPECULAR")
 output(node(mat_arch, "Constant", -380, 320, r=0.0), "METALLIC")
 save(mat_arch)
 
 # ------------------------------------------------------- 2. M_GalleryMetal
-# Sleek satin silver-anodized architectural aluminum for mullions, rig & turntable ring.
+# Sleek dark-anodized satin titanium-aluminum for mullions, rig bezel & turntable ring.
 mat_metal = new_material("M_GalleryMetal")
-output(node(mat_metal, "Constant3Vector", -380, -180, constant=u.LinearColor(0.44, 0.46, 0.49, 1.0)), "BASE_COLOR")
-output(node(mat_metal, "Constant", -380, 0, r=0.32), "ROUGHNESS")
-output(node(mat_metal, "Constant", -380, 120, r=0.78), "METALLIC")
+output(node(mat_metal, "Constant3Vector", -380, -180, constant=u.LinearColor(0.24, 0.255, 0.28, 1.0)), "BASE_COLOR")
+output(node(mat_metal, "Constant", -380, 0, r=0.28), "ROUGHNESS")
+output(node(mat_metal, "Constant", -380, 120, r=0.86), "METALLIC")
 output(node(mat_metal, "Constant", -380, 240, r=0.58), "SPECULAR")
 save(mat_metal)
 
 # ------------------------------------------------------- 3. M_ShowroomSoftbox
-# Crisp glowing overhead linear studio light bank (bright enough to paint iconic GT7
-# liquid highlight streaks along clearcoat paint & glazing via Lumen reflections).
+# Smoothly feathered continuous overhead automotive studio diffuser canopy (paints one silky,
+# uninterrupted GT7 highlight ribbon along clearcoat paint & glazing with ZERO zebra stripes).
 mat_soft = new_material("M_ShowroomSoftbox")
 mat_soft.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+s_uv = node(mat_soft, "TextureCoordinate", -960, 200)
 s_col = node(mat_soft, "VectorParameter", -720, -140, parameter_name="SoftboxColor",
-             default_value=u.LinearColor(1.0, 0.985, 0.96, 1.0))
-s_int = node(mat_soft, "ScalarParameter", -720, 80, parameter_name="Intensity", default_value=6.8)
-mul = node(mat_soft, "Multiply", -380, 0)
-wire(s_col, mul, "A")
-wire(s_int, mul, "B")
-output(mul, "EMISSIVE_COLOR")
+             default_value=u.LinearColor(1.0, 0.985, 0.965, 1.0))
+s_int = node(mat_soft, "ScalarParameter", -720, 40, parameter_name="Intensity", default_value=4.2)
+output(custom(
+    mat_soft, -340, 0, "Feathered automotive studio softbox diffuser",
+    """
+float2 edge = smoothstep(0.0, 0.18, UV) * smoothstep(0.0, 0.18, 1.0 - UV);
+float grad = 0.25 + 0.75 * (edge.x * edge.y);
+return Col * Int * grad;
+""", 3, UV=s_uv, Col=(s_col, ""), Int=s_int,
+), "EMISSIVE_COLOR")
 save(mat_soft)
 
 # ------------------------------------------------------- 4. M_GalleryClerestory
-# Luminous warm-daylight architectural cove strip & frosted upper gallery diffuser.
+# Subtle warm architectural cove reveal & upper gallery frosted diffuser.
 mat_glass = new_material("M_GalleryClerestory")
-output(node(mat_glass, "Constant3Vector", -380, -200, constant=u.LinearColor(0.84, 0.85, 0.87, 1.0)), "BASE_COLOR")
-output(node(mat_glass, "Constant", -380, -40, r=0.22), "ROUGHNESS")
+output(node(mat_glass, "Constant3Vector", -380, -200, constant=u.LinearColor(0.50, 0.52, 0.55, 1.0)), "BASE_COLOR")
+output(node(mat_glass, "Constant", -380, -40, r=0.24), "ROUGHNESS")
 output(node(mat_glass, "Constant", -380, 80, r=0.02), "METALLIC")
-output(node(mat_glass, "Constant", -380, 200, r=0.55), "SPECULAR")
-output(node(mat_glass, "Constant3Vector", -380, 340, constant=u.LinearColor(1.25, 1.24, 1.20, 1.0)), "EMISSIVE_COLOR")
+output(node(mat_glass, "Constant", -380, 200, r=0.52), "SPECULAR")
+output(node(mat_glass, "Constant3Vector", -380, 340, constant=u.LinearColor(0.56, 0.54, 0.50, 1.0)), "EMISSIVE_COLOR")
 save(mat_glass)
 
 # ------------------------------------------------------- Import Static Mesh

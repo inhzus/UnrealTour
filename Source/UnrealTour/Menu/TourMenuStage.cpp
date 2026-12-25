@@ -13,12 +13,12 @@
 
 namespace
 {
-    // Rotate the entire showroom rig (car, 70mm telephoto camera & studio lights) around
-    // the pavilion center so the world's golden afternoon sun (+134 deg azimuth, 31 deg
-    // elevation) rakes at a 48-degree sculptural cross-light angle across the car's hero
-    // front-left 3/4 flank AND warmly sunlit-washes the pale limestone gallery colonnade
-    // behind the car against a serene azure sky (zero harsh backlit silhouette!).
-    constexpr double ShowroomRigYawDeg = 220.0;
+    // Rotate the entire showroom rig (car, telephoto camera & studio lights) around the
+    // pavilion center so the world's afternoon sun (+134 deg azimuth, 31 deg elevation)
+    // rakes at a dramatic 56-degree front-right 3/4 cross-light angle across the hood,
+    // fender crowns, roof, and rear wing while sculpting the camera-facing left flank in
+    // velvety mid-shadow and casting a crisp grounding shadow onto the foreground floor.
+    constexpr double ShowroomRigYawDeg = 72.0;
     constexpr float ShowroomCarHeroYaw = float(6.0 + ShowroomRigYawDeg);
 
     FVector RotateShowroomOffset(const FVector& LocalOffset)
@@ -70,6 +70,7 @@ ATourMenuStage::ATourMenuStage()
     ShowroomGalleryComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ShowroomGalleryComp->SetGenerateOverlapEvents(false);
     ShowroomGalleryComp->SetCanEverAffectNavigation(false);
+    ShowroomGalleryComp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
     EnableShowroomLightingChannels(ShowroomGalleryComp);
 
     auto MakeStudioLight = [this](const TCHAR* Name)
@@ -110,88 +111,84 @@ void ATourMenuStage::ConfigureStudioLights()
     };
     const FVector CarMid(0., ShowroomOffsetY, 56.);
 
-    // Layered cleanly on top of the glass-atrium natural daylight (Sun + SkyLight):
-    // 1) Overhead linear studio softbox bank: paints crisp elongated GT7 light-bar
-    //    highlights down the hood, roof, windscreen, and fenders.
+    // Precision GT7-grade automotive studio rig layered cleanly with raking afternoon sun:
+    // Shadow-casting overhead & hero-key banks sculpt form and anchor the car to the dark
+    // basalt floor without ever bleeding shadowless light into wheel arches or the GT3 cockpit.
+
+    // 1) Primary overhead continuous softbox (CASTS SHADOWS): paints a silky linear
+    //    highlight down the hood, roof, windscreen, and haunches while casting soft
+    //    under-chassis grounding occlusion beneath the car.
     if (StudioOverhead)
     {
-        StudioOverhead->SetRelativeLocation(FVector(0., ShowroomOffsetY, 475.));
+        StudioOverhead->SetRelativeLocation(FVector(0., ShowroomOffsetY, 455.));
         StudioOverhead->SetRelativeRotation(FRotator(-90.f, float(ShowroomRigYawDeg), 0.f));
-        StudioOverhead->SetSourceWidth(780.f);
-        StudioOverhead->SetSourceHeight(190.f);
-        StudioOverhead->SetBarnDoorAngle(60.f);
-        StudioOverhead->SetBarnDoorLength(36.f);
-        StudioOverhead->SetLightColor(FLinearColor(1.0f, 0.99f, 0.97f));
-        StudioOverhead->SetIntensity(36.f);
+        StudioOverhead->SetSourceWidth(740.f);
+        StudioOverhead->SetSourceHeight(240.f);
+        StudioOverhead->SetBarnDoorAngle(52.f);
+        StudioOverhead->SetBarnDoorLength(40.f);
+        StudioOverhead->SetLightColor(FLinearColor(0.99f, 0.99f, 1.0f));
+        StudioOverhead->SetIntensity(24.f);
         StudioOverhead->SetSpecularScale(1.30f);
-        StudioOverhead->SetCastShadows(false);
+        StudioOverhead->SetCastShadows(true);
     }
 
-    // 2) Front-left hero key softbox: models nose creases, splitter, headlamps, and cabin.
+    // 2) Elevated front-left sculpting fill/key (CASTS SHADOWS): lifts the cross-lit
+    //    camera-facing flank, forged spokes, and brake calipers while preserving deep
+    //    wheel-arch, splitter, and cabin shadow contrast.
     if (StudioKey)
     {
-        AimAt(StudioKey, ToStage(FVector(580., -510., 265.)), CarMid + RotateShowroomOffset(FVector(20., 0., 10.)));
+        AimAt(StudioKey, ToStage(FVector(560., -520., 250.)), CarMid + RotateShowroomOffset(FVector(20., 0., 4.)));
         StudioKey->SetSourceWidth(440.f);
-        StudioKey->SetSourceHeight(180.f);
-        StudioKey->SetBarnDoorAngle(54.f);
-        StudioKey->SetLightColor(FLinearColor(1.0f, 0.98f, 0.95f));
-        StudioKey->SetIntensity(44.f);
+        StudioKey->SetSourceHeight(200.f);
+        StudioKey->SetBarnDoorAngle(52.f);
+        StudioKey->SetLightColor(FLinearColor(0.985f, 0.99f, 1.0f));
+        StudioKey->SetIntensity(22.f);
         StudioKey->SetSpecularScale(1.05f);
-        StudioKey->SetCastShadows(false);
+        StudioKey->SetCastShadows(true);
     }
 
-    // 3) Elevated rear-right sculpting rim strip: crisp specular edge highlight along
-    //    roofline, rear wing, C-pillar, and haunches.
+    // 3) Elevated rear-right cool rim strip: crisp specular edge highlight separating
+    //    the roofline, rear wing, C-pillar, and haunches cleanly from the gallery wall.
     if (StudioRim)
     {
-        AimAt(StudioRim, ToStage(FVector(-410., 370., 390.)), CarMid + RotateShowroomOffset(FVector(-20., 0., 22.)));
-        StudioRim->SetSourceWidth(560.f);
-        StudioRim->SetSourceHeight(110.f);
-        StudioRim->SetBarnDoorAngle(46.f);
-        StudioRim->SetLightColor(FLinearColor(0.88f, 0.94f, 1.0f));
-        StudioRim->SetIntensity(48.f);
-        StudioRim->SetSpecularScale(1.30f);
+        AimAt(StudioRim, ToStage(FVector(-430., 390., 385.)), CarMid + RotateShowroomOffset(FVector(-20., 0., 22.)));
+        StudioRim->SetSourceWidth(540.f);
+        StudioRim->SetSourceHeight(105.f);
+        StudioRim->SetBarnDoorAngle(44.f);
+        StudioRim->SetLightColor(FLinearColor(0.86f, 0.93f, 1.0f));
+        StudioRim->SetIntensity(22.f);
+        StudioRim->SetSpecularScale(1.55f);
         StudioRim->SetCastShadows(false);
     }
 
-    // 4) Low wheel, caliper & carbon splitter fill: lifts dark forged rims, rotors,
-    //    and yellow/red calipers out of wheel-arch shadow cleanly.
+    // 4) Disable shadowless low wheel flooder so vulcanized tire rubber and wheel-arch
+    //    cavities retain rich deep contrast matching on-track Silverstone lighting.
     if (StudioWheelFill)
     {
-        AimAt(StudioWheelFill, ToStage(FVector(310., -540., 74.)), FVector(0., ShowroomOffsetY, 48.));
-        StudioWheelFill->SetSourceWidth(520.f);
-        StudioWheelFill->SetSourceHeight(95.f);
-        StudioWheelFill->SetBarnDoorAngle(62.f);
-        StudioWheelFill->SetLightColor(FLinearColor(0.96f, 0.98f, 1.0f));
-        StudioWheelFill->SetIntensity(28.f);
-        StudioWheelFill->SetSpecularScale(0.45f);
+        StudioWheelFill->SetIntensity(0.f);
+        StudioWheelFill->SetVisibility(false);
         StudioWheelFill->SetCastShadows(false);
     }
 
-    // 5) Rear-left counter-rim for continuous rear-quarter definition.
+    // 5) Disable shadowless rear-left counter-rim to prevent interior/rollcage bleed.
     if (StudioCounterRim)
     {
-        AimAt(StudioCounterRim, ToStage(FVector(-460., -410., 230.)), CarMid + RotateShowroomOffset(FVector(-110., 0., 16.)));
-        StudioCounterRim->SetSourceWidth(480.f);
-        StudioCounterRim->SetSourceHeight(150.f);
-        StudioCounterRim->SetBarnDoorAngle(56.f);
-        StudioCounterRim->SetLightColor(FLinearColor(0.90f, 0.94f, 1.0f));
-        StudioCounterRim->SetIntensity(22.f);
-        StudioCounterRim->SetSpecularScale(0.95f);
+        StudioCounterRim->SetIntensity(0.f);
+        StudioCounterRim->SetVisibility(false);
         StudioCounterRim->SetCastShadows(false);
     }
 
-    // 6) Broad flank linear softbox scrim: draws a silky horizontal automotive highlight
-    //    streak across curved metallic doors and fender haunches.
+    // 6) Subtle low-diffuse, high-specular flank ribbon: adds a clean horizontal reflection
+    //    sheen across curved metallic doors without washing out shadows or dark paints.
     if (StudioFlankBank)
     {
-        AimAt(StudioFlankBank, ToStage(FVector(120., -650., 210.)), CarMid + RotateShowroomOffset(FVector(0., 0., 16.)));
-        StudioFlankBank->SetSourceWidth(840.f);
-        StudioFlankBank->SetSourceHeight(210.f);
-        StudioFlankBank->SetBarnDoorAngle(72.f);
-        StudioFlankBank->SetLightColor(FLinearColor(0.97f, 0.985f, 1.0f));
-        StudioFlankBank->SetIntensity(20.f);
-        StudioFlankBank->SetSpecularScale(1.45f);
+        AimAt(StudioFlankBank, ToStage(FVector(160., -680., 195.)), CarMid + RotateShowroomOffset(FVector(0., 0., 14.)));
+        StudioFlankBank->SetSourceWidth(760.f);
+        StudioFlankBank->SetSourceHeight(150.f);
+        StudioFlankBank->SetBarnDoorAngle(60.f);
+        StudioFlankBank->SetLightColor(FLinearColor(0.95f, 0.975f, 1.0f));
+        StudioFlankBank->SetIntensity(8.5f);
+        StudioFlankBank->SetSpecularScale(1.85f);
         StudioFlankBank->SetCastShadows(false);
     }
 }
@@ -214,7 +211,8 @@ bool ATourMenuStage::EnsureInitialized()
     bInitialized = true;
     BuildShowroom();
 
-    PreviewLocation = GetActorLocation() + FVector(0, ShowroomOffsetY, 50.5);
+    // Plant tires flush on the Z=0 showroom floor (both SU7 & GT3 tire bottoms sit at Z_local=-50.0).
+    PreviewLocation = GetActorLocation() + FVector(0, ShowroomOffsetY, 50.0);
 
     return true;
 }
@@ -273,6 +271,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
         const FVector CamLocal = Origin + RotateShowroomOffset(FVector(785. * Scale, -620. * Scale, 134. * Scale));
         const FRotator Look = FRotationMatrix::MakeFromX(CarTargetLocal - CamLocal).Rotator();
         ShowroomView = FTransform(Look, GetActorLocation() + CamLocal);
+        ShowroomFocalDistance = float(FVector::Dist(CamLocal, CarTargetLocal));
     }
 }
 

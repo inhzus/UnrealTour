@@ -119,7 +119,7 @@ const TCHAR* RacecraftStateName(ERacecraftState State)
 
 TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FString& CliGridSpec)
 {
-    TArray<FGridSlotSpec> Grid;
+    TArray<FGridSlotSpec> Slots;
     const TourMenu::FVehicleEntry& SelectedVehicle = TourMenu::GetVehicle(MenuState);
     const TourMenu::FPaintVariant& SelectedPaint = TourMenu::GetPaint(MenuState);
     const int32 SelectedPaintIdx = FindPaintIndex(SelectedVehicle, SelectedPaint.Id);
@@ -164,8 +164,8 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
         Slot.Identity.AccentColor = SelectedPaint.Color;
         Slot.StationOffsetM = 0.0;
         Slot.LateralOffsetM = 0.0;
-        Grid.Add(MoveTemp(Slot));
-        return Grid;
+        Slots.Add(MoveTemp(Slot));
+        return Slots;
     }
 
     const int32 AiCount = TourMenu::EffectiveAICount(MenuState);
@@ -186,7 +186,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
         PlayerSlot.Identity.AccentColor = SelectedPaint.Color;
         PlayerSlot.StationOffsetM = -GridLongitudinalSpacingM * AiCount;
         PlayerSlot.LateralOffsetM = (AiCount % 2 == 0) ? -GridLateralStaggerM : GridLateralStaggerM;
-        Grid.Add(MoveTemp(PlayerSlot));
+        Slots.Add(MoveTemp(PlayerSlot));
 
         for (int32 I = 0; I < AiCount; ++I)
         {
@@ -206,9 +206,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
             ApplyCustomToken(Slot.Identity, I);
             Slot.StationOffsetM = -GridLongitudinalSpacingM * I;
             Slot.LateralOffsetM = (I % 2 == 0) ? -GridLateralStaggerM : GridLateralStaggerM;
-            Grid.Add(MoveTemp(Slot));
+            Slots.Add(MoveTemp(Slot));
         }
-        return Grid;
+        return Slots;
     }
 
     // AI-Only Spectator Mode: 2..N AI cars racing on staggered grid slots.
@@ -233,9 +233,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
         ApplyCustomToken(Slot.Identity, I);
         Slot.StationOffsetM = -GridLongitudinalSpacingM * I;
         Slot.LateralOffsetM = (I % 2 == 0) ? -GridLateralStaggerM : GridLateralStaggerM;
-        Grid.Add(MoveTemp(Slot));
+        Slots.Add(MoveTemp(Slot));
     }
-    return Grid;
+    return Slots;
 }
 
 FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotSpec& Slot, double BaseZCm)

@@ -6,22 +6,22 @@
 namespace TourCircuit
 {
 struct FSurveyRow { double X,Y,HalfWidth,LeftWall,RightWall,Z,CamberRad; };
-static constexpr FSurveyRow Survey[] = {
+static constexpr FSurveyRow SilverstoneSurveyRows[] = {
 #include "Silverstone.inl"
 };
-static_assert(UE_ARRAY_COUNT(Survey)==Samples);
+static_assert(UE_ARRAY_COUNT(SilverstoneSurveyRows)==Samples);
 
-double FLayout::Width(int32 I) { return Survey[(I+Samples)%Samples].HalfWidth; }
+double FLayout::Width(int32 I) { return SilverstoneSurveyRows[(I+Samples)%Samples].HalfWidth; }
 double FLayout::Wall(int32 I,int32 Side)
 {
-    const auto& Row=Survey[(I+Samples)%Samples];
+    const auto& Row=SilverstoneSurveyRows[(I+Samples)%Samples];
     return Side ? Row.RightWall : Row.LeftWall;
 }
-double FLayout::Camber(int32 I) { return Survey[(I+Samples)%Samples].CamberRad; }
+double FLayout::Camber(int32 I) { return SilverstoneSurveyRows[(I+Samples)%Samples].CamberRad; }
 
 double FLayout::SurfaceZ(int32 I, double Y) const
 {
-    const auto& Row = Survey[(I + Samples) % Samples];
+    const auto& Row = SilverstoneSurveyRows[(I + Samples) % Samples];
     const double ClampedY = FMath::Clamp(Y, -(Row.HalfWidth + 215.0), Row.HalfWidth + 215.0);
     const double BankZ = -ClampedY * FMath::Tan(Row.CamberRad);
     const double Norm = Row.HalfWidth > 1e-3 ? FMath::Abs(Y) / Row.HalfWidth : 1.0;
@@ -37,7 +37,7 @@ FLayout::FLayout()
     LeftWalls.Reserve(Samples);
     RightWalls.Reserve(Samples);
     CamberRad.Reserve(Samples);
-    for (const auto& Row : Survey)
+    for (const auto& Row : SilverstoneSurveyRows)
     {
         const FVector P(Row.X,Row.Y,Row.Z);
         Line.Add(P);
@@ -99,7 +99,7 @@ TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
     TSharedRef<FTourCircuitSurvey> Out = MakeShared<FTourCircuitSurvey>();
     TArray<FSurveyRow3D> Rows;
     Rows.Reserve(Samples);
-    for (const auto& Row : Survey)
+    for (const auto& Row : SilverstoneSurveyRows)
     {
         Rows.Add({Row.X, Row.Y, Row.Z, Row.HalfWidth, Row.LeftWall, Row.RightWall, Row.CamberRad});
     }

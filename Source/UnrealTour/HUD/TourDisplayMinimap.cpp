@@ -3,14 +3,15 @@
 
 namespace TourUI
 {
-void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* Others) const
+void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* Others,
+                 TourTrackRegistry::ETourCircuitId TrackId,double Sector1Frac) const
 {
     TArray<V> Line;
-    const auto& P=TourMenu::DiagramPoints();
+    const auto& P=TourMenu::DiagramPoints(TrackId);
     if (P.IsEmpty()) return;
     for (V Q:P) Line.Add(V(X,Y)+Q*W);
     Line.Add(V(Line[0]));
-    const int32 Split1=FMath::Clamp(int32(FMath::RoundToInt(double(FTourTelemetry::SplitOne)/FTourTelemetry::Bins*P.Num())),2,P.Num()-1);
+    const int32 Split1=FMath::Clamp(int32(FMath::RoundToInt(Sector1Frac*P.Num())),2,P.Num()-1);
     const V Dot=Line[FMath::Clamp(int32(Progress*P.Num()),0,P.Num()-1)];
     const float Stroke=W>150?3.f:1.8f;
     TArray<V> Sec1;
@@ -48,7 +49,8 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                 if (Other && Other!=View) Others.Add(Other->Lap.Previous/Car.Route.Length);
             }
         }
-        Map(161,680,180,Lap.Previous/Car.Route.Length,Others.Num()?&Others:nullptr);
+        Map(161,680,180,Lap.Previous/Car.Route.Length,Others.Num()?&Others:nullptr,
+            Car.ActiveTrackId(),View->Instruments.GetSectorFraction(0));
     }
 }
 }

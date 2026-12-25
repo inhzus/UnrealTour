@@ -1,4 +1,6 @@
 #include "CircuitLayout.h"
+#include "CircuitScenery.h"
+#include "TourTrackRegistry.h"
 
 namespace TourCircuit
 {
@@ -19,7 +21,19 @@ FLayout::FLayout()
 {
     Spacing=589100./Samples;
     Line.Reserve(Samples);
-    for (const auto& Row : Survey) Line.Emplace(Row.X,Row.Y,0);
+    HalfWidths.Reserve(Samples);
+    LeftWalls.Reserve(Samples);
+    RightWalls.Reserve(Samples);
+    CamberRad.Init(0.,Samples);
+    for (const auto& Row : Survey)
+    {
+        const FVector P(Row.X,Row.Y,0);
+        Line.Add(P);
+        HalfWidths.Add(Row.HalfWidth);
+        LeftWalls.Add(Row.LeftWall);
+        RightWalls.Add(Row.RightWall);
+        Bounds+=P;
+    }
     // Measured approach and release windows in metres. The tightest
     // local radius governs braking even on compound, changing-radius turns.
     auto Turn=[this](double Start,double End,int32 Sign)
@@ -51,44 +65,77 @@ FLayout::FLayout()
     Turn(5430,5510,1);  // Club
     Turn(5515,5725,1);
 }
+
+FLayout::FLayout(const FTourCircuitSurvey& InSurvey)
+{
+    Line = InSurvey.Line;
+    HalfWidths = InSurvey.HalfWidthsCm;
+    LeftWalls = InSurvey.LeftWallsCm;
+    RightWalls = InSurvey.RightWallsCm;
+    CamberRad = InSurvey.CamberRad;
+    Bounds = InSurvey.BoundsCm;
+    Spacing = InSurvey.SpacingCm;
+    Bends.Reserve(InSurvey.Bends.Num());
+    for (const FBendSpec& B : InSurvey.Bends)
+        Bends.Add({B.EntryCm, B.ExitCm, B.SignedAngleRad});
+}
+
+TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
+{
+    const FLayout Course;
+    TSharedRef<FTourCircuitSurvey> Out = MakeShared<FTourCircuitSurvey>();
+    TArray<FSurveyRow3D> Rows;
+    Rows.Reserve(Samples);
+    for (const auto& Row : Survey)
+    {
+        Rows.Add({Row.X, Row.Y, 0.0, Row.HalfWidth, Row.LeftWall, Row.RightWall, 0.0});
+    }
+    static const TCHAR* BendNames[] = {
+        TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("TheLoop"), TEXT("Aintree"),
+        TEXT("Brooklands"), TEXT("Luffield"), TEXT("Woodcote"), TEXT("Copse"), TEXT("Maggotts1"),
+        TEXT("Maggotts2"), TEXT("Becketts1"), TEXT("Becketts2"), TEXT("Chapel"), TEXT("Stowe"),
+        TEXT("Vale"), TEXT("Club1"), TEXT("Club2")
+    };
+    TArray<FBendSpec> BendSpecs;
+    BendSpecs.Reserve(Course.Bends.Num());
+    for (int32 I = 0; I < Course.Bends.Num(); ++I)
+    {
+        FBendSpec Spec;
+        Spec.Name = (I < UE_ARRAY_COUNT(BendNames)) ? FName(BendNames[I]) : NAME_None;
+        Spec.EntryCm = Course.Bends[I].Entry;
+        Spec.ExitCm = Course.Bends[I].Exit;
+        Spec.SignedAngleRad = Course.Bends[I].SignedAngle;
+        BendSpecs.Add(Spec);
+    }
+    Out->BuildFromRows(Rows, BendSpecs);
+    Out->NominalHalfWidthCm = ATourTrack::HalfWidth;
+    Out->FieldHeightCm = FieldHeight;
+    Out->bHasFlatFallbackGround = true;
+    Out->GroundFallbackBoundsCm = FBox2D(
+        FVector2D(48000.0 - 201600.0, -160000.0),
+        FVector2D(48000.0 + 201600.0, 160000.0));
+    Out->OutOfWorldDropMarginCm = 300.0;
+    Out->StartLineTransform = FTransform(FRotator::ZeroRotator, FVector(0.0, -ATourTrack::Radius, 0.0));
+    return Out;
+}
 }
 
 void ATourTrack::BuildCenterline(TArray<FVector>& OutPoints)
 {
-    OutPoints = TourCircuit::FLayout().Line;
+    BuildCenterline(OutPoints, TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+}
+
+void ATourTrack::BuildCenterline(TArray<FVector>& OutPoints, TourTrackRegistry::ETourCircuitId Id)
+{
+    OutPoints = TourTrackRegistry::GetSurvey(Id)->Line;
 }
 
 bool ATourTrack::ProjectOnCircuit(const FVector& Position, double& Phase)
 {
-    using namespace TourCircuit;
-    static const FLayout Course;
-    const FVector GroundPoint(Position.X,Position.Y,0);
-    // Find the closest sample globally so resets and photo spawns need no
-    // tracking state. Project onto both adjoining segments for sub-sample timing.
-    int32 Closest=0;
-    double Best=FVector::DistSquared(GroundPoint,Course.Line[0]);
-    for (int32 I=1; I<Samples; ++I)
-    {
-        const double D=FVector::DistSquared(GroundPoint,Course.Line[I]);
-        if (D<Best)
-        {
-            Closest=I;
-            Best=D;
-        }
-    }
-    double Sample=Closest;
-    for (int32 I : {Closest-1,Closest})
-    {
-        const FVector Delta=GroundPoint-Course.At(I);
-        const FVector Segment=Course.At(I+1)-Course.At(I);
-        const double T=FMath::Clamp((Delta | Segment)/Segment.SizeSquared(),0.,1.);
-        const double D=(Delta-Segment*T).SizeSquared();
-        if (D<Best)
-        {
-            Best=D;
-            Sample=I+T;
-        }
-    }
-    Phase=Sample*Tau/Samples;
-    return Best<FMath::Square(Course.Width(Closest));
+    return ProjectOnCircuit(Position, Phase, TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+}
+
+bool ATourTrack::ProjectOnCircuit(const FVector& Position, double& Phase, TourTrackRegistry::ETourCircuitId Id)
+{
+    return TourTrackRegistry::GetSurvey(Id)->ProjectOnCircuit(Position, Phase);
 }

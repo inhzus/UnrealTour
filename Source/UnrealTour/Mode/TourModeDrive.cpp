@@ -23,26 +23,32 @@
 
 namespace TourModeDriveInternal
 {
-    double BenchmarkTargetKph(double Station, double Length)
+    double BenchmarkTargetKph(double Station, double Length, const TourCircuit::FTourCircuitSurvey* Survey,
+        TourTrackRegistry::ETourCircuitId TrackId)
     {
-        static const TourCircuit::FLayout Circuit;
         // Work in metres and seconds. Reserve grip for steering corrections
         // and allow a little extra braking distance for the pedal response.
         constexpr double LateralAccel = 7.4, Deceleration = 5.4, Margin = 13.;
         double SpeedSquared = 48. * 48.;
-        for (const auto& Bend : Circuit.Bends)
+        if (Survey)
         {
-            const double Radius = (Bend.Exit - Bend.Entry) * .01 / FMath::Abs(Bend.SignedAngle);
-            const double ToEntry = (Bend.Entry - Station + (Station > Bend.Exit ? Length : 0.)) * .01;
-            const double BrakingDistance = FMath::Max(0., ToEntry - Margin);
-            SpeedSquared = FMath::Min(SpeedSquared, LateralAccel * Radius + 2. * Deceleration * BrakingDistance);
+            for (const auto& Bend : Survey->Bends)
+            {
+                const double Radius = (Bend.ExitCm - Bend.EntryCm) * .01 / FMath::Max(1.e-4, FMath::Abs(Bend.SignedAngleRad));
+                const double ToEntry = (Bend.EntryCm - Station + (Station > Bend.ExitCm ? Length : 0.)) * .01;
+                const double BrakingDistance = FMath::Max(0., ToEntry - Margin);
+                SpeedSquared = FMath::Min(SpeedSquared, LateralAccel * Radius + 2. * Deceleration * BrakingDistance);
+            }
         }
-        // Brake on the straight before Maggotts. Waiting until the second
-        // apex would load the rear tires during the steering reversal.
-        if (Station < 353500.)
-            SpeedSquared = FMath::Min(SpeedSquared, 21. * 21. + 2. * Deceleration * FMath::Max(0., 3450. - Station * .01));
-        // Leave steering reserve for the curving approach to Vale.
-        if (Station > 505000. && Station < 535500.) SpeedSquared = FMath::Min(SpeedSquared, 30. * 30.);
+        if (TrackId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+        {
+            // Brake on the straight before Maggotts. Waiting until the second
+            // apex would load the rear tires during the steering reversal.
+            if (Station < 353500.)
+                SpeedSquared = FMath::Min(SpeedSquared, 21. * 21. + 2. * Deceleration * FMath::Max(0., 3450. - Station * .01));
+            // Leave steering reserve for the curving approach to Vale.
+            if (Station > 505000. && Station < 535500.) SpeedSquared = FMath::Min(SpeedSquared, 30. * 30.);
+        }
         return FMath::Sqrt(SpeedSquared) * 3.6;
     }
 }
@@ -188,11 +194,12 @@ bool ATourDriver::UpdateCarTrackLimits(float Dt, const FVector& Position, const 
     {
         const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
         const auto WP = Route.Project(WheelPos, NearEdge);
-        const double HalfW = TourCircuit::FLayout::Width(WP.Edge);
+        const double HalfW = Route.HalfWidthAtEdge(WP.Edge);
         const double SignedAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
-        const double KerbProbe = SignedAcross >= 0. ? (HalfW + 51.5) : -(HalfW + 51.5);
-        const bool bHasKerb = FTourChaseCamera::KerbAt(WP.Along, KerbProbe, HalfW) > .05;
-        const double LegalEdge = HalfW + (bHasKerb ? TourDrive::FTrackLimits::KerbWidthCm : 0.)
+        const double KerbWidth = Route.Survey.IsValid() ? Route.Survey->KerbStyle.WidthCm : TourDrive::FTrackLimits::KerbWidthCm;
+        const double KerbProbe = SignedAcross >= 0. ? (HalfW + 0.5 * KerbWidth) : -(HalfW + 0.5 * KerbWidth);
+        const bool bHasKerb = Route.KerbAt(WP.Along, KerbProbe, HalfW) > .05;
+        const double LegalEdge = HalfW + (bHasKerb ? KerbWidth : 0.)
             + TourDrive::FTrackLimits::TireTreadHalfCm;
         WheelExcessCm[I] = WP.Distance - LegalEdge;
     }
@@ -301,7 +308,8 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         return false;
     }
     const auto Press = [PC, Live](FKey Key) { return Live && PC->WasInputKeyJustPressed(Key); };
-    if (!bMenuBlocking && (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < -300.)))
+    const double FallOutFloorCm = bStraight ? -300. : Route.FallOutFloorZCm();
+    if (!bMenuBlocking && (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < FallOutFloorCm)))
         ReturnToGrid();
     if (!bMenuBlocking && (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right)))
     {
@@ -494,14 +502,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Input = FMath::Clamp(Requested / Limit, -1., 1.);
         if (bAutoDrive)
         {
-            TargetSpeed = FMath::Min(double(SpeedCap), TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length));
+            TargetSpeed = FMath::Min(double(SpeedCap), TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length, Route.Survey.Get(), ActiveTrackId()));
             const double Error = TargetSpeed - Speed;
             Pedal = FMath::Clamp(.10 + Error * .08, 0., 1.);
             Brake = FMath::Clamp((-Error - 1.5) * .08, 0., .70);
         }
         else
         {
-            TargetSpeed = FMath::Min(95., TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length));
+            TargetSpeed = FMath::Min(95., TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length, Route.Survey.Get(), ActiveTrackId()));
             Pedal = FMath::Clamp(.08 + (TargetSpeed - Speed) * .06, 0., .72);
             Brake = FMath::Clamp((Speed - TargetSpeed - 1.) * .05, 0., .5);
         }
@@ -563,7 +571,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             StalledSeconds = 0;
         }
         else StalledSeconds += Dt;
-        if (!Lap.bValid || Position.Z < -300. || StalledSeconds > 5.)
+        if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
         {
             if (!bRecovering)
                 UE_LOG(LogTemp, Warning, TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
@@ -656,13 +664,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
                 if (GroundCheck) GroundCheck->Support(I, Point, Offset);
     #endif
                 const auto Patch = NearEdge ? Route.Project(FVector2D(Point), Road.Edge) : Road;
-                const double Beyond = NearEdge ? Patch.Distance - TourCircuit::FLayout::Width(Patch.Edge) : 0.;
+                const double HalfW = Route.HalfWidthAtEdge(Patch.Edge);
+                const double Beyond = NearEdge ? Patch.Distance - HalfW : 0.;
                 const bool Asphalt = Beyond <= 0.;
                 BeyondEdge[I] += Load * Beyond;
                 if (!Asphalt && Load > 0.)
                 {
                     const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Point) - Patch.Point);
-                    const double Amount = FTourChaseCamera::KerbAt(Patch.Along, Across, TourCircuit::FLayout::Width(Patch.Edge));
+                    const double Amount = Route.KerbAt(Patch.Along, Across, HalfW);
                     WheelKerb[I] += Load * Amount;
                     Kerb = FMath::Max(Kerb, Amount);
                 }
@@ -928,7 +937,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
     if (bTest && Time > 4.5f)
     {
-        const bool Ok = Contacts == 4 && Position.X > 1000. && Speed < 10. && FMath::Abs(Position.Z - 50.) < 5.;
+        const double ExpectedZ = (IsValid(Circuit) && !bStraight)
+            ? Circuit->GetStartGridTransform(50.0).GetLocation().Z
+            : 50.;
+        const bool Ok = Contacts == 4 && Position.X > 1000. && Speed < 10. && FMath::Abs(Position.Z - ExpectedZ) < 5.;
         UE_LOG(LogTemp, Display, TEXT("TOUR SMOKE %s contacts=%d pos=%s speed=%.2f"), Ok ? TEXT("PASS") : TEXT("FAIL"), Contacts, *Position.ToString(), Speed);
         FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
     }

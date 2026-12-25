@@ -38,12 +38,17 @@ struct FTourTelemetry
     void UpdateGear(double SignedKph, float Throttle);
     void UpdateSplit(const TourDrive::FLap& Lap, double Length);
     void ResetRun();
+    void ConfigureSectorFractions(double Sector1Fraction, double Sector2Fraction);
+    int32 GetSplitOne() const { return ActiveSplitOne; }
+    int32 GetSplitTwo() const { return ActiveSplitTwo; }
+    double GetSectorFraction(int32 Index) const { return double(Index == 0 ? ActiveSplitOne : ActiveSplitTwo) / double(Bins); }
 
-    // 110 m before Brooklands and 50 m after Chapel, rounded to bins.
+    // Default Silverstone sector boundaries (110 m before Brooklands and 50 m after Chapel).
     static constexpr int32 SplitOne=178, SplitTwo=419;
     // Interpolate both laps at the same distance, including the sector boundaries.
     static constexpr int32 Bins=600;
 private:
+    int32 ActiveSplitOne=SplitOne, ActiveSplitTwo=SplitTwo;
     double Reference[Bins+1]={}, Current[Bins+1]={};
     double PreviousBin=0., PreviousTime=0.;
     int32 Recorded=0, Completed=0;

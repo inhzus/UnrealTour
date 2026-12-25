@@ -3,7 +3,40 @@ setlocal
 cd /d "%~dp0"
 if not defined UE_ROOT set "UE_ROOT=C:\Program Files\Epic Games\UE_5.9"
 set "UE_CMD=%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
-if /i "%~1"=="-ExistingBuild" goto runchecks
+set "EXISTING_BUILD=0"
+set "TRACK_CLI="
+set "TRACK_SUFFIX="
+:parse_check_args
+if "%~1"=="" goto check_args_done
+if /i "%~1"=="-ExistingBuild" (
+  set "EXISTING_BUILD=1"
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=Spa" (
+  set "TRACK_CLI=-TourTrack=Spa "
+  set "TRACK_SUFFIX=_Spa"
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=spa-francorchamps-gp" (
+  set "TRACK_CLI=-TourTrack=Spa "
+  set "TRACK_SUFFIX=_Spa"
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=Silverstone" (
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=silverstone-2024-gp" (
+  shift /1
+  goto parse_check_args
+)
+shift /1
+goto parse_check_args
+:check_args_done
+if "%EXISTING_BUILD%"=="1" goto runchecks
 call "%~dp0Build.cmd"
 if errorlevel 1 exit /b 1
 :runchecks
@@ -32,20 +65,20 @@ for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Came
   findstr /i /c:"Test Completed. Result={Success}" "%~dp0Saved\Logs\Automated.log" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
   if errorlevel 1 exit /b 1
 )
-"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\Smoke.log"
+"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\Smoke%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
-findstr /c:"TOUR SMOKE PASS" "%~dp0Saved\Logs\Smoke.log"
+findstr /c:"TOUR SMOKE PASS" "%~dp0Saved\Logs\Smoke%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
 for %%T in (Probe LapTest) do (
-  "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -Tour%%T -benchmark -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\%%T.log"
+  "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-Tour%%T -benchmark -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\%%T%TRACK_SUFFIX%.log"
   if errorlevel 1 exit /b 1
 )
-findstr /c:"TOUR PROBE PASS" "%~dp0Saved\Logs\Probe.log"
+findstr /c:"TOUR PROBE PASS" "%~dp0Saved\Logs\Probe%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
-findstr /c:"TOUR LAP PASS" "%~dp0Saved\Logs\LapTest.log"
+findstr /c:"TOUR LAP PASS" "%~dp0Saved\Logs\LapTest%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
 rem Check the transition into a flying lap with the same racing driver as DriveAI.cmd.
-"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="%~dp0Saved\Logs\AutoDrive.log"
+"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="%~dp0Saved\Logs\AutoDrive%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
-findstr /c:"TOUR AI PASS laps=2 " "%~dp0Saved\Logs\AutoDrive.log"
+findstr /c:"TOUR AI PASS laps=2 " "%~dp0Saved\Logs\AutoDrive%TRACK_SUFFIX%.log"
 exit /b %errorlevel%

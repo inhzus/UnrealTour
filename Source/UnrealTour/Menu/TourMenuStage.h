@@ -64,6 +64,7 @@ private:
     UPROPERTY() TObjectPtr<URectLightComponent> StudioFlankBank;
 
     TourMenu::FMapMesh MapMesh;
+    TourTrackRegistry::ETourCircuitId ActiveCircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
     FString BuiltTrackId;
     int32 BuiltVariation = -1;
     int32 RebuildCount = 0;

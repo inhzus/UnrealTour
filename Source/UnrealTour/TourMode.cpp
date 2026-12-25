@@ -30,7 +30,12 @@ ATourMode::ATourMode()
 void ATourMode::InitGame(const FString& Map, const FString& Options, FString& Error)
 {
     Super::InitGame(Map, Options, Error);
-    GetWorld()->SpawnActor<ATourTrack>();
+    const TourTrackRegistry::ETourCircuitId SelectedId = TourTrackRegistry::SelectedFromCommandLine().CircuitId;
+    if (ATourTrack* Track = GetWorld()->SpawnActorDeferred<ATourTrack>(ATourTrack::StaticClass(), FTransform::Identity))
+    {
+        Track->SetTrackId(SelectedId);
+        Track->FinishSpawning(FTransform::Identity);
+    }
 }
 
 void ATourMode::RestartPlayer(AController* Player)
@@ -40,7 +45,18 @@ void ATourMode::RestartPlayer(AController* Player)
     int32 Laps = 0;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourAILaps="), Laps) && Laps > 0)
         FParse::Value(FCommandLine::Get(), TEXT("TourAIGridOffsetM="), Offset);
-    RestartPlayerAtTransform(Player, FTransform(TourModeInternal::GridOrigin + FVector(0., 100. * FMath::Clamp(Offset, -4., 4.), 0.)));
+    FTransform StartTx(TourModeInternal::GridOrigin);
+    if (!FParse::Param(FCommandLine::Get(), TEXT("TourStraight")))
+    {
+        for (TActorIterator<ATourTrack> It(GetWorld()); It; ++It)
+        {
+            StartTx = It->GetStartGridTransform(51.0);
+            break;
+        }
+    }
+    const FVector RightVec = StartTx.GetRotation().GetRightVector();
+    StartTx.AddToTranslation(RightVec * (100. * FMath::Clamp(Offset, -4., 4.)));
+    RestartPlayerAtTransform(Player, StartTx);
 }
 
 ATourDriver::ATourDriver()
@@ -138,6 +154,38 @@ void ATourDriver::BeginPlay()
     InitDrive();
 }
 
+TourTrackRegistry::ETourCircuitId ATourDriver::ActiveTrackId() const
+{
+    return IsValid(Circuit) ? Circuit->GetTrackId() : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+}
+
+bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
+{
+    if (IsValid(Circuit) && Circuit->GetTrackId() == TargetId)
+        return true;
+    UWorld* World = GetWorld();
+    if (!World) return false;
+    if (ContactSim) { ContactSim->Stop(); ContactSim.Reset(); }
+    if (IsValid(Circuit))
+    {
+        Circuit->Destroy();
+        Circuit = nullptr;
+    }
+    ATourTrack* NewTrack = World->SpawnActorDeferred<ATourTrack>(ATourTrack::StaticClass(), FTransform::Identity);
+    if (!NewTrack) return false;
+    NewTrack->SetTrackId(TargetId);
+    NewTrack->FinishSpawning(FTransform::Identity);
+    Circuit = NewTrack;
+    if (bMenu)
+    {
+        Circuit->SetTrackRenderingVisible(MenuPage == TourMenu::EPage::Track);
+        MenuTrackShowcaseState.Reset();
+    }
+    UE_LOG(LogTemp, Display, TEXT("TOUR active track swapped to %s"),
+        *TourTrackRegistry::ById(TargetId).TrackId.ToString());
+    return true;
+}
+
 void ATourDriver::InitDrive()
 {
     // Reset per-session state so a menu-driven start (including after returning
@@ -203,11 +251,6 @@ void ATourDriver::InitDrive()
     bPhoto = FParse::Param(CmdLine, TEXT("TourPhoto"));
     bTest = FParse::Param(CmdLine, TEXT("TourSmoke"));
 
-    // Build circuit route before grid placement so staggered slots project cleanly.
-    TArray<FVector> Samples;
-    ATourTrack::BuildCenterline(Samples);
-    Route.Init(Samples, ATourTrack::HalfWidth);
-
     // Single-car automation/smoke/straight modes always stay Solo to preserve all existing gates.
     const bool bSingleCarAutomation = bTest || bProbe || bLapTest || bPhoto || bStraight || bStraightTest
         || FParse::Param(CmdLine, TEXT("TourManualReplay")) || FParse::Param(CmdLine, TEXT("TourGroundCheck"))
@@ -216,6 +259,15 @@ void ATourDriver::InitDrive()
     if (bSingleCarAutomation)
         TourMenu::SetRaceMode(SessionMenu, TourMenu::ERaceMode::Solo);
     ActiveRaceMode = SessionMenu.RaceMode;
+
+    // Ensure the world track actor matches the selected circuit and build its 3D route & sectors.
+    const TourTrackRegistry::ETourCircuitId TargetTrackId = TourMenu::GetTrack(SessionMenu).CircuitId;
+    EnsureActiveTrack(TargetTrackId);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> ActiveSurvey =
+        IsValid(Circuit) ? Circuit->GetSurvey() : TourTrackRegistry::GetSurvey(TargetTrackId);
+    const TourTrackRegistry::FTourTrackDescriptor& ActiveDesc = TourTrackRegistry::ById(TargetTrackId);
+    Route.InitFromSurvey(ActiveSurvey);
+    Instruments.ConfigureSectorFractions(ActiveDesc.SectorFractions[0], ActiveDesc.SectorFractions[1]);
 
     FString CliGridSpec;
     FParse::Value(CmdLine, TEXT("TourGridCars="), CliGridSpec, false);
@@ -281,7 +333,7 @@ void ATourDriver::InitDrive()
     RebuildSharedBrakePlan();
     if (bUltra && !bStraight && Circuit) ContactSim = MakeShared<FTourContactSim>(*this);
     InitHardwareWheelDevice();
-    UE_LOG(LogTemp, Display, TEXT("TOUR circuit %.2f m, %d stations"), Route.Length / 100., Samples.Num());
+    UE_LOG(LogTemp, Display, TEXT("TOUR circuit %.2f m, %d stations"), Route.Length / 100., ActiveSurvey->NumSamples());
     InitDriveAudio();
 #if WITH_DEV_AUTOMATION_TESTS
     FString Capture;
@@ -423,7 +475,10 @@ void ATourDriver::ReturnToGrid()
     }
     else
     {
-        SetActorLocationAndRotation(TourModeInternal::GridOrigin, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+        const FTransform StartTx = (IsValid(Circuit) && !bStraight)
+            ? Circuit->GetStartGridTransform(51.0)
+            : FTransform(TourModeInternal::GridOrigin);
+        SetActorLocationAndRotation(StartTx.GetLocation(), StartTx.GetRotation().Rotator(), false, nullptr, ETeleportType::TeleportPhysics);
     }
     Battery = {};
     Powertrain = {};

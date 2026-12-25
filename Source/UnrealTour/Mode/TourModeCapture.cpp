@@ -47,7 +47,8 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
 #endif
     const bool bReference = bPhoto && FParse::Param(FCommandLine::Get(), TEXT("TourReference"));
     const bool bKerbGrassPhotos = bPhoto && FParse::Param(FCommandLine::Get(), TEXT("TourKerbGrass"));
-    const bool bCircuitPhotos = bPhoto && FParse::Param(FCommandLine::Get(), TEXT("TourSilverstone"));
+    const bool bCircuitPhotos = bPhoto && (FParse::Param(FCommandLine::Get(), TEXT("TourSilverstone")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("TourCircuitPhotos")));
     bOutReference = bReference;
     bOutKerbGrassPhotos = bKerbGrassPhotos;
     bOutCircuitPhotos = bCircuitPhotos;
@@ -108,9 +109,9 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         const FVector2D Fwd2D = (Route.At(D + 200.) - Route.At(D - 200.)).GetSafeNormal();
         const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
         const TourDrive::FProjection Proj = Route.Project(Center2D);
-        const double HalfW = TourCircuit::FLayout::Width(Proj.Edge);
+        const double HalfW = Route.HalfWidthAtEdge(Proj.Edge);
         const double AnchorLat = V.EdgeSide == 0 ? 0. : V.EdgeSide * HalfW;
-        const FVector Anchor(Center2D + Right2D * AnchorLat, 0.);
+        const FVector Anchor(Center2D + Right2D * AnchorLat, Route.ElevationAt(D));
         const FVector Fwd3(Fwd2D.X, Fwd2D.Y, 0.);
         const FVector Right3(Right2D.X, Right2D.Y, 0.);
         const FRotator Facing = Fwd3.Rotation();
@@ -140,17 +141,13 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
     }
     else if (bCircuitPhotos)
     {
-        struct FView { double Station, Yaw, Pitch, Range, Fov; };
-        static constexpr FView Views[] = {
-            {-33., -7., 10., 1680., 70.}, {3720., -11., 26., 6200., 72.},
-            {4860., 15., 21., 4500., 72.}, {5460., 12., 18., 3400., 73.},
-            {0., 0., 78., 155000., 79.}
-        };
+        const TArray<TourTrackRegistry::FPhotoAuditView>& AuditViews =
+            TourTrackRegistry::ById(ActiveTrackId()).PhotoAuditViews;
         const int32 Stage = int32(Time / 2.);
-        if (Stage >= UE_ARRAY_COUNT(Views)) { FPlatformMisc::RequestExit(false); return true; }
-        const FView& View = Views[Stage];
-        const double D = View.Station * 100.;
-        const FVector Focus(Route.At(D), 51.);
+        if (AuditViews.IsEmpty() || Stage >= AuditViews.Num()) { FPlatformMisc::RequestExit(false); return true; }
+        const TourTrackRegistry::FPhotoAuditView& View = AuditViews[Stage];
+        const double D = View.StationM * 100.;
+        const FVector Focus(Route.At(D), Route.ElevationAt(D) + 51.);
         const FRotator Facing = FVector(Route.At(D + 200.) - Route.At(D - 200.), 0).Rotation();
         bInspect = true;
         if (PhotoStage == Stage * 2)
@@ -158,11 +155,10 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             SetActorLocationAndRotation(Focus, Facing, false, nullptr, ETeleportType::TeleportPhysics);
             ++PhotoStage;
         }
-        const bool bOverview = Stage == UE_ARRAY_COUNT(Views) - 1;
-        const FRotator Look(-View.Pitch, bOverview ? 90. : Facing.Yaw + View.Yaw, 0);
-        const FVector Target = bOverview ? FVector(Route.Bounds.GetCenter(), 0.) : Focus;
-        Camera->SetWorldLocationAndRotation(Target - Look.Vector() * View.Range, Look);
-        Camera->SetFieldOfView(View.Fov);
+        const FRotator Look(-View.PitchDeg, View.bOverview ? 90. : Facing.Yaw + View.YawOffsetDeg, 0);
+        const FVector Target = View.bOverview ? FVector(Route.Bounds.GetCenter(), Route.MinZCm) : Focus;
+        Camera->SetWorldLocationAndRotation(Target - Look.Vector() * View.RangeCm, Look);
+        Camera->SetFieldOfView(View.FovDeg);
         if (Time > 2. * Stage + 1.8 && PhotoStage == Stage * 2 + 1)
         {
             ++PhotoStage;

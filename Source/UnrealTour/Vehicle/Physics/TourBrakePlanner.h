@@ -103,6 +103,8 @@ namespace TourBrakePlanner
         double LateralOffsetM = 0.;
         double SignedCurvatureInvM = 0.;
         double CurvatureInvM = 0.;
+        double Grade = 0.;
+        double VerticalCurvInvM = 0.;
         double TargetSpeedMps = 0.;
         double PlannedAccelMps2 = 0.;
         bool bBrakingZone = false;
@@ -173,10 +175,13 @@ namespace TourBrakePlanner
         TArray<double>& OutOffsetsM, TArray<double>& OutSignedCurvatureInvM);
 
     // Solve a physics-coupled forward-backward speed and braking profile along a closed loop.
+    // Optional per-sample Grades (dz/ds, + uphill) and VerticalCurvInvM (1/R_v, + valley / - crest)
+    // leave flat circuits (nullptr) 100% bit-identical while enabling 3D grade-aware planning (e.g. Spa).
     void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double>& AbsCurvatureInvM,
         const FBrakeEnvelope& Env, const FSpeedProfileConfig& Config,
         TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
-        double MaxSpeedMps, TArray<double>& OutSpeedMps, TArray<double>& OutAccelMps2);
+        double MaxSpeedMps, TArray<double>& OutSpeedMps, TArray<double>& OutAccelMps2,
+        const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr);
 
     // Build a complete shared out-in-out racing line & braking plan for a circuit + vehicle.
     FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
@@ -184,7 +189,8 @@ namespace TourBrakePlanner
         const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
         const FBrakeEnvelope& Env, const FRacingLineConfig& LineCfg, const FSpeedProfileConfig& SpeedCfg,
         TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
-        double MaxSpeedMps);
+        double MaxSpeedMps,
+        const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr);
 
     // Query the player brake cue directly against a shared High-tier FRouteBrakePlan.
     FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterStationM,

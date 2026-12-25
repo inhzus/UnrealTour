@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../Track/TourTrackRegistry.h"
 
 // Pure main-menu data, selection state and config persistence.
 // No UObject or world dependency so the registry, navigation and config
@@ -99,14 +100,18 @@ namespace TourMenu
 
     struct FTrackEntry
     {
+        TourTrackRegistry::ETourCircuitId CircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
         FString Id;
         FString Name;
+        FString CountryTag;
         FString Region;
         FString Direction;
         FString LayoutName;
+        FString LayoutTag;
         FString Description;
         FString LayoutSource;
         double LengthM = 0.;
+        double ElevationGainM = 0.;
         int32 CornerCount = 0;
         int32 SectorCount = 3;
         int32 SampleCount = 0;
@@ -141,7 +146,7 @@ namespace TourMenu
 
     FString MapViewId(EMapView View);
     FString MapViewLabel(EMapView View);
-    FString MapViewDescription(EMapView View);
+    FString MapViewDescription(EMapView View, const FTrackEntry* Track = nullptr);
     bool ParseMapView(const FString& Text, EMapView& Out);
     FString RaceModeId(ERaceMode Mode);
     FString RaceModeLabel(ERaceMode Mode);

@@ -3,6 +3,7 @@
 #include "../../TourMode.h"
 #include "../../TourGroundCheck.h"
 #include "../../Track/CircuitScenery.h"
+#include "../../Track/TourTrackRegistry.h"
 #include "Components/BoxComponent.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "Misc/CommandLine.h"
@@ -10,27 +11,41 @@
 
 namespace TourContactSim
 {
-int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
+int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
+    double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
 {
     if (BeyondCm <= 1.e-6) return 0;
-    if (BeyondCm < KerbPhysicalWidthCm)
+    const double KerbW = Survey.KerbStyle.WidthCm > 0. ? Survey.KerbStyle.WidthCm : KerbPhysicalWidthCm;
+    if (BeyondCm < KerbW)
     {
-        const double MidProbe = (AcrossCm >= 0. ? 1. : -1.) * (HalfWidthCm + 0.5 * KerbPhysicalWidthCm);
-        if (FTourChaseCamera::KerbAt(AlongCm, MidProbe, HalfWidthCm) > KerbEnvelopeThreshold)
+        const double MidProbe = (AcrossCm >= 0. ? 1. : -1.) * (HalfWidthCm + 0.5 * KerbW);
+        if (Survey.KerbRumbleAt(AlongCm, MidProbe, HalfWidthCm) > KerbEnvelopeThreshold)
             return 2;
     }
     return 3;
 }
+
+int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
+{
+    static const TSharedRef<const TourCircuit::FTourCircuitSurvey> DefaultSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    return ClassifyTrackSurface(*DefaultSurvey, AlongCm, AcrossCm, HalfWidthCm, BeyondCm);
+}
 }
 
-// Immutable copy of driveable triangles. Build once on GT. No UObject calls,
-// allocators, guard rails or world locks in the physics callback.
+// Immutable copy of driveable triangles & immutable 3D circuit survey. Build once on GT.
+// No UObject calls, allocators, guard rails or world locks in the 960 Hz physics callback.
 struct FTourTiles
 {
     TourContactGeometry::FTriangleField Field;
     TourDrive::FRoute Route;
+    TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey;
 
-    FTourTiles(ATourTrack* Track,const TourDrive::FRoute& InRoute) : Route(InRoute)
+    FTourTiles(ATourTrack* Track,const TourDrive::FRoute& InRoute)
+        : Route(InRoute)
+        , Survey(Track ? Track->GetSurvey()
+            : (InRoute.Survey.IsValid() ? InRoute.Survey.ToSharedRef()
+                : TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP)))
     {
         auto* Mesh=FindObject<UProceduralMeshComponent>(Track,TEXT("Circuit"));
         for (int32 I=0; Mesh && I<Mesh->GetNumSections(); ++I)
@@ -53,10 +68,11 @@ struct FTourTiles
     {
         P*=100.;
         const auto Patch=Route.Project(FVector2D(P),Edge);
-        Beyond=Patch.Distance-TourCircuit::FLayout::Width(Patch.Edge);
-        const bool bField=FMath::Abs(P.X-48000.)<=201600. && FMath::Abs(P.Y)<=160000.;
+        Beyond=Patch.Distance-Survey->Width(Patch.Edge);
+        bool bField=false;
+        const double FallbackM=Survey->FallbackHeightM(P.X,P.Y,bField);
         bool bHit=false;
-        return Field.SamplePointM(P*.01,bField ? TourCircuit::FieldHeight*.01 : -10000.,bHit);
+        return Field.SamplePointM(P*.01,FallbackM,bHit);
     }
 
     // Active-overhaul surface classification matching the physical 3D concrete
@@ -68,8 +84,8 @@ struct FTourTiles
         const FVector2D Cm(Point.X*100.,Point.Y*100.);
         const auto Patch=Route.Project(Cm,Edge);
         const double Across=FVector2D::CrossProduct(Patch.Tangent,Cm-Patch.Point);
-        const double Width=TourCircuit::FLayout::Width(Patch.Edge);
-        return TourContactSim::ClassifyTrackSurface(Patch.Along,Across,Width,Beyond);
+        const double Width=Survey->Width(Patch.Edge);
+        return TourContactSim::ClassifyTrackSurface(*Survey,Patch.Along,Across,Width,Beyond);
     }
 
     // Fast local classification using a cached route projection at the wheel
@@ -80,9 +96,9 @@ struct FTourTiles
         const double Dx=Cx-Patch.Point.X,Dy=Cy-Patch.Point.Y;
         const double Along=Patch.Along+Dx*Patch.Tangent.X+Dy*Patch.Tangent.Y;
         const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Dx,Dy));
-        const double Width=TourCircuit::FLayout::Width(Patch.Edge);
+        const double Width=Survey->Width(Patch.Edge);
         OutBeyond=FMath::Abs(Across)-Width;
-        return TourContactSim::ClassifyTrackSurface(Along,Across,Width,OutBeyond);
+        return TourContactSim::ClassifyTrackSurface(*Survey,Along,Across,Width,OutBeyond);
     }
 
     void QueryFootprint(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,
@@ -93,9 +109,9 @@ struct FTourTiles
         Out.HalfLengthM=HalfLengthM; Out.HalfWidthM=HalfWidthM;
         const FVector Ccm(CenterM.X*100.,CenterM.Y*100.,0.);
         const auto CenterPatch=Route.Project(FVector2D(Ccm),Edge);
-        Out.CenterBeyond=CenterPatch.Distance-TourCircuit::FLayout::Width(CenterPatch.Edge);
-        const bool bField=FMath::Abs(Ccm.X-48000.)<=201600. && FMath::Abs(Ccm.Y)<=160000.;
-        const double DefaultM=bField ? TourCircuit::FieldHeight*.01 : -10000.;
+        Out.CenterBeyond=CenterPatch.Distance-Survey->Width(CenterPatch.Edge);
+        bool bField=false;
+        const double DefaultM=Survey->FallbackHeightM(Ccm.X,Ccm.Y,bField);
         bool bHit=false;
         Out.CenterHeightM=Field.SamplePointM(CenterM,DefaultM,bHit,true);
         double CenterBeyondSample=0.;
@@ -375,7 +391,8 @@ void FTourContactSim::Finish(double Dt)
                 const FVector2D Point(P.Ground*100.);
                 const auto Patch=Car.Route.Project(Point);
                 const double Across=FVector2D::CrossProduct(Patch.Tangent,Point-Patch.Point);
-                Amount[I]=FTourChaseCamera::KerbAt(Patch.Along,Across,TourCircuit::FLayout::Width(Patch.Edge));
+                const double HalfW=Tiles->Survey->Width(Patch.Edge);
+                Amount[I]=Tiles->Survey->KerbRumbleAt(Patch.Along,Across,HalfW);
                 Kerb=FMath::Max(Kerb,Amount[I]);
             }
         }

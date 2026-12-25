@@ -418,12 +418,31 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
 void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double>& AbsCurvatureInvM,
     const FBrakeEnvelope& Env, const FSpeedProfileConfig& Config,
     TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
-    double MaxSpeedMps, TArray<double>& OutSpeedMps, TArray<double>& OutAccelMps2)
+    double MaxSpeedMps, TArray<double>& OutSpeedMps, TArray<double>& OutAccelMps2,
+    const TArray<double>* Grades, const TArray<double>* VerticalCurvInvM)
 {
     const int32 N = LinePointsM.Num();
     OutSpeedMps.Reset();
     OutAccelMps2.Reset();
     if (N < 3 || AbsCurvatureInvM.Num() != N) return;
+
+    const bool bUseGrades = (Grades != nullptr && Grades->Num() == N);
+    const bool bUseVertCurv = (VerticalCurvInvM != nullptr && VerticalCurvInvM->Num() == N);
+    const bool bUse3D = bUseGrades || bUseVertCurv;
+    TArray<double> GradeRad;
+    TArray<double> VertK;
+    if (bUse3D)
+    {
+        GradeRad.SetNumZeroed(N);
+        VertK.SetNumZeroed(N);
+        for (int32 I = 0; I < N; ++I)
+        {
+            if (bUseGrades)
+                GradeRad[I] = FMath::Clamp(FMath::Atan(FiniteOr((*Grades)[I], 0.)), -0.52, 0.52);
+            if (bUseVertCurv)
+                VertK[I] = FMath::Clamp(FiniteOr((*VerticalCurvInvM)[I], 0.), -0.02, 0.02);
+        }
+    }
 
     const double Mass = FMath::Max(100., FiniteOr(Env.MassKg, 1300.));
     const double G = FMath::Max(1., FiniteOr(Env.Gravity, 9.81));
@@ -464,19 +483,35 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double K = FMath::Max(0., FiniteOr(AbsCurvatureInvM[I], 0.));
         if (K < 1.e-5)
             OutSpeedMps[I] = EffectiveMax;
-        else
+        else if (!bUse3D)
             OutSpeedMps[I] = FMath::Min(EffectiveMax, CornerSpeedMps(CornerEnv, 1. / K));
+        else
+        {
+            double V = FMath::Min(EffectiveMax, CornerSpeedMps(CornerEnv, 1. / K));
+            const double CosSlope = FMath::Cos(GradeRad[I]);
+            const double Vk = VertK[I];
+            for (int32 It = 0; It < 4; ++It)
+            {
+                const double LoadScale = FMath::Clamp(CosSlope + (V * V * Vk) / G, 0.25, 2.2);
+                FBrakeEnvelope LocalEnv = CornerEnv;
+                LocalEnv.Gravity = G * LoadScale;
+                V = FMath::Min(EffectiveMax, CornerSpeedMps(LocalEnv, 1. / K));
+            }
+            OutSpeedMps[I] = V;
+        }
     }
 
-    auto BrakeAccelAt = [&](double V, double K) -> double
+    auto BrakeAccelAt = [&](double V, double K, double SlopeRad) -> double
     {
-        const FDecelBreakdown D = DecelAtSpeed(BrakeEnv, V, Deploy);
+        const double GradDeg = bUse3D ? FMath::RadiansToDegrees(SlopeRad) : 0.;
+        const FDecelBreakdown D = DecelAtSpeed(BrakeEnv, V, Deploy, 1., GradDeg);
         const double AeroRollN = D.DragN + FMath::Max(0., Env.Crr) * (D.FrontLoadN + D.RearLoadN);
         const double TireBrakeN = FMath::Max(0., D.TotalN - AeroRollN);
         const double PeakLatMps2 = FMath::Max(.5, LateralAccelG(PeakLatEnv, V, 1.0) * G);
         const double RLat = FMath::Clamp((V * V * K) / PeakLatMps2, 0., 1.);
         const double LongShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), TrailExp);
-        return (TireBrakeN * LongShare + AeroRollN) / Mass;
+        const double GradeAccel = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
+        return FMath::Max(0.2, (TireBrakeN * LongShare + AeroRollN) / Mass + GradeAccel);
     };
 
     const double DriveMuEff = (Env.DriveMu > 0.) ? Env.DriveMu : Env.Mu;
@@ -484,7 +519,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     const double DrivenFrac = FMath::Clamp(FiniteOr(Env.DrivenGripFraction, 1.0), .1, 1.0);
     const bool bAllWheelDrive = DrivenFrac >= .99;
 
-    auto DriveAccelAt = [&](double V, double K) -> double
+    auto DriveAccelAt = [&](double V, double K, double SlopeRad) -> double
     {
         const double Q = .5 * Rho * V * V;
         const double DownUsed = Q * FMath::Max(0., Env.BaseClA) * DfUse;
@@ -517,7 +552,8 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
                 Ax = (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass;
             }
         }
-        return (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass;
+        const double GradeResist = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
+        return (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass - GradeResist;
     };
 
     // Backward braking pass (2 laps to propagate across start/finish seam).
@@ -529,9 +565,11 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double V = OutSpeedMps[I];
         const double KI = AbsCurvatureInvM[I];
         const double KPrev = AbsCurvatureInvM[Prev];
-        const double A0 = BrakeAccelAt(V, KI);
+        const double SI = bUse3D ? GradeRad[I] : 0.;
+        const double SPrev = bUse3D ? GradeRad[Prev] : 0.;
+        const double A0 = BrakeAccelAt(V, KI, SI);
         const double VEst = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * A0));
-        const double AMid = BrakeAccelAt(.5 * (V + VEst), .5 * (KI + KPrev));
+        const double AMid = BrakeAccelAt(.5 * (V + VEst), .5 * (KI + KPrev), .5 * (SI + SPrev));
         const double VNext = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * AMid));
         OutSpeedMps[Prev] = FMath::Min(OutSpeedMps[Prev], VNext);
     }
@@ -545,9 +583,11 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double V = OutSpeedMps[I];
         const double KI = AbsCurvatureInvM[I];
         const double KNext = AbsCurvatureInvM[Next];
-        const double A0 = DriveAccelAt(V, KI);
+        const double SI = bUse3D ? GradeRad[I] : 0.;
+        const double SNext = bUse3D ? GradeRad[Next] : 0.;
+        const double A0 = DriveAccelAt(V, KI, SI);
         const double VEst = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * A0));
-        const double AMid = DriveAccelAt(.5 * (V + VEst), .5 * (KI + KNext));
+        const double AMid = DriveAccelAt(.5 * (V + VEst), .5 * (KI + KNext), .5 * (SI + SNext));
         const double VNext = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * AMid));
         OutSpeedMps[Next] = FMath::Min(OutSpeedMps[Next], VNext);
     }
@@ -565,7 +605,7 @@ FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
     const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
     const FBrakeEnvelope& Env, const FRacingLineConfig& LineCfg, const FSpeedProfileConfig& SpeedCfg,
     TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
-    double MaxSpeedMps)
+    double MaxSpeedMps, const TArray<double>* Grades, const TArray<double>* VerticalCurvInvM)
 {
     FRouteBrakePlan Plan;
     const int32 N = CenterPointsM.Num();
@@ -582,7 +622,8 @@ FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
     for (int32 I = 0; I < N; ++I) AbsCurv[I] = FMath::Abs(SignedCurv[I]);
 
     TArray<double> Speeds, Accels;
-    SolveSpeedProfile(LinePts, AbsCurv, Env, SpeedCfg, DriveForceN, ResistanceN, MaxSpeedMps, Speeds, Accels);
+    SolveSpeedProfile(LinePts, AbsCurv, Env, SpeedCfg, DriveForceN, ResistanceN, MaxSpeedMps, Speeds, Accels,
+        Grades, VerticalCurvInvM);
     if (Speeds.Num() != N) return Plan;
 
     Plan.Envelope = Env;
@@ -598,6 +639,8 @@ FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
         S.LateralOffsetM = Offsets[I];
         S.SignedCurvatureInvM = SignedCurv[I];
         S.CurvatureInvM = AbsCurv[I];
+        S.Grade = (Grades && Grades->IsValidIndex(I)) ? (*Grades)[I] : 0.;
+        S.VerticalCurvInvM = (VerticalCurvInvM && VerticalCurvInvM->IsValidIndex(I)) ? (*VerticalCurvInvM)[I] : 0.;
         S.TargetSpeedMps = Speeds[I];
         S.PlannedAccelMps2 = Accels[I];
         S.bBrakingZone = Accels[I] <= SpeedCfg.BrakingAccelThresholdMps2;

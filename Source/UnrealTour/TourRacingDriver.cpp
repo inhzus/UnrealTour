@@ -5,6 +5,7 @@
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
 #include "Track/CircuitLayout.h"
+#include "Track/TourTrackRegistry.h"
 
 namespace TourDrive
 {
@@ -12,7 +13,7 @@ namespace
 {
 FVector2D Right(FVector2D T) { return FVector2D(-T.Y, T.X); }
 
-// Build per-knot track geometry and inside apex-kerb masks (metres) from the Silverstone survey.
+// Build per-knot track geometry and inside apex-kerb masks (metres) from the active circuit survey.
 void BuildCircuitInputs(const FRoute& Road, TArray<FVector2D>& OutCenterPointsM,
     TArray<double>& OutCenterStationsM, TArray<double>& OutHalfWidthsM,
     TArray<double>& OutLeftKerbBonus, TArray<double>& OutRightKerbBonus)
@@ -24,37 +25,40 @@ void BuildCircuitInputs(const FRoute& Road, TArray<FVector2D>& OutCenterPointsM,
     OutLeftKerbBonus.Init(0., N);
     OutRightKerbBonus.Init(0., N);
 
-    const bool bMatchesSurvey = (N == TourCircuit::Samples);
+    TSharedPtr<const TourCircuit::FTourCircuitSurvey> ActiveSurvey = Road.Survey;
+    if (!ActiveSurvey.IsValid() && N == TourCircuit::Samples)
+        ActiveSurvey = TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    const bool bMatchesSurvey = ActiveSurvey.IsValid() && ActiveSurvey->NumSamples() == N;
     for (int32 I = 0; I < N; ++I)
     {
         OutCenterPointsM[I] = Road.Points[I] * .01;
         OutCenterStationsM[I] = Road.Stations[I] * .01;
         OutHalfWidthsM[I] = bMatchesSurvey
-            ? (TourCircuit::FLayout::Width(I) * .01)
+            ? (ActiveSurvey->Width(I) * .01)
             : (Road.HalfWidth * .01);
     }
     OutCenterStationsM[N] = Road.Length * .01;
 
     if (!bMatchesSurvey) return;
 
-    // Match the exact inside apex-kerb intervals in CircuitRoad.cpp / TourChaseCamera::KerbAt
+    // Match the exact inside apex-kerb intervals in CircuitRoad.cpp / TourCircuitSurvey::KerbRumbleAt
     // (Entry + 6.0 m to Exit - 6.0 m, blended smoothly over 6.5 m).
-    static const TourCircuit::FLayout Course;
     constexpr double KerbInsetM = 6.0;
     constexpr double KerbBlendM = 6.5;
     for (int32 I = 0; I < N; ++I)
     {
         const double S = OutCenterStationsM[I];
-        for (const auto& Bend : Course.Bends)
+        for (const auto& Bend : ActiveSurvey->Bends)
         {
-            const double StartM = Bend.Entry * .01 + KerbInsetM;
-            const double EndM = Bend.Exit * .01 - KerbInsetM;
+            if (!Bend.bHasInnerKerb) continue;
+            const double StartM = Bend.EntryCm * .01 + KerbInsetM;
+            const double EndM = Bend.ExitCm * .01 - KerbInsetM;
             if (EndM <= StartM) continue;
             if (S > StartM - KerbBlendM && S < EndM + KerbBlendM)
             {
                 const double W = FMath::SmoothStep(StartM - KerbBlendM, StartM, S)
                     * (1. - FMath::SmoothStep(EndM, EndM + KerbBlendM, S));
-                if (Bend.SignedAngle > 0.)
+                if (Bend.SignedAngleRad > 0.)
                     OutRightKerbBonus[I] = FMath::Max(OutRightKerbBonus[I], W);
                 else
                     OutLeftKerbBonus[I] = FMath::Max(OutLeftKerbBonus[I], W);
@@ -596,12 +600,15 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
     const FAIDifficultyProfile HighProfile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High);
     const double MaxSpeedMps = SolveTopSpeedMps(Vehicle, CapKph);
     const TourBrakePlanner::FBrakeEnvelope Env = Vehicle.BuildBrakeEnvelope();
+    const bool bUse3D = Road.HasNonZeroElevation();
     return TourBrakePlanner::BuildRouteBrakePlan(
         CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
         Env, HighProfile.ToLineConfig(Vehicle.HalfWidth), HighProfile.ToSpeedConfig(0.),
         [&Vehicle](double V) { return Vehicle.Drive(V); },
         [&Vehicle](double V) { return Vehicle.Resistance(V); },
-        MaxSpeedMps);
+        MaxSpeedMps,
+        bUse3D ? &Road.Grades : nullptr,
+        bUse3D ? &Road.VerticalCurvInvM : nullptr);
 }
 
 void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
@@ -631,12 +638,15 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
 
     const double MaxSpeedMps = SolveTopSpeedMps(Car, SpeedCapKph);
     const TourBrakePlanner::FBrakeEnvelope Env = Car.BuildBrakeEnvelope();
+    const bool bUse3D = Road.HasNonZeroElevation();
     SharedPlan = TourBrakePlanner::BuildRouteBrakePlan(
         CenterPointsM, CenterStationsM, CenterHalfWidthsM, LeftKerb, RightKerb,
         Env, Profile.ToLineConfig(Car.HalfWidth), Profile.ToSpeedConfig(0.),
         [this](double V) { return Car.Drive(V); },
         [this](double V) { return Car.Resistance(V); },
-        MaxSpeedMps);
+        MaxSpeedMps,
+        bUse3D ? &Road.Grades : nullptr,
+        bUse3D ? &Road.VerticalCurvInvM : nullptr);
 
     const int32 N = SharedPlan.Samples.Num();
     TArray<FVector> PointsCm;
@@ -713,12 +723,38 @@ void FRacingDriver::UpdateSpeeds()
     const TourBrakePlanner::FBrakeEnvelope Env = Car.BuildBrakeEnvelope();
     const TourBrakePlanner::FSpeedProfileConfig SpeedCfg = Profile.ToSpeedConfig(0.);
 
+    TArray<double> SavedGrades, SavedVertK;
+    bool bHas3D = false;
+    if (SharedPlan.Samples.Num() == N)
+    {
+        for (int32 I = 0; I < N; ++I)
+        {
+            if (FMath::Abs(SharedPlan.Samples[I].Grade) > 1.e-6 || FMath::Abs(SharedPlan.Samples[I].VerticalCurvInvM) > 1.e-6)
+            {
+                bHas3D = true;
+                break;
+            }
+        }
+        if (bHas3D)
+        {
+            SavedGrades.SetNum(N);
+            SavedVertK.SetNum(N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                SavedGrades[I] = SharedPlan.Samples[I].Grade;
+                SavedVertK[I] = SharedPlan.Samples[I].VerticalCurvInvM;
+            }
+        }
+    }
+
     TArray<double> NewSpeeds, NewAccels;
     TourBrakePlanner::SolveSpeedProfile(
         LinePointsM, Curvature, Env, SpeedCfg,
         [this](double V) { return Car.Drive(V); },
         [this](double V) { return Car.Resistance(V); },
-        MaxSpeedMps, NewSpeeds, NewAccels);
+        MaxSpeedMps, NewSpeeds, NewAccels,
+        bHas3D ? &SavedGrades : nullptr,
+        bHas3D ? &SavedVertK : nullptr);
 
     if (NewSpeeds.Num() == N)
     {

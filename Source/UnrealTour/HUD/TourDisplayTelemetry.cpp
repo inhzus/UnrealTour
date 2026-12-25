@@ -40,6 +40,14 @@ void FTourTelemetry::ResetRun()
     for (auto& Tire : Tires) Tire=FTire();
 }
 
+void FTourTelemetry::ConfigureSectorFractions(double Sector1Fraction, double Sector2Fraction)
+{
+    const int32 S1 = FMath::Clamp(FMath::RoundToInt(Sector1Fraction * double(Bins)), 1, Bins - 2);
+    const int32 S2 = FMath::Clamp(FMath::RoundToInt(Sector2Fraction * double(Bins)), S1 + 1, Bins - 1);
+    ActiveSplitOne = S1;
+    ActiveSplitTwo = S2;
+}
+
 void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
 {
     auto Sample=[&](double Bin, double Elapsed)
@@ -74,8 +82,8 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
     const double Bin=FMath::Clamp(Lap.Progress/Length*Bins,0.,double(Bins));
     Sample(Bin,Lap.Elapsed);
     const int32 Index=FMath::Min(int32(Bin),Bins-1);
-    Sector=Index<SplitOne ? 1 : Index<SplitTwo ? 2 : 3;
-    const int32 Start=Sector==1 ? 0 : Sector==2 ? SplitOne : SplitTwo;
+    Sector=Index<ActiveSplitOne ? 1 : Index<ActiveSplitTwo ? 2 : 3;
+    const int32 Start=Sector==1 ? 0 : Sector==2 ? ActiveSplitOne : ActiveSplitTwo;
     if (Reference[Bins]>0.)
     {
         const double Target=FMath::Lerp(Reference[Index],Reference[Index+1],Bin-Index);

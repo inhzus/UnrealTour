@@ -17,6 +17,7 @@
 #include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
 #include "Menu/TourMenuModel.h"
+#include "Track/TourTrackRegistry.h"
 #include "Vehicle/TourVehicleRegistry.h"
 #include "TourMode.generated.h"
 
@@ -110,6 +111,8 @@ public:
     bool IsParticipantCar() const { return bParticipantCar; }
 
     // --- Main Menu State & Actions (Mode/TourModeMenu.cpp) ---
+    bool EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId);
+    TourTrackRegistry::ETourCircuitId ActiveTrackId() const;
     bool IsInMenu() const { return bMenu; }
     void EnterMenu();
     void StartDriveFromMenu();

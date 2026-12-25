@@ -1,5 +1,6 @@
 #include "TourChaseCamera.h"
 #include "../Track/CircuitLayout.h"
+#include "../Track/TourTrackRegistry.h"
 
 double FTourChaseCamera::FSpring::Advance(double Target, double Frequency, double Dt)
 {
@@ -26,24 +27,16 @@ void FTourChaseCamera::Reset()
     Tuning=SavedTuning;
 }
 
+double FTourChaseCamera::KerbAt(const TourCircuit::FTourCircuitSurvey& Survey, double Station, double SignedOffset, double HalfWidth)
+{
+    return Survey.KerbRumbleAt(Station, SignedOffset, HalfWidth);
+}
+
 double FTourChaseCamera::KerbAt(double Station, double SignedOffset, double HalfWidth)
 {
-    // The contact plane is flat. Match the 103 cm painted bands and bend
-    // intervals in CircuitRoad, ignoring straight shoulders and runoff.
-    const double Across=FMath::Abs(SignedOffset)-HalfWidth;
-    if (Across<=0. || Across>=103.) return 0.;
-    static const TourCircuit::FLayout Course;
-    for (const auto& Bend : Course.Bends)
-    {
-        const bool Inside=SignedOffset*Bend.SignedAngle>0.;
-        const double Start=Inside ? Bend.Entry+600. : (Bend.Entry+Bend.Exit)*.5+500.;
-        const double End=Inside ? Bend.Exit-600. : Bend.Exit+1650.;
-        const double Blend=Inside ? 650. : 800.;
-        if (Station>Start-Blend && Station<End+Blend)
-            return FMath::SmoothStep(Start-Blend,Start,Station)*(1.-FMath::SmoothStep(End,End+Blend,Station))
-                * FMath::Sin(UE_DOUBLE_PI*Across/103.);
-    }
-    return 0.;
+    static const TSharedRef<const TourCircuit::FTourCircuitSurvey> DefaultSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    return DefaultSurvey->KerbRumbleAt(Station, SignedOffset, HalfWidth);
 }
 
 void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)

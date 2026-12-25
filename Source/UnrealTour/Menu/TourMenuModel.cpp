@@ -36,20 +36,21 @@ namespace TourMenu
             return Value;
         }
 
-        void ComputeSilverstoneLength(double& OutLengthM, int32& OutMinWidthCm, int32& OutMaxWidthCm)
+        void ComputeSurveyMetrics(const TourCircuit::FTourCircuitSurvey& Survey,
+            double& OutLengthM, int32& OutMinWidthCm, int32& OutMaxWidthCm)
         {
-            const TourCircuit::FLayout Course;
             double LengthCm = 0.;
             int32 MinW = MAX_int32, MaxW = 0;
-            for (int32 I = 0; I < Course.Line.Num(); ++I)
+            const int32 N = Survey.Line.Num();
+            for (int32 I = 0; I < N; ++I)
             {
-                LengthCm += FVector::Dist(Course.At(I), Course.At(I + 1));
-                const int32 W = int32(FMath::RoundToDouble(Course.Width(I)));
+                LengthCm += FVector::Dist(Survey.At(I), Survey.At(I + 1));
+                const int32 W = int32(FMath::RoundToDouble(Survey.Width(I)));
                 MinW = FMath::Min(MinW, W);
                 MaxW = FMath::Max(MaxW, W);
             }
             OutLengthM = LengthCm * 0.01;
-            OutMinWidthCm = MinW;
+            OutMinWidthCm = MinW == MAX_int32 ? 0 : MinW;
             OutMaxWidthCm = MaxW;
         }
 
@@ -125,41 +126,42 @@ namespace TourMenu
 
         TArray<FTrackEntry> BuildTracks()
         {
-            double LengthM = 0.;
-            int32 MinHalfCm = 0, MaxHalfCm = 0;
-            ComputeSilverstoneLength(LengthM, MinHalfCm, MaxHalfCm);
-            const TourCircuit::FLayout Course;
-            FTrackEntry Silver;
-            Silver.Id = TEXT("silverstone-2024-gp");
-            Silver.Name = TEXT("Silverstone Circuit");
-            Silver.Direction = TEXT("Clockwise");
-            Silver.Region = TEXT("Northamptonshire, United Kingdom");
-            Silver.LayoutName = TEXT("2024 Grand Prix");
-            Silver.Description = TEXT("Surveyed 2024 Grand Prix loop. Clockwise, flat asphalt, 18 numbered bends from Abbey to Club with variable 12.4-17.2 m road width and kerbed corner complexes.");
-            Silver.LayoutSource = TEXT("Tools/Track/BuildSilverstone.py  /  Source/UnrealTour/Track/Silverstone.inl");
-            Silver.LengthM = LengthM;
-            Silver.CornerCount = Course.Bends.Num();
-            Silver.SectorCount = 3;
-            Silver.SampleCount = Course.Line.Num();
-            Silver.MinWidthM = MinHalfCm * 2. * 0.01;
-            Silver.MaxWidthM = MaxHalfCm * 2. * 0.01;
-            Silver.CornerNames = {
-                TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("The Loop"), TEXT("Aintree"),
-                TEXT("Brooklands"), TEXT("Luffield"), TEXT("Woodcote"), TEXT("Copse"), TEXT("Maggotts"),
-                TEXT("Becketts"), TEXT("Chapel"), TEXT("Stowe"), TEXT("Vale"), TEXT("Club")
-            };
-            // One label per bend in TourCircuit::FLayout::Bends order, matching
-            // the T01..T18 numbering used by the in-game brake cue.
-            Silver.BendLabels = {
-                TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("The Loop"), TEXT("Aintree"),
-                TEXT("Brooklands"), TEXT("Luffield"), TEXT("Woodcote"), TEXT("Copse"), TEXT("Maggotts"),
-                TEXT("Maggotts"), TEXT("Becketts"), TEXT("Becketts"), TEXT("Chapel"), TEXT("Stowe"),
-                TEXT("Vale"), TEXT("Club"), TEXT("Club")
-            };
-            Silver.Variations = {
-                {TEXT("gp-2024"), TEXT("2024 Grand Prix"), TEXT("Surveyed GP loop through the short-course junctions (current game layout)")}
-            };
-            return {Silver};
+            TArray<FTrackEntry> Out;
+            for (const TourTrackRegistry::FTourTrackDescriptor* Desc : TourTrackRegistry::MenuTracks())
+            {
+                if (!Desc) continue;
+                const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey =
+                    TourTrackRegistry::GetSurvey(Desc->CircuitId);
+                double LengthM = 0.;
+                int32 MinHalfCm = 0, MaxHalfCm = 0;
+                ComputeSurveyMetrics(*Survey, LengthM, MinHalfCm, MaxHalfCm);
+
+                FTrackEntry Entry;
+                Entry.CircuitId = Desc->CircuitId;
+                Entry.Id = Desc->TrackId.ToString();
+                Entry.Name = Desc->DisplayName;
+                Entry.CountryTag = Desc->CountryTag;
+                Entry.Direction = Desc->Direction;
+                Entry.Region = Desc->Region;
+                Entry.LayoutName = Desc->LayoutName;
+                Entry.LayoutTag = Desc->LayoutTag;
+                Entry.Description = Desc->Description;
+                Entry.LayoutSource = Desc->LayoutSource;
+                Entry.LengthM = LengthM > 1. ? LengthM : Desc->LengthM;
+                Entry.ElevationGainM = Desc->ElevationGainM;
+                Entry.CornerCount = Survey->Bends.Num() > 0 ? Survey->Bends.Num() : Desc->CornerCount;
+                Entry.SectorCount = Desc->SectorCount;
+                Entry.SampleCount = Survey->NumSamples();
+                Entry.MinWidthM = MinHalfCm * 2. * 0.01;
+                Entry.MaxWidthM = MaxHalfCm * 2. * 0.01;
+                Entry.CornerNames = Desc->CornerNames;
+                Entry.BendLabels = Desc->BendLabels;
+                Entry.Variations = {
+                    {Desc->LayoutId, Desc->LayoutName, Desc->LayoutDescription}
+                };
+                Out.Add(MoveTemp(Entry));
+            }
+            return Out;
         }
     }
 
@@ -211,14 +213,15 @@ namespace TourMenu
         return MapViewNames()[WrapIndex(int32(View), MapViewNames().Num())];
     }
 
-    FString MapViewDescription(EMapView View)
+    FString MapViewDescription(EMapView View, const FTrackEntry* Track)
     {
-        switch (View)
-        {
-            case EMapView::TopDown: return TEXT("Helicopter overview of Silverstone GP");
-            case EMapView::Cinematic: return TEXT("Trackside view of Maggotts & Becketts");
-            default: return TEXT("Aerial hero sweep over The Wing & Abbey");
-        }
+        const TourTrackRegistry::ETourCircuitId Id = Track
+            ? Track->CircuitId
+            : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+        const int32 ViewIdx = WrapIndex(int32(View), int32(EMapView::Count));
+        const TCHAR* Desc = TourTrackRegistry::ById(Id).ShowcaseCameras[ViewIdx].ShortDescription;
+        if (Desc && *Desc) return FString(Desc);
+        return MapViewLabel(View);
     }
 
     bool ParseMapView(const FString& Text, EMapView& Out)
@@ -587,7 +590,14 @@ namespace TourMenu
         {
             TArray<FString> Ids;
             for (const FTrackEntry& Entry : Tracks()) Ids.Add(Entry.Id);
-            const int32 Found = FindId(Ids, Layer.Track);
+            int32 Found = FindId(Ids, Layer.Track);
+            if (Found == INDEX_NONE)
+            {
+                if (const TourTrackRegistry::FTourTrackDescriptor* Reg = TourTrackRegistry::Find(Layer.Track))
+                {
+                    Found = FindId(Ids, Reg->TrackId.ToString());
+                }
+            }
             if (Found != INDEX_NONE)
             {
                 State.Track = Found;
@@ -644,7 +654,8 @@ namespace TourMenu
         if (!FParse::Value(Cmd, TEXT("TourCar="), Values.Vehicle) || Values.Vehicle.IsEmpty())
             FParse::Value(Cmd, TEXT("TourVehicle="), Values.Vehicle);
         FParse::Value(Cmd, TEXT("TourPaint="), Values.Paint);
-        FParse::Value(Cmd, TEXT("TourTrack="), Values.Track);
+        if (!FParse::Value(Cmd, TEXT("TourTrack="), Values.Track) || Values.Track.IsEmpty())
+            FParse::Value(Cmd, TEXT("Track="), Values.Track);
         FParse::Value(Cmd, TEXT("TourVariation="), Values.Variation);
         FParse::Value(Cmd, TEXT("TourMapView="), Values.MapView);
         FParse::Value(Cmd, TEXT("TourRaceMode="), Values.RaceMode);

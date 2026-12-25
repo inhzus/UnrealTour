@@ -2,6 +2,8 @@
 #include "TourContact.h"
 #include "../../Input/TourFfbChannel.h"
 
+namespace TourCircuit { struct FTourCircuitSurvey; }
+
 namespace TourContactSim
 {
     // [Source] Matches CircuitRoad.cpp / TourDrive::FTrackLimits::KerbWidthCm (103 cm FIA concrete kerb width).
@@ -19,6 +21,7 @@ namespace TourContactSim
     // Physical kerb/grass surface classification decoupled from camera sin(pi*Across/103) rumble taper:
     // 0 = dry asphalt, 2 = kerb, 3 = grass (TourTire::ESurface indices).
     int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
+    int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey, double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
 }
 
 class ATourDriver;

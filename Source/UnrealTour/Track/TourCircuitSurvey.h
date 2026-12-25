@@ -1,0 +1,136 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+namespace TourCircuit
+{
+    // 7-column 3D surveyed cross-section row (cm / rad).
+    // Backward-compatible with flat Silverstone (Z = 0, CamberRad = 0) while natively
+    // supporting 3D undulating circuits like Spa-Francorchamps (102.2 m elevation span).
+    struct FSurveyRow3D
+    {
+        double X = 0.0;           // World X (cm)
+        double Y = 0.0;           // World Y (cm)
+        double Z = 0.0;           // World elevation Z (cm)
+        double HalfWidth = 750.0; // Half road width (cm)
+        double LeftWall = 1500.0; // Left barrier offset from centerline (cm)
+        double RightWall = 1500.0;// Right barrier offset from centerline (cm)
+        double CamberRad = 0.0;   // Transverse road camber (rad; + = right edge lower / banked right)
+    };
+
+    struct FBendSpec
+    {
+        FName Name = NAME_None;
+        double EntryCm = 0.0;
+        double ExitCm = 0.0;
+        double SignedAngleRad = 0.0; // + = right turn, - = left turn
+        double MinRadiusM = 0.0;
+        bool bHasInnerKerb = true;
+        bool bHasOuterKerb = true;
+    };
+
+    struct FKerbStyle
+    {
+        double WidthCm = 103.0;
+        double PeakHeightCm = 4.95;
+        double RibPitchCm = 66.7;
+        double InnerLipCm = 14.0;
+        FLinearColor PrimaryColor = FLinearColor(0.58f, 0.028f, 0.020f);
+        FLinearColor SecondaryColor = FLinearColor(0.76f, 0.750f, 0.700f);
+        FLinearColor AntiCutColor = FLinearColor(0.026f, 0.138f, 0.076f);
+        bool bUseAntiCutAstro = true;
+    };
+
+    // Immutable, lock-free 2D coarse terrain elevation fallback table for 3D undulating circuits.
+    // Built once on the game thread and read safely from the 960 Hz Chaos physics callback.
+    struct UNREALTOUR_API FElevationFallbackGrid
+    {
+        FBox2D BoundsCm = FBox2D(ForceInit);
+        double CellCm = 800.0;
+        int32 NX = 0;
+        int32 NY = 0;
+        TArray<float> HeightsCm;
+
+        bool IsValid() const { return NX >= 2 && NY >= 2 && HeightsCm.Num() == NX * NY; }
+        void Reset() { BoundsCm = FBox2D(ForceInit); NX = NY = 0; HeightsCm.Reset(); }
+        bool SampleHeightM(double WorldXCm, double WorldYCm, double& OutHeightM) const;
+    };
+
+    // Immutable 3D circuit geometry snapshot shared across GT, AI, UI, and 960 Hz Chaos PT.
+    struct UNREALTOUR_API FTourCircuitSurvey
+    {
+        TArray<FVector> Line;             // 3D centerline points (cm), open loop (no duplicate endpoint)
+        TArray<double> StationsCm;        // Cumulative 2D arc length (cm), Num = Samples + 1
+        TArray<double> HalfWidthsCm;      // Per-sample half road width (cm)
+        TArray<double> LeftWallsCm;       // Per-sample left barrier distance (cm)
+        TArray<double> RightWallsCm;      // Per-sample right barrier distance (cm)
+        TArray<double> CamberRad;         // Per-sample transverse camber (rad)
+        TArray<double> Grade;             // Per-sample longitudinal slope dz/ds (dimensionless, + uphill)
+        TArray<double> VerticalCurvInvM;  // Per-sample vertical curvature d(theta)/ds (1/m; + valley, - crest)
+        TArray<FBendSpec> Bends;
+
+        double LengthCm = 0.0;
+        double SpacingCm = 200.0;
+        double NominalHalfWidthCm = 750.0;
+        FBox BoundsCm = FBox(ForceInit);
+        double MinZCm = 0.0;
+        double MaxZCm = 0.0;
+        double FieldHeightCm = -5.0;          // Flat fallback plane height (cm), used only if bHasFlatFallbackGround
+        bool bHasFlatFallbackGround = true;   // True on flat Silverstone; false on 3D circuits like Spa
+        FBox2D GroundFallbackBoundsCm = FBox2D(ForceInit);
+        FElevationFallbackGrid ElevationFallback;
+        double OutOfWorldDropMarginCm = 300.0; // Margin below MinZCm for fall-out kill switch
+
+        FTransform StartLineTransform = FTransform::Identity;
+        FKerbStyle KerbStyle;
+
+        // Populate all derived 3D arrays, bounds, slopes, vertical curvature, and start transform.
+        void BuildFromRows(const TArray<FSurveyRow3D>& Rows, const TArray<FBendSpec>& InBends);
+
+        int32 NumSamples() const { return Line.Num(); }
+        int32 WrapIndex(int32 I) const
+        {
+            const int32 N = Line.Num();
+            return N > 0 ? ((I % N) + N) % N : 0;
+        }
+        FVector At(int32 I) const { return Line.IsEmpty() ? FVector::ZeroVector : Line[WrapIndex(I)]; }
+        double Width(int32 I) const { return HalfWidthsCm.IsEmpty() ? NominalHalfWidthCm : HalfWidthsCm[WrapIndex(I)]; }
+        double Wall(int32 I, int32 Side) const
+        {
+            if (LeftWallsCm.IsEmpty() || RightWallsCm.IsEmpty()) return NominalHalfWidthCm + 750.0;
+            const int32 W = WrapIndex(I);
+            return Side ? RightWallsCm[W] : LeftWallsCm[W];
+        }
+        double GradeAt(int32 I) const { return Grade.IsEmpty() ? 0.0 : Grade[WrapIndex(I)]; }
+        double CamberAt(int32 I) const { return CamberRad.IsEmpty() ? 0.0 : CamberRad[WrapIndex(I)]; }
+        double VerticalCurvAt(int32 I) const { return VerticalCurvInvM.IsEmpty() ? 0.0 : VerticalCurvInvM[WrapIndex(I)]; }
+        bool HasElevationVariation() const { return (MaxZCm - MinZCm) > 1.0; }
+
+        FVector Along(int32 I) const;
+        FVector Along2D(int32 I) const;
+        FVector Right(int32 I) const;
+        FVector RoadUp(int32 I) const;
+        FVector Offset(int32 I, double LateralCm, double NormalUpCm = 0.0) const;
+
+        int32 SampleIndex(double DistanceCm) const;
+        double WrapStationCm(double DistanceCm) const;
+        double ElevationAtStationCm(double DistanceCm) const;
+        double GradeAtStationCm(double DistanceCm) const;
+        double CamberAtStationCm(double DistanceCm) const;
+        FTransform TransformAtStationCm(double DistanceCm, double LateralCm, double NormalUpCm = 51.0) const;
+
+        // Track-relative fall-out kill floor (cm). On flat Silverstone (MinZ=0, Margin=300) equals -300 cm.
+        double FallOutFloorZCm() const { return MinZCm - OutOfWorldDropMarginCm; }
+        double LocalFallOutFloorZCm(double DistanceCm) const { return ElevationAtStationCm(DistanceCm) - OutOfWorldDropMarginCm; }
+
+        // 960 Hz physics-thread-safe fallback height (m) when no triangle is hit.
+        double FallbackHeightM(double WorldXCm, double WorldYCm, bool& bOutCovered) const;
+
+        // Unified longitudinal kerb envelope [0..1] and sinusoidal rumble strength [0..1].
+        double KerbEnvelopeAt(double StationCm, double SignedLateralCm, double HalfWidthCm) const;
+        double KerbRumbleAt(double StationCm, double SignedLateralCm, double HalfWidthCm) const;
+
+        // Global closest-point projection returning phase in [0, 2*pi) and whether inside road edge.
+        bool ProjectOnCircuit(const FVector& PositionCm, double& OutPhaseRad, double* OutStationCm = nullptr) const;
+    };
+}

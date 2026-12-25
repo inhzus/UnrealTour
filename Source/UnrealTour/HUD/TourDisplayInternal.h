@@ -119,7 +119,9 @@ struct FPanel
     {
         Path({{X-4*Dir,Y-7},{X+3*Dir,Y},{X-4*Dir,Y+7}},Color,2);
     }
-    void Map(float X,float Y,float W,double Progress=0.,const TArray<double>* Others=nullptr) const;
+    void Map(float X,float Y,float W,double Progress=0.,const TArray<double>* Others=nullptr,
+             TourTrackRegistry::ETourCircuitId TrackId=TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+             double Sector1Frac=double(FTourTelemetry::SplitOne)/FTourTelemetry::Bins) const;
     void HeaderBar(int Selected) const;
     void Menu(const ATourDriver& Car) const;
     void Settings(const ATourDriver& Car) const;

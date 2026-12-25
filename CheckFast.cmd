@@ -62,6 +62,7 @@ rem   -WithSU7            Also run SU7 smoke + 2-lap SU7 AutoDrive (required
 rem                       during iteration when shared GT3/SU7 physics changed).
 rem   -WithGpuLock        Serialize Smoke/Lap/AutoDrive game stages through
 rem                       Tools\WithGpuLock.ps1 (Global\UnrealTourGpuBench).
+rem   -Track=<Circuit>    Circuit selector (Silverstone|Spa; default Silverstone).
 rem   -DryRun             Print resolved stages and commands without running
 rem                       Build.cmd or UnrealEditor-Cmd.exe.
 rem   -Help / -h / /?     Show this usage banner and exit 0.
@@ -96,6 +97,9 @@ set "WITH_SMOKE=0"
 set "WITH_GT3_LAP=0"
 set "WITH_SU7=0"
 set "WITH_GPU_LOCK=0"
+set "TRACK=Silverstone"
+set "TRACK_CLI="
+set "TRACK_SUFFIX="
 set "DRY_RUN=0"
 
 rem --- Parse CLI arguments (handles -Filter=X, "-Filter=X", and -Filter X) ---
@@ -138,6 +142,14 @@ if /i "!ARG!"=="-WithGpuLock" (
 )
 if /i "!ARG!"=="-DryRun" (
     set "DRY_RUN=1"
+    shift /1
+    goto parse_args
+)
+if /i "!ARG!"=="-Track" goto parse_track_next
+if /i "!ARG:~0,7!"=="-Track=" (
+    set "TRACK_RAW=!ARG:~7!"
+    call :resolve_track "!TRACK_RAW!"
+    if errorlevel 1 exit /b 2
     shift /1
     goto parse_args
 )
@@ -234,6 +246,51 @@ set "FILTER_EXPLICIT=1"
 shift /1
 goto parse_args
 
+:parse_track_next
+shift /1
+if "%~1"=="" (
+    echo [CheckFast] ERROR: -Track requires a circuit name ^(Silverstone^|Spa^).
+    exit /b 2
+)
+set "NEXT_ARG=%~1"
+if "!NEXT_ARG:~0,1!"=="-" (
+    echo [CheckFast] ERROR: -Track requires a circuit name, got option "!NEXT_ARG!".
+    exit /b 2
+)
+call :resolve_track "!NEXT_ARG!"
+if errorlevel 1 exit /b 2
+shift /1
+goto parse_args
+
+:resolve_track
+set "T_IN=%~1"
+if /i "!T_IN!"=="Silverstone" (
+    set "TRACK=Silverstone"
+    set "TRACK_CLI="
+    set "TRACK_SUFFIX="
+    exit /b 0
+)
+if /i "!T_IN!"=="silverstone-2024-gp" (
+    set "TRACK=Silverstone"
+    set "TRACK_CLI="
+    set "TRACK_SUFFIX="
+    exit /b 0
+)
+if /i "!T_IN!"=="Spa" (
+    set "TRACK=Spa"
+    set "TRACK_CLI=-TourTrack=Spa "
+    set "TRACK_SUFFIX=_Spa"
+    exit /b 0
+)
+if /i "!T_IN!"=="spa-francorchamps-gp" (
+    set "TRACK=Spa"
+    set "TRACK_CLI=-TourTrack=Spa "
+    set "TRACK_SUFFIX=_Spa"
+    exit /b 0
+)
+echo [CheckFast] ERROR: Unknown -Track="!T_IN!". Valid circuits: Silverstone, Spa.
+exit /b 2
+
 :show_help
 echo CheckFast.cmd - Owner-Approved Tiered Iteration Gate (Item 97 + Item 121)
 echo.
@@ -281,7 +338,7 @@ echo [CheckFast] START !TOTAL_START_STR!
 echo [CheckFast] Repo           : !REPO_DIR!
 echo [CheckFast] ExistingBuild  : !EXISTING_BUILD!   DryRun      : !DRY_RUN!
 echo [CheckFast] Domain         : !DOMAIN!   FullAuto    : !FULL_AUTO!
-echo [CheckFast] Filter         : !FILTER!
+echo [CheckFast] Filter         : !FILTER!   Track       : !TRACK!
 echo [CheckFast] WithSmoke GT3  : !WITH_SMOKE!   WithGT3Lap  : !WITH_GT3_LAP!   WithSU7 : !WITH_SU7!   WithGpuLock : !WITH_GPU_LOCK!
 echo [CheckFast] SharedDDC      : !UE-SharedDataCachePath!
 echo ============================================================================
@@ -381,21 +438,21 @@ rem ----------------------------------------------------------------------------
 rem Stage 3 (Optional): GT3 Smoke (-WithSmoke)
 rem ----------------------------------------------------------------------------
 if "!WITH_SMOKE!"=="1" (
-    set "SMOKE_GT3_LOG=!LOG_DIR!\CheckFast_Smoke_GT3.log"
+    set "SMOKE_GT3_LOG=!LOG_DIR!\CheckFast_Smoke_GT3!TRACK_SUFFIX!.log"
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: GT3 Smoke] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
         if "!WITH_GPU_LOCK!"=="1" (
-            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
         ) else (
-            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
         )
     ) else (
         if exist "!SMOKE_GT3_LOG!" del /f /q "!SMOKE_GT3_LOG!" >nul 2>&1
         if "!WITH_GPU_LOCK!"=="1" (
-            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
         ) else (
-            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -TourCar=GT3 -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_GT3_LOG!"
         )
         if errorlevel 1 (
             call :fail_stage "GT3 Smoke" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !SMOKE_GT3_LOG!"
@@ -414,21 +471,21 @@ rem ----------------------------------------------------------------------------
 rem Stage 4 (Optional): GT3 1-Lap AutoDrive (-WithGT3Lap)
 rem ----------------------------------------------------------------------------
 if "!WITH_GT3_LAP!"=="1" (
-    set "LAP_GT3_LOG=!LOG_DIR!\CheckFast_Lap_GT3.log"
+    set "LAP_GT3_LOG=!LOG_DIR!\CheckFast_Lap_GT3!TRACK_SUFFIX!.log"
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: GT3 1-Lap AI] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
         if "!WITH_GPU_LOCK!"=="1" (
-            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
         ) else (
-            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
         )
     ) else (
         if exist "!LAP_GT3_LOG!" del /f /q "!LAP_GT3_LOG!" >nul 2>&1
         if "!WITH_GPU_LOCK!"=="1" (
-            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
         ) else (
-            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourCar=GT3 -TourAILaps=1 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!LAP_GT3_LOG!"
         )
         if errorlevel 1 (
             call :fail_stage "GT3 1-Lap AI" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !LAP_GT3_LOG!"
@@ -447,21 +504,21 @@ rem ----------------------------------------------------------------------------
 rem Stage 5 (Optional): SU7 Scope Gate (-WithSU7) - Smoke + 2-Lap AutoDrive
 rem ----------------------------------------------------------------------------
 if "!WITH_SU7!"=="1" (
-    set "SMOKE_SU7_LOG=!LOG_DIR!\CheckFast_Smoke_SU7.log"
+    set "SMOKE_SU7_LOG=!LOG_DIR!\CheckFast_Smoke_SU7!TRACK_SUFFIX!.log"
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: SU7 Smoke] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
         if "!WITH_GPU_LOCK!"=="1" (
-            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
         ) else (
-            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
         )
     ) else (
         if exist "!SMOKE_SU7_LOG!" del /f /q "!SMOKE_SU7_LOG!" >nul 2>&1
         if "!WITH_GPU_LOCK!"=="1" (
-            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
         ) else (
-            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="!SMOKE_SU7_LOG!"
         )
         if errorlevel 1 (
             call :fail_stage "SU7 Smoke" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !SMOKE_SU7_LOG!"
@@ -475,21 +532,21 @@ if "!WITH_SU7!"=="1" (
     )
     call :end_stage "SU7 Smoke" "!STAGE_START_CS!"
 
-    set "AI_SU7_LOG=!LOG_DIR!\CheckFast_AutoDrive_SU7.log"
+    set "AI_SU7_LOG=!LOG_DIR!\CheckFast_AutoDrive_SU7!TRACK_SUFFIX!.log"
     call :now_cs STAGE_START_CS STAGE_START_STR
     echo [CheckFast] [Stage: SU7 2-Lap AI] START !STAGE_START_STR!
     if "!DRY_RUN!"=="1" (
         if "!WITH_GPU_LOCK!"=="1" (
-            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+            echo [CheckFast] [DryRun] powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
         ) else (
-            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+            echo [CheckFast] [DryRun] "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
         )
     ) else (
         if exist "!AI_SU7_LOG!" del /f /q "!AI_SU7_LOG!" >nul 2>&1
         if "!WITH_GPU_LOCK!"=="1" (
-            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+            powershell -NoProfile -ExecutionPolicy Bypass -File "!GPU_LOCK_SCRIPT!" -- "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
         ) else (
-            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout -TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
+            "!UE_CMD!" "!PROJECT_PATH!" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout !TRACK_CLI!-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="!AI_SU7_LOG!"
         )
         if errorlevel 1 (
             call :fail_stage "SU7 2-Lap AI" "!STAGE_START_CS!" "UnrealEditor-Cmd.exe exited non-zero - see !AI_SU7_LOG!"

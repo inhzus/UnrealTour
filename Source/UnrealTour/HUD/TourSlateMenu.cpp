@@ -35,9 +35,12 @@ void FPanel::Menu(const ATourDriver& Car) const
     HeaderBar(int(Car.MenuPage));
     const bool Track=Car.MenuPage==EPage::Track;
     const bool GT=Vehicle.bCombustion;
+    const auto& TrackEntry=GetTrack(M);
+    const double TrackSec1Frac=TourTrackRegistry::ById(TrackEntry.CircuitId).SectorFractions[0];
+    const FString TrackBanner=FString::Printf(TEXT("%s     /     %s"),*TrackEntry.CountryTag,*TrackEntry.LayoutTag);
     GlassBox(60,119,493,Home?177:Track?146:126,RGB(0x07101a,.68f),17);
-    Text(84,147,Track?TEXT("GREAT BRITAIN     /     GRAND PRIX"):GT?TEXT("LAMBORGHINI     /     GT3"):TEXT("XIAOMI     /     ELECTRIC"),13,Lime,412);
-    Text(84,194,Track?GetTrack(M).Name:GT?FString(TEXT("Huracán GT3")):FString(TEXT("SU7 Ultra")),40,Paper,379,false,"BoldItalic");
+    Text(84,147,Track?TrackBanner:GT?FString(TEXT("LAMBORGHINI     /     GT3")):FString(TEXT("XIAOMI     /     ELECTRIC")),13,Lime,412);
+    Text(84,194,Track?TrackEntry.Name:GT?FString(TEXT("Huracán GT3")):FString(TEXT("SU7 Ultra")),40,Paper,379,false,"BoldItalic");
     if (Track && Car.MenuStage)
         Text(84,239,Car.MenuStage->GetCircuitCameraCaption(),11,Mist,446);
     if (Home)
@@ -86,9 +89,12 @@ void FPanel::Menu(const ATourDriver& Car) const
     else
     {
         GlassBox(1190,123,350,305,Glass,18);
-        Map(1365,251,278);
+        Map(1365,251,278,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
         Box(1216,372,298,1,Rule);
-        Text(1365,399,TEXT("5.891 KM     /     18 TURNS     /     3 SECTORS"),12,Paper,306,true);
+        const FString StatsLine = TrackEntry.ElevationGainM >= 1.0
+            ? FString::Printf(TEXT("%.3f KM     /     %d TURNS     /     %.0f M ELEV"),TrackEntry.LengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM)
+            : FString::Printf(TEXT("%.3f KM     /     %d TURNS     /     %d SECTORS"),TrackEntry.LengthM*0.001,TrackEntry.CornerCount,TrackEntry.SectorCount);
+        Text(1365,399,StatsLine,12,Paper,306,true);
         GlassBox(60,658,602,51,Glass,25);
         for (int I=0;I<3;++I)
             Text(147+I*120,684,MapViewLabel(EMapView(I)),13,int(M.MapView)==I?Lime:Paper,112,true);
@@ -101,8 +107,8 @@ void FPanel::Menu(const ATourDriver& Car) const
         const FString DiffText=Solo?FString(TEXT("—")):CleanValue(TourSettings::ValueText(Car.Settings,TourSettings::ESettingId::AiDifficulty));
         if (Home)
         {
-            Map(132,776,96);
-            Text(208,757,GetTrack(M).Name,20,Focus==EFocus::Track?Lime:Paper,300);
+            Map(132,776,96,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
+            Text(208,757,TrackEntry.Name,20,Focus==EFocus::Track?Lime:Paper,300);
             Arrow(526,757,-1); Arrow(568,757,1);
             for (int I=0;I<2;++I)
             {
@@ -158,7 +164,7 @@ void FPanel::Menu(const ATourDriver& Car) const
         GlassBox(60,318,500,225,Glass,18);
         Text(85,356,Garage?TEXT("TECHNICAL DATA"):TEXT("CIRCUIT GUIDE"),14,Lime,438);
         Text(85,405,Garage?Vehicle.Drivetrain:GetVariation(M).Name,22,Paper,440);
-        Text(85,452,Garage?FString::Printf(TEXT("%.0f Nm   /   %.0f kg   /   0–100   %.2f s"),Vehicle.TorqueNm,Vehicle.MassKg,Vehicle.ZeroTo100S):MapViewDescription(M.MapView),15,Mist,445);
+        Text(85,452,Garage?FString::Printf(TEXT("%.0f Nm   /   %.0f kg   /   0–100   %.2f s"),Vehicle.TorqueNm,Vehicle.MassKg,Vehicle.ZeroTo100S):MapViewDescription(M.MapView,&TrackEntry),15,Mist,445);
         Text(85,503,Garage?Vehicle.CreditLine:GetVariation(M).Description,12,Mist,445);
     }
 }

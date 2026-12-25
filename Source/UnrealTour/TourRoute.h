@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Algo/BinarySearch.h"
+#include "Track/TourCircuitSurvey.h"
 
 namespace TourDrive
 {
@@ -18,33 +19,108 @@ namespace TourDrive
     {
         TArray<FVector2D> Points;
         TArray<double> Stations;
+        TArray<double> ElevationsCm;
+        TArray<double> Grades;
+        TArray<double> CambersRad;
+        TArray<double> VerticalCurvInvM;
         FBox2D Bounds = FBox2D(ForceInit);
         double Length = 0;
         double HalfWidth = 0;
+        double MinZCm = 0;
+        double MaxZCm = 0;
+        double OutOfWorldDropMarginCm = 300.0;
+        TSharedPtr<const TourCircuit::FTourCircuitSurvey> Survey;
 
         void Init(const TArray<FVector>& Samples, double Width)
         {
             HalfWidth = Width;
+            Survey.Reset();
             Points.Reset();
             Stations.Reset();
+            ElevationsCm.Reset();
+            Grades.Reset();
+            CambersRad.Reset();
+            VerticalCurvInvM.Reset();
             Length = 0;
+            MinZCm = 0;
+            MaxZCm = 0;
+            OutOfWorldDropMarginCm = 300.0;
             Bounds = FBox2D(ForceInit);
             for (const auto& Sample : Samples)
             {
                 const FVector2D P(Sample.X, Sample.Y);
                 if (!Points.IsEmpty() && Points.Last().Equals(P,.001)) continue;
                 Points.Add(P);
+                ElevationsCm.Add(Sample.Z);
                 Bounds += P;
             }
-            if (Points.Num() > 1 && Points[0].Equals(Points.Last(),.001)) Points.Pop();
+            if (Points.Num() > 1 && Points[0].Equals(Points.Last(),.001))
+            {
+                Points.Pop();
+                ElevationsCm.Pop();
+            }
             check(Points.Num() >= 3);
+            const int32 N = Points.Num();
+            MinZCm = ElevationsCm[0];
+            MaxZCm = ElevationsCm[0];
+            for (int32 I = 1; I < N; ++I)
+            {
+                MinZCm = FMath::Min(MinZCm, ElevationsCm[I]);
+                MaxZCm = FMath::Max(MaxZCm, ElevationsCm[I]);
+            }
             Points.Add(FVector2D(Points[0]));
+            const double FirstZ = ElevationsCm[0];
+            ElevationsCm.Add(FirstZ);
             Stations.Add(0.);
             for (int32 I=1; I<Points.Num(); ++I)
             {
                 Length += (Points[I]-Points[I-1]).Size();
                 Stations.Add(Length);
             }
+            Grades.SetNumZeroed(N);
+            CambersRad.SetNumZeroed(N);
+            VerticalCurvInvM.SetNumZeroed(N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                const int32 Prev = (I - 1 + N) % N;
+                const int32 Next = (I + 1) % N;
+                const double Ds = (Points[I] - Points[Prev]).Size() + (Points[Next] - Points[I]).Size();
+                Grades[I] = Ds > 1.e-3 ? (ElevationsCm[Next] - ElevationsCm[Prev]) / Ds : 0.;
+            }
+            const int32 CurvSpan = FMath::Clamp(N / 700, 1, 4);
+            const double AvgSpacingM = (Length / double(N)) * 0.01;
+            const double CurvDenomM = 2.0 * CurvSpan * AvgSpacingM;
+            if (CurvDenomM > 1.e-3)
+            {
+                for (int32 I = 0; I < N; ++I)
+                {
+                    const double T0 = FMath::Atan(Grades[(I - CurvSpan + N) % N]);
+                    const double T1 = FMath::Atan(Grades[(I + CurvSpan) % N]);
+                    VerticalCurvInvM[I] = (T1 - T0) / CurvDenomM;
+                }
+            }
+        }
+
+        void InitFromSurvey(const TSharedRef<const TourCircuit::FTourCircuitSurvey>& InSurvey)
+        {
+            Init(InSurvey->Line, InSurvey->NominalHalfWidthCm);
+            Survey = InSurvey;
+            MinZCm = InSurvey->MinZCm;
+            MaxZCm = InSurvey->MaxZCm;
+            OutOfWorldDropMarginCm = InSurvey->OutOfWorldDropMarginCm;
+            const int32 N = Points.Num() - 1;
+            if (InSurvey->CamberRad.Num() == N) CambersRad = InSurvey->CamberRad;
+            if (InSurvey->Grade.Num() == N) Grades = InSurvey->Grade;
+            if (InSurvey->VerticalCurvInvM.Num() == N) VerticalCurvInvM = InSurvey->VerticalCurvInvM;
+        }
+
+        bool HasNonZeroElevation() const { return (MaxZCm - MinZCm) > 1.0; }
+        double FallOutFloorZCm() const { return MinZCm - OutOfWorldDropMarginCm; }
+        double HalfWidthAtEdge(int32 Edge) const { return Survey.IsValid() ? Survey->Width(Edge) : HalfWidth; }
+        double WallAtEdge(int32 Edge, int32 Side) const { return Survey.IsValid() ? Survey->Wall(Edge, Side) : (HalfWidth + 750.0); }
+        double KerbAt(double StationCm, double SignedOffsetCm, double EdgeHalfWidthCm) const
+        {
+            return Survey.IsValid() ? Survey->KerbRumbleAt(StationCm, SignedOffsetCm, EdgeHalfWidthCm) : 0.0;
         }
 
         FVector2D At(double Along) const
@@ -52,6 +128,34 @@ namespace TourDrive
             const double D = FMath::Fmod(FMath::Fmod(Along,Length)+Length,Length);
             const int32 I = FMath::Clamp(Algo::UpperBound(Stations,D)-1,0,Stations.Num()-2);
             return FMath::Lerp(Points[I],Points[I+1],(D-Stations[I])/(Stations[I+1]-Stations[I]));
+        }
+
+        double ElevationAt(double Along) const
+        {
+            if (ElevationsCm.Num() < 2 || Length <= 1.e-6) return 0.0;
+            const double D = FMath::Fmod(FMath::Fmod(Along, Length) + Length, Length);
+            const int32 I = FMath::Clamp(Algo::UpperBound(Stations, D) - 1, 0, Stations.Num() - 2);
+            return FMath::Lerp(ElevationsCm[I], ElevationsCm[I + 1], (D - Stations[I]) / FMath::Max(1.e-6, Stations[I + 1] - Stations[I]));
+        }
+
+        double GradeAt(double Along) const
+        {
+            const int32 N = Grades.Num();
+            if (N < 1 || Length <= 1.e-6) return 0.0;
+            const double D = FMath::Fmod(FMath::Fmod(Along, Length) + Length, Length);
+            const int32 I = FMath::Clamp(Algo::UpperBound(Stations, D) - 1, 0, N - 1);
+            const double Span = FMath::Max(1.e-6, Stations[I + 1] - Stations[I]);
+            return FMath::Lerp(Grades[I], Grades[(I + 1) % N], FMath::Clamp((D - Stations[I]) / Span, 0.0, 1.0));
+        }
+
+        double CamberAt(double Along) const
+        {
+            const int32 N = CambersRad.Num();
+            if (N < 1 || Length <= 1.e-6) return 0.0;
+            const double D = FMath::Fmod(FMath::Fmod(Along, Length) + Length, Length);
+            const int32 I = FMath::Clamp(Algo::UpperBound(Stations, D) - 1, 0, N - 1);
+            const double Span = FMath::Max(1.e-6, Stations[I + 1] - Stations[I]);
+            return FMath::Lerp(CambersRad[I], CambersRad[(I + 1) % N], FMath::Clamp((D - Stations[I]) / Span, 0.0, 1.0));
         }
 
         FProjection Project(FVector2D P, int32 Near=INDEX_NONE) const

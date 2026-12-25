@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "ProceduralMeshComponent.h"
+#include "TourTrackRegistry.h"
 #include "TourTrack.generated.h"
 
 // UE 5.9 derives the Chaos cache key from the body and provider mesh ID.
@@ -29,14 +30,23 @@ class UNREALTOUR_API ATourTrack : public AActor
 
 public:
     ATourTrack();
+    void SetTrackId(TourTrackRegistry::ETourCircuitId InId);
+    TourTrackRegistry::ETourCircuitId GetTrackId() const { return TrackId; }
+    const TourTrackRegistry::FTourTrackDescriptor& GetDescriptor() const;
+    TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey() const;
+    FTransform GetStartGridTransform(double NormalUpCm = 51.0) const;
+    void BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Survey);
+
     bool TraceGround(FHitResult& Hit,const FVector& Start,double Length) const;
     // Toggle off-screen track mesh & cloud-shadow rendering while in the Main Menu.
     void SetTrackRenderingVisible(bool bVisible);
     // Uniform samples, beginning at the grid, without a duplicate endpoint.
     static void BuildCenterline(TArray<FVector>& OutPoints);
+    static void BuildCenterline(TArray<FVector>& OutPoints, TourTrackRegistry::ETourCircuitId Id);
     // Returns whether the car is between the edge lines. Phase advances by
     // two pi per lap, starting at the finish stripe, even in the infield.
     static bool ProjectOnCircuit(const FVector& Position, double& Phase);
+    static bool ProjectOnCircuit(const FVector& Position, double& Phase, TourTrackRegistry::ETourCircuitId Id);
     static constexpr double Radius = 10000.0;
     static constexpr double HalfWidth = 750.0;
 
@@ -55,6 +65,10 @@ protected:
     virtual void PostInitializeComponents() override;
 
 private:
+    TourTrackRegistry::ETourCircuitId TrackId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+    bool bTrackIdExplicit = false;
+    bool bFlatFallbackGroundEnabled = true;
+
     UPROPERTY()
     TObjectPtr<UBoxComponent> Ground;
 

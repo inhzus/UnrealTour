@@ -240,18 +240,36 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
 
 FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotSpec& Slot, double BaseZCm)
 {
-    if (Route.Length <= 0.)
-        return FTransform(FRotator::ZeroRotator, FVector(Slot.StationOffsetM * 100., Slot.LateralOffsetM * 100., BaseZCm));
-
     const double StationCm = Slot.StationOffsetM * 100.;
-    const FVector2D Center = Route.At(StationCm);
-    const FVector2D Ahead = Route.At(StationCm + 250.);
-    const FVector2D Behind = Route.At(StationCm - 250.);
-    const FVector2D Tangent = (Ahead - Behind).GetSafeNormal();
-    const FVector2D Right(-Tangent.Y, Tangent.X);
-    const FVector2D Pos2D = Center + Right * (Slot.LateralOffsetM * 100.);
-    const FRotator Facing = FVector(Tangent.X, Tangent.Y, 0.).Rotation();
-    return FTransform(Facing, FVector(Pos2D.X, Pos2D.Y, BaseZCm));
+    const double LateralCm = Slot.LateralOffsetM * 100.;
+    if (Route.Length <= 0.)
+        return FTransform(FRotator::ZeroRotator, FVector(StationCm, LateralCm, BaseZCm));
+
+    if (Route.Survey.IsValid())
+        return Route.Survey->TransformAtStationCm(StationCm, LateralCm, BaseZCm);
+
+    const FVector2D Center2D = Route.At(StationCm);
+    const FVector2D Ahead2D = Route.At(StationCm + 250.);
+    const FVector2D Behind2D = Route.At(StationCm - 250.);
+    const double CenterZ = Route.ElevationAt(StationCm);
+    const double AheadZ = Route.ElevationAt(StationCm + 250.);
+    const double BehindZ = Route.ElevationAt(StationCm - 250.);
+    const FVector Fwd3D = FVector(Ahead2D.X - Behind2D.X, Ahead2D.Y - Behind2D.Y, AheadZ - BehindZ).GetSafeNormal();
+    const FVector FlatRight = (FVector::UpVector ^ Fwd3D).GetSafeNormal();
+    const FVector FlatUp = (Fwd3D ^ FlatRight).GetSafeNormal();
+    const double Camber = Route.CamberAt(StationCm);
+    FVector Right3D = FlatRight;
+    FVector Up3D = FlatUp;
+    if (FMath::Abs(Camber) >= 1.e-7)
+    {
+        const double C = FMath::Cos(Camber);
+        const double S = FMath::Sin(Camber);
+        Right3D = (FlatRight * C - FlatUp * S).GetSafeNormal();
+        Up3D = (FlatUp * C + FlatRight * S).GetSafeNormal();
+    }
+    const FVector WorldPos = FVector(Center2D.X, Center2D.Y, CenterZ) + Right3D * LateralCm + Up3D * BaseZCm;
+    const FRotator Facing = FRotationMatrix::MakeFromXZ(Fwd3D, Up3D).Rotator();
+    return FTransform(Facing, WorldPos);
 }
 
 void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,

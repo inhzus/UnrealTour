@@ -195,16 +195,21 @@ namespace TourMenu
     {
         Out = FTrackVisualData();
         Out.TrackId = Entry.Id;
-        if (!Entry.Id.Equals(TEXT("silverstone-2024-gp"), ESearchCase::IgnoreCase)) return false;
+        const TourTrackRegistry::FTourTrackDescriptor* Desc = TourTrackRegistry::Find(Entry.Id);
+        if (!Desc) return false;
 
-        const TourCircuit::FLayout Course;
-        const int32 N = Course.Line.Num();
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey =
+            TourTrackRegistry::GetSurvey(Desc->CircuitId);
+        const int32 N = Survey->Line.Num();
         if (N < 3) return false;
+        Out.SectorFractions[0] = Desc->SectorFractions[0];
+        Out.SectorFractions[1] = Desc->SectorFractions[1];
+
         FVector2D Min(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
         FVector2D Max(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
         for (int32 I = 0; I < N; ++I)
         {
-            const FVector2D P(Course.Line[I].X, Course.Line[I].Y);
+            const FVector2D P(Survey->Line[I].X, Survey->Line[I].Y);
             Min = FVector2D(FMath::Min(Min.X, P.X), FMath::Min(Min.Y, P.Y));
             Max = FVector2D(FMath::Max(Max.X, P.X), FMath::Max(Max.Y, P.Y));
         }
@@ -218,14 +223,14 @@ namespace TourMenu
         FVector2D DisplayMax(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
         for (int32 I = 0; I < N; ++I)
         {
-            const FVector2D Real(Course.Line[I].X, Course.Line[I].Y);
+            const FVector2D Real(Survey->Line[I].X, Survey->Line[I].Y);
             const FVector2D P = (Real - Mid) * MapDisplayScale;
             Out.Points[I] = P;
-            Out.RealHalfWidthM[I] = Course.Width(I) * 0.01;
-            Out.HalfWidths[I] = Course.Width(I) * MapDisplayScale * MapWidthExaggeration;
+            Out.RealHalfWidthM[I] = Survey->Width(I) * 0.01;
+            Out.HalfWidths[I] = Survey->Width(I) * MapDisplayScale * MapWidthExaggeration;
             DisplayMin = FVector2D(FMath::Min(DisplayMin.X, P.X), FMath::Min(DisplayMin.Y, P.Y));
             DisplayMax = FVector2D(FMath::Max(DisplayMax.X, P.X), FMath::Max(DisplayMax.Y, P.Y));
-            RealLengthCm += FVector2D::Distance(Real, FVector2D(Course.Line[(I + 1) % N].X, Course.Line[(I + 1) % N].Y));
+            RealLengthCm += FVector2D::Distance(Real, FVector2D(Survey->Line[(I + 1) % N].X, Survey->Line[(I + 1) % N].Y));
         }
         Out.BoundsMin = DisplayMin;
         Out.BoundsMax = DisplayMax;
@@ -236,22 +241,22 @@ namespace TourMenu
         Out.Length = DisplayLength;
 
         Out.Bends.Reset();
-        for (int32 B = 0; B < Course.Bends.Num(); ++B)
+        for (int32 B = 0; B < Survey->Bends.Num(); ++B)
         {
-            const TourCircuit::FBend& Bend = Course.Bends[B];
+            const TourCircuit::FBendSpec& Bend = Survey->Bends[B];
             FTrackBendVisual Visual;
             Visual.Label = Entry.BendLabels.IsValidIndex(B) ? Entry.BendLabels[B] : FString::Printf(TEXT("T%02d"), B + 1);
-            Visual.Entry = Bend.Entry * MapDisplayScale;
-            Visual.Exit = Bend.Exit * MapDisplayScale;
-            Visual.SignedAngle = Bend.SignedAngle;
-            Visual.bRight = Bend.SignedAngle > 0.;
-            Visual.StartIndex = FMath::Clamp(Course.Sample(Bend.Entry), 0, N - 1);
-            Visual.EndIndex = FMath::Clamp(Course.Sample(Bend.Exit), 0, N - 1);
+            Visual.Entry = Bend.EntryCm * MapDisplayScale;
+            Visual.Exit = Bend.ExitCm * MapDisplayScale;
+            Visual.SignedAngle = Bend.SignedAngleRad;
+            Visual.bRight = Bend.SignedAngleRad > 0.;
+            Visual.StartIndex = FMath::Clamp(Survey->SampleIndex(Bend.EntryCm), 0, N - 1);
+            Visual.EndIndex = FMath::Clamp(Survey->SampleIndex(Bend.ExitCm), 0, N - 1);
             double Peak = -1.;
             Visual.ApexIndex = (Visual.StartIndex + Visual.EndIndex) / 2;
             for (int32 I = Visual.StartIndex; I <= Visual.EndIndex; ++I)
             {
-                const double K = (Course.Along(I + 4) - Course.Along(I - 4)).Size() / (8. * Course.Spacing);
+                const double K = (Survey->Along(I + 4) - Survey->Along(I - 4)).Size() / (8. * Survey->SpacingCm);
                 if (K > Peak)
                 {
                     Peak = K;

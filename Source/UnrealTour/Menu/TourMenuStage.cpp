@@ -287,6 +287,7 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
     View = State.MapView;
 
     const TourMenu::FTrackEntry& TrackEntry = TourMenu::GetTrack(State);
+    ActiveCircuitId = TrackEntry.CircuitId;
     if (BuiltTrackId != TrackEntry.Id || BuiltVariation != State.Variation)
     {
         TourMenu::FTrackVisualData Visual;
@@ -314,56 +315,20 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
 
 void ATourMenuStage::TickCamera(float Dt)
 {
-    // Circuit Select live perspective hero camera over the real upgraded Silverstone venue.
-    FVector TargetCircuitLoc;
-    FRotator TargetCircuitRot;
-    float TargetCircuitFov = 48.f;
+    // Circuit Select live perspective hero camera driven by the active circuit descriptor.
+    const int32 ViewIdx = TourMenu::WrapIndex(int32(View), int32(TourMenu::EMapView::Count));
+    const TourTrackRegistry::FShowcaseCameraPreset& Cam =
+        TourTrackRegistry::ById(ActiveCircuitId).ShowcaseCameras[ViewIdx];
     const double T = StageClock;
-    switch (View)
-    {
-        case TourMenu::EMapView::TopDown:
-        {
-            const FVector Target(34000., 14000., 0.);
-            const double Az = FMath::DegreesToRadians(-132. + 14. * FMath::Sin(T * 0.14));
-            const double Dist = 104000.;
-            const double Alt = 60000.;
-            TargetCircuitLoc = Target + FVector(FMath::Cos(Az) * Dist, FMath::Sin(Az) * Dist, Alt);
-            const FVector Forward = (Target - TargetCircuitLoc).GetSafeNormal();
-            const FVector Right = (FVector::UpVector ^ Forward).GetSafeNormal();
-            const FVector FramedTarget = Target - Right * 16500. + FVector(0., 0., -1500.);
-            TargetCircuitRot = FRotationMatrix::MakeFromX(FramedTarget - TargetCircuitLoc).Rotator();
-            TargetCircuitFov = 50.f;
-            break;
-        }
-        case TourMenu::EMapView::Cinematic:
-        {
-            const FVector Target(76000., 31500., 550.);
-            const double Az = FMath::DegreesToRadians(32. + 22. * FMath::Sin(T * 0.18));
-            const double Dist = 24500.;
-            const double Alt = 4600. + 600. * FMath::Sin(T * 0.25);
-            TargetCircuitLoc = Target + FVector(FMath::Cos(Az) * Dist, FMath::Sin(Az) * Dist, Alt);
-            const FVector Forward = (Target - TargetCircuitLoc).GetSafeNormal();
-            const FVector Right = (FVector::UpVector ^ Forward).GetSafeNormal();
-            const FVector FramedTarget = Target - Right * 4400. + FVector(0., 0., 250.);
-            TargetCircuitRot = FRotationMatrix::MakeFromX(FramedTarget - TargetCircuitLoc).Rotator();
-            TargetCircuitFov = 42.f;
-            break;
-        }
-        default: // Orbit: Hero Wing, Hamilton Straight & International Paddock showcase
-        {
-            const FVector Target(7500., -3500., 900.);
-            const double Az = FMath::DegreesToRadians(-146. + 20. * FMath::Sin(T * 0.16));
-            const double Dist = 29500.;
-            const double Alt = 7800. + 800. * FMath::Sin(T * 0.22);
-            TargetCircuitLoc = Target + FVector(FMath::Cos(Az) * Dist, FMath::Sin(Az) * Dist, Alt);
-            const FVector Forward = (Target - TargetCircuitLoc).GetSafeNormal();
-            const FVector Right = (FVector::UpVector ^ Forward).GetSafeNormal();
-            const FVector FramedTarget = Target - Right * 5600. + FVector(0., 0., 400.);
-            TargetCircuitRot = FRotationMatrix::MakeFromX(FramedTarget - TargetCircuitLoc).Rotator();
-            TargetCircuitFov = 46.f;
-            break;
-        }
-    }
+    const FVector Target = Cam.TargetCm;
+    const double Az = FMath::DegreesToRadians(Cam.AzimuthBaseDeg + Cam.AzimuthSwingDeg * FMath::Sin(T * Cam.AzimuthFreqRadS));
+    const double Alt = Cam.AltitudeCm + Cam.AltitudeSwingCm * FMath::Sin(T * Cam.AltitudeFreqRadS);
+    const FVector TargetCircuitLoc = Target + FVector(FMath::Cos(Az) * Cam.DistanceCm, FMath::Sin(Az) * Cam.DistanceCm, Alt);
+    const FVector Forward = (Target - TargetCircuitLoc).GetSafeNormal();
+    const FVector Right = (FVector::UpVector ^ Forward).GetSafeNormal();
+    const FVector FramedTarget = Target - Right * Cam.RightFrameBiasCm + FVector(0., 0., Cam.TargetZBiasCm);
+    const FRotator TargetCircuitRot = FRotationMatrix::MakeFromX(FramedTarget - TargetCircuitLoc).Rotator();
+    const float TargetCircuitFov = Cam.FovDeg;
 
     const bool bSnap = GIsAutomationTesting || FParse::Param(FCommandLine::Get(), TEXT("TourMenuCapture"));
     if (!bCircuitCameraInit || bSnap)
@@ -409,10 +374,7 @@ void ATourMenuStage::GetCircuitCameraView(float AspectRatio, FVector& OutLocatio
 
 FString ATourMenuStage::GetCircuitCameraCaption() const
 {
-    switch (View)
-    {
-        case TourMenu::EMapView::TopDown:   return TEXT("HELICOPTER OVERVIEW  /  SILVERSTONE GP VENUE");
-        case TourMenu::EMapView::Cinematic: return TEXT("TRACKSIDE SWEEP  /  MAGGOTTS & BECKETTS");
-        default:                            return TEXT("HERO AERIAL  /  HAMILTON STRAIGHT & THE WING");
-    }
+    const int32 ViewIdx = TourMenu::WrapIndex(int32(View), int32(TourMenu::EMapView::Count));
+    const TCHAR* Caption = TourTrackRegistry::ById(ActiveCircuitId).ShowcaseCameras[ViewIdx].Caption;
+    return (Caption && *Caption) ? FString(Caption) : FString();
 }

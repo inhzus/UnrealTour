@@ -1,0 +1,145 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "TourCircuitSurvey.h"
+
+class ATourTrack;
+
+namespace TourTrackRegistry
+{
+    enum class ETourCircuitId : uint8
+    {
+        SilverstoneGP = 0,
+        SpaFrancorchamps = 1,
+        Count
+    };
+
+    using FTourTrackId = ETourCircuitId;
+
+    // Main-menu live 3D showcase camera preset (Orbit / TopDown / Cinematic).
+    struct FShowcaseCameraPreset
+    {
+        FVector TargetCm = FVector::ZeroVector;
+        double AzimuthBaseDeg = 0.0;
+        double AzimuthSwingDeg = 18.0;
+        double AzimuthFreqRadS = 0.16;
+        double DistanceCm = 30000.0;
+        double AltitudeCm = 8000.0;
+        double AltitudeSwingCm = 600.0;
+        double AltitudeFreqRadS = 0.22;
+        double RightFrameBiasCm = 5000.0;
+        double TargetZBiasCm = 300.0;
+        float FovDeg = 46.f;
+        const TCHAR* Caption = TEXT("");
+        const TCHAR* ShortDescription = TEXT("");
+    };
+
+    // Per-circuit world atmosphere preset (consumed by FTourLookDev).
+    struct FAtmospherePreset
+    {
+        float SunPitchDeg = -31.f;
+        float SunYawDeg = 134.f;
+        float SunIntensityLux = 10.5f;
+        FLinearColor SunTint = FLinearColor(1.0f, 0.96f, 0.90f);
+        float FogDensity = 0.0018f;
+        float FogHeightFalloff = 0.22f;
+        float CloudCoverage = 0.42f;
+        float SkyIntensity = 1.0f;
+    };
+
+    // Heavy-corner AI telemetry benchmark zone (replaces Silverstone-only zone bounds).
+    struct FTelemetryCornerZone
+    {
+        const TCHAR* Label = TEXT("");
+        double BrakeWindowStartM = 0.0;
+        double BrakeWindowEndM = 0.0;
+        double ApexWindowStartM = 0.0;
+        double ApexWindowEndM = 0.0;
+        double ExitWindowStartM = 0.0;
+        double ExitWindowEndM = 0.0;
+    };
+
+    // Automated photo-audit camera viewpoint (generalizes -TourSilverstone / -TourCircuitPhotos).
+    struct FPhotoAuditView
+    {
+        const TCHAR* ShotName = TEXT("");
+        double StationM = 0.0;
+        double YawOffsetDeg = 0.0;
+        double PitchDeg = 18.0;
+        double RangeCm = 4000.0;
+        float FovDeg = 70.f;
+        bool bOverview = false;
+    };
+
+    struct FTourTrackDescriptor
+    {
+        ETourCircuitId CircuitId = ETourCircuitId::SilverstoneGP;
+        FName TrackId = NAME_None;
+        const TCHAR* DisplayName = TEXT("");
+        const TCHAR* ShortName = TEXT("");
+        const TCHAR* CountryTag = TEXT("");
+        const TCHAR* Region = TEXT("");
+        const TCHAR* LayoutId = TEXT("");
+        const TCHAR* LayoutName = TEXT("");
+        const TCHAR* LayoutTag = TEXT("");
+        const TCHAR* LayoutDescription = TEXT("");
+        const TCHAR* Direction = TEXT("Clockwise");
+        const TCHAR* Description = TEXT("");
+        const TCHAR* LayoutSource = TEXT("");
+        TArray<FString> Aliases;
+
+        double LengthM = 0.0;
+        double ElevationGainM = 0.0;
+        int32 CornerCount = 0;
+        int32 SectorCount = 3;
+        double SectorFractions[2] = {178.0 / 600.0, 419.0 / 600.0};
+        bool bExposedInMenu = true;
+        bool bUseRealElevationInDiorama = false;
+
+        const TCHAR* ContentBinDir = TEXT("");
+        const TCHAR* ContentTrackRoot = TEXT("");
+        const TCHAR* AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
+        const TCHAR* VergeMaterial = TEXT("/Game/Track/M_Verge.M_Verge");
+        const TCHAR* WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+
+        TourCircuit::FKerbStyle KerbStyle;
+        FAtmospherePreset Atmosphere;
+        FShowcaseCameraPreset ShowcaseCameras[3]; // [0]=Orbit, [1]=TopDown, [2]=Cinematic
+        TArray<FString> CornerNames;
+        TArray<FString> BendLabels;
+        FTelemetryCornerZone TelemetryZones[3];
+        TArray<FPhotoAuditView> PhotoAuditViews;
+        double MinimapAspectBias = 1.48;
+
+        TFunction<TSharedRef<const TourCircuit::FTourCircuitSurvey>()> BuildSurvey;
+        TFunction<void(ATourTrack&, const TourCircuit::FTourCircuitSurvey&)> BuildWorldTrack;
+    };
+
+    struct UNREALTOUR_API FTourTrackRegistry
+    {
+        static const TArray<FTourTrackDescriptor>& All();
+        static TArray<const FTourTrackDescriptor*> MenuTracks();
+        static FString NormalizeId(const FString& Raw);
+        static const FTourTrackDescriptor* Find(const FString& IdOrAlias);
+        static const FTourTrackDescriptor* FindById(ETourCircuitId Id);
+        static const FTourTrackDescriptor& ById(ETourCircuitId Id);
+        // Resolves CLI priority: -TourTrack= > -Track= > SilverstoneGP default.
+        static const FTourTrackDescriptor& SelectedFromCommandLine();
+        static TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey(ETourCircuitId Id);
+    };
+
+    // Free-function facade matching TourVehicleRegistry & RFC-MultiTrack-And-Spa conventions.
+    UNREALTOUR_API const TArray<FTourTrackDescriptor>& All();
+    UNREALTOUR_API TArray<const FTourTrackDescriptor*> MenuTracks();
+    UNREALTOUR_API FString NormalizeId(const FString& Raw);
+    UNREALTOUR_API const FTourTrackDescriptor* Find(const FString& IdOrAlias);
+    UNREALTOUR_API const FTourTrackDescriptor* FindById(ETourCircuitId Id);
+    UNREALTOUR_API const FTourTrackDescriptor& ById(ETourCircuitId Id);
+    UNREALTOUR_API const FTourTrackDescriptor& SelectedFromCommandLine();
+    UNREALTOUR_API TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey(ETourCircuitId Id);
+}
+
+using ETourCircuitId = TourTrackRegistry::ETourCircuitId;
+using FTourTrackId = TourTrackRegistry::FTourTrackId;
+using FTourTrackDescriptor = TourTrackRegistry::FTourTrackDescriptor;
+using FTourTrackRegistry = TourTrackRegistry::FTourTrackRegistry;

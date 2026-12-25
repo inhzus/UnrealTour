@@ -163,13 +163,34 @@ void ATourTrack::SetTrackRenderingVisible(bool bVisible)
     }
 }
 
+void ATourTrack::SetTrackId(TourTrackRegistry::ETourCircuitId InId)
+{
+    TrackId = InId;
+    bTrackIdExplicit = true;
+}
+
+const TourTrackRegistry::FTourTrackDescriptor& ATourTrack::GetDescriptor() const
+{
+    return TourTrackRegistry::ById(TrackId);
+}
+
+TSharedRef<const TourCircuit::FTourCircuitSurvey> ATourTrack::GetSurvey() const
+{
+    return TourTrackRegistry::GetSurvey(TrackId);
+}
+
+FTransform ATourTrack::GetStartGridTransform(double NormalUpCm) const
+{
+    return GetSurvey()->TransformAtStationCm(0.0, 0.0, NormalUpCm);
+}
+
 bool ATourTrack::TraceGround(FHitResult& Hit,const FVector& Start,double Length) const
 {
     const FVector End=Start-FVector(0,0,Length);
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TourSuspension),true);
     // Restrict suspension to driveable components. Armco still blocks the chassis.
     if (LandscapeMesh->LineTraceComponent(Hit,Start,End,Query) ||
-        Ground->LineTraceComponent(Hit,Start,End,Query))
+        (bFlatFallbackGroundEnabled && Ground && Ground->LineTraceComponent(Hit,Start,End,Query)))
         return !Hit.bStartPenetrating && Hit.ImpactNormal.Z>.7;
     return false;
 }
@@ -177,14 +198,47 @@ bool ATourTrack::TraceGround(FHitResult& Hit,const FVector& Start,double Length)
 void ATourTrack::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
-    using namespace TourCircuit;
-    const FLayout Course;
+    if (!bTrackIdExplicit)
+        TrackId = TourTrackRegistry::SelectedFromCommandLine().CircuitId;
+    const TourTrackRegistry::FTourTrackDescriptor& Desc = GetDescriptor();
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = GetSurvey();
+
+    const bool bStraightMode = FParse::Param(FCommandLine::Get(), TEXT("TourStraight"));
+    bFlatFallbackGroundEnabled = bStraightMode || Survey->bHasFlatFallbackGround;
+    if (Ground)
+    {
+        if (!bStraightMode)
+        {
+            if (bFlatFallbackGroundEnabled && Survey->GroundFallbackBoundsCm.bIsValid)
+            {
+                const FVector2D Center = Survey->GroundFallbackBoundsCm.GetCenter();
+                const FVector2D Extent = Survey->GroundFallbackBoundsCm.GetExtent();
+                const FVector TargetExtent(Extent.X, Extent.Y, 100.0);
+                const FVector TargetLoc(Center.X, Center.Y, Survey->FieldHeightCm - 100.0);
+                if (!Ground->GetUnscaledBoxExtent().Equals(TargetExtent, 1.0) ||
+                    !Ground->GetRelativeLocation().Equals(TargetLoc, 1.0))
+                {
+                    Ground->SetMobility(EComponentMobility::Movable);
+                    Ground->SetBoxExtent(TargetExtent, false);
+                    Ground->SetRelativeLocation(TargetLoc);
+                    Ground->SetMobility(EComponentMobility::Static);
+                }
+                Ground->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+            }
+            else if (!bFlatFallbackGroundEnabled)
+            {
+                // 3D undulating circuits (e.g. Spa) rely on full-coverage 3D LandscapeMesh collision.
+                Ground->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            }
+        }
+    }
+
     int32 Sample=0;
     if (FParse::Param(FCommandLine::Get(),TEXT("TourPhoto")) &&
-        FParse::Value(FCommandLine::Get(),TEXT("Sample="),Sample) && Course.Line.IsValidIndex(Sample))
+        FParse::Value(FCommandLine::Get(),TEXT("Sample="),Sample) && Survey->Line.IsValidIndex(Sample))
     {
-        const FVector Position=Course.At(Sample)+FVector(0,0,51);
-        const FRotator Heading=Course.Along(Sample).Rotation();
+        const FVector Position=Survey->Offset(Sample, 0.0, 51.0);
+        const FRotator Heading=Survey->Along(Sample).Rotation();
         FTimerHandle ReviewTimer;
         GetWorld()->GetTimerManager().SetTimer(ReviewTimer, FTimerDelegate::CreateWeakLambda(this,[this,Position,Heading]()
         {
@@ -193,6 +247,17 @@ void ATourTrack::PostInitializeComponents()
                 PC->GetPawn()->SetActorLocationAndRotation(Position,Heading,false,nullptr,ETeleportType::TeleportPhysics);
         }),.5f,false);
     }
+
+    if (Desc.BuildWorldTrack)
+        Desc.BuildWorldTrack(*this, *Survey);
+    else
+        BuildSilverstoneWorld(*Survey);
+}
+
+void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*Survey*/)
+{
+    using namespace TourCircuit;
+    const FLayout Course;
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)
         Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));

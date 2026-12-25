@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+namespace TourCircuit { struct FTourCircuitSurvey; }
+
 struct FTourLookInput
 {
     enum class EGlance : uint8 { None, Left, Right, Rear };
@@ -104,6 +106,7 @@ struct FTourChaseCamera
     void Update(double Dt, const FVector& VelocityMps, double Heading, double YawRateDeg, double Kerb,
                 const FTourLookInput& Look={});
     static double KerbAt(double Station, double SignedOffset, double HalfWidth);
+    static double KerbAt(const TourCircuit::FTourCircuitSurvey& Survey, double Station, double SignedOffset, double HalfWidth);
 
 private:
     struct FSpring

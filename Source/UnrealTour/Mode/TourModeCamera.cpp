@@ -21,13 +21,12 @@ namespace TourModeCameraInternal
     void ClearFence(FTourChaseCamera& Rig, const TourDrive::FRoute& Route, int32 Near,
                     const FVector2D& Car, double Heading)
     {
-        static const TourCircuit::FLayout Course;
         const FVector2D Boom = FVector2D(Rig.Offset).GetRotated(Heading);
         const auto End = Route.Project(Car + Boom, Near);
         const FVector2D Right(-End.Tangent.Y, End.Tangent.X);
         const double Across = Boom | Right;
         const int32 Side = Across > 0 ? 1 : 0;
-        const double Room = Course.Wall(End.Edge, Side) - 90.
+        const double Room = Route.WallAtEdge(End.Edge, Side) - 90.
             - FMath::Sign(Across) * ((Car - End.Point) | Right);
         if (FMath::Abs(Across) <= FMath::Max(1., Room)) return;
         const double Scale = FMath::Clamp(Room / FMath::Abs(Across), .30, 1.);

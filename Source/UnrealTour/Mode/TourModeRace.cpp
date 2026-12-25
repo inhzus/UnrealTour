@@ -81,6 +81,11 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     bUltra = Body && (bGT3 || ((&Body->Layout() == &SU7Layout) && !bLegacy));
     Instruments.ResetRun();
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
+    if (IsValid(Circuit))
+    {
+        const auto& ActiveDesc = Circuit->GetDescriptor();
+        Instruments.ConfigureSectorFractions(ActiveDesc.SectorFractions[0], ActiveDesc.SectorFractions[1]);
+    }
     LastSoundFrame = {};
     LastSoundFrame.Profile = bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
     LastSoundFrame.RedlineRpm = Instruments.DisplayRedline;
@@ -394,7 +399,7 @@ void ATourDriver::TickParticipantCar(float Dt)
         StalledSeconds = 0.;
     }
     else StalledSeconds += Dt;
-    if (!Lap.bValid || Position.Z < -300. || StalledSeconds > 5.)
+    if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
     {
         if (!bRecovering)
             UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] recovery station=%.1f m error=%.2f m stalled=%.2f s"),

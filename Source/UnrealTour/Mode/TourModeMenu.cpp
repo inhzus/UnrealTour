@@ -56,6 +56,7 @@ void ATourDriver::SyncMenuStage(bool bSave)
 {
     MenuPreviewAt = Menu.Clock;
     if (TourMenu::GetVehicle(Menu).Paints.IsEmpty() || TourMenu::GetTrack(Menu).Variations.IsEmpty()) return;
+    EnsureActiveTrack(TourMenu::GetTrack(Menu).CircuitId);
     if (MenuStage) MenuStage->ApplyState(Menu);
     if (bSave && MenuPage == TourMenu::EPage::Home && !bMenuNoSave) TourMenu::SaveMenuState(Menu, MenuSettingsCommand);
 }
@@ -227,10 +228,14 @@ void ATourDriver::StartDriveFromMenu()
     Camera->SetAbsolute(false, true, false);
     MenuTrackShowcaseState.Reset();
     FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
+    EnsureActiveTrack(TourMenu::GetTrack(Menu).CircuitId);
     if (Circuit) Circuit->SetTrackRenderingVisible(true);
     FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
     bInputReady = false;
-    SetActorLocationAndRotation(TourModeInternal::GridOrigin, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+    const FTransform StartTx = IsValid(Circuit)
+        ? Circuit->GetStartGridTransform(51.0)
+        : FTransform(TourModeInternal::GridOrigin);
+    SetActorLocationAndRotation(StartTx.GetLocation(), StartTx.GetRotation().Rotator(), false, nullptr, ETeleportType::TeleportPhysics);
     Chassis->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);

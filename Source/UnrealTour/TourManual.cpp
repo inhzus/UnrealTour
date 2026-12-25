@@ -242,19 +242,29 @@ void ATourDriver::RecordManual(const TCHAR* Event,float Dt,int32 Contacts,double
     const FTransform Pose=Deferred ? ManualLog.At : GetActorTransform();
     const FVector2D Pos(Pose.GetLocation());
     const auto Road=Route.Project(Pos);
-    const auto& Turns=TourDrive::Turns();
-    int32 Index=0;
-    while (Index<Turns.Num() && Road.Along>Turns[Index].Exit) ++Index;
+    int32 TurnCount = 1;
+    int32 Index = 0;
+    if (Route.Survey.IsValid() && !Route.Survey->Bends.IsEmpty())
+    {
+        TurnCount = Route.Survey->Bends.Num();
+        while (Index < TurnCount && Road.Along > Route.Survey->Bends[Index].ExitCm) ++Index;
+    }
+    else
+    {
+        const auto& Turns=TourDrive::Turns();
+        TurnCount = FMath::Max(1, Turns.Num());
+        while (Index<Turns.Num() && Road.Along>Turns[Index].Exit) ++Index;
+    }
     const double Across=FVector2D::CrossProduct(Road.Tangent,Pos-Road.Point);
     double Gap=1.e6;
     for (double X : {-244.,244.})
         for (double Y : {-98.,98.})
         {
             const auto Corner=Route.Project(FVector2D(Pose.TransformPosition(FVector(X,Y,0))),Road.Edge);
-            Gap=FMath::Min(Gap,TourCircuit::FLayout::Width(Corner.Edge)-Corner.Distance);
+            Gap=FMath::Min(Gap,Route.HalfWidthAtEdge(Corner.Edge)-Corner.Distance);
         }
     ManualLog.Write(FString::Printf(TEXT("%s,%s,%.5f,%.3f,%d,%d,%.3f,%.3f,%.3f,%.2f,%.7f,%.7f,%.4f,%.4f,%.4f,%.3f,%.3f,%d,%.1f,%.1f,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%d,%.2f,%.2f,%d,%.3f,%.3f,%.3f\n"),
-        *ManualLog.Scenario,Event,Time,Dt*1000.,int32(FApp::HasFocus()),Index%Turns.Num()+1,Road.Along*.01,
+        *ManualLog.Scenario,Event,Time,Dt*1000.,int32(FApp::HasFocus()),Index%TurnCount+1,Road.Along*.01,
         Across*.01,Gap*.01,Speed,ThrottleInput,BrakeInput,SteeringInput,ManualLimit,Steer,
         Deferred ? ManualLog.YawRate : Chassis->GetPhysicsAngularVelocityInDegrees().Z,FMath::RadiansToDegrees(Slip),Contacts,
         Powertrain.DriveN,Powertrain.BrakeN,GripScale,Lap.Count,int32(Lap.bValid),ManualLog.Hits,ManualLog.Resets,

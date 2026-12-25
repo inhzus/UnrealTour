@@ -1178,16 +1178,16 @@ void ATourDriver::Tick(float Dt)
     if (!GIsEditor && FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot")))
     {
         static int32 ShotStage=-1;
-        const int32 Stage=FMath::Clamp(int32((Time-0.8)/1.0),0,6);
+        const int32 Stage=FMath::Clamp(int32((Time-0.8)/1.0),0,7);
         if (Time>=0.8 && ShotStage!=Stage)
         {
-            if (Stage<6)
+            if (Stage<7)
             {
                 if (!SettingsMenu.bOpen) OpenSettings();
                 SettingsMenu.Category=Stage;
                 SettingsMenu.Selection=0;
                 static const TCHAR* Names[]={TEXT("physics"),TEXT("driving"),TEXT("camera-display"),TEXT("audio"),
-                    TEXT("controls"),TEXT("system")};
+                    TEXT("controls"),TEXT("system"),TEXT("credits")};
                 const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings");
                 IFileManager::Get().MakeDirectory(*Dir,true);
                 const FString ShotPath=Dir/(FString(TEXT("settings-"))+Names[Stage]+TEXT(".png"));
@@ -1196,7 +1196,7 @@ void ATourDriver::Tick(float Dt)
             }
             ShotStage=Stage;
         }
-        if (Time>7.6)
+        if (Time>8.6)
         {
             SettingsMenu.Close();
             FPlatformMisc::RequestExit(false);

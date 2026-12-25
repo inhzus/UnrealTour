@@ -291,6 +291,18 @@ namespace
             Spoke(-PI/2.f,69,82,AccentBright,4.5f);
             U.Text(TEXT("STEERING INPUT"),X,Y+94,10,Soft,BoldFace,true);
             break;
+        case TourSettings::ECategory::Credits:
+            // Precision CC BY 4.0 attribution emblem wireframe
+            Ring(78,WireDim,1.4f); Ring(66,Cyan,1.8f,-.9f,4.5f); Ring(52,Wire,1.4f); Ring(36,Accent,2.f);
+            for (int I=0;I<12;++I)
+            {
+                const float A=I*PI/6.f;
+                Spoke(A,56,64,I%3==0?AccentBright:WireDim,I%3==0?2.2f:1.2f);
+            }
+            U.Text(TEXT("CC"),X,Y-4,22,Paper,DisplayFace,true);
+            U.Text(TEXT("BY 4.0"),X,Y+18,11,AccentBright,BoldFace,true);
+            U.Text(TEXT("ATTRIBUTIONS"),X,Y+94,10,Soft,BoldFace,true);
+            break;
         default:
             // System profile matrix
             for (int I=-1;I<=1;++I)
@@ -326,9 +338,9 @@ namespace
             X=(X-W*.5f)/Scale+800;
             Y=(Y-H*.5f)/Scale+450;
             Exit=X>=1284 && X<=1540 && Y>=836 && Y<=882;
-            if (Y<229) return;
-            if (X>=60 && X<366 && Y<649) Category=int((Y-229)/70);
-            if (X>=394 && X<1140 && Y<229+Pitch*Count) Row=int((Y-229)/Pitch);
+            if (Y<224) return;
+            if (X>=60 && X<366 && Y<224+62*int(TourSettings::ECategory::Count)) Category=int((Y-224)/62);
+            if (Y>=229 && X>=394 && X<1140 && Y<229+Pitch*Count) Row=int((Y-229)/Pitch);
         }
     };
 }
@@ -392,34 +404,78 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
 
     // Left Column: Categories
     U.Card(60,162,306,628);
-    U.Text(TEXT("CATEGORIES"),82,197,11,Soft,Bold);
-    const float Target=229+Menu.Category*70;
+    U.Text(TEXT("CATEGORIES"),82,195,11,Soft,Bold);
+    constexpr float CatTop=224.f, CatPitch=62.f;
+    const float Target=CatTop+Menu.Category*CatPitch;
     const bool Snap=FParse::Param(FCommandLine::Get(),TEXT("TourSettingsShot")) || GIsAutomationTesting;
     CategoryMarker=Snap || CategoryMarker<0 ? Target :
         FMath::FInterpTo(CategoryMarker,Target,GetWorld()->GetDeltaSeconds(),22.f);
-    U.Round(69,CategoryMarker+15,3.5f,36,1.75f,Accent);
+    U.Round(69,CategoryMarker+12,3.5f,34,1.75f,Accent);
     for (int I=0;I<int(ECategory::Count);++I)
     {
-        const float Y=229+I*70;
+        const float Y=CatTop+I*CatPitch;
         const bool Active=I==Menu.Category;
         const bool Over=Pointer.Category==I;
         if (Active || Over)
-            U.RoundBorder(78,Y+3,278,60,9,Active?ActiveGlass:Hover,Active?Color(1.f,.52f,.18f,.48f):Edge);
+            U.RoundBorder(78,Y+2,278,54,9,Active?ActiveGlass:Hover,Active?Color(1.f,.52f,.18f,.48f):Edge);
         if (Active)
-            for (int K=0;K<6;++K) U.Box(80+K*18,Y+5,18,56,Color(1.f,.44f,.075f,.055f*(6-K)/6));
-        U.Text(FString::Printf(TEXT("%02d"),I+1),92,Y+33,13,Active?AccentBright:Soft,Fast);
-        U.Text(CategoryName(ECategory(I)),128,Y+33,14,Active?Paper:Soft,Bold);
+            for (int K=0;K<6;++K) U.Box(80+K*18,Y+4,18,50,Color(1.f,.44f,.075f,.055f*(6-K)/6));
+        U.Text(FString::Printf(TEXT("%02d"),I+1),92,Y+29,13,Active?AccentBright:Soft,Fast);
+        U.Text(CategoryName(ECategory(I)),128,Y+29,14,Active?Paper:Soft,Bold);
     }
-    U.Box(82,668,260,1,Rule);
+    U.Box(82,672,260,1,Rule);
     U.Paragraph(Car.SettingsStatus.IsEmpty()?TEXT("Save changes in System before closing."):Car.SettingsStatus,
         82,700,260,13,Car.SettingsStatus.StartsWith(TEXT("Save failed"))?Warning:Menu.bDirty?AccentBright:Soft,4);
 
-    // Center Column: Options
+    // Center Column: Options (or Dedicated Credits Showcase)
     const bool ShortList=Cat==ECategory::Driving || Cat==ECategory::Audio;
     U.Card(382,162,770,ShortList?81+75*Rows.Num():628);
     U.Text(CategoryName(Cat),406,196,SectionSize,Paper,Fast);
-    U.RoundBorder(1046,182,86,28,14,PanelDeep,Edge);
-    U.Text(FString::Printf(TEXT("%02d / %02d"),Menu.Selection+1,Rows.Num()),1089,196,12,Soft,Bold,true);
+    if (Cat==ECategory::Credits)
+    {
+        U.RoundBorder(1032,182,100,28,14,PanelDeep,Color(.16f,.78f,1.f,.45f));
+        U.Text(TEXT("CC BY 4.0"),1082,196,11.5f,Cyan,Bold,true);
+
+        struct FCreditCard { const TCHAR* Tag; const TCHAR* Title; const TCHAR* Author; const TCHAR* Source; const TCHAR* Note; Color AccentCol; };
+        const FCreditCard Cards[]={
+            {TEXT("CIRCUIT"), TEXT("Silverstone Circuit 2024 Layout"),
+             TEXT("Dave Love SketchFab (@Tyler_Dave)   ·   CC BY 4.0"),
+             TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),
+             TEXT("Resampled 5.891 km GP centerline, flattened driving plane, rebuilt materials, kerbs & FIA splits."),
+             Cyan},
+            {TEXT("VEHICLE  ·  GT3"), TEXT("Lamborghini Huracan GT3"),
+             TEXT("toddeppe   ·   CC BY 4.0"),
+             TEXT("sketchfab.com/models/96b91c8d81ba4152bb4c7e3c0e59a110"),
+             TEXT("Iron Dames #83 livery, 2.65 m wheelbase normalization, PBR clear-coat remapping & GT3 profile."),
+             AccentBright},
+            {TEXT("VEHICLE  ·  EV"), TEXT("Xiaomi SU7 (Ultra Adaptation)"),
+             TEXT("Mona x Supercars (inferred source)   ·   CC BY 4.0"),
+             TEXT("sketchfab.com/models/ca2cda599f5341068c992c9f44551bf9"),
+             TEXT("Simplified cabin, project PBR materials, Ultra carbon wing, calipers, yellow paint & twin stripes."),
+             AccentBright},
+            {TEXT("ENVIRONMENT"), TEXT("Parkland Trees & Trackside Props"),
+             TEXT("evolveduk, sattorov-murodjon, massive-graphisme, ZiemniaQ, Miguel Teixeira, Loic, FrodoUndead"),
+             TEXT("Sketchfab CC BY 4.0  (see CREDITS.md & Docs/TrackUpgrade/SketchfabAssets.md)"),
+             TEXT("Beech & English oak Nanite trees, tyre walls, traffic cones, fire extinguishers & hay bales."),
+             TourMenu::Mint}
+        };
+        for (int I=0;I<UE_ARRAY_COUNT(Cards);++I)
+        {
+            const float Y=230+I*136;
+            U.RoundBorder(400,Y,734,124,10,PanelDeep,Edge);
+            U.Round(406,Y+12,3.5f,100,1.75f,Cards[I].AccentCol);
+            U.Text(Cards[I].Tag,422,Y+21,10.5f,Cards[I].AccentCol,Bold);
+            U.Text(Cards[I].Title,422,Y+44,16,Paper,DisplayFace);
+            U.Text(Cards[I].Author,422,Y+67,I==3?11.5f:12.5f,Paper,Bold);
+            U.Text(Cards[I].Source,422,Y+87,11.5f,Cyan);
+            U.Text(Cards[I].Note,422,Y+106,11.5f,Soft);
+        }
+    }
+    else
+    {
+        U.RoundBorder(1046,182,86,28,14,PanelDeep,Edge);
+        U.Text(FString::Printf(TEXT("%02d / %02d"),Menu.Selection+1,Rows.Num()),1089,196,12,Soft,Bold,true);
+    }
 
     const float Pitch=Pointer.Pitch;
     for (int I=0;I<Rows.Num();++I)
@@ -506,7 +562,16 @@ void ATourDisplay::DrawSettingsScreen(const ATourDriver& Car)
     U.Card(1168,162,372,628);
     U.RoundBorder(1180,174,348,224,10,PanelDeep,Edge);
     DrawInstrument(U,Menu.Category);
-    if (const auto* Def=FindOption(Menu.SelectedId()))
+    if (Cat==ECategory::Credits)
+    {
+        U.Text(TEXT("LICENSING"),1194,440,11,AccentBright,Bold);
+        U.Paragraph(TEXT("Open Model Credits"),1194,478,320,20,Paper,2);
+        U.Paragraph(TEXT("Third-party 3D circuits, vehicles, trees, and trackside props are credited under CC BY 4.0 International. No endorsement by authors, circuits, or teams is implied."),1194,540,320,14,Soft,6);
+        U.Box(1194,724,320,1,Rule);
+        U.Text(TEXT("FULL RECORD"),1194,755,11,Soft,Bold);
+        U.Text(TEXT("CREDITS.md"),1304,755,13,Paper,Bold);
+    }
+    else if (const auto* Def=FindOption(Menu.SelectedId()))
     {
         U.Text(TEXT("DETAILS"),1194,440,11,AccentBright,Bold);
         U.Paragraph(Def->Label,1194,478,320,20,Paper,2);
@@ -824,24 +889,6 @@ void ATourDisplay::DrawHUD()
         MiniKey(36,H-41,82,TEXT("RMB DRAG")); Label(TEXT("Look"),134,H-41,10,Mist,TEXT("Regular"));
         MiniKey(160,H-41,18,TEXT("V"));       Label(TEXT("View"),194,H-41,10,Mist,TEXT("Regular"));
         MiniKey(224,H-41,20,TEXT("M"));       Label(TEXT("Menu"),264,H-41,10,Mist,TEXT("Regular"));
-    }
-
-    // Bottom-Right: Refined Compact Model Attribution Card (opening 12s or hold K)
-    const bool ShowCredits=PlayerOwner && PlayerOwner->IsInputKeyDown(EKeys::K);
-    if (ShowCredits || (Car->IsManualDrive() && Lap.Elapsed<12.))
-    {
-        constexpr float PanelWidth=376;
-        const float Left=W-24-PanelWidth, X=Left+PanelWidth*.5f;
-        GlassCard(Left,H-152,PanelWidth,132,11);
-        Round(Left+8,H-142,3,112,1.5f,Ice);
-        Label(TEXT("MODEL CREDITS  ·  CC BY 4.0  ·  HOLD K"),X+4,H-137,9.5f,Ice);
-        Label(TEXT("Silverstone 2024  /  Dave Love (Sketchfab)"),X+4,H-117,10,White);
-        Label(TEXT("sketchfab.com/models/bbaf4b12d5244c76998fd44f771fc0b3"),X+4,H-103,8.5f,Mist,TEXT("Regular"));
-        Rect(Left+20,H-90,PanelWidth-34,1,HudLine);
-        const auto& Model=Car->Vehicle();
-        Label(Model.CreditLine,X+4,H-76,10,White);
-        Label(Model.SourceUrl,X+4,H-61,8.5f,Mist,TEXT("Regular"));
-        Label(Model.Adaptation,X+4,H-46,8.5f,Mist,TEXT("Regular"));
     }
 }
 

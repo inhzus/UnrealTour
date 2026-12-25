@@ -21,7 +21,8 @@ namespace TourSettings
         Audio = 3,
         Controls = 4,
         System = 5,
-        Count = 6
+        Credits = 6,
+        Count = 7
     };
 
     enum class ESettingId : uint8

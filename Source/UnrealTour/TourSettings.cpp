@@ -425,6 +425,7 @@ const TCHAR* CategoryName(ECategory Category)
     case ECategory::Audio: return TEXT("AUDIO");
     case ECategory::Controls: return TEXT("CONTROLS");
     case ECategory::System: return TEXT("SYSTEM");
+    case ECategory::Credits: return TEXT("CREDITS");
     default: return TEXT("");
     }
 }

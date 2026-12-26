@@ -461,22 +461,33 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
 {
     if (!PC || !SettingsMenu.bOpen || SettingsOpenedFrame == GFrameCounter) return;
     auto Pressed = [PC](FKey Key) { return PC->WasInputKeyJustPressed(Key); };
+    const TourMenu::FGamepadNavEdge PadNav = SampleMenuGamepadNav(PC);
+    // In Main Menu, L1/R1 globally cycle the 4 top-level header tabs (CIRCUIT <- SETTINGS -> HOME).
+    if (bMenu)
+    {
+        if (Pressed(EKeys::Gamepad_LeftShoulder)) { CycleMenuHeaderTab(-1); return; }
+        if (Pressed(EKeys::Gamepad_RightShoulder)) { CycleMenuHeaderTab(1); return; }
+    }
     if (Pressed(EKeys::Escape) || Pressed(EKeys::Gamepad_FaceButton_Right))
     {
         CloseSettings();
         return;
     }
-    if (Pressed(EKeys::Q) || Pressed(EKeys::PageUp) || Pressed(EKeys::Gamepad_LeftShoulder))
+    if (Pressed(EKeys::Q) || Pressed(EKeys::LeftBracket) || Pressed(EKeys::PageUp) ||
+        PadNav.bLeftTrigger || (!bMenu && Pressed(EKeys::Gamepad_LeftShoulder)))
         SettingsMenu.MoveCategory(-1);
-    if (Pressed(EKeys::E) || Pressed(EKeys::PageDown) || Pressed(EKeys::Gamepad_RightShoulder))
+    if (Pressed(EKeys::E) || Pressed(EKeys::RightBracket) || Pressed(EKeys::PageDown) ||
+        PadNav.bRightTrigger || (!bMenu && Pressed(EKeys::Gamepad_RightShoulder)))
         SettingsMenu.MoveCategory(1);
-    if (Pressed(EKeys::MouseScrollUp) || Pressed(EKeys::Up) || Pressed(EKeys::W) || Pressed(EKeys::Gamepad_DPad_Up))
+    if (Pressed(EKeys::MouseScrollUp) || Pressed(EKeys::Up) || Pressed(EKeys::W) ||
+        Pressed(EKeys::Gamepad_DPad_Up) || PadNav.StickY > 0)
         SettingsMenu.MoveSelection(-1);
-    if (Pressed(EKeys::MouseScrollDown) || Pressed(EKeys::Down) || Pressed(EKeys::S) || Pressed(EKeys::Gamepad_DPad_Down))
+    if (Pressed(EKeys::MouseScrollDown) || Pressed(EKeys::Down) || Pressed(EKeys::S) ||
+        Pressed(EKeys::Gamepad_DPad_Down) || PadNav.StickY < 0)
         SettingsMenu.MoveSelection(1);
-    if (Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left))
+    if (Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0)
         AdjustSettingsDraft(SettingsMenu.SelectedId(), -1);
-    if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right))
+    if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0)
         AdjustSettingsDraft(SettingsMenu.SelectedId(), 1);
     if ((Pressed(EKeys::R) || Pressed(EKeys::Gamepad_FaceButton_Left)) &&
         SettingsMenu.Category != int32(TourSettings::ECategory::Credits))

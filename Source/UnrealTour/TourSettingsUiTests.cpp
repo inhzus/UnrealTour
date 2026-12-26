@@ -53,6 +53,12 @@ namespace
         else H.Viewport->OnKeyUp(H.Geometry, Event);
     }
 
+    void SendViewportAnalog(const FSettingsUiHarness& H, FKey Key, float Value)
+    {
+        const FAnalogInputEvent Event(Key, FModifierKeysState(), 0, false, 0, 0, Value);
+        H.Viewport->OnAnalogValueChanged(H.Geometry, Event);
+    }
+
     class FVerifySettingsUiCommand : public IAutomationLatentCommand
     {
     public:
@@ -173,6 +179,37 @@ namespace
                 return false;
             case 9:
                 if (!CheckText(TEXT("Gamepad Start opens Settings"),H.Car->SettingsMenu.bOpen)) return true;
+                // Verify LT/RT category cycling and Left Stick discrete row navigation in Settings.
+                Tap(H, EKeys::Gamepad_RightTrigger, 100);
+                return false;
+            case 100:
+                if (!CheckText(TEXT("Gamepad RT advances Settings category"),
+                    H.Car->SettingsMenu.Category==1)) return true;
+                Tap(H, EKeys::Gamepad_LeftTrigger, 101);
+                return false;
+            case 101:
+                if (!CheckText(TEXT("Gamepad LT returns Settings category to 0"),
+                    H.Car->SettingsMenu.Category==0 && H.Car->SettingsMenu.Selection==0)) return true;
+                SendViewportAnalog(H, EKeys::Gamepad_LeftY, -0.70f);
+                WaitFrames=2;
+                Stage=102;
+                return false;
+            case 102:
+                if (!CheckText(TEXT("Gamepad Left Stick Down moves Settings row selection"),
+                    H.Car->SettingsMenu.Selection==1)) return true;
+                SendViewportAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+                WaitFrames=2;
+                Stage=103;
+                return false;
+            case 103:
+                SendViewportAnalog(H, EKeys::Gamepad_LeftY, 0.70f);
+                WaitFrames=2;
+                Stage=104;
+                return false;
+            case 104:
+                if (!CheckText(TEXT("Gamepad Left Stick Up returns Settings selection to row 0"),
+                    H.Car->SettingsMenu.Selection==0)) return true;
+                SendViewportAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
                 Tap(H, EKeys::Gamepad_DPad_Right, 10);
                 return false;
             case 10:

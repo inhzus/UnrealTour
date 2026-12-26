@@ -283,6 +283,51 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestFalse(TEXT("Wrapped paint resolves"), GetPaint(State).Id.IsEmpty());
     TestFalse(TEXT("Wrapped track resolves"), GetTrack(State).Id.IsEmpty());
     TestFalse(TEXT("Wrapped variation resolves"), GetVariation(State).Id.IsEmpty());
+
+    // Phase 2 (Item 160): Discrete gamepad Left Stick & LT/RT trigger hysteresis.
+    FGamepadDiscreteNav Nav;
+    // Below 0.55 stick threshold must not trigger.
+    FGamepadNavEdge E = Nav.Step(0.54f, 0.54f, false, false, 0.54f, false, false, 0.54f);
+    TestEqual(TEXT("Stick X below 0.55 ignored"), E.StickX, 0);
+    TestEqual(TEXT("Stick Y below 0.55 ignored"), E.StickY, 0);
+    TestFalse(TEXT("LT below 0.55 ignored"), E.bLeftTrigger);
+    TestFalse(TEXT("RT below 0.55 ignored"), E.bRightTrigger);
+
+    // Crossing >= 0.55 triggers once; holding never repeats.
+    E = Nav.Step(0.f, 0.55f, false, false, 0.f, false, false, 0.60f);
+    TestEqual(TEXT("Stick Y >= 0.55 triggers Up once"), E.StickY, 1);
+    TestTrue(TEXT("RT >= 0.55 triggers once"), E.bRightTrigger);
+    E = Nav.Step(0.f, 0.85f, false, false, 0.f, false, false, 0.90f);
+    TestEqual(TEXT("Held Stick Y does not hold-repeat"), E.StickY, 0);
+    TestFalse(TEXT("Held RT does not hold-repeat"), E.bRightTrigger);
+
+    // Dipping to 0.30 (>= 0.25) must NOT re-arm.
+    E = Nav.Step(0.f, 0.30f, false, false, 0.f, false, false, 0.30f);
+    E = Nav.Step(0.f, 0.75f, false, false, 0.f, false, false, 0.75f);
+    TestEqual(TEXT("Stick Y stays latched above 0.25 re-arm"), E.StickY, 0);
+    TestFalse(TEXT("RT stays latched above 0.25 re-arm"), E.bRightTrigger);
+
+    // Returning < 0.25 re-arms cleanly.
+    E = Nav.Step(0.f, 0.24f, false, false, 0.f, false, false, 0.24f);
+    E = Nav.Step(0.f, 0.65f, false, false, 0.f, false, false, 0.65f);
+    TestEqual(TEXT("Stick Y re-arms below 0.25"), E.StickY, 1);
+    TestTrue(TEXT("RT re-arms below 0.25"), E.bRightTrigger);
+
+    // Digital + analog LT on same pull deduplicates to a single edge.
+    E = Nav.Step(0.f, 0.f, true, true, 0.60f, false, false, 0.f);
+    TestTrue(TEXT("LT digital+analog fires once"), E.bLeftTrigger);
+    E = Nav.Step(0.f, 0.f, false, true, 0.80f, false, false, 0.f);
+    TestFalse(TEXT("LT stays latched while held"), E.bLeftTrigger);
+    E = Nav.Step(0.f, 0.f, false, false, 0.10f, false, false, 0.f);
+    E = Nav.Step(0.f, 0.f, true, false, 0.f, false, false, 0.f);
+    TestTrue(TEXT("LT quick digital tap fires and immediately re-arms"), E.bLeftTrigger);
+    TestFalse(TEXT("LT quick digital tap leaves trigger unlatched"), Nav.bLeftTriggerLatched);
+
+    // Dominant-axis arbitration avoids diagonal double-triggers.
+    Nav.Reset();
+    E = Nav.Step(0.80f, 0.60f, false, false, 0.f, false, false, 0.f);
+    TestEqual(TEXT("Diagonal push triggers dominant X axis"), E.StickX, 1);
+    TestEqual(TEXT("Diagonal push suppresses minor Y axis"), E.StickY, 0);
     return true;
 }
 

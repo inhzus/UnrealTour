@@ -149,6 +149,92 @@ namespace TourMenu
         double StatusUntil = -1.;
     };
 
+    // Pure discrete gamepad analog edge detector for menu/settings navigation.
+    // Stick triggers once at |axis| >= 0.55 and re-arms below 0.25 (never hold-repeats).
+    // Triggers deduplicate digital + analog press on the same pull and re-arm below 0.25.
+    struct FGamepadNavEdge
+    {
+        int32 StickX = 0; // -1 = Left, +1 = Right
+        int32 StickY = 0; // -1 = Down, +1 = Up
+        bool bLeftTrigger = false;
+        bool bRightTrigger = false;
+    };
+
+    struct FGamepadDiscreteNav
+    {
+        static constexpr float StickTriggerThreshold = 0.55f;
+        static constexpr float StickRearmThreshold   = 0.25f;
+        static constexpr float TriggerPressThreshold = 0.55f;
+        static constexpr float TriggerRearmThreshold = 0.25f;
+
+        int32 StickXState = 0;
+        int32 StickYState = 0;
+        bool bLeftTriggerLatched = false;
+        bool bRightTriggerLatched = false;
+
+        void Reset()
+        {
+            StickXState = 0;
+            StickYState = 0;
+            bLeftTriggerLatched = false;
+            bRightTriggerLatched = false;
+        }
+
+        static bool StepTrigger(bool bDigitalJustPressed, bool bDigitalDown, float AnalogValue, bool& bInOutLatched)
+        {
+            if (bInOutLatched)
+            {
+                if (!bDigitalDown && AnalogValue < TriggerRearmThreshold)
+                    bInOutLatched = false;
+                return false;
+            }
+            if (bDigitalJustPressed || AnalogValue >= TriggerPressThreshold)
+            {
+                bInOutLatched = bDigitalDown || AnalogValue >= TriggerRearmThreshold;
+                return true;
+            }
+            return false;
+        }
+
+        FGamepadNavEdge Step(float RawStickX, float RawStickY,
+            bool bLtJustPressed, bool bLtDown, float RawLtAxis,
+            bool bRtJustPressed, bool bRtDown, float RawRtAxis)
+        {
+            FGamepadNavEdge Edge;
+            // Re-arm each stick axis independently when it returns inside the deadzone.
+            if (StickXState > 0 && RawStickX < StickRearmThreshold) StickXState = 0;
+            else if (StickXState < 0 && RawStickX > -StickRearmThreshold) StickXState = 0;
+            if (StickYState > 0 && RawStickY < StickRearmThreshold) StickYState = 0;
+            else if (StickYState < 0 && RawStickY > -StickRearmThreshold) StickYState = 0;
+
+            // Dominant-axis arbitration prevents accidental diagonal double-actions.
+            const float AbsX = FMath::Abs(RawStickX);
+            const float AbsY = FMath::Abs(RawStickY);
+            if (AbsY >= StickTriggerThreshold && AbsY >= AbsX)
+            {
+                const int32 DirY = RawStickY > 0.f ? 1 : -1;
+                if (StickYState != DirY)
+                {
+                    StickYState = DirY;
+                    Edge.StickY = DirY;
+                }
+            }
+            else if (AbsX >= StickTriggerThreshold && AbsX > AbsY)
+            {
+                const int32 DirX = RawStickX > 0.f ? 1 : -1;
+                if (StickXState != DirX)
+                {
+                    StickXState = DirX;
+                    Edge.StickX = DirX;
+                }
+            }
+
+            Edge.bLeftTrigger = StepTrigger(bLtJustPressed, bLtDown, RawLtAxis, bLeftTriggerLatched);
+            Edge.bRightTrigger = StepTrigger(bRtJustPressed, bRtDown, RawRtAxis, bRightTriggerLatched);
+            return Edge;
+        }
+    };
+
     // Registries. New vehicles/tracks are new entries here.
     const TArray<FVehicleEntry>& Vehicles();
     const TArray<FTrackEntry>& Tracks();

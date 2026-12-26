@@ -74,6 +74,12 @@ namespace
         DispatchKey(H, Key, false);
     }
 
+    void DispatchAnalog(const FMenuHarness& H, FKey Key, float Value)
+    {
+        const FAnalogInputEvent Event(Key, FModifierKeysState(), 0, false, 0, 0, Value);
+        H.Viewport->OnAnalogValueChanged(H.Geometry, Event);
+    }
+
     void DispatchLeftClick(const FMenuHarness& H, FVector2D Pixel)
     {
         const FVector2D ScreenPos = ViewportPixelToScreen(H, Pixel);
@@ -607,7 +613,310 @@ namespace
             {
                 if (H.Car->MenuPage != TourMenu::EPage::Home)
                     return Fail(TEXT("Gamepad confirmation failed"));
+
+                // --- Item 160 Phase 2: Unified Console Gamepad UX ---
+                // 1) Accidental Quit Guard on HOME (B focuses Quit & confirms rather than instant quit).
                 H.Car->MenuSetFocus(TourMenu::EFocus::Start);
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || IsEngineExitRequested() ||
+                    H.Car->MenuPage != TourMenu::EPage::Home ||
+                    H.Car->Menu.Focus != int32(TourMenu::EFocus::Quit) ||
+                    !H.Car->bMenuQuitConfirm)
+                    return Fail(TEXT("B on Home must focus Quit and prompt confirm instead of quitting"));
+                // Second B cancels Quit Confirm safely back to Start without quitting.
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || IsEngineExitRequested() ||
+                    H.Car->bMenuQuitConfirm ||
+                    H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
+                    return Fail(TEXT("Second B on Home did not cancel Quit Confirm cleanly"));
+                // 2) Global L1/R1 4-tab cycling forward: HOME -> GARAGE -> CIRCUIT -> SETTINGS -> HOME.
+                SavedTrackActor = H.Car->GetActiveTrackActor();
+                DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage != TourMenu::EPage::Vehicle || H.Car->IsSettingsOpen() ||
+                    H.Car->GetMenuHeaderTabIndex() != 1 ||
+                    H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint))
+                    return Fail(TEXT("R1 from Home did not open Garage with Paint focus"));
+                if (H.Car->GetActiveTrackActor() != SavedTrackActor)
+                    return Fail(TEXT("R1 Home -> Garage must not rebuild hidden ATourTrack"));
+                bWaitingForHeavyCooldown = true;
+            });
+            // Inside GARAGE: analog RT cycles Vehicle (GT3 -> SU7) once without hold-repeat cascade.
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.75f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Vehicle != 0)
+                    return Fail(TEXT("Analog RT in Garage did not cycle Vehicle to SU7"));
+                DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.85f);
+                bWaitingForHeavyCooldown = true;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Vehicle != 0)
+                    return Fail(TEXT("Held analog RT in Garage cascaded Vehicle swap"));
+                DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                // Digital LT returns to GT3 (preserving GT3's saved 'volt' paint).
+                DispatchKeyDown(H, EKeys::Gamepad_LeftTrigger);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Vehicle != 1 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("LT in Garage did not cycle Vehicle back to GT3 with volt paint"));
+                // Left Stick threshold test inside GARAGE: -0.50 ignored, -0.65 wraps volt -> index 0, held never repeats.
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.50f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("Left Stick below 0.55 threshold moved Garage paint"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.65f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Paint != 0)
+                    return Fail(TEXT("Left Stick Down >= 0.55 in Garage did not wrap paint to index 0"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.85f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Paint != 0)
+                    return Fail(TEXT("Held Left Stick in Garage repeated paint change"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.30f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                // Still >= 0.25 re-arm: pushing back to -0.75 must NOT fire again.
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.75f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Paint != 0)
+                    return Fail(TEXT("Left Stick re-triggered without dipping below 0.25 re-arm"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                // Re-armed below 0.25: push Up (+0.65) to wrap back to volt paint.
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.65f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                    return Fail(TEXT("Re-armed Left Stick Up in Garage did not wrap paint back to volt"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+                bWaitingForHeavyCooldown = true;
+            });
+            // R1: GARAGE -> CIRCUIT (lazily loads Silverstone GP).
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage != TourMenu::EPage::Track || H.Car->IsSettingsOpen() ||
+                    H.Car->GetMenuHeaderTabIndex() != 2 ||
+                    H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("R1 from Garage did not open Circuit tab and lazily load Silverstone"));
+                bWaitingForHeavyCooldown = true;
+            });
+            // Inside CIRCUIT: RT switches Silverstone -> Spa, LT switches Spa -> Silverstone (no repeat).
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchKeyDown(H, EKeys::Gamepad_RightTrigger);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+                    return Fail(TEXT("RT on Circuit tab did not switch to Spa-Francorchamps"));
+                bWaitingForHeavyCooldown = true;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftTriggerAxis, 0.75f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("Analog LT on Circuit tab did not switch back to Silverstone"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftTriggerAxis, 0.85f);
+                bWaitingForHeavyCooldown = true;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("Held analog LT on Circuit tab cascaded track swap"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftTriggerAxis, 0.0f);
+            });
+            // Left Stick X on CIRCUIT cycles Race Mode Solo -> Race -> Solo cleanly.
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Race)
+                    return Fail(TEXT("Left Stick Right on Circuit did not advance Race Mode to Race"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, -0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Solo)
+                    return Fail(TEXT("Left Stick Left on Circuit did not return Race Mode to Solo"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
+                // R1: CIRCUIT -> SETTINGS.
+                DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || !H.Car->bMenuOverlay ||
+                    H.Car->GetMenuHeaderTabIndex() != 3 ||
+                    H.Car->SettingsMenu.Category != 0)
+                    return Fail(TEXT("R1 from Circuit did not open Settings tab"));
+                if (H.Car->GetUpscalingCapsQueryCount() != 1)
+                    return Fail(TEXT("R1 into Settings re-queried upscaling caps instead of using cache"));
+                // Inside SETTINGS: RT/LT cycle Settings sub-categories, Left Stick moves row selection.
+                DispatchKeyDown(H, EKeys::Gamepad_RightTrigger);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->SettingsMenu.Category != 1)
+                    return Fail(TEXT("RT in Settings did not advance to category 1"));
+                DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.75f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->SettingsMenu.Category != 2)
+                    return Fail(TEXT("Analog RT in Settings did not advance to category 2"));
+                DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchKeyDown(H, EKeys::Gamepad_LeftTrigger);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->SettingsMenu.Category != 1)
+                    return Fail(TEXT("LT in Settings did not step back to category 1"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->SettingsMenu.Selection != 1)
+                    return Fail(TEXT("Left Stick Down in Settings did not move selection to row 1"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->SettingsMenu.Selection != 0)
+                    return Fail(TEXT("Left Stick Up in Settings did not move selection back to row 0"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+                // R1: SETTINGS -> wraps back to HOME with deterministic focus restoration.
+                DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || H.Car->bMenuOverlay ||
+                    H.Car->MenuPage != TourMenu::EPage::Home ||
+                    H.Car->GetMenuHeaderTabIndex() != 0 ||
+                    H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
+                    return Fail(TEXT("R1 from Settings did not wrap cleanly back to Home"));
+                // 3) Reverse L1 full 4-tab cycle: HOME -> SETTINGS -> CIRCUIT -> GARAGE -> HOME.
+                DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || H.Car->GetMenuHeaderTabIndex() != 3)
+                    return Fail(TEXT("L1 from Home did not wrap to Settings"));
+                DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || H.Car->MenuPage != TourMenu::EPage::Track ||
+                    H.Car->GetMenuHeaderTabIndex() != 2)
+                    return Fail(TEXT("L1 from Settings did not switch to Circuit"));
+                DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage != TourMenu::EPage::Vehicle || H.Car->GetMenuHeaderTabIndex() != 1)
+                    return Fail(TEXT("L1 from Circuit did not switch to Garage"));
+                DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage != TourMenu::EPage::Home || H.Car->GetMenuHeaderTabIndex() != 0 ||
+                    H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
+                    return Fail(TEXT("L1 from Garage did not return to Home with restored focus"));
+                // 4) Left Stick discrete navigation on HOME + zero Track hold-repeat cascade.
+                SavedTrackActor = H.Car->GetActiveTrackActor();
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Track))
+                    return Fail(TEXT("Left Stick Up on Home did not move focus from Start to Track"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourMenu::GetTrack(H.Car->Menu).Id != TEXT("spa-francorchamps-gp") ||
+                    H.Car->GetActiveTrackActor() != SavedTrackActor)
+                    return Fail(TEXT("Left Stick Right on Home Track did not switch metadata to Spa without rebuilding ATourTrack"));
+                // Hold stick right & advance clock: must never hold-repeat cascade Track.
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.85f);
+                H.Car->Menu.Clock += 0.65;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourMenu::GetTrack(H.Car->Menu).Id != TEXT("spa-francorchamps-gp"))
+                    return Fail(TEXT("Held Left Stick on Home Track cascaded Track swap"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, -0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourMenu::GetTrack(H.Car->Menu).Id != TEXT("silverstone-2024-gp"))
+                    return Fail(TEXT("Left Stick Left on Home Track did not return to Silverstone"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
+                    return Fail(TEXT("Left Stick Down on Home did not return focus to Start"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
                 DispatchKeyDown(H, EKeys::Enter);
             });
             Check([this](const FMenuHarness& H)

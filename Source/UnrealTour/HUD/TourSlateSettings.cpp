@@ -46,11 +46,15 @@ void FPanel::Settings(const ATourDriver& Car) const
         }
     }
     Text(1445,186,FString::Printf(TEXT("%02d  /  %02d"),M.Category+1,CategoryCount),14,Lime,90,true);
+    GlassBox(70,246,32,24,RGB(0xffffff,.08f),6,Edge);
+    Text(86,258,TEXT("LT"),10,Mist,26,true);
     for (int I=0;I<CategoryCount;++I)
     {
         Text(Categories[I],258,FString::Printf(TEXT("%02d   %s"),I+1,*FString(CategoryName(ECategory(I))).ToUpper()),13,I==M.Category?Lime:Paper,212,true);
         if (I==M.Category) Box(Categories[I]-76,286,152,3,Lime);
     }
+    GlassBox(1498,246,32,24,RGB(0xffffff,.08f),6,Edge);
+    Text(1514,258,TEXT("RT"),10,Mist,26,true);
     Box(100,289,1400,1,Rule);
     if (IsCredits)
     {
@@ -188,9 +192,14 @@ void FPanel::Settings(const ATourDriver& Car) const
         Text(1012,768,Car.SettingsStatus.IsEmpty()?DefaultHint:Car.SettingsStatus,12,StatusCol,476);
     }
     GlassBox(60,840,1480,42,Glass,18);
-    Text(88,861,IsCredits
-        ?TEXT("Q E / LB RB   Category")
-        :TEXT("Q E / LB RB   Category       W S   Select       A D   Adjust       R   Reset       F / Y   Apply & Save"),12,Paper,1210);
+    const TCHAR* FooterHint = IsCredits
+        ? (Car.IsInMenu()
+            ? TEXT("L1 R1  Tabs       LT RT / Q E  Category")
+            : TEXT("LT RT / Q E  Category"))
+        : (Car.IsInMenu()
+            ? TEXT("L1 R1  Tabs     LT RT / Q E  Category     LS / D-PAD  Select / Adjust     A  Toggle     X / R  Reset     Y / F  Save")
+            : TEXT("LT RT / Q E  Category     LS / D-PAD  Select / Adjust     A  Toggle     X / R  Reset     Y / F  Save"));
+    Text(88,861,FooterHint,12,Paper,1250);
     Text(1380,861,TEXT("ESC  /  B    Back"),12,Paper,142);
 }
 }

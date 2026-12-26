@@ -14,6 +14,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -130,6 +131,7 @@ void ATourDriver::HandleMenuCommand(TourMenu::EMenuCommand Command)
 void ATourDriver::OpenMenuPage(TourMenu::EPage Page)
 {
     if (Page == TourMenu::EPage::Home || MenuPage != TourMenu::EPage::Home) return;
+    ResetMenuQuitConfirm();
     MenuRepeatKey = FKey();
     MenuBeforeEdit = Menu;
     DifficultyBeforeEdit = Settings.AiDifficulty;
@@ -144,6 +146,7 @@ void ATourDriver::OpenMenuPage(TourMenu::EPage Page)
 void ATourDriver::FinishMenuPage(bool bConfirm)
 {
     if (MenuPage == TourMenu::EPage::Home) return;
+    ResetMenuQuitConfirm();
     const double Clock = Menu.Clock;
     if (!bConfirm) { Menu = MenuBeforeEdit; Settings.AiDifficulty = DifficultyBeforeEdit; }
     Menu.Clock = Clock;
@@ -151,13 +154,104 @@ void ATourDriver::FinishMenuPage(bool bConfirm)
     bMenuDetails = false;
     MenuRepeatKey = FKey();
     MenuPage = TourMenu::EPage::Home;
+    EnsureValidHomeFocus();
     SyncMenuStage(bConfirm);
+}
+
+void ATourDriver::ResetMenuQuitConfirm()
+{
+    if (!bMenuQuitConfirm) return;
+    bMenuQuitConfirm = false;
+    if (Menu.Status.StartsWith(TEXT("Press A / Enter to quit")))
+    {
+        Menu.Status.Reset();
+        Menu.StatusUntil = -1.;
+    }
+}
+
+void ATourDriver::EnsureValidHomeFocus()
+{
+    const auto F = TourMenu::EFocus(Menu.Focus);
+    const bool bMultiVariation = TourMenu::GetTrack(Menu).Variations.Num() > 1;
+    if (Menu.Focus < 0 || Menu.Focus >= int32(TourMenu::EFocus::Count) ||
+        F == TourMenu::EFocus::MapView ||
+        (F == TourMenu::EFocus::Variation && !bMultiVariation))
+    {
+        Menu.Focus = int32(TourMenu::EFocus::Start);
+    }
+}
+
+int32 ATourDriver::GetMenuHeaderTabIndex() const
+{
+    if (IsSettingsOpen()) return 3;
+    return FMath::Clamp(int32(MenuPage), 0, 2);
+}
+
+void ATourDriver::SwitchMenuHeaderTab(int32 TabIndex)
+{
+    if (!bMenu) return;
+    const int32 Target = TourMenu::WrapIndex(TabIndex, 4);
+    if (Target == GetMenuHeaderTabIndex()) return;
+    ResetMenuQuitConfirm();
+    MenuRepeatKey = FKey();
+
+    if (Target == 3)
+    {
+        if (MenuPage != TourMenu::EPage::Home)
+            FinishMenuPage(true);
+        MenuOpenSettings();
+        return;
+    }
+
+    if (IsSettingsOpen())
+        CloseSettings();
+
+    if (Target == 0)
+    {
+        if (MenuPage != TourMenu::EPage::Home)
+            FinishMenuPage(true);
+        EnsureValidHomeFocus();
+        return;
+    }
+
+    const TourMenu::EPage DesiredPage = (Target == 1) ? TourMenu::EPage::Vehicle : TourMenu::EPage::Track;
+    if (MenuPage != DesiredPage)
+    {
+        if (MenuPage != TourMenu::EPage::Home)
+            FinishMenuPage(true);
+        OpenMenuPage(DesiredPage);
+    }
+}
+
+void ATourDriver::CycleMenuHeaderTab(int32 Delta)
+{
+    if (!bMenu || Delta == 0) return;
+    SwitchMenuHeaderTab(GetMenuHeaderTabIndex() + (Delta > 0 ? 1 : -1));
+}
+
+TourMenu::FGamepadNavEdge ATourDriver::SampleMenuGamepadNav(APlayerController* PC)
+{
+    if (!PC) return {};
+    auto RawAxis = [PC](const FKey& Key) -> float
+    {
+        return PC->PlayerInput ? PC->PlayerInput->GetRawKeyValue(Key) : PC->GetInputAnalogKeyState(Key);
+    };
+    return MenuGamepadNav.Step(
+        RawAxis(EKeys::Gamepad_LeftX),
+        RawAxis(EKeys::Gamepad_LeftY),
+        PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftTrigger),
+        PC->IsInputKeyDown(EKeys::Gamepad_LeftTrigger),
+        RawAxis(EKeys::Gamepad_LeftTriggerAxis),
+        PC->WasInputKeyJustPressed(EKeys::Gamepad_RightTrigger),
+        PC->IsInputKeyDown(EKeys::Gamepad_RightTrigger),
+        RawAxis(EKeys::Gamepad_RightTriggerAxis));
 }
 
 void ATourDriver::MenuMoveFocus(int32 Delta)
 {
     if (MenuPage == TourMenu::EPage::Home)
     {
+        ResetMenuQuitConfirm();
         const int32 Step = Delta >= 0 ? 1 : -1;
         const bool bMultiVariation = TourMenu::GetTrack(Menu).Variations.Num() > 1;
         for (int32 Attempt = 0; Attempt < int32(TourMenu::EFocus::Count); ++Attempt)
@@ -174,6 +268,7 @@ void ATourDriver::MenuMoveFocus(int32 Delta)
 
 void ATourDriver::MenuAdjust(int32 Delta)
 {
+    ResetMenuQuitConfirm();
     const auto Focus = TourMenu::EFocus(Menu.Focus);
     const bool bHeavyAction = (Focus == TourMenu::EFocus::Vehicle) ||
         (Focus == TourMenu::EFocus::Track && MenuPage == TourMenu::EPage::Track);
@@ -189,11 +284,16 @@ void ATourDriver::MenuActivate()
     else HandleMenuCommand(TourMenu::ActivateFocus(Menu));
 }
 
-void ATourDriver::MenuSelectPaint(int32 Index) { TourMenu::SetPaint(Menu, Index); SyncMenuStage(true); }
-void ATourDriver::MenuSetMapView(TourMenu::EMapView View) { TourMenu::SetMapView(Menu, View); SyncMenuStage(true); }
-void ATourDriver::MenuSetFocus(TourMenu::EFocus Focus) { TourMenu::SetFocus(Menu, Focus); }
+void ATourDriver::MenuSelectPaint(int32 Index) { ResetMenuQuitConfirm(); TourMenu::SetPaint(Menu, Index); SyncMenuStage(true); }
+void ATourDriver::MenuSetMapView(TourMenu::EMapView View) { ResetMenuQuitConfirm(); TourMenu::SetMapView(Menu, View); SyncMenuStage(true); }
+void ATourDriver::MenuSetFocus(TourMenu::EFocus Focus)
+{
+    if (Focus != TourMenu::EFocus::Quit) ResetMenuQuitConfirm();
+    TourMenu::SetFocus(Menu, Focus);
+}
 void ATourDriver::MenuOpenSettings()
 {
+    ResetMenuQuitConfirm();
     FlushPendingMenuSave();
     TourMenu::OpenSettings(*this);
 }
@@ -233,6 +333,8 @@ void ATourDriver::EnterMenu()
     ManualLog.File.Reset();
     bMenu = true;
     MenuRepeatKey = FKey();
+    MenuGamepadNav.Reset();
+    bMenuQuitConfirm = false;
     bMenuSaveDirty = false;
     bMenuSettingsSaveDirty = false;
     MenuSaveDueAt = 0.;
@@ -298,6 +400,8 @@ void ATourDriver::EnterMenu()
 void ATourDriver::StartDriveFromMenu()
 {
     if (!bMenu) return;
+    ResetMenuQuitConfirm();
+    MenuGamepadNav.Reset();
     FlushPendingMenuSave();
     bMenu = false;
     if (MenuStage) { MenuStage->Destroy(); MenuStage = nullptr; }
@@ -527,9 +631,32 @@ void ATourDriver::TickMenu(float Dt)
 
     const auto Press = [PC](const FKey& Key) { return PC->WasInputKeyJustPressed(Key); };
     if (bMenuCapture) return;
+    // Sample analog Left Stick & LT/RT trigger edges once per frame so re-arm tracking
+    // stays synchronized across all pages and never double-fires.
+    const TourMenu::FGamepadNavEdge PadNav = SampleMenuGamepadNav(PC);
+
+    // Global L1/R1 console top-level tab switching (HOME <-> GARAGE <-> CIRCUIT <-> SETTINGS).
+    if (Press(EKeys::Gamepad_LeftShoulder)) { CycleMenuHeaderTab(-1); return; }
+    if (Press(EKeys::Gamepad_RightShoulder)) { CycleMenuHeaderTab(1); return; }
+
     if (Press(EKeys::Escape) || Press(EKeys::Gamepad_FaceButton_Right))
     {
-        if (MenuPage == TourMenu::EPage::Home) MenuQuit();
+        if (MenuPage == TourMenu::EPage::Home)
+        {
+            // Accidental Quit Guard: B / Esc on HOME focuses Quit and asks for explicit A / Enter
+            // confirmation rather than quitting immediately; a second B / Esc cancels safely.
+            if (!bMenuQuitConfirm || Menu.Focus != int32(TourMenu::EFocus::Quit))
+            {
+                TourMenu::SetFocus(Menu, TourMenu::EFocus::Quit);
+                bMenuQuitConfirm = true;
+                MenuShowStatus(TEXT("Press A / Enter to quit — B / Esc to cancel"), 5.0);
+            }
+            else
+            {
+                ResetMenuQuitConfirm();
+                TourMenu::SetFocus(Menu, TourMenu::EFocus::Start);
+            }
+        }
         else FinishMenuPage(false);
         return;
     }
@@ -552,11 +679,17 @@ void ATourDriver::TickMenu(float Dt)
     {
         return CanAutoRepeatFocus(TourMenu::EFocus(Menu.Focus)) ? Nav(Key) : Press(Key);
     };
-    if (MenuPage != TourMenu::EPage::Vehicle)
+    if (MenuPage == TourMenu::EPage::Home)
+    {
+        if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top)) { ResetMenuQuitConfirm(); MenuMoveRaceMode(1); return; }
+        if (Press(EKeys::N) || PadNav.bRightTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(1); return; }
+        if (PadNav.bLeftTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(-1); return; }
+        if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { ResetMenuQuitConfirm(); CycleMenuDifficulty(); return; }
+    }
+    else if (MenuPage == TourMenu::EPage::Track)
     {
         if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top)) { MenuMoveRaceMode(1); return; }
-        if (Press(EKeys::N) || Press(EKeys::Gamepad_RightTrigger)) { MenuMoveAICount(1); return; }
-        if (Press(EKeys::Gamepad_LeftTrigger)) { MenuMoveAICount(-1); return; }
+        if (Press(EKeys::N)) { MenuMoveAICount(1); return; }
         if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { CycleMenuDifficulty(); return; }
     }
     if (MenuPage != TourMenu::EPage::Home)
@@ -567,38 +700,31 @@ void ATourDriver::TickMenu(float Dt)
         else if (Press(EKeys::Enter) || Press(EKeys::SpaceBar) || Press(EKeys::Gamepad_FaceButton_Bottom)) FinishMenuPage(true);
         else if (MenuPage == TourMenu::EPage::Vehicle)
         {
-            if (AdjustNav(EKeys::Up) || AdjustNav(EKeys::W) || AdjustNav(EKeys::Gamepad_DPad_Up) ||
-                AdjustNav(EKeys::Left) || AdjustNav(EKeys::A) || AdjustNav(EKeys::Gamepad_DPad_Left)) MenuAdjust(-1);
-            else if (AdjustNav(EKeys::Down) || AdjustNav(EKeys::S) || AdjustNav(EKeys::Gamepad_DPad_Down) ||
-                     AdjustNav(EKeys::Right) || AdjustNav(EKeys::D) || AdjustNav(EKeys::Gamepad_DPad_Right)) MenuAdjust(1);
-            else if (Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::Gamepad_LeftShoulder) || Press(EKeys::Gamepad_RightShoulder))
+            if (PadNav.bLeftTrigger || PadNav.bRightTrigger ||
+                Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::LeftBracket) || Press(EKeys::RightBracket))
             {
                 if (!IsMenuHeavySwitchCoolingDown())
                 {
-                    const int Delta = (Press(EKeys::Q) || Press(EKeys::Gamepad_LeftShoulder)) ? -1 : 1;
+                    const int32 Delta = (PadNav.bLeftTrigger || Press(EKeys::Q) || Press(EKeys::LeftBracket)) ? -1 : 1;
                     TourMenu::MoveVehicle(Menu, Delta);
                     SyncMenuStage(false);
                 }
             }
+            else if (AdjustNav(EKeys::Up) || AdjustNav(EKeys::W) || AdjustNav(EKeys::Gamepad_DPad_Up) ||
+                AdjustNav(EKeys::Left) || AdjustNav(EKeys::A) || AdjustNav(EKeys::Gamepad_DPad_Left) ||
+                PadNav.StickY > 0 || PadNav.StickX < 0) MenuAdjust(-1);
+            else if (AdjustNav(EKeys::Down) || AdjustNav(EKeys::S) || AdjustNav(EKeys::Gamepad_DPad_Down) ||
+                     AdjustNav(EKeys::Right) || AdjustNav(EKeys::D) || AdjustNav(EKeys::Gamepad_DPad_Right) ||
+                     PadNav.StickY < 0 || PadNav.StickX > 0) MenuAdjust(1);
         }
         else
         {
-            // Circuit page: Left/Right cycles Session Mode, Up/Down adjusts AI Grid (or mode in Solo).
-            if (Nav(EKeys::Left) || Nav(EKeys::A) || Nav(EKeys::Gamepad_DPad_Left)) MenuMoveRaceMode(-1);
-            else if (Nav(EKeys::Right) || Nav(EKeys::D) || Nav(EKeys::Gamepad_DPad_Right)) MenuMoveRaceMode(1);
-            else if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up))
+            // Circuit page: LT/RT & Q/E/[/] cycle Circuit (single-step, cooldown-guarded);
+            // Left/Right cycles Session Mode; Up/Down adjusts AI Grid (or mode in Solo).
+            if (PadNav.bLeftTrigger || PadNav.bRightTrigger ||
+                Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::LeftBracket) || Press(EKeys::RightBracket))
             {
-                if (Menu.RaceMode != TourMenu::ERaceMode::Solo) MenuMoveAICount(1);
-                else MenuMoveRaceMode(-1);
-            }
-            else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down))
-            {
-                if (Menu.RaceMode != TourMenu::ERaceMode::Solo) MenuMoveAICount(-1);
-                else MenuMoveRaceMode(1);
-            }
-            else if (Press(EKeys::Q) || Press(EKeys::E) || Press(EKeys::Gamepad_LeftShoulder) || Press(EKeys::Gamepad_RightShoulder))
-            {
-                const int Delta = (Press(EKeys::Q) || Press(EKeys::Gamepad_LeftShoulder)) ? -1 : 1;
+                const int32 Delta = (PadNav.bLeftTrigger || Press(EKeys::Q) || Press(EKeys::LeftBracket)) ? -1 : 1;
                 if (TourMenu::Tracks().Num() > 1)
                 {
                     if (!IsMenuHeavySwitchCoolingDown())
@@ -609,15 +735,28 @@ void ATourDriver::TickMenu(float Dt)
                 }
                 else MenuMoveRaceMode(Delta);
             }
+            else if (Nav(EKeys::Left) || Nav(EKeys::A) || Nav(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0) MenuMoveRaceMode(-1);
+            else if (Nav(EKeys::Right) || Nav(EKeys::D) || Nav(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0) MenuMoveRaceMode(1);
+            else if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up) || PadNav.StickY > 0)
+            {
+                if (Menu.RaceMode != TourMenu::ERaceMode::Solo) MenuMoveAICount(1);
+                else MenuMoveRaceMode(-1);
+            }
+            else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down) || PadNav.StickY < 0)
+            {
+                if (Menu.RaceMode != TourMenu::ERaceMode::Solo) MenuMoveAICount(-1);
+                else MenuMoveRaceMode(1);
+            }
         }
         return;
     }
-    if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up)) MenuMoveFocus(-1);
-    else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down)) MenuMoveFocus(1);
-    if (AdjustNav(EKeys::Left) || AdjustNav(EKeys::A) || AdjustNav(EKeys::Gamepad_DPad_Left)) MenuAdjust(-1);
-    else if (AdjustNav(EKeys::Right) || AdjustNav(EKeys::D) || AdjustNav(EKeys::Gamepad_DPad_Right)) MenuAdjust(1);
+    if (Nav(EKeys::Up) || Nav(EKeys::W) || Nav(EKeys::Gamepad_DPad_Up) || PadNav.StickY > 0) MenuMoveFocus(-1);
+    else if (Nav(EKeys::Down) || Nav(EKeys::S) || Nav(EKeys::Gamepad_DPad_Down) || PadNav.StickY < 0) MenuMoveFocus(1);
+    if (AdjustNav(EKeys::Left) || AdjustNav(EKeys::A) || AdjustNav(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0) MenuAdjust(-1);
+    else if (AdjustNav(EKeys::Right) || AdjustNav(EKeys::D) || AdjustNav(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0) MenuAdjust(1);
     if (Press(EKeys::Tab))
     {
+        ResetMenuQuitConfirm();
         const bool bLeft = Menu.Focus == int32(TourMenu::EFocus::Vehicle) || Menu.Focus == int32(TourMenu::EFocus::Paint);
         TourMenu::SetFocus(Menu, bLeft ? TourMenu::EFocus::Track : TourMenu::EFocus::Vehicle);
     }
@@ -629,10 +768,9 @@ void ATourDriver::TickMenu(float Dt)
     else if (Press(EKeys::G) || (bEnableSettingsKey && Press(EKeys::F1))) MenuOpenSettings();
     else if (Press(EKeys::Gamepad_Special_Right))
     {
+        ResetMenuQuitConfirm();
         TourMenu::SetFocus(Menu, TourMenu::EFocus::Start);
         MenuActivate();
         if (!bMenu) return;
     }
-    else if (Press(EKeys::Gamepad_LeftShoulder)) { TourMenu::SetFocus(Menu, TourMenu::EFocus::Vehicle); MenuAdjust(1); }
-    else if (Press(EKeys::Gamepad_RightShoulder)) { TourMenu::SetFocus(Menu, TourMenu::EFocus::Track); MenuAdjust(1); }
 }

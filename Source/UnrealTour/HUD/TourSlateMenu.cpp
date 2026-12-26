@@ -18,12 +18,16 @@ void FPanel::HeaderBar(int Selected,bool bInMenu) const
     Text(139,58,TEXT("UNREALTOUR"),17,Paper,178,false,"BoldItalic");
     if (bInMenu)
     {
+        GlassBox(414,45,40,26,RGB(0xffffff,.08f),7,Edge);
+        Text(434,58,TEXT("L1"),11,Mist,32,true);
         const TCHAR* Names[]={TEXT("HOME"),TEXT("GARAGE"),TEXT("CIRCUIT"),TEXT("SETTINGS")};
         for (int I=0;I<4;++I)
         {
             Text(Tabs[I],58,Names[I],13,I==Selected?Lime:Paper,134,true);
             if (I==Selected) Box(Tabs[I]-34,87,68,4,Lime,2);
         }
+        GlassBox(1076,45,40,26,RGB(0xffffff,.08f),7,Edge);
+        Text(1096,58,TEXT("R1"),11,Mist,32,true);
     }
     else
     {
@@ -172,24 +176,34 @@ void FPanel::Menu(const ATourDriver& Car) const
     GlassBox(60,840,1480,42,Glass,18);
     if (Home)
     {
-        Text(84,861,TEXT("W S   Navigate       R / Y   Mode       N   Grid       H   Difficulty       F1   Settings"),12,Focus==EFocus::Settings?Lime:Paper,820);
+        Text(84,861,TEXT("L1 R1  Tabs     LS / D-PAD  Navigate     A  Select     Y / R  Mode     LT RT / N  Grid     H  Diff"),12,Focus==EFocus::Settings?Lime:Paper,848);
     }
     else if (Garage)
     {
-        Text(84,861,TEXT("Q E / LB RB   Car       A D / D-PAD   Paint"),12,Paper,410);
+        Text(84,861,TEXT("L1 R1  Tabs     LT RT / Q E  Car     LS / D-PAD  Paint"),12,Paper,432);
         GlassBox(530,846,190,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         Text(625,861,TEXT("TAB / X   Specs"),12,Car.bMenuDetails?Lime:Paper,170,true);
+        Text(740,861,TEXT("A  Confirm"),12,Mist,110);
     }
     else
     {
         Text(84,861,Tracks().Num()>1
-            ? TEXT("Q E / LB RB   Circuit     A D   Mode     N   Grid     H   Difficulty")
-            : TEXT("A D   Mode       W S / N   Grid       H   Difficulty"),12,Paper,432);
+            ? TEXT("L1 R1  Tabs     LT RT / Q E  Circuit     LS / D-PAD  Mode/Grid")
+            : TEXT("L1 R1  Tabs     LS / D-PAD  Mode/Grid     H  Diff"),12,Paper,432);
         GlassBox(530,846,210,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         Text(635,861,TEXT("TAB / X   Circuit Guide"),12,Car.bMenuDetails?Lime:Paper,190,true);
+        Text(758,861,TEXT("A  Confirm"),12,Mist,110);
     }
-    Text(1398,861,Home?TEXT("ESC  /  B     Quit"):TEXT("ESC  /  B     Back"),12,Focus==EFocus::Quit?Lime:Paper,130);
-    if (HasStatus(M)) Text(954,861,M.Status,12,Lime,400);
+    if (Home && Car.bMenuQuitConfirm)
+    {
+        GlassBox(1342,846,188,30,RGB(0x2a180d,.92f),15,Amber);
+        Text(1436,861,TEXT("A  Quit  ·  B  Cancel"),11,Amber,172,true);
+    }
+    else
+    {
+        Text(1390,861,Home?TEXT("ESC  /  B    Quit"):TEXT("ESC  /  B    Back"),12,Focus==EFocus::Quit?Lime:Paper,138);
+    }
+    if (HasStatus(M)) Text(944,861,M.Status,12,Car.bMenuQuitConfirm?Amber:Lime,386);
     if (Car.bMenuDetails)
     {
         if (Garage)

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>UnrealTour / Spa · HUD 02</title>
+<title>UnrealTour / Spa · HUD 03</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;background:#03060a;overflow:hidden}
 body{display:grid;place-items:center;height:100dvh;color:#fff;font:600 14px Arial,sans-serif}
@@ -10,13 +10,13 @@ svg{font-family:Arial,sans-serif;font-weight:700;font-variant-numeric:tabular-nu
 header{position:absolute;display:flex;align-items:center;justify-content:space-between;top:3.3%;left:3%;right:3%;font-size:.76cqw}
 strong{font-style:italic;font-size:1.04cqw;letter-spacing:.035em}strong i{color:#dcff39}
 nav{display:flex;align-items:center;border-radius:3em;background:#070d16a6;padding:.28em;border:1px solid #ffffff24;backdrop-filter:blur(7px)}
-button{font:inherit;color:#d1d9e2;background:none;border:none;padding:.65em 1.2em;border-radius:2em;cursor:pointer}
+button{font:inherit;color:#d1d9e2;background:none;border:none;padding:.65em .88em;border-radius:2em;cursor:pointer}
 button:hover{background:#ffffff1c;color:white}button[aria-pressed=true]{color:#10161d;background:#dcff39}
 aside{color:#d1d9e2;letter-spacing:.045em}aside button{border:1px solid #ffffff4a;margin-right:.8em}
-main.guide header{top:26%;left:26%;right:3%}main.guide strong{display:none}header strong,header aside{flex:1}header aside{text-align:right}main.clean header{visibility:hidden}
-.glass{position:absolute;left:30%;bottom:2.59259259%;width:40%;height:11.48148148%;border-radius:.84cqw;backdrop-filter:blur(.4cqw);background:linear-gradient(#0b121cb3,#070d16e0 60%,#070d16c7)}
-.pulse{animation:p .4s ease-in-out infinite alternate}@keyframes p{to{opacity:.65}}
-@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+main.guide header{top:26%;left:26%;right:2%;font-size:.66cqw}main.guide strong{display:none}header strong,header aside{flex:1}header aside{text-align:right}main.clean header{visibility:hidden}
+.glass{position:absolute;left:30%;bottom:2.59259259%;width:40%;height:11.48148148%;border-radius:.84cqw;backdrop-filter:blur(.4cqw);background:linear-gradient(#192531c7,#0b131fec 45%,#070d16d9)}
+.urgent{animation:warn var(--beat,.5s) ease-in-out infinite}@keyframes warn{0%,100%{opacity:1}50%{opacity:.48}}.pulse{animation:p .4s ease-in-out infinite alternate}@keyframes p{to{opacity:.65}}
+@media(prefers-reduced-motion:reduce){.urgent,.pulse{animation:none}}
 </style>
 <main><img alt="Illustrated Spa circuit from a GT cockpit" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABogAAAOtCAIAAAA95HBeAABVeWNhQlgAAFV5anVtYgAAAB5qdW1kYzJwYQARABCAAACqADibcQNjMnBhAAAAVVNqdW1iAAAAR2p1bWRjMm1hABEAEIAAAKoAOJtxA3VybjpjMnBhOmFkM2Y4ZmZiLTJhY2MtNDNmMC04NDYxLTM4Zjk3NzZiYjAxMgAAAAx8anVtYgAAAClqdW1kYzJhcwARABCAAACqADibcQNjMnBhLmFzc2VydGlvbnMAAAAJ0Wp1bWIAAAA7anVtZEDLDDK7ikidpwsq1vR/Q2kTYzJwYS5pY29uAAAAABhjMnNoS9jy9cwbslJrx6tt4llDQwAAABdiZmRiAGltYWdlL3N2Zyt4bWwAAAAJd2JpZGI8c3ZnIHdpZHRoPSI3MTYiIGhlaWdodD0iNzE2IiB2aWV3Qm94PSIwIDAgNzE2IDcxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTUwOC43NDkgMzE3LjM5OUM1MTYuNzc3IDI4Ny4zMTQgNTA4Ljk5MSAyNTMuODg0IDQ4NS4zODkgMjMwLjI4MkM0NjEuNzg4IDIwNi42ODEgNDI4LjM2IDE5OC44OTUgMzk4LjI3MyAyMDYuOTIzQzM3Ni4yMzEgMTg0LjkyOCAzNDMuMzkgMTc0Ljk1NiAzMTEuMTQ4IDE4My41OTZDMjc4LjkwNiAxOTIuMjM0IDI1NS40NSAyMTcuMjkyIDI0Ny4zNiAyNDcuMzYxQzIxNy4yOTEgMjU1LjQ1MSAxOTIuMjMzIDI3OC45MSAxODMuNTk1IDMxMS4xNDlDMTc0Ljk1NyAzNDMuMzkxIDE4NC45MjcgMzc2LjIzMiAyMDYuOTI0IDM5OC4yNzRDMTk4Ljg5NiA0MjguMzU5IDIwNi42ODMgNDYxLjc4OSAyMzAuMjg0IDQ4NS4zOTFDMjUzLjg4NSA1MDguOTkyIDI4Ny4zMTMgNTE2Ljc3OSAzMTcuNDAxIDUwOC43NUMzMzkuNDQyIDUzMC43NDUgMzcyLjI4NiA1NDAuNzE3IDQwNC41MjUgNTMyLjA3OUM0MzYuNzY3IDUyMy40NDEgNDYwLjIyMyA0OTguMzg0IDQ2OC4zMTMgNDY4LjMxNUM0OTguMzgzIDQ2MC4yMjQgNTIzLjQ0IDQzNi43NjYgNTMyLjA3OCA0MDQuNTI2QzU0MC43MTYgMzcyLjI4NSA1MzAuNzQ3IDMzOS40NDMgNTA4Ljc0OSAzMTcuNDAyVjMxNy4zOTlaTTQ3MC44OTkgMjQ0Ljc3NkM0ODYuODkyIDI2MC43NyA0OTMuNDg4IDI4Mi42MDEgNDkwLjY4NyAzMDMuNDEyTDQxNS41NzcgMjYwLjA0NkM0MTIuNDExIDI1OC4yMTggNDA4LjUwOSAyNTguMjE4IDQwNS4zNDUgMjYwLjA0NkwzMTcuNDAxIDMxMC44MlYyNzcuNTI2QzMxNy40MDEgMjc1LjE5MSAzMTguNjUyIDI3My4wMDUgMzIwLjY3NiAyNzEuODM3TDM4Ny42NDQgMjMzLjE3NEM0MTQuMTc4IDIxOC4zNTMgNDQ4LjM0NiAyMjIuMjIzIDQ3MC45MDEgMjQ0Ljc3Nkg0NzAuODk5Wk0zNTcuODM3IDMxMS4xNDRMMzk4LjI3NSAzMzQuNDkxVjM4MS4xODVMMzU3LjgzNyA0MDQuNTMyTDMxNy4zOTggMzgxLjE4NVYzMzQuNDkxTDM1Ny44MzcgMzExLjE0NFpNMjY0Ljc3NiAyNjkuNjkzQzI2NS4yMDcgMjM5LjMwNSAyODUuNjQ0IDIxMS42NDkgMzE2LjQ1MyAyMDMuMzkzQzMzOC4zIDE5Ny41NCAzNjAuNTA1IDIwMi43NDQgMzc3LjEyNyAyMTUuNTczTDMwMi4wMTQgMjU4LjkzN0MyOTguODQ4IDI2MC43NjQgMjk2Ljg5OCAyNjQuMTQ0IDI5Ni44OTggMjY3Ljc5OFYzNjkuMzQ2TDI2OC4wNjUgMzUyLjY5OUMyNjYuMDQzIDM1MS41MzEgMjY0Ljc3NiAzNDkuMzUzIDI2NC43NzYgMzQ3LjAxN1YyNjkuNjkxVjI2OS42OTNaTTIwMy4zOTEgMzE2LjQ1NEMyMDkuMjQ0IDI5NC42MDggMjI0Ljg1NCAyNzcuOTc4IDI0NC4yNzYgMjY5Ljk5OVYzNTYuNzNDMjQ0LjI3NiAzNjAuMzg0IDI0Ni4yMjYgMzYzLjc2MyAyNDkuMzkyIDM2NS41OTFMMzM3LjMzNyA0MTYuMzY1TDMwOC41MDMgNDMzLjAxM0MzMDYuNDgxIDQzNC4xODEgMzAzLjk2MSA0MzQuMTg4IDMwMS45MzkgNDMzLjAyTDIzNC45NzEgMzk0LjM1N0MyMDguODY4IDM3OC43ODkgMTk1LjEzOCAzNDcuMjYxIDIwMy4zOTEgMzE2LjQ1NFpNMjQ0Ljc3NSA0NzAuOUMyMjguNzgxIDQ1NC45MDYgMjIyLjE4NiA0MzMuMDc1IDIyNC45ODYgNDEyLjI2NEwzMDAuMDk2IDQ1NS42M0MzMDMuMjYzIDQ1Ny40NTcgMzA3LjE2NCA0NTcuNDU3IDMxMC4zMjggNDU1LjYzTDM5OC4yNzMgNDA0Ljg1NlY0MzguMTQ5QzM5OC4yNzMgNDQwLjQ4NSAzOTcuMDIyIDQ0Mi42NzEgMzk0Ljk5NyA0NDMuODM5TDMyOC4wMjkgNDgyLjUwMkMzMDEuNDk1IDQ5Ny4zMjIgMjY3LjMyNyA0OTMuNDUyIDI0NC43NzIgNDcwLjlIMjQ0Ljc3NVpNNDUwLjg5NyA0NDUuOTgyQzQ1MC40NjYgNDc2LjM3MSA0MzAuMDI5IDUwNC4wMjcgMzk5LjIyIDUxMi4yODNDMzc3LjM3MyA1MTguMTM2IDM1NS4xNjggNTEyLjkzMiAzMzguNTQ3IDUwMC4xMDJMNDEzLjY1OSA0NTYuNzM4QzQxNi44MjYgNDU0LjkxMSA0MTguNzc1IDQ1MS41MzIgNDE4Ljc3NSA0NDcuODc3VjM0Ni4zMjlMNDQ3LjYwOSAzNjIuOTc3QzQ0OS42MzEgMzY0LjE0NSA0NTAuODk3IDM2Ni4zMjMgNDUwLjg5NyAzNjguNjU5VjQ0NS45ODVWNDQ1Ljk4MlpNNTEyLjI4MiAzOTkuMjIxQzUwNi40MjkgNDIxLjA2OCA0OTAuODE5IDQzNy42OTcgNDcxLjM5NyA0NDUuNjc2VjM1OC45NDZDNDcxLjM5NyAzNTUuMjkyIDQ2OS40NDggMzUxLjkxMiA0NjYuMjgxIDM1MC4wODVMMzc4LjMzNiAyOTkuMzExTDQwNy4xNyAyODIuNjYzQzQwOS4xOTIgMjgxLjQ5NSA0MTEuNzEyIDI4MS40ODcgNDEzLjczNCAyODIuNjU1TDQ4MC43MDIgMzIxLjMxOEM1MDYuODA1IDMzNi44ODcgNTIwLjUzNiAzNjguNDE1IDUxMi4yODIgMzk5LjIyMVoiIGZpbGw9ImJsYWNrIi8+Cjwvc3ZnPgoAAAG3anVtYgAAAEFqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmFjdGlvbnMudjIAAAAAGGMyc2g+N95UpFSDYh8Z4Hyyzs9+AAABbmNib3KiZ2FjdGlvbnODpGZhY3Rpb25sYzJwYS5jcmVhdGVkZHdoZW7AeB4yMDI2LTEyLTI2VDAzOjAzOjE1LjgxMTY2OTkzNlptc29mdHdhcmVBZ2VudKJkbmFtZWdDaGF0R1BUZ3ZlcnNpb25pZ3B0LWltYWdlcWRpZ2l0YWxTb3VyY2VUeXBleEZodHRwOi8vY3YuaXB0Yy5vcmcvbmV3c2NvZGVzL2RpZ2l0YWxzb3VyY2V0eXBlL3RyYWluZWRBbGdvcml0aG1pY01lZGlhomZhY3Rpb25uYzJwYS5jb252ZXJ0ZWRkd2hlbsB4HjIwMjYtMTItMjZUMDM6MDM6MT
 UuODExNjcyNTQwWqJmYWN0aW9ueBhjMnBhLndhdGVybWFya2VkLnVuYm91bmRkd2hlbsB4HjIwMjYtMTItMjZUMDM6MDM6MTUuODA5ODU5MTY2WnJhbGxBY3Rpb25zSW5jbHVkZWT0AAAAw2p1bWIAAABAanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5oYXNoLmRhdGEAAAAAGGMyc2iJ58VwM1RRA/y0+5vcrGwxAAAAe2Nib3KlamV4Y2x1c2lvbnOBomVzdGFydBghZmxlbmd0aBlVhWRuYW1lbmp1bWJmIG1hbmlmZXN0Y2FsZ2ZzaGEyNTZkaGFzaFggA9WxzK96qGN1yJUjXf3p/ODALni61BMp5w0hhA1gi9ljcGFkSAAAAAAAAAAAAAACump1bWIAAAAnanVtZGMyY2wAEQAQgAAAqgA4m3EDYzJwYS5jbGFpbS52MgAAAAKLY2JvcqZqaW5zdGFuY2VJRHgseG1wOmlpZDowNWE2N2I0NS0zZWNjLTQ2ZDctOTU5MS1kODdlZGQ5MDQ2Y2J0Y2xhaW1fZ2VuZXJhdG9yX2luZm+kZG5hbWV4GE9wZW5BSSBNZWRpYSBTZXJ2aWNlIEFQSWRpY29uomN1cmx4JHNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaWNvbmRoYXNoWCCFubE3yQWyoa0q3pr2UrK6m2XeJL3fyZft1S5Ytjtz4HdvcmcuY29udGVudGF1dGguYzJwYV9yc2YwLjc5LjJrc3BlY1ZlcnNpb25lMi4yLjBpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmFkM2Y4ZmZiLTJhY2MtNDNmMC04NDYxLTM4Zjk3NzZiYjAxMi9jMnBhLnNpZ25hdHVyZXJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4JHNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaWNvbmRoYXNoWCCFubE3yQWyoa0q3pr2UrK6m2XeJL3fyZft1S5Ytjtz4KJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggNrJ9I/gSFg53jRUnV12T3TO7Y27cbEpaOtRoa5xwenyiY3VybHgpc2VsZiNqdW1iZj1jMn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
@@ -705,10 +705,10 @@ BAsi2uMIC5TIAECLCRsJFljCQAbGMuE1hgDNjmeUm2xWVCRkYIEBLiMtsAxti2bbBtwABIEgCSEDiQhE
 <linearGradient id="edge"><stop stop-color="white" stop-opacity="0"/><stop offset=".3" stop-color="white" stop-opacity=".2"/><stop offset=".7" stop-color="white" stop-opacity=".2"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
 </defs>
 <g id="zones"></g><g id="dash" transform="translate(576 928)"></g></svg>
-<header><strong><i>///</i> UNREALTOUR</strong><nav><button>Normal Cruise</button><button>Heavy Braking + ABS</button><button>Corner Exit + TCS</button><button>Redline Shift</button><button>SU7 Ultra</button></nav><aside><button>G · Axes</button><button>Safe zones</button> H · Hide UI</aside></header></main>
+<header><strong><i>///</i> UNREALTOUR</strong><nav><button>GT3 Cruise</button><button>Brake Now</button><button>Hard Brake + ABS</button><button>Shift</button><button>SU7 Brake</button><button>Approach</button><button>Exit + TCS</button></nav><aside><button>A · Axes</button><button>G · Guides</button> H · Hide UI</aside></header></main>
 <script>
-const white='#fff',mist='#d1d9e2',dim='#64748b',rule='#ffffff38',ice='#63d2ff',lime='#dcff39',green='#50e5ae',red='#ff4d4f',amber='#ff9846'
-let out='',mode=0,safe=false,axes=false
+const white='#fff',mist='#d1d9e2',dim='#64748b',rule='#ffffff46',ice='#63d2ff',lime='#dcff39',green='#50e5ae',red='#ff4d4f',amber='#ff9846'
+let out='',mode=0,safe=false,axes=false,advice=true
 function rect(x,y,w,h,f,r=0,op=1){out+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+f+'" opacity="'+op+'"/>'}
 function path(d,f,w=1,fill='none'){out+='<path d="'+d+'" stroke="'+f+'" stroke-width="'+w+'" fill="'+fill+'"/>'}
 function circle(x,y,r,f,fill='none',w=1){out+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" stroke="'+f+'" fill="'+fill+'" stroke-width="'+w+'"/>'}
@@ -718,14 +718,51 @@ function end(){out+='</g>'}
 const cases=[
 // gear, km/h, rpm or DC kW, throttle, brake, steering command, steer deg, lat, long, pressure, zones, status
 [4,172,6830,46,0,6,1.2,.32,.13,[186,185,188,187],[[91,87,82],[84,80,73],[99,96,89],[92,89,84]],'RWD'],
-[3,131,6420,0,97,-9,-1.8,-.41,-1.72,[191,193,188,189],[[109,103,95],[113,109,100],[97,92,88],[100,95,91]],'BLIP'],
+[5,221,7410,0,0,1,.2,.08,-.11,[187,185,190,189],[[96,91,82],[85,81,74],[103,99,95],[99,94,89]],'RWD'],
+[3,131,6420,0,97,9,1.8,.41,-1.72,[191,193,188,189],[[109,103,95],[113,109,100],[97,92,88],[100,95,91]],'BLIP'],
 [2,94,6120,86,0,-21,-4.3,1.46,.58,[188,185,194,191],[[99,99,104],[86,81,74],[111,108,106],[104,99,91]],'RWD'],
 [4,212,8450,100,0,1,.2,.08,.41,[187,186,192,191],[[92,88,80],[87,84,79],[110,103,92],[104,99,93]],'SHIFT'],
-['D',224,774,83,0,3,.6,.18,.64,[241,239,247,245],[[82],[81],[96],[93]],'82% SOC']]
+['D',224,418,42,0,3,.6,.18,.35,[241,239,247,245],[[82],[81],[96],[93]],'82% SOC'],
+[5,226,7540,64,0,1,.2,.07,.16,[187,185,190,189],[[96,91,82],[85,81,74],[103,99,95],[99,94,89]],'RWD']]
+const scenes=[0,1,2,4,5,6,3]
+const driveKW=[187,0,0,406,0,281,328]
+// FBrakeCue fixtures. No gear request is issued by this preview.
+const cues=[null,[3,true,true,92,-4],[3,true,true,92,-12],null,[3,true,true,84,-7],[3,true,false,92,42],null]
+function corner(data,gear,speed,brk,abs,ev){
+if(!data)return
+const [turn,right,brake,target,margin]=data,responding=brake&&(brk>=20||abs)
+const prep=!brake&&margin>0&&speed>target+2.16
+const ink=brake?red:prep?amber:mist
+const beat=margin<=-8?.4:.6
+// Centre word stays fully readable throughout the pulse.
+if(brake){
+group(0,0,responding?'':'class="urgent" style="--beat:'+beat+'s"')
+rect(334,28,100,22,'#d51f34',4,responding?.38:1)
+rect(337,28,94,1,'#ff8391')
+end()
+if(responding)path('M335 49H433',red,2)
+}else if(prep)rect(334,28,100,22,amber,4,.13)
+txt(384,44,brake?'BRAKE':'NEXT',14,brake?white:ink,'middle',1.7,'font-weight:900')
+txt(224,43,'T'+turn,12,white,'start',.4)
+group(263,39)
+path(right?'M-8 5V-3H6M2 -7L6 -3L2 1':'M8 5V-3H-6M-2 -7L-6 -3L-2 1',ink,2)
+end()
+txt(315,43,(margin>0?'+':'')+margin+' m',12,ink,'end',0)
+txt(453,43,'TARGET',9,mist,'start',.4)
+txt(546,43,target+' km/h',12,white,'end',0)
+if(ev||(!prep&&!brake))return
+// Illustrative 0.34 m tyre radius and GT3 ratios, evaluated at corner speed only.
+const index=[2.85,1.95,1.48,1.20,1,.86].findIndex(r=>target/3.6*60/(2*Math.PI*.34)*4.37*r<=.9*8600)
+if(index<0||index+1>=gear)return
+group(5,0)
+rect(407,57,22,25,ink,4,.16)
+path('M411 57H425Q429 57 429 61V78Q429 82 425 82H411Q407 82 407 78V61Q407 57 411 57Z',ink,1.5)
+txt(418,76,index+1,18,brake?white:amber,'middle',0);end()
+}
 
 function aid(x,isAbs,state){
 const ink=state===2?(isAbs?amber:ice):state?mist:dim
-group(x,64,state===2?'class="pulse" style="filter:drop-shadow(0 0 3px '+ink+'66)"':'')
+group(x,79,state===2?'class="pulse" style="filter:drop-shadow(0 0 3px '+ink+'66)"':'')
 if(state===2)rect(-19,-14,38,28,ink,14,.2)
 if(isAbs){
 circle(0,0,11,ink,'none',1.3)
@@ -738,18 +775,18 @@ if(!state)path('M-14 12L14 -12',mist,1.6)
 end()
 }
 function draw(){
-let [gear,speed,rpm,thr,brk,steer,deg,lat,long,p,temps,status]=cases[mode],ev=mode===4,shift=mode===3,abs=mode===1,tc=mode===2
+let [gear,speed,rpm,thr,brk,steer,deg,lat,long,p,temps,status]=cases[scenes[mode]],ev=mode===4,shift=mode===3,abs=mode===2,tc=mode===6
 out=''
 document.querySelector('main').classList.toggle('guide',safe)
 if(safe){
-for(let [x,y,w,h,label] of [[48,39,348,466,'P1–8 + EXIT'],[406,39,286,76,'F3'],[700,47,200,44,'LAP INVALID'],[1190,39,362,109,'LAP'],[640,132,320,76,'START × 5'],[48,596,226,169,'MAP'],[48,774,408,84,'CONTROLS'],[492,668,615,84,'SPECTATOR / CUE'],[1140,774,412,84,'WARNINGS']]){
+for(let [x,y,w,h,label] of [[48,39,348,466,'P1–8 + EXIT'],[406,39,286,76,'F3'],[700,47,200,44,'LAP INVALID'],[1190,39,362,109,'LAP'],[640,132,320,76,'START × 5'],[48,596,226,169,'MAP'],[48,774,408,84,'CONTROLS'],[492,668,615,84,'SPECTATOR ONLY'],[1140,774,412,84,'WARNINGS']]){
 rect(x*1.2,y*1.2,w*1.2,h*1.2,'#070d16b8',10)
 txt((x+w/2)*1.2,(y+h/2)*1.2+6,label,16,ice)}
 path('M576 918V904H1344V918M1354 928H1368V1052H1354M960 1052V1080',lime,1)
 txt(960,895,'768 × 124    /    40.0% × 11.48%    /    4K  1536 × 248',16,lime)
 txt(1380,995,'124',16,lime,'start');txt(974,1071,'28',15,lime,'start')}
 document.querySelector('#zones').innerHTML=out;out=''
-rect(16,0,736,1,'url(#edge)')
+rect(16,0,736,1,'url(#edge)');rect(16,123,736,1,'url(#edge)',0,.45)
 for(let x of [200,568])rect(x,20,1,84,rule)
 // Wheels, mirrored so the inside shoulder always faces the centreline.
 path('M90 38H110M100 38V86M90 86H110',rule,1.5)
@@ -758,8 +795,8 @@ let right=i%2,y=i<2?38:86,x=right?111:73
 txt(right?140:60,y-5,['FL','FR','RL','RR'][i],9.5,mist,right?'start':'end')
 txt(right?140:60,y+12,(p[i]/100).toFixed(2),14,white,right?'start':'end',0)
 rect(x,y-16,16,32,'#ffffff1c',4)
-temps[i].forEach((t,k)=>rect(x+1+(right?k:temps[i].length-1-k)*5,y-15,ev?14:4,30,t<75?ice:t<=105?green:t<120?amber:red,2,.78))
-rect(right?130:68,y-14,2,28,mist,1)
+temps[i].forEach((t,k)=>rect(x+1+(right?k:temps[i].length-1-k)*5,y-15,ev?14:4,30,t<75?ice:t<=105?green:t<120?amber:red,1.4,.88))
+rect(right?130:68,y-14,2,28,mist,1,.9)
 }
 rect(85,53,30,18,'#09101a',4)
 txt(100,65,'BAR',9,mist)
@@ -768,24 +805,31 @@ let ratio=Math.min(1,rpm/(ev?1330:8600))
 for(let i=0;i<15;i++){
 let f=ev?(i<15*ratio?ice:rule):ratio>=.7+i*.02?(i<6?lime:i<11?amber:red):rule
 if(shift)group(0,0,'class="pulse"')
-rect(295+12*i,10,10,3,f,1.5)
+rect(295+12*i,7,10,3,f,1.5)
 if(shift)end()}
-rect(218,18,332,6,'#ffffff28',3)
-if(!ev)rect(520,18,30,6,red,3,.4)
-rect(218,18,332*ratio,6,ev?ice:'url(#tach)',3)
-for(let i=0;i<=10;i++)rect(218+33.2*i,27,1,i%5===0?5:3,mist,0,.55)
-txt(295,80,speed,36,white,'middle',-.8,'font-style:italic')
-txt(295,100,'KM/H',10,mist,'middle',1.2)
-path('M354 47V85M414 47V85',rule)
-txt(384,84,gear,52,shift?red:lime,'middle',0,'font-style:italic;font-weight:900')
-txt(384,101,ev?'AWD':shift?'MAN':'AUTO',10,mist)
-txt(455,68,rpm,14,shift?red:white,'middle',0)
-txt(455,84,ev?'DC kW':'RPM',9.5,mist)
+rect(218,15,332,6,'#ffffff28',3)
+if(!ev)rect(520,15,30,6,red,3,.4)
+rect(218,15,332*ratio,6,ev?ice:'url(#tach)',3)
+for(let i=0;i<=10;i++)rect(218+33.2*i,22,1,i%5===0?4:2,mist,0,.55)
+const cue=advice?cues[mode]:null
+corner(cue,gear,speed,brk,abs,ev)
+
+group(0,0)
+txt(238,84,ev?'EV':driveKW[mode],14,white,'middle',0)
+txt(238,102,ev?'AWD':'kW',9.5,mist)
+txt(304,92,speed,36,white,'middle',-.8,'font-style:italic')
+txt(304,110,'KM/H',10,mist,'middle',1.2)
+path('M354 57V95',rule)
+txt(384,94,gear,52,shift?red:lime,'middle',0,'font-style:italic;font-weight:900')
+txt(384,110,ev?'DRIVE':shift?'MAN':'AUTO',10,mist)
+txt(458,84,rpm,14,shift?red:white,'middle',0)
+txt(458,102,ev?'DC kW':'RPM',9.5,mist)
 aid(504,true,abs?2:1);aid(544,false,tc?2:shift?0:1)
-txt(524,100,status,9.5,shift?amber:mist)
+txt(524,110,status,9.5,shift?amber:mist)
+end()
 group(0,-4)
 let cx=626,cy=54,dx=19*lat,dy=-19*long
-circle(cx,cy,38,'#ffffff63');circle(cx,cy,19,rule)
+circle(cx,cy,38,'#ffffff80');circle(cx,cy,19,rule)
 path('M584 54H668M626 12V96',rule)
 for(let s of [-1,1])for(let r of [19,38])path('M'+(cx+s*r)+' 51v6M623 '+(cy+s*r)+'h6',mist)
 for(let k=1;k<12;k++){let s=k/12;circle(cx+dx*s-6*Math.sin(s*Math.PI),cy+dy*s+4*Math.sin(s*Math.PI),1.3,'none',ice+Math.round(230*s).toString(16))}
@@ -802,10 +846,10 @@ txt(603,117,signed(lat),12,white,'middle',0);txt(649,117,signed(long),12,white,'
 for(let i=0;i<2;i++){
 let x=700+32*i,z=i?thr:brk,f=i?green:red
 txt(x,24,i?'THR':'BRK',9,mist)
-rect(x-4,31,8,52,'#ffffff29',2)
-if(abs&&!i){group(0,0,'class="pulse"');path('M694 29H706V85H694Z',amber,1.5);end()}
-rect(x-4,83-.52*z,8,.52*z,f,1)
-for(let j=0;j<=4;j++)rect(x+(i?7:-11),31+13*j,4,1,rule)}
+rect(x-4,29,8,56,'#ffffff29',2)
+if(abs&&!i){group(0,0,'class="pulse"');path('M694 27H706V87H694Z',amber,1.5);end()}
+rect(x-4,85-.56*z,8,.56*z,f,1)
+for(let j=0;j<=4;j++)rect(x+(i?7:-11),29+14*j,4,1,rule)}
 rect(683,96,66,3,rule,1)
 rect(716+Math.min(0,.33*steer),96,Math.abs(.33*steer),3,ice)
 rect(715.5,92,1,11,white);rect(714.5+.33*steer,94,3,7,ice)
@@ -816,16 +860,17 @@ document.querySelector('#gpoint').animate(Array.from({length:13},(_,i)=>{
 let s=i/12;return {transform:'translate('+(dx*(s-1)-6*Math.sin(s*Math.PI))+'px,'+(dy*(s-1)+4*Math.sin(s*Math.PI))+'px)'}
 }),{duration:360,easing:'ease-out'})}
 
-buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===6?safe:i===5?axes:i===mode))}
+buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===8?safe:i===7?axes:i===mode))}
 const buttons=document.querySelectorAll('button')
-buttons.forEach((b,i)=>b.onclick=()=>{if(i===6)safe=!safe;else if(i===5)axes=!axes;else mode=i;draw()})
+buttons.forEach((b,i)=>b.onclick=()=>{if(i===8)safe=!safe;else if(i===7)axes=!axes;else {mode=i;advice=true};draw()})
 onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return
-if(/^[1-5]$/.test(e.key))buttons[+e.key-1].click()
-if(e.key.toLowerCase()==='s')buttons[6].click()
-if(e.key.toLowerCase()==='g')buttons[5].click()
+if(/^[1-7]$/.test(e.key))buttons[+e.key-1].click()
+if(e.key.toLowerCase()==='a')buttons[7].click()
+if(e.key.toLowerCase()==='g')buttons[8].click()
+if(e.key.toLowerCase()==='b'){advice=!advice;draw()}
 if(e.key.toLowerCase()==='h'){document.activeElement.blur();document.querySelector('main').classList.toggle('clean')}}
 const params=new URLSearchParams(location.search)
-mode=Math.max(0,Math.min(4,parseInt(params.get('mode'))||0))
+mode=Math.max(0,Math.min(6,parseInt(params.get('mode'))||0))
 safe=params.has('safe')
 axes=params.has('axes')
 draw()

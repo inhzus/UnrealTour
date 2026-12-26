@@ -99,6 +99,20 @@ namespace TourUltra
     inline constexpr double EvStartHoldDisplayIdleRpm=950.;    // rpm, EV instrument cluster idle RPM baseline during hold
     inline constexpr double EvStartHoldDisplayPeakRpm=6800.;   // rpm, EV full-throttle stationary pre-charge display RPM (< 8200 redline)
 
+    // [Real/Estimated] Unified Tire Slip Wave 1A wheel-coupled rev-flare, drivetrain-bounded
+    // burnout MaxOmega, slip-aware auto-upshift hold & true standstill thermal constants (RFC Item 198 Sec. 2):
+    inline constexpr double ClutchSyncTauS = 0.018;                 // s, [Estimated] sintered clutch + half-shaft torsional sync tau for A-stable 2-DOF coupling
+    inline constexpr double RevFlareSlipOnset = 0.14;               // dimensionless, [Tuned] driven-wheel positive slip onset coupling crank to physical WheelOmega (> dry TC/AutoDrive <= 0.12)
+    inline constexpr double RevFlareSlipFull = 0.25;                // dimensionless, [Tuned] driven-wheel positive slip full 2-DOF rev-flare engagement
+    inline constexpr double StandstillSpinDetachRadS = 1.5;         // rad/s, [Tuned] minimum excess omega above road speed to detach kinetic wheelspin from elastic KSlip
+    inline constexpr double StandstillRedlineWheelMarginRpm = 250.0;// rpm, [Tuned] redline headroom for physical drivetrain-bounded MaxOmega ceiling
+    inline constexpr double StandstillMaxOmegaSafetyScale = 1.15;   // dimensionless, [Tuned] safety multiplier on RedlineWheelOmega ceiling
+    inline constexpr double AutoUpWheelspinHoldKappa = 0.45;        // dimensionless, [Tuned] rear wheelspin slip ratio holding 1st gear in auto mode during burnouts
+    inline constexpr double AutoUpWheelspinHoldMaxSpeedMps = 14.0;  // m/s (50.4 km/h), [Tuned] road-speed ceiling for 1st-gear burnout upshift hold
+    inline constexpr double BurnoutClutchFullLockRpm = 4200.0;      // rpm, [Estimated] standing WOT engine RPM reaching full 1.0 launch clutch lock when TC==0
+    inline constexpr double BurnoutClutchFullLockGas = 0.75;        // dimensionless, [Tuned] throttle threshold for full standing burnout clutch lock when TC==0
+    inline constexpr double MaxThermalSlipVelMps = 35.0;            // m/s (126 km/h), [Estimated] upper safety bound on physical |VSlipLon| fed into thermal SlipPowerW
+
     // [Real] P1 Motorsport authenticity defaults for Huracan GT3 EVO2:
     // FIA GT3 race cars have no road-car Emergency Brake Assist (EBA), no road-car
     // stability control (ESC default 0.0; user override still supported via Settings/CLI),
@@ -322,6 +336,20 @@ namespace TourUltra
         bool HasTorqueVectoring() const { return DrivetrainLayout == ETourDrivetrainLayout::AwdEv && !IsGt3Class(); }
         bool HasRegenBraking() const { return DrivetrainLayout == ETourDrivetrainLayout::AwdEv && !IsGt3Class(); }
         bool IsRwd() const { return IsGt3Class() || DrivetrainLayout != ETourDrivetrainLayout::AwdEv; }
+        bool IsDrivenWheel(int32 Corner) const { return ::IsDrivenWheel(DrivetrainLayout, Corner); }
+        double TireWidthMForCorner(int32 Corner) const
+        {
+            switch (VehicleId)
+            {
+            case ETourVehicleId::HuracanGt3:
+                return GT3Layout.TireWidthForCorner(Corner);
+            case ETourVehicleId::Porsche992Gt3R:
+                return Porsche992GT3RLayout.TireWidthForCorner(Corner);
+            case ETourVehicleId::Su7Ultra:
+            default:
+                return SU7Layout.TireWidthForCorner(Corner);
+            }
+        }
         double WheelRadiusForCorner(int32 Wheel) const { return (Wheel >= 2 && RearWheelRadiusM > 0.01) ? RearWheelRadiusM : WheelRadiusM; }
         double AxleX(int32 Wheel) const { return Wheel < 2 ? FrontAxleM : -RearAxleM; }
         double AxleY(int32 Wheel) const { return (Wheel % 2) ? HalfTrackM : -HalfTrackM; }

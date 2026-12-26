@@ -47,6 +47,33 @@ namespace TourHaptics
         inline constexpr double TcCarrierMod = 0.35;              // [Tuned] dimensionless, TC carrier AC modulation depth
         inline constexpr double TcMaxAmp = 0.45;                  // [Tuned] dimensionless, symmetric heavy-motor TC cap
 
+        // Left/Right Heavy Motor — Standstill-Aware Burnout Rumble (18-26 Hz, RFC Item 198 Sec. 4.2).
+        inline constexpr double BurnoutMinEffSpeedMps = 1.5;      // [Tuned] m/s, effective spin speed gate enabling standstill burnout rumble
+        inline constexpr double BurnoutCarrierMinHz = 18.0;       // [Tuned] Hz, lower burnout heavy-motor carrier frequency
+        inline constexpr double BurnoutCarrierMaxHz = 26.0;       // [Tuned] Hz, upper burnout heavy-motor carrier frequency at redline spin
+        inline constexpr double BurnoutOmegaFullRadS = 75.0;      // [Real/Tuned] rad/s, wheel angular speed reaching BurnoutCarrierMaxHz
+        inline constexpr double BurnoutCarrierBase = 0.72;        // [Tuned] dimensionless, burnout carrier DC floor
+        inline constexpr double BurnoutCarrierMod = 0.28;         // [Tuned] dimensionless, burnout carrier AC modulation depth
+        inline constexpr double BurnoutMaxAmp = 0.55;             // [Tuned] dimensionless, heavy-motor burnout rumble cap (preserves kerb/hit headroom)
+        inline constexpr double BurnoutSameSideWeight = 0.65;     // [Tuned] dimensionless, same-side driven wheel weight (RL->LL, RR->RL)
+        inline constexpr double BurnoutCrossSideWeight = 0.35;    // [Tuned] dimensionless, opposite-side burnout cross-bleed weight
+        inline constexpr double BurnoutFrontAwdWeight = 0.50;     // [Tuned] dimensionless, front-wheel contribution scale on AWD EV burnouts
+
+        // Left/Right Heavy Motor — Asymmetric Rear-Oversteer Drift Rumble (22 Hz, RFC Item 198 Sec. 4.2).
+        inline constexpr double RearDriftCarrierHz = 22.0;        // [Tuned] Hz, rear-oversteer lateral slide texture frequency
+        inline constexpr double RearDriftCarrierBase = 0.80;      // [Tuned] dimensionless, rear drift carrier DC floor
+        inline constexpr double RearDriftCarrierMod = 0.20;       // [Tuned] dimensionless, rear drift carrier AC modulation depth
+        inline constexpr double RearDriftMaxAmp = 0.42;           // [Tuned] dimensionless, heavy-motor rear drift rumble cap
+        inline constexpr double RearDriftSameSideWeight = 0.70;   // [Tuned] dimensionless, load-weighted same-side rear drift share (RL->LL, RR->RL)
+        inline constexpr double RearDriftCrossSideWeight = 0.30;  // [Tuned] dimensionless, opposite-side rear drift cross-bleed share
+
+        // Left/Right Motors — Per-Side ABS-Off Lockup Vibration & Heavy Shudder (RFC Item 198 Sec. 4.2).
+        inline constexpr double LockupSameSideWeight = 0.85;      // [Tuned] dimensionless, per-side lockup light-motor share (FL/RL->LS, FR/RR->RS)
+        inline constexpr double LockupCrossSideWeight = 0.15;     // [Tuned] dimensionless, opposite-side lockup light-motor cross-bleed
+        inline constexpr double LockupHeavyShudderAmp = 0.22;     // [Tuned] dimensionless, heavy-motor flat-spot shudder floor during ABS-off lockup
+        inline constexpr double LockupHeavySameSideWeight = 0.70; // [Tuned] dimensionless, per-side heavy lockup shudder share
+        inline constexpr double LockupHeavyCrossSideWeight = 0.30;// [Tuned] dimensionless, opposite-side heavy lockup shudder cross-bleed
+
         // Left/Right Heavy Motor — Floor Bottoming & Barrier Impacts.
         inline constexpr double FloorOnsetN = 500.0;              // [Tuned] N, Ledger.Floor.Z chassis bottoming onset
         inline constexpr double FloorFullN = 12000.0;             // [Tuned] N, Ledger.Floor.Z chassis bottoming saturation
@@ -199,6 +226,13 @@ namespace TourHaptics
         bool bSuppressOutput = false;                                     // headless / menu / paused / AI / unfocused
         double WheelGravelFraction[4] = {};                               // FContactPatchInfo::GravelFraction (0..1)
         double WheelGrassFraction[4] = {};                                // FContactPatchInfo::GrassFraction (0..1)
+        // Unified Tire Slip Wave 1A per-wheel telemetry (from ATourDriver::WheelSlipState[4]).
+        double WheelBurnout[4] = {};                                      // [0..1] BurnoutIntensity
+        double WheelDrift[4] = {};                                        // [0..1] DriftIntensity
+        double WheelLockup[4] = {};                                       // [0..1] LockupIntensity
+        double WheelGravelDust[4] = {};                                   // [0..1] GravelDustIntensity
+        double WheelVSlipLonMps[4] = {};                                  // m/s, signed VSlipLonMps
+        double WheelOmegaRad[4] = {};                                     // rad/s, physical WheelOmegaRad
     };
 
     struct FHapticsOutput
@@ -221,6 +255,7 @@ namespace TourHaptics
         double AbsPhaseRad = 0.0;
         double GravelHeavyPhaseRad = 0.0;
         double GravelLightPhaseRad = 0.0;
+        double BurnoutPhaseRad = 0.0;
         double PrevLoadN[4] = {};
         int32 PrevAbsCycles[4] = {};
         double HitEnvelope = 0.0;

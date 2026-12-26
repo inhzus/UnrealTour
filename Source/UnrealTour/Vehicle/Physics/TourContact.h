@@ -7,6 +7,7 @@
 #include "TourSurface.h"
 #include "TourContactGeometry.h"
 #include "TourRoadRoughness.h"
+#include "TourWheelSlipTelemetry.h"
 #include "../TourCarBody.h"
 
 // SI. The solver owns the rigid body. Only this short-lived predictor advances
@@ -97,6 +98,23 @@ inline constexpr double GravelSteerPlowArmM=0.018;              // m (18 mm), [E
 inline constexpr double GravelSteerPlowSpeedFloorMps=1.5;       // m/s (5.4 km/h), [Tuned] gravel steering resistance speed gate onset
 inline constexpr double GravelSteerPlowSpeedFullMps=12.0;       // m/s (43.2 km/h), [Tuned] gravel steering resistance full speed
 inline constexpr double GravelSteerPlowMaxRimNm=3.20;           // N*m, [Tuned] peak lateral gravel berm resistance on steering rim
+// [Tuned] Minimum surface wetness fraction classifying dry asphalt as WetAsphalt in unified slip telemetry.
+inline constexpr double SlipWetAsphaltThreshold=0.15;           // dimensionless
+
+inline TourSlip::ESurfaceKind ResolveSlipSurfaceKind(int32 RawSurfaceKind, bool bAsphalt, double Wetness)
+{
+    if (RawSurfaceKind >= 0 && RawSurfaceKind < TourSlip::SurfaceKindCount)
+    {
+        const TourSlip::ESurfaceKind Kind = static_cast<TourSlip::ESurfaceKind>(RawSurfaceKind);
+        if (Kind == TourSlip::ESurfaceKind::DryAsphalt && Wetness >= SlipWetAsphaltThreshold)
+            return TourSlip::ESurfaceKind::WetAsphalt;
+        return Kind;
+    }
+    if (!bAsphalt) return TourSlip::ESurfaceKind::Grass;
+    return (Wetness >= SlipWetAsphaltThreshold)
+        ? TourSlip::ESurfaceKind::WetAsphalt
+        : TourSlip::ESurfaceKind::DryAsphalt;
+}
 
 inline double ComputeGravelTargetSinkageM(double GravelFraction, double StaticLoadN, double SpeedMps)
 {
@@ -420,6 +438,7 @@ struct FResult
     double Rotation[4]={};
     FForceLedger Ledger;
     FContactPatchInfo Patch[4];
+    TourSlip::FCarSlipTelemetrySnapshot SlipTelemetry;
 };
 
 // Per-substep footprint geometry passed to force application when the contact
@@ -610,6 +629,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         ? Porsche992FloorRearOverhangM : Gt3FloorRearOverhangM;
     constexpr double PatchHL=.135;
     constexpr double PatchHW=.14;
+    Result.SlipTelemetry=TourSlip::FCarSlipTelemetrySnapshot{};
     for (int32 J=0; J<N; ++J)
     {
         const FVector Forward=State.R.GetForwardVector();
@@ -1389,8 +1409,62 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Force+=Fv;
                 Torque+=Arm[I]^Fv;
             }
-            Result.Rotation[I]+=Wheel.TreadMps*H/(bGT3Profile ? Prof.WheelRadiusM : TourUltra::FSpec::Radius);
+            const double CornerRadiusM=bGT3Profile ? Prof.WheelRadiusForCorner(I) : TourUltra::FSpec::Radius;
+            const double VisualOmegaRad=(Vehicle && Vehicle->bWheelDynamics && !Vehicle->bPhysicsCompat)
+                ? Wheel.WheelOmegaRad
+                : (Wheel.TreadMps/FMath::Max(.1,CornerRadiusM));
+            Result.Rotation[I]+=VisualOmegaRad*H;
+
+            // Populate unified 960 Hz POD tire slip/surface telemetry (RFC Item 198 Sec. 1.2-1.4, 0 heap allocs).
+            TourSlip::FWheelSlipVfxAudioState WState;
+            const FVector ContactPosM=bDist ? PatchForce[I].ContactCentroid : Samples[I].Ground;
+            const FVector RawNorm=bDist ? PatchForce[I].ContactNormal : Samples[I].Normal;
+            const FVector SafeNorm=RawNorm.GetSafeNormal();
+            const FVector WheelVelMps=State.V+(State.W^ContactArm[I]);
+            const double HubRoadSpeedMps=WheelVelMps | FlDir;
+            const double HubSlipLatMps=WheelVelMps | FlatDir;
+            WState.ContactPointCm=FVector3f(ContactPosM*100.0);
+            WState.ContactNormal=FVector3f(SafeNorm.IsNearlyZero() ? FVector::UpVector : SafeNorm);
+            WState.WheelLongAxis=FVector3f(FlDir);
+            WState.WheelVelWorldMps=FVector3f(WheelVelMps);
+            WState.WheelRadiusM=float(CornerRadiusM);
+            WState.WheelOmegaRad=float(bStartHoldActive ? 0.0 : VisualOmegaRad);
+            WState.RoadSpeedMps=float(bStartHoldActive ? 0.0 : HubRoadSpeedMps);
+            WState.VSlipLatMps=float(bStartHoldActive ? 0.0 : HubSlipLatMps);
+            TourSlip::ComputeSlipVelocities(WState);
+            WState.SlipRatio=float(bStartHoldActive ? 0.0
+                : ((Vehicle && Vehicle->bWheelDynamics && !Vehicle->bPhysicsCompat)
+                    ? Wheel.WheelSlipMeasured : Wheel.SlipRatio));
+            WState.SlipAngleRad=float(bStartHoldActive ? 0.0 : Wheel.SlipAngleEffRad);
+            WState.EffectiveAlphaPeakRad=float(FMath::DegreesToRadians(FMath::Max(1.0,Wheel.EffectiveAlphaPeakDeg)));
+            WState.FzN=float(FMath::Max(0.0,Result.Tires[I].LoadN));
+            const double TrueSlipPowerW=(Samples[I].Supported
+                && Result.Tires[I].LoadN>double(TourSlip::Constants::LoadGateOnsetN)
+                && !bStartHoldActive)
+                ? (FMath::Abs(WheelFxN*double(WState.VSlipLonMps))+FMath::Abs(WheelFyN*double(WState.VSlipLatMps)))
+                : 0.0;
+            WState.SlipPowerW=float(TrueSlipPowerW);
+            WState.T_flash=float(Wheel.TireFlashTempC);
+            WState.T_bulk=float(Wheel.TempC);
+            WState.TireWidthM=float(bGT3Profile ? Prof.TireWidthMForCorner(I) : SU7Layout.TireWidthForCorner(I));
+            WState.KerbFraction=float(FMath::Clamp(PatchInfo[I].KerbFraction,0.0,1.0));
+            WState.SurfaceKind=ResolveSlipSurfaceKind(
+                Result.Tires[I].SurfaceKind, Result.Tires[I].Asphalt, Result.Tires[I].Wetness);
+            WState.bSupported=(Samples[I].Supported && Result.Tires[I].LoadN>1.0) ? 1u : 0u;
+            WState.bLocked=(!bStartHoldActive && (Wheel.bWheelLocked || Wheel.bBrakeLocked)) ? 1u : 0u;
+            WState.bWheelSpinning=(!bStartHoldActive && Wheel.bWheelSpinning) ? 1u : 0u;
+            WState.bDrivenWheel=(bGT3Profile ? Prof.IsDrivenWheel(I) : true) ? 1u : 0u;
+            if (!bStartHoldActive)
+            {
+                TourSlip::ComputeNormalizedIntensities(WState);
+            }
+            TourSlip::MergeSubstepTelemetry(Result.SlipTelemetry.Wheel[I], WState, J == 0);
         }
+        Result.SlipTelemetry.ChassisSpeedMps=float(bStartHoldActive ? 0.0 : State.V.Size2D());
+        Result.SlipTelemetry.SideslipAngleRad=float(bStartHoldActive ? 0.0
+            : FMath::Atan2(State.V | Right, FMath::Max(1.0, FMath::Abs(State.V | Fwd2))));
+        Result.SlipTelemetry.YawRateRadS=float(bStartHoldActive ? 0.0 : State.W.Z);
+        Result.SlipTelemetry.bValid=1u;
         if (bStartHoldActive && !StartHoldYawTorque.IsNearlyZero())
         {
             Step.TorqueTire+=StartHoldYawTorque;

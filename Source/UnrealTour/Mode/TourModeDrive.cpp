@@ -129,6 +129,12 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
         In.WheelAbsCycles[I] = Powertrain.Wheel[I].BrakeAbsCycles;
         In.WheelAbsValveState[I] = TireState.BrakeControllerState.Abs[I].ValveState;
         In.bWheelLocked[I] = Powertrain.Wheel[I].bWheelLocked;
+        In.WheelBurnout[I] = double(WheelSlipState[I].BurnoutIntensity);
+        In.WheelDrift[I] = double(WheelSlipState[I].DriftIntensity);
+        In.WheelLockup[I] = double(WheelSlipState[I].LockupIntensity);
+        In.WheelGravelDust[I] = double(WheelSlipState[I].GravelDustIntensity);
+        In.WheelVSlipLonMps[I] = double(WheelSlipState[I].VSlipLonMps);
+        In.WheelOmegaRad[I] = double(WheelSlipState[I].WheelOmegaRad);
     }
     In.KerbVerticalForceN = ContactSim ? ContactSim->Ledger.Kerb.Z : 0.;
     In.FloorVerticalForceN = ContactSim ? ContactSim->Ledger.Floor.Z : 0.;
@@ -837,7 +843,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     double Kerb = 0.;
     TourSound::FFrame Sound;
     Body->SetBrakeIntensity(BrakeInput);
-    double TotalSpinRate = 0.;
+    float CornerSpinRates[4] = {};
     TourUltra::FContact Patches[4];
     FVector Points[4], Longs[4], Lats[4];
     TourDrive::FWheelStep Steps[4];
@@ -1039,13 +1045,45 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         const auto& Tire = Powertrain.Wheel[I];
         const FVector2D Force = bUltra ? FVector2D(Tire.LongitudinalN(), Tire.LateralN) : FVector2D(Steps[I].Force);
         const double GripN = bUltra ? Tire.GripN : GripBudget[I];
-        const double SpinRate = (bUltra ? Tire.TreadMps / TireState.Profile.WheelRadiusM : Patch.SpeedMps * 100. / Layout.Radius) * Steps[I].Fraction;
+        const double CornerR = bGT3 ? TireState.Profile.WheelRadiusForCorner(I) : TireState.Profile.WheelRadiusM;
+        const double PhysOmega = (bUltra && TireState.bWheelDynamics && !TireState.bPhysicsCompat)
+            ? Tire.WheelOmegaRad
+            : (bUltra ? (Tire.TreadMps / FMath::Max(.1, CornerR)) : (Patch.SpeedMps * 100. / Layout.Radius));
+        const double SpinRate = PhysOmega * Steps[I].Fraction;
         Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
             BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
         Instruments.Tires[I].Update(Dt, Patch.LoadN / Static, Force.Size() / FMath::Max(1., GripN), Patch.SlipAngleRad);
         if (Scheduled) continue;
+        {
+            TourSlip::FWheelSlipVfxAudioState WState;
+            WState.ContactPointCm = FVector3f(Points[I]);
+            WState.ContactNormal = FVector3f::UpVector;
+            WState.WheelLongAxis = FVector3f(Longs[I]);
+            WState.WheelVelWorldMps = FVector3f(Velocity);
+            WState.WheelRadiusM = float(CornerR);
+            WState.WheelOmegaRad = float(PhysOmega);
+            WState.RoadSpeedMps = float(Patch.SpeedMps);
+            WState.VSlipLatMps = float(Velocity | Lats[I]);
+            TourSlip::ComputeSlipVelocities(WState);
+            WState.SlipRatio = float(bUltra ? (TireState.bWheelDynamics ? Tire.WheelSlipMeasured : Tire.SlipRatio) : 0.);
+            WState.SlipAngleRad = float(bUltra ? Tire.SlipAngleEffRad : Patch.SlipAngleRad);
+            WState.EffectiveAlphaPeakRad = float(FMath::DegreesToRadians(FMath::Max(1., Tire.EffectiveAlphaPeakDeg)));
+            WState.FzN = float(FMath::Max(0., Patch.LoadN));
+            WState.SlipPowerW = float(FMath::Abs(Force.X * double(WState.VSlipLonMps)) + FMath::Abs(Force.Y * double(WState.VSlipLatMps)));
+            WState.T_flash = float(Tire.TireFlashTempC);
+            WState.T_bulk = float(Tire.TempC);
+            WState.TireWidthM = float(Layout.TireWidthForCorner(I));
+            WState.KerbFraction = float(FMath::Clamp(WheelKerb[I], 0., 1.));
+            WState.SurfaceKind = TourContact::ResolveSlipSurfaceKind(Patch.SurfaceKind, Patch.Asphalt, Patch.Wetness);
+            WState.bSupported = (Steps[I].Fraction > 0. && Patch.LoadN > 1.) ? 1u : 0u;
+            WState.bLocked = (bUltra && (Tire.bWheelLocked || Tire.bBrakeLocked)) ? 1u : 0u;
+            WState.bWheelSpinning = (bUltra && Tire.bWheelSpinning) ? 1u : 0u;
+            WState.bDrivenWheel = (bGT3 ? TireState.Profile.IsDrivenWheel(I) : true) ? 1u : 0u;
+            TourSlip::ComputeNormalizedIntensities(WState);
+            WheelSlipState[I] = WState;
+        }
         Chassis->AddForceAtLocation((Longs[I] * Force.X + Lats[I] * Force.Y + FVector::UpVector * Patch.LoadN) * 100., Points[I]);
-        TotalSpinRate += FMath::Abs(SpinRate);
+        CornerSpinRates[I] = float(FMath::Abs(SpinRate));
         Spin[I] = FMath::Fmod(Spin[I] + FMath::RadiansToDegrees(SpinRate * Dt), 360.);
         if (Spin[I] < 0.f) Spin[I] += 360.f;
     }
@@ -1090,7 +1128,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         }
         else RecordManual(TEXT("sample"), Dt, Contacts, MaxSlip);
     }
-    if (!Scheduled) Body->SetWheelSpinSpeed(Contacts ? TotalSpinRate / Contacts : 0.);
+    if (!Scheduled) Body->SetWheelSpinSpeeds(CornerSpinRates);
     if (bUltra)
     {
         TourSteering::FSteerGeometry SG;

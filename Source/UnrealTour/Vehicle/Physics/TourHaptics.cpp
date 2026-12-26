@@ -78,6 +78,12 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     double GravelFrac[4] = {};
     double GrassFrac[4] = {};
     double AbsDuty[4] = {};
+    double WheelBurnout[4] = {};
+    double WheelDrift[4] = {};
+    double WheelLockup[4] = {};
+    double WheelGravelDust[4] = {};
+    double WheelVSlipLon[4] = {};
+    double WheelOmega[4] = {};
     for (int32 I = 0; I < 4; ++I)
     {
         LoadN[I] = NonNeg(In.WheelLoadN[I]);
@@ -88,6 +94,12 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         GravelFrac[I] = UnitClamp(In.WheelGravelFraction[I]);
         GrassFrac[I] = UnitClamp(In.WheelGrassFraction[I]);
         AbsDuty[I] = UnitClamp(In.WheelAbsDuty[I]);
+        WheelBurnout[I] = UnitClamp(In.WheelBurnout[I]);
+        WheelDrift[I] = UnitClamp(In.WheelDrift[I]);
+        WheelLockup[I] = UnitClamp(In.WheelLockup[I]);
+        WheelGravelDust[I] = UnitClamp(In.WheelGravelDust[I]);
+        WheelVSlipLon[I] = FiniteOr(In.WheelVSlipLonMps[I], 0.0);
+        WheelOmega[I] = FMath::Abs(FiniteOr(In.WheelOmegaRad[I], 0.0));
     }
 
     if (!State.bInitialized)
@@ -141,6 +153,11 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     State.GravelHeavyPhaseRad = WrapPhase(State.GravelHeavyPhaseRad + UE_DOUBLE_TWO_PI * GravelHeavyHz * SafeDt);
     State.GravelLightPhaseRad = WrapPhase(State.GravelLightPhaseRad + UE_DOUBLE_TWO_PI * GravelLightHz * SafeDt);
 
+    const double MaxWheelOmegaRadS = FMath::Max(FMath::Max(WheelOmega[0], WheelOmega[1]), FMath::Max(WheelOmega[2], WheelOmega[3]));
+    const double BurnoutFreqFrac = FMath::Clamp(MaxWheelOmegaRadS / FMath::Max(1.0, Defaults::BurnoutOmegaFullRadS), 0.0, 1.0);
+    const double BurnoutHz = FMath::Lerp(Defaults::BurnoutCarrierMinHz, Defaults::BurnoutCarrierMaxHz, BurnoutFreqFrac);
+    State.BurnoutPhaseRad = WrapPhase(State.BurnoutPhaseRad + UE_DOUBLE_TWO_PI * BurnoutHz * SafeDt);
+
     // -------------------------------------------------------------------------
     // 1. Heavy Low-Frequency Layer (LeftLarge, RightLarge)
     // -------------------------------------------------------------------------
@@ -187,9 +204,12 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         KerbSide[Side] = FMath::Min(KerbCap, RawKerb * KerbCarrier);
     }
 
-    // 1b. TC / rear wheelspin rumble (18 Hz symmetric heavy pulse).
+    // 1b. TC / rear wheelspin rumble (18 Hz symmetric) + standstill-aware burnout rumble (18-26 Hz).
+    const double MaxPosVSlipLon = FMath::Max(FMath::Max(NonNeg(WheelVSlipLon[0]), NonNeg(WheelVSlipLon[1])),
+        FMath::Max(NonNeg(WheelVSlipLon[2]), NonNeg(WheelVSlipLon[3])));
+    const double EffSpinSpeed = FMath::Max(SpeedMps, MaxPosVSlipLon);
     double TcRumble = 0.0;
-    if (SpeedMps > Defaults::TcMinSpeedMps)
+    if (EffSpinSpeed > Defaults::TcMinSpeedMps)
     {
         const double DriveCut = NonNeg(In.AssistDriveCut);
         const double RearSpin = FMath::Max(NonNeg(SlipMeas[2]), NonNeg(SlipMeas[3]));
@@ -206,6 +226,46 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         }
     }
 
+    double BurnoutSide[2] = {0.0, 0.0};
+    const double MaxBurnout = FMath::Max(FMath::Max(WheelBurnout[0], WheelBurnout[1]),
+        FMath::Max(WheelBurnout[2], WheelBurnout[3]));
+    if (MaxBurnout > 1e-4 && (EffSpinSpeed > Defaults::BurnoutMinEffSpeedMps || MaxPosVSlipLon <= 1e-6))
+    {
+        const double LeftBurn = FMath::Max(WheelBurnout[2], Defaults::BurnoutFrontAwdWeight * WheelBurnout[0]);
+        const double RightBurn = FMath::Max(WheelBurnout[3], Defaults::BurnoutFrontAwdWeight * WheelBurnout[1]);
+        const double BurnCarrier = Defaults::BurnoutCarrierBase
+            + Defaults::BurnoutCarrierMod * FMath::Sin(State.BurnoutPhaseRad);
+        BurnoutSide[0] = UnitClamp(Defaults::BurnoutMaxAmp
+            * (Defaults::BurnoutSameSideWeight * LeftBurn + Defaults::BurnoutCrossSideWeight * RightBurn) * BurnCarrier);
+        BurnoutSide[1] = UnitClamp(Defaults::BurnoutMaxAmp
+            * (Defaults::BurnoutSameSideWeight * RightBurn + Defaults::BurnoutCrossSideWeight * LeftBurn) * BurnCarrier);
+    }
+
+    // 1b2. Asymmetric rear-oversteer drift slide cue on heavy motors (RL->LeftLarge, RR->RightLarge).
+    double RearDriftSide[2] = {0.0, 0.0};
+    if (WheelDrift[2] > 1e-4 || WheelDrift[3] > 1e-4)
+    {
+        const double RearLoadSum = LoadN[2] + LoadN[3];
+        double SideWeightL = 1.0;
+        double SideWeightR = 1.0;
+        if (RearLoadSum > 100.0)
+        {
+            const double ShareL = LoadN[2] / RearLoadSum;
+            const double ShareR = LoadN[3] / RearLoadSum;
+            const double MaxShare = FMath::Max(0.5, FMath::Max(ShareL, ShareR));
+            SideWeightL = ShareL / MaxShare;
+            SideWeightR = ShareR / MaxShare;
+        }
+        const double BaseL = UnitClamp(WheelDrift[2] * SideWeightL);
+        const double BaseR = UnitClamp(WheelDrift[3] * SideWeightR);
+        const double DriftCarrier = Defaults::RearDriftCarrierBase
+            + Defaults::RearDriftCarrierMod * FMath::Sin(UE_DOUBLE_TWO_PI * Defaults::RearDriftCarrierHz * State.ClockS);
+        RearDriftSide[0] = UnitClamp(Defaults::RearDriftMaxAmp
+            * (Defaults::RearDriftSameSideWeight * BaseL + Defaults::RearDriftCrossSideWeight * BaseR) * DriftCarrier);
+        RearDriftSide[1] = UnitClamp(Defaults::RearDriftMaxAmp
+            * (Defaults::RearDriftSameSideWeight * BaseR + Defaults::RearDriftCrossSideWeight * BaseL) * DriftCarrier);
+    }
+
     // 1c. Floor bottoming & barrier impact decay.
     const double FloorHeavy = UnitClamp(Cfg.FloorMaxAmp)
         * Smooth01(Cfg.FloorOnsetN, Cfg.FloorFullN, NonNeg(In.FloorVerticalForceN));
@@ -219,10 +279,12 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     }
     const double HitHeavy = State.HitEnvelope;
 
-    // 1d. Option B: FIA pea-gravel & grass verge spatially split L/R rumble.
-    // Strictly zero when all GravelFrac & GrassFrac == 0 (bit-identical on dry asphalt/kerbs).
+    // 1d. Option B: FIA pea-gravel & grass verge spatially split L/R rumble,
+    // aligned with unified WheelGravelDust[4] (also catches wheelspin dig-in at low speed).
+    // Strictly zero when all GravelFrac, GrassFrac & WheelGravelDust == 0 (bit-identical on dry asphalt/kerbs).
     const double SideGravel[2] = { FMath::Max(GravelFrac[0], GravelFrac[2]), FMath::Max(GravelFrac[1], GravelFrac[3]) };
     const double SideGrass[2] = { FMath::Max(GrassFrac[0], GrassFrac[2]), FMath::Max(GrassFrac[1], GrassFrac[3]) };
+    const double SideDust[2] = { FMath::Max(WheelGravelDust[0], WheelGravelDust[2]), FMath::Max(WheelGravelDust[1], WheelGravelDust[3]) };
     const double GravelSpeedGate = Smooth01(Cfg.GravelSpeedOnsetMps, Cfg.GravelSpeedFullMps, SpeedMps);
     const double GravelHeavyCarrier = Defaults::GravelHeavyBase
         + Defaults::GravelHeavyMod * FMath::Sin(State.GravelHeavyPhaseRad);
@@ -232,27 +294,22 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     double SurfaceLight[2] = {0.0, 0.0};
     for (int32 Side = 0; Side < 2; ++Side)
     {
-        if (SideGravel[Side] > 1e-6 || SideGrass[Side] > 1e-6)
+        if (SideGravel[Side] > 1e-6 || SideGrass[Side] > 1e-6 || SideDust[Side] > 1e-6)
         {
             const double GravH = UnitClamp(Cfg.GravelHeavyMaxAmp) * SideGravel[Side] * GravelSpeedGate * GravelHeavyCarrier;
             const double GrassH = UnitClamp(Cfg.GrassHeavyMaxAmp) * SideGrass[Side] * GravelSpeedGate * GravelHeavyCarrier;
-            SurfaceHeavy[Side] = UnitClamp(FMath::Max(GravH, GrassH));
+            const double DustH = UnitClamp(Cfg.GravelHeavyMaxAmp) * SideDust[Side] * GravelHeavyCarrier;
+            SurfaceHeavy[Side] = UnitClamp(FMath::Max(FMath::Max(GravH, GrassH), DustH));
 
             const double GravL = UnitClamp(Cfg.GravelLightMaxAmp) * SideGravel[Side] * GravelSpeedGate * GravelLightCarrier;
             const double GrassL = UnitClamp(Cfg.GrassLightMaxAmp) * SideGrass[Side] * GravelSpeedGate * GravelLightCarrier;
-            SurfaceLight[Side] = UnitClamp(FMath::Max(GravL, GrassL));
+            const double DustL = UnitClamp(Cfg.GravelLightMaxAmp) * SideDust[Side] * GravelLightCarrier;
+            SurfaceLight[Side] = UnitClamp(FMath::Max(FMath::Max(GravL, GrassL), DustL));
         }
     }
 
-    const double RawLL = UnitClamp(
-        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], SurfaceHeavy[0]), TcRumble), FMath::Max(FloorHeavy, HitHeavy))
-        + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[0], TcRumble));
-    const double RawRL = UnitClamp(
-        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], SurfaceHeavy[1]), TcRumble), FMath::Max(FloorHeavy, HitHeavy))
-        + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[1], TcRumble));
-
     // -------------------------------------------------------------------------
-    // 2. Light High-Frequency Layer (LeftSmall, RightSmall)
+    // 2. Light High-Frequency Layer (LeftSmall, RightSmall) & Lockup Shudder
     // -------------------------------------------------------------------------
 
     // 2a. Front tire slip saturation warning (0.78..1.00..1.50 peak slip).
@@ -290,8 +347,9 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     const double SlipRightSmall = UnitClamp(
         Defaults::SlipSameSideWeight * FrontSlipSig[1] + Defaults::SlipCrossSideWeight * FrontSlipSig[0]);
 
-    // 2b. Bosch M5 ABS hydraulic valve pulse (8-16 Hz) & ABS-off front lockup scrub.
-    double AbsPulse = 0.0;
+    // 2b. Bosch M5 ABS hydraulic valve pulse (8-16 Hz) & per-side ABS-off lockup scrub.
+    double AbsLightSide[2] = {0.0, 0.0};
+    double LockHeavySide[2] = {0.0, 0.0};
     const double AbsSpeedGate = Smooth01(Defaults::AbsMinSpeedOnsetMps, Defaults::AbsMinSpeedFullMps, SpeedMps);
     if (AbsSpeedGate > 0.0)
     {
@@ -308,6 +366,8 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
                 bAnyLocked = true;
             }
         }
+        const double MaxLockupInt = FMath::Max(FMath::Max(WheelLockup[0], WheelLockup[1]),
+            FMath::Max(WheelLockup[2], WheelLockup[3]));
 
         if (In.bAbsActive)
         {
@@ -315,15 +375,41 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
             const double Wave = Defaults::AbsWaveBase + Defaults::AbsWaveMod * SoftSq;
             const double BaseAmp = Defaults::AbsAmpBase + Defaults::AbsAmpDutyScale * MeanAbsDuty;
             const double DumpAdd = bDumpOrCycle ? NonNeg(Cfg.AbsDumpBoost) : 0.0;
-            AbsPulse = FMath::Min(UnitClamp(Cfg.AbsMaxAmp), (BaseAmp * Wave + DumpAdd) * AbsSpeedGate);
+            const double AbsPulse = FMath::Min(UnitClamp(Cfg.AbsMaxAmp), (BaseAmp * Wave + DumpAdd) * AbsSpeedGate);
+            AbsLightSide[0] = AbsLightSide[1] = AbsPulse;
+        }
+        else if (MaxLockupInt > 1e-4)
+        {
+            const double LeftLock = FMath::Max(WheelLockup[0], Defaults::RearLockScrubScale * WheelLockup[2]);
+            const double RightLock = FMath::Max(WheelLockup[1], Defaults::RearLockScrubScale * WheelLockup[3]);
+            AbsLightSide[0] = UnitClamp(Cfg.LockScrubAmp)
+                * (Defaults::LockupSameSideWeight * LeftLock + Defaults::LockupCrossSideWeight * RightLock) * AbsSpeedGate;
+            AbsLightSide[1] = UnitClamp(Cfg.LockScrubAmp)
+                * (Defaults::LockupSameSideWeight * RightLock + Defaults::LockupCrossSideWeight * LeftLock) * AbsSpeedGate;
+            const double LeftHeavyLock = FMath::Max(WheelLockup[0], WheelLockup[2]);
+            const double RightHeavyLock = FMath::Max(WheelLockup[1], WheelLockup[3]);
+            LockHeavySide[0] = Defaults::LockupHeavyShudderAmp
+                * (Defaults::LockupHeavySameSideWeight * LeftHeavyLock + Defaults::LockupHeavyCrossSideWeight * RightHeavyLock) * AbsSpeedGate;
+            LockHeavySide[1] = Defaults::LockupHeavyShudderAmp
+                * (Defaults::LockupHeavySameSideWeight * RightHeavyLock + Defaults::LockupHeavyCrossSideWeight * LeftHeavyLock) * AbsSpeedGate;
         }
         else if (In.bWheelLocked[0] || In.bWheelLocked[1] || bAnyLocked)
         {
             const bool bFrontLock = In.bWheelLocked[0] || In.bWheelLocked[1];
             const double LockScale = bFrontLock ? 1.0 : Defaults::RearLockScrubScale;
-            AbsPulse = UnitClamp(Cfg.LockScrubAmp) * LockScale * AbsSpeedGate;
+            AbsLightSide[0] = AbsLightSide[1] = UnitClamp(Cfg.LockScrubAmp) * LockScale * AbsSpeedGate;
         }
     }
+
+    // Combine heavy motor channels (Kerb, Surface/Gravel, TC, Burnout, Rear Drift, Lockup Shudder, Floor, Barrier Hit).
+    const double SpinDriveHeavyL = FMath::Max(FMath::Max(TcRumble, BurnoutSide[0]), FMath::Max(RearDriftSide[0], LockHeavySide[0]));
+    const double SpinDriveHeavyR = FMath::Max(FMath::Max(TcRumble, BurnoutSide[1]), FMath::Max(RearDriftSide[1], LockHeavySide[1]));
+    const double RawLL = UnitClamp(
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], SurfaceHeavy[0]), SpinDriveHeavyL), FMath::Max(FloorHeavy, HitHeavy))
+        + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[0], TcRumble));
+    const double RawRL = UnitClamp(
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], SurfaceHeavy[1]), SpinDriveHeavyR), FMath::Max(FloorHeavy, HitHeavy))
+        + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[1], TcRumble));
 
     // 2c. High-speed aero micro-buzz (> 40 m/s).
     double AeroBuzz = 0.0;
@@ -334,8 +420,8 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         AeroBuzz = UnitClamp(Cfg.AeroBuzzMaxAmp) * AeroNorm * AeroNorm;
     }
 
-    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, SurfaceLight[0]), AbsPulse), AeroBuzz));
-    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, SurfaceLight[1]), AbsPulse), AeroBuzz));
+    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, SurfaceLight[0]), AbsLightSide[0]), AeroBuzz));
+    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, SurfaceLight[1]), AbsLightSide[1]), AeroBuzz));
 
     // -------------------------------------------------------------------------
     // 3. Asymmetric Attack/Release Smoothing & Master Gain

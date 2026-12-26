@@ -117,6 +117,20 @@ double ComputeFfbGravelChatterNm(double LeftGravelFrac, double RightGravelFrac, 
     return ChatterNm + AsymTugNm;
 }
 
+double ComputeFfbFrontLockupChatterNm(double LeftFrontLockup, double RightFrontLockup, bool bAbsActive, double TimeS)
+{
+    if (bAbsActive) return 0.0;
+    const double L = FMath::Clamp(FMath::IsFinite(LeftFrontLockup) ? LeftFrontLockup : 0.0, 0.0, 1.0);
+    const double R = FMath::Clamp(FMath::IsFinite(RightFrontLockup) ? RightFrontLockup : 0.0, 0.0, 1.0);
+    const double MaxLock = FMath::Max(L, R);
+    if (MaxLock <= FfbFrontLockupOnset) return 0.0;
+    const double Norm = FMath::Clamp((MaxLock - FfbFrontLockupOnset) / FMath::Max(1.e-6, 1.0 - FfbFrontLockupOnset), 0.0, 1.0);
+    const double Hz = FMath::Lerp(FfbFrontLockupMinHz, FfbFrontLockupMaxHz, Norm);
+    const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
+    return FMath::Clamp(FfbFrontLockupMaxNm * Norm * FMath::Sin(T * UE_DOUBLE_TWO_PI * Hz),
+        -FfbFrontLockupMaxNm, FfbFrontLockupMaxNm);
+}
+
 void SetForceSequentialForTest(bool bSequential)
 {
     TourContactSimInternal::GForceSequentialForTest.Store(bSequential);
@@ -984,13 +998,20 @@ class FTourContactBatchCallback final
                                 ? FMath::Clamp(KerbNm + GravelNm,
                                     -TourContactSim::FfbSurfaceImpulseMaxNm, TourContactSim::FfbSurfaceImpulseMaxNm)
                                 : KerbNm;
-                            if (Step.Power.bBrakeAbsActive || Step.Power.WheelLockedCount > .5)
+                            if (Step.Power.bBrakeAbsActive)
                             {
                                 const double Duty = FMath::Clamp(.25 * (Step.Power.Wheel[0].BrakeAbsDuty +
                                     Step.Power.Wheel[1].BrakeAbsDuty + Step.Power.Wheel[2].BrakeAbsDuty +
                                     Step.Power.Wheel[3].BrakeAbsDuty), .15, 1.);
                                 const double Hz = TourContactSim::FfbAbsBaseHz + TourContactSim::FfbAbsSpanHz * Duty;
                                 Snap.AbsPulseNm = TourContactSim::FfbAbsPulseMaxNm * Duty * FMath::Sin(NowS * 2. * UE_DOUBLE_PI * Hz);
+                            }
+                            else if (Step.SlipTelemetry.bValid)
+                            {
+                                Snap.AbsPulseNm = TourContactSim::ComputeFfbFrontLockupChatterNm(
+                                    Step.SlipTelemetry.Wheel[0].LockupIntensity,
+                                    Step.SlipTelemetry.Wheel[1].LockupIntensity,
+                                    false, NowS);
                             }
                         }
                         In.FfbChannel->Publish(Snap);
@@ -1536,6 +1557,8 @@ void FTourContactSim::Finish(double Dt)
     BatchWallMsLast = 0.;
     BatchCarsLast = 0;
     int32 SkippedStale = 0;
+    bool bHaveSlipTelemetry = false;
+    TourSlip::FWheelSlipVfxAudioState MergedSlip[4];
     for (const FCarFeedback& Frame : Frames)
     {
         if (Frame.Epoch != Epoch)
@@ -1557,6 +1580,14 @@ void FTourContactSim::Finish(double Dt)
         Car.Battery = Frame.Battery;
         Car.TireState = Frame.Vehicle;
         Car.SolverSubsteps = Steps;
+        if (Frame.Result.SlipTelemetry.bValid)
+        {
+            for (int32 I = 0; I < 4; ++I)
+            {
+                TourSlip::MergeSubstepTelemetry(MergedSlip[I], Frame.Result.SlipTelemetry.Wheel[I], !bHaveSlipTelemetry);
+            }
+            bHaveSlipTelemetry = true;
+        }
         InnerStepMs = Frame.SubstepH * 1000.;
         bSolverClamped = Frame.bClamped;
         if (Frame.bClamped)
@@ -1621,19 +1652,26 @@ void FTourContactSim::Finish(double Dt)
         if (!Count) return;
     }
     Contacts = 0;
-    double Rate = 0.;
+    float CornerSpinSpeeds[4] = {};
     for (int32 I = 0; I < 4; ++I)
     {
         if (!Lost[I]) ++Contacts;
         Slip = FMath::Max(Slip, FMath::Abs(Patches[I].SlipAngleRad));
         Car.Spin[I] = FMath::Fmod(Car.Spin[I] + FMath::RadiansToDegrees(Radians[I]), 360.);
         if (Car.Spin[I] < 0.f) Car.Spin[I] += 360.f;
-        Rate += FMath::Abs(Radians[I]) / Time;
+        CornerSpinSpeeds[I] = float(FMath::Abs(Radians[I]) / Time);
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck) Car.GroundCheck->StepResult(I, Count, double(Hits[I]) / Count, Loads[I] / Time);
 #endif
     }
-    Car.Body->SetWheelSpinSpeed(Rate * .25);
+    if (bHaveSlipTelemetry)
+    {
+        for (int32 I = 0; I < 4; ++I)
+        {
+            Car.WheelSlipState[I] = MergedSlip[I];
+        }
+    }
+    Car.Body->SetWheelSpinSpeeds(CornerSpinSpeeds);
 }
 
 void FTourContactSim::Invalidate()
@@ -1645,6 +1683,7 @@ void FTourContactSim::Invalidate()
         Manager->ClearCarPendingOutputs(CarId);
     }
     Car.TireState.bStartHoldAnchorValid = false;
+    for (int32 I = 0; I < 4; ++I) Car.WheelSlipState[I] = TourSlip::FWheelSlipVfxAudioState{};
     Contacts = 4;
     Slip = Kerb = 0.;
     for (int32 I = 0; I < 4; ++I) { Beyond[I] = 0.; Amount[I] = 0.; Patches[I] = TourUltra::FContact{}; }

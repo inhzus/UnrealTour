@@ -45,6 +45,7 @@ namespace TourBrakeController
         inline constexpr double AbsHoldGainPerSlip = 1.15;         // dimensionless, light proportional trim inside Hold band (preserves Bosch M5 valve cycling)
         inline constexpr double AbsAccumulatorDrainPerS = 0.45;    // s^-1, hydraulic accumulator drain rate during Dump
         inline constexpr double AbsAccumulatorMinPressure = 0.65;  // dimensionless, hydraulic accumulator pressure floor
+        inline constexpr double AbsDutySnapZeroThreshold = 1.0e-4; // dimensionless, snap-to-zero floor for decaying Abs.Duty when !bAbsAllowed [Tuned]
 
         // [Real/Estimated] Yaw-aware trail-braking ABS per-wheel target slip modulation:
         // protects the loaded outside front wheel against understeer washout while allowing

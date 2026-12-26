@@ -207,13 +207,20 @@ namespace TourTireMF62
         inline constexpr double MaxSlipRatio = 2.5; // dimensionless
         // [Tuned] Lower bound on |cos(alpha)| in bounded tangent slip sin(alpha)/max(floor, |cos(alpha)|).
         inline constexpr double MinCosAlphaTanFloor = 0.08; // dimensionless
-        // [Tuned] Minimum combined-slip cosine weight floor preventing sign flip on extreme slip.
+        // [Tuned] Minimum combined-slip cosine weight floor preventing sign flip on extreme slip (normal/braking/lockup).
         inline constexpr double MinCombinedWeight = 0.05; // dimensionless
+        // [Tuned] Minimum combined-slip lateral weight floor during deep positive wheelspin (kappa > LegacyWheelSpinEvalKappa):
+        // preserves 100% bit-identical forces for normal racing & braking (kappa <= 0.36) while keeping
+        // deep burnouts & drifts (kappa = 0.80..1.50) progressive and catchable with countersteer.
+        inline constexpr double MinCombinedWeightSpin = 0.14; // dimensionless
         // [Tuned] Maximum evaluated camber angle clamp (rad, ~20 deg physical suspension stop).
         inline constexpr double MaxCamberRad = 0.35; // rad
-        // [Tuned] Maximum measured off-TC wheelspin slip ratio fed into MF6.2 combined-slip GyKappa
-        // so unassisted RWD power-on wheelspin breaks rear lateral grip progressively without instantaneous spinout.
-        inline constexpr double MaxWheelSpinEvalKappa = 0.36; // dimensionless
+        // [Tuned] Upper boundary of the bit-identical normal-racing MF6.2 slip region (dimensionless).
+        inline constexpr double LegacyWheelSpinEvalKappa = 0.36; // dimensionless
+        // [Tuned] High-slip MF6.2 wheelspin evaluation ceiling (RFC Item 198 Section 2.3):
+        // raises evaluation above LegacyWheelSpinEvalKappa (0.36) up to 1.50 for authentic kinetic
+        // burnout/drift plateau with zero effect on dry-asphalt racing where |kappa| <= 0.18.
+        inline constexpr double MaxWheelSpinEvalKappa = 1.50; // dimensionless
         // [Tuned] Minimum wheel speed floor for slip power dissipation at standstill (m/s).
         inline constexpr double SlipPowerSpeedFloorMps = 1.5; // m/s
         // [Real] Kelvin offset for ideal-gas hot tire pressure calculation (K).

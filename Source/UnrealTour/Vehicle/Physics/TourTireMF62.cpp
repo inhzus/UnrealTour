@@ -305,9 +305,12 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
         1.0);
 
     const double ByKappa = P.RBy1 * FMath::Cos(FMath::Atan(P.RBy2 * AlphaY));
+    const double GyMinWeight = (Kappa > Constants::LegacyWheelSpinEvalKappa)
+        ? Constants::MinCombinedWeightSpin
+        : Constants::MinCombinedWeight;
     const double GyKappa = FMath::Clamp(
         FMath::Cos(P.RCy1 * FMath::Atan(ByKappa * Kappa)),
-        Constants::MinCombinedWeight,
+        GyMinWeight,
         1.0);
 
     double Fx = GxAlpha * Fx0;

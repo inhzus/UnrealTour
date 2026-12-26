@@ -1271,8 +1271,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const double CoastBrakeDownThresh=BaseDownThresh-(bHighLatG ? AutoDownHysteresisRpm : 0.);
                 double DownThresh=bPowerOnThrottle ? AutoDownPowerLugRpm : CoastBrakeDownThresh;
                 if (VS.Gear==2) DownThresh=FMath::Min(DownThresh,AutoDownFirstGearRpm);
-                const bool bNearRedline=VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm;
-                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline))
+                const double MaxRearSpinSlip=VS.bWheelDynamics
+                    ? FMath::Max(FMath::Max(0.,VS.WheelSlipMeasured[2]),FMath::Max(0.,VS.WheelSlipMeasured[3]))
+                    : 0.;
+                const bool bWheelspinHoldUp=(MaxRearSpinSlip>AutoUpWheelspinHoldKappa && AbsV<AutoUpWheelspinHoldMaxSpeedMps)
+                    || (bHighLatG && MaxRearSpinSlip>RevFlareSlipOnset);
+                const bool bNearRedline=(VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm) && !bWheelspinHoldUp;
+                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline) && !bWheelspinHoldUp)
                     StartShift(VS.Gear+1,false);
                 else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90 &&
                     bCornerDownAllowed)
@@ -1343,10 +1348,37 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
 
         // 4. Race clutch coupling & crankshaft rotational ODE (I_e * d(omega_e)/dt).
+        // When driven wheels spin above RevFlareSlipOnset, smoothly couple ShaftOmega to
+        // physical driven-axle WheelOmega via an unconditionally A-stable 2-DOF reduced-inertia
+        // update (exact bit-identical road-coupled path when MaxDrivenPosSlip <= RevFlareSlipOnset).
         const double GearRatio=GearRatioAt(VS.Gear);
         const double TotalRatio=GearRatio*Prof.FinalDrive;
         const double AbsTotalRatio=FMath::Abs(TotalRatio);
-        const double WheelOmegaAvg=.5*(C[2].SpeedMps+C[3].SpeedMps)/WheelRadius;
+        const double RoadOmegaAvg=.5*(C[2].SpeedMps+C[3].SpeedMps)/WheelRadius;
+        double PhysWheelOmegaSum=0.;
+        double MinDrivenPosSlip=1.e9;
+        int32 DrivenCount=0;
+        for (int32 I=0; I<4; ++I)
+        {
+            if (!Prof.IsDrivenWheel(I)) continue;
+            const double CornerR=FMath::Max(.1,Prof.WheelRadiusForCorner(I));
+            const double WOmega=(VS.bWheelDynamics && VS.WheelDynInitialized[I])
+                ? VS.WheelOmega[I]
+                : (C[I].SpeedMps/CornerR);
+            PhysWheelOmegaSum+=WOmega;
+            ++DrivenCount;
+            if (VS.bWheelDynamics)
+                MinDrivenPosSlip=FMath::Min(MinDrivenPosSlip,FMath::Max(0.,VS.WheelSlipMeasured[I]));
+        }
+        if (DrivenCount<=0 || !VS.bWheelDynamics) MinDrivenPosSlip=0.;
+        const double PhysWheelOmegaAvg=(DrivenCount>0) ? (PhysWheelOmegaSum/double(DrivenCount)) : RoadOmegaAvg;
+        // Engage 2-DOF wheel-coupled rev-flare once ALL driven wheels on the axle break
+        // traction (true two-wheel burnout / drift). Single inside-wheel spin in a corner
+        // keeps full crank torque flowing through the Drexler LSD to the loaded outside wheel.
+        const double SpinCoupleBlend=(VS.bWheelDynamics && !VS.bPhysicsCompat && !VS.bStartHold)
+            ? FMath::SmoothStep(RevFlareSlipOnset,RevFlareSlipFull,MinDrivenPosSlip)
+            : 0.;
+        const double WheelOmegaAvg=FMath::Lerp(RoadOmegaAvg,PhysWheelOmegaAvg,SpinCoupleBlend);
         const double ShaftOmega=WheelOmegaAvg*TotalRatio;
         const double ShaftRpm=FMath::Abs(ShaftOmega)*RadSToRpm;
 
@@ -1362,7 +1394,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // Progressive launch clutch engagement with RPM & road speed.
                 const double RpmEngage=FMath::SmoothStep(Prof.IdleRpm+150.,3400.,VS.EngineRpm);
                 const double SpdEngage=FMath::SmoothStep(.5,7.5,AbsV);
-                TargetClutch=FMath::Clamp(FMath::Max(RpmEngage*.85,SpdEngage),0.,1.);
+                const bool bTcOffForBurnout=(!VS.bAssists || VS.AssistConfig.TcLevel<=1.e-6);
+                const double BurnoutFullLock=(Gas>BurnoutClutchFullLockGas && bTcOffForBurnout)
+                    ? FMath::SmoothStep(3400.,BurnoutClutchFullLockRpm,VS.EngineRpm)
+                    : 0.;
+                const double RpmEngageCap=FMath::Lerp(.85,1.,BurnoutFullLock);
+                TargetClutch=FMath::Clamp(FMath::Max(RpmEngage*RpmEngageCap,SpdEngage),0.,1.);
             }
             else
             {
@@ -1395,6 +1432,52 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // high-rate chatter at 30..1920 Hz while respecting physical slip cap.
             const double KClutch=EngineInertia/FMath::Max(Dt,.008);
             double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*.85;
+            if (SpinCoupleBlend>1.e-6)
+            {
+                // Unconditionally A-stable 2-DOF reduced-inertia crank/axle coupling during
+                // driven wheelspin: matches locked-clutch acceleration (T_e - T_road)/(I_e + I_a)
+                // and decays relative slip monotonically by tau / (tau + Dt) at 30..1920 Hz.
+                double EstRoadAxleNm=0.;
+                for (int32 I=0; I<4; ++I)
+                {
+                    if (!Prof.IsDrivenWheel(I)) continue;
+                    double EstFxN=0.;
+                    if (bUseMF62)
+                    {
+                        const TourTireMF62::FMF62Params& MFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
+                        TourTireMF62::FMF62Input EstIn;
+                        EstIn.LoadN=C[I].LoadN;
+                        EstIn.SlipRatio=FMath::Clamp(VS.WheelSlipMeasured[I],
+                            -TourTireMF62::Constants::MaxWheelSpinEvalKappa,
+                            TourTireMF62::Constants::MaxWheelSpinEvalKappa);
+                        EstIn.SlipAngleRad=AlphaEff[I];
+                        EstIn.CamberRad=C[I].CamberRad;
+                        EstIn.ForwardSpeedMps=C[I].SpeedMps;
+                        EstIn.PressureKPa=VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : MFP.NominalPressureKPa;
+                        EstIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+                        EstIn.LooseSurfaceBlend=LooseBlend[I];
+                        EstFxN=TourTireMF62::Evaluate(EstIn,MFP).FxN;
+                    }
+                    else
+                    {
+                        EstFxN=Capacity[I]*FMath::Clamp(VS.WheelSlideScale[I],.45,1.);
+                    }
+                    const double Dir=C[I].SpeedMps>=0. ? 1. : -1.;
+                    const double BrakeNm=Dir*FMath::Max(0.,FMath::IsFinite(Out.Wheel[I].BrakeTotalTorqueNm)
+                        ? Out.Wheel[I].BrakeTotalTorqueNm : 0.);
+                    EstRoadAxleNm+=EstFxN*WheelRadius+BrakeNm+Out.Wheel[I].RollingN*WheelRadius;
+                }
+                const double Eff=FMath::Max(.1,Prof.DrivetrainEfficiency);
+                const double AxleInertiaCrank=(double(FMath::Max(1,DrivenCount))*FSpec::WheelInertiaKgM2)
+                    /FMath::Max(1.,Eff*AbsTotalRatio*AbsTotalRatio);
+                const double SumInertia=EngineInertia+AxleInertiaCrank;
+                const double ReducedInertia=(EngineInertia*AxleInertiaCrank)/FMath::Max(1.e-6,SumInertia);
+                const double RoadTorqueCrank=EstRoadAxleNm/(Eff*TotalRatio);
+                const double KClutch2Dof=ReducedInertia/FMath::Max(1.e-6,ClutchSyncTauS+Dt);
+                const double RawClutch2Dof=KClutch2Dof*(OmegaEngine-ShaftOmega)
+                    +(AxleInertiaCrank*NetEngineTorqueNm+EngineInertia*RoadTorqueCrank)/FMath::Max(1.e-6,SumInertia);
+                RawClutch=FMath::Lerp(RawClutch,RawClutch2Dof,SpinCoupleBlend);
+            }
             // During dog-ring re-engagement after an upshift cut, cap positive
             // inertial torque to the ramped combustion torque (which already
             // includes ShiftTorqueScale) so flywheel excess never slams the axle.
@@ -1625,9 +1708,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // combined-slip evaluation so throttle-steer and ABS flash-thermal/stop
                 // trade-offs emerge directly from wheel rotational dynamics.
                 double EvalKappa=TS.RelaxKappa;
+                const bool bKineticSpinInput=VS.bWheelDynamics && !VS.bPhysicsCompat
+                    && VS.WheelSlipMeasured[I]>RevFlareSlipOnset;
                 if (VS.bWheelDynamics)
                 {
-                    if (VS.WheelSlipMeasured[I]>EvalKappa && Gas>.01)
+                    if (VS.WheelSlipMeasured[I]>EvalKappa && (Gas>.01 || bKineticSpinInput))
                     {
                         EvalKappa=FMath::Min(VS.WheelSlipMeasured[I],TourTireMF62::Constants::MaxWheelSpinEvalKappa);
                     }
@@ -1808,22 +1893,66 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double NetTorque=DriveTorque-BrakeEff-RollingTorque-FxTread*WheelRadius;
             const double CapTorqueNm=Capacity[I]*WheelRadius;
             // Apply linearized contact-patch damping while applied torque stays within
-            // the tire's longitudinal friction capacity (eliminates phantom wheelspin
-            // during 15 ms carcass relaxation windup); genuine excess drive or brake
-            // torque beyond Capacity[I]*R drives wheelspin / lockup directly through I_w.
+            // the tire's longitudinal friction capacity and the wheel is within elastic
+            // adhesion (eliminates phantom wheelspin during 15 ms carcass relaxation windup);
+            // genuine excess drive/brake torque or active GT3 TC-off kinetic burnout
+            // evolves directly through I_w without artificial KSlip snapping on rev-limiter ticks.
             const bool bExcessBrake=Stop>.01 && FMath::Abs(BrakeEff)>CapTorqueNm+RollingTorque+1.;
             const bool bExcessDrive=Gas>.01 && DriveTorque>CapTorqueNm+RollingTorque+1.;
+            const bool bTcOffForSpin=(!VS.bAssists || VS.AssistConfig.TcLevel<=1.e-6);
+            const double RoadOmega=C[I].SpeedMps/WheelRadius;
+            const double SpinDetachThresholdRadS=FMath::Max(
+                FMath::Abs(RoadOmega)*(1.+RevFlareSlipFull),
+                FMath::Abs(RoadOmega)+StandstillSpinDetachRadS);
+            const bool bKineticSpin=(bGT3 && !VS.bPhysicsCompat && bTcOffForSpin && Gas>.01
+                && C[I].SpeedMps>=0. && VS.WheelOmega[I]>SpinDetachThresholdRadS
+                && VS.WheelSlipMeasured[I]>RevFlareSlipFull);
             const double OmegaRef=(C[I].SpeedMps/WheelRadius)*(1.+FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0));
-            const double KSlip=(!bExcessBrake && !bExcessDrive)
+            const double KSlip=(!bExcessBrake && !bExcessDrive && !bKineticSpin)
                 ? (FMath::Max(100.,W.GripN)*WheelRadius/FMath::Max(.05,TP.PeakSlipRatio*Den))
                 : 0.;
             double Omega=VS.WheelOmega[I];
-            const double MaxOmega=FMath::Abs(C[I].SpeedMps)/WheelRadius*2.5+30.;
+            const double BaseMaxOmega=FMath::Abs(C[I].SpeedMps)/WheelRadius*2.5+30.;
+            double MaxOmega=BaseMaxOmega;
+            if (bGT3 && !VS.bPhysicsCompat)
+            {
+                const double GearR=(VS.Gear<0)
+                    ? FMath::Max(1.,Prof.ReverseRatio)
+                    : Prof.GearRatios[FMath::Clamp(VS.Gear>0 ? VS.Gear : 1,1,6)-1];
+                const double EffRatio=FMath::Max(1.,GearR*Prof.FinalDrive);
+                const double RedlineWheelOmega=(Prof.RedlineRpm+StandstillRedlineWheelMarginRpm)
+                    *(UE_DOUBLE_TWO_PI/60.)/EffRatio;
+                MaxOmega=FMath::Max(BaseMaxOmega,RedlineWheelOmega*StandstillMaxOmegaSafetyScale);
+            }
+            else if (!bGT3 && !VS.bPhysicsCompat && bTcOffForSpin)
+            {
+                const FMotor& WheelMotor=(I<2) ? FrontMotor : RearMotor;
+                const double EvRedlineWheelOmega=WheelMotor.MaxRpm*(UE_DOUBLE_TWO_PI/60.)/WheelMotor.Ratio;
+                MaxOmega=FMath::Max(BaseMaxOmega,EvRedlineWheelOmega*StandstillMaxOmegaSafetyScale);
+            }
+            const double ActiveForwardRatio=(bGT3 && VS.Gear>0)
+                ? (Prof.GearRatios[FMath::Clamp(VS.Gear,1,6)-1]*Prof.FinalDrive)
+                : 0.;
+            const double EngineWheelCeiling=(bGT3 && ActiveForwardRatio>1.e-6)
+                ? ((VS.EngineRpm*(UE_DOUBLE_TWO_PI/60.))/ActiveForwardRatio)
+                : MaxOmega;
+            // Only bound wheelspin against current crank speed when the engine is already
+            // spinning ahead of road speed (standstill launch/burnout multi-rate 30 Hz guard),
+            // never during rolling V > 0 initial corner-exit breakaway.
+            const bool bClampDrivenToCrank=(bGT3 && !VS.bPhysicsCompat && Prof.IsDrivenWheel(I)
+                && bExcessDrive && ActiveForwardRatio>1.e-6 && VS.ClutchEngagement>1.e-3
+                && EngineWheelCeiling>SpinDetachThresholdRadS);
             for (int32 Sub=0; Sub<WheelSubsteps; ++Sub)
             {
-                const double Residual=NetTorque+KSlip*(OmegaRef-Omega);
+                double SubNetTorque=NetTorque;
+                if (bClampDrivenToCrank && Omega>=EngineWheelCeiling && SubNetTorque>0.)
+                    SubNetTorque=0.;
+                const double Residual=SubNetTorque+KSlip*(OmegaRef-Omega);
                 const double Denom=FMath::Max(.1,WheelInertiaKgM2+SubDt*KSlip);
-                Omega=Omega+(Residual/Denom)*SubDt;
+                double NextOmega=Omega+(Residual/Denom)*SubDt;
+                if (bClampDrivenToCrank && Omega<=EngineWheelCeiling && NextOmega>EngineWheelCeiling)
+                    NextOmega=EngineWheelCeiling;
+                Omega=NextOmega;
                 if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
                 if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
                 Omega=FMath::Clamp(Omega,-MaxOmega,MaxOmega);
@@ -1866,6 +1995,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
         Out.WheelLockedCount=double(LockedCount);
         Out.WheelSpinningCount=double(SpinningCount);
+        // Sync EV tri-motor rotor RPM with physical WheelOmega so eTCS=0 wheelspin
+        // naturally flares SU7 Ultra 800V rotor whine without altering traction forces.
+        if (!bGT3 && !VS.bPhysicsCompat)
+        {
+            for (int32 M=0; M<3; ++M)
+            {
+                const FMotor& Motor=(M==0) ? FrontMotor : RearMotor;
+                const int32 L=(M==0) ? 0 : (M+1);
+                const int32 R=(M==0) ? 1 : L;
+                const double WheelTreadMps=.5*(VS.WheelOmega[L]+VS.WheelOmega[R])*WheelRadius;
+                Out.Rpm[M]=Motor.Rpm(WheelTreadMps);
+            }
+        }
     }
     else
     {
@@ -1918,12 +2060,22 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             TO.SlipRatioEff=TS.RelaxKappa;
             TO.SlipAngleEff=TS.RelaxAlpha;
             const double Veff=FMath::Max(FMath::Abs(In.ForwardSpeed),FMath::Max(TP.SlipSpeedFloorMps,.1));
-            // Couple measured B1 wheelspin/lockup slip into tread slip power so
-            // real lockups and TC-off wheelspin drive tread heating and wear.
+            // Couple measured wheelspin/lockup slip & true physical standstill slip velocity
+            // (VSlipLon = WheelOmega * R - RoadSpeed, bounded by MaxThermalSlipVelMps) into
+            // tread slip power so standing burnouts genuinely heat T_flash while keeping
+            // dry-asphalt racing (|WheelSlipMeasured| <= RevFlareSlipOnset) bit-identical.
             const double EffKappa=VS.bWheelDynamics
                 ? FMath::Max(FMath::Abs(TS.RelaxKappa),FMath::Abs(VS.WheelSlipMeasured[I]))
                 : FMath::Abs(TS.RelaxKappa);
-            TO.SlipPowerW=FMath::Abs(TO.Fx*(EffKappa*Veff))+
+            const double LegacyLonSlipVelMps=EffKappa*Veff;
+            const double PhysLonSlipVelMps=(VS.bWheelDynamics && !VS.bPhysicsCompat)
+                ? FMath::Clamp(FMath::Abs(VS.WheelOmega[I]*WheelRadius-C[I].SpeedMps),0.,MaxThermalSlipVelMps)
+                : 0.;
+            const double ThermalLonSlipVelMps=(VS.bWheelDynamics && !VS.bPhysicsCompat
+                && (FMath::Abs(VS.WheelSlipMeasured[I])>RevFlareSlipOnset || FMath::Abs(C[I].SpeedMps)<TP.SlipSpeedFloorMps))
+                ? FMath::Max(LegacyLonSlipVelMps,PhysLonSlipVelMps)
+                : LegacyLonSlipVelMps;
+            TO.SlipPowerW=FMath::Abs(TO.Fx*ThermalLonSlipVelMps)+
                 FMath::Abs(TO.Fy*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-1.45,1.45))*Veff));
             // Slips passed in equal the current relaxed state, so StepState's
             // relaxation stage is a no-op and only thermal/wear advances.
@@ -1933,11 +2085,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // Step 13: 3-zone (Inner/Middle/Outer) + fast flash-surface +
                 // brake-radiant rim-heat thermal model owns GT3 temperatures & hot pressure.
                 const double SideSign=(I%2) ? 1. : -1.;
-                const double ExtraSpinSlip=VS.bWheelDynamics
-                    ? FMath::Max(0.,FMath::Abs(VS.WheelSlipMeasured[I])-FMath::Abs(TS.RelaxKappa))
+                const double BaseLonSlipVelMps=FMath::Abs(TS.RelaxKappa)*Veff;
+                const double ExtraLonSlipVelMps=VS.bWheelDynamics
+                    ? FMath::Max(0.,ThermalLonSlipVelMps-BaseLonSlipVelMps)
                     : 0.;
                 const double EffPowerW=(C[I].LoadN>0. && Out.Wheel[I].GripN>0.)
-                    ? (MF62SlipPowerW[I]+FMath::Abs(Out.Wheel[I].Fx)*(ExtraSpinSlip*Veff))
+                    ? (MF62SlipPowerW[I]+FMath::Abs(Out.Wheel[I].Fx)*ExtraLonSlipVelMps)
                     : 0.;
                 TourTireMF62::FThermal3ZoneInput ThIn;
                 ThIn.SlipPowerW=EffPowerW;

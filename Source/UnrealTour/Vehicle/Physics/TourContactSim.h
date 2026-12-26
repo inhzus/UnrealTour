@@ -32,6 +32,11 @@ namespace TourContactSim
     inline constexpr double FfbGravelSpeedFullMps = 22.0;    // m/s (79.2 km/h), gravel chatter full amplitude speed
     inline constexpr double FfbGravelAsymTugMaxNm = 1.15;    // N*m, asymmetric L/R gravel plowing pull into rim torque
     inline constexpr double FfbSurfaceImpulseMaxNm = 3.50;   // N*m, combined kerb + gravel surface kickback clamp
+    // [Tuned] Subtle bounded ABS-off front-tire braking lockup scrub chatter on 960 Hz DirectInput8 FFB (RFC Item 198 Sec. 4.2).
+    inline constexpr double FfbFrontLockupOnset = 0.25;      // dimensionless, front LockupIntensity onset threshold
+    inline constexpr double FfbFrontLockupMaxNm = 0.55;      // N*m, peak front-lockup scrub chatter rim torque
+    inline constexpr double FfbFrontLockupMinHz = 22.0;      // Hz, lower front-lockup chatter frequency at onset
+    inline constexpr double FfbFrontLockupMaxHz = 32.0;      // Hz, upper front-lockup chatter frequency at full lockup
 
     // [Source/Rationale] Wave B-2 Flat-Asphalt Fast Path thresholds (cm, matching CenterBeyond units):
     // Wheel footprints strictly > 0.50 m inside the painted track edge (CenterBeyond < -50 cm)
@@ -53,6 +58,10 @@ namespace TourContactSim
     // Deterministic 960 Hz FFB gravel stone chatter + L/R asymmetric plowing tug (N*m).
     // Returns exact 0.0 when both front gravel fractions are 0 (zero dry-asphalt/kerb change).
     double ComputeFfbGravelChatterNm(double LeftGravelFrac, double RightGravelFrac, double SpeedMps, double TimeS);
+
+    // Deterministic 960 Hz DirectInput8 FFB front-lockup scrub chatter (22-32 Hz, <= 0.55 N*m).
+    // Returns exact 0.0 when ABS is active or max front LockupIntensity <= FfbFrontLockupOnset (0.25).
+    double ComputeFfbFrontLockupChatterNm(double LeftFrontLockup, double RightFrontLockup, bool bAbsActive, double TimeS);
 
     // Runtime diagnostics for the single world-scoped batched Chaos FTourContactSimManager.
     struct FBatchStats

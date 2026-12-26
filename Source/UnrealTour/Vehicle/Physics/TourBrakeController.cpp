@@ -852,6 +852,12 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             Abs.bInitialized = true;
             Abs.ValveState = 0;
             Abs.ValveDwellS = 0.;
+            const double DutyDecayAlpha = FMath::Clamp(Dt * Config.Abs.DutySmoothingPerS, 0., 1.);
+            Abs.Duty += (0. - Abs.Duty) * DutyDecayAlpha;
+            if (Abs.Duty < Constants::AbsDutySnapZeroThreshold)
+            {
+                Abs.Duty = 0.;
+            }
             Abs.AccumulatorPressure = FMath::Clamp(
                 Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .25 * Dt,
                 Constants::AbsAccumulatorMinPressure, 1.);

@@ -727,6 +727,26 @@ void FRacingDriver::SetRacecraftInput(const FRacecraftInput& Input)
     SetLateralOffset(Input.LateralOffsetM, Input.BlendRateMps);
 }
 
+void FRacingDriver::ResetForStandingStart()
+{
+    TargetLateralOffsetM = 0.;
+    CurrentLateralOffsetM = 0.;
+    LateralOffsetBlendRateMps = 2.5;
+    ActiveRacecraft = {};
+    FilteredSteerRad = 0.;
+    FilteredCmdAccelMps2 = 0.;
+    FilteredLatAccelMps2 = 0.;
+    FilteredFrontSlipAbs = 0.;
+    SteadyBrakeTimeS = 0.;
+    SmoothedUndersteerTrim = 0.;
+    PrevThrottle = 0.;
+    PrevBrake = 0.;
+    TotalDistanceM = 0.;
+    Confidence = 1.;
+    LastTelemetry = {};
+    bHasDriven = false;
+}
+
 double FRacingDriver::SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const
 {
     const int32 N = SignedCurvature.Num();
@@ -1407,13 +1427,104 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 }
 
 float ComputeGridLaunchRevPedal(
-    TourStart::ETourStartPhase /*Phase*/,
-    double /*PhaseElapsedS*/,
-    int32 /*LitRedLights*/,
-    int32 /*CarIndex*/,
-    EAIPersonality /*Personality*/)
+    TourStart::ETourStartPhase Phase,
+    double PhaseElapsedS,
+    int32 LitRedLights,
+    int32 CarIndex,
+    EAIPersonality Personality)
 {
-    // Phase 2B (ai): personality-flavored grid warm-up blips and launch-RPM hold.
-    return 0.f;
+    using namespace TourStart;
+
+    if (Phase != ETourStartPhase::Staging
+        && Phase != ETourStartPhase::RedLights
+        && Phase != ETourStartPhase::AllRedHold)
+    {
+        return 0.f;
+    }
+
+    const double SafeT = FMath::IsFinite(PhaseElapsedS) ? FMath::Max(0.0, PhaseElapsedS) : 0.0;
+    const int32 SafeCar = FMath::Max(0, CarIndex);
+
+    // Deterministic per-car phase offset and subtle trim so multi-car grids never rev in robotic unison.
+    const double CarPhaseRad = FMath::Fmod(double(SafeCar) * 1.17 + 0.35, 2.0 * UE_DOUBLE_PI);
+    const double CarTrim = (double((SafeCar * 5 + 2) % 7) - 3.0) * 0.005; // [-0.015, +0.015]
+
+    // Personality-calibrated stationary launch-revving envelopes [Tuned]:
+    // - ApexHunter    : sharper warm-up blips, aggressive red-lights build (0.54..0.72) & launch-RPM hold.
+    // - Balanced      : composed GT baseline blips, moderate red-lights build (0.44..0.60).
+    // - PrecisionPace : smoother low-aggression blips, traction-focused build (0.36..0.50).
+    double StagingBlipPeak = 0.42;
+    double StagingHalfWidthS = 0.48;
+    double RedLightStart = 0.44;
+    double RedLightEnd = 0.60;
+    double AllRedHoldBase = 0.60;
+    double FeatherAmp = 0.015;
+    double FeatherHz = 1.65;
+
+    switch (Personality)
+    {
+    case EAIPersonality::ApexHunter:
+        StagingBlipPeak = 0.54;
+        StagingHalfWidthS = 0.42;
+        RedLightStart = 0.54;
+        RedLightEnd = 0.72;
+        AllRedHoldBase = 0.72;
+        FeatherAmp = 0.020;
+        FeatherHz = 2.15;
+        break;
+    case EAIPersonality::PrecisionPace:
+        StagingBlipPeak = 0.32;
+        StagingHalfWidthS = 0.54;
+        RedLightStart = 0.36;
+        RedLightEnd = 0.50;
+        AllRedHoldBase = 0.49;
+        FeatherAmp = 0.010;
+        FeatherHz = 1.25;
+        break;
+    case EAIPersonality::Balanced:
+    default:
+        break;
+    }
+
+    if (Phase == ETourStartPhase::Staging)
+    {
+        // Calm idle immediately after spawn while suspension settles (< 0.45 s),
+        // followed by two staggered raised-cosine warm-up throttle blips per car across [0.6, 4.6] s.
+        if (SafeT < 0.45 || SafeT > FStartSequenceConfig::StagingDurationS)
+            return 0.f;
+
+        const double Blip1CenterS = 1.05 + FMath::Fmod(double(SafeCar) * 0.43, 1.45);
+        const double Blip2CenterS = 2.95 + FMath::Fmod(double(SafeCar) * 0.51 + 0.20, 1.25);
+
+        auto RaisedCosineBlip = [](double T, double CenterS, double HalfWidthS) -> double
+        {
+            const double Dist = FMath::Abs(T - CenterS);
+            if (Dist >= HalfWidthS) return 0.0;
+            return 0.5 * (1.0 + FMath::Cos(UE_DOUBLE_PI * Dist / HalfWidthS));
+        };
+
+        const double Blip1 = RaisedCosineBlip(SafeT, Blip1CenterS, StagingHalfWidthS);
+        const double Blip2 = RaisedCosineBlip(SafeT, Blip2CenterS, StagingHalfWidthS * 0.90) * 0.88;
+        const double Pedal = FMath::Max(Blip1, Blip2) * (StagingBlipPeak + CarTrim);
+        return float(FMath::Clamp(Pedal, 0.0, 1.0));
+    }
+
+    const double Feather = FeatherAmp * FMath::Sin(2.0 * UE_DOUBLE_PI * FeatherHz * SafeT + CarPhaseRad);
+
+    if (Phase == ETourStartPhase::RedLights)
+    {
+        // Progressively build launch RPM across lights 1..4 (5.0..9.0 s).
+        // Supports both global sequence ElapsedS and phase-local elapsed time seamlessly.
+        const int32 ClampedLit = FMath::Clamp(LitRedLights, 1, FStartSequenceConfig::TotalRedLights - 1);
+        const double SubLight = (SafeT >= FStartSequenceConfig::StagingDurationS)
+            ? FMath::Frac((SafeT - FStartSequenceConfig::StagingDurationS) / FStartSequenceConfig::RedLightIntervalS)
+            : FMath::Frac(SafeT / FStartSequenceConfig::RedLightIntervalS);
+        const double Progress = FMath::Clamp((double(ClampedLit - 1) + 0.75 * SubLight) / 3.75, 0.0, 1.0);
+        const double Base = FMath::Lerp(RedLightStart, RedLightEnd, Progress);
+        return float(FMath::Clamp(Base + CarTrim + Feather, 0.0, 1.0));
+    }
+
+    // AllRedHold (5/5 red lights, 9.0..10.0 s): hold steady launch-RPM band ready for lights-out release.
+    return float(FMath::Clamp(AllRedHoldBase + CarTrim + Feather, 0.0, 1.0));
 }
 }

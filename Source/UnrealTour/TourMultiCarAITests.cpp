@@ -9,6 +9,7 @@
 #include "Track/CircuitLayout.h"
 #include "Vehicle/TourCarBody.h"
 #include "Vehicle/TourVehicleRegistry.h"
+#include "Vehicle/Physics/TourSteering.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
@@ -18,6 +19,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "Input/Events.h"
+#include <limits>
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
 #include "Slate/SceneViewport.h"
@@ -826,6 +828,416 @@ bool FTourSpaMultiCarAIUnitTest::RunTest(const FString&)
         TestTrue(TEXT("High-speed converging braking guard engages early speed cap before opposite-side lanes cross"),
             DecConv.DriverInput.LongitudinalSpeedCapMps > 0.0 && DecConv.DriverInput.LongitudinalSpeedCapMps < ConvergeTrail.SpeedMps);
     }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourStandingStartAITest, "UnrealTour.Drive.StandingStartAI",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourStandingStartAITest::RunTest(const FString&)
+{
+    using namespace TourDrive;
+    using namespace TourMenu;
+    using namespace TourRace;
+    using namespace TourStart;
+
+    // 1. Pre-launch revving profile across full 10.0 s five-red-lights countdown,
+    //    all 3 personalities, and all 8 grid slots (deterministic, staggered, bounded).
+    {
+        constexpr double Dt = 1.0 / 60.0;
+        FTourStartSequenceState Seq;
+        Seq.Reset(true);
+
+        double PeakStaging[8] = {};
+        double LightSum[3][4] = {};
+        int32 LightCount[3][4] = {};
+        double AllRedSum[3] = {};
+        int32 AllRedCount[3] = {};
+        bool bAnyStaggerDiff = false;
+        bool bAllFiniteBounded = true;
+
+        for (int32 Frame = 0; Frame < 720; ++Frame) // 12.0 s total
+        {
+            const bool bHold = Seq.IsHoldActive();
+            float StagingAtT[8] = {};
+            for (int32 CarIdx = 0; CarIdx < 8; ++CarIdx)
+            {
+                const EAIPersonality Pers = (CarIdx % 3 == 0) ? EAIPersonality::PrecisionPace
+                    : ((CarIdx % 3 == 1) ? EAIPersonality::ApexHunter : EAIPersonality::Balanced);
+                const float Pedal = ComputeGridLaunchRevPedal(Seq.Phase, Seq.ElapsedS, Seq.LitRedLights, CarIdx, Pers);
+                if (!FMath::IsFinite(Pedal) || Pedal < 0.f || Pedal > 1.f)
+                    bAllFiniteBounded = false;
+                if (!bHold && Pedal != 0.f)
+                    bAllFiniteBounded = false;
+                if (Seq.Phase == ETourStartPhase::Staging)
+                {
+                    if (Seq.ElapsedS < 0.44 && Pedal != 0.f)
+                        bAllFiniteBounded = false;
+                    PeakStaging[CarIdx] = FMath::Max(PeakStaging[CarIdx], double(Pedal));
+                    StagingAtT[CarIdx] = Pedal;
+                }
+            }
+            if (Seq.Phase == ETourStartPhase::Staging && Seq.ElapsedS > 1.0 && Seq.ElapsedS < 2.5)
+            {
+                if (FMath::Abs(StagingAtT[0] - StagingAtT[1]) > 0.15f)
+                    bAnyStaggerDiff = true;
+            }
+            if (Seq.Phase == ETourStartPhase::RedLights && Seq.LitRedLights >= 1 && Seq.LitRedLights <= 4)
+            {
+                for (int32 P = 0; P < 3; ++P)
+                {
+                    const EAIPersonality Pers = EAIPersonality(P);
+                    const float Pedal = ComputeGridLaunchRevPedal(Seq.Phase, Seq.ElapsedS, Seq.LitRedLights, 0, Pers);
+                    LightSum[P][Seq.LitRedLights - 1] += Pedal;
+                    ++LightCount[P][Seq.LitRedLights - 1];
+                }
+            }
+            else if (Seq.Phase == ETourStartPhase::AllRedHold)
+            {
+                for (int32 P = 0; P < 3; ++P)
+                {
+                    const EAIPersonality Pers = EAIPersonality(P);
+                    const float Pedal = ComputeGridLaunchRevPedal(Seq.Phase, Seq.ElapsedS, Seq.LitRedLights, 0, Pers);
+                    AllRedSum[P] += Pedal;
+                    ++AllRedCount[P];
+                }
+            }
+            Seq.Advance(Dt, false);
+        }
+
+        TestTrue(TEXT("All grid-rev pedals finite, in [0,1], idle during <0.45s settle, and 0 after lights-out"), bAllFiniteBounded);
+        TestTrue(TEXT("Staging warm-up blips are staggered across grid slots rather than robotic unison"), bAnyStaggerDiff);
+        for (int32 CarIdx = 0; CarIdx < 8; ++CarIdx)
+        {
+            TestTrue(FString::Printf(TEXT("Grid car %d executes warm-up rev blip during Staging"), CarIdx),
+                PeakStaging[CarIdx] > 0.25 && PeakStaging[CarIdx] < 0.65);
+        }
+
+        for (int32 P = 0; P < 3; ++P)
+        {
+            double PrevMean = -1.0;
+            for (int32 L = 0; L < 4; ++L)
+            {
+                const double Mean = LightCount[P][L] > 0 ? LightSum[P][L] / LightCount[P][L] : 0.0;
+                TestTrue(TEXT("RedLights rev pedal builds monotonically from Light 1 to Light 4"), Mean > PrevMean + 0.02);
+                PrevMean = Mean;
+            }
+        }
+        const double MeanAllRedBal = AllRedSum[int32(EAIPersonality::Balanced)] / FMath::Max(1, AllRedCount[int32(EAIPersonality::Balanced)]);
+        const double MeanAllRedApx = AllRedSum[int32(EAIPersonality::ApexHunter)] / FMath::Max(1, AllRedCount[int32(EAIPersonality::ApexHunter)]);
+        const double MeanAllRedPrc = AllRedSum[int32(EAIPersonality::PrecisionPace)] / FMath::Max(1, AllRedCount[int32(EAIPersonality::PrecisionPace)]);
+        TestTrue(TEXT("AllRedHold orders launch rev pedal PrecisionPace < Balanced < ApexHunter in realistic band"),
+            MeanAllRedPrc >= 0.45 && MeanAllRedPrc < MeanAllRedBal - 0.06 &&
+            MeanAllRedBal < MeanAllRedApx - 0.06 && MeanAllRedApx <= 0.78);
+
+        // Edge-case resilience: NaN/negative elapsed, negative car index, out-of-range lights, post-go phases.
+        const float SafeNan = ComputeGridLaunchRevPedal(ETourStartPhase::AllRedHold, std::numeric_limits<double>::quiet_NaN(), 99, -5, EAIPersonality::Balanced);
+        TestTrue(TEXT("Non-finite/negative inputs stay finite and clamped"), FMath::IsFinite(SafeNan) && SafeNan >= 0.f && SafeNan <= 1.f);
+        TestEqual(TEXT("GoBanner returns 0 rev pedal"), ComputeGridLaunchRevPedal(ETourStartPhase::GoBanner, 10.2, 0, 0, EAIPersonality::ApexHunter), 0.f);
+        TestEqual(TEXT("Active returns 0 rev pedal"), ComputeGridLaunchRevPedal(ETourStartPhase::Active, 15.0, 0, 0, EAIPersonality::ApexHunter), 0.f);
+    }
+
+    // 2. Launch corridor & racecraft hold-suppression aligned cleanly to RaceElapsedS = 0 at lights-out.
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilverstoneSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        FRoute SilverRoad;
+        SilverRoad.InitFromSurvey(SilverstoneSurvey);
+        const double TrackLenM = SilverRoad.Length * 0.01;
+        const FAIPersonalityProfile PPrec = FAIPersonalityProfile::ForPersonality(EAIPersonality::PrecisionPace);
+
+        FCarTrackState GridP1, GridP2;
+        GridP1.CarIndex = 0; GridP1.StationM = 0.0; GridP1.LateralM = -GridLateralStaggerM; GridP1.GridLateralOffsetM = -GridLateralStaggerM;
+        GridP1.HalfWidthM = 1.0; GridP1.HalfLengthM = 2.3;
+        GridP2.CarIndex = 1; GridP2.StationM = TrackLenM - GridLongitudinalSpacingM; GridP2.LateralM = +GridLateralStaggerM; GridP2.GridLateralOffsetM = +GridLateralStaggerM;
+        GridP2.HalfWidthM = 1.0; GridP2.HalfLengthM = 2.3;
+
+        // During bStartHold == true, EvaluateRacecraft returns pure FreeAir and clears stale memory.
+        GridP1.bStartHold = true; GridP2.bStartHold = true;
+        GridP1.RaceElapsedS = 0.0; GridP2.RaceElapsedS = 0.0;
+        FRacecraftMemory Mem;
+        Mem.ChosenPassSign = 1; Mem.HoldTimerS = 1.2; Mem.LastDesiredOffsetM = 2.5;
+        const FRacecraftDecision HoldDec = EvaluateRacecraft(GridP2, {GridP1, GridP2}, TrackLenM, 7.2, -3.0, 0.0, PPrec, 1. / 60., Mem);
+        TestTrue(TEXT("StartHold forces pure FreeAir with zero offset, zero cap, and cleared memory"),
+            HoldDec.State == ERacecraftState::FreeAir && !HoldDec.DriverInput.bActive &&
+            HoldDec.DriverInput.LateralOffsetM == 0.0 && HoldDec.DriverInput.LongitudinalSpeedCapMps == 0.0 &&
+            Mem.ChosenPassSign == 0 && Mem.HoldTimerS == 0.0);
+
+        // Exact lights-out tick (RaceElapsedS == 0.0, bStartHold == false): launch corridor engages immediately!
+        GridP1.bStartHold = false; GridP2.bStartHold = false;
+        const FRacecraftDecision LightsOutDec = EvaluateRacecraft(GridP2, {GridP1, GridP2}, TrackLenM, 7.2, -3.0, 0.0, PPrec, 1. / 60., Mem);
+        TestTrue(TEXT("Launch corridor engages at exact RaceElapsedS == 0.0 holding staggered grid lane"),
+            LightsOutDec.DriverInput.bActive &&
+            FMath::IsNearlyEqual(LightsOutDec.DriverInput.LateralOffsetM, GridLateralStaggerM - (-3.0), 0.05) &&
+            LightsOutDec.DriverInput.LongitudinalSpeedCapMps == 0.0);
+
+        // Contrast: passing raw world time (10.0 s) past LaunchBlendEndM expires LaunchMaxTimeS (4.6 s),
+        // whereas RaceElapsedS = 3.5 s preserves launch corridor alignment.
+        FCarTrackState PostLine = GridP2;
+        PostLine.StationM = 135.0;
+        PostLine.TotalProgressM = 143.0;
+        PostLine.SpeedMps = 45.0;
+        PostLine.RaceElapsedS = 3.5;
+        const FRacecraftDecision ActiveCorr = EvaluateRacecraft(PostLine, {PostLine}, TrackLenM, 7.2, -3.0, 0.0, PPrec, 1. / 60., Mem);
+        PostLine.RaceElapsedS = 10.5;
+        const FRacecraftDecision ExpiredCorr = EvaluateRacecraft(PostLine, {PostLine}, TrackLenM, 7.2, -3.0, 0.0, PPrec, 1. / 60., Mem);
+        TestTrue(TEXT("Launch corridor stays active for RaceElapsedS=3.5s and expires cleanly past 4.6s/130m"),
+            ActiveCorr.DriverInput.bActive && !ExpiredCorr.DriverInput.bActive);
+    }
+
+    // 3. Synchronized 8-car GT3 standing-start simulation (10.0 s hold + 20.0 s launch & T1)
+    //    on BOTH Silverstone GP (Abbey) and 3D Spa-Francorchamps (La Source):
+    //    verify 0 carContacts, 0 track-limit/contactLoss faults, and zero 10 s lap-time inflation.
+    TourUltra::FVehicleState Gt3State;
+    Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    FVehicleEnvelope Gt3Env;
+    Gt3Env.UseGT3(1.0, Gt3State);
+
+    auto RunSynchronizedStandingStart = [&](TourTrackRegistry::ETourCircuitId CircuitId, const TCHAR* CircuitName) -> bool
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
+        FRoute Road;
+        Road.InitFromSurvey(Survey);
+        const double TrackLenM = Road.Length * 0.01;
+
+        FMenuState Menu;
+        FConfigValues Cfg;
+        Cfg.Vehicle = TEXT("GT3");
+        Cfg.RaceMode = TEXT("spectate");
+        Cfg.AICount = TEXT("8");
+        ApplyConfig(Menu, Cfg);
+        const TArray<FGridSlotSpec> Grid = BuildGrid(Menu);
+        TestEqual(FString::Printf(TEXT("%s 8-car grid built"), CircuitName), Grid.Num(), 8);
+
+        struct FSimCar
+        {
+            FGridSlotSpec Slot;
+            FRacingDriver Driver;
+            FRacecraftMemory Memory;
+            FLap Lap;
+            FVector2D PosCm = FVector2D::ZeroVector;
+            FVector2D Fwd = FVector2D(1.0, 0.0);
+            double SpeedMps = 0.0;
+            double AccelMps2 = 0.0;
+            double YawRateRadS = 0.0;
+            double LastProgressCm = 0.0;
+            double StalledS = 0.0;
+            double PeakKph = 0.0;
+            double MaxErrM = 0.0;
+            bool bRunning = false;
+            bool bRecovering = false;
+            ERacecraftState RcState = ERacecraftState::FreeAir;
+        };
+
+        TArray<FSimCar> Cars;
+        Cars.SetNum(Grid.Num());
+        for (int32 I = 0; I < Grid.Num(); ++I)
+        {
+            FSimCar& C = Cars[I];
+            C.Slot = Grid[I];
+            C.Driver.Plan(Road, Gt3Env, 0.0, EAIDifficulty::Medium, C.Slot.Identity.Personality);
+            // Verify ResetForStandingStart restores pristine launch state even after dirty pre-state.
+            C.Driver.SetLateralOffset(2.5, 5.0);
+            C.Driver.ResetForStandingStart();
+            const FTransform Tx = ComputeGridTransform(Road, C.Slot, 51.0);
+            C.PosCm = FVector2D(Tx.GetLocation());
+            const FVector Fwd3 = Tx.GetUnitAxis(EAxis::X);
+            C.Fwd = FVector2D(Fwd3.X, Fwd3.Y).GetSafeNormal();
+            C.Lap.ResetGridSlot(C.Slot.StationOffsetM * 100.0, Road.Length);
+            C.LastProgressCm = C.Lap.Progress;
+        }
+
+        constexpr double Dt = 1.0 / 60.0;
+        constexpr double HalfLenM = 2.25;
+        constexpr double HalfWidthM = 0.98;
+        constexpr double WheelbaseM = 2.65;
+        constexpr double RearM = 1.45;
+        const double MaxLockDeg = 26.0;
+        const double PeakAlphaDeg = FMath::RadiansToDegrees(Gt3State.Params.PeakSlipAngle);
+        const double EstMaxLatMps2 = 2.05 * 9.81;
+
+        FTourStartSequenceState StartSeq;
+        StartSeq.Reset(true);
+
+        int32 CarContacts = 0;
+        int32 ContactLoss = 0;
+        int32 HoldFaults = 0;
+        double HoldRevSum = 0.0;
+        int32 HoldFrames = 0;
+        bool bVerifiedLightsOutFrame = false;
+
+        TArray<FCarTrackState> States;
+        States.SetNum(Cars.Num());
+        TArray<int32> Edges;
+        Edges.SetNumZeroed(Cars.Num());
+
+        for (int32 Frame = 0; Frame < 1800; ++Frame) // 10.0 s hold + 20.0 s synchronized launch & T1
+        {
+            const FStartSequenceEvent Ev = StartSeq.Advance(Dt, false);
+            const bool bStartHold = StartSeq.IsHoldActive();
+            const double RaceElapsedS = StartSeq.RaceElapsedS;
+            if (bStartHold) ++HoldFrames;
+            if (Ev.Kind == EStartEventKind::LightsOutGo) bVerifiedLightsOutFrame = true;
+
+            for (int32 I = 0; I < Cars.Num(); ++I)
+            {
+                const FSimCar& C = Cars[I];
+                const FProjection Proj = Road.Project(C.PosCm);
+                Edges[I] = Proj.Edge;
+                FCarTrackState& St = States[I];
+                St = {};
+                St.CarIndex = I;
+                St.StationM = Proj.Along * 0.01;
+                St.LateralM = FVector2D::CrossProduct(Proj.Tangent, C.PosCm - Proj.Point) * 0.01;
+                St.SpeedMps = C.SpeedMps;
+                St.AccelMps2 = C.AccelMps2;
+                St.GridLateralOffsetM = C.Slot.LateralOffsetM;
+                St.RaceElapsedS = RaceElapsedS;
+                St.HalfLengthM = HalfLenM;
+                St.HalfWidthM = HalfWidthM;
+                St.LapCount = C.Lap.Count;
+                St.LapProgressM = C.Lap.Progress * 0.01;
+                St.TotalProgressM = C.Lap.Count * TrackLenM + St.LapProgressM;
+                St.bLapValid = C.Lap.bValid;
+                St.bRecovering = C.bRecovering;
+                St.bStartHold = bStartHold;
+                St.RacecraftState = bStartHold ? ERacecraftState::FreeAir : C.RcState;
+            }
+
+            for (int32 I = 0; I < Cars.Num(); ++I)
+            {
+                FSimCar& C = Cars[I];
+                const int32 Edge = Edges[I];
+                const double PlanLatM = C.Driver.SamplePlannedLateralOffsetM(Edge);
+                const double HalfWM = C.Driver.SampleHalfWidthM(Edge);
+                double UpcomingK = 0.0;
+                for (double DistM : {0., 25., 55., 85.})
+                {
+                    const double K = C.Driver.SampleSignedCurvatureAhead(Edge, DistM);
+                    if (FMath::Abs(K) > FMath::Abs(UpcomingK)) UpcomingK = K;
+                }
+                const FRacecraftDecision Dec = EvaluateRacecraft(
+                    States[I], States, TrackLenM, HalfWM, PlanLatM, UpcomingK,
+                    C.Driver.PersonalityProfile, Dt, C.Memory);
+                C.RcState = Dec.State;
+
+                if (bStartHold)
+                {
+                    C.Driver.ResetForStandingStart();
+                    const float RevPedal = ComputeGridLaunchRevPedal(
+                        StartSeq.Phase, StartSeq.ElapsedS, StartSeq.LitRedLights,
+                        C.Slot.Identity.CarIndex, C.Slot.Identity.Personality);
+                    HoldRevSum += RevPedal;
+                    // Stationary grid hold: no movement, no lap advance, no recovery/stall faults.
+                    if (Dec.State != ERacecraftState::FreeAir || C.Lap.Elapsed != 0.0 || !C.Lap.bValid || C.bRecovering || C.StalledS > 0.0)
+                        ++HoldFaults;
+                    continue;
+                }
+
+                C.Driver.SetRacecraftInput(Dec.DriverInput);
+                const float LimitDeg = float(TourSteering::PhysicalSteerLimitDeg(
+                    C.SpeedMps, WheelbaseM, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2));
+                float SteerNorm = 0.f, Throttle = 0.f, Brake = 0.f;
+                double TargetKph = 0.0;
+                C.Driver.Drive(Dt, Edge, C.PosCm, C.Fwd, C.Fwd * C.SpeedMps, C.YawRateRadS,
+                    0.02, RearM * 100.0, WheelbaseM * 100.0, LimitDeg, SteerNorm, Throttle, Brake, TargetKph);
+
+                const double DriveN = Throttle * Gt3Env.Drive(C.SpeedMps);
+                const double BrakeN = Brake * Gt3Env.BrakeCapacityN(C.SpeedMps);
+                const double ResistN = Gt3Env.Resistance(C.SpeedMps);
+                const double NetAccel = (DriveN - BrakeN - ResistN) / Gt3Env.Mass;
+                C.AccelMps2 = NetAccel;
+                C.SpeedMps = FMath::Max(0.0, C.SpeedMps + NetAccel * Dt);
+
+                const double SteerRad = FMath::DegreesToRadians(double(SteerNorm) * double(LimitDeg));
+                // Match GT3 slick physical lateral grip envelope (EstMaxLatMps2 = 2.05 g) and
+                // understeer-gradient bicycle yaw dynamics: yawRate = V * tan(delta) / (L + K_us * V^2).
+                constexpr double Gt3UndersteerGradRadPerMps2 = 0.0018;
+                const double EffWheelbaseM = WheelbaseM + Gt3UndersteerGradRadPerMps2 * C.SpeedMps * C.SpeedMps;
+                double RawYaw = (C.SpeedMps > 0.2) ? (C.SpeedMps * FMath::Tan(SteerRad) / EffWheelbaseM) : 0.0;
+                if (C.SpeedMps > 1.0)
+                {
+                    const double MaxYaw = EstMaxLatMps2 / C.SpeedMps;
+                    RawYaw = FMath::Clamp(RawYaw, -MaxYaw, MaxYaw);
+                }
+                C.YawRateRadS = FMath::FInterpTo(C.YawRateRadS, RawYaw, Dt, 24.0);
+                const double Dyaw = C.YawRateRadS * Dt;
+                const double CosY = FMath::Cos(Dyaw), SinY = FMath::Sin(Dyaw);
+                C.Fwd = FVector2D(C.Fwd.X * CosY - C.Fwd.Y * SinY, C.Fwd.X * SinY + C.Fwd.Y * CosY).GetSafeNormal();
+                C.PosCm += C.Fwd * (C.SpeedMps * 100.0 * Dt);
+
+                const FProjection PostProj = Road.Project(C.PosCm, Edge);
+                const double ErrM = PostProj.Distance * 0.01;
+                const double RoadHalfWM = Road.HalfWidthAtEdge(PostProj.Edge) * 0.01;
+                const bool bOnRoad = (ErrM <= RoadHalfWM - HalfWidthM * 0.5) && (ErrM < 6.0);
+                if (!bOnRoad) ++ContactLoss;
+                C.MaxErrM = FMath::Max(C.MaxErrM, ErrM);
+                C.PeakKph = FMath::Max(C.PeakKph, C.SpeedMps * 3.6);
+
+                C.bRunning = true;
+                const int32 PrevCount = C.Lap.Count;
+                C.Lap.Advance(Dt, PostProj.Along, Road.Length, bOnRoad);
+                if (C.Lap.Count != PrevCount || C.Lap.Progress >= C.LastProgressCm + 200.0)
+                {
+                    C.LastProgressCm = C.Lap.Progress;
+                    C.StalledS = 0.0;
+                }
+                else
+                {
+                    C.StalledS += Dt;
+                    if (C.StalledS > 5.0) C.bRecovering = true;
+                }
+            }
+
+            // Pairwise 2D chassis overlap check (0 carContacts across all 28 pairs every tick).
+            if (!bStartHold)
+            {
+                for (int32 I = 0; I < Cars.Num(); ++I)
+                {
+                    const FVector2D RightI(-Cars[I].Fwd.Y, Cars[I].Fwd.X);
+                    for (int32 J = I + 1; J < Cars.Num(); ++J)
+                    {
+                        const FVector2D RelM = (Cars[J].PosCm - Cars[I].PosCm) * 0.01;
+                        const double AlongM = FMath::Abs(RelM | Cars[I].Fwd);
+                        const double AcrossM = FMath::Abs(RelM | RightI);
+                        if (AlongM < (HalfLenM * 2.0 - 0.10) && AcrossM < (HalfWidthM * 2.0 - 0.06))
+                            ++CarContacts;
+                    }
+                }
+            }
+        }
+
+        double MinPeakKph = 999.0, WorstErrM = 0.0, MaxLapTimerSkewS = 0.0;
+        bool bAllValidAndClean = true;
+        for (const FSimCar& C : Cars)
+        {
+            MinPeakKph = FMath::Min(MinPeakKph, C.PeakKph);
+            WorstErrM = FMath::Max(WorstErrM, C.MaxErrM);
+            MaxLapTimerSkewS = FMath::Max(MaxLapTimerSkewS, FMath::Abs(C.Lap.Elapsed - StartSeq.RaceElapsedS));
+            if (!C.Lap.bValid || C.bRecovering) bAllValidAndClean = false;
+        }
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR STANDING START AI [%s]: holdFrames=%d holdFaults=%d revMean=%.3f carContacts=%d contactLoss=%d minPeakKph=%.1f worstErr=%.2fm lapSkew=%.3fs"),
+            CircuitName, HoldFrames, HoldFaults, HoldRevSum / FMath::Max(1, HoldFrames * Cars.Num()),
+            CarContacts, ContactLoss, MinPeakKph, WorstErrM, MaxLapTimerSkewS);
+
+        TestTrue(FString::Printf(TEXT("%s lights-out event fired cleanly at 10.0 s"), CircuitName),
+            bVerifiedLightsOutFrame && HoldFrames >= 599 && HoldFrames <= 601);
+        TestEqual(FString::Printf(TEXT("%s zero hold faults during 10.0 s countdown"), CircuitName), HoldFaults, 0);
+        TestTrue(FString::Printf(TEXT("%s cars actively rev during 10.0 s hold"), CircuitName),
+            (HoldRevSum / FMath::Max(1, HoldFrames * Cars.Num())) > 0.20);
+        TestEqual(FString::Printf(TEXT("%s synchronized 8-car launch has 0 carContacts"), CircuitName), CarContacts, 0);
+        TestEqual(FString::Printf(TEXT("%s synchronized 8-car launch has 0 off-track/contactLoss"), CircuitName), ContactLoss, 0);
+        TestTrue(FString::Printf(TEXT("%s all 8 cars accelerate cleanly past T1 without recovery or 10 s lap-time inflation"), CircuitName),
+            bAllValidAndClean && MinPeakKph > 140.0 && WorstErrM < 6.0 && MaxLapTimerSkewS < 0.10);
+        return true;
+    };
+
+    if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SilverstoneGP, TEXT("Silverstone")))
+        return false;
+    if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa")))
+        return false;
 
     return true;
 }

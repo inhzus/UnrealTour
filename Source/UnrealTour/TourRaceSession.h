@@ -83,6 +83,7 @@ namespace TourRace
         double TotalProgressM = 0.0;
         bool bLapValid = true;
         bool bRecovering = false;
+        bool bStartHold = false;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
     };
 

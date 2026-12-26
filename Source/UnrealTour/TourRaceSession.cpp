@@ -347,6 +347,14 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.State = uint8(ERacecraftState::FreeAir);
     Out.DriverInput.bActive = false;
 
+    if (Ego.bStartHold)
+    {
+        // During the 10 s standing-start hold, stay strictly neutral on grid boxes with zero
+        // avoidance offsets, speed caps, or stale racecraft memory carried into lights-out.
+        InOutMemory = {};
+        return Out;
+    }
+
     const double SafeDt = FMath::Max(1.e-4, Dt);
     InOutMemory.HoldTimerS = FMath::Max(0.0, InOutMemory.HoldTimerS - SafeDt);
     InOutMemory.DefendHoldTimerS = FMath::Max(0.0, InOutMemory.DefendHoldTimerS - SafeDt);
@@ -508,8 +516,8 @@ FRacecraftDecision EvaluateRacecraft(
     const double LaunchMetricM = bNearStartGrid
         ? ((Ego.StationM > TrackLengthM * 0.5) ? (Ego.StationM - TrackLengthM) : Ego.StationM)
         : Ego.TotalProgressM;
-    const bool bInLaunchCorridor = (Ego.LapCount == 0)
-        && (Ego.RaceElapsedS > 0.0) && (Ego.TotalProgressM < 260.0)
+    const bool bInLaunchCorridor = !Ego.bStartHold && (Ego.LapCount == 0)
+        && (Ego.RaceElapsedS >= 0.0) && (Ego.TotalProgressM < 260.0)
         && (Ego.RaceElapsedS < LaunchMaxTimeS || LaunchMetricM < LaunchBlendEndM)
         && (FMath::Abs(Ego.GridLateralOffsetM) > 0.25);
     // During the standing-start launch corridor, cars in staggered grid lanes (+/-2.2 m, 4.4 m apart)

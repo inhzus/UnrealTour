@@ -248,6 +248,8 @@ void ATourDriver::UpdateRaceSession(float Dt)
 {
     if (RaceCars.Num() <= 1 || Route.Length <= 0.) return;
     const double TrackLengthM = Route.Length * .01;
+    const bool bStartHold = IsStartHoldActive();
+    const double RaceElapsedS = GetRaceElapsedSeconds();
     CarTrackStates.SetNum(RaceCars.Num());
     TArray<int32> CarEdges;
     CarEdges.SetNumZeroed(RaceCars.Num());
@@ -269,7 +271,7 @@ void ATourDriver::UpdateRaceSession(float Dt)
         const double CarMassKg = Car->bUltra ? Car->TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
         St.AccelMps2 = (Car->Powertrain.AppliedDriveN - Car->Powertrain.BrakeN - Car->Powertrain.DragN) / FMath::Max(100., CarMassKg);
         St.GridLateralOffsetM = Car->ActiveGridSlot.LateralOffsetM;
-        St.RaceElapsedS = Car->Time;
+        St.RaceElapsedS = RaceElapsedS;
         const FVector Ext = Car->Chassis->GetScaledBoxExtent() * .01;
         St.HalfLengthM = FMath::Max(1.8, Ext.X);
         St.HalfWidthM = FMath::Max(.85, Ext.Y);
@@ -278,7 +280,8 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.TotalProgressM = Car->Lap.Count * TrackLengthM + St.LapProgressM;
         St.bLapValid = Car->Lap.bValid;
         St.bRecovering = Car->bRecovering;
-        St.RacecraftState = Car->CurrentRacecraftState;
+        St.bStartHold = bStartHold;
+        St.RacecraftState = bStartHold ? TourRace::ERacecraftState::FreeAir : Car->CurrentRacecraftState;
     }
 
     TourRace::ComputeStandings(CarTrackStates, CarIdentities, Standings, TrackLengthM);
@@ -287,6 +290,14 @@ void ATourDriver::UpdateRaceSession(float Dt)
     {
         ATourDriver* Car = RaceCars[I].Get();
         if (!IsValid(Car) || !Car->Racer) continue;
+        if (bStartHold)
+        {
+            Car->Racer->ResetForStandingStart();
+            Car->RacecraftMemory = {};
+            Car->CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
+            CarTrackStates[I].RacecraftState = TourRace::ERacecraftState::FreeAir;
+            continue;
+        }
         const int32 Edge = CarEdges[I];
         const double PlanLatM = Car->Racer->SamplePlannedLateralOffsetM(Edge);
         const double HalfWM = Car->Racer->SampleHalfWidthM(Edge);
@@ -325,7 +336,7 @@ void ATourDriver::CheckMultiCarCompletion()
             || Car->LostContactFrames > 0 || Car->MaxDeviation >= 600.)
             bAnyFailed = true;
     }
-    const bool bTimedOut = Time > 420. * AutoLapGoal;
+    const bool bTimedOut = GetRaceElapsedSeconds() > 420. * AutoLapGoal;
     if (!bAllDone && !bAnyFailed && !bTimedOut) return;
 
     bMultiCarFinished = true;
@@ -350,7 +361,7 @@ void ATourDriver::CheckMultiCarCompletion()
             S.OffLineCompSamples, S.MaxRacecraftOffsetAbsM);
     }
     UE_LOG(LogTemp, Display, TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
-        bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, Time);
+        bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, GetRaceElapsedSeconds());
     FPlatformMisc::RequestExitWithStatus(false, bOk ? 0 : 1);
 }
 
@@ -372,54 +383,76 @@ void ATourDriver::TickParticipantCar(float Dt)
             bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
         : FMath::Clamp(33.0 / (1.f + .00053f * Speed * Speed), bUltra ? .35 : 3., 33.0);
 
-    if (bUltra && !bGT3)
-    {
-        Racer->Car.AvailableDCWatts = Battery.AvailableW(Dt);
-        Racer->SetPowerBudget(Battery.AvailableW(1.0));
-    }
+    const bool bStartHold = IsStartHoldActive();
     const auto& Layout = Body->Layout();
     float Input = 0.f, Pedal = 0.f, Brake = 0.f;
     const bool bShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
-    Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
-        Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-        Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);
-    PeakThrottle = FMath::Max(PeakThrottle, Pedal);
-    PeakBrake = FMath::Max(PeakBrake, Brake);
-    PeakSpeed = FMath::Max(PeakSpeed, Speed);
-    MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
+    if (bStartHold)
+    {
+        const TourStart::FTourStartSequenceState& StartState = GetStartSequence();
+        Input = 0.f;
+        Brake = 0.f;
+        Pedal = TourDrive::ComputeGridLaunchRevPedal(
+            StartState.Phase, StartState.ElapsedS, StartState.LitRedLights,
+            DriverIdentity.CarIndex, DriverIdentity.Personality);
+        TargetSpeed = 0.;
+    }
+    else
+    {
+        if (bUltra && !bGT3)
+        {
+            Racer->Car.AvailableDCWatts = Battery.AvailableW(Dt);
+            Racer->SetPowerBudget(Battery.AvailableW(1.0));
+        }
+        Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
+            Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
+            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);
+        PeakThrottle = FMath::Max(PeakThrottle, Pedal);
+        PeakBrake = FMath::Max(PeakBrake, Brake);
+        PeakSpeed = FMath::Max(PeakSpeed, Speed);
+        MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
+    }
 
     // Single-stage steering bandwidth is owned by FRacingDriver (eliminates 7 Hz double lag).
     Steer = Input * Limit;
     ThrottleInput = Pedal;
     BrakeInput = Brake;
     SteeringInput = FMath::Clamp(Steer / Limit, -1.f, 1.f);
-    bRunning |= Pedal > .05f || Speed > 1.;
-    const bool OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning);
+    bRunning = !bStartHold && (bRunning || Pedal > .05f || Speed > 1.);
+    const bool OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
     const int32 PreviousCount = Lap.Count;
     const double PreviousLapProgress = Lap.Progress;
-    if (bRunning)
+    if (bRunning && !bStartHold)
     {
         Lap.Advance(Dt, Road.Along, Route.Length, OnRoad);
         if (Lap.Count != PreviousCount || Lap.Progress + Route.Length * .5 < PreviousLapProgress)
             TrackLimits.Reset();
     }
-    Leftmost = FMath::Min(Leftmost, SteeringInput);
-    Rightmost = FMath::Max(Rightmost, SteeringInput);
-    if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+    if (!bStartHold)
     {
-        LastProgress = Lap.Progress;
+        Leftmost = FMath::Min(Leftmost, SteeringInput);
+        Rightmost = FMath::Max(Rightmost, SteeringInput);
+        if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+        {
+            LastProgress = Lap.Progress;
+            StalledSeconds = 0.;
+        }
+        else StalledSeconds += Dt;
+        if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
+        {
+            if (!bRecovering)
+                UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] recovery station=%.1f m error=%.2f m stalled=%.2f s"),
+                    *DriverIdentity.ShortCode, Road.Along * .01, Road.Distance * .01, StalledSeconds);
+            bRecovering = true;
+            Lap.bValid = false;
+        }
+        else bRecovering = false;
+    }
+    else
+    {
         StalledSeconds = 0.;
+        bRecovering = false;
     }
-    else StalledSeconds += Dt;
-    if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
-    {
-        if (!bRecovering)
-            UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] recovery station=%.1f m error=%.2f m stalled=%.2f s"),
-                *DriverIdentity.ShortCode, Road.Along * .01, Road.Distance * .01, StalledSeconds);
-        bRecovering = true;
-        Lap.bValid = false;
-    }
-    else bRecovering = false;
 
     int32 Contacts = 0;
     double MaxSlip = 0.;
@@ -431,23 +464,25 @@ void ATourDriver::TickParticipantCar(float Dt)
     const double BodyKg = bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
     const float Wetness = float((TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1. : 0.);
     const bool bInMultiCarRace = (SessionOwner && SessionOwner->GetRaceCarCount() > 1) || RaceCars.Num() > 1;
-    const double ActiveDraft = (Racer && bInMultiCarRace) ? Racer->GetActiveAeroDraft() : 0.;
+    const double ActiveDraft = (!bStartHold && Racer && bInMultiCarRace) ? Racer->GetActiveAeroDraft() : 0.;
     TireState.AeroDraft = ActiveDraft;
     const double LatAccelMps2Pre = Chassis->GetPhysicsAngularVelocityInRadians().Z * Velocity.Size2D();
-    const int32 AdvisoryShift = (bGT3 && Racer)
+    const int32 AdvisoryShift = (!bStartHold && bGT3 && Racer)
         ? Racer->ComputeAdvisoryShift(Road.Edge, Velocity.Size2D(), Brake, LatAccelMps2Pre,
             TireState.Gear, TireState.Profile.WheelRadiusM, TireState.Profile.FinalDrive,
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bShiftActive)
         : 0;
     TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, 0};
-    auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift)
+    auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })
             Controls.AeroDraft = FMath::Clamp(Draft, 0., 1.);
         if constexpr (requires { Controls.AdvisoryShiftRequest; })
             Controls.AdvisoryShiftRequest = AdvShift;
+        if constexpr (requires { Controls.bStartHold; })
+            Controls.bStartHold = bHold;
     };
-    ApplyAI2Controls(ParticipantControls, ActiveDraft, AdvisoryShift);
+    ApplyAI2Controls(ParticipantControls, ActiveDraft, AdvisoryShift, bStartHold);
     const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, ParticipantControls);
     if (Scheduled)
     {
@@ -482,9 +517,12 @@ void ATourDriver::TickParticipantCar(float Dt)
 
     if (Contacts != 4) ++LostContactFrames;
     PreviousSlip = MaxSlip;
-    RaceStats.Record(Dt, Lap.Count, Road.Along * .01, Speed, ThrottleInput, BrakeInput, SteeringInput,
-        Racer->LastTelemetry, CurrentRacecraftState,
-        IsValid(Circuit) ? Circuit->GetDescriptor().TelemetryZones : nullptr);
+    if (!bStartHold)
+    {
+        RaceStats.Record(Dt, Lap.Count, Road.Along * .01, Speed, ThrottleInput, BrakeInput, SteeringInput,
+            Racer->LastTelemetry, CurrentRacecraftState,
+            IsValid(Circuit) ? Circuit->GetDescriptor().TelemetryZones : nullptr);
+    }
     if (Lap.Count != PreviousCount)
     {
         UE_LOG(LogTemp, Display, TEXT("TOUR AI[%s] lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d"),

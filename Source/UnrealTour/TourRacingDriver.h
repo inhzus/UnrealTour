@@ -278,6 +278,9 @@ struct FRacingDriver
     // Smoothly blended and clamped inside safe track margins during Drive().
     void SetLateralOffset(double OffsetMeters, double BlendRateMps = 2.5);
     void SetRacecraftInput(const FRacecraftInput& Input);
+    // Reset transient controller filters, offsets, launch distance, and confidence
+    // before a standing-start launch (e.g. during 10 s grid hold or after ReturnToGrid).
+    void ResetForStandingStart();
     double GetCurrentLateralOffsetM() const { return CurrentLateralOffsetM; }
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
     double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }

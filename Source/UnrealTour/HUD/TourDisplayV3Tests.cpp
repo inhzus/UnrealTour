@@ -650,8 +650,17 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     struct FScopedLangGuard
     {
         ETourLanguage Saved;
-        FScopedLangGuard() : Saved(TourLoc::GetLanguage()) {}
-        ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
+        ETourInputDevice SavedDevice;
+        FScopedLangGuard()
+            : Saved(TourLoc::GetLanguage())
+            , SavedDevice(TourInput::GetActiveDevice())
+        {
+        }
+        ~FScopedLangGuard()
+        {
+            TourLoc::SetLanguage(Saved);
+            TourInput::SetActiveDevice(SavedDevice);
+        }
     } LangGuard;
 
     auto MatchesUtf16 = [](const FString& Str, std::initializer_list<uint16> Expected) -> bool
@@ -665,11 +674,14 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
         return true;
     };
 
-    // 1. English baseline verification.
+    // 1. English baseline verification (both Keyboard/Mouse and Gamepad non-mixed Recover prompts).
     TourLoc::SetLanguage(ETourLanguage::English);
+    TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
     TestEqual(TEXT("EN Lap header"), FormatLapHeader(4), FString(TEXT("LAP 04")));
     TestEqual(TEXT("EN Best label"), FString(BestLapLabel()), FString(TEXT("BEST")));
-    TestEqual(TEXT("EN Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y / R   RECOVER TO TRACK")));
+    TestEqual(TEXT("EN KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
+    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
+    TestEqual(TEXT("EN Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
     TestEqual(TEXT("EN Brake cue"), FString(BrakeCueLabel()), FString(TEXT("BRAKE")));
     TestEqual(TEXT("EN Over-rev protect"), FString(OverRevProtectLabel()), FString(TEXT("PROTECT")));
     TestEqual(TEXT("EN Standings gap"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
@@ -686,8 +698,12 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
         MatchesUtf16(FormatLapHeader(4), {0x5708, 0x6570, ' ', '0', '4'}));
     TestTrue(TEXT("ZH Best label is 最快"),
         MatchesUtf16(BestLapLabel(), {0x6700, 0x5FEB}));
-    TestTrue(TEXT("ZH Recover hint is Y / R   放回赛道"),
-        MatchesUtf16(RecoverToTrackHintLabel(), {'Y', ' ', '/', ' ', 'R', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
+    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
+    TestTrue(TEXT("ZH Gamepad Recover hint is Y   放回赛道"),
+        MatchesUtf16(RecoverToTrackHintLabel(), {'Y', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
+    TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
+    TestTrue(TEXT("ZH KBM Recover hint is R   放回赛道"),
+        MatchesUtf16(RecoverToTrackHintLabel(), {'R', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
     TestTrue(TEXT("ZH Brake cue is 刹车"),
         MatchesUtf16(BrakeCueLabel(), {0x5239, 0x8F66}));
     TestTrue(TEXT("ZH Over-rev protect is 防超转"),
@@ -809,7 +825,10 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
 
     // 6. Hot-swap back to English immediately restores English HUD strings.
     TourLoc::SetLanguage(ETourLanguage::English);
-    TestEqual(TEXT("Hot-swap back restores EN Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y / R   RECOVER TO TRACK")));
+    TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
+    TestEqual(TEXT("Hot-swap back restores EN KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
+    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
+    TestEqual(TEXT("Hot-swap back restores EN Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
     TestEqual(TEXT("Hot-swap back restores EN Lap header"), FormatLapHeader(1), FString(TEXT("LAP 01")));
 
     return true;

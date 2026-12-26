@@ -3,6 +3,7 @@
 #include "../Audio/TourAudioComponent.h"
 #include "../Menu/TourMenuStage.h"
 #include "../Menu/TourMenuUI.h"
+#include "../Menu/TourInputGlyphs.h"
 #include "../Rendering/TourLookDev.h"
 #include "../Track/TourTrack.h"
 #include "../Vehicle/TourCarBody.h"
@@ -720,6 +721,7 @@ void ATourDriver::TickMenu(float Dt)
     }
     APlayerController* PC = Cast<APlayerController>(GetController());
     if (!PC) return;
+    TourInput::SamplePlayerController(PC);
 
 #if WITH_DEV_AUTOMATION_TESTS
     FString SingleMenuShotPath;
@@ -742,6 +744,16 @@ void ATourDriver::TickMenu(float Dt)
             }
             if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuDetails")))
                 bMenuDetails = true;
+            if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuQuitConfirm")))
+                OpenMenuQuitConfirm(false);
+            int32 SettingsCatArg = -1;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourMenuSettingsCat="), SettingsCatArg) && SettingsCatArg >= 0)
+            {
+                MenuOpenSettings();
+                SettingsMenu.MoveCategory(SettingsCatArg - SettingsMenu.Category);
+                if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuSettingsDirty")))
+                    SettingsMenu.bDirty = true;
+            }
             SyncMenuStage(false);
         }
         if (!bMenuShotRequested && Menu.Clock >= ShotAt)
@@ -968,6 +980,8 @@ void ATourDriver::TickMenu(float Dt)
     };
     if (MenuPage == TourMenu::EPage::Home)
     {
+        if (Press(EKeys::Q)) { ResetMenuQuitConfirm(); CycleMenuHeaderTab(-1); return; }
+        if (Press(EKeys::E)) { ResetMenuQuitConfirm(); CycleMenuHeaderTab(1); return; }
         if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top)) { ResetMenuQuitConfirm(); MenuMoveRaceMode(1); return; }
         if (Press(EKeys::N) || PadNav.bRightTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(1); return; }
         if (PadNav.bLeftTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(-1); return; }

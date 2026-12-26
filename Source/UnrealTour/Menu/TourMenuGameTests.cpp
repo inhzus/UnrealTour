@@ -3,6 +3,7 @@
 #include "../HUD/TourSlatePauseMenu.h"
 #include "TourMenuUI.h"
 #include "TourLocalization.h"
+#include "TourInputGlyphs.h"
 #include "TourMenuStage.h"
 #include "TourMenuModel.h"
 #include "TourCircuitDiagram.h"
@@ -1738,7 +1739,7 @@ namespace
                 if (TourLoc::IsChinese() != bExpectedZh)
                     return Fail(TEXT("Changing Language inside Settings-from-Pause did not hot-swap TourLoc immediately"));
                 const FString ExpectedResume = bExpectedZh ? FString(TEXT("\u7EE7\u7EED\u6E38\u620F")) : FString(TEXT("RESUME"));
-                const FString ExpectedRecover = bExpectedZh ? FString(TEXT("Y / R   \u653E\u56DE\u8D5B\u9053")) : FString(TEXT("Y / R   RECOVER TO TRACK"));
+                const FString ExpectedRecover = TourInput::RecoverToTrackHintText(TourInput::GetActiveDevice());
                 if (FString(TourPauseMenu::OptionLabel(EOption::Resume)) != ExpectedResume ||
                     FString(TourHudLayout::RecoverToTrackHintLabel()) != ExpectedRecover)
                     return Fail(TEXT("Hot-swapping Language from Pause -> Settings did not immediately update Pause Menu & HUD strings"));

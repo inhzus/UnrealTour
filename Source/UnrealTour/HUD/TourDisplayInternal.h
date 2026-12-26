@@ -3,6 +3,7 @@
 #include "../TourMode.h"
 #include "../TourDisplay.h"
 #include "../Menu/TourLocalization.h"
+#include "../Menu/TourInputGlyphs.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Fonts/FontMeasure.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -397,6 +398,24 @@ struct FPanel
         static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
         auto& Brush=Brushes.FindOrAdd(Key);
         if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(RKey)*0.25f,Border,float(WKey)*0.25f);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
+    }
+    void RoundedBox4(float X,float Y,float W,float H,C Fill,const FVector4& Radii,C Border,float BorderWidth=1.f,int Depth=0) const
+    {
+        const uint64 R0=uint64(FMath::Clamp(FMath::RoundToInt(Radii.X*2.f),0,255));
+        const uint64 R1=uint64(FMath::Clamp(FMath::RoundToInt(Radii.Y*2.f),0,255));
+        const uint64 R2=uint64(FMath::Clamp(FMath::RoundToInt(Radii.Z*2.f),0,255));
+        const uint64 R3=uint64(FMath::Clamp(FMath::RoundToInt(Radii.W*2.f),0,255));
+        const uint64 WKey=uint64(FMath::Clamp(FMath::RoundToInt(BorderWidth*4.f),0,63));
+        const uint64 CKey=uint64(Border.ToFColor(true).DWColor());
+        const uint64 Key=((R0<<56)^(R1<<48)^(R2<<40)^(R3<<32)) ^ ((WKey<<26)^CKey);
+        static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
+        auto& Brush=Brushes.FindOrAdd(Key);
+        if (!Brush)
+        {
+            const FVector4 Q(float(R0)*0.5f,float(R1)*0.5f,float(R2)*0.5f,float(R3)*0.5f);
+            Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,Q,Border,float(WKey)*0.25f);
+        }
         FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
     }
     void GradientBox(float X,float Y,float W,float H,TArray<FSlateGradientStop> Stops,EOrientation Orientation,float Radius=0.f,int Depth=0) const

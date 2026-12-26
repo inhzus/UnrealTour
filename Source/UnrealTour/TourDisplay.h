@@ -360,6 +360,7 @@ namespace TourHudLayout
     // MAN/AUTO, G, BRK, THR, P1..P8, S1..S3, DLSS, TSR, FPS, MS) stay authentic English.
     UNREALTOUR_API FString FormatLapHeader(int32 LapNumber);
     UNREALTOUR_API const TCHAR* BestLapLabel();
+    UNREALTOUR_API const TCHAR* RecoverToTrackActionLabel();
     UNREALTOUR_API const TCHAR* RecoverToTrackHintLabel();
     UNREALTOUR_API const TCHAR* BrakeCueLabel();
     UNREALTOUR_API const TCHAR* OverRevProtectLabel();

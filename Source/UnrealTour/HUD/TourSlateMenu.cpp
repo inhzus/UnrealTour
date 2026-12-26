@@ -28,8 +28,15 @@ void FPanel::HeaderBar(int Selected,bool bInMenu) const
     Text(139,58,TEXT("UNREALTOUR"),17,Paper,178,false,"BoldItalic");
     if (bInMenu)
     {
-        GlassBox(414,45,40,26,RGB(0xffffff,.08f),7,Edge);
-        Text(434,58,TEXT("L1"),11,Mist,32,true);
+        const bool bPad = TourInput::IsGamepad();
+        if (bPad)
+        {
+            TourInput::DrawGlyphSlate(*this, ETourGlyph::PadLB, 434.f, 58.f, 1.0f, false, false, 2);
+        }
+        else if (Selected == 0)
+        {
+            TourInput::DrawGlyphSlate(*this, ETourGlyph::KeyQ, 434.f, 58.f, 0.96f, false, false, 2);
+        }
         const TCHAR* Names[]={
             TourLoc::Pick(TEXT("HOME"),TEXT("\u4E3B\u9875")),
             TourLoc::Pick(TEXT("GARAGE"),TEXT("\u8F66\u5E93")),
@@ -41,8 +48,14 @@ void FPanel::HeaderBar(int Selected,bool bInMenu) const
             Text(Tabs[I],58,Names[I],13,I==Selected?Lime:Paper,134,true);
             if (I==Selected) Box(Tabs[I]-34,87,68,4,Lime,2);
         }
-        GlassBox(1076,45,40,26,RGB(0xffffff,.08f),7,Edge);
-        Text(1096,58,TEXT("R1"),11,Mist,32,true);
+        if (bPad)
+        {
+            TourInput::DrawGlyphSlate(*this, ETourGlyph::PadRB, 1096.f, 58.f, 1.0f, false, false, 2);
+        }
+        else if (Selected == 0)
+        {
+            TourInput::DrawGlyphSlate(*this, ETourGlyph::KeyE, 1096.f, 58.f, 0.96f, false, false, 2);
+        }
     }
     else
     {
@@ -61,6 +74,8 @@ void FPanel::Menu(const ATourDriver& Car) const
     const bool Home=Car.MenuPage==EPage::Home, Garage=Car.MenuPage==EPage::Vehicle;
     const auto Focus=EFocus(M.Focus);
     const bool bZh=TourLoc::IsChinese();
+    const ETourInputDevice InputDev = TourInput::GetActiveDevice();
+    const bool bPad = (InputDev == ETourInputDevice::Gamepad);
     HeaderBar(int(Car.MenuPage),true);
     if (Home && Focus==EFocus::Settings)
     {
@@ -85,7 +100,11 @@ void FPanel::Menu(const ATourDriver& Car) const
     Text(84,194,Track?TrackNameText:Vehicle.HeroTitle,40,Paper,368,false,(Track && bZh)?"Bold":"BoldItalic");
     if (Track)
     {
-        if (Tracks().Num()>1) { Arrow(482,190,-1,Focus==EFocus::Track?Lime:Paper); Arrow(519,190,1,Focus==EFocus::Track?Lime:Paper); }
+        if (Tracks().Num()>1)
+        {
+            TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadLT : ETourGlyph::KeyLeft, 479.f, 190.f, 0.88f, false, Focus==EFocus::Track, 2);
+            TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadRT : ETourGlyph::KeyRight, 521.f, 190.f, 0.88f, false, Focus==EFocus::Track, 2);
+        }
         const FString TrackStats = bZh
             ? FString::Printf(TEXT("%.3f km   \u00B7   %d \u5F2F   \u00B7   %.1f m \u843D\u5DEE   \u00B7   %s"),
                 TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM,*TrackDirText)
@@ -109,6 +128,23 @@ void FPanel::Menu(const ATourDriver& Car) const
         {
             const bool VehFocused = Focus==EFocus::Vehicle;
             const bool PaintFocused = Focus==EFocus::Paint;
+            // Flanking LT/RT (Gamepad) or [<-]/[->] (KB/M) perched cleanly above the 3-car dock.
+            TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadLT : ETourGlyph::KeyLeft, 76.f, 709.f, 0.84f, false, VehFocused, 2);
+            Text(335.f, 709.f, TourLoc::Pick(TEXT("SELECT VEHICLE"), TEXT("\u5207\u6362\u8F66\u8F86")), 10, VehFocused ? Lime : Mist, 240.f, true);
+            TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadRT : ETourGlyph::KeyRight, 595.f, 709.f, 0.84f, false, VehFocused, 2);
+
+            // Contextual showroom orbit badge (RS on Gamepad, Drag hint on Mouse) perched above CTA.
+            GlassBox(1334, 694, 206, 28, RGB(0x09111c, .80f), 14, Edge);
+            const TourInput::FPromptItem OrbitItem{
+                bPad ? ETourGlyph::PadRS : ETourGlyph::MouseDrag,
+                ETourGlyph::Count,
+                bPad
+                    ? TourLoc::Pick(TEXT("Orbit Camera"), TEXT("\u65CB\u8F6C\u89C6\u89D2"))
+                    : TourLoc::Pick(TEXT("Drag to Orbit"), TEXT("\u62D6\u52A8\u65CB\u8F6C")),
+                false
+            };
+            TourInput::DrawPromptStripSlate(*this, MakeArrayView(&OrbitItem, 1), 1342.f, 708.f, 190.f, Mist, 10.5f, 0.80f, 0.f, true, false, 2);
+
             GlassBox(60,729,551,94,Glass,16,VehFocused?Lime:Edge);
             const int32 NumVeh=Vehicles().Num();
             for (int32 I=0;I<NumVeh;++I)
@@ -169,8 +205,7 @@ void FPanel::Menu(const ATourDriver& Car) const
         const bool ViewFocused = Focus==EFocus::MapView;
         GlassBox(1190,442,350,98,Glass,16,ViewFocused?Lime:Edge);
         Text(1206,460,TourLoc::Pick(TEXT("CAMERA VIEW"),TEXT("\u8D5B\u9053\u89C6\u89D2")),10,Lime,180);
-        GlassBox(1474,450,52,20,RGB(0xffffff,.08f),6,ViewFocused?Lime:Edge);
-        Text(1500,460,TEXT("Y / V"),9,ViewFocused?Lime:Mist,46,true);
+        TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadY : ETourGlyph::KeyV, 1512.f, 460.f, 0.86f, false, ViewFocused, 2);
         for (int I=0;I<int(EMapView::Count);++I)
         {
             const float PillX=1202.f+I*111.f;
@@ -215,7 +250,13 @@ void FPanel::Menu(const ATourDriver& Car) const
                 Text(206,795,SubTrackLine,12,Mist,366);
             }
             Box(592,747,1,58,Rule);
-            Text(708,750,TourLoc::Pick(TEXT("SESSION   /   Y"),TEXT("\u6A21\u5F0F   /   Y")),10,Lime,190,true);
+            const TourInput::FPromptItem SessionHdr{
+                bPad ? ETourGlyph::PadY : ETourGlyph::KeyR,
+                ETourGlyph::Count,
+                TourLoc::Pick(TEXT("SESSION"), TEXT("\u6A21\u5F0F")),
+                false
+            };
+            TourInput::DrawPromptStripSlate(*this, MakeArrayView(&SessionHdr, 1), 608.f, 750.f, 200.f, Lime, 10.f, 0.72f, 0.f, true, false, 2);
             Text(708,777,RaceModeLabel(M.RaceMode),16,Focus==EFocus::RaceMode?Lime:Paper,142,true);
             Arrow(620,777,-1,Focus==EFocus::RaceMode?Lime:Paper); Arrow(796,777,1,Focus==EFocus::RaceMode?Lime:Paper);
             Text(708,803,GridRoleTag(M.RaceMode,EffectiveAICount(M)),10,Mist,186,true);
@@ -279,51 +320,104 @@ void FPanel::Menu(const ATourDriver& Car) const
                 ? TourLoc::Pick(TEXT("START RACE"),TEXT("\u5F00\u59CB\u6BD4\u8D5B"))
                 : TourLoc::Pick(TEXT("START DRIVE"),TEXT("\u5F00\u59CB\u9A7E\u9A76")))
         : TourLoc::Pick(TEXT("CONFIRM"),TEXT("\u786E\u8BA4"));
-    Text(1244,776,ActionLabel,21,Ink,223,false,bZh?"Bold":"BoldItalic");
-    Path({{1471,776},{1504,776}},Ink,3); Arrow(1502,776,1,Ink);
-    GlassBox(60,840,1480,42,Glass,18);
-    if (Home)
+    if (bPad)
     {
-        Text(84,861,TourLoc::Pick(
-            TEXT("L1 R1  Tabs     LS / D-PAD  Navigate & Adjust     A  Select     Y  Mode     LT RT  Grid     RS  Orbit     START  Drive"),
-            TEXT("L1/R1 \u5207\u9875    LS/\u65B9\u5411\u952E \u5BFC\u822A\u4E0E\u8C03\u8282    A \u786E\u8BA4    Y \u5207\u6A21\u5F0F    LT/RT \u8F66\u624B\u6570    RS \u65CB\u8F6C    START \u53D1\u8F66")),12,Paper,1160);
-    }
-    else if (Garage)
-    {
-        Text(84,861,TourLoc::Pick(
-            TEXT("L1 R1  Tabs     LS / D-PAD  Car & Paint     LT RT  Car     RS  Orbit"),
-            TEXT("L1/R1 \u5207\u9875    LS/\u65B9\u5411\u952E \u9009\u8F66\u4E0E\u8F66\u6F06    LT/RT \u5207\u8F66    RS \u65CB\u8F6C")),12,Paper,436);
-        GlassBox(530,846,190,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
-        Text(625,861,TourLoc::Pick(TEXT("TAB / X   Specs"),TEXT("TAB / X   \u53C2\u6570")),12,Car.bMenuDetails?Lime:Paper,170,true);
-        Text(736,861,TourLoc::Pick(TEXT("A  Confirm     START  Drive"),TEXT("A \u786E\u8BA4    START \u53D1\u8F66")),12,Mist,240);
+        TourInput::DrawGlyphSlate(*this, ETourGlyph::PadA, 1248.f, 776.f, 1.15f, true, false, 2);
+        Text(1272,776,ActionLabel,21,Ink,190,false,bZh?"Bold":"BoldItalic");
     }
     else
     {
-        Text(84,861,Tracks().Num()>1
-            ? TourLoc::Pick(
-                TEXT("L1 R1  Tabs     LS / D-PAD  Navigate     LT RT  Circuit"),
-                TEXT("L1/R1 \u5207\u9875    LS/\u65B9\u5411\u952E \u5BFC\u822A    LT/RT \u5207\u8D5B\u9053"))
-            : TourLoc::Pick(
-                TEXT("L1 R1  Tabs     LS / D-PAD  Navigate"),
-                TEXT("L1/R1 \u5207\u9875    LS/\u65B9\u5411\u952E \u5BFC\u822A")),12,Paper,436);
+        TourInput::DrawGlyphSlate(*this, ETourGlyph::KeyEnter, 1255.f, 776.f, 0.98f, true, false, 2);
+        Text(1290,776,ActionLabel,20,Ink,174,false,bZh?"Bold":"BoldItalic");
+    }
+    Path({{1474,776},{1504,776}},Ink,3); Arrow(1502,776,1,Ink);
+    GlassBox(60,840,1480,42,Glass,18);
+    if (Home)
+    {
+        const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildMenuFooterItems(0, Tracks().Num() > 1, InputDev);
+        TourInput::DrawPromptStripSlate(*this, FooterItems, 84.f, 861.f, 1180.f, Paper, 11.f, 0.86f, 16.f, false, false, 2);
+    }
+    else if (Garage)
+    {
+        const TArray<TourInput::FPromptItem> LeftItems = TourInput::BuildMenuFooterItems(1, Tracks().Num() > 1, InputDev);
+        TourInput::DrawPromptStripSlate(*this, LeftItems, 84.f, 861.f, 434.f, Paper, 11.f, 0.84f, 14.f, false, false, 2);
+
+        GlassBox(530,846,190,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
+        const TourInput::FPromptItem SpecsItem{
+            bPad ? ETourGlyph::PadX : ETourGlyph::KeyTab,
+            ETourGlyph::Count,
+            TourLoc::Pick(TEXT("Specs"),TEXT("\u53C2\u6570")),
+            Car.bMenuDetails
+        };
+        TourInput::DrawPromptStripSlate(*this, MakeArrayView(&SpecsItem, 1), 536.f, 861.f, 178.f, Car.bMenuDetails?Lime:Paper, 11.f, 0.82f, 0.f, true, false, 2);
+
+        TArray<TourInput::FPromptItem> RightItems;
+        if (bPad)
+        {
+            RightItems.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4"))});
+            RightItems.Add({ETourGlyph::PadStart, ETourGlyph::Count, TourLoc::Pick(TEXT("Drive"), TEXT("\u53D1\u8F66"))});
+        }
+        else
+        {
+            RightItems.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4"))});
+        }
+        TourInput::DrawPromptStripSlate(*this, RightItems, 736.f, 861.f, 250.f, Mist, 11.f, 0.84f, 14.f, false, false, 2);
+    }
+    else
+    {
+        const TArray<TourInput::FPromptItem> LeftItems = TourInput::BuildMenuFooterItems(2, Tracks().Num() > 1, InputDev);
+        TourInput::DrawPromptStripSlate(*this, LeftItems, 84.f, 861.f, 434.f, Paper, 11.f, 0.84f, 14.f, false, false, 2);
+
         GlassBox(530,846,210,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
-        Text(635,861,TourLoc::Pick(TEXT("TAB / X   Circuit Guide"),TEXT("TAB / X   \u8D5B\u9053\u6307\u5357")),12,Car.bMenuDetails?Lime:Paper,190,true);
+        const TourInput::FPromptItem GuideItem{
+            bPad ? ETourGlyph::PadX : ETourGlyph::KeyTab,
+            ETourGlyph::Count,
+            TourLoc::Pick(TEXT("Circuit Guide"),TEXT("\u8D5B\u9053\u6307\u5357")),
+            Car.bMenuDetails
+        };
+        TourInput::DrawPromptStripSlate(*this, MakeArrayView(&GuideItem, 1), 536.f, 861.f, 198.f, Car.bMenuDetails?Lime:Paper, 11.f, 0.82f, 0.f, true, false, 2);
+
         GlassBox(752,846,136,30,RGB(0xffffff,.06f),15,Edge);
-        Text(820,861,TourLoc::Pick(TEXT("Y / V   View"),TEXT("Y / V   \u89C6\u89D2")),12,Paper,120,true);
-        Text(902,861,TourLoc::Pick(TEXT("A  Confirm   START  Drive"),TEXT("A \u786E\u8BA4   START \u53D1\u8F66")),12,Mist,210);
+        const TourInput::FPromptItem ViewItem{
+            bPad ? ETourGlyph::PadY : ETourGlyph::KeyV,
+            ETourGlyph::Count,
+            TourLoc::Pick(TEXT("View"),TEXT("\u89C6\u89D2")),
+            false
+        };
+        TourInput::DrawPromptStripSlate(*this, MakeArrayView(&ViewItem, 1), 758.f, 861.f, 124.f, Paper, 11.f, 0.82f, 0.f, true, false, 2);
+
+        TArray<TourInput::FPromptItem> RightItems;
+        if (bPad)
+        {
+            RightItems.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4"))});
+            RightItems.Add({ETourGlyph::PadStart, ETourGlyph::Count, TourLoc::Pick(TEXT("Drive"), TEXT("\u53D1\u8F66"))});
+        }
+        else
+        {
+            RightItems.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4"))});
+        }
+        TourInput::DrawPromptStripSlate(*this, RightItems, 902.f, 861.f, 212.f, Mist, 11.f, 0.84f, 12.f, false, false, 2);
     }
     if (Home && Car.bMenuQuitConfirm)
     {
-        GlassBox(1342,846,188,30,RGB(0x2a180d,.92f),15,Amber);
-        Text(1436,861,TourLoc::Pick(TEXT("A  Confirm  \u00B7  B  Cancel"),TEXT("A \u786E\u8BA4 \u00B7 B \u53D6\u6D88")),11,Amber,172,true);
+        GlassBox(1294,846,238,30,RGB(0x2a180d,.92f),15,Amber);
+        const TourInput::FPromptItem ConfirmStrip[2] = {
+            {bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4")), false},
+            {bPad ? ETourGlyph::PadB : ETourGlyph::KeyEsc, ETourGlyph::Count, TourLoc::Pick(TEXT("Cancel"), TEXT("\u53D6\u6D88")), false}
+        };
+        TourInput::DrawPromptStripSlate(*this, MakeArrayView(ConfirmStrip, 2), 1302.f, 861.f, 222.f, Amber, 10.5f, 0.78f, 12.f, true, false, 2);
     }
     else
     {
         if (Home && Focus==EFocus::Quit)
             GlassBox(1370,846,164,30,RGB(0xdcff39,.12f),15,Lime);
-        Text(1390,861,Home
-            ? TourLoc::Pick(TEXT("ESC  /  B    Quit"),TEXT("ESC / B  \u9000\u51FA"))
-            : TourLoc::Pick(TEXT("ESC  /  B    Back"),TEXT("ESC / B  \u8FD4\u56DE")),12,Focus==EFocus::Quit?Lime:Paper,138);
+        const TourInput::FPromptItem ExitItem{
+            bPad ? ETourGlyph::PadB : ETourGlyph::KeyEsc,
+            ETourGlyph::Count,
+            Home ? TourLoc::Pick(TEXT("Quit"),TEXT("\u9000\u51FA")) : TourLoc::Pick(TEXT("Back"),TEXT("\u8FD4\u56DE")),
+            Home && Focus==EFocus::Quit
+        };
+        TourInput::DrawPromptStripSlate(*this, MakeArrayView(&ExitItem, 1), 1374.f, 861.f, 156.f, Focus==EFocus::Quit?Lime:Paper, 11.5f, 0.86f, 0.f, true, false, 2);
     }
     if (HasStatus(M) && !Car.bMenuQuitConfirm) Text(Track?1118:986,861,M.Status,12,Lime,Track?248:360);
     if (Car.bMenuDetails)
@@ -380,26 +474,41 @@ void FPanel::Menu(const ATourDriver& Car) const
         if (!bQuitSel)
         {
             Modal.Box(576,476,210,54,Lime,12,0);
-            Modal.Text(681,503,CancelLbl,16,Ink,190,true);
         }
         else
         {
             Modal.GlassBox(576,476,210,54,RGB(0xffffff,.06f),12,Edge,0);
-            Modal.Text(681,503,CancelLbl,16,Paper,190,true);
         }
+        const TourInput::FPromptItem CancelBtnItem{
+            bPad ? ETourGlyph::PadB : ETourGlyph::KeyEsc,
+            ETourGlyph::Count,
+            CancelLbl,
+            false
+        };
+        TourInput::DrawPromptStripSlate(
+            Modal, MakeArrayView(&CancelBtnItem, 1),
+            586.f, 503.f, 190.f, !bQuitSel ? Ink : Paper, 15.f, 0.94f, 0.f, true, !bQuitSel, 1);
+
         if (bQuitSel)
         {
             Modal.Box(814,476,210,54,RGB(0xe84c52),12,0);
-            Modal.Text(919,503,QuitLbl,16,Paper,190,true);
         }
         else
         {
             Modal.GlassBox(814,476,210,54,RGB(0xffffff,.06f),12,Edge,0);
-            Modal.Text(919,503,QuitLbl,16,Mist,190,true);
         }
-        Modal.Text(800,554,TourLoc::Pick(
-            TEXT("LS / D-PAD  Choose     \u00B7     A / ENTER  Confirm     \u00B7     B / ESC  Cancel"),
-            TEXT("LS / \u65B9\u5411\u952E \u9009\u62E9   \u00B7   A / Enter \u786E\u8BA4   \u00B7   B / Esc \u53D6\u6D88")),11,Mist,464,true);
+        const TourInput::FPromptItem QuitBtnItem{
+            bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter,
+            ETourGlyph::Count,
+            QuitLbl,
+            false
+        };
+        TourInput::DrawPromptStripSlate(
+            Modal, MakeArrayView(&QuitBtnItem, 1),
+            824.f, 503.f, 190.f, bQuitSel ? Paper : Mist, 15.f, 0.94f, 0.f, true, bQuitSel, 1);
+
+        const TArray<TourInput::FPromptItem> ModalFooterItems = TourInput::BuildQuitConfirmFooterItems(InputDev);
+        TourInput::DrawPromptStripSlate(Modal, ModalFooterItems, 560.f, 554.f, 480.f, Mist, 10.5f, 0.80f, 16.f, true, false, 1);
     }
     if (Car.IsMenuStartTransitionPending())
     {

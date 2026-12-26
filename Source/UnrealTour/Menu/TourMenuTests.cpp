@@ -4,6 +4,7 @@
 #include "HAL/FileManager.h"
 #include "TourMenuModel.h"
 #include "TourLocalization.h"
+#include "TourInputGlyphs.h"
 #include "TourMenuMap.h"
 #include "TourCircuitDiagram.h"
 #include "../HUD/TourSlatePauseMenu.h"
@@ -848,8 +849,17 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
         struct FScopedLangGuard
         {
             ETourLanguage Saved;
-            FScopedLangGuard() : Saved(TourLoc::GetLanguage()) {}
-            ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
+            ETourInputDevice SavedDevice;
+            FScopedLangGuard()
+                : Saved(TourLoc::GetLanguage())
+                , SavedDevice(TourInput::GetActiveDevice())
+            {
+            }
+            ~FScopedLangGuard()
+            {
+                TourLoc::SetLanguage(Saved);
+                TourInput::SetActiveDevice(SavedDevice);
+            }
         } LangGuard;
 
         auto MatchesUtf16 = [](const FString& Str, std::initializer_list<uint16> Expected) -> bool
@@ -888,9 +898,19 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
             MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Race), {0x6BD4, 0x8D5B}));
         TestTrue(TEXT("ZH Mode badge Spectate is 观战模式"),
             MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218, 0x6A21, 0x5F0F}));
-        TestTrue(TEXT("ZH Footer hint preserves ESC/B/ENTER/A with 继续 & 确认"),
-            FString(FooterHintLabel()).Contains(TEXT("ESC / B")) &&
-            FString(FooterHintLabel()).Contains(TEXT("ENTER / A")) &&
+        TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
+        TestTrue(TEXT("ZH KBM Footer hint shows ONLY ESC/ENTER with 继续 & 确认"),
+            FString(FooterHintLabel()).Contains(TEXT("ESC")) &&
+            FString(FooterHintLabel()).Contains(TEXT("ENTER")) &&
+            !FString(FooterHintLabel()).Contains(TEXT("ESC / B")) &&
+            FString(FooterHintLabel()).Contains(TEXT("\u7EE7\u7EED")) &&
+            FString(FooterHintLabel()).Contains(TEXT("\u786E\u8BA4")));
+        TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
+        TestTrue(TEXT("ZH Gamepad Footer hint shows ONLY B/A with 继续 & 确认"),
+            FString(FooterHintLabel()).Contains(TEXT("B  ")) &&
+            FString(FooterHintLabel()).Contains(TEXT("A  ")) &&
+            !FString(FooterHintLabel()).Contains(TEXT("ESC")) &&
+            !FString(FooterHintLabel()).Contains(TEXT("ENTER")) &&
             FString(FooterHintLabel()).Contains(TEXT("\u7EE7\u7EED")) &&
             FString(FooterHintLabel()).Contains(TEXT("\u786E\u8BA4")));
 

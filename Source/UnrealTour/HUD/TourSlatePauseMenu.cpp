@@ -51,9 +51,15 @@ namespace TourPauseMenu
 
     const TCHAR* FooterHintLabel()
     {
+        if (TourInput::IsGamepad())
+        {
+            return TourLoc::Pick(
+                TEXT("B  RESUME   \u00B7   A  SELECT"),
+                TEXT("B  \u7EE7\u7EED   \u00B7   A  \u786E\u8BA4"));
+        }
         return TourLoc::Pick(
-            TEXT("ESC / B  RESUME   \u00B7   ENTER / A  SELECT"),
-            TEXT("ESC / B  \u7EE7\u7EED   \u00B7   ENTER / A  \u786E\u8BA4"));
+            TEXT("ESC  RESUME   \u00B7   ENTER  SELECT"),
+            TEXT("ESC  \u7EE7\u7EED   \u00B7   ENTER  \u786E\u8BA4"));
     }
 
     FString FormatSubtitle(TourTrackRegistry::ETourCircuitId CircuitId, const TourVehicleRegistry::FVehicleEntry& Vehicle)
@@ -242,6 +248,8 @@ namespace TourUI
 
         // 4. Five vertical action rows: RESUME, RESTART RACE, SETTINGS, RETURN TO MENU, EXIT GAME.
         const int32 ActiveIdx = Car.GetPauseMenuState().SelectedIndex;
+        const ETourInputDevice InputDev = TourInput::GetActiveDevice();
+        const bool bPad = (InputDev == ETourInputDevice::Gamepad);
         const C ExitAccent = RGB(0xe84c52, 1.f);
         const C ExitTextFocused = RGB(0xffb4b7, 1.f);
 
@@ -278,26 +286,44 @@ namespace TourUI
                 ? (bExitRow ? ExitTextFocused : HudPaper)
                 : (bExitRow ? ScaleAlpha(HudSecondary, 0.90f) : ScaleAlpha(HudPaper, 0.84f));
 
-            HudText(Row.X + 20.f, Row.Y + 32.f, OptionLabel(Opt), 15.f, LabelCol, -1, "Bold", false, BaseDepth + 4, Row.W - 60.f, 12.f);
+            const float LabelMaxW = Row.W - (bPad ? 68.f : 94.f);
+            HudText(Row.X + 20.f, Row.Y + 32.f, OptionLabel(Opt), 15.f, LabelCol, -1, "Bold", false, BaseDepth + 4, LabelMaxW, 12.f);
 
             if (bSelected)
             {
-                // Crisp vector right chevron matching unified motorsport UI language.
-                const float ChevX = (Row.X + Row.W - 22.f) * K;
-                const float ChevY = (Row.Y + Row.H * 0.5f) * K;
-                const float Dx = 3.5f * K;
-                const float Dy = 5.0f * K;
-                const C ChevCol = bExitRow ? ExitAccent : HudFocus;
-                Path({V(ChevX - Dx, ChevY - Dy), V(ChevX + Dx, ChevY), V(ChevX - Dx, ChevY + Dy)}, ChevCol, 2.f * K, BaseDepth + 4);
+                // Device-aware inline confirm glyph right inside the focused row.
+                const float GlyphX = (Row.X + Row.W - (bPad ? 26.f : 36.f)) * K;
+                const float GlyphY = (Row.Y + Row.H * 0.5f) * K;
+                TourInput::DrawGlyphSlate(
+                    *this,
+                    bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter,
+                    GlyphX,
+                    GlyphY,
+                    bPad ? 0.88f : 0.82f,
+                    false,
+                    !bPad && !bExitRow,
+                    BaseDepth + 4);
             }
         }
 
-        // 5. Footer keycap legend bar.
+        // 5. Footer graphic glyph legend bar (zero mixed ESC / B strings).
         const float FootY = CY + FooterDividerOffsetY;
         HudRuleH(CX, FootY, CW, DividerCol, BaseDepth + 2);
         HudBox(CX, FootY + 1.f, CW, FooterDesignH - 1.f, RGB(0x000000, 0.24f), BaseDepth + 2);
-        HudText(CX + CW * 0.5f, FootY + 27.f, FooterHintLabel(),
-            11.f, HudSecondary, 0, "Bold", false, BaseDepth + 3, CW - 28.f, 9.5f);
+        const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildPauseFooterItems(InputDev);
+        TourInput::DrawPromptStripSlate(
+            *this,
+            FooterItems,
+            (CX + 14.f) * K,
+            (FootY + FooterDesignH * 0.5f) * K,
+            (CW - 28.f) * K,
+            HudSecondary,
+            9.5f,
+            0.78f,
+            18.f,
+            true,
+            false,
+            BaseDepth + 3);
     }
 }
 
@@ -494,6 +520,7 @@ void ATourDriver::UpdatePauseMenuPointerHover(float SlateX, float SlateY)
 void ATourDriver::HandlePauseMenuInput(APlayerController* PC)
 {
     if (!PC || !PauseMenu.bOpen || SettingsMenu.bOpen || PauseMenu.OpenedFrame == GFrameCounter) return;
+    TourInput::SamplePlayerController(PC);
     auto Pressed = [PC](const FKey& Key) { return PC->WasInputKeyJustPressed(Key); };
     auto RawAxis = [PC](const FKey& Key) -> float
     {

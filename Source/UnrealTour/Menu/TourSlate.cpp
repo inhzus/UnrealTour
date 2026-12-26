@@ -23,6 +23,7 @@ namespace TourSlateInternal
         FIntPoint CanvasSize = FIntPoint::ZeroValue;
         bool bInMenu = false;
         uint8 Language = 0;
+        uint8 InputDevice = 0;
         // Menu pages (0..2)
         int32 Vehicle = -1;
         int32 Paint = -1;
@@ -67,6 +68,7 @@ namespace TourSlateInternal
             S.CanvasSize = InCanvasSize;
             S.bInMenu = Driver.IsInMenu();
             S.Language = static_cast<uint8>(TourLoc::GetLanguage());
+            S.InputDevice = static_cast<uint8>(TourInput::GetActiveDevice());
             if (InPage == 3)
             {
                 const auto& M = Driver.SettingsMenu;
@@ -114,7 +116,7 @@ namespace TourSlateInternal
 
         bool Equals(const FSlateMenuSnapshot& O) const
         {
-            if (Page != O.Page || CanvasSize != O.CanvasSize || bInMenu != O.bInMenu || Language != O.Language) return false;
+            if (Page != O.Page || CanvasSize != O.CanvasSize || bInMenu != O.bInMenu || Language != O.Language || InputDevice != O.InputDevice) return false;
             if (Page == 3)
             {
                 return SettingsCategory == O.SettingsCategory &&
@@ -313,6 +315,7 @@ void ATourDisplay::DrawHUD()
     auto* Car=Cast<ATourDriver>(GetOwningPawn());
     auto* Viewport=GetWorld()->GetGameViewport();
     if (!Canvas || !Viewport || !FSlateApplication::IsInitialized()) return;
+    TourInput::EnsureInputPreprocessorRegistered();
     const bool bPerfOnly=!Car ? false : (!Car->IsInMenu() && !Car->IsSettingsOpen() &&
         !Car->Settings.bHud && Car->Settings.PerfOverlay!=TourSettings::EPerfOverlayMode::Off &&
         !Car->bInspect && Car->Route.Length>0.);

@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "TourModeInternal.h"
+#include "../Menu/TourInputGlyphs.h"
 #include "../Rendering/TourLookDev.h"
 #include "../Vehicle/Physics/TourAssists.h"
 #include "../Vehicle/Physics/TourBrakeController.h"
@@ -558,15 +559,14 @@ void ATourDriver::StageResetSettingsDefaults()
     SettingsMenu.ResetDefaults();
     TourLoc::SetLanguage(SettingsMenu.Draft.Language);
     SettingsMenu.EnsureValidFocusZone();
-    SettingsStatus = TourLoc::Pick(
-        TEXT("Defaults staged \u2014 press Apply & Save (Y / F) to persist"),
-        TEXT("\u5DF2\u6682\u5B58\u9ED8\u8BA4\u8BBE\u7F6E \u2014 \u6309 Y / F \u5E94\u7528\u5E76\u4FDD\u5B58"));
+    SettingsStatus = TourInput::SettingsResetStagedStatus(TourInput::GetActiveDevice());
     SettingsStatusUntil = float(SettingsInputClock) + 4.f;
 }
 
 void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
 {
     if (!PC || !SettingsMenu.bOpen || SettingsOpenedFrame == GFrameCounter) return;
+    TourInput::SamplePlayerController(PC);
     using namespace TourSettings;
     SettingsMenu.SetContext(GetSettingsContext());
     const double StepDt = (Dt > 0.f && FMath::IsFinite(Dt)) ? double(Dt) : (1.0 / 60.0);

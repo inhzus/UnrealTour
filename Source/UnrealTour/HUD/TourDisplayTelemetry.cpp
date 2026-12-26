@@ -1,6 +1,7 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
 #include "../Menu/TourLocalization.h"
+#include "../Menu/TourInputGlyphs.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
 
 void FTourTelemetry::FTire::Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians)
@@ -542,9 +543,18 @@ const TCHAR* BestLapLabel()
     return TourLoc::Pick(TEXT("BEST"), TEXT("\u6700\u5FEB"));
 }
 
+const TCHAR* RecoverToTrackActionLabel()
+{
+    return TourLoc::Pick(TEXT("RECOVER TO TRACK"), TEXT("\u653E\u56DE\u8D5B\u9053"));
+}
+
 const TCHAR* RecoverToTrackHintLabel()
 {
-    return TourLoc::Pick(TEXT("Y / R   RECOVER TO TRACK"), TEXT("Y / R   \u653E\u56DE\u8D5B\u9053"));
+    if (TourInput::IsGamepad())
+    {
+        return TourLoc::Pick(TEXT("Y   RECOVER TO TRACK"), TEXT("Y   \u653E\u56DE\u8D5B\u9053"));
+    }
+    return TourLoc::Pick(TEXT("R   RECOVER TO TRACK"), TEXT("R   \u653E\u56DE\u8D5B\u9053"));
 }
 
 const TCHAR* BrakeCueLabel()

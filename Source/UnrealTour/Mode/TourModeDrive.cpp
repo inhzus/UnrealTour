@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../TourDisplay.h"
 #include "TourModeInternal.h"
+#include "../Menu/TourInputGlyphs.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourSuspension.h"
@@ -384,6 +385,7 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
 
 bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking)
 {
+    TourInput::SamplePlayerController(PC);
     if (!bInputReady && !GIsEditor && (Live || bAutoDrive))
     {
         if (bAutoDrive)

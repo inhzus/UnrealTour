@@ -117,6 +117,8 @@ void FPanel::Settings(const ATourDriver& Car) const
     const bool bZoneOpt = M.FocusZone==ESettingsFocusZone::Options;
     const bool bZoneAct = M.FocusZone==ESettingsFocusZone::Actions;
     const bool bZh = TourLoc::IsChinese();
+    const ETourInputDevice InputDev = TourInput::GetActiveDevice();
+    const bool bPad = (InputDev == ETourInputDevice::Gamepad);
     HeaderBar(3,Car.IsInMenu());
     GlassBox(60,130,1480,680,RGB(0x09111c,.76f),22);
     Text(100,187,TourLoc::Pick(TEXT("Settings"),TEXT("\u8BBE\u7F6E")),38,Paper,430,false,bZh?"Bold":"BoldItalic");
@@ -124,19 +126,28 @@ void FPanel::Settings(const ATourDriver& Car) const
     {
         const bool bResetFocused = bZoneAct && M.ActionButton==ESettingsActionButton::ResetDefaults;
         const bool bApplyFocused = bZoneAct && M.ActionButton==ESettingsActionButton::ApplyAndSave;
-        const TCHAR* ResetText = TourLoc::Pick(TEXT("RESET DEFAULTS (X/R)"),TEXT("\u6062\u590D\u9ED8\u8BA4 (X/R)"));
-        const TCHAR* ApplyText = TourLoc::Pick(TEXT("APPLY & SAVE (Y/F)"),TEXT("\u5E94\u7528\u5E76\u4FDD\u5B58 (Y/F)"));
+        const TCHAR* ResetText = TourLoc::Pick(TEXT("RESET DEFAULTS"),TEXT("\u6062\u590D\u9ED8\u8BA4"));
+        const TCHAR* ApplyText = TourLoc::Pick(TEXT("APPLY & SAVE"),TEXT("\u5E94\u7528\u5E76\u4FDD\u5B58"));
         const TCHAR* SavedText = TourLoc::Pick(TEXT("SAVED"),TEXT("\u5DF2\u4FDD\u5B58"));
         if (bResetFocused)
         {
             Box(ResetBtn.X,ResetBtn.Y,ResetBtn.W,ResetBtn.H,Lime,10);
-            Text(ResetBtn.X+ResetBtn.W*.5f,ResetBtn.Y+ResetBtn.H*.5f,ResetText,11,Ink,ResetBtn.W-12,true);
         }
         else
         {
             GlassBox(ResetBtn.X,ResetBtn.Y,ResetBtn.W,ResetBtn.H,RGB(0x0d1724,.82f),10,Edge);
-            Text(ResetBtn.X+ResetBtn.W*.5f,ResetBtn.Y+ResetBtn.H*.5f,ResetText,11,Mist,ResetBtn.W-12,true);
         }
+        const TourInput::FPromptItem ResetItem{
+            bPad ? ETourGlyph::PadX : ETourGlyph::KeyR,
+            ETourGlyph::Count,
+            ResetText,
+            false
+        };
+        TourInput::DrawPromptStripSlate(
+            *this, MakeArrayView(&ResetItem, 1),
+            ResetBtn.X + 8.f, ResetBtn.Y + ResetBtn.H * 0.5f, ResetBtn.W - 16.f,
+            bResetFocused ? Ink : Mist, 11.f, 0.84f, 0.f, true, bResetFocused, 2);
+
         if (M.bDirty)
         {
             if (bApplyFocused)
@@ -148,7 +159,14 @@ void FPanel::Settings(const ATourDriver& Car) const
             {
                 Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Lime,10);
             }
-            Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,ApplyText,13,Ink,ApplyBtn.W-12,true);
+            const ETourGlyph ApplyGlyph = bApplyFocused
+                ? (bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter)
+                : (bPad ? ETourGlyph::PadY : ETourGlyph::KeyF);
+            const TourInput::FPromptItem ApplyItem{ApplyGlyph, ETourGlyph::Count, ApplyText, false};
+            TourInput::DrawPromptStripSlate(
+                *this, MakeArrayView(&ApplyItem, 1),
+                ApplyBtn.X + 8.f, ApplyBtn.Y + ApplyBtn.H * 0.5f, ApplyBtn.W - 16.f,
+                Ink, 12.f, 0.88f, 0.f, true, true, 2);
         }
         else
         {
@@ -157,8 +175,7 @@ void FPanel::Settings(const ATourDriver& Car) const
         }
     }
     Text(1445,186,FString::Printf(TEXT("%02d  /  %02d"),M.Category+1,CategoryCount),14,Lime,90,true);
-    GlassBox(70,246,32,24,RGB(0xffffff,.08f),6,bZoneCat?Lime:Edge);
-    Text(86,258,TEXT("LT"),10,bZoneCat?Lime:Mist,26,true);
+    TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadLT : ETourGlyph::KeyQ, 86.f, 258.f, 0.96f, false, bZoneCat, 2);
     for (int I=0;I<CategoryCount;++I)
     {
         if (I==M.Category && bZoneCat)
@@ -167,8 +184,7 @@ void FPanel::Settings(const ATourDriver& Car) const
         Text(Categories[I],258,FString::Printf(TEXT("%02d   %s"),I+1,*CatLbl),13,I==M.Category?Lime:Paper,212,true);
         if (I==M.Category) Box(Categories[I]-76,286,152,3,Lime);
     }
-    GlassBox(1498,246,32,24,RGB(0xffffff,.08f),6,bZoneCat?Lime:Edge);
-    Text(1514,258,TEXT("RT"),10,bZoneCat?Lime:Mist,26,true);
+    TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadRT : ETourGlyph::KeyE, 1514.f, 258.f, 0.96f, false, bZoneCat, 2);
     Box(100,289,1400,1,Rule);
     if (IsCredits)
     {
@@ -343,37 +359,26 @@ void FPanel::Settings(const ATourDriver& Car) const
             Car.SettingsStatus.Contains(TEXT("\u4E0D\u652F\u6301")) || Car.SettingsStatus.Contains(TEXT("\u4E0D\u9002\u7528")) ||
             Car.SettingsStatus.Contains(TEXT("\u9700\u8981"));
         const C StatusCol=Car.SettingsStatus.IsEmpty()?Mist:(StatusWarn?Amber:Lime);
-        const FString DefaultHint=M.bDirty
-            ? FString(TourLoc::Pick(
-                TEXT("Unsaved changes staged \u2014 click Apply & Save or press F."),
-                TEXT("\u66F4\u6539\u5DF2\u6682\u5B58 \u2014 \u70B9\u51FB\u201C\u5E94\u7528\u5E76\u4FDD\u5B58\u201D\u6216\u6309 F \u952E\u751F\u6548\u3002")))
-            : FString(TourLoc::Pick(
-                TEXT("Press R to stage factory defaults, or ESC / B to return."),
-                TEXT("\u6309 R \u952E\u6062\u590D\u9ED8\u8BA4\u8BBE\u7F6E\uFF0C\u6216\u6309 ESC / B \u8FD4\u56DE\u3002")));
+        const FString DefaultHint = TourInput::SettingsDefaultHint(M.bDirty, InputDev);
         Text(1012,768,Car.SettingsStatus.IsEmpty()?DefaultHint:Car.SettingsStatus,12,StatusCol,476);
     }
     GlassBox(60,840,1480,42,Glass,18);
-    const TCHAR* FooterHint = IsCredits
-        ? (Car.IsInMenu()
-            ? TourLoc::Pick(TEXT("L1 R1  Tabs       LT RT / LS  Category"), TEXT("L1/R1 \u5207\u9875      LT/RT \u6216 LS \u5207\u6362\u5206\u7C7B"))
-            : TourLoc::Pick(TEXT("LT RT / LS  Category"), TEXT("LT/RT \u6216 LS \u5207\u6362\u5206\u7C7B")))
-        : (Car.IsInMenu()
-            ? TourLoc::Pick(
-                TEXT("L1 R1  Tabs     LT RT  Category     LS / D-PAD  Navigate & Adjust     A  Select     X / R  Reset     Y / F  Save"),
-                TEXT("L1/R1 \u5207\u9875    LT/RT \u5207\u5206\u7C7B    LS/\u65B9\u5411\u952E \u5BFC\u822A\u4E0E\u8C03\u8282    A \u786E\u8BA4    X/R \u91CD\u7F6E    Y/F \u4FDD\u5B58"))
-            : TourLoc::Pick(
-                TEXT("LT RT  Category     LS / D-PAD  Navigate & Adjust     A  Select     X / R  Reset     Y / F  Save"),
-                TEXT("LT/RT \u5207\u5206\u7C7B    LS/\u65B9\u5411\u952E \u5BFC\u822A\u4E0E\u8C03\u8282    A \u786E\u8BA4    X/R \u91CD\u7F6E    Y/F \u4FDD\u5B58")));
-    Text(88,861,FooterHint,12,Paper,1250);
+    const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildSettingsFooterItems(Car.IsInMenu(), IsCredits, InputDev);
+    TourInput::DrawPromptStripSlate(*this, FooterItems, 84.f, 861.f, 1260.f, Paper, 11.f, 0.86f, 16.f, false, false, 2);
     const bool bBackFocused = bZoneAct && M.ActionButton==ESettingsActionButton::Back;
     if (bBackFocused)
     {
         Box(1366,846,166,30,Lime,15);
-        Text(1449,861,TourLoc::Pick(TEXT("ESC / B  Back"),TEXT("ESC / B  \u8FD4\u56DE")),12,Ink,148,true);
     }
-    else
-    {
-        Text(1380,861,TourLoc::Pick(TEXT("ESC  /  B    Back"),TEXT("ESC / B  \u8FD4\u56DE")),12,Paper,142);
-    }
+    const TourInput::FPromptItem BackItem{
+        bPad ? ETourGlyph::PadB : ETourGlyph::KeyEsc,
+        ETourGlyph::Count,
+        TourLoc::Pick(TEXT("Back"),TEXT("\u8FD4\u56DE")),
+        false
+    };
+    TourInput::DrawPromptStripSlate(
+        *this, MakeArrayView(&BackItem, 1),
+        1372.f, 861.f, 154.f,
+        bBackFocused ? Ink : Paper, 11.5f, 0.86f, 0.f, true, bBackFocused, 2);
 }
 }

@@ -95,6 +95,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     if (Car.IsTrackRecoveryEligible() && Car.IsManualDrive() && (View == &Car)
         && !Car.IsPauseMenuOpen() && !Car.IsSettingsOpen() && !Car.IsStartHoldActive() && !Car.bInspect)
     {
+        constexpr float K = TourHudLayout::DesignToSlate;
         const float HintW = 288.f;
         const float HintH = 34.f;
         const float HintX = TourHudLayout::AlertDesignX;
@@ -104,7 +105,26 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         FScopedClip Clip(*this, HintX, HintY, HintW, HintH);
         HudGlass(HintX, HintY, HintW, HintH);
         HudBox(HintX, HintY, 3.f, HintH, HudFocus, 1);
-        HudText(960.f, HintY + 22.f, TourHudLayout::RecoverToTrackHintLabel(), 14.f, HudPaper, 0, "Bold", false, 2, HintW - 24.f, 11.f);
+
+        const TourInput::FPromptItem RecoverItem{
+            TourInput::IsGamepad() ? ETourGlyph::PadY : ETourGlyph::KeyR,
+            ETourGlyph::Count,
+            TourHudLayout::RecoverToTrackActionLabel(),
+            false
+        };
+        TourInput::DrawPromptStripSlate(
+            *this,
+            MakeArrayView(&RecoverItem, 1),
+            (HintX + 10.f) * K,
+            (HintY + HintH * 0.5f) * K,
+            (HintW - 18.f) * K,
+            HudPaper,
+            11.f,
+            0.84f,
+            10.f,
+            true,
+            false,
+            2);
     }
 }
 

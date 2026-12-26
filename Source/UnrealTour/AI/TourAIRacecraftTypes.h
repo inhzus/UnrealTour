@@ -256,9 +256,11 @@ namespace TourAI
         double LateralM = 0.0;
         double SpeedMps = 0.0;
         double AccelMps2 = 0.0;
+        double FilteredAccelMps2 = 0.0;
         double LateralVelMps = 0.0;
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
+        bool bHasFilteredAccel = false;
     };
 
     // Single predicted point along a 2-4 s kinodynamic trajectory rollout.
@@ -278,9 +280,12 @@ namespace TourAI
         ESpatialSector Sector = ESpatialSector::FrontCenter;
         double InitialDsM = 0.0;
         double InitialBumperGapM = 999.0;
+        double InitialDsArcM = 0.0;
+        double InitialBumperGapArcM = 999.0;
         double InitialDnM = 0.0;            // Other.LateralM - Ego.LateralM
         double SpeedMps = 0.0;
         double AccelMps2 = 0.0;
+        double FilteredAccelMps2 = 0.0;
         double LateralVelMps = 0.0;
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
@@ -384,13 +389,17 @@ namespace TourAI
         bool bActive = false;
     };
 
-    // Per-rival lateral velocity tracker entry stored inside FRacecraftMemory (zero heap).
+    // Per-rival lateral velocity & LPF kinematics tracker entry stored inside FRacecraftMemory (zero heap).
     struct FTrackedRivalMotion
     {
         int32 CarIndex = INDEX_NONE;
         double PrevLateralM = 0.0;
         double LateralVelMps = 0.0;
+        double FilteredAccelMps2 = 0.0;
+        double FilteredGapM = 999.0;
         uint32 LastTickStamp = 0;
+        bool bHasFilteredAccel = false;
+        bool bHasFilteredGap = false;
     };
 
     // Track-agnostic corner node extracted automatically from FTourCircuitSurvey + FRouteBrakePlan.
@@ -507,6 +516,10 @@ namespace TourAI
         double SpeedCapMps = 0.0;
         double LeadAccelMps2 = 0.0;
         double GapErrorM = 0.0;
+        double FollowAccelCmdMps2 = 0.0;
+        double FollowLaneWeight = 0.0;
+        double InlineTtcS = 99.0;
+        double InlineBumperGapM = 999.0;
         int32 PrimaryOpponentIndex = INDEX_NONE;
         double UtilityScore = 0.0;
         double DefendShiftAppliedM = 0.0;
@@ -514,6 +527,7 @@ namespace TourAI
         bool bUseTrackCenterlineLat = false;
         bool bSideBySide = false;
         bool bHasLongitudinalLead = false;
+        bool bHasContinuousFollow = false;
         bool bActive = false;
         bool bThreatenedDefenseApproach = false;
         bool bFiaMovingUnderBrakingViolation = false;

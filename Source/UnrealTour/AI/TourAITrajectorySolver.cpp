@@ -335,7 +335,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     }
 
     const double SolvedEntryCap = VBack[0];
-    if (SolvedEntryCap > 1.0 && SolvedEntryCap < OptSpeed[0] - 0.15)
+    if (SolvedEntryCap > 1.0 && SolvedEntryCap < OptSpeed[0] - 0.01)
     {
         Out.SpeedCapMps = SolvedEntryCap;
         Out.bActive = true;

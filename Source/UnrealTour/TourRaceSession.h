@@ -83,6 +83,7 @@ namespace TourRace
         double LateralM = 0.0;
         double SpeedMps = 0.0;
         double AccelMps2 = 0.0;
+        double FilteredAccelMps2 = 0.0;
         double GridLateralOffsetM = 0.0;
         double RaceElapsedS = 0.0;
         double HalfWidthM = 1.0;
@@ -102,6 +103,7 @@ namespace TourRace
         bool bHighDifficulty = false;
         ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
         bool bHasVehicleId = false;
+        bool bHasFilteredAccel = false;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
         TourAI::FAITireThermalSnapshot Thermal;
     };
@@ -227,6 +229,9 @@ namespace TourRace
         double ExitProtectTimerS = 0.0;
         double BrakingLockedLatM = 0.0;
         bool bBrakingLatLocked = false;
+        double FollowStateHoldS = 0.0;
+        double PrevFollowCapMps = 0.0;
+        bool bWasYielding = false;
         double PrevEgoLateralM = 0.0;
         double EgoLateralVelMps = 0.0;
         bool bHasPrevEgoLat = false;

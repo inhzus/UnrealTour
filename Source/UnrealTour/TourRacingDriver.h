@@ -191,16 +191,26 @@ struct FRacecraftInput
     double BlendRateMps = 2.5;
     // Optional longitudinal safety speed cap (m/s; 0 = uncapped).
     double LongitudinalSpeedCapMps = 0.0;
-    // Lead vehicle longitudinal acceleration (m/s^2) for smooth launch/draft feedforward.
+    // Lead vehicle longitudinal acceleration (m/s^2, LPF filtered) for smooth launch/draft feedforward.
     double LeadAccelMps2 = 0.0;
     // Bumper gap minus desired following gap (m; > 0 = room to accelerate).
     double GapErrorM = 0.0;
+    // C^1-continuous IDM/MPC longitudinal follower acceleration ceiling (m/s^2) when bHasContinuousFollow is true.
+    double FollowAccelCmdMps2 = 0.0;
+    // Smooth C^1 lateral inline relevance weight [0..1] for continuous follower handoff.
+    double FollowLaneWeight = 0.0;
+    // Physical time-to-collision (s) and curved-corridor bumper gap (m) to closest inline lead car
+    // for the strict Zone 3 collision-imminent emergency gate (TTC < 0.75 s).
+    double InlineTtcS = 99.0;
+    double InlineBumperGapM = 999.0;
     // Normalized aerodynamic slipstream factor [0.0 free air .. 1.0 peak draft] (Phase 2A/2.0-B hook).
     double AeroDraft = 0.0;
     // Active racecraft state tag (mirrors TourRace::ERacecraftState).
     uint8 State = 0;
     // True when following a longitudinal lead car whose LeadAccelMps2 is valid.
     bool bHasLongitudinalLead = false;
+    // True when FollowAccelCmdMps2 & FollowLaneWeight supply continuous C^1 IDM/MPC following control.
+    bool bHasContinuousFollow = false;
     // True when TargetTrackLateralM should be tracked directly in centerline coordinates.
     bool bUseTrackCenterlineLat = false;
     // True when actively running a passing/defending/side-by-side offset.
@@ -368,6 +378,10 @@ private:
     double FilteredFrontSlipAbs = 0.;
     double SteadyBrakeTimeS = 0.;
     double SmoothedUndersteerTrim = 0.;
+    double SmoothedOffLineCapMps = 0.;
+    double SmoothedFollowCapMps = 0.;
+    double TimeSinceThrottleS = 1.;
+    double TimeSinceBrakeS = 1.;
     double PrevThrottle = 0.;
     double PrevBrake = 0.;
     double TotalDistanceM = 0.;

@@ -1122,6 +1122,267 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
             ResCool.bActive && ResHot.bActive && ResHot.SpeedCapMps < ResCool.SpeedCapMps - 0.4);
     }
 
+    // =========================================================================
+    // ITEM 224 TESTS: 4-PILLAR SMOOTH LONGITUDINAL FOLLOWING & FREE-AIR HYGIENE
+    // =========================================================================
+
+    // 14. Pillar 1: Curved-Corridor Arc-Length Headway & LPF Lead Acceleration Hygiene.
+    {
+        // Locate a tight right-hand bend on Silverstone (The Loop / Stowe, SignedK > 0.012).
+        int32 BendIdx = 0;
+        for (int32 I = 0; I < SilverDriver.SharedPlan.Samples.Num(); ++I)
+        {
+            if (SilverDriver.SharedPlan.Samples[I].SignedCurvatureInvM > 0.012)
+            {
+                BendIdx = I;
+                break;
+            }
+        }
+        TestTrue(TEXT("Found tight right-hand bend for curved-corridor arc-length test"), BendIdx > 0);
+        if (BendIdx > 0)
+        {
+            const double BendS = SilverDriver.SharedPlan.Samples[BendIdx].CenterStationM;
+            FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.015, 32.0);
+
+            // Inside arc (n = +3.5 m on right turn K > 0): arc-length headway MUST be shorter than centerline gap!
+            FCarKinematicInput EgoIn{ 1, BendS, +3.5, 32.0, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+            FCarKinematicInput LeadIn{ 0, WrapStationPositiveM(BendS + 14.0, SilverLenM), +3.5, 32.0, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+            TStaticArray<FCarKinematicInput, 2> PairIn = { LeadIn, EgoIn };
+            FSpatialField FieldIn;
+            FTourAISpatialField::BuildSpatialField(EgoIn, PairIn.GetData(), 2, SilverView, FieldIn);
+
+            // Outside arc (n = -3.5 m on right turn K > 0): arc-length headway MUST be longer than centerline gap!
+            FCarKinematicInput EgoOut = EgoIn; EgoOut.LateralM = -3.5;
+            FCarKinematicInput LeadOut = LeadIn; LeadOut.LateralM = -3.5;
+            TStaticArray<FCarKinematicInput, 2> PairOut = { LeadOut, EgoOut };
+            FSpatialField FieldOut;
+            FTourAISpatialField::BuildSpatialField(EgoOut, PairOut.GetData(), 2, SilverView, FieldOut);
+
+            TestTrue(TEXT("Pillar 1: Curved-corridor arc-length gap is shorter on inside arc and longer on outside arc"),
+                FieldIn.NumNeighbors == 1 && FieldOut.NumNeighbors == 1 &&
+                FieldIn.Neighbors[0].InitialBumperGapArcM < FieldIn.Neighbors[0].InitialBumperGapM - 0.30 &&
+                FieldOut.Neighbors[0].InitialBumperGapArcM > FieldOut.Neighbors[0].InitialBumperGapM + 0.30);
+        }
+
+        // LPF lead-car acceleration suppresses single-tick ABS/shift-cut spikes cleanly.
+        const FAIPersonalityProfile PBal = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, -2.0, +0.008, 42.0);
+        FCarTrackState Ego, Lead;
+        Ego.CarIndex = 1; Ego.StationM = 1800.0; Ego.LateralM = -2.0; Ego.SpeedMps = 42.0; Ego.LapCount = 1; Ego.TotalProgressM = 7700.0;
+        Lead.CarIndex = 0; Lead.StationM = 1815.0; Lead.LateralM = -2.0; Lead.SpeedMps = 42.0; Lead.LapCount = 1; Lead.TotalProgressM = 7715.0;
+        Ego.HalfWidthM = Lead.HalfWidthM = 1.0; Ego.HalfLengthM = Lead.HalfLengthM = 2.3;
+        FRacecraftMemory LpfMem;
+        // 10 ticks of steady coasting (0.0 m/s^2) followed by a single-tick -14.0 m/s^2 ABS noise spike.
+        for (int32 T = 0; T < 10; ++T)
+        {
+            Lead.AccelMps2 = 0.0;
+            EvaluateRacecraft(Ego, { Lead, Ego }, SilverLenM, 7.5, -2.0, +0.008, PBal, 1.0 / 60.0, LpfMem, &SilverView);
+        }
+        Lead.AccelMps2 = -14.0;
+        const FRacecraftDecision SpikeDec = EvaluateRacecraft(
+            Ego, { Lead, Ego }, SilverLenM, 7.5, -2.0, +0.008, PBal, 1.0 / 60.0, LpfMem, &SilverView);
+        TestTrue(TEXT("Pillar 1: LPF lead acceleration damps single-tick -14 m/s^2 spike (no raw noise bleed)"),
+            SpikeDec.DriverInput.LeadAccelMps2 > -5.0 && SpikeDec.DriverInput.LeadAccelMps2 < -1.0);
+    }
+
+    // 15. Pillar 2: C^1-Continuous IDM/MPC Follower (Zero Binary 0 <-> Cap Toggles or -1.0 m/s^2 Cliffs).
+    {
+        const FAIPersonalityProfile PBal = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, -2.0, +0.010, 36.0);
+        FCarTrackState Ego, Lead;
+        Ego.CarIndex = 1; Ego.StationM = 740.0; Ego.LateralM = -2.0; Ego.SpeedMps = 36.0; Ego.LapCount = 1; Ego.TotalProgressM = 6600.0;
+        Lead.CarIndex = 0; Lead.StationM = 755.6; Lead.LateralM = -2.0; Lead.SpeedMps = 35.0; Lead.LapCount = 1; Lead.TotalProgressM = 6615.6;
+        Ego.HalfWidthM = Lead.HalfWidthM = 1.0; Ego.HalfLengthM = Lead.HalfLengthM = 2.3;
+
+        // Sweep lead acceleration across [-4.0, +1.0] m/s^2 (crossing old -1.0 m/s^2 binary cliff!).
+        double PrevCap = -1.0;
+        double PrevCmd = 0.0;
+        double MaxCapStep = 0.0;
+        double MaxCmdStep = 0.0;
+        int32 ZeroCapSnaps = 0;
+        for (int32 Step = 0; Step <= 25; ++Step)
+        {
+            FRacecraftMemory SweepMem;
+            Lead.AccelMps2 = -4.0 + 0.2 * double(Step);
+            Lead.FilteredAccelMps2 = Lead.AccelMps2;
+            Lead.bHasFilteredAccel = true;
+            const FRacecraftDecision D = EvaluateRacecraft(
+                Ego, { Lead, Ego }, SilverLenM, 7.5, -2.0, +0.010, PBal, 1.0 / 60.0, SweepMem, &SilverView);
+            if (!D.DriverInput.bHasContinuousFollow || D.DriverInput.LongitudinalSpeedCapMps <= 0.0)
+            {
+                ++ZeroCapSnaps;
+            }
+            if (PrevCap > 0.0)
+            {
+                MaxCapStep = FMath::Max(MaxCapStep, FMath::Abs(D.DriverInput.LongitudinalSpeedCapMps - PrevCap));
+                MaxCmdStep = FMath::Max(MaxCmdStep, FMath::Abs(D.DriverInput.FollowAccelCmdMps2 - PrevCmd));
+            }
+            PrevCap = D.DriverInput.LongitudinalSpeedCapMps;
+            PrevCmd = D.DriverInput.FollowAccelCmdMps2;
+        }
+        TestTrue(TEXT("Pillar 2: Continuous IDM/MPC follower has ZERO binary 0-cap snaps or -1.0 m/s^2 step cliffs"),
+            ZeroCapSnaps == 0 && MaxCapStep < 1.2 && MaxCmdStep < 1.2);
+    }
+
+    // 16. Pillar 3: 3-Zone Longitudinal Pedal Controller (Lift-and-Coast -> Trail-Brake -> Strict TTC Emergency).
+    {
+        FRacingDriver PedDriver;
+        PedDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::Balanced);
+        int32 CornerIdx = 0;
+        const int32 NSAll = PedDriver.Speed.Num();
+        for (int32 I = 0; I < NSAll; ++I)
+        {
+            const bool bAccelFlatOrPos = PedDriver.Speed[(I + 1) % NSAll] >= PedDriver.Speed[I]
+                && PedDriver.Speed[(I + 2) % NSAll] >= PedDriver.Speed[I]
+                && PedDriver.Speed[(I + 3) % NSAll] >= PedDriver.Speed[I]
+                && PedDriver.Speed[(I + 4) % NSAll] >= PedDriver.Speed[I];
+            if (PedDriver.SharedPlan.Samples[I].CenterStationM >= 750.0
+                && PedDriver.Curvature[I] > 0.008
+                && bAccelFlatOrPos)
+            {
+                CornerIdx = I;
+                break;
+            }
+        }
+        TestTrue(TEXT("Found steady-apex corner sample for 3-zone pedal test"), CornerIdx > 0);
+        if (CornerIdx > 0)
+        {
+            const int32 NS = PedDriver.Speed.Num();
+            const FVector2D Pos = PedDriver.Line.Points[CornerIdx];
+            const FVector2D Fwd = (PedDriver.Line.Points[(CornerIdx + 1) % NS] - Pos).GetSafeNormal();
+            const double VCorner = PedDriver.Speed[CornerIdx];
+            float Str = 0.f, Thr = 0.f, Brk = 0.f;
+            double TgtKph = 0.0;
+
+            // Zone 1: Mild closing deceleration (-1.35 m/s^2, TTC = 3.5 s) -> Lift-and-Coast ONLY (Brake == 0!).
+            FRacecraftInput Zone1In;
+            Zone1In.bActive = true;
+            Zone1In.State = uint8(ERacecraftState::Drafting);
+            Zone1In.bHasLongitudinalLead = true;
+            Zone1In.bHasContinuousFollow = true;
+            Zone1In.FollowLaneWeight = 1.0;
+            Zone1In.FollowAccelCmdMps2 = -1.35;
+            Zone1In.LongitudinalSpeedCapMps = VCorner + 4.0;
+            Zone1In.InlineTtcS = 3.5;
+            Zone1In.InlineBumperGapM = 11.0;
+            Zone1In.GapErrorM = -0.5;
+            PedDriver.ResetForStandingStart();
+            PedDriver.SetRacecraftInput(Zone1In);
+            for (int32 K = 0; K < 15; ++K)
+            {
+                PedDriver.Drive(1.0 / 60.0, CornerIdx, Pos, Fwd, Fwd * VCorner, 0.25, 0.02, 145., 265., 14., Str, Thr, Brk, TgtKph);
+            }
+            const float Zone1Brake = Brk;
+            const float Zone1Throttle = Thr;
+
+            // Zone 2: Moderate braking demand (-6.5 m/s^2, TTC = 1.8 s) -> Smooth proportional trail-brake!
+            FRacecraftInput Zone2In = Zone1In;
+            Zone2In.FollowAccelCmdMps2 = -6.5;
+            Zone2In.LongitudinalSpeedCapMps = VCorner - 2.5;
+            Zone2In.InlineTtcS = 1.8;
+            Zone2In.InlineBumperGapM = 7.5;
+            PedDriver.SetRacecraftInput(Zone2In);
+            for (int32 K = 0; K < 15; ++K)
+            {
+                PedDriver.Drive(1.0 / 60.0, CornerIdx, Pos, Fwd, Fwd * VCorner, 0.25, 0.02, 145., 265., 14., Str, Thr, Brk, TgtKph);
+            }
+            const float Zone2Brake = Brk;
+
+            // Zone 3: True collision-imminent emergency (TTC = 0.45 s < 0.75 s) -> Immediate firm braking!
+            FRacecraftInput Zone3In = Zone2In;
+            Zone3In.FollowAccelCmdMps2 = -14.0;
+            Zone3In.LongitudinalSpeedCapMps = VCorner - 6.0;
+            Zone3In.InlineTtcS = 0.45;
+            Zone3In.InlineBumperGapM = 2.0;
+            Zone3In.GapErrorM = -4.0;
+            PedDriver.SetRacecraftInput(Zone3In);
+            for (int32 K = 0; K < 8; ++K)
+            {
+                PedDriver.Drive(1.0 / 60.0, CornerIdx, Pos, Fwd, Fwd * VCorner, 0.25, 0.02, 145., 265., 14., Str, Thr, Brk, TgtKph);
+            }
+            const float Zone3Brake = Brk;
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI3 PILLAR3 3-ZONE: Z1(thr=%.3f brk=%.3f) Z2(brk=%.3f) Z3(brk=%.3f)"),
+                Zone1Throttle, Zone1Brake, Zone2Brake, Zone3Brake);
+
+            TestTrue(TEXT("Pillar 3: Zone 1 Lift-and-Coast uses 0 brake; Zone 2 modulates smoothly; Zone 3 responds immediately"),
+                Zone1Brake == 0.0f && Zone1Throttle < 0.15f &&
+                Zone2Brake > 0.05f && Zone2Brake < 0.65f &&
+                Zone3Brake > Zone2Brake + 0.15f);
+        }
+    }
+
+    // 17. Pillar 4: Free-Air Clear Zero Phantom Offset Leak, Launch-Corridor Merge Safety & Hairpin Door Gate.
+    {
+        const FAIPersonalityProfile PPrec = FAIPersonalityProfile::ForPersonality(EAIPersonality::PrecisionPace);
+        const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, -4.85, +0.012, 48.0);
+
+        // A. Free-Air Clear car on -4.85 m TUMFTM racing line MUST NOT be clamped to -3.65 m or trigger OffLineSpeedCap!
+        FCarTrackState SoloP1;
+        SoloP1.CarIndex = 0; SoloP1.StationM = 700.0; SoloP1.LateralM = -4.85; SoloP1.SpeedMps = 48.0;
+        SoloP1.LapCount = 1; SoloP1.TotalProgressM = 6600.0; SoloP1.HalfWidthM = 1.0; SoloP1.HalfLengthM = 2.3;
+        FRacecraftMemory MemP1;
+        const FRacecraftDecision FreeAirDec = EvaluateRacecraft(
+            SoloP1, { SoloP1 }, SilverLenM, 7.5, -4.85, +0.012, PPrec, 1.0 / 60.0, MemP1, &SilverView);
+        TestTrue(TEXT("Pillar 4A: Free-Air Clear preserves exact -4.85 m TUMFTM racing line with 0.0 m phantom offset"),
+            FreeAirDec.Maneuver == EManeuverType::Clear &&
+            !FreeAirDec.DriverInput.bActive &&
+            FMath::IsNearlyEqual(FreeAirDec.DriverInput.LateralOffsetM, 0.0, 1.e-6) &&
+            FMath::IsNearlyEqual(FreeAirDec.DriverInput.TargetTrackLateralM, -4.85, 1.e-6));
+
+        // Verify FRacingDriver::Drive() produces strictly 0 OffLineSpeedCap in Free Air even if a transient offset decays.
+        FRacingDriver FreeDriver;
+        FreeDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::PrecisionPace);
+        FreeDriver.SetRacecraftInput(FreeAirDec.DriverInput);
+        int32 VillageIdx = 0;
+        for (int32 I = 0; I < FreeDriver.SharedPlan.Samples.Num(); ++I)
+        {
+            if (FreeDriver.SharedPlan.Samples[I].CenterStationM >= 680.0 && FreeDriver.Curvature[I] > 0.008)
+            {
+                VillageIdx = I;
+                break;
+            }
+        }
+        if (VillageIdx > 0)
+        {
+            const int32 NS = FreeDriver.Speed.Num();
+            const FVector2D Pos = FreeDriver.Line.Points[VillageIdx];
+            const FVector2D Fwd = (FreeDriver.Line.Points[(VillageIdx + 1) % NS] - Pos).GetSafeNormal();
+            float S = 0.f, T = 0.f, B = 0.f; double Kph = 0.0;
+            FreeDriver.Drive(1.0 / 60.0, VillageIdx, Pos, Fwd, Fwd * FreeDriver.Speed[VillageIdx],
+                0.05, 0.02, 145., 265., 14., S, T, B, Kph);
+            TestTrue(TEXT("Pillar 4A: Free-Air P1 has strictly 0 phantom OffLineSpeedCap"),
+                !FreeDriver.LastTelemetry.bOffLineBrakeCompActive &&
+                FreeDriver.LastTelemetry.OffLineSpeedCapMps == 0.0);
+        }
+
+        // B. Launch-Corridor Side-Overlap Guard (prevents t=6.17 s C1 APX -> C2 WAL blind merge rub!).
+        FCarTrackState C1Launch, C2Launch;
+        C1Launch.CarIndex = 1; C1Launch.StationM = 115.0; C1Launch.LateralM = +2.4; C1Launch.SpeedMps = 45.0;
+        C1Launch.GridLateralOffsetM = +3.47; C1Launch.LapCount = 0; C1Launch.TotalProgressM = 135.0; C1Launch.RaceElapsedS = 5.5;
+        C1Launch.HalfWidthM = 1.0; C1Launch.HalfLengthM = 2.3;
+        C2Launch = C1Launch;
+        C2Launch.CarIndex = 2; C2Launch.StationM = 112.0; C2Launch.LateralM = -1.2; C2Launch.GridLateralOffsetM = -3.47;
+        FRacecraftMemory MemL1;
+        const FRacecraftDecision LaunchGuardDec = EvaluateRacecraft(
+            C1Launch, { C1Launch, C2Launch }, SilverLenM, 7.5, -4.15, 0.0, PApex, 1.0 / 60.0, MemL1, &SilverView);
+        TestTrue(TEXT("Pillar 4B: Launch-corridor guard keeps >= 3.0 m center spacing from staggered left car instead of sweeping to -4.15 m"),
+            LaunchGuardDec.DriverInput.TargetTrackLateralM >= C2Launch.LateralM + 3.0);
+
+        // C. Hairpin side-by-side yield door-clearance gate: 5.5 m lateral separation MUST NOT trigger phantom yield slam!
+        FCarTrackState LoopC2, LoopC3;
+        LoopC2.CarIndex = 2; LoopC2.StationM = 955.0; LoopC2.LateralM = -3.2; LoopC2.SpeedMps = 22.0;
+        LoopC2.LapCount = 1; LoopC2.TotalProgressM = 6845.0; LoopC2.HalfWidthM = 1.0; LoopC2.HalfLengthM = 2.3;
+        LoopC3 = LoopC2;
+        LoopC3.CarIndex = 3; LoopC3.StationM = 952.5; LoopC3.LateralM = +2.3; LoopC3.SpeedMps = 22.0; // dn = 5.5 m!
+        FRacecraftMemory MemLoop;
+        const FRacecraftDecision LoopDec = EvaluateRacecraft(
+            LoopC3, { LoopC2, LoopC3 }, SilverLenM, 7.5, 0.0, -0.025, PApex, 1.0 / 60.0, MemLoop, &SilverView);
+        TestTrue(TEXT("Pillar 4C: Hairpin side-by-side with 5.5 m lateral clearance does NOT fire phantom yield speed cap"),
+            LoopDec.DriverInput.LongitudinalSpeedCapMps == 0.0 ||
+            LoopDec.DriverInput.LongitudinalSpeedCapMps >= LoopC2.SpeedMps - 0.5);
+    }
+
     (void)SpaLenM;
     return true;
 }

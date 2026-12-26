@@ -117,7 +117,8 @@ namespace SpatialFieldDetail
         double V = FMath::Max(0.0, Car.SpeedMps);
         double Lat = Car.LateralM;
         double LatVel = FMath::Clamp(Car.LateralVelMps, -4.5, 4.5);
-        const double ObsAcc0 = FMath::Clamp(Car.AccelMps2, -16.5, 8.0);
+        const double EffectiveAcc0 = Car.bHasFilteredAccel ? Car.FilteredAccelMps2 : Car.AccelMps2;
+        const double ObsAcc0 = FMath::Clamp(EffectiveAcc0, -16.5, 8.0);
         const double TrackLenM = Preview.TrackLengthM;
 
         for (int32 K = 0; K < PredHorizonSteps; ++K)
@@ -487,11 +488,29 @@ void FTourAISpatialField::BuildSpatialField(
         Pred.InitialDnM = Other.LateralM - Ego.LateralM;
         Pred.SpeedMps = Other.SpeedMps;
         Pred.AccelMps2 = Other.AccelMps2;
+        Pred.FilteredAccelMps2 = Other.bHasFilteredAccel ? Other.FilteredAccelMps2 : Other.AccelMps2;
         Pred.LateralVelMps = Other.LateralVelMps;
         Pred.HalfWidthM = Other.HalfWidthM;
         Pred.HalfLengthM = Other.HalfLengthM;
 
         const double CombinedHalfLen = Ego.HalfLengthM + Other.HalfLengthM;
+        // Pillar 1: Curved-corridor arc-length headway ds_arc = ds_center * clamp(1 - n_avg * kappa, 0.72, 1.28)
+        // eliminating inside/outside path-length distortion and curved-corner chord jitter within 65 m.
+        double DsArc = Pred.InitialDsM;
+        const double AbsDsCenter = FMath::Abs(Pred.InitialDsM);
+        if (Preview.HasSamples() && AbsDsCenter < 65.0)
+        {
+            const double MidS = SpatialFieldDetail::WrapStationPositive(Ego.StationM + 0.5 * Pred.InitialDsM, TrackLenM);
+            double MidV = 0.0, MidK = 0.0, MidLat = 0.0, MidHw = EgoHalfW, MidAcc = 0.0;
+            SampleTrackPreview(Preview, MidS, MidV, MidK, MidLat, MidHw, MidAcc);
+            const double MeanLatM = 0.5 * (Ego.LateralM + Other.LateralM);
+            const double RawArcScale = FMath::Clamp(1.0 - MeanLatM * MidK, 0.72, 1.28);
+            const double LocalBlend = 1.0 - SmoothStepRange(30.0, 65.0, AbsDsCenter);
+            DsArc = Pred.InitialDsM * FMath::Lerp(1.0, RawArcScale, LocalBlend);
+        }
+        Pred.InitialDsArcM = DsArc;
+        Pred.InitialBumperGapArcM = FMath::Abs(DsArc) - CombinedHalfLen;
+
         const double CombinedHalfW = Ego.HalfWidthM + Other.HalfWidthM;
         const double AbsDs = FMath::Abs(Pred.InitialDsM);
         const double AbsDn = FMath::Abs(Pred.InitialDnM);

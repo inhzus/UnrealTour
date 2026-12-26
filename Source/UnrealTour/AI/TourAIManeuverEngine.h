@@ -31,6 +31,9 @@ namespace TourAI
         double ExitProtectTimerS = 0.0;
         double BrakingLockedLatM = 0.0;
         bool bBrakingLatLocked = false;
+        double FollowStateHoldS = 0.0;
+        double PrevFollowCapMps = 0.0;
+        bool bWasYielding = false;
     };
 
     // Pure-C++ personality/DNA racecraft traits passed into the Maneuver Engine

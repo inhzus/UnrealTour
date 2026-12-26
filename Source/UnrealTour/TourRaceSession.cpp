@@ -121,7 +121,9 @@ namespace RaceSessionDetail
         return Presets[TourMenu::WrapIndex(AiOrdinal, UE_ARRAY_COUNT(Presets))];
     }
 
-    double UpdateAndGetRivalLatVel(TourRace::FRacecraftMemory& Mem, int32 CarIndex, double LateralM, double SafeDt)
+    void UpdateAndGetRivalMotion(TourRace::FRacecraftMemory& Mem, int32 CarIndex, double LateralM,
+        double RawAccelMps2, bool bInputHasFilteredAccel, double InputFilteredAccelMps2, double SafeDt,
+        double& OutLatVelMps, double& OutFilteredAccelMps2)
     {
         int32 SlotIdx = INDEX_NONE;
         int32 FreeIdx = INDEX_NONE;
@@ -147,26 +149,51 @@ namespace RaceSessionDetail
             }
         }
 
+        const double InitAccel = bInputHasFilteredAccel ? InputFilteredAccelMps2 : RawAccelMps2;
         if (SlotIdx == INDEX_NONE)
         {
             SlotIdx = (FreeIdx != INDEX_NONE) ? FreeIdx : OldestIdx;
             Mem.RivalMotion[SlotIdx].CarIndex = CarIndex;
             Mem.RivalMotion[SlotIdx].PrevLateralM = LateralM;
             Mem.RivalMotion[SlotIdx].LateralVelMps = 0.0;
+            Mem.RivalMotion[SlotIdx].FilteredAccelMps2 = InitAccel;
+            Mem.RivalMotion[SlotIdx].bHasFilteredAccel = true;
             Mem.RivalMotion[SlotIdx].LastTickStamp = Mem.TickCounter;
-            return 0.0;
+            OutLatVelMps = 0.0;
+            OutFilteredAccelMps2 = InitAccel;
+            return;
         }
 
         auto& Tracked = Mem.RivalMotion[SlotIdx];
         const double RawVel = FMath::Clamp((LateralM - Tracked.PrevLateralM) / SafeDt, -4.5, 4.5);
-        const double Alpha = FMath::Clamp(SafeDt / (0.18 + SafeDt), 0.0, 1.0);
-        Tracked.LateralVelMps = FMath::Lerp(Tracked.LateralVelMps, RawVel, Alpha);
+        const double VelAlpha = FMath::Clamp(SafeDt / (0.18 + SafeDt), 0.0, 1.0);
+        Tracked.LateralVelMps = FMath::Lerp(Tracked.LateralVelMps, RawVel, VelAlpha);
         Tracked.PrevLateralM = LateralM;
+
+        if (bInputHasFilteredAccel)
+        {
+            Tracked.FilteredAccelMps2 = InputFilteredAccelMps2;
+            Tracked.bHasFilteredAccel = true;
+        }
+        else if (!Tracked.bHasFilteredAccel)
+        {
+            Tracked.FilteredAccelMps2 = RawAccelMps2;
+            Tracked.bHasFilteredAccel = true;
+        }
+        else
+        {
+            // Pillar 1: Asymmetric LPF (tau = 0.045 s braking onset, 0.085 s release/steady) when caller
+            // supplies raw AccelMps2, suppressing single-tick noise while preserving fast braking onset.
+            const double TauS = (RawAccelMps2 < Tracked.FilteredAccelMps2 - 1.5) ? 0.045 : 0.085;
+            const double AccAlpha = FMath::Clamp(SafeDt / (TauS + SafeDt), 0.0, 1.0);
+            Tracked.FilteredAccelMps2 = FMath::Lerp(Tracked.FilteredAccelMps2, RawAccelMps2, AccAlpha);
+        }
         Tracked.LastTickStamp = Mem.TickCounter;
-        return Tracked.LateralVelMps;
+        OutLatVelMps = Tracked.LateralVelMps;
+        OutFilteredAccelMps2 = Tracked.FilteredAccelMps2;
     }
 
-    ERacecraftState MapManeuverToLegacyState(TourAI::EManeuverType Maneuver, bool bSideBySide, double SpeedCapMps)
+    ERacecraftState MapManeuverToLegacyState(TourAI::EManeuverType Maneuver, bool bSideBySide)
     {
         if (bSideBySide || Maneuver == TourAI::EManeuverType::SustainedSideBySide)
             return ERacecraftState::SideBySide;
@@ -188,7 +215,7 @@ namespace RaceSessionDetail
             return ERacecraftState::Yielding;
         case TourAI::EManeuverType::Drafting:
         case TourAI::EManeuverType::DirtyAirEscape:
-            return (SpeedCapMps > 0.0) ? ERacecraftState::Yielding : ERacecraftState::Drafting;
+            return ERacecraftState::Drafting;
         case TourAI::EManeuverType::Clear:
         default:
             return ERacecraftState::FreeAir;
@@ -705,6 +732,8 @@ FRacecraftDecision EvaluateRacecraft(
     EgoKin.LateralM = Ego.LateralM;
     EgoKin.SpeedMps = Ego.SpeedMps;
     EgoKin.AccelMps2 = Ego.AccelMps2;
+    EgoKin.FilteredAccelMps2 = Ego.bHasFilteredAccel ? Ego.FilteredAccelMps2 : Ego.AccelMps2;
+    EgoKin.bHasFilteredAccel = true;
     EgoKin.LateralVelMps = InOutMemory.EgoLateralVelMps;
     EgoKin.HalfWidthM = Ego.HalfWidthM;
     EgoKin.HalfLengthM = Ego.HalfLengthM;
@@ -718,9 +747,20 @@ FRacecraftDecision EvaluateRacecraft(
         K.LateralM = Car.LateralM;
         K.SpeedMps = Car.SpeedMps;
         K.AccelMps2 = Car.AccelMps2;
-        K.LateralVelMps = (Car.CarIndex == Ego.CarIndex)
-            ? InOutMemory.EgoLateralVelMps
-            : RaceSessionDetail::UpdateAndGetRivalLatVel(InOutMemory, Car.CarIndex, Car.LateralM, SafeDt);
+        if (Car.CarIndex == Ego.CarIndex)
+        {
+            K.LateralVelMps = InOutMemory.EgoLateralVelMps;
+            K.FilteredAccelMps2 = EgoKin.FilteredAccelMps2;
+            K.bHasFilteredAccel = true;
+        }
+        else
+        {
+            RaceSessionDetail::UpdateAndGetRivalMotion(
+                InOutMemory, Car.CarIndex, Car.LateralM,
+                Car.AccelMps2, Car.bHasFilteredAccel, Car.FilteredAccelMps2, SafeDt,
+                K.LateralVelMps, K.FilteredAccelMps2);
+            K.bHasFilteredAccel = true;
+        }
         K.HalfWidthM = Car.HalfWidthM;
         K.HalfLengthM = Car.HalfLengthM;
     }
@@ -748,8 +788,9 @@ FRacecraftDecision EvaluateRacecraft(
     }
 
     const double BaseLegalHalfW = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(TrackHalfWidthM, Ego.HalfWidthM, 0.85);
-    const double SafeHalfW = (AbsUpcomingKGlobal > 0.0055)
-        ? FMath::Min(BaseLegalHalfW, 3.65) : BaseLegalHalfW;
+    // Pillar 4: Smooth C^1 transition for corner SafeHalfW across [0.0040, 0.0070] (eliminating 0.50 m step jump at 0.0055).
+    const double CornerSafeBlend = TourAI::SmoothStepRange(0.0040, 0.0070, AbsUpcomingKGlobal);
+    const double SafeHalfW = FMath::Lerp(BaseLegalHalfW, FMath::Min(BaseLegalHalfW, 3.65), CornerSafeBlend);
 
     const TourAI::FDriverDNA ResolvedDNA = DriverDNA
         ? *DriverDNA
@@ -799,6 +840,9 @@ FRacecraftDecision EvaluateRacecraft(
     ManMem.ExitProtectTimerS = InOutMemory.ExitProtectTimerS;
     ManMem.BrakingLockedLatM = InOutMemory.BrakingLockedLatM;
     ManMem.bBrakingLatLocked = InOutMemory.bBrakingLatLocked;
+    ManMem.FollowStateHoldS = InOutMemory.FollowStateHoldS;
+    ManMem.PrevFollowCapMps = InOutMemory.PrevFollowCapMps;
+    ManMem.bWasYielding = InOutMemory.bWasYielding;
 
     TourAI::FTourAIManeuverEngine::FManeuverEvalInput ManIn;
     ManIn.Ego = EgoKin;
@@ -850,6 +894,9 @@ FRacecraftDecision EvaluateRacecraft(
     InOutMemory.ExitProtectTimerS = ManMem.ExitProtectTimerS;
     InOutMemory.BrakingLockedLatM = ManMem.BrakingLockedLatM;
     InOutMemory.bBrakingLatLocked = ManMem.bBrakingLatLocked;
+    InOutMemory.FollowStateHoldS = ManMem.FollowStateHoldS;
+    InOutMemory.PrevFollowCapMps = ManMem.PrevFollowCapMps;
+    InOutMemory.bWasYielding = ManMem.bWasYielding;
 
     // 3b. Advance deterministic cognitive pressure & bounded micro-mistake model (RFC Section 4.3).
     //     Hard invariant: ZERO unforced clean-air mistakes on High or any tier!
@@ -870,10 +917,17 @@ FRacecraftDecision EvaluateRacecraft(
         TourAI::FTourAITacticalPlanner::UpdatePressureAndMistakes(PressIn, InOutMemory.PressureState);
 
     // 4. Populate FRacecraftDecision with full 3.0-C metadata + backward-compatible ERacecraftState.
-    const double ClampedTrackLat = (ManPlan.TargetTrackLatM == PlannedLineLateralM)
-        ? PlannedLineLateralM : FMath::Clamp(ManPlan.TargetTrackLatM, -SafeHalfW, SafeHalfW);
+    // Pillar 4: Preserve exact solved TUMFTM racing line in Free Air (Clear & !bActive) with ZERO
+    // artificial SafeHalfW clamping or phantom lateral offset leak!
+    const bool bPureFreeAir = (!ManPlan.bActive && ManPlan.Maneuver == TourAI::EManeuverType::Clear && ManPlan.FiaFlags == 0);
+    const double EffectiveLatBound = (ManPlan.Maneuver == TourAI::EManeuverType::Clear && ManPlan.FiaFlags == 0)
+        ? FMath::Max(SafeHalfW, FMath::Abs(PlannedLineLateralM)) : SafeHalfW;
+    const double ClampedTrackLat = bPureFreeAir
+        ? PlannedLineLateralM
+        : ((ManPlan.TargetTrackLatM == PlannedLineLateralM)
+            ? PlannedLineLateralM : FMath::Clamp(ManPlan.TargetTrackLatM, -EffectiveLatBound, EffectiveLatBound));
     const ERacecraftState LegacyState = RaceSessionDetail::MapManeuverToLegacyState(
-        ManPlan.Maneuver, ManPlan.bSideBySide, ManPlan.SpeedCapMps);
+        ManPlan.Maneuver, ManPlan.bSideBySide);
 
     Out.State = LegacyState;
     Out.Maneuver = ManPlan.Maneuver;
@@ -897,8 +951,13 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.LongitudinalSpeedCapMps = ManPlan.SpeedCapMps;
     Out.DriverInput.LeadAccelMps2 = ManPlan.LeadAccelMps2;
     Out.DriverInput.GapErrorM = ManPlan.GapErrorM;
+    Out.DriverInput.FollowAccelCmdMps2 = ManPlan.FollowAccelCmdMps2;
+    Out.DriverInput.FollowLaneWeight = ManPlan.FollowLaneWeight;
+    Out.DriverInput.InlineTtcS = ManPlan.InlineTtcS;
+    Out.DriverInput.InlineBumperGapM = ManPlan.InlineBumperGapM;
     Out.DriverInput.AeroDraft = SpatialField.Wake.DraftFactor;
     Out.DriverInput.bHasLongitudinalLead = ManPlan.bHasLongitudinalLead;
+    Out.DriverInput.bHasContinuousFollow = ManPlan.bHasContinuousFollow;
     Out.DriverInput.State = uint8(LegacyState);
     Out.DriverInput.bActive = ManPlan.bActive;
     Out.DriverInput.ThermalPaceScale = Horizon.ThermalPaceScale;

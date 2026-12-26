@@ -418,7 +418,24 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.LateralM = FVector2D::CrossProduct(Proj.Tangent, FVector2D(Pos) - Proj.Point) * .01;
         St.SpeedMps = FMath::Max(0., FVector2D(Vel) | Proj.Tangent);
         const double CarMassKg = Car->bUltra ? Car->TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
-        St.AccelMps2 = (Car->Powertrain.AppliedDriveN - Car->Powertrain.BrakeN - Car->Powertrain.DragN) / FMath::Max(100., CarMassKg);
+        const double RawAccelMps2 = (Car->Powertrain.AppliedDriveN - Car->Powertrain.BrakeN - Car->Powertrain.DragN) / FMath::Max(100., CarMassKg);
+        St.AccelMps2 = RawAccelMps2;
+        if (bStartHold || !Car->bHasSmoothedRaceAccel)
+        {
+            Car->SmoothedRaceAccelMps2 = bStartHold ? 0.0 : RawAccelMps2;
+            Car->bHasSmoothedRaceAccel = !bStartHold;
+        }
+        else
+        {
+            // Pillar 1: Asymmetric 1st-order LPF on longitudinal acceleration (tau = 0.045 s on braking onset
+            // for prompt pack-braking response, tau = 0.085 s on release/steady to reject ABS & shift noise).
+            const double SafeStepDt = FMath::Max(1.e-4, double(Dt));
+            const double TauS = (RawAccelMps2 < Car->SmoothedRaceAccelMps2 - 1.5) ? 0.045 : 0.085;
+            const double AccAlpha = SafeStepDt / (TauS + SafeStepDt);
+            Car->SmoothedRaceAccelMps2 = FMath::Lerp(Car->SmoothedRaceAccelMps2, RawAccelMps2, AccAlpha);
+        }
+        St.FilteredAccelMps2 = Car->SmoothedRaceAccelMps2;
+        St.bHasFilteredAccel = true;
         St.GridLateralOffsetM = Car->ActiveGridSlot.LateralOffsetM;
         St.RaceElapsedS = RaceElapsedS;
         const FVector Ext = Car->Chassis->GetScaledBoxExtent() * .01;

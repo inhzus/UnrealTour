@@ -463,6 +463,8 @@ private:
     TourRace::FRacecraftMemory RacecraftMemory;
     TourRace::ERacecraftState CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     TourRace::FCarTelemetryStats RaceStats;
+    double SmoothedRaceAccelMps2 = 0.;
+    bool bHasSmoothedRaceAccel = false;
     TourSound::FFrame LastSoundFrame;
     double LastKerb = 0.;
     int32 LastAudioFocusCarIndex = 0;

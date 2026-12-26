@@ -197,6 +197,37 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Credits row count"),Menu.RowCount(),0);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Category wraps back to 0"),Menu.Category==0);
+    // Item 199: Gamepad zone navigation (CategoryBar <-> Options <-> Actions) + auto-scroll window.
+    TestTrue(TEXT("Passing Credits via MoveCategory stays in CategoryBar safely"),
+        Menu.FocusZone == ESettingsFocusZone::CategoryBar);
+    Menu.NavigateVertical(1);
+    TestTrue(TEXT("Down from CategoryBar enters Options row 0"),
+        Menu.FocusZone == ESettingsFocusZone::Options && Menu.Selection == 0);
+    Menu.NavigateVertical(-1);
+    TestTrue(TEXT("Up from row 0 enters CategoryBar"), Menu.FocusZone == ESettingsFocusZone::CategoryBar);
+    Menu.MoveCategory(1);
+    TestTrue(TEXT("MoveCategory in CategoryBar keeps CategoryBar focus"),
+        Menu.FocusZone == ESettingsFocusZone::CategoryBar && Menu.Category == 1);
+    Menu.NavigateVertical(1);
+    TestTrue(TEXT("Down from CategoryBar enters Driving Options row 0"),
+        Menu.FocusZone == ESettingsFocusZone::Options && Menu.Selection == 0);
+    for (int32 R = 0; R < Menu.RowCount(); ++R) Menu.NavigateVertical(1);
+    TestTrue(TEXT("Down past last row enters Actions on ApplyAndSave when dirty"),
+        Menu.FocusZone == ESettingsFocusZone::Actions && Menu.ActionButton == ESettingsActionButton::ApplyAndSave);
+    Menu.MoveActionButton(1);
+    TestEqual(TEXT("Actions right -> Back"), Menu.ActionButton, ESettingsActionButton::Back);
+    Menu.MoveActionButton(1);
+    TestEqual(TEXT("Actions right wraps -> ResetDefaults"), Menu.ActionButton, ESettingsActionButton::ResetDefaults);
+    Menu.bDirty = false;
+    Menu.EnsureValidFocusZone();
+    Menu.MoveActionButton(1);
+    TestEqual(TEXT("Clean Actions skips disabled ApplyAndSave to Back"), Menu.ActionButton, ESettingsActionButton::Back);
+    Menu.MoveCategory(int32(ECategory::Credits) - Menu.Category);
+    TestTrue(TEXT("Credits category only enables Back action"),
+        !Menu.IsActionEnabled(ESettingsActionButton::ResetDefaults) &&
+        !Menu.IsActionEnabled(ESettingsActionButton::ApplyAndSave) &&
+        Menu.IsActionEnabled(ESettingsActionButton::Back));
+    Menu.MoveCategory(-Menu.Category);
     Menu.ResetDefaults();
     TestTrue(TEXT("ResetDefaults stages factory defaults and marks dirty"),Menu.Draft.Equals(D)&&Menu.bDirty);
     Menu.Close();

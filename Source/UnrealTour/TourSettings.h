@@ -140,6 +140,8 @@ namespace TourSettings
 
     enum class EOptionKind : uint8 { Toggle, Choice, Slider, Action };
     enum class EMenuAction : uint8 { None, ApplyAndSave, ResetDefaults, Close };
+    enum class ESettingsFocusZone : uint8 { CategoryBar = 0, Options = 1, Actions = 2 };
+    enum class ESettingsActionButton : uint8 { ResetDefaults = 0, ApplyAndSave = 1, Back = 2, Count = 3 };
 
     struct FTourSettings
     {
@@ -329,12 +331,18 @@ namespace TourSettings
         bool bDirty = false;
         int32 Category = 0;
         int32 Selection = 0;
+        ESettingsFocusZone FocusZone = ESettingsFocusZone::Options;
+        ESettingsActionButton ActionButton = ESettingsActionButton::Back;
         FTourSettings Draft;
 
         void Open(const FTourSettings& Active);
         void Close();
         void MoveCategory(int32 Delta);
         void MoveSelection(int32 Delta);
+        void NavigateVertical(int32 Delta);
+        void MoveActionButton(int32 Delta);
+        bool IsActionEnabled(ESettingsActionButton Button) const;
+        void EnsureValidFocusZone();
         int32 RowCount() const;
         ESettingId RowId(int32 Index) const;
         ESettingId SelectedId() const;

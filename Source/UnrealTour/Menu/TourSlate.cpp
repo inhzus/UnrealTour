@@ -33,11 +33,14 @@ namespace TourSlateInternal
         int32 AiDifficulty = -1;
         bool bMenuDetails = false;
         bool bMenuQuitConfirm = false;
+        bool bMenuQuitConfirmSelectQuit = false;
         bool bMenuStatusActive = false;
         FString MenuStatusText;
         // Settings page (3)
         int32 SettingsCategory = -1;
         int32 SettingsSelection = -1;
+        int32 SettingsFocusZone = -1;
+        int32 SettingsActionButton = -1;
         bool bSettingsDirty = false;
         TourSettings::FTourSettings SettingsDraft;
         FString SettingsStatus;
@@ -64,6 +67,8 @@ namespace TourSlateInternal
                 const auto& M = Driver.SettingsMenu;
                 S.SettingsCategory = M.Category;
                 S.SettingsSelection = M.Selection;
+                S.SettingsFocusZone = int32(M.FocusZone);
+                S.SettingsActionButton = int32(M.ActionButton);
                 S.bSettingsDirty = M.bDirty;
                 S.SettingsDraft = M.Draft;
                 S.SettingsStatus = Driver.SettingsStatus;
@@ -93,6 +98,7 @@ namespace TourSlateInternal
                 S.AiDifficulty = int32(Driver.Settings.AiDifficulty);
                 S.bMenuDetails = Driver.bMenuDetails;
                 S.bMenuQuitConfirm = Driver.bMenuQuitConfirm;
+                S.bMenuQuitConfirmSelectQuit = Driver.bMenuQuitConfirmSelectQuit;
                 S.bMenuStatusActive = TourMenu::HasStatus(M);
                 if (S.bMenuStatusActive) S.MenuStatusText = M.Status;
             }
@@ -106,6 +112,8 @@ namespace TourSlateInternal
             {
                 return SettingsCategory == O.SettingsCategory &&
                     SettingsSelection == O.SettingsSelection &&
+                    SettingsFocusZone == O.SettingsFocusZone &&
+                    SettingsActionButton == O.SettingsActionButton &&
                     bSettingsDirty == O.bSettingsDirty &&
                     SettingsStatus == O.SettingsStatus &&
                     bDlssAvail == O.bDlssAvail &&
@@ -134,6 +142,7 @@ namespace TourSlateInternal
                     AiDifficulty == O.AiDifficulty &&
                     bMenuDetails == O.bMenuDetails &&
                     bMenuQuitConfirm == O.bMenuQuitConfirm &&
+                    bMenuQuitConfirmSelectQuit == O.bMenuQuitConfirmSelectQuit &&
                     bMenuStatusActive == O.bMenuStatusActive &&
                     MenuStatusText == O.MenuStatusText;
             }
@@ -431,6 +440,12 @@ void ATourDisplay::DrawHUD()
         return;
     }
     const bool Home=Car->MenuPage==EPage::Home, Garage=Car->MenuPage==EPage::Vehicle;
+    if (Home && Car->bMenuQuitConfirm)
+    {
+        Hit("QuitConfirmCancel",576,476,210,54);
+        Hit("QuitConfirmQuit",814,476,210,54);
+        return;
+    }
     const bool Solo=Car->Menu.RaceMode==ERaceMode::Solo;
     Hit("Home",470,25,140,66); Hit("OpenVehicle",620,25,140,66);
     Hit("OpenTrack",770,25,140,66); Hit("MenuSettings",920,25,140,66);
@@ -513,12 +528,18 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
     if (Y>=226 && Y<291)
     {
         for (int I=0;I<CategoryCount;++I)
-            if (FMath::Abs(X-Categories[I])<112) { M.MoveCategory(I-M.Category); break; }
+            if (FMath::Abs(X-Categories[I])<112)
+            {
+                M.MoveCategory(I-M.Category);
+                M.FocusZone = (M.RowCount()>0) ? ESettingsFocusZone::Options : ESettingsFocusZone::CategoryBar;
+                break;
+            }
         return false;
     }
     if (IsCredits || X<96 || X>936 || Y<315 || Y>=779) return false;
     const int Row=FirstRow(M)+int((Y-315)/58);
     if (Row>=M.RowCount()) return false;
+    M.FocusZone=ESettingsFocusZone::Options;
     M.MoveSelection(Row-M.Selection);
     const auto* Def=FindOption(M.SelectedId());
     if (!Def) return false;

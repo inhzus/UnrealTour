@@ -503,6 +503,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
     const TourVehicleRegistry::FVehicleEntry* RegEntry = TourVehicleRegistry::Find(Vehicle.RegistryId);
     // Classic 41-degree automotive front-left three-quarter hero pose (aligned with sun-lit rig).
     PreviewYaw = TourMenuStageInternal::ShowroomCarHeroYaw;
+    ManualOrbitHoldUntil = 0.;
     const FTransform SpawnTx(FRotator(0, PreviewYaw, 0), PreviewLocation);
     PreviewCar = GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), SpawnTx,
         this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -613,6 +614,18 @@ void ATourMenuStage::TickCamera(float Dt)
     }
 }
 
+void ATourMenuStage::AddShowroomYawOrbit(float NormalizedInput, float Dt)
+{
+    if (!PreviewCar || !bShowroomVisible || Dt <= 0.f || !FMath::IsFinite(NormalizedInput)) return;
+    constexpr float Deadzone = 0.15f;
+    const float AbsIn = FMath::Abs(NormalizedInput);
+    if (AbsIn <= Deadzone) return;
+    const float Scaled = FMath::Sign(NormalizedInput) * ((AbsIn - Deadzone) / (1.f - Deadzone));
+    PreviewYaw = FMath::Fmod(PreviewYaw + Scaled * Dt * 115.f + 360.f, 360.f);
+    ManualOrbitHoldUntil = StageClock + 1.25;
+    PreviewCar->SetActorLocationAndRotation(PreviewLocation, FRotator(0, PreviewYaw, 0));
+}
+
 void ATourMenuStage::Tick(float Dt)
 {
     Super::Tick(Dt);
@@ -622,9 +635,14 @@ void ATourMenuStage::Tick(float Dt)
     if (PreviewCar && bShowroomVisible)
     {
         if (!bSnap)
-            PreviewYaw = FMath::Fmod(PreviewYaw + Dt * 7.5f, 360.f);
-        else
+        {
+            if (StageClock >= ManualOrbitHoldUntil)
+                PreviewYaw = FMath::Fmod(PreviewYaw + Dt * 7.5f, 360.f);
+        }
+        else if (ManualOrbitHoldUntil <= 0.)
+        {
             PreviewYaw = TourMenuStageInternal::ShowroomCarHeroYaw;
+        }
         PreviewCar->SetActorLocationAndRotation(PreviewLocation, FRotator(0, PreviewYaw, 0));
     }
     TickCamera(Dt);

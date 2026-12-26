@@ -43,6 +43,8 @@ public:
     const FString& GetPreviewVehicleId() const { return PreviewVehicleId; }
     void SetShowroomVisible(bool bVisible);
     bool IsShowroomVisible() const { return bShowroomVisible; }
+    void AddShowroomYawOrbit(float NormalizedInput, float Dt);
+    float GetPreviewYaw() const { return PreviewYaw; }
     int32 GetPreviewCarProxyCount() const { return PreviewCarProxies.Num(); }
     FVector GetPreviewCarLocation() const { return PreviewLocation; }
     FVector GetMapOrigin() const { return GetActorLocation(); }
@@ -91,6 +93,7 @@ private:
     bool bShowroomVisibilityApplied = false;
     bool bCloudShadowsDisabledForShowroom = false;
     double StageClock = 0.;
+    double ManualOrbitHoldUntil = 0.;
     float PreviewYaw = -26.f;
     FVector CurCircuitLoc = FVector::ZeroVector;
     FRotator CurCircuitRot = FRotator::ZeroRotator;

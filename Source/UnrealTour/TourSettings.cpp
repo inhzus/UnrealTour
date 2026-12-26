@@ -1917,6 +1917,8 @@ void FTourSettingsMenu::Open(const FTourSettings& Active)
     bDirty = false;
     Category = 0;
     Selection = 0;
+    FocusZone = ESettingsFocusZone::Options;
+    ActionButton = ESettingsActionButton::Back;
     Draft = Active;
 }
 
@@ -1924,6 +1926,8 @@ void FTourSettingsMenu::Close()
 {
     bOpen = false;
     bDirty = false;
+    FocusZone = ESettingsFocusZone::Options;
+    ActionButton = ESettingsActionButton::Back;
 }
 
 void FTourSettingsMenu::MoveCategory(int32 Delta)
@@ -1932,6 +1936,7 @@ void FTourSettingsMenu::MoveCategory(int32 Delta)
     const int32 Count = static_cast<int32>(ECategory::Count);
     Category = ((Category + Delta) % Count + Count) % Count;
     Selection = 0;
+    EnsureValidFocusZone();
 }
 
 void FTourSettingsMenu::MoveSelection(int32 Delta)
@@ -1940,6 +1945,134 @@ void FTourSettingsMenu::MoveSelection(int32 Delta)
     const int32 Rows = RowCount();
     if (Rows <= 0) { Selection = 0; return; }
     Selection = FMath::Clamp(Selection + Delta, 0, Rows - 1);
+}
+
+bool FTourSettingsMenu::IsActionEnabled(ESettingsActionButton Button) const
+{
+    const bool bCredits = (Category == static_cast<int32>(ECategory::Credits));
+    switch (Button)
+    {
+        case ESettingsActionButton::ResetDefaults: return !bCredits;
+        case ESettingsActionButton::ApplyAndSave:  return !bCredits && bDirty;
+        case ESettingsActionButton::Back:          return true;
+        default:                                   return false;
+    }
+}
+
+void FTourSettingsMenu::EnsureValidFocusZone()
+{
+    if (!bOpen) return;
+    if (FocusZone == ESettingsFocusZone::Options && RowCount() <= 0)
+    {
+        FocusZone = ESettingsFocusZone::CategoryBar;
+    }
+    if (FocusZone == ESettingsFocusZone::Actions && !IsActionEnabled(ActionButton))
+    {
+        ActionButton = IsActionEnabled(ESettingsActionButton::ApplyAndSave)
+            ? ESettingsActionButton::ApplyAndSave
+            : ESettingsActionButton::Back;
+    }
+}
+
+void FTourSettingsMenu::NavigateVertical(int32 Delta)
+{
+    if (!bOpen || Delta == 0) return;
+    const int32 Step = Delta > 0 ? 1 : -1;
+    const int32 Rows = RowCount();
+    EnsureValidFocusZone();
+
+    if (FocusZone == ESettingsFocusZone::CategoryBar)
+    {
+        if (Step > 0)
+        {
+            if (Rows > 0)
+            {
+                FocusZone = ESettingsFocusZone::Options;
+                Selection = 0;
+            }
+            else
+            {
+                FocusZone = ESettingsFocusZone::Actions;
+                ActionButton = ESettingsActionButton::Back;
+            }
+        }
+        else
+        {
+            FocusZone = ESettingsFocusZone::Actions;
+            ActionButton = IsActionEnabled(ESettingsActionButton::ApplyAndSave)
+                ? ESettingsActionButton::ApplyAndSave
+                : ESettingsActionButton::Back;
+        }
+        EnsureValidFocusZone();
+        return;
+    }
+
+    if (FocusZone == ESettingsFocusZone::Options)
+    {
+        if (Step > 0)
+        {
+            if (Selection < Rows - 1)
+            {
+                ++Selection;
+            }
+            else
+            {
+                FocusZone = ESettingsFocusZone::Actions;
+                ActionButton = IsActionEnabled(ESettingsActionButton::ApplyAndSave)
+                    ? ESettingsActionButton::ApplyAndSave
+                    : ESettingsActionButton::Back;
+                EnsureValidFocusZone();
+            }
+        }
+        else
+        {
+            if (Selection > 0)
+            {
+                --Selection;
+            }
+            else
+            {
+                FocusZone = ESettingsFocusZone::CategoryBar;
+            }
+        }
+        return;
+    }
+
+    // FocusZone == Actions
+    if (Step > 0)
+    {
+        FocusZone = ESettingsFocusZone::CategoryBar;
+    }
+    else
+    {
+        if (Rows > 0)
+        {
+            FocusZone = ESettingsFocusZone::Options;
+            Selection = Rows - 1;
+        }
+        else
+        {
+            FocusZone = ESettingsFocusZone::CategoryBar;
+        }
+    }
+}
+
+void FTourSettingsMenu::MoveActionButton(int32 Delta)
+{
+    if (!bOpen || Delta == 0) return;
+    constexpr int32 Count = static_cast<int32>(ESettingsActionButton::Count);
+    const int32 Step = Delta > 0 ? 1 : -1;
+    int32 Cur = static_cast<int32>(ActionButton);
+    for (int32 Attempt = 0; Attempt < Count; ++Attempt)
+    {
+        Cur = ((Cur + Step) % Count + Count) % Count;
+        if (IsActionEnabled(static_cast<ESettingsActionButton>(Cur)))
+        {
+            ActionButton = static_cast<ESettingsActionButton>(Cur);
+            return;
+        }
+    }
+    ActionButton = ESettingsActionButton::Back;
 }
 
 int32 FTourSettingsMenu::RowCount() const

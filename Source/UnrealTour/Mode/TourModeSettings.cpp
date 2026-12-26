@@ -281,6 +281,11 @@ void ATourDriver::OpenSettings()
         ++UpscalingCapsQueryCount;
     }
     SettingsOpenedFrame = GFrameCounter;
+    SettingsInputClock = 0.;
+    SettingsVertRepeatAt = 0.;
+    SettingsVertRepeatDir = 0;
+    SettingsSliderRepeatAt = 0.;
+    SettingsSliderRepeatDir = 0;
     bMenuOverlay = bMenu;
     MenuRepeatKey = FKey();
     APlayerController* PC = Cast<APlayerController>(GetController());
@@ -289,8 +294,13 @@ void ATourDriver::OpenSettings()
     if (bSettingsOwnCursor)
     {
         PC->bShowMouseCursor = true;
-        PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+        FocusGameViewportForMenu(PC, true);
     }
+    else if (PC)
+    {
+        FocusGameViewportForMenu(PC, false);
+    }
+    SetMenuSlateNavigationSuppressed(true);
     SettingsStatus.Reset();
     SettingsStatusUntil = 0.f;
     UE_LOG(LogTemp, Display, TEXT("TOUR settings menu open"));
@@ -314,14 +324,24 @@ void ATourDriver::CloseSettings()
         bSettingsOwnCursor = false;
     }
     SettingsMenu.Close();
+    SettingsVertRepeatDir = 0;
+    SettingsSliderRepeatDir = 0;
     bMenuOverlay = false;
+    SetMenuSlateNavigationSuppressed(bMenu || bReturnToPauseMenu);
     if (bReturnToPauseMenu)
     {
         PauseMenu.bOpenedSettingsFromPause = false;
         PauseMenu.OpenedFrame = GFrameCounter;
         PauseGamepadNav.Reset();
+        if (APlayerController* PC = Cast<APlayerController>(GetController()))
+            FocusGameViewportForMenu(PC, false);
         UE_LOG(LogTemp, Display, TEXT("TOUR settings menu close (return to pause menu)"));
         return;
+    }
+    if (bMenu)
+    {
+        if (APlayerController* PC = Cast<APlayerController>(GetController()))
+            FocusGameViewportForMenu(PC, false);
     }
     UE_LOG(LogTemp, Display, TEXT("TOUR settings menu close"));
 }
@@ -338,6 +358,7 @@ void ATourDriver::SaveAndApplySettings()
     const bool bUpscalingChanged = !Previous.UpscalingEquals(Settings);
     ApplyRuntimeSettings(false, &Previous);
     SettingsMenu.bDirty = !bSaved;
+    SettingsMenu.EnsureValidFocusZone();
     if (!bSaved)
     {
         SettingsStatus = FString::Printf(TEXT("Save failed: %s"), *Error);
@@ -350,7 +371,7 @@ void ATourDriver::SaveAndApplySettings()
     {
         SettingsStatus = FString::Printf(TEXT("Saved to %s"), *TourSettings::FriendlyPath(SettingsPath));
     }
-    SettingsStatusUntil = float(Time) + 4.f;
+    SettingsStatusUntil = float(SettingsInputClock) + 4.f;
     UE_LOG(LogTemp, Display, TEXT("TOUR settings apply saved=%d path=%s physics=%s brake_mode=%s"),
         bSaved ? 1 : 0, *TourSettings::FriendlyPath(SettingsPath),
         Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat ? TEXT("compat") : TEXT("active"), *Settings.BrakeMode);
@@ -398,7 +419,7 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
         if (!CachedUpscalingCaps.bDlssAvailable && !CachedUpscalingCaps.DlssUnavailableReason.IsEmpty())
         {
             SettingsStatus = CachedUpscalingCaps.DlssUnavailableReason;
-            SettingsStatusUntil = float(Time) + 4.f;
+            SettingsStatusUntil = float(SettingsInputClock) + 4.f;
         }
         return bChanged;
     }
@@ -408,7 +429,7 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
         if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, &Reason))
         {
             SettingsStatus = Reason.IsEmpty() ? TEXT("Option unavailable on this configuration") : Reason;
-            SettingsStatusUntil = float(Time) + 4.f;
+            SettingsStatusUntil = float(SettingsInputClock) + 4.f;
             return false;
         }
         if (Id == ESettingId::Reflex)
@@ -457,7 +478,7 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
         if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, bGT3, &Reason))
         {
             SettingsStatus = Reason.IsEmpty() ? TEXT("Option not applicable to current vehicle") : Reason;
-            SettingsStatusUntil = float(Time) + 4.f;
+            SettingsStatusUntil = float(SettingsInputClock) + 4.f;
             return false;
         }
     }
@@ -497,15 +518,31 @@ void ATourDriver::StageResetSettingsDefaults()
 {
     if (!SettingsMenu.bOpen) return;
     SettingsMenu.ResetDefaults();
-    SettingsStatus = TEXT("Defaults staged — press Apply & Save (F) to persist");
-    SettingsStatusUntil = float(Time) + 4.f;
+    SettingsMenu.EnsureValidFocusZone();
+    SettingsStatus = TEXT("Defaults staged — press Apply & Save (Y / F) to persist");
+    SettingsStatusUntil = float(SettingsInputClock) + 4.f;
 }
 
-void ATourDriver::HandleSettingsInput(APlayerController* PC)
+void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
 {
     if (!PC || !SettingsMenu.bOpen || SettingsOpenedFrame == GFrameCounter) return;
-    auto Pressed = [PC](FKey Key) { return PC->WasInputKeyJustPressed(Key); };
+    using namespace TourSettings;
+    const double StepDt = (Dt > 0.f && FMath::IsFinite(Dt)) ? double(Dt) : (1.0 / 60.0);
+    SettingsInputClock += StepDt;
+    if (SettingsStatusUntil > 0.f && SettingsInputClock > double(SettingsStatusUntil))
+    {
+        SettingsStatus.Reset();
+        SettingsStatusUntil = 0.f;
+    }
+
+    auto Pressed = [PC](const FKey& Key) { return PC->WasInputKeyJustPressed(Key); };
+    auto Down = [PC](const FKey& Key) { return PC->IsInputKeyDown(Key); };
+    auto RawAxis = [PC](const FKey& Key) -> float
+    {
+        return PC->PlayerInput ? PC->PlayerInput->GetRawKeyValue(Key) : PC->GetInputAnalogKeyState(Key);
+    };
     const TourMenu::FGamepadNavEdge PadNav = SampleMenuGamepadNav(PC);
+
     // In Main Menu, L1/R1 globally cycle the 4 top-level header tabs (CIRCUIT <- SETTINGS -> HOME).
     if (bMenu)
     {
@@ -517,24 +554,141 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
         CloseSettings();
         return;
     }
+
+    // Fast category cycling shortcuts (work from any focus zone).
     if (Pressed(EKeys::Q) || Pressed(EKeys::LeftBracket) || Pressed(EKeys::PageUp) ||
         PadNav.bLeftTrigger || (!bMenu && Pressed(EKeys::Gamepad_LeftShoulder)))
+    {
+        const bool bWasCredits = (SettingsMenu.RowCount() <= 0);
         SettingsMenu.MoveCategory(-1);
+        if (bWasCredits && SettingsMenu.RowCount() > 0 && SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
+            SettingsMenu.FocusZone = ESettingsFocusZone::Options;
+        SettingsVertRepeatDir = 0;
+        SettingsSliderRepeatDir = 0;
+    }
     if (Pressed(EKeys::E) || Pressed(EKeys::RightBracket) || Pressed(EKeys::PageDown) ||
         PadNav.bRightTrigger || (!bMenu && Pressed(EKeys::Gamepad_RightShoulder)))
+    {
+        const bool bWasCredits = (SettingsMenu.RowCount() <= 0);
         SettingsMenu.MoveCategory(1);
-    if (Pressed(EKeys::MouseScrollUp) || Pressed(EKeys::Up) || Pressed(EKeys::W) ||
-        Pressed(EKeys::Gamepad_DPad_Up) || PadNav.StickY > 0)
+        if (bWasCredits && SettingsMenu.RowCount() > 0 && SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
+            SettingsMenu.FocusZone = ESettingsFocusZone::Options;
+        SettingsVertRepeatDir = 0;
+        SettingsSliderRepeatDir = 0;
+    }
+
+    // Mouse wheel scrolls setting rows smoothly within Options.
+    if (Pressed(EKeys::MouseScrollUp) && SettingsMenu.RowCount() > 0)
+    {
+        SettingsMenu.FocusZone = ESettingsFocusZone::Options;
         SettingsMenu.MoveSelection(-1);
-    if (Pressed(EKeys::MouseScrollDown) || Pressed(EKeys::Down) || Pressed(EKeys::S) ||
-        Pressed(EKeys::Gamepad_DPad_Down) || PadNav.StickY < 0)
+    }
+    if (Pressed(EKeys::MouseScrollDown) && SettingsMenu.RowCount() > 0)
+    {
+        SettingsMenu.FocusZone = ESettingsFocusZone::Options;
         SettingsMenu.MoveSelection(1);
-    if (Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0)
-        AdjustSettingsDraft(SettingsMenu.SelectedId(), -1);
-    if (Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0)
-        AdjustSettingsDraft(SettingsMenu.SelectedId(), 1);
+    }
+
+    // Vertical navigation across CategoryBar <-> Options (auto-scrolled) <-> Actions.
+    const bool bUpPressed = Pressed(EKeys::Up) || Pressed(EKeys::W) || Pressed(EKeys::Gamepad_DPad_Up) || PadNav.StickY > 0;
+    const bool bDownPressed = Pressed(EKeys::Down) || Pressed(EKeys::S) || Pressed(EKeys::Gamepad_DPad_Down) || PadNav.StickY < 0;
+    const bool bUpHeld = Down(EKeys::Up) || Down(EKeys::W) || Down(EKeys::Gamepad_DPad_Up) ||
+        RawAxis(EKeys::Gamepad_LeftY) >= TourMenu::FGamepadDiscreteNav::StickTriggerThreshold;
+    const bool bDownHeld = Down(EKeys::Down) || Down(EKeys::S) || Down(EKeys::Gamepad_DPad_Down) ||
+        RawAxis(EKeys::Gamepad_LeftY) <= -TourMenu::FGamepadDiscreteNav::StickTriggerThreshold;
+
+    if (bUpPressed)
+    {
+        SettingsMenu.NavigateVertical(-1);
+        SettingsVertRepeatDir = -1;
+        SettingsVertRepeatAt = SettingsInputClock + 0.38;
+        SettingsSliderRepeatDir = 0;
+    }
+    else if (bDownPressed)
+    {
+        SettingsMenu.NavigateVertical(1);
+        SettingsVertRepeatDir = 1;
+        SettingsVertRepeatAt = SettingsInputClock + 0.38;
+        SettingsSliderRepeatDir = 0;
+    }
+    else if (SettingsVertRepeatDir != 0 && SettingsMenu.FocusZone == ESettingsFocusZone::Options)
+    {
+        const bool bStillHeld = (SettingsVertRepeatDir < 0) ? bUpHeld : bDownHeld;
+        if (!bStillHeld)
+        {
+            SettingsVertRepeatDir = 0;
+        }
+        else if (SettingsInputClock >= SettingsVertRepeatAt)
+        {
+            // Hold-repeat scrolls cleanly inside Options without overshooting into CategoryBar/Actions.
+            SettingsMenu.MoveSelection(SettingsVertRepeatDir);
+            SettingsVertRepeatAt = SettingsInputClock + 0.11;
+        }
+    }
+    else if (!bUpHeld && !bDownHeld)
+    {
+        SettingsVertRepeatDir = 0;
+    }
+
+    // Horizontal navigation / adjustment (zone-aware; controlled hold-repeat for sliders ONLY).
+    const bool bLeftPressed = Pressed(EKeys::Left) || Pressed(EKeys::A) || Pressed(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0;
+    const bool bRightPressed = Pressed(EKeys::Right) || Pressed(EKeys::D) || Pressed(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0;
+    const bool bLeftHeld = Down(EKeys::Left) || Down(EKeys::A) || Down(EKeys::Gamepad_DPad_Left) ||
+        RawAxis(EKeys::Gamepad_LeftX) <= -TourMenu::FGamepadDiscreteNav::StickTriggerThreshold;
+    const bool bRightHeld = Down(EKeys::Right) || Down(EKeys::D) || Down(EKeys::Gamepad_DPad_Right) ||
+        RawAxis(EKeys::Gamepad_LeftX) >= TourMenu::FGamepadDiscreteNav::StickTriggerThreshold;
+
+    if (SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
+    {
+        SettingsSliderRepeatDir = 0;
+        if (bLeftPressed) SettingsMenu.MoveCategory(-1);
+        else if (bRightPressed) SettingsMenu.MoveCategory(1);
+    }
+    else if (SettingsMenu.FocusZone == ESettingsFocusZone::Actions)
+    {
+        SettingsSliderRepeatDir = 0;
+        if (bLeftPressed) SettingsMenu.MoveActionButton(-1);
+        else if (bRightPressed) SettingsMenu.MoveActionButton(1);
+    }
+    else
+    {
+        const ESettingId SelId = SettingsMenu.SelectedId();
+        const FOptionDef* Def = FindOption(SelId);
+        const bool bIsSlider = Def && Def->Kind == EOptionKind::Slider;
+        if (bLeftPressed)
+        {
+            AdjustSettingsDraft(SelId, -1);
+            SettingsSliderRepeatDir = bIsSlider ? -1 : 0;
+            SettingsSliderRepeatAt = SettingsInputClock + 0.38;
+        }
+        else if (bRightPressed)
+        {
+            AdjustSettingsDraft(SelId, 1);
+            SettingsSliderRepeatDir = bIsSlider ? 1 : 0;
+            SettingsSliderRepeatAt = SettingsInputClock + 0.38;
+        }
+        else if (SettingsSliderRepeatDir != 0 && bIsSlider)
+        {
+            const bool bStillHeld = (SettingsSliderRepeatDir < 0) ? bLeftHeld : bRightHeld;
+            if (!bStillHeld)
+            {
+                SettingsSliderRepeatDir = 0;
+            }
+            else if (SettingsInputClock >= SettingsSliderRepeatAt)
+            {
+                AdjustSettingsDraft(SelId, SettingsSliderRepeatDir);
+                SettingsSliderRepeatAt = SettingsInputClock + 0.085;
+            }
+        }
+        else if (!bLeftHeld && !bRightHeld)
+        {
+            SettingsSliderRepeatDir = 0;
+        }
+    }
+
+    // Fast action shortcuts (work from any focus zone).
     if ((Pressed(EKeys::R) || Pressed(EKeys::Gamepad_FaceButton_Left)) &&
-        SettingsMenu.Category != int32(TourSettings::ECategory::Credits))
+        SettingsMenu.Category != int32(ECategory::Credits))
     {
         StageResetSettingsDefaults();
         return;
@@ -544,14 +698,53 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC)
         SaveAndApplySettings();
         return;
     }
-    const bool ClickActivate = Pressed(EKeys::LeftMouseButton) && ATourDisplay::HandleSettingsClick(*this, PC);
-    if (!SettingsMenu.bOpen) return;
-    if (ClickActivate || Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
+
+    const bool bMouseClicked = Pressed(EKeys::LeftMouseButton);
+    const bool ClickActivate = bMouseClicked && ATourDisplay::HandleSettingsClick(*this, PC);
+    if (bMouseClicked && SettingsMenu.bOpen)
     {
-        const TourSettings::ESettingId SelId = SettingsMenu.SelectedId();
-        if (SelId != TourSettings::ESettingId::Count)
+        FocusGameViewportForMenu(PC, false);
+    }
+    if (!SettingsMenu.bOpen) return;
+
+    if (ClickActivate)
+    {
+        const ESettingId SelId = SettingsMenu.SelectedId();
+        if (SelId != ESettingId::Count) AdjustSettingsDraft(SelId, 1, true);
+        return;
+    }
+
+    if (Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Gamepad_FaceButton_Bottom))
+    {
+        if (SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
         {
-            AdjustSettingsDraft(SelId, 1, true);
+            SettingsMenu.NavigateVertical(1);
+        }
+        else if (SettingsMenu.FocusZone == ESettingsFocusZone::Actions)
+        {
+            switch (SettingsMenu.ActionButton)
+            {
+                case ESettingsActionButton::ResetDefaults:
+                    if (SettingsMenu.Category != int32(ECategory::Credits))
+                        StageResetSettingsDefaults();
+                    break;
+                case ESettingsActionButton::ApplyAndSave:
+                    if (SettingsMenu.bDirty)
+                        SaveAndApplySettings();
+                    break;
+                case ESettingsActionButton::Back:
+                default:
+                    CloseSettings();
+                    break;
+            }
+        }
+        else
+        {
+            const ESettingId SelId = SettingsMenu.SelectedId();
+            if (SelId != ESettingId::Count)
+            {
+                AdjustSettingsDraft(SelId, 1, true);
+            }
         }
     }
 }

@@ -332,6 +332,18 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestEqual(TEXT("Paint changed"), State.Paint, (BeforePaint + 1) % PaintCount);
     SetFocus(State, EFocus::MapView);
     TestTrue(TEXT("Map view row adjusts"), AdjustFocus(State, 1));
+    SetFocus(State, EFocus::RaceMode);
+    TestEqual(TEXT("RaceMode focus label"), FocusLabel(EFocus::RaceMode), FString(TEXT("Session mode")));
+    TestTrue(TEXT("RaceMode row adjusts Solo -> Race"), AdjustFocus(State, 1) && State.RaceMode == ERaceMode::Race);
+    SetFocus(State, EFocus::AICount);
+    TestEqual(TEXT("AICount focus label"), FocusLabel(EFocus::AICount), FString(TEXT("Opponents")));
+    const int32 BeforeAi = State.AICount;
+    TestTrue(TEXT("AICount row adjusts in Race mode"), AdjustFocus(State, 1) && State.AICount != BeforeAi);
+    SetFocus(State, EFocus::Difficulty);
+    TestEqual(TEXT("Difficulty focus label"), FocusLabel(EFocus::Difficulty), FString(TEXT("Difficulty")));
+    SetRaceMode(State, ERaceMode::Solo);
+    SetFocus(State, EFocus::AICount);
+    TestFalse(TEXT("AICount does not adjust in Solo mode"), AdjustFocus(State, 1));
     SetFocus(State, EFocus::Start);
     TestFalse(TEXT("Start row has no left/right adjustment"), AdjustFocus(State, 1));
     TestEqual(TEXT("Start activates"), ActivateFocus(State), EMenuCommand::Start);
@@ -341,6 +353,9 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestEqual(TEXT("Quit activates"), ActivateFocus(State), EMenuCommand::Quit);
     SetFocus(State, EFocus::Vehicle);
     TestEqual(TEXT("Selector activates as change"), ActivateFocus(State), EMenuCommand::Changed);
+    SetFocus(State, EFocus::RaceMode);
+    TestEqual(TEXT("RaceMode activates as change"), ActivateFocus(State), EMenuCommand::Changed);
+    SetRaceMode(State, ERaceMode::Solo);
 
     State.Status = TEXT("hello");
     State.StatusUntil = 5.;

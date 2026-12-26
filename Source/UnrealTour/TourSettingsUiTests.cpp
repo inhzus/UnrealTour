@@ -365,7 +365,138 @@ namespace
             case 23:
                 if (!CheckText(TEXT("Escape closes Settings after Opponent Volume Audio tab check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
-                if (!CheckLitView(TEXT("final after second F1+Escape"))) return true;
+                // Item 199: Pure-Gamepad-Only Settings Walkthrough (Zero Mouse Clicks!):
+                // Open via Gamepad Start -> Pause -> Settings, navigate CategoryBar via Up+Left/Right,
+                // scroll all rows, test slider hold-repeat on AudioRivals, navigate Actions -> Apply/Reset/Back!
+                Tap(H, EKeys::Gamepad_Special_Right, 200);
+                return false;
+            case 200:
+                if (!CheckText(TEXT("Gamepad Start opens Pause Menu for pure-gamepad Settings walkthrough"),
+                    H.Car->IsPauseMenuOpen())) return true;
+                Tap(H, EKeys::Gamepad_DPad_Down, 201);
+                return false;
+            case 201:
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 202);
+                return false;
+            case 202:
+                if (!CheckText(TEXT("Gamepad A opens Settings on Options zone row 0"),
+                    H.Car->SettingsMenu.bOpen &&
+                    H.Car->SettingsMenu.FocusZone == TourSettings::ESettingsFocusZone::Options &&
+                    H.Car->SettingsMenu.Selection == 0)) return true;
+                // D-Pad Up from row 0 enters CategoryBar; D-Pad Right cycles Audio (Category 3).
+                Tap(H, EKeys::Gamepad_DPad_Up, 203);
+                return false;
+            case 203:
+                if (!CheckText(TEXT("D-Pad Up from row 0 focuses CategoryBar"),
+                    H.Car->SettingsMenu.FocusZone == TourSettings::ESettingsFocusZone::CategoryBar)) return true;
+                Tap(H, EKeys::Gamepad_DPad_Right, 204);
+                return false;
+            case 204:
+                if (!CheckText(TEXT("D-Pad Right on CategoryBar switches to category 1"),
+                    H.Car->SettingsMenu.FocusZone == TourSettings::ESettingsFocusZone::CategoryBar &&
+                    H.Car->SettingsMenu.Category == 1)) return true;
+                Tap(H, EKeys::Gamepad_DPad_Right, 205);
+                return false;
+            case 205:
+                Tap(H, EKeys::Gamepad_DPad_Right, 206);
+                return false;
+            case 206:
+                if (!CheckText(TEXT("D-Pad Right on CategoryBar reaches Audio category (3)"),
+                    H.Car->SettingsMenu.Category == int32(TourSettings::ECategory::Audio))) return true;
+                // D-Pad Down enters Options row 0, then 2x Down selects AudioRivals (row 2).
+                Tap(H, EKeys::Gamepad_DPad_Down, 207);
+                return false;
+            case 207:
+                if (!CheckText(TEXT("D-Pad Down from CategoryBar enters Options row 0"),
+                    H.Car->SettingsMenu.FocusZone == TourSettings::ESettingsFocusZone::Options &&
+                    H.Car->SettingsMenu.Selection == 0)) return true;
+                Tap(H, EKeys::Gamepad_DPad_Down, 208);
+                return false;
+            case 208:
+                Tap(H, EKeys::Gamepad_DPad_Down, 209);
+                return false;
+            case 209:
+                if (!CheckText(TEXT("D-Pad Down selects Opponent Volume slider (AudioRivals)"),
+                    H.Car->SettingsMenu.SelectedId() == TourSettings::ESettingId::AudioRivals)) return true;
+                // Test controlled hold-repeat on continuous slider: press & hold DPad_Left and advance SettingsInputClock.
+                SendViewportKey(H, EKeys::Gamepad_DPad_Left, true);
+                WaitFrames = 2;
+                Stage = 210;
+                return false;
+            case 210:
+                if (!CheckText(TEXT("Initial D-Pad Left steps AudioRivals to 95%"),
+                    FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.RivalVolume, 0.95, 1e-6))) return true;
+                // Advance clock past initial repeat delay (0.38s) while still holding DPad_Left.
+                H.Car->SettingsInputClock += 0.45;
+                WaitFrames = 2;
+                Stage = 211;
+                return false;
+            case 211:
+            {
+                const double AfterHold = H.Car->SettingsMenu.Draft.RivalVolume;
+                SendViewportKey(H, EKeys::Gamepad_DPad_Left, false);
+                if (!CheckText(TEXT("Held D-Pad Left smoothly hold-repeats continuous slider below 95%"),
+                    AfterHold <= 0.90 + 1e-6 && H.Car->SettingsMenu.bDirty)) return true;
+                // Navigate Down past last Audio row (row 2 -> 3 -> 4 -> Actions!)
+                Tap(H, EKeys::Gamepad_DPad_Down, 212);
+                return false;
+            }
+            case 212:
+                Tap(H, EKeys::Gamepad_DPad_Down, 213);
+                return false;
+            case 213:
+                Tap(H, EKeys::Gamepad_DPad_Down, 214);
+                return false;
+            case 214:
+                if (!CheckText(TEXT("D-Pad Down past last row enters Actions focused on ApplyAndSave"),
+                    H.Car->SettingsMenu.FocusZone == TourSettings::ESettingsFocusZone::Actions &&
+                    H.Car->SettingsMenu.ActionButton == TourSettings::ESettingsActionButton::ApplyAndSave)) return true;
+                // Press Gamepad A to Apply & Save!
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 215);
+                return false;
+            case 215:
+                if (!CheckText(TEXT("Gamepad A on ApplyAndSave persists slider change and moves focus to Back"),
+                    !H.Car->SettingsMenu.bDirty &&
+                    H.Car->Settings.RivalVolume <= 0.90 + 1e-6 &&
+                    H.Car->SettingsMenu.FocusZone == TourSettings::ESettingsFocusZone::Actions &&
+                    H.Car->SettingsMenu.ActionButton == TourSettings::ESettingsActionButton::Back)) return true;
+                // D-Pad Left selects ResetDefaults, Gamepad A stages defaults!
+                Tap(H, EKeys::Gamepad_DPad_Left, 216);
+                return false;
+            case 216:
+                if (!CheckText(TEXT("D-Pad Left in Actions selects ResetDefaults"),
+                    H.Car->SettingsMenu.ActionButton == TourSettings::ESettingsActionButton::ResetDefaults)) return true;
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 217);
+                return false;
+            case 217:
+                if (!CheckText(TEXT("Gamepad A on ResetDefaults stages factory defaults"),
+                    H.Car->SettingsMenu.bDirty &&
+                    FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.RivalVolume, 1.0, 1e-6))) return true;
+                // D-Pad Right selects ApplyAndSave, Gamepad A saves restored defaults!
+                Tap(H, EKeys::Gamepad_DPad_Right, 218);
+                return false;
+            case 218:
+                if (!CheckText(TEXT("D-Pad Right in Actions selects ApplyAndSave"),
+                    H.Car->SettingsMenu.ActionButton == TourSettings::ESettingsActionButton::ApplyAndSave)) return true;
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 219);
+                return false;
+            case 219:
+                if (!CheckText(TEXT("Gamepad A saves restored defaults and focuses Back"),
+                    !H.Car->SettingsMenu.bDirty &&
+                    FMath::IsNearlyEqual(H.Car->Settings.RivalVolume, 1.0, 1e-6) &&
+                    H.Car->SettingsMenu.ActionButton == TourSettings::ESettingsActionButton::Back)) return true;
+                // Gamepad A on Back closes Settings back to Pause Menu!
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 220);
+                return false;
+            case 220:
+                if (!CheckText(TEXT("Gamepad A on Back closes Settings cleanly to Pause Menu"),
+                    !H.Car->SettingsMenu.bOpen && H.Car->IsPauseMenuOpen())) return true;
+                Tap(H, EKeys::Gamepad_FaceButton_Right, 221);
+                return false;
+            case 221:
+                if (!CheckText(TEXT("Gamepad B resumes Drive from Pause Menu cleanly"),
+                    !H.Car->IsPauseMenuOpen() && !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
+                if (!CheckLitView(TEXT("final after pure-gamepad Settings walkthrough"))) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
                 return true;
             default:

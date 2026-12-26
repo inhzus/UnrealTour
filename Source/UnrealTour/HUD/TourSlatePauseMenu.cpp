@@ -295,11 +295,9 @@ void ATourDriver::OpenPauseMenu()
         bPauseSavedClickEvents = PC->bEnableClickEvents;
         PC->bShowMouseCursor = true;
         PC->bEnableClickEvents = true;
-        FInputModeGameAndUI Mode;
-        Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-        Mode.SetHideCursorDuringCapture(false);
-        PC->SetInputMode(Mode);
+        FocusGameViewportForMenu(PC, true);
     }
+    SetMenuSlateNavigationSuppressed(true);
     SetDrivePauseWorldState(true);
     UE_LOG(LogTemp, Display, TEXT("TOUR pause menu open"));
 }
@@ -315,6 +313,7 @@ void ATourDriver::ClosePauseMenu()
     }
     PauseMenu.Close();
     PauseGamepadNav.Reset();
+    SetMenuSlateNavigationSuppressed(bMenu || SettingsMenu.bOpen);
     SetDrivePauseWorldState(false);
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
     {

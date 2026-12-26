@@ -46,26 +46,32 @@ void FPanel::Menu(const ATourDriver& Car) const
     const bool Home=Car.MenuPage==EPage::Home, Garage=Car.MenuPage==EPage::Vehicle;
     const auto Focus=EFocus(M.Focus);
     HeaderBar(int(Car.MenuPage),true);
+    if (Home && Focus==EFocus::Settings)
+    {
+        GlassBox(Tabs[3]-66,36,132,44,RGB(0xdcff39,.12f),10,Lime);
+        Text(Tabs[3],58,TEXT("SETTINGS"),13,Lime,134,true);
+    }
     const bool Track=Car.MenuPage==EPage::Track;
     const double TrackSec1Frac=TourTrackRegistry::ById(TrackEntry.CircuitId).SectorFractions[0];
     const FString TrackBanner=FString::Printf(TEXT("%s     /     %s"),*TrackEntry.CountryTag,*TrackEntry.LayoutTag);
     const FString VehicleBanner=FString::Printf(TEXT("%s     /     %s"),*Vehicle.Brand,*Vehicle.BannerTag);
     const C MutedText=RGB(0x64748b);
-    GlassBox(60,119,493,Home?177:Track?176:126,RGB(0x07101a,.68f),17);
+    const bool HeroCardFocused = (Home && Focus==EFocus::Vehicle) || (Track && Focus==EFocus::Track);
+    GlassBox(60,119,493,Home?177:Track?176:126,RGB(0x07101a,.68f),17,HeroCardFocused?Lime:Edge);
     Text(84,147,Track?TrackBanner:VehicleBanner,13,Lime,365);
     if (Track && Tracks().Num()>1)
         Text(506,147,FString::Printf(TEXT("%02d / %02d"),WrapIndex(M.Track,Tracks().Num())+1,Tracks().Num()),11,Mist,64,true);
     Text(84,194,Track?TrackEntry.Name:Vehicle.HeroTitle,40,Paper,368,false,"BoldItalic");
     if (Track)
     {
-        if (Tracks().Num()>1) { Arrow(482,190,-1); Arrow(519,190,1); }
+        if (Tracks().Num()>1) { Arrow(482,190,-1,Focus==EFocus::Track?Lime:Paper); Arrow(519,190,1,Focus==EFocus::Track?Lime:Paper); }
         Text(84,236,FString::Printf(TEXT("%.3f KM   ·   %d TURNS   ·   %.1f M ELEV   ·   %s"),
             TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM,*TrackEntry.Direction.ToUpper()),11,Mist,446);
         Text(84,268,TrackEntry.CharacterSummary,11,Paper,446);
     }
     if (Home)
     {
-        if (Vehicles().Num()>1) { Arrow(482,185,-1); Arrow(519,185,1); }
+        if (Vehicles().Num()>1) { Arrow(482,185,-1,Focus==EFocus::Vehicle?Lime:Paper); Arrow(519,185,1,Focus==EFocus::Vehicle?Lime:Paper); }
         if (Focus==EFocus::Vehicle) Box(83,226,375,2,Lime);
     }
     if (!Track)
@@ -75,7 +81,9 @@ void FPanel::Menu(const ATourDriver& Car) const
         const int N=Vehicle.Paints.Num();
         if (Garage)
         {
-            GlassBox(60,729,551,94,Glass,16);
+            const bool VehFocused = Focus==EFocus::Vehicle;
+            const bool PaintFocused = Focus==EFocus::Paint;
+            GlassBox(60,729,551,94,Glass,16,VehFocused?Lime:Edge);
             const int32 NumVeh=Vehicles().Num();
             for (int32 I=0;I<NumVeh;++I)
             {
@@ -86,13 +94,17 @@ void FPanel::Menu(const ATourDriver& Car) const
                 const float PadX=Card.W<200.f?12.f:18.f;
                 const float TextW=FMath::Max(60.f,Card.W-2.f*PadX);
                 const int32 TitlePt=Card.W<200.f?15:19;
-                if (On) Box(Card.X,Card.Y,Card.W,Card.H,Paper,10);
+                if (On)
+                {
+                    Box(Card.X,Card.Y,Card.W,Card.H,Paper,10);
+                    if (VehFocused) Box(Card.X+10.f,Card.Y,Card.W-20.f,4.f,Lime,2,1);
+                }
                 Text(Card.X+PadX,757,CardVeh.Brand,10,On?RGB(0x475569):Lime,TextW);
                 Text(Card.X+PadX,787,CardVeh.HeroTitle,TitlePt,On?Ink:Paper,TextW,false,"BoldItalic");
             }
-            GlassBox(625,729,571,94,Glass,44);
+            GlassBox(625,729,571,94,Glass,44,PaintFocused?Lime:Edge);
             Text(655,758,FString::Printf(TEXT("PAINT   %02d / %02d"),M.Paint+1,N),11,Lime,148);
-            Text(655,789,GetPaint(M).Name,15,Paper,148);
+            Text(655,789,GetPaint(M).Name,15,PaintFocused?Lime:Paper,148);
         }
         for (int I=0;I<N;++I)
         {
@@ -109,7 +121,7 @@ void FPanel::Menu(const ATourDriver& Car) const
             Box(X-14,Y-14,28,28,Vehicle.Paints[I].Color,14,2);
             Box(X-8,Y-9,13,3,Rule,2,3);
         }
-        if (Home) Text(418,269,GetPaint(M).Name,12,Paper,118);
+        if (Home) Text(418,269,GetPaint(M).Name,12,Focus==EFocus::Paint?Lime:Paper,118);
     }
     else
     {
@@ -122,15 +134,16 @@ void FPanel::Menu(const ATourDriver& Car) const
         Text(1365,399,StatsLine,12,Paper,306,true);
 
         // Circuit-only 3-view showcase camera selector (aligned beneath the 2D diagram card).
-        GlassBox(1190,442,350,98,Glass,16);
+        const bool ViewFocused = Focus==EFocus::MapView;
+        GlassBox(1190,442,350,98,Glass,16,ViewFocused?Lime:Edge);
         Text(1206,460,TEXT("CAMERA VIEW"),10,Lime,180);
-        GlassBox(1474,450,52,20,RGB(0xffffff,.08f),6,Edge);
-        Text(1500,460,TEXT("Y / V"),9,Mist,46,true);
+        GlassBox(1474,450,52,20,RGB(0xffffff,.08f),6,ViewFocused?Lime:Edge);
+        Text(1500,460,TEXT("Y / V"),9,ViewFocused?Lime:Mist,46,true);
         for (int I=0;I<int(EMapView::Count);++I)
         {
             const float PillX=1202.f+I*111.f;
             const bool Active=I==int(M.MapView);
-            if (Active) Box(PillX,478,104,30,Paper,8);
+            if (Active) Box(PillX,478,104,30,ViewFocused?Lime:Paper,8);
             else GlassBox(PillX,478,104,30,RGB(0xffffff,.06f),8,Edge);
             Text(PillX+52.f,493,MapViewShortLabel(EMapView(I)),11,Active?Ink:Paper,94,true);
         }
@@ -143,12 +156,21 @@ void FPanel::Menu(const ATourDriver& Car) const
         const FString DiffText=Solo?FString(TEXT("—")):CleanValue(TourSettings::ValueText(Car.Settings,TourSettings::ESettingId::AiDifficulty));
         if (Home)
         {
+            if (Focus==EFocus::Track || Focus==EFocus::Variation)
+                GlassBox(64,733,524,86,RGB(0xdcff39,.08f),12,Lime);
+            if (Focus==EFocus::RaceMode)
+                GlassBox(598,733,220,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::AICount && !Solo)
+                GlassBox(822,733,168,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::Difficulty && !Solo)
+                GlassBox(994,733,196,86,RGB(0xdcff39,.10f),12,Lime);
+
             Map(132,776,96,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
             Text(206,758,TrackEntry.Name,20,Focus==EFocus::Track?Lime:Paper,296);
-            if (Tracks().Num()>1) { Arrow(526,758,-1); Arrow(568,758,1); }
+            if (Tracks().Num()>1) { Arrow(526,758,-1,Focus==EFocus::Track?Lime:Paper); Arrow(568,758,1,Focus==EFocus::Track?Lime:Paper); }
             if (TrackEntry.Variations.Num()>1)
             {
-                Arrow(206,795,-1); Arrow(382,795,1);
+                Arrow(206,795,-1,Focus==EFocus::Variation?Lime:Paper); Arrow(382,795,1,Focus==EFocus::Variation?Lime:Paper);
                 Text(293,795,GetVariation(M).Name,12,Focus==EFocus::Variation?Lime:Mist,143,true);
             }
             else
@@ -157,75 +179,91 @@ void FPanel::Menu(const ATourDriver& Car) const
                     *TrackEntry.CountryTag,TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM),12,Mist,366);
             }
             Box(592,747,1,58,Rule);
-            Text(708,750,TEXT("SESSION   /   R"),10,Lime,190,true);
-            Text(708,777,RaceModeLabel(M.RaceMode),16,Paper,142,true);
-            Arrow(620,777,-1); Arrow(796,777,1);
+            Text(708,750,TEXT("SESSION   /   Y"),10,Lime,190,true);
+            Text(708,777,RaceModeLabel(M.RaceMode),16,Focus==EFocus::RaceMode?Lime:Paper,142,true);
+            Arrow(620,777,-1,Focus==EFocus::RaceMode?Lime:Paper); Arrow(796,777,1,Focus==EFocus::RaceMode?Lime:Paper);
             Text(708,803,GridRoleTag(M.RaceMode,EffectiveAICount(M)),10,Mist,186,true);
-            Text(906,759,M.RaceMode==ERaceMode::Spectate?TEXT("AI CARS   /   N"):TEXT("OPPONENTS   /   N"),11,Solo?MutedText:Lime,160,true);
-            Text(906,791,Solo?FString(TEXT("—")):FString::Printf(TEXT("%02d"),EffectiveAICount(M)),18,Solo?MutedText:Paper,65,true);
-            if (!Solo) { Arrow(850,791,-1); Arrow(962,791,1); }
-            Text(1092,759,TEXT("DIFFICULTY   /   H"),11,Solo?MutedText:Lime,164,true);
-            Text(1092,791,DiffText,17,Solo?MutedText:Paper,126,true);
-            if (!Solo) { Arrow(1022,791,-1); Arrow(1162,791,1); }
+            Text(906,759,M.RaceMode==ERaceMode::Spectate?TEXT("AI CARS"):TEXT("OPPONENTS"),11,Solo?MutedText:Lime,160,true);
+            Text(906,791,Solo?FString(TEXT("—")):FString::Printf(TEXT("%02d"),EffectiveAICount(M)),18,Solo?MutedText:(Focus==EFocus::AICount?Lime:Paper),65,true);
+            if (!Solo) { Arrow(850,791,-1,Focus==EFocus::AICount?Lime:Paper); Arrow(962,791,1,Focus==EFocus::AICount?Lime:Paper); }
+            Text(1092,759,TEXT("DIFFICULTY"),11,Solo?MutedText:Lime,164,true);
+            Text(1092,791,DiffText,17,Solo?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),126,true);
+            if (!Solo) { Arrow(1022,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1162,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
         }
         else
         {
+            if (Focus==EFocus::RaceMode)
+                GlassBox(66,735,538,82,RGB(0xdcff39,.08f),12,Lime);
+            if (Focus==EFocus::AICount && !Solo)
+                GlassBox(616,733,368,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::Difficulty && !Solo)
+                GlassBox(992,733,198,86,RGB(0xdcff39,.10f),12,Lime);
+
             const TCHAR* Modes[]={TEXT("Solo"),TEXT("Race vs AI"),TEXT("AI Spectator")};
             const TCHAR* Sub[]={TEXT("You only"),TEXT("You + AI"),TEXT("Watch AI only")};
             for (int I=0;I<3;++I)
             {
                 const bool On=I==int(M.RaceMode);
-                if (On) Box(72+I*174,741,170,70,Paper,10);
+                if (On)
+                {
+                    Box(72+I*174,741,170,70,Paper,10);
+                    if (Focus==EFocus::RaceMode) Box(82+I*174,741,150,4,Lime,2,1);
+                }
                 Text(157+I*174,767,Modes[I],15,On?Ink:Paper,156,true);
                 Text(157+I*174,791,Sub[I],10,On?RGB(0x475569):Mist,156,true);
             }
             Box(612,747,1,58,Rule);
-            Text(806,759,M.RaceMode==ERaceMode::Spectate?TEXT("AI CARS   /   N"):TEXT("OPPONENTS   /   N"),11,Solo?MutedText:Lime,210,true);
-            Text(806,791,Solo?FString(TEXT("—")):FString::Printf(TEXT("%02d"),EffectiveAICount(M)),20,Solo?MutedText:Paper,90,true);
-            if (!Solo) { Arrow(722,791,-1); Arrow(890,791,1); }
+            Text(806,759,M.RaceMode==ERaceMode::Spectate?TEXT("AI CARS"):TEXT("OPPONENTS"),11,Solo?MutedText:Lime,210,true);
+            Text(806,791,Solo?FString(TEXT("—")):FString::Printf(TEXT("%02d"),EffectiveAICount(M)),20,Solo?MutedText:(Focus==EFocus::AICount?Lime:Paper),90,true);
+            if (!Solo) { Arrow(722,791,-1,Focus==EFocus::AICount?Lime:Paper); Arrow(890,791,1,Focus==EFocus::AICount?Lime:Paper); }
             Box(988,747,1,58,Rule);
-            Text(1092,759,TEXT("DIFFICULTY   /   H"),11,Solo?MutedText:Lime,168,true);
-            Text(1092,791,DiffText,18,Solo?MutedText:Paper,136,true);
-            if (!Solo) { Arrow(1018,791,-1); Arrow(1166,791,1); }
+            Text(1092,759,TEXT("DIFFICULTY"),11,Solo?MutedText:Lime,168,true);
+            Text(1092,791,DiffText,18,Solo?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),136,true);
+            if (!Solo) { Arrow(1018,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1166,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
         }
     }
-    const bool Hot=!Home || Focus==EFocus::Start;
+    const bool Hot = (Focus==EFocus::Start);
     Box(1216,729,324,94,Hot?Lime:Paper,16);
-    Text(1244,776,Home?(M.RaceMode==ERaceMode::Spectate?TEXT("SPECTATE"):M.RaceMode==ERaceMode::Race?TEXT("START RACE"):TEXT("START DRIVE")):TEXT("CONFIRM"),21,Ink,223,false,"BoldItalic");
+    const TCHAR* ActionLabel = (Home || Focus==EFocus::Start)
+        ? (M.RaceMode==ERaceMode::Spectate?TEXT("SPECTATE"):M.RaceMode==ERaceMode::Race?TEXT("START RACE"):TEXT("START DRIVE"))
+        : TEXT("CONFIRM");
+    Text(1244,776,ActionLabel,21,Ink,223,false,"BoldItalic");
     Path({{1471,776},{1504,776}},Ink,3); Arrow(1502,776,1,Ink);
     GlassBox(60,840,1480,42,Glass,18);
     if (Home)
     {
-        Text(84,861,TEXT("L1 R1  Tabs     LS / D-PAD  Navigate     A  Select     Y / R  Mode     LT RT / N  Grid     H  Diff"),12,Focus==EFocus::Settings?Lime:Paper,848);
+        Text(84,861,TEXT("L1 R1  Tabs     LS / D-PAD  Navigate & Adjust     A  Select     Y  Mode     LT RT  Grid     RS  Orbit     START  Drive"),12,Paper,1160);
     }
     else if (Garage)
     {
-        Text(84,861,TEXT("L1 R1  Tabs     LT RT / Q E  Car     LS / D-PAD  Paint"),12,Paper,432);
+        Text(84,861,TEXT("L1 R1  Tabs     LS / D-PAD  Car & Paint     LT RT  Car     RS  Orbit"),12,Paper,436);
         GlassBox(530,846,190,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         Text(625,861,TEXT("TAB / X   Specs"),12,Car.bMenuDetails?Lime:Paper,170,true);
-        Text(740,861,TEXT("A  Confirm"),12,Mist,110);
+        Text(736,861,TEXT("A  Confirm     START  Drive"),12,Mist,240);
     }
     else
     {
         Text(84,861,Tracks().Num()>1
-            ? TEXT("L1 R1  Tabs     LT RT / Q E  Circuit     LS / D-PAD  Mode/Grid")
-            : TEXT("L1 R1  Tabs     LS / D-PAD  Mode/Grid     H  Diff"),12,Paper,432);
+            ? TEXT("L1 R1  Tabs     LS / D-PAD  Navigate     LT RT  Circuit")
+            : TEXT("L1 R1  Tabs     LS / D-PAD  Navigate"),12,Paper,436);
         GlassBox(530,846,210,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         Text(635,861,TEXT("TAB / X   Circuit Guide"),12,Car.bMenuDetails?Lime:Paper,190,true);
         GlassBox(752,846,136,30,RGB(0xffffff,.06f),15,Edge);
         Text(820,861,TEXT("Y / V   View"),12,Paper,120,true);
-        Text(904,861,TEXT("A  Confirm"),12,Mist,96);
+        Text(902,861,TEXT("A  Confirm   START  Drive"),12,Mist,210);
     }
     if (Home && Car.bMenuQuitConfirm)
     {
         GlassBox(1342,846,188,30,RGB(0x2a180d,.92f),15,Amber);
-        Text(1436,861,TEXT("A  Quit  ·  B  Cancel"),11,Amber,172,true);
+        Text(1436,861,TEXT("A  Confirm  ·  B  Cancel"),11,Amber,172,true);
     }
     else
     {
+        if (Home && Focus==EFocus::Quit)
+            GlassBox(1370,846,164,30,RGB(0xdcff39,.12f),15,Lime);
         Text(1390,861,Home?TEXT("ESC  /  B    Quit"):TEXT("ESC  /  B    Back"),12,Focus==EFocus::Quit?Lime:Paper,138);
     }
-    if (HasStatus(M)) Text(Track?1012:944,861,M.Status,12,Car.bMenuQuitConfirm?Amber:Lime,Track?356:386);
+    if (HasStatus(M) && !Car.bMenuQuitConfirm) Text(Track?1118:986,861,M.Status,12,Lime,Track?248:360);
     if (Car.bMenuDetails)
     {
         if (Garage)
@@ -257,6 +295,39 @@ void FPanel::Menu(const ATourDriver& Car) const
                 Text(300,RowY,Hl.Note,10,Mist,256);
             }
         }
+    }
+    if (Home && Car.bMenuQuitConfirm)
+    {
+        // Modal Quit Confirmation overlay (zero SBackgroundBlur; strictly preserves Wave B-1 <= 2 blur passes).
+        Box(0,0,1600,900,RGB(0x050a12,.64f),0,8);
+        GlassBox(540,320,520,256,RGB(0x09111c,.96f),18,RGB(0xffffff,.22f),9);
+        Box(576,348,32,3,Amber,2,10);
+        const FPanel Modal{Geo,List,Z+10};
+        Modal.Text(576,380,TEXT("QUIT UNREALTOUR?"),26,Paper,448,false,"BoldItalic");
+        Modal.Text(576,418,TEXT("Exit to desktop? Your menu selections are saved automatically."),13,Mist,448,false,"Regular");
+        Modal.Box(576,448,448,1,Rule);
+        const bool bQuitSel = Car.bMenuQuitConfirmSelectQuit;
+        if (!bQuitSel)
+        {
+            Modal.Box(576,476,210,54,Lime,12,0);
+            Modal.Text(681,503,TEXT("CANCEL"),16,Ink,190,true);
+        }
+        else
+        {
+            Modal.GlassBox(576,476,210,54,RGB(0xffffff,.06f),12,Edge,0);
+            Modal.Text(681,503,TEXT("CANCEL"),16,Paper,190,true);
+        }
+        if (bQuitSel)
+        {
+            Modal.Box(814,476,210,54,RGB(0xe84c52),12,0);
+            Modal.Text(919,503,TEXT("QUIT GAME"),16,Paper,190,true);
+        }
+        else
+        {
+            Modal.GlassBox(814,476,210,54,RGB(0xffffff,.06f),12,Edge,0);
+            Modal.Text(919,503,TEXT("QUIT GAME"),16,Mist,190,true);
+        }
+        Modal.Text(800,554,TEXT("LS / D-PAD  Choose     ·     A / ENTER  Confirm     ·     B / ESC  Cancel"),11,Mist,464,true);
     }
 }
 }

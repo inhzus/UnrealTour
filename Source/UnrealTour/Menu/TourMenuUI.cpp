@@ -60,24 +60,31 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
         Car->MenuAdjust(Delta);
     };
     using namespace TourMenu;
+    if (Car->bMenuQuitConfirm)
+    {
+        if (BoxName == TEXT("QuitConfirmCancel")) { Car->HandleQuitConfirmChoice(false); return true; }
+        if (BoxName == TEXT("QuitConfirmQuit")) { Car->HandleQuitConfirmChoice(true); return true; }
+        return false;
+    }
     const FString Action=BoxName.ToString();
     if (Action.StartsWith(TEXT("RaceMode")))
     {
+        Car->MenuSetFocus(EFocus::RaceMode);
         Car->MenuSetRaceMode(ERaceMode(FCString::Atoi(*Action.Mid(8))));
         return true;
     }
     if (Action.StartsWith(TEXT("VehicleCard")))
     {
         Select(EFocus::Vehicle,FCString::Atoi(*Action.Mid(11))-Car->Menu.Vehicle);
-        Car->MenuSetFocus(EFocus::Paint);
+        Car->MenuSetFocus(EFocus::Vehicle);
         return true;
     }
-    if (BoxName == TEXT("ModePrev")) { Car->MenuMoveRaceMode(-1); return true; }
-    if (BoxName == TEXT("ModeNext") || BoxName == TEXT("Mode")) { Car->MenuMoveRaceMode(1); return true; }
-    if (BoxName == TEXT("LessAI")) { Car->MenuMoveAICount(-1); return true; }
-    if (BoxName == TEXT("MoreAI")) { Car->MenuMoveAICount(1); return true; }
-    if (BoxName == TEXT("DiffPrev")) { Car->CycleMenuDifficulty(-1); return true; }
-    if (BoxName == TEXT("DiffNext") || BoxName == TEXT("Difficulty")) { Car->CycleMenuDifficulty(1); return true; }
+    if (BoxName == TEXT("ModePrev")) { Car->MenuSetFocus(EFocus::RaceMode); Car->MenuMoveRaceMode(-1); return true; }
+    if (BoxName == TEXT("ModeNext") || BoxName == TEXT("Mode")) { Car->MenuSetFocus(EFocus::RaceMode); Car->MenuMoveRaceMode(1); return true; }
+    if (BoxName == TEXT("LessAI")) { Car->MenuSetFocus(EFocus::AICount); Car->MenuMoveAICount(-1); return true; }
+    if (BoxName == TEXT("MoreAI")) { Car->MenuSetFocus(EFocus::AICount); Car->MenuMoveAICount(1); return true; }
+    if (BoxName == TEXT("DiffPrev")) { Car->MenuSetFocus(EFocus::Difficulty); Car->CycleMenuDifficulty(-1); return true; }
+    if (BoxName == TEXT("DiffNext") || BoxName == TEXT("Difficulty")) { Car->MenuSetFocus(EFocus::Difficulty); Car->CycleMenuDifficulty(1); return true; }
     if (BoxName == TEXT("Home")) { Car->FinishMenuPage(true); return true; }
     if (BoxName == TEXT("OpenVehicle") || BoxName == TEXT("OpenTrack")) Car->FinishMenuPage(true);
     if (BoxName == TEXT("OpenVehicle") || BoxName == TEXT("GarageCard"))
@@ -100,6 +107,7 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     {
         if (BoxName == TEXT("CycleView"))
         {
+            Car->MenuSetFocus(EFocus::MapView);
             Car->MenuSetMapView(EMapView(WrapIndex(int32(Car->Menu.MapView) + 1, int32(EMapView::Count))));
             return true;
         }
@@ -108,6 +116,7 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
             const FString Suffix = Action.Mid(4);
             if (!Suffix.IsEmpty() && Suffix.IsNumeric())
             {
+                Car->MenuSetFocus(EFocus::MapView);
                 Car->MenuSetMapView(EMapView(FCString::Atoi(*Suffix)));
                 return true;
             }

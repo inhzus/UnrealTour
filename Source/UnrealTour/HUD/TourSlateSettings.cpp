@@ -27,17 +27,38 @@ void FPanel::Settings(const ATourDriver& Car) const
     const auto& M=Car.SettingsMenu;
     const auto& Caps=Car.CachedUpscalingCaps;
     const bool IsCredits=M.Category==int(ECategory::Credits);
+    const bool bZoneCat = M.FocusZone==ESettingsFocusZone::CategoryBar;
+    const bool bZoneOpt = M.FocusZone==ESettingsFocusZone::Options;
+    const bool bZoneAct = M.FocusZone==ESettingsFocusZone::Actions;
     HeaderBar(3,Car.IsInMenu());
     GlassBox(60,130,1480,680,RGB(0x09111c,.76f),22);
     Text(100,187,TEXT("Settings"),38,Paper,430,false,"BoldItalic");
     if (!IsCredits)
     {
-        GlassBox(ResetBtn.X,ResetBtn.Y,ResetBtn.W,ResetBtn.H,RGB(0x0d1724,.82f),10,Edge);
-        Text(ResetBtn.X+ResetBtn.W*.5f,ResetBtn.Y+ResetBtn.H*.5f,TEXT("RESET DEFAULTS  (R)"),11,Mist,ResetBtn.W-16,true);
+        const bool bResetFocused = bZoneAct && M.ActionButton==ESettingsActionButton::ResetDefaults;
+        const bool bApplyFocused = bZoneAct && M.ActionButton==ESettingsActionButton::ApplyAndSave;
+        if (bResetFocused)
+        {
+            Box(ResetBtn.X,ResetBtn.Y,ResetBtn.W,ResetBtn.H,Lime,10);
+            Text(ResetBtn.X+ResetBtn.W*.5f,ResetBtn.Y+ResetBtn.H*.5f,TEXT("RESET DEFAULTS (X/R)"),11,Ink,ResetBtn.W-12,true);
+        }
+        else
+        {
+            GlassBox(ResetBtn.X,ResetBtn.Y,ResetBtn.W,ResetBtn.H,RGB(0x0d1724,.82f),10,Edge);
+            Text(ResetBtn.X+ResetBtn.W*.5f,ResetBtn.Y+ResetBtn.H*.5f,TEXT("RESET DEFAULTS (X/R)"),11,Mist,ResetBtn.W-12,true);
+        }
         if (M.bDirty)
         {
-            Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Lime,10);
-            Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,TEXT("APPLY & SAVE  (F)"),13,Ink,ApplyBtn.W-16,true);
+            if (bApplyFocused)
+            {
+                Box(ApplyBtn.X-3,ApplyBtn.Y-3,ApplyBtn.W+6,ApplyBtn.H+6,Lime,12);
+                Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Paper,10,1);
+            }
+            else
+            {
+                Box(ApplyBtn.X,ApplyBtn.Y,ApplyBtn.W,ApplyBtn.H,Lime,10);
+            }
+            Text(ApplyBtn.X+ApplyBtn.W*.5f,ApplyBtn.Y+ApplyBtn.H*.5f,TEXT("APPLY & SAVE (Y/F)"),13,Ink,ApplyBtn.W-12,true);
         }
         else
         {
@@ -46,15 +67,17 @@ void FPanel::Settings(const ATourDriver& Car) const
         }
     }
     Text(1445,186,FString::Printf(TEXT("%02d  /  %02d"),M.Category+1,CategoryCount),14,Lime,90,true);
-    GlassBox(70,246,32,24,RGB(0xffffff,.08f),6,Edge);
-    Text(86,258,TEXT("LT"),10,Mist,26,true);
+    GlassBox(70,246,32,24,RGB(0xffffff,.08f),6,bZoneCat?Lime:Edge);
+    Text(86,258,TEXT("LT"),10,bZoneCat?Lime:Mist,26,true);
     for (int I=0;I<CategoryCount;++I)
     {
+        if (I==M.Category && bZoneCat)
+            GlassBox(Categories[I]-106,232,212,50,RGB(0xdcff39,.12f),10,Lime);
         Text(Categories[I],258,FString::Printf(TEXT("%02d   %s"),I+1,*FString(CategoryName(ECategory(I))).ToUpper()),13,I==M.Category?Lime:Paper,212,true);
         if (I==M.Category) Box(Categories[I]-76,286,152,3,Lime);
     }
-    GlassBox(1498,246,32,24,RGB(0xffffff,.08f),6,Edge);
-    Text(1514,258,TEXT("RT"),10,Mist,26,true);
+    GlassBox(1498,246,32,24,RGB(0xffffff,.08f),6,bZoneCat?Lime:Edge);
+    Text(1514,258,TEXT("RT"),10,bZoneCat?Lime:Mist,26,true);
     Box(100,289,1400,1,Rule);
     if (IsCredits)
     {
@@ -116,14 +139,23 @@ void FPanel::Settings(const ATourDriver& Car) const
             const auto* D=FindOption(Id);
             if (!D) continue;
             const float Y=344+(I-First)*58;
-            const bool On=I==M.Selection;
+            const bool RowSel=I==M.Selection;
+            const bool On=RowSel && bZoneOpt;
             FString RowReason;
             const bool Avail=RowAvailable(Id,&RowReason);
-            if (On && Avail) Box(96,Y-26,840,52,Paper,10);
+            if (On && Avail)
+            {
+                Box(96,Y-26,840,52,Paper,10);
+                Box(96,Y-26,5,52,Lime,2,1);
+            }
             else if (On && !Avail)
             {
                 GlassBox(96,Y-26,840,52,RGB(0x182334,.94f),10,RGB(0xff9846,.45f));
                 Box(96,Y-26,4,52,Amber,2,1);
+            }
+            else if (RowSel)
+            {
+                GlassBox(96,Y-26,840,52,RGB(0xffffff,.05f),10,Edge);
             }
             else Box(112,Y+28,809,1,Rule);
             const C LabelCol=!Avail?(On?Mist:MutedText):(On?Ink:Paper);
@@ -135,8 +167,16 @@ void FPanel::Settings(const ATourDriver& Car) const
             }
             else
             {
+                if (D->Kind==EOptionKind::Slider && D->Max > D->Min)
+                {
+                    const double Frac = FMath::Clamp((NumericValue(M.Draft,Id) - D->Min) / (D->Max - D->Min), 0.0, 1.0);
+                    const float BarX = 636.f, BarY = Y + 14.f, BarW = 228.f, BarH = 3.f;
+                    Box(BarX,BarY,BarW,BarH,On?RGB(0x10161d,.20f):RGB(0xffffff,.16f),2,1);
+                    if (Frac > 0.001)
+                        Box(BarX,BarY,FMath::Max(4.f,float(BarW*Frac)),BarH,On?RGB(0x10161d,.85f):Lime,2,2);
+                }
                 Arrow(599,Y,-1,On?Ink:Paper); Arrow(900,Y,1,On?Ink:Paper);
-                Text(750,Y,RowValue(Id),15,On?Ink:Paper,251,true);
+                Text(750,D->Kind==EOptionKind::Slider?Y-2.f:Y,RowValue(Id),15,On?Ink:Paper,251,true);
             }
         }
         Box(980,323,1,445,Rule);
@@ -219,12 +259,21 @@ void FPanel::Settings(const ATourDriver& Car) const
     GlassBox(60,840,1480,42,Glass,18);
     const TCHAR* FooterHint = IsCredits
         ? (Car.IsInMenu()
-            ? TEXT("L1 R1  Tabs       LT RT / Q E  Category")
-            : TEXT("LT RT / Q E  Category"))
+            ? TEXT("L1 R1  Tabs       LT RT / LS  Category")
+            : TEXT("LT RT / LS  Category"))
         : (Car.IsInMenu()
-            ? TEXT("L1 R1  Tabs     LT RT / Q E  Category     LS / D-PAD  Select / Adjust     A  Toggle     X / R  Reset     Y / F  Save")
-            : TEXT("LT RT / Q E  Category     LS / D-PAD  Select / Adjust     A  Toggle     X / R  Reset     Y / F  Save"));
+            ? TEXT("L1 R1  Tabs     LT RT  Category     LS / D-PAD  Navigate & Adjust     A  Select     X / R  Reset     Y / F  Save")
+            : TEXT("LT RT  Category     LS / D-PAD  Navigate & Adjust     A  Select     X / R  Reset     Y / F  Save"));
     Text(88,861,FooterHint,12,Paper,1250);
-    Text(1380,861,TEXT("ESC  /  B    Back"),12,Paper,142);
+    const bool bBackFocused = bZoneAct && M.ActionButton==ESettingsActionButton::Back;
+    if (bBackFocused)
+    {
+        Box(1366,846,166,30,Lime,15);
+        Text(1449,861,TEXT("ESC / B  Back"),12,Ink,148,true);
+    }
+    else
+    {
+        Text(1380,861,TEXT("ESC  /  B    Back"),12,Paper,142);
+    }
 }
 }

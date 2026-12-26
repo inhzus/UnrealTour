@@ -408,7 +408,7 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
             if (PC->WasInputKeyJustPressed(EKeys::F1) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right))
                 CloseSettings();
             else
-                HandleSettingsInput(PC);
+                HandleSettingsInput(PC, Dt);
             bOutMenuBlocking = true;
             return false;
         }
@@ -429,7 +429,7 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         if (SettingsMenu.bOpen) CloseSettings();
         else OpenSettings();
     }
-    if (SettingsMenu.bOpen && !bToggleDirectSettings) HandleSettingsInput(PC);
+    if (SettingsMenu.bOpen && !bToggleDirectSettings) HandleSettingsInput(PC, Dt);
     const bool bMenuBlocking = SettingsMenu.bOpen || bSettingsWasOpen || bToggleDirectSettings;
     bOutMenuBlocking = bMenuBlocking;
 

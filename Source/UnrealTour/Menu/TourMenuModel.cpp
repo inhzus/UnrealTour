@@ -351,6 +351,9 @@ namespace TourMenu
             case EFocus::Track: return TEXT("Circuit");
             case EFocus::Variation: return TEXT("Layout");
             case EFocus::MapView: return TEXT("Map view");
+            case EFocus::RaceMode: return TEXT("Session mode");
+            case EFocus::AICount: return TEXT("Opponents");
+            case EFocus::Difficulty: return TEXT("Difficulty");
             case EFocus::Start: return TEXT("Start drive");
             case EFocus::Settings: return TEXT("Settings");
             case EFocus::Quit: return TEXT("Quit");
@@ -500,6 +503,14 @@ namespace TourMenu
             case EFocus::Track: MoveTrack(State, Delta); return true;
             case EFocus::Variation: MoveVariation(State, Delta); return true;
             case EFocus::MapView: MoveMapView(State, Delta); return true;
+            case EFocus::RaceMode: MoveRaceMode(State, Delta); return true;
+            case EFocus::AICount:
+                if (State.RaceMode != ERaceMode::Solo)
+                {
+                    MoveAICount(State, Delta);
+                    return true;
+                }
+                return false;
             default: return false;
         }
     }
@@ -513,6 +524,8 @@ namespace TourMenu
             case EFocus::Track:
             case EFocus::Variation:
             case EFocus::MapView:
+            case EFocus::RaceMode:
+            case EFocus::AICount:
                 AdjustFocus(State, 1);
                 return EMenuCommand::Changed;
             case EFocus::Start: return EMenuCommand::Start;

@@ -531,6 +531,7 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
     }
     if (!bParticipantCar)
     {
+        SetMenuSlateNavigationSuppressed(false);
         SetDrivePauseWorldState(false);
         PauseMenu.Close();
         DestroyGridParticipants();
@@ -667,7 +668,7 @@ void ATourDriver::Tick(float Dt)
     if (StartEv.Kind != TourStart::EStartEventKind::None)
         OnStartSequenceEvent(StartEv);
     if (RaceCars.Num() > 1) UpdateRaceSession(Dt);
-    if (SettingsStatusUntil > 0.f && Time > SettingsStatusUntil)
+    if (SettingsStatusUntil > 0.f && SettingsInputClock > double(SettingsStatusUntil))
     {
         SettingsStatus.Reset();
         SettingsStatusUntil = 0.f;

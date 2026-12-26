@@ -31,12 +31,6 @@ namespace TourUI
 {
 namespace
 {
-inline C ScaleAlpha(C Color, float Alpha)
-{
-    Color.A *= Alpha;
-    return Color;
-}
-
 inline float QuantizeBorderAlpha(float Alpha)
 {
     // Bound GlassBox static brush cache cardinality while preserving smooth fade-out.

@@ -4,12 +4,6 @@ namespace TourUI
 {
 namespace
 {
-C ScaleAlpha(C Color, float Alpha)
-{
-    Color.A *= FMath::Clamp(Alpha, 0.f, 1.f);
-    return Color;
-}
-
 C TireTempColor(double TempC, double OptLowC, double OptHighC)
 {
     if (TempC < OptLowC) return ScaleAlpha(Ice, 0.88f);

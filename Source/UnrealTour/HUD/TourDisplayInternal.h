@@ -17,6 +17,11 @@ inline C RGB(uint32 Hex,float A=1.f)
     Out.A=A;
     return Out;
 }
+inline C ScaleAlpha(C Color,float Alpha)
+{
+    Color.A*=FMath::Clamp(Alpha,0.f,1.f);
+    return Color;
+}
 inline const C Paper=RGB(0xffffff), Lime=RGB(0xdcff39), Ink=RGB(0x10161d), Mist=RGB(0xd1d9e2);
 inline const C Glass=RGB(0x0b121c,.84f), Rule=RGB(0xffffff,.22f), Edge=RGB(0xffffff,.16f), Amber=RGB(0xff9846);
 inline const C Ice=RGB(0x63d2ff), Crimson=RGB(0xff4d4f), Muted=RGB(0x64748b);

@@ -88,8 +88,11 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     // Descriptor schema and category counts (6 clean tabs: Assists & Physics, Driving & Camera,
     // Display & DLSS, Audio, Controls, Credits; redundant System action rows removed).
-    TestEqual(TEXT("Option count"),Options().Num(),44);
-    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),12);
+    TestEqual(TEXT("Default language is English"),D.Language,ETourLanguage::English);
+    TestEqual(TEXT("Option count"),Options().Num(),45);
+    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),13);
+    TestEqual(TEXT("Language is row 0 of first tab"),CategoryOptions(ECategory::PhysicsBrakes)[0],ESettingId::Language);
+    TestEqual(TEXT("Language choice count"),ChoiceKeys(ESettingId::Language).Num(),2);
     TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),7);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),5);
@@ -179,9 +182,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     FTourSettingsMenu Menu;
     Menu.Open(Edit);
     TestTrue(TEXT("Menu opens on Assists & Physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
-    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),12);
+    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),13);
     Menu.MoveSelection(99);
-    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,11);
+    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,12);
     Menu.MoveSelection(-99);
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
@@ -235,6 +238,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     // Persistence round-trip and deterministic output.
     FTourSettings Custom;
+    Custom.Language=ETourLanguage::SimplifiedChinese;
     Custom.PhysicsMode=EPhysicsMode::Compat;
     Custom.BrakeMode=TEXT("wet");
     Custom.bBrakeAssist=true;
@@ -264,6 +268,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     FString Content;
     TestTrue(TEXT("Saved settings file readable"),FFileHelper::LoadFileToString(Content,*Path));
     TestTrue(TEXT("File has sections and keys"),
+        Content.Contains(TEXT("[Interface]"))&&Content.Contains(TEXT("Language=zh-CN"))&&
         Content.Contains(TEXT("[Physics]"))&&Content.Contains(TEXT("GripScale=0.7500"))&&
         Content.Contains(TEXT("[Brakes]"))&&Content.Contains(TEXT("Assist=1")));
     TestTrue(TEXT("File has assists/display/upscaling/audio/controls sections"),
@@ -311,6 +316,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     // Validation clamps every range and normalises enum/choice fields.
     FTourSettings Bad2;
+    Bad2.Language=static_cast<ETourLanguage>(99);
     Bad2.BrakeMode=TEXT("nope");
     Bad2.GripScale=-2.; Bad2.TcLevel=9.; Bad2.EscLevel=-1.; Bad2.VectorLevel=2.;
     Bad2.FovOffsetDeg=100.; Bad2.HeightOffsetCm=-999.;
@@ -330,6 +336,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.SelectedTrack=TEXT("unknown-circuit");
     Validate(Bad2);
     TestTrue(TEXT("Validate normalises all fields"),
+        Bad2.Language==ETourLanguage::English&&
         Bad2.BrakeMode==TEXT("race")&&FMath::IsNearlyEqual(Bad2.GripScale,.6)&&
         FMath::IsNearlyEqual(Bad2.TcLevel,1.)&&FMath::IsNearlyEqual(Bad2.EscLevel,0.)&&
         FMath::IsNearlyEqual(Bad2.VectorLevel,1.)&&FMath::IsNearlyEqual(Bad2.FovOffsetDeg,18.)&&

@@ -134,13 +134,34 @@ namespace
             case 1:
                 if (!CheckText(TEXT("F1 opens the Settings menu without quitting"),
                     H.Car->SettingsMenu.bOpen && H.Car->SettingsMenu.Category==0 &&
+                    H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::Language &&
                     !IsEngineExitRequested())) return true;
                 if (!CheckLitView(TEXT("after F1 open"))) return true;
+                // Row 0 is Language: verify live hot-swap English -> Simplified Chinese -> English.
+                Tap(H, EKeys::Right, 11);
+                return false;
+            case 11:
+                if (!CheckText(TEXT("Right on Row 0 hot-swaps Language to Simplified Chinese immediately"),
+                    H.Car->SettingsMenu.Draft.Language==ETourLanguage::SimplifiedChinese &&
+                    TourLoc::IsChinese() && H.Car->SettingsMenu.bDirty)) return true;
+                Tap(H, EKeys::Left, 12);
+                return false;
+            case 12:
+                if (!CheckText(TEXT("Left on Row 0 hot-swaps Language back to English immediately"),
+                    H.Car->SettingsMenu.Draft.Language==ETourLanguage::English &&
+                    !TourLoc::IsChinese())) return true;
+                // Move down to Row 1 (Corner Brake Assist) for toggle/save/reset checks.
+                Tap(H, EKeys::Down, 13);
+                return false;
+            case 13:
+                if (!CheckText(TEXT("Down selects Row 1 (Corner Brake Assist)"),
+                    H.Car->SettingsMenu.Selection==1 &&
+                    H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::BrakeAssist)) return true;
                 Tap(H, EKeys::Right, 2);
                 return false;
             case 2:
                 if (!CheckText(TEXT("Right adjusts selected toggle and marks dirty"),
-                    H.Car->SettingsMenu.Selection==0 &&
+                    H.Car->SettingsMenu.Selection==1 &&
                     H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
                 // Cycle through all 6 categories with E and verify wrap back to 0.
@@ -243,18 +264,25 @@ namespace
                 Stage=104;
                 return false;
             case 104:
-                if (!CheckText(TEXT("Gamepad Left Stick Up returns Settings selection to row 0"),
-                    H.Car->SettingsMenu.Selection==0)) return true;
+                if (!CheckText(TEXT("Gamepad Left Stick Up returns Settings selection to row 0 (Language)"),
+                    H.Car->SettingsMenu.Selection==0 &&
+                    H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::Language)) return true;
                 SendViewportAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+                Tap(H, EKeys::Gamepad_DPad_Down, 105);
+                return false;
+            case 105:
+                if (!CheckText(TEXT("Gamepad D-pad Down selects Corner Brake Assist (row 1)"),
+                    H.Car->SettingsMenu.Selection==1 &&
+                    H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::BrakeAssist)) return true;
                 Tap(H, EKeys::Gamepad_DPad_Right, 10);
                 return false;
             case 10:
                 if (!CheckText(TEXT("Gamepad D-pad adjusts staged setting"),
                     H.Car->SettingsMenu.Draft.bBrakeAssist &&
                     H.Car->SettingsMenu.bDirty)) return true;
-                Tap(H, EKeys::Gamepad_FaceButton_Right, 11);
+                Tap(H, EKeys::Gamepad_FaceButton_Right, 110);
                 return false;
-            case 11:
+            case 110:
                 if (!CheckText(TEXT("Gamepad B closes Settings back to Pause Menu and discards unsaved edits"),
                     !H.Car->SettingsMenu.bOpen && H.Car->IsPauseMenuOpen() && !IsEngineExitRequested() &&
                     !H.Car->Settings.bBrakeAssist)) return true;
@@ -263,9 +291,9 @@ namespace
             case 111:
                 if (!CheckText(TEXT("Gamepad B closes Pause Menu cleanly"),
                     !H.Car->IsPauseMenuOpen() && !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
-                Tap(H, EKeys::F1, 12);
+                Tap(H, EKeys::F1, 120);
                 return false;
-            case 12:
+            case 120:
             {
                 if (!CheckText(TEXT("F1 re-opens Settings for DLSS/Upscaling UI check"),
                     H.Car->SettingsMenu.bOpen)) return true;
@@ -290,10 +318,10 @@ namespace
                     H.Car->Settings.Upscaler == TourSettings::EUpscaler::Native &&
                     H.Car->LastUpscalingApply.AppliedMode == TourSettings::EUpscaler::Native))
                     return true;
-                Tap(H, EKeys::Escape, 13);
+                Tap(H, EKeys::Escape, 130);
                 return false;
             }
-            case 13:
+            case 130:
                 if (!CheckText(TEXT("Escape closes Settings after Upscaling check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
                 if (!CheckLitView(TEXT("after F1+Upscaling+Escape"))) return true;

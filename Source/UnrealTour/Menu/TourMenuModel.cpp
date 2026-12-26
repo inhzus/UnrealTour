@@ -1,4 +1,5 @@
 #include "TourMenuModel.h"
+#include "TourLocalization.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
@@ -235,10 +236,10 @@ namespace TourMenu
     {
         switch (EMapView(WrapIndex(int32(View), int32(EMapView::Count))))
         {
-            case EMapView::Orbit: return TEXT("AERIAL");
-            case EMapView::TopDown: return TEXT("OVERVIEW");
-            case EMapView::Cinematic: return TEXT("TRACKSIDE");
-            default: return TEXT("AERIAL");
+            case EMapView::Orbit: return TourLoc::Pick(TEXT("AERIAL"), TEXT("\u822A\u62CD"));
+            case EMapView::TopDown: return TourLoc::Pick(TEXT("OVERVIEW"), TEXT("\u4FEF\u77B0"));
+            case EMapView::Cinematic: return TourLoc::Pick(TEXT("TRACKSIDE"), TEXT("\u8D5B\u9053\u8FB9"));
+            default: return TourLoc::Pick(TEXT("AERIAL"), TEXT("\u822A\u62CD"));
         }
     }
 
@@ -248,6 +249,24 @@ namespace TourMenu
             ? Track->CircuitId
             : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
         const int32 ViewIdx = WrapIndex(int32(View), int32(EMapView::Count));
+        if (TourLoc::IsChinese())
+        {
+            if (Id == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            {
+                static const TCHAR* SpaCaps[3] = {
+                    TEXT("Eau Rouge & Raidillon \u722C\u5761"),
+                    TEXT("\u65AF\u5E15\u8D5B\u9053\u5168\u666F"),
+                    TEXT("Pouhon \u53CC\u5F2F\u5FC3")
+                };
+                return SpaCaps[ViewIdx];
+            }
+            static const TCHAR* SilverCaps[3] = {
+                TEXT("\u6C49\u5BC6\u5C14\u987F\u76F4\u9053 \u00B7 The Wing"),
+                TEXT("\u94F6\u77F3 GP \u5168\u666F"),
+                TEXT("Maggotts & Becketts \u8FDE\u7EED\u5F2F")
+            };
+            return SilverCaps[ViewIdx];
+        }
         const TCHAR* RawCaption = TourTrackRegistry::ById(Id).ShowcaseCameras[ViewIdx].Caption;
         if (RawCaption && *RawCaption)
         {
@@ -303,10 +322,10 @@ namespace TourMenu
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return TEXT("Race vs AI");
-            case ERaceMode::Spectate: return TEXT("AI Spectator");
+            case ERaceMode::Race: return TourLoc::Pick(TEXT("Race vs AI"), TEXT("AI \u6BD4\u8D5B"));
+            case ERaceMode::Spectate: return TourLoc::Pick(TEXT("AI Spectator"), TEXT("\u89C2\u6218"));
             case ERaceMode::Solo:
-            default: return TEXT("Solo Practice");
+            default: return TourLoc::Pick(TEXT("Solo Practice"), TEXT("\u5355\u4EBA\u7EC3\u4E60"));
         }
     }
 
@@ -314,10 +333,16 @@ namespace TourMenu
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return TEXT("Drive against AI opponents with distinct driving styles on a staggered grid");
-            case ERaceMode::Spectate: return TEXT("Watch multiple AI drivers battle live with free camera and car switching");
+            case ERaceMode::Race: return TourLoc::Pick(
+                TEXT("Drive against AI opponents with distinct driving styles on a staggered grid"),
+                TEXT("\u4E0E\u4E0D\u540C\u98CE\u683C\u7684 AI \u5BF9\u624B\u540C\u573A\u53D1\u8F66\u7ADE\u901F"));
+            case ERaceMode::Spectate: return TourLoc::Pick(
+                TEXT("Watch multiple AI drivers battle live with free camera and car switching"),
+                TEXT("\u89C2\u770B\u591A\u8F86 AI \u8D5B\u8F66\u5B9E\u65F6\u7F20\u6597\uFF0C\u652F\u6301\u81EA\u7531\u5207\u8F66\u89C2\u6218"));
             case ERaceMode::Solo:
-            default: return TEXT("Open circuit session with a single player car and zero traffic");
+            default: return TourLoc::Pick(
+                TEXT("Open circuit session with a single player car and zero traffic"),
+                TEXT("\u5355\u4EBA\u81EA\u7531\u8D5B\u9053\u7EC3\u4E60\uFF0C\u65E0\u5176\u4ED6\u8F66\u8F86\u5E72\u6270"));
         }
     }
 
@@ -346,19 +371,135 @@ namespace TourMenu
     {
         switch (Focus)
         {
-            case EFocus::Vehicle: return TEXT("Vehicle");
-            case EFocus::Paint: return TEXT("Paint");
-            case EFocus::Track: return TEXT("Circuit");
-            case EFocus::Variation: return TEXT("Layout");
-            case EFocus::MapView: return TEXT("Map view");
-            case EFocus::RaceMode: return TEXT("Session mode");
-            case EFocus::AICount: return TEXT("Opponents");
-            case EFocus::Difficulty: return TEXT("Difficulty");
-            case EFocus::Start: return TEXT("Start drive");
-            case EFocus::Settings: return TEXT("Settings");
-            case EFocus::Quit: return TEXT("Quit");
+            case EFocus::Vehicle: return TourLoc::Pick(TEXT("Vehicle"), TEXT("\u8F66\u8F86"));
+            case EFocus::Paint: return TourLoc::Pick(TEXT("Paint"), TEXT("\u8F66\u6F06"));
+            case EFocus::Track: return TourLoc::Pick(TEXT("Circuit"), TEXT("\u8D5B\u9053"));
+            case EFocus::Variation: return TourLoc::Pick(TEXT("Layout"), TEXT("\u5E03\u5C40"));
+            case EFocus::MapView: return TourLoc::Pick(TEXT("Map view"), TEXT("\u8D5B\u9053\u89C6\u89D2"));
+            case EFocus::RaceMode: return TourLoc::Pick(TEXT("Session mode"), TEXT("\u8D5B\u4E8B\u6A21\u5F0F"));
+            case EFocus::AICount: return TourLoc::Pick(TEXT("Opponents"), TEXT("AI \u8F66\u624B"));
+            case EFocus::Difficulty: return TourLoc::Pick(TEXT("Difficulty"), TEXT("AI \u96BE\u5EA6"));
+            case EFocus::Start: return TourLoc::Pick(TEXT("Start drive"), TEXT("\u5F00\u59CB\u9A7E\u9A76"));
+            case EFocus::Settings: return TourLoc::Pick(TEXT("Settings"), TEXT("\u8BBE\u7F6E"));
+            case EFocus::Quit: return TourLoc::Pick(TEXT("Quit"), TEXT("\u9000\u51FA"));
             default: return TEXT("");
         }
+    }
+
+    FString LocalizedVehicleBannerTag(const FVehicleEntry& Vehicle)
+    {
+        if (!TourLoc::IsChinese()) return Vehicle.BannerTag;
+        if (Vehicle.BannerTag.Equals(TEXT("ELECTRIC"), ESearchCase::IgnoreCase))
+            return TEXT("EV \u7EAF\u7535");
+        return Vehicle.BannerTag; // Keep "GT3" authentic!
+    }
+
+    FString LocalizedVehicleDrivetrain(const FVehicleEntry& Vehicle)
+    {
+        if (!TourLoc::IsChinese()) return Vehicle.Drivetrain;
+        if (Vehicle.Id == TEXT("su7-ultra")) return TEXT("\u4E09\u7535\u673A AWD");
+        if (Vehicle.Id == TEXT("huracan-gt3")) return TEXT("5.2L V10 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
+        if (Vehicle.Id == TEXT("porsche-992-gt3-r")) return TEXT("4.2L Flat-6 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
+        return Vehicle.Drivetrain;
+    }
+
+    FString LocalizedPaintName(const FPaintVariant& Paint)
+    {
+        if (!TourLoc::IsChinese()) return Paint.Name;
+        if (Paint.Id == TEXT("lightning-yellow")) return TEXT("\u95EA\u7535\u9EC4");
+        if (Paint.Id == TEXT("space-silver")) return TEXT("\u592A\u7A7A\u94F6");
+        if (Paint.Id == TEXT("pearl-white")) return TEXT("\u73CD\u73E0\u767D");
+        if (Paint.Id == TEXT("obsidian-black")) return TEXT("\u66DC\u77F3\u9ED1");
+        if (Paint.Id == TEXT("ferrari-red")) return TEXT("\u6CD5\u62C9\u5229\u7EA2");
+        if (Paint.Id == TEXT("guards-red")) return TEXT("\u536B\u58EB\u7EA2");
+        if (Paint.Id == TEXT("shark-blue")) return TEXT("\u9CA8\u9C7C\u84DD");
+        if (Paint.Id == TEXT("racing-yellow")) return TEXT("\u7ADE\u901F\u9EC4");
+        if (Paint.Id == TEXT("gt-silver")) return TEXT("GT \u94F6");
+        if (Paint.Id == TEXT("carrara-white")) return TEXT("\u5361\u62C9\u62C9\u767D");
+        // Keep iconic racing liveries (Iron Dames #83, AO Racing #80 Rexy, Roxy #77 Pink)
+        // and authentic Italian factory paint names untouched.
+        return Paint.Name;
+    }
+
+    FString LocalizedTrackName(const FTrackEntry& Track)
+    {
+        if (!TourLoc::IsChinese()) return Track.Name;
+        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            return TEXT("\u65AF\u5E15\u8D5B\u9053");
+        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+            return TEXT("\u94F6\u77F3\u8D5B\u9053 GP");
+        return Track.Name;
+    }
+
+    FString LocalizedTrackCountry(const FTrackEntry& Track)
+    {
+        if (!TourLoc::IsChinese()) return Track.CountryTag;
+        if (Track.CountryTag.Equals(TEXT("UK"), ESearchCase::IgnoreCase)) return TEXT("\u82F1\u56FD");
+        if (Track.CountryTag.Equals(TEXT("BELGIUM"), ESearchCase::IgnoreCase)) return TEXT("\u6BD4\u5229\u65F6");
+        return Track.CountryTag;
+    }
+
+    FString LocalizedTrackLayoutTag(const FTrackEntry& Track)
+    {
+        if (!TourLoc::IsChinese()) return Track.LayoutTag;
+        if (Track.LayoutTag.Equals(TEXT("GRAND PRIX"), ESearchCase::IgnoreCase)) return TEXT("GP \u8D5B\u9053");
+        return Track.LayoutTag; // Keep "FIA 24H GP" authentic!
+    }
+
+    FString LocalizedTrackVariationName(const FTrackVariant& Var)
+    {
+        if (!TourLoc::IsChinese()) return Var.Name;
+        if (Var.Id == TEXT("gp-2024")) return TEXT("2024 \u5927\u5956\u8D5B\u5E03\u5C40");
+        if (Var.Id == TEXT("gp-24h")) return TEXT("FIA GT3 24 \u5C0F\u65F6\u5927\u5956\u8D5B\u5E03\u5C40");
+        return Var.Name;
+    }
+
+    FString LocalizedTrackDirection(const FTrackEntry& Track)
+    {
+        if (!TourLoc::IsChinese()) return Track.Direction;
+        if (Track.Direction.Equals(TEXT("Clockwise"), ESearchCase::IgnoreCase)) return TEXT("\u987A\u65F6\u9488");
+        return Track.Direction;
+    }
+
+    FString LocalizedTrackSummary(const FTrackEntry& Track)
+    {
+        if (!TourLoc::IsChinese()) return Track.CharacterSummary;
+        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            return TEXT("\u963F\u767B\u68EE\u6797\u8FC7\u5C71\u8F66\u8D5B\u9053 \u00B7 102.2 m \u6D77\u62D4\u843D\u5DEE \u00B7 \u9AD8\u901F\u722C\u5761");
+        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+            return TEXT("\u9AD8\u4E0B\u538B\u529B\u82F1\u56FD\u5927\u5956\u8D5B\u7ECF\u5178\u8D5B\u9053 \u00B7 \u9AD8\u901F\u6C14\u52A8\u5F2F \u00B7 \u8FDE\u7EED S \u5F2F");
+        return Track.CharacterSummary;
+    }
+
+    FString LocalizedCornerNote(const FTrackEntry& Track, int32 HighlightIndex)
+    {
+        if (!Track.Highlights.IsValidIndex(HighlightIndex)) return FString();
+        if (!TourLoc::IsChinese()) return Track.Highlights[HighlightIndex].Note;
+        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+        {
+            static const TCHAR* SpaNotes[6] = {
+                TEXT("245+ km/h \u8C37\u5E95\u538B\u7F29\u63A5 16.8% \u76F2\u9876\u722C\u5761"),
+                TEXT("\u5168\u6CB9\u95E8\u5C3E\u6D41\u5927\u76F4\u9053\uFF0C\u672B\u7AEF\u91CD\u5239\u8D85\u8F66\u70B9"),
+                TEXT("102.2 m \u6700\u9AD8\u70B9\u53F3\u5DE6\u53F3\u7EC4\u5408\u5F2F\u63A5 Malmedy"),
+                TEXT("\u9AD8\u901F\u4E0B\u5761\u53CC\u5F2F\u5FC3\u5DE6\u5F2F\uFF0C\u9700\u63D0\u524D\u5207\u5165"),
+                TEXT("\u5168\u6CB9\u95E8\u9AD8\u901F\u5DE6\u5F2F\uFF0C\u7559\u610F\u51FA\u5F2F\u5916\u4FA7\u8DEF\u80A9"),
+                TEXT("\u91CD\u5239\u5FAA\u8FF9\u5165\u5F2F\uFF0C\u63A5\u8D77\u7EC8\u70B9\u5927\u76F4\u9053")
+            };
+            if (HighlightIndex < 6) return SpaNotes[HighlightIndex];
+        }
+        else if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+        {
+            static const TCHAR* SilverNotes[6] = {
+                TEXT("\u9AD8\u901F\u53F3\u5DE6\u8FDE\u7EED\u5165\u5F2F\uFF0C\u4FDD\u6301\u5F2F\u5FC3\u901F\u5EA6"),
+                TEXT("\u5185\u573A\u6280\u672F\u7EC4\u5408\u5F2F\uFF0C\u8854\u63A5\u60E0\u7075\u987F\u76F4\u9053"),
+                TEXT("\u5E26\u5239\u5165\u5DE6\u5F2F\uFF0C\u8854\u63A5\u957F\u5F27\u5EA6\u53F3\u5F2F\u51FA\u5F2F"),
+                TEXT("250+ km/h \u9AD8\u901F\u6C14\u52A8\u53F3\u5F2F\uFF0C\u8003\u9A8C\u4E0B\u538B\u529B"),
+                TEXT("\u5FEB\u901F\u5DE6\u53F3\u8FDE\u7EED S \u5F2F\uFF0C\u91CD\u5728 Chapel \u51FA\u5F2F"),
+                TEXT("\u665A\u5239\u8F66\u9AD8\u901F\u53F3\u5F2F\uFF0C\u63A5\u7EC8\u70B9\u524D\u7EC4\u5408\u5F2F")
+            };
+            if (HighlightIndex < 6) return SilverNotes[HighlightIndex];
+        }
+        return Track.Highlights[HighlightIndex].Note;
     }
 
     int32 WrapIndex(int32 Value, int32 Count)

@@ -2,6 +2,7 @@
 
 #include "../TourMode.h"
 #include "../TourDisplay.h"
+#include "../Menu/TourLocalization.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Fonts/FontMeasure.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -79,7 +80,7 @@ inline C HudThermalColor(double TempC, double OptLowC = 75., double OptHighC = 1
 
 inline FString CleanValue(FString Text)
 {
-    return Text.Replace(TEXT(" (Default)"),TEXT(""));
+    return Text.Replace(TEXT(" (Default)"),TEXT("")).Replace(TEXT(" (\u9ED8\u8BA4)"),TEXT(""));
 }
 
 inline const TCHAR* PersonalityTag(TourDrive::EAIPersonality P)
@@ -487,7 +488,7 @@ struct FPanel
         auto MeasureLayout = [&](float TestEm, FSlateFontInfo& OutFont, float& OutDigitW, float& OutSpaceW, float& OutTotalW)
         {
             const float PtSize = FMath::Max(5.5f, TestEm * 0.625f);
-            OutFont = FCoreStyle::GetDefaultFontStyle(Face, PtSize);
+            OutFont = TourLoc::MakeSlateFont(PtSize, Face);
             OutDigitW = 0.f;
             OutSpaceW = FMath::Max(1.f, float(Measure->Measure(TEXT("A A"), OutFont).X - Measure->Measure(TEXT("AA"), OutFont).X));
             if (!bHasDigit)
@@ -606,7 +607,7 @@ struct FPanel
     {
         if (Value.IsEmpty()) return;
         const float PtSize=FMath::Max(5.5f,EmPx1080*0.625f);
-        FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle(Face,PtSize);
+        FSlateFontInfo Font=TourLoc::MakeSlateFont(PtSize,Face);
         if (FMath::Abs(TrackPx1080)>0.01f)
             Font.LetterSpacing=FMath::RoundToInt((TrackPx1080/FMath::Max(1.f,EmPx1080))*1000.f);
         if (bTabular)
@@ -647,7 +648,7 @@ struct FPanel
     void Text(float X,float Y,const FString& Value,int Size,C Color,float MaxW,bool Center=false,FName Face="Bold",bool bMonospaced=false) const
     {
         if (Value.IsEmpty()) return;
-        FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle(Face,Size);
+        FSlateFontInfo Font=TourLoc::MakeSlateFont(float(Size),Face);
         if (bMonospaced) Font.bForceMonospaced=true;
         FString Shown=Value;
         auto Extent=Measure->Measure(Shown,Font);

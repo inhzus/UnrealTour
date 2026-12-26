@@ -196,12 +196,16 @@ bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscal
     if (OutReason) OutReason->Reset();
     if (Id == ESettingId::VectorLevel && bIsGT3)
     {
-        if (OutReason) *OutReason = TEXT("N/A on FIA GT3 (RWD mechanical LSD — SU7 Ultra EV only)");
+        if (OutReason) *OutReason = TourLoc::Pick(
+            TEXT("N/A on FIA GT3 (RWD mechanical LSD \u2014 SU7 Ultra EV only)"),
+            TEXT("FIA GT3 \u4E0D\u9002\u7528\uFF08RWD \u673A\u68B0\u5DEE\u901F\u5668 \u2014 \u4EC5\u9650 SU7 Ultra EV\uFF09"));
         return false;
     }
     if (Id == ESettingId::TcCutLevel && !bIsGT3)
     {
-        if (OutReason) *OutReason = TEXT("N/A on SU7 Ultra (single-stage 15 ms EV eTCS — FIA GT3 only)");
+        if (OutReason) *OutReason = TourLoc::Pick(
+            TEXT("N/A on SU7 Ultra (single-stage 15 ms EV eTCS \u2014 FIA GT3 only)"),
+            TEXT("SU7 Ultra \u4E0D\u9002\u7528\uFF08\u5355\u7EA7 15 ms EV eTCS \u2014 \u4EC5\u9650 FIA GT3\uFF09"));
         return false;
     }
     return IsSettingAvailable(Id, Draft, Caps, OutReason);
@@ -234,7 +238,9 @@ bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscal
         }
         if (!IsDlssUpscaler(Draft.Upscaler))
         {
-            if (OutReason) *OutReason = TEXT("Requires a DLSS upscaler mode");
+            if (OutReason) *OutReason = TourLoc::Pick(
+                TEXT("Requires a DLSS upscaler mode"),
+                TEXT("\u9700\u8981\u5148\u542F\u7528 DLSS \u8D85\u5206\u6A21\u5F0F"));
             return false;
         }
         return true;
@@ -309,66 +315,116 @@ namespace
 
     const FChoiceSet& GetChoices(ESettingId Id)
     {
-        static const FChoiceSet AbsMode = MakeChoices(
+        static const FChoiceSet Language = MakeChoices(
+            {TEXT("en"), TEXT("zh-CN")},
+            {TEXT("English"), TEXT("\u7B80\u4F53\u4E2D\u6587")});
+        static const FChoiceSet AbsModeEn = MakeChoices(
             {TEXT("off"), TEXT("competition"), TEXT("weak"), TEXT("default"), TEXT("strong")},
-            {TEXT("Off"), TEXT("1 · Competition (Race)"), TEXT("2 · Weak (Sport)"),
-             TEXT("3 · Default (Balanced)"), TEXT("4 · Strong (Wet)")});
-        static const FChoiceSet Countersteer = MakeChoices(
+            {TEXT("Off"), TEXT("1 \u00B7 Competition (Race)"), TEXT("2 \u00B7 Weak (Sport)"),
+             TEXT("3 \u00B7 Default (Balanced)"), TEXT("4 \u00B7 Strong (Wet)")});
+        static const FChoiceSet AbsModeZh = MakeChoices(
+            {TEXT("off"), TEXT("competition"), TEXT("weak"), TEXT("default"), TEXT("strong")},
+            {TEXT("\u5173"), TEXT("1 \u00B7 \u7ADE\u8D5B (Race)"), TEXT("2 \u00B7 \u5F31 (Sport)"),
+             TEXT("3 \u00B7 \u6807\u51C6 (\u9ED8\u8BA4)"), TEXT("4 \u00B7 \u5F3A (\u96E8\u5730)")});
+        static const FChoiceSet CountersteerEn = MakeChoices(
             {TEXT("off"), TEXT("weak"), TEXT("strong")},
             {TEXT("OFF"), TEXT("WEAK"), TEXT("STRONG")});
-        static const FChoiceSet Camera = MakeChoices(
+        static const FChoiceSet CountersteerZh = MakeChoices(
+            {TEXT("off"), TEXT("weak"), TEXT("strong")},
+            {TEXT("\u5173"), TEXT("\u5F31"), TEXT("\u5F3A")});
+        static const FChoiceSet CameraEn = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
-        static const FChoiceSet PerfOverlay = MakeChoices(
+        static const FChoiceSet CameraZh = MakeChoices(
+            {TEXT("close"), TEXT("far"), TEXT("hood")},
+            {TEXT("\u8FD1\u666F\u8FFD\u5C3E (\u9ED8\u8BA4)"), TEXT("\u8FDC\u666F\u8FFD\u5C3E"), TEXT("\u673A\u76D6\u89C6\u89D2")});
+        static const FChoiceSet PerfOverlayEn = MakeChoices(
             {TEXT("off"), TEXT("compact"), TEXT("detailed")},
             {TEXT("Off"), TEXT("Compact (Default)"), TEXT("Detailed")});
-        static const FChoiceSet Window = MakeChoices(
+        static const FChoiceSet PerfOverlayZh = MakeChoices(
+            {TEXT("off"), TEXT("compact"), TEXT("detailed")},
+            {TEXT("\u5173"), TEXT("\u7CBE\u7B80 (\u9ED8\u8BA4)"), TEXT("\u8BE6\u7EC6")});
+        static const FChoiceSet WindowEn = MakeChoices(
             {TEXT("default"), TEXT("fullscreen"), TEXT("windowed")},
             {TEXT("Launch Default"), TEXT("Fullscreen"), TEXT("Windowed")});
-        static const FChoiceSet Resolution = MakeChoices(
+        static const FChoiceSet WindowZh = MakeChoices(
+            {TEXT("default"), TEXT("fullscreen"), TEXT("windowed")},
+            {TEXT("\u542F\u52A8\u9ED8\u8BA4"), TEXT("\u5168\u5C4F"), TEXT("\u7A97\u53E3\u5316")});
+        static const FChoiceSet ResolutionEn = MakeChoices(
             {TEXT("default"), TEXT("1280x720"), TEXT("1600x900"), TEXT("1920x1080"), TEXT("2560x1440"), TEXT("3840x2160")},
             {TEXT("Launch Default (Native)"), TEXT("1280 x 720"), TEXT("1600 x 900"), TEXT("1920 x 1080"),
              TEXT("2560 x 1440"), TEXT("3840 x 2160")});
-        static const FChoiceSet Fps = MakeChoices(
+        static const FChoiceSet ResolutionZh = MakeChoices(
+            {TEXT("default"), TEXT("1280x720"), TEXT("1600x900"), TEXT("1920x1080"), TEXT("2560x1440"), TEXT("3840x2160")},
+            {TEXT("\u542F\u52A8\u9ED8\u8BA4 (\u539F\u751F)"), TEXT("1280 x 720"), TEXT("1600 x 900"), TEXT("1920 x 1080"),
+             TEXT("2560 x 1440"), TEXT("3840 x 2160")});
+        static const FChoiceSet FpsEn = MakeChoices(
             {TEXT("30"), TEXT("60"), TEXT("120"), TEXT("144"), TEXT("240"), TEXT("0")},
             {TEXT("30"), TEXT("60"), TEXT("120 (Default)"), TEXT("144"), TEXT("240"), TEXT("Unlimited")});
-        static const FChoiceSet Quality = MakeChoices(
+        static const FChoiceSet FpsZh = MakeChoices(
+            {TEXT("30"), TEXT("60"), TEXT("120"), TEXT("144"), TEXT("240"), TEXT("0")},
+            {TEXT("30"), TEXT("60"), TEXT("120 (\u9ED8\u8BA4)"), TEXT("144"), TEXT("240"), TEXT("\u65E0\u9650\u5236")});
+        static const FChoiceSet QualityEn = MakeChoices(
             {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
             {TEXT("Engine Default"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic")});
-        static const FChoiceSet Upscaler = MakeChoices(
+        static const FChoiceSet QualityZh = MakeChoices(
+            {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
+            {TEXT("\u5F15\u64CE\u9ED8\u8BA4"), TEXT("\u4F4E"), TEXT("\u4E2D"), TEXT("\u9AD8"), TEXT("\u53F2\u8BD7"), TEXT("\u7535\u5F71\u7EA7")});
+        static const FChoiceSet UpscalerEn = MakeChoices(
             {TEXT("native"), TEXT("tsr_quality"), TEXT("tsr_balanced"),
              TEXT("dlss_quality"), TEXT("dlss_balanced"), TEXT("dlss_performance")},
             {TEXT("TSR Native (Default)"), TEXT("TSR Quality"), TEXT("TSR Balanced"),
              TEXT("DLSS Quality"), TEXT("DLSS Balanced"), TEXT("DLSS Performance")});
-        static const FChoiceSet FrameGen = MakeChoices(
+        static const FChoiceSet UpscalerZh = MakeChoices(
+            {TEXT("native"), TEXT("tsr_quality"), TEXT("tsr_balanced"),
+             TEXT("dlss_quality"), TEXT("dlss_balanced"), TEXT("dlss_performance")},
+            {TEXT("TSR \u539F\u751F (\u9ED8\u8BA4)"), TEXT("TSR \u8D28\u91CF"), TEXT("TSR \u5E73\u8861"),
+             TEXT("DLSS \u8D28\u91CF"), TEXT("DLSS \u5E73\u8861"), TEXT("DLSS \u6027\u80FD")});
+        static const FChoiceSet FrameGenEn = MakeChoices(
             {TEXT("0"), TEXT("2"), TEXT("3"), TEXT("4")},
             {TEXT("Off (Default)"), TEXT("2x"), TEXT("3x"), TEXT("4x")});
-        static const FChoiceSet AiDifficulty = MakeChoices(
+        static const FChoiceSet FrameGenZh = MakeChoices(
+            {TEXT("0"), TEXT("2"), TEXT("3"), TEXT("4")},
+            {TEXT("\u5173 (\u9ED8\u8BA4)"), TEXT("2x"), TEXT("3x"), TEXT("4x")});
+        static const FChoiceSet AiDifficultyEn = MakeChoices(
             {TEXT("low"), TEXT("medium"), TEXT("high")},
             {TEXT("Low"), TEXT("Medium (Default)"), TEXT("High")});
-        static const FChoiceSet AiCap = MakeChoices(
+        static const FChoiceSet AiDifficultyZh = MakeChoices(
+            {TEXT("low"), TEXT("medium"), TEXT("high")},
+            {TEXT("\u4F4E"), TEXT("\u4E2D (\u9ED8\u8BA4)"), TEXT("\u9AD8")});
+        static const FChoiceSet AiCapEn = MakeChoices(
             {TEXT("0"), TEXT("100"), TEXT("110"), TEXT("120"), TEXT("130"), TEXT("140"), TEXT("150"), TEXT("160"),
              TEXT("170"), TEXT("173")},
             {TEXT("Script Default"), TEXT("100 km/h"), TEXT("110 km/h"), TEXT("120 km/h"), TEXT("130 km/h"),
              TEXT("140 km/h"), TEXT("150 km/h"), TEXT("160 km/h"), TEXT("170 km/h"), TEXT("173 km/h")});
-        static const FChoiceSet WheelRotation = MakeChoices(
+        static const FChoiceSet AiCapZh = MakeChoices(
+            {TEXT("0"), TEXT("100"), TEXT("110"), TEXT("120"), TEXT("130"), TEXT("140"), TEXT("150"), TEXT("160"),
+             TEXT("170"), TEXT("173")},
+            {TEXT("\u9ED8\u8BA4\u65E0\u9650\u5236"), TEXT("100 km/h"), TEXT("110 km/h"), TEXT("120 km/h"), TEXT("130 km/h"),
+             TEXT("140 km/h"), TEXT("150 km/h"), TEXT("160 km/h"), TEXT("170 km/h"), TEXT("173 km/h")});
+        static const FChoiceSet WheelRotationEn = MakeChoices(
             {TEXT("360"), TEXT("540"), TEXT("720"), TEXT("900")},
             {TEXT("360 DEG"), TEXT("540 DEG (GT3 Default)"), TEXT("720 DEG"), TEXT("900 DEG")});
+        static const FChoiceSet WheelRotationZh = MakeChoices(
+            {TEXT("360"), TEXT("540"), TEXT("720"), TEXT("900")},
+            {TEXT("360 DEG"), TEXT("540 DEG (GT3 \u9ED8\u8BA4)"), TEXT("720 DEG"), TEXT("900 DEG")});
+        const bool bZh = TourLoc::IsChinese();
         switch (Id)
         {
-        case ESettingId::AbsMode: return AbsMode;
-        case ESettingId::CountersteerAssist: return Countersteer;
-        case ESettingId::CameraView: return Camera;
-        case ESettingId::PerfOverlay: return PerfOverlay;
-        case ESettingId::WindowMode: return Window;
-        case ESettingId::Resolution: return Resolution;
-        case ESettingId::FpsCap: return Fps;
-        case ESettingId::Quality: return Quality;
-        case ESettingId::Upscaler: return Upscaler;
-        case ESettingId::FrameGeneration: return FrameGen;
-        case ESettingId::AiDifficulty: return AiDifficulty;
-        case ESettingId::AiSpeedCap: return AiCap;
-        case ESettingId::WheelRotationDeg: return WheelRotation;
+        case ESettingId::Language: return Language;
+        case ESettingId::AbsMode: return bZh ? AbsModeZh : AbsModeEn;
+        case ESettingId::CountersteerAssist: return bZh ? CountersteerZh : CountersteerEn;
+        case ESettingId::CameraView: return bZh ? CameraZh : CameraEn;
+        case ESettingId::PerfOverlay: return bZh ? PerfOverlayZh : PerfOverlayEn;
+        case ESettingId::WindowMode: return bZh ? WindowZh : WindowEn;
+        case ESettingId::Resolution: return bZh ? ResolutionZh : ResolutionEn;
+        case ESettingId::FpsCap: return bZh ? FpsZh : FpsEn;
+        case ESettingId::Quality: return bZh ? QualityZh : QualityEn;
+        case ESettingId::Upscaler: return bZh ? UpscalerZh : UpscalerEn;
+        case ESettingId::FrameGeneration: return bZh ? FrameGenZh : FrameGenEn;
+        case ESettingId::AiDifficulty: return bZh ? AiDifficultyZh : AiDifficultyEn;
+        case ESettingId::AiSpeedCap: return bZh ? AiCapZh : AiCapEn;
+        case ESettingId::WheelRotationDeg: return bZh ? WheelRotationZh : WheelRotationEn;
         default: break;
         }
         static const FChoiceSet Empty;
@@ -550,6 +606,7 @@ namespace
         if (GetDoubleField(S, Id, Value)) return FString::Printf(TEXT("%.4f"), Value);
         switch (Id)
         {
+        case ESettingId::Language: return TourLoc::LanguageKey(S.Language);
         case ESettingId::AbsMode: return S.AbsMode;
         case ESettingId::CountersteerAssist: return CountersteerAssistKey(S.CountersteerAssist);
         case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
@@ -586,6 +643,13 @@ namespace
         const FString Lower = LowerTrim(Raw);
         switch (Id)
         {
+        case ESettingId::Language:
+        {
+            ETourLanguage Parsed = ETourLanguage::English;
+            if (!TourLoc::TryParseLanguage(Raw, Parsed)) return false;
+            S.Language = Parsed;
+            return true;
+        }
         case ESettingId::AbsMode:
         {
             if (Lower == TEXT("off") || Lower == TEXT("0"))
@@ -704,7 +768,7 @@ namespace
     const TCHAR* const* SectionOrder(int32& OutCount)
     {
         static const TCHAR* const Sections[] = {
-            TEXT("Physics"), TEXT("Brakes"), TEXT("Assists"), TEXT("Driving"), TEXT("AI"),
+            TEXT("Interface"), TEXT("Physics"), TEXT("Brakes"), TEXT("Assists"), TEXT("Driving"), TEXT("AI"),
             TEXT("Camera"), TEXT("Display"), TEXT("Upscaling"), TEXT("Audio"), TEXT("Controls")
         };
         OutCount = UE_ARRAY_COUNT(Sections);
@@ -736,6 +800,8 @@ namespace
 const TArray<FOptionDef>& Options()
 {
     static const TArray<FOptionDef> Table = {
+        {ESettingId::Language, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Language / \u8BED\u8A00"), TEXT("Interface"), TEXT("Language"),
+            TEXT("Switch interface display language (English / \u7B80\u4F53\u4E2D\u6587). Applies live immediately with zero restart.")},
         {ESettingId::BrakeAssist, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Corner Brake Assist"), TEXT("Brakes"), TEXT("Assist"),
             TEXT("Optional proportional corner-entry brake aid modulating brake pressure to match corner target speed; off by default (-TourBrakeAssist overrides).")},
         {ESettingId::GripScale, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Grip Level"), TEXT("Physics"), TEXT("GripScale"),
@@ -852,16 +918,140 @@ const FOptionDef* FindOption(ESettingId Id)
     return nullptr;
 }
 
+const TCHAR* OptionLabel(ESettingId Id)
+{
+    if (!TourLoc::IsChinese())
+    {
+        const FOptionDef* Def = FindOption(Id);
+        return Def ? Def->Label : TEXT("");
+    }
+    switch (Id)
+    {
+    case ESettingId::Language: return TEXT("\u8BED\u8A00 / Language");
+    case ESettingId::BrakeAssist: return TEXT("\u5165\u5F2F\u5239\u8F66\u8F85\u52A9");
+    case ESettingId::GripScale: return TEXT("\u8F6E\u80CE\u6293\u5730\u529B");
+    case ESettingId::Abs: return TEXT("ABS \u9632\u62B1\u6B7B");
+    case ESettingId::AbsMode: return TEXT("ABS \u6863\u4F4D");
+    case ESettingId::Ebd: return TEXT("EBD \u5236\u52A8\u529B\u5206\u914D");
+    case ESettingId::TcLevel: return TEXT("\u7275\u5F15\u529B\u63A7\u5236 (TC)");
+    case ESettingId::TcCutLevel: return TEXT("TC2 \u65AD\u706B\u5F3A\u5EA6 (GT3)");
+    case ESettingId::EscLevel: return TEXT("ESC \u8F66\u8EAB\u7A33\u5B9A\u63A7\u5236");
+    case ESettingId::CountersteerAssist: return TEXT("\u53CD\u6253\u8F85\u52A9");
+    case ESettingId::VectorLevel: return TEXT("TV \u626D\u77E9\u77E2\u91CF\u5206\u914D");
+    case ESettingId::LaunchControl: return TEXT("\u8D77\u6B65\u63A7\u5236 (LC)");
+    case ESettingId::ManualShiftMode: return TEXT("\u53D8\u901F\u7BB1\u6A21\u5F0F");
+    case ESettingId::CameraView: return TEXT("\u9A7E\u9A76\u89C6\u89D2");
+    case ESettingId::FovOffset: return TEXT("FOV \u89C6\u91CE\u504F\u79FB");
+    case ESettingId::HeightOffset: return TEXT("\u89C6\u89D2\u9AD8\u5EA6\u504F\u79FB");
+    case ESettingId::Hud: return TEXT("\u663E\u793A\u9A7E\u9A76 HUD");
+    case ESettingId::CornerAdvice: return TEXT("\u5165\u5F2F\u5239\u8F66\u63D0\u793A");
+    case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u96BE\u5EA6");
+    case ESettingId::AiSpeedCap: return TEXT("AI \u901F\u5EA6\u4E0A\u9650");
+    case ESettingId::WindowMode: return TEXT("\u7A97\u53E3\u6A21\u5F0F");
+    case ESettingId::Resolution: return TEXT("\u5206\u8FA8\u7387");
+    case ESettingId::VSync: return TEXT("\u5782\u76F4\u540C\u6B65 (VSync)");
+    case ESettingId::FpsCap: return TEXT("\u5E27\u7387\u4E0A\u9650 (FPS)");
+    case ESettingId::PerfOverlay: return TEXT("\u6027\u80FD\u76D1\u63A7\u9762\u677F");
+    case ESettingId::Quality: return TEXT("\u753B\u8D28\u9884\u8BBE");
+    case ESettingId::Reflections: return TEXT("Lumen \u5149\u8FFD\u53CD\u5C04");
+    case ESettingId::Clouds: return TEXT("\u4F53\u79EF\u4E91");
+    case ESettingId::Upscaler: return TEXT("\u8D85\u5206\u6A21\u5F0F");
+    case ESettingId::Reflex: return TEXT("NVIDIA Reflex \u4F4E\u5EF6\u8FDF");
+    case ESettingId::RayReconstruction: return TEXT("DLSS \u5149\u7EBF\u91CD\u5EFA (RR)");
+    case ESettingId::FrameGeneration: return TEXT("DLSS \u5E27\u751F\u6210 (FG)");
+    case ESettingId::AudioMaster: return TEXT("\u4E3B\u97F3\u91CF");
+    case ESettingId::AudioEngine: return TEXT("\u5F15\u64CE\u58F0\u6D6A\u97F3\u91CF");
+    case ESettingId::AudioRivals: return TEXT("\u5BF9\u624B\u8F66\u8F86\u97F3\u91CF");
+    case ESettingId::AudioTires: return TEXT("\u8F6E\u80CE\u4E0E\u8DEF\u9762\u97F3\u91CF");
+    case ESettingId::AudioWind: return TEXT("\u98CE\u566A\u97F3\u91CF");
+    case ESettingId::SteeringSensitivity: return TEXT("\u8F6C\u5411\u7075\u654F\u5EA6");
+    case ESettingId::SteeringCurve: return TEXT("\u8F6C\u5411\u7EBF\u6027\u66F2\u7EBF");
+    case ESettingId::SteeringDeadzone: return TEXT("\u8F6C\u5411\u6B7B\u533A");
+    case ESettingId::GamepadHaptics: return TEXT("\u624B\u67C4\u9707\u52A8\u53CD\u9988");
+    case ESettingId::FfbGain: return TEXT("FFB \u529B\u56DE\u9988\u5F3A\u5EA6");
+    case ESettingId::FfbDamping: return TEXT("FFB \u963B\u5C3C");
+    case ESettingId::FfbInvert: return TEXT("\u53CD\u8F6C FFB \u65B9\u5411");
+    case ESettingId::WheelRotationDeg: return TEXT("\u65B9\u5411\u76D8\u8F6C\u89D2");
+    default:
+    {
+        const FOptionDef* Def = FindOption(Id);
+        return Def ? Def->Label : TEXT("");
+    }
+    }
+}
+
+const TCHAR* OptionDescription(ESettingId Id)
+{
+    if (!TourLoc::IsChinese())
+    {
+        const FOptionDef* Def = FindOption(Id);
+        return Def ? Def->Description : TEXT("");
+    }
+    switch (Id)
+    {
+    case ESettingId::Language: return TEXT("\u5207\u6362\u754C\u9762\u663E\u793A\u8BED\u8A00\uFF08English / \u7B80\u4F53\u4E2D\u6587\uFF09\uFF0C\u5207\u6362\u540E\u5373\u65F6\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u542F\u3002");
+    case ESettingId::BrakeAssist: return TEXT("\u5165\u5F2F\u65F6\u6309\u76EE\u6807\u5165\u5F2F\u901F\u5EA6\u81EA\u52A8\u8F85\u52A9\u8C03\u8282\u5239\u8F66\u529B\u5EA6\uFF1B\u9ED8\u8BA4\u5173\u95ED\u3002");
+    case ESettingId::GripScale: return TEXT("\u8C03\u6574\u7269\u7406\u3001\u8DEF\u7EBF\u89C4\u5212\u4E0E\u5239\u8F66\u63D0\u793A\u5171\u7528\u7684\u8F6E\u80CE\u6293\u5730\u529B\u500D\u7387\uFF0860%\u2013100%\uFF09\u3002");
+    case ESettingId::Abs: return TEXT("\u72EC\u7ACB\u56DB\u8F6E\u6ED1\u79FB\u7387\u9632\u62B1\u6B7B\u63A7\u5236\uFF0C\u9632\u6B62\u91CD\u5239\u9501\u6B7B\u3002");
+    case ESettingId::AbsMode: return TEXT("\u5206\u6863\u8D5B\u8F66 ABS \u6807\u5B9A\uFF1A\u5173\u30011 \u7ADE\u8D5B (Race)\u30012 \u5F31 (Sport)\u30013 \u6807\u51C6\u30014 \u5F3A (\u96E8\u5730)\u3002");
+    case ESettingId::Ebd: return TEXT("\u6839\u636E\u5404\u8F6E\u5B9E\u65F6\u8F7D\u8377\u4E0E\u6293\u5730\u529B\u52A8\u6001\u5206\u914D\u524D\u540E\u5236\u52A8\u529B\u6BD4\u4F8B\u3002");
+    case ESettingId::TcLevel: return TEXT("GT3 \u4E3A TC1 \u6ED1\u79FB/\u6A2A\u6446\u89E6\u53D1\u9608\u503C\uFF0CSU7 Ultra \u4E3A 15 ms \u7EAF\u7535 eTCS \u5F3A\u5EA6\uFF080% \u5173\u95ED\uFF0C\u9ED8\u8BA4 25%\uFF09\u3002");
+    case ESettingId::TcCutLevel: return TEXT("FIA GT3 \u5728 TC1 \u89E6\u53D1\u65F6\u7684 20 ms \u65AD\u706B\u5E72\u9884\u5F3A\u5EA6\uFF08\u9ED8\u8BA4 50%\uFF0CSU7 EV \u4E0D\u9002\u7528\uFF09\u3002");
+    case ESettingId::EscLevel: return TEXT("\u8F66\u8EAB\u7A33\u5B9A\u63A7\u5236\u6A2A\u6446\u4FEE\u6B63\u4E0E\u5DEE\u52A8\u5236\u52A8\u5F3A\u5EA6\uFF08GT3 \u9ED8\u8BA4 0%\uFF0CSU7 \u9ED8\u8BA4 35%\uFF09\u3002");
+    case ESettingId::CountersteerAssist: return TEXT("\u624B\u67C4/\u952E\u76D8\u8F66\u5C3E\u7529\u5C3E\u65F6\u7684\u53CD\u6253\u4FEE\u6B63\u8F85\u52A9\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002\u4F7F\u7528 DirectInput8 \u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u65C1\u8DEF\u3002");
+    case ESettingId::VectorLevel: return TEXT("\u540E\u8F74\u53CC\u7535\u673A\u72EC\u7ACB\u7535\u63A7\u626D\u77E9\u77E2\u91CF\u5206\u914D\uFF08\u4EC5\u9650 SU7 Ultra EV\uFF0CFIA GT3 \u4E0D\u9002\u7528\uFF09\u3002");
+    case ESettingId::LaunchControl: return TEXT("\u9759\u6B62\u5168\u6CB9\u95E8\u8D77\u6B65\u626D\u77E9\u722C\u5761\u4E0E\u9632\u6253\u6ED1\u9650\u5236\uFF08\u9ED8\u8BA4\u5F00\u542F\uFF09\u3002");
+    case ESettingId::ManualShiftMode: return TEXT("\u5E8F\u5217\u5F0F\u53D8\u901F\u7BB1\u6362\u6321\u65B9\u5F0F\uFF1A\u81EA\u52A8\uFF08ECU \u81EA\u52A8\u6362\u6321\uFF0C\u652F\u6301\u62E8\u7247\u4FDD\u6301\uFF09\u6216\u624B\u52A8\uFF08\u7EAF\u62E8\u7247\u63A7\u5236\uFF09\u3002");
+    case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u6216\u673A\u76D6\u89C6\u89D2\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u5207\u6362\uFF09\u3002");
+    case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
+    case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
+    case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
+    case ESettingId::CornerAdvice: return TEXT("\u663E\u793A\u5165\u5F2F\u5239\u8F66\u70B9\u4E0E\u6863\u4F4D\u53C2\u8003\u63D0\u793A\uFF08\u9A7E\u9A76\u4E2D\u6309 B \u5207\u6362\uFF09\u3002");
+    case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u7ADE\u6280\u6C34\u5E73\uFF1A\u4F4E\uFF08\u7A33\u5065\uFF09\u3001\u4E2D\uFF08\u6807\u51C6\u8D70\u7EBF\uFF09\u3001\u9AD8\uFF08\u6781\u9650\u5FAA\u8FF9\u5239\u8F66\u4E0E\u538B\u8DEF\u80A9\uFF09\u3002");
+    case ESettingId::AiSpeedCap: return TEXT("\u4EA4\u4E92\u5F0F AI \u7684\u6700\u9AD8\u9650\u901F\uFF1B\u9ED8\u8BA4\u65E0\u9650\u5236\u3002");
+    case ESettingId::WindowMode: return TEXT("\u9009\u62E9\u542F\u52A8\u9ED8\u8BA4\u3001\u5168\u5C4F\u6216\u7A97\u53E3\u5316\u663E\u793A\u6A21\u5F0F\uFF08\u901A\u8FC7 r.SetRes \u5373\u65F6\u751F\u6548\uFF09\u3002");
+    case ESettingId::Resolution: return TEXT("\u8BBE\u7F6E\u6E32\u67D3\u5206\u8FA8\u7387\uFF1B\u542F\u52A8\u9ED8\u8BA4\u4FDD\u6301\u539F\u751F\u663E\u793A\u5668\u5C3A\u5BF8\u3002");
+    case ESettingId::VSync: return TEXT("\u5F00\u542F\u6216\u5173\u95ED\u5782\u76F4\u540C\u6B65\uFF08r.VSync\uFF09\u3002");
+    case ESettingId::FpsCap: return TEXT("\u8BBE\u7F6E\u5F15\u64CE\u5E27\u7387\u4E0A\u9650 t.MaxFPS\uFF08\u9ED8\u8BA4 120 FPS\uFF09\u3002");
+    case ESettingId::PerfOverlay: return TEXT("\u5DE6\u4E0A\u89D2\u5B9E\u65F6\u6027\u80FD\u76D1\u63A7\uFF08FPS\u30011% Low\u3001\u5E27\u65F6\u95F4\u3001GPU \u8D1F\u8F7D\u4E0E\u663E\u5B58\uFF09\uFF0C\u9A7E\u9A76\u4E2D\u6309 F3 \u5207\u6362\u3002");
+    case ESettingId::Quality: return TEXT("\u5F15\u64CE\u53EF\u6269\u5C55\u753B\u8D28\u9884\u8BBE\uFF08\u4F4E\u81F3\u7535\u5F71\u7EA7\uFF09\uFF1B\u5F15\u64CE\u9ED8\u8BA4\u4FDD\u6301\u542F\u52A8\u914D\u7F6E\u3002");
+    case ESettingId::Reflections: return TEXT("\u5F00\u542F\u6216\u5173\u95ED Lumen \u786C\u4EF6\u5149\u8FFD/SSR \u53CD\u5C04\uFF08r.Lumen.Reflections.Allow\uFF09\u3002");
+    case ESettingId::Clouds: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u4F53\u79EF\u4E91\u5C42\uFF0C\u5173\u95ED\u53EF\u6362\u53D6\u66F4\u9AD8\u5E27\u7387\u3002");
+    case ESettingId::Upscaler: return TEXT("\u9009\u62E9 TSR \u6216 NVIDIA DLSS 4.5 \u8D85\u5206\u6A21\u5F0F\uFF08\u8D28\u91CF 67%\u3001\u5E73\u8861 58%\u3001\u6027\u80FD 50%\uFF09\uFF1B\u4E0D\u652F\u6301 DLSS \u65F6\u81EA\u52A8\u56DE\u9000 TSR\u3002");
+    case ESettingId::Reflex: return TEXT("NVIDIA Streamline Reflex \u4F4E\u5EF6\u8FDF\u540C\u6B65\uFF08\u5F00\u542F DLSS \u5E27\u751F\u6210\u7684\u524D\u63D0\uFF0C\u5373\u65F6\u751F\u6548\uFF09\u3002");
+    case ESettingId::RayReconstruction: return TEXT("NVIDIA DLSS-RR \u5149\u7EBF\u91CD\u5EFA\u964D\u566A\uFF0C\u63D0\u5347 Lumen \u5149\u8FFD\u53CD\u5C04\u6E05\u6670\u5EA6\uFF08\u9700\u5F00\u542F DLSS \u4E0E\u786C\u4EF6\u5149\u8FFD\uFF09\u3002");
+    case ESettingId::FrameGeneration: return TEXT("NVIDIA DLSS \u591A\u5E27\u751F\u6210\uFF08\u5173\u30012x\u30013x\u30014x\uFF09\uFF0C\u5F00\u542F\u540E\u81EA\u52A8\u542F\u7528 NVIDIA Reflex\u3002");
+    case ESettingId::AudioMaster: return TEXT("\u6240\u6709\u9A7E\u9A76\u97F3\u9891\u7684\u4E3B\u8F93\u51FA\u97F3\u91CF\uFF080% \u4E3A\u9759\u97F3\uFF09\u3002");
+    case ESettingId::AudioEngine: return TEXT("\u73A9\u5BB6\u8F66\u8F86\u5F15\u64CE\u3001\u6392\u6C14\u3001\u8FDB\u6C14\u4E0E\u4F20\u52A8\u7CFB\u7EDF\u58F0\u6D6A\u97F3\u91CF\u3002");
+    case ESettingId::AudioRivals: return TEXT("\u5468\u56F4\u5BF9\u624B\u8F66\u8F86\u5F15\u64CE\u3001\u6392\u6C14\u4E0E\u7A7A\u95F4\u5B9A\u4F4D\u6DF7\u97F3\u97F3\u91CF\u3002");
+    case ESettingId::AudioTires: return TEXT("\u8F6E\u80CE\u6ED1\u79FB\u3001\u8DEF\u9762\u8D28\u611F\u3001\u8DEF\u80A9\u3001\u7802\u77F3\u533A\u4E0E\u5239\u8F66\u58F0\u6548\u97F3\u91CF\u3002");
+    case ESettingId::AudioWind: return TEXT("\u9AD8\u901F\u6C14\u52A8\u98CE\u566A\u97F3\u6548\u97F3\u91CF\u3002");
+    case ESettingId::SteeringSensitivity: return TEXT("\u624B\u67C4\u6447\u6746\u4E0E\u952E\u76D8\u624B\u52A8\u8F6C\u5411\u5E45\u5EA6\u500D\u7387\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
+    case ESettingId::SteeringCurve: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u975E\u7EBF\u6027\u66F2\u7EBF\u6307\u6570\uFF08\u9ED8\u8BA4 1.00\uFF0C\u8D8A\u4F4E\u54CD\u5E94\u8D8A\u7075\u654F\uFF09\u3002");
+    case ESettingId::SteeringDeadzone: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u4E2D\u5FC3\u6B7B\u533A\u6BD4\u4F8B\uFF08\u9ED8\u8BA4 11%\uFF09\u3002");
+    case ESettingId::GamepadHaptics: return TEXT("\u8DEF\u80A9\u3001\u8F6E\u80CE\u6ED1\u79FB\u6781\u9650\u3001ABS \u8109\u52A8\u3001TC \u4E0E\u78B0\u649E\u7684\u53CC\u9A6C\u8FBE\u624B\u67C4\u9707\u52A8\u53CD\u9988\u3002");
+    case ESettingId::FfbGain: return TEXT("\u624B\u67C4\u9707\u52A8\u4E0E DirectInput8 \u65B9\u5411\u76D8\u7684\u4E3B\u529B\u56DE\u9988\u5F3A\u5EA6\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
+    case ESettingId::FfbDamping: return TEXT("400 Hz \u672C\u5730\u65B9\u5411\u76D8\u89D2\u901F\u5EA6\u963B\u5C3C\uFF0C\u6291\u5236\u76F4\u9A71\u65B9\u5411\u76D8\u9AD8\u901F\u632F\u8361\uFF08\u9ED8\u8BA4 15%\uFF09\u3002");
+    case ESettingId::FfbInvert: return TEXT("\u53CD\u8F6C DirectInput8 \u65B9\u5411\u76D8\u6052\u529B\u8F93\u51FA\u65B9\u5411\uFF0C\u9002\u914D\u53CD\u5411\u9A71\u52A8\u65B9\u5411\u76D8\u3002");
+    case ESettingId::WheelRotationDeg: return TEXT("\u65B9\u5411\u76D8\u786C\u4EF6\u6700\u5927\u8F6C\u89D2\uFF08FIA GT3 \u9ED8\u8BA4 540\u00B0\uFF09\u3002");
+    default:
+    {
+        const FOptionDef* Def = FindOption(Id);
+        return Def ? Def->Description : TEXT("");
+    }
+    }
+}
+
 const TCHAR* CategoryName(ECategory Category)
 {
     switch (Category)
     {
-    case ECategory::PhysicsBrakes: return TEXT("ASSISTS & PHYSICS");
-    case ECategory::Driving: return TEXT("DRIVING & CAMERA");
-    case ECategory::CameraDisplay: return TEXT("DISPLAY & DLSS");
-    case ECategory::Audio: return TEXT("AUDIO");
-    case ECategory::Controls: return TEXT("CONTROLS");
-    case ECategory::Credits: return TEXT("CREDITS");
+    case ECategory::PhysicsBrakes: return TourLoc::Pick(TEXT("ASSISTS & PHYSICS"), TEXT("\u8F85\u52A9\u4E0E\u7269\u7406"));
+    case ECategory::Driving: return TourLoc::Pick(TEXT("DRIVING & CAMERA"), TEXT("\u9A7E\u9A76\u4E0E\u89C6\u89D2"));
+    case ECategory::CameraDisplay: return TourLoc::Pick(TEXT("DISPLAY & DLSS"), TEXT("\u753B\u9762\u4E0E DLSS"));
+    case ECategory::Audio: return TourLoc::Pick(TEXT("AUDIO"), TEXT("\u97F3\u9891"));
+    case ECategory::Controls: return TourLoc::Pick(TEXT("CONTROLS"), TEXT("\u64CD\u63A7"));
+    case ECategory::Credits: return TourLoc::Pick(TEXT("CREDITS"), TEXT("\u5173\u4E8E"));
     default: return TEXT("");
     }
 }
@@ -889,11 +1079,17 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     const FOptionDef* Def = FindOption(Id);
     if (!Def) return FString();
     if (Def->Kind == EOptionKind::Action) return FString();
+    if (Id == ESettingId::Language)
+        return TourLoc::LanguageNativeLabel(Settings.Language);
     if (Id == ESettingId::ManualShiftMode)
-        return Settings.bManualShiftMode ? TEXT("MANUAL") : TEXT("AUTO");
+        return Settings.bManualShiftMode
+            ? TourLoc::Pick(TEXT("MANUAL"), TEXT("\u624B\u52A8"))
+            : TourLoc::Pick(TEXT("AUTO"), TEXT("\u81EA\u52A8"));
     bool bBool = false;
     if (GetBoolField(Settings, Id, bBool))
-        return bBool ? TEXT("ON") : TEXT("OFF");
+        return bBool
+            ? TourLoc::Pick(TEXT("ON"), TEXT("\u5F00"))
+            : TourLoc::Pick(TEXT("OFF"), TEXT("\u5173"));
     double Value = 0.0;
     if (GetDoubleField(Settings, Id, Value))
     {
@@ -910,27 +1106,36 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, Settings.AbsMode);
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("3 · Default (Balanced)");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("3 \u00B7 Default (Balanced)"), TEXT("3 \u00B7 \u6807\u51C6 (\u9ED8\u8BA4)")));
     }
     case ESettingId::CountersteerAssist:
-        return TourSteering::CountersteerAssistLabel(Settings.CountersteerAssist);
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, CountersteerAssistKey(Settings.CountersteerAssist));
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourSteering::CountersteerAssistLabel(Settings.CountersteerAssist));
+    }
     case ESettingId::CameraView:
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, CameraKey(Settings.CameraView));
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Close Chase (Default)");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Close Chase (Default)"), TEXT("\u8FD1\u666F\u8FFD\u5C3E (\u9ED8\u8BA4)")));
     }
     case ESettingId::PerfOverlay:
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, PerfOverlayKey(Settings.PerfOverlay));
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Compact (Default)");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Compact (Default)"), TEXT("\u7CBE\u7B80 (\u9ED8\u8BA4)")));
     }
     case ESettingId::WindowMode:
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, WindowKey(Settings.WindowMode));
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Launch Default");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Launch Default"), TEXT("\u542F\u52A8\u9ED8\u8BA4")));
     }
     case ESettingId::Resolution:
     {
@@ -939,30 +1144,37 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         return Index != INDEX_NONE ? Set.Labels[Index] : Settings.Resolution;
     }
     case ESettingId::FpsCap:
-        return Settings.FpsCap == 0 ? FString(TEXT("Unlimited")) : FString::Printf(TEXT("%d FPS"), Settings.FpsCap);
+        return Settings.FpsCap == 0
+            ? FString(TourLoc::Pick(TEXT("Unlimited"), TEXT("\u65E0\u9650\u5236")))
+            : FString::Printf(TEXT("%d FPS"), Settings.FpsCap);
     case ESettingId::Quality:
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, QualityKey(Settings.Quality));
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Engine Default");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Engine Default"), TEXT("\u5F15\u64CE\u9ED8\u8BA4")));
     }
     case ESettingId::Upscaler:
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, UpscalerKey(Settings.Upscaler));
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("TSR Native (Default)");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("TSR Native (Default)"), TEXT("TSR \u539F\u751F (\u9ED8\u8BA4)")));
     }
     case ESettingId::FrameGeneration:
         return Settings.FrameGeneration >= 2 && Settings.FrameGeneration <= 4
-            ? FString::Printf(TEXT("%dx"), Settings.FrameGeneration) : FString(TEXT("Off (Default)"));
+            ? FString::Printf(TEXT("%dx"), Settings.FrameGeneration)
+            : FString(TourLoc::Pick(TEXT("Off (Default)"), TEXT("\u5173 (\u9ED8\u8BA4)")));
     case ESettingId::AiDifficulty:
     {
         const FChoiceSet& Set = GetChoices(Id);
         const int32 Index = ChoiceIndex(Id, AiDifficultyKey(Settings.AiDifficulty));
-        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("Medium (Default)");
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Medium (Default)"), TEXT("\u4E2D (\u9ED8\u8BA4)")));
     }
     case ESettingId::AiSpeedCap:
-        return Settings.AiSpeedCapKph <= 0 ? FString(TEXT("Script Default"))
+        return Settings.AiSpeedCapKph <= 0
+            ? FString(TourLoc::Pick(TEXT("Script Default"), TEXT("\u9ED8\u8BA4\u65E0\u9650\u5236")))
             : FString::Printf(TEXT("%d km/h"), Settings.AiSpeedCapKph);
     case ESettingId::WheelRotationDeg:
     {
@@ -1051,6 +1263,7 @@ FString NormalizeBrakeMode(const FString& Mode, bool /*bFromCommandLine*/)
 
 void Validate(FTourSettings& S)
 {
+    if (static_cast<uint8>(S.Language) > static_cast<uint8>(ETourLanguage::SimplifiedChinese)) S.Language = ETourLanguage::English;
     if (static_cast<uint8>(S.PhysicsMode) > static_cast<uint8>(EPhysicsMode::Compat)) S.PhysicsMode = EPhysicsMode::Overhaul;
     if (static_cast<uint8>(S.AiDifficulty) > static_cast<uint8>(EAIDifficulty::High)) S.AiDifficulty = EAIDifficulty::Medium;
     S.BrakeMode = NormalizeBrakeMode(S.BrakeMode, false);
@@ -1105,7 +1318,7 @@ void Validate(FTourSettings& S)
 
 bool FTourSettings::Equals(const FTourSettings& O) const
 {
-    return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
+    return Language == O.Language && PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
         Nearly(EscLevel, O.EscLevel) && CountersteerAssist == O.CountersteerAssist && Nearly(VectorLevel, O.VectorLevel) &&
@@ -1572,6 +1785,19 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         }
     }
 
+    FString LangText;
+    if ((!FParse::Value(Stream, TEXT("TourLang="), LangText) || LangText.IsEmpty()))
+        FParse::Value(Stream, TEXT("TourLanguage="), LangText);
+    if (!LangText.IsEmpty())
+    {
+        ETourLanguage ParsedLang = ETourLanguage::English;
+        if (TourLoc::TryParseLanguage(LangText, ParsedLang))
+        {
+            Cli.Language = ParsedLang;
+            Add(FString::Printf(TEXT("TourLang=%s"), TourLoc::LanguageKey(ParsedLang)));
+        }
+    }
+
     int32 Dummy = 0;
     // Play.cmd/DriveAI.cmd always pass -fullscreen as the launcher default, so
     // only -windowed/-ResX/-ResY count as explicit display overrides. Saved
@@ -1715,6 +1941,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     }
     if (Cli.FrameGeneration.IsSet()) Out.FrameGeneration = Cli.FrameGeneration.GetValue();
     if (Cli.Track.IsSet()) Out.SelectedTrack = Cli.Track.GetValue();
+    if (Cli.Language.IsSet()) Out.Language = Cli.Language.GetValue();
     Validate(Out);
     return Out;
 }
@@ -1898,8 +2125,8 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
-        *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
+        *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, TourLoc::LanguageKey(S.Language), PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
         CountersteerAssistKey(S.CountersteerAssist), S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),

@@ -1,5 +1,6 @@
 #include "../HUD/TourDisplayInternal.h"
 #include "../HUD/TourSlatePauseMenu.h"
+#include "TourLocalization.h"
 #include "TourMenuStage.h"
 #include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
@@ -21,6 +22,7 @@ namespace TourSlateInternal
         int32 Page = -1;
         FIntPoint CanvasSize = FIntPoint::ZeroValue;
         bool bInMenu = false;
+        uint8 Language = 0;
         // Menu pages (0..2)
         int32 Vehicle = -1;
         int32 Paint = -1;
@@ -62,6 +64,7 @@ namespace TourSlateInternal
             S.Page = InPage;
             S.CanvasSize = InCanvasSize;
             S.bInMenu = Driver.IsInMenu();
+            S.Language = static_cast<uint8>(TourLoc::GetLanguage());
             if (InPage == 3)
             {
                 const auto& M = Driver.SettingsMenu;
@@ -107,7 +110,7 @@ namespace TourSlateInternal
 
         bool Equals(const FSlateMenuSnapshot& O) const
         {
-            if (Page != O.Page || CanvasSize != O.CanvasSize || bInMenu != O.bInMenu) return false;
+            if (Page != O.Page || CanvasSize != O.CanvasSize || bInMenu != O.bInMenu || Language != O.Language) return false;
             if (Page == 3)
             {
                 return SettingsCategory == O.SettingsCategory &&

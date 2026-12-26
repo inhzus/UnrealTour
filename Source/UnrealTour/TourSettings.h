@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Menu/TourLocalization.h"
 #include "Vehicle/Physics/TourSteering.h"
 
 namespace TourUltra { struct FVehicleState; }
@@ -91,7 +92,8 @@ namespace TourSettings
 
     enum class ESettingId : uint8
     {
-        BrakeAssist = 0,
+        Language = 0,
+        BrakeAssist,
         GripScale,
         Abs,
         AbsMode,
@@ -145,6 +147,8 @@ namespace TourSettings
 
     struct FTourSettings
     {
+        // Interface / Localization (persisted in Saved/UserSettings.ini [Interface])
+        ETourLanguage Language = ETourLanguage::English;
         // Physics & brakes
         EPhysicsMode PhysicsMode = EPhysicsMode::Overhaul;
         FString BrakeMode = TEXT("race");
@@ -233,6 +237,8 @@ namespace TourSettings
 
     const TArray<FOptionDef>& Options();
     const FOptionDef* FindOption(ESettingId Id);
+    const TCHAR* OptionLabel(ESettingId Id);
+    const TCHAR* OptionDescription(ESettingId Id);
     const TCHAR* CategoryName(ECategory Category);
     TArray<ESettingId> CategoryOptions(ECategory Category);
     TArray<FString> ChoiceKeys(ESettingId Id);
@@ -292,6 +298,7 @@ namespace TourSettings
         TOptional<bool> Reflex;
         TOptional<int32> FrameGeneration;
         TOptional<FString> Track;
+        TOptional<ETourLanguage> Language;
         bool bDisplayCliOverride = false;
         bool bQualityCliOverride = false;
         bool bFpsCliOverride = false;

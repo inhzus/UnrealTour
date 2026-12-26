@@ -296,7 +296,9 @@ void ATourDriver::OpenMenuQuitConfirm(bool bDefaultSelectQuit)
     bMenuQuitConfirm = true;
     bMenuQuitConfirmSelectQuit = bDefaultSelectQuit;
     MenuRepeatKey = FKey();
-    MenuShowStatus(TEXT("Select Cancel or Quit — A / Enter confirm, B / Esc cancel"), 5.0);
+    MenuShowStatus(TourLoc::Pick(
+        TEXT("Select Cancel or Quit \u2014 A / Enter confirm, B / Esc cancel"),
+        TEXT("\u9009\u62E9\u53D6\u6D88\u6216\u9000\u51FA \u2014 A / Enter \u786E\u8BA4\uFF0CB / Esc \u53D6\u6D88")), 5.0);
 }
 
 void ATourDriver::ResetMenuQuitConfirm()
@@ -305,7 +307,8 @@ void ATourDriver::ResetMenuQuitConfirm()
     bMenuQuitConfirm = false;
     bMenuQuitConfirmSelectQuit = false;
     if (Menu.Status.StartsWith(TEXT("Press A / Enter to quit")) ||
-        Menu.Status.StartsWith(TEXT("Select Cancel or Quit")))
+        Menu.Status.StartsWith(TEXT("Select Cancel or Quit")) ||
+        Menu.Status.StartsWith(TEXT("\u9009\u62E9\u53D6\u6D88\u6216\u9000\u51FA")))
     {
         Menu.Status.Reset();
         Menu.StatusUntil = -1.;

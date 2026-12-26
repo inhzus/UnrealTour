@@ -1,0 +1,236 @@
+#include "CoreMinimal.h"
+#include "TourLocalization.h"
+#include "TourMenuModel.h"
+#include "../TourSettings.h"
+#include "../HUD/TourDisplayInternal.h"
+#include "Engine/Font.h"
+#include "Fonts/CompositeFont.h"
+#include "HAL/FileManager.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+    struct FScopedLanguageRestore
+    {
+        ETourLanguage Saved;
+        FScopedLanguageRestore() : Saved(TourLoc::GetLanguage()) {}
+        ~FScopedLanguageRestore() { TourLoc::SetLanguage(Saved); }
+    };
+
+    bool MatchesUtf16Codepoints(const FString& Str, std::initializer_list<uint16> Expected)
+    {
+        if (Str.Len() != int32(Expected.size())) return false;
+        int32 I = 0;
+        for (uint16 Cp : Expected)
+        {
+            if (static_cast<uint16>(Str[I++]) != Cp) return false;
+        }
+        return true;
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuLocalizationTest, "UnrealTour.Menu.Localization",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourMenuLocalizationTest::RunTest(const FString&)
+{
+    FScopedLanguageRestore LangGuard;
+
+    // 1. Exact UTF-16 Chinese codepoint integrity (guarantees zero MSVC codepage mojibake).
+    {
+        const FString NativeZh(TourLoc::LanguageNativeLabel(ETourLanguage::SimplifiedChinese));
+        const FString NativeEn(TourLoc::LanguageNativeLabel(ETourLanguage::English));
+        TestEqual(TEXT("English native label"), NativeEn, FString(TEXT("English")));
+        TestTrue(TEXT("Simplified Chinese native label has exact UTF-16 codepoints (简体中文)"),
+            MatchesUtf16Codepoints(NativeZh, {0x7B80, 0x4F53, 0x4E2D, 0x6587}));
+
+        // Native endonyms stay recognizable regardless of currently active language.
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("English native label stays English in zh-CN"),
+            FString(TourLoc::LanguageNativeLabel(ETourLanguage::English)), FString(TEXT("English")));
+        TestTrue(TEXT("Chinese native label stays 简体中文 in zh-CN"),
+            MatchesUtf16Codepoints(TourLoc::LanguageNativeLabel(ETourLanguage::SimplifiedChinese),
+                {0x7B80, 0x4F53, 0x4E2D, 0x6587}));
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestTrue(TEXT("Chinese native label stays 简体中文 in en"),
+            MatchesUtf16Codepoints(TourLoc::LanguageNativeLabel(ETourLanguage::SimplifiedChinese),
+                {0x7B80, 0x4F53, 0x4E2D, 0x6587}));
+
+        // Verify Pick() exact codepoints for core tabs (主页 / 车库 / 赛道 / 设置).
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestTrue(TEXT("Settings category Audio is 音频"),
+            MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Audio), {0x97F3, 0x9891}));
+        TestTrue(TEXT("Settings category Controls is 操控"),
+            MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Controls), {0x64CD, 0x63A7}));
+        TestTrue(TEXT("Settings category Credits is 关于"),
+            MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Credits), {0x5173, 0x4E8E}));
+        TestTrue(TEXT("MapView Orbit short label is 航拍"),
+            MatchesUtf16Codepoints(TourMenu::MapViewShortLabel(TourMenu::EMapView::Orbit), {0x822A, 0x62CD}));
+        TestTrue(TEXT("MapView TopDown short label is 俯瞰"),
+            MatchesUtf16Codepoints(TourMenu::MapViewShortLabel(TourMenu::EMapView::TopDown), {0x4FEF, 0x77B0}));
+        TestTrue(TEXT("MapView Cinematic short label is 赛道边"),
+            MatchesUtf16Codepoints(TourMenu::MapViewShortLabel(TourMenu::EMapView::Cinematic), {0x8D5B, 0x9053, 0x8FB9}));
+        TestTrue(TEXT("Solo mode label is 单人练习"),
+            MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Solo), {0x5355, 0x4EBA, 0x7EC3, 0x4E60}));
+        TestTrue(TEXT("Spectate mode label is 观战"),
+            MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218}));
+    }
+
+    // 2. Language parsing & INI round-trip for en and zh-CN + CLI override.
+    {
+        ETourLanguage Parsed = ETourLanguage::English;
+        TestTrue(TEXT("Parse zh-CN"), TourLoc::TryParseLanguage(TEXT("zh-CN"), Parsed) && Parsed == ETourLanguage::SimplifiedChinese);
+        TestTrue(TEXT("Parse zh-Hans"), TourLoc::TryParseLanguage(TEXT("zh-Hans"), Parsed) && Parsed == ETourLanguage::SimplifiedChinese);
+        TestTrue(TEXT("Parse en"), TourLoc::TryParseLanguage(TEXT("en"), Parsed) && Parsed == ETourLanguage::English);
+        TestFalse(TEXT("Reject unknown language"), TourLoc::TryParseLanguage(TEXT("klingon"), Parsed));
+        TestEqual(TEXT("LanguageKey en"), FString(TourLoc::LanguageKey(ETourLanguage::English)), FString(TEXT("en")));
+        TestEqual(TEXT("LanguageKey zh-CN"), FString(TourLoc::LanguageKey(ETourLanguage::SimplifiedChinese)), FString(TEXT("zh-CN")));
+
+        using namespace TourSettings;
+        const FString Dir = FPaths::ProjectSavedDir() / TEXT("Settings/LocTests");
+        IFileManager::Get().MakeDirectory(*Dir, true);
+        const FString IniPath = Dir / TEXT("LangRoundTrip.ini");
+        IFileManager::Get().Delete(*IniPath, false, true, true);
+
+        FTourSettings ZhSettings;
+        ResetToDefaults(ZhSettings);
+        ZhSettings.Language = ETourLanguage::SimplifiedChinese;
+        FString Err;
+        TestTrue(TEXT("Save zh-CN to INI"), SaveToFile(ZhSettings, IniPath, &Err));
+
+        FString IniContent;
+        TestTrue(TEXT("Read saved INI"), FFileHelper::LoadFileToString(IniContent, *IniPath));
+        TestTrue(TEXT("INI contains [Interface] Language=zh-CN"),
+            IniContent.Contains(TEXT("[Interface]")) && IniContent.Contains(TEXT("Language=zh-CN")));
+
+        FTourSettings Loaded;
+        ResetToDefaults(Loaded);
+        TestTrue(TEXT("Load zh-CN from INI"), LoadFromFile(Loaded, IniPath, &Err));
+        TestEqual(TEXT("Loaded language is SimplifiedChinese"), Loaded.Language, ETourLanguage::SimplifiedChinese);
+
+        // Save back English and verify round-trip.
+        Loaded.Language = ETourLanguage::English;
+        TestTrue(TEXT("Save en to INI"), SaveToFile(Loaded, IniPath, &Err));
+        TestTrue(TEXT("Read saved en INI"), FFileHelper::LoadFileToString(IniContent, *IniPath));
+        TestTrue(TEXT("INI contains Language=en"), IniContent.Contains(TEXT("Language=en")));
+        FTourSettings LoadedEn;
+        LoadedEn.Language = ETourLanguage::SimplifiedChinese;
+        TestTrue(TEXT("Load en from INI"), LoadFromFile(LoadedEn, IniPath, &Err));
+        TestEqual(TEXT("Loaded language is English"), LoadedEn.Language, ETourLanguage::English);
+
+        // CLI override -TourLang=zh-CN wins over saved en.
+        const FCliOverrides CliZh = ParseCommandLine(TEXT("-TourLang=zh-CN"));
+        TestTrue(TEXT("CLI parses -TourLang=zh-CN"), CliZh.Language.IsSet() && CliZh.Language.GetValue() == ETourLanguage::SimplifiedChinese);
+        FTourSettings Defaults;
+        ResetToDefaults(Defaults);
+        const FTourSettings ResolvedZh = Resolve(Defaults, LoadedEn, CliZh);
+        TestEqual(TEXT("CLI -TourLang=zh-CN overrides saved English"), ResolvedZh.Language, ETourLanguage::SimplifiedChinese);
+
+        IFileManager::Get().Delete(*IniPath, false, true, true);
+    }
+
+    // 3. Live hot-switch & "Do NOT over-translate" motorsport glossary check.
+    {
+        using namespace TourSettings;
+        FTourSettings S;
+        ResetToDefaults(S);
+
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("EN Category 0"), FString(CategoryName(ECategory::PhysicsBrakes)), FString(TEXT("ASSISTS & PHYSICS")));
+        TestEqual(TEXT("EN MapView Orbit"), TourMenu::MapViewShortLabel(TourMenu::EMapView::Orbit), FString(TEXT("AERIAL")));
+        TestEqual(TEXT("EN ManualShift AUTO"), ValueText(S, ESettingId::ManualShiftMode), FString(TEXT("AUTO")));
+        TestEqual(TEXT("EN Language row label includes bilingual hint"),
+            FString(OptionLabel(ESettingId::Language)), FString(TEXT("Language / \u8BED\u8A00")));
+
+        // Hot-switch to Simplified Chinese and verify all labels update live without restart.
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestNotEqual(TEXT("ZH Category 0 differs from EN"), FString(CategoryName(ECategory::PhysicsBrakes)), FString(TEXT("ASSISTS & PHYSICS")));
+        TestTrue(TEXT("ZH Display tab preserves DLSS acronym"),
+            FString(CategoryName(ECategory::CameraDisplay)).Contains(TEXT("DLSS")));
+        TestTrue(TEXT("ZH ABS Mode label preserves ABS acronym"),
+            FString(OptionLabel(ESettingId::AbsMode)).Contains(TEXT("ABS")));
+        TestTrue(TEXT("ZH TC2 label preserves TC2 & GT3 acronyms"),
+            FString(OptionLabel(ESettingId::TcCutLevel)).Contains(TEXT("TC2")) &&
+            FString(OptionLabel(ESettingId::TcCutLevel)).Contains(TEXT("GT3")));
+        TestTrue(TEXT("ZH ESC label preserves ESC acronym"),
+            FString(OptionLabel(ESettingId::EscLevel)).Contains(TEXT("ESC")));
+        TestTrue(TEXT("ZH FFB label preserves FFB acronym"),
+            FString(OptionLabel(ESettingId::FfbGain)).Contains(TEXT("FFB")));
+        TestTrue(TEXT("ZH Upscaler value preserves TSR acronym"),
+            ValueText(S, ESettingId::Upscaler).Contains(TEXT("TSR")));
+        TestTrue(TEXT("ZH CleanValue strips (默认) suffix cleanly"),
+            !TourUI::CleanValue(ValueText(S, ESettingId::AiDifficulty)).Contains(TEXT("\u9ED8\u8BA4")));
+        TestTrue(TEXT("ZH Language row label stays bilingual"),
+            FString(OptionLabel(ESettingId::Language)).Contains(TEXT("Language")));
+
+        // Vehicle hero names stay authentic (never over-translated).
+        for (const TourMenu::FVehicleEntry& V : TourMenu::Vehicles())
+        {
+            if (V.Id == TEXT("su7-ultra"))
+            {
+                TestEqual(TEXT("SU7 HeroTitle preserved"), V.HeroTitle, FString(TEXT("SU7 Ultra")));
+                TestTrue(TEXT("SU7 ZH drivetrain preserves AWD"), TourMenu::LocalizedVehicleDrivetrain(V).Contains(TEXT("AWD")));
+            }
+            if (V.Id == TEXT("porsche-992-gt3-r"))
+            {
+                TestEqual(TEXT("911 GT3 R HeroTitle preserved"), V.HeroTitle, FString(TEXT("911 GT3 R")));
+                TestTrue(TEXT("911 GT3 R ZH drivetrain preserves Flat-6 RWD"),
+                    TourMenu::LocalizedVehicleDrivetrain(V).Contains(TEXT("Flat-6")) &&
+                    TourMenu::LocalizedVehicleDrivetrain(V).Contains(TEXT("RWD")));
+            }
+        }
+
+        // Hot-switch back to English restores every label cleanly.
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("Restored EN Category 0"), FString(CategoryName(ECategory::PhysicsBrakes)), FString(TEXT("ASSISTS & PHYSICS")));
+        TestEqual(TEXT("Restored EN MapView Orbit"), TourMenu::MapViewShortLabel(TourMenu::EMapView::Orbit), FString(TEXT("AERIAL")));
+    }
+
+    // 4. CJK composite font resolution (Slate + Canvas).
+    {
+        FString RegPath, BoldPath;
+        TestTrue(TEXT("CJK font files resolve on host"), TourLoc::ResolveCjkFontFiles(RegPath, BoldPath));
+        TestTrue(TEXT("Resolved regular CJK font exists and is non-empty"),
+            !RegPath.IsEmpty() && IFileManager::Get().FileExists(*RegPath) && IFileManager::Get().FileSize(*RegPath) > 0);
+        TestTrue(TEXT("Resolved bold CJK font exists and is non-empty"),
+            !BoldPath.IsEmpty() && IFileManager::Get().FileExists(*BoldPath) && IFileManager::Get().FileSize(*BoldPath) > 0);
+
+        const TSharedRef<const FCompositeFont> Composite = TourLoc::GetCompositeFont();
+        TestTrue(TEXT("Composite font preserves Roboto default typeface"), Composite->DefaultTypeface.Fonts.Num() >= 4);
+        TestTrue(TEXT("Composite font registers CJK SubTypeface"), Composite->SubTypefaces.Num() >= 1);
+        TestTrue(TEXT("Composite font registers CJK FallbackTypeface"), Composite->FallbackTypeface.Typeface.Fonts.Num() >= 1);
+        if (Composite->SubTypefaces.Num() >= 1)
+        {
+            bool bCoversSimplifiedHan = false;
+            for (const FInt32Range& R : Composite->SubTypefaces[0].CharacterRanges)
+            {
+                if (R.Contains(0x7B80) && R.Contains(0x4E2D) && R.Contains(0x6587))
+                {
+                    bCoversSimplifiedHan = true;
+                    break;
+                }
+            }
+            TestTrue(TEXT("CJK SubTypeface covers Simplified Chinese Han ideographs (简体中文)"), bCoversSimplifiedHan);
+        }
+
+        const FSlateFontInfo SlateBold = TourLoc::MakeSlateFont(16.f, true);
+        TestTrue(TEXT("MakeSlateFont binds our shared composite font"),
+            SlateBold.CompositeFont == Composite && SlateBold.TypefaceFontName == FName(TEXT("Bold")));
+
+        UFont* CanvasFont = TourLoc::GetCanvasFont();
+        TestNotNull(TEXT("GetCanvasFont builds a valid runtime UFont for Canvas HUD"), CanvasFont);
+        if (CanvasFont)
+        {
+            TestEqual(TEXT("Canvas UFont uses Runtime font cache"), CanvasFont->FontCacheType, EFontCacheType::Runtime);
+            TestTrue(TEXT("Canvas UFont embeds CJK SubTypeface"), CanvasFont->GetInternalCompositeFont().SubTypefaces.Num() >= 1);
+        }
+    }
+
+    return true;
+}
+
+#endif

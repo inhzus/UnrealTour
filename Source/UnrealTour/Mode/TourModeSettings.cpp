@@ -43,6 +43,7 @@ void ATourDriver::LoadResolvedSettings()
     if (!SettingsCli.bIgnoreUserSettings)
         bSettingsLoadedFile = TourSettings::LoadFromFile(Saved, SettingsPath);
     Settings = TourSettings::Resolve(Defaults, Saved, SettingsCli);
+    TourLoc::SetLanguage(Settings.Language);
     SettingsMenu.Close();
     if (const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ViewDistanceQuality")))
         DefaultScalabilityLevel = FMath::Clamp(Quality->GetInt(), 0, 4);
@@ -128,6 +129,8 @@ void ATourDriver::RebuildSharedBrakePlan()
 void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous)
 {
     using namespace TourSettings;
+    if (bStartup || !Previous || Previous->Language != Settings.Language)
+        TourLoc::SetLanguage(Settings.Language);
     const bool bPhysicsChanged = bStartup || !Previous || !Previous->PhysicsEquals(Settings);
     if (bPhysicsChanged)
     {
@@ -324,6 +327,7 @@ void ATourDriver::CloseSettings()
         bSettingsOwnCursor = false;
     }
     SettingsMenu.Close();
+    TourLoc::SetLanguage(Settings.Language);
     SettingsVertRepeatDir = 0;
     SettingsSliderRepeatDir = 0;
     bMenuOverlay = false;
@@ -361,15 +365,21 @@ void ATourDriver::SaveAndApplySettings()
     SettingsMenu.EnsureValidFocusZone();
     if (!bSaved)
     {
-        SettingsStatus = FString::Printf(TEXT("Save failed: %s"), *Error);
+        SettingsStatus = TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u4FDD\u5B58\u5931\u8D25\uFF1A%s"), *Error)
+            : FString::Printf(TEXT("Save failed: %s"), *Error);
     }
     else if (bUpscalingChanged && !LastUpscalingApply.StatusMessage.IsEmpty())
     {
-        SettingsStatus = FString::Printf(TEXT("Saved (%s)"), *LastUpscalingApply.StatusMessage);
+        SettingsStatus = TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u5DF2\u4FDD\u5B58\uFF08%s\uFF09"), *LastUpscalingApply.StatusMessage)
+            : FString::Printf(TEXT("Saved (%s)"), *LastUpscalingApply.StatusMessage);
     }
     else
     {
-        SettingsStatus = FString::Printf(TEXT("Saved to %s"), *TourSettings::FriendlyPath(SettingsPath));
+        SettingsStatus = TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u5DF2\u4FDD\u5B58\u81F3 %s"), *TourSettings::FriendlyPath(SettingsPath))
+            : FString::Printf(TEXT("Saved to %s"), *TourSettings::FriendlyPath(SettingsPath));
     }
     SettingsStatusUntil = float(SettingsInputClock) + 4.f;
     UE_LOG(LogTemp, Display, TEXT("TOUR settings apply saved=%d path=%s physics=%s brake_mode=%s"),
@@ -428,7 +438,9 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
     {
         if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, &Reason))
         {
-            SettingsStatus = Reason.IsEmpty() ? TEXT("Option unavailable on this configuration") : Reason;
+            SettingsStatus = Reason.IsEmpty()
+                ? FString(TourLoc::Pick(TEXT("Option unavailable on this configuration"), TEXT("\u5F53\u524D\u914D\u7F6E\u4E0D\u652F\u6301\u6B64\u9009\u9879")))
+                : Reason;
             SettingsStatusUntil = float(SettingsInputClock) + 4.f;
             return false;
         }
@@ -477,7 +489,9 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
     {
         if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, bGT3, &Reason))
         {
-            SettingsStatus = Reason.IsEmpty() ? TEXT("Option not applicable to current vehicle") : Reason;
+            SettingsStatus = Reason.IsEmpty()
+                ? FString(TourLoc::Pick(TEXT("Option not applicable to current vehicle"), TEXT("\u5F53\u524D\u8F66\u8F86\u4E0D\u9002\u7528\u6B64\u9009\u9879")))
+                : Reason;
             SettingsStatusUntil = float(SettingsInputClock) + 4.f;
             return false;
         }
@@ -490,7 +504,15 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
     }
 
     const bool bChanged = bToggleOnly ? ActivateValue(Draft, Id) : AdjustValue(Draft, Id, Direction);
-    if (bChanged) SettingsMenu.bDirty = true;
+    if (bChanged)
+    {
+        SettingsMenu.bDirty = true;
+        if (Id == ESettingId::Language)
+        {
+            // Live hot-swap immediately so user previews English / Simplified Chinese in real time.
+            TourLoc::SetLanguage(Draft.Language);
+        }
+    }
     return bChanged;
 }
 
@@ -518,8 +540,11 @@ void ATourDriver::StageResetSettingsDefaults()
 {
     if (!SettingsMenu.bOpen) return;
     SettingsMenu.ResetDefaults();
+    TourLoc::SetLanguage(SettingsMenu.Draft.Language);
     SettingsMenu.EnsureValidFocusZone();
-    SettingsStatus = TEXT("Defaults staged — press Apply & Save (Y / F) to persist");
+    SettingsStatus = TourLoc::Pick(
+        TEXT("Defaults staged \u2014 press Apply & Save (Y / F) to persist"),
+        TEXT("\u5DF2\u6682\u5B58\u9ED8\u8BA4\u8BBE\u7F6E \u2014 \u6309 Y / F \u5E94\u7528\u5E76\u4FDD\u5B58"));
     SettingsStatusUntil = float(SettingsInputClock) + 4.f;
 }
 

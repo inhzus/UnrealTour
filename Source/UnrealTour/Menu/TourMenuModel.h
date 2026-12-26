@@ -260,6 +260,19 @@ namespace TourMenu
     bool ParseRaceMode(const FString& Text, ERaceMode& Out);
     FString FocusLabel(EFocus Focus);
 
+    // Localized display helpers (keep English IDs/terms intact when English is active
+    // and avoid over-translating authentic motorsport names/badges in Simplified Chinese).
+    FString LocalizedVehicleBannerTag(const FVehicleEntry& Vehicle);
+    FString LocalizedVehicleDrivetrain(const FVehicleEntry& Vehicle);
+    FString LocalizedPaintName(const FPaintVariant& Paint);
+    FString LocalizedTrackName(const FTrackEntry& Track);
+    FString LocalizedTrackCountry(const FTrackEntry& Track);
+    FString LocalizedTrackLayoutTag(const FTrackEntry& Track);
+    FString LocalizedTrackVariationName(const FTrackVariant& Var);
+    FString LocalizedTrackDirection(const FTrackEntry& Track);
+    FString LocalizedTrackSummary(const FTrackEntry& Track);
+    FString LocalizedCornerNote(const FTrackEntry& Track, int32 HighlightIndex);
+
     const FVehicleEntry& GetVehicle(const FMenuState& State);
     const FTrackEntry& GetTrack(const FMenuState& State);
     const FPaintVariant& GetPaint(const FMenuState& State);

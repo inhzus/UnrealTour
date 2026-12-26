@@ -223,19 +223,36 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudShot="), HudShotPath, false) && !HudShotPath.IsEmpty())
     {
         static bool bHudShotRequested = false;
+        static double BrakeCueActiveSince = -1.;
+        static double ShotRequestedAt = -1.;
+        const bool bShotOnBrake = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnBrake"));
         double ShotAt = 3.2;
         FParse::Value(FCommandLine::Get(), TEXT("TourHudShotAt="), ShotAt);
-        if (!bHudShotRequested && Time >= ShotAt)
+        bool bTriggerNow = false;
+        if (bShotOnBrake)
+        {
+            if (Cue.bBrake && BrakeCueActiveSince < 0.) BrakeCueActiveSince = Time;
+            if (!Cue.bBrake) BrakeCueActiveSince = -1.;
+            const double BrakeHold = FParse::Param(FCommandLine::Get(), TEXT("TourHudBrakeAbs")) ? 0.35 : 0.12;
+            bTriggerNow = (BrakeCueActiveSince >= 0. && Time >= BrakeCueActiveSince + BrakeHold) || (Time >= 18.0);
+        }
+        else
+        {
+            bTriggerNow = (Time >= ShotAt);
+        }
+        if (!bHudShotRequested && bTriggerNow)
         {
             bHudShotRequested = true;
+            ShotRequestedAt = Time;
             const FString FullPath = FPaths::IsRelative(HudShotPath) ? (FPaths::ProjectDir() / HudShotPath) : HudShotPath;
             const FString Dir = FPaths::GetPath(FullPath);
             if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
             FScreenshotRequest::RequestScreenshot(FullPath, true, false);
-            UE_LOG(LogTemp, Display, TEXT("TOUR HUD SHOT %s track=%s time=%.2f"),
-                *FullPath, *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(), Time);
+            UE_LOG(LogTemp, Display, TEXT("TOUR HUD SHOT %s track=%s time=%.2f kph=%.1f cueTurn=%d cueBrake=%d abs=%d"),
+                *FullPath, *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(), Time, Speed,
+                Cue.Turn, int32(Cue.bBrake), int32(Instruments.AbsState == ETourAidState::Active));
         }
-        if (bHudShotRequested && Time >= ShotAt + 0.8)
+        if (bHudShotRequested && Time >= ShotRequestedAt + 0.6)
         {
             FPlatformMisc::RequestExit(false);
             return true;

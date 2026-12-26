@@ -48,21 +48,26 @@ void FPanel::DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32
     const bool Spectate=Car.IsSpectatorSession();
     if (Spectate)
     {
-        GlassBox(48,774,615,84,Glass,42);
-        Arrow(80,816,-1); Arrow(631,816,1);
-        Text(101,816,TEXT("Prev"),14,Paper,65);
-        Box(162,792,1,48,Rule);
-        Text(178,799,FString::Printf(TEXT("SPECTATING  /  P%02d"),FocusRank),10,Lime,136);
-        Text(178,831,View->GetDriverIdentity().ShortCode,20,Paper,120,false,"BoldItalic");
-        GlassBox(332,789,174,26,RGB(0xffffff,.08f),13,RGB(0xffffff,.18f));
-        Text(419,802,PersonalityTag(View->GetDriverIdentity().Personality),11,Paper,154,true);
-        Text(419,834,TEXT("TAB  [ ]  1–8  LB/RB"),11,Mist,184,true);
-        Text(529,816,TEXT("Next car"),14,Paper,88);
+        // HUD V3: Spectate control bar shifted (+444, -106) to (492, 668, 615, 84) cleanly above the tri-panel strip.
+        constexpr float DX=TourHudLayout::SpectateBarX-48.f;
+        constexpr float DY=TourHudLayout::SpectateBarY-774.f;
+        GlassBox(TourHudLayout::SpectateBarX,TourHudLayout::SpectateBarY,TourHudLayout::SpectateBarW,TourHudLayout::SpectateBarH,Glass,42);
+        Arrow(80.f+DX,816.f+DY,-1); Arrow(631.f+DX,816.f+DY,1);
+        Text(101.f+DX,816.f+DY,TEXT("Prev"),14,Paper,65);
+        Box(162.f+DX,792.f+DY,1,48,Rule);
+        Text(178.f+DX,799.f+DY,FString::Printf(TEXT("SPECTATING  /  P%02d"),FocusRank),10,Lime,136);
+        Text(178.f+DX,831.f+DY,View->GetDriverIdentity().ShortCode,20,Paper,120,false,"BoldItalic");
+        GlassBox(332.f+DX,789.f+DY,174,26,RGB(0xffffff,.08f),13,RGB(0xffffff,.18f));
+        Text(419.f+DX,802.f+DY,PersonalityTag(View->GetDriverIdentity().Personality),11,Paper,154,true);
+        Text(419.f+DX,834.f+DY,TEXT("TAB  [ ]  1–8  LB/RB"),11,Mist,184,true);
+        Text(529.f+DX,816.f+DY,TEXT("Next car"),14,Paper,88);
     }
     else
     {
-        GlassBox(48,798,523,60,Glass,16);
-        Text(73,828,Car.IsManualDrive()?TEXT("M  Menu   V  View   RMB  Look   F1  Settings   F3  Perf"):TEXT("M   Menu     V   View     RMB   Look     F3   Perf"),13,Paper,474);
+        // HUD V3: Drive control bar compacted to (48, 774, 408, 84) with 24px gap to the bottom-center tri-panel strip.
+        GlassBox(TourHudLayout::DriveBarX,TourHudLayout::DriveBarY,TourHudLayout::DriveBarW,TourHudLayout::DriveBarH,Glass,16);
+        Text(70.f,800.f,TEXT("M  Menu     V  View     RMB  Look"),13,Paper,364.f);
+        Text(70.f,832.f,Car.IsManualDrive()?TEXT("F1  Settings     F3  Perf"):TEXT("F3  Perf"),13,Paper,364.f);
     }
 }
 }

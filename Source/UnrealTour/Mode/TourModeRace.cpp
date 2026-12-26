@@ -214,6 +214,8 @@ void ATourDriver::SetFocusCar(int32 Index)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();
     if (DriveSound) DriveSound->ResetDrive();
     LastAudioRivalIndices.Reset();
+    if (ATourDriver* FocusMut = GetFocusedCarMutable())
+        FocusMut->Instruments.ResetHudVisualHistory();
     const ATourDriver* Focus = GetFocusedCar();
     UE_LOG(LogTemp, Display, TEXT("TOUR SPECTATE focus car=%d/%d driver=%s personality=%s"),
         FocusCarIndex, RaceCars.Num(), *Focus->DriverIdentity.DisplayName,
@@ -441,8 +443,11 @@ void ATourDriver::TickParticipantCar(float Dt)
         if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
         {
             if (!bRecovering)
+            {
                 UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] recovery station=%.1f m error=%.2f m stalled=%.2f s"),
                     *DriverIdentity.ShortCode, Road.Along * .01, Road.Distance * .01, StalledSeconds);
+                Instruments.ResetHudVisualHistory();
+            }
             bRecovering = true;
             Lap.bValid = false;
         }

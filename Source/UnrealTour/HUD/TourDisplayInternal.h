@@ -20,6 +20,9 @@ inline C RGB(uint32 Hex,float A=1.f)
 inline const C Paper=RGB(0xffffff), Lime=RGB(0xdcff39), Ink=RGB(0x10161d), Mist=RGB(0xd1d9e2);
 inline const C Glass=RGB(0x0b121c,.84f), Rule=RGB(0xffffff,.22f), Edge=RGB(0xffffff,.16f), Amber=RGB(0xff9846);
 inline const C Ice=RGB(0x63d2ff), Crimson=RGB(0xff4d4f), Muted=RGB(0x64748b);
+inline const C Green=RGB(0x50e5ae), RuleV3=RGB(0xffffff,.275f), TrackBg=RGB(0xffffff,.16f);
+inline const C GlassTop=RGB(0x192531,.78f), GlassMid=RGB(0x0b131f,.925f), GlassBot=RGB(0x070d16,.85f);
+inline const C BrakeFill=RGB(0xd51f34,1.f), BrakeTopEdge=RGB(0xff8391,1.f);
 
 inline FString CleanValue(FString Text)
 {
@@ -72,6 +75,67 @@ struct FPanel
         auto& Brush=Brushes.FindOrAdd(Radius);
         if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius));
         FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Color);
+    }
+    void BoxF(float X,float Y,float W,float H,C Color,float Radius=0.f,int Depth=0) const
+    {
+        const int32 Key=FMath::Max(0,FMath::RoundToInt(Radius*4.f));
+        static TMap<int32,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
+        auto& Brush=Brushes.FindOrAdd(Key);
+        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Key)*0.25f);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Color);
+    }
+    void StrokeBoxF(float X,float Y,float W,float H,C Fill,float Radius,C Border,float BorderWidth=1.f,int Depth=0) const
+    {
+        const uint64 RKey=uint64(FMath::Max(0,FMath::RoundToInt(Radius*4.f)));
+        const uint64 WKey=uint64(FMath::Max(1,FMath::RoundToInt(BorderWidth*4.f)));
+        const uint64 CKey=uint64(Border.ToFColor(true).DWColor());
+        const uint64 Key=(RKey<<44)^(WKey<<32)^CKey;
+        static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
+        auto& Brush=Brushes.FindOrAdd(Key);
+        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(RKey)*0.25f,Border,float(WKey)*0.25f);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
+    }
+    void GradientBox(float X,float Y,float W,float H,TArray<FSlateGradientStop> Stops,EOrientation Orientation,float Radius=0.f,int Depth=0) const
+    {
+        FSlateDrawElement::MakeGradient(List,Z+Depth,At(X,Y,W,H),MoveTemp(Stops),Orientation,ESlateDrawEffect::None,FVector4f(Radius,Radius,Radius,Radius));
+    }
+    // Baseline-anchored typography for V3 motorsport instruments.
+    // EmPx1080 is the 1920x1080 design em height; converted to 1600x900 Slate points (5/6 * 72/96 = 0.625).
+    // Align: -1 = left (start), 0 = center (middle), +1 = right (end).
+    void TextBaseline(float X,float BaselineY,const FString& Value,float EmPx1080,C Color,int Align=0,
+        FName Face="Bold",float TrackPx1080=0.f,bool bTabular=false,int Depth=2) const
+    {
+        if (Value.IsEmpty()) return;
+        const float PtSize=FMath::Max(5.5f,EmPx1080*0.625f);
+        FSlateFontInfo Font=FCoreStyle::GetDefaultFontStyle(Face,PtSize);
+        if (FMath::Abs(TrackPx1080)>0.01f)
+            Font.LetterSpacing=FMath::RoundToInt((TrackPx1080/FMath::Max(1.f,EmPx1080))*1000.f);
+        if (bTabular)
+        {
+            Font.bForceMonospaced=true;
+            Font.MonospacedWidth=0.58f;
+        }
+        const FVector2D Extent=Measure->Measure(Value,Font);
+        const float MaxCharH=float(Measure->GetMaxCharacterHeight(Font,1.f));
+        const float BaselineOff=MaxCharH+float(Measure->GetBaseline(Font,1.f));
+        const float DrawX=(Align<0)?X:(Align>0)?(X-Extent.X):(X-Extent.X*0.5f);
+        const float DrawY=BaselineY-BaselineOff;
+        FSlateDrawElement::MakeText(List,Z+Depth,At(DrawX,DrawY,Extent.X,Extent.Y),Value,Font,ESlateDrawEffect::None,Color);
+    }
+    void CircleStroke(float Cx,float Cy,float R,C Color,float Width,int Segments=36,int Depth=1) const
+    {
+        TArray<V> Pts;
+        Pts.Reserve(Segments+1);
+        for (int I=0;I<=Segments;++I)
+        {
+            const float A=(float(I)/float(Segments))*2.f*UE_PI;
+            Pts.Add(V(Cx+R*FMath::Cos(A),Cy+R*FMath::Sin(A)));
+        }
+        Path(MoveTemp(Pts),Color,Width,Depth);
+    }
+    void CircleFill(float Cx,float Cy,float R,C Color,int Depth=1) const
+    {
+        BoxF(Cx-R,Cy-R,R*2.f,R*2.f,Color,R,Depth);
     }
     void GlassBox(float X,float Y,float W,float H,C Fill,int Radius,C Border=Edge,int Depth=0) const
     {

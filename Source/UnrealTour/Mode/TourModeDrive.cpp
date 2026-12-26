@@ -261,6 +261,78 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
         Instruments.Rpm = Powertrain.EngineRpm;
     }
     else Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
+
+    // HUD V3 read-only telemetry snapshot (same car, same frame; zero physics side effects).
+    const double SafeDt = (Dt > 0.f && FMath::IsFinite(double(Dt))) ? double(Dt) : 0.;
+    Instruments.SignedSpeedKph = Velocity.Dot(Forward) * 3.6;
+    Instruments.SteerDeg = double(Steer);
+    Instruments.RedlineRpm = (bGT3 && TireState.Profile.RedlineRpm > 0.) ? TireState.Profile.RedlineRpm : Instruments.DisplayRedline;
+    Instruments.UpshiftRpm = (bGT3 && TireState.Profile.UpshiftRpm > 0.) ? TireState.Profile.UpshiftRpm : 0.;
+    Instruments.DriveKW = Powertrain.DriveW * 0.001;
+    Instruments.DCKW = Powertrain.DCWatts * 0.001;
+    Instruments.BatterySocPct = FMath::Clamp(Battery.Soc * 100., 0., 100.);
+    Instruments.bManualShiftMode = TireState.bManualShiftMode;
+    Instruments.bManualShiftHold = TireState.ManualShiftHoldTimer > 0.;
+
+    const bool bAbsArmed = TireState.bBrakePackage
+        ? (Powertrain.AbsMode != 0)
+        : TireState.BrakeSpec.bEnableAbs;
+    const bool bAbsRawActive = Powertrain.bBrakeAbsActive
+        || Powertrain.Wheel[0].bAbsActive || Powertrain.Wheel[1].bAbsActive
+        || Powertrain.Wheel[2].bAbsActive || Powertrain.Wheel[3].bAbsActive;
+    const bool bTcArmed = TireState.bAssists && Powertrain.AssistTcLevel > 1.e-6;
+    const bool bTcRawActive = Powertrain.bAssistTcActive;
+    Instruments.UpdateAidHold(SafeDt, bAbsArmed, bAbsRawActive, bTcArmed, bTcRawActive);
+    Instruments.UpdateShiftFlash(SafeDt, bGT3, Instruments.Gear);
+    Instruments.UpdateHudAccel(SafeDt, Velocity, Forward);
+
+    const bool bUseMF62ThreeZone = bGT3 && TireState.bUseTireMF62 && !TireState.bPhysicsCompat;
+    const bool bThermalOn = bUltra && TireState.bThermal;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        auto& Snap = Instruments.TireDisplay[I];
+        Snap = {};
+        if (!bThermalOn) continue;
+        const auto& W = Powertrain.Wheel[I];
+        const double PressureKPa = bUseMF62ThreeZone
+            ? W.TirePressureKPa
+            : (W.TirePressureKPa > 0. ? W.TirePressureKPa : TireState.Tire[I].PressureKPa);
+        if (bUseMF62ThreeZone)
+        {
+            Snap.bThreeZone = true;
+            Snap.TempInnerC = W.TireTempInnerC;
+            Snap.TempMidC = W.TireTempMidC;
+            Snap.TempOuterC = W.TireTempOuterC;
+            Snap.OptimalLowC = TireState.Thermal3ZoneParams.OptimalLowC;
+            Snap.OptimalHighC = TireState.Thermal3ZoneParams.OptimalHighC;
+        }
+        else
+        {
+            Snap.bThreeZone = false;
+            Snap.TempInnerC = W.TempC;
+            Snap.TempMidC = W.TempC;
+            Snap.TempOuterC = W.TempC;
+            Snap.OptimalLowC = 75.;
+            Snap.OptimalHighC = 105.;
+        }
+        Snap.PressureKPa = PressureKPa;
+        Snap.Wear = FMath::Clamp(W.Wear, 0., 1.);
+        Snap.bWearActive = false; // V3 placeholder slot until tire-wear consumption contract is finalized.
+        Snap.bDamaged = false;
+        Snap.bValid = FMath::IsFinite(Snap.PressureKPa) && Snap.PressureKPa > 0.
+            && FMath::IsFinite(Snap.TempInnerC) && FMath::IsFinite(Snap.TempMidC) && FMath::IsFinite(Snap.TempOuterC);
+    }
+
+    if (SafeDt > 0. && SafeDt <= 0.25)
+    {
+        Instruments.HudClockS += SafeDt;
+        Instruments.SampleStaleS = 0.;
+        Instruments.bHasValidSample = true;
+    }
+    else if (SafeDt > 0.25)
+    {
+        Instruments.SampleStaleS += SafeDt;
+    }
 }
 
 bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking)
@@ -348,7 +420,11 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
                 if (PC->WasInputKeyJustPressed(NumKeys[K])) { SetFocusCar(K); break; }
         }
     }
-    if (!bMenuBlocking && Press(EKeys::B)) bShowCue = !bShowCue;
+    if (!bMenuBlocking && Press(EKeys::B))
+    {
+        bShowCue = !bShowCue;
+        if (!bShowCue) Cue = {};
+    }
     if (!GIsEditor && !bMenuBlocking && !bMenu && PC->WasInputKeyJustPressed(EKeys::F3))
     {
         Settings.PerfOverlay = TourHudLayout::NextPerfOverlayMode(Settings.PerfOverlay);
@@ -421,6 +497,22 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Controls = {};
         ManualReplay->Read(*this, Road, Time, Limit, Controls);
         if (Test != ManualReplay->Test) return;
+    }
+    else if (Live && !bMenuBlocking && !bStraight && FParse::Param(FCommandLine::Get(), TEXT("TourHudBrakeProbe")))
+    {
+        // Automation-only manual straight-approach probe for live GPU HUD braking-cue / ABS captures.
+        const bool bApplyBrake = FParse::Param(FCommandLine::Get(), TEXT("TourHudBrakeAbs"));
+        Controls = {};
+        if (Cue.bBrake && bApplyBrake)
+        {
+            Controls.Throttle = 0.f;
+            Controls.Brake = 1.f;
+        }
+        else if (!Cue.bBrake)
+        {
+            Controls.Throttle = 1.f;
+            Controls.Brake = 0.f;
+        }
     }
 #endif
     float Pedal = bTest ? (Time < 2.5f ? .60f : 0.f) : Controls.Throttle;
@@ -598,8 +690,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
         {
             if (!bRecovering)
+            {
                 UE_LOG(LogTemp, Warning, TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
                     Road.Along * .01, Road.Distance * .01, StalledSeconds);
+                Instruments.ResetHudVisualHistory();
+            }
             bRecovering = true;
             Lap.bValid = false;
         }

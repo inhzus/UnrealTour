@@ -33,10 +33,10 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
     const FStartLightsBox2F AlertBanner{AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH}; // [700,900] x [47,91]
     const FStartLightsBox2F TopRightLapTimer{1190.f, 39.f, 362.f, 109.f};                      // [1190,1552] x [39,148]
     const FStartLightsBox2F Minimap{48.f, 596.f, 226.f, 169.f};                                // [48,274] x [596,765]
-    const FStartLightsBox2F SpectateBar{48.f, 774.f, 615.f, 84.f};                             // [48,663] x [774,858]
-    const FStartLightsBox2F DriveBar{48.f, 798.f, 523.f, 60.f};                                // [48,571] x [798,858]
-    const FStartLightsBox2F CornerCue{600.f, 794.f, 418.f, 64.f};                              // [600,1018] x [794,858]
-    const FStartLightsBox2F Instruments{1140.f, 646.f, 412.f, 212.f};                          // [1140,1552] x [646,858]
+    const FStartLightsBox2F SpectateBar{SpectateBarX, SpectateBarY, SpectateBarW, SpectateBarH}; // [492,1107] x [668,752]
+    const FStartLightsBox2F DriveBar{DriveBarX, DriveBarY, DriveBarW, DriveBarH};              // [48,456] x [774,858]
+    const FStartLightsBox2F InstrumentStrip{StripX, StripY, StripW, StripH};                   // [480,1120] x [773.33,876.67]
+    const FStartLightsBox2F WarningsBox{WarningsBoxX, WarningsBoxY, WarningsBoxW, WarningsBoxH}; // [1140,1552] x [774,858]
 
     struct FResCase { const TCHAR* Name; float ResX, ResY; };
     const FResCase Resolutions[] = {
@@ -103,8 +103,8 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
             TestFalse(*FString::Printf(TEXT("%s no overlap Minimap"), Res.Name), Box.Intersects(Minimap));
             TestFalse(*FString::Printf(TEXT("%s no overlap SpectateBar"), Res.Name), Box.Intersects(SpectateBar));
             TestFalse(*FString::Printf(TEXT("%s no overlap DriveBar"), Res.Name), Box.Intersects(DriveBar));
-            TestFalse(*FString::Printf(TEXT("%s no overlap CornerCue"), Res.Name), Box.Intersects(CornerCue));
-            TestFalse(*FString::Printf(TEXT("%s no overlap Instruments"), Res.Name), Box.Intersects(Instruments));
+            TestFalse(*FString::Printf(TEXT("%s no overlap InstrumentStrip"), Res.Name), Box.Intersects(InstrumentStrip));
+            TestFalse(*FString::Printf(TEXT("%s no overlap WarningsBox"), Res.Name), Box.Intersects(WarningsBox));
 
             // Strict clearances to adjacent top-half widgets.
             TestTrue(*FString::Printf(TEXT("%s >= 37px below LAP INVALID banner"), Res.Name),

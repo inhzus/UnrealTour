@@ -88,6 +88,24 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         HudBox(TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY, 4.f, TourHudLayout::AlertDesignH, AccentCol, 1);
         HudText(960.f, 172.f, Alert.Text, 20.f, AccentCol, 0, "Bold", false, 2, 264.f, 14.f);
     }
+
+    // Subtle Recover-to-Track prompt shown ONLY when the manual player car is genuinely
+    // off-track, overturned, or stuck (never shown on clean asphalt/kerbs, in Pause/Settings,
+    // during standing-start hold, or in Spectate). Zero SBackgroundBlur cost.
+    if (Car.IsTrackRecoveryEligible() && Car.IsManualDrive() && (View == &Car)
+        && !Car.IsPauseMenuOpen() && !Car.IsSettingsOpen() && !Car.IsStartHoldActive() && !Car.bInspect)
+    {
+        const float HintW = 288.f;
+        const float HintH = 34.f;
+        const float HintX = TourHudLayout::AlertDesignX;
+        const float HintY = (Alert.Kind != ETourHudAlertKind::None)
+            ? (TourHudLayout::AlertDesignY + TourHudLayout::AlertDesignH + 8.f)
+            : TourHudLayout::AlertDesignY;
+        FScopedClip Clip(*this, HintX, HintY, HintW, HintH);
+        HudGlass(HintX, HintY, HintW, HintH);
+        HudBox(HintX, HintY, 3.f, HintH, HudFocus, 1);
+        HudText(960.f, HintY + 22.f, TEXT("Y / R   RECOVER TO TRACK"), 14.f, HudPaper, 0, "Bold", false, 2, HintW - 24.f, 11.f);
+    }
 }
 
 void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* View) const

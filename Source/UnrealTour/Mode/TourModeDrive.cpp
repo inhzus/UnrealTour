@@ -468,14 +468,22 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         return false;
     }
     const auto Press = [PC, Live](FKey Key) { return Live && PC->WasInputKeyJustPressed(Key); };
-    const bool bAllowGridReset = Live
-        || (IsSpectatorSession() && AutoLapGoal == 0 && !bTest && !bProbe && !bLapTest && !bPhoto && !bStraightTest);
-    const bool bResetPressed = bAllowGridReset && (
+    // Full race/grid restart now lives safely inside the ESC Pause Menu (Item 209).
+    // In-game R / Y / Gamepad Y ONLY recovers the player car onto the track when
+    // genuinely off-track, overturned, or stuck (silently ignored on asphalt & kerbs,
+    // during standing-start lights hold, and in Spectate mode).
+    const bool bAllowTrackRecover = Live && !bMenuBlocking && !bStraight
+        && !IsSpectatorSession() && !IsStartHoldActive() && Route.Length > 0.;
+    const bool bRecoverPressed = bAllowTrackRecover && (
         PC->WasInputKeyJustPressed(EKeys::R)
         || PC->WasInputKeyJustPressed(EKeys::Y)
         || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top));
+    if (bRecoverPressed)
+    {
+        RecoverPlayerToTrack();
+    }
     const double FallOutFloorCm = bStraight ? -300. : Route.FallOutFloorZCm();
-    if (!bMenuBlocking && (bResetPressed || (!bAutoDrive && GetActorLocation().Z < FallOutFloorCm)))
+    if (!bMenuBlocking && !bAutoDrive && GetActorLocation().Z < FallOutFloorCm)
         ReturnToGrid();
     if (!bMenuBlocking && (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right)))
     {
@@ -802,6 +810,9 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     bool OnRoad = true;
     if (!bStraight)
         OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
+    bTrackRecoveryEligible = (Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession())
+        ? EvaluateTrackRecoveryEligibility().bEligible
+        : false;
     const int32 PreviousCount = Lap.Count;
     const double PreviousLapProgress = Lap.Progress;
     if (bRunning && !bStartHold && !bStraight)

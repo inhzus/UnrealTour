@@ -3,6 +3,7 @@
 #include "../TourMode.h"
 #include "../Audio/TourAudioComponent.h"
 #include "../Vehicle/Physics/TourContactSim.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -24,6 +25,7 @@ namespace TourPauseMenu
         switch (Option)
         {
             case EOption::Resume:       return TEXT("RESUME");
+            case EOption::Restart:      return TEXT("RESTART RACE");
             case EOption::Settings:     return TEXT("SETTINGS");
             case EOption::ReturnToMenu: return TEXT("RETURN TO MENU");
             case EOption::ExitGame:     return TEXT("EXIT GAME");
@@ -35,6 +37,7 @@ namespace TourPauseMenu
     {
         static const FName Names[OptionCount] = {
             FName(TEXT("PauseResume")),
+            FName(TEXT("PauseRestart")),
             FName(TEXT("PauseSettings")),
             FName(TEXT("PauseReturnToMenu")),
             FName(TEXT("PauseExitGame")),
@@ -173,7 +176,7 @@ namespace TourUI
 
         HudRuleH(CX + 18.f, CY + HeaderDesignH, CW - 36.f, DividerCol, BaseDepth + 2);
 
-        // 4. Four vertical action rows: RESUME, SETTINGS, RETURN TO MENU, EXIT GAME.
+        // 4. Five vertical action rows: RESUME, RESTART RACE, SETTINGS, RETURN TO MENU, EXIT GAME.
         const int32 ActiveIdx = Car.GetPauseMenuState().SelectedIndex;
         const C ExitAccent = RGB(0xe84c52, 1.f);
         const C ExitTextFocused = RGB(0xffb4b7, 1.f);
@@ -334,6 +337,21 @@ void ATourDriver::ClosePauseMenu()
     UE_LOG(LogTemp, Display, TEXT("TOUR pause menu close (resume)"));
 }
 
+void ATourDriver::PauseMenuRestartRace()
+{
+    if (!PauseMenu.bOpen) return;
+    ClosePauseMenu();
+    ReturnToGrid();
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        if (PC->PlayerCameraManager)
+        {
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+        }
+    }
+    UE_LOG(LogTemp, Display, TEXT("TOUR pause menu restart race"));
+}
+
 void ATourDriver::PauseMenuOpenSettings()
 {
     if (!PauseMenu.bOpen || SettingsMenu.bOpen) return;
@@ -376,6 +394,7 @@ void ATourDriver::ActivatePauseMenuOption(TourPauseMenu::EOption Option)
     switch (Option)
     {
         case EOption::Resume:       ClosePauseMenu(); break;
+        case EOption::Restart:      PauseMenuRestartRace(); break;
         case EOption::Settings:     PauseMenuOpenSettings(); break;
         case EOption::ReturnToMenu: PauseMenuReturnToMenu(); break;
         case EOption::ExitGame:     PauseMenuExitGame(); break;

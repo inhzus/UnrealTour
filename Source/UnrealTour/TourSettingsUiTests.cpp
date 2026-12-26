@@ -201,10 +201,15 @@ namespace
                 return false;
             case 9:
                 if (!CheckText(TEXT("Gamepad Start opens Pause Menu"), H.Car->IsPauseMenuOpen() && !H.Car->SettingsMenu.bOpen)) return true;
+                Tap(H, EKeys::Gamepad_DPad_Down, 90);
+                return false;
+            case 90:
+                if (!CheckText(TEXT("Gamepad D-Pad Down highlights Restart Race in Pause Menu"),
+                    H.Car->GetPauseMenuState().SelectedOption() == TourPauseMenu::EOption::Restart)) return true;
                 Tap(H, EKeys::Gamepad_DPad_Down, 91);
                 return false;
             case 91:
-                if (!CheckText(TEXT("Gamepad D-Pad Down highlights Settings in Pause Menu"),
+                if (!CheckText(TEXT("Second Gamepad D-Pad Down highlights Settings in Pause Menu"),
                     H.Car->GetPauseMenuState().SelectedOption() == TourPauseMenu::EOption::Settings)) return true;
                 Tap(H, EKeys::Gamepad_FaceButton_Bottom, 92);
                 return false;
@@ -373,6 +378,9 @@ namespace
             case 200:
                 if (!CheckText(TEXT("Gamepad Start opens Pause Menu for pure-gamepad Settings walkthrough"),
                     H.Car->IsPauseMenuOpen())) return true;
+                Tap(H, EKeys::Gamepad_DPad_Down, 2001);
+                return false;
+            case 2001:
                 Tap(H, EKeys::Gamepad_DPad_Down, 201);
                 return false;
             case 201:
@@ -579,6 +587,9 @@ namespace
                 return false;
             case 201:
                 if (!H.Car->IsPauseMenuOpen()) return Fail(TEXT("Gamepad Start failed to open Pause Menu"));
+                Tap(H, EKeys::Gamepad_DPad_Down, 2011);
+                return false;
+            case 2011:
                 Tap(H, EKeys::Gamepad_DPad_Down, 202);
                 return false;
             case 202:
@@ -619,6 +630,9 @@ namespace
                 Tap(H, EKeys::Gamepad_Special_Right, 501);
                 return false;
             case 501:
+                Tap(H, EKeys::Gamepad_DPad_Down, 5011);
+                return false;
+            case 5011:
                 Tap(H, EKeys::Gamepad_DPad_Down, 502);
                 return false;
             case 502:

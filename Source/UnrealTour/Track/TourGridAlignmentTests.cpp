@@ -256,10 +256,13 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
     return !HasAnyErrors();
 }
 
-// Live ClientContext verification for BOTH R and Y (and Gamepad Y) reset paths in
-// multi-car Race and Spectate modes: verifies zero AI stacking, exact per-slot grid box
-// restoration (< 5 cm), pairwise separation >= 4.5 m, zero residual velocity, and clean
-// standing-start restart.
+// Live ClientContext verification for Item 209:
+//   1. In-Game R / Y / Gamepad Y while cleanly ON-TRACK: silently IGNORED (zero reset, zero teleport, AI & lap untouched).
+//   2. In-Game R / Y / Gamepad Y while OFF-TRACK (grass/gravel) or OVERTURNED (or with AI blocking centerline):
+//      recovers ONLY the player car cleanly upright onto track asphalt at current S (zero AI reset, zero lap/race reset).
+//      In Spectate mode, R / Y / Gamepad Y are completely ignored.
+//   3. ESC Pause Menu -> RESTART RACE: cleanly closes Pause Menu, unpauses, and resets Solo & 8-car Race/Spectate
+//      back to painted FIA grid boxes (LatErr < 5 cm, NoseErr < 5 cm, MinPairDist >= 4.5 m, zero AI stacking, zero velocity).
 namespace
 {
     class FVerifyGridResetLiveCommand : public IAutomationLatentCommand
@@ -270,8 +273,8 @@ namespace
 
         virtual bool Update() override
         {
-            if (FPlatformTime::Seconds() - StartedAt > 60.0)
-                return Fail(TEXT("Timed out during live R/Y grid reset verification"));
+            if (FPlatformTime::Seconds() - StartedAt > 90.0)
+                return Fail(TEXT("Timed out during live Pause-Menu Restart & Recover-to-Track verification"));
 
             UGameViewportClient* Viewport = GEngine ? GEngine->GameViewport.Get() : nullptr;
             UWorld* World = Viewport ? Viewport->GetWorld() : nullptr;
@@ -280,6 +283,31 @@ namespace
             if (!Primary || !Primary->Route.Survey.IsValid()) return false;
             if (WaitFrames > 0) { --WaitFrames; return false; }
 
+            const bool bMultiCar = Primary->GetRaceCarCount() >= 2;
+            const bool bManualPlayer = Primary->IsManualDrive() && !Primary->IsSpectatorSession();
+
+            auto PlaceCarAtTrackSpot = [&](ATourDriver* Car, double StationCm, double LateralCm, double SpeedCmS, bool bUpsideDown = false)
+            {
+                if (!Car) return;
+                TourRace::FGridSlotSpec Spec;
+                Spec.StationOffsetM = StationCm * 0.01;
+                Spec.LateralOffsetM = LateralCm * 0.01;
+                FTransform Tx = TourRace::ComputeGridTransform(Primary->Route, Spec, 51.0);
+                FRotator Rot = Tx.GetRotation().Rotator();
+                if (bUpsideDown)
+                {
+                    Rot.Roll += 180.0;
+                    Tx.SetLocation(Tx.GetLocation() + FVector(0.0, 0.0, 40.0));
+                }
+                Car->SetActorLocationAndRotation(Tx.GetLocation(), Rot, false, nullptr, ETeleportType::TeleportPhysics);
+                if (UBoxComponent* Box = Cast<UBoxComponent>(Car->GetRootComponent()))
+                {
+                    const FVector Fwd = Tx.GetUnitAxis(EAxis::X);
+                    Box->SetPhysicsLinearVelocity(bUpsideDown ? FVector::ZeroVector : (Fwd * SpeedCmS));
+                    Box->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+                }
+            };
+
             auto ScatterAllCars = [&]()
             {
                 const int32 N = Primary->GetRaceCarCount();
@@ -287,23 +315,64 @@ namespace
                 {
                     ATourDriver* Car = Primary->GetRaceCar(I);
                     if (!Car) continue;
-                    const FVector Fwd = Car->GetActorForwardVector();
-                    const FVector Right = Car->GetActorRightVector();
-                    const FVector Offset = Fwd * (1200.0 + I * 350.0) + Right * ((I % 2) ? -180.0 : 180.0);
-                    Car->SetActorLocation(Car->GetActorLocation() + Offset, false, nullptr, ETeleportType::TeleportPhysics);
-                    if (UBoxComponent* Box = Cast<UBoxComponent>(Car->GetRootComponent()))
+                    const double StationCm = 15000.0 + double(I) * 1800.0;
+                    const double LatCm = ((I % 2) ? -220.0 : 220.0);
+                    PlaceCarAtTrackSpot(Car, StationCm, LatCm, 1400.0, false);
+                }
+            };
+
+            auto RecordAiPositions = [&]()
+            {
+                SavedAiPos.Reset();
+                const int32 N = Primary->GetRaceCarCount();
+                for (int32 I = 1; I < N; ++I)
+                {
+                    ATourDriver* Car = Primary->GetRaceCar(I);
+                    SavedAiPos.Add(Car ? Car->GetActorLocation() : FVector::ZeroVector);
+                }
+            };
+
+            auto VerifyAiNotResetToGrid = [&](const TCHAR* PhaseLabel) -> bool
+            {
+                const int32 N = Primary->GetRaceCarCount();
+                if (N < 2) return true;
+                for (int32 I = 1; I < N; ++I)
+                {
+                    ATourDriver* Car = Primary->GetRaceCar(I);
+                    if (!Car) return !Fail(TEXT("Null AI car pointer"));
+                    const TourDrive::FProjection Proj = Primary->Route.Project(FVector2D(Car->GetActorLocation()));
+                    // AI cars were placed around S >= 160 m; none may have been snapped back near S = 0 grid!
+                    if (Proj.Along < 8000.0 || Proj.Along > Primary->Route.Length - 8000.0)
                     {
-                        Box->SetPhysicsLinearVelocity(Fwd * 1500.0 + Right * 150.0);
-                        Box->SetPhysicsAngularVelocityInRadians(FVector(0.0, 0.0, 1.2));
+                        return !Fail(FString::Printf(TEXT("%s: AI car %d unexpectedly reset near start grid (S=%.1f m)"),
+                            PhaseLabel, I, Proj.Along * 0.01));
                     }
                 }
+                return true;
             };
 
             auto VerifyGridState = [&](const TCHAR* PhaseLabel) -> bool
             {
                 const int32 N = Primary->GetRaceCarCount();
-                if (N < 2) return !Fail(FString::Printf(TEXT("%s: expected multi-car session (>=2 cars), got %d"), PhaseLabel, N));
                 const TSharedPtr<const TourCircuit::FTourCircuitSurvey>& Survey = Primary->Route.Survey;
+
+                if (N == 1)
+                {
+                    const FTransform ExpectedStart = Primary->GetActiveTrackActor()
+                        ? Primary->GetActiveTrackActor()->GetStartGridTransform(51.0)
+                        : Survey->TransformAtStationCm(0.0, 0.0, 51.0);
+                    const double DistCm = FVector::Dist2D(Primary->GetActorLocation(), ExpectedStart.GetLocation());
+                    double SpeedKph = Primary->Speed;
+                    if (const UBoxComponent* RootBox = Cast<UBoxComponent>(Primary->GetRootComponent()))
+                        SpeedKph = FMath::Max(SpeedKph, RootBox->GetPhysicsLinearVelocity().Size() * 0.036);
+                    if (DistCm > 50.0)
+                        return !Fail(FString::Printf(TEXT("%s: solo car dist from start grid %.2f cm > 50 cm"), PhaseLabel, DistCm));
+                    if (SpeedKph > 1.5)
+                        return !Fail(FString::Printf(TEXT("%s: solo car residual velocity %.2f kph > 1.5 kph"), PhaseLabel, SpeedKph));
+                    UE_LOG(LogTemp, Display, TEXT("TOUR GRID RESET VERIFY [%s] PASS solo dist=%.2f cm speed=%.3f kph"),
+                        PhaseLabel, DistCm, SpeedKph);
+                    return true;
+                }
 
                 TArray<FVector> Positions;
                 double MinPairDistM = 1.e9;
@@ -363,60 +432,233 @@ namespace
                 return true;
             };
 
+            auto VerifyRecoveredSingleCar = [&](const TCHAR* PhaseLabel, double ExpectedStationCm, double MaxLatCm) -> bool
+            {
+                const FVector Pos = Primary->GetActorLocation();
+                const FVector Fwd = Primary->GetActorForwardVector();
+                const FVector Up = Primary->GetActorUpVector();
+                const TourDrive::FProjection Proj = Primary->Route.Project(FVector2D(Pos));
+                const double HeadingDot = FVector2D::DotProduct(FVector2D(Fwd.X, Fwd.Y).GetSafeNormal(), Proj.Tangent);
+                double StationErrCm = FMath::Abs(Proj.Along - ExpectedStationCm);
+                if (StationErrCm > 0.5 * Primary->Route.Length) StationErrCm = Primary->Route.Length - StationErrCm;
+
+                double SpeedKph = Primary->Speed;
+                if (const UBoxComponent* RootBox = Cast<UBoxComponent>(Primary->GetRootComponent()))
+                    SpeedKph = FMath::Max(SpeedKph, RootBox->GetPhysicsLinearVelocity().Size() * 0.036);
+
+                const double RoadZ = Primary->Route.ElevationAt(Proj.Along);
+                if (Up.Z < 0.95)
+                    return !Fail(FString::Printf(TEXT("%s: recovered car not upright (Up.Z=%.3f)"), PhaseLabel, Up.Z));
+                if (HeadingDot < 0.95)
+                    return !Fail(FString::Printf(TEXT("%s: recovered car heading not aligned to track tangent (dot=%.3f)"), PhaseLabel, HeadingDot));
+                if (Proj.Distance > MaxLatCm)
+                    return !Fail(FString::Printf(TEXT("%s: recovered car lateral offset %.1f cm > %.1f cm"), PhaseLabel, Proj.Distance, MaxLatCm));
+                if (StationErrCm > 1200.0)
+                    return !Fail(FString::Printf(TEXT("%s: recovered car station jumped %.1f m from %.1f m (got %.1f m)"),
+                        PhaseLabel, StationErrCm * 0.01, ExpectedStationCm * 0.01, Proj.Along * 0.01));
+                if (SpeedKph > 2.5)
+                    return !Fail(FString::Printf(TEXT("%s: recovered car residual speed %.2f kph > 2.5 kph"), PhaseLabel, SpeedKph));
+                if (Pos.Z < RoadZ + 25.0 || Pos.Z > RoadZ + 120.0)
+                    return !Fail(FString::Printf(TEXT("%s: recovered car Z=%.1f cm outside valid clearance around road Z=%.1f cm"),
+                        PhaseLabel, Pos.Z, RoadZ));
+                if (Primary->Lap.Count != SavedLapCount || Primary->Lap.Elapsed < SavedLapElapsed - 0.1)
+                    return !Fail(FString::Printf(TEXT("%s: recovery unexpectedly reset lap (count %d vs %d, elapsed %.2f vs %.2f)"),
+                        PhaseLabel, Primary->Lap.Count, SavedLapCount, Primary->Lap.Elapsed, SavedLapElapsed));
+                if (!VerifyAiNotResetToGrid(PhaseLabel)) return false;
+
+                UE_LOG(LogTemp, Display, TEXT("TOUR RECOVER VERIFY [%s] PASS station=%.1f m lat=%.1f cm upZ=%.3f dot=%.3f speed=%.2f kph lap=%d"),
+                    PhaseLabel, Proj.Along * 0.01, Proj.Distance, Up.Z, HeadingDot, SpeedKph, Primary->Lap.Count);
+                return true;
+            };
+
             switch (Stage)
             {
             case 0:
+                if (Primary->IsInMenu())
+                {
+                    Primary->StartDriveFromMenu();
+                    WaitFrames = 5;
+                    return false;
+                }
                 if (World->TimeSeconds < 0.8) return false;
                 if (!VerifyGridState(TEXT("InitialSpawn"))) return true;
-                ScatterAllCars();
                 Stage = 1;
+                return false;
+
+            case 1:
+                // Wait for any active standing-start countdown to release before testing active-drive R/Y/Gamepad Y.
+                if (Primary->IsStartHoldActive()) return false;
+                // Stage 1A: Place player cleanly ON-TRACK asphalt + scatter AI cars along track, then press R, Y, Gamepad Y.
+                ScatterAllCars();
+                PlaceCarAtTrackSpot(Primary, 22000.0, 0.0, 1400.0, false);
+                Primary->Lap.Count = 1;
+                Primary->Lap.Elapsed = 12.5;
+                Primary->Lap.Previous = 22000.0;
+                Primary->Lap.Progress = 22000.0;
+                SavedLapCount = Primary->Lap.Count;
+                SavedLapElapsed = Primary->Lap.Elapsed;
+                RecordAiPositions();
+                Stage = 2;
                 WaitFrames = 3;
                 return false;
-            case 1:
+
+            case 2:
                 InjectViewportKey(PC, EKeys::R, true);
-                Stage = 2;
+                Stage = 3;
                 WaitFrames = 2;
                 return false;
-            case 2:
-                InjectViewportKey(PC, EKeys::R, false);
-                Stage = 3;
-                WaitFrames = 15;
-                return false;
             case 3:
-                if (!VerifyGridState(TEXT("AfterKeyR"))) return true;
-                ScatterAllCars();
+                InjectViewportKey(PC, EKeys::R, false);
+                InjectViewportKey(PC, EKeys::Y, true);
                 Stage = 4;
-                WaitFrames = 3;
+                WaitFrames = 2;
                 return false;
             case 4:
-                InjectViewportKey(PC, EKeys::Y, true);
+                InjectViewportKey(PC, EKeys::Y, false);
+                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, true);
                 Stage = 5;
                 WaitFrames = 2;
                 return false;
             case 5:
-                InjectViewportKey(PC, EKeys::Y, false);
-                Stage = 6;
-                WaitFrames = 15;
-                return false;
-            case 6:
-                if (!VerifyGridState(TEXT("AfterKeyY"))) return true;
-                ScatterAllCars();
-                Stage = 7;
+            {
+                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, false);
+                const TourDrive::FProjection Proj = Primary->Route.Project(FVector2D(Primary->GetActorLocation()));
+                // On-track R / Y / Gamepad Y MUST NOT reset to grid or zero lap or teleport car!
+                if (Proj.Along < 15000.0 || Proj.Along > 35000.0)
+                    return Fail(FString::Printf(TEXT("On-track R/Y/GamepadY unexpectedly teleported car to S=%.1f m"), Proj.Along * 0.01));
+                if (Primary->Lap.Count != SavedLapCount || Primary->Lap.Elapsed < SavedLapElapsed - 0.1)
+                    return Fail(TEXT("On-track R/Y/GamepadY unexpectedly reset lap state"));
+                if (!VerifyAiNotResetToGrid(TEXT("OnTrackIgnore"))) return true;
+                UE_LOG(LogTemp, Display, TEXT("TOUR ON-TRACK IGNORE VERIFY PASS station=%.1f m lap=%d"),
+                    Proj.Along * 0.01, Primary->Lap.Count);
+
+                if (!bManualPlayer)
+                {
+                    // Spectate mode: verify R/Y/GamepadY never reset even when car is displaced, then jump to Pause Menu Restart!
+                    Stage = 20;
+                    WaitFrames = 3;
+                    return false;
+                }
+
+                // Stage 1B: Move ONLY player car OFF-TRACK into grass/gravel at S = 400 m -> R recovers ONLY player!
+                const double OffLatCm = Primary->Route.HalfWidthAtEdge(Primary->Route.Project(Primary->Route.At(40000.0)).Edge) + 480.0;
+                PlaceCarAtTrackSpot(Primary, 40000.0, OffLatCm, 800.0, false);
+                Primary->Lap.Previous = 40000.0;
+                Stage = 10;
                 WaitFrames = 3;
                 return false;
-            case 7:
-                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, true);
-                Stage = 8;
+            }
+            case 10:
+                InjectViewportKey(PC, EKeys::R, true);
+                Stage = 11;
                 WaitFrames = 2;
                 return false;
-            case 8:
-                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, false);
-                Stage = 9;
-                WaitFrames = 15;
+            case 11:
+                InjectViewportKey(PC, EKeys::R, false);
+                Stage = 12;
+                WaitFrames = 6;
                 return false;
-            case 9:
-                VerifyGridState(TEXT("AfterGamepadY"));
+            case 12:
+                if (!VerifyRecoveredSingleCar(TEXT("OffTrackKeyR"), 40000.0, 420.0)) return true;
+                // Stage 1C: Overturn player car upside-down at S = 450 m -> Y recovers cleanly upright!
+                PlaceCarAtTrackSpot(Primary, 45000.0, 0.0, 0.0, true);
+                Primary->Lap.Previous = 45000.0;
+                Stage = 13;
+                WaitFrames = 2;
+                return false;
+            case 13:
+                InjectViewportKey(PC, EKeys::Y, true);
+                Stage = 14;
+                WaitFrames = 2;
+                return false;
+            case 14:
+                InjectViewportKey(PC, EKeys::Y, false);
+                Stage = 15;
+                WaitFrames = 6;
+                return false;
+            case 15:
+            {
+                if (!VerifyRecoveredSingleCar(TEXT("OverturnedKeyY"), 45000.0, 420.0)) return true;
+                // Stage 1D: Off-track on opposite side at S = 500 m with AI car blocking exact (500 m, 0) -> Gamepad Y nudges clear!
+                const double OffLatCm = -(Primary->Route.HalfWidthAtEdge(Primary->Route.Project(Primary->Route.At(50000.0)).Edge) + 480.0);
+                if (bMultiCar)
+                {
+                    PlaceCarAtTrackSpot(Primary->GetRaceCar(1), 50000.0, 0.0, 0.0, false);
+                }
+                PlaceCarAtTrackSpot(Primary, 50000.0, OffLatCm, 600.0, false);
+                Primary->Lap.Previous = 50000.0;
+                Stage = 16;
+                WaitFrames = 2;
+                return false;
+            }
+            case 16:
+                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, true);
+                Stage = 17;
+                WaitFrames = 2;
+                return false;
+            case 17:
+                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, false);
+                Stage = 18;
+                WaitFrames = 6;
+                return false;
+            case 18:
+                if (!VerifyRecoveredSingleCar(TEXT("OffTrackGamepadY"), 50000.0, 420.0)) return true;
+                if (bMultiCar)
+                {
+                    const double SepM = FVector::Dist2D(Primary->GetActorLocation(), Primary->GetRaceCar(1)->GetActorLocation()) * 0.01;
+                    if (SepM < 2.8)
+                        return Fail(FString::Printf(TEXT("OffTrackGamepadY spawned too close to blocking AI car (sep=%.2f m < 2.8 m)"), SepM));
+                }
+                Stage = 20;
+                WaitFrames = 3;
+                return false;
+
+            // Stage 2: ESC Pause Menu -> RESTART RACE cleanly resets ALL cars to painted FIA grid boxes!
+            case 20:
+                ScatterAllCars();
+                Stage = 21;
+                WaitFrames = 3;
+                return false;
+            case 21:
+                InjectViewportKey(PC, EKeys::Escape, true);
+                Stage = 22;
+                WaitFrames = 2;
+                return false;
+            case 22:
+                InjectViewportKey(PC, EKeys::Escape, false);
+                if (!Primary->IsPauseMenuOpen() || !World->IsPaused())
+                    return Fail(TEXT("ESC did not open Pause Menu and pause world before Restart"));
+                if (Primary->GetPauseMenuState().SelectedOption() != TourPauseMenu::EOption::Resume)
+                    return Fail(TEXT("Pause Menu did not open focused on Resume"));
+                Stage = 23;
+                WaitFrames = 2;
+                return false;
+            case 23:
+                InjectViewportKey(PC, EKeys::Down, true);
+                Stage = 24;
+                WaitFrames = 2;
+                return false;
+            case 24:
+                InjectViewportKey(PC, EKeys::Down, false);
+                if (Primary->GetPauseMenuState().SelectedOption() != TourPauseMenu::EOption::Restart)
+                    return Fail(TEXT("Down in Pause Menu did not select Restart Race"));
+                InjectViewportKey(PC, EKeys::Enter, true);
+                Stage = 25;
+                WaitFrames = 2;
+                return false;
+            case 25:
+                InjectViewportKey(PC, EKeys::Enter, false);
+                if (Primary->IsPauseMenuOpen() || World->IsPaused())
+                    return Fail(TEXT("Pause Menu Restart Race did not close Pause Menu and unpause simulation"));
+                Stage = 26;
+                WaitFrames = Primary->IsStartHoldActive() ? 15 : 2;
+                return false;
+            case 26:
+                if (!VerifyGridState(TEXT("AfterPauseMenuRestart"))) return true;
+                if ((bMultiCar && Primary->Lap.Count != 0) || Primary->Lap.Elapsed > 1.5)
+                    return Fail(TEXT("Pause Menu Restart Race did not reset lap count & clock"));
                 return true;
+
             default:
                 return true;
             }
@@ -433,6 +675,9 @@ namespace
         double StartedAt = 0.0;
         int32 Stage = 0;
         int32 WaitFrames = 0;
+        int32 SavedLapCount = 0;
+        double SavedLapElapsed = 0.0;
+        TArray<FVector> SavedAiPos;
     };
 }
 

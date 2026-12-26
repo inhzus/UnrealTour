@@ -8,6 +8,7 @@
 #include "../HUD/TourSlatePauseMenu.h"
 #include "../HUD/TourDisplayInternal.h"
 #include "../TourDisplay.h"
+#include "../TourMode.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/Physics/UltraDrive.h"
 
@@ -671,12 +672,13 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
 {
     using namespace TourPauseMenu;
 
-    // 1. Exact vertical option ordering and hitbox name round-trip.
-    TestEqual(TEXT("4 pause menu options"), OptionCount, 4);
+    // 1. Exact vertical option ordering and hitbox name round-trip (5 rows: Item 209).
+    TestEqual(TEXT("5 pause menu options"), OptionCount, 5);
     TestEqual(TEXT("Option 0 is RESUME"), FString(OptionLabel(EOption::Resume)), FString(TEXT("RESUME")));
-    TestEqual(TEXT("Option 1 is SETTINGS"), FString(OptionLabel(EOption::Settings)), FString(TEXT("SETTINGS")));
-    TestEqual(TEXT("Option 2 is RETURN TO MENU"), FString(OptionLabel(EOption::ReturnToMenu)), FString(TEXT("RETURN TO MENU")));
-    TestEqual(TEXT("Option 3 is EXIT GAME"), FString(OptionLabel(EOption::ExitGame)), FString(TEXT("EXIT GAME")));
+    TestEqual(TEXT("Option 1 is RESTART RACE"), FString(OptionLabel(EOption::Restart)), FString(TEXT("RESTART RACE")));
+    TestEqual(TEXT("Option 2 is SETTINGS"), FString(OptionLabel(EOption::Settings)), FString(TEXT("SETTINGS")));
+    TestEqual(TEXT("Option 3 is RETURN TO MENU"), FString(OptionLabel(EOption::ReturnToMenu)), FString(TEXT("RETURN TO MENU")));
+    TestEqual(TEXT("Option 4 is EXIT GAME"), FString(OptionLabel(EOption::ExitGame)), FString(TEXT("EXIT GAME")));
     for (int32 I = 0; I < OptionCount; ++I)
     {
         EOption Parsed = EOption::Count;
@@ -692,6 +694,8 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
     State.Open(42);
     TestTrue(TEXT("Open sets bOpen and defaults focus to Resume"),
         State.bOpen && !State.bOpenedSettingsFromPause && State.SelectedOption() == EOption::Resume && State.OpenedFrame == 42);
+    State.MoveSelection(1);
+    TestEqual(TEXT("Down -> Restart"), State.SelectedOption(), EOption::Restart);
     State.MoveSelection(1);
     TestEqual(TEXT("Down -> Settings"), State.SelectedOption(), EOption::Settings);
     State.MoveSelection(1);
@@ -752,6 +756,89 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
         TestTrue(*FString::Printf(TEXT("Card scales cleanly at %.0fx"), Scale),
             FMath::IsNearlyEqual(PhysW, CardD.W * Scale, 0.5f) &&
             FMath::IsNearlyEqual(PhysH, CardD.H * Scale, 0.5f));
+    }
+
+    // 4. Track Recovery Eligibility Gate & AI-avoiding spot selector (Item 209).
+    {
+        using namespace TourTrackRecovery;
+
+        // Clean asphalt moving & slow/braking MUST NOT trigger.
+        FEligibilityInput OnAsphalt;
+        OnAsphalt.CenterBeyondCm = -300.0;
+        OnAsphalt.CenterSurfaceKind = int32(TourTire::ESurface::DryAsphalt);
+        OnAsphalt.SpeedMps = 45.0;
+        OnAsphalt.HeadingErrorDeg = 5.0;
+        TestFalse(TEXT("Fast driving on asphalt is NOT recovery-eligible"), EvaluateEligibility(OnAsphalt).bEligible);
+
+        FEligibilityInput SlowBrakingAsphalt = OnAsphalt;
+        SlowBrakingAsphalt.SpeedMps = 0.4;
+        SlowBrakingAsphalt.HeadingErrorDeg = 12.0;
+        TestFalse(TEXT("Slow braking cleanly on asphalt is NOT recovery-eligible"), EvaluateEligibility(SlowBrakingAsphalt).bEligible);
+
+        // Legal kerb inside track limits MUST NOT trigger.
+        FEligibilityInput OnKerb;
+        OnKerb.CenterBeyondCm = 45.0;
+        OnKerb.CenterSurfaceKind = int32(TourTire::ESurface::Kerb);
+        OnKerb.GrassOrGravelWheelCount = 0;
+        OnKerb.bAnyDrivenWheelGrassOrGravel = false;
+        OnKerb.SpeedMps = 35.0;
+        TestFalse(TEXT("Riding legal painted kerb is NOT recovery-eligible"), EvaluateEligibility(OnKerb).bEligible);
+
+        // Center off-track onto grass / gravel / runoff triggers.
+        FEligibilityInput OffTrackGrass = OnAsphalt;
+        OffTrackGrass.CenterBeyondCm = 250.0;
+        OffTrackGrass.CenterSurfaceKind = int32(TourTire::ESurface::Grass);
+        const FEligibilityResult GrassRes = EvaluateEligibility(OffTrackGrass);
+        TestTrue(TEXT("Center off-track on grass IS recovery-eligible"),
+            GrassRes.bEligible && GrassRes.Reason == EReason::OffTrackCenter);
+
+        FEligibilityInput OffTrackGravel = OnAsphalt;
+        OffTrackGravel.CenterBeyondCm = 420.0;
+        OffTrackGravel.CenterSurfaceKind = int32(TourTire::ESurface::Gravel);
+        TestTrue(TEXT("Center off-track in gravel trap IS recovery-eligible"), EvaluateEligibility(OffTrackGravel).bEligible);
+
+        // Driven wheels / majority wheels on Grass or Gravel triggers even if center barely inside.
+        FEligibilityInput RearGravel = OnAsphalt;
+        RearGravel.GrassOrGravelWheelCount = 2;
+        RearGravel.bAnyDrivenWheelGrassOrGravel = true;
+        const FEligibilityResult WheelRes = EvaluateEligibility(RearGravel);
+        TestTrue(TEXT("Wheels on grass/gravel ARE recovery-eligible"),
+            WheelRes.bEligible && WheelRes.Reason == EReason::OffTrackWheels);
+
+        // Overturned / rolled triggers even on asphalt.
+        FEligibilityInput Rolled = OnAsphalt;
+        Rolled.ActorUpZ = 0.20;
+        const FEligibilityResult RollRes = EvaluateEligibility(Rolled);
+        TestTrue(TEXT("Overturned car (Up.Z < 0.55) IS recovery-eligible"),
+            RollRes.bEligible && RollRes.Reason == EReason::Overturned);
+
+        // Stuck against barrier: near-zero speed + high heading misalignment OR pinned against wall.
+        FEligibilityInput StuckHeading = OnAsphalt;
+        StuckHeading.SpeedMps = 0.3;
+        StuckHeading.HeadingErrorDeg = 92.0;
+        const FEligibilityResult StuckRes = EvaluateEligibility(StuckHeading);
+        TestTrue(TEXT("Stopped with >75 deg heading error IS recovery-eligible"),
+            StuckRes.bEligible && StuckRes.Reason == EReason::StuckBarrier);
+
+        // AI-avoiding spot selector: solo picks exact centerline (S, 0), occupied nudges cleanly.
+        TArray<FCarTrackSpot> NoAi;
+        const FCarTrackSpot SoloSpot = SelectSafeRecoverySpot(42000.0, 589100.0, 750.0, NoAi);
+        TestTrue(TEXT("Solo recovery targets exact centerline at current S"),
+            FMath::IsNearlyEqual(SoloSpot.StationCm, 42000.0, 0.01) && FMath::IsNearlyZero(SoloSpot.LateralCm, 0.01));
+
+        TArray<FCarTrackSpot> CenterOccupied;
+        CenterOccupied.Add(FCarTrackSpot{42000.0, 0.0});
+        const FCarTrackSpot NudgedLat = SelectSafeRecoverySpot(42000.0, 589100.0, 750.0, CenterOccupied);
+        TestTrue(TEXT("Occupied centerline nudges laterally safely inside asphalt"),
+            FMath::Abs(NudgedLat.LateralCm) >= 340.0 && FMath::Abs(NudgedLat.LateralCm) < 750.0 - 200.0);
+
+        TArray<FCarTrackSpot> FullRowBlocked;
+        FullRowBlocked.Add(FCarTrackSpot{42000.0, 0.0});
+        FullRowBlocked.Add(FCarTrackSpot{42000.0, 340.0});
+        FullRowBlocked.Add(FCarTrackSpot{42000.0, -340.0});
+        const FCarTrackSpot NudgedBack = SelectSafeRecoverySpot(42000.0, 589100.0, 750.0, FullRowBlocked);
+        TestTrue(TEXT("Fully blocked row nudges longitudinally behind current S"),
+            FMath::Abs(NudgedBack.StationCm - 42000.0) >= 750.0);
     }
 
     return true;

@@ -13,10 +13,11 @@ namespace TourPauseMenu
     enum class EOption : uint8
     {
         Resume = 0,
-        Settings = 1,
-        ReturnToMenu = 2,
-        ExitGame = 3,
-        Count = 4
+        Restart = 1,
+        Settings = 2,
+        ReturnToMenu = 3,
+        ExitGame = 4,
+        Count = 5
     };
 
     inline constexpr int32 OptionCount = int32(EOption::Count);
@@ -24,9 +25,9 @@ namespace TourPauseMenu
     // 1920x1080 design-space layout contract (scales cleanly via DesignToSlate=5/6 + ScaleToFit
     // across 1080p, 1440p, 4K, 16:10, and ultrawide).
     inline constexpr float CardDesignW = 384.f;
-    inline constexpr float CardDesignH = 392.f;
+    inline constexpr float CardDesignH = 450.f;
     inline constexpr float CardDesignX = (TourHudLayout::DesignRefW - CardDesignW) * 0.5f; // 768.f
-    inline constexpr float CardDesignY = (TourHudLayout::DesignRefH - CardDesignH) * 0.5f; // 344.f
+    inline constexpr float CardDesignY = (TourHudLayout::DesignRefH - CardDesignH) * 0.5f; // 315.f
 
     inline constexpr float HeaderDesignH = 90.f;
     inline constexpr float RowInsetX = 18.f;
@@ -35,7 +36,7 @@ namespace TourPauseMenu
     inline constexpr float RowDesignH = 52.f;
     inline constexpr float RowGapDesignY = 6.f;
     inline constexpr float RowStepDesignY = RowDesignH + RowGapDesignY; // 58.f
-    inline constexpr float FooterDividerOffsetY = 348.f;
+    inline constexpr float FooterDividerOffsetY = 406.f;
     inline constexpr float FooterDesignH = CardDesignH - FooterDividerOffsetY; // 44.f
 
     struct FState

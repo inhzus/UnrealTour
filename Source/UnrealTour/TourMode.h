@@ -33,6 +33,52 @@ class UBoxComponent;
 class UCameraComponent;
 class UTourAudioComponent;
 
+// Pure track-recovery eligibility gate & AI-avoiding recovery target selector (Item 209).
+// Zero UObject/World access so on-track protection, off-track/gravel/overturned/stuck
+// gating, and multi-car collision-free nudge logic are directly unit-testable.
+namespace TourTrackRecovery
+{
+    enum class EReason : uint8
+    {
+        None = 0,
+        OffTrackCenter = 1,
+        OffTrackWheels = 2,
+        Overturned = 3,
+        StuckBarrier = 4
+    };
+
+    struct FEligibilityInput
+    {
+        double CenterBeyondCm = 0.0;        // Road.Distance - HalfWidth (> 0 outside asphalt)
+        int32 CenterSurfaceKind = 0;        // 0=Asphalt, 2=Kerb, 3=Grass, 4=Gravel, 5=PavedRunoff
+        int32 GrassOrGravelWheelCount = 0;  // Wheels [0..4] on Grass(3) or Gravel(4)
+        bool bAnyDrivenWheelGrassOrGravel = false;
+        double ActorUpZ = 1.0;              // GetActorUpVector().Z
+        double SpeedMps = 0.0;              // Horizontal speed m/s
+        double HeadingErrorDeg = 0.0;       // [0..180] deg between car forward 2D and track tangent
+        double DistanceToWallCm = 1.e6;     // Positive clearance from nearest barrier (cm)
+    };
+
+    struct FEligibilityResult
+    {
+        bool bEligible = false;
+        EReason Reason = EReason::None;
+    };
+
+    struct FCarTrackSpot
+    {
+        double StationCm = 0.0;
+        double LateralCm = 0.0;
+    };
+
+    UNREALTOUR_API FEligibilityResult EvaluateEligibility(const FEligibilityInput& In);
+    UNREALTOUR_API FCarTrackSpot SelectSafeRecoverySpot(
+        double CurrentStationCm,
+        double TrackLengthCm,
+        double TrackHalfWidthCm,
+        const TArray<FCarTrackSpot>& OccupiedAiSpots);
+}
+
 UCLASS()
 class ATourMode : public AGameModeBase
 {
@@ -69,6 +115,9 @@ public:
     virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
+    TourTrackRecovery::FEligibilityResult EvaluateTrackRecoveryEligibility() const;
+    bool IsTrackRecoveryEligible() const { return bTrackRecoveryEligible; }
+    bool RecoverPlayerToTrack();
     void ExitAutoDrive(const TCHAR* Source);
 
     // --- Settings & Physics Sync (Mode/TourModeSettings.cpp) ---
@@ -95,6 +144,7 @@ public:
     const TourPauseMenu::FState& GetPauseMenuState() const { return PauseMenu; }
     void OpenPauseMenu();
     void ClosePauseMenu();
+    void PauseMenuRestartRace();
     void PauseMenuOpenSettings();
     void PauseMenuReturnToMenu();
     void PauseMenuExitGame();
@@ -209,6 +259,7 @@ public:
     bool bAutoDrive = false;
     bool bRecovering = false;
     bool bWrongWay = false;
+    bool bTrackRecoveryEligible = false;
     // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
     TourSettings::FTourSettings Settings;
     TourSettings::FTourSettingsMenu SettingsMenu;

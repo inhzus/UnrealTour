@@ -1582,7 +1582,7 @@ namespace
                 RequestShot(TEXT("pause-menu-resume"));
                 NextCooldown = 8;
             });
-            // 2. Verify frozen simulation while paused + keyboard navigation (Down / S / Up / W + wrap).
+            // 2. Verify frozen simulation while paused + keyboard navigation across all 5 rows (Down / S / Up / W + wrap).
             Check([this](const FMenuHarness& H)
             {
                 if (FMath::Abs(H.World->GetTimeSeconds() - PausedSimTime) > 1.e-4)
@@ -1593,8 +1593,14 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Restart)
+                    return Fail(TEXT("Down did not move focus from Resume to Restart Race"));
+                DispatchKeyDown(H, EKeys::Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
-                    return Fail(TEXT("Down did not move focus to Settings"));
+                    return Fail(TEXT("Down did not move focus from Restart Race to Settings"));
                 DispatchKeyDown(H, EKeys::S);
             });
             Check([this](const FMenuHarness& H)
@@ -1704,8 +1710,14 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Restart)
+                    return Fail(TEXT("D-Pad Down did not select Restart Race"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
-                    return Fail(TEXT("D-Pad Down did not select Settings"));
+                    return Fail(TEXT("Second D-Pad Down did not select Settings"));
                 DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Bottom);
             });
             Check([this](const FMenuHarness& H)
@@ -1768,6 +1780,27 @@ namespace
             {
                 if (H.Car->IsPauseMenuOpen() || H.World->IsPaused() || H.PC->bShowMouseCursor)
                     return Fail(TEXT("Mouse click on Resume did not cleanly resume Drive"));
+                // 6b. Verify Pause Menu -> RESTART RACE (mouse click) cleanly resets position, velocity, and lap.
+                const FVector Fwd = H.Car->GetActorForwardVector();
+                H.Car->SetActorLocation(H.Car->GetActorLocation() + Fwd * 2400.0, false, nullptr, ETeleportType::TeleportPhysics);
+                H.Car->Lap.Elapsed = 14.5;
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen()) return Fail(TEXT("Escape failed to reopen Pause Menu for Restart click"));
+                ClickPauseOption(H, EOption::Restart);
+                NextCooldown = 8;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsPauseMenuOpen() || H.World->IsPaused() || H.PC->bShowMouseCursor)
+                    return Fail(TEXT("Mouse click on Restart Race did not cleanly unpause and hide cursor"));
+                if (H.Car->Speed > 1.5 || H.Car->Lap.Elapsed > 2.0)
+                    return Fail(TEXT("Restart Race did not reset car velocity and lap clock cleanly"));
+                const double DistFromStart = FVector::Dist2D(H.Car->GetActorLocation(), PausedPos);
+                if (DistFromStart > 250.0)
+                    return Fail(TEXT("Restart Race did not return car back to the start grid"));
                 DispatchKeyDown(H, EKeys::Escape);
             });
             Check([this](const FMenuHarness& H)

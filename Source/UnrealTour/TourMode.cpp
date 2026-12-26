@@ -9,6 +9,7 @@
 #include "Vehicle/TourVehicleRegistry.h"
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
 #include "PhysicsEngine/BodySetup.h"
@@ -608,6 +609,7 @@ void ATourDriver::ReturnToGrid()
     bRunning = false;
     bRecovering = false;
     bWrongWay = false;
+    bTrackRecoveryEligible = false;
     if (bMultiReset) Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     else Lap.ResetRun();
     TrackLimits.Reset();
@@ -637,6 +639,323 @@ void ATourDriver::ReturnToGrid()
                 Car->ReturnToGrid();
         UpdateRaceSession(1.f / 60.f);
     }
+}
+
+namespace TourTrackRecovery
+{
+FEligibilityResult EvaluateEligibility(const FEligibilityInput& In)
+{
+    if (In.ActorUpZ < 0.55)
+    {
+        return {true, EReason::Overturned};
+    }
+
+    constexpr int32 SurfaceAsphalt = int32(TourTire::ESurface::DryAsphalt);
+    constexpr int32 SurfaceKerb = int32(TourTire::ESurface::Kerb);
+    if (In.CenterBeyondCm > 0.0 && In.CenterSurfaceKind != SurfaceAsphalt && In.CenterSurfaceKind != SurfaceKerb)
+    {
+        return {true, EReason::OffTrackCenter};
+    }
+
+    if (In.GrassOrGravelWheelCount >= 2 || In.bAnyDrivenWheelGrassOrGravel)
+    {
+        return {true, EReason::OffTrackWheels};
+    }
+
+    if (In.SpeedMps < 1.5 && (In.HeadingErrorDeg > 75.0 || In.DistanceToWallCm < 220.0))
+    {
+        return {true, EReason::StuckBarrier};
+    }
+
+    return {false, EReason::None};
+}
+
+FCarTrackSpot SelectSafeRecoverySpot(
+    double CurrentStationCm,
+    double TrackLengthCm,
+    double TrackHalfWidthCm,
+    const TArray<FCarTrackSpot>& OccupiedAiSpots)
+{
+    auto WrapS = [TrackLengthCm](double S) -> double
+    {
+        if (TrackLengthCm <= 1.e-3) return S;
+        double W = FMath::Fmod(S, TrackLengthCm);
+        if (W < 0.0) W += TrackLengthCm;
+        return W;
+    };
+    auto WrappedDeltaS = [TrackLengthCm](double A, double B) -> double
+    {
+        double D = A - B;
+        if (TrackLengthCm > 1.e-3)
+        {
+            while (D > 0.5 * TrackLengthCm) D -= TrackLengthCm;
+            while (D < -0.5 * TrackLengthCm) D += TrackLengthCm;
+        }
+        return D;
+    };
+
+    const double BaseS = WrapS(CurrentStationCm);
+    if (OccupiedAiSpots.IsEmpty())
+    {
+        return FCarTrackSpot{BaseS, 0.0};
+    }
+
+    // Keep lateral nudge safely inside asphalt roadway (~1.2 m margin inside white edge).
+    const double LatNudge = FMath::Clamp(TrackHalfWidthCm - 240.0, 0.0, 340.0);
+    const FCarTrackSpot Candidates[] = {
+        {BaseS, 0.0},
+        {BaseS, LatNudge},
+        {BaseS, -LatNudge},
+        {WrapS(BaseS - 850.0), 0.0},
+        {WrapS(BaseS - 850.0), LatNudge},
+        {WrapS(BaseS - 850.0), -LatNudge},
+        {WrapS(BaseS - 1700.0), 0.0},
+        {WrapS(BaseS + 850.0), 0.0},
+        {WrapS(BaseS - 2550.0), 0.0},
+    };
+
+    constexpr double MinLongClearCm = 750.0;
+    constexpr double MinLatClearCm = 340.0;
+
+    int32 BestFallbackIdx = 0;
+    double BestFallbackDistSq = -1.0;
+
+    for (int32 CIdx = 0; CIdx < UE_ARRAY_COUNT(Candidates); ++CIdx)
+    {
+        const FCarTrackSpot& Cand = Candidates[CIdx];
+        bool bClear = true;
+        double MinDistSq = TNumericLimits<double>::Max();
+        for (const FCarTrackSpot& Ai : OccupiedAiSpots)
+        {
+            const double Ds = WrappedDeltaS(Cand.StationCm, Ai.StationCm);
+            const double Dl = Cand.LateralCm - Ai.LateralCm;
+            MinDistSq = FMath::Min(MinDistSq, Ds * Ds + Dl * Dl);
+            if (FMath::Abs(Ds) < MinLongClearCm && FMath::Abs(Dl) < MinLatClearCm)
+            {
+                bClear = false;
+            }
+        }
+        if (bClear)
+        {
+            return Cand;
+        }
+        if (MinDistSq > BestFallbackDistSq)
+        {
+            BestFallbackDistSq = MinDistSq;
+            BestFallbackIdx = CIdx;
+        }
+    }
+    return Candidates[BestFallbackIdx];
+}
+} // namespace TourTrackRecovery
+
+TourTrackRecovery::FEligibilityResult ATourDriver::EvaluateTrackRecoveryEligibility() const
+{
+    if (bParticipantCar || !IsManualDrive() || bStraight || bMenu || IsSpectatorSession()
+        || IsStartHoldActive() || IsPauseMenuOpen() || IsSettingsOpen() || Route.Length <= 0. || !Chassis)
+    {
+        return {};
+    }
+
+    const FVector Position = GetActorLocation();
+    const FVector Forward = GetActorForwardVector();
+    const FVector Up = GetActorUpVector();
+    const FVector VelocityMps = Chassis->GetPhysicsLinearVelocity() * 0.01;
+    const TourDrive::FProjection Road = Route.Project(FVector2D(Position));
+    const double HalfW = Route.HalfWidthAtEdge(Road.Edge);
+    const double SignedAcross = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point);
+    const double CenterBeyondCm = Road.Distance - HalfW;
+    const TourCircuit::FGroundSurfaceGrid* SurfaceGrid = IsValid(Circuit) ? Circuit->GetGroundSurfaceGrid().Get() : nullptr;
+
+    TourTrackRecovery::FEligibilityInput In;
+    In.CenterBeyondCm = CenterBeyondCm;
+    In.CenterSurfaceKind = Route.Survey.IsValid()
+        ? TourContactSim::ClassifyTrackSurface(*Route.Survey, SurfaceGrid, Position.X, Position.Y, Road.Along, SignedAcross, HalfW, CenterBeyondCm)
+        : ((CenterBeyondCm <= 1.e-6) ? int32(TourTire::ESurface::DryAsphalt) : int32(TourTire::ESurface::Grass));
+    In.ActorUpZ = Up.Z;
+    In.SpeedMps = VelocityMps.Size2D();
+
+    const FVector2D Fwd2D = FVector2D(Forward.X, Forward.Y).GetSafeNormal();
+    const double HeadingDot = Fwd2D.IsNearlyZero() ? 0.0 : FMath::Clamp(FVector2D::DotProduct(Fwd2D, Road.Tangent), -1.0, 1.0);
+    In.HeadingErrorDeg = FMath::RadiansToDegrees(FMath::Acos(HeadingDot));
+
+    const int32 WallSide = (SignedAcross >= 0.0) ? 1 : 0;
+    const double WallDistCm = Route.WallAtEdge(Road.Edge, WallSide);
+    In.DistanceToWallCm = FMath::Max(0.0, WallDistCm - Road.Distance);
+
+    // Evaluate all 4 wheel world positions using the exact same track survey & 5-surface GroundSurfaceGrid.
+    const double FrontCm = Body ? Body->Layout().Front : 145.0;
+    const double RearCm = Body ? Body->Layout().Rear : 145.0;
+    const double HalfTrackCm = Body ? Body->Layout().HalfTrack : 85.0;
+    const double LongOff[4] = {FrontCm, FrontCm, -RearCm, -RearCm};
+    const double LatOff[4] = {-HalfTrackCm, HalfTrackCm, -HalfTrackCm, HalfTrackCm};
+    const FVector2D Pos2D(Position.X, Position.Y);
+    const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
+    const ETourDrivetrainLayout DrivetrainLayout = Vehicle().DrivetrainLayout;
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
+        const TourDrive::FProjection WP = Route.Project(WheelPos, Road.Edge);
+        const double WlHalfW = Route.HalfWidthAtEdge(WP.Edge);
+        const double WlAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
+        const double WlBeyond = WP.Distance - WlHalfW;
+        const int32 WlSurface = Route.Survey.IsValid()
+            ? TourContactSim::ClassifyTrackSurface(*Route.Survey, SurfaceGrid, WheelPos.X, WheelPos.Y, WP.Along, WlAcross, WlHalfW, WlBeyond)
+            : ((WlBeyond <= 1.e-6) ? int32(TourTire::ESurface::DryAsphalt) : int32(TourTire::ESurface::Grass));
+        const bool bGrassOrGravel = (WlSurface == int32(TourTire::ESurface::Grass) || WlSurface == int32(TourTire::ESurface::Gravel));
+        if (bGrassOrGravel)
+        {
+            ++In.GrassOrGravelWheelCount;
+            if (IsDrivenWheel(DrivetrainLayout, I))
+            {
+                In.bAnyDrivenWheelGrassOrGravel = true;
+            }
+        }
+    }
+
+    return TourTrackRecovery::EvaluateEligibility(In);
+}
+
+bool ATourDriver::RecoverPlayerToTrack()
+{
+    const TourTrackRecovery::FEligibilityResult Elig = EvaluateTrackRecoveryEligibility();
+    if (!Elig.bEligible)
+    {
+        return false;
+    }
+
+    const FVector CurrentPos = GetActorLocation();
+    const TourDrive::FProjection Road = Route.Project(FVector2D(CurrentPos));
+    const double HalfW = Route.HalfWidthAtEdge(Road.Edge);
+
+    // Gather live AI car positions so we never recover the player inside an AI car.
+    TArray<TourTrackRecovery::FCarTrackSpot> OccupiedAi;
+    if (IsMultiCarSession())
+    {
+        OccupiedAi.Reserve(RaceCars.Num());
+        for (int32 I = 1; I < RaceCars.Num(); ++I)
+        {
+            const ATourDriver* AiCar = RaceCars[I].Get();
+            if (!IsValid(AiCar)) continue;
+            const FVector AiPos = AiCar->GetActorLocation();
+            const TourDrive::FProjection AiProj = Route.Project(FVector2D(AiPos));
+            const double AiLat = FVector2D::CrossProduct(AiProj.Tangent, FVector2D(AiPos) - AiProj.Point);
+            OccupiedAi.Add(TourTrackRecovery::FCarTrackSpot{AiProj.Along, AiLat});
+        }
+    }
+
+    const TourTrackRecovery::FCarTrackSpot TargetSpot = TourTrackRecovery::SelectSafeRecoverySpot(
+        Road.Along, Route.Length, HalfW, OccupiedAi);
+
+    TourRace::FGridSlotSpec RecoverySlot;
+    RecoverySlot.StationOffsetM = TargetSpot.StationCm * 0.01;
+    RecoverySlot.LateralOffsetM = TargetSpot.LateralCm * 0.01;
+    const FTransform RecoveryTx = TourRace::ComputeGridTransform(Route, RecoverySlot, TourModeInternal::GridOrigin.Z);
+
+    if (ManualLog.File)
+    {
+        RecordManual(TEXT("recover"));
+    }
+
+    Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+    SetActorLocationAndRotation(
+        RecoveryTx.GetLocation(),
+        RecoveryTx.GetRotation().Rotator(),
+        false, nullptr, ETeleportType::TeleportPhysics);
+    Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+
+    // Reset transient physics spin/skid/gravel/unsprung state cleanly while preserving
+    // lap count, lap timer, best lap, battery SoC, race clock, standings, and ALL AI cars.
+    Powertrain = {};
+    TireState.Gear = 1;
+    TireState.PendingGear = 1;
+    TireState.PendingShiftRequest = 0;
+    TireState.AdvisoryShiftRequest = 0;
+    const double SafeIdleRpm = bGT3 ? FMath::Max(1100., TireState.Profile.IdleRpm) : 950.;
+    TireState.EngineRpm = SafeIdleRpm;
+    TireState.EngineThrottle = 0.;
+    TireState.ClutchEngagement = 0.;
+    TireState.ShiftTimer = 0.;
+    TireState.ShiftCutTimer = 0.;
+    TireState.ShiftBlipTimer = 0.;
+    TireState.ShiftEngageTimer = 0.;
+    TireState.DownshiftSyncTimer = 0.;
+    TireState.DownshiftTorqueRampTimer = 0.;
+    TireState.ShiftCooldown = 0.;
+    TireState.ManualShiftHoldTimer = 0.;
+    TireState.BlipThrottle = 0.;
+    TireState.EngineTorqueNm = 0.;
+    TireState.LsdLockTorqueNm = 0.;
+    TireState.LastAxleTorqueNm = 0.;
+    TireState.bLimiterActive = false;
+    TireState.bOverRevProtected = false;
+    TireState.AssistState = {};
+    TireState.AssistYawRateRad = 0.;
+    TireState.AssistSteerRad = 0.;
+    TireState.AssistSideslipRad = 0.;
+    TireState.bAssistInputsInitialized = false;
+    TireState.LastAxleFxFrontN = 0.;
+    TireState.LastAxleFxRearN = 0.;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        TireState.Tire[I].RelaxKappa = 0.;
+        TireState.Tire[I].RelaxAlpha = 0.;
+        TireState.WheelOmega[I] = 0.;
+        TireState.WheelSlipMeasured[I] = 0.;
+        TireState.WheelSlideScale[I] = 1.;
+        TireState.WheelDynInitialized[I] = false;
+        TireState.WheelDriveTorqueRequestNm[I] = 0.;
+        TireState.WheelLockTime[I] = 0.;
+        TireState.WheelSpinTime[I] = 0.;
+        TireState.WheelLocked[I] = false;
+        TireState.WheelSpinning[I] = false;
+        TireState.UnsprungZ[I] = 0.;
+        TireState.UnsprungVz[I] = 0.;
+        TireState.UnsprungTireLoadN[I] = 0.;
+        TireState.GravelSinkageM[I] = 0.;
+        TireState.UnsprungInitialized[I] = false;
+        TireState.AssistBrakeDeltaNm[I] = 0.;
+        Spin[I] = 0.f;
+    }
+    if (ContactSim) ContactSim->Invalidate();
+    AutoBrakeAidPedal = 0.;
+    AutoBrakeAssistState = {};
+    Steer = 0.f;
+    ManualDriverSteerDeg = 0.f;
+    CountersteerAssistState.Reset();
+    ThrottleInput = BrakeInput = SteeringInput = 0.f;
+    Speed = 0.;
+    bRecovering = false;
+    bWrongWay = false;
+    bTrackRecoveryEligible = false;
+    TrackLimits.Reset();
+    Lap.Previous = TargetSpot.StationCm;
+    Chase.Reset();
+    Instruments.ResetHudVisualHistory();
+    Instruments.Gear = bGT3 ? 1 : 0;
+    Instruments.Rpm = SafeIdleRpm;
+    PendingImpactDeltaVMps = 0.;
+    StopGamepadHaptics();
+    if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        if (PC->PlayerCameraManager)
+        {
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+        }
+    }
+    if (IsMultiCarSession())
+    {
+        UpdateRaceSession(1.f / 60.f);
+    }
+
+    UE_LOG(LogTemp, Display, TEXT("TOUR player recover to track reason=%d station=%.1f m lat=%.2f m"),
+        int32(Elig.Reason), TargetSpot.StationCm * 0.01, TargetSpot.LateralCm * 0.01);
+    return true;
 }
 
 void ATourDriver::Tick(float Dt)

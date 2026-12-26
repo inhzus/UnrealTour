@@ -174,9 +174,10 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
     {
         const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
         const FAIPersonalityProfile PPrec = FAIPersonalityProfile::ForPersonality(EAIPersonality::PrecisionPace);
-        TestTrue(TEXT("Personality constants physically differentiate late-braker vs exit-focused"),
+        TestTrue(TEXT("Personality constants physically differentiate late-braker vs exit-focused with 0 default kerb riding"),
             PApex.BrakeUseScale > PPrec.BrakeUseScale &&
-            PApex.ApexKerbDeltaM > PPrec.ApexKerbDeltaM &&
+            PApex.ApexKerbDeltaM == 0.0 && PPrec.ApexKerbDeltaM == 0.0 &&
+            PApex.ExitKerbDeltaM == 0.0 && PPrec.ExitKerbDeltaM == 0.0 &&
             PApex.ExitCurvatureWeightDelta < PPrec.ExitCurvatureWeightDelta &&
             PApex.ThrottleGripUseScale < PPrec.ThrottleGripUseScale &&
             PApex.TrailBrakeExponentDelta < PPrec.TrailBrakeExponentDelta &&
@@ -763,7 +764,7 @@ bool FTourSpaMultiCarAIUnitTest::RunTest(const FString&)
             const double OffM = (D->Line.Points[I] - SpaRoad.Points[I]).Size() * 0.01;
             const double HalfWM = SpaRoad.HalfWidthAtEdge(I) * 0.01;
             const double MarginM = HalfWM - OffM - HalfVehM;
-            if (MarginM < 0.25 || OffM > 5.55 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.0)
+            if (MarginM < 0.20 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.0)
             {
                 AddError(FString::Printf(TEXT("Spa AI line out of bounds at sample %d (off=%.2f margin=%.2f)"), I, OffM, MarginM));
                 return false;
@@ -1175,11 +1176,17 @@ bool FTourStandingStartAITest::RunTest(const FString&)
                 C.PosCm += C.Fwd * (C.SpeedMps * 100.0 * Dt);
 
                 const FProjection PostProj = Road.Project(C.PosCm, Edge);
-                const double ErrM = PostProj.Distance * 0.01;
-                const double RoadHalfWM = Road.HalfWidthAtEdge(PostProj.Edge) * 0.01;
-                const bool bOnRoad = (ErrM <= RoadHalfWM - HalfWidthM * 0.5) && (ErrM < 6.0);
+                const double HalfWCm = Road.HalfWidthAtEdge(PostProj.Edge);
+                const double SignedAcrossCm = FVector2D::CrossProduct(PostProj.Tangent, C.PosCm - PostProj.Point);
+                const double KerbWidthCm = Road.Survey.IsValid() ? Road.Survey->KerbStyle.WidthCm : FTrackLimits::KerbWidthCm;
+                const double KerbProbeCm = SignedAcrossCm >= 0. ? (HalfWCm + 0.5 * KerbWidthCm) : -(HalfWCm + 0.5 * KerbWidthCm);
+                const double ActiveKerbCm = (Road.KerbAt(PostProj.Along, KerbProbeCm, HalfWCm) > 0.05) ? KerbWidthCm : 0.0;
+                const double OuterTireSpanCm = Gt3State.Profile.HalfTrackM * 100.0 + FTrackLimits::TireTreadHalfCm;
+                const double EdgeExcCm = FTrackLimits::ComputeEdgeExcursionCm(
+                    PostProj.Distance, HalfWCm, OuterTireSpanCm, ActiveKerbCm);
+                const bool bOnRoad = FTrackLimits::PassesEdgeRelativeGate(true, EdgeExcCm);
                 if (!bOnRoad) ++ContactLoss;
-                C.MaxErrM = FMath::Max(C.MaxErrM, ErrM);
+                C.MaxErrM = FMath::Max(C.MaxErrM, EdgeExcCm * 0.01);
                 C.PeakKph = FMath::Max(C.PeakKph, C.SpeedMps * 3.6);
 
                 C.bRunning = true;
@@ -1237,7 +1244,7 @@ bool FTourStandingStartAITest::RunTest(const FString&)
         TestEqual(FString::Printf(TEXT("%s synchronized 8-car launch has 0 carContacts"), CircuitName), CarContacts, 0);
         TestEqual(FString::Printf(TEXT("%s synchronized 8-car launch has 0 off-track/contactLoss"), CircuitName), ContactLoss, 0);
         TestTrue(FString::Printf(TEXT("%s all 8 cars accelerate cleanly past T1 without recovery or 10 s lap-time inflation"), CircuitName),
-            bAllValidAndClean && MinPeakKph > 140.0 && WorstErrM < 6.0 && MaxLapTimerSkewS < 0.10);
+            bAllValidAndClean && MinPeakKph > 140.0 && WorstErrM <= FTrackLimits::MaxAllowedEdgeExcursionCm * 0.01 && MaxLapTimerSkewS < 0.10);
         return true;
     };
 

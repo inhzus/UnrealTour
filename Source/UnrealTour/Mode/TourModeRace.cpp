@@ -92,7 +92,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     SpeedCap = SessionSpeedCap;
     Collisions = 0; CarContacts = 0; SevereCarCollisions = 0; LastCarContactTime = -10.;
     LastImpactAudioTime = -10.; LastGlobalImpactAudioTime = -10.; LastGlobalImpactIntensity = 0.f;
-    LostContactFrames = 0; MaxDeviation = 0.; PeakSpeed = 0.;
+    LostContactFrames = 0; MaxDeviation = 0.; MaxEdgeExcursionCm = 0.; MaxAsphaltExcursionCm = 0.; bHasEdgeExcursionSample = false; PeakSpeed = 0.;
     PeakThrottle = PeakBrake = Leftmost = Rightmost = 0.f;
     LastProgress = StalledSeconds = 0.;
     LastKerb = 0.;
@@ -756,8 +756,10 @@ void ATourDriver::CheckMultiCarCompletion()
     {
         if (!IsValid(Car)) { bAnyFailed = true; continue; }
         if (Car->Lap.Count < AutoLapGoal) bAllDone = false;
+        const bool bCarEdgeOk = !Car->bHasEdgeExcursionSample
+            || TourDrive::FTrackLimits::PassesEdgeRelativeGate(Car->Lap.bValid, Car->MaxEdgeExcursionCm);
         if (!Car->Lap.bValid || Car->Collisions > 0 || Car->SevereCarCollisions > 0
-            || Car->LostContactFrames > 0 || Car->MaxDeviation >= 600.)
+            || Car->LostContactFrames > 0 || !bCarEdgeOk)
             bAnyFailed = true;
     }
     const bool bTimedOut = GetRaceElapsedSeconds() > 420. * AutoLapGoal;
@@ -799,7 +801,7 @@ void ATourDriver::CheckMultiCarCompletion()
             DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, S.ManeuverActivations[M]);
 
         UE_LOG(LogTemp, Display,
-            TEXT("TOUR MULTI AI CAR[%d] rank=%d driver=%s personality=%s laps=%d last=%.3fs best=%.3fs maxKph=%.1f maxErr=%.2fm contactLoss=%d walls=%d carContacts=%d severe=%d trailFrac=%.3f trailShare=%.3f steerRms=%.3f abbeyBrk=%.1fm brookBrk=%.1fm brookMin=%.1f stoweBrk=%.1fm stoweMin=%.1f stoweExit=%.1f rcActive=%d sideBySide=%d overtake=%d defend=%d offComp=%d maxRcOff=%.2fm"),
+            TEXT("TOUR MULTI AI CAR[%d] rank=%d driver=%s personality=%s laps=%d last=%.3fs best=%.3fs maxKph=%.1f maxErr=%.2fm contactLoss=%d walls=%d carContacts=%d severe=%d trailFrac=%.3f trailShare=%.3f steerRms=%.3f abbeyBrk=%.1fm brookBrk=%.1fm brookMin=%.1f stoweBrk=%.1fm stoweMin=%.1f stoweExit=%.1f rcActive=%d sideBySide=%d overtake=%d defend=%d offComp=%d maxRcOff=%.2fm edgeExc=%+.3fm asphaltExc=%+.3fm"),
             I, CarRank, *Car->DriverIdentity.DisplayName, TourDrive::PersonalityName(Car->DriverIdentity.Personality),
             Car->Lap.Count, Car->Lap.Last, Car->Lap.Best, Car->PeakSpeed, Car->MaxDeviation * .01,
             Car->LostContactFrames, Car->Collisions, Car->CarContacts, Car->SevereCarCollisions,
@@ -807,7 +809,9 @@ void ATourDriver::CheckMultiCarCompletion()
             S.AbbeyBrakeStartM, S.BrooklandsBrakeStartM, S.BrooklandsMinKph < 900. ? S.BrooklandsMinKph : 0.,
             S.StoweBrakeStartM, S.StoweMinKph < 900. ? S.StoweMinKph : 0., S.StoweExitKph,
             S.RacecraftActiveSamples, S.SideBySideSamples, S.OvertakeSamples, S.DefendSamples,
-            S.OffLineCompSamples, S.MaxRacecraftOffsetAbsM);
+            S.OffLineCompSamples, S.MaxRacecraftOffsetAbsM,
+            (Car->bHasEdgeExcursionSample ? Car->MaxEdgeExcursionCm : 0.) * .01,
+            (Car->bHasEdgeExcursionSample ? Car->MaxAsphaltExcursionCm : 0.) * .01);
         UE_LOG(LogTemp, Display,
             TEXT("TOUR MULTI AI3 CAR[%d] arch=%s vu=%.2f passes=%d sbsSec=%.2f sbs2s=%d defMax=%.2fm defThr=%d def125=%d fiaViol=%d fiaBlk=(mub:%d,2m:%d,dive:%d,3w:%d) O=(%d,%d,%d,%d,%d,%d) D=(%d,%d,%d,%d) dirtyEsc=%d mistakes=%d cleanAirMistakes=%d peakP=%.2f flashF=%.1f flashR=%.1f treadF=%.1f treadR=%.1f thermMin=%.4f thermSamp=%d"),
             I, TourAI::FDriverDNA::ArchetypeName(Car->DriverIdentity.Archetype), Car->DriverIdentity.DriverDNA.LineStyleVU,
@@ -897,6 +901,19 @@ void ATourDriver::TickParticipantCar(float Dt)
         PeakBrake = FMath::Max(PeakBrake, Brake);
         PeakSpeed = FMath::Max(PeakSpeed, Speed);
         MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
+        const double HalfWCm = Route.HalfWidthAtEdge(Road.Edge);
+        const double OuterTireSpanCm = Layout.HalfTrack + TourDrive::FTrackLimits::TireTreadHalfCm;
+        const double SignedAcrossCm = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point);
+        const double KerbWidthCm = Route.Survey.IsValid() ? Route.Survey->KerbStyle.WidthCm : TourDrive::FTrackLimits::KerbWidthCm;
+        const double KerbProbeCm = SignedAcrossCm >= 0. ? (HalfWCm + 0.5 * KerbWidthCm) : -(HalfWCm + 0.5 * KerbWidthCm);
+        const double ActiveKerbCm = (Route.KerbAt(Road.Along, KerbProbeCm, HalfWCm) > .05) ? KerbWidthCm : 0.;
+        const double LegalEdgeExcCm = TourDrive::FTrackLimits::ComputeEdgeExcursionCm(
+            Road.Distance, HalfWCm, OuterTireSpanCm, ActiveKerbCm);
+        const double AsphaltEdgeExcCm = TourDrive::FTrackLimits::ComputeEdgeExcursionCm(
+            Road.Distance, HalfWCm, OuterTireSpanCm, 0.);
+        MaxEdgeExcursionCm = bHasEdgeExcursionSample ? FMath::Max(MaxEdgeExcursionCm, LegalEdgeExcCm) : LegalEdgeExcCm;
+        MaxAsphaltExcursionCm = bHasEdgeExcursionSample ? FMath::Max(MaxAsphaltExcursionCm, AsphaltEdgeExcCm) : AsphaltEdgeExcCm;
+        bHasEdgeExcursionSample = true;
     }
 
     // Single-stage steering bandwidth is owned by FRacingDriver (eliminates 7 Hz double lag).

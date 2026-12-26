@@ -92,37 +92,107 @@ namespace TourBrakePlanner
         double SignedAngleRad = 0.;
     };
 
+    // Named SI calibration constants for the track-adaptive white-line-hugging out-in-out
+    // racing-line solver, opt-in kerb-riding hook, and PDAS active-set convergence (Item 228).
+    // Default AI tiers strictly hug the painted white line on dry asphalt with ZERO kerb riding;
+    // future aggressive AI archetypes opt in cleanly via ApexKerbAllowanceM / ExitKerbAllowanceM > 0.
+    namespace RacingLineCalibration
+    {
+        // [Tuned] Minimum non-kerb chassis-edge margin inside the painted white line (m).
+        inline constexpr double DefaultHardAsphaltMinMarginM = 0.18;     // m
+        // [Tuned] Track-adaptive centerline offset sanity guard (m); replaces legacy 4.75/5.10 m caps.
+        inline constexpr double TrackAdaptiveMaxOffsetGuardM = 12.0;     // m
+        // [Real] FIA kerb-height safety ceiling (cm): disables opt-in kerb riding on tall sausage kerbs (> 6.5 cm).
+        inline constexpr double MaxRideableKerbPeakHeightCm = 6.5;       // cm
+        // [Real] Inner apex kerb inset matching TourCircuitSurvey::KerbEnvelopeAt (m).
+        inline constexpr double InnerKerbInsetM = 6.0;                   // m
+        // [Real] Outer exit kerb start offset past bend midpoint matching KerbEnvelopeAt (m).
+        inline constexpr double OuterKerbStartOffsetM = 5.0;             // m
+        // [Real] Outer exit kerb end extension past bend exit matching KerbEnvelopeAt (m).
+        inline constexpr double OuterKerbEndExtendM = 16.5;              // m
+        // [Tuned] Smooth internal taper length strictly inside physical KerbEnvelopeAt footprint (m).
+        inline constexpr double KerbInternalTaperM = 14.0;               // m
+
+        // [Tuned] Outer SQP re-linearization passes for exact nonlinear discrete Frenet curvature (count).
+        inline constexpr int32 PdasDefaultOuterIterations = 5;           // count
+        // [Tuned] Maximum Primal-Dual Active Set iterations per SQP pass (count); eliminates Maggotts/Chapel truncation.
+        inline constexpr int32 PdasDefaultMaxIterations = 64;            // count
+        // [Tuned] Internal safety ceiling on PDAS active-set iterations per SQP pass (count).
+        inline constexpr int32 PdasInternalMaxIterationsCap = 80;        // count
+        // [Tuned] Per-knot active-set flip ceiling before latching to prevent 6th-order dk/ds neighbor ping-pong (count).
+        inline constexpr int32 PdasMaxFlipsPerKnot = 6;                  // count
+
+        // [Tuned] High-tier default white-line-hugging corridor (outer tire ~0.28 m inside white line, 0 kerb riding).
+        inline constexpr double HighEdgeMarginM = 0.22;                  // m
+        inline constexpr double HighMaxOffsetM = TrackAdaptiveMaxOffsetGuardM; // m
+        inline constexpr double HighApexKerbAllowanceM = 0.00;           // m
+        inline constexpr double HighExitKerbAllowanceM = 0.00;           // m
+        inline constexpr double HighCorridorBlend = 1.00;                // dimensionless
+        inline constexpr double HighExitCurvatureWeight = 0.30;          // dimensionless
+        inline constexpr double HighCurvatureRateWeight = 11.0;          // m^2
+
+        // [Tuned] Medium-tier default white-line-hugging corridor (0 kerb riding).
+        inline constexpr double MediumEdgeMarginM = 0.70;                // m
+        inline constexpr double MediumMaxOffsetM = TrackAdaptiveMaxOffsetGuardM; // m
+        inline constexpr double MediumApexKerbAllowanceM = 0.00;         // m
+        inline constexpr double MediumExitKerbAllowanceM = 0.00;         // m
+        inline constexpr double MediumCorridorBlend = 1.00;              // dimensionless
+        inline constexpr double MediumExitCurvatureWeight = 0.26;        // dimensionless
+        inline constexpr double MediumCurvatureRateWeight = 11.0;        // m^2
+
+        // [Tuned] Low-tier conservative novice corridor (0 kerb riding).
+        inline constexpr double LowEdgeMarginM = 1.50;                   // m
+        inline constexpr double LowMaxOffsetM = TrackAdaptiveMaxOffsetGuardM; // m
+        inline constexpr double LowApexKerbAllowanceM = 0.00;            // m
+        inline constexpr double LowExitKerbAllowanceM = 0.00;            // m
+        inline constexpr double LowCorridorBlend = 0.80;                 // dimensionless
+        inline constexpr double LowExitCurvatureWeight = 0.14;           // dimensionless
+        inline constexpr double LowCurvatureRateWeight = 12.0;           // m^2
+    }
+
+    // Optional convergence diagnostics from SolveOutInOutLine's warm-started PDAS solver.
+    struct FPdasConvergenceStats
+    {
+        int32 OuterSqpPasses = 0;
+        int32 MaxPdasIterationsUsed = 0;
+        int32 TotalPdasIterations = 0;
+        int32 UnconvergedSqpPasses = 0;
+        bool AllPassesConverged() const { return OuterSqpPasses > 0 && UnconvergedSqpPasses == 0; }
+    };
+
     // Named parameters for the shared out-in-out minimum-curvature racing-line solver.
     struct FRacingLineConfig
     {
-        // [Physical] Half of the vehicle chassis width (m).
+        // [Real] Half of the vehicle chassis width (m).
         double VehicleHalfWidthM = 1.0;
-        // [Rationale] Lateral clearance reserved between chassis edge and asphalt edge (m).
-        double EdgeMarginM = 1.80;
-        // [Rationale] Hard ceiling on lateral centerline excursion (m); keeps chassis well inside track limits.
-        double MaxOffsetM = 4.75;
-        // [Rationale] Additional inward clearance permitted only where inside apex kerbs exist (m).
-        double ApexKerbAllowanceM = 0.0;
-        // [Rationale] Asymmetric exit-curvature penalty so corners bias toward late-apex / early-straightening.
-        double ExitCurvatureWeight = 0.65;
-        // [Rationale] Fraction of computed lateral corridor used (0..1; <1 pulls novice lines closer to center).
-        double CorridorBlend = 1.0;
-        // [Numerical] Step-size coefficient retained for config compatibility.
+        // [Tuned] Lateral clearance reserved between chassis edge and painted white line (m).
+        double EdgeMarginM = RacingLineCalibration::MediumEdgeMarginM;
+        // [Tuned] Track-adaptive centerline excursion sanity ceiling (m).
+        double MaxOffsetM = RacingLineCalibration::MediumMaxOffsetM;
+        // [Tuned] Opt-in inward clearance permitted ONLY on inner apex kerbs (m; 0.00 m for default AI).
+        double ApexKerbAllowanceM = RacingLineCalibration::MediumApexKerbAllowanceM;
+        // [Tuned] Opt-in outward clearance permitted ONLY on outer exit kerbs (m; 0.00 m for default AI).
+        double ExitKerbAllowanceM = RacingLineCalibration::MediumExitKerbAllowanceM;
+        // [Tuned] Asymmetric exit-curvature penalty so corners bias toward late-apex / early-straightening.
+        double ExitCurvatureWeight = RacingLineCalibration::MediumExitCurvatureWeight;
+        // [Tuned] Fraction of computed lateral corridor used (0..1; <1 pulls novice lines closer to center).
+        double CorridorBlend = RacingLineCalibration::MediumCorridorBlend;
+        // [Tuned] Step-size coefficient retained for config compatibility.
         double GradientStepScale = 0.006;
-        // [Numerical] Projected-gradient iterations retained for config compatibility.
+        // [Tuned] Projected-gradient iterations retained for config compatibility.
         int32 IterationsPerLevel = 250;
         // [Tuned] Curvature-rate regularization lambda (m^2) in integral(w*k^2 + lambda*(dk/ds)^2 ds).
         // Suppresses entry/apex V-kinks and sharp steering-rate spikes across all circuit geometries.
-        double CurvatureRateWeight = 10.0;
+        double CurvatureRateWeight = RacingLineCalibration::MediumCurvatureRateWeight;
         // [Tuned] Local-peak IRLS curvature exponent in [0, 1.2] flattening corner curvature peaks
         // so corners sweep smooth near-constant-radius arcs (optimal Copse/Maggotts/Abbey balance at 0.50).
         double PeakCurvatureWeightPower = 0.50;
         // [Tuned] Track-agnostic coarse QP spline knot spacing (m); adapts automatically to any loop length.
         double TargetKnotSpacingM = 6.0;
-        // [Numerical] Outer SQP re-linearization passes for exact nonlinear discrete Frenet curvature.
-        int32 QpOuterIterations = 4;
-        // [Numerical] Maximum Primal-Dual Active Set iterations per SQP pass.
-        int32 ActiveSetMaxIterations = 24;
+        // [Tuned] Outer SQP re-linearization passes for exact nonlinear discrete Frenet curvature.
+        int32 QpOuterIterations = RacingLineCalibration::PdasDefaultOuterIterations;
+        // [Tuned] Maximum Primal-Dual Active Set iterations per SQP pass.
+        int32 ActiveSetMaxIterations = RacingLineCalibration::PdasDefaultMaxIterations;
     };
 
     // Named parameters for the shared forward-backward speed & braking profile solver.
@@ -225,11 +295,14 @@ namespace TourBrakePlanner
     double EstimateLapTimeDeltaS(const FBrakeEnvelope& OldEnv, const FBrakeEnvelope& NewEnv,
         double StraightLengthM, int32 CornerCount = 10);
 
-    // Solve a smooth, exit-prioritized out-in-out racing line within track & apex-kerb bounds.
+    // Solve a smooth, exit-prioritized out-in-out racing line within track & opt-in kerb bounds.
     void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<double>& HalfWidthsM,
         const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
         const FRacingLineConfig& Config, TArray<FVector2D>& OutLinePointsM,
-        TArray<double>& OutOffsetsM, TArray<double>& OutSignedCurvatureInvM);
+        TArray<double>& OutOffsetsM, TArray<double>& OutSignedCurvatureInvM,
+        const TArray<double>* LeftExitKerbBonusM = nullptr,
+        const TArray<double>* RightExitKerbBonusM = nullptr,
+        FPdasConvergenceStats* OutConvergenceStats = nullptr);
 
     // Solve a physics-coupled forward-backward speed and braking profile along a closed loop.
     // Optional per-sample Grades (dz/ds, + uphill) and VerticalCurvInvM (1/R_v, + valley / - crest)
@@ -247,7 +320,9 @@ namespace TourBrakePlanner
         const FBrakeEnvelope& Env, const FRacingLineConfig& LineCfg, const FSpeedProfileConfig& SpeedCfg,
         TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
         double MaxSpeedMps,
-        const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr);
+        const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr,
+        const TArray<double>* LeftExitKerbBonusM = nullptr,
+        const TArray<double>* RightExitKerbBonusM = nullptr);
 
     // Query the player brake cue directly against a shared High-tier FRouteBrakePlan.
     FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterStationM,

@@ -264,14 +264,17 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
             ApexArc.bActive && ApexArc.SpeedCapMps > 15.0 && ApexArc.SpeedCapMps < SilverBase.Speed[StoweApexIdx] - 0.5);
     }
 
-    // 4. Full legal asphalt width clamping vs AI 2.0's artificial 3.50 m cap.
+    // 4. Edge-relative legal asphalt width scaling (replaces hardcoded 4.15 m ceiling).
     {
         const double SilverBound = FTourAISpatialField::ComputeLegalSafeHalfWidthM(7.5, 1.0, 0.85);
+        const double SilverStraightBound = FTourAISpatialField::ComputeLegalSafeHalfWidthM(
+            7.5, 1.0, TourDrive::LateralControlCalibration::StraightRacecraftEdgeMarginM);
         const double SpaNarrowBound = FTourAISpatialField::ComputeLegalSafeHalfWidthM(6.0, 1.0, 0.85);
-        TestTrue(TEXT("Silverstone legal asphalt bound releases >= 4.05 m (replacing artificial 3.50 m cap) while staying <= 4.30 m"),
-            SilverBound >= 4.05 && SilverBound <= 4.30);
+        TestTrue(TEXT("Silverstone legal asphalt bound scales organically with 7.5 m half-width (5.65 m @ 0.85 m, 6.15 m @ 0.35 m)"),
+            FMath::IsNearlyEqual(SilverBound, 5.65, 1.e-4) &&
+            FMath::IsNearlyEqual(SilverStraightBound, 6.15, 1.e-4));
         TestTrue(TEXT("Narrow Spa section respects actual 6.0 m half-width minus car half-width and safety margin"),
-            FMath::IsNearlyEqual(SpaNarrowBound, 4.15, 0.05));
+            FMath::IsNearlyEqual(SpaNarrowBound, 4.15, 1.e-4));
     }
 
     // 5. Braking-zone overtake persistence & FIA zero-moving-under-braking contract.
@@ -878,7 +881,7 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
                 const double HalfW = DBase.SampleHalfWidthM(I);
                 const double OffU = DU.SharedPlan.Samples[I].LateralOffsetM;
                 const double OffV = DV.SharedPlan.Samples[I].LateralOffsetM;
-                const double MaxAllowed = HalfW - Gt3Env.HalfWidth - 0.30;
+                const double MaxAllowed = HalfW - Gt3Env.HalfWidth - 0.20;
                 if (FMath::Abs(OffU) > MaxAllowed + 0.02 || FMath::Abs(OffV) > MaxAllowed + 0.02)
                 {
                     bAllLegal = false;
@@ -1237,7 +1240,8 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
                 && PedDriver.Speed[(I + 3) % NSAll] >= PedDriver.Speed[I]
                 && PedDriver.Speed[(I + 4) % NSAll] >= PedDriver.Speed[I];
             if (PedDriver.SharedPlan.Samples[I].CenterStationM >= 750.0
-                && PedDriver.Curvature[I] > 0.008
+                && PedDriver.Curvature[I] > 0.006
+                && PedDriver.Speed[I] >= 28.0
                 && bAccelFlatOrPos)
             {
                 CornerIdx = I;

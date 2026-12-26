@@ -45,7 +45,7 @@ TRACK_SPECS: dict[str, dict[str, Any]] = {
         "cli": "Silverstone",
         "dir": "silverstone",
         "label": "Silverstone GP",
-        "max_err_limit_m": 5.75,
+        "max_edge_exc_limit_m": 1.35,
         "solo_high_max_lap_s": 127.5,
         "min_passes": 5,
         "min_sbs_sec": 12.0,
@@ -59,7 +59,7 @@ TRACK_SPECS: dict[str, dict[str, Any]] = {
         "cli": "Spa",
         "dir": "spa",
         "label": "Spa-Francorchamps",
-        "max_err_limit_m": 5.55,
+        "max_edge_exc_limit_m": 1.35,
         "solo_high_max_lap_s": 140.0,
         "min_passes": 6,
         "min_sbs_sec": 12.0,
@@ -173,6 +173,8 @@ def parse_solo_log(log_path: Path) -> dict[str, Any]:
         "passed": False,
         "laps": [],
         "max_error_m": 0.0,
+        "max_edge_exc_m": None,
+        "max_asphalt_exc_m": None,
         "contact_loss": 0,
     }
     if not log_path.exists():
@@ -180,19 +182,28 @@ def parse_solo_log(log_path: Path) -> dict[str, Any]:
     txt = log_path.read_text(encoding="utf-8", errors="replace")
     out["passed"] = "TOUR AI PASS" in txt
     for m in re.finditer(
-        r"TOUR AI lap=(\d+) time=([\d.]+) s maxKph=([\d.]+) maxError=([\d.]+) m contactLoss=(\d+)",
+        r"TOUR AI lap=(\d+) time=([\d.]+) s maxKph=([\d.]+) maxError=([\d.]+) m contactLoss=(\d+)"
+        r"(?:[^\n]*?edgeExc=([+-]?[\d.]+) m asphaltExc=([+-]?[\d.]+) m)?",
         txt,
     ):
+        edge_exc = float(m.group(6)) if m.group(6) is not None else None
+        asphalt_exc = float(m.group(7)) if m.group(7) is not None else None
         out["laps"].append(
             {
                 "lap": int(m.group(1)),
                 "time_s": float(m.group(2)),
                 "max_kph": float(m.group(3)),
                 "max_error_m": float(m.group(4)),
+                "edge_exc_m": edge_exc,
+                "asphalt_exc_m": asphalt_exc,
                 "contact_loss": int(m.group(5)),
             }
         )
         out["max_error_m"] = max(out["max_error_m"], float(m.group(4)))
+        if edge_exc is not None:
+            out["max_edge_exc_m"] = edge_exc if out["max_edge_exc_m"] is None else max(out["max_edge_exc_m"], edge_exc)
+        if asphalt_exc is not None:
+            out["max_asphalt_exc_m"] = asphalt_exc if out["max_asphalt_exc_m"] is None else max(out["max_asphalt_exc_m"], asphalt_exc)
         out["contact_loss"] = max(out["contact_loss"], int(m.group(5)))
     return out
 
@@ -221,6 +232,7 @@ def parse_multicar_log(log_path: Path) -> dict[str, Any]:
         r"TOUR MULTI AI CAR\[(\d+)\] rank=(\d+) driver=(.+?) personality=(.+?) laps=(\d+) "
         r"last=([\d.]+)s best=([\d.]+)s maxKph=([\d.]+) maxErr=([\d.]+)m contactLoss=(\d+) "
         r"walls=(\d+) carContacts=(\d+) severe=(\d+)"
+        r"(?:[^\n]*?edgeExc=([+-]?[\d.]+)m asphaltExc=([+-]?[\d.]+)m)?"
     )
     for m in car_pat.finditer(txt):
         out["cars"].append(
@@ -238,6 +250,8 @@ def parse_multicar_log(log_path: Path) -> dict[str, Any]:
                 "walls": int(m.group(11)),
                 "car_contacts": int(m.group(12)),
                 "severe": int(m.group(13)),
+                "edge_exc_m": float(m.group(14)) if m.group(14) is not None else None,
+                "asphalt_exc_m": float(m.group(15)) if m.group(15) is not None else None,
             }
         )
 
@@ -325,12 +339,16 @@ def evaluate_track_gates(
     # --- R1: Solo pace parity & tight 7-rival GT3 archetype spread (0.20-0.50 s/lap) ---
     solo_laps = solo.get("laps", [])
     flying_s = solo_laps[1]["time_s"] if len(solo_laps) >= 2 else (solo_laps[0]["time_s"] if solo_laps else 0.0)
+    solo_edge_exc = solo.get("max_edge_exc_m")
+    solo_edge_ok = (solo_edge_exc is not None and solo_edge_exc <= spec["max_edge_exc_limit_m"]) or (
+        solo_edge_exc is None and solo.get("max_error_m", 99.0) < 6.00
+    )
     solo_ok = (
         solo.get("passed", False)
         and flying_s > 60.0
         and flying_s <= spec["solo_high_max_lap_s"]
         and solo.get("contact_loss", 1) == 0
-        and solo.get("max_error_m", 99.0) < 6.00
+        and solo_edge_ok
     )
     sp = unit.get("spread", {}).get(track, {})
     spread7 = sp.get("spread7_s")
@@ -341,7 +359,11 @@ def evaluate_track_gates(
             passed=solo_ok and spread_ok,
             metric=f"solo={flying_s:.3f}s, 7-rival={spread7:.3f}s" if spread7 is not None else f"solo={flying_s:.3f}s, 7-rival=N/A",
             target=f"solo<={spec['solo_high_max_lap_s']:.0f}s PASS & spread in [0.20, 0.50]s",
-            detail=f"soloPass={solo.get('passed')} maxErr={solo.get('max_error_m', 0):.2f}m",
+            detail=(
+                f"soloPass={solo.get('passed')} maxErr={solo.get('max_error_m', 0):.2f}m "
+                f"edgeExc={solo_edge_exc:+.2f}m" if solo_edge_exc is not None
+                else f"soloPass={solo.get('passed')} maxErr={solo.get('max_error_m', 0):.2f}m"
+            ),
         )
     )
 
@@ -412,10 +434,15 @@ def evaluate_track_gates(
         )
     )
 
-    # --- R5: Clean 2-Wide / 3-Wide Cornering & Lap 1 Start (0 Severe / Walls / ContactLoss; bounded light rubs) ---
+    # --- R5: Clean 2-Wide / 3-Wide Cornering & Lap 1 Start (0 Severe / Walls / ContactLoss; edge-relative gate) ---
     total_walls = sum(c["walls"] for c in cars)
     total_loss = sum(c["contact_loss"] for c in cars)
     worst_err = max((c["max_err_m"] for c in cars), default=99.0)
+    edge_excs = [c["edge_exc_m"] for c in cars if c.get("edge_exc_m") is not None]
+    worst_edge_exc = max(edge_excs) if edge_excs else None
+    edge_ok = (worst_edge_exc is not None and worst_edge_exc <= spec["max_edge_exc_limit_m"]) or (
+        worst_edge_exc is None and worst_err < 6.00
+    )
     r5_ok = (
         mc1.get("status") == "PASS"
         and len(cars) == 8
@@ -423,14 +450,15 @@ def evaluate_track_gates(
         and total_severe == 0
         and total_walls == 0
         and total_loss == 0
-        and worst_err < spec["max_err_limit_m"]
+        and edge_ok
     )
+    exc_str = f"edgeExc={worst_edge_exc:+.2f}m (ctr={worst_err:.2f}m)" if worst_edge_exc is not None else f"maxErr={worst_err:.2f}m"
     gates.append(
         GateResult(
             gate="R5",
             passed=r5_ok,
-            metric=f"status={mc1.get('status')}, rubs={total_contacts}, severe={total_severe}, walls={total_walls}, loss={total_loss}, maxErr={worst_err:.2f}m",
-            target=f"PASS, rubs<={max_rubs}, 0/0/0 sev/wall/loss, maxErr<{spec['max_err_limit_m']:.2f}m",
+            metric=f"status={mc1.get('status')}, rubs={total_contacts}, severe={total_severe}, walls={total_walls}, loss={total_loss}, {exc_str}",
+            target=f"PASS, rubs<={max_rubs}, 0/0/0 sev/wall/loss, edgeExc<={spec['max_edge_exc_limit_m']:.2f}m",
         )
     )
 
@@ -603,13 +631,16 @@ def print_track_report(track: str, mc1: dict[str, Any], gates: list[GateResult])
         print(f"\n  8-Car Grid Results ({spec['label']}):")
         print(
             f"  {'P':>2} {'Car':>3} {'Driver':<20} {'Archetype':<18} {'VU':>5} {'Best':>7} "
-            f"{'MaxErr':>6} {'Cnt':>3} {'Pass':>4} {'SBS':>5} {'DefM':>5} {'Mist':>4} {'FlshR':>5}"
+            f"{'MaxErr':>6} {'EdgExc':>7} {'AspExc':>7} {'Cnt':>3} {'Pass':>4} {'SBS':>5} {'DefM':>5} {'Mist':>4} {'FlshR':>5}"
         )
         for c in sorted(cars, key=lambda x: x["rank"]):
             a = ai3.get(c["car"], {})
+            edg_s = f"{c['edge_exc_m']:+6.2f}m" if c.get("edge_exc_m") is not None else "    N/A"
+            asp_s = f"{c['asphalt_exc_m']:+6.2f}m" if c.get("asphalt_exc_m") is not None else "    N/A"
             print(
                 f"  P{c['rank']:<1} {c['car']:>3} {c['driver']:<20} {a.get('arch', ''):<18} "
                 f"{a.get('vu', 0.0):+5.2f} {c['best_s']:7.3f} {c['max_err_m']:5.2f}m "
+                f"{edg_s} {asp_s} "
                 f"{c['car_contacts']:>3} {a.get('passes', 0):>4} {a.get('sbs_sec', 0.0):5.1f} "
                 f"{a.get('def_max_m', 0.0):5.2f} {a.get('mistakes', 0):>4} {a.get('flash_r', 0.0):5.1f}"
             )

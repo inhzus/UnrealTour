@@ -24,17 +24,21 @@ namespace
 {
 FVector2D Right(FVector2D T) { return FVector2D(-T.Y, T.X); }
 
-// Build per-knot track geometry and inside apex-kerb masks (metres) from the active circuit survey.
+// Build per-knot track geometry and opt-in inner apex / outer exit kerb masks (metres)
+// from the active circuit survey, gated by FIA kerb-height safety (PeakHeightCm <= 6.5 cm).
 void BuildCircuitInputs(const FRoute& Road, TArray<FVector2D>& OutCenterPointsM,
     TArray<double>& OutCenterStationsM, TArray<double>& OutHalfWidthsM,
-    TArray<double>& OutLeftKerbBonus, TArray<double>& OutRightKerbBonus)
+    TArray<double>& OutLeftApexKerb, TArray<double>& OutRightApexKerb,
+    TArray<double>& OutLeftExitKerb, TArray<double>& OutRightExitKerb)
 {
     const int32 N = Road.Points.Num() - 1;
     OutCenterPointsM.SetNum(N);
     OutCenterStationsM.SetNum(N + 1);
     OutHalfWidthsM.SetNum(N);
-    OutLeftKerbBonus.Init(0., N);
-    OutRightKerbBonus.Init(0., N);
+    OutLeftApexKerb.Init(0., N);
+    OutRightApexKerb.Init(0., N);
+    OutLeftExitKerb.Init(0., N);
+    OutRightExitKerb.Init(0., N);
 
     TSharedPtr<const TourCircuit::FTourCircuitSurvey> ActiveSurvey = Road.Survey;
     if (!ActiveSurvey.IsValid() && N == TourCircuit::Samples)
@@ -51,31 +55,8 @@ void BuildCircuitInputs(const FRoute& Road, TArray<FVector2D>& OutCenterPointsM,
     OutCenterStationsM[N] = Road.Length * .01;
 
     if (!bMatchesSurvey) return;
-
-    // Match the exact inside apex-kerb intervals in CircuitRoad.cpp / TourCircuitSurvey::KerbRumbleAt
-    // (Entry + 6.0 m to Exit - 6.0 m, blended smoothly over 6.5 m).
-    constexpr double KerbInsetM = 6.0;
-    constexpr double KerbBlendM = 6.5;
-    for (int32 I = 0; I < N; ++I)
-    {
-        const double S = OutCenterStationsM[I];
-        for (const auto& Bend : ActiveSurvey->Bends)
-        {
-            if (!Bend.bHasInnerKerb) continue;
-            const double StartM = Bend.EntryCm * .01 + KerbInsetM;
-            const double EndM = Bend.ExitCm * .01 - KerbInsetM;
-            if (EndM <= StartM) continue;
-            if (S > StartM - KerbBlendM && S < EndM + KerbBlendM)
-            {
-                const double W = FMath::SmoothStep(StartM - KerbBlendM, StartM, S)
-                    * (1. - FMath::SmoothStep(EndM, EndM + KerbBlendM, S));
-                if (Bend.SignedAngleRad > 0.)
-                    OutRightKerbBonus[I] = FMath::Max(OutRightKerbBonus[I], W);
-                else
-                    OutLeftKerbBonus[I] = FMath::Max(OutLeftKerbBonus[I], W);
-            }
-        }
-    }
+    BuildSurveyKerbMasks(*ActiveSurvey, OutCenterStationsM,
+        OutLeftApexKerb, OutRightApexKerb, OutLeftExitKerb, OutRightExitKerb);
 }
 
 double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
@@ -98,7 +79,8 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-constexpr uint32 AiPlanCacheBuilderVer = 3u;
+// Version 4u: Item 228 white-line-hugging corridor, opt-in kerb hook, and warm-started PDAS convergence.
+constexpr uint32 AiPlanCacheBuilderVer = 4u;
 
 struct FCachedDriverPlanData
 {
@@ -154,8 +136,10 @@ uint64 HashRouteInputs64(const FRoute& Road,
     const TArray<FVector2D>& CenterPointsM,
     const TArray<double>& CenterStationsM,
     const TArray<double>& HalfWidthsM,
-    const TArray<double>& LeftKerb,
-    const TArray<double>& RightKerb)
+    const TArray<double>& LeftApexKerb,
+    const TArray<double>& RightApexKerb,
+    const TArray<double>& LeftExitKerb,
+    const TArray<double>& RightExitKerb)
 {
     uint64 H = TourTrackCache::HashBytes64(&AiPlanCacheBuilderVer, sizeof(AiPlanCacheBuilderVer));
     const int32 N = CenterPointsM.Num();
@@ -174,10 +158,14 @@ uint64 HashRouteInputs64(const FRoute& Road,
         H = TourTrackCache::HashBytes64(CenterStationsM.GetData(), int64(CenterStationsM.Num()) * sizeof(double), H);
     if (!HalfWidthsM.IsEmpty())
         H = TourTrackCache::HashBytes64(HalfWidthsM.GetData(), int64(HalfWidthsM.Num()) * sizeof(double), H);
-    if (!LeftKerb.IsEmpty())
-        H = TourTrackCache::HashBytes64(LeftKerb.GetData(), int64(LeftKerb.Num()) * sizeof(double), H);
-    if (!RightKerb.IsEmpty())
-        H = TourTrackCache::HashBytes64(RightKerb.GetData(), int64(RightKerb.Num()) * sizeof(double), H);
+    if (!LeftApexKerb.IsEmpty())
+        H = TourTrackCache::HashBytes64(LeftApexKerb.GetData(), int64(LeftApexKerb.Num()) * sizeof(double), H);
+    if (!RightApexKerb.IsEmpty())
+        H = TourTrackCache::HashBytes64(RightApexKerb.GetData(), int64(RightApexKerb.Num()) * sizeof(double), H);
+    if (!LeftExitKerb.IsEmpty())
+        H = TourTrackCache::HashBytes64(LeftExitKerb.GetData(), int64(LeftExitKerb.Num()) * sizeof(double), H);
+    if (!RightExitKerb.IsEmpty())
+        H = TourTrackCache::HashBytes64(RightExitKerb.GetData(), int64(RightExitKerb.Num()) * sizeof(double), H);
     if (bUse3D)
     {
         if (!Road.Grades.IsEmpty())
@@ -347,8 +335,10 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
     const TArray<FVector2D>& CenterPointsM,
     const TArray<double>& CenterStationsM,
     const TArray<double>& HalfWidthsM,
-    const TArray<double>& LeftKerb,
-    const TArray<double>& RightKerb,
+    const TArray<double>& LeftApexKerb,
+    const TArray<double>& RightApexKerb,
+    const TArray<double>& LeftExitKerb,
+    const TArray<double>& RightExitKerb,
     uint64 RouteHash,
     const TourAI::FDriverDNA* InDriverDNA = nullptr)
 {
@@ -416,26 +406,24 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
         Built->LineFamilyCornerSpreadMaxM = 0.0;
         Built->LineFamilyCornerSpreadMedianM = 0.0;
         Built->SharedPlan = TourBrakePlanner::BuildRouteBrakePlan(
-            CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
+            CenterPointsM, CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb,
             Env, LocalProfile.ToLineConfig(Vehicle.HalfWidth), SpeedCfg,
             [&Vehicle](double V) { return Vehicle.Drive(V); },
             [&Vehicle](double V) { return Vehicle.Resistance(V); },
             MaxSpeedMps,
             bUse3D ? &Road.Grades : nullptr,
-            bUse3D ? &Road.VerticalCurvInvM : nullptr);
+            bUse3D ? &Road.VerticalCurvInvM : nullptr,
+            &LeftExitKerb, &RightExitKerb);
     }
     else
     {
-        FAIDifficultyProfile BasisTier = FAIDifficultyProfile::ForDifficulty(InDifficulty);
-        if (InDifficulty == EAIDifficulty::High)
-        {
-            BasisTier.EdgeMarginM = FMath::Max(BasisTier.EdgeMarginM, 1.18);
-            BasisTier.MaxOffsetM = FMath::Min(BasisTier.MaxOffsetM, 4.86);
-        }
+        // Track-adaptive corridor: preserve full surveyed width without hardcoded 4.86 m / 1.18 m shrinkage.
+        const FAIDifficultyProfile BasisTier = FAIDifficultyProfile::ForDifficulty(InDifficulty);
         const TSharedRef<const TourAI::FCircuitLineFamilyBasis> Basis =
             TourAI::FTourAITrajectorySolver::GetOrBuildLineFamilyBasis(
-                CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
-                BasisTier.ToLineConfig(Vehicle.HalfWidth));
+                CenterPointsM, CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb,
+                BasisTier.ToLineConfig(Vehicle.HalfWidth),
+                &LeftExitKerb, &RightExitKerb);
         Built->LineFamilyCornerSpreadMaxM = Basis->CornerSpreadMaxM;
         Built->LineFamilyCornerSpreadMedianM = Basis->CornerSpreadMedianM;
 
@@ -543,6 +531,78 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
 }
 }
 
+void BuildSurveyKerbMasks(const TourCircuit::FTourCircuitSurvey& Survey,
+    const TArray<double>& CenterStationsM,
+    TArray<double>& OutLeftApexKerb, TArray<double>& OutRightApexKerb,
+    TArray<double>& OutLeftExitKerb, TArray<double>& OutRightExitKerb)
+{
+    using namespace TourBrakePlanner::RacingLineCalibration;
+    const int32 N = FMath::Max(0, CenterStationsM.Num() - 1);
+    OutLeftApexKerb.Init(0., N);
+    OutRightApexKerb.Init(0., N);
+    OutLeftExitKerb.Init(0., N);
+    OutRightExitKerb.Init(0., N);
+    if (N < 3) return;
+
+    // Kerb-height safety gate: automatically disable opt-in kerb riding on tall sausage kerbs (> 6.5 cm).
+    if (Survey.KerbStyle.PeakHeightCm > MaxRideableKerbPeakHeightCm) return;
+
+    const double LoopLenM = (CenterStationsM[N] > 1.0) ? CenterStationsM[N] : (Survey.LengthCm * 0.01);
+    auto EvalInternalTaper = [LoopLenM](double S, double StartM, double EndM) -> double
+    {
+        const double SpanM = EndM - StartM;
+        if (SpanM <= 1.e-3) return 0.0;
+        const double TaperM = FMath::Min(KerbInternalTaperM, 0.5 * SpanM);
+        auto EvalAt = [StartM, EndM, TaperM](double QueryS) -> double
+        {
+            if (QueryS <= StartM || QueryS >= EndM) return 0.0;
+            return FMath::SmoothStep(StartM, StartM + TaperM, QueryS)
+                * (1.0 - FMath::SmoothStep(EndM - TaperM, EndM, QueryS));
+        };
+        double W = EvalAt(S);
+        if (LoopLenM > 1.0 && EndM > LoopLenM)
+            W = FMath::Max(W, EvalAt(S + LoopLenM));
+        return W;
+    };
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const double S = CenterStationsM[I];
+        for (const auto& Bend : Survey.Bends)
+        {
+            if (Bend.bHasInnerKerb)
+            {
+                // Strictly inside physical TourCircuitSurvey::KerbEnvelopeAt inner apex footprint.
+                const double StartM = Bend.EntryCm * 0.01 + InnerKerbInsetM;
+                const double EndM = Bend.ExitCm * 0.01 - InnerKerbInsetM;
+                const double W = EvalInternalTaper(S, StartM, EndM);
+                if (W > 0.0)
+                {
+                    if (Bend.SignedAngleRad > 0.)
+                        OutRightApexKerb[I] = FMath::Max(OutRightApexKerb[I], W);
+                    else
+                        OutLeftApexKerb[I] = FMath::Max(OutLeftApexKerb[I], W);
+                }
+            }
+            if (Bend.bHasOuterKerb)
+            {
+                // Strictly inside physical TourCircuitSurvey::KerbEnvelopeAt outer exit footprint.
+                const double StartM = 0.5 * (Bend.EntryCm + Bend.ExitCm) * 0.01 + OuterKerbStartOffsetM;
+                const double EndM = Bend.ExitCm * 0.01 + OuterKerbEndExtendM;
+                const double W = EvalInternalTaper(S, StartM, EndM);
+                if (W > 0.0)
+                {
+                    // Outer exit edge is opposite the corner turn direction.
+                    if (Bend.SignedAngleRad > 0.)
+                        OutLeftExitKerb[I] = FMath::Max(OutLeftExitKerb[I], W);
+                    else
+                        OutRightExitKerb[I] = FMath::Max(OutRightExitKerb[I], W);
+                }
+            }
+        }
+    }
+}
+
 const TCHAR* DifficultyName(EAIDifficulty Difficulty)
 {
     switch (Difficulty)
@@ -628,11 +688,12 @@ FAIPersonalityProfile FAIPersonalityProfile::ForPersonality(EAIPersonality Perso
     {
     case EAIPersonality::ApexHunter:
         // Aggressive / Late-Braker (Iso-Pace calibrated): attacks braking zones
-        // later and trails brake deeper into turn-in, hugs inside apex kerbs,
-        // trading slightly lower rolling apex speed for deeper braking so net lap
-        // pace stays tightly matched (<=0.35 s/lap) with PrecisionPace.
-        P.EdgeMarginDeltaM = 0.04;
-        P.ApexKerbDeltaM = 0.22;
+        // later and trails brake deeper into turn-in, hugging the painted white line
+        // on dry asphalt (0.00 m default kerb riding; opt-in kerb deltas reserved for
+        // future aggressive AI archetypes).
+        P.EdgeMarginDeltaM = 0.00;
+        P.ApexKerbDeltaM = 0.00;
+        P.ExitKerbDeltaM = 0.00;
         P.ExitCurvatureWeightDelta = -0.10;
         P.BrakeUseScale = 1.050;
         P.LateralUseScale = 0.990;
@@ -661,8 +722,9 @@ FAIPersonalityProfile FAIPersonalityProfile::ForPersonality(EAIPersonality Perso
         // in a straight line to settle the chassis, carries slightly higher rolling
         // mid-corner momentum with a clean late apex and superior exit traction,
         // keeping clean-air lap time within <=0.35 s/lap of ApexHunter.
-        P.EdgeMarginDeltaM = -0.06;
-        P.ApexKerbDeltaM = 0.05;
+        P.EdgeMarginDeltaM = 0.00;
+        P.ApexKerbDeltaM = 0.00;
+        P.ExitKerbDeltaM = 0.00;
         P.ExitCurvatureWeightDelta = 0.10;
         P.BrakeUseScale = 0.930;
         P.LateralUseScale = 1.024;
@@ -717,8 +779,11 @@ FAIPersonalityProfile FAIPersonalityProfile::ForDriverDNA(const TourAI::FDriverD
     const double TireMgmt = FMath::Clamp(DNA.TireManagement, 0.0, 1.0);
 
     // Geometry modifiers (coupled with V/Base/U basis line solver).
-    P.EdgeMarginDeltaM = FMath::Lerp(-0.06, 0.06, Brake);
-    P.ApexKerbDeltaM = FMath::Lerp(0.04, 0.24, FMath::Clamp(0.5 * (Style + 1.0) * 0.6 + Brake * 0.4, 0.0, 1.0));
+    // Default AI strictly hugs dry asphalt inside the white line with 0.00 m kerb riding;
+    // future aggressive AI archetypes opt in cleanly via non-zero kerb deltas.
+    P.EdgeMarginDeltaM = 0.00;
+    P.ApexKerbDeltaM = 0.00;
+    P.ExitKerbDeltaM = 0.00;
     P.ExitCurvatureWeightDelta = Style * 0.12;
 
     // Friction-circle braking, cornering & traction trade-offs (iso-pace tight GT3 pack spread):
@@ -763,8 +828,10 @@ TourBrakePlanner::FRacingLineConfig FAIDifficultyProfile::ToLineConfig(double Ve
     C.EdgeMarginM = EdgeMarginM;
     C.MaxOffsetM = MaxOffsetM;
     C.ApexKerbAllowanceM = ApexKerbAllowanceM;
+    C.ExitKerbAllowanceM = ExitKerbAllowanceM;
     C.ExitCurvatureWeight = ExitCurvatureWeight;
     C.CorridorBlend = CorridorBlend;
+    C.CurvatureRateWeight = CurvatureRateWeight;
     return C;
 }
 
@@ -783,6 +850,7 @@ TourBrakePlanner::FSpeedProfileConfig FAIDifficultyProfile::ToSpeedConfig(double
 
 FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficulty)
 {
+    using namespace TourBrakePlanner::RacingLineCalibration;
     FAIDifficultyProfile P;
     P.Tier = Difficulty;
     switch (Difficulty)
@@ -790,11 +858,13 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
     case EAIDifficulty::Low:
         // Conservative amateur/novice driver: stays closer to centerline, leaves ~26%
         // friction-circle margin, minimal trail-braking, gentler pedals, slight human wander.
-        P.EdgeMarginM = 2.60;
-        P.MaxOffsetM = 3.10;
-        P.ApexKerbAllowanceM = 0.0;
-        P.ExitCurvatureWeight = 0.14;
-        P.CorridorBlend = 0.72;
+        P.EdgeMarginM = LowEdgeMarginM;
+        P.MaxOffsetM = LowMaxOffsetM;
+        P.ApexKerbAllowanceM = LowApexKerbAllowanceM;
+        P.ExitKerbAllowanceM = LowExitKerbAllowanceM;
+        P.ExitCurvatureWeight = LowExitCurvatureWeight;
+        P.CorridorBlend = LowCorridorBlend;
+        P.CurvatureRateWeight = LowCurvatureRateWeight;
         P.LateralUse = 0.72;
         P.BrakeUse = 0.72;
         P.DownforceUse = 0.60;
@@ -823,15 +893,17 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         break;
 
     case EAIDifficulty::High:
-        // Pro GT3/track driver: TUMFTM minimum-curvature QP racing line releasing legal FIA
-        // asphalt width and apex-kerb proximity (EdgeMarginM=0.90, MaxOffsetM=5.25), coupled
-        // two-axle ggv grip utilization (LateralUse=0.915, BrakeUse=0.96, DownforceUse=0.98),
-        // full friction-ellipse trail-braking, and crisp single-stage steering control.
-        P.EdgeMarginM = 1.05;
-        P.MaxOffsetM = 5.10;
-        P.ApexKerbAllowanceM = 0.36;
-        P.ExitCurvatureWeight = 0.28;
-        P.CorridorBlend = 1.00;
+        // Pro GT3/track driver: track-adaptive TUMFTM minimum-curvature QP racing line
+        // hugging the painted white line cleanly on dry asphalt (EdgeMarginM=0.22 m,
+        // outer tire ~0.28 m inside white line, ZERO default kerb riding), coupled
+        // two-axle ggv grip utilization, full friction-ellipse trail-braking, and crisp control.
+        P.EdgeMarginM = HighEdgeMarginM;
+        P.MaxOffsetM = HighMaxOffsetM;
+        P.ApexKerbAllowanceM = HighApexKerbAllowanceM;
+        P.ExitKerbAllowanceM = HighExitKerbAllowanceM;
+        P.ExitCurvatureWeight = HighExitCurvatureWeight;
+        P.CorridorBlend = HighCorridorBlend;
+        P.CurvatureRateWeight = HighCurvatureRateWeight;
         P.LateralUse = 0.920;
         P.BrakeUse = 0.930;
         P.DownforceUse = 0.96;
@@ -861,13 +933,15 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
 
     case EAIDifficulty::Medium:
     default:
-        // Experienced club/sim racer: TUMFTM minimum-curvature out-in-out line (>=1.80 m
-        // asphalt clearance), crisp 86.5% lateral / 90% brake utilization, smooth trail-braking.
-        P.EdgeMarginM = 1.80;
-        P.MaxOffsetM = 4.75;
-        P.ApexKerbAllowanceM = 0.0;
-        P.ExitCurvatureWeight = 0.24;
-        P.CorridorBlend = 1.00;
+        // Experienced club/sim racer: track-adaptive TUMFTM out-in-out line hugging dry asphalt
+        // (EdgeMarginM=0.70 m, ZERO default kerb riding), crisp 86.5% lateral / 90% brake utilization.
+        P.EdgeMarginM = MediumEdgeMarginM;
+        P.MaxOffsetM = MediumMaxOffsetM;
+        P.ApexKerbAllowanceM = MediumApexKerbAllowanceM;
+        P.ExitKerbAllowanceM = MediumExitKerbAllowanceM;
+        P.ExitCurvatureWeight = MediumExitCurvatureWeight;
+        P.CorridorBlend = MediumCorridorBlend;
+        P.CurvatureRateWeight = MediumCurvatureRateWeight;
         P.LateralUse = 0.865;
         P.BrakeUse = 0.90;
         P.DownforceUse = 0.90;
@@ -903,21 +977,12 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyPersonality(EAIPersonality Perso
     if (Personality == EAIPersonality::Balanced) return *this;
     const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForPersonality(Personality);
     FAIDifficultyProfile Out = *this;
-    const double MinEdgeM = (Tier == EAIDifficulty::High) ? 1.00 : 0.68;
+    const double MinEdgeM = (Tier == EAIDifficulty::High)
+        ? TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM
+        : TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM;
     Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, MinEdgeM, 3.00);
-    if (Tier == EAIDifficulty::High && Personality == EAIPersonality::PrecisionPace)
-    {
-        Out.MaxOffsetM = FMath::Min(MaxOffsetM, 4.95);
-        Out.EdgeMarginM = FMath::Max(Out.EdgeMarginM, 1.12);
-    }
-    else if (Tier == EAIDifficulty::High && Personality == EAIPersonality::ApexHunter)
-    {
-        // Keep High-tier ApexHunter's aggressive late braking strictly inside 3D Silverstone
-        // asphalt margins at downhill Village exit and Brooklands (maxErr < 5.6 m, 0 contactLoss).
-        Out.MaxOffsetM = FMath::Min(MaxOffsetM, 4.86);
-        Out.EdgeMarginM = FMath::Max(Out.EdgeMarginM, 1.25);
-    }
-    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.34);
+    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.75);
+    Out.ExitKerbAllowanceM = FMath::Clamp(ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, 0.55);
     Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.10, 0.85);
     const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.946 : 0.960;
     Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, MaxTierBrakeUse);
@@ -950,20 +1015,16 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyDriverDNA(const TourAI::FDriverD
 
     const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForDriverDNA(DNA);
     FAIDifficultyProfile Out = *this;
-    const double MinEdgeM = (Tier == EAIDifficulty::High) ? 1.12 : 0.72;
+    const double MinEdgeM = (Tier == EAIDifficulty::High)
+        ? TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM
+        : TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM;
     Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, MinEdgeM, 3.00);
-    if (Tier == EAIDifficulty::High)
-    {
-        // Keep all High-tier archetypes cleanly inside 3D Silverstone & Spa asphalt margins
-        // without artificially handicapping late-braking archetypes relative to smooth drivers.
-        Out.MaxOffsetM = FMath::Min(MaxOffsetM, 5.02);
-        Out.EdgeMarginM = FMath::Max(Out.EdgeMarginM, 1.08);
-    }
-    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.34);
+    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.75);
+    Out.ExitKerbAllowanceM = FMath::Clamp(ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, 0.55);
     Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.10, 0.85);
-    const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.942 : 0.960;
+    const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.946 : 0.960;
     Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, MaxTierBrakeUse);
-    const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.944 : 0.960;
+    const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.952 : 0.960;
     Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, MaxTierLatUse);
     Out.ThrottleGripUse = FMath::Clamp(ThrottleGripUse * Mod.ThrottleGripUseScale, 0.70, 0.990);
     Out.TrailBrakeExponent = FMath::Clamp(TrailBrakeExponent + Mod.TrailBrakeExponentDelta, 0.45, 1.50);
@@ -1183,10 +1244,12 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
     const FVehicleEnvelope& Vehicle, double CapKph)
 {
     TArray<FVector2D> CenterPointsM;
-    TArray<double> CenterStationsM, HalfWidthsM, LeftKerb, RightKerb;
-    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    TArray<double> CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb;
+    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM,
+        LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb);
 
-    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM,
+        LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb);
     const uint64 PlanKey = ComputeDriverPlanKey(RouteHash, Vehicle, CapKph, EAIDifficulty::High, EAIPersonality::Balanced, true);
 
     {
@@ -1239,13 +1302,14 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
     TSharedRef<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe> Built =
         MakeShared<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe>(
             TourBrakePlanner::BuildRouteBrakePlan(
-                CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
+                CenterPointsM, CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb,
                 Env, HighProfile.ToLineConfig(Vehicle.HalfWidth), SpeedCfg,
                 [&Vehicle](double V) { return Vehicle.Drive(V); },
                 [&Vehicle](double V) { return Vehicle.Resistance(V); },
                 MaxSpeedMps,
                 bUse3D ? &Road.Grades : nullptr,
-                bUse3D ? &Road.VerticalCurvInvM : nullptr));
+                bUse3D ? &Road.VerticalCurvInvM : nullptr,
+                &LeftExitKerb, &RightExitKerb));
 
     // Pillar 1 (Circuit-Agnostic Bends): store the active circuit's bend windows inside FRouteBrakePlan
     // once at plan build time (falling back to Silverstone only for legacy null-survey unit tests).
@@ -1288,9 +1352,11 @@ void FRacingDriver::PrewarmPlansBatch(const FRoute& Road, const TArray<FPlanBatc
 {
     if (Requests.IsEmpty() || Road.Points.Num() < 4) return;
     TArray<FVector2D> CenterPointsM;
-    TArray<double> CenterStationsM, HalfWidthsM, LeftKerb, RightKerb;
-    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
-    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    TArray<double> CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb;
+    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM,
+        LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb);
+    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM,
+        LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb);
 
     // Deduplicate identical (VehicleEnvelope, SpeedCap, Difficulty, Personality) keys so
     // an 8-car grid solves only the unique uncached plans concurrently in ParallelFor.
@@ -1317,7 +1383,8 @@ void FRacingDriver::PrewarmPlansBatch(const FRoute& Road, const TArray<FPlanBatc
         const auto& R = Requests[UniqueIndices[Slot]];
         const TourAI::FDriverDNA* ReqDNA = R.bUseDriverDNA ? &R.DriverDNA : nullptr;
         ResolveOrBuildDriverPlan(Road, R.Vehicle, R.SpeedCapKph, R.Difficulty, R.Personality,
-            CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb, RouteHash, ReqDNA);
+            CenterPointsM, CenterStationsM, HalfWidthsM,
+            LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb, RouteHash, ReqDNA);
     });
 }
 
@@ -1392,13 +1459,16 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     LastTelemetry = {};
 
     TArray<FVector2D> CenterPointsM;
-    TArray<double> CenterStationsM, HalfWidthsM, LeftKerb, RightKerb;
-    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
-    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    TArray<double> CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb;
+    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM,
+        LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb);
+    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM,
+        LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb);
 
     const TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> Cached =
         ResolveOrBuildDriverPlan(Road, Car, SpeedCapKph, InDifficulty, InPersonality,
-            CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb, RouteHash, InDriverDNA);
+            CenterPointsM, CenterStationsM, HalfWidthsM,
+            LeftApexKerb, RightApexKerb, LeftExitKerb, RightExitKerb, RouteHash, InDriverDNA);
 
     SharedPlan = Cached->SharedPlan;
     Line = Cached->Line;
@@ -1679,10 +1749,17 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double HereAheadK = FMath::Max(
             FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 0.0)),
             FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 30.0)));
-        const double HereKBlend = TourAI::SmoothStepRange(0.0040, 0.0070, HereAheadK);
-        const double CornerCenterCapM = FMath::Lerp(4.10, bSteep3DCircuit ? 3.45 : 3.55, HereKBlend);
-        const double HereSafeCenterBound = FMath::Min(
-            TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(HereHalfWM, Car.HalfWidth, 0.90), CornerCenterCapM);
+        const double HereCornerBlend = TourAI::SmoothStepRange(0.0035, 0.0095, HereAheadK);
+        const double HereHairpinBlend = TourAI::SmoothStepRange(
+            LateralControlCalibration::HairpinCurvatureThresholdInvM,
+            LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, HereAheadK);
+        const double HereBaseMarginM = FMath::Lerp(
+            LateralControlCalibration::StraightRacecraftEdgeMarginM,
+            LateralControlCalibration::CornerRacecraftEdgeMarginM, HereCornerBlend);
+        const double HereRacecraftMarginM = FMath::Lerp(
+            HereBaseMarginM, LateralControlCalibration::HairpinRacecraftEdgeMarginM, HereHairpinBlend);
+        const double HereSafeCenterBound = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(
+            HereHalfWM, Car.HalfWidth, HereRacecraftMarginM);
 
         if (!bTrackingCenterlineLat)
         {
@@ -1701,8 +1778,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
             const double HereHalfWM = CenterHalfWidthsM.IsValidIndex(Here.Edge)
                 ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
-            const double SafeReturnBound = FMath::Min(HereHalfWM - Car.HalfWidth - 0.95,
-                bSteep3DCircuit ? 4.65 : 4.85);
+            const double SafeReturnBound = FMath::Max(1.0,
+                HereHalfWM - Car.HalfWidth - LateralControlCalibration::FreeAirSteerGuardInwardMarginM);
             const double ClampedNow = FMath::Clamp(CurrentTrackLateralM, -SafeReturnBound, SafeReturnBound);
             CurrentLateralOffsetM = ClampedNow - HerePlanOffM;
             bTrackingCenterlineLat = false;
@@ -1730,15 +1807,18 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         : 0.;
 
     // Standing-start launch stabilization (solo & grid): smoothly ramp steering aggressiveness
-    // over the first 60 m from rest so 1st-gear full-throttle launches do not violently snap
-    // sideways toward an outside-edge racing line and overshoot track limits.
-    const double LaunchCalm = (TotalDistanceM < 65.0 && V < 38.0)
-        ? FMath::SmoothStep(8.0, 65.0, TotalDistanceM) : 1.0;
+    // over the first 95 m from rest so 1st-gear full-throttle launches ease smoothly onto a
+    // white-line-hugging far-edge racing line without overshooting onto the left grass.
+    const double LaunchCalm = (TotalDistanceM < LateralControlCalibration::LaunchCalmEndDistanceM && V < 48.0)
+        ? FMath::SmoothStep(LateralControlCalibration::LaunchCalmStartDistanceM,
+            LateralControlCalibration::LaunchCalmEndDistanceM, TotalDistanceM)
+        : 1.0;
 
     // Rear-axle pursuit with difficulty-tuned preview horizon.
     const double LookM = FMath::Clamp(
         V * Profile.LookaheadTimeS * (.90 + .30 * (1. - Confidence)),
-        FMath::Lerp(16.0, Profile.MinLookaheadM, LaunchCalm), Profile.MaxLookaheadM);
+        FMath::Lerp(LateralControlCalibration::LaunchMinLookaheadM, Profile.MinLookaheadM, LaunchCalm),
+        Profile.MaxLookaheadM);
     const double LookAlongCm = Here.Along + LookM * 100.;
     const FVector2D LookPoint = Line.At(LookAlongCm);
     const FVector2D LookTangent = (Line.At(LookAlongCm + 200.) - Line.At(LookAlongCm - 200.)).GetSafeNormal();
@@ -1747,7 +1827,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // Pressure-gated recoverable apex-wide drift ONLY applies when NOT side-by-side (bUseCenterLat == false)
     // and passes through the exact same legal asphalt clamp & edge guardrail (0 wall / contact risk!).
     const double MistakeWideM = (!bUseCenterLat && FMath::Abs(ActiveRacecraft.MistakeApexWideOffsetM) > 1.e-4)
-        ? FMath::Clamp(ActiveRacecraft.MistakeApexWideOffsetM, -0.75, 0.75) : 0.0;
+        ? FMath::Clamp(ActiveRacecraft.MistakeApexWideOffsetM,
+            -LateralControlCalibration::PressureMistakeMaxWideOffsetM,
+            LateralControlCalibration::PressureMistakeMaxWideOffsetM)
+        : 0.0;
     double AppliedOffsetM = CurrentLateralOffsetM + WanderM + MistakeWideM;
     if ((bUseCenterLat || FMath::Abs(CurrentLateralOffsetM + MistakeWideM) > 0.05) && SharedPlan.Samples.Num() == Speed.Num())
     {
@@ -1758,46 +1841,83 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         if (bUseCenterLat)
         {
             // TargetPoint is already directly in track-centerline coordinates at LookIdx (clamped strictly
-            // inside LookIdx's legal asphalt width); never mix Here.Edge's PlanOff with LookIdx's offset!
+            // inside LookIdx's edge-relative legal asphalt width); never mix Here.Edge's PlanOff with LookIdx's offset!
             const double LookK = FMath::Abs(SampleSignedCurvatureAhead(LookIdx, 10.0));
-            const double LookKBlend = TourAI::SmoothStepRange(0.0040, 0.0070, LookK);
-            const double LookCornerCapM = FMath::Lerp(4.10, bSteep3DCircuit ? 3.45 : 3.55, LookKBlend);
-            const double LookSafeBound = FMath::Min(
-                TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(HalfW, Car.HalfWidth, 0.90), LookCornerCapM);
+            const double CornerBlend = TourAI::SmoothStepRange(0.0035, 0.0095, LookK);
+            const double HairpinBlend = TourAI::SmoothStepRange(
+                LateralControlCalibration::HairpinCurvatureThresholdInvM,
+                LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, LookK);
+            const double SweeperBlend = TourAI::SmoothStepRange(52.0, 62.0, V)
+                * TourAI::SmoothStepRange(0.0025, 0.0055, LookK);
+            const double CornerBaseMarginM = FMath::Lerp(
+                LateralControlCalibration::StraightRacecraftEdgeMarginM,
+                LateralControlCalibration::CornerRacecraftEdgeMarginM, CornerBlend);
+            const double HairpinMarginM = FMath::Lerp(
+                CornerBaseMarginM, LateralControlCalibration::HairpinRacecraftEdgeMarginM, HairpinBlend);
+            const double LookRacecraftMarginM = FMath::Max(HairpinMarginM,
+                FMath::Lerp(CornerBaseMarginM, LateralControlCalibration::HighSpeedSweeperRelativeEdgeMarginM, SweeperBlend));
+            const double LookSafeBound = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(
+                HalfW, Car.HalfWidth, LookRacecraftMarginM);
             const double ClampedLookCenterLat = FMath::Clamp(CurrentTrackLateralM + WanderM, -LookSafeBound, LookSafeBound);
             AppliedOffsetM = ClampedLookCenterLat - PlanOff;
         }
         else
         {
+            const double LookK = FMath::Abs(SampleSignedCurvatureAhead(LookIdx, 10.0));
+            const double HairpinBlend = TourAI::SmoothStepRange(
+                LateralControlCalibration::HairpinCurvatureThresholdInvM,
+                LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, LookK);
+            const double BaseRelMarginM = (V > 55.0 && LookK > 0.0025)
+                ? LateralControlCalibration::HighSpeedSweeperRelativeEdgeMarginM
+                : LateralControlCalibration::RelativeRacecraftEdgeMarginM;
+            const double RelEdgeMarginM = FMath::Max(BaseRelMarginM,
+                FMath::Lerp(BaseRelMarginM, LateralControlCalibration::HairpinRacecraftEdgeMarginM, HairpinBlend));
             AppliedOffsetM = TourAI::FTourAITrajectorySolver::ClampRacecraftOffsetToLegalAsphalt(
-                PlanOff, AppliedOffsetM, HalfW, Car.HalfWidth, 1.00);
+                PlanOff, AppliedOffsetM, HalfW, Car.HalfWidth, RelEdgeMarginM);
             const double HerePlanOff = SharedPlan.Samples[Here.Edge].LateralOffsetM;
             const double HereHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge) ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
-            const double BaseEdgeCap = FMath::Min(HereHalfW - Car.HalfWidth - 1.15, bSteep3DCircuit ? 4.55 : 4.75);
-            const double HereEdgeCap = FMath::Min(5.15, FMath::Max(BaseEdgeCap, FMath::Abs(HerePlanOff)));
+            const double BaseEdgeCap = FMath::Max(1.0, HereHalfW - Car.HalfWidth - RelEdgeMarginM);
+            const double HereEdgeCap = FMath::Max(BaseEdgeCap, FMath::Abs(HerePlanOff));
             const double HereClamped = FMath::Clamp(HerePlanOff + AppliedOffsetM, -HereEdgeCap, HereEdgeCap);
             AppliedOffsetM = HereClamped - HerePlanOff;
         }
     }
-    // Active asphalt-edge steering guardrail:
-    // ONLY fires outside the optimal racing line envelope (4.85 m in racecraft, 5.15 m in free air —
-    // well above solo max deviation of 4.91 m Silverstone / 4.99 m Spa) so it NEVER fights a clean solo lap!
+    // Edge-relative painted-white-line steering guardrail (Item 228):
+    // Scales strictly with (CenterHalfW - Car.HalfWidth) with zero hardcoded 5.15 m ceiling.
+    // Operates consistently in LookIdx centerline coordinates so rapid S-bend swings (e.g.
+    // Silverstone Maggotts-Becketts) never mix HerePlanOff with LookPoint!
+    double GuardFfFade = 0.0;
     if (SharedPlan.Samples.Num() == Speed.Num())
     {
+        const int32 N = Speed.Num();
+        const int32 LookIdx = FMath::Clamp(Line.Project(LookPoint, Here.Edge).Edge, 0, N - 1);
         const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
+        const double LookPlanOffM = SharedPlan.Samples[LookIdx].LateralOffsetM;
         const double HereCenterHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge)
             ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
+        const double LookCenterHalfW = CenterHalfWidthsM.IsValidIndex(LookIdx)
+            ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
         const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
         const bool bRacecraftGuard = bUseCenterLat || FMath::Abs(CurrentLateralOffsetM) > 0.15;
-        const double GuardLimitM = FMath::Min(HereCenterHalfW - Car.HalfWidth - 0.95,
-            bRacecraftGuard ? (bSteep3DCircuit ? 4.50 : 4.42) : 5.15);
-        const double GuardExcessM = FMath::Abs(CurCenterLatM) - GuardLimitM;
+        const double GuardInwardMarginM = bRacecraftGuard
+            ? LateralControlCalibration::RacecraftSteerGuardInwardMarginM
+            : LateralControlCalibration::FreeAirSteerGuardInwardMarginM;
+        const double HereGuardLimitM = FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - GuardInwardMarginM);
+        const double LookGuardLimitM = FMath::Max(1.0, LookCenterHalfW - Car.HalfWidth - GuardInwardMarginM);
+        const double HereAbsKGuard = FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 0.0));
+        const double OutwardLatVelMps = FMath::Max(0.0,
+            FMath::Sign(CurCenterLatM) * (V * (Forward | Right(Here.Tangent))));
+        const double PredictiveLeadM = (bRacecraftGuard && HereAbsKGuard > 0.012 && FMath::Abs(CurCenterLatM) > HereGuardLimitM - 0.15)
+            ? (FMath::Max(0.0, OutwardLatVelMps - LateralControlCalibration::OutwardEdgeVelDeadbandMps)
+                * LateralControlCalibration::RacecraftOutwardEdgeLookaheadS)
+            : 0.0;
+        const double GuardExcessM = (FMath::Abs(CurCenterLatM) + PredictiveLeadM) - HereGuardLimitM;
         if (GuardExcessM > 0.0)
         {
-            const double PulledCenterLat = HerePlanOffM + AppliedOffsetM
+            const double PulledLookCenterLat = LookPlanOffM + AppliedOffsetM
                 - FMath::Sign(CurCenterLatM) * FMath::Clamp(GuardExcessM * 2.45, 0.0, 2.55);
-            const double MaxGuardCenterLat = FMath::Min(HereCenterHalfW - Car.HalfWidth - 0.95, 5.15);
-            AppliedOffsetM = FMath::Clamp(PulledCenterLat, -MaxGuardCenterLat, MaxGuardCenterLat) - HerePlanOffM;
+            AppliedOffsetM = FMath::Clamp(PulledLookCenterLat, -LookGuardLimitM, LookGuardLimitM) - LookPlanOffM;
+            GuardFfFade = FMath::Clamp(GuardExcessM / 0.50, 0.0, 1.0);
         }
     }
 
@@ -1834,8 +1954,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double LatShiftErrM = bUseCenterLat
         ? FMath::Abs(DesiredCenterLatM - CurrentTrackLateralM)
         : FMath::Abs(TargetLateralOffsetM - CurrentLateralOffsetM);
-    const double OffsetShiftBlend = FMath::Clamp(LatShiftErrM / 1.0, 0., 1.);
-    const double FfWeight = FMath::Lerp(0.50, 0.15, OffsetShiftBlend);
+    const double OffsetShiftBlend = FMath::Max(FMath::Clamp(LatShiftErrM / 1.0, 0., 1.), GuardFfFade);
+    const double FfWeight = FMath::Lerp(
+        LateralControlCalibration::CleanCornerFeedforwardWeight,
+        LateralControlCalibration::LaneChangeFeedforwardWeight, OffsetShiftBlend);
     const double PursuitAngleRad = FMath::Atan(WheelbaseM * KPursuit);
     const double BaseSteerRad = FMath::Lerp(PursuitAngleRad, FfCurvAngleRad, FfWeight);
 
@@ -1850,9 +1972,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double CrossTrackM = ((Position - Here.Point) | LineRight) * .01 - HereOffsetForCrossTrackM;
     const double HeadingErrRad = FMath::Atan2(FVector2D::CrossProduct(Forward, Here.Tangent),
         FMath::Max(1.e-4, Forward | Here.Tangent));
-    const double StanleyGripFade = FMath::Clamp((0.155 - Stress) / 0.060, 0.35, 1.0) * FMath::Lerp(0.25, 1.0, LaunchCalm);
+    const double StanleyGripFade = FMath::Clamp((0.155 - Stress) / 0.060, 0.35, 1.0) * FMath::Lerp(0.10, 1.0, LaunchCalm);
     const double StanleySteerRad = (FMath::Clamp(
-        -FMath::Atan2(Profile.StanleyGainPerS * CrossTrackM, FMath::Max(10., V)), -0.075, 0.075)
+        -FMath::Atan2(Profile.StanleyGainPerS * CrossTrackM, FMath::Max(10., V)),
+        -LateralControlCalibration::StanleyCrossTrackClampRad,
+        LateralControlCalibration::StanleyCrossTrackClampRad)
         + FMath::Clamp(HeadingErrRad * 0.40, -0.055, 0.055)) * StanleyGripFade;
 
     // Active oversteer countersteer beyond normal rear-slip deadband.
@@ -1907,7 +2031,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // Braking anticipation: sample speed slightly ahead to offset hydraulic brake build lag.
     // Pressure-gated late-brake micro-mistake (strictly 0 in clean air) trims anticipation slightly
     // (2-4 m later brake onset) to create organic, recoverable switchback windows under sustained pressure.
-    const double MistakeBrakeTrimM = FMath::Clamp(ActiveRacecraft.MistakeBrakeDelayM, 0.0, 4.2) * 0.55;
+    const double MistakeBrakeTrimM = FMath::Clamp(ActiveRacecraft.MistakeBrakeDelayM, 0.0, 4.2)
+        * LateralControlCalibration::PressureMistakeBrakeDelayScale;
     const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS - MistakeBrakeTrimM, 1.2, 10.0);
     const double AheadAlongCm = FMath::Fmod(Here.Along + AnticipationM * 100., Line.Length);
     const int32 AheadEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, AheadAlongCm) - 1, 0, N - 1);
@@ -2088,10 +2213,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         }
     }
 
-    // Track-agnostic asphalt-edge guardrail: measures actual signed centerline distance
-    // (PlanOff + CrossTrack) ONLY outside the optimal racing-line envelope (5.15 m Spa / 5.30 m Silverstone
-    // in racecraft, 5.72 m in free air) so cars stay cleanly inside 6.00 m without ever fighting
-    // normal apexes or overloading front tires with forced mid-corner braking.
+    // Track-agnostic edge-relative speed/throttle guardrail (Item 228):
+    // Scales strictly with (HereCenterHalfW - Car.HalfWidth) with zero hardcoded 5.72 m ceiling
+    // and zero false throttle chops on narrow Spa 6.0 m corners. In free air, triggers ONLY when
+    // pushing outside dry asphalt past the white line onto grass/runoff.
     double TrackEdgeThrottleScale = 1.0;
     double EdgeBrakeFloor = 0.0;
     if (SharedPlan.Samples.Num() == N)
@@ -2100,11 +2225,12 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double HereCenterHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge)
             ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
         const double ActualCenterLatM = HerePlanOffM + (((Position - Here.Point) | LineRight) * .01);
-        // Pillar 4: Only tighten the off-line edge guardrail when the car is ACTUALLY offset off its
-        // optimal racing line (never penalize on-line Drafting cars following their own legal -4.85 m line!).
+        // Pillar 4 (Item 224) + Item 228: Only tighten the off-line edge guardrail when the car is ACTUALLY
+        // offset off its optimal racing line (never penalize on-line Drafting cars following their own white-line line!).
         const bool bRacecraftNearEdge = bUseCenterLat || FMath::Abs(CurrentLateralOffsetM) > 0.15;
-        const double MaxSafeCenterM = FMath::Min(HereCenterHalfW - Car.HalfWidth - 0.95,
-            bRacecraftNearEdge ? (bSteep3DCircuit ? 4.85 : 4.58) : 5.72);
+        const double MaxSafeCenterM = bRacecraftNearEdge
+            ? FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - LateralControlCalibration::RacecraftThrottleGuardInwardMarginM)
+            : FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth + LateralControlCalibration::FreeAirThrottleGuardOvershootM);
         const double EdgeOvershootM = FMath::Abs(ActualCenterLatM) - MaxSafeCenterM;
         if (EdgeOvershootM > 0.0)
         {
@@ -2112,11 +2238,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             TrackEdgeThrottleScale = FMath::Clamp(1.0 - 1.25 * EdgeOvershootM, 0.05, 1.0);
         }
         // Progressive edge-washout brake authority ONLY on non-High tiers (e.g. Medium 2D StandingStartAI)
-        // outside clean racing-line envelope (> 5.20 m): strictly 0.0 on High tier so Spa Solo High keeps
-        // full pace (<= 140 s) while rescuing Medium-tier corner understeer before 6.0 m.
+        // outside clean Medium/Low white-line corridor (0.35 m inside asphalt edge, well outside Medium's
+        // 0.70 m margin): strictly 0.0 on High tier and clean Medium laps while rescuing Medium understeer.
         if (Profile.Tier != EAIDifficulty::High)
         {
-            const double EdgeBrakeStartM = FMath::Min(HereCenterHalfW - Car.HalfWidth - 1.25, 5.20);
+            const double EdgeBrakeStartM = FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - 0.35);
             const double EdgeBrakeExcessM = FMath::Abs(ActualCenterLatM) - EdgeBrakeStartM;
             if (EdgeBrakeExcessM > 0.0)
             {

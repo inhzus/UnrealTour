@@ -41,11 +41,13 @@ struct FAIPersonalityProfile
     EAIPersonality Kind = EAIPersonality::Balanced;
 
     // --- Out-in-out geometry modifiers ---
-    // [Rationale] Shift in asphalt edge clearance (m); negative = tighter edge attack.
+    // [Tuned] Shift in painted white-line clearance (m); negative = tighter edge attack.
     double EdgeMarginDeltaM = 0.0;
-    // [Rationale] Shift in inside apex kerb allowance (m); positive = rides more apex kerb.
+    // [Tuned] Opt-in shift in inside apex kerb allowance (m; 0.00 m for default AI).
     double ApexKerbDeltaM = 0.0;
-    // [Rationale] Shift in exit-curvature weighting; positive = later apex to straighten exit earlier.
+    // [Tuned] Opt-in shift in outer exit kerb allowance (m; 0.00 m for default AI).
+    double ExitKerbDeltaM = 0.0;
+    // [Tuned] Shift in exit-curvature weighting; positive = later apex to straighten exit earlier.
     double ExitCurvatureWeightDelta = 0.0;
 
     // --- Friction-circle braking, cornering & traction modifiers ---
@@ -106,16 +108,20 @@ struct FAIDifficultyProfile
     EAIDifficulty Tier = EAIDifficulty::Medium;
 
     // --- Out-in-out racing-line solver parameters ---
-    // [Rationale] Lateral clearance between chassis edge and asphalt edge (m).
-    double EdgeMarginM = 1.80;
-    // [Rationale] Hard centerline lateral excursion cap (m); keeps chassis well inside track limits (<6 m).
-    double MaxOffsetM = 4.75;
-    // [Rationale] Extra inward clearance permitted ONLY on inside apex kerb zones (m).
-    double ApexKerbAllowanceM = 0.0;
-    // [Rationale] Asymmetric exit-curvature penalty prioritizing late-apex / early-straightening exits.
-    double ExitCurvatureWeight = 0.65;
-    // [Rationale] Fraction of available lateral corridor used (0..1; <1 keeps novice lines near center).
-    double CorridorBlend = 1.0;
+    // [Tuned] Lateral clearance between chassis edge and painted white line (m).
+    double EdgeMarginM = TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM;
+    // [Tuned] Track-adaptive centerline lateral excursion sanity ceiling (m).
+    double MaxOffsetM = TourBrakePlanner::RacingLineCalibration::MediumMaxOffsetM;
+    // [Tuned] Opt-in inward clearance permitted ONLY on inside apex kerb zones (m; 0.00 m default).
+    double ApexKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::MediumApexKerbAllowanceM;
+    // [Tuned] Opt-in outward clearance permitted ONLY on outer exit kerb zones (m; 0.00 m default).
+    double ExitKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::MediumExitKerbAllowanceM;
+    // [Tuned] Asymmetric exit-curvature penalty prioritizing late-apex / early-straightening exits.
+    double ExitCurvatureWeight = TourBrakePlanner::RacingLineCalibration::MediumExitCurvatureWeight;
+    // [Tuned] Fraction of available lateral corridor used (0..1; <1 keeps novice lines near center).
+    double CorridorBlend = TourBrakePlanner::RacingLineCalibration::MediumCorridorBlend;
+    // [Tuned] Curvature-rate regularization lambda (m^2) suppressing entry/apex curvature kinks.
+    double CurvatureRateWeight = TourBrakePlanner::RacingLineCalibration::MediumCurvatureRateWeight;
 
     // --- Physics-coupled forward-backward speed & braking solver parameters ---
     // [Rationale] Fraction of peak tire+aero lateral grip budgeted for cornering (0..1).
@@ -390,6 +396,60 @@ private:
     bool bSteep3DCircuit = false;
     bool bHasDriven = false;
 };
+
+// Build inner apex & outer exit kerb masks from a circuit survey, gated by MaxRideableKerbPeakHeightCm.
+// Exposed for deterministic unit verification of opt-in kerb hooks.
+void BuildSurveyKerbMasks(const TourCircuit::FTourCircuitSurvey& Survey,
+    const TArray<double>& CenterStationsM,
+    TArray<double>& OutLeftApexKerb, TArray<double>& OutRightApexKerb,
+    TArray<double>& OutLeftExitKerb, TArray<double>& OutRightExitKerb);
+
+// Named SI calibration constants for edge-relative lateral guardrails and Stanley apex tracking (Item 228).
+namespace LateralControlCalibration
+{
+    // [Tuned] Free-air steering guardrail inward margin inside (HalfWidth - Car.HalfWidth) (m).
+    inline constexpr double FreeAirSteerGuardInwardMarginM = 0.05;      // m
+    // [Tuned] Racecraft steering guardrail inward margin inside (HalfWidth - Car.HalfWidth) (m);
+    // active only during off-line/2-wide maneuvers (not clean inline drafting on the white line).
+    inline constexpr double RacecraftSteerGuardInwardMarginM = 0.40;    // m
+    // [Tuned] Free-air throttle-cut overshoot allowance past (HalfWidth - Car.HalfWidth) (m);
+    // triggers only if pushing outside asphalt onto grass/runoff past the white line.
+    inline constexpr double FreeAirThrottleGuardOvershootM = 0.08;      // m
+    // [Tuned] Racecraft throttle-cut inward margin inside (HalfWidth - Car.HalfWidth) (m);
+    // active only during off-line/2-wide maneuvers so inline drafters keep 100% corner-exit throttle.
+    inline constexpr double RacecraftThrottleGuardInwardMarginM = 0.28; // m
+    // [Tuned] Corner outward lateral-velocity deadband (m/s) before predictive steering edge guarding activates.
+    inline constexpr double OutwardEdgeVelDeadbandMps = 1.20;           // m/s
+    // [Tuned] Predictive outward-velocity lookahead horizon (s) for corner racecraft steering edge guarding.
+    inline constexpr double RacecraftOutwardEdgeLookaheadS = 0.22;      // s
+    // [Tuned] Pressure-mistake apex-wide lateral drift ceiling (m) bounded for white-line corridors.
+    inline constexpr double PressureMistakeMaxWideOffsetM = 0.30;       // m
+    // [Tuned] Pressure-mistake brake-delay anticipation scale (dimensionless) bounded for white-line corridors.
+    inline constexpr double PressureMistakeBrakeDelayScale = 0.35;      // dimensionless
+    // [Tuned] Standing-start launch calm ramp distance window (m) preventing 1st-gear diagonal overshoot toward far-edge racing lines.
+    inline constexpr double LaunchCalmStartDistanceM = 12.0;            // m
+    inline constexpr double LaunchCalmEndDistanceM = 95.0;              // m
+    // [Tuned] Initial standing-start pure-pursuit lookahead floor (m) for smooth launch merge.
+    inline constexpr double LaunchMinLookaheadM = 32.0;                 // m
+    // [Tuned] Edge-relative racecraft straight-line asphalt clearance (m).
+    inline constexpr double StraightRacecraftEdgeMarginM = 0.35;        // m
+    // [Tuned] Edge-relative racecraft cornering asphalt clearance (m; smoothly blended over K in [0.0035, 0.0095]).
+    inline constexpr double CornerRacecraftEdgeMarginM = 0.55;          // m
+    // [Tuned] Edge-relative racecraft tight-hairpin asphalt clearance (m; smoothly blended above HairpinCurvatureThresholdInvM).
+    inline constexpr double HairpinRacecraftEdgeMarginM = 0.72;         // m
+    // [Tuned] Curvature ramp start (1/m) for smooth tight-hairpin racecraft clearance blending (La Source, Bus Stop, Village, Vale).
+    inline constexpr double HairpinCurvatureThresholdInvM = 0.016;      // 1/m
+    // [Tuned] Edge-relative relative-offset racecraft clearance on straights/low-speed corners (m).
+    inline constexpr double RelativeRacecraftEdgeMarginM = 0.45;        // m
+    // [Tuned] Edge-relative relative-offset clearance in high-speed sweepers (>55 m/s, e.g. Blanchimont) (m).
+    inline constexpr double HighSpeedSweeperRelativeEdgeMarginM = 0.90; // m
+    // [Tuned] Clean-corner preview curvature feedforward blend (dimensionless; raised 0.50 -> 0.58).
+    inline constexpr double CleanCornerFeedforwardWeight = 0.58;        // dimensionless
+    // [Tuned] Active lane-change preview curvature feedforward blend (dimensionless).
+    inline constexpr double LaneChangeFeedforwardWeight = 0.15;         // dimensionless
+    // [Tuned] Stanley cross-track steering correction clamp (rad; raised 0.075 -> 0.095 rad).
+    inline constexpr double StanleyCrossTrackClampRad = 0.095;          // rad
+}
 
 // [Estimated/Tuned] Option B minimal AI gravel-escape & dirty-tire cornering awareness constants.
 // Strictly inactive when ActiveGravelFraction <= AiSurfaceActiveThreshold and

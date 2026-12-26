@@ -178,8 +178,11 @@ double StopDistanceM(const FBrakeEnvelope& Env, double V0Mps, double V1Mps,
     {
         const FDecelBreakdown D = DecelAtSpeed(Env, V, BrakeDeploy, SurfaceMuScale, GradientDeg);
         const double A = FMath::Max(.2, D.DecelMps2);
-        const double NewV = FMath::Max(End, V - A * Dt);
-        X += .5 * (V + NewV) * Dt;
+        const double Drop = A * Dt;
+        const bool bFinalStep = (V - Drop) <= End;
+        const double StepDt = bFinalStep ? ((V - End) / A) : Dt;
+        const double NewV = bFinalStep ? End : (V - Drop);
+        X += .5 * (V + NewV) * StepDt;
         V = NewV;
     }
     return X;
@@ -449,12 +452,16 @@ double FRouteBrakePlan::GradeAtCenterStationM(double CenterStationM) const
 void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<double>& HalfWidthsM,
     const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
     const FRacingLineConfig& Config, TArray<FVector2D>& OutLinePointsM,
-    TArray<double>& OutOffsetsM, TArray<double>& OutSignedCurvatureInvM)
+    TArray<double>& OutOffsetsM, TArray<double>& OutSignedCurvatureInvM,
+    const TArray<double>* LeftExitKerbBonusM,
+    const TArray<double>* RightExitKerbBonusM,
+    FPdasConvergenceStats* OutConvergenceStats)
 {
     const int32 N = CenterPointsM.Num();
     OutLinePointsM.Reset();
     OutOffsetsM.Reset();
     OutSignedCurvatureInvM.Reset();
+    if (OutConvergenceStats) *OutConvergenceStats = FPdasConvergenceStats{};
     if (N < 3) return;
 
     double CenterLengthM = 0.;
@@ -463,21 +470,23 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     const double AvgSpacingM = FMath::Max(0.25, CenterLengthM / N);
 
     const double HalfWidth = FMath::Max(0., FiniteOr(Config.VehicleHalfWidthM, 1.0));
-    const double EdgeMargin = FMath::Max(0., FiniteOr(Config.EdgeMarginM, 1.80));
-    const double MaxOffset = FMath::Max(0., FiniteOr(Config.MaxOffsetM, 4.75));
-    const double KerbAllow = FMath::Max(0., FiniteOr(Config.ApexKerbAllowanceM, 0.0));
-    const double ExitWeight = FMath::Max(0., FiniteOr(Config.ExitCurvatureWeight, 0.35));
+    const double EdgeMargin = FMath::Max(0., FiniteOr(Config.EdgeMarginM, RacingLineCalibration::MediumEdgeMarginM));
+    const double MaxOffset = FMath::Max(0., FiniteOr(Config.MaxOffsetM, RacingLineCalibration::TrackAdaptiveMaxOffsetGuardM));
+    const double ApexKerbAllow = FMath::Max(0., FiniteOr(Config.ApexKerbAllowanceM, 0.0));
+    const double ExitKerbAllow = FMath::Max(0., FiniteOr(Config.ExitKerbAllowanceM, 0.0));
+    const double ExitWeight = FMath::Max(0., FiniteOr(Config.ExitCurvatureWeight, RacingLineCalibration::MediumExitCurvatureWeight));
     const double Blend = FMath::Clamp(FiniteOr(Config.CorridorBlend, 1.0), 0., 1.);
-    const double LamDk = FMath::Max(0., FiniteOr(Config.CurvatureRateWeight, 10.0));
-    const double IrlsPower = FMath::Clamp(FiniteOr(Config.PeakCurvatureWeightPower, 0.75), 0., 1.25);
+    const double LamDk = FMath::Max(0., FiniteOr(Config.CurvatureRateWeight, RacingLineCalibration::MediumCurvatureRateWeight));
+    const double IrlsPower = FMath::Clamp(FiniteOr(Config.PeakCurvatureWeightPower, 0.50), 0., 1.25);
     const double TargetKnotSpacingM = FMath::Clamp(FiniteOr(Config.TargetKnotSpacingM, 6.0), 1.5, 16.0);
-    const int32 SqpPasses = FMath::Clamp(Config.QpOuterIterations, 1, 6);
-    const int32 PdasMaxIters = FMath::Clamp(Config.ActiveSetMaxIterations, 4, 40);
+    const int32 SqpPasses = FMath::Clamp(Config.QpOuterIterations, 1, 8);
+    const int32 PdasMaxIters = FMath::Clamp(Config.ActiveSetMaxIterations, 4, RacingLineCalibration::PdasInternalMaxIterationsCap);
 
     // Per-sample legal lateral bounds [-FineLeftBound, +FineRightBound] (metres).
-    // Even with apex-kerb allowance, retain >= 0.30 m margin from the asphalt-edge + vehicle half-width
-    // bound so the solved racing line stays strictly inside track limits on every circuit.
-    constexpr double HardAsphaltMinMarginM = 0.30;
+    // On non-kerb asphalt, HardAsphaltMinMarginM = 0.18 m guarantees dry-asphalt clearance.
+    // Default AI tiers keep ApexKerbAllowanceM = ExitKerbAllowanceM = 0.00 m (zero kerb riding);
+    // future aggressive AI archetypes cleanly opt in via ApexKerbAllowanceM > 0 / ExitKerbAllowanceM > 0.
+    constexpr double HardAsphaltMinMarginM = RacingLineCalibration::DefaultHardAsphaltMinMarginM;
     TArray<double> FineLeftBound, FineRightBound;
     FineLeftBound.SetNum(N);
     FineRightBound.SetNum(N);
@@ -488,11 +497,19 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
         const double Width = FMath::Min(W0, WPrev);
         const double BaseBound = FMath::Max(0., Width - HalfWidth - EdgeMargin);
-        const double HardCap = FMath::Max(0., FMath::Min(Width - HalfWidth - HardAsphaltMinMarginM, MaxOffset));
-        const double LBonus = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0., 1.) : 0.;
-        const double RBonus = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0., 1.) : 0.;
-        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LBonus * KerbAllow, HardCap), 0., MaxOffset) * Blend;
-        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RBonus * KerbAllow, HardCap), 0., MaxOffset) * Blend;
+        const double HardAsphaltBound = FMath::Max(0., Width - HalfWidth - HardAsphaltMinMarginM);
+        const double LApex = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0., 1.) : 0.;
+        const double RApex = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0., 1.) : 0.;
+        const double LExit = (LeftExitKerbBonusM && LeftExitKerbBonusM->IsValidIndex(I))
+            ? FMath::Clamp((*LeftExitKerbBonusM)[I], 0., 1.) : 0.;
+        const double RExit = (RightExitKerbBonusM && RightExitKerbBonusM->IsValidIndex(I))
+            ? FMath::Clamp((*RightExitKerbBonusM)[I], 0., 1.) : 0.;
+        const double LKerbExt = FMath::Max(LApex * ApexKerbAllow, LExit * ExitKerbAllow);
+        const double RKerbExt = FMath::Max(RApex * ApexKerbAllow, RExit * ExitKerbAllow);
+        const double LeftCap = FMath::Min(HardAsphaltBound + LKerbExt, MaxOffset);
+        const double RightCap = FMath::Min(HardAsphaltBound + RKerbExt, MaxOffset);
+        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LKerbExt, LeftCap), 0., MaxOffset) * Blend;
+        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RKerbExt, RightCap), 0., MaxOffset) * Blend;
         MaxAnyBound = FMath::Max(MaxAnyBound, FMath::Max(FineLeftBound[I], FineRightBound[I]));
     }
 
@@ -578,14 +595,18 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         Dlb.SetNum(K);
         Drb.SetNum(K);
         TArray<int8> Active, NewActive;
-        Active.SetNum(K);
+        TArray<uint8> FlipCounts;
+        Active.Init(0, K);
         NewActive.SetNum(K);
+        FlipCounts.Init(0, K);
 
         FCyclicBandedSpdSolver Solver;
         const int32 IrlsHalfWin = FMath::Clamp(FMath::RoundToInt(60.0 / CoarseSpacingM), 3, FMath::Max(3, K / 6));
 
         // Sequential Quadratic Programming (TUMFTM Minimum-Curvature QP with dk/ds smoothness):
         // min sum_k W_k h_k k_k(alpha)^2 + lam_dk sum_k (k_{k+1} - k_k)^2 / h_k  s.t. alpha in [Lb, Rb].
+        // Warm-start Active[I] across SQP passes 1..SqpPasses-1 so PDAS converges cleanly without
+        // premature termination on rapid S-complexes (e.g. Silverstone Maggotts/Becketts/Chapel).
         for (int32 Sqp = 0; Sqp < SqpPasses; ++Sqp)
         {
             for (int32 I = 0; I < K; ++I)
@@ -682,14 +703,22 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 MaxDiag = FMath::Max(MaxDiag, H[0][I]);
                 Dlb[I] = Lb[I] - Alpha[I];
                 Drb[I] = Rb[I] - Alpha[I];
-                Active[I] = 0;
+                // Keep Active[I] warm-started across SQP passes 1..SqpPasses-1 (zeroed only on pass 0).
+                if (Sqp == 0) Active[I] = 0;
             }
 
-            // Primal-Dual Active Set (Hintermuller-Ito-Kunisch) box-QP solver.
-            const double PenaltyBig = 1.e6 * MaxDiag;
+            // Primal-Dual Active Set (Hintermuller-Ito-Kunisch) box-QP solver with stabilized KKT
+            // complementarity hysteresis and per-knot anti-cycling latching for 6th-order dk/ds Hessians.
+            const double PenaltyBig = 1.e8 * MaxDiag;
+            constexpr double KktTol = 1.e-7;
+            constexpr uint8 MaxFlips = uint8(RacingLineCalibration::PdasMaxFlipsPerKnot);
             StepD.Init(0., K);
+            FlipCounts.Init(0, K);
+            bool bPassConverged = false;
+            int32 PassIters = 0;
             for (int32 It = 0; It < PdasMaxIters; ++It)
             {
+                PassIters = It + 1;
                 for (int32 D = 0; D <= HalfBand; ++D)
                     FMemory::Memcpy(HMod[D].GetData(), H[D].GetData(), sizeof(double) * K);
                 for (int32 I = 0; I < K; ++I)
@@ -725,13 +754,33 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 for (int32 I = 0; I < K; ++I)
                 {
                     int8 Act = 0;
-                    if (StepD[I] < Dlb[I] - 1.e-8 || (Active[I] < 0 && Grad[I] > 1.e-8)) Act = -1;
-                    else if (StepD[I] > Drb[I] + 1.e-8 || (Active[I] > 0 && Grad[I] < -1.e-8)) Act = 1;
+                    const bool bLatched = FlipCounts[I] >= MaxFlips;
+                    // KKT optimality at lower bound requires Grad >= 0 (release only if Grad < -KktTol);
+                    // at upper bound requires Grad <= 0 (release only if Grad > +KktTol).
+                    // Latch cycling boundary knots after MaxFlips transitions to guarantee finite termination
+                    // while preserving strict primal feasibility (Lb <= d <= Rb).
+                    if (StepD[I] < Dlb[I] - KktTol || (Active[I] < 0 && (Grad[I] > -KktTol || bLatched))) Act = -1;
+                    else if (StepD[I] > Drb[I] + KktTol || (Active[I] > 0 && (Grad[I] < KktTol || bLatched))) Act = 1;
                     NewActive[I] = Act;
-                    if (Act != Active[I]) ++Changed;
+                    if (Act != Active[I])
+                    {
+                        ++Changed;
+                        if (FlipCounts[I] < 255) ++FlipCounts[I];
+                    }
                 }
                 Swap(Active, NewActive);
-                if (Changed == 0) break;
+                if (Changed == 0)
+                {
+                    bPassConverged = true;
+                    break;
+                }
+            }
+            if (OutConvergenceStats)
+            {
+                ++OutConvergenceStats->OuterSqpPasses;
+                OutConvergenceStats->MaxPdasIterationsUsed = FMath::Max(OutConvergenceStats->MaxPdasIterationsUsed, PassIters);
+                OutConvergenceStats->TotalPdasIterations += PassIters;
+                if (!bPassConverged) ++OutConvergenceStats->UnconvergedSqpPasses;
             }
 
             const double Damp = (Sqp == 0) ? 1.0 : 0.75;
@@ -1017,7 +1066,8 @@ FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
     const TArray<double>& LeftKerbBonusM, const TArray<double>& RightKerbBonusM,
     const FBrakeEnvelope& Env, const FRacingLineConfig& LineCfg, const FSpeedProfileConfig& SpeedCfg,
     TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
-    double MaxSpeedMps, const TArray<double>* Grades, const TArray<double>* VerticalCurvInvM)
+    double MaxSpeedMps, const TArray<double>* Grades, const TArray<double>* VerticalCurvInvM,
+    const TArray<double>* LeftExitKerbBonusM, const TArray<double>* RightExitKerbBonusM)
 {
     FRouteBrakePlan Plan;
     const int32 N = CenterPointsM.Num();
@@ -1026,7 +1076,7 @@ FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
     TArray<FVector2D> LinePts;
     TArray<double> Offsets, SignedCurv;
     SolveOutInOutLine(CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM, LineCfg,
-        LinePts, Offsets, SignedCurv);
+        LinePts, Offsets, SignedCurv, LeftExitKerbBonusM, RightExitKerbBonusM);
     if (LinePts.Num() != N) return Plan;
 
     TArray<double> AbsCurv;

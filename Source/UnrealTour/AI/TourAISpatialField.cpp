@@ -284,14 +284,15 @@ double FTourAISpatialField::ComputeWakeFactor(
 
 double FTourAISpatialField::ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM)
 {
-    // Release legal asphalt width from FTourCircuitSurvey::HalfWidthsCm (+1.4 m wider than AI 2.0's
-    // 3.45 m cap -> 8.30 m usable 2-wide asphalt) while retaining dynamic cornering overshoot margin
-    // so all 4 wheels stay strictly inside track limits (< 5.55 m Spa, < 5.75 m Silverstone, 0 contactLoss).
-    constexpr double MaxLegalCenterlineBoundM = 4.15;
+    // Track-adaptive edge-relative legal asphalt half-width from FTourCircuitSurvey::HalfWidthsCm (Item 228).
+    // Replaces legacy 4.15 m centerline ceiling so 2-wide battles use full legal asphalt width
+    // organically on both wide Silverstone corners and narrow Spa corners.
+    constexpr double MaxLegalCenterlineSanityM = 12.0; // [Tuned] m: sanity ceiling only
+    constexpr double MinLegalEdgeMarginM = 0.35;       // [Tuned] m: straight-line edge clearance floor
     const double SafeHw = FMath::Max(2.0, TrackHalfWidthM);
     const double SafeVeh = FMath::Clamp(EgoHalfWidthM, 0.5, 1.5);
-    const double SafeMargin = FMath::Max(0.45, EdgeMarginM);
-    return FMath::Max(1.0, FMath::Min(SafeHw - SafeVeh - SafeMargin, MaxLegalCenterlineBoundM));
+    const double SafeMargin = FMath::Max(MinLegalEdgeMarginM, EdgeMarginM);
+    return FMath::Max(1.0, FMath::Min(SafeHw - SafeVeh - SafeMargin, MaxLegalCenterlineSanityM));
 }
 
 void FTourAISpatialField::SampleTrackPreview(
@@ -373,7 +374,9 @@ void FTourAISpatialField::BuildSpatialField(
             SpatialFieldDetail::SampleTrajectoryAtTime(Ego, EgoSoloSteps, SpatialFieldDetail::CorridorSliceTimesS[SIdx], TrackLenM, St, Lat, Spd, Sig);
             double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
             SampleTrackPreview(Preview, St, RV, RK, RLat, RHw, RAcc);
-            const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.85);
+            // [Tuned] Edge-relative dynamic corridor clearance (m) aligned with Pillar C racecraft margins.
+            constexpr double CorridorSliceEdgeMarginM = 0.55; // m
+            const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, CorridorSliceEdgeMarginM);
             FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
             Slice.TimeS = SpatialFieldDetail::CorridorSliceTimesS[SIdx];
             Slice.StationM = St;
@@ -649,7 +652,9 @@ void FTourAISpatialField::BuildSpatialField(
 
         double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
         SampleTrackPreview(Preview, EgoSt, RV, RK, RLat, RHw, RAcc);
-        const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.85);
+        // [Tuned] Edge-relative dynamic corridor clearance (m) aligned with Pillar C racecraft margins.
+        constexpr double CorridorSliceEdgeMarginM = 0.55; // m
+        const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, CorridorSliceEdgeMarginM);
 
         FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
         Slice.TimeS = T;
@@ -701,7 +706,9 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
         const FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
         double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = Preview.FallbackHalfWidthM, RAcc = 0.0;
         SampleTrackPreview(Preview, Ep.StationM, RV, RK, RLat, RHw, RAcc);
-        const double LegalBnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.80);
+        // [Tuned] Edge-relative candidate lane clearance (m) aligned with Pillar C racecraft margins.
+        constexpr double CandidateLaneEdgeMarginM = 0.55; // m
+        const double LegalBnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, CandidateLaneEdgeMarginM);
         const double EdgeMargin = LegalBnd - FMath::Abs(Ep.LateralM);
         Out.WorstCorridorMarginM = FMath::Min(Out.WorstCorridorMarginM, EdgeMargin);
         if (EdgeMargin < -0.15)

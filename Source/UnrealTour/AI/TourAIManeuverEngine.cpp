@@ -327,9 +327,9 @@ void FTourAIManeuverEngine::EnforceFIAContract(
         }
     }
 
-    // Pillar 4: NEVER clamp the car's own already-validated TUMFTM racing line (TargetTrackLatM == PlannedLineLatM)
-    // in Free Air (Clear & !bActive) or on-line Drafting/Yielding when no FIA rule moved the car off-line!
-    // Clamping +/-4.86 m racing lines down to +/-3.65 m leaked fake 1.21 m lateral offsets into SolveDisplacedArcBraking!
+    // Pillar 4 (Item 224) + Item 228: NEVER clamp the car's own already-validated TUMFTM racing line
+    // (TargetTrackLatM == PlannedLineLatM) in Free Air (Clear & !bActive) or on-line Drafting/Yielding
+    // when no FIA rule moved the car off-line; clamp all off-line racecraft maneuvers to edge-relative SafeHalfW.
     const bool bOnPlannedRacingLine = FMath::IsNearlyEqual(InOutPlan.TargetTrackLatM, Input.PlannedLineLatM, 1.e-6)
         && (InOutPlan.FiaFlags == 0);
     if (!bOnPlannedRacingLine)
@@ -677,8 +677,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 }
             }
 
-            const double CornerSafeBound = (AbsUpcomingKSide > 0.0055) ? FMath::Min(SafeHalfW, 3.60)
-                : ((AbsUpcomingKSide > 0.0035) ? FMath::Min(SafeHalfW, 4.45) : SafeHalfW);
+            // Edge-relative corner corridor margin (replaces legacy 3.60 / 4.45 m centerline ceilings).
+            constexpr double SideBySideCornerBufferM = 0.20; // [Tuned] m
+            const double CornerSafeBound = (AbsUpcomingKSide > 0.0055)
+                ? FMath::Max(1.5, SafeHalfW - SideBySideCornerBufferM) : SafeHalfW;
             const double ClampedDesiredLat = FMath::Clamp(DesiredTrackLat, -CornerSafeBound, CornerSafeBound);
             const double AchievableLatClear = FMath::Abs(ClampedDesiredLat - ClosestSide->LateralM);
             const bool bTrackEdgePinch = AchievableLatClear < (SideCombinedHalfW + 0.55);
@@ -826,7 +828,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, 1.5);
         }
 
-        const double SideCornerBound = (AbsUpcomingKSide > 0.0035) ? FMath::Min(SafeHalfW, 4.95) : SafeHalfW;
+        const double SideCornerBound = SafeHalfW;
         Plan.Maneuver = bTriggered3WideLift ? EManeuverType::StrategicYield : EManeuverType::SustainedSideBySide;
         Plan.LaneSlot = AssignedSlot;
         Plan.TargetTrackLatM = FMath::Clamp(DesiredTrackLat, -SideCornerBound, SideCornerBound);
@@ -1102,7 +1104,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     {
                         const int32 SignO3 = (InsideSign != 0) ? OutsideSign : (bLeftOpen ? -1 : +1);
                         const double RawLatO3 = (SignO3 > 0) ? RightLaneLat : LeftLaneLat;
-                        const double OutsideCornerBound = (Input.MidCurvAbs > 0.0055) ? FMath::Min(SafeHalfW, 3.05) : SafeHalfW;
+                        constexpr double OutsideSweepCornerBufferM = 0.35; // [Tuned] m
+                        const double OutsideCornerBound = (Input.MidCurvAbs > 0.0055)
+                            ? FMath::Max(1.5, SafeHalfW - OutsideSweepCornerBufferM) : SafeHalfW;
                         const double LatO3 = FMath::Clamp(RawLatO3, -OutsideCornerBound, OutsideCornerBound);
                         const double Hyst = (Mem.ActiveManeuver == EManeuverType::OutsideSweepMomentum && bAlreadyCommitted) ? HystBonus : 0.0;
                         const double HandoverBonus = Horizon.bOppositeSignLinkedHandover ? (0.36 + 0.45 * C0Handover) : 0.0;
@@ -1125,11 +1129,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         && (bOutsideOpen || bInsideOpen);
                     if (bCanO4)
                     {
-                        // Entry phase (DistToApexM > 16 m): stay cleanly on wide racing-line entry (clamped <= 3.25 m
-                        // so a switchback setup NEVER washes wide past track limits!).
+                        // Entry phase (DistToApexM > 16 m): stay cleanly inside edge-relative legal corridor
+                        // so a switchback setup NEVER washes wide past the white line.
                         // Exit phase (DistToApexM <= 16 m): dive underneath onto the inside exit corridor!
+                        constexpr double SwitchbackEdgeBufferM = 0.25; // [Tuned] m
                         const bool bSwitchbackExitPhase = (DistToApexM <= 16.0);
-                        const double CutbackBound = FMath::Min(SafeHalfW, 3.25);
+                        const double CutbackBound = FMath::Max(1.5, SafeHalfW - SwitchbackEdgeBufferM);
                         const int32 SignO4 = (bSwitchbackExitPhase && bInsideOpen) ? InsideSign : OutsideSign;
                         const double LatO4 = bSwitchbackExitPhase
                             ? FMath::Clamp(bInsideOpen ? InsideLaneLat : (Input.PlannedLineLatM + InsideSign * 1.4), -CutbackBound, CutbackBound)
@@ -1304,10 +1309,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
         if (PassSign != 0 && BestOffPlay != EManeuverType::Clear)
         {
+            constexpr double PassCornerEdgeBufferM = 0.20; // [Tuned] m
             const double MaxPassK = FMath::Max(Input.MidCurvAbs, Input.NearCurvAbs);
             const double PassCornerBound = (MaxPassK > 0.0055)
-                ? FMath::Min(SafeHalfW, 3.65)
-                : ((MaxPassK > 0.0030) ? FMath::Min(SafeHalfW, 4.35) : FMath::Min(SafeHalfW, 4.75));
+                ? FMath::Max(1.5, SafeHalfW - PassCornerEdgeBufferM) : SafeHalfW;
             const double PassTrackLat = FMath::Clamp(BestTargetLat, -PassCornerBound, PassCornerBound);
             // Ensure NO 3rd car ahead in our chosen passing lane is close & braking!
             for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
@@ -1517,7 +1522,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         && DistToEntryDef <= 75.0 && DistToExitDef > 12.0
         && (Mem.DefendMovesUsedThisStraight >= 1 || Mem.ExitProtectTimerS > 0.0))
     {
-        const double CornerProtectBound = FMath::Min(SafeHalfW, 3.35);
+        constexpr double ExitProtectEdgeBufferM = 0.25; // [Tuned] m
+        const double CornerProtectBound = FMath::Max(1.5, SafeHalfW - ExitProtectEdgeBufferM);
         const double InsideApexLat = FMath::Clamp(
             Input.PlannedLineLatM + DefendInsideSign * 1.65, -CornerProtectBound, CornerProtectBound);
         // Never move laterally toward the rival under braking: only hold already-established inside line!
@@ -1608,7 +1614,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     DefPlay = EManeuverType::ProactiveOneMoveInside;
                 }
 
-                const double DefBound = FMath::Min(SafeHalfW, 3.85);
+                constexpr double DefenseEdgeBufferM = 0.15; // [Tuned] m
+                const double DefBound = FMath::Max(1.5, SafeHalfW - DefenseEdgeBufferM);
                 const double TargetLat = FMath::Clamp(Input.PlannedLineLatM + Mem.DefendShiftM, -DefBound, DefBound);
                 Plan.Maneuver = DefPlay;
                 Plan.LaneSlot = (DefPlay == EManeuverType::ProactiveOneMoveInside) ? ELaneSlot::Inside : ELaneSlot::Middle;

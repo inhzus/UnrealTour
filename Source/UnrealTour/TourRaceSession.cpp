@@ -813,10 +813,23 @@ FRacecraftDecision EvaluateRacecraft(
         }
     }
 
-    const double BaseLegalHalfW = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(TrackHalfWidthM, Ego.HalfWidthM, 0.85);
-    // Pillar 4: Smooth C^1 transition for corner SafeHalfW across [0.0040, 0.0070] (eliminating 0.50 m step jump at 0.0055).
-    const double CornerSafeBlend = TourAI::SmoothStepRange(0.0040, 0.0070, AbsUpcomingKGlobal);
-    const double SafeHalfW = FMath::Lerp(BaseLegalHalfW, FMath::Min(BaseLegalHalfW, 3.65), CornerSafeBlend);
+    // Edge-relative legal asphalt width for racecraft (smoothly C^1-blended 0.35 m straight -> 0.55 m corner -> 0.72 m tight hairpin,
+    // plus 0.90 m high-speed aero-sweeper margin >55 m/s at Raidillon/Blanchimont/Maggotts; zero hardcoded centerline caps).
+    const double CornerBlend = TourAI::SmoothStepRange(0.0035, 0.0095, AbsUpcomingKGlobal);
+    const double HairpinBlend = TourAI::SmoothStepRange(
+        TourDrive::LateralControlCalibration::HairpinCurvatureThresholdInvM,
+        TourDrive::LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, AbsUpcomingKGlobal);
+    const double SweeperBlend = TourAI::SmoothStepRange(52.0, 62.0, Ego.SpeedMps)
+        * TourAI::SmoothStepRange(0.0025, 0.0055, AbsUpcomingKGlobal);
+    const double BaseRacecraftEdgeMarginM = FMath::Lerp(
+        TourDrive::LateralControlCalibration::StraightRacecraftEdgeMarginM,
+        TourDrive::LateralControlCalibration::CornerRacecraftEdgeMarginM, CornerBlend);
+    const double HairpinMarginM = FMath::Lerp(
+        BaseRacecraftEdgeMarginM, TourDrive::LateralControlCalibration::HairpinRacecraftEdgeMarginM, HairpinBlend);
+    const double ActiveRacecraftEdgeMarginM = FMath::Max(HairpinMarginM,
+        FMath::Lerp(BaseRacecraftEdgeMarginM, TourDrive::LateralControlCalibration::HighSpeedSweeperRelativeEdgeMarginM, SweeperBlend));
+    const double SafeHalfW = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(
+        TrackHalfWidthM, Ego.HalfWidthM, ActiveRacecraftEdgeMarginM);
 
     const TourAI::FDriverDNA ResolvedDNA = DriverDNA
         ? *DriverDNA

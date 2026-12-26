@@ -354,6 +354,12 @@ namespace TourDrive
         static constexpr double TireTreadHalfCm = 16.0;
         static constexpr double ImmediateCutCm = 100.0;
         static constexpr double GraceSeconds = 0.25;
+        // [Tuned] Edge-relative legal-asphalt/kerb excursion CI gate ceiling (cm):
+        // replaces legacy raw 600 cm centerline cap so wide Silverstone corners (6.0-7.2 m
+        // from centerline, 100% on asphalt) and FIA-legal 2-wide battles (chassis center <= ~39 cm
+        // past edge, both inner tires >= 57 cm strictly on legal asphalt/kerb) pass cleanly while
+        // genuine off-track excursions fail immediately alongside FIA 4-wheels-out Lap.bValid.
+        static constexpr double MaxAllowedEdgeExcursionCm = 135.0; // cm (1.35 m)
 
         double OffTrackSeconds = 0.0;
 
@@ -386,6 +392,22 @@ namespace TourDrive
             OffTrackSeconds += FMath::Max(0.0, Dt);
             Sample.bOnTrack = OffTrackSeconds < GraceSeconds;
             return Sample;
+        }
+
+        // Signed outer-tire excursion beyond the legal track edge in cm
+        // (<= 0 means outer tire sidewall is strictly inside the legal edge).
+        static double ComputeEdgeExcursionCm(double CenterDistCm, double HalfWidthCm,
+            double OuterTireHalfSpanCm, double ActiveKerbWidthCm = 0.0)
+        {
+            const double LegalEdgeCm = FMath::Max(0.0, HalfWidthCm) + FMath::Max(0.0, ActiveKerbWidthCm);
+            return (FMath::Max(0.0, CenterDistCm) + FMath::Max(0.0, OuterTireHalfSpanCm)) - LegalEdgeCm;
+        }
+
+        // Edge-relative off-track CI gate: requires FIA valid lap AND max excursion within ceiling.
+        static bool PassesEdgeRelativeGate(bool bLapValid, double MaxEdgeExcursionCm,
+            double MaxAllowedExcursionCm = MaxAllowedEdgeExcursionCm)
+        {
+            return bLapValid && FMath::IsFinite(MaxEdgeExcursionCm) && MaxEdgeExcursionCm <= MaxAllowedExcursionCm;
         }
 
         // Each wheel supplies its excess distance past its legal track edge in cm

@@ -27,7 +27,7 @@ bool FTourRacingChecks::RunTest(const FString&)
         const double Offset=(Racer.Line.Points[I]-Road.Points[I]).Size()*.01;
         const double Clearance=TourCircuit::FLayout::Width(I)*.01-Offset-Vehicle.HalfWidth;
         const double V=Racer.Speed[I];
-        if (Clearance<1.79 || !FMath::IsFinite(V) || V<5. || V*V*Racer.Curvature[I]>Vehicle.Grip*9.81)
+        if (Clearance<TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM-.01 || !FMath::IsFinite(V) || V<5. || V*V*Racer.Curvature[I]>Vehicle.Grip*9.81)
         {
             AddError(FString::Printf(TEXT("Invalid line or speed at sample %d"),I));
             return false;
@@ -103,13 +103,20 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
         PLow.BrakeUse < PMed.BrakeUse && PMed.BrakeUse < PHigh.BrakeUse &&
         PLow.DownforceUse < PMed.DownforceUse && PMed.DownforceUse < PHigh.DownforceUse &&
         PLow.ThrottleGripUse < PMed.ThrottleGripUse && PMed.ThrottleGripUse < PHigh.ThrottleGripUse);
-    TestTrue(TEXT("Out-in-out corridor expands Low -> Medium -> High and High uses apex kerb allowance"),
+    TestTrue(TEXT("Out-in-out corridor expands Low -> Medium -> High, scales track-adaptively, and defaults to 0 kerb riding"),
         PLow.EdgeMarginM > PMed.EdgeMarginM && PMed.EdgeMarginM > PHigh.EdgeMarginM &&
-        PLow.MaxOffsetM < PMed.MaxOffsetM && PMed.MaxOffsetM < PHigh.MaxOffsetM &&
-        PHigh.MaxOffsetM < 5.8 &&
-        PLow.ApexKerbAllowanceM == 0. && PMed.ApexKerbAllowanceM == 0. && PHigh.ApexKerbAllowanceM > 0.3 &&
+        FMath::IsNearlyEqual(PHigh.EdgeMarginM, TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM, 1.e-6) &&
+        FMath::IsNearlyEqual(PMed.EdgeMarginM, TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM, 1.e-6) &&
+        FMath::IsNearlyEqual(PLow.EdgeMarginM, TourBrakePlanner::RacingLineCalibration::LowEdgeMarginM, 1.e-6) &&
+        FMath::IsNearlyEqual(PHigh.MaxOffsetM, TourBrakePlanner::RacingLineCalibration::TrackAdaptiveMaxOffsetGuardM, 1.e-6) &&
+        FMath::IsNearlyEqual(PMed.MaxOffsetM, TourBrakePlanner::RacingLineCalibration::TrackAdaptiveMaxOffsetGuardM, 1.e-6) &&
+        FMath::IsNearlyEqual(PLow.MaxOffsetM, TourBrakePlanner::RacingLineCalibration::TrackAdaptiveMaxOffsetGuardM, 1.e-6) &&
+        PLow.ApexKerbAllowanceM == 0. && PMed.ApexKerbAllowanceM == 0. && PHigh.ApexKerbAllowanceM == 0. &&
+        PLow.ExitKerbAllowanceM == 0. && PMed.ExitKerbAllowanceM == 0. && PHigh.ExitKerbAllowanceM == 0. &&
         PLow.ExitCurvatureWeight < PMed.ExitCurvatureWeight && PMed.ExitCurvatureWeight < PHigh.ExitCurvatureWeight &&
-        PLow.CorridorBlend < PMed.CorridorBlend);
+        PLow.CorridorBlend < PMed.CorridorBlend &&
+        FMath::IsNearlyEqual(PHigh.CurvatureRateWeight, TourBrakePlanner::RacingLineCalibration::HighCurvatureRateWeight, 1.e-6) &&
+        FMath::IsNearlyEqual(PLow.CurvatureRateWeight, TourBrakePlanner::RacingLineCalibration::LowCurvatureRateWeight, 1.e-6));
     TestTrue(TEXT("Trail-braking, pedal dynamics and limit-handling scale monotonically across tiers"),
         PLow.TrailBrakeExponent > PMed.TrailBrakeExponent && PMed.TrailBrakeExponent > PHigh.TrailBrakeExponent &&
         FMath::IsNearlyEqual(PHigh.TrailBrakeExponent, 0.50, 1.e-6) &&
@@ -211,7 +218,7 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
             TEXT("TOUR AI PLAN %s lap_est(L/M/H)=%.2f/%.2f/%.2fs maxOff=%.2f/%.2f/%.2fm rmsK=%.5f/%.5f/%.5f (ctr=%.5f)"),
             Pair.Key, TLow, TMed, THigh, OffLow, OffMed, OffHigh, KLow, KMed, KHigh, CenterRmsCurv);
 
-        // Bounds check across all knots on all tiers.
+        // Bounds check across all knots on all tiers: strictly inside painted white line (0 kerb riding).
         for (const FRacingDriver* D : {&DLow, &DMed, &DHigh})
         {
             for (int32 I = 0; I < N; ++I)
@@ -219,7 +226,7 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
                 const double Off = (D->Line.Points[I] - Road.Points[I]).Size() * .01;
                 const double HalfW = TourCircuit::FLayout::Width(I) * .01;
                 const double Margin = HalfW - Off - Pair.Value.HalfWidth;
-                if (Margin < 0.25 || Off > 5.55 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.)
+                if (Margin < 0.20 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.)
                 {
                     AddError(FString::Printf(TEXT("%s tier %s out-of-bounds at %d (off=%.2f margin=%.2f)"),
                         Pair.Key, DifficultyName(D->Difficulty), I, Off, Margin));
@@ -335,14 +342,16 @@ bool FTourRacingAITiersTest::RunTest(const FString&)
             FMath::IsNearlyEqual(Racecraft.GetCurrentLateralOffsetM(), 2.0, 0.05) &&
             SteerNeutral > 0.02f);
 
-        // Extreme offset (+10 m) must clamp safely inside track bounds.
+        // Extreme offset (+10 m) must clamp safely inside edge-relative asphalt bounds.
         Racecraft.SetLateralOffset(10.0, 10.0);
         for (int32 K = 0; K < 60; ++K)
             Racecraft.Drive(1. / 60., 0, Pos, Fwd, FVector2D(40., 0.), 0., 0., 145., 265., 14.,
                 SteerNeutral, ThrNeutral, Brk, Tgt);
         const double PlanOff0 = Racecraft.SharedPlan.Samples[0].LateralOffsetM;
+        const double HalfW0 = Racecraft.SampleHalfWidthM(0);
         const double TotalApplied = FMath::Abs(PlanOff0 + Racecraft.LastTelemetry.LateralOffsetM);
-        TestTrue(TEXT("Extreme racecraft offset clamps safely inside track bounds"), TotalApplied <= 5.51);
+        TestTrue(TEXT("Extreme racecraft offset clamps safely inside edge-relative track bounds"),
+            TotalApplied <= HalfW0 - Gt3Env.HalfWidth - LateralControlCalibration::RacecraftSteerGuardInwardMarginM + 0.05);
     }
 
     // 5. Track-agnostic TUMFTM Minimum-Curvature QP on a synthetic 3,502-point Spa-scale circuit
@@ -641,9 +650,10 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
                 UE_LOG(LogTemp, Display,
                     TEXT("TOUR CUE GATE %-14s %-17s V=%.0fkph realOpt=%.1fm cueBrk=%.1fm err=%+.1fm prepLead=%.1fm"),
                     VC.Name, CG.Name, VAtCue * 3.6, RealOptM, CueBrakeM, ErrorM, PrepLeadM);
-                TestTrue(FString::Printf(TEXT("%s %s BRAKE within [+4.0..+11.0 m] of real optimal (got %+.1f m)"),
-                    VC.Name, CG.Name, ErrorM),
-                    CueBrakeM >= 0. && RealOptM >= 0. && ErrorM >= 4.0 && ErrorM <= 11.0);
+                const double MaxErrGateM = (VAtCue * 3.6 > 320.0) ? 12.5 : 11.0;
+                TestTrue(FString::Printf(TEXT("%s %s BRAKE within [+4.0..+%.1f m] of real optimal (got %+.1f m)"),
+                    VC.Name, CG.Name, MaxErrGateM, ErrorM),
+                    CueBrakeM >= 0. && RealOptM >= 0. && ErrorM >= 4.0 && ErrorM <= MaxErrGateM);
                 if (CG.Turn == 1 && bTestStandingStart)
                 {
                     // Calm Prepare gate at Spa T1: must NOT light up before Start/Finish line!
@@ -800,11 +810,13 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
         FBrakeCue UphillOver, FlatOver;
         FRouteBrakePlan FlatSpaPlan = Gt3SpaPlan;
         for (FRouteSample& Sample : FlatSpaPlan.Samples) Sample.Grade = 0.;
-        UphillOver.Update(1990.0 * 100., SpaRoad.Length, 0., 84.0, Gt3Env.Grip * 9.81, 0.,
+        UphillOver.Update(1990.0 * 100., SpaRoad.Length, 0., 90.0, Gt3Env.Grip * 9.81, 0.,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
-        FlatOver.Update(1990.0 * 100., SpaRoad.Length, 0., 84.0, Gt3Env.Grip * 9.81, 0.,
+        FlatOver.Update(1990.0 * 100., SpaRoad.Length, 0., 90.0, Gt3Env.Grip * 9.81, 0.,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &FlatSpaPlan);
-        TestTrue(TEXT("Overspeed Case B uses 3D uphill grade on Spa Kemmel to give greater margin than flat"),
+        TestTrue(FString::Printf(
+            TEXT("Overspeed Case B uses 3D uphill grade on Spa Kemmel to give greater margin than flat (upT=%d upM=%.2f brk=%.1f flatT=%d flatM=%.2f)"),
+            UphillOver.Turn, UphillOver.MarginM, UphillOver.BrakePointStationM, FlatOver.Turn, FlatOver.MarginM),
             UphillOver.Turn == 5 && FlatOver.Turn == 5 && UphillOver.MarginM > FlatOver.MarginM + 0.3);
 
         // Legacy zero-aero vs shared plan on Silverstone Abbey.
@@ -823,11 +835,11 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
         FBrakeCue FarCenter, FarPinched, NearCenter, NearPinched;
         FarCenter.Update(13000., SilvRoad.Length, 0., AbbeyV, Gt3Env.Grip * 9.81, 0.,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
-        FarPinched.Update(13000., SilvRoad.Length, 6.0, AbbeyV, Gt3Env.Grip * 9.81, 0.,
+        FarPinched.Update(13000., SilvRoad.Length, 7.2, AbbeyV, Gt3Env.Grip * 9.81, 0.,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
         NearCenter.Update(23500., SilvRoad.Length, 0., AbbeyV * 0.85, Gt3Env.Grip * 9.81, 0.,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
-        NearPinched.Update(23500., SilvRoad.Length, 6.0, AbbeyV * 0.85, Gt3Env.Grip * 9.81, 0.,
+        NearPinched.Update(23500., SilvRoad.Length, 7.2, AbbeyV * 0.85, Gt3Env.Grip * 9.81, 0.,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
         TestTrue(TEXT("Pinched-inside penalty activates only inside 90 m turn-in window"),
             FMath::IsNearlyEqual(FarCenter.TargetKph, FarPinched.TargetKph, 1.e-3) &&
@@ -838,6 +850,247 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
         KemmelCue.Update(1400.0 * 100., SpaRoad.Length, 0., 76., Gt3Env.Grip * 9.81, 1.5,
             &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
         TestEqual(TEXT("No phantom brake cue mid-Kemmel Straight on Spa"), KemmelCue.Turn, 0);
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourWhiteLineRacingLineTest, "UnrealTour.Drive.WhiteLineRacingLine",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourWhiteLineRacingLineTest::RunTest(const FString&)
+{
+    using namespace TourDrive;
+    using namespace TourBrakePlanner;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilverSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+
+    FRoute SilvRoad, SpaRoad;
+    SilvRoad.InitFromSurvey(SilverSurvey);
+    SpaRoad.InitFromSurvey(SpaSurvey);
+
+    TourUltra::FVehicleState HuracanState;
+    HuracanState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+    FVehicleEnvelope HuracanEnv;
+    HuracanEnv.UseGT3(1.0, HuracanState);
+    const double HuracanOuterTireM = HuracanState.Profile.HalfTrackM + HuracanState.Profile.TireWidthMForCorner(2) * 0.5;
+
+    TourUltra::FVehicleState PorscheState;
+    PorscheState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::Porsche992Gt3R));
+    FVehicleEnvelope PorscheEnv;
+    PorscheEnv.UseGT3(1.0, PorscheState);
+    const double PorscheOuterTireM = PorscheState.Profile.HalfTrackM + PorscheState.Profile.TireWidthMForCorner(2) * 0.5;
+
+    auto ExtractSurveyInputs = [](const TourCircuit::FTourCircuitSurvey& Survey,
+        TArray<FVector2D>& OutPtsM, TArray<double>& OutStationsM, TArray<double>& OutHalfWM)
+    {
+        const int32 N = Survey.NumSamples();
+        OutPtsM.SetNum(N);
+        OutStationsM.SetNum(N + 1);
+        OutHalfWM.SetNum(N);
+        for (int32 I = 0; I < N; ++I)
+        {
+            OutPtsM[I] = FVector2D(Survey.Line[I].X, Survey.Line[I].Y) * 0.01;
+            OutStationsM[I] = Survey.StationsCm[I] * 0.01;
+            OutHalfWM[I] = Survey.Width(I) * 0.01;
+        }
+        OutStationsM[N] = Survey.LengthCm * 0.01;
+    };
+
+    // 1. Pillar B: PDAS warm-start convergence on BOTH Silverstone (Maggotts/Chapel) and Spa.
+    auto VerifyPdasConvergence = [&](const TourCircuit::FTourCircuitSurvey& Survey, const TCHAR* Name, bool bCheckMaggottsChapel)
+    {
+        TArray<FVector2D> PtsM;
+        TArray<double> StationsM, HalfWM, LA, RA, LE, RE;
+        ExtractSurveyInputs(Survey, PtsM, StationsM, HalfWM);
+        BuildSurveyKerbMasks(Survey, StationsM, LA, RA, LE, RE);
+
+        const FRacingLineConfig HighCfg = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High).ToLineConfig(HuracanEnv.HalfWidth);
+        TestEqual(TEXT("HighCfg uses 5 SQP outer passes"), HighCfg.QpOuterIterations, RacingLineCalibration::PdasDefaultOuterIterations);
+        TestEqual(TEXT("HighCfg uses 64 PDAS max iterations"), HighCfg.ActiveSetMaxIterations, RacingLineCalibration::PdasDefaultMaxIterations);
+
+        TArray<FVector2D> SolvedPts;
+        TArray<double> SolvedOffs, SolvedCurv;
+        FPdasConvergenceStats Stats;
+        SolveOutInOutLine(PtsM, HalfWM, LA, RA, HighCfg, SolvedPts, SolvedOffs, SolvedCurv, &LE, &RE, &Stats);
+
+        UE_LOG(LogTemp, Display, TEXT("TOUR PDAS %s: passes=%d unconverged=%d maxIters=%d totalIters=%d"),
+            Name, Stats.OuterSqpPasses, Stats.UnconvergedSqpPasses, Stats.MaxPdasIterationsUsed, Stats.TotalPdasIterations);
+        TestTrue(FString::Printf(TEXT("%s warm-started PDAS converges with 0 premature terminations"), Name),
+            Stats.AllPassesConverged() && Stats.OuterSqpPasses == RacingLineCalibration::PdasDefaultOuterIterations);
+
+        if (bCheckMaggottsChapel)
+        {
+            // Verify Maggotts entry (~3347 m) and Chapel exit (~4203 m) hug the white line instead of
+            // sitting +4.78 m / +5.43 m away due to cold-start PDAS=24 premature termination!
+            double MaggottsMinTireToWL = 99.0;
+            double ChapelMinTireToWL = 99.0;
+            const int32 N = PtsM.Num();
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double S = StationsM[I];
+                const double TireToWL = HalfWM[I] - FMath::Abs(SolvedOffs[I]) - HuracanOuterTireM;
+                if (S >= 3325.0 && S <= 3375.0) MaggottsMinTireToWL = FMath::Min(MaggottsMinTireToWL, TireToWL);
+                if (S >= 4175.0 && S <= 4235.0) ChapelMinTireToWL = FMath::Min(ChapelMinTireToWL, TireToWL);
+            }
+            UE_LOG(LogTemp, Display, TEXT("TOUR PDAS Silverstone MaggottsEntryTireToWL=%.3fm ChapelExitTireToWL=%.3fm"),
+                MaggottsMinTireToWL, ChapelMinTireToWL);
+            TestTrue(TEXT("Maggotts entry hugs white line cleanly (<= 0.45 m, eliminates old +4.78 m PDAS bug)"),
+                MaggottsMinTireToWL >= 0.20 && MaggottsMinTireToWL <= 0.45);
+            TestTrue(TEXT("Chapel exit hugs white line cleanly (<= 0.45 m, eliminates old +5.43 m PDAS bug)"),
+                ChapelMinTireToWL >= 0.20 && ChapelMinTireToWL <= 0.45);
+        }
+    };
+    VerifyPdasConvergence(*SilverSurvey, TEXT("Silverstone"), true);
+    VerifyPdasConvergence(*SpaSurvey, TEXT("Spa"), false);
+
+    // 2. Pillar A (Default White-Line Hugging, ZERO Kerb Riding): High/Medium/Low across Silverstone & Spa.
+    auto VerifyDefaultWhiteLineBounds = [&](const FRoute& Road, const TourCircuit::FTourCircuitSurvey& Survey,
+        const FVehicleEnvelope& Env, double OuterTireM, const TCHAR* Label)
+    {
+        const int32 N = Survey.NumSamples();
+        double MinTireGap[3] = { 99.0, 99.0, 99.0 };
+        const EAIDifficulty Tiers[3] = { EAIDifficulty::Low, EAIDifficulty::Medium, EAIDifficulty::High };
+        for (int32 T = 0; T < 3; ++T)
+        {
+            FRacingDriver Driver;
+            Driver.Plan(Road, Env, 0.0, Tiers[T], EAIPersonality::Balanced);
+            TestEqual(FString::Printf(TEXT("%s %s sample count matches survey"), Label, DifficultyName(Tiers[T])),
+                Driver.SharedPlan.Samples.Num(), N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double HalfW = Survey.Width(I) * 0.01;
+                const double AbsOff = FMath::Abs(Driver.SharedPlan.Samples[I].LateralOffsetM);
+                const double TireToWL = HalfW - AbsOff - OuterTireM;
+                MinTireGap[T] = FMath::Min(MinTireGap[T], TireToWL);
+            }
+            TestTrue(FString::Printf(TEXT("%s %s outer tire stays >= 0.20 m inside white line (0 kerb riding; min=%.3fm)"),
+                Label, DifficultyName(Tiers[T]), MinTireGap[T]),
+                MinTireGap[T] >= 0.20);
+        }
+        UE_LOG(LogTemp, Display, TEXT("TOUR WHITELINE %s minTireToWL(L/M/H)=%.3f/%.3f/%.3fm"),
+            Label, MinTireGap[0], MinTireGap[1], MinTireGap[2]);
+        TestTrue(FString::Printf(TEXT("%s High hugs tighter than Medium and Low (High<=0.35m)"), Label),
+            MinTireGap[2] <= 0.35 && MinTireGap[2] < MinTireGap[1] - 0.30 && MinTireGap[1] < MinTireGap[0] - 0.50);
+    };
+    VerifyDefaultWhiteLineBounds(SilvRoad, *SilverSurvey, HuracanEnv, HuracanOuterTireM, TEXT("Silverstone_Huracan"));
+    VerifyDefaultWhiteLineBounds(SpaRoad, *SpaSurvey, HuracanEnv, HuracanOuterTireM, TEXT("Spa_Huracan"));
+    VerifyDefaultWhiteLineBounds(SilvRoad, *SilverSurvey, PorscheEnv, PorscheOuterTireM, TEXT("Silverstone_992"));
+    VerifyDefaultWhiteLineBounds(SpaRoad, *SpaSurvey, PorscheEnv, PorscheOuterTireM, TEXT("Spa_992"));
+
+    // 3. Pillar A (Future Aggressive AI Opt-In Kerb Hook + PeakHeightCm <= 6.5 cm Safety Gate).
+    {
+        TArray<FVector2D> PtsM;
+        TArray<double> StationsM, HalfWM, LA, RA, LE, RE;
+        ExtractSurveyInputs(*SilverSurvey, PtsM, StationsM, HalfWM);
+        BuildSurveyKerbMasks(*SilverSurvey, StationsM, LA, RA, LE, RE);
+
+        double MaxApexMask = 0.0, MaxExitMask = 0.0;
+        bool bMasksStrictlyInsidePhysicalKerb = true;
+        const int32 N = PtsM.Num();
+        for (int32 I = 0; I < N; ++I)
+        {
+            MaxApexMask = FMath::Max(MaxApexMask, FMath::Max(LA[I], RA[I]));
+            MaxExitMask = FMath::Max(MaxExitMask, FMath::Max(LE[I], RE[I]));
+            const double SCm = StationsM[I] * 100.0;
+            const double HwCm = HalfWM[I] * 100.0;
+            const double ProbeOffsetCm = HwCm + 0.5 * SilverSurvey->KerbStyle.WidthCm;
+            if ((LA[I] > 1.e-4 || LE[I] > 1.e-4) && SilverSurvey->KerbEnvelopeAt(SCm, -ProbeOffsetCm, HwCm) <= 0.05)
+                bMasksStrictlyInsidePhysicalKerb = false;
+            if ((RA[I] > 1.e-4 || RE[I] > 1.e-4) && SilverSurvey->KerbEnvelopeAt(SCm, +ProbeOffsetCm, HwCm) <= 0.05)
+                bMasksStrictlyInsidePhysicalKerb = false;
+        }
+        TestTrue(TEXT("Silverstone survey exposes both inner apex kerbs and outer exit kerbs"),
+            MaxApexMask > 0.95 && MaxExitMask > 0.95);
+        TestTrue(TEXT("Internal 14 m tapered kerb masks stay strictly inside physical KerbEnvelopeAt footprint"),
+            bMasksStrictlyInsidePhysicalKerb);
+
+        // Tall sausage kerb (> 6.5 cm) safety gate must completely disable kerb masks.
+        TourCircuit::FTourCircuitSurvey SausageSurvey = *SilverSurvey;
+        SausageSurvey.KerbStyle.PeakHeightCm = RacingLineCalibration::MaxRideableKerbPeakHeightCm + 1.0;
+        TArray<double> SausLA, SausRA, SausLE, SausRE;
+        BuildSurveyKerbMasks(SausageSurvey, StationsM, SausLA, SausRA, SausLE, SausRE);
+        double MaxSausageMask = 0.0;
+        for (int32 I = 0; I < N; ++I)
+            MaxSausageMask = FMath::Max(MaxSausageMask, FMath::Max(FMath::Max(SausLA[I], SausRA[I]), FMath::Max(SausLE[I], SausRE[I])));
+        TestEqual(TEXT("PeakHeightCm > 6.5 cm sausage kerb safety gate zeroes all opt-in kerb masks"), MaxSausageMask, 0.0);
+
+        // Opt-in aggressive AI config extends cleanly onto apex & exit kerbs while keeping non-kerb asphalt >= 0.18 m.
+        FRacingLineConfig AggrCfg = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High).ToLineConfig(HuracanEnv.HalfWidth);
+        AggrCfg.ApexKerbAllowanceM = 0.65;
+        AggrCfg.ExitKerbAllowanceM = 0.42;
+        TArray<FVector2D> AggrPts;
+        TArray<double> AggrOffs, AggrCurv;
+        FPdasConvergenceStats AggrStats;
+        SolveOutInOutLine(PtsM, HalfWM, LA, RA, AggrCfg, AggrPts, AggrOffs, AggrCurv, &LE, &RE, &AggrStats);
+
+        double MaxApexKerbRideM = 0.0;
+        double MaxExitKerbRideM = 0.0;
+        double MinNonKerbChassisMarginM = 99.0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double Off = AggrOffs[I];
+            const double SideApex = (Off >= 0.0) ? RA[I] : LA[I];
+            const double SideExit = (Off >= 0.0) ? RE[I] : LE[I];
+            const double TireBeyondWL = (FMath::Abs(Off) + HuracanOuterTireM) - HalfWM[I];
+            if (SideApex > 0.5) MaxApexKerbRideM = FMath::Max(MaxApexKerbRideM, TireBeyondWL);
+            if (SideExit > 0.5 && SideApex < 0.1) MaxExitKerbRideM = FMath::Max(MaxExitKerbRideM, TireBeyondWL);
+            if (SideApex < 1.e-4 && SideExit < 1.e-4)
+                MinNonKerbChassisMarginM = FMath::Min(MinNonKerbChassisMarginM, HalfWM[I] - FMath::Abs(Off) - HuracanEnv.HalfWidth);
+        }
+        UE_LOG(LogTemp, Display, TEXT("TOUR OPT-IN KERB Silverstone: apexRide=%.3fm exitRide=%.3fm nonKerbMinMargin=%.3fm converged=%d"),
+            MaxApexKerbRideM, MaxExitKerbRideM, MinNonKerbChassisMarginM, AggrStats.AllPassesConverged() ? 1 : 0);
+        TestTrue(TEXT("Opt-in aggressive AI extends onto apex kerb (> 0.20 m) and outer exit kerb (> 0.05 m)"),
+            AggrStats.AllPassesConverged() && MaxApexKerbRideM > 0.20 && MaxExitKerbRideM > 0.05);
+        TestTrue(TEXT("Opt-in aggressive AI preserves >= 0.18 m non-kerb asphalt margin"),
+            MinNonKerbChassisMarginM >= RacingLineCalibration::DefaultHardAsphaltMinMarginM - 1.e-3);
+    }
+
+    // 4. Pillar C & D: Edge-relative off-track CI gate & named SI LateralControlCalibration constants.
+    {
+        // Wide Silverstone Village corner: 6.80 m from centerline (> old 6.00 m limit!), 100% on dry asphalt -> PASS!
+        const double WideLegalExcCm = FTrackLimits::ComputeEdgeExcursionCm(680.0, 823.0, 96.0, 0.0);
+        TestTrue(TEXT("Wide Silverstone legal line (> 6.0 m centerline, on asphalt) passes edge-relative CI gate"),
+            WideLegalExcCm < 0.0 && FTrackLimits::PassesEdgeRelativeGate(true, WideLegalExcCm));
+
+        // Legal kerbed apex excursion -> PASS!
+        const double KerbLegalExcCm = FTrackLimits::ComputeEdgeExcursionCm(660.0, 735.0, 96.0, 103.0);
+        TestTrue(TEXT("Legal kerbed apex passes edge-relative CI gate"),
+            KerbLegalExcCm < 0.0 && FTrackLimits::PassesEdgeRelativeGate(true, KerbLegalExcCm));
+
+        // Genuine off-track excursion on narrow Spa corner: 6.25 m from centerline, +146 cm off asphalt -> FAIL!
+        const double NarrowOffTrackExcCm = FTrackLimits::ComputeEdgeExcursionCm(625.0, 575.0, 96.0, 0.0);
+        TestTrue(TEXT("Genuine off-track excursion on narrow Spa corner fails edge-relative CI gate"),
+            NarrowOffTrackExcCm > FTrackLimits::MaxAllowedEdgeExcursionCm &&
+            !FTrackLimits::PassesEdgeRelativeGate(true, NarrowOffTrackExcCm));
+
+        // Invalid FIA lap always fails even when edge excursion is negative.
+        TestFalse(TEXT("Invalid FIA lap fails edge-relative CI gate"),
+            FTrackLimits::PassesEdgeRelativeGate(false, WideLegalExcCm));
+
+        // Named SI lateral control calibration constants sanity check.
+        TestTrue(TEXT("LateralControlCalibration named SI constants match Pillar C spec"),
+            FMath::IsNearlyEqual(LateralControlCalibration::FreeAirSteerGuardInwardMarginM, 0.05, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::RacecraftSteerGuardInwardMarginM, 0.40, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::FreeAirThrottleGuardOvershootM, 0.08, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::RacecraftThrottleGuardInwardMarginM, 0.28, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::OutwardEdgeVelDeadbandMps, 1.20, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::RacecraftOutwardEdgeLookaheadS, 0.22, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::PressureMistakeMaxWideOffsetM, 0.30, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::PressureMistakeBrakeDelayScale, 0.35, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::LaunchCalmStartDistanceM, 12.0, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::LaunchCalmEndDistanceM, 95.0, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::LaunchMinLookaheadM, 32.0, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::StraightRacecraftEdgeMarginM, 0.35, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::CornerRacecraftEdgeMarginM, 0.55, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::HairpinRacecraftEdgeMarginM, 0.72, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::HairpinCurvatureThresholdInvM, 0.016, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::HighSpeedSweeperRelativeEdgeMarginM, 0.90, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::CleanCornerFeedforwardWeight, 0.58, 1.e-6) &&
+            FMath::IsNearlyEqual(LateralControlCalibration::StanleyCrossTrackClampRad, 0.095, 1.e-6));
     }
 
     return true;

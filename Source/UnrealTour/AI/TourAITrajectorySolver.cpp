@@ -94,6 +94,7 @@ namespace TrajectorySolverDetail
         H = HashDouble(H, Cfg.EdgeMarginM);
         H = HashDouble(H, Cfg.MaxOffsetM);
         H = HashDouble(H, Cfg.ApexKerbAllowanceM);
+        H = HashDouble(H, Cfg.ExitKerbAllowanceM);
         H = HashDouble(H, Cfg.ExitCurvatureWeight);
         H = HashDouble(H, Cfg.CorridorBlend);
         H = HashDouble(H, Cfg.CurvatureRateWeight);
@@ -349,7 +350,9 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     const TArray<double>& HalfWidthsM,
     const TArray<double>& LeftKerbBonusM,
     const TArray<double>& RightKerbBonusM,
-    const TourBrakePlanner::FRacingLineConfig& BaseConfig)
+    const TourBrakePlanner::FRacingLineConfig& BaseConfig,
+    const TArray<double>* LeftExitKerbBonusM,
+    const TArray<double>* RightExitKerbBonusM)
 {
     const uint64 Key = TrajectorySolverDetail::ComputeLineBasisCacheKey(
         CenterPointsM, CenterStationsM, HalfWidthsM, BaseConfig);
@@ -378,7 +381,8 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     // 1. Solve canonical Line_Base (bit-identical to TourBrakePlanner::SolveOutInOutLine).
     TourBrakePlanner::SolveOutInOutLine(
         CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM,
-        BaseConfig, Basis->BasePointsM, Basis->BaseOffsetsM, Basis->BaseSignedCurvInvM);
+        BaseConfig, Basis->BasePointsM, Basis->BaseOffsetsM, Basis->BaseSignedCurvInvM,
+        LeftExitKerbBonusM, RightExitKerbBonusM);
 
     // 2. Solve QP Line_U (minimum-curvature rolling momentum) & Line_V (late-apex exit square-off).
     TourBrakePlanner::FRacingLineConfig UConfig = BaseConfig;
@@ -387,7 +391,7 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     UConfig.CurvatureRateWeight = 11.0;
 
     TourBrakePlanner::FRacingLineConfig VConfig = BaseConfig;
-    VConfig.ExitCurvatureWeight = 1.35;
+    VConfig.ExitCurvatureWeight = 0.85;
     VConfig.PeakCurvatureWeightPower = 0.22;
     VConfig.CurvatureRateWeight = 12.0;
 
@@ -395,19 +399,22 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     TArray<double> UQpOffsets, VQpOffsets, USignedK, VSignedK;
     TourBrakePlanner::SolveOutInOutLine(
         CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM,
-        UConfig, UPts, UQpOffsets, USignedK);
+        UConfig, UPts, UQpOffsets, USignedK,
+        LeftExitKerbBonusM, RightExitKerbBonusM);
     TourBrakePlanner::SolveOutInOutLine(
         CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM,
-        VConfig, VPts, VQpOffsets, VSignedK);
+        VConfig, VPts, VQpOffsets, VSignedK,
+        LeftExitKerbBonusM, RightExitKerbBonusM);
 
     // 3. Reconstruct exact per-knot legal asphalt bounds [-FineLeftBound, +FineRightBound]
-    //    matching TourBrakePlanner::SolveOutInOutLine so V/U lines NEVER breach track limits.
+    //    matching TourBrakePlanner::SolveOutInOutLine so V/U lines NEVER breach white-line/kerb bounds.
     const double HalfWidth = FMath::Max(0.0, BaseConfig.VehicleHalfWidthM);
     const double EdgeMargin = FMath::Max(0.0, BaseConfig.EdgeMarginM);
     const double MaxOffset = FMath::Max(0.0, BaseConfig.MaxOffsetM);
-    const double KerbAllow = FMath::Max(0.0, BaseConfig.ApexKerbAllowanceM);
+    const double ApexKerbAllow = FMath::Max(0.0, BaseConfig.ApexKerbAllowanceM);
+    const double ExitKerbAllow = FMath::Max(0.0, BaseConfig.ExitKerbAllowanceM);
     const double Blend = FMath::Clamp(BaseConfig.CorridorBlend, 0.0, 1.0);
-    constexpr double HardAsphaltMinMarginM = 0.30;
+    constexpr double HardAsphaltMinMarginM = TourBrakePlanner::RacingLineCalibration::DefaultHardAsphaltMinMarginM;
 
     TArray<double> FineLeftBound, FineRightBound;
     FineLeftBound.SetNum(N);
@@ -418,11 +425,19 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
         const double Width = FMath::Min(W0, WPrev);
         const double BaseBound = FMath::Max(0.0, Width - HalfWidth - EdgeMargin);
-        const double HardCap = FMath::Max(0.0, FMath::Min(Width - HalfWidth - HardAsphaltMinMarginM, MaxOffset));
-        const double LBonus = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0.0, 1.0) : 0.0;
-        const double RBonus = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0.0, 1.0) : 0.0;
-        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LBonus * KerbAllow, HardCap), 0.0, MaxOffset) * Blend;
-        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RBonus * KerbAllow, HardCap), 0.0, MaxOffset) * Blend;
+        const double HardAsphaltBound = FMath::Max(0.0, Width - HalfWidth - HardAsphaltMinMarginM);
+        const double LApex = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0.0, 1.0) : 0.0;
+        const double RApex = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0.0, 1.0) : 0.0;
+        const double LExit = (LeftExitKerbBonusM && LeftExitKerbBonusM->IsValidIndex(I))
+            ? FMath::Clamp((*LeftExitKerbBonusM)[I], 0.0, 1.0) : 0.0;
+        const double RExit = (RightExitKerbBonusM && RightExitKerbBonusM->IsValidIndex(I))
+            ? FMath::Clamp((*RightExitKerbBonusM)[I], 0.0, 1.0) : 0.0;
+        const double LKerbExt = FMath::Max(LApex * ApexKerbAllow, LExit * ExitKerbAllow);
+        const double RKerbExt = FMath::Max(RApex * ApexKerbAllow, RExit * ExitKerbAllow);
+        const double LeftCap = FMath::Min(HardAsphaltBound + LKerbExt, MaxOffset);
+        const double RightCap = FMath::Min(HardAsphaltBound + RKerbExt, MaxOffset);
+        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LKerbExt, LeftCap), 0.0, MaxOffset) * Blend;
+        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RKerbExt, RightCap), 0.0, MaxOffset) * Blend;
     }
 
     // 4. Corner-localized longitudinal apex-phase shaping (RFC Section 4.2):

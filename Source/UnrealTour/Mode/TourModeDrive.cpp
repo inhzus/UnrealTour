@@ -868,7 +868,23 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         PeakBrake = FMath::Max(PeakBrake, Brake);
         PeakSpeed = FMath::Max(PeakSpeed, Speed);
     }
-    if (bLapTest || bAutoDrive) MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
+    if (bLapTest || bAutoDrive)
+    {
+        MaxDeviation = FMath::Max(MaxDeviation, Road.Distance);
+        const double HalfWCm = Route.HalfWidthAtEdge(Road.Edge);
+        const double OuterTireSpanCm = Layout.HalfTrack + TourDrive::FTrackLimits::TireTreadHalfCm;
+        const double SignedAcrossCm = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point);
+        const double KerbWidthCm = Route.Survey.IsValid() ? Route.Survey->KerbStyle.WidthCm : TourDrive::FTrackLimits::KerbWidthCm;
+        const double KerbProbeCm = SignedAcrossCm >= 0. ? (HalfWCm + 0.5 * KerbWidthCm) : -(HalfWCm + 0.5 * KerbWidthCm);
+        const double ActiveKerbCm = (Route.KerbAt(Road.Along, KerbProbeCm, HalfWCm) > .05) ? KerbWidthCm : 0.;
+        const double LegalEdgeExcCm = TourDrive::FTrackLimits::ComputeEdgeExcursionCm(
+            Road.Distance, HalfWCm, OuterTireSpanCm, ActiveKerbCm);
+        const double AsphaltEdgeExcCm = TourDrive::FTrackLimits::ComputeEdgeExcursionCm(
+            Road.Distance, HalfWCm, OuterTireSpanCm, 0.);
+        MaxEdgeExcursionCm = bHasEdgeExcursionSample ? FMath::Max(MaxEdgeExcursionCm, LegalEdgeExcCm) : LegalEdgeExcCm;
+        MaxAsphaltExcursionCm = bHasEdgeExcursionSample ? FMath::Max(MaxAsphaltExcursionCm, AsphaltEdgeExcCm) : AsphaltEdgeExcCm;
+        bHasEdgeExcursionSample = true;
+    }
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck) GroundCheck->Drive(Input, Pedal, Brake);
 #endif
@@ -1387,8 +1403,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         if (Telemetry && !bStartHold) RecordFrame(Dt, Road, Contacts, MaxSlip, !Lap.bValid, Patches);
         if (Lap.Count != PreviousCount)
         {
-            UE_LOG(LogTemp, Display, TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),
-                Lap.Count, Lap.Last, PeakSpeed, MaxDeviation * .01, LostContactFrames, PeakThrottle, PeakBrake, Leftmost, Rightmost);
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f edgeExc=%+.3f m asphaltExc=%+.3f m"),
+                Lap.Count, Lap.Last, PeakSpeed, MaxDeviation * .01, LostContactFrames, PeakThrottle, PeakBrake, Leftmost, Rightmost,
+                (bHasEdgeExcursionSample ? MaxEdgeExcursionCm : 0.) * .01,
+                (bHasEdgeExcursionSample ? MaxAsphaltExcursionCm : 0.) * .01);
         }
         if (IsSpectatorSession() && RaceCars.Num() > 1)
         {
@@ -1398,10 +1416,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             || GetRaceElapsedSeconds() > 420. * AutoLapGoal || (Telemetry && Telemetry->IsError())))
         {
             const bool Recorded = !Telemetry || (Telemetry->Close() && CaptureStations.IsEmpty());
-            const bool Ok = Recorded && Lap.bValid && !Collisions && Lap.Count >= AutoLapGoal && LostContactFrames == 0 && MaxDeviation < 600.
+            const bool bEdgeOk = !bHasEdgeExcursionSample
+                || TourDrive::FTrackLimits::PassesEdgeRelativeGate(Lap.bValid, MaxEdgeExcursionCm);
+            const bool Ok = Recorded && Lap.bValid && !Collisions && Lap.Count >= AutoLapGoal && LostContactFrames == 0 && bEdgeOk
                 && PeakThrottle > .5f && PeakBrake > .05f && Leftmost < -.05f && Rightmost > .05f;
-            UE_LOG(LogTemp, Display, TEXT("TOUR AI %s laps=%d station=%.1f m time=%.3f s"),
-                Ok ? TEXT("PASS") : TEXT("FAIL"), Lap.Count, Road.Along * .01, Time);
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI %s laps=%d station=%.1f m time=%.3f s edgeExc=%+.3f m asphaltExc=%+.3f m"),
+                Ok ? TEXT("PASS") : TEXT("FAIL"), Lap.Count, Road.Along * .01, Time,
+                (bHasEdgeExcursionSample ? MaxEdgeExcursionCm : 0.) * .01,
+                (bHasEdgeExcursionSample ? MaxAsphaltExcursionCm : 0.) * .01);
             FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
         }
     }
@@ -1423,11 +1445,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
     if (bLapTest)
     {
-        if (Lap.Count || Time > 420. || !Lap.bValid || MaxDeviation > 600.)
+        const bool bEdgeOk = !bHasEdgeExcursionSample
+            || TourDrive::FTrackLimits::PassesEdgeRelativeGate(Lap.bValid, MaxEdgeExcursionCm);
+        if (Lap.Count || Time > 420. || !Lap.bValid || !bEdgeOk)
         {
-            const bool Ok = Lap.Count == 1 && LostContactFrames == 0 && MaxDeviation < 600.;
-            UE_LOG(LogTemp, Display, TEXT("TOUR LAP %s time=%.3f s station=%.1f m maxError=%.3f m contactLoss=%d ticks=%d dtMs=%.4f..%.4f"),
-                Ok ? TEXT("PASS") : TEXT("FAIL"), Lap.Last, Road.Along * .01, MaxDeviation * .01, LostContactFrames, Ticks, MinDt * 1000., MaxDt * 1000.);
+            const bool Ok = Lap.Count == 1 && LostContactFrames == 0 && bEdgeOk;
+            UE_LOG(LogTemp, Display, TEXT("TOUR LAP %s time=%.3f s station=%.1f m maxError=%.3f m edgeExc=%+.3f m contactLoss=%d ticks=%d dtMs=%.4f..%.4f"),
+                Ok ? TEXT("PASS") : TEXT("FAIL"), Lap.Last, Road.Along * .01, MaxDeviation * .01,
+                (bHasEdgeExcursionSample ? MaxEdgeExcursionCm : 0.) * .01, LostContactFrames, Ticks, MinDt * 1000., MaxDt * 1000.);
             FPlatformMisc::RequestExitWithStatus(false, Ok ? 0 : 1);
         }
     }

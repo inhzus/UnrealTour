@@ -84,7 +84,9 @@ namespace TourAI
             const TArray<double>& HalfWidthsM,
             const TArray<double>& LeftKerbBonusM,
             const TArray<double>& RightKerbBonusM,
-            const TourBrakePlanner::FRacingLineConfig& BaseConfig);
+            const TourBrakePlanner::FRacingLineConfig& BaseConfig,
+            const TArray<double>* LeftExitKerbBonusM = nullptr,
+            const TArray<double>* RightExitKerbBonusM = nullptr);
 
         // Blend a driver's nominal racing line from (Line_U, Line_Base, Line_V) using LineStyleVU in [-1..+1].
         // When |LineStyleVU| < 1e-4, returns Line_Base bit-identically (preserving solo 3.0-B pace).

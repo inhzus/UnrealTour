@@ -419,6 +419,9 @@ private:
     bool bTest = false, bRunning = false, bLapTest = false, bPhoto = false;
     int32 PhotoStage = 0;
     double MaxDeviation = 0.;
+    double MaxEdgeExcursionCm = 0.;
+    double MaxAsphaltExcursionCm = 0.;
+    bool bHasEdgeExcursionSample = false;
     int32 LostContactFrames = 0;
     bool bProbe = false;
     bool bStraightTest = false;

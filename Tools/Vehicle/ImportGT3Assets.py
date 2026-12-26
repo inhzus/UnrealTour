@@ -13,6 +13,7 @@ wheel pivots. The geometry transforms come from Tools/Vehicle/PrepareGT3.py.
 """
 from pathlib import Path
 import json
+import os
 import unreal as u
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,7 +112,10 @@ def main():
         assert mi is not None, f"Missing material instance {DEST}/{mi_name}; run CreateGT3Materials.py first"
         slot_map[slot] = mi
 
-    for name in ASSETS:
+    wheels_only = os.getenv("GT3_WHEELS_ONLY") == "1"
+    target_assets = [n for n in ASSETS if n.startswith("SM_GT3_Wheel")] if wheels_only else ASSETS
+
+    for name in target_assets:
         fbx_file = MESH_DIR / f"{name}.fbx"
         assert fbx_file.is_file(), f"Missing FBX file: {fbx_file}; run PrepareGT3.py first"
         sm = import_mesh(name, fbx_file)
@@ -140,10 +144,13 @@ def main():
             for required in ("BODY", "CHASSIS", "GLASS", "BRAKELIGHT", "INTERIOR"):
                 assert required in slots, f"Shell missing slot {required}"
         elif name.startswith("SM_GT3_Wheel"):
-            # Pivot at the hub centre; rolling radius normalized to 34 cm, tire width <= ~21 cm half.
+            # Pivot at the hub centre; rolling radius normalized to 34 cm,
+            # front slick width 30.5-32.5 cm (~31.8 cm), staggered rear ~35.8 cm.
             assert abs(bb.max.z - 34.0) < 1.2 and abs(bb.min.z + 34.0) < 1.2, f"{name} radius wrong: z {bb.min.z:.1f}..{bb.max.z:.1f}"
             assert abs(bb.max.x - 34.0) < 1.5 and abs(bb.min.x + 34.0) < 1.5, f"{name} X extent wrong: {bb.min.x:.1f}..{bb.max.x:.1f}"
             assert abs(bb.max.y) < 22.0 and abs(bb.min.y) < 22.0, f"{name} Y width too large: {bb.min.y:.1f}..{bb.max.y:.1f}"
+            if name in ("SM_GT3_WheelFL", "SM_GT3_WheelFR"):
+                assert 30.5 <= size.y <= 32.5, f"{name} front tire width out of FIA GT3 range: {size.y:.2f} cm"
             assert size.x > 60.0 and size.z > 60.0, f"{name} too small"
             assert "TIRE" in slots and "WHEEL" in slots, f"{name} slots {slots}"
         elif name.startswith("SM_GT3_Brake"):
@@ -153,7 +160,7 @@ def main():
 
         assert assets.save_loaded_asset(sm, False), f"Failed saving {DEST}/{name}"
 
-    u.log("[ImportGT3Assets] All 9 GT3 UStaticMesh assets imported, materialized and verified.")
+    u.log(f"[ImportGT3Assets] Imported, materialized and verified {len(target_assets)} GT3 UStaticMesh asset(s).")
     u.log("[ImportGT3Assets] Run Tools/Vehicle/OptimizeGT3LODs.py via -ExecutePythonScript= to rebuild precision multi-LODs.")
 
 

@@ -39,6 +39,13 @@ MULTI_UV_MATERIALS = {"BODY", "INTERIOR"}
 # Game vehicle constants (metres unless noted). Keep in sync with
 # Source/UnrealTour/Vehicle/TourVehicleRegistry.cpp and TourCarBody.h.
 EFFECTIVE_RADIUS_M = 0.340      # shared game rolling radius (front/rear normalized)
+# Real FIA GT3 Pirelli P Zero DHE slick widths (305/680-18 front, 325/705-18 rear):
+# source Sketchfab tires measure ~40.0 cm raw (~40.76 cm front after uniform radius scale),
+# causing front fender/arch poke-through under steering lock and rear arch clipping under bump.
+# Normalize lateral (Y) tire/wheel width symmetrically about each hub while preserving the
+# exact 0.340 m rolling radius in X/Z and full caliper-to-spoke clearance.
+FRONT_TIRE_WIDTH_M = 0.318      # 318 mm front carcass width (18x12J rim ~306 mm)
+REAR_TIRE_WIDTH_M = 0.358       # 358 mm staggered rear carcass width (+40 mm vs front)
 STATIC_FRONT_SHARE = 0.42       # 42/58 weight distribution (Huracan GT3 EVO2)
 CHASSIS_ORIGIN_HEIGHT_M = 0.50  # chassis actor origin above the ground
 
@@ -175,7 +182,8 @@ def main():
         hub = (rlo + rhi) * 0.5
         tyre_c = (tlo + thi) * 0.5
         radius = (thi.z - tlo.z) * 0.5
-        measured[tag] = {"hub": hub, "tire_center": tyre_c, "tire_radius": radius}
+        width = thi.y - tlo.y
+        measured[tag] = {"hub": hub, "tire_center": tyre_c, "tire_radius": radius, "tire_width": width}
     front_x = 0.5 * (measured["LF"]["hub"].x + measured["RF"]["hub"].x)
     rear_x = 0.5 * (measured["LR"]["hub"].x + measured["RR"]["hub"].x)
     base = front_x - rear_x
@@ -199,24 +207,50 @@ def main():
     bpy.context.view_layer.update()
 
     # --- 3. Normalize each wheel/brake assembly to the shared rolling radius
+    #        and realistic FIA GT3 front/rear lateral tire width
     target_hub = {
         "LF": Vector((front_axle_m, half_track, EFFECTIVE_RADIUS_M)),
         "RF": Vector((front_axle_m, -half_track, EFFECTIVE_RADIUS_M)),
         "LR": Vector((-rear_axle_m, half_track, EFFECTIVE_RADIUS_M)),
         "RR": Vector((-rear_axle_m, -half_track, EFFECTIVE_RADIUS_M)),
     }
+    target_tire_width = {
+        "LF": FRONT_TIRE_WIDTH_M,
+        "RF": FRONT_TIRE_WIDTH_M,
+        "LR": REAR_TIRE_WIDTH_M,
+        "RR": REAR_TIRE_WIDTH_M,
+    }
     wheel_scale = {}
+    wheel_scale_y = {}
     for tag in ("LF", "RF", "LR", "RR"):
         cur_hub = measured[tag]["hub"] + shift
-        scale = EFFECTIVE_RADIUS_M / measured[tag]["tire_radius"]
-        wheel_scale[tag] = scale
-        xform = (Matrix.Translation(target_hub[tag]) @ Matrix.Diagonal((scale, scale, scale, 1.0))
-                 @ Matrix.Translation(-cur_hub))
+        scale_xz = EFFECTIVE_RADIUS_M / measured[tag]["tire_radius"]
+        scale_y = target_tire_width[tag] / measured[tag]["tire_width"]
+        wheel_scale[tag] = scale_xz
+        wheel_scale_y[tag] = scale_y
+        wheel_xform = (Matrix.Translation(target_hub[tag]) @ Matrix.Diagonal((scale_xz, scale_y, scale_xz, 1.0))
+                       @ Matrix.Translation(-cur_hub))
+        wheel_nmat = wheel_xform.to_3x3().inverted_safe().transposed()
+        brake_xform = (Matrix.Translation(target_hub[tag]) @ Matrix.Diagonal((scale_xz, scale_xz, scale_xz, 1.0))
+                       @ Matrix.Translation(-cur_hub))
         for d in info.values():
-            if d["role"] in ("wheel", "brake") and d["corner"] == tag:
+            if d["corner"] != tag:
+                continue
+            if d["role"] == "wheel":
+                me = d["object"].data
+                # Non-uniform Y width scale requires transforming custom split normals
+                # with the inverse-transpose normal matrix so sidewall/rim shading stays exact.
+                normals = None
+                if me.has_custom_normals:
+                    normals = [(wheel_nmat @ cn.vector).normalized() for cn in me.corner_normals]
+                me.transform(wheel_xform)
+                me.update()
+                if normals is not None:
+                    me.normals_split_custom_set(normals)
+            elif d["role"] == "brake":
                 me = d["object"].data
                 # custom normals: uniform scale + translation keeps directions
-                me.transform(xform)
+                me.transform(brake_xform)
                 me.update()
     bpy.context.view_layer.update()
 
@@ -439,8 +473,11 @@ def main():
             "measured_left_hub_y_m": round(measured["LF"]["hub"].y, 5),
             "measured_right_hub_y_m": round(measured["RF"]["hub"].y, 5),
             "measured_tire_radius_m": {t: round(measured[t]["tire_radius"], 5) for t in measured},
+            "measured_tire_width_m": {t: round(measured[t]["tire_width"], 5) for t in measured},
+            "target_tire_width_m": {t: round(target_tire_width[t], 5) for t in target_tire_width},
             "global_shift_m": [round(v, 5) for v in shift],
             "wheel_scale": {t: round(wheel_scale[t], 5) for t in wheel_scale},
+            "wheel_scale_y": {t: round(wheel_scale_y[t], 5) for t in wheel_scale_y},
             "static_front_share": STATIC_FRONT_SHARE,
         },
         "layout": {

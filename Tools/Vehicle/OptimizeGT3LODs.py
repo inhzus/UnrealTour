@@ -29,8 +29,8 @@ SHELL_LODS = [
 
 WHEEL_LODS = [
     (1.00, 1.00),   # LOD0: 18,802 tris
-    (0.45, 0.32),   # LOD1:  ~8.5k tris (preserves exact 34.0 cm rolling-radius silhouette)
-    (0.22, 0.12),   # LOD2:  ~4.1k tris
+    (0.50, 0.32),   # LOD1:  ~9.4k tris (preserves exact 34.0 cm rolling-radius silhouette within < 2 mm)
+    (0.30, 0.12),   # LOD2:  ~5.6k tris (prevents QEM silhouette puff on normalized 318 mm front tire)
 ]
 
 BRAKE_LODS = [

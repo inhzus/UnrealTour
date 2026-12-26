@@ -46,7 +46,13 @@ public:
 	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
 	void SetBrakeIntensity(float Intensity);
 	// Wheel angular speed in rad/s driving subtle radial motion sheen/roughness (safe default 0).
+	// SetWheelSpinSpeed applies a uniform speed to all 4 corners (backward-compatible).
+	// SetWheelSpinSpeeds / per-corner overload drives each wheel's own MID independently so
+	// spinning rear burnout wheels blur while stationary/locked front wheels stay crisp.
 	void SetWheelSpinSpeed(float RadiansPerSecond);
+	void SetWheelSpinSpeeds(const float (&RadiansPerSecond)[4]);
+	void SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond);
+	float GetWheelSpinSpeed(int32 Corner) const;
 	// Main-menu paint selection: recolours the shared Paint finish material.
 	void SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness);
 	// Pin Showroom preview vehicles to lossless LOD0 (730k tris); track cars use multi-LOD (LOD1+ shell).
@@ -80,6 +86,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailBrakeLights;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
+	TArray<int32> WheelSpinMaterialCorners;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInterface> CloseGlassMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DistantGlassMaterial;
@@ -92,5 +99,5 @@ private:
 	bool bShowroomHeroLOD = false;
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;
-	float WheelSpinSpeedRad = -1.f;
+	float WheelSpinSpeedRad[4] = {-1.f, -1.f, -1.f, -1.f};
 };

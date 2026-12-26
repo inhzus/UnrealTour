@@ -1352,8 +1352,13 @@ void ATourCarBody::BeginPlay()
 	Super::BeginPlay();
 	using namespace TourCoachwork;
 	UMaterialInstanceDynamic* Materials[NumFinishes] = {};
-	UMaterialInstanceDynamic* WheelMaterials[NumFinishes] = {};
+	UMaterialInstanceDynamic* WheelMaterials[4][NumFinishes] = {};
 	WheelSpinMaterials.Reset();
+	WheelSpinMaterialCorners.Reset();
+	for (float& SpeedRad : WheelSpinSpeedRad)
+	{
+		SpeedRad = -1.f;
+	}
 	auto ConfigureCoachworkMID = [](UMaterialInstanceDynamic* M, const FFinish& F)
 	{
 		M->SetScalarParameterValue(TEXT("Lacquer"), F.Coat);
@@ -1380,23 +1385,34 @@ void ATourCarBody::BeginPlay()
 				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
 				Materials[I]->SetScalarParameterValue(TEXT("Roughness"),.012f);
 				Materials[I]->SetScalarParameterValue(TEXT("Specular"),1.f);
-				WheelMaterials[I]=Materials[I];
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					WheelMaterials[Corner][I] = Materials[I];
+				}
 				continue;
 			}
 			auto* M = UMaterialInstanceDynamic::Create(Base,this);
 			ConfigureCoachworkMID(M, Finishes[I]);
 			Materials[I] = M;
-			// Give rotating wheel surfaces their own MIDs so SetWheelSpinSpeed does not affect static body trim.
+			// Give each corner's rotating wheel surfaces dedicated MIDs so SetWheelSpinSpeeds
+			// blurs spinning rear burnout wheels independently while stationary/locked front wheels stay crisp.
 			if (I==Rubber || I==Alloy || I==Gunmetal)
 			{
-				auto* WM = UMaterialInstanceDynamic::Create(Base,this);
-				ConfigureCoachworkMID(WM, Finishes[I]);
-				WheelMaterials[I] = WM;
-				WheelSpinMaterials.Add(WM);
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					auto* WM = UMaterialInstanceDynamic::Create(Base, this);
+					ConfigureCoachworkMID(WM, Finishes[I]);
+					WheelMaterials[Corner][I] = WM;
+					WheelSpinMaterials.Add(WM);
+					WheelSpinMaterialCorners.Add(Corner);
+				}
 			}
 			else
 			{
-				WheelMaterials[I] = M;
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					WheelMaterials[Corner][I] = M;
+				}
 			}
 		}
 		TailLights = Materials[Red];
@@ -1468,14 +1484,31 @@ void ATourCarBody::BeginPlay()
 				TailBrakeLights = BrakeMID;
 			}
 			// Split-package GT3 materials are self-contained MI_<Prefix>_* assets assigned at import;
-			// clear the SU7 finish pointers so braking only boosts BRAKELIGHT.
+			// clear the SU7 finish pointers so braking only boosts BRAKELIGHT, and register any
+			// per-corner wheel material slots that expose a SpinSpeed scalar parameter.
 			TailLights = nullptr;
 			TailLensMaterial = nullptr;
+			WheelSpinMaterials.Reset();
+			WheelSpinMaterialCorners.Reset();
 			for (int32 I = 0; I < 4; ++I)
 			{
 				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
 				StaticWheels[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
 				StaticWheels[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
+				const int32 NumWheelSlots = StaticWheels[I]->GetNumMaterials();
+				for (int32 SlotIdx = 0; SlotIdx < NumWheelSlots; ++SlotIdx)
+				{
+					float DummySpin = 0.f;
+					UMaterialInterface* SlotMat = StaticWheels[I]->GetMaterial(SlotIdx);
+					if (SlotMat && SlotMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("SpinSpeed")), DummySpin))
+					{
+						if (UMaterialInstanceDynamic* WheelMID = StaticWheels[I]->CreateDynamicMaterialInstance(SlotIdx, SlotMat))
+						{
+							WheelSpinMaterials.Add(WheelMID);
+							WheelSpinMaterialCorners.Add(I);
+						}
+					}
+				}
 				StaticCalipers[I]->SetStaticMesh(BrakeMeshes[I]);
 				StaticCalipers[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
 				StaticCalipers[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
@@ -1528,7 +1561,7 @@ void ATourCarBody::BeginPlay()
 			for (int32 I=0; I<4; ++I)
 			{
 				const bool bRight = (I % 2) != 0;
-				AssignStatic(StaticWheels[I], bRight ? SMWheelR : SMWheelL, WheelMaterials);
+				AssignStatic(StaticWheels[I], bRight ? SMWheelR : SMWheelL, WheelMaterials[I]);
 				AssignStatic(StaticCalipers[I], bRight ? SMBrakeR : SMBrakeL, Materials);
 				Wheels[I]->SetVisibility(false, false);
 				Calipers[I]->SetVisibility(false, false);
@@ -1574,7 +1607,7 @@ void ATourCarBody::BeginPlay()
 		Models[0].Submit(Shell, Materials);
 		for (int32 I=0; I<4; ++I)
 		{
-			Models[1+I].Submit(Wheels[I], WheelMaterials);
+			Models[1+I].Submit(Wheels[I], WheelMaterials[I]);
 			Models[5+I].Submit(Calipers[I], Materials);
 		}
 		SetActorTickEnabled(false);
@@ -1593,8 +1626,8 @@ void ATourCarBody::BeginPlay()
 	{
 		FModel Wheel;
 		BuildWheel(Wheel.Part,I ? 1 : -1);
-		Wheel.Submit(Wheels[I],WheelMaterials);
-		Wheel.Submit(Wheels[I+2],WheelMaterials);
+		Wheel.Submit(Wheels[I],WheelMaterials[I]);
+		Wheel.Submit(Wheels[I+2],WheelMaterials[I+2]);
 		FModel Brakes;
 		BuildCaliper(Brakes.Part,I ? 1 : -1);
 		Brakes.Submit(Calipers[I],Materials);
@@ -1806,16 +1839,46 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 	}
 }
 
+void ATourCarBody::SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond)
+{
+	if (Corner < 0 || Corner >= 4) return;
+	const float AbsRad = FMath::IsFinite(RadiansPerSecond) ? FMath::Abs(RadiansPerSecond) : 0.f;
+	if (FMath::IsNearlyEqual(WheelSpinSpeedRad[Corner], AbsRad, 0.1f)) return;
+	WheelSpinSpeedRad[Corner] = AbsRad;
+	const float Norm = FMath::Clamp(AbsRad / 80.f, 0.f, 1.f);
+	const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
+	for (int32 Idx = 0; Idx < Count; ++Idx)
+	{
+		if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
+		{
+			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+		}
+	}
+}
+
+void ATourCarBody::SetWheelSpinSpeeds(const float (&RadiansPerSecond)[4])
+{
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		SetWheelSpinSpeed(Corner, RadiansPerSecond[Corner]);
+	}
+}
+
 void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
 {
-	const float AbsRad = FMath::Abs(RadiansPerSecond);
-	if (FMath::IsNearlyEqual(WheelSpinSpeedRad, AbsRad, 0.1f)) return;
-	WheelSpinSpeedRad = AbsRad;
-	const float Norm = FMath::Clamp(AbsRad / 80.f, 0.f, 1.f);
-	for (UMaterialInstanceDynamic* M : WheelSpinMaterials)
+	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
-		if (M) M->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+		SetWheelSpinSpeed(Corner, RadiansPerSecond);
 	}
+}
+
+float ATourCarBody::GetWheelSpinSpeed(int32 Corner) const
+{
+	if (Corner < 0 || Corner >= 4 || WheelSpinSpeedRad[Corner] < 0.f)
+	{
+		return 0.f;
+	}
+	return WheelSpinSpeedRad[Corner];
 }
 
 void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness)

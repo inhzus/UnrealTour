@@ -232,3 +232,127 @@ for i,(period,angle,variation) in enumerate(((97.,.61,.28),(227.,-.42,.19),(768.
     base=mul
 output(base,"BASE_COLOR")
 save()
+
+# Dynamic tire skidmark ribbon material (Item 204 / RFC Item 198 Section 3.3).
+# Translucent Unlit dark-rubber / dirt-track ribbon driven by VertexColor RGBA:
+# - RGB: physical surface tint (jet-black carbon rubber on asphalt vs warm tan gravel/grass track-out)
+# - A:   physical slip-power / T_flash opacity
+# - UV0.x: [0..1] lateral across tire tread for soft feathered edges (never hard razor strips)
+# - UV0.y: cumulative distance (m) for subtle longitudinal tire-grain / rib texture
+# - UV1.x: monotonic ring-buffer quad serial for zero-CPU oldest-10% tail fade
+# - UV1.y: lateral drift-smear factor [0..1] (0 = longitudinal striations, 1 = wide smeared drift band)
+# Item 164 anti-ghosting & 4K hygiene: MSM_UNLIT, output_translucent_velocity=False,
+# zero Lumen GI/Reflections, zero shadow/DF overhead.
+mat = material("M_DynamicSkidmark")
+mat.set_editor_property("two_sided", False)
+mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("allow_front_layer_translucency", False)
+mat.set_editor_property("screen_space_reflections", False)
+mat.set_editor_property("output_translucent_velocity", False)
+
+skid_vc = node("VertexColor", -1040, -260)
+skid_uv0 = node("TextureCoordinate", -1040, -60, coordinate_index=0)
+skid_uv1 = node("TextureCoordinate", -1040, 120, coordinate_index=1)
+skid_head = scalar("RingHeadSerial", 0.0, -1040, 280)
+skid_cap = scalar("RingCapacity", 4096.0, -1040, 380)
+skid_fade = scalar("RingFadeQuads", 410.0, -1040, 480)
+skid_exposure = scalar("SurfaceExposure", 1.0, -1040, -400)
+
+skid_color = custom(-520, -260, "Dynamic skidmark rubber and dirt tint", """
+float grain = 0.88 + 0.12 * sin(UV0.y * 19.3 + sin(UV0.x * 13.7));
+return saturate(Col * grain * Exposure);
+""", 3, Col=(skid_vc, ""), UV0=skid_uv0, Exposure=skid_exposure)
+output(skid_color, "EMISSIVE_COLOR")
+
+skid_opacity = custom(-520, 60, "Dynamic skidmark lateral feather, tread grain, and ring tail fade", """
+// Soft lateral feathering across UV0.x so ribbon edges blend seamlessly into asphalt
+float edge = smoothstep(0.0, 0.16, UV0.x) * smoothstep(0.0, 0.16, 1.0 - UV0.x);
+
+// Subtle longitudinal tire-shoulder ribs during burnouts/lockups, smoothly smeared during drifts
+float rib = 0.84 + 0.16 * sin(UV0.x * 18.849556);
+float grain = 0.88 + 0.12 * sin(UV0.y * 19.3 + sin(UV0.x * 13.7));
+float pattern = lerp(rib * grain, 0.94 + 0.06 * grain, saturate(UV1.y));
+
+// Zero-CPU ring-buffer tail fade across the oldest RingFadeQuads segments
+float age = HeadSerial - UV1.x;
+float tailFade = (HeadSerial > 0.5 && age >= 0.0)
+    ? saturate((Capacity - age) / max(FadeQuads, 1.0))
+    : 1.0;
+
+return saturate(Alpha * edge * pattern * tailFade);
+""", 1, Alpha=(skid_vc, "A"), UV0=skid_uv0, UV1=skid_uv1,
+    HeadSerial=skid_head, Capacity=skid_cap, FadeQuads=skid_fade)
+output(skid_opacity, "OPACITY")
+save()
+
+# Single-draw-call tire smoke, gravel dust, grass mist, and wet spray billboard material
+# (Item 204 / RFC Item 198 Section 3.2).
+# Unlit analytical hemisphere-lit soft radial cloud puff driven by VertexColor RGBA:
+# - RGB: physical smoke/dust albedo (cool light-grey hot rubber smoke, warm tan gravel dust,
+#        olive grass mist, cool wet spray)
+# - A:   puff lifetime envelope alpha
+# - UV0: [0..1] billboard quad coordinates
+# - UV1.x: per-puff deterministic rotation/noise phase
+# - UV1.y: normalized puff age [0..1] (tighter young core -> wispier expanding plume)
+# Item 164 anti-ghosting & 4K hygiene: MSM_UNLIT (bypasses Lumen ScreenProbeGather &
+# Reflections completely), output_translucent_velocity=False (never pollutes TSR car motion
+# vectors or creates rear-diffuser ghosting trails), soft DepthFade to eliminate hard seams.
+mat = material("M_TireSmokePlume")
+mat.set_editor_property("two_sided", True)
+mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("allow_front_layer_translucency", False)
+mat.set_editor_property("screen_space_reflections", False)
+mat.set_editor_property("output_translucent_velocity", False)
+
+smoke_vc = node("VertexColor", -1120, -320)
+smoke_uv0 = node("TextureCoordinate", -1120, -80, coordinate_index=0)
+smoke_uv1 = node("TextureCoordinate", -1120, 100, coordinate_index=1)
+smoke_sun_dir = node("VectorParameter", -1120, -520, parameter_name="SunDirection",
+                     default_value=u.LinearColor(0.45, -0.35, 0.82, 0.0))
+smoke_sun_col = node("VectorParameter", -1120, -680, parameter_name="SunColor",
+                     default_value=u.LinearColor(1.0, 0.96, 0.88, 1.0))
+smoke_sky_col = node("VectorParameter", -1120, -840, parameter_name="SkyAmbientColor",
+                     default_value=u.LinearColor(0.48, 0.56, 0.68, 1.0))
+smoke_depth_dist = scalar("DepthFadeDistance", 35.0, -1120, 320)
+
+smoke_emissive = custom(-520, -360, "Analytical hemisphere-lit soft tire smoke and dust plume", """
+float2 p = (UV0 - 0.5) * 2.0;
+float r2 = dot(p, p);
+float z = sqrt(saturate(1.0 - r2));
+float3 puffN = normalize(float3(p.x * 0.75, p.y * 0.75, max(z, 0.15)));
+float3 sunN = normalize(SunDir.xyz + float3(0.0, 0.0, 1e-4));
+float wrap = saturate((dot(puffN, sunN) + 0.65) / 1.65);
+float3 lit = Col * (SkyCol.rgb * 0.58 + SunCol.rgb * (0.42 + 0.50 * wrap));
+return lit;
+""", 3, Col=(smoke_vc, ""), UV0=smoke_uv0, SunDir=(smoke_sun_dir, ""),
+    SunCol=(smoke_sun_col, ""), SkyCol=(smoke_sky_col, ""))
+output(smoke_emissive, "EMISSIVE_COLOR")
+
+smoke_shape = custom(-560, 40, "Soft radial wispy cloud puff mask", """
+float2 p = (UV0 - 0.5) * 2.0;
+float r = length(p);
+
+// Per-puff rotated multi-octave procedural cloud turbulence (zero extra texture fetch)
+float ang = UV1.x * 6.2831853;
+float ca = cos(ang);
+float sa = sin(ang);
+float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+float age = saturate(UV1.y);
+
+float n1 = sin(rp.x * 3.7 + UV1.x * 11.3) * cos(rp.y * 3.9 - UV1.x * 7.1);
+float n2 = sin((rp.x + rp.y) * 6.8 + age * 2.4) * cos((rp.x - rp.y) * 6.2 - UV1.x * 5.7);
+float turb = (0.62 * n1 + 0.38 * n2) * (0.14 + 0.14 * age);
+
+// Smooth radial edge fade reaching 0.0 well inside the quad boundary (zero square corners)
+float radial = 1.0 - smoothstep(0.14, 0.94, r + turb);
+float softCloud = radial * radial * (0.86 + 0.14 * (0.5 + 0.5 * n1));
+return saturate(Alpha * softCloud);
+""", 1, Alpha=(smoke_vc, "A"), UV0=smoke_uv0, UV1=smoke_uv1)
+
+smoke_depth_fade = node("DepthFade", -260, 180, fade_distance_default=35.0)
+wire(smoke_shape, smoke_depth_fade, "Opacity")
+wire(smoke_depth_dist, smoke_depth_fade, "FadeDistance")
+output(smoke_depth_fade, "OPACITY")
+save()

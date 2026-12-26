@@ -1,0 +1,353 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "../TourSettings.h"
+#include "../Vehicle/Physics/TourWheelSlipTelemetry.h"
+#include "TourTireEffects.generated.h"
+
+class UProceduralMeshComponent;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class ATourDriver;
+
+namespace TourTireEffects
+{
+	// Canonical VFX pool capacities, LOD thresholds, and surface offsets (RFC Item 198 Section 3).
+	namespace Constants
+	{
+		// Skidmark ring buffer: 4,096 quads organized into 8 logical 512-quad dirty-tracked chunks,
+		// submitted across at most 2 GPU mesh sections (2,048 quads / section -> <= 2 draw calls total).
+		inline constexpr int32 MaxTrackedCars        = 8;
+		inline constexpr int32 WheelsPerCar          = 4;
+		inline constexpr int32 SkidNumChunks         = 8;
+		inline constexpr int32 SkidQuadsPerChunk     = 512;
+		inline constexpr int32 MaxSkidQuads          = SkidNumChunks * SkidQuadsPerChunk; // 4,096
+		inline constexpr int32 SkidNumGpuSections    = 2;
+		inline constexpr int32 SkidChunksPerSection  = SkidNumChunks / SkidNumGpuSections; // 4
+		inline constexpr int32 SkidQuadsPerSection   = MaxSkidQuads / SkidNumGpuSections;  // 2,048
+		inline constexpr int32 SkidFadeQuads         = 410; // Oldest 10% smoothly faded in-shader via UV1.x
+
+		// Pooled single-draw-call smoke & dust billboard capacity.
+		inline constexpr int32 MaxSmokePuffs         = 384;
+		inline constexpr int32 FocusCarPuffBudget    = 160;
+		inline constexpr int32 RivalPerCarPuffBudget = 32;
+
+		// Rival distance LOD culling thresholds (cm).
+		inline constexpr float RivalMidLodDistCm     = 2500.f; // 25 m: coarser skid step
+		inline constexpr float RivalCullDistCm       = 6000.f; // 60 m: hard 0-puff & 0-skid cull
+
+		// Skidmark ribbon geometry & continuity rules (cm / s).
+		inline constexpr float AsphaltNormalOffsetCm = 1.2f;   // Cleanly above CircuitWeathering static +0.34 cm decals
+		inline constexpr float KerbNormalOffsetCm    = 1.5f;   // Cleanly above CircuitWeathering static +0.92 cm kerb scuffs
+		inline constexpr float KerbFractionThreshold = 0.15f;
+		inline constexpr float NormalStepDistCm      = 22.0f;  // 0.22 m standard ribbon quad length
+		inline constexpr float TightStepDistCm       = 14.0f;  // 0.14 m smooth drift/burnout arc step
+		inline constexpr float RivalStepDistCm       = 35.0f;  // 0.35 m mid-distance rival step
+		inline constexpr float TeleportBreakDistCm   = 250.0f; // 2.5 m jump cleanly breaks ribbon continuity
+		inline constexpr float MaxRibbonTimeGapS     = 0.35f;
+		inline constexpr float MinRibbonNormalDot    = 0.50f;
+		inline constexpr float SkidActivateThresh    = 0.05f;
+		inline constexpr float SkidDeactivateThresh  = 0.03f;
+		inline constexpr float StandstillPadHalfCm   = 16.0f;  // Stationary burnout contact patch half-length
+		inline constexpr float StandstillPadPeriodS  = 0.22f;
+		inline constexpr float DriftWidthBoostFactor = 0.35f;  // EffectiveWidth = BaseWidth * (1 + 0.35 * sin(|alpha|))
+		inline constexpr float DirtCarryDecayDistCm  = 1800.f; // 18 m tarmac roll-off for dragged gravel/grass marks
+
+		// Smoke / dust emission & fill-rate guards (cm / s).
+		inline constexpr float SmokeActivateThresh   = 0.06f;
+		inline constexpr float DustActivateThresh    = 0.05f;
+		inline constexpr float SprayActivateThresh   = 0.08f;
+		inline constexpr float MinPuffCooldownS      = 0.028f; // >= 28 ms separation per wheel
+		inline constexpr float MinPuffSpacingCm      = 55.0f;  // >= 0.55 m spacing when moving at speed
+		inline constexpr float MaxRubberSpawnRateHz  = 28.0f;
+		inline constexpr float MaxGravelSpawnRateHz  = 22.0f;
+		inline constexpr float MaxGrassSpawnRateHz   = 10.0f;
+		inline constexpr float MaxWetSprayRateHz     = 16.0f;
+		inline constexpr float PuffWakeDragTauS      = 0.65f;
+		inline constexpr float MaxScreenRadiusRatio  = 0.24f;  // Caps billboard diameter <= ~28% viewport height at 4K
+
+		inline constexpr const TCHAR* SkidmarkMaterialPath = TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark");
+		inline constexpr const TCHAR* SmokeMaterialPath    = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
+	}
+
+	enum class EPuffKind : uint8
+	{
+		None        = 0,
+		RubberSmoke = 1,
+		GravelDust  = 2,
+		GrassMist   = 3,
+		WetSpray    = 4,
+	};
+
+	struct FQualityBudget
+	{
+		int32 MaxSkidQuads  = Constants::MaxSkidQuads;
+		int32 MaxSmokePuffs = Constants::MaxSmokePuffs;
+	};
+
+	FQualityBudget ResolveQualityBudget(TourSettings::EQualityPreset Quality);
+	bool IsTireEffectsCVarEnabled();
+}
+
+/**
+ * Zero-allocation chunked ring-buffered dynamic skidmark ribbon pool.
+ * Stores up to 4,096 quads across 8 logical 512-quad dirty-tracked chunks,
+ * uploaded across at most 2 UProceduralMeshComponent sections (<= 2 draw calls).
+ */
+struct UNREALTOUR_API FTourSkidmarkRibbonPool
+{
+public:
+	void Initialize();
+	void Reset();
+	void SetActiveQuadBudget(int32 QuadBudget);
+
+	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
+
+	void CommitToMesh(UProceduralMeshComponent* Mesh, UMaterialInstanceDynamic* MID, bool bVisible);
+
+	// Diagnostics & deterministic test accessors.
+	bool IsInitialized() const { return bInitialized; }
+	int32 GetActiveQuadBudget() const { return ActiveQuadBudget; }
+	uint64 GetTotalQuadsEmitted() const { return TotalQuadsEmitted; }
+	int32 GetWriteCursor() const { return WriteCursor; }
+	int32 GetVisibleSectionCount() const { return VisibleSectionCount; }
+	int32 GetLastUploadedSectionCount() const { return LastUploadedSectionCount; }
+	int32 GetDirtyChunkCount() const;
+	uint64 GetAllocatedBytes() const;
+	bool HasFiniteVertices() const;
+	double GetMaxQuadEdgeLengthCm() const;
+
+private:
+	struct FWheelRibbonCursor
+	{
+		bool bActive = false;
+		FVector LastCenter = FVector::ZeroVector;
+		FVector LastLeft = FVector::ZeroVector;
+		FVector LastRight = FVector::ZeroVector;
+		FVector LastNormal = FVector::UpVector;
+		FLinearColor LastColor = FLinearColor(0.018f, 0.018f, 0.020f, 0.f);
+		float LastDistM = 0.f;
+		float LastSmear = 0.f;
+		double LastSampleTimeS = -10.0;
+		double LastStandstillPadTimeS = -10.0;
+		float DirtCarryOver = 0.f;
+		TourSlip::ESurfaceKind DirtSource = TourSlip::ESurfaceKind::Gravel;
+	};
+
+	struct FCarSlot
+	{
+		bool bUsed = false;
+		uint32 CarId = 0;
+		double LastSeenTimeS = -10.0;
+		FWheelRibbonCursor Wheels[TourTireEffects::Constants::WheelsPerCar];
+	};
+
+	struct FSectionBuffers
+	{
+		TArray<FVector> Vertices;
+		TArray<int32> Indices;
+		TArray<FVector> Normals;
+		TArray<FVector2D> UV0;
+		TArray<FVector2D> UV1;
+		TArray<FLinearColor> Colors;
+		bool bSectionCreated = false;
+		bool bHasGeometry = false;
+		bool bVisible = false;
+		bool bDirty = false;
+	};
+
+	int32 FindOrAllocateCarSlot(uint32 CarId);
+	void EmitQuad(const FVector& V0, const FVector& V1, const FVector& V2, const FVector& V3,
+		const FVector& Normal, float UDist0, float UDist1, float Smear0, float Smear1,
+		const FLinearColor& Color0, const FLinearColor& Color1);
+	void ClearSectionVertices(FSectionBuffers& Sec);
+
+	bool bInitialized = false;
+	int32 ActiveQuadBudget = TourTireEffects::Constants::MaxSkidQuads;
+	int32 WriteCursor = 0;
+	uint64 TotalQuadsEmitted = 0;
+	double SimTimeS = 0.0;
+	int32 VisibleSectionCount = 0;
+	int32 LastUploadedSectionCount = 0;
+
+	FCarSlot CarSlots[TourTireEffects::Constants::MaxTrackedCars];
+	bool ChunkDirty[TourTireEffects::Constants::SkidNumChunks] = {};
+	FSectionBuffers Sections[TourTireEffects::Constants::SkidNumGpuSections];
+};
+
+/**
+ * Zero-allocation single-draw-call pooled tire smoke, gravel dust, grass mist,
+ * and wet spray camera-facing billboard pool (up to 384 puffs = 1 draw call).
+ */
+struct UNREALTOUR_API FTourSmokePlumePool
+{
+public:
+	void Initialize();
+	void Reset();
+	void SetActivePuffBudget(int32 PuffBudget);
+
+	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
+
+	void StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+		const FRotator& CameraRot, float DeltaSeconds, bool bVisible);
+
+	// Diagnostics & deterministic test accessors.
+	bool IsInitialized() const { return bInitialized; }
+	int32 GetActivePuffBudget() const { return ActivePuffBudget; }
+	int32 GetActivePuffCount() const { return ActivePuffCount; }
+	int32 GetActivePuffCountByKind(TourTireEffects::EPuffKind Kind) const;
+	uint64 GetTotalPuffsSpawned() const { return TotalPuffsSpawned; }
+	uint64 GetTotalPuffsSpawnedByKind(TourTireEffects::EPuffKind Kind) const;
+	int32 GetDrawCallCount() const { return bMeshSectionVisible ? 1 : 0; }
+	uint64 GetAllocatedBytes() const;
+	bool HasFiniteVertices() const;
+
+private:
+	struct FPuff
+	{
+		bool bAlive = false;
+		uint32 OwnerCarId = 0;
+		bool bOwnerIsFocus = false;
+		TourTireEffects::EPuffKind Kind = TourTireEffects::EPuffKind::None;
+		FVector PosCm = FVector::ZeroVector;
+		FVector VelCmS = FVector::ZeroVector;
+		float AgeS = 0.f;
+		float LifetimeS = 1.f;
+		float StartRadiusCm = 24.f;
+		float EndRadiusCm = 160.f;
+		float BuoyancyCmS2 = 60.f;
+		float PeakAlpha = 0.4f;
+		float RotationRad = 0.f;
+		float SpinRateRadS = 0.f;
+		float SeedPhase = 0.f;
+		FLinearColor BaseRgb = FLinearColor(0.78f, 0.80f, 0.83f, 1.f);
+	};
+
+	struct FWheelEmitter
+	{
+		float SpawnAccum = 0.f;
+		float CooldownS = 0.f;
+		FVector LastSpawnPosCm = FVector::ZeroVector;
+		bool bHasLastSpawn = false;
+		uint32 RngState = 0x12345678u;
+	};
+
+	struct FCarEmitterSlot
+	{
+		bool bUsed = false;
+		uint32 CarId = 0;
+		double LastSeenTimeS = -10.0;
+		FWheelEmitter Wheels[TourTireEffects::Constants::WheelsPerCar];
+	};
+
+	int32 FindOrAllocateCarSlot(uint32 CarId);
+	int32 AcquirePuffSlot(uint32 CarId, bool bIsFocusCar);
+	static float NextRand01(uint32& State);
+
+	bool bInitialized = false;
+	bool bSectionCreated = false;
+	bool bMeshSectionVisible = false;
+	int32 ActivePuffBudget = TourTireEffects::Constants::MaxSmokePuffs;
+	int32 ActivePuffCount = 0;
+	int32 NextRecycleCursor = 0;
+	uint64 TotalPuffsSpawned = 0;
+	uint64 SpawnedByKind[5] = {};
+	double SimTimeS = 0.0;
+
+	FPuff Puffs[TourTireEffects::Constants::MaxSmokePuffs];
+	FCarEmitterSlot CarSlots[TourTireEffects::Constants::MaxTrackedCars];
+
+	TArray<FVector> Vertices;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+};
+
+/**
+ * Single world-scoped actor owning the zero-plugin procedural skidmark ribbons (<= 2 draw calls)
+ * and pooled tire smoke / gravel dust billboards (1 draw call).
+ * Strictly enforces Item 164 Lumen/DF/Shadow/Velocity anti-ghosting hygiene.
+ */
+UCLASS(NotBlueprintable, Transient)
+class UNREALTOUR_API ATourTireEffectsManager : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATourTireEffectsManager();
+
+	void InitializeEffects();
+	void ResetEffects();
+	void SetEffectsEnabled(bool bEnabled);
+	void ApplyQualityBudget(TourSettings::EQualityPreset Quality);
+	void SyncSunLighting(UWorld* World);
+
+	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
+	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds);
+
+	// Inspection & verification helpers.
+	UProceduralMeshComponent* GetSkidmarkComponent() const { return SkidmarkMesh.Get(); }
+	UProceduralMeshComponent* GetSmokeComponent() const { return SmokeMesh.Get(); }
+	UMaterialInstanceDynamic* GetSkidmarkMID() const { return SkidmarkMID.Get(); }
+	UMaterialInstanceDynamic* GetSmokeMID() const { return SmokeMID.Get(); }
+
+	const FTourSkidmarkRibbonPool& GetSkidmarkPool() const { return SkidmarkPool; }
+	const FTourSmokePlumePool& GetSmokePool() const { return SmokePool; }
+
+	int32 GetSkidmarkDrawCallCount() const { return bEffectsEnabled ? SkidmarkPool.GetVisibleSectionCount() : 0; }
+	int32 GetSmokeDrawCallCount() const { return bEffectsEnabled ? SmokePool.GetDrawCallCount() : 0; }
+	int32 GetTotalDrawCallCount() const { return GetSkidmarkDrawCallCount() + GetSmokeDrawCallCount(); }
+	uint64 GetTotalSkidQuadsEmitted() const { return SkidmarkPool.GetTotalQuadsEmitted(); }
+	int32 GetActivePuffCount() const { return SmokePool.GetActivePuffCount(); }
+	bool IsEffectsEnabled() const { return bEffectsEnabled; }
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	static void ConfigureVfxMeshComponent(UProceduralMeshComponent* Mesh);
+
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SkidmarkMesh;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SmokeMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SkidmarkMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SmokeMID;
+
+	FTourSkidmarkRibbonPool SkidmarkPool;
+	FTourSmokePlumePool SmokePool;
+	TourSettings::EQualityPreset AppliedQuality = TourSettings::EQualityPreset::Epic;
+	bool bInitialized = false;
+	bool bEffectsEnabled = true;
+	bool bSunSynced = false;
+};
+
+/**
+ * Self-contained world subsystem that automatically binds ATourTireEffectsManager to every
+ * active ATourDriver in game/PIE worlds without touching TourMode.h/.cpp or Mode/TourModeDrive.cpp.
+ */
+UCLASS()
+class UNREALTOUR_API UTourTireEffectsSubsystem : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float DeltaTime) override;
+	virtual bool IsTickableInEditor() const override { return false; }
+	virtual TStatId GetStatId() const override;
+
+	ATourTireEffectsManager* GetManager() const { return Manager.Get(); }
+	ATourTireEffectsManager* EnsureManager();
+
+private:
+	UPROPERTY(Transient) TObjectPtr<ATourTireEffectsManager> Manager;
+	bool bWasInMenu = false;
+};

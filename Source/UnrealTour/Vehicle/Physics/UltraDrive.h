@@ -107,6 +107,33 @@ namespace TourUltra
     inline constexpr double Gt3DefaultEscLevel = 0.0;             // dimensionless, authentic FIA GT3 default ESC level
     inline constexpr double Gt3DefaultVectorLevel = 0.0;          // dimensionless, RWD GT3 has no EV torque vectoring
 
+    // [Real/Estimated] Porsche 911 GT3 R (992) 4.2L NA Flat-6 FIA GT3 BoP powertrain constants:
+    // leaner low/mid-range torque (492 N*m @ 6,750 RPM) with sharper high-RPM pull peaking
+    // +600 RPM higher (420.5 kW / 571.7 PS @ 8,400 RPM) and 9,250 RPM redline.
+    inline constexpr double Porsche992BoPPeakTorqueNm = 492.0;        // N*m, peak flat-6 full-load torque @ 6,750 RPM [Real/Tuned]
+    inline constexpr double Porsche992BoPPeakTorqueRpm = 6750.0;      // RPM, flat-6 peak torque engine speed [Real]
+    inline constexpr double Porsche992BoPPeakPowerTorqueNm = 478.0;   // N*m, torque @ 8,400 RPM -> 420.47 kW / 571.7 PS [Real/Tuned]
+    inline constexpr double Porsche992BoPPeakPowerRpm = 8400.0;       // RPM, flat-6 peak power engine speed [Real]
+    inline constexpr double Porsche992RedlineRpm = 9250.0;            // RPM, flat-6 FIA GT3 hard rev-limiter ceiling [Real]
+
+    // [Real/Estimated] Porsche 911 GT3 R (992) 6-speed pneumatic sequential gearbox & ECU shift calibration:
+    inline constexpr double Porsche992ShiftCutDurationS = 0.032;      // s, crisp Porsche motorsport pneumatic upshift ignition cut [Real/Estimated]
+    inline constexpr double Porsche992ShiftEngageDurationS = 0.056;   // s, fast dog-ring torque restoration [Estimated]
+    inline constexpr double Porsche992ShiftBlipDurationS = 0.070;     // s, faster downshift auto-blip matching lighter 0.18 kg*m^2 flat-6 [Real/Estimated]
+    inline constexpr double Porsche992AutoUpMinRpm = 6200.0;          // RPM, light-throttle cruise upshift matching 9,250 RPM rev range [Tuned]
+    inline constexpr double Porsche992AutoDownBaseRpm = 4800.0;       // RPM, coasting auto-downshift threshold [Tuned]
+    inline constexpr double Porsche992AutoDownLugRpm = 3900.0;        // RPM, mid-corner lugging floor for 4.2L flat-6 [Tuned]
+    inline constexpr double Porsche992AutoDownBrakeRpm = 5850.0;      // RPM, full-braking downshift threshold into 6,800-7,800 RPM sweet spot [Tuned]
+    inline constexpr double Porsche992LaunchPreloadRpm = 5300.0;      // RPM, standstill launch hold for 4.2L flat-6 [Estimated]
+    inline constexpr double Porsche992LsdLockCapNm = 680.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+
+    // [Real/Tuned] Porsche 911 GT3 R (992) dual-stage Bosch MS6.4 TC1/TC2 calibration:
+    // higher exit slip target matching planted 61% rear-engine slick traction, smoother
+    // 6-cylinder cut severity, and faster 18 ms discrete flat-6 ignition-cut period.
+    inline constexpr double Porsche992TcTargetSlipRatio = 0.125;      // dimensionless, rear-engine slick exit slip target [Real/Tuned]
+    inline constexpr double Porsche992DefaultTc2Level = 0.45;         // dimensionless, smoother 6-cylinder TC2 cut severity [Real/Tuned]
+    inline constexpr double Porsche992TcIgnitionCutPeriodS = 0.018;   // s, 18 ms discrete flat-6 ignition-cut period [Real/Estimated]
+
     // Inline POD engine full-load torque curve (zero heap allocation inside 960 Hz Chaos callback).
     struct FRpmTorquePoint
     {
@@ -150,13 +177,26 @@ namespace TourUltra
             return C;
         }
 
+        static FEngineTorqueCurve Porsche992Flat6()
+        {
+            FEngineTorqueCurve C;
+            static constexpr FRpmTorquePoint Flat6[14] = {
+                {1000., 245.}, {2000., 295.}, {3000., 355.}, {4000., 415.},
+                {5000., 455.}, {6000., 480.}, {Porsche992BoPPeakTorqueRpm, Porsche992BoPPeakTorqueNm},
+                {7500., 490.}, {8000., 486.}, {Porsche992BoPPeakPowerRpm, Porsche992BoPPeakPowerTorqueNm},
+                {8750., 458.}, {9000., 436.}, {Porsche992RedlineRpm, 408.}, {9400., 375.}
+            };
+            C.Count = 14;
+            for (int32 I = 0; I < C.Count; ++I) C.Points[I] = Flat6[I];
+            return C;
+        }
+
         static FEngineTorqueCurve ForVehicle(ETourVehicleId Id)
         {
             switch (Id)
             {
             case ETourVehicleId::Porsche992Gt3R:
-                // Wave 1 physics-2 override slot: replace with 4.2L NA Flat-6 torque curve (9,250 RPM redline).
-                return HuracanGt3V10();
+                return Porsche992Flat6();
             case ETourVehicleId::HuracanGt3:
             default:
                 return HuracanGt3V10();
@@ -164,7 +204,7 @@ namespace TourUltra
         }
     };
 
-    // Per-vehicle sequential gearbox & ECU shift calibration (Wave 1 physics-2 override slot).
+    // Per-vehicle sequential gearbox & ECU shift calibration.
     struct FShiftTuning
     {
         double ShiftCutDurationS = .036;
@@ -179,13 +219,27 @@ namespace TourUltra
 
         static FShiftTuning HuracanGt3() { return FShiftTuning{}; }
 
+        static FShiftTuning Porsche992Gt3R()
+        {
+            FShiftTuning T;
+            T.ShiftCutDurationS = Porsche992ShiftCutDurationS;
+            T.ShiftEngageDurationS = Porsche992ShiftEngageDurationS;
+            T.ShiftBlipDurationS = Porsche992ShiftBlipDurationS;
+            T.AutoUpMinRpm = Porsche992AutoUpMinRpm;
+            T.AutoDownBaseRpm = Porsche992AutoDownBaseRpm;
+            T.AutoDownLugRpm = Porsche992AutoDownLugRpm;
+            T.AutoDownBrakeRpm = Porsche992AutoDownBrakeRpm;
+            T.LaunchPreloadRpm = Porsche992LaunchPreloadRpm;
+            T.LsdLockCapNm = Porsche992LsdLockCapNm;
+            return T;
+        }
+
         static FShiftTuning ForVehicle(ETourVehicleId Id)
         {
             switch (Id)
             {
             case ETourVehicleId::Porsche992Gt3R:
-                // Wave 1 physics-2 override slot: calibrate shift windows & RPM thresholds for 9,250 RPM Flat-6.
-                return HuracanGt3();
+                return Porsche992Gt3R();
             case ETourVehicleId::HuracanGt3:
             default:
                 return HuracanGt3();
@@ -658,44 +712,7 @@ namespace TourUltra
                 static constexpr double Gt3WearRatePerMJ=.0045;          // wear fraction per MJ slip energy
                 static constexpr double Gt3WarmGridTempC=78.;            // C, race-start tire-warmer grid temp
                 static constexpr double Gt3WarmGridGasRimTempC=72.;      // [Estimated] C, formation-lap rim/cavity temperature at 78 C tire-warmer start (~181 kPa cold->hot)
-                // [Real] FIA GT3 cast-iron brake hardware (carbon-ceramic/carbon-carbon banned by FIA GT3 regs):
-                // 380 mm F / 355 mm R grey cast-iron rotors (density 7200 kg/m^3, cp 480 J/(kg*K),
-                // pad mean radius 0.75*R = 142.5 / 133 mm), Pagid RSL29 / Brembo sintered race pad on iron
-                // (mu_opt 0.50 F / 0.48 R, cold bite 0.90 below 150 C), Brembo GT3 6-piston F (30/34/38 mm
-                // differential pistons -> 2749 mm^2, eq. 6x24 mm = 2714 mm^2) / 4-piston R (eq. 4x23 mm)
-                // calipers, 112 bar dual-master peak line pressure, braided
-                // race-line 35 ms build tau, and crisp GT3 pedal attack (18/s keyboard ~55 ms, 32/s analog)
-                // + Bosch M5 Motorsport ABS (8/s re-apply, 40/s release) so 240+ km/h braking utilizes full
-                // aero-assisted tire grip (~2.0-2.2 g initial bite).
-                static constexpr double Gt3CastIronDensityKgM3=7200.;    // kg/m^3 (grey cast iron rotor)
-                static constexpr double Gt3CastIronCpJPerKgK=480.;       // J/(kg*K) (grey cast iron specific heat)
-                static constexpr double Gt3FrontDiscRadiusM=.190;        // m (380 mm front rotor outer radius)
-                static constexpr double Gt3RearDiscRadiusM=.1775;        // m (355 mm rear rotor outer radius)
-                static constexpr double Gt3FrontPadMeanRadiusM=.1425;    // m (0.75 * 190 mm front swept radius)
-                static constexpr double Gt3RearPadMeanRadiusM=.133;      // m (0.75 * 177.5 mm rear swept radius)
-                static constexpr double Gt3FrontPadMuOptimal=.50;        // dimensionless (Pagid RSL29 on cast iron)
-                static constexpr double Gt3RearPadMuOptimal=.48;         // dimensionless (rear endurance/sprint pad)
-                static constexpr double Gt3PadColdFraction=.90;          // dimensionless (sprint race pad cold bite)
-                static constexpr double Gt3PadOptimalLowC=150.;          // C (race pad operating window lower bound)
                 static constexpr double Gt3WarmGridBrakeTempC=110.;      // C (formation-lap warm cast-iron race brakes on grid)
-                static constexpr double Gt3FrontPistonDiameterM=.0235;   // m (6-piston Brembo GT3 front, 2602 mm^2)
-                static constexpr double Gt3RearPistonDiameterM=.0225;    // m (4-piston Brembo GT3 rear, 1590 mm^2)
-                static constexpr double Gt3MasterMaxPressureBar=112.;    // bar (high-downforce braking at 250 km/h)
-                static constexpr double Gt3BrakeAttackTauS=.030;         // s (braided steel race-line build tau, matches 30 ms release)
-                static constexpr double Gt3BrakeReleaseTauS=.030;        // s (braided steel race-line release tau)
-                static constexpr double Gt3KeyboardBrakeAttackPerS=22.;  // s^-1 (45 ms crisp GT3 keyboard brake stamp without road-car EBA)
-                static constexpr double Gt3KeyboardBrakeReleasePerS=20.; // s^-1 (50 ms crisp trail-brake release)
-                static constexpr double Gt3AnalogBrakeAttackPerS=32.;    // s^-1 (31 ms direct pedal response)
-                static constexpr double Gt3AbsApplyRatePerS=12.5;        // s^-1 (Bosch M5 GT3 ABS hydraulic re-apply; yields ~2-4% threshold-vs-ABS trade-off & 95-108 m FIA GT3 band)
-                static constexpr double Gt3AbsReleaseRatePerS=32.;       // s^-1 (Bosch M5 GT3 ABS bounded solenoid dump, avoids 50% initial bite hole)
-                // [Real/Estimated] Bosch M5 Motorsport ABS slip regulation: regulates
-                // longitudinal slip slightly below the 10% slick peak (~7.1% target,
-                // ~92-94% peak capacity utilization) so threshold stops stay lockup-free
-                // with crisp <=50 ms rise and preserve lateral turn-in headroom.
-                static constexpr double Gt3AbsTargetSlip=.071;           // dimensionless (Bosch M5 GT3 regulated slip target)
-                static constexpr double Gt3AbsLowSlip=.059;              // dimensionless (Bosch M5 GT3 release hysteresis floor)
-                static constexpr double Gt3AbsHighSlip=.108;             // dimensionless (Bosch M5 GT3 high-slip dump onset)
-                static constexpr double Gt3AbsFeedForwardGain=.90;       // dimensionless (motorsport ABS solenoid cycling headroom)
                 // [Source/Rationale] GT3 race slicks exhibit sharper post-peak grip dropoff
                 // (~24% drop past 7.16 deg peak vs 18% road/track tire) and stronger combined
                 // longitudinal-lateral friction-ellipse coupling for trail-braking and RWD exit.
@@ -731,6 +748,8 @@ namespace TourUltra
                 bUseTireMF62=true;
                 TireMF62Front=TourTireMF62::FMF62Params::ForGt3Axle(Profile.VehicleId, true);
                 TireMF62Rear=TourTireMF62::FMF62Params::ForGt3Axle(Profile.VehicleId, false);
+                FrontLoadRefN=TireMF62Front.NominalLoadN;
+                RearLoadRefN=TireMF62Rear.NominalLoadN;
                 Thermal3ZoneParams=TourTireMF62::FThermal3ZoneParams{};
                 for (int32 I=0; I<4; ++I)
                 {
@@ -747,53 +766,12 @@ namespace TourUltra
                 ActiveLateralGripScale=1.;
 
                 // Sequential GT3 drivetrain has no EV launch envelope or regeneration.
+                // Per-vehicle FIA GT3 cast-iron brake hardware, bias & Bosch M5 ABS
+                // come directly from FControllerConfig::ForGt3Vehicle(Profile.VehicleId).
                 LaunchEnvelope.bEnabled=false;
-                BrakeControllerConfig.Hardware.Front.Disc.Material=TourBrakeHardware::EDiscMaterial::CastIron;
-                BrakeControllerConfig.Hardware.Rear.Disc.Material=TourBrakeHardware::EDiscMaterial::CastIron;
-                BrakeControllerConfig.Hardware.Front.Disc.DensityKgM3=Gt3CastIronDensityKgM3;
-                BrakeControllerConfig.Hardware.Rear.Disc.DensityKgM3=Gt3CastIronDensityKgM3;
-                BrakeControllerConfig.Hardware.Front.Disc.SpecificHeatJPerKgK=Gt3CastIronCpJPerKgK;
-                BrakeControllerConfig.Hardware.Rear.Disc.SpecificHeatJPerKgK=Gt3CastIronCpJPerKgK;
-                BrakeControllerConfig.Hardware.Front.Disc.OuterRadiusM=Gt3FrontDiscRadiusM;
-                BrakeControllerConfig.Hardware.Rear.Disc.OuterRadiusM=Gt3RearDiscRadiusM;
-                BrakeControllerConfig.Hardware.Front.Pad.MuOptimal=Gt3FrontPadMuOptimal;
-                BrakeControllerConfig.Hardware.Rear.Pad.MuOptimal=Gt3RearPadMuOptimal;
-                BrakeControllerConfig.Hardware.Front.Pad.ColdFraction=Gt3PadColdFraction;
-                BrakeControllerConfig.Hardware.Rear.Pad.ColdFraction=Gt3PadColdFraction;
-                BrakeControllerConfig.Hardware.Front.Pad.OptimalLowC=Gt3PadOptimalLowC;
-                BrakeControllerConfig.Hardware.Rear.Pad.OptimalLowC=Gt3PadOptimalLowC;
-                BrakeControllerConfig.Hardware.Front.Caliper.PadMeanRadiusM=Gt3FrontPadMeanRadiusM;
-                BrakeControllerConfig.Hardware.Rear.Caliper.PadMeanRadiusM=Gt3RearPadMeanRadiusM;
-                BrakeControllerConfig.Hardware.Front.Caliper.PistonDiameterM=Gt3FrontPistonDiameterM;
-                BrakeControllerConfig.Hardware.Rear.Caliper.PistonDiameterM=Gt3RearPistonDiameterM;
+                BrakeControllerConfig=TourBrakeController::FControllerConfig::ForGt3Vehicle(Profile.VehicleId);
                 BrakeControllerConfig.Hardware.Front.WheelRadiusM=Profile.WheelRadiusM;
-                BrakeControllerConfig.Hardware.Rear.WheelRadiusM=Profile.WheelRadiusM;
-                BrakeControllerConfig.Hardware.Master.MaxLinePressureBar=Gt3MasterMaxPressureBar;
-                BrakeControllerConfig.Hardware.Master.AttackTauS=Gt3BrakeAttackTauS;
-                BrakeControllerConfig.Hardware.Master.ReleaseTauS=Gt3BrakeReleaseTauS;
-                BrakeControllerConfig.Hardware.Master.bBrakeByWire=false;
-                BrakeControllerConfig.Pedal.KeyboardAttackPerS=Gt3KeyboardBrakeAttackPerS;
-                BrakeControllerConfig.Pedal.KeyboardReleasePerS=Gt3KeyboardBrakeReleasePerS;
-                BrakeControllerConfig.Pedal.AnalogAttackPerS=Gt3AnalogBrakeAttackPerS;
-                BrakeControllerConfig.Pedal.bBrakeAssist=Gt3BrakeAssistEnabled;
-                BrakeControllerConfig.Abs.ApplyRatePerS=Gt3AbsApplyRatePerS;
-                BrakeControllerConfig.Abs.ReleaseRatePerS=Gt3AbsReleaseRatePerS;
-                BrakeControllerConfig.Abs.TargetSlip=Gt3AbsTargetSlip;
-                BrakeControllerConfig.Abs.LowSlip=Gt3AbsLowSlip;
-                BrakeControllerConfig.Abs.HighSlip=Gt3AbsHighSlip;
-                BrakeControllerConfig.Abs.FeedForwardGain=Gt3AbsFeedForwardGain;
-                BrakeControllerConfig.Abs.bUseWheelSlipSensor=true;
-                BrakeControllerConfig.Abs.BaseTargetSlip=Gt3AbsTargetSlip;
-                BrakeControllerConfig.Abs.BaseLowSlip=Gt3AbsLowSlip;
-                BrakeControllerConfig.Abs.BaseHighSlip=Gt3AbsHighSlip;
-                BrakeControllerConfig.Abs.BaseApplyRatePerS=Gt3AbsApplyRatePerS;
-                BrakeControllerConfig.Abs.BaseReleaseRatePerS=Gt3AbsReleaseRatePerS;
-                BrakeControllerConfig.Abs.BaseFeedbackGain=BrakeControllerConfig.Abs.FeedbackGain;
-                BrakeControllerConfig.Abs.BaseLateralSlipPenalty=BrakeControllerConfig.Abs.LateralSlipPenalty;
-                static constexpr double Gt3BrakeBaseFrontBias=.61;       // dimensionless (real FIA GT3 60-63% static front brake bias)
-                BrakeControllerConfig.Ebd.BaseFrontShare=Gt3BrakeBaseFrontBias;
-                BrakeControllerConfig.Ebd.MinFrontShare=.42;
-                BrakeControllerConfig.Ebd.MaxFrontShare=.78;
+                BrakeControllerConfig.Hardware.Rear.WheelRadiusM=Profile.WheelRadiusForCorner(2);
                 BrakeControllerConfig.Ebd.ReferenceShare=Profile.StaticFrontShare;
                 BrakeControllerConfig.Regen.bEnabled=false;
                 TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig,Gt3WarmGridBrakeTempC);
@@ -821,6 +799,12 @@ namespace TourUltra
                 AssistConfig.EscSideslipThresholdRad=.09;
                 AssistConfig.EscMaxYawMomentNm=900.;
                 AssistConfig.bUseWheelSlipSensor=true;
+                if (Profile.VehicleId==ETourVehicleId::Porsche992Gt3R)
+                {
+                    AssistConfig.TcTargetSlipRatio=Porsche992TcTargetSlipRatio;
+                    AssistConfig.Tc2Level=Porsche992DefaultTc2Level;
+                    AssistConfig.TcIgnitionCutPeriodS=Porsche992TcIgnitionCutPeriodS;
+                }
                 AssistState.Reset();
             }
         }

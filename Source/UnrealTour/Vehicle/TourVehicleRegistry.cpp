@@ -1,5 +1,6 @@
 #include "TourVehicleRegistry.h"
 #include "TourCarBody.h"
+#include "Physics/TourAero.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
@@ -188,8 +189,31 @@ namespace TourVehicleRegistry
         P992.CreditLine = TEXT("Porsche 992 GT3R (Rexy)  /  toddeppe (base: MattDoesBlender)  /  CC BY 4.0");
         P992.SourceUrl = TEXT("sketchfab.com/3d-models/porsche-992-gt3r-rexy-858bfc7639cd44d2bc0f9c1963d00161");
         P992.Adaptation = TEXT("AO Racing #80 Rexy livery, 2.519 m 39/61 normalization, 58 mm FIA stance & multi-LODs");
-        P992.DisplayZeroTo100S = 3.15;
-        P992.DisplayTopSpeedKph = 290.0;
+        // [Real/Tuned] Porsche 911 GT3 R (992) FIA GT3 BoP mass, 4.2L flat-6 powertrain,
+        // closer-ratio 6-speed sequential gearbox, mechanical LSD & swan-neck aero constants.
+        static constexpr double P992BoPMassKg = 1310.0;                 // kg, FIA GT3 BoP mass (+10 kg vs Huracan) [Real/Tuned]
+        static constexpr double P992CgHeightM = 0.41;                   // m, lower flat-6 boxer CG height [Real/Estimated]
+        static constexpr double P992IdleRpm = 1650.0;                   // RPM, 4.2L flat-6 idle speed [Real]
+        static constexpr double P992UpshiftRpm = 9050.0;                // RPM, optimal flat-6 shift point [Real/Tuned]
+        static constexpr double P992DownshiftRpm = 5000.0;              // RPM, nominal downshift point [Tuned]
+        static constexpr double P992PeakPowerW = 420450.0;              // W, FIA GT3 BoP peak power (420.45 kW / 571.7 PS @ 8,400 RPM) [Real/Tuned]
+        static constexpr double P992GearRatios[6] = {2.96, 2.08, 1.58, 1.26, 1.03, 0.85}; // dimensionless, closer-ratio 6-spd sequential [Real/Estimated]
+        static constexpr double P992FinalDrive = 4.72;                  // dimensionless, rear axle final drive [Real/Estimated]
+        static constexpr double P992ReverseRatio = 3.05;                // dimensionless, reverse gear ratio [Estimated]
+        static constexpr double P992DrivetrainEff = 0.92;               // dimensionless, sequential transaxle efficiency [Estimated]
+        static constexpr double P992ShiftTimeS = 0.044;                 // s, pneumatic sequential shift time [Real/Estimated]
+        static constexpr double P992EngineInertiaKgM2 = 0.18;           // kg*m^2, lighter 4.2L flat-6 reciprocating inertia [Real/Estimated]
+        static constexpr double P992EngineBrakeNm = 56.0;               // N*m, flat-6 pumping/friction braking torque [Estimated]
+        static constexpr double P992ClutchMaxTorqueNm = 860.0;          // N*m, multi-plate carbon race clutch capacity [Real/Estimated]
+        static constexpr double P992LsdPreloadNm = 100.0;               // N*m, rear-engine mechanical LSD static preload [Real/Tuned]
+        static constexpr double P992LsdPowerLock = 0.50;                // dimensionless, power ramp lock for hairpin exit drive [Real/Tuned]
+        static constexpr double P992LsdCoastLock = 0.55;                // dimensionless, coast ramp lock for crisp trail-braking turn-in [Real/Tuned]
+        static constexpr double P992DisplayZeroTo100S = 3.12;           // s, UI spec 0-100 km/h [Estimated]
+        static constexpr double P992DisplayTopSpeedKph = 288.0;         // km/h, UI spec FIA GT3 top speed [Estimated]
+        static constexpr double P992EstMaxLatG = 2.05;                  // g, estimated peak aero-assisted lateral acceleration [Estimated]
+
+        P992.DisplayZeroTo100S = P992DisplayZeroTo100S;
+        P992.DisplayTopSpeedKph = P992DisplayTopSpeedKph;
 
         // Exact studio-verified geometry from Docs/Vehicles/Porsche992GT3R/Model-Spec.md (Item 187).
         P992.bUsesSplitStaticPackage = true;
@@ -209,7 +233,7 @@ namespace TourVehicleRegistry
         P992.bRenderDynamicCamber = true;
         P992.SteerMaxLockDeg = 25.0;
         P992.SteeringRatio = 13.5;
-        P992.EstMaxLatG = 2.05;
+        P992.EstMaxLatG = P992EstMaxLatG;
 
         P992.Aliases = {
             TEXT("PORSCHE"), TEXT("PORSCHE992"), TEXT("PORSCHE_992"), TEXT("PORSCHE_992_GT3R"),
@@ -233,12 +257,30 @@ namespace TourVehicleRegistry
         };
 
         SetLayout(P992, Porsche992GT3RLayout);
-        // Wave 1 physics-1 / physics-2 override slot: temporary safe Huracan-derived FIA GT3 BoP defaults
-        // with Porsche 911 GT3 R (992) 9,250 RPM redline / 9,050 RPM shift-light placeholder ready for physics-2.
-        P992.MassKg = 1300.;
-        P992.CgHeightM = 0.42;
-        P992.RedlineRpm = 9250.;
-        P992.UpshiftRpm = 9050.;
+        P992.MassKg = P992BoPMassKg;
+        P992.CgHeightM = P992CgHeightM;
+        P992.IdleRpm = P992IdleRpm;
+        P992.RedlineRpm = TourUltra::Porsche992RedlineRpm;
+        P992.UpshiftRpm = P992UpshiftRpm;
+        P992.DownshiftRpm = P992DownshiftRpm;
+        P992.PeakTorqueNm = TourUltra::Porsche992BoPPeakTorqueNm;
+        P992.TorquePeakRpm = TourUltra::Porsche992BoPPeakTorqueRpm;
+        P992.PeakPowerW = P992PeakPowerW;
+        P992.PowerPeakRpm = TourUltra::Porsche992BoPPeakPowerRpm;
+        for (int32 G = 0; G < 6; ++G) P992.GearRatios[G] = P992GearRatios[G];
+        P992.FinalDrive = P992FinalDrive;
+        P992.ReverseRatio = P992ReverseRatio;
+        P992.DrivetrainEfficiency = P992DrivetrainEff;
+        P992.ShiftTimeS = P992ShiftTimeS;
+        P992.EngineInertiaKgM2 = P992EngineInertiaKgM2;
+        P992.EngineBrakeNm = P992EngineBrakeNm;
+        P992.ClutchMaxTorqueNm = P992ClutchMaxTorqueNm;
+        P992.LsdPreloadNm = P992LsdPreloadNm;
+        P992.LsdPowerLock = P992LsdPowerLock;
+        P992.LsdCoastLock = P992LsdCoastLock;
+        P992.BaseCdA = TourAero::Porsche992Aero::CdA;
+        P992.BaseClA = TourAero::Porsche992Aero::DownArea;
+        P992.FrontAeroBalance = TourAero::Porsche992Aero::FrontBalance;
         P992.LengthM = 4.768; P992.WidthM = 2.049; P992.HeightM = 1.246;
         P992.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::Porsche992Gt3R);
         P992.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::Porsche992Gt3R);

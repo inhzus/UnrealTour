@@ -130,7 +130,13 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
     switch (Profile.VehicleId)
     {
     case ETourVehicleId::Porsche992Gt3R:
-        // Wave 1 physics-2 override slot: replace with 911 GT3 R (992) swan-neck wing & rear-CG aero map.
+        Map.RideHeightRefFrontM = Porsche992Aero::RideHeightRefFrontM;
+        Map.RideHeightRefRearM = Porsche992Aero::RideHeightRefRearM;
+        Map.RideHeightSensitivity = Porsche992Aero::RideHeightSensitivity;
+        Map.PitchSensitivity = Porsche992Aero::PitchSensitivity;
+        Map.StallRideHeightM = Porsche992Aero::StallRideHeightM;
+        Map.SideArea = Porsche992Aero::SideArea;
+        Map.AeroCpBehindCgM = Porsche992Aero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
     case ETourVehicleId::HuracanGt3:

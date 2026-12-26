@@ -1036,10 +1036,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double LsdLockCapNm = ShiftCfg.LsdLockCapNm;
         constexpr double LsdViscousNmPerRadS=40.;       // [Estimated] LSD viscous speed-diff damping (N*m/(rad/s))
 
-        // Data-driven per-vehicle ICE full-load torque curve (Huracan V10 fallback preserves bit-identity).
+        // Data-driven per-vehicle ICE full-load torque curve (zero-alloc per-vehicle fallback).
         static const FEngineTorqueCurve FallbackV10Curve = FEngineTorqueCurve::HuracanGt3V10();
-        const FEngineTorqueCurve& TorqueCurve = (Prof.EngineTorqueCurve.Count > 0) ? Prof.EngineTorqueCurve : FallbackV10Curve;
-        auto V10CombustionTorque=[&TorqueCurve](double Rpm) -> double
+        static const FEngineTorqueCurve FallbackFlat6Curve = FEngineTorqueCurve::Porsche992Flat6();
+        const FEngineTorqueCurve& DefaultCurve = (Prof.VehicleId == ETourVehicleId::Porsche992Gt3R)
+            ? FallbackFlat6Curve : FallbackV10Curve;
+        const FEngineTorqueCurve& TorqueCurve = (Prof.EngineTorqueCurve.Count > 0) ? Prof.EngineTorqueCurve : DefaultCurve;
+        auto IceCombustionTorque=[&TorqueCurve](double Rpm) -> double
         {
             return TorqueCurve.Evaluate(Rpm);
         };
@@ -1142,7 +1145,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             {
                 if (TargetGear>1 && AbsV<2. && VS.Gear>=1 && !bManual) return false;
                 VS.PendingGear=TargetGear;
-                VS.ShiftCutTimer=FMath::Clamp(Prof.ShiftTimeS,.035,ShiftCutDurationS);
+                const double MinShiftCutS=FMath::Min(.035,ShiftCutDurationS);
+                VS.ShiftCutTimer=FMath::Clamp(Prof.ShiftTimeS,MinShiftCutS,ShiftCutDurationS);
                 VS.ShiftCooldown=Cooldown;
                 if (bManual) VS.ManualShiftHoldTimer=ManualShiftHoldS;
                 return true;
@@ -1270,7 +1274,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double FrictionTorqueNm=(EngineBaseFrictionNm+Prof.EngineBrakeNm*FMath::Pow(RpmNorm,1.15))*
             (1.-.85*VS.EngineThrottle);
 
-        const double CombTorqueNm=V10CombustionTorque(VS.EngineRpm)*VS.EngineThrottle*LimiterScale*ShiftTorqueScale;
+        const double CombTorqueNm=IceCombustionTorque(VS.EngineRpm)*VS.EngineThrottle*LimiterScale*ShiftTorqueScale;
         double NetEngineTorqueNm=CombTorqueNm+IdleTorque-FrictionTorqueNm;
         // Active ECU upshift crank synchronization: decelerate crank smoothly
         // toward target gear speed during the 42 ms cut so dog engagement has

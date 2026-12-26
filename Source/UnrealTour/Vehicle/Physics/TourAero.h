@@ -65,6 +65,24 @@ inline constexpr double DraftDecaySpeedScaleMin = 0.5;       // dimensionless, m
 inline constexpr double DraftDecaySpeedScaleMax = 2.5;       // dimensionless, maximum speed multiplier on decay length
 inline constexpr double DraftDownforceMinFactor = 0.2;       // dimensionless, minimum dirty-air downforce multiplier floor
 
+// [Real/Estimated] Porsche 911 GT3 R (992) swan-neck rear wing, pitch-sensitive front
+// splitter & 39/61 rear-engine FIA GT3 aerodynamic map:
+// CopFromFrontM = 2.519 * (1 - 0.360) = 1.6122 m -> CpBehindCgM = +0.0756 m behind
+// the 39/61 CG (1.5366 m from front axle) for positive weathervane stability at 200-260 km/h.
+namespace Porsche992Aero
+{
+    inline constexpr double CdA = 0.96;                      // m^2, wider 911 greenhouse + swan-neck wing drag [Real/Estimated]
+    inline constexpr double DownArea = 2.44;                 // m^2, ClA of 992 swan-neck wing & rear diffuser (L/D = 2.542) [Real/Estimated]
+    inline constexpr double FrontBalance = 0.360;            // dimensionless, 36/64 front/rear aero share (3.0% rearward of 39/61 CG) [Real/Estimated]
+    inline constexpr double RideHeightRefFrontM = 0.095;     // m, front splitter reference ride height [Estimated]
+    inline constexpr double RideHeightRefRearM = 0.100;      // m, rear diffuser reference ride height [Estimated]
+    inline constexpr double RideHeightSensitivity = 0.62;    // dimensionless, tighter 992 front-splitter ride-height sensitivity [Real/Estimated]
+    inline constexpr double PitchSensitivity = 0.42;         // dimensionless, braking nose-down shifts aero balance forward cleanly [Real/Estimated]
+    inline constexpr double StallRideHeightM = 0.017;        // m, 58.00 mm baked splitter remains stall-free down to 17 mm [Estimated]
+    inline constexpr double SideArea = 2.12;                 // m^2, taller 911 roofline & wide rear haunches [Real/Estimated]
+    inline constexpr double AeroCpBehindCgM = 0.09;          // m, nominal side-force CP behind CG [Estimated]
+}
+
 struct FAeroMapPoint
 {
     double HeightM = 0.;

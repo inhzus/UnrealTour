@@ -599,7 +599,12 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         Distance = 660;
         Camera->SetFieldOfView(80.f);
     }
-    if (!bMenuBlocking && !bInspect && (Live || bAutoDrive) && PC->WasInputKeyJustPressed(EKeys::V)) Chase.CycleView();
+    if (FTourChaseCamera::ShouldCycleViewOnInput(bMenuBlocking, bInspect, Live || bAutoDrive,
+            PC->WasInputKeyJustPressed(EKeys::V),
+            PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Left)))
+    {
+        Chase.CycleView();
+    }
     if (!bMenuBlocking && IsSpectatorSession() && RaceCars.Num() > 1)
     {
         if (PC->WasInputKeyJustPressed(EKeys::Tab) || PC->WasInputKeyJustPressed(EKeys::RightBracket)

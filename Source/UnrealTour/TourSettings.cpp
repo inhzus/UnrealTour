@@ -975,7 +975,7 @@ const TArray<FOptionDef>& Options()
         {ESettingId::BrakingAid, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Braking Aid"), TEXT("Brakes"), TEXT("BrakingAid"),
             TEXT("Corner braking guidance & intervention: Off, HUD Cue (braking prompt & suggested gear; B toggles), or Auto-Brake (HUD cue + proportional corner-entry braking).")},
         {ESettingId::CameraView, ECategory::Driving, EOptionKind::Choice, TEXT("Driving Camera"), TEXT("Camera"), TEXT("View"),
-            TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V while driving to cycle).")},
+            TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V or gamepad View while driving to cycle).")},
         {ESettingId::FovOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
             TEXT("Added to the dynamic chase/hood driving FOV in degrees."),
             -12.0, 18.0, 1.0, false, TEXT("DEG")},
@@ -1130,7 +1130,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::EscLevel: return TEXT("\u57FA\u4E8E\u7269\u7406\u5DEE\u52A8\u5236\u52A8\u7684\u8F66\u8EAB\u6A2A\u6446\u7A33\u5B9A\u63A7\u5236\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002FIA GT3 \u9ED8\u8BA4\u5173\u95ED\uFF0CSU7 Ultra \u9ED8\u8BA4\u5F31\u6863\u3002");
     case ESettingId::CountersteerAssist: return TEXT("\u624B\u67C4\u4E0E\u952E\u76D8\u7529\u5C3E\u53CD\u6253\u4FEE\u6B63\u8F85\u52A9\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002\u7EAF\u524D\u8F6E\u8F6C\u89D2\u4FEE\u6B63\uFF0C\u8FDE\u63A5\u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u9690\u85CF\u3002");
     case ESettingId::BrakingAid: return TEXT("\u5165\u5F2F\u5239\u8F66\u6307\u5F15\u4E0E\u4ECB\u5165\uFF1A\u5173\u3001HUD \u63D0\u793A\uFF08\u5165\u5F2F\u5239\u8F66\u70B9\u4E0E\u5EFA\u8BAE\u6321\u4F4D\uFF0CB \u952E\u53EF\u4E34\u65F6\u5F00\u5173\uFF09\u6216\u81EA\u52A8\u5239\u8F66\uFF08HUD \u63D0\u793A\u5E76\u53E0\u52A0\u6BD4\u4F8B\u5F0F\u5165\u5F2F\u8F85\u52A9\u5236\u52A8\uFF09\u3002");
-    case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u6216\u673A\u76D6\u89C6\u89D2\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u5207\u6362\uFF09\u3002");
+    case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u6216\u673A\u76D6\u89C6\u89D2\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u6216\u624B\u67C4 View \u952E\u5207\u6362\uFF09\u3002");
     case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "InputCoreTypes.h"
 #include "../Vehicle/TourVehicleTypes.h"
 
 namespace TourCircuit { struct FTourCircuitSurvey; }
@@ -50,16 +51,27 @@ struct FTourChaseCamera
         double MaxTopGroundZCm() const { return FMath::Max(RoofTopZCm, WingTopZCm) + 50.0; }
         double HoodGroundZCm() const { return HoodZCm + 50.0; }
 
+        // Named SU7 Ultra chase-camera calibration constants (actor-local cm; Item 234).
+        // SU7 Ultra rear overhang sits at RearBumperXCm = -250.0 cm (51.2 cm longer aft than Huracan GT3
+        // at -198.8 cm and 44.9 cm longer than 992 GT3 R at -205.1 cm) and roofline at 146.7 cm gnd
+        // (+26.7 cm taller than Huracan / +22.1 cm taller than 992). Pulling Close/Far arms back by
+        // +62/+55 cm and lifting +6/+8 cm matches GT3 bumper-to-lens gap, pitch (~-13.64 deg),
+        // horizon (~21.9%), car vertical height (~45.0%), and >= 8.0 deg over-roof sightline 1:1.
+        static constexpr double Su7CloseArmCm=640.0;    // cm behind CG (3.90 m bumper gap @ 0 km/h -> 3.80 m @ 240 km/h)
+        static constexpr double Su7CloseHeightCm=186.0; // cm above actor origin (Z_gnd = 2.36 m; +0.893 m over 1.467 m roof -> 8.20 deg over-roof)
+        static constexpr double Su7FarArmCm=730.0;      // cm behind CG (4.80 m bumper gap @ 0 km/h -> 4.66 m @ 240 km/h)
+        static constexpr double Su7FarHeightCm=224.0;   // cm above actor origin (Z_gnd = 2.74 m; +0.38 m over Close -> 10.16 deg over-roof)
+
         static FVehicleRig Su7Ultra()
         {
             FVehicleRig R;
             R.VehicleId=ETourVehicleId::Su7Ultra;
-            R.CloseArmCm=578.0;                  // 5.78 m @ 0 km/h -> 5.68 m @ 240 km/h
-            R.CloseHeightCm=180.0;               // Z_gnd = 2.30 m (+0.83 m over 1.467 m roof -> 8.5 deg over-roof)
+            R.CloseArmCm=Su7CloseArmCm;
+            R.CloseHeightCm=Su7CloseHeightCm;
             R.CloseSpeedPullInCm=10.0;
             R.CloseSpeedLiftCm=4.0;
-            R.FarArmCm=675.0;
-            R.FarHeightCm=216.0;                 // Z_gnd = 2.66 m (+36 cm over Close)
+            R.FarArmCm=Su7FarArmCm;
+            R.FarHeightCm=Su7FarHeightCm;
             R.FarSpeedPullInCm=14.0;
             R.FarSpeedLiftCm=5.0;
             R.HoodXCm=86.0;
@@ -232,8 +244,8 @@ struct FTourChaseCamera
     EView View=EView::Close;
     FTuning Tuning;
     FVehicleRig VehicleRig=FVehicleRig::Su7Ultra();
-    FVector Offset=FVector(-578.,0.,180.);
-    FRotator Aim=FRotator(-17.,0.,0.);
+    FVector Offset=FVector(-FVehicleRig::Su7CloseArmCm,0.,FVehicleRig::Su7CloseHeightCm);
+    FRotator Aim=FRotator(-13.64,0.,0.);
     double Fov=75.;
     FRotator BodyLean=FRotator::ZeroRotator;
     double BodyHeave=0.;
@@ -248,6 +260,17 @@ struct FTourChaseCamera
     void SetVehicle(ETourVehicleId InVehicleId);
     void CycleView();
     void Reset();
+    // In-game camera view cycle key bindings (keyboard V + Xbox View / PS Share / Switch Minus).
+    static bool IsCycleViewKey(const FKey& Key)
+    {
+        return Key==EKeys::V || Key==EKeys::Gamepad_Special_Left;
+    }
+    static bool ShouldCycleViewOnInput(bool bMenuBlocking, bool bInspect, bool bSessionActive,
+        bool bKeyboardCyclePressed, bool bGamepadCyclePressed)
+    {
+        return !bMenuBlocking && !bInspect && bSessionActive
+            && (bKeyboardCyclePressed || bGamepadCyclePressed);
+    }
     bool IsOrbiting() const
     {
         return View!=EView::Hood && (LastGlance!=FTourLookInput::EGlance::None ||

@@ -308,7 +308,7 @@ bool FTourLookChecks::RunTest(const FString&)
         Drag.MouseDelta={2000.,1000.};
         Tick(Drag);
         TestTrue(TEXT("Mouse wraps beyond 360 and clamps pitch"), FMath::IsNearlyEqual(Rig.Aim.Yaw,80.)
-            && Rig.Offset.Z>380. && Rig.Offset.Z<490.);
+            && Rig.Offset.Z>380. && Rig.Offset.Z<530.);
         const FVector High=Rig.Offset;
         Drag.MouseDelta=FVector2D::ZeroVector;
         Tick(Drag);
@@ -376,7 +376,7 @@ bool FTourChaseChecks::RunTest(const FString&)
     TestTrue(TEXT("Stationary and level after reset"),Rig.BodyLean.IsZero() && Rig.BodyHeave==0. && FMath::IsNearlyEqual(Rig.Fov,75.,1e-6));
     Rig.CycleView();
     Rig.Update(.1,FVector::ZeroVector,0,0,0.);
-    TestTrue(TEXT("Far view lengthens the boom"),Rig.Offset.X<-620. && Rig.Offset.X>-700.);
+    TestTrue(TEXT("Far view lengthens the boom"),Rig.Offset.X<-640. && Rig.Offset.X>-760.);
     Rig.CycleView();
     Rig.Update(.1,FVector::ZeroVector,0,0,0.);
     TestTrue(TEXT("Hood is forward"),Rig.Offset.X>0.);

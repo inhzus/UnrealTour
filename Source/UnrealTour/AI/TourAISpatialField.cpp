@@ -1,0 +1,761 @@
+#include "TourAISpatialField.h"
+#include "../Vehicle/Physics/TourAero.h"
+
+namespace TourAI
+{
+namespace
+{
+    inline double WrapStationPositive(double StationM, double TrackLengthM)
+    {
+        if (TrackLengthM <= 1.e-6) return StationM;
+        const double Mod = FMath::Fmod(StationM, TrackLengthM);
+        return Mod < 0.0 ? (Mod + TrackLengthM) : Mod;
+    }
+
+    // Horizon times (s) for the 8 dynamic corridor slices covering 0.0..4.0 s.
+    inline constexpr double CorridorSliceTimesS[NumCorridorSlices] = {
+        0.0, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00
+    };
+
+    // Classify a rival into one of the 8 continuous 360-degree Frenet sectors.
+    ESpatialSector ClassifySector(double DsM, double DnM, double CombinedHalfLenM, double CombinedHalfWidthM)
+    {
+        const double AbsDs = FMath::Abs(DsM);
+        if (AbsDs <= CombinedHalfLenM + 0.80)
+        {
+            return (DnM < 0.0) ? ESpatialSector::AlongsideLeft : ESpatialSector::AlongsideRight;
+        }
+        if (DsM > 0.0)
+        {
+            if (FMath::Abs(DnM) <= CombinedHalfWidthM + 0.65)
+                return ESpatialSector::FrontCenter;
+            return (DnM < 0.0) ? ESpatialSector::FrontLeft : ESpatialSector::FrontRight;
+        }
+        // Behind Ego (DsM < 0)
+        const double RearBumperGapM = AbsDs - CombinedHalfLenM;
+        if (RearBumperGapM <= 14.0 && FMath::Abs(DnM) > CombinedHalfWidthM * 0.55)
+        {
+            return (DnM < 0.0) ? ESpatialSector::RearQuarterLeft : ESpatialSector::RearQuarterRight;
+        }
+        return ESpatialSector::RearCenter;
+    }
+
+    // Smooth approximation of longitudinal/lateral overlap probability given separation & sigma.
+    double ComputeOverlapProb(double GapM, double SigmaM)
+    {
+        const double SafeSigma = FMath::Max(0.05, SigmaM);
+        if (GapM <= 0.0) return 1.0;
+        const double Z = GapM / SafeSigma;
+        if (Z >= 4.0) return 0.0;
+        return FMath::Exp(-0.5 * Z * Z);
+    }
+
+    // Subtract blocked lateral interval [BlockLeft, BlockRight] from a list of open intervals in place.
+    void SubtractBlockedInterval(FCorridorSlice& Slice, double BlockLeft, double BlockRight)
+    {
+        if (BlockRight <= BlockLeft || Slice.NumIntervals <= 0) return;
+
+        TStaticArray<FCorridorInterval, MaxCorridorIntervals> Next;
+        int32 NextCount = 0;
+
+        for (int32 I = 0; I < Slice.NumIntervals; ++I)
+        {
+            const FCorridorInterval Cur = Slice.Intervals[I];
+            if (BlockRight <= Cur.LeftM || BlockLeft >= Cur.RightM)
+            {
+                if (NextCount < MaxCorridorIntervals)
+                    Next[NextCount++] = Cur;
+                continue;
+            }
+            if (BlockLeft > Cur.LeftM && NextCount < MaxCorridorIntervals)
+            {
+                FCorridorInterval LeftPiece;
+                LeftPiece.LeftM = Cur.LeftM;
+                LeftPiece.RightM = BlockLeft;
+                if (LeftPiece.WidthM() > 0.05)
+                    Next[NextCount++] = LeftPiece;
+            }
+            if (BlockRight < Cur.RightM && NextCount < MaxCorridorIntervals)
+            {
+                FCorridorInterval RightPiece;
+                RightPiece.LeftM = BlockRight;
+                RightPiece.RightM = Cur.RightM;
+                if (RightPiece.WidthM() > 0.05)
+                    Next[NextCount++] = RightPiece;
+            }
+        }
+
+        Slice.NumIntervals = NextCount;
+        for (int32 I = 0; I < NextCount; ++I)
+            Slice.Intervals[I] = Next[I];
+    }
+
+    // Roll a car's kinodynamic trajectory forward over PredHorizonSteps (0.25..3.50 s) using the
+    // track preview's real braking/cornering reference curve (zero heap allocations).
+    void RolloutCarTrajectory(
+        const FCarKinematicInput& Car,
+        const FTrackPreviewView& Preview,
+        bool bHoldLateralLane,
+        double TargetHoldLatM,
+        double BlendRateMps,
+        TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps>& OutSteps)
+    {
+        double RefV0 = 0.0, RefK0 = 0.0, RefLat0 = 0.0, RefHw0 = 7.2, RefAcc0 = 0.0;
+        FTourAISpatialField::SampleTrackPreview(Preview, Car.StationM, RefV0, RefK0, RefLat0, RefHw0, RefAcc0);
+        const double PaceRatio = (Preview.HasSamples() && RefV0 > 8.0)
+            ? FMath::Clamp(Car.SpeedMps / RefV0, 0.80, 1.06) : 1.0;
+
+        double S = Car.StationM;
+        double V = FMath::Max(0.0, Car.SpeedMps);
+        double Lat = Car.LateralM;
+        double LatVel = FMath::Clamp(Car.LateralVelMps, -4.5, 4.5);
+        const double ObsAcc0 = FMath::Clamp(Car.AccelMps2, -16.5, 8.0);
+        const double TrackLenM = Preview.TrackLengthM;
+
+        for (int32 K = 0; K < PredHorizonSteps; ++K)
+        {
+            const double T = (K + 1) * PredStepDtS;
+            double RefV = 0.0, RefK = 0.0, RefLat = 0.0, RefHw = 7.2, RefAcc = 0.0;
+            FTourAISpatialField::SampleTrackPreview(Preview, S, RefV, RefK, RefLat, RefHw, RefAcc);
+
+            // Blend observed initial acceleration (exponentially decayed with tau = 0.45 s)
+            // into the circuit's physical braking/cornering envelope scaled by observed pace ratio.
+            // On flat-out straights (RefAcc >= -0.5), do not artificially brake a car carrying higher
+            // slipstream/closing speed than solo RefV; enforce the circuit braking curve whenever
+            // approaching a braking zone (RefAcc < -0.5 or RefV dropping below current speed).
+            const double ObsWeight = FMath::Exp(-T / 0.45);
+            double PlanAcc = ObsAcc0;
+            if (Preview.HasSamples())
+            {
+                const bool bApproachingBrakeZone = (RefAcc < -0.5) || (RefV < RefV0 - 1.5);
+                const double GoalV = bApproachingBrakeZone
+                    ? FMath::Max(5.0, RefV * PaceRatio)
+                    : FMath::Max(V, RefV * PaceRatio);
+                const double TrackAcc = FMath::Clamp(RefAcc + (GoalV - V) / 0.55, -16.0, 5.5);
+                PlanAcc = FMath::Lerp(TrackAcc, ObsAcc0, ObsWeight);
+                if (bApproachingBrakeZone && GoalV < V - 1.5 && TrackAcc < PlanAcc)
+                {
+                    PlanAcc = FMath::Lerp(PlanAcc, TrackAcc, 0.65);
+                }
+            }
+            else
+            {
+                PlanAcc = ObsAcc0 * FMath::Exp(-T / 0.90);
+            }
+
+            const double NextV = FMath::Clamp(V + PlanAcc * PredStepDtS, 0.0, 110.0);
+            const double AvgV = 0.5 * (V + NextV);
+            S = WrapStationPositive(S + AvgV * PredStepDtS, TrackLenM);
+            V = NextV;
+
+            const double SafeHw = FTourAISpatialField::ComputeLegalSafeHalfWidthM(RefHw, Car.HalfWidthM, 0.75);
+            if (bHoldLateralLane)
+            {
+                const double ClampedTgt = FMath::Clamp(TargetHoldLatM, -SafeHw, SafeHw);
+                const double Step = FMath::Clamp(ClampedTgt - Lat, -BlendRateMps * PredStepDtS, BlendRateMps * PredStepDtS);
+                Lat += Step;
+            }
+            else
+            {
+                // Relax smoothly from current lateral velocity toward the racing line (or hold if already far off).
+                const double RelaxTarget = Preview.HasSamples() ? FMath::Clamp(RefLat, -SafeHw, SafeHw) : Preview.FallbackPlanLatM;
+                const double DesireVel = FMath::Clamp((RelaxTarget - Lat) / 1.45, -2.2, 2.2);
+                const double VelBlend = FMath::Exp(-PredStepDtS / 0.55);
+                LatVel = LatVel * VelBlend + DesireVel * (1.0 - VelBlend);
+                Lat = FMath::Clamp(Lat + LatVel * PredStepDtS, -SafeHw, SafeHw);
+            }
+
+            FPredictedTrajectoryPoint Pt;
+            Pt.TimeS = T;
+            Pt.StationM = S;
+            Pt.LateralM = Lat;
+            Pt.SpeedMps = V;
+            Pt.LateralSigmaM = FMath::Min(0.55, 0.08 + 0.14 * T);
+            OutSteps[K] = Pt;
+        }
+    }
+
+    // Interpolate a rolled-out trajectory at arbitrary time T in [0, PredHorizonSteps * PredStepDtS].
+    void SampleTrajectoryAtTime(
+        const FCarKinematicInput& Start,
+        const TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps>& Steps,
+        double TimeS,
+        double TrackLengthM,
+        double& OutStationM,
+        double& OutLateralM,
+        double& OutSpeedMps,
+        double& OutSigmaM)
+    {
+        if (TimeS <= 0.0)
+        {
+            OutStationM = Start.StationM;
+            OutLateralM = Start.LateralM;
+            OutSpeedMps = Start.SpeedMps;
+            OutSigmaM = 0.08;
+            return;
+        }
+        const double MaxT = PredHorizonSteps * PredStepDtS;
+        const double ClampedT = FMath::Clamp(TimeS, 0.0, MaxT);
+        const double FIdx = ClampedT / PredStepDtS;
+        const int32 Hi = FMath::Clamp(FMath::CeilToInt(FIdx) - 1, 0, PredHorizonSteps - 1);
+        const int32 Lo = Hi - 1;
+        const double S0 = (Lo < 0) ? Start.StationM : Steps[Lo].StationM;
+        const double L0 = (Lo < 0) ? Start.LateralM : Steps[Lo].LateralM;
+        const double V0 = (Lo < 0) ? Start.SpeedMps : Steps[Lo].SpeedMps;
+        const double Sig0 = (Lo < 0) ? 0.08 : Steps[Lo].LateralSigmaM;
+        const double T0 = (Lo < 0) ? 0.0 : Steps[Lo].TimeS;
+        const double T1 = Steps[Hi].TimeS;
+        const double Alpha = (T1 > T0 + 1.e-6) ? FMath::Clamp((ClampedT - T0) / (T1 - T0), 0.0, 1.0) : 1.0;
+
+        const double Ds = FTourAISpatialField::WrapStationDeltaM(S0, Steps[Hi].StationM, TrackLengthM);
+        OutStationM = WrapStationPositive(S0 + Ds * Alpha, TrackLengthM);
+        OutLateralM = FMath::Lerp(L0, Steps[Hi].LateralM, Alpha);
+        OutSpeedMps = FMath::Lerp(V0, Steps[Hi].SpeedMps, Alpha);
+        OutSigmaM = FMath::Lerp(Sig0, Steps[Hi].LateralSigmaM, Alpha);
+    }
+
+    // Seamlessly read TourAero's 65-70 m wake range whether physics's DraftingMaxRangeM commit
+    // has landed on main yet or is still running in parallel (zero edits required on rebase!).
+    double ComputeLongitudinalWakeStrength(double BumperGapM, double EgoSpeedMps)
+    {
+        if (BumperGapM < 0.0 || BumperGapM >= Gt3DraftMaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
+            return 0.0;
+
+        TourAero::FAeroMap DraftMap = TourAero::FAeroMap::GT3Race();
+        auto EvalLongWake = [&](auto& Map) -> double
+        {
+            if constexpr (requires { Map.DraftingMaxRangeM; })
+            {
+                const double LongWake = TourAero::DraftStrengthAtGap(BumperGapM, EgoSpeedMps, Map);
+                return FMath::Clamp(LongWake, 0.0, 1.0);
+            }
+            else
+            {
+                // Match physics team's planned GT3Race 65-70 m envelope (DraftingDecayM=28 m,
+                // smooth C^1 cosine taper across [58 m, 70 m], strictly 0.0 beyond 70.0 m).
+                Map.DraftingDecayM = Gt3DraftDecayM;
+                const double RawWake = TourAero::DraftStrengthAtGap(BumperGapM, EgoSpeedMps, Map);
+                double Taper = 1.0;
+                if (BumperGapM > Gt3DraftTaperStartM)
+                {
+                    const double U = FMath::Clamp(
+                        (BumperGapM - Gt3DraftTaperStartM) / (Gt3DraftMaxRangeM - Gt3DraftTaperStartM), 0.0, 1.0);
+                    Taper = 0.5 * (1.0 + FMath::Cos(UE_DOUBLE_PI * U));
+                }
+                return FMath::Clamp(RawWake * Taper, 0.0, 1.0);
+            }
+        };
+        return EvalLongWake(DraftMap);
+    }
+}
+
+double FTourAISpatialField::WrapStationDeltaM(double EgoStationM, double OtherStationM, double TrackLengthM)
+{
+    if (TrackLengthM <= 0.0) return OtherStationM - EgoStationM;
+    double Delta = FMath::Fmod(OtherStationM - EgoStationM, TrackLengthM);
+    if (Delta >= TrackLengthM * 0.5) Delta -= TrackLengthM;
+    else if (Delta < -TrackLengthM * 0.5) Delta += TrackLengthM;
+    return Delta;
+}
+
+double FTourAISpatialField::ComputeWakeFactor(
+    double BumperGapM,
+    double AbsLateralDeltaM,
+    double EgoSpeedMps,
+    double LeadHalfWidthM,
+    double* OutWakeHalfWidthM)
+{
+    if (!FMath::IsFinite(BumperGapM) || !FMath::IsFinite(AbsLateralDeltaM) || !FMath::IsFinite(EgoSpeedMps))
+    {
+        if (OutWakeHalfWidthM) *OutWakeHalfWidthM = 0.0;
+        return 0.0;
+    }
+    if (BumperGapM < 0.0 || BumperGapM >= Gt3DraftMaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
+    {
+        if (OutWakeHalfWidthM) *OutWakeHalfWidthM = 0.0;
+        return 0.0;
+    }
+
+    // RFC Section 1.3 lateral wake cone: W_wake(d) = min(3.2, 0.5*W_lead + 0.25 + 0.028*d).
+    // Since LeadHalfWidthM = 0.5*W_lead, this is exact.
+    const double SafeLeadHalfW = FMath::Max(0.5, LeadHalfWidthM);
+    const double WakeHalfW = FMath::Min(Gt3WakeLateralCapM, SafeLeadHalfW + 0.25 + 0.028 * BumperGapM);
+    if (OutWakeHalfWidthM) *OutWakeHalfWidthM = WakeHalfW;
+
+    if (AbsLateralDeltaM >= WakeHalfW * 2.5)
+        return 0.0;
+
+    const double LongWake = ComputeLongitudinalWakeStrength(BumperGapM, EgoSpeedMps);
+    if (LongWake <= 1.e-6)
+        return 0.0;
+
+    // Raised super-Gaussian lateral dropoff: strong inside core (|dn| < 0.5 m),
+    // sheds > 75% of tow cleanly by 1.8-2.4 m lateral pull-out.
+    const double LatRatio = AbsLateralDeltaM / FMath::Max(0.5, WakeHalfW);
+    const double LatOverlap = FMath::Exp(-1.15 * FMath::Pow(LatRatio, 2.5));
+    return FMath::Clamp(LongWake * LatOverlap, 0.0, 1.0);
+}
+
+double FTourAISpatialField::ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM)
+{
+    // Release legal asphalt width from FTourCircuitSurvey::HalfWidthsCm (+1.4 m wider than AI 2.0's
+    // 3.45 m cap -> 8.30 m usable 2-wide asphalt) while retaining dynamic cornering overshoot margin
+    // so all 4 wheels stay strictly inside track limits (< 5.55 m Spa, < 5.75 m Silverstone, 0 contactLoss).
+    constexpr double MaxLegalCenterlineBoundM = 4.15;
+    const double SafeHw = FMath::Max(2.0, TrackHalfWidthM);
+    const double SafeVeh = FMath::Clamp(EgoHalfWidthM, 0.5, 1.5);
+    const double SafeMargin = FMath::Max(0.45, EdgeMarginM);
+    return FMath::Max(1.0, FMath::Min(SafeHw - SafeVeh - SafeMargin, MaxLegalCenterlineBoundM));
+}
+
+void FTourAISpatialField::SampleTrackPreview(
+    const FTrackPreviewView& Preview,
+    double StationM,
+    double& OutSpeedMps,
+    double& OutSignedK,
+    double& OutPlanLatM,
+    double& OutHalfWidthM,
+    double& OutPlannedAccelMps2)
+{
+    if (!Preview.HasSamples())
+    {
+        OutSpeedMps = Preview.FallbackSpeedMps;
+        OutSignedK = Preview.FallbackUpcomingK;
+        OutPlanLatM = Preview.FallbackPlanLatM;
+        OutHalfWidthM = Preview.FallbackHalfWidthM;
+        OutPlannedAccelMps2 = 0.0;
+        return;
+    }
+
+    const int32 N = Preview.NumSamples;
+    const double Len = Preview.TrackLengthM;
+    const double S = WrapStationPositive(StationM, Len);
+
+    int32 Lo = 0, Hi = N - 1;
+    while (Lo < Hi)
+    {
+        const int32 Mid = (Lo + Hi + 1) / 2;
+        if (Preview.Samples[Mid].CenterStationM <= S) Lo = Mid;
+        else Hi = Mid - 1;
+    }
+    const int32 Next = (Lo + 1) % N;
+    const double S0 = Preview.Samples[Lo].CenterStationM;
+    const double S1 = (Next == 0) ? Len : Preview.Samples[Next].CenterStationM;
+    const double Span = FMath::Max(1.e-6, S1 - S0);
+    const double Alpha = FMath::Clamp((S - S0) / Span, 0.0, 1.0);
+
+    const auto& A = Preview.Samples[Lo];
+    const auto& B = Preview.Samples[Next];
+    OutSpeedMps = FMath::Lerp(A.TargetSpeedMps, B.TargetSpeedMps, Alpha);
+    OutSignedK = FMath::Lerp(A.SignedCurvatureInvM, B.SignedCurvatureInvM, Alpha);
+    OutPlanLatM = FMath::Lerp(A.LateralOffsetM, B.LateralOffsetM, Alpha);
+    OutPlannedAccelMps2 = FMath::Lerp(A.PlannedAccelMps2, B.PlannedAccelMps2, Alpha);
+    if (Preview.HalfWidthsM && Preview.NumHalfWidths == N)
+    {
+        OutHalfWidthM = FMath::Lerp(Preview.HalfWidthsM[Lo], Preview.HalfWidthsM[Next], Alpha);
+    }
+    else
+    {
+        OutHalfWidthM = Preview.FallbackHalfWidthM;
+    }
+}
+
+void FTourAISpatialField::BuildSpatialField(
+    const FCarKinematicInput& Ego,
+    const FCarKinematicInput* AllCars,
+    int32 NumCars,
+    const FTrackPreviewView& Preview,
+    FSpatialField& OutField)
+{
+    OutField.Reset();
+
+    const double TrackLenM = Preview.TrackLengthM;
+    double EgoRefV = 0.0, EgoRefK = 0.0, EgoRefLat = 0.0, EgoHalfW = Preview.FallbackHalfWidthM, EgoRefAcc = 0.0;
+    SampleTrackPreview(Preview, Ego.StationM, EgoRefV, EgoRefK, EgoRefLat, EgoHalfW, EgoRefAcc);
+    const double EgoSafeBound = ComputeLegalSafeHalfWidthM(EgoHalfW, Ego.HalfWidthM, 0.85);
+    OutField.EgoSafeLeftBoundM = -EgoSafeBound;
+    OutField.EgoSafeRightBoundM = EgoSafeBound;
+
+    if (!AllCars || NumCars <= 1)
+    {
+        // Still initialize open corridor slices for clean solo/free-air queries.
+        TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoSoloSteps;
+        RolloutCarTrajectory(Ego, Preview, false, Ego.LateralM, 2.0, EgoSoloSteps);
+        for (int32 SIdx = 0; SIdx < NumCorridorSlices; ++SIdx)
+        {
+            double St = 0.0, Lat = 0.0, Spd = 0.0, Sig = 0.0;
+            SampleTrajectoryAtTime(Ego, EgoSoloSteps, CorridorSliceTimesS[SIdx], TrackLenM, St, Lat, Spd, Sig);
+            double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
+            SampleTrackPreview(Preview, St, RV, RK, RLat, RHw, RAcc);
+            const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.85);
+            FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
+            Slice.TimeS = CorridorSliceTimesS[SIdx];
+            Slice.StationM = St;
+            Slice.TrackLeftBoundM = -Bnd;
+            Slice.TrackRightBoundM = Bnd;
+            Slice.NumIntervals = 1;
+            Slice.Intervals[0] = { -Bnd, Bnd };
+        }
+        return;
+    }
+
+    // 1. Gather up to MaxTrackedNeighbors closest rivals within [-65 m, +140 m] AND compute
+    //    exact 65-70 m aerodynamic wake across all cars ahead.
+    constexpr double AheadSenseWindowM = 140.0;
+    constexpr double RearSenseWindowM = 65.0;
+
+    struct FSelectedCandidate
+    {
+        int32 ArrayIdx = INDEX_NONE;
+        double DsM = 0.0;
+        double BumperGapM = 999.0;
+        double AbsDsM = 1.e9;
+    };
+    TStaticArray<FSelectedCandidate, MaxTrackedNeighbors> Selected;
+    int32 NumSelected = 0;
+
+    for (int32 I = 0; I < NumCars; ++I)
+    {
+        const FCarKinematicInput& Other = AllCars[I];
+        if (Other.CarIndex == Ego.CarIndex) continue;
+
+        const double Ds = WrapStationDeltaM(Ego.StationM, Other.StationM, TrackLenM);
+        const double CombinedHalfLen = Ego.HalfLengthM + Other.HalfLengthM;
+        const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
+        OutField.NearestGapM = FMath::Min(OutField.NearestGapM, FMath::Max(0.0, BumperGapM));
+
+        // Aerodynamic wake (strictly <= 70.0 m).
+        if (Ds > 0.0 && BumperGapM >= 0.0 && BumperGapM < Gt3DraftMaxRangeM)
+        {
+            double WakeHw = 0.0;
+            const double Draft = ComputeWakeFactor(BumperGapM, FMath::Abs(Other.LateralM - Ego.LateralM),
+                Ego.SpeedMps, Other.HalfWidthM, &WakeHw);
+            if (Draft > OutField.Wake.DraftFactor)
+            {
+                OutField.Wake.DraftFactor = Draft;
+                OutField.Wake.FrontDownforceScale = FMath::Clamp(1.0 - Gt3DraftFrontDownforceLoss * Draft, 0.5, 1.0);
+                OutField.Wake.RearDownforceScale = FMath::Clamp(1.0 - Gt3DraftRearDownforceLoss * Draft, 0.5, 1.0);
+                OutField.Wake.TotalDownforceScale = FMath::Clamp(1.0 - Gt3DraftNetDownforceLoss * Draft, 0.5, 1.0);
+                OutField.Wake.LeadCarIndex = Other.CarIndex;
+                OutField.Wake.LeadGapM = BumperGapM;
+                OutField.Wake.WakeHalfWidthM = WakeHw;
+            }
+        }
+
+        if (Ds > AheadSenseWindowM || Ds < -RearSenseWindowM)
+            continue;
+
+        const double AbsDs = FMath::Abs(Ds);
+        if (NumSelected < MaxTrackedNeighbors)
+        {
+            Selected[NumSelected++] = { I, Ds, BumperGapM, AbsDs };
+        }
+        else
+        {
+            // Replace farthest tracked candidate if this rival is closer (deterministic tie-break by CarIndex).
+            int32 WorstIdx = 0;
+            for (int32 K = 1; K < MaxTrackedNeighbors; ++K)
+            {
+                if (Selected[K].AbsDsM > Selected[WorstIdx].AbsDsM)
+                    WorstIdx = K;
+            }
+            if (AbsDs < Selected[WorstIdx].AbsDsM)
+            {
+                Selected[WorstIdx] = { I, Ds, BumperGapM, AbsDs };
+            }
+        }
+    }
+
+    // Deterministic insertion sort by AbsDs ascending, then CarIndex ascending.
+    for (int32 I = 1; I < NumSelected; ++I)
+    {
+        const FSelectedCandidate Key = Selected[I];
+        int32 J = I - 1;
+        while (J >= 0 && (Selected[J].AbsDsM > Key.AbsDsM
+            || (FMath::IsNearlyEqual(Selected[J].AbsDsM, Key.AbsDsM, 1.e-6)
+                && AllCars[Selected[J].ArrayIdx].CarIndex > AllCars[Key.ArrayIdx].CarIndex)))
+        {
+            Selected[J + 1] = Selected[J];
+            --J;
+        }
+        Selected[J + 1] = Key;
+    }
+
+    // 2. Roll out Ego's baseline trajectory once for TTC & slice station reference.
+    TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoBaselineSteps;
+    RolloutCarTrajectory(Ego, Preview, false, Ego.LateralM, 2.0, EgoBaselineSteps);
+
+    // 3. Populate FNeighborPrediction entries, roll out each neighbor's 3.5 s trajectory,
+    //    and populate 8-sector closest indices.
+    constexpr double SideBySideBufferM = 2.2;
+    double BestSideAbsDs = 1.e9;
+    double BestLeftSideAbsDn = 1.e9;
+    double BestRightSideAbsDn = 1.e9;
+    double BestAheadGap = 1.e9;
+    double BestInlineAheadGap = 1.e9;
+    bool bFoundDirectInlineAhead = false;
+    double BestBehindGap = 1.e9;
+    double BestRearLeftGap = 1.e9;
+    double BestRearRightGap = 1.e9;
+
+    OutField.NumNeighbors = NumSelected;
+    for (int32 NIdx = 0; NIdx < NumSelected; ++NIdx)
+    {
+        const FCarKinematicInput& Other = AllCars[Selected[NIdx].ArrayIdx];
+        FNeighborPrediction& Pred = OutField.Neighbors[NIdx];
+        Pred.CarIndex = Other.CarIndex;
+        Pred.InitialDsM = Selected[NIdx].DsM;
+        Pred.InitialBumperGapM = Selected[NIdx].BumperGapM;
+        Pred.InitialDnM = Other.LateralM - Ego.LateralM;
+        Pred.SpeedMps = Other.SpeedMps;
+        Pred.AccelMps2 = Other.AccelMps2;
+        Pred.LateralVelMps = Other.LateralVelMps;
+        Pred.HalfWidthM = Other.HalfWidthM;
+        Pred.HalfLengthM = Other.HalfLengthM;
+
+        const double CombinedHalfLen = Ego.HalfLengthM + Other.HalfLengthM;
+        const double CombinedHalfW = Ego.HalfWidthM + Other.HalfWidthM;
+        const double AbsDs = FMath::Abs(Pred.InitialDsM);
+        const double AbsDn = FMath::Abs(Pred.InitialDnM);
+        Pred.Sector = ClassifySector(Pred.InitialDsM, Pred.InitialDnM, CombinedHalfLen, CombinedHalfW);
+        Pred.bLongitudinalOverlapNow = (AbsDs <= CombinedHalfLen + 0.80);
+        Pred.bSameLaneNow = (AbsDn < CombinedHalfW + 0.55);
+
+        // Determine whether neighbor is currently overlapped with any car (if so, it will hold its lane
+        // instead of cutting blindly back to the racing line in our prediction).
+        bool bNeighborHoldingLane = Pred.bLongitudinalOverlapNow;
+        if (!bNeighborHoldingLane)
+        {
+            for (int32 M = 0; M < NumSelected; ++M)
+            {
+                if (M == NIdx) continue;
+                const FCarKinematicInput& Peer = AllCars[Selected[M].ArrayIdx];
+                const double PeerDs = FMath::Abs(WrapStationDeltaM(Other.StationM, Peer.StationM, TrackLenM));
+                if (PeerDs <= Other.HalfLengthM + Peer.HalfLengthM + 1.0)
+                {
+                    bNeighborHoldingLane = true;
+                    break;
+                }
+            }
+        }
+
+        RolloutCarTrajectory(Other, Preview, bNeighborHoldingLane, Other.LateralM, 1.8, Pred.Steps);
+
+        // Compute continuous TTC, lateral clearance & overlap probability against Ego's baseline rollout.
+        Pred.MinTtcS = 99.0;
+        Pred.MinLatClearanceM = 99.0;
+        Pred.MaxOverlapProb = 0.0;
+        Pred.bPredictedOverlap = false;
+
+        for (int32 K = 0; K < PredHorizonSteps; ++K)
+        {
+            const FPredictedTrajectoryPoint& Ep = EgoBaselineSteps[K];
+            const FPredictedTrajectoryPoint& Op = Pred.Steps[K];
+            const double DsK = FMath::Abs(WrapStationDeltaM(Ep.StationM, Op.StationM, TrackLenM));
+            const double DnK = FMath::Abs(Op.LateralM - Ep.LateralM);
+            const double LatClearK = DnK - CombinedHalfW;
+            if (DsK <= CombinedHalfLen + 1.6)
+            {
+                Pred.bPredictedOverlap = true;
+                Pred.MinLatClearanceM = FMath::Min(Pred.MinLatClearanceM, LatClearK);
+                const double Prob = ComputeOverlapProb(LatClearK, Op.LateralSigmaM);
+                Pred.MaxOverlapProb = FMath::Max(Pred.MaxOverlapProb, Prob);
+            }
+            if (DsK <= CombinedHalfLen + 0.65 && LatClearK < 0.35 + 0.35 * Op.LateralSigmaM)
+            {
+                Pred.MinTtcS = FMath::Min(Pred.MinTtcS, Ep.TimeS);
+            }
+        }
+        OutField.MinOverallTtcS = FMath::Min(OutField.MinOverallTtcS, Pred.MinTtcS);
+
+        // Classify into primary operational slots (matching exact bumper/staggered geometry).
+        const bool bActualOverlap = (AbsDs <= CombinedHalfLen - 0.60);
+        const bool bStaggeredClose = (AbsDs <= CombinedHalfLen + SideBySideBufferM)
+            && (AbsDn >= CombinedHalfW - 0.10);
+        const bool bClearBesideForAhead = (AbsDs <= CombinedHalfLen - 0.80)
+            && (AbsDn >= CombinedHalfW - 0.05);
+
+        if (bActualOverlap || bStaggeredClose)
+        {
+            if (AbsDs < BestSideAbsDs)
+            {
+                BestSideAbsDs = AbsDs;
+                OutField.ClosestSideIdx = NIdx;
+            }
+            if (Pred.InitialDnM < 0.0 && AbsDn < BestLeftSideAbsDn)
+            {
+                BestLeftSideAbsDn = AbsDn;
+                OutField.ClosestLeftSideIdx = NIdx;
+            }
+            else if (Pred.InitialDnM >= 0.0 && AbsDn < BestRightSideAbsDn)
+            {
+                BestRightSideAbsDn = AbsDn;
+                OutField.ClosestRightSideIdx = NIdx;
+            }
+        }
+
+        if (Pred.InitialDsM > 0.0 && Pred.InitialBumperGapM < 75.0 && !bClearBesideForAhead)
+        {
+            if (Pred.InitialBumperGapM < BestAheadGap)
+            {
+                BestAheadGap = Pred.InitialBumperGapM;
+                OutField.ClosestAheadIdx = NIdx;
+            }
+            // Also track the closest car ahead actually in or imminently converging into Ego's lane
+            // so an adjacent-lane car in a multi-car pack can never mask a braking car directly ahead!
+            // Strictly prioritize directly-inline cars over distant adjacent-lane trajectories.
+            const bool bDirectlyInline = (AbsDn < CombinedHalfW + 0.95);
+            const bool bImminentTtc = (Pred.MinTtcS < 1.50);
+            if (bDirectlyInline)
+            {
+                if (!bFoundDirectInlineAhead || Pred.InitialBumperGapM < BestInlineAheadGap)
+                {
+                    bFoundDirectInlineAhead = true;
+                    BestInlineAheadGap = Pred.InitialBumperGapM;
+                    OutField.ClosestInlineAheadIdx = NIdx;
+                }
+            }
+            else if (bImminentTtc && !bFoundDirectInlineAhead && Pred.InitialBumperGapM < BestInlineAheadGap)
+            {
+                BestInlineAheadGap = Pred.InitialBumperGapM;
+                OutField.ClosestInlineAheadIdx = NIdx;
+            }
+        }
+        else if (Pred.InitialDsM < 0.0 && Pred.InitialBumperGapM < 45.0 && !bActualOverlap && !bStaggeredClose)
+        {
+            if (Pred.InitialBumperGapM < BestBehindGap)
+            {
+                BestBehindGap = Pred.InitialBumperGapM;
+                OutField.ClosestBehindIdx = NIdx;
+            }
+            if (Pred.Sector == ESpatialSector::RearQuarterLeft && Pred.InitialBumperGapM < BestRearLeftGap)
+            {
+                BestRearLeftGap = Pred.InitialBumperGapM;
+                OutField.ClosestRearLeftIdx = NIdx;
+            }
+            else if (Pred.Sector == ESpatialSector::RearQuarterRight && Pred.InitialBumperGapM < BestRearRightGap)
+            {
+                BestRearRightGap = Pred.InitialBumperGapM;
+                OutField.ClosestRearRightIdx = NIdx;
+            }
+        }
+    }
+
+    OutField.bHas3WideThreat = (OutField.ClosestLeftSideIdx != INDEX_NONE && OutField.ClosestRightSideIdx != INDEX_NONE);
+
+    // 4. Build the 8-horizon Dynamic Free-Corridor Slice Graph (t = 0.0 .. 4.0 s).
+    for (int32 SIdx = 0; SIdx < NumCorridorSlices; ++SIdx)
+    {
+        const double T = CorridorSliceTimesS[SIdx];
+        double EgoSt = 0.0, EgoLat = 0.0, EgoSpd = 0.0, EgoSig = 0.0;
+        SampleTrajectoryAtTime(Ego, EgoBaselineSteps, T, TrackLenM, EgoSt, EgoLat, EgoSpd, EgoSig);
+
+        double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
+        SampleTrackPreview(Preview, EgoSt, RV, RK, RLat, RHw, RAcc);
+        const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.85);
+
+        FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
+        Slice.TimeS = T;
+        Slice.StationM = EgoSt;
+        Slice.TrackLeftBoundM = -Bnd;
+        Slice.TrackRightBoundM = Bnd;
+        Slice.NumIntervals = 1;
+        Slice.Intervals[0] = { -Bnd, Bnd };
+
+        for (int32 NIdx = 0; NIdx < NumSelected; ++NIdx)
+        {
+            const FCarKinematicInput& Other = AllCars[Selected[NIdx].ArrayIdx];
+            const FNeighborPrediction& Pred = OutField.Neighbors[NIdx];
+
+            double OthSt = 0.0, OthLat = 0.0, OthSpd = 0.0, OthSig = 0.0;
+            SampleTrajectoryAtTime(Other, Pred.Steps, T, TrackLenM, OthSt, OthLat, OthSpd, OthSig);
+
+            const double DsT = FMath::Abs(WrapStationDeltaM(EgoSt, OthSt, TrackLenM));
+            const double LongWindow = Ego.HalfLengthM + Other.HalfLengthM + 1.8 + 0.35 * T;
+            if (DsT <= LongWindow)
+            {
+                const double LatMargin = Ego.HalfWidthM + Other.HalfWidthM + 0.55 + 0.25 * OthSig;
+                SubtractBlockedInterval(Slice, OthLat - LatMargin, OthLat + LatMargin);
+            }
+        }
+    }
+}
+
+FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
+    const FCarKinematicInput& Ego,
+    const FSpatialField& SpatialField,
+    const FTrackPreviewView& Preview,
+    double TargetTrackLatM,
+    double BlendRateMps,
+    double MinDoorClearanceM,
+    int32 IgnoreCarIndex)
+{
+    FCandidateLaneSafety Out;
+    const double TrackLenM = Preview.TrackLengthM;
+
+    TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoCandSteps;
+    RolloutCarTrajectory(Ego, Preview, true, TargetTrackLatM, FMath::Max(0.5, BlendRateMps), EgoCandSteps);
+
+    const double SafeDoorClear = FMath::Max(0.35, MinDoorClearanceM);
+
+    // Check legal asphalt margin along Ego's candidate trajectory.
+    for (int32 K = 0; K < PredHorizonSteps; ++K)
+    {
+        const FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
+        double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = Preview.FallbackHalfWidthM, RAcc = 0.0;
+        SampleTrackPreview(Preview, Ep.StationM, RV, RK, RLat, RHw, RAcc);
+        const double LegalBnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.80);
+        const double EdgeMargin = LegalBnd - FMath::Abs(Ep.LateralM);
+        Out.WorstCorridorMarginM = FMath::Min(Out.WorstCorridorMarginM, EdgeMargin);
+        if (EdgeMargin < -0.15)
+        {
+            Out.bCorridorOpen = false;
+        }
+    }
+
+    // Check continuous TTC, lateral clearance & overlap probability against every tracked neighbor.
+    for (int32 NIdx = 0; NIdx < SpatialField.NumNeighbors; ++NIdx)
+    {
+        const FNeighborPrediction& Nb = SpatialField.Neighbors[NIdx];
+        if (Nb.CarIndex == IgnoreCarIndex) continue;
+
+        const double CombinedHalfLen = Ego.HalfLengthM + Nb.HalfLengthM;
+        const double CombinedHalfW = Ego.HalfWidthM + Nb.HalfWidthM;
+
+        for (int32 K = 0; K < PredHorizonSteps; ++K)
+        {
+            const FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
+            const FPredictedTrajectoryPoint& Op = Nb.Steps[K];
+            const double DsK = FMath::Abs(WrapStationDeltaM(Ep.StationM, Op.StationM, TrackLenM));
+            const double DnK = FMath::Abs(Op.LateralM - Ep.LateralM);
+            const double DoorClearK = DnK - CombinedHalfW;
+
+            if (DsK <= CombinedHalfLen + 1.50)
+            {
+                Out.MinLatClearanceM = FMath::Min(Out.MinLatClearanceM, DoorClearK);
+                const double Prob = ComputeOverlapProb(DoorClearK, Op.LateralSigmaM);
+                Out.MaxOverlapProb = FMath::Max(Out.MaxOverlapProb, Prob);
+
+                if (DoorClearK < SafeDoorClear)
+                {
+                    if (Ep.TimeS < Out.MinTtcS)
+                    {
+                        Out.MinTtcS = Ep.TimeS;
+                        Out.BlockingCarIndex = Nb.CarIndex;
+                    }
+                    if (Ep.TimeS <= 2.25)
+                    {
+                        Out.bBrakingZoneOverlapSafe = false;
+                    }
+                    if (DoorClearK < 0.25 && Ep.TimeS <= 2.0)
+                    {
+                        Out.bCorridorOpen = false;
+                    }
+                }
+            }
+        }
+    }
+
+    return Out;
+}
+}

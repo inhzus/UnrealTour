@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AI/TourAIRacecraftTypes.h"
 #include "Menu/TourMenuModel.h"
 #include "TourRacingDriver.h"
 #include "TourRoute.h"
@@ -113,6 +114,7 @@ namespace TourRace
         TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0);
 
     // Per-car persistent hysteresis memory preventing passing-lane and defense oscillation.
+    // Fixed-capacity POD (zero heap allocations per tick).
     struct FRacecraftMemory
     {
         int32 ChosenPassSign = 0; // -1 = left, +1 = right, 0 = none
@@ -121,25 +123,32 @@ namespace TourRace
         double DefendHoldTimerS = 0.0;
         double DefendShiftM = 0.0;
         double LastDesiredOffsetM = 0.0;
+        int32 DefendMovesUsedThisStraight = 0;
+        double PrevEgoLateralM = 0.0;
+        double EgoLateralVelMps = 0.0;
+        bool bHasPrevEgoLat = false;
+        uint32 TickCounter = 0;
+        TStaticArray<TourAI::FTrackedRivalMotion, 16> RivalMotion;
     };
 
     struct FRacecraftDecision
     {
         ERacecraftState State = ERacecraftState::FreeAir;
+        TourAI::EManeuverType Maneuver = TourAI::EManeuverType::Clear;
         TourDrive::FRacecraftInput DriverInput;
         int32 PrimaryOpponentIndex = INDEX_NONE;
         double NearestGapM = 999.0;
-        double AeroDraft = 0.0; // Normalized slipstream wake [0..1] forwarded to TourAero
+        double MinTtcS = 99.0;
+        double AeroDraft = 0.0; // Normalized slipstream wake [0..1] forwarded to TourAero (strictly 0 beyond 70 m)
         bool bSideBySide = false;
     };
 
     // Wrap signed longitudinal separation (Other - Ego) onto [-TrackLengthM/2, +TrackLengthM/2).
     double WrapStationDeltaM(double EgoStationM, double OtherStationM, double TrackLengthM);
 
-    // Pure-C++ multi-car perception & racecraft solver.
-    // Evaluates nearby cars in track coordinates, picks inside/outside passing or
-    // defensive lanes using personality bias and available track width, enforces
-    // side-by-side "leave room", and computes safe anti-rear-end longitudinal caps.
+    // Pure-C++ multi-car perception & racecraft solver backed by TourAI::FTourAISpatialField.
+    // Evaluates 360-degree dynamic occupancy, 2-4 s kinodynamic trajectory prediction, continuous TTC,
+    // free corridor slices, realistic 65-70 m GT3 wake cone, and FIA-compliant overtaking/defending.
     FRacecraftDecision EvaluateRacecraft(
         const FCarTrackState& Ego,
         const TArray<FCarTrackState>& AllCars,
@@ -149,7 +158,8 @@ namespace TourRace
         double UpcomingSignedCurvatureInvM,
         const TourDrive::FAIPersonalityProfile& Personality,
         double Dt,
-        FRacecraftMemory& InOutMemory);
+        FRacecraftMemory& InOutMemory,
+        const TourAI::FTrackPreviewView* TrackPreview = nullptr);
 
     // Live telemetry accumulator comparing personality signatures and racecraft events.
     struct FCarTelemetryStats

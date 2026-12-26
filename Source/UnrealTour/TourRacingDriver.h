@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AI/TourAIRacecraftTypes.h"
 #include "TourRoute.h"
 #include "TourStartSequence.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
@@ -178,6 +179,10 @@ struct FRacecraftInput
 {
     // Desired lateral offset from optimal racing line (m, + = right).
     double LateralOffsetM = 0.0;
+    // Desired lateral coordinate directly from track centerline (m, + = right).
+    // When bUseTrackCenterlineLat is true, FRacingDriver slews in track-centerline coordinates
+    // so turn-in swings of the optimal racing line never induce lag or door-drift during 2-wide battles.
+    double TargetTrackLateralM = 0.0;
     // Lateral offset slew rate (m/s).
     double BlendRateMps = 2.5;
     // Optional longitudinal safety speed cap (m/s; 0 = uncapped).
@@ -192,6 +197,8 @@ struct FRacecraftInput
     uint8 State = 0;
     // True when following a longitudinal lead car whose LeadAccelMps2 is valid.
     bool bHasLongitudinalLead = false;
+    // True when TargetTrackLateralM should be tracked directly in centerline coordinates.
+    bool bUseTrackCenterlineLat = false;
     // True when actively running a passing/defending/side-by-side offset.
     bool bActive = false;
 };
@@ -287,6 +294,10 @@ struct FRacingDriver
     double SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const;
     double SamplePlannedLateralOffsetM(int32 EdgeIndex) const;
     double SampleHalfWidthM(int32 EdgeIndex) const;
+    // Build a zero-allocation non-owning preview view over the solved racing line & road widths
+    // for TourAI::FTourAISpatialField 2-4 s kinodynamic trajectory prediction.
+    TourAI::FTrackPreviewView BuildTrackPreviewView(double TrackLengthM, double FallbackHalfWidthM,
+        double FallbackPlanLatM, double FallbackUpcomingK, double FallbackSpeedMps) const;
 
     // Straight-line pre-downshift advisory (-1 downshift, 0 none) for sequential GT3 gearboxes.
     // Triggers only during heavy low-lat-G straight braking when planned corner target speed
@@ -311,6 +322,8 @@ private:
     TArray<double> CenterHalfWidthsM;
     double TargetLateralOffsetM = 0.;
     double CurrentLateralOffsetM = 0.;
+    double CurrentTrackLateralM = 0.;
+    bool bTrackingCenterlineLat = false;
     double LateralOffsetBlendRateMps = 2.5;
     FRacecraftInput ActiveRacecraft;
     double FilteredSteerRad = 0.;

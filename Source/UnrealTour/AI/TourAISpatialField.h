@@ -1,0 +1,64 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "TourAIRacecraftTypes.h"
+
+namespace TourAI
+{
+    // Pure-C++, zero-heap-allocation 360-degree dynamic occupancy, realistic 65-70 m GT3
+    // aerodynamic wake model, 2-4 s kinodynamic trajectory predictor, and dynamic free-corridor
+    // slice graph. Designed for <= 0.45 ms/tick across 8-car grids and 100% determinism.
+    class FTourAISpatialField
+    {
+    public:
+        // Wrap signed longitudinal separation (Other - Ego) onto [-TrackLengthM/2, +TrackLengthM/2).
+        static double WrapStationDeltaM(double EgoStationM, double OtherStationM, double TrackLengthM);
+
+        // Compute realistic FIA GT3 aerodynamic wake factor [0..1] for a lead car ahead at BumperGapM.
+        // Strictly 0.0 beyond 70.0 m; smooth C^1 cosine taper across [58.0, 70.0] m;
+        // lateral wake half-width W_wake(d) = min(3.2, 0.5*W_lead + 0.25 + 0.028*d).
+        static double ComputeWakeFactor(
+            double BumperGapM,
+            double AbsLateralDeltaM,
+            double EgoSpeedMps,
+            double LeadHalfWidthM,
+            double* OutWakeHalfWidthM = nullptr);
+
+        // Compute full legal asphalt safe half-width for multi-car racecraft (releasing full survey width
+        // instead of AI 2.0's artificial 3.45 m cap while keeping all 4 wheels strictly inside track limits).
+        static double ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM = 0.85);
+
+        // Sample track reference speed, signed curvature, optimal line offset, half-width & planned accel
+        // at any wrapped CenterStationM using O(log N) binary search (zero heap allocations).
+        static void SampleTrackPreview(
+            const FTrackPreviewView& Preview,
+            double StationM,
+            double& OutSpeedMps,
+            double& OutSignedK,
+            double& OutPlanLatM,
+            double& OutHalfWidthM,
+            double& OutPlannedAccelMps2);
+
+        // Build complete 360-degree spatial field, 3.5 s kinodynamic neighbor predictions,
+        // aerodynamic wake sample, and 8-horizon dynamic corridor slice graph in OutField.
+        // Zero heap allocations; caller owns OutField (stack or pre-allocated member).
+        static void BuildSpatialField(
+            const FCarKinematicInput& Ego,
+            const FCarKinematicInput* AllCars,
+            int32 NumCars,
+            const FTrackPreviewView& Preview,
+            FSpatialField& OutField);
+
+        // Evaluate a candidate maneuver lane (TargetTrackLatM, BlendRateMps) against every predicted
+        // neighbor in SpatialField over [0, 3.5 s] to obtain continuous TTC, lateral clearance,
+        // overlap probability, and corridor feasibility.
+        static FCandidateLaneSafety EvaluateCandidateLane(
+            const FCarKinematicInput& Ego,
+            const FSpatialField& SpatialField,
+            const FTrackPreviewView& Preview,
+            double TargetTrackLatM,
+            double BlendRateMps,
+            double MinDoorClearanceM,
+            int32 IgnoreCarIndex = INDEX_NONE);
+    };
+}

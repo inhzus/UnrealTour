@@ -315,9 +315,16 @@ void ATourDriver::UpdateRaceSession(float Dt)
             const double KFar = Car->Racer->SampleSignedCurvatureAhead(Edge, 125.);
             if (FMath::Abs(KFar) > FMath::Abs(UpcomingK)) UpcomingK = KFar;
         }
+        if (CarTrackStates[I].SpeedMps > 58.0)
+        {
+            const double KFast = Car->Racer->SampleSignedCurvatureAhead(Edge, 165.);
+            if (FMath::Abs(KFast) > FMath::Abs(UpcomingK)) UpcomingK = KFast;
+        }
+        const TourAI::FTrackPreviewView Preview = Car->Racer->BuildTrackPreviewView(
+            TrackLengthM, HalfWM, PlanLatM, UpcomingK, CarTrackStates[I].SpeedMps);
         const TourRace::FRacecraftDecision Decision = TourRace::EvaluateRacecraft(
             CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
-            Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory);
+            Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview);
         Car->Racer->SetRacecraftInput(Decision.DriverInput);
         Car->CurrentRacecraftState = Decision.State;
         CarTrackStates[I].RacecraftState = Decision.State;

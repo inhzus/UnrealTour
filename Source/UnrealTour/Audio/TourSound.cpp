@@ -43,7 +43,7 @@ FVoice::FVoice(float SampleRate)
 
     Mixer.Init(Rate);
     OneShotPool.Init(Rate);
-    ScrapePool.Init(Rate);
+    ScrapePool.Init(Rate, &Bank.Get());
     StartToneVoice.Init(Rate);
 
     // Offset initial loop phases slightly so layers never align mechanically.
@@ -183,13 +183,13 @@ void FVoice::IngestImpactEvents(const FFrame& Target)
         if (Ev.EventId > LastConsumedImpactId && Ev.EventId != 0u)
         {
             LastConsumedImpactId = Ev.EventId;
-            // Stage 1: procedural impact via Unified Dual-Anchor Spatializer; Stage 3 populates
-            // ESampleGroup::Impact* to seamlessly activate Hybrid WAV + sub-thump layering!
+            // Stage 3: Multi-variation WAV-layered + velocity-scaled sub-thump impact via Unified Dual-Anchor Spatializer.
             ESampleGroup Group = ESampleGroup::ImpactCarToCar;
             if (Ev.Material == EImpactMaterial::HardBarrier) Group = ESampleGroup::ImpactHardBarrier;
+            else if (Ev.Material == EImpactMaterial::ConcreteWall) Group = ESampleGroup::ImpactConcreteWall;
             else if (Ev.Material == EImpactMaterial::TyreBarrier) Group = ESampleGroup::ImpactTyreBarrier;
             const FSample* OptionalWav = Bank->PickGroupSample(Group, GroupCursors[static_cast<int32>(Group)]);
-            OneShotPool.TriggerImpact(Ev, State.Hood, State.Far, Rng, OptionalWav);
+            OneShotPool.TriggerImpact(Ev, State.Hood, State.Far, Rng, OptionalWav, 1.05f);
         }
     }
 }
@@ -203,8 +203,10 @@ void FVoice::IngestPropImpactEvents(const FFrame& Target)
         if (Ev.EventId > LastConsumedPropImpactId && Ev.EventId != 0u)
         {
             LastConsumedPropImpactId = Ev.EventId;
-            const FSample* OptionalWav = Bank->PickGroupSample(ESampleGroup::PropCone,
-                GroupCursors[static_cast<int32>(ESampleGroup::PropCone)]);
+            const ESampleGroup Group = (Ev.Material == EPropMaterial::MarkerBoard)
+                ? ESampleGroup::PropMarkerBoard
+                : ESampleGroup::PropCone;
+            const FSample* OptionalWav = Bank->PickGroupSample(Group, GroupCursors[static_cast<int32>(Group)]);
             OneShotPool.TriggerPropImpact(Ev, State.Hood, State.Far, Rng, OptionalWav);
         }
     }
@@ -325,7 +327,30 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
     }
 
     // 4-Channel Continuous Contact Scrape Pool -> ImpactsAndScrapes + ReverbSend.
-    ScrapePool.RenderSubBlock(Target.ScrapeContacts, State.Hood, State.Far,
+    // Sync UnderbodyFloorSkid channel automatically from Ledger.Floor.Z (Wheel.FloorBottomingForceN)
+    // whenever not explicitly overridden by ScrapeContacts[UnderbodyFloorSkid].
+    FScrapeContactState EffectiveScrapes[MaxScrapeChannels];
+    for (int32 C = 0; C < MaxScrapeChannels; ++C) EffectiveScrapes[C] = Target.ScrapeContacts[C];
+    {
+        constexpr int32 FloorIdx = static_cast<int32>(EScrapeChannel::UnderbodyFloorSkid);
+        if (!EffectiveScrapes[FloorIdx].bActive && Target.Wheel.bValid &&
+            FMath::IsFinite(Target.Wheel.FloorBottomingForceN) && Target.Wheel.FloorBottomingForceN > 350.f)
+        {
+            const float SpeedMps = FMath::Max(State.SpeedKph, 0.f) / 3.6f;
+            if (SpeedMps > 2.f)
+            {
+                // Matches TourHaptics FloorOnsetN (500 N) .. FloorFullN (12000 N) bottoming envelope.
+                const float NormForce = Unit((Target.Wheel.FloorBottomingForceN - 350.f) / 11650.f);
+                EffectiveScrapes[FloorIdx].Material = EImpactMaterial::HardBarrier;
+                EffectiveScrapes[FloorIdx].Intensity = FMath::Pow(NormForce, 0.68f);
+                EffectiveScrapes[FloorIdx].SpeedMps = SpeedMps;
+                EffectiveScrapes[FloorIdx].Pan = 0.f;
+                EffectiveScrapes[FloorIdx].DistanceM = 1.2f;
+                EffectiveScrapes[FloorIdx].bActive = true;
+            }
+        }
+    }
+    ScrapePool.RenderSubBlock(EffectiveScrapes, State.Hood, State.Far,
         Mixer.Bus(EAudioBus::ImpactsAndScrapes).Fader, Mixer, SubCount, Rng);
 
     // 6) FIA Standing-Start Cues -> UIAndRaceSignals (summed POST-vehicle-limiter).

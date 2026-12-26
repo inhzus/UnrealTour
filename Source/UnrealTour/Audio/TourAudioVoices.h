@@ -47,7 +47,7 @@ public:
         float FarTrim,
         FRng& Rng,
         const TourSound::FSample* OptionalWavLayer = nullptr,
-        float WavLayerGain = 0.65f);
+        float WavLayerGain = 1.05f);
 
     // Trigger a knockable-prop impact (Cone / MarkerBoard / PlasticBarrier / Debris).
     bool TriggerPropImpact(
@@ -92,7 +92,7 @@ private:
         float AirCoef = 0.5f;
         float AirLp = 0.f;
         float SubPhase = 0.f, RingPhase1 = 0.f, RingPhase2 = 0.f;
-        float SubFreq0 = 120.f, SubFreq1 = 42.f, SubDecay = 18.f;
+        float SubFreq0 = 120.f, SubFreq1 = 42.f, SubDecay = 18.f, SubMix = 0.68f;
         float RingFreq1 = 430.f, RingFreq2 = 1180.f, RingDecay = 8.f, RingMix = 0.f;
         float NoiseDecay = 22.f, NoiseMix = 0.f, ScrapeMix = 0.f, ScrapeDecay = 7.f;
         float BounceDelay = 0.f, BounceMix = 0.f;
@@ -113,13 +113,14 @@ private:
 };
 
 // 4-Channel Continuous Contact Scrape Pool (LeftWall, RightWall, DoorRub, UnderbodyFloorSkid).
-// Zero-allocation lock-free persistent channels ready for Stage 3 wall/door/floor skids.
+// Zero-allocation lock-free persistent channels blending seamless periodic scrape WAV loops
+// with velocity- & material-modulated DSP chatter/filtration.
 class FContinuousScrapePool
 {
 public:
     static constexpr int32 NumChannels = TourSound::MaxScrapeChannels;
 
-    void Init(float SampleRate);
+    void Init(float SampleRate, const TourSound::FSampleBank* InBank = nullptr);
     void Reset();
 
     void RenderSubBlock(
@@ -143,14 +144,19 @@ private:
         float PrevGainL = 0.f;
         float PrevGainR = 0.f;
         float PrevRevSend = 0.f;
-        float AirLp = 0.f;
+        float AirLpL = 0.f;
+        float AirLpR = 0.f;
         float ModPhase = 0.f;
+        double LoopPos = 0.0;
         TourSound::FBand PrimaryBp;
         TourSound::FBand GritBp;
 
-        void Reset();
+        void Reset(double InitialLoopPos);
     };
 
+    const TourSound::FSample* SelectScrapeLoop(int32 ChannelIdx, TourSound::EImpactMaterial Material) const;
+
+    const TourSound::FSampleBank* Bank = nullptr;
     FScrapeChannelState Channels[NumChannels];
     float Rate = 48000.f;
     float Dt = 1.f / 48000.f;

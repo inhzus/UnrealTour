@@ -1,8 +1,10 @@
 #include "TourSound.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "TourAudioCollision.h"
 #include "../TourDisplay.h"
 #include "../TourStartSequence.h"
+#include "Components/BoxComponent.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSoundTest,"UnrealTour.Audio.Drive",
@@ -2701,6 +2703,583 @@ bool FTourAudioStage2TiresBrakesTest::RunTest(const FString&)
             Whir250M.Band200To1100PeakHz, Whir80M.Band200To1100PeakHz, WhirRatio,
             AbsOnM.AbsEnv8To16Hz, AbsOffM.AbsEnv8To16Hz,
             Su7PureRegenBrkM.Rms, MeanMs));
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioStage3CollisionsScrapesTest, "UnrealTour.Audio.Stage3CollisionsAndScrapes",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    struct FStage3Metrics
+    {
+        double RmsL = 0., RmsR = 0., Rms = 0.;
+        double CentroidHz = 0.;
+        double LowBandRms = 0.;    // 30-260 Hz (physical sub-thump & rubber mass)
+        double MidBandRms = 0.;    // 260-1800 Hz (concrete masonry / carbon crunch / hollow prop body)
+        double HiBandRms = 0.;     // 1800-6500 Hz (Armco steel clang / titanium skid-block ring)
+        float Peak = 0.f;
+        bool bFinite = true;
+    };
+
+    auto AnalyzeBuffer = [&](const TArray<float>& Mono, double SumL, double SumR, float Peak, bool bFinite) -> FStage3Metrics
+    {
+        FStage3Metrics M;
+        const int32 Samples = FMath::Max(Mono.Num(), 1);
+        M.RmsL = FMath::Sqrt(SumL / double(Samples));
+        M.RmsR = FMath::Sqrt(SumR / double(Samples));
+        M.Rms = FMath::Sqrt((SumL + SumR) / (2. * double(Samples)));
+        M.Peak = Peak;
+        M.bFinite = bFinite;
+
+        // Radix-2 4096-point Hann FFT across active signal window.
+        constexpr int32 N = 4096;
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        const int32 Len = FMath::Min(N, Mono.Num());
+        double WinSqSum = 0.;
+        for (int32 I = 0; I < Len; ++I)
+        {
+            const double W = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(FMath::Max(Len - 1, 1))));
+            Re[I] = double(Mono[I]) * W;
+            WinSqSum += W * W;
+        }
+        for (int32 I = 1, J = 0; I < N; ++I)
+        {
+            int32 Bit = N >> 1;
+            for (; J & Bit; Bit >>= 1) J ^= Bit;
+            J ^= Bit;
+            if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+        }
+        for (int32 Step = 2; Step <= N; Step <<= 1)
+        {
+            const double Ang = -2.0 * UE_DOUBLE_PI / double(Step);
+            const double WLenR = FMath::Cos(Ang), WLenI = FMath::Sin(Ang);
+            for (int32 I = 0; I < N; I += Step)
+            {
+                double WR = 1.0, WI = 0.0;
+                const int32 Half = Step >> 1;
+                for (int32 J = 0; J < Half; ++J)
+                {
+                    const double UR = Re[I + J], UI = Im[I + J];
+                    const double VR = Re[I + J + Half] * WR - Im[I + J + Half] * WI;
+                    const double VI = Re[I + J + Half] * WI + Im[I + J + Half] * WR;
+                    Re[I + J] = UR + VR; Im[I + J] = UI + VI;
+                    Re[I + J + Half] = UR - VR; Im[I + J + Half] = UI - VI;
+                    const double NextWR = WR * WLenR - WI * WLenI;
+                    WI = WR * WLenI + WI * WLenR;
+                    WR = NextWR;
+                }
+            }
+        }
+        const double BinHz = double(Rate) / double(N);
+        const double NormScale = 2.0 / (double(N) * FMath::Max(WinSqSum, 1.0));
+        double TotP = 1e-18, NumCent = 0.;
+        double PLow = 0., PMid = 0., PHi = 0.;
+        for (int32 K = 1; K <= N / 2; ++K)
+        {
+            const double Hz = double(K) * BinHz;
+            const double P = (Re[K] * Re[K] + Im[K] * Im[K]) * NormScale;
+            TotP += P;
+            NumCent += Hz * P;
+            if (Hz >= 30. && Hz < 260.) PLow += P;
+            else if (Hz >= 260. && Hz < 1800.) PMid += P;
+            else if (Hz >= 1800. && Hz <= 6500.) PHi += P;
+        }
+        M.CentroidHz = NumCent / TotP;
+        M.LowBandRms = FMath::Sqrt(PLow);
+        M.MidBandRms = FMath::Sqrt(PMid);
+        M.HiBandRms = FMath::Sqrt(PHi);
+        return M;
+    };
+
+    auto MakeIsolatedImpactFrame = [&]()
+    {
+        TourSound::FFrame F;
+        F.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+        F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f;
+        F.Rivals = 0.f; F.Impacts = 1.f; F.Ambience = 1.f;
+        return F;
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Sample Bank Completeness (47 WAVs) & Multi-Variation Round-Robin
+    // ------------------------------------------------------------------
+    {
+        const auto Bank = TourSound::FSampleBank::Get();
+        TestTrue(FString::Printf(TEXT("Stage 3 sample bank loads all %d production WAVs (%d loaded)"),
+            TourSound::NumSampleIds, Bank->LoadedCount),
+            Bank->IsComplete() && Bank->LoadedCount == 47);
+
+        const TourSound::ESampleGroup Stage3Groups[6] = {
+            TourSound::ESampleGroup::ImpactHardBarrier,
+            TourSound::ESampleGroup::ImpactConcreteWall,
+            TourSound::ESampleGroup::ImpactTyreBarrier,
+            TourSound::ESampleGroup::ImpactCarToCar,
+            TourSound::ESampleGroup::PropMarkerBoard,
+            TourSound::ESampleGroup::PropCone,
+        };
+        for (TourSound::ESampleGroup Grp : Stage3Groups)
+        {
+            const TourSound::FSampleVariationGroup& G = Bank->GetGroup(Grp);
+            uint32 Cur = 0;
+            const TourSound::ESampleId V0 = G.PickRoundRobin(Cur);
+            const TourSound::ESampleId V1 = G.PickRoundRobin(Cur);
+            const TourSound::ESampleId V2 = G.PickRoundRobin(Cur);
+            const TourSound::ESampleId V3 = G.PickRoundRobin(Cur);
+            TestTrue(TEXT("Stage 3 impact/prop group has 3 distinct round-robin WAV variations"),
+                G.Count == 3 && V0 != V1 && V1 != V2 && V0 != V2 && V3 == V0);
+        }
+
+        // Verify consecutive triggers of the same material produce genuinely distinct waveforms (zero machine-gunning).
+        TourSound::FVoice RrVoice(Rate);
+        TourSound::FFrame RrF = MakeIsolatedImpactFrame();
+        RrF.Ambience = 0.f;
+        for (int32 B = 0; B < 16; ++B) RrVoice.Render(RrF, Buf, Blk);
+
+        TArray<float> HitWave[3];
+        for (int32 H = 0; H < 3; ++H)
+        {
+            RrF.NumImpacts = 1;
+            RrF.ImpactEvents[0] = {uint32(H + 1), TourSound::EImpactMaterial::HardBarrier, 0.85f, 0.f, 4.f, 0.3f};
+            HitWave[H].Reserve(8 * Blk);
+            for (int32 B = 0; B < 8; ++B)
+            {
+                RrVoice.Render(RrF, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I) HitWave[H].Add(0.5f * (Buf[I * 2] + Buf[I * 2 + 1]));
+            }
+            // Wait for decay before next hit
+            RrF.NumImpacts = 0;
+            for (int32 B = 0; B < 44; ++B) RrVoice.Render(RrF, Buf, Blk);
+        }
+        auto DiffRms = [](const TArray<float>& A, const TArray<float>& B) -> double
+        {
+            const int32 N = FMath::Min(A.Num(), B.Num());
+            double S = 0.;
+            for (int32 I = 0; I < N; ++I) { const double D = double(A[I]) - double(B[I]); S += D * D; }
+            return FMath::Sqrt(S / double(FMath::Max(N, 1)));
+        };
+        TestTrue(TEXT("Consecutive Armco hits cycle through distinct round-robin WAV waveforms"),
+            DiffRms(HitWave[0], HitWave[1]) > 0.04 && DiffRms(HitWave[1], HitWave[2]) > 0.04);
+    }
+
+    // ------------------------------------------------------------------
+    // 2) Distinct Spectral Signatures: Armco vs Concrete vs Tyre vs CarToCar vs Knockable Props
+    // ------------------------------------------------------------------
+    auto MeasureImpactMat = [&](TourSound::EImpactMaterial Mat, float Intensity = 0.85f, float Pan = 0.f, float DistM = 4.f) -> FStage3Metrics
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F = MakeIsolatedImpactFrame();
+        F.Ambience = 0.f;
+        for (int32 B = 0; B < 16; ++B) V.Render(F, Buf, Blk);
+
+        F.NumImpacts = 1;
+        F.ImpactEvents[0] = {1u, Mat, Intensity, Pan, DistM, 0.45f};
+        TArray<float> Mono;
+        Mono.Reserve(16 * Blk);
+        double SumL = 0., SumR = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < 16; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                SumL += double(L) * L;
+                SumR += double(R) * R;
+                Mono.Add(0.5f * (L + R));
+            }
+        }
+        return AnalyzeBuffer(Mono, SumL, SumR, Peak, bFin);
+    };
+
+    auto MeasurePropMat = [&](TourSound::EPropMaterial Mat, float Intensity = 0.85f, float Pan = 0.f, float DistM = 3.f) -> FStage3Metrics
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F = MakeIsolatedImpactFrame();
+        F.Ambience = 0.f;
+        for (int32 B = 0; B < 16; ++B) V.Render(F, Buf, Blk);
+
+        F.NumPropImpacts = 1;
+        F.PropImpactEvents[0] = {1u, Mat, Intensity, Pan, DistM};
+        TArray<float> Mono;
+        Mono.Reserve(12 * Blk);
+        double SumL = 0., SumR = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < 12; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                SumL += double(L) * L;
+                SumR += double(R) * R;
+                Mono.Add(0.5f * (L + R));
+            }
+        }
+        return AnalyzeBuffer(Mono, SumL, SumR, Peak, bFin);
+    };
+
+    const FStage3Metrics ArmcoM    = MeasureImpactMat(TourSound::EImpactMaterial::HardBarrier);
+    const FStage3Metrics ConcreteM = MeasureImpactMat(TourSound::EImpactMaterial::ConcreteWall);
+    const FStage3Metrics TyreM     = MeasureImpactMat(TourSound::EImpactMaterial::TyreBarrier);
+    const FStage3Metrics CarM      = MeasureImpactMat(TourSound::EImpactMaterial::CarToCar);
+    const FStage3Metrics BoardM    = MeasurePropMat(TourSound::EPropMaterial::MarkerBoard);
+    const FStage3Metrics ConeM     = MeasurePropMat(TourSound::EPropMaterial::Cone);
+
+    TestTrue(FString::Printf(TEXT("Armco steel has distinct bright metallic ring vs dry Concrete wall (Armco cent=%.0fHz hi=%.4f vs Concrete cent=%.0fHz hi=%.4f)"),
+        ArmcoM.CentroidHz, ArmcoM.HiBandRms, ConcreteM.CentroidHz, ConcreteM.HiBandRms),
+        ArmcoM.bFinite && ConcreteM.bFinite && ArmcoM.Peak < 0.90f && ConcreteM.Peak < 0.90f &&
+        ArmcoM.CentroidHz > ConcreteM.CentroidHz * 1.45 &&
+        ArmcoM.HiBandRms > ConcreteM.HiBandRms * 2.2);
+
+    TestTrue(FString::Printf(TEXT("Concrete wall is harder/brighter than muffled rubber Tyre barrier (Concrete cent=%.0fHz > Tyre cent=%.0fHz, Tyre hi=%.5f)"),
+        ConcreteM.CentroidHz, TyreM.CentroidHz, TyreM.HiBandRms),
+        TyreM.bFinite && TyreM.Rms > 0.04 && ConcreteM.Rms > 0.04 &&
+        ConcreteM.CentroidHz > TyreM.CentroidHz * 1.5 &&
+        TyreM.CentroidHz < 420. &&
+        TyreM.LowBandRms > TyreM.HiBandRms * 8.0);
+
+    TestTrue(FString::Printf(TEXT("Car-to-car carbon crunch sits cleanly between Tyre & Armco (Car cent=%.0fHz hi=%.4f vs Armco hi=%.4f, Tyre cent=%.0fHz)"),
+        CarM.CentroidHz, CarM.HiBandRms, ArmcoM.HiBandRms, TyreM.CentroidHz),
+        CarM.bFinite && CarM.Rms > 0.04 &&
+        CarM.CentroidHz > TyreM.CentroidHz * 2.0 &&
+        ArmcoM.HiBandRms > CarM.HiBandRms * 1.35);
+
+    TestTrue(FString::Printf(TEXT("Knockable FIA Brake Board & Cone props are clearly audible (non-silent!) and lightweight hollow (Board rms=%.4f cent=%.0fHz, Cone rms=%.4f cent=%.0fHz)"),
+        BoardM.Rms, BoardM.CentroidHz, ConeM.Rms, ConeM.CentroidHz),
+        BoardM.bFinite && ConeM.bFinite &&
+        BoardM.Rms > 0.02 && ConeM.Rms > 0.02 &&
+        BoardM.CentroidHz > ConeM.CentroidHz * 1.3 &&
+        BoardM.LowBandRms < ConcreteM.LowBandRms * 0.55);
+
+    // Verify component classification helpers against tagged UBoxComponents (zero silent IsKnockableProp!).
+    {
+        UBoxComponent* ArmcoComp = NewObject<UBoxComponent>(GetTransientPackage(), TEXT("Armco"));
+        ArmcoComp->ComponentTags.Add(TourTrackCollision::TagBarrier);
+
+        UBoxComponent* ConcreteComp = NewObject<UBoxComponent>(GetTransientPackage(), TEXT("TrackStructures"));
+        ConcreteComp->ComponentTags.Add(TourTrackCollision::TagBarrier);
+
+        UBoxComponent* TyreComp = NewObject<UBoxComponent>(GetTransientPackage(), TEXT("TyreStackCollision"));
+        TyreComp->ComponentTags.Add(TourTrackCollision::TagBarrier);
+        TyreComp->ComponentTags.Add(TourTrackCollision::TagTyreBarrier);
+
+        UBoxComponent* BoardComp = NewObject<UBoxComponent>(GetTransientPackage(), TEXT("KnockableBrake100_0"));
+        BoardComp->ComponentTags.Add(TourTrackCollision::TagKnockableProp);
+
+        UBoxComponent* ConeComp = NewObject<UBoxComponent>(GetTransientPackage(), TEXT("KnockableCone_0"));
+        ConeComp->ComponentTags.Add(TourTrackCollision::TagKnockableProp);
+
+        TestTrue(TEXT("Barrier & knockable prop classifiers map Armco/Concrete/Tyre/Board/Cone accurately"),
+            TourTrackCollision::IsSolidBarrier(ArmcoComp) &&
+            TourAudio::ClassifyBarrierMaterial(ArmcoComp) == TourSound::EImpactMaterial::HardBarrier &&
+            TourAudio::ClassifyBarrierMaterial(ConcreteComp) == TourSound::EImpactMaterial::ConcreteWall &&
+            TourAudio::ClassifyBarrierMaterial(TyreComp) == TourSound::EImpactMaterial::TyreBarrier &&
+            TourTrackCollision::IsKnockableProp(BoardComp) &&
+            TourAudio::ClassifyPropMaterial(BoardComp) == TourSound::EPropMaterial::MarkerBoard &&
+            TourTrackCollision::IsKnockableProp(ConeComp) &&
+            TourAudio::ClassifyPropMaterial(ConeComp) == TourSound::EPropMaterial::Cone);
+    }
+
+    // ------------------------------------------------------------------
+    // 3) Continuous Wall/Door Scrape: Smooth Envelope (No 150 ms Stutter!), L/R Panning, Velocity & Material
+    // ------------------------------------------------------------------
+    auto MeasureScrape = [&](TourSound::EScrapeChannel Chan, TourSound::EImpactMaterial Mat,
+                             float SpeedMps, float Pan, double& OutMinWinRms, double& OutMaxWinRms) -> FStage3Metrics
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F = MakeIsolatedImpactFrame();
+        F.Ambience = 0.f;
+        for (int32 B = 0; B < 16; ++B) V.Render(F, Buf, Blk);
+
+        F.ScrapeContacts[static_cast<int32>(Chan)] = {Mat, 0.85f, SpeedMps, Pan, 2.f, true};
+        // Warmup 12 blocks (~128 ms) past smooth attack, then measure 64 blocks (~682 ms) for continuity!
+        for (int32 B = 0; B < 12; ++B) V.Render(F, Buf, Blk);
+
+        constexpr int32 MeasBlocks = 64;
+        TArray<float> Mono;
+        Mono.Reserve(MeasBlocks * Blk);
+        double SumL = 0., SumR = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < MeasBlocks; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                SumL += double(L) * L;
+                SumR += double(R) * R;
+                Mono.Add(0.5f * (L + R));
+            }
+        }
+        // Slice steady-state scrape into 20 ms windows (960 samples) to verify zero choppy 150 ms re-trigger gaps.
+        constexpr int32 WinLen = 960;
+        OutMinWinRms = 1e9;
+        OutMaxWinRms = 0.;
+        for (int32 Off = 0; Off + WinLen <= Mono.Num(); Off += WinLen)
+        {
+            double Wsq = 0.;
+            for (int32 K = 0; K < WinLen; ++K) Wsq += double(Mono[Off + K]) * double(Mono[Off + K]);
+            const double WRms = FMath::Sqrt(Wsq / double(WinLen));
+            OutMinWinRms = FMath::Min(OutMinWinRms, WRms);
+            OutMaxWinRms = FMath::Max(OutMaxWinRms, WRms);
+        }
+        return AnalyzeBuffer(Mono, SumL, SumR, Peak, bFin);
+    };
+
+    double LeftMinW = 0., LeftMaxW = 0., RightMinW = 0., RightMaxW = 0.;
+    double ConcMinW = 0., ConcMaxW = 0., TyreMinW = 0., TyreMaxW = 0., DoorMinW = 0., DoorMaxW = 0.;
+    double SlowMinW = 0., SlowMaxW = 0., FastMinW = 0., FastMaxW = 0.;
+
+    const FStage3Metrics LeftArmcoS  = MeasureScrape(TourSound::EScrapeChannel::LeftWall,  TourSound::EImpactMaterial::HardBarrier,  38.f, -0.88f, LeftMinW, LeftMaxW);
+    const FStage3Metrics RightArmcoS = MeasureScrape(TourSound::EScrapeChannel::RightWall, TourSound::EImpactMaterial::HardBarrier,  38.f, +0.88f, RightMinW, RightMaxW);
+    const FStage3Metrics ConcreteS   = MeasureScrape(TourSound::EScrapeChannel::LeftWall,  TourSound::EImpactMaterial::ConcreteWall, 38.f, -0.88f, ConcMinW, ConcMaxW);
+    const FStage3Metrics TyreS       = MeasureScrape(TourSound::EScrapeChannel::LeftWall,  TourSound::EImpactMaterial::TyreBarrier,  38.f, -0.88f, TyreMinW, TyreMaxW);
+    const FStage3Metrics DoorRubS    = MeasureScrape(TourSound::EScrapeChannel::DoorRub,   TourSound::EImpactMaterial::CarToCar,     24.f, +0.75f, DoorMinW, DoorMaxW);
+    const FStage3Metrics SlowS       = MeasureScrape(TourSound::EScrapeChannel::LeftWall,  TourSound::EImpactMaterial::HardBarrier,   6.f, -0.88f, SlowMinW, SlowMaxW);
+    const FStage3Metrics FastS       = MeasureScrape(TourSound::EScrapeChannel::LeftWall,  TourSound::EImpactMaterial::HardBarrier,  52.f, -0.88f, FastMinW, FastMaxW);
+
+    const double ContinuityRatio = LeftMinW / FMath::Max(LeftMaxW, 1e-9);
+    TestTrue(FString::Printf(TEXT("Continuous wall scrape maintains smooth RMS envelope without 150 ms stutter gaps (min/max=%.2f, minW=%.4f, maxW=%.4f)"),
+        ContinuityRatio, LeftMinW, LeftMaxW),
+        LeftArmcoS.bFinite && LeftArmcoS.Peak < 0.90f && ContinuityRatio > 0.45 && LeftMinW > 0.015);
+
+    TestTrue(FString::Printf(TEXT("Continuous wall scrape pans Left vs Right cleanly (Left L/R=%.4f/%.4f, Right L/R=%.4f/%.4f)"),
+        LeftArmcoS.RmsL, LeftArmcoS.RmsR, RightArmcoS.RmsL, RightArmcoS.RmsR),
+        LeftArmcoS.RmsL > LeftArmcoS.RmsR * 2.2 && RightArmcoS.RmsR > RightArmcoS.RmsL * 2.2);
+
+    TestTrue(FString::Printf(TEXT("Continuous scrape scales cleanly with tangential sliding speed (52m/s=%.4f > 38m/s=%.4f > 6m/s=%.4f)"),
+        FastS.Rms, LeftArmcoS.Rms, SlowS.Rms),
+        FastS.Rms > LeftArmcoS.Rms * 1.05 && LeftArmcoS.Rms > SlowS.Rms * 1.6);
+
+    TestTrue(FString::Printf(TEXT("Scrape material coloration differentiates Armco (%.0fHz) > Concrete (%.0fHz) > Tyre (%.0fHz) & DoorRub (%.4f)"),
+        LeftArmcoS.CentroidHz, ConcreteS.CentroidHz, TyreS.CentroidHz, DoorRubS.Rms),
+        LeftArmcoS.CentroidHz > ConcreteS.CentroidHz * 1.5 &&
+        ConcreteS.CentroidHz > TyreS.CentroidHz * 1.4 &&
+        DoorRubS.bFinite && DoorRubS.Rms > 0.02 && DoorRubS.RmsR > DoorRubS.RmsL * 1.8);
+
+    // ------------------------------------------------------------------
+    // 4) Ledger.Floor.Z Underbody Titanium Skid-Block Floor-Bottoming Scrape
+    // ------------------------------------------------------------------
+    double FloorLightRms = 0., FloorHeavyRms = 0.;
+    {
+        auto MeasureFloorZ = [&](float FloorForceN, float SpeedKph) -> FStage3Metrics
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F = MakeIsolatedImpactFrame();
+            F.Ambience = 0.f;
+            F.SpeedKph = SpeedKph;
+            F.Wheel.bValid = true;
+            F.Wheel.FloorBottomingForceN = FloorForceN;
+            for (int32 B = 0; B < 20; ++B) V.Render(F, Buf, Blk);
+
+            TArray<float> Mono;
+            Mono.Reserve(24 * Blk);
+            double SumL = 0., SumR = 0.;
+            float Peak = 0.f;
+            bool bFin = true;
+            for (int32 B = 0; B < 24; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    bFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumL += double(L) * L;
+                    SumR += double(R) * R;
+                    Mono.Add(0.5f * (L + R));
+                }
+            }
+            return AnalyzeBuffer(Mono, SumL, SumR, Peak, bFin);
+        };
+
+        const FStage3Metrics FloorZero = MeasureFloorZ(0.f, 240.f);
+        const FStage3Metrics FloorLight = MeasureFloorZ(2800.f, 240.f);
+        const FStage3Metrics FloorHeavy = MeasureFloorZ(10500.f, 240.f);
+        FloorLightRms = FloorLight.Rms;
+        FloorHeavyRms = FloorHeavy.Rms;
+
+        TestTrue(FString::Printf(TEXT("Ledger.Floor.Z == 0 keeps underbody floor-bottoming scrape strictly silent (rms=%.6f)"), FloorZero.Rms),
+            FloorZero.bFinite && FloorZero.Rms < 1e-5);
+        TestTrue(FString::Printf(TEXT("Ledger.Floor.Z bottoming activates crisp titanium skid-block rasp scaling with force (2.8kN=%.4f < 10.5kN=%.4f, hi=%.4f, cent=%.0fHz)"),
+            FloorLight.Rms, FloorHeavy.Rms, FloorHeavy.HiBandRms, FloorHeavy.CentroidHz),
+            FloorLight.bFinite && FloorHeavy.bFinite && FloorHeavy.Peak < 0.90f &&
+            FloorLight.Rms > 0.015 && FloorHeavy.Rms > FloorLight.Rms * 1.7 &&
+            FloorHeavy.HiBandRms > 0.015 && FloorHeavy.CentroidHz > 1800.);
+
+        // Verify ComputeFloorSkidState helper parity with zero & heavy floor loads.
+        const TourSound::FScrapeContactState ZeroState = TourAudio::ComputeFloorSkidState(0.f, 240.f);
+        const TourSound::FScrapeContactState HeavyState = TourAudio::ComputeFloorSkidState(10500.f, 240.f);
+        TestTrue(TEXT("ComputeFloorSkidState activates on Eau Rouge bottoming and silences cleanly at Floor.Z == 0"),
+            !ZeroState.bActive && HeavyState.bActive && HeavyState.Intensity > 0.75f && HeavyState.SpeedMps > 60.f);
+    }
+
+    // ------------------------------------------------------------------
+    // 5) Dual-Anchor Spatializer Parity (No Rear-Boom Distance Inflation) + AmbienceReverbBus Wet Send
+    // ------------------------------------------------------------------
+    {
+        const FVector FocusPos(0., 0., 0.);
+        const FVector RearCamPos(-650., 0., 180.); // 6.5 m rear chase camera boom
+        const FRotator CamRot(0., 0., 0.);
+        const FVector RightWallHitPos(0., 200., 50.); // 2.0 m right of ego chassis
+
+        const TourAudio::FDualAnchorGeometry G = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+            RightWallHitPos, FVector::ZeroVector, FVector::ForwardVector,
+            FocusPos, RearCamPos, CamRot, FVector::ZeroVector);
+        // Distance must be ~2.06 m from ego chassis center (NOT ~6.8 m from rear camera boom!).
+        TestTrue(FString::Printf(TEXT("Impact Dual-Anchor anchors distance to ego chassis (%.2fm, pan=%.2f) with zero rear-boom inflation"),
+            G.DistanceM, G.Pan),
+            G.DistanceM < 2.2f && G.Pan > 0.95f);
+
+        // Verify AmbienceReverbBus receives live wet send when impacts fire, and stays silent without events.
+        TourSound::FVoice RevQuietV(Rate);
+        TourSound::FVoice RevHitV(Rate);
+        TourSound::FFrame RF = MakeIsolatedImpactFrame();
+        RF.BusSoloMask = uint16(1u << static_cast<int32>(TourSound::EAudioBus::AmbienceReverbBus));
+        for (int32 B = 0; B < 16; ++B)
+        {
+            RevQuietV.Render(RF, Buf, Blk);
+            RevHitV.Render(RF, Buf, Blk);
+        }
+
+        TourSound::FFrame RFHit = RF;
+        RFHit.NumImpacts = 1;
+        RFHit.ImpactEvents[0] = {1u, TourSound::EImpactMaterial::HardBarrier, 0.95f, 0.5f, 10.f, 0.5f};
+
+        double QuietSq = 0., HitSq = 0.;
+        for (int32 B = 0; B < 18; ++B)
+        {
+            RevQuietV.Render(RF, Buf, Blk);
+            for (float X : Buf) QuietSq += double(X) * X;
+            RevHitV.Render(RFHit, Buf, Blk);
+            for (float X : Buf) HitSq += double(X) * X;
+        }
+        const double QuietRms = FMath::Sqrt(QuietSq / (18. * Blk * 2));
+        const double HitRms = FMath::Sqrt(HitSq / (18. * Blk * 2));
+        TestTrue(FString::Printf(TEXT("Impact wet send feeds AmbienceReverbBus cleanly (wet=%.5f >> quiet=%.6f)"),
+            HitRms, QuietRms),
+            QuietRms < 1e-5 && HitRms > 0.002);
+    }
+
+    // ------------------------------------------------------------------
+    // 6) Full-Load Stage 3 CPU Budget (< 0.5 ms / 512 frames):
+    //    8 Buses + 7 Rivals + Stage 2 Tires/Brakes + WAV-Layered Impacts + Active Wall/Door/Floor Scrapes
+    // ------------------------------------------------------------------
+    {
+        TourSound::FVoice BenchV(Rate);
+        TourSound::FFrame BF;
+        BF.Profile = TourSound::EVehicleProfile::GT3_V10;
+        BF.Master = 1.f; BF.Engine = 1.f; BF.Rivals = 1.f; BF.Tires = 1.f; BF.Brakes = 1.f;
+        BF.Impacts = 0.90f; BF.Wind = 1.f; BF.Ambience = 1.f; BF.StartLights = 0.85f;
+        BF.Far = 0.5f; BF.SpeedKph = 235.f; BF.Rpm = 7800.f; BF.Gear = 5; BF.Throttle = 0.85f;
+        BF.bPhysicsGearbox = true;
+        BF.Wheel.bValid = true;
+        BF.Wheel.Wetness = 0.45f;
+        BF.Wheel.bBrakeAbsActive = true;
+        BF.Wheel.FloorBottomingForceN = 7800.f; // Active Eau Rouge titanium floor scrape!
+        for (int32 I = 0; I < 4; ++I)
+        {
+            BF.Wheel.NominalLoadN[I] = 3600.f;
+            BF.Wheel.LoadN[I] = 4300.f;
+            BF.Wheel.SlipAngleRad[I] = FMath::DegreesToRadians(8.2f);
+            BF.Wheel.SlipRatio[I] = (I == 0) ? -0.45f : -0.14f;
+            BF.Wheel.EffectiveAlphaPeakDeg[I] = 7.5f;
+            BF.Wheel.KerbFraction[I] = (I % 2 == 0) ? 0.6f : 0.f;
+            BF.Wheel.WheelWetness[I] = 0.45f;
+            BF.Wheel.BrakeFrictionTorqueNm[I] = (I < 2) ? 1600.f : 900.f;
+            BF.Wheel.BrakeDiscTempC[I] = 340.f;
+            BF.Wheel.BrakeAbsDuty[I] = 0.55f;
+            BF.Wheel.BrakeAbsValveState[I] = uint8(I % 3);
+        }
+        BF.NumRivals = TourSound::MaxRivals;
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            BF.RivalSlots[R].CarIndex = R + 1;
+            BF.RivalSlots[R].Profile = (R == 3) ? TourSound::EVehicleProfile::EV_SU7Ultra : TourSound::EVehicleProfile::GT3_V10;
+            BF.RivalSlots[R].DistanceM = 6.f + 9.f * float(R);
+            BF.RivalSlots[R].Pan = (R % 2) ? 0.65f : -0.65f;
+            BF.RivalSlots[R].ExhaustDot = 0.8f;
+            BF.RivalSlots[R].SpeedKph = 232.f;
+            BF.RivalSlots[R].Rpm = 7400.f + 100.f * float(R);
+            BF.RivalSlots[R].Gear = 5;
+            BF.RivalSlots[R].Throttle = 0.95f;
+            BF.RivalSlots[R].bPhysicsGearbox = true;
+            BF.RivalSlots[R].MotorRpm = 18500.f;
+            BF.RivalSlots[R].MotorLoad = 0.85f;
+            BF.RivalSlots[R].TireScrub = (R < 2) ? 0.6f : 0.f;
+        }
+        // Active LeftWall Armco scrape + DoorRub + FloorBottoming simultaneously!
+        BF.ScrapeContacts[0] = {TourSound::EImpactMaterial::HardBarrier, 0.70f, 45.f, -0.85f, 2.f, true};
+        BF.ScrapeContacts[2] = {TourSound::EImpactMaterial::CarToCar,    0.55f, 22.f, +0.70f, 2.2f, true};
+
+        for (int32 B = 0; B < 24; ++B) BenchV.Render(BF, Buf, Blk);
+        TestTrue(TEXT("Full-load Stage 3 exercises all 7 rivals and >= 3 simultaneous continuous scrape channels"),
+            BenchV.GetActiveRivalCount() == 7 && BenchV.GetActiveScrapeCount() >= 3);
+
+        constexpr int32 BenchBlocks = 400;
+        double TotalSec = 0.;
+        float BenchPeak = 0.f;
+        bool bBenchFinite = true;
+        uint32 NextImpId = 1;
+        uint32 NextPropId = 1;
+        const TourSound::EImpactMaterial Mats[4] = {
+            TourSound::EImpactMaterial::HardBarrier,
+            TourSound::EImpactMaterial::ConcreteWall,
+            TourSound::EImpactMaterial::TyreBarrier,
+            TourSound::EImpactMaterial::CarToCar
+        };
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            BF.NumImpacts = 0;
+            BF.NumPropImpacts = 0;
+            if (B % 30 == 0)
+            {
+                BF.NumImpacts = 1;
+                BF.ImpactEvents[0] = {NextImpId++, Mats[(B / 30) & 3], 0.80f, (B % 60 == 0) ? -0.7f : 0.7f, 4.5f, 0.5f};
+            }
+            if (B % 45 == 15)
+            {
+                BF.NumPropImpacts = 1;
+                BF.PropImpactEvents[0] = {NextPropId++, (B % 90 == 15) ? TourSound::EPropMaterial::MarkerBoard : TourSound::EPropMaterial::Cone, 0.75f, -0.6f, 3.5f};
+            }
+            const double T0 = FPlatformTime::Seconds();
+            BenchV.Render(BF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf)
+            {
+                bBenchFinite &= FMath::IsFinite(X);
+                BenchPeak = FMath::Max(BenchPeak, FMath::Abs(X));
+            }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        TestTrue(FString::Printf(TEXT("Stage 3 full-load 8-bus + 7-rival + Stage 2 tires/brakes + WAV impacts + active wall/door/floor scrapes < 0.5 ms/512 frames (%.3f ms, peak=%.4f)"),
+            MeanMs, BenchPeak),
+            bBenchFinite && BenchPeak < 0.90f && MeanMs < 0.5);
+
+        AddInfo(FString::Printf(TEXT("Stage3 Metrics: Impacts Centroid Armco=%.0fHz (hi=%.4f) | Car=%.0fHz (hi=%.4f) | Concrete=%.0fHz (hi=%.4f) | Tyre=%.0fHz (hi=%.5f) | Props Board=%.0fHz (rms=%.4f) Cone=%.0fHz (rms=%.4f) | Scrape L/R=%.4f/%.4f vs %.4f/%.4f Cont=%.2f | FloorZ 2.8k/10.5k=%.4f/%.4f | FullLoad=%.3f ms/512"),
+            ArmcoM.CentroidHz, ArmcoM.HiBandRms, CarM.CentroidHz, CarM.HiBandRms,
+            ConcreteM.CentroidHz, ConcreteM.HiBandRms, TyreM.CentroidHz, TyreM.HiBandRms,
+            BoardM.CentroidHz, BoardM.Rms, ConeM.CentroidHz, ConeM.Rms,
+            LeftArmcoS.RmsL, LeftArmcoS.RmsR, RightArmcoS.RmsL, RightArmcoS.RmsR, ContinuityRatio,
+            FloorLightRms, FloorHeavyRms, MeanMs));
     }
 
     return true;

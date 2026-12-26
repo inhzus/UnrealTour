@@ -114,6 +114,31 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
         {ESampleId::TrackGravelLoose,TEXT("track_gravel_loose.wav"),  &B->TrackGravelLoose},
         {ESampleId::TrackAeroWind,   TEXT("track_aero_wind.wav"),     &B->TrackAeroWind},
         {ESampleId::TrackBrakeBite,  TEXT("track_brake_bite.wav"),    &B->TrackBrakeBite},
+
+        {ESampleId::ImpactArmco01,     TEXT("impact_armco_01.wav"),      &B->ImpactArmco[0]},
+        {ESampleId::ImpactArmco02,     TEXT("impact_armco_02.wav"),      &B->ImpactArmco[1]},
+        {ESampleId::ImpactArmco03,     TEXT("impact_armco_03.wav"),      &B->ImpactArmco[2]},
+        {ESampleId::ImpactConcrete01,  TEXT("impact_concrete_01.wav"),   &B->ImpactConcrete[0]},
+        {ESampleId::ImpactConcrete02,  TEXT("impact_concrete_02.wav"),   &B->ImpactConcrete[1]},
+        {ESampleId::ImpactConcrete03,  TEXT("impact_concrete_03.wav"),   &B->ImpactConcrete[2]},
+        {ESampleId::ImpactTyre01,      TEXT("impact_tyre_01.wav"),       &B->ImpactTyre[0]},
+        {ESampleId::ImpactTyre02,      TEXT("impact_tyre_02.wav"),       &B->ImpactTyre[1]},
+        {ESampleId::ImpactTyre03,      TEXT("impact_tyre_03.wav"),       &B->ImpactTyre[2]},
+        {ESampleId::ImpactCar01,       TEXT("impact_car_01.wav"),        &B->ImpactCar[0]},
+        {ESampleId::ImpactCar02,       TEXT("impact_car_02.wav"),        &B->ImpactCar[1]},
+        {ESampleId::ImpactCar03,       TEXT("impact_car_03.wav"),        &B->ImpactCar[2]},
+        {ESampleId::PropBoard01,       TEXT("prop_board_01.wav"),        &B->PropBoard[0]},
+        {ESampleId::PropBoard02,       TEXT("prop_board_02.wav"),        &B->PropBoard[1]},
+        {ESampleId::PropBoard03,       TEXT("prop_board_03.wav"),        &B->PropBoard[2]},
+        {ESampleId::PropCone01,        TEXT("prop_cone_01.wav"),         &B->PropCone[0]},
+        {ESampleId::PropCone02,        TEXT("prop_cone_02.wav"),         &B->PropCone[1]},
+        {ESampleId::PropCone03,        TEXT("prop_cone_03.wav"),         &B->PropCone[2]},
+
+        {ESampleId::ScrapeArmcoLoop,     TEXT("scrape_armco_loop.wav"),     &B->ScrapeArmcoLoop},
+        {ESampleId::ScrapeConcreteLoop,  TEXT("scrape_concrete_loop.wav"),  &B->ScrapeConcreteLoop},
+        {ESampleId::ScrapeTyreLoop,      TEXT("scrape_tyre_loop.wav"),      &B->ScrapeTyreLoop},
+        {ESampleId::ScrapeDoorLoop,      TEXT("scrape_door_loop.wav"),      &B->ScrapeDoorLoop},
+        {ESampleId::ScrapeSkidblockLoop, TEXT("scrape_skidblock_loop.wav"), &B->ScrapeSkidblockLoop},
     };
 
     for (const FDescriptor& Entry : Table)
@@ -124,8 +149,7 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
             ++B->LoadedCount;
     }
 
-    // Register multi-variation round-robin groups (Stage 1 populates existing ego one-shot groups;
-    // Stage 3 adds multi-variation collision & prop WAV pools without changing the bank API).
+    // Register multi-variation round-robin groups (ego powertrain one-shots + Stage 3 collision & prop pools).
     auto AddToGroup = [&](ESampleGroup Group, ESampleId Id)
     {
         FSampleVariationGroup& G = B->Groups[static_cast<int32>(Group)];
@@ -135,6 +159,30 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
     AddToGroup(ESampleGroup::Gt3UpshiftBark,   ESampleId::Gt3UpshiftBark);
     AddToGroup(ESampleGroup::Gt3DownshiftBlip, ESampleId::Gt3DownshiftBlip);
     AddToGroup(ESampleGroup::Gt3ExhaustPop,    ESampleId::Gt3ExhaustPop);
+
+    AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco01);
+    AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco02);
+    AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco03);
+
+    AddToGroup(ESampleGroup::ImpactConcreteWall, ESampleId::ImpactConcrete01);
+    AddToGroup(ESampleGroup::ImpactConcreteWall, ESampleId::ImpactConcrete02);
+    AddToGroup(ESampleGroup::ImpactConcreteWall, ESampleId::ImpactConcrete03);
+
+    AddToGroup(ESampleGroup::ImpactTyreBarrier,  ESampleId::ImpactTyre01);
+    AddToGroup(ESampleGroup::ImpactTyreBarrier,  ESampleId::ImpactTyre02);
+    AddToGroup(ESampleGroup::ImpactTyreBarrier,  ESampleId::ImpactTyre03);
+
+    AddToGroup(ESampleGroup::ImpactCarToCar,     ESampleId::ImpactCar01);
+    AddToGroup(ESampleGroup::ImpactCarToCar,     ESampleId::ImpactCar02);
+    AddToGroup(ESampleGroup::ImpactCarToCar,     ESampleId::ImpactCar03);
+
+    AddToGroup(ESampleGroup::PropMarkerBoard,    ESampleId::PropBoard01);
+    AddToGroup(ESampleGroup::PropMarkerBoard,    ESampleId::PropBoard02);
+    AddToGroup(ESampleGroup::PropMarkerBoard,    ESampleId::PropBoard03);
+
+    AddToGroup(ESampleGroup::PropCone,           ESampleId::PropCone01);
+    AddToGroup(ESampleGroup::PropCone,           ESampleId::PropCone02);
+    AddToGroup(ESampleGroup::PropCone,           ESampleId::PropCone03);
 
     return B;
 }

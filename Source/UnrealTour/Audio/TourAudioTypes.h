@@ -46,9 +46,10 @@ enum class EVehicleProfile : uint8
 
 enum class EImpactMaterial : uint8
 {
-    CarToCar = 0,    // Metallic bodywork crunch + carbon chassis thump + door scrape
-    HardBarrier = 1, // Armco/concrete sharp slap + metallic resonance + rail scrape
-    TyreBarrier = 2  // Deep rubber tyre-stack low-frequency thud + muted bounce
+    CarToCar = 0,     // Carbon-fiber/bodywork crunch + chassis thump + door rub
+    HardBarrier = 1,  // Armco corrugated steel guardrail: sharp metallic clang + ring + rail scrape
+    TyreBarrier = 2,  // Deep rubber tyre-stack muffled low-frequency thump + elastic rebound
+    ConcreteWall = 3  // Concrete / pit wall: heavy dry low-mid masonry thud + coarse grit (zero metallic ring)
 };
 
 enum class EPropMaterial : uint8

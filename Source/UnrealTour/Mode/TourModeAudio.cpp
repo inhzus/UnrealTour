@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "../Audio/TourAudioComponent.h"
+#include "../Audio/TourAudioCollision.h"
 #include "../Audio/TourAudioSpatial.h"
 #include "../Track/CircuitVerge.h"
 #include "../Track/TourCircuitSurvey.h"
@@ -346,6 +347,10 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     WTel.bBrakeAbsActive = Powertrain.bBrakeAbsActive;
     WTel.bAssistTcActive = Powertrain.bAssistTcActive;
     WTel.bValid = bUltra || ContactSim.IsValid();
+
+    // Wire continuous GT3/SU7 underbody titanium skid-block floor-bottoming scrape directly from Ledger.Floor.Z.
+    Sound.ScrapeContacts[static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid)] =
+        TourAudio::ComputeFloorSkidState(WTel.FloorBottomingForceN, float(Speed));
 
     if (WTel.bValid)
     {

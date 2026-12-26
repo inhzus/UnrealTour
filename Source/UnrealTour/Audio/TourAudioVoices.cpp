@@ -131,7 +131,7 @@ bool FHybridOneShotPool::TriggerImpact(
     const FSpatialResult Sp = FSpatializer::Evaluate(SpParams, Rate);
     if (Sp.SpatialGain <= 1e-4f) return false;
 
-    const float SeverityGain = 0.28f + 0.68f * FMath::Pow(Intensity, 0.78f);
+    const float SeverityGain = 0.22f + 0.78f * FMath::Pow(Intensity, 0.85f);
     const float BaseGain = SeverityGain * Sp.SpatialGain;
     const float BasePriority = 0.70f + 0.55f * Intensity;
     const float PanScale = (Sp.SpatialGain > 1e-5f) ? (1.f / Sp.SpatialGain) : 0.70710678f;
@@ -150,19 +150,22 @@ bool FHybridOneShotPool::TriggerImpact(
     IV.Gain = BaseGain;
     IV.PanL = NormPanL;
     IV.PanR = NormPanR;
-    IV.ReverbSend = Sp.ReverbSend * SeverityGain * 0.35f;
+    const float NormRevRatio = (Sp.SpatialGain > 1e-5f) ? (Sp.ReverbSend / Sp.SpatialGain) : 0.15f;
+    IV.ReverbSend = FMath::Clamp(NormRevRatio * 1.45f, 0.14f, 0.72f);
     IV.AirCoef = Sp.AirLpCoef;
     IV.bHasProcedural = true;
     IV.Material = Event.Material;
     IV.Time = 0.f;
 
-    if (OptionalWavLayer && OptionalWavLayer->bLoaded && OptionalWavLayer->NumFrames >= 16)
+    const bool bHasWav = (OptionalWavLayer && OptionalWavLayer->bLoaded && OptionalWavLayer->NumFrames >= 16);
+    if (bHasWav)
     {
         IV.Kind = EOneShotKind::HybridWavAndSub;
         IV.Sample = OptionalWavLayer;
         IV.Cursor = 0.0;
-        IV.Pitch = FMath::Clamp(0.92f + 0.14f * Intensity + 0.05f * Rng.NextSigned(), 0.75f, 1.25f);
-        IV.WavGain = FMath::Clamp(WavLayerGain, 0.f, 1.5f);
+        // Keep pitch >= 0.88 so 0.35 s WAV one-shots always complete well under 0.45 s.
+        IV.Pitch = FMath::Clamp(0.94f + 0.12f * Intensity + 0.04f * Rng.NextSigned(), 0.88f, 1.15f);
+        IV.WavGain = FMath::Clamp(WavLayerGain, 0.f, 1.8f);
         IV.bStereoWav = false;
     }
     else
@@ -171,56 +174,81 @@ bool FHybridOneShotPool::TriggerImpact(
     }
 
     const float Scrape = Unit(Event.Scrape);
-    const float Jitter = 1.f + 0.06f * Rng.NextSigned();
+    const float Jitter = 1.f + 0.05f * Rng.NextSigned();
+    // Scale physical low-frequency sub-thump dynamically with collision severity.
+    const float SubVelScale = 0.42f + 0.58f * Intensity;
+    const float ProcSupport = bHasWav ? 0.48f : 1.0f;
 
     if (Event.Material == TourSound::EImpactMaterial::TyreBarrier)
     {
+        // Deep rubber tyre-stack muffled thump + elastic rebound, ZERO metallic ring.
         IV.Duration = 0.34f;
-        IV.SubFreq0 = 88.f * Jitter;
-        IV.SubFreq1 = 34.f;
+        IV.SubFreq0 = 84.f * Jitter;
+        IV.SubFreq1 = 32.f;
         IV.SubDecay = 11.5f;
-        IV.NoiseMix = 0.36f;
-        IV.NoiseDecay = 18.f;
+        IV.SubMix = (bHasWav ? 0.52f : 0.68f) * SubVelScale;
+        IV.NoiseMix = 0.32f * ProcSupport;
+        IV.NoiseDecay = 19.f;
         IV.RingMix = 0.f;
-        IV.ScrapeMix = 0.08f * Scrape;
-        IV.ScrapeDecay = 9.f;
+        IV.ScrapeMix = 0.06f * Scrape * ProcSupport;
+        IV.ScrapeDecay = 10.f;
         IV.BounceDelay = 0.062f;
-        IV.BounceMix = 0.32f;
-        IV.CrunchBp.Tune(Rate, 210.f, 1.1f);
-        IV.ScrapeBp.Tune(Rate, 420.f, 1.2f);
+        IV.BounceMix = 0.28f * SubVelScale;
+        IV.CrunchBp.Tune(Rate, 195.f, 1.1f);
+        IV.ScrapeBp.Tune(Rate, 360.f, 1.2f);
+    }
+    else if (Event.Material == TourSound::EImpactMaterial::ConcreteWall)
+    {
+        // Heavy dry concrete / pit wall masonry thud + coarse aggregate grit, ZERO metallic ring.
+        IV.Duration = 0.32f;
+        IV.SubFreq0 = 98.f * Jitter;
+        IV.SubFreq1 = 36.f;
+        IV.SubDecay = 16.f;
+        IV.SubMix = (bHasWav ? 0.48f : 0.68f) * SubVelScale;
+        IV.NoiseMix = 0.58f * ProcSupport;
+        IV.NoiseDecay = 25.f;
+        IV.RingMix = 0.f;
+        IV.ScrapeMix = 0.24f * Scrape * ProcSupport;
+        IV.ScrapeDecay = 9.5f;
+        IV.CrunchBp.Tune(Rate, 620.f, 1.2f);
+        IV.ScrapeBp.Tune(Rate, 1150.f, 1.4f);
     }
     else if (Event.Material == TourSound::EImpactMaterial::HardBarrier)
     {
-        IV.Duration = 0.38f;
+        // Armco corrugated steel guardrail: crisp metallic clang + bright steel plate ring + rail crunch.
+        IV.Duration = 0.36f;
         IV.SubFreq0 = 118.f * Jitter;
-        IV.SubFreq1 = 40.f;
-        IV.SubDecay = 14.f;
-        IV.NoiseMix = 0.72f;
+        IV.SubFreq1 = 42.f;
+        IV.SubDecay = 14.5f;
+        IV.SubMix = (bHasWav ? 0.28f : 0.60f) * SubVelScale;
+        IV.NoiseMix = 0.64f * ProcSupport;
         IV.NoiseDecay = 22.f;
-        IV.RingFreq1 = 445.f * Jitter;
-        IV.RingFreq2 = 1280.f * (1.f - 0.04f * Rng.NextSigned());
+        IV.RingFreq1 = 510.f * Jitter;
+        IV.RingFreq2 = 1580.f * (1.f - 0.04f * Rng.NextSigned());
         IV.RingDecay = 9.5f;
-        IV.RingMix = 0.36f * (0.55f + 0.45f * Intensity);
-        IV.ScrapeMix = 0.48f * FMath::Max(Scrape, 0.22f * Intensity);
-        IV.ScrapeDecay = 6.5f;
-        IV.CrunchBp.Tune(Rate, 1150.f, 1.5f);
-        IV.ScrapeBp.Tune(Rate, 2250.f, 1.7f);
+        IV.RingMix = (bHasWav ? 0.24f : 0.38f) * (0.55f + 0.45f * Intensity);
+        IV.ScrapeMix = 0.42f * FMath::Max(Scrape, 0.20f * Intensity) * ProcSupport;
+        IV.ScrapeDecay = 7.0f;
+        IV.CrunchBp.Tune(Rate, 1480.f, 1.5f);
+        IV.ScrapeBp.Tune(Rate, 2650.f, 1.7f);
     }
     else
     {
+        // Car-to-car carbon-fiber/composite bodywork crunch + rigid tub punch.
         IV.Duration = 0.30f;
         IV.SubFreq0 = 136.f * Jitter;
         IV.SubFreq1 = 46.f;
-        IV.SubDecay = 17.f;
-        IV.NoiseMix = 0.65f;
+        IV.SubDecay = 17.5f;
+        IV.SubMix = (bHasWav ? 0.40f : 0.65f) * SubVelScale;
+        IV.NoiseMix = 0.62f * ProcSupport;
         IV.NoiseDecay = 24.f;
-        IV.RingFreq1 = 640.f * Jitter;
-        IV.RingFreq2 = 1720.f * (1.f + 0.04f * Rng.NextSigned());
-        IV.RingDecay = 13.f;
-        IV.RingMix = 0.24f * (0.50f + 0.50f * Intensity);
-        IV.ScrapeMix = 0.42f * Scrape;
-        IV.ScrapeDecay = 8.f;
-        IV.CrunchBp.Tune(Rate, 780.f, 1.4f);
+        IV.RingFreq1 = 680.f * Jitter;
+        IV.RingFreq2 = 1520.f * (1.f + 0.04f * Rng.NextSigned());
+        IV.RingDecay = 22.f; // Short damped composite shell resonance (distinct from Armco steel ring)
+        IV.RingMix = (bHasWav ? 0.09f : 0.20f) * (0.50f + 0.50f * Intensity);
+        IV.ScrapeMix = 0.38f * Scrape * ProcSupport;
+        IV.ScrapeDecay = 8.5f;
+        IV.CrunchBp.Tune(Rate, 880.f, 1.4f);
         IV.ScrapeBp.Tune(Rate, 1850.f, 1.6f);
     }
 
@@ -264,44 +292,49 @@ bool FHybridOneShotPool::TriggerPropImpact(
     FVoiceSlot& PV = Slots[SlotIdx];
     PV = {};
     PV.bActive = true;
-    PV.Kind = (OptionalWavLayer && OptionalWavLayer->bLoaded) ? EOneShotKind::HybridWavAndSub : EOneShotKind::PropImpact;
+    const bool bHasWav = (OptionalWavLayer && OptionalWavLayer->bLoaded && OptionalWavLayer->NumFrames >= 16);
+    PV.Kind = bHasWav ? EOneShotKind::HybridWavAndSub : EOneShotKind::PropImpact;
     PV.TargetBus = TourSound::EAudioBus::ImpactsAndScrapes;
     PV.BasePriority = BasePriority;
     PV.Gain = BaseGain;
     PV.PanL = NormPanL;
     PV.PanR = NormPanR;
-    PV.ReverbSend = Sp.ReverbSend * SeverityGain * 0.25f;
+    const float NormRevRatio = (Sp.SpatialGain > 1e-5f) ? (Sp.ReverbSend / Sp.SpatialGain) : 0.12f;
+    PV.ReverbSend = FMath::Clamp(NormRevRatio * 1.15f, 0.10f, 0.55f);
     PV.AirCoef = Sp.AirLpCoef;
     PV.bHasProcedural = true;
-    PV.Sample = (OptionalWavLayer && OptionalWavLayer->bLoaded) ? OptionalWavLayer : nullptr;
-    PV.Pitch = FMath::Clamp(0.95f + 0.12f * Rng.NextSigned(), 0.80f, 1.20f);
-    PV.WavGain = 0.75f;
+    PV.Sample = bHasWav ? OptionalWavLayer : nullptr;
+    PV.Pitch = FMath::Clamp(0.95f + 0.10f * Intensity + 0.06f * Rng.NextSigned(), 0.86f, 1.18f);
+    PV.WavGain = 1.15f;
     PV.bStereoWav = false;
 
     const float Jitter = 1.f + 0.08f * Rng.NextSigned();
+    const float ProcSupport = bHasWav ? 0.32f : 1.0f;
     if (Event.Material == TourSound::EPropMaterial::MarkerBoard)
     {
-        // Hollow foam/coroplast braking marker slap.
-        PV.Duration = 0.16f;
-        PV.SubFreq0 = 240.f * Jitter;
-        PV.SubFreq1 = 95.f;
-        PV.SubDecay = 26.f;
-        PV.NoiseMix = 0.85f;
-        PV.NoiseDecay = 32.f;
-        PV.CrunchBp.Tune(Rate, 920.f, 1.2f);
+        // Hollow foam/polystyrene/coroplast FIA braking marker board smack + flutter.
+        PV.Duration = 0.18f;
+        PV.SubFreq0 = 290.f * Jitter;
+        PV.SubFreq1 = 155.f;
+        PV.SubDecay = 32.f;
+        PV.SubMix = 0.22f * ProcSupport;
+        PV.NoiseMix = 0.85f * ProcSupport;
+        PV.NoiseDecay = 34.f;
+        PV.CrunchBp.Tune(Rate, 1350.f, 1.2f);
     }
     else
     {
-        // Hollow rubber/PVC cone or plastic barrier knock.
-        PV.Duration = 0.20f;
-        PV.SubFreq0 = 175.f * Jitter;
-        PV.SubFreq1 = 72.f;
-        PV.SubDecay = 22.f;
-        PV.NoiseMix = 0.55f;
+        // Hollow rubber/PVC traffic cone or lightweight plastic prop knock + tumble.
+        PV.Duration = 0.22f;
+        PV.SubFreq0 = 215.f * Jitter;
+        PV.SubFreq1 = 120.f;
+        PV.SubDecay = 24.f;
+        PV.SubMix = 0.30f * ProcSupport;
+        PV.NoiseMix = 0.55f * ProcSupport;
         PV.NoiseDecay = 26.f;
-        PV.BounceDelay = 0.055f;
-        PV.BounceMix = 0.22f;
-        PV.CrunchBp.Tune(Rate, 560.f, 1.4f);
+        PV.BounceDelay = 0.058f;
+        PV.BounceMix = 0.22f * ProcSupport;
+        PV.CrunchBp.Tune(Rate, 620.f, 1.4f);
     }
 
     ++TriggerCount;
@@ -389,7 +422,7 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
                 const float SubHz = S.SubFreq1 + (S.SubFreq0 - S.SubFreq1) * FMath::Exp(-28.f * T);
                 S.SubPhase += SubHz * Dt;
                 if (S.SubPhase >= 1.f) S.SubPhase -= 1.f;
-                float Proc = FMath::Sin(2.f * UE_PI * S.SubPhase) * SubEnv * 0.68f;
+                float Proc = FMath::Sin(2.f * UE_PI * S.SubPhase) * SubEnv * S.SubMix;
 
                 if (S.BounceMix > 0.f && T > S.BounceDelay)
                 {
@@ -463,36 +496,62 @@ int32 FHybridOneShotPool::GetActiveCountForBus(TourSound::EAudioBus Bus) const
     return Count;
 }
 
-void FContinuousScrapePool::FScrapeChannelState::Reset()
+void FContinuousScrapePool::FScrapeChannelState::Reset(double InitialLoopPos)
 {
     bActive = false;
     Material = TourSound::EImpactMaterial::HardBarrier;
     Env = 0.f;
     SpeedMps = 0.f;
     PrevGainL = PrevGainR = PrevRevSend = 0.f;
-    AirLp = 0.f;
+    AirLpL = AirLpR = 0.f;
     ModPhase = 0.f;
+    LoopPos = InitialLoopPos;
     PrimaryBp.Reset();
     GritBp.Reset();
 }
 
-void FContinuousScrapePool::Init(float SampleRate)
+void FContinuousScrapePool::Init(float SampleRate, const TourSound::FSampleBank* InBank)
 {
     Rate = FMath::Max(SampleRate, 8000.f);
     Dt = 1.f / Rate;
+    Bank = InBank;
     Reset();
 }
 
 void FContinuousScrapePool::Reset()
 {
-    static constexpr float PrimaryHz[NumChannels] = {1850.f, 1920.f, 1380.f, 2450.f};
-    static constexpr float GritHz[NumChannels]    = {3400.f, 3550.f, 2600.f, 4600.f};
+    static constexpr float PrimaryHz[NumChannels] = {1950.f, 2020.f, 1320.f, 2650.f};
+    static constexpr float GritHz[NumChannels]    = {3600.f, 3750.f, 2450.f, 4850.f};
+    static constexpr double InitPos[NumChannels]  = {0.0, 14713.0, 27917.0, 7331.0};
     for (int32 C = 0; C < NumChannels; ++C)
     {
-        Channels[C].Reset();
+        Channels[C].Reset(InitPos[C]);
         Channels[C].PrimaryBp.Tune(Rate, PrimaryHz[C], 2.2f);
         Channels[C].GritBp.Tune(Rate, GritHz[C], 1.8f);
     }
+}
+
+const TourSound::FSample* FContinuousScrapePool::SelectScrapeLoop(int32 ChannelIdx, TourSound::EImpactMaterial Material) const
+{
+    if (!Bank) return nullptr;
+    if (ChannelIdx == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid))
+    {
+        return Bank->ScrapeSkidblockLoop.bLoaded ? &Bank->ScrapeSkidblockLoop : nullptr;
+    }
+    if (ChannelIdx == static_cast<int32>(TourSound::EScrapeChannel::DoorRub) ||
+        Material == TourSound::EImpactMaterial::CarToCar)
+    {
+        return Bank->ScrapeDoorLoop.bLoaded ? &Bank->ScrapeDoorLoop : nullptr;
+    }
+    if (Material == TourSound::EImpactMaterial::TyreBarrier)
+    {
+        return Bank->ScrapeTyreLoop.bLoaded ? &Bank->ScrapeTyreLoop : nullptr;
+    }
+    if (Material == TourSound::EImpactMaterial::ConcreteWall)
+    {
+        return Bank->ScrapeConcreteLoop.bLoaded ? &Bank->ScrapeConcreteLoop : nullptr;
+    }
+    return Bank->ScrapeArmcoLoop.bLoaded ? &Bank->ScrapeArmcoLoop : nullptr;
 }
 
 void FContinuousScrapePool::RenderSubBlock(
@@ -509,8 +568,8 @@ void FContinuousScrapePool::RenderSubBlock(
 
     const float SubDt = Dt * float(N);
     const float InvN = 1.f / float(N);
-    const float AttackStep = 1.f - FMath::Exp(-SubDt / 0.012f);  // ~12 ms smooth onset
-    const float ReleaseStep = 1.f - FMath::Exp(-SubDt / 0.045f); // ~45 ms smooth release
+    const float AttackStep = 1.f - FMath::Exp(-SubDt / 0.014f);  // ~14 ms smooth onset (zero click)
+    const float ReleaseStep = 1.f - FMath::Exp(-SubDt / 0.048f); // ~48 ms smooth release (zero stutter)
     FAudioBusStrip& ImpBus = Mixer.Bus(TourSound::EAudioBus::ImpactsAndScrapes);
     float* RevBuf = Mixer.GetReverbSendBuffer();
 
@@ -533,12 +592,15 @@ void FContinuousScrapePool::RenderSubBlock(
                 Ch.bActive = false;
                 Ch.Env = 0.f;
                 Ch.PrevGainL = Ch.PrevGainR = Ch.PrevRevSend = 0.f;
-                Ch.AirLp = 0.f;
+                Ch.AirLpL = Ch.AirLpR = 0.f;
             }
             continue;
         }
         Ch.bActive = true;
-        Ch.Material = In.Material;
+        if (In.bActive)
+        {
+            Ch.Material = In.Material;
+        }
         Ch.SpeedMps += AttackStep * (RawSpeed - Ch.SpeedMps);
 
         // Evaluate via Unified Dual-Anchor Spatializer.
@@ -550,11 +612,13 @@ void FContinuousScrapePool::RenderSubBlock(
         SpParams.Category = ESpatialCategory::Scrape;
         const FSpatialResult Sp = FSpatializer::Evaluate(SpParams, Rate);
 
-        const float SpeedBoost = 0.42f + 0.58f * Unit(Ch.SpeedMps / 45.f);
-        const float Level = Ch.Env * SpeedBoost * 0.48f;
+        const bool bIsFloorSkid = (C == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid));
+        const float SpeedBoost = 0.38f + 0.62f * Unit(Ch.SpeedMps / 45.f);
+        const float BaseScale = bIsFloorSkid ? 0.52f : 0.50f;
+        const float Level = Ch.Env * SpeedBoost * BaseScale;
         const float TargetGainL = Level * Sp.GainL;
         const float TargetGainR = Level * Sp.GainR;
-        const float TargetRev = Level * Sp.ReverbSend * 0.25f * ImpactBusGain;
+        const float TargetRev = Level * Sp.ReverbSend * (bIsFloorSkid ? 0.22f : 0.30f) * ImpactBusGain;
 
         const float StepL = (TargetGainL - Ch.PrevGainL) * InvN;
         const float StepR = (TargetGainR - Ch.PrevGainR) * InvN;
@@ -566,8 +630,19 @@ void FContinuousScrapePool::RenderSubBlock(
         Ch.PrevGainR = TargetGainR;
         Ch.PrevRevSend = TargetRev;
 
-        const float ChatterHz = 18.f + 0.95f * Ch.SpeedMps;
-        const float MatBright = (Ch.Material == TourSound::EImpactMaterial::TyreBarrier) ? 0.35f : 1.0f;
+        const TourSound::FSample* LoopWav = SelectScrapeLoop(C, Ch.Material);
+        const bool bHasLoop = (LoopWav && LoopWav->bLoaded && LoopWav->NumFrames >= 64);
+        const float Pitch = bIsFloorSkid
+            ? FMath::Clamp(0.82f + 0.58f * Unit(Ch.SpeedMps / 65.f), 0.78f, 1.42f)
+            : FMath::Clamp(0.76f + 0.52f * Unit(Ch.SpeedMps / 55.f), 0.72f, 1.35f);
+        const double LoopStep = bHasLoop ? (double(Pitch) * (double(LoopWav->SampleRate) / double(Rate))) : 0.0;
+
+        const float ChatterHz = bIsFloorSkid
+            ? (26.f + 1.15f * Ch.SpeedMps)
+            : (16.f + 0.85f * Ch.SpeedMps);
+        const float MatBright = (Ch.Material == TourSound::EImpactMaterial::TyreBarrier) ? 0.12f
+            : ((Ch.Material == TourSound::EImpactMaterial::ConcreteWall) ? 0.42f : 1.0f);
+        const float ProcBlend = bHasLoop ? 0.22f : 1.0f;
         const bool bSendRev = (!ImpBus.bMuted && ImpactBusGain > 1e-4f);
 
         for (int32 I = 0; I < N; ++I)
@@ -578,18 +653,54 @@ void FContinuousScrapePool::RenderSubBlock(
 
             Ch.ModPhase += ChatterHz * Dt;
             if (Ch.ModPhase >= 1.f) Ch.ModPhase -= 1.f;
-            const float Mod = 0.72f + 0.28f * FMath::Sin(2.f * UE_PI * Ch.ModPhase);
-            const float Nz = Rng.NextSigned();
-            const float Primary = Ch.PrimaryBp.Tick(Nz) * 1.45f;
-            const float Grit = Ch.GritBp.Tick(Nz) * 0.85f * MatBright;
-            const float Raw = Limit((Primary + Grit) * Mod);
-            Ch.AirLp += Sp.AirLpCoef * (Raw - Ch.AirLp);
+            const float Mod = 0.76f + 0.24f * FMath::Sin(2.f * UE_PI * Ch.ModPhase);
 
-            ImpBus.BufL[I] += Ch.AirLp * GL;
-            ImpBus.BufR[I] += Ch.AirLp * GR;
+            // Subtle procedural grit/chatter layer prevents any static repetition on long slides.
+            const float Nz = Rng.NextSigned();
+            const float Primary = Ch.PrimaryBp.Tick(Nz) * 1.25f;
+            const float Grit = Ch.GritBp.Tick(Nz) * 0.75f * MatBright;
+            const float Proc = (Primary + Grit) * Mod * ProcBlend;
+
+            float SigL = Proc;
+            float SigR = Proc;
+            if (bHasLoop)
+            {
+                const int32 LoopLen = LoopWav->NumFrames;
+                while (Ch.LoopPos >= double(LoopLen)) Ch.LoopPos -= double(LoopLen);
+                if (Ch.LoopPos < 0.0) Ch.LoopPos = 0.0;
+                const int32 Idx0 = int32(Ch.LoopPos);
+                const int32 Idx1 = (Idx0 + 1 < LoopLen) ? (Idx0 + 1) : 0;
+                const float Frac = float(Ch.LoopPos - double(Idx0));
+                const float WL = LoopWav->Left[Idx0] + Frac * (LoopWav->Left[Idx1] - LoopWav->Left[Idx0]);
+                const float WR = LoopWav->Right[Idx0] + Frac * (LoopWav->Right[Idx1] - LoopWav->Right[Idx0]);
+                Ch.LoopPos += LoopStep;
+
+                if (bIsFloorSkid)
+                {
+                    // Centered underbody titanium skid-block keeps subtle stereo width underneath the floor.
+                    const float WMod = 1.65f * (0.86f + 0.14f * FMath::Sin(2.f * UE_PI * Ch.ModPhase));
+                    SigL += (0.85f * WL + 0.15f * WR) * WMod;
+                    SigR += (0.85f * WR + 0.15f * WL) * WMod;
+                }
+                else
+                {
+                    // Point-source wall/door scrape sums WAV cleanly to mono before L/R constant-power pan.
+                    const float WMono = 0.5f * (WL + WR) * 1.65f * (0.88f + 0.12f * FMath::Sin(2.f * UE_PI * Ch.ModPhase));
+                    SigL += WMono;
+                    SigR += WMono;
+                }
+            }
+
+            const float LimL = Limit(SigL);
+            const float LimR = bIsFloorSkid ? Limit(SigR) : LimL;
+            Ch.AirLpL += Sp.AirLpCoef * (LimL - Ch.AirLpL);
+            Ch.AirLpR = bIsFloorSkid ? (Ch.AirLpR + Sp.AirLpCoef * (LimR - Ch.AirLpR)) : Ch.AirLpL;
+
+            ImpBus.BufL[I] += Ch.AirLpL * GL;
+            ImpBus.BufR[I] += Ch.AirLpR * GR;
             if (bSendRev)
             {
-                RevBuf[I] += Ch.AirLp * GRev;
+                RevBuf[I] += 0.5f * (Ch.AirLpL + Ch.AirLpR) * GRev;
             }
         }
     }

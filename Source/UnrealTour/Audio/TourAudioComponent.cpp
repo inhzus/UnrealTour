@@ -94,6 +94,61 @@ void UTourAudioComponent::TriggerPropImpact(TourSound::FPropImpactEvent Event)
     RecentPropImpactCount = FMath::Min(RecentPropImpactCount + 1, TourSound::MaxPropImpactEvents);
 }
 
+bool UTourAudioComponent::TryTriggerPropImpact(TourSound::FPropImpactEvent Event, double NowSec)
+{
+    if (!FMath::IsFinite(Event.Intensity) || !FMath::IsFinite(Event.Pan) || !FMath::IsFinite(Event.DistanceM))
+        return false;
+    const float ClampedIntensity = FMath::Clamp(Event.Intensity, 0.f, 1.f);
+    if (ClampedIntensity <= 0.01f) return false;
+    if (NowSec - LastPropImpactSec < 0.045 && ClampedIntensity <= LastPropImpactIntensity * 1.15f)
+        return false;
+
+    Event.Intensity = ClampedIntensity;
+    TriggerPropImpact(Event);
+    LastPropImpactSec = NowSec;
+    LastPropImpactIntensity = ClampedIntensity;
+    return true;
+}
+
+void UTourAudioComponent::ReportScrapeContact(TourSound::EScrapeChannel Channel, TourSound::EImpactMaterial Material,
+    float Intensity, float SpeedMps, float Pan, float DistanceM, double NowSec)
+{
+    const int32 Idx = static_cast<int32>(Channel);
+    if (Idx < 0 || Idx >= TourSound::MaxScrapeChannels) return;
+    if (!FMath::IsFinite(Intensity) || !FMath::IsFinite(SpeedMps) || !FMath::IsFinite(Pan) || !FMath::IsFinite(DistanceM))
+        return;
+    const float ClampedIntensity = FMath::Clamp(Intensity, 0.f, 1.f);
+    const float ClampedSpeed = FMath::Clamp(SpeedMps, 0.f, 110.f);
+    if (ClampedIntensity <= 0.01f || ClampedSpeed <= 0.5f) return;
+
+    FScrapeLatch& L = ScrapeLatches[Idx];
+    L.State.Material = Material;
+    L.State.Intensity = ClampedIntensity;
+    L.State.SpeedMps = ClampedSpeed;
+    L.State.Pan = FMath::Clamp(Pan, -1.f, 1.f);
+    L.State.DistanceM = FMath::Max(DistanceM, 0.5f);
+    L.State.bActive = true;
+    L.LastUpdateSec = NowSec;
+}
+
+bool UTourAudioComponent::IsScrapeChannelFresh(TourSound::EScrapeChannel Channel, double NowSec, double WindowSec) const
+{
+    const int32 Idx = static_cast<int32>(Channel);
+    if (Idx < 0 || Idx >= TourSound::MaxScrapeChannels) return false;
+    const FScrapeLatch& L = ScrapeLatches[Idx];
+    return L.State.bActive && (NowSec - L.LastUpdateSec) <= WindowSec && (NowSec >= L.LastUpdateSec - 0.05);
+}
+
+void UTourAudioComponent::ClearScrapeContacts()
+{
+    for (int32 C = 0; C < TourSound::MaxScrapeChannels; ++C)
+    {
+        ScrapeLatches[C] = {};
+    }
+    LastPropImpactSec = -10.0;
+    LastPropImpactIntensity = 0.f;
+}
+
 void UTourAudioComponent::TriggerStartTone(TourSound::EStartToneKind Kind, uint8 LightIndex, float Gain)
 {
     if (Kind == TourSound::EStartToneKind::None || !FMath::IsFinite(Gain))
@@ -132,6 +187,20 @@ void UTourAudioComponent::Publish(TourSound::FFrame Frame)
         Frame.PropImpactEvents[I] = RecentPropImpacts[Idx];
     }
     Frame.StartToneEvent = LastStartToneEvent;
+    // Merge persistent continuous wall & door scrape latches (110 ms hold bridges Chaos tick gaps smoothly).
+    const double NowSec = GetWorld() ? GetWorld()->GetTimeSeconds() : FPlatformTime::Seconds();
+    constexpr double ScrapeHoldSec = 0.11;
+    for (int32 C = 0; C < TourSound::MaxScrapeChannels; ++C)
+    {
+        if (!Frame.ScrapeContacts[C].bActive)
+        {
+            const FScrapeLatch& L = ScrapeLatches[C];
+            if (L.State.bActive && (NowSec - L.LastUpdateSec) <= ScrapeHoldSec && (NowSec >= L.LastUpdateSec - 0.05))
+            {
+                Frame.ScrapeContacts[C] = L.State;
+            }
+        }
+    }
     Frames->WriteAndSwap(Frame);
 
     if (TourSound::DebugMetersCvar.GetValueOnGameThread() > 0)

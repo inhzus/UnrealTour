@@ -4,7 +4,7 @@
 
 namespace TourSound
 {
-// Table-driven immutable WAV sample registry (all 24 production WAVs; extensible for Stages 2 & 3).
+// Table-driven immutable WAV sample registry (all 47 production WAVs across Stages 1-3).
 enum class ESampleId : uint16
 {
     Gt3On1450 = 0,
@@ -31,11 +31,36 @@ enum class ESampleId : uint16
     TrackGravelLoose,
     TrackAeroWind,
     TrackBrakeBite,
+    // Stage 3: Multi-variation collision & FIA knockable prop transient WAVs.
+    ImpactArmco01,
+    ImpactArmco02,
+    ImpactArmco03,
+    ImpactConcrete01,
+    ImpactConcrete02,
+    ImpactConcrete03,
+    ImpactTyre01,
+    ImpactTyre02,
+    ImpactTyre03,
+    ImpactCar01,
+    ImpactCar02,
+    ImpactCar03,
+    PropBoard01,
+    PropBoard02,
+    PropBoard03,
+    PropCone01,
+    PropCone02,
+    PropCone03,
+    // Stage 3: Seamless periodic continuous contact scrape loops.
+    ScrapeArmcoLoop,
+    ScrapeConcreteLoop,
+    ScrapeTyreLoop,
+    ScrapeDoorLoop,
+    ScrapeSkidblockLoop,
     Count
 };
 static constexpr int32 NumSampleIds = static_cast<int32>(ESampleId::Count);
 
-// Multi-variation round-robin sample groups (1 variation in Stage 1; multi-variation ready for Stage 3).
+// Multi-variation round-robin sample groups (eliminates machine-gunning on repeated hits).
 enum class ESampleGroup : uint16
 {
     Gt3UpshiftBark = 0,
@@ -43,8 +68,10 @@ enum class ESampleGroup : uint16
     Gt3ExhaustPop,
     ImpactCarToCar,
     ImpactHardBarrier,
+    ImpactConcreteWall,
     ImpactTyreBarrier,
     PropCone,
+    PropMarkerBoard,
     Count
 };
 static constexpr int32 NumSampleGroups = static_cast<int32>(ESampleGroup::Count);
@@ -101,6 +128,20 @@ struct FSampleBank
     FSample TrackGravelLoose;
     FSample TrackAeroWind;
     FSample TrackBrakeBite;
+
+    static constexpr int32 ImpactVariations = 3;
+    FSample ImpactArmco[ImpactVariations];
+    FSample ImpactConcrete[ImpactVariations];
+    FSample ImpactTyre[ImpactVariations];
+    FSample ImpactCar[ImpactVariations];
+    FSample PropBoard[ImpactVariations];
+    FSample PropCone[ImpactVariations];
+
+    FSample ScrapeArmcoLoop;
+    FSample ScrapeConcreteLoop;
+    FSample ScrapeTyreLoop;
+    FSample ScrapeDoorLoop;
+    FSample ScrapeSkidblockLoop;
 
     // Table-driven lookup pointers into the immutable samples above (zero duplicate PCM memory).
     const FSample* ById[NumSampleIds] = {};

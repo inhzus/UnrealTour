@@ -440,6 +440,7 @@ void ATourDriver::InitDrive()
     }
     const bool bLegacy = FParse::Param(CmdLine, TEXT("TourLegacy"));
     bUltra = Body && (bGT3 || (!Body->IsKestrel() && !bLegacy));
+    Instruments.VehicleId = CarSpec.Model;
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
     ConfigureChassisCollider(CarSpec);
     Powertrain = {};

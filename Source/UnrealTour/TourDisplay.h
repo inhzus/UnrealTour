@@ -5,6 +5,7 @@
 #include "TourRoute.h"
 #include "TourSettings.h"
 #include "TourStartSequence.h"
+#include "Vehicle/TourVehicleTypes.h"
 #include "TourDisplay.generated.h"
 
 class ATourDriver;
@@ -92,6 +93,7 @@ struct FTourTelemetry
     double DisplayRedline=8200.;
     double RedlineRpm=8600., UpshiftRpm=8400.;
     // V3 HUD read-only vehicle/drivetrain snapshot (copied per physics frame on GameThread).
+    ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
     double SignedSpeedKph=0.;
     double SteerDeg=0.;
     double DriveKW=0., DCKW=0., BatterySocPct=0.;

@@ -427,6 +427,18 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
         Entry.bRecovering = States[I].bRecovering;
         Entry.RacecraftState = States[I].RacecraftState;
         if (Identities.IsValidIndex(I)) Entry.Identity = Identities[I];
+        if (States[I].bHasVehicleId && IsValidVehicleId(States[I].VehicleId))
+        {
+            Entry.VehicleId = States[I].VehicleId;
+        }
+        else if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(Entry.Identity.VehicleId))
+        {
+            Entry.VehicleId = Reg->Model;
+        }
+        else
+        {
+            Entry.VehicleId = ETourVehicleId::Su7Ultra;
+        }
         OutStandings.Add(MoveTemp(Entry));
     }
 

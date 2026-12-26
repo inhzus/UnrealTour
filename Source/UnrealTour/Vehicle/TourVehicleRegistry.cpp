@@ -47,6 +47,9 @@ namespace TourVehicleRegistry
         Su7.HeroTitle = TEXT("SU7 Ultra");
         Su7.DisplayName = TEXT("Xiaomi SU7 Ultra");
         Su7.ShortName = TEXT("SU7 ULTRA");
+        Su7.HudShortTag = TEXT("SU7");
+        Su7.HudModelLabel = TEXT("SU7 ULTRA");
+        Su7.HudAccentColor = FLinearColor::FromSRGBColor(FColor(0xEA, 0xB3, 0x08)); // #EAB308 warm solar amber
         Su7.Category = TEXT("Electric hyper-saloon");
         Su7.Drivetrain = TEXT("AWD");
         Su7.DrivetrainLabel = TEXT("Tri-motor AWD");
@@ -109,6 +112,9 @@ namespace TourVehicleRegistry
         Gt3.HeroTitle = TEXT("Hurac\u00E1n GT3");
         Gt3.DisplayName = TEXT("Lamborghini Huracan GT3");
         Gt3.ShortName = TEXT("HURACAN GT3");
+        Gt3.HudShortTag = TEXT("HUR");
+        Gt3.HudModelLabel = TEXT("HURACAN GT3");
+        Gt3.HudAccentColor = FLinearColor::FromSRGBColor(FColor(0xF4, 0x72, 0xB6)); // #F472B6 motorsport rose (Iron Dames #83)
         Gt3.Category = TEXT("GT3");
         Gt3.Drivetrain = TEXT("RWD");
         Gt3.DrivetrainLabel = TEXT("5.2L V10 RWD (6-spd)");
@@ -182,6 +188,9 @@ namespace TourVehicleRegistry
         P992.HeroTitle = TEXT("911 GT3 R");
         P992.DisplayName = TEXT("Porsche 911 GT3 R (992)");
         P992.ShortName = TEXT("911 GT3 R");
+        P992.HudShortTag = TEXT("992");
+        P992.HudModelLabel = TEXT("911 GT3 R (992)");
+        P992.HudAccentColor = FLinearColor::FromSRGBColor(FColor(0x22, 0xC5, 0x5E)); // #22C55E motorsport emerald (AO Racing #80 Rexy)
         P992.Category = TEXT("GT3");
         P992.Drivetrain = TEXT("RWD");
         P992.DrivetrainLabel = TEXT("4.2L Flat-6 RWD (6-spd)");

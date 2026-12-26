@@ -283,33 +283,53 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         HudBox(796.f + 11.f * float(I), 939.f, 9.f, 7.f, SegCol, 1);
     }
 
-    // Cue or secondary telemetry line inside (795, 953, 330, 24).
+    // Cue or secondary telemetry + Active/Spectated Car Model Badge inside (795, 953, 330, 24).
+    const FActiveVehicleBadgeView ActiveBadge = EvaluateActiveVehicleBadge(
+        View->Vehicle().Model, bIsGT3, CuePhase != ETourBrakeCuePhase::Idle, !bStale && Data.bOverRevProtected);
+
     if (CuePhase == ETourBrakeCuePhase::Idle)
     {
+        if (ActiveBadge.bVisible)
+        {
+            const FAssistHudRect& Slot = ActiveBadge.BadgeRect;
+            constexpr float EmPx = 12.5f;
+            const FSlateFontInfo BadgeFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, EmPx * 0.625f), FName("Bold"));
+            const float MeasuredDesignW = float(Measure->Measure(ActiveBadge.ModelLabel, BadgeFont).X) / K;
+            const float PillW = FMath::Clamp(3.f + 7.f + MeasuredDesignW + 8.f, 56.f, Slot.W);
+            const float PillX = bIsGT3 ? Slot.X : (Slot.X + (Slot.W - PillW) * 0.5f);
+            HudBox(PillX, Slot.Y, PillW, Slot.H, ActiveBadge.FillColor, 1);
+            HudBox(PillX, Slot.Y, 3.f, Slot.H, ActiveBadge.AccentColor, 2);
+            HudText(PillX + 10.f, Slot.Y + 13.5f, ActiveBadge.ModelLabel, EmPx, ActiveBadge.TextColor,
+                -1, "Bold", false, 3, PillW - 15.f, 9.5f);
+        }
+
         if (bStale)
         {
-            HudText(796.f, 972.f, TEXT("\u2014"), 14.f, HudSecondary, -1, "Bold", false, 2);
-            HudText(1124.f, 972.f, TEXT("\u2014"), 15.f, HudSecondary, 1, "Bold", false, 2);
+            if (!bIsGT3)
+            {
+                HudText(796.f, 971.f, TEXT("\u2014"), 14.f, HudSecondary, -1, "Bold", false, 2, ActiveBadge.SocRect.W);
+            }
+            HudText(1124.f, 971.f, TEXT("\u2014"), 15.f, HudSecondary, 1, "Bold", false, 2, ActiveBadge.RpmKwRect.W);
         }
         else if (bIsGT3)
         {
             if (Data.bOverRevProtected)
             {
-                HudText(796.f, 972.f, TourHudLayout::OverRevProtectLabel(), 14.f, HudCaution, -1, "Bold", false, 2, 110.f);
+                HudText(796.f, 971.f, TourHudLayout::OverRevProtectLabel(), 14.f, HudCaution, -1, "Bold", false, 2, 110.f);
             }
 
             const FString RpmStr = FMath::IsFinite(Data.Rpm)
                 ? FString::Printf(TEXT("%d RPM"), FMath::Max(0, FMath::RoundToInt32(Data.Rpm)))
                 : FString(TEXT("\u2014 RPM"));
-            HudText(1124.f, 972.f, RpmStr, 15.f, (bShiftAlert || bLimiterRail) ? HudCritical : HudSecondary,
-                1, "Bold", true, 2, 160.f);
+            HudText(1124.f, 971.f, RpmStr, 15.f, (bShiftAlert || bLimiterRail) ? HudCritical : HudSecondary,
+                1, "Bold", true, 2, ActiveBadge.RpmKwRect.W);
         }
         else
         {
             const FString SocStr = FMath::IsFinite(Data.BatterySocPct)
                 ? FString::Printf(TEXT("%d%% SOC"), FMath::RoundToInt32(Data.BatterySocPct))
                 : FString(TEXT("\u2014% SOC"));
-            HudText(796.f, 972.f, SocStr, 14.f, HudSecondary, -1, "Bold", true, 2, 120.f);
+            HudText(796.f, 971.f, SocStr, 14.f, HudSecondary, -1, "Bold", true, 2, ActiveBadge.SocRect.W);
 
             FString KwStr = TEXT("\u2014 kW");
             if (FMath::IsFinite(Data.DCKW))
@@ -319,7 +339,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
                     ? FString::Printf(TEXT("\u2212%d kW"), -DcRounded)
                     : FString::Printf(TEXT("%d kW"), DcRounded);
             }
-            HudText(1124.f, 972.f, KwStr, 15.f, bEvRegen ? HudPositive : HudSecondary, 1, "Bold", true, 2, 150.f);
+            HudText(1124.f, 971.f, KwStr, 15.f, bEvRegen ? HudPositive : HudSecondary, 1, "Bold", true, 2, ActiveBadge.RpmKwRect.W);
         }
     }
     else

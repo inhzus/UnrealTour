@@ -321,6 +321,7 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
 
     // HUD V3 read-only telemetry snapshot (same car, same frame; zero physics side effects).
     const double SafeDt = (Dt > 0.f && FMath::IsFinite(double(Dt))) ? double(Dt) : 0.;
+    Instruments.VehicleId = Vehicle().Model;
     Instruments.SignedSpeedKph = Velocity.Dot(Forward) * 3.6;
     Instruments.SteerDeg = double(Steer);
     Instruments.RedlineRpm = (bGT3 && TireState.Profile.RedlineRpm > 0.) ? TireState.Profile.RedlineRpm : Instruments.DisplayRedline;

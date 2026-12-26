@@ -95,6 +95,8 @@ namespace TourRace
         bool bRecovering = false;
         bool bStartHold = false;
         bool bHighDifficulty = false;
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+        bool bHasVehicleId = false;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
         TourAI::FAITireThermalSnapshot Thermal;
     };
@@ -112,6 +114,7 @@ namespace TourRace
         double SpeedKph = 0.0;
         bool bValid = true;
         bool bRecovering = false;
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
         FDriverIdentity Identity;
     };

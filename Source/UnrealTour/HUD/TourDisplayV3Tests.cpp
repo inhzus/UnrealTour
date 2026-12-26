@@ -833,4 +833,232 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3VehicleModelHudTest, "UnrealTour.Display.V3VehicleModelHud",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+    using namespace TourUI;
+
+    struct FScopedLangGuard
+    {
+        ETourLanguage Saved;
+        FScopedLangGuard() : Saved(TourLoc::GetLanguage()) {}
+        ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
+    } LangGuard;
+
+    // 1. Data-driven vehicle HUD metadata: all 3 vehicles expose non-empty, pairwise-distinct
+    //    HudShortTag, HudModelLabel, and HudAccentColor via TourVehicleRegistry::GetVehicleSpec.
+    const ETourVehicleId Vehicles[3] = {
+        ETourVehicleId::Su7Ultra,
+        ETourVehicleId::HuracanGt3,
+        ETourVehicleId::Porsche992Gt3R,
+    };
+    const TCHAR* ExpectedTags[3] = {TEXT("SU7"), TEXT("HUR"), TEXT("992")};
+    const TCHAR* ExpectedLabels[3] = {TEXT("SU7 ULTRA"), TEXT("HURACAN GT3"), TEXT("911 GT3 R (992)")};
+
+    for (int32 I = 0; I < 3; ++I)
+    {
+        const auto& Spec = TourVehicleRegistry::GetVehicleSpec(Vehicles[I]);
+        TestEqual(*FString::Printf(TEXT("Vehicle %d HudShortTag"), I), FString(Spec.HudShortTag), FString(ExpectedTags[I]));
+        TestEqual(*FString::Printf(TEXT("Vehicle %d HudModelLabel"), I), FString(Spec.HudModelLabel), FString(ExpectedLabels[I]));
+        TestTrue(*FString::Printf(TEXT("Vehicle %d HudShortTag concise (<=4 chars)"), I),
+            FString(Spec.HudShortTag).Len() >= 2 && FString(Spec.HudShortTag).Len() <= 4);
+        TestTrue(*FString::Printf(TEXT("Vehicle %d HudAccentColor opaque & chromatic"), I),
+            FMath::IsNearlyEqual(Spec.HudAccentColor.A, 1.f, 1.e-3f) &&
+            (Spec.HudAccentColor.R > 0.05f || Spec.HudAccentColor.G > 0.05f || Spec.HudAccentColor.B > 0.05f));
+
+        for (int32 J = I + 1; J < 3; ++J)
+        {
+            const auto& Other = TourVehicleRegistry::GetVehicleSpec(Vehicles[J]);
+            TestNotEqual(*FString::Printf(TEXT("Distinct HudShortTag (%d vs %d)"), I, J),
+                FString(Spec.HudShortTag), FString(Other.HudShortTag));
+            TestNotEqual(*FString::Printf(TEXT("Distinct HudModelLabel (%d vs %d)"), I, J),
+                FString(Spec.HudModelLabel), FString(Other.HudModelLabel));
+            const float ColorDist = FMath::Sqrt(
+                FMath::Square(Spec.HudAccentColor.R - Other.HudAccentColor.R) +
+                FMath::Square(Spec.HudAccentColor.G - Other.HudAccentColor.G) +
+                FMath::Square(Spec.HudAccentColor.B - Other.HudAccentColor.B));
+            TestTrue(*FString::Printf(TEXT("Distinct HudAccentColor (%d vs %d, dist=%.3f)"), I, J, ColorDist),
+                ColorDist > 0.15f);
+        }
+    }
+
+    // 2. Mixed-GT3 8-car Standings Tower: distinct HuracanGt3 (HUR) and Porsche992Gt3R (992) rows
+    //    with zero overlap & strict bounds containment across all 8 rows at 1080p and 4K.
+    {
+        TourMenu::FMenuState MixedMenu;
+        MixedMenu.RaceMode = TourMenu::ERaceMode::Race;
+        MixedMenu.AICount = 7;
+        for (int32 VIdx = 0; VIdx < TourMenu::Vehicles().Num(); ++VIdx)
+        {
+            if (TourMenu::Vehicles()[VIdx].Id.Equals(TEXT("porsche-992-gt3-r"), ESearchCase::IgnoreCase))
+            {
+                MixedMenu.Vehicle = VIdx;
+                break;
+            }
+        }
+        const TArray<TourRace::FGridSlotSpec> Grid = TourRace::BuildGrid(MixedMenu);
+        TestEqual(TEXT("Mixed-GT3 8-car grid size"), Grid.Num(), 8);
+
+        TArray<TourRace::FCarTrackState> States;
+        TArray<TourRace::FDriverIdentity> Identities;
+        States.Reserve(Grid.Num());
+        Identities.Reserve(Grid.Num());
+        for (int32 I = 0; I < Grid.Num(); ++I)
+        {
+            TourRace::FCarTrackState St;
+            St.CarIndex = Grid[I].Identity.CarIndex;
+            St.TotalProgressM = 500.0 - double(I) * 18.0;
+            St.SpeedMps = 62.0;
+            if (const auto* Reg = TourVehicleRegistry::Find(Grid[I].Identity.VehicleId))
+            {
+                St.VehicleId = Reg->Model;
+                St.bHasVehicleId = true;
+            }
+            States.Add(St);
+            Identities.Add(Grid[I].Identity);
+        }
+
+        TArray<TourRace::FCarStanding> Standings;
+        TourRace::ComputeStandings(States, Identities, Standings, 5891.0);
+        TestEqual(TEXT("Standings contains all 8 cars"), Standings.Num(), 8);
+
+        int32 HuracanCount = 0;
+        int32 PorscheCount = 0;
+        struct FResCase { const TCHAR* Name; float W, H; };
+        const FResCase ResCases[] = {
+            {TEXT("1080p"), 1920.f, 1080.f},
+            {TEXT("4K"),    3840.f, 2160.f},
+        };
+
+        for (int32 I = 0; I < Standings.Num(); ++I)
+        {
+            if (Standings[I].VehicleId == ETourVehicleId::HuracanGt3) ++HuracanCount;
+            if (Standings[I].VehicleId == ETourVehicleId::Porsche992Gt3R) ++PorscheCount;
+
+            const FStandingsRowView RV = EvaluateStandingsRowView(Standings[I], I, I == 0);
+            const FString ExpectedTag = (Standings[I].VehicleId == ETourVehicleId::Porsche992Gt3R)
+                ? FString(TEXT("992"))
+                : FString(TEXT("HUR"));
+            TestEqual(*FString::Printf(TEXT("Standings row %d ShortTag matches vehicle"), I), RV.ShortTag, ExpectedTag);
+
+            const FAssistHudRect RowCols[] = {
+                RV.RankRect, RV.VehicleAccentRect, RV.VehicleTagRect, RV.DriverCodeRect, RV.GapRect
+            };
+            const TCHAR* ColNames[] = {
+                TEXT("Rank"), TEXT("VehicleAccent"), TEXT("VehicleTag"), TEXT("DriverCode"), TEXT("Gap")
+            };
+
+            for (const FResCase& Res : ResCases)
+            {
+                const float Scale = FMath::Min(Res.W / DesignRefW, Res.H / DesignRefH);
+                const float RowPxX = LeftRailDesignX * Scale;
+                const float RowPxY = RV.RowRect.Y * Scale;
+                const float RowPxW = LeftRailDesignW * Scale;
+                const float RowPxH = OrderRowDesignH * Scale;
+                for (int32 A = 0; A < UE_ARRAY_COUNT(RowCols); ++A)
+                {
+                    const FAssistHudRect ScaledA{
+                        RowCols[A].X * Scale, RowCols[A].Y * Scale,
+                        RowCols[A].W * Scale, RowCols[A].H * Scale, RowCols[A].bVisible};
+                    TestTrue(*FString::Printf(TEXT("%s Row %d %s inside standings row"), Res.Name, I, ColNames[A]),
+                        ScaledA.Inside(RowPxX - 0.1f, RowPxY - 0.1f, RowPxW + 0.2f, RowPxH + 0.2f));
+                    for (int32 B = A + 1; B < UE_ARRAY_COUNT(RowCols); ++B)
+                    {
+                        const FAssistHudRect ScaledB{
+                            RowCols[B].X * Scale, RowCols[B].Y * Scale,
+                            RowCols[B].W * Scale, RowCols[B].H * Scale, RowCols[B].bVisible};
+                        TestFalse(*FString::Printf(TEXT("%s Row %d zero overlap %s vs %s"),
+                            Res.Name, I, ColNames[A], ColNames[B]),
+                            ScaledA.Intersects(ScaledB));
+                    }
+                }
+            }
+        }
+        TestTrue(TEXT("Mixed-GT3 8-car Standings includes both HuracanGt3 and Porsche992Gt3R"),
+            HuracanCount >= 1 && PorscheCount >= 1 && (HuracanCount + PorscheCount == 8));
+    }
+
+    // 3. Active / Spectated car HUD badge across all 3 models in English and Simplified Chinese:
+    //    preserves authentic English model labels, strictly stays inside Center Instruments
+    //    (776..1144, 927..1053) with zero overlap at 1080p & 4K, and never intrudes above y=927 (+20 px chase clearance).
+    const ETourLanguage Langs[2] = {ETourLanguage::English, ETourLanguage::SimplifiedChinese};
+    for (ETourLanguage Lang : Langs)
+    {
+        TourLoc::SetLanguage(Lang);
+        const TCHAR* LangTag = (Lang == ETourLanguage::English) ? TEXT("EN") : TEXT("ZH");
+
+        for (int32 I = 0; I < 3; ++I)
+        {
+            const bool bIsGT3 = (Vehicles[I] != ETourVehicleId::Su7Ultra);
+            const FActiveVehicleBadgeView Badge = EvaluateActiveVehicleBadge(Vehicles[I], bIsGT3, false, false);
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge visible"), LangTag, I), Badge.bVisible);
+            TestEqual(*FString::Printf(TEXT("%s Vehicle %d ModelLabel stays authentic English"), LangTag, I),
+                Badge.ModelLabel, FString(ExpectedLabels[I]));
+            TestEqual(*FString::Printf(TEXT("%s Vehicle %d ShortTag stays authentic English"), LangTag, I),
+                Badge.ShortTag, FString(ExpectedTags[I]));
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge preserves +20 px chase clearance (Y >= 927)"), LangTag, I),
+                Badge.BadgeRect.Y >= StripDesignY);
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge inside Center Instruments"), LangTag, I),
+                Badge.BadgeRect.Inside(776.f, 927.f, 368.f, 126.f));
+
+            // Verify zero overlap with RPM rail, SOC/RPM/kW, and all Assist/Gear/Speed elements at 1080p & 4K.
+            FTourTelemetry Tel;
+            Tel.bHasValidSample = true;
+            Tel.SampleStaleS = 0.016;
+            Tel.VehicleId = Vehicles[I];
+            Tel.AbsModeIndex = 3;
+            Tel.Tc1Level = 0.3;
+            Tel.Tc2Level = 0.5;
+            Tel.EtcsLevel = 0.3;
+            Tel.bTorqueVectoringSupported = !bIsGT3;
+            Tel.TorqueVectoringLevel = bIsGT3 ? 0.0 : 0.3;
+            Tel.EscLevel = 0.35;
+            Tel.bLaunchControlActive = true;
+            const FAssistTelemetryView Assists = EvaluateAssistTelemetryView(Tel, bIsGT3);
+            const FAssistHudRect RpmRail{796.f, 939.f, 328.f, 7.f, true};
+
+            const FAssistHudRect Neighbors[] = {
+                RpmRail, Badge.SocRect, Badge.RpmKwRect,
+                Assists.AbsRect, Assists.TcRect, Assists.TvRect, Assists.EspRect, Assists.LcRect,
+                Assists.GearRect, Assists.GearModeRect, Assists.SpeedRect, Assists.SpeedUnitRect,
+            };
+            for (const float Scale : {1.0f, 2.0f})
+            {
+                const FAssistHudRect ScaledBadge{
+                    Badge.BadgeRect.X * Scale, Badge.BadgeRect.Y * Scale,
+                    Badge.BadgeRect.W * Scale, Badge.BadgeRect.H * Scale, Badge.BadgeRect.bVisible};
+                for (int32 N = 0; N < UE_ARRAY_COUNT(Neighbors); ++N)
+                {
+                    if (!Neighbors[N].bVisible) continue;
+                    const FAssistHudRect ScaledN{
+                        Neighbors[N].X * Scale, Neighbors[N].Y * Scale,
+                        Neighbors[N].W * Scale, Neighbors[N].H * Scale, Neighbors[N].bVisible};
+                    TestFalse(*FString::Printf(TEXT("%s Vehicle %d scale=%.0fx zero overlap neighbor %d"),
+                        LangTag, I, Scale, N),
+                        ScaledBadge.Intersects(ScaledN));
+                }
+            }
+        }
+    }
+
+    // 4. Priority yielding: Brake Cue and GT3 Over-Rev Protect cleanly take priority over the center badge.
+    TestFalse(TEXT("Brake cue cleanly yields center badge"),
+        EvaluateActiveVehicleBadge(ETourVehicleId::Porsche992Gt3R, true, true, false).bVisible);
+    TestFalse(TEXT("GT3 Over-Rev Protect cleanly yields center badge"),
+        EvaluateActiveVehicleBadge(ETourVehicleId::HuracanGt3, true, false, true).bVisible);
+    TestTrue(TEXT("SU7 EV ignores GT3 Over-Rev Protect flag"),
+        EvaluateActiveVehicleBadge(ETourVehicleId::Su7Ultra, false, false, true).bVisible);
+
+    // 5. Spectate camera cycling (HuracanGt3 <-> Porsche992Gt3R) updates label & brand accent live.
+    const FActiveVehicleBadgeView WatchHuracan = EvaluateActiveVehicleBadge(ETourVehicleId::HuracanGt3, true, false, false);
+    const FActiveVehicleBadgeView WatchPorsche = EvaluateActiveVehicleBadge(ETourVehicleId::Porsche992Gt3R, true, false, false);
+    TestNotEqual(TEXT("Spectate switch updates ModelLabel"), WatchHuracan.ModelLabel, WatchPorsche.ModelLabel);
+    TestNotEqual(TEXT("Spectate switch updates ShortTag"), WatchHuracan.ShortTag, WatchPorsche.ShortTag);
+    TestFalse(TEXT("Spectate switch updates AccentColor"), WatchHuracan.AccentColor.Equals(WatchPorsche.AccentColor, 0.05f));
+
+    return true;
+}
 #endif

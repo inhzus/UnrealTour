@@ -142,6 +142,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     const bool bLegacy = FParse::Param(FCommandLine::Get(), TEXT("TourLegacy"));
     bUltra = Body && (bGT3 || (!Body->IsKestrel() && !bLegacy));
     Instruments.ResetRun();
+    Instruments.VehicleId = CarSpec.Model;
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
     if (IsValid(Circuit))
     {
@@ -424,6 +425,8 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.bRecovering = Car->bRecovering;
         St.bStartHold = bStartHold;
         St.bHighDifficulty = (Car->Racer && Car->Racer->Difficulty == TourDrive::EAIDifficulty::High);
+        St.VehicleId = Car->Vehicle().Model;
+        St.bHasVehicleId = true;
         St.RacecraftState = bStartHold ? TourRace::ERacecraftState::FreeAir : Car->CurrentRacecraftState;
         St.Thermal = TourModeRaceDetail::BuildTireThermalSnapshot(Car);
         if (Car->Racer)

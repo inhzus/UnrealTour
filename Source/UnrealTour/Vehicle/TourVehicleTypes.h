@@ -68,6 +68,14 @@ FORCEINLINE bool IsDrivenWheel(ETourDrivetrainLayout Layout, int32 Corner)
     return Layout == ETourDrivetrainLayout::AwdEv || Corner >= 2;
 }
 
+// Compact, data-driven in-race HUD identity metadata for standings towers and active/spectated car badges.
+struct FTourVehicleHudMetadata
+{
+    const TCHAR* HudShortTag = TEXT("");
+    const TCHAR* HudModelLabel = TEXT("");
+    FLinearColor HudAccentColor = FLinearColor::White;
+};
+
 // Chassis-local dimensions in cm (except physical tread widths in SI meters).
 // Shared by contact rays, steering, visual hubs, skidmark ribbons and AO.
 // Supports optional staggered rear half-track and rear rolling radius (<= 0 falls back to front).

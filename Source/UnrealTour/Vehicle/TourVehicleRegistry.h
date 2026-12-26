@@ -90,7 +90,7 @@ namespace TourVehicleRegistry
         FString AssetPath(const TCHAR* Prefix, const TCHAR* Part, int32 Corner = INDEX_NONE) const;
     };
 
-    struct FVehicleEntry : TourUltra::FVehicleProfile, FTourVehicleGeometrySpec
+    struct FVehicleEntry : TourUltra::FVehicleProfile, FTourVehicleGeometrySpec, FTourVehicleHudMetadata
     {
         const TCHAR* Id = TEXT("");           // Stable CLI/registry ID (e.g. "SU7", "GT3", "Porsche992GT3R")
         const TCHAR* MenuId = TEXT("");       // Stable Menu/INI slug (e.g. "su7-ultra", "huracan-gt3", "porsche-992-gt3-r")
@@ -125,7 +125,10 @@ namespace TourVehicleRegistry
         TArray<FString> Aliases;
 
         const FTourVehicleGeometrySpec& GeometrySpec() const { return *this; }
+        const FTourVehicleHudMetadata& HudMetadata() const { return *this; }
     };
+
+    using FTourVehicleSpec = FVehicleEntry;
 
     UNREALTOUR_API const TArray<FVehicleEntry>& All();
     UNREALTOUR_API FString NormalizeId(const FString& Raw);

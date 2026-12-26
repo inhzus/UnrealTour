@@ -340,6 +340,114 @@ inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Da
     return Out;
 }
 
+// =========================================================================
+// Item 226: Data-Driven Vehicle Model HUD Derivation & Layout Contracts
+// Shared 1:1 between TourDisplayRaceOrder.cpp, TourDisplayInstruments.cpp,
+// and TourDisplayV3Tests.cpp (1920x1080 design coordinates).
+// =========================================================================
+inline C TintPaperWithAccent(C Accent, float Weight = 0.20f)
+{
+    C Out = FMath::Lerp(HudPaper, Accent, FMath::Clamp(Weight, 0.f, 1.f));
+    Out.A = 1.f;
+    return Out;
+}
+
+struct FStandingsRowView
+{
+    ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+    FString ShortTag;
+    C AccentColor = HudPaper;
+    C TagFillColor = HudRule;
+    C TagTextColor = HudPaper;
+    bool bFocused = false;
+
+    // Exact 1920x1080 design-space column slots inside Standings Tower (x=36..294).
+    FAssistHudRect RowRect;
+    FAssistHudRect RankRect;
+    FAssistHudRect VehicleAccentRect;
+    FAssistHudRect VehicleTagRect;
+    FAssistHudRect DriverCodeRect;
+    FAssistHudRect GapRect;
+};
+
+inline FStandingsRowView EvaluateStandingsRowView(
+    const TourRace::FCarStanding& Row, int32 DisplayRowIndex, bool bFocused)
+{
+    const auto& Spec = TourVehicleRegistry::GetVehicleSpec(Row.VehicleId);
+    const float PanelX = TourHudLayout::LeftRailDesignX;
+    const float PanelW = TourHudLayout::LeftRailDesignW;
+    const float RowH = TourHudLayout::OrderRowDesignH;
+    const float RowY = TourHudLayout::LeftRailDesignTopY + TourHudLayout::OrderHeaderDesignH + float(DisplayRowIndex) * RowH;
+
+    FStandingsRowView Out;
+    Out.VehicleId = Spec.Model;
+    Out.ShortTag = Spec.HudShortTag;
+    Out.AccentColor = Spec.HudAccentColor;
+    Out.TagFillColor = ScaleAlpha(Spec.HudAccentColor, bFocused ? 0.20f : 0.14f);
+    Out.TagTextColor = TintPaperWithAccent(Spec.HudAccentColor, 0.22f);
+    Out.bFocused = bFocused;
+
+    Out.RowRect           = {PanelX, RowY, PanelW, RowH, true};
+    Out.RankRect          = {42.f,  RowY,        22.f, RowH, true};
+    Out.VehicleAccentRect = {68.f,  RowY + 9.f,   3.f, 18.f, true};
+    Out.VehicleTagRect    = {71.f,  RowY + 9.f,  41.f, 18.f, true};
+    Out.DriverCodeRect    = {120.f, RowY,        56.f, RowH, true};
+    Out.GapRect           = {182.f, RowY,       100.f, RowH, true};
+    return Out;
+}
+
+struct FActiveVehicleBadgeView
+{
+    ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+    FString ShortTag;
+    FString ModelLabel;
+    C AccentColor = HudPaper;
+    C FillColor = HudRule;
+    C TextColor = HudPaper;
+    bool bIsGT3 = false;
+    bool bVisible = false;
+
+    // Exact 1920x1080 design-space slots inside Center Instruments (776..1144, 927..1053).
+    // Strictly below StripDesignY (927) so chase camera +20 px clearance is untouched.
+    FAssistHudRect AccentRect;
+    FAssistHudRect BadgeRect;
+    FAssistHudRect SocRect;
+    FAssistHudRect RpmKwRect;
+};
+
+inline FActiveVehicleBadgeView EvaluateActiveVehicleBadge(
+    ETourVehicleId VehicleId, bool bIsGT3, bool bCueVisible, bool bOverRevProtected)
+{
+    const auto& Spec = TourVehicleRegistry::GetVehicleSpec(VehicleId);
+
+    FActiveVehicleBadgeView Out;
+    Out.VehicleId = Spec.Model;
+    Out.ShortTag = Spec.HudShortTag;
+    Out.ModelLabel = Spec.HudModelLabel;
+    Out.AccentColor = Spec.HudAccentColor;
+    Out.FillColor = ScaleAlpha(Spec.HudAccentColor, 0.13f);
+    Out.TextColor = TintPaperWithAccent(Spec.HudAccentColor, 0.16f);
+    Out.bIsGT3 = bIsGT3;
+    Out.bVisible = !bCueVisible && (!bIsGT3 || !bOverRevProtected) && !Out.ModelLabel.IsEmpty();
+
+    if (bIsGT3)
+    {
+        Out.BadgeRect  = {796.f, 956.f, 184.f, 18.f, Out.bVisible};
+        Out.AccentRect = {796.f, 956.f,   3.f, 18.f, Out.bVisible};
+        Out.SocRect    = {0.f,   0.f,     0.f,  0.f, false};
+        Out.RpmKwRect  = {992.f, 956.f, 132.f, 18.f, !bCueVisible};
+    }
+    else
+    {
+        Out.SocRect    = {796.f,  956.f,  84.f, 18.f, !bCueVisible};
+        Out.BadgeRect  = {890.f,  956.f, 140.f, 18.f, Out.bVisible};
+        Out.AccentRect = {890.f,  956.f,   3.f, 18.f, Out.bVisible};
+        Out.RpmKwRect  = {1040.f, 956.f,  84.f, 18.f, !bCueVisible};
+    }
+
+    return Out;
+}
+
 struct FArea
 {
     float X,Y,W,H;

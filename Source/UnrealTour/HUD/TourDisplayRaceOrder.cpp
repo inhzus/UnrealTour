@@ -2,7 +2,7 @@
 
 namespace TourUI
 {
-void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) const
+void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) const
 {
     const auto& Rows = Car.GetStandings();
     const bool bSpectate = Car.IsSpectatorSession();
@@ -45,13 +45,14 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) 
         HudText(51.f, 60.f, PosStr, 19.f, HudFocus, -1, "Bold", true, 2);
         const float TotalX = (FocusRank >= 10) ? 94.f : 84.f;
         HudText(TotalX, 60.f, FString::Printf(TEXT("/ %d"), Rows.Num()), 14.f, HudSecondary, -1, "Bold", true, 2);
-        HudText(279.f, 59.f, TourHudLayout::StandingsGapLabel(), 12.f, HudSecondary, 1, "Bold", false, 2, 64.f, 10.f);
+        HudText(282.f, 59.f, TourHudLayout::StandingsGapLabel(), 12.f, HudSecondary, 1, "Bold", false, 2, 64.f, 10.f);
 
         for (int32 I = 0; I < DisplayCount; ++I)
         {
             const auto& R = Rows[StartIdx + I];
             const bool bOn = (R.CarIndex == Car.GetFocusCarIndex());
-            const float RowY = 72.f + float(I) * TourHudLayout::OrderRowDesignH;
+            const FStandingsRowView RowView = EvaluateStandingsRowView(R, I, bOn);
+            const float RowY = RowView.RowRect.Y;
 
             HudRuleH(PanelX, RowY, PanelW, HudRule, 1);
             if (bOn)
@@ -60,18 +61,38 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) 
                 HudBox(PanelX, RowY, 3.f, TourHudLayout::OrderRowDesignH, HudFocus, 2);
             }
 
-            HudText(60.f, RowY + 24.f, FString::FromInt(R.Rank), 17.f, bOn ? HudFocus : HudSecondary, 0, "Bold", true, 3);
+            // Rank digit.
+            HudText(RowView.RankRect.X + RowView.RankRect.W * 0.5f, RowY + 24.f,
+                FString::FromInt(R.Rank), 17.f, bOn ? HudFocus : HudSecondary, 0, "Bold", true, 3, RowView.RankRect.W, 12.f);
+
+            // FIA-style vertical brand accent bar + compact monospace vehicle tag pill (SU7 / HUR / 992).
+            if (!RowView.ShortTag.IsEmpty())
+            {
+                HudBox(RowView.VehicleAccentRect.X, RowView.VehicleAccentRect.Y,
+                    RowView.VehicleAccentRect.W, RowView.VehicleAccentRect.H, RowView.AccentColor, 2);
+                HudBox(RowView.VehicleTagRect.X, RowView.VehicleTagRect.Y,
+                    RowView.VehicleTagRect.W, RowView.VehicleTagRect.H, RowView.TagFillColor, 1);
+                HudText(RowView.VehicleTagRect.X + RowView.VehicleTagRect.W * 0.5f,
+                    RowView.VehicleTagRect.Y + 13.5f,
+                    RowView.ShortTag, 11.5f, RowView.TagTextColor, 0, "Bold", true, 3,
+                    RowView.VehicleTagRect.W - 4.f, 9.5f);
+            }
+
+            // Driver short code.
             const FString Code = (R.Identity.Role == TourRace::ECarRole::Human)
                 ? FString(TEXT("PLY"))
                 : R.Identity.ShortCode;
-            HudText(87.f, RowY + 24.f, Code, 18.f, bOn ? HudFocus : HudPaper, -1, "Bold", false, 3, 74.f, 12.f);
+            HudText(RowView.DriverCodeRect.X, RowY + 24.f, Code, 17.f, bOn ? HudFocus : HudPaper,
+                -1, "Bold", false, 3, RowView.DriverCodeRect.W, 12.f);
 
+            // Gap to leader.
             const FString Gap = (bGridHold || R.Rank == 1)
                 ? FString(TEXT("\u2014"))
                 : (R.LapsBehind > 0)
                     ? FString::Printf(TEXT("+%dL"), R.LapsBehind)
                     : FString::Printf(TEXT("+%.3f"), R.GapToLeaderS);
-            HudText(279.f, RowY + 24.f, Gap, 17.f, bOn ? HudFocus : HudPaper, 1, "Regular", true, 3, 108.f, 11.f);
+            HudText(RowView.GapRect.X + RowView.GapRect.W, RowY + 24.f, Gap, 16.5f, bOn ? HudFocus : HudPaper,
+                1, "Regular", true, 3, RowView.GapRect.W, 11.f);
         }
     }
 
@@ -92,6 +113,11 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) 
 
         if (bSpectate)
         {
+            // Live brand accent indicator on left edge of the Spectate bar matching the focused car.
+            const ATourDriver* FocusCar = View ? View : &Car;
+            const auto& FocusSpec = TourVehicleRegistry::GetVehicleSpec(FocusCar->Vehicle().Model);
+            HudBox(PanelX, PanelY, 3.f, PanelH, FocusSpec.HudAccentColor, 2);
+
             // Crisp vector chevrons centered in x=36..84 (cx=60) and x=246..294 (cx=270).
             const float Cy = (PanelY + PanelH * 0.5f) * K;
             const float Dx = 5.5f * K;

@@ -401,5 +401,18 @@ void FPanel::Menu(const ATourDriver& Car) const
             TEXT("LS / D-PAD  Choose     \u00B7     A / ENTER  Confirm     \u00B7     B / ESC  Cancel"),
             TEXT("LS / \u65B9\u5411\u952E \u9009\u62E9   \u00B7   A / Enter \u786E\u8BA4   \u00B7   B / Esc \u53D6\u6D88")),11,Mist,464,true);
     }
+    if (Car.IsMenuStartTransitionPending())
+    {
+        // P2: 1-frame dark-glass transition banner (zero SBackgroundBlur; preserves Wave B-1 <= 2 blur passes).
+        Box(0,0,1600,900,RGB(0x050a12,.68f),0,12);
+        GlassBox(530,382,540,136,RGB(0x09111c,.96f),18,Lime,13);
+        Box(566,408,42,3,Lime,2,14);
+        const FPanel Banner{Geo,List,Z+14};
+        Banner.Text(800,438,TourLoc::Pick(TEXT("PREPARING GRID..."),TEXT("\u6B63\u5728\u51C6\u5907\u53D1\u8F66\u683C...")),28,Paper,480,true,bZh?"Bold":"BoldItalic");
+        const FString GridSub = FString::Printf(TEXT("%s   \u00B7   %s"),
+            *TrackNameText.ToUpper(),
+            *GridRoleTag(M.RaceMode, EffectiveAICount(M)));
+        Banner.Text(800,482,GridSub,13,Mist,480,true);
+    }
 }
 }

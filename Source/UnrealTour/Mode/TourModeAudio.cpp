@@ -205,8 +205,17 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         return FMath::IsFinite(V) ? float(V) : Fallback;
     };
 
+    // Prefer ATourTrack's already-built lock-free FGroundSurfaceGrid (0 ms, zero 4.19M-texel
+    // Frame-1 GroundMaskTexture lock/scan!). Fall back to FGroundMaskAudioSurfaceCache only if
+    // a synthetic test track omits GroundSurfaceGrid.
+    const TourCircuit::FGroundSurfaceGrid* DirectSurfaceGrid =
+        IsValid(Circuit) ? Circuit->GetGroundSurfaceGrid().Get() : nullptr;
+    const bool bHasDirectGrid = (DirectSurfaceGrid && DirectSurfaceGrid->IsValid());
     TourAudio::FGroundMaskAudioSurfaceCache& SurfaceCache = TourAudio::GetGroundMaskAudioCache();
-    SurfaceCache.RefreshForTrack(Circuit.Get());
+    if (!bHasDirectGrid)
+    {
+        SurfaceCache.RefreshForTrack(Circuit.Get());
+    }
 
     const TourVehicleRegistry::FVehicleEntry& Veh = Vehicle();
     const float StaticTotalN = float(FMath::Max(Veh.MassKg, 800.0) * 9.81);
@@ -342,12 +351,31 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
                     WTel.GravelFraction[I] = 0.f;
                     WTel.GrassFraction[I] = 0.f;
                 }
-                else if (!bOnKerb && bBeyondRoadEdge && SurfaceCache.bValid)
+                else if (!bOnKerb && bBeyondRoadEdge && (bHasDirectGrid || SurfaceCache.bValid))
                 {
                     const FVector WheelLocalCm(Veh.AxleX(I) * 100.0, Veh.AxleY(I) * 100.0, 0.0);
                     const FVector WheelWorldCm = CarPosCm + CarQuat.RotateVector(WheelLocalCm);
                     uint8 MaskCode = TourAudio::FGroundMaskAudioSurfaceCache::SurfGrass;
-                    if (SurfaceCache.SampleSurface(WheelWorldCm.X, WheelWorldCm.Y, MaskCode))
+                    bool bSampled = false;
+                    if (bHasDirectGrid)
+                    {
+                        uint8 GridCode = TourCircuit::FGroundSurfaceGrid::CodeGrass;
+                        if (DirectSurfaceGrid->SampleCodeCm(WheelWorldCm.X, WheelWorldCm.Y, GridCode))
+                        {
+                            bSampled = true;
+                            if (GridCode == TourCircuit::FGroundSurfaceGrid::CodeGravel)
+                                MaskCode = TourAudio::FGroundMaskAudioSurfaceCache::SurfGravel;
+                            else if (GridCode == TourCircuit::FGroundSurfaceGrid::CodePavedRunoff)
+                                MaskCode = TourAudio::FGroundMaskAudioSurfaceCache::SurfPaved;
+                            else
+                                MaskCode = TourAudio::FGroundMaskAudioSurfaceCache::SurfGrass;
+                        }
+                    }
+                    else
+                    {
+                        bSampled = SurfaceCache.SampleSurface(WheelWorldCm.X, WheelWorldCm.Y, MaskCode);
+                    }
+                    if (bSampled)
                     {
                         if (MaskCode == TourAudio::FGroundMaskAudioSurfaceCache::SurfGravel && WTel.OffTrackFraction[I] > 0.15f)
                         {

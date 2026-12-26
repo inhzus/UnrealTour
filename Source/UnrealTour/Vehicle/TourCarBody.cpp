@@ -1373,53 +1373,9 @@ void ATourCarBody::BeginPlay()
 		M->SetScalarParameterValue(TEXT("RubberGrain"), F.RubberGrain);
 		M->SetScalarParameterValue(TEXT("SpinSpeed"), 0.f);
 	};
-	if (auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork")))
+	auto CreateDistantGlassMID = [&](UMaterialInterface* Base)
 	{
-		UMaterialInterface* Glazing = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Glazing.M_Glazing"));
-		if (!Glazing) Glazing = WindowMaterial;
-		for (int32 I=0; I<NumFinishes; ++I)
-		{
-			if (I==Glass && Glazing)
-			{
-				Materials[I]=UMaterialInstanceDynamic::Create(Glazing,this);
-				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
-				Materials[I]->SetScalarParameterValue(TEXT("Roughness"),.012f);
-				Materials[I]->SetScalarParameterValue(TEXT("Specular"),1.f);
-				for (int32 Corner = 0; Corner < 4; ++Corner)
-				{
-					WheelMaterials[Corner][I] = Materials[I];
-				}
-				continue;
-			}
-			auto* M = UMaterialInstanceDynamic::Create(Base,this);
-			ConfigureCoachworkMID(M, Finishes[I]);
-			Materials[I] = M;
-			// Give each corner's rotating wheel surfaces dedicated MIDs so SetWheelSpinSpeeds
-			// blurs spinning rear burnout wheels independently while stationary/locked front wheels stay crisp.
-			if (I==Rubber || I==Alloy || I==Gunmetal)
-			{
-				for (int32 Corner = 0; Corner < 4; ++Corner)
-				{
-					auto* WM = UMaterialInstanceDynamic::Create(Base, this);
-					ConfigureCoachworkMID(WM, Finishes[I]);
-					WheelMaterials[Corner][I] = WM;
-					WheelSpinMaterials.Add(WM);
-					WheelSpinMaterialCorners.Add(Corner);
-				}
-			}
-			else
-			{
-				for (int32 Corner = 0; Corner < 4; ++Corner)
-				{
-					WheelMaterials[Corner][I] = M;
-				}
-			}
-		}
-		TailLights = Materials[Red];
-		TailBrakeLights = Materials[TailBrake];
-		TailLensMaterial = Materials[TailLens];
-		PaintMaterial = Materials[Paint];
-
+		if (!Base) return;
 		// Opaque glossy dark tinted glazing for distant AI rivals (> 23 m): bypasses
 		// FrontLayerTranslucency Lumen reflection traces while preserving crisp specular sheen.
 		DistantGlassMaterial = UMaterialInstanceDynamic::Create(Base, this);
@@ -1433,13 +1389,15 @@ void ATourCarBody::BeginPlay()
 			DistantGlass.CoatRoughness = 0.018f;
 			ConfigureCoachworkMID(DistantGlassMaterial, DistantGlass);
 		}
-	}
+	};
+
 	const TourVehicleRegistry::FVehicleEntry& CarEntry =
 		RequestedEntry ? *RequestedEntry : TourVehicleRegistry::Selected();
 	if (CarEntry.bUsesSplitStaticPackage)
 	{
 		// Split-package FIA GT3 vehicles (Huracan GT3, Porsche 911 GT3 R 992, ...):
 		// 9 textured static meshes (shell + 4 wheels + 4 calipers) with baked MI_<Prefix>_* materials.
+		// Skip constructing the 32 unused SU7 M_Coachwork MIDs (256 MIDs saved on an 8-car GT3 grid!).
 		auto LoadCarMesh = [&CarEntry](const TCHAR* Part, int32 Corner = INDEX_NONE)
 		{
 			return LoadObject<UStaticMesh>(nullptr, *CarEntry.AssetPath(TEXT("SM"), Part, Corner));
@@ -1456,6 +1414,10 @@ void ATourCarBody::BeginPlay()
 		}
 		if (bComplete)
 		{
+			if (auto* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork")))
+			{
+				CreateDistantGlassMID(Base);
+			}
 			StaticShell->SetStaticMesh(GT3Shell);
 			if (bShowroomHeroLOD)
 			{
@@ -1526,6 +1488,55 @@ void ATourCarBody::BeginPlay()
 		}
 		UE_LOG(LogTemp, Error, TEXT("TOUR static mesh assets for %s are missing under %s; falling back to SU7 visuals."),
 			CarEntry.Id, CarEntry.AssetRoot);
+	}
+
+	if (auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork")))
+	{
+		UMaterialInterface* Glazing = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Glazing.M_Glazing"));
+		if (!Glazing) Glazing = WindowMaterial;
+		for (int32 I=0; I<NumFinishes; ++I)
+		{
+			if (I==Glass && Glazing)
+			{
+				Materials[I]=UMaterialInstanceDynamic::Create(Glazing,this);
+				Materials[I]->SetVectorParameterValue(TEXT("TintColorAndOpacity"),Finishes[I].Color);
+				Materials[I]->SetScalarParameterValue(TEXT("Roughness"),.012f);
+				Materials[I]->SetScalarParameterValue(TEXT("Specular"),1.f);
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					WheelMaterials[Corner][I] = Materials[I];
+				}
+				continue;
+			}
+			auto* M = UMaterialInstanceDynamic::Create(Base,this);
+			ConfigureCoachworkMID(M, Finishes[I]);
+			Materials[I] = M;
+			// Give each corner's rotating wheel surfaces dedicated MIDs so SetWheelSpinSpeeds
+			// blurs spinning rear burnout wheels independently while stationary/locked front wheels stay crisp.
+			if (I==Rubber || I==Alloy || I==Gunmetal)
+			{
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					auto* WM = UMaterialInstanceDynamic::Create(Base, this);
+					ConfigureCoachworkMID(WM, Finishes[I]);
+					WheelMaterials[Corner][I] = WM;
+					WheelSpinMaterials.Add(WM);
+					WheelSpinMaterialCorners.Add(Corner);
+				}
+			}
+			else
+			{
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					WheelMaterials[Corner][I] = M;
+				}
+			}
+		}
+		TailLights = Materials[Red];
+		TailBrakeLights = Materials[TailBrake];
+		TailLensMaterial = Materials[TailLens];
+		PaintMaterial = Materials[Paint];
+		CreateDistantGlassMID(Base);
 	}
 	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel")) && !CarEntry.bGT3();
 	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!

@@ -280,6 +280,18 @@ struct FRacingDriver
     static TourBrakePlanner::FRouteBrakePlan BuildSharedHighPlan(const FRoute& Road,
         const FVehicleEnvelope& Vehicle, double CapKph = 0.);
 
+    // Batch deduplicated parallel pre-solver + cache warm for multi-car grids & menu pre-warming.
+    struct FPlanBatchRequest
+    {
+        FVehicleEnvelope Vehicle;
+        double SpeedCapKph = 0.;
+        EAIDifficulty Difficulty = EAIDifficulty::Medium;
+        EAIPersonality Personality = EAIPersonality::Balanced;
+    };
+    static void PrewarmPlansBatch(const FRoute& Road, const TArray<FPlanBatchRequest>& Requests);
+    static void ClearPlanCacheForTest();
+    static void GetPlanCacheStatsForTest(int32& OutMemoryHits, int32& OutDiskHits, int32& OutBuilds);
+
     // Re-plan the speed profile for the DC power actually expected over the
     // next second. The fitted line and curvature stay fixed.
     void SetPowerBudget(double Watts);

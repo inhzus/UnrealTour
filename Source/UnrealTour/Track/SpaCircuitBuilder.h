@@ -132,6 +132,7 @@ struct FSpaGroundMask
 
     // Pack R=DistBorder/16m, G=DistBarrier/10m, B=DistGravel/12m, A=DistGrass/32m
     // into a 2048x2048 linear BGRA8 runtime texture for Spa P0 Height-Lerp shaders.
+    void BuildDistanceTexturePixels(TArray<FColor>& OutPixels) const;
     UTexture2D* CreateDistanceTexture(UObject* Outer) const;
     FLinearColor DistanceTextureBounds() const;
 };

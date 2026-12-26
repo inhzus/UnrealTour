@@ -2,6 +2,7 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
 #include "CircuitVerge.h"
+#include "Async/ParallelFor.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -237,6 +238,17 @@ struct FCountryside
 {
     const FLayout& Course;
     FBox2D Bounds;
+
+    // 10 m (1000 cm) spatial LUTs for O(1) Inside() and Distance() across Silverstone & surrounding hills.
+    static constexpr double LutStepCm = 1000.0;
+    double InsideMinX = 0.0, InsideMinY = 0.0;
+    int32 InsideNX = 0, InsideNY = 0;
+    TArray<uint8> InsideLut; // 0=out, 1=in, 2=boundary (exact fallback)
+
+    double DistMinX = -170000.0, DistMinY = -170000.0;
+    int32 DistNX = 0, DistNY = 0;
+    TArray<float> DistLutCm;
+
     explicit FCountryside(const FLayout& In) : Course(In)
     {
         FVector2D Lo(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
@@ -247,9 +259,62 @@ struct FCountryside
             Hi = FVector2D::Max(Hi, FVector2D(P.X, P.Y));
         }
         Bounds = FBox2D(Lo, Hi);
+
+        // Build 10 m Inside LUT over circuit AABB (+20 m margin) in ParallelFor.
+        InsideMinX = FMath::FloorToDouble((Lo.X - 2000.0) / LutStepCm) * LutStepCm;
+        InsideMinY = FMath::FloorToDouble((Lo.Y - 2000.0) / LutStepCm) * LutStepCm;
+        InsideNX = FMath::CeilToInt((Hi.X + 2000.0 - InsideMinX) / LutStepCm) + 1;
+        InsideNY = FMath::CeilToInt((Hi.Y + 2000.0 - InsideMinY) / LutStepCm) + 1;
+        InsideLut.SetNumUninitialized(InsideNX * InsideNY);
+        ParallelFor(InsideNY, [this](int32 Iy)
+        {
+            const double Y0 = InsideMinY + Iy * LutStepCm;
+            const double Y1 = Y0 + LutStepCm;
+            for (int32 Ix = 0; Ix < InsideNX; ++Ix)
+            {
+                const double X0 = InsideMinX + Ix * LutStepCm;
+                const double X1 = X0 + LutStepCm;
+                const bool C00 = InsideExact(X0, Y0);
+                const bool C10 = InsideExact(X1, Y0);
+                const bool C01 = InsideExact(X0, Y1);
+                const bool C11 = InsideExact(X1, Y1);
+                InsideLut[Iy * InsideNX + Ix] = (C00 == C10 && C00 == C01 && C00 == C11) ? (C00 ? 1u : 0u) : 2u;
+            }
+        });
+        for (int32 I = 0; I < Samples; ++I)
+        {
+            const int32 Cx = FMath::FloorToInt((Course.Line[I].X - InsideMinX) / LutStepCm);
+            const int32 Cy = FMath::FloorToInt((Course.Line[I].Y - InsideMinY) / LutStepCm);
+            for (int32 Dy = -1; Dy <= 1; ++Dy)
+            {
+                for (int32 Dx = -1; Dx <= 1; ++Dx)
+                {
+                    const int32 Ix = Cx + Dx, Iy = Cy + Dy;
+                    if (Ix >= 0 && Ix < InsideNX && Iy >= 0 && Iy < InsideNY)
+                        InsideLut[Iy * InsideNX + Ix] = 2u;
+                }
+            }
+        }
+
+        // Build 10 m Distance LUT over [-1700..+2600 m] x [-1700..+1700 m] in ParallelFor (~1.5 ms).
+        constexpr double DistMaxX = 260000.0;
+        constexpr double DistMaxY = 170000.0;
+        DistNX = FMath::CeilToInt((DistMaxX - DistMinX) / LutStepCm) + 1;
+        DistNY = FMath::CeilToInt((DistMaxY - DistMinY) / LutStepCm) + 1;
+        DistLutCm.SetNumUninitialized(DistNX * DistNY);
+        ParallelFor(DistNY, [this](int32 Iy)
+        {
+            const double Y = DistMinY + Iy * LutStepCm;
+            float* Row = DistLutCm.GetData() + Iy * DistNX;
+            for (int32 Ix = 0; Ix < DistNX; ++Ix)
+            {
+                const double X = DistMinX + Ix * LutStepCm;
+                Row[Ix] = float(DistanceExact(X, Y));
+            }
+        });
     }
 
-    bool Inside(double X, double Y) const
+    bool InsideExact(double X, double Y) const
     {
         if (!Bounds.IsInside(FVector2D(X, Y))) return false;
         bool bIn = false;
@@ -262,7 +327,16 @@ struct FCountryside
         return bIn;
     }
 
-    double Distance(double X, double Y) const
+    bool Inside(double X, double Y) const
+    {
+        const int32 Ix = FMath::FloorToInt((X - InsideMinX) / LutStepCm);
+        const int32 Iy = FMath::FloorToInt((Y - InsideMinY) / LutStepCm);
+        if (Ix < 0 || Ix >= InsideNX || Iy < 0 || Iy >= InsideNY) return false;
+        const uint8 State = InsideLut[Iy * InsideNX + Ix];
+        return State == 2u ? InsideExact(X, Y) : (State == 1u);
+    }
+
+    double DistanceExact(double X, double Y) const
     {
         double Best = TNumericLimits<double>::Max();
         for (int32 I = 0; I < Samples; I += 4)
@@ -271,6 +345,25 @@ struct FCountryside
             Best = FMath::Min(Best, DX * DX + DY * DY);
         }
         return FMath::Sqrt(Best);
+    }
+
+    double Distance(double X, double Y) const
+    {
+        const double Gx = (X - DistMinX) / LutStepCm;
+        const double Gy = (Y - DistMinY) / LutStepCm;
+        if (Gx >= 0.0 && Gx < double(DistNX - 1) && Gy >= 0.0 && Gy < double(DistNY - 1))
+        {
+            const int32 X0 = FMath::FloorToInt(Gx);
+            const int32 Y0 = FMath::FloorToInt(Gy);
+            const double Fx = Gx - X0;
+            const double Fy = Gy - Y0;
+            const int32 R0 = Y0 * DistNX + X0;
+            const int32 R1 = R0 + DistNX;
+            const double Top = double(DistLutCm[R0]) + (double(DistLutCm[R0 + 1]) - double(DistLutCm[R0])) * Fx;
+            const double Bot = double(DistLutCm[R1]) + (double(DistLutCm[R1 + 1]) - double(DistLutCm[R1])) * Fx;
+            return Top + (Bot - Top) * Fy;
+        }
+        return DistanceExact(X, Y);
     }
 
     // 1 = manicured Silverstone parkland turf, 0 = organic Northamptonshire countryside fields.
@@ -342,7 +435,7 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
     Z.SetNumUninitialized((NX + 1) * (NY + 1));
     Mask.SetNumUninitialized((NX + 1) * (NY + 1));
     DetailY.SetNumUninitialized((NX + 1) * (NY + 1));
-    for (int32 Iy = 0; Iy <= NY; ++Iy)
+    ParallelFor(NY + 1, [&](int32 Iy)
     {
         for (int32 Ix = 0; Ix <= NX; ++Ix)
         {
@@ -360,7 +453,7 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
             const double Hill = bIn ? 0. : FMath::SmoothStep(1800., 6500., H);
             DetailY[K] = Dirt - Hill;
         }
-    }
+    });
 
     // Track which coarse cells are rendered at 2.5 m by offline-cooked Nanite NearTerrain tiles
     // so FarTerrain omits those exact quads (zero overlap, zero Z-fighting).
@@ -368,7 +461,7 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
     NearCells.SetNumZeroed(NX * NY);
     if (bHasNaniteNearTerrain || OutTerrainCollision)
     {
-        for (int32 Iy = 0; Iy < NY; ++Iy)
+        ParallelFor(NY, [&](int32 Iy)
         {
             const double Cy = 0.5 * (YS[Iy] + YS[Iy + 1]);
             for (int32 Ix = 0; Ix < NX; ++Ix)
@@ -378,7 +471,7 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
                 if (D <= NearTerrainCorridorCm)
                     NearCells[Iy * NX + Ix] = (D <= 3200.0) ? 3u : ((D <= 5600.0) ? 2u : 1u);
             }
-        }
+        });
     }
 
     const int32 Base = Fields.Points.Num();
@@ -1156,9 +1249,12 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
 
     if (GroundMask)
     {
-        GroundMask->MarkBatch(InfieldPaving, FVenueGroundMask::FlagPaved);
-        Plants.MarkGroundMask(*GroundMask);
-        GroundMask->Finalize();
+        if (!GroundMask->bBuilt)
+        {
+            GroundMask->MarkBatch(InfieldPaving, FVenueGroundMask::FlagPaved);
+            Plants.MarkGroundMask(*GroundMask);
+            GroundMask->Finalize();
+        }
         PopulateArmcoPostsOnBarriers(Plants, Course, *GroundMask);
     }
 

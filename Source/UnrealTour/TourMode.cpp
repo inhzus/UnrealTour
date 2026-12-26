@@ -23,6 +23,66 @@
 #include "TourC4Replay.h"
 #endif
 
+namespace
+{
+    bool ShouldBootIntoMenu(UWorld* World, const TCHAR* CmdLine)
+    {
+        if (GIsEditor || !World || World->WorldType != EWorldType::Game) return false;
+        if (!FParse::Param(CmdLine, TEXT("TourMenu")) || FParse::Param(CmdLine, TEXT("TourDirect"))) return false;
+        int32 Laps = 0;
+        const bool bAutomation = FParse::Param(CmdLine, TEXT("TourSmoke")) || FParse::Param(CmdLine, TEXT("TourProbe"))
+            || FParse::Param(CmdLine, TEXT("TourLapTest")) || FParse::Param(CmdLine, TEXT("TourPhoto"))
+            || FParse::Param(CmdLine, TEXT("TourStraightTest")) || FParse::Param(CmdLine, TEXT("TourSequence"))
+            || FParse::Param(CmdLine, TEXT("TourLookShots")) || FParse::Param(CmdLine, TEXT("TourMeasure"))
+            || FParse::Param(CmdLine, TEXT("TourGroundCheck")) || FParse::Param(CmdLine, TEXT("TourC4Replay"))
+            || FParse::Param(CmdLine, TEXT("TourKestrel")) || FParse::Param(CmdLine, TEXT("TourSettingsShot"))
+            || (FParse::Value(CmdLine, TEXT("TourAILaps="), Laps) && Laps > 0);
+        return !bAutomation;
+    }
+
+    TourTrackRegistry::ETourCircuitId ResolveStartupTrackId(UWorld* World, const TCHAR* CmdLine, bool bMenuBoot)
+    {
+        // Explicit CLI -TourTrack= / -Track= always takes top precedence.
+        FString CliTrack;
+        if (!FParse::Value(CmdLine, TEXT("TourTrack="), CliTrack) || CliTrack.IsEmpty())
+            FParse::Value(CmdLine, TEXT("Track="), CliTrack);
+        if (!CliTrack.IsEmpty())
+        {
+            if (const TourTrackRegistry::FTourTrackDescriptor* Found = TourTrackRegistry::Find(CliTrack))
+                return Found->CircuitId;
+        }
+
+        const TourSettings::FCliOverrides CliOv = TourSettings::ParseCommandLine(CmdLine);
+        if (CliOv.bIgnoreUserSettings && !bMenuBoot)
+        {
+            return TourTrackRegistry::SelectedFromCommandLine().CircuitId;
+        }
+
+        // Respect saved MainMenu.ini / UserSettings.ini SelectedTrack so booting directly or
+        // into Menu with Spa selected never wastes 2-4 s building Silverstone first.
+        TourMenu::FMenuState StartupMenu;
+        const TourMenu::FConfigValues Defaults = TourMenu::ReadConfigFile(TourMenu::DefaultMenuConfigPath());
+        TourMenu::FConfigValues User;
+        if (!CliOv.bIgnoreUserSettings)
+        {
+            User = TourMenu::ReadConfigFile(TourMenu::UserMenuConfigPath());
+            if (User.Track.IsEmpty())
+            {
+                TourSettings::FTourSettings SavedSettings;
+                TourSettings::ResetToDefaults(SavedSettings);
+                if (TourSettings::LoadFromFile(SavedSettings, TourSettings::ResolveConfigPath(CmdLine))
+                    && !SavedSettings.SelectedTrack.IsEmpty())
+                {
+                    User.Track = SavedSettings.SelectedTrack;
+                }
+            }
+        }
+        const TourMenu::FConfigValues Cli = TourMenu::CliConfig();
+        TourMenu::ResolveConfig(StartupMenu, Defaults, User, Cli);
+        return TourMenu::GetTrack(StartupMenu).CircuitId;
+    }
+}
+
 ATourMode::ATourMode()
 {
     DefaultPawnClass = ATourDriver::StaticClass();
@@ -32,10 +92,19 @@ ATourMode::ATourMode()
 void ATourMode::InitGame(const FString& Map, const FString& Options, FString& Error)
 {
     Super::InitGame(Map, Options, Error);
-    const TourTrackRegistry::ETourCircuitId SelectedId = TourTrackRegistry::SelectedFromCommandLine().CircuitId;
+    const TCHAR* CmdLine = FCommandLine::Get();
+    const bool bMenuBoot = ShouldBootIntoMenu(GetWorld(), CmdLine);
+    const TourTrackRegistry::ETourCircuitId SelectedId = ResolveStartupTrackId(GetWorld(), CmdLine, bMenuBoot);
     if (ATourTrack* Track = GetWorld()->SpawnActorDeferred<ATourTrack>(ATourTrack::StaticClass(), FTransform::Identity))
     {
         Track->SetTrackId(SelectedId);
+        // When booting into the Showroom HOME menu, defer heavy track geometry construction
+        // until P2 background pre-warm, CIRCUIT tab, or START GAME (keeps world atmosphere live
+        // in <2 ms while cutting wasted boot Silverstone build latency to 0 ms!).
+        if (bMenuBoot)
+        {
+            Track->SetDeferGeometryBuild(true);
+        }
         Track->FinishSpawning(FTransform::Identity);
     }
 }
@@ -190,7 +259,10 @@ TourTrackRegistry::ETourCircuitId ATourDriver::ActiveTrackId() const
 bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
 {
     if (IsValid(Circuit) && Circuit->GetTrackId() == TargetId)
+    {
+        Circuit->EnsureGeometryBuilt();
         return true;
+    }
     UWorld* World = GetWorld();
     if (!World) return false;
     if (ContactSim) { ContactSim->Stop(); ContactSim.Reset(); }
@@ -217,6 +289,7 @@ bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
 
 void ATourDriver::InitDrive()
 {
+    const double InitDriveStartS = FPlatformTime::Seconds();
     // Reset per-session state so a menu-driven start (including after returning
     // to the menu with M) is identical to the original BeginPlay path.
     DestroyGridParticipants();
@@ -316,7 +389,10 @@ void ATourDriver::InitDrive()
         }
     }
     bStartedFromMenu = false;
+    const bool bTrackAlreadyWarm = IsValid(Circuit) && Circuit->GetTrackId() == TargetTrackId && Circuit->IsGeometryBuilt();
+    const double TrackStartS = FPlatformTime::Seconds();
     EnsureActiveTrack(TargetTrackId);
+    const double TrackMs = (FPlatformTime::Seconds() - TrackStartS) * 1000.0;
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> ActiveSurvey =
         IsValid(Circuit) ? Circuit->GetSurvey() : TourTrackRegistry::GetSurvey(TargetTrackId);
     const TourTrackRegistry::FTourTrackDescriptor& ActiveDesc = TourTrackRegistry::ById(TargetTrackId);
@@ -383,8 +459,11 @@ void ATourDriver::InitDrive()
         Shadow->SetRelativeScale3D(FVector(1., Layout.HalfTrack / KestrelLayout.HalfTrack, Stretch));
         Shadow->SetRelativeLocation(FVector((Layout.Front - Layout.Rear) * .5 - 3. * Stretch, 0., -50.));
     }
+    const double TilesAndPlanStartS = FPlatformTime::Seconds();
+    const bool bTilesAlreadyCached = IsValid(Circuit) && Circuit->GetCachedTiles().IsValid();
     RebuildSharedBrakePlan();
     if (bUltra && !bStraight && Circuit) ContactSim = MakeShared<FTourContactSim>(*this);
+    const double TilesAndPlanMs = (FPlatformTime::Seconds() - TilesAndPlanStartS) * 1000.0;
     InitHardwareWheelDevice();
     UE_LOG(LogTemp, Display, TEXT("TOUR circuit %.2f m, %d stations"), Route.Length / 100., ActiveSurvey->NumSamples());
     InitDriveAudio();
@@ -451,6 +530,7 @@ void ATourDriver::InitDrive()
     }
     if (bUltra) BeginPowerLog();
 
+    const double GridStartS = FPlatformTime::Seconds();
     RaceCars.Add(this);
     CarIdentities.Add(DriverIdentity);
     if (GridSpec.Num() > 1 && !bStraight)
@@ -458,12 +538,17 @@ void ATourDriver::InitDrive()
         Chassis->SetNotifyRigidBodyCollision(true);
         SpawnGridParticipants(GridSpec);
     }
+    const double GridMs = (FPlatformTime::Seconds() - GridStartS) * 1000.0;
+    const double InitDriveTotalMs = (FPlatformTime::Seconds() - InitDriveStartS) * 1000.0;
 
     bStartSequenceEnabled = TourStart::ShouldEnableFromCommandLine(
         CmdLine, GIsEditor, bTest, bProbe, bLapTest, bPhoto, bStraight, bStraightTest, AutoLapGoal);
     StartSequence.Reset(bStartSequenceEnabled);
 
     UE_LOG(LogTemp, Display, TEXT("TOUR drivetrain=%s"), bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
+    UE_LOG(LogTemp, Display, TEXT("TOUR START TIMING track=%s cars=%d initMs=%.1f trackMs=%.1f tilesPlanMs=%.1f gridMs=%.1f trackWarm=%d tilesWarm=%d"),
+        *ActiveDesc.TrackId.ToString(), RaceCars.Num(), InitDriveTotalMs, TrackMs, TilesAndPlanMs, GridMs,
+        bTrackAlreadyWarm ? 1 : 0, bTilesAlreadyCached ? 1 : 0);
     UE_LOG(LogTemp, Display, TEXT("TOUR ready, body=%d mass=%.1f raceMode=%s cars=%d"),
         IsValid(Body.Get()), Chassis->GetMass(), *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num());
 }
@@ -544,6 +629,7 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
 #endif
     if (ContactSim) ContactSim->Stop();
     if (Body && !Body->IsActorBeingDestroyed()) { Body->Destroy(); Body = nullptr; }
+    if (MenuPrewarmer) { MenuPrewarmer->Reset(); MenuPrewarmer.Reset(); }
     if (MenuStage) { MenuStage->Destroy(); MenuStage = nullptr; }
     FWorldDelegates::OnWorldPostActorTick.RemoveAll(this);
     ManualLog.File.Reset();

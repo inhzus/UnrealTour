@@ -6,7 +6,9 @@
 #include "../../TourMode.h"
 #include "../../TourGroundCheck.h"
 #include "../../Track/CircuitScenery.h"
+#include "../../Track/TourTrackCache.h"
 #include "../../Track/TourTrackRegistry.h"
+#include "Async/Async.h"
 #include "Async/ParallelFor.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
@@ -14,6 +16,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeLock.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "Templates/Atomic.h"
 #include "../../Camera/TourChaseCamera.h"
 
@@ -170,6 +174,254 @@ struct FTourTiles
     int32 FastSafeCellCount = 0;
     int32 AsphaltCellFaceRefs = 0;
 
+    static constexpr uint32 TilesCacheBuilderVer = 1u;
+
+    static uint64 ComputeMeshAndRouteHash(ATourTrack* Track, UProceduralMeshComponent* Mesh,
+        const TourDrive::FRoute& InRoute, const TourCircuit::FTourCircuitSurvey& InSurvey)
+    {
+        uint64 H = TourTrackCache::HashBytes64(&TilesCacheBuilderVer, sizeof(TilesCacheBuilderVer));
+        const uint32 TrackIdVal = Track ? uint32(Track->GetTrackId()) : 0xFFFFFFFFu;
+        H = TourTrackCache::HashBytes64(&TrackIdVal, sizeof(TrackIdVal), H);
+        const double FastMargin = TourContactSim::FlatAsphaltFastPathMarginCm;
+        const double TriFilter = TourContactSim::FlatAsphaltTriFilterBeyondCm;
+        H = TourTrackCache::HashBytes64(&FastMargin, sizeof(FastMargin), H);
+        H = TourTrackCache::HashBytes64(&TriFilter, sizeof(TriFilter), H);
+        if (Mesh)
+        {
+            const int32 NumSec = Mesh->GetNumSections();
+            H = TourTrackCache::HashBytes64(&NumSec, sizeof(NumSec), H);
+            for (int32 I = 0; I < NumSec; ++I)
+            {
+                const auto* Part = Mesh->GetProcMeshSection(I);
+                if (!Part || !Part->bEnableCollision) continue;
+                const int32 NV = Part->ProcVertexBuffer.Num();
+                const int32 NI = Part->ProcIndexBuffer.Num();
+                H = TourTrackCache::HashBytes64(&I, sizeof(I), H);
+                H = TourTrackCache::HashBytes64(&NV, sizeof(NV), H);
+                H = TourTrackCache::HashBytes64(&NI, sizeof(NI), H);
+                uint32 VertCrc = 0u;
+                for (const FProcMeshVertex& V : Part->ProcVertexBuffer)
+                {
+                    VertCrc = FCrc::MemCrc32(&V.Position, sizeof(V.Position), VertCrc);
+                }
+                const uint32 IdxCrc = NI > 0
+                    ? FCrc::MemCrc32(Part->ProcIndexBuffer.GetData(), NI * sizeof(uint32))
+                    : 0u;
+                H = TourTrackCache::HashBytes64(&VertCrc, sizeof(VertCrc), H);
+                H = TourTrackCache::HashBytes64(&IdxCrc, sizeof(IdxCrc), H);
+            }
+        }
+        const int32 NRoute = InRoute.Points.Num();
+        H = TourTrackCache::HashBytes64(&NRoute, sizeof(NRoute), H);
+        H = TourTrackCache::HashBytes64(&InRoute.Length, sizeof(InRoute.Length), H);
+        if (!InRoute.Points.IsEmpty())
+        {
+            const uint32 PtsCrc = FCrc::MemCrc32(InRoute.Points.GetData(), NRoute * sizeof(FVector2D));
+            H = TourTrackCache::HashBytes64(&PtsCrc, sizeof(PtsCrc), H);
+        }
+        if (!InSurvey.HalfWidthsCm.IsEmpty())
+        {
+            const uint32 WidCrc = FCrc::MemCrc32(InSurvey.HalfWidthsCm.GetData(),
+                InSurvey.HalfWidthsCm.Num() * sizeof(double));
+            H = TourTrackCache::HashBytes64(&WidCrc, sizeof(WidCrc), H);
+        }
+        return H;
+    }
+
+    bool SerializeToBytes(TArray<uint8>& OutBytes) const
+    {
+        OutBytes.Reset();
+        OutBytes.Reserve(int32(Field.AllocatedBytes()) + AsphaltCellFaceRefs * 4 + 65536);
+        FMemoryWriter Ar(OutBytes);
+
+        int32 NumFaces = Field.Faces.Num();
+        Ar << NumFaces;
+        for (const auto& F : Field.Faces)
+        {
+            FVector A = F.A, AB = F.AB, AC = F.AC, Normal = F.Normal;
+            FVector2D MinXY = F.MinXY, MaxXY = F.MaxXY;
+            double Inv = F.Inv;
+            uint8 Steep = F.bSteep ? 1u : 0u;
+            Ar << A << AB << AC << Inv << MinXY << MaxXY << Normal << Steep;
+        }
+
+        int32 NumCells = Field.Cells.Num();
+        Ar << NumCells;
+        for (const auto& Pair : Field.Cells)
+        {
+            FIntPoint Key = Pair.Key;
+            int32 Count = Pair.Value.Num();
+            Ar << Key << Count;
+            if (Count > 0)
+            {
+                Ar.Serialize(const_cast<int32*>(Pair.Value.GetData()), int64(Count) * sizeof(int32));
+            }
+        }
+
+        int32 NumAsphaltCells = AsphaltCells.Num();
+        int32 FastCount = FastSafeCellCount;
+        int32 FaceRefs = AsphaltCellFaceRefs;
+        Ar << NumAsphaltCells << FastCount << FaceRefs;
+        for (const auto& Pair : AsphaltCells)
+        {
+            FIntPoint Key = Pair.Key;
+            uint8 Safe = Pair.Value.bFastSafe ? 1u : 0u;
+            int32 Count = Pair.Value.FaceIndices.Num();
+            Ar << Key << Safe << Count;
+            if (Count > 0)
+            {
+                Ar.Serialize(const_cast<int32*>(Pair.Value.FaceIndices.GetData()), int64(Count) * sizeof(int32));
+            }
+        }
+        return !Ar.IsError();
+    }
+
+    bool DeserializeFromBytes(const TArray<uint8>& InBytes)
+    {
+        Field.Reset();
+        AsphaltCells.Reset();
+        FastSafeCellCount = 0;
+        AsphaltCellFaceRefs = 0;
+        if (InBytes.IsEmpty()) return false;
+
+        FMemoryReader Ar(InBytes);
+        int32 NumFaces = 0;
+        Ar << NumFaces;
+        if (Ar.IsError() || NumFaces < 0 || NumFaces > 4000000) return false;
+        Field.Faces.SetNum(NumFaces);
+        for (int32 I = 0; I < NumFaces; ++I)
+        {
+            auto& F = Field.Faces[I];
+            uint8 Steep = 0u;
+            Ar << F.A << F.AB << F.AC << F.Inv << F.MinXY << F.MaxXY << F.Normal << Steep;
+            F.bSteep = (Steep != 0u);
+            if (Ar.IsError()) return false;
+        }
+
+        int32 NumCells = 0;
+        Ar << NumCells;
+        if (Ar.IsError() || NumCells < 0 || NumCells > 2000000) return false;
+        Field.Cells.Reserve(NumCells);
+        for (int32 I = 0; I < NumCells; ++I)
+        {
+            FIntPoint Key;
+            int32 Count = 0;
+            Ar << Key << Count;
+            if (Ar.IsError() || Count < 0 || Count > 100000 || Ar.TotalSize() - Ar.Tell() < int64(Count) * int64(sizeof(int32)))
+            {
+                return false;
+            }
+            TArray<int32>& Arr = Field.Cells.Add(Key);
+            Arr.SetNumUninitialized(Count);
+            if (Count > 0)
+            {
+                Ar.Serialize(Arr.GetData(), int64(Count) * sizeof(int32));
+            }
+            if (Ar.IsError()) return false;
+        }
+
+        int32 NumAsphaltCells = 0;
+        Ar << NumAsphaltCells << FastSafeCellCount << AsphaltCellFaceRefs;
+        if (Ar.IsError() || NumAsphaltCells < 0 || NumAsphaltCells > 500000) return false;
+        AsphaltCells.Reserve(NumAsphaltCells);
+        for (int32 I = 0; I < NumAsphaltCells; ++I)
+        {
+            FIntPoint Key;
+            uint8 Safe = 0u;
+            int32 Count = 0;
+            Ar << Key << Safe << Count;
+            if (Ar.IsError() || Count < 0 || Count > 4096 || Ar.TotalSize() - Ar.Tell() < int64(Count) * int64(sizeof(int32)))
+            {
+                return false;
+            }
+            FAsphaltCell& Cell = AsphaltCells.Add(Key);
+            Cell.bFastSafe = (Safe != 0u);
+            Cell.FaceIndices.SetNumUninitialized(Count);
+            if (Count > 0)
+            {
+                Ar.Serialize(Cell.FaceIndices.GetData(), int64(Count) * sizeof(int32));
+            }
+            if (Ar.IsError()) return false;
+        }
+        return !Ar.IsError();
+    }
+
+    FTourTiles(const TourDrive::FRoute& InRoute,
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& InSurvey,
+        TSharedPtr<const TourCircuit::FGroundSurfaceGrid> InSurfaceGrid)
+        : Route(InRoute)
+        , Survey(InSurvey)
+        , SurfaceGrid(MoveTemp(InSurfaceGrid))
+    {
+    }
+
+    static TSharedRef<const FTourTiles> BuildOrLoadFromTrack(ATourTrack* Track, const TourDrive::FRoute& InRoute)
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> ActiveSurvey =
+            Track ? Track->GetSurvey()
+            : (InRoute.Survey.IsValid() ? InRoute.Survey.ToSharedRef()
+                : TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        const TSharedPtr<const TourCircuit::FGroundSurfaceGrid> ActiveSurfaceGrid =
+            Track ? Track->GetGroundSurfaceGrid() : nullptr;
+
+        auto* Mesh = FindObject<UProceduralMeshComponent>(Track, TEXT("Circuit"));
+        const double StartS = FPlatformTime::Seconds();
+
+        uint64 CacheHash = 0ull;
+        FString CacheFile;
+        if (Track && Mesh && !TourTrackCache::IsCacheDisabled())
+        {
+            CacheHash = ComputeMeshAndRouteHash(Track, Mesh, InRoute, *ActiveSurvey);
+            CacheFile = FString::Printf(TEXT("TourTiles_%u_%016llx.tcache"), uint32(Track->GetTrackId()), CacheHash);
+            TArray<uint8> CachedBytes;
+            if (TourTrackCache::LoadCacheBlob(CacheFile, TourTrackCache::ECacheKind::TourTiles, CacheHash, CachedBytes))
+            {
+                TSharedRef<FTourTiles> Loaded = MakeShared<FTourTiles>(InRoute, ActiveSurvey, ActiveSurfaceGrid);
+                if (Loaded->DeserializeFromBytes(CachedBytes))
+                {
+                    const double ElapsedMs = (FPlatformTime::Seconds() - StartS) * 1000.0;
+                    UE_LOG(LogTemp, Display, TEXT("TOUR ground cache (disk hit %.1f ms) triangles=%d cells=%d asphaltFastCells=%d/%d bytes=%lld"),
+                        ElapsedMs, Loaded->Field.Faces.Num(), Loaded->Field.Cells.Num(),
+                        Loaded->FastSafeCellCount, Loaded->Field.Cells.Num(), Loaded->Field.AllocatedBytes());
+                    return Loaded;
+                }
+            }
+        }
+
+        TSharedRef<FTourTiles> Built = MakeShared<FTourTiles>(InRoute, ActiveSurvey, ActiveSurfaceGrid);
+        for (int32 I = 0; Mesh && I < Mesh->GetNumSections(); ++I)
+        {
+            const auto* Part = Mesh->GetProcMeshSection(I);
+            if (!Part || !Part->bEnableCollision) continue;
+            auto Vertex = [&](int32 K) { return Part->ProcVertexBuffer[Part->ProcIndexBuffer[K]].Position; };
+            for (int32 K = 0; K < Part->ProcIndexBuffer.Num(); K += 3)
+            {
+                const FVector A = Vertex(K), B = Vertex(K + 1), C = Vertex(K + 2);
+                Built->Field.AddTriangleCm(A, B, C);
+            }
+        }
+        Built->Field.BuildCells();
+        Built->BuildAsphaltFastPath();
+        const double ElapsedMs = (FPlatformTime::Seconds() - StartS) * 1000.0;
+        UE_LOG(LogTemp, Display, TEXT("TOUR ground cache (built %.1f ms) triangles=%d cells=%d asphaltFastCells=%d/%d bytes=%lld"),
+            ElapsedMs, Built->Field.Faces.Num(), Built->Field.Cells.Num(),
+            Built->FastSafeCellCount, Built->Field.Cells.Num(), Built->Field.AllocatedBytes());
+
+        if (!CacheFile.IsEmpty() && Built->Field.Faces.Num() > 0 && !TourTrackCache::IsCacheDisabled())
+        {
+            TSharedRef<const FTourTiles> KeepAlive = Built;
+            Async(EAsyncExecution::ThreadPool, [KeepAlive, CacheFile, CacheHash]()
+            {
+                TArray<uint8> Bytes;
+                if (KeepAlive->SerializeToBytes(Bytes))
+                {
+                    TourTrackCache::SaveCacheBlob(CacheFile, TourTrackCache::ECacheKind::TourTiles, CacheHash, Bytes);
+                }
+            });
+        }
+        return Built;
+    }
+
     FTourTiles(ATourTrack* Track, const TourDrive::FRoute& InRoute)
         : Route(InRoute)
         , Survey(Track ? Track->GetSurvey()
@@ -197,7 +449,8 @@ struct FTourTiles
 
     FTourTiles(const TourContactGeometry::FTriangleField& InField, const TourDrive::FRoute& InRoute,
         const TSharedRef<const TourCircuit::FTourCircuitSurvey>& InSurvey,
-        TSharedPtr<const TourCircuit::FGroundSurfaceGrid> InSurfaceGrid = nullptr)
+        TSharedPtr<const TourCircuit::FGroundSurfaceGrid> InSurfaceGrid = nullptr,
+        bool bUseReferenceLinearScan = false)
         : Field(InField)
         , Route(InRoute)
         , Survey(InSurvey)
@@ -207,23 +460,21 @@ struct FTourTiles
         {
             Field.BuildCells();
         }
-        BuildAsphaltFastPath();
+        if (bUseReferenceLinearScan)
+        {
+            BuildAsphaltFastPathReferenceLinear();
+        }
+        else
+        {
+            BuildAsphaltFastPath();
+        }
     }
 
-    // Precompute read-only per-cell interior-asphalt face index once on GT so the 960 Hz
-    // callback can skip kerb/verge/off-track triangles & redundant upper-envelope rescans
-    // whenever a wheel footprint is strictly inside smooth main asphalt (CenterBeyond < -50 cm).
-    void BuildAsphaltFastPath()
+    // Core per-cell evaluator shared verbatim by both road-corridor ParallelFor builder
+    // and reference linear-scan builder to guarantee 100% bit-identical AsphaltCells.
+    bool EvaluateAsphaltCell(const FIntPoint& CellKey, const TArray<int32>& FaceList,
+        const TourDrive::FProjection& CellPatch, FAsphaltCell& OutCell) const
     {
-        AsphaltCells.Reset();
-        FastSafeCellCount = 0;
-        AsphaltCellFaceRefs = 0;
-        if (Field.Faces.IsEmpty() || Field.Cells.IsEmpty() || Route.Points.Num() < 3)
-        {
-            return;
-        }
-
-        int32 HintEdge = INDEX_NONE;
         const int32 RouteCount = Route.Points.Num() - 1;
         auto ProjectFast = [&](const FVector2D& Pcm, int32 PreferEdge) -> TourDrive::FProjection
         {
@@ -238,10 +489,295 @@ struct FTourTiles
             return Route.Project(Pcm);
         };
 
+        const double MinX = double(CellKey.X) * 500.0;
+        const double MaxX = MinX + 500.0;
+        const double MinY = double(CellKey.Y) * 500.0;
+        const double MaxY = MinY + 500.0;
+        const FVector2D CellCenter(MinX + 250.0, MinY + 250.0);
+
         TArray<int32> AsphaltFaces;
         TArray<int32> LargeFaces;
         AsphaltFaces.Reserve(32);
         LargeFaces.Reserve(8);
+
+        bool bCellSafe = true;
+        double MinRoadZCm = 1.e18;
+
+        for (int32 FaceIdx : FaceList)
+        {
+            const TourContactGeometry::FTriangleField::FTriangle& F = Field.Faces[FaceIdx];
+            if (F.bSteep) continue;
+
+            const double SpanX = F.MaxXY.X - F.MinXY.X;
+            const double SpanY = F.MaxXY.Y - F.MinXY.Y;
+            if (SpanX > 2000.0 || SpanY > 2000.0)
+            {
+                LargeFaces.Add(FaceIdx);
+                continue;
+            }
+
+            const FVector V0 = F.A;
+            const FVector V1 = F.A + F.AB;
+            const FVector V2 = F.A + F.AC;
+            const bool bUseLocalProj = (SpanX <= 1000.0 && SpanY <= 1000.0);
+            const int32 VHint = bUseLocalProj ? CellPatch.Edge : INDEX_NONE;
+            const auto P0 = ProjectFast(FVector2D(V0.X, V0.Y), VHint);
+            const auto P1 = ProjectFast(FVector2D(V1.X, V1.Y), VHint);
+            const auto P2 = ProjectFast(FVector2D(V2.X, V2.Y), VHint);
+            const double B0 = P0.Distance - Survey->Width(P0.Edge);
+            const double B1 = P1.Distance - Survey->Width(P1.Edge);
+            const double B2 = P2.Distance - Survey->Width(P2.Edge);
+
+            // Exclude white lines ([-16, 0] cm), FIA kerbs ([0, 103] cm), gutters, and verges.
+            if (FMath::Min3(B0, B1, B2) >= TourContactSim::FlatAsphaltTriFilterBeyondCm)
+            {
+                continue;
+            }
+
+            // Verify upper-envelope status strictly on probes inside the interior-asphalt
+            // region (Beyond < -20 cm) so off-track verge/terrain triangles that merely tuck
+            // underneath the road edge are recognized as buried under the road, not partially occluded.
+            const FVector Centroid = (V0 + V1 + V2) * (1.0 / 3.0);
+            const FVector Probes[7] = {
+                Centroid,
+                FMath::Lerp(V0, Centroid, 0.15),
+                FMath::Lerp(V1, Centroid, 0.15),
+                FMath::Lerp(V2, Centroid, 0.15),
+                0.5 * (V0 + V1),
+                0.5 * (V1 + V2),
+                0.5 * (V2 + V0)
+            };
+            int32 InteriorProbeCount = 0;
+            int32 OnEnvelopeCount = 0;
+            int32 BuriedCount = 0;
+            for (const FVector& Probe : Probes)
+            {
+                const auto PP = ProjectFast(FVector2D(Probe.X, Probe.Y), VHint);
+                const double ProbeBeyond = PP.Distance - Survey->Width(PP.Edge);
+                if (ProbeBeyond >= -20.0) continue;
+                ++InteriorProbeCount;
+                bool bHit = false;
+                const double EnvM = Field.SamplePointM(Probe * 0.01, -10000.0, bHit, true);
+                const double TriZM = Probe.Z * 0.01;
+                if (!bHit || TriZM >= EnvM - 1.e-4)
+                {
+                    ++OnEnvelopeCount;
+                }
+                else
+                {
+                    ++BuriedCount;
+                }
+            }
+            if (InteriorProbeCount == 0 || OnEnvelopeCount == 0)
+            {
+                continue;
+            }
+            if (BuriedCount > 0)
+            {
+                bCellSafe = false;
+                break;
+            }
+
+            AsphaltFaces.Add(FaceIdx);
+            MinRoadZCm = FMath::Min(MinRoadZCm, FMath::Min3(V0.Z, V1.Z, V2.Z));
+        }
+
+        if (bCellSafe && AsphaltFaces.Num() > 0 && !LargeFaces.IsEmpty())
+        {
+            const FVector2D CellPts[5] = {
+                FVector2D(MinX, MinY), FVector2D(MaxX, MinY),
+                FVector2D(MaxX, MaxY), FVector2D(MinX, MaxY),
+                CellCenter
+            };
+            for (int32 LargeIdx : LargeFaces)
+            {
+                const TourContactGeometry::FTriangleField::FTriangle& LF = Field.Faces[LargeIdx];
+                const double LargeMaxZ = FMath::Max3(LF.A.Z, (LF.A + LF.AB).Z, (LF.A + LF.AC).Z);
+                if (LargeMaxZ < MinRoadZCm - 0.1)
+                {
+                    continue;
+                }
+                for (const FVector2D& Pt : CellPts)
+                {
+                    const auto PP = ProjectFast(Pt, CellPatch.Edge);
+                    if (PP.Distance - Survey->Width(PP.Edge) >= -20.0) continue;
+                    const FVector D(Pt.X - LF.A.X, Pt.Y - LF.A.Y, 0.0);
+                    const double U = (D ^ LF.AC).Z * LF.Inv;
+                    const double V = (LF.AB ^ D).Z * LF.Inv;
+                    if (U < -1.e-5 || V < -1.e-5 || U + V > 1.00001) continue;
+                    const double PlaneZ = LF.A.Z + U * LF.AB.Z + V * LF.AC.Z;
+                    if (PlaneZ >= MinRoadZCm - 0.1)
+                    {
+                        bCellSafe = false;
+                        break;
+                    }
+                }
+                if (!bCellSafe) break;
+            }
+        }
+
+        if (bCellSafe && AsphaltFaces.Num() > 0 && AsphaltFaces.Num() <= 48)
+        {
+            OutCell.FaceIndices = MoveTemp(AsphaltFaces);
+            OutCell.bFastSafe = true;
+            return true;
+        }
+        return false;
+    }
+
+    // Road-corridor cell spatial indexing + ParallelFor (100% bit-identical to linear scan).
+    // Stamps route segments into overlapping 5 m Field.Cells buckets in O(N_route) (<1 ms),
+    // eliminating the O(N_cells * N_route) full-terrain linear scan (Spa 307,856 -> ~6,000 cells),
+    // then evaluates only road-corridor cells concurrently across worker threads.
+    void BuildAsphaltFastPath()
+    {
+        AsphaltCells.Reset();
+        FastSafeCellCount = 0;
+        AsphaltCellFaceRefs = 0;
+        if (Field.Faces.IsEmpty() || Field.Cells.IsEmpty() || Route.Points.Num() < 3)
+        {
+            return;
+        }
+
+        const int32 RouteCount = Route.Points.Num() - 1;
+        struct FCorridorCandidate
+        {
+            FIntPoint Key;
+            const TArray<int32>* FaceList = nullptr;
+            double BestDistSq = TNumericLimits<double>::Max();
+            int32 BestEdge = 0;
+            double BestT = 0.0;
+        };
+
+        TMap<FIntPoint, int32> CandidateIndexByKey;
+        TArray<FCorridorCandidate> Candidates;
+        Candidates.Reserve(FMath::Min(Field.Cells.Num(), RouteCount * 4));
+        CandidateIndexByKey.Reserve(FMath::Min(Field.Cells.Num(), RouteCount * 4));
+
+        // Stamp every route segment into every existing 5 m Field.Cell whose center can
+        // possibly satisfy Distance <= Survey->Width(Edge) + 400.0 cm.
+        for (int32 I = 0; I < RouteCount; ++I)
+        {
+            const FVector2D& P0 = Route.Points[I];
+            const FVector2D& P1 = Route.Points[I + 1];
+            const FVector2D SegD = P1 - P0;
+            const double SegLenSq = SegD.SizeSquared();
+            if (SegLenSq <= 1.e-12) continue;
+            const double InvSegLenSq = 1.0 / SegLenSq;
+
+            const double SegWidth = FMath::Max(Survey->Width(I), Survey->Width((I + 1) % RouteCount));
+            const double Margin = SegWidth + 450.0;
+            const double MinX = FMath::Min(P0.X, P1.X) - Margin;
+            const double MaxX = FMath::Max(P0.X, P1.X) + Margin;
+            const double MinY = FMath::Min(P0.Y, P1.Y) - Margin;
+            const double MaxY = FMath::Max(P0.Y, P1.Y) + Margin;
+
+            const int32 CxLo = FMath::FloorToInt32((MinX - 250.0) / 500.0);
+            const int32 CxHi = FMath::FloorToInt32((MaxX - 250.0) / 500.0) + 1;
+            const int32 CyLo = FMath::FloorToInt32((MinY - 250.0) / 500.0);
+            const int32 CyHi = FMath::FloorToInt32((MaxY - 250.0) / 500.0) + 1;
+
+            for (int32 Cy = CyLo; Cy <= CyHi; ++Cy)
+            {
+                const double CellCenterY = double(Cy) * 500.0 + 250.0;
+                for (int32 Cx = CxLo; Cx <= CxHi; ++Cx)
+                {
+                    const FIntPoint Key(Cx, Cy);
+                    const TArray<int32>* FaceList = Field.Cells.Find(Key);
+                    if (!FaceList || FaceList->IsEmpty()) continue;
+
+                    const FVector2D CellCenter(double(Cx) * 500.0 + 250.0, CellCenterY);
+                    const double T = FMath::Clamp(((CellCenter - P0) | SegD) * InvSegLenSq, 0.0, 1.0);
+                    const FVector2D Closest = P0 + SegD * T;
+                    const double DistSq = (CellCenter - Closest).SizeSquared();
+
+                    if (int32* FoundIdx = CandidateIndexByKey.Find(Key))
+                    {
+                        FCorridorCandidate& Cand = Candidates[*FoundIdx];
+                        if (DistSq < Cand.BestDistSq)
+                        {
+                            Cand.BestDistSq = DistSq;
+                            Cand.BestEdge = I;
+                            Cand.BestT = T;
+                        }
+                    }
+                    else
+                    {
+                        const int32 NewIdx = Candidates.Num();
+                        CandidateIndexByKey.Add(Key, NewIdx);
+                        FCorridorCandidate& Cand = Candidates.AddDefaulted_GetRef();
+                        Cand.Key = Key;
+                        Cand.FaceList = FaceList;
+                        Cand.BestDistSq = DistSq;
+                        Cand.BestEdge = I;
+                        Cand.BestT = T;
+                    }
+                }
+            }
+        }
+
+        // Filter candidates strictly by CellCenterBeyond <= 400.0 and build exact FProjection.
+        struct FWorkItem
+        {
+            FIntPoint Key;
+            const TArray<int32>* FaceList = nullptr;
+            TourDrive::FProjection CellPatch;
+        };
+        TArray<FWorkItem> WorkItems;
+        WorkItems.Reserve(Candidates.Num());
+        for (const FCorridorCandidate& Cand : Candidates)
+        {
+            const double Dist = FMath::Sqrt(Cand.BestDistSq);
+            if (Dist - Survey->Width(Cand.BestEdge) > 400.0) continue;
+            FWorkItem& W = WorkItems.AddDefaulted_GetRef();
+            W.Key = Cand.Key;
+            W.FaceList = Cand.FaceList;
+            const FVector2D& P0 = Route.Points[Cand.BestEdge];
+            const FVector2D& P1 = Route.Points[Cand.BestEdge + 1];
+            W.CellPatch.Point = P0 + (P1 - P0) * Cand.BestT;
+            W.CellPatch.Along = FMath::Lerp(Route.Stations[Cand.BestEdge], Route.Stations[Cand.BestEdge + 1], Cand.BestT);
+            if (W.CellPatch.Along >= Route.Length) W.CellPatch.Along = 0.0;
+            W.CellPatch.Edge = Cand.BestEdge;
+            W.CellPatch.Tangent = (P1 - P0).GetSafeNormal();
+            W.CellPatch.Distance = Dist;
+        }
+
+        struct FWorkResult
+        {
+            FAsphaltCell Cell;
+            bool bValid = false;
+        };
+        TArray<FWorkResult> Results;
+        Results.SetNum(WorkItems.Num());
+
+        ParallelFor(WorkItems.Num(), [&](int32 Idx)
+        {
+            const FWorkItem& W = WorkItems[Idx];
+            Results[Idx].bValid = EvaluateAsphaltCell(W.Key, *W.FaceList, W.CellPatch, Results[Idx].Cell);
+        });
+
+        AsphaltCells.Reserve(WorkItems.Num());
+        for (int32 Idx = 0; Idx < WorkItems.Num(); ++Idx)
+        {
+            if (Results[Idx].bValid)
+            {
+                AsphaltCellFaceRefs += Results[Idx].Cell.FaceIndices.Num();
+                ++FastSafeCellCount;
+                AsphaltCells.Add(WorkItems[Idx].Key, MoveTemp(Results[Idx].Cell));
+            }
+        }
+    }
+
+    // Original sequential reference linear scan (kept exclusively for bit-identical parity tests).
+    void BuildAsphaltFastPathReferenceLinear()
+    {
+        AsphaltCells.Reset();
+        FastSafeCellCount = 0;
+        AsphaltCellFaceRefs = 0;
+        if (Field.Faces.IsEmpty() || Field.Cells.IsEmpty() || Route.Points.Num() < 3)
+        {
+            return;
+        }
 
         for (const auto& Pair : Field.Cells)
         {
@@ -249,143 +785,14 @@ struct FTourTiles
             const TArray<int32>& FaceList = Pair.Value;
             if (FaceList.IsEmpty()) continue;
 
-            const double MinX = double(CellKey.X) * 500.0;
-            const double MaxX = MinX + 500.0;
-            const double MinY = double(CellKey.Y) * 500.0;
-            const double MaxY = MinY + 500.0;
-            const FVector2D CellCenter(MinX + 250.0, MinY + 250.0);
-            const TourDrive::FProjection CellPatch = ProjectFast(CellCenter, HintEdge);
-            HintEdge = CellPatch.Edge;
+            const FVector2D CellCenter(double(CellKey.X) * 500.0 + 250.0, double(CellKey.Y) * 500.0 + 250.0);
+            const TourDrive::FProjection CellPatch = Route.Project(CellCenter);
             const double CellCenterBeyond = CellPatch.Distance - Survey->Width(CellPatch.Edge);
-            // A 5 m x 5 m cell has half-diagonal 353.6 cm; cells > 400 cm beyond road edge
-            // cannot overlap any footprint with CenterBeyond < -50 cm.
             if (CellCenterBeyond > 400.0) continue;
 
-            AsphaltFaces.Reset();
-            LargeFaces.Reset();
-            bool bCellSafe = true;
-            double MinRoadZCm = 1.e18;
-
-            for (int32 FaceIdx : FaceList)
+            FAsphaltCell Cell;
+            if (EvaluateAsphaltCell(CellKey, FaceList, CellPatch, Cell))
             {
-                const TourContactGeometry::FTriangleField::FTriangle& F = Field.Faces[FaceIdx];
-                if (F.bSteep) continue;
-
-                const double SpanX = F.MaxXY.X - F.MinXY.X;
-                const double SpanY = F.MaxXY.Y - F.MinXY.Y;
-                if (SpanX > 2000.0 || SpanY > 2000.0)
-                {
-                    LargeFaces.Add(FaceIdx);
-                    continue;
-                }
-
-                const FVector V0 = F.A;
-                const FVector V1 = F.A + F.AB;
-                const FVector V2 = F.A + F.AC;
-                const bool bUseLocalProj = (SpanX <= 1000.0 && SpanY <= 1000.0);
-                const int32 VHint = bUseLocalProj ? CellPatch.Edge : INDEX_NONE;
-                const auto P0 = ProjectFast(FVector2D(V0.X, V0.Y), VHint);
-                const auto P1 = ProjectFast(FVector2D(V1.X, V1.Y), VHint);
-                const auto P2 = ProjectFast(FVector2D(V2.X, V2.Y), VHint);
-                const double B0 = P0.Distance - Survey->Width(P0.Edge);
-                const double B1 = P1.Distance - Survey->Width(P1.Edge);
-                const double B2 = P2.Distance - Survey->Width(P2.Edge);
-
-                // Exclude white lines ([-16, 0] cm), FIA kerbs ([0, 103] cm), gutters, and verges.
-                if (FMath::Min3(B0, B1, B2) >= TourContactSim::FlatAsphaltTriFilterBeyondCm)
-                {
-                    continue;
-                }
-
-                // Verify upper-envelope status strictly on probes inside the interior-asphalt
-                // region (Beyond < -20 cm) so off-track verge/terrain triangles that merely tuck
-                // underneath the road edge are recognized as buried under the road, not partially occluded.
-                const FVector Centroid = (V0 + V1 + V2) * (1.0 / 3.0);
-                const FVector Probes[7] = {
-                    Centroid,
-                    FMath::Lerp(V0, Centroid, 0.15),
-                    FMath::Lerp(V1, Centroid, 0.15),
-                    FMath::Lerp(V2, Centroid, 0.15),
-                    0.5 * (V0 + V1),
-                    0.5 * (V1 + V2),
-                    0.5 * (V2 + V0)
-                };
-                int32 InteriorProbeCount = 0;
-                int32 OnEnvelopeCount = 0;
-                int32 BuriedCount = 0;
-                for (const FVector& Probe : Probes)
-                {
-                    const auto PP = ProjectFast(FVector2D(Probe.X, Probe.Y), VHint);
-                    const double ProbeBeyond = PP.Distance - Survey->Width(PP.Edge);
-                    if (ProbeBeyond >= -20.0) continue;
-                    ++InteriorProbeCount;
-                    bool bHit = false;
-                    const double EnvM = Field.SamplePointM(Probe * 0.01, -10000.0, bHit, true);
-                    const double TriZM = Probe.Z * 0.01;
-                    if (!bHit || TriZM >= EnvM - 1.e-4)
-                    {
-                        ++OnEnvelopeCount;
-                    }
-                    else
-                    {
-                        ++BuriedCount;
-                    }
-                }
-                if (InteriorProbeCount == 0 || OnEnvelopeCount == 0)
-                {
-                    // Either outside interior asphalt or strictly buried under the upper road sheet.
-                    continue;
-                }
-                if (BuriedCount > 0)
-                {
-                    // Partially occluded / overlapping layer inside interior asphalt: use full query in this cell.
-                    bCellSafe = false;
-                    break;
-                }
-
-                AsphaltFaces.Add(FaceIdx);
-                MinRoadZCm = FMath::Min(MinRoadZCm, FMath::Min3(V0.Z, V1.Z, V2.Z));
-            }
-
-            if (bCellSafe && AsphaltFaces.Num() > 0 && !LargeFaces.IsEmpty())
-            {
-                const FVector2D CellPts[5] = {
-                    FVector2D(MinX, MinY), FVector2D(MaxX, MinY),
-                    FVector2D(MaxX, MaxY), FVector2D(MinX, MaxY),
-                    CellCenter
-                };
-                for (int32 LargeIdx : LargeFaces)
-                {
-                    const TourContactGeometry::FTriangleField::FTriangle& LF = Field.Faces[LargeIdx];
-                    const double LargeMaxZ = FMath::Max3(LF.A.Z, (LF.A + LF.AB).Z, (LF.A + LF.AC).Z);
-                    if (LargeMaxZ < MinRoadZCm - 0.1)
-                    {
-                        continue; // Strictly below the lowest asphalt vertex in this cell.
-                    }
-                    for (const FVector2D& Pt : CellPts)
-                    {
-                        const auto PP = ProjectFast(Pt, CellPatch.Edge);
-                        if (PP.Distance - Survey->Width(PP.Edge) >= -20.0) continue;
-                        const FVector D(Pt.X - LF.A.X, Pt.Y - LF.A.Y, 0.0);
-                        const double U = (D ^ LF.AC).Z * LF.Inv;
-                        const double V = (LF.AB ^ D).Z * LF.Inv;
-                        if (U < -1.e-5 || V < -1.e-5 || U + V > 1.00001) continue;
-                        const double PlaneZ = LF.A.Z + U * LF.AB.Z + V * LF.AC.Z;
-                        if (PlaneZ >= MinRoadZCm - 0.1)
-                        {
-                            bCellSafe = false;
-                            break;
-                        }
-                    }
-                    if (!bCellSafe) break;
-                }
-            }
-
-            if (bCellSafe && AsphaltFaces.Num() > 0 && AsphaltFaces.Num() <= 48)
-            {
-                FAsphaltCell Cell;
-                Cell.FaceIndices = AsphaltFaces;
-                Cell.bFastSafe = true;
                 AsphaltCellFaceRefs += Cell.FaceIndices.Num();
                 ++FastSafeCellCount;
                 AsphaltCells.Add(CellKey, MoveTemp(Cell));
@@ -1338,9 +1745,101 @@ TSharedPtr<const ::FTourTiles> CreateTilesFromFieldForTest(
     const TourContactGeometry::FTriangleField& Field,
     const TourDrive::FRoute& Route,
     const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey,
+    TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid,
+    bool bUseReferenceLinearScan)
+{
+    return MakeShared<::FTourTiles>(Field, Route, Survey, MoveTemp(SurfaceGrid), bUseReferenceLinearScan);
+}
+
+TSharedPtr<const ::FTourTiles> GetOrBuildTrackTiles(ATourTrack* Track, const TourDrive::FRoute& Route)
+{
+    if (Track)
+    {
+        if (TSharedPtr<const ::FTourTiles> Cached = Track->GetCachedTiles())
+        {
+            return Cached;
+        }
+        TSharedRef<const ::FTourTiles> Built = ::FTourTiles::BuildOrLoadFromTrack(Track, Route);
+        Track->SetCachedTiles(Built);
+        return Built;
+    }
+    return ::FTourTiles::BuildOrLoadFromTrack(nullptr, Route);
+}
+
+bool CompareTilesBitIdenticalForTest(const ::FTourTiles& A, const ::FTourTiles& B, FString& OutDiff)
+{
+    if (A.Field.Faces.Num() != B.Field.Faces.Num())
+    {
+        OutDiff = FString::Printf(TEXT("Face count mismatch: %d vs %d"), A.Field.Faces.Num(), B.Field.Faces.Num());
+        return false;
+    }
+    if (A.Field.Cells.Num() != B.Field.Cells.Num())
+    {
+        OutDiff = FString::Printf(TEXT("Cell count mismatch: %d vs %d"), A.Field.Cells.Num(), B.Field.Cells.Num());
+        return false;
+    }
+    if (A.FastSafeCellCount != B.FastSafeCellCount || A.AsphaltCellFaceRefs != B.AsphaltCellFaceRefs ||
+        A.AsphaltCells.Num() != B.AsphaltCells.Num())
+    {
+        OutDiff = FString::Printf(TEXT("Asphalt stats mismatch: fastSafe=%d/%d refs=%d/%d map=%d/%d"),
+            A.FastSafeCellCount, B.FastSafeCellCount, A.AsphaltCellFaceRefs, B.AsphaltCellFaceRefs,
+            A.AsphaltCells.Num(), B.AsphaltCells.Num());
+        return false;
+    }
+    for (int32 I = 0; I < A.Field.Faces.Num(); ++I)
+    {
+        const auto& FA = A.Field.Faces[I];
+        const auto& FB = B.Field.Faces[I];
+        if (FA.A != FB.A || FA.AB != FB.AB || FA.AC != FB.AC || FA.Inv != FB.Inv ||
+            FA.MinXY != FB.MinXY || FA.MaxXY != FB.MaxXY || FA.Normal != FB.Normal || FA.bSteep != FB.bSteep)
+        {
+            OutDiff = FString::Printf(TEXT("Face %d bit mismatch"), I);
+            return false;
+        }
+    }
+    for (const auto& Pair : A.AsphaltCells)
+    {
+        const ::FTourTiles::FAsphaltCell* Other = B.AsphaltCells.Find(Pair.Key);
+        if (!Other)
+        {
+            OutDiff = FString::Printf(TEXT("Missing AsphaltCell (%d,%d)"), Pair.Key.X, Pair.Key.Y);
+            return false;
+        }
+        if (Pair.Value.bFastSafe != Other->bFastSafe || Pair.Value.FaceIndices != Other->FaceIndices)
+        {
+            OutDiff = FString::Printf(TEXT("AsphaltCell (%d,%d) mismatch: safe=%d/%d faces=%d/%d"),
+                Pair.Key.X, Pair.Key.Y, int32(Pair.Value.bFastSafe), int32(Other->bFastSafe),
+                Pair.Value.FaceIndices.Num(), Other->FaceIndices.Num());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SaveTilesToCacheForTest(const ::FTourTiles& Tiles, const FString& FileName, uint64 BuilderHash)
+{
+    TArray<uint8> Bytes;
+    if (!Tiles.SerializeToBytes(Bytes)) return false;
+    return TourTrackCache::SaveCacheBlob(FileName, TourTrackCache::ECacheKind::TourTiles, BuilderHash, Bytes);
+}
+
+TSharedPtr<const ::FTourTiles> LoadTilesFromCacheForTest(
+    const FString& FileName, uint64 BuilderHash,
+    const TourDrive::FRoute& Route,
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey,
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid)
 {
-    return MakeShared<::FTourTiles>(Field, Route, Survey, MoveTemp(SurfaceGrid));
+    TArray<uint8> Bytes;
+    if (!TourTrackCache::LoadCacheBlob(FileName, TourTrackCache::ECacheKind::TourTiles, BuilderHash, Bytes))
+    {
+        return nullptr;
+    }
+    TSharedRef<::FTourTiles> Loaded = MakeShared<::FTourTiles>(Route, Survey, MoveTemp(SurfaceGrid));
+    if (!Loaded->DeserializeFromBytes(Bytes))
+    {
+        return nullptr;
+    }
+    return Loaded;
 }
 
 void QueryTilesFootprintForTest(
@@ -1476,7 +1975,7 @@ FTourContactSim::FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTile
         SolverInnerHz = FMath::Clamp(InnerHz, 120, 1920);
     Policy.MaxSubstep = 1. / double(SolverInnerHz);
     Policy.MaxSubsteps = TourContact::MaxSubsteps;
-    Tiles = SharedTiles ? MoveTemp(SharedTiles) : MakeShared<FTourTiles>(Car.Circuit, Car.Route);
+    Tiles = SharedTiles ? MoveTemp(SharedTiles) : TourContactSim::GetOrBuildTrackTiles(Car.Circuit, Car.Route);
 
     UWorld* World = Car.GetWorld();
     FPhysScene* PhysScene = World ? World->GetPhysicsScene() : nullptr;

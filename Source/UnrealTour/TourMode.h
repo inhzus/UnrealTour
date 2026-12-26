@@ -21,6 +21,7 @@
 #include "Audio/TourSound.h"
 #include "HUD/TourSlatePauseMenu.h"
 #include "Menu/TourMenuModel.h"
+#include "Mode/TourMenuPrewarmer.h"
 #include "Track/TourTrackRegistry.h"
 #include "Vehicle/TourVehicleRegistry.h"
 #include "TourMode.generated.h"
@@ -202,6 +203,8 @@ public:
     int32 GetUpscalingCapsQueryCount() const { return UpscalingCapsQueryCount; }
     bool IsMenuHeavySwitchCoolingDown() const;
     bool IsInMenu() const { return bMenu; }
+    bool IsMenuStartTransitionPending() const { return bMenuStartTransitionPending; }
+    bool IsMenuPrewarmReady() const;
     void EnterMenu();
     void StartDriveFromMenu();
     void OpenMenuPage(TourMenu::EPage Page);
@@ -328,7 +331,10 @@ private:
     void InitParticipantCar(const TourRace::FGridSlotSpec& Slot,             // Mode/TourModeRace.cpp
         TSharedPtr<const struct FTourTiles> SharedTiles,
         const TourSettings::FTourSettings& SessionSettings,
-        int32 SessionLapGoal, int32 SessionSpeedCap, bool bForceHighDiff);
+        int32 SessionLapGoal, int32 SessionSpeedCap, bool bForceHighDiff,
+        bool bDeferAiPlan = false);
+    TourDrive::FVehicleEnvelope BuildCurrentVehicleEnvelope() const;
+    void FinalizeParticipantAiPlan();
     void SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& Grid);
     void DestroyGridParticipants();
     void UpdateRaceSession(float Dt);
@@ -341,6 +347,7 @@ private:
     void PublishFocusedAudio();
     void OnStartSequenceEvent(const TourStart::FStartSequenceEvent& Event);
     void TickMenu(float Dt);                                                 // Mode/TourModeMenu.cpp
+    void ExecuteStartDriveFromMenu();
     void HandleMenuCommand(TourMenu::EMenuCommand Command);
     void SyncMenuStage(bool bSave);
     void FlushPendingMenuSave();
@@ -442,6 +449,7 @@ private:
     bool bPendingWindowApply = false;
     int32 DefaultScalabilityLevel = 3;
     bool bSettingsRuntimeApplied = false;
+    TourSettings::FTourSettings LastAppliedRuntimeSettings;
     bool bUpscalingCapsCached = false;
     int32 UpscalingCapsQueryCount = 0;
     double LastProgress = 0, StalledSeconds = 0;
@@ -464,7 +472,10 @@ private:
     double MenuHeavySwitchCooldownUntil = 0.;
     uint64 MenuHeavySwitchFrame = 0;
     bool bStartedFromMenu = false;
+    bool bMenuStartTransitionPending = false;
+    uint64 MenuStartTransitionFrame = 0;
     TOptional<bool> MenuTrackShowcaseState;
+    TUniquePtr<FTourMenuPrewarmer> MenuPrewarmer;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
 
     // --- In-Game Pause Menu Runtime State ---

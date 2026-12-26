@@ -1,5 +1,7 @@
 #include "TourTrack.h"
+#include "TourTrackCache.h"
 #include "../Rendering/TourLookDev.h"
+#include "Async/Async.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "GameFramework/PlayerController.h"
@@ -254,10 +256,30 @@ void ATourTrack::PostInitializeComponents()
         }),.5f,false);
     }
 
+    if (bDeferGeometryBuild)
+    {
+        return;
+    }
+    EnsureGeometryBuilt();
+}
+
+void ATourTrack::EnsureGeometryBuilt()
+{
+    if (bGeometryBuilt) return;
+    bGeometryBuilt = true;
+    const TourTrackRegistry::FTourTrackDescriptor& Desc = GetDescriptor();
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = GetSurvey();
+
     if (Desc.BuildWorldTrack)
         Desc.BuildWorldTrack(*this, *Survey);
     else
         BuildSilverstoneWorld(*Survey);
+
+    if (!bTrackRenderingVisible)
+    {
+        bTrackRenderingVisible = true;
+        SetTrackRenderingVisible(false);
+    }
 }
 
 void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*Survey*/)
@@ -301,7 +323,45 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     Pave(Course,Road,Trim);
     TArray<int32> GroundSections;
     FVenueGroundMask GroundMask;
-    GroundMask.Initialize();
+    const uint64 MaskHash = TourTrackCache::ComputeSilverstoneGroundMaskHash();
+    bool bLoadedGroundMaskFromCache = false;
+    TSharedPtr<const TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> CachedMaskBundle;
+
+    if (!TourTrackCache::IsCacheDisabled())
+    {
+        CachedMaskBundle = TourTrackCache::FindInMemoryGroundMaskBundle(
+            TourTrackRegistry::ETourCircuitId::SilverstoneGP, MaskHash);
+        if (!CachedMaskBundle.IsValid())
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> DiskBundle =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            if (TourTrackCache::LoadGroundMaskBundle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, MaskHash, *DiskBundle))
+            {
+                TourTrackCache::StoreInMemoryGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::SilverstoneGP, MaskHash, DiskBundle);
+                CachedMaskBundle = DiskBundle;
+            }
+        }
+        if (CachedMaskBundle.IsValid()
+            && CachedMaskBundle->NX == FVenueGroundMask::NX
+            && CachedMaskBundle->NY == FVenueGroundMask::NY
+            && CachedMaskBundle->Flags.Num() == FVenueGroundMask::NX * FVenueGroundMask::NY)
+        {
+            GroundMask.Flags = CachedMaskBundle->Flags;
+            GroundMask.DistNonGrass = CachedMaskBundle->DistNonGrass;
+            GroundMask.DistBorder = CachedMaskBundle->DistBorder;
+            GroundMask.DistBarrier = CachedMaskBundle->DistBarrier;
+            GroundMask.DistRoadCenter = CachedMaskBundle->DistRoadCenter;
+            GroundMask.DistGravel = CachedMaskBundle->DistGravel;
+            GroundMask.DistGrass = CachedMaskBundle->DistGrass;
+            GroundMask.bBuilt = true;
+            bLoadedGroundMaskFromCache = true;
+        }
+    }
+    if (!bLoadedGroundMaskFromCache)
+    {
+        GroundMask.Initialize();
+    }
     FVenueCollisionSink VenueCollision{TyreBarriers, TrackStructures, KnockablePropPhysMat, &KnockableProps};
     FVenueNaniteResult NaniteResult;
     if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision,&GroundMask,&NaniteResult))
@@ -309,16 +369,66 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     VenueGlass = NaniteResult.GlassComponent;
     bGuardrailsUsingNanite = NaniteResult.bLoadedGuardrails;
     bTyreBarriersUsingNanite = NaniteResult.bLoadedTyreWalls;
-    GroundMask.MarkRoad(Course);
+    if (!bLoadedGroundMaskFromCache)
+    {
+        GroundMask.MarkRoad(Course);
+    }
     FSceneryCollisionSink SceneryCollision{TyreStackCollision, KnockablePropPhysMat, &KnockableProps};
     FBatch TerrainCollision;
     Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask,
                 NaniteResult.bLoadedNearTerrain,&TerrainCollision);
-    GroundMaskTexture = GroundMask.CreateDistanceTexture(this);
-    GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
-        FVenueGroundMask::MinX, FVenueGroundMask::MinY, FVenueGroundMask::CellCm,
-        FVenueGroundMask::NX, FVenueGroundMask::NY, GroundMask.Flags,
-        FVenueGroundMask::FlagPaved, FVenueGroundMask::FlagGravel);
+    if (bLoadedGroundMaskFromCache && CachedMaskBundle.IsValid() && CachedMaskBundle->TexSize == 2048)
+    {
+        GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+            this, TEXT("T_SilverstoneGroundMask"), CachedMaskBundle->TexSize, CachedMaskBundle->TexPixels);
+        GroundSurfaceGrid = MakeShared<FGroundSurfaceGrid>(CachedMaskBundle->SurfaceGrid);
+        UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture (cache hit) %dx%d BGRA8"),
+            CachedMaskBundle->TexSize, CachedMaskBundle->TexSize);
+    }
+    else
+    {
+        TArray<FColor> MaskPixels;
+        GroundMask.BuildDistanceTexturePixels(MaskPixels);
+        GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+            this, TEXT("T_SilverstoneGroundMask"), 2048, MaskPixels);
+        if (GroundMaskTexture)
+        {
+            UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture built 2048x2048 BGRA8"));
+        }
+        GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
+            FVenueGroundMask::MinX, FVenueGroundMask::MinY, FVenueGroundMask::CellCm,
+            FVenueGroundMask::NX, FVenueGroundMask::NY, GroundMask.Flags,
+            FVenueGroundMask::FlagPaved, FVenueGroundMask::FlagGravel);
+
+        if (!TourTrackCache::IsCacheDisabled() && GroundMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveBundle =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            SaveBundle->MinX = FVenueGroundMask::MinX;
+            SaveBundle->MinY = FVenueGroundMask::MinY;
+            SaveBundle->MaxX = FVenueGroundMask::MaxX;
+            SaveBundle->MaxY = FVenueGroundMask::MaxY;
+            SaveBundle->NX = FVenueGroundMask::NX;
+            SaveBundle->NY = FVenueGroundMask::NY;
+            SaveBundle->Flags = GroundMask.Flags;
+            SaveBundle->DistNonGrass = GroundMask.DistNonGrass;
+            SaveBundle->DistBorder = GroundMask.DistBorder;
+            SaveBundle->DistBarrier = GroundMask.DistBarrier;
+            SaveBundle->DistRoadCenter = GroundMask.DistRoadCenter;
+            SaveBundle->DistGravel = GroundMask.DistGravel;
+            SaveBundle->DistGrass = GroundMask.DistGrass;
+            if (GroundSurfaceGrid.IsValid()) SaveBundle->SurfaceGrid = *GroundSurfaceGrid;
+            SaveBundle->TexSize = 2048;
+            SaveBundle->TexPixels = MoveTemp(MaskPixels);
+            TourTrackCache::StoreInMemoryGroundMaskBundle(
+                TourTrackRegistry::ETourCircuitId::SilverstoneGP, MaskHash, SaveBundle);
+            Async(EAsyncExecution::ThreadPool, [SaveBundle, MaskHash]()
+            {
+                TourTrackCache::SaveGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::SilverstoneGP, MaskHash, *SaveBundle);
+            });
+        }
+    }
     const FLinearColor MaskBounds = FVenueGroundMask::DistanceTextureBounds();
     auto BindGroundMask = [&](UMaterialInterface* BaseMat, UObject* Outer) -> UMaterialInterface*
     {
@@ -479,13 +589,119 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     FSpaGroundMask SpaMask;
     FSpaTerrainEvaluator TerrainEval;
     const bool bNeedVisualFallback = !(NaniteRes.bLoadedTerrain && NaniteRes.bLoadedNearTerrain);
-    BuildSpaGeometry(Survey, Geo, &SpaMask, &TerrainEval, bNeedVisualFallback);
+    const uint64 SpaMaskHash = TourTrackCache::ComputeSpaGroundMaskHash(Survey);
+    const uint64 SpaGeoHash = TourTrackCache::ComputeSpaGeometryBuilderHash(Survey);
+    bool bLoadedSpaFromCache = false;
+    TSharedPtr<const TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> CachedSpaMask;
 
-    GroundMaskTexture = SpaMask.CreateDistanceTexture(this);
-    GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
-        SpaMask.MinX, SpaMask.MinY, FSpaGroundMask::CellCm,
-        SpaMask.NX, SpaMask.NY, SpaMask.Flags,
-        FSpaGroundMask::FlagPaved, FSpaGroundMask::FlagGravel);
+    if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled())
+    {
+        CachedSpaMask = TourTrackCache::FindInMemoryGroundMaskBundle(
+            TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, SpaMaskHash);
+        if (!CachedSpaMask.IsValid())
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> DiskMask =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            if (TourTrackCache::LoadGroundMaskBundle(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, SpaMaskHash, *DiskMask))
+            {
+                TourTrackCache::StoreInMemoryGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, SpaMaskHash, DiskMask);
+                CachedSpaMask = DiskMask;
+            }
+        }
+        TourTrackCache::FCachedSpaGeometryBundle CachedGeo;
+        if (CachedSpaMask.IsValid()
+            && CachedSpaMask->TexSize == 2048
+            && TourTrackCache::LoadSpaGeometryBundle(SpaGeoHash, CachedGeo))
+        {
+            Geo.Road = MoveTemp(CachedGeo.Road);
+            Geo.Kerbs = MoveTemp(CachedGeo.Kerbs);
+            Geo.Trim = MoveTemp(CachedGeo.Trim);
+            Geo.RunoffAsphalt = MoveTemp(CachedGeo.RunoffAsphalt);
+            Geo.RunoffGravel = MoveTemp(CachedGeo.RunoffGravel);
+            Geo.Guardrails = MoveTemp(CachedGeo.Guardrails);
+            Geo.TyreBarriers = MoveTemp(CachedGeo.TyreBarriers);
+            Geo.TerrainCollision = MoveTemp(CachedGeo.TerrainCollision);
+
+            SpaMask.MinX = CachedSpaMask->MinX;
+            SpaMask.MinY = CachedSpaMask->MinY;
+            SpaMask.MaxX = CachedSpaMask->MaxX;
+            SpaMask.MaxY = CachedSpaMask->MaxY;
+            SpaMask.NX = CachedSpaMask->NX;
+            SpaMask.NY = CachedSpaMask->NY;
+            SpaMask.Flags = CachedSpaMask->Flags;
+            SpaMask.DistBorder = CachedSpaMask->DistBorder;
+            SpaMask.DistBarrier = CachedSpaMask->DistBarrier;
+            SpaMask.DistGravel = CachedSpaMask->DistGravel;
+            SpaMask.DistGrass = CachedSpaMask->DistGrass;
+            SpaMask.bBuilt = true;
+            TerrainEval.Initialize(Survey, &SpaMask);
+            GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+                this, TEXT("T_SpaGroundMask"), CachedSpaMask->TexSize, CachedSpaMask->TexPixels);
+            GroundSurfaceGrid = MakeShared<FGroundSurfaceGrid>(CachedSpaMask->SurfaceGrid);
+            bLoadedSpaFromCache = true;
+            UE_LOG(LogTemp, Display, TEXT("TOUR Spa geometry + GroundMask (cache hit) %dx%d BGRA8"),
+                CachedSpaMask->TexSize, CachedSpaMask->TexSize);
+        }
+    }
+
+    if (!bLoadedSpaFromCache)
+    {
+        BuildSpaGeometry(Survey, Geo, &SpaMask, &TerrainEval, bNeedVisualFallback);
+        TArray<FColor> SpaPixels;
+        SpaMask.BuildDistanceTexturePixels(SpaPixels);
+        GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+            this, TEXT("T_SpaGroundMask"), 2048, SpaPixels);
+        if (GroundMaskTexture)
+        {
+            UE_LOG(LogTemp, Display, TEXT("TOUR Spa GroundMask distance texture built 2048x2048 BGRA8 (grid=%dx%d)"),
+                SpaMask.NX, SpaMask.NY);
+        }
+        GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
+            SpaMask.MinX, SpaMask.MinY, FSpaGroundMask::CellCm,
+            SpaMask.NX, SpaMask.NY, SpaMask.Flags,
+            FSpaGroundMask::FlagPaved, FSpaGroundMask::FlagGravel);
+
+        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && SpaMask.bBuilt && SpaPixels.Num() == 2048 * 2048)
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            SaveMask->MinX = SpaMask.MinX;
+            SaveMask->MinY = SpaMask.MinY;
+            SaveMask->MaxX = SpaMask.MaxX;
+            SaveMask->MaxY = SpaMask.MaxY;
+            SaveMask->NX = SpaMask.NX;
+            SaveMask->NY = SpaMask.NY;
+            SaveMask->Flags = SpaMask.Flags;
+            SaveMask->DistBorder = SpaMask.DistBorder;
+            SaveMask->DistBarrier = SpaMask.DistBarrier;
+            SaveMask->DistGravel = SpaMask.DistGravel;
+            SaveMask->DistGrass = SpaMask.DistGrass;
+            if (GroundSurfaceGrid.IsValid()) SaveMask->SurfaceGrid = *GroundSurfaceGrid;
+            SaveMask->TexSize = 2048;
+            SaveMask->TexPixels = MoveTemp(SpaPixels);
+            TourTrackCache::StoreInMemoryGroundMaskBundle(
+                TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, SpaMaskHash, SaveMask);
+
+            TSharedRef<TourTrackCache::FCachedSpaGeometryBundle, ESPMode::ThreadSafe> SaveGeo =
+                MakeShared<TourTrackCache::FCachedSpaGeometryBundle, ESPMode::ThreadSafe>();
+            SaveGeo->Road = Geo.Road;
+            SaveGeo->Kerbs = Geo.Kerbs;
+            SaveGeo->Trim = Geo.Trim;
+            SaveGeo->RunoffAsphalt = Geo.RunoffAsphalt;
+            SaveGeo->RunoffGravel = Geo.RunoffGravel;
+            SaveGeo->Guardrails = Geo.Guardrails;
+            SaveGeo->TyreBarriers = Geo.TyreBarriers;
+            SaveGeo->TerrainCollision = Geo.TerrainCollision;
+
+            Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, SpaMaskHash, SpaGeoHash]()
+            {
+                TourTrackCache::SaveGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, SpaMaskHash, *SaveMask);
+                TourTrackCache::SaveSpaGeometryBundle(SpaGeoHash, *SaveGeo);
+            });
+        }
+    }
     const FLinearColor MaskBounds = SpaMask.DistanceTextureBounds();
     auto BindSpaGroundMask = [&](UMaterialInterface* BaseMat) -> UMaterialInterface*
     {

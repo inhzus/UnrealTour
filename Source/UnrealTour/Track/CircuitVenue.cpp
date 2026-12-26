@@ -2,6 +2,8 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
 #include "CircuitVerge.h"
+#include "TourTrackCache.h"
+#include "Async/Async.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
@@ -166,12 +168,6 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
 {
     if (NaniteResult) *NaniteResult = FVenueNaniteResult{};
 
-    TArray<uint8> Data;
-    if (!FFileHelper::LoadFileToArray(Data,*(FPaths::ProjectContentDir()/TEXT("Silverstone/Venue.bin")))) return false;
-    FMemoryReader Input(Data);
-    int32 Version=0,Count=0;
-    Input << Version << Count;
-    if (Version!=2025 || Count<41 || Count>128) return false;
     auto* Opaque=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
     auto* Wire=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
     if (!Opaque || !Wire) return false;
@@ -269,6 +265,162 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     FBatch StructureCollision;
     int32 StructureCollisionTris=0, KnockableBoards=0;
 
+    // Defer Chaos collision cooks on Armco (4 sections) and TyreBarriers (2 sections) so
+    // each component cooks ONCE instead of quadratically (1+2+3+4 = 10x / 1+2 = 3x).
+    TArray<int32> HardWallSections;
+    TArray<int32> TyreWallSections;
+    FBatch LastHardWallBatch, LastTyreWallBatch;
+    int32 LastHardWallSection = INDEX_NONE, LastTyreWallSection = INDEX_NONE;
+    auto QueueWallPublish = [&](UProceduralMeshComponent* TargetMesh, bool bIsTyre, int32 SecIdx, FBatch&& WallBatch)
+    {
+        if (!TargetMesh) return;
+        if (bIsTyre)
+        {
+            if (LastTyreWallSection != INDEX_NONE)
+            {
+                LastTyreWallBatch.Publish(TargetMesh, false, LastTyreWallSection);
+                TyreWallSections.Add(LastTyreWallSection);
+            }
+            LastTyreWallBatch = MoveTemp(WallBatch);
+            LastTyreWallSection = SecIdx;
+        }
+        else
+        {
+            if (LastHardWallSection != INDEX_NONE)
+            {
+                LastHardWallBatch.Publish(TargetMesh, false, LastHardWallSection);
+                HardWallSections.Add(LastHardWallSection);
+            }
+            LastHardWallBatch = MoveTemp(WallBatch);
+            LastHardWallSection = SecIdx;
+        }
+    };
+    auto FlushWallCollisionCooks = [&]()
+    {
+        if (Walls && LastHardWallSection != INDEX_NONE)
+        {
+            for (int32 Sec : HardWallSections)
+            {
+                if (FProcMeshSection* Part = Walls->GetProcMeshSection(Sec))
+                    Part->bEnableCollision = true;
+            }
+            LastHardWallBatch.Publish(Walls, true, LastHardWallSection);
+        }
+        if (CollisionSink && CollisionSink->TyreWalls && LastTyreWallSection != INDEX_NONE)
+        {
+            for (int32 Sec : TyreWallSections)
+            {
+                if (FProcMeshSection* Part = CollisionSink->TyreWalls->GetProcMeshSection(Sec))
+                    Part->bEnableCollision = true;
+            }
+            LastTyreWallBatch.Publish(CollisionSink->TyreWalls, true, LastTyreWallSection);
+        }
+    };
+
+    const bool bFullNaniteRuntime = (Structures != nullptr)
+        && bUseNaniteStructures && bUseNaniteGuardrails && bUseNaniteTyreWalls && bUseNaniteGlass;
+    const bool bNeedGroundMaskMarking = (GroundMask != nullptr && !GroundMask->bBuilt);
+    const uint64 VenueCacheHash = bFullNaniteRuntime ? TourTrackCache::ComputeSilverstoneVenueBuilderHash() : 0ull;
+    bool bLoadedFromVenueCache = false;
+
+    if (bFullNaniteRuntime && !bNeedGroundMaskMarking && !TourTrackCache::IsCacheDisabled())
+    {
+        TourTrackCache::FCachedSilverstoneVenueData CachedVenue;
+        if (TourTrackCache::LoadSilverstoneVenueCache(VenueCacheHash, CachedVenue))
+        {
+            bLoadedFromVenueCache = true;
+            for (const TourTrackCache::FCachedVenueNaniteMat& M : CachedVenue.NaniteLayerMats)
+            {
+                const FString Path = FString::Printf(TEXT("/Game/Track/Silverstone/T_SS_%d.T_SS_%d"), M.Id, M.Id);
+                if (auto* Texture = LoadObject<UTexture2D>(nullptr, *Path))
+                {
+                    NaniteLayerMaterials.Add(M.Id, CreateLayerMat(M.Id, M.Style, Texture, Structures));
+                }
+            }
+            for (TourTrackCache::FCachedVenueLayer& L : CachedVenue.Layers)
+            {
+                const FString Path = FString::Printf(TEXT("/Game/Track/Silverstone/T_SS_%d.T_SS_%d"), L.Id, L.Id);
+                auto* Texture = LoadObject<UTexture2D>(nullptr, *Path);
+                if (!Texture) { bLoadedFromVenueCache = false; break; }
+                if (L.Role == 3u) // KnockableBoard
+                {
+                    if (Scene && CollisionSink && CollisionSink->KnockableProps)
+                    {
+                        auto* Mat = CreateLayerMat(L.Id, L.Style, Texture, Scene->GetOwner());
+                        KnockableBoards += TourTrackCollision::SpawnKnockableMeshProps(
+                            Scene->GetOwner(), Scene->GetAttachParent(), L.Batch, Mat,
+                            CollisionSink->KnockablePhysMat, 4.5f, *CollisionSink->KnockableProps);
+                    }
+                }
+                else if (L.Role == 2u) // TyreWall
+                {
+                    if (CollisionSink && CollisionSink->TyreWalls)
+                    {
+                        const int32 Sec = TyreSolid++;
+                        ++Solid;
+                        QueueWallPublish(CollisionSink->TyreWalls, true, Sec, MoveTemp(L.Batch));
+                    }
+                    else if (Walls)
+                    {
+                        const int32 Sec = HardSolid++;
+                        ++Solid;
+                        QueueWallPublish(Walls, false, Sec, MoveTemp(L.Batch));
+                    }
+                }
+                else if (L.Role == 1u) // HardWall
+                {
+                    if (Walls)
+                    {
+                        const int32 Sec = HardSolid++;
+                        ++Solid;
+                        QueueWallPublish(Walls, false, Sec, MoveTemp(L.Batch));
+                    }
+                }
+                else // Ground
+                {
+                    if (Scene)
+                    {
+                        const int32 Sec = Decor++;
+                        L.Batch.Publish(Scene, false, Sec);
+                        if (GroundSections) GroundSections->Add(Sec);
+                        auto* Mat = CreateLayerMat(L.Id, L.Style, Texture, Scene);
+                        Scene->SetMaterial(Sec, Mat);
+                    }
+                }
+            }
+            if (bLoadedFromVenueCache)
+            {
+                StructureCollision = MoveTemp(CachedVenue.StructureCollision);
+                StructureCollisionTris = CachedVenue.StructureCollisionTris;
+                TreeSites = MoveTemp(CachedVenue.TreeSites);
+                FlushWallCollisionCooks();
+                UE_LOG(LogTemp, Display, TEXT("TOUR venue collision cache hit (layers=%d trees=%d structTris=%d)"),
+                    CachedVenue.Layers.Num(), TreeSites.Num(), StructureCollisionTris);
+            }
+            else
+            {
+                NaniteLayerMaterials.Reset();
+                Solid = HardSolid = TyreSolid = 0;
+                Decor = 8;
+                HardWallSections.Reset();
+                TyreWallSections.Reset();
+                LastHardWallBatch = {};
+                LastTyreWallBatch = {};
+                LastHardWallSection = LastTyreWallSection = INDEX_NONE;
+                StructureCollision = {};
+                StructureCollisionTris = 0;
+                KnockableBoards = 0;
+                TreeSites.Reset();
+            }
+        }
+    }
+
+    TSharedPtr<TourTrackCache::FCachedSilverstoneVenueData, ESPMode::ThreadSafe> VenueCacheRecord;
+    if (bFullNaniteRuntime && !bLoadedFromVenueCache && !TourTrackCache::IsCacheDisabled())
+    {
+        VenueCacheRecord = MakeShared<TourTrackCache::FCachedSilverstoneVenueData, ESPMode::ThreadSafe>();
+    }
+
     // Procedural fallback tiling (only populated if offline-cooked Nanite assets are absent).
     constexpr double TileSizeCm = 60000.0;
     TMap<FIntPoint, UProceduralMeshComponent*> VenueTiles;
@@ -291,7 +443,20 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         return Comp;
     };
 
-    for (int32 Layer=0; Layer<Count; ++Layer)
+    TArray<uint8> Data;
+    int32 Version = 0, Count = 0;
+    if (!bLoadedFromVenueCache)
+    {
+        if (!FFileHelper::LoadFileToArray(Data, *(FPaths::ProjectContentDir() / TEXT("Silverstone/Venue.bin")))) return false;
+    }
+    FMemoryReader Input(Data);
+    if (!bLoadedFromVenueCache)
+    {
+        Input << Version << Count;
+        if (Version != 2025 || Count < 41 || Count > 128) return false;
+    }
+
+    for (int32 Layer=0; !bLoadedFromVenueCache && Layer<Count; ++Layer)
     {
         int32 Id=0,N=0,M=0,Style=0;
         Input << Id << N << M << Style;
@@ -354,7 +519,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             Batch.Indices[I]+=Start;
         }
         if (bGlass) continue;
-        if (GroundMask) GroundMask->MarkVenueLayer(Id, Batch);
+        if (GroundMask && !GroundMask->bBuilt) GroundMask->MarkVenueLayer(Id, Batch);
         // Exactly the flat driving surfaces in BuildSilverstoneVenue.py (sand,
         // kerbs, pit lane, paved runoff and sand borders). No walls or props.
         const bool bGround=Role==TourTrackCollision::EVenueLayerRole::Ground;
@@ -366,6 +531,12 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         if (Role==TourTrackCollision::EVenueLayerRole::KnockableBoard &&
             Scene && CollisionSink && CollisionSink->KnockableProps)
         {
+            if (VenueCacheRecord)
+            {
+                TourTrackCache::FCachedVenueLayer Rec;
+                Rec.Id = Id; Rec.Style = Style; Rec.Role = 3u; Rec.Batch = Batch;
+                VenueCacheRecord->Layers.Add(MoveTemp(Rec));
+            }
             auto* Mat = CreateLayerMat(Id, Style, Texture, Scene->GetOwner());
             KnockableBoards+=TourTrackCollision::SpawnKnockableMeshProps(
                 Scene->GetOwner(),Scene->GetAttachParent(),Batch,Mat,
@@ -379,6 +550,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             if (bUseNaniteStructures)
             {
                 NaniteLayerMaterials.Add(Id, Mat);
+                if (VenueCacheRecord) VenueCacheRecord->NaniteLayerMats.Add({Id, Style});
             }
             else
             {
@@ -429,10 +601,12 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             // keeping HardWalls on Armco (section 0 stays L0 for TourGroundCheck).
             UProceduralMeshComponent* Mesh=nullptr;
             int32 Section=0;
+            bool bIsTyreMesh = false;
             if (bTyreWall && CollisionSink && CollisionSink->TyreWalls)
             {
                 Mesh=CollisionSink->TyreWalls;
                 Section=TyreSolid++;
+                bIsTyreMesh = true;
                 ++Solid;
             }
             else if (bWall)
@@ -450,14 +624,32 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             if (Structures && ((bHardWall && bUseNaniteGuardrails) || (bTyreWall && bUseNaniteTyreWalls)))
             {
                 NaniteLayerMaterials.Add(Id, CreateLayerMat(Id, Style, Texture, Structures));
+                if (VenueCacheRecord) VenueCacheRecord->NaniteLayerMats.Add({Id, Style});
+            }
+
+            if (VenueCacheRecord)
+            {
+                TourTrackCache::FCachedVenueLayer Rec;
+                Rec.Id = Id;
+                Rec.Style = Style;
+                Rec.Role = bTyreWall ? 2u : (bHardWall ? 1u : 0u);
+                Rec.Batch = Batch;
+                VenueCacheRecord->Layers.Add(MoveTemp(Rec));
             }
 
             if (Mesh)
             {
-                Batch.Publish(Mesh,bWall,Section);
-                if (bGround && GroundSections) GroundSections->Add(Section);
                 const bool bCollisionOnlyWall =
                     (bHardWall && bUseNaniteGuardrails) || (bTyreWall && bUseNaniteTyreWalls);
+                if (bWall)
+                {
+                    QueueWallPublish(Mesh, bIsTyreMesh, Section, MoveTemp(Batch));
+                }
+                else
+                {
+                    Batch.Publish(Mesh, false, Section);
+                }
+                if (bGround && GroundSections) GroundSections->Add(Section);
                 if (!bCollisionOnlyWall)
                 {
                     auto* Mat = CreateLayerMat(Id, Style, Texture, Mesh);
@@ -470,6 +662,10 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         {
             StructureCollisionTris+=TourTrackCollision::AppendStructureCollision(StructureCollision,Id,Batch);
         }
+    }
+    if (!bLoadedFromVenueCache)
+    {
+        FlushWallCollisionCooks();
     }
 
     // Spawn offline-cooked Nanite StaticMesh components for VenueStructures,
@@ -588,15 +784,29 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
         UE_LOG(LogTemp,Display,TEXT("TOUR venue structure collision tris=%d knockableBoards=%d"),
                StructureCollisionTris,KnockableBoards);
     }
-    int32 Trees=0;
-    Input << Trees;
-    if (Trees<1 || Trees>10000 || Input.TotalSize()-Input.Tell()!=8LL*Trees) return false;
-    for (int32 I=0; I<Trees; ++I)
+    if (!bLoadedFromVenueCache)
     {
-        float X=0,Y=0;
-        Input << X << Y;
-        TreeSites.Emplace(X,Y,-10.);
+        int32 Trees=0;
+        Input << Trees;
+        if (Trees<1 || Trees>10000 || Input.TotalSize()-Input.Tell()!=8LL*Trees) return false;
+        for (int32 I=0; I<Trees; ++I)
+        {
+            float X=0,Y=0;
+            Input << X << Y;
+            TreeSites.Emplace(X,Y,-10.);
+        }
+        if (VenueCacheRecord && !Input.IsError() && Solid == 6)
+        {
+            VenueCacheRecord->StructureCollision = StructureCollision;
+            VenueCacheRecord->StructureCollisionTris = StructureCollisionTris;
+            VenueCacheRecord->TreeSites = TreeSites;
+            Async(EAsyncExecution::ThreadPool, [VenueCacheRecord, VenueCacheHash]()
+            {
+                TourTrackCache::SaveSilverstoneVenueCache(VenueCacheHash, *VenueCacheRecord);
+            });
+        }
+        return !Input.IsError() && Solid==6;
     }
-    return !Input.IsError() && Solid==6;
+    return Solid==6;
 }
 }

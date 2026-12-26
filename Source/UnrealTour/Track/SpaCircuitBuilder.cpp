@@ -2,6 +2,8 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
 #include "TourTrack.h"
+#include "TourTrackCache.h"
+#include "Async/ParallelFor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
@@ -1373,11 +1375,15 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
             // (Tier 2 = within 56 m for 4 m Chaos collision; Tier 1 = 56..125 m).
             TArray<uint8> NearCellTier;
             NearCellTier.SetNumZeroed(CellX * CellY);
-            int32 MinCx = CellX, MaxCx = -1, MinCy = CellY, MaxCy = -1;
+            TArray<int32> RowMinCx, RowMaxCx;
+            RowMinCx.Init(CellX, CellY);
+            RowMaxCx.Init(-1, CellY);
 
-            for (int32 Cy = 0; Cy < CellY; ++Cy)
+            ParallelFor(CellY, [&](int32 Cy)
             {
                 const double Y = Grid.BoundsCm.Min.Y + (double(Cy) + 0.5) * Grid.CellCm;
+                int32 LocalMin = CellX, LocalMax = -1;
+                uint8* RowTier = NearCellTier.GetData() + Cy * CellX;
                 for (int32 Cx = 0; Cx < CellX; ++Cx)
                 {
                     const double X = Grid.BoundsCm.Min.X + (double(Cx) + 0.5) * Grid.CellCm;
@@ -1385,12 +1391,24 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                     ActiveEval.EvalZCm(X, Y, &AbsDistCm);
                     if (AbsDistCm <= FSpaTerrainEvaluator::NearCorridorCm)
                     {
-                        NearCellTier[Cy * CellX + Cx] = (AbsDistCm <= 5600.0) ? 2u : 1u;
-                        MinCx = FMath::Min(MinCx, Cx);
-                        MaxCx = FMath::Max(MaxCx, Cx);
-                        MinCy = FMath::Min(MinCy, Cy);
-                        MaxCy = FMath::Max(MaxCy, Cy);
+                        RowTier[Cx] = (AbsDistCm <= 5600.0) ? 2u : 1u;
+                        LocalMin = FMath::Min(LocalMin, Cx);
+                        LocalMax = FMath::Max(LocalMax, Cx);
                     }
+                }
+                RowMinCx[Cy] = LocalMin;
+                RowMaxCx[Cy] = LocalMax;
+            });
+
+            int32 MinCx = CellX, MaxCx = -1, MinCy = CellY, MaxCy = -1;
+            for (int32 Cy = 0; Cy < CellY; ++Cy)
+            {
+                if (RowMaxCx[Cy] >= 0)
+                {
+                    MinCx = FMath::Min(MinCx, RowMinCx[Cy]);
+                    MaxCx = FMath::Max(MaxCx, RowMaxCx[Cy]);
+                    MinCy = FMath::Min(MinCy, Cy);
+                    MaxCy = FMath::Max(MaxCy, Cy);
                 }
             }
 
@@ -1414,7 +1432,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 CoarseZ.SetNumUninitialized(NX * NY);
                 TArray<FColor> CoarseCols;
                 CoarseCols.SetNumUninitialized(NX * NY);
-                for (int32 Iy = 0; Iy < NY; ++Iy)
+                ParallelFor(NY, [&](int32 Iy)
                 {
                     const double Y = Grid.BoundsCm.Min.Y + double(Iy) * Grid.CellCm;
                     for (int32 Ix = 0; Ix < NX; ++Ix)
@@ -1425,7 +1443,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                         CoarseZ[Iy * NX + Ix] = Z;
                         CoarseCols[Iy * NX + Ix] = MakeTerrainColor(Z, FMath::Min(AbsDistCm * 0.01, 140.0));
                     }
-                }
+                });
 
                 // Emit 8 m FarTerrain omitting every cell owned by 2.67 m NearTerrain (ZERO overlap!)
                 Out.Terrain.Points.Reserve(NX * NY);
@@ -1509,7 +1527,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                     TArray<int32> FineVertIdx;
                     FineVertIdx.Init(INDEX_NONE, FineW * FineH);
 
-                    for (int32 Fy = 0; Fy < FineH; ++Fy)
+                    ParallelFor(FineH, [&](int32 Fy)
                     {
                         const double Y = FineMinY + double(Fy) * FineStep;
                         for (int32 Fx = 0; Fx < FineW; ++Fx)
@@ -1524,7 +1542,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                             FineSmoothMask[K] = (ClearWallM > 2.6 && AbsDistCm < 11200.0) ? 1u : 0u;
                             FineCols[K] = MakeTerrainColor(Z, FMath::Min(AbsDistCm * 0.01, 140.0));
                         }
-                    }
+                    });
 
                     // 2 passes of gentle 3x3 binomial smoothing strictly on interior open-grass sculpted
                     // vertices (ClearWallM > 2.6 m) so 45-deg diagonal rock-cut slopes & terraced banks
@@ -1657,17 +1675,9 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 const int32 Step = 2;
                 const int32 GX = (NX - 1) / Step + 1;
                 const int32 GY = (NY - 1) / Step + 1;
-                TArray<int32> FarIdx;
-                FarIdx.SetNumUninitialized(GX * GY);
-
-                Out.TerrainCollision.Points.Reserve(GX * GY + 24000);
-                Out.TerrainCollision.Normals.Reserve(GX * GY + 24000);
-                Out.TerrainCollision.Tangents.Reserve(GX * GY + 24000);
-                Out.TerrainCollision.UVs.Reserve(GX * GY + 24000);
-                Out.TerrainCollision.UV1.Reserve(GX * GY + 24000);
-                Out.TerrainCollision.Colors.Reserve(GX * GY + 24000);
-
-                for (int32 Jy = 0; Jy < GY; ++Jy)
+                TArray<double> FarZ;
+                FarZ.SetNumUninitialized(GX * GY);
+                ParallelFor(GY, [&](int32 Jy)
                 {
                     const int32 Sy = FMath::Min(Jy * Step, NY - 1);
                     const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
@@ -1675,16 +1685,19 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                     {
                         const int32 Sx = FMath::Min(Jx * Step, NX - 1);
                         const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
-                        const double Z = ActiveEval.EvalZCm(X, Y);
-                        const int32 VIdx = Out.TerrainCollision.Points.Emplace(X, Y, Z);
-                        Out.TerrainCollision.Normals.Add(FVector::UpVector);
-                        Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
-                        Out.TerrainCollision.UVs.Emplace(X * 0.001, Y * 0.001);
-                        Out.TerrainCollision.UV1.Emplace(0.0, 0.0);
-                        Out.TerrainCollision.Colors.Add(FColor::White);
-                        FarIdx[Jy * GX + Jx] = VIdx;
+                        FarZ[Jy * GX + Jx] = ActiveEval.EvalZCm(X, Y);
                     }
-                }
+                });
+
+                struct FHighResCell
+                {
+                    int32 Jx = 0;
+                    int32 Jy = 0;
+                    double X0 = 0.0, Y0 = 0.0, X1 = 0.0, Y1 = 0.0;
+                    double SubZ[25]; // (CSub+1)*(CSub+1) = 5x5
+                };
+                TArray<FHighResCell> HighResCells;
+                HighResCells.Reserve(2048);
                 for (int32 Jy = 0; Jy < GY - 1; ++Jy)
                 {
                     const int32 Cy0 = FMath::Min(Jy * Step, CellY - 1);
@@ -1696,6 +1709,70 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                         const bool bHighRes =
                             (NearCellTier[Cy0 * CellX + Cx0] == 2u) || (NearCellTier[Cy0 * CellX + Cx1] == 2u) ||
                             (NearCellTier[Cy1 * CellX + Cx0] == 2u) || (NearCellTier[Cy1 * CellX + Cx1] == 2u);
+                        if (bHighRes)
+                        {
+                            FHighResCell& C = HighResCells.AddDefaulted_GetRef();
+                            C.Jx = Jx;
+                            C.Jy = Jy;
+                            C.X0 = Grid.BoundsCm.Min.X + double(Cx0) * Grid.CellCm;
+                            C.Y0 = Grid.BoundsCm.Min.Y + double(Cy0) * Grid.CellCm;
+                            C.X1 = Grid.BoundsCm.Min.X + double(FMath::Min(Cx0 + Step, NX - 1)) * Grid.CellCm;
+                            C.Y1 = Grid.BoundsCm.Min.Y + double(FMath::Min(Cy0 + Step, NY - 1)) * Grid.CellCm;
+                        }
+                    }
+                }
+                ParallelFor(HighResCells.Num(), [&](int32 Idx)
+                {
+                    FHighResCell& C = HighResCells[Idx];
+                    constexpr int32 CSub = 4;
+                    for (int32 Sy = 0; Sy <= CSub; ++Sy)
+                    {
+                        const double Py = FMath::Lerp(C.Y0, C.Y1, double(Sy) / double(CSub));
+                        for (int32 Sx = 0; Sx <= CSub; ++Sx)
+                        {
+                            const double Px = FMath::Lerp(C.X0, C.X1, double(Sx) / double(CSub));
+                            C.SubZ[Sy * (CSub + 1) + Sx] = ActiveEval.EvalZCm(Px, Py);
+                        }
+                    }
+                });
+
+                TArray<int32> FarIdx;
+                FarIdx.SetNumUninitialized(GX * GY);
+
+                const int32 EstPts = GX * GY + HighResCells.Num() * 25;
+                Out.TerrainCollision.Points.Reserve(EstPts);
+                Out.TerrainCollision.Normals.Reserve(EstPts);
+                Out.TerrainCollision.Tangents.Reserve(EstPts);
+                Out.TerrainCollision.UVs.Reserve(EstPts);
+                Out.TerrainCollision.UV1.Reserve(EstPts);
+                Out.TerrainCollision.Colors.Reserve(EstPts);
+
+                for (int32 Jy = 0; Jy < GY; ++Jy)
+                {
+                    const int32 Sy = FMath::Min(Jy * Step, NY - 1);
+                    const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
+                    for (int32 Jx = 0; Jx < GX; ++Jx)
+                    {
+                        const int32 Sx = FMath::Min(Jx * Step, NX - 1);
+                        const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
+                        const double Z = FarZ[Jy * GX + Jx];
+                        const int32 VIdx = Out.TerrainCollision.Points.Emplace(X, Y, Z);
+                        Out.TerrainCollision.Normals.Add(FVector::UpVector);
+                        Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
+                        Out.TerrainCollision.UVs.Emplace(X * 0.001, Y * 0.001);
+                        Out.TerrainCollision.UV1.Emplace(0.0, 0.0);
+                        Out.TerrainCollision.Colors.Add(FColor::White);
+                        FarIdx[Jy * GX + Jx] = VIdx;
+                    }
+                }
+                int32 HighResCursor = 0;
+                for (int32 Jy = 0; Jy < GY - 1; ++Jy)
+                {
+                    for (int32 Jx = 0; Jx < GX - 1; ++Jx)
+                    {
+                        const bool bHighRes = (HighResCursor < HighResCells.Num())
+                            && (HighResCells[HighResCursor].Jx == Jx)
+                            && (HighResCells[HighResCursor].Jy == Jy);
                         if (!bHighRes)
                         {
                             const int32 I00 = FarIdx[Jy * GX + Jx];
@@ -1706,21 +1783,17 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                         }
                         else
                         {
-                            // 4x4 subdivision of 16 m cell -> 4.0 m exact Chaos drainage swales & embankments
+                            const FHighResCell& C = HighResCells[HighResCursor++];
                             constexpr int32 CSub = 4;
-                            const double X0 = Grid.BoundsCm.Min.X + double(Cx0) * Grid.CellCm;
-                            const double Y0 = Grid.BoundsCm.Min.Y + double(Cy0) * Grid.CellCm;
-                            const double X1 = Grid.BoundsCm.Min.X + double(FMath::Min(Cx0 + Step, NX - 1)) * Grid.CellCm;
-                            const double Y1 = Grid.BoundsCm.Min.Y + double(FMath::Min(Cy0 + Step, NY - 1)) * Grid.CellCm;
                             const int32 Base = Out.TerrainCollision.Points.Num();
                             const int32 Stride = CSub + 1;
                             for (int32 Sy = 0; Sy <= CSub; ++Sy)
                             {
-                                const double Py = FMath::Lerp(Y0, Y1, double(Sy) / double(CSub));
+                                const double Py = FMath::Lerp(C.Y0, C.Y1, double(Sy) / double(CSub));
                                 for (int32 Sx = 0; Sx <= CSub; ++Sx)
                                 {
-                                    const double Px = FMath::Lerp(X0, X1, double(Sx) / double(CSub));
-                                    const double Pz = ActiveEval.EvalZCm(Px, Py);
+                                    const double Px = FMath::Lerp(C.X0, C.X1, double(Sx) / double(CSub));
+                                    const double Pz = C.SubZ[Sy * Stride + Sx];
                                     Out.TerrainCollision.Points.Emplace(Px, Py, Pz);
                                     Out.TerrainCollision.Normals.Add(FVector::UpVector);
                                     Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
@@ -1735,9 +1808,9 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                                 {
                                     const int32 A = Base + Sy * Stride + Sx;
                                     const int32 B = A + 1;
-                                    const int32 C = A + Stride + 1;
+                                    const int32 CIdx = A + Stride + 1;
                                     const int32 D = A + Stride;
-                                    Out.TerrainCollision.Indices.Append({A, C, B, A, D, C});
+                                    Out.TerrainCollision.Indices.Append({A, CIdx, B, A, D, CIdx});
                                 }
                             }
                         }
@@ -1884,10 +1957,17 @@ void FSpaGroundMask::MarkBatch(const FBatch& Batch, uint8 Flag)
 void FSpaGroundMask::Finalize()
 {
     if (Flags.IsEmpty()) return;
-    ComputeSpaDistanceField(Flags, NX, NY, FlagPaved | FlagGravel | FlagRoad, false, DistBorder);
-    ComputeSpaDistanceField(Flags, NX, NY, FlagStructure, false, DistBarrier);
-    ComputeSpaDistanceField(Flags, NX, NY, FlagGravel, false, DistGravel);
-    ComputeSpaDistanceField(Flags, NX, NY, 0u, true, DistGrass);
+    ParallelFor(4, [this](int32 JobIdx)
+    {
+        switch (JobIdx)
+        {
+        case 0: ComputeSpaDistanceField(Flags, NX, NY, FlagPaved | FlagGravel | FlagRoad, false, DistBorder); break;
+        case 1: ComputeSpaDistanceField(Flags, NX, NY, FlagStructure, false, DistBarrier); break;
+        case 2: ComputeSpaDistanceField(Flags, NX, NY, FlagGravel, false, DistGravel); break;
+        case 3: ComputeSpaDistanceField(Flags, NX, NY, 0u, true, DistGrass); break;
+        default: break;
+        }
+    });
     bBuilt = true;
 }
 
@@ -1937,41 +2017,21 @@ FLinearColor FSpaGroundMask::DistanceTextureBounds() const
         float(1.0 / FMath::Max(1.0, MaxY - MinY)));
 }
 
-UTexture2D* FSpaGroundMask::CreateDistanceTexture(UObject* Outer) const
+void FSpaGroundMask::BuildDistanceTexturePixels(TArray<FColor>& OutPixels) const
 {
+    OutPixels.Reset();
     if (!bBuilt || DistBorder.IsEmpty() || DistBarrier.IsEmpty() ||
         DistGravel.IsEmpty() || DistGrass.IsEmpty())
     {
-        return nullptr;
+        return;
     }
 
     constexpr int32 Size = 2048;
-    UTexture2D* Tex = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8, TEXT("T_SpaGroundMask"));
-    if (!Tex) return nullptr;
-    if (Outer && Tex->GetOuter() != Outer)
-    {
-        Tex->Rename(nullptr, Outer, REN_DontCreateRedirectors | REN_NonTransactional);
-    }
-
-    Tex->SRGB = false;
-    Tex->CompressionSettings = TC_VectorDisplacementmap;
-    Tex->Filter = TF_Bilinear;
-    Tex->AddressX = TA_Clamp;
-    Tex->AddressY = TA_Clamp;
-    Tex->MipGenSettings = TMGS_NoMipmaps;
-    Tex->NeverStream = true;
-    Tex->LODGroup = TEXTUREGROUP_Pixels2D;
-
-    FTexturePlatformData* PlatformData = Tex->GetPlatformData();
-    if (!PlatformData || PlatformData->Mips.IsEmpty()) return nullptr;
-
-    FTexture2DMipMap& Mip = PlatformData->Mips[0];
-    FColor* Pixels = static_cast<FColor*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
-    if (!Pixels) return nullptr;
-
+    OutPixels.SetNumUninitialized(Size * Size);
+    FColor* Pixels = OutPixels.GetData();
     const double ScaleX = double(NX - 1) / double(Size);
     const double ScaleY = double(NY - 1) / double(Size);
-    for (int32 Ty = 0; Ty < Size; ++Ty)
+    ParallelFor(Size, [&](int32 Ty)
     {
         const double Gy = (double(Ty) + 0.5) * ScaleY;
         FColor* RowOut = Pixels + Ty * Size;
@@ -1988,11 +2048,23 @@ UTexture2D* FSpaGroundMask::CreateDistanceTexture(UObject* Outer) const
                 uint8(FMath::RoundToInt(GravelN  * 255.0f)),
                 uint8(FMath::RoundToInt(GrassN   * 255.0f)));
         }
+    });
+}
+
+UTexture2D* FSpaGroundMask::CreateDistanceTexture(UObject* Outer) const
+{
+    TArray<FColor> Pixels;
+    BuildDistanceTexturePixels(Pixels);
+    if (Pixels.IsEmpty())
+    {
+        return nullptr;
     }
-    Mip.BulkData.Unlock();
-    Tex->UpdateResource();
-    UE_LOG(LogTemp, Display, TEXT("TOUR Spa GroundMask distance texture built %dx%d BGRA8 (grid=%dx%d)"),
-           Size, Size, NX, NY);
+    UTexture2D* Tex = TourTrackCache::CreateGroundMaskTextureFromPixels(Outer, TEXT("T_SpaGroundMask"), 2048, Pixels);
+    if (Tex)
+    {
+        UE_LOG(LogTemp, Display, TEXT("TOUR Spa GroundMask distance texture built %dx%d BGRA8 (grid=%dx%d)"),
+               2048, 2048, NX, NY);
+    }
     return Tex;
 }
 

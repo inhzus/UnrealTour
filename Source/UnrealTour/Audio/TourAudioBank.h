@@ -178,6 +178,8 @@ struct FSampleBank
     int32 ExpectedCount = NumSampleIds;
 
     static TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Get();
+    static void StartAsyncPrewarm();
+    static bool IsPrewarmReady();
     bool IsComplete() const { return LoadedCount == ExpectedCount; }
 
     FORCEINLINE const FSample* GetSample(ESampleId Id) const

@@ -1,6 +1,10 @@
 #include "TourAudioBank.h"
+#include "Async/Async.h"
+#include "HAL/CriticalSection.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
+#include "Templates/Atomic.h"
 
 namespace TourAudio
 {
@@ -211,9 +215,86 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
 
 namespace TourSound
 {
+namespace
+{
+    FCriticalSection GSampleBankLock;
+    TSharedPtr<const FSampleBank, ESPMode::ThreadSafe> GSampleBankInstance;
+    TFuture<TSharedRef<const FSampleBank, ESPMode::ThreadSafe>> GSampleBankFuture;
+    TAtomic<bool> GSampleBankReady(false);
+    bool GSampleBankStarted = false;
+}
+
+void FSampleBank::StartAsyncPrewarm()
+{
+    if (GSampleBankReady.Load()) return;
+    FScopeLock Lock(&GSampleBankLock);
+    if (GSampleBankInstance.IsValid() || GSampleBankStarted) return;
+    GSampleBankStarted = true;
+    GSampleBankFuture = Async(EAsyncExecution::ThreadPool, []() -> TSharedRef<const FSampleBank, ESPMode::ThreadSafe>
+    {
+        TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Built = TourAudio::BuildSampleBank();
+        {
+            FScopeLock InnerLock(&GSampleBankLock);
+            GSampleBankInstance = Built;
+        }
+        GSampleBankReady.Store(true);
+        return Built;
+    });
+}
+
+bool FSampleBank::IsPrewarmReady()
+{
+    return GSampleBankReady.Load();
+}
+
 TSharedRef<const FSampleBank, ESPMode::ThreadSafe> FSampleBank::Get()
 {
-    static TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Instance = TourAudio::BuildSampleBank();
-    return Instance;
+    if (GSampleBankReady.Load())
+    {
+        FScopeLock Lock(&GSampleBankLock);
+        if (GSampleBankInstance.IsValid())
+        {
+            return GSampleBankInstance.ToSharedRef();
+        }
+    }
+
+    TFuture<TSharedRef<const FSampleBank, ESPMode::ThreadSafe>> LocalFuture;
+    {
+        FScopeLock Lock(&GSampleBankLock);
+        if (GSampleBankInstance.IsValid())
+        {
+            return GSampleBankInstance.ToSharedRef();
+        }
+        if (GSampleBankStarted && GSampleBankFuture.IsValid())
+        {
+            LocalFuture = MoveTemp(GSampleBankFuture);
+        }
+    }
+
+    if (LocalFuture.IsValid())
+    {
+        TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Built = LocalFuture.Get();
+        {
+            FScopeLock Lock(&GSampleBankLock);
+            if (!GSampleBankInstance.IsValid())
+            {
+                GSampleBankInstance = Built;
+            }
+            GSampleBankReady.Store(true);
+            return GSampleBankInstance.ToSharedRef();
+        }
+    }
+
+    TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Built = TourAudio::BuildSampleBank();
+    {
+        FScopeLock Lock(&GSampleBankLock);
+        if (!GSampleBankInstance.IsValid())
+        {
+            GSampleBankInstance = Built;
+        }
+        GSampleBankStarted = true;
+        GSampleBankReady.Store(true);
+        return GSampleBankInstance.ToSharedRef();
+    }
 }
 }

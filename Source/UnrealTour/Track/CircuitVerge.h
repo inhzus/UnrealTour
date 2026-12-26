@@ -46,6 +46,7 @@ struct FVenueGroundMask
 
     // Pack R=DistBorder/16m, G=DistBarrier/10m, B=DistGravel/12m, A=DistGrass/10m
     // into a 2048x2048 linear RGBA8 runtime distance-field texture for Height-Lerp shaders.
+    void BuildDistanceTexturePixels(TArray<FColor>& OutPixels) const;
     UTexture2D* CreateDistanceTexture(UObject* Outer) const;
     static FLinearColor DistanceTextureBounds();
 

@@ -7,7 +7,16 @@
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
 #include "Track/CircuitLayout.h"
+#include "Track/TourTrackCache.h"
 #include "Track/TourTrackRegistry.h"
+#include "Async/Async.h"
+#include "Async/ParallelFor.h"
+#include "HAL/CriticalSection.h"
+#include "Misc/ScopeLock.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Templates/Atomic.h"
+#include <type_traits>
 
 namespace TourDrive
 {
@@ -84,6 +93,352 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
     // Allow one 30 Hz throttle step of headroom at an explicit user cap.
     const double Headroom = Car.Drive(SpeedCapKph / 3.6) / FMath::Max(100., Car.Mass) / 30.;
     return FMath::Min(High, SpeedCapKph / 3.6 - Headroom);
+}
+
+// Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
+// Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
+// redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
+constexpr uint32 AiPlanCacheBuilderVer = 2u;
+
+struct FCachedDriverPlanData
+{
+    TourBrakePlanner::FRouteBrakePlan SharedPlan;
+    FRoute Line;
+    TArray<FVector2D> LinePointsM;
+    TArray<double> CenterHalfWidthsM;
+    TArray<double> Speed;
+    TArray<double> Curvature;
+    TArray<double> SignedCurvature;
+    TourAI::FTacticalCircuitGraph CircuitTopology;
+};
+
+FCriticalSection GAiPlanCacheLock;
+TMap<uint64, TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe>> GAiDriverPlanCache;
+TMap<uint64, TSharedRef<const TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe>> GAiSharedHighCache;
+TAtomic<int32> GAiCacheMemHits(0);
+TAtomic<int32> GAiCacheDiskHits(0);
+TAtomic<int32> GAiCacheBuilds(0);
+
+static_assert(std::is_trivially_copyable_v<TourBrakePlanner::FRouteSample>, "FRouteSample must be POD");
+static_assert(std::is_trivially_copyable_v<TourBrakePlanner::FBendWindow>, "FBendWindow must be POD");
+static_assert(std::is_trivially_copyable_v<TourBrakePlanner::FBrakeEnvelope>, "FBrakeEnvelope must be POD");
+static_assert(std::is_trivially_copyable_v<TourBrakePlanner::FSpeedProfileConfig>, "FSpeedProfileConfig must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FTacticalCornerNode>, "FTacticalCornerNode must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FTacticalStraightNode>, "FTacticalStraightNode must be POD");
+
+uint64 HashVehicleEnvelope64(const FVehicleEnvelope& V, uint64 Seed)
+{
+    uint64 H = Seed;
+    auto Add = [&](const auto& Field)
+    {
+        H = TourTrackCache::HashBytes64(&Field, sizeof(Field), H);
+    };
+    Add(V.Mass); Add(V.DriveForce); Add(V.Power); Add(V.BrakeForce);
+    Add(V.Rolling); Add(V.Drag); Add(V.Damping);
+    Add(V.HalfWidth); Add(V.Grip); Add(V.DrivenGripFraction); Add(V.DriveGrip); Add(V.RedlineMps);
+    Add(V.BaseClA); Add(V.BaseCdA); Add(V.BrakeDeltaClA); Add(V.BrakeDeltaCdA);
+    Add(V.FullBrakeDeltaClA); Add(V.FullBrakeDeltaCdA);
+    Add(V.LoadRefN); Add(V.FrontLoadRefN); Add(V.RearLoadRefN); Add(V.LoadSlope); Add(V.LoadClampMin); Add(V.LoadClampMax);
+    Add(V.Crr); Add(V.CgHeightM); Add(V.WheelbaseM); Add(V.WheelRadiusM);
+    Add(V.StaticFrontShare); Add(V.FrontAeroBalance);
+    Add(V.BrakeTorqueFrontNm); Add(V.BrakeTorqueRearNm);
+    const uint8 Flags = (V.bUltra ? 1u : 0u) | (V.bGT3 ? 2u : 0u);
+    Add(Flags);
+    Add(V.AvailableDCWatts);
+    return H;
+}
+
+uint64 HashRouteInputs64(const FRoute& Road,
+    const TArray<FVector2D>& CenterPointsM,
+    const TArray<double>& CenterStationsM,
+    const TArray<double>& HalfWidthsM,
+    const TArray<double>& LeftKerb,
+    const TArray<double>& RightKerb)
+{
+    uint64 H = TourTrackCache::HashBytes64(&AiPlanCacheBuilderVer, sizeof(AiPlanCacheBuilderVer));
+    const int32 N = CenterPointsM.Num();
+    H = TourTrackCache::HashBytes64(&N, sizeof(N), H);
+    H = TourTrackCache::HashBytes64(&Road.Length, sizeof(Road.Length), H);
+    H = TourTrackCache::HashBytes64(&Road.HalfWidth, sizeof(Road.HalfWidth), H);
+    const bool bUse3D = Road.HasNonZeroElevation();
+    const uint8 Flag3D = bUse3D ? 1u : 0u;
+    H = TourTrackCache::HashBytes64(&Flag3D, sizeof(Flag3D), H);
+    const double SurveyBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
+        ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
+    H = TourTrackCache::HashBytes64(&SurveyBrakeScale, sizeof(SurveyBrakeScale), H);
+    if (!CenterPointsM.IsEmpty())
+        H = TourTrackCache::HashBytes64(CenterPointsM.GetData(), int64(CenterPointsM.Num()) * sizeof(FVector2D), H);
+    if (!CenterStationsM.IsEmpty())
+        H = TourTrackCache::HashBytes64(CenterStationsM.GetData(), int64(CenterStationsM.Num()) * sizeof(double), H);
+    if (!HalfWidthsM.IsEmpty())
+        H = TourTrackCache::HashBytes64(HalfWidthsM.GetData(), int64(HalfWidthsM.Num()) * sizeof(double), H);
+    if (!LeftKerb.IsEmpty())
+        H = TourTrackCache::HashBytes64(LeftKerb.GetData(), int64(LeftKerb.Num()) * sizeof(double), H);
+    if (!RightKerb.IsEmpty())
+        H = TourTrackCache::HashBytes64(RightKerb.GetData(), int64(RightKerb.Num()) * sizeof(double), H);
+    if (bUse3D)
+    {
+        if (!Road.Grades.IsEmpty())
+            H = TourTrackCache::HashBytes64(Road.Grades.GetData(), int64(Road.Grades.Num()) * sizeof(double), H);
+        if (!Road.VerticalCurvInvM.IsEmpty())
+            H = TourTrackCache::HashBytes64(Road.VerticalCurvInvM.GetData(), int64(Road.VerticalCurvInvM.Num()) * sizeof(double), H);
+    }
+    return H;
+}
+
+uint64 ComputeDriverPlanKey(uint64 RouteHash, const FVehicleEnvelope& Car, double CapKph,
+    EAIDifficulty Diff, EAIPersonality Pers, bool bSharedHigh)
+{
+    uint64 H = HashVehicleEnvelope64(Car, RouteHash);
+    H = TourTrackCache::HashBytes64(&CapKph, sizeof(CapKph), H);
+    const uint8 ModeBytes[3] = {uint8(Diff), uint8(Pers), bSharedHigh ? 1u : 0u};
+    H = TourTrackCache::HashBytes64(ModeBytes, sizeof(ModeBytes), H);
+    return H;
+}
+
+void WriteRouteBrakePlan(FArchive& Ar, const TourBrakePlanner::FRouteBrakePlan& Plan)
+{
+    int32 N = Plan.Samples.Num();
+    int32 NumBends = Plan.Bends.Num();
+    double TotalLen = Plan.TotalLineLengthM;
+    double CenterLen = Plan.CenterlineLengthM;
+    TourBrakePlanner::FBrakeEnvelope Env = Plan.Envelope;
+    TourBrakePlanner::FSpeedProfileConfig Cfg = Plan.SpeedConfig;
+    Ar << N << NumBends << TotalLen << CenterLen;
+    Ar.Serialize(&Env, sizeof(Env));
+    Ar.Serialize(&Cfg, sizeof(Cfg));
+    if (N > 0)
+    {
+        Ar.Serialize(const_cast<TourBrakePlanner::FRouteSample*>(Plan.Samples.GetData()),
+            int64(N) * sizeof(TourBrakePlanner::FRouteSample));
+    }
+    if (NumBends > 0)
+    {
+        Ar.Serialize(const_cast<TourBrakePlanner::FBendWindow*>(Plan.Bends.GetData()),
+            int64(NumBends) * sizeof(TourBrakePlanner::FBendWindow));
+    }
+}
+
+bool ReadRouteBrakePlan(FArchive& Ar, TourBrakePlanner::FRouteBrakePlan& OutPlan)
+{
+    int32 N = 0, NumBends = 0;
+    Ar << N << NumBends << OutPlan.TotalLineLengthM << OutPlan.CenterlineLengthM;
+    if (Ar.IsError() || N < 0 || N > 100000 || NumBends < 0 || NumBends > 10000) return false;
+    const int64 NeedBytes = int64(sizeof(OutPlan.Envelope) + sizeof(OutPlan.SpeedConfig))
+        + int64(N) * int64(sizeof(TourBrakePlanner::FRouteSample))
+        + int64(NumBends) * int64(sizeof(TourBrakePlanner::FBendWindow));
+    if (Ar.TotalSize() - Ar.Tell() < NeedBytes)
+        return false;
+    Ar.Serialize(&OutPlan.Envelope, sizeof(OutPlan.Envelope));
+    Ar.Serialize(&OutPlan.SpeedConfig, sizeof(OutPlan.SpeedConfig));
+    OutPlan.Samples.SetNumUninitialized(N);
+    if (N > 0)
+    {
+        Ar.Serialize(OutPlan.Samples.GetData(), int64(N) * sizeof(TourBrakePlanner::FRouteSample));
+    }
+    OutPlan.Bends.SetNumUninitialized(NumBends);
+    if (NumBends > 0)
+    {
+        Ar.Serialize(OutPlan.Bends.GetData(), int64(NumBends) * sizeof(TourBrakePlanner::FBendWindow));
+    }
+    return !Ar.IsError();
+}
+
+bool SerializeDriverPlanData(const FCachedDriverPlanData& Data, TArray<uint8>& OutBytes)
+{
+    OutBytes.Reset();
+    OutBytes.Reserve(512 * 1024);
+    FMemoryWriter Ar(OutBytes);
+    WriteRouteBrakePlan(Ar, Data.SharedPlan);
+
+    int32 NumHW = Data.CenterHalfWidthsM.Num();
+    Ar << NumHW;
+    if (NumHW > 0)
+        Ar.Serialize(const_cast<double*>(Data.CenterHalfWidthsM.GetData()), int64(NumHW) * sizeof(double));
+
+    double TrackLen = Data.CircuitTopology.TrackLengthM;
+    int32 NumCorners = Data.CircuitTopology.Corners.Num();
+    int32 NumStraights = Data.CircuitTopology.Straights.Num();
+    Ar << TrackLen << NumCorners << NumStraights;
+    if (NumCorners > 0)
+        Ar.Serialize(const_cast<TourAI::FTacticalCornerNode*>(Data.CircuitTopology.Corners.GetData()),
+            int64(NumCorners) * sizeof(TourAI::FTacticalCornerNode));
+    if (NumStraights > 0)
+        Ar.Serialize(const_cast<TourAI::FTacticalStraightNode*>(Data.CircuitTopology.Straights.GetData()),
+            int64(NumStraights) * sizeof(TourAI::FTacticalStraightNode));
+    return !Ar.IsError();
+}
+
+bool DeserializeDriverPlanData(const TArray<uint8>& Bytes, double RoadHalfWidthCm, FCachedDriverPlanData& OutData)
+{
+    FMemoryReader Ar(Bytes);
+    if (!ReadRouteBrakePlan(Ar, OutData.SharedPlan)) return false;
+
+    int32 NumHW = 0;
+    Ar << NumHW;
+    if (Ar.IsError() || NumHW < 0 || NumHW > 100000 || Ar.TotalSize() - Ar.Tell() < int64(NumHW) * int64(sizeof(double)))
+        return false;
+    OutData.CenterHalfWidthsM.SetNumUninitialized(NumHW);
+    if (NumHW > 0)
+        Ar.Serialize(OutData.CenterHalfWidthsM.GetData(), int64(NumHW) * sizeof(double));
+
+    int32 NumCorners = 0, NumStraights = 0;
+    Ar << OutData.CircuitTopology.TrackLengthM << NumCorners << NumStraights;
+    if (Ar.IsError() || NumCorners < 0 || NumCorners > 1000 || NumStraights < 0 || NumStraights > 1000)
+        return false;
+    const int64 NeedBytes = int64(NumCorners) * int64(sizeof(TourAI::FTacticalCornerNode))
+        + int64(NumStraights) * int64(sizeof(TourAI::FTacticalStraightNode));
+    if (Ar.TotalSize() - Ar.Tell() < NeedBytes) return false;
+    OutData.CircuitTopology.Corners.SetNumUninitialized(NumCorners);
+    if (NumCorners > 0)
+        Ar.Serialize(OutData.CircuitTopology.Corners.GetData(), int64(NumCorners) * sizeof(TourAI::FTacticalCornerNode));
+    OutData.CircuitTopology.Straights.SetNumUninitialized(NumStraights);
+    if (NumStraights > 0)
+        Ar.Serialize(OutData.CircuitTopology.Straights.GetData(), int64(NumStraights) * sizeof(TourAI::FTacticalStraightNode));
+    if (Ar.IsError()) return false;
+
+    const int32 N = OutData.SharedPlan.Samples.Num();
+    if (N < 3) return false;
+    TArray<FVector> PointsCm;
+    PointsCm.Reserve(N);
+    OutData.LinePointsM.SetNumUninitialized(N);
+    OutData.Speed.SetNumUninitialized(N);
+    OutData.Curvature.SetNumUninitialized(N);
+    OutData.SignedCurvature.SetNumUninitialized(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        const auto& S = OutData.SharedPlan.Samples[I];
+        OutData.LinePointsM[I] = S.PointM;
+        PointsCm.Emplace(S.PointM * 100., 0.);
+        OutData.Curvature[I] = S.CurvatureInvM;
+        OutData.SignedCurvature[I] = S.SignedCurvatureInvM;
+        OutData.Speed[I] = S.TargetSpeedMps;
+    }
+    OutData.Line.Init(PointsCm, RoadHalfWidthCm);
+    return true;
+}
+
+TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDriverPlan(
+    const FRoute& Road,
+    const FVehicleEnvelope& Vehicle,
+    double CapKph,
+    EAIDifficulty InDifficulty,
+    EAIPersonality InPersonality,
+    const TArray<FVector2D>& CenterPointsM,
+    const TArray<double>& CenterStationsM,
+    const TArray<double>& HalfWidthsM,
+    const TArray<double>& LeftKerb,
+    const TArray<double>& RightKerb,
+    uint64 RouteHash)
+{
+    const uint64 PlanKey = ComputeDriverPlanKey(RouteHash, Vehicle, CapKph, InDifficulty, InPersonality, false);
+
+    {
+        FScopeLock Lock(&GAiPlanCacheLock);
+        if (const TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe>* Found = GAiDriverPlanCache.Find(PlanKey))
+        {
+            ++GAiCacheMemHits;
+            return *Found;
+        }
+    }
+
+    const bool bPersistToDisk = Road.Survey.IsValid() && CenterPointsM.Num() >= 500 && !TourTrackCache::IsCacheDisabled();
+    const FString CacheFile = bPersistToDisk
+        ? FString::Printf(TEXT("AiPlan_%016llx.tcache"), PlanKey)
+        : FString();
+
+    if (bPersistToDisk)
+    {
+        TArray<uint8> DiskBytes;
+        if (TourTrackCache::LoadCacheBlob(CacheFile, TourTrackCache::ECacheKind::AiPlan, PlanKey, DiskBytes))
+        {
+            TSharedRef<FCachedDriverPlanData, ESPMode::ThreadSafe> Loaded = MakeShared<FCachedDriverPlanData, ESPMode::ThreadSafe>();
+            if (DeserializeDriverPlanData(DiskBytes, Road.HalfWidth, *Loaded))
+            {
+                ++GAiCacheDiskHits;
+                FScopeLock Lock(&GAiPlanCacheLock);
+                GAiDriverPlanCache.Add(PlanKey, Loaded);
+                return Loaded;
+            }
+        }
+    }
+
+    FAIDifficultyProfile LocalProfile = FAIDifficultyProfile::ForDifficulty(InDifficulty).ApplyPersonality(InPersonality);
+    if (Vehicle.bGT3)
+    {
+        const double TrackBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
+            ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
+        LocalProfile.BrakeUse *= TrackBrakeScale;
+    }
+    else
+    {
+        LocalProfile.LateralUse *= 0.945;
+        LocalProfile.BrakeUse *= 0.940;
+        LocalProfile.DownforceUse *= 0.930;
+    }
+
+    const double MaxSpeedMps = SolveTopSpeedMps(Vehicle, CapKph);
+    const TourBrakePlanner::FBrakeEnvelope Env = Vehicle.BuildBrakeEnvelope();
+    const bool bUse3D = Road.HasNonZeroElevation();
+
+    TSharedRef<FCachedDriverPlanData, ESPMode::ThreadSafe> Built = MakeShared<FCachedDriverPlanData, ESPMode::ThreadSafe>();
+    Built->CenterHalfWidthsM = HalfWidthsM;
+    Built->SharedPlan = TourBrakePlanner::BuildRouteBrakePlan(
+        CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
+        Env, LocalProfile.ToLineConfig(Vehicle.HalfWidth), LocalProfile.ToSpeedConfig(0.),
+        [&Vehicle](double V) { return Vehicle.Drive(V); },
+        [&Vehicle](double V) { return Vehicle.Resistance(V); },
+        MaxSpeedMps,
+        bUse3D ? &Road.Grades : nullptr,
+        bUse3D ? &Road.VerticalCurvInvM : nullptr);
+
+    const int32 N = Built->SharedPlan.Samples.Num();
+    TArray<FVector> PointsCm;
+    PointsCm.Reserve(N);
+    Built->LinePointsM.SetNum(N);
+    Built->Speed.SetNum(N);
+    Built->Curvature.SetNum(N);
+    Built->SignedCurvature.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        Built->LinePointsM[I] = Built->SharedPlan.Samples[I].PointM;
+        PointsCm.Emplace(Built->LinePointsM[I] * 100., 0.);
+        Built->Curvature[I] = Built->SharedPlan.Samples[I].CurvatureInvM;
+        Built->SignedCurvature[I] = Built->SharedPlan.Samples[I].SignedCurvatureInvM;
+        Built->Speed[I] = Built->SharedPlan.Samples[I].TargetSpeedMps;
+    }
+    Built->Line.Init(PointsCm, Road.HalfWidth);
+
+    const double TopoTrackLenM = Built->SharedPlan.CenterlineLengthM > 1.0
+        ? Built->SharedPlan.CenterlineLengthM : (Road.Length * 0.01);
+    Built->CircuitTopology = TourAI::FTacticalCircuitGraph::Build(
+        Built->SharedPlan,
+        Built->CenterHalfWidthsM.IsEmpty() ? nullptr : Built->CenterHalfWidthsM.GetData(),
+        Built->CenterHalfWidthsM.Num(),
+        TopoTrackLenM,
+        Road.Survey.Get(),
+        Vehicle.HalfWidth * 2.0);
+
+    ++GAiCacheBuilds;
+    {
+        FScopeLock Lock(&GAiPlanCacheLock);
+        GAiDriverPlanCache.Add(PlanKey, Built);
+    }
+
+    if (bPersistToDisk && !CacheFile.IsEmpty())
+    {
+        TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> KeepAlive = Built;
+        Async(EAsyncExecution::ThreadPool, [KeepAlive, CacheFile, PlanKey]()
+        {
+            TArray<uint8> Bytes;
+            if (SerializeDriverPlanData(*KeepAlive, Bytes))
+            {
+                TourTrackCache::SaveCacheBlob(CacheFile, TourTrackCache::ECacheKind::AiPlan, PlanKey, Bytes);
+            }
+        });
+    }
+
+    return Built;
 }
 }
 
@@ -628,6 +983,41 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
     TArray<double> CenterStationsM, HalfWidthsM, LeftKerb, RightKerb;
     BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
 
+    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    const uint64 PlanKey = ComputeDriverPlanKey(RouteHash, Vehicle, CapKph, EAIDifficulty::High, EAIPersonality::Balanced, true);
+
+    {
+        FScopeLock Lock(&GAiPlanCacheLock);
+        if (const TSharedRef<const TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe>* Found = GAiSharedHighCache.Find(PlanKey))
+        {
+            ++GAiCacheMemHits;
+            return **Found;
+        }
+    }
+
+    const bool bPersistToDisk = Road.Survey.IsValid() && CenterPointsM.Num() >= 500 && !TourTrackCache::IsCacheDisabled();
+    const FString CacheFile = bPersistToDisk
+        ? FString::Printf(TEXT("AiHighPlan_%016llx.tcache"), PlanKey)
+        : FString();
+
+    if (bPersistToDisk)
+    {
+        TArray<uint8> DiskBytes;
+        if (TourTrackCache::LoadCacheBlob(CacheFile, TourTrackCache::ECacheKind::AiPlan, PlanKey, DiskBytes))
+        {
+            FMemoryReader Ar(DiskBytes);
+            TSharedRef<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe> Loaded =
+                MakeShared<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe>();
+            if (ReadRouteBrakePlan(Ar, *Loaded) && Loaded->IsValid())
+            {
+                ++GAiCacheDiskHits;
+                FScopeLock Lock(&GAiPlanCacheLock);
+                GAiSharedHighCache.Add(PlanKey, Loaded);
+                return *Loaded;
+            }
+        }
+    }
+
     const FAIDifficultyProfile HighProfile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High);
     const double MaxSpeedMps = SolveTopSpeedMps(Vehicle, CapKph);
     TourBrakePlanner::FBrakeEnvelope Env = Vehicle.BuildBrakeEnvelope();
@@ -643,14 +1033,16 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
     SpeedCfg.TrailBrakeExponent = TourBrakePlanner::BrakeCueCalibration::PlanTrailBrakeExponent;
 
     const bool bUse3D = Road.HasNonZeroElevation();
-    TourBrakePlanner::FRouteBrakePlan Plan = TourBrakePlanner::BuildRouteBrakePlan(
-        CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
-        Env, HighProfile.ToLineConfig(Vehicle.HalfWidth), SpeedCfg,
-        [&Vehicle](double V) { return Vehicle.Drive(V); },
-        [&Vehicle](double V) { return Vehicle.Resistance(V); },
-        MaxSpeedMps,
-        bUse3D ? &Road.Grades : nullptr,
-        bUse3D ? &Road.VerticalCurvInvM : nullptr);
+    TSharedRef<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe> Built =
+        MakeShared<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe>(
+            TourBrakePlanner::BuildRouteBrakePlan(
+                CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
+                Env, HighProfile.ToLineConfig(Vehicle.HalfWidth), SpeedCfg,
+                [&Vehicle](double V) { return Vehicle.Drive(V); },
+                [&Vehicle](double V) { return Vehicle.Resistance(V); },
+                MaxSpeedMps,
+                bUse3D ? &Road.Grades : nullptr,
+                bUse3D ? &Road.VerticalCurvInvM : nullptr));
 
     // Pillar 1 (Circuit-Agnostic Bends): store the active circuit's bend windows inside FRouteBrakePlan
     // once at plan build time (falling back to Silverstone only for legacy null-survey unit tests).
@@ -660,11 +1052,85 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
         ActiveSurvey = TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     if (ActiveSurvey.IsValid())
     {
-        Plan.Bends.Reserve(ActiveSurvey->Bends.Num());
+        Built->Bends.Reserve(ActiveSurvey->Bends.Num());
         for (const auto& Bend : ActiveSurvey->Bends)
-            Plan.Bends.Add({Bend.EntryCm * .01, Bend.ExitCm * .01, Bend.SignedAngleRad});
+            Built->Bends.Add({Bend.EntryCm * .01, Bend.ExitCm * .01, Bend.SignedAngleRad});
     }
-    return Plan;
+
+    ++GAiCacheBuilds;
+    {
+        FScopeLock Lock(&GAiPlanCacheLock);
+        GAiSharedHighCache.Add(PlanKey, Built);
+    }
+
+    if (bPersistToDisk && !CacheFile.IsEmpty() && Built->IsValid())
+    {
+        TSharedRef<const TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe> KeepAlive = Built;
+        Async(EAsyncExecution::ThreadPool, [KeepAlive, CacheFile, PlanKey]()
+        {
+            TArray<uint8> Bytes;
+            Bytes.Reserve(256 * 1024);
+            FMemoryWriter Ar(Bytes);
+            WriteRouteBrakePlan(Ar, *KeepAlive);
+            if (!Ar.IsError())
+            {
+                TourTrackCache::SaveCacheBlob(CacheFile, TourTrackCache::ECacheKind::AiPlan, PlanKey, Bytes);
+            }
+        });
+    }
+    return *Built;
+}
+
+void FRacingDriver::PrewarmPlansBatch(const FRoute& Road, const TArray<FPlanBatchRequest>& Requests)
+{
+    if (Requests.IsEmpty() || Road.Points.Num() < 4) return;
+    TArray<FVector2D> CenterPointsM;
+    TArray<double> CenterStationsM, HalfWidthsM, LeftKerb, RightKerb;
+    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+
+    // Deduplicate identical (VehicleEnvelope, SpeedCap, Difficulty, Personality) keys so
+    // an 8-car grid solves only the unique uncached plans concurrently in ParallelFor.
+    TSet<uint64> SeenKeys;
+    TArray<int32> UniqueIndices;
+    UniqueIndices.Reserve(Requests.Num());
+    for (int32 I = 0; I < Requests.Num(); ++I)
+    {
+        const auto& R = Requests[I];
+        const uint64 Key = ComputeDriverPlanKey(RouteHash, R.Vehicle, R.SpeedCapKph, R.Difficulty, R.Personality, false);
+        if (SeenKeys.Contains(Key)) continue;
+        SeenKeys.Add(Key);
+        {
+            FScopeLock Lock(&GAiPlanCacheLock);
+            if (GAiDriverPlanCache.Contains(Key)) continue;
+        }
+        UniqueIndices.Add(I);
+    }
+
+    if (UniqueIndices.IsEmpty()) return;
+    ParallelFor(UniqueIndices.Num(), [&](int32 Slot)
+    {
+        const auto& R = Requests[UniqueIndices[Slot]];
+        ResolveOrBuildDriverPlan(Road, R.Vehicle, R.SpeedCapKph, R.Difficulty, R.Personality,
+            CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb, RouteHash);
+    });
+}
+
+void FRacingDriver::ClearPlanCacheForTest()
+{
+    FScopeLock Lock(&GAiPlanCacheLock);
+    GAiDriverPlanCache.Reset();
+    GAiSharedHighCache.Reset();
+    GAiCacheMemHits.Store(0);
+    GAiCacheDiskHits.Store(0);
+    GAiCacheBuilds.Store(0);
+}
+
+void FRacingDriver::GetPlanCacheStatsForTest(int32& OutMemoryHits, int32& OutDiskHits, int32& OutBuilds)
+{
+    OutMemoryHits = GAiCacheMemHits.Load();
+    OutDiskHits = GAiCacheDiskHits.Load();
+    OutBuilds = GAiCacheBuilds.Load();
 }
 
 void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
@@ -712,48 +1178,22 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     LastTelemetry = {};
 
     TArray<FVector2D> CenterPointsM;
-    TArray<double> CenterStationsM, LeftKerb, RightKerb;
-    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, CenterHalfWidthsM, LeftKerb, RightKerb);
+    TArray<double> CenterStationsM, HalfWidthsM, LeftKerb, RightKerb;
+    BuildCircuitInputs(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
+    const uint64 RouteHash = HashRouteInputs64(Road, CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb);
 
-    const double MaxSpeedMps = SolveTopSpeedMps(Car, SpeedCapKph);
-    const TourBrakePlanner::FBrakeEnvelope Env = Car.BuildBrakeEnvelope();
-    const bool bUse3D = Road.HasNonZeroElevation();
-    SharedPlan = TourBrakePlanner::BuildRouteBrakePlan(
-        CenterPointsM, CenterStationsM, CenterHalfWidthsM, LeftKerb, RightKerb,
-        Env, Profile.ToLineConfig(Car.HalfWidth), Profile.ToSpeedConfig(0.),
-        [this](double V) { return Car.Drive(V); },
-        [this](double V) { return Car.Resistance(V); },
-        MaxSpeedMps,
-        bUse3D ? &Road.Grades : nullptr,
-        bUse3D ? &Road.VerticalCurvInvM : nullptr);
+    const TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> Cached =
+        ResolveOrBuildDriverPlan(Road, Car, SpeedCapKph, InDifficulty, InPersonality,
+            CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb, RouteHash);
 
-    const int32 N = SharedPlan.Samples.Num();
-    TArray<FVector> PointsCm;
-    PointsCm.Reserve(N);
-    LinePointsM.SetNum(N);
-    Speed.SetNum(N);
-    Curvature.SetNum(N);
-    SignedCurvature.SetNum(N);
-    for (int32 I = 0; I < N; ++I)
-    {
-        LinePointsM[I] = SharedPlan.Samples[I].PointM;
-        PointsCm.Emplace(LinePointsM[I] * 100., 0.);
-        Curvature[I] = SharedPlan.Samples[I].CurvatureInvM;
-        SignedCurvature[I] = SharedPlan.Samples[I].SignedCurvatureInvM;
-        Speed[I] = SharedPlan.Samples[I].TargetSpeedMps;
-    }
-    Line.Init(PointsCm, Road.HalfWidth);
-
-    // Build track-agnostic multi-corner tactical topology once at Plan() time (< 0.5 ms, 0 per-tick allocs).
-    const double TopoTrackLenM = SharedPlan.CenterlineLengthM > 1.0
-        ? SharedPlan.CenterlineLengthM : (Road.Length * 0.01);
-    CircuitTopology = TourAI::FTacticalCircuitGraph::Build(
-        SharedPlan,
-        CenterHalfWidthsM.IsEmpty() ? nullptr : CenterHalfWidthsM.GetData(),
-        CenterHalfWidthsM.Num(),
-        TopoTrackLenM,
-        Road.Survey.Get(),
-        Car.HalfWidth * 2.0);
+    SharedPlan = Cached->SharedPlan;
+    Line = Cached->Line;
+    LinePointsM = Cached->LinePointsM;
+    CenterHalfWidthsM = Cached->CenterHalfWidthsM;
+    Speed = Cached->Speed;
+    Curvature = Cached->Curvature;
+    SignedCurvature = Cached->SignedCurvature;
+    CircuitTopology = Cached->CircuitTopology;
 }
 
 void FRacingDriver::SetPowerBudget(double Watts)

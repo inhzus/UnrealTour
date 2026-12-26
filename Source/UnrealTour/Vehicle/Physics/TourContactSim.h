@@ -84,6 +84,15 @@ namespace TourContactSim
         const TourContactGeometry::FTriangleField& Field,
         const TourDrive::FRoute& Route,
         const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey,
+        TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid = nullptr,
+        bool bUseReferenceLinearScan = false);
+    TSharedPtr<const ::FTourTiles> GetOrBuildTrackTiles(ATourTrack* Track, const TourDrive::FRoute& Route);
+    bool CompareTilesBitIdenticalForTest(const ::FTourTiles& A, const ::FTourTiles& B, FString& OutDiff);
+    bool SaveTilesToCacheForTest(const ::FTourTiles& Tiles, const FString& FileName, uint64 BuilderHash);
+    TSharedPtr<const ::FTourTiles> LoadTilesFromCacheForTest(
+        const FString& FileName, uint64 BuilderHash,
+        const TourDrive::FRoute& Route,
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey,
         TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid = nullptr);
     void QueryTilesFootprintForTest(
         const ::FTourTiles& Tiles,

@@ -18,7 +18,8 @@
 void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     TSharedPtr<const FTourTiles> SharedTiles,
     const TourSettings::FTourSettings& SessionSettings,
-    int32 SessionLapGoal, int32 SessionSpeedCap, bool /*bForceHighDiff*/)
+    int32 SessionLapGoal, int32 SessionSpeedCap, bool /*bForceHighDiff*/,
+    bool bDeferAiPlan)
 {
     bParticipantCar = true;
     PrimaryActorTick.bTickEvenWhenPaused = false;
@@ -110,11 +111,26 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     TrackLimits.Reset();
 
+    if (!bDeferAiPlan)
+    {
+        FinalizeParticipantAiPlan();
+    }
+}
+
+TourDrive::FVehicleEnvelope ATourDriver::BuildCurrentVehicleEnvelope() const
+{
     TourDrive::FVehicleEnvelope CarEnv;
     if (bGT3) CarEnv.UseGT3(GripScale, TireState);
     else if (bUltra) CarEnv.UseUltra(GripScale, bPhysicsCompat, *Settings.BrakeMode);
     else CarEnv.Mass = TourModeInternal::LegacyCarMassKg;
-    CarEnv.HalfWidth = FMath::Max(CarEnv.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
+    if (Chassis)
+        CarEnv.HalfWidth = FMath::Max(CarEnv.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
+    return CarEnv;
+}
+
+void ATourDriver::FinalizeParticipantAiPlan()
+{
+    const TourDrive::FVehicleEnvelope CarEnv = BuildCurrentVehicleEnvelope();
     const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
     Racer.Emplace().Plan(Route, CarEnv, SpeedCap, Diff, DriverIdentity.Personality);
 
@@ -133,6 +149,12 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     if (FParse::Value(FCommandLine::Get(), TEXT("TourCap="), ParsedCap))
         ParsedCap = FMath::Max(100, ParsedCap);
 
+    TArray<ATourDriver*> SpawnedCars;
+    SpawnedCars.Reserve(GridSpec.Num() - 1);
+    TArray<TourDrive::FRacingDriver::FPlanBatchRequest> PlanBatch;
+    PlanBatch.Reserve(GridSpec.Num() - 1);
+    const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
+
     for (int32 I = 1; I < GridSpec.Num(); ++I)
     {
         const FTransform SlotTx = TourRace::ComputeGridTransform(Route, GridSpec[I], TourModeInternal::GridOrigin.Z);
@@ -146,10 +168,26 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
         Car->SessionOwner = this;
         Car->FinishSpawning(SlotTx);
         Car->AddTickPrerequisiteActor(this);
-        Car->InitParticipantCar(GridSpec[I], SharedTiles, Settings, AutoLapGoal, ParsedCap, false);
+        Car->InitParticipantCar(GridSpec[I], SharedTiles, Settings, AutoLapGoal, ParsedCap, false, /*bDeferAiPlan=*/true);
         RaceCars.Add(Car);
         CarIdentities.Add(Car->DriverIdentity);
+        SpawnedCars.Add(Car);
+
+        TourDrive::FRacingDriver::FPlanBatchRequest Req;
+        Req.Vehicle = Car->BuildCurrentVehicleEnvelope();
+        Req.SpeedCapKph = double(ParsedCap);
+        Req.Difficulty = Diff;
+        Req.Personality = Car->DriverIdentity.Personality;
+        PlanBatch.Add(Req);
     }
+
+    // Solve all unique uncached TUMFTM QP + TourAICircuitTopology plans concurrently across worker threads.
+    TourDrive::FRacingDriver::PrewarmPlansBatch(Route, PlanBatch);
+    for (ATourDriver* Car : SpawnedCars)
+    {
+        if (IsValid(Car)) Car->FinalizeParticipantAiPlan();
+    }
+
     UpdateRaceSession(1.f / 60.f);
     UE_LOG(LogTemp, Display, TEXT("TOUR RACE GRID ready mode=%s cars=%d"),
         *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num());

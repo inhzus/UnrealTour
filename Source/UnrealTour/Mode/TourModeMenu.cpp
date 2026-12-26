@@ -538,6 +538,9 @@ void ATourDriver::EnterMenu()
     Telemetry.Reset();
     ManualLog.File.Reset();
     bMenu = true;
+    bMenuStartTransitionPending = false;
+    MenuStartTransitionFrame = 0;
+    if (!MenuPrewarmer) MenuPrewarmer = MakeUnique<FTourMenuPrewarmer>();
     MenuRepeatKey = FKey();
     MenuGamepadNav.Reset();
     bMenuQuitConfirm = false;
@@ -604,9 +607,43 @@ void ATourDriver::EnterMenu()
         *TourMenu::MapViewId(Menu.MapView), MenuStage ? 1 : 0);
 }
 
+bool ATourDriver::IsMenuPrewarmReady() const
+{
+    return MenuPrewarmer && MenuPrewarmer->IsReadyForSelection(Menu, Settings);
+}
+
 void ATourDriver::StartDriveFromMenu()
 {
     if (!bMenu) return;
+    if (bMenuStartTransitionPending) return;
+
+    const TourTrackRegistry::ETourCircuitId TargetId = TourMenu::GetTrack(Menu).CircuitId;
+    const bool bWarmTrackAndTiles = IsValid(Circuit)
+        && Circuit->GetTrackId() == TargetId
+        && Circuit->IsGeometryBuilt()
+        && Circuit->GetCachedTiles().IsValid();
+
+    // If background pre-warming or track/tile construction is not yet complete, paint
+    // 1 frame of our dark-glass PREPARING GRID... banner (zero SBackgroundBlur) so the
+    // UI gives instant non-frozen feedback before executing the load on the next tick.
+    if (!bWarmTrackAndTiles && !IsMenuPrewarmReady())
+    {
+        ResetMenuQuitConfirm();
+        bMenuStartTransitionPending = true;
+        MenuStartTransitionFrame = GFrameCounter;
+        return;
+    }
+
+    ExecuteStartDriveFromMenu();
+}
+
+void ATourDriver::ExecuteStartDriveFromMenu()
+{
+    if (!bMenu) return;
+    const double StartClickS = FPlatformTime::Seconds();
+    const bool bWasPrewarmed = IsMenuPrewarmReady();
+    bMenuStartTransitionPending = false;
+    MenuStartTransitionFrame = 0;
     ResetMenuQuitConfirm();
     MenuGamepadNav.Reset();
     FlushPendingMenuSave();
@@ -644,11 +681,15 @@ void ATourDriver::StartDriveFromMenu()
         PC->bEnableClickEvents = false;
         PC->SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
     }
-    UE_LOG(LogTemp, Display, TEXT("TOUR MENU start drive vehicle=%s paint=%s track=%s view=%s"),
+    UE_LOG(LogTemp, Display, TEXT("TOUR MENU start drive vehicle=%s paint=%s track=%s view=%s prewarmed=%d"),
         *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id, *TourMenu::GetTrack(Menu).Id,
-        *TourMenu::MapViewId(Menu.MapView));
+        *TourMenu::MapViewId(Menu.MapView), bWasPrewarmed ? 1 : 0);
     bStartedFromMenu = true;
     InitDrive();
+    if (MenuPrewarmer) MenuPrewarmer->Reset();
+    UE_LOG(LogTemp, Display, TEXT("TOUR MENU start-to-ready totalMs=%.1f track=%s cars=%d prewarmed=%d"),
+        (FPlatformTime::Seconds() - StartClickS) * 1000.0,
+        *TourMenu::GetTrack(Menu).Id, RaceCars.Num(), bWasPrewarmed ? 1 : 0);
 }
 
 void ATourDriver::RequestMenuShot(const FString& Name)
@@ -664,6 +705,19 @@ void ATourDriver::RequestMenuShot(const FString& Name)
 void ATourDriver::TickMenu(float Dt)
 {
     Menu.Clock += Dt;
+    if (bMenuStartTransitionPending)
+    {
+        if (GFrameCounter != MenuStartTransitionFrame)
+        {
+            ExecuteStartDriveFromMenu();
+        }
+        return;
+    }
+    // P2: Strictly frame-budgeted (<= 1.6 ms GT) background pre-warming while browsing menu.
+    if (MenuPrewarmer && Menu.Clock >= 0.35 && !bMenuCapture)
+    {
+        MenuPrewarmer->Tick(Menu, Settings, Dt, 1.6);
+    }
     APlayerController* PC = Cast<APlayerController>(GetController());
     if (!PC) return;
 

@@ -190,20 +190,26 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             TourDrive::DifficultyName(Diff), SpeedCap);
     }
 
-    const bool bAudioChanged = bStartup || !Previous ||
-        !FMath::IsNearlyEqual(Previous->MasterVolume, Settings.MasterVolume, 1.e-6) ||
-        !FMath::IsNearlyEqual(Previous->EngineVolume, Settings.EngineVolume, 1.e-6) ||
-        !FMath::IsNearlyEqual(Previous->RivalVolume, Settings.RivalVolume, 1.e-6) ||
-        !FMath::IsNearlyEqual(Previous->TireVolume, Settings.TireVolume, 1.e-6) ||
-        !FMath::IsNearlyEqual(Previous->WindVolume, Settings.WindVolume, 1.e-6);
+    // When InitDrive() runs after BeginPlay() already applied identical runtime settings
+    // (e.g. starting drive from Main Menu), compare against LastAppliedRuntimeSettings so we
+    // skip redundant DLSS/Streamline re-initialization and display console commands.
+    const TourSettings::FTourSettings* EffectivePrev =
+        Previous ? Previous : (bSettingsRuntimeApplied ? &LastAppliedRuntimeSettings : nullptr);
+
+    const bool bAudioChanged = !EffectivePrev ||
+        !FMath::IsNearlyEqual(EffectivePrev->MasterVolume, Settings.MasterVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(EffectivePrev->EngineVolume, Settings.EngineVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(EffectivePrev->RivalVolume, Settings.RivalVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(EffectivePrev->TireVolume, Settings.TireVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(EffectivePrev->WindVolume, Settings.WindVolume, 1.e-6);
     if (bAudioChanged && !(bStartup && SettingsCli.bAudioCliOverride))
         ExecuteSettingsCommands(BuildAudioCommands(Settings));
 
-    const bool bDisplayChanged = bStartup || !Previous ||
-        Previous->WindowMode != Settings.WindowMode || Previous->Resolution != Settings.Resolution ||
-        Previous->bVSync != Settings.bVSync || Previous->FpsCap != Settings.FpsCap ||
-        Previous->Quality != Settings.Quality || Previous->bReflections != Settings.bReflections ||
-        Previous->bClouds != Settings.bClouds;
+    const bool bDisplayChanged = !EffectivePrev ||
+        EffectivePrev->WindowMode != Settings.WindowMode || EffectivePrev->Resolution != Settings.Resolution ||
+        EffectivePrev->bVSync != Settings.bVSync || EffectivePrev->FpsCap != Settings.FpsCap ||
+        EffectivePrev->Quality != Settings.Quality || EffectivePrev->bReflections != Settings.bReflections ||
+        EffectivePrev->bClouds != Settings.bClouds;
     if (bDisplayChanged)
     {
         if (!bStartup && Previous && Previous->Quality != Settings.Quality &&
@@ -233,7 +239,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
         if (!(bStartup && SettingsCli.bQualityCliOverride))
             FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
     }
-    const bool bUpscalingChanged = bStartup || !Previous || !Previous->UpscalingEquals(Settings);
+    const bool bUpscalingChanged = !EffectivePrev || !EffectivePrev->UpscalingEquals(Settings);
     if (bUpscalingChanged)
     {
         LastUpscalingApply = FTourLookDev::ApplyUpscaling(Settings.GetUpscaling(), !bStartup);
@@ -242,11 +248,12 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     {
         PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off && !bMenu);
     }
-    if (bStartup)
+    if (bStartup && !bSettingsRuntimeApplied)
     {
         bPendingWindowApply = !SettingsCli.bDisplayCliOverride &&
             (Settings.WindowMode != ETourWindowMode::Default || Settings.Resolution != TEXT("default"));
     }
+    LastAppliedRuntimeSettings = Settings;
     bSettingsRuntimeApplied = true;
 }
 

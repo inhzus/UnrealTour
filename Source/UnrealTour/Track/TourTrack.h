@@ -22,6 +22,7 @@ class UPhysicalMaterial;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
 class UTexture2D;
+struct FTourTiles;
 
 // Coordinates are centimetres. Start on the -Y axis driving toward +X.
 UCLASS()
@@ -32,6 +33,9 @@ class UNREALTOUR_API ATourTrack : public AActor
 public:
     ATourTrack();
     void SetTrackId(TourTrackRegistry::ETourCircuitId InId);
+    void SetDeferGeometryBuild(bool bInDefer) { bDeferGeometryBuild = bInDefer; }
+    bool IsGeometryBuilt() const { return bGeometryBuilt; }
+    void EnsureGeometryBuilt();
     TourTrackRegistry::ETourCircuitId GetTrackId() const { return TrackId; }
     const TourTrackRegistry::FTourTrackDescriptor& GetDescriptor() const;
     TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey() const;
@@ -60,6 +64,8 @@ public:
     UStaticMeshComponent* GetVenueGlass() const { return VenueGlass; }
     UTexture2D* GetGroundMaskTexture() const { return GroundMaskTexture; }
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GetGroundSurfaceGrid() const { return GroundSurfaceGrid; }
+    TSharedPtr<const FTourTiles> GetCachedTiles() const { return CachedTiles; }
+    void SetCachedTiles(TSharedPtr<const FTourTiles> InTiles) { CachedTiles = MoveTemp(InTiles); }
     const TArray<TObjectPtr<UPrimitiveComponent>>& GetKnockableProps() const { return KnockableProps; }
     UPhysicalMaterial* GetTyreBarrierPhysMat() const { return TyreBarrierPhysMat; }
     UPhysicalMaterial* GetArmcoPhysMat() const { return ArmcoPhysMat; }
@@ -70,6 +76,8 @@ protected:
 private:
     TourTrackRegistry::ETourCircuitId TrackId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
     bool bTrackIdExplicit = false;
+    bool bDeferGeometryBuild = false;
+    bool bGeometryBuilt = false;
     bool bFlatFallbackGroundEnabled = true;
 
     UPROPERTY()
@@ -115,6 +123,7 @@ private:
     TObjectPtr<UTexture2D> GroundMaskTexture;
 
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GroundSurfaceGrid;
+    TSharedPtr<const FTourTiles> CachedTiles;
 
     bool bTrackRenderingVisible = true;
     bool bGuardrailsUsingNanite = false;

@@ -36,6 +36,7 @@ namespace TourSlateInternal
         bool bMenuDetails = false;
         bool bMenuQuitConfirm = false;
         bool bMenuQuitConfirmSelectQuit = false;
+        bool bMenuStartTransitionPending = false;
         bool bMenuStatusActive = false;
         FString MenuStatusText;
         // Settings page (3)
@@ -104,6 +105,7 @@ namespace TourSlateInternal
                 S.bMenuDetails = Driver.bMenuDetails;
                 S.bMenuQuitConfirm = Driver.bMenuQuitConfirm;
                 S.bMenuQuitConfirmSelectQuit = Driver.bMenuQuitConfirmSelectQuit;
+                S.bMenuStartTransitionPending = Driver.IsMenuStartTransitionPending();
                 S.bMenuStatusActive = TourMenu::HasStatus(M);
                 if (S.bMenuStatusActive) S.MenuStatusText = M.Status;
             }
@@ -149,6 +151,7 @@ namespace TourSlateInternal
                     bMenuDetails == O.bMenuDetails &&
                     bMenuQuitConfirm == O.bMenuQuitConfirm &&
                     bMenuQuitConfirmSelectQuit == O.bMenuQuitConfirmSelectQuit &&
+                    bMenuStartTransitionPending == O.bMenuStartTransitionPending &&
                     bMenuStatusActive == O.bMenuStatusActive &&
                     MenuStatusText == O.MenuStatusText;
             }

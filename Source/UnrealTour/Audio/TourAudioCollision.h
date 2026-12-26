@@ -69,11 +69,18 @@ inline TourSound::EPropMaterial ClassifyPropMaterial(const UPrimitiveComponent* 
 }
 
 // Build continuous Underbody / Titanium Skid-Block Floor-Bottoming scrape contact state
-// from ContactSim->Ledger.Floor.Z (synced with TourHaptics FloorOnsetN=500N .. FloorFullN=12000N).
-inline TourSound::FScrapeContactState ComputeFloorSkidState(float FloorBottomingForceN, float SpeedKph)
+// from ContactSim->Ledger.Floor.Z (synced with TourHaptics FloorOnsetN .. FloorFullN).
+// Profile-aware: GT3 uses FIA titanium skid block (>= 750 N); SU7 Ultra uses a damped composite
+// road-track undertray (>= 1800 N, dry composite rub) so hard-braking nose dives never false-trigger
+// metallic scraping pulses.
+inline TourSound::FScrapeContactState ComputeFloorSkidState(
+    float FloorBottomingForceN,
+    float SpeedKph,
+    TourSound::EVehicleProfile Profile = TourSound::EVehicleProfile::GT3_V10)
 {
     TourSound::FScrapeContactState Out;
-    Out.Material = TourSound::EImpactMaterial::HardBarrier;
+    const bool bGT3 = (Profile == TourSound::EVehicleProfile::GT3_V10);
+    Out.Material = bGT3 ? TourSound::EImpactMaterial::HardBarrier : TourSound::EImpactMaterial::ConcreteWall;
     Out.Pan = 0.f;
     Out.DistanceM = 1.2f;
     Out.bActive = false;
@@ -81,13 +88,15 @@ inline TourSound::FScrapeContactState ComputeFloorSkidState(float FloorBottoming
     if (!FMath::IsFinite(FloorBottomingForceN) || !FMath::IsFinite(SpeedKph))
         return Out;
     const float SpeedMps = FMath::Max(SpeedKph, 0.f) / 3.6f;
-    if (FloorBottomingForceN <= 350.f || SpeedMps <= 2.f)
+    const float OnsetN = bGT3 ? 650.f : 1800.f;
+    const float MinSpeedMps = bGT3 ? 2.5f : 4.5f;
+    if (FloorBottomingForceN <= OnsetN || SpeedMps <= MinSpeedMps)
         return Out;
 
-    const float NormForce = FMath::Clamp((FloorBottomingForceN - 350.f) / 11650.f, 0.f, 1.f);
-    Out.Intensity = FMath::Pow(NormForce, 0.68f);
+    const float NormForce = FMath::Clamp((FloorBottomingForceN - OnsetN) / (12000.f - OnsetN), 0.f, 1.f);
+    Out.Intensity = FMath::Pow(NormForce, 0.68f) * (bGT3 ? 1.0f : 0.55f);
     Out.SpeedMps = SpeedMps;
-    Out.bActive = (Out.Intensity > 0.005f);
+    Out.bActive = (Out.Intensity > 0.008f);
     return Out;
 }
 }

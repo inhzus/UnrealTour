@@ -5,7 +5,12 @@
 #include "../TourDisplay.h"
 #include "../TourStartSequence.h"
 #include "Components/BoxComponent.h"
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSoundTest,"UnrealTour.Audio.Drive",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -2538,9 +2543,11 @@ bool FTourAudioStage2TiresBrakesTest::RunTest(const FString&)
         Whir80M.Band200To1100PeakHz > 230. && Whir80M.Band200To1100PeakHz < 360. &&
         WhirRatio > 2.5 && WhirRatio < 3.5);
 
-    // 5c) Bosch M5 ABS solenoid chatter produces strong rhythmic 8-16 Hz modulation energy.
+    // 5c) Bosch M5 ABS feedback: subtle, high-passed, dry mechanical solenoid tick on GT3 (ZERO boomy
+    //     < 250 Hz bass drum!) and near-silent street-insulated ESP 10.0 feedback on SU7 Ultra.
     TourSound::FFrame AbsOff = MakeBrakeSoloFrame(140.f, TourSound::EVehicleProfile::GT3_V10);
     TourSound::FFrame AbsOn  = MakeBrakeSoloFrame(140.f, TourSound::EVehicleProfile::GT3_V10);
+    TourSound::FFrame Su7Abs = MakeBrakeSoloFrame(140.f, TourSound::EVehicleProfile::EV_SU7Ultra);
     for (int32 I = 0; I < 4; ++I)
     {
         const float Tq = (I < 2) ? 2600.f : 1500.f;
@@ -2548,15 +2555,23 @@ bool FTourAudioStage2TiresBrakesTest::RunTest(const FString&)
         AbsOn.Wheel.BrakeFrictionTorqueNm[I]  = Tq;
         AbsOn.Wheel.BrakeAbsDuty[I] = 0.55f; // ~12.4 Hz solenoid cadence
         AbsOn.Wheel.BrakeAbsValveState[I] = 2u;
+        Su7Abs.Wheel.BrakeFrictionTorqueNm[I] = Tq;
+        Su7Abs.Wheel.BrakeAbsDuty[I] = 0.55f;
+        Su7Abs.Wheel.BrakeAbsValveState[I] = 2u;
     }
     AbsOn.Wheel.bBrakeAbsActive = true;
+    Su7Abs.Wheel.bBrakeAbsActive = true;
     const FStage2Metrics AbsOffM = AnalyzeFrame(AbsOff, 96, 16); // ~0.85 s window for sharp 8-16 Hz envelope resolution
     const FStage2Metrics AbsOnM  = AnalyzeFrame(AbsOn,  96, 16);
-    TestTrue(FString::Printf(TEXT("Bosch M5 ABS chatter triggers crisp 8-16 Hz solenoid modulation (on=%.5f >> off=%.5f)"),
-        AbsOnM.AbsEnv8To16Hz, AbsOffM.AbsEnv8To16Hz),
+    const FStage2Metrics Su7AbsM = AnalyzeFrame(Su7Abs, 96, 16);
+    TestTrue(FString::Printf(TEXT("GT3 Bosch M5 ABS triggers subtle, non-boomy 8-16 Hz dry mechanical chatter (on=%.5f > off=%.5f, low=%.4f) while SU7 stays smooth (su7=%.5f)"),
+        AbsOnM.AbsEnv8To16Hz, AbsOffM.AbsEnv8To16Hz, AbsOnM.BandLowRms, Su7AbsM.AbsEnv8To16Hz),
         AbsOnM.bFinite && AbsOnM.Peak < 0.90f &&
-        AbsOnM.AbsEnv8To16Hz > 0.004 &&
-        AbsOnM.AbsEnv8To16Hz > AbsOffM.AbsEnv8To16Hz * 3.0);
+        AbsOnM.AbsEnv8To16Hz > 0.00075 &&
+        AbsOnM.AbsEnv8To16Hz > AbsOffM.AbsEnv8To16Hz * 1.9 &&
+        AbsOnM.BandLowRms < 0.012 &&
+        Su7AbsM.AbsEnv8To16Hz < AbsOnM.AbsEnv8To16Hz * 0.45 &&
+        Su7AbsM.BandLowRms < 0.008);
 
     // ------------------------------------------------------------------
     // 6) SU7 Ultra Pure EV Regen (Friction Silent) -> Smooth Carbon-Ceramic Friction Handoff
@@ -3080,10 +3095,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     // ------------------------------------------------------------------
     double FloorLightRms = 0., FloorHeavyRms = 0.;
     {
-        auto MeasureFloorZ = [&](float FloorForceN, float SpeedKph) -> FStage3Metrics
+        auto MeasureFloorZ = [&](float FloorForceN, float SpeedKph,
+            TourSound::EVehicleProfile Prof = TourSound::EVehicleProfile::GT3_V10) -> FStage3Metrics
         {
             TourSound::FVoice V(Rate);
             TourSound::FFrame F = MakeIsolatedImpactFrame();
+            F.Profile = Prof;
+            F.BusSoloMask = uint16(1u << static_cast<int32>(TourSound::EAudioBus::ImpactsAndScrapes));
             F.Ambience = 0.f;
             F.SpeedKph = SpeedKph;
             F.Wheel.bValid = true;
@@ -3125,11 +3143,14 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
             FloorLight.Rms > 0.015 && FloorHeavy.Rms > FloorLight.Rms * 1.7 &&
             FloorHeavy.HiBandRms > 0.015 && FloorHeavy.CentroidHz > 1800.);
 
-        // Verify ComputeFloorSkidState helper parity with zero & heavy floor loads.
+        // Verify ComputeFloorSkidState helper parity with zero & heavy floor loads, plus SU7 nose-dive immunity.
         const TourSound::FScrapeContactState ZeroState = TourAudio::ComputeFloorSkidState(0.f, 240.f);
         const TourSound::FScrapeContactState HeavyState = TourAudio::ComputeFloorSkidState(10500.f, 240.f);
-        TestTrue(TEXT("ComputeFloorSkidState activates on Eau Rouge bottoming and silences cleanly at Floor.Z == 0"),
-            !ZeroState.bActive && HeavyState.bActive && HeavyState.Intensity > 0.75f && HeavyState.SpeedMps > 60.f);
+        const TourSound::FScrapeContactState Su7DiveState = TourAudio::ComputeFloorSkidState(1200.f, 240.f, TourSound::EVehicleProfile::EV_SU7Ultra);
+        const FStage3Metrics Su7DiveM = MeasureFloorZ(1200.f, 240.f, TourSound::EVehicleProfile::EV_SU7Ultra);
+        TestTrue(TEXT("ComputeFloorSkidState activates on GT3 Eau Rouge bottoming and ignores SU7 normal hard-braking nose dive"),
+            !ZeroState.bActive && HeavyState.bActive && HeavyState.Intensity > 0.75f && HeavyState.SpeedMps > 60.f &&
+            !Su7DiveState.bActive && Su7DiveM.Rms < 1e-5);
     }
 
     // ------------------------------------------------------------------
@@ -3280,6 +3301,342 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
             BoardM.CentroidHz, BoardM.Rms, ConeM.CentroidHz, ConeM.Rms,
             LeftArmcoS.RmsL, LeftArmcoS.RmsR, RightArmcoS.RmsL, RightArmcoS.RmsR, ContinuityRatio,
             FloorLightRms, FloorHeavyRms, MeanMs));
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioForensicRealismTest, "UnrealTour.Audio.ForensicRealism",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioForensicRealismTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    const bool bDumpWav = FParse::Param(FCommandLine::Get(), TEXT("TourDumpAudioForensics"));
+    FString DumpTag = TEXT("Current");
+    FParse::Value(FCommandLine::Get(), TEXT("TourForensicTag="), DumpTag);
+    const FString DumpDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AudioEvidence"), TEXT("Forensics"), DumpTag);
+
+    auto WriteStereoWav = [&](const FString& Name, const TArray<float>& Interleaved)
+    {
+        if (!bDumpWav || Interleaved.IsEmpty()) return;
+        const int32 NumSamples = Interleaved.Num();
+        const int32 DataBytes = NumSamples * 2;
+        TArray<uint8> Bytes;
+        Bytes.SetNumUninitialized(44 + DataBytes);
+        auto Put16 = [&](int32 At, uint16 V) { Bytes[At] = uint8(V); Bytes[At + 1] = uint8(V >> 8); };
+        auto Put32 = [&](int32 At, uint32 V)
+        {
+            Bytes[At] = uint8(V); Bytes[At + 1] = uint8(V >> 8);
+            Bytes[At + 2] = uint8(V >> 16); Bytes[At + 3] = uint8(V >> 24);
+        };
+        Put32(0, 0x46464952u); Put32(4, uint32(36 + DataBytes)); Put32(8, 0x45564157u);
+        Put32(12, 0x20746d66u); Put32(16, 16); Put16(20, 1); Put16(22, 2);
+        Put32(24, uint32(Rate)); Put32(28, uint32(Rate * 4)); Put16(32, 4); Put16(34, 16);
+        Put32(36, 0x61746164u); Put32(40, uint32(DataBytes));
+        for (int32 I = 0; I < NumSamples; ++I)
+        {
+            const int16 S = int16(FMath::RoundToInt(FMath::Clamp(Interleaved[I], -1.f, 1.f) * 32767.f));
+            Bytes[44 + I * 2] = uint8(uint16(S));
+            Bytes[45 + I * 2] = uint8(uint16(S) >> 8);
+        }
+        IFileManager::Get().MakeDirectory(*DumpDir, true);
+        FFileHelper::SaveArrayToFile(Bytes, *FPaths::Combine(DumpDir, Name + TEXT(".wav")));
+    };
+
+    struct FBrakeDiagMetrics
+    {
+        double Rms = 0.;
+        double Low250Rms = 0.;
+        double EnvMod4To20 = 0.;
+        double LowEnvMod4To20 = 0.;
+        double CrestFactor = 0.;
+        float Peak = 0.f;
+        bool bFinite = true;
+    };
+
+    auto MeasureScenario = [&](const TCHAR* Name, double Seconds, double MeasStartSec,
+        TFunctionRef<void(TourSound::FFrame&, double)> Script) -> FBrakeDiagMetrics
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F;
+        FBrakeDiagMetrics M;
+        const int32 TotalBlocks = FMath::Max(1, int32(FMath::RoundToDouble(Seconds * double(Rate) / double(Blk))));
+        const int32 StartBlock = int32(FMath::RoundToDouble(MeasStartSec * double(Rate) / double(Blk)));
+        TArray<float> DumpStereo;
+        if (bDumpWav) DumpStereo.Reserve(TotalBlocks * Blk * 2);
+        TArray<float> Mono;
+        TArray<float> LowMono;
+        Mono.Reserve(FMath::Max(1, TotalBlocks - StartBlock) * Blk);
+        LowMono.Reserve(FMath::Max(1, TotalBlocks - StartBlock) * Blk);
+
+        // 2-pole Butterworth-like 250 Hz lowpass to isolate <250 Hz drum/thump band.
+        const float LpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 250.f / float(Rate));
+        float Lp1 = 0.f, Lp2 = 0.f;
+        double SumSq = 0., LowSq = 0.;
+        int32 Count = 0;
+
+        for (int32 B = 0; B < TotalBlocks; ++B)
+        {
+            const double T = double(B * Blk) / double(Rate);
+            Script(F, T);
+            V.Render(F, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                M.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                if (bDumpWav) { DumpStereo.Add(L); DumpStereo.Add(R); }
+                const float Mid = 0.5f * (L + R);
+                Lp1 += LpCoef * (Mid - Lp1);
+                Lp2 += LpCoef * (Lp1 - Lp2);
+                if (B >= StartBlock)
+                {
+                    M.Peak = FMath::Max(M.Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumSq += double(L) * L + double(R) * R;
+                    LowSq += double(Lp2) * Lp2;
+                    Mono.Add(Mid);
+                    LowMono.Add(Lp2);
+                    ++Count;
+                }
+            }
+        }
+        WriteStereoWav(Name, DumpStereo);
+        M.Rms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(Count, 1))));
+        M.Low250Rms = FMath::Sqrt(LowSq / double(FMath::Max(Count, 1)));
+        M.CrestFactor = M.Peak / FMath::Max(M.Rms, 1e-9);
+
+        auto ScanEnvMod = [&](const TArray<float>& Sig) -> double
+        {
+            constexpr int32 BinSamp = 192; // 4 ms -> 250 Hz env rate
+            const int32 EnvN = Sig.Num() / BinSamp;
+            if (EnvN < 40) return 0.;
+            TArray<double> Env;
+            Env.SetNumUninitialized(EnvN);
+            double Mean = 0.;
+            for (int32 E = 0; E < EnvN; ++E)
+            {
+                double S = 0.;
+                for (int32 K = 0; K < BinSamp; ++K) S += double(Sig[E * BinSamp + K]) * double(Sig[E * BinSamp + K]);
+                Env[E] = FMath::Sqrt(S / double(BinSamp));
+                Mean += Env[E];
+            }
+            Mean /= double(EnvN);
+            double PeakMod = 0.;
+            const double EnvRate = double(Rate) / double(BinSamp);
+            for (double FHz = 4.0; FHz <= 20.0; FHz += 0.5)
+            {
+                const double W = 2.0 * UE_DOUBLE_PI * FHz / EnvRate;
+                const double Coeff = 2.0 * FMath::Cos(W);
+                double S0 = 0., S1 = 0., S2 = 0.;
+                for (int32 E = 0; E < EnvN; ++E)
+                {
+                    const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(E) / double(EnvN - 1)));
+                    S0 = (Env[E] - Mean) * Win + Coeff * S1 - S2;
+                    S2 = S1; S1 = S0;
+                }
+                const double Mag = FMath::Sqrt(FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.)) * 4.0 / double(EnvN);
+                PeakMod = FMath::Max(PeakMod, Mag);
+            }
+            return PeakMod;
+        };
+        M.EnvMod4To20 = ScanEnvMod(Mono);
+        M.LowEnvMod4To20 = ScanEnvMod(LowMono);
+
+        AddInfo(FString::Printf(TEXT("Forensic[%s]: rms=%.4f pk=%.4f crest=%.2f low250=%.4f envMod4-20=%.5f lowEnvMod4-20=%.5f"),
+            Name, M.Rms, M.Peak, M.CrestFactor, M.Low250Rms, M.EnvMod4To20, M.LowEnvMod4To20));
+        return M;
+    };
+
+    // Realistic SU7 Ultra 260 km/h WOT -> 100% Hard Braking with active ABS cycling & heavy nose dive.
+    auto PopulateSu7HardBrake = [](TourSound::FFrame& F, double T, uint16 SoloMask, float FloorPulseN)
+    {
+        F = {};
+        F.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+        F.Master = 1.f; F.Engine = 1.f; F.Wind = 1.f; F.Tires = 1.f; F.Brakes = 1.f;
+        F.Ambience = 1.f; F.Impacts = 0.90f; F.Rivals = 0.f;
+        F.BusSoloMask = SoloMask;
+        F.Wheel.bValid = true;
+        F.Wheel.CompoundKind = 1u;
+        F.Wheel.MaxBrakeTorqueNm[0] = 4500.f;
+        F.Wheel.MaxBrakeTorqueNm[1] = 2400.f;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            F.Wheel.NominalLoadN[I] = 6000.f;
+            F.Wheel.EffectiveAlphaPeakDeg[I] = 7.5f;
+            F.Wheel.SurfaceKind[I] = 0;
+            F.Wheel.TireTempInnerC[I] = F.Wheel.TireTempMidC[I] = F.Wheel.TireTempOuterC[I] = F.Wheel.TireFlashTempC[I] = 88.f;
+        }
+        if (T < 1.2)
+        {
+            const float U = float(T / 1.2);
+            F.SpeedKph = 240.f + 30.f * U;
+            F.MotorRpm = F.SpeedKph / 350.f * 27200.f;
+            F.Throttle = 1.f;
+            F.MotorLoad = 0.95f;
+            F.RegenLoad = 0.f;
+            F.ForwardG = 0.68f;
+            for (int32 I = 0; I < 4; ++I)
+            {
+                F.Wheel.LoadN[I] = (I < 2) ? 5200.f : 7200.f;
+                F.Wheel.SlipRatio[I] = 0.02f;
+            }
+        }
+        else
+        {
+            const double Bt = T - 1.2;
+            const float SpeedKph = FMath::Max(60.f, 270.f - float(Bt * 78.0));
+            F.SpeedKph = SpeedKph;
+            F.MotorRpm = SpeedKph / 350.f * 27200.f;
+            F.Throttle = 0.f;
+            F.MotorLoad = 0.f;
+            F.RegenLoad = 0.72f;
+            F.ForwardG = -1.32f;
+            F.Wheel.BrakePedal = 1.f;
+            F.Wheel.bBrakeAbsActive = true;
+            // Realistic ~11.5 Hz Bosch ABS slip & caliper pressure cycling
+            const float Cyc = FMath::Sin(2.f * UE_PI * 11.5f * float(Bt));
+            const uint8 Valve = (Cyc > 0.35f) ? 2u : ((Cyc > -0.25f) ? 1u : 0u);
+            for (int32 I = 0; I < 4; ++I)
+            {
+                F.Wheel.LoadN[I] = (I < 2) ? 9400.f : 3100.f;
+                F.Wheel.SlipRatio[I] = -0.105f - 0.042f * Cyc;
+                F.Wheel.BrakeFrictionTorqueNm[I] = ((I < 2) ? 3100.f : 1650.f) * (0.86f - 0.14f * Cyc);
+                F.Wheel.BrakeRegenTorqueNm[I] = 1100.f;
+                F.Wheel.BrakePressureBar[I] = ((I < 2) ? 92.f : 64.f) * (0.86f - 0.14f * Cyc);
+                F.Wheel.BrakeDiscTempC[I] = 240.f + float(Bt * 45.0);
+                F.Wheel.BrakePadTempC[I] = 220.f + float(Bt * 35.0);
+                F.Wheel.BrakeAbsDuty[I] = 0.60f;
+                F.Wheel.BrakeAbsValveState[I] = Valve;
+            }
+            if (FloorPulseN > 0.f)
+            {
+                F.Wheel.FloorBottomingForceN = (Cyc > 0.2f) ? FloorPulseN : 0.f;
+            }
+        }
+    };
+
+    // Realistic GT3 EVO2 260 km/h WOT -> 100% Hard Braking with Bosch M5 ABS & warm discs.
+    auto PopulateGt3HardBrake = [](TourSound::FFrame& F, double T, uint16 SoloMask)
+    {
+        F = {};
+        F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.Master = 1.f; F.Engine = 1.f; F.Wind = 1.f; F.Tires = 1.f; F.Brakes = 1.f;
+        F.Ambience = 1.f; F.Impacts = 0.90f; F.Rivals = 0.f;
+        F.bPhysicsGearbox = true;
+        F.BusSoloMask = SoloMask;
+        F.Wheel.bValid = true;
+        F.Wheel.CompoundKind = 0u;
+        F.Wheel.MaxBrakeTorqueNm[0] = 3800.f;
+        F.Wheel.MaxBrakeTorqueNm[1] = 2100.f;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            F.Wheel.NominalLoadN[I] = (I < 2) ? 3500.f : 4000.f;
+            F.Wheel.EffectiveAlphaPeakDeg[I] = 7.2f;
+            F.Wheel.SurfaceKind[I] = 0;
+            F.Wheel.TireTempInnerC[I] = F.Wheel.TireTempMidC[I] = F.Wheel.TireTempOuterC[I] = F.Wheel.TireFlashTempC[I] = 92.f;
+        }
+        if (T < 1.2)
+        {
+            F.SpeedKph = 255.f; F.Rpm = 7900.f; F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.55f;
+            for (int32 I = 0; I < 4; ++I) F.Wheel.LoadN[I] = (I < 2) ? 4500.f : 5600.f;
+        }
+        else
+        {
+            const double Bt = T - 1.2;
+            const float SpeedKph = FMath::Max(70.f, 255.f - float(Bt * 85.0));
+            F.SpeedKph = SpeedKph;
+            F.Gear = (Bt < 0.7) ? 5 : ((Bt < 1.4) ? 4 : 3);
+            F.Rpm = FMath::Clamp(5200.f + (SpeedKph - 80.f) * 14.f, 3800.f, 8100.f);
+            F.Throttle = 0.f;
+            F.ForwardG = -1.65f;
+            F.Wheel.BrakePedal = 1.f;
+            F.Wheel.bBrakeAbsActive = true;
+            const float Cyc = FMath::Sin(2.f * UE_PI * 12.0f * float(Bt));
+            const uint8 Valve = (Cyc > 0.35f) ? 2u : ((Cyc > -0.25f) ? 1u : 0u);
+            for (int32 I = 0; I < 4; ++I)
+            {
+                F.Wheel.LoadN[I] = (I < 2) ? 6200.f : 2400.f;
+                F.Wheel.SlipRatio[I] = -0.095f - 0.035f * Cyc;
+                F.Wheel.BrakeFrictionTorqueNm[I] = ((I < 2) ? 3100.f : 1650.f) * (0.86f - 0.14f * Cyc);
+                F.Wheel.BrakePressureBar[I] = ((I < 2) ? 88.f : 58.f) * (0.86f - 0.14f * Cyc);
+                F.Wheel.BrakeDiscTempC[I] = 360.f;
+                F.Wheel.BrakePadTempC[I] = 340.f;
+                F.Wheel.BrakeAbsDuty[I] = 0.58f;
+                F.Wheel.BrakeAbsValveState[I] = Valve;
+            }
+        }
+    };
+
+    const FBrakeDiagMetrics Su7Mix = MeasureScenario(TEXT("SU7_HardBrake_FullMix"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateSu7HardBrake(F, T, 0, 0.f); });
+    const FBrakeDiagMetrics Su7Ego = MeasureScenario(TEXT("SU7_HardBrake_BusEgo"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateSu7HardBrake(F, T, uint16(1u << 0), 0.f); });
+    const FBrakeDiagMetrics Su7Tires = MeasureScenario(TEXT("SU7_HardBrake_BusTires"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateSu7HardBrake(F, T, uint16(1u << 2), 0.f); });
+    const FBrakeDiagMetrics Su7Brakes = MeasureScenario(TEXT("SU7_HardBrake_BusBrakes"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateSu7HardBrake(F, T, uint16(1u << 3), 0.f); });
+    const FBrakeDiagMetrics Su7Wind = MeasureScenario(TEXT("SU7_HardBrake_BusWind"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateSu7HardBrake(F, T, uint16(1u << 5), 0.f); });
+    const FBrakeDiagMetrics Su7Floor = MeasureScenario(TEXT("SU7_HardBrake_FloorDive1200N"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateSu7HardBrake(F, T, uint16(1u << 4), 1200.f); });
+
+    const FBrakeDiagMetrics Gt3Mix = MeasureScenario(TEXT("GT3_HardBrake_FullMix"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateGt3HardBrake(F, T, 0); });
+    const FBrakeDiagMetrics Gt3Brakes = MeasureScenario(TEXT("GT3_HardBrake_BusBrakes"), 3.4, 1.4,
+        [&](TourSound::FFrame& F, double T) { PopulateGt3HardBrake(F, T, uint16(1u << 3)); });
+
+    // Strict regression bounds against the SU7 high-speed hard-braking "du-du-du" bass-drum artifact
+    // (BEFORE fix: Su7Mix low250=0.0587 / lowEnvMod4-20=0.01780 / Su7Brakes envMod=0.02638 / pk=0.4835).
+    TestTrue(TEXT("SU7 high-speed hard braking has zero unnatural <250 Hz rhythmic drum pulsing"),
+        Su7Mix.bFinite && Su7Mix.Peak < 0.85f &&
+        Su7Mix.Low250Rms < 0.025 &&
+        Su7Mix.LowEnvMod4To20 < 0.0030 &&
+        Su7Mix.CrestFactor < 5.0);
+    TestTrue(TEXT("SU7 BrakesAndAssists bus eliminates bass-drum thump and 4-20 Hz pumping"),
+        Su7Brakes.bFinite && Su7Brakes.Peak < 0.14f &&
+        Su7Brakes.Low250Rms < 0.006 &&
+        Su7Brakes.EnvMod4To20 < 0.0025 &&
+        Su7Brakes.LowEnvMod4To20 < 0.0008);
+    TestTrue(TEXT("SU7 hard braking provides audible, smooth tire braking bite without ABS pumping"),
+        Su7Tires.bFinite && Su7Tires.Rms > 0.022 && Su7Tires.LowEnvMod4To20 < 0.0025);
+    TestTrue(TEXT("SU7 hard-braking nose dive (1200 N) never false-triggers floor-bottoming scrape"),
+        Su7Floor.bFinite && Su7Floor.Rms < 1e-5);
+    TestTrue(TEXT("SU7 EV regen handoff stays smooth and non-clipping with zero ForwardG fallback snap"),
+        Su7Ego.bFinite && Su7Ego.Rms > 0.05 && Su7Ego.Rms < 0.14 && Su7Wind.bFinite && Su7Wind.Rms > 0.015);
+    TestTrue(TEXT("GT3 hard braking eliminates bass-drum ABS artifact while preserving subtle mechanical character above SU7"),
+        Gt3Mix.bFinite && Gt3Mix.Peak < 0.90f &&
+        Gt3Brakes.bFinite && Gt3Brakes.Low250Rms < 0.010 &&
+        Gt3Brakes.LowEnvMod4To20 < 0.0015 &&
+        Gt3Brakes.Rms > Su7Brakes.Rms * 1.15);
+
+    // Verify SU7 EV regen handoff: when Wheel.bValid is true and RegenLoad drops to 0.0 under heavy -1.3 G braking,
+    // RenderEvPowertrainSubBlock MUST NOT snap back to -ForwardG fallback!
+    {
+        auto MeasureRegenDrop = [&](float RegenVal) -> double
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F;
+            F.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+            F.Master = 1.f; F.Engine = 1.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f;
+            F.SpeedKph = 200.f; F.MotorRpm = 15500.f; F.Throttle = 0.f; F.MotorLoad = 0.f;
+            F.RegenLoad = RegenVal; F.ForwardG = -1.35f;
+            F.Wheel.bValid = true;
+            double Sq = 0.;
+            for (int32 B = 0; B < 48; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                if (B >= 24) for (float X : Buf) Sq += double(X) * X;
+            }
+            return FMath::Sqrt(Sq / (24. * Blk * 2));
+        };
+        const double ZeroRegenRms = MeasureRegenDrop(0.f);
+        const double HighRegenRms = MeasureRegenDrop(0.85f);
+        TestTrue(FString::Printf(TEXT("SU7 Wheel.bValid respects RegenLoad=0 during -1.35G braking without -ForwardG snap (zero=%.4f < high=%.4f)"),
+            ZeroRegenRms, HighRegenRms),
+            HighRegenRms > ZeroRegenRms * 1.5);
     }
 
     return true;

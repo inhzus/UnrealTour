@@ -144,34 +144,45 @@ private:
         float BrakeSquealGainL = 0.f, BrakeSquealGainR = 0.f;
         float BrakeWhirGainL = 0.f, BrakeWhirGainR = 0.f;
 
-        // Tone-shaping & procedural oscillators.
+        // Tone-shaping & organic filtered-noise / modal resonators (zero raw pure-sine LFOs).
         float ScrubLpL = 0.f, ScrubLpR = 0.f;
-        float LockPhaseL = 0.f, LockPhaseR = 0.f;
-        float LockFlutterPhaseL = 0.f, LockFlutterPhaseR = 0.f;
+        FBand LockBp1L, LockBp1R;
+        FBand LockBp2L, LockBp2R;
+        float LastLockHzL = 0.f, LastLockHzR = 0.f;
+        float LockFlutterLpL = 0.f, LockFlutterLpR = 0.f;
         float WetHpLpL = 0.f, WetHpLpR = 0.f;
         float WetBandLpL = 0.f, WetBandLpR = 0.f;
 
-        // Stochastic gravel wheelwell pebble-ping resonators (1.6-5.8 kHz).
+        // Stochastic gravel wheelwell pebble-ping transients (1.8-5.6 kHz stone click + panel tick).
         float PingEnvL = 0.f, PingEnvR = 0.f;
+        float PingClickEnvL = 0.f, PingClickEnvR = 0.f;
         float PingPhaseL = 0.f, PingPhaseR = 0.f;
         float PingFreqL = 2800.f, PingFreqR = 3400.f;
         float PingDecayL = 0.992f, PingDecayR = 0.992f;
 
-        // GT3 racing brake squeal (2.8-7.5 kHz 3-mode harmonic stick-slip resonator).
-        float BrkSqPhaseL[3] = {0.f, 0.f, 0.f};
-        float BrkSqPhaseR[3] = {0.21f, 0.47f, 0.73f};
-        float BrkSqModPhase = 0.f;
+        // GT3 racing brake squeal (2.8-7.5 kHz organic resonant friction noise + micro-wander).
+        FBand BrkSqBp0L, BrkSqBp1L;
+        FBand BrkSqBp0R, BrkSqBp1R;
+        float LastBrkSqHzL = 0.f, LastBrkSqHzR = 0.f;
+        float BrkSqWanderL = 0.f, BrkSqWanderR = 0.f;
+        float BrkSqAsperityLpL = 0.f, BrkSqAsperityLpR = 0.f;
 
-        // Speed-locked slotted-disc whir (300-900 Hz) & caliper groan low-pass.
+        // Speed-locked slotted-disc resonant friction whir (300-900 Hz) & caliper groan low-pass.
+        FBand DiscWhirBpL, DiscWhirBpR;
+        float LastWhirHzL = 0.f, LastWhirHzR = 0.f;
         float DiscWhirPhaseL = 0.f, DiscWhirPhaseR = 0.19f;
         float DiscGroanLpL = 0.f, DiscGroanLpR = 0.f;
 
-        // Bosch M5 ABS hydraulic solenoid chatter (8-16 Hz) synced to ValveState & Duty.
-        float AbsCyclePhaseL = 0.f, AbsCyclePhaseR = 0.03f;
-        float AbsPulseEnvL = 0.f, AbsPulseEnvR = 0.f;
-        float AbsClickEnvL = 0.f, AbsClickEnvR = 0.f;
-        float AbsThumpPhaseL = 0.f, AbsThumpPhaseR = 0.f;
-        float AbsClickPhaseL = 0.f, AbsClickPhaseR = 0.f;
+        // Subtle, high-passed, organically jittered ABS hydraulic valve micro-tick (NO bass drum!).
+        float AbsCyclePhaseL = 0.f, AbsCyclePhaseR = 0.37f;
+        float AbsPeriodScaleL = 1.f, AbsPeriodScaleR = 1.f;
+        float AbsTickEnvL = 0.f, AbsTickEnvR = 0.f;
+        float AbsModEnvL = 0.f, AbsModEnvR = 0.f;
+        float AbsDwellTimerL = 0.f, AbsDwellTimerR = 0.f;
+        FBand AbsTickBpL, AbsTickBpR;
+        FBand AbsLinkBpL, AbsLinkBpR;
+        float AbsHpLpL = 0.f, AbsHpLpR = 0.f;
+        bool bFiltersInit = false;
         uint8 PrevValveState[NumWheels] = {0, 0, 0, 0};
 
         void Reset()
@@ -221,7 +232,8 @@ private:
     float RawTach = 950.f, RawThrottle = 0.f;
     float LimiterPhase = 0.f, LimiterCut = 0.f;
     float PopCooldown = 0.f;
-    float GustPhase = 0.f;
+    float GustLp1 = 0.f, GustLp2 = 0.f;
+    float WindAirLpL = 0.f, WindAirLpR = 0.f;
     bool bLimiterCutting = false;
     bool bCutEngaged = false;
     bool bBlipEngaged = false;

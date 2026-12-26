@@ -217,10 +217,14 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
     const float MotorRpm = (State.MotorRpm > 10.f) ? State.MotorRpm : (SpeedNorm * 27200.f);
     const float MotorNorm = Unit(MotorRpm / 27200.f);
     const float DriveLoad = FMath::Clamp(
-        (State.MotorLoad > 0.001f) ? State.MotorLoad : (Unit(State.Throttle) * (0.35f + 0.65f * Unit(SpeedKph / 18.f))),
+        (State.Wheel.bValid || State.MotorLoad > 0.001f)
+            ? State.MotorLoad
+            : (Unit(State.Throttle) * (0.35f + 0.65f * Unit(SpeedKph / 18.f))),
         0.f, 1.f);
     const float RegenLoad = FMath::Clamp(
-        (State.RegenLoad > 0.001f) ? State.RegenLoad : (Unit(-State.ForwardG * 0.85f) * Unit(SpeedKph / 20.f)),
+        (State.Wheel.bValid || State.RegenLoad > 0.001f)
+            ? State.RegenLoad
+            : (Unit(-State.ForwardG * 0.85f) * Unit(SpeedKph / 20.f)),
         0.f, 1.f);
     LoadSmooth += SubSlow * (DriveLoad - LoadSmooth);
     Overrun += SubSlow * (RegenLoad - Overrun);
@@ -229,17 +233,19 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
     const double LowStep = double(FMath::Clamp(0.42f + 1.85f * FMath::Pow(MotorNorm, 0.75f), 0.40f, 2.35f)) * double(RateScale);
     const float LowPresence = FMath::Max(Unit(SpeedKph / 6.f), Unit(MotorRpm / 3500.f) * 0.75f)
         * (1.f - 0.55f * FMath::SmoothStep(0.45f, 0.95f, MotorNorm));
-    const float LowGain = (0.07f + 0.58f * LowPresence) * (0.45f + 0.55f * FMath::Max(LoadSmooth, Overrun));
+    const float LowGain = (0.07f + 0.56f * LowPresence) * (0.42f + 0.58f * FMath::Max(LoadSmooth, Overrun * 0.85f));
 
     const double HiStep = double(FMath::Clamp(0.40f + 1.95f * FMath::Pow(MotorNorm, 0.85f), 0.38f, 2.40f)) * double(RateScale);
     const float HiFade = FMath::SmoothStep(0.04f, 0.35f, MotorNorm);
-    const float HiGain = HiFade * (0.52f + 1.26f * MotorNorm) * (0.44f + 0.82f * LoadSmooth);
+    // Crossfade motor drive whine smoothly down during pure regenerative braking so it hands off
+    // cleanly into the regen inverter layer instead of stacking both at full level under braking.
+    const float HiGain = HiFade * (0.52f + 1.26f * MotorNorm) * (0.28f + 0.98f * LoadSmooth) * (1.f - 0.32f * Overrun);
 
     const double TqStep = double(FMath::Clamp(0.50f + 1.55f * MotorNorm, 0.48f, 2.10f)) * double(RateScale);
     const float TqGain = LoadSmooth * LoadSmooth * (0.26f + 0.88f * Unit(SpeedKph / 25.f));
 
     const double RgStep = double(FMath::Clamp(0.52f + 1.65f * MotorNorm * (1.f - 0.08f * Overrun), 0.45f, 2.20f)) * double(RateScale);
-    const float RgGain = Overrun * Unit(SpeedKph / 12.f) * (0.88f + 0.56f * MotorNorm);
+    const float RgGain = Overrun * Unit(SpeedKph / 12.f) * (0.68f + 0.42f * MotorNorm);
 
     const float CabinBoost = 1.f + 0.26f * State.Hood;
     const float FarRoll = 1.f - 0.18f * Unit(State.Far);

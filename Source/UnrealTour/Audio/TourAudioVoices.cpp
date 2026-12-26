@@ -504,7 +504,7 @@ void FContinuousScrapePool::FScrapeChannelState::Reset(double InitialLoopPos)
     SpeedMps = 0.f;
     PrevGainL = PrevGainR = PrevRevSend = 0.f;
     AirLpL = AirLpR = 0.f;
-    ModPhase = 0.f;
+    GrainNoiseLp = 0.f;
     LoopPos = InitialLoopPos;
     PrimaryBp.Reset();
     GritBp.Reset();
@@ -536,6 +536,8 @@ const TourSound::FSample* FContinuousScrapePool::SelectScrapeLoop(int32 ChannelI
     if (!Bank) return nullptr;
     if (ChannelIdx == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid))
     {
+        if (Material == TourSound::EImpactMaterial::ConcreteWall)
+            return Bank->ScrapeConcreteLoop.bLoaded ? &Bank->ScrapeConcreteLoop : nullptr;
         return Bank->ScrapeSkidblockLoop.bLoaded ? &Bank->ScrapeSkidblockLoop : nullptr;
     }
     if (ChannelIdx == static_cast<int32>(TourSound::EScrapeChannel::DoorRub) ||
@@ -583,7 +585,10 @@ void FContinuousScrapePool::RenderSubBlock(
         const float SpeedGate = FMath::SmoothStep(0.5f, 8.0f, RawSpeed);
         const float TargetEnv = RawIntensity * SpeedGate;
 
-        const float StepCoef = (TargetEnv > Ch.Env) ? AttackStep : ReleaseStep;
+        const bool bIsFloorSkid = (C == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid));
+        const float ChanAtk = bIsFloorSkid ? (1.f - FMath::Exp(-SubDt / 0.020f)) : AttackStep;
+        const float ChanRel = bIsFloorSkid ? (1.f - FMath::Exp(-SubDt / 0.055f)) : ReleaseStep;
+        const float StepCoef = (TargetEnv > Ch.Env) ? ChanAtk : ChanRel;
         Ch.Env += StepCoef * (TargetEnv - Ch.Env);
         if (Ch.Env < 0.0008f && TargetEnv <= 0.f)
         {
@@ -593,6 +598,7 @@ void FContinuousScrapePool::RenderSubBlock(
                 Ch.Env = 0.f;
                 Ch.PrevGainL = Ch.PrevGainR = Ch.PrevRevSend = 0.f;
                 Ch.AirLpL = Ch.AirLpR = 0.f;
+                Ch.GrainNoiseLp = 0.f;
             }
             continue;
         }
@@ -601,7 +607,7 @@ void FContinuousScrapePool::RenderSubBlock(
         {
             Ch.Material = In.Material;
         }
-        Ch.SpeedMps += AttackStep * (RawSpeed - Ch.SpeedMps);
+        Ch.SpeedMps += ChanAtk * (RawSpeed - Ch.SpeedMps);
 
         // Evaluate via Unified Dual-Anchor Spatializer.
         FSpatialSourceParams SpParams;
@@ -612,7 +618,6 @@ void FContinuousScrapePool::RenderSubBlock(
         SpParams.Category = ESpatialCategory::Scrape;
         const FSpatialResult Sp = FSpatializer::Evaluate(SpParams, Rate);
 
-        const bool bIsFloorSkid = (C == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid));
         const float SpeedBoost = 0.38f + 0.62f * Unit(Ch.SpeedMps / 45.f);
         const float BaseScale = bIsFloorSkid ? 0.52f : 0.50f;
         const float Level = Ch.Env * SpeedBoost * BaseScale;
@@ -637,9 +642,8 @@ void FContinuousScrapePool::RenderSubBlock(
             : FMath::Clamp(0.76f + 0.52f * Unit(Ch.SpeedMps / 55.f), 0.72f, 1.35f);
         const double LoopStep = bHasLoop ? (double(Pitch) * (double(LoopWav->SampleRate) / double(Rate))) : 0.0;
 
-        const float ChatterHz = bIsFloorSkid
-            ? (26.f + 1.15f * Ch.SpeedMps)
-            : (16.f + 0.85f * Ch.SpeedMps);
+        // Organic road-grain texture modulation (filtered noise ~12-24 Hz, zero periodic sine LFO!).
+        const float GrainLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * (12.f + 0.22f * Ch.SpeedMps) * Dt);
         const float MatBright = (Ch.Material == TourSound::EImpactMaterial::TyreBarrier) ? 0.12f
             : ((Ch.Material == TourSound::EImpactMaterial::ConcreteWall) ? 0.42f : 1.0f);
         const float ProcBlend = bHasLoop ? 0.22f : 1.0f;
@@ -651,12 +655,12 @@ void FContinuousScrapePool::RenderSubBlock(
             GR += StepR;
             GRev += StepRev;
 
-            Ch.ModPhase += ChatterHz * Dt;
-            if (Ch.ModPhase >= 1.f) Ch.ModPhase -= 1.f;
-            const float Mod = 0.76f + 0.24f * FMath::Sin(2.f * UE_PI * Ch.ModPhase);
+            const float Nz = Rng.NextSigned();
+            Ch.GrainNoiseLp += GrainLpCoef * (Nz - Ch.GrainNoiseLp);
+            const float GrainMod = FMath::Clamp(Ch.GrainNoiseLp * 3.2f, -1.f, 1.f);
+            const float Mod = 0.84f + 0.16f * GrainMod;
 
             // Subtle procedural grit/chatter layer prevents any static repetition on long slides.
-            const float Nz = Rng.NextSigned();
             const float Primary = Ch.PrimaryBp.Tick(Nz) * 1.25f;
             const float Grit = Ch.GritBp.Tick(Nz) * 0.75f * MatBright;
             const float Proc = (Primary + Grit) * Mod * ProcBlend;
@@ -677,15 +681,15 @@ void FContinuousScrapePool::RenderSubBlock(
 
                 if (bIsFloorSkid)
                 {
-                    // Centered underbody titanium skid-block keeps subtle stereo width underneath the floor.
-                    const float WMod = 1.65f * (0.86f + 0.14f * FMath::Sin(2.f * UE_PI * Ch.ModPhase));
+                    // Centered underbody skid-block keeps subtle stereo width underneath the floor.
+                    const float WMod = 1.65f * (0.90f + 0.10f * GrainMod);
                     SigL += (0.85f * WL + 0.15f * WR) * WMod;
                     SigR += (0.85f * WR + 0.15f * WL) * WMod;
                 }
                 else
                 {
                     // Point-source wall/door scrape sums WAV cleanly to mono before L/R constant-power pan.
-                    const float WMono = 0.5f * (WL + WR) * 1.65f * (0.88f + 0.12f * FMath::Sin(2.f * UE_PI * Ch.ModPhase));
+                    const float WMono = 0.5f * (WL + WR) * 1.65f * (0.91f + 0.09f * GrainMod);
                     SigL += WMono;
                     SigR += WMono;
                 }

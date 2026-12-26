@@ -146,7 +146,7 @@ private:
         float PrevRevSend = 0.f;
         float AirLpL = 0.f;
         float AirLpR = 0.f;
-        float ModPhase = 0.f;
+        float GrainNoiseLp = 0.f;
         double LoopPos = 0.0;
         TourSound::FBand PrimaryBp;
         TourSound::FBand GritBp;

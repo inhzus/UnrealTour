@@ -348,9 +348,9 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     WTel.bAssistTcActive = Powertrain.bAssistTcActive;
     WTel.bValid = bUltra || ContactSim.IsValid();
 
-    // Wire continuous GT3/SU7 underbody titanium skid-block floor-bottoming scrape directly from Ledger.Floor.Z.
+    // Wire continuous GT3/SU7 underbody floor-bottoming scrape directly from Ledger.Floor.Z (profile-aware).
     Sound.ScrapeContacts[static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid)] =
-        TourAudio::ComputeFloorSkidState(WTel.FloorBottomingForceN, float(Speed));
+        TourAudio::ComputeFloorSkidState(WTel.FloorBottomingForceN, float(Speed), Sound.Profile);
 
     if (WTel.bValid)
     {
@@ -401,7 +401,7 @@ void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EI
     if (ClampedIntensity <= .02f) return;
 
     // Anti-flood cooldown across simultaneous multi-car contacts; allow stronger hits to cut through.
-    if (Time - LastGlobalImpactAudioTime < .035 && ClampedIntensity <= LastGlobalImpactIntensity * 1.15f)
+    if (Time - LastGlobalImpactAudioTime < .065 && ClampedIntensity <= LastGlobalImpactIntensity * 1.25f)
         return;
 
     const ATourDriver* Focus = GetFocusedCar();

@@ -103,7 +103,8 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     LimiterPhase = 0.f;
     LimiterCut = 0.f;
     PopCooldown = 0.f;
-    GustPhase = 0.f;
+    GustLp1 = GustLp2 = 0.f;
+    WindAirLpL = WindAirLpR = 0.f;
     bLimiterCutting = false;
     bCutEngaged = Cut > 0.48f;
     bBlipEngaged = Blip > 0.35f;
@@ -334,19 +335,21 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
     {
         constexpr int32 FloorIdx = static_cast<int32>(EScrapeChannel::UnderbodyFloorSkid);
         if (!EffectiveScrapes[FloorIdx].bActive && Target.Wheel.bValid &&
-            FMath::IsFinite(Target.Wheel.FloorBottomingForceN) && Target.Wheel.FloorBottomingForceN > 350.f)
+            FMath::IsFinite(Target.Wheel.FloorBottomingForceN))
         {
+            const bool bGT3 = (State.Profile == EVehicleProfile::GT3_V10);
+            const float OnsetN = bGT3 ? 650.f : 1800.f;
+            const float MinSpeedMps = bGT3 ? 2.5f : 4.5f;
             const float SpeedMps = FMath::Max(State.SpeedKph, 0.f) / 3.6f;
-            if (SpeedMps > 2.f)
+            if (Target.Wheel.FloorBottomingForceN > OnsetN && SpeedMps > MinSpeedMps)
             {
-                // Matches TourHaptics FloorOnsetN (500 N) .. FloorFullN (12000 N) bottoming envelope.
-                const float NormForce = Unit((Target.Wheel.FloorBottomingForceN - 350.f) / 11650.f);
-                EffectiveScrapes[FloorIdx].Material = EImpactMaterial::HardBarrier;
-                EffectiveScrapes[FloorIdx].Intensity = FMath::Pow(NormForce, 0.68f);
+                const float NormForce = Unit((Target.Wheel.FloorBottomingForceN - OnsetN) / (12000.f - OnsetN));
+                EffectiveScrapes[FloorIdx].Material = bGT3 ? EImpactMaterial::HardBarrier : EImpactMaterial::ConcreteWall;
+                EffectiveScrapes[FloorIdx].Intensity = FMath::Pow(NormForce, 0.68f) * (bGT3 ? 1.0f : 0.55f);
                 EffectiveScrapes[FloorIdx].SpeedMps = SpeedMps;
                 EffectiveScrapes[FloorIdx].Pan = 0.f;
                 EffectiveScrapes[FloorIdx].DistanceM = 1.2f;
-                EffectiveScrapes[FloorIdx].bActive = true;
+                EffectiveScrapes[FloorIdx].bActive = (EffectiveScrapes[FloorIdx].Intensity > 0.008f);
             }
         }
     }

@@ -66,7 +66,10 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.bPhysicsGearbox = Target.bPhysicsGearbox;
     State.bPhysicsLimiter = Target.bPhysicsLimiter;
     State.Gear = Target.Gear;
-    State.Rpm = FMath::Clamp(FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f, 950.f, 9000.f);
+    const float ResetMaxRpm = IsGt3IceProfile(State.Profile)
+        ? FMath::Max(9000.f, GetEngineAudioProfile(State.Profile).MaxRpm)
+        : 9000.f;
+    State.Rpm = FMath::Clamp(FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f, 950.f, ResetMaxRpm);
     State.SpeedKph = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 360.f);
     State.Throttle = Unit(FMath::IsFinite(Target.Throttle) ? Target.Throttle : 0.f);
     State.ForwardG = FMath::IsFinite(Target.ForwardG) ? Target.ForwardG : 0.f;
@@ -95,7 +98,10 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     Cut = Target.bPhysicsGearbox ? Unit(Target.PhysicsShiftCut) : 0.f;
     Blip = Target.bPhysicsGearbox ? Unit(Target.PhysicsBlip) : 0.f;
     Lift = 0.f;
-    const float Rev = Unit((State.Rpm - 1200.f) / 7400.f);
+    const FEngineAudioProfile& ResetProf = GetEngineAudioProfile(State.Profile);
+    const float Rev = IsGt3IceProfile(State.Profile)
+        ? Unit((State.Rpm - ResetProf.RevBaseRpm) / FMath::Max(ResetProf.RevSpanRpm, 1.f))
+        : Unit((State.Rpm - 1200.f) / 7400.f);
     LoadSmooth = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.MotorLoad : Unit(State.Throttle * 0.90f + 0.78f * Blip);
     Overrun = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.RegenLoad : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * State.Throttle);
     RawTach = State.Rpm;

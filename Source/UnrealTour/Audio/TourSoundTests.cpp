@@ -258,7 +258,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioSampleBankAndProfilesTest,"UnrealTour
 bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
 {
     const auto Bank=TourSound::FSampleBank::Get();
-    TestEqual(TEXT("All 24 processed audio samples loaded"),Bank->LoadedCount,Bank->ExpectedCount);
+    TestEqual(TEXT("All processed audio samples loaded"),Bank->LoadedCount,Bank->ExpectedCount);
     TestTrue(TEXT("Sample bank reports complete"),Bank->IsComplete());
 
     auto CheckSample=[&](const TCHAR* Name, const TourSound::FSample& S, bool bLoop)
@@ -297,6 +297,15 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     CheckSample(TEXT("Gt3UpshiftBark"),Bank->Gt3UpshiftBark,false);
     CheckSample(TEXT("Gt3DownshiftBlip"),Bank->Gt3DownshiftBlip,false);
     CheckSample(TEXT("Gt3ExhaustPop"),Bank->Gt3ExhaustPop,false);
+
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OnCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3Flat6On[%d]"),I),Bank->Gt3Flat6On[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3Flat6Off[%d]"),I),Bank->Gt3Flat6Off[I],true);
+    CheckSample(TEXT("Gt3Flat6Gearbox"),Bank->Gt3Flat6Gearbox,true);
+    CheckSample(TEXT("Gt3Flat6UpshiftBark"),Bank->Gt3Flat6UpshiftBark,false);
+    CheckSample(TEXT("Gt3Flat6DownshiftBlip"),Bank->Gt3Flat6DownshiftBlip,false);
+    CheckSample(TEXT("Gt3Flat6ExhaustPop"),Bank->Gt3Flat6ExhaustPop,false);
 
     CheckSample(TEXT("EvInverterLow"),Bank->EvInverterLow,true);
     CheckSample(TEXT("EvMotorHigh"),Bank->EvMotorHigh,true);
@@ -567,6 +576,26 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     for (int32 I=0; I<TourSound::FSampleBank::Gt3OffCount; ++I) OffSpec[I]=SampleSpec(Bank->Gt3Off[I]);
     TestTrue(TEXT("GT3 V10 off-throttle centroids climb monotonically"),
         OffSpec[1].CentroidHz>OffSpec[0].CentroidHz*1.2 && OffSpec[2].CentroidHz>OffSpec[1].CentroidHz*1.2);
+
+    FSpectrumMetrics Flat6OnSpec[TourSound::FSampleBank::Gt3Flat6OnCount];
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OnCount; ++I) Flat6OnSpec[I]=SampleSpec(Bank->Gt3Flat6On[I]);
+    for (int32 I=1; I<TourSound::FSampleBank::Gt3Flat6OnCount; ++I)
+    {
+        TestTrue(FString::Printf(TEXT("GT3 Flat-6 on-throttle centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
+            I,Flat6OnSpec[I].CentroidHz,I-1,Flat6OnSpec[I-1].CentroidHz),
+            Flat6OnSpec[I].CentroidHz>Flat6OnSpec[I-1].CentroidHz*1.15);
+    }
+    TestTrue(TEXT("GT3 Flat-6 9000 RPM sample has iconic screaming 1.5-6 kHz and 3-8 kHz boxer shriek"),
+        Flat6OnSpec[5].CentroidHz>1500. && Flat6OnSpec[5].Frac15To6k>.30 && Flat6OnSpec[5].Frac3To8k>.10);
+
+    FSpectrumMetrics Flat6OffSpec[TourSound::FSampleBank::Gt3Flat6OffCount];
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I) Flat6OffSpec[I]=SampleSpec(Bank->Gt3Flat6Off[I]);
+    for (int32 I=1; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I)
+    {
+        TestTrue(FString::Printf(TEXT("GT3 Flat-6 off-throttle centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
+            I,Flat6OffSpec[I].CentroidHz,I-1,Flat6OffSpec[I-1].CentroidHz),
+            Flat6OffSpec[I].CentroidHz>Flat6OffSpec[I-1].CentroidHz*1.2);
+    }
 
     // Live FVoice WOT checks at 8200 RPM (GT3) and 250 km/h (SU7 Ultra EV).
     TourSound::FFrame Gt3Wot=Gt3Frame;
@@ -2825,13 +2854,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Sample Bank Completeness (47 WAVs) & Multi-Variation Round-Robin
+    // 1) Sample Bank Completeness (61 WAVs) & Multi-Variation Round-Robin
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
-        TestTrue(FString::Printf(TEXT("Stage 3 sample bank loads all %d production WAVs (%d loaded)"),
+        TestTrue(FString::Printf(TEXT("Sample bank loads all %d production WAVs (%d loaded)"),
             TourSound::NumSampleIds, Bank->LoadedCount),
-            Bank->IsComplete() && Bank->LoadedCount == 47);
+            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 61);
 
         const TourSound::ESampleGroup Stage3Groups[6] = {
             TourSound::ESampleGroup::ImpactHardBarrier,
@@ -3637,6 +3666,382 @@ bool FTourAudioForensicRealismTest::RunTest(const FString&)
         TestTrue(FString::Printf(TEXT("SU7 Wheel.bValid respects RegenLoad=0 during -1.35G braking without -ForwardG snap (zero=%.4f < high=%.4f)"),
             ZeroRegenRms, HighRegenRms),
             HighRegenRms > ZeroRegenRms * 1.5);
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioPorsche992Flat6Test, "UnrealTour.Audio.Porsche992Flat6",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioPorsche992Flat6Test::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    const bool bDumpWav = FParse::Param(FCommandLine::Get(), TEXT("TourDumpAudioForensics"));
+    FString DumpTag = TEXT("Porsche992");
+    FParse::Value(FCommandLine::Get(), TEXT("TourForensicTag="), DumpTag);
+    const FString DumpDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AudioEvidence"), TEXT("Forensics"), DumpTag);
+
+    auto WriteStereoWav = [&](const FString& Name, const TArray<float>& Interleaved)
+    {
+        if (!bDumpWav || Interleaved.IsEmpty()) return;
+        const int32 NumSamples = Interleaved.Num();
+        const int32 DataBytes = NumSamples * 2;
+        TArray<uint8> Bytes;
+        Bytes.SetNumUninitialized(44 + DataBytes);
+        auto Put16 = [&](int32 At, uint16 V) { Bytes[At] = uint8(V); Bytes[At + 1] = uint8(V >> 8); };
+        auto Put32 = [&](int32 At, uint32 V)
+        {
+            Bytes[At] = uint8(V); Bytes[At + 1] = uint8(V >> 8);
+            Bytes[At + 2] = uint8(V >> 16); Bytes[At + 3] = uint8(V >> 24);
+        };
+        Put32(0, 0x46464952u); Put32(4, uint32(36 + DataBytes)); Put32(8, 0x45564157u);
+        Put32(12, 0x20746d66u); Put32(16, 16); Put16(20, 1); Put16(22, 2);
+        Put32(24, uint32(Rate)); Put32(28, uint32(Rate * 4)); Put16(32, 4); Put16(34, 16);
+        Put32(36, 0x61746164u); Put32(40, uint32(DataBytes));
+        for (int32 I = 0; I < NumSamples; ++I)
+        {
+            const int16 S = int16(FMath::RoundToInt(FMath::Clamp(Interleaved[I], -1.f, 1.f) * 32767.f));
+            Bytes[44 + I * 2] = uint8(uint16(S));
+            Bytes[45 + I * 2] = uint8(uint16(S) >> 8);
+        }
+        IFileManager::Get().MakeDirectory(*DumpDir, true);
+        FFileHelper::SaveArrayToFile(Bytes, *FPaths::Combine(DumpDir, Name + TEXT(".wav")));
+    };
+
+    auto GoertzelBandPeakPower = [](const TArray<float>& Mono, double CenterHz, double HalfWidthHz, double StepHz) -> double
+    {
+        const int32 N = Mono.Num();
+        if (N < 256) return 0.;
+        double BestPwr = 0.;
+        for (double FHz = FMath::Max(20., CenterHz - HalfWidthHz); FHz <= CenterHz + HalfWidthHz + 1e-6; FHz += StepHz)
+        {
+            const double W = 2.0 * UE_DOUBLE_PI * FHz / double(Rate);
+            const double Coeff = 2.0 * FMath::Cos(W);
+            double S0 = 0., S1 = 0., S2 = 0.;
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                S0 = double(Mono[I]) * Win + Coeff * S1 - S2;
+                S2 = S1; S1 = S0;
+            }
+            const double Pwr = FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.) / (double(N) * double(N));
+            BestPwr = FMath::Max(BestPwr, Pwr);
+        }
+        return BestPwr;
+    };
+
+    auto RenderSteadyMono = [&](const TourSound::FFrame& Frame, int32 WarmupBlocks, int32 MeasBlocks,
+        const TCHAR* DumpName, double& OutRms, float& OutPeak, bool& OutFinite, float* OutFinalRpm = nullptr) -> TArray<float>
+    {
+        TourSound::FVoice V(Rate);
+        TArray<float> Mono;
+        TArray<float> DumpStereo;
+        Mono.Reserve(MeasBlocks * Blk);
+        if (bDumpWav && DumpName) DumpStereo.Reserve(MeasBlocks * Blk * 2);
+        double SumSq = 0.;
+        OutPeak = 0.f;
+        OutFinite = true;
+        for (int32 B = 0; B < WarmupBlocks + MeasBlocks; ++B)
+        {
+            V.Render(Frame, Buf, Blk);
+            if (B >= WarmupBlocks)
+            {
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    OutFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    OutPeak = FMath::Max(OutPeak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumSq += double(L) * L + double(R) * R;
+                    Mono.Add(0.5f * (L + R));
+                    if (bDumpWav && DumpName) { DumpStereo.Add(L); DumpStereo.Add(R); }
+                }
+            }
+        }
+        if (OutFinalRpm) *OutFinalRpm = V.GetRpm();
+        OutRms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(Mono.Num(), 1))));
+        if (DumpName) WriteStereoWav(DumpName, DumpStereo);
+        return Mono;
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Dominant Firing-Order Harmonic Differentiation:
+    //    Huracan GT3 EVO2 (V10 @ 8,000 RPM -> 5.0x=666.7 Hz, 10.0x=1333.3 Hz)
+    //    vs Porsche 911 GT3 R (Flat-6 @ 8,800 RPM -> 3.0x=440 Hz, 6.0x=880 Hz, 9.0x=1320 Hz)
+    // ------------------------------------------------------------------
+    {
+        TourSound::FFrame V10F;
+        V10F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        V10F.Master = 1.f; V10F.Engine = 1.f; V10F.Wind = 0.f; V10F.Tires = 0.f; V10F.Brakes = 0.f; V10F.Ambience = 0.f;
+        V10F.bPhysicsGearbox = true;
+        V10F.Rpm = 8000.f; V10F.RedlineRpm = 8600.f; V10F.SpeedKph = 232.f; V10F.Gear = 5; V10F.Throttle = 1.f; V10F.ForwardG = 0.65f;
+
+        TourSound::FFrame Flat6F = V10F;
+        Flat6F.Profile = TourSound::EVehicleProfile::GT3_Flat6;
+        Flat6F.Rpm = 8800.f; Flat6F.RedlineRpm = 9250.f; Flat6F.SpeedKph = 248.f;
+
+        double V10Rms = 0., F6Rms = 0.;
+        float V10Pk = 0.f, F6Pk = 0.f;
+        bool bV10Fin = true, bF6Fin = true;
+        const TArray<float> V10Mono = RenderSteadyMono(V10F, 64, 96, TEXT("Compare_V10_8000RPM"), V10Rms, V10Pk, bV10Fin);
+        const TArray<float> F6Mono = RenderSteadyMono(Flat6F, 64, 96, TEXT("Compare_Flat6_8800RPM"), F6Rms, F6Pk, bF6Fin);
+
+        // V10 @ 8,000 RPM: f1 = 133.33 Hz -> 5.0x = 666.7 Hz vs Flat-6 3.0x@8000 = 400 Hz
+        const double V10Pwr5x = GoertzelBandPeakPower(V10Mono, 666.7, 14.0, 2.0);
+        const double V10Pwr3x = GoertzelBandPeakPower(V10Mono, 400.0, 14.0, 2.0);
+        const double V10SepDb = 10.0 * FMath::LogX(10.0, (V10Pwr5x + 1e-18) / (V10Pwr3x + 1e-18));
+
+        // Flat-6 @ 8,800 RPM: f1 = 146.67 Hz -> 3.0x = 440 Hz, 6.0x = 880 Hz, 9.0x = 1320 Hz vs V10 5.0x@8800 = 733.3 Hz
+        const double F6Pwr3x = GoertzelBandPeakPower(F6Mono, 440.0, 14.0, 2.0);
+        const double F6Pwr6x = GoertzelBandPeakPower(F6Mono, 880.0, 14.0, 2.0);
+        const double F6Pwr9x = GoertzelBandPeakPower(F6Mono, 1320.0, 14.0, 2.0);
+        const double F6Pwr5x = GoertzelBandPeakPower(F6Mono, 733.3, 14.0, 2.0);
+        const double F6Sep3xDb = 10.0 * FMath::LogX(10.0, (F6Pwr3x + 1e-18) / (F6Pwr5x + 1e-18));
+        const double F6Sep6xDb = 10.0 * FMath::LogX(10.0, (F6Pwr6x + 1e-18) / (F6Pwr5x + 1e-18));
+        const double F6Sep9xDb = 10.0 * FMath::LogX(10.0, (F6Pwr9x + 1e-18) / (F6Pwr5x + 1e-18));
+
+        // RMS parity between Huracan V10 and Porsche 992 Flat-6 WOT powertrain
+        const double RmsDiffDb = 20.0 * FMath::LogX(10.0, (F6Rms + 1e-9) / (V10Rms + 1e-9));
+
+        TestTrue(FString::Printf(TEXT("Huracan V10 @ 8000 RPM is dominated by 5.0x (667Hz) over 3.0x (400Hz) (+%.1f dB)"), V10SepDb),
+            bV10Fin && V10Pk < 0.90f && V10SepDb > 12.0);
+        TestTrue(FString::Printf(TEXT("Porsche 992 Flat-6 @ 8800 RPM is dominated by 3.0x/6.0x/9.0x over 5.0x (+%.1f/+%.1f/+%.1f dB)"),
+            F6Sep3xDb, F6Sep6xDb, F6Sep9xDb),
+            bF6Fin && F6Pk < 0.90f && F6Sep3xDb > 10.0 && F6Sep6xDb > 10.0 && F6Sep9xDb > 12.0);
+        TestTrue(FString::Printf(TEXT("Flat-6 @ 8800 RPM maintains natural WOT RMS parity vs V10 @ 8000 RPM (F6=%.4f V10=%.4f diff=%+.2f dB)"),
+            F6Rms, V10Rms, RmsDiffDb),
+            F6Rms > 0.16 && F6Rms < 0.27 && FMath::Abs(RmsDiffDb) < 2.0);
+
+        // Extended 9,250 RPM rev ceiling check (never prematurely clamped at 9,000 or 9,200 RPM)
+        TourSound::FFrame F6Redline = Flat6F;
+        F6Redline.Rpm = 9250.f;
+        double RedRms = 0.; float RedPk = 0.f; bool bRedFin = true; float FinalRpm = 0.f;
+        RenderSteadyMono(F6Redline, 80, 32, nullptr, RedRms, RedPk, bRedFin, &FinalRpm);
+        TestTrue(FString::Printf(TEXT("Porsche 992 Flat-6 reaches full 9,250 RPM rev ceiling without clamp (got %.1f RPM, pk=%.4f)"),
+            FinalRpm, RedPk),
+            bRedFin && FinalRpm > 9220.f && RedPk < 0.90f && RedRms > 0.16);
+
+        // Hood/cockpit rear-mounted sequential gearbox + ITB intake presence check
+        TourSound::FFrame F6Hood = Flat6F;
+        F6Hood.Hood = 1.f;
+        double HoodRms = 0.; float HoodPk = 0.f; bool bHoodFin = true;
+        const TArray<float> F6HoodMono = RenderSteadyMono(F6Hood, 64, 64, TEXT("Compare_Flat6_8800RPM_Hood"), HoodRms, HoodPk, bHoodFin);
+        // Check distinct upper-mid/firewall gearbox+ITB energy (1.5-4.5 kHz) increases in Hood view
+        const double ChaseGb = GoertzelBandPeakPower(F6Mono, 2400.0, 600.0, 25.0);
+        const double HoodGb = GoertzelBandPeakPower(F6HoodMono, 2400.0, 600.0, 25.0);
+        TestTrue(FString::Printf(TEXT("Porsche 992 Hood view retains crisp ITB + rear sequential gearbox presence (hoodRms=%.4f pk=%.4f gb=%.6f/%.6f)"),
+            HoodRms, HoodPk, HoodGb, ChaseGb),
+            bHoodFin && HoodPk < 0.90f && HoodRms > F6Rms * 0.92 && HoodGb >= ChaseGb * 0.95);
+
+        AddInfo(FString::Printf(TEXT("V10 vs Flat-6 Harmonic Gate: V10 5x/3x=+%.1fdB (rms=%.4f pk=%.4f) | Flat-6 3x/5x=+%.1fdB 6x/5x=+%.1fdB 9x/5x=+%.1fdB (rms=%.4f pk=%.4f diff=%+.2fdB) | Redline=%.0f RPM"),
+            V10SepDb, V10Rms, V10Pk, F6Sep3xDb, F6Sep6xDb, F6Sep9xDb, F6Rms, F6Pk, RmsDiffDb, FinalRpm));
+    }
+
+    // ------------------------------------------------------------------
+    // 2) Shared Stage 1-3 Hard-Braking Forensic Parity (Zero <250 Hz ABS Drum + 650 N Titanium Floor)
+    // ------------------------------------------------------------------
+    {
+        auto MeasureHardBrake = [&](TourSound::EVehicleProfile Prof, uint16 SoloMask, const TCHAR* DumpName,
+            double& OutRms, double& OutLow250, float& OutPeak)
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F;
+            const int32 TotalBlocks = int32(FMath::RoundToDouble(3.2 * double(Rate) / double(Blk)));
+            const int32 StartBlock = int32(FMath::RoundToDouble(1.2 * double(Rate) / double(Blk)));
+            const float LpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 250.f / float(Rate));
+            float Lp1 = 0.f, Lp2 = 0.f;
+            double SumSq = 0., LowSq = 0.;
+            int32 N = 0;
+            OutPeak = 0.f;
+            TArray<float> DumpStereo;
+            if (bDumpWav && DumpName) DumpStereo.Reserve(TotalBlocks * Blk * 2);
+            for (int32 B = 0; B < TotalBlocks; ++B)
+            {
+                const double T = double(B * Blk) / double(Rate);
+                F = {};
+                F.Profile = Prof;
+                F.Master = 1.f; F.Engine = 1.f; F.Wind = 1.f; F.Tires = 1.f; F.Brakes = 1.f;
+                F.Ambience = 1.f; F.Impacts = 0.90f; F.Rivals = 0.f;
+                F.bPhysicsGearbox = true;
+                F.BusSoloMask = SoloMask;
+                F.Wheel.bValid = true;
+                F.Wheel.CompoundKind = 0u;
+                F.Wheel.MaxBrakeTorqueNm[0] = 3800.f;
+                F.Wheel.MaxBrakeTorqueNm[1] = 2100.f;
+                for (int32 I = 0; I < 4; ++I)
+                {
+                    F.Wheel.NominalLoadN[I] = (I < 2) ? 3500.f : 4000.f;
+                    F.Wheel.EffectiveAlphaPeakDeg[I] = 7.2f;
+                    F.Wheel.SurfaceKind[I] = 0;
+                    F.Wheel.TireTempInnerC[I] = F.Wheel.TireTempMidC[I] = F.Wheel.TireTempOuterC[I] = F.Wheel.TireFlashTempC[I] = 92.f;
+                }
+                if (T < 1.0)
+                {
+                    F.SpeedKph = 255.f;
+                    F.Rpm = (Prof == TourSound::EVehicleProfile::GT3_Flat6) ? 8800.f : 7900.f;
+                    F.RedlineRpm = (Prof == TourSound::EVehicleProfile::GT3_Flat6) ? 9250.f : 8600.f;
+                    F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.55f;
+                    for (int32 I = 0; I < 4; ++I) F.Wheel.LoadN[I] = (I < 2) ? 4500.f : 5600.f;
+                }
+                else
+                {
+                    const double Bt = T - 1.0;
+                    const float SpeedKph = FMath::Max(70.f, 255.f - float(Bt * 85.0));
+                    F.SpeedKph = SpeedKph;
+                    F.Gear = (Bt < 0.7) ? 5 : ((Bt < 1.4) ? 4 : 3);
+                    F.Rpm = FMath::Clamp(((Prof == TourSound::EVehicleProfile::GT3_Flat6) ? 5800.f : 5200.f) + (SpeedKph - 80.f) * 14.f, 3800.f, 8900.f);
+                    F.RedlineRpm = (Prof == TourSound::EVehicleProfile::GT3_Flat6) ? 9250.f : 8600.f;
+                    F.Throttle = 0.f; F.ForwardG = -1.65f;
+                    F.Wheel.BrakePedal = 1.f; F.Wheel.bBrakeAbsActive = true;
+                    const float Cyc = FMath::Sin(2.f * UE_PI * 12.0f * float(Bt));
+                    const uint8 Valve = (Cyc > 0.35f) ? 2u : ((Cyc > -0.25f) ? 1u : 0u);
+                    for (int32 I = 0; I < 4; ++I)
+                    {
+                        F.Wheel.LoadN[I] = (I < 2) ? 6200.f : 2400.f;
+                        F.Wheel.SlipRatio[I] = -0.095f - 0.035f * Cyc;
+                        F.Wheel.BrakeFrictionTorqueNm[I] = ((I < 2) ? 3100.f : 1650.f) * (0.86f - 0.14f * Cyc);
+                        F.Wheel.BrakePressureBar[I] = ((I < 2) ? 88.f : 58.f) * (0.86f - 0.14f * Cyc);
+                        F.Wheel.BrakeDiscTempC[I] = 360.f;
+                        F.Wheel.BrakePadTempC[I] = 340.f;
+                        F.Wheel.BrakeAbsDuty[I] = 0.58f;
+                        F.Wheel.BrakeAbsValveState[I] = Valve;
+                    }
+                }
+                V.Render(F, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    if (bDumpWav && DumpName) { DumpStereo.Add(L); DumpStereo.Add(R); }
+                    const float Mid = 0.5f * (L + R);
+                    Lp1 += LpCoef * (Mid - Lp1);
+                    Lp2 += LpCoef * (Lp1 - Lp2);
+                    if (B >= StartBlock)
+                    {
+                        OutPeak = FMath::Max(OutPeak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                        SumSq += double(L) * L + double(R) * R;
+                        LowSq += double(Lp2) * Lp2;
+                        ++N;
+                    }
+                }
+            }
+            if (DumpName) WriteStereoWav(DumpName, DumpStereo);
+            OutRms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(N, 1))));
+            OutLow250 = FMath::Sqrt(LowSq / double(FMath::Max(N, 1)));
+        };
+
+        double V10MixRms = 0., V10MixLo = 0., F6MixRms = 0., F6MixLo = 0.;
+        double V10BrkRms = 0., V10BrkLo = 0., F6BrkRms = 0., F6BrkLo = 0.;
+        double V10TirRms = 0., V10TirLo = 0., F6TirRms = 0., F6TirLo = 0.;
+        float V10MixPk = 0.f, F6MixPk = 0.f, V10BrkPk = 0.f, F6BrkPk = 0.f, V10TirPk = 0.f, F6TirPk = 0.f;
+
+        MeasureHardBrake(TourSound::EVehicleProfile::GT3_V10, 0, TEXT("Compare_V10_HardBrake_FullMix"), V10MixRms, V10MixLo, V10MixPk);
+        MeasureHardBrake(TourSound::EVehicleProfile::GT3_Flat6, 0, TEXT("Compare_Flat6_HardBrake_FullMix"), F6MixRms, F6MixLo, F6MixPk);
+        MeasureHardBrake(TourSound::EVehicleProfile::GT3_V10, uint16(1u << 3), nullptr, V10BrkRms, V10BrkLo, V10BrkPk);
+        MeasureHardBrake(TourSound::EVehicleProfile::GT3_Flat6, uint16(1u << 3), TEXT("Compare_Flat6_HardBrake_Brakes"), F6BrkRms, F6BrkLo, F6BrkPk);
+        MeasureHardBrake(TourSound::EVehicleProfile::GT3_V10, uint16(1u << 2), nullptr, V10TirRms, V10TirLo, V10TirPk);
+        MeasureHardBrake(TourSound::EVehicleProfile::GT3_Flat6, uint16(1u << 2), TEXT("Compare_Flat6_HardBrake_Tires"), F6TirRms, F6TirLo, F6TirPk);
+
+        TestTrue(FString::Printf(TEXT("Porsche 992 hard braking eliminates <250Hz ABS drum artifact (brakesLow250=%.5f, pk=%.4f)"),
+            F6BrkLo, F6MixPk),
+            F6MixPk < 0.90f && F6BrkLo < 0.010 && F6BrkRms > 0.010);
+        TestTrue(FString::Printf(TEXT("Porsche 992 shares exact GT3 Brakes & Tires bus parity with Huracan (Brk %.4f/%.4f, Tir %.4f/%.4f, Mix %.4f/%.4f)"),
+            F6BrkRms, V10BrkRms, F6TirRms, V10TirRms, F6MixRms, V10MixRms),
+            FMath::Abs(F6BrkRms - V10BrkRms) < 0.005 && FMath::Abs(F6TirRms - V10TirRms) < 0.005 &&
+            F6MixRms > V10MixRms * 0.78 && F6MixRms < V10MixRms * 1.28);
+
+        // Verify 650 N GT3 titanium floor skid onset applies identically to GT3_Flat6.
+        const TourSound::FScrapeContactState Below = TourAudio::ComputeFloorSkidState(600.f, 180.f, TourSound::EVehicleProfile::GT3_Flat6);
+        const TourSound::FScrapeContactState Above = TourAudio::ComputeFloorSkidState(2400.f, 180.f, TourSound::EVehicleProfile::GT3_Flat6);
+        TestTrue(TEXT("Porsche 992 GT3 uses 650 N FIA titanium skid-block floor-bottoming threshold"),
+            !Below.bActive && Above.bActive && Above.Material == TourSound::EImpactMaterial::HardBarrier);
+    }
+
+    // ------------------------------------------------------------------
+    // 3) Mixed-GT3 Rival Audio Differentiation & 7-Rival Full-Load DSP Budget (< 0.5 ms / 512 frames)
+    // ------------------------------------------------------------------
+    {
+        auto RenderSingleRival = [&](TourSound::EVehicleProfile RivProf, float RivRpm, double& OutRms) -> TArray<float>
+        {
+            TourSound::FFrame F;
+            F.Profile = TourSound::EVehicleProfile::GT3_Flat6;
+            F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f; F.Rivals = 1.f;
+            F.NumRivals = 1;
+            TourSound::FRivalFrame& R = F.RivalSlots[0];
+            R.CarIndex = 1; R.Profile = RivProf;
+            R.DistanceM = 8.f; R.Pan = 0.f; R.FrontDot = 0.5f; R.ExhaustDot = 0.9f; R.RadialVelMps = 0.f;
+            R.SpeedKph = 230.f; R.Rpm = RivRpm;
+            R.RedlineRpm = (RivProf == TourSound::EVehicleProfile::GT3_Flat6) ? 9250.f : 8600.f;
+            R.Gear = 5; R.Throttle = 1.f; R.bPhysicsGearbox = true;
+            float Pk = 0.f; bool bFin = true;
+            return RenderSteadyMono(F, 48, 80, nullptr, OutRms, Pk, bFin);
+        };
+
+        double RivV10Rms = 0., RivF6Rms = 0.;
+        const TArray<float> RivV10 = RenderSingleRival(TourSound::EVehicleProfile::GT3_V10, 8000.f, RivV10Rms);
+        const TArray<float> RivF6 = RenderSingleRival(TourSound::EVehicleProfile::GT3_Flat6, 8800.f, RivF6Rms);
+        // Note: CarIndex=1 has deterministic DetuneForCar(1) = 1.018!
+        const double Det1 = double(TourSound::FVoice::DetuneForCar(1));
+        const double RivV10_5x = GoertzelBandPeakPower(RivV10, 666.7 * Det1, 18.0, 2.0);
+        const double RivV10_3x = GoertzelBandPeakPower(RivV10, 400.0 * Det1, 18.0, 2.0);
+        const double RivF6_3x = GoertzelBandPeakPower(RivF6, 440.0 * Det1, 18.0, 2.0);
+        const double RivF6_6x = GoertzelBandPeakPower(RivF6, 880.0 * Det1, 18.0, 2.0);
+        const double RivF6_5x = GoertzelBandPeakPower(RivF6, 733.3 * Det1, 18.0, 2.0);
+        const double RivV10SepDb = 10.0 * FMath::LogX(10.0, (RivV10_5x + 1e-18) / (RivV10_3x + 1e-18));
+        const double RivF6SepDb = 10.0 * FMath::LogX(10.0, (FMath::Max(RivF6_3x, RivF6_6x) + 1e-18) / (RivF6_5x + 1e-18));
+
+        TestTrue(FString::Printf(TEXT("Mixed-GT3 rivals render distinct V10 (5x/3x=+%.1fdB) vs Flat-6 (3x|6x/5x=+%.1fdB) spectra"),
+            RivV10SepDb, RivF6SepDb),
+            RivV10Rms > 0.04 && RivF6Rms > 0.04 && RivV10SepDb > 10.0 && RivF6SepDb > 10.0);
+
+        // Full 7-rival mixed grid (3 Huracan V10 + 3 Porsche 992 Flat-6 + 1 SU7 Ultra) CPU & ceiling check
+        TourSound::FVoice PoolVoice(Rate);
+        TourSound::FFrame PF;
+        PF.Profile = TourSound::EVehicleProfile::GT3_Flat6;
+        PF.Master = 1.f; PF.Engine = 1.f; PF.Rivals = 1.f; PF.Tires = 1.f; PF.Brakes = 1.f;
+        PF.Impacts = 0.90f; PF.Wind = 1.f; PF.Ambience = 1.f; PF.Far = 0.4f;
+        PF.SpeedKph = 248.f; PF.Rpm = 8850.f; PF.RedlineRpm = 9250.f; PF.Gear = 5; PF.Throttle = 1.f; PF.bPhysicsGearbox = true;
+        for (int32 W = 0; W < 4; ++W) PF.Road.AddWheel(1.f, 0.09f, 0.25f, 0.f, 0.35f, 0.05f);
+        PF.NumRivals = TourSound::MaxRivals;
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            TourSound::FRivalFrame& RF = PF.RivalSlots[R];
+            RF = {};
+            RF.CarIndex = R + 1;
+            RF.Profile = (R == 6) ? TourSound::EVehicleProfile::EV_SU7Ultra
+                : ((R % 2 == 0) ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::GT3_Flat6);
+            RF.DistanceM = 6.5f + 8.5f * float(R);
+            RF.Pan = (R % 2) ? 0.6f : -0.6f;
+            RF.FrontDot = 0.35f; RF.ExhaustDot = 0.85f;
+            RF.RadialVelMps = (R % 2) ? -12.f : 15.f;
+            RF.SpeedKph = 242.f;
+            RF.Rpm = (RF.Profile == TourSound::EVehicleProfile::GT3_Flat6) ? 9050.f : 7850.f;
+            RF.RedlineRpm = (RF.Profile == TourSound::EVehicleProfile::GT3_Flat6) ? 9250.f : 8600.f;
+            RF.Gear = 5; RF.Throttle = 0.96f; RF.bPhysicsGearbox = true;
+            RF.MotorRpm = 20500.f; RF.MotorLoad = 0.90f;
+            RF.TireScrub = (R < 2) ? 0.55f : 0.f;
+        }
+        for (int32 B = 0; B < 24; ++B) PoolVoice.Render(PF, Buf, Blk);
+        constexpr int32 BenchBlocks = 300;
+        double TotalSec = 0.;
+        float Peak = 0.f;
+        bool bFinite = true;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            const double T0 = FPlatformTime::Seconds();
+            PoolVoice.Render(PF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf) { bFinite &= FMath::IsFinite(X); Peak = FMath::Max(Peak, FMath::Abs(X)); }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        const TourSound::FAudioMetersSnapshot Snap = PoolVoice.GetBusMetersSnapshot();
+        TestTrue(FString::Printf(TEXT("Mixed-GT3 7-rival pool stays finite, under ceiling, and < 0.5 ms/512 frames (%.3f ms, pk=%.4f, rivals=%d/%dH)"),
+            MeanMs, Peak, Snap.ActiveRivals, Snap.ActiveHeroRivals),
+            bFinite && Peak < 0.90f && MeanMs < 0.5 && Snap.ActiveRivals == 7 && Snap.ActiveHeroRivals == 4);
+        AddInfo(FString::Printf(TEXT("Mixed-GT3 7-Rival Pool: %.3f ms/512 frames | RivV10 5x/3x=+%.1fdB RivF6 3x|6x/5x=+%.1fdB | Master %.1f LUFS pk %.4f"),
+            MeanMs, RivV10SepDb, RivF6SepDb, Snap.Master.MomentaryLufs, Peak));
     }
 
     return true;

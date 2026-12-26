@@ -61,6 +61,14 @@ struct FEngineAudioProfile
     float LimiterBaseHz = 16.f;
     float LimiterRevHz = 7.f;
     float ExhaustPopProbScale = 1.0f;
+
+    // Speed/gear-coupled straight-cut sequential gearbox whine voicing (defaults preserve Huracan V10 parity).
+    float GearboxPitchBase = 0.38f;
+    float GearboxPitchSpeed = 1.65f;
+    float GearboxGearBase = 0.62f;
+    float GearboxGearStep = 0.085f;
+    float GearboxGainScale = 1.0f;
+    float GearboxHoodBoost = 0.60f;
 };
 
 inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfile Profile)
@@ -68,10 +76,57 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
     static const FEngineAudioProfile HuracanV10{};
     static const FEngineAudioProfile Porsche992Flat6 = []()
     {
-        // Wave 1 audio override slot: replace with 4.2L NA Flat-6 (9,250 RPM) WAV sample IDs & voicing.
+        // Authentic Porsche 911 GT3 R (992) 4.2L NA Flat-6 (9,250 RPM) + rear-mounted 6-speed sequential.
         FEngineAudioProfile P = HuracanV10;
+        P.OnCount = TourSound::FSampleBank::Gt3Flat6OnCount;
+        P.OnSamples[0] = TourSound::ESampleId::Gt3Flat6On1500;
+        P.OnSamples[1] = TourSound::ESampleId::Gt3Flat6On3000;
+        P.OnSamples[2] = TourSound::ESampleId::Gt3Flat6On4600;
+        P.OnSamples[3] = TourSound::ESampleId::Gt3Flat6On6300;
+        P.OnSamples[4] = TourSound::ESampleId::Gt3Flat6On7800;
+        P.OnSamples[5] = TourSound::ESampleId::Gt3Flat6On9000;
+        P.OnRpms[0] = 1500.f;
+        P.OnRpms[1] = 3000.f;
+        P.OnRpms[2] = 4600.f;
+        P.OnRpms[3] = 6300.f;
+        P.OnRpms[4] = 7800.f;
+        P.OnRpms[5] = 9000.f;
+
+        P.OffCount = TourSound::FSampleBank::Gt3Flat6OffCount;
+        P.OffSamples[0] = TourSound::ESampleId::Gt3Flat6Off2400;
+        P.OffSamples[1] = TourSound::ESampleId::Gt3Flat6Off4500;
+        P.OffSamples[2] = TourSound::ESampleId::Gt3Flat6Off6800;
+        P.OffSamples[3] = TourSound::ESampleId::Gt3Flat6Off8600;
+        P.OffRpms[0] = 2400.f;
+        P.OffRpms[1] = 4500.f;
+        P.OffRpms[2] = 6800.f;
+        P.OffRpms[3] = 8600.f;
+
+        P.GearboxSample = TourSound::ESampleId::Gt3Flat6Gearbox;
+        P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3Flat6UpshiftBark;
+        P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3Flat6DownshiftBlip;
+        P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3Flat6ExhaustPop;
+
+        P.MinRpm = 950.f;
         P.MaxRpm = 9600.f;
-        P.RevSpanRpm = 8050.f;
+        P.RevBaseRpm = 1350.f;
+        P.RevSpanRpm = 7900.f; // Rev == 1.0 at 9,250 RPM redline
+        P.MasterEngineGain = 0.70f;
+        P.SatDriveBase = 0.36f;
+        P.SatDriveRev = 0.78f;
+        P.SatAsym = 0.19f;
+        P.IntakePresence = 0.46f;
+        P.LimiterBaseHz = 19.f;
+        P.LimiterRevHz = 8.f;
+        P.ExhaustPopProbScale = 1.22f;
+
+        // Rear-mounted Porsche Motorsport 6-speed sequential right behind the cockpit firewall.
+        P.GearboxPitchBase = 0.42f;
+        P.GearboxPitchSpeed = 1.78f;
+        P.GearboxGearBase = 0.66f;
+        P.GearboxGearStep = 0.095f;
+        P.GearboxGainScale = 1.12f;
+        P.GearboxHoodBoost = 0.78f;
         return P;
     }();
     switch (Profile)

@@ -305,15 +305,65 @@ bool FTourAudioBenchTest::RunTest(const FString&)
         }
     });
 
-    // 10. Stage 1 full-load 8-bus + 7-rival + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
+    // 9b. Porsche 911 GT3 R (992) 4.2L NA Flat-6 steady-RPM & full-throttle 9,250 RPM sweep.
+    Render(TEXT("Engine_V10_8000RPM"), 2.5, [&](TourSound::FFrame& F, double)
+    {
+        Stem(F);
+        F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.bPhysicsGearbox = true;
+        F.Rpm = 8000.f; F.RedlineRpm = 8600.f; F.SpeedKph = 232.f; F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.65f;
+    });
+
+    Render(TEXT("Engine_Porsche992_8800RPM"), 2.5, [&](TourSound::FFrame& F, double)
+    {
+        Stem(F);
+        F.Profile = TourSound::EVehicleProfile::GT3_Flat6;
+        F.bPhysicsGearbox = true;
+        F.Rpm = 8800.f; F.RedlineRpm = 9250.f; F.SpeedKph = 248.f; F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.65f;
+    });
+
+    Render(TEXT("Engine_Porsche992_Sweep"), 10.0, [&](TourSound::FFrame& F, double T)
+    {
+        Stem(F);
+        F.Profile = TourSound::EVehicleProfile::GT3_Flat6;
+        F.bPhysicsGearbox = true;
+        F.RedlineRpm = 9250.f;
+        if (T < 7.2)
+        {
+            const int32 GearIdx = FMath::Clamp(int32(T / 1.2), 0, 5);
+            const float LocalT = float(FMath::Fmod(T, 1.2)) / 1.2f;
+            F.Gear = GearIdx + 1;
+            F.Rpm = 5600.f + 3650.f * LocalT;
+            F.SpeedKph = 55.f + 38.f * float(GearIdx) + 34.f * LocalT;
+            F.Throttle = (LocalT > 0.94f) ? 0.f : 1.f;
+            F.PhysicsShiftCut = (LocalT > 0.94f) ? 0.92f : 0.f;
+            F.PhysicsBlip = 0.f;
+            F.ForwardG = 0.75f;
+        }
+        else
+        {
+            const float Bt = float(T - 7.2);
+            const int32 Step = FMath::Clamp(int32(Bt / 0.7), 0, 3);
+            const float LocalT = float(FMath::Fmod(Bt, 0.7)) / 0.7f;
+            F.Gear = FMath::Max(2, 6 - Step);
+            F.Rpm = FMath::Clamp(8600.f - 2400.f * LocalT + (LocalT < 0.18f ? 1100.f : 0.f), 4200.f, 9200.f);
+            F.SpeedKph = FMath::Max(90.f, 275.f - 62.f * Bt);
+            F.Throttle = 0.f;
+            F.PhysicsShiftCut = 0.f;
+            F.PhysicsBlip = (LocalT < 0.16f) ? 0.85f : 0.f;
+            F.ForwardG = -1.45f;
+        }
+    });
+
+    // 10. Stage 1 full-load 8-bus + mixed-GT3 7-rival (V10 + Flat-6 + SU7) + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
     {
         TourSound::FVoice BenchVoice(Rate);
         TourSound::FFrame F;
-        F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.Profile = TourSound::EVehicleProfile::GT3_Flat6;
         F.Master = 1.f; F.Engine = 1.f; F.Rivals = 1.f; F.Tires = 1.f; F.Brakes = 1.f;
         F.Impacts = 0.90f; F.Wind = 1.f; F.Ambience = 1.f; F.StartLights = 0.85f;
         F.Far = 0.5f;
-        F.SpeedKph = 245.f; F.Rpm = 7900.f; F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.72f;
+        F.SpeedKph = 248.f; F.Rpm = 8800.f; F.RedlineRpm = 9250.f; F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.72f;
         F.bPhysicsGearbox = true;
         for (int32 W = 0; W < 4; ++W) F.Road.AddWheel(1.f, 0.11f, 0.35f, 0.f, 0.45f, 0.06f);
         F.NumRivals = TourSound::MaxRivals;
@@ -322,14 +372,20 @@ bool FTourAudioBenchTest::RunTest(const FString&)
             TourSound::FRivalFrame& RF = F.RivalSlots[R];
             RF = {};
             RF.CarIndex = R + 1;
-            RF.Profile = (R == 3) ? TourSound::EVehicleProfile::EV_SU7Ultra : TourSound::EVehicleProfile::GT3_V10;
+            if (R == 3)
+                RF.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+            else if (R % 2 == 0)
+                RF.Profile = TourSound::EVehicleProfile::GT3_V10;
+            else
+                RF.Profile = TourSound::EVehicleProfile::GT3_Flat6;
             RF.DistanceM = 6.f + 9.f * float(R);
             RF.Pan = (R % 2) ? 0.65f : -0.65f;
             RF.FrontDot = 0.4f;
             RF.ExhaustDot = 0.8f;
             RF.RadialVelMps = (R % 2) ? -14.f : 18.f;
             RF.SpeedKph = 240.f;
-            RF.Rpm = 7200.f + 120.f * float(R);
+            RF.Rpm = (RF.Profile == TourSound::EVehicleProfile::GT3_Flat6) ? (8400.f + 140.f * float(R)) : (7200.f + 120.f * float(R));
+            RF.RedlineRpm = (RF.Profile == TourSound::EVehicleProfile::GT3_Flat6) ? 9250.f : 8600.f;
             RF.Gear = 5;
             RF.Throttle = 0.95f;
             RF.bPhysicsGearbox = true;

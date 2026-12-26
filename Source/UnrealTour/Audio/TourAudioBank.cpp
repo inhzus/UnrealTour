@@ -101,6 +101,23 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
         {ESampleId::Gt3DownshiftBlip,TEXT("gt3_downshift_blip.wav"),  &B->Gt3DownshiftBlip},
         {ESampleId::Gt3ExhaustPop,   TEXT("gt3_exhaust_pop.wav"),     &B->Gt3ExhaustPop},
 
+        {ESampleId::Gt3Flat6On1500,       TEXT("gt3_flat6_on_1500.wav"),       &B->Gt3Flat6On[0]},
+        {ESampleId::Gt3Flat6On3000,       TEXT("gt3_flat6_on_3000.wav"),       &B->Gt3Flat6On[1]},
+        {ESampleId::Gt3Flat6On4600,       TEXT("gt3_flat6_on_4600.wav"),       &B->Gt3Flat6On[2]},
+        {ESampleId::Gt3Flat6On6300,       TEXT("gt3_flat6_on_6300.wav"),       &B->Gt3Flat6On[3]},
+        {ESampleId::Gt3Flat6On7800,       TEXT("gt3_flat6_on_7800.wav"),       &B->Gt3Flat6On[4]},
+        {ESampleId::Gt3Flat6On9000,       TEXT("gt3_flat6_on_9000.wav"),       &B->Gt3Flat6On[5]},
+
+        {ESampleId::Gt3Flat6Off2400,      TEXT("gt3_flat6_off_2400.wav"),      &B->Gt3Flat6Off[0]},
+        {ESampleId::Gt3Flat6Off4500,      TEXT("gt3_flat6_off_4500.wav"),      &B->Gt3Flat6Off[1]},
+        {ESampleId::Gt3Flat6Off6800,      TEXT("gt3_flat6_off_6800.wav"),      &B->Gt3Flat6Off[2]},
+        {ESampleId::Gt3Flat6Off8600,      TEXT("gt3_flat6_off_8600.wav"),      &B->Gt3Flat6Off[3]},
+
+        {ESampleId::Gt3Flat6Gearbox,      TEXT("gt3_flat6_gearbox_whine.wav"), &B->Gt3Flat6Gearbox},
+        {ESampleId::Gt3Flat6UpshiftBark,  TEXT("gt3_flat6_upshift_bark.wav"),  &B->Gt3Flat6UpshiftBark},
+        {ESampleId::Gt3Flat6DownshiftBlip,TEXT("gt3_flat6_downshift_blip.wav"),&B->Gt3Flat6DownshiftBlip},
+        {ESampleId::Gt3Flat6ExhaustPop,   TEXT("gt3_flat6_exhaust_pop.wav"),   &B->Gt3Flat6ExhaustPop},
+
         {ESampleId::EvInverterLow,   TEXT("ev_su7_inverter_low.wav"), &B->EvInverterLow},
         {ESampleId::EvMotorHigh,     TEXT("ev_su7_motor_high.wav"),   &B->EvMotorHigh},
         {ESampleId::EvRegenWhine,    TEXT("ev_su7_regen_whine.wav"),  &B->EvRegenWhine},
@@ -159,6 +176,10 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
     AddToGroup(ESampleGroup::Gt3UpshiftBark,   ESampleId::Gt3UpshiftBark);
     AddToGroup(ESampleGroup::Gt3DownshiftBlip, ESampleId::Gt3DownshiftBlip);
     AddToGroup(ESampleGroup::Gt3ExhaustPop,    ESampleId::Gt3ExhaustPop);
+
+    AddToGroup(ESampleGroup::Gt3Flat6UpshiftBark,   ESampleId::Gt3Flat6UpshiftBark);
+    AddToGroup(ESampleGroup::Gt3Flat6DownshiftBlip, ESampleId::Gt3Flat6DownshiftBlip);
+    AddToGroup(ESampleGroup::Gt3Flat6ExhaustPop,    ESampleId::Gt3Flat6ExhaustPop);
 
     AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco01);
     AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco02);

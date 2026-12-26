@@ -64,7 +64,10 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     PrevThrottle = Throttle;
     Lift = 0.f;
     PopCooldown = 0.f;
-    const float Rev = Unit((Rpm - 1200.f) / 7400.f);
+    const FEngineAudioProfile& InitProf = GetEngineAudioProfile(Profile);
+    const float Rev = IsGt3IceProfile(Profile)
+        ? Unit((Rpm - InitProf.RevBaseRpm) / FMath::Max(InitProf.RevSpanRpm, 1.f))
+        : Unit((Rpm - 1200.f) / 7400.f);
     LoadSmooth = (Profile == EVehicleProfile::EV_SU7Ultra) ? Unit(Target.MotorLoad) : Unit(Throttle * 0.92f);
     Overrun = (Profile == EVehicleProfile::EV_SU7Ultra) ? Unit(Target.RegenLoad) : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * Throttle);
     MotorRpm = FMath::Clamp(FMath::IsFinite(Target.MotorRpm) ? Target.MotorRpm : 0.f, 0.f, 32000.f);
@@ -204,7 +207,8 @@ void FVoice::RenderRivalSubBlock(int32 Count)
             continue;
         }
 
-        const float TargetRpm = FMath::Clamp(FMath::IsFinite(Src.Rpm) ? Src.Rpm : 950.f, 900.f, 9200.f);
+        const float RivalMaxRpm = IsGt3IceProfile(RV.Profile) ? GetEngineAudioProfile(RV.Profile).MaxRpm : 9200.f;
+        const float TargetRpm = FMath::Clamp(FMath::IsFinite(Src.Rpm) ? Src.Rpm : 950.f, 900.f, RivalMaxRpm);
         const float TargetSpeed = FMath::Clamp(FMath::IsFinite(Src.SpeedKph) ? Src.SpeedKph : 0.f, 0.f, 360.f);
         const float TargetThr = Unit(FMath::IsFinite(Src.Throttle) ? Src.Throttle : 0.f);
         const float TargetDist = FMath::Max(FMath::IsFinite(Src.DistanceM) ? Src.DistanceM : 120.f, 0.5f);

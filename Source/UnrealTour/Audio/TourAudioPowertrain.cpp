@@ -150,11 +150,12 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     if (bUseGearbox)
     {
         const float SpeedNorm = Unit(State.SpeedKph / 280.f);
-        const float GearRatioFactor = FMath::Clamp(0.62f + 0.085f * float(State.Gear), 0.65f, 1.18f);
-        const float GbPitch = FMath::Clamp((0.38f + 1.65f * SpeedNorm) * GearRatioFactor, 0.35f, 2.35f);
+        const float GearRatioFactor = FMath::Clamp(EngProf.GearboxGearBase + EngProf.GearboxGearStep * float(State.Gear), 0.65f, 1.28f);
+        const float GbPitch = FMath::Clamp((EngProf.GearboxPitchBase + EngProf.GearboxPitchSpeed * SpeedNorm) * GearRatioFactor, 0.35f, 2.55f);
         GbStep = double(GbPitch) * double(RateScale);
         const float GbLoad = 0.32f + 0.68f * FMath::Max(LoadSmooth, Overrun * 0.85f);
-        GbGain = Unit(State.SpeedKph / 28.f) * (0.16f + 0.28f * SpeedNorm) * GbLoad * (1.f + 0.60f * State.Hood);
+        GbGain = Unit(State.SpeedKph / 28.f) * (0.16f + 0.28f * SpeedNorm) * GbLoad
+            * (1.f + EngProf.GearboxHoodBoost * State.Hood) * EngProf.GearboxGainScale;
     }
 
     const float RearPersp = 1.f - 0.18f * State.Hood;

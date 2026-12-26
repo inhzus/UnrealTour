@@ -4,7 +4,7 @@
 
 namespace TourSound
 {
-// Table-driven immutable WAV sample registry (all 47 production WAVs across Stages 1-3).
+// Table-driven immutable WAV sample registry (all 61 production WAVs across Stages 1-3 + Porsche 992 Flat-6).
 enum class ESampleId : uint16
 {
     Gt3On1450 = 0,
@@ -19,6 +19,21 @@ enum class ESampleId : uint16
     Gt3UpshiftBark,
     Gt3DownshiftBlip,
     Gt3ExhaustPop,
+    // Porsche 911 GT3 R (992) 4.2L NA Flat-6 (9,250 RPM) + rear-mounted 6-speed sequential bank.
+    Gt3Flat6On1500,
+    Gt3Flat6On3000,
+    Gt3Flat6On4600,
+    Gt3Flat6On6300,
+    Gt3Flat6On7800,
+    Gt3Flat6On9000,
+    Gt3Flat6Off2400,
+    Gt3Flat6Off4500,
+    Gt3Flat6Off6800,
+    Gt3Flat6Off8600,
+    Gt3Flat6Gearbox,
+    Gt3Flat6UpshiftBark,
+    Gt3Flat6DownshiftBlip,
+    Gt3Flat6ExhaustPop,
     EvInverterLow,
     EvMotorHigh,
     EvRegenWhine,
@@ -66,6 +81,9 @@ enum class ESampleGroup : uint16
     Gt3UpshiftBark = 0,
     Gt3DownshiftBlip,
     Gt3ExhaustPop,
+    Gt3Flat6UpshiftBark,
+    Gt3Flat6DownshiftBlip,
+    Gt3Flat6ExhaustPop,
     ImpactCarToCar,
     ImpactHardBarrier,
     ImpactConcreteWall,
@@ -107,13 +125,22 @@ struct FSampleBank
 {
     static constexpr int32 Gt3OnCount = 5;
     static constexpr int32 Gt3OffCount = 3;
+    static constexpr int32 Gt3Flat6OnCount = 6;
+    static constexpr int32 Gt3Flat6OffCount = 4;
 
-    FSample Gt3On[Gt3OnCount];     // 1450, 2800, 4400, 6200, 7800 RPM
+    FSample Gt3On[Gt3OnCount];     // 1450, 2800, 4400, 6200, 7800 RPM (Huracan GT3 EVO2 5.2L V10)
     FSample Gt3Off[Gt3OffCount];   // 2600, 4800, 7200 RPM
     FSample Gt3Gearbox;
     FSample Gt3UpshiftBark;
     FSample Gt3DownshiftBlip;
     FSample Gt3ExhaustPop;
+
+    FSample Gt3Flat6On[Gt3Flat6OnCount];   // 1500, 3000, 4600, 6300, 7800, 9000 RPM (Porsche 911 GT3 R 992 4.2L Flat-6)
+    FSample Gt3Flat6Off[Gt3Flat6OffCount]; // 2400, 4500, 6800, 8600 RPM
+    FSample Gt3Flat6Gearbox;
+    FSample Gt3Flat6UpshiftBark;
+    FSample Gt3Flat6DownshiftBlip;
+    FSample Gt3Flat6ExhaustPop;
 
     FSample EvInverterLow;
     FSample EvMotorHigh;

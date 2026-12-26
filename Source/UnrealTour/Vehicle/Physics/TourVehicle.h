@@ -108,8 +108,8 @@ namespace Porsche992Susp
     inline constexpr double DamperKneeMps=0.17;                 // m/s, [Real/Estimated] solid-piston digressive blow-off knee
     inline constexpr double HighSpeedBumpFraction=0.34;         // dimensionless, [Estimated] compliant kerb blow-off over 49.5 mm FIA kerbs
     inline constexpr double HighSpeedReboundFraction=0.30;      // dimensionless, [Estimated] keeps contact patch planted on kerb drop-off
-    inline constexpr double AntiRollFrontNPerM=28500.0;         // N/m, [Real/Tuned] stiffer front blade ARB (51.8% front roll share vs 39.0% static front weight -> +12.8% front LLTD bias)
-    inline constexpr double AntiRollRearNPerM=11500.0;          // N/m, [Real/Tuned] softer rear blade ARB (40.0 kN/m total) maximizing inside-rear tire load on slow-corner/hairpin exits
+    inline constexpr double AntiRollFrontNPerM=26800.0;         // N/m, [Real/Tuned] stiffer front blade ARB (50.9% front roll share vs 39.0% static front weight -> +11.9% front LLTD bias)
+    inline constexpr double AntiRollRearNPerM=13200.0;          // N/m, [Real/Tuned] softer rear blade ARB (40.0 kN/m total) maximizing inside-rear tire load on slow-corner/hairpin exits
     inline constexpr double FrontHeavePackerStartM=0.020;       // m, [Real/Estimated] symmetric front-axle heave packer onset protecting 58.00 mm baked splitter & 38 mm front arch ceiling
     inline constexpr double FrontHeavePackerRateNPerM2=2.6e7;   // N/m^2, [Estimated] progressive front heave packer stiffness per front wheel
     inline constexpr double RearHeavePackerStartM=0.026;        // m, [Real/Estimated] symmetric rear-axle heave packer onset supporting 61% rear mass + downforce through Spa Eau Rouge within 45 mm rear arch ceiling

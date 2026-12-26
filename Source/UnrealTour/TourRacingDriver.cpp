@@ -512,8 +512,12 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     const double R = FMath::Max(.05, E.WheelRadiusForCorner(2));
     WheelRadiusM = R;
     WheelbaseM = E.WheelbaseM;
-    // Per-vehicle race CG height (preserves calibrated 0.38 m Huracan GT3 planner baseline).
-    CgHeightM = (E.VehicleId == ETourVehicleId::HuracanGt3) ? 0.38 : (E.CgHeightM > 0.1 ? E.CgHeightM : 0.38);
+    // Per-vehicle dynamic race planner CG height (-0.04 m aero-compressed drop from static CG;
+    // preserves exact calibrated 0.38 m Huracan GT3 baseline while giving 992 boxer its 0.37 m CG).
+    static constexpr double Gt3PlannerDynamicCgOffsetM = 0.04; // m, [Estimated] aero-compressed CG drop for planner
+    CgHeightM = (E.VehicleId == ETourVehicleId::HuracanGt3)
+        ? 0.38
+        : (E.CgHeightM > 0.1 ? FMath::Max(0.25, E.CgHeightM - Gt3PlannerDynamicCgOffsetM) : 0.38);
     StaticFrontShare = E.StaticFrontShare;
     FrontAeroBalance = E.FrontAeroBalance;
     BaseClA = E.BaseClA;

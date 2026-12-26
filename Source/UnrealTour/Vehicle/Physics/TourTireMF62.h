@@ -54,8 +54,8 @@ namespace TourTireMF62
         inline constexpr double Porsche992FrontRadiusM = 0.340; // m
         // [Real] 31/71-18 rear slick (710 mm dia carcass radius for MF6.2 trail & sidewall mechanics; chassis rolling radius stays 0.340 m).
         inline constexpr double Porsche992RearRadiusM = 0.355; // m
-        // [Real/Estimated] Slightly lighter off-throttle initial front bite than Huracan (105.0), rewarding trail-braking onto the 39% front axle.
-        inline constexpr double Porsche992FrontPKy1 = 98.0; // rad^-1
+        // [Real/Estimated] Slightly lighter off-throttle initial front bite than Huracan (105.0) on wide 318 mm 30/68-18 front slick, rewarding trail-braking onto the 39% front axle.
+        inline constexpr double Porsche992FrontPKy1 = 103.5; // rad^-1
         // [Estimated] Stiff low-profile front sidewall sustaining cornering stiffness under trail-brake load transfer.
         inline constexpr double Porsche992FrontPKy2 = 6.40; // dimensionless
         // [Real/Estimated] Crisper longitudinal slip stiffness of the wide 358 mm rear slick under rear-engine load.

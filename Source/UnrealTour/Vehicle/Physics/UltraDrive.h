@@ -108,11 +108,12 @@ namespace TourUltra
     inline constexpr double Gt3DefaultVectorLevel = 0.0;          // dimensionless, RWD GT3 has no EV torque vectoring
 
     // [Real/Estimated] Porsche 911 GT3 R (992) 4.2L NA Flat-6 FIA GT3 BoP powertrain constants:
-    // leaner low/mid-range torque (492 N*m @ 6,750 RPM) with sharper high-RPM pull peaking
-    // +600 RPM higher (420.5 kW / 571.7 PS @ 8,400 RPM) and 9,250 RPM redline.
-    inline constexpr double Porsche992BoPPeakTorqueNm = 492.0;        // N*m, peak flat-6 full-load torque @ 6,750 RPM [Real/Tuned]
+    // leaner low/mid-range torque (499 N*m @ 6,750 RPM vs 5.2L V10 554 N*m) with sharper high-RPM
+    // pull peaking +600 RPM higher (426.6 kW / 580.0 PS @ 8,400 RPM) and 9,250 RPM redline,
+    // BoP-matched within 0.5% of Huracan GT3 EVO2 (424.7 kW) for +/-0.5 s Silverstone & Spa parity.
+    inline constexpr double Porsche992BoPPeakTorqueNm = 499.0;        // N*m, peak flat-6 full-load torque @ 6,750 RPM [Real/Tuned]
     inline constexpr double Porsche992BoPPeakTorqueRpm = 6750.0;      // RPM, flat-6 peak torque engine speed [Real]
-    inline constexpr double Porsche992BoPPeakPowerTorqueNm = 478.0;   // N*m, torque @ 8,400 RPM -> 420.47 kW / 571.7 PS [Real/Tuned]
+    inline constexpr double Porsche992BoPPeakPowerTorqueNm = 485.0;   // N*m, torque @ 8,400 RPM -> 426.63 kW / 580.0 PS [Real/Tuned]
     inline constexpr double Porsche992BoPPeakPowerRpm = 8400.0;       // RPM, flat-6 peak power engine speed [Real]
     inline constexpr double Porsche992RedlineRpm = 9250.0;            // RPM, flat-6 FIA GT3 hard rev-limiter ceiling [Real]
 
@@ -181,10 +182,10 @@ namespace TourUltra
         {
             FEngineTorqueCurve C;
             static constexpr FRpmTorquePoint Flat6[14] = {
-                {1000., 245.}, {2000., 295.}, {3000., 355.}, {4000., 415.},
-                {5000., 455.}, {6000., 480.}, {Porsche992BoPPeakTorqueRpm, Porsche992BoPPeakTorqueNm},
-                {7500., 490.}, {8000., 486.}, {Porsche992BoPPeakPowerRpm, Porsche992BoPPeakPowerTorqueNm},
-                {8750., 458.}, {9000., 436.}, {Porsche992RedlineRpm, 408.}, {9400., 375.}
+                {1000., 249.}, {2000., 300.}, {3000., 361.}, {4000., 420.},
+                {5000., 462.}, {6000., 487.}, {Porsche992BoPPeakTorqueRpm, Porsche992BoPPeakTorqueNm},
+                {7500., 497.}, {8000., 493.}, {Porsche992BoPPeakPowerRpm, Porsche992BoPPeakPowerTorqueNm},
+                {8750., 464.}, {9000., 442.}, {Porsche992RedlineRpm, 414.}, {9400., 380.}
             };
             C.Count = 14;
             for (int32 I = 0; I < C.Count; ++I) C.Points[I] = Flat6[I];

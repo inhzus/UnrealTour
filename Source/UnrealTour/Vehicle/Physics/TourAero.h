@@ -67,13 +67,13 @@ inline constexpr double DraftDownforceMinFactor = 0.2;       // dimensionless, m
 
 // [Real/Estimated] Porsche 911 GT3 R (992) swan-neck rear wing, pitch-sensitive front
 // splitter & 39/61 rear-engine FIA GT3 aerodynamic map:
-// CopFromFrontM = 2.519 * (1 - 0.360) = 1.6122 m -> CpBehindCgM = +0.0756 m behind
+// CopFromFrontM = 2.519 * (1 - 0.368) = 1.5920 m -> CpBehindCgM = +0.0554 m behind
 // the 39/61 CG (1.5366 m from front axle) for positive weathervane stability at 200-260 km/h.
 namespace Porsche992Aero
 {
-    inline constexpr double CdA = 0.96;                      // m^2, wider 911 greenhouse + swan-neck wing drag [Real/Estimated]
-    inline constexpr double DownArea = 2.44;                 // m^2, ClA of 992 swan-neck wing & rear diffuser (L/D = 2.542) [Real/Estimated]
-    inline constexpr double FrontBalance = 0.360;            // dimensionless, 36/64 front/rear aero share (3.0% rearward of 39/61 CG) [Real/Estimated]
+    inline constexpr double CdA = 0.956;                     // m^2, 992 swan-neck drag calibrated for FIA GT3 Silverstone/Spa BoP [Real/Tuned]
+    inline constexpr double DownArea = 2.45;                 // m^2, ClA of 992 swan-neck wing & rear diffuser (L/D = 2.563) [Real/Tuned]
+    inline constexpr double FrontBalance = 0.368;            // dimensionless, 36.8/63.2 front/rear aero share (2.2% rearward of 39/61 CG) [Real/Tuned]
     inline constexpr double RideHeightRefFrontM = 0.095;     // m, front splitter reference ride height [Estimated]
     inline constexpr double RideHeightRefRearM = 0.100;      // m, rear diffuser reference ride height [Estimated]
     inline constexpr double RideHeightSensitivity = 0.62;    // dimensionless, tighter 992 front-splitter ride-height sensitivity [Real/Estimated]

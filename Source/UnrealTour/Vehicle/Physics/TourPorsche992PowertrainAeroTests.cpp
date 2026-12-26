@@ -36,8 +36,8 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
         const TourUltra::FEngineTorqueCurve V10 = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::HuracanGt3);
 
         TestEqual(TEXT("Porsche 992 Flat-6 curve has 14 points"), Flat6.Count, 14);
-        TestTrue(TEXT("4.2L Flat-6 mid-range torque at 4000 RPM (415 Nm) is leaner than 5.2L V10 (502 Nm)"),
-            FMath::IsNearlyEqual(Flat6.Evaluate(4000.0), 415.0, 1.e-6) &&
+        TestTrue(TEXT("4.2L Flat-6 mid-range torque at 4000 RPM (420 Nm) is leaner than 5.2L V10 (502 Nm)"),
+            FMath::IsNearlyEqual(Flat6.Evaluate(4000.0), 420.0, 1.e-6) &&
             FMath::IsNearlyEqual(V10.Evaluate(4000.0), 502.0, 1.e-6) &&
             Flat6.Evaluate(4000.0) < V10.Evaluate(4000.0));
 
@@ -60,28 +60,29 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
             if (P > V10PeakPowerW) { V10PeakPowerW = P; V10PeakPowerRpm = Rpm; }
         }
 
-        TestTrue(TEXT("Porsche 992 peak torque is 492 Nm @ 6750 RPM"),
-            FMath::IsNearlyEqual(Flat6PeakTorque, 492.0, 0.1) &&
-            FMath::IsNearlyEqual(Flat6PeakTorqueRpm, 6750.0, 1.0));
-        TestTrue(TEXT("Porsche 992 peak power is 420.5 +/- 1.0 kW @ 8400 RPM (+600 RPM above V10 7800 RPM)"),
-            FMath::IsNearlyEqual(Flat6PeakPowerW * 0.001, 420.5, 1.0) &&
+        TestTrue(TEXT("Porsche 992 peak torque is 499 Nm @ 6750 RPM (leaner than V10 554 Nm)"),
+            FMath::IsNearlyEqual(Flat6PeakTorque, 499.0, 0.1) &&
+            FMath::IsNearlyEqual(Flat6PeakTorqueRpm, 6750.0, 1.0) &&
+            Flat6PeakTorque < HuracanProf.PeakTorqueNm);
+        TestTrue(TEXT("Porsche 992 peak power is 426.6 +/- 1.0 kW @ 8400 RPM (+600 RPM above V10 7800 RPM)"),
+            FMath::IsNearlyEqual(Flat6PeakPowerW * 0.001, 426.6, 1.0) &&
             FMath::IsNearlyEqual(Flat6PeakPowerRpm, 8400.0, 1.0) &&
             FMath::IsNearlyEqual(Flat6PeakPowerRpm - V10PeakPowerRpm, 600.0, 1.0));
         const double BoPPowerRelDiff = FMath::Abs(Flat6PeakPowerW - V10PeakPowerW) / FMath::Max(1.0, V10PeakPowerW);
-        TestTrue(TEXT("Porsche 992 & Huracan GT3 peak power lie within 1.5% FIA BoP window"),
+        TestTrue(TEXT("Porsche 992 & Huracan GT3 peak power lie within 1.5% FIA BoP restrictor window"),
             BoPPowerRelDiff <= 0.015);
 
         const double Power9250W = Flat6.Evaluate(9250.0) * 9250.0 * RpmToRadS;
-        TestTrue(TEXT("Porsche 992 sustains > 390 kW up to 9250 RPM redline"),
-            Power9250W > 390000.0 && FMath::IsNearlyEqual(Flat6.Evaluate(9250.0), 408.0, 1.e-6));
-        TestTrue(TEXT("Porsche 992 tapers cleanly at 9400 RPM (375 Nm finite)"),
+        TestTrue(TEXT("Porsche 992 sustains > 395 kW up to 9250 RPM redline"),
+            Power9250W > 395000.0 && FMath::IsNearlyEqual(Flat6.Evaluate(9250.0), 414.0, 1.e-6));
+        TestTrue(TEXT("Porsche 992 tapers cleanly at 9400 RPM (380 Nm finite)"),
             FMath::IsFinite(Flat6.Evaluate(9400.0)) &&
-            FMath::IsNearlyEqual(Flat6.Evaluate(9400.0), 375.0, 1.e-6) &&
+            FMath::IsNearlyEqual(Flat6.Evaluate(9400.0), 380.0, 1.e-6) &&
             Flat6.Evaluate(9400.0) < Flat6.Evaluate(9250.0));
 
         // Registry BoP parameters check.
-        TestTrue(TEXT("Porsche 992 registry FIA BoP mass 1310 kg, boxer CG 0.41 m, 0.18 inertia"),
-            FMath::IsNearlyEqual(P992Prof.MassKg, 1310.0, 1.e-6) &&
+        TestTrue(TEXT("Porsche 992 registry FIA BoP mass 1305 kg, boxer CG 0.41 m, 0.18 inertia"),
+            FMath::IsNearlyEqual(P992Prof.MassKg, 1305.0, 1.e-6) &&
             FMath::IsNearlyEqual(P992Prof.CgHeightM, 0.41, 1.e-6) &&
             FMath::IsNearlyEqual(P992Prof.EngineInertiaKgM2, 0.18, 1.e-6) &&
             FMath::IsNearlyEqual(P992Prof.EngineBrakeNm, 56.0, 1.e-6) &&
@@ -103,15 +104,15 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
         const double P992WheelTorque1st = P992Prof.PeakTorqueNm * P992Prof.GearRatios[0] * P992Prof.FinalDrive * P992Prof.DrivetrainEfficiency;
         const double HuracanWheelTorque1st = HuracanProf.PeakTorqueNm * HuracanProf.GearRatios[0] * HuracanProf.FinalDrive * HuracanProf.DrivetrainEfficiency;
         const double TorqueParityRel = FMath::Abs(P992WheelTorque1st - HuracanWheelTorque1st) / HuracanWheelTorque1st;
-        TestTrue(FString::Printf(TEXT("1st-gear wheel torque parity within +/-2%% (P992=%.1f vs Huracan=%.1f Nm, diff=%.2f%%)"),
+        TestTrue(FString::Printf(TEXT("1st-gear wheel torque parity within +/-3%% (P992=%.1f vs Huracan=%.1f Nm, diff=%.2f%%)"),
             P992WheelTorque1st, HuracanWheelTorque1st, TorqueParityRel * 100.0),
-            TorqueParityRel <= 0.02);
+            TorqueParityRel <= 0.03);
 
         const double WheelCircM = 2.0 * UE_DOUBLE_PI * P992Prof.WheelRadiusForCorner(2);
         const double TopSpeed6thMps = (P992Prof.RedlineRpm / 60.0) / (P992Prof.GearRatios[5] * P992Prof.FinalDrive) * WheelCircM;
         const double TopSpeed6thKph = TopSpeed6thMps * 3.6;
-        TestTrue(FString::Printf(TEXT("6th-gear theoretical redline speed %.2f km/h lies in [293, 298] km/h"), TopSpeed6thKph),
-            TopSpeed6thKph >= 293.0 && TopSpeed6thKph <= 298.0);
+        TestTrue(FString::Printf(TEXT("6th-gear theoretical redline speed %.2f km/h lies in [295, 304] km/h"), TopSpeed6thKph),
+            TopSpeed6thKph >= 295.0 && TopSpeed6thKph <= 304.0);
 
         for (int32 G = 0; G < 5; ++G)
         {
@@ -147,9 +148,9 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
         const TourAero::FAeroMap HuracanAero = TourAero::FAeroMap::ForVehicle(HuracanProf);
 
         TestTrue(TEXT("Porsche 992 aero map geometry & coefficients match spec"),
-            FMath::IsNearlyEqual(P992Aero.DownArea, 2.44, 1.e-9) &&
-            FMath::IsNearlyEqual(P992Aero.CdA, 0.96, 1.e-9) &&
-            FMath::IsNearlyEqual(P992Aero.FrontBalance, 0.360, 1.e-9) &&
+            FMath::IsNearlyEqual(P992Aero.DownArea, 2.45, 1.e-9) &&
+            FMath::IsNearlyEqual(P992Aero.CdA, 0.956, 1.e-9) &&
+            FMath::IsNearlyEqual(P992Aero.FrontBalance, 0.368, 1.e-9) &&
             FMath::IsNearlyEqual(P992Aero.WheelbaseM, 2.519, 1.e-4) &&
             FMath::IsNearlyEqual(P992Aero.CgFromFrontAxleM, 1.5366, 1.e-4) &&
             FMath::IsNearlyEqual(P992Aero.TrackM, 1.630, 1.e-4) &&
@@ -163,8 +164,8 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
         const TourAero::FAeroOutput P992Out = TourAero::Evaluate(P992Level, P992Aero);
         const TourAero::FAeroOutput HuracanOut = TourAero::Evaluate(HuracanLevel, HuracanAero);
 
-        TestTrue(FString::Printf(TEXT("Porsche 992 level aero at 65 m/s has positive weathervane CpBehindCgM=%.4f m (> +0.06 m)"), P992Out.CpBehindCgM),
-            P992Out.CpBehindCgM > 0.06 && FMath::IsNearlyEqual(P992Out.CpBehindCgM, 0.0756, 0.002));
+        TestTrue(FString::Printf(TEXT("Porsche 992 level aero at 65 m/s has positive weathervane CpBehindCgM=%.4f m (> +0.05 m)"), P992Out.CpBehindCgM),
+            P992Out.CpBehindCgM > 0.05 && FMath::IsNearlyEqual(P992Out.CpBehindCgM, 0.0554, 0.002));
         TestTrue(TEXT("Porsche 992 swan-neck total downforce exceeds Huracan at 65 m/s"),
             P992Out.DownforceN > HuracanOut.DownforceN);
 

@@ -191,14 +191,14 @@ namespace TourVehicleRegistry
         P992.Adaptation = TEXT("AO Racing #80 Rexy livery, 2.519 m 39/61 normalization, 58 mm FIA stance & multi-LODs");
         // [Real/Tuned] Porsche 911 GT3 R (992) FIA GT3 BoP mass, 4.2L flat-6 powertrain,
         // closer-ratio 6-speed sequential gearbox, mechanical LSD & swan-neck aero constants.
-        static constexpr double P992BoPMassKg = 1310.0;                 // kg, FIA GT3 BoP mass (+10 kg vs Huracan) [Real/Tuned]
+        static constexpr double P992BoPMassKg = 1305.0;                 // kg, FIA GT3 BoP mass (1,250 kg dry + 55 kg BoP ballast, +5 kg vs Huracan) [Real/Tuned]
         static constexpr double P992CgHeightM = 0.41;                   // m, lower flat-6 boxer CG height [Real/Estimated]
         static constexpr double P992IdleRpm = 1650.0;                   // RPM, 4.2L flat-6 idle speed [Real]
         static constexpr double P992UpshiftRpm = 9050.0;                // RPM, optimal flat-6 shift point [Real/Tuned]
         static constexpr double P992DownshiftRpm = 5000.0;              // RPM, nominal downshift point [Tuned]
-        static constexpr double P992PeakPowerW = 420450.0;              // W, FIA GT3 BoP peak power (420.45 kW / 571.7 PS @ 8,400 RPM) [Real/Tuned]
-        static constexpr double P992GearRatios[6] = {2.96, 2.08, 1.58, 1.26, 1.03, 0.85}; // dimensionless, closer-ratio 6-spd sequential [Real/Estimated]
-        static constexpr double P992FinalDrive = 4.72;                  // dimensionless, rear axle final drive [Real/Estimated]
+        static constexpr double P992PeakPowerW = 426630.0;              // W, FIA GT3 BoP peak power (426.63 kW / 580.0 PS @ 8,400 RPM) [Real/Tuned]
+        static constexpr double P992GearRatios[6] = {2.98, 2.08, 1.56, 1.24, 1.02, 0.85}; // dimensionless, closer-ratio 6-spd sequential (4th clears Eau Rouge) [Real/Tuned]
+        static constexpr double P992FinalDrive = 4.64;                  // dimensionless, rear axle final drive [Real/Tuned]
         static constexpr double P992ReverseRatio = 3.05;                // dimensionless, reverse gear ratio [Estimated]
         static constexpr double P992DrivetrainEff = 0.92;               // dimensionless, sequential transaxle efficiency [Estimated]
         static constexpr double P992ShiftTimeS = 0.044;                 // s, pneumatic sequential shift time [Real/Estimated]

@@ -353,6 +353,8 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
 	PP.bOverride_LumenFinalGatherQuality = true;
 	PP.LumenFinalGatherQuality = 1.0f;
+	PP.bOverride_LumenFinalGatherLightingUpdateSpeed = true;
+	PP.LumenFinalGatherLightingUpdateSpeed = 2.0f;
 	PP.bOverride_LumenSceneLightingQuality = true;
 	PP.LumenSceneLightingQuality = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
@@ -429,6 +431,8 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.LumenMaxReflectionBounces = 2;
 	PP.bOverride_LumenRayLightingMode = true;
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
+	PP.bOverride_LumenFinalGatherLightingUpdateSpeed = true;
+	PP.LumenFinalGatherLightingUpdateSpeed = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
 	PP.LumenAmbientOcclusionIntensity = 0.68f;
 }
@@ -456,6 +460,8 @@ void FTourLookDev::ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP)
 	// grandstands stay razor-sharp on native 4K displays without edge ringing.
 	PP.bOverride_Sharpen = true;
 	PP.Sharpen = 0.65f;
+	PP.bOverride_LumenFinalGatherLightingUpdateSpeed = true;
+	PP.LumenFinalGatherLightingUpdateSpeed = 1.0f;
 }
 
 void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase)

@@ -114,6 +114,7 @@ mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
 mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
 mat.set_editor_property("allow_front_layer_translucency", True)
 mat.set_editor_property("screen_space_reflections", True)
+mat.set_editor_property("output_translucent_velocity", True)
 
 tint_param = node("VectorParameter", -960, -260, parameter_name="TintColorAndOpacity",
                   default_value=u.LinearColor(0.036, 0.074, 0.12, 0.50))

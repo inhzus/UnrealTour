@@ -232,6 +232,7 @@ def build_glass(tex):
     mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     mat.set_editor_property("allow_front_layer_translucency", True)
     mat.set_editor_property("screen_space_reflections", True)
+    mat.set_editor_property("output_translucent_velocity", True)
     base = tex_param(mat, "BaseColorTex", tex[("GLASS", "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
     mr = tex_param(mat, "MRTex", tex[("GLASS", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
     nrm = tex_param(mat, "NormalTex", tex[("GLASS", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
@@ -312,6 +313,9 @@ def main():
         tex = import_textures()
     if os.getenv("GT3_BODY_ONLY") == "1":
         build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
+        return
+    if os.getenv("GT3_GLASS_ONLY") == "1":
+        build_glass(tex)
         return
     build_coachwork_standard(tex)
     build_coachwork_multiuv(tex, "M_GT3Body", masked=True)

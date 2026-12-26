@@ -1,5 +1,7 @@
 #include "TourAero.h"
+#include "TourContact.h"
 #include "UltraDrive.h"
+#include "../TourVehicleRegistry.h"
 #include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -285,6 +287,346 @@ bool FTourAeroTest::RunTest(const FString&)
             && A.CopFromFrontM == B.CopFromFrontM && A.YawMomentNm == B.YawMomentNm);
         TestTrue(TEXT("Top-speed downforce is ~2969 N"), A.DownforceN > 2900. && A.DownforceN < 3050.);
     }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAeroGt3WakeTest, "UnrealTour.Drive.AeroGt3Wake",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAeroGt3WakeTest::RunTest(const FString&)
+{
+    using namespace TourAero;
+    using namespace TourAeroTest;
+    const FAeroMap GT3 = FAeroMap::GT3Race();
+    const FAeroMap SU7 = FAeroMap::GTRoadCar();
+    const FAeroMap Prod = FAeroMap::Production();
+
+    // ---- 1. Named FIA GT3 wake & dirty-air constants -----------------------
+    TestTrue(TEXT("GT3 named wake constants match RFC-AI-3.0-Racecraft engineering contract"),
+        FMath::IsNearlyEqual(Gt3DraftingStrength, 0.34, 1e-12)
+        && FMath::IsNearlyEqual(Gt3DraftingDecayM, 28.0, 1e-12)
+        && FMath::IsNearlyEqual(Gt3DraftingTaperStartM, 58.0, 1e-12)
+        && FMath::IsNearlyEqual(Gt3DraftingMaxRangeM, 70.0, 1e-12)
+        && FMath::IsNearlyEqual(Gt3DraftingFrontDownforceLoss, 0.19, 1e-12)
+        && FMath::IsNearlyEqual(Gt3DraftingRearDownforceLoss, 0.09, 1e-12)
+        && FMath::IsNearlyEqual(Gt3WakeBaseMarginM, 0.25, 1e-12)
+        && FMath::IsNearlyEqual(Gt3WakeSpreadRate, 0.028, 1e-12)
+        && FMath::IsNearlyEqual(Gt3WakeMaxHalfWidthM, 3.20, 1e-12)
+        && FMath::IsNearlyEqual(DraftDecayMinM, 0.1, 1e-12)
+        && FMath::IsNearlyEqual(DraftDecaySpeedOffset, 0.4, 1e-12)
+        && FMath::IsNearlyEqual(DraftDecaySpeedRefMps, 50.0, 1e-12)
+        && FMath::IsNearlyEqual(DraftDecaySpeedScaleMin, 0.5, 1e-12)
+        && FMath::IsNearlyEqual(DraftDecaySpeedScaleMax, 2.5, 1e-12)
+        && FMath::IsNearlyEqual(DraftDownforceMinFactor, 0.2, 1e-12));
+
+    TestTrue(TEXT("FAeroMap::GT3Race carries calibrated 65-70 m wake and asymmetric dirty-air fields"),
+        GT3.DraftingStrength == Gt3DraftingStrength
+        && GT3.DraftingDecayM == Gt3DraftingDecayM
+        && GT3.DraftingTaperStartM == Gt3DraftingTaperStartM
+        && GT3.DraftingMaxRangeM == Gt3DraftingMaxRangeM
+        && GT3.DraftingFrontDownforceLoss == Gt3DraftingFrontDownforceLoss
+        && GT3.DraftingRearDownforceLoss == Gt3DraftingRearDownforceLoss);
+
+    TestTrue(TEXT("Non-GT3 maps preserve <= 0 sentinels for range cutoff and per-axle downforce loss"),
+        SU7.DraftingMaxRangeM <= 0. && SU7.DraftingFrontDownforceLoss <= 0. && SU7.DraftingRearDownforceLoss <= 0.
+        && Prod.DraftingMaxRangeM <= 0. && Prod.DraftingFrontDownforceLoss <= 0. && Prod.DraftingRearDownforceLoss <= 0.);
+
+    // ---- 2. GT3 65-70 m wake envelope: monotonicity, C^1 taper & bands -----
+    const double V225 = 225. / 3.6; // 62.5 m/s typical GT3 mid-straight speed
+    const double V250 = 250. / 3.6; // 69.44 m/s typical GT3 end-of-straight speed
+    {
+        double Prev225 = 1.1;
+        double Prev250 = 1.1;
+        bool bMonotonic = true;
+        for (int32 Step = 0; Step <= 140; ++Step)
+        {
+            const double GapM = Step * 0.5;
+            const double W225 = DraftStrengthAtGap(GapM, V225, GT3);
+            const double W250 = DraftStrengthAtGap(GapM, V250, GT3);
+            if (!FMath::IsFinite(W225) || !FMath::IsFinite(W250)
+                || W225 < 0. || W225 > 1. || W250 < 0. || W250 > 1.
+                || W225 > Prev225 + 1e-12 || W250 > Prev250 + 1e-12)
+            {
+                bMonotonic = false;
+                break;
+            }
+            if (GapM < Gt3DraftingMaxRangeM && (W225 >= Prev225 || W250 >= Prev250))
+            {
+                bMonotonic = false;
+                break;
+            }
+            Prev225 = W225;
+            Prev250 = W250;
+        }
+        TestTrue(TEXT("GT3 DraftStrengthAtGap is strictly monotonically decreasing on [0, 70 m]"), bMonotonic);
+
+        // Hard physical zero cutoff at >= 70.0 m (NO arcade 95 m tow).
+        TestTrue(TEXT("GT3 wake is strictly 0.0 at >= 70.0 m"),
+            DraftStrengthAtGap(70.0, V250, GT3) == 0.0
+            && DraftStrengthAtGap(70.001, V250, GT3) == 0.0
+            && DraftStrengthAtGap(75.0, V250, GT3) == 0.0
+            && DraftStrengthAtGap(95.0, V250, GT3) == 0.0
+            && DraftStrengthAtGap(150.0, V250, GT3) == 0.0);
+
+        // C^1 continuity at TaperStart (58.0 m) and MaxRange (70.0 m).
+        const double Eps = 1.e-4;
+        const double At58 = DraftStrengthAtGap(58.0, V225, GT3);
+        const double SlopeLeft58 = (At58 - DraftStrengthAtGap(58.0 - Eps, V225, GT3)) / Eps;
+        const double SlopeRight58 = (DraftStrengthAtGap(58.0 + Eps, V225, GT3) - At58) / Eps;
+        const double SlopeLeft70 = (DraftStrengthAtGap(70.0, V225, GT3) - DraftStrengthAtGap(70.0 - Eps, V225, GT3)) / Eps;
+        TestTrue(TEXT("GT3 wake is C^1 smooth across 58 m cosine taper junction and 70 m cutoff"),
+            FMath::Abs(SlopeRight58 - SlopeLeft58) < 1.e-3 && FMath::Abs(SlopeLeft70) < 1.e-4);
+
+        // Physical GT3 CdA reduction bands: ~28-34% at <=10 m, ~18-24% at 25 m,
+        // ~9-13% at 45 m, ~2-4% at 65 m, and 0.000% at >=70 m.
+        const double CdaRed0 = GT3.DraftingStrength * DraftStrengthAtGap(0.0, V225, GT3);
+        const double CdaRed5 = GT3.DraftingStrength * DraftStrengthAtGap(5.0, V225, GT3);
+        const double CdaRed10 = GT3.DraftingStrength * DraftStrengthAtGap(10.0, V225, GT3);
+        const double CdaRed25 = GT3.DraftingStrength * DraftStrengthAtGap(25.0, V225, GT3);
+        const double CdaRed45 = GT3.DraftingStrength * DraftStrengthAtGap(45.0, V225, GT3);
+        const double CdaRed65 = GT3.DraftingStrength * DraftStrengthAtGap(65.0, V225, GT3);
+        const double CdaRed70 = GT3.DraftingStrength * DraftStrengthAtGap(70.0, V225, GT3);
+        Print(TEXT("gt3_wake"), FString::Printf(
+            TEXT("v225kph cda_red: 0m=%.2f%% 5m=%.2f%% 10m=%.2f%% 25m=%.2f%% 45m=%.2f%% 65m=%.2f%% 70m=%.4f%%"),
+            100. * CdaRed0, 100. * CdaRed5, 100. * CdaRed10, 100. * CdaRed25,
+            100. * CdaRed45, 100. * CdaRed65, 100. * CdaRed70));
+        TestTrue(TEXT("GT3 CdA reduction at <=10 m is ~28-34% (34.0% at 0 m, 30.5% at 5 m, ~27.4% at 10 m)"),
+            FMath::IsNearlyEqual(CdaRed0, 0.34, 1e-12)
+            && CdaRed5 >= 0.28 && CdaRed5 <= 0.34
+            && CdaRed10 >= 0.27 && CdaRed10 <= 0.34);
+        TestTrue(TEXT("GT3 CdA reduction at 25 m is in 18-24% band"), CdaRed25 >= 0.18 && CdaRed25 <= 0.24);
+        TestTrue(TEXT("GT3 CdA reduction at 45 m is in 9-13% band"), CdaRed45 >= 0.09 && CdaRed45 <= 0.13);
+        TestTrue(TEXT("GT3 CdA reduction at 65 m is in 2-4% band"), CdaRed65 >= 0.02 && CdaRed65 <= 0.04);
+        TestTrue(TEXT("GT3 CdA reduction at 70 m is strictly 0.0"), CdaRed70 == 0.0);
+
+        // Speed-scale bounds and non-finite guards.
+        const double LowSpd1 = DraftStrengthAtGap(20.0, 0.0, GT3);
+        const double LowSpd2 = DraftStrengthAtGap(20.0, 5.0, GT3); // both clamp to DraftDecaySpeedScaleMin (0.5)
+        const double HighSpd1 = DraftStrengthAtGap(20.0, 105.0, GT3);
+        const double HighSpd2 = DraftStrengthAtGap(20.0, 200.0, GT3); // both clamp to DraftDecaySpeedScaleMax (2.5)
+        FAeroMap MinDecayMap = GT3;
+        MinDecayMap.DraftingDecayM = 0.01; // clamps to DraftDecayMinM (0.1)
+        TestTrue(TEXT("DraftStrengthAtGap clamps speed scale and decay length safely"),
+            LowSpd1 == LowSpd2 && HighSpd1 == HighSpd2 && HighSpd1 > LowSpd1
+            && FMath::IsFinite(DraftStrengthAtGap(1.0, V225, MinDecayMap))
+            && DraftStrengthAtGap(std::numeric_limits<double>::quiet_NaN(), V225, GT3) == 0.0
+            && DraftStrengthAtGap(10.0, std::numeric_limits<double>::infinity(), GT3) == 0.0
+            && DraftStrengthAtGap(-5.0, V225, GT3) == 1.0);
+    }
+
+    // ---- 3. Lateral wake half-width geometry helper ------------------------
+    {
+        const double Gt3WidthM = 2.05; // Huracan GT3 EVO2 width
+        const double W0 = WakeHalfWidthM(0.0, Gt3WidthM);
+        const double W25 = WakeHalfWidthM(25.0, Gt3WidthM);
+        const double W50 = WakeHalfWidthM(50.0, Gt3WidthM);
+        const double W70 = WakeHalfWidthM(70.0, Gt3WidthM);
+        const double W120 = WakeHalfWidthM(120.0, Gt3WidthM);
+        Print(TEXT("gt3_wake_width"), FString::Printf(
+            TEXT("W_lead=2.05m w0=%.3fm w25=%.3fm w50=%.3fm w70=%.3fm w120=%.3fm"),
+            W0, W25, W50, W70, W120));
+        TestTrue(TEXT("WakeHalfWidthM matches 0.5*W_lead + 0.25 + 0.028*d capped at 3.20 m"),
+            FMath::IsNearlyEqual(W0, 1.275, 1e-12)
+            && FMath::IsNearlyEqual(W25, 1.975, 1e-12)
+            && FMath::IsNearlyEqual(W50, 2.675, 1e-12)
+            && FMath::IsNearlyEqual(W70, Gt3WakeMaxHalfWidthM, 1e-12)
+            && W120 == Gt3WakeMaxHalfWidthM
+            && WakeHalfWidthM(-10.0, Gt3WidthM) == W0
+            && WakeHalfWidthM(std::numeric_limits<double>::quiet_NaN(), Gt3WidthM) == 0.0);
+    }
+
+    // ---- 4. Asymmetric GT3 dirty-air downforce washout (-19% F / -9% R) ----
+    {
+        const FAeroState CleanState = LevelState(V250, GT3);
+        const FAeroOutput Clean = Evaluate(CleanState, GT3);
+        FAeroState FullDraftState = CleanState;
+        FullDraftState.DraftFactor = 1.0;
+        const FAeroOutput Dirty = Evaluate(FullDraftState, GT3);
+
+        const double FrontRatio = Dirty.FrontDownN / Clean.FrontDownN;
+        const double RearRatio = Dirty.RearDownN / Clean.RearDownN;
+        const double TotalRatio = Dirty.DownforceN / Clean.DownforceN;
+        const double ExpectedTotalRatio = GT3.FrontBalance * (1. - Gt3DraftingFrontDownforceLoss)
+            + (1. - GT3.FrontBalance) * (1. - Gt3DraftingRearDownforceLoss);
+        const double ExpectedFrontBal = (GT3.FrontBalance * (1. - Gt3DraftingFrontDownforceLoss)) / ExpectedTotalRatio;
+        const double BalanceShift = Dirty.FrontBalanceEff - Clean.FrontBalanceEff;
+        Print(TEXT("gt3_dirty_air"), FString::Printf(
+            TEXT("front=%.4f rear=%.4f total=%.4f bal=%.4f->%.4f (shift=%+.4f) cop=%.4f->%.4fm"),
+            FrontRatio, RearRatio, TotalRatio, Clean.FrontBalanceEff, Dirty.FrontBalanceEff,
+            BalanceShift, Clean.CopFromFrontM, Dirty.CopFromFrontM));
+
+        TestTrue(TEXT("GT3 full dirty air reduces front downforce by exact 19% and rear by exact 9%"),
+            FMath::IsNearlyEqual(Dirty.DraftFrontDownforceFactor, 0.81, 1e-12)
+            && FMath::IsNearlyEqual(Dirty.DraftRearDownforceFactor, 0.91, 1e-12)
+            && FMath::IsNearlyEqual(FrontRatio, 0.81, 1e-12)
+            && FMath::IsNearlyEqual(RearRatio, 0.91, 1e-12)
+            && FMath::IsNearlyEqual(TotalRatio, ExpectedTotalRatio, 1e-12));
+        TestTrue(TEXT("GT3 dirty air shifts aero balance rearward (~2.7%) and moves CP behind CG"),
+            FMath::IsNearlyEqual(Dirty.FrontBalanceEff, ExpectedFrontBal, 1e-12)
+            && BalanceShift < -0.020 && BalanceShift > -0.032
+            && Dirty.CopFromFrontM > Clean.CopFromFrontM + 0.05
+            && Dirty.CpBehindCgM > Clean.CpBehindCgM + 0.05);
+
+        // Monotonic rearward aero balance shift as DraftFactor sweeps 0 -> 1.
+        double PrevBal = 1.0;
+        for (double D : {0.0, 0.25, 0.5, 0.75, 1.0})
+        {
+            FAeroState S = CleanState;
+            S.DraftFactor = D;
+            const FAeroOutput O = Evaluate(S, GT3);
+            TestTrue(TEXT("GT3 front aero balance shifts strictly rearward with increasing draft"),
+                O.FrontBalanceEff < PrevBal);
+            PrevBal = O.FrontBalanceEff;
+        }
+
+        // Partial-sentinel override and DraftDownforceMinFactor floor clamp.
+        FAeroMap PartialFrontOnly = GT3;
+        PartialFrontOnly.DraftingRearDownforceLoss = -1.0; // falls back to scalar 0.14
+        const FAeroOutput Pfo = Evaluate(FullDraftState, PartialFrontOnly);
+        TestTrue(TEXT("Partial per-axle sentinel falls back to scalar DraftingDownforceLoss on unset axle"),
+            FMath::IsNearlyEqual(Pfo.DraftFrontDownforceFactor, 0.81, 1e-12)
+            && FMath::IsNearlyEqual(Pfo.DraftRearDownforceFactor, 1.0 - PartialFrontOnly.DraftingDownforceLoss, 1e-12));
+
+        FAeroMap ExtremeLoss = GT3;
+        ExtremeLoss.DraftingFrontDownforceLoss = 0.95;
+        const FAeroOutput Ext = Evaluate(FullDraftState, ExtremeLoss);
+        TestTrue(TEXT("Dirty-air downforce factor respects DraftDownforceMinFactor floor"),
+            FMath::IsNearlyEqual(Ext.DraftFrontDownforceFactor, DraftDownforceMinFactor, 1e-12));
+    }
+
+    // ---- 5. 100% bit-identity: free air (Draft==0) & non-GT3 sentinel ------
+    {
+        auto OutputsBitEqual = [](const FAeroOutput& A, const FAeroOutput& B) -> bool
+        {
+            return A.DragN == B.DragN && A.BaseDragN == B.BaseDragN
+                && A.YawDragN == B.YawDragN && A.CoolingDragN == B.CoolingDragN
+                && A.DownforceN == B.DownforceN && A.FrontDownN == B.FrontDownN && A.RearDownN == B.RearDownN
+                && A.LeftDownN == B.LeftDownN && A.RightDownN == B.RightDownN
+                && A.FrontLeftDownN == B.FrontLeftDownN && A.FrontRightDownN == B.FrontRightDownN
+                && A.RearLeftDownN == B.RearLeftDownN && A.RearRightDownN == B.RearRightDownN
+                && A.CopFromFrontM == B.CopFromFrontM && A.CpBehindCgM == B.CpBehindCgM
+                && A.FrontBalanceEff == B.FrontBalanceEff && A.SideForceN == B.SideForceN
+                && A.YawMomentNm == B.YawMomentNm && A.PitchMomentNm == B.PitchMomentNm
+                && A.RollMomentNm == B.RollMomentNm && A.DraftDragFactor == B.DraftDragFactor
+                && A.CdAEffective == B.CdAEffective;
+        };
+
+        // Free-air (DraftFactor == 0.0) on GT3 matches legacy isotropic map bit-for-bit.
+        FAeroMap Gt3Legacy = GT3;
+        Gt3Legacy.DraftingFrontDownforceLoss = -1.0;
+        Gt3Legacy.DraftingRearDownforceLoss = -1.0;
+        Gt3Legacy.DraftingMaxRangeM = 0.0;
+        Gt3Legacy.DraftingTaperStartM = 0.0;
+        FAeroState FreeAir = LevelState(V250, GT3);
+        FreeAir.PitchRad = -0.02;
+        FreeAir.RollRad = 0.025;
+        FreeAir.YawRad = 0.08;
+        FreeAir.YawRateRadS = 0.45;
+        FreeAir.RideHeightFrontM = 0.085;
+        FreeAir.RideHeightRearM = 0.105;
+        FreeAir.DraftFactor = 0.0;
+        const FAeroOutput Gt3FreeNew = Evaluate(FreeAir, GT3);
+        const FAeroOutput Gt3FreeOld = Evaluate(FreeAir, Gt3Legacy);
+        TestTrue(TEXT("GT3 free-air (DraftFactor=0) evaluation is 100% bit-identical"),
+            OutputsBitEqual(Gt3FreeNew, Gt3FreeOld));
+
+        // SU7 (GTRoadCar) sentinel fallback keeps Evaluate() and DraftStrengthAtGap() 100% bit-identical.
+        for (double D : {0.0, 0.35, 0.70, 1.0})
+        {
+            FAeroState Su7State = LevelState(V250, SU7);
+            Su7State.PitchRad = 0.015;
+            Su7State.RollRad = -0.02;
+            Su7State.YawRad = 0.06;
+            Su7State.DraftFactor = D;
+            const FAeroOutput Su7Out = Evaluate(Su7State, SU7);
+            const double ExpectedDraftDown = FMath::Clamp(1. - SU7.DraftingDownforceLoss * D, DraftDownforceMinFactor, 1.);
+            TestTrue(TEXT("SU7 sentinel fallback keeps isotropic front/rear dirty-air factors identical"),
+                Su7Out.DraftFrontDownforceFactor == ExpectedDraftDown
+                && Su7Out.DraftRearDownforceFactor == ExpectedDraftDown);
+            FAeroState Su7Level = LevelState(V250, SU7);
+            Su7Level.DraftFactor = D;
+            TestTrue(TEXT("SU7 aero balance is unchanged by isotropic drafting"),
+                Evaluate(Su7Level, SU7).FrontBalanceEff == SU7.FrontBalance);
+        }
+        const double Su7Decay = SU7.DraftingDecayM * FMath::Clamp(0.4 + 60.0 / 50.0, 0.5, 2.5);
+        const double Su7Legacy75 = FMath::Exp(-75.0 / Su7Decay);
+        TestTrue(TEXT("SU7 DraftStrengthAtGap remains bit-identical with no 70 m cutoff"),
+            DraftStrengthAtGap(75.0, 60.0, SU7) == Su7Legacy75 && Su7Legacy75 > 0.1);
+    }
+
+    // ---- 6. Aero equilibrium & FForceLedger integrity under dirty air ------
+    {
+        for (double D : {0.0, 0.65, 1.0})
+        {
+            FAeroState S = LevelState(V250, GT3);
+            S.PitchRad = -0.018;
+            S.RollRad = 0.022;
+            S.YawRad = 0.07;
+            S.YawRateRadS = 0.35;
+            S.DraftFactor = D;
+            const FAeroOutput O = Evaluate(S, GT3);
+            const double CornerSum = O.FrontLeftDownN + O.FrontRightDownN + O.RearLeftDownN + O.RearRightDownN;
+            const double FrontArm = GT3.CgFromFrontAxleM;
+            const double RearArm = GT3.WheelbaseM - GT3.CgFromFrontAxleM;
+            const double ExpectedPitchNm = O.RearDownN * RearArm - O.FrontDownN * FrontArm;
+            const double ExpectedRollNm = 0.5 * GT3.TrackM * (O.RightDownN - O.LeftDownN);
+            TestTrue(TEXT("Aero equilibrium identities hold exactly under asymmetric dirty air"),
+                FMath::Abs((O.FrontDownN + O.RearDownN) - O.DownforceN) < 1e-9
+                && FMath::Abs(CornerSum - O.DownforceN) < 1e-9
+                && FMath::Abs(O.PitchMomentNm - ExpectedPitchNm) < 1e-6
+                && FMath::Abs(O.RollMomentNm - ExpectedRollNm) < 1e-6);
+        }
+
+        // Full TourContact::Solve FForceLedger validation with GT3 AeroDraft = 0.0, 0.5, 1.0.
+        const TourUltra::FVehicleProfile Gt3Prof = TourVehicleRegistry::MakeProfile(
+            TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+        auto Flat = [](FVector, double& Beyond) { Beyond = -1.; return 0.; };
+        auto RunGt3LedgerStep = [&](double Draft, TourContact::FResult& OutRes)
+        {
+            TourUltra::FVehicleState VS;
+            VS.ApplyProfile(Gt3Prof);
+            VS.bManualShiftMode = true;
+            VS.Gear = 5;
+            VS.PendingGear = 5;
+            VS.ClutchEngagement = 1.;
+            VS.EngineRpm = 7600.;
+            TourContact::FBody B;
+            B.X = FVector(0., 0., .50);
+            B.V = FVector(240. / 3.6, 0., 0.);
+            B.W = FVector::ZeroVector;
+            B.R = FQuat::Identity;
+            B.Moment = FVector(472.3, 2331.3, 2725.7);
+            B.Gravity = -TourUltra::FSpec::Gravity;
+            B.MassKg = Gt3Prof.MassKg;
+            TourUltra::FBattery Pack;
+            TourContact::FControls C;
+            C.Pedal = 1.0;
+            C.AeroDraft = Draft;
+            TourContact::Solve(B, C, Pack, 1. / 60., 16, Flat,
+                [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {},
+                OutRes, &VS);
+        };
+
+        TourContact::FResult ResClean, ResMid, ResFull;
+        RunGt3LedgerStep(0.0, ResClean);
+        RunGt3LedgerStep(0.5, ResMid);
+        RunGt3LedgerStep(1.0, ResFull);
+        const double FrontShareClean = (ResClean.Power.AeroWheelDownN[0] + ResClean.Power.AeroWheelDownN[1])
+            / FMath::Max(1.0, ResClean.Power.DownN);
+        const double FrontShareFull = (ResFull.Power.AeroWheelDownN[0] + ResFull.Power.AeroWheelDownN[1])
+            / FMath::Max(1.0, ResFull.Power.DownN);
+        Print(TEXT("gt3_ledger"), FString::Printf(
+            TEXT("clean: drag=%.1fN down=%.1fN fshare=%.4f valid=%d | full: drag=%.1fN down=%.1fN fshare=%.4f valid=%d"),
+            ResClean.Power.DragN, ResClean.Power.DownN, FrontShareClean, int32(ResClean.Ledger.Validate()),
+            ResFull.Power.DragN, ResFull.Power.DownN, FrontShareFull, int32(ResFull.Ledger.Validate())));
+        TestTrue(TEXT("FForceLedger validates with exact aero closure across GT3 clean/mid/full dirty air"),
+            ResClean.Ledger.Validate() && ResMid.Ledger.Validate() && ResFull.Ledger.Validate()
+            && FMath::Abs(ResClean.Ledger.AeroDownforce.Size() - ResClean.Ledger.DownforceN) < 1e-4
+            && FMath::Abs(ResFull.Ledger.AeroDownforce.Size() - ResFull.Ledger.DownforceN) < 1e-4
+            && ResFull.Power.DragN < ResMid.Power.DragN && ResMid.Power.DragN < ResClean.Power.DragN
+            && FrontShareFull < FrontShareClean - 0.015);
+    }
+
     return true;
 }
 #endif

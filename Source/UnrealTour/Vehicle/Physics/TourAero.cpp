@@ -108,9 +108,15 @@ FAeroMap FAeroMap::GT3Race()
     Map.AeroCpBehindCgM = .10;
     Map.YawRateDampingCoeff = Gt3YawRateDampingCoeff;
     Map.CoolingDragCdA = 0.;
-    Map.DraftingStrength = .36;
+    // [Source/Rationale] FIA GT3 realistic 65-70 m slipstream wake envelope & asymmetric
+    // front-biased dirty-air downforce washout (RFC-AI-3.0-Racecraft Sec 1.3 & 6.3).
+    Map.DraftingStrength = Gt3DraftingStrength;
     Map.DraftingDownforceLoss = .14;
-    Map.DraftingDecayM = 25.;
+    Map.DraftingFrontDownforceLoss = Gt3DraftingFrontDownforceLoss;
+    Map.DraftingRearDownforceLoss = Gt3DraftingRearDownforceLoss;
+    Map.DraftingDecayM = Gt3DraftingDecayM;
+    Map.DraftingTaperStartM = Gt3DraftingTaperStartM;
+    Map.DraftingMaxRangeM = Gt3DraftingMaxRangeM;
     return Map;
 }
 
@@ -152,8 +158,40 @@ double DraftStrengthAtGap(double GapM, double SpeedMps, const FAeroMap& Map)
     if (!(Map.DraftingStrength > 0.)) return 0.;
     if (!FMath::IsFinite(GapM) || !FMath::IsFinite(SpeedMps)) return 0.;
     if (GapM <= 0.) return 1.;
-    const double Decay = FMath::Max(.1, Map.DraftingDecayM) * FMath::Clamp(.4 + SpeedMps / 50., .5, 2.5);
-    return FMath::Clamp(FMath::Exp(-GapM / Decay), 0., 1.);
+    if (Map.DraftingMaxRangeM > 0. && GapM >= Map.DraftingMaxRangeM) return 0.;
+    const double Decay = FMath::Max(DraftDecayMinM, Map.DraftingDecayM)
+        * FMath::Clamp(DraftDecaySpeedOffset + SpeedMps / DraftDecaySpeedRefMps,
+            DraftDecaySpeedScaleMin, DraftDecaySpeedScaleMax);
+    double Strength = FMath::Exp(-GapM / Decay);
+    if (Map.DraftingMaxRangeM > 0.)
+    {
+        const double TaperStart = FMath::Clamp(Map.DraftingTaperStartM, 0., Map.DraftingMaxRangeM);
+        if (GapM > TaperStart)
+        {
+            const double TaperSpan = Map.DraftingMaxRangeM - TaperStart;
+            if (TaperSpan > 1.e-9)
+            {
+                const double U = FMath::Clamp((GapM - TaperStart) / TaperSpan, 0., 1.);
+                // C^1 raised-cosine taper: value=1, slope=0 at U=0; value=0, slope=0 at U=1.
+                const double Taper = 0.5 * (1.0 + FMath::Cos(PI * U));
+                Strength *= Taper;
+            }
+            else
+            {
+                return 0.;
+            }
+        }
+    }
+    return FMath::Clamp(Strength, 0., 1.);
+}
+
+double WakeHalfWidthM(double GapM, double LeadWidthM)
+{
+    if (!FMath::IsFinite(GapM) || !FMath::IsFinite(LeadWidthM)) return 0.;
+    const double SafeGapM = FMath::Max(0., GapM);
+    const double SafeLeadWidthM = FMath::Max(0., LeadWidthM);
+    return FMath::Min(Gt3WakeMaxHalfWidthM,
+        0.5 * SafeLeadWidthM + Gt3WakeBaseMarginM + Gt3WakeSpreadRate * SafeGapM);
 }
 
 FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
@@ -195,7 +233,26 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
 
     const double Draft = FMath::Clamp(State.DraftFactor, 0., 1.);
     Out.DraftDragFactor = FMath::Clamp(1. - FMath::Max(0., Map.DraftingStrength) * Draft, Map.DraftingMinFactor, 1.);
-    const double DraftDownforce = FMath::Clamp(1. - FMath::Max(0., Map.DraftingDownforceLoss) * Draft, .2, 1.);
+    const bool bUseAsymmetricDraft = (Map.DraftingFrontDownforceLoss > 0. || Map.DraftingRearDownforceLoss > 0.) && Draft > 0.;
+    const double DraftDownforce = bUseAsymmetricDraft
+        ? 1.
+        : FMath::Clamp(1. - FMath::Max(0., Map.DraftingDownforceLoss) * Draft, DraftDownforceMinFactor, 1.);
+    if (bUseAsymmetricDraft)
+    {
+        const double FrontLoss = Map.DraftingFrontDownforceLoss > 0.
+            ? Map.DraftingFrontDownforceLoss
+            : FMath::Max(0., Map.DraftingDownforceLoss);
+        const double RearLoss = Map.DraftingRearDownforceLoss > 0.
+            ? Map.DraftingRearDownforceLoss
+            : FMath::Max(0., Map.DraftingDownforceLoss);
+        Out.DraftFrontDownforceFactor = FMath::Clamp(1. - FrontLoss * Draft, DraftDownforceMinFactor, 1.);
+        Out.DraftRearDownforceFactor = FMath::Clamp(1. - RearLoss * Draft, DraftDownforceMinFactor, 1.);
+    }
+    else
+    {
+        Out.DraftFrontDownforceFactor = DraftDownforce;
+        Out.DraftRearDownforceFactor = DraftDownforce;
+    }
 
     const double RollShift = FMath::Clamp(Map.RollSensitivity * Roll, -.45, .45);
     const double RollLoss = FMath::Clamp(1. - FMath::Max(0., Map.RollTotalLoss) * FMath::Abs(Roll), .2, 1.);
@@ -209,14 +266,21 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     Out.YawDragN = Out.BaseDragN * FMath::Max(0., Map.YawDrag) * SinYaw2;
     Out.DragN = (Out.BaseDragN + Out.YawDragN) * Out.DraftDragFactor + Out.CoolingDragN;
 
-    // Downforce: axle weights scaled by ground effect and pitch, then total
-    // factors, then roll transfer left/right. At the level reference point
-    // FrontWeight + RearWeight is exactly 1 so DownforceN equals the scalar
-    // production curve bit-for-bit.
-    const double FrontWeight = Map.FrontBalance * Out.RideHeightFactorFront * FrontPitch;
-    const double RearWeight = (1. - Map.FrontBalance) * Out.RideHeightFactorRear * RearPitch;
+    // Downforce: axle weights scaled by ground effect and pitch (and per-axle
+    // dirty-air washout when enabled with Draft > 0), then total factors, then
+    // roll transfer left/right. At Draft == 0 or on isotropic maps (both
+    // per-axle loss fields <= 0), the exact scalar path executes so outputs are
+    // 100% bit-identical to free air and legacy road-car maps.
+    const double FrontWeight = bUseAsymmetricDraft
+        ? Map.FrontBalance * Out.RideHeightFactorFront * FrontPitch * Out.DraftFrontDownforceFactor
+        : Map.FrontBalance * Out.RideHeightFactorFront * FrontPitch;
+    const double RearWeight = bUseAsymmetricDraft
+        ? (1. - Map.FrontBalance) * Out.RideHeightFactorRear * RearPitch * Out.DraftRearDownforceFactor
+        : (1. - Map.FrontBalance) * Out.RideHeightFactorRear * RearPitch;
     const double WeightSum = FrontWeight + RearWeight;
-    const double TotalMult = TotalPitch * Out.YawDownforceFactor * DraftDownforce * RollLoss;
+    const double TotalMult = bUseAsymmetricDraft
+        ? TotalPitch * Out.YawDownforceFactor * RollLoss
+        : TotalPitch * Out.YawDownforceFactor * DraftDownforce * RollLoss;
     Out.DownforceN = DownBase * WeightSum * TotalMult;
     Out.FrontBalanceEff = WeightSum > 1.e-9 ? FrontWeight / WeightSum : Map.FrontBalance;
     Out.FrontDownN = Out.DownforceN * Out.FrontBalanceEff;

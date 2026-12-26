@@ -31,6 +31,40 @@ inline constexpr double Gt3YawRateDampingCoeff = 3.60; // [Estimated] dimensionl
 inline constexpr double Gt3YawDampRefSpeedMps = 50.0;  // [Estimated] m/s (180 km/h aero-dominant reference speed)
 inline constexpr double MaxAeroYawRateRadS = 8.0;      // [Tuned] rad/s, safety clamp on yaw-rate aero damping input
 
+// [Source/Rationale] FIA GT3 (GT World Challenge / Huracan GT3 EVO2) longitudinal
+// slipstream wake envelope (RFC-AI-3.0-Racecraft Sec 1.3 & 6.3): peak 34% CdA
+// reduction at close bumper-to-bumper gap, 28 m characteristic decay length,
+// C^1 raised-cosine taper over [58 m, 70 m], and hard physical zero cutoff at
+// 70.0 m (~1.0 s at 250 km/h) delivering realistic +4 to +8 km/h tow over 800 m.
+inline constexpr double Gt3DraftingStrength = 0.34;          // dimensionless peak CdA reduction at DraftFactor=1
+inline constexpr double Gt3DraftingDecayM = 28.0;            // m, characteristic longitudinal wake decay length
+inline constexpr double Gt3DraftingTaperStartM = 58.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
+inline constexpr double Gt3DraftingMaxRangeM = 70.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 70 m)
+
+// [Source/Rationale] FIA GT3 asymmetric dirty-air downforce washout: low-mounted
+// front splitter & diveplanes lose ~2x more downforce in turbulent wake (-19% front)
+// than the elevated rear wing (-9% rear) at DraftFactor=1.0, preserving ~-13% net
+// downforce loss while shifting aero balance rearward for authentic high-speed understeer.
+inline constexpr double Gt3DraftingFrontDownforceLoss = 0.19; // dimensionless front-axle downforce loss at DraftFactor=1
+inline constexpr double Gt3DraftingRearDownforceLoss = 0.09;  // dimensionless rear-axle downforce loss at DraftFactor=1
+
+// [Source/Rationale] FIA GT3 turbulent wake lateral half-width expansion geometry:
+// W_wake(d) = min(3.2, 0.5 * W_lead + 0.25 + 0.028 * d) [m], matching ~1.6 deg
+// shear-layer half-angle expansion behind a ~2.05 m GT3 chassis.
+inline constexpr double Gt3WakeBaseMarginM = 0.25;           // m, shear-layer margin outside lead half-width at d=0
+inline constexpr double Gt3WakeSpreadRate = 0.028;           // m/m, lateral wake half-width expansion rate per meter gap
+inline constexpr double Gt3WakeMaxHalfWidthM = 3.20;         // m, coherent slipstream half-width upper cap
+
+// [Source/Rationale] Speed-dependent longitudinal wake elongation and safety clamps
+// shared across DraftStrengthAtGap() and Evaluate() (preserves bit-identical legacy
+// road-car wake scaling when DraftingMaxRangeM <= 0).
+inline constexpr double DraftDecayMinM = 0.1;                // m, minimum valid characteristic decay length
+inline constexpr double DraftDecaySpeedOffset = 0.4;         // dimensionless, low-speed decay scale offset
+inline constexpr double DraftDecaySpeedRefMps = 50.0;        // m/s (180 km/h), reference speed for wake elongation
+inline constexpr double DraftDecaySpeedScaleMin = 0.5;       // dimensionless, minimum speed multiplier on decay length
+inline constexpr double DraftDecaySpeedScaleMax = 2.5;       // dimensionless, maximum speed multiplier on decay length
+inline constexpr double DraftDownforceMinFactor = 0.2;       // dimensionless, minimum dirty-air downforce multiplier floor
+
 struct FAeroMapPoint
 {
     double HeightM = 0.;
@@ -88,9 +122,18 @@ struct FAeroMap
 
     // Drafting wake: a multi-car caller feeds DraftFactor from
     // DraftStrengthAtGap(), or directly as a normalized 0..1 tow strength.
+    // Optional per-axle dirty-air downforce loss fields default to <= 0
+    // (sentinel: fall back to scalar DraftingDownforceLoss for bit-identical
+    // isotropic behavior on non-GT3 maps). Optional DraftingMaxRangeM > 0
+    // enforces a C^1 cosine cutoff over [DraftingTaperStartM, DraftingMaxRangeM]
+    // to exact 0.0 at >= DraftingMaxRangeM.
     double DraftingStrength = 0.;
     double DraftingDownforceLoss = 0.;
-    double DraftingDecayM = 25.;
+    double DraftingFrontDownforceLoss = -1.; // dimensionless, <= 0 sentinel falls back to DraftingDownforceLoss
+    double DraftingRearDownforceLoss = -1.;  // dimensionless, <= 0 sentinel falls back to DraftingDownforceLoss
+    double DraftingDecayM = 25.;             // m, characteristic longitudinal wake decay length
+    double DraftingTaperStartM = 0.;         // m, C^1 cosine taper start (used when DraftingMaxRangeM > 0)
+    double DraftingMaxRangeM = 0.;           // m, hard zero-wake cutoff (<= 0 disables cutoff)
     double DraftingMinFactor = .35;
 
     // Production-compatible calibrated map: exactly the scalar drag and
@@ -143,6 +186,8 @@ struct FAeroOutput
     double PitchFactorFront = 1., PitchFactorRear = 1.;
     double YawDownforceFactor = 1.;
     double DraftDragFactor = 1.;
+    double DraftFrontDownforceFactor = 1.;
+    double DraftRearDownforceFactor = 1.;
     double CoolingOpen = 0.;
     double CdAEffective = 0.;
     bool bStalledFront = false, bStalledRear = false;
@@ -160,8 +205,16 @@ double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool b
 
 // Normalized wake strength in [0,1] at a following distance GapM. 0 at gap 0
 // would be fully inside the wake (strength 1); decays with gap and extends
-// with speed. Returns 0 when drafting is disabled.
+// with speed. When Map.DraftingMaxRangeM > 0, applies a C^1 cosine taper over
+// [DraftingTaperStartM, DraftingMaxRangeM] and returns strictly 0.0 for
+// GapM >= DraftingMaxRangeM. Returns 0 when drafting is disabled.
 double DraftStrengthAtGap(double GapM, double SpeedMps, const FAeroMap& Map);
+
+// Lateral slipstream wake half-width (m) at bumper-to-bumper gap GapM (m) behind
+// a lead car of full width LeadWidthM (m):
+//   W_wake(d) = min(Gt3WakeMaxHalfWidthM, 0.5 * LeadWidthM + Gt3WakeBaseMarginM + Gt3WakeSpreadRate * max(0, d))
+// Returns 0 for non-finite inputs.
+double WakeHalfWidthM(double GapM, double LeadWidthM);
 
 // Scalar shortcuts that mirror the production compatibility path exactly.
 double DragAtSpeed(double SpeedMps, const FAeroMap& Map = FAeroMap::Production());

@@ -12,8 +12,68 @@
 #include "Components/DecalComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+
+namespace TourModeRaceDetail
+{
+    // Read-only Step 13 MF6.2 3-zone tire thermal & wear extractor (zero physics mutations).
+    TourAI::FAITireThermalSnapshot BuildTireThermalSnapshot(const ATourDriver* Car)
+    {
+        TourAI::FAITireThermalSnapshot Snap;
+        if (!Car || !Car->bUltra || !Car->TireState.bThermal)
+            return Snap;
+
+        if (Car->TireState.bUseTireMF62)
+        {
+            const auto& FL = Car->TireState.Thermal3Zone[0];
+            const auto& FR = Car->TireState.Thermal3Zone[1];
+            const auto& RL = Car->TireState.Thermal3Zone[2];
+            const auto& RR = Car->TireState.Thermal3Zone[3];
+            Snap.FrontMeanTreadC = 0.5 * (FL.MeanTreadC() + FR.MeanTreadC());
+            Snap.RearMeanTreadC  = 0.5 * (RL.MeanTreadC() + RR.MeanTreadC());
+            Snap.FrontMaxFlashC  = FMath::Max(
+                FMath::Max3(FL.FlashC[0], FL.FlashC[1], FL.FlashC[2]),
+                FMath::Max3(FR.FlashC[0], FR.FlashC[1], FR.FlashC[2]));
+            Snap.RearMaxFlashC   = FMath::Max(
+                FMath::Max3(RL.FlashC[0], RL.FlashC[1], RL.FlashC[2]),
+                FMath::Max3(RR.FlashC[0], RR.FlashC[1], RR.FlashC[2]));
+            Snap.FrontPressureKPa = 0.5 * (FL.PressureKPa + FR.PressureKPa);
+            Snap.RearPressureKPa  = 0.5 * (RL.PressureKPa + RR.PressureKPa);
+            Snap.FrontWear = FMath::Clamp(0.5 * (Car->Powertrain.Wheel[0].Wear + Car->Powertrain.Wheel[1].Wear), 0.0, 1.0);
+            Snap.RearWear  = FMath::Clamp(0.5 * (Car->Powertrain.Wheel[2].Wear + Car->Powertrain.Wheel[3].Wear), 0.0, 1.0);
+            const double FrontWearScale = FMath::Clamp(1.0 - 0.12 * Snap.FrontWear, 0.85, 1.0);
+            const double RearWearScale  = FMath::Clamp(1.0 - 0.12 * Snap.RearWear, 0.85, 1.0);
+            Snap.FrontGripScale = FMath::Min(FL.EffectiveGripScale, FR.EffectiveGripScale) * FrontWearScale;
+            Snap.RearGripScale  = FMath::Min(RL.EffectiveGripScale, RR.EffectiveGripScale) * RearWearScale;
+            Snap.bValid = FMath::IsFinite(Snap.FrontMaxFlashC) && FMath::IsFinite(Snap.RearMaxFlashC);
+        }
+        else
+        {
+            const auto& W = Car->Powertrain.Wheel;
+            Snap.FrontMeanTreadC = 0.5 * (W[0].TempC + W[1].TempC);
+            Snap.RearMeanTreadC  = 0.5 * (W[2].TempC + W[3].TempC);
+            Snap.FrontMaxFlashC  = FMath::Max(W[0].TempC, W[1].TempC);
+            Snap.RearMaxFlashC   = FMath::Max(W[2].TempC, W[3].TempC);
+            Snap.FrontGripScale  = FMath::Min(W[0].MuScale, W[1].MuScale);
+            Snap.RearGripScale   = FMath::Min(W[2].MuScale, W[3].MuScale);
+            Snap.FrontPressureKPa = 0.5 * (W[0].TirePressureKPa + W[1].TirePressureKPa);
+            Snap.RearPressureKPa  = 0.5 * (W[2].TirePressureKPa + W[3].TirePressureKPa);
+            Snap.FrontWear = FMath::Clamp(0.5 * (W[0].Wear + W[1].Wear), 0.0, 1.0);
+            Snap.RearWear  = FMath::Clamp(0.5 * (W[2].Wear + W[3].Wear), 0.0, 1.0);
+            Snap.bValid = (Snap.FrontGripScale > 0.1 && Snap.RearGripScale > 0.1);
+        }
+        return Snap;
+    }
+
+    inline uint64 Fnv1aMixInt64(uint64 Hash, int64 Value)
+    {
+        Hash ^= uint64(Value);
+        Hash *= 1099511628211ULL;
+        return Hash;
+    }
+}
 
 void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     TSharedPtr<const FTourTiles> SharedTiles,
@@ -132,11 +192,12 @@ void ATourDriver::FinalizeParticipantAiPlan()
 {
     const TourDrive::FVehicleEnvelope CarEnv = BuildCurrentVehicleEnvelope();
     const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
-    Racer.Emplace().Plan(Route, CarEnv, SpeedCap, Diff, DriverIdentity.Personality);
+    Racer.Emplace().Plan(Route, CarEnv, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
 
-    UE_LOG(LogTemp, Display, TEXT("TOUR RACE participant car=%d grid=P%d driver=%s vehicle=%s paint=%s personality=%s station=%.1f m lat=%.2f m"),
+    UE_LOG(LogTemp, Display, TEXT("TOUR RACE participant car=%d grid=P%d driver=%s vehicle=%s paint=%s personality=%s archetype=%s vu=%.2f station=%.1f m lat=%.2f m"),
         DriverIdentity.CarIndex, DriverIdentity.GridSlot + 1, *DriverIdentity.DisplayName, *DriverIdentity.VehicleId,
         *DriverIdentity.PaintId, TourDrive::PersonalityName(DriverIdentity.Personality),
+        TourAI::FDriverDNA::ArchetypeName(DriverIdentity.Archetype), DriverIdentity.DriverDNA.LineStyleVU,
         ActiveGridSlot.StationOffsetM, ActiveGridSlot.LateralOffsetM);
 }
 
@@ -152,8 +213,28 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     TArray<ATourDriver*> SpawnedCars;
     SpawnedCars.Reserve(GridSpec.Num() - 1);
     TArray<TourDrive::FRacingDriver::FPlanBatchRequest> PlanBatch;
-    PlanBatch.Reserve(GridSpec.Num() - 1);
+    PlanBatch.Reserve(GridSpec.Num());
     const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
+
+    // Ensure Car 0 (Spectate pole car) also receives its exact 6-axis DriverDNA & V/Base/U line family!
+    const bool bReplanCar0WithDNA = Racer.IsSet() && GridSpec.IsValidIndex(0)
+        && GridSpec[0].Identity.Role == TourRace::ECarRole::AI;
+    if (bReplanCar0WithDNA)
+    {
+        DriverIdentity.Archetype = GridSpec[0].Identity.Archetype;
+        DriverIdentity.DriverDNA = GridSpec[0].Identity.DriverDNA;
+        if (CarIdentities.IsValidIndex(0))
+            CarIdentities[0] = DriverIdentity;
+
+        TourDrive::FRacingDriver::FPlanBatchRequest Req0;
+        Req0.Vehicle = Racer->Car;
+        Req0.SpeedCapKph = double(ParsedCap);
+        Req0.Difficulty = Diff;
+        Req0.Personality = DriverIdentity.Personality;
+        Req0.bUseDriverDNA = true;
+        Req0.DriverDNA = DriverIdentity.DriverDNA;
+        PlanBatch.Add(Req0);
+    }
 
     for (int32 I = 1; I < GridSpec.Num(); ++I)
     {
@@ -178,19 +259,39 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
         Req.SpeedCapKph = double(ParsedCap);
         Req.Difficulty = Diff;
         Req.Personality = Car->DriverIdentity.Personality;
+        Req.bUseDriverDNA = true;
+        Req.DriverDNA = Car->DriverIdentity.DriverDNA;
         PlanBatch.Add(Req);
     }
 
-    // Solve all unique uncached TUMFTM QP + TourAICircuitTopology plans concurrently across worker threads.
+    // Solve all unique uncached TUMFTM QP + V/Base/U line family + TourAICircuitTopology plans concurrently.
     TourDrive::FRacingDriver::PrewarmPlansBatch(Route, PlanBatch);
+    if (bReplanCar0WithDNA && Racer)
+    {
+        Racer->Plan(Route, Racer->Car, ParsedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+    }
     for (ATourDriver* Car : SpawnedCars)
     {
         if (IsValid(Car)) Car->FinalizeParticipantAiPlan();
     }
 
+    // Measure actual grid-wide V/Base/U nominal cornering line spread across all spawned AI cars.
+    double GridSpreadMaxM = 0.0;
+    double GridSpreadMedM = 0.0;
+    for (const ATourDriver* Car : RaceCars)
+    {
+        if (IsValid(Car) && Car->Racer)
+        {
+            GridSpreadMaxM = FMath::Max(GridSpreadMaxM, Car->Racer->LineFamilyCornerSpreadMaxM);
+            GridSpreadMedM = FMath::Max(GridSpreadMedM, Car->Racer->LineFamilyCornerSpreadMedianM);
+        }
+    }
+    RaceStats.LineFamilyCornerSpreadMaxM = GridSpreadMaxM;
+    RaceStats.LineFamilyCornerSpreadMedianM = GridSpreadMedM;
+
     UpdateRaceSession(1.f / 60.f);
-    UE_LOG(LogTemp, Display, TEXT("TOUR RACE GRID ready mode=%s cars=%d"),
-        *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num());
+    UE_LOG(LogTemp, Display, TEXT("TOUR RACE GRID ready mode=%s cars=%d lineSpreadMax=%.2fm lineSpreadMed=%.2fm"),
+        *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num(), GridSpreadMaxM, GridSpreadMedM);
 }
 
 void ATourDriver::DestroyGridParticipants()
@@ -322,11 +423,18 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.bLapValid = Car->Lap.bValid;
         St.bRecovering = Car->bRecovering;
         St.bStartHold = bStartHold;
+        St.bHighDifficulty = (Car->Racer && Car->Racer->Difficulty == TourDrive::EAIDifficulty::High);
         St.RacecraftState = bStartHold ? TourRace::ERacecraftState::FreeAir : Car->CurrentRacecraftState;
+        St.Thermal = TourModeRaceDetail::BuildTireThermalSnapshot(Car);
+        if (Car->Racer)
+        {
+            Car->Racer->SetThermalSnapshot(St.Thermal);
+        }
     }
 
     TourRace::ComputeStandings(CarTrackStates, CarIdentities, Standings, TrackLengthM);
 
+    const double AiEvalStartS = FPlatformTime::Seconds();
     for (int32 I = 0; I < RaceCars.Num(); ++I)
     {
         ATourDriver* Car = RaceCars[I].Get();
@@ -364,7 +472,7 @@ void ATourDriver::UpdateRaceSession(float Dt)
             TrackLengthM, HalfWM, PlanLatM, UpcomingK, CarTrackStates[I].SpeedMps);
         const TourRace::FRacecraftDecision Decision = TourRace::EvaluateRacecraft(
             CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
-            Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview);
+            Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview, &Car->Racer->DriverDNA);
         Car->Racer->SetRacecraftInput(Decision.DriverInput);
         Car->CurrentRacecraftState = Decision.State;
         CarTrackStates[I].RacecraftState = Decision.State;
@@ -388,7 +496,13 @@ void ATourDriver::UpdateRaceSession(float Dt)
             }
         }
         Car->RaceStats.RecordRacecraftDecision(Dt, Decision, GetCarRank(I), CarTrackStates[I].TotalProgressM,
-            CarTrackStates[I].LateralM, CarTrackStates[I].AccelMps2, bHasCloseRearThreat, RearThreatLatM);
+            CarTrackStates[I].LateralM, CarTrackStates[I].AccelMps2, bHasCloseRearThreat, RearThreatLatM,
+            &Car->RacecraftMemory.PressureState, &CarTrackStates[I].Thermal);
+    }
+    const double AiEvalElapsedMs = (FPlatformTime::Seconds() - AiEvalStartS) * 1000.0;
+    if (!bStartHold)
+    {
+        RaceStats.RecordPackTick(CarTrackStates, TrackLengthM, AiEvalElapsedMs);
     }
 }
 
@@ -410,6 +524,10 @@ void ATourDriver::CheckMultiCarCompletion()
 
     bMultiCarFinished = true;
     bool bOk = bAllDone && !bAnyFailed && !bTimedOut;
+    uint64 DeterminismDigest = 14695981039346656037ULL;
+    int32 TotalPasses = 0, TotalSbs2s = 0, TotalMistakes = 0, TotalCleanAirMistakes = 0;
+    int32 TotalFiaViol = 0, TotalThermalSamples = 0;
+    double TotalSbsSec = 0.0, WorstThermalMinScale = 1.0, MaxFlashAllC = 0.0;
     for (int32 I = 0; I < RaceCars.Num(); ++I)
     {
         const ATourDriver* Car = RaceCars[I].Get();
@@ -418,9 +536,30 @@ void ATourDriver::CheckMultiCarCompletion()
         const bool bCarControls = Car->PeakThrottle > .5f && Car->PeakBrake > .05f
             && Car->Leftmost < -.05f && Car->Rightmost > .05f;
         if (!bCarControls) bOk = false;
+        const int32 CarRank = GetCarRank(I);
+        TotalPasses += S.CompletedPasses;
+        TotalSbsSec += S.SideBySideSeconds;
+        TotalSbs2s += S.SustainedSbsBattles2s;
+        TotalMistakes += S.PressureMistakesTriggered;
+        TotalCleanAirMistakes += S.CleanAirMistakesTriggered;
+        TotalFiaViol += S.FiaMovingUnderBrakingViolations;
+        TotalThermalSamples += S.ThermalCouplingSamples;
+        WorstThermalMinScale = FMath::Min(WorstThermalMinScale, S.MinThermalPaceScale);
+        MaxFlashAllC = FMath::Max(MaxFlashAllC, FMath::Max(S.PeakFrontFlashC, S.PeakRearFlashC));
+
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, I);
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, CarRank);
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, Car->Lap.Count);
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, FMath::RoundToInt64(Car->Lap.Best * 1000.0));
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, FMath::RoundToInt64(Car->Lap.Last * 1000.0));
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, S.CompletedPasses);
+        DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, S.PressureMistakesTriggered);
+        for (int32 M = 0; M < TourAI::ManeuverTypeCount; ++M)
+            DeterminismDigest = TourModeRaceDetail::Fnv1aMixInt64(DeterminismDigest, S.ManeuverActivations[M]);
+
         UE_LOG(LogTemp, Display,
             TEXT("TOUR MULTI AI CAR[%d] rank=%d driver=%s personality=%s laps=%d last=%.3fs best=%.3fs maxKph=%.1f maxErr=%.2fm contactLoss=%d walls=%d carContacts=%d severe=%d trailFrac=%.3f trailShare=%.3f steerRms=%.3f abbeyBrk=%.1fm brookBrk=%.1fm brookMin=%.1f stoweBrk=%.1fm stoweMin=%.1f stoweExit=%.1f rcActive=%d sideBySide=%d overtake=%d defend=%d offComp=%d maxRcOff=%.2fm"),
-            I, GetCarRank(I), *Car->DriverIdentity.DisplayName, TourDrive::PersonalityName(Car->DriverIdentity.Personality),
+            I, CarRank, *Car->DriverIdentity.DisplayName, TourDrive::PersonalityName(Car->DriverIdentity.Personality),
             Car->Lap.Count, Car->Lap.Last, Car->Lap.Best, Car->PeakSpeed, Car->MaxDeviation * .01,
             Car->LostContactFrames, Car->Collisions, Car->CarContacts, Car->SevereCarCollisions,
             S.TrailBrakeFraction(), S.MeanTrailBrakeShare(), S.SteerRateRms(),
@@ -429,8 +568,10 @@ void ATourDriver::CheckMultiCarCompletion()
             S.RacecraftActiveSamples, S.SideBySideSamples, S.OvertakeSamples, S.DefendSamples,
             S.OffLineCompSamples, S.MaxRacecraftOffsetAbsM);
         UE_LOG(LogTemp, Display,
-            TEXT("TOUR MULTI AI3 CAR[%d] passes=%d sbsSec=%.2f defMax=%.2fm defThr=%d def125=%d fiaViol=%d fiaBlk=(mub:%d,2m:%d,dive:%d,3w:%d) O=(%d,%d,%d,%d,%d,%d) D=(%d,%d,%d,%d) dirtyEsc=%d"),
-            I, S.CompletedPasses, S.SideBySideSeconds, S.MaxDefendShiftM, S.ThreatenedDefenseSamples,
+            TEXT("TOUR MULTI AI3 CAR[%d] arch=%s vu=%.2f passes=%d sbsSec=%.2f sbs2s=%d defMax=%.2fm defThr=%d def125=%d fiaViol=%d fiaBlk=(mub:%d,2m:%d,dive:%d,3w:%d) O=(%d,%d,%d,%d,%d,%d) D=(%d,%d,%d,%d) dirtyEsc=%d mistakes=%d cleanAirMistakes=%d peakP=%.2f flashF=%.1f flashR=%.1f treadF=%.1f treadR=%.1f thermMin=%.4f thermSamp=%d"),
+            I, TourAI::FDriverDNA::ArchetypeName(Car->DriverIdentity.Archetype), Car->DriverIdentity.DriverDNA.LineStyleVU,
+            S.CompletedPasses, S.SideBySideSeconds, S.SustainedSbsBattles2s,
+            S.MaxDefendShiftM, S.ThreatenedDefenseSamples,
             S.DefendShiftOver125Samples, S.FiaMovingUnderBrakingViolations,
             S.FiaMoveUnderBrakeBlocks, S.FiaSecondMoveBlocks, S.FiaDiveBombBlocks, S.Fia3WideLifts,
             S.ManeuverActivationCount(TourAI::EManeuverType::SlipstreamLatePullInside),
@@ -443,8 +584,19 @@ void ATourDriver::CheckMultiCarCompletion()
             S.ManeuverActivationCount(TourAI::EManeuverType::MidTrackSqueeze),
             S.ManeuverActivationCount(TourAI::EManeuverType::ExitProtectionDefense),
             S.ManeuverActivationCount(TourAI::EManeuverType::MultiCarMirrorManagement),
-            S.ManeuverActivationCount(TourAI::EManeuverType::DirtyAirEscape));
+            S.ManeuverActivationCount(TourAI::EManeuverType::DirtyAirEscape),
+            S.PressureMistakesTriggered, S.CleanAirMistakesTriggered, S.PeakPressureLevel,
+            S.PeakFrontFlashC, S.PeakRearFlashC, S.PeakFrontTreadC, S.PeakRearTreadC,
+            S.MinThermalPaceScale, S.ThermalCouplingSamples);
     }
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR MULTI AI3 SUMMARY cars=%d passes=%d sbsSec=%.2f sbs2s=%d medLatDiv=%.2fm singleFile=%.3f lineSpreadMax=%.2fm lineSpreadMed=%.2fm mistakes=%d cleanAirMistakes=%d fiaViol=%d maxFlashC=%.1f thermMin=%.4f thermSamp=%d aiTickAvgMs=%.4f digest=0x%016llx"),
+        RaceCars.Num(), TotalPasses, TotalSbsSec, TotalSbs2s,
+        RaceStats.MedianPackLatDivergenceM(), RaceStats.SingleFileOccupancyFrac(),
+        RaceStats.LineFamilyCornerSpreadMaxM, RaceStats.LineFamilyCornerSpreadMedianM,
+        TotalMistakes, TotalCleanAirMistakes, TotalFiaViol,
+        MaxFlashAllC, WorstThermalMinScale, TotalThermalSamples,
+        RaceStats.MeanAiTickMs(), DeterminismDigest);
     UE_LOG(LogTemp, Display, TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
         bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, GetRaceElapsedSeconds());
     FPlatformMisc::RequestExitWithStatus(false, bOk ? 0 : 1);

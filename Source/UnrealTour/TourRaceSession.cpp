@@ -103,19 +103,20 @@ namespace RaceSessionDetail
         const TCHAR* DisplayName;
         const TCHAR* ShortCode;
         TourDrive::EAIPersonality Personality;
+        TourAI::EDriverArchetype Archetype;
     };
 
     const FAiDriverPreset& AiPreset(int32 AiOrdinal)
     {
         static constexpr FAiDriverPreset Presets[] = {
-            {TEXT("#27 Precision Pace"), TEXT("PRC"), TourDrive::EAIPersonality::PrecisionPace},
-            {TEXT("#83 Apex Hunter"),    TEXT("APX"), TourDrive::EAIPersonality::ApexHunter},
-            {TEXT("#11 Apex Hunter II"), TEXT("AX2"), TourDrive::EAIPersonality::ApexHunter},
-            {TEXT("#44 Precision II"),   TEXT("PR2"), TourDrive::EAIPersonality::PrecisionPace},
-            {TEXT("#07 Balanced GT"),    TEXT("BAL"), TourDrive::EAIPersonality::Balanced},
-            {TEXT("#99 Apex Charge"),    TEXT("AX3"), TourDrive::EAIPersonality::ApexHunter},
-            {TEXT("#16 Smooth Line"),    TEXT("PR3"), TourDrive::EAIPersonality::PrecisionPace},
-            {TEXT("#55 Club Pro"),       TEXT("PRO"), TourDrive::EAIPersonality::Balanced},
+            {TEXT("#27 Precision Pace"),   TEXT("PRC"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
+            {TEXT("#83 Apex Hunter"),      TEXT("APX"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
+            {TEXT("#44 Iron Wall"),        TEXT("WAL"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
+            {TEXT("#99 Charger"),          TEXT("CHG"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
+            {TEXT("#16 Tire Whisperer"),   TEXT("WSP"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
+            {TEXT("#11 Switchback"),       TEXT("SWB"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
+            {TEXT("#07 Strategist"),       TEXT("STR"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
+            {TEXT("#55 Opportunist"),      TEXT("OPP"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Opportunist},
         };
         return Presets[TourMenu::WrapIndex(AiOrdinal, UE_ARRAY_COUNT(Presets))];
     }
@@ -256,9 +257,23 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         }
         if (Parts.Num() >= 3 && !Parts[2].IsEmpty())
         {
-            TourDrive::EAIPersonality Parsed = Id.Personality;
-            if (TourDrive::ParsePersonality(Parts[2], Parsed))
-                Id.Personality = Parsed;
+            TourAI::EDriverArchetype ParsedArch = Id.Archetype;
+            if (TourAI::FDriverDNA::ParseArchetype(Parts[2], ParsedArch))
+            {
+                Id.Archetype = ParsedArch;
+                Id.DriverDNA = TourAI::FDriverDNA::ForArchetype(ParsedArch);
+                Id.Personality = TourDrive::EAIPersonality(TourAI::FDriverDNA::ToLegacyPersonality(ParsedArch));
+            }
+            else
+            {
+                TourDrive::EAIPersonality Parsed = Id.Personality;
+                if (TourDrive::ParsePersonality(Parts[2], Parsed))
+                {
+                    Id.Personality = Parsed;
+                    Id.Archetype = TourAI::FDriverDNA::FromLegacyPersonality(uint8(Parsed));
+                    Id.DriverDNA = TourAI::FDriverDNA::ForArchetype(Id.Archetype);
+                }
+            }
         }
     };
 
@@ -316,6 +331,8 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             Slot.Identity.ShortCode = Preset.ShortCode;
             Slot.Identity.Role = ECarRole::AI;
             Slot.Identity.Personality = Preset.Personality;
+            Slot.Identity.Archetype = Preset.Archetype;
+            Slot.Identity.DriverDNA = TourAI::FDriverDNA::ForArchetype(Preset.Archetype);
             Slot.Identity.VehicleId = AiVeh.Id;
             Slot.Identity.PaintId = Paint.Id;
             Slot.Identity.AccentColor = Paint.Color;
@@ -341,6 +358,8 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         Slot.Identity.ShortCode = Preset.ShortCode;
         Slot.Identity.Role = ECarRole::AI;
         Slot.Identity.Personality = Preset.Personality;
+        Slot.Identity.Archetype = Preset.Archetype;
+        Slot.Identity.DriverDNA = TourAI::FDriverDNA::ForArchetype(Preset.Archetype);
         Slot.Identity.VehicleId = AiVeh.Id;
         Slot.Identity.PaintId = Paint.Id;
         Slot.Identity.AccentColor = Paint.Color;
@@ -449,7 +468,8 @@ FRacecraftDecision EvaluateRacecraft(
     const TourDrive::FAIPersonalityProfile& Personality,
     double Dt,
     FRacecraftMemory& InOutMemory,
-    const TourAI::FTrackPreviewView* TrackPreview)
+    const TourAI::FTrackPreviewView* TrackPreview,
+    const TourAI::FDriverDNA* DriverDNA)
 {
     FRacecraftDecision Out;
     Out.State = ERacecraftState::FreeAir;
@@ -551,7 +571,12 @@ FRacecraftDecision EvaluateRacecraft(
     const double SafeHalfW = (AbsUpcomingKGlobal > 0.0055)
         ? FMath::Min(BaseLegalHalfW, 3.65) : BaseLegalHalfW;
 
-    // 2. Evaluate 2-3 Corner Multi-Corner Tactical Horizon (350-650 m), race phase, pull-out timing & dirty-air escape.
+    const TourAI::FDriverDNA ResolvedDNA = DriverDNA
+        ? *DriverDNA
+        : TourAI::FDriverDNA::ForArchetype(TourAI::FDriverDNA::FromLegacyPersonality(uint8(Personality.Kind)));
+
+    // 2. Evaluate 2-3 Corner Multi-Corner Tactical Horizon (350-650 m), race phase, pull-out timing,
+    //    Step 13 3-zone tire thermal pacing, and dirty-air escape.
     TourAI::FTourAITacticalPlanner::FTacticalEvalInput TactIn;
     TactIn.Ego = EgoKin;
     TactIn.LapCount = Ego.LapCount;
@@ -567,6 +592,8 @@ FRacecraftDecision EvaluateRacecraft(
     TactIn.DefenseAssertiveness = Personality.DefenseAssertiveness;
     TactIn.SpatialField = &SpatialField;
     TactIn.TrackPreview = &LocalPreview;
+    TactIn.Thermal = Ego.Thermal;
+    TactIn.DriverDNA = ResolvedDNA;
     const TourAI::FTacticalHorizonPlan Horizon = TourAI::FTourAITacticalPlanner::EvaluateHorizon(TactIn);
 
     // 3. Synchronize FRacecraftMemory <-> FManeuverMemory (stack POD, zero heap) and invoke
@@ -615,6 +642,7 @@ FRacecraftDecision EvaluateRacecraft(
     ManIn.Personality.InsideDiveBias = Personality.InsideDiveBias;
     ManIn.Personality.DefenseAssertiveness = Personality.DefenseAssertiveness;
     ManIn.Personality.SideBySideClearanceM = Personality.SideBySideClearanceM;
+    ManIn.DriverDNA = ResolvedDNA;
     ManIn.SpatialField = &SpatialField;
     ManIn.Horizon = &Horizon;
     ManIn.TrackPreview = &LocalPreview;
@@ -643,7 +671,25 @@ FRacecraftDecision EvaluateRacecraft(
     InOutMemory.BrakingLockedLatM = ManMem.BrakingLockedLatM;
     InOutMemory.bBrakingLatLocked = ManMem.bBrakingLatLocked;
 
-    // 4. Populate FRacecraftDecision with full 3.0-B metadata + backward-compatible ERacecraftState.
+    // 3b. Advance deterministic cognitive pressure & bounded micro-mistake model (RFC Section 4.3).
+    //     Hard invariant: ZERO unforced clean-air mistakes on High or any tier!
+    TourAI::FTourAITacticalPlanner::FPressureEvalInput PressIn;
+    PressIn.Ego = EgoKin;
+    PressIn.LapCount = Ego.LapCount;
+    PressIn.Dt = SafeDt;
+    PressIn.SafeHalfWidthM = SafeHalfW;
+    PressIn.PlannedLineLatM = PlannedLineLateralM;
+    PressIn.bSideBySide = ManPlan.bSideBySide;
+    PressIn.bActiveDefense = TourAI::IsDefensivePlay(ManPlan.Maneuver);
+    PressIn.bHighDifficulty = Ego.bHighDifficulty;
+    PressIn.SpatialField = &SpatialField;
+    PressIn.Horizon = &Horizon;
+    PressIn.Thermal = Ego.Thermal;
+    PressIn.DriverDNA = ResolvedDNA;
+    const TourAI::FPressureMistakeOutput MistakeOut =
+        TourAI::FTourAITacticalPlanner::UpdatePressureAndMistakes(PressIn, InOutMemory.PressureState);
+
+    // 4. Populate FRacecraftDecision with full 3.0-C metadata + backward-compatible ERacecraftState.
     const double ClampedTrackLat = (ManPlan.TargetTrackLatM == PlannedLineLateralM)
         ? PlannedLineLateralM : FMath::Clamp(ManPlan.TargetTrackLatM, -SafeHalfW, SafeHalfW);
     const ERacecraftState LegacyState = RaceSessionDetail::MapManeuverToLegacyState(
@@ -657,6 +703,9 @@ FRacecraftDecision EvaluateRacecraft(
     Out.MinTtcS = SpatialField.MinOverallTtcS;
     Out.AeroDraft = SpatialField.Wake.DraftFactor;
     Out.DefendShiftAppliedM = ManPlan.DefendShiftAppliedM;
+    Out.ThermalPaceScale = Horizon.ThermalPaceScale;
+    Out.ThermalGripConservatism = Horizon.ThermalGripConservatism;
+    Out.MistakeOut = MistakeOut;
     Out.FiaFlags = ManPlan.FiaFlags;
     Out.bSideBySide = ManPlan.bSideBySide;
     Out.bThreatenedDefenseApproach = ManPlan.bThreatenedDefenseApproach;
@@ -672,6 +721,13 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.bHasLongitudinalLead = ManPlan.bHasLongitudinalLead;
     Out.DriverInput.State = uint8(LegacyState);
     Out.DriverInput.bActive = ManPlan.bActive;
+    Out.DriverInput.ThermalPaceScale = Horizon.ThermalPaceScale;
+    Out.DriverInput.ThermalGripConservatism = Horizon.ThermalGripConservatism;
+    Out.DriverInput.Thermal = Ego.Thermal;
+    Out.DriverInput.MistakeBrakeDelayM = MistakeOut.bMistakeActive ? MistakeOut.BrakeDelayBiasM : 0.0;
+    Out.DriverInput.MistakeApexWideOffsetM = (MistakeOut.bMistakeActive && !ManPlan.bSideBySide)
+        ? MistakeOut.ApexWideOffsetM : 0.0;
+    Out.DriverInput.MistakeExitThrottleScale = MistakeOut.bMistakeActive ? MistakeOut.ExitThrottleScale : 1.0;
 
     return Out;
 }
@@ -684,11 +740,17 @@ void FCarTelemetryStats::Reset()
         ManeuverSamples[I] = 0;
         ManeuverActivations[I] = 0;
     }
+    for (int32 B = 0; B < PackLatDivNumBins; ++B)
+    {
+        PackLatDivBins[B] = 0;
+    }
 }
 
 void FCarTelemetryStats::RecordRacecraftDecision(double Dt, const FRacecraftDecision& Decision,
     int32 CurrentRank, double TotalProgressM, double EgoLateralM, double EgoAccelMps2,
-    bool bHasCloseRearThreat, double RearThreatLateralM)
+    bool bHasCloseRearThreat, double RearThreatLateralM,
+    const TourAI::FPressureMistakeState* PressureState,
+    const TourAI::FAITireThermalSnapshot* Thermal)
 {
     const double SafeDt = FMath::Max(1.e-4, Dt);
     const uint8 MIdx = FMath::Min<uint8>(uint8(Decision.Maneuver), uint8(TourAI::ManeuverTypeCount - 1));
@@ -702,6 +764,36 @@ void FCarTelemetryStats::RecordRacecraftDecision(double Dt, const FRacecraftDeci
     if (Decision.bSideBySide)
     {
         SideBySideSeconds += SafeDt;
+        ActiveSbsRunS += SafeDt;
+        if (!bCountedCurrentSbs2s && ActiveSbsRunS >= 2.0)
+        {
+            ++SustainedSbsBattles2s;
+            bCountedCurrentSbs2s = true;
+        }
+    }
+    else
+    {
+        ActiveSbsRunS = 0.0;
+        bCountedCurrentSbs2s = false;
+    }
+
+    if (PressureState)
+    {
+        PressureMistakesTriggered = PressureState->MistakesTriggered;
+        CleanAirMistakesTriggered = PressureState->CleanAirMistakes;
+        PeakPressureLevel = FMath::Max(PeakPressureLevel, PressureState->PeakPressureLevel);
+    }
+    if (Thermal && Thermal->bValid)
+    {
+        PeakFrontFlashC = FMath::Max(PeakFrontFlashC, Thermal->FrontMaxFlashC);
+        PeakRearFlashC = FMath::Max(PeakRearFlashC, Thermal->RearMaxFlashC);
+        PeakFrontTreadC = FMath::Max(PeakFrontTreadC, Thermal->FrontMeanTreadC);
+        PeakRearTreadC = FMath::Max(PeakRearTreadC, Thermal->RearMeanTreadC);
+        MinThermalPaceScale = FMath::Min(MinThermalPaceScale, Decision.ThermalPaceScale);
+        if (Decision.ThermalPaceScale < 0.9995 || Decision.ThermalGripConservatism < 0.9995)
+        {
+            ++ThermalCouplingSamples;
+        }
     }
     if (Decision.bThreatenedDefenseApproach)
     {
@@ -761,7 +853,7 @@ void FCarTelemetryStats::RecordRacecraftDecision(double Dt, const FRacecraftDeci
             if (CurrentRank == PendingRank)
             {
                 PendingRankTimerS += SafeDt;
-                if (PendingRankTimerS >= 1.2 && PendingRank != ConfirmedRank)
+                if (PendingRankTimerS >= 0.75 && PendingRank != ConfirmedRank)
                 {
                     if (PendingRank < ConfirmedRank)
                     {
@@ -809,6 +901,63 @@ int32 FCarTelemetryStats::DistinctDefensivePlaysTriggered() const
     for (TourAI::EManeuverType P : DefPlays)
         if (ManeuverActivations[uint8(P)] > 0) ++Count;
     return Count;
+}
+
+void FCarTelemetryStats::RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs)
+{
+    if (AiTickDurationMs >= 0.0 && FMath::IsFinite(AiTickDurationMs))
+    {
+        AiTickTimeSumMs += AiTickDurationMs;
+        ++AiTickSamples;
+    }
+
+    const int32 N = AllCars.Num();
+    if (N < 2 || TrackLengthM <= 1.0) return;
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FCarTrackState& A = AllCars[I];
+        if (A.bStartHold || A.TotalProgressM < 350.0 || A.SpeedMps < 15.0) continue;
+        for (int32 J = I + 1; J < N; ++J)
+        {
+            const FCarTrackState& B = AllCars[J];
+            if (B.bStartHold || B.TotalProgressM < 350.0 || B.SpeedMps < 15.0) continue;
+            const double Ds = FMath::Abs(WrapStationDeltaM(A.StationM, B.StationM, TrackLengthM));
+            const double RefV = FMath::Max(18.0, 0.5 * (A.SpeedMps + B.SpeedMps));
+            const double GapS = Ds / RefV;
+            if (GapS <= 1.50)
+            {
+                const double AbsDn = FMath::Abs(A.LateralM - B.LateralM);
+                const int32 Bin = FMath::Clamp(int32(FMath::FloorToDouble(AbsDn / 0.10)), 0, PackLatDivNumBins - 1);
+                ++PackLatDivBins[Bin];
+                ++PackLatDivTotalSamples;
+                if (GapS <= 1.20)
+                {
+                    ++PackCloseTotalSamples;
+                    if (AbsDn < 0.35)
+                    {
+                        ++SingleFileCloseSamples;
+                    }
+                }
+            }
+        }
+    }
+}
+
+double FCarTelemetryStats::MedianPackLatDivergenceM() const
+{
+    if (PackLatDivTotalSamples <= 0) return 0.0;
+    const int32 Target = PackLatDivTotalSamples / 2;
+    int32 Acc = 0;
+    for (int32 B = 0; B < PackLatDivNumBins; ++B)
+    {
+        Acc += PackLatDivBins[B];
+        if (Acc >= Target)
+        {
+            return (double(B) + 0.5) * 0.10;
+        }
+    }
+    return (double(PackLatDivNumBins) - 0.5) * 0.10;
 }
 
 void FCarTelemetryStats::Record(double Dt, int32 LapIndex, double StationM, double SpeedKph,

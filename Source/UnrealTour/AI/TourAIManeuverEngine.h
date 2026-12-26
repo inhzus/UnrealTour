@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "TourAIRacecraftTypes.h"
+#include "TourAIDriverProfile.h"
 #include "TourAISpatialField.h"
 #include "TourAITacticalPlanner.h"
 
@@ -69,6 +70,7 @@ namespace TourAI
             double Dt = 1.0 / 60.0;
             bool bHasTrackSamples = false;
             FManeuverPersonalityInput Personality;
+            FDriverDNA DriverDNA;
             const FSpatialField* SpatialField = nullptr;
             const FTacticalHorizonPlan* Horizon = nullptr;
             const FTrackPreviewView* TrackPreview = nullptr;

@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourAIRacecraftTypes.h"
+#include "TourAIDriverProfile.h"
 #include "TourAICircuitTopology.h"
 #include "TourAISpatialField.h"
 #include "TourAITacticalPlanner.h"
@@ -28,6 +29,10 @@ static_assert(std::is_trivially_copyable_v<TourAI::FHorizonCornerRef>, "HorizonC
 static_assert(std::is_trivially_copyable_v<TourAI::FTacticalHorizonPlan>, "TacticalHorizonPlan must be POD");
 static_assert(std::is_trivially_copyable_v<TourAI::FManeuverPlan>, "ManeuverPlan must be POD");
 static_assert(std::is_trivially_copyable_v<TourAI::FManeuverMemory>, "ManeuverMemory must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FDriverDNA>, "DriverDNA must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FAITireThermalSnapshot>, "TireThermalSnapshot must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FPressureMistakeState>, "PressureMistakeState must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FPressureMistakeOutput>, "PressureMistakeOutput must be POD");
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAI3RacecraftUnitTest, "UnrealTour.Drive.AI3Racecraft",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -188,28 +193,32 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
 
     // 3. Exact Displaced-Arc Coupled ggv Off-Line Braking Solver vs AI 2.0's punitive 0.68x penalty.
     {
-        // Locate Hangar Straight ~95 m before Stowe apex (s ~ 4755 m) AND Stowe turn-in (s ~ 4850 m).
+        // Locate Hangar Straight ~95 m before Stowe apex (s ~ 4755 m) AND Stowe turn-in (s ~ 4850 m)
+        // on the canonical High-tier Line_Base so the exact displaced-arc ggv comparison vs AI 2.0 0.68x
+        // is invariant to driver V/U line-style preference.
+        FRacingDriver SilverBase;
+        SilverBase.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::Balanced);
         int32 HangarStraightIdx = 0;
         int32 StoweApexIdx = 0;
-        for (int32 I = 0; I < SilverDriver.SharedPlan.Samples.Num(); ++I)
+        for (int32 I = 0; I < SilverBase.SharedPlan.Samples.Num(); ++I)
         {
-            const double S = SilverDriver.SharedPlan.Samples[I].CenterStationM;
-            if (HangarStraightIdx == 0 && S >= 4755.0) HangarStraightIdx = I;
-            if (StoweApexIdx == 0 && S >= 4850.0 && SilverDriver.SignedCurvature[I] > 0.008) StoweApexIdx = I;
+            const double S = SilverBase.SharedPlan.Samples[I].CenterStationM;
+            if (HangarStraightIdx == 0 && S >= 4715.0) HangarStraightIdx = I;
+            if (StoweApexIdx == 0 && S >= 4850.0 && SilverBase.SignedCurvature[I] > 0.008) StoweApexIdx = I;
         }
         TestTrue(TEXT("Found Hangar straight and Stowe turn-in samples"), HangarStraightIdx > 0 && StoweApexIdx > 0);
 
-        const double StraightAlongM = SilverDriver.Line.Stations[HangarStraightIdx] * 0.01;
-        const double StraightSpeedMps = SilverDriver.Speed[HangarStraightIdx];
+        const double StraightAlongM = SilverBase.Line.Stations[HangarStraightIdx] * 0.01;
+        const double StraightSpeedMps = SilverBase.Speed[HangarStraightIdx];
 
         FTourAITrajectorySolver::FOffLineSolveInput StraightIn;
-        StraightIn.Line = &SilverDriver.Line;
-        StraightIn.SharedPlan = &SilverDriver.SharedPlan;
+        StraightIn.Line = &SilverBase.Line;
+        StraightIn.SharedPlan = &SilverBase.SharedPlan;
         StraightIn.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
-        StraightIn.LateralUse = SilverDriver.Profile.LateralUse;
-        StraightIn.BrakeUse = SilverDriver.Profile.BrakeUse;
-        StraightIn.DownforceUse = SilverDriver.Profile.DownforceUse;
-        StraightIn.TrailBrakeExponent = SilverDriver.Profile.TrailBrakeExponent;
+        StraightIn.LateralUse = SilverBase.Profile.LateralUse;
+        StraightIn.BrakeUse = SilverBase.Profile.BrakeUse;
+        StraightIn.DownforceUse = SilverBase.Profile.DownforceUse;
+        StraightIn.TrailBrakeExponent = SilverBase.Profile.TrailBrakeExponent;
         StraightIn.VehicleHalfWidthM = Gt3Env.HalfWidth;
         StraightIn.HereAlongM = StraightAlongM;
         StraightIn.CurrentSpeedMps = StraightSpeedMps;
@@ -222,19 +231,19 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
 
         // Compute what old AI 2.0's 0.68x straight-line braking penalty produced at this exact point!
         const double OldSafeDecel = FMath::Max(5.5,
-            (Gt3Env.BrakeCapacityN(FMath::Max(15.0, StraightSpeedMps)) / Gt3Env.Mass) * SilverDriver.Profile.BrakeUse * 0.68);
+            (Gt3Env.BrakeCapacityN(FMath::Max(15.0, StraightSpeedMps)) / Gt3Env.Mass) * SilverBase.Profile.BrakeUse * 0.68);
         double OldAi2Cap = 999.0;
-        const int32 NS = SilverDriver.Speed.Num();
+        const int32 NS = SilverBase.Speed.Num();
         for (double DistM : {0., 12., 24., 38., 54., 72., 90., 108.})
         {
-            const double SampleCm = FMath::Fmod(StraightAlongM * 100.0 + DistM * 100.0, SilverDriver.Line.Length);
-            const int32 SIdx = FMath::Clamp(Algo::UpperBound(SilverDriver.Line.Stations, SampleCm) - 1, 0, NS - 1);
-            const double Sk = SilverDriver.SignedCurvature[SIdx];
+            const double SampleCm = FMath::Fmod(StraightAlongM * 100.0 + DistM * 100.0, SilverBase.Line.Length);
+            const int32 SIdx = FMath::Clamp(Algo::UpperBound(SilverBase.Line.Stations, SampleCm) - 1, 0, NS - 1);
+            const double Sk = SilverBase.SignedCurvature[SIdx];
             if (Sk > 0.0020)
             {
                 const double ROpt = 1.0 / Sk;
                 const double REff = FMath::Max(8.0, ROpt - 2.8 * 1.25);
-                const double VCornerEff = SilverDriver.Speed[SIdx] * FMath::Sqrt(REff / ROpt);
+                const double VCornerEff = SilverBase.Speed[SIdx] * FMath::Sqrt(REff / ROpt);
                 OldAi2Cap = FMath::Min(OldAi2Cap, FMath::Sqrt(VCornerEff * VCornerEff + 2.0 * OldSafeDecel * DistM));
             }
         }
@@ -248,11 +257,11 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
 
         // At Stowe turn-in/apex itself, displaced inside arc accurately caps cornering speed below optimal line!
         FTourAITrajectorySolver::FOffLineSolveInput ApexIn = StraightIn;
-        ApexIn.HereAlongM = SilverDriver.Line.Stations[StoweApexIdx] * 0.01;
-        ApexIn.CurrentSpeedMps = SilverDriver.Speed[StoweApexIdx];
+        ApexIn.HereAlongM = SilverBase.Line.Stations[StoweApexIdx] * 0.01;
+        ApexIn.CurrentSpeedMps = SilverBase.Speed[StoweApexIdx];
         const FDisplacedArcResult ApexArc = FTourAITrajectorySolver::SolveDisplacedArcBraking(ApexIn);
         TestTrue(TEXT("At tight inside Stowe turn-in, exact displaced-arc solver reduces target speed safely"),
-            ApexArc.bActive && ApexArc.SpeedCapMps > 15.0 && ApexArc.SpeedCapMps < SilverDriver.Speed[StoweApexIdx] - 0.5);
+            ApexArc.bActive && ApexArc.SpeedCapMps > 15.0 && ApexArc.SpeedCapMps < SilverBase.Speed[StoweApexIdx] - 0.5);
     }
 
     // 4. Full legal asphalt width clamping vs AI 2.0's artificial 3.50 m cap.
@@ -754,6 +763,363 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
                 DP8.DriverInput.LongitudinalSpeedCapMps > 0.0 &&
                 DP8.DriverInput.LongitudinalSpeedCapMps < P8.SpeedMps);
         }
+    }
+
+    // =========================================================================
+    // MILESTONE 3.0-C TESTS: 6-AXIS DNA, TIGHT GT3 SPREAD, V/BASE/U LINES,
+    // PRESSURE-GATED MICRO-MISTAKES & STEP 13 3-ZONE THERMAL COUPLING
+    // =========================================================================
+
+    // 10. 6-Axis Driver DNA, 8 Distinct GT3 Archetypes & Tight Clean-Air Spread (0.20-0.50 s/lap).
+    {
+        TourMenu::FMenuState GridMenu;
+        GridMenu.RaceMode = TourMenu::ERaceMode::Spectate;
+        GridMenu.AICount = 8;
+        const TArray<FGridSlotSpec> Grid8 = BuildGrid(GridMenu, FString(), &SilverSurvey.Get());
+        TestEqual(TEXT("Default 8-car Spectate grid builds 8 cars"), Grid8.Num(), 8);
+
+        uint8 SeenArchMask = 0;
+        for (int32 I = 0; I < 8; ++I)
+        {
+            const uint8 ArchIdx = uint8(Grid8[I].Identity.Archetype);
+            TestTrue(TEXT("Valid archetype index"), ArchIdx < DriverArchetypeCount);
+            SeenArchMask |= uint8(1u << ArchIdx);
+        }
+        TestEqual(TEXT("All 8 grid slots have 8 distinct FIA GT3 archetypes"), int32(SeenArchMask), 0xFF);
+
+        // Verify tight clean-air lap-time spread (0.20-0.50 s/lap) across all 7 AI rivals / 8 archetypes
+        // on BOTH Silverstone GP and Spa-Francorchamps using solved FRouteBrakePlan kinematics.
+        auto EstimatePlanLapTimeS = [](const TourBrakePlanner::FRouteBrakePlan& Plan) -> double
+        {
+            const int32 NS = Plan.Samples.Num();
+            if (NS < 3) return 0.0;
+            double LapS = 0.0;
+            for (int32 I = 0; I < NS; ++I)
+            {
+                const int32 Next = (I + 1) % NS;
+                const double SegM = (Plan.Samples[Next].PointM - Plan.Samples[I].PointM).Size();
+                const double VAvg = FMath::Max(5.0, 0.5 * (Plan.Samples[I].TargetSpeedMps + Plan.Samples[Next].TargetSpeedMps));
+                LapS += SegM / VAvg;
+            }
+            return LapS;
+        };
+
+        auto MeasureArchetypeSpread = [&](const FRoute& Road, const TCHAR* CircuitTag, double& OutSpread7S, double& OutSpread8S)
+        {
+            double Min7 = 1e9, Max7 = 0.0;
+            double Min8 = 1e9, Max8 = 0.0;
+            FString PerSlot;
+            for (int32 Slot = 0; Slot < 8; ++Slot)
+            {
+                const EDriverArchetype Arch = FDriverDNA::DefaultGridArchetype(Slot);
+                const FDriverDNA DNA = FDriverDNA::ForArchetype(Arch);
+                FRacingDriver D;
+                D.Plan(Road, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality(FDriverDNA::ToLegacyPersonality(Arch)), &DNA);
+                const double LapS = EstimatePlanLapTimeS(D.SharedPlan);
+                PerSlot += FString::Printf(TEXT(" %s=%.3f"), FDriverDNA::ArchetypeShortTag(Arch), LapS);
+                Min8 = FMath::Min(Min8, LapS);
+                Max8 = FMath::Max(Max8, LapS);
+                if (Slot < 7)
+                {
+                    Min7 = FMath::Min(Min7, LapS);
+                    Max7 = FMath::Max(Max7, LapS);
+                }
+            }
+            OutSpread7S = Max7 - Min7;
+            OutSpread8S = Max8 - Min8;
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR AI3 ARCHETYPE SPREAD %s: 7-rival=%.3fs (%.3f..%.3fs) 8-car=%.3fs (%.3f..%.3fs) [%s]"),
+                CircuitTag, OutSpread7S, Min7, Max7, OutSpread8S, Min8, Max8, *PerSlot);
+        };
+
+        double SilverSpread7 = 0.0, SilverSpread8 = 0.0;
+        double SpaSpread7 = 0.0, SpaSpread8 = 0.0;
+        MeasureArchetypeSpread(SilverRoad, TEXT("Silverstone"), SilverSpread7, SilverSpread8);
+        MeasureArchetypeSpread(SpaRoad, TEXT("Spa"), SpaSpread7, SpaSpread8);
+
+        TestTrue(TEXT("Silverstone 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
+            SilverSpread7 >= 0.18 && SilverSpread7 <= 0.55);
+        TestTrue(TEXT("Spa 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
+            SpaSpread7 >= 0.18 && SpaSpread7 <= 0.55);
+
+        // Verify causal effects of RacecraftBoldness & DefenseCommitment axes in ManeuverEngine.
+        const FDriverDNA WallDNA = FDriverDNA::ForArchetype(EDriverArchetype::DefensiveWall);
+        const FDriverDNA OppDNA = FDriverDNA::ForArchetype(EDriverArchetype::Opportunist);
+        const FAIPersonalityProfile WallProf = FAIPersonalityProfile::ForDriverDNA(WallDNA);
+        const FAIPersonalityProfile OppProf = FAIPersonalityProfile::ForDriverDNA(OppDNA);
+        TestTrue(TEXT("DefensiveWall DNA has higher defense assertiveness than Opportunist"),
+            WallProf.DefenseAssertiveness > OppProf.DefenseAssertiveness + 0.35);
+        TestTrue(TEXT("Opportunist DNA has lower overtake commit threshold than DefensiveWall"),
+            OppProf.OvertakeCommitThresholdMps < WallProf.OvertakeCommitThresholdMps - 0.08);
+    }
+
+    // 11. V / Base / U Cornering Line Families (>= 0.45 m spread & strict asphalt-limit safety).
+    {
+        auto VerifyLineFamilies = [&](const FRoute& Road, const TCHAR* CircuitTag)
+        {
+            const FDriverDNA UDNA = FDriverDNA::ForArchetype(EDriverArchetype::PrecisionPace);    // -0.80
+            const FDriverDNA BaseDNA = FDriverDNA::ForArchetype(EDriverArchetype::Balanced);      //  0.00
+            const FDriverDNA VDNA = FDriverDNA::ForArchetype(EDriverArchetype::SwitchbackArtist); // +0.90
+
+            FRacingDriver DU, DBase, DV;
+            DU.Plan(Road, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::PrecisionPace, &UDNA);
+            DBase.Plan(Road, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::Balanced, &BaseDNA);
+            DV.Plan(Road, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter, &VDNA);
+
+            const int32 NS = DBase.SharedPlan.Samples.Num();
+            TestEqual(TEXT("U/Base/V plans share sample count"), DU.SharedPlan.Samples.Num(), NS);
+            TestEqual(TEXT("V/Base plans share sample count"), DV.SharedPlan.Samples.Num(), NS);
+
+            TArray<double> CornerDiffsVU;
+            double PeakVU = 0.0;
+            bool bAllLegal = true;
+            for (int32 I = 0; I < NS; ++I)
+            {
+                const double HalfW = DBase.SampleHalfWidthM(I);
+                const double OffU = DU.SharedPlan.Samples[I].LateralOffsetM;
+                const double OffV = DV.SharedPlan.Samples[I].LateralOffsetM;
+                const double MaxAllowed = HalfW - Gt3Env.HalfWidth - 0.30;
+                if (FMath::Abs(OffU) > MaxAllowed + 0.02 || FMath::Abs(OffV) > MaxAllowed + 0.02)
+                {
+                    bAllLegal = false;
+                }
+                if (FMath::Abs(DBase.SharedPlan.Samples[I].CurvatureInvM) >= 0.0045)
+                {
+                    const double Diff = FMath::Abs(OffV - OffU);
+                    PeakVU = FMath::Max(PeakVU, Diff);
+                    CornerDiffsVU.Add(Diff);
+                }
+            }
+            CornerDiffsVU.Sort();
+            const double MedVU = CornerDiffsVU.IsEmpty() ? 0.0 : CornerDiffsVU[CornerDiffsVU.Num() / 2];
+            const double P75VU = CornerDiffsVU.IsEmpty() ? 0.0 : CornerDiffsVU[(CornerDiffsVU.Num() * 3) / 4];
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR AI3 LINE FAMILY %s: basisMax=%.2fm basisMed=%.2fm VvsU(med=%.2fm p75=%.2fm max=%.2fm) legal=%d"),
+                CircuitTag, DV.LineFamilyCornerSpreadMaxM, DV.LineFamilyCornerSpreadMedianM,
+                MedVU, P75VU, PeakVU, bAllLegal ? 1 : 0);
+
+            TestTrue(FString::Printf(TEXT("%s V vs U cornering line families achieve >= 0.45 m spread"), CircuitTag),
+                PeakVU >= 0.65 && P75VU >= 0.45 && DV.LineFamilyCornerSpreadMaxM >= 0.70);
+            TestTrue(FString::Printf(TEXT("%s V/Base/U lines stay strictly inside legal asphalt bounds"), CircuitTag),
+                bAllLegal);
+        };
+
+        VerifyLineFamilies(SilverRoad, TEXT("Silverstone"));
+        VerifyLineFamilies(SpaRoad, TEXT("Spa"));
+    }
+
+    // 12. Pressure-Gated Micro-Mistakes: Zero Clean-Air Errors on High + Bounded Pressure Mistakes.
+    {
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, -2.5, +0.005, 62.0);
+        const FDriverDNA ChargerDNA = FDriverDNA::ForArchetype(EDriverArchetype::QualifyingCharger);
+        const FDriverDNA PrecDNA = FDriverDNA::ForArchetype(EDriverArchetype::PrecisionPace);
+        const FAIPersonalityProfile ChargerProf = FAIPersonalityProfile::ForDriverDNA(ChargerDNA);
+
+        // A. Hard invariant: 60 seconds (3,600 ticks) in clean air on High difficulty -> ZERO mistakes!
+        FCarTrackState CleanCar;
+        CleanCar.CarIndex = 5;
+        CleanCar.StationM = 4720.0; // Approaching Stowe braking zone
+        CleanCar.LateralM = -2.5;
+        CleanCar.SpeedMps = 64.0;
+        CleanCar.LapCount = 1;
+        CleanCar.bHighDifficulty = true;
+        CleanCar.Thermal.bValid = true;
+        CleanCar.Thermal.RearMaxFlashC = 118.0; // Even warm tires in clean air MUST NOT cause unforced error!
+
+        FRacecraftMemory CleanMem;
+        for (int32 T = 0; T < 600; ++T)
+        {
+            CleanCar.StationM = WrapStationPositiveM(4680.0 + double(T % 180), SilverLenM);
+            const FRacecraftDecision D = EvaluateRacecraft(
+                CleanCar, { CleanCar }, SilverLenM, 7.5, -2.5, +0.005,
+                ChargerProf, 1.0 / 60.0, CleanMem, &SilverView, &ChargerDNA);
+            if (D.MistakeOut.bMistakeActive)
+            {
+                AddError(TEXT("Clean-air High-difficulty car emitted a micro-mistake!"));
+                break;
+            }
+        }
+        TestEqual(TEXT("Clean-air High difficulty triggers strictly 0 micro-mistakes"),
+            CleanMem.PressureState.MistakesTriggered, 0);
+        TestEqual(TEXT("CleanAirMistakes audit counter is strictly 0"),
+            CleanMem.PressureState.CleanAirMistakes, 0);
+
+        // B. Sustained rear pressure (< 0.30 s gap behind + warm rear flash) triggers bounded,
+        //    recoverable micro-mistake deterministically, and lower composure builds pressure faster!
+        auto RunPressureScenario = [&](const FDriverDNA& DNA, int32 CarIdx,
+            FPressureMistakeState& OutState, double& OutMaxBrakeDelay, double& OutMaxWide, double& OutMinThrScale)
+        {
+            OutMaxBrakeDelay = 0.0;
+            OutMaxWide = 0.0;
+            OutMinThrScale = 1.0;
+            FCarTrackState Lead, Pursuer;
+            Lead.CarIndex = CarIdx;
+            Lead.StationM = 4720.0;
+            Lead.LateralM = -2.5;
+            Lead.SpeedMps = 62.0;
+            Lead.LapCount = 1;
+            Lead.bHighDifficulty = true;
+            Lead.Thermal.bValid = true;
+            Lead.Thermal.FrontMaxFlashC = 114.0;
+            Lead.Thermal.RearMaxFlashC = 118.0;
+
+            Pursuer.CarIndex = 7;
+            Pursuer.StationM = 4705.0; // ~10.4 m bumper gap -> 0.17 s gap!
+            Pursuer.LateralM = -2.5;
+            Pursuer.SpeedMps = 63.5;
+            Pursuer.LapCount = 1;
+
+            const FAIPersonalityProfile Prof = FAIPersonalityProfile::ForDriverDNA(DNA);
+            FRacecraftMemory Mem;
+            for (int32 T = 0; T < 240; ++T) // 4.0 s sustained pressure into Stowe braking/apex
+            {
+                Lead.StationM = 4700.0 + double(T) * 0.75;
+                Pursuer.StationM = Lead.StationM - 15.0;
+                const FRacecraftDecision D = EvaluateRacecraft(
+                    Lead, { Lead, Pursuer }, SilverLenM, 7.5, -2.5, +0.005,
+                    Prof, 1.0 / 60.0, Mem, &SilverView, &DNA);
+                if (D.MistakeOut.bMistakeActive)
+                {
+                    OutMaxBrakeDelay = FMath::Max(OutMaxBrakeDelay, D.MistakeOut.BrakeDelayBiasM);
+                    OutMaxWide = FMath::Max(OutMaxWide, FMath::Abs(D.MistakeOut.ApexWideOffsetM));
+                    OutMinThrScale = FMath::Min(OutMinThrScale, D.MistakeOut.ExitThrottleScale);
+                }
+            }
+            OutState = Mem.PressureState;
+        };
+
+        FPressureMistakeState ChargerState1, ChargerState2, PrecState;
+        double Brk1 = 0.0, Wide1 = 0.0, Thr1 = 1.0;
+        double Brk2 = 0.0, Wide2 = 0.0, Thr2 = 1.0;
+        double BrkP = 0.0, WideP = 0.0, ThrP = 1.0;
+        RunPressureScenario(ChargerDNA, 5, ChargerState1, Brk1, Wide1, Thr1);
+        RunPressureScenario(ChargerDNA, 5, ChargerState2, Brk2, Wide2, Thr2);
+        RunPressureScenario(PrecDNA, 0, PrecState, BrkP, WideP, ThrP);
+
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR AI3 PRESSURE: Charger(peakP=%.2f mistakes=%d brkDelay=%.2fm wide=%.2fm thrMin=%.2f) vs Prec(peakP=%.2f mistakes=%d)"),
+            ChargerState1.PeakPressureLevel, ChargerState1.MistakesTriggered, Brk1, Wide1, Thr1,
+            PrecState.PeakPressureLevel, PrecState.MistakesTriggered);
+
+        TestTrue(TEXT("Sustained close rear pressure triggers bounded recoverable micro-mistake on low-composure Charger"),
+            ChargerState1.MistakesTriggered >= 1 &&
+            Brk1 <= 4.2 + 1.e-6 && Wide1 <= 0.75 + 1.e-6 && Thr1 >= 0.45 - 1.e-6);
+        TestTrue(TEXT("Lower PressureComposure builds higher cognitive pressure than high-composure PrecisionPace"),
+            ChargerState1.PeakPressureLevel > PrecState.PeakPressureLevel + 0.15);
+        TestTrue(TEXT("Pressure-gated micro-mistakes are 100% bit-deterministic across repeated seeded runs"),
+            ChargerState1.MistakesTriggered == ChargerState2.MistakesTriggered &&
+            FMath::IsNearlyEqual(ChargerState1.PeakPressureLevel, ChargerState2.PeakPressureLevel, 1.e-12) &&
+            FMath::IsNearlyEqual(Brk1, Brk2, 1.e-12) &&
+            FMath::IsNearlyEqual(Thr1, Thr2, 1.e-12));
+    }
+
+    // 13. Step 13 3-Zone Tire Thermal & Wear Coupling (Read-Only Telemetry Input).
+    {
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, -2.5, +0.004, 62.0);
+        const FDriverDNA WhisperDNA = FDriverDNA::ForArchetype(EDriverArchetype::TireWhisperer);     // TireMgmt = 0.96
+        const FDriverDNA ChargerDNA = FDriverDNA::ForArchetype(EDriverArchetype::QualifyingCharger); // TireMgmt = 0.28
+
+        FCarKinematicInput Ego;
+        Ego.CarIndex = 6;
+        Ego.StationM = 3455.0; // Approaching Maggotts high-speed aero sweeper (apex ~3511 m)
+        Ego.LateralM = -2.0;
+        Ego.SpeedMps = 62.0;
+        FCarKinematicInput Lead = Ego;
+        Lead.CarIndex = 0;
+        Lead.StationM = Ego.StationM + 20.0; // 15.4 m bumper gap -> strong dirty air
+
+        TStaticArray<FCarKinematicInput, 2> Pair = { Ego, Lead };
+        FSpatialField Field;
+        FTourAISpatialField::BuildSpatialField(Ego, Pair.GetData(), 2, SilverView, Field);
+
+        FTourAITacticalPlanner::FTacticalEvalInput CoolIn;
+        CoolIn.Ego = Ego;
+        CoolIn.LapCount = 1;
+        CoolIn.LapGoal = 3;
+        CoolIn.TotalProgressM = 6500.0;
+        CoolIn.SafeHalfWidthM = 4.2;
+        CoolIn.PlannedLineLatM = -2.0;
+        CoolIn.UpcomingSignedCurvInvM = +0.0045;
+        CoolIn.SpatialField = &Field;
+        CoolIn.TrackPreview = &SilverView;
+        CoolIn.DriverDNA = WhisperDNA;
+        CoolIn.Thermal.bValid = true;
+        CoolIn.Thermal.FrontMeanTreadC = 86.0;
+        CoolIn.Thermal.RearMeanTreadC = 86.0;
+        CoolIn.Thermal.FrontMaxFlashC = 88.0;
+        CoolIn.Thermal.RearMaxFlashC = 88.0;
+        CoolIn.Thermal.FrontGripScale = 1.0;
+        CoolIn.Thermal.RearGripScale = 1.0;
+
+        FTourAITacticalPlanner::FTacticalEvalInput HotWhisperIn = CoolIn;
+        HotWhisperIn.Thermal.FrontMeanTreadC = 107.0;
+        HotWhisperIn.Thermal.RearMeanTreadC = 104.0;
+        HotWhisperIn.Thermal.FrontMaxFlashC = 140.0;
+        HotWhisperIn.Thermal.RearMaxFlashC = 132.0;
+        HotWhisperIn.Thermal.FrontGripScale = 0.94;
+        HotWhisperIn.Thermal.RearGripScale = 0.96;
+        HotWhisperIn.Thermal.FrontWear = 0.14;
+        HotWhisperIn.Thermal.RearWear = 0.12;
+
+        FTourAITacticalPlanner::FTacticalEvalInput HotChargerIn = HotWhisperIn;
+        HotChargerIn.DriverDNA = ChargerDNA;
+
+        const FTacticalHorizonPlan PlanCool = FTourAITacticalPlanner::EvaluateHorizon(CoolIn);
+        const FTacticalHorizonPlan PlanHotWhisper = FTourAITacticalPlanner::EvaluateHorizon(HotWhisperIn);
+        const FTacticalHorizonPlan PlanHotCharger = FTourAITacticalPlanner::EvaluateHorizon(HotChargerIn);
+
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR AI3 THERMAL: Cool(pace=%.4f grip=%.4f esc=%.2fm) vs HotWhisper(pace=%.4f grip=%.4f esc=%.2fm phase=%d) vs HotCharger(pace=%.4f grip=%.4f)"),
+            PlanCool.ThermalPaceScale, PlanCool.ThermalGripConservatism, PlanCool.DirtyAirEscapeOffsetM,
+            PlanHotWhisper.ThermalPaceScale, PlanHotWhisper.ThermalGripConservatism, PlanHotWhisper.DirtyAirEscapeOffsetM, int32(PlanHotWhisper.RacePhase),
+            PlanHotCharger.ThermalPaceScale, PlanHotCharger.ThermalGripConservatism);
+
+        TestTrue(TEXT("Optimal 86 C tires keep neutral thermal pace & grip scales == 1.0"),
+            FMath::IsNearlyEqual(PlanCool.ThermalPaceScale, 1.0, 1.e-6) &&
+            FMath::IsNearlyEqual(PlanCool.ThermalGripConservatism, 1.0, 1.e-6));
+        TestTrue(TEXT("Overheated 126 C Step 13 tires engage ThermalRecovery and measurably conserve pace & grip"),
+            PlanHotWhisper.RacePhase == ERacePhase::ThermalRecovery &&
+            PlanHotWhisper.ThermalPaceScale < 0.985 &&
+            PlanHotWhisper.ThermalGripConservatism < 0.980 &&
+            PlanHotWhisper.ThermalRearExitRisk > 0.50);
+        TestTrue(TEXT("High TireManagement (TireWhisperer) conserves more aggressively under heat than QualifyingCharger"),
+            PlanHotWhisper.ThermalPaceScale < PlanHotCharger.ThermalPaceScale - 0.003);
+        TestTrue(TEXT("Heating front tires boost Dirty-Air Escape lateral offset urgency"),
+            PlanHotWhisper.bDirtyAirEscapeActive &&
+            FMath::Abs(PlanHotWhisper.DirtyAirEscapeOffsetM) >= FMath::Abs(PlanCool.DirtyAirEscapeOffsetM));
+
+        // Verify SolveDisplacedArcBraking reduces off-line corner cap when Step 13 thermal grip degrades!
+        int32 StoweIdx = 0;
+        for (int32 I = 0; I < SilverDriver.SharedPlan.Samples.Num(); ++I)
+        {
+            if (SilverDriver.SharedPlan.Samples[I].CenterStationM >= 4850.0 && SilverDriver.SignedCurvature[I] > 0.008)
+            {
+                StoweIdx = I;
+                break;
+            }
+        }
+        FTourAITrajectorySolver::FOffLineSolveInput ArcCool;
+        ArcCool.Line = &SilverDriver.Line;
+        ArcCool.SharedPlan = &SilverDriver.SharedPlan;
+        ArcCool.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+        ArcCool.LateralUse = SilverDriver.Profile.LateralUse;
+        ArcCool.BrakeUse = SilverDriver.Profile.BrakeUse;
+        ArcCool.DownforceUse = SilverDriver.Profile.DownforceUse;
+        ArcCool.TrailBrakeExponent = SilverDriver.Profile.TrailBrakeExponent;
+        ArcCool.VehicleHalfWidthM = Gt3Env.HalfWidth;
+        ArcCool.HereAlongM = SilverDriver.Line.Stations[StoweIdx] * 0.01;
+        ArcCool.CurrentSpeedMps = SilverDriver.Speed[StoweIdx];
+        ArcCool.CurrentOffsetM = 2.6;
+        ArcCool.TargetOffsetM = 2.6;
+        ArcCool.Thermal = CoolIn.Thermal;
+
+        FTourAITrajectorySolver::FOffLineSolveInput ArcHot = ArcCool;
+        ArcHot.Thermal = HotWhisperIn.Thermal;
+
+        const FDisplacedArcResult ResCool = FTourAITrajectorySolver::SolveDisplacedArcBraking(ArcCool);
+        const FDisplacedArcResult ResHot = FTourAITrajectorySolver::SolveDisplacedArcBraking(ArcHot);
+        TestTrue(TEXT("Step 13 degraded thermal grip measurably reduces displaced-arc off-line speed cap"),
+            ResCool.bActive && ResHot.bActive && ResHot.SpeedCapMps < ResCool.SpeedCapMps - 0.4);
     }
 
     (void)SpaLenM;

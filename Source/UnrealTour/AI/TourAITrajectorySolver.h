@@ -7,6 +7,25 @@
 
 namespace TourAI
 {
+    // Shared cached V / Base / U cornering line-family basis (RFC Section 4.2).
+    // Built once per (circuit, difficulty, vehicle corridor) and shared across all grid cars
+    // so V-line (+1.0), Base (0.0), and U-line (-1.0) drivers achieve >= 0.45 m genuine
+    // geometric differentiation with zero per-tick allocations and strict asphalt-limit safety.
+    struct FCircuitLineFamilyBasis
+    {
+        TArray<FVector2D> CenterPointsM;
+        TArray<FVector2D> CenterRightNormals;
+        TArray<double> BaseOffsetsM;
+        TArray<double> ULineOffsetsM;
+        TArray<double> VLineOffsetsM;
+        TArray<FVector2D> BasePointsM;
+        TArray<double> BaseSignedCurvInvM;
+        double CornerSpreadMaxM = 0.0;     // Peak |V - U| lateral spread in corners (m)
+        double CornerSpreadMedianM = 0.0;  // Median |V - U| lateral spread in corners (m)
+
+        bool IsValid() const { return CenterPointsM.Num() >= 3 && BaseOffsetsM.Num() == CenterPointsM.Num(); }
+    };
+
     // Exact Displaced-Arc Curvature + Coupled Friction-Ellipse ggv Off-Line Braking Solver
     // (RFC-AI-3.0-Racecraft Section 2.3).
     // Replaces AI 2.0's punitive 0.68x straight-line braking penalty with true 2D displaced path
@@ -56,5 +75,24 @@ namespace TourAI
             double TrackHalfWidthM,
             double VehicleHalfWidthM,
             double EdgeMarginM = 0.85);
+
+        // Build (or retrieve from deterministic process cache) the 3-basis V/Base/U line family
+        // for a circuit + base racing-line config. Shared immutably across all cars on the grid.
+        static TSharedRef<const FCircuitLineFamilyBasis> GetOrBuildLineFamilyBasis(
+            const TArray<FVector2D>& CenterPointsM,
+            const TArray<double>& CenterStationsM,
+            const TArray<double>& HalfWidthsM,
+            const TArray<double>& LeftKerbBonusM,
+            const TArray<double>& RightKerbBonusM,
+            const TourBrakePlanner::FRacingLineConfig& BaseConfig);
+
+        // Blend a driver's nominal racing line from (Line_U, Line_Base, Line_V) using LineStyleVU in [-1..+1].
+        // When |LineStyleVU| < 1e-4, returns Line_Base bit-identically (preserving solo 3.0-B pace).
+        static void BlendLineFamily(
+            const FCircuitLineFamilyBasis& Basis,
+            double LineStyleVU,
+            TArray<FVector2D>& OutLinePointsM,
+            TArray<double>& OutOffsetsM,
+            TArray<double>& OutSignedCurvatureInvM);
     };
 }

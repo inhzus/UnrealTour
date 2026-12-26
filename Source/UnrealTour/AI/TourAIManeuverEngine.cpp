@@ -35,7 +35,7 @@ namespace ManeuverDetail
             return FMath::Max(4.0, Ahead.SpeedMps - 2.6 * (HardBumperBufferM - GapM) - 0.8);
         }
 
-        const double AheadAcc = FMath::Clamp(Ahead.AccelMps2, -16.0, 10.0);
+        const double AheadAcc = FMath::Clamp(Ahead.AccelMps2, -19.5, 10.0);
         const bool bAheadBraking = (AheadAcc < -1.0);
         const double ClosingMps = Ego.SpeedMps - Ahead.SpeedMps;
         const bool bMatchedBraking = bAheadBraking
@@ -43,11 +43,11 @@ namespace ManeuverDetail
             && (ClosingMps <= 0.4);
         const bool bCornerClosing = (AbsUpcomingK > 0.0042) && (ClosingMps > 0.45);
         const bool bUltraHighSpeedDraftBrake = bAheadBraking && AheadAcc < -8.0
-            && Ego.SpeedMps > 75.5 && AeroDraft >= 0.25;
-        const bool bSustainedDirtyAirBrake = bAheadBraking && AheadAcc < -10.5
-            && AeroDraft >= 0.45 && GapM < 14.0 && ClosingMps > 0.85;
+            && Ego.SpeedMps > 54.0 && AeroDraft >= 0.25;
+        const bool bSustainedDirtyAirBrake = bAheadBraking && AheadAcc < -10.0
+            && AeroDraft >= 0.35 && GapM < 18.0 && ClosingMps > 0.65;
         const bool bHeavySlipstreamClose = bUltraHighSpeedDraftBrake || bSustainedDirtyAirBrake
-            || (bAheadBraking && AheadAcc < -9.5 && AeroDraft >= 0.55 && ClosingMps > 1.8);
+            || (bAheadBraking && AheadAcc < -9.5 && AeroDraft >= 0.50 && ClosingMps > 1.5);
 
         const double BrakeDeltaMps2 = FMath::Max(0.0, Ego.AccelMps2 - AheadAcc);
         const double DraftReactGain = bHeavySlipstreamClose ? 0.38 : 0.18;
@@ -111,12 +111,14 @@ namespace ManeuverDetail
     {
         if (GapM <= HardBumperBufferM)
             return FMath::Max(4.0, Ahead.SpeedMps - 2.6 * (HardBumperBufferM - GapM) - 0.8);
-        const double SafeGap = FMath::Max(0.0, GapM - HardBumperBufferM);
+        const double ReactDistM = (Ahead.AccelMps2 < -2.0)
+            ? (0.28 * FMath::Max(0.0, Ego.SpeedMps - Ahead.SpeedMps)) : 0.0;
+        const double SafeGap = FMath::Max(0.0, GapM - HardBumperBufferM - ReactDistM);
         if (Ahead.AccelMps2 < -1.0)
         {
-            const double Acc = FMath::Clamp(Ahead.AccelMps2, -16.0, 0.0);
+            const double Acc = FMath::Clamp(Ahead.AccelMps2, -19.5, 0.0);
             const double EgoMaxB = ((AbsUpcomingK > 0.005) ? 11.5 : 15.2) * DirtyAirDownforceScale;
-            const double Excess = FMath::Clamp(EgoMaxB + Acc, 0.15, 5.5);
+            const double Excess = FMath::Clamp(EgoMaxB + Acc, 0.12, 5.5);
             return Ahead.SpeedMps + FMath::Sqrt(2.0 * Excess * SafeGap);
         }
         return FMath::Sqrt(FMath::Max(0.0, Ahead.SpeedMps * Ahead.SpeedMps + 2.0 * 11.5 * SafeGap));
@@ -534,7 +536,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 const FNeighborPrediction& Nb = Field.Neighbors[NIdx];
                 if (Nb.CarIndex == ClosestSide->CarIndex || !Nb.bLongitudinalOverlapNow) continue;
                 const double DistToBrake = C0 ? C0->DistToBrakeM : 200.0;
-                if (DistToBrake < 140.0 || AbsUpcomingKSide >= 0.0035 || Horizon.bTightHairpinAhead || bLap1HairpinSurvival)
+                if (DistToBrake < 190.0 || AbsUpcomingKSide >= 0.0020 || Horizon.bTightHairpinAhead || bLap1HairpinSurvival || Horizon.RacePhase == ERacePhase::Lap1Survival)
                 {
                     const bool bBehindBoth = (SideDs > 0.15 && Nb.InitialDsM > 0.15);
                     const bool bOutsideAndNotAhead = (AssignedSlot == ELaneSlot::Outside && SideDs > -0.60);
@@ -546,29 +548,33 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 }
             }
 
-            const double CornerSafeBound = (AbsUpcomingKSide > 0.0035) ? FMath::Min(SafeHalfW, 4.95) : SafeHalfW;
+            const double CornerSafeBound = (AbsUpcomingKSide > 0.0055) ? FMath::Min(SafeHalfW, 3.60)
+                : ((AbsUpcomingKSide > 0.0035) ? FMath::Min(SafeHalfW, 4.45) : SafeHalfW);
             const double ClampedDesiredLat = FMath::Clamp(DesiredTrackLat, -CornerSafeBound, CornerSafeBound);
             const double AchievableLatClear = FMath::Abs(ClampedDesiredLat - ClosestSide->LateralM);
             const bool bTrackEdgePinch = AchievableLatClear < (SideCombinedHalfW + 0.55);
             const bool bEgoTrailingOrTie = (SideDs > 0.12)
                 || (FMath::Abs(SideDs) <= 0.12 && Ego.CarIndex > ClosestSide->CarIndex);
 
-            // Hairpin etiquette protocol (eliminates tight-apex squeezes like Spa Lap 1 La Source & Silverstone The Loop):
-            // If entering a tight slow hairpin (< 27.5 m/s apex) AND Ego is trailing without full axle overlap
-            // (or squeezed with insufficient door clearance), smoothly lift early before turn-in.
-            const bool bVeryTightHairpin = C0 && C0->bIsHairpinOrChicane && (C0->MinApexSpeedMps < 26.5);
+            // Hairpin etiquette protocol (eliminates tight-apex squeezes like Spa Lap 1 La Source & Silverstone Village/Loop):
+            // Preserve strict Lap 1 & squeezed-entry safety, while allowing clean 2-wide battles with legitimate
+            // FIA overlap (SideDs <= 2.2 m) and >= 0.60 m door clearance to actually complete overtakes after Lap 1!
+            const bool bVeryTightHairpin = C0 && C0->bIsHairpinOrChicane && (C0->MinApexSpeedMps < 25.0);
             const bool bTightHairpinEntryYield = Horizon.bTightHairpinAhead
                 && C0 && (C0->MinApexSpeedMps < 27.5)
                 && (C0->DistToApexM <= 95.0)
                 && bEgoTrailingOrTie
-                && ((AbsDnSide < SideCombinedHalfW + 1.35)
-                    || (bVeryTightHairpin && SideDs > 0.40)
-                    || bLap1HairpinSurvival);
-            const bool bTightHairpinDoorSqueeze = (Ego.SpeedMps < 36.0) && (AbsUpcomingKSide > 0.014)
-                && (AbsDnSide < SideCombinedHalfW + ((AbsUpcomingKSide > 0.018) ? 1.45 : 0.85))
+                && (bLap1HairpinSurvival
+                    || (AbsDnSide < SideCombinedHalfW + 0.58)
+                    || (bVeryTightHairpin && SideDs > 1.55));
+            const bool bLap1Corner2WideYield = (Horizon.RacePhase == ERacePhase::Lap1Survival)
+                && (AbsUpcomingKSide > 0.0095)
                 && bEgoTrailingOrTie;
-            const bool bCornerDoorProximityYield = (AbsUpcomingKSide > 0.0060)
-                && (AbsDnSide < SideCombinedHalfW + ((AbsUpcomingKSide > 0.010) ? 0.90 : 0.65))
+            const bool bTightHairpinDoorSqueeze = (Ego.SpeedMps < 36.0) && (AbsUpcomingKSide > 0.015)
+                && (AbsDnSide < SideCombinedHalfW + ((AbsUpcomingKSide > 0.018) ? 1.05 : 0.68))
+                && bEgoTrailingOrTie;
+            const bool bCornerDoorProximityYield = (AbsUpcomingKSide > 0.0068)
+                && (AbsDnSide < SideCombinedHalfW + ((AbsUpcomingKSide > 0.013) ? 0.65 : 0.48))
                 && bEgoTrailingOrTie;
             const bool bLap1T1BrakingSqueeze = bLap1T1PackFunnel
                 && bEgoTrailingOrTie
@@ -580,10 +586,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 SqueezeYieldCapMps = FMath::Max(5.0, ClosestSide->SpeedMps - 3.4);
                 bTriggered3WideLift = true;
             }
-            else if ((bTrackEdgePinch && SideDs > -0.60) || bTightHairpinEntryYield || bTightHairpinDoorSqueeze
+            else if ((bTrackEdgePinch && SideDs > -0.60) || bTightHairpinEntryYield || bLap1Corner2WideYield || bTightHairpinDoorSqueeze
                 || bCornerDoorProximityYield || bLap1T1BrakingSqueeze || bHighSpeedSweeperSideYield)
             {
-                const double YieldDropMps = (bHighSpeedSweeperSideYield || bLap1T1BrakingSqueeze || bVeryTightHairpin) ? 3.2 : 2.6;
+                const double YieldDropMps = (bHighSpeedSweeperSideYield || bLap1T1BrakingSqueeze || bVeryTightHairpin) ? 3.0 : 1.7;
                 SqueezeYieldCapMps = FMath::Max(5.0, ClosestSide->SpeedMps - YieldDropMps);
             }
         }
@@ -608,8 +614,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             if (AheadCar->CarIndex == ClosestSide->CarIndex)
             {
                 const bool bLeadBrakingStagger = AheadCar->AccelMps2 < -1.0;
-                const double StaggerLatMargin = (bLeadBrakingStagger && (AbsUpcomingKSide > 0.008 || bLap1HairpinSurvival))
-                    ? 1.35 : 0.35;
+                const double StaggerLatMargin = (bLeadBrakingStagger && bLap1HairpinSurvival)
+                    ? 1.35 : (bLeadBrakingStagger ? 0.58 : 0.35);
                 if (AbsDnSide < SideCombinedHalfW + StaggerLatMargin && GapM < (bLeadBrakingStagger ? 18.0 : 12.0))
                 {
                     const double AheadCap = ManeuverDetail::ComputeSimpleLaneBrakeCap(
@@ -851,12 +857,15 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 if (bAllowPullOutNow)
                 {
                     // O1: Slipstream Tow & Late-Pull Inside Attack.
+                    const double BoldBonus = (Input.DriverDNA.RacecraftBoldness - 0.65) * 0.45;
+                    const double BrakeDiveBonus = (Input.DriverDNA.BrakeAggression - 0.65) * 0.42;
+                    const double LineStyleVU = FMath::Clamp(Input.DriverDNA.LineStyleVU, -1.0, 1.0);
                     const bool bCanO1 = bCanConsiderDirectPass && bInsideOpen
                         && (C0PassScore >= Horizon.MinPassUtilityThreshold * 0.65 || !Input.bHasTrackSamples)
                         && (Input.NearCurvAbs < 0.0055 || !Input.bHasTrackSamples)
                         && (ComputedAeroDraft >= 0.10 || (bAlreadyCommitted && Mem.ActiveManeuver == EManeuverType::SlipstreamLatePullInside))
-                        && (BestAheadGapM <= 15.5)
-                        && (ClosingMps > 0.50 || bAlreadyCommitted)
+                        && (BestAheadGapM <= (Horizon.bInPullOutWindow ? 21.5 : 19.5))
+                        && (ClosingMps > (Horizon.bInPullOutWindow ? 0.22 : 0.30) || bAlreadyCommitted)
                         && (!Horizon.bPreferExitSetupOverDive || C0PassScore >= 0.55);
                     if (bCanO1)
                     {
@@ -864,7 +873,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         const double LatO1 = (SignO1 > 0) ? RightLaneLat : LeftLaneLat;
                         const double Hyst = (Mem.ActiveManeuver == EManeuverType::SlipstreamLatePullInside && bAlreadyCommitted) ? HystBonus : 0.0;
                         const double UO1 = 0.56 + 0.44 * C0PassScore + 0.40 * ComputedAeroDraft
-                            + 0.28 * Pers.InsideDiveBias + Hyst;
+                            + 0.28 * Pers.InsideDiveBias + BoldBonus + Hyst;
                         ConsiderPlay(EManeuverType::SlipstreamLatePullInside, SignO1, LatO1, 3.1, UO1);
                     }
 
@@ -875,10 +884,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     const bool bCanO2 = bCanConsiderDirectPass && bInsideOpen
                         && !bAtTurnInNoOverlap
                         && (Input.NearCurvAbs < 0.0060 || !Input.bHasTrackSamples)
-                        && (BestAheadGapM <= 13.0)
+                        && (BestAheadGapM <= 13.5)
                         && (C0PassScore >= Horizon.MinPassUtilityThreshold * 0.85 || !Input.bHasTrackSamples)
-                        && ((bAheadBraking && ClosingMps > 0.55 && ClosestAhead->SpeedMps > 26.0)
-                            || (ClosingMps > 0.70 && TrueClosingMps > Pers.OvertakeCommitThresholdMps * 0.65)
+                        && ((bAheadBraking && ClosingMps > 0.50 && ClosestAhead->SpeedMps > 26.0)
+                            || (ClosingMps > 0.65 && TrueClosingMps > Pers.OvertakeCommitThresholdMps * 0.65)
                             || (bAlreadyCommitted && Mem.ActiveManeuver == EManeuverType::InsideLateBrakeDive));
                     if (bCanO2)
                     {
@@ -887,7 +896,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         const double Hyst = (Mem.ActiveManeuver == EManeuverType::InsideLateBrakeDive && bAlreadyCommitted) ? HystBonus : 0.0;
                         const double BrakeBonus = bAheadBraking ? 0.28 : 0.0;
                         const double UO2 = 0.52 + 0.46 * C0PassScore + BrakeBonus
-                            + 0.34 * Pers.InsideDiveBias
+                            + 0.34 * Pers.InsideDiveBias + BrakeDiveBonus + BoldBonus
                             + ((Ego.LateralM - ClosestAhead->LateralM) * SignO2 > 0.0 ? 0.14 : 0.0)
                             + Hyst;
                         ConsiderPlay(EManeuverType::InsideLateBrakeDive, SignO2, LatO2, 3.2, UO2);
@@ -902,12 +911,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         || (Horizon.bLeadDefendingInside && C0PassScore >= 0.25);
                     const bool bCanO3 = bCanConsiderDirectPass && bOutsideOpen
                         && bO3ZoneValid
+                        && (!Horizon.bTightHairpinAhead || Horizon.bLeadDefendingInside)
+                        && !(C0 && C0->MinApexSpeedMps < 27.0 && C0->DistToApexM < 85.0 && !Horizon.bLeadDefendingInside)
                         && !(Horizon.bOppositeSignLinkedHandover && bNextIsTightHairpin && C0PassScore < 0.45)
-                        && (Input.NearCurvAbs < 0.0080 || !Input.bHasTrackSamples)
+                        && (Input.NearCurvAbs < 0.0065 || !Input.bHasTrackSamples)
                         && (BestAheadGapM <= 18.0)
                         && (ClosingMps > 0.50 || bAheadBraking || bAlreadyCommitted || Horizon.bLeadDefendingInside)
                         && (Horizon.bOppositeSignLinkedHandover || Horizon.bLeadDefendingInside
-                            || Pers.InsideDiveBias < -0.15 || !bInsideOpen || (InsideSign == 0));
+                            || Pers.InsideDiveBias < -0.15 || LineStyleVU < -0.35 || !bInsideOpen || (InsideSign == 0));
                     if (bCanO3)
                     {
                         const int32 SignO3 = (InsideSign != 0) ? OutsideSign : (bLeftOpen ? -1 : +1);
@@ -917,9 +928,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         const double Hyst = (Mem.ActiveManeuver == EManeuverType::OutsideSweepMomentum && bAlreadyCommitted) ? HystBonus : 0.0;
                         const double HandoverBonus = Horizon.bOppositeSignLinkedHandover ? (0.36 + 0.45 * C0Handover) : 0.0;
                         const double DefCoverBonus = Horizon.bLeadDefendingInside ? 0.38 : 0.0;
-                        const double BiasBonus = 0.46 * (-Pers.InsideDiveBias);
+                        const double BiasBonus = 0.46 * (-Pers.InsideDiveBias) + 0.22 * FMath::Max(0.0, -LineStyleVU);
                         const double UO3 = 0.44 + 0.36 * C0PassScore + 0.32 * ComputedAeroDraft
-                            + HandoverBonus + DefCoverBonus + BiasBonus
+                            + HandoverBonus + DefCoverBonus + BiasBonus + BoldBonus * 0.7
                             + ((Ego.LateralM - ClosestAhead->LateralM) * SignO3 > 0.0 ? 0.10 : 0.0)
                             + Hyst;
                         ConsiderPlay(EManeuverType::OutsideSweepMomentum, SignO3, LatO3, 2.9, UO3);
@@ -945,10 +956,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                             ? FMath::Clamp(bInsideOpen ? InsideLaneLat : (Input.PlannedLineLatM + InsideSign * 1.4), -CutbackBound, CutbackBound)
                             : FMath::Clamp(Input.PlannedLineLatM + OutsideSign * 0.90, -CutbackBound, CutbackBound);
                         const double Hyst = (Mem.ActiveManeuver == EManeuverType::OverUnderCutback && Mem.SwitchbackArmedTimerS > 0.0) ? HystBonus : 0.0;
+                        const double VLineCutbackBonus = 0.24 * FMath::Max(0.0, LineStyleVU);
                         const double UO4 = 0.44 + 0.52 * C0ExitScore
                             + (Horizon.bLeadDefendingInside ? 0.45 : 0.0)
                             + (Horizon.bPreferExitSetupOverDive ? 0.18 : 0.0)
                             + (bAtTurnInNoOverlap ? 0.25 : 0.0)
+                            + VLineCutbackBonus
                             + Hyst;
                         ConsiderPlay(EManeuverType::OverUnderCutback, SignO4, LatO4, 2.6, UO4, !bSwitchbackExitPhase);
                     }
@@ -1007,7 +1020,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             && ((Input.NearCurvAbs > 0.0065) || (Input.MidCurvAbs > 0.013))
             && (BestAheadGapM > 0.25)
             && (bAheadBraking || Input.NearCurvAbs > 0.0080 || Input.MidCurvAbs > 0.015);
-        const double RequiredParallelDoorM = bCornerOrBrakePhase ? 0.85 : 0.48;
+        const double RequiredParallelDoorM = bCornerOrBrakePhase ? 0.68 : 0.48;
         const double MaxLatClosingMps = bCornerOrBrakePhase ? 0.35 : 0.85;
         const bool bParallelPassEstablished = bEgoOnChosenPassSide
             && !bNoOverlapTurnInGate
@@ -1078,8 +1091,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
         if (PassSign != 0 && BestOffPlay != EManeuverType::Clear)
         {
-            const double PassCornerBound = (Input.MidCurvAbs > 0.0035 || Input.NearCurvAbs > 0.0035)
-                ? FMath::Min(SafeHalfW, 4.95) : SafeHalfW;
+            const double MaxPassK = FMath::Max(Input.MidCurvAbs, Input.NearCurvAbs);
+            const double PassCornerBound = (MaxPassK > 0.0055)
+                ? FMath::Min(SafeHalfW, 3.65)
+                : ((MaxPassK > 0.0030) ? FMath::Min(SafeHalfW, 4.35) : FMath::Min(SafeHalfW, 4.75));
             const double PassTrackLat = FMath::Clamp(BestTargetLat, -PassCornerBound, PassCornerBound);
             // Ensure NO 3rd car ahead in our chosen passing lane is close & braking!
             for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
@@ -1299,7 +1314,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             }
             else
             {
-                const double EffDefend = FMath::Clamp(Pers.DefenseAssertiveness * Horizon.DefenseAssertivenessScale, 0.15, 1.0);
+                const double BaseDefend = FMath::Max(Pers.DefenseAssertiveness, Input.DriverDNA.DefenseCommitment);
+                const double EffDefend = FMath::Clamp(BaseDefend * Horizon.DefenseAssertivenessScale, 0.15, 1.0);
                 EManeuverType DefPlay = Mem.ActiveManeuver;
 
                 if (Mem.DefendHoldTimerS <= 0.0)
@@ -1310,7 +1326,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         DefPlay = EManeuverType::MultiCarMirrorManagement;
                         Mem.DefendShiftM = DefendInsideSign * FMath::Clamp(1.30 + 0.35 * EffDefend, 1.28, 1.65);
                     }
-                    else if (C0ExitScoreDef >= 0.42 && RawClosingMps < 1.35 && BestBehindGapM >= 10.5)
+                    else if (C0ExitScoreDef >= 0.42 && RawClosingMps < 1.35 && BestBehindGapM >= 10.5
+                        && Input.DriverDNA.DefenseCommitment < 0.85)
                     {
                         DefPlay = EManeuverType::MidTrackSqueeze;
                         Mem.DefendShiftM = DefendInsideSign * FMath::Clamp(1.32 + 0.48 * EffDefend, 1.30, 1.80);
@@ -1319,7 +1336,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     {
                         DefPlay = EManeuverType::ProactiveOneMoveInside;
                         // Decisive >= 1.35 m inside positioning BEFORE braking zone (leaving < 1 car width inside).
-                        const double DesiredShiftMag = FMath::Clamp(1.40 + 0.90 * EffDefend, 1.35, 2.30);
+                        const double DesiredShiftMag = FMath::Clamp(1.40 + 0.95 * EffDefend, 1.35, 2.35);
                         Mem.DefendShiftM = DefendInsideSign * DesiredShiftMag;
                     }
                     Mem.DefendHoldTimerS = 1.8;
@@ -1331,7 +1348,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     DefPlay = EManeuverType::ProactiveOneMoveInside;
                 }
 
-                const double TargetLat = FMath::Clamp(Input.PlannedLineLatM + Mem.DefendShiftM, -SafeHalfW, SafeHalfW);
+                const double DefBound = FMath::Min(SafeHalfW, 3.85);
+                const double TargetLat = FMath::Clamp(Input.PlannedLineLatM + Mem.DefendShiftM, -DefBound, DefBound);
                 Plan.Maneuver = DefPlay;
                 Plan.LaneSlot = (DefPlay == EManeuverType::ProactiveOneMoveInside) ? ELaneSlot::Inside : ELaneSlot::Middle;
                 Plan.TargetTrackLatM = TargetLat;

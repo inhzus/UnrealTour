@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AI/TourAIRacecraftTypes.h"
+#include "AI/TourAIDriverProfile.h"
 #include "AI/TourAIManeuverEngine.h"
 #include "Menu/TourMenuModel.h"
 #include "TourRacingDriver.h"
@@ -40,6 +41,8 @@ namespace TourRace
         FString ShortCode = TEXT("PLY");
         ECarRole Role = ECarRole::Human;
         TourDrive::EAIPersonality Personality = TourDrive::EAIPersonality::Balanced;
+        TourAI::EDriverArchetype Archetype = TourAI::EDriverArchetype::Balanced;
+        TourAI::FDriverDNA DriverDNA = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
         FString VehicleId = TEXT("su7-ultra");
         FString PaintId = TEXT("lightning-yellow");
         FLinearColor AccentColor = FLinearColor(0.91f, 0.21f, 0.11f, 1.f);
@@ -91,7 +94,9 @@ namespace TourRace
         bool bLapValid = true;
         bool bRecovering = false;
         bool bStartHold = false;
+        bool bHighDifficulty = false;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
+        TourAI::FAITireThermalSnapshot Thermal;
     };
 
     struct FCarStanding
@@ -144,6 +149,7 @@ namespace TourRace
         bool bHasPrevEgoLat = false;
         uint32 TickCounter = 0;
         TStaticArray<TourAI::FTrackedRivalMotion, 16> RivalMotion;
+        TourAI::FPressureMistakeState PressureState;
     };
 
     struct FRacecraftDecision
@@ -157,6 +163,9 @@ namespace TourRace
         double MinTtcS = 99.0;
         double AeroDraft = 0.0; // Normalized slipstream wake [0..1] forwarded to TourAero (strictly 0 beyond 70 m)
         double DefendShiftAppliedM = 0.0;
+        double ThermalPaceScale = 1.0;
+        double ThermalGripConservatism = 1.0;
+        TourAI::FPressureMistakeOutput MistakeOut;
         uint8 FiaFlags = 0;
         bool bSideBySide = false;
         bool bThreatenedDefenseApproach = false;
@@ -178,7 +187,8 @@ namespace TourRace
         const TourDrive::FAIPersonalityProfile& Personality,
         double Dt,
         FRacecraftMemory& InOutMemory,
-        const TourAI::FTrackPreviewView* TrackPreview = nullptr);
+        const TourAI::FTrackPreviewView* TrackPreview = nullptr,
+        const TourAI::FDriverDNA* DriverDNA = nullptr);
 
     // Live telemetry accumulator comparing personality signatures and racecraft events.
     struct FCarTelemetryStats
@@ -230,6 +240,30 @@ namespace TourRace
         double PrevDecisionLateralM = 0.0;
         bool bHasPrevDecisionLat = false;
 
+        // AI 3.0-C zero-heap pressure-mistake, sustained side-by-side, Step 13 thermal, and pack-wide telemetry.
+        double ActiveSbsRunS = 0.0;
+        int32 SustainedSbsBattles2s = 0;
+        bool bCountedCurrentSbs2s = false;
+        int32 PressureMistakesTriggered = 0;
+        int32 CleanAirMistakesTriggered = 0;
+        double PeakPressureLevel = 0.0;
+        double PeakFrontFlashC = 0.0;
+        double PeakRearFlashC = 0.0;
+        double PeakFrontTreadC = 0.0;
+        double PeakRearTreadC = 0.0;
+        double MinThermalPaceScale = 1.0;
+        int32 ThermalCouplingSamples = 0;
+
+        static constexpr int32 PackLatDivNumBins = 32; // 0.10 m bins covering [0.0, 3.2 m]
+        TStaticArray<int32, PackLatDivNumBins> PackLatDivBins;
+        int32 PackLatDivTotalSamples = 0;
+        int32 SingleFileCloseSamples = 0;
+        int32 PackCloseTotalSamples = 0;
+        double LineFamilyCornerSpreadMaxM = 0.0;
+        double LineFamilyCornerSpreadMedianM = 0.0;
+        double AiTickTimeSumMs = 0.0;
+        int32 AiTickSamples = 0;
+
         void Reset();
         void Record(double Dt, int32 LapIndex, double StationM, double SpeedKph,
             float Throttle, float Brake, float Steer,
@@ -237,7 +271,16 @@ namespace TourRace
             const TourTrackRegistry::FTelemetryCornerZone* TrackZones = nullptr);
         void RecordRacecraftDecision(double Dt, const FRacecraftDecision& Decision,
             int32 CurrentRank, double TotalProgressM, double EgoLateralM, double EgoAccelMps2,
-            bool bHasCloseRearThreat, double RearThreatLateralM);
+            bool bHasCloseRearThreat, double RearThreatLateralM,
+            const TourAI::FPressureMistakeState* PressureState = nullptr,
+            const TourAI::FAITireThermalSnapshot* Thermal = nullptr);
+        void RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs);
+        double MedianPackLatDivergenceM() const;
+        double SingleFileOccupancyFrac() const
+        {
+            return PackCloseTotalSamples > 0 ? double(SingleFileCloseSamples) / double(PackCloseTotalSamples) : 0.0;
+        }
+        double MeanAiTickMs() const { return AiTickSamples > 0 ? (AiTickTimeSumMs / double(AiTickSamples)) : 0.0; }
         int32 DistinctOffensivePlaysTriggered() const;
         int32 DistinctDefensivePlaysTriggered() const;
         int32 ManeuverActivationCount(TourAI::EManeuverType Type) const { return ManeuverActivations[uint8(Type)]; }

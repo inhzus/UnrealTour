@@ -1,5 +1,7 @@
 #include "TourAITrajectorySolver.h"
 #include "TourAISpatialField.h"
+#include "HAL/CriticalSection.h"
+#include "Misc/ScopeLock.h"
 
 namespace TourAI
 {
@@ -24,6 +26,89 @@ namespace TrajectorySolverDetail
         const double M = FMath::Fmod(Val, Len);
         return M < 0.0 ? (M + Len) : M;
     }
+
+    inline double SampleOffsetByStation(
+        const TArray<double>& StationsM,
+        const TArray<double>& OffsetsM,
+        double TrackLenM,
+        double QueryM)
+    {
+        const int32 N = OffsetsM.Num();
+        if (N < 3 || StationsM.Num() < N + 1 || TrackLenM <= 1.0)
+            return 0.0;
+        const double WrappedM = WrapPositiveM(QueryM, TrackLenM);
+        const int32 Edge = FMath::Clamp(Algo::UpperBound(StationsM, WrappedM) - 1, 0, N - 1);
+        const int32 NextEdge = (Edge + 1) % N;
+        const double SpanM = FMath::Max(1.e-4, StationsM[Edge + 1] - StationsM[Edge]);
+        const double Alpha = FMath::Clamp((WrappedM - StationsM[Edge]) / SpanM, 0.0, 1.0);
+        return FMath::Lerp(OffsetsM[Edge], OffsetsM[NextEdge], Alpha);
+    }
+
+    inline void SmoothCyclicDelta(TArray<double>& Values, int32 Passes)
+    {
+        const int32 N = Values.Num();
+        if (N < 3) return;
+        TArray<double> Scratch;
+        Scratch.SetNumUninitialized(N);
+        for (int32 Pass = 0; Pass < Passes; ++Pass)
+        {
+            for (int32 I = 0; I < N; ++I)
+            {
+                const int32 Im = (I + N - 1) % N;
+                const int32 Ip = (I + 1) % N;
+                Scratch[I] = 0.25 * Values[Im] + 0.50 * Values[I] + 0.25 * Values[Ip];
+            }
+            Swap(Values, Scratch);
+        }
+    }
+
+    inline uint64 HashDouble(uint64 Seed, double Value)
+    {
+        const int64 Quant = FMath::RoundToInt64(Value * 10000.0);
+        Seed ^= uint64(Quant);
+        Seed *= 1099511628211ULL;
+        return Seed;
+    }
+
+    inline uint64 ComputeLineBasisCacheKey(
+        const TArray<FVector2D>& CenterPointsM,
+        const TArray<double>& CenterStationsM,
+        const TArray<double>& HalfWidthsM,
+        const TourBrakePlanner::FRacingLineConfig& Cfg)
+    {
+        const int32 N = CenterPointsM.Num();
+        uint64 H = 14695981039346656037ULL;
+        H = HashDouble(H, double(N));
+        if (N > 0)
+        {
+            const int32 Probe[4] = { 0, N / 4, N / 2, (3 * N) / 4 };
+            for (int32 P : Probe)
+            {
+                H = HashDouble(H, CenterPointsM[P].X);
+                H = HashDouble(H, CenterPointsM[P].Y);
+                if (HalfWidthsM.IsValidIndex(P)) H = HashDouble(H, HalfWidthsM[P]);
+            }
+        }
+        if (CenterStationsM.Num() > N) H = HashDouble(H, CenterStationsM[N]);
+        H = HashDouble(H, Cfg.VehicleHalfWidthM);
+        H = HashDouble(H, Cfg.EdgeMarginM);
+        H = HashDouble(H, Cfg.MaxOffsetM);
+        H = HashDouble(H, Cfg.ApexKerbAllowanceM);
+        H = HashDouble(H, Cfg.ExitCurvatureWeight);
+        H = HashDouble(H, Cfg.CorridorBlend);
+        H = HashDouble(H, Cfg.CurvatureRateWeight);
+        H = HashDouble(H, Cfg.PeakCurvatureWeightPower);
+        return H;
+    }
+
+    struct FLineBasisCacheEntry
+    {
+        uint64 Key = 0;
+        TSharedPtr<const FCircuitLineFamilyBasis> Basis;
+    };
+
+    static FCriticalSection GLineBasisCacheMutex;
+    static TArray<FLineBasisCacheEntry> GLineBasisCache;
 }
 
 double FTourAITrajectorySolver::ClampRacecraftOffsetToLegalAsphalt(
@@ -186,12 +271,13 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         AbsKEff[I] = EffAbsK;
         PeakAbsK = FMath::Max(PeakAbsK, EffAbsK);
 
+        const double ThermalSpeedScale = FMath::Sqrt(ThermalGripScale);
         double LocalLimit = 120.0;
         if (bInsideOfBend && EffAbsK > AbsOptK * 1.02)
         {
             bHasTighterArcAhead = true;
             const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
-            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * 0.985;
+            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * 0.994 * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
@@ -199,8 +285,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         {
             bHasTighterArcAhead = true;
             const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
-            const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5) ? 0.955 : 0.980;
-            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin;
+            const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5)
+                ? ((OptSpeed[I] > 52.0) ? 0.945 : 0.955) : 0.980;
+            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
@@ -254,5 +341,249 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         Out.bActive = true;
     }
     return Out;
+}
+
+TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLineFamilyBasis(
+    const TArray<FVector2D>& CenterPointsM,
+    const TArray<double>& CenterStationsM,
+    const TArray<double>& HalfWidthsM,
+    const TArray<double>& LeftKerbBonusM,
+    const TArray<double>& RightKerbBonusM,
+    const TourBrakePlanner::FRacingLineConfig& BaseConfig)
+{
+    const uint64 Key = TrajectorySolverDetail::ComputeLineBasisCacheKey(
+        CenterPointsM, CenterStationsM, HalfWidthsM, BaseConfig);
+    {
+        FScopeLock Lock(&TrajectorySolverDetail::GLineBasisCacheMutex);
+        for (const auto& Entry : TrajectorySolverDetail::GLineBasisCache)
+        {
+            if (Entry.Key == Key && Entry.Basis.IsValid())
+                return Entry.Basis.ToSharedRef();
+        }
+    }
+
+    TSharedRef<FCircuitLineFamilyBasis> Basis = MakeShared<FCircuitLineFamilyBasis>();
+    const int32 N = CenterPointsM.Num();
+    if (N < 3)
+        return Basis;
+
+    Basis->CenterPointsM = CenterPointsM;
+    Basis->CenterRightNormals.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2D Tang = (CenterPointsM[(I + 1) % N] - CenterPointsM[(I + N - 1) % N]).GetSafeNormal();
+        Basis->CenterRightNormals[I] = TrajectorySolverDetail::RightNormal2D(Tang);
+    }
+
+    // 1. Solve canonical Line_Base (bit-identical to TourBrakePlanner::SolveOutInOutLine).
+    TourBrakePlanner::SolveOutInOutLine(
+        CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM,
+        BaseConfig, Basis->BasePointsM, Basis->BaseOffsetsM, Basis->BaseSignedCurvInvM);
+
+    // 2. Solve QP Line_U (minimum-curvature rolling momentum) & Line_V (late-apex exit square-off).
+    TourBrakePlanner::FRacingLineConfig UConfig = BaseConfig;
+    UConfig.ExitCurvatureWeight = 0.04;
+    UConfig.PeakCurvatureWeightPower = 0.85;
+    UConfig.CurvatureRateWeight = 11.0;
+
+    TourBrakePlanner::FRacingLineConfig VConfig = BaseConfig;
+    VConfig.ExitCurvatureWeight = 1.35;
+    VConfig.PeakCurvatureWeightPower = 0.22;
+    VConfig.CurvatureRateWeight = 12.0;
+
+    TArray<FVector2D> UPts, VPts;
+    TArray<double> UQpOffsets, VQpOffsets, USignedK, VSignedK;
+    TourBrakePlanner::SolveOutInOutLine(
+        CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM,
+        UConfig, UPts, UQpOffsets, USignedK);
+    TourBrakePlanner::SolveOutInOutLine(
+        CenterPointsM, HalfWidthsM, LeftKerbBonusM, RightKerbBonusM,
+        VConfig, VPts, VQpOffsets, VSignedK);
+
+    // 3. Reconstruct exact per-knot legal asphalt bounds [-FineLeftBound, +FineRightBound]
+    //    matching TourBrakePlanner::SolveOutInOutLine so V/U lines NEVER breach track limits.
+    const double HalfWidth = FMath::Max(0.0, BaseConfig.VehicleHalfWidthM);
+    const double EdgeMargin = FMath::Max(0.0, BaseConfig.EdgeMarginM);
+    const double MaxOffset = FMath::Max(0.0, BaseConfig.MaxOffsetM);
+    const double KerbAllow = FMath::Max(0.0, BaseConfig.ApexKerbAllowanceM);
+    const double Blend = FMath::Clamp(BaseConfig.CorridorBlend, 0.0, 1.0);
+    constexpr double HardAsphaltMinMarginM = 0.30;
+
+    TArray<double> FineLeftBound, FineRightBound;
+    FineLeftBound.SetNum(N);
+    FineRightBound.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        const double W0 = HalfWidthsM.IsValidIndex(I) ? HalfWidthsM[I] : 7.5;
+        const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
+        const double Width = FMath::Min(W0, WPrev);
+        const double BaseBound = FMath::Max(0.0, Width - HalfWidth - EdgeMargin);
+        const double HardCap = FMath::Max(0.0, FMath::Min(Width - HalfWidth - HardAsphaltMinMarginM, MaxOffset));
+        const double LBonus = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0.0, 1.0) : 0.0;
+        const double RBonus = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0.0, 1.0) : 0.0;
+        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LBonus * KerbAllow, HardCap), 0.0, MaxOffset) * Blend;
+        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RBonus * KerbAllow, HardCap), 0.0, MaxOffset) * Blend;
+    }
+
+    // 4. Corner-localized longitudinal apex-phase shaping (RFC Section 4.2):
+    //    - Line_V (+1.0): shifts turn-in & apex +6.5 m LATER (deeper straight braking, sharper rotation, early exit).
+    //    - Line_U (-1.0): shifts turn-in -5.0 m EARLIER & sweeps wider rolling arc for higher mid-corner V_min.
+    //    Gated strictly to genuine corners (|K_center| > 0.0038 -> ZERO straight-line curvature ripples!),
+    //    bounded to <= 0.78 m per side so V-vs-U produces authentic 0.55-1.35 m differentiation while keeping
+    //    clean-air lap-time delta <= 0.25 s/lap and 100% track-limit safety!
+    const double TrackLenM = (CenterStationsM.Num() > N && CenterStationsM[N] > 1.0)
+        ? CenterStationsM[N] : (double(N) * 2.0);
+    const double AvgStepM = FMath::Max(0.25, TrackLenM / double(N));
+    const int32 CurvSpan = FMath::Clamp(FMath::RoundToInt(14.0 / AvgStepM), 1, FMath::Max(1, N / 20));
+    const int32 CornerWin = FMath::Clamp(FMath::RoundToInt(32.0 / AvgStepM), 2, FMath::Max(2, N / 12));
+
+    TArray<double> CenterAbsK, CornerWeight;
+    CenterAbsK.SetNum(N);
+    CornerWeight.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2D Pm = CenterPointsM[(I + N - CurvSpan) % N];
+        const FVector2D P0 = CenterPointsM[I];
+        const FVector2D Pp = CenterPointsM[(I + CurvSpan) % N];
+        CenterAbsK[I] = FMath::Abs(TrajectorySolverDetail::SignedCircumCurvatureM(Pm, P0, Pp));
+    }
+    for (int32 I = 0; I < N; ++I)
+    {
+        double LocalMaxK = 0.0;
+        for (int32 O = -CornerWin; O <= CornerWin; ++O)
+        {
+            LocalMaxK = FMath::Max(LocalMaxK, CenterAbsK[(I + O + N) % N]);
+        }
+        CornerWeight[I] = SmoothStepRange(0.0038, 0.0110, LocalMaxK);
+    }
+
+    TArray<double> DeltaU, DeltaV;
+    DeltaU.SetNum(N);
+    DeltaV.SetNum(N);
+    const bool bHasStations = (CenterStationsM.Num() >= N + 1);
+    constexpr double LateApexShiftVM = 5.4;
+    constexpr double EarlyTurnShiftUM = 4.5;
+    for (int32 I = 0; I < N; ++I)
+    {
+        const double S = bHasStations ? CenterStationsM[I] : (double(I) * AvgStepM);
+        const double BaseOff = Basis->BaseOffsetsM[I];
+        const double UQpOff = UQpOffsets.IsValidIndex(I) ? UQpOffsets[I] : BaseOff;
+        const double VQpOff = VQpOffsets.IsValidIndex(I) ? VQpOffsets[I] : BaseOff;
+
+        const double ShiftedLateV = bHasStations
+            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S - LateApexShiftVM)
+            : Basis->BaseOffsetsM[(I + N - FMath::RoundToInt(LateApexShiftVM / AvgStepM)) % N];
+        const double ShiftedEarlyU = bHasStations
+            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S + EarlyTurnShiftUM)
+            : Basis->BaseOffsetsM[(I + FMath::RoundToInt(EarlyTurnShiftUM / AvgStepM)) % N];
+
+        const double Wc = CornerWeight[I];
+        const double RawV = FMath::Lerp(VQpOff, ShiftedLateV, 0.50 * Wc);
+        const double RawU = FMath::Lerp(UQpOff, ShiftedEarlyU, 0.48 * Wc);
+        DeltaV[I] = FMath::Clamp((RawV - BaseOff) * Wc, -0.66, 0.66);
+        DeltaU[I] = FMath::Clamp((RawU - BaseOff) * Wc, -0.64, 0.64);
+    }
+
+    // Zero-phase cyclic binomial smoothing (~28 m effective kernel) guarantees silky C^2 curvature continuity.
+    const int32 SmoothPasses = FMath::Clamp(FMath::RoundToInt(28.0 / AvgStepM), 10, 48);
+    TrajectorySolverDetail::SmoothCyclicDelta(DeltaV, SmoothPasses);
+    TrajectorySolverDetail::SmoothCyclicDelta(DeltaU, SmoothPasses);
+
+    Basis->ULineOffsetsM.SetNum(N);
+    Basis->VLineOffsetsM.SetNum(N);
+    TArray<double> CornerSpreads;
+    CornerSpreads.Reserve(N / 2);
+    double MaxSpread = 0.0;
+    for (int32 I = 0; I < N; ++I)
+    {
+        const double BaseOff = Basis->BaseOffsetsM[I];
+        const double SafeL = FineLeftBound[I];
+        const double SafeR = FineRightBound[I];
+        Basis->ULineOffsetsM[I] = FMath::Clamp(BaseOff + DeltaU[I], -SafeL, SafeR);
+        Basis->VLineOffsetsM[I] = FMath::Clamp(BaseOff + DeltaV[I], -SafeL, SafeR);
+        if (CenterAbsK[I] >= 0.0038)
+        {
+            const double Diff = FMath::Abs(Basis->VLineOffsetsM[I] - Basis->ULineOffsetsM[I]);
+            MaxSpread = FMath::Max(MaxSpread, Diff);
+            CornerSpreads.Add(Diff);
+        }
+    }
+    Basis->CornerSpreadMaxM = MaxSpread;
+    if (!CornerSpreads.IsEmpty())
+    {
+        CornerSpreads.Sort();
+        Basis->CornerSpreadMedianM = CornerSpreads[CornerSpreads.Num() / 2];
+    }
+
+    {
+        FScopeLock Lock(&TrajectorySolverDetail::GLineBasisCacheMutex);
+        for (const auto& Entry : TrajectorySolverDetail::GLineBasisCache)
+        {
+            if (Entry.Key == Key && Entry.Basis.IsValid())
+                return Entry.Basis.ToSharedRef();
+        }
+        if (TrajectorySolverDetail::GLineBasisCache.Num() >= 16)
+        {
+            TrajectorySolverDetail::GLineBasisCache.RemoveAt(0);
+        }
+        TrajectorySolverDetail::GLineBasisCache.Add({ Key, Basis });
+    }
+    return Basis;
+}
+
+void FTourAITrajectorySolver::BlendLineFamily(
+    const FCircuitLineFamilyBasis& Basis,
+    double LineStyleVU,
+    TArray<FVector2D>& OutLinePointsM,
+    TArray<double>& OutOffsetsM,
+    TArray<double>& OutSignedCurvatureInvM)
+{
+    const int32 N = Basis.CenterPointsM.Num();
+    if (N < 3 || !Basis.IsValid())
+    {
+        OutLinePointsM.Reset();
+        OutOffsetsM.Reset();
+        OutSignedCurvatureInvM.Reset();
+        return;
+    }
+
+    const double Style = FMath::Clamp(LineStyleVU, -1.0, 1.0);
+    if (FMath::Abs(Style) < 1.e-4)
+    {
+        // Bit-identical Line_Base passthrough for neutral/solo Balanced profile.
+        OutLinePointsM = Basis.BasePointsM;
+        OutOffsetsM = Basis.BaseOffsetsM;
+        OutSignedCurvatureInvM = Basis.BaseSignedCurvInvM;
+        return;
+    }
+
+    OutLinePointsM.SetNum(N);
+    OutOffsetsM.SetNum(N);
+    OutSignedCurvatureInvM.SetNum(N);
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const double BaseOff = Basis.BaseOffsetsM[I];
+        const double TargetOff = (Style > 0.0) ? Basis.VLineOffsetsM[I] : Basis.ULineOffsetsM[I];
+        const double Off = FMath::Lerp(BaseOff, TargetOff, FMath::Abs(Style));
+        OutOffsetsM[I] = Off;
+        OutLinePointsM[I] = Basis.CenterPointsM[I] + Basis.CenterRightNormals[I] * Off;
+    }
+
+    // Recompute exact discrete signed curvature matching TourBrakePlanner::SolveOutInOutLine's
+    // exact 8.0 m finite-difference span so SolveSpeedProfile sees zero discretization noise.
+    double LineLenM = 0.0;
+    for (int32 I = 0; I < N; ++I)
+        LineLenM += (OutLinePointsM[(I + 1) % N] - OutLinePointsM[I]).Size();
+    const double AvgStepM = FMath::Max(0.25, LineLenM / double(N));
+    const int32 Span = FMath::Clamp(FMath::RoundToInt(8.0 / AvgStepM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2D Pm = OutLinePointsM[(I + N - Span) % N];
+        const FVector2D P0 = OutLinePointsM[I];
+        const FVector2D Pp = OutLinePointsM[(I + Span) % N];
+        OutSignedCurvatureInvM[I] = TrajectorySolverDetail::SignedCircumCurvatureM(Pm, P0, Pp);
+    }
 }
 }

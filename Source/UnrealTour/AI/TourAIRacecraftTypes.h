@@ -168,7 +168,7 @@ namespace TourAI
 
     inline uint8 ToMask(EFIAEnforcementFlags Flag) { return uint8(Flag); }
 
-    // Read-only Step 13 TourTireMF62 3-zone thermal snapshot (populated in 3.0-C; neutral defaults in 3.0-B).
+    // Read-only Step 13 TourTireMF62 3-zone thermal & wear snapshot (zero physics mutations).
     struct FAITireThermalSnapshot
     {
         double FrontMeanTreadC = 85.0;
@@ -179,7 +179,40 @@ namespace TourAI
         double RearGripScale = 1.0;     // Min(RL, RR) EffectiveGripScale * WearGripScale
         double FrontPressureKPa = 186.0;
         double RearPressureKPa = 186.0;
+        double FrontWear = 0.0;         // Mean FL/FR tire wear [0 fresh .. 1 worn]
+        double RearWear = 0.0;          // Mean RL/RR tire wear [0 fresh .. 1 worn]
         bool bValid = false;
+    };
+
+    // Deterministic, zero-heap cognitive pressure & bounded micro-mistake state owned per car.
+    // Hard invariant: ZERO unforced clean-air mistakes (especially on High difficulty);
+    // micro-mistakes ONLY trigger under genuine sustained racing pressure (< 0.60 s gap, active defense/feints,
+    // or dirty-air braking with elevated tire flash temperatures) and are strictly bounded & recoverable.
+    struct FPressureMistakeState
+    {
+        double PressureLevel = 0.0;          // [0..1] cognitive pressure integrator
+        double SustainedPressureS = 0.0;     // Continuous seconds under genuine racing pressure
+        double MistakeTimerS = 0.0;          // Active bounded micro-mistake duration remaining (s)
+        double MistakeCooldownS = 0.0;       // Cooldown preventing back-to-back mistakes (s)
+        int32 ActiveMistakeCornerId = INDEX_NONE;
+        uint8 ActiveMistakeFlavor = 0;       // 0=None, 1=LateBrakeApexWide, 2=ExitThrottleHesitation
+        double BrakeDelayBiasM = 0.0;        // Bounded [0..4.2 m] late-brake anticipation bias
+        double ApexWideOffsetM = 0.0;        // Bounded [-0.75..+0.75 m] recoverable outward apex drift
+        double ExitThrottleScale = 1.0;      // Bounded [0.84..1.0] brief corner-exit throttle hesitation
+        int32 MistakesTriggered = 0;         // Total pressure-gated micro-mistakes emitted
+        int32 CleanAirMistakes = 0;          // Audited invariant: must remain strictly 0!
+        double PeakPressureLevel = 0.0;      // Peak pressure reached during session
+    };
+
+    // Per-tick bounded micro-mistake command fed cleanly into FRacingDriver::Drive().
+    struct FPressureMistakeOutput
+    {
+        double PressureLevel = 0.0;
+        double BrakeDelayBiasM = 0.0;
+        double ApexWideOffsetM = 0.0;
+        double ExitThrottleScale = 1.0;
+        bool bMistakeActive = false;
+        bool bUnderGenuinePressure = false;
     };
 
     // Evaluated FIA GT3 slipstream & dirty-air wake sample for Ego.
@@ -457,6 +490,11 @@ namespace TourAI
         bool bHighSpeedSweeperAhead = false;
         bool bTightHairpinAhead = false;
         bool bDirtyAirEscapeActive = false;
+
+        // Step 13 3-zone tire thermal & wear coupling outputs (1.0 when optimal or !Thermal.bValid).
+        double ThermalPaceScale = 1.0;
+        double ThermalGripConservatism = 1.0;
+        double ThermalRearExitRisk = 0.0;
     };
 
     // Output of TourAIManeuverEngine (POD, zero heap).

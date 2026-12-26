@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI/TourAIRacecraftTypes.h"
+#include "AI/TourAIDriverProfile.h"
 #include "AI/TourAICircuitTopology.h"
 #include "TourRoute.h"
 #include "TourStartSequence.h"
@@ -94,6 +95,7 @@ struct FAIPersonalityProfile
     double SideBySideClearanceM = 1.05;
 
     static FAIPersonalityProfile ForPersonality(EAIPersonality Personality);
+    static FAIPersonalityProfile ForDriverDNA(const TourAI::FDriverDNA& DNA);
 };
 
 // Named, SI-annotated racing-AI calibration profile per difficulty tier.
@@ -173,6 +175,7 @@ struct FAIDifficultyProfile
 
     static FAIDifficultyProfile ForDifficulty(EAIDifficulty Difficulty);
     FAIDifficultyProfile ApplyPersonality(EAIPersonality Personality) const;
+    FAIDifficultyProfile ApplyDriverDNA(const TourAI::FDriverDNA& DNA) const;
 };
 
 // External multi-car racecraft command fed cleanly into FRacingDriver each tick.
@@ -202,6 +205,14 @@ struct FRacecraftInput
     bool bUseTrackCenterlineLat = false;
     // True when actively running a passing/defending/side-by-side offset.
     bool bActive = false;
+    // Step 13 3-zone tire thermal & wear coupling (1.0 when optimal / !Thermal.bValid).
+    double ThermalPaceScale = 1.0;
+    double ThermalGripConservatism = 1.0;
+    TourAI::FAITireThermalSnapshot Thermal;
+    // Bounded, recoverable pressure-gated micro-mistake terms (strictly neutral in clean air).
+    double MistakeBrakeDelayM = 0.0;
+    double MistakeApexWideOffsetM = 0.0;
+    double MistakeExitThrottleScale = 1.0;
 };
 
 // Per-tick observability snapshot from the closed-loop AI controller.
@@ -268,6 +279,10 @@ struct FRacingDriver
     TourAI::FTacticalCircuitGraph CircuitTopology;
     EAIDifficulty Difficulty = EAIDifficulty::Medium;
     EAIPersonality Personality = EAIPersonality::Balanced;
+    TourAI::FDriverDNA DriverDNA = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
+    TourAI::FAITireThermalSnapshot LiveThermal;
+    double LineFamilyCornerSpreadMaxM = 0.0;
+    double LineFamilyCornerSpreadMedianM = 0.0;
     FAIDifficultyProfile Profile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::Medium);
     FAIPersonalityProfile PersonalityProfile = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
     FDriverTelemetry LastTelemetry;
@@ -275,7 +290,9 @@ struct FRacingDriver
 
     void Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
         EAIDifficulty InDifficulty = EAIDifficulty::Medium,
-        EAIPersonality InPersonality = EAIPersonality::Balanced);
+        EAIPersonality InPersonality = EAIPersonality::Balanced,
+        const TourAI::FDriverDNA* InDriverDNA = nullptr);
+    void SetThermalSnapshot(const TourAI::FAITireThermalSnapshot& InThermal) { LiveThermal = InThermal; }
     // Build the High-tier physics-coupled out-in-out route plan shared with TourBrakePlanner / FBrakeCue.
     static TourBrakePlanner::FRouteBrakePlan BuildSharedHighPlan(const FRoute& Road,
         const FVehicleEnvelope& Vehicle, double CapKph = 0.);
@@ -287,6 +304,8 @@ struct FRacingDriver
         double SpeedCapKph = 0.;
         EAIDifficulty Difficulty = EAIDifficulty::Medium;
         EAIPersonality Personality = EAIPersonality::Balanced;
+        bool bUseDriverDNA = false;
+        TourAI::FDriverDNA DriverDNA = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
     };
     static void PrewarmPlansBatch(const FRoute& Road, const TArray<FPlanBatchRequest>& Requests);
     static void ClearPlanCacheForTest();

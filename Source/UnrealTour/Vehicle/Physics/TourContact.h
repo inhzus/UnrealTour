@@ -1287,10 +1287,21 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         Step.Gravity=FVector(0.,0.,(bGT3Profile ? BodyMass : Mass)*State.Gravity);
         Step.GravityN=-(bGT3Profile ? BodyMass : Mass)*State.Gravity;
         Step.Total=Step.Applied+Step.Gravity;
-        Step.AppliedDriveN=Power.AppliedDriveN;
-        Step.BrakeN=Power.BrakeN;
-        Step.RollingN=Power.RollingN;
-        Step.RegenN=Power.RegenN;
+        if (bStartHoldActive)
+        {
+            const double HoldSumFx=Step.WheelFx[0]+Step.WheelFx[1]+Step.WheelFx[2]+Step.WheelFx[3];
+            Step.AppliedDriveN=0.;
+            Step.BrakeN=-HoldSumFx;
+            Step.RollingN=0.;
+            Step.RegenN=0.;
+        }
+        else
+        {
+            Step.AppliedDriveN=Power.AppliedDriveN;
+            Step.BrakeN=Power.BrakeN;
+            Step.RollingN=Power.RollingN;
+            Step.RegenN=Power.RegenN;
+        }
         Result.Ledger.Add(Step,1./N);
         for (int32 I=0; I<4; ++I) Result.Patch[I].Add(PatchInfo[I],1./N);
         Record(J,H,State,Samples,Result);

@@ -284,6 +284,7 @@ void ATourMenuStage::ApplyPaint(const TourMenu::FPaintVariant& Paint)
 void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
 {
     if (!EnsureInitialized()) return;
+    const bool bViewChanged = (View != State.MapView);
     View = State.MapView;
 
     const TourMenu::FTrackEntry& TrackEntry = TourMenu::GetTrack(State);
@@ -296,9 +297,10 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
         ++RebuildCount;
         bCircuitCameraInit = false;
     }
-    if (bCircuitChanged || !bCircuitCameraInit)
+    if (bCircuitChanged || bViewChanged || !bCircuitCameraInit)
     {
         bCircuitCameraInit = false;
+        bCameraCutRequested = true;
         TickCamera(0.f);
     }
 
@@ -378,4 +380,11 @@ FString ATourMenuStage::GetCircuitCameraCaption() const
     const int32 ViewIdx = TourMenu::WrapIndex(int32(View), int32(TourMenu::EMapView::Count));
     const TCHAR* Caption = TourTrackRegistry::ById(ActiveCircuitId).ShowcaseCameras[ViewIdx].Caption;
     return (Caption && *Caption) ? FString(Caption) : FString();
+}
+
+bool ATourMenuStage::ConsumeCameraCutRequest()
+{
+    const bool bCut = bCameraCutRequested;
+    bCameraCutRequested = false;
+    return bCut;
 }

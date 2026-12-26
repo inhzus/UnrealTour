@@ -242,6 +242,8 @@ namespace TourMenu
 
     FString MapViewId(EMapView View);
     FString MapViewLabel(EMapView View);
+    FString MapViewShortLabel(EMapView View);
+    FString MapViewLocationCaption(EMapView View, const FTrackEntry* Track = nullptr);
     FString MapViewDescription(EMapView View, const FTrackEntry* Track = nullptr);
     bool ParseMapView(const FString& Text, EMapView& Out);
     FString RaceModeId(ERaceMode Mode);

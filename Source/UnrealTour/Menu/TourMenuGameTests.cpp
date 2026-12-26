@@ -216,11 +216,18 @@ namespace
                 }
                 // Context-inappropriate camera-angle buttons, single-variation arrows, and Solo-disabled AI controls must not exist on Home.
                 for (const TCHAR* Removed : {TEXT("MenuMapViewPrev"), TEXT("MenuMapViewNext"),
+                     TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView"),
                      TEXT("MenuVariationPrev"), TEXT("MenuVariationNext"),
                      TEXT("LessAI"), TEXT("MoreAI"), TEXT("DiffPrev"), TEXT("DiffNext")})
                 {
                     if (H.Hud->GetHitBoxWithName(FName(Removed))) return Fail(TEXT("Removed or disabled hitbox still present on Home"));
                 }
+                DispatchKeyDown(H, EKeys::V);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("V key on Home must not switch Circuit camera views"));
                 TourMenu::SetSettingsHook([this](ATourDriver&)
                 {
                     bHookCalled = true;
@@ -330,9 +337,96 @@ namespace
             Click({844,55},TEXT("OpenTrack"));
             Check([this](const FMenuHarness& H)
             {
-                // Circuit page must have zero Orbit/Top-Down/Cinematic camera buttons.
-                for (const TCHAR* Removed : {TEXT("View0"), TEXT("View1"), TEXT("View2")})
-                    if (H.Hud->GetHitBoxWithName(FName(Removed))) return Fail(TEXT("Camera view button still present on Circuit page"));
+                // Item 173: Circuit page exposes all 3 camera view pills + footer CycleView pill.
+                for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView")})
+                    if (!H.Hud->GetHitBoxWithName(FName(ViewHit))) return Fail(TEXT("Camera view hitbox missing on Circuit page"));
+                SavedOrbitCamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
+            });
+            // Mouse clicks on all 3 Silverstone camera pills + footer CycleView.
+            Click({1365,493},TEXT("View1"));
+            Check([this](const FMenuHarness& H)
+            {
+                const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
+                const FVector CamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown ||
+                    TourMenu::MapViewLocationCaption(H.Car->Menu.MapView, &Track) != TEXT("SILVERSTONE GP VENUE"))
+                    return Fail(TEXT("View1 click did not select Silverstone Helicopter Overview"));
+                if (CamLoc.Z < SavedOrbitCamLoc.Z + 15000.0)
+                    return Fail(TEXT("Silverstone Overview camera did not elevate above Aerial"));
+            });
+            Click({1476,493},TEXT("View2"));
+            Check([this](const FMenuHarness& H)
+            {
+                const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
+                const FVector CamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic ||
+                    TourMenu::MapViewLocationCaption(H.Car->Menu.MapView, &Track) != TEXT("MAGGOTTS & BECKETTS"))
+                    return Fail(TEXT("View2 click did not select Silverstone Trackside Sweep"));
+                if (FVector::Dist(CamLoc, SavedOrbitCamLoc) < 10000.0)
+                    return Fail(TEXT("Silverstone Trackside camera did not cut to Maggotts & Becketts"));
+            });
+            Click({1254,493},TEXT("View0"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("View0 click did not return to Silverstone Hero Aerial"));
+            });
+            Click({820,861},TEXT("CycleView"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("CycleView footer click did not advance to Overview"));
+                // Keyboard V cycles TopDown -> Cinematic -> Orbit.
+                DispatchKeyDown(H, EKeys::V);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic)
+                    return Fail(TEXT("V key on Circuit did not advance to Trackside"));
+                DispatchKeyDown(H, EKeys::V);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("V key on Circuit did not wrap back to Aerial"));
+                // Direct number keys 2 -> 3 -> 1.
+                DispatchKeyDown(H, EKeys::Two);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Key 2 on Circuit did not select Overview"));
+                DispatchKeyDown(H, EKeys::Three);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic)
+                    return Fail(TEXT("Key 3 on Circuit did not select Trackside"));
+                DispatchKeyDown(H, EKeys::One);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("Key 1 on Circuit did not select Aerial"));
+                // Gamepad Y cycles views cleanly on Circuit.
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Top);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown)
+                    return Fail(TEXT("Gamepad Y on Circuit did not advance to Overview"));
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Top);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic)
+                    return Fail(TEXT("Gamepad Y on Circuit did not advance to Trackside"));
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Top);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("Gamepad Y on Circuit did not wrap back to Aerial"));
             });
             Click({326,776},TEXT("RaceMode1"));
             Click({920,790},TEXT("MoreAI"));
@@ -483,24 +577,62 @@ namespace
                 if (H.Car->MenuPage != TourMenu::EPage::Track) return Fail(TEXT("Did not open Circuit tab for Spa"));
                 if (!H.Hud->GetHitBoxWithName(TEXT("MenuTrackPrev")) || !H.Hud->GetHitBoxWithName(TEXT("MenuTrackNext")))
                     return Fail(TEXT("Circuit tab missing MenuTrackPrev/MenuTrackNext arrows"));
+                for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView")})
+                    if (!H.Hud->GetHitBoxWithName(FName(ViewHit)))
+                        return Fail(TEXT("Spa Circuit tab missing camera view hitbox"));
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
                     H.Car->GetActiveTrackActor() == SavedTrackActor)
                     return Fail(TEXT("Opening Circuit tab did not lazily load Spa ATourTrack"));
+                SavedOrbitCamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
+            });
+            // Verify Spa-Francorchamps 3-view camera switching (mouse + keyboard V + gamepad Y).
+            Click({1365, 493}, TEXT("View1"));
+            Check([this](const FMenuHarness& H)
+            {
+                const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
+                const FVector CamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
+                if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown ||
+                    TourMenu::MapViewLocationCaption(H.Car->Menu.MapView, &Track) != TEXT("SPA-FRANCORCHAMPS"))
+                    return Fail(TEXT("View1 click did not select Spa Helicopter Overview"));
+                if (CamLoc.Z < SavedOrbitCamLoc.Z + 30000.0)
+                    return Fail(TEXT("Spa Overview camera did not elevate above Eau Rouge Aerial"));
+                DispatchKeyDown(H, EKeys::V);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic ||
+                    TourMenu::MapViewLocationCaption(H.Car->Menu.MapView, &Track) != TEXT("POUHON DOUBLE APEX"))
+                    return Fail(TEXT("V key on Spa Circuit did not select Pouhon Trackside Sweep"));
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Top);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit ||
+                    TourMenu::MapViewLocationCaption(H.Car->Menu.MapView, &Track) != TEXT("EAU ROUGE & RAIDILLON"))
+                    return Fail(TEXT("Gamepad Y on Spa Circuit did not wrap back to Eau Rouge Aerial"));
+                // Leave Spa on Trackside so switching to Silverstone verifies reset to Orbit.
+                DispatchKeyDown(H, EKeys::Three);
             });
             Click({635, 861}, TEXT("Details"));
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->bMenuDetails || TourMenu::GetTrack(H.Car->Menu).Highlights.Num() != 6)
                     return Fail(TEXT("Spa Circuit Guide did not open with 6 corner highlights"));
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Cinematic)
+                    return Fail(TEXT("Spa MapView did not remain Trackside with Circuit Guide open"));
                 bWaitingForHeavyCooldown = true;
             });
-            // Switch Spa -> Silverstone via mouse arrow on CIRCUIT tab, verify cooldown debounce, then E hotkey back to Spa.
+            // Switch Spa -> Silverstone via mouse arrow on CIRCUIT tab, verify reset to Orbit & cooldown debounce, then E hotkey back to Spa.
             Click({480, 190}, TEXT("MenuTrackPrev"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP ||
                     !H.Car->MenuStage || H.Car->MenuStage->GetBuiltTrackId() != TEXT("silverstone-2024-gp"))
                     return Fail(TEXT("MenuTrackPrev on Circuit tab did not swap live to Silverstone"));
+                if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
+                    return Fail(TEXT("Switching circuit Spa -> Silverstone did not reset MapView to Orbit"));
                 bWaitingForHeavyCooldown = true;
             });
             Check([this](const FMenuHarness& H)
@@ -975,6 +1107,7 @@ namespace
         bool bHookCalled = false;
         bool bFailed = false;
         const ATourTrack* SavedTrackActor = nullptr;
+        FVector SavedOrbitCamLoc = FVector::ZeroVector;
         double StartedAt = 0.0;
     };
 }

@@ -61,6 +61,7 @@ public:
                 {
                     Blur(TourUI::FArea{60,119,493,176},17,18.f,64);
                     Blur(TourUI::FArea{1190,123,350,305},18,28.f,96);
+                    Blur(TourUI::FArea{1190,442,350,98},16,18.f,64);
                 }
             }
             ChildSlot[Panels];
@@ -269,9 +270,12 @@ void ATourDisplay::DrawHUD()
     else
     {
         if (Tracks().Num()>1) { Hit("MenuTrackPrev",461,166,38,48); Hit("MenuTrackNext",500,166,42,48); }
+        for (int I=0;I<int(EMapView::Count);++I)
+            Hit(FName(*FString::Printf(TEXT("View%d"),I)),1202.f+111.f*I,478.f,104.f,30.f);
         for (int I=0;I<3;++I)
             Hit(FName(*FString::Printf(TEXT("RaceMode%d"),I)),72+174*I,741,170,70);
         Hit("Details",526,840,218,42);
+        Hit("CycleView",752,840,136,42);
     }
 }
 

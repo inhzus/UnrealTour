@@ -240,6 +240,38 @@ namespace TourMenu
         return MapViewNames()[WrapIndex(int32(View), MapViewNames().Num())];
     }
 
+    FString MapViewShortLabel(EMapView View)
+    {
+        switch (EMapView(WrapIndex(int32(View), int32(EMapView::Count))))
+        {
+            case EMapView::Orbit: return TEXT("AERIAL");
+            case EMapView::TopDown: return TEXT("OVERVIEW");
+            case EMapView::Cinematic: return TEXT("TRACKSIDE");
+            default: return TEXT("AERIAL");
+        }
+    }
+
+    FString MapViewLocationCaption(EMapView View, const FTrackEntry* Track)
+    {
+        const TourTrackRegistry::ETourCircuitId Id = Track
+            ? Track->CircuitId
+            : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+        const int32 ViewIdx = WrapIndex(int32(View), int32(EMapView::Count));
+        const TCHAR* RawCaption = TourTrackRegistry::ById(Id).ShowcaseCameras[ViewIdx].Caption;
+        if (RawCaption && *RawCaption)
+        {
+            FString Caption(RawCaption);
+            int32 SlashIdx = INDEX_NONE;
+            if (Caption.FindChar(TEXT('/'), SlashIdx))
+            {
+                FString Location = Caption.Mid(SlashIdx + 1).TrimStartAndEnd();
+                if (!Location.IsEmpty()) return Location;
+            }
+            return Caption.TrimStartAndEnd();
+        }
+        return MapViewShortLabel(View);
+    }
+
     FString MapViewDescription(EMapView View, const FTrackEntry* Track)
     {
         const TourTrackRegistry::ETourCircuitId Id = Track
@@ -364,7 +396,12 @@ namespace TourMenu
 
     void MoveTrack(FMenuState& State, int32 Delta)
     {
-        State.Track = WrapIndex(State.Track + Delta, Tracks().Num());
+        const int32 NextTrack = WrapIndex(State.Track + Delta, Tracks().Num());
+        if (NextTrack != State.Track)
+        {
+            State.Track = NextTrack;
+            State.MapView = EMapView::Orbit;
+        }
         State.Variation = WrapIndex(State.Variation, GetTrack(State).Variations.Num());
     }
 

@@ -32,6 +32,9 @@ public:
     // Human-readable location subtitle for the currently active Circuit Select hero camera.
     FString GetCircuitCameraCaption() const;
 
+    // Returns true once when a circuit or showcase camera preset switch requires a hard cut.
+    bool ConsumeCameraCutRequest();
+
     const TourMenu::FMapMesh& GetMapMesh() const { return MapMesh; }
     int32 GetRebuildCount() const { return RebuildCount; }
     FString GetBuiltTrackId() const { return BuiltTrackId; }
@@ -76,6 +79,7 @@ private:
     TourMenu::EMapView View = TourMenu::EMapView::Orbit;
     bool bInitialized = false;
     bool bCircuitCameraInit = false;
+    bool bCameraCutRequested = false;
     bool bShowroomVisible = true;
     double StageClock = 0.;
     float PreviewYaw = -26.f;

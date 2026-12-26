@@ -96,6 +96,23 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     if (BoxName == TEXT("Details")) { Car->bMenuDetails = !Car->bMenuDetails; return true; }
     if (BoxName == TEXT("Confirm")) { Car->FinishMenuPage(true); return true; }
     if (BoxName == TEXT("PageBack")) { Car->FinishMenuPage(false); return true; }
+    if (Car->MenuPage == EPage::Track)
+    {
+        if (BoxName == TEXT("CycleView"))
+        {
+            Car->MenuSetMapView(EMapView(WrapIndex(int32(Car->Menu.MapView) + 1, int32(EMapView::Count))));
+            return true;
+        }
+        if (Action.StartsWith(TEXT("View")))
+        {
+            const FString Suffix = Action.Mid(4);
+            if (!Suffix.IsEmpty() && Suffix.IsNumeric())
+            {
+                Car->MenuSetMapView(EMapView(FCString::Atoi(*Suffix)));
+                return true;
+            }
+        }
+    }
     if (BoxName == HitStart)
     {
         Car->MenuSetFocus(TourMenu::EFocus::Start);

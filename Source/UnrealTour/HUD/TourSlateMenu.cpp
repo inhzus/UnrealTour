@@ -115,6 +115,21 @@ void FPanel::Menu(const ATourDriver& Car) const
             ? FString::Printf(TEXT("%.3f KM   /   %d TURNS   /   %.1f M ELEV"),TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM)
             : FString::Printf(TEXT("%.3f KM   /   %d TURNS   /   %d SECTORS"),TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.SectorCount);
         Text(1365,399,StatsLine,12,Paper,306,true);
+
+        // Circuit-only 3-view showcase camera selector (aligned beneath the 2D diagram card).
+        GlassBox(1190,442,350,98,Glass,16);
+        Text(1206,460,TEXT("CAMERA VIEW"),10,Lime,180);
+        GlassBox(1474,450,52,20,RGB(0xffffff,.08f),6,Edge);
+        Text(1500,460,TEXT("Y / V"),9,Mist,46,true);
+        for (int I=0;I<int(EMapView::Count);++I)
+        {
+            const float PillX=1202.f+I*111.f;
+            const bool Active=I==int(M.MapView);
+            if (Active) Box(PillX,478,104,30,Paper,8);
+            else GlassBox(PillX,478,104,30,RGB(0xffffff,.06f),8,Edge);
+            Text(PillX+52.f,493,MapViewShortLabel(EMapView(I)),11,Active?Ink:Paper,94,true);
+        }
+        Text(1365,524,MapViewLocationCaption(M.MapView,&TrackEntry),10,Mist,326,true);
     }
     if (!Garage)
     {
@@ -192,7 +207,9 @@ void FPanel::Menu(const ATourDriver& Car) const
             : TEXT("L1 R1  Tabs     LS / D-PAD  Mode/Grid     H  Diff"),12,Paper,432);
         GlassBox(530,846,210,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         Text(635,861,TEXT("TAB / X   Circuit Guide"),12,Car.bMenuDetails?Lime:Paper,190,true);
-        Text(758,861,TEXT("A  Confirm"),12,Mist,110);
+        GlassBox(752,846,136,30,RGB(0xffffff,.06f),15,Edge);
+        Text(820,861,TEXT("Y / V   View"),12,Paper,120,true);
+        Text(904,861,TEXT("A  Confirm"),12,Mist,96);
     }
     if (Home && Car.bMenuQuitConfirm)
     {
@@ -203,7 +220,7 @@ void FPanel::Menu(const ATourDriver& Car) const
     {
         Text(1390,861,Home?TEXT("ESC  /  B    Quit"):TEXT("ESC  /  B    Back"),12,Focus==EFocus::Quit?Lime:Paper,138);
     }
-    if (HasStatus(M)) Text(944,861,M.Status,12,Car.bMenuQuitConfirm?Amber:Lime,386);
+    if (HasStatus(M)) Text(Track?1012:944,861,M.Status,12,Car.bMenuQuitConfirm?Amber:Lime,Track?356:386);
     if (Car.bMenuDetails)
     {
         if (Garage)

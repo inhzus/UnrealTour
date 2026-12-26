@@ -47,13 +47,18 @@ void ATourDriver::ApplyMenuCamera()
     }
     const bool bTrackShowcase = (MenuPage == TourMenu::EPage::Track);
     MenuStage->SetShowroomVisible(!bTrackShowcase);
-    if (!MenuTrackShowcaseState.IsSet() || MenuTrackShowcaseState.GetValue() != bTrackShowcase)
+    const bool bShowcaseChanged = !MenuTrackShowcaseState.IsSet() || MenuTrackShowcaseState.GetValue() != bTrackShowcase;
+    const bool bCircuitViewCut = bTrackShowcase && MenuStage->ConsumeCameraCutRequest();
+    if (bShowcaseChanged)
     {
         MenuTrackShowcaseState = bTrackShowcase;
         if (Circuit) Circuit->SetTrackRenderingVisible(bTrackShowcase);
         if (bTrackShowcase) FTourLookDev::ConfigureCircuitShowcasePostProcess(Camera->PostProcessSettings);
         else FTourLookDev::ConfigureShowroomPostProcess(Camera->PostProcessSettings);
         FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), bTrackShowcase);
+    }
+    if (bShowcaseChanged || bCircuitViewCut)
+    {
         if (APlayerController* PC = Cast<APlayerController>(GetController()))
         {
             if (PC->PlayerCameraManager)

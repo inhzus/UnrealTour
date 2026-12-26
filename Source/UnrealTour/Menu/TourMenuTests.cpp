@@ -168,6 +168,27 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestTrue(TEXT("Map view id round-trips"), ParseMapView(MapViewId(View), Parsed) && Parsed == View);
         TestTrue(TEXT("Map view label round-trips"), ParseMapView(MapViewLabel(View), Parsed) && Parsed == View);
     }
+    TestEqual(TEXT("Short label Orbit"), MapViewShortLabel(EMapView::Orbit), FString(TEXT("AERIAL")));
+    TestEqual(TEXT("Short label TopDown"), MapViewShortLabel(EMapView::TopDown), FString(TEXT("OVERVIEW")));
+    TestEqual(TEXT("Short label Cinematic"), MapViewShortLabel(EMapView::Cinematic), FString(TEXT("TRACKSIDE")));
+    if (SilverIndex != INDEX_NONE)
+    {
+        TestEqual(TEXT("Silverstone Aerial location caption"),
+            MapViewLocationCaption(EMapView::Orbit, &Tracks[SilverIndex]), FString(TEXT("HAMILTON STRAIGHT & THE WING")));
+        TestEqual(TEXT("Silverstone Overview location caption"),
+            MapViewLocationCaption(EMapView::TopDown, &Tracks[SilverIndex]), FString(TEXT("SILVERSTONE GP VENUE")));
+        TestEqual(TEXT("Silverstone Trackside location caption"),
+            MapViewLocationCaption(EMapView::Cinematic, &Tracks[SilverIndex]), FString(TEXT("MAGGOTTS & BECKETTS")));
+    }
+    if (SpaIndex != INDEX_NONE)
+    {
+        TestEqual(TEXT("Spa Aerial location caption"),
+            MapViewLocationCaption(EMapView::Orbit, &Tracks[SpaIndex]), FString(TEXT("EAU ROUGE & RAIDILLON")));
+        TestEqual(TEXT("Spa Overview location caption"),
+            MapViewLocationCaption(EMapView::TopDown, &Tracks[SpaIndex]), FString(TEXT("SPA-FRANCORCHAMPS")));
+        TestEqual(TEXT("Spa Trackside location caption"),
+            MapViewLocationCaption(EMapView::Cinematic, &Tracks[SpaIndex]), FString(TEXT("POUHON DOUBLE APEX")));
+    }
     EMapView Ignored = EMapView::Orbit;
     TestFalse(TEXT("Unknown map view rejected"), ParseMapView(TEXT("sideways"), Ignored));
 
@@ -237,6 +258,10 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestTrue(TEXT("Map view wraps"), State.MapView == EMapView::Orbit);
     MoveMapView(State, -1);
     TestTrue(TEXT("Map view wraps backwards"), State.MapView == EMapView::Cinematic);
+    // Switching circuits resets MapView cleanly to Orbit (Hero Aerial).
+    MoveTrack(State, 1);
+    TestTrue(TEXT("MoveTrack resets MapView to Orbit"), State.MapView == EMapView::Orbit);
+    MoveTrack(State, -1);
     SetMapView(State, EMapView::TopDown);
     TestTrue(TEXT("SetMapView"), State.MapView == EMapView::TopDown);
 

@@ -478,6 +478,8 @@ void ATourDriver::TickMenu(float Dt)
                 else if (PageArg.Equals(TEXT("track"), ESearchCase::IgnoreCase) || PageArg.Equals(TEXT("circuit"), ESearchCase::IgnoreCase))
                     OpenMenuPage(TourMenu::EPage::Track);
             }
+            if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuDetails")))
+                bMenuDetails = true;
             SyncMenuStage(false);
         }
         if (!bMenuShotRequested && Menu.Clock >= ShotAt)
@@ -688,7 +690,15 @@ void ATourDriver::TickMenu(float Dt)
     }
     else if (MenuPage == TourMenu::EPage::Track)
     {
-        if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top)) { MenuMoveRaceMode(1); return; }
+        if (Press(EKeys::V) || Press(EKeys::Gamepad_FaceButton_Top))
+        {
+            MenuSetMapView(TourMenu::EMapView(TourMenu::WrapIndex(int32(Menu.MapView) + 1, int32(TourMenu::EMapView::Count))));
+            return;
+        }
+        if (Press(EKeys::One) || Press(EKeys::NumPadOne)) { MenuSetMapView(TourMenu::EMapView::Orbit); return; }
+        if (Press(EKeys::Two) || Press(EKeys::NumPadTwo)) { MenuSetMapView(TourMenu::EMapView::TopDown); return; }
+        if (Press(EKeys::Three) || Press(EKeys::NumPadThree)) { MenuSetMapView(TourMenu::EMapView::Cinematic); return; }
+        if (Press(EKeys::R)) { MenuMoveRaceMode(1); return; }
         if (Press(EKeys::N)) { MenuMoveAICount(1); return; }
         if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { CycleMenuDifficulty(); return; }
     }

@@ -58,24 +58,63 @@ inline void ClipAsphaltPoly(const FAsphaltLocalVertex* In, int32 InCount,
 namespace TourContactSim
 {
 int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
+    const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
+    double WorldXCm, double WorldYCm,
     double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
 {
-    if (BeyondCm <= 1.e-6) return 0;
+    if (BeyondCm <= 1.e-6) return int32(TourTire::ESurface::DryAsphalt);
     const double KerbW = Survey.KerbStyle.WidthCm > 0. ? Survey.KerbStyle.WidthCm : KerbPhysicalWidthCm;
     if (BeyondCm < KerbW)
     {
         const double MidProbe = (AcrossCm >= 0. ? 1. : -1.) * (HalfWidthCm + 0.5 * KerbW);
         if (Survey.KerbRumbleAt(AlongCm, MidProbe, HalfWidthCm) > KerbEnvelopeThreshold)
-            return 2;
+            return int32(TourTire::ESurface::Kerb);
     }
-    return 3;
+    if (SurfaceGrid && SurfaceGrid->IsValid())
+    {
+        uint8 Code = TourCircuit::FGroundSurfaceGrid::CodeGrass;
+        if (SurfaceGrid->SampleCodeCm(WorldXCm, WorldYCm, Code))
+        {
+            if (Code == TourCircuit::FGroundSurfaceGrid::CodeGravel)
+                return int32(TourTire::ESurface::Gravel);
+            if (Code == TourCircuit::FGroundSurfaceGrid::CodePavedRunoff)
+                return int32(TourTire::ESurface::PavedRunoff);
+            return int32(TourTire::ESurface::Grass);
+        }
+    }
+    return int32(TourTire::ESurface::Grass);
+}
+
+int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
+    double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
+{
+    return ClassifyTrackSurface(Survey, nullptr, 0., 0., AlongCm, AcrossCm, HalfWidthCm, BeyondCm);
 }
 
 int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
 {
     static const TSharedRef<const TourCircuit::FTourCircuitSurvey> DefaultSurvey =
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
-    return ClassifyTrackSurface(*DefaultSurvey, AlongCm, AcrossCm, HalfWidthCm, BeyondCm);
+    return ClassifyTrackSurface(*DefaultSurvey, nullptr, 0., 0., AlongCm, AcrossCm, HalfWidthCm, BeyondCm);
+}
+
+double ComputeFfbGravelChatterNm(double LeftGravelFrac, double RightGravelFrac, double SpeedMps, double TimeS)
+{
+    const double L = FMath::Clamp(FMath::IsFinite(LeftGravelFrac) ? LeftGravelFrac : 0.0, 0.0, 1.0);
+    const double R = FMath::Clamp(FMath::IsFinite(RightGravelFrac) ? RightGravelFrac : 0.0, 0.0, 1.0);
+    const double MaxG = FMath::Max(L, R);
+    if (MaxG <= 1.e-6) return 0.0;
+    const double V = FMath::Abs(FMath::IsFinite(SpeedMps) ? SpeedMps : 0.0);
+    const double SpeedGate = FMath::SmoothStep(FfbGravelSpeedOnsetMps, FfbGravelSpeedFullMps, V);
+    if (SpeedGate <= 1.e-6) return 0.0;
+    const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
+    const double Wave = (FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbGravelPrimaryHz)
+        + FfbGravelSecondaryWeight * FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbGravelSecondaryHz + 1.13))
+        / (1.0 + FfbGravelSecondaryWeight);
+    const double ChatterNm = FfbGravelChatterMaxNm * MaxG * SpeedGate * Wave;
+    // Right wheel in gravel pulls rim right (+); left wheel in gravel pulls rim left (-).
+    const double AsymTugNm = FfbGravelAsymTugMaxNm * (R - L) * SpeedGate;
+    return ChatterNm + AsymTugNm;
 }
 
 void SetForceSequentialForTest(bool bSequential)
@@ -112,6 +151,7 @@ struct FTourTiles
     TourContactGeometry::FTriangleField Field;
     TourDrive::FRoute Route;
     TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey;
+    TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid;
     TMap<FIntPoint, FAsphaltCell> AsphaltCells;
     int32 FastSafeCellCount = 0;
     int32 AsphaltCellFaceRefs = 0;
@@ -121,6 +161,7 @@ struct FTourTiles
         , Survey(Track ? Track->GetSurvey()
             : (InRoute.Survey.IsValid() ? InRoute.Survey.ToSharedRef()
                 : TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP)))
+        , SurfaceGrid(Track ? Track->GetGroundSurfaceGrid() : nullptr)
     {
         auto* Mesh = FindObject<UProceduralMeshComponent>(Track, TEXT("Circuit"));
         for (int32 I = 0; Mesh && I < Mesh->GetNumSections(); ++I)
@@ -141,10 +182,12 @@ struct FTourTiles
     }
 
     FTourTiles(const TourContactGeometry::FTriangleField& InField, const TourDrive::FRoute& InRoute,
-        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& InSurvey)
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& InSurvey,
+        TSharedPtr<const TourCircuit::FGroundSurfaceGrid> InSurfaceGrid = nullptr)
         : Field(InField)
         , Route(InRoute)
         , Survey(InSurvey)
+        , SurfaceGrid(MoveTemp(InSurfaceGrid))
     {
         if (Field.Cells.IsEmpty() && !Field.Faces.IsEmpty())
         {
@@ -347,17 +390,17 @@ struct FTourTiles
         return Field.SamplePointM(P * .01, FallbackM, bHit);
     }
 
-    // Active-overhaul surface classification matching the physical 3D concrete
-    // kerb envelope (decoupled from camera sin(pi*Across/103) rumble weight):
-    // 0 dry asphalt, 2 kerb, 3 grass (TourTire ESurface indices).
+    // Active-overhaul surface classification matching physical 3D concrete kerb envelope
+    // and lock-free GroundSurfaceGrid (Silverstone & Spa):
+    // 0 dry asphalt, 2 kerb, 3 grass, 4 gravel, 5 paved runoff (TourTire::ESurface indices).
     int32 Classify(FVector Point, int32 Edge, double Beyond) const
     {
-        if (Beyond <= 1.e-6) return 0;
+        if (Beyond <= 1.e-6) return int32(TourTire::ESurface::DryAsphalt);
         const FVector2D Cm(Point.X * 100., Point.Y * 100.);
         const auto Patch = Route.Project(Cm, Edge);
         const double Across = FVector2D::CrossProduct(Patch.Tangent, Cm - Patch.Point);
         const double Width = Survey->Width(Patch.Edge);
-        return TourContactSim::ClassifyTrackSurface(*Survey, Patch.Along, Across, Width, Beyond);
+        return TourContactSim::ClassifyTrackSurface(*Survey, SurfaceGrid.Get(), Cm.X, Cm.Y, Patch.Along, Across, Width, Beyond);
     }
 
     // Fast local classification using a cached route projection at the wheel
@@ -370,7 +413,7 @@ struct FTourTiles
         const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Dx, Dy));
         const double Width = Survey->Width(Patch.Edge);
         OutBeyond = FMath::Abs(Across) - Width;
-        return TourContactSim::ClassifyTrackSurface(*Survey, Along, Across, Width, OutBeyond);
+        return TourContactSim::ClassifyTrackSurface(*Survey, SurfaceGrid.Get(), Cx, Cy, Along, Across, Width, OutBeyond);
     }
 
     double LocalBeyondCm(const FVector& PointM, const TourDrive::FProjection& Patch, double EdgeHalfWidthCm) const
@@ -933,8 +976,14 @@ class FTourContactBatchCallback final
                             Snap.SteeringWheelTorqueNm = Step.Power.SteeringWheelTorqueNm;
                             Snap.SpeedMps = BodyStep.V.Size2D();
                             const double KerbDiffM = Step.Patch[1].HeightRangeM - Step.Patch[0].HeightRangeM;
-                            Snap.KerbImpulseNm = FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
+                            const double KerbNm = FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
                                 -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
+                            const double GravelNm = TourContactSim::ComputeFfbGravelChatterNm(
+                                Step.Patch[0].GravelFraction, Step.Patch[1].GravelFraction, Snap.SpeedMps, NowS);
+                            Snap.KerbImpulseNm = (GravelNm != 0.0)
+                                ? FMath::Clamp(KerbNm + GravelNm,
+                                    -TourContactSim::FfbSurfaceImpulseMaxNm, TourContactSim::FfbSurfaceImpulseMaxNm)
+                                : KerbNm;
                             if (Step.Power.bBrakeAbsActive || Step.Power.WheelLockedCount > .5)
                             {
                                 const double Duty = FMath::Clamp(.25 * (Step.Power.Wheel[0].BrakeAbsDuty +
@@ -1267,9 +1316,10 @@ FBatchStats GetBatchStats()
 TSharedPtr<const ::FTourTiles> CreateTilesFromFieldForTest(
     const TourContactGeometry::FTriangleField& Field,
     const TourDrive::FRoute& Route,
-    const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey)
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey,
+    TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid)
 {
-    return MakeShared<::FTourTiles>(Field, Route, Survey);
+    return MakeShared<::FTourTiles>(Field, Route, Survey, MoveTemp(SurfaceGrid));
 }
 
 void QueryTilesFootprintForTest(

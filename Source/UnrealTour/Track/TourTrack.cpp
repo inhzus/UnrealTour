@@ -315,6 +315,10 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask,
                 NaniteResult.bLoadedNearTerrain,&TerrainCollision);
     GroundMaskTexture = GroundMask.CreateDistanceTexture(this);
+    GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
+        FVenueGroundMask::MinX, FVenueGroundMask::MinY, FVenueGroundMask::CellCm,
+        FVenueGroundMask::NX, FVenueGroundMask::NY, GroundMask.Flags,
+        FVenueGroundMask::FlagPaved, FVenueGroundMask::FlagGravel);
     const FLinearColor MaskBounds = FVenueGroundMask::DistanceTextureBounds();
     auto BindGroundMask = [&](UMaterialInterface* BaseMat, UObject* Outer) -> UMaterialInterface*
     {
@@ -478,6 +482,10 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     BuildSpaGeometry(Survey, Geo, &SpaMask, &TerrainEval, bNeedVisualFallback);
 
     GroundMaskTexture = SpaMask.CreateDistanceTexture(this);
+    GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
+        SpaMask.MinX, SpaMask.MinY, FSpaGroundMask::CellCm,
+        SpaMask.NX, SpaMask.NY, SpaMask.Flags,
+        FSpaGroundMask::FlagPaved, FSpaGroundMask::FlagGravel);
     const FLinearColor MaskBounds = SpaMask.DistanceTextureBounds();
     auto BindSpaGroundMask = [&](UMaterialInterface* BaseMat) -> UMaterialInterface*
     {

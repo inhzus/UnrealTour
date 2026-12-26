@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "ProceduralMeshComponent.h"
+#include "TourGroundSurfaceGrid.h"
 #include "TourTrackRegistry.h"
 #include "TourTrack.generated.h"
 
@@ -58,6 +59,7 @@ public:
     UProceduralMeshComponent* GetVenueStructures() const { return VenueStructures; }
     UStaticMeshComponent* GetVenueGlass() const { return VenueGlass; }
     UTexture2D* GetGroundMaskTexture() const { return GroundMaskTexture; }
+    TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GetGroundSurfaceGrid() const { return GroundSurfaceGrid; }
     const TArray<TObjectPtr<UPrimitiveComponent>>& GetKnockableProps() const { return KnockableProps; }
     UPhysicalMaterial* GetTyreBarrierPhysMat() const { return TyreBarrierPhysMat; }
     UPhysicalMaterial* GetArmcoPhysMat() const { return ArmcoPhysMat; }
@@ -111,6 +113,8 @@ private:
 
     UPROPERTY()
     TObjectPtr<UTexture2D> GroundMaskTexture;
+
+    TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GroundSurfaceGrid;
 
     bool bTrackRenderingVisible = true;
     bool bGuardrailsUsingNanite = false;

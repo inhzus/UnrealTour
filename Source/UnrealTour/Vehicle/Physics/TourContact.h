@@ -79,6 +79,37 @@ inline constexpr double Porsche992FloorFrontOverhangM=2.20;     // m, [Real] CG-
 inline constexpr double Porsche992FloorRearOverhangM=0.9824;    // m, [Real] CG-to-rear-axle flat floor trailing edge before diffuser upsweep
 inline constexpr double Porsche992FloorWidthM=1.24;             // m, [Real] 992 flat central splitter / FIA skid beam lateral span
 
+// [Real/Estimated] Option B FIA Grade 1 pea-gravel soft-bed wheel sinkage & unsprung compliance
+// (FIA Appendix O 200-300 mm washed river pea-gravel beds: 15-45 mm vertical carcass sinkage,
+// softer granular bed compliance, higher rebound energy absorption, and lateral berm steering tug).
+inline constexpr double GravelBaseSinkageM=0.018;               // m (18 mm), [Real/Estimated] baseline carcass sinkage on gravel
+inline constexpr double GravelLoadSinkageM=0.016;               // m (16 mm), [Estimated] load-proportional additional sinkage at 4 kN
+inline constexpr double GravelSinkageLoadRefN=4000.0;           // N, [Real] reference static wheel load for sinkage scaling
+inline constexpr double GravelSinkageMinM=0.015;                // m (15 mm), [Real/Estimated] minimum full-gravel sinkage depth
+inline constexpr double GravelSinkageMaxM=0.045;                // m (45 mm), [Real/Estimated] maximum full-gravel sinkage cap (<58 mm GT3 splitter)
+inline constexpr double GravelSinkageSkimStartMps=10.0;         // m/s (36 km/h), [Estimated] high-speed granular skimming onset
+inline constexpr double GravelSinkageSkimFullMps=45.0;          // m/s (162 km/h), [Estimated] full granular skimming reduction speed
+inline constexpr double GravelSinkageSkimReduction=0.35;        // dimensionless, [Estimated] 35% shallower sinkage while skimming at speed
+inline constexpr double GravelSinkageTauS=0.060;                // s (60 ms), [Tuned] first-order sinkage transition filter preventing step spikes
+inline constexpr double GravelBedStiffnessScale=0.55;           // dimensionless, [Estimated] loose gravel bed vertical stiffness ratio vs 220 kN/m asphalt
+inline constexpr double GravelBedDampingScale=1.60;             // dimensionless, [Estimated] granular stone damping multiplier vs 650 N*s/m sidewall
+inline constexpr double GravelSteerPlowArmM=0.018;              // m (18 mm), [Estimated] lateral gravel berm steering resistance arm
+inline constexpr double GravelSteerPlowSpeedFloorMps=1.5;       // m/s (5.4 km/h), [Tuned] gravel steering resistance speed gate onset
+inline constexpr double GravelSteerPlowSpeedFullMps=12.0;       // m/s (43.2 km/h), [Tuned] gravel steering resistance full speed
+inline constexpr double GravelSteerPlowMaxRimNm=3.20;           // N*m, [Tuned] peak lateral gravel berm resistance on steering rim
+
+inline double ComputeGravelTargetSinkageM(double GravelFraction, double StaticLoadN, double SpeedMps)
+{
+    const double G = FMath::Clamp(FMath::IsFinite(GravelFraction) ? GravelFraction : 0.0, 0.0, 1.0);
+    if (G <= 1.e-6) return 0.0;
+    const double LoadNorm = FMath::Clamp(FMath::Max(0.0, StaticLoadN) / GravelSinkageLoadRefN, 0.3, 1.8);
+    const double V = FMath::Abs(FMath::IsFinite(SpeedMps) ? SpeedMps : 0.0);
+    const double Skim = 1.0 - GravelSinkageSkimReduction * FMath::SmoothStep(GravelSinkageSkimStartMps, GravelSinkageSkimFullMps, V);
+    const double DepthM = FMath::Clamp(GravelBaseSinkageM + GravelLoadSinkageM * LoadNorm * Skim,
+        GravelSinkageMinM, GravelSinkageMaxM);
+    return G * DepthM;
+}
+
 inline TourSurface::FFloorConfig MakeFloorConfig(bool bUseGt3)
 {
     TourSurface::FFloorConfig Cfg;
@@ -350,6 +381,7 @@ struct FContactPatchInfo
     double HeightMinM=0.,HeightMaxM=0.;
     double NormalX=0.,NormalY=0.,NormalZ=0.;
     double KerbFraction=0.,GrassFraction=0.,OffTrackFraction=0.;
+    double GravelFraction=0.,SinkageM=0.;
     int32 SurfaceKind=-1;
     double SweptHit=0.;
     void Reset() { *this=FContactPatchInfo(); }
@@ -365,6 +397,8 @@ struct FContactPatchInfo
         KerbFraction+=O.KerbFraction*W;
         GrassFraction+=O.GrassFraction*W;
         OffTrackFraction+=O.OffTrackFraction*W;
+        GravelFraction+=O.GravelFraction*W;
+        SinkageM+=O.SinkageM*W;
         SweptHit+=O.SweptHit*W;
         if (W>0. && O.SurfaceKind>=0) SurfaceKind=O.SurfaceKind;
     }
@@ -373,7 +407,8 @@ struct FContactPatchInfo
         Samples*=S; SamplesSupported*=S;
         HeightRangeM*=S; Coverage*=S; LenM*=S; SweepM*=S;
         HeightMinM*=S; HeightMaxM*=S; NormalX*=S; NormalY*=S; NormalZ*=S;
-        KerbFraction*=S; GrassFraction*=S; OffTrackFraction*=S; SweptHit*=S;
+        KerbFraction*=S; GrassFraction*=S; OffTrackFraction*=S;
+        GravelFraction*=S; SinkageM*=S; SweptHit*=S;
     }
 };
 
@@ -685,6 +720,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         PatchInfo[I].NormalX=0.; PatchInfo[I].NormalY=0.; PatchInfo[I].NormalZ=1.;
                         PatchInfo[I].KerbFraction=(P.Supported&&P.SurfaceKind==2) ? 1. : 0.;
                         PatchInfo[I].GrassFraction=(P.Supported&&P.SurfaceKind==3) ? 1. : 0.;
+                        PatchInfo[I].GravelFraction=(P.Supported&&P.SurfaceKind==4) ? 1. : 0.;
                         PatchInfo[I].OffTrackFraction=(P.Supported&&P.Beyond>0.) ? 1. : 0.;
                         PatchInfo[I].SurfaceKind=SurfaceKind[I];
                         PatchInfo[I].SweptHit=Patch.bOverlapHit ? 1. : 0.;
@@ -700,7 +736,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         FActiveSample Active[TourContactGeometry::MaxFootprintSamples];
                         int32 ActiveN=0;
                         double SumW=0.,RawSum=0.,HeightSum=0.,AlongSum=0.,LateralSum=0.;
-                        double TotalW=0.,KerbW=0.,GrassW=0.,OffW=0.,MinHS=1.e9,MaxHS=-1.e9;
+                        double TotalW=0.,KerbW=0.,GrassW=0.,GravelW=0.,OffW=0.,MinHS=1.e9,MaxHS=-1.e9;
                         FVector NormalSum=FVector::ZeroVector;
                         double ValidMinH=1.e9,ValidMaxH=-1.e9;
                         for (int32 K=0; K<Patch.Count; ++K)
@@ -730,7 +766,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             SumW+=W; RawSum+=W*Raw; HeightSum+=W*A.Height;
                             AlongSum+=W*S.AlongM; LateralSum+=W*S.LateralM;
                             NormalSum+=S.Normal*W;
-                            if (A.Kind==2) KerbW+=W; else if (A.Kind==3) GrassW+=W;
+                            if (A.Kind==2) KerbW+=W; else if (A.Kind==3) GrassW+=W; else if (A.Kind==4) GravelW+=W;
                             if (A.Beyond>0.) OffW+=W;
                             MinHS=FMath::Min(MinHS,A.Height); MaxHS=FMath::Max(MaxHS,A.Height);
                         }
@@ -831,6 +867,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             PatchInfo[I].NormalX=Navg.X; PatchInfo[I].NormalY=Navg.Y; PatchInfo[I].NormalZ=Navg.Z;
                             PatchInfo[I].KerbFraction=KerbW/SumW;
                             PatchInfo[I].GrassFraction=GrassW/SumW;
+                            PatchInfo[I].GravelFraction=GravelW/SumW;
                             PatchInfo[I].OffTrackFraction=OffW/SumW;
                             PatchInfo[I].SurfaceKind=BestKind;
                             PatchInfo[I].SweptHit=Patch.bOverlapHit ? 1. : 0.;
@@ -867,9 +904,46 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 PatchInfo[I].NormalX=0.; PatchInfo[I].NormalY=0.; PatchInfo[I].NormalZ=1.;
                 PatchInfo[I].KerbFraction=(P.Supported&&SurfaceKind[I]==2) ? 1. : 0.;
                 PatchInfo[I].GrassFraction=(P.Supported&&SurfaceKind[I]==3) ? 1. : 0.;
+                PatchInfo[I].GravelFraction=(P.Supported&&SurfaceKind[I]==4) ? 1. : 0.;
                 PatchInfo[I].OffTrackFraction=(P.Supported&&P.Beyond>0.) ? 1. : 0.;
                 PatchInfo[I].SurfaceKind=SurfaceKind[I];
                 PatchInfo[I].SweptHit=0.;
+            }
+            // Option B: FIA gravel trap soft-bed vertical wheel sinkage (15-45 mm).
+            // Smooth first-order transition eliminates vertical step spikes on gravel
+            // entry/exit while keeping dry asphalt & kerbs strictly 0.0 (zero ops).
+            if (Vehicle && !Vehicle->bPhysicsCompat && Vehicle->bSurfaceActive &&
+                (PatchInfo[I].GravelFraction>1.e-6 || Vehicle->GravelSinkageM[I]>1.e-9))
+            {
+                const double TargetSinkM = P.Supported
+                    ? ComputeGravelTargetSinkageM(PatchInfo[I].GravelFraction, StaticAll[I], State.V.Size2D())
+                    : 0.0;
+                const double SinkAlpha = 1.0 - FMath::Exp(-H / GravelSinkageTauS);
+                Vehicle->GravelSinkageM[I] += (TargetSinkM - Vehicle->GravelSinkageM[I]) * SinkAlpha;
+                if (Vehicle->GravelSinkageM[I] < 1.e-9 && TargetSinkM <= 0.0)
+                {
+                    Vehicle->GravelSinkageM[I] = 0.0;
+                }
+                const double SinkM = Vehicle->GravelSinkageM[I];
+                PatchInfo[I].SinkageM = SinkM;
+                if (P.Supported && SinkM > 0.0)
+                {
+                    RoadZAll[I] -= SinkM;
+                    if (!Vehicle->bUnsprungDynamics)
+                    {
+                        const double SinkTravel = FMath::Clamp(TravelAll[I] - SinkM,
+                            -TourVehicle::TravelLimit, TourVehicle::TravelLimit);
+                        P.Travel = SinkTravel;
+                        TravelAll[I] = SinkTravel;
+                        const auto Corner = bUseGt3Susp
+                            ? TourVehicle::CornerLoadSpec(SuspSpec, StaticAll[I], SinkTravel, VcompAll[I], I < 2)
+                            : TourVehicle::CornerLoad(StaticAll[I], SinkTravel, VcompAll[I], MassRatio);
+                        SpringAll[I] = Corner.Spring;
+                        DamperAll[I] = Corner.Damper;
+                        BumpAll[I] = Corner.BumpStop;
+                        LoadAll[I] = Corner.Load;
+                    }
+                }
             }
             // Preserve macro track-mesh elevation/slope velocity separately from
             // millimeter ISO-8608 micro-roughness so the Ohlins/SU7 hub damper
@@ -965,11 +1039,18 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     ? (StaticAll[I]+HubDamper)
                     : (FMath::Max(0.,StaticAll[I]+WheelK*PreTravel)+HubDamper);
                 const double SuspTanK=Samples[I].Supported ? 0. : WheelK;
+                const double GravelBedBlend = FMath::Clamp(PatchInfo[I].GravelFraction, 0., 1.);
+                const double EffTireK = GravelBedBlend > 1.e-6
+                    ? FMath::Lerp(TireRateNPerM, TireRateNPerM * GravelBedStiffnessScale, GravelBedBlend)
+                    : TireRateNPerM;
+                const double EffTireC = GravelBedBlend > 1.e-6
+                    ? FMath::Lerp(TireDampNsPerM, TireDampNsPerM * GravelBedDampingScale, GravelBedBlend)
+                    : TireDampNsPerM;
                 Vehicle->UnsprungTireLoadN[I]=TourSuspension::StepUnsprungCoupled(
                     Vehicle->UnsprungZ[I],Vehicle->UnsprungVz[I],
                     Samples[I].Supported,RoadZAll[I],RoadVzAll[I],RefBodyZ,RefBodyVz,
                     StaticAll[I],PreSuspForce,SuspTanK,HubTanC,
-                    MassKg,TireRateNPerM,TireDampNsPerM,
+                    MassKg,EffTireK,EffTireC,
                     TourVehicle::TravelLimit,StopRateMultiplier,HubOverTravelMarginM,H);
                 const double NewTravel=FMath::Clamp(Vehicle->UnsprungZ[I]-BodyZAll[I]-BodyVzAll[I]*(.5*H),
                     -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
@@ -1077,6 +1158,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 (Vehicle&&Vehicle->BrakeControllerConfig.bWetMode)?1.:0.);
             Result.Tires[I].KerbFraction=PatchInfo[I].KerbFraction;
             Result.Tires[I].GrassFraction=PatchInfo[I].GrassFraction;
+            Result.Tires[I].GravelFraction=PatchInfo[I].GravelFraction;
             Result.Tires[I].OffTrackFraction=PatchInfo[I].OffTrackFraction;
         }
         if (Vehicle)
@@ -1334,8 +1416,24 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Axle.MeanSlipAngleRad=.5*(Result.Tires[0].SlipAngleRad+Result.Tires[1].SlipAngleRad);
             TourSteering::FEpsParams EpsParams;
             const auto Ffb=TourSteering::FeedbackFromFrontAxle(Axle,SteerGeo,State.V.Size2D(),EpsParams);
-            Power.SteeringWheelTorqueNm=Ffb.SteeringWheelTorqueNm;
-            Power.FfbNormalized=Ffb.FfbNormalized;
+            double RimTorqueNm=Ffb.SteeringWheelTorqueNm;
+            // Option B: lateral gravel berm plowing resistance on turned front wheels
+            // (zero on dry asphalt/kerbs; resists turning sharply in deep pea gravel).
+            const double FrontGravel=0.5*(PatchInfo[0].GravelFraction+PatchInfo[1].GravelFraction);
+            if (FrontGravel>1.e-6)
+            {
+                const double VGravel=State.V.Size2D();
+                const double SpeedGate=FMath::SmoothStep(GravelSteerPlowSpeedFloorMps,GravelSteerPlowSpeedFullMps,VGravel);
+                const double FrontLoadN=Result.Tires[0].LoadN+Result.Tires[1].LoadN;
+                const double SteerSin=FMath::Sin(FMath::Clamp(Vehicle->AssistSteerRad,-0.75,0.75));
+                const double BermMomentNm=FrontGravel*SpeedGate*FrontLoadN*GravelSteerPlowArmM*SteerSin;
+                const double BermRimNm=FMath::Clamp(BermMomentNm/TourSteering::DefaultSteeringRatio,
+                    -GravelSteerPlowMaxRimNm,GravelSteerPlowMaxRimNm);
+                RimTorqueNm=FMath::Clamp(RimTorqueNm+BermRimNm,
+                    -EpsParams.ServoTorqueLimitNm,EpsParams.ServoTorqueLimitNm);
+            }
+            Power.SteeringWheelTorqueNm=RimTorqueNm;
+            Power.FfbNormalized=FMath::Clamp(RimTorqueNm/FMath::Max(1.e-6,EpsParams.FfbPeakTorqueNm),-1.,1.);
             if (FMath::Abs(Vehicle->AssistSteerRateRadS)>1.e-4)
             {
                 const double AvgFrontOmega=.5*(Power.Wheel[0].WheelOmegaRad+Power.Wheel[1].WheelOmegaRad);

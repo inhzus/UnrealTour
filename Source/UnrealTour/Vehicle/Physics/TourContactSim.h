@@ -1,6 +1,7 @@
 #pragma once
 #include "TourContact.h"
 #include "../../Input/TourFfbChannel.h"
+#include "../../Track/TourGroundSurfaceGrid.h"
 
 namespace TourCircuit { struct FTourCircuitSurvey; }
 namespace TourDrive { struct FRoute; }
@@ -22,6 +23,15 @@ namespace TourContactSim
     inline constexpr double FfbAbsPulseMaxNm = 0.90;         // N*m, peak ABS hydraulic wheel pulse amplitude
     inline constexpr double FfbAbsBaseHz = 8.0;              // Hz, Bosch M5 base solenoid pulse frequency
     inline constexpr double FfbAbsSpanHz = 8.0;              // Hz, Bosch M5 solenoid frequency span (8..16 Hz)
+    // [Real/Tuned] FIA pea-gravel trap FFB stone chatter (23 + 39 Hz broadband) & asymmetric plowing tug.
+    inline constexpr double FfbGravelChatterMaxNm = 1.65;    // N*m, peak broadband gravel stone chatter rim torque
+    inline constexpr double FfbGravelPrimaryHz = 23.0;       // Hz, primary raked gravel ridge / stone impact carrier
+    inline constexpr double FfbGravelSecondaryHz = 39.0;     // Hz, incommensurate loose pebble chatter harmonic
+    inline constexpr double FfbGravelSecondaryWeight = 0.45; // dimensionless, secondary harmonic blend weight
+    inline constexpr double FfbGravelSpeedOnsetMps = 2.0;    // m/s (7.2 km/h), gravel chatter speed gate onset
+    inline constexpr double FfbGravelSpeedFullMps = 22.0;    // m/s (79.2 km/h), gravel chatter full amplitude speed
+    inline constexpr double FfbGravelAsymTugMaxNm = 1.15;    // N*m, asymmetric L/R gravel plowing pull into rim torque
+    inline constexpr double FfbSurfaceImpulseMaxNm = 3.50;   // N*m, combined kerb + gravel surface kickback clamp
 
     // [Source/Rationale] Wave B-2 Flat-Asphalt Fast Path thresholds (cm, matching CenterBeyond units):
     // Wheel footprints strictly > 0.50 m inside the painted track edge (CenterBeyond < -50 cm)
@@ -31,10 +41,18 @@ namespace TourContactSim
     inline constexpr double FlatAsphaltMaxCornerBeyondCm = -25.0; // cm (strict corner clearance inside white line)
     inline constexpr double FlatAsphaltTriFilterBeyondCm = -17.0; // cm (excludes white lines [-16..0], kerbs, verges)
 
-    // Physical kerb/grass surface classification decoupled from camera sin(pi*Across/103) rumble taper:
-    // 0 = dry asphalt, 2 = kerb, 3 = grass (TourTire::ESurface indices).
+    // Physical track surface classification decoupled from camera sin(pi*Across/103) rumble taper:
+    // 0 = dry asphalt, 2 = kerb, 3 = grass, 4 = gravel, 5 = paved runoff (TourTire::ESurface indices).
     int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
     int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey, double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
+    int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
+        const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
+        double WorldXCm, double WorldYCm,
+        double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
+
+    // Deterministic 960 Hz FFB gravel stone chatter + L/R asymmetric plowing tug (N*m).
+    // Returns exact 0.0 when both front gravel fractions are 0 (zero dry-asphalt/kerb change).
+    double ComputeFfbGravelChatterNm(double LeftGravelFrac, double RightGravelFrac, double SpeedMps, double TimeS);
 
     // Runtime diagnostics for the single world-scoped batched Chaos FTourContactSimManager.
     struct FBatchStats
@@ -56,7 +74,8 @@ namespace TourContactSim
     TSharedPtr<const ::FTourTiles> CreateTilesFromFieldForTest(
         const TourContactGeometry::FTriangleField& Field,
         const TourDrive::FRoute& Route,
-        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey);
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey,
+        TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid = nullptr);
     void QueryTilesFootprintForTest(
         const ::FTourTiles& Tiles,
         const FVector& CenterM,

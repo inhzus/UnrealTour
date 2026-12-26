@@ -31,6 +31,10 @@ namespace TourRoadRoughness
         // grass verge and unpaved runoff (analytical RMS = 7.101 mm across 0.30-20.0 m).
         inline constexpr double ClassCPsdM3 = 256.0e-6; // m^3
 
+        // [Real] ISO 8608:2016 Table A.1 Class D geometric mean G_d(n_0) for poor road /
+        // raked FIA Grade 1 pea-gravel deceleration beds (analytical RMS = 14.202 mm across 0.30-20.0 m).
+        inline constexpr double ClassDPsdM3 = 1024.0e-6; // m^3
+
         // [Real] Minimum resolved micro-roughness wavelength (m): 2x above the 0.150 m
         // Nyquist wavelength at 260 km/h (72.22 m/s) on 960 Hz substeps and matched to
         // the 27 cm tire contact patch enveloping cutoff.
@@ -71,7 +75,8 @@ namespace TourRoadRoughness
         Flat = 0,   // Exact zero perturbation (disabled, -TourStraight, kerbs, flat tests)
         ClassA = 1, // ISO 8608 Class A: smooth FIA circuit asphalt (G_d(n_0) = 16e-6 m^3)
         ClassB = 2, // ISO 8608 Class B: paved runoff / apron (G_d(n_0) = 64e-6 m^3)
-        ClassC = 3  // ISO 8608 Class C: grass verge / unpaved runoff (G_d(n_0) = 256e-6 m^3)
+        ClassC = 3, // ISO 8608 Class C: grass verge / unpaved runoff (G_d(n_0) = 256e-6 m^3)
+        ClassD = 4  // ISO 8608 Class D: raked FIA Grade 1 gravel trap (G_d(n_0) = 1024e-6 m^3)
     };
 
     struct FRoughnessEnvironment
@@ -128,8 +133,8 @@ namespace TourRoadRoughness
         double MinWavelengthM = Constants::MinWavelengthM,
         double MaxWavelengthM = Constants::MaxWavelengthM);
 
-    // Maps TourTire::ESurface index (0=asphalt, 1=wet/apron, 2=kerb, 3=grass) to ISO-8608 class.
-    // Physical 3D kerbs return Flat so roughness never double-counts sawtooth kerb geometry.
+    // Maps TourTire::ESurface index (0=asphalt, 1=wet/apron, 2=kerb, 3=grass, 4=gravel, 5=paved runoff)
+    // to ISO-8608 class. Physical 3D kerbs return Flat so roughness never double-counts sawtooth kerb geometry.
     ESurfaceClass SurfaceClassFromTrackKind(int32 SurfaceKind, bool bOffTrack = false);
 
     // Disable gate: returns false under -TourStraight, -TourStraightTest, flat benchmarks,

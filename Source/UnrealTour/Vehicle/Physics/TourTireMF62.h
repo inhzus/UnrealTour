@@ -193,6 +193,16 @@ namespace TourTireMF62
         // (exact 1.0 on dry optimal asphalt; scales slip & camber stiffness with min(1, lambda_mu)^exp on grass/wet/kerb
         // so loose surfaces do not exhibit dry-slick belt stiffness or phantom unscaled camber thrust).
         inline constexpr double LowMuSurfaceStiffExponent = 1.0; // dimensionless
+        // [Real/Estimated] Option B FIA Grade 1 loose pea-gravel MF6.2 curve-shaping modifiers:
+        // rolling stones widen peak lateral slip angle from ~6.9 deg (dry slick) to 17.3-18.3 deg
+        // (16-20 deg FIA gravel band) and longitudinal peak slip from ~10% to ~25% with a broad plateau.
+        // Strictly inactive (0 ops) when LooseSurfaceBlend == 0 (bit-identical on dry asphalt & kerbs).
+        inline constexpr double LooseSurfaceCyTarget = 1.28;        // dimensionless, broad loose-stone lateral shape factor C_y
+        inline constexpr double LooseSurfaceEyTarget = -0.35;       // dimensionless, progressive loose-stone lateral curvature E_y
+        inline constexpr double LooseSurfaceLatStiffScale = 0.50;   // dimensionless, rolling-stone lateral cornering stiffness multiplier
+        inline constexpr double LooseSurfaceCxTarget = 1.25;        // dimensionless, broad loose-stone longitudinal shape factor C_x
+        inline constexpr double LooseSurfaceExTarget = -0.35;       // dimensionless, progressive loose-stone longitudinal curvature E_x
+        inline constexpr double LooseSurfaceLongStiffScale = 0.55;  // dimensionless, loose-stone longitudinal slip stiffness multiplier
         // [Tuned] Symmetric clamp on longitudinal slip ratio kappa for numerical safety.
         inline constexpr double MaxSlipRatio = 2.5; // dimensionless
         // [Tuned] Lower bound on |cos(alpha)| in bounded tangent slip sin(alpha)/max(floor, |cos(alpha)|).
@@ -389,6 +399,7 @@ namespace TourTireMF62
         double ForwardSpeedMps = 0.0;                             // m/s, wheel center longitudinal speed
         double PressureKPa = Constants::Gt3NominalPressureKPa;    // kPa, live hot cavity pressure
         double SurfaceMuScale = 1.0;                              // dimensionless surface/thermal/wear multiplier
+        double LooseSurfaceBlend = 0.0;                           // dimensionless [0..1]: 0=asphalt/kerb, 1=100% gravel
     };
 
     struct FMF62Output
@@ -479,11 +490,12 @@ namespace TourTireMF62
     // force F_x0(kappa) matches TargetFxN (clamped to [-D_x, +D_x]), plus optional peak D_x.
     double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
         double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
-        double* OutPeakForceXN = nullptr);
+        double* OutPeakForceXN = nullptr, double LooseSurfaceBlend = 0.0);
 
     // Numerically locates exact pure-lateral peak slip angle (rad) and peak lateral mu at (LoadN, CamberRad).
     double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
-        const FMF62Params& P, double* OutPeakMuY = nullptr);
+        const FMF62Params& P, double* OutPeakMuY = nullptr,
+        double SurfaceMuScale = 1.0, double LooseSurfaceBlend = 0.0);
 
     // Advances the 3-zone tread + fast flash-surface + carcass + brake-radiant rim/gas thermal state.
     void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,

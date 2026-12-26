@@ -75,6 +75,8 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     double SlipMeas[4] = {};
     double HeightRangeM[4] = {};
     double KerbFrac[4] = {};
+    double GravelFrac[4] = {};
+    double GrassFrac[4] = {};
     double AbsDuty[4] = {};
     for (int32 I = 0; I < 4; ++I)
     {
@@ -83,6 +85,8 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         SlipMeas[I] = FiniteOr(In.WheelSlipMeasured[I], 0.0);
         HeightRangeM[I] = NonNeg(In.WheelHeightRangeM[I]);
         KerbFrac[I] = UnitClamp(In.WheelKerbFraction[I]);
+        GravelFrac[I] = UnitClamp(In.WheelGravelFraction[I]);
+        GrassFrac[I] = UnitClamp(In.WheelGrassFraction[I]);
         AbsDuty[I] = UnitClamp(In.WheelAbsDuty[I]);
     }
 
@@ -131,6 +135,11 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         + FMath::Max(0.0, FiniteOr(Cfg.AbsSpanHz, Defaults::AbsSpanHz))
         * FMath::Clamp(MeanAbsDuty, Defaults::AbsDutyMin, 1.0);
     State.AbsPhaseRad = WrapPhase(State.AbsPhaseRad + UE_DOUBLE_TWO_PI * AbsFreqHz * SafeDt);
+
+    const double GravelHeavyHz = FMath::Max(1.0, FiniteOr(Cfg.GravelHeavyFreqHz, Defaults::GravelHeavyFreqHz));
+    const double GravelLightHz = FMath::Max(1.0, FiniteOr(Cfg.GravelLightFreqHz, Defaults::GravelLightFreqHz));
+    State.GravelHeavyPhaseRad = WrapPhase(State.GravelHeavyPhaseRad + UE_DOUBLE_TWO_PI * GravelHeavyHz * SafeDt);
+    State.GravelLightPhaseRad = WrapPhase(State.GravelLightPhaseRad + UE_DOUBLE_TWO_PI * GravelLightHz * SafeDt);
 
     // -------------------------------------------------------------------------
     // 1. Heavy Low-Frequency Layer (LeftLarge, RightLarge)
@@ -210,11 +219,36 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     }
     const double HitHeavy = State.HitEnvelope;
 
+    // 1d. Option B: FIA pea-gravel & grass verge spatially split L/R rumble.
+    // Strictly zero when all GravelFrac & GrassFrac == 0 (bit-identical on dry asphalt/kerbs).
+    const double SideGravel[2] = { FMath::Max(GravelFrac[0], GravelFrac[2]), FMath::Max(GravelFrac[1], GravelFrac[3]) };
+    const double SideGrass[2] = { FMath::Max(GrassFrac[0], GrassFrac[2]), FMath::Max(GrassFrac[1], GrassFrac[3]) };
+    const double GravelSpeedGate = Smooth01(Cfg.GravelSpeedOnsetMps, Cfg.GravelSpeedFullMps, SpeedMps);
+    const double GravelHeavyCarrier = Defaults::GravelHeavyBase
+        + Defaults::GravelHeavyMod * FMath::Sin(State.GravelHeavyPhaseRad);
+    const double GravelLightCarrier = Defaults::GravelLightBase
+        + Defaults::GravelLightMod * FMath::Sin(State.GravelLightPhaseRad);
+    double SurfaceHeavy[2] = {0.0, 0.0};
+    double SurfaceLight[2] = {0.0, 0.0};
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        if (SideGravel[Side] > 1e-6 || SideGrass[Side] > 1e-6)
+        {
+            const double GravH = UnitClamp(Cfg.GravelHeavyMaxAmp) * SideGravel[Side] * GravelSpeedGate * GravelHeavyCarrier;
+            const double GrassH = UnitClamp(Cfg.GrassHeavyMaxAmp) * SideGrass[Side] * GravelSpeedGate * GravelHeavyCarrier;
+            SurfaceHeavy[Side] = UnitClamp(FMath::Max(GravH, GrassH));
+
+            const double GravL = UnitClamp(Cfg.GravelLightMaxAmp) * SideGravel[Side] * GravelSpeedGate * GravelLightCarrier;
+            const double GrassL = UnitClamp(Cfg.GrassLightMaxAmp) * SideGrass[Side] * GravelSpeedGate * GravelLightCarrier;
+            SurfaceLight[Side] = UnitClamp(FMath::Max(GravL, GrassL));
+        }
+    }
+
     const double RawLL = UnitClamp(
-        FMath::Max(FMath::Max(KerbSide[0], TcRumble), FMath::Max(FloorHeavy, HitHeavy))
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], SurfaceHeavy[0]), TcRumble), FMath::Max(FloorHeavy, HitHeavy))
         + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[0], TcRumble));
     const double RawRL = UnitClamp(
-        FMath::Max(FMath::Max(KerbSide[1], TcRumble), FMath::Max(FloorHeavy, HitHeavy))
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], SurfaceHeavy[1]), TcRumble), FMath::Max(FloorHeavy, HitHeavy))
         + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[1], TcRumble));
 
     // -------------------------------------------------------------------------
@@ -300,8 +334,8 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         AeroBuzz = UnitClamp(Cfg.AeroBuzzMaxAmp) * AeroNorm * AeroNorm;
     }
 
-    const double RawLS = UnitClamp(FMath::Max(FMath::Max(SlipLeftSmall, AbsPulse), AeroBuzz));
-    const double RawRS = UnitClamp(FMath::Max(FMath::Max(SlipRightSmall, AbsPulse), AeroBuzz));
+    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, SurfaceLight[0]), AbsPulse), AeroBuzz));
+    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, SurfaceLight[1]), AbsPulse), AeroBuzz));
 
     // -------------------------------------------------------------------------
     // 3. Asymmetric Attack/Release Smoothing & Master Gain

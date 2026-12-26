@@ -95,6 +95,20 @@ namespace TourHaptics
         inline constexpr double AeroBuzzSpanMps = 40.0;           // [Tuned] m/s, full aero buzz span (144 -> 288 km/h)
         inline constexpr double AeroBuzzMaxAmp = 0.07;            // [Tuned] dimensionless, subtle floor that never masks ABS/slip
 
+        // Option B: FIA Pea-Gravel Trap & Grass Verge Surface Rumble (L/R spatially split).
+        inline constexpr double GravelSpeedOnsetMps = 2.0;        // [Tuned] m/s (7.2 km/h), low-speed gravel rumble onset
+        inline constexpr double GravelSpeedFullMps = 22.0;        // [Tuned] m/s (79.2 km/h), full gravel rumble amplitude speed
+        inline constexpr double GravelHeavyFreqHz = 21.0;         // [Real/Estimated] Hz, deep raked gravel bed churning carrier (Left/RightLarge)
+        inline constexpr double GravelHeavyBase = 0.72;           // [Tuned] dimensionless, heavy gravel DC floor
+        inline constexpr double GravelHeavyMod = 0.28;            // [Tuned] dimensionless, heavy gravel rhythmic modulation depth
+        inline constexpr double GravelHeavyMaxAmp = 0.62;         // [Tuned] dimensionless, heavy gravel rumble cap (reserves headroom for barrier hits)
+        inline constexpr double GravelLightFreqHz = 37.0;         // [Real/Estimated] Hz, loose stone pebble chatter carrier (Left/RightSmall)
+        inline constexpr double GravelLightBase = 0.65;           // [Tuned] dimensionless, light gravel DC floor
+        inline constexpr double GravelLightMod = 0.35;            // [Tuned] dimensionless, light gravel modulation depth
+        inline constexpr double GravelLightMaxAmp = 0.48;         // [Tuned] dimensionless, light gravel stone chatter cap
+        inline constexpr double GrassHeavyMaxAmp = 0.22;          // [Tuned] dimensionless, subtle grass verge low-freq texture
+        inline constexpr double GrassLightMaxAmp = 0.14;          // [Tuned] dimensionless, subtle grass verge high-freq texture
+
         // Asymmetric Envelope Shaping.
         inline constexpr double AttackTauS = 0.015;               // [Tuned] s (15 ms), fast attack for crisp kerb & ABS edges
         inline constexpr double ReleaseTauS = 0.065;              // [Tuned] s (65 ms), smooth release to prevent 60 Hz motor stutter
@@ -148,6 +162,15 @@ namespace TourHaptics
         double AeroBuzzStartMps = Defaults::AeroBuzzStartMps;             // m/s
         double AeroBuzzSpanMps = Defaults::AeroBuzzSpanMps;               // m/s
         double AeroBuzzMaxAmp = Defaults::AeroBuzzMaxAmp;                 // dimensionless
+        // Gravel & grass surface rumble.
+        double GravelSpeedOnsetMps = Defaults::GravelSpeedOnsetMps;       // m/s
+        double GravelSpeedFullMps = Defaults::GravelSpeedFullMps;         // m/s
+        double GravelHeavyFreqHz = Defaults::GravelHeavyFreqHz;           // Hz
+        double GravelHeavyMaxAmp = Defaults::GravelHeavyMaxAmp;           // dimensionless
+        double GravelLightFreqHz = Defaults::GravelLightFreqHz;           // Hz
+        double GravelLightMaxAmp = Defaults::GravelLightMaxAmp;           // dimensionless
+        double GrassHeavyMaxAmp = Defaults::GrassHeavyMaxAmp;             // dimensionless
+        double GrassLightMaxAmp = Defaults::GrassLightMaxAmp;             // dimensionless
         // Envelope shaping.
         double AttackTauS = Defaults::AttackTauS;                         // s
         double ReleaseTauS = Defaults::ReleaseTauS;                       // s
@@ -174,6 +197,8 @@ namespace TourHaptics
         bool bTcActive = false;
         double ImpactDeltaVMps = 0.0;                                     // one-shot collision DeltaV
         bool bSuppressOutput = false;                                     // headless / menu / paused / AI / unfocused
+        double WheelGravelFraction[4] = {};                               // FContactPatchInfo::GravelFraction (0..1)
+        double WheelGrassFraction[4] = {};                                // FContactPatchInfo::GrassFraction (0..1)
     };
 
     struct FHapticsOutput
@@ -194,6 +219,8 @@ namespace TourHaptics
         double ClockS = 0.0;
         double KerbPhaseRad = 0.0;
         double AbsPhaseRad = 0.0;
+        double GravelHeavyPhaseRad = 0.0;
+        double GravelLightPhaseRad = 0.0;
         double PrevLoadN[4] = {};
         int32 PrevAbsCycles[4] = {};
         double HitEnvelope = 0.0;

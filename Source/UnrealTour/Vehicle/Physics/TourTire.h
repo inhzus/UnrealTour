@@ -27,9 +27,18 @@ enum class ESurface : uint8
     WetAsphalt = 1,
     Kerb = 2,
     Grass = 3,
-    Gravel = 4
+    Gravel = 4,
+    PavedRunoff = 5
 };
-inline constexpr int32 SurfaceCount = 5;
+inline constexpr int32 SurfaceCount = 6;
+
+// [Real/Estimated] Clean non-rubbered FIA paved asphalt runoff apron friction fraction
+// relative to rubbered-in racing tarmac (0.95 -> ~95% dry grip, zero grass/debris penalty).
+inline constexpr double PavedRunoffMuFraction = 0.95;    // dimensionless
+// [Real] Paved runoff apron rolling resistance coefficient (slightly rougher ISO Class B).
+inline constexpr double PavedRunoffRolling = 0.014;      // dimensionless
+// [Estimated] Paved runoff lateral relaxation scale (matches asphalt carcass compliance).
+inline constexpr double PavedRunoffRelaxScale = 1.02;    // dimensionless
 
 // LateralPriority reproduces the production ABS/TCS stability contract: the
 // lateral force follows the slip-angle curve and longitudinal demand is capped
@@ -56,12 +65,12 @@ struct FParams
     double SlideGrip = .82;       // post-peak sliding plateau fraction
     double SlideWidth = .8;       // width of the smooth fall-off
 
-    // --- Surface table: Dry, Wet, Kerb, Grass, Gravel ---
-    // Ordering: dry > kerb > wet > gravel > grass. Grass keeps the production
+    // --- Surface table: Dry, Wet, Kerb, Grass, Gravel, PavedRunoff ---
+    // Ordering: dry > paved_runoff > kerb > wet > gravel > grass. Grass keeps the production
     // 0.50 mu and DryAsphalt keeps 1.22.
-    double SurfaceMu[SurfaceCount] = {1.22, .92, 1.08, .50, .60};
-    double SurfaceRolling[SurfaceCount] = {.013, .016, .015, .045, .060};
-    double SurfaceRelaxScale[SurfaceCount] = {1.0, 1.15, .85, 1.35, 1.5};
+    double SurfaceMu[SurfaceCount] = {1.22, .92, 1.08, .50, .60, 1.22 * PavedRunoffMuFraction};
+    double SurfaceRolling[SurfaceCount] = {.013, .016, .015, .045, .060, PavedRunoffRolling};
+    double SurfaceRelaxScale[SurfaceCount] = {1.0, 1.15, .85, 1.35, 1.5, PavedRunoffRelaxScale};
 
     // --- Low-speed and numerical guards ---
     double RelaxLongM = .08;      // m, longitudinal relaxation length

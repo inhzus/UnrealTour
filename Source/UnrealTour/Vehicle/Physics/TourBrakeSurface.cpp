@@ -109,16 +109,16 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
     FEnvironmentOutput Out;
     const double V = FMath::Abs(FiniteOr(SpeedMps, 0.));
     const double Wet = FMath::Clamp(FiniteOr(Env.Wetness, 0.), 0., 1.);
-    const double Debris = FMath::Clamp(FiniteOr(Env.Debris, 0.), 0., 1.);
+    const double ScalarDebris = FMath::Clamp(FiniteOr(Env.Debris, 0.), 0., 1.);
     const double Grad = FMath::DegreesToRadians(FMath::Clamp(FiniteOr(Env.GradientDeg, 0.), -45., 45.));
     const double Cross = FMath::DegreesToRadians(FMath::Clamp(FiniteOr(Env.CrossSlopeDeg, 0.), -45., 45.));
     Out.NormalLoadScale = FMath::Clamp(FMath::Cos(Grad) * FMath::Cos(Cross), .3, 1.2);
     Out.GradeAccelMps2 = 9.81 * FMath::Sin(Grad);
     Out.LateralGradeAccelMps2 = 9.81 * FMath::Sin(Cross);
     Out.WaterFilm = Wet;
-    Out.DebrisCoolingScale = FMath::Clamp(1. - .50 * Debris, .35, 1.);
-    Out.DebrisGripScale = FMath::Clamp(1. - .14 * Debris, .7, 1.);
-    Out.bDebrisWarning = Debris > .25;
+    double WorstDebris = 0.;
+    double MinDebrisGrip = 1.;
+    double MinDebrisCooling = 1.;
     bool bAnyHydro = false;
     bool bAnyFlat = false;
     for (int32 I = 0; I < 4; ++I)
@@ -130,13 +130,24 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
         bAnyHydro = bAnyHydro || bHydro;
         Out.SurfaceMu[I] = SurfMu;
         Out.Rolling[I] = Spec.Rolling * (1. + .15 * Wet);
+        const double D = (FMath::IsFinite(Env.WheelDebris[I]) && Env.WheelDebris[I] >= 0.)
+            ? FMath::Clamp(Env.WheelDebris[I], 0., 1.)
+            : ScalarDebris;
+        Out.WheelDebris[I] = D;
+        Out.WheelDebrisGripScale[I] = FMath::Clamp(
+            1. - Constants::DebrisMaxGripLoss * D, Constants::DebrisMinGripScale, 1.);
+        Out.WheelDebrisCoolingScale[I] = FMath::Clamp(
+            1. - Constants::DebrisMaxCoolingLoss * D, Constants::DebrisMinCoolingScale, 1.);
+        WorstDebris = FMath::Max(WorstDebris, D);
+        MinDebrisGrip = FMath::Min(MinDebrisGrip, Out.WheelDebrisGripScale[I]);
+        MinDebrisCooling = FMath::Min(MinDebrisCooling, Out.WheelDebrisCoolingScale[I]);
         const double Flat = FMath::Clamp(FiniteOr(Env.Flatspot[I], 0.), 0., 1.);
         Out.FlatspotGripScale[I] = FMath::Clamp(1. - .30 * Flat, .60, 1.);
         bAnyFlat = bAnyFlat || Flat > .3;
-        // Per-wheel mu: surface * wetness * debris * flatspot * cross-slope load.
+        // Per-wheel mu: surface * wetness * per-wheel debris * flatspot * cross-slope load.
         const double Load = LoadN ? FMath::Max(0., FiniteOr(LoadN[I], 0.)) : 0.;
         const double CrossScale = FMath::Clamp(1. + (I % 2 == 0 ? -1. : 1.) * FMath::Sin(Cross) * .12, .7, 1.3);
-        Out.MuScale[I] = FMath::Clamp(SurfMu * Out.DebrisGripScale * Out.FlatspotGripScale[I] * CrossScale, .05, 1.6);
+        Out.MuScale[I] = FMath::Clamp(SurfMu * Out.WheelDebrisGripScale[I] * Out.FlatspotGripScale[I] * CrossScale, .05, 1.6);
         Out.bKerb[I] = Surface == EBrakeSurface::Kerb || FMath::Clamp(FiniteOr(Env.Kerb[I], 0.), 0., 1.) > .25;
         if (Out.bKerb[I] && Load > 0.)
         {
@@ -146,6 +157,9 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
             Out.KerbRumbleForceN[I] = Amp * FMath::Sin(UE_DOUBLE_PI * 2. * (.6 * V) * 0.013) * .25;
         }
     }
+    Out.DebrisCoolingScale = MinDebrisCooling;
+    Out.DebrisGripScale = MinDebrisGrip;
+    Out.bDebrisWarning = WorstDebris > Constants::DebrisWarningThreshold;
     Out.bHydroplaning = bAnyHydro;
     Out.bFlatspotWarning = bAnyFlat;
     return Out;
@@ -156,24 +170,37 @@ FEnvironmentOutput Step(FState& State, const FStepInput& In)
     if (!State.bInitialized) ResetState(State);
     const double Dt = FMath::IsFinite(In.Dt) && In.Dt > 0. ? In.Dt : 0.;
     const double V = FMath::Max(0., FiniteOr(In.SpeedMps, 0.));
-    // Update debris pickup on loose surfaces and recovery on asphalt.
-    double DebrisGain = 0., DebrisRecovery = 0.;
+    // Option B: Per-wheel dirty-tire contamination pickup on loose surfaces (Gravel/Grass)
+    // and distance + slip-scrubbed clearing on clean asphalt / paved runoff / kerb.
+    // Zero clock-time clearing while stationary; 0% debris from clean paved runoff.
+    double MaxWheelDebris = 0.;
     for (int32 I = 0; I < 4; ++I)
     {
         const EBrakeSurface S = static_cast<EBrakeSurface>(FMath::Clamp(In.Surface[I], 0, SurfaceCount - 1));
-        DebrisGain = FMath::Max(DebrisGain, Lookup(S).DebrisGainPerS * FMath::Clamp(V / 20., 0., 1.5));
-        DebrisRecovery = FMath::Max(DebrisRecovery, Lookup(S).RecoveryPerS);
-    }
-    if (Dt > 0.)
-    {
-        if (DebrisGain > 0.) State.Debris = FMath::Clamp(State.Debris + DebrisGain * Dt, 0., 1.);
-        else State.Debris = FMath::Clamp(State.Debris - FMath::Max(DebrisRecovery, .015) * Dt, 0., 1.);
-
-        for (int32 I = 0; I < 4; ++I)
+        const FSurfaceBrakeSpec& Spec = Lookup(S);
+        const double WheelV = (FMath::IsFinite(In.WheelSpeedMps[I]) && In.WheelSpeedMps[I] >= 0.)
+            ? FMath::Abs(In.WheelSpeedMps[I])
+            : V;
+        const double Slip = FMath::Abs(FiniteOr(In.SlipRatio[I], 0.));
+        const double Alpha = FMath::Abs(FiniteOr(In.SlipAngleRad[I], 0.));
+        if (Dt > 0.)
         {
-            const EBrakeSurface S = static_cast<EBrakeSurface>(FMath::Clamp(In.Surface[I], 0, SurfaceCount - 1));
-            const FSurfaceBrakeSpec& Spec = Lookup(S);
-            const double Slip = FMath::Abs(FiniteOr(In.SlipRatio[I], 0.));
+            if (Spec.DebrisGainPerS > 0.)
+            {
+                const double Gain = Spec.DebrisGainPerS * FMath::Clamp(
+                    WheelV / Constants::DebrisPickupSpeedRefMps, 0., Constants::DebrisPickupMaxSpeedMult);
+                State.WheelDebris[I] = FMath::Clamp(State.WheelDebris[I] + Gain * Dt, 0., 1.);
+            }
+            else if (State.WheelDebris[I] > 0. && WheelV > 0.)
+            {
+                const double DistM = WheelV * Dt;
+                const double SlipMag = FMath::Clamp(
+                    Slip + Constants::DebrisLatSlipScrubWeight * Alpha, 0., Constants::DebrisMaxSlipScrubMag);
+                const double ScrubMult = 1. + Constants::DebrisSlipScrubGain * SlipMag;
+                const double Cleared = (DistM / Constants::DebrisScrubDistanceM) * ScrubMult;
+                State.WheelDebris[I] = FMath::Clamp(State.WheelDebris[I] - Cleared, 0., 1.);
+            }
+
             const bool bLocked = Slip > .35 && V > 3.;
             if (bLocked)
             {
@@ -187,7 +214,9 @@ FEnvironmentOutput Step(FState& State, const FStepInput& In)
                 State.Flatspot[I] = FMath::Clamp(State.Flatspot[I] - .004 * Dt, 0., 1.);
             }
         }
+        MaxWheelDebris = FMath::Max(MaxWheelDebris, State.WheelDebris[I]);
     }
+    State.Debris = MaxWheelDebris;
     FEnvironment Env;
     Env.Wetness = In.Wetness;
     Env.TrackTempC = In.SurfaceTempC;
@@ -196,15 +225,12 @@ FEnvironmentOutput Step(FState& State, const FStepInput& In)
     Env.Debris = State.Debris;
     for (int32 I = 0; I < 4; ++I)
     {
+        Env.WheelDebris[I] = State.WheelDebris[I];
         Env.Surface[I] = In.Surface[I];
         Env.Kerb[I] = In.Kerb[I];
         Env.Flatspot[I] = State.Flatspot[I];
     }
-    FEnvironmentOutput Out = Evaluate(Env, V, In.LoadN);
-    Out.DebrisCoolingScale = FMath::Clamp(1. - .50 * State.Debris, .35, 1.);
-    Out.DebrisGripScale = FMath::Clamp(1. - .14 * State.Debris, .7, 1.);
-    Out.bDebrisWarning = State.Debris > .25;
-    return Out;
+    return Evaluate(Env, V, In.LoadN);
 }
 
 double BrakingDistanceOnSurfaceM(double V0Mps, double V1Mps, double Mu, double Wetness,

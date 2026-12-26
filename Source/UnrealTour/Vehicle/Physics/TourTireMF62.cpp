@@ -42,7 +42,7 @@ struct FPureLongParams
 };
 
 inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
-    double Gamma, double LambdaMu, const FMF62Params& P)
+    double Gamma, double LambdaMu, double LooseBlend, const FMF62Params& P)
 {
     FPureLongParams L;
     const double PressMuX = FMath::Clamp(
@@ -59,8 +59,16 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
         * FMath::Exp(P.PKx3 * Dfz)
         * FMath::Clamp(1.0 + P.PPx1 * Dpi, Constants::MinStiffPressScale, Constants::MaxStiffPressScale)
         * LowMuStiffScale;
-    L.Bx = L.KxKappa / FMath::Max(L.Cx * L.Dx, 1.0e-3);
     L.Ex = FMath::Clamp(P.PEx1 + P.PEx2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
+    if (LooseBlend > 1.0e-12)
+    {
+        const double LB = FMath::Clamp(LooseBlend, 0.0, 1.0);
+        L.Cx = FMath::Max(Constants::MinShapeFactorC, FMath::Lerp(L.Cx, Constants::LooseSurfaceCxTarget, LB));
+        L.Ex = FMath::Clamp(FMath::Lerp(L.Ex, Constants::LooseSurfaceExTarget, LB),
+            Constants::MinCurvatureE, Constants::MaxCurvatureE);
+        L.KxKappa *= FMath::Lerp(1.0, Constants::LooseSurfaceLongStiffScale, LB);
+    }
+    L.Bx = L.KxKappa / FMath::Max(L.Cx * L.Dx, 1.0e-3);
     return L;
 }
 } // namespace
@@ -131,7 +139,7 @@ FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
 
 double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
-    double* OutPeakForceXN)
+    double* OutPeakForceXN, double LooseSurfaceBlend)
 {
     if (OutPeakForceXN != nullptr)
     {
@@ -149,13 +157,14 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     const double Dpi = FMath::Clamp((PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
     const double LambdaMu = FMath::Clamp(SurfaceMuScale, 0.0, Constants::MaxSurfaceMuScale);
     const double Gamma = FMath::Clamp(CamberRad, -Constants::MaxCamberRad, Constants::MaxCamberRad);
+    const double LooseBlend = FMath::Clamp(FiniteOr(LooseSurfaceBlend, 0.0), 0.0, 1.0);
 
     if (LambdaMu <= 0.0)
     {
         return 0.0;
     }
 
-    const FPureLongParams L = ComputePureLongParams(LoadN, Dfz, Dpi, Gamma, LambdaMu, P);
+    const FPureLongParams L = ComputePureLongParams(LoadN, Dfz, Dpi, Gamma, LambdaMu, LooseBlend, P);
     if (OutPeakForceXN != nullptr)
     {
         *OutPeakForceXN = L.Dx;
@@ -230,10 +239,12 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     const double CosAlpha = FMath::Cos(Alpha);
     const double TanAlphaSafe = SinAlphaY / FMath::Max(Constants::MinCosAlphaTanFloor, FMath::Abs(CosAlpha));
 
+    const double LooseBlend = FMath::Clamp(FiniteOr(In.LooseSurfaceBlend, 0.0), 0.0, 1.0);
+
     // =========================================================================
     // 1. Pure Longitudinal Force F_x0(kappa, F_z, gamma)
     // =========================================================================
-    const FPureLongParams LongP = ComputePureLongParams(Fz, Dfz, Dpi, Gamma, LambdaMu, P);
+    const FPureLongParams LongP = ComputePureLongParams(Fz, Dfz, Dpi, Gamma, LambdaMu, LooseBlend, P);
     const double MuX = LongP.MuX;
     const double Dx = LongP.Dx;
     const double KxKappa = LongP.KxKappa;
@@ -254,20 +265,28 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     const double BaseMuY = FMath::Max(Constants::MinBaseMuFraction * P.PDy1, P.PDy1 + P.PDy2 * Dfz);
     const double MuY = BaseMuY * PressMuY * CamberMuY * LambdaMu;
     const double Dy = Fz * MuY;
-    const double Cy = FMath::Max(Constants::MinShapeFactorC, P.PCy1);
+    double Cy = FMath::Max(Constants::MinShapeFactorC, P.PCy1);
 
     const double LowMuStiffScale = FMath::Pow(
         FMath::Clamp(LambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
     const double LoadNormSat = Fz / FMath::Max(1.0, (P.PKy2 + P.PKy5 * Gamma * Gamma) * Fz0);
-    const double KyAlpha = FMath::Max(
+    double KyAlpha = FMath::Max(
         Constants::MinCorneringStiffNPerRad,
         P.PKy1 * Fz0 * FMath::Sin(P.PKy4 * FMath::Atan(LoadNormSat))
             * FMath::Clamp(1.0 - P.PKy3 * FMath::Abs(Gamma), Constants::MinCamberStiffScale, 1.0)
             * FMath::Clamp(1.0 + P.PPy1 * Dpi, Constants::MinStiffPressScale, Constants::MaxStiffPressScale)
             * LowMuStiffScale);
+    double Ey = FMath::Clamp(P.PEy1 + P.PEy2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
+    if (LooseBlend > 1.0e-12)
+    {
+        Cy = FMath::Max(Constants::MinShapeFactorC, FMath::Lerp(Cy, Constants::LooseSurfaceCyTarget, LooseBlend));
+        Ey = FMath::Clamp(FMath::Lerp(Ey, Constants::LooseSurfaceEyTarget, LooseBlend),
+            Constants::MinCurvatureE, Constants::MaxCurvatureE);
+        KyAlpha = FMath::Max(Constants::MinCorneringStiffNPerRad,
+            KyAlpha * FMath::Lerp(1.0, Constants::LooseSurfaceLatStiffScale, LooseBlend));
+    }
 
     const double By = KyAlpha / FMath::Max(Cy * Dy, 1.0e-3);
-    const double Ey = FMath::Clamp(P.PEy1 + P.PEy2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
 
     // Camber thrust shift enters the MF6.2 slip argument so camber thrust stays
     // bounded cleanly within Dy even at zero slip angle and scales with surface friction.
@@ -378,7 +397,8 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
 }
 
 double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
-    const FMF62Params& P, double* OutPeakMuY)
+    const FMF62Params& P, double* OutPeakMuY,
+    double SurfaceMuScale, double LooseSurfaceBlend)
 {
     if (!FMath::IsFinite(LoadN) || LoadN <= 0.0)
     {
@@ -400,6 +420,8 @@ double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
         In.SlipAngleRad = -FMath::DegreesToRadians(AlphaDeg);
         In.CamberRad = CamberRad;
         In.ForwardSpeedMps = 40.0;
+        In.SurfaceMuScale = SurfaceMuScale;
+        In.LooseSurfaceBlend = LooseSurfaceBlend;
         const FMF62Output O = Evaluate(In, P);
         if (O.FyN > BestFy)
         {
@@ -418,6 +440,8 @@ double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
         In.SlipAngleRad = -FMath::DegreesToRadians(AlphaDeg);
         In.CamberRad = CamberRad;
         In.ForwardSpeedMps = 40.0;
+        In.SurfaceMuScale = SurfaceMuScale;
+        In.LooseSurfaceBlend = LooseSurfaceBlend;
         const FMF62Output O = Evaluate(In, P);
         if (O.FyN > BestFy)
         {

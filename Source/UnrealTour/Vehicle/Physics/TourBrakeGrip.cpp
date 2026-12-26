@@ -149,6 +149,7 @@ void ApplyCompound(const FCompoundSpec& Compound, TourTire::FParams& Params)
     Params.SurfaceMu[2] = FMath::Max(.1, FiniteOr(Compound.KerbMu, 1.08));
     Params.SurfaceMu[3] = FMath::Max(.05, FiniteOr(Compound.GrassMu, .50));
     Params.SurfaceMu[4] = FMath::Max(.05, FiniteOr(Compound.GravelMu, .60));
+    Params.SurfaceMu[5] = Params.SurfaceMu[0] * TourTire::PavedRunoffMuFraction;
     Params.LoadRefN = FMath::Max(500., FiniteOr(Compound.LoadRefN, 6000.));
     Params.LoadSlope = FMath::Max(0., FiniteOr(Compound.LoadSlope, .08));
     Params.LoadClampMin = FMath::Clamp(FiniteOr(Compound.LoadClampMin, .72), .2, 1.);

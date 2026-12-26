@@ -296,6 +296,13 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
                 WTel.GravelFraction[I] = FMath::Clamp(1.f - WTel.KerbFraction[I], 0.f, 1.f);
                 WTel.GrassFraction[I] = 0.f;
             }
+            else if (ResolvedSurf == 5)
+            {
+                // Paved asphalt runoff apron -> clean asphalt audio (never grass/gravel).
+                ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
+                WTel.GravelFraction[I] = 0.f;
+                WTel.GrassFraction[I] = 0.f;
+            }
             else if (ResolvedSurf == 0 || ResolvedSurf == 1)
             {
                 WTel.GravelFraction[I] = 0.f;

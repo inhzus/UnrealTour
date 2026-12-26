@@ -452,6 +452,13 @@ void ATourDriver::TickParticipantCar(float Dt)
             Racer->Car.AvailableDCWatts = Battery.AvailableW(Dt);
             Racer->SetPowerBudget(Battery.AvailableW(1.0));
         }
+        double CarGravelFrac = 0.;
+        if (ContactSim)
+        {
+            for (int32 I = 0; I < 4; ++I)
+                CarGravelFrac = FMath::Max(CarGravelFrac, ContactSim->PatchInfo[I].GravelFraction);
+        }
+        Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
             Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);

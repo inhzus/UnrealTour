@@ -56,6 +56,30 @@ double Downforce(double SpeedMps)
     return TourAero::DownforceAtSpeed(SpeedMps, Map);
 }
 
+double ComputeGravelPlowDragN(double GravelFrac, double LoadN, double WheelSpeedMps,
+    double SlipAngleRad, double WheelSlipRatio)
+{
+    const double G = FMath::Clamp(FMath::IsFinite(GravelFrac) ? GravelFrac : 0., 0., 1.);
+    if (G <= 1.e-6 || !FMath::IsFinite(LoadN) || LoadN <= 0. || !FMath::IsFinite(WheelSpeedMps))
+    {
+        return 0.;
+    }
+    const double Dir = FMath::Clamp(WheelSpeedMps / GravelPlowDirSmoothMps, -1., 1.);
+    if (FMath::Abs(Dir) <= 1.e-9)
+    {
+        return 0.;
+    }
+    const double AbsV = FMath::Abs(WheelSpeedMps);
+    const double SpeedBlend = FMath::SmoothStep(GravelPlowRampStartMps, GravelPlowRampFullMps, AbsV);
+    const double BaseCoeff = FMath::Lerp(GravelPlowLowSpeedCoeff, GravelPlowHighSpeedCoeff, SpeedBlend);
+    const double Alpha = FMath::IsFinite(SlipAngleRad) ? FMath::Clamp(SlipAngleRad, -UE_DOUBLE_HALF_PI, UE_DOUBLE_HALF_PI) : 0.;
+    const double SinA = FMath::Sin(Alpha);
+    const double YawScale = 1. + GravelPlowYawFactor * SinA * SinA;
+    const double PosSpin = FMath::IsFinite(WheelSlipRatio) ? FMath::Max(0., WheelSlipRatio) : 0.;
+    const double DigScale = 1. + GravelPlowSpinDigGain * FMath::SmoothStep(GravelPlowSpinDigOnset, GravelPlowSpinDigFull, PosSpin);
+    return G * Dir * BaseCoeff * YawScale * DigScale * LoadN;
+}
+
 double SlipShape(double R)
 {
     return TourTire::SlipShape(R,TourTire::FParams{});
@@ -266,6 +290,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=0; I<4; ++I)
         {
             SIn.LoadN[I]=C[I].LoadN;
+            SIn.WheelSpeedMps[I]=FMath::Abs(C[I].SpeedMps);
+            SIn.SlipAngleRad[I]=C[I].SlipAngleRad;
             // BUG-3: feed true measured braking wheel slip (<= 0 while braking) so
             // TourBrakeSurface::Step (|Slip| > 0.35) accumulates flat-spots on ABS-off
             // lockups without false-triggering on acceleration wheelspin or coasting.
@@ -284,11 +310,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             {
                 switch (C[I].SurfaceKind)
                 {
-                case 1: Mapped=1; TIdx=int32(TourTire::ESurface::WetAsphalt); break; // wet asphalt
-                case 2: Mapped=3; TIdx=int32(TourTire::ESurface::Kerb); break;       // kerb
-                case 3: Mapped=6; TIdx=int32(TourTire::ESurface::Grass); break;      // grass
-                case 4: Mapped=5; TIdx=int32(TourTire::ESurface::Gravel); break;     // gravel
-                default: Mapped=0; TIdx=int32(TourTire::ESurface::DryAsphalt); break; // dry
+                case 1: Mapped=1; TIdx=int32(TourTire::ESurface::WetAsphalt); break;   // wet asphalt
+                case 2: Mapped=3; TIdx=int32(TourTire::ESurface::Kerb); break;         // kerb
+                case 3: Mapped=6; TIdx=int32(TourTire::ESurface::Grass); break;        // grass
+                case 4: Mapped=5; TIdx=int32(TourTire::ESurface::Gravel); break;       // gravel
+                case 5: Mapped=0; TIdx=int32(TourTire::ESurface::PavedRunoff); break;  // paved runoff (0% debris!)
+                default: Mapped=0; TIdx=int32(TourTire::ESurface::DryAsphalt); break;  // dry asphalt
                 }
             }
             SIn.Surface[I]=Mapped;
@@ -318,11 +345,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         static constexpr double MixedSurfaceBlendMaxScale=1.15;
         const double FK=FMath::Clamp(C[I].KerbFraction,0.,1.);
         const double FG=FMath::Clamp(C[I].GrassFraction,0.,1.);
+        const double FGravExplicit=FMath::Clamp(C[I].GravelFraction,0.,1.);
         const double FOff=FMath::Clamp(C[I].OffTrackFraction,0.,1.);
         const double WetFrac=FMath::Clamp(C[I].Wetness,0.,1.);
-        if (FK+FG+FOff<=1.e-4 && WetFrac<=1.e-6) return 1.;
+        if (FK+FG+FGravExplicit+FOff<=1.e-4 && WetFrac<=1.e-6) return 1.;
         double Scale=1.;
-        if (FK+FG+FOff>1.e-4)
+        if (FK+FG+FGravExplicit+FOff>1.e-4)
         {
             // P1-1: honor active compound TP.SurfaceMu[] (PirelliDheGT3 / RaceSlickGT3 /
             // RoadPS4S / WetIntermediate), falling back to TourSurface::Lookup only if
@@ -336,13 +364,23 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 : TourSurface::Lookup(TourSurface::ESurface::Grass,0.).Mu;
             const double GravelMu=bUseCompoundMu ? TP.SurfaceMu[int32(TourTire::ESurface::Gravel)]
                 : TourSurface::Lookup(TourSurface::ESurface::Gravel,0.).Mu;
-            // Partition [0, 1] without double-counting kerb as gravel (OffTrackFraction
-            // includes KerbFraction whenever Beyond > 0).
-            const double FGravel=FMath::Clamp(FOff-FK-FG,0.,1.);
-            const double FDry=FMath::Clamp(1.-FK-FG-FGravel,0.,1.);
-            const double BlendMu=FDry*DryMu+FK*KerbMu+FG*GrassMu+FGravel*GravelMu;
+            const double PavedMu=bUseCompoundMu ? TP.SurfaceMu[int32(TourTire::ESurface::PavedRunoff)]
+                : (DryMu*TourTire::PavedRunoffMuFraction);
+            // Option B: use explicit GravelFraction (so clean PavedRunoff with Beyond > 0
+            // never falsely evaluates FOff - FK - FG as Gravel!), keeping legacy fallback
+            // only when SurfaceKind == 4 without explicit GravelFraction.
+            const double FGravel=(FGravExplicit>1.e-6)
+                ? FGravExplicit
+                : (C[I].SurfaceKind==int32(TourTire::ESurface::Gravel) ? FMath::Clamp(FOff-FK-FG,0.,1.) : 0.);
+            const double FPaved=(C[I].SurfaceKind==int32(TourTire::ESurface::PavedRunoff))
+                ? FMath::Clamp(FOff-FK-FG-FGravel,0.,1.)
+                : 0.;
+            const double FDry=FMath::Clamp(1.-FK-FG-FGravel-FPaved,0.,1.);
+            const double BlendMu=FDry*DryMu+FPaved*PavedMu+FK*KerbMu+FG*GrassMu+FGravel*GravelMu;
             const double DomMu=C[I].SurfaceKind==2 ? KerbMu :
-                (C[I].SurfaceKind==3 ? GrassMu : (C[I].SurfaceKind==4 ? GravelMu : DryMu));
+                (C[I].SurfaceKind==3 ? GrassMu :
+                (C[I].SurfaceKind==4 ? GravelMu :
+                (C[I].SurfaceKind==5 ? PavedMu : DryMu)));
             Scale=DomMu>1.e-6
                 ? FMath::Clamp(BlendMu/DomMu,MixedSurfaceBlendMinScale,MixedSurfaceBlendMaxScale)
                 : 1.;
@@ -507,6 +545,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     double MF62LatUtil[4]={0.,0.,0.,0.};
     double MF62GxAlpha[4]={1.,1.,1.,1.};
     double MF62SlipPowerW[4]={0.,0.,0.,0.};
+    double GravelWeight[4]={0.,0.,0.,0.};
+    double LooseBlend[4]={0.,0.,0.,0.};
+    double Su7PeakSlipAngleEff[4]={TP.PeakSlipAngle,TP.PeakSlipAngle,TP.PeakSlipAngle,TP.PeakSlipAngle};
     const bool bUseMF62=bGT3 && VS.bUseTireMF62 && !VS.bPhysicsCompat;
     TourTire::ESurface Surface[4];
     for (int32 I=0; I<4; ++I)
@@ -549,6 +590,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double Speed=FMath::Abs(C[I].SpeedMps);
         const int32 SurfIndex=FMath::Clamp(int32(Sur),0,TourTire::SurfaceCount-1);
         const double RelaxScale=TP.SurfaceRelaxScale[SurfIndex]>0. ? TP.SurfaceRelaxScale[SurfIndex] : 1.;
+        const double GWeight = C[I].GravelFraction > 1.e-6
+            ? FMath::Clamp(C[I].GravelFraction, 0., 1.)
+            : (Sur == TourTire::ESurface::Gravel ? 1.0 : 0.0);
+        const double GrsWeight = C[I].GrassFraction > 1.e-6
+            ? FMath::Clamp(C[I].GrassFraction, 0., 1.)
+            : (Sur == TourTire::ESurface::Grass ? 1.0 : 0.0);
+        GravelWeight[I] = GWeight;
+        LooseBlend[I] = (!VS.bPhysicsCompat && VS.bSurfaceActive)
+            ? FMath::Clamp(GWeight + GrassLooseSurfaceBlend * GrsWeight, 0., 1.)
+            : 0.;
+        Su7PeakSlipAngleEff[I] = LooseBlend[I] > 1.e-6
+            ? FMath::Lerp(TP.PeakSlipAngle, GravelSu7PeakSlipAngleRad, LooseBlend[I])
+            : TP.PeakSlipAngle;
         if (VS.bTransient)
         {
             if (!TS.bInitialized) TS.RelaxAlpha=RawAlpha;
@@ -586,6 +640,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             PureLatIn.ForwardSpeedMps=C[I].SpeedMps;
             PureLatIn.PressureKPa=VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : MFP.NominalPressureKPa;
             PureLatIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+            PureLatIn.LooseSurfaceBlend=LooseBlend[I];
             const TourTireMF62::FMF62Output PureLatOut=TourTireMF62::Evaluate(PureLatIn,MFP);
             W.GripN=FMath::Max(PureLatOut.PeakForceXN,PureLatOut.PeakForceYN);
             DriveGripN[I]=W.GripN;
@@ -616,7 +671,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 DriveGripN[I]=NewRaw>1.e-6 ? W.GripN*(OldRaw/NewRaw) : W.GripN;
             }
             else DriveGripN[I]=W.GripN;
-            Qy[I]=-AlphaEff[I]/TP.PeakSlipAngle;
+            Qy[I]=-AlphaEff[I]/Su7PeakSlipAngleEff[I];
             // Friction ellipse: lateral force follows the effective slip-shape
             // curve and default ABS/TCS caps longitudinal force to preserve
             // lateral grip in the calibrated compatibility mode.
@@ -652,7 +707,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             CB.LateralUtilization[I]=bUseMF62 ? MF62LatUtil[I] :
                 FMath::Clamp(TourTire::SlipShape(FMath::Abs(Qy[I]),TP),0.,1.);
             CB.SurfaceMuScale[I]=(bUseBrakeSurface?BrakeSurfMuScale[I]:1.)*MixedSurfaceMu(I);
-            CB.CoolingScale[I]=bUseBrakeSurface?SurfOut.DebrisCoolingScale:1.;
+            CB.CoolingScale[I]=bUseBrakeSurface?SurfOut.WheelDebrisCoolingScale[I]:1.;
             CB.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
             CB.AvailableRegenTorqueNm[I]=bGT3 ? 0. : TourBrakeDrivetrain::AvailableRegenForceN(I,
                 C[I].SpeedMps,Dt,Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec)*WheelRadius*
@@ -960,6 +1015,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.SlipAngleEffRad=AlphaEff[I];
             W.RelaxAlphaRad=TS.RelaxAlpha;
             W.RelaxKappa=TS.RelaxKappa;
+            W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(Su7PeakSlipAngleEff[I]);
             W.MuScale=ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
         }
         const double Tread=.5*(Out.Wheel[L].TreadMps+Out.Wheel[R].TreadMps);
@@ -1525,14 +1581,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // the friction ellipse are honored accurately without false wheelspin or trail-brake starvation.
                 const double Gx0=FMath::Max(TourTireMF62::Constants::MinCombinedWeight,MF62GxAlpha[I]);
                 const double KappaEst=TourTireMF62::SolveSlipRatioForForce(
-                    Request/Gx0,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP);
+                    Request/Gx0,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP,nullptr,LooseBlend[I]);
                 const double BxAlphaEst=MFP.RBx1*FMath::Cos(FMath::Atan(MFP.RBx2*KappaEst));
                 const double GxEst=FMath::Clamp(
                     FMath::Cos(MFP.RCx1*FMath::Atan(BxAlphaEst*(-AlphaEff[I]))),
                     TourTireMF62::Constants::MinCombinedWeight,
                     1.);
                 KappaTarget=TourTireMF62::SolveSlipRatioForForce(
-                    Request/GxEst,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP);
+                    Request/GxEst,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP,nullptr,LooseBlend[I]);
             }
             else
             {
@@ -1586,6 +1642,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 MFIn.ForwardSpeedMps=C[I].SpeedMps;
                 MFIn.PressureKPa=PressureKPa;
                 MFIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+                MFIn.LooseSurfaceBlend=LooseBlend[I];
                 const TourTireMF62::FMF62Output MFO=TourTireMF62::Evaluate(MFIn,MFP);
                 Fx=MFO.FxN;
                 Fy=MFO.FyN;
@@ -1687,6 +1744,33 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.RegenW=0.;
         Out.BrakeRegenEnergyJ=0.;
     }
+    // --- Option B: External additive yaw- & speed-sensitive gravel plowing drag ---
+    // Applied OUTSIDE tire adhesion circle (remains additive under full braking!),
+    // with exact 0.0 (zero ops) whenever GravelWeight[I] == 0 (dry asphalt/kerbs/paved runoff/grass).
+    Out.PlowDragN=0.;
+    Out.MaxTireDebris=0.;
+    for (int32 I=0; I<4; ++I)
+    {
+        FWheel& W=Out.Wheel[I];
+        const double WheelDeb=bUseBrakeSurface ? SurfOut.WheelDebris[I] : 0.;
+        W.TireDebris=WheelDeb;
+        Out.WheelDebris[I]=WheelDeb;
+        Out.MaxTireDebris=FMath::Max(Out.MaxTireDebris,WheelDeb);
+        if (!VS.bStartHold && !VS.bPhysicsCompat && VS.bSurfaceActive && GravelWeight[I]>1.e-6 && C[I].LoadN>0.)
+        {
+            const double MeasuredKappa=(VS.bWheelDynamics && VS.WheelDynInitialized[I])
+                ? VS.WheelSlipMeasured[I]
+                : W.SlipRatio;
+            W.PlowDragN=ComputeGravelPlowDragN(
+                GravelWeight[I],C[I].LoadN,C[I].SpeedMps,AlphaEff[I],MeasuredKappa);
+            W.Fx-=W.PlowDragN;
+            Out.PlowDragN+=W.PlowDragN;
+        }
+        else
+        {
+            W.PlowDragN=0.;
+        }
+    }
     // --- Step 4 / P1 / P2 continuous semi-implicit wheel rotational dynamics --
     // I_w * d(omega)/dt = T_drive_post_tc - T_brake_post_abs - F_x * R.
     // Integrates physical wheel inertia with <= 2 ms internal substeps so 30 Hz
@@ -1717,10 +1801,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double DriveTorque=RawReqTorque;
             const double BrakeEff=BrakeTorque;
             const double RollingTorque=W.RollingN*WheelRadius;
-            // Newton's 2nd law at the wheel hub: T_drive - T_brake - T_rolling - F_x * R.
-            // Including RollingTorque eliminates phantom straight-line wheelspin when
-            // drive force is below the tire's traction limit (Fx = DriveN - RollingN).
-            const double NetTorque=DriveTorque-BrakeEff-RollingTorque-Fx*WheelRadius;
+            // Newton's 2nd law at the wheel hub: T_drive - T_brake - T_rolling - F_x_tread * R.
+            // Granular PlowDragN acts on the sunk carcass/hub rather than spinning the tread,
+            // so recover F_x_tread = Fx + PlowDragN (exact identity Fx when PlowDragN == 0).
+            const double FxTread=Fx+(FMath::IsFinite(W.PlowDragN) ? W.PlowDragN : 0.);
+            const double NetTorque=DriveTorque-BrakeEff-RollingTorque-FxTread*WheelRadius;
             const double CapTorqueNm=Capacity[I]*WheelRadius;
             // Apply linearized contact-patch damping while applied torque stays within
             // the tire's longitudinal friction capacity (eliminates phantom wheelspin
@@ -1810,7 +1895,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     {
         double SumFx=0.;
         for (int32 I=0; I<4; ++I) SumFx+=Out.Wheel[I].Fx;
-        Out.AppliedDriveN=SumFx+Out.BrakeN+Out.RollingN;
+        Out.AppliedDriveN=SumFx+Out.BrakeN+Out.RollingN+Out.PlowDragN;
     }
     else Out.AppliedDriveN=Out.DriveN;
     // Thermal/wear/graining update, then expose final tire state telemetry.

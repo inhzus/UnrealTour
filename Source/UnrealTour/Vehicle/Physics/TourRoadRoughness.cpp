@@ -46,6 +46,7 @@ double ReferencePsdM3(ESurfaceClass SurfaceClass)
     case ESurfaceClass::ClassA: return Constants::ClassAPsdM3;
     case ESurfaceClass::ClassB: return Constants::ClassBPsdM3;
     case ESurfaceClass::ClassC: return Constants::ClassCPsdM3;
+    case ESurfaceClass::ClassD: return Constants::ClassDPsdM3;
     case ESurfaceClass::Flat:
     default:                    return 0.0;
     }
@@ -77,8 +78,12 @@ ESurfaceClass SurfaceClassFromTrackKind(int32 SurfaceKind, bool bOffTrack)
         return bOffTrack ? ESurfaceClass::ClassB : ESurfaceClass::ClassA;
     case 2: // Physical 3D FIA concrete kerb (already carries physical mesh relief)
         return ESurfaceClass::Flat;
-    case 3: // Grass / gravel verge
+    case 3: // Grass verge
         return ESurfaceClass::ClassC;
+    case 4: // Raked FIA Grade 1 pea-gravel trap (ISO Class D, ~14.2 mm RMS)
+        return ESurfaceClass::ClassD;
+    case 5: // Paved asphalt runoff apron (ISO Class B, ~3.55 mm RMS)
+        return ESurfaceClass::ClassB;
     default:
         return ESurfaceClass::Flat;
     }

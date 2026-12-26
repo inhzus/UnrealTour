@@ -135,6 +135,28 @@ namespace TourUltra
     inline constexpr double Porsche992DefaultTc2Level = 0.45;         // dimensionless, smoother 6-cylinder TC2 cut severity [Real/Tuned]
     inline constexpr double Porsche992TcIgnitionCutPeriodS = 0.018;   // s, 18 ms discrete flat-6 ignition-cut period [Real/Estimated]
 
+    // [Real/Estimated] Option B FIA Grade 1 pea-gravel external plowing / bulldozing drag constants
+    // (FIA Appendix O 200-300 mm washed river pea-gravel deceleration beds):
+    // Applied OUTSIDE tire adhesion circle (remains additive under full braking!), speed-ramped
+    // from playable straight-wheel escape (0.14 + Crr 0.060 = 0.20 g < GT3 dirty rear traction)
+    // to high-speed bow-wave plowing (0.34 -> ~0.56-0.63 g GT3 off-brake decel at 150 km/h,
+    // shedding ~21-24 km/h over 40 m), with yaw bulldozing (+85% sin^2(alpha)) & spin digging (+35%).
+    inline constexpr double GravelPlowLowSpeedCoeff = 0.14;           // dimensionless, low-speed straight-wheel escape plowing coeff
+    inline constexpr double GravelPlowHighSpeedCoeff = 0.34;          // dimensionless, high-speed granular bow-wave plowing coeff
+    inline constexpr double GravelPlowRampStartMps = 2.0;             // m/s (7.2 km/h), low-to-high speed plowing ramp onset
+    inline constexpr double GravelPlowRampFullMps = 18.0;             // m/s (64.8 km/h), full high-speed plowing ramp speed
+    inline constexpr double GravelPlowYawFactor = 0.85;               // dimensionless, lateral bulldozing multiplier on sin^2(alpha)
+    inline constexpr double GravelPlowSpinDigOnset = 0.25;            // dimensionless, wheelspin slip ratio excavation onset
+    inline constexpr double GravelPlowSpinDigFull = 0.80;             // dimensionless, wheelspin slip ratio excavation saturation
+    inline constexpr double GravelPlowSpinDigGain = 0.35;             // dimensionless, max extra drag from paddlewheel excavation
+    inline constexpr double GravelPlowDirSmoothMps = 0.60;            // m/s, zero-crossing sign ramp matching RollingN
+    inline constexpr double GrassLooseSurfaceBlend = 0.45;            // dimensionless, partial loose-surface MF6.2 blend on grass
+    inline constexpr double GravelSu7PeakSlipAngleRad = 0.31415926535897932; // rad (18.0 deg), SU7 loose-gravel peak slip angle
+
+    // Pure external granular plowing drag (N, signed in wheel rolling direction; 0 when GravelFrac == 0).
+    double ComputeGravelPlowDragN(double GravelFrac, double LoadN, double WheelSpeedMps,
+        double SlipAngleRad, double WheelSlipRatio);
+
     // Inline POD engine full-load torque curve (zero heap allocation inside 960 Hz Chaos callback).
     struct FRpmTorquePoint
     {
@@ -336,13 +358,13 @@ namespace TourUltra
         double CamberRad=0.;
         // Step 2/3 mixed-surface fractions (trailing; defaults preserve the
         // single-surface and compat paths).
-        double KerbFraction=0., GrassFraction=0., OffTrackFraction=0.;
+        double KerbFraction=0., GrassFraction=0., GravelFraction=0., OffTrackFraction=0.;
     };
 
     struct FWheel
     {
-        double GripN=0., LateralN=0., DriveN=0., BrakeN=0., RegenN=0., RollingN=0.;
-        double SlipRatio=0., TreadMps=0.;
+        double GripN=0., LateralN=0., DriveN=0., BrakeN=0., RegenN=0., RollingN=0., PlowDragN=0.;
+        double SlipRatio=0., TreadMps=0., TireDebris=0.;
         // Combined-slip telemetry: longitudinal force fraction, normalized
         // lateral slip demand and total friction utilization.
         double Qx=0., Qy=0., CombinedG=0.;
@@ -376,7 +398,8 @@ namespace TourUltra
     {
         FWheel Wheel[4]; // FL FR RL RR, signed tire forces. Regen is included in BrakeN.
         double Rpm[3]={}, TorqueNm[3]={}; // front differential, RL, RR
-        double DriveN=0., BrakeN=0., RegenN=0., RollingN=0., DragN=0., DownN=0.;
+        double DriveN=0., BrakeN=0., RegenN=0., RollingN=0., PlowDragN=0., DragN=0., DownN=0.;
+        double MaxTireDebris=0., WheelDebris[4]={0.,0.,0.,0.};
         // Active-mode transmitted longitudinal drive force satisfying
         // AppliedDriveN - BrakeN - RollingN == sum(Fx). Compat keeps DriveN.
         double AppliedDriveN=0.;
@@ -521,6 +544,7 @@ namespace TourUltra
         double UnsprungZ[4]={0.,0.,0.,0.};
         double UnsprungVz[4]={0.,0.,0.,0.};
         double UnsprungTireLoadN[4]={0.,0.,0.,0.};
+        double GravelSinkageM[4]={0.,0.,0.,0.};
         bool UnsprungInitialized[4]={false,false,false,false};
         // Step 13: Huracan GT3 EVO2 Pirelli P Zero DHE Pacejka MF6.2 core tire,
         // over-peak pneumatic trail reversal, and 3-zone + flash + brake-to-rim thermal state.
@@ -595,6 +619,7 @@ namespace TourUltra
             for (int32 I=0; I<4; ++I)
             {
                 UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
+                GravelSinkageM[I]=0.;
                 UnsprungInitialized[I]=false;
             }
             for (int32 I=0; I<4; ++I)
@@ -838,6 +863,7 @@ namespace TourUltra
             for (int32 I=0; I<4; ++I)
             {
                 UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
+                GravelSinkageM[I]=0.;
                 UnsprungInitialized[I]=false;
             }
             for (int32 I=0; I<4; ++I)

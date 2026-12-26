@@ -287,6 +287,8 @@ struct FRacingDriver
     // Smoothly blended and clamped inside safe track margins during Drive().
     void SetLateralOffset(double OffsetMeters, double BlendRateMps = 2.5);
     void SetRacecraftInput(const FRacecraftInput& Input);
+    // Option B: Live off-track gravel & dirty-tire contamination feedback (both 0.0 on clean asphalt).
+    void SetSurfaceFeedback(double GravelFraction, double MaxTireDebris);
     // Reset transient controller filters, offsets, launch distance, and confidence
     // before a standing-start launch (e.g. during 10 s grid hold or after ReturnToGrid).
     void ResetForStandingStart();
@@ -337,9 +339,20 @@ private:
     double PrevThrottle = 0.;
     double PrevBrake = 0.;
     double TotalDistanceM = 0.;
+    double ActiveGravelFraction = 0.;
+    double ActiveMaxTireDebris = 0.;
     bool bSteep3DCircuit = false;
     bool bHasDriven = false;
 };
+
+// [Estimated/Tuned] Option B minimal AI gravel-escape & dirty-tire cornering awareness constants.
+// Strictly inactive when ActiveGravelFraction <= AiSurfaceActiveThreshold and
+// ActiveMaxTireDebris <= AiSurfaceActiveThreshold (0.000 change on dry asphalt/kerbs).
+inline constexpr double AiSurfaceActiveThreshold = 0.02;       // dimensionless, activation deadband
+inline constexpr double AiGravelSteerCapRad = 0.22;            // rad (~12.6 deg), straight-wheel gravel escape steer limit
+inline constexpr double AiGravelThrottleCap = 0.55;            // dimensionless, progressive gravel escape throttle cap preventing spin-digging
+inline constexpr double AiGravelEscapeSpeedMps = 14.0;         // m/s (~50 km/h), smooth gravel-escape target speed floor
+inline constexpr double AiDirtyTireCornerSpeedMargin = 0.11;   // dimensionless, -11% corner speed at 100% dirty tires (~sqrt(1-0.22))
 
 // Deterministic personality-flavored stationary grid launch-revving pedal [0..1]
 // during the 10 s standing-start countdown (Phase 2B implemented by ai team).

@@ -123,6 +123,8 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
         In.WheelSlipMeasured[I] = Powertrain.Wheel[I].WheelSlipMeasured;
         In.WheelHeightRangeM[I] = ContactSim ? ContactSim->PatchInfo[I].HeightRangeM : 0.;
         In.WheelKerbFraction[I] = ContactSim ? ContactSim->PatchInfo[I].KerbFraction : 0.;
+        In.WheelGravelFraction[I] = ContactSim ? ContactSim->PatchInfo[I].GravelFraction : Patches[I].GravelFraction;
+        In.WheelGrassFraction[I] = ContactSim ? ContactSim->PatchInfo[I].GrassFraction : Patches[I].GrassFraction;
         In.WheelAbsDuty[I] = Powertrain.Wheel[I].BrakeAbsDuty;
         In.WheelAbsCycles[I] = Powertrain.Wheel[I].BrakeAbsCycles;
         In.WheelAbsValveState[I] = TireState.BrakeControllerState.Abs[I].ValveState;
@@ -686,6 +688,13 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Racer->SetPowerBudget(Battery.AvailableW(1.0));
         }
         const bool bShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
+        double CarGravelFrac = 0.;
+        if (ContactSim)
+        {
+            for (int32 I = 0; I < 4; ++I)
+                CarGravelFrac = FMath::Max(CarGravelFrac, ContactSim->PatchInfo[I].GravelFraction);
+        }
+        Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
             Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);

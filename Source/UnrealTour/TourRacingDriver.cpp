@@ -746,6 +746,12 @@ void FRacingDriver::SetRacecraftInput(const FRacecraftInput& Input)
     SetLateralOffset(Input.LateralOffsetM, Input.BlendRateMps);
 }
 
+void FRacingDriver::SetSurfaceFeedback(double GravelFraction, double MaxTireDebris)
+{
+    ActiveGravelFraction = FMath::Clamp(FMath::IsFinite(GravelFraction) ? GravelFraction : 0., 0., 1.);
+    ActiveMaxTireDebris = FMath::Clamp(FMath::IsFinite(MaxTireDebris) ? MaxTireDebris : 0., 0., 1.);
+}
+
 void FRacingDriver::ResetForStandingStart()
 {
     TargetLateralOffsetM = 0.;
@@ -754,6 +760,8 @@ void FRacingDriver::ResetForStandingStart()
     bTrackingCenterlineLat = false;
     LateralOffsetBlendRateMps = 2.5;
     ActiveRacecraft = {};
+    ActiveGravelFraction = 0.;
+    ActiveMaxTireDebris = 0.;
     FilteredSteerRad = 0.;
     FilteredCmdAccelMps2 = 0.;
     FilteredLatAccelMps2 = 0.;
@@ -1152,6 +1160,13 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         FrontUndersteerExcessRad = FMath::Abs(CommandAngleRad - ClampedFront);
         CommandAngleRad = FMath::Lerp(CommandAngleRad, ClampedFront, Profile.FrontWashoutLimitGain);
     }
+    // Option B: Minimal gravel-escape straight-wheel modulation (strictly 0 ops on asphalt/kerbs).
+    // Keeps front tires from cranking full lock and plowing/spinning sideways in deep pea gravel.
+    if (ActiveGravelFraction > AiSurfaceActiveThreshold)
+    {
+        const double GravelClampedSteer = FMath::Clamp(CommandAngleRad, -AiGravelSteerCapRad, AiGravelSteerCapRad);
+        CommandAngleRad = FMath::Lerp(CommandAngleRad, GravelClampedSteer, ActiveGravelFraction);
+    }
 
     if (!bHasDriven)
         FilteredSteerRad = CommandAngleRad;
@@ -1283,6 +1298,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     {
         const double GentleOffsetTrim = 1. - FMath::Clamp(0.024 * FMath::Abs(CurrentLateralOffsetM) * FMath::Clamp(LocalCurv * 38., 0., 1.), 0., 0.075);
         Goal *= GentleOffsetTrim;
+    }
+    // Option B: Dirty-tire corner-speed margin matching physical -22% grip loss (fades to 0% as tires scrub clean).
+    if (ActiveMaxTireDebris > AiSurfaceActiveThreshold && LocalCurv > 0.0020)
+    {
+        Goal *= (1.0 - AiDirtyTireCornerSpeedMargin * ActiveMaxTireDebris);
     }
 
     // Dirty-air + slipstream kinematic braking-point shift (AI 2.0 R2):
@@ -1490,7 +1510,19 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // Compensate powertrain BoP / shift-cut deficit cleanly when accelerating below planned target speed.
     if (!bBrakeInterlock && AccelPlan >= -0.05 && V < Goal - 0.6 && RawPedal > 0.35)
         RawPedal = FMath::Clamp(RawPedal + FMath::Clamp((Goal - V - 0.6) * 0.18, 0., 0.35), 0., 1.);
-    const double TargetThrottle = RawPedal * TractionMod * SlipThrottleScale * FrontPushLift * TrackEdgeThrottleScale;
+    double TargetThrottle = RawPedal * TractionMod * SlipThrottleScale * FrontPushLift * TrackEdgeThrottleScale;
+    // Option B: Smooth gravel-escape throttle modulation (strictly 0 ops on asphalt/kerbs).
+    // Caps excessive throttle to prevent RWD wheelspin digging while preserving steady straight escape.
+    if (ActiveGravelFraction > AiSurfaceActiveThreshold)
+    {
+        const double GravelCap = FMath::Lerp(1.0, AiGravelThrottleCap, ActiveGravelFraction);
+        TargetThrottle = FMath::Min(TargetThrottle, GravelCap);
+        if (!bBrakeInterlock && TargetBrake <= 0.01 && V < AiGravelEscapeSpeedMps)
+        {
+            const double SmoothEscapeFloor = FMath::Min(GravelCap, 0.35 * ActiveGravelFraction);
+            TargetThrottle = FMath::Max(TargetThrottle, SmoothEscapeFloor);
+        }
+    }
 
     // Asymmetric smooth pedal shaping (instant lift on braking, progressive ramp/release).
     if (!bHasDriven)

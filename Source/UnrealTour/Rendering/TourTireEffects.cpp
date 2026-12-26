@@ -1209,6 +1209,12 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 				Puff.PeakAlpha = FMath::Lerp(0.03f, 0.34f, DominantIntensity);
 			}
 
+			if (!bIsFocusCar)
+			{
+				Puff.PeakAlpha *= RivalPeakAlphaScale;
+				Puff.EndRadiusCm = FMath::Min(Puff.EndRadiusCm, RivalMaxRubberEndRadiusCm);
+				Puff.StartRadiusCm = FMath::Min(Puff.StartRadiusCm, Puff.EndRadiusCm * 0.5f);
+			}
 			LastSpawnedRubberPeakAlpha = Puff.PeakAlpha;
 			LastSpawnedRubberBaseRgb = Puff.BaseRgb;
 		}
@@ -1222,6 +1228,12 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 			Puff.BuoyancyCmS2 = -38.f; // Heavy gravel dust settles downward
 			Puff.BaseRgb = FLinearColor(0.56f, 0.49f, 0.38f, 1.f);
 			Puff.PeakAlpha = FMath::Lerp(0.22f, 0.40f, DominantIntensity);
+			if (!bIsFocusCar)
+			{
+				Puff.PeakAlpha *= RivalPeakAlphaScale;
+				Puff.EndRadiusCm = FMath::Min(Puff.EndRadiusCm, RivalMaxGravelEndRadiusCm);
+				Puff.StartRadiusCm = FMath::Min(Puff.StartRadiusCm, Puff.EndRadiusCm * 0.5f);
+			}
 		}
 		else if (Kind == EPuffKind::GrassMist)
 		{
@@ -1233,6 +1245,12 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 			Puff.BuoyancyCmS2 = 10.f;
 			Puff.BaseRgb = FLinearColor(0.32f, 0.35f, 0.24f, 1.f);
 			Puff.PeakAlpha = FMath::Lerp(0.10f, 0.18f, DominantIntensity);
+			if (!bIsFocusCar)
+			{
+				Puff.PeakAlpha *= RivalPeakAlphaScale;
+				Puff.EndRadiusCm = FMath::Min(Puff.EndRadiusCm, RivalMaxGravelEndRadiusCm);
+				Puff.StartRadiusCm = FMath::Min(Puff.StartRadiusCm, Puff.EndRadiusCm * 0.5f);
+			}
 		}
 		else // EPuffKind::WetSpray
 		{
@@ -1244,6 +1262,10 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 			Puff.BuoyancyCmS2 = 14.f;
 			Puff.BaseRgb = FLinearColor(0.50f, 0.54f, 0.60f, 1.f);
 			Puff.PeakAlpha = FMath::Lerp(0.12f, 0.22f, DominantIntensity);
+			if (!bIsFocusCar)
+			{
+				Puff.PeakAlpha *= RivalPeakAlphaScale;
+			}
 		}
 
 		++TotalPuffsSpawned;
@@ -1492,10 +1514,20 @@ float FTourSmokePlumePool::GetWheelVfxHeat(uint32 CarId, int32 Corner) const
 
 float FTourSmokePlumePool::GetMaxActiveRubberPeakAlpha() const
 {
+	return GetMaxActivePeakAlphaByKind(TourTireEffects::EPuffKind::RubberSmoke);
+}
+
+float FTourSmokePlumePool::GetMaxActiveRubberEndRadiusCm() const
+{
+	return GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffKind::RubberSmoke);
+}
+
+float FTourSmokePlumePool::GetMaxActivePeakAlphaByKind(TourTireEffects::EPuffKind Kind) const
+{
 	float MaxAlpha = 0.f;
 	for (const FPuff& P : Puffs)
 	{
-		if (P.bAlive && P.Kind == TourTireEffects::EPuffKind::RubberSmoke && P.PeakAlpha > MaxAlpha)
+		if (P.bAlive && P.Kind == Kind && P.PeakAlpha > MaxAlpha)
 		{
 			MaxAlpha = P.PeakAlpha;
 		}
@@ -1503,12 +1535,12 @@ float FTourSmokePlumePool::GetMaxActiveRubberPeakAlpha() const
 	return MaxAlpha;
 }
 
-float FTourSmokePlumePool::GetMaxActiveRubberEndRadiusCm() const
+float FTourSmokePlumePool::GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffKind Kind) const
 {
 	float MaxRadius = 0.f;
 	for (const FPuff& P : Puffs)
 	{
-		if (P.bAlive && P.Kind == TourTireEffects::EPuffKind::RubberSmoke && P.EndRadiusCm > MaxRadius)
+		if (P.bAlive && P.Kind == Kind && P.EndRadiusCm > MaxRadius)
 		{
 			MaxRadius = P.EndRadiusCm;
 		}

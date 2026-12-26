@@ -172,8 +172,8 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 		Sun->ContactShadowCastingIntensity = 1.0f;
 		Sun->ContactShadowNonCastingIntensity = 0.30f;
 		Sun->bEnableLightShaftBloom = true;
-		Sun->BloomScale = 0.024f;
-		Sun->BloomThreshold = 3.8f;
+		Sun->BloomScale = 0.012f;
+		Sun->BloomThreshold = 5.0f;
 		Sun->BloomTint = FColor(255, 246, 230, 255);
 		Sun->bEnableLightShaftOcclusion = true;
 		Sun->OcclusionMaskDarkness = 0.08f;
@@ -217,7 +217,7 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 		SkyLight->SetIntensity(1.50f);
 		SkyLight->SetLightColor(FLinearColor(1.035f, 1.005f, 0.955f));
 		SkyLight->bLowerHemisphereIsBlack = true;
-		SkyLight->SetLowerHemisphereColor(FLinearColor(0.22f, 0.205f, 0.185f));
+		SkyLight->SetLowerHemisphereColor(FLinearColor(0.16f, 0.15f, 0.135f));
 		SkyLight->bCloudAmbientOcclusion = true;
 		SkyLight->CloudAmbientOcclusionStrength = 0.26f;
 	}
@@ -270,7 +270,7 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = 0.32f;
+	PP.AutoExposureBias = 0.24f;
 	PP.bOverride_AutoExposureMinBrightness = true;
 	PP.AutoExposureMinBrightness = -0.50f;
 	PP.bOverride_AutoExposureMaxBrightness = true;
@@ -288,12 +288,12 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_HistogramLogMax = true;
 	PP.HistogramLogMax = 8.0f;
 
-	// Neutral GT7-inspired ACES filmic tone curve: relaxed toe preserves tire,
-	// carbon, and shadowed architecture detail without crushing red/dark channels.
+	// Neutral GT7-inspired ACES filmic tone curve: balanced toe restores micro-contrast
+	// on rival diffusers, grilles, and tires without crushing dark channels.
 	PP.bOverride_FilmSlope = true;
 	PP.FilmSlope = 0.89f;
 	PP.bOverride_FilmToe = true;
-	PP.FilmToe = 0.42f;
+	PP.FilmToe = 0.46f;
 	PP.bOverride_FilmShoulder = true;
 	PP.FilmShoulder = 0.30f;
 	PP.bOverride_FilmBlackClip = true;
@@ -324,11 +324,11 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_BloomMethod = true;
 	PP.BloomMethod = BM_SOG;
 	PP.bOverride_BloomIntensity = true;
-	PP.BloomIntensity = 0.36f;
+	PP.BloomIntensity = 0.22f;
 	PP.bOverride_BloomThreshold = true;
-	PP.BloomThreshold = 1.45f;
+	PP.BloomThreshold = 1.90f;
 	PP.bOverride_BloomSizeScale = true;
-	PP.BloomSizeScale = 2.8f;
+	PP.BloomSizeScale = 2.0f;
 
 	// Keep fine edges aligned across all colour channels.
 	PP.bOverride_VignetteIntensity = true;
@@ -577,7 +577,15 @@ UDecalComponent* FTourLookDev::AttachCarGroundingShadow(AActor* CarActor)
 	// Depth half-extent 18 cm covers full +/-12 cm suspension travel cleanly without reaching sill height;
 	// Y = 150 cm (300 cm total width), Z = 290 cm (580 cm total length) matches M_ContactAO UV scale.
 	Decal->DecalSize = FVector(18.0f, 150.0f, 290.0f);
-	Decal->SetDecalMaterial(ContactMat);
+	if (UMaterialInstanceDynamic* ContactMID = UMaterialInstanceDynamic::Create(ContactMat, Decal))
+	{
+		ContactMID->SetScalarParameterValue(TEXT("AOStrength"), 1.0f);
+		Decal->SetDecalMaterial(ContactMID);
+	}
+	else
+	{
+		Decal->SetDecalMaterial(ContactMat);
+	}
 	Decal->SortOrder = 1;
 	Decal->FadeScreenSize = 0.0005f;
 	Decal->RegisterComponent();

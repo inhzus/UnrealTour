@@ -44,6 +44,14 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestEqual(TEXT("SkyLight preserves 512px cubemap resolution"), SkyLight->CubemapResolution, 512);
 		TestTrue(TEXT("SkyLight preserves intensity 1.50"), FMath::IsNearlyEqual(SkyLight->Intensity, 1.50f, 1.e-3f));
 		TestTrue(TEXT("SkyLight preserves cloud AO"), SkyLight->bCloudAmbientOcclusion != 0);
+		TestTrue(TEXT("Item 237: Sun BloomScale tightened to 0.012"),
+			FMath::IsNearlyEqual(Sun->BloomScale, 0.012f, 1.e-4f));
+		TestTrue(TEXT("Item 237: Sun BloomThreshold raised to 5.0"),
+			FMath::IsNearlyEqual(Sun->BloomThreshold, 5.0f, 1.e-3f));
+		TestTrue(TEXT("Item 237: SkyLight LowerHemisphereColor darkened to (0.16, 0.15, 0.135)"),
+			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.R, 0.16f, 1.e-3f) &&
+			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.G, 0.15f, 1.e-3f) &&
+			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.B, 0.135f, 1.e-3f));
 
 		FPostProcessSettings PP;
 		FTourLookDev::ConfigureCameraPostProcess(PP);
@@ -52,9 +60,20 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(PP.LumenFinalGatherLightingUpdateSpeed, 2.0f, 1.e-3f));
 		TestTrue(TEXT("On-track front-layer translucency reflections remain enabled for player/close cars"),
 			PP.bOverride_LumenFrontLayerTranslucencyReflections && PP.LumenFrontLayerTranslucencyReflections);
+		TestTrue(TEXT("Item 237: On-track BloomIntensity == 0.22"),
+			PP.bOverride_BloomIntensity && FMath::IsNearlyEqual(PP.BloomIntensity, 0.22f, 1.e-3f));
+		TestTrue(TEXT("Item 237: On-track BloomThreshold == 1.90"),
+			PP.bOverride_BloomThreshold && FMath::IsNearlyEqual(PP.BloomThreshold, 1.90f, 1.e-3f));
+		TestTrue(TEXT("Item 237: On-track BloomSizeScale == 2.0"),
+			PP.bOverride_BloomSizeScale && FMath::IsNearlyEqual(PP.BloomSizeScale, 2.0f, 1.e-3f));
+		TestTrue(TEXT("Item 237: On-track FilmToe == 0.46"),
+			PP.bOverride_FilmToe && FMath::IsNearlyEqual(PP.FilmToe, 0.46f, 1.e-3f));
+		TestTrue(TEXT("Item 237: On-track AutoExposureBias == 0.24"),
+			PP.bOverride_AutoExposureBias && FMath::IsNearlyEqual(PP.AutoExposureBias, 0.24f, 1.e-3f));
 	}
 
-	// 2. Multi-car distant rival HWRT LOD & glazing gate hysteresis.
+	// 2. Multi-car distant rival HWRT LOD & glazing gate hysteresis (Item 237: 35/30 m and 65/58 m)
+	//    plus moving rival M_ContactAO speed/distance attenuation.
 	{
 		using ETier = ATourCarBody::ERivalDetailTier;
 
@@ -62,29 +81,29 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestEqual(TEXT("Showroom hero stays HeroClose at 100 m"),
 			ATourCarBody::ComputeDetailTier(10000.0, ETier::HeroClose, true), ETier::HeroClose);
 
-		// Player car & close side-by-side rivals (< 23 m) stay HeroClose.
+		// Player car & close drafting rivals (<= 35 m) stay HeroClose with zero proxy rebuilds mid-draft.
 		TestEqual(TEXT("Chase camera distance (6 m) stays HeroClose"),
 			ATourCarBody::ComputeDetailTier(600.0, ETier::HeroClose, false), ETier::HeroClose);
-		TestEqual(TEXT("Close rival (19 m) stays HeroClose"),
-			ATourCarBody::ComputeDetailTier(1900.0, ETier::HeroClose, false), ETier::HeroClose);
-		TestEqual(TEXT("Boundary rival (22 m) stays HeroClose"),
-			ATourCarBody::ComputeDetailTier(2200.0, ETier::HeroClose, false), ETier::HeroClose);
+		TestEqual(TEXT("Close rival (25 m) stays HeroClose"),
+			ATourCarBody::ComputeDetailTier(2500.0, ETier::HeroClose, false), ETier::HeroClose);
+		TestEqual(TEXT("Drafting boundary rival (34 m) stays HeroClose"),
+			ATourCarBody::ComputeDetailTier(3400.0, ETier::HeroClose, false), ETier::HeroClose);
 
-		// Crossing > 23 m enters DistantMid; hysteresis keeps DistantMid at 21 m until < 19.5 m.
-		TestEqual(TEXT("Rival at 24 m enters DistantMid"),
-			ATourCarBody::ComputeDetailTier(2400.0, ETier::HeroClose, false), ETier::DistantMid);
-		TestEqual(TEXT("Hysteresis holds DistantMid at 21 m"),
-			ATourCarBody::ComputeDetailTier(2100.0, ETier::DistantMid, false), ETier::DistantMid);
-		TestEqual(TEXT("Rival closing to 19 m returns to HeroClose"),
-			ATourCarBody::ComputeDetailTier(1900.0, ETier::DistantMid, false), ETier::HeroClose);
+		// Crossing > 35 m enters DistantMid; hysteresis holds DistantMid at 32 m until < 30 m.
+		TestEqual(TEXT("Rival at 36 m enters DistantMid"),
+			ATourCarBody::ComputeDetailTier(3600.0, ETier::HeroClose, false), ETier::DistantMid);
+		TestEqual(TEXT("Hysteresis holds DistantMid at 32 m"),
+			ATourCarBody::ComputeDetailTier(3200.0, ETier::DistantMid, false), ETier::DistantMid);
+		TestEqual(TEXT("Rival closing to 29 m returns to HeroClose"),
+			ATourCarBody::ComputeDetailTier(2900.0, ETier::DistantMid, false), ETier::HeroClose);
 
-		// Crossing > 48 m enters DistantFar; hysteresis holds DistantFar at 45 m until < 42 m.
-		TestEqual(TEXT("Rival at 50 m enters DistantFar"),
-			ATourCarBody::ComputeDetailTier(5000.0, ETier::DistantMid, false), ETier::DistantFar);
-		TestEqual(TEXT("Hysteresis holds DistantFar at 45 m"),
-			ATourCarBody::ComputeDetailTier(4500.0, ETier::DistantFar, false), ETier::DistantFar);
-		TestEqual(TEXT("Rival closing to 40 m drops to DistantMid"),
-			ATourCarBody::ComputeDetailTier(4000.0, ETier::DistantFar, false), ETier::DistantMid);
+		// Crossing > 65 m enters DistantFar; hysteresis holds DistantFar at 61 m until < 58 m.
+		TestEqual(TEXT("Rival at 66 m enters DistantFar"),
+			ATourCarBody::ComputeDetailTier(6600.0, ETier::DistantMid, false), ETier::DistantFar);
+		TestEqual(TEXT("Hysteresis holds DistantFar at 61 m"),
+			ATourCarBody::ComputeDetailTier(6100.0, ETier::DistantFar, false), ETier::DistantFar);
+		TestEqual(TEXT("Rival closing to 55 m drops to DistantMid"),
+			ATourCarBody::ComputeDetailTier(5500.0, ETier::DistantFar, false), ETier::DistantMid);
 		TestEqual(TEXT("Direct jump from DistantFar to 10 m returns to HeroClose"),
 			ATourCarBody::ComputeDetailTier(1000.0, ETier::DistantFar, false), ETier::HeroClose);
 
@@ -93,15 +112,27 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			ATourCarBody::ComputeDetailTier(-100.0, ETier::DistantFar, false), ETier::HeroClose);
 		TestEqual(TEXT("NaN distance defaults to HeroClose"),
 			ATourCarBody::ComputeDetailTier(std::numeric_limits<double>::quiet_NaN(), ETier::DistantFar, false), ETier::HeroClose);
+
+		// Moving rival M_ContactAO attenuation: full grounding for hero/close/stationary, attenuated for fast rivals > 15 m.
+		TestTrue(TEXT("Showroom hero ContactAO stays 1.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 50.0, true), 1.0f, 1.e-3f));
+		TestTrue(TEXT("Player/close car (6 m, 60 m/s) ContactAO stays 1.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(600.0, 60.0, false), 1.0f, 1.e-3f));
+		TestTrue(TEXT("Stationary distant rival (40 m, 0 m/s) ContactAO stays 1.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 0.0, false), 1.0f, 1.e-3f));
+		TestTrue(TEXT("Fast drafting rival (25 m, 28 m/s) ContactAO smoothly attenuated"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(2500.0, 28.0, false), 0.65f, 1.e-3f));
+		TestTrue(TEXT("Fast distant rival (40 m, 45 m/s) ContactAO attenuated to 0.30"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 45.0, false), 0.30f, 1.e-3f));
 	}
 
-	// 3. Config invariants: Wave C tuning & 1a632da rear-ghosting fix preservation.
+	// 3. Config invariants: Wave C tuning & Item 237 TSR/Lumen anti-ghosting calibration.
 	{
 		FConfigFile EngineIni;
 		EngineIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultEngine.ini"));
 		int32 CloudShadowRes = 0, CloudViewSamples = 0, CloudShadowViewSamples = 0;
-		int32 FastClamp = 0, MaxFrames = 0;
-		float ShortRangeClamp = 0.f, TsrWeightClamp = 0.f;
+		int32 FastClamp = 0, MaxFrames = 0, TsrSamples = 0, ReflMaxFrames = 0, RejectNormal = 0;
+		float ShortRangeClamp = 0.f, TsrWeightClamp = 0.f, TsrPixelSpeed = 0.f, TsrShadingSamples = 0.f, ReflClamp = 0.f;
 
 		TestTrue(TEXT("Cloud ShadowMap.Resolution configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.Resolution"), CloudShadowRes));
@@ -115,24 +146,52 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.Shadow.ViewRaySampleMaxCount"), CloudShadowViewSamples));
 		TestEqual(TEXT("Wave C: Cloud Shadow.ViewRaySampleMaxCount == 2"), CloudShadowViewSamples, 2);
 
-		// 1a632da rear-ghosting fix preservation
+		// Item 237 TSR anti-ghosting invariants
+		TestTrue(TEXT("Item 237: r.TSR.History.SampleCount present"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.TSR.History.SampleCount"), TsrSamples));
+		TestEqual(TEXT("Item 237: r.TSR.History.SampleCount == 16"), TsrSamples, 16);
+
+		TestTrue(TEXT("1a632da/237: r.TSR.Velocity.WeightClampingSampleCount present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.Velocity.WeightClampingSampleCount"), TsrWeightClamp));
+		TestTrue(TEXT("1a632da/237: r.TSR.Velocity.WeightClampingSampleCount == 2.0"),
+			FMath::IsNearlyEqual(TsrWeightClamp, 2.0f, 1.e-4f));
+
+		TestTrue(TEXT("Item 237: r.TSR.Velocity.WeightClampingPixelSpeed present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.Velocity.WeightClampingPixelSpeed"), TsrPixelSpeed));
+		TestTrue(TEXT("Item 237: r.TSR.Velocity.WeightClampingPixelSpeed == 0.35"),
+			FMath::IsNearlyEqual(TsrPixelSpeed, 0.35f, 1.e-4f));
+
+		TestTrue(TEXT("Item 237: r.TSR.ShadingRejection.SampleCount present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.ShadingRejection.SampleCount"), TsrShadingSamples));
+		TestTrue(TEXT("Item 237: r.TSR.ShadingRejection.SampleCount == 1.25"),
+			FMath::IsNearlyEqual(TsrShadingSamples, 1.25f, 1.e-4f));
+
+		// Item 237 Lumen temporal anti-ghosting invariants
+		TestTrue(TEXT("Item 237: Lumen Reflections MaxFramesAccumulated present"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.Reflections.Temporal.MaxFramesAccumulated"), ReflMaxFrames));
+		TestEqual(TEXT("Item 237: Lumen Reflections MaxFramesAccumulated == 4"), ReflMaxFrames, 4);
+
+		TestTrue(TEXT("Item 237: Lumen Reflections NeighborhoodClampScale present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.Reflections.Temporal.NeighborhoodClampScale"), ReflClamp));
+		TestTrue(TEXT("Item 237: Lumen Reflections NeighborhoodClampScale == 0.75"),
+			FMath::IsNearlyEqual(ReflClamp, 0.75f, 1.e-4f));
+
 		TestTrue(TEXT("1a632da: FastUpdateModeUseNeighborhoodClamp present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.FastUpdateModeUseNeighborhoodClamp"), FastClamp));
 		TestEqual(TEXT("1a632da: FastUpdateModeUseNeighborhoodClamp == 1"), FastClamp, 1);
 
-		TestTrue(TEXT("1a632da: MaxFramesAccumulated present"),
+		TestTrue(TEXT("Item 237: ScreenProbeGather MaxFramesAccumulated present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated"), MaxFrames));
-		TestEqual(TEXT("1a632da: MaxFramesAccumulated == 4"), MaxFrames, 4);
+		TestEqual(TEXT("Item 237: ScreenProbeGather MaxFramesAccumulated == 3"), MaxFrames, 3);
+
+		TestTrue(TEXT("Item 237: ScreenProbeGather RejectBasedOnNormal present"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.RejectBasedOnNormal"), RejectNormal));
+		TestEqual(TEXT("Item 237: ScreenProbeGather RejectBasedOnNormal == 1"), RejectNormal, 1);
 
 		TestTrue(TEXT("1a632da: ShortRangeAO.Temporal.NeighborhoodClampScale present"),
 			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO.Temporal.NeighborhoodClampScale"), ShortRangeClamp));
 		TestTrue(TEXT("1a632da: ShortRangeAO.Temporal.NeighborhoodClampScale == 0.25"),
 			FMath::IsNearlyEqual(ShortRangeClamp, 0.25f, 1.e-4f));
-
-		TestTrue(TEXT("1a632da: r.TSR.Velocity.WeightClampingSampleCount present"),
-			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.Velocity.WeightClampingSampleCount"), TsrWeightClamp));
-		TestTrue(TEXT("1a632da: r.TSR.Velocity.WeightClampingSampleCount == 2.0"),
-			FMath::IsNearlyEqual(TsrWeightClamp, 2.0f, 1.e-4f));
 
 		FConfigFile ScalabilityIni;
 		ScalabilityIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultScalability.ini"));
@@ -153,6 +212,14 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Cine VSM SMRT SamplesPerRayDirectional present"),
 			ScalabilityIni.GetInt(TEXT("ShadowQuality@Cine"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), CineSmrt));
 		TestEqual(TEXT("Cine VSM SMRT SamplesPerRayDirectional preserved == 4"), CineSmrt, 4);
+
+		for (const TCHAR* AASection : { TEXT("AntiAliasingQuality@1"), TEXT("AntiAliasingQuality@2"), TEXT("AntiAliasingQuality@3"), TEXT("AntiAliasingQuality@Cine") })
+		{
+			int32 Resurrection = -1;
+			TestTrue(FString::Printf(TEXT("Item 237: %s r.TSR.Resurrection present"), AASection),
+				ScalabilityIni.GetInt(AASection, TEXT("r.TSR.Resurrection"), Resurrection));
+			TestEqual(FString::Printf(TEXT("Item 237: %s r.TSR.Resurrection == 0"), AASection), Resurrection, 0);
+		}
 	}
 
 	return !HasAnyErrors();

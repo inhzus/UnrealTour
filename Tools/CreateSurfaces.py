@@ -163,19 +163,22 @@ ao_mask = custom(-520, 60, "Under-chassis and 4-tire contact AO SDF", """
 // Car-local coordinates in cm relative to decal center (X=+2, Y=0)
 float2 p = (UV - 0.5) * float2(580.0, 300.0);
 
-// 1) Tight underbody floorpan/diffuser/splitter occlusion core (keeps sunlit edges clean)
-float2 coreHalf = float2(194.0, 74.0);
-float coreRad = 28.0;
-float2 qc = abs(p) - (coreHalf - coreRad);
+// 1) Tight underbody floorpan/diffuser/splitter occlusion core (Item 237: pulled forward
+//    by 28 cm behind rear axle so moving decals never project dark trails past the diffuser)
+float2 pCore = p - float2(14.0, 0.0);
+float2 coreHalf = float2(180.0, 72.0);
+float coreRad = 26.0;
+float2 qc = abs(pCore) - (coreHalf - coreRad);
 float dCore = length(max(qc, 0.0)) + min(max(qc.x, qc.y), 0.0) - coreRad;
-float coreAO = (1.0 - smoothstep(-8.0, 20.0, dCore)) * 0.72;
+float coreAO = (1.0 - smoothstep(-8.0, 14.0, dCore)) * 0.72;
 
-// 2) Subtle hemispherical sky-occlusion skirt tucked close to sills and bumpers
-float2 skirtHalf = float2(204.0, 81.0);
-float skirtRad = 36.0;
-float2 qs = abs(p) - (skirtHalf - skirtRad);
+// 2) Subtle hemispherical sky-occlusion skirt tucked tightly under sills & rear bumper
+float2 pSkirt = p - float2(18.0, 0.0);
+float2 skirtHalf = float2(186.0, 78.0);
+float skirtRad = 32.0;
+float2 qs = abs(pSkirt) - (skirtHalf - skirtRad);
 float dSkirt = length(max(qs, 0.0)) + min(max(qs.x, qs.y), 0.0) - skirtRad;
-float skirtAO = (1.0 - smoothstep(-6.0, 32.0, dSkirt)) * 0.22;
+float skirtAO = (1.0 - smoothstep(-6.0, 20.0, dSkirt)) * 0.16;
 
 // 3) Four tight tire contact patch crevices (Front X=+138, Rear X=-132, Track Y=+/-82)
 float2 tFL = (p - float2( 138.0, -82.0)) / float2(30.0, 16.0);
@@ -185,7 +188,7 @@ float2 tRR = (p - float2(-132.0,  82.0)) / float2(32.0, 17.0);
 
 float dTire = min(min(length(tFL), length(tFR)), min(length(tRL), length(tRR)));
 float tireCore = (1.0 - smoothstep(0.24, 0.85, dTire)) * 0.82;
-float tireSkirt = (1.0 - smoothstep(0.50, 1.40, dTire)) * 0.24;
+float tireSkirt = (1.0 - smoothstep(0.50, 1.40, dTire)) * 0.20;
 
 // Combine occlusions physically via complementary transmission: 1 - prod(1 - ao_i)
 float trans = (1.0 - coreAO) * (1.0 - skirtAO) * (1.0 - tireCore) * (1.0 - tireSkirt);
@@ -193,7 +196,7 @@ float combined = 1.0 - trans;
 
 // Smooth fade to zero near decal box boundary to prevent any hard rectangular clipping
 float2 edge = smoothstep(0.0, 0.12, UV) * smoothstep(0.0, 0.12, 1.0 - UV);
-return saturate(combined * edge.x * edge.y * Strength) * 0.72;
+return saturate(combined * edge.x * edge.y * Strength) * 0.58;
 """, 1, UV=uv_ao, Strength=ao_strength)
 output(ao_mask, "OPACITY")
 save()

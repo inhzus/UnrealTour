@@ -192,6 +192,40 @@ bool FTourTireEffectsContinuityAndLodTest::RunTest(const FString&)
 		}
 		TestTrue(TEXT("Close rival (< 60 m) spawns rubber smoke puffs"),
 			Smoke.GetTotalPuffsSpawnedByKind(TourTireEffects::EPuffKind::RubberSmoke) > 0);
+		TestTrue(FString::Printf(TEXT("Item 237: Rival rubber smoke PeakAlpha attenuated <= %.3f (got %.3f)"),
+			TourTireEffects::Constants::MaxRubberPeakAlpha * TourTireEffects::Constants::RivalPeakAlphaScale,
+			Smoke.GetMaxActiveRubberPeakAlpha()),
+			Smoke.GetMaxActiveRubberPeakAlpha() <=
+				TourTireEffects::Constants::MaxRubberPeakAlpha * TourTireEffects::Constants::RivalPeakAlphaScale + 1e-3f);
+		TestTrue(FString::Printf(TEXT("Item 237: Rival rubber smoke EndRadiusCm capped <= %.1f cm (got %.1f cm)"),
+			TourTireEffects::Constants::RivalMaxRubberEndRadiusCm, Smoke.GetMaxActiveRubberEndRadiusCm()),
+			Smoke.GetMaxActiveRubberEndRadiusCm() > 0.f &&
+			Smoke.GetMaxActiveRubberEndRadiusCm() <= TourTireEffects::Constants::RivalMaxRubberEndRadiusCm + 1e-3f);
+
+		// Rival gravel dust also attenuates PeakAlpha by 0.65x and caps EndRadiusCm <= 120 cm.
+		FTourSmokePlumePool RivalGravel;
+		RivalGravel.Initialize();
+		for (int32 S = 0; S < 25; ++S)
+		{
+			const double X = double(S) * 70.0;
+			TourSlip::FWheelSlipVfxAudioState GravelWheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				const FVector P(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0);
+				GravelWheels[C] = MakeSurfaceWheel(P, TourSlip::ESurfaceKind::Gravel, 18.f);
+			}
+			RivalGravel.StepCar(22u, GravelWheels, false, 2500.f, 0.05f);
+			RivalGravel.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.05f, true);
+		}
+		TestTrue(TEXT("Item 237: Close rival spawns gravel dust"),
+			RivalGravel.GetTotalPuffsSpawnedByKind(TourTireEffects::EPuffKind::GravelDust) > 0);
+		TestTrue(FString::Printf(TEXT("Item 237: Rival gravel dust PeakAlpha attenuated <= 0.26 (got %.3f)"),
+			RivalGravel.GetMaxActivePeakAlphaByKind(TourTireEffects::EPuffKind::GravelDust)),
+			RivalGravel.GetMaxActivePeakAlphaByKind(TourTireEffects::EPuffKind::GravelDust) <= 0.40f * TourTireEffects::Constants::RivalPeakAlphaScale + 1e-3f);
+		TestTrue(FString::Printf(TEXT("Item 237: Rival gravel dust EndRadiusCm capped <= 120 cm (got %.1f cm)"),
+			RivalGravel.GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffKind::GravelDust)),
+			RivalGravel.GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffKind::GravelDust) > 0.f &&
+			RivalGravel.GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffKind::GravelDust) <= TourTireEffects::Constants::RivalMaxGravelEndRadiusCm + 1e-3f);
 	}
 
 	// 3. Gravel Option B parity: SurfaceKind == Gravel emits tan dust puffs; PavedRunoff emits 0 dust puffs.

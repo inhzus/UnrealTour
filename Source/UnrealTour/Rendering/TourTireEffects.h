@@ -34,9 +34,12 @@ namespace TourTireEffects
 		inline constexpr int32 FocusCarPuffBudget    = 160;
 		inline constexpr int32 RivalPerCarPuffBudget = 32;
 
-		// Rival distance LOD culling thresholds (cm).
-		inline constexpr float RivalMidLodDistCm     = 2500.f; // 25 m: coarser skid step
-		inline constexpr float RivalCullDistCm       = 6000.f; // 60 m: hard 0-puff & 0-skid cull
+		// Rival distance LOD culling & following-visibility attenuation (cm).
+		inline constexpr float RivalMidLodDistCm         = 2500.f; // 25 m: coarser skid step
+		inline constexpr float RivalCullDistCm           = 6000.f; // 60 m: hard 0-puff & 0-skid cull
+		inline constexpr float RivalPeakAlphaScale       = 0.65f;  // Item 237: attenuate rival smoke ahead of player sightline
+		inline constexpr float RivalMaxRubberEndRadiusCm = 85.f;   // Item 237: cap rival rubber puff expansion
+		inline constexpr float RivalMaxGravelEndRadiusCm = 120.f;  // Item 237: cap rival gravel dust expansion
 
 		// Skidmark ribbon geometry & continuity rules (cm / s).
 		inline constexpr float AsphaltNormalOffsetCm = 1.2f;   // Cleanly above CircuitWeathering static +0.34 cm decals
@@ -225,6 +228,8 @@ public:
 	float GetLastSpawnedRubberPeakAlpha() const { return LastSpawnedRubberPeakAlpha; }
 	float GetMaxActiveRubberPeakAlpha() const;
 	float GetMaxActiveRubberEndRadiusCm() const;
+	float GetMaxActivePeakAlphaByKind(TourTireEffects::EPuffKind Kind) const;
+	float GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffKind Kind) const;
 	FLinearColor GetLastSpawnedRubberBaseRgb() const { return LastSpawnedRubberBaseRgb; }
 
 private:

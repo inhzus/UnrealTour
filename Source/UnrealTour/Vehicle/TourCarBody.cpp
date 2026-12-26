@@ -2,6 +2,7 @@
 #include "VehicleModel.h"
 #include "TourVehicleRegistry.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/DecalComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
@@ -1376,16 +1377,16 @@ void ATourCarBody::BeginPlay()
 	auto CreateDistantGlassMID = [&](UMaterialInterface* Base)
 	{
 		if (!Base) return;
-		// Opaque glossy dark tinted glazing for distant AI rivals (> 23 m): bypasses
-		// FrontLayerTranslucency Lumen reflection traces while preserving crisp specular sheen.
+		// Opaque glossy dark tinted glazing for distant AI rivals (> 35 m): bypasses
+		// FrontLayerTranslucency Lumen reflection traces while avoiding milky sky washout.
 		DistantGlassMaterial = UMaterialInstanceDynamic::Create(Base, this);
 		if (DistantGlassMaterial)
 		{
 			FFinish DistantGlass = Finishes[Smoked];
-			DistantGlass.Color = FLinearColor(0.014f, 0.024f, 0.038f, 1.0f);
+			DistantGlass.Color = FLinearColor(0.008f, 0.014f, 0.022f, 1.0f);
 			DistantGlass.Metallic = 0.12f;
-			DistantGlass.Roughness = 0.06f;
-			DistantGlass.Coat = 1.0f;
+			DistantGlass.Roughness = 0.08f;
+			DistantGlass.Coat = 0.75f;
 			DistantGlass.CoatRoughness = 0.018f;
 			ConfigureCoachworkMID(DistantGlassMaterial, DistantGlass);
 		}
@@ -1656,13 +1657,14 @@ ATourCarBody::ERivalDetailTier ATourCarBody::ComputeDetailTier(
 	{
 		return ERivalDetailTier::HeroClose;
 	}
-	// Hysteresis bands prevent rapid LOD/material flapping across thresholds:
-	//   HeroClose  <-> DistantMid: enter > 23.0 m, exit < 19.5 m
-	//   DistantMid <-> DistantFar: enter > 48.0 m, exit < 42.0 m
-	constexpr double EnterMidCm = 2300.0;
-	constexpr double ExitMidCm  = 1950.0;
-	constexpr double EnterFarCm = 4800.0;
-	constexpr double ExitFarCm  = 4200.0;
+	// Hysteresis bands prevent rapid LOD/material flapping across thresholds while keeping
+	// close-chasing/drafting rivals (15-34 m) in HeroClose with zero proxy rebuilds mid-draft:
+	//   HeroClose  <-> DistantMid: enter > 35.0 m, exit < 30.0 m
+	//   DistantMid <-> DistantFar: enter > 65.0 m, exit < 58.0 m
+	constexpr double EnterMidCm = 3500.0;
+	constexpr double ExitMidCm  = 3000.0;
+	constexpr double EnterFarCm = 6500.0;
+	constexpr double ExitFarCm  = 5800.0;
 
 	switch (CurrentTier)
 	{
@@ -1682,6 +1684,64 @@ ATourCarBody::ERivalDetailTier ATourCarBody::ComputeDetailTier(
 	return ERivalDetailTier::HeroClose;
 }
 
+float ATourCarBody::ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm <= 1500.0
+		|| !FMath::IsFinite(SpeedMps) || SpeedMps <= 4.0)
+	{
+		return 1.0f;
+	}
+	// Attenuate moving M_ContactAO decal smoothly across 15..35 m and 4..28 m/s
+	// where VSM + Contact Shadows already ground fast rivals cleanly.
+	const float DistT = FMath::Clamp(float((CameraDistanceCm - 1500.0) / 2000.0), 0.f, 1.f);
+	const float SpeedT = FMath::Clamp(float((SpeedMps - 4.0) / 24.0), 0.f, 1.f);
+	return FMath::Lerp(1.0f, 0.30f, DistT * SpeedT);
+}
+
+void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds)
+{
+	const FVector CurLoc = GetActorLocation();
+	double SpeedMps = 0.0;
+	if (bHasPrevContactAOLoc && DeltaSeconds > 1.e-3f)
+	{
+		SpeedMps = FVector::Dist(CurLoc, PrevContactAOActorLoc) / (double(DeltaSeconds) * 100.0);
+	}
+	PrevContactAOActorLoc = CurLoc;
+	bHasPrevContactAOLoc = true;
+
+	UMaterialInstanceDynamic* MID = ContactAOMID.Get();
+	if (!MID)
+	{
+		if (UDecalComponent* Decal = FindComponentByClass<UDecalComponent>())
+		{
+			MID = Cast<UMaterialInstanceDynamic>(Decal->GetDecalMaterial());
+			if (!MID)
+			{
+				if (UMaterialInterface* BaseMat = Decal->GetDecalMaterial())
+				{
+					MID = UMaterialInstanceDynamic::Create(BaseMat, Decal);
+					if (MID)
+					{
+						Decal->SetDecalMaterial(MID);
+					}
+				}
+			}
+			ContactAOMID = MID;
+		}
+	}
+	if (!MID)
+	{
+		return;
+	}
+
+	const float TargetStrength = ComputeContactAOStrength(CameraDistanceCm, SpeedMps, bShowroomHeroLOD);
+	if (LastContactAOStrength < 0.f || !FMath::IsNearlyEqual(LastContactAOStrength, TargetStrength, 0.02f))
+	{
+		MID->SetScalarParameterValue(TEXT("AOStrength"), TargetStrength);
+		LastContactAOStrength = TargetStrength;
+	}
+}
+
 void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 {
 	if (bShowroomHeroLOD || !bUsingStaticMeshes || DetailTier == NewTier)
@@ -1694,6 +1754,7 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 
 	if (StaticShell && StaticShell->GetStaticMesh())
 	{
+		bool bProxyDirty = false;
 		const int32 NumShellLODs = StaticShell->GetStaticMesh()->GetNumLODs();
 		if (NumShellLODs > 1)
 		{
@@ -1701,46 +1762,103 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			const int32 TargetForcedLod = (NewTier == ERivalDetailTier::HeroClose)
 				? 0
 				: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(3, NumShellLODs) : FMath::Min(4, NumShellLODs));
-			StaticShell->SetForcedLodModel(TargetForcedLod);
+			if (StaticShell->ForcedLodModel != TargetForcedLod)
+			{
+				StaticShell->SetForcedLodModel(TargetForcedLod);
+				bProxyDirty = true;
+			}
 		}
-		StaticShell->bCastContactShadow = !bFar;
-		StaticShell->bAffectDistanceFieldLighting = !bDistant;
+		bool bFlagsChanged = false;
+		if (bool(StaticShell->bCastContactShadow) != !bFar)
+		{
+			StaticShell->bCastContactShadow = !bFar;
+			bFlagsChanged = true;
+		}
+		if (bool(StaticShell->bAffectDistanceFieldLighting) != !bDistant)
+		{
+			StaticShell->bAffectDistanceFieldLighting = !bDistant;
+			bFlagsChanged = true;
+		}
 		if (GlassSlotIndex != INDEX_NONE && CloseGlassMaterial && DistantGlassMaterial)
 		{
-			StaticShell->SetMaterial(GlassSlotIndex,
-				bDistant ? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get()) : CloseGlassMaterial.Get());
+			UMaterialInterface* TargetGlass = bDistant
+				? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get())
+				: CloseGlassMaterial.Get();
+			if (StaticShell->GetMaterial(GlassSlotIndex) != TargetGlass)
+			{
+				StaticShell->SetMaterial(GlassSlotIndex, TargetGlass);
+			}
 		}
-		StaticShell->MarkRenderStateDirty();
+		if (bFlagsChanged && !bProxyDirty)
+		{
+			StaticShell->MarkRenderStateDirty();
+		}
 	}
 
 	for (int32 I = 0; I < 4; ++I)
 	{
 		if (StaticWheels[I] && StaticWheels[I]->GetStaticMesh())
 		{
+			bool bWheelDirty = false;
 			const int32 NumWheelLODs = StaticWheels[I]->GetStaticMesh()->GetNumLODs();
 			if (NumWheelLODs > 1)
 			{
 				const int32 WheelForcedLod = (NewTier == ERivalDetailTier::HeroClose)
 					? 0
 					: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(2, NumWheelLODs) : FMath::Min(3, NumWheelLODs));
-				StaticWheels[I]->SetForcedLodModel(WheelForcedLod);
+				if (StaticWheels[I]->ForcedLodModel != WheelForcedLod)
+				{
+					StaticWheels[I]->SetForcedLodModel(WheelForcedLod);
+					bWheelDirty = true;
+				}
 			}
-			StaticWheels[I]->bVisibleInRayTracing = !bDistant;
-			StaticWheels[I]->bAffectDistanceFieldLighting = !bDistant;
-			StaticWheels[I]->bCastContactShadow = !bFar;
-			StaticWheels[I]->MarkRenderStateDirty();
+			bool bWheelFlagsChanged = false;
+			if (bool(StaticWheels[I]->bVisibleInRayTracing) != !bDistant)
+			{
+				StaticWheels[I]->bVisibleInRayTracing = !bDistant;
+				bWheelFlagsChanged = true;
+			}
+			if (bool(StaticWheels[I]->bAffectDistanceFieldLighting) != !bDistant)
+			{
+				StaticWheels[I]->bAffectDistanceFieldLighting = !bDistant;
+				bWheelFlagsChanged = true;
+			}
+			if (bool(StaticWheels[I]->bCastContactShadow) != !bFar)
+			{
+				StaticWheels[I]->bCastContactShadow = !bFar;
+				bWheelFlagsChanged = true;
+			}
+			if (bWheelFlagsChanged && !bWheelDirty)
+			{
+				StaticWheels[I]->MarkRenderStateDirty();
+			}
 		}
 		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
 		{
+			bool bCaliperDirty = false;
 			const int32 NumBrakeLODs = StaticCalipers[I]->GetStaticMesh()->GetNumLODs();
 			if (NumBrakeLODs > 1)
 			{
 				const int32 BrakeForcedLod = (NewTier == ERivalDetailTier::HeroClose) ? 0 : NumBrakeLODs;
-				StaticCalipers[I]->SetForcedLodModel(BrakeForcedLod);
+				if (StaticCalipers[I]->ForcedLodModel != BrakeForcedLod)
+				{
+					StaticCalipers[I]->SetForcedLodModel(BrakeForcedLod);
+					bCaliperDirty = true;
+				}
 			}
-			StaticCalipers[I]->bVisibleInRayTracing = !bDistant;
-			StaticCalipers[I]->SetVisibility(!bFar, false);
-			StaticCalipers[I]->MarkRenderStateDirty();
+			const bool bRayFlagChanged = (bool(StaticCalipers[I]->bVisibleInRayTracing) != !bDistant);
+			if (bRayFlagChanged)
+			{
+				StaticCalipers[I]->bVisibleInRayTracing = !bDistant;
+			}
+			if (StaticCalipers[I]->IsVisible() != !bFar)
+			{
+				StaticCalipers[I]->SetVisibility(!bFar, false);
+			}
+			if (bRayFlagChanged && !bCaliperDirty)
+			{
+				StaticCalipers[I]->MarkRenderStateDirty();
+			}
 		}
 	}
 }
@@ -1768,6 +1886,7 @@ void ATourCarBody::Tick(float DeltaSeconds)
 	{
 		ApplyDetailTier(NextTier);
 	}
+	UpdateContactAOStrength(DistCm, DeltaSeconds);
 }
 
 void ATourCarBody::ComputeWheelAndCaliperRotation(int32 Index, float SteerDegrees, float SpinDegrees,

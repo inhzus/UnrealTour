@@ -59,7 +59,7 @@ public:
 	void SetShowroomHeroLOD(bool bHero) { bShowroomHeroLOD = bHero; }
 
 	// Distance-based LOD, ray-tracing proxy, and translucent glazing detail tier for multi-car races.
-	// Player car, Showroom hero car, and close side-by-side rivals (< ~20-23 m) stay HeroClose.
+	// Player car, Showroom hero car, and close side-by-side/drafting rivals (< ~30-35 m) stay HeroClose.
 	enum class ERivalDetailTier : uint8
 	{
 		HeroClose = 0,
@@ -67,6 +67,9 @@ public:
 		DistantFar = 2,
 	};
 	static ERivalDetailTier ComputeDetailTier(double CameraDistanceCm, ERivalDetailTier CurrentTier, bool bForceHero);
+	// Attenuates moving M_ContactAO grounding decal on fast rivals beyond 15 m where VSM + Contact Shadows
+	// already ground the car, eliminating trailing dark smudges on static-velocity asphalt.
+	static float ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero);
 	ERivalDetailTier GetDetailTier() const { return DetailTier; }
 
 protected:
@@ -75,6 +78,7 @@ protected:
 
 private:
 	void ApplyDetailTier(ERivalDetailTier NewTier);
+	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
@@ -90,6 +94,10 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInterface> CloseGlassMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DistantGlassMaterial;
+	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
+	FVector PrevContactAOActorLoc = FVector::ZeroVector;
+	bool bHasPrevContactAOLoc = false;
+	float LastContactAOStrength = -1.f;
 	int32 GlassSlotIndex = INDEX_NONE;
 	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
 	bool bKestrel = false;

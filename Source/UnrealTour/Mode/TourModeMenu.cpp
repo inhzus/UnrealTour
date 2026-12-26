@@ -212,7 +212,7 @@ void ATourDriver::EnterMenu()
     const TCHAR* Cmd = FCommandLine::Get();
     bMenuCapture = FParse::Param(Cmd, TEXT("TourMenuCapture"));
     bMenuBench = FParse::Value(Cmd, TEXT("TourMenuBench="), MenuBenchSeconds) && MenuBenchSeconds > 0.;
-    bMenuNoSave = bMenuNoSave || bMenuCapture || bMenuBench || FParse::Param(Cmd, TEXT("TourNoMenuSave"));
+    bMenuNoSave = bMenuNoSave || bMenuCapture || bMenuBench || FParse::Param(Cmd, TEXT("TourNoMenuSave")) || FParse::Param(Cmd, TEXT("TourMenuShot"));
     MenuShotDir = FPaths::ProjectSavedDir() / TEXT("MainMenu");
     FParse::Value(Cmd, TEXT("TourMenuShotDir="), MenuShotDir);
     MenuCaptureStep = 0;
@@ -289,6 +289,45 @@ void ATourDriver::TickMenu(float Dt)
     Menu.Clock += Dt;
     APlayerController* PC = Cast<APlayerController>(GetController());
     if (!PC) return;
+
+#if WITH_DEV_AUTOMATION_TESTS
+    FString SingleMenuShotPath;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourMenuShot="), SingleMenuShotPath, false) && !SingleMenuShotPath.IsEmpty())
+    {
+        static bool bMenuShotPageApplied = false;
+        static bool bMenuShotRequested = false;
+        double ShotAt = 1.6;
+        FParse::Value(FCommandLine::Get(), TEXT("TourMenuShotAt="), ShotAt);
+        if (!bMenuShotPageApplied && Menu.Clock >= 0.25)
+        {
+            bMenuShotPageApplied = true;
+            FString PageArg;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourMenuPage="), PageArg))
+            {
+                if (PageArg.Equals(TEXT("vehicle"), ESearchCase::IgnoreCase) || PageArg.Equals(TEXT("garage"), ESearchCase::IgnoreCase))
+                    OpenMenuPage(TourMenu::EPage::Vehicle);
+                else if (PageArg.Equals(TEXT("track"), ESearchCase::IgnoreCase) || PageArg.Equals(TEXT("circuit"), ESearchCase::IgnoreCase))
+                    OpenMenuPage(TourMenu::EPage::Track);
+            }
+            SyncMenuStage(false);
+        }
+        if (!bMenuShotRequested && Menu.Clock >= ShotAt)
+        {
+            bMenuShotRequested = true;
+            const FString FullPath = FPaths::IsRelative(SingleMenuShotPath) ? (FPaths::ProjectDir() / SingleMenuShotPath) : SingleMenuShotPath;
+            const FString Dir = FPaths::GetPath(FullPath);
+            if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
+            FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s page=%d clock=%.2f"),
+                *FullPath, *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id, int32(MenuPage), Menu.Clock);
+        }
+        if (bMenuShotRequested && Menu.Clock >= ShotAt + 0.7)
+        {
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+    }
+#endif
 
     // Scripted capture for documentation screenshots; never saves config.
     if (bMenuCapture)

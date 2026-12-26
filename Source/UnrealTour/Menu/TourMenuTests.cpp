@@ -78,6 +78,19 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         }
         TestEqual(TEXT("Paint ids unique"), PaintIds.Num(), Car.Paints.Num());
         TestEqual(TEXT("Default paint is Lightning Yellow"), Car.Paint(0).Id, FString(TEXT("lightning-yellow")));
+        TestEqual(TEXT("SU7 has 5 paint presets including Ferrari Red"), Car.Paints.Num(), 5);
+        const int32 FerrariIdx = Car.Paints.IndexOfByPredicate([](const FPaintVariant& P) { return P.Id == TEXT("ferrari-red"); });
+        TestTrue(TEXT("Ferrari Red paint is registered on SU7 Ultra"), FerrariIdx != INDEX_NONE);
+        if (FerrariIdx != INDEX_NONE)
+        {
+            const FPaintVariant& Ferrari = Car.Paints[FerrariIdx];
+            TestEqual(TEXT("Ferrari Red display name"), Ferrari.Name, FString(TEXT("Ferrari Red")));
+            TestTrue(TEXT("Ferrari Red is crimson-dominant linear albedo"),
+                Ferrari.Color.R > 0.45f && Ferrari.Color.R < 0.75f && Ferrari.Color.G < 0.03f && Ferrari.Color.B < 0.02f);
+            TestTrue(TEXT("Ferrari Red glossy clearcoat calibration"),
+                Ferrari.Metallic >= 0.05f && Ferrari.Metallic <= 0.30f && Ferrari.Roughness >= 0.08f && Ferrari.Roughness <= 0.22f
+                && Ferrari.Coat >= 0.9f && Ferrari.CoatRoughness > 0.f && Ferrari.CoatRoughness <= 0.03f);
+        }
         TestEqual(TEXT("Paint index wraps"), Car.Paint(999).Id, Car.Paint(999 % Car.Paints.Num()).Id);
     }
 
@@ -357,6 +370,20 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     ApplyConfig(Safe, Upper);
     TestEqual(TEXT("Config ids are case-insensitive"), GetPaint(Safe).Id, FString(TEXT("space-silver")));
     TestTrue(TEXT("Map view ids are case-insensitive"), Safe.MapView == EMapView::Cinematic);
+
+    // Ferrari Red persistence round-trip & case-insensitive config resolution.
+    FMenuState FerrariState;
+    FConfigValues FerrariCfg;
+    FerrariCfg.Vehicle = TEXT("su7-ultra");
+    FerrariCfg.Paint = TEXT("FERRARI-RED");
+    ApplyConfig(FerrariState, FerrariCfg);
+    TestEqual(TEXT("Ferrari Red resolves case-insensitively"), GetPaint(FerrariState).Id, FString(TEXT("ferrari-red")));
+    TestTrue(TEXT("Ferrari Red user config writes"), WriteUserConfig(UserPath, FerrariState, TEXT("")));
+    const FConfigValues FerrariReloaded = ReadConfigFile(UserPath);
+    TestEqual(TEXT("Ferrari Red saved paint id"), FerrariReloaded.Paint, FString(TEXT("ferrari-red")));
+    FMenuState FerrariRestored;
+    ResolveConfig(FerrariRestored, Defaults, FerrariReloaded, FConfigValues());
+    TestEqual(TEXT("Ferrari Red restores from user config"), GetPaint(FerrariRestored).Id, FString(TEXT("ferrari-red")));
 
     // GT3 selection persistence round-trip and registry alias resolution.
     FConfigValues Gt3Alias;

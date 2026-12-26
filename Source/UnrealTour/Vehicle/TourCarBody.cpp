@@ -1641,6 +1641,13 @@ void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, fl
 		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoat"), Coat);
 		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoatRoughness"), CoatRoughness);
 	}
+	else
+	{
+		// Preserve default SU7 M_Coachwork clearcoat unless the variant overrides it.
+		const auto& BasePaint = TourCoachwork::Finishes[TourCoachwork::Paint];
+		PaintMaterial->SetScalarParameterValue(TEXT("Lacquer"), Coat > 0.f ? Coat : BasePaint.Coat);
+		PaintMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), Coat > 0.f ? CoatRoughness : BasePaint.CoatRoughness);
+	}
 	PaintMaterial->SetVectorParameterValue(TEXT("Color"), Color);
 	PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Metallic);
 	PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Roughness);

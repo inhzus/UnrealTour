@@ -91,6 +91,7 @@ namespace TourMenu
                         {TEXT("space-silver"), TEXT("Space Silver"), FLinearColor(0.44f, 0.47f, 0.52f), 0.86f, 0.20f},
                         {TEXT("pearl-white"), TEXT("Pearl White"), FLinearColor(0.86f, 0.86f, 0.83f), 0.22f, 0.17f},
                         {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.016f, 0.018f, 0.024f), 0.62f, 0.12f},
+                        {TEXT("ferrari-red"), TEXT("Ferrari Red"), FLinearColor(0.58f, 0.010f, 0.007f), 0.16f, 0.14f, 1.0f, 0.014f},
                     };
                 }
                 else

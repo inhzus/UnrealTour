@@ -200,7 +200,7 @@ namespace
                      TEXT("MenuVehiclePrev"), TEXT("MenuVehicleNext"), TEXT("TrackCard"),
                      TEXT("MenuTrackPrev"), TEXT("MenuTrackNext"),
                      TEXT("ModePrev"), TEXT("ModeNext"),
-                     TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3")})
+                     TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3"), TEXT("MenuPaint4")})
                 {
                     if (!H.Hud->GetHitBoxWithName(FName(Name))) return Fail(TEXT("Expected menu hitbox missing"));
                 }
@@ -296,6 +296,13 @@ namespace
             {
                 if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=1)
                     return Fail(TEXT("Showroom preview did not follow the pointer"));
+            });
+            Click({1036,776},TEXT("MenuPaint4"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=4 ||
+                    TourMenu::GetPaint(H.Car->Menu).Id != TEXT("ferrari-red"))
+                    return Fail(TEXT("Garage swatch 5 did not select Ferrari Red"));
                 DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
             });
             Check([this](const FMenuHarness& H)

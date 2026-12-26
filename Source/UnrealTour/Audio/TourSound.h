@@ -4,7 +4,9 @@
 
 namespace TourSound
 {
-static constexpr int32 MaxRivals = 4;
+static constexpr int32 MaxHeroRivals = 4;
+static constexpr int32 MaxMidFieldRivals = 3;
+static constexpr int32 MaxRivals = MaxHeroRivals + MaxMidFieldRivals;
 static constexpr int32 MaxImpactEvents = 4;
 
 enum class EVehicleProfile : uint8
@@ -91,7 +93,7 @@ struct FFrame
     int32 Gear=0;
     float Hood=0, Far=0;
     float Master=1, Engine=1, Wind=1, Tires=1;
-    float Rivals=0.78f, Impacts=0.90f, StartLights=0.85f;
+    float Rivals=1.0f, Impacts=0.90f, StartLights=0.85f;
     uint32 ResetId=0;
     // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
     bool bPhysicsGearbox=false;
@@ -187,8 +189,11 @@ public:
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
     int32 GetActiveRivalCount() const;
+    int32 GetActiveHeroRivalCount() const;
     int32 GetActiveImpactCount() const;
     bool IsStartToneActive() const { return StartToneVoice.bActive; }
+    float GetMudCarveDb() const { return LastMudCarveDb; }
+    float GetMasterLimiterGain() const { return LastMasterLimGain; }
     static float DetuneForCar(int32 CarIndex);
 
 private:
@@ -215,12 +220,14 @@ private:
         EVehicleProfile Profile=EVehicleProfile::GT3_V10;
         bool bActive=false;
         bool bReleasing=false;
+        bool bHeroTier=true;
         float SlotEnv=0.f;
         float Detune=1.f;
         float TimbreTilt=0.f;
 
         // Smoothed kinematic & powertrain state.
         float Rpm=950.f, SpeedKph=0.f, Throttle=0.f;
+        float PrevThrottle=0.f, Lift=0.f, PopCooldown=0.f;
         float LoadSmooth=0.f, Overrun=0.f;
         float MotorRpm=0.f, MotorLoad=0.f, RegenLoad=0.f;
         float TireScrub=0.f, Kerb=0.f;
@@ -248,8 +255,23 @@ private:
         FRivalFrame LastTarget;
 
         void Reset();
-        void BindNewCar(const FRivalFrame& Target);
+        void BindNewCar(const FRivalFrame& Target, bool bInHeroTier);
         void TriggerOneShot(const FSample& Sample, float Pitch, float Gain);
+    };
+
+    // Stereo-linked ballistic soft-knee peak envelope limiter (eliminates instantaneous
+    // waveshaping intermodulation while keeping peaks bounded ahead of SoftCeil).
+    struct FBallisticLimiter
+    {
+        float Env=0.f;
+        float AttackCoef=0.f;
+        float ReleaseCoef=0.f;
+        float Threshold=0.62f;
+        float Headroom=0.38f;
+
+        void Init(float SampleRate, float AttackMs, float ReleaseMs, float InThreshold, float InHeadroom);
+        void Reset() { Env=0.f; }
+        float Process(float& L, float& R);
     };
 
     struct FImpactVoice
@@ -339,10 +361,19 @@ private:
     float LimiterPhase=0.f, LimiterCut=0.f;
     float PopCooldown=0.f;
     float GustPhase=0.f;
-    float PlayerEngEnv=0.f;
+    float EgoLowMidEnv=0.f;
+    float LastMudCarveDb=0.f;
+    float LastMasterLimGain=1.f;
     bool bLimiterCutting=false;
     bool bCutEngaged=false;
     bool bBlipEngaged=false;
+
+    // 2-band ego-low-mid-driven mud carve (~220 Hz) + stereo-linked ballistic HDR limiters.
+    FBand EgoLowMidBand;
+    FBand RivalMudBandL;
+    FBand RivalMudBandR;
+    FBallisticLimiter RivalLimiter;
+    FBallisticLimiter MasterLimiter;
 
     // Perspective / presence shaping and short open-track reflections.
     float HoodLpL=0.f, HoodLpR=0.f;

@@ -468,6 +468,7 @@ namespace
         case ESettingId::HeightOffset: Out = S.HeightOffsetCm; return true;
         case ESettingId::AudioMaster: Out = S.MasterVolume; return true;
         case ESettingId::AudioEngine: Out = S.EngineVolume; return true;
+        case ESettingId::AudioRivals: Out = S.RivalVolume; return true;
         case ESettingId::AudioTires: Out = S.TireVolume; return true;
         case ESettingId::AudioWind: Out = S.WindVolume; return true;
         case ESettingId::SteeringSensitivity: Out = S.SteeringSensitivity; return true;
@@ -491,6 +492,7 @@ namespace
         case ESettingId::HeightOffset: S.HeightOffsetCm = Value; return true;
         case ESettingId::AudioMaster: S.MasterVolume = Value; return true;
         case ESettingId::AudioEngine: S.EngineVolume = Value; return true;
+        case ESettingId::AudioRivals: S.RivalVolume = Value; return true;
         case ESettingId::AudioTires: S.TireVolume = Value; return true;
         case ESettingId::AudioWind: S.WindVolume = Value; return true;
         case ESettingId::SteeringSensitivity: S.SteeringSensitivity = Value; return true;
@@ -719,7 +721,10 @@ const TArray<FOptionDef>& Options()
             TEXT("Master gain for the synthesized driving mix (0% = mute)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::AudioEngine, ECategory::Audio, EOptionKind::Slider, TEXT("Engine Volume"), TEXT("Audio"), TEXT("Engine"),
-            TEXT("Virtual engine, exhaust, induction and drivetrain layer gain."),
+            TEXT("Player engine, exhaust, induction and drivetrain layer gain."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::AudioRivals, ECategory::Audio, EOptionKind::Slider, TEXT("Opponent Volume"), TEXT("Audio"), TEXT("Rivals"),
+            TEXT("Nearby rival car engine, exhaust and spatial pack gain (100% calibrated racing balance)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::AudioTires, ECategory::Audio, EOptionKind::Slider, TEXT("Tyres & Surface Volume"), TEXT("Audio"), TEXT("Tires"),
             TEXT("Tyres, road, kerbs, gravel, surface and brake texture layer gain."),
@@ -971,6 +976,7 @@ void Validate(FTourSettings& S)
     S.HeightOffsetCm = ClampFinite(S.HeightOffsetCm, -30.0, 50.0, 0.0);
     S.MasterVolume = ClampFinite(S.MasterVolume, 0.0, 1.0, 1.0);
     S.EngineVolume = ClampFinite(S.EngineVolume, 0.0, 1.0, 1.0);
+    S.RivalVolume = ClampFinite(S.RivalVolume, 0.0, 1.0, 1.0);
     S.TireVolume = ClampFinite(S.TireVolume, 0.0, 1.0, 1.0);
     S.WindVolume = ClampFinite(S.WindVolume, 0.0, 1.0, 1.0);
     S.SteeringSensitivity = ClampFinite(S.SteeringSensitivity, 0.50, 1.50, 1.00);
@@ -997,6 +1003,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
         UpscalingEquals(O) &&
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
+        Nearly(RivalVolume, O.RivalVolume) &&
         Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
         Nearly(SteeringDeadzone, O.SteeringDeadzone) &&
@@ -1499,6 +1506,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
         {
             Out.MasterVolume = Defaults.MasterVolume;
             Out.EngineVolume = Defaults.EngineVolume;
+            Out.RivalVolume = Defaults.RivalVolume;
             Out.TireVolume = Defaults.TireVolume;
             Out.WindVolume = Defaults.WindVolume;
         }
@@ -1648,6 +1656,7 @@ TArray<FString> BuildAudioCommands(const FTourSettings& Settings)
     TArray<FString> Commands;
     Commands.Add(FString::Printf(TEXT("tour.Audio.Master %.3f"), Settings.MasterVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.Engine %.3f"), Settings.EngineVolume));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.Rivals %.3f"), Settings.RivalVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.Tires %.3f"), Settings.TireVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.Wind %.3f"), Settings.WindVolume));
     return Commands;
@@ -1696,14 +1705,14 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
         S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
-        S.MasterVolume, S.EngineVolume, S.TireVolume, S.WindVolume,
+        S.MasterVolume, S.EngineVolume, S.RivalVolume, S.TireVolume, S.WindVolume,
         S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone,
         S.bGamepadHaptics ? 1 : 0, S.FfbGain, S.FfbDamping, S.bFfbInvert ? 1 : 0, S.WheelRotationDeg, *Overrides);
 }

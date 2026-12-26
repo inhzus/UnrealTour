@@ -128,10 +128,11 @@ void ATourDriver::PublishFocusedAudio()
 
     if (RaceCars.Num() > 1)
     {
-        FVector ListenerPos, ListenerVelMps;
-        FRotator ListenerRot;
-        ComputeAudioListener(ListenerPos, ListenerRot, ListenerVelMps);
-        const FRotationMatrix CamMat(ListenerRot);
+        FVector CamPos, ListenerVelMps;
+        FRotator CamRot;
+        ComputeAudioListener(CamPos, CamRot, ListenerVelMps);
+        const FVector FocusPos = Focus->GetActorLocation();
+        const FRotationMatrix CamMat(CamRot);
         const FVector CamFwd = CamMat.GetScaledAxis(EAxis::X);
         const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y);
 
@@ -141,21 +142,25 @@ void ATourDriver::PublishFocusedAudio()
             const ATourDriver* Car = nullptr;
             double DistM = 0.;
             double ScoreDistM = 0.;
-            FVector DeltaM = FVector::ZeroVector;
+            FVector DeltaFocusM = FVector::ZeroVector;
+            FVector CarPos = FVector::ZeroVector;
         };
         TArray<FRivalCandidate, TInlineAllocator<16>> Candidates;
-        constexpr double MaxRivalDistM = 148.;
+        constexpr double MaxRivalDistM = 205.;
         constexpr double HysteresisBonusM = 4.;
 
         for (int32 I = 0; I < RaceCars.Num(); ++I)
         {
             const ATourDriver* Car = RaceCars[I].Get();
             if (!IsValid(Car) || Car == Focus || !Car->Chassis) continue;
-            const FVector DeltaM = (Car->GetActorLocation() - ListenerPos) * .01;
-            const double DistM = DeltaM.Size();
+            const FVector CarPos = Car->GetActorLocation();
+            // Dual-Anchor Split Listener: anchor distance attenuation, candidate sorting, and
+            // exhaust directivity at the ego car chassis center (FocusPos, 0% chase boom).
+            const FVector DeltaFocusM = (CarPos - FocusPos) * .01;
+            const double DistM = DeltaFocusM.Size();
             if (!FMath::IsFinite(DistM) || DistM > MaxRivalDistM) continue;
             const bool bWasActive = LastAudioRivalIndices.Contains(I);
-            Candidates.Add({I, Car, DistM, bWasActive ? (DistM - HysteresisBonusM) : DistM, DeltaM});
+            Candidates.Add({I, Car, DistM, bWasActive ? (DistM - HysteresisBonusM) : DistM, DeltaFocusM, CarPos});
         }
         Candidates.Sort([](const FRivalCandidate& A, const FRivalCandidate& B)
         {
@@ -171,7 +176,21 @@ void ATourDriver::PublishFocusedAudio()
             LastAudioRivalIndices.Add(C.CarIndex);
             const ATourDriver* Car = C.Car;
             const TourSound::FFrame& Src = Car->LastSoundFrame;
-            const FVector Dir = (C.DistM > 1.e-3) ? (C.DeltaM / C.DistM) : CamFwd;
+            const FVector DirFocus = (C.DistM > 1.e-3) ? (C.DeltaFocusM / C.DistM) : CamFwd;
+
+            // Smoothly blend pan origin from ego chassis (d < 15 m) to active camera (d > 30 m)
+            // so door-to-door cars localize strongly while far-field glances stay screen-locked.
+            const double PanBlend = FMath::SmoothStep(15., 30., C.DistM);
+            const FVector PanOrigin = FMath::Lerp(FocusPos, CamPos, PanBlend);
+            const FVector DeltaPanM = (C.CarPos - PanOrigin) * .01;
+            const double DistPanM = DeltaPanM.Size();
+            const FVector DirPan = (DistPanM > 1.e-3) ? (DeltaPanM / DistPanM) : CamFwd;
+
+            // Keep Doppler line-of-sight on the active camera.
+            const FVector DeltaCamM = (C.CarPos - CamPos) * .01;
+            const double DistCamM = DeltaCamM.Size();
+            const FVector DirCam = (DistCamM > 1.e-3) ? (DeltaCamM / DistCamM) : DirFocus;
+
             FVector RivalVelMps = Car->Chassis->GetPhysicsLinearVelocity() * .01;
             if (!FMath::IsFinite(RivalVelMps.X) || !FMath::IsFinite(RivalVelMps.Y) || !FMath::IsFinite(RivalVelMps.Z))
                 RivalVelMps = FVector::ZeroVector;
@@ -181,11 +200,11 @@ void ATourDriver::PublishFocusedAudio()
             Dst.CarIndex = C.CarIndex;
             Dst.Profile = Src.Profile;
             Dst.DistanceM = float(C.DistM);
-            Dst.Pan = float(FMath::Clamp((C.DeltaM | CamRight) / FMath::Max(C.DistM, 1.5), -1., 1.));
-            Dst.FrontDot = float(FMath::Clamp(Dir | CamFwd, -1., 1.));
-            Dst.ExhaustDot = float(FMath::Clamp(Dir | Car->GetActorForwardVector(), -1., 1.));
+            Dst.Pan = float(FMath::Clamp((DeltaPanM | CamRight) / FMath::Max(DistPanM, 1.5), -1., 1.));
+            Dst.FrontDot = float(FMath::Clamp(DirPan | CamFwd, -1., 1.));
+            Dst.ExhaustDot = float(FMath::Clamp(DirFocus | Car->GetActorForwardVector(), -1., 1.));
             // Positive closing velocity (approaching) raises Doppler pitch; negative (receding) lowers it.
-            Dst.RadialVelMps = float(FMath::Clamp(-((RivalVelMps - ListenerVelMps) | Dir), -95., 95.));
+            Dst.RadialVelMps = float(FMath::Clamp(-((RivalVelMps - ListenerVelMps) | DirCam), -95., 95.));
             Dst.SpeedKph = Src.SpeedKph;
             Dst.Rpm = Src.Rpm;
             Dst.RedlineRpm = Src.RedlineRpm;

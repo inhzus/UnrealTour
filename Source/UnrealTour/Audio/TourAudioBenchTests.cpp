@@ -262,7 +262,7 @@ bool FTourAudioBenchTest::RunTest(const FString&)
     Render(TEXT("Mix_MultiCar_Rivals"),8.0,[&](TourSound::FFrame& F, double T)
     {
         F.Profile=TourSound::EVehicleProfile::GT3_V10;
-        F.Engine=1.f; F.Wind=1.f; F.Tires=1.f; F.Rivals=.82f; F.Impacts=.92f;
+        F.Engine=1.f; F.Wind=1.f; F.Tires=1.f; F.Rivals=1.0f; F.Impacts=.92f;
         F.SpeedKph=215.f; F.Rpm=6900.f; F.Gear=4; F.Throttle=.88f; F.ForwardG=.45f; F.bPhysicsGearbox=true;
         F.Road={};
         for (int32 W=0; W<4; ++W) F.Road.AddWheel(1.f,.02f,0.f,0.f,0.f,.015f);

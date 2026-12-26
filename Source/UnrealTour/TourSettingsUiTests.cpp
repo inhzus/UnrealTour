@@ -246,10 +246,49 @@ namespace
                 if (!CheckText(TEXT("Opening F1 Settings syncs Draft.PerfOverlay with F3 state"),
                     H.Car->SettingsMenu.bOpen &&
                     H.Car->SettingsMenu.Draft.PerfOverlay == TourSettings::EPerfOverlayMode::Detailed)) return true;
-                Tap(H, EKeys::Escape, 19);
+                // Navigate to Audio tab (Category 3) and verify Opponent Volume (AudioRivals) slider + persistence.
+                H.Car->SettingsMenu.MoveCategory(int32(TourSettings::ECategory::Audio) - H.Car->SettingsMenu.Category);
+                if (!CheckText(TEXT("Audio tab exposes 5 rows including Opponent Volume (AudioRivals)"),
+                    H.Car->SettingsMenu.Category == int32(TourSettings::ECategory::Audio) &&
+                    H.Car->SettingsMenu.RowCount() == 5 &&
+                    H.Car->SettingsMenu.RowId(2) == TourSettings::ESettingId::AudioRivals &&
+                    FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.RivalVolume, 1.0, 1e-6))) return true;
+                H.Car->SettingsMenu.MoveSelection(2);
+                Tap(H, EKeys::Left, 19);
                 return false;
             case 19:
-                if (!CheckText(TEXT("Escape closes Settings after PerfOverlay sync check"),
+                if (!CheckText(TEXT("Left decrements Opponent Volume slider to 95% and marks dirty"),
+                    H.Car->SettingsMenu.SelectedId() == TourSettings::ESettingId::AudioRivals &&
+                    FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.RivalVolume, 0.95, 1e-6) &&
+                    H.Car->SettingsMenu.bDirty)) return true;
+                Tap(H, EKeys::F, 20);
+                return false;
+            case 20:
+            {
+                FString FileText;
+                const bool bRead = FFileHelper::LoadFileToString(FileText, *H.Car->SettingsPath);
+                if (!CheckText(TEXT("Apply & Save (F) persists Opponent Volume (Rivals=0.9500) to UserSettings.ini"),
+                    FMath::IsNearlyEqual(H.Car->Settings.RivalVolume, 0.95, 1e-6) &&
+                    !H.Car->SettingsMenu.bDirty && bRead &&
+                    FileText.Contains(TEXT("[Audio]")) && FileText.Contains(TEXT("Rivals=0.9500"))))
+                    return true;
+                Tap(H, EKeys::R, 21);
+                return false;
+            }
+            case 21:
+                if (!CheckText(TEXT("Reset Defaults (R) restores Opponent Volume to 100%"),
+                    FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.RivalVolume, 1.0, 1e-6) &&
+                    H.Car->SettingsMenu.bDirty)) return true;
+                Tap(H, EKeys::F, 22);
+                return false;
+            case 22:
+                if (!CheckText(TEXT("Apply & Save (F) persists restored Opponent Volume default"),
+                    FMath::IsNearlyEqual(H.Car->Settings.RivalVolume, 1.0, 1e-6) &&
+                    !H.Car->SettingsMenu.bDirty)) return true;
+                Tap(H, EKeys::Escape, 23);
+                return false;
+            case 23:
+                if (!CheckText(TEXT("Escape closes Settings after Opponent Volume Audio tab check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
                 return true;

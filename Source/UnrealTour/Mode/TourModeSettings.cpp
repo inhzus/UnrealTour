@@ -198,6 +198,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     const bool bAudioChanged = bStartup || !Previous ||
         !FMath::IsNearlyEqual(Previous->MasterVolume, Settings.MasterVolume, 1.e-6) ||
         !FMath::IsNearlyEqual(Previous->EngineVolume, Settings.EngineVolume, 1.e-6) ||
+        !FMath::IsNearlyEqual(Previous->RivalVolume, Settings.RivalVolume, 1.e-6) ||
         !FMath::IsNearlyEqual(Previous->TireVolume, Settings.TireVolume, 1.e-6) ||
         !FMath::IsNearlyEqual(Previous->WindVolume, Settings.WindVolume, 1.e-6);
     if (bAudioChanged && !(bStartup && SettingsCli.bAudioCliOverride))

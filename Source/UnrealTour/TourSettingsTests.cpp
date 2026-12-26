@@ -49,8 +49,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds&&
         D.Upscaler==EUpscaler::Native&&!D.bReflex&&!D.bRayReconstruction&&D.FrameGeneration==0);
     TestTrue(TEXT("Default audio unity"),FMath::IsNearlyEqual(D.MasterVolume,1.)&&
-        FMath::IsNearlyEqual(D.EngineVolume,1.)&&FMath::IsNearlyEqual(D.TireVolume,1.)&&
-        FMath::IsNearlyEqual(D.WindVolume,1.));
+        FMath::IsNearlyEqual(D.EngineVolume,1.)&&FMath::IsNearlyEqual(D.RivalVolume,1.)&&
+        FMath::IsNearlyEqual(D.TireVolume,1.)&&FMath::IsNearlyEqual(D.WindVolume,1.));
     TestTrue(TEXT("Default steering"),FMath::IsNearlyEqual(D.SteeringSensitivity,1.)&&
         FMath::IsNearlyEqual(D.SteeringCurve,1.)&&FMath::IsNearlyEqual(D.SteeringDeadzone,.11)&&
         D.bGamepadHaptics && FMath::IsNearlyEqual(D.FfbGain,1.) && FMath::IsNearlyEqual(D.FfbDamping,.15) &&
@@ -85,11 +85,11 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     // Descriptor schema and category counts (6 clean tabs: Assists & Physics, Driving & Camera,
     // Display & DLSS, Audio, Controls, Credits; redundant System action rows removed).
-    TestEqual(TEXT("Option count"),Options().Num(),39);
+    TestEqual(TEXT("Option count"),Options().Num(),40);
     TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),7);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
-    TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),4);
+    TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),5);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
     TestTrue(TEXT("PerfOverlay lives in Display & DLSS"),
@@ -103,7 +103,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Display & DLSS category name"),FString(CategoryName(ECategory::CameraDisplay))==TEXT("DISPLAY & DLSS"));
     TestTrue(TEXT("Grip value text"),ValueText(D,ESettingId::GripScale)==TEXT("100%"));
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
-    TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%"));
+    TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%")&&
+        ValueText(D,ESettingId::AudioRivals)==TEXT("100%"));
     TestTrue(TEXT("Toggle value text"),ValueText(D,ESettingId::Abs)==TEXT("ON"));
 
     // Adjust/activate semantics: slider snapping, clamping, toggle, choice wrap.
@@ -202,7 +203,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bReflections=false; Custom.bClouds=false;
     Custom.Upscaler=EUpscaler::DlssPerformance; Custom.bReflex=true;
     Custom.bRayReconstruction=true; Custom.FrameGeneration=3;
-    Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.TireVolume=.4; Custom.WindVolume=.6;
+    Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.RivalVolume=.85; Custom.TireVolume=.4; Custom.WindVolume=.6;
     Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05;
     Custom.bGamepadHaptics=false; Custom.FfbGain=1.25; Custom.FfbDamping=.35; Custom.bFfbInvert=true; Custom.WheelRotationDeg=900;
     Custom.SelectedTrack=TEXT("spa-francorchamps-gp");
@@ -222,7 +223,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Content.Contains(TEXT("PerfOverlay=detailed"))&&
         Content.Contains(TEXT("[Upscaling]"))&&Content.Contains(TEXT("Mode=dlss_performance"))&&
         Content.Contains(TEXT("FrameGeneration=3"))&&
-        Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("[Controls]"))&&
+        Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("Rivals=0.8500"))&&Content.Contains(TEXT("[Controls]"))&&
         Content.Contains(TEXT("[Session]"))&&Content.Contains(TEXT("Track=spa-francorchamps-gp")));
     FTourSettings Loaded=D;
     TestTrue(TEXT("Load custom settings"),LoadFromFile(Loaded,Path,&Error));
@@ -265,7 +266,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.BrakeMode=TEXT("nope");
     Bad2.GripScale=-2.; Bad2.TcLevel=9.; Bad2.EscLevel=-1.; Bad2.VectorLevel=2.;
     Bad2.FovOffsetDeg=100.; Bad2.HeightOffsetCm=-999.;
-    Bad2.MasterVolume=2.; Bad2.EngineVolume=-1.; Bad2.TireVolume=3.; Bad2.WindVolume=-2.;
+    Bad2.MasterVolume=2.; Bad2.EngineVolume=-1.; Bad2.RivalVolume=2.5; Bad2.TireVolume=3.; Bad2.WindVolume=-2.;
     Bad2.SteeringSensitivity=9.; Bad2.SteeringCurve=.1; Bad2.SteeringDeadzone=.9;
     Bad2.FfbGain=5.; Bad2.FfbDamping=-1.; Bad2.WheelRotationDeg=450;
     Bad2.Resolution=TEXT("Bogus"); Bad2.FpsCap=17; Bad2.AiSpeedCapKph=20;
@@ -284,7 +285,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         FMath::IsNearlyEqual(Bad2.TcLevel,1.)&&FMath::IsNearlyEqual(Bad2.EscLevel,0.)&&
         FMath::IsNearlyEqual(Bad2.VectorLevel,1.)&&FMath::IsNearlyEqual(Bad2.FovOffsetDeg,18.)&&
         FMath::IsNearlyEqual(Bad2.HeightOffsetCm,-30.)&&FMath::IsNearlyEqual(Bad2.MasterVolume,1.)&&
-        FMath::IsNearlyEqual(Bad2.EngineVolume,0.)&&FMath::IsNearlyEqual(Bad2.TireVolume,1.)&&
+        FMath::IsNearlyEqual(Bad2.EngineVolume,0.)&&FMath::IsNearlyEqual(Bad2.RivalVolume,1.)&&
+        FMath::IsNearlyEqual(Bad2.TireVolume,1.)&&
         FMath::IsNearlyEqual(Bad2.WindVolume,0.)&&FMath::IsNearlyEqual(Bad2.SteeringSensitivity,1.5)&&
         FMath::IsNearlyEqual(Bad2.SteeringCurve,.6)&&FMath::IsNearlyEqual(Bad2.SteeringDeadzone,.3)&&
         FMath::IsNearlyEqual(Bad2.FfbGain,1.5)&&FMath::IsNearlyEqual(Bad2.FfbDamping,0.)&&
@@ -310,7 +312,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Saved.WindowMode=ETourWindowMode::Windowed; Saved.Resolution=TEXT("1920x1080");
     Saved.FpsCap=60; Saved.bVSync=true; Saved.Quality=EQualityPreset::High;
     Saved.bReflections=false; Saved.bClouds=false;
-    Saved.MasterVolume=.5; Saved.EngineVolume=.6; Saved.TireVolume=.7; Saved.WindVolume=.8;
+    Saved.MasterVolume=.5; Saved.EngineVolume=.6; Saved.RivalVolume=.8; Saved.TireVolume=.7; Saved.WindVolume=.8;
     Saved.SteeringSensitivity=1.2;
 
     const FCliOverrides Cli=ParseCommandLine(TEXT(
@@ -538,8 +540,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Friendly path trims project dir"),FriendlyPath(CustomPath)==TEXT("Saved/Settings/Probe.ini"));
     const TArray<FString> Audio=BuildAudioCommands(D);
     TestTrue(TEXT("Audio commands"),
-        Audio.Num()==4&&Audio[0]==TEXT("tour.Audio.Master 1.000")&&Audio[1]==TEXT("tour.Audio.Engine 1.000")&&
-        Audio[2]==TEXT("tour.Audio.Tires 1.000")&&Audio[3]==TEXT("tour.Audio.Wind 1.000"));
+        Audio.Num()==5&&Audio[0]==TEXT("tour.Audio.Master 1.000")&&Audio[1]==TEXT("tour.Audio.Engine 1.000")&&
+        Audio[2]==TEXT("tour.Audio.Rivals 1.000")&&Audio[3]==TEXT("tour.Audio.Tires 1.000")&&
+        Audio[4]==TEXT("tour.Audio.Wind 1.000"));
     TArray<FString> DefaultDisplay=BuildDisplayCommands(D,3,1920,1080,true);
     TestTrue(TEXT("Default display commands"),
         DefaultDisplay.Contains(TEXT("r.Lumen.Reflections.Allow 1"))&&DefaultDisplay.Contains(TEXT("r.VSync 0"))&&

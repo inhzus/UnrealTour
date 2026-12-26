@@ -118,6 +118,7 @@ namespace TourSettings
         FrameGeneration,
         AudioMaster,
         AudioEngine,
+        AudioRivals,
         AudioTires,
         AudioWind,
         SteeringSensitivity,
@@ -175,6 +176,7 @@ namespace TourSettings
         // Audio
         double MasterVolume = 1.0;
         double EngineVolume = 1.0;
+        double RivalVolume = 1.0;
         double TireVolume = 1.0;
         double WindVolume = 1.0;
         // Controls

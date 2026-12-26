@@ -10,7 +10,7 @@ static TAutoConsoleVariable<float> MasterGain(TEXT("tour.Audio.Master"),1.f,TEXT
 static TAutoConsoleVariable<float> EngineGain(TEXT("tour.Audio.Engine"),1.f,TEXT("Virtual engine gain [0,1]"));
 static TAutoConsoleVariable<float> WindGain(TEXT("tour.Audio.Wind"),1.f,TEXT("Air rush gain [0,1]"));
 static TAutoConsoleVariable<float> TireGain(TEXT("tour.Audio.Tires"),1.f,TEXT("Tire and surface gain [0,1]"));
-static TAutoConsoleVariable<float> RivalGain(TEXT("tour.Audio.Rivals"),0.78f,TEXT("Multi-car spatial rival gain [0,1]"));
+static TAutoConsoleVariable<float> RivalGain(TEXT("tour.Audio.Rivals"),1.0f,TEXT("Multi-car spatial rival gain [0,1]"));
 static TAutoConsoleVariable<float> ImpactGain(TEXT("tour.Audio.Impacts"),0.90f,TEXT("Collision impact SFX gain [0,1]"));
 static TAutoConsoleVariable<float> StartLightsGain(TEXT("tour.Audio.StartLights"),0.85f,TEXT("Standing start lights cue gain [0,1]"));
 

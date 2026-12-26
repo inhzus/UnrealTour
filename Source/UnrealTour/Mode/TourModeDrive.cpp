@@ -220,8 +220,14 @@ void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
 #endif
 }
 
-bool ATourDriver::UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive)
+TourDrive::FTrackLimitsSample ATourDriver::UpdateCarTrackLimitsDetailed(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive)
 {
+    TourDrive::FTrackLimitsSample Sample;
+    if (!Body || Route.Length <= 0.)
+    {
+        TrackLimits.Reset();
+        return Sample;
+    }
     const auto& Layout = Body->Layout();
     double WheelExcessCm[4] = {0., 0., 0., 0.};
     const FVector2D Pos2D(Position.X, Position.Y);
@@ -242,9 +248,90 @@ bool ATourDriver::UpdateCarTrackLimits(float Dt, const FVector& Position, const 
             + TourDrive::FTrackLimits::TireTreadHalfCm;
         WheelExcessCm[I] = WP.Distance - LegalEdge;
     }
-    if (bActive) return TrackLimits.Update(Dt, WheelExcessCm);
+    if (bActive) return TrackLimits.UpdateDetailed(Dt, WheelExcessCm);
     TrackLimits.Reset();
-    return true;
+    return Sample;
+}
+
+bool ATourDriver::UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive)
+{
+    return UpdateCarTrackLimitsDetailed(Dt, Position, Forward, NearEdge, bActive).bOnTrack;
+}
+
+void ATourDriver::TickCarStewardAndLap(float Dt, const FVector& Position, const FVector& Velocity,
+    const TourDrive::FProjection& Road, const TourDrive::FTrackLimitsSample& LimitsSample, bool bStewardActive)
+{
+    const FVector2D Pos2D(Position.X, Position.Y);
+    double DrivenStep2DM = 0.0;
+    if (bHasPrevStewardPos2D && Dt > 0.f)
+    {
+        const double RawStepM = (Pos2D - PrevStewardPos2D).Size() * 0.01;
+        // Guard against single-tick teleport spikes while preserving real corner arcs.
+        DrivenStep2DM = (RawStepM <= 120.0 * double(Dt) + 2.0) ? RawStepM : 0.0;
+    }
+    PrevStewardPos2D = Pos2D;
+    bHasPrevStewardPos2D = true;
+
+    double PeakGravel = 0.0;
+    if (ContactSim)
+    {
+        for (int32 I = 0; I < 4; ++I)
+            PeakGravel = FMath::Max(PeakGravel, ContactSim->PatchInfo[I].GravelFraction);
+    }
+
+    const double SignedLatM = FVector2D::CrossProduct(Road.Tangent, Pos2D - Road.Point) * 0.01;
+    const double ForwardSpeedMps = FMath::Max(0.0, FVector2D(Velocity) | Road.Tangent);
+    const double SignedCurvInvM = Route.SignedCurvatureAtEdge(Road.Edge);
+    double PreviewSpeedMps = 0.0;
+    if (Racer && Racer->Speed.IsValidIndex(Road.Edge))
+    {
+        PreviewSpeedMps = Racer->Speed[Road.Edge];
+    }
+
+    TourRaceRules::FStewardTickInput StewardIn;
+    StewardIn.Dt = double(Dt);
+    StewardIn.RaceElapsedS = GetRaceElapsedSeconds();
+    StewardIn.TrackLengthM = Route.Length * 0.01;
+    StewardIn.StationM = Road.Along * 0.01;
+    StewardIn.LateralOffsetM = SignedLatM;
+    StewardIn.SpeedMps = ForwardSpeedMps;
+    StewardIn.TrackPreviewSpeedMps = PreviewSpeedMps;
+    StewardIn.SignedCurvatureInvM = SignedCurvInvM;
+    StewardIn.DrivenStep2DM = DrivenStep2DM;
+    StewardIn.MinWheelExcessM = LimitsSample.MinExcessCm * 0.01;
+    StewardIn.WheelsOutsideCount = LimitsSample.WheelsOutsideCount;
+    StewardIn.PeakGravelFraction = PeakGravel;
+    StewardIn.bFourWheelsOut = !LimitsSample.bOnTrack;
+    StewardIn.bUsedTrackRecovery = false;
+    StewardIn.bActive = bStewardActive && !bCarFinishedRace && !IsCheckeredBannerActive() && !IsRaceResultsOpen();
+
+    const TourRaceRules::FStewardEvent Event = TrackLimitSteward.Tick(StewardIn);
+    if (Event.Verdict != TourRaceRules::EStewardVerdict::None)
+    {
+        UE_LOG(LogTemp, Display, TEXT("TOUR STEWARD [%s] verdict=%s strike=%d +%.1fs total=%.1fs chord=%.1fm gain=%.2fs"),
+            *DriverIdentity.ShortCode, TourRaceRules::VerdictName(Event.Verdict), Event.StrikeNumber,
+            Event.PenaltyAddedS, Event.TotalPenaltyS, Event.ChordSavingsM, Event.EstTimeGainS);
+    }
+
+    const int32 PreviousCount = Lap.Count;
+    const double PreviousLapProgress = Lap.Progress;
+    if (bStewardActive)
+    {
+        Lap.Advance(Dt, Road.Along, Route.Length, LimitsSample.bOnTrack, IsRaceCountingMode());
+        if (Lap.Count != PreviousCount || Lap.Progress + Route.Length * 0.5 < PreviousLapProgress)
+        {
+            TrackLimits.Reset();
+            TrackLimitSteward.OnLapCompleted();
+        }
+        const int32 Goal = GetActiveLapGoal();
+        if (Goal > 0 && !bCarFinishedRace && Lap.Count >= Goal)
+        {
+            bCarFinishedRace = true;
+            CarRawFinishTimeS = FMath::Max(0.01, GetRaceElapsedSeconds() - Lap.LastCrossOvershootS);
+            UE_LOG(LogTemp, Display, TEXT("TOUR FINISH car=%d [%s] laps=%d rawTime=%.3fs penalty=+%.1fs"),
+                DriverIdentity.CarIndex, *DriverIdentity.ShortCode, Lap.Count, CarRawFinishTimeS, GetTotalPenaltySeconds());
+        }
+    }
 }
 
 void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const FVector& Velocity,
@@ -410,6 +497,22 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         bPendingWindowApply = false;
     }
     bPauseTransitionFrame = false;
+
+    // 0) Post-Race Results Leaderboard overlay (world paused; handles RACE AGAIN / RETURN TO MENU).
+    if (RaceFinishPhase == TourRace::ERaceFinishPhase::ResultsOverlay)
+    {
+        HandleRaceResultsInput(PC, Dt);
+        bOutMenuBlocking = true;
+        return false;
+    }
+
+    // 0b) Live 1.8 s Checkered Banner cooldown cruise: block manual Pause / Settings / Menu / Recovery.
+    if (RaceFinishPhase == TourRace::ERaceFinishPhase::CheckeredBanner)
+    {
+        bOutMenuBlocking = false;
+        if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
+        return true;
+    }
 
     // 1) In-Game Pause Menu active (world paused; handles Pause Menu & Settings-from-Pause).
     if (PauseMenu.bOpen)
@@ -738,6 +841,22 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Brake = FMath::Clamp((Speed - TargetSpeed - 1.) * .05, 0., .5);
         }
     }
+    const bool bCooldownCruise = IsCheckeredBannerActive() && !bAutoDrive && !bStraight && Route.Length > 0.;
+    if (bCooldownCruise)
+    {
+        // Smooth post-finish centerline cooldown cruise (~85 km/h) during the 1.8 s Checkered Banner
+        // so the player car coasts cleanly past the finish line with zero barrier crashes.
+        const double LookAhead = FMath::Clamp(Speed * 12., 900., 1800.);
+        const FVector2D Rear = FVector2D(Position - Forward * Layout.Rear);
+        const FVector2D Delta = Route.At(Road.Along + LookAhead) - Rear;
+        const double Lateral = Delta | FVector2D(GetActorRightVector());
+        const double Requested = FMath::RadiansToDegrees(FMath::Atan2(2. * Layout.Base() * Lateral, FMath::Max(1.0, Delta.SizeSquared())));
+        Input = FMath::Clamp(Requested / FMath::Max(0.5f, Limit), -1., 1.);
+        const double TargetCruiseKph = TourRace::CooldownCruiseSpeedMps * 3.6;
+        const double ErrKph = TargetCruiseKph - Speed;
+        Pedal = FMath::Clamp(ErrKph * 0.03, 0.0, 0.25);
+        Brake = FMath::Clamp((-ErrKph - 4.0) * 0.025, 0.0, 0.35);
+    }
     if (bAutoDrive)
     {
         PeakThrottle = FMath::Max(PeakThrottle, Pedal);
@@ -748,7 +867,13 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck) GroundCheck->Drive(Input, Pedal, Brake);
 #endif
-    if (bWheelInputActive)
+    if (bCooldownCruise)
+    {
+        CountersteerAssistState.Reset();
+        Steer = FMath::FInterpTo(Steer, Input * Limit, Dt, 7.f);
+        ManualDriverSteerDeg = Steer;
+    }
+    else if (bWheelInputActive)
     {
         CountersteerAssistState.Reset();
         Steer = WheelDirectSteerDeg;
@@ -810,14 +935,20 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     // The front tires use the filtered angle, which can lag a reversal.
     SteeringInput = bAutoDrive ? FMath::Clamp(Steer / Limit, -1.f, 1.f) : Input;
     bRunning |= !bStartHold && (Pedal > .05f || Speed > 1.);
+    TourDrive::FTrackLimitsSample LimitsSample;
     bool OnRoad = true;
     if (!bStraight)
-        OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
-    bTrackRecoveryEligible = (Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession())
+    {
+        LimitsSample = UpdateCarTrackLimitsDetailed(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
+        OnRoad = LimitsSample.bOnTrack;
+    }
+    bTrackRecoveryEligible = (Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession()
+        && !IsCheckeredBannerActive() && !IsRaceResultsOpen())
         ? EvaluateTrackRecoveryEligibility().bEligible
         : false;
 #if WITH_DEV_AUTOMATION_TESTS
-    if (!bTrackRecoveryEligible && Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession())
+    if (!bTrackRecoveryEligible && Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession()
+        && !IsCheckeredBannerActive() && !IsRaceResultsOpen())
     {
         double RecoverHintAt = -1.;
         if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudRecoverHintAt="), RecoverHintAt)
@@ -828,13 +959,9 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
 #endif
     const int32 PreviousCount = Lap.Count;
-    const double PreviousLapProgress = Lap.Progress;
-    if (bRunning && !bStartHold && !bStraight)
+    if (!bStraight)
     {
-        Lap.Advance(Dt, Road.Along, Route.Length, OnRoad);
-        // Reset off-track debounce cleanly on crossing Start/Finish onto a fresh lap.
-        if (Lap.Count != PreviousCount || Lap.Progress + Route.Length * .5 < PreviousLapProgress)
-            TrackLimits.Reset();
+        TickCarStewardAndLap(Dt, Position, Velocity, Road, LimitsSample, bRunning && !bStartHold);
     }
     if (bAutoDrive && !bStartHold)
     {
@@ -847,7 +974,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             StalledSeconds = 0;
         }
         else StalledSeconds += Dt;
-        if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
+        // Decouple AI recovery from track-limit warnings in Race/Spectate mode so minor
+        // excursions never force AI recovery; single-car Qualifying CI gates keep !Lap.bValid.
+        const bool bNeedsAiRecovery = (IsRaceCountingMode() ? (Road.Distance > 1500.0) : !Lap.bValid)
+            || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.;
+        if (bNeedsAiRecovery)
         {
             if (!bRecovering)
             {
@@ -856,7 +987,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
                 Instruments.ResetHudVisualHistory();
             }
             bRecovering = true;
-            Lap.bValid = false;
+            if (!IsRaceCountingMode()) Lap.bValid = false;
         }
         else bRecovering = false;
     }

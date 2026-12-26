@@ -219,7 +219,7 @@ void FPanel::Menu(const ATourDriver& Car) const
     if (!Garage)
     {
         GlassBox(60,729,1136,94,Glass,16);
-        const bool Solo=M.RaceMode==ERaceMode::Solo;
+        const bool Solo = EffectiveAICount(M) == 0;
         const FString DiffText=Solo?FString(TEXT("\u2014")):CleanValue(TourSettings::ValueText(Car.Settings,TourSettings::ESettingId::AiDifficulty));
         if (Home)
         {

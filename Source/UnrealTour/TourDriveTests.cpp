@@ -1,4 +1,5 @@
 #include "TourMode.h"
+#include "TourRaceRules.h"
 #include "Mode/TourModeInternal.h"
 #include "Track/CircuitLayout.h"
 #include "Track/TourTrack.h"
@@ -153,6 +154,198 @@ bool FTourTrackLimitsTest::RunTest(const FString&)
     }
     TestTrue(TEXT("Subsequent clean lap stays valid"), Lap.bValid);
     TestEqual(TEXT("Subsequent clean lap is credited"), Lap.Count, 1);
+
+    // 8. Race mode FLap::Advance(bRaceCountingMode=true): off-track lap ALWAYS counts on S/F crossing
+    //    (>= 85% track length) so cars never teleport backwards in Standings, while dirty laps cannot claim Best!
+    {
+        FLap RaceLap;
+        RaceLap.ResetGridSlot(-800.0, R.Length);
+        // Launch over S/F does not prematurely credit Lap 1.
+        RaceLap.Advance(0.1, R.Length - 400.0, R.Length, true, true);
+        RaceLap.Advance(0.1, 100.0, R.Length, true, true);
+        TestEqual(TEXT("Race staggered launch crossing does not credit Lap 1"), RaceLap.Count, 0);
+
+        const int32 N = Samples.Num();
+        for (int32 I = 2; I <= N + 1; ++I)
+        {
+            const auto On = R.Project(FVector2D(Samples[I % N]));
+            const bool bOffAtMid = (I == N / 2);
+            RaceLap.Advance(0.1, On.Along, R.Length, !bOffAtMid, true);
+        }
+        TestEqual(TEXT("Race mode dirty lap STILL increments Lap.Count (no rank teleport)"), RaceLap.Count, 1);
+        TestFalse(TEXT("Race mode dirty lap marked bLastLapClean=false"), RaceLap.bLastLapClean);
+        TestEqual(TEXT("Race mode dirty lap excluded from Best (Fastest Clean Lap)"), RaceLap.Best, 0.0);
+        TestTrue(TEXT("Race mode next lap starts clean after S/F"), RaceLap.bCleanLap && RaceLap.bValid);
+
+        // Complete Lap 2 cleanly: both Count and Best update.
+        for (int32 I = 2; I <= N + 1; ++I)
+        {
+            const auto On = R.Project(FVector2D(Samples[I % N]));
+            RaceLap.Advance(0.1, On.Along, R.Length, true, true);
+        }
+        TestEqual(TEXT("Race mode clean Lap 2 increments Lap.Count"), RaceLap.Count, 2);
+        TestTrue(TEXT("Race mode clean Lap 2 sets Best lap"), RaceLap.bLastLapClean && RaceLap.Best > 0.0);
+    }
+
+    // 9. Qualifying final-300m cut invalidates BOTH outgoing and next flying lap.
+    {
+        FLap QualiLap;
+        QualiLap.ResetRun();
+        const double TrackLenM = R.Length * 0.01;
+        QualiLap.Advance(0.1, R.Length - 40000.0, R.Length, true, false);
+        TestFalse(TEXT("On track before final 300 m has bNextLapInvalid=false"), QualiLap.bNextLapInvalid);
+        // 4-wheels-out at TrackLength - 150 m (inside final 300 m before S/F).
+        QualiLap.Advance(0.1, R.Length - 15000.0, R.Length, false, false);
+        TestFalse(TEXT("Qualifying final-300m cut invalidates current lap"), QualiLap.bValid);
+        TestTrue(TEXT("Qualifying final-300m cut arms bNextLapInvalid"), QualiLap.bNextLapInvalid);
+        // Cross S/F cleanly back on asphalt: next flying lap must start invalid!
+        QualiLap.Advance(0.1, R.Length - 200.0, R.Length, true, false);
+        QualiLap.Advance(0.1, 200.0, R.Length, true, false);
+        TestEqual(TEXT("Qualifying invalidated lap not counted"), QualiLap.Count, 0);
+        TestFalse(TEXT("Qualifying next flying lap starts invalid after final-300m cut"), QualiLap.bValid);
+        TestFalse(TEXT("Qualifying bNextLapInvalid consumed on S/F crossing"), QualiLap.bNextLapInvalid);
+
+        TourRaceRules::FTrackLimitSteward QualiSteward;
+        QualiSteward.Reset(TourRaceRules::EStewardRuleSet::Qualifying);
+        TourRaceRules::FStewardTickInput QIn;
+        QIn.Dt = 0.05;
+        QIn.TrackLengthM = TrackLenM;
+        QIn.StationM = TrackLenM - 120.0; // inside final 300 m
+        QIn.SpeedMps = 55.0;
+        QIn.WheelsOutsideCount = 4;
+        QIn.bFourWheelsOut = true;
+        const TourRaceRules::FStewardEvent QEv = QualiSteward.Tick(QIn);
+        TestEqual(TEXT("Qualifying steward emits QualiLapAndNextInvalid in final 300 m"),
+            QEv.Verdict, TourRaceRules::EStewardVerdict::QualiLapAndNextInvalid);
+        TestTrue(TEXT("Qualifying steward ledger flags bNextLapInvalid"), QualiSteward.GetLedger().bNextLapInvalid);
+    }
+
+    // 10. FIA Option A1 Race Steward: advantage filter (gravel / speed loss / recovery),
+    //     3-strike warning ladder -> +3.0s -> +5.0s, and blatant inside chicane cut (+5.0s).
+    {
+        using namespace TourRaceRules;
+        const double TrackLenM = 5891.0;
+        double ClockS = 10.0;
+
+        auto RunExcursion = [&](FTrackLimitSteward& Steward,
+            double StartStationM, double EntrySpeedMps, double ExitSpeedMps,
+            double StationAdvancePerTickM, double DrivenArcPerTickM, int32 OffTicks,
+            double CurvInvM, double LatM, double GravelFrac, bool bTriggerRecovery) -> FStewardEvent
+        {
+            FStewardEvent LastVerdict;
+            const double Dt = 0.05;
+            double StationM = StartStationM;
+            for (int32 T = 0; T < OffTicks; ++T)
+            {
+                ClockS += Dt;
+                StationM = FMath::Fmod(StationM + StationAdvancePerTickM, TrackLenM);
+                FStewardTickInput In;
+                In.Dt = Dt;
+                In.RaceElapsedS = ClockS;
+                In.TrackLengthM = TrackLenM;
+                In.StationM = StationM;
+                In.LateralOffsetM = LatM;
+                In.SpeedMps = FMath::Lerp(EntrySpeedMps, ExitSpeedMps, double(T + 1) / double(OffTicks));
+                In.TrackPreviewSpeedMps = EntrySpeedMps;
+                In.SignedCurvatureInvM = CurvInvM;
+                In.DrivenStep2DM = DrivenArcPerTickM;
+                In.MinWheelExcessM = 0.6;
+                In.WheelsOutsideCount = 4;
+                In.PeakGravelFraction = GravelFrac;
+                In.bFourWheelsOut = true;
+                const FStewardEvent Ev = Steward.Tick(In);
+                if (Ev.Verdict != EStewardVerdict::None) LastVerdict = Ev;
+                if (bTriggerRecovery && T == OffTicks / 2) Steward.NotifyTrackRecovery();
+            }
+            // Rejoin cleanly past RejoinHysteresisS (0.35 s = 8 ticks @ 0.05 s).
+            for (int32 T = 0; T < 10; ++T)
+            {
+                ClockS += Dt;
+                StationM = FMath::Fmod(StationM + ExitSpeedMps * Dt, TrackLenM);
+                FStewardTickInput In;
+                In.Dt = Dt;
+                In.RaceElapsedS = ClockS;
+                In.TrackLengthM = TrackLenM;
+                In.StationM = StationM;
+                In.LateralOffsetM = 0.0;
+                In.SpeedMps = ExitSpeedMps;
+                In.TrackPreviewSpeedMps = EntrySpeedMps;
+                In.SignedCurvatureInvM = 0.0;
+                In.DrivenStep2DM = ExitSpeedMps * Dt;
+                In.MinWheelExcessM = -2.0;
+                In.WheelsOutsideCount = 0;
+                In.PeakGravelFraction = 0.0;
+                In.bFourWheelsOut = false;
+                const FStewardEvent Ev = Steward.Tick(In);
+                if (Ev.Verdict != EStewardVerdict::None) LastVerdict = Ev;
+            }
+            // Wait out ExcursionCooldownS (1.0 s) on track.
+            for (int32 T = 0; T < 25; ++T)
+            {
+                ClockS += Dt;
+                StationM = FMath::Fmod(StationM + ExitSpeedMps * Dt, TrackLenM);
+                FStewardTickInput In;
+                In.Dt = Dt;
+                In.RaceElapsedS = ClockS;
+                In.TrackLengthM = TrackLenM;
+                In.StationM = StationM;
+                In.SpeedMps = ExitSpeedMps;
+                In.DrivenStep2DM = ExitSpeedMps * Dt;
+                In.WheelsOutsideCount = 0;
+                In.bFourWheelsOut = false;
+                Steward.Tick(In);
+            }
+            return LastVerdict;
+        };
+
+        FTrackLimitSteward Steward;
+        Steward.Reset(EStewardRuleSet::RaceFiaA1);
+
+        // 10a. Gravel trap wide exit: 0 strikes, +0.0 s (OffTrackNoGain).
+        const FStewardEvent GravelEv = RunExcursion(Steward, 1000.0, 50.0, 30.0, 1.8, 2.0, 10, 0.01, -9.0, 0.45, false);
+        TestEqual(TEXT("Gravel trap wide exit emits OffTrackNoGain"), GravelEv.Verdict, EStewardVerdict::OffTrackNoGain);
+        TestEqual(TEXT("Gravel trap adds 0 strikes"), Steward.GetLedger().WarningCount, 0);
+        TestEqual(TEXT("Gravel trap adds 0.0 s penalty"), Steward.GetLedger().TotalPenaltyS, 0.0);
+
+        // 10b. Speed-loss runoff without shortcut: 0 strikes, +0.0 s (OffTrackNoGain).
+        const FStewardEvent LossEv = RunExcursion(Steward, 1500.0, 50.0, 35.0, 1.9, 2.0, 10, 0.01, -9.0, 0.0, false);
+        TestEqual(TEXT("Speed-loss runoff emits OffTrackNoGain"), LossEv.Verdict, EStewardVerdict::OffTrackNoGain);
+        TestEqual(TEXT("Speed-loss runoff adds 0 strikes"), Steward.GetLedger().WarningCount, 0);
+
+        // 10c. Track recovery during off-track: 0 strikes, +0.0 s (OffTrackNoGain).
+        const FStewardEvent RecovEv = RunExcursion(Steward, 2000.0, 50.0, 50.0, 3.0, 2.5, 10, 0.01, +9.0, 0.0, true);
+        TestEqual(TEXT("Track recovery excursion emits OffTrackNoGain"), RecovEv.Verdict, EStewardVerdict::OffTrackNoGain);
+        TestEqual(TEXT("Track recovery adds 0 strikes"), Steward.GetLedger().WarningCount, 0);
+
+        // 10d. 5 advantage-gaining inside corner cuts (moderate ~5 m chord):
+        //      Warning1 -> Warning2 -> Warning3Final -> Penalty3s (+3.0s) -> Penalty5s (+5.0s) = +8.0s total!
+        const EStewardVerdict ExpectedLadder[5] = {
+            EStewardVerdict::Warning1,
+            EStewardVerdict::Warning2,
+            EStewardVerdict::Warning3Final,
+            EStewardVerdict::Penalty3s,
+            EStewardVerdict::Penalty5s
+        };
+        for (int32 StrikeIdx = 0; StrikeIdx < 5; ++StrikeIdx)
+        {
+            const FStewardEvent Ev = RunExcursion(Steward, 2500.0 + StrikeIdx * 200.0,
+                50.0, 50.0, 3.0, 2.5, 10, 0.01, +9.0, 0.0, false);
+            TestEqual(*FString::Printf(TEXT("Strike %d verdict matches FIA A1 ladder"), StrikeIdx + 1),
+                Ev.Verdict, ExpectedLadder[StrikeIdx]);
+        }
+        TestEqual(TEXT("5 strikes accumulate WarningCount == 5"), Steward.GetLedger().WarningCount, 5);
+        TestEqual(TEXT("Strikes 4 (+3s) + 5 (+5s) total +8.0 s"), Steward.GetLedger().TotalPenaltyS, 8.0);
+
+        // 10e. Blatant inside chicane cut (>= 18 m chord savings) immediately adds +5.0 s bypassing warnings!
+        FTrackLimitSteward CutSteward;
+        CutSteward.Reset(EStewardRuleSet::RaceFiaA1);
+        const FStewardEvent CutEv = RunExcursion(CutSteward, 4000.0, 50.0, 50.0, 5.0, 2.5, 10, 0.015, +10.0, 0.0, false);
+        TestEqual(TEXT("Blatant inside chicane cut emits SevereCutPenalty5s immediately"),
+            CutEv.Verdict, EStewardVerdict::SevereCutPenalty5s);
+        TestEqual(TEXT("Blatant chicane cut adds +5.0 s penalty"), CutSteward.GetLedger().TotalPenaltyS, 5.0);
+        TestEqual(TEXT("Blatant chicane cut bypasses warning strike count"), CutSteward.GetLedger().WarningCount, 0);
+        TestEqual(TEXT("Blatant chicane cut increments SevereCutCount"), CutSteward.GetLedger().SevereCutCount, 1);
+    }
     return true;
 }
 

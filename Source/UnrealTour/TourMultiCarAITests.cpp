@@ -3,6 +3,7 @@
 #include "TourDisplay.h"
 #include "TourRaceSession.h"
 #include "TourRacingDriver.h"
+#include "TourSettings.h"
 #include "Menu/TourMenuModel.h"
 #include "Track/TourTrack.h"
 #include "Track/TourTrackRegistry.h"
@@ -36,18 +37,20 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
     // 1. Decoupled Race Mode & AI Count session model + INI persistence round-trip.
     {
         FMenuState State;
-        TestTrue(TEXT("Default race mode is Solo"), State.RaceMode == ERaceMode::Solo);
-        TestEqual(TEXT("Solo effective AI count is 0"), EffectiveAICount(State), 0);
-        TestEqual(TEXT("Solo total grid cars is 1"), TotalGridCars(State), 1);
-        TestEqual(TEXT("Solo MinAICount is 0"), MinAICount(ERaceMode::Solo), 0);
-        TestEqual(TEXT("Solo MaxAICount is 0"), MaxAICount(ERaceMode::Solo), 0);
+        TestTrue(TEXT("Default race mode is Race"), State.RaceMode == ERaceMode::Race);
+        TestEqual(TEXT("Default Race effective AI count is 7"), EffectiveAICount(State), DefaultRaceAICount);
+        TestEqual(TEXT("Default Race total grid cars is 8"), TotalGridCars(State), MaxGridCars);
+        TestEqual(TEXT("Default Race lap count is 3"), State.LapCount, DefaultLapCount);
+        TestEqual(TEXT("Qualifying MinAICount is 0"), MinAICount(ERaceMode::Qualifying), 0);
+        TestEqual(TEXT("Qualifying MaxAICount is 1"), MaxAICount(ERaceMode::Qualifying), 1);
         TestEqual(TEXT("Race MinAICount is 1"), MinAICount(ERaceMode::Race), 1);
         TestEqual(TEXT("Race MaxAICount is MaxGridCars-1"), MaxAICount(ERaceMode::Race), MaxGridCars - 1);
         TestEqual(TEXT("Spectate MinAICount is 2"), MinAICount(ERaceMode::Spectate), 2);
         TestEqual(TEXT("Spectate MaxAICount is MaxGridCars"), MaxAICount(ERaceMode::Spectate), MaxGridCars);
 
-        ERaceMode Parsed = ERaceMode::Solo;
-        TestTrue(TEXT("Parse solo"), ParseRaceMode(TEXT("solo"), Parsed) && Parsed == ERaceMode::Solo);
+        ERaceMode Parsed = ERaceMode::Race;
+        TestTrue(TEXT("Parse solo alias -> Qualifying"), ParseRaceMode(TEXT("solo"), Parsed) && Parsed == ERaceMode::Qualifying);
+        TestTrue(TEXT("Parse qualifying"), ParseRaceMode(TEXT("Qualifying"), Parsed) && Parsed == ERaceMode::Qualifying);
         TestTrue(TEXT("Parse race"), ParseRaceMode(TEXT("Race"), Parsed) && Parsed == ERaceMode::Race);
         TestTrue(TEXT("Parse spectate"), ParseRaceMode(TEXT("SPECTATE"), Parsed) && Parsed == ERaceMode::Spectate);
         TestFalse(TEXT("Reject unknown mode"), ParseRaceMode(TEXT("drift"), Parsed));
@@ -69,14 +72,17 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
         const FString IniPath = Dir / TEXT("MainMenu.ini");
         IFileManager::Get().DeleteDirectory(*Dir, false, true);
         SetAICount(State, 2);
-        TestTrue(TEXT("Write menu config with RaceMode/AICount"), WriteUserConfig(IniPath, State, TEXT("")));
+        SetLapCount(State, 5);
+        TestTrue(TEXT("Write menu config with RaceMode/AICount/LapCount"), WriteUserConfig(IniPath, State, TEXT("")));
         const FConfigValues Reloaded = ReadConfigFile(IniPath);
+        TestEqual(TEXT("Saved ConfigVersion is 2"), Reloaded.ConfigVersion, FString(TEXT("2")));
         TestEqual(TEXT("Saved RaceMode is spectate"), Reloaded.RaceMode, FString(TEXT("spectate")));
         TestEqual(TEXT("Saved AICount is 2"), Reloaded.AICount, FString(TEXT("2")));
+        TestEqual(TEXT("Saved LapCount is 5"), Reloaded.LapCount, FString(TEXT("5")));
         FMenuState Restored;
         ApplyConfig(Restored, Reloaded);
-        TestTrue(TEXT("Restored Spectate mode with 2 AI"),
-            Restored.RaceMode == ERaceMode::Spectate && EffectiveAICount(Restored) == 2);
+        TestTrue(TEXT("Restored Spectate mode with 2 AI and 5 Laps"),
+            Restored.RaceMode == ERaceMode::Spectate && EffectiveAICount(Restored) == 2 && Restored.LapCount == 5);
         IFileManager::Get().DeleteDirectory(*Dir, false, true);
     }
 
@@ -595,7 +601,8 @@ namespace
             }
             case 7:
             {
-                H.Primary->MenuSetRaceMode(TourMenu::ERaceMode::Solo);
+                H.Primary->MenuSetRaceMode(TourMenu::ERaceMode::Qualifying);
+                H.Primary->MenuSetAICount(0);
                 H.Primary->StartDriveFromMenu();
                 Stage = 8;
                 WaitFrames = 10;
@@ -603,10 +610,10 @@ namespace
             }
             case 8:
             {
-                if (H.Primary->IsInMenu() || H.Primary->GetActiveRaceMode() != TourMenu::ERaceMode::Solo)
-                    return Fail(TEXT("Solo mode did not start cleanly after Race mode"));
+                if (H.Primary->IsInMenu() || H.Primary->GetActiveRaceMode() != TourMenu::ERaceMode::Qualifying)
+                    return Fail(TEXT("Qualifying mode did not start cleanly after Race mode"));
                 if (!H.Primary->IsManualDrive() || H.Primary->GetRaceCarCount() != 1 || CountActiveBodies(H.World) != 1)
-                    return Fail(TEXT("Solo mode did not restore exact 1-car state"));
+                    return Fail(TEXT("Qualifying Solo mode did not restore exact 1-car state"));
                 UE_LOG(LogTemp, Display, TEXT("TOUR VERIFY MultiCarAI.Live PASS"));
                 FPlatformMisc::RequestExit(false);
                 return true;
@@ -1238,6 +1245,256 @@ bool FTourStandingStartAITest::RunTest(const FString&)
         return false;
     if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa")))
         return false;
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourRaceSessionWave0Test, "UnrealTour.MultiCarAI.RaceSession",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourRaceSessionWave0Test::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourRace;
+
+    // 1. Default session state & LapCount preset cycling (1 / 3 / 5 / 10 / 15).
+    {
+        FMenuState State;
+        TestEqual(TEXT("Default RaceMode is Race"), State.RaceMode, ERaceMode::Race);
+        TestEqual(TEXT("Default AICount is 7"), State.AICount, 7);
+        TestEqual(TEXT("Default LapCount is 3"), State.LapCount, 3);
+        TestTrue(TEXT("Race uses finite laps"), UsesFiniteLaps(ERaceMode::Race));
+        TestFalse(TEXT("Qualifying uses unlimited laps"), UsesFiniteLaps(ERaceMode::Qualifying));
+        TestTrue(TEXT("Spectate uses finite laps"), UsesFiniteLaps(ERaceMode::Spectate));
+
+        StepLapCount(State, 1);  TestEqual(TEXT("Lap preset 3 -> 5"), State.LapCount, 5);
+        StepLapCount(State, 1);  TestEqual(TEXT("Lap preset 5 -> 10"), State.LapCount, 10);
+        StepLapCount(State, 1);  TestEqual(TEXT("Lap preset 10 -> 15"), State.LapCount, 15);
+        StepLapCount(State, 1);  TestEqual(TEXT("Lap preset 15 -> 1"), State.LapCount, 1);
+        StepLapCount(State, -1); TestEqual(TEXT("Lap preset 1 -> 15"), State.LapCount, 15);
+    }
+
+    // 2. Strict Qualifying gating (0..1 AI) + LastRaceAICount memory + Auto-Upgrade toast.
+    {
+        FMenuState State;
+        State.Clock = 10.0;
+        SetAICount(State, 7);
+        SetRaceMode(State, ERaceMode::Qualifying);
+        TestEqual(TEXT("Race (7 AI) -> Qualifying resets to 0 AI (Solo)"), State.AICount, 0);
+        TestEqual(TEXT("Qualifying EffectiveLapCount is 0"), EffectiveLapCount(State), 0);
+
+        // Returning to Race restores remembered 7 AI!
+        SetRaceMode(State, ERaceMode::Race);
+        TestEqual(TEXT("Qualifying -> Race restores LastRaceAICount (7)"), State.AICount, 7);
+
+        // Race (1 AI) -> Qualifying preserves 1 AI!
+        SetAICount(State, 1);
+        SetRaceMode(State, ERaceMode::Qualifying);
+        TestEqual(TEXT("Race (1 AI) -> Qualifying preserves 1 AI"), State.AICount, 1);
+
+        // Incrementing AI from 1 in Qualifying auto-upgrades to Race (2 AI) with bilingual status toast!
+        const ETourLanguage PrevLang = TourLoc::GetLanguage();
+        TourLoc::SetLanguage(ETourLanguage::English);
+        MoveAICount(State, 1);
+        TestEqual(TEXT("Qualifying AI+ at 1 auto-upgrades to Race"), State.RaceMode, ERaceMode::Race);
+        TestEqual(TEXT("Auto-upgraded Race has 2 AI"), State.AICount, 2);
+        TestTrue(TEXT("Auto-upgrade emits active EN status toast"),
+            HasStatus(State) && State.Status.Contains(TEXT("Switched to Race mode")));
+
+        // Verify zh-CN toast as well.
+        SetRaceMode(State, ERaceMode::Qualifying);
+        SetAICount(State, 1);
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        SetAICount(State, 4);
+        TestEqual(TEXT("Qualifying SetAICount(4) auto-upgrades to Race"), State.RaceMode, ERaceMode::Race);
+        TestEqual(TEXT("Auto-upgraded Race keeps 4 AI"), State.AICount, 4);
+        TestTrue(TEXT("Auto-upgrade emits active zh-CN status toast"),
+            HasStatus(State) && State.Status.Contains(TEXT("\u6B63\u8D5B")));
+        TourLoc::SetLanguage(PrevLang);
+
+        // Qualifying 0 AI grid = 1 human pole; Qualifying 1 AI grid = Player P1 clean air + AI P2!
+        SetRaceMode(State, ERaceMode::Qualifying);
+        SetAICount(State, 0);
+        const TArray<FGridSlotSpec> QualiSolo = BuildGrid(State);
+        TestEqual(TEXT("Qualifying 0 AI builds 1-car grid"), QualiSolo.Num(), 1);
+        TestEqual(TEXT("Qualifying 0 AI is Human P1"), QualiSolo[0].Identity.Role, ECarRole::Human);
+
+        SetAICount(State, 1);
+        const TArray<FGridSlotSpec> Quali1Ai = BuildGrid(State);
+        TestEqual(TEXT("Qualifying 1 AI builds 2-car grid"), Quali1Ai.Num(), 2);
+        TestTrue(TEXT("Qualifying 1 AI puts Human at P1 clean air (GridSlot 0) ahead of AI P2 (GridSlot 1)"),
+            Quali1Ai[0].Identity.Role == ECarRole::Human && Quali1Ai[0].Identity.GridSlot == 0 &&
+            Quali1Ai[1].Identity.Role == ECarRole::AI && Quali1Ai[1].Identity.GridSlot == 1 &&
+            Quali1Ai[0].StationOffsetM > Quali1Ai[1].StationOffsetM);
+    }
+
+    // 3. ConfigVersion=2 one-time migration preserving user vehicle/paint/track while upgrading legacy Solo -> Race/7/3.
+    {
+        const FConfigValues Defaults = ReadConfigFile(DefaultMenuConfigPath());
+        TestEqual(TEXT("DefaultMenu.ini ConfigVersion=2"), Defaults.ConfigVersion, FString(TEXT("2")));
+        TestEqual(TEXT("DefaultMenu.ini RaceMode=race"), Defaults.RaceMode, FString(TEXT("race")));
+        TestEqual(TEXT("DefaultMenu.ini AICount=7"), Defaults.AICount, FString(TEXT("7")));
+        TestEqual(TEXT("DefaultMenu.ini LapCount=3"), Defaults.LapCount, FString(TEXT("3")));
+
+        FConfigValues LegacyV1;
+        LegacyV1.Vehicle = TEXT("huracan-gt3");
+        LegacyV1.Paint = TEXT("corsa");
+        LegacyV1.Track = TEXT("spa-francorchamps-gp");
+        LegacyV1.MapView = TEXT("cinematic");
+        LegacyV1.RaceMode = TEXT("solo");
+        LegacyV1.AICount = TEXT("0");
+
+        FMenuState Migrated;
+        ResolveConfig(Migrated, Defaults, LegacyV1, FConfigValues());
+        TestEqual(TEXT("v1 migration preserves Vehicle"), GetVehicle(Migrated).Id, FString(TEXT("huracan-gt3")));
+        TestEqual(TEXT("v1 migration preserves Paint"), GetPaint(Migrated).Id, FString(TEXT("corsa")));
+        TestEqual(TEXT("v1 migration preserves Track"), GetTrack(Migrated).Id, FString(TEXT("spa-francorchamps-gp")));
+        TestEqual(TEXT("v1 migration preserves MapView"), Migrated.MapView, EMapView::Cinematic);
+        TestEqual(TEXT("v1 migration upgrades legacy solo -> Race"), Migrated.RaceMode, ERaceMode::Race);
+        TestEqual(TEXT("v1 migration sets AICount=7"), Migrated.AICount, 7);
+        TestEqual(TEXT("v1 migration sets LapCount=3"), Migrated.LapCount, 3);
+
+        // ConfigVersion=2 explicit Qualifying choice MUST be preserved!
+        FConfigValues ExplicitV2;
+        ExplicitV2.ConfigVersion = TEXT("2");
+        ExplicitV2.RaceMode = TEXT("qualifying");
+        ExplicitV2.AICount = TEXT("0");
+        FMenuState KeptV2;
+        ResolveConfig(KeptV2, Defaults, ExplicitV2, FConfigValues());
+        TestEqual(TEXT("v2 explicit Qualifying is preserved"), KeptV2.RaceMode, ERaceMode::Qualifying);
+        TestEqual(TEXT("v2 explicit Qualifying keeps 0 AI"), KeptV2.AICount, 0);
+
+        // TourSettings [Session] LapCount round-trip + -TourLaps= CLI override.
+        TourSettings::FTourSettings S;
+        TourSettings::ResetToDefaults(S);
+        TestEqual(TEXT("TourSettings default SessionLapCount is 3"), S.SessionLapCount, 3);
+        S.SessionLapCount = 10;
+        const FString SettingsPath = FPaths::ProjectSavedDir() / TEXT("MultiCarTest/RaceSessionSettings.ini");
+        FString Err;
+        TestTrue(TEXT("Save TourSettings with LapCount=10"), TourSettings::SaveToFile(S, SettingsPath, &Err));
+        TourSettings::FTourSettings LoadedS;
+        TourSettings::ResetToDefaults(LoadedS);
+        TestTrue(TEXT("Load TourSettings with LapCount=10"), TourSettings::LoadFromFile(LoadedS, SettingsPath, &Err));
+        TestEqual(TEXT("TourSettings [Session] LapCount persisted"), LoadedS.SessionLapCount, 10);
+        const TourSettings::FCliOverrides CliOv = TourSettings::ParseCommandLine(TEXT("-TourLaps=15"));
+        const TourSettings::FTourSettings ResolvedS = TourSettings::Resolve(TourSettings::FTourSettings(), LoadedS, CliOv);
+        TestEqual(TEXT("CLI -TourLaps=15 overrides saved LapCount"), ResolvedS.SessionLapCount, 15);
+        IFileManager::Get().Delete(*SettingsPath, false, true, true);
+    }
+
+    // 4. Post-Race ComputeFinalResults(): penalty re-sorting, unfinished projection, Fastest Clean Lap, registry tags.
+    {
+        const double TrackLenM = 5891.0;
+        const int32 LapGoal = 3;
+        const double RaceElapsedS = 368.0;
+
+        TArray<FCarFinishInput> Inputs;
+        // Car 1 (AI, 992): physically crosses line first at 364.0 s, BUT carries +5.0 s penalty -> Adjusted 369.0 s!
+        {
+            FCarFinishInput C;
+            C.CarIndex = 1;
+            C.Identity.CarIndex = 1;
+            C.Identity.GridSlot = 0;
+            C.Identity.DisplayName = TEXT("#27 Precision Pace");
+            C.Identity.ShortCode = TEXT("PRC");
+            C.Identity.Role = ECarRole::AI;
+            C.Identity.VehicleId = TEXT("porsche-992-gt3-r");
+            C.VehicleId = ETourVehicleId::Porsche992Gt3R;
+            C.CompletedLaps = 3;
+            C.TotalProgressM = 3.0 * TrackLenM + 80.0;
+            C.BestCleanLapS = 120.50; // Fastest clean lap overall!
+            C.TotalPenaltyS = 5.0;
+            C.WarningCount = 4;
+            C.PenaltyCount = 1;
+            C.bFinished = true;
+            C.RawFinishTimeS = 364.0;
+            Inputs.Add(C);
+        }
+        // Car 0 (Player, Huracan GT3): physically crosses 2nd at 366.0 s, 0 penalty -> Adjusted 366.0 s -> PROMOTED TO P1!
+        {
+            FCarFinishInput C;
+            C.CarIndex = 0;
+            C.Identity.CarIndex = 0;
+            C.Identity.GridSlot = 2;
+            C.Identity.DisplayName = TEXT("Player");
+            C.Identity.ShortCode = TEXT("PLY");
+            C.Identity.Role = ECarRole::Human;
+            C.Identity.VehicleId = TEXT("huracan-gt3");
+            C.VehicleId = ETourVehicleId::HuracanGt3;
+            C.CompletedLaps = 3;
+            C.TotalProgressM = 3.0 * TrackLenM + 35.0;
+            C.BestCleanLapS = 121.20;
+            C.TotalPenaltyS = 0.0;
+            C.bFinished = true;
+            C.RawFinishTimeS = 366.0;
+            Inputs.Add(C);
+        }
+        // Car 2 (AI, SU7 Ultra): still 400 m short of finish at T=368.0 s -> deterministically projected.
+        {
+            FCarFinishInput C;
+            C.CarIndex = 2;
+            C.Identity.CarIndex = 2;
+            C.Identity.GridSlot = 1;
+            C.Identity.DisplayName = TEXT("#83 Apex Hunter");
+            C.Identity.ShortCode = TEXT("APX");
+            C.Identity.Role = ECarRole::AI;
+            C.Identity.VehicleId = TEXT("su7-ultra");
+            C.VehicleId = ETourVehicleId::Su7Ultra;
+            C.CompletedLaps = 2;
+            C.TotalProgressM = 3.0 * TrackLenM - 400.0;
+            C.BestCleanLapS = 122.0;
+            C.TotalPenaltyS = 0.0;
+            C.bFinished = false;
+            Inputs.Add(C);
+        }
+        // Car 3 (AI, Huracan GT3): 1200 m short -> projected strictly behind Car 2.
+        {
+            FCarFinishInput C;
+            C.CarIndex = 3;
+            C.Identity.CarIndex = 3;
+            C.Identity.GridSlot = 3;
+            C.Identity.DisplayName = TEXT("#44 Iron Wall");
+            C.Identity.ShortCode = TEXT("WAL");
+            C.Identity.Role = ECarRole::AI;
+            C.Identity.VehicleId = TEXT("huracan-gt3");
+            C.VehicleId = ETourVehicleId::HuracanGt3;
+            C.CompletedLaps = 2;
+            C.TotalProgressM = 3.0 * TrackLenM - 1200.0;
+            C.BestCleanLapS = 122.0;
+            C.TotalPenaltyS = 3.0;
+            C.WarningCount = 4;
+            C.PenaltyCount = 1;
+            C.bFinished = false;
+            Inputs.Add(C);
+        }
+
+        const TArray<FCarRaceResult> Results = ComputeFinalResults(Inputs, LapGoal, TrackLenM, RaceElapsedS);
+        TestEqual(TEXT("ComputeFinalResults returns all 4 cars"), Results.Num(), 4);
+
+        // Player promoted to P1 (366.0 s) ahead of penalized physical P1 (364 + 5 = 369.0 s)!
+        TestEqual(TEXT("P1 after penalty re-sort is Player (Car 0)"), Results[0].CarIndex, 0);
+        TestEqual(TEXT("P1 FinalPosition is 1"), Results[0].FinalPosition, 1);
+        TestEqual(TEXT("P1 TrackFinishOrder was 2"), Results[0].TrackFinishOrder, 2);
+        TestTrue(TEXT("P1 is clean race"), Results[0].bCleanRace && Results[0].bIsPlayer);
+        TestEqual(TEXT("P1 GapToWinnerS is 0"), Results[0].GapToWinnerS, 0.0);
+        TestEqual(TEXT("P1 HudShortTag populated from TourVehicleRegistry"), Results[0].HudShortTag, FString(TEXT("HUR")));
+
+        TestEqual(TEXT("P2 after penalty re-sort is penalized Car 1"), Results[1].CarIndex, 1);
+        TestEqual(TEXT("P2 TrackFinishOrder was 1"), Results[1].TrackFinishOrder, 1);
+        TestTrue(TEXT("P2 AdjustedTotalTimeS == 369.0 s"), FMath::IsNearlyEqual(Results[1].AdjustedTotalTimeS, 369.0, 1.e-3));
+        TestTrue(TEXT("P2 GapToWinnerS == +3.0 s"), FMath::IsNearlyEqual(Results[1].GapToWinnerS, 3.0, 1.e-3));
+        TestTrue(TEXT("P2 holds overall Fastest Clean Lap"), Results[1].bHasFastestLap && !Results[0].bHasFastestLap);
+        TestFalse(TEXT("P2 is not clean race"), Results[1].bCleanRace);
+        TestEqual(TEXT("P2 HudShortTag is 992"), Results[1].HudShortTag, FString(TEXT("992")));
+
+        TestEqual(TEXT("P3 is projected Car 2"), Results[2].CarIndex, 2);
+        TestTrue(TEXT("P3 is projected with finite time > RaceElapsedS"),
+            Results[2].bProjected && !Results[2].bFinishedOnTrack && FMath::IsFinite(Results[2].RawFinishTimeS) && Results[2].RawFinishTimeS > RaceElapsedS);
+        TestEqual(TEXT("P3 HudShortTag is SU7"), Results[2].HudShortTag, FString(TEXT("SU7")));
+
+        TestEqual(TEXT("P4 is projected Car 3 strictly behind P3"), Results[3].CarIndex, 3);
+        TestTrue(TEXT("Projected times are strictly monotonic"), Results[3].AdjustedTotalTimeS > Results[2].AdjustedTotalTimeS);
+    }
 
     return true;
 }

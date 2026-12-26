@@ -242,6 +242,7 @@ void ATourDriver::BeginPlay()
         Menu.StatusUntil = -1.;
     }
     Settings.SelectedTrack = TourMenu::GetTrack(Menu).Id;
+    Settings.SessionLapCount = Menu.LapCount;
     if (bWantMenu)
     {
         ApplyRuntimeSettings(true, nullptr);
@@ -335,6 +336,19 @@ void ATourDriver::InitDrive()
     LastGlobalImpactAudioTime = -10.;
     LastGlobalImpactIntensity = 0.f;
     bMultiCarFinished = false;
+    ActiveLapGoal = 0;
+    bFinalLapTriggered = false;
+    FinalLapBannerRemainingS = 0.0;
+    RaceFinishPhase = TourRace::ERaceFinishPhase::Racing;
+    CheckeredBannerElapsedS = 0.0;
+    CheckeredBannerRank = 1;
+    FinalResults.Reset();
+    RaceResultsFocusIndex = 0;
+    RaceResultsGamepadNav.Reset();
+    PrevStewardPos2D = FVector2D::ZeroVector;
+    bHasPrevStewardPos2D = false;
+    bCarFinishedRace = false;
+    CarRawFinishTimeS = 0.0;
     StartSequence.SkipImmediate();
     bStartSequenceEnabled = false;
     RacecraftMemory = {};
@@ -363,14 +377,35 @@ void ATourDriver::InitDrive()
     bPhoto = FParse::Param(CmdLine, TEXT("TourPhoto"));
     bTest = FParse::Param(CmdLine, TEXT("TourSmoke"));
 
-    // Single-car automation/smoke/straight modes always stay Solo to preserve all existing gates.
+    // Single-car automation/smoke/straight/AI-lap modes force Qualifying (0 AI) unless
+    // multi-car Race/Spectate was explicitly requested on the CLI, preserving all CI gates.
+    int32 CliAiLaps = 0;
+    FParse::Value(CmdLine, TEXT("TourAILaps="), CliAiLaps);
+    FString CliRaceModeStr;
+    const bool bHasExplicitRaceMode = FParse::Value(CmdLine, TEXT("TourRaceMode="), CliRaceModeStr) && !CliRaceModeStr.IsEmpty();
+    const bool bHasExplicitSpectate = FParse::Param(CmdLine, TEXT("TourSpectate"));
+    int32 CliAiCountVal = -1;
+    const bool bHasExplicitAiCount = FParse::Value(CmdLine, TEXT("TourAICount="), CliAiCountVal);
+    const bool bExplicitMultiCarCli = bHasExplicitSpectate || bHasExplicitAiCount
+        || (bHasExplicitRaceMode && (CliRaceModeStr.Equals(TEXT("race"), ESearchCase::IgnoreCase)
+            || CliRaceModeStr.Equals(TEXT("vsai"), ESearchCase::IgnoreCase)
+            || CliRaceModeStr.Equals(TEXT("spectate"), ESearchCase::IgnoreCase)
+            || CliRaceModeStr.Equals(TEXT("spectator"), ESearchCase::IgnoreCase)
+            || CliRaceModeStr.Equals(TEXT("aionly"), ESearchCase::IgnoreCase)));
+    const bool bSingleCarAiCli = !bExplicitMultiCarCli && (FParse::Param(CmdLine, TEXT("TourAI")) || CliAiLaps > 0);
     const bool bSingleCarAutomation = bTest || bProbe || bLapTest || bPhoto || bStraight || bStraightTest
         || FParse::Param(CmdLine, TEXT("TourManualReplay")) || FParse::Param(CmdLine, TEXT("TourGroundCheck"))
-        || FParse::Param(CmdLine, TEXT("TourC4Replay"));
+        || FParse::Param(CmdLine, TEXT("TourC4Replay")) || bSingleCarAiCli;
     TourMenu::FMenuState SessionMenu = Menu;
     if (bSingleCarAutomation)
-        TourMenu::SetRaceMode(SessionMenu, TourMenu::ERaceMode::Solo);
+    {
+        TourMenu::SetRaceMode(SessionMenu, TourMenu::ERaceMode::Qualifying);
+        TourMenu::SetAICount(SessionMenu, 0);
+    }
     ActiveRaceMode = SessionMenu.RaceMode;
+    TrackLimitSteward.Reset(IsRaceCountingMode()
+        ? TourRaceRules::EStewardRuleSet::RaceFiaA1
+        : TourRaceRules::EStewardRuleSet::Qualifying);
 
     // Ensure the world track actor matches the selected circuit and build its 3D route & sectors.
     // On direct launches, explicit -TourTrack= / -Track= CLI overrides take precedence;
@@ -481,7 +516,8 @@ void ATourDriver::InitDrive()
     {
         FParse::Value(CmdLine, TEXT("TourAILaps="), AutoLapGoal);
         const bool bSpectateMode = (ActiveRaceMode == TourMenu::ERaceMode::Spectate);
-        bAutoDrive = bSpectateMode || (ActiveRaceMode == TourMenu::ERaceMode::Solo && (FParse::Param(CmdLine, TEXT("TourAI")) || AutoLapGoal > 0));
+        const bool bQualiSolo = (ActiveRaceMode == TourMenu::ERaceMode::Qualifying && TourMenu::EffectiveAICount(SessionMenu) == 0);
+        bAutoDrive = bSpectateMode || (bQualiSolo && (FParse::Param(CmdLine, TEXT("TourAI")) || AutoLapGoal > 0));
         if (bAutoDrive)
         {
             const bool Capped = FParse::Value(CmdLine, TEXT("TourCap="), SpeedCap);
@@ -531,6 +567,19 @@ void ATourDriver::InitDrive()
     }
     if (bUltra) BeginPowerLog();
 
+    if (AutoLapGoal > 0)
+    {
+        ActiveLapGoal = AutoLapGoal;
+    }
+    else if (!bSingleCarAutomation && !bStraight && TourMenu::UsesFiniteLaps(ActiveRaceMode))
+    {
+        ActiveLapGoal = TourMenu::EffectiveLapCount(SessionMenu);
+    }
+    else
+    {
+        ActiveLapGoal = 0;
+    }
+
     const double GridStartS = FPlatformTime::Seconds();
     RaceCars.Add(this);
     CarIdentities.Add(DriverIdentity);
@@ -542,7 +591,12 @@ void ATourDriver::InitDrive()
     const double GridMs = (FPlatformTime::Seconds() - GridStartS) * 1000.0;
     const double InitDriveTotalMs = (FPlatformTime::Seconds() - InitDriveStartS) * 1000.0;
 
-    bStartSequenceEnabled = TourStart::ShouldEnableFromCommandLine(
+    // Instant green release for Qualifying (0 AI / Solo) unless -TourForceStartCountdown is explicitly passed.
+    // Keep 5-red-lights standing start for Race, Spectate, and Qualifying (1 AI).
+    const bool bQualifyingSoloInstantGreen =
+        (ActiveRaceMode == TourMenu::ERaceMode::Qualifying && GridSpec.Num() <= 1)
+        && !FParse::Param(CmdLine, TEXT("TourForceStartCountdown"));
+    bStartSequenceEnabled = !bQualifyingSoloInstantGreen && TourStart::ShouldEnableFromCommandLine(
         CmdLine, GIsEditor, bTest, bProbe, bLapTest, bPhoto, bStraight, bStraightTest, AutoLapGoal);
     StartSequence.Reset(bStartSequenceEnabled);
 
@@ -700,6 +754,24 @@ void ATourDriver::ReturnToGrid()
     if (bMultiReset) Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     else Lap.ResetRun();
     TrackLimits.Reset();
+    TrackLimitSteward.Reset(IsRaceCountingMode()
+        ? TourRaceRules::EStewardRuleSet::RaceFiaA1
+        : TourRaceRules::EStewardRuleSet::Qualifying);
+    PrevStewardPos2D = FVector2D::ZeroVector;
+    bHasPrevStewardPos2D = false;
+    bCarFinishedRace = false;
+    CarRawFinishTimeS = 0.0;
+    if (!bParticipantCar)
+    {
+        bFinalLapTriggered = false;
+        FinalLapBannerRemainingS = 0.0;
+        RaceFinishPhase = TourRace::ERaceFinishPhase::Racing;
+        CheckeredBannerElapsedS = 0.0;
+        CheckeredBannerRank = 1;
+        FinalResults.Reset();
+        RaceResultsFocusIndex = 0;
+        RaceResultsGamepadNav.Reset();
+    }
     Chase.Reset();
     Cue = {};
     Instruments.ResetRun();
@@ -1018,7 +1090,10 @@ bool ATourDriver::RecoverPlayerToTrack()
     bRecovering = false;
     bWrongWay = false;
     bTrackRecoveryEligible = false;
+    TrackLimitSteward.NotifyTrackRecovery();
     TrackLimits.Reset();
+    PrevStewardPos2D = FVector2D::ZeroVector;
+    bHasPrevStewardPos2D = false;
     Lap.Previous = TargetSpot.StationCm;
     Chase.Reset();
     Instruments.ResetHudVisualHistory();
@@ -1084,4 +1159,5 @@ void ATourDriver::Tick(float Dt)
     if (TickCaptureAndPhotoHooks(PC, Dt, bReference, bKerbGrassPhotos, bCircuitPhotos)) return;
 
     StepPrimaryVehicleDrive(PC, Dt, Live, bMenuBlocking, bReference, bKerbGrassPhotos, bCircuitPhotos);
+    UpdateRaceFinishState(Dt);
 }

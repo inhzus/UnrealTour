@@ -29,10 +29,10 @@ namespace TourPauseMenu
     {
         switch (Mode)
         {
-            case TourMenu::ERaceMode::Race:     return TourLoc::Pick(TEXT("RACE"), TEXT("\u6BD4\u8D5B"));
-            case TourMenu::ERaceMode::Spectate: return TourLoc::Pick(TEXT("SPECTATE"), TEXT("\u89C2\u6218\u6A21\u5F0F"));
-            case TourMenu::ERaceMode::Solo:
-            default:                            return TourLoc::Pick(TEXT("SOLO"), TEXT("\u5355\u4EBA"));
+            case TourMenu::ERaceMode::Race:       return TourLoc::Pick(TEXT("RACE"), TEXT("\u6B63\u8D5B"));
+            case TourMenu::ERaceMode::Spectate:   return TourLoc::Pick(TEXT("SPECTATE"), TEXT("\u89C2\u6218"));
+            case TourMenu::ERaceMode::Qualifying:
+            default:                              return TourLoc::Pick(TEXT("QUALI"), TEXT("\u6392\u4F4D\u8D5B"));
         }
     }
 

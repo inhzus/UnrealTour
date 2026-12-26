@@ -458,7 +458,7 @@ void ATourDisplay::DrawHUD()
         Hit("QuitConfirmQuit",814,476,210,54);
         return;
     }
-    const bool Solo=Car->Menu.RaceMode==ERaceMode::Solo;
+    const bool Solo = EffectiveAICount(Car->Menu) == 0;
     Hit("Home",470,25,140,66); Hit("OpenVehicle",620,25,140,66);
     Hit("OpenTrack",770,25,140,66); Hit("MenuSettings",920,25,140,66);
     Hit(Home?"MenuStart":"Confirm",1216,729,324,94);

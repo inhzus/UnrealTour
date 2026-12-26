@@ -338,7 +338,7 @@ namespace
             Click({640,777},TEXT("ModePrev"));
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Solo) return Fail(TEXT("ModePrev did not step back to Solo"));
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying) return Fail(TEXT("ModePrev did not step back to Solo"));
             });
             Click({690,55},TEXT("OpenVehicle"));
             Click({888,776},TEXT("MenuPaint1"));
@@ -472,7 +472,7 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Solo || H.Car->Settings.AiDifficulty!=H.Car->DifficultyBeforeEdit)
+                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Qualifying || H.Car->Settings.AiDifficulty!=H.Car->DifficultyBeforeEdit)
                     return Fail(TEXT("Cancel did not restore the session"));
             });
             Click({844,55},TEXT("OpenTrack"));
@@ -928,7 +928,7 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Solo)
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying)
                     return Fail(TEXT("D-Pad Left on RaceMode did not return to Solo"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
             });
@@ -1214,7 +1214,7 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Solo)
+                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying)
                     return Fail(TEXT("Left Stick Left on Circuit did not return Race Mode to Solo"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
                 // R1: CIRCUIT -> SETTINGS.

@@ -277,30 +277,70 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         }
     };
 
-    if (MenuState.RaceMode == TourMenu::ERaceMode::Solo)
-    {
-        FGridSlotSpec Slot;
-        Slot.Identity.CarIndex = 0;
-        Slot.Identity.GridSlot = 0;
-        Slot.Identity.DisplayName = TEXT("Player");
-        Slot.Identity.ShortCode = TEXT("PLY");
-        Slot.Identity.Role = ECarRole::Human;
-        Slot.Identity.Personality = TourDrive::EAIPersonality::Balanced;
-        Slot.Identity.VehicleId = SelectedVehicle.Id;
-        Slot.Identity.PaintId = SelectedPaint.Id;
-        Slot.Identity.AccentColor = SelectedPaint.Color;
-        Slot.StationOffsetM = 0.0;
-        Slot.LateralOffsetM = 0.0;
-        Slots.Add(MoveTemp(Slot));
-        return Slots;
-    }
-
     const bool bAllowMixedGt3 = CliGridSpec.IsEmpty() && !FParse::Param(FCommandLine::Get(), TEXT("TourOneMake"));
     const TArray<const TourMenu::FVehicleEntry*> GridVehiclePool =
         RaceSessionDetail::BuildClassGridPool(SelectedVehicle, bAllowMixedGt3);
     TMap<FString, int32> PerVehicleOrdinal;
-
     const int32 AiCount = TourMenu::EffectiveAICount(MenuState);
+
+    if (MenuState.RaceMode == TourMenu::ERaceMode::Qualifying)
+    {
+        if (AiCount <= 0)
+        {
+            FGridSlotSpec Slot;
+            Slot.Identity.CarIndex = 0;
+            Slot.Identity.GridSlot = 0;
+            Slot.Identity.DisplayName = TEXT("Player");
+            Slot.Identity.ShortCode = TEXT("PLY");
+            Slot.Identity.Role = ECarRole::Human;
+            Slot.Identity.Personality = TourDrive::EAIPersonality::Balanced;
+            Slot.Identity.VehicleId = SelectedVehicle.Id;
+            Slot.Identity.PaintId = SelectedPaint.Id;
+            Slot.Identity.AccentColor = SelectedPaint.Color;
+            Slot.StationOffsetM = 0.0;
+            Slot.LateralOffsetM = 0.0;
+            Slots.Add(MoveTemp(Slot));
+            return Slots;
+        }
+
+        // Qualifying with 1 AI: Player starts P1 (clean air, GridSlot 0), 1 AI starts P2 (GridSlot 1).
+        FGridSlotSpec PlayerSlot;
+        PlayerSlot.Identity.CarIndex = 0;
+        PlayerSlot.Identity.GridSlot = 0;
+        PlayerSlot.Identity.DisplayName = TEXT("Player");
+        PlayerSlot.Identity.ShortCode = TEXT("PLY");
+        PlayerSlot.Identity.Role = ECarRole::Human;
+        PlayerSlot.Identity.Personality = TourDrive::EAIPersonality::Balanced;
+        PlayerSlot.Identity.VehicleId = SelectedVehicle.Id;
+        PlayerSlot.Identity.PaintId = SelectedPaint.Id;
+        PlayerSlot.Identity.AccentColor = SelectedPaint.Color;
+        PlaceInPaintedGridBox(PlayerSlot);
+        Slots.Add(MoveTemp(PlayerSlot));
+
+        const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(0);
+        const TourMenu::FVehicleEntry& AiVeh = *GridVehiclePool[1 % GridVehiclePool.Num()];
+        const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
+        const int32 AvoidPaint = AiVeh.Id.Equals(SelectedVehicle.Id, ESearchCase::IgnoreCase) ? SelectedPaintIdx : INDEX_NONE;
+        const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
+        const TourMenu::FPaintVariant& Paint = AiVeh.Paint(PaintIdx);
+        FGridSlotSpec AiSlot;
+        AiSlot.Identity.CarIndex = 1;
+        AiSlot.Identity.GridSlot = 1;
+        AiSlot.Identity.DisplayName = Preset.DisplayName;
+        AiSlot.Identity.ShortCode = Preset.ShortCode;
+        AiSlot.Identity.Role = ECarRole::AI;
+        AiSlot.Identity.Personality = Preset.Personality;
+        AiSlot.Identity.Archetype = Preset.Archetype;
+        AiSlot.Identity.DriverDNA = TourAI::FDriverDNA::ForArchetype(Preset.Archetype);
+        AiSlot.Identity.VehicleId = AiVeh.Id;
+        AiSlot.Identity.PaintId = Paint.Id;
+        AiSlot.Identity.AccentColor = Paint.Color;
+        ApplyCustomToken(AiSlot.Identity, 0);
+        PlaceInPaintedGridBox(AiSlot);
+        Slots.Add(MoveTemp(AiSlot));
+        return Slots;
+    }
+
     if (MenuState.RaceMode == TourMenu::ERaceMode::Race)
     {
         FGridSlotSpec PlayerSlot;
@@ -423,6 +463,11 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
         Entry.StationM = States[I].StationM;
         Entry.TotalProgressM = States[I].TotalProgressM;
         Entry.SpeedKph = States[I].SpeedMps * 3.6;
+        Entry.TotalPenaltyS = States[I].TotalPenaltyS;
+        Entry.TrackLimitWarnings = States[I].TrackLimitWarnings;
+        Entry.bFinishedRace = States[I].bFinishedRace;
+        Entry.RawFinishTimeS = States[I].RawFinishTimeS;
+        Entry.BestCleanLapS = States[I].BestCleanLapS;
         Entry.bValid = States[I].bLapValid;
         Entry.bRecovering = States[I].bRecovering;
         Entry.RacecraftState = States[I].RacecraftState;
@@ -463,6 +508,129 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
         const double RefSpeedMps = FMath::Max(15.0, 0.5 * (LeaderSpeedMps + Row.SpeedKph / 3.6));
         Row.GapToLeaderS = Row.GapToLeaderM / RefSpeedMps;
     }
+}
+
+TArray<FCarRaceResult> ComputeFinalResults(
+    const TArray<FCarFinishInput>& Inputs,
+    int32 LapGoal,
+    double TrackLengthM,
+    double RaceElapsedS)
+{
+    TArray<FCarRaceResult> Results;
+    if (Inputs.IsEmpty()) return Results;
+
+    const int32 SafeLapGoal = FMath::Max(1, LapGoal);
+    const double SafeTrackLengthM = FMath::Max(1.0, TrackLengthM);
+    const double SafeRaceElapsedS = FMath::Max(0.1, RaceElapsedS);
+    const double TargetDistM = double(SafeLapGoal) * SafeTrackLengthM;
+
+    Results.Reserve(Inputs.Num());
+    for (const FCarFinishInput& In : Inputs)
+    {
+        FCarRaceResult Row;
+        Row.CarIndex = In.CarIndex;
+        Row.CompletedLaps = In.CompletedLaps;
+        Row.bIsPlayer = (In.Identity.Role == ECarRole::Human);
+        Row.Identity = In.Identity;
+        Row.WarningCount = FMath::Max(0, In.WarningCount);
+        Row.PenaltyCount = FMath::Max(0, In.PenaltyCount);
+        Row.TotalPenaltyS = FMath::Max(0.0, In.TotalPenaltyS);
+        Row.BestCleanLapS = (In.BestCleanLapS > 1.0 && FMath::IsFinite(In.BestCleanLapS)) ? In.BestCleanLapS : 0.0;
+        Row.bCleanRace = (Row.WarningCount == 0 && Row.PenaltyCount == 0 && Row.TotalPenaltyS <= 1.e-6);
+
+        if (IsValidVehicleId(In.VehicleId))
+        {
+            Row.VehicleId = In.VehicleId;
+        }
+        else if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(In.Identity.VehicleId))
+        {
+            Row.VehicleId = Reg->Model;
+        }
+        else
+        {
+            Row.VehicleId = ETourVehicleId::Su7Ultra;
+        }
+
+        const TourVehicleRegistry::FVehicleEntry& Spec = TourVehicleRegistry::GetVehicleSpec(Row.VehicleId);
+        Row.HudShortTag = Spec.HudShortTag;
+        Row.HudModelName = Spec.HudModelLabel;
+        Row.HudAccentColor = Spec.HudAccentColor;
+
+        if (In.bFinished && In.RawFinishTimeS > 0.0 && FMath::IsFinite(In.RawFinishTimeS))
+        {
+            Row.bFinishedOnTrack = true;
+            Row.bProjected = false;
+            Row.RawFinishTimeS = In.RawFinishTimeS;
+            Row.LapsDown = 0;
+        }
+        else
+        {
+            Row.bFinishedOnTrack = false;
+            Row.bProjected = true;
+            const double ClampedProgressM = FMath::IsFinite(In.TotalProgressM) ? FMath::Max(0.0, In.TotalProgressM) : 0.0;
+            const double RemainingM = FMath::Max(0.0, TargetDistM - ClampedProgressM);
+            const double PaceFromBestMps = (Row.BestCleanLapS > 1.0)
+                ? (SafeTrackLengthM / Row.BestCleanLapS)
+                : 0.0;
+            const double PaceFromAvgMps = ClampedProgressM / FMath::Max(1.0, SafeRaceElapsedS);
+            const double PaceMps = FMath::Max(MinProjectedPaceMps, PaceFromBestMps > 1.0 ? PaceFromBestMps : PaceFromAvgMps);
+            Row.RawFinishTimeS = SafeRaceElapsedS + RemainingM / PaceMps;
+            Row.LapsDown = (RemainingM >= SafeTrackLengthM)
+                ? int32(FMath::FloorToDouble(RemainingM / SafeTrackLengthM))
+                : 0;
+        }
+
+        Row.AdjustedTotalTimeS = Row.RawFinishTimeS + Row.TotalPenaltyS;
+        Results.Add(MoveTemp(Row));
+    }
+
+    // Assign physical track finish order (before time penalties).
+    TArray<int32> TrackOrderIndices;
+    TrackOrderIndices.Reserve(Results.Num());
+    for (int32 I = 0; I < Results.Num(); ++I) TrackOrderIndices.Add(I);
+    TrackOrderIndices.Sort([&Results](int32 A, int32 B)
+    {
+        if (!FMath::IsNearlyEqual(Results[A].RawFinishTimeS, Results[B].RawFinishTimeS, 1.e-4))
+            return Results[A].RawFinishTimeS < Results[B].RawFinishTimeS;
+        return Results[A].Identity.GridSlot < Results[B].Identity.GridSlot;
+    });
+    for (int32 Ord = 0; Ord < TrackOrderIndices.Num(); ++Ord)
+    {
+        Results[TrackOrderIndices[Ord]].TrackFinishOrder = Ord + 1;
+    }
+
+    // Final classification sorted by AdjustedTotalTimeS ascending (tie-break: RawFinishTimeS, GridSlot).
+    Results.Sort([](const FCarRaceResult& A, const FCarRaceResult& B)
+    {
+        if (!FMath::IsNearlyEqual(A.AdjustedTotalTimeS, B.AdjustedTotalTimeS, 1.e-4))
+            return A.AdjustedTotalTimeS < B.AdjustedTotalTimeS;
+        if (!FMath::IsNearlyEqual(A.RawFinishTimeS, B.RawFinishTimeS, 1.e-4))
+            return A.RawFinishTimeS < B.RawFinishTimeS;
+        return A.Identity.GridSlot < B.Identity.GridSlot;
+    });
+
+    const double WinnerAdjustedS = Results[0].AdjustedTotalTimeS;
+    int32 BestLapIdx = INDEX_NONE;
+    double BestLapTimeS = TNumericLimits<double>::Max();
+
+    for (int32 Pos = 0; Pos < Results.Num(); ++Pos)
+    {
+        auto& Row = Results[Pos];
+        Row.FinalPosition = Pos + 1;
+        Row.GapToWinnerS = FMath::Max(0.0, Row.AdjustedTotalTimeS - WinnerAdjustedS);
+        if (Row.BestCleanLapS > 1.0 && Row.BestCleanLapS < BestLapTimeS - 1.e-4)
+        {
+            BestLapTimeS = Row.BestCleanLapS;
+            BestLapIdx = Pos;
+        }
+    }
+
+    if (BestLapIdx != INDEX_NONE)
+    {
+        Results[BestLapIdx].bHasFastestLap = true;
+    }
+
+    return Results;
 }
 
 double WrapStationDeltaM(double EgoStationM, double OtherStationM, double TrackLengthM)

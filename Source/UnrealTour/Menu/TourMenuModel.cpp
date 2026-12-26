@@ -307,14 +307,23 @@ namespace TourMenu
         return false;
     }
 
+    namespace
+    {
+        bool IsLegacySoloAlias(const FString& Text)
+        {
+            const FString Clean = Text.TrimStartAndEnd();
+            return SameId(Clean, TEXT("solo")) || SameId(Clean, TEXT("practice")) || SameId(Clean, TEXT("solo practice"));
+        }
+    }
+
     FString RaceModeId(ERaceMode Mode)
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return TEXT("race");
-            case ERaceMode::Spectate: return TEXT("spectate");
-            case ERaceMode::Solo:
-            default: return TEXT("solo");
+            case ERaceMode::Qualifying: return TEXT("qualifying");
+            case ERaceMode::Spectate:   return TEXT("spectate");
+            case ERaceMode::Race:
+            default:                    return TEXT("race");
         }
     }
 
@@ -322,10 +331,10 @@ namespace TourMenu
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return TourLoc::Pick(TEXT("Race vs AI"), TEXT("AI \u6BD4\u8D5B"));
-            case ERaceMode::Spectate: return TourLoc::Pick(TEXT("AI Spectator"), TEXT("\u89C2\u6218"));
-            case ERaceMode::Solo:
-            default: return TourLoc::Pick(TEXT("Solo Practice"), TEXT("\u5355\u4EBA\u7EC3\u4E60"));
+            case ERaceMode::Qualifying: return TourLoc::Pick(TEXT("Qualifying"), TEXT("\u6392\u4F4D\u8D5B"));
+            case ERaceMode::Spectate:   return TourLoc::Pick(TEXT("Spectate"), TEXT("\u89C2\u6218"));
+            case ERaceMode::Race:
+            default:                    return TourLoc::Pick(TEXT("Race"), TEXT("\u6B63\u8D5B"));
         }
     }
 
@@ -333,30 +342,38 @@ namespace TourMenu
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return TourLoc::Pick(
-                TEXT("Drive against AI opponents with distinct driving styles on a staggered grid"),
-                TEXT("\u4E0E\u4E0D\u540C\u98CE\u683C\u7684 AI \u5BF9\u624B\u540C\u573A\u53D1\u8F66\u7ADE\u901F"));
+            case ERaceMode::Qualifying: return TourLoc::Pick(
+                TEXT("Solo or 1-AI hotlap session with unlimited laps and strict lap-invalidation rules"),
+                TEXT("\u5355\u4EBA\u6216 1 \u540D AI \u65E0\u9650\u5708\u5237\u5708\u6A21\u5F0F\uFF0C\u4E25\u683C\u5355\u5708\u65E0\u6548\u5224\u5B9A"));
             case ERaceMode::Spectate: return TourLoc::Pick(
                 TEXT("Watch multiple AI drivers battle live with free camera and car switching"),
                 TEXT("\u89C2\u770B\u591A\u8F86 AI \u8D5B\u8F66\u5B9E\u65F6\u7F20\u6597\uFF0C\u652F\u6301\u81EA\u7531\u5207\u8F66\u89C2\u6218"));
-            case ERaceMode::Solo:
+            case ERaceMode::Race:
             default: return TourLoc::Pick(
-                TEXT("Open circuit session with a single player car and zero traffic"),
-                TEXT("\u5355\u4EBA\u81EA\u7531\u8D5B\u9053\u7EC3\u4E60\uFF0C\u65E0\u5176\u4ED6\u8F66\u8F86\u5E72\u6270"));
+                TEXT("Drive against AI opponents on a staggered grid with FIA track-limits rules and finish standings"),
+                TEXT("\u4E0E AI \u5BF9\u624B\u540C\u573A\u53D1\u8F66\u7ADE\u901F\uFF0C\u542B FIA \u8D5B\u9053\u8D8A\u754C\u5224\u7F5A\u4E0E\u51B2\u7EBF\u6392\u884C\u699C"));
         }
+    }
+
+    FString QualifyingAutoUpgradeToast()
+    {
+        return TourLoc::Pick(
+            TEXT("Switched to Race mode (2+ AI opponents)"),
+            TEXT("\u5DF2\u5207\u6362\u4E3A\u6B63\u8D5B\u6A21\u5F0F\uFF082 \u540D\u53CA\u4EE5\u4E0A AI\uFF09"));
     }
 
     bool ParseRaceMode(const FString& Text, ERaceMode& Out)
     {
         const FString Clean = Text.TrimStartAndEnd();
-        if (SameId(Clean, TEXT("solo")) || SameId(Clean, TEXT("practice")) || SameId(Clean, TEXT("solo practice")))
-        {
-            Out = ERaceMode::Solo;
-            return true;
-        }
         if (SameId(Clean, TEXT("race")) || SameId(Clean, TEXT("vsai")) || SameId(Clean, TEXT("player+ai")) || SameId(Clean, TEXT("race vs ai")))
         {
             Out = ERaceMode::Race;
+            return true;
+        }
+        if (SameId(Clean, TEXT("qualifying")) || SameId(Clean, TEXT("quali")) || SameId(Clean, TEXT("hotlap"))
+            || IsLegacySoloAlias(Clean))
+        {
+            Out = ERaceMode::Qualifying;
             return true;
         }
         if (SameId(Clean, TEXT("spectate")) || SameId(Clean, TEXT("spectator")) || SameId(Clean, TEXT("aionly")) || SameId(Clean, TEXT("ai spectator")))
@@ -377,6 +394,7 @@ namespace TourMenu
             case EFocus::Variation: return TourLoc::Pick(TEXT("Layout"), TEXT("\u5E03\u5C40"));
             case EFocus::MapView: return TourLoc::Pick(TEXT("Map view"), TEXT("\u8D5B\u9053\u89C6\u89D2"));
             case EFocus::RaceMode: return TourLoc::Pick(TEXT("Session mode"), TEXT("\u8D5B\u4E8B\u6A21\u5F0F"));
+            case EFocus::LapCount: return TourLoc::Pick(TEXT("Laps"), TEXT("\u5708\u6570"));
             case EFocus::AICount: return TourLoc::Pick(TEXT("Opponents"), TEXT("AI \u8F66\u624B"));
             case EFocus::Difficulty: return TourLoc::Pick(TEXT("Difficulty"), TEXT("AI \u96BE\u5EA6"));
             case EFocus::Start: return TourLoc::Pick(TEXT("Start drive"), TEXT("\u5F00\u59CB\u9A7E\u9A76"));
@@ -559,10 +577,10 @@ namespace TourMenu
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return 1;
-            case ERaceMode::Spectate: return 2;
-            case ERaceMode::Solo:
-            default: return 0;
+            case ERaceMode::Race:       return 1;
+            case ERaceMode::Spectate:   return 2;
+            case ERaceMode::Qualifying:
+            default:                    return 0;
         }
     }
 
@@ -570,24 +588,53 @@ namespace TourMenu
     {
         switch (Mode)
         {
-            case ERaceMode::Race: return MaxGridCars - 1;
-            case ERaceMode::Spectate: return MaxGridCars;
-            case ERaceMode::Solo:
-            default: return 0;
+            case ERaceMode::Race:       return MaxGridCars - 1;
+            case ERaceMode::Spectate:   return MaxGridCars;
+            case ERaceMode::Qualifying:
+            default:                    return 1;
         }
+    }
+
+    bool UsesFiniteLaps(ERaceMode Mode)
+    {
+        return Mode != ERaceMode::Qualifying;
     }
 
     void SetRaceMode(FMenuState& State, ERaceMode Mode)
     {
-        State.RaceMode = ERaceMode(WrapIndex(int32(Mode), int32(ERaceMode::Count)));
-        const int32 MinAi = MinAICount(State.RaceMode);
-        const int32 MaxAi = MaxAICount(State.RaceMode);
-        if (State.RaceMode == ERaceMode::Solo)
-            State.AICount = 0;
-        else if (State.RaceMode == ERaceMode::Race)
-            State.AICount = FMath::Clamp(State.AICount <= 0 ? 2 : State.AICount, MinAi, MaxAi);
+        const ERaceMode PrevMode = State.RaceMode;
+        if (PrevMode == ERaceMode::Race)
+            State.LastRaceAICount = FMath::Clamp(State.AICount, 1, MaxGridCars - 1);
+        else if (PrevMode == ERaceMode::Qualifying)
+            State.LastQualifyingAICount = FMath::Clamp(State.AICount, 0, 1);
+
+        const ERaceMode NextMode = ERaceMode(WrapIndex(int32(Mode), int32(ERaceMode::Count)));
+        State.RaceMode = NextMode;
+        const int32 MinAi = MinAICount(NextMode);
+        const int32 MaxAi = MaxAICount(NextMode);
+
+        if (NextMode == ERaceMode::Qualifying)
+        {
+            if (PrevMode == ERaceMode::Race && State.AICount == 1)
+                State.AICount = 1;
+            else if (PrevMode != ERaceMode::Qualifying)
+                State.AICount = FMath::Clamp(State.LastQualifyingAICount, MinAi, MaxAi);
+            else
+                State.AICount = FMath::Clamp(State.AICount, MinAi, MaxAi);
+            State.LastQualifyingAICount = State.AICount;
+        }
+        else if (NextMode == ERaceMode::Race)
+        {
+            if (PrevMode != ERaceMode::Race)
+                State.AICount = FMath::Clamp(State.LastRaceAICount, MinAi, MaxAi);
+            else
+                State.AICount = FMath::Clamp(State.AICount <= 0 ? DefaultRaceAICount : State.AICount, MinAi, MaxAi);
+            State.LastRaceAICount = State.AICount;
+        }
         else
-            State.AICount = FMath::Clamp(State.AICount < MinAi ? MinAi : State.AICount, MinAi, MaxAi);
+        {
+            State.AICount = FMath::Clamp(State.AICount < MinAi ? DefaultSpectateAICount : State.AICount, MinAi, MaxAi);
+        }
     }
 
     void MoveRaceMode(FMenuState& State, int32 Delta)
@@ -597,17 +644,95 @@ namespace TourMenu
 
     void SetAICount(FMenuState& State, int32 Count)
     {
+        if (State.RaceMode == ERaceMode::Qualifying && Count >= 2)
+        {
+            State.LastQualifyingAICount = FMath::Clamp(State.AICount, 0, 1);
+            State.RaceMode = ERaceMode::Race;
+            State.AICount = FMath::Clamp(Count, MinAICount(ERaceMode::Race), MaxAICount(ERaceMode::Race));
+            State.LastRaceAICount = State.AICount;
+            State.Status = QualifyingAutoUpgradeToast();
+            State.StatusUntil = State.Clock + QualifyingAutoUpgradeToastSeconds;
+            return;
+        }
         State.AICount = FMath::Clamp(Count, MinAICount(State.RaceMode), MaxAICount(State.RaceMode));
+        if (State.RaceMode == ERaceMode::Race)
+            State.LastRaceAICount = State.AICount;
+        else if (State.RaceMode == ERaceMode::Qualifying)
+            State.LastQualifyingAICount = State.AICount;
     }
 
     void MoveAICount(FMenuState& State, int32 Delta)
     {
+        if (Delta == 0) return;
+        if (State.RaceMode == ERaceMode::Qualifying)
+        {
+            if (Delta > 0)
+            {
+                if (State.AICount <= 0)
+                    SetAICount(State, 1);
+                else
+                    SetAICount(State, 2); // Auto-upgrades Qualifying -> Race (2 AI) + emits toast
+            }
+            else
+            {
+                SetAICount(State, 0);
+            }
+            return;
+        }
         const int32 MinAi = MinAICount(State.RaceMode);
         const int32 MaxAi = MaxAICount(State.RaceMode);
         if (MaxAi <= MinAi) return;
         const int32 Span = MaxAi - MinAi + 1;
         const int32 Cur = FMath::Clamp(State.AICount, MinAi, MaxAi) - MinAi;
-        State.AICount = MinAi + WrapIndex(Cur + Delta, Span);
+        SetAICount(State, MinAi + WrapIndex(Cur + Delta, Span));
+    }
+
+    void SetLapCount(FMenuState& State, int32 Laps)
+    {
+        State.LapCount = (Laps <= 0) ? 0 : FMath::Clamp(Laps, MinCustomLapCount, MaxCustomLapCount);
+    }
+
+    void StepLapCount(FMenuState& State, int32 Delta)
+    {
+        if (Delta == 0) return;
+        int32 ExactIdx = INDEX_NONE;
+        for (int32 I = 0; I < LapCountPresetCount; ++I)
+        {
+            if (State.LapCount == LapCountPresets[I])
+            {
+                ExactIdx = I;
+                break;
+            }
+        }
+        if (ExactIdx != INDEX_NONE)
+        {
+            State.LapCount = LapCountPresets[WrapIndex(ExactIdx + Delta, LapCountPresetCount)];
+            return;
+        }
+        if (Delta > 0)
+        {
+            for (int32 I = 0; I < LapCountPresetCount; ++I)
+            {
+                if (LapCountPresets[I] > State.LapCount)
+                {
+                    State.LapCount = LapCountPresets[I];
+                    return;
+                }
+            }
+            State.LapCount = LapCountPresets[0];
+        }
+        else
+        {
+            for (int32 I = LapCountPresetCount - 1; I >= 0; --I)
+            {
+                if (LapCountPresets[I] < State.LapCount)
+                {
+                    State.LapCount = LapCountPresets[I];
+                    return;
+                }
+            }
+            State.LapCount = LapCountPresets[LapCountPresetCount - 1];
+        }
     }
 
     int32 EffectiveAICount(const FMenuState& State)
@@ -616,6 +741,12 @@ namespace TourMenu
         const int32 MaxAi = MaxAICount(State.RaceMode);
         if (MaxAi <= 0) return 0;
         return FMath::Clamp(State.AICount < MinAi ? MinAi : State.AICount, MinAi, MaxAi);
+    }
+
+    int32 EffectiveLapCount(const FMenuState& State)
+    {
+        if (!UsesFiniteLaps(State.RaceMode)) return 0;
+        return (State.LapCount <= 0) ? 0 : FMath::Clamp(State.LapCount, MinCustomLapCount, MaxCustomLapCount);
     }
 
     int32 TotalGridCars(const FMenuState& State)
@@ -645,13 +776,16 @@ namespace TourMenu
             case EFocus::Variation: MoveVariation(State, Delta); return true;
             case EFocus::MapView: MoveMapView(State, Delta); return true;
             case EFocus::RaceMode: MoveRaceMode(State, Delta); return true;
-            case EFocus::AICount:
-                if (State.RaceMode != ERaceMode::Solo)
+            case EFocus::LapCount:
+                if (UsesFiniteLaps(State.RaceMode))
                 {
-                    MoveAICount(State, Delta);
+                    StepLapCount(State, Delta);
                     return true;
                 }
                 return false;
+            case EFocus::AICount:
+                MoveAICount(State, Delta);
+                return true;
             default: return false;
         }
     }
@@ -666,9 +800,9 @@ namespace TourMenu
             case EFocus::Variation:
             case EFocus::MapView:
             case EFocus::RaceMode:
+            case EFocus::LapCount:
             case EFocus::AICount:
-                AdjustFocus(State, 1);
-                return EMenuCommand::Changed;
+                return AdjustFocus(State, 1) ? EMenuCommand::Changed : EMenuCommand::None;
             case EFocus::Start: return EMenuCommand::Start;
             case EFocus::Settings: return EMenuCommand::Settings;
             case EFocus::Quit: return EMenuCommand::Quit;
@@ -707,8 +841,32 @@ namespace TourMenu
 
     bool FConfigValues::AnySelection() const
     {
-        return !Vehicle.IsEmpty() || !PaintByVehicle.IsEmpty() || !Paint.IsEmpty() || !Track.IsEmpty() || !Variation.IsEmpty()
-            || !MapView.IsEmpty() || !RaceMode.IsEmpty() || !AICount.IsEmpty();
+        return !ConfigVersion.IsEmpty() || !Vehicle.IsEmpty() || !PaintByVehicle.IsEmpty() || !Paint.IsEmpty()
+            || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty()
+            || !RaceMode.IsEmpty() || !AICount.IsEmpty() || !LapCount.IsEmpty();
+    }
+
+    bool MigrateLegacyUserConfig(FConfigValues& InOutUser)
+    {
+        if (!InOutUser.AnySelection()) return false;
+        const int32 Version = InOutUser.ConfigVersion.IsNumeric() ? FCString::Atoi(*InOutUser.ConfigVersion) : 1;
+        if (Version >= CurrentConfigVersion) return false;
+
+        // One-time v1 -> v2 migration: preserve Vehicle, Paint, PaintByVehicle, Track,
+        // Variation, and MapView, while upgrading legacy automatic RaceMode=solo defaults
+        // to Race / 7 AI / 3 Laps.
+        const bool bWasLegacySolo = InOutUser.RaceMode.IsEmpty() || IsLegacySoloAlias(InOutUser.RaceMode);
+        if (bWasLegacySolo)
+        {
+            InOutUser.RaceMode.Reset();
+            InOutUser.AICount.Reset();
+        }
+        if (InOutUser.LapCount.IsEmpty())
+        {
+            InOutUser.LapCount = FString::FromInt(DefaultLapCount);
+        }
+        InOutUser.ConfigVersion = FString::FromInt(CurrentConfigVersion);
+        return true;
     }
 
     FConfigValues ReadConfigFile(const FString& Path)
@@ -717,6 +875,7 @@ namespace TourMenu
         if (!IFileManager::Get().FileExists(*Path)) return Values;
         FConfigFile File;
         File.Read(Path);
+        Values.ConfigVersion = ReadValue(File, SectionMenu, TEXT("ConfigVersion"));
         Values.Vehicle = ReadValue(File, SectionMenu, TEXT("Vehicle"));
         Values.Paint = ReadValue(File, SectionMenu, TEXT("Paint"));
         for (const auto& Vehicle : Vehicles())
@@ -729,6 +888,7 @@ namespace TourMenu
         Values.MapView = ReadValue(File, SectionMenu, TEXT("MapView"));
         Values.RaceMode = ReadValue(File, SectionMenu, TEXT("RaceMode"));
         Values.AICount = ReadValue(File, SectionMenu, TEXT("AICount"));
+        Values.LapCount = ReadValue(File, SectionMenu, TEXT("LapCount"));
         Values.SettingsCommand = ReadValue(File, SectionSettings, TEXT("Command"));
         return Values;
     }
@@ -738,6 +898,7 @@ namespace TourMenu
         const FString Dir = FPaths::GetPath(Path);
         if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
         FConfigFile File;
+        File.SetString(SectionMenu, TEXT("ConfigVersion"), *FString::FromInt(CurrentConfigVersion));
         File.SetString(SectionMenu, TEXT("Vehicle"), *GetVehicle(State).Id);
         File.SetString(SectionMenu, TEXT("Paint"), *GetPaint(State).Id);
         for (const auto& Pair : State.PaintByVehicle)
@@ -748,6 +909,7 @@ namespace TourMenu
         File.SetString(SectionMenu, TEXT("MapView"), *MapViewId(State.MapView));
         File.SetString(SectionMenu, TEXT("RaceMode"), *RaceModeId(State.RaceMode));
         File.SetString(SectionMenu, TEXT("AICount"), *FString::FromInt(EffectiveAICount(State)));
+        File.SetString(SectionMenu, TEXT("LapCount"), *FString::FromInt(State.LapCount));
         File.SetString(SectionSettings, TEXT("Command"), SettingsCommand.IsEmpty() ? TEXT("") : *SettingsCommand);
         return File.Write(Path, false, TEXT("; UnrealTour main menu selections (generated)\n"));
     }
@@ -828,18 +990,27 @@ namespace TourMenu
         }
         if (!Layer.RaceMode.IsEmpty())
         {
-            ERaceMode Mode = ERaceMode::Solo;
-            if (ParseRaceMode(Layer.RaceMode, Mode)) SetRaceMode(State, Mode);
+            ERaceMode Mode = ERaceMode::Race;
+            if (ParseRaceMode(Layer.RaceMode, Mode))
+            {
+                SetRaceMode(State, Mode);
+                if (IsLegacySoloAlias(Layer.RaceMode) && Layer.AICount.IsEmpty())
+                    SetAICount(State, 0);
+            }
         }
         if (!Layer.AICount.IsEmpty() && Layer.AICount.IsNumeric())
         {
             const int32 ParsedCount = FCString::Atoi(*Layer.AICount);
-            if (ParsedCount > 0 && State.RaceMode == ERaceMode::Solo && Layer.RaceMode.IsEmpty())
+            if (ParsedCount >= 2 && State.RaceMode == ERaceMode::Qualifying)
             {
-                // Passing -TourAICount=N without an explicit mode upgrades Solo to Race vs AI.
-                SetRaceMode(State, ERaceMode::Race);
+                UE_LOG(LogTemp, Warning, TEXT("TOUR MENU Qualifying mode allows 0-1 AI only; auto-upgrading to Race mode with %d AI"),
+                    ParsedCount);
             }
             SetAICount(State, ParsedCount);
+        }
+        if (!Layer.LapCount.IsEmpty() && Layer.LapCount.IsNumeric())
+        {
+            SetLapCount(State, FCString::Atoi(*Layer.LapCount));
         }
     }
 
@@ -848,7 +1019,9 @@ namespace TourMenu
     {
         State = FMenuState();
         ApplyConfig(State, Defaults);
-        ApplyConfig(State, User);
+        FConfigValues MigratedUser = User;
+        MigrateLegacyUserConfig(MigratedUser);
+        ApplyConfig(State, MigratedUser);
         ApplyConfig(State, Cli);
         if (OutSettingsCommand)
         {
@@ -873,6 +1046,9 @@ namespace TourMenu
         int32 ParsedAiCount = -1;
         if (FParse::Value(Cmd, TEXT("TourAICount="), ParsedAiCount))
             Values.AICount = FString::FromInt(ParsedAiCount);
+        int32 ParsedLaps = -1;
+        if (FParse::Value(Cmd, TEXT("TourLaps="), ParsedLaps) && ParsedLaps >= 0)
+            Values.LapCount = FString::FromInt(ParsedLaps);
         return Values;
     }
 

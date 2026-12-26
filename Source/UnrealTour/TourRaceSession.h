@@ -91,6 +91,11 @@ namespace TourRace
         int32 LapGoal = 0;
         double LapProgressM = 0.0;
         double TotalProgressM = 0.0;
+        double TotalPenaltyS = 0.0;
+        int32 TrackLimitWarnings = 0;
+        bool bFinishedRace = false;
+        double RawFinishTimeS = 0.0;
+        double BestCleanLapS = 0.0;
         bool bLapValid = true;
         bool bRecovering = false;
         bool bStartHold = false;
@@ -112,6 +117,11 @@ namespace TourRace
         double GapToLeaderM = 0.0;
         double GapToLeaderS = 0.0;
         double SpeedKph = 0.0;
+        double TotalPenaltyS = 0.0;
+        int32 TrackLimitWarnings = 0;
+        bool bFinishedRace = false;
+        double RawFinishTimeS = 0.0;
+        double BestCleanLapS = 0.0;
         bool bValid = true;
         bool bRecovering = false;
         ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
@@ -122,6 +132,76 @@ namespace TourRace
     // Rank all cars by TotalProgressM descending and compute live gap & laps behind P1.
     void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
         TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0);
+
+    // --- Two-Phase End-of-Race State Machine & Deterministic Classification (Item 227/230) ---
+    enum class ERaceFinishPhase : uint8
+    {
+        Racing = 0,
+        CheckeredBanner = 1, // Live 1.8 s post-finish cooldown cruise + checkered flag banner
+        ResultsOverlay = 2   // World paused cleanly; post-race classification leaderboard active
+    };
+
+    enum class ERaceResultsAction : uint8
+    {
+        RaceAgain = 0,
+        ReturnToMenu = 1
+    };
+
+    // Named SI constants for end-of-race banner, cooldown cruise, and finish projection.
+    inline constexpr double CheckeredBannerDurationS = 1.8;        // [Design] s, live post-finish window before ResultsOverlay pause
+    inline constexpr double CooldownCruiseSpeedMps   = 85.0 / 3.6; // [Design] m/s (~85 km/h) safe post-finish centerline cruise
+    inline constexpr double MinProjectedPaceMps      = 38.0;       // [Tuned] m/s (~137 km/h) floor pace for unfinished car projection
+    inline constexpr double FinalLapBannerDurationS  = 2.5;        // [Design] s, FINAL LAP HUD alert display duration
+
+    struct FCarFinishInput
+    {
+        int32 CarIndex = 0;
+        FDriverIdentity Identity;
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+        int32 CompletedLaps = 0;
+        double TotalProgressM = 0.0;
+        double BestCleanLapS = 0.0;
+        double TotalPenaltyS = 0.0;
+        int32 WarningCount = 0;
+        int32 PenaltyCount = 0;
+        bool bFinished = false;
+        double RawFinishTimeS = 0.0;
+    };
+
+    struct FCarRaceResult
+    {
+        int32 CarIndex = 0;
+        int32 FinalPosition = 1;      // 1-based classified position (P1..PN) after time penalties
+        int32 TrackFinishOrder = 1;   // 1-based physical crossing/projection order before penalties
+        int32 CompletedLaps = 0;
+        int32 LapsDown = 0;           // Full laps behind P1 if unfinished & lapped
+        bool bIsPlayer = false;
+        bool bFinishedOnTrack = false;
+        bool bProjected = false;
+        bool bHasFastestLap = false;  // Overall fastest clean lap across all classified cars
+        bool bCleanRace = true;       // Zero warnings and zero time penalties
+        double RawFinishTimeS = 0.0;
+        double TotalPenaltyS = 0.0;
+        double AdjustedTotalTimeS = 0.0; // RawFinishTimeS + TotalPenaltyS
+        double GapToWinnerS = 0.0;       // AdjustedTotalTimeS - P1.AdjustedTotalTimeS
+        double BestCleanLapS = 0.0;      // 0.0 when no clean lap completed
+        int32 WarningCount = 0;
+        int32 PenaltyCount = 0;
+        FDriverIdentity Identity;
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+        FString HudShortTag;             // From TourVehicleRegistry (SU7 / HUR / 992)
+        FString HudModelName;            // From TourVehicleRegistry (HudModelLabel)
+        FLinearColor HudAccentColor = FLinearColor::White;
+    };
+
+    // Deterministically project unfinished cars, apply penalties (AdjustedTotalTimeS = RawFinishTimeS + TotalPenaltyS),
+    // sort P1..PN ascending (tie-break: RawFinishTimeS, GridSlot), flag overall Fastest Clean Lap,
+    // and populate HudShortTag / HudModelName / HudAccentColor from TourVehicleRegistry.
+    TArray<FCarRaceResult> ComputeFinalResults(
+        const TArray<FCarFinishInput>& Inputs,
+        int32 LapGoal,
+        double TrackLengthM,
+        double RaceElapsedS);
 
     // Per-car persistent hysteresis memory preventing passing-lane and defense oscillation.
     // Fixed-capacity POD (zero heap allocations per tick).

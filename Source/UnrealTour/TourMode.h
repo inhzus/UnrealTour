@@ -14,6 +14,7 @@
 #include "Vehicle/Physics/TourWheelSlipTelemetry.h"
 #include "Input/TourWheelDevice.h"
 #include "TourRacingDriver.h"
+#include "TourRaceRules.h"
 #include "TourRaceSession.h"
 #include "TourManual.h"
 #include "TourSettings.h"
@@ -158,11 +159,14 @@ public:
     // --- Multi-Car Race Session & Spectator Contract (Mode/TourModeRace.cpp & Mode/TourModeMenu.cpp) ---
     void MenuSetRaceMode(TourMenu::ERaceMode Mode);
     void MenuMoveRaceMode(int32 Delta);
+    void MenuStepLapCount(int32 Delta);
+    void MenuSetLapCount(int32 Laps);
     void CycleMenuDifficulty(int32 Delta = 1);
     TourSettings::EAIDifficulty DifficultyBeforeEdit = TourSettings::EAIDifficulty::Medium;
     void MenuSetAICount(int32 Count);
     void MenuMoveAICount(int32 Delta);
     TourMenu::ERaceMode GetActiveRaceMode() const { return ActiveRaceMode; }
+    bool IsRaceCountingMode() const { return ActiveRaceMode != TourMenu::ERaceMode::Qualifying; }
     bool IsSpectatorSession() const { return ActiveRaceMode == TourMenu::ERaceMode::Spectate && !bParticipantCar; }
     bool IsMultiCarSession() const
     {
@@ -187,6 +191,26 @@ public:
     const TourRace::FCarTelemetryStats& GetTelemetryStats() const { return RaceStats; }
     TourRace::ERacecraftState GetRacecraftState() const { return CurrentRacecraftState; }
     bool IsParticipantCar() const { return bParticipantCar; }
+
+    // --- Track-Limits Steward & End-of-Race Classification Contract (Item 227/230) ---
+    const TourRaceRules::FCarPenaltyLedger& GetPenaltyLedger() const { return TrackLimitSteward.GetLedger(); }
+    const TourRaceRules::FStewardEvent& GetActiveStewardEvent() const { return TrackLimitSteward.GetActiveBanner(); }
+    double GetTotalPenaltySeconds() const { return TrackLimitSteward.GetLedger().TotalPenaltyS; }
+    int32 GetActiveLapGoal() const { return SessionOwner ? SessionOwner->ActiveLapGoal : ActiveLapGoal; }
+    bool IsFinalLapActive() const { return SessionOwner ? SessionOwner->bFinalLapTriggered : bFinalLapTriggered; }
+    double GetFinalLapBannerRemainingS() const { return SessionOwner ? SessionOwner->FinalLapBannerRemainingS : FinalLapBannerRemainingS; }
+    TourRace::ERaceFinishPhase GetRaceFinishPhase() const { return SessionOwner ? SessionOwner->RaceFinishPhase : RaceFinishPhase; }
+    bool IsCheckeredBannerActive() const { return GetRaceFinishPhase() == TourRace::ERaceFinishPhase::CheckeredBanner; }
+    bool IsRaceResultsOpen() const { return GetRaceFinishPhase() == TourRace::ERaceFinishPhase::ResultsOverlay; }
+    double GetCheckeredBannerElapsedS() const { return SessionOwner ? SessionOwner->CheckeredBannerElapsedS : CheckeredBannerElapsedS; }
+    int32 GetCheckeredBannerRank() const { return SessionOwner ? SessionOwner->CheckeredBannerRank : CheckeredBannerRank; }
+    const TArray<TourRace::FCarRaceResult>& GetFinalResults() const { return SessionOwner ? SessionOwner->FinalResults : FinalResults; }
+    int32 GetRaceResultsFocusIndex() const { return SessionOwner ? SessionOwner->RaceResultsFocusIndex : RaceResultsFocusIndex; }
+    void SetRaceResultsFocusIndex(int32 Index);
+    void TriggerRaceResultsAction(TourRace::ERaceResultsAction Action);
+    void HandleRaceResultsInput(APlayerController* PC, float Dt);
+    bool HasCarFinishedRace() const { return bCarFinishedRace; }
+    double GetCarRawFinishTimeS() const { return CarRawFinishTimeS; }
 
     // --- Standing Start 5-Red-Lights Sequence (RFC-StandingStart-FiveRedLights) ---
     const TourStart::FTourStartSequenceState& GetStartSequence() const
@@ -318,7 +342,10 @@ private:
     void InitDrive();                                                        // TourMode.cpp
     void ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEntry& CarSpec); // TourMode.cpp
     void PoseWheels(UWorld* World, ELevelTick TickType, float Dt);           // Mode/TourModeDrive.cpp
+    TourDrive::FTrackLimitsSample UpdateCarTrackLimitsDetailed(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive);
     bool UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive);
+    void TickCarStewardAndLap(float Dt, const FVector& Position, const FVector& Velocity,
+        const TourDrive::FProjection& Road, const TourDrive::FTrackLimitsSample& LimitsSample, bool bStewardActive);
     void UpdateCarInstruments(float Dt, const FVector& Forward, const FVector& Velocity, double BodyKg, float Pedal, bool bUseChaseG);
     bool HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking);
     void StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,
@@ -338,6 +365,8 @@ private:
     void SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& Grid);
     void DestroyGridParticipants();
     void UpdateRaceSession(float Dt);
+    void UpdateRaceFinishState(float Dt);
+    void OpenRaceResultsOverlay();
     void TickParticipantCar(float Dt);
     void CheckMultiCarCompletion();
     void InitDriveAudio();                                                   // Mode/TourModeAudio.cpp
@@ -410,7 +439,21 @@ private:
     bool bParticipantCar = false;
     UPROPERTY(Transient) TObjectPtr<ATourDriver> SessionOwner;
     UPROPERTY(Transient) TArray<TObjectPtr<ATourDriver>> RaceCars;
-    TourMenu::ERaceMode ActiveRaceMode = TourMenu::ERaceMode::Solo;
+    TourMenu::ERaceMode ActiveRaceMode = TourMenu::ERaceMode::Race;
+    int32 ActiveLapGoal = 0;
+    bool bFinalLapTriggered = false;
+    double FinalLapBannerRemainingS = 0.0;
+    TourRace::ERaceFinishPhase RaceFinishPhase = TourRace::ERaceFinishPhase::Racing;
+    double CheckeredBannerElapsedS = 0.0;
+    int32 CheckeredBannerRank = 1;
+    TArray<TourRace::FCarRaceResult> FinalResults;
+    int32 RaceResultsFocusIndex = 0;
+    TourMenu::FGamepadDiscreteNav RaceResultsGamepadNav;
+    TourRaceRules::FTrackLimitSteward TrackLimitSteward;
+    FVector2D PrevStewardPos2D = FVector2D::ZeroVector;
+    bool bHasPrevStewardPos2D = false;
+    bool bCarFinishedRace = false;
+    double CarRawFinishTimeS = 0.0;
     int32 FocusCarIndex = 0;
     TourRace::FDriverIdentity DriverIdentity;
     TourRace::FGridSlotSpec ActiveGridSlot;

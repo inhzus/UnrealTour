@@ -338,16 +338,21 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestTrue(TEXT("Map view row adjusts"), AdjustFocus(State, 1));
     SetFocus(State, EFocus::RaceMode);
     TestEqual(TEXT("RaceMode focus label"), FocusLabel(EFocus::RaceMode), FString(TEXT("Session mode")));
-    TestTrue(TEXT("RaceMode row adjusts Solo -> Race"), AdjustFocus(State, 1) && State.RaceMode == ERaceMode::Race);
+    TestTrue(TEXT("RaceMode row adjusts Race -> Qualifying"), AdjustFocus(State, 1) && State.RaceMode == ERaceMode::Qualifying);
+    SetRaceMode(State, ERaceMode::Race);
+    SetFocus(State, EFocus::LapCount);
+    TestEqual(TEXT("LapCount focus label"), FocusLabel(EFocus::LapCount), FString(TEXT("Laps")));
+    const int32 BeforeLaps = State.LapCount;
+    TestTrue(TEXT("LapCount row adjusts in Race mode"), AdjustFocus(State, 1) && State.LapCount != BeforeLaps);
     SetFocus(State, EFocus::AICount);
     TestEqual(TEXT("AICount focus label"), FocusLabel(EFocus::AICount), FString(TEXT("Opponents")));
     const int32 BeforeAi = State.AICount;
     TestTrue(TEXT("AICount row adjusts in Race mode"), AdjustFocus(State, 1) && State.AICount != BeforeAi);
     SetFocus(State, EFocus::Difficulty);
     TestEqual(TEXT("Difficulty focus label"), FocusLabel(EFocus::Difficulty), FString(TEXT("Difficulty")));
-    SetRaceMode(State, ERaceMode::Solo);
-    SetFocus(State, EFocus::AICount);
-    TestFalse(TEXT("AICount does not adjust in Solo mode"), AdjustFocus(State, 1));
+    SetRaceMode(State, ERaceMode::Qualifying);
+    SetFocus(State, EFocus::LapCount);
+    TestFalse(TEXT("LapCount does not adjust in Qualifying mode"), AdjustFocus(State, 1));
     SetFocus(State, EFocus::Start);
     TestFalse(TEXT("Start row has no left/right adjustment"), AdjustFocus(State, 1));
     TestEqual(TEXT("Start activates"), ActivateFocus(State), EMenuCommand::Start);
@@ -359,7 +364,7 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestEqual(TEXT("Selector activates as change"), ActivateFocus(State), EMenuCommand::Changed);
     SetFocus(State, EFocus::RaceMode);
     TestEqual(TEXT("RaceMode activates as change"), ActivateFocus(State), EMenuCommand::Changed);
-    SetRaceMode(State, ERaceMode::Solo);
+    SetRaceMode(State, ERaceMode::Race);
 
     State.Status = TEXT("hello");
     State.StatusUntil = 5.;
@@ -875,7 +880,7 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
 
         TourLoc::SetLanguage(ETourLanguage::English);
         TestEqual(TEXT("EN Pause Header"), FString(HeaderLabel()), FString(TEXT("PAUSED")));
-        TestEqual(TEXT("EN Pause Solo badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Solo)), FString(TEXT("SOLO")));
+        TestEqual(TEXT("EN Pause Qualifying badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Qualifying)), FString(TEXT("QUALI")));
         TestEqual(TEXT("EN Pause Race badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Race)), FString(TEXT("RACE")));
         TestEqual(TEXT("EN Pause Spectate badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Spectate)), FString(TEXT("SPECTATE")));
 
@@ -892,12 +897,12 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
             MatchesUtf16(OptionLabel(EOption::ReturnToMenu), {0x8FD4, 0x56DE, 0x83DC, 0x5355}));
         TestTrue(TEXT("ZH Option 4 is 退出游戏"),
             MatchesUtf16(OptionLabel(EOption::ExitGame), {0x9000, 0x51FA, 0x6E38, 0x620F}));
-        TestTrue(TEXT("ZH Mode badge Solo is 单人"),
-            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Solo), {0x5355, 0x4EBA}));
-        TestTrue(TEXT("ZH Mode badge Race is 比赛"),
-            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Race), {0x6BD4, 0x8D5B}));
-        TestTrue(TEXT("ZH Mode badge Spectate is 观战模式"),
-            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218, 0x6A21, 0x5F0F}));
+        TestTrue(TEXT("ZH Mode badge Qualifying is 排位赛"),
+            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Qualifying), {0x6392, 0x4F4D, 0x8D5B}));
+        TestTrue(TEXT("ZH Mode badge Race is 正赛"),
+            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Race), {0x6B63, 0x8D5B}));
+        TestTrue(TEXT("ZH Mode badge Spectate is 观战"),
+            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218}));
         TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
         TestTrue(TEXT("ZH KBM Footer hint shows ONLY ESC/ENTER with 继续 & 确认"),
             FString(FooterHintLabel()).Contains(TEXT("ESC")) &&

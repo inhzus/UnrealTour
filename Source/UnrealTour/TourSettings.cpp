@@ -1477,6 +1477,8 @@ void Validate(FTourSettings& S)
         S.SelectedTrack = TrackDesc->TrackId.ToString();
     else
         S.SelectedTrack = TourTrackRegistry::ById(TourTrackRegistry::ETourCircuitId::SilverstoneGP).TrackId.ToString();
+    if (S.SessionLapCount < 0) S.SessionLapCount = 3;
+    else if (S.SessionLapCount > 99) S.SessionLapCount = 99;
 }
 
 bool FTourSettings::Equals(const FTourSettings& O) const
@@ -1500,7 +1502,8 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
         Nearly(FfbDamping, O.FfbDamping) && bFfbInvert == O.bFfbInvert &&
         WheelRotationDeg == O.WheelRotationDeg &&
-        SelectedTrack.Equals(O.SelectedTrack, ESearchCase::IgnoreCase);
+        SelectedTrack.Equals(O.SelectedTrack, ESearchCase::IgnoreCase) &&
+        SessionLapCount == O.SessionLapCount;
 }
 
 bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
@@ -1594,6 +1597,18 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
             else
             {
                 Warnings.Add(FString::Printf(TEXT("line %d: unknown track [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Session")) == 0 && FCString::Stricmp(*Key, TEXT("LapCount")) == 0)
+        {
+            if (Value.IsNumeric())
+            {
+                InOut.SessionLapCount = FMath::Clamp(FCString::Atoi(*Value), 0, 99);
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid lap count [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
             }
             continue;
         }
@@ -1709,7 +1724,8 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
         if (bWroteSection) Content += TEXT("\n");
     }
     Content += TEXT("[Session]\n");
-    Content += FString::Printf(TEXT("Track=%s\n\n"), *Settings.SelectedTrack);
+    Content += FString::Printf(TEXT("Track=%s\n"), *Settings.SelectedTrack);
+    Content += FString::Printf(TEXT("LapCount=%d\n\n"), Settings.SessionLapCount);
     const bool bOk = FFileHelper::SaveStringToFile(Content, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     if (!bOk && OutError) *OutError = FString::Printf(TEXT("Cannot write settings file %s"), *Path);
     if (bOk && OutError) OutError->Reset();
@@ -2042,6 +2058,13 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         }
     }
 
+    int32 ParsedLapCount = -1;
+    if (FParse::Value(Stream, TEXT("TourLaps="), ParsedLapCount) && ParsedLapCount >= 0)
+    {
+        Cli.LapCount = FMath::Clamp(ParsedLapCount, 0, 99);
+        Add(FString::Printf(TEXT("TourLaps=%d"), Cli.LapCount.GetValue()));
+    }
+
     FString LangText;
     if ((!FParse::Value(Stream, TEXT("TourLang="), LangText) || LangText.IsEmpty()))
         FParse::Value(Stream, TEXT("TourLanguage="), LangText);
@@ -2210,6 +2233,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     }
     if (Cli.FrameGeneration.IsSet()) Out.FrameGeneration = Cli.FrameGeneration.GetValue();
     if (Cli.Track.IsSet()) Out.SelectedTrack = Cli.Track.GetValue();
+    if (Cli.LapCount.IsSet()) Out.SessionLapCount = Cli.LapCount.GetValue();
     if (Cli.Language.IsSet()) Out.Language = Cli.Language.GetValue();
     Validate(Out);
     return Out;

@@ -19,16 +19,26 @@ namespace TourMenu
         Count = 3
     };
 
-    // Decoupled race session mode contract shared with Menu UI (Item 90) and CLI/INI.
+    // Decoupled race session mode contract shared with Menu UI, Race Rules, and CLI/INI (Item 227/230).
     enum class ERaceMode : uint8
     {
-        Solo = 0,     // 1 human player, 0 AI (default; preserves all existing single-car paths)
-        Race = 1,     // 1 human player + 1..N AI opponents on staggered grid slots
-        Spectate = 2, // 0 human player, 2..N AI cars racing with live camera/HUD/audio car switching
+        Race = 0,       // DEFAULT: 1 human + 1..7 AI (default 7 = 8 cars), finite laps, FIA Option A1 steward
+        Qualifying = 1, // OPT-IN: 1 human + 0..1 AI (Solo or 1 AI), unlimited hotlaps, strict LAP INVALID rules
+        Spectate = 2,   // AI-only broadcast: 2..8 AI (default 8), finite laps, FIA Option A1 steward
         Count = 3
     };
 
-    inline constexpr int32 MaxGridCars = 8;
+    inline constexpr int32 CurrentConfigVersion = 2;             // Schema v2: Race default (7 AI, 3 Laps), Qualifying opt-in (0..1 AI)
+    inline constexpr int32 MaxGridCars = 8;                      // [Real/Design] 8 painted FIA starting grid boxes
+    inline constexpr int32 DefaultRaceAICount = 7;               // [Design] Player + 7 AI = 8-car full grid default
+    inline constexpr int32 DefaultQualifyingAICount = 0;         // [Design] Solo clean-air qualifying default
+    inline constexpr int32 DefaultSpectateAICount = 8;           // [Design] 8 AI full broadcast grid default
+    inline constexpr int32 DefaultLapCount = 3;                  // [Design] ~6-7 min sprint race default
+    inline constexpr int32 MinCustomLapCount = 1;                // [Design] Minimum finite lap count
+    inline constexpr int32 MaxCustomLapCount = 99;               // [Design] Maximum finite lap count
+    inline constexpr int32 LapCountPresets[] = { 1, 3, 5, 10, 15 };
+    inline constexpr int32 LapCountPresetCount = UE_ARRAY_COUNT(LapCountPresets);
+    inline constexpr double QualifyingAutoUpgradeToastSeconds = 2.5; // [Design] s, status toast duration on Qualifying -> Race auto-upgrade
 
     enum class EFocus : uint8
     {
@@ -38,6 +48,7 @@ namespace TourMenu
         Variation,
         MapView,
         RaceMode,
+        LapCount,
         AICount,
         Difficulty,
         Start,
@@ -149,8 +160,11 @@ namespace TourMenu
         int32 Track = 0;
         int32 Variation = 0;
         EMapView MapView = EMapView::Orbit;
-        ERaceMode RaceMode = ERaceMode::Solo;
-        int32 AICount = 0;
+        ERaceMode RaceMode = ERaceMode::Race;
+        int32 AICount = DefaultRaceAICount;
+        int32 LapCount = DefaultLapCount;
+        int32 LastRaceAICount = DefaultRaceAICount;
+        int32 LastQualifyingAICount = DefaultQualifyingAICount;
         int32 Focus = int32(EFocus::Start);
         double Clock = 0.;
         FString Status;
@@ -257,6 +271,7 @@ namespace TourMenu
     FString RaceModeId(ERaceMode Mode);
     FString RaceModeLabel(ERaceMode Mode);
     FString RaceModeDescription(ERaceMode Mode);
+    FString QualifyingAutoUpgradeToast();
     bool ParseRaceMode(const FString& Text, ERaceMode& Out);
     FString FocusLabel(EFocus Focus);
 
@@ -288,11 +303,15 @@ namespace TourMenu
     void SetMapView(FMenuState& State, EMapView View);
     int32 MinAICount(ERaceMode Mode);
     int32 MaxAICount(ERaceMode Mode);
+    bool UsesFiniteLaps(ERaceMode Mode);
     void SetRaceMode(FMenuState& State, ERaceMode Mode);
     void MoveRaceMode(FMenuState& State, int32 Delta);
     void SetAICount(FMenuState& State, int32 Count);
     void MoveAICount(FMenuState& State, int32 Delta);
+    void SetLapCount(FMenuState& State, int32 Laps);
+    void StepLapCount(FMenuState& State, int32 Delta);
     int32 EffectiveAICount(const FMenuState& State);
+    int32 EffectiveLapCount(const FMenuState& State);
     int32 TotalGridCars(const FMenuState& State);
     void MoveFocus(FMenuState& State, int32 Delta);
     void SetFocus(FMenuState& State, EFocus Focus);
@@ -303,6 +322,7 @@ namespace TourMenu
 
     struct FConfigValues
     {
+        FString ConfigVersion;
         FString Vehicle;
         FString Paint;
         TMap<FString, FString> PaintByVehicle;
@@ -311,10 +331,16 @@ namespace TourMenu
         FString MapView;
         FString RaceMode;
         FString AICount;
+        FString LapCount;
         FString SettingsCommand;
 
         bool AnySelection() const;
     };
+
+    // Migrates a legacy v1 user MainMenu.ini (ConfigVersion < 2) in-place, preserving
+    // Vehicle/Paint/Track/Variation/MapView while upgrading legacy RaceMode=solo defaults
+    // to Race / 7 AI / 3 Laps. Returns true if migration was performed.
+    bool MigrateLegacyUserConfig(FConfigValues& InOutUser);
 
     FConfigValues ReadConfigFile(const FString& Path);
     bool WriteUserConfig(const FString& Path, const FMenuState& State, const FString& SettingsCommand);

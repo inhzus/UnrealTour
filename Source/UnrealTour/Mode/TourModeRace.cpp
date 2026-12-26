@@ -171,6 +171,13 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     if (bUltra && Circuit) ContactSim = MakeShared<FTourContactSim>(*this, MoveTemp(SharedTiles));
     Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     TrackLimits.Reset();
+    TrackLimitSteward.Reset(IsRaceCountingMode()
+        ? TourRaceRules::EStewardRuleSet::RaceFiaA1
+        : TourRaceRules::EStewardRuleSet::Qualifying);
+    PrevStewardPos2D = FVector2D::ZeroVector;
+    bHasPrevStewardPos2D = false;
+    bCarFinishedRace = false;
+    CarRawFinishTimeS = 0.0;
 
     if (!bDeferAiPlan)
     {
@@ -418,9 +425,14 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.HalfLengthM = FMath::Max(1.8, Ext.X);
         St.HalfWidthM = FMath::Max(.85, Ext.Y);
         St.LapCount = Car->Lap.Count;
-        St.LapGoal = Car->AutoLapGoal;
+        St.LapGoal = Car->GetActiveLapGoal();
         St.LapProgressM = Car->Lap.Progress * .01;
         St.TotalProgressM = Car->Lap.Count * TrackLengthM + St.LapProgressM;
+        St.TotalPenaltyS = Car->GetTotalPenaltySeconds();
+        St.TrackLimitWarnings = Car->GetPenaltyLedger().WarningCount;
+        St.bFinishedRace = Car->HasCarFinishedRace();
+        St.RawFinishTimeS = Car->GetCarRawFinishTimeS();
+        St.BestCleanLapS = Car->Lap.Best;
         St.bLapValid = Car->Lap.bValid;
         St.bRecovering = Car->bRecovering;
         St.bStartHold = bStartHold;
@@ -506,6 +518,215 @@ void ATourDriver::UpdateRaceSession(float Dt)
     if (!bStartHold)
     {
         RaceStats.RecordPackTick(CarTrackStates, TrackLengthM, AiEvalElapsedMs);
+    }
+}
+
+void ATourDriver::UpdateRaceFinishState(float Dt)
+{
+    if (bParticipantCar || bMenu || bStraight || Route.Length <= 0. || Dt <= 0.f) return;
+    if (FinalLapBannerRemainingS > 0.0)
+    {
+        FinalLapBannerRemainingS = FMath::Max(0.0, FinalLapBannerRemainingS - double(Dt));
+    }
+
+    // Skip interactive finish overlay for CLI automation (-TourAILaps, smoke, probe, laptest).
+    const bool bInteractiveFiniteRace = ActiveLapGoal > 0 && AutoLapGoal == 0
+        && !bTest && !bProbe && !bLapTest && !bPhoto && !bStraightTest
+        && TourMenu::UsesFiniteLaps(ActiveRaceMode);
+    if (!bInteractiveFiniteRace) return;
+
+    if (RaceFinishPhase == TourRace::ERaceFinishPhase::Racing)
+    {
+        // Trigger FINAL LAP banner when entering the last lap (for LapGoal >= 2).
+        if (!bFinalLapTriggered && ActiveLapGoal >= 2)
+        {
+            int32 RefLaps = Lap.Count;
+            if (IsSpectatorSession() && !Standings.IsEmpty())
+            {
+                RefLaps = Standings[0].LapCount;
+            }
+            if (RefLaps == ActiveLapGoal - 1)
+            {
+                bFinalLapTriggered = true;
+                FinalLapBannerRemainingS = TourRace::FinalLapBannerDurationS;
+                UE_LOG(LogTemp, Display, TEXT("TOUR FINAL LAP triggered goal=%d mode=%s"),
+                    ActiveLapGoal, *TourMenu::RaceModeId(ActiveRaceMode));
+            }
+        }
+
+        // Trigger Phase 1 (CheckeredBanner): in Race when Player finishes; in Spectate when Leader finishes.
+        bool bTriggerCheckered = false;
+        if (IsSpectatorSession())
+        {
+            for (const ATourDriver* Car : RaceCars)
+            {
+                if (IsValid(Car) && Car->HasCarFinishedRace())
+                {
+                    bTriggerCheckered = true;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            bTriggerCheckered = HasCarFinishedRace();
+        }
+
+        if (bTriggerCheckered)
+        {
+            if (SettingsMenu.bOpen) CloseSettings();
+            if (PauseMenu.bOpen) ClosePauseMenu();
+            RaceFinishPhase = TourRace::ERaceFinishPhase::CheckeredBanner;
+            CheckeredBannerElapsedS = 0.0;
+            CheckeredBannerRank = GetCarRank(IsSpectatorSession() ? FocusCarIndex : 0);
+            UE_LOG(LogTemp, Display, TEXT("TOUR CHECKERED FLAG rank=P%d mode=%s elapsed=%.3fs"),
+                CheckeredBannerRank, *TourMenu::RaceModeId(ActiveRaceMode), GetRaceElapsedSeconds());
+        }
+        return;
+    }
+
+    if (RaceFinishPhase == TourRace::ERaceFinishPhase::CheckeredBanner)
+    {
+        CheckeredBannerElapsedS += double(Dt);
+        if (CheckeredBannerElapsedS >= TourRace::CheckeredBannerDurationS)
+        {
+            OpenRaceResultsOverlay();
+        }
+    }
+}
+
+void ATourDriver::OpenRaceResultsOverlay()
+{
+    const double TrackLengthM = Route.Length * 0.01;
+    const double RaceElapsedS = GetRaceElapsedSeconds();
+    TArray<TourRace::FCarFinishInput> Inputs;
+    Inputs.Reserve(FMath::Max(1, RaceCars.Num()));
+
+    auto AppendCar = [&](const ATourDriver* Car, int32 FallbackIndex)
+    {
+        if (!IsValid(Car)) return;
+        TourRace::FCarFinishInput In;
+        In.CarIndex = Car->DriverIdentity.CarIndex >= 0 ? Car->DriverIdentity.CarIndex : FallbackIndex;
+        In.Identity = Car->DriverIdentity;
+        In.VehicleId = Car->Vehicle().Model;
+        In.CompletedLaps = Car->Lap.Count;
+        In.TotalProgressM = double(Car->Lap.Count) * TrackLengthM + Car->Lap.Progress * 0.01;
+        In.BestCleanLapS = Car->Lap.Best;
+        In.TotalPenaltyS = Car->GetTotalPenaltySeconds();
+        In.WarningCount = Car->GetPenaltyLedger().WarningCount;
+        In.PenaltyCount = Car->GetPenaltyLedger().PenaltyCount;
+        In.bFinished = Car->HasCarFinishedRace();
+        In.RawFinishTimeS = Car->GetCarRawFinishTimeS();
+        Inputs.Add(MoveTemp(In));
+    };
+
+    if (RaceCars.IsEmpty())
+    {
+        AppendCar(this, 0);
+    }
+    else
+    {
+        for (int32 I = 0; I < RaceCars.Num(); ++I)
+            AppendCar(RaceCars[I].Get(), I);
+    }
+
+    FinalResults = TourRace::ComputeFinalResults(Inputs, ActiveLapGoal, TrackLengthM, RaceElapsedS);
+    RaceFinishPhase = TourRace::ERaceFinishPhase::ResultsOverlay;
+    RaceResultsFocusIndex = 0;
+    RaceResultsGamepadNav.Reset();
+    StopGamepadHaptics();
+    SetDrivePauseWorldState(true);
+    SetMenuSlateNavigationSuppressed(true);
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        PC->bShowMouseCursor = true;
+        PC->bEnableClickEvents = true;
+        FocusGameViewportForMenu(PC, true);
+    }
+    if (!FinalResults.IsEmpty())
+    {
+        UE_LOG(LogTemp, Display, TEXT("TOUR RACE RESULTS opened cars=%d winner=%s total=%.3fs penalty=+%.1fs"),
+            FinalResults.Num(), *FinalResults[0].Identity.DisplayName,
+            FinalResults[0].AdjustedTotalTimeS, FinalResults[0].TotalPenaltyS);
+    }
+}
+
+void ATourDriver::SetRaceResultsFocusIndex(int32 Index)
+{
+    RaceResultsFocusIndex = TourMenu::WrapIndex(Index, 2);
+}
+
+void ATourDriver::TriggerRaceResultsAction(TourRace::ERaceResultsAction Action)
+{
+    if (bParticipantCar) return;
+    RaceFinishPhase = TourRace::ERaceFinishPhase::Racing;
+    CheckeredBannerElapsedS = 0.0;
+    CheckeredBannerRank = 1;
+    FinalResults.Reset();
+    bFinalLapTriggered = false;
+    FinalLapBannerRemainingS = 0.0;
+    RaceResultsFocusIndex = 0;
+    RaceResultsGamepadNav.Reset();
+    SetMenuSlateNavigationSuppressed(false);
+    SetDrivePauseWorldState(false);
+
+    if (Action == TourRace::ERaceResultsAction::ReturnToMenu)
+    {
+        UE_LOG(LogTemp, Display, TEXT("TOUR RACE RESULTS action=ReturnToMenu"));
+        EnterMenu();
+        return;
+    }
+
+    UE_LOG(LogTemp, Display, TEXT("TOUR RACE RESULTS action=RaceAgain"));
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        if (bAutoDrive)
+        {
+            PC->bShowMouseCursor = true;
+            PC->bEnableClickEvents = true;
+            PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::LockOnCapture)
+                .SetHideCursorDuringCapture(true));
+        }
+        else
+        {
+            PC->bShowMouseCursor = false;
+            PC->bEnableClickEvents = false;
+            PC->SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
+        }
+        if (PC->PlayerCameraManager)
+        {
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+        }
+    }
+    ReturnToGrid();
+}
+
+void ATourDriver::HandleRaceResultsInput(APlayerController* PC, float /*Dt*/)
+{
+    if (!PC || RaceFinishPhase != TourRace::ERaceFinishPhase::ResultsOverlay) return;
+    const auto Press = [PC](FKey Key) { return PC->WasInputKeyJustPressed(Key); };
+    const TourMenu::FGamepadNavEdge PadNav = RaceResultsGamepadNav.Step(
+        PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX),
+        PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY),
+        false, false, 0.f, false, false, 0.f);
+
+    if (Press(EKeys::Left) || Press(EKeys::A) || Press(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0)
+    {
+        SetRaceResultsFocusIndex(RaceResultsFocusIndex - 1);
+    }
+    else if (Press(EKeys::Right) || Press(EKeys::D) || Press(EKeys::Tab) || Press(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0)
+    {
+        SetRaceResultsFocusIndex(RaceResultsFocusIndex + 1);
+    }
+    else if (Press(EKeys::Enter) || Press(EKeys::SpaceBar) || Press(EKeys::Gamepad_FaceButton_Bottom))
+    {
+        TriggerRaceResultsAction(RaceResultsFocusIndex == 0
+            ? TourRace::ERaceResultsAction::RaceAgain
+            : TourRace::ERaceResultsAction::ReturnToMenu);
+    }
+    else if (Press(EKeys::Escape) || Press(EKeys::Gamepad_FaceButton_Right))
+    {
+        TriggerRaceResultsAction(TourRace::ERaceResultsAction::ReturnToMenu);
     }
 }
 
@@ -667,15 +888,9 @@ void ATourDriver::TickParticipantCar(float Dt)
     BrakeInput = Brake;
     SteeringInput = FMath::Clamp(Steer / Limit, -1.f, 1.f);
     bRunning = !bStartHold && (bRunning || Pedal > .05f || Speed > 1.);
-    const bool OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
+    const TourDrive::FTrackLimitsSample LimitsSample = UpdateCarTrackLimitsDetailed(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
     const int32 PreviousCount = Lap.Count;
-    const double PreviousLapProgress = Lap.Progress;
-    if (bRunning && !bStartHold)
-    {
-        Lap.Advance(Dt, Road.Along, Route.Length, OnRoad);
-        if (Lap.Count != PreviousCount || Lap.Progress + Route.Length * .5 < PreviousLapProgress)
-            TrackLimits.Reset();
-    }
+    TickCarStewardAndLap(Dt, Position, Velocity, Road, LimitsSample, bRunning && !bStartHold);
     if (!bStartHold)
     {
         Leftmost = FMath::Min(Leftmost, SteeringInput);
@@ -686,7 +901,11 @@ void ATourDriver::TickParticipantCar(float Dt)
             StalledSeconds = 0.;
         }
         else StalledSeconds += Dt;
-        if (!Lap.bValid || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.)
+        // Decouple AI recovery from track-limit warnings in Race/Spectate mode so minor
+        // off-track excursions never trigger AI recovery; keep safety checks for extreme off-track/fall/stall.
+        const bool bNeedsAiRecovery = (IsRaceCountingMode() ? (Road.Distance > 1500.0) : !Lap.bValid)
+            || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.;
+        if (bNeedsAiRecovery)
         {
             if (!bRecovering)
             {
@@ -695,7 +914,7 @@ void ATourDriver::TickParticipantCar(float Dt)
                 Instruments.ResetHudVisualHistory();
             }
             bRecovering = true;
-            Lap.bValid = false;
+            if (!IsRaceCountingMode()) Lap.bValid = false;
         }
         else bRecovering = false;
     }

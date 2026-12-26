@@ -158,6 +158,25 @@ namespace TourDrive
             return FMath::Lerp(CambersRad[I], CambersRad[(I + 1) % N], FMath::Clamp((D - Stations[I]) / Span, 0.0, 1.0));
         }
 
+        // Signed 2D centerline curvature in 1/m (+ = right turn, - = left turn, matching TourCircuitSurvey).
+        double SignedCurvatureAtEdge(int32 Edge) const
+        {
+            const int32 N = Points.Num() - 1;
+            if (N < 4 || Length <= 1.e-3) return 0.0;
+            const int32 Span = FMath::Clamp(N / 300, 1, 4);
+            const int32 E0 = ((Edge - Span) % N + N) % N;
+            const int32 E1 = ((Edge + Span) % N + N) % N;
+            const FVector2D T0 = (Points[E0 + 1] - Points[E0]).GetSafeNormal();
+            const FVector2D T1 = (Points[E1 + 1] - Points[E1]).GetSafeNormal();
+            if (T0.IsNearlyZero() || T1.IsNearlyZero()) return 0.0;
+            const double Cross = FVector2D::CrossProduct(T0, T1);
+            const double Dot = FMath::Clamp(FVector2D::DotProduct(T0, T1), -1.0, 1.0);
+            const double DeltaAngleRad = FMath::Atan2(Cross, Dot);
+            const double AvgStepM = (Length / double(N)) * 0.01;
+            const double ArcM = 2.0 * double(Span) * AvgStepM;
+            return (ArcM > 1.e-3) ? (DeltaAngleRad / ArcM) : 0.0;
+        }
+
         FProjection Project(FVector2D P, int32 Near=INDEX_NONE) const
         {
             FProjection Result;
@@ -189,9 +208,20 @@ namespace TourDrive
 
     struct FLap
     {
+        // [Design/FIA] Minimum fraction of TrackLength required to credit a race lap on S/F crossing
+        // (prevents reverse-oscillation / teleport credit while ensuring off-track laps ALWAYS count).
+        static constexpr double MinRaceLapProgressFraction = 0.85;
+        // [Real/FIA] 300.0 m (30000 cm) final-sector zone before S/F: cutting the last corner in
+        // Qualifying invalidates both the outgoing lap and the next flying lap.
+        static constexpr double QualifyingFinalSectorCm = 30000.0;
+
         double Elapsed=0, Best=0, Last=0, Previous=0, Progress=0, PreviousDt=0;
+        double LastCrossOvershootS=0.;
         int32 Count=0;
         bool bValid=true;
+        bool bCleanLap=true;
+        bool bNextLapInvalid=false;
+        bool bLastLapClean=true;
 
         void ResetRun(double Station=0.)
         {
@@ -199,7 +229,11 @@ namespace TourDrive
             Previous=Station;
             PreviousDt=0;
             Progress=0;
+            LastCrossOvershootS=0.;
             bValid=Station==0.;
+            bCleanLap=bValid;
+            bNextLapInvalid=false;
+            bLastLapClean=true;
         }
 
         // Initialise a car placed on a staggered standing-start grid slot.
@@ -210,10 +244,14 @@ namespace TourDrive
         {
             Elapsed=0;
             PreviousDt=0;
+            LastCrossOvershootS=0.;
             Count=0;
             Last=0;
             Best=0;
             bValid=true;
+            bCleanLap=true;
+            bNextLapInvalid=false;
+            bLastLapClean=true;
             if (LengthCm<=0.)
             {
                 Previous=0;
@@ -227,7 +265,10 @@ namespace TourDrive
 
         // Signed route distance prevents credit for oscillating over the line.
         // Clock interpolation avoids rounding the finish to the next frame.
-        void Advance(double Dt, double Station, double Length, bool bOnTrack)
+        // When bRaceCountingMode is true (Race / Spectate), crossing S/F after covering
+        // >= 85% of TrackLength ALWAYS increments Count; dirty laps set bCleanLap=false
+        // so they cannot claim Best (Fastest Clean Lap).
+        void Advance(double Dt, double Station, double Length, bool bOnTrack, bool bRaceCountingMode = false)
         {
             const double Raw=Station-Previous;
             double Step=Raw;
@@ -241,22 +282,65 @@ namespace TourDrive
             // to the previous tick, including the frame after a capture hitch.
             const double MotionDt=PreviousDt>0. ? PreviousDt : Dt;
             PreviousDt=Dt;
-            bValid &= bOnTrack && FMath::Abs(Step)<=12000.*MotionDt+200.;
+            const bool bStepPlausible = FMath::Abs(Step)<=12000.*MotionDt+200.;
+
+            if (bRaceCountingMode)
+            {
+                bCleanLap &= bOnTrack && bStepPlausible;
+                bValid = bCleanLap;
+                if (!bForwardCross || Step<=0.) return;
+                const double Excess=Dt*FMath::Clamp(Station/Step,0.,1.);
+                LastCrossOvershootS=Excess;
+                if (Progress >= Length * MinRaceLapProgressFraction)
+                {
+                    Last=Elapsed-Excess;
+                    bLastLapClean=bCleanLap;
+                    if (bCleanLap)
+                        Best=Best==0. ? Last : FMath::Min(Best, Last);
+                    ++Count;
+                    Elapsed=Excess;
+                    Progress=Station;
+                    bCleanLap=bOnTrack;
+                    bValid=bCleanLap;
+                }
+                return;
+            }
+
+            // Qualifying / hotlap strict mode: 4-wheels-out invalidates current lap, and
+            // cutting within the final 300 m before S/F also invalidates the next flying lap.
+            bValid &= bOnTrack && bStepPlausible;
+            bCleanLap = bValid;
+            if (!bOnTrack && Length > 0. && Station >= (Length - QualifyingFinalSectorCm))
+            {
+                bNextLapInvalid = true;
+            }
             if (!bForwardCross || Step<=0.) return;
             const double Excess=Dt*FMath::Clamp(Station/Step,0.,1.);
+            LastCrossOvershootS=Excess;
             if (bValid && Progress>=Length-.01)
             {
                 Last=Elapsed-Excess;
                 Best=Best==0. ? Last : FMath::Min(Best, Last);
+                bLastLapClean=true;
                 ++Count;
             }
             if (!bValid || Progress>=Length-.01)
             {
+                if (!bValid) bLastLapClean=false;
                 Elapsed=Excess;
                 Progress=Station;
-                bValid=bOnTrack;
+                bValid=bOnTrack && !bNextLapInvalid;
+                bCleanLap=bValid;
+                bNextLapInvalid=false;
             }
         }
+    };
+
+    struct FTrackLimitsSample
+    {
+        bool bOnTrack = true;
+        double MinExcessCm = 0.0;
+        int32 WheelsOutsideCount = 0;
     };
 
     // FIA-style four-wheels-out track-limit evaluator.
@@ -275,25 +359,41 @@ namespace TourDrive
 
         void Reset() { OffTrackSeconds = 0.0; }
 
+        FTrackLimitsSample UpdateDetailed(double Dt, const double WheelExcessCm[4])
+        {
+            FTrackLimitsSample Sample;
+            double MinExcess = WheelExcessCm[0];
+            int32 OutsideCount = 0;
+            for (int32 I = 0; I < 4; ++I)
+            {
+                MinExcess = FMath::Min(MinExcess, WheelExcessCm[I]);
+                if (WheelExcessCm[I] > 0.0) ++OutsideCount;
+            }
+            Sample.MinExcessCm = MinExcess;
+            Sample.WheelsOutsideCount = OutsideCount;
+            if (MinExcess <= 0.0)
+            {
+                OffTrackSeconds = 0.0;
+                Sample.bOnTrack = true;
+                return Sample;
+            }
+            if (MinExcess >= ImmediateCutCm)
+            {
+                OffTrackSeconds = GraceSeconds;
+                Sample.bOnTrack = false;
+                return Sample;
+            }
+            OffTrackSeconds += FMath::Max(0.0, Dt);
+            Sample.bOnTrack = OffTrackSeconds < GraceSeconds;
+            return Sample;
+        }
+
         // Each wheel supplies its excess distance past its legal track edge in cm
         // (<= 0 means inside track limits on asphalt or legal kerb).
         // Returns true while within track limits, false once violated.
         bool Update(double Dt, const double WheelExcessCm[4])
         {
-            double MinExcess = WheelExcessCm[0];
-            for (int32 I = 1; I < 4; ++I) MinExcess = FMath::Min(MinExcess, WheelExcessCm[I]);
-            if (MinExcess <= 0.0)
-            {
-                OffTrackSeconds = 0.0;
-                return true;
-            }
-            if (MinExcess >= ImmediateCutCm)
-            {
-                OffTrackSeconds = GraceSeconds;
-                return false;
-            }
-            OffTrackSeconds += FMath::Max(0.0, Dt);
-            return OffTrackSeconds < GraceSeconds;
+            return UpdateDetailed(Dt, WheelExcessCm).bOnTrack;
         }
     };
 }

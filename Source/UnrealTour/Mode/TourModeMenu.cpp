@@ -42,9 +42,22 @@ void ATourDriver::MenuMoveRaceMode(int32 Delta)
     SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 
+void ATourDriver::MenuStepLapCount(int32 Delta)
+{
+    if (!TourMenu::UsesFiniteLaps(Menu.RaceMode)) return;
+    TourMenu::StepLapCount(Menu, Delta);
+    SyncMenuStage(MenuPage == TourMenu::EPage::Home);
+}
+
+void ATourDriver::MenuSetLapCount(int32 Laps)
+{
+    TourMenu::SetLapCount(Menu, Laps);
+    SyncMenuStage(MenuPage == TourMenu::EPage::Home);
+}
+
 void ATourDriver::CycleMenuDifficulty(int32 Delta)
 {
-    if (Menu.RaceMode != TourMenu::ERaceMode::Solo)
+    if (TourMenu::EffectiveAICount(Menu) > 0)
     {
         if (TourSettings::AdjustValue(Settings, TourSettings::ESettingId::AiDifficulty, Delta >= 0 ? 1 : -1) &&
             MenuPage == TourMenu::EPage::Home && !bMenuNoSave)
@@ -59,12 +72,14 @@ void ATourDriver::CycleMenuDifficulty(int32 Delta)
 void ATourDriver::MenuSetAICount(int32 Count)
 {
     TourMenu::SetAICount(Menu, Count);
+    EnsureValidPageFocus();
     SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 
 void ATourDriver::MenuMoveAICount(int32 Delta)
 {
     TourMenu::MoveAICount(Menu, Delta);
+    EnsureValidPageFocus();
     SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 
@@ -103,6 +118,7 @@ namespace
             Focus != TourMenu::EFocus::Track &&
             Focus != TourMenu::EFocus::MapView &&
             Focus != TourMenu::EFocus::RaceMode &&
+            Focus != TourMenu::EFocus::LapCount &&
             Focus != TourMenu::EFocus::Difficulty;
     }
 
@@ -110,7 +126,8 @@ namespace
     {
         using TourMenu::EFocus;
         TArray<EFocus> Order;
-        const bool bMultiAi = MenuState.RaceMode != TourMenu::ERaceMode::Solo;
+        const bool bFiniteLaps = TourMenu::UsesFiniteLaps(MenuState.RaceMode);
+        const bool bHasAi = TourMenu::EffectiveAICount(MenuState) > 0;
         if (Page == TourMenu::EPage::Home)
         {
             Order.Add(EFocus::Vehicle);
@@ -119,11 +136,11 @@ namespace
             if (TourMenu::GetTrack(MenuState).Variations.Num() > 1)
                 Order.Add(EFocus::Variation);
             Order.Add(EFocus::RaceMode);
-            if (bMultiAi)
-            {
-                Order.Add(EFocus::AICount);
+            if (bFiniteLaps)
+                Order.Add(EFocus::LapCount);
+            Order.Add(EFocus::AICount);
+            if (bHasAi)
                 Order.Add(EFocus::Difficulty);
-            }
             Order.Add(EFocus::Start);
             Order.Add(EFocus::Settings);
             Order.Add(EFocus::Quit);
@@ -139,11 +156,11 @@ namespace
             Order.Add(EFocus::Track);
             Order.Add(EFocus::MapView);
             Order.Add(EFocus::RaceMode);
-            if (bMultiAi)
-            {
-                Order.Add(EFocus::AICount);
+            if (bFiniteLaps)
+                Order.Add(EFocus::LapCount);
+            Order.Add(EFocus::AICount);
+            if (bHasAi)
                 Order.Add(EFocus::Difficulty);
-            }
             Order.Add(EFocus::Start);
         }
         return Order;
@@ -242,9 +259,11 @@ void ATourDriver::SyncMenuStage(bool bSave)
     if (bSave && MenuPage == TourMenu::EPage::Home && !bMenuNoSave)
     {
         const bool bTrackChanged = !Settings.SelectedTrack.Equals(TrackEntry.Id, ESearchCase::IgnoreCase);
+        const bool bLapsChanged = Settings.SessionLapCount != Menu.LapCount;
         Settings.SelectedTrack = TrackEntry.Id;
+        Settings.SessionLapCount = Menu.LapCount;
         bMenuSaveDirty = true;
-        bMenuSettingsSaveDirty = bMenuSettingsSaveDirty || bTrackChanged;
+        bMenuSettingsSaveDirty = bMenuSettingsSaveDirty || bTrackChanged || bLapsChanged;
         MenuSaveDueAt = Menu.Clock + MenuSaveDebounceS;
     }
 }
@@ -790,18 +809,18 @@ void ATourDriver::TickMenu(float Dt)
             const TCHAR* Name;
         };
         static const FStep Steps[] = {
-            {EPage::Home,    0, ERaceMode::Solo, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("home")},
-            {EPage::Home,    0, ERaceMode::Race, 7, false, -1, TourSettings::ESettingId::Count,    TEXT("home-race")},
-            {EPage::Vehicle, 1, ERaceMode::Solo, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("vehicle")},
-            {EPage::Vehicle, 3, ERaceMode::Solo, 0, true,  -1, TourSettings::ESettingId::Count,    TEXT("vehicle-details")},
-            {EPage::Track,   0, ERaceMode::Race, 7, false, -1, TourSettings::ESettingId::Count,    TEXT("track")},
-            {EPage::Track,   0, ERaceMode::Race, 7, true,  -1, TourSettings::ESettingId::Count,    TEXT("track-details")},
-            {EPage::Home,    0, ERaceMode::Solo, 0, false,  0, TourSettings::ESettingId::Count,    TEXT("settings-physics")},
-            {EPage::Home,    0, ERaceMode::Solo, 0, false,  1, TourSettings::ESettingId::Count,    TEXT("settings-driving")},
-            {EPage::Home,    0, ERaceMode::Solo, 0, false,  2, TourSettings::ESettingId::Upscaler, TEXT("settings-display")},
-            {EPage::Home,    0, ERaceMode::Solo, 0, false,  4, TourSettings::ESettingId::Count,    TEXT("settings-controls")},
-            {EPage::Home,    0, ERaceMode::Solo, 0, false,  5, TourSettings::ESettingId::Count,    TEXT("credits")},
-            {EPage::Home,    0, ERaceMode::Solo, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("return")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("home")},
+            {EPage::Home,    0, ERaceMode::Race,       7, false, -1, TourSettings::ESettingId::Count,    TEXT("home-race")},
+            {EPage::Vehicle, 1, ERaceMode::Qualifying, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("vehicle")},
+            {EPage::Vehicle, 3, ERaceMode::Qualifying, 0, true,  -1, TourSettings::ESettingId::Count,    TEXT("vehicle-details")},
+            {EPage::Track,   0, ERaceMode::Race,       7, false, -1, TourSettings::ESettingId::Count,    TEXT("track")},
+            {EPage::Track,   0, ERaceMode::Race,       7, true,  -1, TourSettings::ESettingId::Count,    TEXT("track-details")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  0, TourSettings::ESettingId::Count,    TEXT("settings-physics")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  1, TourSettings::ESettingId::Count,    TEXT("settings-driving")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  2, TourSettings::ESettingId::Upscaler, TEXT("settings-display")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  4, TourSettings::ESettingId::Count,    TEXT("settings-controls")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  5, TourSettings::ESettingId::Count,    TEXT("credits")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("return")},
         };
         constexpr int32 StepCount = UE_ARRAY_COUNT(Steps);
         const double T0 = .65, Period = 1.10, Settle = .60;

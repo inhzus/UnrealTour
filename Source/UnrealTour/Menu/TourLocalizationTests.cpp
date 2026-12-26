@@ -74,8 +74,10 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
             MatchesUtf16Codepoints(TourMenu::MapViewShortLabel(TourMenu::EMapView::TopDown), {0x4FEF, 0x77B0}));
         TestTrue(TEXT("MapView Cinematic short label is 赛道边"),
             MatchesUtf16Codepoints(TourMenu::MapViewShortLabel(TourMenu::EMapView::Cinematic), {0x8D5B, 0x9053, 0x8FB9}));
-        TestTrue(TEXT("Solo mode label is 单人练习"),
-            MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Solo), {0x5355, 0x4EBA, 0x7EC3, 0x4E60}));
+        TestTrue(TEXT("Race mode label is 正赛"),
+            MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Race), {0x6B63, 0x8D5B}));
+        TestTrue(TEXT("Qualifying mode label is 排位赛"),
+            MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Qualifying), {0x6392, 0x4F4D, 0x8D5B}));
         TestTrue(TEXT("Spectate mode label is 观战"),
             MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218}));
     }

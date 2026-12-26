@@ -200,7 +200,16 @@ namespace
                 Tap(H, EKeys::Gamepad_Special_Right, 9);
                 return false;
             case 9:
-                if (!CheckText(TEXT("Gamepad Start opens Settings"),H.Car->SettingsMenu.bOpen)) return true;
+                if (!CheckText(TEXT("Gamepad Start opens Pause Menu"), H.Car->IsPauseMenuOpen() && !H.Car->SettingsMenu.bOpen)) return true;
+                Tap(H, EKeys::Gamepad_DPad_Down, 91);
+                return false;
+            case 91:
+                if (!CheckText(TEXT("Gamepad D-Pad Down highlights Settings in Pause Menu"),
+                    H.Car->GetPauseMenuState().SelectedOption() == TourPauseMenu::EOption::Settings)) return true;
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 92);
+                return false;
+            case 92:
+                if (!CheckText(TEXT("Gamepad A opens Settings from Pause Menu"), H.Car->SettingsMenu.bOpen)) return true;
                 // Verify LT/RT category cycling and Left Stick discrete row navigation in Settings.
                 Tap(H, EKeys::Gamepad_RightTrigger, 100);
                 return false;
@@ -241,9 +250,14 @@ namespace
                 Tap(H, EKeys::Gamepad_FaceButton_Right, 11);
                 return false;
             case 11:
-                if (!CheckText(TEXT("Gamepad B closes and discards unsaved edits"),
-                    !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested() &&
+                if (!CheckText(TEXT("Gamepad B closes Settings back to Pause Menu and discards unsaved edits"),
+                    !H.Car->SettingsMenu.bOpen && H.Car->IsPauseMenuOpen() && !IsEngineExitRequested() &&
                     !H.Car->Settings.bBrakeAssist)) return true;
+                Tap(H, EKeys::Gamepad_FaceButton_Right, 111);
+                return false;
+            case 111:
+                if (!CheckText(TEXT("Gamepad B closes Pause Menu cleanly"),
+                    !H.Car->IsPauseMenuOpen() && !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
                 Tap(H, EKeys::F1, 12);
                 return false;
             case 12:
@@ -429,11 +443,18 @@ namespace
                 Stage = 1;
                 return false;
             case 1:
-                // Open Settings via Gamepad Start (no F1) to isolate DLSS switching from F1 hotkey.
-                Tap(H, EKeys::Gamepad_Special_Right, 2);
+                // Open Settings via Gamepad Start -> Pause Menu -> Settings (no F1) to isolate DLSS switching from F1 hotkey.
+                Tap(H, EKeys::Gamepad_Special_Right, 201);
+                return false;
+            case 201:
+                if (!H.Car->IsPauseMenuOpen()) return Fail(TEXT("Gamepad Start failed to open Pause Menu"));
+                Tap(H, EKeys::Gamepad_DPad_Down, 202);
+                return false;
+            case 202:
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 2);
                 return false;
             case 2:
-                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Gamepad Start failed to open Settings"));
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Pause Menu Settings option failed to open Settings"));
                 {
                     const auto& Caps = H.Car->CachedUpscalingCaps;
                     UE_LOG(LogTemp, Display, TEXT("TOUR RENDER INTEGRITY caps nvidia=%d dlss=%d rr=%d reflex=%d fg=%d"),
@@ -446,10 +467,14 @@ namespace
                     H.Car->SettingsMenu.bDirty = true;
                     H.Car->SaveAndApplySettings();
                 }
+                Tap(H, EKeys::Escape, 301);
+                return false;
+            case 301:
+                if (H.Car->IsSettingsOpen() || !H.Car->IsPauseMenuOpen()) return Fail(TEXT("Escape failed to return from Settings to Pause Menu"));
                 Tap(H, EKeys::Escape, 3);
                 return false;
             case 3:
-                if (H.Car->IsSettingsOpen()) return Fail(TEXT("Escape failed to close Settings after DLSS Quality"));
+                if (H.Car->IsSettingsOpen() || H.Car->IsPauseMenuOpen()) return Fail(TEXT("Escape failed to close Pause Menu after DLSS Quality"));
                 WaitFrames = 12;
                 Stage = 4;
                 return false;
@@ -460,10 +485,16 @@ namespace
                 Stage = 5;
                 return false;
             case 5:
-                Tap(H, EKeys::Gamepad_Special_Right, 6);
+                Tap(H, EKeys::Gamepad_Special_Right, 501);
+                return false;
+            case 501:
+                Tap(H, EKeys::Gamepad_DPad_Down, 502);
+                return false;
+            case 502:
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 6);
                 return false;
             case 6:
-                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Gamepad Start failed to reopen Settings for DLSS-RR"));
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Pause Menu failed to reopen Settings for DLSS-RR"));
                 {
                     const auto& Caps = H.Car->CachedUpscalingCaps;
                     if (Caps.bDlssAvailable)
@@ -478,6 +509,9 @@ namespace
                     H.Car->SettingsMenu.bDirty = true;
                     H.Car->SaveAndApplySettings();
                 }
+                Tap(H, EKeys::Escape, 701);
+                return false;
+            case 701:
                 Tap(H, EKeys::Escape, 7);
                 return false;
             case 7:
@@ -491,10 +525,16 @@ namespace
                 Stage = 9;
                 return false;
             case 9:
-                Tap(H, EKeys::Gamepad_Special_Right, 10);
+                Tap(H, EKeys::Gamepad_Special_Right, 901);
+                return false;
+            case 901:
+                Tap(H, EKeys::Gamepad_DPad_Down, 902);
+                return false;
+            case 902:
+                Tap(H, EKeys::Gamepad_FaceButton_Bottom, 10);
                 return false;
             case 10:
-                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Gamepad Start failed to reopen Settings for DLSS sweep"));
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Pause Menu failed to reopen Settings for DLSS sweep"));
                 {
                     const auto& Caps = H.Car->CachedUpscalingCaps;
                     if (Caps.bDlssAvailable)
@@ -510,6 +550,9 @@ namespace
                     H.Car->SettingsMenu.bDirty = true;
                     H.Car->SaveAndApplySettings();
                 }
+                Tap(H, EKeys::Escape, 1101);
+                return false;
+            case 1101:
                 Tap(H, EKeys::Escape, 11);
                 return false;
             case 11:

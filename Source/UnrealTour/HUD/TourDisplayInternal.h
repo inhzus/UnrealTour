@@ -647,6 +647,7 @@ struct FPanel
     void Menu(const ATourDriver& Car) const;
     void Settings(const ATourDriver& Car) const;
     void Broadcast(const ATourDriver& Car) const;
+    void PauseMenu(const ATourDriver& Car) const;
 private:
     void DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawLapTimerAndAlerts(const ATourDriver& Car,const ATourDriver* View) const;

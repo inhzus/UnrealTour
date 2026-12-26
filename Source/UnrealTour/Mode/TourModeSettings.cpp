@@ -299,7 +299,8 @@ void ATourDriver::OpenSettings()
 void ATourDriver::CloseSettings()
 {
     if (!SettingsMenu.bOpen) return;
-    if (bSettingsOwnCursor)
+    const bool bReturnToPauseMenu = !bMenu && PauseMenu.bOpen && PauseMenu.bOpenedSettingsFromPause;
+    if (bSettingsOwnCursor && !bReturnToPauseMenu)
     {
         if (APlayerController* PC = Cast<APlayerController>(GetController()))
         {
@@ -308,8 +309,20 @@ void ATourDriver::CloseSettings()
         }
         bSettingsOwnCursor = false;
     }
+    else if (bReturnToPauseMenu)
+    {
+        bSettingsOwnCursor = false;
+    }
     SettingsMenu.Close();
     bMenuOverlay = false;
+    if (bReturnToPauseMenu)
+    {
+        PauseMenu.bOpenedSettingsFromPause = false;
+        PauseMenu.OpenedFrame = GFrameCounter;
+        PauseGamepadNav.Reset();
+        UE_LOG(LogTemp, Display, TEXT("TOUR settings menu close (return to pause menu)"));
+        return;
+    }
     UE_LOG(LogTemp, Display, TEXT("TOUR settings menu close"));
 }
 

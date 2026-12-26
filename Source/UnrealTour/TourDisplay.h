@@ -359,8 +359,10 @@ public:
     virtual void DrawHUD() override;
     virtual void NotifyHitBoxClick(FName BoxName) override;
     static bool HandleSettingsClick(ATourDriver& Car,APlayerController* PC);
+    static bool HandlePauseMenuClick(ATourDriver& Car,APlayerController* PC);
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     bool HandleMenuHitBox(FName BoxName);
+    bool HandlePauseMenuHitBox(FName BoxName);
 private:
     TSharedPtr<class STourRoot> Root;
     TSharedPtr<class SWidget> Layer;

@@ -15,6 +15,7 @@ void ATourDisplay::NotifyHitBoxClick(FName BoxName)
 {
     Super::NotifyHitBoxClick(BoxName);
     if (HandleMenuHitBox(BoxName)) return;
+    if (HandlePauseMenuHitBox(BoxName)) return;
     if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
     {
         if (Car->IsSpectatorSession() && (BoxName=="PrevCar" || BoxName=="NextCar"))

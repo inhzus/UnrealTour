@@ -54,10 +54,11 @@ namespace
         return H.Geometry.LocalToAbsolute(Normalized*FVector2D(H.Geometry.GetLocalSize()));
     }
 
-    void DispatchViewportKeyDown(const FGameHarness& H, FKey Key)
+    void DispatchViewportKeyTap(const FGameHarness& H, FKey Key)
     {
         const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
         H.Viewport->OnKeyDown(H.Geometry, Event);
+        H.Viewport->OnKeyUp(H.Geometry, Event);
     }
 
     void DispatchViewportLeftClick(const FGameHarness& H, FVector2D Pixel)
@@ -98,6 +99,28 @@ namespace
                     UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY %s PASS"),ModeName());
                     return true;
                 }
+                if (PauseExitStage == 1)
+                {
+                    FGameHarness H;
+                    if (FindGameHarness(H) && H.Car->IsPauseMenuOpen())
+                    {
+                        DispatchViewportKeyTap(H, EKeys::Up);
+                        PauseExitStage = 2;
+                        FramesAfterInput = 0;
+                        return false;
+                    }
+                }
+                else if (PauseExitStage == 2)
+                {
+                    FGameHarness H;
+                    if (FindGameHarness(H) && H.Car->GetPauseMenuState().SelectedOption() == TourPauseMenu::EOption::ExitGame)
+                    {
+                        DispatchViewportKeyTap(H, EKeys::Enter);
+                        PauseExitStage = 3;
+                        FramesAfterInput = 0;
+                        return false;
+                    }
+                }
                 if (++FramesAfterInput > 60)
                 {
                     return Fail(TEXT("Input was dispatched through SceneViewport but engine exit was not requested"));
@@ -124,7 +147,8 @@ namespace
                 if (IsEngineExitRequested())
                     return Fail(TEXT("ExitAutoDrive guard failed to block exit in manual mode"));
 
-                DispatchViewportKeyDown(H, EKeys::Escape);
+                DispatchViewportKeyTap(H, EKeys::Escape);
+                PauseExitStage = 1;
                 bSentInput=true;
                 return false;
             }
@@ -144,7 +168,8 @@ namespace
 
             if (Mode==EVerifyMode::ExitEsc)
             {
-                DispatchViewportKeyDown(H, EKeys::Escape);
+                DispatchViewportKeyTap(H, EKeys::Escape);
+                PauseExitStage = 1;
                 bSentInput=true;
                 return false;
             }
@@ -199,6 +224,7 @@ namespace
         EVerifyMode Mode=EVerifyMode::ExitEsc;
         double StartedAt=0.0;
         bool bSentInput=false;
+        int32 PauseExitStage=0;
         int32 FramesAfterInput=0;
     };
 }

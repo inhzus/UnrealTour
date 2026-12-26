@@ -18,6 +18,7 @@
 #include "TourSettings.h"
 #include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
+#include "HUD/TourSlatePauseMenu.h"
 #include "Menu/TourMenuModel.h"
 #include "Track/TourTrackRegistry.h"
 #include "Vehicle/TourVehicleRegistry.h"
@@ -86,6 +87,20 @@ public:
     bool IsHardwareWheelConnected() const { return WheelDevice && WheelDevice->IsConnected(); }
     bool IsManualDrive() const { return !bParticipantCar && !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal == 0; }
+
+    // --- In-Game ESC Pause Menu (HUD/TourSlatePauseMenu.cpp) ---
+    bool IsPauseMenuOpen() const { return PauseMenu.bOpen; }
+    bool IsPauseWorldActive() const { return bPauseWorldActive; }
+    const TourPauseMenu::FState& GetPauseMenuState() const { return PauseMenu; }
+    void OpenPauseMenu();
+    void ClosePauseMenu();
+    void PauseMenuOpenSettings();
+    void PauseMenuReturnToMenu();
+    void PauseMenuExitGame();
+    void ActivatePauseMenuOption(TourPauseMenu::EOption Option);
+    bool HandlePauseMenuOptionClick(TourPauseMenu::EOption Option);
+    void UpdatePauseMenuPointerHover(float SlateX, float SlateY);
+    void HandlePauseMenuInput(APlayerController* PC);
 
     // --- Multi-Car Race Session & Spectator Contract (Mode/TourModeRace.cpp & Mode/TourModeMenu.cpp) ---
     void MenuSetRaceMode(TourMenu::ERaceMode Mode);
@@ -268,6 +283,7 @@ private:
     void RebuildSharedBrakePlan();                                           // Mode/TourModeSettings.cpp
     void ApplyWindowResCommand();
     void ExecuteSettingsCommands(const TArray<FString>& Commands);
+    void SetDrivePauseWorldState(bool bPaused);                              // HUD/TourSlatePauseMenu.cpp
     void BeginPowerLog();                                                    // TourPowerLog.cpp
     void SamplePower(double Dt, const FVector& Position, const FVector& Velocity, int32 Contacts,
                      const TourUltra::FContact (&Patches)[4], double Station);
@@ -378,4 +394,12 @@ private:
     bool bStartedFromMenu = false;
     TOptional<bool> MenuTrackShowcaseState;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
+
+    // --- In-Game Pause Menu Runtime State ---
+    TourPauseMenu::FState PauseMenu;
+    TourMenu::FGamepadDiscreteNav PauseGamepadNav;
+    bool bPauseWorldActive = false;
+    bool bPauseSavedCursor = false;
+    bool bPauseSavedClickEvents = false;
+    bool bPauseTransitionFrame = false;
 };

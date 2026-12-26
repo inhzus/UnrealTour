@@ -64,6 +64,7 @@ ATourDriver::ATourDriver()
 {
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
+    PrimaryActorTick.bTickEvenWhenPaused = true;
     Chassis = CreateDefaultSubobject<UBoxComponent>(TEXT("Chassis"));
     SetRootComponent(Chassis);
     Chassis->InitBoxExtent(FVector(244, 98, 33));
@@ -219,6 +220,10 @@ void ATourDriver::InitDrive()
     // to the menu with M) is identical to the original BeginPlay path.
     DestroyGridParticipants();
     bMenu = false;
+    PauseMenu.Close();
+    PauseGamepadNav.Reset();
+    bPauseTransitionFrame = false;
+    SetDrivePauseWorldState(false);
     if (PerfOverlay)
     {
         PerfOverlay->Reset();
@@ -522,7 +527,12 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
         }
         PerfOverlay.Reset();
     }
-    if (!bParticipantCar) DestroyGridParticipants();
+    if (!bParticipantCar)
+    {
+        SetDrivePauseWorldState(false);
+        PauseMenu.Close();
+        DestroyGridParticipants();
+    }
     StopGamepadHaptics();
     if (WheelDevice) { WheelDevice->Shutdown(); WheelDevice.Reset(); }
 #if WITH_DEV_AUTOMATION_TESTS
@@ -631,6 +641,7 @@ void ATourDriver::Tick(float Dt)
     Super::Tick(Dt);
     if (bParticipantCar)
     {
+        if (GetWorld() && GetWorld()->IsPaused()) return;
         TickParticipantCar(Dt);
         return;
     }

@@ -309,12 +309,18 @@ void ATourDriver::MenuQuit()
     FlushPendingMenuSave();
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
         PC->ConsoleCommand(TEXT("quit"));
+    else
+        FPlatformMisc::RequestExit(false);
 }
 
 void ATourDriver::EnterMenu()
 {
     if (bMenu) return;
-    // Tear down any active multi-car grid and drive session before showing the menu.
+    // Tear down any active pause state, multi-car grid and drive session before showing the menu.
+    PauseMenu.Close();
+    PauseGamepadNav.Reset();
+    bPauseTransitionFrame = false;
+    SetDrivePauseWorldState(false);
     StopGamepadHaptics();
     if (WheelDevice) { WheelDevice->Shutdown(); WheelDevice.Reset(); }
     if (PerfOverlay) PerfOverlay->SetEnabled(false);
@@ -385,6 +391,8 @@ void ATourDriver::EnterMenu()
     SyncMenuStage(false);
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
     {
+        if (PC->PlayerCameraManager)
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
         PC->bShowMouseCursor = true;
         PC->bEnableClickEvents = true;
         FInputModeGameAndUI Mode;

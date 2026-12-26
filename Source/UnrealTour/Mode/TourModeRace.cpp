@@ -21,6 +21,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     int32 SessionLapGoal, int32 SessionSpeedCap, bool /*bForceHighDiff*/)
 {
     bParticipantCar = true;
+    PrimaryActorTick.bTickEvenWhenPaused = false;
     bMenu = false;
     bAutoDrive = true;
     bRunning = false;

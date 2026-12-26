@@ -5,6 +5,7 @@
 #include "TourMenuModel.h"
 #include "TourMenuMap.h"
 #include "TourCircuitDiagram.h"
+#include "../HUD/TourSlatePauseMenu.h"
 #include "../TourDisplay.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -597,6 +598,98 @@ bool FTourMenuMapTest::RunTest(const FString&)
     const FVector Front = (Facing.Positions[Facing.Indices[2]] - Facing.Positions[Facing.Indices[0]])
         ^ (Facing.Positions[Facing.Indices[1]] - Facing.Positions[Facing.Indices[0]]);
     TestTrue(TEXT("QuadFacing points up"), Front.Z > 0.);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourPauseMenuModelTest, "UnrealTour.Menu.PauseMenuModel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourPauseMenuModelTest::RunTest(const FString&)
+{
+    using namespace TourPauseMenu;
+
+    // 1. Exact vertical option ordering and hitbox name round-trip.
+    TestEqual(TEXT("4 pause menu options"), OptionCount, 4);
+    TestEqual(TEXT("Option 0 is RESUME"), FString(OptionLabel(EOption::Resume)), FString(TEXT("RESUME")));
+    TestEqual(TEXT("Option 1 is SETTINGS"), FString(OptionLabel(EOption::Settings)), FString(TEXT("SETTINGS")));
+    TestEqual(TEXT("Option 2 is RETURN TO MENU"), FString(OptionLabel(EOption::ReturnToMenu)), FString(TEXT("RETURN TO MENU")));
+    TestEqual(TEXT("Option 3 is EXIT GAME"), FString(OptionLabel(EOption::ExitGame)), FString(TEXT("EXIT GAME")));
+    for (int32 I = 0; I < OptionCount; ++I)
+    {
+        EOption Parsed = EOption::Count;
+        TestTrue(*FString::Printf(TEXT("Option %d hitbox name round-trips"), I),
+            ParseOptionHitBoxName(OptionHitBoxName(EOption(I)), Parsed) && Parsed == EOption(I));
+    }
+    EOption InvalidParsed = EOption::Count;
+    TestFalse(TEXT("Unknown hitbox name rejected"), ParseOptionHitBoxName(FName(TEXT("MenuStart")), InvalidParsed));
+
+    // 2. State machine navigation, wrap-around, and reset semantics.
+    FState State;
+    TestFalse(TEXT("Closed by default"), State.bOpen);
+    State.Open(42);
+    TestTrue(TEXT("Open sets bOpen and defaults focus to Resume"),
+        State.bOpen && !State.bOpenedSettingsFromPause && State.SelectedOption() == EOption::Resume && State.OpenedFrame == 42);
+    State.MoveSelection(1);
+    TestEqual(TEXT("Down -> Settings"), State.SelectedOption(), EOption::Settings);
+    State.MoveSelection(1);
+    TestEqual(TEXT("Down -> ReturnToMenu"), State.SelectedOption(), EOption::ReturnToMenu);
+    State.MoveSelection(1);
+    TestEqual(TEXT("Down -> ExitGame"), State.SelectedOption(), EOption::ExitGame);
+    State.MoveSelection(1);
+    TestEqual(TEXT("Down wraps to Resume"), State.SelectedOption(), EOption::Resume);
+    State.MoveSelection(-1);
+    TestEqual(TEXT("Up wraps to ExitGame"), State.SelectedOption(), EOption::ExitGame);
+    State.SetSelection(99);
+    TestEqual(TEXT("Out-of-range SetSelection ignored"), State.SelectedOption(), EOption::ExitGame);
+    State.Close();
+    TestTrue(TEXT("Close resets open and selection"),
+        !State.bOpen && State.SelectedOption() == EOption::Resume && State.HoveredIndex == INDEX_NONE);
+
+    // 3. Layout geometry, centering, zero overlap, hit-testing, and 1080p/4K physical scaling.
+    const FTourHudRect CardD = ComputeCardRectDesign();
+    const FTourHudRect CardS = ComputeCardRectSlate();
+    TestTrue(TEXT("Card width in compact 360-400 logical px range"), CardD.W >= 360.f && CardD.W <= 400.f);
+    TestTrue(TEXT("Card horizontally centered at 1080p"),
+        FMath::IsNearlyEqual(CardD.X + CardD.W * 0.5f, TourHudLayout::DesignRefW * 0.5f, 0.01f));
+    TestTrue(TEXT("Card vertically centered at 1080p"),
+        FMath::IsNearlyEqual(CardD.Y + CardD.H * 0.5f, TourHudLayout::DesignRefH * 0.5f, 0.01f));
+    TestTrue(TEXT("Slate card matches DesignToSlate scale"),
+        FMath::IsNearlyEqual(CardS.W, CardD.W * TourHudLayout::DesignToSlate, 0.01f) &&
+        FMath::IsNearlyEqual(CardS.H, CardD.H * TourHudLayout::DesignToSlate, 0.01f));
+
+    FTourHudRect PrevRow{};
+    for (int32 I = 0; I < OptionCount; ++I)
+    {
+        const FTourHudRect RowD = ComputeRowRectDesign(I);
+        const FTourHudRect RowS = ComputeRowRectSlate(I);
+        TestTrue(*FString::Printf(TEXT("Row %d strictly inside card"), I),
+            RowD.bVisible && RowD.X > CardD.X && RowD.X + RowD.W < CardD.X + CardD.W &&
+            RowD.Y > CardD.Y + HeaderDesignH && RowD.Y + RowD.H < CardD.Y + FooterDividerOffsetY);
+        if (I > 0)
+        {
+            TestTrue(*FString::Printf(TEXT("Row %d strictly below row %d"), I, I - 1),
+                RowD.Y >= PrevRow.Y + PrevRow.H + 1.f);
+        }
+        PrevRow = RowD;
+        TestEqual(*FString::Printf(TEXT("HitTest hits row %d center"), I),
+            HitTestOptionSlate(RowS.X + RowS.W * 0.5f, RowS.Y + RowS.H * 0.5f), I);
+    }
+    TestEqual(TEXT("HitTest outside card returns INDEX_NONE"), HitTestOptionSlate(10.f, 10.f), INDEX_NONE);
+    TestEqual(TEXT("HitTest in card header returns INDEX_NONE"),
+        HitTestOptionSlate(CardS.X + CardS.W * 0.5f, CardS.Y + 10.f), INDEX_NONE);
+
+    // Physical pixel scaling verification at 1080p & 4K.
+    for (const float Scale : {1.0f, 2.0f})
+    {
+        const float ResW = TourHudLayout::DesignRefW * Scale;
+        const float ResH = TourHudLayout::DesignRefH * Scale;
+        const float SlateScale = FMath::Min(ResW / TourHudLayout::SafeFrameW, ResH / TourHudLayout::SafeFrameH);
+        const float PhysW = CardS.W * SlateScale;
+        const float PhysH = CardS.H * SlateScale;
+        TestTrue(*FString::Printf(TEXT("Card scales cleanly at %.0fx"), Scale),
+            FMath::IsNearlyEqual(PhysW, CardD.W * Scale, 0.5f) &&
+            FMath::IsNearlyEqual(PhysH, CardD.H * Scale, 0.5f));
+    }
+
     return true;
 }
 

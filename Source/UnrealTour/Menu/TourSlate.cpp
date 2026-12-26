@@ -1,4 +1,5 @@
 #include "../HUD/TourDisplayInternal.h"
+#include "../HUD/TourSlatePauseMenu.h"
 #include "TourMenuStage.h"
 #include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
@@ -246,10 +247,14 @@ public:
         const auto* Car=Owner.Get();
         if (!Car) return Z;
         const TourUI::FPanel P{Geo,List,Z};
-        if (Page==4) P.Broadcast(*Car);
+        if (Page==4)
+        {
+            if (!Car->bInspect && Car->Route.Length>0.) P.Broadcast(*Car);
+            if (Car->IsPauseMenuOpen()) P.PauseMenu(*Car);
+        }
         else if (Page==3) P.Settings(*Car);
         else P.Menu(*Car);
-        if (Hovered.W>0)
+        if (Hovered.W>0 && !(Page==4 && Car->IsPauseMenuOpen()))
         {
             if (Page==4)
                 P.BoxF(Hovered.X,Hovered.Y,Hovered.W,Hovered.H,TourUI::RGB(0xffffff,0.133f),0.f,4);
@@ -293,7 +298,7 @@ void ATourDisplay::DrawHUD()
     const bool bPerfOnly=!Car ? false : (!Car->IsInMenu() && !Car->IsSettingsOpen() &&
         !Car->Settings.bHud && Car->Settings.PerfOverlay!=TourSettings::EPerfOverlayMode::Off &&
         !Car->bInspect && Car->Route.Length>0.);
-    if (!Car || (!Car->IsSettingsOpen() && (Car->IsInMenu()?Car->bMenuOverlay:
+    if (!Car || (!Car->IsSettingsOpen() && !Car->IsPauseMenuOpen() && (Car->IsInMenu()?Car->bMenuOverlay:
         ((!Car->Settings.bHud && !bPerfOnly) || Car->bInspect || Car->Route.Length<=0.))))
     {
         if (Layer) Layer->SetVisibility(EVisibility::Collapsed);
@@ -364,6 +369,20 @@ void ATourDisplay::DrawHUD()
     };
     if (!Car->IsInMenu())
     {
+        if (Car->IsPauseMenuOpen())
+        {
+            if (Pointer)
+            {
+                const V P=(V(MX,MY)-Offset)/S;
+                Car->UpdatePauseMenuPointerHover(float(P.X),float(P.Y));
+            }
+            for (int32 I=0;I<TourPauseMenu::OptionCount;++I)
+            {
+                const FTourHudRect R=TourPauseMenu::ComputeRowRectSlate(I);
+                AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourPauseMenu::OptionHitBoxName(TourPauseMenu::EOption(I)),true);
+            }
+            return;
+        }
         if (!Car->Settings.bHud) return;
         const auto& Rows = Car->GetStandings();
         const bool bMulti = Car->IsMultiCarSession();

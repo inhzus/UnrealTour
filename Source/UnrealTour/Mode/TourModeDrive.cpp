@@ -103,7 +103,7 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
     const bool bSuppress = !Settings.bGamepadHaptics ||
         Settings.FfbGain <= TourHaptics::Defaults::MinActiveGain ||
         GIsAutomationTesting || FApp::IsUnattended() || !FApp::CanEverRender() ||
-        !IsManualDrive() || bMenu || IsSettingsOpen() || !FApp::HasFocus() || bWheelConnected;
+        !IsManualDrive() || bMenu || IsSettingsOpen() || IsPauseMenuOpen() || !FApp::HasFocus() || bWheelConnected;
     if (bSuppress)
     {
         StopGamepadHaptics();
@@ -159,6 +159,7 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
 void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
 {
     if (GetWorld() != World || !IsValid(Body)) return;
+    if (TickType == LEVELTICK_PauseTick) return;
     if (ContactSim) ContactSim->Finish(Dt);
     if (ManualLog.Pending > 0.f)
     {
@@ -397,19 +398,54 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         ApplyWindowResCommand();
         bPendingWindowApply = false;
     }
-    // In-game Settings screen: F1 on keyboard, Start/Options on gamepad.
-    // Esc keeps its existing quit / AI-exit meaning when the menu is closed.
-    const bool ToggleSettings = (bEnableSettingsKey || SettingsMenu.bOpen) &&
-        (PC->WasInputKeyJustPressed(EKeys::F1) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right));
-    const bool bMenuWasOpen = SettingsMenu.bOpen;
-    if (ToggleSettings)
+    bPauseTransitionFrame = false;
+
+    // 1) In-Game Pause Menu active (world paused; handles Pause Menu & Settings-from-Pause).
+    if (PauseMenu.bOpen)
+    {
+        if (SettingsMenu.bOpen)
+        {
+            if (PC->WasInputKeyJustPressed(EKeys::F1) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right))
+                CloseSettings();
+            else
+                HandleSettingsInput(PC);
+            bOutMenuBlocking = true;
+            return false;
+        }
+        HandlePauseMenuInput(PC);
+        // Stay paused (or skip physics on the exact resume frame because UWorld::Tick
+        // already latched bIsPaused=true for this frame; Chaos resumes cleanly next frame).
+        bOutMenuBlocking = true;
+        return false;
+    }
+
+    // 2) Direct-to-Settings via F1 (preserves existing F1 muscle memory & Settings UI flow).
+    const bool bSettingsWasOpen = SettingsMenu.bOpen;
+    const bool bToggleDirectSettings = bSettingsWasOpen
+        ? (PC->WasInputKeyJustPressed(EKeys::F1) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right))
+        : (bEnableSettingsKey && PC->WasInputKeyJustPressed(EKeys::F1));
+    if (bToggleDirectSettings)
     {
         if (SettingsMenu.bOpen) CloseSettings();
         else OpenSettings();
     }
-    if (SettingsMenu.bOpen && !ToggleSettings) HandleSettingsInput(PC);
-    const bool bMenuBlocking = SettingsMenu.bOpen || bMenuWasOpen || ToggleSettings;
+    if (SettingsMenu.bOpen && !bToggleDirectSettings) HandleSettingsInput(PC);
+    const bool bMenuBlocking = SettingsMenu.bOpen || bSettingsWasOpen || bToggleDirectSettings;
     bOutMenuBlocking = bMenuBlocking;
+
+    // 3) In-Game ESC / Gamepad Start opens Pause Menu during active Drive / Race / Spectate.
+    const bool bCanOpenPause = !bMenuBlocking && !bTest && !bProbe && !bLapTest && !bPhoto && !bStraightTest
+        && AutoLapGoal == 0 && (Live || IsInteractiveAutoDrive());
+    if (bCanOpenPause && (PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right)))
+    {
+        OpenPauseMenu();
+        // UWorld::Tick latched bIsPaused=false at the start of this frame, so Chaos will run
+        // one final step before pausing on the next frame; let StepPrimaryVehicleDrive keep
+        // ContactSim supported with neutral controls for this single transition frame.
+        bPauseTransitionFrame = true;
+        bOutMenuBlocking = true;
+        return true;
+    }
 
     // M returns to the main menu from manual or interactive AI driving.
     if (!bMenuBlocking && !bTest && !bProbe && !bLapTest && !bPhoto && !bStraightTest && !bStraight
@@ -418,7 +454,7 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         EnterMenu();
         return false;
     }
-    if (bAutoDrive && !bMenuBlocking && PC->WasInputKeyJustPressed(EKeys::Escape))
+    if (bAutoDrive && AutoLapGoal > 0 && !bMenuBlocking && PC->WasInputKeyJustPressed(EKeys::Escape))
     {
         ExitAutoDrive(TEXT("Esc"));
         return false;
@@ -469,7 +505,6 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         if (PerfOverlay) PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off);
     }
     if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
-    if (!bMenuBlocking && Press(EKeys::Escape)) PC->ConsoleCommand(TEXT("quit"));
     return true;
 }
 
@@ -622,9 +657,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
     if (bMenuBlocking && Live)
     {
-        // Hold the manual car stationary while settings are being edited.
+        // On the single transition frame entering Pause Menu, coast neutrally instead of
+        // slamming brakes; while direct F1 Settings is open, hold the car stationary.
         Pedal = 0.f;
-        Brake = 1.f;
+        Brake = bPauseTransitionFrame ? 0.f : 1.f;
         Input = 0.f;
     }
     const bool bStartHold = IsStartHoldActive();
@@ -814,7 +850,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     if (ManualShift != 0 && !ContactSim) TireState.PendingShiftRequest = ManualShift;
     if (ContactSim)
     {
-        const bool bFfbActive = !bParticipantCar && Live && !bMenu && !IsSettingsOpen() &&
+        const bool bFfbActive = !bParticipantCar && Live && !bMenu && !IsSettingsOpen() && !IsPauseMenuOpen() &&
             !GIsAutomationTesting && !FApp::IsUnattended() && FApp::CanEverRender() && FApp::HasFocus() &&
             Settings.FfbGain > TourHaptics::Defaults::MinActiveGain;
         ContactSim->SetFfbConfig(bFfbActive, float(Settings.FfbGain), float(Settings.FfbDamping), Settings.bFfbInvert);

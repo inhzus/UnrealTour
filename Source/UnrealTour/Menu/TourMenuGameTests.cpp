@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "../TourDisplay.h"
+#include "../HUD/TourSlatePauseMenu.h"
 #include "TourMenuUI.h"
 #include "TourMenuStage.h"
 #include "TourMenuModel.h"
@@ -17,9 +18,14 @@
 #include "EngineUtils.h"
 #include "GameFramework/HUDHitBox.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "Input/Events.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "Slate/SceneViewport.h"
+#include "UnrealClient.h"
 
 namespace
 {
@@ -1126,8 +1132,21 @@ namespace
             {
                 if (H.Car->IsInMenu() || !H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
                     return Fail(TEXT("GT3 paint lost on drive restart"));
-                // Manual Esc quits the game through the normal path.
+                // Manual Esc in active drive opens the in-game Pause Menu rather than quitting immediately.
                 DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || IsEngineExitRequested() || !H.World->IsPaused())
+                    return Fail(TEXT("Escape in started drive did not open Pause Menu and pause simulation"));
+                // Navigate Up (wraps Resume -> Exit Game) and confirm Enter to exercise the clean exit path.
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != TourPauseMenu::EOption::ExitGame)
+                    return Fail(TEXT("Up in Pause Menu did not wrap focus from Resume to Exit Game"));
+                DispatchKeyDown(H, EKeys::Enter);
                 bWaitingForExit = true;
             });
         }
@@ -1162,6 +1181,403 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuFlowTest, "UnrealTour.Menu.Flow",
 bool FTourMenuFlowTest::RunTest(const FString&)
 {
     ADD_LATENT_AUTOMATION_COMMAND(FTourMenuFlowCommand(this));
+    return true;
+}
+
+namespace
+{
+    class FTourPauseMenuFlowCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FTourPauseMenuFlowCommand(FAutomationTestBase* InTest)
+            : Test(InTest), StartedAt(FPlatformTime::Seconds())
+        {
+            FParse::Value(FCommandLine::Get(), TEXT("TourPauseShotDir="), ShotDir, false);
+            BuildSteps();
+        }
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds() - StartedAt > 90.0)
+            {
+                Fail(TEXT("Timed out waiting for Pause Menu flow"));
+                return true;
+            }
+            FMenuHarness H;
+            if (!FindMenuHarness(H)) return false;
+            if (!bReady)
+            {
+                if (H.Hud->LastHUDRenderTime <= 0.f || H.World->TimeSeconds < 0.5f) return false;
+                if (H.Car->IsInMenu())
+                {
+                    H.Car->StartDriveFromMenu();
+                    return false;
+                }
+                if (H.Car->Route.Length < 500000.) return false;
+                bReady = true;
+            }
+            if (Cooldown > 0)
+            {
+                --Cooldown;
+                return false;
+            }
+            if (StepIndex >= Steps.Num())
+            {
+                TourPauseMenu::SetExitHook(TourPauseMenu::FExitHook());
+                UE_LOG(LogTemp, Display, TEXT("TOUR VERIFY PauseMenu PASS"));
+                return true;
+            }
+            Steps[StepIndex++](H);
+            if (bFailed)
+            {
+                TourPauseMenu::SetExitHook(TourPauseMenu::FExitHook());
+                return true;
+            }
+            Cooldown = NextCooldown;
+            NextCooldown = 3;
+            return false;
+        }
+
+    private:
+        void RequestShot(const TCHAR* FileName) const
+        {
+            if (ShotDir.IsEmpty()) return;
+            const FString FullDir = FPaths::IsRelative(ShotDir) ? (FPaths::ProjectDir() / ShotDir) : ShotDir;
+            IFileManager::Get().MakeDirectory(*FullDir, true);
+            const FString Path = FullDir / (FString(FileName) + TEXT(".png"));
+            FScreenshotRequest::RequestScreenshot(Path, true, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR PAUSE SHOT %s"), *Path);
+        }
+
+        void ClickSlatePoint(const FMenuHarness& H, FVector2D SlatePt)
+        {
+            const float S = FMath::Min(H.Size.X / 1600.f, H.Size.Y / 900.f);
+            const FVector2D Pixel = SlatePt * S + FVector2D((H.Size.X - 1600.f * S) * 0.5f, (H.Size.Y - 900.f * S) * 0.5f);
+            DispatchLeftClick(H, Pixel);
+        }
+
+        void ClickPauseOption(const FMenuHarness& H, TourPauseMenu::EOption Opt)
+        {
+            const FTourHudRect R = TourPauseMenu::ComputeRowRectSlate(int32(Opt));
+            const FName HitName = TourPauseMenu::OptionHitBoxName(Opt);
+            const FHUDHitBox* Box = H.Hud->GetHitBoxWithName(HitName);
+            if (!Box) { Fail(TEXT("Expected Pause Menu hitbox missing on click")); return; }
+            const float S = FMath::Min(H.Size.X / 1600.f, H.Size.Y / 900.f);
+            const FVector2D SlateCenter(R.X + R.W * 0.5f, R.Y + R.H * 0.5f);
+            const FVector2D Pixel = SlateCenter * S + FVector2D((H.Size.X - 1600.f * S) * 0.5f, (H.Size.Y - 900.f * S) * 0.5f);
+            if (!Box->Contains(Pixel)) { Fail(TEXT("Computed Pause Menu click point falls outside its hitbox")); return; }
+            DispatchLeftClick(H, Pixel);
+        }
+
+        void BuildSteps()
+        {
+            using TourPauseMenu::EOption;
+            auto Check = [this](TFunction<void(const FMenuHarness&)> Fn)
+            {
+                Steps.Add(MoveTemp(Fn));
+            };
+
+            // 1. Open Pause Menu with ESC in active drive & verify simulation pauses cleanly.
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsInMenu() || H.Car->IsPauseMenuOpen() || H.Car->IsSettingsOpen() || H.World->IsPaused())
+                    return Fail(TEXT("Expected unpaused active drive at PauseMenu test start"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || H.Car->IsSettingsOpen() || IsEngineExitRequested())
+                    return Fail(TEXT("Escape in-game did not open Pause Menu cleanly"));
+                if (!H.World->IsPaused() || !H.Car->IsPauseWorldActive())
+                    return Fail(TEXT("Pause Menu did not pause world simulation"));
+                if (!H.PC->bShowMouseCursor)
+                    return Fail(TEXT("Pause Menu did not show mouse cursor"));
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Resume)
+                    return Fail(TEXT("Pause Menu did not default selection to Resume"));
+                for (int32 I = 0; I < TourPauseMenu::OptionCount; ++I)
+                {
+                    if (!H.Hud->GetHitBoxWithName(TourPauseMenu::OptionHitBoxName(EOption(I))))
+                        return Fail(TEXT("Expected Pause Menu option hitbox missing"));
+                }
+                if (H.Hud->GetHitBoxWithName(TEXT("ExitAutoDrive")) != nullptr)
+                    return Fail(TEXT("In-race HUD hitbox leaked while Pause Menu is open"));
+                PausedSimTime = H.World->GetTimeSeconds();
+                PausedPos = H.Car->GetActorLocation();
+                RequestShot(TEXT("pause-menu-resume"));
+                NextCooldown = 8;
+            });
+            // 2. Verify frozen simulation while paused + keyboard navigation (Down / S / Up / W + wrap).
+            Check([this](const FMenuHarness& H)
+            {
+                if (FMath::Abs(H.World->GetTimeSeconds() - PausedSimTime) > 1.e-4)
+                    return Fail(TEXT("World simulation time advanced while Pause Menu was open"));
+                if (FVector::Dist(H.Car->GetActorLocation(), PausedPos) > 1.0)
+                    return Fail(TEXT("Car moved while Pause Menu was open"));
+                DispatchKeyDown(H, EKeys::Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
+                    return Fail(TEXT("Down did not move focus to Settings"));
+                DispatchKeyDown(H, EKeys::S);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ReturnToMenu)
+                    return Fail(TEXT("S did not move focus to Return to Menu"));
+                DispatchKeyDown(H, EKeys::Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ExitGame)
+                    return Fail(TEXT("Down did not move focus to Exit Game"));
+                RequestShot(TEXT("pause-menu-exit-focus"));
+                NextCooldown = 6;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchKeyDown(H, EKeys::Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Resume)
+                    return Fail(TEXT("Down did not wrap from Exit Game to Resume"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ExitGame)
+                    return Fail(TEXT("Up did not wrap from Resume to Exit Game"));
+                DispatchKeyDown(H, EKeys::W);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ReturnToMenu)
+                    return Fail(TEXT("W did not move focus up to Return to Menu"));
+                // 3. Gamepad D-Pad & discrete Left Stick Y (>=0.55 trigger, <0.25 re-arm).
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
+                    return Fail(TEXT("Gamepad D-Pad Up did not move focus to Settings"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.50f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
+                    return Fail(TEXT("Left Stick below 0.55 threshold moved Pause Menu focus"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ReturnToMenu)
+                    return Fail(TEXT("Left Stick Down >= 0.55 did not move focus to Return to Menu"));
+                // Hold stick down: must NOT repeat.
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.85f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ReturnToMenu)
+                    return Fail(TEXT("Held Left Stick Down repeated Pause Menu selection"));
+                // Dip to -0.30 (>= 0.25): must NOT re-arm.
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.30f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, -0.75f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::ReturnToMenu)
+                    return Fail(TEXT("Left Stick re-triggered without dipping below 0.25 re-arm"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.70f);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
+                    return Fail(TEXT("Re-armed Left Stick Up did not move focus back to Settings"));
+                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+                // Gamepad B resumes cleanly.
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsPauseMenuOpen() || H.World->IsPaused() || H.Car->IsPauseWorldActive())
+                    return Fail(TEXT("Gamepad B did not close Pause Menu and unpause simulation"));
+                if (H.PC->bShowMouseCursor)
+                    return Fail(TEXT("Resume left mouse cursor visible in manual drive"));
+                NextCooldown = 8;
+            });
+            // 4. Verify simulation clock resumed, then open via Gamepad Start + Settings round-trip.
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.World->GetTimeSeconds() <= PausedSimTime + 0.02)
+                    return Fail(TEXT("Simulation clock did not advance after resuming from Pause Menu"));
+                DispatchKeyDown(H, EKeys::Gamepad_Special_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || !H.World->IsPaused())
+                    return Fail(TEXT("Gamepad Start did not open Pause Menu"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->GetPauseMenuState().SelectedOption() != EOption::Settings)
+                    return Fail(TEXT("D-Pad Down did not select Settings"));
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Bottom);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || !H.Car->IsPauseMenuOpen() || !H.World->IsPaused())
+                    return Fail(TEXT("Selecting Settings from Pause Menu did not open Settings while paused"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || !H.Car->IsPauseMenuOpen() || !H.World->IsPaused() || IsEngineExitRequested())
+                    return Fail(TEXT("Escape inside Settings-from-Pause did not return cleanly to Pause Menu"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsPauseMenuOpen() || H.World->IsPaused())
+                    return Fail(TEXT("Escape in Pause Menu did not resume Drive"));
+                // 5. Preserve direct F1-to-Settings compatibility.
+                DispatchKeyDown(H, EKeys::F1);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || H.Car->IsPauseMenuOpen())
+                    return Fail(TEXT("Direct F1 did not open Settings without Pause Menu"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || H.Car->IsPauseMenuOpen() || H.World->IsPaused())
+                    return Fail(TEXT("Escape from direct F1 Settings did not return cleanly to Drive"));
+                // 6. Mouse click verification across all 4 Pause Menu options (with Exit intercepted safely).
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen()) return Fail(TEXT("Escape failed to reopen Pause Menu for mouse test"));
+                // Clicking outside card must not close or leak click-through.
+                ClickSlatePoint(H, FVector2D(40.f, 40.f));
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || H.Car->IsSettingsOpen())
+                    return Fail(TEXT("Click outside Pause Menu card unexpectedly changed state"));
+                ClickPauseOption(H, EOption::Settings);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsSettingsOpen() || !H.Car->IsPauseMenuOpen())
+                    return Fail(TEXT("Mouse click on Settings row did not open Settings"));
+                DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsSettingsOpen() || !H.Car->IsPauseMenuOpen())
+                    return Fail(TEXT("B from Settings did not return to Pause Menu"));
+                ClickPauseOption(H, EOption::Resume);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsPauseMenuOpen() || H.World->IsPaused() || H.PC->bShowMouseCursor)
+                    return Fail(TEXT("Mouse click on Resume did not cleanly resume Drive"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen()) return Fail(TEXT("Escape failed to reopen Pause Menu for Exit/Menu clicks"));
+                bExitHookTriggered = false;
+                TourPauseMenu::SetExitHook([this](ATourDriver&)
+                {
+                    bExitHookTriggered = true;
+                    return true;
+                });
+                ClickPauseOption(H, EOption::ExitGame);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                TourPauseMenu::SetExitHook(TourPauseMenu::FExitHook());
+                if (!bExitHookTriggered || IsEngineExitRequested())
+                    return Fail(TEXT("Mouse click on Exit Game did not invoke exit path cleanly"));
+                ClickPauseOption(H, EOption::ReturnToMenu);
+            });
+            // 7. Verify Return to Menu state, Main Menu ESC Quit Guard (Item 160), and clean race re-entry.
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || H.Car->MenuPage != TourMenu::EPage::Home)
+                    return Fail(TEXT("Return to Menu did not enter Main Menu HOME"));
+                if (H.Car->IsPauseMenuOpen() || H.Car->IsPauseWorldActive() || H.World->IsPaused())
+                    return Fail(TEXT("Return to Menu left pause flag or world pause stuck"));
+                if (!H.PC->bShowMouseCursor || !H.Car->MenuStage || !H.Car->MenuStage->IsInitialized())
+                    return Fail(TEXT("Return to Menu did not restore menu cursor or MenuStage"));
+                // Item 160 Main Menu ESC Quit Confirmation Guard remains 100% intact.
+                H.Car->MenuSetFocus(TourMenu::EFocus::Start);
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsInMenu() || IsEngineExitRequested() ||
+                    !H.Car->bMenuQuitConfirm || H.Car->Menu.Focus != int32(TourMenu::EFocus::Quit))
+                    return Fail(TEXT("Main Menu ESC quit confirmation guard (Item 160) broken"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->bMenuQuitConfirm || H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
+                    return Fail(TEXT("Second ESC on Main Menu did not cancel quit confirm"));
+                // Clean re-entry into another drive session.
+                DispatchKeyDown(H, EKeys::Enter);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsInMenu() || H.Car->IsPauseMenuOpen() || H.World->IsPaused())
+                    return Fail(TEXT("Clean re-entry into drive after Return to Menu failed"));
+                if (CountCarBodies(H.World) != 1 || H.Car->Route.Length < 580000.)
+                    return Fail(TEXT("Re-entered drive body or route invalid"));
+            });
+        }
+
+        void Fail(const TCHAR* Message)
+        {
+            if (bFailed) return;
+            bFailed = true;
+            TourPauseMenu::SetExitHook(TourPauseMenu::FExitHook());
+            UE_LOG(LogTemp, Error, TEXT("TOUR VERIFY PauseMenu FAIL: %s"), Message);
+            Test->AddError(Message);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+        }
+
+        FAutomationTestBase* Test = nullptr;
+        TArray<TFunction<void(const FMenuHarness&)>> Steps;
+        int32 StepIndex = 0;
+        int32 Cooldown = 0;
+        int32 NextCooldown = 3;
+        bool bReady = false;
+        bool bFailed = false;
+        bool bExitHookTriggered = false;
+        double PausedSimTime = 0.0;
+        FVector PausedPos = FVector::ZeroVector;
+        double StartedAt = 0.0;
+        FString ShotDir;
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourPauseMenuFlowTest, "UnrealTour.Menu.PauseMenu",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTourPauseMenuFlowTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FTourPauseMenuFlowCommand(this));
     return true;
 }
 

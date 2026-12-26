@@ -47,6 +47,69 @@ namespace TourSuspension
         FKinematics Static() const { return AtTravel(0.); }
     };
 
+    // Named SI Porsche 911 GT3 R (992) chassis & hardpoint geometry constants
+    // (front double-wishbone new for 992 + rear 5-link multi-link equivalent,
+    // corner-local frame: X forward, Y outward, Z up, static wheel center at origin).
+    namespace Porsche992Geom
+    {
+        inline constexpr double WheelbaseM=2.519;        // m, [Real] 992 GT3 R wheelbase (Model-Spec.md)
+        inline constexpr double TrackFrontM=1.630;       // m, [Real] symmetric front hub track
+        inline constexpr double TrackRearM=1.630;        // m, [Real] symmetric rear hub track
+        inline constexpr double CgHeightM=0.410;         // m, [Real/Estimated] flat-6 boxer CG height
+        inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
+        inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized 680 mm tire rolling radius
+        inline constexpr double FrontBrakeShare=0.575;   // dimensionless, [Real] 992 rear-engine 57.5% front brake bias
+        inline constexpr double RearBrakeShare=0.425;    // dimensionless, [Real] 992 rear-engine 42.5% rear brake bias
+        inline constexpr double FrontDriveShare=0.0;     // dimensionless, [Real] RWD front drive share
+        inline constexpr double RearDriveShare=1.0;      // dimensionless, [Real] RWD rear drive share
+
+        // Front double-wishbone hardpoints (m): ~-1.17 deg camber @ +40 mm bump,
+        // ~6.86 deg caster, ~22.85% front anti-dive, ~0.047 m static RC, <0.01 deg bump steer.
+        inline constexpr double FrontUpperInnerFrontX=-0.270;   // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerRearX=-0.070;    // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerY=-0.248;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerZ=0.1255;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterX=-0.0325;       // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterY=-0.020;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterZ=0.152;         // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerFrontX=-0.290;   // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerRearX=-0.090;    // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerY=-0.440;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerZ=-0.1275;       // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=0.160;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerY=-0.350;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerZ=-0.022;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=0.150;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterY=-0.090;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterZ=-0.008;       // m, [Estimated/Tuned]
+
+        // Rear 5-link multi-link equivalent hardpoints (m): ~-0.75 deg camber @ +40 mm bump,
+        // ~+0.184 deg progressive bump toe-in @ +40 mm, ~27.94% RWD anti-squat.
+        inline constexpr double RearUpperInnerFrontX=-0.250;    // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerRearX=-0.050;     // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerY=-0.312;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerZ=0.1305;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterX=-0.015;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterY=-0.020;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterZ=0.156;          // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerFrontX=-0.270;    // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerRearX=-0.070;     // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerY=-0.450;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerZ=-0.1280;        // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=0.180;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerY=-0.400;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerZ=-0.0035;       // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=0.170;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterY=-0.100;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterZ=0.006;         // m, [Estimated/Tuned]
+    }
+
     struct FVehicleGeometry
     {
         FCornerGeometry FrontLeft,FrontRight,RearLeft,RearRight;

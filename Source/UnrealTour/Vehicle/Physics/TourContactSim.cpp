@@ -1349,6 +1349,8 @@ ATourDriver* FTourContactSim::SpawnTestDriverForTest(UWorld* World, ATourTrack* 
     Driver->Chassis->SetMassOverrideInKg(NAME_None, Gt3Prof.MassKg);
     Driver->Chassis->SetLinearDamping(0.f);
     Driver->Chassis->SetAngularDamping(0.f);
+    Driver->Chassis->BodyInstance.InertiaTensorScale =
+        TourVehicle::FSuspensionSpec::ForVehicle(Gt3Entry.Model).InertiaTensorScale;
     Driver->Chassis->BodyInstance.UpdateMassProperties();
 
     Driver->SetActorLocationAndRotation(SlotTx.GetLocation(), SlotTx.GetRotation().Rotator(),

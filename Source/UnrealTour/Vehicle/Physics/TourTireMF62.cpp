@@ -91,13 +91,38 @@ FMF62Params FMF62Params::PirelliDheGT3Rear()
     return P;
 }
 
+FMF62Params FMF62Params::PirelliDhePorsche992Front()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::Porsche992FrontNominalLoadN;
+    P.UnloadedRadiusM = Constants::Porsche992FrontRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKy1 = Constants::Porsche992FrontPKy1;
+    P.PKy2 = Constants::Porsche992FrontPKy2;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliDhePorsche992Rear()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::Porsche992RearNominalLoadN;
+    P.UnloadedRadiusM = Constants::Porsche992RearRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKx1 = Constants::Porsche992RearPKx1;
+    P.PDx2 = Constants::Porsche992RearPDx2;
+    P.PKy1 = Constants::Porsche992RearPKy1;
+    P.PKy2 = Constants::Porsche992RearPKy2;
+    P.PEy2 = Constants::Porsche992RearPEy2;
+    P.QDz1 = Constants::QDz1;
+    return P;
+}
+
 FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
 {
     switch (VehicleId)
     {
     case ETourVehicleId::Porsche992Gt3R:
-        // Wave 1 physics-1 override slot: replace with 911 GT3 R (992) 39/61 static load & staggered tire calibration.
-        return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();
+        return bFront ? PirelliDhePorsche992Front() : PirelliDhePorsche992Rear();
     case ETourVehicleId::HuracanGt3:
     default:
         return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();

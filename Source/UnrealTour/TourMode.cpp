@@ -476,6 +476,8 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
     // Keep Chassis centered at actor CG origin with exact vehicle extents so Chaos
     // mass/inertia and GetScaledBoxExtent() stay exact for every subsystem.
     Chassis->SetBoxExtent(ExtentCm, false);
+    Chassis->BodyInstance.InertiaTensorScale =
+        TourVehicle::FSuspensionSpec::ForVehicle(CarSpec.Model).InertiaTensorScale;
     if (ChassisCollider && !OffsetCm.IsNearlyZero(1.e-3))
     {
         // Mass-only carrier on Chassis at (0,0,0): exact 42/58 CG & diagonal box

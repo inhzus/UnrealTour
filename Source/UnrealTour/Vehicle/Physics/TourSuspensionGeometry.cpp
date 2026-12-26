@@ -364,16 +364,53 @@ FVehicleGeometry FVehicleGeometry::MakeGT3()
 
 FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()
 {
-    // Wave 1 physics-1 override slot: replace with Porsche 911 GT3 R (992) front double-wishbone
-    // & rear multi-link kinematics (2.519 m wheelbase, 1.63 m track, 39/61 rear-engine geometry).
-    FVehicleGeometry G = MakeGT3();
-    G.WheelbaseM = 2.519;
-    G.TrackFrontM = 1.63;
-    G.TrackRearM = 1.63;
-    for (FCornerGeometry* Corner : {&G.FrontLeft, &G.FrontRight, &G.RearLeft, &G.RearRight})
+    // [Source] Porsche 911 GT3 R (992) new-for-992 double-wishbone front + 5-link
+    // multi-link rear kinematics: 2.519 m wheelbase, 1.630 m symmetric track,
+    // 0.410 m flat-6 boxer CG height, 0.340 m tire radius, 57.5/42.5 brake share.
+    FVehicleGeometry G;
+    G.WheelbaseM=Porsche992Geom::WheelbaseM;
+    G.TrackFrontM=Porsche992Geom::TrackFrontM;
+    G.TrackRearM=Porsche992Geom::TrackRearM;
+    G.CgHeightM=Porsche992Geom::CgHeightM;
+    G.StaticRideHeightM=Porsche992Geom::StaticRideHeightM;
+    auto MakeCorner=[](bool bFront)
     {
-        Corner->Hardpoints.WheelbaseM = 2.519;
-    }
+        using namespace Porsche992Geom;
+        FCornerGeometry C;
+        FHardpoints& H=C.Hardpoints;
+        H=TourSuspension::FHardpoints{};
+        H.bFront=bFront;
+        H.WheelbaseM=Porsche992Geom::WheelbaseM;
+        H.CgHeightM=Porsche992Geom::CgHeightM;
+        H.TireRadiusM=Porsche992Geom::TireRadiusM;
+        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
+        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
+        if (bFront)
+        {
+            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
+            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
+            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
+            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
+        }
+        else
+        {
+            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
+            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
+            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
+            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
+        }
+        return C;
+    };
+    G.FrontLeft=G.FrontRight=MakeCorner(true);
+    G.RearLeft=G.RearRight=MakeCorner(false);
     return G;
 }
 

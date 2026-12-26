@@ -71,6 +71,14 @@ inline constexpr double Gt3FloorDamperNsPerM=14000.0;        // N*s/m, skid-bloc
 inline constexpr double Gt3FloorMaxForceN=35000.0;           // N, per-end skid-block vertical force ceiling
 inline constexpr double Gt3FloorFrictionMu=0.45;             // dimensionless, titanium-on-asphalt skid friction
 
+// [Source] Porsche 911 GT3 R (992) underbody & baked 58.00 mm front splitter floor geometry
+// (Docs/Vehicles/Porsche992GT3R/Model-Spec.md, StaticShellLiftM = 0.0, 39/61 rear-engine CG).
+inline constexpr double Porsche992FloorStaticHeightM=0.0580;    // m (58.00 mm), [Real] baked SM_Porsche992GT3R_Shell front splitter height
+inline constexpr double Porsche992FloorPlankClearanceM=0.006;   // m (6.0 mm), [Real] progressive titanium skid-block engagement clearance
+inline constexpr double Porsche992FloorFrontOverhangM=2.20;     // m, [Real] CG-to-flat-front-splitter skid edge lever arm (50 mm shorter than Huracan)
+inline constexpr double Porsche992FloorRearOverhangM=0.9824;    // m, [Real] CG-to-rear-axle flat floor trailing edge before diffuser upsweep
+inline constexpr double Porsche992FloorWidthM=1.24;             // m, [Real] 992 flat central splitter / FIA skid beam lateral span
+
 inline TourSurface::FFloorConfig MakeFloorConfig(bool bUseGt3)
 {
     TourSurface::FFloorConfig Cfg;
@@ -102,9 +110,10 @@ inline TourSurface::FFloorConfig MakeFloorConfigForVehicle(ETourVehicleId Id, bo
     switch (Id)
     {
     case ETourVehicleId::Porsche992Gt3R:
-        // Wave 1 physics-1 override slot: 911 GT3 R (992) 58.0 mm baked splitter & 2.519 m wheelbase floor span.
-        Cfg.CgFromFrontM = 2.25;
-        Cfg.WheelbaseM = 2.25 + 0.9824;
+        Cfg.ClearanceM = Porsche992FloorPlankClearanceM;
+        Cfg.CgFromFrontM = Porsche992FloorFrontOverhangM;
+        Cfg.WheelbaseM = Porsche992FloorFrontOverhangM + Porsche992FloorRearOverhangM;
+        Cfg.TrackM = Porsche992FloorWidthM;
         break;
     case ETourVehicleId::HuracanGt3:
     default:
@@ -553,7 +562,17 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         CR=FMath::Cos(FMath::DegreesToRadians(RightDeg));
     }
     const bool bUseGt3Floor=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+    const bool bUseGt3Susp=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+    const TourVehicle::FSuspensionSpec SuspSpec=bUseGt3Susp
+        ? TourVehicle::FSuspensionSpec::ForVehicle(Prof.VehicleId)
+        : TourVehicle::FSuspensionSpec{};
     const TourSurface::FFloorConfig FloorCfg=MakeFloorConfigForVehicle(Prof.VehicleId, bUseGt3Floor);
+    const double FloorStaticHeightM=(Prof.VehicleId==ETourVehicleId::Porsche992Gt3R)
+        ? Porsche992FloorStaticHeightM : Gt3FloorStaticHeightM;
+    const double FloorFrontOverhangM=(Prof.VehicleId==ETourVehicleId::Porsche992Gt3R)
+        ? Porsche992FloorFrontOverhangM : Gt3FloorFrontOverhangM;
+    const double FloorRearOverhangM=(Prof.VehicleId==ETourVehicleId::Porsche992Gt3R)
+        ? Porsche992FloorRearOverhangM : Gt3FloorRearOverhangM;
     constexpr double PatchHL=.135;
     constexpr double PatchHW=.14;
     for (int32 J=0; J<N; ++J)
@@ -647,9 +666,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.Supported=Raw>=-.12 && Raw<.50;
                         P.Travel=FMath::Clamp(Raw,-.12,.12);
                         SurfaceKind[I]=P.Supported ? Patch.CenterSurfaceKind : -1;
-                        const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
-                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,Vcomp,I<2)
-                    : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
+                        const auto Corner=bUseGt3Susp
+                            ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,Vcomp,I<2)
+                            : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
                         TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                         SpringAll[I]=P.Supported ? Corner.Spring : 0.;
                         DamperAll[I]=P.Supported ? Corner.Damper : 0.;
@@ -787,9 +806,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             // steady uphill/downhill motion on 3D slopes produces zero spurious
                             // damper force (exact match to -Speed.Z on flat ground where Navg=(0,0,1)).
                             const double VcompPatch = -(Speed | Navg) / FMath::Max(.5, Navg.Z);
-                            const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
-                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,VcompPatch,I<2)
-                    : TourVehicle::CornerLoad(Static,P.Travel,VcompPatch,MassRatio);
+                            const auto Corner=bUseGt3Susp
+                                ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,VcompPatch,I<2)
+                                : TourVehicle::CornerLoad(Static,P.Travel,VcompPatch,MassRatio);
                             TravelAll[I]=P.Travel; VcompAll[I]=VcompPatch;
                             SpringAll[I]=Corner.Spring; DamperAll[I]=Corner.Damper;
                             BumpAll[I]=Corner.BumpStop; LoadAll[I]=Corner.Load;
@@ -829,8 +848,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 P.Supported=Raw>=-.12 && Raw<.50;
                 P.Travel=FMath::Clamp(Raw,-.12,.12);
                 SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
-                const auto Corner=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
-                    ? TourVehicle::CornerLoadGT3(Static,P.Travel,Vcomp,I<2)
+                const auto Corner=bUseGt3Susp
+                    ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,Vcomp,I<2)
                     : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
                 TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                 SpringAll[I]=P.Supported ? Corner.Spring : 0.;
@@ -882,8 +901,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.Travel=RoughTravel;
                         TravelAll[I]=RoughTravel;
                         VcompAll[I]=RoughVcomp;
-                        const auto Corner=(bGT3Profile && !Vehicle->bPhysicsCompat)
-                            ? TourVehicle::CornerLoadGT3(Static,RoughTravel,RoughVcomp,I<2)
+                        const auto Corner=bUseGt3Susp
+                            ? TourVehicle::CornerLoadSpec(SuspSpec,Static,RoughTravel,RoughVcomp,I<2)
                             : TourVehicle::CornerLoad(Static,RoughTravel,RoughVcomp,MassRatio);
                         SpringAll[I]=Corner.Spring;
                         DamperAll[I]=Corner.Damper;
@@ -896,7 +915,6 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             PatchInfo[I].SweepM=P.bFootprint ? PatchInfo[I].LenM+
                 FVector(Speed.X,Speed.Y,0.).Size()*H : 0.;
         }
-        const bool bUseGt3Susp=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
         // Step 12 Part 2: 4-wheel unsprung corner mass (45 kg) + vertical tire
         // carcass spring (220 kN/m) + sidewall damping (650 N*s/m) at 960 Hz.
         // TourVehicle's spring/ARB/damper/packer rates are calibrated effective
@@ -930,15 +948,15 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 const double RefBodyVz=Samples[I].Supported ? MeshRoadVzAll[I] : BodyVzAll[I];
                 const double HubRelV=Vehicle->UnsprungVz[I]-RefBodyVz;
                 const double HubDamper=bUseGt3Susp
-                    ? TourVehicle::DamperForceGT3(HubRelV)
+                    ? TourVehicle::DamperForceSpec(SuspSpec,HubRelV)
                     : TourVehicle::DamperForceBase(HubRelV)*MassRatio;
                 const double HubTanC=bUseGt3Susp
-                    ? TourVehicle::DamperTangentGT3(HubRelV)
+                    ? TourVehicle::DamperTangentSpec(SuspSpec,HubRelV)
                     : TourVehicle::DamperTangentBase(HubRelV,MassRatio);
                 const double PreTravel=FMath::Clamp(Vehicle->UnsprungZ[I]-BodyZAll[I],
                     -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
                 const double WheelK=bUseGt3Susp
-                    ? (I<2 ? TourVehicle::Gt3Susp::FrontWheelRateNPerM : TourVehicle::Gt3Susp::RearWheelRateNPerM)
+                    ? (I<2 ? SuspSpec.FrontWheelRateNPerM : SuspSpec.RearWheelRateNPerM)
                     : TourVehicle::WheelRateBase*MassRatio;
                 // Grounded: road-excited wheel-hop ODE (45 kg, 220 kN/m tire,
                 // 650 N*s/m sidewall + digressive hub damper -> 11.13 Hz mode);
@@ -962,7 +980,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 if (Samples[I].Supported)
                 {
                     const auto Corner=bUseGt3Susp
-                        ? TourVehicle::CornerLoadGT3(StaticAll[I],NewTravel,NewVcomp,I<2)
+                        ? TourVehicle::CornerLoadSpec(SuspSpec,StaticAll[I],NewTravel,NewVcomp,I<2)
                         : TourVehicle::CornerLoad(StaticAll[I],NewTravel,NewVcomp,MassRatio);
                     SpringAll[I]=Corner.Spring;
                     DamperAll[I]=Corner.Damper;
@@ -975,7 +993,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 }
             }
         }
-        if (bUseGt3Susp) TourVehicle::AntiRollGT3(TravelAll,LoadAll,ArbAll);
+        if (bUseGt3Susp) TourVehicle::AntiRollSpec(SuspSpec,TravelAll,LoadAll,ArbAll);
         else TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
         const auto& SuspLut=bUseGt3Susp ? GetSuspensionLutForVehicle(Prof.VehicleId) : GetSuspensionLut();
         // Step 7: zero-sum wishbone anti-dive / anti-squat load transfer for GT3.
@@ -985,22 +1003,21 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         if (bUseGt3Susp && Samples[0].Supported && Samples[1].Supported &&
             Samples[2].Supported && Samples[3].Supported)
         {
-            static constexpr double Gt3CgHeightM=.42; // m, Huracan GT3 EVO2 CG height
             const double AntiDiveFrac=FMath::Clamp(SuspLut.AntiDivePct[0]/100.,0.,.50);
             const double AntiSquatFrac=FMath::Clamp(SuspLut.AntiSquatPct[2]/100.,0.,.50);
             double AxleTransfer=0.;
             if (Vehicle->LastAxleFxFrontN<0.)
-                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(Gt3CgHeightM/FMath::Max(.5,WheelbaseM));
+                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(SuspSpec.CgHeightM/FMath::Max(.5,WheelbaseM));
             if (Vehicle->LastAxleFxRearN>0.)
-                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(Gt3CgHeightM/FMath::Max(.5,WheelbaseM));
+                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(SuspSpec.CgHeightM/FMath::Max(.5,WheelbaseM));
             const double HalfTransfer=.5*AxleTransfer;
             const double MaxF=FMath::Min(LoadAll[2],LoadAll[3]);
             const double MaxR=FMath::Min(LoadAll[0],LoadAll[1]);
             const double Clamped=FMath::Clamp(HalfTransfer,-MaxR,MaxF);
-            LoadAll[0]=FMath::Clamp(LoadAll[0]+Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
-            LoadAll[1]=FMath::Clamp(LoadAll[1]+Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
-            LoadAll[2]=FMath::Clamp(LoadAll[2]-Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
-            LoadAll[3]=FMath::Clamp(LoadAll[3]-Clamped,0.,TourVehicle::Gt3Susp::MaxLoadN);
+            LoadAll[0]=FMath::Clamp(LoadAll[0]+Clamped,0.,SuspSpec.MaxLoadN);
+            LoadAll[1]=FMath::Clamp(LoadAll[1]+Clamped,0.,SuspSpec.MaxLoadN);
+            LoadAll[2]=FMath::Clamp(LoadAll[2]-Clamped,0.,SuspSpec.MaxLoadN);
+            LoadAll[3]=FMath::Clamp(LoadAll[3]-Clamped,0.,SuspSpec.MaxLoadN);
         }
         const FVector Up=State.R.GetUpVector();
         const FVector Right=State.R.GetRightVector();
@@ -1031,11 +1048,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             double StaticCamber=0.;
             if (bUseGt3Susp && Vehicle && Vehicle->bUseTireMF62)
             {
-                StaticCamber=(I<2) ? TourVehicle::Gt3Susp::StaticFrontCamberRad
-                                   : TourVehicle::Gt3Susp::StaticRearCamberRad;
+                StaticCamber=(I<2) ? SuspSpec.StaticFrontCamberRad
+                                   : SuspSpec.StaticRearCamberRad;
             }
             double DynamicCamber=StaticCamber*SideSign;
-            double DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*TourVehicle::Gt3Susp::StaticRearToeInRad) : 0.;
+            double DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*SuspSpec.StaticRearToeInRad) : 0.;
             if (Vehicle && !Vehicle->bPhysicsCompat && FMath::Abs(P.Travel)>1.e-6)
             {
                 double CDelta=0., TDelta=0.;
@@ -1346,7 +1363,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 const double FrontHeave=.5*(TravelAll[0]+TravelAll[1]);
                 const double RearHeave=.5*(TravelAll[2]+TravelAll[3]);
                 const double CgTravelM=Prof.StaticFrontShare*FrontHeave+(1.-Prof.StaticFrontShare)*RearHeave;
-                RideProxy=FMath::Max(0.,Gt3FloorStaticHeightM-CgTravelM);
+                RideProxy=FMath::Max(0.,FloorStaticHeightM-CgTravelM);
                 const bool bAllSupported=Samples[0].Supported && Samples[1].Supported
                     && Samples[2].Supported && Samples[3].Supported;
                 if (bAllSupported)
@@ -1379,11 +1396,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Force+=Ffloor;
                 if (bUseGt3Floor)
                 {
-                    // Pitch-restoring titanium skid-block moment about CG at the actual
-                    // 2.25 m front splitter / 1.65 m rear diffuser lever arms; closed in
+                    // Pitch-restoring titanium skid-block moment about CG at the vehicle's
+                    // front splitter and rear flat-floor lever arms; closed in
                     // Step.TorqueFloor so FForceLedger::Validate() remains exact.
-                    const FVector Tfloor=((Forward*Gt3FloorFrontOverhangM)^(Up*Floor.FrontForceN))
-                        +((-Forward*Gt3FloorRearOverhangM)^(Up*Floor.RearForceN));
+                    const FVector Tfloor=((Forward*FloorFrontOverhangM)^(Up*Floor.FrontForceN))
+                        +((-Forward*FloorRearOverhangM)^(Up*Floor.RearForceN));
                     Step.TorqueFloor+=Tfloor;
                     Torque+=Tfloor;
                 }

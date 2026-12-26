@@ -96,6 +96,39 @@ namespace Gt3Susp
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel
 }
 
+// [Source] Porsche 911 GT3 R (992) race coilover, KW V6 Racing 5-way solid-piston
+// damper, blade ARB, heave packer, alignment & rear-engine polar inertia package
+// (1,310 kg FIA BoP mass, 39/61 rear-engine split, 2,519 mm WB, 58.00 mm baked splitter).
+namespace Porsche992Susp
+{
+    inline constexpr double FrontWheelRateNPerM=84000.0;        // N/m, [Real/Estimated] ~2.89 Hz total / 3.18 Hz sprung front ride frequency (39% front corner mass, trail-brake compliance)
+    inline constexpr double RearWheelRateNPerM=108000.0;        // N/m, [Real/Estimated] ~2.62 Hz total / 2.78 Hz sprung rear ride frequency (61% rear-engine mass + swan-neck downforce)
+    inline constexpr double LowSpeedBumpNsPerM=7400.0;          // N*s/m, [Real/Estimated] KW V6 Racing low-speed compression controlling rear-engine pitch and aero platform
+    inline constexpr double LowSpeedReboundNsPerM=10200.0;      // N*s/m, [Real/Estimated] firmer KW V6 low-speed rebound keeping 911 lift-off rotation progressive
+    inline constexpr double DamperKneeMps=0.17;                 // m/s, [Real/Estimated] solid-piston digressive blow-off knee
+    inline constexpr double HighSpeedBumpFraction=0.34;         // dimensionless, [Estimated] compliant kerb blow-off over 49.5 mm FIA kerbs
+    inline constexpr double HighSpeedReboundFraction=0.30;      // dimensionless, [Estimated] keeps contact patch planted on kerb drop-off
+    inline constexpr double AntiRollFrontNPerM=28500.0;         // N/m, [Real/Tuned] stiffer front blade ARB (51.8% front roll share vs 39.0% static front weight -> +12.8% front LLTD bias)
+    inline constexpr double AntiRollRearNPerM=11500.0;          // N/m, [Real/Tuned] softer rear blade ARB (40.0 kN/m total) maximizing inside-rear tire load on slow-corner/hairpin exits
+    inline constexpr double FrontHeavePackerStartM=0.020;       // m, [Real/Estimated] symmetric front-axle heave packer onset protecting 58.00 mm baked splitter & 38 mm front arch ceiling
+    inline constexpr double FrontHeavePackerRateNPerM2=2.6e7;   // N/m^2, [Estimated] progressive front heave packer stiffness per front wheel
+    inline constexpr double RearHeavePackerStartM=0.026;        // m, [Real/Estimated] symmetric rear-axle heave packer onset supporting 61% rear mass + downforce through Spa Eau Rouge within 45 mm rear arch ceiling
+    inline constexpr double RearHeavePackerRateNPerM2=6.2e7;    // N/m^2, [Estimated] progressive rear heave packer stiffness per rear wheel
+    inline constexpr double BumpStopStartM=0.040;               // m, [Estimated] per-corner race polyurethane packer onset
+    inline constexpr double BumpStopRateNPerM2=8.5e6;           // N/m^2, [Estimated] progressive per-corner packer stiffness
+    inline constexpr double MaxLoadN=20500.0;                   // N, [Estimated] diagnostic safety ceiling (1310 kg + aero + FIA kerb strike)
+    inline constexpr double StaticFrontCamberDeg=-1.8;          // deg per front wheel, [Real] stronger front negative camber for 992 double-wishbone front axle
+    inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel
+    inline constexpr double StaticRearCamberDeg=-2.4;           // deg per rear wheel, [Real] flatter rear camber maximizing straight-line traction footprint of 358 mm rear slicks
+    inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel
+    inline constexpr double StaticRearToeInDeg=0.30;            // deg per rear wheel, [Real] +0.60 deg total rear toe-in (authentic Porsche Motorsport 992 GT3 R rear-engine stability setup)
+    inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel
+    inline constexpr double CgHeightM=0.41;                     // m, [Real/Estimated] lower flat-6 boxer CG height vs 90-deg V10 (0.42 m)
+    inline constexpr double RollInertiaScale=0.96;              // dimensionless, [Real/Estimated] flat-6 boxer lowers roll inertia (-4%)
+    inline constexpr double PitchInertiaScale=1.08;             // dimensionless, [Real/Estimated] rear-overhung engine + front radiator raises pitch inertia (+8%)
+    inline constexpr double YawInertiaScale=1.10;               // dimensionless, [Real/Estimated] rear-engine polar yaw inertia (+10%, I_zz ~ 3122 kg*m^2 on 2.519 m WB)
+}
+
 // Per-vehicle race suspension POD descriptor (Wave 1 physics-1 override slot).
 // Replaces hardcoded Gt3Susp::* globals in TourContact while keeping legacy *GT3() wrappers bit-identical.
 struct FSuspensionSpec
@@ -121,11 +154,43 @@ struct FSuspensionSpec
     double StaticRearCamberRad = Gt3Susp::StaticRearCamberRad;
     double StaticRearToeInRad = Gt3Susp::StaticRearToeInRad;
     double CgHeightM = 0.42;
+    FVector InertiaTensorScale = FVector(1., 1., 1.);
 
     static FSuspensionSpec HuracanGt3()
     {
         FSuspensionSpec S;
         S.bUseSpec = true;
+        return S;
+    }
+
+    static FSuspensionSpec Porsche992Gt3R()
+    {
+        FSuspensionSpec S;
+        S.bUseSpec = true;
+        S.FrontWheelRateNPerM = Porsche992Susp::FrontWheelRateNPerM;
+        S.RearWheelRateNPerM = Porsche992Susp::RearWheelRateNPerM;
+        S.LowSpeedBumpNsPerM = Porsche992Susp::LowSpeedBumpNsPerM;
+        S.LowSpeedReboundNsPerM = Porsche992Susp::LowSpeedReboundNsPerM;
+        S.DamperKneeMps = Porsche992Susp::DamperKneeMps;
+        S.HighSpeedBumpFraction = Porsche992Susp::HighSpeedBumpFraction;
+        S.HighSpeedReboundFraction = Porsche992Susp::HighSpeedReboundFraction;
+        S.AntiRollFrontNPerM = Porsche992Susp::AntiRollFrontNPerM;
+        S.AntiRollRearNPerM = Porsche992Susp::AntiRollRearNPerM;
+        S.FrontHeavePackerStartM = Porsche992Susp::FrontHeavePackerStartM;
+        S.FrontHeavePackerRateNPerM2 = Porsche992Susp::FrontHeavePackerRateNPerM2;
+        S.RearHeavePackerStartM = Porsche992Susp::RearHeavePackerStartM;
+        S.RearHeavePackerRateNPerM2 = Porsche992Susp::RearHeavePackerRateNPerM2;
+        S.BumpStopStartM = Porsche992Susp::BumpStopStartM;
+        S.BumpStopRateNPerM2 = Porsche992Susp::BumpStopRateNPerM2;
+        S.MaxLoadN = Porsche992Susp::MaxLoadN;
+        S.StaticFrontCamberRad = Porsche992Susp::StaticFrontCamberRad;
+        S.StaticRearCamberRad = Porsche992Susp::StaticRearCamberRad;
+        S.StaticRearToeInRad = Porsche992Susp::StaticRearToeInRad;
+        S.CgHeightM = Porsche992Susp::CgHeightM;
+        S.InertiaTensorScale = FVector(
+            Porsche992Susp::RollInertiaScale,
+            Porsche992Susp::PitchInertiaScale,
+            Porsche992Susp::YawInertiaScale);
         return S;
     }
 
@@ -136,8 +201,7 @@ struct FSuspensionSpec
         case ETourVehicleId::Su7Ultra:
             return FSuspensionSpec{}; // bUseSpec == false -> legacy SU7 path
         case ETourVehicleId::Porsche992Gt3R:
-            // Wave 1 physics-1 override slot: replace with 911 GT3 R (992) rear-engine 39/61 coilover/ARB/packer calibration.
-            return HuracanGt3();
+            return Porsche992Gt3R();
         case ETourVehicleId::HuracanGt3:
         default:
             return HuracanGt3();

@@ -43,6 +43,32 @@ namespace TourTireMF62
         // [Real] Pirelli P Zero DHE typical cold fill pressure at 25 C ambient (kPa = 1.55 bar).
         inline constexpr double Gt3ColdPressureKPa = 155.0; // kPa
 
+        // --- Porsche 911 GT3 R (992) Staggered Pirelli P Zero DHE (30/68-18 F / 31/71-18 R) ---
+        // Same FIA-spec Pirelli DHE compound (PDy1 = 1.58, PDx1 = 1.56); differentiated strictly
+        // by 39/61 rear-engine static load split and 318 mm / 358 mm (+40 mm staggered) slick geometry.
+        // [Real] 39% static front load (2,506 N at 1310 kg) + modest front aero reference.
+        inline constexpr double Porsche992FrontNominalLoadN = 2720.0; // N
+        // [Real] 61% static rear load (3,920 N at 1310 kg) + rear aero reference on wide 358 mm slick.
+        inline constexpr double Porsche992RearNominalLoadN = 4020.0; // N
+        // [Real] 30/68-18 front slick (680 mm dia) unloaded rolling radius (m).
+        inline constexpr double Porsche992FrontRadiusM = 0.340; // m
+        // [Real] 31/71-18 rear slick (710 mm dia carcass radius for MF6.2 trail & sidewall mechanics; chassis rolling radius stays 0.340 m).
+        inline constexpr double Porsche992RearRadiusM = 0.355; // m
+        // [Real/Estimated] Slightly lighter off-throttle initial front bite than Huracan (105.0), rewarding trail-braking onto the 39% front axle.
+        inline constexpr double Porsche992FrontPKy1 = 98.0; // rad^-1
+        // [Estimated] Stiff low-profile front sidewall sustaining cornering stiffness under trail-brake load transfer.
+        inline constexpr double Porsche992FrontPKy2 = 6.40; // dimensionless
+        // [Real/Estimated] Crisper longitudinal slip stiffness of the wide 358 mm rear slick under rear-engine load.
+        inline constexpr double Porsche992RearPKx1 = 37.5; // dimensionless
+        // [Real/Estimated] Milder longitudinal load-sensitivity drop-off on the wide 358 mm footprint (vs Huracan -0.15) for authentic 911 hairpin exit traction.
+        inline constexpr double Porsche992RearPDx2 = -0.135; // dimensionless
+        // [Real/Estimated] Wide 358 mm rear lateral cornering stiffness scale carrying 61% rear weight cleanly.
+        inline constexpr double Porsche992RearPKy1 = 76.0; // rad^-1
+        // [Estimated] Wide 358 mm rear lateral cornering stiffness saturation load ratio.
+        inline constexpr double Porsche992RearPKy2 = 4.45; // dimensionless
+        // [Estimated] Wide 358 mm rear load dependence of lateral curvature E_y for progressive post-peak breakaway.
+        inline constexpr double Porsche992RearPEy2 = 0.42; // dimensionless
+
         // --- MF6.2 Pure Longitudinal Coefficients (Pirelli DHE GT3 Slick) ---
         // [Real] Nominal longitudinal peak mu_x at F_z0 (aligned with Step 10 Pirelli DHE 1.58 lateral envelope).
         inline constexpr double PDx1 = 1.56; // dimensionless
@@ -348,7 +374,9 @@ namespace TourTireMF62
 
         static FMF62Params PirelliDheGT3Front();
         static FMF62Params PirelliDheGT3Rear();
-        // Per-vehicle GT3 MF6.2 axle factory (Wave 1 physics-1 override slot for Porsche992Gt3R).
+        static FMF62Params PirelliDhePorsche992Front();
+        static FMF62Params PirelliDhePorsche992Rear();
+        // Per-vehicle GT3 MF6.2 axle factory.
         static FMF62Params ForGt3Axle(ETourVehicleId VehicleId, bool bFront);
     };
 

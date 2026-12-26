@@ -1,0 +1,381 @@
+"""Import Porsche 911 GT3 R (992) PBR textures and build UE 5.9 materials.
+
+Run headless with UE 5.9 Python commandlet (NO foreground window popup):
+  UnrealEditor-Cmd.exe UnrealTour.uproject -run=pythonscript \
+      -script=Tools/Vehicle/CreatePorsche992GT3RMaterials.py \
+      -NullRHI -nosound -unattended -nosplash -nop4
+
+Creates under /Game/Vehicle/Porsche992GT3R:
+  * T_Porsche992GT3R_<Material>_<Map> (20 PBR textures incl. front DRL & rear brake emissives)
+  * M_Porsche992GT3R_Body       masked clear-coat PBR (BODY livery + dynamic Repaint mask)
+  * M_Porsche992GT3R_Coachwork  opaque PBR with MinRoughness floor (TIRE, WHEEL)
+  * M_Porsche992GT3R_Chassis    masked PBR for alpha-cutout grilles & window net (CHASSIS, INTERIOR)
+  * M_Porsche992GT3R_Glass      translucent Fresnel PBR with output_translucent_velocity=True (Item 164)
+  * MI_Porsche992GT3R_*         7 material instances matching the UnrealTour GT3 slot contract
+"""
+from pathlib import Path
+import os
+import unreal as u
+
+ROOT = Path(__file__).resolve().parents[2]
+TEX_DIR = ROOT / "Saved" / "Porsche992GT3R" / "textures_ue"
+DEST = "/Game/Vehicle/Porsche992GT3R"
+
+TEXTURES = [
+    ("BODY", "BaseColor", "color"),
+    ("BODY", "MetallicRoughness", "masks"),
+    ("BODY", "Normal", "normal"),
+    ("CHASSIS", "BaseColor", "color"),
+    ("CHASSIS", "MetallicRoughness", "masks"),
+    ("CHASSIS", "Normal", "normal"),
+    ("GLASS", "BaseColor", "color"),
+    ("GLASS", "Emissive", "emissive"),
+    ("BRAKELIGHT", "Emissive", "emissive"),
+    ("GLASS", "MetallicRoughness", "masks"),
+    ("GLASS", "Normal", "normal"),
+    ("INTERIOR", "BaseColor", "color"),
+    ("INTERIOR", "MetallicRoughness", "masks"),
+    ("INTERIOR", "Normal", "normal"),
+    ("TIRE", "BaseColor", "color"),
+    ("TIRE", "MetallicRoughness", "masks"),
+    ("TIRE", "Normal", "normal"),
+    ("WHEEL", "BaseColor", "color"),
+    ("WHEEL", "MetallicRoughness", "masks"),
+    ("WHEEL", "Normal", "normal"),
+]
+
+asset_tools = u.AssetToolsHelpers.get_asset_tools()
+assets = u.EditorAssetLibrary
+lib = u.MaterialEditingLibrary
+
+
+def tex_path(material, map_name):
+    return f"{DEST}/T_Porsche992GT3R_{material}_{map_name}"
+
+
+def import_textures():
+    out = {}
+    for material, map_name, kind in TEXTURES:
+        src = TEX_DIR / f"T_Porsche992GT3R_{material}_{map_name}.png"
+        assert src.is_file(), f"Missing prepared texture {src}; run PreparePorsche992GT3RTextures.py"
+        dest_name = f"T_Porsche992GT3R_{material}_{map_name}"
+        path = f"{DEST}/{dest_name}"
+        task = u.AssetImportTask()
+        task.set_editor_property("filename", str(src))
+        task.set_editor_property("destination_path", DEST)
+        task.set_editor_property("destination_name", dest_name)
+        task.set_editor_property("replace_existing", True)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("save", False)
+        asset_tools.import_asset_tasks([task])
+        tex = assets.load_asset(path)
+        assert tex is not None, f"Failed to import {src}"
+        if kind == "normal":
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
+            tex.set_editor_property("srgb", False)
+            tex.set_editor_property("flip_green_channel", True)
+        elif kind == "masks":
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
+            tex.set_editor_property("srgb", False)
+            tex.set_editor_property("flip_green_channel", False)
+        else:
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("srgb", True)
+            tex.set_editor_property("flip_green_channel", False)
+        assert assets.save_loaded_asset(tex, False), f"Failed saving {path}"
+        out[(material, map_name)] = tex
+        u.log(
+            f"[CreatePorsche992GT3RMaterials] texture {path} "
+            f"{tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()} srgb={tex.get_editor_property('srgb')}"
+        )
+    return out
+
+
+def expression(mat, kind, x, y, **kwargs):
+    node = lib.create_material_expression(mat, getattr(u, "MaterialExpression" + kind), x, y)
+    for name, value in kwargs.items():
+        node.set_editor_property(name, value)
+    return node
+
+
+def wire(a, b, pin, out=""):
+    assert lib.connect_material_expressions(a, out, b, pin), f"wire {a.get_name()}->{b.get_name()}:{pin}"
+    return b
+
+
+def output(node, slot, pin=""):
+    assert lib.connect_material_property(node, pin, getattr(u.MaterialProperty, "MP_" + slot)), slot
+
+
+def get_material(name):
+    path = f"{DEST}/{name}"
+    if assets.does_asset_exist(path):
+        mat = assets.load_asset(path)
+    else:
+        mat = asset_tools.create_asset(name, DEST, u.Material, u.MaterialFactoryNew())
+    lib.delete_all_material_expressions(mat)
+    return mat
+
+
+def tex_param(mat, name, texture, sampler, x, y):
+    uv = expression(mat, "TextureCoordinate", x - 320, y, coordinate_index=0)
+    node = expression(
+        mat, "TextureSampleParameter2D", x, y,
+        parameter_name=name, sampler_type=sampler, texture=texture,
+    )
+    wire(uv, node, "UVs")
+    return node
+
+
+def scalar(mat, name, default, x, y):
+    return expression(mat, "ScalarParameter", x, y, parameter_name=name, default_value=default)
+
+
+def mul(mat, a, b, x, y, a_pin="", b_pin=""):
+    node = expression(mat, "Multiply", x, y)
+    wire(a, node, "A", a_pin)
+    wire(b, node, "B", b_pin)
+    return node
+
+
+def finish_material(mat, name):
+    assert assets.save_loaded_asset(mat, False), f"Failed saving material {name}"
+    u.log(f"[CreatePorsche992GT3RMaterials] material {DEST}/{name} saved")
+
+
+def build_coachwork_opaque(tex):
+    """Opaque single-UV PBR with MinRoughness floor: TIRE, WHEEL."""
+    mat = get_material("M_Porsche992GT3R_Coachwork")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", 0.16, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    finish_material(mat, "M_Porsche992GT3R_Coachwork")
+
+
+def build_chassis_masked(tex):
+    """Masked single-UV PBR for alpha-cutout grilles & window safety net: CHASSIS, INTERIOR."""
+    mat = get_material("M_Porsche992GT3R_Chassis")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("CHASSIS", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("CHASSIS", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("CHASSIS", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", 0.22, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    op_scale = scalar(mat, "OpacityScale", 1.0, -540, -560)
+    mask = mul(mat, base, op_scale, -240, -560, a_pin="A", b_pin="")
+    output(mask, "OPACITY_MASK")
+    finish_material(mat, "M_Porsche992GT3R_Chassis")
+
+
+def build_body_clearcoat(tex):
+    """Masked clear-coat PBR with optional Rexy emerald-green Repaint chroma mask."""
+    mat = get_material("M_Porsche992GT3R_Body")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
+
+    base = tex_param(mat, "BaseColorTex", tex[("BODY", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
+    mr = tex_param(mat, "MRTex", tex[("BODY", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
+    nrm = tex_param(mat, "NormalTex", tex[("BODY", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
+
+    # Rexy #80 primary emerald green: high G significantly above both R and B.
+    # Preserves white numbers, T-Rex teeth, black carbon aero, and red/yellow sponsor logos.
+    def green_excess(other_ch, gain, y):
+        diff = expression(mat, "Subtract", -1850, y)
+        wire(base, diff, "A", "G")
+        wire(base, diff, "B", other_ch)
+        return mul(mat, diff, expression(mat, "Constant", -1850, y + 140, r=gain), -1630, y)
+
+    minimum = expression(mat, "Min", -1400, -940)
+    wire(green_excess("R", 4.0, -1100), minimum, "A")
+    wire(green_excess("B", 4.0, -780), minimum, "B")
+    coverage = wire(minimum, expression(mat, "Saturate", -1190, -940), "Input")
+    mask = mul(mat, coverage, scalar(mat, "Repaint", 0.0, -1180, -730), -940, -940)
+
+    def blend(slot, original, pin, replacement, y):
+        mix = expression(mat, "LinearInterpolate", -230, y)
+        wire(original, mix, "A", pin)
+        wire(replacement, mix, "B")
+        wire(mask, mix, "Alpha")
+        output(mix, slot)
+
+    color = expression(
+        mat, "VectorParameter", -650, -920,
+        parameter_name="Color", default_value=u.LinearColor(1.0, 1.0, 1.0, 1.0),
+    )
+    blend("BASE_COLOR", base, "RGB", color, -630)
+    blend("ROUGHNESS", mr, "G", scalar(mat, "Roughness", 0.24, -920, 740), -310)
+    blend("METALLIC", mr, "B", scalar(mat, "Metallic", 0.35, -920, 920), -100)
+    blend("CUSTOM_DATA0", scalar(mat, "ClearCoat", 0.85, -610, 740), "",
+          scalar(mat, "PaintCoat", 0.85, -610, 920), 720)
+    blend("CUSTOM_DATA1", scalar(mat, "CoatRoughness", 0.035, -610, 1100), "",
+          scalar(mat, "PaintCoatRoughness", 0.04, -610, 1280), 1100)
+
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    op_mask = mul(mat, base, op_scale, -300, -560, a_pin="A", b_pin="")
+    output(op_mask, "OPACITY_MASK")
+    finish_material(mat, "M_Porsche992GT3R_Body")
+
+
+def build_glass(tex):
+    """Translucent Fresnel PBR with output_translucent_velocity=True (Item 164 zero ghosting)."""
+    mat = get_material("M_Porsche992GT3R_Glass")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    mat.set_editor_property("allow_front_layer_translucency", True)
+    mat.set_editor_property("screen_space_reflections", True)
+    # Mandatory Item 164 fix: write motion vectors for translucent glass/headlights/taillights
+    # so Lumen/TSR produces zero high-speed rear ghosting!
+    mat.set_editor_property("output_translucent_velocity", True)
+
+    base = tex_param(mat, "BaseColorTex", tex[("GLASS", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
+    mr = tex_param(mat, "MRTex", tex[("GLASS", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
+    nrm = tex_param(mat, "NormalTex", tex[("GLASS", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
+    emis = tex_param(mat, "EmissiveTex", tex[("GLASS", "Emissive")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, 420)
+
+    op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
+    cam_vec = expression(mat, "CameraVectorWS", -980, -320)
+    norm_ws = expression(mat, "VertexNormalWS", -980, -220)
+
+    op_inputs = []
+    for pname in ("BaseA", "OpScale", "N", "V"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        op_inputs.append(pin)
+    opacity = expression(
+        mat, "Custom", -260, -560,
+        description="Fresnel automotive glass opacity",
+        inputs=op_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="""
+float ndv = saturate(abs(dot(normalize(N), normalize(V))));
+float fresnel = pow(1.0 - ndv, 2.8);
+float baseOp = saturate(BaseA * OpScale);
+return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
+""",
+    )
+    wire(base, opacity, "BaseA", "A")
+    wire(op_scale, opacity, "OpScale")
+    wire(norm_ws, opacity, "N")
+    wire(cam_vec, opacity, "V")
+
+    rough_inputs = []
+    for pname in ("R",):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        rough_inputs.append(pin)
+    rough = expression(
+        mat, "Custom", -260, -140,
+        description="Crisp optical glass roughness",
+        inputs=rough_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="return clamp(min(R, 0.055), 0.012, 0.08);",
+    )
+    wire(mr, rough, "R", "G")
+
+    emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
+    output(base, "BASE_COLOR", "RGB")
+    output(rough, "ROUGHNESS")
+    output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
+    output(mr, "METALLIC", "B")
+    output(nrm, "NORMAL", "RGB")
+    output(emissive, "EMISSIVE_COLOR")
+    output(opacity, "OPACITY")
+    assert mat.get_editor_property("output_translucent_velocity") is True, "output_translucent_velocity must be True!"
+    finish_material(mat, "M_Porsche992GT3R_Glass")
+
+
+def build_instance(name, parent, tex, pairs, scalars=None):
+    path = f"{DEST}/{name}"
+    if assets.does_asset_exist(path):
+        mi = assets.load_asset(path)
+        lib.set_material_instance_parent(mi, parent)
+    else:
+        mi = asset_tools.create_asset(name, DEST, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+        lib.set_material_instance_parent(mi, parent)
+    for param, key in pairs.items():
+        lib.set_material_instance_texture_parameter_value(mi, param, tex[key])
+    for param, value in (scalars or {}).items():
+        lib.set_material_instance_scalar_parameter_value(mi, param, value)
+    lib.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False), f"Failed saving material instance {path}"
+    u.log(f"[CreatePorsche992GT3RMaterials] material instance {path} saved")
+    return mi
+
+
+def main():
+    if os.getenv("P992_MATERIALS_ONLY") == "1":
+        tex = {(m, k): assets.load_asset(tex_path(m, k)) for m, k, _ in TEXTURES}
+        assert all(tex.values()), "Missing Porsche992GT3R textures. Run full import first."
+    else:
+        tex = import_textures()
+
+    build_coachwork_opaque(tex)
+    build_chassis_masked(tex)
+    build_body_clearcoat(tex)
+    build_glass(tex)
+
+    coachwork = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Coachwork")
+    chassis_m = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Chassis")
+    body_m = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Body")
+    glass_m = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Glass")
+
+    common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+    build_instance("MI_Porsche992GT3R_Body", body_m, tex,
+                   {k: ("BODY", v) for k, v in common.items()},
+                   {"OpacityScale": 1.0, "Repaint": 0.0})
+    build_instance("MI_Porsche992GT3R_Chassis", chassis_m, tex,
+                   {k: ("CHASSIS", v) for k, v in common.items()},
+                   {"MinRoughness": 0.24, "OpacityScale": 1.0})
+    build_instance("MI_Porsche992GT3R_Interior", chassis_m, tex,
+                   {k: ("INTERIOR", v) for k, v in common.items()},
+                   {"MinRoughness": 0.42, "OpacityScale": 1.0})
+    build_instance("MI_Porsche992GT3R_Tire", coachwork, tex,
+                   {k: ("TIRE", v) for k, v in common.items()},
+                   {"MinRoughness": 0.56})
+    build_instance("MI_Porsche992GT3R_Wheel", coachwork, tex,
+                   {k: ("WHEEL", v) for k, v in common.items()},
+                   {"MinRoughness": 0.16})
+
+    glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
+    glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
+    build_instance("MI_Porsche992GT3R_Glass", glass_m, tex, glass_pairs,
+                   {"OpacityScale": 0.91, "EmissiveStrength": 2.2})
+
+    brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
+    brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")
+    build_instance("MI_Porsche992GT3R_BrakeLight", glass_m, tex, brake_pairs,
+                   {"OpacityScale": 1.0, "EmissiveStrength": 2.4})
+
+    u.log("[CreatePorsche992GT3RMaterials] All Porsche 911 GT3 R (992) textures and materials created.")
+
+
+main()

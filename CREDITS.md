@@ -111,6 +111,34 @@ for the candidate comparison. The Iron Dames livery, team names and sponsor
 marks belong to their respective owners; no endorsement is implied.
 Keep this credit with distributed builds that include the model.
 
+## Porsche 911 GT3 R (992)
+
+[Porsche 992 GT3R (Rexy)](https://sketchfab.com/3d-models/porsche-992-gt3r-rexy-858bfc7639cd44d2bc0f9c1963d00161)
+by [toddeppe](https://sketchfab.com/toddeppe) (base model credited to
+[MattDoesBlender](https://sketchfab.com/MattDoesBlender)) is licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+Downloaded from Sketchfab through the Tools/Sketchfab workflow on 2026-12-26
+(UID `858bfc7639cd44d2bc0f9c1963d00161`); the raw package and
+`ATTRIBUTION.txt`/`ATTRIBUTION.json` remain in the git-ignored
+`Saved/Porsche992GT3R/source/`.
+
+The source carries the AO Racing #80 "Rexy" IMSA GTD Pro livery. UnrealTour
+oriented the model to +X forward, placed the chassis origin at the 39/61
+rear-engine CG (2,519 mm wheelbase, 1,630 mm track) and 58.0 mm static FIA GT3
+front splitter clearance, normalized all four wheels to 34.0 cm rolling radius
+and FIA GT3 staggered slick widths (318 mm front / 358 mm rear) with exact
+hub-centered pivots, fixed the RF valve-stem material and left/right brake
+caliper pitch symmetry, aligned rear brake rotors to caliper pad slots, split
+front 4-point LED DRLs from rear brake/lightbar/rain-light LEDs, recessed inner
+wheel-well liners for >= 40 mm full-lock clearance, stripped unused UV layers,
+synthesized dedicated headlight/brake-light emissive maps, built UE 5.9
+clear-coat/masked/translucent materials (`output_translucent_velocity=True`),
+and generated precision 4-LOD shell and 3-LOD wheel/brake chains. See
+[Docs/Vehicles/Porsche992GT3R/Model-Spec.md](Docs/Vehicles/Porsche992GT3R/Model-Spec.md).
+The AO Racing "Rexy" livery, Porsche marks, and sponsor logos belong to their
+respective owners; no endorsement is implied. Keep this credit with distributed
+builds that include the model.
+
 
 ## Audio (Huracán GT3 EVO2 5.2L NA V10)
 

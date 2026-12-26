@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "../TourDisplay.h"
+#include "../TourStartSequence.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSoundTest,"UnrealTour.Audio.Drive",
@@ -1025,6 +1026,399 @@ bool FTourSpatialRivalsAndImpactsTest::RunTest(const FString&)
             MeanMs,BenchPeak));
     }
 
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourStartLightsAndIdleRevTest,"UnrealTour.Audio.StartLightsAndIdleRev",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourStartLightsAndIdleRevTest::RunTest(const FString&)
+{
+    constexpr int32 Rate=48000;
+    constexpr int32 Blk=512;
+
+    // Goertzel single-frequency magnitude (normalized by sample count) for crisp narrowband tone verification.
+    auto GoertzelMag=[](const TArray<float>& Mono, int32 Offset, int32 Count, double TargetHz)->double
+    {
+        if (Count<=0 || Offset+Count>Mono.Num()) return 0.;
+        const double W=2.0*UE_DOUBLE_PI*TargetHz/double(Rate);
+        const double Coeff=2.0*FMath::Cos(W);
+        double S0=0., S1=0., S2=0.;
+        for (int32 I=0; I<Count; ++I)
+        {
+            const double Win=0.5*(1.0-FMath::Cos(2.0*UE_DOUBLE_PI*double(I)/double(FMath::Max(Count-1,1))));
+            S0=double(Mono[Offset+I])*Win+Coeff*S1-S2;
+            S2=S1;
+            S1=S0;
+        }
+        const double Power=S1*S1+S2*S2-Coeff*S1*S2;
+        return FMath::Sqrt(FMath::Max(Power,0.))/double(Count);
+    };
+
+    // Radix-2 FFT peak frequency finder (48000 / 8192 = 5.86 Hz bin spacing).
+    auto PeakFreqHz=[](const TArray<float>& Mono, int32 Offset, int32 Count)->double
+    {
+        constexpr int32 N=8192;
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        const int32 Len=FMath::Min(N,FMath::Max(0,FMath::Min(Count,Mono.Num()-Offset)));
+        for (int32 I=0; I<Len; ++I)
+        {
+            const double W=0.5*(1.0-FMath::Cos(2.0*UE_DOUBLE_PI*double(I)/double(FMath::Max(Len-1,1))));
+            Re[I]=double(Mono[Offset+I])*W;
+        }
+        for (int32 I=1, J=0; I<N; ++I)
+        {
+            int32 Bit=N>>1;
+            for (; J&Bit; Bit>>=1) J^=Bit;
+            J^=Bit;
+            if (I<J) { Swap(Re[I],Re[J]); Swap(Im[I],Im[J]); }
+        }
+        for (int32 Step=2; Step<=N; Step<<=1)
+        {
+            const double Ang=-2.0*UE_DOUBLE_PI/double(Step);
+            const double WLenR=FMath::Cos(Ang), WLenI=FMath::Sin(Ang);
+            for (int32 I=0; I<N; I+=Step)
+            {
+                double WR=1.0, WI=0.0;
+                const int32 Half=Step>>1;
+                for (int32 J=0; J<Half; ++J)
+                {
+                    const double UR=Re[I+J], UI=Im[I+J];
+                    const double VR=Re[I+J+Half]*WR-Im[I+J+Half]*WI;
+                    const double VI=Re[I+J+Half]*WI+Im[I+J+Half]*WR;
+                    Re[I+J]=UR+VR; Im[I+J]=UI+VI;
+                    Re[I+J+Half]=UR-VR; Im[I+J+Half]=UI-VI;
+                    const double NextWR=WR*WLenR-WI*WLenI;
+                    WI=WR*WLenI+WI*WLenR;
+                    WR=NextWR;
+                }
+            }
+        }
+        int32 BestK=1;
+        double BestP=-1.;
+        for (int32 K=1; K<=N/2; ++K)
+        {
+            const double P=Re[K]*Re[K]+Im[K]*Im[K];
+            if (P>BestP) { BestP=P; BestK=K; }
+        }
+        return double(BestK)*double(Rate)/double(N);
+    };
+
+    auto MakeSilentCueHost=[]()
+    {
+        TourSound::FFrame F;
+        F.Profile=TourSound::EVehicleProfile::GT3_V10;
+        F.Master=1.f; F.Engine=0.f; F.Wind=0.f; F.Tires=0.f; F.Rivals=0.f; F.Impacts=0.f;
+        F.StartLights=.85f;
+        return F;
+    };
+
+    // 1) Drive the canonical 10.0 s standing-start state machine and verify all 5 red-light
+    //    660 Hz beeps plus the 1320 Hz lights-out GO tone.
+    TourStart::FTourStartSequenceState Seq;
+    Seq.Reset(true);
+
+    TourSound::FVoice CueVoice(Rate);
+    TourSound::FFrame CueFrame=MakeSilentCueHost();
+    float Buf[Blk*2];
+    for (int32 B=0; B<24; ++B) CueVoice.Render(CueFrame,Buf,Blk);
+
+    uint32 NextCueId=0;
+    int32 RedLightCount=0;
+    int32 GoCount=0;
+    double RedRmsMin=1e9, RedFreqMin=1e9, RedFreqMax=0.;
+    float RedPeakMax=0.f, RedMaxStep=0.f;
+    double GoRms=0., GoMidRms=0., GoTailRms=0., GoFreqHz=0., GoHarmRatio=0.;
+    float GoPeak=0.f, GoMaxStep=0.f;
+    bool bAllCueFinite=true;
+
+    auto MeasureCue=[&](TourSound::EStartToneKind Kind, uint8 LightIdx, int32 ActiveBlocks, int32 TotalBlocks,
+        double& OutActiveRms, double& OutTailRms, double& OutFreqHz, float& OutPeak, float& OutMaxStep, TArray<float>& OutMono)
+    {
+        CueFrame.StartToneEvent={++NextCueId, Kind, LightIdx, .85f};
+        OutMono.Reset();
+        OutMono.Reserve(TotalBlocks*Blk);
+        OutPeak=0.f;
+        OutMaxStep=0.f;
+        double ActiveSq=0., TailSq=0.;
+        int32 ActiveN=0, TailN=0;
+        float PrevL=0.f, PrevR=0.f;
+        for (int32 B=0; B<TotalBlocks; ++B)
+        {
+            CueVoice.Render(CueFrame,Buf,Blk);
+            for (int32 I=0; I<Blk; ++I)
+            {
+                const float L=Buf[I*2], R=Buf[I*2+1];
+                bAllCueFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                OutPeak=FMath::Max(OutPeak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                OutMaxStep=FMath::Max(OutMaxStep,FMath::Max(FMath::Abs(L-PrevL),FMath::Abs(R-PrevR)));
+                PrevL=L; PrevR=R;
+                OutMono.Add(.5f*(L+R));
+                if (B<ActiveBlocks) { ActiveSq+=double(L)*L+double(R)*R; ActiveN+=2; }
+                else if (B>=TotalBlocks-6) { TailSq+=double(L)*L+double(R)*R; TailN+=2; }
+            }
+        }
+        OutActiveRms=FMath::Sqrt(ActiveSq/double(FMath::Max(ActiveN,1)));
+        OutTailRms=FMath::Sqrt(TailSq/double(FMath::Max(TailN,1)));
+        OutFreqHz=PeakFreqHz(OutMono,0,FMath::Min(ActiveBlocks*Blk,OutMono.Num()));
+    };
+
+    constexpr double SimDt=1.0/60.0;
+    for (int32 Step=0; Step<720; ++Step) // 12.0 s
+    {
+        const TourStart::FStartSequenceEvent Ev=Seq.Advance(SimDt,false);
+        if (Ev.Kind==TourStart::EStartEventKind::RedLightLit)
+        {
+            ++RedLightCount;
+            TestEqual(TEXT("Red-light index increments sequentially 1..5"),Ev.LightIndex,RedLightCount);
+            double Rms=0., TailRms=0., FreqHz=0.;
+            float Peak=0.f, MaxStep=0.f;
+            TArray<float> Mono;
+            // 14 blocks = 149.3 ms (covers full 148 ms beep), 26 blocks = 277 ms (verifies clean decay + dedup).
+            MeasureCue(TourSound::EStartToneKind::RedLightBeep,uint8(Ev.LightIndex),14,26,Rms,TailRms,FreqHz,Peak,MaxStep,Mono);
+            RedRmsMin=FMath::Min(RedRmsMin,Rms);
+            RedFreqMin=FMath::Min(RedFreqMin,FreqHz);
+            RedFreqMax=FMath::Max(RedFreqMax,FreqHz);
+            RedPeakMax=FMath::Max(RedPeakMax,Peak);
+            RedMaxStep=FMath::Max(RedMaxStep,MaxStep);
+            TestTrue(FString::Printf(TEXT("Red light %d beep is audible (~660 Hz, RMS=%.4f, peakFreq=%.1f Hz)"),
+                Ev.LightIndex,Rms,FreqHz),
+                Rms>.03 && Peak<.90f && FMath::Abs(FreqHz-660.)<15. && MaxStep<.06f);
+            TestTrue(FString::Printf(TEXT("Red light %d beep decays cleanly with zero retriggering (tail=%.6f)"),
+                Ev.LightIndex,TailRms),
+                TailRms<.0005 && !CueVoice.IsStartToneActive());
+        }
+        else if (Ev.Kind==TourStart::EStartEventKind::LightsOutGo)
+        {
+            ++GoCount;
+            TArray<float> Mono;
+            // 40 blocks = 426.7 ms (covers 433 ms GO chime), 54 blocks = 576 ms (verifies tail decay + dedup).
+            MeasureCue(TourSound::EStartToneKind::LightsOutGo,0,40,54,GoRms,GoTailRms,GoFreqHz,GoPeak,GoMaxStep,Mono);
+            // Check sustained energy around 250..310 ms (well past the 148 ms red-light beep duration).
+            double MidSq=0.;
+            const int32 MidStart=int32(0.25*Rate);
+            const int32 MidEnd=int32(0.31*Rate);
+            for (int32 I=MidStart; I<MidEnd && I<Mono.Num(); ++I) MidSq+=double(Mono[I])*Mono[I];
+            GoMidRms=FMath::Sqrt(MidSq/double(FMath::Max(MidEnd-MidStart,1)));
+            const double FundMag=GoertzelMag(Mono,int32(0.05*Rate),int32(0.20*Rate),1320.);
+            const double FifthMag=GoertzelMag(Mono,int32(0.05*Rate),int32(0.20*Rate),1980.);
+            GoHarmRatio=FifthMag/FMath::Max(FundMag,1e-9);
+            TestTrue(FString::Printf(TEXT("Lights-out GO tone is audible (~1320 Hz, RMS=%.4f, peakFreq=%.1f Hz, 1980/1320=%.2f)"),
+                GoRms,GoFreqHz,GoHarmRatio),
+                GoRms>.03 && GoPeak<.90f && FMath::Abs(GoFreqHz-1320.)<15. && GoHarmRatio>.15 && GoMaxStep<.09f);
+            TestTrue(FString::Printf(TEXT("Lights-out GO tone sustains longer than red beep (midRms=%.4f) and decays cleanly (tail=%.6f)"),
+                GoMidRms,GoTailRms),
+                GoMidRms>.06 && GoTailRms<.0005 && !CueVoice.IsStartToneActive());
+        }
+    }
+    TestEqual(TEXT("Standing start sequence triggers exactly 5 red-light cues"),RedLightCount,5);
+    TestEqual(TEXT("Standing start sequence triggers exactly 1 lights-out GO cue"),GoCount,1);
+    TestTrue(TEXT("All start-light cue samples are finite with anti-clipping headroom"),bAllCueFinite && RedPeakMax<.90f && GoPeak<.90f);
+
+    // 2) Cue penetration & anti-clipping headroom over a loud full-revving GT3 grid (player + 4 rivals).
+    {
+        TourSound::FVoice GridVoice(Rate);
+        TourSound::FFrame Grid;
+        Grid.Profile=TourSound::EVehicleProfile::GT3_V10;
+        Grid.Master=1.f; Grid.Engine=1.f; Grid.Wind=0.f; Grid.Tires=0.f; Grid.Rivals=.78f; Grid.StartLights=.85f;
+        Grid.SpeedKph=0.f; Grid.Rpm=8000.f; Grid.Gear=1; Grid.Throttle=1.f; Grid.bPhysicsGearbox=true;
+        Grid.NumRivals=4;
+        for (int32 R=0; R<4; ++R)
+        {
+            TourSound::FRivalFrame& RF=Grid.RivalSlots[R];
+            RF.CarIndex=R+1; RF.Profile=TourSound::EVehicleProfile::GT3_V10;
+            RF.DistanceM=6.f+4.f*R; RF.Pan=(R%2) ? .6f : -.6f; RF.ExhaustDot=.8f;
+            RF.SpeedKph=0.f; RF.Rpm=7200.f+150.f*R; RF.Throttle=1.f; RF.Gear=1; RF.bPhysicsGearbox=true;
+        }
+        for (int32 B=0; B<24; ++B) GridVoice.Render(Grid,Buf,Blk);
+
+        auto CaptureMono=[&](int32 Blocks, float& OutPeak, bool& bOutFinite)
+        {
+            TArray<float> Mono;
+            Mono.Reserve(Blocks*Blk);
+            for (int32 B=0; B<Blocks; ++B)
+            {
+                GridVoice.Render(Grid,Buf,Blk);
+                for (int32 I=0; I<Blk; ++I)
+                {
+                    const float L=Buf[I*2], R=Buf[I*2+1];
+                    bOutFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    OutPeak=FMath::Max(OutPeak,FMath::Max(FMath::Abs(L),FMath::Abs(R)));
+                    Mono.Add(.5f*(L+R));
+                }
+            }
+            return Mono;
+        };
+        float GridPeak=0.f;
+        bool bGridFinite=true;
+        const TArray<float> BaseMono=CaptureMono(12,GridPeak,bGridFinite);
+        const double Base660=GoertzelMag(BaseMono,0,BaseMono.Num(),660.);
+        const double Base1320=GoertzelMag(BaseMono,0,BaseMono.Num(),1320.);
+
+        Grid.StartToneEvent={1u, TourSound::EStartToneKind::RedLightBeep, 5, .85f};
+        const TArray<float> RedMono=CaptureMono(12,GridPeak,bGridFinite);
+        const double Cue660=GoertzelMag(RedMono,0,RedMono.Num(),660.);
+
+        Grid.StartToneEvent={2u, TourSound::EStartToneKind::LightsOutGo, 0, .85f};
+        const TArray<float> GoMono=CaptureMono(12,GridPeak,bGridFinite);
+        const double Cue1320=GoertzelMag(GoMono,0,GoMono.Num(),1320.);
+
+        TestTrue(TEXT("Start cues cut cleanly above a full-revving 5-car GT3 grid with zero clipping"),
+            bGridFinite && GridPeak<.90f && Cue660>Base660*3.0 && Cue1320>Base1320*3.0);
+    }
+
+    // 3) Skipped countdown produces zero events; session reset clears active cues cleanly without replaying stale tones.
+    {
+        TourStart::FTourStartSequenceState Skipped;
+        Skipped.Reset(false);
+        int32 SkippedEvents=0;
+        for (int32 Step=0; Step<720; ++Step)
+        {
+            if (Skipped.Advance(SimDt,false).Kind!=TourStart::EStartEventKind::None)
+                ++SkippedEvents;
+        }
+        TestEqual(TEXT("Skipped countdown triggers zero start-light audio events"),SkippedEvents,0);
+
+        TourSound::FVoice ResetVoice(Rate);
+        TourSound::FFrame RF=MakeSilentCueHost();
+        for (int32 B=0; B<20; ++B) ResetVoice.Render(RF,Buf,Blk);
+        RF.StartToneEvent={10u, TourSound::EStartToneKind::RedLightBeep, 1, .85f};
+        for (int32 B=0; B<4; ++B) ResetVoice.Render(RF,Buf,Blk);
+        TestTrue(TEXT("Start tone is active mid-beep prior to session reset"),ResetVoice.IsStartToneActive());
+
+        // Simulate ReturnToGrid() -> UTourAudioComponent::ResetDrive().
+        RF.ResetId=1;
+        RF.StartToneEvent={};
+        double PostResetSq=0.;
+        bool bResetFinite=true;
+        for (int32 B=0; B<24; ++B)
+        {
+            ResetVoice.Render(RF,Buf,Blk);
+            for (float X : Buf)
+            {
+                bResetFinite &= FMath::IsFinite(X);
+                if (B>=12) PostResetSq+=double(X)*X;
+            }
+        }
+        TestTrue(TEXT("Session reset clears in-flight start tone cleanly with no stale replay"),
+            bResetFinite && !ResetVoice.IsStartToneActive() && FMath::Sqrt(PostResetSq/(12.*Blk*2))<.0005);
+
+        // New event after reset fires cleanly.
+        RF.StartToneEvent={11u, TourSound::EStartToneKind::LightsOutGo, 0, .85f};
+        double AfterResetSq=0.;
+        for (int32 B=0; B<10; ++B)
+        {
+            ResetVoice.Render(RF,Buf,Blk);
+            for (float X : Buf) AfterResetSq+=double(X)*X;
+        }
+        TestTrue(TEXT("Fresh start tone fires cleanly after session reset"),
+            FMath::Sqrt(AfterResetSq/(10.*Blk*2))>.05);
+
+        // NaN/Inf resilience on start-light gain and event gain.
+        RF.StartLights=NAN;
+        RF.StartToneEvent={12u, TourSound::EStartToneKind::RedLightBeep, 2, INFINITY};
+        bool bGuardFinite=true;
+        for (int32 B=0; B<6; ++B)
+        {
+            ResetVoice.Render(RF,Buf,Blk);
+            for (float X : Buf) bGuardFinite &= FMath::IsFinite(X);
+        }
+        TestTrue(TEXT("Non-finite start-light gain never produces NaN audio"),bGuardFinite);
+    }
+
+    // 4) Stationary grid free-revving continuity at SpeedKph == 0 (zero Speed == 0 mute gates):
+    //    a) GT3 V10 free-revving from idle (1450) -> 2000 -> 7500 RPM + redline limiter + overrun pops.
+    //    b) SU7 Ultra EV virtual pre-charge whine at SpeedKph == 0.
+    auto MeasureStationary=[&](const TourSound::FFrame& Frame, double& OutRms, float& OutPeak, bool& bOutFinite)
+    {
+        TourSound::FVoice V(Rate);
+        double SumSq=0.;
+        int32 Samples=0;
+        OutPeak=0.f;
+        bOutFinite=true;
+        for (int32 B=0; B<50; ++B)
+        {
+            V.Render(Frame,Buf,Blk);
+            for (float X : Buf)
+            {
+                bOutFinite &= FMath::IsFinite(X);
+                OutPeak=FMath::Max(OutPeak,FMath::Abs(X));
+                if (B>=25) { SumSq+=double(X)*X; ++Samples; }
+            }
+        }
+        OutRms=FMath::Sqrt(SumSq/double(FMath::Max(Samples,1)));
+    };
+
+    TourSound::FFrame Gt3Idle;
+    Gt3Idle.Profile=TourSound::EVehicleProfile::GT3_V10;
+    Gt3Idle.Master=1.f; Gt3Idle.Engine=1.f; Gt3Idle.Wind=0.f; Gt3Idle.Tires=0.f;
+    Gt3Idle.SpeedKph=0.f; Gt3Idle.Gear=1; Gt3Idle.bPhysicsGearbox=true; Gt3Idle.RedlineRpm=8600.f;
+    Gt3Idle.Rpm=1450.f; Gt3Idle.Throttle=0.f;
+
+    TourSound::FFrame Gt3Rev2000=Gt3Idle; Gt3Rev2000.Rpm=2000.f; Gt3Rev2000.Throttle=.45f;
+    TourSound::FFrame Gt3Rev7500=Gt3Idle; Gt3Rev7500.Rpm=7500.f; Gt3Rev7500.Throttle=1.f;
+    TourSound::FFrame Gt3Overrun=Gt3Idle; Gt3Overrun.Rpm=6500.f; Gt3Overrun.Throttle=0.f;
+
+    double Gt3IdleRms=0., Gt3Rev2kRms=0., Gt3Rev75kRms=0., Gt3OverrunRms=0.;
+    float Gt3IdlePk=0.f, Gt3Rev2kPk=0.f, Gt3Rev75kPk=0.f, Gt3OverrunPk=0.f;
+    bool bGt3Finite=true, bTmpFinite=true;
+    MeasureStationary(Gt3Idle,Gt3IdleRms,Gt3IdlePk,bTmpFinite); bGt3Finite &= bTmpFinite;
+    MeasureStationary(Gt3Rev2000,Gt3Rev2kRms,Gt3Rev2kPk,bTmpFinite); bGt3Finite &= bTmpFinite;
+    MeasureStationary(Gt3Rev7500,Gt3Rev75kRms,Gt3Rev75kPk,bTmpFinite); bGt3Finite &= bTmpFinite;
+    MeasureStationary(Gt3Overrun,Gt3OverrunRms,Gt3OverrunPk,bTmpFinite); bGt3Finite &= bTmpFinite;
+
+    TestTrue(FString::Printf(TEXT("Stationary GT3 V10 free-revving rises strongly at Speed=0 (idle=%.4f 2k=%.4f 7.5k=%.4f)"),
+        Gt3IdleRms,Gt3Rev2kRms,Gt3Rev75kRms),
+        bGt3Finite && Gt3IdleRms>.01 && Gt3Rev2kRms>Gt3IdleRms*1.2 &&
+        Gt3Rev75kRms>Gt3IdleRms*2.2 && Gt3Rev75kRms>Gt3Rev2kRms*1.4 &&
+        Gt3Rev75kPk<.90f);
+    TestTrue(FString::Printf(TEXT("Stationary GT3 V10 high-RPM overrun remains audible at Speed=0 (overrun=%.4f)"),
+        Gt3OverrunRms),
+        Gt3OverrunRms>.01 && Gt3OverrunPk<.90f);
+
+    // Stationary GT3 redline limiter pulse check at Speed=0.
+    {
+        TourSound::FVoice LimV(Rate);
+        TourSound::FFrame LimF=Gt3Rev7500;
+        LimF.Rpm=8600.f; LimF.bPhysicsLimiter=true;
+        float LimMax=0.f, LimPk=0.f;
+        bool bLimFin=true;
+        for (int32 B=0; B<24; ++B)
+        {
+            LimV.Render(LimF,Buf,Blk);
+            LimMax=FMath::Max(LimMax,LimV.GetLimiterCut());
+            for (float X : Buf) { bLimFin &= FMath::IsFinite(X); LimPk=FMath::Max(LimPk,FMath::Abs(X)); }
+        }
+        TestTrue(TEXT("Stationary GT3 V10 hits ignition-cut rev limiter cleanly at Speed=0"),
+            bLimFin && LimMax>.5f && LimPk<.90f);
+    }
+
+    // SU7 Ultra EV stationary virtual pre-charge whine check at Speed=0.
+    TourSound::FFrame EvIdle;
+    EvIdle.Profile=TourSound::EVehicleProfile::EV_SU7Ultra;
+    EvIdle.Master=1.f; EvIdle.Engine=1.f; EvIdle.Wind=0.f; EvIdle.Tires=0.f;
+    EvIdle.SpeedKph=0.f; EvIdle.MotorRpm=0.f; EvIdle.MotorLoad=0.f; EvIdle.Throttle=0.f;
+
+    TourSound::FFrame EvPrecharge=EvIdle;
+    EvPrecharge.MotorRpm=12000.f; EvPrecharge.MotorLoad=.78f; EvPrecharge.Throttle=1.f;
+
+    double EvIdleRms=0., EvPrechargeRms=0.;
+    float EvIdlePk=0.f, EvPrechargePk=0.f;
+    bool bEvIdleFin=true, bEvPreFin=true;
+    MeasureStationary(EvIdle,EvIdleRms,EvIdlePk,bEvIdleFin);
+    MeasureStationary(EvPrecharge,EvPrechargeRms,EvPrechargePk,bEvPreFin);
+
+    TestTrue(FString::Printf(TEXT("Stationary SU7 Ultra virtual pre-charge whine is strong at Speed=0 (idle=%.4f precharge=%.4f)"),
+        EvIdleRms,EvPrechargeRms),
+        bEvIdleFin && bEvPreFin && EvIdleRms<.01 && EvPrechargeRms>EvIdleRms*2.0 && EvPrechargeRms>.05 && EvPrechargePk<.90f);
+
+    AddInfo(FString::Printf(TEXT("StartLights: Red5 freq=%.1f..%.1fHz minRMS=%.4f pk=%.4f maxStep=%.4f | GO freq=%.1fHz RMS=%.4f midRMS=%.4f tail=%.6f 1980/1320=%.2f pk=%.4f | Stationary GT3 idle/2k/7.5k/overrun=%.4f/%.4f/%.4f/%.4f | Stationary EV idle/precharge=%.4f/%.4f"),
+        RedFreqMin,RedFreqMax,RedRmsMin,RedPeakMax,RedMaxStep,
+        GoFreqHz,GoRms,GoMidRms,GoTailRms,GoHarmRatio,GoPeak,
+        Gt3IdleRms,Gt3Rev2kRms,Gt3Rev75kRms,Gt3OverrunRms,
+        EvIdleRms,EvPrechargeRms));
     return true;
 }
 #endif

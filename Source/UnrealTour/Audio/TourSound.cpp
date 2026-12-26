@@ -351,6 +351,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     // Reset in-place (avoiding a ~27 KB audio-thread stack temporary) and snap
     // continuous telemetry while Master==0 so focus cuts never pitch-swoop.
     const uint32 SavedImpactId=LastConsumedImpactId;
+    const uint32 SavedStartToneId=LastConsumedStartToneId;
     State={};
     State.ResetId=Target.ResetId;
     State.Profile=Target.Profile;
@@ -373,6 +374,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.Tires=Unit(Target.Tires);
     State.Rivals=Unit(Target.Rivals);
     State.Impacts=Unit(Target.Impacts);
+    State.StartLights=Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
     State.Road=Target.Road;
 
     for (int32 I=0; I<FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I]=double(I*1733);
@@ -410,6 +412,8 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     RivalRefLpL=RivalRefLpR=0.f;
     for (int32 I=0; I<MaxImpactVoices; ++I) ImpactVoices[I]={};
     LastConsumedImpactId=SavedImpactId;
+    StartToneVoice={};
+    LastConsumedStartToneId=SavedStartToneId;
 }
 
 int32 FVoice::GetActiveRivalCount() const
@@ -728,11 +732,12 @@ void FVoice::EvPowertrainSample(float& OutL, float& OutR)
     Overrun+=Slow*(RegenLoad-Overrun);
     const float RateScale=48000.f/Rate;
 
-    // 1) Low/mid-speed 800V SiC inverter hum (scales smoothly from standstill creep to ~180 km/h).
+    // 1) Low/mid-speed 800V SiC inverter hum (scales from standstill pre-charge or creep to ~180 km/h).
     float LowL=0.f, LowR=0.f;
     const float LowPitch=FMath::Clamp(.42f+1.85f*FMath::Pow(MotorNorm,.75f),.40f,2.35f);
     SampleLoopCubic(Bank->EvInverterLow,EvLowPos,double(LowPitch)*double(RateScale),LowL,LowR);
-    const float LowPresence=Unit(SpeedKph/6.f)*(1.f-.55f*FMath::SmoothStep(.45f,.95f,MotorNorm));
+    const float LowPresence=FMath::Max(Unit(SpeedKph/6.f),Unit(MotorRpm/3500.f)*.75f)
+        *(1.f-.55f*FMath::SmoothStep(.45f,.95f,MotorNorm));
     const float LowGain=(.07f+.58f*LowPresence)*(.45f+.55f*FMath::Max(LoadSmooth,Overrun));
 
     // 2) High-speed tri-motor rotor whine (futuristic Formula-E / hyper-EV harmonic sweep).
@@ -1205,7 +1210,8 @@ void FVoice::RenderRivalSubBlock(const FFrame& Target, float* OutL, float* OutR,
             const double LowStep=double(FMath::Clamp(.42f+1.85f*FMath::Pow(MotorNorm,.75f),.38f,2.45f)*PitchMul);
             const double HiStep=double(FMath::Clamp(.40f+1.95f*FMath::Pow(MotorNorm,.85f),.36f,2.50f)*PitchMul);
             const double RgStep=double(FMath::Clamp(.52f+1.65f*MotorNorm,.42f,2.30f)*PitchMul);
-            const float LowPresence=Unit(RV.SpeedKph/6.f)*(1.f-.55f*FMath::SmoothStep(.45f,.95f,MotorNorm));
+            const float LowPresence=FMath::Max(Unit(RV.SpeedKph/6.f),Unit(RV.MotorRpm/3500.f)*.75f)
+                *(1.f-.55f*FMath::SmoothStep(.45f,.95f,MotorNorm));
             const float LowGain=(.07f+.56f*LowPresence)*(.45f+.55f*FMath::Max(RV.MotorLoad,RV.RegenLoad))*State.Engine;
             const float HiGain=FMath::SmoothStep(.04f,.35f,MotorNorm)*(.50f+1.20f*MotorNorm)*(.44f+.80f*RV.MotorLoad)*State.Engine;
             const float RgGain=RV.RegenLoad*Unit(RV.SpeedKph/12.f)*(.84f+.52f*MotorNorm)*State.Engine;
@@ -1447,6 +1453,93 @@ void FVoice::RenderImpactsSample(float& OutL, float& OutR)
     OutR*=ImpGain;
 }
 
+void FVoice::IngestStartToneEvent(const FFrame& Target)
+{
+    const FStartToneEvent& Ev=Target.StartToneEvent;
+    if (Ev.EventId>LastConsumedStartToneId && Ev.EventId!=0u)
+    {
+        LastConsumedStartToneId=Ev.EventId;
+        TriggerStartToneVoice(Ev);
+    }
+}
+
+void FVoice::TriggerStartToneVoice(const FStartToneEvent& Event)
+{
+    if (Event.Kind==EStartToneKind::None || !FMath::IsFinite(Event.Gain))
+        return;
+    const float ClampedGain=Unit(Event.Gain);
+    if (ClampedGain<=.001f)
+        return;
+
+    FStartToneVoice& TV=StartToneVoice;
+    TV={};
+    TV.bActive=true;
+    TV.Kind=Event.Kind;
+    TV.Gain=ClampedGain;
+    if (Event.Kind==EStartToneKind::RedLightBeep)
+    {
+        // FIA/GT7 660 Hz electronic red-light cue: 3 ms attack + 110 ms hold + 35 ms release (148 ms).
+        TV.AttackS=.003f;
+        TV.HoldS=.110f;
+        TV.ReleaseS=.035f;
+        TV.DurationS=TV.AttackS+TV.HoldS+TV.ReleaseS;
+        TV.BaseFreqHz=660.f;
+        TV.HarmFreqHz=1320.f;
+        TV.BaseWeight=.82f;
+        TV.HarmWeight=.18f;
+        TV.Amplitude=.36f;
+    }
+    else
+    {
+        // FIA/GT7 1320 Hz lights-out launch chime: 3 ms attack + 320 ms hold + 110 ms release (433 ms).
+        TV.AttackS=.003f;
+        TV.HoldS=.320f;
+        TV.ReleaseS=.110f;
+        TV.DurationS=TV.AttackS+TV.HoldS+TV.ReleaseS;
+        TV.BaseFreqHz=1320.f;
+        TV.HarmFreqHz=1980.f;
+        TV.BaseWeight=.76f;
+        TV.HarmWeight=.24f;
+        TV.Amplitude=.40f;
+    }
+}
+
+float FVoice::RenderStartToneSample()
+{
+    FStartToneVoice& TV=StartToneVoice;
+    if (!TV.bActive)
+        return 0.f;
+    const float T=TV.Time;
+    if (T>=TV.DurationS)
+    {
+        TV.bActive=false;
+        return 0.f;
+    }
+    TV.Time+=Dt;
+
+    // Click-free C1 raised-cosine attack and release around a flat sustain plateau.
+    float Env=1.f;
+    if (T<TV.AttackS)
+    {
+        const float U=T/FMath::Max(TV.AttackS,1e-6f);
+        Env=.5f*(1.f-FMath::Cos(UE_PI*U));
+    }
+    else if (T>TV.AttackS+TV.HoldS)
+    {
+        const float U=FMath::Clamp((T-(TV.AttackS+TV.HoldS))/FMath::Max(TV.ReleaseS,1e-6f),0.f,1.f);
+        Env=.5f*(1.f+FMath::Cos(UE_PI*U));
+    }
+
+    const float Sig=TV.BaseWeight*FMath::Sin(float(2.0*UE_DOUBLE_PI*TV.Phase1))
+        +TV.HarmWeight*FMath::Sin(float(2.0*UE_DOUBLE_PI*TV.Phase2));
+    TV.Phase1+=double(TV.BaseFreqHz)*double(Dt);
+    if (TV.Phase1>=1.0) TV.Phase1-=1.0;
+    TV.Phase2+=double(TV.HarmFreqHz)*double(Dt);
+    if (TV.Phase2>=1.0) TV.Phase2-=1.0;
+
+    return Sig*Env*TV.Amplitude*TV.Gain*Unit(State.StartLights);
+}
+
 void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
 {
     // Fade briefly before clearing state on reset (or vehicle profile swap).
@@ -1477,6 +1570,7 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     }
     UpdateRivalSlots(Target);
     IngestImpactEvents(Target);
+    IngestStartToneEvent(Target);
 
     const float Tach=FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f;
     const float Speed=FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f,0.f,360.f);
@@ -1526,6 +1620,8 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
             State.Tires+=Slow*(Target.Tires-State.Tires);
             State.Rivals+=Slow*(Target.Rivals-State.Rivals);
             State.Impacts+=Slow*(Target.Impacts-State.Impacts);
+            const float TargetStartLights=Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
+            State.StartLights+=Slow*(TargetStartLights-State.StartLights);
             State.Master+=Slow*(Target.Master-State.Master);
             State.Road.Contact+=Fast*(Target.Road.Contact-State.Road.Contact);
             State.Road.Scrub+=Fast*(Target.Road.Scrub-State.Road.Scrub);
@@ -1585,6 +1681,15 @@ void FVoice::Mix(float* Stereo, float RivalInL, float RivalInR)
     const float Bus=.72f*State.Master;
     L=Bus*Limit(L);
     R=Bus*Limit(R);
+
+    // Sum standing-start FIA cues post-vehicle-bus limiter (pre-SoftCeil) so they cut
+    // cleanly above an 8-car revving grid without engine intermodulation or clipping.
+    if (StartToneVoice.bActive)
+    {
+        const float Tone=RenderStartToneSample()*State.Master;
+        L+=Tone;
+        R+=Tone;
+    }
 
     DcOutL+=DcCoef*(L-DcOutL);
     DcOutR+=DcCoef*(R-DcOutR);

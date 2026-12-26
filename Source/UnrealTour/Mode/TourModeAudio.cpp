@@ -33,9 +33,21 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     if (!bGT3)
     {
         const double MeanMotorRpm = (FMath::Abs(Powertrain.Rpm[0]) + FMath::Abs(Powertrain.Rpm[1]) + FMath::Abs(Powertrain.Rpm[2])) / 3.;
-        Sound.MotorRpm = float(MeanMotorRpm);
-        Sound.MotorLoad = float(FMath::Clamp(Powertrain.DriveW / TourUltra::FSpec::PeakW, 0., 1.));
-        Sound.RegenLoad = float(FMath::Clamp(Powertrain.RegenW / TourUltra::FSpec::PeakRegenW, 0., 1.));
+        if (IsStartHoldActive())
+        {
+            const float PrechargeRpm = (MeanMotorRpm > 1.0)
+                ? float(MeanMotorRpm)
+                : float(FMath::Clamp(ThrottleInput, 0.f, 1.f) * 12000.f);
+            Sound.MotorRpm = PrechargeRpm;
+            Sound.MotorLoad = float(FMath::Clamp(ThrottleInput * 0.78f, 0.f, 1.f));
+            Sound.RegenLoad = 0.f;
+        }
+        else
+        {
+            Sound.MotorRpm = float(MeanMotorRpm);
+            Sound.MotorLoad = float(FMath::Clamp(Powertrain.DriveW / TourUltra::FSpec::PeakW, 0., 1.));
+            Sound.RegenLoad = float(FMath::Clamp(Powertrain.RegenW / TourUltra::FSpec::PeakRegenW, 0., 1.));
+        }
     }
 }
 
@@ -196,7 +208,18 @@ void ATourDriver::PublishFocusedAudio()
     if (DriveSound) DriveSound->Publish(Sound);
 }
 
-void ATourDriver::OnStartSequenceEvent(const TourStart::FStartSequenceEvent& /*Event*/)
+void ATourDriver::OnStartSequenceEvent(const TourStart::FStartSequenceEvent& Event)
 {
-    // Phase 2D (audio): route RedLightLit & LightsOutGo events into DriveSound->TriggerStartTone().
+    if (!DriveSound) return;
+    switch (Event.Kind)
+    {
+        case TourStart::EStartEventKind::RedLightLit:
+            DriveSound->TriggerStartTone(TourSound::EStartToneKind::RedLightBeep, uint8(FMath::Clamp(Event.LightIndex, 0, 255)));
+            break;
+        case TourStart::EStartEventKind::LightsOutGo:
+            DriveSound->TriggerStartTone(TourSound::EStartToneKind::LightsOutGo, 0);
+            break;
+        default:
+            break;
+    }
 }

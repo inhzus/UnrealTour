@@ -12,6 +12,7 @@ static TAutoConsoleVariable<float> WindGain(TEXT("tour.Audio.Wind"),1.f,TEXT("Ai
 static TAutoConsoleVariable<float> TireGain(TEXT("tour.Audio.Tires"),1.f,TEXT("Tire and surface gain [0,1]"));
 static TAutoConsoleVariable<float> RivalGain(TEXT("tour.Audio.Rivals"),0.78f,TEXT("Multi-car spatial rival gain [0,1]"));
 static TAutoConsoleVariable<float> ImpactGain(TEXT("tour.Audio.Impacts"),0.90f,TEXT("Collision impact SFX gain [0,1]"));
+static TAutoConsoleVariable<float> StartLightsGain(TEXT("tour.Audio.StartLights"),0.85f,TEXT("Standing start lights cue gain [0,1]"));
 
 class FGenerator final : public ISoundGenerator
 {
@@ -64,6 +65,19 @@ void UTourAudioComponent::TriggerImpact(TourSound::FImpactEvent Event)
     RecentImpactCount=FMath::Min(RecentImpactCount+1,TourSound::MaxImpactEvents);
 }
 
+void UTourAudioComponent::TriggerStartTone(TourSound::EStartToneKind Kind, uint8 LightIndex, float Gain)
+{
+    if (Kind==TourSound::EStartToneKind::None || !FMath::IsFinite(Gain))
+        return;
+    const float ClampedGain=FMath::Clamp(Gain,0.f,1.f);
+    if (ClampedGain<=.001f)
+        return;
+    LastStartToneEvent.EventId=++NextStartToneEventId;
+    LastStartToneEvent.Kind=Kind;
+    LastStartToneEvent.LightIndex=LightIndex;
+    LastStartToneEvent.Gain=ClampedGain;
+}
+
 void UTourAudioComponent::Publish(TourSound::FFrame Frame)
 {
     Frame.ResetId=ResetId;
@@ -73,12 +87,14 @@ void UTourAudioComponent::Publish(TourSound::FFrame Frame)
     Frame.Tires=FMath::Clamp(TourSound::TireGain.GetValueOnGameThread(),0.f,1.f);
     Frame.Rivals=FMath::Clamp(TourSound::RivalGain.GetValueOnGameThread(),0.f,1.f);
     Frame.Impacts=FMath::Clamp(TourSound::ImpactGain.GetValueOnGameThread(),0.f,1.f);
+    Frame.StartLights=FMath::Clamp(TourSound::StartLightsGain.GetValueOnGameThread(),0.f,1.f);
     Frame.NumImpacts=uint8(RecentImpactCount);
     for (int32 I=0; I<RecentImpactCount; ++I)
     {
         const int32 Idx=(NextImpactSlot-RecentImpactCount+I+TourSound::MaxImpactEvents)%TourSound::MaxImpactEvents;
         Frame.ImpactEvents[I]=RecentImpacts[Idx];
     }
+    Frame.StartToneEvent=LastStartToneEvent;
     Frames->WriteAndSwap(Frame);
 
 #if !UE_BUILD_SHIPPING

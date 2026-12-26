@@ -20,6 +20,22 @@ enum class EImpactMaterial : uint8
     TyreBarrier = 2  // Deep rubber tyre-stack low-frequency thud + muted bounce
 };
 
+enum class EStartToneKind : uint8
+{
+    None = 0,
+    RedLightBeep = 1, // FIA red-light cadence beep: 660 Hz fundamental (148 ms)
+    LightsOutGo = 2   // FIA lights-out launch chime: 1320 Hz fundamental (433 ms)
+};
+
+// Lock-free standing-start cue event delivered through the frame triple buffer.
+struct FStartToneEvent
+{
+    uint32 EventId = 0; // Monotonic deduplication ID
+    EStartToneKind Kind = EStartToneKind::None;
+    uint8 LightIndex = 0; // 1..5 for RedLightBeep, 0 for LightsOutGo
+    float Gain = 0.85f;
+};
+
 // Accumulate per-wheel contributions on the game thread. A miss contributes nothing.
 struct FRoad
 {
@@ -75,7 +91,7 @@ struct FFrame
     int32 Gear=0;
     float Hood=0, Far=0;
     float Master=1, Engine=1, Wind=1, Tires=1;
-    float Rivals=0.78f, Impacts=0.90f;
+    float Rivals=0.78f, Impacts=0.90f, StartLights=0.85f;
     uint32 ResetId=0;
     // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
     bool bPhysicsGearbox=false;
@@ -91,6 +107,7 @@ struct FFrame
     FRivalFrame RivalSlots[MaxRivals];
     uint8 NumImpacts=0;
     FImpactEvent ImpactEvents[MaxImpactEvents];
+    FStartToneEvent StartToneEvent;
 };
 
 // A constant-peak bandpass. Coefficients depend only on the device sample rate.
@@ -171,6 +188,7 @@ public:
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
     int32 GetActiveRivalCount() const;
     int32 GetActiveImpactCount() const;
+    bool IsStartToneActive() const { return StartToneVoice.bActive; }
     static float DetuneForCar(int32 CarIndex);
 
 private:
@@ -250,6 +268,25 @@ private:
         FBand ScrapeBp;
     };
 
+    struct FStartToneVoice
+    {
+        bool bActive=false;
+        EStartToneKind Kind=EStartToneKind::None;
+        float Time=0.f;
+        float AttackS=0.003f;
+        float HoldS=0.110f;
+        float ReleaseS=0.035f;
+        float DurationS=0.148f;
+        float BaseFreqHz=660.f;
+        float HarmFreqHz=1320.f;
+        float BaseWeight=0.82f;
+        float HarmWeight=0.18f;
+        float Amplitude=0.36f;
+        float Gain=0.85f;
+        double Phase1=0.0;
+        double Phase2=0.0;
+    };
+
     float Noise();
     void ResetVoiceState(const FFrame& Target);
     void TriggerOneShot(const FSample& Sample, float Pitch, float Gain);
@@ -263,6 +300,9 @@ private:
     void IngestImpactEvents(const FFrame& Target);
     void TriggerImpactVoice(const FImpactEvent& Event);
     void RenderImpactsSample(float& OutL, float& OutR);
+    void IngestStartToneEvent(const FFrame& Target);
+    void TriggerStartToneVoice(const FStartToneEvent& Event);
+    float RenderStartToneSample();
     void Mix(float* Stereo, float RivalInL=0.f, float RivalInR=0.f);
     void SelectGear(const FFrame& Target);
 
@@ -321,5 +361,9 @@ private:
     // Spatialized collision impact voice pool + monotonic event deduper.
     FImpactVoice ImpactVoices[MaxImpactVoices];
     uint32 LastConsumedImpactId=0;
+
+    // Procedural FIA standing-start cue voice + monotonic event deduper.
+    FStartToneVoice StartToneVoice;
+    uint32 LastConsumedStartToneId=0;
 };
 }

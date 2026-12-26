@@ -24,6 +24,8 @@ inline constexpr double AntiRollRearBase=11000.;
 // clearance guard while preserving >5x progressive rise across 0.095..0.12 m).
 inline constexpr double BumpStopStart=.075;        // m
 inline constexpr double BumpStopRateBase=3.4e6;    // N/m^2
+// Vehicle-agnostic chassis-Up Z projection floor for visual wheel pose on steep grades.
+inline constexpr double VisualSlopeUpZMin=.25;     // dimensionless
 
 // [Source] Lamborghini Huracan GT3 EVO2 race coilover & Ohlins TTX36 4-way
 // digressive damper package (1,300 kg GT3, 42/58 mass split, 2.40 m^2 ClA).
@@ -93,6 +95,55 @@ namespace Gt3Susp
     inline constexpr double StaticRearCamberDeg=-2.8;      // deg per rear wheel
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel
 }
+
+// Per-vehicle race suspension POD descriptor (Wave 1 physics-1 override slot).
+// Replaces hardcoded Gt3Susp::* globals in TourContact while keeping legacy *GT3() wrappers bit-identical.
+struct FSuspensionSpec
+{
+    bool bUseSpec = false; // false -> legacy SU7 MassScale path
+    double FrontWheelRateNPerM = Gt3Susp::FrontWheelRateNPerM;
+    double RearWheelRateNPerM = Gt3Susp::RearWheelRateNPerM;
+    double LowSpeedBumpNsPerM = Gt3Susp::LowSpeedBumpNsPerM;
+    double LowSpeedReboundNsPerM = Gt3Susp::LowSpeedReboundNsPerM;
+    double DamperKneeMps = Gt3Susp::DamperKneeMps;
+    double HighSpeedBumpFraction = Gt3Susp::HighSpeedBumpFraction;
+    double HighSpeedReboundFraction = Gt3Susp::HighSpeedReboundFraction;
+    double AntiRollFrontNPerM = Gt3Susp::AntiRollFrontNPerM;
+    double AntiRollRearNPerM = Gt3Susp::AntiRollRearNPerM;
+    double FrontHeavePackerStartM = Gt3Susp::FrontHeavePackerStartM;
+    double FrontHeavePackerRateNPerM2 = Gt3Susp::FrontHeavePackerRateNPerM2;
+    double RearHeavePackerStartM = Gt3Susp::RearHeavePackerStartM;
+    double RearHeavePackerRateNPerM2 = Gt3Susp::RearHeavePackerRateNPerM2;
+    double BumpStopStartM = Gt3Susp::BumpStopStartM;
+    double BumpStopRateNPerM2 = Gt3Susp::BumpStopRateNPerM2;
+    double MaxLoadN = Gt3Susp::MaxLoadN;
+    double StaticFrontCamberRad = Gt3Susp::StaticFrontCamberRad;
+    double StaticRearCamberRad = Gt3Susp::StaticRearCamberRad;
+    double StaticRearToeInRad = Gt3Susp::StaticRearToeInRad;
+    double CgHeightM = 0.42;
+
+    static FSuspensionSpec HuracanGt3()
+    {
+        FSuspensionSpec S;
+        S.bUseSpec = true;
+        return S;
+    }
+
+    static FSuspensionSpec ForVehicle(ETourVehicleId Id)
+    {
+        switch (Id)
+        {
+        case ETourVehicleId::Su7Ultra:
+            return FSuspensionSpec{}; // bUseSpec == false -> legacy SU7 path
+        case ETourVehicleId::Porsche992Gt3R:
+            // Wave 1 physics-1 override slot: replace with 911 GT3 R (992) rear-engine 39/61 coilover/ARB/packer calibration.
+            return HuracanGt3();
+        case ETourVehicleId::HuracanGt3:
+        default:
+            return HuracanGt3();
+        }
+    }
+};
 
 // Step 12 Part 2: 4-wheel unsprung corner assembly & vertical tire carcass
 // compliance wired into the 960 Hz contact solver.
@@ -260,6 +311,74 @@ inline void AntiRollGT3(const double Travel[4],double Load[4],double Arb[4])
         Arb[R]-=Transfer;
     }
     for (int32 I=0; I<4; ++I) Load[I]=FMath::Clamp(Load[I],0.,Gt3Susp::MaxLoadN);
+}
+
+inline double DamperForceSpec(const FSuspensionSpec& S,double Vcomp)
+{
+    const double Speed=FMath::Abs(Vcomp);
+    const bool Compress=Vcomp>=0.;
+    const double Low=Compress?S.LowSpeedBumpNsPerM:S.LowSpeedReboundNsPerM;
+    const double High=Compress?S.HighSpeedBumpFraction:S.HighSpeedReboundFraction;
+    const double Force=Speed<=S.DamperKneeMps
+        ? Low*Speed
+        : Low*S.DamperKneeMps+High*Low*(Speed-S.DamperKneeMps);
+    return Compress?Force:-Force;
+}
+
+inline double DamperTangentSpec(const FSuspensionSpec& S,double Vcomp)
+{
+    const bool Compress=Vcomp>=0.;
+    const double Low=Compress?S.LowSpeedBumpNsPerM:S.LowSpeedReboundNsPerM;
+    const double High=Compress?S.HighSpeedBumpFraction:S.HighSpeedReboundFraction;
+    return FMath::Abs(Vcomp)<=S.DamperKneeMps ? Low : High*Low;
+}
+
+inline double BumpStopForceSpec(const FSuspensionSpec& S,double Travel)
+{
+    const double Over=Travel-S.BumpStopStartM;
+    return Over>0. ? S.BumpStopRateNPerM2*Over*Over : 0.;
+}
+
+inline FCornerLoad CornerLoadSpec(const FSuspensionSpec& S,double StaticLoad,double Travel,double Vcomp,bool bFront)
+{
+    FCornerLoad C;
+    const double K=bFront ? S.FrontWheelRateNPerM : S.RearWheelRateNPerM;
+    C.Spring=StaticLoad+K*Travel;
+    C.Damper=DamperForceSpec(S,Vcomp);
+    C.BumpStop=BumpStopForceSpec(S,Travel);
+    C.Load=FMath::Clamp(C.Spring+C.Damper+C.BumpStop,0.,S.MaxLoadN);
+    return C;
+}
+
+inline void AntiRollSpec(const FSuspensionSpec& S,const double Travel[4],double Load[4],double Arb[4])
+{
+    const double FrontHeave=.5*(Travel[0]+Travel[1]);
+    const double HeaveOver=FrontHeave-S.FrontHeavePackerStartM;
+    if (HeaveOver>0.)
+    {
+        const double PackerN=S.FrontHeavePackerRateNPerM2*HeaveOver*HeaveOver;
+        if (Load[0]>0.) Load[0]+=PackerN;
+        if (Load[1]>0.) Load[1]+=PackerN;
+    }
+    const double RearHeave=.5*(Travel[2]+Travel[3]);
+    const double RearOver=RearHeave-S.RearHeavePackerStartM;
+    if (RearOver>0.)
+    {
+        const double RearPackerN=S.RearHeavePackerRateNPerM2*RearOver*RearOver;
+        if (Load[2]>0.) Load[2]+=RearPackerN;
+        if (Load[3]>0.) Load[3]+=RearPackerN;
+    }
+    for (int32 Axle=0; Axle<2; ++Axle)
+    {
+        const int32 L=Axle*2, R=L+1;
+        const double K=(Axle==0?S.AntiRollFrontNPerM:S.AntiRollRearNPerM);
+        const double Transfer=FMath::Clamp(K*(Travel[L]-Travel[R]),-Load[L],Load[R]);
+        Load[L]+=Transfer;
+        Load[R]-=Transfer;
+        Arb[L]+=Transfer;
+        Arb[R]-=Transfer;
+    }
+    for (int32 I=0; I<4; ++I) Load[I]=FMath::Clamp(Load[I],0.,S.MaxLoadN);
 }
 
 inline double SlipAngle(double LateralSpeed,double ForwardSpeed)

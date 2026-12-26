@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "../TourVehicleTypes.h"
 #include "TourTire.h"
 #include "TourTireMF62.h"
 #include "TourBrakes.h"
@@ -106,20 +107,112 @@ namespace TourUltra
     inline constexpr double Gt3DefaultEscLevel = 0.0;             // dimensionless, authentic FIA GT3 default ESC level
     inline constexpr double Gt3DefaultVectorLevel = 0.0;          // dimensionless, RWD GT3 has no EV torque vectoring
 
+    // Inline POD engine full-load torque curve (zero heap allocation inside 960 Hz Chaos callback).
+    struct FRpmTorquePoint
+    {
+        double Rpm = 0.;
+        double TorqueNm = 0.;
+    };
+
+    struct FEngineTorqueCurve
+    {
+        static constexpr int32 MaxPoints = 16;
+        FRpmTorquePoint Points[MaxPoints] = {};
+        int32 Count = 0;
+
+        double Evaluate(double Rpm) const
+        {
+            if (Count <= 0) return 0.;
+            if (Rpm <= Points[0].Rpm) return Points[0].TorqueNm;
+            if (Rpm >= Points[Count - 1].Rpm) return Points[Count - 1].TorqueNm;
+            for (int32 K = 0; K < Count - 1; ++K)
+            {
+                if (Rpm <= Points[K + 1].Rpm)
+                {
+                    const double Alpha = (Rpm - Points[K].Rpm) / FMath::Max(1., Points[K + 1].Rpm - Points[K].Rpm);
+                    return FMath::Lerp(Points[K].TorqueNm, Points[K + 1].TorqueNm, Alpha);
+                }
+            }
+            return Points[Count - 1].TorqueNm;
+        }
+
+        static FEngineTorqueCurve HuracanGt3V10()
+        {
+            FEngineTorqueCurve C;
+            static constexpr FRpmTorquePoint V10[13] = {
+                {1000., 330.}, {2000., 385.}, {3000., 445.}, {4000., 502.},
+                {5000., 542.}, {5750., 554.}, {6500., 544.}, {7000., 539.},
+                {7500., 536.}, {7800., 520.}, {8000., 504.}, {8250., 480.},
+                {8700., 418.}
+            };
+            C.Count = 13;
+            for (int32 I = 0; I < C.Count; ++I) C.Points[I] = V10[I];
+            return C;
+        }
+
+        static FEngineTorqueCurve ForVehicle(ETourVehicleId Id)
+        {
+            switch (Id)
+            {
+            case ETourVehicleId::Porsche992Gt3R:
+                // Wave 1 physics-2 override slot: replace with 4.2L NA Flat-6 torque curve (9,250 RPM redline).
+                return HuracanGt3V10();
+            case ETourVehicleId::HuracanGt3:
+            default:
+                return HuracanGt3V10();
+            }
+        }
+    };
+
+    // Per-vehicle sequential gearbox & ECU shift calibration (Wave 1 physics-2 override slot).
+    struct FShiftTuning
+    {
+        double ShiftCutDurationS = .036;
+        double ShiftEngageDurationS = .062;
+        double ShiftBlipDurationS = .080;
+        double AutoUpMinRpm = 5600.;
+        double AutoDownBaseRpm = 4300.;
+        double AutoDownLugRpm = 3500.;
+        double AutoDownBrakeRpm = 5250.;
+        double LaunchPreloadRpm = 4800.;
+        double LsdLockCapNm = 650.;
+
+        static FShiftTuning HuracanGt3() { return FShiftTuning{}; }
+
+        static FShiftTuning ForVehicle(ETourVehicleId Id)
+        {
+            switch (Id)
+            {
+            case ETourVehicleId::Porsche992Gt3R:
+                // Wave 1 physics-2 override slot: calibrate shift windows & RPM thresholds for 9,250 RPM Flat-6.
+                return HuracanGt3();
+            case ETourVehicleId::HuracanGt3:
+            default:
+                return HuracanGt3();
+            }
+        }
+    };
+
     // Per-vehicle chassis, engine, gearbox and aero parameters. Defaults are
     // the calibrated SU7 Ultra production values, so existing SU7 callers stay
     // bit-identical; ApplyProfile() switches the state to a GT3 profile.
     struct FVehicleProfile
     {
         EVehicleKind Kind = EVehicleKind::UltraEV;
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+        ETourVehicleClass VehicleClass = ETourVehicleClass::EvTrack;
+        ETourDrivetrainLayout DrivetrainLayout = ETourDrivetrainLayout::AwdEv;
         double MassKg = FSpec::Mass;
         double WheelRadiusM = FSpec::Radius;
+        double RearWheelRadiusM = 0.; // <= 0 uses WheelRadiusM (supports staggered F/R tire radii)
         double WheelbaseM = 3.0;
         double CgFromFrontAxleM = 1.55;
+        double CgHeightM = 0.42; // m, static chassis CG height above road
         double TrackM = 1.70;
         double FrontAxleM = 1.55, RearAxleM = 1.45; // CG-relative axle offsets
         double HalfTrackM = 0.85;
         double StaticFrontShare = 0.48333333333333334; // RearAxle / Wheelbase
+        int32 NumForwardGears = 6;
         // GT3 engine / sequential gearbox (ignored by the UltraEV path).
         // Estimated Silverstone restricted V10 tune. Intake flow limits high-rpm
         // torque, giving peak power at 7800 rpm. See Step10 for provenance.
@@ -142,8 +235,17 @@ namespace TourUltra
         double LsdPreloadNm = 90.;
         double LsdPowerLock = 0.45;
         double LsdCoastLock = 0.60;
+        FEngineTorqueCurve EngineTorqueCurve;
+        FShiftTuning ShiftTuning;
 
-        bool bGT3() const { return Kind == EVehicleKind::GT3RWD; }
+        // Orthogonal class & capability predicates (preferred over hardcoded identity checks).
+        bool IsGt3Class() const { return VehicleClass == ETourVehicleClass::Gt3 || Kind == EVehicleKind::GT3RWD; }
+        bool bGT3() const { return IsGt3Class(); }
+        bool HasSequentialGearbox() const { return IsGt3Class(); }
+        bool HasTorqueVectoring() const { return DrivetrainLayout == ETourDrivetrainLayout::AwdEv && !IsGt3Class(); }
+        bool HasRegenBraking() const { return DrivetrainLayout == ETourDrivetrainLayout::AwdEv && !IsGt3Class(); }
+        bool IsRwd() const { return IsGt3Class() || DrivetrainLayout != ETourDrivetrainLayout::AwdEv; }
+        double WheelRadiusForCorner(int32 Wheel) const { return (Wheel >= 2 && RearWheelRadiusM > 0.01) ? RearWheelRadiusM : WheelRadiusM; }
         double AxleX(int32 Wheel) const { return Wheel < 2 ? FrontAxleM : -RearAxleM; }
         double AxleY(int32 Wheel) const { return (Wheel % 2) ? HalfTrackM : -HalfTrackM; }
     };
@@ -627,8 +729,8 @@ namespace TourUltra
                 for (auto& T : Tire) TourTire::InitState(T,Params,Gt3WarmGridTempC);
                 // Step 13: Enable Pacejka MF6.2 + over-peak pneumatic trail reversal + 3-zone thermal for GT3.
                 bUseTireMF62=true;
-                TireMF62Front=TourTireMF62::FMF62Params::PirelliDheGT3Front();
-                TireMF62Rear=TourTireMF62::FMF62Params::PirelliDheGT3Rear();
+                TireMF62Front=TourTireMF62::FMF62Params::ForGt3Axle(Profile.VehicleId, true);
+                TireMF62Rear=TourTireMF62::FMF62Params::ForGt3Axle(Profile.VehicleId, false);
                 Thermal3ZoneParams=TourTireMF62::FThermal3ZoneParams{};
                 for (int32 I=0; I<4; ++I)
                 {

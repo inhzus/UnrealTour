@@ -43,26 +43,27 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
     using namespace TourRace;
     using namespace TourMenu;
 
-    // 1. Verify TourVehicleRegistry::FrontNoseAheadCm matches the real 3D static mesh shells.
+    // 1. Verify TourVehicleRegistry::FrontNoseAheadCm matches the real 3D static mesh shells for EVERY registered vehicle.
     const TourVehicleRegistry::FVehicleEntry* Gt3Entry = TourVehicleRegistry::Find(TEXT("GT3"));
+    const TourVehicleRegistry::FVehicleEntry* PorscheEntry = TourVehicleRegistry::Find(TEXT("Porsche992GT3R"));
     const TourVehicleRegistry::FVehicleEntry* Su7Entry = TourVehicleRegistry::Find(TEXT("SU7"));
     TestNotNull(TEXT("GT3 registry entry exists"), Gt3Entry);
+    TestNotNull(TEXT("Porsche992GT3R registry entry exists"), PorscheEntry);
     TestNotNull(TEXT("SU7 registry entry exists"), Su7Entry);
-    if (!Gt3Entry || !Su7Entry) return false;
+    if (!Gt3Entry || !PorscheEntry || !Su7Entry) return false;
 
-    if (const UStaticMesh* Gt3Shell = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/GT3/SM_GT3_Shell.SM_GT3_Shell")))
+    for (const TourVehicleRegistry::FVehicleEntry& Reg : TourVehicleRegistry::All())
     {
-        const double MeshNoseX = Gt3Shell->GetBoundingBox().Max.X;
-        const double RegNoseX = Gt3Entry->ResolvedFrontNoseAheadCm();
-        TestTrue(FString::Printf(TEXT("GT3 FrontNoseAheadCm (%.1f cm) matches SM_GT3_Shell Max.X (%.1f cm) within 3.5 cm"),
-            RegNoseX, MeshNoseX), FMath::Abs(RegNoseX - MeshNoseX) <= 3.5);
-    }
-    if (const UStaticMesh* Su7Shell = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_Shell.SM_Sable_Shell")))
-    {
-        const double MeshNoseX = Su7Shell->GetBoundingBox().Max.X;
-        const double RegNoseX = Su7Entry->ResolvedFrontNoseAheadCm();
-        TestTrue(FString::Printf(TEXT("SU7 FrontNoseAheadCm (%.1f cm) matches SM_Sable_Shell Max.X (%.1f cm) within 3.5 cm"),
-            RegNoseX, MeshNoseX), FMath::Abs(RegNoseX - MeshNoseX) <= 3.5);
+        const FString ShellPath = Reg.bUsesSplitStaticPackage
+            ? Reg.AssetPath(TEXT("SM"), TEXT("Shell"))
+            : FString(TEXT("/Game/Vehicle/SM_Sable_Shell.SM_Sable_Shell"));
+        if (const UStaticMesh* Shell = LoadObject<UStaticMesh>(nullptr, *ShellPath))
+        {
+            const double MeshNoseX = Shell->GetBoundingBox().Max.X;
+            const double RegNoseX = Reg.ResolvedFrontNoseAheadCm();
+            TestTrue(FString::Printf(TEXT("%s FrontNoseAheadCm (%.2f cm) matches shell Max.X (%.2f cm) within 3.5 cm"),
+                Reg.Id, RegNoseX, MeshNoseX), FMath::Abs(RegNoseX - MeshNoseX) <= 3.5);
+        }
     }
 
     // 2. Verify FBatch::TransformedBox emits strictly upward-facing (+Z) top faces.
@@ -92,7 +93,7 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
         {ETourCircuitId::SpaFrancorchamps, TEXT("spa-francorchamps-gp"),  TEXT("Spa-Francorchamps"), 330.0,  3400.0, 3800.0},
     };
 
-    const TCHAR* Vehicles[] = {TEXT("GT3"), TEXT("SU7")};
+    const TCHAR* Vehicles[] = {TEXT("GT3"), TEXT("Porsche992GT3R"), TEXT("SU7")};
     const ERaceMode Modes[] = {ERaceMode::Race, ERaceMode::Spectate};
 
     for (const FCircuitCase& C : Circuits)
@@ -108,11 +109,8 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
 
         for (const TCHAR* VehId : Vehicles)
         {
-            const TourVehicleRegistry::FVehicleEntry* RegVeh = TourVehicleRegistry::Find(VehId);
-            const double NoseCm = RegVeh->ResolvedFrontNoseAheadCm();
-            const double FrontAxleCm = RegVeh->FrontAxleM * 100.0;
-            const double WheelRadiusCm = RegVeh->WheelRadiusM * 100.0;
-            const double HalfWidthCm = RegVeh->WidthM * 50.0;
+            const TourVehicleRegistry::FVehicleEntry* SelectedReg = TourVehicleRegistry::Find(VehId);
+            if (!TestNotNull(FString::Printf(TEXT("Registry entry for %s"), VehId), SelectedReg)) continue;
 
             for (ERaceMode Mode : Modes)
             {
@@ -130,8 +128,19 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
 
                 TArray<FVector> SpawnLocations;
                 TSet<int32> SeenSlots;
+                TSet<FString> SeenVehicleIds;
                 for (const FGridSlotSpec& Slot : Grid)
                 {
+                    const TourVehicleRegistry::FVehicleEntry* SlotReg = TourVehicleRegistry::Find(Slot.Identity.VehicleId);
+                    if (!TestNotNull(FString::Printf(TEXT("%s %s slot vehicle '%s' exists in registry"),
+                        C.Label, VehId, *Slot.Identity.VehicleId), SlotReg))
+                        continue;
+                    SeenVehicleIds.Add(SlotReg->Id);
+                    const double NoseCm = SlotReg->ResolvedFrontNoseAheadCm();
+                    const double FrontAxleCm = SlotReg->FrontAxleM * 100.0;
+                    const double WheelRadiusCm = SlotReg->WheelRadiusM * 100.0;
+                    const double HalfWidthCm = SlotReg->WidthM * 50.0;
+
                     const int32 SlotIdx = Slot.Identity.GridSlot;
                     TestFalse(FString::Printf(TEXT("%s %s slot P%d is unique"), C.Label, VehId, SlotIdx + 1),
                         SeenSlots.Contains(SlotIdx));
@@ -195,6 +204,12 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
                             C.Label, VehId, SlotIdx + 1, DistM), DistM >= 4.5);
                     }
                     SpawnLocations.Add(SpawnPos);
+                }
+                if (SelectedReg->IsGt3Class())
+                {
+                    TestTrue(FString::Printf(TEXT("%s %s %s 8-car GT3 grid mixes Huracan GT3 & Porsche 911 GT3 R"),
+                        C.Label, VehId, *RaceModeId(Mode)),
+                        SeenVehicleIds.Contains(TEXT("GT3")) && SeenVehicleIds.Contains(TEXT("Porsche992GT3R")));
                 }
             }
         }

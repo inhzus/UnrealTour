@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TourAudioTypes.h"
 #include "TourAudioBank.h"
 
 // Shared inline audio DSP primitives inside namespace TourAudio for UE unity-build hygiene.
@@ -8,6 +9,80 @@ namespace TourAudio
 {
 inline constexpr float Gt3OnRpms[TourSound::FSampleBank::Gt3OnCount] = {1450.f, 2800.f, 4400.f, 6200.f, 7800.f};
 inline constexpr float Gt3OffRpms[TourSound::FSampleBank::Gt3OffCount] = {2600.f, 4800.f, 7200.f};
+
+// Data-driven per-vehicle ICE acoustic profile (zero heap allocation, lock-free audio-thread read).
+// Wave 1 audio override slot: drop Porsche 911 GT3 R (992) 4.2L Flat-6 WAVs & voicing into GT3_Flat6.
+struct FEngineAudioProfile
+{
+    static constexpr int32 MaxOnBands  = 6;
+    static constexpr int32 MaxOffBands = 4;
+
+    int32 OnCount = TourSound::FSampleBank::Gt3OnCount;
+    TourSound::ESampleId OnSamples[MaxOnBands] = {
+        TourSound::ESampleId::Gt3On1450,
+        TourSound::ESampleId::Gt3On2800,
+        TourSound::ESampleId::Gt3On4400,
+        TourSound::ESampleId::Gt3On6200,
+        TourSound::ESampleId::Gt3On7800,
+        TourSound::ESampleId::Gt3On7800
+    };
+    float OnRpms[MaxOnBands] = {1450.f, 2800.f, 4400.f, 6200.f, 7800.f, 7800.f};
+
+    int32 OffCount = TourSound::FSampleBank::Gt3OffCount;
+    TourSound::ESampleId OffSamples[MaxOffBands] = {
+        TourSound::ESampleId::Gt3Off2600,
+        TourSound::ESampleId::Gt3Off4800,
+        TourSound::ESampleId::Gt3Off7200,
+        TourSound::ESampleId::Gt3Off7200
+    };
+    float OffRpms[MaxOffBands] = {2600.f, 4800.f, 7200.f, 7200.f};
+
+    TourSound::ESampleId GearboxSample = TourSound::ESampleId::Gt3Gearbox;
+    TourSound::ESampleGroup UpshiftBarkGroup = TourSound::ESampleGroup::Gt3UpshiftBark;
+    TourSound::ESampleGroup DownshiftBlipGroup = TourSound::ESampleGroup::Gt3DownshiftBlip;
+    TourSound::ESampleGroup ExhaustPopGroup = TourSound::ESampleGroup::Gt3ExhaustPop;
+
+    float MinRpm = 900.f;
+    float MaxRpm = 9200.f;
+    float RevBaseRpm = 1200.f;
+    float RevSpanRpm = 7400.f;
+    float IdleFloorBase = 0.22f;
+    float IdleFloorRise = 0.14f;
+    float RpmBuildBase = 0.26f;
+    float RpmBuildScale = 1.04f;
+    float RpmBuildExp = 0.85f;
+    float LoadBoostBase = 0.64f;
+    float LoadBoostScale = 0.64f;
+    float MasterEngineGain = 0.71f;
+    float SatDriveBase = 0.32f;
+    float SatDriveRev = 0.68f;
+    float SatAsym = 0.14f;
+    float IntakePresence = 0.36f;
+    float LimiterBaseHz = 16.f;
+    float LimiterRevHz = 7.f;
+    float ExhaustPopProbScale = 1.0f;
+};
+
+inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfile Profile)
+{
+    static const FEngineAudioProfile HuracanV10{};
+    static const FEngineAudioProfile Porsche992Flat6 = []()
+    {
+        // Wave 1 audio override slot: replace with 4.2L NA Flat-6 (9,250 RPM) WAV sample IDs & voicing.
+        FEngineAudioProfile P = HuracanV10;
+        P.MaxRpm = 9600.f;
+        P.RevSpanRpm = 8050.f;
+        return P;
+    }();
+    switch (Profile)
+    {
+    case TourSound::EVehicleProfile::GT3_Flat6:
+        return Porsche992Flat6;
+    case TourSound::EVehicleProfile::GT3_V10:
+    default:
+        return HuracanV10;
+    }
+}
 
 FORCEINLINE float Unit(float X)
 {

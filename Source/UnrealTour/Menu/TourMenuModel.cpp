@@ -61,22 +61,29 @@ namespace TourMenu
             for (const TourVehicleRegistry::FVehicleEntry& Reg : TourVehicleRegistry::All())
             {
                 FVehicleEntry Entry;
+                Entry.Id = Reg.MenuId;
                 Entry.RegistryId = Reg.Id;
+                Entry.Brand = Reg.Brand;
+                Entry.BannerTag = Reg.BannerTag;
+                Entry.HeroTitle = Reg.HeroTitle;
                 Entry.Name = Reg.DisplayName;
+                Entry.Category = Reg.Category;
+                Entry.Drivetrain = Reg.DrivetrainLabel;
+                Entry.PhysicsModel = Reg.PhysicsLabel;
                 Entry.Finish = Reg.Finish;
                 Entry.CreditLine = Reg.CreditLine;
+                Entry.VehicleClass = Reg.VehicleClass;
+                Entry.bCombustion = Reg.IsGt3Class();
                 Entry.LengthM = Reg.LengthM;
                 Entry.WidthM = Reg.WidthM;
                 Entry.HeightM = Reg.HeightM;
                 Entry.WheelbaseM = Reg.WheelbaseM;
                 Entry.MassKg = Reg.MassKg;
-                if (Reg.Model == TourVehicleRegistry::EKind::SU7Ultra)
+                Entry.ZeroTo100S = Reg.DisplayZeroTo100S;
+                Entry.TopSpeedKph = Reg.DisplayTopSpeedKph;
+
+                if (!Reg.IsGt3Class())
                 {
-                    Entry.Id = TEXT("su7-ultra");
-                    Entry.Category = TEXT("Electric hyper-saloon");
-                    Entry.Drivetrain = TEXT("Tri-motor AWD");
-                    Entry.PhysicsModel = TEXT("TourUltra envelope  /  active physics");
-                    Entry.bCombustion = false;
                     Entry.MotorCount = 3;
                     Entry.RatedPowerKw = FSpec::RatedW * 0.001;
                     Entry.PeakPowerKw = FSpec::PeakW * 0.001;
@@ -84,23 +91,9 @@ namespace TourMenu
                     Entry.TorqueNm = FrontMotor.StallNm + 2. * RearMotor.StallNm;
                     Entry.BatteryKwh = FSpec::UsableJ / 3600000.;
                     Entry.InitialSoc = 0.96;
-                    Entry.ZeroTo100S = 2.39;
-                    Entry.TopSpeedKph = 362.;
-                    Entry.Paints = {
-                        {TEXT("lightning-yellow"), TEXT("Lightning Yellow"), FLinearColor(1.f, 0.44f, 0.003f), 0.36f, 0.16f},
-                        {TEXT("space-silver"), TEXT("Space Silver"), FLinearColor(0.44f, 0.47f, 0.52f), 0.86f, 0.20f},
-                        {TEXT("pearl-white"), TEXT("Pearl White"), FLinearColor(0.86f, 0.86f, 0.83f), 0.22f, 0.17f},
-                        {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.016f, 0.018f, 0.024f), 0.62f, 0.12f},
-                        {TEXT("ferrari-red"), TEXT("Ferrari Red"), FLinearColor(0.58f, 0.010f, 0.007f), 0.16f, 0.14f, 1.0f, 0.014f},
-                    };
                 }
                 else
                 {
-                    Entry.Id = TEXT("huracan-gt3");
-                    Entry.Category = Reg.Category;
-                    Entry.Drivetrain = TEXT("5.2L V10 RWD (6-spd)");
-                    Entry.PhysicsModel = TEXT("GT3RWD active profile  /  no regen");
-                    Entry.bCombustion = true;
                     Entry.MotorCount = 0;
                     Entry.PeakPowerKw = Reg.PeakPowerW * 0.001;
                     Entry.RatedPowerKw = Entry.PeakPowerKw;
@@ -108,17 +101,15 @@ namespace TourMenu
                     Entry.TorqueNm = Reg.PeakTorqueNm;
                     Entry.BatteryKwh = 0.;
                     Entry.InitialSoc = 0.;
-                    Entry.ZeroTo100S = 3.20;
-                    Entry.TopSpeedKph = 290.;
-                    Entry.Paints = {
-                        {TEXT("iron-dames-83"), TEXT("Iron Dames #83"), FLinearColor(0.86f, 0.14f, 0.42f), 0.30f, 0.18f},
-                        {TEXT("alba"), TEXT("Alba Pearl"), FLinearColor(.78f,.76f,.69f), .28f,.26f,.72f,.14f},
-                        {TEXT("abissale"), TEXT("Blu Abissale"), FLinearColor(.016f,.108f,.47f), .53f,.24f,.85f,.12f},
-                        {TEXT("corsa"), TEXT("Arancio Corsa"), FLinearColor(.96f,.125f,.006f), .24f,.25f,.76f,.14f},
-                        {TEXT("smeraldo"), TEXT("Verde Smeraldo"), FLinearColor(.008f,.32f,.132f), .48f,.22f,.86f,.13f},
-                        {TEXT("titanio"), TEXT("Titanio Satin"), FLinearColor(.385f,.365f,.34f), .73f,.42f,.32f,.33f},
-                        {TEXT("volt"), TEXT("Giallo Volt"), FLinearColor(.58f,.82f,.012f), .14f,.27f,.68f,.16f},
-                    };
+                }
+
+                Entry.Paints.Reserve(Reg.Paints.Num());
+                for (const TourVehicleRegistry::FVehiclePaintDescriptor& Paint : Reg.Paints)
+                {
+                    Entry.Paints.Add({
+                        Paint.Id, Paint.Name, Paint.Color,
+                        Paint.Metallic, Paint.Roughness, Paint.Coat, Paint.CoatRoughness
+                    });
                 }
                 Out.Add(MoveTemp(Entry));
             }

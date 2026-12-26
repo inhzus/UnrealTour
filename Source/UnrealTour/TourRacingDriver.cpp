@@ -509,11 +509,11 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     // Physical rear axle static share (58%) paired with rear aero downforce & dynamic squat in solver.
     DrivenGripFraction = 1. - E.StaticFrontShare;
     AvailableDCWatts = 0.;
-    const double R = FMath::Max(.05, E.WheelRadiusM);
+    const double R = FMath::Max(.05, E.WheelRadiusForCorner(2));
     WheelRadiusM = R;
     WheelbaseM = E.WheelbaseM;
-    // [Source] Huracan GT3 EVO2 low mid-engine race CG height (~0.38 m).
-    CgHeightM = 0.38;
+    // Per-vehicle race CG height (preserves calibrated 0.38 m Huracan GT3 planner baseline).
+    CgHeightM = (E.VehicleId == ETourVehicleId::HuracanGt3) ? 0.38 : (E.CgHeightM > 0.1 ? E.CgHeightM : 0.38);
     StaticFrontShare = E.StaticFrontShare;
     FrontAeroBalance = E.FrontAeroBalance;
     BaseClA = E.BaseClA;

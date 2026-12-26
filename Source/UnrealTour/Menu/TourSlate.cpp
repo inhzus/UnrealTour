@@ -467,8 +467,13 @@ void ATourDisplay::DrawHUD()
     }
     else if (Garage)
     {
-        for (int I=0;I<Vehicles().Num();++I)
-            Hit(FName(*FString::Printf(TEXT("VehicleCard%d"),I)),70+269*I,739,261,74);
+        const int32 NumVeh=Vehicles().Num();
+        for (int32 I=0;I<NumVeh;++I)
+        {
+            const TourUI::FGarageCardRect Card=TourUI::ComputeGarageCardLayout(NumVeh,Car->Menu.Vehicle,I);
+            if (!Card.bVisible) continue;
+            Hit(FName(*FString::Printf(TEXT("VehicleCard%d"),I)),Card.X,Card.Y,Card.W,Card.H);
+        }
         Hit("Details",526,840,198,42);
     }
     else

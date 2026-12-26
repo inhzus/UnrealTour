@@ -6,7 +6,7 @@ param(
     [ValidateRange(100,173)][int]$CapKph = 173,
     [string]$Output,
     [ValidatePattern('^\d+(,\d+)*$')][string]$Shots,
-    [ValidateSet('SU7','GT3')][string]$Car = 'SU7',
+    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Car = 'SU7',
     [switch]$Headless,
     [switch]$ExistingBuild
 )

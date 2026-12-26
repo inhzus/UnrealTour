@@ -26,7 +26,7 @@ inline FVisualWheelPose ComputeVisualWheelPose(const FTourWheelLayout& Layout,in
     const FVector AxleLocalCm=Layout.Axle(WheelIndex);
     const FVector MountWorldCm=ChassisTransform.TransformPosition(AxleLocalCm);
     const FVector ChassisUp=ChassisTransform.GetUnitAxis(EAxis::Z);
-    const double UpZ=FMath::Clamp(ChassisUp.Z,TourVehicle::Gt3Susp::VisualSlopeUpZMin,1.);
+    const double UpZ=FMath::Clamp(ChassisUp.Z,TourVehicle::VisualSlopeUpZMin,1.);
     // Perpendicular distance from the chassis mount to the unsprung tire contact
     // plane along chassis-local Up: equals (MountZ - UnsprungZ) on flat ground and
     // (MountZ - UnsprungZ)*cos(grade) on 3D slopes so the tire kisses the road with
@@ -39,7 +39,7 @@ inline FVisualWheelPose ComputeVisualWheelPose(const FTourWheelLayout& Layout,in
     Out.RawTravelM=RawTravelCm*.01;
     Out.ClampedTravelM=ClampedTravelCm*.01;
     Out.bBumpClamped=RawTravelCm>MaxTravelCm+1.e-6;
-    Out.ChassisLocalHubCm=AxleLocalCm+FVector(0.,0.,Layout.Radius-50.+ClampedTravelCm);
+    Out.ChassisLocalHubCm=AxleLocalCm+FVector(0.,0.,Layout.RadiusFor(WheelIndex)-50.+ClampedTravelCm);
     return Out;
 }
 

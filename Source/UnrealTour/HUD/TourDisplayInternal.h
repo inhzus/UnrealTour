@@ -88,6 +88,49 @@ inline const TCHAR* PersonalityTag(TourDrive::EAIPersonality P)
         :P==TourDrive::EAIPersonality::PrecisionPace?TEXT("PRECISION"):TEXT("BALANCED");
 }
 
+// Responsive Garage vehicle-card selector layout shared 1:1 between TourSlateMenu.cpp
+// visuals and TourSlate.cpp mouse hitboxes (container GlassBox(60, 729, 551, 94),
+// right edge 611 px; Paint card begins at X = 625 px).
+struct FGarageCardRect
+{
+    float X = 70.f;
+    float Y = 739.f;
+    float W = 261.f;
+    float H = 74.f;
+    bool bVisible = false;
+};
+
+inline FGarageCardRect ComputeGarageCardLayout(int32 NumVehicles, int32 SelectedVehicle, int32 Index)
+{
+    FGarageCardRect Out;
+    if (NumVehicles <= 0 || Index < 0 || Index >= NumVehicles)
+    {
+        return Out;
+    }
+    constexpr float InnerX = 70.f;
+    constexpr float InnerW = 531.f; // 60 + 10 .. 611 - 10 (14 px clear before Paint box at 625)
+    constexpr float Gap = 8.f;
+    constexpr int32 MaxVisible = 3;
+
+    const int32 VisibleCount = FMath::Min(NumVehicles, MaxVisible);
+    const int32 WindowStart = (NumVehicles <= MaxVisible)
+        ? 0
+        : FMath::Clamp(SelectedVehicle - 1, 0, NumVehicles - MaxVisible);
+    const int32 Slot = Index - WindowStart;
+    if (Slot < 0 || Slot >= VisibleCount)
+    {
+        return Out;
+    }
+
+    const float CardW = FMath::FloorToFloat((InnerW - Gap * float(VisibleCount - 1)) / float(VisibleCount));
+    Out.X = InnerX + float(Slot) * (CardW + Gap);
+    Out.Y = 739.f;
+    Out.W = CardW;
+    Out.H = 74.f;
+    Out.bVisible = true;
+    return Out;
+}
+
 // =========================================================================
 // Item 170: Upgraded P1+P2+P4 Electronics & Assists HUD Derivation Contract
 // Pure read-only view & 1920x1080 design-space layout inside the unified

@@ -47,15 +47,15 @@ void FPanel::Menu(const ATourDriver& Car) const
     const auto Focus=EFocus(M.Focus);
     HeaderBar(int(Car.MenuPage),true);
     const bool Track=Car.MenuPage==EPage::Track;
-    const bool GT=Vehicle.bCombustion;
     const double TrackSec1Frac=TourTrackRegistry::ById(TrackEntry.CircuitId).SectorFractions[0];
     const FString TrackBanner=FString::Printf(TEXT("%s     /     %s"),*TrackEntry.CountryTag,*TrackEntry.LayoutTag);
+    const FString VehicleBanner=FString::Printf(TEXT("%s     /     %s"),*Vehicle.Brand,*Vehicle.BannerTag);
     const C MutedText=RGB(0x64748b);
     GlassBox(60,119,493,Home?177:Track?176:126,RGB(0x07101a,.68f),17);
-    Text(84,147,Track?TrackBanner:GT?FString(TEXT("LAMBORGHINI     /     GT3")):FString(TEXT("XIAOMI     /     ELECTRIC")),13,Lime,365);
+    Text(84,147,Track?TrackBanner:VehicleBanner,13,Lime,365);
     if (Track && Tracks().Num()>1)
         Text(506,147,FString::Printf(TEXT("%02d / %02d"),WrapIndex(M.Track,Tracks().Num())+1,Tracks().Num()),11,Mist,64,true);
-    Text(84,194,Track?TrackEntry.Name:GT?FString(TEXT("Huracán GT3")):FString(TEXT("SU7 Ultra")),40,Paper,368,false,"BoldItalic");
+    Text(84,194,Track?TrackEntry.Name:Vehicle.HeroTitle,40,Paper,368,false,"BoldItalic");
     if (Track)
     {
         if (Tracks().Num()>1) { Arrow(482,190,-1); Arrow(519,190,1); }
@@ -76,14 +76,19 @@ void FPanel::Menu(const ATourDriver& Car) const
         if (Garage)
         {
             GlassBox(60,729,551,94,Glass,16);
-            for (int I=0;I<Vehicles().Num();++I)
+            const int32 NumVeh=Vehicles().Num();
+            for (int32 I=0;I<NumVeh;++I)
             {
-                const float X=70+I*269;
+                const FGarageCardRect Card=ComputeGarageCardLayout(NumVeh,M.Vehicle,I);
+                if (!Card.bVisible) continue;
                 const bool On=I==M.Vehicle;
-                const bool CardGT=Vehicles()[I].bCombustion;
-                if (On) Box(X,739,261,74,Paper,10);
-                Text(X+18,757,CardGT?TEXT("LAMBORGHINI"):TEXT("XIAOMI"),10,On?RGB(0x475569):Lime,220);
-                Text(X+18,787,CardGT?FString(TEXT("Huracán GT3")):FString(TEXT("SU7 Ultra")),19,On?Ink:Paper,228,false,"BoldItalic");
+                const auto& CardVeh=Vehicles()[I];
+                const float PadX=Card.W<200.f?12.f:18.f;
+                const float TextW=FMath::Max(60.f,Card.W-2.f*PadX);
+                const int32 TitlePt=Card.W<200.f?15:19;
+                if (On) Box(Card.X,Card.Y,Card.W,Card.H,Paper,10);
+                Text(Card.X+PadX,757,CardVeh.Brand,10,On?RGB(0x475569):Lime,TextW);
+                Text(Card.X+PadX,787,CardVeh.HeroTitle,TitlePt,On?Ink:Paper,TextW,false,"BoldItalic");
             }
             GlassBox(625,729,571,94,Glass,44);
             Text(655,758,FString::Printf(TEXT("PAINT   %02d / %02d"),M.Paint+1,N),11,Lime,148);

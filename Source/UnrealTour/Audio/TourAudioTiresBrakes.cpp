@@ -174,7 +174,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     const float TurfSpeed = FMath::SmoothStep(3.f, 22.f, SpeedKph);
     const float LooseSpeed = FMath::SmoothStep(4.f, 26.f, SpeedKph);
     const float RateScale = 48000.f / Rate;
-    const bool bGT3 = (State.Profile == EVehicleProfile::GT3_V10);
+    const bool bGT3 = IsGt3IceProfile(State.Profile);
 
     // Compound signature: 0=GT3 Racing Slick (sharp bite), 1=SU7 Road Sport (broader), 2=Wet Inter.
     const uint8 Compound = (W.CompoundKind <= 2u) ? W.CompoundKind : (bGT3 ? 0u : 1u);
@@ -968,7 +968,7 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
     const float V = FMath::Clamp(State.SpeedKph / 350.f, 0.f, 1.2f);
     if (V < 0.005f) return;
 
-    const bool bGT3 = (State.Profile == EVehicleProfile::GT3_V10);
+    const bool bGT3 = IsGt3IceProfile(State.Profile);
     const float RateScale = 48000.f / Rate;
     const double WindStep = double(FMath::Clamp(0.72f + 0.65f * V, 0.70f, 1.50f)) * double(RateScale);
     const float BaseGain = 0.58f * V * (0.55f + 0.85f * V) * (1.f + 0.22f * State.Hood);

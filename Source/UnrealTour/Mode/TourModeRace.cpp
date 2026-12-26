@@ -79,7 +79,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
         }
     }
     const bool bLegacy = FParse::Param(FCommandLine::Get(), TEXT("TourLegacy"));
-    bUltra = Body && (bGT3 || ((&Body->Layout() == &SU7Layout) && !bLegacy));
+    bUltra = Body && (bGT3 || (!Body->IsKestrel() && !bLegacy));
     Instruments.ResetRun();
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
     if (IsValid(Circuit))
@@ -88,7 +88,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
         Instruments.ConfigureSectorFractions(ActiveDesc.SectorFractions[0], ActiveDesc.SectorFractions[1]);
     }
     LastSoundFrame = {};
-    LastSoundFrame.Profile = bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
+    LastSoundFrame.Profile = TourSound::ToAudioVehicleProfile(CarSpec.AudioProfile);
     LastSoundFrame.RedlineRpm = Instruments.DisplayRedline;
     LastSoundFrame.Rpm = Instruments.Rpm;
     ConfigureChassisCollider(CarSpec);
@@ -422,9 +422,10 @@ void ATourDriver::TickParticipantCar(float Dt)
     const TourDrive::FProjection Road = Route.Project(FVector2D(Position));
     bWrongWay = (FVector2D(Velocity) | Road.Tangent) < -3.;
     Speed = Velocity.Size2D() * 3.6;
-    const double MaxLockDeg = bGT3 ? 26.0 : 31.0;
+    const auto& CarSpec = Vehicle();
+    const double MaxLockDeg = CarSpec.SteerMaxLockDeg;
     const double PeakAlphaDeg = FMath::RadiansToDegrees(TireState.Params.PeakSlipAngle);
-    const double EstMaxLatMps2 = (bGT3 ? 2.05 : 1.55) * 9.81;
+    const double EstMaxLatMps2 = CarSpec.EstMaxLatG * 9.81;
     const float Limit = (bUltra && !bPhysicsCompat)
         ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
             bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))

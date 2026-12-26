@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../Vehicle/TourVehicleTypes.h"
 
 namespace TourSound
 {
@@ -40,9 +41,27 @@ static constexpr int32 MaxScrapeChannels = static_cast<int32>(EScrapeChannel::Co
 
 enum class EVehicleProfile : uint8
 {
-    GT3_V10 = 0,     // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
-    EV_SU7Ultra = 1  // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
+    GT3_V10     = 0, // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
+    EV_SU7Ultra = 1, // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
+    GT3_Flat6   = 2, // Porsche 911 GT3 R (992) (4.2L NA Flat-6 + 6-spd sequential)
+    Count       = 3
 };
+
+FORCEINLINE bool IsGt3IceProfile(EVehicleProfile Profile)
+{
+    return Profile != EVehicleProfile::EV_SU7Ultra;
+}
+
+FORCEINLINE EVehicleProfile ToAudioVehicleProfile(ETourAudioProfileId Id)
+{
+    switch (Id)
+    {
+    case ETourAudioProfileId::EvSu7Ultra:         return EVehicleProfile::EV_SU7Ultra;
+    case ETourAudioProfileId::Gt3Flat6Porsche992: return EVehicleProfile::GT3_Flat6;
+    case ETourAudioProfileId::Gt3V10Huracan:
+    default:                                      return EVehicleProfile::GT3_V10;
+    }
+}
 
 enum class EImpactMaterial : uint8
 {

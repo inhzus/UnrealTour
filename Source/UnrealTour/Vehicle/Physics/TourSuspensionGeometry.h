@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "../TourVehicleTypes.h"
 
 // Stage 4 suspension geometry and 3D rigid-body helpers. Pure calculations,
 // SI units, deterministic, no UObject/world access. The double-wishbone solver
@@ -56,6 +57,8 @@ namespace TourSuspension
         double AxleRollCenterHeight(bool bFront,double LeftTravel,double RightTravel) const;
         static FVehicleGeometry MakeSU7();
         static FVehicleGeometry MakeGT3();
+        static FVehicleGeometry MakePorsche992GT3R();
+        static FVehicleGeometry MakeForVehicle(ETourVehicleId Id);
     };
 
     // 3D rigid-body mass properties. Box inertia plus parallel-axis terms for

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "../Track/TourTrackRegistry.h"
+#include "../Vehicle/TourVehicleTypes.h"
 
 // Pure main-menu data, selection state and config persistence.
 // No UObject or world dependency so the registry, navigation and config
@@ -66,12 +67,16 @@ namespace TourMenu
     {
         FString Id;
         FString RegistryId;
+        FString Brand;
+        FString BannerTag;
+        FString HeroTitle;
         FString Name;
         FString Category;
         FString Drivetrain;
         FString PhysicsModel;
         FString Finish;
         FString CreditLine;
+        ETourVehicleClass VehicleClass = ETourVehicleClass::EvTrack;
         bool bCombustion = false;
         int32 MotorCount = 0;
         double PeakPowerKw = 0.;

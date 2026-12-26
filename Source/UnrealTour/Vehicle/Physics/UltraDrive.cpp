@@ -116,13 +116,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
     if (bGT3)
     {
-        // Fixed-wing GT3 race aero: high downforce (ClA 2.40), no airbrake.
-        TourAero::FAeroMap GT3Map=TourAero::FAeroMap::GT3Race();
-        GT3Map.CdA=Prof.BaseCdA;
-        GT3Map.DownArea=Prof.BaseClA;
-        GT3Map.FrontBalance=Prof.FrontAeroBalance;
-        GT3Map.WheelbaseM=Prof.WheelbaseM;
-        GT3Map.CgFromFrontAxleM=Prof.CgFromFrontAxleM;
+        // Fixed-wing GT3 race aero: per-vehicle aero map dispatch (no airbrake).
+        const TourAero::FAeroMap GT3Map=TourAero::FAeroMap::ForVehicle(Prof);
         TourAero::FAeroState AS;
         AS.SpeedMps=SpeedMps;
         AS.RideHeightFrontM=VS.AeroRideHeightFrontM;
@@ -1011,13 +1006,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     }
     if (bGT3)
     {
-        // --- GT3 RWD: Huracan GT3 EVO2 5.2L NA V10, sintered race clutch,
-        // Xtrac 6-speed dog-ring sequential, mechanical RWD LSD ---
-        // Named SI constants: [Real] = published Huracan GT3/V10 spec;
-        // [Estimated] = race-engineering typical; [Tuned] = drivability calibration.
-        constexpr double ShiftCutDurationS=.036;        // [Real] pneumatic sequential upshift ignition cut (s)
-        constexpr double ShiftEngageDurationS=.062;     // [Estimated] smooth dog-ring torque restoration ramp (s)
-        constexpr double ShiftBlipDurationS=.080;       // [Real/Estimated] max closed-loop V10 auto-blip rev-match window (s, 60-80 ms FIA GT3 pneumatic blip; early exit within BlipMatchTolRpm)
+        // --- FIA GT3 RWD: NA ICE engine, sintered race clutch,
+        // 6-speed dog-ring sequential, mechanical RWD LSD ---
+        // Named SI constants & per-vehicle shift tuning (Wave 1 physics-2 override slot).
+        const FShiftTuning& ShiftCfg = Prof.ShiftTuning;
+        const double ShiftCutDurationS = ShiftCfg.ShiftCutDurationS;
+        const double ShiftEngageDurationS = ShiftCfg.ShiftEngageDurationS;
+        const double ShiftBlipDurationS = ShiftCfg.ShiftBlipDurationS;
         constexpr double ManualShiftCooldownS=.140;     // [Estimated] minimum manual paddle shift interval (s)
         constexpr double AutoShiftCooldownS=.300;       // [Tuned] anti-hunting minimum auto-shift hold (s)
         constexpr double ManualShiftHoldS=2.5;          // [Tuned] hold manual gear before auto-shift assists (s)
@@ -1026,47 +1021,27 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         constexpr double BlipThrottleTauS=.010;         // [Estimated] fast ECU auto-blip throttle actuator lag (s)
         constexpr double BlipPropBandRpm=350.;          // [Tuned] tight proportional rev-match band holding full blip authority up to -350 rpm so 3->2 low-RPM shifts arrive inside 80 ms (rpm)
         constexpr double BlipMatchTolRpm=60.;           // [Estimated] tight dog-ring engagement rev-match tolerance (rpm)
-        constexpr double AutoUpMinRpm=5600.;            // [Tuned] light-throttle cruise upshift threshold (rpm)
-        constexpr double AutoDownBaseRpm=4300.;         // [Tuned] coasting auto-downshift threshold keeping high-speed sweepers settled while catching medium/slow corners (rpm)
-        constexpr double AutoDownLugRpm=3500.;          // [Tuned] mid-corner lugging floor bypassing lat-G downshift inhibit (rpm)
-        constexpr double AutoDownBrakeRpm=5250.;        // [Tuned] full-braking auto-downshift threshold centering post-shift speed in the V10 6100-7000 rpm powerband (rpm)
+        const double AutoUpMinRpm = ShiftCfg.AutoUpMinRpm;
+        const double AutoDownBaseRpm = ShiftCfg.AutoDownBaseRpm;
+        const double AutoDownLugRpm = ShiftCfg.AutoDownLugRpm;
+        const double AutoDownBrakeRpm = ShiftCfg.AutoDownBrakeRpm;
         constexpr double AutoShiftLatGInhibitMps2=8.5;  // [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit (m/s^2)
         constexpr double AutoShiftRedlineBypassRpm=180.; // [Estimated] allow upshift near redline even at high lat-G (rpm)
-        constexpr double LaunchPreloadRpm=4800.;        // [Estimated] standstill brake+throttle launch hold (rpm)
+        const double LaunchPreloadRpm = ShiftCfg.LaunchPreloadRpm;
         constexpr double ThrottleBodyTauS=.022;         // [Estimated] electronic throttle actuator lag (s)
         constexpr double LimiterHysteresisRpm=130.;     // [Estimated] hard ignition-cut restore band (rpm)
         constexpr double EngineBaseFrictionNm=18.;      // [Estimated] bearing/oil/accessory drag at idle (N*m)
         constexpr double IdleGainNmPerRpm=.35;          // [Tuned] proportional anti-stall idle air gain (N*m/rpm)
         constexpr double IdleTorqueCapNm=140.;          // [Estimated] max idle air torque authority (N*m)
-        constexpr double LsdLockCapNm=650.;             // [Estimated] mechanical clutch-pack LSD max lock (N*m)
+        const double LsdLockCapNm = ShiftCfg.LsdLockCapNm;
         constexpr double LsdViscousNmPerRadS=40.;       // [Estimated] LSD viscous speed-diff damping (N*m/(rad/s))
 
-        // 5.2L NA V10 full-load torque table (RPM -> N*m).
-        // Estimated Silverstone restricted V10 tune. Intake flow limits high-rpm
-        // torque, giving peak power at 7800 rpm. See Step10 for provenance.
-        constexpr double Gt3BoPPeakTorqueNm=554.;         // Estimated BoP-restricted peak crank torque @ 5,750 rpm (N*m)
-        constexpr double Gt3BoPPeakPowerTorqueNm=520.;    // Estimated BoP-restricted crank torque @ 7,800 rpm = 424.74 kW / 577.5 PS (N*m)
-        struct FRpmTorque { double Rpm, TorqueNm; };
-        static constexpr FRpmTorque V10Table[]={
-            {1000., 330.}, {2000., 385.}, {3000., 445.}, {4000., 502.},
-            {5000., 542.}, {5750., Gt3BoPPeakTorqueNm}, {6500., 544.}, {7000., 539.},
-            {7500., 536.}, {7800., Gt3BoPPeakPowerTorqueNm}, {8000., 504.},
-            {8250., 480.}, {8700., 418.}
-        };
-        auto V10CombustionTorque=[](double Rpm) -> double
+        // Data-driven per-vehicle ICE full-load torque curve (Huracan V10 fallback preserves bit-identity).
+        static const FEngineTorqueCurve FallbackV10Curve = FEngineTorqueCurve::HuracanGt3V10();
+        const FEngineTorqueCurve& TorqueCurve = (Prof.EngineTorqueCurve.Count > 0) ? Prof.EngineTorqueCurve : FallbackV10Curve;
+        auto V10CombustionTorque=[&TorqueCurve](double Rpm) -> double
         {
-            constexpr int32 Count=UE_ARRAY_COUNT(V10Table);
-            if (Rpm<=V10Table[0].Rpm) return V10Table[0].TorqueNm;
-            if (Rpm>=V10Table[Count-1].Rpm) return V10Table[Count-1].TorqueNm;
-            for (int32 K=0; K<Count-1; ++K)
-            {
-                if (Rpm<=V10Table[K+1].Rpm)
-                {
-                    const double Alpha=(Rpm-V10Table[K].Rpm)/FMath::Max(1.,V10Table[K+1].Rpm-V10Table[K].Rpm);
-                    return FMath::Lerp(V10Table[K].TorqueNm,V10Table[K+1].TorqueNm,Alpha);
-                }
-            }
-            return V10Table[Count-1].TorqueNm;
+            return TorqueCurve.Evaluate(Rpm);
         };
 
         const double TwoPi=UE_DOUBLE_PI*2.;

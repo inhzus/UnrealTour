@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TourVehicleTypes.h"
 #include "GameFramework/Actor.h"
 #include "TourCarBody.generated.h"
 
@@ -10,20 +11,6 @@ class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 
-// Chassis-local dimensions in cm. Shared by contact rays, steering, visual hubs and AO.
-struct FTourWheelLayout
-{
-    double Front, Rear, HalfTrack, Radius;
-    double Base() const { return Front+Rear; }
-    FVector Axle(int32 I) const { return FVector(I<2 ? Front : -Rear, I%2 ? HalfTrack : -HalfTrack, 0); }
-    FVector Hub(int32 I) const { return Axle(I)+FVector(0,0,Radius-50.); }
-};
-inline constexpr FTourWheelLayout SU7Layout{155.,145.,85.,36.};
-inline constexpr FTourWheelLayout KestrelLayout{140.,130.,82.,34.};
-// Lamborghini Huracan GT3 (Docs/GT3Vehicle/Vehicle.md): 2,650 mm wheelbase,
-// 42/58 weight split, 34 cm normalized rolling radius, 79.92 cm half track.
-inline constexpr FTourWheelLayout GT3Layout{153.7,111.3,79.92,34.0};
-
 /** Cosmetic race body. The owning pawn supplies wheel pose and all physical motion. */
 UCLASS()
 class UNREALTOUR_API ATourCarBody : public AActor
@@ -32,13 +19,14 @@ class UNREALTOUR_API ATourCarBody : public AActor
 
 public:
 	ATourCarBody();
-	const FTourWheelLayout& Layout() const { return IsGT3() ? GT3Layout : (bKestrel ? KestrelLayout : SU7Layout); }
+	const FTourWheelLayout& Layout() const;
 	bool IsGT3() const;
+	bool IsKestrel() const { return bKestrel; }
 	const TourVehicleRegistry::FVehicleEntry& Vehicle() const;
 	// Optional pre-BeginPlay override (e.g. from Main Menu selection/showroom).
 	void SetRequestedVehicle(const TourVehicleRegistry::FVehicleEntry* Entry) { RequestedEntry = Entry; }
 	// Extra height above the forward hood mount to see past the SU7 roof and lidar.
-	double RearSightlineLift() const { return bKestrel ? 0. : (IsGT3() ? 15. : 95.); }
+	double RearSightlineLift() const;
 
 	// Pure wheel + caliper kinematic rotation helper (chassis-local):
 	// Steer (Z) -> Camber (X, negative = wheel top leans inboard) -> Spin (Y).

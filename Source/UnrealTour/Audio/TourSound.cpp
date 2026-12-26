@@ -47,8 +47,8 @@ FVoice::FVoice(float SampleRate)
     StartToneVoice.Init(Rate);
 
     // Offset initial loop phases slightly so layers never align mechanically.
-    for (int32 I = 0; I < FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I] = double(I * 1733);
-    for (int32 I = 0; I < FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I] = double(I * 2111);
+    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
+    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
     for (int32 I = 0; I < MaxRivals; ++I) RivalVoices[I].Reset();
 }
 
@@ -85,8 +85,8 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.StartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
     State.Road = Target.Road;
 
-    for (int32 I = 0; I < FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I] = double(I * 1733);
-    for (int32 I = 0; I < FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I] = double(I * 2111);
+    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
+    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
     Gt3GearboxPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
     TiresBrakes.Reset();
@@ -159,17 +159,18 @@ void FVoice::TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, floa
 void FVoice::SelectGear(const FFrame& Target)
 {
     const int32 Next = Target.Gear;
-    if (State.Profile == EVehicleProfile::GT3_V10 && Next != State.Gear && Next > 0 && State.Gear > 0)
+    if (IsGt3IceProfile(State.Profile) && Next != State.Gear && Next > 0 && State.Gear > 0)
     {
+        const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
         ShiftTime = 0.135f;
         const bool bDown = Next < State.Gear;
         if (!Target.bPhysicsGearbox)
         {
             Blip = bDown ? 1.f : 0.f;
             if (bDown)
-                TriggerEgoOneShot(ESampleGroup::Gt3DownshiftBlip, 0.94f + 0.10f * Unit(State.Rpm / 8600.f), 0.72f, 0.78f);
+                TriggerEgoOneShot(EngProf.DownshiftBlipGroup, 0.94f + 0.10f * Unit(State.Rpm / FMath::Max(State.RedlineRpm, 1000.f)), 0.72f, 0.78f);
             else
-                TriggerEgoOneShot(ESampleGroup::Gt3UpshiftBark, 0.95f + 0.12f * Unit(State.Throttle), 0.78f, 0.80f);
+                TriggerEgoOneShot(EngProf.UpshiftBarkGroup, 0.95f + 0.12f * Unit(State.Throttle), 0.78f, 0.80f);
         }
     }
     State.Gear = Next;
@@ -242,7 +243,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             Cut += SubFast * (Unit(Target.PhysicsShiftCut) - Cut);
             Blip += SubFast * (Unit(Target.PhysicsBlip) - Blip);
         }
-        else if (State.Profile == EVehicleProfile::GT3_V10)
+        else if (IsGt3IceProfile(State.Profile))
         {
             Cut += SubFast * ((ShiftTime > 0.058f ? 1.f : 0.f) - Cut);
         }
@@ -254,7 +255,10 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 
         const float Tach = FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f;
         const float Speed = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 360.f);
-        const float RpmTarget = FMath::Clamp(Target.bPhysicsGearbox ? Tach : (Tach + Blip * 480.f), 950.f, 9000.f);
+        const float MaxRpmCap = IsGt3IceProfile(State.Profile)
+            ? FMath::Max(9000.f, GetEngineAudioProfile(State.Profile).MaxRpm)
+            : 9000.f;
+        const float RpmTarget = FMath::Clamp(Target.bPhysicsGearbox ? Tach : (Tach + Blip * 480.f), 950.f, MaxRpmCap);
         RawTach = RpmTarget;
 
         State.Rpm += SubSlow * (RpmTarget - State.Rpm);
@@ -337,7 +341,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         if (!EffectiveScrapes[FloorIdx].bActive && Target.Wheel.bValid &&
             FMath::IsFinite(Target.Wheel.FloorBottomingForceN))
         {
-            const bool bGT3 = (State.Profile == EVehicleProfile::GT3_V10);
+            const bool bGT3 = IsGt3IceProfile(State.Profile);
             const float OnsetN = bGT3 ? 650.f : 1800.f;
             const float MinSpeedMps = bGT3 ? 2.5f : 4.5f;
             const float SpeedMps = FMath::Max(State.SpeedKph, 0.f) / 3.6f;
@@ -395,12 +399,13 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     State.bPhysicsGearbox = Target.bPhysicsGearbox;
     State.bPhysicsLimiter = Target.bPhysicsLimiter;
     SelectGear(Target);
-    if (State.Profile == EVehicleProfile::GT3_V10 && State.Throttle > 0.5f && Target.Throttle < 0.12f)
+    if (IsGt3IceProfile(State.Profile) && State.Throttle > 0.5f && Target.Throttle < 0.12f)
     {
         Lift = 1.f;
         if (PopCooldown <= 0.f && State.Rpm > 3400.f)
         {
-            TriggerEgoOneShot(ESampleGroup::Gt3ExhaustPop, 0.94f + 0.16f * Unit(State.Rpm / 8600.f), 0.52f, 0.52f);
+            const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
+            TriggerEgoOneShot(EngProf.ExhaustPopGroup, 0.94f + 0.16f * Unit(State.Rpm / FMath::Max(State.RedlineRpm, 1000.f)), 0.52f, 0.52f);
             PopCooldown = 0.12f;
         }
     }

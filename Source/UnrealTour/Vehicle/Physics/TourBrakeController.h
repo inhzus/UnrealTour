@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "../TourVehicleTypes.h"
 #include "TourBrakeHardware.h"
 #include "TourBrakeThermal.h"
 
@@ -232,6 +233,8 @@ namespace TourBrakeController
         bool bWetMode = false;
 
         static FControllerConfig GT3Race();
+        // Per-vehicle GT3 brake controller factory (Wave 1 physics-2 override slot for Porsche992Gt3R).
+        static FControllerConfig ForGt3Vehicle(ETourVehicleId VehicleId);
         static FControllerConfig Road();
         static FControllerConfig Compat();
     };

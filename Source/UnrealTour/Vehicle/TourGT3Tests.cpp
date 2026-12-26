@@ -8,6 +8,14 @@
 #include "TourCarBody.h"
 #include "TourVehicleRegistry.h"
 #include "Physics/UltraDrive.h"
+#include "Physics/TourAero.h"
+#include "Physics/TourBrakeController.h"
+#include "Physics/TourContact.h"
+#include "Physics/TourSuspensionGeometry.h"
+#include "Physics/TourTireMF62.h"
+#include "Physics/TourVehicle.h"
+#include "../Audio/TourAudioDsp.h"
+#include "../Audio/TourAudioTypes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -18,7 +26,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGT3AssetTest, "UnrealTour.Vehicle.GT3",
 bool FTourGT3AssetTest::RunTest(const FString&)
 {
     // --- Registry / selector -------------------------------------------------
-    TestTrue(TEXT("Registry lists two vehicles"), TourVehicleRegistry::All().Num() == 2);
+    TestEqual(TEXT("Registry lists all registered vehicles"), TourVehicleRegistry::All().Num(), int32(ETourVehicleId::Count));
     const TourVehicleRegistry::FVehicleEntry* Su7 = TourVehicleRegistry::Find(TEXT("SU7"));
     const TourVehicleRegistry::FVehicleEntry* Gt3 = TourVehicleRegistry::Find(TEXT("GT3"));
     TestNotNull(TEXT("SU7 entry"), Su7);
@@ -435,6 +443,165 @@ bool FTourGT3Step10BoPPowerTest::RunTest(const FString&)
         HangarFullAero.PeakKph, HangarAiExit.PeakKph,
         WellingtonAiExit.PeakKph, WellingtonFullAero.PeakKph,
         Standing.T100, Standing.T200, Standing.PeakKph, Standing.MaxGear, Standing.MaxRpm, Standing.Shifts);
+    return !HasAnyErrors();
+}
+
+// Wave 0 Multi-GT3 registry, Porsche 911 GT3 R (992) asset/geometry contract,
+// and Wave 1 physics-1 / physics-2 / audio extensible hook verification.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMultiGT3RegistryTest, "UnrealTour.Vehicle.MultiGT3",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourMultiGT3RegistryTest::RunTest(const FString&)
+{
+    using namespace TourVehicleRegistry;
+
+    // 1. Orthogonal 3-vehicle registry & class/capability separation.
+    TestEqual(TEXT("3 vehicles registered"), All().Num(), 3);
+    const FVehicleEntry& Su7 = GetVehicleSpec(ETourVehicleId::Su7Ultra);
+    const FVehicleEntry& Huracan = GetVehicleSpec(ETourVehicleId::HuracanGt3);
+    const FVehicleEntry& Porsche = GetVehicleSpec(ETourVehicleId::Porsche992Gt3R);
+
+    TestTrue(TEXT("SU7 orthogonal classification"),
+        Su7.Model == ETourVehicleId::Su7Ultra &&
+        Su7.VehicleClass == ETourVehicleClass::EvTrack &&
+        Su7.DrivetrainLayout == ETourDrivetrainLayout::AwdEv &&
+        Su7.AudioProfile == ETourAudioProfileId::EvSu7Ultra &&
+        !Su7.IsGt3Class() && Su7.HasTorqueVectoring() && Su7.HasRegenBraking() && !Su7.IsRwd());
+
+    TestTrue(TEXT("Huracan GT3 orthogonal classification"),
+        Huracan.Model == ETourVehicleId::HuracanGt3 &&
+        Huracan.VehicleClass == ETourVehicleClass::Gt3 &&
+        Huracan.DrivetrainLayout == ETourDrivetrainLayout::MidV10 &&
+        Huracan.AudioProfile == ETourAudioProfileId::Gt3V10Huracan &&
+        Huracan.IsGt3Class() && Huracan.HasSequentialGearbox() && !Huracan.HasTorqueVectoring() && !Huracan.HasRegenBraking() && Huracan.IsRwd());
+
+    TestTrue(TEXT("Porsche 911 GT3 R (992) orthogonal classification"),
+        Porsche.Model == ETourVehicleId::Porsche992Gt3R &&
+        Porsche.VehicleClass == ETourVehicleClass::Gt3 &&
+        Porsche.DrivetrainLayout == ETourDrivetrainLayout::RearFlat6 &&
+        Porsche.AudioProfile == ETourAudioProfileId::Gt3Flat6Porsche992 &&
+        Porsche.IsGt3Class() && Porsche.HasSequentialGearbox() && !Porsche.HasTorqueVectoring() && !Porsche.HasRegenBraking() && Porsche.IsRwd());
+
+    TestEqual(TEXT("ByClass(Gt3) returns 2 FIA GT3 cars"), ByClass(ETourVehicleClass::Gt3).Num(), 2);
+    TestEqual(TEXT("ByClass(EvTrack) returns 1 EV car"), ByClass(ETourVehicleClass::EvTrack).Num(), 1);
+
+    // 2. CLI / INI alias resolution for Porsche 911 GT3 R (992).
+    for (const TCHAR* Alias : {TEXT("Porsche992GT3R"), TEXT("porsche-992-gt3-r"), TEXT("992"), TEXT("Porsche"), TEXT("911"), TEXT("Rexy")})
+    {
+        TestTrue(FString::Printf(TEXT("Alias '%s' resolves to Porsche992GT3R"), Alias),
+            Find(Alias) == &Porsche);
+    }
+
+    // 3. Exact Model-Spec.md geometry & collision contract.
+    TestTrue(TEXT("Porsche wheel layout wheelbase 251.90 cm, track 163.00 cm, radius 34.0 cm"),
+        FMath::IsNearlyEqual(Porsche.WheelLayout.Front, 153.66, 0.01) &&
+        FMath::IsNearlyEqual(Porsche.WheelLayout.Rear, 98.24, 0.01) &&
+        FMath::IsNearlyEqual(Porsche.WheelLayout.Base(), 251.90, 0.01) &&
+        FMath::IsNearlyEqual(Porsche.WheelLayout.HalfTrack * 2.0, 163.00, 0.01) &&
+        FMath::IsNearlyEqual(Porsche.WheelLayout.Radius, 34.0, 0.01));
+    TestTrue(TEXT("Porsche 39/61 rear-engine static front weight share"),
+        FMath::IsNearlyEqual(Porsche.StaticFrontShare, 0.39, 0.001));
+    TestTrue(TEXT("Porsche hub coordinates place all 4 tire bottoms at Z=-50.0 cm"),
+        FMath::IsNearlyEqual(Porsche.WheelLayout.Hub(0).Z - Porsche.WheelLayout.Radius, -50.0, 1.e-6) &&
+        FMath::IsNearlyEqual(Porsche.WheelLayout.Hub(3).Z - Porsche.WheelLayout.Radius, -50.0, 1.e-6));
+    TestTrue(TEXT("Porsche exact FrontNoseAheadCm=261.79, BodyCentreCm=28.33, StaticShellLiftM=0.0"),
+        FMath::IsNearlyEqual(Porsche.FrontNoseAheadCm, 261.79, 0.01) &&
+        FMath::IsNearlyEqual(Porsche.BodyCentreCm, 28.33, 0.01) &&
+        FMath::IsNearlyZero(Porsche.StaticShellLiftM, 1.e-6));
+    TestTrue(TEXT("Porsche exact CollisionExtentCm=(233.46,102.45,32.0) & Offset=(28.33,0,0)"),
+        Porsche.CollisionExtentCm.Equals(FVector(233.46, 102.45, 32.0), 0.01) &&
+        Porsche.CollisionCenterOffsetCm.Equals(FVector(28.33, 0.0, 0.0), 0.01));
+    TestTrue(TEXT("Porsche visual arch bump ceilings F=0.038 m / R=0.045 m"),
+        FMath::IsNearlyEqual(Porsche.VisualArchBumpMaxFrontM, 0.038, 1.e-6) &&
+        FMath::IsNearlyEqual(Porsche.VisualArchBumpMaxRearM, 0.045, 1.e-6));
+    TestTrue(TEXT("Porsche HUD redline 9250 RPM / upshift 9050 RPM placeholder"),
+        FMath::IsNearlyEqual(Porsche.RedlineRpm, 9250.0, 0.1) &&
+        FMath::IsNearlyEqual(Porsche.UpshiftRpm, 9050.0, 0.1));
+
+    // 4. Porsche 911 GT3 R (992) UE 5.9 asset contract (9 meshes + MI_Porsche992GT3R_BrakeLight).
+    UStaticMesh* Shell = LoadObject<UStaticMesh>(nullptr, *Porsche.AssetPath(TEXT("SM"), TEXT("Shell")));
+    if (!TestNotNull(TEXT("SM_Porsche992GT3R_Shell loads"), Shell)) return false;
+    TestTrue(TEXT("Porsche shell has >= 4 LODs"), Shell->GetNumLODs() >= 4);
+    const FBox ShellBox = Shell->GetBoundingBox();
+    TestTrue(FString::Printf(TEXT("Porsche shell Max.X (%.2f cm) matches FrontNoseAheadCm (261.79 cm) within 3.5 cm"),
+        ShellBox.Max.X), FMath::Abs(ShellBox.Max.X - Porsche.FrontNoseAheadCm) <= 3.5);
+    TArray<FString> ShellSlots;
+    for (const FStaticMaterial& Slot : Shell->GetStaticMaterials())
+        ShellSlots.Add(Slot.MaterialSlotName.ToString());
+    for (const TCHAR* ReqSlot : {TEXT("BODY"), TEXT("CHASSIS"), TEXT("GLASS"), TEXT("BRAKELIGHT"), TEXT("INTERIOR")})
+        TestTrue(FString::Printf(TEXT("Porsche shell slot %s present"), ReqSlot), ShellSlots.Contains(ReqSlot));
+
+    UMaterialInterface* BrakeMat = LoadObject<UMaterialInterface>(nullptr, *Porsche.AssetPath(TEXT("MI"), TEXT("BrakeLight")));
+    TestNotNull(TEXT("MI_Porsche992GT3R_BrakeLight loads"), BrakeMat);
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        UStaticMesh* WheelSM = LoadObject<UStaticMesh>(nullptr, *Porsche.AssetPath(TEXT("SM"), TEXT("Wheel"), I));
+        UStaticMesh* BrakeSM = LoadObject<UStaticMesh>(nullptr, *Porsche.AssetPath(TEXT("SM"), TEXT("Brake"), I));
+        TestNotNull(FString::Printf(TEXT("Porsche Wheel %d loads"), I), WheelSM);
+        TestNotNull(FString::Printf(TEXT("Porsche Brake %d loads"), I), BrakeSM);
+        if (WheelSM)
+        {
+            const FBox WBox = WheelSM->GetBoundingBox();
+            TestTrue(FString::Printf(TEXT("Porsche Wheel %d hub pivot centered <= 0.25 cm"), I),
+                WBox.GetCenter().Size() <= 0.25);
+            TestTrue(FString::Printf(TEXT("Porsche Wheel %d radius 34.0 +/- 0.25 cm"), I),
+                FMath::IsNearlyEqual(WBox.GetExtent().Z, 34.0, 0.25));
+        }
+    }
+
+    // 5. Wave 1 physics-1, physics-2, and audio extensible hooks execute cleanly with zero NaN.
+    const TourVehicle::FSuspensionSpec P992Susp = TourVehicle::FSuspensionSpec::ForVehicle(ETourVehicleId::Porsche992Gt3R);
+    TestTrue(TEXT("FSuspensionSpec::ForVehicle(Porsche992Gt3R) active"), P992Susp.bUseSpec && P992Susp.FrontWheelRateNPerM > 0.);
+    const TourSuspension::FVehicleGeometry P992Geom = TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::Porsche992Gt3R);
+    TestTrue(TEXT("FVehicleGeometry::MakeForVehicle(Porsche992Gt3R) wheelbase 2.519 m"),
+        FMath::IsNearlyEqual(P992Geom.WheelbaseM, 2.519, 0.001));
+    const TourContact::FSuspensionLut& P992Lut = TourContact::GetSuspensionLutForVehicle(ETourVehicleId::Porsche992Gt3R);
+    double CDelta = 0., TDelta = 0.;
+    P992Lut.Eval(0, 0.02, CDelta, TDelta);
+    TestTrue(TEXT("GetSuspensionLutForVehicle(Porsche992Gt3R) evaluates finite deltas"),
+        FMath::IsFinite(CDelta) && FMath::IsFinite(TDelta));
+    const TourSurface::FFloorConfig P992Floor = TourContact::MakeFloorConfigForVehicle(ETourVehicleId::Porsche992Gt3R, true);
+    TestTrue(TEXT("MakeFloorConfigForVehicle(Porsche992Gt3R) valid clearance"), P992Floor.ClearanceM > 0.0);
+    const TourTireMF62::FMF62Params P992FrontTire = TourTireMF62::FMF62Params::ForGt3Axle(ETourVehicleId::Porsche992Gt3R, true);
+    const TourTireMF62::FMF62Params P992RearTire = TourTireMF62::FMF62Params::ForGt3Axle(ETourVehicleId::Porsche992Gt3R, false);
+    TestTrue(TEXT("MF62 ForGt3Axle valid"), P992FrontTire.NominalLoadN > 1000. && P992RearTire.NominalLoadN > 1000.);
+
+    const TourUltra::FVehicleProfile P992Prof = MakeProfile(Porsche);
+    const TourAero::FAeroMap P992Aero = TourAero::FAeroMap::ForVehicle(P992Prof);
+    TestTrue(TEXT("FAeroMap::ForVehicle(Porsche992Gt3R) preserves Porsche wheelbase & CG"),
+        FMath::IsNearlyEqual(P992Aero.WheelbaseM, 2.519, 0.001) &&
+        FMath::IsNearlyEqual(P992Aero.CgFromFrontAxleM, 1.5366, 0.001));
+    TestTrue(TEXT("FEngineTorqueCurve evaluates cleanly up to 9250 RPM"),
+        P992Prof.EngineTorqueCurve.Evaluate(5750.) > 400. && P992Prof.EngineTorqueCurve.Evaluate(9250.) > 300.);
+    const TourBrakeController::FControllerConfig P992Brake = TourBrakeController::FControllerConfig::ForGt3Vehicle(ETourVehicleId::Porsche992Gt3R);
+    TestTrue(TEXT("ForGt3Vehicle brake controller config valid"), P992Brake.bHardwarePackage);
+
+    const TourSound::EVehicleProfile P992Audio = TourSound::ToAudioVehicleProfile(Porsche.AudioProfile);
+    TestTrue(TEXT("Porsche audio profile maps to GT3_Flat6 and IsGt3IceProfile"),
+        P992Audio == TourSound::EVehicleProfile::GT3_Flat6 && TourSound::IsGt3IceProfile(P992Audio));
+    const TourAudio::FEngineAudioProfile& P992AudioSpec = TourAudio::GetEngineAudioProfile(P992Audio);
+    TestTrue(TEXT("Porsche audio profile supports >= 9250 RPM"), P992AudioSpec.MaxRpm >= 9250.f && P992AudioSpec.OnCount >= 5);
+
+    // 6. Pure physics step smoke check for Porsche992Gt3R (zero NaN, valid 6-speed RWD).
+    TourUltra::FVehicleState P992State;
+    P992State.ApplyProfile(P992Prof);
+    TourUltra::FContact Contacts[4];
+    for (int32 I = 0; I < 4; ++I)
+    {
+        Contacts[I].LoadN = (I < 2 ? 2500. : 3900.);
+        Contacts[I].SpeedMps = 30.0;
+        Contacts[I].Asphalt = true;
+    }
+    TourUltra::FBattery DummyPack;
+    TourUltra::FOutput StepOut;
+    for (int32 StepIdx = 0; StepIdx < 30; ++StepIdx)
+    {
+        StepOut = TourUltra::Step(Contacts, 30.0, 1.0, 0.0, DummyPack, &P992State, 0.01);
+    }
+    TestTrue(TEXT("Porsche992Gt3R UltraDrive step produces finite RWD drive force"),
+        FMath::IsFinite(StepOut.DriveN) && StepOut.DriveN > 1000. && FMath::IsFinite(StepOut.DownN) && StepOut.DownN > 0.);
+
     return !HasAnyErrors();
 }
 

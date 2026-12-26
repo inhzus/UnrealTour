@@ -144,9 +144,11 @@ struct FAeroMap
     // production drag/downforce curve.
     static FAeroMap GTRoadCar();
     // Fixed-wing GT3 race car map (Lamborghini Huracan GT3): high downforce
-    // (ClA 2.40) and drag (CdA 0.95), 44 % front aero balance, 2.65 m
+    // (ClA 2.40) and drag (CdA 0.95), 39 % front aero balance, 2.65 m
     // wheelbase and 42/58 static weight distribution.
     static FAeroMap GT3Race();
+    // Per-vehicle aero map dispatch (Wave 1 physics-2 override slot for Porsche992Gt3R).
+    static FAeroMap ForVehicle(const TourUltra::FVehicleProfile& Profile);
 };
 
 struct FAeroState

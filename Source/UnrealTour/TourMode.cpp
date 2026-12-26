@@ -362,7 +362,7 @@ void ATourDriver::InitDrive()
         }
     }
     const bool bLegacy = FParse::Param(CmdLine, TEXT("TourLegacy"));
-    bUltra = Body && (bGT3 || ((&Body->Layout() == &SU7Layout) && !bLegacy));
+    bUltra = Body && (bGT3 || (!Body->IsKestrel() && !bLegacy));
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
     ConfigureChassisCollider(CarSpec);
     Powertrain = {};
@@ -612,7 +612,7 @@ void ATourDriver::ReturnToGrid()
     Cue = {};
     Instruments.ResetRun();
     LastSoundFrame = {};
-    LastSoundFrame.Profile = bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
+    LastSoundFrame.Profile = TourSound::ToAudioVehicleProfile(Vehicle().AudioProfile);
     LastSoundFrame.RedlineRpm = Instruments.DisplayRedline;
     LastSoundFrame.Rpm = Instruments.Rpm;
     LastAudioRivalIndices.Reset();

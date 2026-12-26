@@ -176,7 +176,7 @@ void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
     const FTransform ChassisTx = GetActorTransform();
     const FTransform BodyTx = Body->GetActorTransform();
     const bool bUseUnsprungPose = bUltra && !bPhysicsCompat && ContactSim && TireState.bUnsprungDynamics;
-    const auto& SuspLut = bGT3 ? TourContact::GetSuspensionLutGT3() : TourContact::GetSuspensionLut();
+    const auto& SuspLut = bGT3 ? TourContact::GetSuspensionLutForVehicle(CarSpec.Model) : TourContact::GetSuspensionLut();
     for (int32 I = 0; I < 4; ++I)
     {
         const double ArchBumpMaxM = (I < 2) ? CarSpec.VisualArchBumpMaxFrontM : CarSpec.VisualArchBumpMaxRearM;
@@ -528,9 +528,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     // full lock (~26 deg GT3 / ~31 deg SU7) and high speed retains cornering
     // authority (~8.9 deg @ 250 km/h instead of collapsed 0.97 deg).
     // Legacy compat and open-loop Probe keep historical 33/(1+0.00053*kph^2).
-    const double MaxLockDeg = bGT3 ? 26.0 : 31.0;
+    const auto& CarSpec = Vehicle();
+    const double MaxLockDeg = CarSpec.SteerMaxLockDeg;
     const double PeakAlphaDeg = FMath::RadiansToDegrees(TireState.Params.PeakSlipAngle);
-    const double EstMaxLatMps2 = (bGT3 ? 2.05 : 1.55) * 9.81;
+    const double EstMaxLatMps2 = CarSpec.EstMaxLatG * 9.81;
     const float Limit = (bUltra && !bPhysicsCompat && !bProbe)
         ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
             bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))

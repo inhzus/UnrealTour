@@ -120,6 +120,31 @@ FAeroMap FAeroMap::GT3Race()
     return Map;
 }
 
+FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
+{
+    if (!Profile.IsGt3Class())
+    {
+        return GTRoadCar();
+    }
+    FAeroMap Map = GT3Race();
+    switch (Profile.VehicleId)
+    {
+    case ETourVehicleId::Porsche992Gt3R:
+        // Wave 1 physics-2 override slot: replace with 911 GT3 R (992) swan-neck wing & rear-CG aero map.
+        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
+        break;
+    case ETourVehicleId::HuracanGt3:
+    default:
+        break;
+    }
+    Map.CdA = Profile.BaseCdA;
+    Map.DownArea = Profile.BaseClA;
+    Map.FrontBalance = Profile.FrontAeroBalance;
+    Map.WheelbaseM = Profile.WheelbaseM;
+    Map.CgFromFrontAxleM = Profile.CgFromFrontAxleM;
+    return Map;
+}
+
 double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool bFront, bool* bStalled)
 {
     if (bStalled) *bStalled = false;

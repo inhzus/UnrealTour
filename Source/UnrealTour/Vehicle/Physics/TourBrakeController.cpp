@@ -190,6 +190,21 @@ FControllerConfig FControllerConfig::GT3Race()
     return C;
 }
 
+FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
+{
+    FControllerConfig C = GT3Race();
+    switch (VehicleId)
+    {
+    case ETourVehicleId::Porsche992Gt3R:
+        // Wave 1 physics-2 override slot: calibrate 911 GT3 R (992) cast-iron brake sizing, rear-engine 57.5% front bias & Bosch M5 ABS.
+        break;
+    case ETourVehicleId::HuracanGt3:
+    default:
+        break;
+    }
+    return C;
+}
+
 FControllerConfig FControllerConfig::Road()
 {
     FControllerConfig C = GT3Race();

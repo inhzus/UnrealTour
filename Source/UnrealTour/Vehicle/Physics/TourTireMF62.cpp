@@ -91,6 +91,19 @@ FMF62Params FMF62Params::PirelliDheGT3Rear()
     return P;
 }
 
+FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
+{
+    switch (VehicleId)
+    {
+    case ETourVehicleId::Porsche992Gt3R:
+        // Wave 1 physics-1 override slot: replace with 911 GT3 R (992) 39/61 static load & staggered tire calibration.
+        return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();
+    case ETourVehicleId::HuracanGt3:
+    default:
+        return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();
+    }
+}
+
 double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
     double* OutPeakForceXN)

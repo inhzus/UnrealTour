@@ -34,8 +34,8 @@ void FVoice::FRivalVoice::Reset()
     Gear = 0;
     bCutEngaged = false;
     bBlipEngaged = false;
-    for (int32 I = 0; I < FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I] = 0.0;
-    for (int32 I = 0; I < FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I] = 0.0;
+    for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = 0.0;
+    for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = 0.0;
     EvLowPos = EvHighPos = EvRegenPos = SquealPos = KerbPos = 0.0;
     for (int32 I = 0; I < MaxRivalOneShots; ++I) OneShots[I] = {};
     AirLp = 0.f;
@@ -57,7 +57,8 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     static constexpr float Tilts[8] = {0.f, 0.09f, -0.08f, 0.12f, -0.11f, 0.06f, -0.05f, 0.08f};
     TimbreTilt = Tilts[uint32(FMath::Max(CarIndex, 0)) & 7u];
 
-    Rpm = FMath::Clamp(FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f, 900.f, 9200.f);
+    const float MaxRpmCap = IsGt3IceProfile(Profile) ? GetEngineAudioProfile(Profile).MaxRpm : 9200.f;
+    Rpm = FMath::Clamp(FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f, 900.f, MaxRpmCap);
     SpeedKph = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 360.f);
     Throttle = Unit(FMath::IsFinite(Target.Throttle) ? Target.Throttle : 0.f);
     PrevThrottle = Throttle;
@@ -84,8 +85,8 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     bBlipEngaged = Blip > 0.35f;
 
     const uint32 Seed = uint32(FMath::Max(CarIndex, 0) + 1);
-    for (int32 I = 0; I < FSampleBank::Gt3OnCount; ++I) Gt3OnPos[I] = double(Seed * 7919u + uint32(I) * 2311u);
-    for (int32 I = 0; I < FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I] = double(Seed * 6131u + uint32(I) * 1997u);
+    for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(Seed * 7919u + uint32(I) * 2311u);
+    for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(Seed * 6131u + uint32(I) * 1997u);
     EvLowPos = double(Seed * 5381u);
     EvHighPos = double(Seed * 4219u);
     EvRegenPos = double(Seed * 3571u);
@@ -229,9 +230,10 @@ void FVoice::RenderRivalSubBlock(int32 Count)
             RV.Kerb += SubFast * (FMath::Clamp(FMath::IsFinite(Src.Kerb) ? Src.Kerb : 0.f, 0.f, 2.f) - RV.Kerb);
         }
 
-        if (RV.Profile == EVehicleProfile::GT3_V10)
+        if (IsGt3IceProfile(RV.Profile))
         {
-            const float Rev = Unit((RV.Rpm - 1200.f) / 7400.f);
+            const FEngineAudioProfile& EngProf = GetEngineAudioProfile(RV.Profile);
+            const float Rev = Unit((RV.Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
             if (bHero)
             {
                 const float TargetCut = Src.bPhysicsGearbox ? Unit(Src.PhysicsShiftCut) : 0.f;
@@ -243,24 +245,32 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 RV.LoadSmooth += SubSlow * (TargetLoad - RV.LoadSmooth);
                 RV.Overrun += SubSlow * (TargetOverrun - RV.Overrun);
 
+                auto PickOneShot = [&](ESampleGroup Group) -> const FSample*
+                {
+                    const int32 GIdx = FMath::Clamp(static_cast<int32>(Group), 0, NumSampleGroups - 1);
+                    return Bank->PickGroupSample(Group, GroupCursors[GIdx]);
+                };
+
                 RV.PopCooldown = FMath::Max(0.f, RV.PopCooldown - SubDt);
                 if (RV.PrevThrottle > 0.50f && TargetThr < 0.15f)
                 {
                     RV.Lift = 1.f;
                     if (RV.PopCooldown <= 0.f && RV.Rpm > 3400.f && RV.DistanceM < 65.f)
                     {
-                        RV.TriggerOneShot(Bank->Gt3ExhaustPop, (0.94f + 0.16f * Unit(RV.Rpm / 8600.f)) * RV.Detune * RV.Doppler, 0.52f);
+                        if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
+                            RV.TriggerOneShot(*PopS, (0.94f + 0.16f * Unit(RV.Rpm / FMath::Max(Src.RedlineRpm, 1000.f))) * RV.Detune * RV.Doppler, 0.52f);
                         RV.PopCooldown = 0.14f;
                     }
                 }
                 RV.PrevThrottle = TargetThr;
                 if (RV.Overrun > 0.22f && RV.Throttle < 0.18f && RV.PopCooldown <= 0.f && RV.DistanceM < 55.f)
                 {
-                    const float Prob = (0.55f + 1.9f * RV.Overrun + 1.4f * RV.Lift) * SubDt;
+                    const float Prob = (0.55f + 1.9f * RV.Overrun + 1.4f * RV.Lift) * EngProf.ExhaustPopProbScale * SubDt;
                     if (Rng.NextUnit() < Prob)
                     {
-                        RV.TriggerOneShot(Bank->Gt3ExhaustPop, (0.88f + 0.26f * Rev + 0.06f * Rng.NextSigned()) * RV.Detune * RV.Doppler,
-                            0.40f + 0.26f * RV.Overrun);
+                        if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
+                            RV.TriggerOneShot(*PopS, (0.88f + 0.26f * Rev + 0.06f * Rng.NextSigned()) * RV.Detune * RV.Doppler,
+                                0.40f + 0.26f * RV.Overrun);
                         RV.PopCooldown = 0.14f + 0.16f * FMath::Abs(Rng.NextSigned());
                     }
                 }
@@ -272,12 +282,14 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     else if (RV.bCutEngaged && RV.Cut < 0.22f)
                     {
                         RV.bCutEngaged = false;
-                        RV.TriggerOneShot(Bank->Gt3UpshiftBark, (0.94f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.78f);
+                        if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
+                            RV.TriggerOneShot(*UpS, (0.94f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.78f);
                     }
                     if (RV.Blip > 0.35f && !RV.bBlipEngaged)
                     {
                         RV.bBlipEngaged = true;
-                        RV.TriggerOneShot(Bank->Gt3DownshiftBlip, (0.92f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.74f);
+                        if (const FSample* DnS = PickOneShot(EngProf.DownshiftBlipGroup))
+                            RV.TriggerOneShot(*DnS, (0.92f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.74f);
                     }
                     else if (RV.Blip < 0.12f)
                     {
@@ -287,9 +299,15 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 else if (Src.Gear != RV.Gear && Src.Gear > 0 && RV.Gear > 0)
                 {
                     if (Src.Gear < RV.Gear)
-                        RV.TriggerOneShot(Bank->Gt3DownshiftBlip, (0.94f + 0.10f * Rev) * RV.Detune * RV.Doppler, 0.72f);
+                    {
+                        if (const FSample* DnS = PickOneShot(EngProf.DownshiftBlipGroup))
+                            RV.TriggerOneShot(*DnS, (0.94f + 0.10f * Rev) * RV.Detune * RV.Doppler, 0.72f);
+                    }
                     else
-                        RV.TriggerOneShot(Bank->Gt3UpshiftBark, (0.95f + 0.12f * RV.Throttle) * RV.Detune * RV.Doppler, 0.76f);
+                    {
+                        if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
+                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * RV.Throttle) * RV.Detune * RV.Doppler, 0.76f);
+                    }
                 }
             }
             else
@@ -354,42 +372,50 @@ void FVoice::RenderRivalSubBlock(int32 Count)
             const float KerbGain = Moving * Unit(RV.Kerb) * (0.65f + 0.40f * SpeedNorm) * 0.85f * State.Tires;
             const double KerbStep = double(FMath::Clamp(RV.SpeedKph / 54.f, 0.35f, 3.2f) * RV.Doppler * RateScale);
 
-            if (RV.Profile == EVehicleProfile::GT3_V10)
+            if (IsGt3IceProfile(RV.Profile))
             {
-                const float Rpm = FMath::Clamp(RV.Rpm, 900.f, 9200.f);
-                const float Rev = Unit((Rpm - 1200.f) / 7400.f);
-                int32 OnHi = FSampleBank::Gt3OnCount - 1;
-                for (int32 I = 0; I < FSampleBank::Gt3OnCount; ++I) { if (Rpm <= Gt3OnRpms[I]) { OnHi = I; break; } }
+                const FEngineAudioProfile& EngProf = GetEngineAudioProfile(RV.Profile);
+                const int32 OnCount = FMath::Clamp(EngProf.OnCount, 1, FEngineAudioProfile::MaxOnBands);
+                const int32 OffCount = FMath::Clamp(EngProf.OffCount, 1, FEngineAudioProfile::MaxOffBands);
+                const float Rpm = FMath::Clamp(RV.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
+                const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
+                int32 OnHi = OnCount - 1;
+                for (int32 I = 0; I < OnCount; ++I) { if (Rpm <= EngProf.OnRpms[I]) { OnHi = I; break; } }
                 const int32 OnLo = FMath::Max(0, OnHi - 1);
-                const float OnSpan = FMath::Max(Gt3OnRpms[OnHi] - Gt3OnRpms[OnLo], 1.f);
-                const float OnAlpha = (OnLo == OnHi) ? 0.f : Unit((Rpm - Gt3OnRpms[OnLo]) / OnSpan);
+                const float OnSpan = FMath::Max(EngProf.OnRpms[OnHi] - EngProf.OnRpms[OnLo], 1.f);
+                const float OnAlpha = (OnLo == OnHi) ? 0.f : Unit((Rpm - EngProf.OnRpms[OnLo]) / OnSpan);
                 const float OnWLo = FMath::Cos(OnAlpha * 0.5f * UE_PI);
                 const float OnWHi = FMath::Sin(OnAlpha * 0.5f * UE_PI);
-                const double OnStep0 = double(FMath::Clamp(Rpm / Gt3OnRpms[OnLo], 0.50f, 1.55f) * PitchMul);
-                const double OnStep1 = double(FMath::Clamp(Rpm / Gt3OnRpms[OnHi], 0.50f, 1.55f) * PitchMul);
+                const double OnStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnLo], 1.f), 0.50f, 1.55f) * PitchMul);
+                const double OnStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnHi], 1.f), 0.50f, 1.55f) * PitchMul);
 
-                int32 OffHi = FSampleBank::Gt3OffCount - 1;
-                for (int32 I = 0; I < FSampleBank::Gt3OffCount; ++I) { if (Rpm <= Gt3OffRpms[I]) { OffHi = I; break; } }
+                int32 OffHi = OffCount - 1;
+                for (int32 I = 0; I < OffCount; ++I) { if (Rpm <= EngProf.OffRpms[I]) { OffHi = I; break; } }
                 const int32 OffLo = FMath::Max(0, OffHi - 1);
-                const float OffSpan = FMath::Max(Gt3OffRpms[OffHi] - Gt3OffRpms[OffLo], 1.f);
-                const float OffAlpha = (OffLo == OffHi) ? 0.f : Unit((Rpm - Gt3OffRpms[OffLo]) / OffSpan);
+                const float OffSpan = FMath::Max(EngProf.OffRpms[OffHi] - EngProf.OffRpms[OffLo], 1.f);
+                const float OffAlpha = (OffLo == OffHi) ? 0.f : Unit((Rpm - EngProf.OffRpms[OffLo]) / OffSpan);
                 const float OffWLo = FMath::Cos(OffAlpha * 0.5f * UE_PI);
                 const float OffWHi = FMath::Sin(OffAlpha * 0.5f * UE_PI);
-                const double OffStep0 = double(FMath::Clamp(Rpm / Gt3OffRpms[OffLo], 0.50f, 1.55f) * PitchMul);
-                const double OffStep1 = double(FMath::Clamp(Rpm / Gt3OffRpms[OffHi], 0.50f, 1.55f) * PitchMul);
+                const double OffStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffLo], 1.f), 0.50f, 1.55f) * PitchMul);
+                const double OffStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffHi], 1.f), 0.50f, 1.55f) * PitchMul);
+
+                const FSample* OnSampleLo = Bank->GetSample(EngProf.OnSamples[OnLo]);
+                const FSample* OnSampleHi = Bank->GetSample(EngProf.OnSamples[OnHi]);
+                const FSample* OffSampleLo = Bank->GetSample(EngProf.OffSamples[OffLo]);
+                const FSample* OffSampleHi = Bank->GetSample(EngProf.OffSamples[OffHi]);
 
                 const float OffMix = Unit(RV.Overrun * 0.88f + (1.f - RV.LoadSmooth) * 0.28f * Unit((Rpm - 1800.f) / 2000.f));
                 const float OnWeight = FMath::Cos(OffMix * 0.5f * UE_PI);
                 const float OffWeight = FMath::Sin(OffMix * 0.5f * UE_PI);
-                const float IdleFloor = 0.22f + 0.14f * FMath::SmoothStep(900.f, 1800.f, Rpm);
-                const float RpmBuild = 0.26f + 1.04f * FMath::Pow(Rev, 0.85f);
-                const float LoadBoost = 0.64f + 0.64f * RV.LoadSmooth;
+                const float IdleFloor = EngProf.IdleFloorBase + EngProf.IdleFloorRise * FMath::SmoothStep(EngProf.MinRpm, 1800.f, Rpm);
+                const float RpmBuild = EngProf.RpmBuildBase + EngProf.RpmBuildScale * FMath::Pow(Rev, EngProf.RpmBuildExp);
+                const float LoadBoost = EngProf.LoadBoostBase + EngProf.LoadBoostScale * RV.LoadSmooth;
                 const float CutMul = 1.f - 0.68f * RV.Cut;
-                const float V10Gain = (IdleFloor + RpmBuild * LoadBoost) * CutMul * 0.71f;
+                const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * CutMul * EngProf.MasterEngineGain;
                 const bool bUseOff = (OffWeight > 0.02f);
 
-                const float SatDrive = 1.f + RV.LoadSmooth * (0.32f + 0.68f * Rev);
-                const float SatAsym = 0.14f * RV.LoadSmooth * (0.40f + 0.60f * Rev);
+                const float SatDrive = 1.f + RV.LoadSmooth * (EngProf.SatDriveBase + EngProf.SatDriveRev * Rev);
+                const float SatAsym = EngProf.SatAsym * RV.LoadSmooth * (0.40f + 0.60f * Rev);
                 const float SatNorm = 1.f / (1.f + 0.36f * (SatDrive - 1.f));
 
                 for (int32 I = 0; I < Count; ++I)
@@ -398,15 +424,15 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     GainR += StepGainR;
                     RefGain += StepRefGain;
 
-                    float OnS = SampleLoopLinearMono(Bank->Gt3On[OnLo], RV.Gt3OnPos[OnLo], OnStep0) * OnWLo;
-                    if (OnHi != OnLo) OnS += SampleLoopLinearMono(Bank->Gt3On[OnHi], RV.Gt3OnPos[OnHi], OnStep1) * OnWHi;
+                    float OnS = OnSampleLo ? SampleLoopLinearMono(*OnSampleLo, RV.Gt3OnPos[OnLo], OnStep0) * OnWLo : 0.f;
+                    if (OnHi != OnLo && OnSampleHi) OnS += SampleLoopLinearMono(*OnSampleHi, RV.Gt3OnPos[OnHi], OnStep1) * OnWHi;
                     float OffS = 0.f;
                     if (bUseOff)
                     {
-                        OffS = SampleLoopLinearMono(Bank->Gt3Off[OffLo], RV.Gt3OffPos[OffLo], OffStep0) * OffWLo;
-                        if (OffHi != OffLo) OffS += SampleLoopLinearMono(Bank->Gt3Off[OffHi], RV.Gt3OffPos[OffHi], OffStep1) * OffWHi;
+                        if (OffSampleLo) OffS = SampleLoopLinearMono(*OffSampleLo, RV.Gt3OffPos[OffLo], OffStep0) * OffWLo;
+                        if (OffHi != OffLo && OffSampleHi) OffS += SampleLoopLinearMono(*OffSampleHi, RV.Gt3OffPos[OffHi], OffStep1) * OffWHi;
                     }
-                    const float EngRaw = (OnS * OnWeight + OffS * OffWeight) * V10Gain;
+                    const float EngRaw = (OnS * OnWeight + OffS * OffWeight) * EngGain;
                     const float D = EngRaw * SatDrive;
                     float Mono = FastTanh(D + SatAsym * D * D) * SatNorm;
 
@@ -478,24 +504,29 @@ void FVoice::RenderRivalSubBlock(int32 Count)
         else
         {
             // Tier-2 Mid-Field simplified mono engine-only voice (ranks 5..7 on an 8-car grid).
-            if (RV.Profile == EVehicleProfile::GT3_V10)
+            if (IsGt3IceProfile(RV.Profile))
             {
-                const float Rpm = FMath::Clamp(RV.Rpm, 900.f, 9200.f);
-                const float Rev = Unit((Rpm - 1200.f) / 7400.f);
-                int32 OnHi = FSampleBank::Gt3OnCount - 1;
-                for (int32 I = 0; I < FSampleBank::Gt3OnCount; ++I) { if (Rpm <= Gt3OnRpms[I]) { OnHi = I; break; } }
+                const FEngineAudioProfile& EngProf = GetEngineAudioProfile(RV.Profile);
+                const int32 OnCount = FMath::Clamp(EngProf.OnCount, 1, FEngineAudioProfile::MaxOnBands);
+                const float Rpm = FMath::Clamp(RV.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
+                const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
+                int32 OnHi = OnCount - 1;
+                for (int32 I = 0; I < OnCount; ++I) { if (Rpm <= EngProf.OnRpms[I]) { OnHi = I; break; } }
                 const int32 OnLo = FMath::Max(0, OnHi - 1);
-                const float OnSpan = FMath::Max(Gt3OnRpms[OnHi] - Gt3OnRpms[OnLo], 1.f);
-                const float OnAlpha = (OnLo == OnHi) ? 0.f : Unit((Rpm - Gt3OnRpms[OnLo]) / OnSpan);
+                const float OnSpan = FMath::Max(EngProf.OnRpms[OnHi] - EngProf.OnRpms[OnLo], 1.f);
+                const float OnAlpha = (OnLo == OnHi) ? 0.f : Unit((Rpm - EngProf.OnRpms[OnLo]) / OnSpan);
                 const float OnWLo = FMath::Cos(OnAlpha * 0.5f * UE_PI);
                 const float OnWHi = FMath::Sin(OnAlpha * 0.5f * UE_PI);
-                const double OnStep0 = double(FMath::Clamp(Rpm / Gt3OnRpms[OnLo], 0.50f, 1.55f) * PitchMul);
-                const double OnStep1 = double(FMath::Clamp(Rpm / Gt3OnRpms[OnHi], 0.50f, 1.55f) * PitchMul);
+                const double OnStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnLo], 1.f), 0.50f, 1.55f) * PitchMul);
+                const double OnStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnHi], 1.f), 0.50f, 1.55f) * PitchMul);
 
-                const float IdleFloor = 0.22f + 0.14f * FMath::SmoothStep(900.f, 1800.f, Rpm);
-                const float RpmBuild = 0.26f + 1.04f * FMath::Pow(Rev, 0.85f);
-                const float LoadBoost = 0.64f + 0.64f * RV.LoadSmooth;
-                const float V10Gain = (IdleFloor + RpmBuild * LoadBoost) * 0.71f;
+                const FSample* OnSampleLo = Bank->GetSample(EngProf.OnSamples[OnLo]);
+                const FSample* OnSampleHi = Bank->GetSample(EngProf.OnSamples[OnHi]);
+
+                const float IdleFloor = EngProf.IdleFloorBase + EngProf.IdleFloorRise * FMath::SmoothStep(EngProf.MinRpm, 1800.f, Rpm);
+                const float RpmBuild = EngProf.RpmBuildBase + EngProf.RpmBuildScale * FMath::Pow(Rev, EngProf.RpmBuildExp);
+                const float LoadBoost = EngProf.LoadBoostBase + EngProf.LoadBoostScale * RV.LoadSmooth;
+                const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * EngProf.MasterEngineGain;
 
                 for (int32 I = 0; I < Count; ++I)
                 {
@@ -503,9 +534,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     GainR += StepGainR;
                     RefGain += StepRefGain;
 
-                    float OnS = SampleLoopLinearMono(Bank->Gt3On[OnLo], RV.Gt3OnPos[OnLo], OnStep0) * OnWLo;
-                    if (OnHi != OnLo) OnS += SampleLoopLinearMono(Bank->Gt3On[OnHi], RV.Gt3OnPos[OnHi], OnStep1) * OnWHi;
-                    RV.AirLp += AirCoef * (OnS * V10Gain - RV.AirLp);
+                    float OnS = OnSampleLo ? SampleLoopLinearMono(*OnSampleLo, RV.Gt3OnPos[OnLo], OnStep0) * OnWLo : 0.f;
+                    if (OnHi != OnLo && OnSampleHi) OnS += SampleLoopLinearMono(*OnSampleHi, RV.Gt3OnPos[OnHi], OnStep1) * OnWHi;
+                    RV.AirLp += AirCoef * (OnS * EngGain - RV.AirLp);
                     const float Filt = RV.AirLp;
                     OutL[I] += Filt * GainL;
                     OutR[I] += Filt * GainR;

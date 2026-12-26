@@ -6,6 +6,7 @@
 #include "TourMenuMap.h"
 #include "TourCircuitDiagram.h"
 #include "../HUD/TourSlatePauseMenu.h"
+#include "../HUD/TourDisplayInternal.h"
 #include "../TourDisplay.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -36,16 +37,64 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
 {
     using namespace TourMenu;
     const TArray<FVehicleEntry>& Vehicles = TourMenu::Vehicles();
-    TestTrue(TEXT("At least two vehicles are registered"), Vehicles.Num() >= 2);
+    TestTrue(TEXT("Three vehicles are registered"), Vehicles.Num() >= 3);
     int32 Su7Index = INDEX_NONE;
     int32 Gt3Index = INDEX_NONE;
+    int32 PorscheIndex = INDEX_NONE;
     for (int32 I = 0; I < Vehicles.Num(); ++I)
     {
         if (Vehicles[I].Id == TEXT("su7-ultra")) Su7Index = I;
         if (Vehicles[I].Id == TEXT("huracan-gt3")) Gt3Index = I;
+        if (Vehicles[I].Id == TEXT("porsche-992-gt3-r")) PorscheIndex = I;
     }
     TestTrue(TEXT("Xiaomi SU7 Ultra is registered"), Su7Index != INDEX_NONE);
     TestTrue(TEXT("Lamborghini Huracan GT3 is registered"), Gt3Index != INDEX_NONE);
+    TestTrue(TEXT("Porsche 911 GT3 R (992) is registered"), PorscheIndex != INDEX_NONE);
+    if (PorscheIndex != INDEX_NONE)
+    {
+        const FVehicleEntry& P992 = Vehicles[PorscheIndex];
+        TestEqual(TEXT("Porsche registry id"), P992.RegistryId, FString(TEXT("Porsche992GT3R")));
+        TestEqual(TEXT("Porsche brand"), P992.Brand, FString(TEXT("PORSCHE")));
+        TestEqual(TEXT("Porsche banner tag"), P992.BannerTag, FString(TEXT("GT3")));
+        TestEqual(TEXT("Porsche hero title"), P992.HeroTitle, FString(TEXT("911 GT3 R")));
+        TestTrue(TEXT("Porsche combustion flag & GT3 class"), P992.bCombustion && P992.VehicleClass == ETourVehicleClass::Gt3);
+        TestEqual(TEXT("Porsche default livery"), P992.Paint(0).Id, FString(TEXT("rexy-80")));
+        TestTrue(TEXT("Porsche has multiple paints"), P992.Paints.Num() >= 5);
+        // Verify CLI alias & INI round-trip for Porsche992GT3R.
+        FMenuState P992State;
+        FConfigValues P992Cli;
+        P992Cli.Vehicle = TEXT("992");
+        ApplyConfig(P992State, P992Cli);
+        TestEqual(TEXT("992 alias selects porsche-992-gt3-r"), GetVehicle(P992State).Id, FString(TEXT("porsche-992-gt3-r")));
+    }
+
+    // Verify responsive Garage vehicle-card layout never overflows into Paint panel (X=625) for 2, 3, or 4+ vehicles.
+    for (const int32 Count : {2, 3, 4})
+    {
+        for (int32 Sel = 0; Sel < Count; ++Sel)
+        {
+            int32 VisibleCount = 0;
+            bool bSelectedVisible = false;
+            float PrevRight = -1.f;
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const TourUI::FGarageCardRect R = TourUI::ComputeGarageCardLayout(Count, Sel, I);
+                if (!R.bVisible) continue;
+                ++VisibleCount;
+                if (I == Sel) bSelectedVisible = true;
+                TestTrue(FString::Printf(TEXT("Garage card %d/%d fits strictly inside [70, 601] before Paint box (625)"), I, Count),
+                    R.X >= 70.f && R.X + R.W <= 601.5f && R.W >= 150.f);
+                if (PrevRight > 0.f)
+                {
+                    TestTrue(FString::Printf(TEXT("Garage card %d/%d does not overlap previous card"), I, Count),
+                        R.X >= PrevRight + 4.f);
+                }
+                PrevRight = R.X + R.W;
+            }
+            TestEqual(FString::Printf(TEXT("Garage visible card count for %d cars"), Count), VisibleCount, FMath::Min(Count, 3));
+            TestTrue(FString::Printf(TEXT("Selected car %d is visible in %d-car Garage"), Sel, Count), bSelectedVisible);
+        }
+    }
     if (Gt3Index != INDEX_NONE)
     {
         const FVehicleEntry& Gt3 = Vehicles[Gt3Index];

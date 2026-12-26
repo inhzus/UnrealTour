@@ -1327,9 +1327,19 @@ ATourCarBody::ATourCarBody()
 	}
 }
 
+const FTourWheelLayout& ATourCarBody::Layout() const
+{
+	return bKestrel ? KestrelLayout : Vehicle().WheelLayout;
+}
+
 bool ATourCarBody::IsGT3() const
 {
 	return Vehicle().bGT3();
+}
+
+double ATourCarBody::RearSightlineLift() const
+{
+	return bKestrel ? 0. : Vehicle().RearSightlineLiftCm;
 }
 
 const TourVehicleRegistry::FVehicleEntry& ATourCarBody::Vehicle() const
@@ -1410,10 +1420,10 @@ void ATourCarBody::BeginPlay()
 	}
 	const TourVehicleRegistry::FVehicleEntry& CarEntry =
 		RequestedEntry ? *RequestedEntry : TourVehicleRegistry::Selected();
-	if (CarEntry.bGT3())
+	if (CarEntry.bUsesSplitStaticPackage)
 	{
-		// Lamborghini Huracan GT3: 9 textured static meshes (shell + 4 wheels +
-		// 4 calipers) with baked MI_GT3_* materials assigned by slot name.
+		// Split-package FIA GT3 vehicles (Huracan GT3, Porsche 911 GT3 R 992, ...):
+		// 9 textured static meshes (shell + 4 wheels + 4 calipers) with baked MI_<Prefix>_* materials.
 		auto LoadCarMesh = [&CarEntry](const TCHAR* Part, int32 Corner = INDEX_NONE)
 		{
 			return LoadObject<UStaticMesh>(nullptr, *CarEntry.AssetPath(TEXT("SM"), Part, Corner));
@@ -1433,14 +1443,14 @@ void ATourCarBody::BeginPlay()
 			StaticShell->SetStaticMesh(GT3Shell);
 			if (bShowroomHeroLOD)
 			{
-				// Showroom 70mm telephoto hero: pin lossless LOD0 (729,713 tris).
+				// Showroom 70mm telephoto hero: pin lossless LOD0.
 				StaticShell->bOverrideMinLOD = false;
 				StaticShell->SetForcedLodModel(1);
 			}
 			else if (GT3Shell->GetNumLODs() > 1)
 			{
-				// Track racing (1-8 cars): start at silhouette-preserving LOD1 (~146k tris,
-				// 2x SU7 detail) and step down automatically to LOD2/LOD3 for mid/far AI cars.
+				// Track racing (1-8 cars): start at silhouette-preserving LOD1 and step down
+				// automatically to LOD2/LOD3 for mid/far AI cars.
 				StaticShell->bOverrideMinLOD = true;
 				StaticShell->MinLOD = 1;
 				StaticShell->SetForcedLodModel(0);
@@ -1449,26 +1459,25 @@ void ATourCarBody::BeginPlay()
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
 			GlassSlotIndex = StaticShell->GetMaterialIndex(TEXT("GLASS"));
 			CloseGlassMaterial = (GlassSlotIndex != INDEX_NONE) ? StaticShell->GetMaterial(GlassSlotIndex) : nullptr;
-			// Lift GT3 bodywork by +11.1 mm to authentic FIA GT3 58.0 mm static splitter stance
-			// (was 46.9 mm); wheels stay anchored at -50 cm contact plane with zero CG/aero shift.
-			StaticShell->SetRelativeLocation(FVector(0., 0., TourVehicle::Gt3Susp::StaticShellLiftM * 100.));
-			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), TEXT("BrakeLight"))))
+			// Apply per-vehicle static shell vertical lift (e.g. +11.1 mm on Huracan GT3, 0.0 mm on baked Porsche 992 GT3 R).
+			StaticShell->SetRelativeLocation(FVector(0., 0., CarEntry.StaticShellLiftM * 100.));
+			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), CarEntry.BrakeLightMaterialPart)))
 			{
 				auto* BrakeMID = UMaterialInstanceDynamic::Create(BrakeBase, this);
 				StaticShell->SetMaterialByName(FName(TEXT("BRAKELIGHT")), BrakeMID);
 				TailBrakeLights = BrakeMID;
 			}
-			// GT3 materials are self-contained MI_GT3_* assets assigned at import;
+			// Split-package GT3 materials are self-contained MI_<Prefix>_* assets assigned at import;
 			// clear the SU7 finish pointers so braking only boosts BRAKELIGHT.
 			TailLights = nullptr;
 			TailLensMaterial = nullptr;
 			for (int32 I = 0; I < 4; ++I)
 			{
 				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
-				StaticWheels[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				StaticWheels[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
 				StaticWheels[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
 				StaticCalipers[I]->SetStaticMesh(BrakeMeshes[I]);
-				StaticCalipers[I]->SetRelativeLocation(GT3Layout.Hub(I));
+				StaticCalipers[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
 				StaticCalipers[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
 				Wheels[I]->SetVisibility(false, false);
 				Calipers[I]->SetVisibility(false, false);
@@ -1482,7 +1491,8 @@ void ATourCarBody::BeginPlay()
 			SetWheelSpinSpeed(0.f);
 			return;
 		}
-		UE_LOG(LogTemp, Error, TEXT("TOUR GT3 static mesh assets are missing under /Game/Vehicle/GT3; falling back to SU7 visuals."));
+		UE_LOG(LogTemp, Error, TEXT("TOUR static mesh assets for %s are missing under %s; falling back to SU7 visuals."),
+			CarEntry.Id, CarEntry.AssetRoot);
 	}
 	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel")) && !CarEntry.bGT3();
 	// Prefer pre-built UStaticMesh assets for optimal Lumen HWRT & Virtual Shadow Map frame rate!
@@ -1769,11 +1779,14 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 	if (FMath::IsNearlyEqual(BrakeIntensity, Clamped, 1.e-3f)) return;
 	BrakeIntensity = Clamped;
 	bBraking = Clamped > 0.04f;
+	const auto& Spec = Vehicle();
+	const bool bSplitPackage = Spec.bUsesSplitStaticPackage;
 	if (TailBrakeLights)
 	{
-		if (IsGT3())
+		if (bSplitPackage)
 		{
-			TailBrakeLights->SetScalarParameterValue(TEXT("EmissiveStrength"), FMath::Lerp(2.4f, 9.0f, Clamped));
+			TailBrakeLights->SetScalarParameterValue(Spec.BrakeLightEmissiveParam,
+				FMath::Lerp(Spec.BrakeLightIdleEmissive, Spec.BrakeLightPeakEmissive, Clamped));
 		}
 		else
 		{
@@ -1781,12 +1794,12 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 			TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
 		}
 	}
-	if (TailLights && !IsGT3())
+	if (TailLights && !bSplitPackage)
 	{
 		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::Red].Glow;
 		TailLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 9.5f, Clamped));
 	}
-	if (TailLensMaterial && !IsGT3())
+	if (TailLensMaterial && !bSplitPackage)
 	{
 		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailLens].Glow;
 		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 1.15f, Clamped));
@@ -1808,9 +1821,9 @@ void ATourCarBody::SetWheelSpinSpeed(float RadiansPerSecond)
 void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness)
 {
 	if (!PaintMaterial) return;
-	if (IsGT3())
+	if (Vehicle().bUsesSplitStaticPackage)
 	{
-		// Zero coat selects the unmodified #83 maps and their original clear coat.
+		// Zero coat selects the unmodified racing livery maps and their original clear coat.
 		PaintMaterial->SetScalarParameterValue(TEXT("Repaint"), Coat > 0.f ? 1.f : 0.f);
 		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoat"), Coat);
 		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoatRoughness"), CoatRoughness);

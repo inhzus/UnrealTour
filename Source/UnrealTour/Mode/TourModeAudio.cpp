@@ -155,7 +155,7 @@ void ATourDriver::InitDriveAudio()
 
 void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
 {
-    Sound.Profile = bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
+    Sound.Profile = TourSound::ToAudioVehicleProfile(Vehicle().AudioProfile);
     Sound.SpeedKph = Speed;
     Sound.Gear = Instruments.Gear;
     Sound.Rpm = Instruments.Rpm;

@@ -196,8 +196,9 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
 
     const double Redline = (Data.RedlineRpm > 100.) ? Data.RedlineRpm : FMath::Max(100., Data.DisplayRedline);
     const double UpshiftRpm = Data.UpshiftRpm;
+    const int32 MaxForwardGears = FMath::Max(View->TireState.Profile.NumForwardGears, 2);
     const bool bShiftAlert = !bStale && bIsGT3 && !bCueBraking
-        && (Data.Gear >= 1 && Data.Gear <= 5)
+        && (Data.Gear >= 1 && Data.Gear < MaxForwardGears)
         && (UpshiftRpm > 0. && Data.Rpm >= UpshiftRpm);
     const bool bLimiterRail = !bStale && bIsGT3 && !bCueBraking && Data.bLimiterActive;
 

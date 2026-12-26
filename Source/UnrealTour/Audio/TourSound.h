@@ -80,9 +80,9 @@ private:
         bool bCutEngaged = false;
         bool bBlipEngaged = false;
 
-        // Playback cursors (mono point-source lookup).
-        double Gt3OnPos[FSampleBank::Gt3OnCount] = {};
-        double Gt3OffPos[FSampleBank::Gt3OffCount] = {};
+        // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
+        double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
+        double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
         double EvLowPos = 0.0, EvHighPos = 0.0, EvRegenPos = 0.0;
         double SquealPos = 0.0, KerbPos = 0.0;
         FRivalOneShot OneShots[MaxRivalOneShots] = {};
@@ -206,9 +206,9 @@ private:
     // Round-robin variation cursors for sample groups.
     uint32 GroupCursors[NumSampleGroups] = {};
 
-    // Loop playback cursors (double precision for drift-free long sessions).
-    double Gt3OnPos[FSampleBank::Gt3OnCount] = {};
-    double Gt3OffPos[FSampleBank::Gt3OffCount] = {};
+    // Loop playback cursors (double precision for drift-free long sessions; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
+    double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
+    double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
     double Gt3GearboxPos = 0.0;
 
     double EvLowPos = 0.0;

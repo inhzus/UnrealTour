@@ -362,6 +362,35 @@ FVehicleGeometry FVehicleGeometry::MakeGT3()
     return G;
 }
 
+FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()
+{
+    // Wave 1 physics-1 override slot: replace with Porsche 911 GT3 R (992) front double-wishbone
+    // & rear multi-link kinematics (2.519 m wheelbase, 1.63 m track, 39/61 rear-engine geometry).
+    FVehicleGeometry G = MakeGT3();
+    G.WheelbaseM = 2.519;
+    G.TrackFrontM = 1.63;
+    G.TrackRearM = 1.63;
+    for (FCornerGeometry* Corner : {&G.FrontLeft, &G.FrontRight, &G.RearLeft, &G.RearRight})
+    {
+        Corner->Hardpoints.WheelbaseM = 2.519;
+    }
+    return G;
+}
+
+FVehicleGeometry FVehicleGeometry::MakeForVehicle(ETourVehicleId Id)
+{
+    switch (Id)
+    {
+    case ETourVehicleId::Su7Ultra:
+        return MakeSU7();
+    case ETourVehicleId::Porsche992Gt3R:
+        return MakePorsche992GT3R();
+    case ETourVehicleId::HuracanGt3:
+    default:
+        return MakeGT3();
+    }
+}
+
 FVector ComputeBoxInertia(double MassKg,double LengthM,double WidthM,double HeightM)
 {
     const double M=FMath::Max(0.,MassKg);

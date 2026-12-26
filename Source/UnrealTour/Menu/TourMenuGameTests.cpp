@@ -837,21 +837,23 @@ namespace
                     return Fail(TEXT("R1 Home -> Garage must not rebuild hidden ATourTrack"));
                 bWaitingForHeavyCooldown = true;
             });
-            // Inside GARAGE: analog RT cycles Vehicle (GT3 -> SU7) once without hold-repeat cascade.
+            // Inside GARAGE: analog RT cycles Vehicle (GT3 -> next vehicle, Porsche 911 GT3 R) once without hold-repeat cascade.
             Check([this](const FMenuHarness& H)
             {
                 DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.75f);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Vehicle != 0)
-                    return Fail(TEXT("Analog RT in Garage did not cycle Vehicle to SU7"));
+                const int32 ExpectedNext = (1 + 1) % TourMenu::Vehicles().Num();
+                if (H.Car->Menu.Vehicle != ExpectedNext)
+                    return Fail(TEXT("Analog RT in Garage did not cycle Vehicle to next car"));
                 DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.85f);
                 bWaitingForHeavyCooldown = true;
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Vehicle != 0)
+                const int32 ExpectedNext = (1 + 1) % TourMenu::Vehicles().Num();
+                if (H.Car->Menu.Vehicle != ExpectedNext)
                     return Fail(TEXT("Held analog RT in Garage cascaded Vehicle swap"));
                 DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.0f);
             });

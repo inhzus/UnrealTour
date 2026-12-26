@@ -79,7 +79,7 @@ inline TourSound::FScrapeContactState ComputeFloorSkidState(
     TourSound::EVehicleProfile Profile = TourSound::EVehicleProfile::GT3_V10)
 {
     TourSound::FScrapeContactState Out;
-    const bool bGT3 = (Profile == TourSound::EVehicleProfile::GT3_V10);
+    const bool bGT3 = TourSound::IsGt3IceProfile(Profile);
     Out.Material = bGT3 ? TourSound::EImpactMaterial::HardBarrier : TourSound::EImpactMaterial::ConcreteWall;
     Out.Pan = 0.f;
     Out.DistanceM = 1.2f;

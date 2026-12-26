@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../TourVehicleTypes.h"
 
 // Step 13 Part 1: Pure SI Pacejka Magic Formula 6.2 (MF6.2) core tire force,
 // load-dependent alpha_peak(F_z), negative-camber outer-wheel grip gain,
@@ -347,6 +348,8 @@ namespace TourTireMF62
 
         static FMF62Params PirelliDheGT3Front();
         static FMF62Params PirelliDheGT3Rear();
+        // Per-vehicle GT3 MF6.2 axle factory (Wave 1 physics-1 override slot for Porsche992Gt3R).
+        static FMF62Params ForGt3Axle(ETourVehicleId VehicleId, bool bFront);
     };
 
     struct FMF62Input

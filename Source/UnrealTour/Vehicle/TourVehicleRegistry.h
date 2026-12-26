@@ -1,16 +1,16 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TourVehicleTypes.h"
 #include "Physics/UltraDrive.h"
 #include "Physics/TourVehicle.h"
 
 // Selectable vehicle catalogue for UnrealTour.
 //
 // Selection is driven by the -TourCar=<id> command-line switch (for example
-// `Play.cmd -TourCar=GT3`). The default remains SU7 so every existing launch
-// path, test and benchmark keeps its original behaviour. The main-menu /
-// settings UI can list All() and pass the chosen Id to the game launch as
-// -TourCar=<Id>; see Docs/GT3Vehicle/Vehicle.md for the hook notes.
+// `Play.cmd -TourCar=GT3` or `Play.cmd -TourCar=Porsche992GT3R`). The default
+// remains SU7 so every existing launch path, test and benchmark keeps its
+// original behaviour.
 namespace TourVehicleRegistry
 {
     // [Source/Rationale] Untouched Xiaomi SU7 Ultra Chaos box half-extents (cm),
@@ -22,33 +22,47 @@ namespace TourVehicleRegistry
     inline const FVector Gt3CollisionExtentCm(234.0, 102.5, 32.0);
     // [Source/Rationale] Huracan GT3 EVO2 geometric body midpoint offset (+35.0 cm
     // forward of the 42/58 physical CG origin): places welded collision hull at
-    // X=[-199.0, +269.0] cm (1.6 mm exposed front nose vs +391.6 mm before;
-    // 1.8 mm rear air-box vs 311.8 mm before) while keeping CG & inertia at (0,0,0).
+    // X=[-199.0, +269.0] cm while keeping CG & inertia at (0,0,0).
     inline const FVector Gt3CollisionCenterOffsetCm(35.0, 0.0, 0.0);
+    // [Source/Rationale] Porsche 911 GT3 R (992) Chaos box half-extents (cm),
+    // calibrated to SM_Porsche992GT3R_Shell UE bounds (Docs/Vehicles/Porsche992GT3R/Model-Spec.md):
+    // body X=[-205.14, +261.79] cm, width 204.91 cm, sill-to-belt 64 cm.
+    inline const FVector Porsche992GT3RCollisionExtentCm(233.46, 102.45, 32.0);
+    inline const FVector Porsche992GT3RCollisionCenterOffsetCm(28.33, 0.0, 0.0);
 
-    enum class EKind : uint8
-    {
-        SU7Ultra = 0,
-        HuracanGT3 = 1,
-    };
+    // Backward-compatible alias for the canonical ETourVehicleId enum.
+    using EKind = ETourVehicleId;
 
-    struct FVehicleEntry : TourUltra::FVehicleProfile
+    struct FVehiclePaintDescriptor
     {
         const TCHAR* Id = TEXT("");
-        const TCHAR* DisplayName = TEXT("");
-        const TCHAR* ShortName = TEXT("");
-        const TCHAR* CreditLine = TEXT("");
-        EKind Model = EKind::SU7Ultra;
-        const TCHAR* Category = TEXT("Performance EV");
-        const TCHAR* Drivetrain = TEXT("AWD");
-        const TCHAR* DriveLog = TEXT("Ultra2025");
-        const TCHAR* Finish = TEXT("Yellow");
-        const TCHAR* SourceUrl = TEXT("");
-        const TCHAR* Adaptation = TEXT("");
-        const TCHAR* AssetRoot = TEXT("");
-        double CameraScale = 1., BodyCentreCm = 0.;
+        const TCHAR* Name = TEXT("");
+        FLinearColor Color = FLinearColor::White;
+        float Metallic = 0.f;
+        float Roughness = 0.2f;
+        float Coat = 0.f;
+        float CoatRoughness = 0.19f;
+    };
+
+    // Data-driven visual, asset-mounting, wheel-layout, collision, and lighting geometry spec.
+    // Shared cleanly by ATourCarBody, ATourMenuStage, TourCircuitSurvey, TourContactSim, and Mode.
+    struct FTourVehicleGeometrySpec
+    {
+        bool bUsesSplitStaticPackage = false; // true = 9-mesh Shell + 4xWheel + 4xBrake + MI_*_BrakeLight
+        const TCHAR* AssetRoot = TEXT("");    // e.g. "/Game/Vehicle/GT3" or "/Game/Vehicle/Porsche992GT3R"
+        const TCHAR* AssetPrefix = TEXT("");  // e.g. "GT3" or "Porsche992GT3R"
+        const TCHAR* BrakeLightMaterialPart = TEXT("BrakeLight");
+        const TCHAR* BrakeLightEmissiveParam = TEXT("EmissiveStrength");
+        float BrakeLightIdleEmissive = 2.4f;
+        float BrakeLightPeakEmissive = 9.0f;
+
+        FTourWheelLayout WheelLayout = SU7Layout;
+        double StaticShellLiftM = 0.0;        // Vertical shell lift in ATourCarBody::BeginPlay (m)
+        double CameraScale = 1.0;
+        double BodyCentreCm = 0.0;
+        double RearSightlineLiftCm = 95.0;
         // Authoritative longitudinal distance from actor origin (CG) forward (+X) to front nose/splitter tip (cm).
-        double FrontNoseAheadCm = 0.;
+        double FrontNoseAheadCm = 0.0;
         double LengthM = 0., WidthM = 0., HeightM = 0.;
         FVector CollisionExtentCm = FVector::ZeroVector;
         FVector CollisionCenterOffsetCm = FVector::ZeroVector;
@@ -58,21 +72,59 @@ namespace TourVehicleRegistry
         double VisualArchBumpMaxFrontM = TourVehicle::TravelLimit;
         double VisualArchBumpMaxRearM = TourVehicle::TravelLimit;
         bool bRenderDynamicCamber = false;
-        TArray<FString> Aliases;
 
         double ResolvedFrontNoseAheadCm() const
         {
             return FrontNoseAheadCm > 0.0 ? FrontNoseAheadCm : (BodyCentreCm + 0.5 * LengthM * 100.0);
         }
 
-        // Standard split meshes use the same corner order as the contact solver.
+        // Standard split meshes use the same corner order as the contact solver (0=FL, 1=FR, 2=RL, 3=RR).
         FString AssetPath(const TCHAR* Prefix, const TCHAR* Part, int32 Corner = INDEX_NONE) const;
+    };
+
+    struct FVehicleEntry : TourUltra::FVehicleProfile, FTourVehicleGeometrySpec
+    {
+        const TCHAR* Id = TEXT("");           // Stable CLI/registry ID (e.g. "SU7", "GT3", "Porsche992GT3R")
+        const TCHAR* MenuId = TEXT("");       // Stable Menu/INI slug (e.g. "su7-ultra", "huracan-gt3", "porsche-992-gt3-r")
+        ETourVehicleId Model = ETourVehicleId::Su7Ultra;
+        ETourAudioProfileId AudioProfile = ETourAudioProfileId::EvSu7Ultra;
+
+        // UI & Localization-Clean Metadata (eliminates hardcoded 2-car strings in Menu/Slate).
+        const TCHAR* Brand = TEXT("");        // e.g. "XIAOMI", "LAMBORGHINI", "PORSCHE"
+        const TCHAR* BannerTag = TEXT("");    // e.g. "ELECTRIC", "GT3"
+        const TCHAR* HeroTitle = TEXT("");    // e.g. "SU7 Ultra", "Huracán GT3", "911 GT3 R"
+        const TCHAR* DisplayName = TEXT("");
+        const TCHAR* ShortName = TEXT("");
+        const TCHAR* CreditLine = TEXT("");
+        const TCHAR* Category = TEXT("Performance EV");
+        const TCHAR* Drivetrain = TEXT("AWD");
+        const TCHAR* DrivetrainLabel = TEXT("Tri-motor AWD");
+        const TCHAR* PhysicsLabel = TEXT("TourUltra envelope  /  active physics");
+        const TCHAR* DriveLog = TEXT("Ultra2025");
+        const TCHAR* Finish = TEXT("Yellow");
+        const TCHAR* SourceUrl = TEXT("");
+        const TCHAR* Adaptation = TEXT("");
+        double DisplayZeroTo100S = 2.39;
+        double DisplayTopSpeedKph = 362.0;
+
+        // Driver control / steering ergonomics (replaces hardcoded bGT3 ? 26 : 31 ternaries).
+        double SteerMaxLockDeg = 31.0;
+        double SteeringRatio = 13.5;
+        double EstMaxLatG = 1.55;
+
+        TArray<FVehiclePaintDescriptor> Paints;
+        TArray<FString> PreferredAiPaintOrder;
+        TArray<FString> Aliases;
+
+        const FTourVehicleGeometrySpec& GeometrySpec() const { return *this; }
     };
 
     UNREALTOUR_API const TArray<FVehicleEntry>& All();
     UNREALTOUR_API FString NormalizeId(const FString& Raw);
     UNREALTOUR_API const FVehicleEntry* Find(const FString& IdOrAlias);
     UNREALTOUR_API const FVehicleEntry& Selected();
-    UNREALTOUR_API const FVehicleEntry& ByKind(EKind Kind);
+    UNREALTOUR_API const FVehicleEntry& ByKind(ETourVehicleId Kind);
+    UNREALTOUR_API const FVehicleEntry& GetVehicleSpec(ETourVehicleId Id);
+    UNREALTOUR_API TArray<const FVehicleEntry*> ByClass(ETourVehicleClass Class);
     UNREALTOUR_API TourUltra::FVehicleProfile MakeProfile(const FVehicleEntry& Entry);
 }

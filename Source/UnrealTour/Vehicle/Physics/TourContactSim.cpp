@@ -1057,7 +1057,11 @@ public:
         : World(InWorld)
         , Solver(InSolver)
     {
-        // Pre-warm immutable physics LUTs on GT so ParallelFor workers never race on first init.
+        // Pre-warm immutable physics LUTs for every registered vehicle on GT so ParallelFor workers never race on first init.
+        for (uint8 IdIdx = 0; IdIdx < static_cast<uint8>(ETourVehicleId::Count); ++IdIdx)
+        {
+            (void)TourContact::GetSuspensionLutForVehicle(static_cast<ETourVehicleId>(IdIdx));
+        }
         (void)TourContact::GetSuspensionLut();
         (void)TourContact::GetSuspensionLutGT3();
         (void)TourRoadRoughness::EvaluateWorld(0., 0., FVector2D(1., 0.), TourRoadRoughness::ESurfaceClass::ClassA);

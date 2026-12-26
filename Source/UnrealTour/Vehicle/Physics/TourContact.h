@@ -94,6 +94,24 @@ inline TourSurface::FFloorConfig MakeFloorConfig(bool bUseGt3)
     }
     return Cfg;
 }
+
+inline TourSurface::FFloorConfig MakeFloorConfigForVehicle(ETourVehicleId Id, bool bUseGt3)
+{
+    TourSurface::FFloorConfig Cfg = MakeFloorConfig(bUseGt3);
+    if (!bUseGt3) return Cfg;
+    switch (Id)
+    {
+    case ETourVehicleId::Porsche992Gt3R:
+        // Wave 1 physics-1 override slot: 911 GT3 R (992) 58.0 mm baked splitter & 2.519 m wheelbase floor span.
+        Cfg.CgFromFrontM = 2.25;
+        Cfg.WheelbaseM = 2.25 + 0.9824;
+        break;
+    case ETourVehicleId::HuracanGt3:
+    default:
+        break;
+    }
+    return Cfg;
+}
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
@@ -180,6 +198,15 @@ inline const FSuspensionLut& GetSuspensionLutGT3()
 {
     static const FSuspensionLut Lut(TourSuspension::FVehicleGeometry::MakeGT3());
     return Lut;
+}
+inline const FSuspensionLut& GetSuspensionLutForVehicle(ETourVehicleId Id)
+{
+    static const FSuspensionLut Luts[static_cast<int32>(ETourVehicleId::Count)] = {
+        FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::Su7Ultra)),
+        FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::HuracanGt3)),
+        FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::Porsche992Gt3R)),
+    };
+    return Luts[VehicleIdIndex(Id)];
 }
 
 struct FPoint
@@ -526,7 +553,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         CR=FMath::Cos(FMath::DegreesToRadians(RightDeg));
     }
     const bool bUseGt3Floor=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
-    const TourSurface::FFloorConfig FloorCfg=MakeFloorConfig(bUseGt3Floor);
+    const TourSurface::FFloorConfig FloorCfg=MakeFloorConfigForVehicle(Prof.VehicleId, bUseGt3Floor);
     constexpr double PatchHL=.135;
     constexpr double PatchHW=.14;
     for (int32 J=0; J<N; ++J)
@@ -950,7 +977,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         }
         if (bUseGt3Susp) TourVehicle::AntiRollGT3(TravelAll,LoadAll,ArbAll);
         else TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
-        const auto& SuspLut=bUseGt3Susp ? GetSuspensionLutGT3() : GetSuspensionLut();
+        const auto& SuspLut=bUseGt3Susp ? GetSuspensionLutForVehicle(Prof.VehicleId) : GetSuspensionLut();
         // Step 7: zero-sum wishbone anti-dive / anti-squat load transfer for GT3.
         // Transfers a kinematic fraction of longitudinal pitch load through the
         // suspension links (opposing nose dive under braking and rear squat under

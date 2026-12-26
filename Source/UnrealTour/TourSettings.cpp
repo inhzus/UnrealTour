@@ -196,12 +196,12 @@ bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscal
     if (OutReason) OutReason->Reset();
     if (Id == ESettingId::VectorLevel && bIsGT3)
     {
-        if (OutReason) *OutReason = TEXT("N/A on Huracan GT3 (RWD mechanical LSD — SU7 Ultra EV only)");
+        if (OutReason) *OutReason = TEXT("N/A on FIA GT3 (RWD mechanical LSD — SU7 Ultra EV only)");
         return false;
     }
     if (Id == ESettingId::TcCutLevel && !bIsGT3)
     {
-        if (OutReason) *OutReason = TEXT("N/A on SU7 Ultra (single-stage 15 ms EV eTCS — GT3 V10 only)");
+        if (OutReason) *OutReason = TEXT("N/A on SU7 Ultra (single-stage 15 ms EV eTCS — FIA GT3 only)");
         return false;
     }
     return IsSettingAvailable(Id, Draft, Caps, OutReason);
@@ -751,7 +751,7 @@ const TArray<FOptionDef>& Options()
             TEXT("GT3 TC1 slip/yaw trigger threshold or SU7 Ultra 15 ms EV eTCS strength (0% off, 25% default)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::TcCutLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("TC2 Ignition Cut (GT3)"), TEXT("Assists"), TEXT("TC2"),
-            TEXT("Huracan GT3 V10 discrete 20 ms ignition-cut severity when TC1 triggers (50% default; N/A on SU7 EV)."),
+            TEXT("FIA GT3 discrete 20 ms ignition-cut severity when TC1 triggers (50% default; N/A on SU7 EV)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::EscLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Stability Control (ESC)"), TEXT("Assists"), TEXT("ESC"),
             TEXT("ESC yaw-moment and brake-vectoring strength (0% authentic GT3 default, 35% SU7 road/track default)."),
@@ -759,7 +759,7 @@ const TArray<FOptionDef>& Options()
         {ESettingId::CountersteerAssist, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Countersteer Assist"), TEXT("Assists"), TEXT("CountersteerAssist"),
             TEXT("Optional gamepad/keyboard countersteer aid for rear oversteer (OFF / WEAK / STRONG). Automatically bypassed on DirectInput8 steering wheels.")},
         {ESettingId::VectorLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Torque Vectoring"), TEXT("Assists"), TEXT("Vector"),
-            TEXT("Independent dual-rear-motor electric torque vectoring (SU7 Ultra EV only; N/A on RWD Huracan GT3)."),
+            TEXT("Independent dual-rear-motor electric torque vectoring (SU7 Ultra EV only; N/A on RWD FIA GT3)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::LaunchControl, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Launch Control"), TEXT("Assists"), TEXT("Launch"),
             TEXT("Standstill full-throttle launch ramp and traction limiting (on by default).")},
@@ -840,7 +840,7 @@ const TArray<FOptionDef>& Options()
         {ESettingId::FfbInvert, ECategory::Controls, EOptionKind::Toggle, TEXT("Invert FFB"), TEXT("Controls"), TEXT("FfbInvert"),
             TEXT("Invert DirectInput8 steering-wheel constant-force polarity for reversed wheel drivers.")},
         {ESettingId::WheelRotationDeg, ECategory::Controls, EOptionKind::Choice, TEXT("Wheel Rotation"), TEXT("Controls"), TEXT("WheelRotationDeg"),
-            TEXT("Hardware steering-wheel lock-to-lock rotation angle (540 DEG Huracan GT3 default).")},
+            TEXT("Hardware steering-wheel lock-to-lock rotation angle (540 DEG FIA GT3 default).")},
     };
     return Table;
 }

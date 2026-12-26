@@ -47,6 +47,53 @@ inline constexpr double StartHoldDampingRatio=1.0;           // dimensionless, c
 inline constexpr double StartHoldYawDampingPerKg=28.0;       // N*m*s/(rad*kg), road-normal yaw damping per unit mass
 inline constexpr double StartHoldMaxGripShare=0.55;          // dimensionless, static-friction hold cap (55% of total tire grip)
 inline constexpr double StartHoldAnchorResetDistM=0.50;      // m, teleport re-anchor threshold (matches Unsprung::TeleportResetThresholdM)
+// [Source/Rationale] Lamborghini Huracan GT3 EVO2 underbody / front splitter
+// floor-contact calibration (Item 158 / Item 162):
+// - Gt3FloorMeshBaseHeightM (46.9 mm) is SM_GT3_Shell's raw front splitter bottom
+//   above road at 50 cm origin; adding Gt3Susp::StaticShellLiftM (+11.1 mm) yields
+//   Gt3FloorStaticHeightM = 58.0 mm (real FIA GT3 58-60 mm race splitter clearance).
+// - Gt3FloorPlankClearanceM (6.0 mm) engages progressive titanium skid-block
+//   contact cleanly before 0 mm asphalt penetration while remaining exact 0 N during
+//   normal driving, 250 km/h 2.2 g sweepers, 49.5 mm FIA kerbs, Silverstone GT3
+//   (min front +12.8 mm), and Spa GT3 Eau Rouge (min front +12.0 mm, rear +6.3 mm).
+// - Gt3FloorFrontOverhangM (2.25 m) and Gt3FloorRearOverhangM (1.113 m, FIA flat
+//   floor trailing edge at rear axle before diffuser upsweep) capture actual CG-to-
+//   splitter and CG-to-floor lever arms; Gt3FloorWidthM (1.20 m, half-span 0.60 m)
+//   matches the flat central front splitter / FIA skid beam width for live roll dip.
+inline constexpr double Gt3FloorMeshBaseHeightM=0.0469;      // m (46.9 mm), raw SM_GT3_Shell splitter bottom height
+inline constexpr double Gt3FloorStaticHeightM=Gt3FloorMeshBaseHeightM+TourVehicle::Gt3Susp::StaticShellLiftM; // m (58.0 mm), FIA GT3 static splitter clearance
+inline constexpr double Gt3FloorPlankClearanceM=0.006;       // m (6.0 mm), progressive titanium skid-block engagement height
+inline constexpr double Gt3FloorFrontOverhangM=2.25;         // m, CG to front splitter floor edge lever arm
+inline constexpr double Gt3FloorRearOverhangM=1.113;         // m, CG to rear flat-floor trailing edge (rear axle line before diffuser upsweep)
+inline constexpr double Gt3FloorWidthM=1.20;                 // m, flat central splitter / FIA skid beam lateral span for roll dip
+inline constexpr double Gt3FloorStiffnessNPerM=1200000.0;    // N/m, race titanium/carbon skid-block contact stiffness (omega*H=0.052 << 2)
+inline constexpr double Gt3FloorDamperNsPerM=14000.0;        // N*s/m, skid-block vertical impact damping
+inline constexpr double Gt3FloorMaxForceN=35000.0;           // N, per-end skid-block vertical force ceiling
+inline constexpr double Gt3FloorFrictionMu=0.45;             // dimensionless, titanium-on-asphalt skid friction
+
+inline TourSurface::FFloorConfig MakeFloorConfig(bool bUseGt3)
+{
+    TourSurface::FFloorConfig Cfg;
+    if (bUseGt3)
+    {
+        Cfg.ClearanceM=Gt3FloorPlankClearanceM;
+        Cfg.StiffnessNPerM=Gt3FloorStiffnessNPerM;
+        Cfg.DamperNsPerM=Gt3FloorDamperNsPerM;
+        Cfg.MaxForceN=Gt3FloorMaxForceN;
+        Cfg.FrictionMu=Gt3FloorFrictionMu;
+        Cfg.CgFromFrontM=Gt3FloorFrontOverhangM;
+        Cfg.WheelbaseM=Gt3FloorFrontOverhangM+Gt3FloorRearOverhangM;
+        Cfg.TrackM=Gt3FloorWidthM;
+    }
+    else
+    {
+        Cfg.ClearanceM=.025;
+        Cfg.StiffnessNPerM=60000.;
+        Cfg.DamperNsPerM=1500.;
+        Cfg.MaxForceN=25000.;
+    }
+    return Cfg;
+}
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
@@ -478,11 +525,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         SR=FMath::Sin(FMath::DegreesToRadians(RightDeg));
         CR=FMath::Cos(FMath::DegreesToRadians(RightDeg));
     }
-    TourSurface::FFloorConfig FloorCfg;
-    FloorCfg.ClearanceM=.025;
-    FloorCfg.StiffnessNPerM=60000.;
-    FloorCfg.DamperNsPerM=1500.;
-    FloorCfg.MaxForceN=25000.;
+    const bool bUseGt3Floor=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+    const TourSurface::FFloorConfig FloorCfg=MakeFloorConfig(bUseGt3Floor);
     constexpr double PatchHL=.135;
     constexpr double PatchHW=.14;
     for (int32 J=0; J<N; ++J)
@@ -1261,25 +1305,61 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         // Floor/bottoming contact coupling for extreme compression/dive.
         if (Vehicle&&Vehicle->bSurfaceActive)
         {
-            // Ground-relative average ride height from suspension compression:
-            // nominal 0.10 m minus mean travel (positive = compression).
-            const double AvgTravel=.25*(TravelAll[0]+TravelAll[1]+TravelAll[2]+TravelAll[3]);
-            const double RideProxy=FMath::Max(.01,.10-AvgTravel);
             const double Pitch=FMath::Asin(FMath::Clamp(Forward | RoadUp,-.25,.25));
             const double VzRel=State.V | RoadUp;
+            double RideProxy=0.;
+            double FloorDivePitchRad=-Pitch;
+            double FloorRollRad=0.;
+            if (bUseGt3Floor)
+            {
+                // CG-weighted suspension drop from FIA 58.0 mm static splitter clearance.
+                // When all 4 wheels are supported, measure dive pitch and roll directly
+                // against the 4-wheel contact plane (exact match to -Pitch/BodyRollRad on
+                // flat roads while eliminating kerb-step double-counting on 49.5 mm kerbs).
+                const double FrontHeave=.5*(TravelAll[0]+TravelAll[1]);
+                const double RearHeave=.5*(TravelAll[2]+TravelAll[3]);
+                const double CgTravelM=Prof.StaticFrontShare*FrontHeave+(1.-Prof.StaticFrontShare)*RearHeave;
+                RideProxy=FMath::Max(0.,Gt3FloorStaticHeightM-CgTravelM);
+                const bool bAllSupported=Samples[0].Supported && Samples[1].Supported
+                    && Samples[2].Supported && Samples[3].Supported;
+                if (bAllSupported)
+                {
+                    FloorDivePitchRad=(FrontHeave-RearHeave)/FMath::Max(.5,WheelbaseM);
+                    FloorRollRad=.5*((TravelAll[1]-TravelAll[0])+(TravelAll[3]-TravelAll[2]))/FMath::Max(.5,Prof.TrackM);
+                }
+                else
+                {
+                    FloorRollRad=BodyRollRad;
+                }
+            }
+            else
+            {
+                // Ground-relative average ride height from suspension compression:
+                // nominal 0.10 m minus mean travel (positive = compression).
+                const double AvgTravel=.25*(TravelAll[0]+TravelAll[1]+TravelAll[2]+TravelAll[3]);
+                RideProxy=FMath::Max(.01,.10-AvgTravel);
+            }
             // EvaluateFloor uses dive-positive pitch relative to the local 3D road plane
             // (bit-identical to Forward.Z/State.V.Z on flat ground; prevents phantom
             // bottoming on steep 3D grades like Spa's Endurance descent & Raidillon).
-            const auto Floor=TourSurface::EvaluateFloor(RideProxy,-Pitch,0.,VzRel,
+            const auto Floor=TourSurface::EvaluateFloor(RideProxy,FloorDivePitchRad,FloorRollRad,VzRel,
                 State.V.Size2D(),FloorCfg);
             if (Floor.bTouching)
             {
-                // Apply bottoming as a CG vertical stop + floor friction drag
-                // (avoids predictor instability on hard drop/kerb landings).
                 const FVector Ffloor=Up*(Floor.FrontForceN+Floor.RearForceN)
                     -State.V.GetSafeNormal2D()*Floor.DragForceN;
                 Step.Floor+=Ffloor;
                 Force+=Ffloor;
+                if (bUseGt3Floor)
+                {
+                    // Pitch-restoring titanium skid-block moment about CG at the actual
+                    // 2.25 m front splitter / 1.65 m rear diffuser lever arms; closed in
+                    // Step.TorqueFloor so FForceLedger::Validate() remains exact.
+                    const FVector Tfloor=((Forward*Gt3FloorFrontOverhangM)^(Up*Floor.FrontForceN))
+                        +((-Forward*Gt3FloorRearOverhangM)^(Up*Floor.RearForceN));
+                    Step.TorqueFloor+=Tfloor;
+                    Torque+=Tfloor;
+                }
             }
         }
         Step.Applied=Force;

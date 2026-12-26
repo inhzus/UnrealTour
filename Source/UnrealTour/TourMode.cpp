@@ -11,6 +11,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -79,6 +80,14 @@ ATourDriver::ATourDriver()
     Chassis->SetAngularDamping(float(TourContact::DefaultAngularDampingPerS));
     Chassis->SetLinearDamping(.008f);
     Chassis->SetUseCCD(true);
+    // Optional welded offset collision hull (disabled/unwelded for centered SU7,
+    // welded at +34.5 cm forward with bContributeToMass=false for Huracan GT3).
+    ChassisCollider = CreateDefaultSubobject<UBoxComponent>(TEXT("ChassisCollider"));
+    ChassisCollider->SetupAttachment(Chassis);
+    ChassisCollider->InitBoxExtent(FVector(1., 1., 1.));
+    ChassisCollider->SetSimulatePhysics(false);
+    ChassisCollider->BodyInstance.bAutoWeld = true;
+    ChassisCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Follow"));
     Camera->SetupAttachment(Chassis);
     Camera->SetAbsolute(false, true, false);
@@ -346,8 +355,7 @@ void ATourDriver::InitDrive()
     const bool bLegacy = FParse::Param(CmdLine, TEXT("TourLegacy"));
     bUltra = Body && (bGT3 || ((&Body->Layout() == &SU7Layout) && !bLegacy));
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
-    if (!CarSpec.CollisionExtentCm.IsZero()) Chassis->SetBoxExtent(CarSpec.CollisionExtentCm, false);
-    else Chassis->SetBoxExtent(FVector(244, 98, 33), false);
+    ConfigureChassisCollider(CarSpec);
     Powertrain = {};
     ApplyRuntimeSettings(true, nullptr);
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
@@ -448,6 +456,51 @@ void ATourDriver::InitDrive()
     UE_LOG(LogTemp, Display, TEXT("TOUR drivetrain=%s"), bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
     UE_LOG(LogTemp, Display, TEXT("TOUR ready, body=%d mass=%.1f raceMode=%s cars=%d"),
         IsValid(Body.Get()), Chassis->GetMass(), *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num());
+}
+
+void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEntry& CarSpec)
+{
+    const FVector ExtentCm = !CarSpec.CollisionExtentCm.IsZero()
+        ? CarSpec.CollisionExtentCm
+        : TourVehicleRegistry::DefaultSU7CollisionExtentCm;
+    const FVector OffsetCm = CarSpec.CollisionCenterOffsetCm;
+    // Keep Chassis centered at actor CG origin with exact vehicle extents so Chaos
+    // mass/inertia and GetScaledBoxExtent() stay exact for every subsystem.
+    Chassis->SetBoxExtent(ExtentCm, false);
+    if (ChassisCollider && !OffsetCm.IsNearlyZero(1.e-3))
+    {
+        // Mass-only carrier on Chassis at (0,0,0): exact 42/58 CG & diagonal box
+        // inertia, zero collision contacts on the unshifted mass box.
+        Chassis->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+        Chassis->SetCollisionResponseToAllChannels(ECR_Ignore);
+        // Welded offset hull aligned to SM_GT3_Shell geometric center (+34.5 cm):
+        // bContributeToMass=false keeps COM & inertia 100% anchored at the 42/58 CG.
+        Chassis->BodyInstance.UnWeld(&ChassisCollider->BodyInstance);
+        ChassisCollider->SetRelativeLocation(OffsetCm);
+        ChassisCollider->SetBoxExtent(ExtentCm, false);
+        if (UBodySetup* ColliderSetup = ChassisCollider->GetBodySetup())
+        {
+            for (FKBoxElem& Elem : ColliderSetup->AggGeom.BoxElems)
+                Elem.SetContributeToMass(false);
+        }
+        ChassisCollider->SetCollisionProfileName(TEXT("PhysicsActor"));
+        ChassisCollider->SetUseCCD(true);
+        ChassisCollider->SetNotifyRigidBodyCollision(true);
+        ChassisCollider->RecreatePhysicsState();
+        Chassis->BodyInstance.UpdateMassProperties();
+    }
+    else
+    {
+        // SU7 & centered-hull vehicles: Chassis directly owns the centered PhysicsActor box.
+        if (ChassisCollider)
+        {
+            Chassis->BodyInstance.UnWeld(&ChassisCollider->BodyInstance);
+            ChassisCollider->SetRelativeLocation(FVector::ZeroVector);
+            ChassisCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        }
+        Chassis->SetCollisionProfileName(TEXT("PhysicsActor"));
+        Chassis->BodyInstance.UpdateMassProperties();
+    }
 }
 
 void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)

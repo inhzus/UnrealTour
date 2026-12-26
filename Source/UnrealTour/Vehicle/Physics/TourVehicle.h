@@ -49,6 +49,30 @@ namespace Gt3Susp
     // stiffening moderate trail-braking pitch (~19 mm heave), mid-corner roll, or kerb absorption.
     inline constexpr double FrontHeavePackerStartM=.021;   // m, symmetric front-axle heave packer onset
     inline constexpr double FrontHeavePackerRateNPerM2=2.4e7; // N/m^2, progressive heave packer stiffness (per front wheel)
+    // [Source] Real FIA GT3 (Huracan GT3 EVO2) rear third/heave polyurethane packer:
+    // engages only on symmetric rear-axle heave >27 mm (above normal cornering and
+    // straights, strongly active under Spa Eau Rouge 3.1 G valley compression) to keep
+    // rear travel strictly within the rear wheel-arch / floor envelope without
+    // stiffening single-wheel kerb absorption or corner-exit roll compliance.
+    inline constexpr double RearHeavePackerStartM=.027;    // m, symmetric rear-axle heave packer onset
+    inline constexpr double RearHeavePackerRateNPerM2=5.5e7; // N/m^2, progressive rear heave packer stiffness (per rear wheel)
+    // [Source/Rationale] FIA GT3 Huracan EVO2 static shell ride-height lift (+11.1 mm):
+    // raises SM_GT3_Shell from Sketchfab static 46.9 mm splitter height to authentic
+    // FIA GT3 58.0 mm race setup spec (58-60 mm homologated range), giving 48.1 mm
+    // front outer fender clearance (was 37.0 mm) and 61.1 mm rear wheel-arch clearance
+    // (was 50.0 mm) so 49.5 mm FIA kerbs at 220 km/h never scrape the splitter while
+    // keeping chassis CG/origin at 50.0 cm and all 4 tire bottoms flush on the road.
+    inline constexpr double StaticShellLiftM=.0111;        // m (+11.1 mm), GT3 static FIA 58.0 mm splitter stance lift
+    // [Source/Rationale] Visual wheel-arch bump compression ceilings (m) calibrated to
+    // SM_GT3_Shell wheel-arch geometry (37 mm base / 48.1 mm lifted front outer fender
+    // crown, 50 mm base / 61.1 mm lifted rear arch), leaving ample clearance headroom
+    // (compatible with both current 407.6 mm and upcoming visuals Item 163 305-325 mm
+    // normalized front slicks) while normal braking/driving stays below the clamp.
+    inline constexpr double VisualArchBumpMaxFrontM=.032;  // m (32.0 mm), GT3 front visual arch compression clamp
+    inline constexpr double VisualArchBumpMaxRearM=.044;   // m (44.0 mm), GT3 rear visual arch compression clamp
+    // [Tuned] Minimum chassis-Up Z cosine denominator when projecting world-Z unsprung hub
+    // height onto chassis-local Up (prevents division/collapse at extreme pitch/roll >75 deg).
+    inline constexpr double VisualSlopeUpZMin=.25;         // dimensionless, chassis-Up Z projection floor
     inline constexpr double BumpStopStartM=.042;           // m, per-corner race polyurethane packer onset (clear of 1.6g corner roll)
     inline constexpr double BumpStopRateNPerM2=8.0e6;      // N/m^2, progressive per-corner packer stiffness
     // [Source/Rationale] Diagnostic safety ceiling (20,000 N): provides unclipped
@@ -212,6 +236,18 @@ inline void AntiRollGT3(const double Travel[4],double Load[4],double Arb[4])
         const double PackerN=Gt3Susp::FrontHeavePackerRateNPerM2*HeaveOver*HeaveOver;
         if (Load[0]>0.) Load[0]+=PackerN;
         if (Load[1]>0.) Load[1]+=PackerN;
+    }
+    // Real GT3 rear third/heave packer: responds strictly to symmetric rear
+    // axle heave so Eau Rouge 3.1 G valley compression cannot bottom the rear
+    // tires past the 50 mm rear wheel-arch clearance, while leaving single-wheel
+    // kerb strikes and normal straights (<30 mm) completely unperturbed.
+    const double RearHeave=.5*(Travel[2]+Travel[3]);
+    const double RearOver=RearHeave-Gt3Susp::RearHeavePackerStartM;
+    if (RearOver>0.)
+    {
+        const double RearPackerN=Gt3Susp::RearHeavePackerRateNPerM2*RearOver*RearOver;
+        if (Load[2]>0.) Load[2]+=RearPackerN;
+        if (Load[3]>0.) Load[3]+=RearPackerN;
     }
     for (int32 Axle=0; Axle<2; ++Axle)
     {

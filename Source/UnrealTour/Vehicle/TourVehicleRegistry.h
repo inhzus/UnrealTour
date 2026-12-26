@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Physics/UltraDrive.h"
+#include "Physics/TourVehicle.h"
 
 // Selectable vehicle catalogue for UnrealTour.
 //
@@ -12,6 +13,19 @@
 // -TourCar=<Id>; see Docs/GT3Vehicle/Vehicle.md for the hook notes.
 namespace TourVehicleRegistry
 {
+    // [Source/Rationale] Untouched Xiaomi SU7 Ultra Chaos box half-extents (cm),
+    // centered at actor CG origin (4.88 m x 1.96 m x 0.66 m).
+    inline const FVector DefaultSU7CollisionExtentCm(244.0, 98.0, 33.0);
+    // [Source/Rationale] Lamborghini Huracan GT3 EVO2 Chaos box half-extents (cm),
+    // calibrated to SM_GT3_Shell UE bounds X=[-198.82, +269.16] cm (manifest [-198.54, +267.44] cm),
+    // body width 205 cm (excl. mirrors), sill-to-belt height 64 cm: half-extents (234.0, 102.5, 32.0) cm.
+    inline const FVector Gt3CollisionExtentCm(234.0, 102.5, 32.0);
+    // [Source/Rationale] Huracan GT3 EVO2 geometric body midpoint offset (+35.0 cm
+    // forward of the 42/58 physical CG origin): places welded collision hull at
+    // X=[-199.0, +269.0] cm (1.6 mm exposed front nose vs +391.6 mm before;
+    // 1.8 mm rear air-box vs 311.8 mm before) while keeping CG & inertia at (0,0,0).
+    inline const FVector Gt3CollisionCenterOffsetCm(35.0, 0.0, 0.0);
+
     enum class EKind : uint8
     {
         SU7Ultra = 0,
@@ -37,6 +51,13 @@ namespace TourVehicleRegistry
         double FrontNoseAheadCm = 0.;
         double LengthM = 0., WidthM = 0., HeightM = 0.;
         FVector CollisionExtentCm = FVector::ZeroVector;
+        FVector CollisionCenterOffsetCm = FVector::ZeroVector;
+        // Visual wheel alignment & arch envelope (deg / m; negative camber leans wheel top inboard).
+        double StaticFrontCamberDeg = 0.;
+        double StaticRearCamberDeg = 0.;
+        double VisualArchBumpMaxFrontM = TourVehicle::TravelLimit;
+        double VisualArchBumpMaxRearM = TourVehicle::TravelLimit;
+        bool bRenderDynamicCamber = false;
         TArray<FString> Aliases;
 
         double ResolvedFrontNoseAheadCm() const

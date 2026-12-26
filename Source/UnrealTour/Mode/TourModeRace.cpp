@@ -90,8 +90,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     LastSoundFrame.Profile = bGT3 ? TourSound::EVehicleProfile::GT3_V10 : TourSound::EVehicleProfile::EV_SU7Ultra;
     LastSoundFrame.RedlineRpm = Instruments.DisplayRedline;
     LastSoundFrame.Rpm = Instruments.Rpm;
-    if (!CarSpec.CollisionExtentCm.IsZero()) Chassis->SetBoxExtent(CarSpec.CollisionExtentCm, false);
-    else Chassis->SetBoxExtent(FVector(244, 98, 33), false);
+    ConfigureChassisCollider(CarSpec);
     Powertrain = {};
     Battery = {};
     ApplyPhysicsSettings(false);

@@ -19,7 +19,8 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
         return;
     const bool bSolidBarrier = TourTrackCollision::IsSolidBarrier(OtherComp);
     const bool bTyreBarrier = TourTrackCollision::IsTyreBarrier(OtherComp);
-    if (ManualLog.File && MyComp==Chassis && bSolidBarrier)
+    const bool bIsChassisComp = (MyComp == Chassis || (ChassisCollider && MyComp == ChassisCollider));
+    if (ManualLog.File && bIsChassisComp && bSolidBarrier)
     {
         // Collapse a continuous scrape into one incident.
         if (Time-ManualLog.LastContact>.25)
@@ -30,7 +31,7 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
         }
         ManualLog.LastContact=Time;
     }
-    if (MyComp==Chassis)
+    if (bIsChassisComp)
     {
         // Step 11B-1: capture chassis collision impulse DeltaV (m/s) for one-shot haptics.
         if (bSolidBarrier || Cast<ATourDriver>(Other))

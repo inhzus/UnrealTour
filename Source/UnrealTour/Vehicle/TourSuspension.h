@@ -1,9 +1,66 @@
 #pragma once
 #include "../Track/TourTrack.h"
+#include "TourCarBody.h"
 #include "Physics/TourVehicle.h"
 
 namespace TourDrive
 {
+// Pure chassis-local visual wheel pose result (cm and m).
+struct FVisualWheelPose
+{
+    FVector ChassisLocalHubCm=FVector::ZeroVector;
+    double RawTravelM=0.;
+    double ClampedTravelM=0.;
+    bool bBumpClamped=false;
+};
+
+// Projects a world-Z wheel contact/unsprung reference height (UnsprungZCm) onto
+// the chassis-local Up axis so wheel motion tracks the strut cleanly on steep 3D
+// grades (e.g. Spa Raidillon +16.8% slope -> exact 0.0 mm fore-aft arch shift),
+// bounded by the vehicle's visual wheel-arch bump ceiling and droop limit.
+inline FVisualWheelPose ComputeVisualWheelPose(const FTourWheelLayout& Layout,int32 WheelIndex,
+    const FTransform& ChassisTransform,double UnsprungZCm,double ArchBumpMaxM,
+    double DroopMaxM=TourVehicle::TravelLimit)
+{
+    FVisualWheelPose Out;
+    const FVector AxleLocalCm=Layout.Axle(WheelIndex);
+    const FVector MountWorldCm=ChassisTransform.TransformPosition(AxleLocalCm);
+    const FVector ChassisUp=ChassisTransform.GetUnitAxis(EAxis::Z);
+    const double UpZ=FMath::Clamp(ChassisUp.Z,TourVehicle::Gt3Susp::VisualSlopeUpZMin,1.);
+    // Perpendicular distance from the chassis mount to the unsprung tire contact
+    // plane along chassis-local Up: equals (MountZ - UnsprungZ) on flat ground and
+    // (MountZ - UnsprungZ)*cos(grade) on 3D slopes so the tire kisses the road with
+    // zero world-Z fore-aft drift inside the fender arch.
+    const double PerpDistCm=(MountWorldCm.Z-UnsprungZCm)*UpZ;
+    const double RawTravelCm=50.-PerpDistCm;
+    const double MinTravelCm=-FMath::Max(0.,DroopMaxM)*100.;
+    const double MaxTravelCm=FMath::Max(0.,ArchBumpMaxM)*100.;
+    const double ClampedTravelCm=FMath::Clamp(RawTravelCm,MinTravelCm,MaxTravelCm);
+    Out.RawTravelM=RawTravelCm*.01;
+    Out.ClampedTravelM=ClampedTravelCm*.01;
+    Out.bBumpClamped=RawTravelCm>MaxTravelCm+1.e-6;
+    Out.ChassisLocalHubCm=AxleLocalCm+FVector(0.,0.,Layout.Radius-50.+ClampedTravelCm);
+    return Out;
+}
+
+// Active Chaos suspension already heaves, pitches, and rolls the chassis;
+// suppress cosmetic camera BodyHeave and BodyLean when active physics runs
+// so the visual shell never sinks an extra -8.2 mm into wheels or kerbs.
+inline void ResolveCosmeticBodyOffset(bool bActivePhysicalSuspension,double ChaseBodyHeaveCm,
+    const FRotator& ChaseBodyLean,double& OutHeaveCm,FRotator& OutLean)
+{
+    if (bActivePhysicalSuspension)
+    {
+        OutHeaveCm=0.;
+        OutLean=FRotator::ZeroRotator;
+    }
+    else
+    {
+        OutHeaveCm=ChaseBodyHeaveCm;
+        OutLean=ChaseBodyLean;
+    }
+}
+
 inline bool SampleWheel(const ATourTrack* Circuit,const FVector& Mount,FHitResult& Hit,float& Travel)
 {
     constexpr float Ride=50.f, Limit=12.f;

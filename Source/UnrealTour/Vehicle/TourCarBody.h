@@ -40,8 +40,20 @@ public:
 	// Extra height above the forward hood mount to see past the SU7 roof and lidar.
 	double RearSightlineLift() const { return bKestrel ? 0. : (IsGT3() ? 15. : 95.); }
 
-	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward.
-	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, const FVector& LocalHub);
+	// Pure wheel + caliper kinematic rotation helper (chassis-local):
+	// Steer (Z) -> Camber (X, negative = wheel top leans inboard) -> Spin (Y).
+	// Spinning last keeps the tire rotating around its cambered hub axle with zero wobble
+	// while the caliper tilts with the upright so the rotor stays centered in the slot.
+	static void ComputeWheelAndCaliperRotation(int32 Index, float SteerDegrees, float SpinDegrees,
+		float CamberDegrees, FQuat& OutWheelRot, FQuat& OutCaliperRot);
+
+	// Sentinel requesting the vehicle's configured static camber in SetWheelPose().
+	static constexpr float UseStaticCamber = 1.e9f;
+
+	// FL, FR, RL, RR. Positive steer turns right; positive spin rolls forward;
+	// negative camber leans the wheel top inboard (UseStaticCamber uses vehicle static camber).
+	void SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, const FVector& LocalHub,
+		float CamberDegrees = UseStaticCamber);
 	void SetBrakeLights(bool bActive);
 	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
 	void SetBrakeIntensity(float Intensity);

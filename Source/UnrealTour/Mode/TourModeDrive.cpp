@@ -165,17 +165,45 @@ void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
         RecordManual(TEXT("sample"), ManualLog.Pending, ContactSim->Contacts, ContactSim->Slip);
         ManualLog.Pending = 0.f;
     }
-    // Chaos has advanced the mounts since force evaluation. Sample at the
-    // final transform, then undo the extra cosmetic shell lean in all axes.
+    // Chaos has advanced the mounts since force evaluation. Drive wheel hub
+    // pose along chassis-local Up from Step 12 UnsprungZ (compliant 45 kg hub
+    // + 220 kN/m tire carcass) bounded by vehicle wheel-arch bump limits,
+    // eliminating both raw world-Z kerb snapping and Raidillon +16.8% slope
+    // fore-aft arch drift. Render static + wishbone dynamic camber per vehicle.
     const auto& Layout = Body->Layout();
+    const auto& CarSpec = Vehicle();
+    const FTransform ChassisTx = GetActorTransform();
+    const FTransform BodyTx = Body->GetActorTransform();
+    const bool bUseUnsprungPose = bUltra && !bPhysicsCompat && ContactSim && TireState.bUnsprungDynamics;
+    const auto& SuspLut = bGT3 ? TourContact::GetSuspensionLutGT3() : TourContact::GetSuspensionLut();
     for (int32 I = 0; I < 4; ++I)
     {
-        const FVector Mount = GetActorTransform().TransformPosition(Layout.Axle(I));
-        FHitResult Hit;
-        float Travel;
-        TourDrive::SampleWheel(Circuit, Mount, Hit, Travel);
-        const FVector Hub = Mount + FVector(0, 0, Layout.Radius - 50. + Travel);
-        Body->SetWheelPose(I, I < 2 ? Steer : 0.f, Spin[I], Body->GetActorTransform().InverseTransformPosition(Hub));
+        const double ArchBumpMaxM = (I < 2) ? CarSpec.VisualArchBumpMaxFrontM : CarSpec.VisualArchBumpMaxRearM;
+        double RefContactZCm = 0.;
+        bool bHaveUnsprung = bUseUnsprungPose && TireState.UnsprungInitialized[I] && FMath::IsFinite(TireState.UnsprungZ[I]);
+        if (bHaveUnsprung)
+        {
+            RefContactZCm = TireState.UnsprungZ[I] * 100.;
+        }
+        else
+        {
+            const FVector Mount = ChassisTx.TransformPosition(Layout.Axle(I));
+            FHitResult Hit;
+            float Travel = -12.f;
+            TourDrive::SampleWheel(Circuit, Mount, Hit, Travel);
+            RefContactZCm = Mount.Z - 50. + double(Travel);
+        }
+        const TourDrive::FVisualWheelPose Pose = TourDrive::ComputeVisualWheelPose(
+            Layout, I, ChassisTx, RefContactZCm, ArchBumpMaxM, TourVehicle::TravelLimit);
+        const FVector HubWorld = ChassisTx.TransformPosition(Pose.ChassisLocalHubCm);
+        float VisualCamberDeg = float(I < 2 ? CarSpec.StaticFrontCamberDeg : CarSpec.StaticRearCamberDeg);
+        if (CarSpec.bRenderDynamicCamber && !bPhysicsCompat)
+        {
+            double CDeltaRad = 0., TDeltaRad = 0.;
+            SuspLut.Eval(I, Pose.ClampedTravelM, CDeltaRad, TDeltaRad);
+            VisualCamberDeg += float(FMath::RadiansToDegrees(CDeltaRad));
+        }
+        Body->SetWheelPose(I, I < 2 ? Steer : 0.f, Spin[I], BodyTx.InverseTransformPosition(HubWorld), VisualCamberDeg);
     }
 #if WITH_DEV_AUTOMATION_TESTS
     if (GroundCheck) GroundCheck->Measure(World, TickType, Dt);
@@ -1018,10 +1046,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         LastSoundFrame = Sound;
         PublishFocusedAudio();
         Instruments.UpdateSplit(Lap, Route.Length);
-        // Active physical suspension already rolls and pitches the Chaos chassis;
-        // do not stack fake camera BodyLean on top of real suspension roll.
-        const FRotator VisualLean = (bUltra && !TireState.bPhysicsCompat) ? FRotator::ZeroRotator : Chase.BodyLean;
-        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0, 0, Chase.BodyHeave), VisualLean);
+        // Active physical suspension already heaves, rolls, and pitches the Chaos
+        // chassis; suppress cosmetic camera BodyHeave and BodyLean so the shell
+        // never sinks an extra -8.2 mm into wheels or kerbs.
+        double VisualHeaveCm = 0.;
+        FRotator VisualLean = FRotator::ZeroRotator;
+        TourDrive::ResolveCosmeticBodyOffset(bUltra && !TireState.bPhysicsCompat,
+            Chase.BodyHeave, Chase.BodyLean, VisualHeaveCm, VisualLean);
+        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector(0., 0., VisualHeaveCm), VisualLean);
     }
     UpdateInspectAndPhotoCamera(PC, Dt, Live, bReference, bKerbGrassPhotos, bCircuitPhotos);
 

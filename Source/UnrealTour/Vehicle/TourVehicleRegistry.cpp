@@ -68,7 +68,13 @@ namespace TourVehicleRegistry
             Gt3.CameraScale = .90;
             Gt3.BodyCentreCm = 34.5;
             Gt3.FrontNoseAheadCm = 267.5; // Matches SM_GT3_Shell front splitter Max.X (BodyCentre + Length/2 = 267.5 cm)
-            Gt3.CollisionExtentCm = FVector(230, 100, 30);
+            Gt3.CollisionExtentCm = Gt3CollisionExtentCm;
+            Gt3.CollisionCenterOffsetCm = Gt3CollisionCenterOffsetCm;
+            Gt3.StaticFrontCamberDeg = TourVehicle::Gt3Susp::StaticFrontCamberDeg;
+            Gt3.StaticRearCamberDeg = TourVehicle::Gt3Susp::StaticRearCamberDeg;
+            Gt3.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;
+            Gt3.VisualArchBumpMaxRearM = TourVehicle::Gt3Susp::VisualArchBumpMaxRearM;
+            Gt3.bRenderDynamicCamber = true;
             Gt3.Aliases = {TEXT("HURACAN"), TEXT("HURACAN_GT3"), TEXT("LAMBORGHINI"),
                 TEXT("LAMBO"), TEXT("LAMBORGHINI_HURACAN_GT3")};
             SetLayout(Gt3, GT3Layout);

@@ -213,6 +213,10 @@ private:
     TSharedPtr<struct FTourC4Replay> Replay;
 #endif
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
+    // Welded offset collision hull for vehicles whose geometric body center is
+    // shifted from the physical CG (e.g. Huracan GT3 +34.5 cm forward of 42/58 CG).
+    // Marked bContributeToMass=false so Chaos COM & inertia stay anchored on Chassis.
+    UPROPERTY() TObjectPtr<UBoxComponent> ChassisCollider;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
@@ -220,6 +224,7 @@ private:
 
     // --- Domain Internal Entry Points ---
     void InitDrive();                                                        // TourMode.cpp
+    void ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEntry& CarSpec); // TourMode.cpp
     void PoseWheels(UWorld* World, ELevelTick TickType, float Dt);           // Mode/TourModeDrive.cpp
     bool UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive);
     void UpdateCarInstruments(float Dt, const FVector& Forward, const FVector& Velocity, double BodyKg, float Pedal, bool bUseChaseG);

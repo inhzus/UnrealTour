@@ -1429,7 +1429,9 @@ void ATourCarBody::BeginPlay()
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
-			StaticShell->SetRelativeLocation(FVector::ZeroVector);
+			// Lift GT3 bodywork by +11.1 mm to authentic FIA GT3 58.0 mm static splitter stance
+			// (was 46.9 mm); wheels stay anchored at -50 cm contact plane with zero CG/aero shift.
+			StaticShell->SetRelativeLocation(FVector(0., 0., TourVehicle::Gt3Susp::StaticShellLiftM * 100.));
 			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), TEXT("BrakeLight"))))
 			{
 				auto* BrakeMID = UMaterialInstanceDynamic::Create(BrakeBase, this);
@@ -1565,11 +1567,34 @@ void ATourCarBody::BeginPlay()
 	SetWheelSpinSpeed(0.f);
 }
 
-void ATourCarBody::SetWheelPose(int32 Index,float SteerDegrees,float SpinDegrees,const FVector& Pos)
+void ATourCarBody::ComputeWheelAndCaliperRotation(int32 Index, float SteerDegrees, float SpinDegrees,
+	float CamberDegrees, FQuat& OutWheelRot, FQuat& OutCaliperRot)
+{
+	// UE left-handed (+X fwd, +Y right, +Z up): positive Roll moves +Z toward +Y.
+	// Negative camber leans the top of the wheel INBOARD toward Y=0:
+	//   Left wheels  (Index 0,2 at -Y): inboard is +Y -> RollDeg = -CamberDeg (>0)
+	//   Right wheels (Index 1,3 at +Y): inboard is -Y -> RollDeg = +CamberDeg (<0)
+	const float SideSign = (Index % 2) ? 1.f : -1.f;
+	const float SafeCamberDeg = FMath::IsFinite(CamberDegrees) ? FMath::Clamp(CamberDegrees, -15.f, 15.f) : 0.f;
+	const float RollDeg = SideSign * SafeCamberDeg;
+	const FQuat SteerQ = FRotator(0.f, SteerDegrees, 0.f).Quaternion();
+	const FQuat CamberQ = FRotator(0.f, 0.f, RollDeg).Quaternion();
+	const FQuat SpinQ = FRotator(-SpinDegrees, 0.f, 0.f).Quaternion();
+	OutCaliperRot = SteerQ * CamberQ;
+	OutWheelRot = OutCaliperRot * SpinQ;
+}
+
+void ATourCarBody::SetWheelPose(int32 Index, float SteerDegrees, float SpinDegrees, const FVector& Pos, float CamberDegrees)
 {
 	if (Index<0 || Index>=4) return;
-	const FQuat WheelRot = FRotator(-SpinDegrees,SteerDegrees,0).Quaternion();
-	const FQuat CaliperRot = FRotator(0.,SteerDegrees,0.).Quaternion();
+	float ResolvedCamberDeg = CamberDegrees;
+	if (!FMath::IsFinite(ResolvedCamberDeg) || FMath::Abs(ResolvedCamberDeg) > 90.f)
+	{
+		const auto& Spec = Vehicle();
+		ResolvedCamberDeg = float(Index < 2 ? Spec.StaticFrontCamberDeg : Spec.StaticRearCamberDeg);
+	}
+	FQuat WheelRot, CaliperRot;
+	ComputeWheelAndCaliperRotation(Index, SteerDegrees, SpinDegrees, ResolvedCamberDeg, WheelRot, CaliperRot);
 	if (bUsingStaticMeshes)
 	{
 		StaticWheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);

@@ -132,14 +132,17 @@ FFloorResult EvaluateFloor(double NominalRideHeightM,double PitchRad,double Roll
     double VerticalSpeedMps,double ForwardSpeedMps,const FFloorConfig& C)
 {
     FFloorResult Out;
-    const double Nominal=FMath::Max(.01,FiniteOr(NominalRideHeightM,.10));
+    const double Nominal=FMath::Max(0.,FiniteOr(NominalRideHeightM,.10));
     const double Wb=FMath::Max(.5,FiniteOr(C.WheelbaseM,3.));
     const double Pitch=Clamp(PitchRad,-.25,.25);
     const double Roll=Clamp(RollRad,-.25,.25);
     const double FrontBase=Pitch*C.CgFromFrontM;
     const double RearBase=-Pitch*(Wb-C.CgFromFrontM);
-    Out.FrontRideHeightM=FMath::Max(0.,Nominal-(FrontBase+Roll*C.TrackM*.5));
-    Out.RearRideHeightM=FMath::Max(0.,Nominal-(RearBase-Roll*C.TrackM*.5));
+    // Symmetric outside-corner roll dip: either left-turn (+Roll) or right-turn (-Roll)
+    // lowers the outside splitter/undertray corner by |Roll| * TrackM / 2.
+    const double HalfRollDrop=FMath::Abs(Roll)*C.TrackM*.5;
+    Out.FrontRideHeightM=FMath::Max(0.,Nominal-(FrontBase+HalfRollDrop));
+    Out.RearRideHeightM=FMath::Max(0.,Nominal-(RearBase+HalfRollDrop));
     const double Clearance=FMath::Max(.001,FiniteOr(C.ClearanceM,.025));
     const double Stiff=FMath::Max(0.,FiniteOr(C.StiffnessNPerM,180000.));
     const double Damp=FMath::Max(0.,FiniteOr(C.DamperNsPerM,9000.));

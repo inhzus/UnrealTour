@@ -280,6 +280,7 @@ bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
     FTourLookDev::SetCloudsVisible(World, Settings.bClouds);
     if (bMenu)
     {
+        Circuit->ResetStartLights();
         Circuit->SetTrackRenderingVisible(MenuPage == TourMenu::EPage::Track);
         MenuTrackShowcaseState.Reset();
     }
@@ -599,6 +600,8 @@ void ATourDriver::InitDrive()
     bStartSequenceEnabled = !bQualifyingSoloInstantGreen && TourStart::ShouldEnableFromCommandLine(
         CmdLine, GIsEditor, bTest, bProbe, bLapTest, bPhoto, bStraight, bStraightTest, AutoLapGoal);
     StartSequence.Reset(bStartSequenceEnabled);
+    if (IsValid(Circuit))
+        Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
 
     UE_LOG(LogTemp, Display, TEXT("TOUR drivetrain=%s"), bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
     UE_LOG(LogTemp, Display, TEXT("TOUR START TIMING track=%s cars=%d initMs=%.1f trackMs=%.1f tilesPlanMs=%.1f gridMs=%.1f trackWarm=%d tilesWarm=%d"),
@@ -790,7 +793,11 @@ void ATourDriver::ReturnToGrid()
     PreviousSlip = 0.;
     if (Racer) Racer->ResetForStandingStart();
     if (!bParticipantCar)
+    {
         StartSequence.Reset(bStartSequenceEnabled);
+        if (IsValid(Circuit))
+            Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
+    }
     if (!bParticipantCar && IsMultiCarSession())
     {
         for (int32 I = 1; I < RaceCars.Num(); ++I)
@@ -1148,6 +1155,8 @@ void ATourDriver::Tick(float Dt)
     const TourStart::FStartSequenceEvent StartEv = StartSequence.Advance(Dt, bMenuBlocking);
     if (StartEv.Kind != TourStart::EStartEventKind::None)
         OnStartSequenceEvent(StartEv);
+    if (IsValid(Circuit))
+        Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
     if (RaceCars.Num() > 1) UpdateRaceSession(Dt);
     if (SettingsStatusUntil > 0.f && SettingsInputClock > double(SettingsStatusUntil))
     {

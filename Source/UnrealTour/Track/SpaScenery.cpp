@@ -197,9 +197,8 @@ void BuildSpaScenery(
         const double ScaleY = FMath::Max(1.0, SpanY / 2680.0);
         StartGantries.Emplace(FRotator(0.0, Yaw0, 0.0), GantryBase, FVector(1.0, ScaleY, 1.0));
 
-        // FIA 5-pod red start light housing centered directly over racing tarmac beneath Start Gantry
-        const FVector PodPos = SpaRoadOffsetSurface(Survey, Row0, 0.0, 755.0);
-        StartPods.Emplace(FRotator(0.0, Yaw0, 0.0), PodPos, FVector::OneVector);
+        // Dynamic FIA 5-pod red/green start light bar is now owned & synchronized in real time by ATourTrack::StartGantryLights
+        // (replacing static permanently-red SM_SpaStartLightPod ISM beneath SM_SpaStartGantry).
 
         // Pit-Lane 80 km/h Speed Limit Signs (F1 Pit Entry/Exit + Endurance Pit Entry/Exit)
         for (double SpeedStationM : {6795.0, 195.0, 388.0, 720.0})

@@ -21,6 +21,7 @@
 #endif
 
 #include "CircuitMesh.h"
+#include "CircuitElevation.h"
 #include "CircuitScenery.h"
 #include "CircuitCollisions.h"
 #include "CircuitVerge.h"
@@ -28,6 +29,7 @@
 #include "SpaCircuitBuilder.h"
 #include "SpaScenery.h"
 #include "SpaWeathering.h"
+#include "TourStartGantryLights.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -137,6 +139,16 @@ ATourTrack::ATourTrack()
     TrackStructures->bUseAsyncCooking = false;
     TrackStructures->ComponentTags.Add(TourTrackCollision::TagBarrier);
 
+    StartGantryLights = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("StartGantryLights"));
+    StartGantryLights->SetupAttachment(RootComponent);
+    StartGantryLights->SetMobility(EComponentMobility::Static);
+    StartGantryLights->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    StartGantryLights->SetGenerateOverlapEvents(false);
+    StartGantryLights->SetCanEverAffectNavigation(false);
+    StartGantryLights->bUseAsyncCooking = false;
+    StartGantryLights->SetCastShadow(true);
+    StartGantryLights->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+
     SunLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("AfternoonSun"));
     SunLight->SetupAttachment(RootComponent);
     auto* Air = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));
@@ -160,6 +172,7 @@ void ATourTrack::SetTrackRenderingVisible(bool bVisible)
     bTrackRenderingVisible = bVisible;
     if (LandscapeMesh) LandscapeMesh->SetVisibility(bVisible, true);
     if (VenueStructures) VenueStructures->SetVisibility(bVisible, true);
+    if (StartGantryLights) StartGantryLights->SetVisibility(bVisible, true);
     if (!bGuardrailsUsingNanite && Guardrails) Guardrails->SetVisibility(bVisible, true);
     if (!bTyreBarriersUsingNanite && TyreBarriers) TyreBarriers->SetVisibility(bVisible, true);
     for (UPrimitiveComponent* Prop : KnockableProps)
@@ -175,6 +188,64 @@ void ATourTrack::SetTrackId(TourTrackRegistry::ETourCircuitId InId)
 {
     TrackId = InId;
     bTrackIdExplicit = true;
+}
+
+void ATourTrack::BuildStartGantryLights(const FTransform& GantryWorldTransform)
+{
+    if (!StartGantryLights) return;
+    StartGantryLights->SetMobility(EComponentMobility::Movable);
+    StartGantryLights->SetWorldTransform(GantryWorldTransform);
+    StartGantryLights->SetMobility(EComponentMobility::Static);
+
+    TourStartGantry::BuildStartGantryMeshAndMaterials(
+        this, StartGantryLights, StartLightHousingMID, StartLightRedMIDs, StartLightGreenMID);
+
+    CachedStartLightState = TourStartGantry::FStartGantryLightState{};
+    bStartLightStateApplied = true;
+    StartLightUpdateCount = 0;
+}
+
+void ATourTrack::SetStartLightsState(int32 LitRedPods, bool bGreenLit)
+{
+    TourStartGantry::FStartGantryLightState Next;
+    Next.LitRedPods = FMath::Clamp(LitRedPods, 0, TourStartGantry::FConfig::PodCount);
+    Next.bGreenLit = bGreenLit;
+    SetStartLightsState(Next);
+}
+
+void ATourTrack::SetStartLightsState(const TourStartGantry::FStartGantryLightState& NewState)
+{
+    TourStartGantry::FStartGantryLightState Clamped = NewState;
+    Clamped.LitRedPods = FMath::Clamp(Clamped.LitRedPods, 0, TourStartGantry::FConfig::PodCount);
+
+    if (bStartLightStateApplied && CachedStartLightState == Clamped)
+    {
+        return;
+    }
+
+    CachedStartLightState = Clamped;
+    bStartLightStateApplied = true;
+
+    if (StartLightRedMIDs.IsEmpty() && !StartLightGreenMID)
+    {
+        return;
+    }
+
+    TourStartGantry::ApplyGantryStateToMaterials(CachedStartLightState, StartLightRedMIDs, StartLightGreenMID);
+    ++StartLightUpdateCount;
+}
+
+void ATourTrack::SyncStartLights(
+    const TourStart::FTourStartSequenceState& StartSeq,
+    bool bInMenuShowcase,
+    bool bAllowInstantGreenPulse)
+{
+    SetStartLightsState(TourStartGantry::EvaluateGantryState(StartSeq, bInMenuShowcase, bAllowInstantGreenPulse));
+}
+
+void ATourTrack::ResetStartLights()
+{
+    SetStartLightsState(TourStartGantry::FStartGantryLightState{});
 }
 
 const TourTrackRegistry::FTourTrackDescriptor& ATourTrack::GetDescriptor() const
@@ -528,6 +599,19 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
         if (VenueGlass) VenueGlass->SetMaterial(0,MID);
         else VenueStructures->SetMaterial(WindowSection,MID);
     }
+
+    // Build dynamic 3D FIA 5-pod red/green start gantry light bar snapped onto Silverstone Hamilton Straight gantry (L41).
+    {
+        const FElevationSampler& Elev = GetSilverstoneElevation();
+        const FVector GantryPos(
+            TourStartGantry::FConfig::SilverstoneAnchorXCm,
+            TourStartGantry::FConfig::SilverstoneAnchorYCm,
+            Elev.GroundElevationCm(
+                TourStartGantry::FConfig::SilverstoneAnchorXCm,
+                TourStartGantry::FConfig::SilverstoneAnchorYCm)
+                + TourStartGantry::FConfig::SilverstoneAnchorHeightCm);
+        BuildStartGantryLights(FTransform(FRotator::ZeroRotator, GantryPos, FVector::OneVector));
+    }
 }
 
 void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
@@ -839,6 +923,18 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 
     Geo.Road.Publish(LandscapeMesh, true, 4);
     LandscapeMesh->SetMaterial(4, SpaAsphaltMat ? SpaAsphaltMat : Surface);
+
+    // Build dynamic 3D FIA 5-pod red/green start gantry light bar suspended cleanly beneath SM_SpaStartGantry.
+    if (Survey.NumSamples() > 0)
+    {
+        const int32 Row0 = 0;
+        const FVector Forward2D = Survey.Along2D(Row0);
+        const double Yaw0 = Forward2D.Rotation().Yaw;
+        const FVector PodPos =
+            SpaRoadOffsetSurface(Survey, Row0, 0.0, TourStartGantry::FConfig::SpaAnchorHeightCm)
+            + Forward2D * TourStartGantry::FConfig::SpaAnchorForwardOffsetCm;
+        BuildStartGantryLights(FTransform(FRotator(0.0, Yaw0, 0.0), PodPos, FVector::OneVector));
+    }
 
     UE_LOG(LogTemp, Display,
            TEXT("TOUR Spa P2 world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d FarTer:%d NearTer:%d[%d tris]) groundMask=%dx%d"),

@@ -968,9 +968,8 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
     Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0),
         FVector( 16800.0, -8300.0, Elev.GroundElevationCm( 16800.0, -8300.0) - 1.4), FVector(1.0, 1.0, 1.0));
 
-    // 5. FIA 5-Pod Start Light Housing snapped directly onto Hamilton Straight Start Gantry (L41: X=-10..22, Z=667..747)
-    Plants.StartLightPods.Emplace(FRotator(0.0, 0.0, 0.0),
-        FVector(-12.0, -9820.0, Elev.GroundElevationCm(-12.0, -9820.0) + 692.0), FVector(1.0, 1.0, 1.0));
+    // 5. Dynamic FIA 5-Pod Red/Green Start Light Bar is now owned & synchronized in real time by ATourTrack::StartGantryLights
+    //    (replacing the static permanently-red SM_StartLightPod ISM to eliminate Z-fighting and frozen lights).
 
     // 6. Galvanized Armco Guardrail H-Posts & Red/White FIA Reflectors are populated AFTER GroundMask->Finalize()
     // so every single post is verified strictly adjacent to a real barrier/Armco structure (zero stray posts in open grass/runoff!).

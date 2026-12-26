@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "../Track/CircuitLayout.h"
+#include "../Track/TourTrack.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -17,6 +18,78 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
 {
     bool bGridShotActive = false;
 #if WITH_DEV_AUTOMATION_TESTS
+    FString GantryShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourGantryShot="), GantryShotDir, false) && !GantryShotDir.IsEmpty())
+    {
+        static int32 GantryStage = 0;
+        const FString OutDir = FPaths::IsRelative(GantryShotDir) ? (FPaths::ProjectDir() / GantryShotDir) : GantryShotDir;
+        const bool bIsSpa = (ActiveTrackId() == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+
+        auto CaptureGantryShot = [&](const TCHAR* FileName)
+        {
+            IFileManager::Get().MakeDirectory(*OutDir, true);
+            const FString FullPath = OutDir / FileName;
+            FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+            const TourStartGantry::FStartGantryLightState GState =
+                IsValid(Circuit) ? Circuit->GetStartLightsState() : TourStartGantry::FStartGantryLightState{};
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR GANTRY SHOT %s track=%s elapsed=%.2f raceElapsed=%.2f seqPhase=%d seqRed=%d gantryRed=%d gantryGreen=%d updates=%d"),
+                *FullPath,
+                *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(),
+                StartSequence.ElapsedS, StartSequence.RaceElapsedS,
+                int32(StartSequence.Phase), StartSequence.LitRedLights,
+                GState.LitRedPods, GState.bGreenLit ? 1 : 0,
+                IsValid(Circuit) ? Circuit->GetStartLightUpdateCount() : -1);
+        };
+
+        const double SeqT = StartSequence.ElapsedS;
+        if (!bIsSpa)
+        {
+            if (GantryStage == 0 && SeqT >= 2.0)
+            {
+                CaptureGantryShot(TEXT("01-silverstone-grid-off.png"));
+                GantryStage = 1;
+            }
+            else if (GantryStage == 1 && SeqT >= 7.4)
+            {
+                CaptureGantryShot(TEXT("02-silverstone-red3.png"));
+                GantryStage = 2;
+            }
+            else if (GantryStage == 2 && SeqT >= 9.4)
+            {
+                CaptureGantryShot(TEXT("03-silverstone-red5.png"));
+                GantryStage = 3;
+            }
+            else if (GantryStage == 3 && SeqT >= 10.4)
+            {
+                CaptureGantryShot(TEXT("04-silverstone-green-go.png"));
+                GantryStage = 4;
+            }
+            else if (GantryStage == 4 && SeqT >= 11.0)
+            {
+                FPlatformMisc::RequestExit(false);
+            }
+        }
+        else
+        {
+            if (GantryStage == 0 && SeqT >= 9.4)
+            {
+                CaptureGantryShot(TEXT("05-spa-red5.png"));
+                GantryStage = 1;
+            }
+            else if (GantryStage == 1 && SeqT >= 10.4)
+            {
+                CaptureGantryShot(TEXT("06-spa-green-go.png"));
+                GantryStage = 2;
+            }
+            else if (GantryStage == 2 && SeqT >= 11.0)
+            {
+                FPlatformMisc::RequestExit(false);
+            }
+        }
+        return true;
+    }
+
     FString GridShotDir;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourGridShot="), GridShotDir, false) && !GridShotDir.IsEmpty())
     {

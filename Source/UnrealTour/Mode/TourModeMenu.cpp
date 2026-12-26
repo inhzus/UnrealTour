@@ -558,6 +558,7 @@ void ATourDriver::EnterMenu()
     Telemetry.Reset();
     ManualLog.File.Reset();
     bMenu = true;
+    if (IsValid(Circuit)) Circuit->ResetStartLights();
     bMenuStartTransitionPending = false;
     MenuStartTransitionFrame = 0;
     if (!MenuPrewarmer) MenuPrewarmer = MakeUnique<FTourMenuPrewarmer>();

@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "ProceduralMeshComponent.h"
 #include "TourGroundSurfaceGrid.h"
+#include "TourStartGantryLights.h"
 #include "TourTrackRegistry.h"
 #include "TourTrack.generated.h"
 
@@ -18,6 +19,7 @@ public:
 };
 class UBoxComponent;
 class UDirectionalLightComponent;
+class UMaterialInstanceDynamic;
 class UPhysicalMaterial;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
@@ -46,6 +48,20 @@ public:
     bool TraceGround(FHitResult& Hit,const FVector& Start,double Length) const;
     // Toggle off-screen track mesh & cloud-shadow rendering while in the Main Menu.
     void SetTrackRenderingVisible(bool bVisible);
+
+    // Real-time FIA 5-pod overhead start gantry light control (zero allocations, dirty-checked).
+    void SetStartLightsState(int32 LitRedPods, bool bGreenLit);
+    void SetStartLightsState(const TourStartGantry::FStartGantryLightState& NewState);
+    void SyncStartLights(const TourStart::FTourStartSequenceState& StartSeq,
+                         bool bInMenuShowcase = false,
+                         bool bAllowInstantGreenPulse = true);
+    void ResetStartLights();
+    TourStartGantry::FStartGantryLightState GetStartLightsState() const { return CachedStartLightState; }
+    int32 GetStartLightUpdateCount() const { return StartLightUpdateCount; }
+    UProceduralMeshComponent* GetStartGantryLights() const { return StartGantryLights; }
+    const TArray<TObjectPtr<UMaterialInstanceDynamic>>& GetStartLightRedMIDs() const { return StartLightRedMIDs; }
+    UMaterialInstanceDynamic* GetStartLightGreenMID() const { return StartLightGreenMID; }
+    UMaterialInstanceDynamic* GetStartLightHousingMID() const { return StartLightHousingMID; }
     // Uniform samples, beginning at the grid, without a duplicate endpoint.
     static void BuildCenterline(TArray<FVector>& OutPoints);
     static void BuildCenterline(TArray<FVector>& OutPoints, TourTrackRegistry::ETourCircuitId Id);
@@ -103,6 +119,24 @@ private:
 
     UPROPERTY()
     TObjectPtr<UProceduralMeshComponent> TrackStructures;
+
+    UPROPERTY()
+    TObjectPtr<UProceduralMeshComponent> StartGantryLights;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> StartLightHousingMID;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UMaterialInstanceDynamic>> StartLightRedMIDs;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> StartLightGreenMID;
+
+    TourStartGantry::FStartGantryLightState CachedStartLightState;
+    bool bStartLightStateApplied = false;
+    int32 StartLightUpdateCount = 0;
+
+    void BuildStartGantryLights(const FTransform& GantryWorldTransform);
 
     UPROPERTY()
     TObjectPtr<UPhysicalMaterial> TyreBarrierPhysMat;

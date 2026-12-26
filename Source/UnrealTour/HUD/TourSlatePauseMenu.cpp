@@ -197,7 +197,8 @@ namespace TourUI
     void FPanel::PauseMenu(const ATourDriver& Car) const
     {
         using namespace TourPauseMenu;
-        if (!Car.IsPauseMenuOpen() || Car.IsSettingsOpen()) return;
+        if (!Car.IsPauseMenuOpen() || Car.IsSettingsOpen()
+            || Car.IsCheckeredBannerActive() || Car.IsRaceResultsOpen()) return;
 
         constexpr int32 BaseDepth = 12;
         constexpr float K = TourHudLayout::DesignToSlate;
@@ -229,16 +230,19 @@ namespace TourUI
         HudBox(CX + 20.f, CY + 22.f, 28.f, 2.f, HudFocus, BaseDepth + 2);
         HudText(CX + 20.f, CY + 54.f, HeaderLabel(), 26.f, HudPaper, -1, bZh ? "Bold" : "BoldItalic", false, BaseDepth + 3, 210.f, 18.f);
 
-        const TCHAR* ModeBadge = ModeBadgeLabel(Car.GetActiveRaceMode());
+        const TourMenu::ERaceMode ActiveMode = Car.GetActiveRaceMode();
+        const TCHAR* ModeBadge = ModeBadgeLabel(ActiveMode);
+        const C ModeBadgeCol = (ActiveMode == TourMenu::ERaceMode::Race) ? HudFocus : HudIce;
 
-        const float BadgeW = 78.f;
+        const float BadgeW = 82.f;
         const float BadgeH = 22.f;
         const float BadgeX = CX + CW - 20.f - BadgeW;
         const float BadgeY = CY + 31.f;
-        HudBox(BadgeX, BadgeY, BadgeW, BadgeH, RGB(0xffffff, 0.06f), BaseDepth + 2);
-        HudRuleH(BadgeX, BadgeY, BadgeW, RGB(0xffffff, 0.14f), BaseDepth + 3);
-        HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, RGB(0xffffff, 0.10f), BaseDepth + 3);
-        HudText(BadgeX + BadgeW * 0.5f, BadgeY + 15.5f, ModeBadge, 11.f, HudFocus, 0, "Bold", false, BaseDepth + 3, BadgeW - 8.f, 9.f);
+        HudBox(BadgeX, BadgeY, BadgeW, BadgeH, ScaleAlpha(ModeBadgeCol, 0.11f), BaseDepth + 2);
+        HudBox(BadgeX, BadgeY, 2.f, BadgeH, ModeBadgeCol, BaseDepth + 3);
+        HudRuleH(BadgeX, BadgeY, BadgeW, ScaleAlpha(ModeBadgeCol, 0.28f), BaseDepth + 3);
+        HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, ScaleAlpha(ModeBadgeCol, 0.20f), BaseDepth + 3);
+        HudText(BadgeX + BadgeW * 0.5f + 1.f, BadgeY + 15.5f, ModeBadge, 11.f, ModeBadgeCol, 0, "Bold", false, BaseDepth + 3, BadgeW - 10.f, 9.f);
 
         // Circuit + active car subtitle (authentic vehicle name + concise localized circuit).
         const FString Subtitle = FormatSubtitle(Car.ActiveTrackId(), Car.Vehicle());
@@ -330,7 +334,8 @@ namespace TourUI
 bool ATourDisplay::HandlePauseMenuHitBox(FName BoxName)
 {
     ATourDriver* Car = Cast<ATourDriver>(GetOwningPawn());
-    if (!Car || !Car->IsPauseMenuOpen() || Car->IsSettingsOpen()) return false;
+    if (!Car || !Car->IsPauseMenuOpen() || Car->IsSettingsOpen()
+        || Car->IsCheckeredBannerActive() || Car->IsRaceResultsOpen()) return false;
     TourPauseMenu::EOption Opt = TourPauseMenu::EOption::Resume;
     if (!TourPauseMenu::ParseOptionHitBoxName(BoxName, Opt)) return false;
     return Car->HandlePauseMenuOptionClick(Opt);
@@ -338,7 +343,8 @@ bool ATourDisplay::HandlePauseMenuHitBox(FName BoxName)
 
 bool ATourDisplay::HandlePauseMenuClick(ATourDriver& Car, APlayerController* PC)
 {
-    if (!PC || !Car.IsPauseMenuOpen() || Car.IsSettingsOpen()) return false;
+    if (!PC || !Car.IsPauseMenuOpen() || Car.IsSettingsOpen()
+        || Car.IsCheckeredBannerActive() || Car.IsRaceResultsOpen()) return false;
     float X = 0.f, Y = 0.f;
     int32 W = 0, H = 0;
     PC->GetViewportSize(W, H);
@@ -373,7 +379,8 @@ void ATourDriver::SetDrivePauseWorldState(bool bPaused)
 
 void ATourDriver::OpenPauseMenu()
 {
-    if (bParticipantCar || bMenu || PauseMenu.bOpen || SettingsMenu.bOpen) return;
+    if (bParticipantCar || bMenu || PauseMenu.bOpen || SettingsMenu.bOpen
+        || IsCheckeredBannerActive() || IsRaceResultsOpen()) return;
     PauseMenu.Open(GFrameCounter);
     PauseGamepadNav.Reset();
     StopGamepadHaptics();

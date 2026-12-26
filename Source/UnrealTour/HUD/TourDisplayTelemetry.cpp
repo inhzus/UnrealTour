@@ -1,5 +1,6 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
+#include "../TourRaceRules.h"
 #include "../Menu/TourLocalization.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
@@ -373,19 +374,163 @@ FTourHudRect ComputeLeftFooterRect(
     return Out;
 }
 
+FTourHudRect ComputeCheckeredBannerRect(
+    bool bHudVisible, bool bCheckeredBannerActive,
+    bool bInMenu, bool bSettingsOpen, bool bInspect)
+{
+    FTourHudRect Out;
+    if (!bHudVisible || !bCheckeredBannerActive || bInMenu || bSettingsOpen || bInspect)
+    {
+        return Out;
+    }
+    Out.X = CheckeredBannerX;
+    Out.Y = CheckeredBannerY;
+    Out.W = CheckeredBannerW;
+    Out.H = CheckeredBannerH;
+    Out.bVisible = true;
+    return Out;
+}
+
+FTourTimingRow3Layout ComputeTimingRow3Layout(
+    double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid)
+{
+    FTourTimingRow3Layout Out;
+    Out.BestLabelRect = {1554.f, 122.f, 50.f, 20.f, true};
+
+    if (FMath::IsFinite(TotalPenaltyS) && TotalPenaltyS > 0.05)
+    {
+        Out.bShowPenalty = true;
+        Out.RightBadgeText = FormatPenaltySecondsDetailed(TotalPenaltyS);
+        Out.RightBadgeRect = {1788.f, 122.f, 78.f, 20.f, true};
+        Out.BestValueRect = {1609.f, 122.f, 148.f, 20.f, true};
+    }
+    else if (bQualifyingMode && bNextLapInvalid)
+    {
+        Out.bShowNextLapInvalid = true;
+        Out.RightBadgeText = NextLapInvalidLabel();
+        Out.RightBadgeRect = {1742.f, 122.f, 124.f, 20.f, true};
+        Out.BestValueRect = {1609.f, 122.f, 126.f, 20.f, true};
+    }
+    else
+    {
+        Out.BestValueRect = {1609.f, 122.f, 250.f, 20.f, true};
+    }
+    return Out;
+}
+
+FTourStandingsPenaltyLayout ComputeStandingsRowPenaltyLayout(
+    float RowY, double TotalPenaltyS)
+{
+    FTourStandingsPenaltyLayout Out;
+    const float RowH = OrderRowDesignH;
+    if (FMath::IsFinite(TotalPenaltyS) && TotalPenaltyS > 0.05)
+    {
+        Out.bShowPenalty = true;
+        Out.PenaltyText = FormatPenaltySecondsCompact(TotalPenaltyS);
+        Out.DriverCodeRect = {118.f, RowY, 44.f, RowH, true};
+        Out.PenaltyPillRect = {166.f, RowY + 9.f, 38.f, 18.f, true};
+        Out.GapRect = {208.f, RowY, 74.f, RowH, true};
+    }
+    else
+    {
+        Out.DriverCodeRect = {120.f, RowY, 56.f, RowH, true};
+        Out.PenaltyPillRect = {0.f, 0.f, 0.f, 0.f, false};
+        Out.GapRect = {182.f, RowY, 100.f, RowH, true};
+    }
+    return Out;
+}
+
 FTourHudAlert EvaluateActiveAlert(
     bool bWrongWay, bool bIsGT3, bool bStale,
     double BrakeFadeMin, bool bBrakeWarning,
     bool bWheelLockHeld, bool bRecovering,
-    bool bLapInvalidAlertActive)
+    bool bLapInvalidAlertActive,
+    bool bQualifyingMode,
+    bool bFinalLapBannerActive,
+    const TourRaceRules::FStewardEvent* StewardEvent)
 {
-    if (bWrongWay) return {ETourHudAlertKind::WrongWay, TourLoc::Pick(TEXT("WRONG WAY"), TEXT("\u9006\u884C")), true};
+    const bool bHasSteward = (StewardEvent != nullptr) && StewardEvent->IsActive();
+
+    // Priority 1: Wrong Way (Critical Red)
+    if (bWrongWay)
+    {
+        return {ETourHudAlertKind::WrongWay,
+            TourLoc::Pick(TEXT("WRONG WAY"), TEXT("\u9006\u884C")),
+            ETourHudAlertTone::Critical, true, false};
+    }
+    // Priority 2: Brake Fade / Brake Temp (Critical Red)
     if (!bStale && bIsGT3 && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < 0.95)
-        return {ETourHudAlertKind::BrakeFade, TourLoc::Pick(TEXT("BRAKE FADE"), TEXT("\u5239\u8F66\u70ED\u8870")), true};
-    if (!bStale && bBrakeWarning) return {ETourHudAlertKind::BrakeTemp, TourLoc::Pick(TEXT("BRAKE TEMP"), TEXT("\u5239\u8F66\u8FC7\u70ED")), true};
-    if (!bStale && bWheelLockHeld) return {ETourHudAlertKind::WheelLock, TourLoc::Pick(TEXT("LOCK"), TEXT("\u8F6E\u80CE\u62B1\u6B7B")), false};
-    if (bRecovering) return {ETourHudAlertKind::Recovery, TourLoc::Pick(TEXT("RECOVERY"), TEXT("\u6B63\u5728\u590D\u4F4D")), false};
-    if (bLapInvalidAlertActive) return {ETourHudAlertKind::LapInvalid, TourLoc::Pick(TEXT("LAP INVALID"), TEXT("\u5355\u5708\u65E0\u6548")), false};
+    {
+        return {ETourHudAlertKind::BrakeFade,
+            TourLoc::Pick(TEXT("BRAKE FADE"), TEXT("\u5239\u8F66\u70ED\u8870")),
+            ETourHudAlertTone::Critical, true, false};
+    }
+    if (!bStale && bBrakeWarning)
+    {
+        return {ETourHudAlertKind::BrakeTemp,
+            TourLoc::Pick(TEXT("BRAKE TEMP"), TEXT("\u5239\u8F66\u8FC7\u70ED")),
+            ETourHudAlertTone::Critical, true, false};
+    }
+    // Priority 3: Track Limit Penalty (CORNER CUT · +5.0s / TRACK LIMIT · +3.0s / +5.0s)
+    if (bHasSteward && StewardEvent->IsPenalty())
+    {
+        const bool bSevere = (StewardEvent->Verdict == TourRaceRules::EStewardVerdict::SevereCutPenalty5s);
+        return {ETourHudAlertKind::TrackLimitPenalty,
+            TourRaceRules::FormatVerdictHeadline(*StewardEvent),
+            bSevere ? ETourHudAlertTone::Critical : ETourHudAlertTone::Caution,
+            bSevere, false};
+    }
+    // Priority 4: Final Lap (FINAL LAP / 最后一圈, Lime #CAFF45)
+    if (bFinalLapBannerActive)
+    {
+        return {ETourHudAlertKind::FinalLap,
+            FinalLapLabel(),
+            ETourHudAlertTone::Lime, false, false};
+    }
+    // Priority 5: Track Limit Warning (1/3, 2/3, 3/3 Final Warning with B&W Flag)
+    if (bHasSteward && StewardEvent->IsWarning())
+    {
+        const bool bFinalWarn = (StewardEvent->Verdict == TourRaceRules::EStewardVerdict::Warning3Final);
+        return {ETourHudAlertKind::TrackLimitWarning,
+            TourRaceRules::FormatVerdictHeadline(*StewardEvent),
+            ETourHudAlertTone::Caution, false, bFinalWarn};
+    }
+    // Priority 6: Wheel Lock / Recovery
+    if (!bStale && bWheelLockHeld)
+    {
+        return {ETourHudAlertKind::WheelLock,
+            TourLoc::Pick(TEXT("LOCK"), TEXT("\u8F6E\u80CE\u62B1\u6B7B")),
+            ETourHudAlertTone::Caution, false, false};
+    }
+    if (bRecovering)
+    {
+        return {ETourHudAlertKind::Recovery,
+            TourLoc::Pick(TEXT("RECOVERY"), TEXT("\u6B63\u5728\u590D\u4F4D")),
+            ETourHudAlertTone::Caution, false, false};
+    }
+    // Priority 7: Lap Invalid / Next Lap Invalid (Qualifying only)
+    if (bQualifyingMode)
+    {
+        if (bHasSteward && StewardEvent->IsQualifyingInvalid())
+        {
+            return {ETourHudAlertKind::LapInvalid,
+                TourRaceRules::FormatVerdictHeadline(*StewardEvent),
+                ETourHudAlertTone::Caution, false, false};
+        }
+        if (bLapInvalidAlertActive)
+        {
+            return {ETourHudAlertKind::LapInvalid,
+                TourLoc::Pick(TEXT("LAP INVALID"), TEXT("\u5355\u5708\u65E0\u6548")),
+                ETourHudAlertTone::Caution, false, false};
+        }
+    }
+    // Priority 8: Off Track · No Time Gained (neutral Mist/Ice)
+    if (bHasSteward && StewardEvent->Verdict == TourRaceRules::EStewardVerdict::OffTrackNoGain)
+    {
+        return {ETourHudAlertKind::OffTrackNoGain,
+            TourRaceRules::FormatVerdictHeadline(*StewardEvent),
+            ETourHudAlertTone::Neutral, false, false};
+    }
     return {};
 }
 
@@ -530,12 +675,60 @@ FString FormatSignedSteerDeg(double SteerDeg)
     return TEXT("0\u00B0");
 }
 
-FString FormatLapHeader(int32 LapNumber)
+FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps)
 {
-    const int32 SafeLap = FMath::Max(1, LapNumber);
+    if (TotalLaps > 0)
+    {
+        const int32 ClampedLap = FMath::Clamp(CurrentLap, 1, TotalLaps);
+        return TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u7B2C %d / %d \u5708"), ClampedLap, TotalLaps)
+            : FString::Printf(TEXT("LAP %d / %d"), ClampedLap, TotalLaps);
+    }
+    const int32 SafeLap = FMath::Max(1, CurrentLap);
     return TourLoc::IsChinese()
         ? FString::Printf(TEXT("\u5708\u6570 %02d"), SafeLap)
         : FString::Printf(TEXT("LAP %02d"), SafeLap);
+}
+
+FString FormatPenaltySecondsDetailed(double TotalPenaltyS)
+{
+    if (!FMath::IsFinite(TotalPenaltyS) || TotalPenaltyS <= 0.05) return FString();
+    return FString::Printf(TEXT("+%.1fs"), TotalPenaltyS);
+}
+
+FString FormatPenaltySecondsCompact(double TotalPenaltyS)
+{
+    if (!FMath::IsFinite(TotalPenaltyS) || TotalPenaltyS <= 0.05) return FString();
+    const int32 Rounded = FMath::RoundToInt(TotalPenaltyS);
+    if (FMath::Abs(TotalPenaltyS - double(Rounded)) < 0.05)
+    {
+        return FString::Printf(TEXT("+%ds"), FMath::Max(1, Rounded));
+    }
+    return FString::Printf(TEXT("+%.1fs"), TotalPenaltyS);
+}
+
+FString FormatCheckeredBannerText(bool bSpectate, int32 Rank)
+{
+    if (bSpectate)
+    {
+        return TourLoc::Pick(
+            TEXT("CHECKERED FLAG \u00B7 FINISH"),
+            TEXT("\u65B9\u683C\u65D7 \u00B7 \u5B8C\u8D5B"));
+    }
+    const int32 SafeRank = FMath::Max(1, Rank);
+    return TourLoc::IsChinese()
+        ? FString::Printf(TEXT("\u65B9\u683C\u65D7 \u00B7 \u7B2C %d \u540D"), SafeRank)
+        : FString::Printf(TEXT("CHECKERED FLAG \u00B7 P%d"), SafeRank);
+}
+
+const TCHAR* FinalLapLabel()
+{
+    return TourLoc::Pick(TEXT("FINAL LAP"), TEXT("\u6700\u540E\u4E00\u5708"));
+}
+
+const TCHAR* NextLapInvalidLabel()
+{
+    return TourLoc::Pick(TEXT("NEXT LAP INVALID"), TEXT("\u4E0B\u4E00\u5708\u65E0\u6548"));
 }
 
 const TCHAR* BestLapLabel()

@@ -1,6 +1,8 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
+#include "../TourRaceRules.h"
 #include "TourDisplayInternal.h"
+#include "TourSlatePauseMenu.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Font.h"
@@ -1058,6 +1060,323 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
     TestNotEqual(TEXT("Spectate switch updates ModelLabel"), WatchHuracan.ModelLabel, WatchPorsche.ModelLabel);
     TestNotEqual(TEXT("Spectate switch updates ShortTag"), WatchHuracan.ShortTag, WatchPorsche.ShortTag);
     TestFalse(TEXT("Spectate switch updates AccentColor"), WatchHuracan.AccentColor.Equals(WatchPorsche.AccentColor, 0.05f));
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3RaceLoopWave1BTest, "UnrealTour.Display.V3RaceLoopWave1B",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3RaceLoopWave1BTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+    using namespace TourUI;
+    using namespace TourRaceRules;
+
+    struct FScopedLangGuard
+    {
+        ETourLanguage Saved;
+        FScopedLangGuard() : Saved(TourLoc::GetLanguage()) {}
+        ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
+    } LangGuard;
+
+    auto MatchesUtf16 = [](const FString& Str, std::initializer_list<uint16> Expected) -> bool
+    {
+        if (Str.Len() != int32(Expected.size())) return false;
+        int32 Idx = 0;
+        for (uint16 Cp : Expected)
+        {
+            if (static_cast<uint16>(Str[Idx++]) != Cp) return false;
+        }
+        return true;
+    };
+
+    auto MakeStewardEvent = [](EStewardVerdict Verdict, int32 Strike = 0, double PenaltyS = 0.0) -> FStewardEvent
+    {
+        FStewardEvent Ev;
+        Ev.Verdict = Verdict;
+        Ev.StrikeNumber = Strike;
+        Ev.PenaltyAddedS = PenaltyS;
+        Ev.TotalPenaltyS = PenaltyS;
+        Ev.DisplayDurationS = 2.5;
+        Ev.RemainingDisplayS = 2.0;
+        return Ev;
+    };
+
+    // 1. FormatLapHeader: Race (LAP X / N & 第 X / N 圈, clamped) vs Qualifying (LAP 02 & 圈数 02).
+    TourLoc::SetLanguage(ETourLanguage::English);
+    TestEqual(TEXT("EN Race Lap 1 / 3"), FormatLapHeader(1, 3), FString(TEXT("LAP 1 / 3")));
+    TestEqual(TEXT("EN Race Lap 2 / 3"), FormatLapHeader(2, 3), FString(TEXT("LAP 2 / 3")));
+    TestEqual(TEXT("EN Race Lap clamps above TotalLaps"), FormatLapHeader(4, 3), FString(TEXT("LAP 3 / 3")));
+    TestEqual(TEXT("EN Race Lap clamps below 1"), FormatLapHeader(0, 5), FString(TEXT("LAP 1 / 5")));
+    TestEqual(TEXT("EN Race Lap 10 / 15"), FormatLapHeader(10, 15), FString(TEXT("LAP 10 / 15")));
+    TestEqual(TEXT("EN Qualifying Lap 02"), FormatLapHeader(2, 0), FString(TEXT("LAP 02")));
+
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestTrue(TEXT("ZH Race Lap 2 / 3 is 第 2 / 3 圈"),
+        MatchesUtf16(FormatLapHeader(2, 3), {0x7B2C, ' ', '2', ' ', '/', ' ', '3', ' ', 0x5708}));
+    TestTrue(TEXT("ZH Race Lap clamps at 3 / 3"),
+        MatchesUtf16(FormatLapHeader(5, 3), {0x7B2C, ' ', '3', ' ', '/', ' ', '3', ' ', 0x5708}));
+    TestTrue(TEXT("ZH Qualifying Lap 02 is 圈数 02"),
+        MatchesUtf16(FormatLapHeader(2, 0), {0x5708, 0x6570, ' ', '0', '2'}));
+
+    // 2. Top-Center 8-Level Priority Alert Stack (EN & zh-CN).
+    const FStewardEvent SevereCutEv = MakeStewardEvent(EStewardVerdict::SevereCutPenalty5s, 0, 5.0);
+    const FStewardEvent Pen3Ev      = MakeStewardEvent(EStewardVerdict::Penalty3s, 4, 3.0);
+    const FStewardEvent Pen5Ev      = MakeStewardEvent(EStewardVerdict::Penalty5s, 5, 5.0);
+    const FStewardEvent Warn1Ev     = MakeStewardEvent(EStewardVerdict::Warning1, 1, 0.0);
+    const FStewardEvent Warn2Ev     = MakeStewardEvent(EStewardVerdict::Warning2, 2, 0.0);
+    const FStewardEvent Warn3Ev     = MakeStewardEvent(EStewardVerdict::Warning3Final, 3, 0.0);
+    const FStewardEvent QualiInvEv  = MakeStewardEvent(EStewardVerdict::QualiLapInvalid, 0, 0.0);
+    const FStewardEvent NextInvEv   = MakeStewardEvent(EStewardVerdict::QualiLapAndNextInvalid, 0, 0.0);
+    const FStewardEvent NoGainEv    = MakeStewardEvent(EStewardVerdict::OffTrackNoGain, 0, 0.0);
+
+    TourLoc::SetLanguage(ETourLanguage::English);
+    // Priority 1: WrongWay beats everything including SevereCutPenalty5s & FinalLap.
+    {
+        const FTourHudAlert A = EvaluateActiveAlert(true, true, false, 0.80, true, true, true, true, true, true, &SevereCutEv);
+        TestEqual(TEXT("P1 WrongWay wins over all"), A.Kind, ETourHudAlertKind::WrongWay);
+        TestEqual(TEXT("P1 WrongWay tone is Critical"), A.Tone, ETourHudAlertTone::Critical);
+    }
+    // Priority 2: BrakeFade / BrakeTemp beat TrackLimitPenalty & FinalLap.
+    {
+        const FTourHudAlert Fade = EvaluateActiveAlert(false, true, false, 0.90, true, true, true, true, false, true, &SevereCutEv);
+        TestEqual(TEXT("P2 BrakeFade beats TrackLimitPenalty"), Fade.Kind, ETourHudAlertKind::BrakeFade);
+        const FTourHudAlert Temp = EvaluateActiveAlert(false, true, false, 1.0, true, true, true, true, false, true, &Pen3Ev);
+        TestEqual(TEXT("P2 BrakeTemp beats TrackLimitPenalty"), Temp.Kind, ETourHudAlertKind::BrakeTemp);
+    }
+    // Priority 3: TrackLimitPenalty beats FinalLap & lower alerts.
+    {
+        const FTourHudAlert Cut = EvaluateActiveAlert(false, true, false, 1.0, false, true, true, true, false, true, &SevereCutEv);
+        TestEqual(TEXT("P3 SevereCutPenalty5s beats FinalLap"), Cut.Kind, ETourHudAlertKind::TrackLimitPenalty);
+        TestEqual(TEXT("P3 SevereCutPenalty5s tone Critical"), Cut.Tone, ETourHudAlertTone::Critical);
+        TestEqual(TEXT("P3 SevereCutPenalty5s EN text"), Cut.Text, FString(TEXT("CORNER CUT \u00B7 +5.0s")));
+
+        const FTourHudAlert P3 = EvaluateActiveAlert(false, true, false, 1.0, false, true, true, true, false, true, &Pen3Ev);
+        TestEqual(TEXT("P3 Penalty3s beats FinalLap"), P3.Kind, ETourHudAlertKind::TrackLimitPenalty);
+        TestEqual(TEXT("P3 Penalty3s tone Caution"), P3.Tone, ETourHudAlertTone::Caution);
+        TestEqual(TEXT("P3 Penalty3s EN text"), P3.Text, FString(TEXT("TRACK LIMIT \u00B7 +3.0s")));
+
+        const FTourHudAlert P5 = EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Pen5Ev);
+        TestEqual(TEXT("P3 Penalty5s EN text"), P5.Text, FString(TEXT("TRACK LIMIT \u00B7 +5.0s")));
+    }
+    // Priority 4: FinalLap beats TrackLimitWarning, WheelLock, Recovery, LapInvalid, OffTrackNoGain.
+    {
+        const FTourHudAlert FL = EvaluateActiveAlert(false, true, false, 1.0, false, true, true, true, false, true, &Warn3Ev);
+        TestEqual(TEXT("P4 FinalLap beats Warning3Final/Lock/Recovery"), FL.Kind, ETourHudAlertKind::FinalLap);
+        TestEqual(TEXT("P4 FinalLap tone is Lime"), FL.Tone, ETourHudAlertTone::Lime);
+        TestEqual(TEXT("P4 FinalLap EN text"), FL.Text, FString(TEXT("FINAL LAP")));
+    }
+    // Priority 5: TrackLimitWarning (1/3, 2/3, 3/3 Final with Black & White Flag) beats WheelLock & Recovery.
+    {
+        const FTourHudAlert W1 = EvaluateActiveAlert(false, true, false, 1.0, false, true, true, true, false, false, &Warn1Ev);
+        TestEqual(TEXT("P5 Warning1 beats WheelLock/Recovery"), W1.Kind, ETourHudAlertKind::TrackLimitWarning);
+        TestEqual(TEXT("P5 Warning1 EN text"), W1.Text, FString(TEXT("TRACK LIMIT \u00B7 1/3")));
+        TestFalse(TEXT("P5 Warning1 has no B&W flag"), W1.bBlackWhiteFlag);
+
+        const FTourHudAlert W2 = EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn2Ev);
+        TestEqual(TEXT("P5 Warning2 EN text"), W2.Text, FString(TEXT("TRACK LIMIT \u00B7 2/3")));
+        TestFalse(TEXT("P5 Warning2 has no B&W flag"), W2.bBlackWhiteFlag);
+
+        const FTourHudAlert W3 = EvaluateActiveAlert(false, true, false, 1.0, false, true, true, false, false, false, &Warn3Ev);
+        TestEqual(TEXT("P5 Warning3Final beats WheelLock"), W3.Kind, ETourHudAlertKind::TrackLimitWarning);
+        TestEqual(TEXT("P5 Warning3Final EN text"), W3.Text, FString(TEXT("FINAL WARNING \u00B7 3/3")));
+        TestTrue(TEXT("P5 Warning3Final sets FIA Black-and-White Flag"), W3.bBlackWhiteFlag);
+    }
+    // Priority 6: WheelLock / Recovery beat LapInvalid & OffTrackNoGain.
+    {
+        const FTourHudAlert Lock = EvaluateActiveAlert(false, true, false, 1.0, false, true, true, true, true, false, &QualiInvEv);
+        TestEqual(TEXT("P6 WheelLock beats Recovery & LapInvalid"), Lock.Kind, ETourHudAlertKind::WheelLock);
+        const FTourHudAlert Rec = EvaluateActiveAlert(false, true, false, 1.0, false, false, true, true, true, false, &NoGainEv);
+        TestEqual(TEXT("P6 Recovery beats OffTrackNoGain"), Rec.Kind, ETourHudAlertKind::Recovery);
+    }
+    // Priority 7: LapInvalid / NextLapInvalid (Qualifying ONLY — suppressed in Race mode!).
+    {
+        const FTourHudAlert QNext = EvaluateActiveAlert(false, true, false, 1.0, false, false, false, true, true, false, &NextInvEv);
+        TestEqual(TEXT("P7 Qualifying NextLapInvalid kind"), QNext.Kind, ETourHudAlertKind::LapInvalid);
+        TestEqual(TEXT("P7 Qualifying NextLapInvalid EN text"), QNext.Text, FString(TEXT("NEXT LAP INVALID")));
+
+        const FTourHudAlert RaceSuppressed = EvaluateActiveAlert(false, true, false, 1.0, false, false, false, true, false, false, nullptr);
+        TestEqual(TEXT("P7 LapInvalid timer suppressed in Race mode"), RaceSuppressed.Kind, ETourHudAlertKind::None);
+    }
+    // Priority 8: OffTrackNoGain (neutral Mist/Ice tone).
+    {
+        const FTourHudAlert NG = EvaluateActiveAlert(false, true, false, 1.0, false, false, false, true, false, false, &NoGainEv);
+        TestEqual(TEXT("P8 OffTrackNoGain shown when no higher alert"), NG.Kind, ETourHudAlertKind::OffTrackNoGain);
+        TestEqual(TEXT("P8 OffTrackNoGain tone is Neutral"), NG.Tone, ETourHudAlertTone::Neutral);
+        TestEqual(TEXT("P8 OffTrackNoGain EN text"), NG.Text, FString(TEXT("OFF TRACK \u00B7 NO TIME GAINED")));
+    }
+
+    // Verify zh-CN alert texts with exact UTF-16 codepoints.
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestTrue(TEXT("ZH FinalLap is 最后一圈"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, true, nullptr).Text,
+            {0x6700, 0x540E, 0x4E00, 0x5708}));
+    TestTrue(TEXT("ZH OffTrackNoGain is 驶离赛道 · 未获利"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &NoGainEv).Text,
+            {0x9A76, 0x79BB, 0x8D5B, 0x9053, ' ', 0x00B7, ' ', 0x672A, 0x83B7, 0x5229}));
+    TestTrue(TEXT("ZH Warning1 is 赛道越界 · 警告 1/3"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn1Ev).Text,
+            {0x8D5B, 0x9053, 0x8D8A, 0x754C, ' ', 0x00B7, ' ', 0x8B66, 0x544A, ' ', '1', '/', '3'}));
+    TestTrue(TEXT("ZH Warning3Final is 最后警告 · 3/3"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn3Ev).Text,
+            {0x6700, 0x540E, 0x8B66, 0x544A, ' ', 0x00B7, ' ', '3', '/', '3'}));
+    TestTrue(TEXT("ZH Penalty3s is 赛道越界 · 罚时 +3.0s"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Pen3Ev).Text,
+            {0x8D5B, 0x9053, 0x8D8A, 0x754C, ' ', 0x00B7, ' ', 0x7F5A, 0x65F6, ' ', '+', '3', '.', '0', 's'}));
+    TestTrue(TEXT("ZH SevereCutPenalty5s is 严重切弯 · 罚时 +5.0s"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &SevereCutEv).Text,
+            {0x4E25, 0x91CD, 0x5207, 0x5F2F, ' ', 0x00B7, ' ', 0x7F5A, 0x65F6, ' ', '+', '5', '.', '0', 's'}));
+    TestTrue(TEXT("ZH NextLapInvalid is 下一圈无效"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, true, false, &NextInvEv).Text,
+            {0x4E0B, 0x4E00, 0x5708, 0x65E0, 0x6548}));
+
+    // 3. Standings row & Timing Card penalty badge layout non-overlap at 1080p & 4K
+    //    alongside Item 226 vehicle tags (SU7 / HUR / 992).
+    {
+        auto RectIntersects = [](const FTourHudRect& A, const FTourHudRect& B) -> bool
+        {
+            return A.bVisible && B.bVisible &&
+                A.X < B.X + B.W && A.X + A.W > B.X &&
+                A.Y < B.Y + B.H && A.Y + A.H > B.Y;
+        };
+        auto RectInside = [](const FTourHudRect& R, float BX, float BY, float BW, float BH) -> bool
+        {
+            return !R.bVisible || (R.X >= BX - 0.1f && R.Y >= BY - 0.1f && R.X + R.W <= BX + BW + 0.1f && R.Y + R.H <= BY + BH + 0.1f);
+        };
+
+        const ETourVehicleId Vehicles[3] = {
+            ETourVehicleId::Su7Ultra,
+            ETourVehicleId::HuracanGt3,
+            ETourVehicleId::Porsche992Gt3R
+        };
+        const double Penalties[4] = {0.0, 3.0, 5.0, 13.0};
+        const TCHAR* ExpectedCompact[4] = {TEXT(""), TEXT("+3s"), TEXT("+5s"), TEXT("+13s")};
+
+        for (int32 VIdx = 0; VIdx < 3; ++VIdx)
+        {
+            for (int32 PIdx = 0; PIdx < 4; ++PIdx)
+            {
+                TourRace::FCarStanding Row;
+                Row.CarIndex = VIdx;
+                Row.Rank = VIdx + 1;
+                Row.VehicleId = Vehicles[VIdx];
+                Row.TotalPenaltyS = Penalties[PIdx];
+                const FStandingsRowView RV = EvaluateStandingsRowView(Row, VIdx, VIdx == 0);
+                const FTourStandingsPenaltyLayout PL = ComputeStandingsRowPenaltyLayout(RV.RowRect.Y, Row.TotalPenaltyS);
+
+                TestEqual(*FString::Printf(TEXT("Standings penalty visibility V=%d P=%d"), VIdx, PIdx),
+                    PL.bShowPenalty, Penalties[PIdx] > 0.05);
+                TestEqual(*FString::Printf(TEXT("Standings compact penalty text V=%d P=%d"), VIdx, PIdx),
+                    PL.PenaltyText, FString(ExpectedCompact[PIdx]));
+
+                const FTourHudRect Cols[] = {
+                    {RV.RankRect.X, RV.RankRect.Y, RV.RankRect.W, RV.RankRect.H, RV.RankRect.bVisible},
+                    {RV.VehicleAccentRect.X, RV.VehicleAccentRect.Y, RV.VehicleAccentRect.W, RV.VehicleAccentRect.H, RV.VehicleAccentRect.bVisible},
+                    {RV.VehicleTagRect.X, RV.VehicleTagRect.Y, RV.VehicleTagRect.W, RV.VehicleTagRect.H, RV.VehicleTagRect.bVisible},
+                    PL.DriverCodeRect,
+                    PL.PenaltyPillRect,
+                    PL.GapRect
+                };
+                for (float Scale : {1.0f, 2.0f}) // 1080p & 4K
+                {
+                    const float BX = LeftRailDesignX * Scale;
+                    const float BY = RV.RowRect.Y * Scale;
+                    const float BW = LeftRailDesignW * Scale;
+                    const float BH = OrderRowDesignH * Scale;
+                    for (int32 A = 0; A < UE_ARRAY_COUNT(Cols); ++A)
+                    {
+                        if (!Cols[A].bVisible) continue;
+                        const FTourHudRect SA{Cols[A].X * Scale, Cols[A].Y * Scale, Cols[A].W * Scale, Cols[A].H * Scale, true};
+                        TestTrue(*FString::Printf(TEXT("Standings scale=%.0fx col=%d inside row"), Scale, A),
+                            RectInside(SA, BX, BY, BW, BH));
+                        for (int32 B = A + 1; B < UE_ARRAY_COUNT(Cols); ++B)
+                        {
+                            if (!Cols[B].bVisible) continue;
+                            const FTourHudRect SB{Cols[B].X * Scale, Cols[B].Y * Scale, Cols[B].W * Scale, Cols[B].H * Scale, true};
+                            TestFalse(*FString::Printf(TEXT("Standings scale=%.0fx zero overlap col %d vs %d"), Scale, A, B),
+                                RectIntersects(SA, SB));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Timing Card Row 3: Player Penalty Pill (+3.0s / +5.0s, right edge x=1866, width 78) & Qualifying NEXT LAP INVALID.
+        const FTourTimingRow3Layout PenRow3 = ComputeTimingRow3Layout(3.0, false, false);
+        TestTrue(TEXT("Timing Row 3 shows +3.0s penalty pill"),
+            PenRow3.bShowPenalty && !PenRow3.bShowNextLapInvalid && PenRow3.RightBadgeText == TEXT("+3.0s"));
+        TestTrue(TEXT("Timing Row 3 penalty pill right edge == 1866 and width == 78"),
+            FMath::IsNearlyEqual(PenRow3.RightBadgeRect.W, 78.f, 0.01f) &&
+            FMath::IsNearlyEqual(PenRow3.RightBadgeRect.X + PenRow3.RightBadgeRect.W, 1866.f, 0.01f));
+
+        TourLoc::SetLanguage(ETourLanguage::English);
+        const FTourTimingRow3Layout QualiRow3 = ComputeTimingRow3Layout(0.0, true, true);
+        TestTrue(TEXT("Timing Row 3 shows Qualifying NEXT LAP INVALID pill"),
+            QualiRow3.bShowNextLapInvalid && !QualiRow3.bShowPenalty && QualiRow3.RightBadgeText == TEXT("NEXT LAP INVALID"));
+
+        for (const FTourTimingRow3Layout& Lay : {PenRow3, QualiRow3})
+        {
+            const FTourHudRect R3Cols[] = {Lay.BestLabelRect, Lay.BestValueRect, Lay.RightBadgeRect};
+            for (float Scale : {1.0f, 2.0f}) // 1080p & 4K
+            {
+                const float TX = TimingDesignX * Scale;
+                const float TY = TimingDesignY * Scale;
+                const float TW = TimingDesignW * Scale;
+                const float TH = TimingDesignH * Scale;
+                for (int32 A = 0; A < UE_ARRAY_COUNT(R3Cols); ++A)
+                {
+                    const FTourHudRect SA{R3Cols[A].X * Scale, R3Cols[A].Y * Scale, R3Cols[A].W * Scale, R3Cols[A].H * Scale, R3Cols[A].bVisible};
+                    TestTrue(*FString::Printf(TEXT("Timing Row 3 scale=%.0fx col=%d inside card"), Scale, A),
+                        RectInside(SA, TX, TY, TW, TH));
+                    for (int32 B = A + 1; B < UE_ARRAY_COUNT(R3Cols); ++B)
+                    {
+                        const FTourHudRect SB{R3Cols[B].X * Scale, R3Cols[B].Y * Scale, R3Cols[B].W * Scale, R3Cols[B].H * Scale, R3Cols[B].bVisible};
+                        TestFalse(*FString::Printf(TEXT("Timing Row 3 scale=%.0fx zero overlap %d vs %d"), Scale, A, B),
+                            RectIntersects(SA, SB));
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Checkered Flag Banner formatting, layout zero-overlap, and Pause Menu QUALI badge.
+    {
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("EN Checkered Race P2"), FormatCheckeredBannerText(false, 2), FString(TEXT("CHECKERED FLAG \u00B7 P2")));
+        TestEqual(TEXT("EN Checkered Spectate"), FormatCheckeredBannerText(true, 1), FString(TEXT("CHECKERED FLAG \u00B7 FINISH")));
+        TestEqual(TEXT("EN Pause QUALI badge"), FString(TourPauseMenu::ModeBadgeLabel(TourMenu::ERaceMode::Qualifying)), FString(TEXT("QUALI")));
+        TestEqual(TEXT("EN Pause RACE badge"), FString(TourPauseMenu::ModeBadgeLabel(TourMenu::ERaceMode::Race)), FString(TEXT("RACE")));
+        TestEqual(TEXT("EN Pause SPECTATE badge"), FString(TourPauseMenu::ModeBadgeLabel(TourMenu::ERaceMode::Spectate)), FString(TEXT("SPECTATE")));
+
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestTrue(TEXT("ZH Checkered Race P2 is 方格旗 · 第 2 名"),
+            MatchesUtf16(FormatCheckeredBannerText(false, 2),
+                {0x65B9, 0x683C, 0x65D7, ' ', 0x00B7, ' ', 0x7B2C, ' ', '2', ' ', 0x540D}));
+        TestTrue(TEXT("ZH Checkered Spectate is 方格旗 · 完赛"),
+            MatchesUtf16(FormatCheckeredBannerText(true, 1),
+                {0x65B9, 0x683C, 0x65D7, ' ', 0x00B7, ' ', 0x5B8C, 0x8D5B}));
+        TestTrue(TEXT("ZH Pause QUALI badge is 排位赛"),
+            MatchesUtf16(TourPauseMenu::ModeBadgeLabel(TourMenu::ERaceMode::Qualifying), {0x6392, 0x4F4D, 0x8D5B}));
+
+        const FTourHudRect CB = ComputeCheckeredBannerRect(true, true, false, false, false);
+        const FTourHudRect Order8 = ComputeOrderRect(true, true, 8, false, false, false);
+        const FTourHudStripRect Strip = ComputeInstrumentStripRect(SafeFrameW, SafeFrameH, true, false, false, false);
+        TestTrue(TEXT("CheckeredBanner visible when active"), CB.bVisible);
+        TestFalse(TEXT("CheckeredBanner hidden when inactive"), ComputeCheckeredBannerRect(true, false, false, false, false).bVisible);
+        TestFalse(TEXT("CheckeredBanner hidden in Menu"), ComputeCheckeredBannerRect(true, true, true, false, false).bVisible);
+
+        const FV3Rect2F CBRect{TEXT("CheckeredBanner"), CB.X, CB.Y, CB.W, CB.H};
+        const FV3Rect2F Neighbors[] = {
+            {TEXT("Order8"), Order8.X, Order8.Y, Order8.W, Order8.H},
+            {TEXT("Timing"), TimingX, TimingY, TimingW, TimingH},
+            {TEXT("Minimap"), MinimapX, MinimapY, MinimapW, MinimapH},
+            {TEXT("BottomStrip"), Strip.X, Strip.Y, Strip.W, Strip.H},
+        };
+        for (const FV3Rect2F& N : Neighbors)
+        {
+            TestFalse(*FString::Printf(TEXT("CheckeredBanner zero overlap vs %s"), N.Name), CBRect.Intersects(N));
+        }
+    }
 
     return true;
 }

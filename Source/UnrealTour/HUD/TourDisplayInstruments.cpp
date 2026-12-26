@@ -1,4 +1,8 @@
 #include "TourDisplayInternal.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 namespace TourUI
 {
@@ -10,11 +14,87 @@ FString Clock(double Seconds)
 
 void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* View) const
 {
+    constexpr float K = TourHudLayout::DesignToSlate;
     const auto& Lap = View->Lap;
     const auto& Data = View->Instruments;
-    const bool bLapInvalid = !Lap.bValid && Lap.Elapsed > 0.;
+    const bool bQualifyingMode = (Car.GetActiveRaceMode() == TourMenu::ERaceMode::Qualifying);
+    const bool bLapDirty = !Lap.bValid && Lap.Elapsed > 0.;
+    const bool bQualiLapInvalid = bQualifyingMode && bLapDirty;
     const bool bGridHold = Car.IsStartHoldActive() && Lap.Elapsed <= 0.001;
     const int32 Sector = FMath::Clamp(Data.Sector, 1, 3);
+    int32 DisplayLap = Lap.Count + 1;
+    int32 TotalLaps = Car.GetActiveLapGoal();
+    double DisplayPenaltyS = View->GetTotalPenaltySeconds();
+    bool bNextLapInvalid = bQualifyingMode && (Lap.bNextLapInvalid || View->GetPenaltyLedger().bNextLapInvalid);
+    bool bFinalLapBanner = (Car.GetFinalLapBannerRemainingS() > 0.0);
+    bool bCheckeredBanner = Car.IsCheckeredBannerActive();
+    int32 CheckeredRank = Car.GetCheckeredBannerRank();
+    double CheckeredElapsedS = Car.GetCheckeredBannerElapsedS();
+    const TourRaceRules::FStewardEvent* ActiveStewardPtr = &View->GetActiveStewardEvent();
+
+#if WITH_DEV_AUTOMATION_TESTS
+    TourRaceRules::FStewardEvent PreviewSteward;
+    FString PreviewMode;
+    if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false) && !PreviewMode.IsEmpty())
+    {
+        if (PreviewMode.Equals(TEXT("penalties"), ESearchCase::IgnoreCase))
+        {
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            DisplayPenaltyS = 3.0;
+            PreviewSteward.Verdict = TourRaceRules::EStewardVerdict::Penalty3s;
+            PreviewSteward.StrikeNumber = 4;
+            PreviewSteward.PenaltyAddedS = 3.0;
+            PreviewSteward.TotalPenaltyS = 3.0;
+            PreviewSteward.DisplayDurationS = 2.5;
+            PreviewSteward.RemainingDisplayS = 2.0;
+            ActiveStewardPtr = &PreviewSteward;
+        }
+        else if (PreviewMode.Equals(TEXT("warning3"), ESearchCase::IgnoreCase))
+        {
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewSteward.Verdict = TourRaceRules::EStewardVerdict::Warning3Final;
+            PreviewSteward.StrikeNumber = 3;
+            PreviewSteward.DisplayDurationS = 2.2;
+            PreviewSteward.RemainingDisplayS = 1.8;
+            ActiveStewardPtr = &PreviewSteward;
+        }
+        else if (PreviewMode.Equals(TEXT("finallap"), ESearchCase::IgnoreCase))
+        {
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            DisplayLap = TotalLaps;
+            bFinalLapBanner = true;
+        }
+        else if (PreviewMode.Equals(TEXT("checkered"), ESearchCase::IgnoreCase))
+        {
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            DisplayLap = TotalLaps;
+            bCheckeredBanner = true;
+            CheckeredRank = 2;
+            CheckeredElapsedS = 0.6;
+        }
+        else if (PreviewMode.Equals(TEXT("nogain"), ESearchCase::IgnoreCase))
+        {
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewSteward.Verdict = TourRaceRules::EStewardVerdict::OffTrackNoGain;
+            PreviewSteward.DisplayDurationS = 1.8;
+            PreviewSteward.RemainingDisplayS = 1.4;
+            ActiveStewardPtr = &PreviewSteward;
+        }
+        else if (PreviewMode.Equals(TEXT("nextinvalid"), ESearchCase::IgnoreCase))
+        {
+            TotalLaps = 0;
+            DisplayLap = 2;
+            bNextLapInvalid = true;
+            PreviewSteward.Verdict = TourRaceRules::EStewardVerdict::QualiLapAndNextInvalid;
+            PreviewSteward.DisplayDurationS = 2.5;
+            PreviewSteward.RemainingDisplayS = 2.0;
+            ActiveStewardPtr = &PreviewSteward;
+        }
+    }
+#endif
 
     // =========================================================================
     // Top-Right Timing (1536, 36, 348, 114)
@@ -27,19 +107,19 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             TourHudLayout::TimingDesignX, TourHudLayout::TimingDesignY,
             TourHudLayout::TimingDesignW, TourHudLayout::TimingDesignH);
 
-        // Row 1 (baseline y=65): LAP 04 / 圈数 04, three active-sector ticks, S2.
-        HudText(1554.f, 65.f, TourHudLayout::FormatLapHeader(Lap.Count + 1), 17.f, HudPaper, -1, "Bold", true, 2, 92.f);
+        // Row 1 (baseline y=65): LAP 2 / 3 (or 第 2 / 3 圈 in Race; LAP 02 / 圈数 02 in Quali), 3 sector ticks, S2.
+        HudText(1554.f, 65.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps), 17.f, HudPaper, -1, "Bold", true, 2, 114.f, 12.f);
         for (int32 I = 0; I < 3; ++I)
         {
-            HudBox(1650.f + float(I) * 53.f, 56.f, 49.f, 4.f, (I == Sector - 1) ? HudIce : HudRule, 1);
+            HudBox(1682.f + float(I) * 48.f, 56.f, 44.f, 4.f, (I == Sector - 1) ? HudIce : HudRule, 1);
         }
-        HudText(1866.f, 65.f, FString::Printf(TEXT("S%d"), Sector), 17.f, HudIce, 1, "Bold", true, 2, 48.f);
+        HudText(1866.f, 65.f, FString::Printf(TEXT("S%d"), Sector), 17.f, HudIce, 1, "Bold", true, 2, 42.f);
 
         // Row 2 (baseline y=109 / y=106): Elapsed clock (194 px slot) and signed split delta (118 px slot).
-        HudText(1553.f, 109.f, Clock(Lap.Elapsed), 40.f, bLapInvalid ? HudCaution : HudPaper,
+        HudText(1553.f, 109.f, Clock(Lap.Elapsed), 40.f, bQualiLapInvalid ? HudCaution : HudPaper,
             -1, "Bold", true, 2, 194.f, 30.f);
 
-        if (!Data.Delta.IsSet() || bLapInvalid || bGridHold)
+        if (!Data.Delta.IsSet() || bLapDirty || bGridHold)
         {
             HudText(1866.f, 106.f, TEXT("\u2014"), 26.f, HudSecondary, 1, "Bold", false, 2, 118.f, 20.f);
         }
@@ -57,14 +137,91 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             HudText(1866.f, 106.f, DeltaStr, 26.f, DeltaCol, 1, "Bold", true, 2, 118.f, 20.f);
         }
 
-        // Row 3 (baseline y=137): BEST / 最快 and best lap time.
-        HudText(1554.f, 137.f, TourHudLayout::BestLapLabel(), 13.f, HudSecondary, -1, "Bold", false, 2, 50.f, 10.f);
+        // Row 3 (baseline y=137): BEST / 最快, best lap time, and right-aligned Penalty Pill (+3.0s) or NEXT LAP INVALID.
+        const TourHudLayout::FTourTimingRow3Layout Row3 = TourHudLayout::ComputeTimingRow3Layout(
+            DisplayPenaltyS, bQualifyingMode, bNextLapInvalid);
+        HudText(Row3.BestLabelRect.X, 137.f, TourHudLayout::BestLapLabel(), 13.f, HudSecondary, -1, "Bold", false, 2, Row3.BestLabelRect.W, 10.f);
         const FString BestStr = (Lap.Best > 0.) ? Clock(Lap.Best) : FString(TEXT("\u2014"));
-        HudText(1609.f, 137.f, BestStr, 17.f, HudPaper, -1, "Bold", true, 2, 250.f, 13.f);
+        HudText(Row3.BestValueRect.X, 137.f, BestStr, 17.f, HudPaper, -1, "Bold", true, 2, Row3.BestValueRect.W, 12.f);
+
+        if (Row3.bShowPenalty && Row3.RightBadgeRect.bVisible)
+        {
+            const FTourHudRect& PR = Row3.RightBadgeRect;
+            HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(HudCaution, 0.20f), 1);
+            HudBox(PR.X, PR.Y, 3.f, PR.H, HudCaution, 2);
+            HudText(PR.X + PR.W - 6.f, 137.f, Row3.RightBadgeText, 13.5f, HudCaution, 1, "Bold", true, 3, PR.W - 12.f, 10.f);
+        }
+        else if (Row3.bShowNextLapInvalid && Row3.RightBadgeRect.bVisible)
+        {
+            const FTourHudRect& NR = Row3.RightBadgeRect;
+            HudBox(NR.X, NR.Y, NR.W, NR.H, ScaleAlpha(HudCaution, 0.18f), 1);
+            HudBox(NR.X, NR.Y, 3.f, NR.H, HudCaution, 2);
+            HudText(NR.X + NR.W * 0.5f + 1.5f, 136.f, Row3.RightBadgeText, 11.f, HudCaution, 0, "Bold", false, 3, NR.W - 10.f, 9.f);
+        }
+    }
+
+    // Suppress redundant driving HUD alert pills, checkered banner, and recovery hints while Results Overlay is active.
+    if (Car.IsRaceResultsOpen())
+    {
+        return;
     }
 
     // =========================================================================
-    // Top-Center Single Priority Alert Slot (816, 144, 288, 42)
+    // Upper-Center 1.8 s Checkered Flag Banner (730, 76, 460, 68) — Zero Blur
+    // =========================================================================
+    if (bCheckeredBanner)
+    {
+        const bool bSpectate = Car.IsSpectatorSession();
+        const float BX = TourHudLayout::CheckeredBannerDesignX;
+        const float BY = TourHudLayout::CheckeredBannerDesignY;
+        const float BW = TourHudLayout::CheckeredBannerDesignW;
+        const float BH = TourHudLayout::CheckeredBannerDesignH;
+        const bool bWinHighlight = !bSpectate && (CheckeredRank <= 1);
+        const C AccentCol = bSpectate ? HudIce : (bWinHighlight ? HudFocus : HudPaper);
+
+        FScopedClip Clip(*this, BX, BY, BW, BH);
+        HudGlass(BX, BY, BW, BH);
+        if (bWinHighlight)
+        {
+            HudBox(BX, BY, BW, BH, ScaleAlpha(HudFocus, 0.08f), 1);
+        }
+
+        // Subtle black-and-white checkered edge accents (2 cols x 6 rows of 11x11 px on both sides).
+        constexpr float Cell = 11.f;
+        constexpr int32 CheckCols = 2;
+        constexpr int32 CheckRows = 6;
+        const float CheckStartY = BY + 1.f;
+        for (int32 Row = 0; Row < CheckRows; ++Row)
+        {
+            for (int32 Col = 0; Col < CheckCols; ++Col)
+            {
+                const bool bWhite = ((Row + Col) % 2) == 0;
+                const C SqCol = bWhite ? ScaleAlpha(HudPaper, 0.90f) : ScaleAlpha(HudInk, 0.96f);
+                HudBox(BX + float(Col) * Cell, CheckStartY + float(Row) * Cell, Cell, Cell, SqCol, 2);
+                const bool bRightWhite = ((Row + (CheckCols - 1 - Col)) % 2) == 0;
+                const C RightSqCol = bRightWhite ? ScaleAlpha(HudPaper, 0.90f) : ScaleAlpha(HudInk, 0.96f);
+                HudBox(BX + BW - float(CheckCols - Col) * Cell, CheckStartY + float(Row) * Cell, Cell, Cell, RightSqCol, 2);
+            }
+        }
+        HudRuleV(BX + float(CheckCols) * Cell, BY, BH, HudRule, 3);
+        HudRuleV(BX + BW - float(CheckCols) * Cell - 1.f, BY, BH, HudRule, 3);
+
+        // Crisp top accent hairline and smooth bottom countdown bar across the 1.8 s window.
+        HudBox(BX, BY, BW, 2.f, AccentCol, 3);
+        const float RemainFrac = FMath::Clamp(1.f - float(CheckeredElapsedS / FMath::Max(0.1, TourRace::CheckeredBannerDurationS)), 0.f, 1.f);
+        HudBox(BX, BY + BH - 2.f, BW, 2.f, HudRule, 2);
+        if (RemainFrac > 0.01f)
+        {
+            HudBox(BX + BW * 0.5f * (1.f - RemainFrac), BY + BH - 2.f, BW * RemainFrac, 2.f, AccentCol, 3);
+        }
+
+        const FString BannerText = TourHudLayout::FormatCheckeredBannerText(bSpectate, CheckeredRank);
+        HudText(960.f, BY + 43.f, BannerText, 24.f, AccentCol, 0, "Bold", false, 4, BW - 68.f, 15.f);
+        return;
+    }
+
+    // =========================================================================
+    // Top-Center Single Priority Alert Slot (centered @ x=960, y=144, h=42)
     // =========================================================================
     const FTourHudAlert Alert = TourHudLayout::EvaluateActiveAlert(
         View->bWrongWay,
@@ -74,28 +231,88 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         Data.bBrakeWarning,
         Data.WheelLockHoldTimerS > 0.,
         View->bRecovering,
-        Data.LapInvalidAlertTimerS > 0.);
+        Data.LapInvalidAlertTimerS > 0.,
+        bQualifyingMode,
+        bFinalLapBanner,
+        ActiveStewardPtr);
     if (Alert.Kind != ETourHudAlertKind::None)
     {
-        FScopedClip Clip(*this,
-            TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY,
-            TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignH);
-        HudGlass(
-            TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY,
-            TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignH);
+        constexpr float AlertEm = 19.f;
+        const FSlateFontInfo AlertFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, AlertEm * 0.625f), FName("Bold"));
+        const float MeasuredW = float(Measure->Measure(Alert.Text, AlertFont).X) / K;
+        const float LeftPad = Alert.bBlackWhiteFlag ? 42.f : 24.f;
+        const float PillW = FMath::Clamp(MeasuredW + LeftPad + 24.f, TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignMaxW);
+        const float PillX = 960.f - PillW * 0.5f;
+        const float PillY = TourHudLayout::AlertDesignY;
+        const float PillH = TourHudLayout::AlertDesignH;
 
-        const C AccentCol = Alert.bCritical ? HudCritical : HudCaution;
-        HudBox(TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY, 4.f, TourHudLayout::AlertDesignH, AccentCol, 1);
-        HudText(960.f, 172.f, Alert.Text, 20.f, AccentCol, 0, "Bold", false, 2, 264.f, 14.f);
+        FScopedClip Clip(*this, PillX, PillY, PillW, PillH);
+        HudGlass(PillX, PillY, PillW, PillH);
+
+        C AccentCol = HudCaution;
+        C TextCol = HudCaution;
+        switch (Alert.Tone)
+        {
+            case ETourHudAlertTone::Critical:
+                AccentCol = HudCritical;
+                TextCol = HudCritical;
+                break;
+            case ETourHudAlertTone::Lime:
+                AccentCol = HudFocus;
+                TextCol = HudFocus;
+                HudBox(PillX, PillY, PillW, PillH, ScaleAlpha(HudFocus, 0.11f), 1);
+                HudBox(PillX + PillW - 4.f, PillY, 4.f, PillH, HudFocus, 2);
+                break;
+            case ETourHudAlertTone::Neutral:
+                AccentCol = HudIce;
+                TextCol = HudPaper;
+                break;
+            case ETourHudAlertTone::Caution:
+            default:
+                AccentCol = HudCaution;
+                TextCol = HudCaution;
+                break;
+        }
+        HudBox(PillX, PillY, 4.f, PillH, AccentCol, 2);
+
+        if (Alert.bBlackWhiteFlag)
+        {
+            // FIA Diagonal Black-and-White Flag emblem for FINAL WARNING · 3/3.
+            const float Fx = PillX + 14.f;
+            const float Fy = PillY + 9.f;
+            const float Fw = 18.f;
+            const float Fh = 24.f;
+            HudBox(Fx, Fy, Fw, Fh, HudInk, 2);
+            constexpr int32 Slices = 6;
+            const float SliceH = Fh / float(Slices);
+            for (int32 S = 0; S < Slices; ++S)
+            {
+                const float WhiteW = Fw * (1.f - (float(S) + 0.5f) / float(Slices));
+                if (WhiteW > 0.5f)
+                {
+                    HudBox(Fx, Fy + float(S) * SliceH, WhiteW, SliceH + 0.3f, HudPaper, 3);
+                }
+            }
+            HudRuleH(Fx, Fy, Fw, HudRule, 4);
+            HudRuleH(Fx, Fy + Fh - 1.f, Fw, HudRule, 4);
+            HudRuleV(Fx, Fy, Fh, HudRule, 4);
+            HudRuleV(Fx + Fw - 1.f, Fy, Fh, HudRule, 4);
+
+            const float TextCenterX = (PillX + 38.f + PillX + PillW - 10.f) * 0.5f;
+            HudText(TextCenterX, PillY + 28.f, Alert.Text, AlertEm, TextCol, 0, "Bold", true, 3, PillW - 52.f, 13.f);
+        }
+        else
+        {
+            HudText(960.f, PillY + 28.f, Alert.Text, AlertEm, TextCol, 0, "Bold", true, 3, PillW - 28.f, 13.f);
+        }
     }
 
     // Subtle Recover-to-Track prompt shown ONLY when the manual player car is genuinely
     // off-track, overturned, or stuck (never shown on clean asphalt/kerbs, in Pause/Settings,
-    // during standing-start hold, or in Spectate). Zero SBackgroundBlur cost.
+    // during standing-start hold, CheckeredBanner, ResultsOverlay, or in Spectate). Zero SBackgroundBlur cost.
     if (Car.IsTrackRecoveryEligible() && Car.IsManualDrive() && (View == &Car)
         && !Car.IsPauseMenuOpen() && !Car.IsSettingsOpen() && !Car.IsStartHoldActive() && !Car.bInspect)
     {
-        constexpr float K = TourHudLayout::DesignToSlate;
         const float HintW = 288.f;
         const float HintH = 34.f;
         const float HintX = TourHudLayout::AlertDesignX;

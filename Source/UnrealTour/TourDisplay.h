@@ -10,6 +10,7 @@
 
 class ATourDriver;
 namespace TourDrive { struct FBrakeCue; }
+namespace TourRaceRules { struct FStewardEvent; }
 
 // Presentation estimates only. Never feed the gearbox or tire display back into physics.
 enum class ETourAidState : uint8
@@ -35,16 +36,30 @@ enum class ETourHudAlertKind : uint8
     WrongWay = 1,
     BrakeFade = 2,
     BrakeTemp = 3,
-    WheelLock = 4,
-    Recovery = 5,
-    LapInvalid = 6
+    TrackLimitPenalty = 4,
+    FinalLap = 5,
+    TrackLimitWarning = 6,
+    WheelLock = 7,
+    Recovery = 8,
+    LapInvalid = 9,
+    OffTrackNoGain = 10
+};
+
+enum class ETourHudAlertTone : uint8
+{
+    Caution = 0,  // Amber (#FFB44B)
+    Critical = 1, // Red (#FF494E)
+    Lime = 2,     // Lime (#CAFF45)
+    Neutral = 3   // Mist / Ice (#5CD7FF / #F5F8FB)
 };
 
 struct FTourHudAlert
 {
     ETourHudAlertKind Kind = ETourHudAlertKind::None;
-    const TCHAR* Text = TEXT("");
+    FString Text;
+    ETourHudAlertTone Tone = ETourHudAlertTone::Caution;
     bool bCritical = false;
+    bool bBlackWhiteFlag = false;
 };
 
 struct FTourTelemetry
@@ -277,11 +292,22 @@ namespace TourHudLayout
     inline constexpr float AlertDesignX = 816.f;
     inline constexpr float AlertDesignY = 144.f;
     inline constexpr float AlertDesignW = 288.f;
+    inline constexpr float AlertDesignMaxW = 440.f;
     inline constexpr float AlertDesignH = 42.f;
     inline constexpr float AlertBannerX = AlertDesignX * DesignToSlate;           // 680.f
     inline constexpr float AlertBannerY = AlertDesignY * DesignToSlate;           // 120.f
     inline constexpr float AlertBannerW = AlertDesignW * DesignToSlate;           // 240.f
     inline constexpr float AlertBannerH = AlertDesignH * DesignToSlate;           // 35.f
+
+    // Upper-center Checkered Flag Finish Banner (1.8 s post-finish live cooldown cruise).
+    inline constexpr float CheckeredBannerDesignW = 460.f;
+    inline constexpr float CheckeredBannerDesignH = 68.f;
+    inline constexpr float CheckeredBannerDesignX = (DesignRefW - CheckeredBannerDesignW) * 0.5f; // 730.f
+    inline constexpr float CheckeredBannerDesignY = 76.f;
+    inline constexpr float CheckeredBannerX = CheckeredBannerDesignX * DesignToSlate;
+    inline constexpr float CheckeredBannerY = CheckeredBannerDesignY * DesignToSlate;
+    inline constexpr float CheckeredBannerW = CheckeredBannerDesignW * DesignToSlate;
+    inline constexpr float CheckeredBannerH = CheckeredBannerDesignH * DesignToSlate;
 
     // Bottom glass tri-panel strip (768x126 @ 1080p, 27px bottom margin -> 640x105 @ 1600x900).
     inline constexpr float StripDesignX = 576.f;
@@ -327,12 +353,44 @@ namespace TourHudLayout
 
     UNREALTOUR_API TourSettings::EPerfOverlayMode NextPerfOverlayMode(TourSettings::EPerfOverlayMode Current);
 
+    struct FTourTimingRow3Layout
+    {
+        FTourHudRect BestLabelRect;
+        FTourHudRect BestValueRect;
+        FTourHudRect RightBadgeRect;
+        FString RightBadgeText;
+        bool bShowPenalty = false;
+        bool bShowNextLapInvalid = false;
+    };
+
+    struct FTourStandingsPenaltyLayout
+    {
+        FTourHudRect DriverCodeRect;
+        FTourHudRect PenaltyPillRect;
+        FTourHudRect GapRect;
+        FString PenaltyText;
+        bool bShowPenalty = false;
+    };
+
+    UNREALTOUR_API FTourHudRect ComputeCheckeredBannerRect(
+        bool bHudVisible, bool bCheckeredBannerActive,
+        bool bInMenu, bool bSettingsOpen, bool bInspect);
+
+    UNREALTOUR_API FTourTimingRow3Layout ComputeTimingRow3Layout(
+        double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid);
+
+    UNREALTOUR_API FTourStandingsPenaltyLayout ComputeStandingsRowPenaltyLayout(
+        float RowY, double TotalPenaltyS);
+
     // Pure display derivation helpers (zero side effects; shared by renderer & unit tests).
     UNREALTOUR_API FTourHudAlert EvaluateActiveAlert(
         bool bWrongWay, bool bIsGT3, bool bStale,
         double BrakeFadeMin, bool bBrakeWarning,
         bool bWheelLockHeld, bool bRecovering,
-        bool bLapInvalidAlertActive);
+        bool bLapInvalidAlertActive,
+        bool bQualifyingMode = true,
+        bool bFinalLapBannerActive = false,
+        const TourRaceRules::FStewardEvent* StewardEvent = nullptr);
 
     UNREALTOUR_API int32 ComputeSuggestedTargetGear(
         bool bIsGT3,
@@ -357,10 +415,15 @@ namespace TourHudLayout
     UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
     UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);
 
-    // Localized player-facing HUD prompts, banners, and compact section labels (Item 213).
+    // Localized player-facing HUD prompts, banners, and compact section labels (Item 213 / 232).
     // Standard motorsport units/abbreviations (ABS, TC, eTCS, TV, ESP, LC, RPM, KM/H,
-    // MAN/AUTO, G, BRK, THR, P1..P8, S1..S3, DLSS, TSR, FPS, MS) stay authentic English.
-    UNREALTOUR_API FString FormatLapHeader(int32 LapNumber);
+    // MAN/AUTO, G, BRK, THR, P1..P8, S1..S3, SU7, HUR, 992, +3.0s, +5.0s, DLSS, TSR, FPS, MS) stay authentic English.
+    UNREALTOUR_API FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps = 0);
+    UNREALTOUR_API FString FormatPenaltySecondsDetailed(double TotalPenaltyS);
+    UNREALTOUR_API FString FormatPenaltySecondsCompact(double TotalPenaltyS);
+    UNREALTOUR_API FString FormatCheckeredBannerText(bool bSpectate, int32 Rank);
+    UNREALTOUR_API const TCHAR* FinalLapLabel();
+    UNREALTOUR_API const TCHAR* NextLapInvalidLabel();
     UNREALTOUR_API const TCHAR* BestLapLabel();
     UNREALTOUR_API const TCHAR* RecoverToTrackActionLabel();
     UNREALTOUR_API const TCHAR* RecoverToTrackHintLabel();

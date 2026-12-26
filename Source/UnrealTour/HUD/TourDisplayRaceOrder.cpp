@@ -1,4 +1,8 @@
 #include "TourDisplayInternal.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 namespace TourUI
 {
@@ -53,6 +57,19 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
             const bool bOn = (R.CarIndex == Car.GetFocusCarIndex());
             const FStandingsRowView RowView = EvaluateStandingsRowView(R, I, bOn);
             const float RowY = RowView.RowRect.Y;
+            double RowPenaltyS = R.TotalPenaltyS;
+#if WITH_DEV_AUTOMATION_TESTS
+            FString PreviewMode;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
+                && PreviewMode.Equals(TEXT("penalties"), ESearchCase::IgnoreCase))
+            {
+                if (I == 1) RowPenaltyS = 3.0;
+                else if (I == 3) RowPenaltyS = 5.0;
+                else if (bOn) RowPenaltyS = 3.0;
+            }
+#endif
+            const TourHudLayout::FTourStandingsPenaltyLayout PenLayout =
+                TourHudLayout::ComputeStandingsRowPenaltyLayout(RowY, RowPenaltyS);
 
             HudRuleH(PanelX, RowY, PanelW, HudRule, 1);
             if (bOn)
@@ -82,8 +99,18 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
             const FString Code = (R.Identity.Role == TourRace::ECarRole::Human)
                 ? FString(TEXT("PLY"))
                 : R.Identity.ShortCode;
-            HudText(RowView.DriverCodeRect.X, RowY + 24.f, Code, 17.f, bOn ? HudFocus : HudPaper,
-                -1, "Bold", false, 3, RowView.DriverCodeRect.W, 12.f);
+            HudText(PenLayout.DriverCodeRect.X, RowY + 24.f, Code, 16.5f, bOn ? HudFocus : HudPaper,
+                -1, "Bold", false, 3, PenLayout.DriverCodeRect.W, 11.5f);
+
+            // Compact amber per-car penalty pill (+3s / +5s) between driver code and gap.
+            if (PenLayout.bShowPenalty && PenLayout.PenaltyPillRect.bVisible)
+            {
+                const FTourHudRect& PR = PenLayout.PenaltyPillRect;
+                HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(HudCaution, 0.22f), 1);
+                HudBox(PR.X, PR.Y, 2.f, PR.H, HudCaution, 2);
+                HudText(PR.X + PR.W * 0.5f + 1.f, PR.Y + 13.5f, PenLayout.PenaltyText,
+                    11.5f, HudCaution, 0, "Bold", true, 3, PR.W - 4.f, 9.5f);
+            }
 
             // Gap to leader.
             const FString Gap = (bGridHold || R.Rank == 1)
@@ -91,8 +118,8 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
                 : (R.LapsBehind > 0)
                     ? FString::Printf(TEXT("+%dL"), R.LapsBehind)
                     : FString::Printf(TEXT("+%.3f"), R.GapToLeaderS);
-            HudText(RowView.GapRect.X + RowView.GapRect.W, RowY + 24.f, Gap, 16.5f, bOn ? HudFocus : HudPaper,
-                1, "Regular", true, 3, RowView.GapRect.W, 11.f);
+            HudText(PenLayout.GapRect.X + PenLayout.GapRect.W, RowY + 24.f, Gap, 16.5f, bOn ? HudFocus : HudPaper,
+                1, "Regular", true, 3, PenLayout.GapRect.W, 11.f);
         }
     }
 

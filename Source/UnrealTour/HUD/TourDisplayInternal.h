@@ -88,6 +88,213 @@ inline const TCHAR* PersonalityTag(TourDrive::EAIPersonality P)
         :P==TourDrive::EAIPersonality::PrecisionPace?TEXT("PRECISION"):TEXT("BALANCED");
 }
 
+// =========================================================================
+// Item 170: Upgraded P1+P2+P4 Electronics & Assists HUD Derivation Contract
+// Pure read-only view & 1920x1080 design-space layout inside the unified
+// 768x126 bottom-center cluster (x=776..1144, y=927..1053). Shared by
+// TourDisplayInstruments.cpp and TourDisplayV3Tests.cpp.
+// =========================================================================
+struct FAssistHudRect
+{
+    float X = 0.f, Y = 0.f, W = 0.f, H = 0.f;
+    bool bVisible = false;
+
+    bool Intersects(const FAssistHudRect& Other) const
+    {
+        return bVisible && Other.bVisible &&
+            X < Other.X + Other.W && X + W > Other.X &&
+            Y < Other.Y + Other.H && Y + H > Other.Y;
+    }
+
+    bool Inside(float BoxX, float BoxY, float BoxW, float BoxH) const
+    {
+        return !bVisible || (X >= BoxX && Y >= BoxY && X + W <= BoxX + BoxW && Y + H <= BoxY + BoxH);
+    }
+};
+
+struct FAssistTelemetryView
+{
+    // Gearbox mode badge (MAN / AUTO under dominant gear digit).
+    FString GearModeText;
+    bool bManualMode = false;
+    bool bManualHold = false;
+    bool bShowGearMode = false;
+
+    // ABS chip (ABS + OFF / 1 COMP / 2 WEAK / 3 DEF / 4 STR).
+    int32 AbsModeIndex = 0;
+    FString AbsValueText;
+    bool bAbsOff = true;
+    bool bAbsActive = false;
+    float AbsIntensity = 0.f;
+
+    // Vehicle-specific traction control chip:
+    //   GT3:     TC  <tc1>/<tc2> (or OFF), with 20 ms bTcIgnitionCutPulse peak highlight
+    //   SU7 EV:  eTCS <level>    (or OFF), TC2 omitted
+    FString TcLabel;
+    FString TcValueText;
+    int32 Tc1Step = 0;
+    int32 Tc2Step = 0;
+    int32 EtcsStep = 0;
+    bool bTcOff = true;
+    bool bTcActive = false;
+    bool bTcIgnitionCutPulse = false;
+    float TcIntensity = 0.f;
+
+    // Micro-chips row (Row 3): TV (SU7 only), ESP (never ESC!), LC (active only).
+    FString TvText;
+    int32 TvStep = 0;
+    bool bShowTv = false;
+    bool bTvActive = false;
+
+    FString EspText;
+    bool bShowEsp = false;
+    bool bEspActive = false;
+
+    FString LcText;
+    bool bShowLc = false;
+
+    // Exact 1920x1080 design-space rectangles inside Center Instruments (776..1144, 927..1053).
+    FAssistHudRect AbsRect;
+    FAssistHudRect TcRect;
+    FAssistHudRect TvRect;
+    FAssistHudRect EspRect;
+    FAssistHudRect LcRect;
+    FAssistHudRect GearRect;
+    FAssistHudRect GearModeRect;
+    FAssistHudRect SpeedRect;
+    FAssistHudRect SpeedUnitRect;
+};
+
+inline int32 AssistLevelToStep10(double Level)
+{
+    if (!FMath::IsFinite(Level) || Level <= 0.005) return 0;
+    return FMath::Clamp(FMath::RoundToInt(Level * 10.0), 1, 10);
+}
+
+inline FString FormatAbsShortValue(int32 AbsModeIndex, const FString& AbsLabel)
+{
+    const int32 Idx = FMath::Clamp(AbsModeIndex, 0, 4);
+    if (Idx == 0) return TEXT("OFF");
+    FString Upper = AbsLabel.TrimStartAndEnd().ToUpper();
+    if (Upper == TEXT("DEFAULT")) Upper = TEXT("DEF");
+    else if (Upper == TEXT("STRONG")) Upper = TEXT("STR");
+    else if (Upper == TEXT("COMPETITION")) Upper = TEXT("COMP");
+    else if (Upper.IsEmpty() || Upper == TEXT("OFF"))
+    {
+        static const TCHAR* Defaults[5] = {TEXT("OFF"), TEXT("COMP"), TEXT("WEAK"), TEXT("DEF"), TEXT("STR")};
+        Upper = Defaults[Idx];
+    }
+    return FString::Printf(TEXT("%d %s"), Idx, *Upper);
+}
+
+inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Data, bool bIsGT3)
+{
+    FAssistTelemetryView Out;
+    const bool bStale = Data.IsStale();
+
+    // Fixed anchor rects in 1920x1080 design coordinates (within Center Instruments 776..1144, 927..1053).
+    Out.AbsRect       = {790.f,  982.f, 118.f, 18.f, !bStale};
+    Out.TcRect        = {790.f, 1004.f, 118.f, 18.f, !bStale};
+    Out.GearRect      = {918.f,  980.f,  52.f, 44.f, true};
+    Out.GearModeRect  = {920.f, 1026.f,  48.f, 18.f, true};
+    Out.SpeedRect     = {986.f,  980.f, 136.f, 44.f, true};
+    Out.SpeedUnitRect = {986.f, 1026.f, 136.f, 18.f, true};
+
+    // Gearbox mode badge: MAN / AUTO synced to bManualShiftMode (dash when stale).
+    Out.bShowGearMode = true;
+    Out.bManualMode = !bStale && Data.bManualShiftMode;
+    Out.bManualHold = !bStale && !Data.bManualShiftMode && Data.bManualShiftHold;
+    Out.GearModeText = bStale ? TEXT("\u2014") : (Data.bManualShiftMode ? TEXT("MAN") : TEXT("AUTO"));
+
+    if (bStale)
+    {
+        return Out;
+    }
+
+    // 1. ABS chip (monotonic 0..4 + Bosch M5 active modulation intensity).
+    Out.AbsModeIndex = FMath::Clamp(Data.AbsModeIndex, 0, 4);
+    Out.bAbsOff = (Out.AbsModeIndex == 0);
+    Out.AbsValueText = FormatAbsShortValue(Out.AbsModeIndex, Data.AbsLabel);
+    const bool bAbsRawOrHeld = Data.bAbsActive || (Data.AbsState == ETourAidState::Active);
+    Out.bAbsActive = !Out.bAbsOff && bAbsRawOrHeld;
+    if (Out.bAbsActive)
+    {
+        const double RawInt = FMath::IsFinite(Data.AbsIntensity) ? FMath::Clamp(Data.AbsIntensity, 0., 1.) : 0.;
+        Out.AbsIntensity = float(FMath::Max(RawInt, Data.bAbsActive ? 0.30 : 0.22));
+    }
+
+    // 2. Vehicle-specific traction control chip (GT3 TC1/TC2 vs SU7 eTCS).
+    const bool bTcRawOrHeld = Data.bTcActive || (Data.TcState == ETourAidState::Active);
+    if (bIsGT3)
+    {
+        Out.TcLabel = TEXT("TC");
+        Out.Tc1Step = AssistLevelToStep10(Data.Tc1Level);
+        Out.Tc2Step = AssistLevelToStep10(Data.Tc2Level);
+        Out.bTcOff = (Out.Tc1Step == 0);
+        Out.TcValueText = Out.bTcOff
+            ? FString(TEXT("OFF"))
+            : FString::Printf(TEXT("%d/%d"), Out.Tc1Step, Out.Tc2Step);
+        Out.bTcActive = !Out.bTcOff && bTcRawOrHeld;
+        Out.bTcIgnitionCutPulse = Out.bTcActive && Data.bTcIgnitionCutPulse;
+    }
+    else
+    {
+        Out.TcLabel = TEXT("eTCS");
+        Out.EtcsStep = AssistLevelToStep10(Data.EtcsLevel);
+        Out.bTcOff = (Out.EtcsStep == 0);
+        Out.TcValueText = Out.bTcOff
+            ? FString(TEXT("OFF"))
+            : FString::FromInt(Out.EtcsStep);
+        Out.bTcActive = !Out.bTcOff && bTcRawOrHeld;
+        Out.bTcIgnitionCutPulse = false;
+    }
+    if (Out.bTcActive)
+    {
+        const double RawInt = FMath::IsFinite(Data.TcIntensity) ? FMath::Clamp(Data.TcIntensity, 0., 1.) : 0.;
+        Out.TcIntensity = float(FMath::Max(RawInt, Data.bTcActive ? 0.30 : 0.22));
+    }
+
+    // 3. Row 3 ultra-minimal micro-chips packed strictly inside x=790..908, y=1026..1044.
+    float CursorX = 790.f;
+    constexpr float Row3Y = 1026.f;
+    constexpr float Row3H = 18.f;
+    constexpr float ChipGap = 4.f;
+
+    // TV (SU7 Ultra EV only — cleanly omitted on GT3).
+    const bool bTvSupported = !bIsGT3 && Data.bTorqueVectoringSupported;
+    const double TvLevel = FMath::IsFinite(Data.TorqueVectoringLevel) ? Data.TorqueVectoringLevel : 0.;
+    if (bTvSupported && TvLevel > 0.01)
+    {
+        Out.TvStep = AssistLevelToStep10(TvLevel);
+        Out.TvText = FString::Printf(TEXT("TV %d"), Out.TvStep);
+        Out.bShowTv = true;
+        Out.bTvActive = FMath::IsFinite(Data.AssistVectorBias) && (FMath::Abs(Data.AssistVectorBias) > 0.02);
+        Out.TvRect = {CursorX, Row3Y, 42.f, Row3H, true};
+        CursorX += 42.f + ChipGap;
+    }
+
+    // ESP (NEVER "ESC"! Hidden when disabled & inactive; subtle muted if armed; flashing amber when active).
+    const double EscLevel = FMath::IsFinite(Data.EscLevel) ? Data.EscLevel : 0.;
+    if (EscLevel > 0.01 || Data.bEscActive)
+    {
+        Out.EspText = TEXT("ESP");
+        Out.bShowEsp = true;
+        Out.bEspActive = Data.bEscActive;
+        Out.EspRect = {CursorX, Row3Y, 34.f, Row3H, true};
+        CursorX += 34.f + ChipGap;
+    }
+
+    // LC (Launch Control — appears ONLY while bLaunchControlActive is true).
+    if (Data.bLaunchControlActive)
+    {
+        Out.LcText = TEXT("LC");
+        Out.bShowLc = true;
+        Out.LcRect = {CursorX, Row3Y, 28.f, Row3H, true};
+    }
+
+    return Out;
+}
+
 struct FArea
 {
     float X,Y,W,H;

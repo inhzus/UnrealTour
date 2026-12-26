@@ -188,7 +188,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     // =========================================================================
     // 3. Center Instruments (776..1144, 927..1053)
     // =========================================================================
-    const bool bAbsActive = !bStale && (Data.AbsState == ETourAidState::Active);
+    const bool bAbsActive = !bStale && (Data.AbsModeIndex > 0) && (Data.bAbsActive || Data.AbsState == ETourAidState::Active);
     const bool bCueAllowed = Car.bShowCue && !Car.bWrongWay && Car.IsManualDrive() && (View == &Car) && !bStale;
     const ETourBrakeCuePhase CuePhase = TourHudLayout::EvaluateBrakeCuePhase(
         bCueAllowed, Car.Cue, View->Speed, View->BrakeInput, bAbsActive);
@@ -252,10 +252,10 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         }
         else if (bIsGT3)
         {
-            const bool bProtect = Data.bOverRevProtected;
-            const FString ModeStr = bProtect ? TEXT("PROTECT")
-                : Data.bManualShiftMode ? TEXT("M") : TEXT("A");
-            HudText(796.f, 972.f, ModeStr, 14.f, bProtect ? HudCaution : HudSecondary, -1, "Bold", false, 2, 110.f);
+            if (Data.bOverRevProtected)
+            {
+                HudText(796.f, 972.f, TEXT("PROTECT"), 14.f, HudCaution, -1, "Bold", false, 2, 110.f);
+            }
 
             const FString RpmStr = FMath::IsFinite(Data.Rpm)
                 ? FString::Printf(TEXT("%d RPM"), FMath::Max(0, FMath::RoundToInt32(Data.Rpm)))
@@ -326,32 +326,125 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
             HudText(804.f, 971.f, FString::Printf(TEXT("T%d"), Car.Cue.Turn), 15.f, HudSecondary, -1, "Bold", true, 2, 80.f);
             HudText(1116.f, 971.f, TargetStr, 15.f, HudSecondary, 1, "Bold", true, 2, 150.f);
         }
-
-        // EV keeps signed regen kW above ABS when cueing.
-        if (!bIsGT3 && bEvRegen && FMath::IsFinite(Data.DCKW))
-        {
-            const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
-            HudText(846.f, 991.f, FString::Printf(TEXT("\u2212%d kW"), FMath::Abs(DcRounded)),
-                14.f, HudPositive, 0, "Bold", true, 2, 92.f, 11.f);
-        }
     }
 
-    // ABS & TCS centered at x=846 (Off hidden, Armed secondary, Active caution).
+    // =========================================================================
+    // 3b. Electronics & Assists Micro-Stack (790..908, 982..1044)
+    // =========================================================================
+    const FAssistTelemetryView Assists = EvaluateAssistTelemetryView(Data, bIsGT3);
     if (!bStale)
     {
-        if (Data.AbsState != ETourAidState::Off)
+        // Row 1: ABS map & live Bosch M5 modulation intensity chip.
+        if (Assists.AbsRect.bVisible)
         {
-            HudText(846.f, 1013.f, TEXT("ABS"), 15.f,
-                (Data.AbsState == ETourAidState::Active) ? HudCaution : HudSecondary, 0, "Bold", false, 2);
+            const FAssistHudRect& AR = Assists.AbsRect;
+            if (Assists.bAbsActive)
+            {
+                const float FillA = FMath::Lerp(0.22f, 0.46f, Assists.AbsIntensity);
+                HudBox(AR.X, AR.Y, AR.W, AR.H, ScaleAlpha(HudCaution, FillA), 1);
+                HudBox(AR.X, AR.Y, 3.f, AR.H, HudCaution, 2);
+                HudBox(AR.X, AR.Y + AR.H - 2.f, FMath::Max(4.f, AR.W * Assists.AbsIntensity), 2.f, HudCaution, 2);
+                if (Assists.AbsIntensity > 0.72f)
+                {
+                    HudRuleH(AR.X, AR.Y, AR.W, ScaleAlpha(HudCaution, 0.78f), 2);
+                }
+                HudText(AR.X + 7.f, AR.Y + 13.5f, TEXT("ABS"), 12.f, HudPaper, -1, "Bold", false, 3, 34.f, 9.5f);
+                HudText(AR.X + AR.W - 5.f, AR.Y + 13.5f, Assists.AbsValueText, 12.f, HudPaper, 1, "Bold", true, 3, 70.f, 9.5f);
+            }
+            else if (Assists.bAbsOff)
+            {
+                HudBox(AR.X, AR.Y, AR.W, AR.H, RGB(0xffffff, 0.025f), 1);
+                const C DimCol = ScaleAlpha(HudSecondary, 0.48f);
+                HudText(AR.X + 7.f, AR.Y + 13.5f, TEXT("ABS"), 12.f, DimCol, -1, "Bold", false, 2, 34.f, 9.5f);
+                HudText(AR.X + AR.W - 5.f, AR.Y + 13.5f, Assists.AbsValueText, 12.f, DimCol, 1, "Bold", true, 2, 70.f, 9.5f);
+            }
+            else
+            {
+                HudBox(AR.X, AR.Y, AR.W, AR.H, RGB(0xffffff, 0.055f), 1);
+                HudBox(AR.X, AR.Y, 2.f, AR.H, HudRule, 2);
+                HudText(AR.X + 7.f, AR.Y + 13.5f, TEXT("ABS"), 12.f, HudSecondary, -1, "Bold", false, 2, 34.f, 9.5f);
+                HudText(AR.X + AR.W - 5.f, AR.Y + 13.5f, Assists.AbsValueText, 12.f, ScaleAlpha(HudPaper, 0.90f), 1, "Bold", true, 2, 70.f, 9.5f);
+            }
         }
-        if (Data.TcState != ETourAidState::Off)
+
+        // Row 2: Vehicle-specific TC (GT3 TC1/TC2 + 20 ms ignition-cut pulse vs SU7 eTCS).
+        if (Assists.TcRect.bVisible)
         {
-            HudText(846.f, 1035.f, TEXT("TCS"), 15.f,
-                (Data.TcState == ETourAidState::Active) ? HudCaution : HudSecondary, 0, "Bold", false, 2);
+            const FAssistHudRect& TR = Assists.TcRect;
+            if (Assists.bTcIgnitionCutPulse)
+            {
+                // Crisp 20 ms GT3 V10 discrete ignition-cut peak highlight.
+                HudBox(TR.X, TR.Y, TR.W, TR.H, ScaleAlpha(HudCaution, 0.94f), 1);
+                HudBox(TR.X, TR.Y, 3.f, TR.H, HudPaper, 2);
+                HudBox(TR.X, TR.Y + TR.H - 2.f, FMath::Max(6.f, TR.W * Assists.TcIntensity), 2.f, HudPaper, 2);
+                HudText(TR.X + 7.f, TR.Y + 13.5f, Assists.TcLabel, 12.f, HudInk, -1, "Bold", false, 3, 40.f, 9.5f);
+                HudText(TR.X + TR.W - 5.f, TR.Y + 13.5f, Assists.TcValueText, 12.f, HudInk, 1, "Bold", true, 3, 64.f, 9.5f);
+            }
+            else if (Assists.bTcActive)
+            {
+                const float FillA = FMath::Lerp(0.22f, 0.44f, Assists.TcIntensity);
+                HudBox(TR.X, TR.Y, TR.W, TR.H, ScaleAlpha(HudCaution, FillA), 1);
+                HudBox(TR.X, TR.Y, 3.f, TR.H, HudCaution, 2);
+                HudBox(TR.X, TR.Y + TR.H - 2.f, FMath::Max(4.f, TR.W * Assists.TcIntensity), 2.f, HudCaution, 2);
+                HudText(TR.X + 7.f, TR.Y + 13.5f, Assists.TcLabel, 12.f, HudPaper, -1, "Bold", false, 3, 40.f, 9.5f);
+                HudText(TR.X + TR.W - 5.f, TR.Y + 13.5f, Assists.TcValueText, 12.f, HudPaper, 1, "Bold", true, 3, 64.f, 9.5f);
+            }
+            else if (Assists.bTcOff)
+            {
+                HudBox(TR.X, TR.Y, TR.W, TR.H, RGB(0xffffff, 0.025f), 1);
+                const C DimCol = ScaleAlpha(HudSecondary, 0.48f);
+                HudText(TR.X + 7.f, TR.Y + 13.5f, Assists.TcLabel, 12.f, DimCol, -1, "Bold", false, 2, 40.f, 9.5f);
+                HudText(TR.X + TR.W - 5.f, TR.Y + 13.5f, Assists.TcValueText, 12.f, DimCol, 1, "Bold", true, 2, 64.f, 9.5f);
+            }
+            else
+            {
+                HudBox(TR.X, TR.Y, TR.W, TR.H, RGB(0xffffff, 0.055f), 1);
+                HudBox(TR.X, TR.Y, 2.f, TR.H, HudRule, 2);
+                HudText(TR.X + 7.f, TR.Y + 13.5f, Assists.TcLabel, 12.f, HudSecondary, -1, "Bold", false, 2, 40.f, 9.5f);
+                HudText(TR.X + TR.W - 5.f, TR.Y + 13.5f, Assists.TcValueText, 12.f, ScaleAlpha(HudPaper, 0.90f), 1, "Bold", true, 2, 64.f, 9.5f);
+            }
+        }
+
+        // Row 3: Ultra-minimal micro-chips — TV (SU7 only), ESP (never ESC!), LC (active only).
+        if (Assists.bShowTv && Assists.TvRect.bVisible)
+        {
+            const FAssistHudRect& TVR = Assists.TvRect;
+            const C FillCol = Assists.bTvActive ? ScaleAlpha(HudIce, 0.24f) : RGB(0xffffff, 0.05f);
+            const C BarCol = Assists.bTvActive ? HudIce : ScaleAlpha(HudIce, 0.55f);
+            const C TxtCol = Assists.bTvActive ? HudIce : ScaleAlpha(HudPaper, 0.84f);
+            HudBox(TVR.X, TVR.Y, TVR.W, TVR.H, FillCol, 1);
+            HudBox(TVR.X, TVR.Y, 2.f, TVR.H, BarCol, 2);
+            HudText(TVR.X + TVR.W * 0.5f + 1.f, TVR.Y + 13.5f, Assists.TvText, 11.f, TxtCol, 0, "Bold", true, 2, TVR.W - 6.f, 9.f);
+        }
+
+        if (Assists.bShowEsp && Assists.EspRect.bVisible)
+        {
+            const FAssistHudRect& ER = Assists.EspRect;
+            if (Assists.bEspActive)
+            {
+                const bool bEspCrest = (FMath::Sin(Data.HudClockS * 2.0 * UE_DOUBLE_PI / 0.18) >= -0.2);
+                HudBox(ER.X, ER.Y, ER.W, ER.H, bEspCrest ? ScaleAlpha(HudCaution, 0.92f) : ScaleAlpha(HudCaution, 0.36f), 1);
+                HudBox(ER.X, ER.Y, 2.f, ER.H, HudCaution, 2);
+                HudText(ER.X + ER.W * 0.5f, ER.Y + 13.5f, Assists.EspText, 11.f,
+                    bEspCrest ? HudInk : HudPaper, 0, "Bold", false, 3, ER.W - 4.f, 9.f);
+            }
+            else
+            {
+                HudBox(ER.X, ER.Y, ER.W, ER.H, RGB(0xffffff, 0.04f), 1);
+                HudText(ER.X + ER.W * 0.5f, ER.Y + 13.5f, Assists.EspText, 11.f,
+                    ScaleAlpha(HudSecondary, 0.72f), 0, "Bold", false, 2, ER.W - 4.f, 9.f);
+            }
+        }
+
+        if (Assists.bShowLc && Assists.LcRect.bVisible)
+        {
+            const FAssistHudRect& LCR = Assists.LcRect;
+            HudBox(LCR.X, LCR.Y, LCR.W, LCR.H, ScaleAlpha(HudFocus, 0.90f), 1);
+            HudText(LCR.X + LCR.W * 0.5f, LCR.Y + 13.5f, Assists.LcText, 11.f, HudInk, 0, "Bold", false, 3, LCR.W - 4.f, 9.f);
         }
     }
 
-    // Dominant Gear centered at (920, 1035), size 66.
+    // Dominant Gear centered at (944, 1021), size 58, with crisp MAN/AUTO badge directly underneath.
     FString GearStr = TEXT("\u2014");
     if (!bStale)
     {
@@ -368,14 +461,45 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         : bShiftFlashActive ? HudPaper
         : (bShiftAlert || bLimiterRail) ? HudCritical
         : HudFocus;
-    HudText(920.f, 1035.f, GearStr, 66.f, GearCol, 0, "Bold", true, 2);
+    HudText(944.f, 1021.f, GearStr, 58.f, GearCol, 0, "Bold", true, 2);
 
-    // Speed centered at (1042, 1021), size 54, using absolute SignedSpeedKph.
+    // Gearbox Mode micro-badge (MAN highlighted clearly vs muted AUTO), always visible even under BRAKE cue.
+    if (Assists.bShowGearMode && Assists.GearModeRect.bVisible)
+    {
+        const FAssistHudRect& GMR = Assists.GearModeRect;
+        if (Assists.bManualMode)
+        {
+            HudBox(GMR.X, GMR.Y, GMR.W, GMR.H, ScaleAlpha(HudFocus, 0.18f), 1);
+            HudBox(GMR.X, GMR.Y, GMR.W, 2.f, HudFocus, 2);
+            HudText(GMR.X + GMR.W * 0.5f, GMR.Y + 13.5f, Assists.GearModeText, 11.5f, HudFocus, 0, "Bold", false, 3, GMR.W - 4.f, 9.f);
+        }
+        else
+        {
+            HudBox(GMR.X, GMR.Y, GMR.W, GMR.H, RGB(0xffffff, 0.04f), 1);
+            const C ModeCol = Assists.bManualHold ? HudIce : HudSecondary;
+            HudText(GMR.X + GMR.W * 0.5f, GMR.Y + 13.5f, Assists.GearModeText, 11.5f, ModeCol, 0, "Bold", false, 2, GMR.W - 4.f, 9.f);
+        }
+    }
+
+    // Speed centered at (1054, 1020), size 54, using absolute SignedSpeedKph.
     const FString SpeedStr = (bStale || !FMath::IsFinite(Data.SignedSpeedKph))
         ? FString(TEXT("\u2014"))
         : FString::FromInt(FMath::RoundToInt32(FMath::Abs(Data.SignedSpeedKph)));
-    HudText(1042.f, 1021.f, SpeedStr, 54.f, HudPaper, 0, "Bold", true, 2, 136.f, 36.f);
-    HudText(1042.f, 1041.f, TEXT("KM/H"), 13.f, HudSecondary, 0, "Bold", false, 2);
+    HudText(1054.f, 1020.f, SpeedStr, 54.f, HudPaper, 0, "Bold", true, 2, 134.f, 36.f);
+
+    // Bottom unit row under Speed (aligned on baseline 1039.5 with MAN/AUTO & Row 3).
+    // When EV is regen-braking during an active brake cue, pair KM/H with signed regen kW cleanly.
+    if (!bIsGT3 && CuePhase != ETourBrakeCuePhase::Idle && bEvRegen && FMath::IsFinite(Data.DCKW))
+    {
+        const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
+        HudText(992.f, 1039.5f, TEXT("KM/H"), 11.5f, HudSecondary, -1, "Bold", false, 2, 42.f, 9.f);
+        HudText(1118.f, 1039.5f, FString::Printf(TEXT("\u2212%d kW"), FMath::Abs(DcRounded)),
+            12.f, HudPositive, 1, "Bold", true, 2, 76.f, 9.5f);
+    }
+    else
+    {
+        HudText(1054.f, 1039.5f, TEXT("KM/H"), 12.f, HudSecondary, 0, "Bold", false, 2);
+    }
 
     // =========================================================================
     // 4. Right Wing — 2D G-Chart, Pedals, Steering (1144..1344, 927..1053)

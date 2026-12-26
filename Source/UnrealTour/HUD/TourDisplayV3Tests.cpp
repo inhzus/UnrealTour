@@ -1,5 +1,6 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
+#include "TourDisplayInternal.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -370,6 +371,244 @@ bool FTourDisplayV3BrakingAndTelemetryTest::RunTest(const FString&)
     Fresh.ResetRun();
     TestTrue(TEXT("ResetRun clears valid sample and history"),
         Fresh.IsStale() && Fresh.GTrailCount == 0 && !Fresh.bHudAccelInit && !Fresh.TireDisplay[0].bTempSeeded);
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3AssistsTelemetryTest, "UnrealTour.Display.V3AssistsTelemetry",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3AssistsTelemetryTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+    using namespace TourUI;
+
+    auto MakeValidBase = []()
+    {
+        FTourTelemetry T;
+        T.bHasValidSample = true;
+        T.SampleStaleS = 0.016;
+        T.AbsModeIndex = 3;
+        T.AbsLabel = TEXT("DEFAULT");
+        T.bAbsActive = false;
+        T.AbsIntensity = 0.;
+        T.Tc1Level = 0.25;
+        T.Tc2Level = 0.50;
+        T.EtcsLevel = 0.;
+        T.bTcActive = false;
+        T.bTcIgnitionCutPulse = false;
+        T.TcIntensity = 0.;
+        T.EscLevel = 0.;
+        T.bEscActive = false;
+        T.bManualShiftMode = false;
+        T.bTorqueVectoringSupported = false;
+        T.TorqueVectoringLevel = 0.;
+        T.bLaunchControlActive = false;
+        return T;
+    };
+
+    // 1. Monotonic ABS levels (0..4) + active modulation intensity proportional response.
+    const TCHAR* RawLabels[5] = {TEXT("OFF"), TEXT("COMP"), TEXT("WEAK"), TEXT("DEFAULT"), TEXT("STRONG")};
+    const TCHAR* ExpectedTags[5] = {TEXT("OFF"), TEXT("1 COMP"), TEXT("2 WEAK"), TEXT("3 DEF"), TEXT("4 STR")};
+    int32 PrevAbsIdx = -1;
+    for (int32 Mode = 0; Mode <= 4; ++Mode)
+    {
+        FTourTelemetry T = MakeValidBase();
+        T.AbsModeIndex = Mode;
+        T.AbsLabel = RawLabels[Mode];
+        T.bAbsActive = (Mode > 0);
+        T.AbsIntensity = (Mode == 0) ? 0.9 : (0.20 + 0.20 * double(Mode));
+        const FAssistTelemetryView V = EvaluateAssistTelemetryView(T, true);
+        TestTrue(*FString::Printf(TEXT("ABS mode %d strictly monotonic"), Mode), V.AbsModeIndex > PrevAbsIdx);
+        PrevAbsIdx = V.AbsModeIndex;
+        TestEqual(*FString::Printf(TEXT("ABS mode %d tag"), Mode), V.AbsValueText, FString(ExpectedTags[Mode]));
+        if (Mode == 0)
+        {
+            TestTrue(TEXT("ABS 0 is marked Off and suppresses active glow"), V.bAbsOff && !V.bAbsActive && V.AbsIntensity == 0.f);
+        }
+        else
+        {
+            TestTrue(*FString::Printf(TEXT("ABS mode %d active with intensity"), Mode),
+                !V.bAbsOff && V.bAbsActive && V.AbsIntensity >= 0.30f && V.AbsIntensity <= 1.0f);
+        }
+    }
+    {
+        FTourTelemetry LowAbs = MakeValidBase();
+        LowAbs.bAbsActive = true;
+        LowAbs.AbsIntensity = 0.35;
+        FTourTelemetry HighAbs = MakeValidBase();
+        HighAbs.bAbsActive = true;
+        HighAbs.AbsIntensity = 0.92;
+        TestTrue(TEXT("ABS visual intensity increases monotonically with AbsIntensity"),
+            EvaluateAssistTelemetryView(HighAbs, true).AbsIntensity >
+            EvaluateAssistTelemetryView(LowAbs, true).AbsIntensity);
+    }
+
+    // 2. Huracan GT3: TC1/TC2 readout, 20 ms bTcIgnitionCutPulse highlight, TV strictly omitted, ESP hidden at default 0.
+    {
+        FTourTelemetry Gt3 = MakeValidBase();
+        Gt3.Tc1Level = 0.30;
+        Gt3.Tc2Level = 0.20;
+        Gt3.bTcActive = true;
+        Gt3.bTcIgnitionCutPulse = true;
+        Gt3.TcIntensity = 0.78;
+        Gt3.bTorqueVectoringSupported = true; // Even if erroneously set, GT3 must omit TV.
+        Gt3.TorqueVectoringLevel = 0.50;
+        Gt3.bManualShiftMode = true;
+
+        const FAssistTelemetryView V = EvaluateAssistTelemetryView(Gt3, true);
+        TestEqual(TEXT("GT3 uses TC label"), V.TcLabel, FString(TEXT("TC")));
+        TestEqual(TEXT("GT3 formats TC1/TC2 as 3/2"), V.TcValueText, FString(TEXT("3/2")));
+        TestTrue(TEXT("GT3 TC active with 20 ms ignition-cut pulse highlight"),
+            !V.bTcOff && V.bTcActive && V.bTcIgnitionCutPulse && FMath::IsNearlyEqual(V.TcIntensity, 0.78f, 1.e-3f));
+        TestFalse(TEXT("GT3 strictly omits TV indicator"), V.bShowTv || V.TvRect.bVisible);
+        TestFalse(TEXT("GT3 default EscLevel=0 hides ESP chip completely"), V.bShowEsp || V.EspRect.bVisible);
+        TestFalse(TEXT("LC hidden when bLaunchControlActive is false"), V.bShowLc || V.LcRect.bVisible);
+        TestTrue(TEXT("Manual shift mode renders highlighted MAN"),
+            V.bManualMode && V.GearModeText == TEXT("MAN"));
+
+        Gt3.Tc1Level = 0.0;
+        Gt3.bTcActive = true;
+        Gt3.bTcIgnitionCutPulse = true;
+        const FAssistTelemetryView OffTc = EvaluateAssistTelemetryView(Gt3, true);
+        TestTrue(TEXT("GT3 TC1=0 shows OFF and suppresses pulse"),
+            OffTc.bTcOff && OffTc.TcValueText == TEXT("OFF") && !OffTc.bTcActive && !OffTc.bTcIgnitionCutPulse);
+    }
+
+    // 3. Xiaomi SU7 Ultra EV: eTCS + TV, TC2 & ignition-cut pulse omitted, AUTO shift badge, ESP armed.
+    {
+        FTourTelemetry Su7 = MakeValidBase();
+        Su7.Tc1Level = 0.0;
+        Su7.Tc2Level = 0.80; // Must be ignored on EV
+        Su7.EtcsLevel = 0.30;
+        Su7.bTcActive = true;
+        Su7.bTcIgnitionCutPulse = true; // EV must never strobe ignition-cut pulse
+        Su7.TcIntensity = 0.64;
+        Su7.bTorqueVectoringSupported = true;
+        Su7.TorqueVectoringLevel = 0.30;
+        Su7.AssistVectorBias = 0.12;
+        Su7.EscLevel = 0.35;
+        Su7.bEscActive = false;
+        Su7.bManualShiftMode = false;
+        Su7.bLaunchControlActive = false;
+
+        const FAssistTelemetryView V = EvaluateAssistTelemetryView(Su7, false);
+        TestEqual(TEXT("SU7 uses eTCS label"), V.TcLabel, FString(TEXT("eTCS")));
+        TestEqual(TEXT("SU7 eTCS displays single level without TC2 slash"), V.TcValueText, FString(TEXT("3")));
+        TestFalse(TEXT("SU7 eTCS readout never contains '/'"), V.TcValueText.Contains(TEXT("/")));
+        TestTrue(TEXT("SU7 eTCS active without ICE ignition-cut pulse"),
+            !V.bTcOff && V.bTcActive && !V.bTcIgnitionCutPulse);
+        TestTrue(TEXT("SU7 shows TV micro-chip when supported and >0.01"),
+            V.bShowTv && V.TvRect.bVisible && V.TvText == TEXT("TV 3") && V.bTvActive);
+        TestTrue(TEXT("SU7 armed ESC renders muted ESP (never ESC)"),
+            V.bShowEsp && !V.bEspActive && V.EspText == TEXT("ESP") && V.EspText != TEXT("ESC"));
+        TestTrue(TEXT("Auto shift mode renders AUTO"),
+            !V.bManualMode && V.GearModeText == TEXT("AUTO"));
+
+        Su7.TorqueVectoringLevel = 0.005;
+        const FAssistTelemetryView NoTv = EvaluateAssistTelemetryView(Su7, false);
+        TestFalse(TEXT("SU7 hides TV when TorqueVectoringLevel <= 0.01"), NoTv.bShowTv || NoTv.TvRect.bVisible);
+    }
+
+    // 4. ESP (never ESC) & LC active micro-chips + worst-case simultaneous 1080p/1440p/4K zero-overlap layout proof.
+    {
+        FTourTelemetry Full = MakeValidBase();
+        Full.AbsModeIndex = 4;
+        Full.AbsLabel = TEXT("STRONG");
+        Full.bAbsActive = true;
+        Full.AbsIntensity = 1.0;
+        Full.EtcsLevel = 1.0;
+        Full.bTcActive = true;
+        Full.TcIntensity = 1.0;
+        Full.bTorqueVectoringSupported = true;
+        Full.TorqueVectoringLevel = 1.0;
+        Full.EscLevel = 0.50;
+        Full.bEscActive = true;
+        Full.bLaunchControlActive = true;
+        Full.bManualShiftMode = true;
+
+        const FAssistTelemetryView V = EvaluateAssistTelemetryView(Full, false);
+        TestTrue(TEXT("Worst-case simultaneous TV + ESP + LC all visible"),
+            V.bShowTv && V.bShowEsp && V.bEspActive && V.bShowLc &&
+            V.EspText == TEXT("ESP") && V.LcText == TEXT("LC") && V.TvText == TEXT("TV 10"));
+
+        // Include top RPM/power bar and braking cue bar to prove total zero-overlap inside Center Instruments (776..1144, 927..1053).
+        const FAssistHudRect RpmRail{796.f, 939.f, 328.f, 7.f, true};
+        const FAssistHudRect CueBar{795.f, 953.f, 330.f, 24.f, true};
+        struct FNamedRect { const TCHAR* Name; FAssistHudRect R; };
+        const FNamedRect Elements[] = {
+            {TEXT("RpmRail"),   RpmRail},
+            {TEXT("CueBar"),    CueBar},
+            {TEXT("AbsChip"),   V.AbsRect},
+            {TEXT("TcChip"),    V.TcRect},
+            {TEXT("TvChip"),    V.TvRect},
+            {TEXT("EspChip"),   V.EspRect},
+            {TEXT("LcChip"),    V.LcRect},
+            {TEXT("GearDigit"), V.GearRect},
+            {TEXT("GearMode"),  V.GearModeRect},
+            {TEXT("Speed"),     V.SpeedRect},
+            {TEXT("SpeedUnit"), V.SpeedUnitRect},
+        };
+
+        // Every element strictly within Center Instruments (776, 927, 368, 126) AND unified 768x126 bottom strip (576, 927, 768, 126).
+        for (int32 A = 0; A < UE_ARRAY_COUNT(Elements); ++A)
+        {
+            TestTrue(*FString::Printf(TEXT("%s inside Center Instruments (776..1144, 927..1053)"), Elements[A].Name),
+                Elements[A].R.Inside(776.f, 927.f, 368.f, 126.f));
+            TestTrue(*FString::Printf(TEXT("%s inside Unified Bottom Strip (576..1344, 927..1053)"), Elements[A].Name),
+                Elements[A].R.Inside(StripDesignX, StripDesignY, StripDesignW, StripDesignH));
+            for (int32 B = A + 1; B < UE_ARRAY_COUNT(Elements); ++B)
+            {
+                TestFalse(*FString::Printf(TEXT("Zero overlap inside cluster: %s vs %s"), Elements[A].Name, Elements[B].Name),
+                    Elements[A].R.Intersects(Elements[B].R));
+            }
+        }
+
+        // Physical pixel containment & zero-overlap across 1080p, 1440p, and 4K.
+        struct FResCase { const TCHAR* Name; float W, H; };
+        const FResCase ResCases[] = {
+            {TEXT("1080p"), 1920.f, 1080.f},
+            {TEXT("1440p"), 2560.f, 1440.f},
+            {TEXT("4K"),    3840.f, 2160.f},
+        };
+        for (const FResCase& Res : ResCases)
+        {
+            const float Scale = FMath::Min(Res.W / DesignRefW, Res.H / DesignRefH);
+            const float StripPxX = StripDesignX * Scale;
+            const float StripPxY = StripDesignY * Scale;
+            const float StripPxW = StripDesignW * Scale;
+            const float StripPxH = StripDesignH * Scale;
+            for (int32 A = 0; A < UE_ARRAY_COUNT(Elements); ++A)
+            {
+                const FAssistHudRect ScaledA{
+                    Elements[A].R.X * Scale, Elements[A].R.Y * Scale,
+                    Elements[A].R.W * Scale, Elements[A].R.H * Scale, Elements[A].R.bVisible};
+                TestTrue(*FString::Printf(TEXT("%s %s inside scaled strip"), Res.Name, Elements[A].Name),
+                    ScaledA.Inside(StripPxX - 0.1f, StripPxY - 0.1f, StripPxW + 0.2f, StripPxH + 0.2f));
+                for (int32 B = A + 1; B < UE_ARRAY_COUNT(Elements); ++B)
+                {
+                    const FAssistHudRect ScaledB{
+                        Elements[B].R.X * Scale, Elements[B].R.Y * Scale,
+                        Elements[B].R.W * Scale, Elements[B].R.H * Scale, Elements[B].R.bVisible};
+                    TestFalse(*FString::Printf(TEXT("%s zero overlap: %s vs %s"), Res.Name, Elements[A].Name, Elements[B].Name),
+                        ScaledA.Intersects(ScaledB));
+                }
+            }
+        }
+    }
+
+    // 5. Stale telemetry hides all assist chips cleanly and falls back GearMode to em-dash.
+    {
+        FTourTelemetry Stale;
+        Stale.bHasValidSample = false;
+        Stale.bLaunchControlActive = true;
+        Stale.bEscActive = true;
+        Stale.bAbsActive = true;
+        Stale.bTcActive = true;
+        const FAssistTelemetryView V = EvaluateAssistTelemetryView(Stale, true);
+        TestFalse(TEXT("Stale hides ABS/TC/TV/ESP/LC chips"),
+            V.AbsRect.bVisible || V.TcRect.bVisible || V.bShowTv || V.bShowEsp || V.bShowLc);
+        TestEqual(TEXT("Stale GearMode displays em-dash"), V.GearModeText, FString(TEXT("\u2014")));
+    }
 
     return true;
 }

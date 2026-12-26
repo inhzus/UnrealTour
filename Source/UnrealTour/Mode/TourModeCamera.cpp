@@ -95,20 +95,26 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             ? AspectRatio_MaintainYFOV : AspectRatio_MaintainXFOV;
         return;
     }
-    // Compose after physics, using the final heading of the focused car. The long boom must not
+    // Compose after physics, using the final heading of the focused car. The chase boom must not
     // amplify suspension pitch and roll or trail the car by one physics step.
     if (!bPhoto && !bInspect)
     {
         const ATourDriver* Focus = GetFocusedCar();
         const FRotator Heading(0, Focus->GetActorRotation().Yaw, 0);
-        FVector Mount = Chase.Offset;
-        if (Focus->Body && Chase.View == FTourChaseCamera::EView::Hood)
-            Mount.Z += Focus->Body->RearSightlineLift() * FMath::SmoothStep(95., 155., FMath::Abs(Chase.Aim.Yaw));
-        // The GT3 car is shorter and lower than the SU7; pull the boom in to keep similar framing.
-        Mount *= Focus->Vehicle().CameraScale;
-        Mount.Z += float(Settings.HeightOffsetCm);
-        Camera->SetWorldLocationAndRotation(Focus->GetActorLocation() + Heading.RotateVector(Mount), Heading + Chase.Aim);
-        Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov + Settings.FovOffsetDeg), 35.f, 110.f));
+        // Ensure per-vehicle rig and user Settings offsets (HeightOffsetCm, FovOffsetDeg, CameraView)
+        // are always reflected live — even on frame 0 or while paused inside the Settings menu —
+        // with HeightOffsetCm and FovOffsetDeg applied BEFORE bumper-anchor pitch calculation.
+        const bool bVehicleChanged = (Chase.VehicleRig.VehicleId != Focus->Vehicle().Model);
+        if (bVehicleChanged) Chase.SetVehicle(Focus->Vehicle().Model);
+        if (bVehicleChanged || !Chase.bHasUpdated ||
+            Chase.AppliedView != Chase.View ||
+            !FMath::IsNearlyEqual(Chase.AppliedHeightOffsetCm, Settings.HeightOffsetCm, 1e-4) ||
+            !FMath::IsNearlyEqual(Chase.AppliedFovOffsetDeg, Settings.FovOffsetDeg, 1e-4))
+        {
+            Chase.ReapplySettingsOffsets(Settings.HeightOffsetCm, Settings.FovOffsetDeg);
+        }
+        Camera->SetWorldLocationAndRotation(Focus->GetActorLocation() + Heading.RotateVector(Chase.Offset), Heading + Chase.Aim);
+        Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov), 35.f, 110.f));
     }
     Super::CalcCamera(DeltaTime, OutResult);
     if (!bPhoto && !bInspect) OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainYFOV;
@@ -143,8 +149,19 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     const double FocusYaw = FocusCar->GetActorRotation().Yaw;
     const double FocusYawRateDeg = FocusCar->Chassis->GetPhysicsAngularVelocityInDegrees().Z;
     const double FocusKerb = FocusCar->LastKerb;
-    const int32 FocusEdge = bWatchingSelf ? Road.Edge : Route.Project(FVector2D(FocusPos)).Edge;
-    Chase.Update(Dt, FocusVel, FocusYaw, FocusYawRateDeg, FocusKerb, Look);
+    const TourDrive::FProjection FocusRoad = bWatchingSelf ? Road : Route.Project(FVector2D(FocusPos));
+    const int32 FocusEdge = FocusRoad.Edge;
+    const double FocusYawRad = FMath::DegreesToRadians(FocusYaw);
+    const FVector2D CarFwd2D(FMath::Cos(FocusYawRad), FMath::Sin(FocusYawRad));
+    const double HeadingAlign = FVector2D::DotProduct(CarFwd2D, FocusRoad.Tangent);
+    const double SignedRoadGrade = Route.GradeAt(FocusRoad.Along) * HeadingAlign;
+
+    Chase.SetVehicle(FocusCar->Vehicle().Model);
+    FTourChaseCamera::FContext CamContext;
+    CamContext.HeightOffsetCm = Settings.HeightOffsetCm;
+    CamContext.FovOffsetDeg = Settings.FovOffsetDeg;
+    CamContext.RoadGrade = SignedRoadGrade;
+    Chase.Update(Dt, FocusVel, FocusYaw, FocusYawRateDeg, FocusKerb, Look, CamContext);
     if (CanOrbit && !bStraight && Chase.IsOrbiting())
         TourModeCameraInternal::ClearFence(Chase, Route, FocusEdge, FVector2D(FocusPos), FocusYaw);
     if (Chase.bGlanceCut && PC->PlayerCameraManager)

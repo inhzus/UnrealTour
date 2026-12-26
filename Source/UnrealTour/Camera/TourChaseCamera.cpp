@@ -13,6 +13,16 @@ double FTourChaseCamera::FSpring::Advance(double Target, double Frequency, doubl
     return Value;
 }
 
+void FTourChaseCamera::SetVehicle(ETourVehicleId InVehicleId)
+{
+    if (VehicleRig.VehicleId==InVehicleId && bHasUpdated) return;
+    VehicleRig=FVehicleRig::ForVehicle(InVehicleId);
+    if (!bHasUpdated)
+    {
+        ComposePose(Speed.Value,LastLag,LastVibration,AppliedHeightOffsetCm,AppliedFovOffsetDeg);
+    }
+}
+
 void FTourChaseCamera::CycleView()
 {
     View=View==EView::Close ? EView::Far : View==EView::Far ? EView::Hood : EView::Close;
@@ -22,9 +32,12 @@ void FTourChaseCamera::Reset()
 {
     const EView Selected=View;
     const FTuning SavedTuning=Tuning;
+    const FVehicleRig SavedRig=VehicleRig;
     *this=FTourChaseCamera();
     View=Selected;
     Tuning=SavedTuning;
+    VehicleRig=SavedRig;
+    ComposePose(0.,0.,0.,0.,0.);
 }
 
 double FTourChaseCamera::KerbAt(const TourCircuit::FTourCircuitSurvey& Survey, double Station, double SignedOffset, double HalfWidth)
@@ -37,6 +50,148 @@ double FTourChaseCamera::KerbAt(double Station, double SignedOffset, double Half
     static const TSharedRef<const TourCircuit::FTourCircuitSurvey> DefaultSurvey =
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     return DefaultSurvey->KerbRumbleAt(Station, SignedOffset, HalfWidth);
+}
+
+double FTourChaseCamera::VerticalFovDeg(double HorizontalFovDeg, double AspectRatio)
+{
+    const double SafeAspect=FMath::Max(0.5,AspectRatio);
+    const double TanHalfH=FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(HorizontalFovDeg,10.,170.)*0.5));
+    return 2.0*FMath::RadiansToDegrees(FMath::Atan(TanHalfH/SafeAspect));
+}
+
+double FTourChaseCamera::ProjectLocalPointScreenY(const FVector& CamOffsetCm, double AimPitchDeg,
+    double HorizontalFovDeg, const FVector& PointLocalCm, double AspectRatio)
+{
+    const double SafeAspect=FMath::Max(0.5,AspectRatio);
+    const double TanHalfV=FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(HorizontalFovDeg,10.,170.)*0.5))/SafeAspect;
+    const double Dx=FMath::Max(1.0,PointLocalCm.X-CamOffsetCm.X);
+    const double Dz=CamOffsetCm.Z-PointLocalCm.Z; // positive downward
+    const double DepressionRad=FMath::Atan2(Dz,Dx);
+    const double PitchDownRad=FMath::DegreesToRadians(-AimPitchDeg);
+    const double AngleBelowAxisRad=DepressionRad-PitchDownRad;
+    return 0.5+0.5*(FMath::Tan(AngleBelowAxisRad)/FMath::Max(1e-6,TanHalfV));
+}
+
+double FTourChaseCamera::ComputeOverTopElevationDeg() const
+{
+    const double DxRoof=FMath::Max(1.0,VehicleRig.RoofTopXCm-Offset.X);
+    const double DzRoof=Offset.Z-VehicleRig.RoofTopZCm;
+    const double PhiRoof=FMath::RadiansToDegrees(FMath::Atan2(DzRoof,DxRoof));
+
+    const double DxWing=FMath::Max(1.0,VehicleRig.WingTopXCm-Offset.X);
+    const double DzWing=Offset.Z-VehicleRig.WingTopZCm;
+    const double PhiWing=FMath::RadiansToDegrees(FMath::Atan2(DzWing,DxWing));
+
+    return FMath::Min(PhiRoof,PhiWing);
+}
+
+double FTourChaseCamera::ComputeBumperScreenY() const
+{
+    return ProjectLocalPointScreenY(Offset,Aim.Pitch,Fov,
+        FVector(VehicleRig.RearBumperXCm,0.0,VehicleRig.RearBumperZCm),Tuning.ReferenceAspectRatio);
+}
+
+double FTourChaseCamera::ComputeHorizonScreenY() const
+{
+    const double TanHalfV=FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Fov,10.,170.)*0.5))
+        /FMath::Max(0.5,Tuning.ReferenceAspectRatio);
+    const double PitchDownRad=FMath::DegreesToRadians(-Aim.Pitch);
+    return 0.5-0.5*(FMath::Tan(PitchDownRad)/FMath::Max(1e-6,TanHalfV));
+}
+
+double FTourChaseCamera::ComputeTopSilhouetteScreenY() const
+{
+    const double RoofY=ProjectLocalPointScreenY(Offset,Aim.Pitch,Fov,
+        FVector(VehicleRig.RoofTopXCm,0.0,VehicleRig.RoofTopZCm),Tuning.ReferenceAspectRatio);
+    const double WingY=ProjectLocalPointScreenY(Offset,Aim.Pitch,Fov,
+        FVector(VehicleRig.WingTopXCm,0.0,VehicleRig.WingTopZCm),Tuning.ReferenceAspectRatio);
+    // Smaller screen Y is higher on screen (the highest visible silhouette edge).
+    return FMath::Min(RoofY,WingY);
+}
+
+double FTourChaseCamera::ComputeForwardTrackBand() const
+{
+    return ComputeTopSilhouetteScreenY()-ComputeHorizonScreenY();
+}
+
+void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg)
+{
+    AppliedHeightOffsetCm=HeightOffsetCm;
+    AppliedFovOffsetDeg=FovOffsetDeg;
+    AppliedView=View;
+
+    const double PaceBlend=FMath::SmoothStep(0.,1.,Pace);
+    if (View==EView::Hood)
+    {
+        const double BaseFov=Tuning.HoodFovBaseDeg+Tuning.HoodFovSpeedAddDeg*PaceBlend;
+        Fov=FMath::Clamp(BaseFov+FovOffsetDeg,35.0,110.0);
+        const FVector BaseHood(
+            VehicleRig.HoodXCm-3.*LongitudinalG,
+            0.,
+            VehicleRig.HoodZCm+HeightOffsetCm+.4*Vibration);
+        // Follow 70% of smooth road grade so uphill/downhill cowl sightlines stay aligned.
+        Offset=FRotator(SlopePitchDeg,0.,0.).RotateVector(BaseHood);
+        Aim=FRotator(
+            Tuning.HoodPitchDeg+SlopePitchDeg+.75*LongitudinalG,
+            Lag*Tuning.HoodYawLagScale,
+            Tuning.HoodAimRollDegPerG*LateralG);
+        return;
+    }
+
+    const bool Far=View==EView::Far;
+    const double BaseFov=(Far ? Tuning.FarFovBaseDeg : Tuning.CloseFovBaseDeg)
+        +(Far ? Tuning.FarFovSpeedAddDeg : Tuning.CloseFovSpeedAddDeg)*PaceBlend;
+    Fov=FMath::Clamp(BaseFov+FovOffsetDeg,35.0,110.0);
+
+    const double BaseArm=Far ? VehicleRig.FarArmCm : VehicleRig.CloseArmCm;
+    const double SpeedPullIn=Far ? VehicleRig.FarSpeedPullInCm : VehicleRig.CloseSpeedPullInCm;
+    const double BaseHeight=Far ? VehicleRig.FarHeightCm : VehicleRig.CloseHeightCm;
+    const double SpeedLift=Far ? VehicleRig.FarSpeedLiftCm : VehicleRig.CloseSpeedLiftCm;
+
+    const double Arm=BaseArm-SpeedPullIn*Pace;
+    // Bug fix #2: Apply user HeightOffsetCm BEFORE bumper-anchor pitch calculation so raising
+    // camera height in Settings elevates the over-roof sightline without pushing the car into HUD.
+    const double Height=BaseHeight+SpeedLift*Pace+HeightOffsetCm;
+
+    // Bug fix #1: True-VFOV bumper-anchor pitch formula (converting HFOV via 16:9 MaintainYFOV
+    // reference aspect instead of passing HFOV into 0.37 * tan(Fov/2)). Locks each car's rear
+    // bumper/diffuser bottom cleanly above the unified 768x126 bottom HUD (y = 927/1080 = 85.83%).
+    const double SafeAspect=FMath::Max(0.5,Tuning.ReferenceAspectRatio);
+    const double TanHalfVfov=FMath::Tan(FMath::DegreesToRadians(Fov*0.5))/SafeAspect;
+    const double TargetBottomY=Far ? Tuning.FarBumperAnchorScreenY : Tuning.CloseBumperAnchorScreenY;
+    const double BottomNdcDown=2.0*TargetBottomY-1.0;
+    const double BumperHorizDistCm=FMath::Max(60.0,Arm+VehicleRig.RearBumperXCm);
+    const double BumperDropCm=Height-VehicleRig.RearBumperZCm;
+    const double PitchDownDeg=FMath::RadiansToDegrees(
+        FMath::Atan2(BumperDropCm,BumperHorizDistCm)
+        -FMath::Atan(BottomNdcDown*TanHalfVfov));
+
+    // Keep longitudinal surge outside static bumper-anchor compensation so braking/accel reads as
+    // tactile momentum, while clamping arm clearance so hard braking never clips bumper or wing.
+    const double MinArmCm=FMath::Abs(VehicleRig.RearBumperXCm)+Tuning.MinArmBehindBumperCm;
+    const double DynamicArm=FMath::Max(MinArmCm,Arm+Tuning.BoomSurgeStretchCmPerG*LongitudinalG);
+    const double DynamicHeight=Height+Tuning.BoomSurgeLiftCmPerG*LongitudinalG+Vibration;
+
+    const double Orbit=Lag-Tuning.OrbitLateralDegPerG*LateralG;
+    // Rotate the chase boom by SlopePitchDeg (70% smooth road grade) + Orbit yaw so uphill climbs
+    // (e.g. Spa Eau Rouge +16.8%) keep the crest readable and the rear bumper above the HUD.
+    Offset=FRotator(SlopePitchDeg,Orbit,0.).RotateVector(FVector(-DynamicArm,0.,DynamicHeight));
+    Aim=FRotator(
+        -PitchDownDeg+SlopePitchDeg+Tuning.AimSurgePitchDegPerG*LongitudinalG+.025*Vibration,
+        Orbit+Tuning.AimLateralLeadDegPerG*LateralG,
+        Tuning.AimRollDegPerG*LateralG+.038*Vibration);
+}
+
+void FTourChaseCamera::ReapplySettingsOffsets(double HeightOffsetCm, double FovOffsetDeg)
+{
+    ComposePose(Speed.Value,LastLag,LastVibration,HeightOffsetCm,FovOffsetDeg);
+    if (IsOrbiting() || (View==EView::Hood && (LastGlance!=FTourLookInput::EGlance::None || LookYaw.Value!=0. || LookPitch.Value!=0.)))
+    {
+        FTourLookInput HoldInput;
+        HoldInput.Glance=LastGlance;
+        HoldInput.bDragging=(LastGlance==FTourLookInput::EGlance::None);
+        ApplyLook(0.,HoldInput);
+    }
 }
 
 void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
@@ -57,7 +212,7 @@ void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
         LookYaw={FRotator::NormalizeAxis(LookYaw.Value+Step.X),0.};
         LookPitch={FMath::Clamp(LookPitch.Value+Step.Y,-30.,38.),0.};
     }
-    else if (!Active)
+    else if (!Active && Dt>0.)
     {
         // Normalized yaw always takes the shorter route home, even after
         // more than one revolution. Stop at exact zero for the stock view.
@@ -86,16 +241,18 @@ void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
         return;
     }
 
-    // Keep the hood mount fixed. Raise the sightline over the roof when
-    // facing aft, instead of pointing into the windscreen.
+    // Keep the hood mount fixed horizontally. Raise the sightline over the roof when
+    // facing aft, instead of pointing into the windscreen or roof sensor.
     Aim.Yaw+=Yaw;
     const double Rear=FMath::SmoothStep(95.,155.,FMath::Abs(Yaw));
+    Offset.Z+=VehicleRig.HoodRearSightlineLiftCm*Rear;
     Aim.Pitch=FMath::Max(Aim.Pitch+Pitch,FMath::Lerp(-29.,3.,Rear));
 }
 
 void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Heading, double YawRateDeg,
-                             double Kerb, const FTourLookInput& Look)
+                             double Kerb, const FTourLookInput& Look, const FContext& Context)
 {
+    bHasUpdated=true;
     const double Kph=VelocityMps.Size2D()*3.6;
     // Velocity is sampled pre-physics. The change belongs to the preceding step.
     const FVector Acceleration=PreviousDt>0. ? (VelocityMps-PreviousVelocity)/(9.81*PreviousDt) : FVector::ZeroVector;
@@ -112,32 +269,23 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     Phase=FMath::Fmod(Phase+2.*UE_DOUBLE_PI*(8.+6.*Pace)*Dt,200.*UE_DOUBLE_PI);
     const double Vibration=(.16*Pace+1.1*Bump*Moving)*(.65*FMath::Sin(Phase)+.35*FMath::Sin(Phase*1.37));
 
+    // Critically-damped 70% road-slope pitch follower (4.0 rad/s), safely clamped so sudden
+    // grade spikes never jolt the horizon while 3D uphill climbs (Spa Eau Rouge +16.8%) stay open.
+    const double SafeGrade=FMath::IsFinite(Context.RoadGrade) ? Context.RoadGrade : 0.0;
+    const double ClampedRoadPitchDeg=FMath::Clamp(
+        FMath::RadiansToDegrees(FMath::Atan(SafeGrade)),
+        -Tuning.SlopeMaxRoadPitchDeg,Tuning.SlopeMaxRoadPitchDeg);
+    SlopePitchDeg=SlopePitch.Advance(ClampedRoadPitchDeg*Tuning.SlopeFollowGain,Tuning.SlopeFreqRadS,Dt);
+
+    LastLag=Lag;
+    LastVibration=Vibration;
+
     // Small additive motion on top of the actual suspension. Positive UE roll
     // lowers the right sill, so a right turn loads the left side.
     BodyLean=FRotator(.95*LongitudinalG,0,-1.25*LateralG);
     BodyHeave=.65*Vibration;
-    Fov=58.+14.*FMath::SmoothStep(0.,1.,Pace);
-    if (View==EView::Hood)
-    {
-        Offset=FVector(86.-3.*LongitudinalG,0,79.+.4*Vibration);
-        Aim=FRotator(-4.+.75*LongitudinalG,Lag*Tuning.HoodYawLagScale,Tuning.HoodAimRollDegPerG*LateralG);
-        Fov+=12.;
-        ApplyLook(Dt,Look);
-        return;
-    }
 
-    const bool Far=View==EView::Far;
-    const double Arm=(Far ? 1110. : 905.)-105.*Pace;
-    const double Height=(Far ? 265. : 176.)+8.*Pace;
-    // Anchor the lower bumper above the instruments as the lens widens.
-    // Leave longitudinal response outside that compensation so it reads as movement.
-    const double Pitch=FMath::RadiansToDegrees(FMath::Atan2(Height+43.,Arm-210.)
-        -FMath::Atan(.37*FMath::Tan(FMath::DegreesToRadians(Fov*.5))));
-    const double Orbit=Lag-Tuning.OrbitLateralDegPerG*LateralG;
-    Offset=FRotator(0,Orbit,0).RotateVector(FVector(-Arm-Tuning.BoomSurgeStretchCmPerG*LongitudinalG,0,
-        Height+Tuning.BoomSurgeLiftCmPerG*LongitudinalG+Vibration));
-    Aim=FRotator(-Pitch+Tuning.AimSurgePitchDegPerG*LongitudinalG+.025*Vibration,
-        Orbit+Tuning.AimLateralLeadDegPerG*LateralG,Tuning.AimRollDegPerG*LateralG+.038*Vibration);
+    ComposePose(Pace,Lag,Vibration,Context.HeightOffsetCm,Context.FovOffsetDeg);
     ApplyLook(Dt,Look);
 }
 
@@ -160,14 +308,14 @@ bool FTourLookChecks::RunTest(const FString&)
         Drag.MouseDelta={2000.,1000.};
         Tick(Drag);
         TestTrue(TEXT("Mouse wraps beyond 360 and clamps pitch"), FMath::IsNearlyEqual(Rig.Aim.Yaw,80.)
-            && Rig.Offset.Z>600. && Rig.Offset.Z<710.);
+            && Rig.Offset.Z>380. && Rig.Offset.Z<490.);
         const FVector High=Rig.Offset;
         Drag.MouseDelta=FVector2D::ZeroVector;
         Tick(Drag);
         TestTrue(TEXT("Holding without moving stays in orbit"),Rig.Offset.Equals(High,.01));
         Drag.Glance=EGlance::Rear;
         Tick(Drag);
-        TestTrue(TEXT("Rear cut is instant"),Rig.bGlanceCut && Rig.Offset.X>900.);
+        TestTrue(TEXT("Rear cut is instant"),Rig.bGlanceCut && Rig.Offset.X>480.);
         Tick(Drag);
         TestFalse(TEXT("No repeated cuts while held"),Rig.bGlanceCut);
         Drag.Glance=EGlance::None;
@@ -183,21 +331,27 @@ bool FTourLookChecks::RunTest(const FString&)
         Pad.Stick={1.,0.};
         for (int I=0; I<Hz; ++I) Tick(Pad);
         TestTrue(TEXT("Stick rate and yaw wrapping are frame independent"),
-            FMath::IsNearlyEqual(Rig.Aim.Yaw,-170.,.001) && Rig.Offset.X>1000.);
+            FMath::IsNearlyEqual(Rig.Aim.Yaw,-170.,.001) && Rig.Offset.X>600.);
         Tick({});
         TestTrue(TEXT("Spring takes short way back"),Rig.Aim.Yaw>-170. && Rig.Aim.Yaw<-140.);
         Rig.Reset();
         Tick({EGlance::Left});
-        TestTrue(TEXT("Far left"),Rig.Offset.Y>1100. && Rig.Aim.Yaw==-90.);
+        TestTrue(TEXT("Far left"),Rig.Offset.Y>620. && Rig.Aim.Yaw==-90.);
         Tick({EGlance::Right});
-        TestTrue(TEXT("Far right"),Rig.Offset.Y<-1100. && Rig.Aim.Yaw==90.);
+        TestTrue(TEXT("Far right"),Rig.Offset.Y<-620. && Rig.Aim.Yaw==90.);
         Rig.CycleView();
         Tick({});
         const FVector Hood=Rig.Offset;
         Tick({EGlance::Rear});
-        TestTrue(TEXT("Rear hood sightline clears roof"),Rig.Offset.Equals(Hood) && Rig.Aim.Pitch>0.);
+        TestTrue(TEXT("Rear hood sightline clears roof"),
+            FMath::IsNearlyEqual(Rig.Offset.X,Hood.X,.01) &&
+            FMath::IsNearlyEqual(Rig.Offset.Y,Hood.Y,.01) &&
+            Rig.Offset.Z>Hood.Z+90. && Rig.Aim.Pitch>0.);
         Tick(Pad);
-        TestTrue(TEXT("Stick turns head without moving hood camera"),Rig.Offset.Equals(Hood) && Rig.Aim.Yaw>0.);
+        TestTrue(TEXT("Stick turns head without moving hood camera"),
+            FMath::IsNearlyEqual(Rig.Offset.X,Hood.X,.01) &&
+            FMath::IsNearlyEqual(Rig.Offset.Y,Hood.Y,.01) &&
+            Rig.Aim.Yaw>0.);
     }
     return true;
 }
@@ -212,17 +366,17 @@ bool FTourChaseChecks::RunTest(const FString&)
         Rig.Reset();
         for (int I=0; I<=Hz; ++I)
             Rig.Update(1./Hz,FVector(75.-8.*I/Hz,7.*I/Hz,0),0,25.,0.);
-        TestTrue(TEXT("FOV reaches its limit"),Rig.Fov>71.9 && Rig.Fov<=72.);
+        TestTrue(TEXT("FOV reaches its limit"),Rig.Fov>77.9 && Rig.Fov<=78.01);
         TestTrue(TEXT("Braking dives the nose"),Rig.BodyLean.Pitch<-.7);
         TestTrue(TEXT("Right turn loads the left and banks into the corner"),
             Rig.BodyLean.Roll<0. && Rig.Aim.Roll>0. && Rig.Aim.Yaw<0. && Rig.Offset.Y>0.);
     }
     Rig.Reset();
     Rig.Update(.1,FVector::ZeroVector,0,0,1.);
-    TestTrue(TEXT("Stationary and level after reset"),Rig.BodyLean.IsZero() && Rig.BodyHeave==0. && Rig.Fov==58.);
+    TestTrue(TEXT("Stationary and level after reset"),Rig.BodyLean.IsZero() && Rig.BodyHeave==0. && FMath::IsNearlyEqual(Rig.Fov,75.,1e-6));
     Rig.CycleView();
     Rig.Update(.1,FVector::ZeroVector,0,0,0.);
-    TestTrue(TEXT("Far view lengthens the boom"),Rig.Offset.X<-1000.);
+    TestTrue(TEXT("Far view lengthens the boom"),Rig.Offset.X<-620. && Rig.Offset.X>-700.);
     Rig.CycleView();
     Rig.Update(.1,FVector::ZeroVector,0,0,0.);
     TestTrue(TEXT("Hood is forward"),Rig.Offset.X>0.);

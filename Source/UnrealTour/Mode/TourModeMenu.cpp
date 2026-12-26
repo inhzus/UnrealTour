@@ -782,6 +782,11 @@ void ATourDriver::TickMenu(float Dt)
                     SettingsMenu.bDirty = true;
             }
             SyncMenuStage(false);
+            if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuRear")) && MenuStage)
+            {
+                // Orbit Showroom preview car to rear-3/4 view for taillight verification.
+                MenuStage->AddShowroomYawOrbit(1.0f, 1.55f);
+            }
         }
         if (!bMenuShotRequested && Menu.Clock >= ShotAt)
         {

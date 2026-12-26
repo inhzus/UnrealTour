@@ -64,6 +64,8 @@ namespace TourVehicleRegistry
 
         Su7.bUsesSplitStaticPackage = false;
         Su7.AssetPrefix = TEXT("SU7");
+        Su7.BrakeLightIdleEmissive = Su7TailLightIdleGlow;
+        Su7.BrakeLightPeakEmissive = Su7TailBrakePeakGlow;
         Su7.StaticShellLiftM = 0.0;
         Su7.CameraScale = 1.0;
         Su7.BodyCentreCm = 0.0;
@@ -130,6 +132,8 @@ namespace TourVehicleRegistry
         Gt3.bUsesSplitStaticPackage = true;
         Gt3.AssetRoot = TEXT("/Game/Vehicle/GT3");
         Gt3.AssetPrefix = TEXT("GT3");
+        Gt3.BrakeLightIdleEmissive = HuracanBrakeLightIdleEmissive;
+        Gt3.BrakeLightPeakEmissive = HuracanBrakeLightPeakEmissive;
         Gt3.StaticShellLiftM = TourVehicle::Gt3Susp::StaticShellLiftM;
         Gt3.CameraScale = .90;
         Gt3.BodyCentreCm = 34.5;
@@ -230,6 +234,8 @@ namespace TourVehicleRegistry
         P992.bUsesSplitStaticPackage = true;
         P992.AssetRoot = TEXT("/Game/Vehicle/Porsche992GT3R");
         P992.AssetPrefix = TEXT("Porsche992GT3R");
+        P992.BrakeLightIdleEmissive = Porsche992BrakeLightIdleEmissive;
+        P992.BrakeLightPeakEmissive = Porsche992BrakeLightPeakEmissive;
         P992.StaticShellLiftM = 0.0; // Exact 58.00 mm FIA front splitter height baked into SM_Porsche992GT3R_Shell!
         P992.CameraScale = .90;
         P992.BodyCentreCm = 28.33;

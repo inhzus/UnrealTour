@@ -261,7 +261,13 @@ def build_glass(tex):
     emis = tex_param(mat, "EmissiveTex", tex[("GLASS", "Emissive")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, 420)
 
     op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    base_scale = scalar(mat, "BaseColorScale", 1.0, -980, -440)
     em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
+    use_dual = scalar(mat, "UseDualChannelBrake", 0.0, -980, 620)
+    idle_ref = scalar(mat, "IdleEmissiveRef", 0.50, -980, 720)
+    peak_ref = scalar(mat, "PeakEmissiveRef", 3.80, -980, 820)
+    rain_idle = scalar(mat, "RainLightIdle", 0.65, -980, 920)
+    rain_peak = scalar(mat, "RainLightPeak", 2.80, -980, 1020)
     cam_vec = expression(mat, "CameraVectorWS", -980, -320)
     norm_ws = expression(mat, "VertexNormalWS", -980, -220)
 
@@ -301,8 +307,43 @@ return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
     )
     wire(mr, rough, "R", "G")
 
-    emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
-    output(base, "BASE_COLOR", "RGB")
+    base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
+
+    em_inputs = []
+    for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        em_inputs.append(pin)
+    emissive = expression(
+        mat, "Custom", -260, 480,
+        description="Front DRL or 3-channel rear DRL/Brake/RainLight ACES-safe crimson emissive",
+        inputs=em_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="""
+if (UseDual < 0.5)
+{
+    return EmisTex * EmStrength;
+}
+float brakeFrac = saturate((EmStrength - IdleRef) / max(PeakRef - IdleRef, 0.01));
+// R = horizontal 992 DRL lightbar, G = outer/upper brake clusters, B = center FIA rain light LEDs
+float drlInt = lerp(IdleRef, PeakRef * 0.80, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef, brakeFrac);
+float rainInt = lerp(RainIdle, RainPeak, brakeFrac);
+float totalInt = max(EmisTex.r * drlInt, max(EmisTex.g * brakeInt, EmisTex.b * rainInt));
+// ACES-safe deep crimson (linear): neutralizes AP1 red-to-orange skew under Sun=11.4 / +0.32 EV
+float3 crimson = float3(1.0, 0.002, 0.016);
+return crimson * totalInt;
+""",
+    )
+    wire(emis, emissive, "EmisTex", "RGB")
+    wire(em_scale, emissive, "EmStrength")
+    wire(use_dual, emissive, "UseDual")
+    wire(idle_ref, emissive, "IdleRef")
+    wire(peak_ref, emissive, "PeakRef")
+    wire(rain_idle, emissive, "RainIdle")
+    wire(rain_peak, emissive, "RainPeak")
+
+    output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")
     output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
     output(mr, "METALLIC", "B")
@@ -368,12 +409,22 @@ def main():
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
     build_instance("MI_Porsche992GT3R_Glass", glass_m, tex, glass_pairs,
-                   {"OpacityScale": 0.91, "EmissiveStrength": 2.2})
+                   {"OpacityScale": 0.91, "BaseColorScale": 1.0, "UseDualChannelBrake": 0.0, "EmissiveStrength": 2.2})
 
     brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
     brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")
-    build_instance("MI_Porsche992GT3R_BrakeLight", glass_m, tex, brake_pairs,
-                   {"OpacityScale": 1.0, "EmissiveStrength": 2.4})
+    # Darken unlit red lens diffuse albedo (BaseColorScale=0.22) so Sun=11.4 / +0.32 EV never
+    # pushes unlit TailLights into neon orange; drive 3-channel DRL(R)/Brake(G)/Rain(B) crimson.
+    build_instance("MI_Porsche992GT3R_BrakeLight", glass_m, tex, brake_pairs, {
+        "OpacityScale": 1.0,
+        "BaseColorScale": 0.22,
+        "UseDualChannelBrake": 1.0,
+        "EmissiveStrength": 0.50,
+        "IdleEmissiveRef": 0.50,
+        "PeakEmissiveRef": 3.80,
+        "RainLightIdle": 0.65,
+        "RainLightPeak": 2.80,
+    })
 
     u.log("[CreatePorsche992GT3RMaterials] All Porsche 911 GT3 R (992) textures and materials created.")
 

@@ -87,6 +87,70 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
                 FPlatformMisc::RequestExit(false);
             }
         }
+    }
+
+    FString TaillightAuditDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourTaillightAudit="), TaillightAuditDir, false) && !TaillightAuditDir.IsEmpty())
+    {
+        // Deterministic paired Brake=0 vs Brake=1 rear-view audit (Close + Distant >35 m tier)
+        // for offscreen visual & pixel-RGB verification across all 3 vehicles (Item 236).
+        static int32 AuditStage = 0;
+        static double AuditStageStart = 0.0;
+        const FString OutDir = FPaths::IsRelative(TaillightAuditDir)
+            ? (FPaths::ProjectDir() / TaillightAuditDir) : TaillightAuditDir;
+        const FString CarSlug = FString(Vehicle().Id).ToLower();
+
+        // Keep car planted at Silverstone sunlit straight so all 4 shots share identical sun/exposure.
+        if (Chassis)
+        {
+            Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+            Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+        }
+
+        const bool bDistantStage = (AuditStage >= 2);
+        const bool bBrakingStage = (AuditStage == 1 || AuditStage == 3);
+        if (Body)
+        {
+            Body->SetBrakeIntensity(bBrakingStage ? 1.0f : 0.0f);
+        }
+
+        const FVector CarPos = GetActorLocation();
+        const FVector CarFwd = GetActorForwardVector();
+        const FVector CarRight = GetActorRightVector();
+        const double CamBackCm = bDistantStage ? 3800.0 : 460.0;
+        const double CamRightCm = bDistantStage ? 160.0 : 40.0;
+        const double CamUpCm = bDistantStage ? 210.0 : 48.0;
+        const float CamFov = bDistantStage ? 11.5f : 38.0f;
+        const FVector CamPos = CarPos - CarFwd * CamBackCm + CarRight * CamRightCm + FVector(0., 0., CamUpCm);
+        const FVector LookTarget = CarPos - CarFwd * 120.0 + FVector(0., 0., 22.0);
+        bInspect = true;
+        bOutCircuitPhotos = true;
+        Camera->SetWorldLocationAndRotation(CamPos, (LookTarget - CamPos).Rotation());
+        Camera->SetFieldOfView(CamFov);
+
+        const double Elapsed = Time - AuditStageStart;
+        const double SettleSec = (AuditStage == 0) ? 1.8 : 1.1;
+        if (AuditStage < 4 && Elapsed >= SettleSec)
+        {
+            static const TCHAR* StageNames[4] = {
+                TEXT("close-brake0"), TEXT("close-brake1"),
+                TEXT("distant28m-brake0"), TEXT("distant28m-brake1")
+            };
+            IFileManager::Get().MakeDirectory(*OutDir, true);
+            const FString ShotPath = OutDir / FString::Printf(TEXT("%s-%s.png"), *CarSlug, StageNames[AuditStage]);
+            FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR TAILLIGHT AUDIT %s car=%s stage=%d brake=%.2f distCm=%.0f detailTier=%d"),
+                *ShotPath, Vehicle().Id, AuditStage, Body ? Body->GetBrakeIntensity() : -1.f,
+                CamBackCm, Body ? int32(Body->GetDetailTier()) : -1);
+            ++AuditStage;
+            AuditStageStart = Time;
+        }
+        else if (AuditStage >= 4 && Elapsed >= 0.6)
+        {
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
         return true;
     }
 

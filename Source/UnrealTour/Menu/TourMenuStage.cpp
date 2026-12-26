@@ -515,7 +515,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
     const FTourWheelLayout& Layout = PreviewCar->Layout();
     for (int32 I = 0; I < 4; ++I)
         PreviewCar->SetWheelPose(I, I < 2 ? 16.f : 0.f, 0.f, Layout.Hub(I));
-    PreviewCar->SetBrakeIntensity(0.20f);
+    PreviewCar->SetBrakeIntensity(ShowroomIdleBrakeIntensity);
     PreviewCar->PrestreamTextures(30.f, true);
     TourMenuStageInternal::ApplyShowroomChannelsToActor(PreviewCar);
     if (UDecalComponent* Shadow = FTourLookDev::AttachCarGroundingShadow(PreviewCar))

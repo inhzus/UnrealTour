@@ -30,6 +30,22 @@ namespace TourVehicleRegistry
     inline const FVector Porsche992GT3RCollisionExtentCm(233.46, 102.45, 32.0);
     inline const FVector Porsche992GT3RCollisionCenterOffsetCm(28.33, 0.0, 0.0);
 
+    // [ACES/Lighting Rationale] ACES Filmic (AP1) +0.32 EV / SunIntensity=11.4 brake-light
+    // emissive calibration constants (linear emissive multipliers; BloomThreshold = 1.45).
+    // Idle DRL values keep total linear radiance <= ~0.85 (rich deep ruby, zero orange skew).
+    // Peak brake values trigger clean crimson bloom (> 1.45) without yellow-orange clipping.
+    inline constexpr float HuracanBrakeLightIdleEmissive = 0.72f;     // linear multiplier, Huracan GT3 rear Y-motif DRL (recessed under decklid)
+    inline constexpr float HuracanBrakeLightPeakEmissive = 3.80f;     // linear multiplier, Huracan GT3 full braking vivid crimson flare
+    inline constexpr float Porsche992BrakeLightIdleEmissive = 0.50f;  // linear multiplier, Porsche 992 horizontal DRL lightbar
+    inline constexpr float Porsche992BrakeLightPeakEmissive = 3.80f;  // linear multiplier, Porsche 992 outer brake clusters + bar
+    // SU7 Ultra rear emitters sit behind 82.6%-opaque M_Glazing (17.4% transmission):
+    // 2.0f -> ~0.35 transmitted idle ruby halo; 9.5f -> ~1.65 transmitted vivid crimson 3rd brake & inner blades.
+    inline constexpr float Su7TailLightIdleGlow = 2.00f;              // M_Coachwork Glow scalar, SU7 main halo idle DRL
+    inline constexpr float Su7TailLightPeakGlow = 7.00f;              // M_Coachwork Glow scalar, SU7 main halo under braking
+    inline constexpr float Su7TailBrakeIdleGlow = 0.00f;              // M_Coachwork Glow scalar, SU7 3rd brake & brake chambers off
+    inline constexpr float Su7TailBrakePeakGlow = 9.50f;              // M_Coachwork Glow scalar, SU7 3rd brake & brake chambers peak
+    inline constexpr float Su7TailLensReflectorGlow = 0.00f;          // M_Coachwork Glow scalar, passive lower-bumper reflectors (never lit)
+
     // Backward-compatible alias for the canonical ETourVehicleId enum.
     using EKind = ETourVehicleId;
 
@@ -53,8 +69,8 @@ namespace TourVehicleRegistry
         const TCHAR* AssetPrefix = TEXT("");  // e.g. "GT3" or "Porsche992GT3R"
         const TCHAR* BrakeLightMaterialPart = TEXT("BrakeLight");
         const TCHAR* BrakeLightEmissiveParam = TEXT("EmissiveStrength");
-        float BrakeLightIdleEmissive = 2.4f;
-        float BrakeLightPeakEmissive = 9.0f;
+        float BrakeLightIdleEmissive = HuracanBrakeLightIdleEmissive;
+        float BrakeLightPeakEmissive = HuracanBrakeLightPeakEmissive;
 
         FTourWheelLayout WheelLayout = SU7Layout;
         // Physical tire tread widths in SI meters (RFC Item 198 Section 1.5; synced from WheelLayout).

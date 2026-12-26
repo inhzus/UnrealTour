@@ -52,6 +52,12 @@ CHASSIS_ORIGIN_HEIGHT_M = 0.50  # chassis actor origin above the ground
 # Material / part split rules for the Sketchfab Huracan GT3 hierarchy.
 SPIN_KEYS = ("Wheel-Rim", "Wheel-Hub", "Wheel-Disc", "Wheel-Nut", "Wheel-Steel")
 BRAKE_KEYS = ("Wheel-Caliper", "Wheel-BrakePad", "Wheel-Aluminum")
+# All rear red taillight / Y-motif brake-light glass parts route into BRAKELIGHT
+# so the full rear lamp assembly illuminates uniformly and survives distant AI glass swaps.
+BRAKELIGHT_PARENTS = ("Glass-BrakeLight", "Glass-TailLight")
+# Solid red taillight UV island centroid in GLASS_baseColor.png (RGBA=[0.8, 0.0, 0.0, 0.50]),
+# used to repair Glass-BrakeLight_n3d_51 whose Sketchfab glTF UVs are collapsed to (0.0, 0.0).
+BRAKELIGHT_REPAIRED_UV = (0.85, 0.10)
 
 # Decimation ratios by parent-empty name substring (only used with --decimate).
 DECIMATE_BALANCED = [
@@ -161,12 +167,26 @@ def main():
             me.normals_split_custom_set(normals)
         obj.parent = None
         obj.matrix_world = Matrix.Identity(4)
+        # Repair collapsed (0,0) UVs on Glass-BrakeLight_n3d_51 so it samples the
+        # solid red taillight patch in GLASS_baseColor and T_GT3_BRAKELIGHT_Emissive.
+        if parent_name.startswith("Glass-BrakeLight") and me.uv_layers:
+            uv0 = me.uv_layers[0].data
+            u_vals = [l.uv.x for l in uv0]
+            v_vals = [l.uv.y for l in uv0]
+            if max(u_vals) - min(u_vals) < 1e-4 and max(v_vals) - min(v_vals) < 1e-4:
+                for ul in me.uv_layers:
+                    for loop_uv in ul.data:
+                        loop_uv.uv.x = BRAKELIGHT_REPAIRED_UV[0]
+                        loop_uv.uv.y = BRAKELIGHT_REPAIRED_UV[1]
+                print(f"Repaired collapsed UVs on {parent_name} -> {BRAKELIGHT_REPAIRED_UV}")
+
+        is_brakelight = any(parent_name.startswith(p) for p in BRAKELIGHT_PARENTS)
         info[obj.name] = {
             "parent": parent_name, "role": role, "corner": corner,
             "material": mats[0], "object": obj,
-            # The brake-light mesh shares the GLASS textures but gets its own
-            # material slot so Unreal can boost its emissive when braking.
-            "slot": "BRAKELIGHT" if parent_name.startswith("Glass-BrakeLight") else mats[0],
+            # Rear taillight & Y-motif brake-light meshes share GLASS base/normal maps
+            # but live in BRAKELIGHT so UE drives idle/brake emissive cleanly across all LODs.
+            "slot": "BRAKELIGHT" if is_brakelight else mats[0],
         }
     for obj in [o for o in scene.objects if o.type == "EMPTY"]:
         bpy.data.objects.remove(obj, do_unlink=True)

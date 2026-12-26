@@ -48,17 +48,17 @@ const FFinish Finishes[] = {
 	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
 	{{.70f,.73f,.77f},           .94f,  .17f,  0.f,   .20f,  .05f,  0.f,   0.f,   1.0f,  0.f},   // Alloy: CNC machined / brushed metal
 	{{.020f,.021f,.023f},        0.f,   .72f,  0.f,   0.f,   .20f,  0.f,   0.f,   0.f,   1.0f},  // Rubber: vulcanized satin tire rubber
-	{{1.f,.015f,.004f},          .05f,  .14f,  2.4f,  .45f,  .04f,  0.f,   0.f,   0.f,   0.f},   // Red: LED running light blades
+	{{1.f,.003f,.016f},          .05f,  .14f,  TourVehicleRegistry::Su7TailLightIdleGlow, .45f, .04f, 0.f, 0.f, 0.f, 0.f}, // Red: ACES-safe crimson LED running light blades
 	{{.82f,.93f,1.f},            .05f,  .12f,  8.5f,  .30f,  .04f,  0.f,   0.f,   0.f,   0.f},   // WhiteLED: headlamp DRL & projectors
 	{{.55f,.36f,.16f},           .84f,  .24f,  0.f,   .35f,  .05f,  0.f,   0.f,   .70f,  0.f},   // Bronze: forged bronze hardware
 	{{.008f,.023f,.041f},        .52f,  .24f,  0.f,   .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Decal: deep gloss racing blue
 	{{.006f,.007f,.010f},        .08f,  .11f,  0.f,   .82f,  .035f, 0.f,   0.f,   0.f,   0.f},   // Smoked: piano-black trim & weatherstrip
-	{{.36f,.004f,.008f},         .35f,  .13f,  .30f, .70f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailLens: deep ruby inner reflector
+	{{.28f,.004f,.008f},         .35f,  .13f,  TourVehicleRegistry::Su7TailLensReflectorGlow, .70f, .04f, 0.f, 0.f, 0.f, 0.f}, // TailLens: passive lower-bumper ruby reflector (0 self-glow)
 	{{.045f,.050f,.060f},        .90f,  .27f,  0.f,   .25f,  .06f,  0.f,   0.f,   .65f,  0.f},   // Gunmetal: dark satin forged wheel metal
 	{{1.f,.32f,.01f},            .14f,  .22f,  .65f,  .40f,  .05f,  0.f,   0.f,   0.f,   0.f},   // Flame: motorsport amber side marker
 	{{.030f,.036f,.042f},        .60f,  .42f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Mesh: dark metallic grille mesh
 	{{1.f,.47f,.016f},           .30f,  .23f,  0.f,  .60f,  .05f,  0.f,   0.f,   .25f,  0.f},   // Caliper: yellow Akebono-style painted caliper
-	{{1.f,.018f,.003f},          .05f,  .14f,  0.0f,  .50f,  .04f,  0.f,   0.f,   0.f,   0.f},   // TailBrake: vivid 3D brake-light chambers
+	{{.16f,.003f,.006f},         .05f,  .14f,  TourVehicleRegistry::Su7TailBrakeIdleGlow, .50f, .04f, 0.f, 0.f, 0.f, 0.f}, // TailBrake: darkened smoked-ruby unlit 3rd brake & chambers
 	{{.095f,.102f,.115f},        .64f,  .36f,  0.f,   .08f,  .14f,  0.f,   0.f,   .58f,  0.f},   // Ceramic: carbon-ceramic brake rotor friction face
 	{{.125f,.130f,.140f},        .28f,  .33f,  0.f,  .55f,  .09f,  0.f,   0.f,   0.f,   0.f}    // Stripe: satin anthracite Classic livery
 };
@@ -1742,6 +1742,20 @@ void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaS
 	}
 }
 
+const FLinearColor ATourCarBody::Su7TailLightCrimsonColor(1.00f, 0.003f, 0.016f, 1.0f);
+const FLinearColor ATourCarBody::Su7TailBrakeUnlitColor(0.16f, 0.003f, 0.006f, 1.0f);
+const FLinearColor ATourCarBody::Su7TailBrakeLitColor(1.00f, 0.002f, 0.016f, 1.0f);
+const FLinearColor ATourCarBody::Su7TailLensReflectorColor(0.28f, 0.004f, 0.008f, 1.0f);
+
+bool ATourCarBody::ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVehicleEntry& Spec)
+{
+	// Split-package GT3 vehicles isolate rear taillights, brake clusters, and rear lamp covers
+	// into the dedicated BRAKELIGHT slot, so swapping cabin GLASS to opaque DistantGlassMaterial
+	// at distant tiers saves Lumen translucency without hiding rear lights. SU7 Ultra's Glass slot
+	// sits directly outside Red and TailBrake, so it must stay translucent at all distances.
+	return Spec.bUsesSplitStaticPackage;
+}
+
 void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 {
 	if (bShowroomHeroLOD || !bUsingStaticMeshes || DetailTier == NewTier)
@@ -1779,7 +1793,8 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			StaticShell->bAffectDistanceFieldLighting = !bDistant;
 			bFlagsChanged = true;
 		}
-		if (GlassSlotIndex != INDEX_NONE && CloseGlassMaterial && DistantGlassMaterial)
+		if (GlassSlotIndex != INDEX_NONE && CloseGlassMaterial && DistantGlassMaterial
+			&& ShouldSwapGlassForDistantTier(Vehicle()))
 		{
 			UMaterialInterface* TargetGlass = bDistant
 				? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get())
@@ -1953,19 +1968,25 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 		}
 		else
 		{
-			const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailBrake].Glow;
-			TailBrakeLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 28.f, Clamped));
+			// Dark smoked-ruby housing when Brake=0; transitions swiftly to ACES-safe crimson
+			// once braking begins so the 3rd brake light and inner chambers never look lit at idle
+			// and never blow out to orange-peach under full braking.
+			const float ColorBlend = FMath::Clamp(Clamped * 4.0f, 0.f, 1.f);
+			const FLinearColor BrakeColor = FMath::Lerp(Su7TailBrakeUnlitColor, Su7TailBrakeLitColor, ColorBlend);
+			TailBrakeLights->SetVectorParameterValue(TEXT("Color"), BrakeColor);
+			TailBrakeLights->SetScalarParameterValue(TEXT("Glow"),
+				FMath::Lerp(TourVehicleRegistry::Su7TailBrakeIdleGlow, TourVehicleRegistry::Su7TailBrakePeakGlow, Clamped));
 		}
 	}
 	if (TailLights && !bSplitPackage)
 	{
-		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::Red].Glow;
-		TailLights->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 9.5f, Clamped));
+		TailLights->SetScalarParameterValue(TEXT("Glow"),
+			FMath::Lerp(TourVehicleRegistry::Su7TailLightIdleGlow, TourVehicleRegistry::Su7TailLightPeakGlow, Clamped));
 	}
 	if (TailLensMaterial && !bSplitPackage)
 	{
-		const float BaseGlow = TourCoachwork::Finishes[TourCoachwork::TailLens].Glow;
-		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(BaseGlow, 1.15f, Clamped));
+		// Passive lower-bumper reflectors (Sable Sec 9): strictly 0.0 self-glow on idle & brake.
+		TailLensMaterial->SetScalarParameterValue(TEXT("Glow"), TourVehicleRegistry::Su7TailLensReflectorGlow);
 	}
 }
 

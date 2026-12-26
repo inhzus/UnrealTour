@@ -3,10 +3,15 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceConstant.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Components/StaticMeshComponent.h"
 #include "TourCarBody.h"
 #include "TourVehicleRegistry.h"
+#include "../Menu/TourMenuStage.h"
 #include "Physics/UltraDrive.h"
 #include "Physics/TourAero.h"
 #include "Physics/TourBrakeController.h"
@@ -601,6 +606,206 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
     }
     TestTrue(TEXT("Porsche992Gt3R UltraDrive step produces finite RWD drive force"),
         FMath::IsFinite(StepOut.DriveN) && StepOut.DriveN > 1000. && FMath::IsFinite(StepOut.DownN) && StepOut.DownN > 0.);
+
+    return !HasAnyErrors();
+}
+
+// Unified 3-vehicle taillight & brake-light calibration, ACES crimson envelope,
+// SU7 passive reflector / distant-AI glass safety, and Showroom idle verification (Item 236).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTaillightCalibrationTest, "UnrealTour.Vehicle.TaillightCalibration",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTaillightCalibrationTest::RunTest(const FString&)
+{
+    using namespace TourVehicleRegistry;
+
+    const FVehicleEntry& Su7 = GetVehicleSpec(ETourVehicleId::Su7Ultra);
+    const FVehicleEntry& Huracan = GetVehicleSpec(ETourVehicleId::HuracanGt3);
+    const FVehicleEntry& Porsche = GetVehicleSpec(ETourVehicleId::Porsche992Gt3R);
+
+    // 1. Registry ACES-safe idle/peak brake emissive bounds across all 3 vehicles.
+    for (const FVehicleEntry& Entry : All())
+    {
+        TestTrue(FString::Printf(TEXT("%s idle brake emissive > 0"), Entry.Id),
+            Entry.BrakeLightIdleEmissive > 0.f);
+        TestTrue(FString::Printf(TEXT("%s peak brake emissive clearly > idle"), Entry.Id),
+            Entry.BrakeLightPeakEmissive > Entry.BrakeLightIdleEmissive * 3.0f);
+    }
+
+    // Split-package GT3s emit directly without 83%-opaque SU7 outer glazing:
+    // idle <= 0.85 stays deep ruby below BloomThreshold=1.45; peak in [3.0, 5.5] stays crimson under ACES.
+    TestTrue(TEXT("Huracan GT3 ACES-safe idle [0.35, 0.85] & peak [3.0, 5.5]"),
+        Huracan.BrakeLightIdleEmissive >= 0.35f && Huracan.BrakeLightIdleEmissive <= 0.85f &&
+        Huracan.BrakeLightPeakEmissive >= 3.0f && Huracan.BrakeLightPeakEmissive <= 5.5f &&
+        Huracan.BrakeLightPeakEmissive / Huracan.BrakeLightIdleEmissive >= 5.0f);
+    TestTrue(TEXT("Porsche 992 ACES-safe idle [0.30, 0.80] & peak [3.0, 5.5]"),
+        Porsche.BrakeLightIdleEmissive >= 0.30f && Porsche.BrakeLightIdleEmissive <= 0.80f &&
+        Porsche.BrakeLightPeakEmissive >= 3.0f && Porsche.BrakeLightPeakEmissive <= 5.5f &&
+        Porsche.BrakeLightPeakEmissive / Porsche.BrakeLightIdleEmissive >= 5.0f);
+
+    // SU7 Ultra sits behind 82.6%-opaque M_Glazing (17.4% transmission):
+    // TailBrake peak lowered from 28.0 -> [8.0, 10.5]; Red running halo [1.2, 2.5] -> [5.0, 8.5];
+    // passive lower-bumper reflectors (TailLens) strictly 0.0 on idle & brake.
+    TestTrue(TEXT("SU7 TailLight idle/peak glow within ACES-safe envelope"),
+        Su7TailLightIdleGlow >= 1.2f && Su7TailLightIdleGlow <= 2.5f &&
+        Su7TailLightPeakGlow >= 5.0f && Su7TailLightPeakGlow <= 8.5f &&
+        Su7TailLightPeakGlow > Su7TailLightIdleGlow * 2.5f);
+    TestTrue(TEXT("SU7 TailBrake idle=0.0 & peak in [8.0, 10.5]"),
+        FMath::IsNearlyZero(Su7TailBrakeIdleGlow, 1.e-6f) &&
+        Su7TailBrakePeakGlow >= 8.0f && Su7TailBrakePeakGlow <= 10.5f);
+    TestTrue(TEXT("SU7 unlit TailBrake albedo darkened & lit crimson has ACES blue counter-tint"),
+        ATourCarBody::Su7TailBrakeUnlitColor.R <= 0.25f &&
+        ATourCarBody::Su7TailBrakeLitColor.R >= 0.95f &&
+        ATourCarBody::Su7TailBrakeLitColor.B > ATourCarBody::Su7TailBrakeLitColor.G);
+    TestTrue(TEXT("SU7 passive TailLens reflector glow strictly 0.0"),
+        FMath::IsNearlyZero(Su7TailLensReflectorGlow, 1.e-6f));
+
+    // 2. Showroom preview car uses 0.0f brake intensity (zero spurious brake glow when parked).
+    TestTrue(TEXT("Menu Showroom preview car idle brake intensity is strictly 0.0f"),
+        FMath::IsNearlyZero(ATourMenuStage::ShowroomIdleBrakeIntensity, 1.e-6f));
+
+    // 3. Distant AI (>23 m) opaque glass swap safety:
+    //    SU7 must NEVER swap opaque DistantGlassMaterial over Red/TailBrake;
+    //    GT3s isolate rear lamps + covers into BRAKELIGHT so cabin GLASS swap is safe.
+    TestFalse(TEXT("Distant tier (>23 m) does not swap opaque glass over SU7 taillights"),
+        ATourCarBody::ShouldSwapGlassForDistantTier(Su7));
+    TestTrue(TEXT("Distant tier (>23 m) safely swaps cabin GLASS on Huracan GT3"),
+        ATourCarBody::ShouldSwapGlassForDistantTier(Huracan));
+    TestTrue(TEXT("Distant tier (>23 m) safely swaps cabin GLASS on Porsche 992 GT3 R"),
+        ATourCarBody::ShouldSwapGlassForDistantTier(Porsche));
+
+    // 4. Cooked material asset checks for Huracan GT3 & Porsche 992 GT3 R.
+    UMaterialInstanceConstant* Gt3BrakeMI = LoadObject<UMaterialInstanceConstant>(
+        nullptr, TEXT("/Game/Vehicle/GT3/MI_GT3_BrakeLight.MI_GT3_BrakeLight"));
+    UMaterialInstanceConstant* Gt3GlassMI = LoadObject<UMaterialInstanceConstant>(
+        nullptr, TEXT("/Game/Vehicle/GT3/MI_GT3_Glass.MI_GT3_Glass"));
+    UTexture* Gt3BrakeEmisTex = LoadObject<UTexture>(
+        nullptr, TEXT("/Game/Vehicle/GT3/T_GT3_BRAKELIGHT_Emissive.T_GT3_BRAKELIGHT_Emissive"));
+    if (TestNotNull(TEXT("MI_GT3_BrakeLight loads"), Gt3BrakeMI) &&
+        TestNotNull(TEXT("MI_GT3_Glass loads"), Gt3GlassMI) &&
+        TestNotNull(TEXT("T_GT3_BRAKELIGHT_Emissive loads"), Gt3BrakeEmisTex))
+    {
+        UTexture* BoundBrakeTex = nullptr;
+        UTexture* BoundGlassTex = nullptr;
+        Gt3BrakeMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveTex")), BoundBrakeTex);
+        Gt3GlassMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveTex")), BoundGlassTex);
+        TestTrue(TEXT("MI_GT3_BrakeLight binds dedicated T_GT3_BRAKELIGHT_Emissive (not front DRL GLASS_Emissive)"),
+            BoundBrakeTex == Gt3BrakeEmisTex && BoundBrakeTex != BoundGlassTex);
+
+        float Gt3MetallicScale = 1.f, Gt3BaseScale = 1.f, Gt3IdleEmis = -1.f;
+        TestTrue(TEXT("MI_GT3_BrakeLight exposes MetallicScale"),
+            Gt3BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("MetallicScale")), Gt3MetallicScale));
+        TestTrue(TEXT("MI_GT3_BrakeLight zeroes MetallicScale (fixes 0.994 black-mirror bug)"),
+            FMath::IsNearlyZero(Gt3MetallicScale, 1.e-4f));
+        TestTrue(TEXT("MI_GT3_BrakeLight darkens BaseColorScale < 0.5"),
+            Gt3BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("BaseColorScale")), Gt3BaseScale) &&
+            Gt3BaseScale > 0.10f && Gt3BaseScale < 0.50f);
+        TestTrue(TEXT("MI_GT3_BrakeLight default EmissiveStrength matches registry idle"),
+            Gt3BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveStrength")), Gt3IdleEmis) &&
+            FMath::IsNearlyEqual(Gt3IdleEmis, Huracan.BrakeLightIdleEmissive, 0.05f));
+    }
+
+    UMaterialInstanceConstant* P992BrakeMI = LoadObject<UMaterialInstanceConstant>(
+        nullptr, TEXT("/Game/Vehicle/Porsche992GT3R/MI_Porsche992GT3R_BrakeLight.MI_Porsche992GT3R_BrakeLight"));
+    UMaterialInstanceConstant* P992GlassMI = LoadObject<UMaterialInstanceConstant>(
+        nullptr, TEXT("/Game/Vehicle/Porsche992GT3R/MI_Porsche992GT3R_Glass.MI_Porsche992GT3R_Glass"));
+    UTexture* P992BrakeEmisTex = LoadObject<UTexture>(
+        nullptr, TEXT("/Game/Vehicle/Porsche992GT3R/T_Porsche992GT3R_BRAKELIGHT_Emissive.T_Porsche992GT3R_BRAKELIGHT_Emissive"));
+    if (TestNotNull(TEXT("MI_Porsche992GT3R_BrakeLight loads"), P992BrakeMI) &&
+        TestNotNull(TEXT("MI_Porsche992GT3R_Glass loads"), P992GlassMI) &&
+        TestNotNull(TEXT("T_Porsche992GT3R_BRAKELIGHT_Emissive loads"), P992BrakeEmisTex))
+    {
+        UTexture* BoundP992BrakeTex = nullptr;
+        UTexture* BoundP992GlassTex = nullptr;
+        P992BrakeMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveTex")), BoundP992BrakeTex);
+        P992GlassMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveTex")), BoundP992GlassTex);
+        TestTrue(TEXT("MI_Porsche992GT3R_BrakeLight binds dedicated BRAKELIGHT emissive mask"),
+            BoundP992BrakeTex == P992BrakeEmisTex && BoundP992BrakeTex != BoundP992GlassTex);
+
+        float UseDual = 0.f, BaseScale = 1.f, RainIdle = 0.f, RainPeak = 0.f, P992IdleEmis = -1.f;
+        TestTrue(TEXT("MI_Porsche992GT3R_BrakeLight enables 3-channel DRL/Brake/RainLight split"),
+            P992BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("UseDualChannelBrake")), UseDual) &&
+            UseDual >= 0.5f);
+        TestTrue(TEXT("MI_Porsche992GT3R_BrakeLight darkens red lens BaseColorScale < 0.35"),
+            P992BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("BaseColorScale")), BaseScale) &&
+            BaseScale > 0.10f && BaseScale < 0.35f);
+        TestTrue(TEXT("MI_Porsche992GT3R_BrakeLight drives visible center FIA rain light (idle > 0.4, peak > idle)"),
+            P992BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainLightIdle")), RainIdle) &&
+            P992BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainLightPeak")), RainPeak) &&
+            RainIdle >= 0.4f && RainPeak > RainIdle * 2.0f);
+        TestTrue(TEXT("MI_Porsche992GT3R_BrakeLight default EmissiveStrength matches registry idle"),
+            P992BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveStrength")), P992IdleEmis) &&
+            FMath::IsNearlyEqual(P992IdleEmis, Porsche.BrakeLightIdleEmissive, 0.05f));
+    }
+
+    // 5. Runtime SU7 ATourCarBody check in a transient world: TailLens stays 0.0 on idle & brake,
+    //    TailBrake darkens at idle and flares to Su7TailBrakePeakGlow on brake, and Glass is untouched at >23 m.
+    if (UWorld* TestWorld = UWorld::CreateWorld(EWorldType::None, false))
+    {
+        FActorSpawnParameters SpawnParams;
+        SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        ATourCarBody* Su7Body = TestWorld->SpawnActorDeferred<ATourCarBody>(
+            ATourCarBody::StaticClass(), FTransform::Identity, nullptr, nullptr,
+            ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        if (TestNotNull(TEXT("Transient SU7 ATourCarBody spawns"), Su7Body))
+        {
+            Su7Body->SetRequestedVehicle(&Su7);
+            Su7Body->FinishSpawning(FTransform::Identity);
+            Su7Body->DispatchBeginPlay();
+
+            auto GetSlotMID = [&](const TCHAR* SlotName) -> UMaterialInstanceDynamic*
+            {
+                TArray<UStaticMeshComponent*> Comps;
+                Su7Body->GetComponents<UStaticMeshComponent>(Comps);
+                for (UStaticMeshComponent* Comp : Comps)
+                {
+                    if (!Comp || !Comp->GetStaticMesh()) continue;
+                    const int32 Idx = Comp->GetMaterialIndex(FName(SlotName));
+                    if (Idx != INDEX_NONE)
+                    {
+                        return Cast<UMaterialInstanceDynamic>(Comp->GetMaterial(Idx));
+                    }
+                }
+                return nullptr;
+            };
+
+            UMaterialInstanceDynamic* TailLensMID = GetSlotMID(TEXT("TailLens"));
+            UMaterialInstanceDynamic* TailBrakeMID = GetSlotMID(TEXT("TailBrake"));
+            UMaterialInstanceDynamic* RedMID = GetSlotMID(TEXT("Red"));
+            if (TailLensMID && TailBrakeMID && RedMID)
+            {
+                float LensIdle = -1.f, LensBrake = -1.f;
+                float BrakeIdle = -1.f, BrakeFull = -1.f;
+                float RedIdle = -1.f, RedFull = -1.f;
+                FLinearColor BrakeUnlitCol = FLinearColor::White;
+                FLinearColor BrakeLitCol = FLinearColor::Black;
+
+                Su7Body->SetBrakeIntensity(0.f);
+                TailLensMID->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), LensIdle);
+                TailBrakeMID->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), BrakeIdle);
+                TailBrakeMID->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("Color")), BrakeUnlitCol);
+                RedMID->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), RedIdle);
+
+                Su7Body->SetBrakeIntensity(1.f);
+                TailLensMID->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), LensBrake);
+                TailBrakeMID->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), BrakeFull);
+                TailBrakeMID->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("Color")), BrakeLitCol);
+                RedMID->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), RedFull);
+
+                TestTrue(TEXT("Runtime SU7 passive TailLens Glow == 0.0 on idle AND full brake"),
+                    FMath::IsNearlyZero(LensIdle, 1.e-5f) && FMath::IsNearlyZero(LensBrake, 1.e-5f));
+                TestTrue(TEXT("Runtime SU7 TailBrake Glow ramps 0.0 -> Su7TailBrakePeakGlow"),
+                    FMath::IsNearlyZero(BrakeIdle, 1.e-5f) &&
+                    FMath::IsNearlyEqual(BrakeFull, Su7TailBrakePeakGlow, 1.e-3f));
+                TestTrue(TEXT("Runtime SU7 TailBrake albedo darkened at idle & crimson on brake"),
+                    BrakeUnlitCol.R <= 0.25f && BrakeLitCol.R >= 0.95f && BrakeLitCol.B > BrakeLitCol.G);
+                TestTrue(TEXT("Runtime SU7 Red halo ramps Su7TailLightIdleGlow -> Su7TailLightPeakGlow"),
+                    FMath::IsNearlyEqual(RedIdle, Su7TailLightIdleGlow, 1.e-3f) &&
+                    FMath::IsNearlyEqual(RedFull, Su7TailLightPeakGlow, 1.e-3f));
+            }
+        }
+        TestWorld->DestroyWorld(false);
+    }
 
     return !HasAnyErrors();
 }

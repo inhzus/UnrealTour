@@ -53,6 +53,8 @@ public:
     // The showroom sits 6 km from the Silverstone venue in the same world.
     static constexpr double MapOriginX = 600000.;
     static constexpr double ShowroomOffsetY = 12000.;
+    // Parked Showroom preview cars display clean idle/DRL taillights with zero brake flare.
+    static constexpr float ShowroomIdleBrakeIntensity = 0.0f;
 
 private:
     bool EnsureInitialized();

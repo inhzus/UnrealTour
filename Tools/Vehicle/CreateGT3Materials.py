@@ -35,6 +35,7 @@ TEXTURES = [
     ("CHASSIS", "Normal", "normal"),
     ("GLASS", "BaseColor", "color"),
     ("GLASS", "Emissive", "emissive"),
+    ("BRAKELIGHT", "Emissive", "emissive"),
     ("GLASS", "MetallicRoughness", "masks"),
     ("GLASS", "Normal", "normal"),
     ("INTERIOR", "BaseColor", "color"),
@@ -238,6 +239,8 @@ def build_glass(tex):
     nrm = tex_param(mat, "NormalTex", tex[("GLASS", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
     emis = tex_param(mat, "EmissiveTex", tex[("GLASS", "Emissive")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, 420)
     op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    base_scale = scalar(mat, "BaseColorScale", 1.0, -980, -440)
+    metal_scale = scalar(mat, "MetallicScale", 1.0, -980, -80)
     em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
     cam_vec = expression(mat, "CameraVectorWS", -980, -320)
     norm_ws = expression(mat, "VertexNormalWS", -980, -220)
@@ -275,11 +278,13 @@ return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
         code="return clamp(min(R, 0.055), 0.012, 0.08);",
     )
     wire(mr, rough, "R", "G")
+    base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
+    metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
     emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
-    output(base, "BASE_COLOR", "RGB")
+    output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")
     output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
-    output(mr, "METALLIC", "B")
+    output(metallic_scaled, "METALLIC")
     output(nrm, "NORMAL", "RGB")
     output(emissive, "EMISSIVE_COLOR")
     output(opacity, "OPACITY")
@@ -340,9 +345,14 @@ def main():
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
     build_instance("MI_GT3_Glass", glass_m, tex, glass_pairs,
-                   {"OpacityScale": .91, "EmissiveStrength": 1.05})
-    build_instance("MI_GT3_BrakeLight", glass_m, tex, glass_pairs,
-                   {"OpacityScale": 1.0, "EmissiveStrength": 2.4})
+                   {"OpacityScale": .91, "BaseColorScale": 1.0, "MetallicScale": 1.0, "EmissiveStrength": 1.05})
+    brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
+    brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")
+    # Zero MetallicScale (source GLASS_metallicRoughness has Metallic=0.994 on taillight lenses,
+    # killing diffuse red), darken unlit ruby lens albedo (BaseColorScale=0.32), boost lens body
+    # opacity (0.50*1.75=0.875), and bind dedicated ACES-safe crimson T_GT3_BRAKELIGHT_Emissive.
+    build_instance("MI_GT3_BrakeLight", glass_m, tex, brake_pairs,
+                   {"OpacityScale": 1.75, "BaseColorScale": 0.32, "MetallicScale": 0.0, "EmissiveStrength": 0.72})
     u.log("[CreateGT3Materials] All GT3 textures and materials created.")
 
 

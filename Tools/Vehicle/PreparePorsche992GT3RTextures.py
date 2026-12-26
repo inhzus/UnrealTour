@@ -79,8 +79,34 @@ def rasterize_uv_mask(objs, size):
     return mask
 
 
+def dilate_mask(mask, radius=3):
+    """Expand a 2D boolean mask by `radius` pixels so mipmaps never bleed black at UV seams."""
+    out = mask.copy()
+    for _ in range(radius):
+        padded = np.pad(out, 1, mode="edge")
+        out = (
+            padded[1:-1, 1:-1]
+            | padded[:-2, 1:-1]
+            | padded[2:, 1:-1]
+            | padded[1:-1, :-2]
+            | padded[1:-1, 2:]
+            | padded[:-2, :-2]
+            | padded[:-2, 2:]
+            | padded[2:, :-2]
+            | padded[2:, 2:]
+        )
+    return out
+
+
 def build_emissive_maps(blend_path, glass_base_path, out_dir, size=1024):
-    """Build dedicated front DRL/headlight and rear brake/lightbar 1K emissive PNGs."""
+    """Build front 4-point DRL emissive PNG and 3-channel rear DRL/Brake/RainLight mask PNG.
+
+    T_Porsche992GT3R_BRAKELIGHT_Emissive channel layout (disjoint UV islands, 0 px overlap):
+      R = Horizontal 992 RedLightBar (DRL running bar at Brake=0, intensifies at Brake=1)
+      G = Outer/upper TailLights brake clusters (dark unlit at Brake=0, vivid pop at Brake=1)
+      B = Center FIA RainLight housing + Glass_LED_Rear LEDs (always-visible crimson, LOD-safe)
+    Glass-TailLightCover_10 stays (0, 0, 0) so the outer lens cover never self-illuminates.
+    """
     bpy.ops.wm.open_mainfile(filepath=str(blend_path))
 
     # Load Glass_baseColor resized to (size, size) as float32 RGBA (bottom-up Blender order).
@@ -94,13 +120,31 @@ def build_emissive_maps(blend_path, glass_base_path, out_dir, size=1024):
     shell_coll = bpy.data.collections.get("01 Shell")
     shell_objs = list(shell_coll.objects) if shell_coll else list(bpy.context.scene.objects)
 
-    # Identify front LED DRLs / headlights vs rear lightbar / taillights / rainlight
-    front_led_objs = [o for o in shell_objs if o.name == "Glass_LED_Front"]
-    rear_bar_objs = [o for o in shell_objs if o.name == "Glass_LED_Rear"]
-    # Also find RedLightBar, TailLights, RainLight by X/Z position (shell objects retain original names or Object_*)
+    front_led_objs = []
+    drl_bar_objs = []
+    brake_cluster_objs = []
+    rain_light_objs = []
+
     for o in shell_objs:
         if o.type != "MESH":
             continue
+        part = str(o.get("tour_part", ""))
+        if o.name == "Glass_LED_Front" or part == "Glass-LED-Front":
+            front_led_objs.append(o)
+            continue
+        if o.name == "Glass_LED_Rear" or part == "Glass-LED-Rear":
+            rain_light_objs.append(o)
+            continue
+        if part.startswith("Glass-RedLightBar_"):
+            drl_bar_objs.append(o)
+            continue
+        if part.startswith("Glass-TailLights_"):
+            brake_cluster_objs.append(o)
+            continue
+        if part.startswith("Glass-RainLight_"):
+            rain_light_objs.append(o)
+            continue
+        # Fallback by geometry/tri count for older blends without tour_part custom prop
         mats = [s.material.name.upper() for s in o.material_slots if s.material]
         if "GLASS" not in mats:
             continue
@@ -108,14 +152,23 @@ def build_emissive_maps(blend_path, glass_base_path, out_dir, size=1024):
         zs = [v.co.z for v in o.data.vertices]
         if not xs:
             continue
-        min_x, max_x = min(xs), max(xs)
-        min_z, max_z = min(zs), max(zs)
-        # Rear lightbar / taillights / rainlight sit strictly behind X < -1.25 and Z < 0.76
-        if max_x < -1.25 and max_z < 0.76 and len(o.data.polygons) in (730, 2306, 52):
-            rear_bar_objs.append(o)
+        if max(xs) < -1.25 and max(zs) < 0.76:
+            ntris = len(o.data.polygons)
+            if ntris == 730:
+                drl_bar_objs.append(o)
+            elif ntris == 2306:
+                brake_cluster_objs.append(o)
+            elif ntris == 52:
+                rain_light_objs.append(o)
+
+    assert drl_bar_objs, "Missing Glass-RedLightBar mesh in Porsche992GT3R.blend"
+    assert brake_cluster_objs, "Missing Glass-TailLights mesh in Porsche992GT3R.blend"
+    assert len(rain_light_objs) >= 2, f"Expected Glass-RainLight + Glass_LED_Rear, found {len(rain_light_objs)}"
 
     front_mask = rasterize_uv_mask(front_led_objs, size)
-    rear_mask = rasterize_uv_mask(rear_bar_objs, size)
+    drl_uv = rasterize_uv_mask(drl_bar_objs, size)
+    brake_uv = rasterize_uv_mask(brake_cluster_objs, size)
+    rain_uv = rasterize_uv_mask(rain_light_objs, size)
 
     # Front emissive: crisp Porsche 4-point cool-white LED DRL glow
     front_emi = np.zeros((size, size, 4), dtype=np.float32)
@@ -125,21 +178,29 @@ def build_emissive_maps(blend_path, glass_base_path, out_dir, size=1024):
     front_emi[front_mask, 1] = 0.97 * front_luma[front_mask]
     front_emi[front_mask, 2] = 1.00 * front_luma[front_mask]
 
-    # Rear brake/taillight emissive: vivid Porsche 992 crimson LED bar + brake clusters + rain light.
-    # Weight by redness or brightness in baseColor so dark inner bezels stay unlit.
-    rear_emi = np.zeros((size, size, 4), dtype=np.float32)
-    rear_emi[:, :, 3] = 1.0
+    # Rear 3-channel mask (R=DRL lightbar, G=Brake clusters, B=Center FIA rain light).
+    # Gate RedLightBar & TailLights by red lens pixels so dark inner bezels remain unlit,
+    # then dilate 3 px so mipmaps at LOD1/2/3 never bleed black.
+    # For RainLight + LED_Rear, paint the full UV aperture without dark-baseColor gating
+    # so the center FIA rain light never turns flat dead grey or collapses at MinLOD=1.
     r_ch = base_rgba[:, :, 0]
     g_ch = base_rgba[:, :, 1]
     b_ch = base_rgba[:, :, 2]
-    red_weight = np.clip((r_ch - 0.5 * (g_ch + b_ch)) * 3.0 + r_ch * 0.6, 0.0, 1.0)
-    # Rainlight / rear LEDs may appear white/bright in baseColor, so allow bright pixels on LED_Rear too
-    bright_weight = np.clip(base_rgba[:, :, :3].mean(axis=2) * 1.4, 0.0, 1.0)
-    intensity = np.maximum(red_weight, 0.55 * bright_weight)
-    intensity = np.where(intensity > 0.12, np.clip(intensity * 1.25, 0.35, 1.0), 0.0)
-    rear_emi[rear_mask, 0] = 1.00 * intensity[rear_mask]
-    rear_emi[rear_mask, 1] = 0.035 * intensity[rear_mask]
-    rear_emi[rear_mask, 2] = 0.015 * intensity[rear_mask]
+    is_red_lens = (r_ch > 0.30) & ((r_ch - 0.5 * (g_ch + b_ch)) > 0.18)
+
+    drl_lit = dilate_mask(drl_uv & is_red_lens, radius=3)
+    brake_lit = dilate_mask(brake_uv & is_red_lens, radius=3)
+    rain_lit = dilate_mask(rain_uv, radius=3)
+
+    # Keep the 3 channels strictly disjoint after dilation (priority: rain > drl > brake)
+    brake_lit = brake_lit & ~drl_lit & ~rain_lit
+    drl_lit = drl_lit & ~rain_lit
+
+    rear_emi = np.zeros((size, size, 4), dtype=np.float32)
+    rear_emi[:, :, 3] = 1.0
+    rear_emi[drl_lit, 0] = 1.0
+    rear_emi[brake_lit, 1] = 1.0
+    rear_emi[rain_lit, 2] = 1.0
 
     def save_rgba(arr, dst):
         img = bpy.data.images.new(dst.stem, width=size, height=size, alpha=False)
@@ -154,6 +215,7 @@ def build_emissive_maps(blend_path, glass_base_path, out_dir, size=1024):
 
     save_rgba(front_emi, out_dir / "T_Porsche992GT3R_GLASS_Emissive.png")
     save_rgba(rear_emi, out_dir / "T_Porsche992GT3R_BRAKELIGHT_Emissive.png")
+    print(f"P992 REAR CHANNELS: DRL(R)={int(drl_lit.sum())}px, Brake(G)={int(brake_lit.sum())}px, Rain(B)={int(rain_lit.sum())}px")
 
 
 def main():

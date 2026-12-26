@@ -61,6 +61,10 @@ BRAKELIGHT_PARENTS = (
     "Glass-TailLights_",
     "Glass-RedLightBar_",
     "Glass-RainLight_",
+    # Outer rear taillight/rain-light lens cover sits directly in front of the lamps
+    # with disjoint UVs (0 px overlap); routing it into BRAKELIGHT keeps it translucent
+    # (0 emissive) even when distant AI (>23 m) swaps cabin GLASS to opaque DistantGlassMaterial.
+    "Glass-TailLightCover_",
 )
 
 
@@ -389,6 +393,7 @@ def main():
         if any(parent_name.startswith(pref) for pref in BRAKELIGHT_PARENTS):
             slot = "BRAKELIGHT"
 
+        obj["tour_part"] = parent_name
         info[obj.name] = {
             "parent": parent_name,
             "role": role,
@@ -406,6 +411,8 @@ def main():
     if led_key is not None:
         led_d = info.pop(led_key)
         f_ob, r_ob = split_mesh_by_x(led_d["object"], 0.0, "Glass_LED_Front", "Glass_LED_Rear")
+        f_ob["tour_part"] = "Glass-LED-Front"
+        r_ob["tour_part"] = "Glass-LED-Rear"
         info[f_ob.name] = {
             "parent": "Glass-LED-Front", "role": "shell", "corner": None,
             "material": "GLASS", "slot": "GLASS", "object": f_ob,

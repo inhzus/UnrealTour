@@ -45,6 +45,19 @@ public:
 	void SetBrakeLights(bool bActive);
 	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
 	void SetBrakeIntensity(float Intensity);
+	float GetBrakeIntensity() const { return FMath::Max(0.f, BrakeIntensity); }
+
+	// Pure helper: returns true only when swapping the shell GLASS slot to opaque DistantGlassMaterial
+	// at >23 m will not occlude rear taillights/brake lights (split-package GT3 cars route rear lamps
+	// into a dedicated BRAKELIGHT slot, whereas SU7 Ultra's Glass slot sits directly over Red/TailBrake).
+	static bool ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVehicleEntry& Spec);
+
+	// ACES-safe SU7 Ultra coachwork taillight/brake-light linear RGB constants (behind 82.6%-opaque M_Glazing):
+	// subtle blue counter-tint neutralizes ACES AP1 red-to-orange skew under +0.32 EV / Sun=11.4.
+	static const FLinearColor Su7TailLightCrimsonColor;
+	static const FLinearColor Su7TailBrakeUnlitColor;
+	static const FLinearColor Su7TailBrakeLitColor;
+	static const FLinearColor Su7TailLensReflectorColor;
 	// Wheel angular speed in rad/s driving subtle radial motion sheen/roughness (safe default 0).
 	// SetWheelSpinSpeed applies a uniform speed to all 4 corners (backward-compatible).
 	// SetWheelSpinSpeeds / per-corner overload drives each wheel's own MID independently so

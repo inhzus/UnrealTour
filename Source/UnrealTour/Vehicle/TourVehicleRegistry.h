@@ -57,6 +57,9 @@ namespace TourVehicleRegistry
         float BrakeLightPeakEmissive = 9.0f;
 
         FTourWheelLayout WheelLayout = SU7Layout;
+        // Physical tire tread widths in SI meters (RFC Item 198 Section 1.5; synced from WheelLayout).
+        double FrontTireWidthM = 0.265;
+        double RearTireWidthM = 0.305;
         double StaticShellLiftM = 0.0;        // Vertical shell lift in ATourCarBody::BeginPlay (m)
         double CameraScale = 1.0;
         double BodyCentreCm = 0.0;
@@ -76,6 +79,11 @@ namespace TourVehicleRegistry
         double ResolvedFrontNoseAheadCm() const
         {
             return FrontNoseAheadCm > 0.0 ? FrontNoseAheadCm : (BodyCentreCm + 0.5 * LengthM * 100.0);
+        }
+
+        double TireWidthForCorner(int32 Corner) const
+        {
+            return (Corner >= 2 && RearTireWidthM > 0.0) ? RearTireWidthM : FrontTireWidthM;
         }
 
         // Standard split meshes use the same corner order as the contact solver (0=FL, 1=FR, 2=RL, 3=RR).

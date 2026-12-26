@@ -11,6 +11,7 @@
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourHaptics.h"
+#include "Vehicle/Physics/TourWheelSlipTelemetry.h"
 #include "Input/TourWheelDevice.h"
 #include "TourRacingDriver.h"
 #include "TourRaceSession.h"
@@ -229,6 +230,14 @@ public:
     TourUltra::FBattery Battery;
     TourUltra::FOutput Powertrain;
     TourUltra::FVehicleState TireState;
+    // Unified per-wheel slip/surface telemetry contract (FL=0, FR=1, RL=2, RR=3),
+    // consumed by Audio, Haptics, and Visuals (RFC Item 198 Wave 0).
+    TourSlip::FWheelSlipVfxAudioState WheelSlipState[4];
+    const TourSlip::FWheelSlipVfxAudioState* GetWheelSlipStates() const { return WheelSlipState; }
+    const TourSlip::FWheelSlipVfxAudioState& GetWheelSlipState(int32 Corner) const
+    {
+        return WheelSlipState[FMath::Clamp(Corner, 0, 3)];
+    }
 
 private:
     friend struct FTourContactSim;

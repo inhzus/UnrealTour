@@ -59,7 +59,17 @@ FORCEINLINE bool IsGt3VehicleClass(ETourVehicleClass Class)
     return Class == ETourVehicleClass::Gt3;
 }
 
-// Chassis-local dimensions in cm. Shared by contact rays, steering, visual hubs and AO.
+FORCEINLINE bool IsDrivenWheel(ETourDrivetrainLayout Layout, int32 Corner)
+{
+    if (Corner < 0 || Corner >= 4)
+    {
+        return false;
+    }
+    return Layout == ETourDrivetrainLayout::AwdEv || Corner >= 2;
+}
+
+// Chassis-local dimensions in cm (except physical tread widths in SI meters).
+// Shared by contact rays, steering, visual hubs, skidmark ribbons and AO.
 // Supports optional staggered rear half-track and rear rolling radius (<= 0 falls back to front).
 struct FTourWheelLayout
 {
@@ -69,19 +79,26 @@ struct FTourWheelLayout
     double Radius = 36.;
     double HalfTrackRear = 0.;
     double RadiusRear = 0.;
+    // Physical tire tread widths in SI meters (RFC Item 198 Section 1.5).
+    double FrontTireWidthM = 0.265;
+    double RearTireWidthM = 0.305;
 
     double Base() const { return Front + Rear; }
     double HalfTrackFor(int32 I) const { return (I >= 2 && HalfTrackRear > 0.) ? HalfTrackRear : HalfTrack; }
     double RadiusFor(int32 I) const { return (I >= 2 && RadiusRear > 0.) ? RadiusRear : Radius; }
+    double TireWidthForCorner(int32 I) const { return (I >= 2 && RearTireWidthM > 0.) ? RearTireWidthM : FrontTireWidthM; }
     FVector Axle(int32 I) const { return FVector(I < 2 ? Front : -Rear, (I % 2 ? 1. : -1.) * HalfTrackFor(I), 0.); }
     FVector Hub(int32 I) const { return Axle(I) + FVector(0., 0., RadiusFor(I) - 50.); }
 };
 
-inline constexpr FTourWheelLayout SU7Layout{155., 145., 85., 36.};
-inline constexpr FTourWheelLayout KestrelLayout{140., 130., 82., 34.};
+// Xiaomi SU7 Ultra: 265/35 R21 front (0.265 m), 305/30 R21 rear (0.305 m).
+inline constexpr FTourWheelLayout SU7Layout{155., 145., 85., 36., 0., 0., 0.265, 0.305};
+inline constexpr FTourWheelLayout KestrelLayout{140., 130., 82., 34., 0., 0., 0.265, 0.305};
 // Lamborghini Huracan GT3 EVO2 (Docs/GT3Vehicle/Vehicle.md): 2,650 mm wheelbase,
-// 42/58 weight split, 34 cm normalized rolling radius, 79.92 cm half track.
-inline constexpr FTourWheelLayout GT3Layout{153.7, 111.3, 79.92, 34.0};
+// 42/58 weight split, 34 cm normalized rolling radius, 79.92 cm half track,
+// Pirelli P Zero DHE 305/645-18 front (0.305 m), 325/705-18 rear (0.325 m).
+inline constexpr FTourWheelLayout GT3Layout{153.7, 111.3, 79.92, 34.0, 0., 0., 0.305, 0.325};
 // Porsche 911 GT3 R (992) (Docs/Vehicles/Porsche992GT3R/Model-Spec.md): 2,519 mm wheelbase,
-// 39/61 rear-engine weight split, 34 cm rolling radius, 81.50 cm half track (163.00 cm track).
-inline constexpr FTourWheelLayout Porsche992GT3RLayout{153.66, 98.24, 81.50, 34.0};
+// 39/61 rear-engine weight split, 34 cm rolling radius, 81.50 cm half track (163.00 cm track),
+// FIA GT3 slick 318/680-18 front (0.318 m), 358/710-18 rear (0.358 m).
+inline constexpr FTourWheelLayout Porsche992GT3RLayout{153.66, 98.24, 81.50, 34.0, 0., 0., 0.318, 0.358};

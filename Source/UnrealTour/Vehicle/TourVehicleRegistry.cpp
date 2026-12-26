@@ -18,6 +18,8 @@ namespace TourVehicleRegistry
     static void SetLayout(FVehicleEntry& Car, const FTourWheelLayout& Layout)
     {
         Car.WheelLayout = Layout;
+        Car.FrontTireWidthM = Layout.FrontTireWidthM;
+        Car.RearTireWidthM = Layout.RearTireWidthM;
         Car.WheelRadiusM = Layout.Radius * .01;
         Car.RearWheelRadiusM = Layout.RadiusFor(2) * .01;
         Car.FrontAxleM = Car.CgFromFrontAxleM = Layout.Front * .01;

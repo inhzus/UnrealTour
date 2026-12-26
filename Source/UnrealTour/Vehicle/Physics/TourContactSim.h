@@ -3,6 +3,11 @@
 #include "../../Input/TourFfbChannel.h"
 
 namespace TourCircuit { struct FTourCircuitSurvey; }
+namespace TourDrive { struct FRoute; }
+struct FTourTiles;
+class ATourTrack;
+class ATourDriver;
+class FTourContactSimManager;
 
 namespace TourContactSim
 {
@@ -18,17 +23,76 @@ namespace TourContactSim
     inline constexpr double FfbAbsBaseHz = 8.0;              // Hz, Bosch M5 base solenoid pulse frequency
     inline constexpr double FfbAbsSpanHz = 8.0;              // Hz, Bosch M5 solenoid frequency span (8..16 Hz)
 
+    // [Source/Rationale] Wave B-2 Flat-Asphalt Fast Path thresholds (cm, matching CenterBeyond units):
+    // Wheel footprints strictly > 0.50 m inside the painted track edge (CenterBeyond < -50 cm)
+    // have max corner reach -50 + 19.45 = -30.55 cm, strictly clear of painted lines ([-16, 0] cm),
+    // FIA kerbs ([0, 103] cm), verges, and barriers.
+    inline constexpr double FlatAsphaltFastPathMarginCm = -50.0;  // cm (-0.50 m inside track edge)
+    inline constexpr double FlatAsphaltMaxCornerBeyondCm = -25.0; // cm (strict corner clearance inside white line)
+    inline constexpr double FlatAsphaltTriFilterBeyondCm = -17.0; // cm (excludes white lines [-16..0], kerbs, verges)
+
     // Physical kerb/grass surface classification decoupled from camera sin(pi*Across/103) rumble taper:
     // 0 = dry asphalt, 2 = kerb, 3 = grass (TourTire::ESurface indices).
     int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
     int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey, double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
+
+    // Runtime diagnostics for the single world-scoped batched Chaos FTourContactSimManager.
+    struct FBatchStats
+    {
+        int32 ActiveManagers = 0;
+        int32 RegisteredCars = 0;
+        double LastBatchWallMs = 0.0;
+        int32 LastBatchCars = 0;
+    };
+    FBatchStats GetBatchStats();
+
+    // Test/benchmark toggles (default: parallel=true, fast-path=true).
+    void SetForceSequentialForTest(bool bSequential);
+    bool IsForceSequentialForTest();
+    void SetFlatAsphaltFastPathEnabledForTest(bool bEnabled);
+    bool IsFlatAsphaltFastPathEnabledForTest();
+
+    // Immutable FTourTiles unit-test helpers (parity & speedup verification across Silverstone & Spa).
+    TSharedPtr<const ::FTourTiles> CreateTilesFromFieldForTest(
+        const TourContactGeometry::FTriangleField& Field,
+        const TourDrive::FRoute& Route,
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey);
+    void QueryTilesFootprintForTest(
+        const ::FTourTiles& Tiles,
+        const FVector& CenterM,
+        const FVector& LongAxis,
+        const FVector& LatAxis,
+        double HalfLengthM,
+        double HalfWidthM,
+        int32 Edge,
+        bool bAllowFastPath,
+        TourContactGeometry::FFootprint& Out,
+        bool* bOutUsedFastPath = nullptr);
+    void GetTilesAsphaltStatsForTest(
+        const ::FTourTiles& Tiles,
+        int32& OutTotalCells,
+        int32& OutFastSafeCells,
+        int32& OutTotalFaces,
+        int32& OutAsphaltCellFaceRefs);
 }
 
-class ATourDriver;
 struct FTourContactSim
 {
-    explicit FTourContactSim(ATourDriver& Driver, TSharedPtr<const struct FTourTiles> SharedTiles = nullptr);
-    TSharedPtr<const struct FTourTiles> GetTiles() const { return Tiles; }
+    explicit FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTiles> SharedTiles = nullptr);
+    ~FTourContactSim();
+    FTourContactSim(const FTourContactSim&) = delete;
+    FTourContactSim& operator=(const FTourContactSim&) = delete;
+
+#if WITH_DEV_AUTOMATION_TESTS
+    static ATourDriver* SpawnTestDriverForTest(UWorld* World, ATourTrack* Track, const TourDrive::FRoute& Route,
+        const FTransform& SlotTx, const FVector& InitialVelCm);
+    static void TeleportTestDriverForTest(ATourDriver* Driver, const FTransform& SlotTx, const FVector& VelCm);
+    static void GetTestDriverMotionForTest(const ATourDriver* Driver, FVector& OutPosCm, FVector& OutVelCm,
+        FVector& OutAngVelRad, FQuat& OutRot);
+    static void DestroyTestDriverForTest(ATourDriver* Driver);
+#endif
+
+    TSharedPtr<const FTourTiles> GetTiles() const { return Tiles; }
     TSharedRef<FTourFfbChannel> GetFfbChannel() const { return FfbChannel; }
     void SetFfbConfig(bool bInActive, float InGain, float InDamping, bool bInInvert)
     {
@@ -48,6 +112,8 @@ struct FTourContactSim
     int32 CallbacksLast=0;
     double CallbackDtMs=0.;
     double InnerStepMs=0.;
+    double BatchWallMsLast=0.;
+    int32 BatchCarsLast=0;
     bool bSolverClamped=false;
     int32 ClampedFrames=0;
     int32 SolverInnerHz=960;
@@ -57,7 +123,8 @@ struct FTourContactSim
     TourUltra::FContact Patches[4]{};
 private:
     ATourDriver& Car;
-    class FTourContactCallback* Callback=nullptr;
+    TSharedPtr<FTourContactSimManager> Manager;
+    uint64 CarId=0;
     TSharedPtr<const struct FTourTiles> Tiles;
     TSharedRef<FTourFfbChannel> FfbChannel;
     TourPhysics::FStepPolicy Policy;

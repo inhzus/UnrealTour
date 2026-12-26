@@ -1,13 +1,59 @@
 #include "TourContactSim.h"
 #include "TourParticle.h"
+#include "TourRoadRoughness.h"
+#include "../TourCarBody.h"
+#include "../TourVehicleRegistry.h"
 #include "../../TourMode.h"
 #include "../../TourGroundCheck.h"
 #include "../../Track/CircuitScenery.h"
 #include "../../Track/TourTrackRegistry.h"
+#include "Async/ParallelFor.h"
 #include "Components/BoxComponent.h"
-#include "Physics/Experimental/PhysScene_Chaos.h"
+#include "Engine/World.h"
+#include "HAL/CriticalSection.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ScopeLock.h"
+#include "Physics/Experimental/PhysScene_Chaos.h"
+#include "Templates/Atomic.h"
 #include "../../Camera/TourChaseCamera.h"
+
+namespace TourContactSimInternal
+{
+TAtomic<bool> GForceSequentialForTest(false);
+TAtomic<bool> GFlatAsphaltFastPathEnabled(true);
+
+struct FAsphaltLocalVertex
+{
+    double U = 0., V = 0., Z = 0.; // local cm
+};
+
+inline void ClipAsphaltPoly(const FAsphaltLocalVertex* In, int32 InCount,
+    FAsphaltLocalVertex* Out, int32& OutCount, int32 Axis, double Bound, bool bKeepGreater)
+{
+    OutCount = 0;
+    if (InCount <= 0) return;
+    auto Coord = [](const FAsphaltLocalVertex& P, int32 A) { return A == 0 ? P.U : P.V; };
+    for (int32 I = 0; I < InCount; ++I)
+    {
+        const FAsphaltLocalVertex& A = In[(I + InCount - 1) % InCount];
+        const FAsphaltLocalVertex& B = In[I];
+        const double Ca = Coord(A, Axis), Cb = Coord(B, Axis);
+        const bool bAIn = bKeepGreater ? Ca >= Bound : Ca <= Bound;
+        const bool bBIn = bKeepGreater ? Cb >= Bound : Cb <= Bound;
+        if (bAIn != bBIn)
+        {
+            const double Denom = Cb - Ca;
+            const double T = FMath::Abs(Denom) > 1.e-15 ? (Bound - Ca) / Denom : 0.;
+            FAsphaltLocalVertex P;
+            P.U = A.U + (B.U - A.U) * T;
+            P.V = A.V + (B.V - A.V) * T;
+            P.Z = A.Z + (B.Z - A.Z) * T;
+            if (OutCount < 12) Out[OutCount++] = P;
+        }
+        if (bBIn && OutCount < 12) Out[OutCount++] = B;
+    }
+}
+} // namespace TourContactSimInternal
 
 namespace TourContactSim
 {
@@ -31,417 +77,1529 @@ int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, 
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     return ClassifyTrackSurface(*DefaultSurvey, AlongCm, AcrossCm, HalfWidthCm, BeyondCm);
 }
+
+void SetForceSequentialForTest(bool bSequential)
+{
+    TourContactSimInternal::GForceSequentialForTest.Store(bSequential);
 }
+
+bool IsForceSequentialForTest()
+{
+    return TourContactSimInternal::GForceSequentialForTest.Load();
+}
+
+void SetFlatAsphaltFastPathEnabledForTest(bool bEnabled)
+{
+    TourContactSimInternal::GFlatAsphaltFastPathEnabled.Store(bEnabled);
+}
+
+bool IsFlatAsphaltFastPathEnabledForTest()
+{
+    return TourContactSimInternal::GFlatAsphaltFastPathEnabled.Load();
+}
+} // namespace TourContactSim
 
 // Immutable copy of driveable triangles & immutable 3D circuit survey. Build once on GT.
 // No UObject calls, allocators, guard rails or world locks in the 960 Hz physics callback.
 struct FTourTiles
 {
+    struct FAsphaltCell
+    {
+        TArray<int32> FaceIndices; // Indices into Field.Faces (zero duplicate geometry)
+        bool bFastSafe = false;    // True iff strictly single-sheet upper-envelope main asphalt
+    };
+
     TourContactGeometry::FTriangleField Field;
     TourDrive::FRoute Route;
     TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey;
+    TMap<FIntPoint, FAsphaltCell> AsphaltCells;
+    int32 FastSafeCellCount = 0;
+    int32 AsphaltCellFaceRefs = 0;
 
-    FTourTiles(ATourTrack* Track,const TourDrive::FRoute& InRoute)
+    FTourTiles(ATourTrack* Track, const TourDrive::FRoute& InRoute)
         : Route(InRoute)
         , Survey(Track ? Track->GetSurvey()
             : (InRoute.Survey.IsValid() ? InRoute.Survey.ToSharedRef()
                 : TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP)))
     {
-        auto* Mesh=FindObject<UProceduralMeshComponent>(Track,TEXT("Circuit"));
-        for (int32 I=0; Mesh && I<Mesh->GetNumSections(); ++I)
+        auto* Mesh = FindObject<UProceduralMeshComponent>(Track, TEXT("Circuit"));
+        for (int32 I = 0; Mesh && I < Mesh->GetNumSections(); ++I)
         {
-            const auto* Part=Mesh->GetProcMeshSection(I);
+            const auto* Part = Mesh->GetProcMeshSection(I);
             if (!Part || !Part->bEnableCollision) continue;
-            auto Vertex=[&](int32 K){return Part->ProcVertexBuffer[Part->ProcIndexBuffer[K]].Position;};
-            for (int32 K=0; K<Part->ProcIndexBuffer.Num(); K+=3)
+            auto Vertex = [&](int32 K) { return Part->ProcVertexBuffer[Part->ProcIndexBuffer[K]].Position; };
+            for (int32 K = 0; K < Part->ProcIndexBuffer.Num(); K += 3)
             {
-                const FVector A=Vertex(K),B=Vertex(K+1),C=Vertex(K+2);
-                Field.AddTriangleCm(A,B,C);
+                const FVector A = Vertex(K), B = Vertex(K + 1), C = Vertex(K + 2);
+                Field.AddTriangleCm(A, B, C);
             }
         }
         Field.BuildCells();
-        UE_LOG(LogTemp,Display,TEXT("TOUR ground cache triangles=%d cells=%d bytes=%lld"),
-            Field.Faces.Num(),Field.Cells.Num(),Field.AllocatedBytes());
+        BuildAsphaltFastPath();
+        UE_LOG(LogTemp, Display, TEXT("TOUR ground cache triangles=%d cells=%d asphaltFastCells=%d/%d bytes=%lld"),
+            Field.Faces.Num(), Field.Cells.Num(), FastSafeCellCount, Field.Cells.Num(), Field.AllocatedBytes());
     }
 
-    double Sample(FVector P,int32 Edge,double& Beyond) const
+    FTourTiles(const TourContactGeometry::FTriangleField& InField, const TourDrive::FRoute& InRoute,
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey>& InSurvey)
+        : Field(InField)
+        , Route(InRoute)
+        , Survey(InSurvey)
     {
-        P*=100.;
-        const auto Patch=Route.Project(FVector2D(P),Edge);
-        Beyond=Patch.Distance-Survey->Width(Patch.Edge);
-        bool bField=false;
-        const double FallbackM=Survey->FallbackHeightM(P.X,P.Y,bField);
-        bool bHit=false;
-        return Field.SamplePointM(P*.01,FallbackM,bHit);
+        if (Field.Cells.IsEmpty() && !Field.Faces.IsEmpty())
+        {
+            Field.BuildCells();
+        }
+        BuildAsphaltFastPath();
+    }
+
+    // Precompute read-only per-cell interior-asphalt face index once on GT so the 960 Hz
+    // callback can skip kerb/verge/off-track triangles & redundant upper-envelope rescans
+    // whenever a wheel footprint is strictly inside smooth main asphalt (CenterBeyond < -50 cm).
+    void BuildAsphaltFastPath()
+    {
+        AsphaltCells.Reset();
+        FastSafeCellCount = 0;
+        AsphaltCellFaceRefs = 0;
+        if (Field.Faces.IsEmpty() || Field.Cells.IsEmpty() || Route.Points.Num() < 3)
+        {
+            return;
+        }
+
+        int32 HintEdge = INDEX_NONE;
+        const int32 RouteCount = Route.Points.Num() - 1;
+        auto ProjectFast = [&](const FVector2D& Pcm, int32 PreferEdge) -> TourDrive::FProjection
+        {
+            if (PreferEdge >= 0 && PreferEdge < RouteCount)
+            {
+                const double DistSq = FVector2D::DistSquared(Pcm, Route.Points[PreferEdge]);
+                if (DistSq < 2000.0 * 2000.0)
+                {
+                    return Route.Project(Pcm, PreferEdge);
+                }
+            }
+            return Route.Project(Pcm);
+        };
+
+        TArray<int32> AsphaltFaces;
+        TArray<int32> LargeFaces;
+        AsphaltFaces.Reserve(32);
+        LargeFaces.Reserve(8);
+
+        for (const auto& Pair : Field.Cells)
+        {
+            const FIntPoint CellKey = Pair.Key;
+            const TArray<int32>& FaceList = Pair.Value;
+            if (FaceList.IsEmpty()) continue;
+
+            const double MinX = double(CellKey.X) * 500.0;
+            const double MaxX = MinX + 500.0;
+            const double MinY = double(CellKey.Y) * 500.0;
+            const double MaxY = MinY + 500.0;
+            const FVector2D CellCenter(MinX + 250.0, MinY + 250.0);
+            const TourDrive::FProjection CellPatch = ProjectFast(CellCenter, HintEdge);
+            HintEdge = CellPatch.Edge;
+            const double CellCenterBeyond = CellPatch.Distance - Survey->Width(CellPatch.Edge);
+            // A 5 m x 5 m cell has half-diagonal 353.6 cm; cells > 400 cm beyond road edge
+            // cannot overlap any footprint with CenterBeyond < -50 cm.
+            if (CellCenterBeyond > 400.0) continue;
+
+            AsphaltFaces.Reset();
+            LargeFaces.Reset();
+            bool bCellSafe = true;
+            double MinRoadZCm = 1.e18;
+
+            for (int32 FaceIdx : FaceList)
+            {
+                const TourContactGeometry::FTriangleField::FTriangle& F = Field.Faces[FaceIdx];
+                if (F.bSteep) continue;
+
+                const double SpanX = F.MaxXY.X - F.MinXY.X;
+                const double SpanY = F.MaxXY.Y - F.MinXY.Y;
+                if (SpanX > 2000.0 || SpanY > 2000.0)
+                {
+                    LargeFaces.Add(FaceIdx);
+                    continue;
+                }
+
+                const FVector V0 = F.A;
+                const FVector V1 = F.A + F.AB;
+                const FVector V2 = F.A + F.AC;
+                const bool bUseLocalProj = (SpanX <= 1000.0 && SpanY <= 1000.0);
+                const int32 VHint = bUseLocalProj ? CellPatch.Edge : INDEX_NONE;
+                const auto P0 = ProjectFast(FVector2D(V0.X, V0.Y), VHint);
+                const auto P1 = ProjectFast(FVector2D(V1.X, V1.Y), VHint);
+                const auto P2 = ProjectFast(FVector2D(V2.X, V2.Y), VHint);
+                const double B0 = P0.Distance - Survey->Width(P0.Edge);
+                const double B1 = P1.Distance - Survey->Width(P1.Edge);
+                const double B2 = P2.Distance - Survey->Width(P2.Edge);
+
+                // Exclude white lines ([-16, 0] cm), FIA kerbs ([0, 103] cm), gutters, and verges.
+                if (FMath::Min3(B0, B1, B2) >= TourContactSim::FlatAsphaltTriFilterBeyondCm)
+                {
+                    continue;
+                }
+
+                // Verify upper-envelope status strictly on probes inside the interior-asphalt
+                // region (Beyond < -20 cm) so off-track verge/terrain triangles that merely tuck
+                // underneath the road edge are recognized as buried under the road, not partially occluded.
+                const FVector Centroid = (V0 + V1 + V2) * (1.0 / 3.0);
+                const FVector Probes[7] = {
+                    Centroid,
+                    FMath::Lerp(V0, Centroid, 0.15),
+                    FMath::Lerp(V1, Centroid, 0.15),
+                    FMath::Lerp(V2, Centroid, 0.15),
+                    0.5 * (V0 + V1),
+                    0.5 * (V1 + V2),
+                    0.5 * (V2 + V0)
+                };
+                int32 InteriorProbeCount = 0;
+                int32 OnEnvelopeCount = 0;
+                int32 BuriedCount = 0;
+                for (const FVector& Probe : Probes)
+                {
+                    const auto PP = ProjectFast(FVector2D(Probe.X, Probe.Y), VHint);
+                    const double ProbeBeyond = PP.Distance - Survey->Width(PP.Edge);
+                    if (ProbeBeyond >= -20.0) continue;
+                    ++InteriorProbeCount;
+                    bool bHit = false;
+                    const double EnvM = Field.SamplePointM(Probe * 0.01, -10000.0, bHit, true);
+                    const double TriZM = Probe.Z * 0.01;
+                    if (!bHit || TriZM >= EnvM - 1.e-4)
+                    {
+                        ++OnEnvelopeCount;
+                    }
+                    else
+                    {
+                        ++BuriedCount;
+                    }
+                }
+                if (InteriorProbeCount == 0 || OnEnvelopeCount == 0)
+                {
+                    // Either outside interior asphalt or strictly buried under the upper road sheet.
+                    continue;
+                }
+                if (BuriedCount > 0)
+                {
+                    // Partially occluded / overlapping layer inside interior asphalt: use full query in this cell.
+                    bCellSafe = false;
+                    break;
+                }
+
+                AsphaltFaces.Add(FaceIdx);
+                MinRoadZCm = FMath::Min(MinRoadZCm, FMath::Min3(V0.Z, V1.Z, V2.Z));
+            }
+
+            if (bCellSafe && AsphaltFaces.Num() > 0 && !LargeFaces.IsEmpty())
+            {
+                const FVector2D CellPts[5] = {
+                    FVector2D(MinX, MinY), FVector2D(MaxX, MinY),
+                    FVector2D(MaxX, MaxY), FVector2D(MinX, MaxY),
+                    CellCenter
+                };
+                for (int32 LargeIdx : LargeFaces)
+                {
+                    const TourContactGeometry::FTriangleField::FTriangle& LF = Field.Faces[LargeIdx];
+                    const double LargeMaxZ = FMath::Max3(LF.A.Z, (LF.A + LF.AB).Z, (LF.A + LF.AC).Z);
+                    if (LargeMaxZ < MinRoadZCm - 0.1)
+                    {
+                        continue; // Strictly below the lowest asphalt vertex in this cell.
+                    }
+                    for (const FVector2D& Pt : CellPts)
+                    {
+                        const auto PP = ProjectFast(Pt, CellPatch.Edge);
+                        if (PP.Distance - Survey->Width(PP.Edge) >= -20.0) continue;
+                        const FVector D(Pt.X - LF.A.X, Pt.Y - LF.A.Y, 0.0);
+                        const double U = (D ^ LF.AC).Z * LF.Inv;
+                        const double V = (LF.AB ^ D).Z * LF.Inv;
+                        if (U < -1.e-5 || V < -1.e-5 || U + V > 1.00001) continue;
+                        const double PlaneZ = LF.A.Z + U * LF.AB.Z + V * LF.AC.Z;
+                        if (PlaneZ >= MinRoadZCm - 0.1)
+                        {
+                            bCellSafe = false;
+                            break;
+                        }
+                    }
+                    if (!bCellSafe) break;
+                }
+            }
+
+            if (bCellSafe && AsphaltFaces.Num() > 0 && AsphaltFaces.Num() <= 48)
+            {
+                FAsphaltCell Cell;
+                Cell.FaceIndices = AsphaltFaces;
+                Cell.bFastSafe = true;
+                AsphaltCellFaceRefs += Cell.FaceIndices.Num();
+                ++FastSafeCellCount;
+                AsphaltCells.Add(CellKey, MoveTemp(Cell));
+            }
+        }
+    }
+
+    double Sample(FVector P, int32 Edge, double& Beyond) const
+    {
+        P *= 100.;
+        const auto Patch = Route.Project(FVector2D(P), Edge);
+        Beyond = Patch.Distance - Survey->Width(Patch.Edge);
+        bool bField = false;
+        const double FallbackM = Survey->FallbackHeightM(P.X, P.Y, bField);
+        bool bHit = false;
+        return Field.SamplePointM(P * .01, FallbackM, bHit);
     }
 
     // Active-overhaul surface classification matching the physical 3D concrete
     // kerb envelope (decoupled from camera sin(pi*Across/103) rumble weight):
     // 0 dry asphalt, 2 kerb, 3 grass (TourTire ESurface indices).
-    int32 Classify(FVector Point,int32 Edge,double Beyond) const
+    int32 Classify(FVector Point, int32 Edge, double Beyond) const
     {
-        if (Beyond<=1.e-6) return 0;
-        const FVector2D Cm(Point.X*100.,Point.Y*100.);
-        const auto Patch=Route.Project(Cm,Edge);
-        const double Across=FVector2D::CrossProduct(Patch.Tangent,Cm-Patch.Point);
-        const double Width=Survey->Width(Patch.Edge);
-        return TourContactSim::ClassifyTrackSurface(*Survey,Patch.Along,Across,Width,Beyond);
+        if (Beyond <= 1.e-6) return 0;
+        const FVector2D Cm(Point.X * 100., Point.Y * 100.);
+        const auto Patch = Route.Project(Cm, Edge);
+        const double Across = FVector2D::CrossProduct(Patch.Tangent, Cm - Patch.Point);
+        const double Width = Survey->Width(Patch.Edge);
+        return TourContactSim::ClassifyTrackSurface(*Survey, Patch.Along, Across, Width, Beyond);
     }
 
     // Fast local classification using a cached route projection at the wheel
     // center (avoids one Route::Project per footprint sample).
-    int32 ClassifyLocal(const FVector& PointM,const TourDrive::FProjection& Patch,int32 Edge,double& OutBeyond) const
+    int32 ClassifyLocal(const FVector& PointM, const TourDrive::FProjection& Patch, int32 /*Edge*/, double& OutBeyond) const
     {
-        const double Cx=PointM.X*100.,Cy=PointM.Y*100.;
-        const double Dx=Cx-Patch.Point.X,Dy=Cy-Patch.Point.Y;
-        const double Along=Patch.Along+Dx*Patch.Tangent.X+Dy*Patch.Tangent.Y;
-        const double Across=FVector2D::CrossProduct(Patch.Tangent,FVector2D(Dx,Dy));
-        const double Width=Survey->Width(Patch.Edge);
-        OutBeyond=FMath::Abs(Across)-Width;
-        return TourContactSim::ClassifyTrackSurface(*Survey,Along,Across,Width,OutBeyond);
+        const double Cx = PointM.X * 100., Cy = PointM.Y * 100.;
+        const double Dx = Cx - Patch.Point.X, Dy = Cy - Patch.Point.Y;
+        const double Along = Patch.Along + Dx * Patch.Tangent.X + Dy * Patch.Tangent.Y;
+        const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Dx, Dy));
+        const double Width = Survey->Width(Patch.Edge);
+        OutBeyond = FMath::Abs(Across) - Width;
+        return TourContactSim::ClassifyTrackSurface(*Survey, Along, Across, Width, OutBeyond);
     }
 
-    void QueryFootprint(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,
-        double HalfLengthM,double HalfWidthM,int32 Edge,TourContactGeometry::FFootprint& Out) const
+    double LocalBeyondCm(const FVector& PointM, const TourDrive::FProjection& Patch, double EdgeHalfWidthCm) const
     {
-        Out=TourContactGeometry::FFootprint();
-        Out.Center=CenterM; Out.LongAxis=LongAxis; Out.LatAxis=LatAxis;
-        Out.HalfLengthM=HalfLengthM; Out.HalfWidthM=HalfWidthM;
-        const FVector Ccm(CenterM.X*100.,CenterM.Y*100.,0.);
-        const auto CenterPatch=Route.Project(FVector2D(Ccm),Edge);
-        Out.CenterBeyond=CenterPatch.Distance-Survey->Width(CenterPatch.Edge);
-        bool bField=false;
-        const double DefaultM=Survey->FallbackHeightM(Ccm.X,Ccm.Y,bField);
-        bool bHit=false;
-        Out.CenterHeightM=Field.SamplePointM(CenterM,DefaultM,bHit,true);
-        double CenterBeyondSample=0.;
-        Out.CenterSurfaceKind=ClassifyLocal(CenterM,CenterPatch,CenterPatch.Edge,CenterBeyondSample);
-        TourContactGeometry::FTriangleField::FRectResult RR;
-        Field.QueryRectangle(CenterM,LongAxis,LatAxis,HalfLengthM,HalfWidthM,DefaultM,bField,RR);
-        Out.bOverlapHit=RR.bSweptHit;
-        Out.bFieldCoverage=bField;
-        Out.TrianglesTested=RR.TrianglesTested;
-        double MinH=1.e9,MaxH=-1.e9;
-        for (int32 K=0; K<RR.Count && Out.Count<TourContactGeometry::MaxFootprintSamples; ++K)
+        const double Dx = PointM.X * 100. - Patch.Point.X;
+        const double Dy = PointM.Y * 100. - Patch.Point.Y;
+        const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Dx, Dy));
+        return FMath::Abs(Across) - EdgeHalfWidthCm;
+    }
+
+    bool TryQueryFootprintFastAsphalt(
+        const FVector& CenterM, const FVector& Ccm, const FVector& LongAxis, const FVector& LatAxis,
+        double HalfLengthM, double HalfWidthM, const TourDrive::FProjection& CenterPatch, double EdgeHalfWidthCm,
+        TourContactGeometry::FFootprint& Out) const
+    {
+        if (!(HalfLengthM > 0.) || !(HalfWidthM > 0.) || AsphaltCells.IsEmpty())
         {
-            TourContactGeometry::FFootprintSample S=RR.Samples[K];
-            double Beyond=0.;
-            S.SurfaceKind=ClassifyLocal(S.Ground,CenterPatch,CenterPatch.Edge,Beyond);
-            S.Beyond=Beyond;
-            Out.Samples[Out.Count++]=S;
-            MinH=FMath::Min(MinH,S.HeightM);
-            MaxH=FMath::Max(MaxH,S.HeightM);
+            return false;
         }
-        Out.MinHeightM=Out.Count>0 ? MinH : RR.MinHeightM;
-        Out.MaxHeightM=Out.Count>0 ? MaxH : RR.MaxHeightM;
+        const FIntPoint CenterKey = TourContactGeometry::FTriangleField::Key(Ccm);
+        const FAsphaltCell* CenterCell = AsphaltCells.Find(CenterKey);
+        if (!CenterCell || !CenterCell->bFastSafe)
+        {
+            return false;
+        }
+
+        const FVector L3 = FVector(LongAxis.X, LongAxis.Y, 0.).GetSafeNormal2D();
+        const FVector2D L(L3.X, L3.Y);
+        FVector2D R(LatAxis.X, LatAxis.Y);
+        R -= L * (R | L);
+        R = R.GetSafeNormal();
+        if (R.IsNearlyZero()) R = FVector2D(-L.Y, L.X);
+
+        const double HL = HalfLengthM * 100., HW = HalfWidthM * 100.;
+        const double ExtX = FMath::Abs(L.X) * HL + FMath::Abs(R.X) * HW;
+        const double ExtY = FMath::Abs(L.Y) * HL + FMath::Abs(R.Y) * HW;
+
+        // Fast Path A: Single-triangle full containment (~75% of all on-track queries).
+        // Zero hash-set dedup, zero polygon clipping, zero upper-envelope rescan, zero kerb classify.
+        int32 TrisTested = 0;
+        for (int32 FaceIdx : CenterCell->FaceIndices)
+        {
+            const TourContactGeometry::FTriangleField::FTriangle& F = Field.Faces[FaceIdx];
+            ++TrisTested;
+            if (F.MaxXY.X < Ccm.X + ExtX || F.MinXY.X > Ccm.X - ExtX ||
+                F.MaxXY.Y < Ccm.Y + ExtY || F.MinXY.Y > Ccm.Y - ExtY)
+            {
+                continue;
+            }
+            const FVector D = Ccm - F.A;
+            const double Uc = (D ^ F.AC).Z * F.Inv;
+            const double Vc = (F.AB ^ D).Z * F.Inv;
+            const double dUL = (L.X * F.AC.Y - L.Y * F.AC.X) * HL * F.Inv;
+            const double dVL = (F.AB.X * L.Y - F.AB.Y * L.X) * HL * F.Inv;
+            const double dUR = (R.X * F.AC.Y - R.Y * F.AC.X) * HW * F.Inv;
+            const double dVR = (F.AB.X * R.Y - F.AB.Y * R.X) * HW * F.Inv;
+            const double MaxDeltaU = FMath::Abs(dUL) + FMath::Abs(dUR);
+            const double MaxDeltaV = FMath::Abs(dVL) + FMath::Abs(dVR);
+            const double MaxDeltaUV = FMath::Abs(dUL + dVL) + FMath::Abs(dUR + dVR);
+            if (Uc - MaxDeltaU >= 1.e-7 && Vc - MaxDeltaV >= 1.e-7 && (Uc + Vc) + MaxDeltaUV <= 1.0 - 1.e-7)
+            {
+                const double CenterHeightM = (F.A.Z + Uc * F.AB.Z + Vc * F.AC.Z) * 0.01;
+                Out.CenterHeightM = CenterHeightM;
+                Out.CenterSurfaceKind = 0;
+                Out.bOverlapHit = true;
+                Out.bFieldCoverage = Survey->GroundFallbackBoundsCm.bIsValid
+                    ? Survey->GroundFallbackBoundsCm.IsInside(FVector2D(Ccm.X, Ccm.Y))
+                    : false;
+                Out.TrianglesTested = TrisTested;
+
+                TourContactGeometry::FFootprintSample& S = Out.Samples[0];
+                S.AlongM = 0.;
+                S.LateralM = 0.;
+                S.HeightM = CenterHeightM;
+                S.Ground = FVector(CenterM.X, CenterM.Y, CenterHeightM);
+                S.Weight = 1.0;
+                S.Normal = F.Normal;
+                S.SurfaceKind = 0;
+                S.Beyond = LocalBeyondCm(CenterM, CenterPatch, EdgeHalfWidthCm);
+                Out.Count = 1;
+                Out.MinHeightM = CenterHeightM;
+                Out.MaxHeightM = CenterHeightM;
+                return true;
+            }
+        }
+
+        // Fast Path B: Footprint straddles a seam between 2-3 smooth asphalt triangles.
+        // Uses only verified single-layer AsphaltCells (no kerb/verge/terrain faces, no SamplePointM rescan).
+        const FIntPoint Lo = TourContactGeometry::FTriangleField::Key(FVector(Ccm.X - ExtX, Ccm.Y - ExtY, 0.));
+        const FIntPoint Hi = TourContactGeometry::FTriangleField::Key(FVector(Ccm.X + ExtX, Ccm.Y + ExtY, 0.));
+
+        const int32* CandPtr = nullptr;
+        int32 NumCands = 0;
+        int32 LocalCands[64];
+
+        if (Lo == Hi)
+        {
+            CandPtr = CenterCell->FaceIndices.GetData();
+            NumCands = CenterCell->FaceIndices.Num();
+        }
+        else
+        {
+            for (int32 CX = Lo.X; CX <= Hi.X; ++CX)
+            {
+                for (int32 CY = Lo.Y; CY <= Hi.Y; ++CY)
+                {
+                    const FAsphaltCell* Cell = (CX == CenterKey.X && CY == CenterKey.Y)
+                        ? CenterCell
+                        : AsphaltCells.Find({CX, CY});
+                    if (!Cell || !Cell->bFastSafe)
+                    {
+                        return false;
+                    }
+                    for (int32 FaceIdx : Cell->FaceIndices)
+                    {
+                        bool bDup = false;
+                        for (int32 J = 0; J < NumCands; ++J)
+                        {
+                            if (LocalCands[J] == FaceIdx) { bDup = true; break; }
+                        }
+                        if (bDup) continue;
+                        if (NumCands >= UE_ARRAY_COUNT(LocalCands))
+                        {
+                            return false;
+                        }
+                        LocalCands[NumCands++] = FaceIdx;
+                    }
+                }
+            }
+            CandPtr = LocalCands;
+        }
+
+        const double RectArea = 4. * HL * HW;
+        double Covered = 0.;
+        double CenterBestCm = -1.e18;
+        bool bCenterHit = false;
+        double MinH = 1.e9, MaxH = -1.e9;
+        int32 SeamTrisTested = 0;
+        Out.Count = 0;
+
+        for (int32 K = 0; K < NumCands; ++K)
+        {
+            const TourContactGeometry::FTriangleField::FTriangle& F = Field.Faces[CandPtr[K]];
+            ++SeamTrisTested;
+            if (F.MaxXY.X < Ccm.X - ExtX || F.MinXY.X > Ccm.X + ExtX ||
+                F.MaxXY.Y < Ccm.Y - ExtY || F.MinXY.Y > Ccm.Y + ExtY)
+            {
+                continue;
+            }
+
+            // Evaluate exact center height on any candidate containing Ccm.
+            if (Ccm.X >= F.MinXY.X - .001 && Ccm.X <= F.MaxXY.X + .001 &&
+                Ccm.Y >= F.MinXY.Y - .001 && Ccm.Y <= F.MaxXY.Y + .001)
+            {
+                const FVector Dc = Ccm - F.A;
+                const double Uc = (Dc ^ F.AC).Z * F.Inv;
+                if (Uc >= -1.e-8 && Uc <= 1.00000001)
+                {
+                    const double Vc = (F.AB ^ Dc).Z * F.Inv;
+                    if (Vc >= -1.e-8 && Uc + Vc <= 1.00000001)
+                    {
+                        CenterBestCm = FMath::Max(CenterBestCm, F.A.Z + Uc * F.AB.Z + Vc * F.AC.Z);
+                        bCenterHit = true;
+                    }
+                }
+            }
+
+            TourContactSimInternal::FAsphaltLocalVertex Poly[12], Temp[12];
+            int32 Count = 3;
+            auto AddVert = [&](const FVector& V, int32 Slot)
+            {
+                const double DX = V.X - Ccm.X, DY = V.Y - Ccm.Y;
+                Poly[Slot] = {DX * L.X + DY * L.Y, DX * R.X + DY * R.Y, V.Z};
+            };
+            AddVert(F.A, 0);
+            AddVert(F.A + F.AB, 1);
+            AddVert(F.A + F.AC, 2);
+            int32 NextCount = 0;
+            TourContactSimInternal::ClipAsphaltPoly(Poly, Count, Temp, NextCount, 0, -HL, true);
+            Count = NextCount;
+            if (Count < 3) continue;
+            TourContactSimInternal::ClipAsphaltPoly(Temp, Count, Poly, NextCount, 0, HL, false);
+            Count = NextCount;
+            if (Count < 3) continue;
+            TourContactSimInternal::ClipAsphaltPoly(Poly, Count, Temp, NextCount, 1, -HW, true);
+            Count = NextCount;
+            if (Count < 3) continue;
+            TourContactSimInternal::ClipAsphaltPoly(Temp, Count, Poly, NextCount, 1, HW, false);
+            Count = NextCount;
+            if (Count < 3) continue;
+
+            double Area2 = 0.;
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const auto& A = Poly[I];
+                const auto& B = Poly[(I + 1) % Count];
+                Area2 += A.U * B.V - B.U * A.V;
+            }
+            const double Area = FMath::Abs(Area2) * .5;
+            if (Area < 1.e-5) continue;
+            const double Frac = FMath::Clamp(Area / RectArea, 0., 1.);
+            if (Frac <= 0.) continue;
+
+            double Cx = 0., Cy = 0.;
+            const double Denom = 3. * Area2;
+            if (FMath::Abs(Denom) > 1.e-12)
+            {
+                for (int32 I = 0; I < Count; ++I)
+                {
+                    const auto& A = Poly[I];
+                    const auto& B = Poly[(I + 1) % Count];
+                    const double Cross = A.U * B.V - B.U * A.V;
+                    Cx += (A.U + B.U) * Cross;
+                    Cy += (A.V + B.V) * Cross;
+                }
+                Cx /= Denom;
+                Cy /= Denom;
+            }
+            else
+            {
+                for (int32 I = 0; I < Count; ++I) { Cx += Poly[I].U; Cy += Poly[I].V; }
+                Cx /= Count;
+                Cy /= Count;
+            }
+
+            const FVector WorldXY(Ccm.X + L.X * Cx + R.X * Cy, Ccm.Y + L.Y * Cx + R.Y * Cy, 0.);
+            const FVector DC = WorldXY - F.A;
+            const double BaryU = (DC ^ F.AC).Z * F.Inv;
+            const double BaryV = (F.AB ^ DC).Z * F.Inv;
+            const double Cz = F.A.Z + BaryU * F.AB.Z + BaryV * F.AC.Z;
+            const double HeightM = Cz * .01;
+            if (HeightM < -1000.) continue;
+
+            TourContactGeometry::FFootprintSample S;
+            S.AlongM = Cx * .01;
+            S.LateralM = Cy * .01;
+            S.HeightM = HeightM;
+            S.Ground = FVector(CenterM.X + L.X * S.AlongM + R.X * S.LateralM,
+                CenterM.Y + L.Y * S.AlongM + R.Y * S.LateralM, HeightM);
+            S.Weight = Frac;
+            S.Normal = F.Normal;
+            S.SurfaceKind = 0;
+            S.Beyond = LocalBeyondCm(S.Ground, CenterPatch, EdgeHalfWidthCm);
+
+            if (Out.Count < TourContactGeometry::MaxFootprintSamples)
+            {
+                Out.Samples[Out.Count++] = S;
+            }
+            else
+            {
+                Out.AddSample(S);
+            }
+            MinH = FMath::Min(MinH, S.HeightM);
+            MaxH = FMath::Max(MaxH, S.HeightM);
+            Covered += Frac;
+        }
+
+        if (!bCenterHit || Out.Count <= 0 || Covered < 1.0 - 1.e-5)
+        {
+            Out.Count = 0;
+            return false;
+        }
+
+        Out.CenterHeightM = CenterBestCm * 0.01;
+        Out.CenterSurfaceKind = 0;
+        Out.bOverlapHit = true;
+        Out.bFieldCoverage = Survey->GroundFallbackBoundsCm.bIsValid
+            ? Survey->GroundFallbackBoundsCm.IsInside(FVector2D(Ccm.X, Ccm.Y))
+            : false;
+        Out.TrianglesTested = SeamTrisTested;
+        Out.MinHeightM = MinH;
+        Out.MaxHeightM = MaxH;
+        return true;
+    }
+
+    void QueryFootprintEx(const FVector& CenterM, const FVector& LongAxis, const FVector& LatAxis,
+        double HalfLengthM, double HalfWidthM, int32 Edge, bool bAllowFastPath,
+        TourContactGeometry::FFootprint& Out, bool* bOutUsedFastPath = nullptr) const
+    {
+        if (bOutUsedFastPath) *bOutUsedFastPath = false;
+        Out = TourContactGeometry::FFootprint();
+        Out.Center = CenterM; Out.LongAxis = LongAxis; Out.LatAxis = LatAxis;
+        Out.HalfLengthM = HalfLengthM; Out.HalfWidthM = HalfWidthM;
+        const FVector Ccm(CenterM.X * 100., CenterM.Y * 100., 0.);
+        const auto CenterPatch = Route.Project(FVector2D(Ccm), Edge);
+        const double EdgeHalfWidthCm = Survey->Width(CenterPatch.Edge);
+        Out.CenterBeyond = CenterPatch.Distance - EdgeHalfWidthCm;
+
+        if (bAllowFastPath && Out.CenterBeyond < TourContactSim::FlatAsphaltFastPathMarginCm)
+        {
+            const double PatchRadiusCm = FMath::Sqrt(HalfLengthM * HalfLengthM + HalfWidthM * HalfWidthM) * 100.0;
+            if (Out.CenterBeyond + PatchRadiusCm < TourContactSim::FlatAsphaltMaxCornerBeyondCm)
+            {
+                if (TryQueryFootprintFastAsphalt(CenterM, Ccm, LongAxis, LatAxis,
+                        HalfLengthM, HalfWidthM, CenterPatch, EdgeHalfWidthCm, Out))
+                {
+                    if (bOutUsedFastPath) *bOutUsedFastPath = true;
+                    return;
+                }
+            }
+        }
+
+        bool bField = false;
+        const double DefaultM = Survey->FallbackHeightM(Ccm.X, Ccm.Y, bField);
+        bool bHit = false;
+        Out.CenterHeightM = Field.SamplePointM(CenterM, DefaultM, bHit, true);
+        double CenterBeyondSample = 0.;
+        Out.CenterSurfaceKind = ClassifyLocal(CenterM, CenterPatch, CenterPatch.Edge, CenterBeyondSample);
+        TourContactGeometry::FTriangleField::FRectResult RR;
+        Field.QueryRectangle(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, DefaultM, bField, RR);
+        Out.bOverlapHit = RR.bSweptHit;
+        Out.bFieldCoverage = bField;
+        Out.TrianglesTested = RR.TrianglesTested;
+        double MinH = 1.e9, MaxH = -1.e9;
+        for (int32 K = 0; K < RR.Count && Out.Count < TourContactGeometry::MaxFootprintSamples; ++K)
+        {
+            TourContactGeometry::FFootprintSample S = RR.Samples[K];
+            double Beyond = 0.;
+            S.SurfaceKind = ClassifyLocal(S.Ground, CenterPatch, CenterPatch.Edge, Beyond);
+            S.Beyond = Beyond;
+            Out.Samples[Out.Count++] = S;
+            MinH = FMath::Min(MinH, S.HeightM);
+            MaxH = FMath::Max(MaxH, S.HeightM);
+        }
+        Out.MinHeightM = Out.Count > 0 ? MinH : RR.MinHeightM;
+        Out.MaxHeightM = Out.Count > 0 ? MaxH : RR.MaxHeightM;
+    }
+
+    void QueryFootprint(const FVector& CenterM, const FVector& LongAxis, const FVector& LatAxis,
+        double HalfLengthM, double HalfWidthM, int32 Edge, TourContactGeometry::FFootprint& Out) const
+    {
+        QueryFootprintEx(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, Edge,
+            TourContactSimInternal::GFlatAsphaltFastPathEnabled.Load(), Out, nullptr);
     }
 };
 
 namespace TourContact
 {
-struct FInput : Chaos::FSimCallbackInput
+struct FCarInput
 {
-    Chaos::FSingleParticlePhysicsProxy* Proxy=nullptr;
+    uint64 CarId = 0;
+    Chaos::FSingleParticlePhysicsProxy* Proxy = nullptr;
     TSharedPtr<const FTourTiles> Tiles;
-    uint64 Serial=0;
-    int32 Edge=0;
+    uint64 Serial = 0;
+    int32 Edge = 0;
     FControls Controls;
     TourUltra::FBattery Battery;
     TourUltra::FVehicleState Vehicle;
     TourPhysics::FStepPolicy Policy;
-    uint64 Epoch=0;
-    double Gravity=0.;
+    uint64 Epoch = 0;
+    double Gravity = 0.;
     TSharedPtr<FTourFfbChannel> FfbChannel;
-    float FfbGain=TourFfbConstants::DefaultFfbGain;
-    float FfbDamping=TourFfbConstants::DefaultFfbDamping;
-    bool bFfbActive=false;
-    bool bFfbInvert=false;
-    void Reset() { Proxy=nullptr; Tiles.Reset(); FfbChannel.Reset(); bFfbActive=false; }
+    float FfbGain = TourFfbConstants::DefaultFfbGain;
+    float FfbDamping = TourFfbConstants::DefaultFfbDamping;
+    bool bFfbActive = false;
+    bool bFfbInvert = false;
+    void Reset() { CarId = 0; Proxy = nullptr; Tiles.Reset(); FfbChannel.Reset(); bFfbActive = false; }
 };
-struct FFeedback : Chaos::FSimCallbackOutput
+
+struct FBatchInput : Chaos::FSimCallbackInput
 {
+    TArray<FCarInput> Cars; // Sorted deterministically by ascending CarId
+    void Reset()
+    {
+        for (FCarInput& C : Cars) C.Reset();
+        Cars.Reset(); // Keeps heap capacity across frames (zero steady-state allocs)
+    }
+};
+
+struct FCarFeedback
+{
+    uint64 CarId = 0;
     FResult Result;
     TourUltra::FBattery Battery;
     TourUltra::FVehicleState Vehicle;
     FPoint Samples[MaxSubsteps][4];
-    double Loads[4]={};
-    double Seconds=0.;
-    double SubstepH=0.;
-    int32 Substeps=0;
-    bool bClamped=false;
-    uint64 Epoch=0;
+    double Loads[4] = {};
+    double Seconds = 0.;
+    double SubstepH = 0.;
+    int32 Substeps = 0;
+    bool bClamped = false;
+    uint64 Epoch = 0;
+    double Us = 0.;
+    double BatchWallUs = 0.;
+    int32 BatchCars = 0;
 #if WITH_DEV_AUTOMATION_TESTS
-    double Us=0.,Normal[MaxSubsteps*4];
-    bool Invalid=false;
+    double Normal[MaxSubsteps * 4] = {};
+    bool Invalid = false;
 #endif
-    void Reset() { Result={}; for (double& Load : Loads) Load=0.; Substeps=0; }
-};
-}
-
-class FTourContactCallback final : public Chaos::TSimCallbackObject<TourContact::FInput,TourContact::FFeedback>
-{
-    uint64 Serial=0;
-    TourUltra::FBattery Battery;
-    TourUltra::FVehicleState Vehicle;
-    virtual FName GetFNameForStatId() const override { return TEXT("TourContact"); }
-    virtual void OnPreSimulate_Internal() override
+    void Reset()
     {
-        using namespace TourContact;
-        const auto* Cmd=GetConsumerInput_Internal();
-        const double Dt=GetDeltaTime_Internal();
-        if (!Cmd || !Cmd->Proxy || Dt<=0.) return;
-        auto* Body=Cmd->Proxy->GetPhysicsThreadAPI();
-        if (!Body) return;
-        if (Serial!=Cmd->Serial) { Serial=Cmd->Serial; Battery=Cmd->Battery; Vehicle=Cmd->Vehicle; }
+        CarId = 0;
+        Result = {};
+        for (double& Load : Loads) Load = 0.;
+        Seconds = 0.;
+        SubstepH = 0.;
+        Substeps = 0;
+        bClamped = false;
+        Epoch = 0;
+        Us = 0.;
+        BatchWallUs = 0.;
+        BatchCars = 0;
 #if WITH_DEV_AUTOMATION_TESTS
-        const double Start=FPlatformTime::Seconds();
-#endif
-        auto& Out=GetProducerOutputData_Internal();
-#if WITH_DEV_AUTOMATION_TESTS
-        Out.Invalid=false;
-#endif
-        Out.Seconds=Dt;
-        // Stage 1 fixed-step policy: keep the inner integration step bounded
-        // at 1/960 s by choosing substeps from the actual callback frame time.
-        const TourPhysics::FSubstepPlan Plan=TourPhysics::PlanSubsteps(Dt,Cmd->Policy);
-        if (Plan.Substeps<=0) return;
-        Out.Substeps=Plan.Substeps;
-        Out.SubstepH=Plan.SubstepDt;
-        Out.bClamped=Plan.bClamped;
-        Out.Epoch=Cmd->Epoch;
-        SolveClassifiedFootprint(Read(*Body,Cmd->Gravity,Cmd->Vehicle.Profile.MassKg),Cmd->Controls,Battery,Dt,Plan.Substeps,
-            [&](FVector Point,double& Beyond){ return Cmd->Tiles->Sample(Point,Cmd->Edge,Beyond); },
-            [&](int32 J,double,const FBody& BodyStep,const FPoint* Points,const FResult& Step)
-            {
-                for (int32 I=0; I<4; ++I)
-                {
-                    Out.Samples[J][I]=Points[I];
-                    Out.Loads[I]+=Step.Tires[I].LoadN/Plan.Substeps;
-#if WITH_DEV_AUTOMATION_TESTS
-                    Out.Normal[J*4+I]=Step.Tires[I].LoadN;
-                    const auto& Tire=Step.Power.Wheel[I];
-                    if (!Points[I].Supported && (Step.Tires[I].LoadN || Tire.LongitudinalN() || Tire.LateralN))
-                        Out.Invalid=true;
-#endif
-                }
-                // Step 11B-2: wait-free 960 Hz lock-free FFB snapshot publish (<15 ns, zero allocs).
-                if (Cmd->FfbChannel)
-                {
-                    FTourFfbSnapshot Snap{};
-                    const double NowS=FPlatformTime::Seconds();
-                    Snap.TimestampS=NowS;
-                    Snap.FfbPeakTorqueNm=TourSteering::DefaultFfbPeakTorqueNm;
-                    Snap.Gain=Cmd->FfbGain;
-                    Snap.Damping=Cmd->FfbDamping;
-                    Snap.bActive=Cmd->bFfbActive ? 1 : 0;
-                    Snap.bInvert=Cmd->bFfbInvert ? 1 : 0;
-                    if (Cmd->bFfbActive)
-                    {
-                        Snap.SteeringWheelTorqueNm=Step.Power.SteeringWheelTorqueNm;
-                        Snap.SpeedMps=BodyStep.V.Size2D();
-                        const double KerbDiffM=Step.Patch[1].HeightRangeM-Step.Patch[0].HeightRangeM;
-                        Snap.KerbImpulseNm=FMath::Clamp(KerbDiffM*TourContactSim::FfbKerbImpulseNmPerM,
-                            -TourContactSim::FfbKerbImpulseMaxNm,TourContactSim::FfbKerbImpulseMaxNm);
-                        if (Step.Power.bBrakeAbsActive || Step.Power.WheelLockedCount>.5)
-                        {
-                            const double Duty=FMath::Clamp(.25*(Step.Power.Wheel[0].BrakeAbsDuty+
-                                Step.Power.Wheel[1].BrakeAbsDuty+Step.Power.Wheel[2].BrakeAbsDuty+
-                                Step.Power.Wheel[3].BrakeAbsDuty),.15,1.);
-                            const double Hz=TourContactSim::FfbAbsBaseHz+TourContactSim::FfbAbsSpanHz*Duty;
-                            Snap.AbsPulseNm=TourContactSim::FfbAbsPulseMaxNm*Duty*FMath::Sin(NowS*2.*UE_DOUBLE_PI*Hz);
-                        }
-                    }
-                    Cmd->FfbChannel->Publish(Snap);
-                }
-            },Out.Result,&Vehicle,
-            [&](const FPoint& P){ return Cmd->Tiles->Classify(P.Ground,Cmd->Edge,P.Beyond); },
-            [&](const FVector& Center,const FVector& LongAxis,const FVector& LatAxis,
-                double HalfLengthM,double HalfWidthM,TourContactGeometry::FFootprint& PatchOut)
-            {
-                Cmd->Tiles->QueryFootprint(Center,LongAxis,LatAxis,HalfLengthM,HalfWidthM,Cmd->Edge,PatchOut);
-            });
-        Out.Battery=Battery;
-        Out.Vehicle=Vehicle;
-        Commit(*Body,Out.Result,Dt);
-#if WITH_DEV_AUTOMATION_TESTS
-        Out.Us=(FPlatformTime::Seconds()-Start)*1.e6;
+        Invalid = false;
 #endif
     }
 };
+
+struct FBatchFeedback : Chaos::FSimCallbackOutput
+{
+    TArray<FCarFeedback> Cars;
+    double BatchWallUs = 0.;
+    int32 NumCars = 0;
+    void Reset()
+    {
+        Cars.Reset(); // Keeps heap capacity across frames (zero steady-state allocs)
+        BatchWallUs = 0.;
+        NumCars = 0;
+    }
+};
+} // namespace TourContact
+
+// Single world/solver-scoped Chaos TSimCallbackObject batching all active cars
+// on the physics thread via ParallelFor (1-car solo fast path skips ParallelFor).
+class FTourContactBatchCallback final
+    : public Chaos::TSimCallbackObject<TourContact::FBatchInput, TourContact::FBatchFeedback>
+{
+    struct FCarSimState
+    {
+        uint64 CarId = 0;
+        uint64 Serial = 0;
+        TourUltra::FBattery Battery;
+        TourUltra::FVehicleState Vehicle;
+        uint64 LastSeenStep = 0;
+    };
+
+    struct FCarJob
+    {
+        const TourContact::FCarInput* Input = nullptr;
+        Chaos::FRigidBodyHandle_Internal* Body = nullptr;
+        TourContact::FBody BodySnap;
+        TourPhysics::FSubstepPlan Plan;
+        int32 StateIdx = INDEX_NONE;
+    };
+
+    TArray<FCarSimState> CarStates; // PT-owned persistent per-car state (keyed by monotonic CarId)
+    TArray<FCarJob> WorkJobs;       // Reused per-step scratch buffer (zero steady-state allocs)
+    uint64 StepCounter = 0;
+
+    virtual FName GetFNameForStatId() const override { return TEXT("TourContact"); }
+
+    virtual void OnPreSimulate_Internal() override
+    {
+        using namespace TourContact;
+        const FBatchInput* Cmd = GetConsumerInput_Internal();
+        const double Dt = GetDeltaTime_Internal();
+        if (!Cmd || Cmd->Cars.IsEmpty() || Dt <= 0.) return;
+
+        const double BatchStart = FPlatformTime::Seconds();
+        ++StepCounter;
+        WorkJobs.Reset();
+
+        // Phase 1 (Sequential PT Snapshot): read Chaos rigid-body handles & immutable FTourTiles
+        // pointers and sync per-car state in deterministic CarId order.
+        for (const FCarInput& In : Cmd->Cars)
+        {
+            if (!In.Proxy || !In.Tiles) continue;
+            Chaos::FRigidBodyHandle_Internal* Body = In.Proxy->GetPhysicsThreadAPI();
+            if (!Body) continue;
+            const TourPhysics::FSubstepPlan Plan = TourPhysics::PlanSubsteps(Dt, In.Policy);
+            if (Plan.Substeps <= 0) continue;
+
+            int32 StateIdx = INDEX_NONE;
+            for (int32 S = 0; S < CarStates.Num(); ++S)
+            {
+                if (CarStates[S].CarId == In.CarId)
+                {
+                    StateIdx = S;
+                    break;
+                }
+            }
+            if (StateIdx == INDEX_NONE)
+            {
+                StateIdx = CarStates.AddDefaulted();
+                CarStates[StateIdx].CarId = In.CarId;
+            }
+            FCarSimState& State = CarStates[StateIdx];
+            if (State.Serial != In.Serial)
+            {
+                State.Serial = In.Serial;
+                State.Battery = In.Battery;
+                State.Vehicle = In.Vehicle;
+            }
+            State.LastSeenStep = StepCounter;
+
+            FCarJob& Job = WorkJobs.AddDefaulted_GetRef();
+            Job.Input = &In;
+            Job.Body = Body;
+            Job.BodySnap = Read(*Body, In.Gravity, In.Vehicle.Profile.MassKg);
+            Job.Plan = Plan;
+            Job.StateIdx = StateIdx;
+        }
+
+        const int32 NumJobs = WorkJobs.Num();
+        if (NumJobs <= 0) return;
+
+        FBatchFeedback& BatchOut = GetProducerOutputData_Internal();
+        BatchOut.Cars.SetNum(NumJobs, EAllowShrinking::No);
+        BatchOut.NumCars = NumJobs;
+
+        // Phase 2 (Disjoint Parallel 960 Hz Solve): each job reads strictly const inputs + immutable
+        // FTourTiles and writes strictly to its own disjoint CarStates[StateIdx] & BatchOut.Cars[JobIdx].
+        auto RunCarJob = [&](int32 JobIdx)
+        {
+            const FCarJob& Job = WorkJobs[JobIdx];
+            const FCarInput& In = *Job.Input;
+            FCarSimState& State = CarStates[Job.StateIdx];
+            FCarFeedback& Out = BatchOut.Cars[JobIdx];
+            Out.Reset();
+            Out.CarId = In.CarId;
+            Out.Seconds = Dt;
+            Out.Substeps = Job.Plan.Substeps;
+            Out.SubstepH = Job.Plan.SubstepDt;
+            Out.bClamped = Job.Plan.bClamped;
+            Out.Epoch = In.Epoch;
+            Out.BatchCars = NumJobs;
+
+            const double CarStart = FPlatformTime::Seconds();
+            const FTourTiles& TilesRef = *In.Tiles;
+            const int32 CarEdge = In.Edge;
+
+            SolveClassifiedFootprint(Job.BodySnap, In.Controls, State.Battery, Dt, Job.Plan.Substeps,
+                [&](FVector Point, double& Beyond) { return TilesRef.Sample(Point, CarEdge, Beyond); },
+                [&](int32 J, double, const FBody& BodyStep, const FPoint* Points, const FResult& Step)
+                {
+                    for (int32 I = 0; I < 4; ++I)
+                    {
+                        Out.Samples[J][I] = Points[I];
+                        Out.Loads[I] += Step.Tires[I].LoadN / Job.Plan.Substeps;
+#if WITH_DEV_AUTOMATION_TESTS
+                        Out.Normal[J * 4 + I] = Step.Tires[I].LoadN;
+                        const auto& Tire = Step.Power.Wheel[I];
+                        if (!Points[I].Supported && (Step.Tires[I].LoadN || Tire.LongitudinalN() || Tire.LateralN))
+                            Out.Invalid = true;
+#endif
+                    }
+                    // Step 11B-2: wait-free 960 Hz lock-free FFB snapshot publish (<15 ns, zero allocs).
+                    if (In.FfbChannel)
+                    {
+                        FTourFfbSnapshot Snap{};
+                        const double NowS = FPlatformTime::Seconds();
+                        Snap.TimestampS = NowS;
+                        Snap.FfbPeakTorqueNm = TourSteering::DefaultFfbPeakTorqueNm;
+                        Snap.Gain = In.FfbGain;
+                        Snap.Damping = In.FfbDamping;
+                        Snap.bActive = In.bFfbActive ? 1 : 0;
+                        Snap.bInvert = In.bFfbInvert ? 1 : 0;
+                        if (In.bFfbActive)
+                        {
+                            Snap.SteeringWheelTorqueNm = Step.Power.SteeringWheelTorqueNm;
+                            Snap.SpeedMps = BodyStep.V.Size2D();
+                            const double KerbDiffM = Step.Patch[1].HeightRangeM - Step.Patch[0].HeightRangeM;
+                            Snap.KerbImpulseNm = FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
+                                -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
+                            if (Step.Power.bBrakeAbsActive || Step.Power.WheelLockedCount > .5)
+                            {
+                                const double Duty = FMath::Clamp(.25 * (Step.Power.Wheel[0].BrakeAbsDuty +
+                                    Step.Power.Wheel[1].BrakeAbsDuty + Step.Power.Wheel[2].BrakeAbsDuty +
+                                    Step.Power.Wheel[3].BrakeAbsDuty), .15, 1.);
+                                const double Hz = TourContactSim::FfbAbsBaseHz + TourContactSim::FfbAbsSpanHz * Duty;
+                                Snap.AbsPulseNm = TourContactSim::FfbAbsPulseMaxNm * Duty * FMath::Sin(NowS * 2. * UE_DOUBLE_PI * Hz);
+                            }
+                        }
+                        In.FfbChannel->Publish(Snap);
+                    }
+                }, Out.Result, &State.Vehicle,
+                [&](const FPoint& P) { return TilesRef.Classify(P.Ground, CarEdge, P.Beyond); },
+                [&](const FVector& Center, const FVector& LongAxis, const FVector& LatAxis,
+                    double HalfLengthM, double HalfWidthM, TourContactGeometry::FFootprint& PatchOut)
+                {
+                    TilesRef.QueryFootprint(Center, LongAxis, LatAxis, HalfLengthM, HalfWidthM, CarEdge, PatchOut);
+                });
+
+            Out.Battery = State.Battery;
+            Out.Vehicle = State.Vehicle;
+            Out.Us = (FPlatformTime::Seconds() - CarStart) * 1.e6;
+        };
+
+        // 1-car solo fast path: zero ParallelFor dispatch overhead when NumJobs == 1.
+        if (NumJobs == 1 || TourContactSimInternal::GForceSequentialForTest.Load())
+        {
+            for (int32 JobIdx = 0; JobIdx < NumJobs; ++JobIdx)
+            {
+                RunCarJob(JobIdx);
+            }
+        }
+        else
+        {
+            ParallelFor(NumJobs, RunCarJob, EParallelForFlags::Unbalanced);
+        }
+
+        // Phase 3 (Deterministic Commit): apply impulses back to Chaos particles in strict slot order 0..NumJobs-1.
+        for (int32 JobIdx = 0; JobIdx < NumJobs; ++JobIdx)
+        {
+            Commit(*WorkJobs[JobIdx].Body, BatchOut.Cars[JobIdx].Result, Dt);
+        }
+
+        const double BatchWallUs = (FPlatformTime::Seconds() - BatchStart) * 1.e6;
+        BatchOut.BatchWallUs = BatchWallUs;
+        for (int32 JobIdx = 0; JobIdx < NumJobs; ++JobIdx)
+        {
+            BatchOut.Cars[JobIdx].BatchWallUs = BatchWallUs;
+        }
+
+        // Prune departed car states safely after ParallelFor completes.
+        if (CarStates.Num() > NumJobs)
+        {
+            for (int32 S = CarStates.Num() - 1; S >= 0; --S)
+            {
+                if (StepCounter - CarStates[S].LastSeenStep > 120)
+                {
+                    CarStates.RemoveAtSwap(S, EAllowShrinking::No);
+                }
+            }
+        }
+    }
+};
+
+// World/Solver-scoped manager owning the single Chaos FTourContactBatchCallback.
+class FTourContactSimManager : public TSharedFromThis<FTourContactSimManager>
+{
+public:
+    struct FCarSlot
+    {
+        uint64 CarId = 0;
+        TArray<TourContact::FCarFeedback> PendingOutputs;
+    };
+
+    static TSharedPtr<FTourContactSimManager> FindOrCreate(UWorld* InWorld, Chaos::FPhysicsSolver* InSolver)
+    {
+        if (!InWorld || !InSolver) return nullptr;
+        FScopeLock Lock(&RegistryMutex);
+        if (const TWeakPtr<FTourContactSimManager>* Existing = ManagersBySolver.Find(InSolver))
+        {
+            if (TSharedPtr<FTourContactSimManager> Pinned = Existing->Pin())
+            {
+                if (Pinned->BatchCallback != nullptr && Pinned->World.Get() == InWorld)
+                {
+                    return Pinned;
+                }
+            }
+        }
+        TSharedRef<FTourContactSimManager> Created = MakeShared<FTourContactSimManager>(InWorld, InSolver);
+        Created->InitializeCallback();
+        ManagersBySolver.Add(InSolver, Created);
+        return Created;
+    }
+
+    static TourContactSim::FBatchStats CollectStats()
+    {
+        TourContactSim::FBatchStats Stats;
+        FScopeLock Lock(&RegistryMutex);
+        for (auto It = ManagersBySolver.CreateIterator(); It; ++It)
+        {
+            if (TSharedPtr<FTourContactSimManager> Pinned = It.Value().Pin())
+            {
+                if (Pinned->BatchCallback != nullptr)
+                {
+                    ++Stats.ActiveManagers;
+                    Stats.RegisteredCars += Pinned->Slots.Num();
+                    Stats.LastBatchWallMs = FMath::Max(Stats.LastBatchWallMs, Pinned->LastBatchWallUs * 0.001);
+                    Stats.LastBatchCars = FMath::Max(Stats.LastBatchCars, Pinned->LastBatchCars);
+                }
+            }
+            else
+            {
+                It.RemoveCurrent();
+            }
+        }
+        return Stats;
+    }
+
+    FTourContactSimManager(UWorld* InWorld, Chaos::FPhysicsSolver* InSolver)
+        : World(InWorld)
+        , Solver(InSolver)
+    {
+        // Pre-warm immutable physics LUTs on GT so ParallelFor workers never race on first init.
+        (void)TourContact::GetSuspensionLut();
+        (void)TourContact::GetSuspensionLutGT3();
+        (void)TourRoadRoughness::EvaluateWorld(0., 0., FVector2D(1., 0.), TourRoadRoughness::ESurfaceClass::ClassA);
+    }
+
+    ~FTourContactSimManager()
+    {
+        ShutdownCallback();
+        if (WorldTearDownHandle.IsValid())
+        {
+            FWorldDelegates::OnWorldBeginTearDown.Remove(WorldTearDownHandle);
+            WorldTearDownHandle.Reset();
+        }
+        RemoveFromRegistry();
+    }
+
+    void InitializeCallback()
+    {
+        if (!Solver || BatchCallback) return;
+        BatchCallback = Solver->CreateAndRegisterSimCallbackObject_External<FTourContactBatchCallback>();
+        TWeakPtr<FTourContactSimManager> WeakSelf = AsWeak();
+        WorldTearDownHandle = FWorldDelegates::OnWorldBeginTearDown.AddLambda([WeakSelf](UWorld* TearDownWorld)
+        {
+            if (TSharedPtr<FTourContactSimManager> Pinned = WeakSelf.Pin())
+            {
+                if (Pinned->World.Get() == TearDownWorld)
+                {
+                    Pinned->ShutdownCallback();
+                }
+            }
+        });
+    }
+
+    uint64 RegisterCar()
+    {
+        const uint64 Id = ++NextCarId;
+        FCarSlot& Slot = Slots.Add(Id);
+        Slot.CarId = Id;
+        return Id;
+    }
+
+    void UnregisterCar(uint64 InCarId)
+    {
+        if (InCarId == 0) return;
+        Slots.Remove(InCarId);
+
+        // If this car already submitted an input in the current GT frame, remove its proxy
+        // before Chaos marshals the batch so PT never dereferences a destroyed rigid body.
+        if (BatchCallback && LastSubmittedInput != nullptr && Slots.Num() > 0)
+        {
+            TourContact::FBatchInput* Current = BatchCallback->GetProducerInputData_External();
+            if (Current == LastSubmittedInput)
+            {
+                for (int32 I = Current->Cars.Num() - 1; I >= 0; --I)
+                {
+                    if (Current->Cars[I].CarId == InCarId)
+                    {
+                        Current->Cars.RemoveAt(I);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (Slots.IsEmpty())
+        {
+            ShutdownCallback();
+            RemoveFromRegistry();
+        }
+    }
+
+    bool SubmitCarInput(const TourContact::FCarInput& InCar)
+    {
+        if (!BatchCallback || !Slots.Contains(InCar.CarId)) return false;
+        TourContact::FBatchInput* Batch = BatchCallback->GetProducerInputData_External();
+        if (!Batch) return false;
+        LastSubmittedInput = Batch;
+
+        for (TourContact::FCarInput& Existing : Batch->Cars)
+        {
+            if (Existing.CarId == InCar.CarId)
+            {
+                Existing = InCar;
+                return true;
+            }
+        }
+
+        // Insert in strict ascending CarId order so PT slot order is always deterministic.
+        int32 InsertIdx = Batch->Cars.Num();
+        while (InsertIdx > 0 && Batch->Cars[InsertIdx - 1].CarId > InCar.CarId)
+        {
+            --InsertIdx;
+        }
+        Batch->Cars.Insert(InCar, InsertIdx);
+        return true;
+    }
+
+    void ClearCarInputForCurrentFrame(uint64 InCarId)
+    {
+        if (!BatchCallback || LastSubmittedInput == nullptr) return;
+        TourContact::FBatchInput* Batch = BatchCallback->GetProducerInputData_External();
+        if (Batch == LastSubmittedInput)
+        {
+            for (int32 I = Batch->Cars.Num() - 1; I >= 0; --I)
+            {
+                if (Batch->Cars[I].CarId == InCarId)
+                {
+                    Batch->Cars.RemoveAt(I);
+                    break;
+                }
+            }
+        }
+    }
+
+    void ClearCarPendingOutputs(uint64 InCarId)
+    {
+        if (FCarSlot* Slot = Slots.Find(InCarId))
+        {
+            Slot->PendingOutputs.Reset();
+        }
+    }
+
+    const TArray<TourContact::FCarFeedback>* DrainAndPeekCarOutputs(uint64 InCarId)
+    {
+        DrainOutputs_External();
+        if (FCarSlot* Slot = Slots.Find(InCarId))
+        {
+            return &Slot->PendingOutputs;
+        }
+        return nullptr;
+    }
+
+private:
+    void DrainOutputs_External()
+    {
+        if (!BatchCallback) return;
+        while (auto BatchFrame = BatchCallback->PopFutureOutputData_External())
+        {
+            LastBatchWallUs = BatchFrame->BatchWallUs;
+            LastBatchCars = BatchFrame->NumCars;
+            for (TourContact::FCarFeedback& CarFrame : BatchFrame->Cars)
+            {
+                if (FCarSlot* Slot = Slots.Find(CarFrame.CarId))
+                {
+                    Slot->PendingOutputs.Add(MoveTemp(CarFrame));
+                }
+            }
+        }
+    }
+
+    void ShutdownCallback()
+    {
+        if (!BatchCallback) return;
+        UWorld* LiveWorld = World.Get();
+        FPhysScene* Scene = LiveWorld ? LiveWorld->GetPhysicsScene() : nullptr;
+        Chaos::FPhysicsSolver* LiveSolver = Scene ? Scene->GetSolver() : nullptr;
+        if (LiveSolver && LiveSolver == Solver)
+        {
+            LiveSolver->UnregisterAndFreeSimCallbackObject_External(BatchCallback);
+        }
+        BatchCallback = nullptr;
+        LastSubmittedInput = nullptr;
+    }
+
+    void RemoveFromRegistry()
+    {
+        if (!Solver) return;
+        FScopeLock Lock(&RegistryMutex);
+        if (const TWeakPtr<FTourContactSimManager>* Existing = ManagersBySolver.Find(Solver))
+        {
+            if (Existing->HasSameObject(this) || !Existing->IsValid())
+            {
+                ManagersBySolver.Remove(Solver);
+            }
+        }
+        Solver = nullptr;
+    }
+
+    TWeakObjectPtr<UWorld> World;
+    Chaos::FPhysicsSolver* Solver = nullptr;
+    FTourContactBatchCallback* BatchCallback = nullptr;
+    TourContact::FBatchInput* LastSubmittedInput = nullptr;
+    FDelegateHandle WorldTearDownHandle;
+    TMap<uint64, FCarSlot> Slots;
+    uint64 NextCarId = 0;
+    double LastBatchWallUs = 0.0;
+    int32 LastBatchCars = 0;
+
+    static FCriticalSection RegistryMutex;
+    static TMap<Chaos::FPhysicsSolver*, TWeakPtr<FTourContactSimManager>> ManagersBySolver;
+};
+
+FCriticalSection FTourContactSimManager::RegistryMutex;
+TMap<Chaos::FPhysicsSolver*, TWeakPtr<FTourContactSimManager>> FTourContactSimManager::ManagersBySolver;
+
+namespace TourContactSim
+{
+FBatchStats GetBatchStats()
+{
+    return FTourContactSimManager::CollectStats();
+}
+
+TSharedPtr<const ::FTourTiles> CreateTilesFromFieldForTest(
+    const TourContactGeometry::FTriangleField& Field,
+    const TourDrive::FRoute& Route,
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey>& Survey)
+{
+    return MakeShared<::FTourTiles>(Field, Route, Survey);
+}
+
+void QueryTilesFootprintForTest(
+    const ::FTourTiles& Tiles,
+    const FVector& CenterM,
+    const FVector& LongAxis,
+    const FVector& LatAxis,
+    double HalfLengthM,
+    double HalfWidthM,
+    int32 Edge,
+    bool bAllowFastPath,
+    TourContactGeometry::FFootprint& Out,
+    bool* bOutUsedFastPath)
+{
+    Tiles.QueryFootprintEx(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, Edge,
+        bAllowFastPath, Out, bOutUsedFastPath);
+}
+
+void GetTilesAsphaltStatsForTest(
+    const ::FTourTiles& Tiles,
+    int32& OutTotalCells,
+    int32& OutFastSafeCells,
+    int32& OutTotalFaces,
+    int32& OutAsphaltCellFaceRefs)
+{
+    OutTotalCells = Tiles.Field.Cells.Num();
+    OutFastSafeCells = Tiles.FastSafeCellCount;
+    OutTotalFaces = Tiles.Field.Faces.Num();
+    OutAsphaltCellFaceRefs = Tiles.AsphaltCellFaceRefs;
+}
+} // namespace TourContactSim
+
+#if WITH_DEV_AUTOMATION_TESTS
+ATourDriver* FTourContactSim::SpawnTestDriverForTest(UWorld* World, ATourTrack* Track,
+    const TourDrive::FRoute& Route, const FTransform& SlotTx, const FVector& InitialVelCm)
+{
+    if (!World) return nullptr;
+    const TourVehicleRegistry::FVehicleEntry& Gt3Entry =
+        TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3);
+    const TourUltra::FVehicleProfile Gt3Prof = TourVehicleRegistry::MakeProfile(Gt3Entry);
+
+    ATourDriver* Driver = World->SpawnActorDeferred<ATourDriver>(ATourDriver::StaticClass(), SlotTx, nullptr, nullptr,
+        ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+    if (!Driver) return nullptr;
+    Driver->bParticipantCar = true;
+    Driver->FinishSpawning(SlotTx);
+    Driver->SetActorTickEnabled(false);
+
+    Driver->Circuit = Track;
+    Driver->Route = Route;
+    Driver->bUltra = true;
+    Driver->bGT3 = true;
+    Driver->TireState = TourUltra::FVehicleState();
+    Driver->TireState.ApplyProfile(Gt3Prof);
+    Driver->TireState.bContactFootprint = true;
+    Driver->TireState.bRoadRoughnessActive = true;
+    Driver->TireState.bUnsprungDynamics = true;
+    Driver->TireState.bUseTireMF62 = true;
+    Driver->TireState.bSteeringActive = true;
+    Driver->TireState.bSurfaceActive = true;
+    Driver->TireState.bAeroGT = true;
+    Driver->Battery = TourUltra::FBattery();
+    Driver->Powertrain = TourUltra::FOutput();
+
+    ATourCarBody* Body = World->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), SlotTx, Driver);
+    if (Body)
+    {
+        Body->SetRequestedVehicle(&Gt3Entry);
+        Body->FinishSpawning(SlotTx);
+        Body->AttachToActor(Driver, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+        Driver->Body = Body;
+    }
+
+    Driver->Chassis->SetBoxExtent(Gt3Entry.CollisionExtentCm, false);
+    Driver->Chassis->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+    Driver->Chassis->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Driver->Chassis->SetMassOverrideInKg(NAME_None, Gt3Prof.MassKg);
+    Driver->Chassis->SetLinearDamping(0.f);
+    Driver->Chassis->SetAngularDamping(0.f);
+    Driver->Chassis->BodyInstance.UpdateMassProperties();
+
+    Driver->SetActorLocationAndRotation(SlotTx.GetLocation(), SlotTx.GetRotation().Rotator(),
+        false, nullptr, ETeleportType::TeleportPhysics);
+    Driver->Chassis->SetPhysicsLinearVelocity(InitialVelCm);
+    Driver->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+    return Driver;
+}
+
+void FTourContactSim::TeleportTestDriverForTest(ATourDriver* Driver, const FTransform& SlotTx, const FVector& VelCm)
+{
+    if (!Driver || !Driver->Chassis) return;
+    Driver->SetActorLocationAndRotation(SlotTx.GetLocation(), SlotTx.GetRotation().Rotator(),
+        false, nullptr, ETeleportType::TeleportPhysics);
+    Driver->Chassis->SetPhysicsLinearVelocity(VelCm);
+    Driver->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+}
+
+void FTourContactSim::GetTestDriverMotionForTest(const ATourDriver* Driver, FVector& OutPosCm, FVector& OutVelCm,
+    FVector& OutAngVelRad, FQuat& OutRot)
+{
+    if (!Driver || !Driver->Chassis)
+    {
+        OutPosCm = OutVelCm = OutAngVelRad = FVector::ZeroVector;
+        OutRot = FQuat::Identity;
+        return;
+    }
+    OutPosCm = Driver->GetActorLocation();
+    OutVelCm = Driver->Chassis->GetPhysicsLinearVelocity();
+    OutAngVelRad = Driver->Chassis->GetPhysicsAngularVelocityInRadians();
+    OutRot = Driver->GetActorQuat();
+}
+
+void FTourContactSim::DestroyTestDriverForTest(ATourDriver* Driver)
+{
+    if (!Driver || Driver->IsActorBeingDestroyed()) return;
+    if (Driver->Body && !Driver->Body->IsActorBeingDestroyed())
+    {
+        Driver->Body->Destroy();
+        Driver->Body = nullptr;
+    }
+    Driver->Destroy();
+}
+#endif
 
 FTourContactSim::FTourContactSim(ATourDriver& Driver, TSharedPtr<const FTourTiles> SharedTiles)
     : Car(Driver), FfbChannel(MakeShared<FTourFfbChannel>())
 {
     // Optional inner-rate override for loop benchmarks (default 1/960 s).
-    int32 InnerHz=960;
-    if (FParse::Value(FCommandLine::Get(),TEXT("TourPhysicsInnerHz="),InnerHz))
-        SolverInnerHz=FMath::Clamp(InnerHz,120,1920);
-    Policy.MaxSubstep=1./double(SolverInnerHz);
-    Policy.MaxSubsteps=TourContact::MaxSubsteps;
-    Tiles=SharedTiles ? MoveTemp(SharedTiles) : MakeShared<FTourTiles>(Car.Circuit,Car.Route);
-    Callback=Car.GetWorld()->GetPhysicsScene()->GetSolver()->CreateAndRegisterSimCallbackObject_External<FTourContactCallback>();
+    int32 InnerHz = 960;
+    if (FParse::Value(FCommandLine::Get(), TEXT("TourPhysicsInnerHz="), InnerHz))
+        SolverInnerHz = FMath::Clamp(InnerHz, 120, 1920);
+    Policy.MaxSubstep = 1. / double(SolverInnerHz);
+    Policy.MaxSubsteps = TourContact::MaxSubsteps;
+    Tiles = SharedTiles ? MoveTemp(SharedTiles) : MakeShared<FTourTiles>(Car.Circuit, Car.Route);
+
+    UWorld* World = Car.GetWorld();
+    FPhysScene* PhysScene = World ? World->GetPhysicsScene() : nullptr;
+    Chaos::FPhysicsSolver* Solver = PhysScene ? PhysScene->GetSolver() : nullptr;
+    Manager = FTourContactSimManager::FindOrCreate(World, Solver);
+    if (Manager)
+    {
+        CarId = Manager->RegisterCar();
+    }
 }
+
+FTourContactSim::~FTourContactSim()
+{
+    Stop();
+}
+
 void FTourContactSim::Stop()
 {
     FfbChannel->Reset();
-    if (Callback && Car.GetWorld()->GetPhysicsScene())
-        Car.GetWorld()->GetPhysicsScene()->GetSolver()->UnregisterAndFreeSimCallbackObject_External(Callback);
-    Callback=nullptr;
+    bActive = false;
+    if (Manager && CarId != 0)
+    {
+        Manager->UnregisterCar(CarId);
+    }
+    CarId = 0;
+    Manager.Reset();
 }
 
-bool FTourContactSim::Begin(bool Active,int32 Edge,const TourContact::FControls& Controls)
+bool FTourContactSim::Begin(bool Active, int32 Edge, const TourContact::FControls& Controls)
 {
-    if (!Callback) return false;
-    auto* Input=Callback->GetProducerInputData_External();
-    Input->Proxy=nullptr;
-    bActive=Active;
-    if (!Active) return false;
+    if (!Manager || CarId == 0) return false;
+    bActive = Active;
+    if (!Active)
+    {
+        Manager->ClearCarInputForCurrentFrame(CarId);
+        return false;
+    }
     Car.Chassis->WakeRigidBody();
-    Input->Proxy=Car.Chassis->GetBodyInstance()->GetPhysicsActor();
-    Input->Tiles=Tiles;
-    Input->Edge=Edge;
-    Input->Controls=Controls;
-    Input->Battery=Car.Battery;
-    Input->Vehicle=Car.TireState;
-    Input->Policy=Policy;
-    Input->Epoch=Epoch;
-    Input->Gravity=Car.GetWorld()->GetGravityZ()*.01;
-    Input->FfbChannel=FfbChannel;
-    Input->FfbGain=FfbGain;
-    Input->FfbDamping=FfbDamping;
-    Input->bFfbActive=bFfbActive;
-    Input->bFfbInvert=bFfbInvert;
-    Input->Serial=++Serial;
-    return true;
+    TourContact::FCarInput Input;
+    Input.CarId = CarId;
+    Input.Proxy = Car.Chassis->GetBodyInstance()->GetPhysicsActor();
+    Input.Tiles = Tiles;
+    Input.Edge = Edge;
+    Input.Controls = Controls;
+    Input.Battery = Car.Battery;
+    Input.Vehicle = Car.TireState;
+    Input.Policy = Policy;
+    Input.Epoch = Epoch;
+    Input.Gravity = Car.GetWorld()->GetGravityZ() * .01;
+    Input.FfbChannel = FfbChannel;
+    Input.FfbGain = FfbGain;
+    Input.FfbDamping = FfbDamping;
+    Input.bFfbActive = bFfbActive;
+    Input.bFfbInvert = bFfbInvert;
+    Input.Serial = ++Serial;
+    return Manager->SubmitCarInput(Input);
 }
 
 void FTourContactSim::Finish(double Dt)
 {
-    if (!bActive) return;
-    bActive=false;
+    if (!bActive || !Manager || CarId == 0) return;
+    bActive = false;
     using namespace TourContact;
-    int32 Count=0, Hits[4]={};
-    double Loads[4]={},Radians[4]={},Time=0.;
-    double LedgerWeight=0.;
-    Kerb=Slip=0.;
-    bool Lost[4]={};
+    const TArray<FCarFeedback>* FramesPtr = Manager->DrainAndPeekCarOutputs(CarId);
+    if (!FramesPtr) return;
+    const TArray<FCarFeedback>& Frames = *FramesPtr;
+
+    int32 Count = 0, Hits[4] = {};
+    double Loads[4] = {}, Radians[4] = {}, Time = 0.;
+    double LedgerWeight = 0.;
+    Kerb = Slip = 0.;
+    bool Lost[4] = {};
     Ledger.Reset();
-    for (int32 I=0; I<4; ++I) PatchInfo[I].Reset();
-    SubstepsFrame=0;
-    CallbacksLast=0;
-    CallbackDtMs=0.;
-    int32 SkippedStale=0;
-    while (auto Frame=Callback->PopFutureOutputData_External())
+    for (int32 I = 0; I < 4; ++I) PatchInfo[I].Reset();
+    SubstepsFrame = 0;
+    CallbacksLast = 0;
+    CallbackDtMs = 0.;
+    BatchWallMsLast = 0.;
+    BatchCarsLast = 0;
+    int32 SkippedStale = 0;
+    for (const FCarFeedback& Frame : Frames)
     {
-        if (Frame->Epoch!=Epoch)
+        if (Frame.Epoch != Epoch)
         {
             ++SkippedStale;
             continue;
         }
-        const int32 Steps=FMath::Clamp(Frame->Substeps,0,MaxSubsteps);
-        if (Steps<=0) continue;
-        SubstepsLast=Steps;
-        SubstepsFrame+=Steps;
+        const int32 Steps = FMath::Clamp(Frame.Substeps, 0, MaxSubsteps);
+        if (Steps <= 0) continue;
+        SubstepsLast = Steps;
+        SubstepsFrame += Steps;
         ++CallbacksLast;
-        CallbackDtMs=Frame->Seconds*1000.;
-        Count+=Steps;
-        Time+=Frame->Seconds;
-        Car.Powertrain=Frame->Result.Power;
-        Car.Battery=Frame->Battery;
-        Car.TireState=Frame->Vehicle;
-        Car.SolverSubsteps=Steps;
-        InnerStepMs=Frame->SubstepH*1000.;
-        bSolverClamped=Frame->bClamped;
-        if (Frame->bClamped)
+        CallbackDtMs = Frame.Seconds * 1000.;
+        BatchWallMsLast += Frame.BatchWallUs * 0.001;
+        BatchCarsLast = Frame.BatchCars;
+        Count += Steps;
+        Time += Frame.Seconds;
+        Car.Powertrain = Frame.Result.Power;
+        Car.Battery = Frame.Battery;
+        Car.TireState = Frame.Vehicle;
+        Car.SolverSubsteps = Steps;
+        InnerStepMs = Frame.SubstepH * 1000.;
+        bSolverClamped = Frame.bClamped;
+        if (Frame.bClamped)
         {
             ++ClampedFrames;
-            if (ClampedFrames<=5 || ClampedFrames%600==0)
-                UE_LOG(LogTemp,Warning,TEXT("TOUR contact substep clamp frame=%.5f substeps=%d h_ms=%.4f inner_hz=%d clamped=%d"),
-                    Frame->Seconds,Steps,InnerStepMs,SolverInnerHz,ClampedFrames);
+            if (ClampedFrames <= 5 || ClampedFrames % 600 == 0)
+                UE_LOG(LogTemp, Warning, TEXT("TOUR contact substep clamp frame=%.5f substeps=%d h_ms=%.4f inner_hz=%d clamped=%d"),
+                    Frame.Seconds, Steps, InnerStepMs, SolverInnerHz, ClampedFrames);
         }
-        if (Frame->Seconds>0.)
+        if (Frame.Seconds > 0.)
         {
-            Ledger.Add(Frame->Result.Ledger,Frame->Seconds);
-            for (int32 I=0; I<4; ++I) PatchInfo[I].Add(Frame->Result.Patch[I],Frame->Seconds);
-            LedgerWeight+=Frame->Seconds;
+            Ledger.Add(Frame.Result.Ledger, Frame.Seconds);
+            for (int32 I = 0; I < 4; ++I) PatchInfo[I].Add(Frame.Result.Patch[I], Frame.Seconds);
+            LedgerWeight += Frame.Seconds;
         }
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck)
-            Car.GroundCheck->Outer(Frame->Seconds,Frame->Us,Frame->Invalid,Steps,Frame->Normal);
+            Car.GroundCheck->Outer(Frame.Seconds, Frame.Us, Frame.Invalid, Steps, Frame.Normal);
 #endif
-        for (int32 I=0; I<4; ++I)
+        for (int32 I = 0; I < 4; ++I)
         {
-            Patches[I]=Frame->Result.Tires[I];
-            Loads[I]+=Frame->Loads[I]*Frame->Seconds;
-            Radians[I]+=Frame->Result.Rotation[I];
-            for (int32 J=0; J<Steps; ++J)
+            Patches[I] = Frame.Result.Tires[I];
+            Loads[I] += Frame.Loads[I] * Frame.Seconds;
+            Radians[I] += Frame.Result.Rotation[I];
+            for (int32 J = 0; J < Steps; ++J)
             {
-                const auto& P=Frame->Samples[J][I];
-                if (!P.Supported) { Lost[I]=true; continue; }
+                const auto& P = Frame.Samples[J][I];
+                if (!P.Supported) { Lost[I] = true; continue; }
                 ++Hits[I];
 #if WITH_DEV_AUTOMATION_TESTS
-                if (Car.GroundCheck) Car.GroundCheck->Support(I,100.*P.Ground,100.*P.Travel);
+                if (Car.GroundCheck) Car.GroundCheck->Support(I, 100. * P.Ground, 100. * P.Travel);
 #endif
             }
-            const auto& P=Frame->Samples[Steps-1][I];
-            Beyond[I]=P.Beyond;
-            Amount[I]=0.;
-            if (P.Supported && P.Beyond>0. && Patches[I].LoadN>0.)
+            const auto& P = Frame.Samples[Steps - 1][I];
+            Beyond[I] = P.Beyond;
+            Amount[I] = 0.;
+            if (P.Supported && P.Beyond > 0. && Patches[I].LoadN > 0.)
             {
-                const FVector2D Point(P.Ground*100.);
-                const auto Patch=Car.Route.Project(Point);
-                const double Across=FVector2D::CrossProduct(Patch.Tangent,Point-Patch.Point);
-                const double HalfW=Tiles->Survey->Width(Patch.Edge);
-                Amount[I]=Tiles->Survey->KerbRumbleAt(Patch.Along,Across,HalfW);
-                Kerb=FMath::Max(Kerb,Amount[I]);
+                const FVector2D Point(P.Ground * 100.);
+                const auto Patch = Car.Route.Project(Point);
+                const double Across = FVector2D::CrossProduct(Patch.Tangent, Point - Patch.Point);
+                const double HalfW = Tiles->Survey->Width(Patch.Edge);
+                Amount[I] = Tiles->Survey->KerbRumbleAt(Patch.Along, Across, HalfW);
+                Kerb = FMath::Max(Kerb, Amount[I]);
             }
         }
     }
-    if (LedgerWeight>0.)
+    Manager->ClearCarPendingOutputs(CarId);
+    if (LedgerWeight > 0.)
     {
-        Ledger.Scale(1./LedgerWeight);
-        for (int32 I=0; I<4; ++I) PatchInfo[I].Scale(1./LedgerWeight);
+        Ledger.Scale(1. / LedgerWeight);
+        for (int32 I = 0; I < 4; ++I) PatchInfo[I].Scale(1. / LedgerWeight);
     }
-    if (!Count || FMath::Abs(Time-Dt)>1.e-5)
+    if (!Count || FMath::Abs(Time - Dt) > 1.e-5)
     {
-        if (!Count && SkippedStale>0) return;
-        UE_LOG(LogTemp,Warning,TEXT("TOUR contact time mismatch step=%.6f frame=%.6f samples=%d"),Time,Dt,Count);
+        if (!Count && SkippedStale > 0) return;
+        UE_LOG(LogTemp, Warning, TEXT("TOUR contact time mismatch step=%.6f frame=%.6f samples=%d"), Time, Dt, Count);
         // Only invalidate in deterministic fixed-step benchmarks; real-time GPU/UI
         // frame hitches cap Chaos substep time < Dt and must never falsely flag LAP INVALID.
-        if (Car.bRunning && (Car.bLapTest || Car.AutoLapGoal>0))
-            Car.Lap.bValid=false;
+        if (Car.bRunning && (Car.bLapTest || Car.AutoLapGoal > 0))
+            Car.Lap.bValid = false;
         if (!Count) return;
     }
-    Contacts=0;
-    double Rate=0.;
-    for (int32 I=0; I<4; ++I)
+    Contacts = 0;
+    double Rate = 0.;
+    for (int32 I = 0; I < 4; ++I)
     {
         if (!Lost[I]) ++Contacts;
-        Slip=FMath::Max(Slip,FMath::Abs(Patches[I].SlipAngleRad));
-        Car.Spin[I]=FMath::Fmod(Car.Spin[I]+FMath::RadiansToDegrees(Radians[I]),360.);
-        if (Car.Spin[I]<0.f) Car.Spin[I]+=360.f;
-        Rate+=FMath::Abs(Radians[I])/Time;
+        Slip = FMath::Max(Slip, FMath::Abs(Patches[I].SlipAngleRad));
+        Car.Spin[I] = FMath::Fmod(Car.Spin[I] + FMath::RadiansToDegrees(Radians[I]), 360.);
+        if (Car.Spin[I] < 0.f) Car.Spin[I] += 360.f;
+        Rate += FMath::Abs(Radians[I]) / Time;
 #if WITH_DEV_AUTOMATION_TESTS
-        if (Car.GroundCheck) Car.GroundCheck->StepResult(I,Count,double(Hits[I])/Count,Loads[I]/Time);
+        if (Car.GroundCheck) Car.GroundCheck->StepResult(I, Count, double(Hits[I]) / Count, Loads[I] / Time);
 #endif
     }
-    Car.Body->SetWheelSpinSpeed(Rate*.25);
+    Car.Body->SetWheelSpinSpeed(Rate * .25);
 }
 
 void FTourContactSim::Invalidate()
 {
     ++Epoch;
     FfbChannel->Reset();
-    Car.TireState.bStartHoldAnchorValid=false;
-    Contacts=4;
-    Slip=Kerb=0.;
-    for (int32 I=0; I<4; ++I) { Beyond[I]=0.; Amount[I]=0.; Patches[I]=TourUltra::FContact{}; }
-    SubstepsLast=0;
-    SubstepsFrame=0;
-    CallbacksLast=0;
-    CallbackDtMs=0.;
-    InnerStepMs=0.;
-    bSolverClamped=false;
+    if (Manager && CarId != 0)
+    {
+        Manager->ClearCarPendingOutputs(CarId);
+    }
+    Car.TireState.bStartHoldAnchorValid = false;
+    Contacts = 4;
+    Slip = Kerb = 0.;
+    for (int32 I = 0; I < 4; ++I) { Beyond[I] = 0.; Amount[I] = 0.; Patches[I] = TourUltra::FContact{}; }
+    SubstepsLast = 0;
+    SubstepsFrame = 0;
+    CallbacksLast = 0;
+    CallbackDtMs = 0.;
+    InnerStepMs = 0.;
+    BatchWallMsLast = 0.;
+    BatchCarsLast = 0;
+    bSolverClamped = false;
     Ledger.Reset();
-    for (int32 I=0; I<4; ++I) PatchInfo[I].Reset();
+    for (int32 I = 0; I < 4; ++I) PatchInfo[I].Reset();
 }

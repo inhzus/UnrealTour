@@ -225,6 +225,60 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         static bool bHudShotRequested = false;
         static double BrakeCueActiveSince = -1.;
         static double ShotRequestedAt = -1.;
+        static bool bHudOverlayConfigured = false;
+        static bool bLapInvalidTriggered = false;
+        static double MinFlashC = 999., MaxFlashC = -999.;
+        static double MinTreadC = 999., MaxTreadC = -999.;
+        static double MinLoad = 999., MaxLoad = -999.;
+
+        if (!bHudOverlayConfigured)
+        {
+            bHudOverlayConfigured = true;
+            if (FParse::Param(FCommandLine::Get(), TEXT("TourHudPerfDetailed")))
+            {
+                Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Detailed;
+                if (PerfOverlay) PerfOverlay->SetEnabled(true);
+            }
+            else if (FParse::Param(FCommandLine::Get(), TEXT("TourHudPerfCompact")))
+            {
+                Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Compact;
+                if (PerfOverlay) PerfOverlay->SetEnabled(true);
+            }
+        }
+
+        double InvalidateAt = -1.;
+        if (!bLapInvalidTriggered && FParse::Value(FCommandLine::Get(), TEXT("TourHudInvalidateLapAt="), InvalidateAt) && InvalidateAt >= 0. && Time >= InvalidateAt)
+        {
+            bLapInvalidTriggered = true;
+            if (ATourDriver* FocusMut = GetFocusedCarMutable())
+            {
+                if (FocusMut->Lap.Elapsed <= 0.) FocusMut->Lap.Elapsed = FMath::Max(1.0, Time);
+                FocusMut->Lap.bValid = false;
+            }
+        }
+
+        if (const ATourDriver* FocusView = GetFocusedCar())
+        {
+            for (int32 WIdx = 0; WIdx < 4; ++WIdx)
+            {
+                const auto& Snap = FocusView->Instruments.TireDisplay[WIdx];
+                if (Snap.bThermalValid)
+                {
+                    const double ValC = Snap.bFlashValid ? Snap.FlashTempC : Snap.TempMidC;
+                    MinFlashC = FMath::Min(MinFlashC, ValC);
+                    MaxFlashC = FMath::Max(MaxFlashC, ValC);
+                    MinTreadC = FMath::Min(MinTreadC, Snap.TempMidC);
+                    MaxTreadC = FMath::Max(MaxTreadC, Snap.TempMidC);
+                }
+                const double L = FocusView->Instruments.Tires[WIdx].Load;
+                if (FMath::IsFinite(L) && FocusView->Instruments.bHasValidSample)
+                {
+                    MinLoad = FMath::Min(MinLoad, L);
+                    MaxLoad = FMath::Max(MaxLoad, L);
+                }
+            }
+        }
+
         const bool bShotOnBrake = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnBrake"));
         double ShotAt = 3.2;
         FParse::Value(FCommandLine::Get(), TEXT("TourHudShotAt="), ShotAt);
@@ -248,9 +302,21 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             const FString Dir = FPaths::GetPath(FullPath);
             if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
             FScreenshotRequest::RequestScreenshot(FullPath, true, false);
-            UE_LOG(LogTemp, Display, TEXT("TOUR HUD SHOT %s track=%s time=%.2f kph=%.1f cueTurn=%d cueBrake=%d abs=%d"),
-                *FullPath, *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(), Time, Speed,
-                Cue.Turn, int32(Cue.bBrake), int32(Instruments.AbsState == ETourAidState::Active));
+            const ATourDriver* FocusView = GetFocusedCar();
+            const auto& FInst = FocusView ? FocusView->Instruments : Instruments;
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR HUD SHOT %s track=%s time=%.2f kph=%.1f cueTurn=%d cueBrake=%d abs=%d dispC=[%d,%d,%d,%d] flashC=[%.1f,%.1f,%.1f,%.1f] treadMidC=[%.1f,%.1f,%.1f,%.1f] load=[%.2f,%.2f,%.2f,%.2f] rangeFlash=[%.1f,%.1f] rangeTread=[%.1f,%.1f] rangeLoad=[%.2f,%.2f]"),
+                *FullPath, *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(), Time,
+                FocusView ? FocusView->Speed : Speed,
+                Cue.Turn, int32(Cue.bBrake), int32(FInst.AbsState == ETourAidState::Active),
+                FInst.TireDisplay[0].DisplayTempIntC, FInst.TireDisplay[1].DisplayTempIntC,
+                FInst.TireDisplay[2].DisplayTempIntC, FInst.TireDisplay[3].DisplayTempIntC,
+                FInst.TireDisplay[0].FlashTempC, FInst.TireDisplay[1].FlashTempC,
+                FInst.TireDisplay[2].FlashTempC, FInst.TireDisplay[3].FlashTempC,
+                FInst.TireDisplay[0].TempMidC, FInst.TireDisplay[1].TempMidC,
+                FInst.TireDisplay[2].TempMidC, FInst.TireDisplay[3].TempMidC,
+                FInst.Tires[0].Load, FInst.Tires[1].Load, FInst.Tires[2].Load, FInst.Tires[3].Load,
+                MinFlashC, MaxFlashC, MinTreadC, MaxTreadC, MinLoad, MaxLoad);
         }
         if (bHudShotRequested && Time >= ShotRequestedAt + 0.6)
         {

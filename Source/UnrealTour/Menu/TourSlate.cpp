@@ -29,14 +29,11 @@ public:
         Owner=&Driver;
         Hovered={};
         const int Next=Driver.IsSettingsOpen()?3:Driver.IsInMenu()?int(Driver.MenuPage):4;
-        const bool bNextInRaceStrip=(Next==4 && Driver.Settings.bHud && !Driver.bInspect && Driver.Route.Length>0.);
-        if (Page!=Next || bInRaceStripBlur!=bNextInRaceStrip)
+        if (Page!=Next)
         {
             Page=Next;
-            bInRaceStripBlur=bNextInRaceStrip;
             auto Panels=SNew(SOverlay);
             static FSlateRoundedBoxBrush Fallback(TourUI::RGB(0x09111c,.92f),16.f);
-            static FSlateRoundedBoxBrush StripFallback(TourUI::RGB(0x070d16,.88f),16.f*TourHudLayout::DesignToSlate);
             auto Blur=[&](TourUI::FArea R,float Radius,float Strength,int32 Kernel,FSlateBrush* FallbackBrush=&Fallback)
             {
                 Panels->AddSlot().Padding(FMargin(R.X,R.Y,1600.f-R.X-R.W,900.f-R.Y-R.H))
@@ -44,13 +41,8 @@ public:
                     .CornerRadius(FVector4(Radius,Radius,Radius,Radius))
                     .LowQualityFallbackBrush(FallbackBrush)];
             };
-            if (Page==4 && bInRaceStripBlur)
-            {
-                // Single unified backdrop blur behind the 768x124 V3 motorsport tri-panel strip.
-                Blur(TourUI::FArea{TourHudLayout::StripX,TourHudLayout::StripY,TourHudLayout::StripW,TourHudLayout::StripH},
-                    16.f*TourHudLayout::DesignToSlate,8.f,24,&StripFallback);
-            }
-            else if (Page==3)
+            // In-race HUD (Page == 4) uses flat square smoked dark glass with zero blur per HUD-FullOverhaul-Spec.
+            if (Page==3)
             {
                 Blur(TourUI::Header,15,10.f,33);
                 Blur(TourUI::Drawer,22,28.f,96);
@@ -87,17 +79,21 @@ public:
         else if (Page==3) P.Settings(*Car);
         else P.Menu(*Car);
         if (Hovered.W>0)
-            P.Box(Hovered.X,Hovered.Y+Hovered.H-3,Hovered.W,3,TourUI::Lime,1,3);
+        {
+            if (Page==4)
+                P.BoxF(Hovered.X,Hovered.Y,Hovered.W,Hovered.H,TourUI::RGB(0xffffff,0.133f),0.f,4);
+            else
+                P.Box(Hovered.X,Hovered.Y+Hovered.H-3,Hovered.W,3,TourUI::Lime,1,3);
+        }
         if (Page<4 && Sequence.IsPlaying())
             FSlateDrawElement::MakeBox(List,Z+4,Geo.ToPaintGeometry(),FCoreStyle::Get().GetBrush("WhiteBrush"),
                 ESlateDrawEffect::None,TourUI::RGB(0x050c16,.35f*(1.f-Reveal.GetLerp())));
-        return Z+4;
+        return Z+6;
     }
 private:
     TourUI::FArea Hovered{};
     TWeakObjectPtr<ATourDriver> Owner;
     int Page=-1;
-    bool bInRaceStripBlur=false;
     FCurveSequence Sequence;
     FCurveHandle Reveal;
 };
@@ -183,17 +179,50 @@ void ATourDisplay::DrawHUD()
     if (!Car->IsInMenu())
     {
         if (!Car->Settings.bHud) return;
-        if (Car->IsSpectatorSession())
+        const auto& Rows = Car->GetStandings();
+        const bool bMulti = Car->IsMultiCarSession();
+        const bool bSpectate = Car->IsSpectatorSession();
+        const bool bFooter = bSpectate || Car->bAutoDrive;
+
+        if (bSpectate && bMulti && Rows.Num() > 0)
         {
-            int I=0;
-            for (const auto& Row:Car->GetStandings())
-                Hit(FName(*FString::Printf(TEXT("SpectateCar%d"),Row.CarIndex)),48,108+43*I++,348,40);
-            Hit("PrevCar",TourHudLayout::SpectatePrevHitX,TourHudLayout::SpectatePrevHitY,
-                TourHudLayout::SpectatePrevHitW,TourHudLayout::SpectatePrevHitH);
-            Hit("NextCar",TourHudLayout::SpectateNextHitX,TourHudLayout::SpectateNextHitY,
-                TourHudLayout::SpectateNextHitW,TourHudLayout::SpectateNextHitH);
+            int32 FocusRowIdx = 0;
+            for (int32 I = 0; I < Rows.Num(); ++I)
+            {
+                if (Rows[I].CarIndex == Car->GetFocusCarIndex()) { FocusRowIdx = I; break; }
+            }
+            int32 StartIdx = 0, DisplayCount = 0;
+            TourHudLayout::ComputeOrderWindow(Rows.Num(), FocusRowIdx, StartIdx, DisplayCount);
+            for (int32 I = 0; I < DisplayCount; ++I)
+            {
+                const auto& Row = Rows[StartIdx + I];
+                const float RowY = TourHudLayout::LeftRailTopY + TourHudLayout::OrderHeaderH + float(I) * TourHudLayout::OrderRowH;
+                Hit(FName(*FString::Printf(TEXT("SpectateCar%d"), Row.CarIndex)),
+                    TourHudLayout::LeftRailX, RowY, TourHudLayout::LeftRailW, TourHudLayout::OrderRowH);
+            }
         }
-        if (Car->bAutoDrive) Hit("ExitAutoDrive",48,Car->IsMultiCarSession()?121+43*Car->GetStandings().Num():111,190,40);
+
+        const FTourHudRect Footer = TourHudLayout::ComputeLeftFooterRect(
+            Car->Settings.bHud, bMulti, Rows.Num(), bFooter,
+            Car->IsInMenu(), Car->IsSettingsOpen(), Car->bInspect);
+        if (Footer.bVisible)
+        {
+            if (bSpectate)
+            {
+                Hit("PrevCar", Footer.X, Footer.Y, TourHudLayout::SpectatePrevW, Footer.H);
+                if (Car->bAutoDrive)
+                {
+                    Hit("ExitAutoDrive", Footer.X + TourHudLayout::SpectatePrevW, Footer.Y,
+                        TourHudLayout::SpectateExitW, Footer.H);
+                }
+                Hit("NextCar", Footer.X + TourHudLayout::SpectatePrevW + TourHudLayout::SpectateExitW, Footer.Y,
+                    TourHudLayout::SpectateNextW, Footer.H);
+            }
+            else if (Car->bAutoDrive)
+            {
+                Hit("ExitAutoDrive", Footer.X, Footer.Y, Footer.W, Footer.H);
+            }
+        }
         return;
     }
     const bool Home=Car->MenuPage==EPage::Home, Garage=Car->MenuPage==EPage::Vehicle;

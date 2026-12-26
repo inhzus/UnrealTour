@@ -2,275 +2,192 @@
 
 namespace TourUI
 {
-namespace
-{
-C TireTempColor(double TempC, double OptLowC, double OptHighC)
-{
-    if (TempC < OptLowC) return ScaleAlpha(Ice, 0.88f);
-    if (TempC <= OptHighC) return ScaleAlpha(Green, 0.88f);
-    if (TempC < 120.0) return ScaleAlpha(Amber, 0.88f);
-    return ScaleAlpha(Crimson, 0.88f);
-}
-
-C SampleRpmGradient(float Ratio)
-{
-    const float R = FMath::Clamp(Ratio, 0.f, 1.f);
-    if (R <= 0.68f) return FMath::Lerp(Mist, Paper, R / 0.68f);
-    if (R <= 0.84f) return FMath::Lerp(Paper, Amber, (R - 0.68f) / 0.16f);
-    if (R <= 0.94f) return FMath::Lerp(Amber, Crimson, (R - 0.84f) / 0.10f);
-    return Crimson;
-}
-
-FString FormatSignedDouble(double Value, int32 Decimals, const TCHAR* Suffix)
-{
-    if (!FMath::IsFinite(Value)) return FString::Printf(TEXT("--%s"), Suffix);
-    const double Threshold = (Decimals == 1) ? 0.05 : 0.005;
-    const double Clean = (FMath::Abs(Value) < Threshold) ? 0.0 : Value;
-    if (Decimals == 1)
-    {
-        if (Clean > 0.0) return FString::Printf(TEXT("+%.1f%s"), Clean, Suffix);
-        if (Clean < 0.0) return FString::Printf(TEXT("-%.1f%s"), -Clean, Suffix);
-        return FString::Printf(TEXT("0.0%s"), Suffix);
-    }
-    if (Clean > 0.0) return FString::Printf(TEXT("+%.2f%s"), Clean, Suffix);
-    if (Clean < 0.0) return FString::Printf(TEXT("-%.2f%s"), -Clean, Suffix);
-    return FString::Printf(TEXT("+0.00%s"), Suffix);
-}
-
-void DrawAbsIcon(const FPanel& P, float Cx, float Cy, float K, ETourAidState State, float PulseAlpha)
-{
-    const bool bActive = (State == ETourAidState::Active);
-    const bool bOff = (State == ETourAidState::Off);
-    const C BaseInk = bActive ? Amber : (bOff ? Muted : Mist);
-    const C IconInk = bActive ? ScaleAlpha(BaseInk, PulseAlpha) : BaseInk;
-
-    if (bActive)
-    {
-        P.BoxF(Cx - 21.f * K, Cy - 16.f * K, 42.f * K, 32.f * K, ScaleAlpha(Amber, 0.08f * PulseAlpha), 16.f * K, 0);
-        P.BoxF(Cx - 19.f * K, Cy - 14.f * K, 38.f * K, 28.f * K, ScaleAlpha(Amber, 0.20f * PulseAlpha), 14.f * K, 1);
-    }
-
-    // Center circle r=11 (36 segments), stroke 1.3.
-    P.CircleStroke(Cx, Cy, 11.f * K, IconInk, 1.3f * K, 36, 2);
-
-    // Side brake-shoe arcs: M-11 -10 A15 15 0 0 0 -11 10 and mirrored right arc (step <= 7.5 deg).
-    constexpr int32 ArcSteps = 12;
-    const float R = 15.f * K;
-    const float ArcCenterShift = (FMath::Sqrt(15.f * 15.f - 10.f * 10.f) - 11.f) * K; // +0.18034 * K
-    const float HalfSpan = FMath::Atan2(10.f, FMath::Sqrt(125.f));                     // ~41.81 deg
-    {
-        TArray<V> LeftArc;
-        LeftArc.Reserve(ArcSteps + 1);
-        const float Acx = Cx + ArcCenterShift;
-        for (int32 I = 0; I <= ArcSteps; ++I)
-        {
-            const float A = UE_PI + HalfSpan - (2.f * HalfSpan * float(I) / float(ArcSteps));
-            LeftArc.Add(V(Acx + R * FMath::Cos(A), Cy + R * FMath::Sin(A)));
-        }
-        P.Path(MoveTemp(LeftArc), IconInk, 1.5f * K, 2);
-    }
-    {
-        TArray<V> RightArc;
-        RightArc.Reserve(ArcSteps + 1);
-        const float Acx = Cx - ArcCenterShift;
-        for (int32 I = 0; I <= ArcSteps; ++I)
-        {
-            const float A = -HalfSpan + (2.f * HalfSpan * float(I) / float(ArcSteps));
-            RightArc.Add(V(Acx + R * FMath::Cos(A), Cy + R * FMath::Sin(A)));
-        }
-        P.Path(MoveTemp(RightArc), IconInk, 1.5f * K, 2);
-    }
-
-    P.TextBaseline(Cx, Cy + 3.f * K, TEXT("ABS"), 9.f, IconInk, 0, "Bold", -0.35f, false, 3);
-
-    if (bOff)
-    {
-        P.Path({V(Cx - 14.f * K, Cy + 12.f * K), V(Cx + 14.f * K, Cy - 12.f * K)}, Mist, 1.6f * K, 3);
-    }
-}
-
-void DrawTcsIcon(const FPanel& P, float Cx, float Cy, float K, ETourAidState State, float PulseAlpha)
-{
-    const bool bActive = (State == ETourAidState::Active);
-    const bool bOff = (State == ETourAidState::Off);
-    const C BaseInk = bActive ? Ice : (bOff ? Muted : Mist);
-    const C IconInk = bActive ? ScaleAlpha(BaseInk, PulseAlpha) : BaseInk;
-
-    if (bActive)
-    {
-        P.BoxF(Cx - 21.f * K, Cy - 16.f * K, 42.f * K, 32.f * K, ScaleAlpha(Ice, 0.08f * PulseAlpha), 16.f * K, 0);
-        P.BoxF(Cx - 19.f * K, Cy - 14.f * K, 38.f * K, 28.f * K, ScaleAlpha(Ice, 0.20f * PulseAlpha), 14.f * K, 1);
-    }
-
-    auto Pt = [&](float X, float Y) { return V(Cx + X * K, Cy + Y * K); };
-    // Car silhouette: M-10 1 V-4 L-7 -6 L-5 -10 H5 L7 -6 L10 -4 V1 Z
-    P.Path({Pt(-10, 1), Pt(-10, -4), Pt(-7, -6), Pt(-5, -10), Pt(5, -10), Pt(7, -6), Pt(10, -4), Pt(10, 1), Pt(-10, 1)}, IconInk, 1.5f * K, 2);
-    // Windshield & headlights: M-7 -5 H7, M-8 -2 H-5, M5 -2 H8
-    P.Path({Pt(-7, -5), Pt(7, -5)}, IconInk, 1.5f * K, 2);
-    P.Path({Pt(-8, -2), Pt(-5, -2)}, IconInk, 1.5f * K, 2);
-    P.Path({Pt(5, -2), Pt(8, -2)}, IconInk, 1.5f * K, 2);
-    // Twin skid marks: M-6 3 L-10 6 L-5 8 L-9 11 and M7 3 L3 6 L8 8 L4 11
-    P.Path({Pt(-6, 3), Pt(-10, 6), Pt(-5, 8), Pt(-9, 11)}, IconInk, 1.5f * K, 2);
-    P.Path({Pt(7, 3), Pt(3, 6), Pt(8, 8), Pt(4, 11)}, IconInk, 1.5f * K, 2);
-
-    if (bOff)
-    {
-        P.Path({Pt(-14, 12), Pt(14, -12)}, Mist, 1.6f * K, 3);
-    }
-}
-}
-
 FString Clock(double Seconds)
 {
-    const int Ms=FMath::RoundToInt(Seconds*1000.);
-    return FString::Printf(TEXT("%d:%02d.%03d"),Ms/60000,Ms/1000%60,Ms%1000);
+    const int32 Ms = FMath::Max(0, FMath::RoundToInt(Seconds * 1000.));
+    return FString::Printf(TEXT("%d:%02d.%03d"), Ms / 60000, (Ms / 1000) % 60, Ms % 1000);
 }
 
-void FPanel::DrawLapTimerAndAlerts(const ATourDriver* View) const
+void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* View) const
 {
-    const auto& Lap=View->Lap;
-    const auto& Data=View->Instruments;
-    const bool Bad=!Lap.bValid && Lap.Elapsed>0.;
-    GlassBox(1190,39,362,109,Glass,17);
-    Text(1213,77,TEXT("LAP TIME"),12,Lime,99);
-    Text(1418,76,Clock(Lap.Elapsed),28,Bad?Amber:Paper,210,true,"BoldItalic");
-    Text(1213,122,TEXT("BEST"),11,Mist,56);
-    Text(1270,122,Lap.Best>0?Clock(Lap.Best):FString(TEXT("--:--.---")),13,Paper,106);
-    Text(1390,122,Data.Delta?FString::Printf(TEXT("%+.3f"),Data.Delta.GetValue()):TEXT("SPLIT  —"),13,Data.Delta.Get(0.)>0?Amber:Lime,140);
-    if (Bad || View->bWrongWay || View->bRecovering)
+    const auto& Lap = View->Lap;
+    const auto& Data = View->Instruments;
+    const bool bLapInvalid = !Lap.bValid && Lap.Elapsed > 0.;
+    const bool bGridHold = Car.IsStartHoldActive() && Lap.Elapsed <= 0.001;
+    const int32 Sector = FMath::Clamp(Data.Sector, 1, 3);
+
+    // =========================================================================
+    // Top-Right Timing (1536, 36, 348, 114)
+    // =========================================================================
     {
-        Box(TourHudLayout::AlertBannerX,TourHudLayout::AlertBannerY,TourHudLayout::AlertBannerW,TourHudLayout::AlertBannerH,Amber,22);
-        Text(TourHudLayout::AlertBannerX+TourHudLayout::AlertBannerW*.5f,TourHudLayout::AlertBannerY+TourHudLayout::AlertBannerH*.5f,
-            View->bWrongWay?TEXT("WRONG WAY"):Bad?TEXT("LAP INVALID"):TEXT("RECOVERY"),16,Ink,TourHudLayout::AlertBannerW-22.f,true);
+        FScopedClip Clip(*this,
+            TourHudLayout::TimingDesignX, TourHudLayout::TimingDesignY,
+            TourHudLayout::TimingDesignW, TourHudLayout::TimingDesignH);
+        HudGlass(
+            TourHudLayout::TimingDesignX, TourHudLayout::TimingDesignY,
+            TourHudLayout::TimingDesignW, TourHudLayout::TimingDesignH);
+
+        // Row 1 (baseline y=65): LAP 04, three active-sector ticks, S2.
+        HudText(1554.f, 65.f, FString::Printf(TEXT("LAP %02d"), Lap.Count + 1), 17.f, HudPaper, -1, "Bold", true, 2, 92.f);
+        for (int32 I = 0; I < 3; ++I)
+        {
+            HudBox(1650.f + float(I) * 53.f, 56.f, 49.f, 4.f, (I == Sector - 1) ? HudIce : HudRule, 1);
+        }
+        HudText(1866.f, 65.f, FString::Printf(TEXT("S%d"), Sector), 17.f, HudIce, 1, "Bold", true, 2, 48.f);
+
+        // Row 2 (baseline y=109 / y=106): Elapsed clock (194 px slot) and signed split delta (118 px slot).
+        HudText(1553.f, 109.f, Clock(Lap.Elapsed), 40.f, bLapInvalid ? HudCaution : HudPaper,
+            -1, "Bold", true, 2, 194.f, 30.f);
+
+        if (!Data.Delta.IsSet() || bLapInvalid || bGridHold)
+        {
+            HudText(1866.f, 106.f, TEXT("\u2014"), 26.f, HudSecondary, 1, "Bold", false, 2, 118.f, 20.f);
+        }
+        else
+        {
+            const double Val = Data.Delta.GetValue();
+            const bool bSlower = (Val > 0.0005);
+            const bool bFaster = (Val < -0.0005);
+            const FString DeltaStr = bSlower
+                ? FString::Printf(TEXT("+%.3f"), Val)
+                : bFaster
+                    ? FString::Printf(TEXT("\u2212%.3f"), -Val)
+                    : FString(TEXT("+0.000"));
+            const C DeltaCol = bSlower ? HudCaution : HudPositive;
+            HudText(1866.f, 106.f, DeltaStr, 26.f, DeltaCol, 1, "Bold", true, 2, 118.f, 20.f);
+        }
+
+        // Row 3 (baseline y=137): BEST and best lap time.
+        HudText(1554.f, 137.f, TEXT("BEST"), 13.f, HudSecondary, -1, "Bold", false, 2);
+        const FString BestStr = (Lap.Best > 0.) ? Clock(Lap.Best) : FString(TEXT("\u2014"));
+        HudText(1609.f, 137.f, BestStr, 17.f, HudPaper, -1, "Bold", true, 2, 250.f, 13.f);
+    }
+
+    // =========================================================================
+    // Top-Center Single Priority Alert Slot (816, 144, 288, 42)
+    // =========================================================================
+    const FTourHudAlert Alert = TourHudLayout::EvaluateActiveAlert(
+        View->bWrongWay,
+        View->IsGT3(),
+        Data.IsStale(),
+        Data.BrakeFadeMin,
+        Data.bBrakeWarning,
+        Data.WheelLockHoldTimerS > 0.,
+        View->bRecovering,
+        Data.LapInvalidAlertTimerS > 0.);
+    if (Alert.Kind != ETourHudAlertKind::None)
+    {
+        FScopedClip Clip(*this,
+            TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY,
+            TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignH);
+        HudGlass(
+            TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY,
+            TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignH);
+
+        const C AccentCol = Alert.bCritical ? HudCritical : HudCaution;
+        HudBox(TourHudLayout::AlertDesignX, TourHudLayout::AlertDesignY, 4.f, TourHudLayout::AlertDesignH, AccentCol, 1);
+        HudText(960.f, 172.f, Alert.Text, 20.f, AccentCol, 0, "Bold", false, 2, 264.f, 14.f);
     }
 }
 
-void FPanel::DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const
+void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* View) const
 {
     const FTourHudStripRect R = TourHudLayout::ComputeInstrumentStripRect(
         TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
         Car.Settings.bHud, Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
     if (!R.bVisible) return;
 
-    constexpr float K = TourHudLayout::DesignToSlate; // 5/6: 1920x1080 design coords -> 1600x900 Slate safe frame
-    auto SX = [&](float X) { return R.X + X * K; };
-    auto SY = [&](float Y) { return R.Y + Y * K; };
-    auto SW = [&](float W) { return W * K; };
-    auto SH = [&](float H) { return H * K; };
-
+    constexpr float K = TourHudLayout::DesignToSlate;
     const auto& Data = View->Instruments;
     const bool bIsGT3 = View->IsGT3();
     const bool bStale = Data.IsStale();
 
     // =========================================================================
-    // 1. Unified Dark-Glass Backdrop (768x124 @ 1080p, radius 16, zero wing borders)
+    // 1. Unified Flat Smoked-Glass Parent (576, 927, 768, 126) & Wing Dividers
     // =========================================================================
-    {
-        TArray<FSlateGradientStop> BgStops;
-        BgStops.Add(FSlateGradientStop(FVector2D(0.f, 0.f), GlassTop));
-        BgStops.Add(FSlateGradientStop(FVector2D(0.f, R.H * 0.45f), GlassMid));
-        BgStops.Add(FSlateGradientStop(FVector2D(0.f, R.H), GlassBot));
-        GradientBox(R.X, R.Y, R.W, R.H, MoveTemp(BgStops), Orient_Horizontal, 16.f * K, 0);
-    }
-    // Top & bottom subtle specular edge lines (16,0,736,1) and (16,123,736,1).
-    {
-        const float EdgeW = SW(736.f);
-        auto DrawEdge = [&](float Y1080, float PeakAlpha)
-        {
-            TArray<FSlateGradientStop> Stops;
-            Stops.Add(FSlateGradientStop(FVector2D(0.f, 0.f), RGB(0xffffff, 0.f)));
-            Stops.Add(FSlateGradientStop(FVector2D(EdgeW * 0.30f, 0.f), RGB(0xffffff, PeakAlpha)));
-            Stops.Add(FSlateGradientStop(FVector2D(EdgeW * 0.70f, 0.f), RGB(0xffffff, PeakAlpha)));
-            Stops.Add(FSlateGradientStop(FVector2D(EdgeW, 0.f), RGB(0xffffff, 0.f)));
-            GradientBox(SX(16.f), SY(Y1080), EdgeW, SH(1.f), MoveTemp(Stops), Orient_Vertical, 0.f, 1);
-        };
-        DrawEdge(0.f, 0.20f);
-        DrawEdge(123.f, 0.20f * 0.45f);
-    }
-    // Two interior wing dividers at x=200 and x=568, y=20..104.
-    BoxF(SX(200.f), SY(20.f), SW(1.f), SH(84.f), RuleV3, 0.f, 1);
-    BoxF(SX(568.f), SY(20.f), SW(1.f), SH(84.f), RuleV3, 0.f, 1);
+    FScopedClip Clip(*this,
+        TourHudLayout::StripDesignX, TourHudLayout::StripDesignY,
+        TourHudLayout::StripDesignW, TourHudLayout::StripDesignH);
+    HudGlass(
+        TourHudLayout::StripDesignX, TourHudLayout::StripDesignY,
+        TourHudLayout::StripDesignW, TourHudLayout::StripDesignH);
+
+    // Two inward vertical hairline dividers at x=776 and x=1144, y=939..1041.
+    HudRuleV(776.f, 939.f, 102.f, HudRule, 1);
+    HudRuleV(1144.f, 939.f, 102.f, HudRule, 1);
 
     // =========================================================================
-    // 2. Left Wing — 4-Wheel Telemetry (x = 0..200)
+    // 2. Left Wing — Four Live Thermal & Load Tire Cells (576..776, 927..1053)
     // =========================================================================
-    Path({V(SX(90.f), SY(38.f)), V(SX(110.f), SY(38.f))}, RuleV3, 1.5f * K, 1);
-    Path({V(SX(100.f), SY(38.f)), V(SX(100.f), SY(86.f))}, RuleV3, 1.5f * K, 1);
-    Path({V(SX(90.f), SY(86.f)), V(SX(110.f), SY(86.f))}, RuleV3, 1.5f * K, 1);
-
-    static const TCHAR* WheelLabels[4] = {TEXT("FL"), TEXT("FR"), TEXT("RL"), TEXT("RR")};
+    const bool bDefaultThreeZone = bIsGT3 && View->TireState.bUseTireMF62 && !View->TireState.bPhysicsCompat;
     for (int32 I = 0; I < 4; ++I)
     {
+        const float CellX = 590.f + 92.f * float(I % 2);
+        const float CellY = 938.f + 56.f * float(I / 2);
         const bool bRight = (I % 2) != 0;
-        const float Cy = (I < 2) ? 38.f : 86.f;
-        const float Tx = bRight ? 111.f : 73.f;
-        const float TextX = bRight ? 140.f : 60.f;
-        const int Align = bRight ? -1 : 1;
         const auto& Snap = Data.TireDisplay[I];
-        const bool bWheelValid = !bStale && Snap.bValid;
+        const bool bThermalOk = !bStale && Snap.bThermalValid;
+        const bool bShowThreeZone = bThermalOk ? Snap.bThreeZone : bDefaultThreeZone;
 
-        TextBaseline(SX(TextX), SY(Cy - 5.f), WheelLabels[I], 9.5f, Mist, Align, "Bold", 0.8f, false, 2);
-        const FString PressureStr = bWheelValid ? TourHudLayout::FormatPressureBar(Snap.PressureKPa) : TEXT("--");
-        TextBaseline(SX(TextX), SY(Cy + 12.f), PressureStr, 14.f, Paper, Align, "Bold", 0.f, false, 2);
-
-        // Tire casing shell (16x32, radius 4).
-        BoxF(SX(Tx), SY(Cy - 16.f), SW(16.f), SH(32.f), RGB(0xffffff, 0.11f), 4.f * K, 1);
-
-        if (bWheelValid)
+        // 19 x 26 thermal tread area at (CellX, CellY + 2).
+        if (bShowThreeZone)
         {
-            if (Snap.bThreeZone)
+            const double Zones[3] = {Snap.TempInnerC, Snap.TempMidC, Snap.TempOuterC};
+            for (int32 J = 0; J < 3; ++J)
             {
-                // Mirrored so Inside shoulder always faces the car centerline (x=100):
-                // Left wheels: screen L->R is Outer / Mid / Inner; Right wheels: Inner / Mid / Outer.
-                const double Zones[3] = {Snap.TempInnerC, Snap.TempMidC, Snap.TempOuterC};
-                for (int32 ZIdx = 0; ZIdx < 3; ++ZIdx)
-                {
-                    const int32 Col = bRight ? ZIdx : (2 - ZIdx);
-                    const C Fill = TireTempColor(Zones[ZIdx], Snap.OptimalLowC, Snap.OptimalHighC);
-                    BoxF(SX(Tx + 1.f + float(Col) * 5.f), SY(Cy - 15.f), SW(4.f), SH(30.f), Fill, 1.4f * K, 2);
-                }
+                // Left wheels read O/M/I; right wheels read I/M/O so inner shoulders face car center.
+                const int32 ZoneIdx = bRight ? J : (2 - J);
+                const C RibCol = bThermalOk
+                    ? HudThermalColor(Zones[ZoneIdx], Snap.OptimalLowC, Snap.OptimalHighC)
+                    : HudRule;
+                HudBox(CellX + float(J) * 7.f, CellY + 2.f, 5.f, 26.f, RibCol, 1);
             }
-            else
-            {
-                const C Fill = TireTempColor(Snap.TempMidC, Snap.OptimalLowC, Snap.OptimalHighC);
-                BoxF(SX(Tx + 1.f), SY(Cy - 15.f), SW(14.f), SH(30.f), Fill, 1.4f * K, 2);
-            }
-            if (Snap.bDamaged)
-            {
-                Path({V(SX(Tx + 2.f), SY(Cy - 14.f)), V(SX(Tx + 14.f), SY(Cy + 14.f))}, Crimson, 1.5f * K, 3);
-                Path({V(SX(Tx + 14.f), SY(Cy - 14.f)), V(SX(Tx + 2.f), SY(Cy + 14.f))}, Crimson, 1.5f * K, 3);
-            }
-        }
-
-        // Tire-wear vertical slot (2x28): placeholder full Mist A=.90 until tire wear is activated.
-        const float WearX = bRight ? 130.f : 68.f;
-        if (bStale)
-        {
-            BoxF(SX(WearX), SY(Cy - 14.f), SW(2.f), SH(28.f), TrackBg, 1.f * K, 1);
-        }
-        else if (!Snap.bWearActive)
-        {
-            BoxF(SX(WearX), SY(Cy - 14.f), SW(2.f), SH(28.f), ScaleAlpha(Mist, 0.90f), 1.f * K, 2);
         }
         else
         {
-            BoxF(SX(WearX), SY(Cy - 14.f), SW(2.f), SH(28.f), TrackBg, 1.f * K, 1);
-            const double Remain = FMath::Clamp(1.0 - Snap.Wear, 0.0, 1.0);
-            const float FillH = FMath::RoundToFloat(28.f * float(Remain));
-            if (FillH > 0.f)
+            const C BlockCol = bThermalOk
+                ? HudThermalColor(Snap.TempMidC, Snap.OptimalLowC, Snap.OptimalHighC)
+                : HudRule;
+            HudBox(CellX, CellY + 2.f, 19.f, 26.f, BlockCol, 1);
+        }
+
+        // Right-aligned integer temperature at (CellX + 60, CellY + 24) and °C at (CellX + 62, CellY + 15).
+        if (bThermalOk)
+        {
+            const C TempCol = HudThermalColor(Snap.DisplayTempC, Snap.OptimalLowC, Snap.OptimalHighC);
+            HudText(CellX + 60.f, CellY + 24.f, FString::FromInt(Snap.DisplayTempIntC),
+                23.f, TempCol, 1, "Bold", true, 2, 39.f, 14.f);
+        }
+        else
+        {
+            HudText(CellX + 60.f, CellY + 24.f, TEXT("\u2014"), 23.f, HudSecondary, 1, "Bold", false, 2);
+        }
+        HudText(CellX + 62.f, CellY + 15.f, TEXT("\u00B0C"), 12.f, HudSecondary, -1, "Bold", false, 2);
+
+        // Missing flash with valid 3-zone tread falls back to mean tread with a small T marker.
+        if (bThermalOk && Snap.bThreeZone && !Snap.bFlashValid)
+        {
+            HudText(CellX + 62.f, CellY + 26.f, TEXT("T"), 10.f, HudSecondary, -1, "Bold", false, 2);
+        }
+
+        // Live normal-force load rail (78 x 4 at CellY + 35, midpoint = 1.0x static, full = 2.0x).
+        // Independently valid even when thermal is disabled; cleared only when stale.
+        HudBox(CellX, CellY + 35.f, 78.f, 4.f, HudRule, 1);
+        if (!bStale && FMath::IsFinite(Data.Tires[I].Load))
+        {
+            const float LoadRatio = FMath::Clamp(float(Data.Tires[I].Load), 0.f, 2.f);
+            const float FillW = 39.f * LoadRatio;
+            if (FillW > 0.25f)
             {
-                const C WearCol = (Remain > 0.50) ? Green : (Remain > 0.20) ? Amber : Crimson;
-                BoxF(SX(WearX), SY(Cy + 14.f - FillH), SW(2.f), SH(FillH), WearCol, 1.f * K, 2);
+                HudBox(CellX, CellY + 35.f, FillW, 4.f, HudPaper, 2);
             }
         }
+        HudBox(CellX + 38.f, CellY + 33.f, 2.f, 8.f, HudInk, 3);
     }
-    BoxF(SX(85.f), SY(53.f), SW(30.f), SH(18.f), RGB(0x09101a, 0.96f), 4.f * K, 2);
-    TextBaseline(SX(100.f), SY(65.f), TEXT("BAR"), 9.f, Mist, 0, "Bold", 0.8f, false, 3);
 
     // =========================================================================
-    // 3. Center Main Cluster — Shift LEDs, RPM/Power Bar, Braking Cue, Gear/Speed, ABS/TCS
+    // 3. Center Instruments (776..1144, 927..1053)
     // =========================================================================
-    const float PulseAlpha = 0.825f + 0.175f * FMath::Cos(float(2.0 * UE_DOUBLE_PI * Data.HudClockS / 0.8));
     const bool bAbsActive = !bStale && (Data.AbsState == ETourAidState::Active);
     const bool bCueAllowed = Car.bShowCue && !Car.bWrongWay && Car.IsManualDrive() && (View == &Car) && !bStale;
     const ETourBrakeCuePhase CuePhase = TourHudLayout::EvaluateBrakeCuePhase(
@@ -282,171 +199,160 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* Vie
     const bool bShiftAlert = !bStale && bIsGT3 && !bCueBraking
         && (Data.Gear >= 1 && Data.Gear <= 5)
         && (UpshiftRpm > 0. && Data.Rpm >= UpshiftRpm);
+    const bool bLimiterRail = !bStale && bIsGT3 && !bCueBraking && Data.bLimiterActive;
 
     const bool bEvRegen = !bIsGT3 && !bStale && (Data.DCKW < -0.5);
-    const float Gt3Ratio = bStale ? 0.f : FMath::Clamp(float(Data.Rpm / Redline), 0.f, 1.f);
     constexpr double EvPeakKW = TourUltra::FSpec::PeakW * 0.001; // 1330 kW
     constexpr double EvRegenPeakKW = (TourUltra::FSpec::PeakRegenW * TourUltra::FSpec::RegenEfficiency) * 0.001; // 320 kW
-    const float EvRatio = bStale ? 0.f
+    const float RailRatio = bStale ? 0.f
+        : bIsGT3 ? FMath::Clamp(float(Data.Rpm / Redline), 0.f, 1.f)
         : bEvRegen ? FMath::Clamp(float(-Data.DCKW / EvRegenPeakKW), 0.f, 1.f)
         : FMath::Clamp(float(FMath::Max(0., Data.DCKW) / EvPeakKW), 0.f, 1.f);
 
-    // 15 Shift / Power LEDs (295+12i, 7, 10, 3).
-    for (int32 I = 0; I < 15; ++I)
+    const float FlashPulse = 0.72f + 0.28f * FMath::Cos(float(2.0 * UE_DOUBLE_PI * Data.HudClockS / 0.24));
+    const bool bShiftFlashActive = !bStale && bIsGT3 && !bCueBraking && (Data.ShiftFlashTimerS > 0.);
+
+    // 30 segments (9 x 7 on 11 px pitch starting at 796, 939).
+    for (int32 I = 0; I < 30; ++I)
     {
-        C LedCol = RuleV3;
-        if (!bStale)
+        C SegCol = HudRule;
+        if (!bStale && (float(I) + 0.5f) <= 30.f * RailRatio)
         {
             if (bIsGT3)
             {
-                if (Gt3Ratio >= 0.70f + float(I) * 0.02f)
+                if (bLimiterRail)
                 {
-                    LedCol = (I < 6) ? Lime : (I < 11) ? Amber : Crimson;
-                    if (bShiftAlert) LedCol = ScaleAlpha(LedCol, PulseAlpha);
+                    SegCol = ScaleAlpha(HudCritical, FlashPulse);
                 }
-            }
-            else if (bEvRegen)
-            {
-                if (float(14 - I) < 15.f * EvRatio) LedCol = Green;
+                else if (bShiftFlashActive)
+                {
+                    SegCol = HudPaper;
+                }
+                else
+                {
+                    SegCol = (I < 22) ? HudFocus : (I < 27) ? HudCaution : HudCritical;
+                    if (bShiftAlert) SegCol = ScaleAlpha(SegCol, FlashPulse);
+                }
             }
             else
             {
-                if (float(I) < 15.f * EvRatio) LedCol = Ice;
+                SegCol = bEvRegen ? HudPositive : HudIce;
             }
         }
-        BoxF(SX(295.f + 12.f * float(I)), SY(7.f), SW(10.f), SH(3.f), LedCol, 1.5f * K, 1);
+        HudBox(796.f + 11.f * float(I), 939.f, 9.f, 7.f, SegCol, 1);
     }
 
-    // Continuous RPM / Power bar (218, 15, 332, 6).
-    BoxF(SX(218.f), SY(15.f), SW(332.f), SH(6.f), TrackBg, 3.f * K, 1);
-    if (bIsGT3)
+    // Cue or secondary telemetry line inside (795, 953, 330, 24).
+    if (CuePhase == ETourBrakeCuePhase::Idle)
     {
-        // Redzone backing on last 30 px (520..550).
-        BoxF(SX(520.f), SY(15.f), SW(30.f), SH(6.f), ScaleAlpha(Crimson, 0.40f), 3.f * K, 1);
-        const float FillW = SW(332.f * Gt3Ratio);
-        if (FillW > 0.5f)
+        if (bStale)
         {
-            TArray<FSlateGradientStop> TachStops;
-            TachStops.Add(FSlateGradientStop(FVector2D(0.f, 0.f), Mist));
-            if (Gt3Ratio > 0.68f) TachStops.Add(FSlateGradientStop(FVector2D(SW(332.f * 0.68f), 0.f), Paper));
-            if (Gt3Ratio > 0.84f) TachStops.Add(FSlateGradientStop(FVector2D(SW(332.f * 0.84f), 0.f), Amber));
-            if (Gt3Ratio > 0.94f) TachStops.Add(FSlateGradientStop(FVector2D(SW(332.f * 0.94f), 0.f), Crimson));
-            TachStops.Add(FSlateGradientStop(FVector2D(FillW, 0.f), SampleRpmGradient(Gt3Ratio)));
-            GradientBox(SX(218.f), SY(15.f), FillW, SH(6.f), MoveTemp(TachStops), Orient_Vertical, 3.f * K, 2);
+            HudText(796.f, 972.f, TEXT("\u2014"), 14.f, HudSecondary, -1, "Bold", false, 2);
+            HudText(1124.f, 972.f, TEXT("\u2014"), 15.f, HudSecondary, 1, "Bold", false, 2);
         }
-    }
-    else if (!bStale && EvRatio > 0.002f)
-    {
-        const float FillW = SW(332.f * EvRatio);
-        if (bEvRegen)
+        else if (bIsGT3)
         {
-            BoxF(SX(218.f + 332.f * (1.f - EvRatio)), SY(15.f), FillW, SH(6.f), Green, 3.f * K, 2);
+            const bool bProtect = Data.bOverRevProtected;
+            const FString ModeStr = bProtect ? TEXT("PROTECT")
+                : Data.bManualShiftMode ? TEXT("M") : TEXT("A");
+            HudText(796.f, 972.f, ModeStr, 14.f, bProtect ? HudCaution : HudSecondary, -1, "Bold", false, 2, 110.f);
+
+            const FString RpmStr = FMath::IsFinite(Data.Rpm)
+                ? FString::Printf(TEXT("%d RPM"), FMath::Max(0, FMath::RoundToInt32(Data.Rpm)))
+                : FString(TEXT("\u2014 RPM"));
+            HudText(1124.f, 972.f, RpmStr, 15.f, (bShiftAlert || bLimiterRail) ? HudCritical : HudSecondary,
+                1, "Bold", true, 2, 160.f);
         }
         else
         {
-            BoxF(SX(218.f), SY(15.f), FillW, SH(6.f), Ice, 3.f * K, 2);
-        }
-    }
-    // 11 RPM / power scale ticks below bar (y=22).
-    for (int32 J = 0; J <= 10; ++J)
-    {
-        BoxF(SX(218.f + 33.2f * float(J)), SY(22.f), SW(1.f), SH((J % 5 == 0) ? 4.f : 2.f), ScaleAlpha(Mist, 0.55f), 0.f, 1);
-    }
+            const FString SocStr = FMath::IsFinite(Data.BatterySocPct)
+                ? FString::Printf(TEXT("%d%% SOC"), FMath::RoundToInt32(Data.BatterySocPct))
+                : FString(TEXT("\u2014% SOC"));
+            HudText(796.f, 972.f, SocStr, 14.f, HudSecondary, -1, "Bold", true, 2, 120.f);
 
-    // Integrated Braking Prompt (permanently reserved y=28..50 inside center cluster; zero clutter on straights).
-    if (CuePhase != ETourBrakeCuePhase::Idle)
-    {
-        const bool bPrep = (CuePhase == ETourBrakeCuePhase::Prepare);
-        const bool bUrgent = (CuePhase == ETourBrakeCuePhase::BrakeUrgent);
-        const bool bResponding = (CuePhase == ETourBrakeCuePhase::BrakeResponding);
-        const C CueInk = bCueBraking ? Crimson : (bPrep ? Amber : Mist);
-
-        if (bCueBraking)
-        {
-            float PillAlpha = 0.38f;
-            if (bUrgent)
+            FString KwStr = TEXT("\u2014 kW");
+            if (FMath::IsFinite(Data.DCKW))
             {
-                const double PeriodS = (Car.Cue.MarginM <= -8.0) ? 0.40 : 0.60;
-                const float Wave = 0.5f + 0.5f * FMath::Cos(float(2.0 * UE_DOUBLE_PI * Data.HudClockS / PeriodS));
-                PillAlpha = 0.48f + 0.52f * Wave;
+                const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
+                KwStr = (DcRounded < 0)
+                    ? FString::Printf(TEXT("\u2212%d kW"), -DcRounded)
+                    : FString::Printf(TEXT("%d kW"), DcRounded);
             }
-            BoxF(SX(334.f), SY(28.f), SW(100.f), SH(22.f), ScaleAlpha(BrakeFill, PillAlpha), 4.f * K, 1);
-            BoxF(SX(337.f), SY(28.f), SW(94.f), SH(1.f), ScaleAlpha(BrakeTopEdge, PillAlpha), 0.f, 2);
-            if (bResponding)
-            {
-                BoxF(SX(335.f), SY(48.f), SW(98.f), SH(2.f), Crimson, 0.f, 2);
-            }
+            HudText(1124.f, 972.f, KwStr, 15.f, bEvRegen ? HudPositive : HudSecondary, 1, "Bold", true, 2, 150.f);
         }
-        else if (bPrep)
-        {
-            BoxF(SX(334.f), SY(28.f), SW(100.f), SH(22.f), ScaleAlpha(Amber, 0.13f), 4.f * K, 1);
-        }
-
-        // Center word (BRAKE stays pure white full opacity throughout pulse).
-        TextBaseline(SX(384.f), SY(44.f), bCueBraking ? TEXT("BRAKE") : TEXT("NEXT"),
-            14.f, bCueBraking ? Paper : CueInk, 0, "Bold", 1.7f, false, 3);
-
-        // Left: Turn number, directional elbow arrow, signed margin.
-        TextBaseline(SX(224.f), SY(43.f), FString::Printf(TEXT("T%d"), Car.Cue.Turn), 12.f, Paper, -1, "Bold", 0.4f, false, 2);
-        {
-            const float Ax = SX(263.f);
-            const float Ay = SY(39.f);
-            const float Dir = Car.Cue.bRight ? 1.f : -1.f;
-            Path({V(Ax - 8.f * Dir * K, Ay + 5.f * K), V(Ax - 8.f * Dir * K, Ay - 3.f * K), V(Ax + 6.f * Dir * K, Ay - 3.f * K)},
-                CueInk, 2.f * K, 2);
-            Path({V(Ax + 2.f * Dir * K, Ay - 7.f * K), V(Ax + 6.f * Dir * K, Ay - 3.f * K), V(Ax + 2.f * Dir * K, Ay + 1.f * K)},
-                CueInk, 2.f * K, 2);
-        }
-        TextBaseline(SX(315.f), SY(43.f), TourHudLayout::FormatSignedMarginM(Car.Cue.MarginM), 12.f, CueInk, 1, "Bold", 0.f, false, 2);
-
-        // Right: TARGET label and integer target km/h.
-        TextBaseline(SX(453.f), SY(43.f), TEXT("TARGET"), 9.f, Mist, -1, "Bold", 0.4f, false, 2);
-        TextBaseline(SX(546.f), SY(43.f), FString::Printf(TEXT("%d km/h"), FMath::RoundToInt32(Car.Cue.TargetKph)),
-            12.f, Paper, 1, "Bold", 0.f, false, 2);
-
-        // GT3 suggested target gear badge (omitted on EV, Advisory, same/lower gear, R/N, or invalid ratios).
-        if (bPrep || bCueBraking)
-        {
-            const int32 TargetGear = TourHudLayout::ComputeSuggestedTargetGear(
-                bIsGT3, Car.Cue.TargetKph, Data.Gear,
-                View->TireState.Profile.WheelRadiusM, View->TireState.Profile.FinalDrive,
-                View->TireState.Profile.GearRatios, Redline);
-            if (TargetGear > 0)
-            {
-                StrokeBoxF(SX(412.f), SY(57.f), SW(22.f), SH(25.f),
-                    ScaleAlpha(CueInk, 0.16f), 4.f * K, CueInk, 1.5f * K, 1);
-                TextBaseline(SX(423.f), SY(76.f), FString::FromInt(TargetGear),
-                    18.f, bCueBraking ? Paper : Amber, 0, "Bold", 0.f, false, 2);
-            }
-        }
-    }
-
-    // Primary numeric readouts (fixed baselines regardless of braking cue or assist state).
-    // Wheel Drive Power (GT3) or EV/AWD badge (SU7).
-    if (bIsGT3)
-    {
-        const FString DriveStr = bStale ? TEXT("--") : FString::FromInt(FMath::RoundToInt32(Data.DriveKW));
-        TextBaseline(SX(238.f), SY(84.f), DriveStr, 14.f, Paper, 0, "Bold", 0.f, false, 2);
-        TextBaseline(SX(238.f), SY(102.f), TEXT("kW"), 9.5f, Mist, 0, "Bold", 0.8f, false, 2);
     }
     else
     {
-        TextBaseline(SX(238.f), SY(84.f), TEXT("EV"), 14.f, Paper, 0, "Bold", 0.f, false, 2);
-        TextBaseline(SX(238.f), SY(102.f), TEXT("AWD"), 9.5f, Mist, 0, "Bold", 0.8f, false, 2);
+        const bool bPrep = (CuePhase == ETourBrakeCuePhase::Prepare);
+        const bool bUrgent = (CuePhase == ETourBrakeCuePhase::BrakeUrgent);
+        const int32 TargetGear = (bPrep || bCueBraking)
+            ? TourHudLayout::ComputeSuggestedTargetGear(
+                bIsGT3, Car.Cue.TargetKph, Data.Gear,
+                View->TireState.Profile.WheelRadiusM, View->TireState.Profile.FinalDrive,
+                View->TireState.Profile.GearRatios, Redline)
+            : 0;
+        const FString TargetStr = (bIsGT3 && TargetGear > 0)
+            ? FString::Printf(TEXT("%d km/h  \u2192 %d"), FMath::RoundToInt32(Car.Cue.TargetKph), TargetGear)
+            : FString::Printf(TEXT("%d km/h"), FMath::RoundToInt32(Car.Cue.TargetKph));
+
+        if (bCueBraking)
+        {
+            HudBox(795.f, 953.f, 330.f, 24.f, HudBrakeBg, 1);
+            if (bUrgent)
+            {
+                // Red edge while urgent until BrakeInput >= 0.20 or ABS responds.
+                HudBox(795.f, 953.f, 330.f, 2.f, HudCritical, 2);
+                HudBox(795.f, 975.f, 330.f, 2.f, HudCritical, 2);
+                HudBox(795.f, 953.f, 2.f, 24.f, HudCritical, 2);
+                HudBox(1123.f, 953.f, 2.f, 24.f, HudCritical, 2);
+            }
+            const FString LeftStr = FString::Printf(TEXT("T%d   %s"), Car.Cue.Turn,
+                *TourHudLayout::FormatSignedMarginM(Car.Cue.MarginM));
+            HudText(804.f, 971.f, LeftStr, 15.f, HudPaper, -1, "Bold", true, 3, 118.f, 11.f);
+            HudText(960.f, 971.f, TEXT("BRAKE"), 17.f, HudPaper, 0, "Bold", false, 3);
+            HudText(1116.f, 971.f, TargetStr, 15.f, HudPaper, 1, "Bold", true, 3, 124.f, 11.f);
+        }
+        else if (bPrep)
+        {
+            HudBox(795.f, 953.f, 330.f, 24.f, ScaleAlpha(HudCaution, 0.14f), 1);
+            HudBox(795.f, 953.f, 3.f, 24.f, HudCaution, 2);
+            const FString LeftStr = FString::Printf(TEXT("T%d   %s"), Car.Cue.Turn,
+                *TourHudLayout::FormatSignedMarginM(Car.Cue.MarginM));
+            HudText(804.f, 971.f, LeftStr, 15.f, HudPaper, -1, "Bold", true, 2, 148.f, 11.f);
+            HudText(1116.f, 971.f, TargetStr, 15.f, HudCaution, 1, "Bold", true, 2, 158.f, 11.f);
+        }
+        else // Advisory
+        {
+            HudText(804.f, 971.f, FString::Printf(TEXT("T%d"), Car.Cue.Turn), 15.f, HudSecondary, -1, "Bold", true, 2, 80.f);
+            HudText(1116.f, 971.f, TargetStr, 15.f, HudSecondary, 1, "Bold", true, 2, 150.f);
+        }
+
+        // EV keeps signed regen kW above ABS when cueing.
+        if (!bIsGT3 && bEvRegen && FMath::IsFinite(Data.DCKW))
+        {
+            const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
+            HudText(846.f, 991.f, FString::Printf(TEXT("\u2212%d kW"), FMath::Abs(DcRounded)),
+                14.f, HudPositive, 0, "Bold", true, 2, 92.f, 11.f);
+        }
     }
 
-    // Speed (36px BoldItalic, left of screen center).
-    const FString SpeedStr = (bStale || !FMath::IsFinite(View->Speed))
-        ? TEXT("---")
-        : FString::FromInt(FMath::Max(0, FMath::RoundToInt32(View->Speed)));
-    TextBaseline(SX(304.f), SY(92.f), SpeedStr, 36.f, Paper, 0, "BoldItalic", -0.8f, false, 2);
-    TextBaseline(SX(304.f), SY(110.f), TEXT("KM/H"), 10.f, Mist, 0, "Bold", 1.2f, false, 2);
+    // ABS & TCS centered at x=846 (Off hidden, Armed secondary, Active caution).
+    if (!bStale)
+    {
+        if (Data.AbsState != ETourAidState::Off)
+        {
+            HudText(846.f, 1013.f, TEXT("ABS"), 15.f,
+                (Data.AbsState == ETourAidState::Active) ? HudCaution : HudSecondary, 0, "Bold", false, 2);
+        }
+        if (Data.TcState != ETourAidState::Off)
+        {
+            HudText(846.f, 1035.f, TEXT("TCS"), 15.f,
+                (Data.TcState == ETourAidState::Active) ? HudCaution : HudSecondary, 0, "Bold", false, 2);
+        }
+    }
 
-    // Short divider between Speed and Gear (x=354, y=57..95).
-    BoxF(SX(354.f), SY(57.f), SW(1.f), SH(38.f), RuleV3, 0.f, 1);
-
-    // Dominant Gear indicator centered on screen midline (x=384 -> 960 @ 1080p).
-    FString GearStr = TEXT("-");
+    // Dominant Gear centered at (920, 1035), size 66.
+    FString GearStr = TEXT("\u2014");
     if (!bStale)
     {
         if (bIsGT3)
@@ -458,84 +364,37 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* Vie
             GearStr = (Data.SignedSpeedKph < -0.8) ? TEXT("R") : TEXT("D");
         }
     }
-    const C GearCol = (bIsGT3 && Data.ShiftFlashTimerS > 0.) ? Paper
-        : bShiftAlert ? Crimson
-        : Lime;
-    TextBaseline(SX(384.f), SY(94.f), GearStr, 52.f, GearCol, 0, "BoldItalic", 0.f, false, 2);
-    const FString ModeStr = bIsGT3 ? (Data.bManualShiftMode ? TEXT("MAN") : TEXT("AUTO")) : TEXT("DRIVE");
-    TextBaseline(SX(384.f), SY(110.f), ModeStr, 10.f, Mist, 0, "Bold", 0.8f, false, 2);
+    const C GearCol = bStale ? HudSecondary
+        : bShiftFlashActive ? HudPaper
+        : (bShiftAlert || bLimiterRail) ? HudCritical
+        : HudFocus;
+    HudText(920.f, 1035.f, GearStr, 66.f, GearCol, 0, "Bold", true, 2);
 
-    // RPM (GT3) or DC kW / REGEN (SU7) at x=458.
-    if (bIsGT3)
-    {
-        const FString RpmStr = (bStale || !FMath::IsFinite(Data.Rpm))
-            ? TEXT("----")
-            : FString::FromInt(FMath::Max(0, FMath::RoundToInt32(Data.Rpm)));
-        TextBaseline(SX(458.f), SY(84.f), RpmStr, 14.f, bShiftAlert ? Crimson : Paper, 0, "Bold", 0.f, false, 2);
-        TextBaseline(SX(458.f), SY(102.f), TEXT("RPM"), 9.5f, Mist, 0, "Bold", 0.8f, false, 2);
-    }
-    else
-    {
-        const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
-        const FString DcStr = (bStale || !FMath::IsFinite(Data.DCKW))
-            ? TEXT("---")
-            : FString::Printf(TEXT("%d"), DcRounded);
-        TextBaseline(SX(458.f), SY(84.f), DcStr, 14.f, bEvRegen ? Green : Paper, 0, "Bold", 0.f, false, 2);
-        TextBaseline(SX(458.f), SY(102.f), bEvRegen ? TEXT("REGEN") : TEXT("DC kW"), 9.5f, Mist, 0, "Bold", 0.8f, false, 2);
-    }
-
-    // Independent 3-state ABS & TCS vector icons at (504, 79) and (544, 79) (hidden when stale).
-    if (!bStale)
-    {
-        DrawAbsIcon(*this, SX(504.f), SY(79.f), K, Data.AbsState, PulseAlpha);
-        DrawTcsIcon(*this, SX(544.f), SY(79.f), K, Data.TcState, PulseAlpha);
-    }
-
-    // Drivetrain status / EV SOC baseline at (524, 110).
-    FString StatusStr;
-    C StatusCol = Mist;
-    if (bStale)
-    {
-        StatusStr = TEXT("--");
-    }
-    else if (bIsGT3)
-    {
-        if (Data.bLimiterActive) { StatusStr = TEXT("LIMIT"); StatusCol = Crimson; }
-        else if (Data.bOverRevProtected) { StatusStr = TEXT("PROTECT"); StatusCol = Amber; }
-        else if (Data.ShiftBlip > 0.1) { StatusStr = TEXT("BLIP"); StatusCol = Mist; }
-        else if (Data.ShiftCut < 0.5) { StatusStr = TEXT("CUT"); StatusCol = Mist; }
-        else if (bShiftAlert) { StatusStr = TEXT("SHIFT"); StatusCol = Amber; }
-        else if (!Data.bManualShiftMode && Data.bManualShiftHold) { StatusStr = TEXT("HOLD"); StatusCol = Mist; }
-        else { StatusStr = TEXT("RWD"); StatusCol = Mist; }
-    }
-    else
-    {
-        StatusStr = FString::Printf(TEXT("%d%% SOC"), FMath::RoundToInt32(Data.BatterySocPct));
-        StatusCol = Mist;
-    }
-    TextBaseline(SX(524.f), SY(110.f), StatusStr, 9.5f, StatusCol, 0, "Bold", 0.8f, false, 2);
+    // Speed centered at (1042, 1021), size 54, using absolute SignedSpeedKph.
+    const FString SpeedStr = (bStale || !FMath::IsFinite(Data.SignedSpeedKph))
+        ? FString(TEXT("\u2014"))
+        : FString::FromInt(FMath::RoundToInt32(FMath::Abs(Data.SignedSpeedKph)));
+    HudText(1042.f, 1021.f, SpeedStr, 54.f, HudPaper, 0, "Bold", true, 2, 136.f, 36.f);
+    HudText(1042.f, 1041.f, TEXT("KM/H"), 13.f, HudSecondary, 0, "Bold", false, 2);
 
     // =========================================================================
-    // 4. Right Wing — 2D G-Force Circle, Pedals, Steering (x = 568..768)
+    // 4. Right Wing — 2D G-Chart, Pedals, Steering (1144..1344, 927..1053)
     // =========================================================================
-    const float GCx = SX(626.f);
-    const float GCy = SY(50.f);
-    CircleStroke(GCx, GCy, SW(38.f), RGB(0xffffff, 0.50f), 1.f * K, 48, 1);
-    CircleStroke(GCx, GCy, SW(19.f), RuleV3, 1.f * K, 36, 1);
-    Path({V(SX(584.f), GCy), V(SX(668.f), GCy)}, RuleV3, 1.f * K, 1);
-    Path({V(GCx, SY(8.f)), V(GCx, SY(92.f))}, RuleV3, 1.f * K, 1);
-    for (float Sign : {-1.f, 1.f})
-    {
-        for (float Rad : {19.f, 38.f})
-        {
-            Path({V(GCx + Sign * SW(Rad), GCy - SH(3.f)), V(GCx + Sign * SW(Rad), GCy + SH(3.f))}, Mist, 1.f * K, 1);
-            Path({V(GCx - SW(3.f), GCy + Sign * SH(Rad)), V(GCx + SW(3.f), GCy + Sign * SH(Rad))}, Mist, 1.f * K, 1);
-        }
-    }
+    const float GCx = 1202.f * K;
+    const float GCy = 981.f * K;
+    CircleStroke(GCx, GCy, 19.f * K, HudGRing, 1.f * K, 36, 1);
+    CircleStroke(GCx, GCy, 38.f * K, HudGRing, 1.f * K, 48, 1);
+    HudRuleH(1202.f - 38.f, 981.f, 76.f, HudRule, 1);
+    HudRuleV(1202.f, 981.f - 38.f, 76.f, HudRule, 1);
 
-    auto GPoint = [&](double LatG, double LongG)
+    const double DispLatG = Data.bHudAccelInit ? Data.HudLatG : Data.LateralG;
+    const double DispLongG = Data.bHudAccelInit ? Data.HudLongG : Data.LongitudinalG;
+    const bool bFiniteG = FMath::IsFinite(DispLatG) && FMath::IsFinite(DispLongG);
+
+    if (!bStale && bFiniteG)
     {
-        double Lx = LatG, Ly = LongG;
+        double Lx = DispLatG;
+        double Ly = DispLongG;
         const double Mag = FMath::Sqrt(Lx * Lx + Ly * Ly);
         if (Mag > 2.0)
         {
@@ -543,139 +402,36 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* Vie
             Lx *= S;
             Ly *= S;
         }
-        return V(GCx + SW(19.f * float(Lx)), GCy - SH(19.f * float(Ly)));
-    };
-
-    const double DispLatG = Data.bHudAccelInit ? Data.HudLatG : Data.LateralG;
-    const double DispLongG = Data.bHudAccelInit ? Data.HudLongG : Data.LongitudinalG;
-    if (!bStale)
-    {
-        // Draw order per V3 spec: trail -> 1s peak ring -> live dot.
-        if (Data.GTrailCount > 0)
-        {
-            const int32 Oldest = (Data.GTrailHead - Data.GTrailCount + FTourTelemetry::GTrailCapacity) % FTourTelemetry::GTrailCapacity;
-            for (int32 I = 0; I < Data.GTrailCount; ++I)
-            {
-                const FVector2D& Sample = Data.GTrail[(Oldest + I) % FTourTelemetry::GTrailCapacity];
-                const float AlphaFrac = float(I + 1) / float(FTourTelemetry::GTrailCapacity);
-                const V Pt = GPoint(Sample.X, Sample.Y);
-                CircleFill(Pt.X, Pt.Y, 1.3f * K, ScaleAlpha(Ice, 0.90f * AlphaFrac), 1);
-            }
-        }
-
-        const FVector2D Peak = Data.bHudAccelInit ? Data.PeakGVec : FVector2D(DispLatG, DispLongG);
-        if (Peak.SizeSquared() > 1.e-6)
-        {
-            const V PeakPt = GPoint(Peak.X, Peak.Y);
-            CircleStroke(PeakPt.X, PeakPt.Y, 5.5f * K, Amber, 1.2f * K, 24, 2);
-        }
-
-        const V LivePt = GPoint(DispLatG, DispLongG);
-        CircleFill(LivePt.X, LivePt.Y, 7.f * K, ScaleAlpha(Ice, 0.19f), 2);
-        CircleFill(LivePt.X, LivePt.Y, 4.5f * K, Paper, 2);
-        CircleFill(LivePt.X, LivePt.Y, 3.5f * K, Ice, 3);
+        CircleFill(GCx + 19.f * float(Lx) * K, GCy - 19.f * float(Ly) * K, 5.f * K, HudFocus, 2);
     }
 
-    if (Data.bDualAxisG)
-    {
-        TextBaseline(SX(603.f), SY(102.f), TEXT("LAT"), 9.f, Mist, 0, "Bold", 0.8f, false, 2);
-        TextBaseline(SX(649.f), SY(102.f), TEXT("LONG"), 9.f, Mist, 0, "Bold", 0.8f, false, 2);
-        TextBaseline(SX(603.f), SY(117.f), bStale ? TEXT("--") : FormatSignedDouble(DispLatG, 2, TEXT("")), 12.f, Paper, 0, "Bold", 0.f, false, 2);
-        TextBaseline(SX(649.f), SY(117.f), bStale ? TEXT("--") : FormatSignedDouble(DispLongG, 2, TEXT("")), 12.f, Paper, 0, "Bold", 0.f, false, 2);
-    }
-    else
-    {
-        const double CombinedG = FMath::Sqrt(DispLatG * DispLatG + DispLongG * DispLongG);
-        const FString GStr = (bStale || !FMath::IsFinite(CombinedG))
-            ? TEXT("-- G")
-            : FString::Printf(TEXT("%.2f G"), CombinedG);
-        TextBaseline(SX(626.f), SY(110.f), GStr, 13.f, Paper, 0, "Bold", 0.f, false, 2);
-    }
+    const FString GStr = (bStale || !bFiniteG)
+        ? FString(TEXT("\u2014 G"))
+        : FString::Printf(TEXT("%.2f G"), FMath::Sqrt(DispLatG * DispLatG + DispLongG * DispLongG));
+    HudText(1202.f, 1040.f, GStr, 16.f, HudPaper, 0, "Bold", true, 2, 92.f, 12.f);
 
-    // Pedal bars: BRK at x=700, THR at x=732.
+    // Pedal tracks (15 x 54 upward from y=996 at x=1262 BRK and x=1304 THR).
     for (int32 I = 0; I < 2; ++I)
     {
-        const float Px = (I == 0) ? 700.f : 732.f;
+        const float Px = (I == 0) ? 1262.f : 1304.f;
         const float Input = bStale ? 0.f : FMath::Clamp(I == 0 ? View->BrakeInput : View->ThrottleInput, 0.f, 1.f);
-        const C FillCol = (I == 0) ? Crimson : Green;
-
-        TextBaseline(SX(Px), SY(24.f), I == 0 ? TEXT("BRK") : TEXT("THR"), 9.f, Mist, 0, "Bold", 0.8f, false, 2);
-        BoxF(SX(Px - 4.f), SY(29.f), SW(8.f), SH(56.f), TrackBg, 2.f * K, 1);
-
-        if (I == 0 && bAbsActive)
-        {
-            StrokeBoxF(SX(694.f), SY(27.f), SW(12.f), SH(60.f), C(0.f, 0.f, 0.f, 0.f), 2.f * K,
-                ScaleAlpha(Amber, PulseAlpha), 1.5f * K, 2);
-        }
-
-        const float FillH = 56.f * Input;
+        HudBox(Px, 942.f, 15.f, 54.f, HudRule, 1);
+        const float FillH = 54.f * Input;
         if (FillH > 0.25f)
         {
-            BoxF(SX(Px - 4.f), SY(85.f - FillH), SW(8.f), SH(FillH), FillCol, 1.f * K, 2);
+            HudBox(Px, 996.f - FillH, 15.f, FillH, (I == 0) ? HudCritical : HudPositive, 2);
         }
-
-        // 5 outer tick marks spaced every 14 px.
-        const float TickX = Px + ((I == 0) ? -11.f : 7.f);
-        for (int32 J = 0; J <= 4; ++J)
-        {
-            BoxF(SX(TickX), SY(29.f + 14.f * float(J)), SW(4.f), SH(1.f), RuleV3, 0.f, 1);
-        }
+        HudText(Px + 7.5f, 1013.f, (I == 0) ? TEXT("BRK") : TEXT("THR"), 12.f, HudSecondary, 0, "Bold", false, 2);
     }
 
-    // Steering track (683, 96, 66, 3), center x=716, live cursor & signed front-wheel angle.
-    BoxF(SX(683.f), SY(96.f), SW(66.f), SH(3.f), RuleV3, 1.f * K, 1);
-    const float SteerNorm = bStale ? 0.f : FMath::Clamp(View->SteeringInput, -1.f, 1.f);
-    if (!bStale && FMath::Abs(SteerNorm) > 0.005f)
+    // Steering rail (1254, 1022, 74, 2), marker clamped to +/-35 px, signed degree readout at (1291, 1043).
+    HudBox(1254.f, 1022.f, 74.f, 2.f, HudRule, 1);
+    if (!bStale && FMath::IsFinite(Data.SteerDeg))
     {
-        const float FillX = 716.f + FMath::Min(0.f, 33.f * SteerNorm);
-        BoxF(SX(FillX), SY(96.f), SW(FMath::Abs(33.f * SteerNorm)), SH(3.f), Ice, 0.f, 2);
+        const float OffsetPx = FMath::Clamp(float(Data.SteerDeg), -35.f, 35.f);
+        HudBox(1289.f + OffsetPx, 1019.f, 4.f, 8.f, HudPaper, 2);
     }
-    BoxF(SX(715.5f), SY(92.f), SW(1.f), SH(11.f), Paper, 0.f, 2);
-    if (!bStale)
-    {
-        BoxF(SX(714.5f + 33.f * SteerNorm), SY(94.f), SW(3.f), SH(7.f), Ice, 0.5f * K, 3);
-    }
-    const FString SteerStr = bStale ? TEXT("--°") : FormatSignedDouble(Data.SteerDeg, 1, TEXT("°"));
-    TextBaseline(SX(716.f), SY(115.f), SteerStr, 12.f, Mist, 0, "Bold", 0.f, false, 2);
-
-    // =========================================================================
-    // 5. Right Secondary Warnings Slot (1140, 774, 412, 84) — zero backdrop when quiet
-    //    Priority: Row 1 = BRAKE TEMP / FADE / LOCK; Row 2 = ESC / LAUNCH.
-    //    ABS, TCS, and shift/limiter states live strictly inside the tri-panel strip.
-    // =========================================================================
-    if (!bStale)
-    {
-        FString Row1;
-        auto AppendTag = [](FString& Dest, const TCHAR* Tag)
-        {
-            if (!Dest.IsEmpty()) Dest += TEXT("   ");
-            Dest += Tag;
-        };
-        if (Data.bBrakeWarning) AppendTag(Row1, TEXT("BRAKE TEMP"));
-        if (bIsGT3 && Data.BrakeFadeMin < 0.95) AppendTag(Row1, TEXT("FADE"));
-        if (Data.bWheelLocked) AppendTag(Row1, TEXT("LOCK"));
-
-        FString Row2;
-        if (Data.bAssistEsc) AppendTag(Row2, TEXT("ESC"));
-        if (Data.bAssistLaunch) AppendTag(Row2, TEXT("LAUNCH"));
-
-        if (!Row1.IsEmpty() || !Row2.IsEmpty())
-        {
-            GlassBox(TourHudLayout::WarningsBoxX, TourHudLayout::WarningsBoxY,
-                TourHudLayout::WarningsBoxW, TourHudLayout::WarningsBoxH, Glass, 16);
-            const float MidX = TourHudLayout::WarningsBoxX + TourHudLayout::WarningsBoxW * 0.5f;
-            const float MaxW = TourHudLayout::WarningsBoxW - 28.f;
-            if (!Row1.IsEmpty() && !Row2.IsEmpty())
-            {
-                Text(MidX, TourHudLayout::WarningsBoxY + 26.f, Row1, 14, Amber, MaxW, true);
-                Text(MidX, TourHudLayout::WarningsBoxY + 58.f, Row2, 13, Amber, MaxW, true);
-            }
-            else
-            {
-                Text(MidX, TourHudLayout::WarningsBoxY + TourHudLayout::WarningsBoxH * 0.5f,
-                    !Row1.IsEmpty() ? Row1 : Row2, 14, Amber, MaxW, true);
-            }
-        }
-    }
+    const FString SteerStr = bStale ? FString(TEXT("\u2014\u00B0")) : TourHudLayout::FormatSignedSteerDeg(Data.SteerDeg);
+    HudText(1291.f, 1043.f, SteerStr, 14.f, HudPaper, 0, "Bold", true, 2, 74.f, 11.f);
 }
 }

@@ -131,23 +131,89 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
 
 void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
 {
-    const auto& Lap=View->Lap;
-    const bool Spectate=Car.IsSpectatorSession();
-    const bool Multi=Car.IsMultiCarSession();
-    if (!Spectate && !Car.bStraight)
+    if (Car.bStraight || Car.Route.Length <= 0.) return;
+    const auto& Pts = TourMenu::DiagramPoints(Car.ActiveTrackId());
+    const int32 Count = Pts.Num();
+    if (Count < 4) return;
+
+    constexpr float K = TourHudLayout::DesignToSlate;
+    constexpr float BoxX = TourHudLayout::MinimapDesignX; // 1596
+    constexpr float BoxY = TourHudLayout::MinimapDesignY; // 162
+    constexpr float BoxW = TourHudLayout::MinimapDesignW; // 288
+    constexpr float BoxH = TourHudLayout::MinimapDesignH; // 198
+    constexpr float FitW = 258.f;
+    constexpr float FitH = 174.f;
+
+    FScopedClip Clip(*this, BoxX, BoxY, BoxW, BoxH);
+
+    // Compute exact uniform fit of DiagramPoints inside 258 x 174 centered in (1596, 162, 288, 198).
+    FVector2D MinPt(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
+    FVector2D MaxPt(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
+    for (const FVector2D& Q : Pts)
     {
-        GlassBox(48,596,226,169,Glass,16);
-        TArray<double> Others;
-        if (Multi && Car.Route.Length>0.)
+        MinPt = FVector2D::Min(MinPt, Q);
+        MaxPt = FVector2D::Max(MaxPt, Q);
+    }
+    const double SpanX = FMath::Max(1.e-4, MaxPt.X - MinPt.X);
+    const double SpanY = FMath::Max(1.e-4, MaxPt.Y - MinPt.Y);
+    const double ScaleFit = FMath::Min(double(FitW) / SpanX, double(FitH) / SpanY);
+    const FVector2D MidPt = (MinPt + MaxPt) * 0.5;
+    const FVector2D CenterDesign(double(BoxX) + double(BoxW) * 0.5, double(BoxY) + double(BoxH) * 0.5);
+
+    auto ToSlate = [&](const FVector2D& Q) -> V
+    {
+        const FVector2D D = CenterDesign + (Q - MidPt) * ScaleFit;
+        return V(float(D.X) * K, float(D.Y) * K);
+    };
+
+    TArray<V> Loop;
+    Loop.Reserve(Count + 1);
+    for (const FVector2D& Q : Pts) Loop.Add(ToSlate(Q));
+    Loop.Add(V(Loop[0]));
+
+    // Closed 3 px paper line over 8 px ink casing; zero plate, legend, headings or sector rainbow.
+    Path(TArray<V>(Loop), HudInk, 8.f * K, 0);
+    Path(MoveTemp(Loop), HudPaper, 3.f * K, 1);
+
+    auto SampleCarSlatePos = [&](const ATourDriver* Driver) -> V
+    {
+        double Frac = FMath::Fmod(Driver->Lap.Previous / Car.Route.Length, 1.0);
+        if (Frac < 0.0) Frac += 1.0;
+        const int32 Idx = FMath::Clamp(int32(Frac * double(Count)), 0, Count - 1);
+        return ToSlate(Pts[Idx]);
+    };
+
+    // Draw other cars first (radius 4.5 ice, 2 px ink outline), then focus car last (radius 7 lime, 2 px ink outline).
+    // Use distinct Slate depths for ink outline vs fill so Slate batching can never sort an outline over its dot.
+    if (Car.IsMultiCarSession())
+    {
+        const auto& Rows = Car.GetStandings();
+        if (Rows.Num() > 0)
         {
-            for (int32 I=0;I<Car.GetRaceCarCount();++I)
+            for (int32 I = Rows.Num() - 1; I >= 0; --I)
             {
-                const ATourDriver* Other=Car.GetRaceCar(I);
-                if (Other && Other!=View) Others.Add(Other->Lap.Previous/Car.Route.Length);
+                const ATourDriver* Other = Car.GetRaceCar(Rows[I].CarIndex);
+                if (!Other || Other == View) continue;
+                const V Pos = SampleCarSlatePos(Other);
+                CircleFill(Pos.X, Pos.Y, 6.5f * K, HudInk, 2);
+                CircleFill(Pos.X, Pos.Y, 4.5f * K, HudIce, 3);
             }
         }
-        Map(161,680,180,Lap.Previous/Car.Route.Length,Others.Num()?&Others:nullptr,
-            Car.ActiveTrackId(),View->Instruments.GetSectorFraction(0));
+        else
+        {
+            for (int32 I = 0; I < Car.GetRaceCarCount(); ++I)
+            {
+                const ATourDriver* Other = Car.GetRaceCar(I);
+                if (!Other || Other == View) continue;
+                const V Pos = SampleCarSlatePos(Other);
+                CircleFill(Pos.X, Pos.Y, 6.5f * K, HudInk, 2);
+                CircleFill(Pos.X, Pos.Y, 4.5f * K, HudIce, 3);
+            }
+        }
     }
+
+    const V FocusPos = SampleCarSlatePos(View);
+    CircleFill(FocusPos.X, FocusPos.Y, 9.f * K, HudInk, 4);
+    CircleFill(FocusPos.X, FocusPos.Y, 7.f * K, HudFocus, 5);
 }
 }

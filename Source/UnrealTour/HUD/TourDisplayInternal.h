@@ -25,9 +25,57 @@ inline C ScaleAlpha(C Color,float Alpha)
 inline const C Paper=RGB(0xffffff), Lime=RGB(0xdcff39), Ink=RGB(0x10161d), Mist=RGB(0xd1d9e2);
 inline const C Glass=RGB(0x0b121c,.84f), Rule=RGB(0xffffff,.22f), Edge=RGB(0xffffff,.16f), Amber=RGB(0xff9846);
 inline const C Ice=RGB(0x63d2ff), Crimson=RGB(0xff4d4f), Muted=RGB(0x64748b);
-inline const C Green=RGB(0x50e5ae), RuleV3=RGB(0xffffff,.275f), TrackBg=RGB(0xffffff,.16f);
-inline const C GlassTop=RGB(0x192531,.78f), GlassMid=RGB(0x0b131f,.925f), GlassBot=RGB(0x070d16,.85f);
-inline const C BrakeFill=RGB(0xd51f34,1.f), BrakeTopEdge=RGB(0xff8391,1.f);
+inline const C Green=RGB(0x50e5ae);
+
+// Unified In-Race HUD Visual Language (HUD-FullOverhaul-Spec.md / Item 166-167).
+inline const C HudInk=RGB(0x080e16,1.f);
+inline const C HudSmoke=RGB(0x080e16,.86f);
+inline const C HudEdge=RGB(0xffffff,.25f);
+inline const C HudRule=RGB(0xffffff,.16f);
+inline const C HudPaper=RGB(0xf5f8fb);
+inline const C HudSecondary=RGB(0xb1bdc9);
+inline const C HudFocus=RGB(0xcaff45);
+inline const C HudIce=RGB(0x5cd7ff);
+inline const C HudPositive=RGB(0x52e4ae);
+inline const C HudCaution=RGB(0xffb44b);
+inline const C HudCritical=RGB(0xff494e);
+inline const C HudBrakeBg=RGB(0xa8202e);
+inline const C HudSignalRed=RGB(0xff242f);
+inline const C HudColdBlue=RGB(0x629eff);
+inline const C HudSocketDark=RGB(0x230d12);
+inline const C HudGRing=RGB(0xffffff,.32f);
+
+// Continuous per-sRGB-channel thermal color ramp (55 -> OptLow -> Mid -> OptHigh -> 120 -> 140 C).
+inline C HudThermalColor(double TempC, double OptLowC = 75., double OptHighC = 105.)
+{
+    const bool bOptValid = FMath::IsFinite(OptLowC) && FMath::IsFinite(OptHighC) && (OptHighC > OptLowC + 2.0);
+    const double Low = bOptValid ? FMath::Clamp(OptLowC, 57.0, 110.0) : 75.0;
+    const double High = bOptValid ? FMath::Clamp(OptHighC, Low + 2.0, 130.0) : 105.0;
+    const double Mid = 0.5 * (Low + High);
+    const double T4 = FMath::Max(High + 5.0, 120.0);
+    const double T5 = FMath::Max(T4 + 5.0, 140.0);
+
+    const double StopsT[6] = {55.0, Low, Mid, High, T4, T5};
+    constexpr uint8 StopsRGB[6][3] = {
+        {0x62, 0x9e, 0xff}, // 55 C  #629EFF
+        {0x5c, 0xd7, 0xff}, // Low   #5CD7FF (Ice)
+        {0x52, 0xe4, 0xae}, // Mid   #52E4AE (Positive)
+        {0xca, 0xff, 0x45}, // High  #CAFF45 (Focus/Lime)
+        {0xff, 0xb4, 0x4b}, // 120 C #FFB44B (Caution)
+        {0xff, 0x49, 0x4e}, // 140 C #FF494E (Critical)
+    };
+
+    const double Clamped = FMath::IsFinite(TempC) ? FMath::Clamp(TempC, StopsT[0], StopsT[5]) : StopsT[0];
+    int32 Idx = 1;
+    while (Idx < 5 && Clamped > StopsT[Idx]) ++Idx;
+    const double A = StopsT[Idx - 1];
+    const double B = StopsT[Idx];
+    const double T = (B > A) ? FMath::Clamp((Clamped - A) / (B - A), 0.0, 1.0) : 0.0;
+    const uint8 R = uint8(FMath::RoundToInt(FMath::Lerp(double(StopsRGB[Idx - 1][0]), double(StopsRGB[Idx][0]), T)));
+    const uint8 G = uint8(FMath::RoundToInt(FMath::Lerp(double(StopsRGB[Idx - 1][1]), double(StopsRGB[Idx][1]), T)));
+    const uint8 Bl = uint8(FMath::RoundToInt(FMath::Lerp(double(StopsRGB[Idx - 1][2]), double(StopsRGB[Idx][2]), T)));
+    return C::FromSRGBColor(FColor(R, G, Bl, 255));
+}
 
 inline FString CleanValue(FString Text)
 {
@@ -104,6 +152,202 @@ struct FPanel
     {
         FSlateDrawElement::MakeGradient(List,Z+Depth,At(X,Y,W,H),MoveTemp(Stops),Orientation,ESlateDrawEffect::None,FVector4f(Radius,Radius,Radius,Radius));
     }
+    struct FScopedClip
+    {
+        FSlateWindowElementList& List;
+        FScopedClip(const FPanel& P, float DesignX, float DesignY, float DesignW, float DesignH)
+            : List(P.List)
+        {
+            constexpr float K = TourHudLayout::DesignToSlate;
+            List.PushClip(FSlateClippingZone(P.At(DesignX * K, DesignY * K, DesignW * K, DesignH * K)));
+        }
+        ~FScopedClip() { List.PopClip(); }
+    };
+
+    float SnapRuleSlate(float DesignPx = 1.f) const
+    {
+        constexpr float K = TourHudLayout::DesignToSlate;
+        const float Scale = FMath::Max(0.25f, Geo.GetAccumulatedLayoutTransform().GetScale());
+        return FMath::Max(DesignPx * K, 1.f / Scale);
+    }
+
+    void HudBox(float DesignX, float DesignY, float DesignW, float DesignH, C Color, int Depth = 0) const
+    {
+        if (DesignW <= 0.f || DesignH <= 0.f) return;
+        constexpr float K = TourHudLayout::DesignToSlate;
+        FSlateDrawElement::MakeBox(List, Z + Depth,
+            At(DesignX * K, DesignY * K, DesignW * K, DesignH * K),
+            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
+    }
+
+    void HudRuleH(float DesignX, float DesignY, float DesignW, C Color, int Depth = 1) const
+    {
+        if (DesignW <= 0.f) return;
+        constexpr float K = TourHudLayout::DesignToSlate;
+        FSlateDrawElement::MakeBox(List, Z + Depth,
+            At(DesignX * K, DesignY * K, DesignW * K, SnapRuleSlate(1.f)),
+            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
+    }
+
+    void HudRuleV(float DesignX, float DesignY, float DesignH, C Color, int Depth = 1) const
+    {
+        if (DesignH <= 0.f) return;
+        constexpr float K = TourHudLayout::DesignToSlate;
+        FSlateDrawElement::MakeBox(List, Z + Depth,
+            At(DesignX * K, DesignY * K, SnapRuleSlate(1.f), DesignH * K),
+            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
+    }
+
+    void HudGlass(float DesignX, float DesignY, float DesignW, float DesignH, float Alpha = 1.f, int Depth = 0) const
+    {
+        HudBox(DesignX, DesignY, DesignW, DesignH, ScaleAlpha(HudSmoke, Alpha), Depth);
+        HudRuleH(DesignX, DesignY, DesignW, ScaleAlpha(HudEdge, Alpha), Depth + 1);
+    }
+
+    // Unified HUD baseline-anchored text in 1920x1080 design coordinates with true tabular digit advances.
+    // Align: -1 = left (start), 0 = center (middle), +1 = right (end).
+    void HudText(float DesignX, float DesignBaselineY, const FString& Value, float EmPx1080, C Color,
+        int Align = -1, FName Face = "Bold", bool bTabular = true, int Depth = 2,
+        float MaxWidthDesign = 0.f, float MinEmPx1080 = 9.f) const
+    {
+        if (Value.IsEmpty()) return;
+        constexpr float K = TourHudLayout::DesignToSlate;
+
+        bool bHasDigit = false;
+        if (bTabular)
+        {
+            for (TCHAR Ch : Value)
+            {
+                if (Ch >= TEXT('0') && Ch <= TEXT('9')) { bHasDigit = true; break; }
+            }
+        }
+
+        auto MeasureRunWithSpaces = [&](const FString& Run, const FSlateFontInfo& F, float SpaceW,
+            int32& OutLead, int32& OutTrail, float& OutCoreW) -> float
+        {
+            OutLead = 0;
+            while (OutLead < Run.Len() && Run[OutLead] == TEXT(' ')) ++OutLead;
+            OutTrail = 0;
+            while (OutLead + OutTrail < Run.Len() && Run[Run.Len() - 1 - OutTrail] == TEXT(' ')) ++OutTrail;
+            const int32 CoreLen = Run.Len() - OutLead - OutTrail;
+            OutCoreW = (CoreLen > 0) ? float(Measure->Measure(Run.Mid(OutLead, CoreLen), F).X) : 0.f;
+            return float(OutLead + OutTrail) * SpaceW + OutCoreW;
+        };
+
+        auto MeasureLayout = [&](float TestEm, FSlateFontInfo& OutFont, float& OutDigitW, float& OutSpaceW, float& OutTotalW)
+        {
+            const float PtSize = FMath::Max(5.5f, TestEm * 0.625f);
+            OutFont = FCoreStyle::GetDefaultFontStyle(Face, PtSize);
+            OutDigitW = 0.f;
+            OutSpaceW = FMath::Max(1.f, float(Measure->Measure(TEXT("A A"), OutFont).X - Measure->Measure(TEXT("AA"), OutFont).X));
+            if (!bHasDigit)
+            {
+                OutTotalW = float(Measure->Measure(Value, OutFont).X);
+                return;
+            }
+            for (TCHAR D = TEXT('0'); D <= TEXT('9'); ++D)
+            {
+                const FString S(1, &D);
+                OutDigitW = FMath::Max(OutDigitW, float(Measure->Measure(S, OutFont).X));
+            }
+            OutTotalW = 0.f;
+            int32 RunStart = -1;
+            for (int32 I = 0; I <= Value.Len(); ++I)
+            {
+                const bool bIsDigit = (I < Value.Len()) && (Value[I] >= TEXT('0') && Value[I] <= TEXT('9'));
+                if (I == Value.Len() || bIsDigit)
+                {
+                    if (RunStart >= 0)
+                    {
+                        int32 Lead = 0, Trail = 0;
+                        float CoreW = 0.f;
+                        OutTotalW += MeasureRunWithSpaces(Value.Mid(RunStart, I - RunStart), OutFont, OutSpaceW, Lead, Trail, CoreW);
+                        RunStart = -1;
+                    }
+                    if (bIsDigit) OutTotalW += OutDigitW;
+                }
+                else if (RunStart < 0)
+                {
+                    RunStart = I;
+                }
+            }
+        };
+
+        float ChosenEm = EmPx1080;
+        FSlateFontInfo Font;
+        float DigitW = 0.f, SpaceW = 0.f, TotalW = 0.f;
+        MeasureLayout(ChosenEm, Font, DigitW, SpaceW, TotalW);
+
+        if (MaxWidthDesign > 0.f)
+        {
+            const float MaxSlateW = MaxWidthDesign * K;
+            if (TotalW > MaxSlateW && TotalW > 1.f)
+            {
+                ChosenEm = FMath::Clamp(ChosenEm * (MaxSlateW / TotalW), MinEmPx1080, EmPx1080);
+                MeasureLayout(ChosenEm, Font, DigitW, SpaceW, TotalW);
+                while (TotalW > MaxSlateW && ChosenEm > MinEmPx1080 + 0.5f)
+                {
+                    ChosenEm = FMath::Max(MinEmPx1080, ChosenEm - 1.f);
+                    MeasureLayout(ChosenEm, Font, DigitW, SpaceW, TotalW);
+                }
+            }
+        }
+
+        const float MaxCharH = float(Measure->GetMaxCharacterHeight(Font, 1.f));
+        const float BaselineOff = MaxCharH + float(Measure->GetBaseline(Font, 1.f));
+        const float DrawY = DesignBaselineY * K - BaselineOff;
+        const float AnchorX = DesignX * K;
+        float CursorX = (Align < 0) ? AnchorX : (Align > 0) ? (AnchorX - TotalW) : (AnchorX - TotalW * 0.5f);
+
+        if (!bHasDigit)
+        {
+            const FVector2D Extent = Measure->Measure(Value, Font);
+            FSlateDrawElement::MakeText(List, Z + Depth, At(CursorX, DrawY, Extent.X, Extent.Y),
+                Value, Font, ESlateDrawEffect::None, Color);
+            return;
+        }
+
+        int32 RunStart = -1;
+        for (int32 I = 0; I <= Value.Len(); ++I)
+        {
+            const bool bIsDigit = (I < Value.Len()) && (Value[I] >= TEXT('0') && Value[I] <= TEXT('9'));
+            if (I == Value.Len() || bIsDigit)
+            {
+                if (RunStart >= 0)
+                {
+                    const FString Run = Value.Mid(RunStart, I - RunStart);
+                    int32 Lead = 0, Trail = 0;
+                    float CoreW = 0.f;
+                    const float RunW = MeasureRunWithSpaces(Run, Font, SpaceW, Lead, Trail, CoreW);
+                    const int32 CoreLen = Run.Len() - Lead - Trail;
+                    if (CoreLen > 0)
+                    {
+                        const FString Core = Run.Mid(Lead, CoreLen);
+                        const FVector2D Ext = Measure->Measure(Core, Font);
+                        FSlateDrawElement::MakeText(List, Z + Depth, At(CursorX + float(Lead) * SpaceW, DrawY, Ext.X, Ext.Y),
+                            Core, Font, ESlateDrawEffect::None, Color);
+                    }
+                    CursorX += RunW;
+                    RunStart = -1;
+                }
+                if (bIsDigit)
+                {
+                    const TCHAR Ch = Value[I];
+                    const FString DigitStr(1, &Ch);
+                    const FVector2D Ext = Measure->Measure(DigitStr, Font);
+                    const float PadX = FMath::Max(0.f, (DigitW - float(Ext.X)) * 0.5f);
+                    FSlateDrawElement::MakeText(List, Z + Depth, At(CursorX + PadX, DrawY, Ext.X, Ext.Y),
+                        DigitStr, Font, ESlateDrawEffect::None, Color);
+                    CursorX += DigitW;
+                }
+            }
+            else if (RunStart < 0)
+            {
+                RunStart = I;
+            }
+        }
+    }
+
     // Baseline-anchored typography for V3 motorsport instruments.
     // EmPx1080 is the 1920x1080 design em height; converted to 1600x900 Slate points (5/6 * 72/96 = 0.625).
     // Align: -1 = left (start), 0 = center (middle), +1 = right (end).
@@ -197,10 +441,9 @@ struct FPanel
     void Settings(const ATourDriver& Car) const;
     void Broadcast(const ATourDriver& Car) const;
 private:
-    int32 DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;
-    void DrawLapTimerAndAlerts(const ATourDriver* View) const;
+    void DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;
+    void DrawLapTimerAndAlerts(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const;
-    void DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32 FocusRank) const;
     void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawPerfOverlay(const ATourDriver& Car) const;
     void DrawStartLights(const ATourDriver& Car) const;

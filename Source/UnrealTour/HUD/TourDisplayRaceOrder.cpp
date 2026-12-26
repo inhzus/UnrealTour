@@ -2,72 +2,113 @@
 
 namespace TourUI
 {
-int32 FPanel::DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const
+void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) const
 {
-    const auto& Lap=View->Lap;
-    const auto& Data=View->Instruments;
-    const auto& Rows=Car.GetStandings();
-    const bool Spectate=Car.IsSpectatorSession();
-    const bool Multi=Car.IsMultiCarSession();
-    GlassBox(48,39,348,58,Glass,29);
-    Box(61,50,110,36,Lime,18);
-    Text(116,68,Spectate?TEXT("LIVE"):Car.bAutoDrive?TEXT("AUTO"):TEXT("DRIVE"),14,Ink,96,true);
-    Text(192,68,FString::Printf(TEXT("LAP   %02d"),Lap.Count+1),17,Paper,115);
-    Text(324,68,Multi?TEXT("GAP"):FString::Printf(TEXT("S%d"),Data.Sector),12,Mist,62);
-    int32 FocusRank=1;
-    if (Multi)
+    const auto& Rows = Car.GetStandings();
+    const bool bSpectate = Car.IsSpectatorSession();
+    const bool bMulti = Car.IsMultiCarSession();
+    const bool bFooter = bSpectate || Car.bAutoDrive;
+
+    const FTourHudRect OrderRect = TourHudLayout::ComputeOrderRect(
+        Car.Settings.bHud, bMulti, Rows.Num(),
+        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
+
+    if (OrderRect.bVisible)
     {
-        for (int I=0;I<Rows.Num();++I)
+        int32 FocusRowIdx = 0;
+        int32 FocusRank = 1;
+        for (int32 I = 0; I < Rows.Num(); ++I)
         {
-            const auto& R=Rows[I];
-            const bool On=R.CarIndex==Car.GetFocusCarIndex();
-            if (On) FocusRank=R.Rank;
-            const float Y=128+I*43;
-            if (On) Box(48,Y-20,348,40,Lime,8);
-            else GlassBox(48,Y-20,348,40,Glass,8,RGB(0xffffff,.12f));
-            Text(69,Y,FString::FromInt(R.Rank),16,On?Ink:Paper,32);
-            Text(109,Y,R.Identity.Role==TourRace::ECarRole::Human?FString(TEXT("PLAYER")):R.Identity.ShortCode,15,On?Ink:Paper,79);
-            if (R.Identity.Role!=TourRace::ECarRole::Human)
-                Text(177,Y,PersonalityTag(R.Identity.Personality),10,On?Ink:Mist,91);
-            const FString Gap=R.Rank==1?FString(TEXT("LEADER")):R.LapsBehind>0?
-                FString::Printf(TEXT("+%d LAP%s"),R.LapsBehind,R.LapsBehind==1?TEXT(""):TEXT("S")):FString::Printf(TEXT("+%.3f"),R.GapToLeaderS);
-            Text(333,Y,Gap,13,On?Ink:Paper,106,true);
+            if (Rows[I].CarIndex == Car.GetFocusCarIndex())
+            {
+                FocusRowIdx = I;
+                FocusRank = Rows[I].Rank;
+                break;
+            }
+        }
+
+        int32 StartIdx = 0;
+        int32 DisplayCount = 0;
+        TourHudLayout::ComputeOrderWindow(Rows.Num(), FocusRowIdx, StartIdx, DisplayCount);
+
+        const float PanelX = TourHudLayout::LeftRailDesignX;
+        const float PanelY = TourHudLayout::LeftRailDesignTopY;
+        const float PanelW = TourHudLayout::LeftRailDesignW;
+        const float PanelH = TourHudLayout::OrderHeaderDesignH + float(DisplayCount) * TourHudLayout::OrderRowDesignH;
+        const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
+
+        FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+        HudGlass(PanelX, PanelY, PanelW, PanelH);
+
+        // Header: P4 / 8 and GAP.
+        const FString PosStr = FString::Printf(TEXT("P%d"), FocusRank);
+        HudText(51.f, 60.f, PosStr, 19.f, HudFocus, -1, "Bold", true, 2);
+        const float TotalX = (FocusRank >= 10) ? 94.f : 84.f;
+        HudText(TotalX, 60.f, FString::Printf(TEXT("/ %d"), Rows.Num()), 14.f, HudSecondary, -1, "Bold", true, 2);
+        HudText(279.f, 59.f, TEXT("GAP"), 12.f, HudSecondary, 1, "Bold", false, 2);
+
+        for (int32 I = 0; I < DisplayCount; ++I)
+        {
+            const auto& R = Rows[StartIdx + I];
+            const bool bOn = (R.CarIndex == Car.GetFocusCarIndex());
+            const float RowY = 72.f + float(I) * TourHudLayout::OrderRowDesignH;
+
+            HudRuleH(PanelX, RowY, PanelW, HudRule, 1);
+            if (bOn)
+            {
+                HudBox(PanelX, RowY, PanelW, TourHudLayout::OrderRowDesignH, ScaleAlpha(HudFocus, 0.095f), 1);
+                HudBox(PanelX, RowY, 3.f, TourHudLayout::OrderRowDesignH, HudFocus, 2);
+            }
+
+            HudText(60.f, RowY + 24.f, FString::FromInt(R.Rank), 17.f, bOn ? HudFocus : HudSecondary, 0, "Bold", true, 3);
+            const FString Code = (R.Identity.Role == TourRace::ECarRole::Human)
+                ? FString(TEXT("PLY"))
+                : R.Identity.ShortCode;
+            HudText(87.f, RowY + 24.f, Code, 18.f, bOn ? HudFocus : HudPaper, -1, "Bold", false, 3, 74.f, 12.f);
+
+            const FString Gap = (bGridHold || R.Rank == 1)
+                ? FString(TEXT("\u2014"))
+                : (R.LapsBehind > 0)
+                    ? FString::Printf(TEXT("+%dL"), R.LapsBehind)
+                    : FString::Printf(TEXT("+%.3f"), R.GapToLeaderS);
+            HudText(279.f, RowY + 24.f, Gap, 17.f, bOn ? HudFocus : HudPaper, 1, "Regular", true, 3, 108.f, 11.f);
         }
     }
-    if (Car.bAutoDrive)
-    {
-        const int Y=Multi?121+43*Rows.Num():111;
-        GlassBox(48,Y,190,40,Glass,20);
-        Text(143,Y+20,Spectate?TEXT("EXIT SPECTATE"):TEXT("EXIT AI"),12,Paper,160,true);
-    }
-    return FocusRank;
-}
 
-void FPanel::DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32 FocusRank) const
-{
-    const bool Spectate=Car.IsSpectatorSession();
-    if (Spectate)
+    // Flush Auto / Spectate footer directly beneath the order tower (or at y=36 if alone).
+    const FTourHudRect FooterRect = TourHudLayout::ComputeLeftFooterRect(
+        Car.Settings.bHud, bMulti, Rows.Num(), bFooter,
+        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
+    if (FooterRect.bVisible)
     {
-        // HUD V3: Spectate control bar shifted (+444, -106) to (492, 668, 615, 84) cleanly above the tri-panel strip.
-        constexpr float DX=TourHudLayout::SpectateBarX-48.f;
-        constexpr float DY=TourHudLayout::SpectateBarY-774.f;
-        GlassBox(TourHudLayout::SpectateBarX,TourHudLayout::SpectateBarY,TourHudLayout::SpectateBarW,TourHudLayout::SpectateBarH,Glass,42);
-        Arrow(80.f+DX,816.f+DY,-1); Arrow(631.f+DX,816.f+DY,1);
-        Text(101.f+DX,816.f+DY,TEXT("Prev"),14,Paper,65);
-        Box(162.f+DX,792.f+DY,1,48,Rule);
-        Text(178.f+DX,799.f+DY,FString::Printf(TEXT("SPECTATING  /  P%02d"),FocusRank),10,Lime,136);
-        Text(178.f+DX,831.f+DY,View->GetDriverIdentity().ShortCode,20,Paper,120,false,"BoldItalic");
-        GlassBox(332.f+DX,789.f+DY,174,26,RGB(0xffffff,.08f),13,RGB(0xffffff,.18f));
-        Text(419.f+DX,802.f+DY,PersonalityTag(View->GetDriverIdentity().Personality),11,Paper,154,true);
-        Text(419.f+DX,834.f+DY,TEXT("TAB  [ ]  1–8  LB/RB"),11,Mist,184,true);
-        Text(529.f+DX,816.f+DY,TEXT("Next car"),14,Paper,88);
-    }
-    else
-    {
-        // HUD V3: Drive control bar compacted to (48, 774, 408, 84) with 24px gap to the bottom-center tri-panel strip.
-        GlassBox(TourHudLayout::DriveBarX,TourHudLayout::DriveBarY,TourHudLayout::DriveBarW,TourHudLayout::DriveBarH,Glass,16);
-        Text(70.f,800.f,TEXT("M  Menu     V  View     RMB  Look"),13,Paper,364.f);
-        Text(70.f,832.f,Car.IsManualDrive()?TEXT("F1  Settings     F3  Perf"):TEXT("F3  Perf"),13,Paper,364.f);
+        constexpr float K = TourHudLayout::DesignToSlate;
+        const float PanelX = TourHudLayout::LeftRailDesignX;
+        const float PanelY = FooterRect.Y / K;
+        const float PanelW = TourHudLayout::LeftRailDesignW;
+        const float PanelH = TourHudLayout::LeftFooterDesignH;
+
+        FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+        HudGlass(PanelX, PanelY, PanelW, PanelH);
+
+        if (bSpectate)
+        {
+            // Crisp vector chevrons centered in x=36..84 (cx=60) and x=246..294 (cx=270).
+            const float Cy = (PanelY + PanelH * 0.5f) * K;
+            const float Dx = 5.5f * K;
+            const float Dy = 6.5f * K;
+            const float LeftCx = 60.f * K;
+            const float RightCx = 270.f * K;
+            Path({V(LeftCx + Dx * 0.5f, Cy - Dy), V(LeftCx - Dx * 0.5f, Cy), V(LeftCx + Dx * 0.5f, Cy + Dy)}, HudPaper, 2.f * K, 2);
+            Path({V(RightCx - Dx * 0.5f, Cy - Dy), V(RightCx + Dx * 0.5f, Cy), V(RightCx - Dx * 0.5f, Cy + Dy)}, HudPaper, 2.f * K, 2);
+            if (Car.bAutoDrive)
+            {
+                HudText(165.f, PanelY + 28.f, TEXT("EXIT"), 15.f, HudPaper, 0, "Bold", false, 2, 148.f);
+            }
+        }
+        else if (Car.bAutoDrive)
+        {
+            HudText(165.f, PanelY + 28.f, TEXT("EXIT AI"), 15.f, HudPaper, 0, "Bold", false, 2, 234.f);
+        }
     }
 }
 }

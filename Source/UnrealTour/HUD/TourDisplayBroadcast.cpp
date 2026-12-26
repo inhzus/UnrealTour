@@ -13,10 +13,9 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     const auto* View=Car.GetFocusedCar();
     if (!View) View=&Car;
 
-    const int32 FocusRank=DrawRaceOrder(Car,View);
-    DrawLapTimerAndAlerts(View);
+    DrawRaceOrder(Car,View);
+    DrawLapTimerAndAlerts(Car,View);
     DrawMinimap(Car,View);
-    DrawControlBar(Car,View,FocusRank);
     DrawInstrumentCluster(Car,View);
     DrawStartLights(Car);
     DrawPerfOverlay(Car);

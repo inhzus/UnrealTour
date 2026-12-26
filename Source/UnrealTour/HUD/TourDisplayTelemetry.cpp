@@ -29,6 +29,77 @@ void FTourTelemetry::UpdateGear(double SignedKph, float Throttle)
     Rpm=FMath::Clamp(Ratio*Redline,950.+1400.*Throttle,Redline);
 }
 
+void FTourTelemetry::FTireDisplaySnapshot::ResetThermalHistory()
+{
+    DisplayTempC = 0.;
+    DisplayTempIntC = 0;
+    TextRefreshAccumS = 0.;
+    bTempSeeded = false;
+}
+
+void FTourTelemetry::FTireDisplaySnapshot::UpdateThermalDisplay(
+    double Dt, bool bThermalEnabled, bool bUseThreeZone,
+    double InInnerC, double InMidC, double InOuterC,
+    double InFlashC, bool bInFlashValid,
+    double InOptLowC, double InOptHighC)
+{
+    bThreeZone = bUseThreeZone;
+    const bool bOptValid = FMath::IsFinite(InOptLowC) && FMath::IsFinite(InOptHighC) && (InOptHighC > InOptLowC + 2.0);
+    OptimalLowC = bOptValid ? InOptLowC : 75.;
+    OptimalHighC = bOptValid ? InOptHighC : 105.;
+
+    if (!bThermalEnabled)
+    {
+        TempInnerC = TempMidC = TempOuterC = FlashTempC = 0.;
+        bThermalValid = false;
+        bFlashValid = false;
+        ResetThermalHistory();
+        return;
+    }
+
+    const bool bTreadOk = bUseThreeZone
+        ? (FMath::IsFinite(InInnerC) && FMath::IsFinite(InMidC) && FMath::IsFinite(InOuterC))
+        : FMath::IsFinite(InMidC);
+
+    TempInnerC = bTreadOk ? (bUseThreeZone ? InInnerC : InMidC) : 0.;
+    TempMidC = bTreadOk ? InMidC : 0.;
+    TempOuterC = bTreadOk ? (bUseThreeZone ? InOuterC : InMidC) : 0.;
+    bFlashValid = bUseThreeZone && bInFlashValid && FMath::IsFinite(InFlashC);
+    FlashTempC = bFlashValid ? InFlashC : 0.;
+    bThermalValid = bTreadOk || bFlashValid;
+
+    if (!bThermalValid)
+    {
+        ResetThermalHistory();
+        return;
+    }
+
+    const double TargetC = bUseThreeZone
+        ? (bFlashValid ? FlashTempC : ((TempInnerC + TempMidC + TempOuterC) / 3.0))
+        : TempMidC;
+
+    if (!bTempSeeded)
+    {
+        DisplayTempC = TargetC;
+        DisplayTempIntC = FMath::RoundToInt32(TargetC);
+        TextRefreshAccumS = 0.;
+        bTempSeeded = true;
+        return;
+    }
+
+    if (Dt > 0. && Dt <= 0.25)
+    {
+        const double TauS = (TargetC >= DisplayTempC) ? 0.045 : 0.120;
+        DisplayTempC += (TargetC - DisplayTempC) * (1.0 - FMath::Exp(-Dt / TauS));
+        TextRefreshAccumS += Dt;
+        if (TextRefreshAccumS >= 0.100)
+        {
+            TextRefreshAccumS = FMath::Fmod(TextRefreshAccumS, 0.100);
+            DisplayTempIntC = FMath::RoundToInt32(DisplayTempC);
+        }
+    }
+}
+
 void FTourTelemetry::ResetHudVisualHistory()
 {
     bHudAccelInit = false;
@@ -46,7 +117,11 @@ void FTourTelemetry::ResetHudVisualHistory()
     PeakGVec = FVector2D::ZeroVector;
     AbsHoldTimerS = 0.;
     TcHoldTimerS = 0.;
+    WheelLockHoldTimerS = 0.;
+    LapInvalidAlertTimerS = 0.;
+    bPrevLapValid = true;
     ShiftFlashTimerS = 0.;
+    for (auto& Snap : TireDisplay) Snap.ResetThermalHistory();
 }
 
 void FTourTelemetry::UpdateHudAccel(double Dt, const FVector& WorldVelMps, const FVector& Forward)
@@ -158,6 +233,39 @@ void FTourTelemetry::UpdateAidHold(double Dt, bool bAbsArmed, bool bAbsRawActive
     }
 }
 
+void FTourTelemetry::UpdateAlertTimers(double Dt, bool bWheelLockedRaw, bool bLapValid, double LapElapsedS)
+{
+    constexpr double LockHoldDurationS = 0.150;
+    constexpr double LapInvalidDurationS = 2.500;
+    const double SafeDt = (Dt > 0. && Dt <= 0.25) ? Dt : 0.;
+
+    if (bWheelLockedRaw)
+    {
+        WheelLockHoldTimerS = LockHoldDurationS;
+    }
+    else
+    {
+        WheelLockHoldTimerS = FMath::Max(0., WheelLockHoldTimerS - SafeDt);
+    }
+
+    if (!bLapValid)
+    {
+        if (bPrevLapValid && LapElapsedS > 0.)
+        {
+            LapInvalidAlertTimerS = LapInvalidDurationS;
+        }
+        else
+        {
+            LapInvalidAlertTimerS = FMath::Max(0., LapInvalidAlertTimerS - SafeDt);
+        }
+    }
+    else
+    {
+        LapInvalidAlertTimerS = 0.;
+    }
+    bPrevLapValid = bLapValid;
+}
+
 void FTourTelemetry::UpdateShiftFlash(double Dt, bool bIsGT3, int32 DisplayGear)
 {
     constexpr double FlashDurationS = 0.100;
@@ -208,6 +316,76 @@ void FTourTelemetry::ResetRun()
 
 namespace TourHudLayout
 {
+void ComputeOrderWindow(int32 TotalRows, int32 FocusRowIndex, int32& OutStartIndex, int32& OutDisplayCount)
+{
+    if (TotalRows <= 0)
+    {
+        OutStartIndex = 0;
+        OutDisplayCount = 0;
+        return;
+    }
+    OutDisplayCount = FMath::Min(TotalRows, MaxOrderRows);
+    if (TotalRows <= MaxOrderRows)
+    {
+        OutStartIndex = 0;
+        return;
+    }
+    const int32 ClampedFocus = FMath::Clamp(FocusRowIndex, 0, TotalRows - 1);
+    OutStartIndex = FMath::Clamp(ClampedFocus - 3, 0, TotalRows - MaxOrderRows);
+}
+
+FTourHudRect ComputeOrderRect(
+    bool bHudVisible, bool bMultiCar, int32 TotalRows,
+    bool bInMenu, bool bSettingsOpen, bool bInspect)
+{
+    FTourHudRect Out;
+    const int32 DisplayCount = bMultiCar ? FMath::Clamp(TotalRows, 0, MaxOrderRows) : 0;
+    if (!bHudVisible || DisplayCount <= 0 || bInMenu || bSettingsOpen || bInspect)
+    {
+        return Out;
+    }
+    Out.X = LeftRailX;
+    Out.Y = LeftRailTopY;
+    Out.W = LeftRailW;
+    Out.H = OrderHeaderH + float(DisplayCount) * OrderRowH;
+    Out.bVisible = true;
+    return Out;
+}
+
+FTourHudRect ComputeLeftFooterRect(
+    bool bHudVisible, bool bMultiCar, int32 TotalRows, bool bFooterVisible,
+    bool bInMenu, bool bSettingsOpen, bool bInspect)
+{
+    FTourHudRect Out;
+    if (!bHudVisible || !bFooterVisible || bInMenu || bSettingsOpen || bInspect)
+    {
+        return Out;
+    }
+    const FTourHudRect Order = ComputeOrderRect(bHudVisible, bMultiCar, TotalRows, bInMenu, bSettingsOpen, bInspect);
+    Out.X = LeftRailX;
+    Out.Y = Order.bVisible ? (Order.Y + Order.H + LeftRailGap) : LeftRailTopY;
+    Out.W = LeftRailW;
+    Out.H = LeftFooterH;
+    Out.bVisible = true;
+    return Out;
+}
+
+FTourHudAlert EvaluateActiveAlert(
+    bool bWrongWay, bool bIsGT3, bool bStale,
+    double BrakeFadeMin, bool bBrakeWarning,
+    bool bWheelLockHeld, bool bRecovering,
+    bool bLapInvalidAlertActive)
+{
+    if (bWrongWay) return {ETourHudAlertKind::WrongWay, TEXT("WRONG WAY"), true};
+    if (!bStale && bIsGT3 && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < 0.95)
+        return {ETourHudAlertKind::BrakeFade, TEXT("BRAKE FADE"), true};
+    if (!bStale && bBrakeWarning) return {ETourHudAlertKind::BrakeTemp, TEXT("BRAKE TEMP"), true};
+    if (!bStale && bWheelLockHeld) return {ETourHudAlertKind::WheelLock, TEXT("LOCK"), false};
+    if (bRecovering) return {ETourHudAlertKind::Recovery, TEXT("RECOVERY"), false};
+    if (bLapInvalidAlertActive) return {ETourHudAlertKind::LapInvalid, TEXT("LAP INVALID"), false};
+    return {};
+}
+
 FTourHudStripRect ComputeInstrumentStripRect(
     float VirtualW, float VirtualH,
     bool bHudVisible, bool bInMenu, bool bSettingsOpen, bool bInspect)
@@ -294,15 +472,17 @@ FString FormatSignedMarginM(double MarginM)
     if (!FMath::IsFinite(MarginM)) return TEXT("-- m");
     const int32 Rounded = FMath::RoundToInt(MarginM);
     if (Rounded > 0) return FString::Printf(TEXT("+%d m"), Rounded);
-    return FString::Printf(TEXT("%d m"), Rounded);
+    if (Rounded < 0) return FString::Printf(TEXT("-%d m"), -Rounded);
+    return TEXT("0 m");
 }
 
-FString FormatPressureBar(double PressureKPa)
+FString FormatSignedSteerDeg(double SteerDeg)
 {
-    if (!FMath::IsFinite(PressureKPa) || PressureKPa <= 0.) return TEXT("--");
-    const int32 RoundedKPa = FMath::RoundToInt(PressureKPa);
-    if (RoundedKPa <= 0) return TEXT("--");
-    return FString::Printf(TEXT("%.2f"), double(RoundedKPa) / 100.0);
+    if (!FMath::IsFinite(SteerDeg)) return TEXT("—°");
+    const int32 Rounded = FMath::RoundToInt(SteerDeg);
+    if (Rounded > 0) return FString::Printf(TEXT("+%d°"), Rounded);
+    if (Rounded < 0) return FString::Printf(TEXT("-%d°"), -Rounded);
+    return TEXT("0°");
 }
 }
 
@@ -409,7 +589,7 @@ bool FTourInstrumentChecks::RunTest(const FString&)
     Data.UpdateSplit(Lap,300000.);
     TestFalse(TEXT("Invalid lap suppresses split"),Data.Delta.IsSet());
 
-    // Item 103 Phase 2B: PerfOverlay placement, zero-overlap, mode cycling, and menu-hidden checks.
+    // Unified HUD PerfOverlay placement, zero-overlap, mode cycling, and menu-hidden checks.
     using TourSettings::EPerfOverlayMode;
     using namespace TourHudLayout;
     TestEqual(TEXT("F3 cycle Compact -> Detailed"), NextPerfOverlayMode(EPerfOverlayMode::Compact), EPerfOverlayMode::Detailed);
@@ -417,16 +597,17 @@ bool FTourInstrumentChecks::RunTest(const FString&)
     TestEqual(TEXT("F3 cycle Off -> Compact"), NextPerfOverlayMode(EPerfOverlayMode::Off), EPerfOverlayMode::Compact);
 
     const FTourPerfOverlayRect CompactInRace = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
-        EPerfOverlayMode::Compact, true, true, false, false, false);
+        EPerfOverlayMode::Compact, true, true, false, false, false, 8, false);
     const FTourPerfOverlayRect DetailedInRace = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
-        EPerfOverlayMode::Detailed, true, true, false, false, false);
-    TestTrue(TEXT("Compact PerfOverlay visible in-race with RFC size"),
+        EPerfOverlayMode::Detailed, true, true, false, false, false, 8, false);
+    const FTourHudRect Order8 = ComputeOrderRect(true, true, 8, false, false, false);
+    TestTrue(TEXT("Compact PerfOverlay visible in-race with unified spec size"),
         CompactInRace.bVisible && FMath::IsNearlyEqual(CompactInRace.W, CompactW) && FMath::IsNearlyEqual(CompactInRace.H, CompactH));
-    TestTrue(TEXT("Detailed PerfOverlay visible in-race with RFC size"),
+    TestTrue(TEXT("Detailed PerfOverlay visible in-race with unified spec size"),
         DetailedInRace.bVisible && FMath::IsNearlyEqual(DetailedInRace.W, DetailedW) && FMath::IsNearlyEqual(DetailedInRace.H, DetailedH));
-    TestTrue(TEXT("PerfOverlay anchored cleanly right of Race Tower and left of Alert Banner"),
-        DetailedInRace.X >= TowerX + TowerW + PerfGapX &&
-        DetailedInRace.X + DetailedInRace.W < AlertBannerX);
+    TestTrue(TEXT("PerfOverlay anchored cleanly below 8-car Standings on left rail"),
+        FMath::IsNearlyEqual(DetailedInRace.X, LeftRailX) &&
+        FMath::IsNearlyEqual(DetailedInRace.Y, Order8.Y + Order8.H + LeftRailGap));
     TestFalse(TEXT("PerfOverlay hidden in Main Menu"),
         ComputePerfOverlayRect(SafeFrameW, SafeFrameH, EPerfOverlayMode::Compact, true, false, true, false, false).bVisible);
     TestFalse(TEXT("PerfOverlay hidden when Settings open"),
@@ -438,7 +619,7 @@ bool FTourInstrumentChecks::RunTest(const FString&)
     const FTourPerfOverlayRect HiddenHudRect = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
         EPerfOverlayMode::Compact, false, false, false, false, false);
     TestTrue(TEXT("PerfOverlay snaps to top-left when HUD hidden"),
-        HiddenHudRect.bVisible && FMath::IsNearlyEqual(HiddenHudRect.X, TowerX) && FMath::IsNearlyEqual(HiddenHudRect.Y, TowerY));
+        HiddenHudRect.bVisible && FMath::IsNearlyEqual(HiddenHudRect.X, LeftRailX) && FMath::IsNearlyEqual(HiddenHudRect.Y, LeftRailTopY));
     return true;
 }
 #endif

@@ -150,7 +150,11 @@ namespace
             }
 
             const float S=FMath::Min(H.Size.X/1600.f, H.Size.Y/900.f);
-            const FVector2D ButtonCenter(114.f*S, 139.f*S);
+            const FVector2D Offset((H.Size.X-1600.f*S)*0.5f, (H.Size.Y-900.f*S)*0.5f);
+            const FTourHudRect Footer=TourHudLayout::ComputeLeftFooterRect(
+                H.Car->Settings.bHud, H.Car->IsMultiCarSession(), H.Car->GetStandings().Num(),
+                true, false, false, false);
+            const FVector2D ButtonCenter=Offset+FVector2D((Footer.X+Footer.W*0.5f)*S, (Footer.Y+Footer.H*0.5f)*S);
             const FVector2D OutsidePoint(H.Size.X*0.5, H.Size.Y*0.5);
             if (!ExitBox->Contains(ButtonCenter))
                 return Fail(TEXT("ExitAutoDrive hitbox does not cover expected drawn button center"));

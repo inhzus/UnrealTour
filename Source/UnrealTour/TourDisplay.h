@@ -27,6 +27,24 @@ enum class ETourBrakeCuePhase : uint8
     BrakeResponding = 4
 };
 
+enum class ETourHudAlertKind : uint8
+{
+    None = 0,
+    WrongWay = 1,
+    BrakeFade = 2,
+    BrakeTemp = 3,
+    WheelLock = 4,
+    Recovery = 5,
+    LapInvalid = 6
+};
+
+struct FTourHudAlert
+{
+    ETourHudAlertKind Kind = ETourHudAlertKind::None;
+    const TCHAR* Text = TEXT("");
+    bool bCritical = false;
+};
+
 struct FTourTelemetry
 {
     struct FTire
@@ -40,13 +58,26 @@ struct FTourTelemetry
         double TempInnerC = 0.;
         double TempMidC = 0.;
         double TempOuterC = 0.;
+        double FlashTempC = 0.;
+        double DisplayTempC = 0.;
+        int32 DisplayTempIntC = 0;
+        double TextRefreshAccumS = 0.;
         double OptimalLowC = 75.;
         double OptimalHighC = 105.;
         double Wear = 0.;
         bool bThreeZone = false;
+        bool bThermalValid = false;
+        bool bFlashValid = false;
+        bool bTempSeeded = false;
         bool bWearActive = false;
         bool bDamaged = false;
         bool bValid = false;
+
+        void UpdateThermalDisplay(double Dt, bool bThermalEnabled, bool bUseThreeZone,
+            double InInnerC, double InMidC, double InOuterC,
+            double InFlashC, bool bInFlashValid,
+            double InOptLowC, double InOptHighC);
+        void ResetThermalHistory();
     };
     static constexpr int32 GTrailCapacity = 12;
     static constexpr int32 GPeakCapacity = 30;
@@ -78,6 +109,10 @@ struct FTourTelemetry
     ETourAidState AbsState = ETourAidState::Off;
     ETourAidState TcState = ETourAidState::Off;
     double AbsHoldTimerS = 0., TcHoldTimerS = 0.;
+    // Unified HUD alert timers: 150 ms wheel-lock exit hold, 2.5 s rising-edge LAP INVALID alert.
+    double WheelLockHoldTimerS = 0.;
+    double LapInvalidAlertTimerS = 0.;
+    bool bPrevLapValid = true;
     // Step 4 GT3 sequential gearbox/engine state (read-only presentation).
     double ClutchEngagement=1., ShiftCut=1., ShiftBlip=0.;
     bool bLimiterActive=false, bOverRevProtected=false;
@@ -104,6 +139,7 @@ struct FTourTelemetry
     void UpdateSplit(const TourDrive::FLap& Lap, double Length);
     void UpdateHudAccel(double Dt, const FVector& WorldVelMps, const FVector& Forward);
     void UpdateAidHold(double Dt, bool bAbsArmed, bool bAbsRawActive, bool bTcArmed, bool bTcRawActive);
+    void UpdateAlertTimers(double Dt, bool bWheelLockedRaw, bool bLapValid, double LapElapsedS);
     void UpdateShiftFlash(double Dt, bool bIsGT3, int32 DisplayGear);
     void ResetHudVisualHistory();
     void ResetRun();
@@ -121,6 +157,12 @@ private:
     double Reference[Bins+1]={}, Current[Bins+1]={};
     double PreviousBin=0., PreviousTime=0.;
     int32 Recorded=0, Completed=0;
+};
+
+struct FTourHudRect
+{
+    float X = 0.f, Y = 0.f, W = 0.f, H = 0.f;
+    bool bVisible = false;
 };
 
 struct FTourPerfOverlayRect
@@ -146,74 +188,114 @@ struct FTourHudStripRect
 
 namespace TourHudLayout
 {
-    // Stage 2 Slate Broadcast HUD 1600x900 safe-frame constants (shared between renderer & layout tests).
+    // Unified In-Race HUD Frame Contract (Item 166/167).
+    // Design canvas is 1920x1080; existing 1600x900 Slate root takes design values * 5/6 before ScaleToFit.
     inline constexpr float SafeFrameW = 1600.f;
     inline constexpr float SafeFrameH = 900.f;
     inline constexpr float DesignRefW = 1920.f;
     inline constexpr float DesignRefH = 1080.f;
     inline constexpr float DesignToSlate = SafeFrameW / DesignRefW; // 5/6
-    inline constexpr float TowerX = 48.f;
-    inline constexpr float TowerY = 39.f;
-    inline constexpr float TowerW = 348.f;
-    inline constexpr float TowerH = 58.f;
-    inline constexpr float PerfGapX = 10.f;
-    inline constexpr float AlertBannerX = 700.f;
-    inline constexpr float AlertBannerY = 47.f;
-    inline constexpr float AlertBannerW = 200.f;
-    inline constexpr float AlertBannerH = 44.f;
-    inline constexpr float CompactW = 248.f;
-    inline constexpr float CompactH = 40.f;
-    inline constexpr float DetailedW = 286.f;
-    inline constexpr float DetailedH = 76.f;
-    inline constexpr float StartLightsW = 460.f;
-    inline constexpr float StartLightsH = 108.f;
-    inline constexpr float StartLightsX = (SafeFrameW - StartLightsW) * 0.5f; // 570.f -> [570, 1030]
-    inline constexpr float StartLightsY = 128.f;                              // 128.f -> [128, 236]
 
-    // HUD V3 Bottom-Center Tri-Panel Strip (768x124 @ 1080p, 28px bottom margin -> 640x103.333 @ 1600x900).
+    // Left rail: Order (max 8 rows), optional flush Auto/Spectate footer, optional F3 PerfOverlay.
+    inline constexpr float LeftRailDesignX = 36.f;
+    inline constexpr float LeftRailDesignTopY = 36.f;
+    inline constexpr float LeftRailDesignW = 258.f;
+    inline constexpr float LeftRailDesignGap = 6.f;
+    inline constexpr float OrderHeaderDesignH = 36.f;
+    inline constexpr float OrderRowDesignH = 36.f;
+    inline constexpr int32 MaxOrderRows = 8;
+    inline constexpr float LeftFooterDesignH = 42.f;
+    inline constexpr float SpectatePrevDesignW = 48.f;
+    inline constexpr float SpectateExitDesignW = 162.f;
+    inline constexpr float SpectateNextDesignW = 48.f;
+    inline constexpr float PerfCompactDesignH = 36.f;
+    inline constexpr float PerfDetailedDesignH = 96.f;
+
+    inline constexpr float LeftRailX = LeftRailDesignX * DesignToSlate;           // 30.f
+    inline constexpr float LeftRailTopY = LeftRailDesignTopY * DesignToSlate;     // 30.f
+    inline constexpr float LeftRailW = LeftRailDesignW * DesignToSlate;           // 215.f
+    inline constexpr float LeftRailGap = LeftRailDesignGap * DesignToSlate;       // 5.f
+    inline constexpr float OrderHeaderH = OrderHeaderDesignH * DesignToSlate;     // 30.f
+    inline constexpr float OrderRowH = OrderRowDesignH * DesignToSlate;           // 30.f
+    inline constexpr float LeftFooterH = LeftFooterDesignH * DesignToSlate;       // 35.f
+    inline constexpr float SpectatePrevW = SpectatePrevDesignW * DesignToSlate;   // 40.f
+    inline constexpr float SpectateExitW = SpectateExitDesignW * DesignToSlate;   // 135.f
+    inline constexpr float SpectateNextW = SpectateNextDesignW * DesignToSlate;   // 40.f
+    inline constexpr float CompactW = LeftRailW;                                  // 215.f
+    inline constexpr float CompactH = PerfCompactDesignH * DesignToSlate;         // 30.f
+    inline constexpr float DetailedW = LeftRailW;                                 // 215.f
+    inline constexpr float DetailedH = PerfDetailedDesignH * DesignToSlate;       // 80.f
+
+    // Right rail: Timing and live Circuit Minimap.
+    inline constexpr float TimingDesignX = 1536.f;
+    inline constexpr float TimingDesignY = 36.f;
+    inline constexpr float TimingDesignW = 348.f;
+    inline constexpr float TimingDesignH = 114.f;
+    inline constexpr float TimingX = TimingDesignX * DesignToSlate;               // 1280.f
+    inline constexpr float TimingY = TimingDesignY * DesignToSlate;               // 30.f
+    inline constexpr float TimingW = TimingDesignW * DesignToSlate;               // 290.f
+    inline constexpr float TimingH = TimingDesignH * DesignToSlate;               // 95.f
+
+    inline constexpr float MinimapDesignX = 1596.f;
+    inline constexpr float MinimapDesignY = 162.f;
+    inline constexpr float MinimapDesignW = 288.f;
+    inline constexpr float MinimapDesignH = 198.f;
+    inline constexpr float MinimapX = MinimapDesignX * DesignToSlate;             // 1330.f
+    inline constexpr float MinimapY = MinimapDesignY * DesignToSlate;             // 135.f
+    inline constexpr float MinimapW = MinimapDesignW * DesignToSlate;             // 240.f
+    inline constexpr float MinimapH = MinimapDesignH * DesignToSlate;             // 165.f
+
+    // Upper center: Five-Red-Lights gantry and single priority alert slot.
+    inline constexpr float StartLightsDesignX = 750.f;
+    inline constexpr float StartLightsDesignY = 36.f;
+    inline constexpr float StartLightsDesignW = 420.f;
+    inline constexpr float StartLightsDesignH = 96.f;
+    inline constexpr float StartLightsX = StartLightsDesignX * DesignToSlate;     // 625.f
+    inline constexpr float StartLightsY = StartLightsDesignY * DesignToSlate;     // 30.f
+    inline constexpr float StartLightsW = StartLightsDesignW * DesignToSlate;     // 350.f
+    inline constexpr float StartLightsH = StartLightsDesignH * DesignToSlate;     // 80.f
+
+    inline constexpr float AlertDesignX = 816.f;
+    inline constexpr float AlertDesignY = 144.f;
+    inline constexpr float AlertDesignW = 288.f;
+    inline constexpr float AlertDesignH = 42.f;
+    inline constexpr float AlertBannerX = AlertDesignX * DesignToSlate;           // 680.f
+    inline constexpr float AlertBannerY = AlertDesignY * DesignToSlate;           // 120.f
+    inline constexpr float AlertBannerW = AlertDesignW * DesignToSlate;           // 240.f
+    inline constexpr float AlertBannerH = AlertDesignH * DesignToSlate;           // 35.f
+
+    // Bottom glass tri-panel strip (768x126 @ 1080p, 27px bottom margin -> 640x105 @ 1600x900).
     inline constexpr float StripDesignX = 576.f;
-    inline constexpr float StripDesignY = 928.f;
+    inline constexpr float StripDesignY = 927.f;
     inline constexpr float StripDesignW = 768.f;
-    inline constexpr float StripDesignH = 124.f;
-    inline constexpr float StripDesignBottomMargin = 28.f;
-    inline constexpr float StripX = StripDesignX * DesignToSlate;           // 480.f
-    inline constexpr float StripY = StripDesignY * DesignToSlate;           // 773.3333f
-    inline constexpr float StripW = StripDesignW * DesignToSlate;           // 640.f
-    inline constexpr float StripH = StripDesignH * DesignToSlate;           // 103.3333f
-    inline constexpr float LeftWingW = 200.f * DesignToSlate;               // 166.6667f
-    inline constexpr float CenterClusterW = 368.f * DesignToSlate;          // 306.6667f
-    inline constexpr float RightWingW = 200.f * DesignToSlate;              // 166.6667f
-    inline constexpr float CenterClusterX = StripX + LeftWingW;             // 646.6667f
-    inline constexpr float RightWingX = CenterClusterX + CenterClusterW;    // 953.3333f
+    inline constexpr float StripDesignH = 126.f;
+    inline constexpr float StripDesignBottomMargin = 27.f;
+    inline constexpr float StripX = StripDesignX * DesignToSlate;                 // 480.f
+    inline constexpr float StripY = StripDesignY * DesignToSlate;                 // 772.5f
+    inline constexpr float StripW = StripDesignW * DesignToSlate;                 // 640.f
+    inline constexpr float StripH = StripDesignH * DesignToSlate;                 // 105.f
+    inline constexpr float LeftWingW = 200.f * DesignToSlate;                     // 166.6667f
+    inline constexpr float CenterClusterW = 368.f * DesignToSlate;                // 306.6667f
+    inline constexpr float RightWingW = 200.f * DesignToSlate;                    // 166.6667f
+    inline constexpr float CenterClusterX = StripX + LeftWingW;                   // 646.6667f
+    inline constexpr float RightWingX = CenterClusterX + CenterClusterW;          // 953.3333f
 
-    // HUD V3 relocated bottom bars & right secondary warnings (1600x900 safe-frame units).
-    inline constexpr float DriveBarX = 48.f;
-    inline constexpr float DriveBarY = 774.f;
-    inline constexpr float DriveBarW = 408.f;
-    inline constexpr float DriveBarH = 84.f;
+    UNREALTOUR_API void ComputeOrderWindow(
+        int32 TotalRows, int32 FocusRowIndex, int32& OutStartIndex, int32& OutDisplayCount);
 
-    inline constexpr float SpectateBarX = 492.f;
-    inline constexpr float SpectateBarY = 668.f;
-    inline constexpr float SpectateBarW = 615.f;
-    inline constexpr float SpectateBarH = 84.f;
-    inline constexpr float SpectatePrevHitX = 492.f;
-    inline constexpr float SpectatePrevHitY = 668.f;
-    inline constexpr float SpectatePrevHitW = 120.f;
-    inline constexpr float SpectatePrevHitH = 84.f;
-    inline constexpr float SpectateNextHitX = 962.f;
-    inline constexpr float SpectateNextHitY = 668.f;
-    inline constexpr float SpectateNextHitW = 145.f;
-    inline constexpr float SpectateNextHitH = 84.f;
+    UNREALTOUR_API FTourHudRect ComputeOrderRect(
+        bool bHudVisible, bool bMultiCar, int32 TotalRows,
+        bool bInMenu, bool bSettingsOpen, bool bInspect);
 
-    inline constexpr float WarningsBoxX = 1140.f;
-    inline constexpr float WarningsBoxY = 774.f;
-    inline constexpr float WarningsBoxW = 412.f;
-    inline constexpr float WarningsBoxH = 84.f;
+    UNREALTOUR_API FTourHudRect ComputeLeftFooterRect(
+        bool bHudVisible, bool bMultiCar, int32 TotalRows, bool bFooterVisible,
+        bool bInMenu, bool bSettingsOpen, bool bInspect);
 
     UNREALTOUR_API FTourPerfOverlayRect ComputePerfOverlayRect(
         float VirtualW, float VirtualH,
         TourSettings::EPerfOverlayMode Mode,
-        bool bHudVisible, bool bMultiCar, bool bInMenu, bool bSettingsOpen, bool bInspect);
+        bool bHudVisible, bool bMultiCar, bool bInMenu, bool bSettingsOpen, bool bInspect,
+        int32 TotalOrderRows = -1, bool bFooterVisible = false);
 
     UNREALTOUR_API FTourStartLightsRect ComputeStartLightsRect(
         float VirtualW, float VirtualH,
@@ -226,7 +308,13 @@ namespace TourHudLayout
 
     UNREALTOUR_API TourSettings::EPerfOverlayMode NextPerfOverlayMode(TourSettings::EPerfOverlayMode Current);
 
-    // Pure V3 display derivation helpers (zero side effects; shared by renderer & unit tests).
+    // Pure display derivation helpers (zero side effects; shared by renderer & unit tests).
+    UNREALTOUR_API FTourHudAlert EvaluateActiveAlert(
+        bool bWrongWay, bool bIsGT3, bool bStale,
+        double BrakeFadeMin, bool bBrakeWarning,
+        bool bWheelLockHeld, bool bRecovering,
+        bool bLapInvalidAlertActive);
+
     UNREALTOUR_API int32 ComputeSuggestedTargetGear(
         bool bIsGT3,
         double TargetKph,
@@ -244,7 +332,7 @@ namespace TourHudLayout
         bool bAbsActive);
 
     UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
-    UNREALTOUR_API FString FormatPressureBar(double PressureKPa);
+    UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);
 }
 
 UCLASS()

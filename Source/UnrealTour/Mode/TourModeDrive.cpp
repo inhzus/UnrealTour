@@ -311,6 +311,7 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
     const bool bTcArmed = TireState.bAssists && Powertrain.AssistTcLevel > 1.e-6;
     const bool bTcRawActive = Powertrain.bAssistTcActive;
     Instruments.UpdateAidHold(SafeDt, bAbsArmed, bAbsRawActive, bTcArmed, bTcRawActive);
+    Instruments.UpdateAlertTimers(SafeDt, Instruments.bWheelLocked, Lap.bValid, Lap.Elapsed);
     Instruments.UpdateShiftFlash(SafeDt, bGT3, Instruments.Gear);
     Instruments.UpdateHudAccel(SafeDt, Velocity, Forward);
 
@@ -319,36 +320,26 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
     for (int32 I = 0; I < 4; ++I)
     {
         auto& Snap = Instruments.TireDisplay[I];
-        Snap = {};
-        if (!bThermalOn) continue;
         const auto& W = Powertrain.Wheel[I];
-        const double PressureKPa = bUseMF62ThreeZone
-            ? W.TirePressureKPa
-            : (W.TirePressureKPa > 0. ? W.TirePressureKPa : TireState.Tire[I].PressureKPa);
-        if (bUseMF62ThreeZone)
-        {
-            Snap.bThreeZone = true;
-            Snap.TempInnerC = W.TireTempInnerC;
-            Snap.TempMidC = W.TireTempMidC;
-            Snap.TempOuterC = W.TireTempOuterC;
-            Snap.OptimalLowC = TireState.Thermal3ZoneParams.OptimalLowC;
-            Snap.OptimalHighC = TireState.Thermal3ZoneParams.OptimalHighC;
-        }
-        else
-        {
-            Snap.bThreeZone = false;
-            Snap.TempInnerC = W.TempC;
-            Snap.TempMidC = W.TempC;
-            Snap.TempOuterC = W.TempC;
-            Snap.OptimalLowC = 75.;
-            Snap.OptimalHighC = 105.;
-        }
+        const double PressureKPa = bThermalOn
+            ? (bUseMF62ThreeZone
+                ? W.TirePressureKPa
+                : (W.TirePressureKPa > 0. ? W.TirePressureKPa : TireState.Tire[I].PressureKPa))
+            : 0.;
+        const double InInnerC = bUseMF62ThreeZone ? W.TireTempInnerC : W.TempC;
+        const double InMidC = bUseMF62ThreeZone ? W.TireTempMidC : W.TempC;
+        const double InOuterC = bUseMF62ThreeZone ? W.TireTempOuterC : W.TempC;
+        const double InFlashC = bUseMF62ThreeZone ? W.TireFlashTempC : W.TempC;
+        const bool bInFlashValid = bUseMF62ThreeZone && FMath::IsFinite(W.TireFlashTempC);
+        const double OptLowC = bUseMF62ThreeZone ? TireState.Thermal3ZoneParams.OptimalLowC : 75.;
+        const double OptHighC = bUseMF62ThreeZone ? TireState.Thermal3ZoneParams.OptimalHighC : 105.;
+        Snap.UpdateThermalDisplay(SafeDt, bThermalOn, bUseMF62ThreeZone,
+            InInnerC, InMidC, InOuterC, InFlashC, bInFlashValid, OptLowC, OptHighC);
         Snap.PressureKPa = PressureKPa;
-        Snap.Wear = FMath::Clamp(W.Wear, 0., 1.);
-        Snap.bWearActive = false; // V3 placeholder slot until tire-wear consumption contract is finalized.
+        Snap.Wear = bThermalOn ? FMath::Clamp(W.Wear, 0., 1.) : 0.;
+        Snap.bWearActive = false;
         Snap.bDamaged = false;
-        Snap.bValid = FMath::IsFinite(Snap.PressureKPa) && Snap.PressureKPa > 0.
-            && FMath::IsFinite(Snap.TempInnerC) && FMath::IsFinite(Snap.TempMidC) && FMath::IsFinite(Snap.TempOuterC);
+        Snap.bValid = Snap.bThermalValid && FMath::IsFinite(Snap.PressureKPa) && Snap.PressureKPa > 0.;
     }
 
     if (SafeDt > 0. && SafeDt <= 0.25)

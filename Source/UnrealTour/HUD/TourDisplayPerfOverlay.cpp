@@ -18,7 +18,8 @@ TourSettings::EPerfOverlayMode NextPerfOverlayMode(TourSettings::EPerfOverlayMod
 FTourPerfOverlayRect ComputePerfOverlayRect(
     float VirtualW, float VirtualH,
     TourSettings::EPerfOverlayMode Mode,
-    bool bHudVisible, bool /*bMultiCar*/, bool bInMenu, bool bSettingsOpen, bool bInspect)
+    bool bHudVisible, bool bMultiCar, bool bInMenu, bool bSettingsOpen, bool bInspect,
+    int32 TotalOrderRows, bool bFooterVisible)
 {
     FTourPerfOverlayRect Out;
     if (Mode == TourSettings::EPerfOverlayMode::Off || bInMenu || bSettingsOpen || bInspect)
@@ -32,10 +33,26 @@ FTourPerfOverlayRect ComputePerfOverlayRect(
     }
 
     const bool bDetailed = (Mode == TourSettings::EPerfOverlayMode::Detailed);
-    Out.W = bDetailed ? DetailedW : CompactW;
+    Out.X = LeftRailX;
+    Out.W = LeftRailW;
     Out.H = bDetailed ? DetailedH : CompactH;
-    Out.X = bHudVisible ? (TowerX + TowerW + PerfGapX) : TowerX;
-    Out.Y = TowerY;
+
+    float NextY = LeftRailTopY;
+    if (bHudVisible)
+    {
+        const int32 RawRows = (TotalOrderRows >= 0) ? TotalOrderRows : (bMultiCar ? MaxOrderRows : 0);
+        const int32 ShownRows = bMultiCar ? FMath::Clamp(RawRows, 0, MaxOrderRows) : 0;
+        if (ShownRows > 0)
+        {
+            NextY += OrderHeaderH + float(ShownRows) * OrderRowH + LeftRailGap;
+        }
+        if (bFooterVisible)
+        {
+            NextY += LeftFooterH + LeftRailGap;
+        }
+    }
+
+    Out.Y = NextY;
     Out.bVisible = true;
     return Out;
 }
@@ -47,10 +64,12 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
 {
     using TourSettings::EPerfOverlayMode;
     const EPerfOverlayMode Mode = Car.Settings.PerfOverlay;
+    const bool bFooter = Car.IsSpectatorSession() || Car.bAutoDrive;
     const FTourPerfOverlayRect R = TourHudLayout::ComputePerfOverlayRect(
         TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
         Mode, Car.Settings.bHud, Car.IsMultiCarSession(),
-        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
+        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect,
+        Car.GetStandings().Num(), bFooter);
     if (!R.bVisible) return;
 
     const TourPerf::FTourPerfOverlayStats& S = Car.GetPerfOverlayStats();
@@ -58,138 +77,84 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
     const bool bHasFg = S.FrameGenMultiplier >= 2 && S.OutputFpsEstimate > 0.f;
     const float EffectiveFps = bHasFg ? S.OutputFpsEstimate : S.FpsSmoothed;
 
-    const C StatusCol = !S.bHasValidTiming ? Ice
-        : EffectiveFps >= 60.f ? Lime
-        : EffectiveFps >= 30.f ? Amber
-        : Crimson;
+    const C FpsCol = !S.bHasValidTiming ? HudSecondary
+        : EffectiveFps >= 60.f ? HudPositive
+        : EffectiveFps >= 30.f ? HudCaution
+        : HudCritical;
 
-    const bool bDlssTag = FCString::Stristr(S.ModeTag, TEXT("DLSS")) != nullptr;
-    const C ModeCol = bDlssTag ? Lime : Mist;
+    constexpr float K = TourHudLayout::DesignToSlate;
+    const float PanelX = TourHudLayout::LeftRailDesignX;
+    const float PanelY = R.Y / K;
+    const float PanelW = TourHudLayout::LeftRailDesignW;
+    const float PanelH = bDetailed ? TourHudLayout::PerfDetailedDesignH : TourHudLayout::PerfCompactDesignH;
 
-    const int Radius = bDetailed ? 12 : 10;
-    GlassBox(R.X, R.Y, R.W, R.H, RGB(0x070d16, bDetailed ? .88f : .86f), Radius, RGB(0xffffff, .18f));
-    Box(R.X + 4.f, R.Y + (bDetailed ? 8.f : 6.f), 3.f, R.H - (bDetailed ? 16.f : 12.f), StatusCol, 1, 1);
-    Box(R.X + 12.f, R.Y + 1.f, R.W - 24.f, 1.f, RGB(0xffffff, .14f), 0, 1);
+    FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+    HudGlass(PanelX, PanelY, PanelW, PanelH);
 
-    TCHAR BufA[64];
-    TCHAR BufB[64];
-    TCHAR BufC[64];
-    const float LeftX = R.X + 13.f;
-    const float InnerW = R.W - 22.f;
-
-    if (!bDetailed)
-    {
-        // Compact (248x40): 2 crisp monospaced rows — zero overlap with Race Tower or Alert Banner.
-        const float Row1Y = R.Y + 13.f;
-        const float Row2Y = R.Y + 28.f;
-        if (!S.bHasValidTiming)
-        {
-            Text(LeftX, Row1Y, TEXT("FPS ---"), 9, StatusCol, 72.f, false, "Bold", true);
-            Text(LeftX + 74.f, Row1Y, TEXT("--.-ms"), 9, Paper, 62.f, false, "Bold", true);
-            Text(LeftX + 142.f, Row1Y, TEXT("1%L ---"), 9, Mist, 84.f, false, "Bold", true);
-        }
-        else if (bHasFg)
-        {
-            FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("FPS %d->%d"),
-                FMath::RoundToInt(S.FpsSmoothed), FMath::RoundToInt(S.OutputFpsEstimate));
-            FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("%.1fms"), S.FrameTimeMs);
-            FCString::Snprintf(BufC, UE_ARRAY_COUNT(BufC), TEXT("1%%L %d"), FMath::RoundToInt(S.FpsOnePercentLow));
-            Text(LeftX, Row1Y, BufA, 9, StatusCol, 98.f, false, "Bold", true);
-            Text(LeftX + 102.f, Row1Y, BufB, 9, Paper, 56.f, false, "Bold", true);
-            Text(LeftX + 162.f, Row1Y, BufC, 9, Mist, 66.f, false, "Bold", true);
-        }
-        else
-        {
-            FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("FPS %3d"), FMath::RoundToInt(S.FpsSmoothed));
-            FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("%4.1fms"), S.FrameTimeMs);
-            FCString::Snprintf(BufC, UE_ARRAY_COUNT(BufC), TEXT("1%%L %3d"), FMath::RoundToInt(S.FpsOnePercentLow));
-            Text(LeftX, Row1Y, BufA, 9, StatusCol, 72.f, false, "Bold", true);
-            Text(LeftX + 74.f, Row1Y, BufB, 9, Paper, 62.f, false, "Bold", true);
-            Text(LeftX + 142.f, Row1Y, BufC, 9, Mist, 84.f, false, "Bold", true);
-        }
-
-        const bool bGpuOk = S.bGpuUtilValid && S.GpuUtilPercent >= 0.f;
-        const bool bVramOk = S.bVramValid && S.VramUsedMb >= 0.f;
-        if (bGpuOk) FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("GPU %2d%%"), FMath::RoundToInt(S.GpuUtilPercent));
-        else FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("GPU N/A"));
-
-        if (bVramOk) FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("%dMB"), FMath::RoundToInt(S.VramUsedMb));
-        else FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("VRAM N/A"));
-
-        Text(LeftX, Row2Y, BufA, 8, bGpuOk ? Ice : Muted, 62.f, false, "Bold", true);
-        Text(LeftX + 66.f, Row2Y, BufB, 8, bVramOk ? Paper : Muted, 64.f, false, "Bold", true);
-        Text(LeftX + 134.f, Row2Y, S.ModeTag[0] ? S.ModeTag : TEXT("TSR 100%"), 8, ModeCol, 92.f, false, "Bold", true);
-        return;
-    }
-
-    // Detailed (286x76): 4 monospaced telemetry rows aligned with top broadcast HUD.
-    const float Row1Y = R.Y + 13.f;
-    const float DivY  = R.Y + 23.f;
-    const float Row2Y = R.Y + 34.f;
-    const float Row3Y = R.Y + 49.f;
-    const float Row4Y = R.Y + 64.f;
-
+    // Row 1 (Compact & Detailed): FPS, 1% low, frame time ms.
+    const float Row1Y = PanelY + 23.f;
+    FString FpsStr;
+    FString LowStr;
+    FString MsStr;
     if (!S.bHasValidTiming)
     {
-        Text(LeftX, Row1Y, TEXT("FPS ---.-"), 9, StatusCol, 94.f, false, "Bold", true);
-        Text(LeftX + 100.f, Row1Y, TEXT("1%L ---.-"), 9, Mist, 86.f, false, "Bold", true);
-        Text(LeftX + 194.f, Row1Y, TEXT("--.- ms"), 9, Paper, 70.f, false, "Bold", true);
+        FpsStr = TEXT("\u2014 FPS");
+        LowStr = TEXT("1% \u2014");
+        MsStr = TEXT("\u2014 ms");
     }
     else if (bHasFg)
     {
-        FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("FPS %d->%d"),
+        FpsStr = FString::Printf(TEXT("%d->%d FPS"),
             FMath::RoundToInt(S.FpsSmoothed), FMath::RoundToInt(S.OutputFpsEstimate));
-        FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("1%%L %d"), FMath::RoundToInt(S.FpsOnePercentLow));
-        FCString::Snprintf(BufC, UE_ARRAY_COUNT(BufC), TEXT("%.1f ms"), S.FrameTimeMs);
-        Text(LeftX, Row1Y, BufA, 9, StatusCol, 108.f, false, "Bold", true);
-        Text(LeftX + 114.f, Row1Y, BufB, 9, Mist, 72.f, false, "Bold", true);
-        Text(LeftX + 194.f, Row1Y, BufC, 9, Paper, 70.f, false, "Bold", true);
+        LowStr = FString::Printf(TEXT("1%% %d"), FMath::RoundToInt(S.FpsOnePercentLow));
+        MsStr = FString::Printf(TEXT("%.1f ms"), S.FrameTimeMs);
     }
     else
     {
-        FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("FPS %5.1f"), S.FpsSmoothed);
-        FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("1%%L %5.1f"), S.FpsOnePercentLow);
-        FCString::Snprintf(BufC, UE_ARRAY_COUNT(BufC), TEXT("%4.1f ms"), S.FrameTimeMs);
-        Text(LeftX, Row1Y, BufA, 9, StatusCol, 94.f, false, "Bold", true);
-        Text(LeftX + 100.f, Row1Y, BufB, 9, Mist, 88.f, false, "Bold", true);
-        Text(LeftX + 194.f, Row1Y, BufC, 9, Paper, 70.f, false, "Bold", true);
+        FpsStr = FString::Printf(TEXT("%d FPS"), FMath::RoundToInt(S.FpsSmoothed));
+        LowStr = FString::Printf(TEXT("1%% %d"), FMath::RoundToInt(S.FpsOnePercentLow));
+        MsStr = FString::Printf(TEXT("%.1f ms"), S.FrameTimeMs);
     }
 
-    Box(LeftX, DivY, InnerW, 1.f, Rule, 0, 1);
+    HudText(48.f, Row1Y, FpsStr, 15.f, FpsCol, -1, "Bold", true, 2, bHasFg ? 96.f : 78.f, 11.f);
+    HudText(bHasFg ? 148.f : 130.f, Row1Y, LowStr, 14.f, HudSecondary, -1, "Bold", true, 2, 74.f, 11.f);
+    HudText(282.f, Row1Y, MsStr, 15.f, HudPaper, 1, "Bold", true, 2, 66.f, 11.f);
 
-    if (S.bHasValidTiming)
+    if (!bDetailed)
     {
-        FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("CPU %.1f  RT %.1f  RHI %.1f  GPU %.1fms"),
-            S.GameThreadMs, S.RenderThreadMs, S.RhiThreadMs, S.GpuTimeMs);
+        return;
     }
-    else
-    {
-        FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("CPU --.-  RT --.-  RHI --.-  GPU --.-ms"));
-    }
-    Text(LeftX, Row2Y, BufA, 8, Paper, InnerW, false, "Bold", true);
+
+    // Detailed rows 2-4 (12 px detail, bounded columns, shorten mode tag last, zero embedded F3 label).
+    const FString TimingsLine = S.bHasValidTiming
+        ? FString::Printf(TEXT("CPU %.1f   RT %.1f   RHI %.1f   GPU %.1f ms"),
+            S.GameThreadMs, S.RenderThreadMs, S.RhiThreadMs, S.GpuTimeMs)
+        : FString(TEXT("CPU \u2014   RT \u2014   RHI \u2014   GPU \u2014 ms"));
+    HudText(48.f, PanelY + 45.f, TimingsLine, 12.f, HudSecondary, -1, "Bold", true, 2, 234.f, 9.5f);
 
     const bool bGpuOk = S.bGpuUtilValid && S.GpuUtilPercent >= 0.f;
     const bool bVramOk = S.bVramValid && S.VramUsedMb >= 0.f;
-    if (bGpuOk) FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("GPU %3d%%"), FMath::RoundToInt(S.GpuUtilPercent));
-    else FCString::Snprintf(BufA, UE_ARRAY_COUNT(BufA), TEXT("GPU N/A"));
-
+    const FString GpuStr = bGpuOk
+        ? FString::Printf(TEXT("GPU %d%%"), FMath::RoundToInt(S.GpuUtilPercent))
+        : FString(TEXT("GPU \u2014"));
+    FString VramStr;
     if (bVramOk && S.VramBudgetMb > 0.f)
     {
-        FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("VRAM %d / %d MB"),
+        VramStr = FString::Printf(TEXT("VRAM %d / %d MB"),
             FMath::RoundToInt(S.VramUsedMb), FMath::RoundToInt(S.VramBudgetMb));
     }
     else if (bVramOk)
     {
-        FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("VRAM %d MB"), FMath::RoundToInt(S.VramUsedMb));
+        VramStr = FString::Printf(TEXT("VRAM %d MB"), FMath::RoundToInt(S.VramUsedMb));
     }
     else
     {
-        FCString::Snprintf(BufB, UE_ARRAY_COUNT(BufB), TEXT("VRAM N/A"));
+        VramStr = TEXT("VRAM \u2014");
     }
-    Text(LeftX, Row3Y, BufA, 8, bGpuOk ? Ice : Muted, 74.f, false, "Bold", true);
-    Text(LeftX + 80.f, Row3Y, BufB, 8, bVramOk ? Paper : Muted, InnerW - 80.f, false, "Bold", true);
+    HudText(48.f, PanelY + 64.f, GpuStr, 12.f, HudSecondary, -1, "Bold", true, 2, 76.f, 9.5f);
+    HudText(282.f, PanelY + 64.f, VramStr, 12.f, HudSecondary, 1, "Bold", true, 2, 152.f, 9.5f);
 
-    Text(LeftX, Row4Y, S.ModeTag[0] ? S.ModeTag : TEXT("TSR 100%"), 8, ModeCol, InnerW - 30.f, false, "Bold", true);
-    Text(R.X + R.W - 24.f, Row4Y, TEXT("F3"), 8, Muted, 20.f, false, "Bold", true);
+    const FString ModeStr = S.ModeTag[0] ? FString(S.ModeTag) : FString(TEXT("TSR 100%"));
+    HudText(48.f, PanelY + 83.f, ModeStr, 12.f, HudSecondary, -1, "Bold", true, 2, 234.f, 9.f);
 }
 }

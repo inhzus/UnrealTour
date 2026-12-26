@@ -25,18 +25,15 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
     using TourStart::FTourStartSequenceState;
     using namespace TourHudLayout;
 
-    // Stage 2 Broadcast HUD obstacles on the 1600x900 safe frame.
-    const FStartLightsBox2F RaceTowerHeader{TowerX, TowerY, TowerW, TowerH};                   // [48,396] x [39,97]
-    const FStartLightsBox2F Standings8Car{48.f, 108.f, 348.f, 8.f * 43.f - 3.f};               // [48,396] x [108,449]
-    const FStartLightsBox2F ExitSpectateBtn{48.f, 121.f + 43.f * 8.f, 190.f, 40.f};            // [48,238] x [465,505]
-    const FStartLightsBox2F ExitSoloAiBtn{48.f, 111.f, 190.f, 40.f};                           // [48,238] x [111,151]
-    const FStartLightsBox2F AlertBanner{AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH}; // [700,900] x [47,91]
-    const FStartLightsBox2F TopRightLapTimer{1190.f, 39.f, 362.f, 109.f};                      // [1190,1552] x [39,148]
-    const FStartLightsBox2F Minimap{48.f, 596.f, 226.f, 169.f};                                // [48,274] x [596,765]
-    const FStartLightsBox2F SpectateBar{SpectateBarX, SpectateBarY, SpectateBarW, SpectateBarH}; // [492,1107] x [668,752]
-    const FStartLightsBox2F DriveBar{DriveBarX, DriveBarY, DriveBarW, DriveBarH};              // [48,456] x [774,858]
-    const FStartLightsBox2F InstrumentStrip{StripX, StripY, StripW, StripH};                   // [480,1120] x [773.33,876.67]
-    const FStartLightsBox2F WarningsBox{WarningsBoxX, WarningsBoxY, WarningsBoxW, WarningsBoxH}; // [1140,1552] x [774,858]
+    // Unified In-Race HUD regions on the 1600x900 safe frame.
+    const FTourHudRect Order8 = ComputeOrderRect(true, true, 8, false, false, false);
+    const FTourHudRect Footer8 = ComputeLeftFooterRect(true, true, 8, true, false, false, false);
+    const FStartLightsBox2F StandingsBox{Order8.X, Order8.Y, Order8.W, Order8.H};
+    const FStartLightsBox2F FooterBox{Footer8.X, Footer8.Y, Footer8.W, Footer8.H};
+    const FStartLightsBox2F AlertBox{AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH};
+    const FStartLightsBox2F TimingBox{TimingX, TimingY, TimingW, TimingH};
+    const FStartLightsBox2F MinimapBox{MinimapX, MinimapY, MinimapW, MinimapH};
+    const FStartLightsBox2F StripBox{StripX, StripY, StripW, StripH};
 
     struct FResCase { const TCHAR* Name; float ResX, ResY; };
     const FResCase Resolutions[] = {
@@ -67,52 +64,45 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
                 VirtualW, VirtualH, Phase, /*bInMenu=*/false, /*bSettingsOpen=*/false, /*bInspect=*/false);
             TestTrue(*FString::Printf(TEXT("%s visible during active countdown phase %d"), Res.Name, int32(Phase)), R.bVisible);
 
-            // Strict RFC zero-overlap safe-zone anchor: [570, 1030] x [128, 236].
-            TestTrue(*FString::Printf(TEXT("%s exact RFC safe-zone anchor"), Res.Name),
-                FMath::IsNearlyEqual(R.X, 570.f) && FMath::IsNearlyEqual(R.Y, 128.f) &&
-                FMath::IsNearlyEqual(R.W, 460.f) && FMath::IsNearlyEqual(R.H, 108.f));
+            // Exact unified frame contract anchor: (750, 36, 420, 96) design -> (625, 30, 350, 80) Slate.
+            TestTrue(*FString::Printf(TEXT("%s exact unified safe-zone anchor"), Res.Name),
+                FMath::IsNearlyEqual(R.X, StartLightsX) && FMath::IsNearlyEqual(R.Y, StartLightsY) &&
+                FMath::IsNearlyEqual(R.W, StartLightsW) && FMath::IsNearlyEqual(R.H, StartLightsH));
             TestTrue(*FString::Printf(TEXT("%s fits inside 1600x900 safe frame"), Res.Name),
                 R.X >= 0.f && R.Y >= 0.f && R.X + R.W <= SafeFrameW && R.Y + R.H <= SafeFrameH);
 
             const FStartLightsBox2F Box{R.X, R.Y, R.W, R.H};
 
-            // Zero overlap with PerfOverlay (both Compact and Detailed, HUD on and HUD off).
+            // Zero overlap with PerfOverlay (Compact and Detailed, HUD on and HUD off).
             for (EPerfOverlayMode PerfMode : {EPerfOverlayMode::Compact, EPerfOverlayMode::Detailed})
             {
                 for (bool bHudVisible : {true, false})
                 {
                     const FTourPerfOverlayRect Perf = ComputePerfOverlayRect(
                         VirtualW, VirtualH, PerfMode, bHudVisible, /*bMultiCar=*/true,
-                        /*bInMenu=*/false, /*bSettingsOpen=*/false, /*bInspect=*/false);
+                        /*bInMenu=*/false, /*bSettingsOpen=*/false, /*bInspect=*/false, 8, true);
                     TestTrue(*FString::Printf(TEXT("%s PerfOverlay visible"), Res.Name), Perf.bVisible);
                     const FStartLightsBox2F PerfBox{Perf.X, Perf.Y, Perf.W, Perf.H};
                     TestFalse(*FString::Printf(TEXT("%s no overlap PerfOverlay (mode=%d hud=%d)"),
                         Res.Name, int32(PerfMode), int32(bHudVisible)), Box.Intersects(PerfBox));
-                    TestTrue(*FString::Printf(TEXT("%s >= 13px vertical clearance below PerfOverlay"), Res.Name),
-                        R.Y - (Perf.Y + Perf.H) >= 13.f - 0.01f);
                 }
             }
 
-            // Zero overlap with all Stage 2 Broadcast HUD modules.
-            TestFalse(*FString::Printf(TEXT("%s no overlap RaceTowerHeader"), Res.Name), Box.Intersects(RaceTowerHeader));
-            TestFalse(*FString::Printf(TEXT("%s no overlap 8-car Standings"), Res.Name), Box.Intersects(Standings8Car));
-            TestFalse(*FString::Printf(TEXT("%s no overlap ExitSpectate"), Res.Name), Box.Intersects(ExitSpectateBtn));
-            TestFalse(*FString::Printf(TEXT("%s no overlap ExitSoloAI"), Res.Name), Box.Intersects(ExitSoloAiBtn));
-            TestFalse(*FString::Printf(TEXT("%s no overlap AlertBanner (LAP INVALID)"), Res.Name), Box.Intersects(AlertBanner));
-            TestFalse(*FString::Printf(TEXT("%s no overlap TopRightLapTimer"), Res.Name), Box.Intersects(TopRightLapTimer));
-            TestFalse(*FString::Printf(TEXT("%s no overlap Minimap"), Res.Name), Box.Intersects(Minimap));
-            TestFalse(*FString::Printf(TEXT("%s no overlap SpectateBar"), Res.Name), Box.Intersects(SpectateBar));
-            TestFalse(*FString::Printf(TEXT("%s no overlap DriveBar"), Res.Name), Box.Intersects(DriveBar));
-            TestFalse(*FString::Printf(TEXT("%s no overlap InstrumentStrip"), Res.Name), Box.Intersects(InstrumentStrip));
-            TestFalse(*FString::Printf(TEXT("%s no overlap WarningsBox"), Res.Name), Box.Intersects(WarningsBox));
+            // Zero overlap with all unified HUD regions.
+            TestFalse(*FString::Printf(TEXT("%s no overlap 8-car Standings"), Res.Name), Box.Intersects(StandingsBox));
+            TestFalse(*FString::Printf(TEXT("%s no overlap LeftFooter"), Res.Name), Box.Intersects(FooterBox));
+            TestFalse(*FString::Printf(TEXT("%s no overlap AlertSlot"), Res.Name), Box.Intersects(AlertBox));
+            TestFalse(*FString::Printf(TEXT("%s no overlap Timing"), Res.Name), Box.Intersects(TimingBox));
+            TestFalse(*FString::Printf(TEXT("%s no overlap Minimap"), Res.Name), Box.Intersects(MinimapBox));
+            TestFalse(*FString::Printf(TEXT("%s no overlap BottomCluster"), Res.Name), Box.Intersects(StripBox));
 
-            // Strict clearances to adjacent top-half widgets.
-            TestTrue(*FString::Printf(TEXT("%s >= 37px below LAP INVALID banner"), Res.Name),
-                R.Y - (AlertBanner.Y + AlertBanner.H) >= 37.f - 0.01f);
-            TestTrue(*FString::Printf(TEXT("%s >= 174px right of 8-car standings"), Res.Name),
-                R.X - (Standings8Car.X + Standings8Car.W) >= 174.f - 0.01f);
-            TestTrue(*FString::Printf(TEXT("%s >= 160px left of TopRightLapTimer"), Res.Name),
-                TopRightLapTimer.X - (R.X + R.W) >= 160.f - 0.01f);
+            // Strict clearances to adjacent top-half widgets (design px).
+            TestTrue(*FString::Printf(TEXT("%s exact 12 design px clearance above AlertSlot"), Res.Name),
+                FMath::IsNearlyEqual((AlertBox.Y - (R.Y + R.H)) / DesignToSlate, 12.f, 0.01f));
+            TestTrue(*FString::Printf(TEXT("%s >= 456 design px right of Standings"), Res.Name),
+                (R.X - (StandingsBox.X + StandingsBox.W)) / DesignToSlate >= 456.f - 0.01f);
+            TestTrue(*FString::Printf(TEXT("%s >= 366 design px left of Timing"), Res.Name),
+                (TimingBox.X - (R.X + R.W)) / DesignToSlate >= 366.f - 0.01f);
 
             // Hidden in Main Menu, F1 Settings, and Inspect camera for every countdown phase.
             TestFalse(*FString::Printf(TEXT("%s hidden in Main Menu (phase=%d)"), Res.Name, int32(Phase)),

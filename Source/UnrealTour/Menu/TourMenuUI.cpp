@@ -81,6 +81,8 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     }
     if (BoxName == TEXT("ModePrev")) { Car->MenuSetFocus(EFocus::RaceMode); Car->MenuMoveRaceMode(-1); return true; }
     if (BoxName == TEXT("ModeNext") || BoxName == TEXT("Mode")) { Car->MenuSetFocus(EFocus::RaceMode); Car->MenuMoveRaceMode(1); return true; }
+    if (BoxName == TEXT("LessLaps")) { Car->MenuSetFocus(EFocus::LapCount); Car->MenuStepLapCount(-1); return true; }
+    if (BoxName == TEXT("MoreLaps")) { Car->MenuSetFocus(EFocus::LapCount); Car->MenuStepLapCount(1); return true; }
     if (BoxName == TEXT("LessAI")) { Car->MenuSetFocus(EFocus::AICount); Car->MenuMoveAICount(-1); return true; }
     if (BoxName == TEXT("MoreAI")) { Car->MenuSetFocus(EFocus::AICount); Car->MenuMoveAICount(1); return true; }
     if (BoxName == TEXT("DiffPrev")) { Car->MenuSetFocus(EFocus::Difficulty); Car->CycleMenuDifficulty(-1); return true; }

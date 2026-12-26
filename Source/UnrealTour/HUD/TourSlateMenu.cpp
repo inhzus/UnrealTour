@@ -12,13 +12,13 @@ FString GridRoleTag(ERaceMode Mode,int32 AiCount)
             ? FString::Printf(TEXT("\u7EAF AI  \u00B7  %d \u8F86\u8F66"),AiCount)
             : FString::Printf(TEXT("AI ONLY  \u00B7  %d CARS"),AiCount);
     }
-    if (Mode==ERaceMode::Race)
+    if (Mode==ERaceMode::Race || AiCount>0)
     {
         return TourLoc::IsChinese()
             ? FString::Printf(TEXT("\u73A9\u5BB6 + %d \u8F86 AI"),AiCount)
             : FString::Printf(TEXT("YOU + %d AI"),AiCount);
     }
-    return TourLoc::Pick(TEXT("YOU ONLY  \u00B7  1 CAR"),TEXT("\u5355\u4EBA  \u00B7  1 \u8F86\u8F66"));
+    return TourLoc::Pick(TEXT("SOLO  \u00B7  1 CAR"),TEXT("\u5355\u4EBA  \u00B7  1 \u8F86\u8F66"));
 }
 
 void FPanel::HeaderBar(int Selected,bool bInMenu) const
@@ -219,96 +219,131 @@ void FPanel::Menu(const ATourDriver& Car) const
     if (!Garage)
     {
         GlassBox(60,729,1136,94,Glass,16);
-        const bool Solo = EffectiveAICount(M) == 0;
-        const FString DiffText=Solo?FString(TEXT("\u2014")):CleanValue(TourSettings::ValueText(Car.Settings,TourSettings::ESettingId::AiDifficulty));
+        const bool bNoAi = EffectiveAICount(M) == 0;
+        const bool bFiniteLaps = UsesFiniteLaps(M.RaceMode);
+        const FString LapsText = bFiniteLaps ? FString::Printf(TEXT("%02d"),EffectiveLapCount(M)) : FString(TEXT("\u2014"));
+        const FString AiText = FString::Printf(TEXT("%02d"),EffectiveAICount(M));
+        const FString DiffText = bNoAi ? FString(TEXT("\u2014")) : CleanValue(TourSettings::ValueText(Car.Settings,TourSettings::ESettingId::AiDifficulty));
         if (Home)
         {
             if (Focus==EFocus::Track || Focus==EFocus::Variation)
-                GlassBox(64,733,524,86,RGB(0xdcff39,.08f),12,Lime);
+                GlassBox(64,733,382,86,RGB(0xdcff39,.08f),12,Lime);
             if (Focus==EFocus::RaceMode)
-                GlassBox(598,733,220,86,RGB(0xdcff39,.10f),12,Lime);
-            if (Focus==EFocus::AICount && !Solo)
-                GlassBox(822,733,168,86,RGB(0xdcff39,.10f),12,Lime);
-            if (Focus==EFocus::Difficulty && !Solo)
-                GlassBox(994,733,196,86,RGB(0xdcff39,.10f),12,Lime);
+                GlassBox(454,733,200,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::LapCount && bFiniteLaps)
+                GlassBox(660,733,150,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::AICount)
+                GlassBox(816,733,180,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::Difficulty && !bNoAi)
+                GlassBox(1002,733,188,86,RGB(0xdcff39,.10f),12,Lime);
 
-            Map(132,776,96,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
-            Text(206,758,TrackNameText,20,Focus==EFocus::Track?Lime:Paper,296);
-            if (Tracks().Num()>1) { Arrow(526,758,-1,Focus==EFocus::Track?Lime:Paper); Arrow(568,758,1,Focus==EFocus::Track?Lime:Paper); }
+            // Col 1: Circuit (64..446, W=382)
+            Map(118,776,84,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
+            Text(176,758,TrackNameText,19,Focus==EFocus::Track?Lime:Paper,Tracks().Num()>1?200:258);
+            if (Tracks().Num()>1) { Arrow(394,758,-1,Focus==EFocus::Track?Lime:Paper); Arrow(428,758,1,Focus==EFocus::Track?Lime:Paper); }
             if (TrackEntry.Variations.Num()>1)
             {
-                Arrow(206,795,-1,Focus==EFocus::Variation?Lime:Paper); Arrow(382,795,1,Focus==EFocus::Variation?Lime:Paper);
-                Text(293,795,LocalizedTrackVariationName(GetVariation(M)),12,Focus==EFocus::Variation?Lime:Mist,143,true);
+                Arrow(176,795,-1,Focus==EFocus::Variation?Lime:Paper); Arrow(352,795,1,Focus==EFocus::Variation?Lime:Paper);
+                Text(264,795,LocalizedTrackVariationName(GetVariation(M)),12,Focus==EFocus::Variation?Lime:Mist,143,true);
             }
             else
             {
                 const FString SubTrackLine = bZh
-                    ? FString::Printf(TEXT("%s   \u00B7   %.3f km   \u00B7   %d \u5F2F   \u00B7   %.1f m"),
-                        *TrackCountryText,TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM)
-                    : FString::Printf(TEXT("%s   \u00B7   %.3f km   \u00B7   %d Turns   \u00B7   %.1f m"),
-                        *TrackCountryText,TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount,TrackEntry.ElevationGainM);
-                Text(206,795,SubTrackLine,12,Mist,366);
+                    ? FString::Printf(TEXT("%s \u00B7 %.3f km \u00B7 %d \u5F2F"),
+                        *TrackCountryText,TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount)
+                    : FString::Printf(TEXT("%s \u00B7 %.3f km \u00B7 %d Turns"),
+                        *TrackCountryText,TrackEntry.FiaLengthM*0.001,TrackEntry.CornerCount);
+                Text(176,795,SubTrackLine,11,Mist,262);
             }
-            Box(592,747,1,58,Rule);
+
+            // Col 2: Session Mode (454..654, W=200, center=554)
+            Box(450,747,1,58,Rule);
             const TourInput::FPromptItem SessionHdr{
                 bPad ? ETourGlyph::PadY : ETourGlyph::KeyR,
                 ETourGlyph::Count,
                 TourLoc::Pick(TEXT("SESSION"), TEXT("\u6A21\u5F0F")),
                 false
             };
-            TourInput::DrawPromptStripSlate(*this, MakeArrayView(&SessionHdr, 1), 608.f, 750.f, 200.f, Lime, 10.f, 0.72f, 0.f, true, false, 2);
-            Text(708,777,RaceModeLabel(M.RaceMode),16,Focus==EFocus::RaceMode?Lime:Paper,142,true);
-            Arrow(620,777,-1,Focus==EFocus::RaceMode?Lime:Paper); Arrow(796,777,1,Focus==EFocus::RaceMode?Lime:Paper);
-            Text(708,803,GridRoleTag(M.RaceMode,EffectiveAICount(M)),10,Mist,186,true);
+            TourInput::DrawPromptStripSlate(*this, MakeArrayView(&SessionHdr, 1), 462.f, 750.f, 184.f, Lime, 10.f, 0.72f, 0.f, true, false, 2);
+            Text(554,777,RaceModeLabel(M.RaceMode),16,Focus==EFocus::RaceMode?Lime:Paper,126,true);
+            Arrow(474,777,-1,Focus==EFocus::RaceMode?Lime:Paper); Arrow(634,777,1,Focus==EFocus::RaceMode?Lime:Paper);
+            Text(554,803,GridRoleTag(M.RaceMode,EffectiveAICount(M)),10,Mist,184,true);
+
+            // Col 3: Laps (660..810, W=150, center=735)
+            Box(657,747,1,58,Rule);
+            Text(735,759,TourLoc::Pick(TEXT("LAPS"),TEXT("\u5708\u6570")),11,bFiniteLaps?Lime:MutedText,132,true);
+            Text(735,791,LapsText,18,!bFiniteLaps?MutedText:(Focus==EFocus::LapCount?Lime:Paper),62,true);
+            if (bFiniteLaps) { Arrow(686,791,-1,Focus==EFocus::LapCount?Lime:Paper); Arrow(784,791,1,Focus==EFocus::LapCount?Lime:Paper); }
+
+            // Col 4: Opponents / AI Cars (816..996, W=180, center=906) — always active (Qualifying 00/01, + auto-upgrades to Race 02)
+            Box(813,747,1,58,Rule);
             Text(906,759,M.RaceMode==ERaceMode::Spectate
                 ? TourLoc::Pick(TEXT("AI CARS"),TEXT("AI \u8F66\u8F86"))
-                : TourLoc::Pick(TEXT("OPPONENTS"),TEXT("AI \u8F66\u624B")),11,Solo?MutedText:Lime,160,true);
-            Text(906,791,Solo?FString(TEXT("\u2014")):FString::Printf(TEXT("%02d"),EffectiveAICount(M)),18,Solo?MutedText:(Focus==EFocus::AICount?Lime:Paper),65,true);
-            if (!Solo) { Arrow(850,791,-1,Focus==EFocus::AICount?Lime:Paper); Arrow(962,791,1,Focus==EFocus::AICount?Lime:Paper); }
-            Text(1092,759,TourLoc::Pick(TEXT("DIFFICULTY"),TEXT("AI \u96BE\u5EA6")),11,Solo?MutedText:Lime,164,true);
-            Text(1092,791,DiffText,17,Solo?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),126,true);
-            if (!Solo) { Arrow(1022,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1162,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
+                : TourLoc::Pick(TEXT("OPPONENTS"),TEXT("AI \u8F66\u624B")),11,Lime,160,true);
+            Text(906,791,AiText,18,Focus==EFocus::AICount?Lime:Paper,65,true);
+            Arrow(848,791,-1,Focus==EFocus::AICount?Lime:Paper); Arrow(964,791,1,Focus==EFocus::AICount?Lime:Paper);
+
+            // Col 5: Difficulty (1002..1190, W=188, center=1096)
+            Box(999,747,1,58,Rule);
+            Text(1096,759,TourLoc::Pick(TEXT("DIFFICULTY"),TEXT("AI \u96BE\u5EA6")),11,bNoAi?MutedText:Lime,164,true);
+            Text(1096,791,DiffText,17,bNoAi?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),114,true);
+            if (!bNoAi) { Arrow(1024,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1168,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
         }
         else
         {
+            // CIRCUIT Bottom Dock (60..1196, W=1136): 3 Mode Pills | Laps | Opponents | Difficulty
             if (Focus==EFocus::RaceMode)
-                GlassBox(66,735,538,82,RGB(0xdcff39,.08f),12,Lime);
-            if (Focus==EFocus::AICount && !Solo)
-                GlassBox(616,733,368,86,RGB(0xdcff39,.10f),12,Lime);
-            if (Focus==EFocus::Difficulty && !Solo)
-                GlassBox(992,733,198,86,RGB(0xdcff39,.10f),12,Lime);
+                GlassBox(66,735,494,82,RGB(0xdcff39,.08f),12,Lime);
+            if (Focus==EFocus::LapCount && bFiniteLaps)
+                GlassBox(568,733,192,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::AICount)
+                GlassBox(770,733,208,86,RGB(0xdcff39,.10f),12,Lime);
+            if (Focus==EFocus::Difficulty && !bNoAi)
+                GlassBox(988,733,202,86,RGB(0xdcff39,.10f),12,Lime);
 
+            // Enum order: Race = 0, Qualifying = 1, Spectate = 2
             const TCHAR* Modes[]={
-                TourLoc::Pick(TEXT("Solo"),TEXT("\u5355\u4EBA\u7EC3\u4E60")),
-                TourLoc::Pick(TEXT("Race vs AI"),TEXT("AI \u6BD4\u8D5B")),
-                TourLoc::Pick(TEXT("AI Spectator"),TEXT("\u89C2\u6218"))
+                TourLoc::Pick(TEXT("Race"),TEXT("\u6B63\u8D5B")),
+                TourLoc::Pick(TEXT("Qualifying"),TEXT("\u6392\u4F4D\u8D5B")),
+                TourLoc::Pick(TEXT("Spectate"),TEXT("\u89C2\u6218"))
             };
             const TCHAR* Sub[]={
-                TourLoc::Pick(TEXT("You only"),TEXT("\u4EC5\u73A9\u5BB6")),
                 TourLoc::Pick(TEXT("You + AI"),TEXT("\u73A9\u5BB6 + AI")),
+                TourLoc::Pick(TEXT("Solo / 1 AI"),TEXT("\u5355\u4EBA / 1 AI")),
                 TourLoc::Pick(TEXT("Watch AI only"),TEXT("\u4EC5\u89C2\u6218 AI"))
             };
             for (int I=0;I<3;++I)
             {
-                const bool On=I==int(M.RaceMode);
+                const float PillX = 72.f + I * 163.f;
+                const bool On = (I == int(M.RaceMode));
                 if (On)
                 {
-                    Box(72+I*174,741,170,70,Paper,10);
-                    if (Focus==EFocus::RaceMode) Box(82+I*174,741,150,4,Lime,2,1);
+                    Box(PillX,741,156,70,Paper,10);
+                    if (Focus==EFocus::RaceMode) Box(PillX+10.f,741,136,4,Lime,2,1);
                 }
-                Text(157+I*174,767,Modes[I],15,On?Ink:Paper,156,true);
-                Text(157+I*174,791,Sub[I],10,On?RGB(0x475569):Mist,156,true);
+                Text(PillX+78.f,767,Modes[I],15,On?Ink:Paper,144,true);
+                Text(PillX+78.f,791,Sub[I],10,On?RGB(0x475569):Mist,144,true);
             }
-            Box(612,747,1,58,Rule);
-            Text(806,759,M.RaceMode==ERaceMode::Spectate
+
+            // Col 2: Laps (568..760, W=192, center=664)
+            Box(562,747,1,58,Rule);
+            Text(664,759,TourLoc::Pick(TEXT("LAPS"),TEXT("\u5708\u6570")),11,bFiniteLaps?Lime:MutedText,168,true);
+            Text(664,791,LapsText,20,!bFiniteLaps?MutedText:(Focus==EFocus::LapCount?Lime:Paper),80,true);
+            if (bFiniteLaps) { Arrow(604,791,-1,Focus==EFocus::LapCount?Lime:Paper); Arrow(724,791,1,Focus==EFocus::LapCount?Lime:Paper); }
+
+            // Col 3: Opponents / AI Cars (770..978, W=208, center=874)
+            Box(765,747,1,58,Rule);
+            Text(874,759,M.RaceMode==ERaceMode::Spectate
                 ? TourLoc::Pick(TEXT("AI CARS"),TEXT("AI \u8F66\u8F86"))
-                : TourLoc::Pick(TEXT("OPPONENTS"),TEXT("AI \u8F66\u624B")),11,Solo?MutedText:Lime,210,true);
-            Text(806,791,Solo?FString(TEXT("\u2014")):FString::Printf(TEXT("%02d"),EffectiveAICount(M)),20,Solo?MutedText:(Focus==EFocus::AICount?Lime:Paper),90,true);
-            if (!Solo) { Arrow(722,791,-1,Focus==EFocus::AICount?Lime:Paper); Arrow(890,791,1,Focus==EFocus::AICount?Lime:Paper); }
-            Box(988,747,1,58,Rule);
-            Text(1092,759,TourLoc::Pick(TEXT("DIFFICULTY"),TEXT("AI \u96BE\u5EA6")),11,Solo?MutedText:Lime,168,true);
-            Text(1092,791,DiffText,18,Solo?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),136,true);
-            if (!Solo) { Arrow(1018,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1166,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
+                : TourLoc::Pick(TEXT("OPPONENTS"),TEXT("AI \u8F66\u624B")),11,Lime,184,true);
+            Text(874,791,AiText,20,Focus==EFocus::AICount?Lime:Paper,84,true);
+            Arrow(806,791,-1,Focus==EFocus::AICount?Lime:Paper); Arrow(942,791,1,Focus==EFocus::AICount?Lime:Paper);
+
+            // Col 4: Difficulty (988..1190, W=202, center=1089)
+            Box(983,747,1,58,Rule);
+            Text(1089,759,TourLoc::Pick(TEXT("DIFFICULTY"),TEXT("AI \u96BE\u5EA6")),11,bNoAi?MutedText:Lime,172,true);
+            Text(1089,791,DiffText,18,bNoAi?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),124,true);
+            if (!bNoAi) { Arrow(1014,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1164,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
         }
     }
     const bool Hot = (Focus==EFocus::Start);
@@ -419,7 +454,14 @@ void FPanel::Menu(const ATourDriver& Car) const
         };
         TourInput::DrawPromptStripSlate(*this, MakeArrayView(&ExitItem, 1), 1374.f, 861.f, 156.f, Focus==EFocus::Quit?Lime:Paper, 11.5f, 0.86f, 0.f, true, false, 2);
     }
-    if (HasStatus(M) && !Car.bMenuQuitConfirm) Text(Track?1118:986,861,M.Status,12,Lime,Track?248:360);
+    if (HasStatus(M) && !Car.bMenuQuitConfirm)
+    {
+        // Zero-blur floating dark-glass status toast above the session dock (e.g. Qualifying -> Race auto-upgrade).
+        GlassBox(620,690,520,30,RGB(0x09111c,.94f),15,Lime,4);
+        Box(636,701,8,8,Lime,4,5);
+        const FPanel ToastPanel{Geo,List,Z+5};
+        ToastPanel.Text(886,705,M.Status,12,Paper,476,true);
+    }
     if (Car.bMenuDetails)
     {
         if (Garage)

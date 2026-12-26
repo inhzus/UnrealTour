@@ -353,7 +353,7 @@ void ATourDriver::EnsureValidHomeFocus()
     const TArray<TourMenu::EFocus> Valid = ValidFocusOrderForPage(TourMenu::EPage::Home, Menu);
     if (!Valid.Contains(F))
     {
-        if (F == TourMenu::EFocus::AICount || F == TourMenu::EFocus::Difficulty)
+        if (F == TourMenu::EFocus::LapCount || F == TourMenu::EFocus::AICount || F == TourMenu::EFocus::Difficulty)
             Menu.Focus = int32(TourMenu::EFocus::RaceMode);
         else
             Menu.Focus = int32(TourMenu::EFocus::Start);
@@ -371,7 +371,7 @@ void ATourDriver::EnsureValidPageFocus()
     const TArray<TourMenu::EFocus> Valid = ValidFocusOrderForPage(MenuPage, Menu);
     if (!Valid.Contains(F))
     {
-        if (F == TourMenu::EFocus::AICount || F == TourMenu::EFocus::Difficulty)
+        if (F == TourMenu::EFocus::LapCount || F == TourMenu::EFocus::AICount || F == TourMenu::EFocus::Difficulty)
             Menu.Focus = int32(TourMenu::EFocus::RaceMode);
         else
             Menu.Focus = int32(Valid.Num() > 0 ? Valid[0] : TourMenu::EFocus::Start);
@@ -765,6 +765,13 @@ void ATourDriver::TickMenu(float Dt)
                 bMenuDetails = true;
             if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuQuitConfirm")))
                 OpenMenuQuitConfirm(false);
+            if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuToastPreview")))
+            {
+                TourMenu::SetRaceMode(Menu, TourMenu::ERaceMode::Qualifying);
+                TourMenu::SetAICount(Menu, 1);
+                TourMenu::MoveAICount(Menu, 1); // Triggers Qualifying -> Race auto-upgrade toast (2.5 s)
+                Menu.StatusUntil = Menu.Clock + 30.0;
+            }
             int32 SettingsCatArg = -1;
             if (FParse::Value(FCommandLine::Get(), TEXT("TourMenuSettingsCat="), SettingsCatArg) && SettingsCatArg >= 0)
             {
@@ -1002,6 +1009,7 @@ void ATourDriver::TickMenu(float Dt)
         if (Press(EKeys::Q)) { ResetMenuQuitConfirm(); CycleMenuHeaderTab(-1); return; }
         if (Press(EKeys::E)) { ResetMenuQuitConfirm(); CycleMenuHeaderTab(1); return; }
         if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top)) { ResetMenuQuitConfirm(); MenuMoveRaceMode(1); return; }
+        if (Press(EKeys::L)) { ResetMenuQuitConfirm(); MenuStepLapCount(1); return; }
         if (Press(EKeys::N) || PadNav.bRightTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(1); return; }
         if (PadNav.bLeftTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(-1); return; }
         if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { ResetMenuQuitConfirm(); CycleMenuDifficulty(); return; }
@@ -1017,6 +1025,7 @@ void ATourDriver::TickMenu(float Dt)
         if (Press(EKeys::Two) || Press(EKeys::NumPadTwo)) { MenuSetMapView(TourMenu::EMapView::TopDown); return; }
         if (Press(EKeys::Three) || Press(EKeys::NumPadThree)) { MenuSetMapView(TourMenu::EMapView::Cinematic); return; }
         if (Press(EKeys::R)) { MenuMoveRaceMode(1); return; }
+        if (Press(EKeys::L)) { MenuStepLapCount(1); return; }
         if (Press(EKeys::N)) { MenuMoveAICount(1); return; }
         if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { CycleMenuDifficulty(); return; }
     }

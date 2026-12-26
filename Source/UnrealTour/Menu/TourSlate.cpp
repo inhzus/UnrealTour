@@ -1,5 +1,6 @@
 #include "../HUD/TourDisplayInternal.h"
 #include "../HUD/TourSlatePauseMenu.h"
+#include "../HUD/TourSlateRaceResults.h"
 #include "TourLocalization.h"
 #include "TourMenuStage.h"
 #include "Engine/Canvas.h"
@@ -32,6 +33,7 @@ namespace TourSlateInternal
         int32 MapView = -1;
         int32 Focus = -1;
         int32 RaceMode = -1;
+        int32 LapCount = -1;
         int32 AICount = -1;
         int32 AiDifficulty = -1;
         bool bMenuDetails = false;
@@ -102,6 +104,7 @@ namespace TourSlateInternal
                 S.MapView = int32(M.MapView);
                 S.Focus = M.Focus;
                 S.RaceMode = int32(M.RaceMode);
+                S.LapCount = M.LapCount;
                 S.AICount = M.AICount;
                 S.AiDifficulty = int32(Driver.Settings.AiDifficulty);
                 S.bMenuDetails = Driver.bMenuDetails;
@@ -148,6 +151,7 @@ namespace TourSlateInternal
                     MapView == O.MapView &&
                     Focus == O.Focus &&
                     RaceMode == O.RaceMode &&
+                    LapCount == O.LapCount &&
                     AICount == O.AICount &&
                     AiDifficulty == O.AiDifficulty &&
                     bMenuDetails == O.bMenuDetails &&
@@ -270,11 +274,23 @@ public:
         if (Page==4)
         {
             if (!Car->bInspect && Car->Route.Length>0.) P.Broadcast(*Car);
-            if (Car->IsPauseMenuOpen()) P.PauseMenu(*Car);
+            if (Car->IsRaceResultsOpen()) TourRaceResults::Draw(P, *Car);
+            else if (Car->IsPauseMenuOpen()) P.PauseMenu(*Car);
         }
         else if (Page==3) P.Settings(*Car);
-        else P.Menu(*Car);
-        if (Hovered.W>0 && !(Page==4 && Car->IsPauseMenuOpen()))
+        else
+        {
+            P.Menu(*Car);
+#if WITH_DEV_AUTOMATION_TESTS
+            if (TourRaceResults::IsPreviewOverlayRequested())
+            {
+                const auto& TrackEntry = TourMenu::GetTrack(Car->Menu);
+                const auto& VehEntry = TourVehicleRegistry::GetVehicleSpec(ETourVehicleId::HuracanGt3);
+                TourRaceResults::DrawPreviewFixture(P, TrackEntry.CircuitId, VehEntry, 0);
+            }
+#endif
+        }
+        if (Hovered.W>0 && !(Page==4 && (Car->IsPauseMenuOpen() || Car->IsRaceResultsOpen())))
         {
             if (Page==4)
                 P.BoxF(Hovered.X,Hovered.Y,Hovered.W,Hovered.H,TourUI::RGB(0xffffff,0.133f),0.f,4);
@@ -319,7 +335,7 @@ void ATourDisplay::DrawHUD()
     const bool bPerfOnly=!Car ? false : (!Car->IsInMenu() && !Car->IsSettingsOpen() &&
         !Car->Settings.bHud && Car->Settings.PerfOverlay!=TourSettings::EPerfOverlayMode::Off &&
         !Car->bInspect && Car->Route.Length>0.);
-    if (!Car || (!Car->IsSettingsOpen() && !Car->IsPauseMenuOpen() && (Car->IsInMenu()?Car->bMenuOverlay:
+    if (!Car || (!Car->IsSettingsOpen() && !Car->IsPauseMenuOpen() && !Car->IsRaceResultsOpen() && (Car->IsInMenu()?Car->bMenuOverlay:
         ((!Car->Settings.bHud && !bPerfOnly) || Car->bInspect || Car->Route.Length<=0.))))
     {
         if (Layer) Layer->SetVisibility(EVisibility::Collapsed);
@@ -390,6 +406,25 @@ void ATourDisplay::DrawHUD()
     };
     if (!Car->IsInMenu())
     {
+        if (Car->IsRaceResultsOpen())
+        {
+            if (Pointer)
+            {
+                const V P=(V(MX,MY)-Offset)/S;
+                TourRaceResults::UpdatePointerHover(*Car, float(P.X), float(P.Y));
+                if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+                {
+                    TourRaceResults::HandlePointerClick(*Car, float(P.X), float(P.Y));
+                }
+            }
+            for (int32 I=0;I<TourRaceResults::ButtonCount;++I)
+            {
+                const TourRaceResults::EButton Btn = TourRaceResults::EButton(I);
+                const FTourHudRect R = TourRaceResults::ComputeButtonRectSlate(Btn);
+                AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourRaceResults::ButtonHitBoxName(Btn),true);
+            }
+            return;
+        }
         if (Car->IsPauseMenuOpen())
         {
             if (Pointer)
@@ -458,24 +493,24 @@ void ATourDisplay::DrawHUD()
         Hit("QuitConfirmQuit",814,476,210,54);
         return;
     }
-    const bool Solo = EffectiveAICount(Car->Menu) == 0;
+    const bool bNoAi = EffectiveAICount(Car->Menu) == 0;
+    const bool bFiniteLaps = UsesFiniteLaps(Car->Menu.RaceMode);
     Hit("Home",470,25,140,66); Hit("OpenVehicle",620,25,140,66);
     Hit("OpenTrack",770,25,140,66); Hit("MenuSettings",920,25,140,66);
     Hit(Home?"MenuStart":"Confirm",1216,729,324,94);
     Hit(Home?"MenuQuit":"PageBack",1370,840,170,42);
     if (Home)
     {
-        Hit("ModePrev",600,729,108,94); Hit("ModeNext",708,729,108,94);
-        if (!Solo)
-        {
-            Hit("LessAI",822,729,84,94); Hit("MoreAI",906,729,84,94);
-            Hit("DiffPrev",996,729,96,94); Hit("DiffNext",1092,729,104,94);
-        }
+        Hit("ModePrev",454,729,100,94); Hit("ModeNext",554,729,100,94);
+        if (bFiniteLaps) { Hit("LessLaps",660,729,75,94); Hit("MoreLaps",735,729,75,94); }
+        Hit("LessAI",816,729,90,94); Hit("MoreAI",906,729,90,94);
+        if (!bNoAi) { Hit("DiffPrev",1002,729,94,94); Hit("DiffNext",1096,729,94,94); }
     }
-    else if (!Garage && !Solo)
+    else if (!Garage)
     {
-        Hit("LessAI",620,729,186,94); Hit("MoreAI",806,729,182,94);
-        Hit("DiffPrev",996,729,96,94); Hit("DiffNext",1092,729,104,94);
+        if (bFiniteLaps) { Hit("LessLaps",568,729,96,94); Hit("MoreLaps",664,729,96,94); }
+        Hit("LessAI",770,729,104,94); Hit("MoreAI",874,729,104,94);
+        if (!bNoAi) { Hit("DiffPrev",988,729,101,94); Hit("DiffNext",1089,729,101,94); }
     }
     if (Home || Garage)
     {
@@ -488,9 +523,9 @@ void ATourDisplay::DrawHUD()
         Hit("GarageCard",60,119,400,124);
         const bool MultiTrack=Tracks().Num()>1;
         const bool MultiVar=GetTrack(Car->Menu).Variations.Num()>1;
-        Hit("TrackCard",60,729,MultiTrack?442:526,MultiVar?47:94);
-        if (MultiTrack) { Hit("MenuTrackPrev",505,734,41,48); Hit("MenuTrackNext",547,734,42,48); }
-        if (MultiVar) { Hit("MenuVariationPrev",184,777,110,42); Hit("MenuVariationNext",295,777,108,42); }
+        Hit("TrackCard",64,729,MultiTrack?314:382,MultiVar?47:94);
+        if (MultiTrack) { Hit("MenuTrackPrev",378,734,32,48); Hit("MenuTrackNext",412,734,34,48); }
+        if (MultiVar) { Hit("MenuVariationPrev",170,777,94,42); Hit("MenuVariationNext",265,777,94,42); }
     }
     else if (Garage)
     {
@@ -509,7 +544,7 @@ void ATourDisplay::DrawHUD()
         for (int I=0;I<int(EMapView::Count);++I)
             Hit(FName(*FString::Printf(TEXT("View%d"),I)),1202.f+111.f*I,478.f,104.f,30.f);
         for (int I=0;I<3;++I)
-            Hit(FName(*FString::Printf(TEXT("RaceMode%d"),I)),72+174*I,741,170,70);
+            Hit(FName(*FString::Printf(TEXT("RaceMode%d"),I)),72+163*I,741,156,70);
         Hit("Details",526,840,218,42);
         Hit("CycleView",752,840,136,42);
     }

@@ -161,6 +161,7 @@ bool FTourMenuInputGlyphsTest::RunTest(const FString&)
             VerifyStrip(TEXT("CreditsFooter"), TourInput::BuildSettingsFooterItems(true, true, Dev));
             VerifyStrip(TEXT("PauseFooter"), TourInput::BuildPauseFooterItems(Dev));
             VerifyStrip(TEXT("QuitConfirmFooter"), TourInput::BuildQuitConfirmFooterItems(Dev));
+            VerifyStrip(TEXT("RaceResultsFooter"), TourInput::BuildRaceResultsFooterItems(Dev));
 
             // Check every device-aware string helper for strict zero mixing.
             const TArray<FString> Strings = {
@@ -170,6 +171,7 @@ bool FTourMenuInputGlyphsTest::RunTest(const FString&)
                 TourInput::PauseFooterHintText(Dev),
                 TourInput::RecoverToTrackHintText(Dev),
                 TourInput::QuitConfirmFooterText(Dev),
+                TourInput::RaceResultsFooterText(Dev),
                 FString(TourPauseMenu::FooterHintLabel()),
                 FString(TourHudLayout::RecoverToTrackHintLabel())
             };

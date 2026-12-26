@@ -1,6 +1,7 @@
 #include "TourDisplay.h"
 
 #include "TourMode.h"
+#include "HUD/TourSlateRaceResults.h"
 #include "Engine/Engine.h"
 #include "GameFramework/HUDHitBox.h"
 #include "GameFramework/PlayerController.h"
@@ -15,6 +16,10 @@ void ATourDisplay::NotifyHitBoxClick(FName BoxName)
 {
     Super::NotifyHitBoxClick(BoxName);
     if (HandleMenuHitBox(BoxName)) return;
+    if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
+    {
+        if (TourRaceResults::HandleHitBox(*Car, BoxName)) return;
+    }
     if (HandlePauseMenuHitBox(BoxName)) return;
     if (auto* Car=Cast<ATourDriver>(GetOwningPawn()))
     {

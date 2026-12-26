@@ -174,10 +174,12 @@ namespace TourInput
     UNREALTOUR_API TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETourInputDevice Device);
     UNREALTOUR_API TArray<FPromptItem> BuildPauseFooterItems(ETourInputDevice Device);
     UNREALTOUR_API TArray<FPromptItem> BuildQuitConfirmFooterItems(ETourInputDevice Device);
+    UNREALTOUR_API TArray<FPromptItem> BuildRaceResultsFooterItems(ETourInputDevice Device);
 
     UNREALTOUR_API FString SettingsDefaultHint(bool bDirty, ETourInputDevice Device);
     UNREALTOUR_API FString SettingsResetStagedStatus(ETourInputDevice Device);
     UNREALTOUR_API FString PauseFooterHintText(ETourInputDevice Device);
     UNREALTOUR_API FString RecoverToTrackHintText(ETourInputDevice Device);
     UNREALTOUR_API FString QuitConfirmFooterText(ETourInputDevice Device);
+    UNREALTOUR_API FString RaceResultsFooterText(ETourInputDevice Device);
 }

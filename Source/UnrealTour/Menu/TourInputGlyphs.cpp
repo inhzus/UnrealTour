@@ -448,7 +448,7 @@ void SamplePlayerController(const APlayerController* PC)
         EKeys::Enter, EKeys::SpaceBar, EKeys::Escape, EKeys::Tab,
         EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right,
         EKeys::W, EKeys::A, EKeys::S, EKeys::D,
-        EKeys::Q, EKeys::E, EKeys::R, EKeys::F, EKeys::V, EKeys::N, EKeys::H, EKeys::G, EKeys::M, EKeys::C, EKeys::Y,
+        EKeys::Q, EKeys::E, EKeys::R, EKeys::F, EKeys::V, EKeys::N, EKeys::H, EKeys::G, EKeys::M, EKeys::C, EKeys::Y, EKeys::L,
         EKeys::LeftBracket, EKeys::RightBracket, EKeys::PageUp, EKeys::PageDown,
         EKeys::One, EKeys::Two, EKeys::Three, EKeys::F1, EKeys::LeftShift, EKeys::LeftControl
     };
@@ -1159,6 +1159,24 @@ TArray<FPromptItem> BuildQuitConfirmFooterItems(ETourInputDevice Device)
     return Out;
 }
 
+TArray<FPromptItem> BuildRaceResultsFooterItems(ETourInputDevice Device)
+{
+    TArray<FPromptItem> Out;
+    if (Device == ETourInputDevice::Gamepad)
+    {
+        Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Select"), TEXT("\u9009\u62E9"))});
+        Out.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4"))});
+        Out.Add({ETourGlyph::PadB, ETourGlyph::Count, TourLoc::Pick(TEXT("Menu"), TEXT("\u8FD4\u56DE\u83DC\u5355"))});
+    }
+    else
+    {
+        Out.Add({ETourGlyph::KeyLeftRight, ETourGlyph::Count, TourLoc::Pick(TEXT("Select"), TEXT("\u9009\u62E9"))});
+        Out.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Confirm"), TEXT("\u786E\u8BA4"))});
+        Out.Add({ETourGlyph::KeyEsc, ETourGlyph::Count, TourLoc::Pick(TEXT("Menu"), TEXT("\u8FD4\u56DE\u83DC\u5355"))});
+    }
+    return Out;
+}
+
 FString SettingsDefaultHint(bool bDirty, ETourInputDevice Device)
 {
     if (Device == ETourInputDevice::Gamepad)
@@ -1234,5 +1252,18 @@ FString QuitConfirmFooterText(ETourInputDevice Device)
     return TourLoc::Pick(
         TEXT("ARROWS  Choose   \u00B7   ENTER  Confirm   \u00B7   ESC  Cancel"),
         TEXT("\u65B9\u5411\u952E \u9009\u62E9   \u00B7   ENTER \u786E\u8BA4   \u00B7   ESC \u53D6\u6D88"));
+}
+
+FString RaceResultsFooterText(ETourInputDevice Device)
+{
+    if (Device == ETourInputDevice::Gamepad)
+    {
+        return TourLoc::Pick(
+            TEXT("D-PAD / LS  Select   \u00B7   A  Confirm   \u00B7   B  Menu"),
+            TEXT("\u65B9\u5411\u952E / LS \u9009\u62E9   \u00B7   A \u786E\u8BA4   \u00B7   B \u8FD4\u56DE\u83DC\u5355"));
+    }
+    return TourLoc::Pick(
+        TEXT("LEFT/RIGHT  Select   \u00B7   ENTER  Confirm   \u00B7   ESC  Menu"),
+        TEXT("\u65B9\u5411\u952E \u9009\u62E9   \u00B7   ENTER \u786E\u8BA4   \u00B7   ESC \u8FD4\u56DE\u83DC\u5355"));
 }
 }

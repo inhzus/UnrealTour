@@ -8,6 +8,7 @@
 #include "TourMenuMap.h"
 #include "TourCircuitDiagram.h"
 #include "../HUD/TourSlatePauseMenu.h"
+#include "../HUD/TourSlateRaceResults.h"
 #include "../HUD/TourDisplayInternal.h"
 #include "../TourDisplay.h"
 #include "../TourMode.h"
@@ -279,7 +280,45 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestEqual(TEXT("Default variation"), State.Variation, 0);
     TestTrue(TEXT("Default view is Orbit"), State.MapView == EMapView::Orbit);
     TestEqual(TEXT("Default focus is Start"), State.Focus, int32(EFocus::Start));
+    TestTrue(TEXT("Default session mode is Race"), State.RaceMode == ERaceMode::Race);
+    TestEqual(TEXT("Default Race AI count is 7"), State.AICount, DefaultRaceAICount);
+    TestEqual(TEXT("Default Race lap count is 3"), State.LapCount, DefaultLapCount);
     TestFalse(TEXT("No initial status"), HasStatus(State));
+
+    // LapCount preset stepping (1 / 3 / 5 / 10 / 15) & wrap-around.
+    StepLapCount(State, -1);
+    TestEqual(TEXT("StepLapCount -1 from 3 -> 1"), State.LapCount, 1);
+    StepLapCount(State, -1);
+    TestEqual(TEXT("StepLapCount -1 from 1 wraps -> 15"), State.LapCount, 15);
+    StepLapCount(State, 1);
+    TestEqual(TEXT("StepLapCount +1 from 15 wraps -> 1"), State.LapCount, 1);
+    StepLapCount(State, 1);
+    TestEqual(TEXT("StepLapCount +1 from 1 -> 3"), State.LapCount, 3);
+    StepLapCount(State, 1);
+    TestEqual(TEXT("StepLapCount +1 from 3 -> 5"), State.LapCount, 5);
+    StepLapCount(State, 1);
+    TestEqual(TEXT("StepLapCount +1 from 5 -> 10"), State.LapCount, 10);
+    StepLapCount(State, 1);
+    TestEqual(TEXT("StepLapCount +1 from 10 -> 15"), State.LapCount, 15);
+    SetLapCount(State, DefaultLapCount);
+
+    // Qualifying mode dims/disables finite laps & auto-upgrades to Race with 2.5s toast on AICount >= 2.
+    SetRaceMode(State, ERaceMode::Qualifying);
+    TestFalse(TEXT("Qualifying disables finite laps"), UsesFiniteLaps(State.RaceMode));
+    TestEqual(TEXT("Qualifying EffectiveLapCount is 0"), EffectiveLapCount(State), 0);
+    TestEqual(TEXT("Qualifying defaults to 0 AI (Solo)"), EffectiveAICount(State), 0);
+    MoveAICount(State, 1);
+    TestTrue(TEXT("Qualifying 0 -> 1 AI stays Qualifying"), State.RaceMode == ERaceMode::Qualifying && State.AICount == 1);
+    TestFalse(TEXT("Qualifying 0 -> 1 AI does not emit auto-upgrade toast"), HasStatus(State));
+    MoveAICount(State, 1);
+    TestTrue(TEXT("Qualifying 1 -> 2 AI auto-upgrades to Race (2 AI)"), State.RaceMode == ERaceMode::Race && State.AICount == 2);
+    TestTrue(TEXT("Qualifying -> Race auto-upgrade emits 2.5s status toast"),
+        HasStatus(State) && State.Status == QualifyingAutoUpgradeToast() &&
+        FMath::IsNearlyEqual(State.StatusUntil - State.Clock, QualifyingAutoUpgradeToastSeconds, 0.01));
+    State.Status.Reset();
+    State.StatusUntil = -1.;
+    SetRaceMode(State, ERaceMode::Race);
+    SetAICount(State, DefaultRaceAICount);
 
     const int32 PaintCount = GetVehicle(State).Paints.Num();
     MovePaint(State, -1);
@@ -935,6 +974,153 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
     }
 
     return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourRaceResultsModelTest, "UnrealTour.Menu.RaceResultsModel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourRaceResultsModelTest::RunTest(const FString&)
+{
+    using namespace TourRaceResults;
+
+    struct FScopedRestore
+    {
+        ETourLanguage SavedLang;
+        ETourInputDevice SavedDev;
+        FScopedRestore() : SavedLang(TourLoc::GetLanguage()), SavedDev(TourInput::GetActiveDevice()) {}
+        ~FScopedRestore()
+        {
+            TourLoc::SetLanguage(SavedLang);
+            TourInput::SetActiveDevice(SavedDev);
+        }
+    } Guard;
+
+    // 1. Card geometry, centering, strict zero-overlap column bands, and 1080p/4K physical scaling.
+    const FTourHudRect CardD = ComputeCardRectDesign();
+    const FTourHudRect CardS = ComputeCardRectSlate();
+    TestTrue(TEXT("Card matches RFC 1040x688 at (440, 196)"),
+        FMath::IsNearlyEqual(CardD.X, 440.f) && FMath::IsNearlyEqual(CardD.Y, 196.f) &&
+        FMath::IsNearlyEqual(CardD.W, 1040.f) && FMath::IsNearlyEqual(CardD.H, 688.f));
+    TestTrue(TEXT("Card horizontally centered at 1080p"),
+        FMath::IsNearlyEqual(CardD.X + CardD.W * 0.5f, TourHudLayout::DesignRefW * 0.5f, 0.01f));
+    TestTrue(TEXT("Card vertically centered at 1080p"),
+        FMath::IsNearlyEqual(CardD.Y + CardD.H * 0.5f, TourHudLayout::DesignRefH * 0.5f, 0.01f));
+    TestTrue(TEXT("Card internal bands sum to exact CardDesignH"),
+        FMath::IsNearlyEqual(HeaderDesignH + ColHeaderDesignH + TableDesignH + ActionsDesignH + FooterDesignH, CardDesignH, 0.01f));
+
+    // Strictly ordered, non-overlapping columns inside CardDesignX .. CardDesignX + CardDesignW.
+    TestTrue(TEXT("POS column inside card and left of DRIVER"), ColPosX > CardDesignX && ColPosX + ColPosW < ColDriverX);
+    TestTrue(TEXT("DRIVER column left of TIME/GAP"), ColDriverX + ColDriverW < ColTimeX);
+    TestTrue(TEXT("TIME/GAP column left of PENALTY"), ColTimeX + ColTimeW < ColPenaltyX);
+    TestTrue(TEXT("PENALTY column left of BEST LAP"), ColPenaltyX + ColPenaltyW < ColBestLapX);
+    TestTrue(TEXT("BEST LAP column strictly inside card right edge"), ColBestLapX + ColBestLapW < CardDesignX + CardDesignW);
+
+    // 8 classification rows fit strictly inside Table band without overlap.
+    FTourHudRect PrevRow{};
+    for (int32 I = 0; I < MaxVisibleRows; ++I)
+    {
+        const FTourHudRect R = ComputeRowRectDesign(I);
+        TestTrue(*FString::Printf(TEXT("Row %d strictly inside table band"), I),
+            R.bVisible && R.Y >= TableDesignY && R.Y + R.H <= ActionsDesignY + 0.01f);
+        if (I > 0)
+        {
+            TestTrue(*FString::Printf(TEXT("Row %d does not overlap row %d"), I, I - 1),
+                R.Y >= PrevRow.Y + PrevRow.H - 0.01f);
+        }
+        PrevRow = R;
+    }
+
+    // 2 primary action buttons are symmetric, non-overlapping, inside Actions band, and hit-test accurately.
+    const FTourHudRect Btn0D = ComputeButtonRectDesign(EButton::RaceAgain);
+    const FTourHudRect Btn1D = ComputeButtonRectDesign(EButton::ReturnToMenu);
+    const FTourHudRect Btn0S = ComputeButtonRectSlate(EButton::RaceAgain);
+    const FTourHudRect Btn1S = ComputeButtonRectSlate(EButton::ReturnToMenu);
+    TestTrue(TEXT("RaceAgain button strictly inside Actions band"),
+        Btn0D.bVisible && Btn0D.X > CardDesignX && Btn0D.Y > ActionsDesignY && Btn0D.Y + Btn0D.H < FooterDesignY);
+    TestTrue(TEXT("ReturnToMenu button strictly inside Actions band and right of RaceAgain"),
+        Btn1D.bVisible && Btn1D.X >= Btn0D.X + Btn0D.W + 20.f && Btn1D.X + Btn1D.W < CardDesignX + CardDesignW &&
+        Btn1D.Y > ActionsDesignY && Btn1D.Y + Btn1D.H < FooterDesignY);
+    TestTrue(TEXT("Two action buttons are horizontally centered around 960 px"),
+        FMath::IsNearlyEqual((Btn0D.X + (Btn1D.X + Btn1D.W)) * 0.5f, TourHudLayout::DesignRefW * 0.5f, 0.01f));
+
+    TestEqual(TEXT("HitTestButtonSlate hits RaceAgain center"),
+        HitTestButtonSlate(Btn0S.X + Btn0S.W * 0.5f, Btn0S.Y + Btn0S.H * 0.5f), int32(EButton::RaceAgain));
+    TestEqual(TEXT("HitTestButtonSlate hits ReturnToMenu center"),
+        HitTestButtonSlate(Btn1S.X + Btn1S.W * 0.5f, Btn1S.Y + Btn1S.H * 0.5f), int32(EButton::ReturnToMenu));
+    TestEqual(TEXT("HitTestButtonSlate gap between buttons returns INDEX_NONE"),
+        HitTestButtonSlate((Btn0S.X + Btn0S.W + Btn1S.X) * 0.5f, Btn0S.Y + Btn0S.H * 0.5f), INDEX_NONE);
+    TestEqual(TEXT("HitTestButtonSlate outside card returns INDEX_NONE"),
+        HitTestButtonSlate(12.f, 12.f), INDEX_NONE);
+
+    // Hitbox name round-trip and wrap-around navigation.
+    for (int32 I = 0; I < ButtonCount; ++I)
+    {
+        EButton Parsed = EButton::Count;
+        TestTrue(*FString::Printf(TEXT("Button %d hitbox name round-trips"), I),
+            ParseButtonHitBoxName(ButtonHitBoxName(EButton(I)), Parsed) && Parsed == EButton(I));
+    }
+    EButton InvalidBtn = EButton::Count;
+    TestFalse(TEXT("Unknown hitbox rejected"), ParseButtonHitBoxName(FName(TEXT("PauseResume")), InvalidBtn));
+    TestEqual(TEXT("Left wrap 0 -> 1"), TourMenu::WrapIndex(0 - 1, ButtonCount), 1);
+    TestEqual(TEXT("Right wrap 1 -> 0"), TourMenu::WrapIndex(1 + 1, ButtonCount), 0);
+
+    // Physical pixel scaling verification at 1080p (1x) and 4K (2x).
+    for (const float Scale : {1.0f, 2.0f})
+    {
+        const float ResW = TourHudLayout::DesignRefW * Scale;
+        const float ResH = TourHudLayout::DesignRefH * Scale;
+        const float SlateScale = FMath::Min(ResW / TourHudLayout::SafeFrameW, ResH / TourHudLayout::SafeFrameH);
+        TestTrue(*FString::Printf(TEXT("Results card scales cleanly at %.0fx"), Scale),
+            FMath::IsNearlyEqual(CardS.W * SlateScale, CardD.W * Scale, 0.5f) &&
+            FMath::IsNearlyEqual(CardS.H * SlateScale, CardD.H * Scale, 0.5f));
+    }
+
+    // 2. Preview fixture classification, penalty re-sorting, Fastest Lap, and vehicle tags.
+    const TArray<TourRace::FCarRaceResult> Fixture = BuildPreviewFixtureResults();
+    TestEqual(TEXT("Preview fixture has 8 classified cars"), Fixture.Num(), 8);
+    if (Fixture.Num() == 8)
+    {
+        TestEqual(TEXT("P1 is #27 Precision Pace"), Fixture[0].Identity.DisplayName, FString(TEXT("#27 Precision Pace")));
+        TestTrue(TEXT("P1 holds overall Fastest Clean Lap"), Fixture[0].bHasFastestLap);
+        TestEqual(TEXT("P1 vehicle short tag is 992"), Fixture[0].HudShortTag, FString(TEXT("992")));
+        TestTrue(TEXT("P2 is Player (clean race, promoted ahead of +3.0s penalized Apex Hunter)"),
+            Fixture[1].bIsPlayer && Fixture[1].FinalPosition == 2 && Fixture[1].bCleanRace && Fixture[1].TotalPenaltyS <= 0.01);
+        TestEqual(TEXT("P3 is penalized #83 Apex Hunter (+3.0s)"), Fixture[2].Identity.DisplayName, FString(TEXT("#83 Apex Hunter")));
+        TestTrue(TEXT("P3 carries +3.0s penalty"), FMath::IsNearlyEqual(Fixture[2].TotalPenaltyS, 3.0, 0.01));
+        TestEqual(TEXT("P5 is SU7 Ultra Charger"), Fixture[4].HudShortTag, FString(TEXT("SU7")));
+        TestEqual(TEXT("P7 carries +5.0s penalty"), FormatPenalty(Fixture[6].TotalPenaltyS), FString(TEXT("+5.0s")));
+    }
+
+    // 3. EN + zh-CN formatting parity.
+    const TourVehicleRegistry::FVehicleEntry& Huracan = TourVehicleRegistry::GetVehicleSpec(ETourVehicleId::HuracanGt3);
+    TourLoc::SetLanguage(ETourLanguage::English);
+    TestEqual(TEXT("EN P1 Victory headline"), FormatHeadline(false, 1), FString(TEXT("P1  \u00B7  VICTORY")));
+    TestEqual(TEXT("EN P2 Podium headline"), FormatHeadline(false, 2), FString(TEXT("P2  \u00B7  PODIUM")));
+    TestEqual(TEXT("EN P5 Finished headline"), FormatHeadline(false, 5), FString(TEXT("P5  \u00B7  FINISHED")));
+    TestEqual(TEXT("EN Spectate headline"), FormatHeadline(true, 1), FString(TEXT("RACE COMPLETE")));
+    TestTrue(TEXT("EN Subtitle includes SILVERSTONE GP & 3 LAPS"),
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("SILVERSTONE GP")) &&
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("3 LAPS")));
+    TestTrue(TEXT("EN Singular 1 LAP"),
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 1, Huracan, false).Contains(TEXT("1 LAP")));
+    TestEqual(TEXT("EN Button RaceAgain"), FString(ButtonLabel(EButton::RaceAgain)), FString(TEXT("RACE AGAIN")));
+    TestEqual(TEXT("EN Button ReturnToMenu"), FString(ButtonLabel(EButton::ReturnToMenu)), FString(TEXT("RETURN TO MENU")));
+    TestEqual(TEXT("Total time format"), FormatTotalTime(374.283), FString(TEXT("6:14.283")));
+    TestEqual(TEXT("Penalty format +3.0s"), FormatPenalty(3.0), FString(TEXT("+3.0s")));
+    TestEqual(TEXT("Clean penalty format em-dash"), FormatPenalty(0.0), FString(TEXT("\u2014")));
+    TestEqual(TEXT("Best lap format"), FormatBestLap(122.418), FString(TEXT("2:02.418")));
+
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestEqual(TEXT("ZH P1 Victory headline"), FormatHeadline(false, 1), FString(TEXT("\u7B2C 1 \u540D  \u00B7  \u593A\u51A0")));
+    TestEqual(TEXT("ZH P2 Podium headline"), FormatHeadline(false, 2), FString(TEXT("\u7B2C 2 \u540D  \u00B7  \u9886\u5956\u53F0")));
+    TestEqual(TEXT("ZH P5 Finished headline"), FormatHeadline(false, 5), FString(TEXT("\u7B2C 5 \u540D  \u00B7  \u5B8C\u8D5B")));
+    TestEqual(TEXT("ZH Spectate headline"), FormatHeadline(true, 1), FString(TEXT("\u6BD4\u8D5B\u7ED3\u675F")));
+    TestEqual(TEXT("ZH Button RaceAgain"), FString(ButtonLabel(EButton::RaceAgain)), FString(TEXT("\u518D\u6765\u4E00\u5C40")));
+    TestEqual(TEXT("ZH Button ReturnToMenu"), FString(ButtonLabel(EButton::ReturnToMenu)), FString(TEXT("\u8FD4\u56DE\u83DC\u5355")));
+    TestTrue(TEXT("ZH Subtitle includes 银石 GP and 3 圈"),
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("\u94F6\u77F3 GP")) &&
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("3 \u5708")));
+
+    return !HasAnyErrors();
 }
 
 #endif

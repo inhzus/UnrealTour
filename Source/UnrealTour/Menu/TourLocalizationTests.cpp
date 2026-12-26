@@ -3,6 +3,7 @@
 #include "TourMenuModel.h"
 #include "../TourSettings.h"
 #include "../HUD/TourDisplayInternal.h"
+#include "../HUD/TourSlateRaceResults.h"
 #include "Engine/Font.h"
 #include "Fonts/CompositeFont.h"
 #include "HAL/FileManager.h"
@@ -80,6 +81,19 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
             MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Qualifying), {0x6392, 0x4F4D, 0x8D5B}));
         TestTrue(TEXT("Spectate mode label is 观战"),
             MatchesUtf16Codepoints(TourMenu::RaceModeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218}));
+        TestTrue(TEXT("LapCount focus label is 圈数"),
+            MatchesUtf16Codepoints(TourMenu::FocusLabel(TourMenu::EFocus::LapCount), {0x5708, 0x6570}));
+        TestTrue(TEXT("Qualifying auto-upgrade toast is zh-CN"),
+            TourMenu::QualifyingAutoUpgradeToast().Contains(TEXT("\u6B63\u8D5B\u6A21\u5F0F")) &&
+            TourMenu::QualifyingAutoUpgradeToast().Contains(TEXT("AI")));
+        TestTrue(TEXT("Race results Race Again button is 再来一局"),
+            MatchesUtf16Codepoints(TourRaceResults::ButtonLabel(TourRaceResults::EButton::RaceAgain), {0x518D, 0x6765, 0x4E00, 0x5C40}));
+        TestTrue(TEXT("Race results Return To Menu button is 返回菜单"),
+            MatchesUtf16Codepoints(TourRaceResults::ButtonLabel(TourRaceResults::EButton::ReturnToMenu), {0x8FD4, 0x56DE, 0x83DC, 0x5355}));
+        TestTrue(TEXT("Race results Spectate headline is 比赛结束"),
+            MatchesUtf16Codepoints(TourRaceResults::FormatHeadline(true, 1), {0x6BD4, 0x8D5B, 0x7ED3, 0x675F}));
+        TestTrue(TEXT("Race results Penalty preserves authentic +3.0s format in zh-CN"),
+            TourRaceResults::FormatPenalty(3.0) == TEXT("+3.0s"));
     }
 
     // 2. Language parsing & INI round-trip for en and zh-CN + CLI override.

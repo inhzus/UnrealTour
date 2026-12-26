@@ -27,8 +27,8 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             TourHudLayout::TimingDesignX, TourHudLayout::TimingDesignY,
             TourHudLayout::TimingDesignW, TourHudLayout::TimingDesignH);
 
-        // Row 1 (baseline y=65): LAP 04, three active-sector ticks, S2.
-        HudText(1554.f, 65.f, FString::Printf(TEXT("LAP %02d"), Lap.Count + 1), 17.f, HudPaper, -1, "Bold", true, 2, 92.f);
+        // Row 1 (baseline y=65): LAP 04 / 圈数 04, three active-sector ticks, S2.
+        HudText(1554.f, 65.f, TourHudLayout::FormatLapHeader(Lap.Count + 1), 17.f, HudPaper, -1, "Bold", true, 2, 92.f);
         for (int32 I = 0; I < 3; ++I)
         {
             HudBox(1650.f + float(I) * 53.f, 56.f, 49.f, 4.f, (I == Sector - 1) ? HudIce : HudRule, 1);
@@ -57,8 +57,8 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             HudText(1866.f, 106.f, DeltaStr, 26.f, DeltaCol, 1, "Bold", true, 2, 118.f, 20.f);
         }
 
-        // Row 3 (baseline y=137): BEST and best lap time.
-        HudText(1554.f, 137.f, TEXT("BEST"), 13.f, HudSecondary, -1, "Bold", false, 2);
+        // Row 3 (baseline y=137): BEST / 最快 and best lap time.
+        HudText(1554.f, 137.f, TourHudLayout::BestLapLabel(), 13.f, HudSecondary, -1, "Bold", false, 2, 50.f, 10.f);
         const FString BestStr = (Lap.Best > 0.) ? Clock(Lap.Best) : FString(TEXT("\u2014"));
         HudText(1609.f, 137.f, BestStr, 17.f, HudPaper, -1, "Bold", true, 2, 250.f, 13.f);
     }
@@ -104,7 +104,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         FScopedClip Clip(*this, HintX, HintY, HintW, HintH);
         HudGlass(HintX, HintY, HintW, HintH);
         HudBox(HintX, HintY, 3.f, HintH, HudFocus, 1);
-        HudText(960.f, HintY + 22.f, TEXT("Y / R   RECOVER TO TRACK"), 14.f, HudPaper, 0, "Bold", false, 2, HintW - 24.f, 11.f);
+        HudText(960.f, HintY + 22.f, TourHudLayout::RecoverToTrackHintLabel(), 14.f, HudPaper, 0, "Bold", false, 2, HintW - 24.f, 11.f);
     }
 }
 
@@ -275,7 +275,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         {
             if (Data.bOverRevProtected)
             {
-                HudText(796.f, 972.f, TEXT("PROTECT"), 14.f, HudCaution, -1, "Bold", false, 2, 110.f);
+                HudText(796.f, 972.f, TourHudLayout::OverRevProtectLabel(), 14.f, HudCaution, -1, "Bold", false, 2, 110.f);
             }
 
             const FString RpmStr = FMath::IsFinite(Data.Rpm)
@@ -331,7 +331,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
             const FString LeftStr = FString::Printf(TEXT("T%d   %s"), Car.Cue.Turn,
                 *TourHudLayout::FormatSignedMarginM(Car.Cue.MarginM));
             HudText(804.f, 971.f, LeftStr, 15.f, HudPaper, -1, "Bold", true, 3, 118.f, 11.f);
-            HudText(960.f, 971.f, TEXT("BRAKE"), 17.f, HudPaper, 0, "Bold", false, 3);
+            HudText(960.f, 971.f, TourHudLayout::BrakeCueLabel(), 17.f, HudPaper, 0, "Bold", false, 3, 66.f, 12.f);
             HudText(1116.f, 971.f, TargetStr, 15.f, HudPaper, 1, "Bold", true, 3, 124.f, 11.f);
         }
         else if (bPrep)

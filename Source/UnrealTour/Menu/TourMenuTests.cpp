@@ -3,6 +3,7 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "TourMenuModel.h"
+#include "TourLocalization.h"
 #include "TourMenuMap.h"
 #include "TourCircuitDiagram.h"
 #include "../HUD/TourSlatePauseMenu.h"
@@ -10,6 +11,7 @@
 #include "../TourDisplay.h"
 #include "../TourMode.h"
 #include "../Track/CircuitLayout.h"
+#include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -839,6 +841,72 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
         const FCarTrackSpot NudgedBack = SelectSafeRecoverySpot(42000.0, 589100.0, 750.0, FullRowBlocked);
         TestTrue(TEXT("Fully blocked row nudges longitudinally behind current S"),
             FMath::Abs(NudgedBack.StationCm - 42000.0) >= 750.0);
+    }
+
+    // 5. Simplified Chinese Pause Menu localization & live hot-swap integrity (Item 213).
+    {
+        struct FScopedLangGuard
+        {
+            ETourLanguage Saved;
+            FScopedLangGuard() : Saved(TourLoc::GetLanguage()) {}
+            ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
+        } LangGuard;
+
+        auto MatchesUtf16 = [](const FString& Str, std::initializer_list<uint16> Expected) -> bool
+        {
+            if (Str.Len() != int32(Expected.size())) return false;
+            int32 Idx = 0;
+            for (uint16 Cp : Expected)
+            {
+                if (static_cast<uint16>(Str[Idx++]) != Cp) return false;
+            }
+            return true;
+        };
+
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("EN Pause Header"), FString(HeaderLabel()), FString(TEXT("PAUSED")));
+        TestEqual(TEXT("EN Pause Solo badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Solo)), FString(TEXT("SOLO")));
+        TestEqual(TEXT("EN Pause Race badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Race)), FString(TEXT("RACE")));
+        TestEqual(TEXT("EN Pause Spectate badge"), FString(ModeBadgeLabel(TourMenu::ERaceMode::Spectate)), FString(TEXT("SPECTATE")));
+
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestTrue(TEXT("ZH Pause Header is 已暂停"),
+            MatchesUtf16(HeaderLabel(), {0x5DF2, 0x6682, 0x505C}));
+        TestTrue(TEXT("ZH Option 0 is 继续游戏"),
+            MatchesUtf16(OptionLabel(EOption::Resume), {0x7EE7, 0x7EED, 0x6E38, 0x620F}));
+        TestTrue(TEXT("ZH Option 1 is 重新开始"),
+            MatchesUtf16(OptionLabel(EOption::Restart), {0x91CD, 0x65B0, 0x5F00, 0x59CB}));
+        TestTrue(TEXT("ZH Option 2 is 设置"),
+            MatchesUtf16(OptionLabel(EOption::Settings), {0x8BBE, 0x7F6E}));
+        TestTrue(TEXT("ZH Option 3 is 返回菜单"),
+            MatchesUtf16(OptionLabel(EOption::ReturnToMenu), {0x8FD4, 0x56DE, 0x83DC, 0x5355}));
+        TestTrue(TEXT("ZH Option 4 is 退出游戏"),
+            MatchesUtf16(OptionLabel(EOption::ExitGame), {0x9000, 0x51FA, 0x6E38, 0x620F}));
+        TestTrue(TEXT("ZH Mode badge Solo is 单人"),
+            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Solo), {0x5355, 0x4EBA}));
+        TestTrue(TEXT("ZH Mode badge Race is 比赛"),
+            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Race), {0x6BD4, 0x8D5B}));
+        TestTrue(TEXT("ZH Mode badge Spectate is 观战模式"),
+            MatchesUtf16(ModeBadgeLabel(TourMenu::ERaceMode::Spectate), {0x89C2, 0x6218, 0x6A21, 0x5F0F}));
+        TestTrue(TEXT("ZH Footer hint preserves ESC/B/ENTER/A with 继续 & 确认"),
+            FString(FooterHintLabel()).Contains(TEXT("ESC / B")) &&
+            FString(FooterHintLabel()).Contains(TEXT("ENTER / A")) &&
+            FString(FooterHintLabel()).Contains(TEXT("\u7EE7\u7EED")) &&
+            FString(FooterHintLabel()).Contains(TEXT("\u786E\u8BA4")));
+
+        const TourVehicleRegistry::FVehicleEntry& Porsche = TourVehicleRegistry::ByKind(ETourVehicleId::Porsche992Gt3R);
+        const TourVehicleRegistry::FVehicleEntry& Su7 = TourVehicleRegistry::ByKind(ETourVehicleId::Su7Ultra);
+        const FString SpaSub = FormatSubtitle(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, Porsche);
+        const FString SilverSub = FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Su7);
+        TestTrue(TEXT("ZH Spa + Porsche subtitle preserves Porsche 911 GT3 R and uses 斯帕赛道"),
+            SpaSub.Contains(TEXT("Porsche 911 GT3 R")) && SpaSub.Contains(TEXT("\u65AF\u5E15\u8D5B\u9053")));
+        TestTrue(TEXT("ZH Silverstone + SU7 subtitle preserves SU7 Ultra and uses 银石 GP"),
+            SilverSub.Contains(TEXT("SU7 Ultra")) && SilverSub.Contains(TEXT("\u94F6\u77F3 GP")));
+
+        // Hot-swap back to English restores Pause Menu immediately.
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("Restored EN Pause Header"), FString(HeaderLabel()), FString(TEXT("PAUSED")));
+        TestEqual(TEXT("Restored EN Option 0"), FString(OptionLabel(EOption::Resume)), FString(TEXT("RESUME")));
     }
 
     return true;

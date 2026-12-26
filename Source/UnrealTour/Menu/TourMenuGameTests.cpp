@@ -2,6 +2,7 @@
 #include "../TourDisplay.h"
 #include "../HUD/TourSlatePauseMenu.h"
 #include "TourMenuUI.h"
+#include "TourLocalization.h"
 #include "TourMenuStage.h"
 #include "TourMenuModel.h"
 #include "TourCircuitDiagram.h"
@@ -1724,6 +1725,30 @@ namespace
             {
                 if (!H.Car->IsSettingsOpen() || !H.Car->IsPauseMenuOpen() || !H.World->IsPaused())
                     return Fail(TEXT("Selecting Settings from Pause Menu did not open Settings while paused"));
+                if (H.Car->SettingsMenu.Category != 0 ||
+                    H.Car->SettingsMenu.SelectedId() != TourSettings::ESettingId::Language)
+                    return Fail(TEXT("Settings opened from Pause Menu did not land on Row 0 (Language)"));
+                bSavedPauseLangWasZh = TourLoc::IsChinese();
+                // Hot-swap Language directly from Pause -> Settings -> Row 0 and verify immediate Pause/HUD update.
+                DispatchKeyDown(H, EKeys::Right);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                const bool bExpectedZh = !bSavedPauseLangWasZh;
+                if (TourLoc::IsChinese() != bExpectedZh)
+                    return Fail(TEXT("Changing Language inside Settings-from-Pause did not hot-swap TourLoc immediately"));
+                const FString ExpectedResume = bExpectedZh ? FString(TEXT("\u7EE7\u7EED\u6E38\u620F")) : FString(TEXT("RESUME"));
+                const FString ExpectedRecover = bExpectedZh ? FString(TEXT("Y / R   \u653E\u56DE\u8D5B\u9053")) : FString(TEXT("Y / R   RECOVER TO TRACK"));
+                if (FString(TourPauseMenu::OptionLabel(EOption::Resume)) != ExpectedResume ||
+                    FString(TourHudLayout::RecoverToTrackHintLabel()) != ExpectedRecover)
+                    return Fail(TEXT("Hot-swapping Language from Pause -> Settings did not immediately update Pause Menu & HUD strings"));
+                // Restore original language before closing Settings so test does not alter launch language.
+                DispatchKeyDown(H, EKeys::Left);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (TourLoc::IsChinese() != bSavedPauseLangWasZh)
+                    return Fail(TEXT("Restoring Language inside Settings-from-Pause failed"));
                 DispatchKeyDown(H, EKeys::Escape);
             });
             Check([this](const FMenuHarness& H)
@@ -1875,6 +1900,7 @@ namespace
         bool bReady = false;
         bool bFailed = false;
         bool bExitHookTriggered = false;
+        bool bSavedPauseLangWasZh = false;
         double PausedSimTime = 0.0;
         FVector PausedPos = FVector::ZeroVector;
         double StartedAt = 0.0;

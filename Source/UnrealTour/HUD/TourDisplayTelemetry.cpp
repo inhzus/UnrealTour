@@ -1,5 +1,6 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
+#include "../Menu/TourLocalization.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
 
 void FTourTelemetry::FTire::Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians)
@@ -377,13 +378,13 @@ FTourHudAlert EvaluateActiveAlert(
     bool bWheelLockHeld, bool bRecovering,
     bool bLapInvalidAlertActive)
 {
-    if (bWrongWay) return {ETourHudAlertKind::WrongWay, TEXT("WRONG WAY"), true};
+    if (bWrongWay) return {ETourHudAlertKind::WrongWay, TourLoc::Pick(TEXT("WRONG WAY"), TEXT("\u9006\u884C")), true};
     if (!bStale && bIsGT3 && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < 0.95)
-        return {ETourHudAlertKind::BrakeFade, TEXT("BRAKE FADE"), true};
-    if (!bStale && bBrakeWarning) return {ETourHudAlertKind::BrakeTemp, TEXT("BRAKE TEMP"), true};
-    if (!bStale && bWheelLockHeld) return {ETourHudAlertKind::WheelLock, TEXT("LOCK"), false};
-    if (bRecovering) return {ETourHudAlertKind::Recovery, TEXT("RECOVERY"), false};
-    if (bLapInvalidAlertActive) return {ETourHudAlertKind::LapInvalid, TEXT("LAP INVALID"), false};
+        return {ETourHudAlertKind::BrakeFade, TourLoc::Pick(TEXT("BRAKE FADE"), TEXT("\u5239\u8F66\u70ED\u8870")), true};
+    if (!bStale && bBrakeWarning) return {ETourHudAlertKind::BrakeTemp, TourLoc::Pick(TEXT("BRAKE TEMP"), TEXT("\u5239\u8F66\u8FC7\u70ED")), true};
+    if (!bStale && bWheelLockHeld) return {ETourHudAlertKind::WheelLock, TourLoc::Pick(TEXT("LOCK"), TEXT("\u8F6E\u80CE\u62B1\u6B7B")), false};
+    if (bRecovering) return {ETourHudAlertKind::Recovery, TourLoc::Pick(TEXT("RECOVERY"), TEXT("\u6B63\u5728\u590D\u4F4D")), false};
+    if (bLapInvalidAlertActive) return {ETourHudAlertKind::LapInvalid, TourLoc::Pick(TEXT("LAP INVALID"), TEXT("\u5355\u5708\u65E0\u6548")), false};
     return {};
 }
 
@@ -521,11 +522,64 @@ FString FormatSignedMarginM(double MarginM)
 
 FString FormatSignedSteerDeg(double SteerDeg)
 {
-    if (!FMath::IsFinite(SteerDeg)) return TEXT("—°");
+    if (!FMath::IsFinite(SteerDeg)) return TEXT("\u2014\u00B0");
     const int32 Rounded = FMath::RoundToInt(SteerDeg);
-    if (Rounded > 0) return FString::Printf(TEXT("+%d°"), Rounded);
-    if (Rounded < 0) return FString::Printf(TEXT("-%d°"), -Rounded);
-    return TEXT("0°");
+    if (Rounded > 0) return FString::Printf(TEXT("+%d\u00B0"), Rounded);
+    if (Rounded < 0) return FString::Printf(TEXT("-%d\u00B0"), -Rounded);
+    return TEXT("0\u00B0");
+}
+
+FString FormatLapHeader(int32 LapNumber)
+{
+    const int32 SafeLap = FMath::Max(1, LapNumber);
+    return TourLoc::IsChinese()
+        ? FString::Printf(TEXT("\u5708\u6570 %02d"), SafeLap)
+        : FString::Printf(TEXT("LAP %02d"), SafeLap);
+}
+
+const TCHAR* BestLapLabel()
+{
+    return TourLoc::Pick(TEXT("BEST"), TEXT("\u6700\u5FEB"));
+}
+
+const TCHAR* RecoverToTrackHintLabel()
+{
+    return TourLoc::Pick(TEXT("Y / R   RECOVER TO TRACK"), TEXT("Y / R   \u653E\u56DE\u8D5B\u9053"));
+}
+
+const TCHAR* BrakeCueLabel()
+{
+    return TourLoc::Pick(TEXT("BRAKE"), TEXT("\u5239\u8F66"));
+}
+
+const TCHAR* OverRevProtectLabel()
+{
+    return TourLoc::Pick(TEXT("PROTECT"), TEXT("\u9632\u8D85\u8F6C"));
+}
+
+const TCHAR* StandingsGapLabel()
+{
+    return TourLoc::Pick(TEXT("GAP"), TEXT("\u5DEE\u8DDD"));
+}
+
+const TCHAR* SpectateModeLabel()
+{
+    return TourLoc::Pick(TEXT("SPECTATE"), TEXT("\u89C2\u6218\u6A21\u5F0F"));
+}
+
+const TCHAR* ExitSpectateLabel()
+{
+    return TourLoc::Pick(TEXT("EXIT"), TEXT("\u9000\u51FA\u89C2\u6218"));
+}
+
+const TCHAR* ExitAutoDriveLabel()
+{
+    return TourLoc::Pick(TEXT("EXIT AI"), TEXT("\u9000\u51FA\u81EA\u52A8\u9A7E\u9A76"));
+}
+
+const TCHAR* StartLightsGoLabel()
+{
+    return TourLoc::Pick(TEXT("GO"), TEXT("\u8D77\u6B65!"));
 }
 }
 

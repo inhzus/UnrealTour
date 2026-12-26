@@ -40,12 +40,12 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) 
         FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
         HudGlass(PanelX, PanelY, PanelW, PanelH);
 
-        // Header: P4 / 8 and GAP.
+        // Header: P4 / 8 and GAP / 差距.
         const FString PosStr = FString::Printf(TEXT("P%d"), FocusRank);
         HudText(51.f, 60.f, PosStr, 19.f, HudFocus, -1, "Bold", true, 2);
         const float TotalX = (FocusRank >= 10) ? 94.f : 84.f;
         HudText(TotalX, 60.f, FString::Printf(TEXT("/ %d"), Rows.Num()), 14.f, HudSecondary, -1, "Bold", true, 2);
-        HudText(279.f, 59.f, TEXT("GAP"), 12.f, HudSecondary, 1, "Bold", false, 2);
+        HudText(279.f, 59.f, TourHudLayout::StandingsGapLabel(), 12.f, HudSecondary, 1, "Bold", false, 2, 64.f, 10.f);
 
         for (int32 I = 0; I < DisplayCount; ++I)
         {
@@ -102,12 +102,16 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* /*View*/) 
             Path({V(RightCx - Dx * 0.5f, Cy - Dy), V(RightCx + Dx * 0.5f, Cy), V(RightCx - Dx * 0.5f, Cy + Dy)}, HudPaper, 2.f * K, 2);
             if (Car.bAutoDrive)
             {
-                HudText(165.f, PanelY + 28.f, TEXT("EXIT"), 15.f, HudPaper, 0, "Bold", false, 2, 148.f);
+                HudText(165.f, PanelY + 28.f, TourHudLayout::ExitSpectateLabel(), 15.f, HudPaper, 0, "Bold", false, 2, 148.f, 11.f);
+            }
+            else
+            {
+                HudText(165.f, PanelY + 27.f, TourHudLayout::SpectateModeLabel(), 13.f, HudSecondary, 0, "Bold", false, 2, 148.f, 10.f);
             }
         }
         else if (Car.bAutoDrive)
         {
-            HudText(165.f, PanelY + 28.f, TEXT("EXIT AI"), 15.f, HudPaper, 0, "Bold", false, 2, 234.f);
+            HudText(165.f, PanelY + 28.f, TourHudLayout::ExitAutoDriveLabel(), 15.f, HudPaper, 0, "Bold", false, 2, 234.f, 11.f);
         }
     }
 }

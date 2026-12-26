@@ -60,10 +60,10 @@ void FPanel::DrawStartLights(const ATourDriver& Car) const
     FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
     HudGlass(PanelX, PanelY, PanelW, PanelH, Alpha, 0);
 
-    // GoBanner extinguishes all five lenses immediately and displays only GO in the same footprint.
+    // GoBanner extinguishes all five lenses immediately and displays only GO / 起步! in the same footprint.
     if (bGo)
     {
-        HudText(960.f, 102.f, TEXT("GO"), 48.f, ScaleAlpha(HudFocus, Alpha), 0, "Bold", false, 2);
+        HudText(960.f, 102.f, TourHudLayout::StartLightsGoLabel(), 48.f, ScaleAlpha(HudFocus, Alpha), 0, "Bold", false, 2, 380.f, 32.f);
         return;
     }
 

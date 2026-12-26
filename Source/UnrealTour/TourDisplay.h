@@ -354,6 +354,20 @@ namespace TourHudLayout
 
     UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
     UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);
+
+    // Localized player-facing HUD prompts, banners, and compact section labels (Item 213).
+    // Standard motorsport units/abbreviations (ABS, TC, eTCS, TV, ESP, LC, RPM, KM/H,
+    // MAN/AUTO, G, BRK, THR, P1..P8, S1..S3, DLSS, TSR, FPS, MS) stay authentic English.
+    UNREALTOUR_API FString FormatLapHeader(int32 LapNumber);
+    UNREALTOUR_API const TCHAR* BestLapLabel();
+    UNREALTOUR_API const TCHAR* RecoverToTrackHintLabel();
+    UNREALTOUR_API const TCHAR* BrakeCueLabel();
+    UNREALTOUR_API const TCHAR* OverRevProtectLabel();
+    UNREALTOUR_API const TCHAR* StandingsGapLabel();
+    UNREALTOUR_API const TCHAR* SpectateModeLabel();
+    UNREALTOUR_API const TCHAR* ExitSpectateLabel();
+    UNREALTOUR_API const TCHAR* ExitAutoDriveLabel();
+    UNREALTOUR_API const TCHAR* StartLightsGoLabel();
 }
 
 UCLASS()

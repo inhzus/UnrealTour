@@ -289,8 +289,11 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
     // Subtle technical header inside the dedicated 4K Circuit Layout card.
     if (bCircuitCard)
     {
-        Text(X-148.f,Y-108.f,TEXT("CIRCUIT LAYOUT"),10,Lime,150);
-        const FString DirTag=(Desc.Direction && *Desc.Direction) ? FString(Desc.Direction).ToUpper() : FString(TEXT("CLOCKWISE"));
+        Text(X-148.f,Y-108.f,TourLoc::Pick(TEXT("CIRCUIT LAYOUT"),TEXT("\u8D5B\u9053\u5E03\u5C40")),10,Lime,150);
+        const FString RawDir=(Desc.Direction && *Desc.Direction) ? FString(Desc.Direction) : FString(TEXT("Clockwise"));
+        const FString DirTag=(TourLoc::IsChinese() && RawDir.Equals(TEXT("Clockwise"),ESearchCase::IgnoreCase))
+            ? FString(TEXT("\u987A\u65F6\u9488"))
+            : RawDir.ToUpper();
         Text(X+148.f-68.f,Y-108.f,DirTag,9,Mist,72);
     }
 

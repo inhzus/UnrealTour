@@ -813,6 +813,17 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     bTrackRecoveryEligible = (Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession())
         ? EvaluateTrackRecoveryEligibility().bEligible
         : false;
+#if WITH_DEV_AUTOMATION_TESTS
+    if (!bTrackRecoveryEligible && Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession())
+    {
+        double RecoverHintAt = -1.;
+        if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudRecoverHintAt="), RecoverHintAt)
+            && RecoverHintAt >= 0. && Time >= RecoverHintAt)
+        {
+            bTrackRecoveryEligible = true;
+        }
+    }
+#endif
     const int32 PreviousCount = Lap.Count;
     const double PreviousLapProgress = Lap.Progress;
     if (bRunning && !bStartHold && !bStraight)

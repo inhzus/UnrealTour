@@ -20,17 +20,85 @@ namespace
 
 namespace TourPauseMenu
 {
+    const TCHAR* HeaderLabel()
+    {
+        return TourLoc::Pick(TEXT("PAUSED"), TEXT("\u5DF2\u6682\u505C"));
+    }
+
+    const TCHAR* ModeBadgeLabel(TourMenu::ERaceMode Mode)
+    {
+        switch (Mode)
+        {
+            case TourMenu::ERaceMode::Race:     return TourLoc::Pick(TEXT("RACE"), TEXT("\u6BD4\u8D5B"));
+            case TourMenu::ERaceMode::Spectate: return TourLoc::Pick(TEXT("SPECTATE"), TEXT("\u89C2\u6218\u6A21\u5F0F"));
+            case TourMenu::ERaceMode::Solo:
+            default:                            return TourLoc::Pick(TEXT("SOLO"), TEXT("\u5355\u4EBA"));
+        }
+    }
+
     const TCHAR* OptionLabel(EOption Option)
     {
         switch (Option)
         {
-            case EOption::Resume:       return TEXT("RESUME");
-            case EOption::Restart:      return TEXT("RESTART RACE");
-            case EOption::Settings:     return TEXT("SETTINGS");
-            case EOption::ReturnToMenu: return TEXT("RETURN TO MENU");
-            case EOption::ExitGame:     return TEXT("EXIT GAME");
+            case EOption::Resume:       return TourLoc::Pick(TEXT("RESUME"), TEXT("\u7EE7\u7EED\u6E38\u620F"));
+            case EOption::Restart:      return TourLoc::Pick(TEXT("RESTART RACE"), TEXT("\u91CD\u65B0\u5F00\u59CB"));
+            case EOption::Settings:     return TourLoc::Pick(TEXT("SETTINGS"), TEXT("\u8BBE\u7F6E"));
+            case EOption::ReturnToMenu: return TourLoc::Pick(TEXT("RETURN TO MENU"), TEXT("\u8FD4\u56DE\u83DC\u5355"));
+            case EOption::ExitGame:     return TourLoc::Pick(TEXT("EXIT GAME"), TEXT("\u9000\u51FA\u6E38\u620F"));
             default:                    return TEXT("");
         }
+    }
+
+    const TCHAR* FooterHintLabel()
+    {
+        return TourLoc::Pick(
+            TEXT("ESC / B  RESUME   \u00B7   ENTER / A  SELECT"),
+            TEXT("ESC / B  \u7EE7\u7EED   \u00B7   ENTER / A  \u786E\u8BA4"));
+    }
+
+    FString FormatSubtitle(TourTrackRegistry::ETourCircuitId CircuitId, const TourVehicleRegistry::FVehicleEntry& Vehicle)
+    {
+        const TourTrackRegistry::FTourTrackDescriptor& TrackDesc = TourTrackRegistry::ById(CircuitId);
+        FString VehicleName;
+        if (Vehicle.Model == ETourVehicleId::Porsche992Gt3R)
+        {
+            VehicleName = TEXT("Porsche 911 GT3 R");
+        }
+        else if (Vehicle.HeroTitle && *Vehicle.HeroTitle)
+        {
+            VehicleName = Vehicle.HeroTitle;
+        }
+        else if (Vehicle.DisplayName && *Vehicle.DisplayName)
+        {
+            VehicleName = Vehicle.DisplayName;
+        }
+        else
+        {
+            VehicleName = TEXT("SU7 Ultra");
+        }
+
+        if (TourLoc::IsChinese())
+        {
+            const TCHAR* CircuitZh = TEXT("\u8D5B\u9053");
+            if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            {
+                CircuitZh = TEXT("\u65AF\u5E15\u8D5B\u9053");
+            }
+            else if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+            {
+                CircuitZh = TEXT("\u94F6\u77F3 GP");
+            }
+            else if (TrackDesc.ShortName && *TrackDesc.ShortName)
+            {
+                CircuitZh = TrackDesc.ShortName;
+            }
+            return FString::Printf(TEXT("%s  \u00B7  %s"), *VehicleName, CircuitZh);
+        }
+
+        const TCHAR* RawCircuit = (TrackDesc.ShortName && *TrackDesc.ShortName)
+            ? TrackDesc.ShortName
+            : ((TrackDesc.DisplayName && *TrackDesc.DisplayName) ? TrackDesc.DisplayName : TEXT("CIRCUIT"));
+        return FString::Printf(TEXT("%s  \u00B7  %s"), *FString(RawCircuit).ToUpper(), *VehicleName.ToUpper());
     }
 
     FName OptionHitBoxName(EOption Option)
@@ -151,12 +219,11 @@ namespace TourUI
         HudRuleV(CX + CW - 1.f, CY, CH, CardBorder, BaseDepth + 2);
 
         // 3. Header: PAUSED + session mode badge + circuit / car telemetry subtitle.
+        const bool bZh = TourLoc::IsChinese();
         HudBox(CX + 20.f, CY + 22.f, 28.f, 2.f, HudFocus, BaseDepth + 2);
-        HudText(CX + 20.f, CY + 54.f, TEXT("PAUSED"), 26.f, HudPaper, -1, "BoldItalic", false, BaseDepth + 3, 210.f, 18.f);
+        HudText(CX + 20.f, CY + 54.f, HeaderLabel(), 26.f, HudPaper, -1, bZh ? "Bold" : "BoldItalic", false, BaseDepth + 3, 210.f, 18.f);
 
-        const TCHAR* ModeBadge = TEXT("SOLO");
-        if (Car.GetActiveRaceMode() == TourMenu::ERaceMode::Race) ModeBadge = TEXT("RACE");
-        else if (Car.GetActiveRaceMode() == TourMenu::ERaceMode::Spectate) ModeBadge = TEXT("SPECTATE");
+        const TCHAR* ModeBadge = ModeBadgeLabel(Car.GetActiveRaceMode());
 
         const float BadgeW = 78.f;
         const float BadgeH = 22.f;
@@ -167,11 +234,8 @@ namespace TourUI
         HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, RGB(0xffffff, 0.10f), BaseDepth + 3);
         HudText(BadgeX + BadgeW * 0.5f, BadgeY + 15.5f, ModeBadge, 11.f, HudFocus, 0, "Bold", false, BaseDepth + 3, BadgeW - 8.f, 9.f);
 
-        // Circuit + active car subtitle in muted telemetry mono.
-        const TourTrackRegistry::FTourTrackDescriptor& TrackDesc = TourTrackRegistry::ById(Car.ActiveTrackId());
-        const FString CircuitName = FString(TrackDesc.DisplayName ? TrackDesc.DisplayName : TEXT("CIRCUIT")).ToUpper();
-        const FString VehicleName = Car.IsGT3() ? FString(TEXT("HURAC\u00C1N GT3")) : FString(TEXT("SU7 ULTRA"));
-        const FString Subtitle = FString::Printf(TEXT("%s  \u00B7  %s"), *CircuitName, *VehicleName);
+        // Circuit + active car subtitle (authentic vehicle name + concise localized circuit).
+        const FString Subtitle = FormatSubtitle(Car.ActiveTrackId(), Car.Vehicle());
         HudText(CX + 20.f, CY + 77.f, Subtitle, 11.5f, HudSecondary, -1, "Regular", false, BaseDepth + 3, CW - 40.f, 9.5f);
 
         HudRuleH(CX + 18.f, CY + HeaderDesignH, CW - 36.f, DividerCol, BaseDepth + 2);
@@ -232,7 +296,7 @@ namespace TourUI
         const float FootY = CY + FooterDividerOffsetY;
         HudRuleH(CX, FootY, CW, DividerCol, BaseDepth + 2);
         HudBox(CX, FootY + 1.f, CW, FooterDesignH - 1.f, RGB(0x000000, 0.24f), BaseDepth + 2);
-        HudText(CX + CW * 0.5f, FootY + 27.f, TEXT("ESC / B  RESUME   \u00B7   ENTER / A  SELECT"),
+        HudText(CX + CW * 0.5f, FootY + 27.f, FooterHintLabel(),
             11.f, HudSecondary, 0, "Bold", false, BaseDepth + 3, CW - 28.f, 9.5f);
     }
 }

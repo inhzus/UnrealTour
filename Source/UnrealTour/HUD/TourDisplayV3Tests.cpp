@@ -3,6 +3,8 @@
 #include "TourDisplayInternal.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/Font.h"
+#include "Fonts/CompositeFont.h"
 #include "Misc/AutomationTest.h"
 #include <limits>
 
@@ -634,6 +636,181 @@ bool FTourDisplayV3AssistsTelemetryTest::RunTest(const FString&)
             V.AbsRect.bVisible || V.TcRect.bVisible || V.bShowTv || V.bShowEsp || V.bShowLc);
         TestEqual(TEXT("Stale GearMode displays em-dash"), V.GearModeText, FString(TEXT("\u2014")));
     }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3LocalizationTest, "UnrealTour.Display.V3Localization",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+    using namespace TourUI;
+
+    struct FScopedLangGuard
+    {
+        ETourLanguage Saved;
+        FScopedLangGuard() : Saved(TourLoc::GetLanguage()) {}
+        ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
+    } LangGuard;
+
+    auto MatchesUtf16 = [](const FString& Str, std::initializer_list<uint16> Expected) -> bool
+    {
+        if (Str.Len() != int32(Expected.size())) return false;
+        int32 Idx = 0;
+        for (uint16 Cp : Expected)
+        {
+            if (static_cast<uint16>(Str[Idx++]) != Cp) return false;
+        }
+        return true;
+    };
+
+    // 1. English baseline verification.
+    TourLoc::SetLanguage(ETourLanguage::English);
+    TestEqual(TEXT("EN Lap header"), FormatLapHeader(4), FString(TEXT("LAP 04")));
+    TestEqual(TEXT("EN Best label"), FString(BestLapLabel()), FString(TEXT("BEST")));
+    TestEqual(TEXT("EN Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y / R   RECOVER TO TRACK")));
+    TestEqual(TEXT("EN Brake cue"), FString(BrakeCueLabel()), FString(TEXT("BRAKE")));
+    TestEqual(TEXT("EN Over-rev protect"), FString(OverRevProtectLabel()), FString(TEXT("PROTECT")));
+    TestEqual(TEXT("EN Standings gap"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
+    TestEqual(TEXT("EN Spectate mode"), FString(SpectateModeLabel()), FString(TEXT("SPECTATE")));
+    TestEqual(TEXT("EN Exit spectate"), FString(ExitSpectateLabel()), FString(TEXT("EXIT")));
+    TestEqual(TEXT("EN Exit AI"), FString(ExitAutoDriveLabel()), FString(TEXT("EXIT AI")));
+    TestEqual(TEXT("EN Start lights GO"), FString(StartLightsGoLabel()), FString(TEXT("GO")));
+    TestEqual(TEXT("EN Wrong Way alert"), FString(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text), FString(TEXT("WRONG WAY")));
+    TestEqual(TEXT("EN Lap Invalid alert"), FString(EvaluateActiveAlert(false, true, false, 1., false, false, false, true).Text), FString(TEXT("LAP INVALID")));
+
+    // 2. Simplified Chinese exact UTF-16 codepoints (zero MSVC codepage mojibake).
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestTrue(TEXT("ZH Lap header is 圈数 04"),
+        MatchesUtf16(FormatLapHeader(4), {0x5708, 0x6570, ' ', '0', '4'}));
+    TestTrue(TEXT("ZH Best label is 最快"),
+        MatchesUtf16(BestLapLabel(), {0x6700, 0x5FEB}));
+    TestTrue(TEXT("ZH Recover hint is Y / R   放回赛道"),
+        MatchesUtf16(RecoverToTrackHintLabel(), {'Y', ' ', '/', ' ', 'R', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
+    TestTrue(TEXT("ZH Brake cue is 刹车"),
+        MatchesUtf16(BrakeCueLabel(), {0x5239, 0x8F66}));
+    TestTrue(TEXT("ZH Over-rev protect is 防超转"),
+        MatchesUtf16(OverRevProtectLabel(), {0x9632, 0x8D85, 0x8F6C}));
+    TestTrue(TEXT("ZH Standings gap is 差距"),
+        MatchesUtf16(StandingsGapLabel(), {0x5DEE, 0x8DDD}));
+    TestTrue(TEXT("ZH Spectate mode is 观战模式"),
+        MatchesUtf16(SpectateModeLabel(), {0x89C2, 0x6218, 0x6A21, 0x5F0F}));
+    TestTrue(TEXT("ZH Exit spectate is 退出观战"),
+        MatchesUtf16(ExitSpectateLabel(), {0x9000, 0x51FA, 0x89C2, 0x6218}));
+    TestTrue(TEXT("ZH Exit AI is 退出自动驾驶"),
+        MatchesUtf16(ExitAutoDriveLabel(), {0x9000, 0x51FA, 0x81EA, 0x52A8, 0x9A7E, 0x9A76}));
+    TestTrue(TEXT("ZH Start lights GO is 起步!"),
+        MatchesUtf16(StartLightsGoLabel(), {0x8D77, 0x6B65, '!'}));
+
+    // All 6 priority HUD alerts localized cleanly in zh-CN.
+    TestTrue(TEXT("ZH Wrong Way alert is 逆行"),
+        MatchesUtf16(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text, {0x9006, 0x884C}));
+    TestTrue(TEXT("ZH Brake Fade alert is 刹车热衰"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 0.85, false, false, false, false).Text, {0x5239, 0x8F66, 0x70ED, 0x8870}));
+    TestTrue(TEXT("ZH Brake Temp alert is 刹车过热"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., true, false, false, false).Text, {0x5239, 0x8F66, 0x8FC7, 0x70ED}));
+    TestTrue(TEXT("ZH Wheel Lock alert is 轮胎抱死"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., false, true, false, false).Text, {0x8F6E, 0x80CE, 0x62B1, 0x6B7B}));
+    TestTrue(TEXT("ZH Recovery alert is 正在复位"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., false, false, true, false).Text, {0x6B63, 0x5728, 0x590D, 0x4F4D}));
+    TestTrue(TEXT("ZH Lap Invalid alert is 单圈无效"),
+        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., false, false, false, true).Text, {0x5355, 0x5708, 0x65E0, 0x6548}));
+
+    // 3. Do NOT over-translate invariant: motorsport abbreviations stay crisp English under zh-CN.
+    {
+        FTourTelemetry Gt3;
+        Gt3.bHasValidSample = true;
+        Gt3.SampleStaleS = 0.016;
+        Gt3.AbsModeIndex = 3;
+        Gt3.AbsLabel = TEXT("DEFAULT");
+        Gt3.Tc1Level = 0.30;
+        Gt3.Tc2Level = 0.20;
+        Gt3.bManualShiftMode = true;
+        const FAssistTelemetryView V = EvaluateAssistTelemetryView(Gt3, true);
+        TestEqual(TEXT("ZH preserves GT3 ABS short value (3 DEF)"), V.AbsValueText, FString(TEXT("3 DEF")));
+        TestEqual(TEXT("ZH preserves GT3 TC label"), V.TcLabel, FString(TEXT("TC")));
+        TestEqual(TEXT("ZH preserves GT3 TC1/TC2 readout"), V.TcValueText, FString(TEXT("3/2")));
+        TestEqual(TEXT("ZH preserves MAN gearbox badge"), V.GearModeText, FString(TEXT("MAN")));
+
+        FTourTelemetry Su7;
+        Su7.bHasValidSample = true;
+        Su7.SampleStaleS = 0.016;
+        Su7.AbsModeIndex = 1;
+        Su7.AbsLabel = TEXT("COMP");
+        Su7.EtcsLevel = 0.30;
+        Su7.bTorqueVectoringSupported = true;
+        Su7.TorqueVectoringLevel = 0.30;
+        Su7.EscLevel = 0.35;
+        Su7.bLaunchControlActive = true;
+        const FAssistTelemetryView Ev = EvaluateAssistTelemetryView(Su7, false);
+        TestEqual(TEXT("ZH preserves SU7 eTCS label"), Ev.TcLabel, FString(TEXT("eTCS")));
+        TestEqual(TEXT("ZH preserves SU7 TV badge"), Ev.TvText, FString(TEXT("TV 3")));
+        TestEqual(TEXT("ZH preserves ESP badge (never ESC)"), Ev.EspText, FString(TEXT("ESP")));
+        TestEqual(TEXT("ZH preserves LC badge"), Ev.LcText, FString(TEXT("LC")));
+        TestEqual(TEXT("ZH preserves AUTO gearbox badge"), Ev.GearModeText, FString(TEXT("AUTO")));
+    }
+
+    // 4. Shared CJK composite font verification (both Slate HUD & Canvas UFont* paths).
+    {
+        const FSlateFontInfo HudFont = TourLoc::MakeSlateFont(16.f, true);
+        TestTrue(TEXT("HUD Slate font binds CJK composite font"),
+            HudFont.CompositeFont.IsValid() && HudFont.CompositeFont->SubTypefaces.Num() >= 1);
+
+        UFont* CanvasFont = TourLoc::GetCanvasFont();
+        TestNotNull(TEXT("TourLoc::GetCanvasFont returns valid runtime UFont"), CanvasFont);
+        if (CanvasFont)
+        {
+            TestEqual(TEXT("Canvas UFont uses Runtime cache"), CanvasFont->FontCacheType, EFontCacheType::Runtime);
+            const FCompositeFont& Comp = CanvasFont->GetInternalCompositeFont();
+            TestTrue(TEXT("Canvas UFont embeds CJK SubTypeface & FallbackTypeface"),
+                Comp.SubTypefaces.Num() >= 1 && Comp.FallbackTypeface.Typeface.Fonts.Num() >= 1);
+            if (Comp.SubTypefaces.Num() >= 1)
+            {
+                const TArray<FInt32Range>& Ranges = Comp.SubTypefaces[0].CharacterRanges;
+                auto Covers = [&](uint16 Cp) -> bool
+                {
+                    for (const FInt32Range& R : Ranges)
+                    {
+                        if (R.Contains(int32(Cp))) return true;
+                    }
+                    return false;
+                };
+                // Verify coverage across key HUD Han codepoints (圈 最 放 刹 差 观 起 逆 单).
+                for (uint16 Cp : {uint16(0x5708), uint16(0x6700), uint16(0x653E), uint16(0x5239),
+                    uint16(0x5DEE), uint16(0x89C2), uint16(0x8D77), uint16(0x9006), uint16(0x5355)})
+                {
+                    TestTrue(*FString::Printf(TEXT("Canvas CJK SubTypeface covers U+%04X"), Cp), Covers(Cp));
+                }
+            }
+        }
+    }
+
+    // 5. Compact width-budget sanity check (every zh-CN HUD string stays strictly within its box).
+    {
+        auto EstimateDesignWidth = [](const FString& Str, float EmPx) -> float
+        {
+            float W = 0.f;
+            for (TCHAR Ch : Str)
+            {
+                W += (Ch > 127) ? EmPx : (EmPx * 0.62f);
+            }
+            return W;
+        };
+        TestTrue(TEXT("ZH Lap header fits 92 px slot"), EstimateDesignWidth(FormatLapHeader(99), 17.f) <= 92.f);
+        TestTrue(TEXT("ZH Best label fits 50 px slot before timestamp"), EstimateDesignWidth(BestLapLabel(), 13.f) <= 50.f);
+        TestTrue(TEXT("ZH Recover hint fits 264 px slot"), EstimateDesignWidth(RecoverToTrackHintLabel(), 14.f) <= 264.f);
+        TestTrue(TEXT("ZH Brake cue fits 66 px center slot"), EstimateDesignWidth(BrakeCueLabel(), 17.f) <= 66.f);
+        TestTrue(TEXT("ZH Standings gap fits 64 px slot"), EstimateDesignWidth(StandingsGapLabel(), 12.f) <= 64.f);
+        TestTrue(TEXT("ZH Exit AI fits 234 px left footer"), EstimateDesignWidth(ExitAutoDriveLabel(), 15.f) <= 234.f);
+        TestTrue(TEXT("ZH Exit Spectate fits 148 px center footer"), EstimateDesignWidth(ExitSpectateLabel(), 15.f) <= 148.f);
+        TestTrue(TEXT("ZH Start lights GO fits 380 px gantry"), EstimateDesignWidth(StartLightsGoLabel(), 48.f) <= 380.f);
+    }
+
+    // 6. Hot-swap back to English immediately restores English HUD strings.
+    TourLoc::SetLanguage(ETourLanguage::English);
+    TestEqual(TEXT("Hot-swap back restores EN Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y / R   RECOVER TO TRACK")));
+    TestEqual(TEXT("Hot-swap back restores EN Lap header"), FormatLapHeader(1), FString(TEXT("LAP 01")));
 
     return true;
 }

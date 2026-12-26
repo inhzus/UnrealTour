@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "../TourDisplay.h"
+#include "../Menu/TourMenuModel.h"
 
 class ATourDriver;
+namespace TourVehicleRegistry { struct FVehicleEntry; }
 
 // Pure state model, deterministic layout geometry, and test hook for the
 // In-Game ESC Pause Menu (Item 186). Zero UObject dependency in the core model
@@ -91,7 +93,11 @@ namespace TourPauseMenu
         }
     };
 
+    UNREALTOUR_API const TCHAR* HeaderLabel();
+    UNREALTOUR_API const TCHAR* ModeBadgeLabel(TourMenu::ERaceMode Mode);
     UNREALTOUR_API const TCHAR* OptionLabel(EOption Option);
+    UNREALTOUR_API const TCHAR* FooterHintLabel();
+    UNREALTOUR_API FString FormatSubtitle(TourTrackRegistry::ETourCircuitId CircuitId, const TourVehicleRegistry::FVehicleEntry& Vehicle);
     UNREALTOUR_API FName OptionHitBoxName(EOption Option);
     UNREALTOUR_API bool ParseOptionHitBoxName(FName BoxName, EOption& OutOption);
 

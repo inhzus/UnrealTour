@@ -755,11 +755,15 @@ int32 FRacingDriver::ComputeAdvisoryShift(int32 RoadEdge, double SpeedMps, doubl
     if (WheelRadiusM <= 0.05 || FinalDrive <= 0.1 || RedlineRpm < 2000.) return 0;
 
     // [Tuned] Only advise pre-downshift under settled firm straight-line braking
-    // (Brake >= 0.55, |ay| <= 5.5 m/s^2, settled >= 110 ms past initial brake ramp in live driving
-    // so the downshift window never overlaps the initial brake-application jerk step).
+    // (Brake >= 0.55, |ay| <= 3.5 m/s^2 so turn-in trail-braking like Village 3->2 or High Vale 4->3
+    // never overlaps a downshift, settled >= 110 ms past initial brake ramp; under threshold ABS
+    // braking (> 0.86 pedal) or high-speed (> 207 km/h) off-line braking transitions, cap 6->5 at
+    // 0.82 redline so MF6.2 rev-match stays smooth and never disturbs lateral grip).
     constexpr double AdvisoryMinBrakePedal = 0.55;
-    constexpr double AdvisoryMaxLatAccelMps2 = 5.5;
-    constexpr double AdvisoryMaxRpmFraction = 0.86; // <= 7310 rpm on 8500 rpm GT3 redline (safe over-rev margin)
+    constexpr double AdvisoryMaxLatAccelMps2 = 3.5;
+    const bool bThresholdHighSpeed6to5 = (CurrentGear >= 6)
+        && (BrakePedal > 0.86 || (SpeedMps > 57.5 && FMath::Abs(CurrentLateralOffsetM) > 0.15));
+    const double AdvisoryMaxRpmFraction = bThresholdHighSpeed6to5 ? 0.82 : 0.86;
     constexpr double AdvisoryTargetSpeedDropMps = 4.0;
     constexpr double AdvisoryMinSteadyBrakeS = 0.11;
     if (BrakePedal < AdvisoryMinBrakePedal || FMath::Abs(LatAccelMps2) > AdvisoryMaxLatAccelMps2) return 0;
@@ -917,21 +921,31 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double SafeBound = FMath::Max(0., FMath::Min(HalfW - Car.HalfWidth - RacecraftSafeMarginM, MaxRacecraftLatM));
         const double ClampedTotal = FMath::Clamp(PlanOff + AppliedOffsetM, -SafeBound, SafeBound);
         AppliedOffsetM = ClampedTotal - PlanOff;
+        // Also bound the offset at the car's CURRENT station Here.Edge: when LookPoint already
+        // reaches the inside apex (PlanOff opposite sign to HerePlanOff), clamping only at LookIdx
+        // would allow an outside offset on corner entry (HerePlanOff ~4.9 m + 1.14 m = 6.04 m).
+        const double HerePlanOff = SharedPlan.Samples[Here.Edge].LateralOffsetM;
+        const double HereHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge) ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
+        const double HereEdgeCap = FMath::Max(SafeBound, FMath::Min(HereHalfW - Car.HalfWidth - 0.85, 5.15));
+        const double HereClamped = FMath::Clamp(HerePlanOff + AppliedOffsetM, -HereEdgeCap, HereEdgeCap);
+        AppliedOffsetM = HereClamped - HerePlanOff;
     }
-    // Active asphalt-edge steering guardrail during multi-car racecraft/dirty air:
-    // if chassis center drifts past 5.05 m from track centerline, pull lookahead target gently inward
-    // so dirty-air understeer at Brooklands/Village exit never crosses 6.00 m (zero effect on solo laps).
-    if (ActiveRacecraft.bActive && SharedPlan.Samples.Num() == Speed.Num())
+    // Active asphalt-edge steering guardrail:
+    // - During active racecraft / offset slew: pull gently inward past 5.15 m from centerline;
+    // - In free air / post-pass recovery: guard past 5.48 m so outer-edge momentum never crosses 6.00 m.
+    if (SharedPlan.Samples.Num() == Speed.Num())
     {
         const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
         const double HereCenterHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge)
             ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
         const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
-        const double GuardLimitM = FMath::Min(HereCenterHalfW - Car.HalfWidth - 0.65, 5.15);
+        const bool bRacecraftGuard = ActiveRacecraft.bActive || FMath::Abs(CurrentLateralOffsetM) > 0.10;
+        const double GuardLimitM = FMath::Min(HereCenterHalfW - Car.HalfWidth - 0.65,
+            bRacecraftGuard ? 5.15 : 5.48);
         const double GuardExcessM = FMath::Abs(CurCenterLatM) - GuardLimitM;
         if (GuardExcessM > 0.0)
         {
-            AppliedOffsetM -= FMath::Sign(CurCenterLatM) * FMath::Clamp(GuardExcessM * 1.10, 0.0, 1.10);
+            AppliedOffsetM -= FMath::Sign(CurCenterLatM) * FMath::Clamp(GuardExcessM * 1.35, 0.0, 1.35);
         }
     }
 
@@ -1072,10 +1086,17 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     }
 
     // Measure off-path recovery relative to the car's ACTUAL commanded path (Line + AppliedOffsetM),
-    // never penalizing intentional overtaking offsets, and cap gently at 12% to prevent speed cliffs.
+    // never penalizing intentional overtaking offsets, and cap gently at 12% for normal drift;
+    // if a car genuinely washes out > 3.5 m off the optimal line with no active racecraft offset
+    // (e.g. dirty-air MF6.2 Brooklands washout), allow deeper recovery & brake authority so it
+    // recovers cleanly inside the 6.00 m track boundary.
     constexpr double MaxRecoveryTrim = 0.12;
     const double RecoveryErrM = (FMath::Abs(ActiveOffsetM) > 0.25) ? 0.0 : FMath::Abs(CrossTrackM);
-    const double Recovery = FMath::Clamp((RecoveryErrM - Profile.RecoveryStartM) * 0.075, 0., MaxRecoveryTrim);
+    const double SevereWashoutM = (FMath::Abs(CurrentLateralOffsetM) < 0.25)
+        ? FMath::Max(0.0, FMath::Abs(CrossTrackM) - 3.50) : 0.0;
+    const double Recovery = FMath::Clamp((RecoveryErrM - Profile.RecoveryStartM) * 0.075, 0., MaxRecoveryTrim)
+        + FMath::Clamp(SevereWashoutM * 0.10, 0., 0.22);
+    const double WashoutBrakeFloor = FMath::Clamp(SevereWashoutM * 0.25, 0., 0.45);
     // Smooth physical front-axle understeer speed bleed: only triggers on genuine large outward
     // drift (> 1.45 m wide of planned line with front washout), preventing false apex braking at Stowe/Brooklands.
     const double CornerDir = (FMath::Abs(KNow) > 0.004) ? (KNow > 0. ? 1. : -1.) : 0.;
@@ -1095,7 +1116,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // Cap combined confidence/recovery/understeer trim to avoid multiplicative speed-target cliffs
     // while retaining enough bleed to keep front-limited slow hairpins (Luffield) inside track limits.
-    constexpr double MaxCombinedTrim = 0.20;
+    const double MaxCombinedTrim = (SevereWashoutM > 0.0) ? 0.35 : 0.20;
     const double CombinedTrim = FMath::Min(MaxCombinedTrim, (1. - Confidence) + Recovery + SmoothedUndersteerTrim);
     const double BaseGoal = VPlan * (1. - CombinedTrim) * PaceJitter * DirtyAirCornerTrim;
     // Avoid double-penalizing inside passes when OffLineSpeedCap already handles the tighter radius.
@@ -1260,10 +1281,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double EarlyShedShare = FMath::Clamp(1. - 1.35 * RLat, 0., 1.);
     const double ActiveTrailShare = FMath::Lerp(EarlyShedShare, EllipseShare, Profile.TrailBrakeBlend);
     const bool bInCornerTurn = LocalCurv > .0015 || FMath::Abs(YawRate) > .08;
-    // Overspeed increases force demand only, never the lateral grip budget (except active anti-rear-end cap).
+    // Overspeed increases force demand only, never the lateral grip budget (except active anti-rear-end cap
+    // or severe > 3.5 m off-line washout recovery).
     const double EmergencyTrailFloor = bEmergencyFollowCap
         ? FMath::Lerp(1.0, 0.60, FMath::Clamp((RLat - 0.45) / 0.45, 0., 1.)) : 0.;
-    const double BrakeCeiling = Profile.MaxBrakePedal * FMath::Max(ActiveTrailShare, EmergencyTrailFloor);
+    const double BrakeCeiling = Profile.MaxBrakePedal * FMath::Max3(ActiveTrailShare, EmergencyTrailFloor, WashoutBrakeFloor);
 
     const double RearBrakeScale = FMath::Clamp((Profile.SlipReserveStartRad + .055 - FMath::Abs(RearSlip)) / .06, .35, 1.);
     const double FrontBrakeRelief = (bInCornerTurn && V > 12. && RLat > 0.72

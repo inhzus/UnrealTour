@@ -10,7 +10,7 @@
 // Deterministic offline renders of the production voice. This exercises the
 // exact DSP used by UTourAudioComponent without the device or mixer, and
 // writes 48 kHz stereo 16-bit WAVs for audition and spectral analysis.
-namespace
+namespace TourAudioBench
 {
 void WriteWav(const FString& Path, const TArray<int16>& Samples, int32 Rate)
 {
@@ -87,7 +87,7 @@ bool FTourAudioBenchTest::RunTest(const FString&)
         Out.Frames=Total;
         Out.Rms=FMath::Sqrt(SumSq/(2.*Total));
         Out.Dc=Sum/(2.*Total);
-        WriteWav(FPaths::Combine(Dir,FString(Name)+TEXT(".wav")),Pcm,Rate);
+        TourAudioBench::WriteWav(FPaths::Combine(Dir,FString(Name)+TEXT(".wav")),Pcm,Rate);
         const double PeakDb=20.*FMath::Loge(FMath::Max(double(Out.Peak),1e-9))/2.302585092994046;
         const double RmsDb=20.*FMath::Loge(FMath::Max(Out.Rms,1e-9))/2.302585092994046;
         AddInfo(FString::Printf(TEXT("%s: %.2f sec, peak %.4f (%.2f dBFS), rms %.4f (%.2f dBFS), dc %.6f"),
@@ -304,6 +304,80 @@ bool FTourAudioBenchTest::RunTest(const FString&)
             F.ImpactEvents[0]={2u, TourSound::EImpactMaterial::TyreBarrier, .78f, .75f, 6.0f, .15f};
         }
     });
+
+    // 10. Stage 1 full-load 8-bus + 7-rival + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
+    {
+        TourSound::FVoice BenchVoice(Rate);
+        TourSound::FFrame F;
+        F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.Master = 1.f; F.Engine = 1.f; F.Rivals = 1.f; F.Tires = 1.f; F.Brakes = 1.f;
+        F.Impacts = 0.90f; F.Wind = 1.f; F.Ambience = 1.f; F.StartLights = 0.85f;
+        F.Far = 0.5f;
+        F.SpeedKph = 245.f; F.Rpm = 7900.f; F.Gear = 5; F.Throttle = 1.f; F.ForwardG = 0.72f;
+        F.bPhysicsGearbox = true;
+        for (int32 W = 0; W < 4; ++W) F.Road.AddWheel(1.f, 0.11f, 0.35f, 0.f, 0.45f, 0.06f);
+        F.NumRivals = TourSound::MaxRivals;
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            TourSound::FRivalFrame& RF = F.RivalSlots[R];
+            RF = {};
+            RF.CarIndex = R + 1;
+            RF.Profile = (R == 3) ? TourSound::EVehicleProfile::EV_SU7Ultra : TourSound::EVehicleProfile::GT3_V10;
+            RF.DistanceM = 6.f + 9.f * float(R);
+            RF.Pan = (R % 2) ? 0.65f : -0.65f;
+            RF.FrontDot = 0.4f;
+            RF.ExhaustDot = 0.8f;
+            RF.RadialVelMps = (R % 2) ? -14.f : 18.f;
+            RF.SpeedKph = 240.f;
+            RF.Rpm = 7200.f + 120.f * float(R);
+            RF.Gear = 5;
+            RF.Throttle = 0.95f;
+            RF.bPhysicsGearbox = true;
+            RF.MotorRpm = 19000.f;
+            RF.MotorLoad = 0.88f;
+            RF.TireScrub = (R < 2) ? 0.65f : 0.f;
+            RF.Kerb = (R == 0) ? 0.5f : 0.f;
+        }
+        F.ScrapeContacts[0] = {TourSound::EImpactMaterial::HardBarrier, 0.55f, 40.f, -0.85f, 2.f, true};
+        F.ScrapeContacts[2] = {TourSound::EImpactMaterial::CarToCar, 0.45f, 18.f, 0.65f, 2.5f, true};
+
+        float Buffer[Block * 2];
+        for (int32 B = 0; B < 24; ++B) BenchVoice.Render(F, Buffer, Block);
+
+        constexpr int32 BenchBlocks = 400;
+        double TotalSec = 0.;
+        float Peak = 0.f;
+        bool bFinite = true;
+        uint32 NextEvId = 1;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            if (B % 40 == 0)
+            {
+                F.NumImpacts = 1;
+                F.ImpactEvents[0] = {NextEvId++, TourSound::EImpactMaterial::CarToCar, 0.72f, (B % 80 == 0) ? -0.7f : 0.7f, 5.f, 0.45f};
+            }
+            const double T0 = FPlatformTime::Seconds();
+            BenchVoice.Render(F, Buffer, Block);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buffer)
+            {
+                bFinite &= FMath::IsFinite(X);
+                Peak = FMath::Max(Peak, FMath::Abs(X));
+            }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        const TourSound::FAudioMetersSnapshot Snap = BenchVoice.GetBusMetersSnapshot();
+        TestTrue(TEXT("Stage1 8-bus + 7-rival + impacts + scrapes stays finite and under peak ceiling"),
+            bFinite && Peak < 0.90f && Snap.ActiveRivals == 7 && Snap.ActiveHeroRivals == 4);
+        TestTrue(FString::Printf(TEXT("Stage1 8-bus + 7-rival + impacts + scrapes + metering stays under 0.5 ms/512 frames (%.3f ms)"), MeanMs),
+            MeanMs < 0.5);
+        AddInfo(FString::Printf(TEXT("Stage1 8-Bus Bench: %.3f ms/512 frames (snapshot avg %.1f us, pk %.1f us) | Master %.1f LUFS pk %.4f lim %.2f | Ego %.1f Riv %.1f Tire %.1f Brk %.1f Imp %.1f Wind %.1f Amb %.1f LUFS"),
+            MeanMs, Snap.AvgBlockCpuUs, Snap.PeakBlockCpuUs,
+            Snap.Master.MomentaryLufs, Peak, Snap.MasterLimiterGain,
+            Snap.Bus[0].MomentaryLufs, Snap.Bus[1].MomentaryLufs, Snap.Bus[2].MomentaryLufs,
+            Snap.Bus[3].MomentaryLufs, Snap.Bus[4].MomentaryLufs, Snap.Bus[5].MomentaryLufs,
+            Snap.Bus[6].MomentaryLufs));
+    }
     return true;
 }
 #endif

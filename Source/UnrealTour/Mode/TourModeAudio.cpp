@@ -1,5 +1,7 @@
 #include "../TourMode.h"
 #include "../Audio/TourAudioComponent.h"
+#include "../Audio/TourAudioSpatial.h"
+#include "../Vehicle/Physics/TourContactSim.h"
 #include "../Vehicle/TourCarBody.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
@@ -49,6 +51,68 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
             Sound.RegenLoad = float(FMath::Clamp(Powertrain.RegenW / TourUltra::FSpec::PeakRegenW, 0., 1.));
         }
     }
+
+    // Read-only Physics Telemetry Bridge (Stage 1 foundation for Stage 2 Tire/Brake & Stage 3 Underbody/Scrape DSP).
+    // Populates per-wheel tire, slip, MF6.2 3-zone/flash thermal, wetness, real surface flags,
+    // per-wheel brake hydraulics/torque/disc-temp/ABS-valve, and FloorBottomingForceN without
+    // modifying any physics state or Stage 1 sonic output.
+    TourSound::FWheelTelemetry& WTel = Sound.Wheel;
+    WTel = {};
+    auto FiniteOr = [](double V, float Fallback) -> float
+    {
+        return FMath::IsFinite(V) ? float(V) : Fallback;
+    };
+
+    float MaxWetness = (TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1.f : 0.f;
+    for (int32 I = 0; I < TourSound::NumWheels; ++I)
+    {
+        const TourUltra::FWheel& W = Powertrain.Wheel[I];
+        if (ContactSim)
+        {
+            const TourUltra::FContact& P = ContactSim->Patches[I];
+            WTel.LoadN[I] = FMath::Max(FiniteOr(P.LoadN, 0.f), 0.f);
+            WTel.SlipAngleRad[I] = FiniteOr(P.SlipAngleRad, 0.f);
+            WTel.KerbFraction[I] = FMath::Clamp(FiniteOr(P.KerbFraction, 0.f), 0.f, 1.f);
+            WTel.GrassFraction[I] = FMath::Clamp(FiniteOr(P.GrassFraction, 0.f), 0.f, 1.f);
+            WTel.OffTrackFraction[I] = FMath::Clamp(FiniteOr(P.OffTrackFraction, 0.f), 0.f, 1.f);
+            WTel.HeightRangeM[I] = FMath::Max(FiniteOr(ContactSim->PatchInfo[I].HeightRangeM, 0.f), 0.f);
+            const int32 ResolvedSurf = (P.SurfaceKind >= 0) ? P.SurfaceKind : (P.Asphalt ? 0 : 3);
+            WTel.SurfaceKind[I] = int8(FMath::Clamp(ResolvedSurf, 0, 127));
+            MaxWetness = FMath::Max(MaxWetness, FMath::Clamp(FiniteOr(P.Wetness, 0.f), 0.f, 1.f));
+        }
+
+        // Signed longitudinal slip ratio (prefer measured wheel slip when wheel dynamics are active).
+        const double SignedSlip = TireState.bWheelDynamics ? W.WheelSlipMeasured : W.SlipRatio;
+        WTel.SlipRatio[I] = FMath::Clamp(FiniteOr(SignedSlip, 0.f), -1.5f, 1.5f);
+        WTel.bWheelLocked[I] = (W.bWheelLocked || W.bBrakeLocked) ? 1u : 0u;
+        WTel.bWheelSpinning[I] = W.bWheelSpinning ? 1u : 0u;
+        WTel.EffectiveAlphaPeakDeg[I] = FMath::Clamp(FiniteOr(W.EffectiveAlphaPeakDeg, 7.16f), 1.f, 25.f);
+
+        // MF6.2 3-zone + flash + carcass thermal telemetry.
+        WTel.TireTempInnerC[I] = FiniteOr(W.TireTempInnerC, 85.f);
+        WTel.TireTempMidC[I] = FiniteOr(W.TireTempMidC, 85.f);
+        WTel.TireTempOuterC[I] = FiniteOr(W.TireTempOuterC, 85.f);
+        WTel.TireFlashTempC[I] = FiniteOr(W.TireFlashTempC, 85.f);
+        WTel.TireCarcassTempC[I] = FiniteOr(W.CarcassC, 85.f);
+        WTel.TireWear[I] = FMath::Clamp(FiniteOr(W.Wear, 0.f), 0.f, 1.f);
+
+        // Per-wheel brake hydraulics, friction/regen torque, thermal & Bosch ABS valve state.
+        WTel.BrakePressureBar[I] = FMath::Max(FiniteOr(W.BrakePressureBar, 0.f), 0.f);
+        WTel.BrakeFrictionTorqueNm[I] = FMath::Max(FiniteOr(W.BrakeFrictionTorqueNm, 0.f), 0.f);
+        WTel.BrakeRegenTorqueNm[I] = FMath::Max(FiniteOr(W.BrakeRegenTorqueNm, 0.f), 0.f);
+        WTel.BrakeDiscTempC[I] = FiniteOr(FMath::Max(W.BrakeDiscSurfaceC, W.DiscTempC), 40.f);
+        WTel.BrakePadTempC[I] = FiniteOr(W.BrakePadC, 40.f);
+        WTel.BrakeAbsDuty[I] = FMath::Clamp(FiniteOr(W.BrakeAbsDuty, 0.f), 0.f, 1.f);
+        WTel.BrakeAbsValveState[I] = uint8(FMath::Clamp(TireState.BrakeControllerState.Abs[I].ValveState, 0, 2));
+    }
+
+    WTel.Wetness = MaxWetness;
+    WTel.FloorBottomingForceN = ContactSim ? FMath::Max(FiniteOr(ContactSim->Ledger.Floor.Z, 0.f), 0.f) : 0.f;
+    WTel.AssistDriveCut = FMath::Clamp(FiniteOr(Powertrain.AssistDriveCut, 0.f), 0.f, 1.f);
+    WTel.BrakePedal = FMath::Clamp(FiniteOr(Powertrain.BrakeEffectivePedal, BrakeInput), 0.f, 1.f);
+    WTel.bBrakeAbsActive = Powertrain.bBrakeAbsActive;
+    WTel.bAssistTcActive = Powertrain.bAssistTcActive;
+    WTel.bValid = bUltra || ContactSim.IsValid();
 }
 
 void ATourDriver::ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const
@@ -96,21 +160,24 @@ void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EI
     if (Time - LastGlobalImpactAudioTime < .035 && ClampedIntensity <= LastGlobalImpactIntensity * 1.15f)
         return;
 
+    const ATourDriver* Focus = GetFocusedCar();
+    const FVector FocusPos = Focus ? Focus->GetActorLocation() : GetActorLocation();
     FVector ListenerPos, ListenerVelMps;
     FRotator ListenerRot;
     ComputeAudioListener(ListenerPos, ListenerRot, ListenerVelMps);
-    const FVector DeltaM = (WorldLocation - ListenerPos) * .01;
-    const double DistM = DeltaM.Size();
-    if (!FMath::IsFinite(DistM) || DistM > 145.) return;
 
-    const FVector CamRight = FRotationMatrix(ListenerRot).GetScaledAxis(EAxis::Y);
-    const float Pan = float(FMath::Clamp((DeltaM | CamRight) / FMath::Max(DistM, 1.5), -1., 1.));
+    // Unified Dual-Anchor Spatializer geometry shared cleanly with Rivals & Scrapes.
+    const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+        WorldLocation, FVector::ZeroVector, FVector::ForwardVector,
+        FocusPos, ListenerPos, ListenerRot, ListenerVelMps);
+    if (!FMath::IsFinite(Geom.DistanceM) || Geom.DistanceM > TourAudio::FSpatializer::EventCullEndM)
+        return;
 
     TourSound::FImpactEvent Ev;
     Ev.Material = Material;
     Ev.Intensity = ClampedIntensity;
-    Ev.Pan = Pan;
-    Ev.DistanceM = float(DistM);
+    Ev.Pan = Geom.Pan;
+    Ev.DistanceM = Geom.DistanceM;
     Ev.Scrape = FMath::Clamp(Scrape, 0.f, 1.f);
     DriveSound->TriggerImpact(Ev);
     LastGlobalImpactAudioTime = Time;
@@ -132,9 +199,6 @@ void ATourDriver::PublishFocusedAudio()
         FRotator CamRot;
         ComputeAudioListener(CamPos, CamRot, ListenerVelMps);
         const FVector FocusPos = Focus->GetActorLocation();
-        const FRotationMatrix CamMat(CamRot);
-        const FVector CamFwd = CamMat.GetScaledAxis(EAxis::X);
-        const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y);
 
         struct FRivalCandidate
         {
@@ -142,7 +206,6 @@ void ATourDriver::PublishFocusedAudio()
             const ATourDriver* Car = nullptr;
             double DistM = 0.;
             double ScoreDistM = 0.;
-            FVector DeltaFocusM = FVector::ZeroVector;
             FVector CarPos = FVector::ZeroVector;
         };
         TArray<FRivalCandidate, TInlineAllocator<16>> Candidates;
@@ -154,13 +217,10 @@ void ATourDriver::PublishFocusedAudio()
             const ATourDriver* Car = RaceCars[I].Get();
             if (!IsValid(Car) || Car == Focus || !Car->Chassis) continue;
             const FVector CarPos = Car->GetActorLocation();
-            // Dual-Anchor Split Listener: anchor distance attenuation, candidate sorting, and
-            // exhaust directivity at the ego car chassis center (FocusPos, 0% chase boom).
-            const FVector DeltaFocusM = (CarPos - FocusPos) * .01;
-            const double DistM = DeltaFocusM.Size();
+            const double DistM = ((CarPos - FocusPos) * .01).Size();
             if (!FMath::IsFinite(DistM) || DistM > MaxRivalDistM) continue;
             const bool bWasActive = LastAudioRivalIndices.Contains(I);
-            Candidates.Add({I, Car, DistM, bWasActive ? (DistM - HysteresisBonusM) : DistM, DeltaFocusM, CarPos});
+            Candidates.Add({I, Car, DistM, bWasActive ? (DistM - HysteresisBonusM) : DistM, CarPos});
         }
         Candidates.Sort([](const FRivalCandidate& A, const FRivalCandidate& B)
         {
@@ -176,35 +236,25 @@ void ATourDriver::PublishFocusedAudio()
             LastAudioRivalIndices.Add(C.CarIndex);
             const ATourDriver* Car = C.Car;
             const TourSound::FFrame& Src = Car->LastSoundFrame;
-            const FVector DirFocus = (C.DistM > 1.e-3) ? (C.DeltaFocusM / C.DistM) : CamFwd;
-
-            // Smoothly blend pan origin from ego chassis (d < 15 m) to active camera (d > 30 m)
-            // so door-to-door cars localize strongly while far-field glances stay screen-locked.
-            const double PanBlend = FMath::SmoothStep(15., 30., C.DistM);
-            const FVector PanOrigin = FMath::Lerp(FocusPos, CamPos, PanBlend);
-            const FVector DeltaPanM = (C.CarPos - PanOrigin) * .01;
-            const double DistPanM = DeltaPanM.Size();
-            const FVector DirPan = (DistPanM > 1.e-3) ? (DeltaPanM / DistPanM) : CamFwd;
-
-            // Keep Doppler line-of-sight on the active camera.
-            const FVector DeltaCamM = (C.CarPos - CamPos) * .01;
-            const double DistCamM = DeltaCamM.Size();
-            const FVector DirCam = (DistCamM > 1.e-3) ? (DeltaCamM / DistCamM) : DirFocus;
 
             FVector RivalVelMps = Car->Chassis->GetPhysicsLinearVelocity() * .01;
             if (!FMath::IsFinite(RivalVelMps.X) || !FMath::IsFinite(RivalVelMps.Y) || !FMath::IsFinite(RivalVelMps.Z))
                 RivalVelMps = FVector::ZeroVector;
 
+            // Unified Dual-Anchor Spatializer geometry (15..30 m pan blend, ego distance, camera Doppler).
+            const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+                C.CarPos, RivalVelMps, Car->GetActorForwardVector(),
+                FocusPos, CamPos, CamRot, ListenerVelMps);
+
             TourSound::FRivalFrame& Dst = Sound.RivalSlots[S];
             Dst = {};
             Dst.CarIndex = C.CarIndex;
             Dst.Profile = Src.Profile;
-            Dst.DistanceM = float(C.DistM);
-            Dst.Pan = float(FMath::Clamp((DeltaPanM | CamRight) / FMath::Max(DistPanM, 1.5), -1., 1.));
-            Dst.FrontDot = float(FMath::Clamp(DirPan | CamFwd, -1., 1.));
-            Dst.ExhaustDot = float(FMath::Clamp(DirFocus | Car->GetActorForwardVector(), -1., 1.));
-            // Positive closing velocity (approaching) raises Doppler pitch; negative (receding) lowers it.
-            Dst.RadialVelMps = float(FMath::Clamp(-((RivalVelMps - ListenerVelMps) | DirCam), -95., 95.));
+            Dst.DistanceM = Geom.DistanceM;
+            Dst.Pan = Geom.Pan;
+            Dst.FrontDot = Geom.FrontDot;
+            Dst.ExhaustDot = Geom.ExhaustDot;
+            Dst.RadialVelMps = Geom.RadialVelMps;
             Dst.SpeedKph = Src.SpeedKph;
             Dst.Rpm = Src.Rpm;
             Dst.RedlineRpm = Src.RedlineRpm;

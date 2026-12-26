@@ -1726,4 +1726,434 @@ bool FTourStartLightsAndIdleRevTest::RunTest(const FString&)
         EvIdleRms,EvPrechargeRms));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioStage1BusInfraTest,"UnrealTour.Audio.Stage1BusInfra",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioStage1BusInfraTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    auto MakeFullActiveFrame = []()
+    {
+        TourSound::FFrame F;
+        F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.Master = 1.f;
+        F.Engine = 1.f;
+        F.Rivals = 1.f;
+        F.Tires = 1.f;
+        F.Brakes = 1.f;
+        F.Impacts = 1.f;
+        F.Wind = 1.f;
+        F.Ambience = 1.f;
+        F.StartLights = 0.85f;
+        F.Far = 1.f; // Strong AmbienceReverbBus send
+        F.SpeedKph = 220.f;
+        F.Rpm = 7200.f;
+        F.Gear = 4;
+        F.Throttle = 1.f;
+        F.ForwardG = 0.65f;
+        F.bPhysicsGearbox = true;
+        for (int32 W = 0; W < 4; ++W) F.Road.AddWheel(1.f, 0.14f, 0.85f, 0.f, 0.5f, 0.08f);
+        F.NumRivals = 1;
+        F.RivalSlots[0].CarIndex = 1;
+        F.RivalSlots[0].Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.RivalSlots[0].DistanceM = 8.f;
+        F.RivalSlots[0].Pan = 0.7f;
+        F.RivalSlots[0].FrontDot = 0.5f;
+        F.RivalSlots[0].ExhaustDot = 0.8f;
+        F.RivalSlots[0].SpeedKph = 225.f;
+        F.RivalSlots[0].Rpm = 7400.f;
+        F.RivalSlots[0].Throttle = 1.f;
+        F.RivalSlots[0].Gear = 4;
+        F.RivalSlots[0].bPhysicsGearbox = true;
+        F.ScrapeContacts[0] = {TourSound::EImpactMaterial::HardBarrier, 0.75f, 35.f, -0.85f, 2.f, true};
+        return F;
+    };
+
+    auto MeasureRms = [&](TourSound::FVoice& V, const TourSound::FFrame& F, int32 Blocks, int32 Skip, float& OutPeak, bool& bOutFinite) -> double
+    {
+        double SumSq = 0.;
+        int32 Samples = 0;
+        OutPeak = 0.f;
+        bOutFinite = true;
+        for (int32 B = 0; B < Blocks; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (float X : Buf)
+            {
+                bOutFinite &= FMath::IsFinite(X);
+                OutPeak = FMath::Max(OutPeak, FMath::Abs(X));
+                if (B >= Skip) { SumSq += double(X) * X; ++Samples; }
+            }
+        }
+        return FMath::Sqrt(SumSq / double(FMath::Max(Samples, 1)));
+    };
+
+    // 1) Table-driven ESampleId bank & multi-variation round-robin group picker.
+    {
+        const auto Bank = TourSound::FSampleBank::Get();
+        bool bAllIdsValid = true;
+        for (int32 Id = 0; Id < TourSound::NumSampleIds; ++Id)
+        {
+            const TourSound::FSample* S = Bank->GetSample(static_cast<TourSound::ESampleId>(Id));
+            bAllIdsValid &= (S != nullptr && S->bLoaded && S->NumFrames >= 1000);
+        }
+        TestTrue(TEXT("Table-driven ESampleId lookup resolves all 24 loaded WAV samples"), bAllIdsValid);
+
+        TourSound::FSampleVariationGroup TestGroup;
+        TestGroup.Variations[0] = TourSound::ESampleId::Gt3UpshiftBark;
+        TestGroup.Variations[1] = TourSound::ESampleId::Gt3DownshiftBlip;
+        TestGroup.Variations[2] = TourSound::ESampleId::Gt3ExhaustPop;
+        TestGroup.Count = 3;
+        uint32 Cursor = 0;
+        TestTrue(TEXT("Round-robin variation group cycles cleanly across variations"),
+            TestGroup.PickRoundRobin(Cursor) == TourSound::ESampleId::Gt3UpshiftBark &&
+            TestGroup.PickRoundRobin(Cursor) == TourSound::ESampleId::Gt3DownshiftBlip &&
+            TestGroup.PickRoundRobin(Cursor) == TourSound::ESampleId::Gt3ExhaustPop &&
+            TestGroup.PickRoundRobin(Cursor) == TourSound::ESampleId::Gt3UpshiftBark);
+    }
+
+    // 2) All 8 Buses: independent Solo isolation, Mute silence, Fader trim, Reverb send routing & LUFS metering.
+    {
+        double SoloRms[TourSound::NumAudioBuses] = {};
+        double HalfFaderRms[TourSound::NumAudioBuses] = {};
+        double MutedRms[TourSound::NumAudioBuses] = {};
+        float BusLufs[TourSound::NumAudioBuses] = {};
+        bool bAllBusOk = true;
+
+        for (int32 B = 0; B < TourSound::NumAudioBuses; ++B)
+        {
+            const uint16 Bit = uint16(1u << B);
+
+            // Solo bus B and verify audible master output & active bus meter.
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F = MakeFullActiveFrame();
+            F.BusSoloMask = Bit;
+            F.BusMuteMask = 0;
+            if (B == static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals))
+            {
+                // Prime Master then fire a long GO chime so UIAndRaceSignals is active.
+                for (int32 K = 0; K < 16; ++K) V.Render(F, Buf, Blk);
+                F.StartToneEvent = {1u, TourSound::EStartToneKind::LightsOutGo, 0, 0.85f};
+            }
+            float Peak = 0.f;
+            bool bFin = true;
+            const int32 TotalB = (B == static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)) ? 18 : 36;
+            const int32 SkipB  = (B == static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)) ? 4 : 18;
+            SoloRms[B] = MeasureRms(V, F, TotalB, SkipB, Peak, bFin);
+            const TourSound::FAudioMetersSnapshot Snap = V.GetBusMetersSnapshot();
+            BusLufs[B] = Snap.Bus[B].MomentaryLufs;
+
+            TestTrue(FString::Printf(TEXT("Bus[%d] (%s) solo is audible with valid RMS/peak/LUFS meter (RMS=%.4f, LUFS=%.1f)"),
+                B, TourSound::AudioBusName(static_cast<TourSound::EAudioBus>(B)), SoloRms[B], BusLufs[B]),
+                bFin && Peak < 0.90f && SoloRms[B] > 0.005 &&
+                Snap.Bus[B].RmsL + Snap.Bus[B].RmsR > 0.004f &&
+                Snap.Bus[B].PeakL + Snap.Bus[B].PeakR > 0.004f &&
+                Snap.Bus[B].MomentaryLufs > -80.f && Snap.Bus[B].MomentaryLufs < 0.f &&
+                Snap.Bus[B].bSolo && !Snap.Bus[B].bMuted);
+
+            // Half bus trim cuts soloed bus output cleanly.
+            TourSound::FVoice VHalf(Rate);
+            TourSound::FFrame FHalf = MakeFullActiveFrame();
+            FHalf.BusSoloMask = Bit;
+            FHalf.BusTrim[B] = 0.5f;
+            if (B == static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals))
+            {
+                for (int32 K = 0; K < 16; ++K) VHalf.Render(FHalf, Buf, Blk);
+                FHalf.StartToneEvent = {1u, TourSound::EStartToneKind::LightsOutGo, 0, 0.85f};
+            }
+            HalfFaderRms[B] = MeasureRms(VHalf, FHalf, TotalB, SkipB, Peak, bFin);
+            TestTrue(FString::Printf(TEXT("Bus[%d] (%s) 0.5x fader attenuates output cleanly (half=%.4f < full=%.4f)"),
+                B, TourSound::AudioBusName(static_cast<TourSound::EAudioBus>(B)), HalfFaderRms[B], SoloRms[B]),
+                bFin && HalfFaderRms[B] < SoloRms[B] * 0.65 && HalfFaderRms[B] > SoloRms[B] * 0.35);
+
+            // Muting the soloed bus drops output & meter to silence.
+            TourSound::FVoice VMute(Rate);
+            TourSound::FFrame FMute = MakeFullActiveFrame();
+            FMute.BusSoloMask = Bit;
+            FMute.BusMuteMask = Bit;
+            if (B == static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals))
+            {
+                for (int32 K = 0; K < 16; ++K) VMute.Render(FMute, Buf, Blk);
+                FMute.StartToneEvent = {1u, TourSound::EStartToneKind::LightsOutGo, 0, 0.85f};
+            }
+            MutedRms[B] = MeasureRms(VMute, FMute, TotalB, SkipB, Peak, bFin);
+            const TourSound::FAudioMetersSnapshot MuteSnap = VMute.GetBusMetersSnapshot();
+            TestTrue(FString::Printf(TEXT("Bus[%d] (%s) mute silences output and marks meter muted (RMS=%.6f)"),
+                B, TourSound::AudioBusName(static_cast<TourSound::EAudioBus>(B)), MutedRms[B]),
+                bFin && MutedRms[B] < 1e-4 && MuteSnap.Bus[B].bMuted &&
+                MuteSnap.Bus[B].RmsL < 1e-4f && MuteSnap.Bus[B].RmsR < 1e-4f);
+            bAllBusOk &= bFin;
+        }
+        TestTrue(TEXT("All 8 buses operated cleanly with finite samples"), bAllBusOk);
+    }
+
+    // 3) UIAndRaceSignals post-vehicle-limiter bypass verification:
+    //    Push vehicle buses hard enough to engage MasterLimiter (< 0.80 gain), and verify
+    //    the 1320 Hz GO chime narrowband level is NOT ducked by the vehicle limiter!
+    {
+        auto Goertzel1320 = [&](const TArray<float>& Mono) -> double
+        {
+            const int32 Count = Mono.Num();
+            const double W = 2.0 * UE_DOUBLE_PI * 1320.0 / double(Rate);
+            const double Coeff = 2.0 * FMath::Cos(W);
+            double S0 = 0., S1 = 0., S2 = 0.;
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(FMath::Max(Count - 1, 1))));
+                S0 = double(Mono[I]) * Win + Coeff * S1 - S2;
+                S2 = S1; S1 = S0;
+            }
+            return FMath::Sqrt(FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.)) / double(FMath::Max(Count, 1));
+        };
+
+        auto RunCueWithVehicles = [&](float VehicleTrim, float& OutMinLimGain, double& OutCue1320)
+        {
+            TourSound::FVoice VNoCue(Rate);
+            TourSound::FVoice VWithCue(Rate);
+            TourSound::FFrame F = MakeFullActiveFrame();
+            F.Master = 0.55f; // Keeps total peak strictly below SoftCeil 0.76 knee so only MasterLimiter acts
+            F.StartLights = 1.0f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::EgoPowertrain)] = VehicleTrim;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::RivalPowertrain)] = VehicleTrim;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::TiresAndSurface)] = VehicleTrim;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::BrakesAndAssists)] = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::ImpactsAndScrapes)] = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::AeroWind)] = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::AmbienceReverbBus)] = 0.f;
+            F.ScrapeContacts[0].bActive = false;
+
+            float BufA[Blk * 2];
+            float BufB[Blk * 2];
+            for (int32 B = 0; B < 24; ++B)
+            {
+                VNoCue.Render(F, BufA, Blk);
+                VWithCue.Render(F, BufB, Blk);
+            }
+
+            TourSound::FFrame FCue = F;
+            FCue.StartToneEvent = {1u, TourSound::EStartToneKind::LightsOutGo, 0, 0.85f};
+            TArray<float> DiffMono;
+            DiffMono.Reserve(16 * Blk);
+            OutMinLimGain = 1.f;
+            for (int32 B = 0; B < 16; ++B)
+            {
+                VNoCue.Render(F, BufA, Blk);
+                VWithCue.Render(FCue, BufB, Blk);
+                OutMinLimGain = FMath::Min(OutMinLimGain, VWithCue.GetMasterLimiterGain());
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float DL = BufB[I * 2] - BufA[I * 2];
+                    const float DR = BufB[I * 2 + 1] - BufA[I * 2 + 1];
+                    DiffMono.Add(0.5f * (DL + DR));
+                }
+            }
+            OutCue1320 = Goertzel1320(DiffMono);
+        };
+
+        float LimIdle = 1.f, LimHeavy = 1.f;
+        double CueIdle = 0., CueHeavy = 0.;
+        RunCueWithVehicles(0.f, LimIdle, CueIdle);
+        RunCueWithVehicles(3.5f, LimHeavy, CueHeavy);
+        TestTrue(FString::Printf(TEXT("Heavy vehicle buses engage MasterLimiter (limGain=%.2f < 0.75) without ducking UIAndRaceSignals (cueHeavy=%.4f vs cueIdle=%.4f)"),
+            LimHeavy, CueHeavy, CueIdle),
+            LimIdle > 0.99f && LimHeavy < 0.75f && CueIdle > 0.03 && CueHeavy > CueIdle * 0.95);
+    }
+
+    // 4) Unified Dual-Anchor Spatializer parity across Rivals, Impacts, Scrapes, and Props.
+    {
+        // Game-thread Dual-Anchor geometry: 4 m door-to-door on right (ego at origin, chase cam 6 m behind).
+        const FVector FocusPos(0., 0., 0.);
+        const FVector CamPos(-600., 0., 180.); // 6 m behind chase camera
+        const FRotator CamRot(0., 0., 0.);
+        const FVector NearRightPos(0., 400., 0.); // 4 m right of ego chassis
+        const FVector FarRightPos(4500., 400., 0.); // 45 m ahead, 4 m right
+
+        const TourAudio::FDualAnchorGeometry NearG = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+            NearRightPos, FVector::ZeroVector, FVector::ForwardVector, FocusPos, CamPos, CamRot, FVector::ZeroVector);
+        const TourAudio::FDualAnchorGeometry FarG = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+            FarRightPos, FVector::ZeroVector, FVector::ForwardVector, FocusPos, CamPos, CamRot, FVector::ZeroVector);
+
+        // At 4 m (< 15 m), distance is exact 4.0 m from ego chassis (0% chase boom) and pan is full +1.0!
+        TestTrue(FString::Printf(TEXT("Dual-Anchor near-field anchors distance (%.2fm) & pan (%.2f) at ego chassis"),
+            NearG.DistanceM, NearG.Pan),
+            FMath::IsNearlyEqual(NearG.DistanceM, 4.0f, 0.05f) && NearG.Pan > 0.95f);
+        // At 45 m (> 30 m), pan origin blends cleanly to active camera so far-field angle narrows naturally.
+        TestTrue(FString::Printf(TEXT("Dual-Anchor far-field blends pan origin to camera (dist=%.1fm, pan=%.3f)"),
+            FarG.DistanceM, FarG.Pan),
+            FMath::Abs(FarG.DistanceM - 45.18f) < 0.2f && FarG.Pan > 0.05f && FarG.Pan < 0.15f);
+
+        // Audio-thread Evaluate: identical 3-region rolloff ratio (5m plateau vs 28m mid-field) across Rival, Impact, Scrape, Prop!
+        auto EvalRatio = [&](TourAudio::ESpatialCategory Cat) -> float
+        {
+            TourAudio::FSpatialSourceParams P5;
+            P5.DistanceM = 5.f; P5.Pan = 0.5f; P5.Category = Cat;
+            TourAudio::FSpatialSourceParams P28 = P5;
+            P28.DistanceM = 28.f;
+            const auto R5 = TourAudio::FSpatializer::Evaluate(P5, float(Rate));
+            const auto R28 = TourAudio::FSpatializer::Evaluate(P28, float(Rate));
+            return R28.SpatialGain / FMath::Max(R5.SpatialGain, 1e-6f);
+        };
+        const float ExpectedMidRatio = FMath::Pow(7.0f / 28.0f, 0.70f);
+        const float RivRatio = EvalRatio(TourAudio::ESpatialCategory::RivalGT3);
+        const float ImpRatio = EvalRatio(TourAudio::ESpatialCategory::Impact);
+        const float ScrRatio = EvalRatio(TourAudio::ESpatialCategory::Scrape);
+        const float PrpRatio = EvalRatio(TourAudio::ESpatialCategory::Prop);
+        TestTrue(FString::Printf(TEXT("Unified 3-region rolloff parity across Rival/Impact/Scrape/Prop (%.3f/%.3f/%.3f/%.3f vs %.3f)"),
+            RivRatio, ImpRatio, ScrRatio, PrpRatio, ExpectedMidRatio),
+            FMath::IsNearlyEqual(RivRatio, ExpectedMidRatio, 0.002f) &&
+            FMath::IsNearlyEqual(ImpRatio, ExpectedMidRatio, 0.002f) &&
+            FMath::IsNearlyEqual(ScrRatio, ExpectedMidRatio, 0.002f) &&
+            FMath::IsNearlyEqual(PrpRatio, ExpectedMidRatio, 0.002f));
+    }
+
+    // 5) 12-Voice Hybrid Priority-Stealing One-Shot Pool + Hybrid WAV+Procedural + Prop Impacts.
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F;
+        F.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+        F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Rivals = 0.f; F.Impacts = 1.f;
+        for (int32 B = 0; B < 16; ++B) V.Render(F, Buf, Blk);
+
+        const auto Bank = TourSound::FSampleBank::Get();
+        TourAudio::FRng TestRng;
+
+        // Fill all 12 slots with low-priority WAV one-shots.
+        for (int32 I = 0; I < TourAudio::FHybridOneShotPool::MaxVoices; ++I)
+        {
+            V.GetOneShotPool().TriggerWav(Bank->Gt3ExhaustPop, TourSound::EAudioBus::ImpactsAndScrapes,
+                1.0f, 0.20f, 0.15f, false, 0.707f, 0.707f, 0.f);
+        }
+        TestEqual(TEXT("All 12 one-shot voice slots filled"), V.GetActiveOneShotCount(), 12);
+        TestEqual(TEXT("Zero steals while filling empty pool"), V.GetOneShotPool().GetStealCount(), uint64(0));
+
+        // Trigger 4 high-priority hybrid WAV + procedural impacts -> must steal lowest-priority slots!
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const TourSound::FImpactEvent Ev = {uint32(I + 1), TourSound::EImpactMaterial::HardBarrier, 0.95f, (I % 2) ? 0.8f : -0.8f, 4.f, 0.5f};
+            const bool bTriggered = V.GetOneShotPool().TriggerImpact(Ev, 0.f, 0.f, TestRng, &Bank->Gt3UpshiftBark, 0.55f);
+            TestTrue(TEXT("High-priority hybrid impact steals low-priority voice"), bTriggered);
+        }
+        TestEqual(TEXT("Exactly 4 priority steals recorded"), V.GetOneShotPool().GetStealCount(), uint64(4));
+
+        // Now fill remaining 8 slots with high-priority impacts so ALL 12 slots are high-priority.
+        for (int32 I = 0; I < 8; ++I)
+        {
+            const TourSound::FImpactEvent Ev = {uint32(I + 10), TourSound::EImpactMaterial::CarToCar, 0.95f, 0.f, 4.f, 0.4f};
+            V.GetOneShotPool().TriggerImpact(Ev, 0.f, 0.f, TestRng, nullptr);
+        }
+        // Attempting to trigger a tiny low-priority sound must be dropped rather than stealing a heavy crash!
+        const bool bLowAccepted = V.GetOneShotPool().TriggerWav(Bank->Gt3ExhaustPop, TourSound::EAudioBus::ImpactsAndScrapes,
+            1.0f, 0.08f, 0.05f, false);
+        TestTrue(TEXT("Low-priority sound is dropped instead of stealing high-priority crash"),
+            !bLowAccepted && V.GetOneShotPool().GetDropCount() >= 1u);
+
+        // Render and verify finite, click-free hybrid audio under peak ceiling.
+        float HybPeak = 0.f;
+        bool bHybFin = true;
+        const double HybRms = MeasureRms(V, F, 12, 0, HybPeak, bHybFin);
+        TestTrue(TEXT("12-voice hybrid pool renders finite, audible output under peak ceiling"),
+            bHybFin && HybRms > 0.05 && HybPeak < 0.90f);
+
+        // Knockable prop impact event through FFrame triple-buffer contract.
+        TourSound::FVoice PropVoice(Rate);
+        TourSound::FFrame PF = F;
+        for (int32 B = 0; B < 16; ++B) PropVoice.Render(PF, Buf, Blk);
+        PF.NumPropImpacts = 1;
+        PF.PropImpactEvents[0] = {1u, TourSound::EPropMaterial::Cone, 0.80f, -0.85f, 3.5f};
+        float PropPeak = 0.f;
+        bool bPropFin = true;
+        double SumL = 0., SumR = 0.;
+        for (int32 B = 0; B < 10; ++B)
+        {
+            PropVoice.Render(PF, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bPropFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                PropPeak = FMath::Max(PropPeak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                SumL += double(L) * L;
+                SumR += double(R) * R;
+            }
+        }
+        TestTrue(TEXT("Knockable prop impact renders finite, panned audio on left channel"),
+            bPropFin && PropPeak < 0.90f && FMath::Sqrt(SumL / (10. * Blk)) > FMath::Sqrt(SumR / (10. * Blk)) * 1.8 &&
+            FMath::Sqrt(SumL / (10. * Blk)) > 0.01);
+    }
+
+    // 6) 4-Channel Continuous Contact Scrape Pool (LeftWall, RightWall, DoorRub, UnderbodyFloorSkid):
+    //    speed-gating, all 4 channels active, L/R panning, click-free release to 0 active channels.
+    {
+        TourSound::FVoice ScrapeVoice(Rate);
+        TourSound::FFrame SF;
+        SF.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+        SF.Master = 1.f; SF.Engine = 0.f; SF.Wind = 0.f; SF.Tires = 0.f; SF.Brakes = 0.f; SF.Rivals = 0.f; SF.Impacts = 1.f;
+        for (int32 B = 0; B < 16; ++B) ScrapeVoice.Render(SF, Buf, Blk);
+
+        // Standstill speed-gating: 0 m/s scrape stays silent.
+        SF.ScrapeContacts[0] = {TourSound::EImpactMaterial::HardBarrier, 0.9f, 0.f, -0.9f, 2.f, true};
+        float ZeroPk = 0.f;
+        bool bZeroFin = true;
+        const double ZeroRms = MeasureRms(ScrapeVoice, SF, 10, 4, ZeroPk, bZeroFin);
+        TestTrue(TEXT("Continuous scrape is silent at 0 m/s sliding speed"), bZeroFin && ZeroRms < 1e-4);
+
+        // Activate LeftWall only and verify strong left panning.
+        SF.ScrapeContacts[0].SpeedMps = 40.f;
+        double SumL = 0., SumR = 0.;
+        float LeftPk = 0.f;
+        bool bLeftFin = true;
+        for (int32 B = 0; B < 18; ++B)
+        {
+            ScrapeVoice.Render(SF, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bLeftFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                LeftPk = FMath::Max(LeftPk, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                if (B >= 6) { SumL += double(L) * L; SumR += double(R) * R; }
+            }
+        }
+        TestTrue(TEXT("LeftWall continuous scrape is audible, finite, and strongly left-panned"),
+            bLeftFin && LeftPk < 0.90f && FMath::Sqrt(SumL / (12. * Blk)) > 0.015 &&
+            FMath::Sqrt(SumL / (12. * Blk)) > FMath::Sqrt(SumR / (12. * Blk)) * 2.0);
+
+        // Engage all 4 scrape channels simultaneously.
+        SF.ScrapeContacts[1] = {TourSound::EImpactMaterial::HardBarrier, 0.7f, 35.f, +0.9f, 2.f, true};
+        SF.ScrapeContacts[2] = {TourSound::EImpactMaterial::CarToCar,    0.8f, 22.f, -0.5f, 2.5f, true};
+        SF.ScrapeContacts[3] = {TourSound::EImpactMaterial::HardBarrier, 0.6f, 55.f,  0.0f, 1.5f, true};
+        float AllPk = 0.f;
+        bool bAllFin = true;
+        const double AllRms = MeasureRms(ScrapeVoice, SF, 14, 4, AllPk, bAllFin);
+        TestEqual(TEXT("All 4 continuous scrape channels active simultaneously"), ScrapeVoice.GetActiveScrapeCount(), 4);
+        TestTrue(TEXT("4 simultaneous scrape channels stay finite and under ceiling"),
+            bAllFin && AllRms > 0.02 && AllPk < 0.90f);
+
+        // Release all 4 channels and verify click-free fade to silence & 0 active scrapes.
+        for (int32 C = 0; C < TourSound::MaxScrapeChannels; ++C) SF.ScrapeContacts[C].bActive = false;
+        float PrevL = Buf[(Blk - 1) * 2], PrevR = Buf[(Blk - 1) * 2 + 1];
+        float MaxStep = 0.f;
+        double TailSq = 0.;
+        bool bRelFin = true;
+        for (int32 B = 0; B < 45; ++B)
+        {
+            ScrapeVoice.Render(SF, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bRelFin &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                MaxStep = FMath::Max(MaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(R - PrevR)));
+                PrevL = L; PrevR = R;
+                if (B >= 38) TailSq += double(L) * L + double(R) * R;
+            }
+        }
+        TestTrue(TEXT("Releasing all 4 scrape channels fades click-free to 0 active channels"),
+            bRelFin && MaxStep < 0.25f && FMath::Sqrt(TailSq / (7. * Blk * 2)) < 0.001 &&
+            ScrapeVoice.GetActiveScrapeCount() == 0);
+    }
+
+    return true;
+}
 #endif

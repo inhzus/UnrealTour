@@ -1,0 +1,292 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+namespace TourSound
+{
+static constexpr int32 MaxHeroRivals = 4;
+static constexpr int32 MaxMidFieldRivals = 3;
+static constexpr int32 MaxRivals = MaxHeroRivals + MaxMidFieldRivals;
+static constexpr int32 MaxImpactEvents = 4;
+static constexpr int32 MaxPropImpactEvents = 4;
+static constexpr int32 NumWheels = 4;
+static constexpr int32 SubBlockMax = 32;
+
+// 8-bus lock-free submix topology feeding Master (UIAndRaceSignals bypasses vehicle limiter).
+enum class EAudioBus : uint8
+{
+    EgoPowertrain = 0,
+    RivalPowertrain = 1,
+    TiresAndSurface = 2,
+    BrakesAndAssists = 3,
+    ImpactsAndScrapes = 4,
+    AeroWind = 5,
+    AmbienceReverbBus = 6,
+    UIAndRaceSignals = 7,
+    Count = 8
+};
+static constexpr int32 NumAudioBuses = static_cast<int32>(EAudioBus::Count);
+
+// 4-channel continuous contact scrape pool (ready for Stage 3 wall/door/floor skid).
+enum class EScrapeChannel : uint8
+{
+    LeftWall = 0,
+    RightWall = 1,
+    DoorRub = 2,
+    UnderbodyFloorSkid = 3,
+    Count = 4
+};
+static constexpr int32 MaxScrapeChannels = static_cast<int32>(EScrapeChannel::Count);
+
+enum class EVehicleProfile : uint8
+{
+    GT3_V10 = 0,     // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
+    EV_SU7Ultra = 1  // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
+};
+
+enum class EImpactMaterial : uint8
+{
+    CarToCar = 0,    // Metallic bodywork crunch + carbon chassis thump + door scrape
+    HardBarrier = 1, // Armco/concrete sharp slap + metallic resonance + rail scrape
+    TyreBarrier = 2  // Deep rubber tyre-stack low-frequency thud + muted bounce
+};
+
+enum class EPropMaterial : uint8
+{
+    Cone = 0,
+    MarkerBoard = 1,
+    PlasticBarrier = 2,
+    Debris = 3
+};
+
+enum class EStartToneKind : uint8
+{
+    None = 0,
+    RedLightBeep = 1, // FIA red-light cadence beep: 660 Hz fundamental (148 ms)
+    LightsOutGo = 2   // FIA lights-out launch chime: 1320 Hz fundamental (433 ms)
+};
+
+// Lock-free standing-start cue event delivered through the frame triple buffer.
+struct FStartToneEvent
+{
+    uint32 EventId = 0; // Monotonic deduplication ID
+    EStartToneKind Kind = EStartToneKind::None;
+    uint8 LightIndex = 0; // 1..5 for RedLightBeep, 0 for LightsOutGo
+    float Gain = 0.85f;
+};
+
+// Accumulate per-wheel contributions on the game thread. A miss contributes nothing.
+struct FRoad
+{
+    float Contact = 0.f, Scrub = 0.f, Turf = 0.f, TurfSlip = 0.f, Loose = 0.f, Kerb = 0.f;
+    // Independent brake weight feeds the brake texture layer.
+    float BrakeLoad = 0.f;
+    void AddWheel(float LoadRatio, float SlipRad, float Brake, float BeyondEdgeCm, float KerbWeight, float SlipRatio = -1.f);
+};
+
+// Spatialized collision impact event delivered lock-free through the frame triple buffer.
+struct FImpactEvent
+{
+    uint32 EventId = 0;
+    EImpactMaterial Material = EImpactMaterial::CarToCar;
+    float Intensity = 0.f;  // Normalized severity [0..1]
+    float Pan = 0.f;        // Listener-relative lateral pan [-1 = left, +1 = right]
+    float DistanceM = 0.f;  // 3D distance from listener anchor (m)
+    float Scrape = 0.f;     // Tangential sliding scrape intensity [0..1]
+};
+
+// Spatialized knockable-prop impact event delivered lock-free through the frame triple buffer.
+struct FPropImpactEvent
+{
+    uint32 EventId = 0;
+    EPropMaterial Material = EPropMaterial::Cone;
+    float Intensity = 0.f;  // Normalized severity [0..1]
+    float Pan = 0.f;        // Listener-relative lateral pan [-1 = left, +1 = right]
+    float DistanceM = 0.f;  // 3D distance from listener anchor (m)
+};
+
+// Continuous sliding contact scrape telemetry for one of the 4 persistent scrape channels.
+struct FScrapeContactState
+{
+    EImpactMaterial Material = EImpactMaterial::HardBarrier;
+    float Intensity = 0.f;  // Normalized contact pressure/severity [0..1]
+    float SpeedMps = 0.f;   // Tangential relative sliding velocity (m/s)
+    float Pan = 0.f;        // Listener-relative lateral pan [-1 = left, +1 = right]
+    float DistanceM = 2.f;  // Distance from listener anchor (m)
+    bool bActive = false;
+};
+
+// Read-only per-wheel physics telemetry snapshot populated by TourModeAudio.cpp for Stages 2 & 3.
+struct FWheelTelemetry
+{
+    // Tire contact, slip & MF6.2 3-zone/flash thermal telemetry (FL=0, FR=1, RL=2, RR=3).
+    float LoadN[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float SlipAngleRad[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float SlipRatio[NumWheels] = {0.f, 0.f, 0.f, 0.f}; // Signed longitudinal slip ratio
+    float EffectiveAlphaPeakDeg[NumWheels] = {7.16f, 7.16f, 7.16f, 7.16f};
+    float TireTempInnerC[NumWheels] = {85.f, 85.f, 85.f, 85.f};
+    float TireTempMidC[NumWheels] = {85.f, 85.f, 85.f, 85.f};
+    float TireTempOuterC[NumWheels] = {85.f, 85.f, 85.f, 85.f};
+    float TireFlashTempC[NumWheels] = {85.f, 85.f, 85.f, 85.f};
+    float TireCarcassTempC[NumWheels] = {85.f, 85.f, 85.f, 85.f};
+    float TireWear[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float KerbFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float GrassFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float OffTrackFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float HeightRangeM[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    int8 SurfaceKind[NumWheels] = {0, 0, 0, 0}; // TourTire::ESurface index (0=Dry,1=Wet,2=Kerb,3=Grass,4=Gravel)
+    uint8 bWheelLocked[NumWheels] = {0, 0, 0, 0};
+    uint8 bWheelSpinning[NumWheels] = {0, 0, 0, 0};
+
+    // Per-wheel brake hydraulics, thermal & ABS solenoid valve telemetry.
+    float BrakePressureBar[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float BrakeFrictionTorqueNm[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float BrakeRegenTorqueNm[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float BrakeDiscTempC[NumWheels] = {40.f, 40.f, 40.f, 40.f};
+    float BrakePadTempC[NumWheels] = {40.f, 40.f, 40.f, 40.f};
+    float BrakeAbsDuty[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    uint8 BrakeAbsValveState[NumWheels] = {0, 0, 0, 0}; // 0=Apply, 1=Hold, 2=Dump
+
+    // Aggregate surface, assist & underbody telemetry.
+    float Wetness = 0.f;
+    float FloorBottomingForceN = 0.f;
+    float AssistDriveCut = 0.f;
+    float BrakePedal = 0.f;
+    bool bBrakeAbsActive = false;
+    bool bAssistTcActive = false;
+    bool bValid = false;
+};
+
+// Listener-relative telemetry for a single nearby rival car in the closest-N spatial pool.
+struct FRivalFrame
+{
+    int32 CarIndex = -1;
+    EVehicleProfile Profile = EVehicleProfile::GT3_V10;
+    float DistanceM = 1000.f;   // 3D distance from ego anchor (m)
+    float Pan = 0.f;            // Right projection in [-1, +1]
+    float FrontDot = 0.f;       // ListenerForward dot DirToRival in [-1, +1] (+1 ahead, -1 behind)
+    float ExhaustDot = 0.f;     // RivalForward dot DirToRival in [-1, +1] (+1 behind exhaust, -1 facing nose)
+    float RadialVelMps = 0.f;   // Closing velocity (m/s): >0 approaching, <0 receding
+    float SpeedKph = 0.f;
+    float Rpm = 950.f;
+    float RedlineRpm = 8200.f;
+    float Throttle = 0.f;
+    int32 Gear = 0;
+    bool bPhysicsGearbox = false;
+    float PhysicsShiftCut = 0.f;
+    float PhysicsBlip = 0.f;
+    bool bPhysicsLimiter = false;
+    float MotorRpm = 0.f;
+    float MotorLoad = 0.f;
+    float RegenLoad = 0.f;
+    float TireScrub = 0.f;
+    float Kerb = 0.f;
+};
+
+// Lock-free POD audio control frame passed through TTripleBuffer<FFrame> (zero heap allocation).
+struct FFrame
+{
+    FRoad Road;
+    EVehicleProfile Profile = EVehicleProfile::GT3_V10;
+    float SpeedKph = 0.f, Rpm = 950.f, Throttle = 0.f, ForwardG = 0.f;
+    float RedlineRpm = 8200.f;
+    int32 Gear = 0;
+    float Hood = 0.f, Far = 0.f;
+    float Master = 1.f, Engine = 1.f, Wind = 1.f, Tires = 1.f;
+    float Rivals = 1.0f, Impacts = 0.90f, StartLights = 0.85f;
+    float Brakes = 1.0f, Ambience = 1.0f;
+    // Optional per-bus diagnostic mute/solo bitmasks (bit N = EAudioBus(N)) & linear trim multipliers.
+    uint16 BusMuteMask = 0;
+    uint16 BusSoloMask = 0;
+    float BusTrim[NumAudioBuses] = {1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f};
+    uint32 ResetId = 0;
+    // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
+    bool bPhysicsGearbox = false;
+    float PhysicsShiftCut = 0.f;
+    float PhysicsBlip = 0.f;
+    bool bPhysicsLimiter = false;
+    // Live EV tri-motor telemetry (used by EV_SU7Ultra profile).
+    float MotorRpm = 0.f;    // Mean tri-motor rotor RPM (0..27200)
+    float MotorLoad = 0.f;   // Normalized traction power [0..1]
+    float RegenLoad = 0.f;   // Normalized regenerative braking power [0..1]
+    // Multi-car 3D spatial rival pool (closest N non-focused cars) & collision/prop impact queues.
+    uint8 NumRivals = 0;
+    FRivalFrame RivalSlots[MaxRivals];
+    uint8 NumImpacts = 0;
+    FImpactEvent ImpactEvents[MaxImpactEvents];
+    uint8 NumPropImpacts = 0;
+    FPropImpactEvent PropImpactEvents[MaxPropImpactEvents];
+    FStartToneEvent StartToneEvent;
+    // Continuous scrape contact channels (LeftWall, RightWall, DoorRub, UnderbodyFloorSkid).
+    FScrapeContactState ScrapeContacts[MaxScrapeChannels];
+    // Read-only per-wheel tire/thermal/brake/ABS/surface/floor telemetry bridge.
+    FWheelTelemetry Wheel;
+};
+
+// A constant-peak bandpass filter. Coefficients depend only on the device sample rate.
+struct FBand
+{
+    float A = 0.f, B = 0.f, C = 0.f, X1 = 0.f, X2 = 0.f, Y1 = 0.f, Y2 = 0.f;
+    void Tune(float Rate, float Hz, float Q);
+    void Reset() { X1 = X2 = Y1 = Y2 = 0.f; }
+    FORCEINLINE float Tick(float Input)
+    {
+        const float Y = A * (Input - X2) + B * Y1 + C * Y2;
+        X2 = X1;
+        X1 = Input;
+        Y2 = Y1;
+        Y1 = Y;
+        return Y;
+    }
+};
+
+// Real-time stereo level & loudness telemetry for a single audio bus or Master.
+struct FBusMeterSnapshot
+{
+    float RmsL = 0.f;
+    float RmsR = 0.f;
+    float PeakL = 0.f;
+    float PeakR = 0.f;
+    float MomentaryLufs = -120.f;
+    float LimiterGain = 1.f;
+    bool bMuted = false;
+    bool bSolo = false;
+};
+
+// Lock-free diagnostic snapshot published by the audio thread for tour.Audio.DebugMeters & tests.
+struct FAudioMetersSnapshot
+{
+    FBusMeterSnapshot Bus[NumAudioBuses];
+    FBusMeterSnapshot Master;
+    uint64 OneShotTriggers = 0;
+    uint64 OneShotSteals = 0;
+    uint64 OneShotDrops = 0;
+    uint64 RenderedBlocks = 0;
+    uint64 RenderedFrames = 0;
+    int32 ActiveOneShots = 0;
+    int32 ActiveScrapes = 0;
+    int32 ActiveRivals = 0;
+    int32 ActiveHeroRivals = 0;
+    float LastBlockCpuUs = 0.f;
+    float AvgBlockCpuUs = 0.f;
+    float PeakBlockCpuUs = 0.f;
+    float LastMudCarveDb = 0.f;
+    float MasterLimiterGain = 1.f;
+};
+
+FORCEINLINE const TCHAR* AudioBusName(EAudioBus Bus)
+{
+    switch (Bus)
+    {
+    case EAudioBus::EgoPowertrain:     return TEXT("EgoPowertrain");
+    case EAudioBus::RivalPowertrain:   return TEXT("RivalPowertrain");
+    case EAudioBus::TiresAndSurface:   return TEXT("TiresAndSurface");
+    case EAudioBus::BrakesAndAssists:  return TEXT("BrakesAndAssists");
+    case EAudioBus::ImpactsAndScrapes: return TEXT("ImpactsAndScrapes");
+    case EAudioBus::AeroWind:          return TEXT("AeroWind");
+    case EAudioBus::AmbienceReverbBus: return TEXT("AmbienceReverbBus");
+    case EAudioBus::UIAndRaceSignals:  return TEXT("UIAndRaceSignals");
+    default:                           return TEXT("Unknown");
+    }
+}
+}

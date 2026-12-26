@@ -41,7 +41,9 @@ public:
     bool IsInitialized() const { return bInitialized; }
     bool HasPreviewCar() const { return PreviewCar != nullptr; }
     const FString& GetPreviewVehicleId() const { return PreviewVehicleId; }
-    void SetShowroomVisible(bool bVisible) { bShowroomVisible = bVisible; }
+    void SetShowroomVisible(bool bVisible);
+    bool IsShowroomVisible() const { return bShowroomVisible; }
+    int32 GetPreviewCarProxyCount() const { return PreviewCarProxies.Num(); }
     FVector GetPreviewCarLocation() const { return PreviewLocation; }
     FVector GetMapOrigin() const { return GetActorLocation(); }
     double GetStageClock() const { return StageClock; }
@@ -54,12 +56,17 @@ private:
     bool EnsureInitialized();
     void BuildShowroom();
     void ConfigureStudioLights();
+    void ApplyShowroomVisibility();
+    void ApplyShowroomWorldCloudShadows(bool bEnableCloudShadows);
+    void BuildPreviewCarLodProxies();
+    void DestroyPreviewCarLodProxies();
     void EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle);
     void ApplyPaint(const TourMenu::FPaintVariant& Paint);
     void TickCamera(float Dt);
     UPROPERTY() TObjectPtr<USceneComponent> Root;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> ShowroomGalleryComp;
     UPROPERTY() TObjectPtr<ATourCarBody> PreviewCar;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PreviewCarProxies;
     UPROPERTY() TObjectPtr<URectLightComponent> StudioOverhead;
     UPROPERTY() TObjectPtr<URectLightComponent> StudioKey;
     UPROPERTY() TObjectPtr<URectLightComponent> StudioRim;
@@ -81,12 +88,14 @@ private:
     bool bCircuitCameraInit = false;
     bool bCameraCutRequested = false;
     bool bShowroomVisible = true;
+    bool bShowroomVisibilityApplied = false;
+    bool bCloudShadowsDisabledForShowroom = false;
     double StageClock = 0.;
     float PreviewYaw = -26.f;
     FVector CurCircuitLoc = FVector::ZeroVector;
     FRotator CurCircuitRot = FRotator::ZeroRotator;
     float CurCircuitFov = 48.f;
     FTransform ShowroomView;
-    float ShowroomFocalDistance = 1000.f;
+    float ShowroomFocalDistance = 0.f;
     FVector PreviewLocation = FVector::ZeroVector;
 };

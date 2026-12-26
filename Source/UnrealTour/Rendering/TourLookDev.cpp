@@ -424,24 +424,21 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_VignetteIntensity = true;
 	PP.VignetteIntensity = 0.16f;
 
-	// Commercial automotive studio aperture (f/8 on ~60mm telephoto): keeps the entire car
-	// razor-sharp from front splitter & tire lettering to rear wing while subtly softening
-	// the distant architectural gallery wall.
-	PP.bOverride_DepthOfFieldFstop = true;
-	PP.DepthOfFieldFstop = 8.0f;
-	PP.bOverride_DepthOfFieldSensorWidth = true;
-	PP.DepthOfFieldSensorWidth = 36.f;
+	// Keep Showroom car & gallery razor-sharp at native 4K without paying ~1.1 ms
+	// for CircleDOF bokeh across the 70mm telephoto frame.
+	PP.bOverride_DepthOfFieldFstop = false;
+	PP.bOverride_DepthOfFieldSensorWidth = false;
 	PP.bOverride_DepthOfFieldFocalDistance = true;
-	PP.DepthOfFieldFocalDistance = 980.f;
+	PP.DepthOfFieldFocalDistance = 0.f;
 
-	// High-precision Lumen reflections, GI & short-range AO for clear-coat paint, glass,
-	// and satin basalt concrete floor without exceeding showroom frame-time budget.
+	// Crisp single-bounce Lumen HitLighting reflections for clearcoat paint (0.016-0.03),
+	// glazing (0.012), and satin basalt floor (0.19-0.31) with zero highlight clipping.
 	PP.bOverride_LumenReflectionQuality = true;
-	PP.LumenReflectionQuality = 1.50f;
+	PP.LumenReflectionQuality = 1.0f;
 	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
-	PP.LumenMaxRoughnessToTraceReflections = 0.55f;
+	PP.LumenMaxRoughnessToTraceReflections = 0.45f;
 	PP.bOverride_LumenMaxReflectionBounces = true;
-	PP.LumenMaxReflectionBounces = 2;
+	PP.LumenMaxReflectionBounces = 1;
 	PP.bOverride_LumenRayLightingMode = true;
 	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
 	PP.bOverride_LumenFinalGatherLightingUpdateSpeed = true;

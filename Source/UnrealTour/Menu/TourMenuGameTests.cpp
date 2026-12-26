@@ -8,6 +8,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/PlayerCameraManager.h"
+#include "Components/RectLightComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -203,6 +206,16 @@ namespace
                 if (Stage->GetMapMesh().TriangleCount() != 0) return Fail(TEXT("Unused runtime track relief mesh should not be built"));
                 if (Stage->GetRebuildCount() < 1 || Stage->GetBuiltTrackId() != TEXT("silverstone-2024-gp")) return Fail(TEXT("MenuStage did not track Silverstone state"));
                 if (FVector::Dist(Stage->GetShowroomView().GetLocation(),Stage->GetPreviewCarLocation()) < 500. || !Stage->HasPreviewCar()) return Fail(TEXT("3D showroom preview is not live"));
+                if (!Stage->IsShowroomVisible() || !FMath::IsNearlyZero(Stage->GetShowroomFocalDistance()))
+                    return Fail(TEXT("Wave B-1: Showroom should be visible with DOF focal distance disabled on Home"));
+                for (TActorIterator<AActor> It(H.World); It; ++It)
+                {
+                    if (const USkyLightComponent* Sky = It->FindComponentByClass<USkyLightComponent>())
+                    {
+                        if (Sky->bCloudAmbientOcclusion != 0)
+                            return Fail(TEXT("Wave B-1: SkyLight bCloudAmbientOcclusion leaked enabled inside Showroom"));
+                    }
+                }
                 const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
                 if (POV.ProjectionMode != ECameraProjectionMode::Perspective || POV.FOV < 30.f || POV.FOV > 65.f)
                     return Fail(TEXT("Menu camera is not framed on the live showroom"));
@@ -500,6 +513,14 @@ namespace
                     H.Car->Settings.PerfOverlay, H.Car->Settings.bHud, false, H.Car->IsInMenu(), H.Car->IsSettingsOpen(), H.Car->bInspect).bVisible)
                     return Fail(TEXT("PerfOverlay should become visible in-race after Start Drive"));
                 if (H.Car->MenuStage) return Fail(TEXT("Menu stage was not torn down on drive start"));
+                for (TActorIterator<AActor> It(H.World); It; ++It)
+                {
+                    if (const USkyLightComponent* Sky = It->FindComponentByClass<USkyLightComponent>())
+                    {
+                        if (Sky->bCloudAmbientOcclusion == 0)
+                            return Fail(TEXT("Wave B-1: SkyLight bCloudAmbientOcclusion was not restored on drive start"));
+                    }
+                }
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Drive body was not spawned exactly once"));
                 if (H.Car->Route.Length < 580000.) return Fail(TEXT("Drive route was not initialised"));
                 if (!FMath::IsNearlyZero(H.Car->ThrottleInput) || !FMath::IsNearlyZero(H.Car->BrakeInput) || !FMath::IsNearlyZero(H.Car->SteeringInput))
@@ -583,6 +604,30 @@ namespace
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
                     H.Car->GetActiveTrackActor() == SavedTrackActor)
                     return Fail(TEXT("Opening Circuit tab did not lazily load Spa ATourTrack"));
+                if (!H.Car->MenuStage || H.Car->MenuStage->IsShowroomVisible())
+                    return Fail(TEXT("Wave B-1: SetShowroomVisible(false) was not applied on Circuit tab"));
+                {
+                    TInlineComponentArray<URectLightComponent*> StageLights;
+                    H.Car->MenuStage->GetComponents<URectLightComponent>(StageLights);
+                    for (const URectLightComponent* L : StageLights)
+                    {
+                        if (L->IsVisible() || L->CastShadows)
+                            return Fail(TEXT("Wave B-1: Studio RectLight leaked visible/shadowing onto Circuit tab"));
+                    }
+                    if (const UStaticMeshComponent* Gallery = H.Car->MenuStage->FindComponentByClass<UStaticMeshComponent>())
+                    {
+                        if (Gallery->IsVisible() || Gallery->CastShadow)
+                            return Fail(TEXT("Wave B-1: ShowroomGallery leaked visible/shadowing onto Circuit tab"));
+                    }
+                    for (TActorIterator<AActor> It(H.World); It; ++It)
+                    {
+                        if (const USkyLightComponent* Sky = It->FindComponentByClass<USkyLightComponent>())
+                        {
+                            if (Sky->bCloudAmbientOcclusion == 0)
+                                return Fail(TEXT("Wave B-1: SkyLight bCloudAmbientOcclusion was not restored on Circuit tab"));
+                        }
+                    }
+                }
                 SavedOrbitCamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
             });
             // Verify Spa-Francorchamps 3-view camera switching (mouse + keyboard V + gamepad Y).

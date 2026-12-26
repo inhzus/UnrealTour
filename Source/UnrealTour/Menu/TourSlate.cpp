@@ -8,6 +8,139 @@
 #include "Widgets/SOverlay.h"
 #include "Animation/CurveSequence.h"
 
+namespace TourSlateInternal
+{
+    inline bool AreasEqual(const TourUI::FArea& A, const TourUI::FArea& B)
+    {
+        return A.X == B.X && A.Y == B.Y && A.W == B.W && A.H == B.H;
+    }
+
+    struct FSlateMenuSnapshot
+    {
+        int32 Page = -1;
+        FIntPoint CanvasSize = FIntPoint::ZeroValue;
+        bool bInMenu = false;
+        // Menu pages (0..2)
+        int32 Vehicle = -1;
+        int32 Paint = -1;
+        int32 Track = -1;
+        int32 Variation = -1;
+        int32 MapView = -1;
+        int32 Focus = -1;
+        int32 RaceMode = -1;
+        int32 AICount = -1;
+        int32 AiDifficulty = -1;
+        bool bMenuDetails = false;
+        bool bMenuQuitConfirm = false;
+        bool bMenuStatusActive = false;
+        FString MenuStatusText;
+        // Settings page (3)
+        int32 SettingsCategory = -1;
+        int32 SettingsSelection = -1;
+        bool bSettingsDirty = false;
+        TourSettings::FTourSettings SettingsDraft;
+        FString SettingsStatus;
+        bool bDlssAvail = false;
+        bool bRrAvail = false;
+        bool bReflexAvail = false;
+        bool bFgAvail = false;
+        bool bRealTimePresent = false;
+        int32 AppliedUpscalerMode = 0;
+        bool bAppliedDlss = false;
+        float AppliedScreenPct = 0.f;
+        bool bAppliedRr = false;
+        bool bAppliedReflex = false;
+        int32 AppliedFg = 0;
+
+        static FSlateMenuSnapshot Capture(const ATourDriver& Driver, int32 InPage, const FIntPoint& InCanvasSize)
+        {
+            FSlateMenuSnapshot S;
+            S.Page = InPage;
+            S.CanvasSize = InCanvasSize;
+            S.bInMenu = Driver.IsInMenu();
+            if (InPage == 3)
+            {
+                const auto& M = Driver.SettingsMenu;
+                S.SettingsCategory = M.Category;
+                S.SettingsSelection = M.Selection;
+                S.bSettingsDirty = M.bDirty;
+                S.SettingsDraft = M.Draft;
+                S.SettingsStatus = Driver.SettingsStatus;
+                S.bDlssAvail = Driver.CachedUpscalingCaps.bDlssAvailable;
+                S.bRrAvail = Driver.CachedUpscalingCaps.bRayReconstructionAvailable;
+                S.bReflexAvail = Driver.CachedUpscalingCaps.bReflexAvailable;
+                S.bFgAvail = Driver.CachedUpscalingCaps.bFrameGenerationAvailable;
+                S.bRealTimePresent = Driver.CachedUpscalingCaps.bRealTimePresent;
+                S.AppliedUpscalerMode = int32(Driver.LastUpscalingApply.AppliedMode);
+                S.bAppliedDlss = Driver.LastUpscalingApply.bDlssActive;
+                S.AppliedScreenPct = Driver.LastUpscalingApply.AppliedScreenPercentage;
+                S.bAppliedRr = Driver.LastUpscalingApply.bRayReconstructionActive;
+                S.bAppliedReflex = Driver.LastUpscalingApply.bReflexActive;
+                S.AppliedFg = Driver.LastUpscalingApply.AppliedFrameGeneration;
+            }
+            else if (InPage >= 0 && InPage < 3)
+            {
+                const auto& M = Driver.Menu;
+                S.Vehicle = M.Vehicle;
+                S.Paint = M.Paint;
+                S.Track = M.Track;
+                S.Variation = M.Variation;
+                S.MapView = int32(M.MapView);
+                S.Focus = M.Focus;
+                S.RaceMode = int32(M.RaceMode);
+                S.AICount = M.AICount;
+                S.AiDifficulty = int32(Driver.Settings.AiDifficulty);
+                S.bMenuDetails = Driver.bMenuDetails;
+                S.bMenuQuitConfirm = Driver.bMenuQuitConfirm;
+                S.bMenuStatusActive = TourMenu::HasStatus(M);
+                if (S.bMenuStatusActive) S.MenuStatusText = M.Status;
+            }
+            return S;
+        }
+
+        bool Equals(const FSlateMenuSnapshot& O) const
+        {
+            if (Page != O.Page || CanvasSize != O.CanvasSize || bInMenu != O.bInMenu) return false;
+            if (Page == 3)
+            {
+                return SettingsCategory == O.SettingsCategory &&
+                    SettingsSelection == O.SettingsSelection &&
+                    bSettingsDirty == O.bSettingsDirty &&
+                    SettingsStatus == O.SettingsStatus &&
+                    bDlssAvail == O.bDlssAvail &&
+                    bRrAvail == O.bRrAvail &&
+                    bReflexAvail == O.bReflexAvail &&
+                    bFgAvail == O.bFgAvail &&
+                    bRealTimePresent == O.bRealTimePresent &&
+                    AppliedUpscalerMode == O.AppliedUpscalerMode &&
+                    bAppliedDlss == O.bAppliedDlss &&
+                    FMath::IsNearlyEqual(AppliedScreenPct, O.AppliedScreenPct, 1.e-3f) &&
+                    bAppliedRr == O.bAppliedRr &&
+                    bAppliedReflex == O.bAppliedReflex &&
+                    AppliedFg == O.AppliedFg &&
+                    SettingsDraft.Equals(O.SettingsDraft);
+            }
+            if (Page >= 0 && Page < 3)
+            {
+                return Vehicle == O.Vehicle &&
+                    Paint == O.Paint &&
+                    Track == O.Track &&
+                    Variation == O.Variation &&
+                    MapView == O.MapView &&
+                    Focus == O.Focus &&
+                    RaceMode == O.RaceMode &&
+                    AICount == O.AICount &&
+                    AiDifficulty == O.AiDifficulty &&
+                    bMenuDetails == O.bMenuDetails &&
+                    bMenuQuitConfirm == O.bMenuQuitConfirm &&
+                    bMenuStatusActive == O.bMenuStatusActive &&
+                    MenuStatusText == O.MenuStatusText;
+            }
+            return false;
+        }
+    };
+}
+
 class STourRoot final : public SCompoundWidget
 {
 public:
@@ -19,56 +152,93 @@ public:
         Reveal=Sequence.AddCurve(0.f,.19f,ECurveEaseFunction::QuadOut);
     }
 
-    void Hover(TourUI::FArea Area)
+    void MarkDirty()
     {
-        Hovered=Area;
+        bForceRepaint = true;
     }
 
-    void Present(ATourDriver& Driver)
+    void Present(ATourDriver& Driver, const FIntPoint& CanvasSize)
     {
-        Owner=&Driver;
-        Hovered={};
-        const int Next=Driver.IsSettingsOpen()?3:Driver.IsInMenu()?int(Driver.MenuPage):4;
-        if (Page!=Next)
+        const bool bOwnerChanged = (Owner.Get() != &Driver);
+        Owner = &Driver;
+        const int Next = Driver.IsSettingsOpen() ? 3 : Driver.IsInMenu() ? int(Driver.MenuPage) : 4;
+        bool bDirty = bForceRepaint || bOwnerChanged || (Page != Next) || (Next == 4);
+        if (Page != Next)
         {
-            Page=Next;
-            auto Panels=SNew(SOverlay);
-            static FSlateRoundedBoxBrush Fallback(TourUI::RGB(0x09111c,.92f),16.f);
-            auto Blur=[&](TourUI::FArea R,float Radius,float Strength,int32 Kernel,FSlateBrush* FallbackBrush=&Fallback)
+            Page = Next;
+            auto Panels = SNew(SOverlay);
+            static FSlateRoundedBoxBrush Fallback(TourUI::RGB(0x09111c, .92f), 16.f);
+            auto Blur = [&](TourUI::FArea R, float Radius, float Strength, int32 Kernel, FSlateBrush* FallbackBrush = &Fallback)
             {
-                Panels->AddSlot().Padding(FMargin(R.X,R.Y,1600.f-R.X-R.W,900.f-R.Y-R.H))
+                Panels->AddSlot().Padding(FMargin(R.X, R.Y, 1600.f - R.X - R.W, 900.f - R.Y - R.H))
                 [SNew(SBackgroundBlur).BlurStrength(Strength).BlurRadius(TOptional<int32>(Kernel))
-                    .CornerRadius(FVector4(Radius,Radius,Radius,Radius))
+                    .CornerRadius(FVector4(Radius, Radius, Radius, Radius))
                     .LowQualityFallbackBrush(FallbackBrush)];
             };
-            // In-race HUD (Page == 4) uses flat square smoked dark glass with zero blur per HUD-FullOverhaul-Spec.
-            if (Page==3)
+            // Cap 4K SBackgroundBlur kernels (96->32, 64->24, 33->16) and keep <= 2 blur
+            // passes per menu page; in-race HUD (Page == 4) uses zero blur per HUD-FullOverhaul-Spec.
+            if (Page == 3)
             {
-                Blur(TourUI::Header,15,10.f,33);
-                Blur(TourUI::Drawer,22,28.f,96);
+                Blur(TourUI::Header, 15, 8.f, 16);
+                Blur(TourUI::Drawer, 22, 14.f, 32);
             }
-            else if (Page==1)
+            else if (Page == 1)
             {
-                Blur(TourUI::Header,15,10.f,33);
-                Blur(TourUI::FArea{60,729,551,94},16,10.f,33);
-                Blur(TourUI::FArea{625,729,571,94},44,10.f,33);
+                Blur(TourUI::FArea{60, 729, 551, 94}, 16, 8.f, 16);
+                Blur(TourUI::FArea{625, 729, 571, 94}, 44, 8.f, 16);
             }
-            else if (Page<3)
+            else if (Page == 0)
             {
-                Blur(TourUI::Header,15,10.f,33);
-                Blur(TourUI::Dock,16,10.f,33);
-                if (Page==2)
-                {
-                    Blur(TourUI::FArea{60,119,493,176},17,18.f,64);
-                    Blur(TourUI::FArea{1190,123,350,305},18,28.f,96);
-                    Blur(TourUI::FArea{1190,442,350,98},16,18.f,64);
-                }
+                Blur(TourUI::Header, 15, 8.f, 16);
+                Blur(TourUI::Dock, 16, 8.f, 16);
+            }
+            else if (Page == 2)
+            {
+                Blur(TourUI::FArea{60, 119, 493, 176}, 17, 10.f, 24);
+                // Merge adjacent Circuit Layout (1190,123,350,305) & Camera View (1190,442,350,98)
+                // into a single right-column blur pass (max 2 blur passes on CIRCUIT).
+                Blur(TourUI::FArea{1190, 123, 350, 417}, 18, 12.f, 32);
             }
             ChildSlot[Panels];
-            if (Page!=4) Sequence.Play(AsShared());
+            if (Page != 4) Sequence.Play(AsShared());
         }
-        Invalidate(EInvalidateWidgetReason::Paint);
+
+        const bool bSeqPlaying = (Page < 4) && Sequence.IsPlaying();
+        if (bSeqPlaying || bLastSequencePlaying)
+        {
+            bDirty = true;
+        }
+        bLastSequencePlaying = bSeqPlaying;
+
+        if (!bDirty && Page < 4)
+        {
+            const TourSlateInternal::FSlateMenuSnapshot Cur = TourSlateInternal::FSlateMenuSnapshot::Capture(Driver, Page, CanvasSize);
+            if (!Cur.Equals(LastSnapshot))
+            {
+                LastSnapshot = Cur;
+                bDirty = true;
+            }
+        }
+        else if (Page < 4)
+        {
+            LastSnapshot = TourSlateInternal::FSlateMenuSnapshot::Capture(Driver, Page, CanvasSize);
+        }
+
+        bPendingInvalidate = bDirty;
     }
+
+    void CommitHover(TourUI::FArea NewHover)
+    {
+        const bool bHoverChanged = !TourSlateInternal::AreasEqual(Hovered, NewHover);
+        Hovered = NewHover;
+        if (bPendingInvalidate || bHoverChanged)
+        {
+            bPendingInvalidate = false;
+            bForceRepaint = false;
+            Invalidate(EInvalidateWidgetReason::Paint);
+        }
+    }
+
     virtual int32 OnPaint(const FPaintArgs& Args,const FGeometry& Geo,const FSlateRect& Clip,
         FSlateWindowElementList& List,int32 Z,const FWidgetStyle& Style,bool Enabled) const override
     {
@@ -95,6 +265,10 @@ private:
     TourUI::FArea Hovered{};
     TWeakObjectPtr<ATourDriver> Owner;
     int Page=-1;
+    bool bForceRepaint = true;
+    bool bPendingInvalidate = true;
+    bool bLastSequencePlaying = false;
+    TourSlateInternal::FSlateMenuSnapshot LastSnapshot;
     FCurveSequence Sequence;
     FCurveHandle Reveal;
 };
@@ -131,8 +305,19 @@ void ATourDisplay::DrawHUD()
             [SNew(SBox).WidthOverride(1600).HeightOverride(900)[SAssignNew(Root,STourRoot)]];
         Viewport->AddViewportWidgetContent(Layer.ToSharedRef(),10);
     }
-    Layer->SetVisibility(EVisibility::HitTestInvisible);
-    Root->Present(*Car);
+    if (Layer->GetVisibility() != EVisibility::HitTestInvisible)
+    {
+        Layer->SetVisibility(EVisibility::HitTestInvisible);
+        Root->MarkDirty();
+    }
+    Root->Present(*Car, FIntPoint(Canvas->SizeX, Canvas->SizeY));
+    FArea NextHover{};
+    struct FHoverCommitGuard
+    {
+        STourRoot* Target;
+        FArea& Area;
+        ~FHoverCommitGuard() { if (Target) Target->CommitHover(Area); }
+    } CommitGuard{Root.Get(), NextHover};
     const float S=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
     const V Offset((Canvas->SizeX-1600*S)/2,(Canvas->SizeY-900*S)/2);
     float MX=0, MY=0;
@@ -143,15 +328,15 @@ void ATourDisplay::DrawHUD()
         {
             const V P=(V(MX,MY)-Offset)/S;
             const bool IsCredits=Car->SettingsMenu.Category==int(TourSettings::ECategory::Credits);
-            if (!IsCredits && Car->SettingsMenu.bDirty && ApplyBtn.Contains(P)) Root->Hover(ApplyBtn);
-            else if (!IsCredits && ResetBtn.Contains(P)) Root->Hover(ResetBtn);
-            else if (SettingsBackBtn.Contains(P)) Root->Hover(SettingsBackBtn);
+            if (!IsCredits && Car->SettingsMenu.bDirty && ApplyBtn.Contains(P)) NextHover=ApplyBtn;
+            else if (!IsCredits && ResetBtn.Contains(P)) NextHover=ResetBtn;
+            else if (SettingsBackBtn.Contains(P)) NextHover=SettingsBackBtn;
             else if (Car->IsInMenu() && P.Y>=25 && P.Y<=91)
             {
                 for (int I=0;I<3;++I)
                 {
                     const FArea TabBox{Tabs[I]-70,25,140,66};
-                    if (TabBox.Contains(P)) { Root->Hover(TabBox); break; }
+                    if (TabBox.Contains(P)) { NextHover=TabBox; break; }
                 }
             }
             else if (P.Y>=226 && P.Y<291)
@@ -159,14 +344,14 @@ void ATourDisplay::DrawHUD()
                 for (int I=0;I<CategoryCount;++I)
                 {
                     const FArea CatBox{Categories[I]-110,226,220,63};
-                    if (CatBox.Contains(P)) { Root->Hover(CatBox); break; }
+                    if (CatBox.Contains(P)) { NextHover=CatBox; break; }
                 }
             }
             else if (!IsCredits && P.X>=96 && P.X<=936 && P.Y>=315 && P.Y<779)
             {
                 const int VisRow=int((P.Y-315)/58);
                 if (FirstRow(Car->SettingsMenu)+VisRow<Car->SettingsMenu.RowCount())
-                    Root->Hover(FArea{96,318.f+VisRow*58.f,840,52});
+                    NextHover=FArea{96,318.f+VisRow*58.f,840,52};
             }
         }
         return;
@@ -174,7 +359,7 @@ void ATourDisplay::DrawHUD()
     auto Hit=[&](FName Id,float X,float Y,float W,float H)
     {
         const FArea Bounds{X,Y,W,H};
-        if (Pointer && Bounds.Contains((V(MX,MY)-Offset)/S)) Root->Hover(Bounds);
+        if (Pointer && Bounds.Contains((V(MX,MY)-Offset)/S)) NextHover=Bounds;
         AddHitBox(Offset+V(X,Y)*S,V(W,H)*S,Id,true);
     };
     if (!Car->IsInMenu())

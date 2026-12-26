@@ -1,9 +1,12 @@
 #include "TourLookDev.h"
+#include "../Menu/TourMenuStage.h"
 #include "../Vehicle/TourCarBody.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/RectLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Scene.h"
 #include "Misc/AutomationTest.h"
@@ -150,6 +153,94 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Cine VSM SMRT SamplesPerRayDirectional present"),
 			ScalabilityIni.GetInt(TEXT("ShadowQuality@Cine"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), CineSmrt));
 		TestEqual(TEXT("Cine VSM SMRT SamplesPerRayDirectional preserved == 4"), CineSmrt, 4);
+	}
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourLookDevPerfWaveB1Test, "UnrealTour.PerfOverlay.WaveB1MenuInvariants",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourLookDevPerfWaveB1Test::RunTest(const FString&)
+{
+	// 1. Showroom post-process tuning: 1-bounce / 1.0 quality / 0.45 roughness, DOF disabled,
+	//    manual exposure (-0.86 EV) preserved for 0% highlight clipping.
+	{
+		FPostProcessSettings PP;
+		FTourLookDev::ConfigureShowroomPostProcess(PP);
+		TestTrue(TEXT("Showroom LumenReflectionQuality == 1.0"),
+			PP.bOverride_LumenReflectionQuality && FMath::IsNearlyEqual(PP.LumenReflectionQuality, 1.0f, 1.e-3f));
+		TestTrue(TEXT("Showroom LumenMaxReflectionBounces == 1"),
+			PP.bOverride_LumenMaxReflectionBounces && PP.LumenMaxReflectionBounces == 1);
+		TestTrue(TEXT("Showroom LumenMaxRoughnessToTraceReflections == 0.45"),
+			PP.bOverride_LumenMaxRoughnessToTraceReflections && FMath::IsNearlyEqual(PP.LumenMaxRoughnessToTraceReflections, 0.45f, 1.e-3f));
+		TestTrue(TEXT("Showroom DOF disabled (FocalDistance == 0)"),
+			PP.bOverride_DepthOfFieldFocalDistance && FMath::IsNearlyZero(PP.DepthOfFieldFocalDistance));
+		TestFalse(TEXT("Showroom DOF f-stop override disabled"), PP.bOverride_DepthOfFieldFstop);
+		TestTrue(TEXT("Showroom manual exposure -0.86 EV preserved"),
+			PP.bOverride_AutoExposureBias && FMath::IsNearlyEqual(PP.AutoExposureBias, -0.86f, 1.e-3f));
+	}
+
+	// 2. TourMenuStage studio light rig (1 shadow-casting key + non-shadow fill/rim)
+	//    and SetShowroomVisible(false)/(true) hiding/restoring gallery + lights cleanly.
+	{
+		ATourMenuStage* Stage = NewObject<ATourMenuStage>(GetTransientPackage());
+		TestNotNull(TEXT("Transient ATourMenuStage constructed"), Stage);
+		if (Stage)
+		{
+			TestTrue(TEXT("ShowroomFocalDistance defaults to 0 (DOF disabled)"),
+				FMath::IsNearlyZero(Stage->GetShowroomFocalDistance()));
+
+			TInlineComponentArray<URectLightComponent*> Lights;
+			Stage->GetComponents<URectLightComponent>(Lights);
+			TestEqual(TEXT("Stage has 6 studio RectLight slots"), Lights.Num(), 6);
+
+			int32 VisibleCount = 0;
+			int32 ShadowCount = 0;
+			for (const URectLightComponent* L : Lights)
+			{
+				if (L->IsVisible()) ++VisibleCount;
+				if (L->CastShadows) ++ShadowCount;
+			}
+			TestEqual(TEXT("Showroom default has 3 active studio RectLights"), VisibleCount, 3);
+			TestEqual(TEXT("Showroom default has exactly 1 shadow-casting key RectLight"), ShadowCount, 1);
+
+			// Hiding showroom (CIRCUIT) must hide gallery + all studio lights and disable shadows.
+			Stage->SetShowroomVisible(false);
+			TestFalse(TEXT("IsShowroomVisible reports false"), Stage->IsShowroomVisible());
+			if (const UStaticMeshComponent* Gallery = Stage->FindComponentByClass<UStaticMeshComponent>())
+			{
+				TestFalse(TEXT("ShowroomGallery hidden on CIRCUIT"), Gallery->IsVisible());
+				TestTrue(TEXT("ShowroomGallery HiddenInGame on CIRCUIT"), Gallery->bHiddenInGame != 0);
+				TestFalse(TEXT("ShowroomGallery CastShadow disabled on CIRCUIT"), Gallery->CastShadow != 0);
+				TestFalse(TEXT("ShowroomGallery RayTracing disabled on CIRCUIT"), Gallery->bVisibleInRayTracing != 0);
+			}
+			for (const URectLightComponent* L : Lights)
+			{
+				TestFalse(TEXT("All studio RectLights hidden on CIRCUIT"), L->IsVisible());
+				TestFalse(TEXT("All studio RectLights shadow-disabled on CIRCUIT"), L->CastShadows != 0);
+			}
+
+			// Restoring showroom (HOME/GARAGE/SETTINGS) must restore gallery + 4 active lights (1 shadowed).
+			Stage->SetShowroomVisible(true);
+			TestTrue(TEXT("IsShowroomVisible reports true"), Stage->IsShowroomVisible());
+			if (const UStaticMeshComponent* Gallery = Stage->FindComponentByClass<UStaticMeshComponent>())
+			{
+				TestTrue(TEXT("ShowroomGallery restored on HOME"), Gallery->IsVisible());
+				TestFalse(TEXT("ShowroomGallery not HiddenInGame on HOME"), Gallery->bHiddenInGame != 0);
+				TestTrue(TEXT("ShowroomGallery CastShadow restored on HOME"), Gallery->CastShadow != 0);
+				TestTrue(TEXT("ShowroomGallery RayTracing restored on HOME"), Gallery->bVisibleInRayTracing != 0);
+			}
+			int32 RestoredVisible = 0;
+			int32 RestoredShadow = 0;
+			for (const URectLightComponent* L : Lights)
+			{
+				if (L->IsVisible()) ++RestoredVisible;
+				if (L->CastShadows) ++RestoredShadow;
+			}
+			TestEqual(TEXT("Showroom restore reactivates 3 studio RectLights"), RestoredVisible, 3);
+			TestEqual(TEXT("Showroom restore keeps exactly 1 shadow-casting key RectLight"), RestoredShadow, 1);
+		}
 	}
 
 	return !HasAnyErrors();

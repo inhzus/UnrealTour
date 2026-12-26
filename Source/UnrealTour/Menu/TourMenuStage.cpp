@@ -4,14 +4,17 @@
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Rendering/TourLookDev.h"
 #include "Components/DecalComponent.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/RectLightComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 
-namespace
+namespace TourMenuStageInternal
 {
     // Rotate the entire showroom rig (car, telephoto camera & studio lights) around the
     // pavilion center so the world's afternoon sun (+134 deg azimuth, 31 deg elevation)
@@ -71,7 +74,7 @@ ATourMenuStage::ATourMenuStage()
     ShowroomGalleryComp->SetGenerateOverlapEvents(false);
     ShowroomGalleryComp->SetCanEverAffectNavigation(false);
     ShowroomGalleryComp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-    EnableShowroomLightingChannels(ShowroomGalleryComp);
+    TourMenuStageInternal::EnableShowroomLightingChannels(ShowroomGalleryComp);
 
     auto MakeStudioLight = [this](const TCHAR* Name)
     {
@@ -79,7 +82,7 @@ ATourMenuStage::ATourMenuStage()
         Light->SetupAttachment(Root);
         Light->SetMobility(EComponentMobility::Movable);
         Light->SetIntensityUnits(ELightUnits::Candelas);
-        Light->SetAttenuationRadius(2600.f);
+        Light->SetAttenuationRadius(1800.f);
         // Channel 1 only so studio fill/rim softboxes never spill onto the diorama or track.
         Light->LightingChannels.bChannel0 = false;
         Light->LightingChannels.bChannel1 = true;
@@ -93,8 +96,6 @@ ATourMenuStage::ATourMenuStage()
     StudioCounterRim = MakeStudioLight(TEXT("StudioCounterRim"));
     StudioFlankBank = MakeStudioLight(TEXT("StudioFlankBank"));
     ConfigureStudioLights();
-
-
 }
 
 void ATourMenuStage::ConfigureStudioLights()
@@ -102,7 +103,7 @@ void ATourMenuStage::ConfigureStudioLights()
     const FVector Origin(0., ShowroomOffsetY, 0.);
     auto ToStage = [&Origin](const FVector& Offset)
     {
-        return Origin + RotateShowroomOffset(Offset);
+        return Origin + TourMenuStageInternal::RotateShowroomOffset(Offset);
     };
     auto AimAt = [](USceneComponent* Comp, const FVector& Pos, const FVector& Target)
     {
@@ -112,53 +113,64 @@ void ATourMenuStage::ConfigureStudioLights()
     const FVector CarMid(0., ShowroomOffsetY, 56.);
 
     // Precision GT7-grade automotive studio rig layered cleanly with raking afternoon sun:
-    // Shadow-casting overhead & hero-key banks sculpt form and anchor the car to the dark
-    // basalt floor without ever bleeding shadowless light into wheel arches or the GT3 cockpit.
+    // 1 shadow-casting overhead key softbox anchors the car to the basalt floor and protects
+    // interior/wheel-arch shadow depth, while 2 non-shadow-casting wide fill/rim banks sculpt
+    // continuous specular clearcoat highlights without redundant 4K local-light overlap.
 
-    // 1) Primary overhead continuous softbox (CASTS SHADOWS): paints a silky linear
-    //    highlight down the hood, roof, windscreen, and haunches while casting soft
+    // 1) Primary overhead continuous softbox (SINGLE SHADOW-CASTING KEY): paints a silky
+    //    linear highlight down the hood, roof, windscreen, and haunches while casting soft
     //    under-chassis grounding occlusion beneath the car.
     if (StudioOverhead)
     {
         StudioOverhead->SetRelativeLocation(FVector(0., ShowroomOffsetY, 455.));
-        StudioOverhead->SetRelativeRotation(FRotator(-90.f, float(ShowroomRigYawDeg), 0.f));
-        StudioOverhead->SetSourceWidth(740.f);
-        StudioOverhead->SetSourceHeight(240.f);
+        StudioOverhead->SetRelativeRotation(FRotator(-90.f, float(TourMenuStageInternal::ShowroomRigYawDeg), 0.f));
+        StudioOverhead->SetAttenuationRadius(1000.f);
+        StudioOverhead->SetSourceWidth(620.f);
+        StudioOverhead->SetSourceHeight(200.f);
         StudioOverhead->SetBarnDoorAngle(52.f);
         StudioOverhead->SetBarnDoorLength(40.f);
         StudioOverhead->SetLightColor(FLinearColor(0.99f, 0.99f, 1.0f));
         StudioOverhead->SetIntensity(24.f);
         StudioOverhead->SetSpecularScale(1.30f);
         StudioOverhead->SetCastShadows(true);
+        StudioOverhead->ShadowResolutionScale = 0.5f;
+        StudioOverhead->SetCastVolumetricShadow(false);
     }
 
-    // 2) Elevated front-left sculpting fill/key (CASTS SHADOWS): lifts the cross-lit
-    //    camera-facing flank, forged spokes, and brake calipers while preserving deep
-    //    wheel-arch, splitter, and cabin shadow contrast.
+    // 2) Wide elevated front-left sculpting soft fill + flank ribbon (non-shadow-casting):
+    //    lifts the cross-lit camera-facing flank, doors, forged spokes, and brake calipers
+    //    with one continuous reflection ribbon while preserving deep wheel-arch & cabin contrast.
     if (StudioKey)
     {
-        AimAt(StudioKey, ToStage(FVector(560., -520., 250.)), CarMid + RotateShowroomOffset(FVector(20., 0., 4.)));
-        StudioKey->SetSourceWidth(440.f);
-        StudioKey->SetSourceHeight(200.f);
-        StudioKey->SetBarnDoorAngle(52.f);
-        StudioKey->SetLightColor(FLinearColor(0.985f, 0.99f, 1.0f));
-        StudioKey->SetIntensity(22.f);
-        StudioKey->SetSpecularScale(1.05f);
-        StudioKey->SetCastShadows(true);
+        AimAt(StudioKey, ToStage(FVector(460., -580., 230.)), CarMid + TourMenuStageInternal::RotateShowroomOffset(FVector(15., 0., 8.)));
+        StudioKey->SetAttenuationRadius(1150.f);
+        StudioKey->SetSourceWidth(580.f);
+        StudioKey->SetSourceHeight(180.f);
+        StudioKey->SetBarnDoorAngle(54.f);
+        StudioKey->SetLightColor(FLinearColor(0.98f, 0.988f, 1.0f));
+        StudioKey->SetIntensity(17.5f);
+        StudioKey->SetSpecularScale(1.55f);
+        StudioKey->SetCastShadows(false);
+        StudioKey->SetCastVolumetricShadow(false);
+        StudioKey->bAffectTranslucentLighting = false;
     }
 
-    // 3) Elevated rear-right cool rim strip: crisp specular edge highlight separating
-    //    the roofline, rear wing, C-pillar, and haunches cleanly from the gallery wall.
+    // 3) Elevated rear-right cool rim strip (non-shadow-casting): crisp specular edge highlight
+    //    separating the roofline, rear wing, C-pillar, and haunches cleanly from the gallery wall.
     if (StudioRim)
     {
-        AimAt(StudioRim, ToStage(FVector(-430., 390., 385.)), CarMid + RotateShowroomOffset(FVector(-20., 0., 22.)));
+        AimAt(StudioRim, ToStage(FVector(-430., 390., 385.)), CarMid + TourMenuStageInternal::RotateShowroomOffset(FVector(-20., 0., 22.)));
+        StudioRim->SetAttenuationRadius(1150.f);
         StudioRim->SetSourceWidth(540.f);
         StudioRim->SetSourceHeight(105.f);
         StudioRim->SetBarnDoorAngle(44.f);
         StudioRim->SetLightColor(FLinearColor(0.86f, 0.93f, 1.0f));
         StudioRim->SetIntensity(22.f);
         StudioRim->SetSpecularScale(1.55f);
+        StudioRim->SetIndirectLightingIntensity(0.f);
         StudioRim->SetCastShadows(false);
+        StudioRim->SetCastVolumetricShadow(false);
+        StudioRim->bAffectTranslucentLighting = false;
     }
 
     // 4) Disable shadowless low wheel flooder so vulcanized tire rubber and wheel-arch
@@ -178,23 +190,267 @@ void ATourMenuStage::ConfigureStudioLights()
         StudioCounterRim->SetCastShadows(false);
     }
 
-    // 6) Subtle low-diffuse, high-specular flank ribbon: adds a clean horizontal reflection
-    //    sheen across curved metallic doors without washing out shadows or dark paints.
+    // 6) Folded into wide StudioKey flank ribbon to eliminate redundant 4K LTC + HitLighting pass.
     if (StudioFlankBank)
     {
-        AimAt(StudioFlankBank, ToStage(FVector(160., -680., 195.)), CarMid + RotateShowroomOffset(FVector(0., 0., 14.)));
-        StudioFlankBank->SetSourceWidth(760.f);
-        StudioFlankBank->SetSourceHeight(150.f);
-        StudioFlankBank->SetBarnDoorAngle(60.f);
-        StudioFlankBank->SetLightColor(FLinearColor(0.95f, 0.975f, 1.0f));
-        StudioFlankBank->SetIntensity(8.5f);
-        StudioFlankBank->SetSpecularScale(1.85f);
+        StudioFlankBank->SetIntensity(0.f);
+        StudioFlankBank->SetVisibility(false);
         StudioFlankBank->SetCastShadows(false);
+        StudioFlankBank->SetCastVolumetricShadow(false);
+        StudioFlankBank->bAffectTranslucentLighting = false;
     }
+}
+
+void ATourMenuStage::ApplyShowroomWorldCloudShadows(bool bEnableCloudShadows)
+{
+    UWorld* World = GetWorld();
+    if (!World) return;
+    for (TActorIterator<AActor> It(World); It; ++It)
+    {
+        AActor* Actor = *It;
+        if (!Actor) continue;
+        if (USkyLightComponent* SkyLight = Actor->FindComponentByClass<USkyLightComponent>())
+        {
+            const uint32 Target = bEnableCloudShadows ? 1u : 0u;
+            if (SkyLight->bCloudAmbientOcclusion != Target)
+            {
+                SkyLight->bCloudAmbientOcclusion = Target;
+                SkyLight->MarkRenderStateDirty();
+            }
+        }
+        if (UDirectionalLightComponent* Sun = Actor->FindComponentByClass<UDirectionalLightComponent>())
+        {
+            const uint32 Target = bEnableCloudShadows ? 1u : 0u;
+            if (Sun->bCastCloudShadows != Target)
+            {
+                Sun->bCastCloudShadows = Target;
+                Sun->MarkRenderStateDirty();
+            }
+        }
+    }
+    bCloudShadowsDisabledForShowroom = !bEnableCloudShadows;
+}
+
+void ATourMenuStage::DestroyPreviewCarLodProxies()
+{
+    for (UStaticMeshComponent* Proxy : PreviewCarProxies)
+    {
+        if (IsValid(Proxy))
+        {
+            Proxy->DestroyComponent();
+        }
+    }
+    PreviewCarProxies.Reset();
+}
+
+void ATourMenuStage::BuildPreviewCarLodProxies()
+{
+    DestroyPreviewCarLodProxies();
+    if (!PreviewCar) return;
+
+    TInlineComponentArray<UStaticMeshComponent*> SourceMeshes;
+    PreviewCar->GetComponents<UStaticMeshComponent>(SourceMeshes);
+    for (UStaticMeshComponent* Src : SourceMeshes)
+    {
+        if (!Src || !Src->IsVisible()) continue;
+        UStaticMesh* Mesh = Src->GetStaticMesh();
+        if (!Mesh || Mesh->GetNumLODs() <= 1) continue;
+
+        // Keep 100% lossless LOD0 visual mesh in the main raster pass while delegating
+        // shadow depths and HWRT/Lumen scene representation to a locked LOD1 sibling proxy.
+        Src->bOverrideMinLOD = false;
+        Src->SetForcedLodModel(1); // 1-based -> LOD0
+        Src->SetCastShadow(false);
+        Src->bCastDynamicShadow = false;
+        Src->bCastHiddenShadow = false;
+        Src->bVisibleInRayTracing = false;
+        Src->bAffectDistanceFieldLighting = false;
+        Src->bAffectDynamicIndirectLighting = false;
+        Src->bAffectIndirectLightingWhileHidden = false;
+        Src->bCastContactShadow = true;
+        Src->MarkRenderStateDirty();
+
+        const FName ProxyName = MakeUniqueObjectName(PreviewCar, UStaticMeshComponent::StaticClass(), TEXT("ShowroomLod1Proxy"));
+        UStaticMeshComponent* Proxy = NewObject<UStaticMeshComponent>(PreviewCar, ProxyName);
+        if (!Proxy) continue;
+
+        Proxy->SetStaticMesh(Mesh);
+        const int32 NumMats = Src->GetNumMaterials();
+        for (int32 M = 0; M < NumMats; ++M)
+        {
+            if (UMaterialInterface* Mat = Src->GetMaterial(M))
+            {
+                Proxy->SetMaterial(M, Mat);
+            }
+        }
+        Proxy->SetMobility(EComponentMobility::Movable);
+        Proxy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Proxy->SetGenerateOverlapEvents(false);
+        Proxy->SetCanEverAffectNavigation(false);
+        Proxy->bOverrideMinLOD = true;
+        Proxy->MinLOD = 1;
+        Proxy->SetForcedLodModel(2); // 1-based -> LOD1
+        Proxy->bRenderInMainPass = true;
+        Proxy->SetHiddenInGame(true, false);
+        Proxy->SetVisibility(bShowroomVisible, false);
+        Proxy->SetCastShadow(bShowroomVisible);
+        Proxy->bCastDynamicShadow = true;
+        Proxy->bCastHiddenShadow = bShowroomVisible;
+        Proxy->bCastContactShadow = false;
+        Proxy->bVisibleInRayTracing = bShowroomVisible;
+        Proxy->bAffectDistanceFieldLighting = bShowroomVisible;
+        Proxy->bAffectDynamicIndirectLighting = bShowroomVisible;
+        Proxy->bAffectIndirectLightingWhileHidden = bShowroomVisible;
+        TourMenuStageInternal::EnableShowroomLightingChannels(Proxy);
+        Proxy->SetupAttachment(Src);
+        Proxy->SetRelativeTransform(FTransform::Identity);
+        Proxy->RegisterComponent();
+        PreviewCarProxies.Add(Proxy);
+    }
+}
+
+void ATourMenuStage::ApplyShowroomVisibility()
+{
+    if (ShowroomGalleryComp)
+    {
+        ShowroomGalleryComp->SetVisibility(bShowroomVisible, true);
+        ShowroomGalleryComp->SetHiddenInGame(!bShowroomVisible, true);
+        ShowroomGalleryComp->SetCastShadow(bShowroomVisible);
+        ShowroomGalleryComp->bVisibleInRayTracing = bShowroomVisible;
+        ShowroomGalleryComp->bAffectDistanceFieldLighting = bShowroomVisible;
+        ShowroomGalleryComp->MarkRenderStateDirty();
+    }
+
+    if (PreviewCar)
+    {
+        PreviewCar->SetActorHiddenInGame(!bShowroomVisible);
+
+        TSet<const USceneComponent*> ProxiedSources;
+        for (const UStaticMeshComponent* Proxy : PreviewCarProxies)
+        {
+            if (IsValid(Proxy) && Proxy->GetAttachParent())
+            {
+                ProxiedSources.Add(Proxy->GetAttachParent());
+            }
+        }
+
+        auto UpdateActorPrimitives = [&](AActor* Actor)
+        {
+            if (!Actor) return;
+            TInlineComponentArray<UPrimitiveComponent*> Prims;
+            Actor->GetComponents<UPrimitiveComponent>(Prims);
+            for (UPrimitiveComponent* Prim : Prims)
+            {
+                if (!Prim) continue;
+                if (UStaticMeshComponent* SM = Cast<UStaticMeshComponent>(Prim))
+                {
+                    if (PreviewCarProxies.Contains(SM))
+                    {
+                        SM->SetVisibility(bShowroomVisible, false);
+                        SM->SetHiddenInGame(true, false);
+                        SM->SetCastShadow(bShowroomVisible);
+                        SM->bCastHiddenShadow = bShowroomVisible;
+                        SM->bVisibleInRayTracing = bShowroomVisible;
+                        SM->bAffectDistanceFieldLighting = bShowroomVisible;
+                        SM->bAffectDynamicIndirectLighting = bShowroomVisible;
+                        SM->bAffectIndirectLightingWhileHidden = bShowroomVisible;
+                        SM->MarkRenderStateDirty();
+                        continue;
+                    }
+                    if (ProxiedSources.Contains(SM))
+                    {
+                        SM->SetVisibility(bShowroomVisible, false);
+                        SM->SetHiddenInGame(!bShowroomVisible, false);
+                        SM->SetCastShadow(false);
+                        SM->bCastHiddenShadow = false;
+                        SM->bVisibleInRayTracing = false;
+                        SM->bAffectDistanceFieldLighting = false;
+                        SM->bAffectDynamicIndirectLighting = false;
+                        SM->bAffectIndirectLightingWhileHidden = false;
+                        SM->MarkRenderStateDirty();
+                        continue;
+                    }
+                    if (SM->GetStaticMesh())
+                    {
+                        SM->SetVisibility(bShowroomVisible, false);
+                        SM->SetHiddenInGame(!bShowroomVisible, false);
+                        SM->SetCastShadow(bShowroomVisible);
+                        SM->bVisibleInRayTracing = bShowroomVisible;
+                        SM->bAffectDistanceFieldLighting = bShowroomVisible;
+                        SM->MarkRenderStateDirty();
+                        continue;
+                    }
+                }
+                Prim->SetVisibility(bShowroomVisible, false);
+                Prim->SetHiddenInGame(!bShowroomVisible, false);
+                Prim->MarkRenderStateDirty();
+            }
+            TInlineComponentArray<UDecalComponent*> Decals;
+            Actor->GetComponents<UDecalComponent>(Decals);
+            for (UDecalComponent* Decal : Decals)
+            {
+                if (!Decal) continue;
+                Decal->SetVisibility(bShowroomVisible, false);
+                Decal->SetHiddenInGame(!bShowroomVisible, false);
+            }
+        };
+
+        UpdateActorPrimitives(PreviewCar);
+        TArray<AActor*> AttachedChildren;
+        PreviewCar->GetAttachedActors(AttachedChildren, true, true);
+        for (AActor* Child : AttachedChildren)
+        {
+            if (!Child) continue;
+            Child->SetActorHiddenInGame(!bShowroomVisible);
+            UpdateActorPrimitives(Child);
+        }
+    }
+
+    if (StudioOverhead)
+    {
+        StudioOverhead->SetVisibility(bShowroomVisible);
+        StudioOverhead->SetCastShadows(bShowroomVisible);
+    }
+    for (URectLightComponent* FillLight : {StudioKey.Get(), StudioRim.Get()})
+    {
+        if (FillLight)
+        {
+            FillLight->SetVisibility(bShowroomVisible);
+            FillLight->SetCastShadows(false);
+        }
+    }
+    for (URectLightComponent* DisabledLight : {StudioWheelFill.Get(), StudioCounterRim.Get(), StudioFlankBank.Get()})
+    {
+        if (DisabledLight)
+        {
+            DisabledLight->SetVisibility(false);
+            DisabledLight->SetCastShadows(false);
+        }
+    }
+
+    // Eliminate leaked VolumetricCloudShadow / SkyLight CloudAO while inside the covered
+    // Showroom (track hidden), and cleanly re-enable on CIRCUIT showcase & on-track driving.
+    ApplyShowroomWorldCloudShadows(!bShowroomVisible);
+}
+
+void ATourMenuStage::SetShowroomVisible(bool bVisible)
+{
+    if (bShowroomVisibilityApplied && bShowroomVisible == bVisible)
+    {
+        return;
+    }
+    bShowroomVisible = bVisible;
+    bShowroomVisibilityApplied = true;
+    ApplyShowroomVisibility();
 }
 
 void ATourMenuStage::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (bCloudShadowsDisabledForShowroom)
+    {
+        ApplyShowroomWorldCloudShadows(true);
+    }
+    DestroyPreviewCarLodProxies();
     if (PreviewCar)
     {
         PreviewCar->Destroy();
@@ -214,6 +470,9 @@ bool ATourMenuStage::EnsureInitialized()
     // Plant tires flush on the Z=0 showroom floor (both SU7 & GT3 tire bottoms sit at Z_local=-50.0).
     PreviewLocation = GetActorLocation() + FVector(0, ShowroomOffsetY, 50.0);
 
+    bShowroomVisibilityApplied = true;
+    ApplyShowroomVisibility();
+
     return true;
 }
 
@@ -224,8 +483,8 @@ void ATourMenuStage::BuildShowroom()
         if (UStaticMesh* GalleryMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Surface/SM_ShowroomGallery.SM_ShowroomGallery")))
         {
             ShowroomGalleryComp->SetStaticMesh(GalleryMesh);
-            ShowroomGalleryComp->SetRelativeRotation(FRotator(0.f, float(ShowroomRigYawDeg), 0.f));
-            EnableShowroomLightingChannels(ShowroomGalleryComp);
+            ShowroomGalleryComp->SetRelativeRotation(FRotator(0.f, float(TourMenuStageInternal::ShowroomRigYawDeg), 0.f));
+            TourMenuStageInternal::EnableShowroomLightingChannels(ShowroomGalleryComp);
         }
     }
 }
@@ -234,6 +493,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
 {
     if (!GetWorld()) return;
     if (PreviewCar && PreviewVehicleId == Vehicle.Id) return;
+    DestroyPreviewCarLodProxies();
     if (PreviewCar)
     {
         PreviewCar->Destroy();
@@ -242,7 +502,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
     }
     const TourVehicleRegistry::FVehicleEntry* RegEntry = TourVehicleRegistry::Find(Vehicle.RegistryId);
     // Classic 41-degree automotive front-left three-quarter hero pose (aligned with sun-lit rig).
-    PreviewYaw = ShowroomCarHeroYaw;
+    PreviewYaw = TourMenuStageInternal::ShowroomCarHeroYaw;
     const FTransform SpawnTx(FRotator(0, PreviewYaw, 0), PreviewLocation);
     PreviewCar = GetWorld()->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), SpawnTx,
         this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -256,22 +516,25 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
         PreviewCar->SetWheelPose(I, I < 2 ? 16.f : 0.f, 0.f, Layout.Hub(I));
     PreviewCar->SetBrakeIntensity(0.20f);
     PreviewCar->PrestreamTextures(30.f, true);
-    ApplyShowroomChannelsToActor(PreviewCar);
+    TourMenuStageInternal::ApplyShowroomChannelsToActor(PreviewCar);
     if (UDecalComponent* Shadow = FTourLookDev::AttachCarGroundingShadow(PreviewCar))
     {
         const double Stretch = Layout.Base() / KestrelLayout.Base();
         Shadow->SetRelativeScale3D(FVector(1., Layout.HalfTrack / KestrelLayout.HalfTrack, Stretch));
         Shadow->SetRelativeLocation(FVector((Layout.Front - Layout.Rear) * 0.5 - 3. * Stretch, 0., -50.));
     }
+    BuildPreviewCarLodProxies();
+    ApplyShowroomVisibility();
     {
         const auto& Loaded = PreviewCar->Vehicle();
         const double Scale = Loaded.CameraScale > 0. ? Loaded.CameraScale : 1.;
         const FVector Origin(0., ShowroomOffsetY, 0.);
-        const FVector CarTargetLocal = Origin + RotateShowroomOffset(FVector(Loaded.BodyCentreCm * 0.25, 0., 56. * Scale));
-        const FVector CamLocal = Origin + RotateShowroomOffset(FVector(785. * Scale, -620. * Scale, 134. * Scale));
+        const FVector CarTargetLocal = Origin + TourMenuStageInternal::RotateShowroomOffset(FVector(Loaded.BodyCentreCm * 0.25, 0., 56. * Scale));
+        const FVector CamLocal = Origin + TourMenuStageInternal::RotateShowroomOffset(FVector(785. * Scale, -620. * Scale, 134. * Scale));
         const FRotator Look = FRotationMatrix::MakeFromX(CarTargetLocal - CamLocal).Rotator();
         ShowroomView = FTransform(Look, GetActorLocation() + CamLocal);
-        ShowroomFocalDistance = float(FVector::Dist(CamLocal, CarTargetLocal));
+        // Disable Showroom CircleDOF at 4K for sharper car & gallery detail.
+        ShowroomFocalDistance = 0.f;
     }
 }
 
@@ -361,7 +624,7 @@ void ATourMenuStage::Tick(float Dt)
         if (!bSnap)
             PreviewYaw = FMath::Fmod(PreviewYaw + Dt * 7.5f, 360.f);
         else
-            PreviewYaw = ShowroomCarHeroYaw;
+            PreviewYaw = TourMenuStageInternal::ShowroomCarHeroYaw;
         PreviewCar->SetActorLocationAndRotation(PreviewLocation, FRotator(0, PreviewYaw, 0));
     }
     TickCamera(Dt);

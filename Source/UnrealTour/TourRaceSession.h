@@ -4,6 +4,7 @@
 #include "Menu/TourMenuModel.h"
 #include "TourRacingDriver.h"
 #include "TourRoute.h"
+#include "Track/TourTrackRegistry.h"
 
 // Pure-C++ multi-car race session model, staggered Silverstone grid builder,
 // live standings/gap solver, personality telemetry accumulator, and multi-car
@@ -176,7 +177,8 @@ namespace TourRace
         void Reset();
         void Record(double Dt, int32 LapIndex, double StationM, double SpeedKph,
             float Throttle, float Brake, float Steer,
-            const TourDrive::FDriverTelemetry& DriverTel, ERacecraftState State);
+            const TourDrive::FDriverTelemetry& DriverTel, ERacecraftState State,
+            const TourTrackRegistry::FTelemetryCornerZone* TrackZones = nullptr);
         double TrailBrakeFraction() const { return Samples > 0 ? double(TrailBrakeSamples) / Samples : 0.0; }
         double MeanTrailBrakeShare() const { return TrailBrakeSamples > 0 ? TrailBrakeShareSum / TrailBrakeSamples : 0.0; }
         double SteerRateRms() const { return Samples > 1 ? FMath::Sqrt(SteerRateSqSum / (Samples - 1)) : 0.0; }

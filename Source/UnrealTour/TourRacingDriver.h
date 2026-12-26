@@ -318,6 +318,7 @@ private:
     double PrevThrottle = 0.;
     double PrevBrake = 0.;
     double TotalDistanceM = 0.;
+    bool bSteep3DCircuit = false;
     bool bHasDriven = false;
 };
 }

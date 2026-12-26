@@ -483,7 +483,8 @@ void ATourDriver::TickParticipantCar(float Dt)
     if (Contacts != 4) ++LostContactFrames;
     PreviousSlip = MaxSlip;
     RaceStats.Record(Dt, Lap.Count, Road.Along * .01, Speed, ThrottleInput, BrakeInput, SteeringInput,
-        Racer->LastTelemetry, CurrentRacecraftState);
+        Racer->LastTelemetry, CurrentRacecraftState,
+        IsValid(Circuit) ? Circuit->GetDescriptor().TelemetryZones : nullptr);
     if (Lap.Count != PreviousCount)
     {
         UE_LOG(LogTemp, Display, TEXT("TOUR AI[%s] lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d"),

@@ -912,7 +912,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         PreviousSlip = MaxSlip;
         if (Racer)
             RaceStats.Record(Dt, Lap.Count, Road.Along * .01, Speed, ThrottleInput, BrakeInput, SteeringInput,
-                Racer->LastTelemetry, CurrentRacecraftState);
+                Racer->LastTelemetry, CurrentRacecraftState,
+                IsValid(Circuit) ? Circuit->GetDescriptor().TelemetryZones : nullptr);
         if (Telemetry) RecordFrame(Dt, Road, Contacts, MaxSlip, !Lap.bValid, Patches);
         if (Lap.Count != PreviousCount)
         {

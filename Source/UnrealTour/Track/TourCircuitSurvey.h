@@ -80,6 +80,7 @@ namespace TourCircuit
         FBox2D GroundFallbackBoundsCm = FBox2D(ForceInit);
         FElevationFallbackGrid ElevationFallback;
         double OutOfWorldDropMarginCm = 300.0; // Margin below MinZCm for fall-out kill switch
+        double AiBrakeUseScale = 1.0;          // Per-circuit GT3 AI braking utilization multiplier from FTourTrackDescriptor
 
         FTransform StartLineTransform = FTransform::Identity;
         FKerbStyle KerbStyle;

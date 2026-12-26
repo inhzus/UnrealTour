@@ -373,7 +373,7 @@ FRacecraftDecision EvaluateRacecraft(
     // [Rationale] Hard minimum inline bumper-to-bumper buffer (m) below which speed is capped below lead car.
     // [Tuned] Scales with speed (0.052 s allowance: 1.85 m minimum at slow hairpins, 2.95 m max in fast braking zones)
     // for zero rear-end collisions across 2-8 car packs while preserving tight G5 identical-car closure.
-    const double HardBumperBufferM = FMath::Clamp(0.052 * Ego.SpeedMps, 1.85, 2.95);
+    const double HardBumperBufferM = FMath::Clamp(0.052 * Ego.SpeedMps, 1.85, (Ego.SpeedMps > 76.0) ? 3.85 : 2.95);
     // [Rationale] Standing-start launch corridor (m / s): cars hold staggered grid lanes off the line,
     // then blend smoothly onto the racing line before back-row Abbey braking (~136 m) so P7/P8 enter T1 settled.
     constexpr double LaunchHoldEndM = 45.0;
@@ -781,19 +781,32 @@ FRacecraftDecision EvaluateRacecraft(
         const double EffectiveInlineM = Ego.HalfWidthM + ClosestAhead->HalfWidthM + CornerConvergeMarginM;
         const bool bClearlyAlongsideOrClearLane = (PassSign != 0)
             && (AbsDn >= MinLatSpacingM - 0.10) && !bAheadBraking && (AbsUpcomingK < 0.0045);
+        // When a car ahead is already slamming >1.0g brakes for a corner (e.g. Kemmel -> Les Combes)
+        // and Ego is not executing a pass (PassSign == 0), both cars' lines converge to the same
+        // corner braking/apex corridor even if they started on opposite sides of a wide straight
+        // before Ego's own 125 m curvature preview reaches the corner.
+        const bool bConvergingLaterally = bAheadBraking && (PassSign == 0)
+            && (AheadAccelClamped < -10.0) && (AbsDn < 7.5) && (BestAheadGapM < 38.0)
+            && (Ego.SpeedMps > 65.0 || AbsUpcomingK > 0.0065);
         const bool bStillInline = !bClearlyAlongsideOrClearLane
-            && (AbsDn < ((PassSign == 0 || bAheadBraking || AbsUpcomingK >= 0.0045) ? EffectiveInlineM : InlineThresholdM));
+            && (bConvergingLaterally
+                || AbsDn < ((PassSign == 0 || bAheadBraking || AbsUpcomingK >= 0.0045) ? EffectiveInlineM : InlineThresholdM));
         const double GapErr = BestAheadGapM - DesiredFollowGapM;
         // Account for live AeroDraft dirty-air downforce loss (-14% max) and +5-6.5 km/h slipstream closing speed
         // so trailing cars react slightly earlier into Brooklands/Maggotts/Vale braking zones with zero rear-end taps.
         const double DirtyAirBrakeScale = 1.0 - 0.14 * ComputedAeroDraft;
-        const bool bHeavySlipstreamClose = bAheadBraking && AheadAccelClamped < -9.5
-            && ComputedAeroDraft >= 0.55 && ClosingMps > 1.8;
+        const bool bUltraHighSpeedDraftBrake = bAheadBraking && AheadAccelClamped < -8.0
+            && Ego.SpeedMps > 75.5 && ComputedAeroDraft >= 0.25;
+        const bool bSustainedDirtyAirBrake = bAheadBraking && AheadAccelClamped < -10.5
+            && ComputedAeroDraft >= 0.45 && BestAheadGapM < 14.0 && ClosingMps > 0.85;
+        const bool bHeavySlipstreamClose = bUltraHighSpeedDraftBrake || bSustainedDirtyAirBrake
+            || (bAheadBraking && AheadAccelClamped < -9.5 && ComputedAeroDraft >= 0.55 && ClosingMps > 1.8);
         const double DraftExtraRangeM = bHeavySlipstreamClose
-            ? (8.0 * ComputedAeroDraft)
+            ? (10.0 * FMath::Max(ComputedAeroDraft, 0.55))
             : ((bAheadBraking && ComputedAeroDraft >= 0.25 && ClosingMps > 1.5) ? (4.0 * ComputedAeroDraft) : 0.0);
+        const double MaxInlineRangeM = (Ego.SpeedMps > 74.0) ? 62.0 : 48.0;
         const double InlineGuardRangeM = bAheadBraking
-            ? (FMath::Clamp(0.62 * Ego.SpeedMps, 26.0, 48.0) + DraftExtraRangeM)
+            ? (FMath::Clamp(0.62 * Ego.SpeedMps, 26.0, MaxInlineRangeM) + DraftExtraRangeM)
             : 18.0;
         if (bStillInline && BestAheadGapM < InlineGuardRangeM)
         {
@@ -838,11 +851,14 @@ FRacecraftDecision EvaluateRacecraft(
                     // MinExcessFloor low (0.12 m/s^2) up to 20 m; inside slow tight hairpins (V < 36 m/s, |K| > 0.015)
                     // and high-G dirty-air sweepers (Maggotts: V < 46 m/s, |K| > 0.0095, draft >= 0.60),
                     // friction-circle lateral load limits turn-in braking to ~8.2-8.8 m/s^2.
-                    const double BaseMaxBrakeMps2 = (Ego.SpeedMps < 36.0 && AbsUpcomingK > 0.015) ? 8.2
-                        : ((Ego.SpeedMps < 46.0 && AbsUpcomingK > 0.0095 && ComputedAeroDraft >= 0.60) ? 8.8
-                            : ((AbsUpcomingK > 0.005) ? 11.5 : 15.6));
+                    const double StraightMaxBrakeMps2 = (Ego.SpeedMps > 74.0) ? 13.5 : 15.6;
+                    const bool bTightChicaneDraft = (Ego.SpeedMps < 52.0 && AbsUpcomingK > 0.014 && ComputedAeroDraft >= 0.30);
+                    const double BaseMaxBrakeMps2 = bTightChicaneDraft ? 7.6
+                        : ((Ego.SpeedMps < 46.0 && AbsUpcomingK > 0.015) ? 8.0
+                            : ((Ego.SpeedMps < 46.0 && AbsUpcomingK > 0.0095 && ComputedAeroDraft >= 0.60) ? 8.8
+                                : ((AbsUpcomingK > 0.005) ? 11.5 : StraightMaxBrakeMps2)));
                     const double EgoMaxBrakeMps2 = BaseMaxBrakeMps2 * DirtyAirBrakeScale;
-                    const double MinExcessFloor = bHeavySlipstreamClose
+                    const double MinExcessFloor = (bHeavySlipstreamClose || bTightChicaneDraft)
                         ? 0.12
                         : FMath::Lerp(0.18, 1.05, FMath::Clamp((BestAheadGapM - 5.5) / 6.5, 0.0, 1.0));
                     const double ExcessBrakeMps2 = FMath::Clamp(EgoMaxBrakeMps2 + AheadAccelClamped, MinExcessFloor, 5.5);
@@ -889,7 +905,24 @@ FRacecraftDecision EvaluateRacecraft(
 
         if (bStillInline && (SpeedCapMps > 0.0 || BestAheadGapM < DesiredFollowGapM * 1.4))
         {
-            FinalizeTargetTrackLateral(PlannedLineLateralM, 2.0,
+            // FIA "no moving under braking" rejoin discipline: if we were off-line attempting a pass
+            // and a closely following car is within 12 m behind on the racing line while braking,
+            // hold our current lane smoothly instead of chopping across its nose.
+            double FollowTargetLat = PlannedLineLateralM;
+            double FollowBlendRate = 2.0;
+            if (ClosestBehind && BestBehindGapM < 12.0
+                && (Ego.AccelMps2 < -2.5 || bAheadBraking)
+                && FMath::Abs(InOutMemory.LastDesiredOffsetM) > 0.35)
+            {
+                const bool bMovingTowardBehind =
+                    (PlannedLineLateralM - Ego.LateralM) * (ClosestBehind->LateralM - Ego.LateralM) > 0.0;
+                if (bMovingTowardBehind)
+                {
+                    FollowTargetLat = FMath::Clamp(Ego.LateralM, -SafeHalfW, SafeHalfW);
+                    FollowBlendRate = 0.8;
+                }
+            }
+            FinalizeTargetTrackLateral(FollowTargetLat, FollowBlendRate,
                 SpeedCapMps > 0.0 ? ERacecraftState::Yielding : ERacecraftState::Drafting,
                 SpeedCapMps, ClosestAhead->CarIndex, false, SpeedCapMps > 0.0, ClosestAhead->AccelMps2, GapErr);
             return Out;
@@ -919,13 +952,15 @@ FRacecraftDecision EvaluateRacecraft(
     }
 
     // Disciplined defensive inside positioning: ONLY on straight fast approach well before braking
-    // (BestBehindGapM >= 11.0 m, Ego not braking, AbsUpK < 0.0045) — immediately releases once
-    // braking begins or challenger closes < 9.0 m so we never move across a late-braker's nose.
-    if (Ego.AccelMps2 < -0.8 || !ClosestBehind || BestBehindGapM < 9.0
+    // (BestBehindGapM >= 11.0 m, Ego not braking, AbsUpK < 0.0045, and no slowing car closely ahead) —
+    // immediately releases once braking begins or challenger closes < 9.0 m so we never move across a late-braker's nose.
+    const bool bBlockedAheadForDefend = ClosestAhead && (BestAheadGapM < 28.0)
+        && (ClosestAhead->AccelMps2 < -0.5 || Ego.SpeedMps > ClosestAhead->SpeedMps + 1.0);
+    if (Ego.AccelMps2 < -0.8 || !ClosestBehind || BestBehindGapM < 9.0 || bBlockedAheadForDefend
         || FMath::Abs(UpcomingSignedCurvatureInvM) > 0.0045)
         InOutMemory.DefendHoldTimerS = 0.0;
 
-    if (ClosestBehind && BestBehindGapM >= 11.0 && BestBehindGapM < 24.0 && Ego.AccelMps2 > -0.3)
+    if (ClosestBehind && BestBehindGapM >= 11.0 && BestBehindGapM < 24.0 && Ego.AccelMps2 > -0.3 && !bBlockedAheadForDefend)
     {
         const double BehindDs = BestBehindGapM + Ego.HalfLengthM + ClosestBehind->HalfLengthM;
         const double BehindPhaseS = FMath::Clamp(BehindDs / FMath::Max(ClosestBehind->SpeedMps, 12.0), 0.0, 0.45);
@@ -964,7 +999,8 @@ void FCarTelemetryStats::Reset()
 
 void FCarTelemetryStats::Record(double Dt, int32 LapIndex, double StationM, double SpeedKph,
     float Throttle, float Brake, float Steer,
-    const TourDrive::FDriverTelemetry& DriverTel, ERacecraftState State)
+    const TourDrive::FDriverTelemetry& DriverTel, ERacecraftState State,
+    const TourTrackRegistry::FTelemetryCornerZone* TrackZones)
 {
     (void)Throttle;
     const double SafeDt = FMath::Max(1.e-4, Dt);
@@ -1009,20 +1045,33 @@ void FCarTelemetryStats::Record(double Dt, int32 LapIndex, double StationM, doub
     }
     if (LapIndex == BrakeZoneLap)
     {
-        // Abbey (T1) braking zone: 120..300 m
-        if (AbbeyBrakeStartM < 0.0 && StationM >= 120.0 && StationM <= 300.0 && Brake > 0.15f)
+        const double Z0Brk0 = TrackZones ? TrackZones[0].BrakeWindowStartM : 120.0;
+        const double Z0Brk1 = TrackZones ? TrackZones[0].BrakeWindowEndM : 300.0;
+        const double Z1Brk0 = TrackZones ? TrackZones[1].BrakeWindowStartM : 1550.0;
+        const double Z1Brk1 = TrackZones ? TrackZones[1].BrakeWindowEndM : 2020.0;
+        const double Z1Apx0 = TrackZones ? TrackZones[1].ApexWindowStartM : 1880.0;
+        const double Z1Apx1 = TrackZones ? TrackZones[1].ApexWindowEndM : 2120.0;
+        const double Z2Brk0 = TrackZones ? TrackZones[2].BrakeWindowStartM : 4620.0;
+        const double Z2Brk1 = TrackZones ? TrackZones[2].BrakeWindowEndM : 5020.0;
+        const double Z2Apx0 = TrackZones ? TrackZones[2].ApexWindowStartM : 4860.0;
+        const double Z2Apx1 = TrackZones ? TrackZones[2].ApexWindowEndM : 5100.0;
+        const double Z2Ext0 = TrackZones ? TrackZones[2].ExitWindowStartM : 5100.0;
+        const double Z2Ext1 = TrackZones ? TrackZones[2].ExitWindowEndM : 5175.0;
+
+        // Zone 0 heavy braking (Silverstone Abbey / Spa La Source)
+        if (AbbeyBrakeStartM < 0.0 && StationM >= Z0Brk0 && StationM <= Z0Brk1 && Brake > 0.15f)
             AbbeyBrakeStartM = StationM;
-        // Brooklands (T6) heavy braking zone: 1550..2020 m
-        if (BrooklandsBrakeStartM < 0.0 && StationM >= 1550.0 && StationM <= 2020.0 && Brake > 0.20f)
+        // Zone 1 heavy braking (Silverstone Brooklands / Spa Les Combes)
+        if (BrooklandsBrakeStartM < 0.0 && StationM >= Z1Brk0 && StationM <= Z1Brk1 && Brake > 0.20f)
             BrooklandsBrakeStartM = StationM;
-        if (StationM >= 1880.0 && StationM <= 2120.0)
+        if (StationM >= Z1Apx0 && StationM <= Z1Apx1)
             BrooklandsMinKph = FMath::Min(BrooklandsMinKph, SpeedKph);
-        // Stowe (T15) heavy braking zone at end of Hangar Straight: 4620..5020 m
-        if (StoweBrakeStartM < 0.0 && StationM >= 4620.0 && StationM <= 5020.0 && Brake > 0.20f)
+        // Zone 2 heavy braking (Silverstone Stowe / Spa Bus Stop)
+        if (StoweBrakeStartM < 0.0 && StationM >= Z2Brk0 && StationM <= Z2Brk1 && Brake > 0.20f)
             StoweBrakeStartM = StationM;
-        if (StationM >= 4860.0 && StationM <= 5100.0)
+        if (StationM >= Z2Apx0 && StationM <= Z2Apx1)
             StoweMinKph = FMath::Min(StoweMinKph, SpeedKph);
-        if (StationM >= 5100.0 && StationM <= 5175.0)
+        if (StationM >= Z2Ext0 && StationM <= Z2Ext1)
             StoweExitKph = FMath::Max(StoweExitKph, SpeedKph);
     }
 }

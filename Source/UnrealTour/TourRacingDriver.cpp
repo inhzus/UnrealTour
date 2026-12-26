@@ -637,7 +637,13 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     Personality = InPersonality;
     PersonalityProfile = FAIPersonalityProfile::ForPersonality(InPersonality);
     Profile = FAIDifficultyProfile::ForDifficulty(InDifficulty).ApplyPersonality(InPersonality);
-    if (!Car.bGT3)
+    if (Car.bGT3)
+    {
+        const double TrackBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
+            ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
+        Profile.BrakeUse *= TrackBrakeScale;
+    }
+    else
     {
         // Heavy street-tire road cars (e.g. 2435 kg AWD SU7 Ultra) exhibit stronger transient
         // load-transfer grip falloff at high-speed S-bends (Becketts) than 1300 kg slick-tire GT3s;
@@ -646,6 +652,7 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
         Profile.BrakeUse *= 0.940;
         Profile.DownforceUse *= 0.930;
     }
+    bSteep3DCircuit = (Road.MaxZCm - Road.MinZCm) > 2500.0;
     Confidence = 1.;
     SpeedCapKph = CapKph;
     PlanPowerWatts = Car.AvailableDCWatts;
@@ -1154,7 +1161,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double DraftVLimTrim = FMath::Lerp(0.004, 0.010, HighSpeedAlpha);
         const double DraftBrakeDecelMps2 = FMath::Max(6.5,
             (DraftBrakeCapN / FMath::Max(100., Car.Mass)) * Profile.BrakeUse * DraftBrakeMargin);
-        static constexpr double DraftLookDistsM[] = {18., 36., 56., 78., 104., 132.};
+        static constexpr double DraftLookDistsM[] = {18., 36., 56., 78., 104., 132., 162., 192.};
         for (double DistM : DraftLookDistsM)
         {
             const double SampleCm = FMath::Fmod(Here.Along + DistM * 100., Line.Length);
@@ -1238,7 +1245,14 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double NextAccel = FMath::FInterpTo(FilteredCmdAccelMps2, RawCmdAccelMps2, SafeDt, ResponsePerS);
         FilteredCmdAccelMps2 += FMath::Clamp(NextAccel - FilteredCmdAccelMps2, -MaxJerkMps3 * SafeDt, MaxJerkMps3 * SafeDt);
     }
-    const double Force = Car.Mass * FilteredCmdAccelMps2 + Car.Resistance(V);
+    // 3D longitudinal road-grade gravity feedforward (m*g*sin(theta)) on steep undulating circuits
+    // (elevation span > 25 m, e.g. Spa +16.8% Raidillon uphill and -6..-8.7% Bruxelles/Pouhon/Endurance
+    // downhills); zero on flat/gentle-relief Silverstone to preserve its 13/13 calibration bit-for-bit.
+    const double LocalGrade = (bSteep3DCircuit && SharedPlan.Samples.Num() == N)
+        ? FMath::Lerp(SharedPlan.Samples[I].Grade, SharedPlan.Samples[J].Grade, Fraction) : 0.;
+    const double GravityResistN = (FMath::Abs(LocalGrade) > 1.e-5)
+        ? (Car.Mass * 9.81 * FMath::Sin(FMath::Atan(LocalGrade))) : 0.;
+    const double Force = Car.Mass * FilteredCmdAccelMps2 + Car.Resistance(V) + GravityResistN;
 
     // Compute live friction-ellipse lateral utilization ratio r_lat in [0, 1].
     // Low-pass filter measured lateral acceleration and front slip (12 Hz) so Step 12 unsprung-mass
@@ -1279,7 +1293,13 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double RawBrake = (Force < -ForceDeadbandN)
         ? FMath::Clamp((-Force - ForceDeadbandN) / BrakeCapN, 0., Profile.MaxBrakePedal) : 0.;
     const double EarlyShedShare = FMath::Clamp(1. - 1.35 * RLat, 0., 1.);
-    const double ActiveTrailShare = FMath::Lerp(EarlyShedShare, EllipseShare, Profile.TrailBrakeBlend);
+    // Physical overspeed trail-braking safeguard: if a non-High driver arrives genuinely overspeed
+    // (> +2.0 m/s above Goal) into a tightening hairpin (e.g. Spa La Source), smoothly unlock
+    // full friction-ellipse trail-braking rather than shedding brake to zero while coasting wide.
+    // Zero effect during normal on-target driving (V <= Goal + 2.0 m/s).
+    const double OverspeedRescueBlend = FMath::Clamp((V - Goal - 2.0) / 3.5, 0., 1.);
+    const double EffectiveTrailBlend = FMath::Lerp(Profile.TrailBrakeBlend, 1.0, OverspeedRescueBlend);
+    const double ActiveTrailShare = FMath::Lerp(EarlyShedShare, EllipseShare, EffectiveTrailBlend);
     const bool bInCornerTurn = LocalCurv > .0015 || FMath::Abs(YawRate) > .08;
     // Overspeed increases force demand only, never the lateral grip budget (except active anti-rear-end cap
     // or severe > 3.5 m off-line washout recovery).

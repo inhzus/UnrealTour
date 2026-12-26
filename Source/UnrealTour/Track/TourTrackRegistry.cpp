@@ -164,6 +164,9 @@ namespace
         D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
         D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
         D.MinimapAspectBias = 1.45;
+        // Steep 102.2 m Ardennes relief & 285->65 km/h stops (La Source, Les Combes, Bus Stop):
+        // match sustained Step 13 MF6.2 + ABS braking envelope cleanly across all difficulty tiers.
+        D.AiBrakeUseScale = 0.86;
 
         // Classic Spa Red-Yellow FIA Kerbs
         D.KerbStyle.WidthCm = 103.0;
@@ -365,6 +368,7 @@ TSharedRef<const TourCircuit::FTourCircuitSurvey> FTourTrackRegistry::GetSurvey(
     const FTourTrackDescriptor& Desc = ById(Id);
     check(Desc.BuildSurvey);
     TSharedRef<const TourCircuit::FTourCircuitSurvey> Built = Desc.BuildSurvey();
+    const_cast<TourCircuit::FTourCircuitSurvey&>(Built.Get()).AiBrakeUseScale = Desc.AiBrakeUseScale;
     Cache.Add(Desc.CircuitId, Built);
     return Built;
 }

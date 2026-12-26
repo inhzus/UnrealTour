@@ -789,6 +789,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     const bool bUse3D = bUseGrades || bUseVertCurv;
     TArray<double> GradeRad;
     TArray<double> VertK;
+    double MaxAbsGrade = 0.;
     if (bUse3D)
     {
         GradeRad.SetNumZeroed(N);
@@ -796,11 +797,18 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         for (int32 I = 0; I < N; ++I)
         {
             if (bUseGrades)
-                GradeRad[I] = FMath::Clamp(FMath::Atan(FiniteOr((*Grades)[I], 0.)), -0.52, 0.52);
+            {
+                const double GVal = FiniteOr((*Grades)[I], 0.);
+                MaxAbsGrade = FMath::Max(MaxAbsGrade, FMath::Abs(GVal));
+                GradeRad[I] = FMath::Clamp(FMath::Atan(GVal), -0.52, 0.52);
+            }
             if (bUseVertCurv)
                 VertK[I] = FMath::Clamp(FiniteOr((*VerticalCurvInvM)[I], 0.), -0.02, 0.02);
         }
     }
+    // Enable 3D crest/valley vertical-curvature braking load scaling on steep 3D undulating circuits
+    // (e.g. Spa 16.8% / 102 m relief) while preserving gentle-relief Silverstone (11 m) bit-for-bit.
+    const bool bSteep3DBrakeLoad = bUse3D && (MaxAbsGrade > 0.045);
 
     const double Mass = FMath::Max(100., FiniteOr(Env.MassKg, 1300.));
     const double G = FMath::Max(1., FiniteOr(Env.Gravity, 9.81));
@@ -866,13 +874,23 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         }
     }
 
-    auto BrakeAccelAt = [&](double V, double K, double SlopeRad) -> double
+    auto BrakeAccelAt = [&](double V, double K, double SlopeRad, double VertCurv) -> double
     {
         const double GradDeg = bUse3D ? FMath::RadiansToDegrees(SlopeRad) : 0.;
-        const FDecelBreakdown D = DecelAtSpeed(BrakeEnv, V, Deploy, 1., GradDeg);
+        FBrakeEnvelope LocalBrakeEnv = BrakeEnv;
+        FBrakeEnvelope LocalBrakeLatEnv = BrakeLatEnv;
+        if (bSteep3DBrakeLoad)
+        {
+            // Account for 3D crest unloading / valley compression on normal tire load during braking
+            // (e.g. Spa La Source crest & Raidillon compression); negligible on gentle-relief circuits.
+            const double LoadScale = FMath::Clamp(FMath::Cos(SlopeRad) + (V * V * VertCurv) / G, 0.55, 1.45);
+            LocalBrakeEnv.Gravity = G * LoadScale;
+            LocalBrakeLatEnv.Gravity = G * LoadScale;
+        }
+        const FDecelBreakdown D = DecelAtSpeed(LocalBrakeEnv, V, Deploy, 1., GradDeg);
         const double AeroRollN = D.DragN + FMath::Max(0., Env.Crr) * (D.FrontLoadN + D.RearLoadN);
         const double TireBrakeN = FMath::Max(0., D.TotalN - AeroRollN);
-        const double BrakeLatMps2 = FMath::Max(.5, LateralAccelG(BrakeLatEnv, V, 1.0) * G);
+        const double BrakeLatMps2 = FMath::Max(.5, LateralAccelG(LocalBrakeLatEnv, V, 1.0) * LocalBrakeLatEnv.Gravity);
         const double RLat = FMath::Clamp((V * V * K) / BrakeLatMps2, 0., 1.);
         const double LongShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), TrailExp);
         const double GradeAccel = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
@@ -952,9 +970,11 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double KPrev = AbsCurvatureInvM[Prev];
         const double SI = bUse3D ? GradeRad[I] : 0.;
         const double SPrev = bUse3D ? GradeRad[Prev] : 0.;
-        const double A0 = BrakeAccelAt(V, KI, SI);
+        const double VkI = bUse3D ? VertK[I] : 0.;
+        const double VkPrev = bUse3D ? VertK[Prev] : 0.;
+        const double A0 = BrakeAccelAt(V, KI, SI, VkI);
         const double VEst = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * A0));
-        const double AMid = BrakeAccelAt(.5 * (V + VEst), .5 * (KI + KPrev), .5 * (SI + SPrev));
+        const double AMid = BrakeAccelAt(.5 * (V + VEst), .5 * (KI + KPrev), .5 * (SI + SPrev), .5 * (VkI + VkPrev));
         const double VNext = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * AMid));
         OutSpeedMps[Prev] = FMath::Min(OutSpeedMps[Prev], VNext);
     }

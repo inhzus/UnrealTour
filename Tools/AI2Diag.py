@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
 """AI 2.0 Root-Cause Diagnostic & Telemetry Analysis Tool (Read-Only).
 
-Analyzes 60 Hz Silverstone GT3 captures in Saved/AI2Diag/ for:
+Analyzes 60 Hz Silverstone or Spa-Francorchamps captures in Saved/AI2Diag/
+(or Saved/AI2Diag_Spa/ with --track Spa) for:
   Issue 1A: Corner-entry / mid-corner downshift jerk (physics drivetrain/clutch/
             brake-priority vs AI throttle/brake chatter).
-  Issue 1B: Corner-by-corner apex speed & lateral-G utilization vs Step 10 GT3
-            physical envelope and real FIA GT3 Silverstone benchmarks.
-  Issue 2 : Multi-car 1-lap gap decomposition across identical-personality,
-            mixed-personality, reversed-grid, and 4-car Spectate runs.
+  Issue 1B: Corner-by-corner apex speed & lateral-G utilization vs GT3
+            physical envelope and real FIA GT3 benchmarks.
+  Issue 2 : Multi-car lap gap decomposition, slipstream overtakes & 0-contact
+            racecraft across 2-car, 4-car, and 8-car Spectate runs.
 
 Python 3 standard library only. Run with:
   mise exec -- python Tools/AI2Diag.py
+  mise exec -- python Tools/AI2Diag.py --track Spa
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import math
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +34,54 @@ import SilverstoneCornerBench as bench  # noqa: E402
 
 GRAVITY = 9.81
 GT3_MASS_KG = 1300.0
+
+
+@dataclass(frozen=True)
+class SpaCornerSpec:
+    name: str
+    turn_label: str
+    s_start: float
+    s_end: float
+    brake_lead_m: float
+    real_min_kph_low: float
+    real_min_kph_high: float
+
+
+# Station windows match Tools/Track/Spa/BuildSpaSurvey.py & SpaSurvey.inl (7,004 m).
+SPA_CORNERS: tuple[SpaCornerSpec, ...] = (
+    SpaCornerSpec("La Source",    "T1",     235.0,  345.0, 140.0,  55.0,  72.0),
+    SpaCornerSpec("Eau Rouge",    "T2",     782.0,  848.0,  40.0, 230.0, 250.0),
+    SpaCornerSpec("Raidillon",    "T3",     852.0,  962.0,  20.0, 225.0, 248.0),
+    SpaCornerSpec("RaidillonEx",  "T4",     968.0, 1085.0,  20.0, 220.0, 245.0),
+    SpaCornerSpec("Les Combes1",  "T5",    2175.0, 2260.0, 190.0,  95.0, 118.0),
+    SpaCornerSpec("Les Combes2",  "T6",    2275.0, 2360.0,  25.0, 100.0, 122.0),
+    SpaCornerSpec("Malmedy",      "T7",    2400.0, 2520.0,  30.0, 130.0, 155.0),
+    SpaCornerSpec("Bruxelles",    "T8",    2790.0, 2970.0, 150.0,  75.0,  95.0),
+    SpaCornerSpec("No Name",      "T9",    3125.0, 3245.0,  80.0, 120.0, 145.0),
+    SpaCornerSpec("Pouhon 1",     "T10",   3605.0, 3740.0, 110.0, 195.0, 220.0),
+    SpaCornerSpec("Pouhon 2",     "T11",   3750.0, 3895.0,  25.0, 190.0, 215.0),
+    SpaCornerSpec("Fagnes 1",     "T12",   4290.0, 4388.0, 140.0, 105.0, 125.0),
+    SpaCornerSpec("Fagnes 2",     "T13",   4402.0, 4515.0,  25.0, 115.0, 138.0),
+    SpaCornerSpec("Campus",       "T14",   4758.0, 4875.0, 120.0, 110.0, 135.0),
+    SpaCornerSpec("Stavelot 2",   "T15",   4940.0, 5120.0,  35.0, 155.0, 185.0),
+    SpaCornerSpec("Blanchimont1", "T16",   5688.0, 5862.0,  40.0, 240.0, 262.0),
+    SpaCornerSpec("Blanchimont2", "T17",   5948.0, 6160.0,  40.0, 235.0, 258.0),
+    SpaCornerSpec("Bus Stop 1",   "T18",   6620.0, 6686.0, 180.0,  55.0,  72.0),
+    SpaCornerSpec("Bus Stop 2",   "T19",   6694.0, 6762.0,  20.0,  60.0,  78.0),
+)
+
+SPA_SECTORS: tuple[tuple[str, float, float], ...] = (
+    ("SF-LaSource",    0.0,  400.0),
+    ("Descent-ER-Rd", 400.0, 1100.0),
+    ("Kemmel-Combes",1100.0, 2540.0),
+    ("Brux-NoName",  2540.0, 3300.0),
+    ("Pouhon",       3300.0, 3950.0),
+    ("Fagnes-Stav",  3950.0, 5200.0),
+    ("Blanchimont",  5200.0, 6300.0),
+    ("BusStop-Fin",  6300.0, 7005.0),
+)
+
+ACTIVE_TRACK = "Silverstone"
 
 
 def _f(row: dict[str, str], key: str, default: float = 0.0) -> float:
@@ -51,7 +103,8 @@ def load_csv(path: Path) -> list[dict[str, str]]:
 
 
 def corner_for_station(s_m: float) -> str:
-    for c in bench.CORNERS:
+    corners = SPA_CORNERS if ACTIVE_TRACK == "Spa" else bench.CORNERS
+    for c in corners:
         if (c.s_start - c.brake_lead_m) <= s_m <= (c.s_end + 25.0):
             return f"{c.name}({c.turn_label})"
     return f"Straight({s_m:.0f}m)"
@@ -585,9 +638,132 @@ def analyze_launch_stagger(pwr_path: Path) -> None:
         print(f"  Lap 1 finish-line speed = {v_end*3.6:.1f} km/h ({v_end:.2f} m/s) -> pure 8.0m grid stagger time = {8.0/max(1.0, v_end):.3f} s (24m P4 = {24.0/max(1.0, v_end):.3f} s)")
 
 
-def analyze_multicar() -> None:
+def _spa_corner_metrics(pwr_rows: list[dict[str, str]], tel_rows: list[dict[str, str]]) -> dict[str, dict[str, float]]:
+    out: dict[str, dict[str, float]] = {}
+    for spec in SPA_CORNERS:
+        sub = [r for r in pwr_rows if spec.s_start <= _f(r, "station_m") <= spec.s_end]
+        tsub = [r for r in tel_rows if spec.s_start <= _f(r, "station_m") <= spec.s_end]
+        if not sub:
+            out[spec.name] = {"min_kph": 0.0, "max_kph": 0.0, "peak_lat_g": 0.0, "min_tgt": 0.0, "max_off": 0.0, "min_thr": 0.0, "max_brk": 0.0}
+            continue
+        speeds = [math.hypot(_f(r, "vx_mps"), _f(r, "vy_mps")) * 3.6 for r in sub]
+        lat_gs = [abs(math.radians(_f(r, "yaw_rate_dps")) * (math.hypot(_f(r, "vx_mps"), _f(r, "vy_mps"))) / GRAVITY) for r in sub]
+        min_tgt = min((_f(r, "target_kph") for r in tsub), default=0.0)
+        max_off = max((abs(_f(r, "offset_m")) for r in tsub), default=0.0)
+        min_thr = min(_f(r, "throttle") for r in sub)
+        max_brk = max(_f(r, "brake") for r in sub)
+        out[spec.name] = {
+            "min_kph": min(speeds),
+            "max_kph": max(speeds),
+            "peak_lat_g": max(lat_gs),
+            "min_tgt": min_tgt,
+            "max_off": max_off,
+            "min_thr": min_thr,
+            "max_brk": max_brk,
+        }
+    return out
+
+
+def analyze_spa_corners(diag_root: Path) -> None:
+    print(f"\n{'='*96}")
+    print("ISSUE 1B: SPA-FRANCORCHAMPS 19-CORNER BENCHMARK (HIGH vs MEDIUM vs LOW vs SU7 vs REAL FIA GT3)")
+    print(f"{'='*96}")
+    targets = [
+        ("High", diag_root / "gt3_high"),
+        ("Medium", diag_root / "gt3_med"),
+        ("Low", diag_root / "gt3_low"),
+        ("SU7Med", diag_root / "su7_med"),
+    ]
+    data: dict[str, dict[str, Any]] = {}
+    for tag, d in targets:
+        pwr = d / "power.csv"
+        if not pwr.exists():
+            print(f"  [MISSING] {pwr}")
+            continue
+        pwr_rows = load_csv(pwr)
+        plaps = split_laps(pwr_rows)
+        p2 = plaps[1] if len(plaps) >= 2 and len(plaps[1]) > 1000 else (plaps[0] if plaps else [])
+        tel_path = d / "telemetry.csv"
+        t2: list[dict[str, str]] = []
+        if tel_path.exists():
+            tlaps = split_laps(load_csv(tel_path), lap_key="lap")
+            t2 = tlaps[1] if len(tlaps) >= 2 else (tlaps[0] if tlaps else [])
+        lap2_s = (_f(p2[-1], "time_s") - _f(p2[0], "time_s")) if len(p2) >= 2 else 0.0
+        peak_kph = max((math.hypot(_f(r, "vx_mps"), _f(r, "vy_mps")) * 3.6 for r in p2), default=0.0)
+        kemmel_sub = [r for r in p2 if 1080.0 <= _f(r, "station_m") <= 2180.0]
+        kemmel_kph = max((math.hypot(_f(r, "vx_mps"), _f(r, "vy_mps")) * 3.6 for r in kemmel_sub), default=0.0)
+        peak_lat_g = max((abs(math.radians(_f(r, "yaw_rate_dps")) * math.hypot(_f(r, "vx_mps"), _f(r, "vy_mps")) / GRAVITY) for r in p2), default=0.0)
+        max_err = max((abs(_f(r, "offset_m")) for r in t2), default=0.0)
+        contacts_loss = sum(1 for r in p2 if _f(r, "contacts", 4.0) < 3.5)
+        data[tag] = {
+            "pwr": p2,
+            "tel": t2,
+            "lap2_s": lap2_s,
+            "peak_kph": peak_kph,
+            "kemmel_kph": kemmel_kph,
+            "peak_lat_g": peak_lat_g,
+            "max_err": max_err,
+            "contacts_loss": contacts_loss,
+            "corners": _spa_corner_metrics(p2, t2),
+        }
+        print(
+            f"  {tag:<7}: Lap2={lap2_s:7.3f}s (vs real GT3 24h 136-144s), "
+            f"peakKph={peak_kph:5.1f}, Kemmel={kemmel_kph:5.1f}, peakLatG={peak_lat_g:.2f}g, "
+            f"maxOff={max_err:.2f}m, contactLoss(L2)={contacts_loss}"
+        )
+
+    if "High" not in data and "Medium" not in data:
+        return
+
+    print("\n19-Corner Spa Speed, Target, Lateral-G & Off-Track Audit (Lap 2):")
+    print(
+        f"{'Corner':<13} {'Turn':<4} {'LowV':>5} {'MedV':>5} {'HiV':>5} {'HiTgt':>6} "
+        f"{'RealGT3':>9} {'HiG':>5} {'HiThr':>5} {'HiBrk':>5} {'HiOff':>5} {'Hi-Med':>6}"
+    )
+    for spec in SPA_CORNERS:
+        lc = data.get("Low", {}).get("corners", {}).get(spec.name, {})
+        mc = data.get("Medium", {}).get("corners", {}).get(spec.name, {})
+        hc = data.get("High", {}).get("corners", {}).get(spec.name, {})
+        lv = lc.get("min_kph", 0.0)
+        mv = mc.get("min_kph", 0.0)
+        hv = hc.get("min_kph", 0.0)
+        htgt = hc.get("min_tgt", 0.0)
+        hg = hc.get("peak_lat_g", 0.0)
+        hthr = hc.get("min_thr", 0.0)
+        hbrk = hc.get("max_brk", 0.0)
+        hoff = hc.get("max_off", 0.0)
+        real_str = f"{spec.real_min_kph_low:.0f}-{spec.real_min_kph_high:.0f}"
+        print(
+            f"{spec.name:<13} {spec.turn_label:<4} {lv:5.1f} {mv:5.1f} {hv:5.1f} {htgt:6.1f} "
+            f"{real_str:>9} {hg:5.2f} {hthr:5.2f} {hbrk:5.2f} {hoff:5.2f} {hv - mv:+6.1f}"
+        )
+
+    print("\nSpa High vs Medium Diagnostic Breakdown (Lap 2):")
+    for tag in ("Low", "Medium", "High", "SU7Med"):
+        if tag not in data:
+            continue
+        pwr_l = data[tag]["pwr"]
+        tel_l = data[tag]["tel"]
+        if not pwr_l:
+            continue
+        abs_pct = 100.0 * sum(1 for r in pwr_l if _f(r, "brake_abs_active") > 0.5) / len(pwr_l)
+        tc_pct = 100.0 * sum(1 for r in pwr_l if _f(r, "assist_tc_active") > 0.5) / len(pwr_l)
+        esc_pct = 100.0 * sum(1 for r in pwr_l if _f(r, "assist_esc_active") > 0.5) / len(pwr_l)
+        brk_pct = 100.0 * sum(1 for r in pwr_l if _f(r, "brake") > 0.05) / len(pwr_l)
+        full_thr_pct = 100.0 * sum(1 for r in pwr_l if _f(r, "throttle") > 0.95) / len(pwr_l)
+        slips = sorted(abs(_f(r, "body_slip_deg")) for r in pwr_l)
+        p95_slip = slips[int(0.95 * len(slips))]
+        max_slip = slips[-1]
+        overspeed_pct = 100.0 * sum(1 for r in tel_l if _f(r, "speed_kph") > _f(r, "target_kph") + 3.0) / max(1, len(tel_l)) if tel_l else 0.0
+        print(
+            f"  {tag:<6}: FullThr={full_thr_pct:5.1f}% Brake={brk_pct:5.1f}% ABS={abs_pct:5.1f}% TC={tc_pct:5.1f}% ESC={esc_pct:5.1f}% "
+            f"BodySlip p95/max={p95_slip:.1f}/{max_slip:.1f}deg OverTgt(>3kph)={overspeed_pct:.1f}%"
+        )
+
+
+def analyze_multicar(diag_root: Path = DIAG_ROOT) -> None:
     print(f"\n{'='*92}")
-    print("ISSUE 2: MULTI-CAR 1-LAP GAP DECOMPOSITION")
+    print(f"ISSUE 2: MULTI-CAR 1-LAP GAP DECOMPOSITION ({ACTIVE_TRACK.upper()})")
     print(f"{'='*92}")
     cases = [
         ("mc2_default", "2-Car Default (Med: Prec P1 vs Apx P2)"),
@@ -595,21 +771,27 @@ def analyze_multicar() -> None:
         ("mc2_same_prec", "2-Car IDENTICAL (Med: Prec P1 vs Prec P2)"),
         ("mc2_same_apx", "2-Car IDENTICAL (Med: Apx P1 vs Apx P2)"),
         ("mc2_same_bal", "2-Car IDENTICAL (Med: Bal P1 vs Bal P2)"),
-        ("mc4_med", "4-Car Grid (Med: Prec/Apx/Apx2/Prec2)"),
         ("mc2_high", "2-Car Default (High: Prec P1 vs Apx P2)"),
+        ("mc2_high_rev", "2-Car Reversed (High: Apx P1 vs Prec P2)"),
+        ("mc4_med", "4-Car Grid (Med: Prec/Apx/Apx2/Prec2)"),
+        ("mc4_high", "4-Car Grid (High: Prec/Apx/Apx2/Prec2)"),
+        ("mc8_med", "8-Car Grid (Med: Full Pack)"),
     ]
     # Also show Solo Lap 1 & Lap 2 baselines
-    for solo_name in ["gt3_med", "gt3_high"]:
-        log = DIAG_ROOT / solo_name / "run.log"
+    for solo_name in ["gt3_low", "gt3_med", "gt3_high", "su7_med"]:
+        log = diag_root / solo_name / "run.log"
         if log.exists():
             txt = log.read_text(encoding="utf-8", errors="replace")
             ls = [float(m.group(2)) for m in re.finditer(r"TOUR AI lap=(\d+) time=([\d.]+) s", txt)]
             print(f"  Solo Baseline {solo_name:<10}: Lap1={ls[0] if len(ls)>0 else 0:.3f}s  Lap2={ls[1] if len(ls)>1 else 0:.3f}s")
 
     for folder, label in cases:
-        res = parse_multicar_log(DIAG_ROOT / folder / "run.log")
+        log_path = diag_root / folder / "run.log"
+        if not log_path.exists():
+            continue
+        res = parse_multicar_log(log_path)
         if not res or not res.get("cars"):
-            print(f"\n  [{folder}] MISSING or incomplete")
+            print(f"\n  [{folder}] INCOMPLETE ({res.get('status', 'UNKNOWN')})")
             continue
         cars = res["cars"]
         p1_l1 = cars[0]["lap1_s"]
@@ -617,31 +799,45 @@ def analyze_multicar() -> None:
         print(f"\n  --- {label} [{res['status']}] ---")
         print(
             f"  {'Car':<3} {'Rk':>2} {'Personality':<15} {'Lap1(s)':>8} {'dL1(s)':>7} {'Lap2(s)':>8} {'dL2(s)':>7} "
-            f"{'MaxKph':>6} {'BrkMin':>6} {'StwMin':>6} {'RC_act':>6} {'Pass':>5} {'Side':>4} {'OffCmp':>6} {'MaxOff':>6} {'Cnt':>3}"
+            f"{'MaxKph':>6} {'MaxErr':>6} {'RC_act':>6} {'Pass':>5} {'Side':>4} {'OffCmp':>6} {'MaxOff':>6} {'CL':>2} {'W':>2} {'Cnt':>3}"
         )
         for c in cars:
             dl1 = c["lap1_s"] - p1_l1
             dl2 = c["lap2_s"] - p1_l2
             print(
                 f"  C{c['car']:<2} P{c['rank']:<1} {c['personality']:<15} {c['lap1_s']:8.3f} {dl1:+7.3f} "
-                f"{c['lap2_s']:8.3f} {dl2:+7.3f} {c['max_kph']:6.1f} {c['brook_min']:6.1f} {c['stowe_min']:6.1f} "
+                f"{c['lap2_s']:8.3f} {dl2:+7.3f} {c['max_kph']:6.1f} {c['max_err_m']:5.2f}m "
                 f"{c['rc_active']:6d} {c['overtake']:5d} {c['side_by_side']:4d} {c['off_comp']:6d} "
-                f"{c['max_rc_off']:5.2f}m {c['car_contacts']:3d}"
+                f"{c['max_rc_off']:5.2f}m {c['contacts_loss']:2d} {c['walls']:2d} {c['car_contacts']:3d}"
             )
 
-    analyze_launch_stagger(DIAG_ROOT / "gt3_med" / "power.csv")
+    analyze_launch_stagger(diag_root / "gt3_med" / "power.csv")
 
 
 def main() -> int:
-    analyze_downshifts("GT3 Medium (Solo)", DIAG_ROOT / "gt3_med" / "power.csv", DIAG_ROOT / "gt3_med" / "telemetry.csv")
-    analyze_downshifts("GT3 High (Solo)", DIAG_ROOT / "gt3_high" / "power.csv", DIAG_ROOT / "gt3_high" / "telemetry.csv")
-    analyze_corner_potential(
-        DIAG_ROOT / "gt3_med",
-        DIAG_ROOT / "gt3_high",
-        DIAG_ROOT / "mc2_rev",
-        DIAG_ROOT / "mc2_default",
-    )
-    analyze_multicar()
+    global ACTIVE_TRACK
+    parser = argparse.ArgumentParser(description="AI 2.0 Telemetry & Multi-Car Diagnostic Analyzer")
+    parser.add_argument("--track", choices=("Silverstone", "Spa"), default="Silverstone",
+                        help="Circuit to analyze (default: Silverstone)")
+    parser.add_argument("--diag-root", type=Path, default=None,
+                        help="Capture root directory (defaults to Saved/AI2Diag or Saved/AI2Diag_Spa)")
+    args = parser.parse_args()
+
+    ACTIVE_TRACK = args.track
+    diag_root = args.diag_root or (REPO_ROOT / "Saved" / ("AI2Diag_Spa" if ACTIVE_TRACK == "Spa" else "AI2Diag"))
+
+    analyze_downshifts(f"GT3 Medium (Solo, {ACTIVE_TRACK})", diag_root / "gt3_med" / "power.csv", diag_root / "gt3_med" / "telemetry.csv")
+    analyze_downshifts(f"GT3 High (Solo, {ACTIVE_TRACK})", diag_root / "gt3_high" / "power.csv", diag_root / "gt3_high" / "telemetry.csv")
+    if ACTIVE_TRACK == "Spa":
+        analyze_spa_corners(diag_root)
+    else:
+        analyze_corner_potential(
+            diag_root / "gt3_med",
+            diag_root / "gt3_high",
+            diag_root / "mc2_rev",
+            diag_root / "mc2_default",
+        )
+    analyze_multicar(diag_root)
     return 0
 
 

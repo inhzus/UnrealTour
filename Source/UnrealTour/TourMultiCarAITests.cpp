@@ -5,6 +5,7 @@
 #include "TourRacingDriver.h"
 #include "Menu/TourMenuModel.h"
 #include "Track/TourTrack.h"
+#include "Track/TourTrackRegistry.h"
 #include "Track/CircuitLayout.h"
 #include "Vehicle/TourCarBody.h"
 #include "Vehicle/TourVehicleRegistry.h"
@@ -635,6 +636,197 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMultiCarAILiveTest, "UnrealTour.Drive.Mult
 bool FTourMultiCarAILiveTest::RunTest(const FString&)
 {
     ADD_LATENT_AUTOMATION_COMMAND(FVerifyMultiCarLiveCommand(this));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSpaMultiCarAIUnitTest, "UnrealTour.Drive.SpaMultiCarAI",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourSpaMultiCarAIUnitTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourDrive;
+    using namespace TourRace;
+
+    // 1. Load 7.004 km 3D Spa-Francorchamps survey & verify per-circuit AI calibration metadata.
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilverstoneSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    TestEqual(TEXT("Spa survey has 3,502 uniform samples"), SpaSurvey->NumSamples(), 3502);
+    TestTrue(TEXT("Spa survey carries 102.2 m vertical relief"), (SpaSurvey->MaxZCm - SpaSurvey->MinZCm) > 10000.0);
+    TestTrue(TEXT("Silverstone preserves 1.0 AiBrakeUseScale while Spa calibrates steep 3D braking"),
+        FMath::IsNearlyEqual(SilverstoneSurvey->AiBrakeUseScale, 1.0, 1.e-6) &&
+        SpaSurvey->AiBrakeUseScale < 0.95 && SpaSurvey->AiBrakeUseScale >= 0.80);
+
+    FRoute SpaRoad;
+    SpaRoad.InitFromSurvey(SpaSurvey);
+    const double TrackLenM = SpaRoad.Length * 0.01;
+    TestTrue(TEXT("Spa route length is 7,004 m +/- 2 m"), FMath::IsNearlyEqual(TrackLenM, 7004.0, 2.0));
+    TestTrue(TEXT("Spa route preserves 3D elevation flag"), SpaRoad.HasNonZeroElevation());
+
+    // 2. Verify 8-car staggered standing-start grid fits strictly inside Spa F1 S/F straight with 3D elevation.
+    {
+        FMenuState SpaMenu;
+        FConfigValues Cfg;
+        Cfg.Vehicle = TEXT("GT3");
+        Cfg.RaceMode = TEXT("spectate");
+        Cfg.AICount = TEXT("8");
+        ApplyConfig(SpaMenu, Cfg);
+
+        const TArray<FGridSlotSpec> FullGrid = BuildGrid(SpaMenu);
+        TestEqual(TEXT("8-car Spa grid builds 8 slots"), FullGrid.Num(), 8);
+        TArray<FVector> Positions;
+        for (const FGridSlotSpec& Slot : FullGrid)
+        {
+            const FTransform Tx = ComputeGridTransform(SpaRoad, Slot, 51.0);
+            const FProjection Proj = SpaRoad.Project(FVector2D(Tx.GetLocation()));
+            const double HalfW = SpaRoad.HalfWidthAtEdge(Proj.Edge) * 0.01;
+            const double DistM = Proj.Distance * 0.01;
+            TestTrue(TEXT("Spa grid slot stays strictly inside F1 straight bounds"), HalfW - DistM > 2.5);
+            TestTrue(TEXT("Spa grid slot sits at authentic ~36 m F1 straight elevation"),
+                Tx.GetLocation().Z > 3000.0 && Tx.GetLocation().Z < 4500.0);
+            for (const FVector& Prev : Positions)
+                TestTrue(TEXT("Spa grid slots separated with zero overlap"), FVector::Dist2D(Prev, Tx.GetLocation()) > 600.0);
+            Positions.Add(Tx.GetLocation());
+        }
+    }
+
+    // 3. Plan GT3 Low / Medium / High + SU7 Medium on 3D Spa with TUMFTM QP and verify
+    //    bounds, curvature reduction, strict pace monotonicity, and iconic corner targets.
+    TourUltra::FVehicleState Gt3State;
+    Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    FVehicleEnvelope Gt3Env;
+    Gt3Env.UseGT3(1.0, Gt3State);
+
+    FVehicleEnvelope Su7Env;
+    Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+    const int32 N = SpaSurvey->NumSamples();
+    double CenterRmsCurv = 0.0;
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2D A = SpaRoad.Points[I] - SpaRoad.Points[(I + N - 4) % N];
+        const FVector2D B = SpaRoad.Points[(I + 4) % N] - SpaRoad.Points[I];
+        const double Denom = A.Size() * B.Size() * (A + B).Size();
+        const double K = Denom > 1.e-6 ? (200.0 * FMath::Abs(FVector2D::CrossProduct(A, B)) / Denom) : 0.0;
+        CenterRmsCurv += K * K;
+    }
+    CenterRmsCurv = FMath::Sqrt(CenterRmsCurv / N);
+
+    auto EstLapS = [](const FRacingDriver& D) -> double
+    {
+        double T = 0.0;
+        const int32 Count = D.Speed.Num();
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const double DsM = 0.01 * (D.Line.Stations[I + 1] - D.Line.Stations[I]);
+            T += DsM / FMath::Max(1.0, 0.5 * (D.Speed[I] + D.Speed[(I + 1) % Count]));
+        }
+        return T;
+    };
+    auto RmsCurv = [](const FRacingDriver& D) -> double
+    {
+        double SumSq = 0.0;
+        for (double K : D.Curvature) SumSq += K * K;
+        return FMath::Sqrt(SumSq / FMath::Max(1, D.Curvature.Num()));
+    };
+    auto MinPlanKph = [](const FRacingDriver& D, double S0, double S1) -> double
+    {
+        double MinV = 999.0;
+        for (const auto& S : D.SharedPlan.Samples)
+            if (S.CenterStationM >= S0 && S.CenterStationM <= S1)
+                MinV = FMath::Min(MinV, S.TargetSpeedMps * 3.6);
+        return MinV;
+    };
+
+    FRacingDriver Gt3Low, Gt3Med, Gt3High, Su7Med;
+    Gt3Low.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::Low);
+    Gt3Med.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::Medium);
+    Gt3High.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::High);
+    Su7Med.Plan(SpaRoad, Su7Env, 0.0, EAIDifficulty::Medium);
+
+    for (const FRacingDriver* D : {&Gt3Low, &Gt3Med, &Gt3High, &Su7Med})
+    {
+        const double HalfVehM = D->Car.HalfWidth;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double OffM = (D->Line.Points[I] - SpaRoad.Points[I]).Size() * 0.01;
+            const double HalfWM = SpaRoad.HalfWidthAtEdge(I) * 0.01;
+            const double MarginM = HalfWM - OffM - HalfVehM;
+            if (MarginM < 0.25 || OffM > 5.55 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.0)
+            {
+                AddError(FString::Printf(TEXT("Spa AI line out of bounds at sample %d (off=%.2f margin=%.2f)"), I, OffM, MarginM));
+                return false;
+            }
+        }
+    }
+
+    const double TLow = EstLapS(Gt3Low), TMed = EstLapS(Gt3Med), THigh = EstLapS(Gt3High), TSu7 = EstLapS(Su7Med);
+    const double KHigh = RmsCurv(Gt3High), KMed = RmsCurv(Gt3Med), KLow = RmsCurv(Gt3Low);
+    const double EauRougeHighKph = MinPlanKph(Gt3High, 782.0, 962.0);
+    const double PouhonHighKph = MinPlanKph(Gt3High, 3605.0, 3895.0);
+    const double BlanchimontHighKph = MinPlanKph(Gt3High, 5688.0, 6160.0);
+
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR SPA AI PLAN GT3 lap_est(L/M/H)=%.2f/%.2f/%.2fs SU7=%.2fs EauRouge=%.1f Pouhon=%.1f Blanchimont=%.1f kph rmsK=%.5f (ctr=%.5f)"),
+        TLow, TMed, THigh, TSu7, EauRougeHighKph, PouhonHighKph, BlanchimontHighKph, KHigh, CenterRmsCurv);
+
+    TestTrue(TEXT("Spa TUMFTM QP reduces RMS curvature monotonically vs centerline"),
+        KHigh < KMed && KMed < KLow && KLow < CenterRmsCurv * 0.98);
+    TestTrue(TEXT("Spa GT3 planned pace is strictly monotonic High < Medium < Low"),
+        THigh < TMed - 3.0 && TMed < TLow - 6.0);
+    TestTrue(TEXT("Spa GT3 High hits authentic Eau Rouge (>=225), Pouhon (>=185), Blanchimont (>=245) kph targets"),
+        EauRougeHighKph >= 225.0 && PouhonHighKph >= 185.0 && BlanchimontHighKph >= 245.0);
+
+    // 4. Personality braking differentiation on Spa (Les Combes & Bus Stop) + iso-pace balance.
+    FRacingDriver SpaApex, SpaPrec;
+    SpaApex.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::Medium, EAIPersonality::ApexHunter);
+    SpaPrec.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::Medium, EAIPersonality::PrecisionPace);
+    auto FindBrkStart = [](const FRacingDriver& D, double S0, double S1) -> double
+    {
+        for (const auto& S : D.SharedPlan.Samples)
+            if (S.CenterStationM >= S0 && S.CenterStationM <= S1 && S.bBrakingZone)
+                return S.CenterStationM;
+        return -1.0;
+    };
+    const double CombesApex = FindBrkStart(SpaApex, 1960.0, 2240.0);
+    const double CombesPrec = FindBrkStart(SpaPrec, 1960.0, 2240.0);
+    const double BusStopApex = FindBrkStart(SpaApex, 6420.0, 6680.0);
+    const double BusStopPrec = FindBrkStart(SpaPrec, 6420.0, 6680.0);
+    const double LapSpaApex = EstLapS(SpaApex), LapSpaPrec = EstLapS(SpaPrec);
+    TestTrue(TEXT("Spa ApexHunter brakes later into Les Combes and Bus Stop than PrecisionPace"),
+        CombesApex > CombesPrec + 6.0 && BusStopApex > BusStopPrec + 6.0);
+    TestTrue(TEXT("Spa ApexHunter and PrecisionPace stay iso-pace within 3.5%"),
+        FMath::Abs(LapSpaApex - LapSpaPrec) / FMath::Min(LapSpaApex, LapSpaPrec) < 0.035);
+
+    // 5. Kemmel Straight slipstream overtake & high-speed converging-line braking safety on 7,004 m loop.
+    {
+        const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
+        const FAIPersonalityProfile PBal = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
+
+        // Kemmel Straight slipstream tow commit (282 km/h closing on 276 km/h at s=1700 m).
+        FCarTrackState Trail, Lead;
+        Trail.CarIndex = 1; Trail.StationM = 1700.0; Trail.LateralM = -3.0; Trail.SpeedMps = 78.3; Trail.HalfWidthM = 1.0; Trail.HalfLengthM = 2.3;
+        Lead.CarIndex = 0; Lead.StationM = 1716.0; Lead.LateralM = -3.0; Lead.SpeedMps = 76.6; Lead.HalfWidthM = 1.0; Lead.HalfLengthM = 2.3;
+        FRacecraftMemory MemKemmel;
+        const FRacecraftDecision DecKemmel = EvaluateRacecraft(Trail, {Lead, Trail}, TrackLenM, 6.2, -3.0, 0.0, PApex, 1. / 60., MemKemmel);
+        TestTrue(TEXT("Kemmel Straight slipstream triggers AeroDraft tow and overtaking lane change"),
+            DecKemmel.AeroDraft > 0.45 && DecKemmel.State == ERacecraftState::Overtaking &&
+            DecKemmel.DriverInput.LateralOffsetM > 2.0);
+
+        // High-speed converging braking guard into Les Combes: car ahead braking at -16 m/s^2 on
+        // opposite side of Kemmel Straight (+3.0 m vs -3.0 m) triggers early inline speed cap.
+        FCarTrackState ConvergeTrail = Trail;
+        ConvergeTrail.StationM = 2020.0; ConvergeTrail.LateralM = -3.2; ConvergeTrail.SpeedMps = 77.0;
+        FCarTrackState ConvergeLead = Lead;
+        ConvergeLead.StationM = 2048.0; ConvergeLead.LateralM = +3.0; ConvergeLead.SpeedMps = 71.0; ConvergeLead.AccelMps2 = -16.0;
+        FRacecraftMemory MemConv;
+        const FRacecraftDecision DecConv = EvaluateRacecraft(ConvergeTrail, {ConvergeLead, ConvergeTrail}, TrackLenM, 6.2, -3.2, 0.001, PBal, 1. / 60., MemConv);
+        TestTrue(TEXT("High-speed converging braking guard engages early speed cap before opposite-side lanes cross"),
+            DecConv.DriverInput.LongitudinalSpeedCapMps > 0.0 && DecConv.DriverInput.LongitudinalSpeedCapMps < ConvergeTrail.SpeedMps);
+    }
+
     return true;
 }
 #endif

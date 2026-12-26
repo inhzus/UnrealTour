@@ -110,6 +110,9 @@ namespace TourTrackRegistry
         FTelemetryCornerZone TelemetryZones[3];
         TArray<FPhotoAuditView> PhotoAuditViews;
         double MinimapAspectBias = 1.48;
+        // Per-circuit GT3 AI braking utilization multiplier (1.0 default; <1.0 on steep 3D /
+        // ultra-heavy-stop circuits like Spa-Francorchamps to match sustained MF6.2 + ABS decel).
+        double AiBrakeUseScale = 1.0;
 
         TFunction<TSharedRef<const TourCircuit::FTourCircuitSurvey>()> BuildSurvey;
         TFunction<void(ATourTrack&, const TourCircuit::FTourCircuitSurvey&)> BuildWorldTrack;

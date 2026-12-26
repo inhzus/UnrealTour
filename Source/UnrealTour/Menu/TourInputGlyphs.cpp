@@ -203,6 +203,7 @@ namespace
             case ETourGlyph::KeyE:     return TEXT("E");
             case ETourGlyph::KeyR:     return TEXT("R");
             case ETourGlyph::KeyF:     return TEXT("F");
+            case ETourGlyph::KeyG:     return TEXT("G");
             case ETourGlyph::KeyV:     return TEXT("V");
             case ETourGlyph::KeyN:     return TEXT("N");
             case ETourGlyph::KeyH:     return TEXT("H");
@@ -504,6 +505,7 @@ const TCHAR* GlyphTextToken(ETourGlyph Glyph)
         case ETourGlyph::KeyE:        return TEXT("E");
         case ETourGlyph::KeyR:        return TEXT("R");
         case ETourGlyph::KeyF:        return TEXT("F");
+        case ETourGlyph::KeyG:        return TEXT("G");
         case ETourGlyph::KeyV:        return TEXT("V");
         case ETourGlyph::KeyN:        return TEXT("N");
         case ETourGlyph::KeyH:        return TEXT("H");
@@ -553,6 +555,7 @@ FVector2D MeasureGlyphSlate(ETourGlyph Glyph, float Scale)
         case ETourGlyph::KeyE:
         case ETourGlyph::KeyR:
         case ETourGlyph::KeyF:
+        case ETourGlyph::KeyG:
         case ETourGlyph::KeyV:
         case ETourGlyph::KeyN:
         case ETourGlyph::KeyH:
@@ -1177,6 +1180,26 @@ TArray<FPromptItem> BuildRaceResultsFooterItems(ETourInputDevice Device)
     return Out;
 }
 
+TArray<FPromptItem> BuildAILineupFooterItems(ETourInputDevice Device)
+{
+    TArray<FPromptItem> Out;
+    if (Device == ETourInputDevice::Gamepad)
+    {
+        Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u5207\u8F66"))});
+        Out.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Toggle / Select"), TEXT("\u52FE\u9009 / \u786E\u8BA4"))});
+        Out.Add({ETourGlyph::PadY, ETourGlyph::Count, TourLoc::Pick(TEXT("Random Fill"), TEXT("\u968F\u673A\u91CD\u586B"))});
+        Out.Add({ETourGlyph::PadB, ETourGlyph::Count, TourLoc::Pick(TEXT("Done"), TEXT("\u5B8C\u6210"))});
+    }
+    else
+    {
+        Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u5207\u8F66"))});
+        Out.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Toggle / Select"), TEXT("\u52FE\u9009 / \u786E\u8BA4"))});
+        Out.Add({ETourGlyph::KeyR, ETourGlyph::Count, TourLoc::Pick(TEXT("Random Fill"), TEXT("\u968F\u673A\u91CD\u586B"))});
+        Out.Add({ETourGlyph::KeyEsc, ETourGlyph::Count, TourLoc::Pick(TEXT("Done"), TEXT("\u5B8C\u6210"))});
+    }
+    return Out;
+}
+
 FString SettingsDefaultHint(bool bDirty, ETourInputDevice Device)
 {
     if (Device == ETourInputDevice::Gamepad)
@@ -1265,5 +1288,18 @@ FString RaceResultsFooterText(ETourInputDevice Device)
     return TourLoc::Pick(
         TEXT("LEFT/RIGHT  Select   \u00B7   ENTER  Confirm   \u00B7   ESC  Menu"),
         TEXT("\u65B9\u5411\u952E \u9009\u62E9   \u00B7   ENTER \u786E\u8BA4   \u00B7   ESC \u8FD4\u56DE\u83DC\u5355"));
+}
+
+FString AILineupFooterText(ETourInputDevice Device)
+{
+    if (Device == ETourInputDevice::Gamepad)
+    {
+        return TourLoc::Pick(
+            TEXT("D-PAD / LS  Navigate   \u00B7   A  Toggle   \u00B7   Y  Random Fill   \u00B7   B  Done"),
+            TEXT("\u65B9\u5411\u952E / LS \u5BFC\u822A   \u00B7   A \u52FE\u9009   \u00B7   Y \u968F\u673A\u91CD\u586B   \u00B7   B \u5B8C\u6210"));
+    }
+    return TourLoc::Pick(
+        TEXT("ARROWS  Navigate   \u00B7   ENTER  Toggle   \u00B7   R  Random Fill   \u00B7   ESC  Done"),
+        TEXT("\u65B9\u5411\u952E \u5BFC\u822A   \u00B7   ENTER \u52FE\u9009   \u00B7   R \u968F\u673A\u91CD\u586B   \u00B7   ESC \u5B8C\u6210"));
 }
 }

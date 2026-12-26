@@ -233,6 +233,7 @@ namespace
                      TEXT("ModePrev"), TEXT("ModeNext"),
                      TEXT("LessLaps"), TEXT("MoreLaps"),
                      TEXT("LessAI"), TEXT("MoreAI"),
+                     TEXT("OpenAILineup"),
                      TEXT("DiffPrev"), TEXT("DiffNext"),
                      TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3"), TEXT("MenuPaint4")})
                 {
@@ -253,12 +254,25 @@ namespace
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
                     return Fail(TEXT("V key on Home must not switch Circuit camera views"));
+                // Item 241: G on Home with AI > 0 opens AI Lineup modal overlay; Esc closes cleanly.
+                DispatchKeyDown(H, EKeys::G);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsAILineupOpen() || H.Hud->GetHitBoxWithName(TEXT("MenuStart")) != nullptr)
+                    return Fail(TEXT("G on Home (Race, 7 AI) did not open AI Lineup overlay exclusively"));
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsAILineupOpen())
+                    return Fail(TEXT("Esc did not close AI Lineup overlay"));
                 TourMenu::SetSettingsHook([this](ATourDriver&)
                 {
                     bHookCalled = true;
                     return true;
                 });
-                DispatchKeyDown(H, EKeys::G);
+                DispatchKeyDown(H, EKeys::F1);
             });
             Check([this](const FMenuHarness& H)
             {
@@ -313,7 +327,12 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AICount)) return Fail(TEXT("Up from Difficulty did not focus AICount"));
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AILineup)) return Fail(TEXT("Up from Difficulty did not focus AILineup"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AICount)) return Fail(TEXT("Up from AILineup did not focus AICount"));
                 DispatchKeyDown(H, EKeys::Up);
             });
             Check([this](const FMenuHarness& H)
@@ -536,7 +555,7 @@ namespace
             {
                 if (!H.Car->bMenuDetails || H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
                     return Fail(TEXT("Circuit guide toggle or race mode selection failed"));
-                DispatchKeyDown(H,EKeys::G);
+                DispatchKeyDown(H,EKeys::F1);
             });
             Check([this](const FMenuHarness& H)
             {
@@ -976,8 +995,14 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AILineup))
+                    return Fail(TEXT("D-Pad Down from AICount did not focus AILineup"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Difficulty))
-                    return Fail(TEXT("D-Pad Down from AICount did not focus AI Difficulty"));
+                    return Fail(TEXT("D-Pad Down from AILineup did not focus AI Difficulty"));
                 SavedDifficulty = H.Car->Settings.AiDifficulty;
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
             });
@@ -1004,8 +1029,12 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::RaceMode))
-                    return Fail(TEXT("D-Pad Up 3x did not return to RaceMode"));
+                    return Fail(TEXT("D-Pad Up 4x did not return to RaceMode"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
             });
             Check([this](const FMenuHarness& H)
@@ -1281,8 +1310,14 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AILineup))
+                    return Fail(TEXT("D-Pad Down from AICount on Circuit did not focus AILineup"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Difficulty))
-                    return Fail(TEXT("D-Pad Down from AICount on Circuit did not focus Difficulty"));
+                    return Fail(TEXT("D-Pad Down from AILineup on Circuit did not focus Difficulty"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
             });
             Check([this](const FMenuHarness& H)
@@ -1306,8 +1341,12 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::RaceMode))
-                    return Fail(TEXT("D-Pad Up 4x on Circuit did not return to RaceMode"));
+                    return Fail(TEXT("D-Pad Up 5x on Circuit did not return to RaceMode"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.70f);
             });
             Check([this](const FMenuHarness& H)

@@ -50,6 +50,7 @@ namespace TourMenu
         RaceMode,
         LapCount,
         AICount,
+        AILineup,
         Difficulty,
         Start,
         Settings,
@@ -165,6 +166,10 @@ namespace TourMenu
         int32 LapCount = DefaultLapCount;
         int32 LastRaceAICount = DefaultRaceAICount;
         int32 LastQualifyingAICount = DefaultQualifyingAICount;
+        bool bUseCustomAILineup = false;
+        uint32 AIVehiclePoolMask = 0;
+        TArray<ETourVehicleId> AIVehicleSlots;
+        uint32 AILineupSeed = 1;
         int32 Focus = int32(EFocus::Start);
         double Clock = 0.;
         FString Status;
@@ -313,6 +318,30 @@ namespace TourMenu
     int32 EffectiveAICount(const FMenuState& State);
     int32 EffectiveLapCount(const FMenuState& State);
     int32 TotalGridCars(const FMenuState& State);
+
+    // Data-driven AI opponent vehicle lineup customization & pool-based auto-fill (Item 241).
+    // 100% driven by TourVehicleRegistry::All() (zero hardcoded 3-car assumptions).
+    int32 VehicleRegistryIndex(ETourVehicleId Id);
+    uint32 AllAIVehiclePoolMask();
+    uint32 SanitizeAIVehiclePoolMask(uint32 Mask);
+    uint32 DefaultAIVehiclePoolMask(const FMenuState& State);
+    uint32 EffectiveAIVehiclePoolMask(const FMenuState& State);
+    int32 CountAIVehiclePoolModels(uint32 Mask);
+    ETourVehicleId DefaultAIVehicleForSlot(const FMenuState& State, int32 SlotIndex);
+    ETourVehicleId ResolveAIVehicleSlot(const FMenuState& State, int32 SlotIndex);
+    void EnsureAIVehicleSlotsInitialized(FMenuState& State);
+    bool ToggleAIVehiclePool(FMenuState& State, ETourVehicleId Id);
+    void SetAIVehiclePoolMask(FMenuState& State, uint32 Mask, bool bAutoFill = true);
+    void AutoFillAIVehiclesFromPool(FMenuState& State, bool bAdvanceSeed = true);
+    void StepAIVehicleSlot(FMenuState& State, int32 SlotIndex, int32 Delta);
+    void SetAIVehicleSlot(FMenuState& State, int32 SlotIndex, ETourVehicleId Id);
+    void ResetAILineupToDefault(FMenuState& State);
+    FString FormatAILineupSummary(const FMenuState& State);
+    FString SerializeAIVehiclePool(uint32 Mask);
+    uint32 ParseAIVehiclePool(const FString& Text);
+    FString SerializeAIVehicleSlots(const TArray<ETourVehicleId>& Slots);
+    TArray<ETourVehicleId> ParseAIVehicleSlots(const FString& Text);
+
     void MoveFocus(FMenuState& State, int32 Delta);
     void SetFocus(FMenuState& State, EFocus Focus);
     // Left/right on the focused row. Returns true when a selection changed.
@@ -332,6 +361,9 @@ namespace TourMenu
         FString RaceMode;
         FString AICount;
         FString LapCount;
+        FString CustomAILineup;
+        FString AIVehiclePool;
+        FString AIVehicleSlots;
         FString SettingsCommand;
 
         bool AnySelection() const;

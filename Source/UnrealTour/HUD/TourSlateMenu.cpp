@@ -1,4 +1,5 @@
 #include "TourDisplayInternal.h"
+#include "TourSlateAIGrid.h"
 #include "../Menu/TourMenuStage.h"
 
 namespace TourUI
@@ -345,6 +346,10 @@ void FPanel::Menu(const ATourDriver& Car) const
             Text(1089,791,DiffText,18,bNoAi?MutedText:(Focus==EFocus::Difficulty?Lime:Paper),124,true);
             if (!bNoAi) { Arrow(1014,791,-1,Focus==EFocus::Difficulty?Lime:Paper); Arrow(1164,791,1,Focus==EFocus::Difficulty?Lime:Paper); }
         }
+        if (!bNoAi)
+        {
+            TourAIGrid::DrawTriggerChip(*this, Car);
+        }
     }
     const bool Hot = (Focus==EFocus::Start);
     Box(1216,729,324,94,Hot?Lime:Paper,16);
@@ -405,7 +410,7 @@ void FPanel::Menu(const ATourDriver& Car) const
 
         GlassBox(530,846,210,30,Car.bMenuDetails?RGB(0x162216,.92f):RGB(0xffffff,.06f),15,Car.bMenuDetails?Lime:Edge);
         const TourInput::FPromptItem GuideItem{
-            bPad ? ETourGlyph::PadX : ETourGlyph::KeyTab,
+            bPad ? (EffectiveAICount(M) > 0 ? ETourGlyph::PadRS : ETourGlyph::PadX) : ETourGlyph::KeyTab,
             ETourGlyph::Count,
             TourLoc::Pick(TEXT("Circuit Guide"),TEXT("\u8D5B\u9053\u6307\u5357")),
             Car.bMenuDetails
@@ -454,13 +459,14 @@ void FPanel::Menu(const ATourDriver& Car) const
         };
         TourInput::DrawPromptStripSlate(*this, MakeArrayView(&ExitItem, 1), 1374.f, 861.f, 156.f, Focus==EFocus::Quit?Lime:Paper, 11.5f, 0.86f, 0.f, true, false, 2);
     }
-    if (HasStatus(M) && !Car.bMenuQuitConfirm)
+    if (HasStatus(M) && !Car.bMenuQuitConfirm && !Car.IsAILineupOpen())
     {
-        // Zero-blur floating dark-glass status toast above the session dock (e.g. Qualifying -> Race auto-upgrade).
-        GlassBox(620,690,520,30,RGB(0x09111c,.94f),15,Lime,4);
-        Box(636,701,8,8,Lime,4,5);
+        // Zero-blur floating dark-glass status toast above the session dock (shifts cleanly above AI Cars chip).
+        const float ToastY = (!Garage && EffectiveAICount(M) > 0) ? 652.f : 690.f;
+        GlassBox(620,ToastY,520,30,RGB(0x09111c,.94f),15,Lime,4);
+        Box(636,ToastY+11.f,8,8,Lime,4,5);
         const FPanel ToastPanel{Geo,List,Z+5};
-        ToastPanel.Text(886,705,M.Status,12,Paper,476,true);
+        ToastPanel.Text(886,ToastY+15.f,M.Status,12,Paper,476,true);
     }
     if (Car.bMenuDetails)
     {
@@ -551,6 +557,10 @@ void FPanel::Menu(const ATourDriver& Car) const
 
         const TArray<TourInput::FPromptItem> ModalFooterItems = TourInput::BuildQuitConfirmFooterItems(InputDev);
         TourInput::DrawPromptStripSlate(Modal, ModalFooterItems, 560.f, 554.f, 480.f, Mist, 10.5f, 0.80f, 16.f, true, false, 1);
+    }
+    if (Car.IsAILineupOpen())
+    {
+        TourAIGrid::DrawOverlay(*this, Car);
     }
     if (Car.IsMenuStartTransitionPending())
     {

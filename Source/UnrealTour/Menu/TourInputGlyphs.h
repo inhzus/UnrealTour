@@ -45,6 +45,7 @@ enum class ETourGlyph : uint8
     KeyE,
     KeyR,
     KeyF,
+    KeyG,
     KeyV,
     KeyN,
     KeyH,
@@ -175,6 +176,7 @@ namespace TourInput
     UNREALTOUR_API TArray<FPromptItem> BuildPauseFooterItems(ETourInputDevice Device);
     UNREALTOUR_API TArray<FPromptItem> BuildQuitConfirmFooterItems(ETourInputDevice Device);
     UNREALTOUR_API TArray<FPromptItem> BuildRaceResultsFooterItems(ETourInputDevice Device);
+    UNREALTOUR_API TArray<FPromptItem> BuildAILineupFooterItems(ETourInputDevice Device);
 
     UNREALTOUR_API FString SettingsDefaultHint(bool bDirty, ETourInputDevice Device);
     UNREALTOUR_API FString SettingsResetStagedStatus(ETourInputDevice Device);
@@ -182,4 +184,5 @@ namespace TourInput
     UNREALTOUR_API FString RecoverToTrackHintText(ETourInputDevice Device);
     UNREALTOUR_API FString QuitConfirmFooterText(ETourInputDevice Device);
     UNREALTOUR_API FString RaceResultsFooterText(ETourInputDevice Device);
+    UNREALTOUR_API FString AILineupFooterText(ETourInputDevice Device);
 }

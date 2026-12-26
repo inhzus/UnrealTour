@@ -237,6 +237,16 @@ const TCHAR* RacecraftStateName(ERacecraftState State)
     }
 }
 
+const TCHAR* AiSlotDisplayName(int32 AiOrdinal)
+{
+    return RaceSessionDetail::AiPreset(AiOrdinal).DisplayName;
+}
+
+const TCHAR* AiSlotShortCode(int32 AiOrdinal)
+{
+    return RaceSessionDetail::AiPreset(AiOrdinal).ShortCode;
+}
+
 TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
     const FString& CliGridSpec,
     const TourCircuit::FTourCircuitSurvey* Survey)
@@ -304,9 +314,25 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         }
     };
 
-    const bool bAllowMixedGt3 = CliGridSpec.IsEmpty() && !FParse::Param(FCommandLine::Get(), TEXT("TourOneMake"));
+    const bool bOneMakeCli = FParse::Param(FCommandLine::Get(), TEXT("TourOneMake"));
+    const bool bAllowMixedGt3 = CliGridSpec.IsEmpty() && !bOneMakeCli;
+    const bool bUseCustomAiLineup = MenuState.bUseCustomAILineup && CliGridSpec.IsEmpty() && !bOneMakeCli;
     const TArray<const TourMenu::FVehicleEntry*> GridVehiclePool =
         RaceSessionDetail::BuildClassGridPool(SelectedVehicle, bAllowMixedGt3);
+    auto ResolveAiVehicle = [&](int32 AiSlotIdx, const TourMenu::FVehicleEntry& DefaultVeh) -> const TourMenu::FVehicleEntry&
+    {
+        if (!bUseCustomAiLineup) return DefaultVeh;
+        const ETourVehicleId CustomModel = TourMenu::ResolveAIVehicleSlot(MenuState, AiSlotIdx);
+        const TourVehicleRegistry::FVehicleEntry& Reg = TourVehicleRegistry::ByKind(CustomModel);
+        for (const TourMenu::FVehicleEntry& Entry : TourMenu::Vehicles())
+        {
+            if (Entry.RegistryId.Equals(Reg.Id, ESearchCase::IgnoreCase))
+            {
+                return Entry;
+            }
+        }
+        return DefaultVeh;
+    };
     TMap<FString, int32> PerVehicleOrdinal;
     const int32 AiCount = TourMenu::EffectiveAICount(MenuState);
 
@@ -345,7 +371,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         Slots.Add(MoveTemp(PlayerSlot));
 
         const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(0);
-        const TourMenu::FVehicleEntry& AiVeh = *GridVehiclePool[1 % GridVehiclePool.Num()];
+        const TourMenu::FVehicleEntry& AiVeh = ResolveAiVehicle(0, *GridVehiclePool[1 % GridVehiclePool.Num()]);
         const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
         const int32 AvoidPaint = AiVeh.Id.Equals(SelectedVehicle.Id, ESearchCase::IgnoreCase) ? SelectedPaintIdx : INDEX_NONE;
         const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
@@ -386,7 +412,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         for (int32 I = 0; I < AiCount; ++I)
         {
             const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(I);
-            const TourMenu::FVehicleEntry& AiVeh = *GridVehiclePool[(I + 1) % GridVehiclePool.Num()];
+            const TourMenu::FVehicleEntry& AiVeh = ResolveAiVehicle(I, *GridVehiclePool[(I + 1) % GridVehiclePool.Num()]);
             const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
             const int32 AvoidPaint = AiVeh.Id.Equals(SelectedVehicle.Id, ESearchCase::IgnoreCase) ? SelectedPaintIdx : INDEX_NONE;
             const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
@@ -414,7 +440,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
     for (int32 I = 0; I < TotalCars; ++I)
     {
         const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(I);
-        const TourMenu::FVehicleEntry& AiVeh = *GridVehiclePool[I % GridVehiclePool.Num()];
+        const TourMenu::FVehicleEntry& AiVeh = ResolveAiVehicle(I, *GridVehiclePool[I % GridVehiclePool.Num()]);
         const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
         const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, INDEX_NONE);
         const TourMenu::FPaintVariant& Paint = AiVeh.Paint(PaintIdx);

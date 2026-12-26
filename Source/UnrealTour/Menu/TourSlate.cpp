@@ -1,6 +1,7 @@
 #include "../HUD/TourDisplayInternal.h"
 #include "../HUD/TourSlatePauseMenu.h"
 #include "../HUD/TourSlateRaceResults.h"
+#include "../HUD/TourSlateAIGrid.h"
 #include "TourLocalization.h"
 #include "TourMenuStage.h"
 #include "Engine/Canvas.h"
@@ -36,6 +37,15 @@ namespace TourSlateInternal
         int32 LapCount = -1;
         int32 AICount = -1;
         int32 AiDifficulty = -1;
+        bool bUseCustomAILineup = false;
+        uint32 AIVehiclePoolMask = 0;
+        uint32 AILineupSeed = 0;
+        TArray<ETourVehicleId> AIVehicleSlots;
+        bool bAILineupOpen = false;
+        uint8 AILineupZone = 0;
+        int32 AILineupPoolIdx = -1;
+        int32 AILineupActionIdx = -1;
+        int32 AILineupSlotIdx = -1;
         bool bMenuDetails = false;
         bool bMenuQuitConfirm = false;
         bool bMenuQuitConfirmSelectQuit = false;
@@ -107,6 +117,15 @@ namespace TourSlateInternal
                 S.LapCount = M.LapCount;
                 S.AICount = M.AICount;
                 S.AiDifficulty = int32(Driver.Settings.AiDifficulty);
+                S.bUseCustomAILineup = M.bUseCustomAILineup;
+                S.AIVehiclePoolMask = M.AIVehiclePoolMask;
+                S.AILineupSeed = M.AILineupSeed;
+                S.AIVehicleSlots = M.AIVehicleSlots;
+                S.bAILineupOpen = Driver.AILineupOverlay.bOpen;
+                S.AILineupZone = uint8(Driver.AILineupOverlay.Zone);
+                S.AILineupPoolIdx = Driver.AILineupOverlay.PoolIndex;
+                S.AILineupActionIdx = Driver.AILineupOverlay.ActionIndex;
+                S.AILineupSlotIdx = Driver.AILineupOverlay.SlotIndex;
                 S.bMenuDetails = Driver.bMenuDetails;
                 S.bMenuQuitConfirm = Driver.bMenuQuitConfirm;
                 S.bMenuQuitConfirmSelectQuit = Driver.bMenuQuitConfirmSelectQuit;
@@ -154,6 +173,15 @@ namespace TourSlateInternal
                     LapCount == O.LapCount &&
                     AICount == O.AICount &&
                     AiDifficulty == O.AiDifficulty &&
+                    bUseCustomAILineup == O.bUseCustomAILineup &&
+                    AIVehiclePoolMask == O.AIVehiclePoolMask &&
+                    AILineupSeed == O.AILineupSeed &&
+                    AIVehicleSlots == O.AIVehicleSlots &&
+                    bAILineupOpen == O.bAILineupOpen &&
+                    AILineupZone == O.AILineupZone &&
+                    AILineupPoolIdx == O.AILineupPoolIdx &&
+                    AILineupActionIdx == O.AILineupActionIdx &&
+                    AILineupSlotIdx == O.AILineupSlotIdx &&
                     bMenuDetails == O.bMenuDetails &&
                     bMenuQuitConfirm == O.bMenuQuitConfirm &&
                     bMenuQuitConfirmSelectQuit == O.bMenuQuitConfirmSelectQuit &&
@@ -290,7 +318,7 @@ public:
             }
 #endif
         }
-        if (Hovered.W>0 && !(Page==4 && (Car->IsPauseMenuOpen() || Car->IsRaceResultsOpen())))
+        if (Hovered.W>0 && !(Page==4 && (Car->IsPauseMenuOpen() || Car->IsRaceResultsOpen())) && !(Page<3 && Car->IsAILineupOpen()))
         {
             if (Page==4)
                 P.BoxF(Hovered.X,Hovered.Y,Hovered.W,Hovered.H,TourUI::RGB(0xffffff,0.133f),0.f,4);
@@ -493,12 +521,51 @@ void ATourDisplay::DrawHUD()
         Hit("QuitConfirmQuit",814,476,210,54);
         return;
     }
+    if (Car->IsAILineupOpen())
+    {
+        if (Pointer)
+        {
+            const V P=(V(MX,MY)-Offset)/S;
+            TourAIGrid::UpdatePointerHover(*Car, float(P.X), float(P.Y));
+            if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+            {
+                TourAIGrid::HandlePointerClick(*Car, float(P.X), float(P.Y));
+            }
+        }
+        const int32 VehCount = TourVehicleRegistry::All().Num();
+        for (int32 I = 0; I < VehCount; ++I)
+        {
+            const FTourHudRect R = TourAIGrid::ComputePoolChipRectSlate(I, VehCount);
+            if (R.bVisible) AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourAIGrid::PoolChipHitBoxName(I),true);
+        }
+        for (int32 A = 0; A < TourAIGrid::ActionCount; ++A)
+        {
+            const FTourHudRect R = TourAIGrid::ComputeActionButtonRectSlate(TourAIGrid::EAction(A));
+            if (R.bVisible) AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourAIGrid::ActionHitBoxName(TourAIGrid::EAction(A)),true);
+        }
+        const int32 ActiveAi = EffectiveAICount(Car->Menu);
+        for (int32 I = 0; I < ActiveAi; ++I)
+        {
+            const FTourHudRect PrevR = TourAIGrid::ComputeSlotPrevRectSlate(I);
+            const FTourHudRect CentR = TourAIGrid::ComputeSlotCenterRectSlate(I);
+            const FTourHudRect NextR = TourAIGrid::ComputeSlotNextRectSlate(I);
+            if (PrevR.bVisible) AddHitBox(Offset+V(PrevR.X,PrevR.Y)*S,V(PrevR.W,PrevR.H)*S,TourAIGrid::SlotPrevHitBoxName(I),true);
+            if (CentR.bVisible) AddHitBox(Offset+V(CentR.X,CentR.Y)*S,V(CentR.W,CentR.H)*S,TourAIGrid::SlotCenterHitBoxName(I),true);
+            if (NextR.bVisible) AddHitBox(Offset+V(NextR.X,NextR.Y)*S,V(NextR.W,NextR.H)*S,TourAIGrid::SlotNextHitBoxName(I),true);
+        }
+        return;
+    }
     const bool bNoAi = EffectiveAICount(Car->Menu) == 0;
     const bool bFiniteLaps = UsesFiniteLaps(Car->Menu.RaceMode);
     Hit("Home",470,25,140,66); Hit("OpenVehicle",620,25,140,66);
     Hit("OpenTrack",770,25,140,66); Hit("MenuSettings",920,25,140,66);
     Hit(Home?"MenuStart":"Confirm",1216,729,324,94);
     Hit(Home?"MenuQuit":"PageBack",1370,840,170,42);
+    if (!Garage && !bNoAi)
+    {
+        const FTourHudRect Trig = TourAIGrid::ComputeTriggerChipRectSlate(Car->MenuPage);
+        if (Trig.bVisible) Hit(TourAIGrid::TriggerHitBoxName(), Trig.X, Trig.Y, Trig.W, Trig.H);
+    }
     if (Home)
     {
         Hit("ModePrev",454,729,100,94); Hit("ModeNext",554,729,100,94);

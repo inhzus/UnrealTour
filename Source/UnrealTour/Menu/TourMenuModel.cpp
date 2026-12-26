@@ -396,6 +396,7 @@ namespace TourMenu
             case EFocus::RaceMode: return TourLoc::Pick(TEXT("Session mode"), TEXT("\u8D5B\u4E8B\u6A21\u5F0F"));
             case EFocus::LapCount: return TourLoc::Pick(TEXT("Laps"), TEXT("\u5708\u6570"));
             case EFocus::AICount: return TourLoc::Pick(TEXT("Opponents"), TEXT("AI \u8F66\u624B"));
+            case EFocus::AILineup: return TourLoc::Pick(TEXT("AI Cars"), TEXT("AI \u9635\u5BB9"));
             case EFocus::Difficulty: return TourLoc::Pick(TEXT("Difficulty"), TEXT("AI \u96BE\u5EA6"));
             case EFocus::Start: return TourLoc::Pick(TEXT("Start drive"), TEXT("\u5F00\u59CB\u9A7E\u9A76"));
             case EFocus::Settings: return TourLoc::Pick(TEXT("Settings"), TEXT("\u8BBE\u7F6E"));
@@ -755,6 +756,578 @@ namespace TourMenu
         return HumanCount + EffectiveAICount(State);
     }
 
+    namespace
+    {
+        uint32 NextLineupRand(uint32& InOutState)
+        {
+            uint32 X = InOutState;
+            if (X == 0u) X = 0x9E3779B9u;
+            X ^= X << 13;
+            X ^= X >> 17;
+            X ^= X << 5;
+            InOutState = X;
+            return X;
+        }
+
+        bool ParseBoolFlag(const FString& Text, bool& OutValue)
+        {
+            const FString Clean = Text.TrimStartAndEnd();
+            if (Clean.Equals(TEXT("true"), ESearchCase::IgnoreCase) || Clean == TEXT("1") || Clean.Equals(TEXT("yes"), ESearchCase::IgnoreCase))
+            {
+                OutValue = true;
+                return true;
+            }
+            if (Clean.Equals(TEXT("false"), ESearchCase::IgnoreCase) || Clean == TEXT("0") || Clean.Equals(TEXT("no"), ESearchCase::IgnoreCase))
+            {
+                OutValue = false;
+                return true;
+            }
+            return false;
+        }
+
+        bool TryResolveVehicleToken(const FString& Token, ETourVehicleId& OutId)
+        {
+            const FString Clean = Token.TrimStartAndEnd();
+            if (Clean.IsEmpty()) return false;
+            if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(Clean))
+            {
+                OutId = Reg->Model;
+                return true;
+            }
+            return false;
+        }
+
+        TArray<ETourVehicleId> BuildPoolModelsFromMask(uint32 Mask)
+        {
+            TArray<ETourVehicleId> Out;
+            const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+            const int32 Count = FMath::Min(All.Num(), 32);
+            for (int32 I = 0; I < Count; ++I)
+            {
+                if ((Mask & (1u << I)) != 0u)
+                {
+                    Out.Add(All[I].Model);
+                }
+            }
+            if (Out.IsEmpty() && !All.IsEmpty())
+            {
+                Out.Add(All[0].Model);
+            }
+            return Out;
+        }
+
+        void FillSlotsWithSeed(const TArray<ETourVehicleId>& Pool, int32 ActiveCount, uint32 Seed, TArray<ETourVehicleId>& OutSlots)
+        {
+            OutSlots.SetNum(MaxGridCars);
+            if (Pool.IsEmpty()) return;
+
+            const int32 PoolSize = Pool.Num();
+            if (PoolSize == 1)
+            {
+                for (int32 I = 0; I < MaxGridCars; ++I)
+                    OutSlots[I] = Pool[0];
+                return;
+            }
+
+            uint32 Rng = Seed * 0x9E3779B9u + 0x85EBCA6Bu;
+            if (Rng == 0u) Rng = 0x27D4EB2Du;
+
+            const int32 ClampedActive = FMath::Clamp(ActiveCount <= 0 ? MaxGridCars : ActiveCount, 1, MaxGridCars);
+            TArray<ETourVehicleId> ShuffledPool = Pool;
+            for (int32 I = ShuffledPool.Num() - 1; I > 0; --I)
+            {
+                const int32 J = int32(NextLineupRand(Rng) % uint32(I + 1));
+                ShuffledPool.Swap(I, J);
+            }
+
+            // Fill active window [0 .. ClampedActive - 1]:
+            // - If ActiveCount >= PoolSize, include every checked model at least once,
+            //   then draw remaining active slots randomly from Pool, and Fisher-Yates shuffle.
+            // - If ActiveCount < PoolSize, take distinct models from the shuffled pool.
+            TArray<ETourVehicleId> ActiveList;
+            ActiveList.Reserve(ClampedActive);
+            if (ClampedActive >= PoolSize)
+            {
+                for (int32 I = 0; I < PoolSize; ++I)
+                {
+                    ActiveList.Add(Pool[I]);
+                }
+                for (int32 I = PoolSize; I < ClampedActive; ++I)
+                {
+                    const int32 Pick = int32(NextLineupRand(Rng) % uint32(PoolSize));
+                    ActiveList.Add(Pool[Pick]);
+                }
+                for (int32 I = ActiveList.Num() - 1; I > 0; --I)
+                {
+                    const int32 J = int32(NextLineupRand(Rng) % uint32(I + 1));
+                    ActiveList.Swap(I, J);
+                }
+            }
+            else
+            {
+                for (int32 I = 0; I < ClampedActive; ++I)
+                {
+                    ActiveList.Add(ShuffledPool[I]);
+                }
+            }
+
+            for (int32 I = 0; I < ClampedActive; ++I)
+            {
+                OutSlots[I] = ActiveList[I];
+            }
+
+            // Fill tail slots [ClampedActive .. MaxGridCars - 1] so increasing AICount later
+            // immediately reveals varied cars (including any pool models not yet used in ActiveList).
+            TArray<ETourVehicleId> TailList;
+            const int32 TailCount = MaxGridCars - ClampedActive;
+            if (TailCount > 0)
+            {
+                TailList.Reserve(TailCount);
+                if (ClampedActive < PoolSize)
+                {
+                    for (int32 I = ClampedActive; I < PoolSize && TailList.Num() < TailCount; ++I)
+                    {
+                        TailList.Add(ShuffledPool[I]);
+                    }
+                }
+                while (TailList.Num() < TailCount)
+                {
+                    const int32 Pick = int32(NextLineupRand(Rng) % uint32(PoolSize));
+                    TailList.Add(Pool[Pick]);
+                }
+                for (int32 I = TailList.Num() - 1; I > 0; --I)
+                {
+                    const int32 J = int32(NextLineupRand(Rng) % uint32(I + 1));
+                    TailList.Swap(I, J);
+                }
+                for (int32 I = 0; I < TailCount; ++I)
+                {
+                    OutSlots[ClampedActive + I] = TailList[I];
+                }
+            }
+        }
+    }
+
+    int32 VehicleRegistryIndex(ETourVehicleId Id)
+    {
+        const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+        for (int32 I = 0; I < All.Num(); ++I)
+        {
+            if (All[I].Model == Id) return I;
+        }
+        return INDEX_NONE;
+    }
+
+    uint32 AllAIVehiclePoolMask()
+    {
+        const int32 Count = TourVehicleRegistry::All().Num();
+        if (Count <= 0) return 0u;
+        if (Count >= 32) return 0xFFFFFFFFu;
+        return (1u << Count) - 1u;
+    }
+
+    uint32 SanitizeAIVehiclePoolMask(uint32 Mask)
+    {
+        return Mask & AllAIVehiclePoolMask();
+    }
+
+    uint32 DefaultAIVehiclePoolMask(const FMenuState& State)
+    {
+        const FVehicleEntry& SelectedVeh = GetVehicle(State);
+        const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+        const int32 Count = FMath::Min(All.Num(), 32);
+        uint32 Mask = 0u;
+        if (SelectedVeh.VehicleClass == ETourVehicleClass::Gt3)
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                if (All[I].VehicleClass == ETourVehicleClass::Gt3)
+                {
+                    Mask |= (1u << I);
+                }
+            }
+        }
+        else
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                if (SelectedVeh.RegistryId.Equals(All[I].Id, ESearchCase::IgnoreCase))
+                {
+                    Mask |= (1u << I);
+                    break;
+                }
+            }
+        }
+        if (Mask == 0u && Count > 0) Mask = 1u;
+        return Mask;
+    }
+
+    uint32 EffectiveAIVehiclePoolMask(const FMenuState& State)
+    {
+        const uint32 Clean = SanitizeAIVehiclePoolMask(State.AIVehiclePoolMask);
+        return Clean != 0u ? Clean : DefaultAIVehiclePoolMask(State);
+    }
+
+    int32 CountAIVehiclePoolModels(uint32 Mask)
+    {
+        uint32 Clean = SanitizeAIVehiclePoolMask(Mask);
+        int32 Count = 0;
+        while (Clean != 0u)
+        {
+            Count += int32(Clean & 1u);
+            Clean >>= 1;
+        }
+        return Count;
+    }
+
+    ETourVehicleId DefaultAIVehicleForSlot(const FMenuState& State, int32 SlotIndex)
+    {
+        const FVehicleEntry& SelectedVeh = GetVehicle(State);
+        const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+        if (All.IsEmpty()) return ETourVehicleId::Su7Ultra;
+
+        TArray<ETourVehicleId> ClassPool;
+        ETourVehicleId SelectedModel = All[0].Model;
+        for (const auto& Entry : All)
+        {
+            if (SelectedVeh.RegistryId.Equals(Entry.Id, ESearchCase::IgnoreCase))
+            {
+                SelectedModel = Entry.Model;
+                break;
+            }
+        }
+        ClassPool.Add(SelectedModel);
+        if (SelectedVeh.VehicleClass == ETourVehicleClass::Gt3)
+        {
+            for (const auto& Entry : All)
+            {
+                if (Entry.VehicleClass == ETourVehicleClass::Gt3 && Entry.Model != SelectedModel)
+                {
+                    ClassPool.Add(Entry.Model);
+                }
+            }
+        }
+        const int32 PoolIdx = (State.RaceMode == ERaceMode::Spectate)
+            ? WrapIndex(SlotIndex, ClassPool.Num())
+            : WrapIndex(SlotIndex + 1, ClassPool.Num());
+        return ClassPool[PoolIdx];
+    }
+
+    ETourVehicleId ResolveAIVehicleSlot(const FMenuState& State, int32 SlotIndex)
+    {
+        if (State.bUseCustomAILineup && State.AIVehicleSlots.IsValidIndex(SlotIndex) &&
+            VehicleRegistryIndex(State.AIVehicleSlots[SlotIndex]) != INDEX_NONE)
+        {
+            return State.AIVehicleSlots[SlotIndex];
+        }
+        return DefaultAIVehicleForSlot(State, SlotIndex);
+    }
+
+    void EnsureAIVehicleSlotsInitialized(FMenuState& State)
+    {
+        const int32 Existing = State.AIVehicleSlots.Num();
+        if (Existing == MaxGridCars)
+        {
+            for (int32 I = 0; I < MaxGridCars; ++I)
+            {
+                if (VehicleRegistryIndex(State.AIVehicleSlots[I]) == INDEX_NONE)
+                {
+                    State.AIVehicleSlots[I] = DefaultAIVehicleForSlot(State, I);
+                }
+            }
+            return;
+        }
+        State.AIVehicleSlots.SetNum(MaxGridCars);
+        for (int32 I = 0; I < MaxGridCars; ++I)
+        {
+            if (I >= Existing || VehicleRegistryIndex(State.AIVehicleSlots[I]) == INDEX_NONE)
+            {
+                State.AIVehicleSlots[I] = DefaultAIVehicleForSlot(State, I);
+            }
+        }
+    }
+
+    bool ToggleAIVehiclePool(FMenuState& State, ETourVehicleId Id)
+    {
+        const int32 RegIdx = VehicleRegistryIndex(Id);
+        if (RegIdx == INDEX_NONE || RegIdx >= 32) return false;
+
+        const uint32 Bit = (1u << RegIdx);
+        uint32 Mask = EffectiveAIVehiclePoolMask(State);
+        if ((Mask & Bit) != 0u)
+        {
+            // Enforce invariant: at least 1 vehicle model must remain checked.
+            if ((Mask & ~Bit) == 0u)
+            {
+                return false;
+            }
+            Mask &= ~Bit;
+        }
+        else
+        {
+            Mask |= Bit;
+        }
+
+        State.AIVehiclePoolMask = SanitizeAIVehiclePoolMask(Mask);
+        State.bUseCustomAILineup = true;
+        AutoFillAIVehiclesFromPool(State, true);
+        return true;
+    }
+
+    void SetAIVehiclePoolMask(FMenuState& State, uint32 Mask, bool bAutoFill)
+    {
+        uint32 Clean = SanitizeAIVehiclePoolMask(Mask);
+        if (Clean == 0u)
+        {
+            Clean = DefaultAIVehiclePoolMask(State);
+        }
+        State.AIVehiclePoolMask = Clean;
+        State.bUseCustomAILineup = true;
+        if (bAutoFill)
+        {
+            AutoFillAIVehiclesFromPool(State, true);
+        }
+        else
+        {
+            EnsureAIVehicleSlotsInitialized(State);
+        }
+    }
+
+    void AutoFillAIVehiclesFromPool(FMenuState& State, bool bAdvanceSeed)
+    {
+        const uint32 Mask = EffectiveAIVehiclePoolMask(State);
+        State.AIVehiclePoolMask = Mask;
+        State.bUseCustomAILineup = true;
+        const TArray<ETourVehicleId> Pool = BuildPoolModelsFromMask(Mask);
+        const int32 ActiveCount = EffectiveAICount(State);
+        const TArray<ETourVehicleId> PrevSlots = State.AIVehicleSlots;
+
+        auto AdvanceSeed = [&State]()
+        {
+            ++State.AILineupSeed;
+            if (State.AILineupSeed == 0u) State.AILineupSeed = 1u;
+        };
+
+        if (bAdvanceSeed)
+        {
+            AdvanceSeed();
+        }
+        else if (State.AILineupSeed == 0u)
+        {
+            State.AILineupSeed = 1u;
+        }
+
+        FillSlotsWithSeed(Pool, ActiveCount, State.AILineupSeed, State.AIVehicleSlots);
+
+        // When user clicks Random Fill with >=2 models & >=2 active slots, guarantee a visibly
+        // fresh permutation if by coincidence the new seed produced an identical active lineup.
+        const int32 CheckN = FMath::Clamp(ActiveCount <= 0 ? MaxGridCars : ActiveCount, 1, MaxGridCars);
+        if (bAdvanceSeed && Pool.Num() >= 2 && CheckN >= 2 && PrevSlots.Num() >= CheckN)
+        {
+            for (int32 Attempt = 0; Attempt < 4; ++Attempt)
+            {
+                bool bSame = true;
+                for (int32 I = 0; I < CheckN; ++I)
+                {
+                    if (State.AIVehicleSlots[I] != PrevSlots[I]) { bSame = false; break; }
+                }
+                if (!bSame) break;
+                AdvanceSeed();
+                FillSlotsWithSeed(Pool, ActiveCount, State.AILineupSeed, State.AIVehicleSlots);
+            }
+        }
+    }
+
+    void StepAIVehicleSlot(FMenuState& State, int32 SlotIndex, int32 Delta)
+    {
+        if (SlotIndex < 0 || SlotIndex >= MaxGridCars || Delta == 0) return;
+        const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+        if (All.IsEmpty()) return;
+
+        if (!State.bUseCustomAILineup)
+        {
+            State.AIVehicleSlots.SetNum(MaxGridCars);
+            for (int32 I = 0; I < MaxGridCars; ++I)
+            {
+                State.AIVehicleSlots[I] = DefaultAIVehicleForSlot(State, I);
+            }
+            if (SanitizeAIVehiclePoolMask(State.AIVehiclePoolMask) == 0u)
+            {
+                State.AIVehiclePoolMask = DefaultAIVehiclePoolMask(State);
+            }
+        }
+        else
+        {
+            EnsureAIVehicleSlotsInitialized(State);
+        }
+
+        const int32 CurIdx = FMath::Max(0, VehicleRegistryIndex(State.AIVehicleSlots[SlotIndex]));
+        const int32 NextIdx = WrapIndex(CurIdx + Delta, All.Num());
+        State.AIVehicleSlots[SlotIndex] = All[NextIdx].Model;
+        State.bUseCustomAILineup = true;
+    }
+
+    void SetAIVehicleSlot(FMenuState& State, int32 SlotIndex, ETourVehicleId Id)
+    {
+        if (SlotIndex < 0 || SlotIndex >= MaxGridCars) return;
+        if (VehicleRegistryIndex(Id) == INDEX_NONE) return;
+
+        if (!State.bUseCustomAILineup)
+        {
+            State.AIVehicleSlots.SetNum(MaxGridCars);
+            for (int32 I = 0; I < MaxGridCars; ++I)
+            {
+                State.AIVehicleSlots[I] = DefaultAIVehicleForSlot(State, I);
+            }
+            if (SanitizeAIVehiclePoolMask(State.AIVehiclePoolMask) == 0u)
+            {
+                State.AIVehiclePoolMask = DefaultAIVehiclePoolMask(State);
+            }
+        }
+        else
+        {
+            EnsureAIVehicleSlotsInitialized(State);
+        }
+
+        State.AIVehicleSlots[SlotIndex] = Id;
+        State.bUseCustomAILineup = true;
+    }
+
+    void ResetAILineupToDefault(FMenuState& State)
+    {
+        State.bUseCustomAILineup = false;
+        State.AIVehiclePoolMask = 0u;
+        State.AIVehicleSlots.Reset();
+        State.AILineupSeed = 1u;
+    }
+
+    FString FormatAILineupSummary(const FMenuState& State)
+    {
+        if (!State.bUseCustomAILineup)
+        {
+            return TourLoc::Pick(TEXT("AUTO"), TEXT("\u81EA\u52A8"));
+        }
+
+        const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+        const int32 TotalModels = All.Num();
+        const int32 ActiveN = FMath::Clamp(EffectiveAICount(State), 1, MaxGridCars);
+        uint32 ActiveModelsMask = 0u;
+        for (int32 I = 0; I < ActiveN; ++I)
+        {
+            const int32 RegIdx = VehicleRegistryIndex(ResolveAIVehicleSlot(State, I));
+            if (RegIdx >= 0 && RegIdx < 32)
+            {
+                ActiveModelsMask |= (1u << RegIdx);
+            }
+        }
+
+        const uint32 PoolMask = SanitizeAIVehiclePoolMask(State.AIVehiclePoolMask);
+        const bool bOutsidePool = (PoolMask != 0u) && ((ActiveModelsMask & ~PoolMask) != 0u);
+        if (bOutsidePool)
+        {
+            return TourLoc::Pick(TEXT("CUSTOM"), TEXT("\u81EA\u5B9A\u4E49"));
+        }
+
+        TArray<FString> Tags;
+        for (int32 I = 0; I < FMath::Min(TotalModels, 32); ++I)
+        {
+            if ((ActiveModelsMask & (1u << I)) != 0u)
+            {
+                const TCHAR* ShortTag = (All[I].HudShortTag && *All[I].HudShortTag) ? All[I].HudShortTag : All[I].Id;
+                Tags.Add(FString(ShortTag));
+            }
+        }
+
+        if (Tags.IsEmpty())
+        {
+            return TourLoc::Pick(TEXT("AUTO"), TEXT("\u81EA\u52A8"));
+        }
+        if (Tags.Num() == 1)
+        {
+            return Tags[0];
+        }
+        if (Tags.Num() == TotalModels && TotalModels >= 3)
+        {
+            return TourLoc::IsChinese()
+                ? FString(TEXT("\u5168\u90E8\u8F66\u578B"))
+                : FString::Printf(TEXT("ALL %d"), TotalModels);
+        }
+        if (Tags.Num() == 2)
+        {
+            return FString::Printf(TEXT("%s \u00B7 %s"), *Tags[0], *Tags[1]);
+        }
+        return TourLoc::Pick(TEXT("CUSTOM"), TEXT("\u81EA\u5B9A\u4E49"));
+    }
+
+    FString SerializeAIVehiclePool(uint32 Mask)
+    {
+        const uint32 Clean = SanitizeAIVehiclePoolMask(Mask);
+        if (Clean == 0u) return FString();
+        const TArray<TourVehicleRegistry::FVehicleEntry>& All = TourVehicleRegistry::All();
+        TArray<FString> Parts;
+        for (int32 I = 0; I < FMath::Min(All.Num(), 32); ++I)
+        {
+            if ((Clean & (1u << I)) != 0u)
+            {
+                Parts.Add(FString(All[I].MenuId));
+            }
+        }
+        return FString::Join(Parts, TEXT(","));
+    }
+
+    uint32 ParseAIVehiclePool(const FString& Text)
+    {
+        if (Text.TrimStartAndEnd().IsEmpty()) return 0u;
+        TArray<FString> Tokens;
+        Text.ParseIntoArray(Tokens, TEXT(","), true);
+        uint32 Mask = 0u;
+        for (const FString& Tok : Tokens)
+        {
+            ETourVehicleId Id = ETourVehicleId::Su7Ultra;
+            if (TryResolveVehicleToken(Tok, Id))
+            {
+                const int32 RegIdx = VehicleRegistryIndex(Id);
+                if (RegIdx >= 0 && RegIdx < 32)
+                {
+                    Mask |= (1u << RegIdx);
+                }
+            }
+        }
+        return SanitizeAIVehiclePoolMask(Mask);
+    }
+
+    FString SerializeAIVehicleSlots(const TArray<ETourVehicleId>& Slots)
+    {
+        if (Slots.IsEmpty()) return FString();
+        TArray<FString> Parts;
+        const int32 Count = FMath::Min(Slots.Num(), MaxGridCars);
+        Parts.Reserve(Count);
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const auto& Spec = TourVehicleRegistry::ByKind(Slots[I]);
+            Parts.Add(FString(Spec.MenuId));
+        }
+        return FString::Join(Parts, TEXT(","));
+    }
+
+    TArray<ETourVehicleId> ParseAIVehicleSlots(const FString& Text)
+    {
+        TArray<ETourVehicleId> Out;
+        if (Text.TrimStartAndEnd().IsEmpty()) return Out;
+        TArray<FString> Tokens;
+        Text.ParseIntoArray(Tokens, TEXT(","), true);
+        for (const FString& Tok : Tokens)
+        {
+            if (Out.Num() >= MaxGridCars) break;
+            ETourVehicleId Id = ETourVehicleId::Su7Ultra;
+            if (TryResolveVehicleToken(Tok, Id))
+            {
+                Out.Add(Id);
+            }
+        }
+        return Out;
+    }
+
     void MoveFocus(FMenuState& State, int32 Delta)
     {
         State.Focus = WrapIndex(State.Focus + Delta, int32(EFocus::Count));
@@ -843,7 +1416,8 @@ namespace TourMenu
     {
         return !ConfigVersion.IsEmpty() || !Vehicle.IsEmpty() || !PaintByVehicle.IsEmpty() || !Paint.IsEmpty()
             || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty()
-            || !RaceMode.IsEmpty() || !AICount.IsEmpty() || !LapCount.IsEmpty();
+            || !RaceMode.IsEmpty() || !AICount.IsEmpty() || !LapCount.IsEmpty()
+            || !CustomAILineup.IsEmpty() || !AIVehiclePool.IsEmpty() || !AIVehicleSlots.IsEmpty();
     }
 
     bool MigrateLegacyUserConfig(FConfigValues& InOutUser)
@@ -889,6 +1463,9 @@ namespace TourMenu
         Values.RaceMode = ReadValue(File, SectionMenu, TEXT("RaceMode"));
         Values.AICount = ReadValue(File, SectionMenu, TEXT("AICount"));
         Values.LapCount = ReadValue(File, SectionMenu, TEXT("LapCount"));
+        Values.CustomAILineup = ReadValue(File, SectionMenu, TEXT("CustomAILineup"));
+        Values.AIVehiclePool = ReadValue(File, SectionMenu, TEXT("AIVehiclePool"));
+        Values.AIVehicleSlots = ReadValue(File, SectionMenu, TEXT("AIVehicleSlots"));
         Values.SettingsCommand = ReadValue(File, SectionSettings, TEXT("Command"));
         return Values;
     }
@@ -910,6 +1487,9 @@ namespace TourMenu
         File.SetString(SectionMenu, TEXT("RaceMode"), *RaceModeId(State.RaceMode));
         File.SetString(SectionMenu, TEXT("AICount"), *FString::FromInt(EffectiveAICount(State)));
         File.SetString(SectionMenu, TEXT("LapCount"), *FString::FromInt(State.LapCount));
+        File.SetString(SectionMenu, TEXT("CustomAILineup"), State.bUseCustomAILineup ? TEXT("true") : TEXT("false"));
+        File.SetString(SectionMenu, TEXT("AIVehiclePool"), *SerializeAIVehiclePool(State.bUseCustomAILineup ? State.AIVehiclePoolMask : 0u));
+        File.SetString(SectionMenu, TEXT("AIVehicleSlots"), State.bUseCustomAILineup ? *SerializeAIVehicleSlots(State.AIVehicleSlots) : TEXT(""));
         File.SetString(SectionSettings, TEXT("Command"), SettingsCommand.IsEmpty() ? TEXT("") : *SettingsCommand);
         return File.Write(Path, false, TEXT("; UnrealTour main menu selections (generated)\n"));
     }
@@ -1012,6 +1592,55 @@ namespace TourMenu
         {
             SetLapCount(State, FCString::Atoi(*Layer.LapCount));
         }
+        bool bHasParsedPool = false;
+        if (!Layer.AIVehiclePool.IsEmpty())
+        {
+            const uint32 ParsedPool = ParseAIVehiclePool(Layer.AIVehiclePool);
+            if (ParsedPool != 0u)
+            {
+                State.AIVehiclePoolMask = ParsedPool;
+                bHasParsedPool = true;
+            }
+        }
+        bool bHasParsedSlots = false;
+        if (!Layer.AIVehicleSlots.IsEmpty())
+        {
+            TArray<ETourVehicleId> ParsedSlots = ParseAIVehicleSlots(Layer.AIVehicleSlots);
+            if (!ParsedSlots.IsEmpty())
+            {
+                State.AIVehicleSlots = MoveTemp(ParsedSlots);
+                EnsureAIVehicleSlotsInitialized(State);
+                bHasParsedSlots = true;
+            }
+        }
+        if (!Layer.CustomAILineup.IsEmpty())
+        {
+            bool bParsedCustom = false;
+            if (ParseBoolFlag(Layer.CustomAILineup, bParsedCustom))
+            {
+                State.bUseCustomAILineup = bParsedCustom;
+                if (bParsedCustom)
+                {
+                    if (!bHasParsedSlots && bHasParsedPool)
+                    {
+                        AutoFillAIVehiclesFromPool(State, false);
+                    }
+                    else
+                    {
+                        EnsureAIVehicleSlotsInitialized(State);
+                    }
+                }
+            }
+        }
+        else if (bHasParsedSlots)
+        {
+            State.bUseCustomAILineup = true;
+        }
+        else if (bHasParsedPool)
+        {
+            State.bUseCustomAILineup = true;
+            AutoFillAIVehiclesFromPool(State, false);
+        }
     }
 
     void ResolveConfig(FMenuState& State, const FConfigValues& Defaults, const FConfigValues& User,
@@ -1049,6 +1678,9 @@ namespace TourMenu
         int32 ParsedLaps = -1;
         if (FParse::Value(Cmd, TEXT("TourLaps="), ParsedLaps) && ParsedLaps >= 0)
             Values.LapCount = FString::FromInt(ParsedLaps);
+        FParse::Value(Cmd, TEXT("TourCustomAILineup="), Values.CustomAILineup);
+        FParse::Value(Cmd, TEXT("TourAIVehiclePool="), Values.AIVehiclePool, false);
+        FParse::Value(Cmd, TEXT("TourAIVehicleSlots="), Values.AIVehicleSlots, false);
         return Values;
     }
 

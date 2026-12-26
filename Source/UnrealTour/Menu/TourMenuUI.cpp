@@ -2,6 +2,7 @@
 #include "TourMenuModel.h"
 #include "../TourDisplay.h"
 #include "../TourMode.h"
+#include "../HUD/TourSlateAIGrid.h"
 #include "GameFramework/PlayerController.h"
 
 namespace
@@ -65,6 +66,16 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
         if (BoxName == TEXT("QuitConfirmCancel")) { Car->HandleQuitConfirmChoice(false); return true; }
         if (BoxName == TEXT("QuitConfirmQuit")) { Car->HandleQuitConfirmChoice(true); return true; }
         return false;
+    }
+    if (Car->IsAILineupOpen())
+    {
+        return TourAIGrid::HandleHitBox(*Car, BoxName);
+    }
+    if (BoxName == TourAIGrid::TriggerHitBoxName())
+    {
+        Car->MenuSetFocus(EFocus::AILineup);
+        Car->OpenAILineupOverlay();
+        return true;
     }
     const FString Action=BoxName.ToString();
     if (Action.StartsWith(TEXT("RaceMode")))

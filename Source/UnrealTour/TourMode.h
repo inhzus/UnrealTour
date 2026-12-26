@@ -21,6 +21,7 @@
 #include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
 #include "HUD/TourSlatePauseMenu.h"
+#include "HUD/TourSlateAIGrid.h"
 #include "Menu/TourMenuModel.h"
 #include "Mode/TourMenuPrewarmer.h"
 #include "Track/TourTrackRegistry.h"
@@ -240,12 +241,18 @@ public:
     void OpenMenuQuitConfirm(bool bDefaultSelectQuit = false);
     void ResetMenuQuitConfirm();
     void HandleQuitConfirmChoice(bool bConfirmQuit);
+    bool IsAILineupOpen() const { return AILineupOverlay.bOpen; }
+    void OpenAILineupOverlay();
+    void CloseAILineupOverlay();
+    void NotifyAILineupChanged();
+    void HandleAILineupInput(APlayerController* PC, const TourMenu::FGamepadNavEdge& PadNav);
     void EnsureValidHomeFocus();
     void EnsureValidPageFocus();
     void SetMenuSlateNavigationSuppressed(bool bSuppress);
     void FocusGameViewportForMenu(APlayerController* PC, bool bApplyInputMode = false);
     TourMenu::EPage MenuPage = TourMenu::EPage::Home;
     TourMenu::FMenuState MenuBeforeEdit;
+    TourAIGrid::FOverlayState AILineupOverlay;
     bool bMenuDetails = false;
     bool bMenuQuitConfirm = false;
     bool bMenuQuitConfirmSelectQuit = false;

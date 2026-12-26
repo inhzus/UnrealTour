@@ -9,9 +9,11 @@
 #include "TourCircuitDiagram.h"
 #include "../HUD/TourSlatePauseMenu.h"
 #include "../HUD/TourSlateRaceResults.h"
+#include "../HUD/TourSlateAIGrid.h"
 #include "../HUD/TourDisplayInternal.h"
 #include "../TourDisplay.h"
 #include "../TourMode.h"
+#include "../TourRaceSession.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -1119,6 +1121,324 @@ bool FTourRaceResultsModelTest::RunTest(const FString&)
     TestTrue(TEXT("ZH Subtitle includes 银石 GP and 3 圈"),
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("\u94F6\u77F3 GP")) &&
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("3 \u5708")));
+
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAILineupTest, "UnrealTour.Menu.AILineup",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourAILineupTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+
+    struct FScopedRestore
+    {
+        ETourLanguage SavedLang;
+        ETourInputDevice SavedDev;
+        FScopedRestore() : SavedLang(TourLoc::GetLanguage()), SavedDev(TourInput::GetActiveDevice()) {}
+        ~FScopedRestore()
+        {
+            TourLoc::SetLanguage(SavedLang);
+            TourInput::SetActiveDevice(SavedDev);
+        }
+    } Guard;
+
+    const TArray<TourVehicleRegistry::FVehicleEntry>& AllVeh = TourVehicleRegistry::All();
+    TestTrue(TEXT("At least 3 vehicles registered in TourVehicleRegistry"), AllVeh.Num() >= 3);
+
+    // 1. Default state preserves authentic behavior and AUTO summary.
+    FMenuState State;
+    TestFalse(TEXT("Default bUseCustomAILineup is false"), State.bUseCustomAILineup);
+    TestEqual(TEXT("Default AIVehiclePoolMask is 0"), State.AIVehiclePoolMask, 0u);
+    TourLoc::SetLanguage(ETourLanguage::English);
+    TestEqual(TEXT("EN default summary is AUTO"), FormatAILineupSummary(State), FString(TEXT("AUTO")));
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestEqual(TEXT("ZH default summary is 自动"), FormatAILineupSummary(State), FString(TEXT("\u81EA\u52A8")));
+    TourLoc::SetLanguage(ETourLanguage::English);
+
+    // 2. Pool mask invariant: cannot uncheck the last checked vehicle.
+    // Default vehicle is SU7 (index 0) -> default effective pool is {SU7} (1 car).
+    const int32 Su7Idx = VehicleRegistryIndex(ETourVehicleId::Su7Ultra);
+    const int32 HurIdx = VehicleRegistryIndex(ETourVehicleId::HuracanGt3);
+    const int32 P992Idx = VehicleRegistryIndex(ETourVehicleId::Porsche992Gt3R);
+    TestTrue(TEXT("Valid registry indices for SU7/HUR/992"), Su7Idx != INDEX_NONE && HurIdx != INDEX_NONE && P992Idx != INDEX_NONE);
+
+    TestFalse(TEXT("Cannot uncheck last checked model (SU7)"), ToggleAIVehiclePool(State, ETourVehicleId::Su7Ultra));
+    TestFalse(TEXT("Rejected last-uncheck leaves default intact"), State.bUseCustomAILineup);
+
+    // Toggle HUR ON -> pool becomes {SU7, HUR}, auto-fills immediately with both models present.
+    TestTrue(TEXT("Toggle HUR ON succeeds"), ToggleAIVehiclePool(State, ETourVehicleId::HuracanGt3));
+    TestTrue(TEXT("bUseCustomAILineup enabled after pool toggle"), State.bUseCustomAILineup);
+    TestEqual(TEXT("Pool has 2 checked models"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 2);
+    TestEqual(TEXT("AIVehicleSlots sized to MaxGridCars (8)"), State.AIVehicleSlots.Num(), MaxGridCars);
+    {
+        int32 Su7Count = 0, HurCount = 0, P992Count = 0;
+        for (int32 I = 0; I < EffectiveAICount(State); ++I)
+        {
+            const ETourVehicleId V = ResolveAIVehicleSlot(State, I);
+            if (V == ETourVehicleId::Su7Ultra) ++Su7Count;
+            else if (V == ETourVehicleId::HuracanGt3) ++HurCount;
+            else if (V == ETourVehicleId::Porsche992Gt3R) ++P992Count;
+        }
+        TestTrue(TEXT("2-car pool {SU7, HUR} guarantees both SU7 and HUR appear at least once"), Su7Count >= 1 && HurCount >= 1 && P992Count == 0);
+        TestEqual(TEXT("2-car pool summary shows SU7 · HUR"), FormatAILineupSummary(State), FString(TEXT("SU7 \u00B7 HUR")));
+    }
+
+    // Toggle 992 ON -> 3-car pool {SU7, HUR, 992}; all 3 guaranteed present in 7 active AI slots.
+    TestTrue(TEXT("Toggle 992 ON succeeds"), ToggleAIVehiclePool(State, ETourVehicleId::Porsche992Gt3R));
+    TestEqual(TEXT("Pool has 3 checked models"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 3);
+    {
+        int32 Su7Count = 0, HurCount = 0, P992Count = 0;
+        for (int32 I = 0; I < EffectiveAICount(State); ++I)
+        {
+            const ETourVehicleId V = ResolveAIVehicleSlot(State, I);
+            if (V == ETourVehicleId::Su7Ultra) ++Su7Count;
+            else if (V == ETourVehicleId::HuracanGt3) ++HurCount;
+            else if (V == ETourVehicleId::Porsche992Gt3R) ++P992Count;
+        }
+        TestTrue(TEXT("3-car pool guarantees all 3 models appear in active grid"), Su7Count >= 1 && HurCount >= 1 && P992Count >= 1);
+        TestEqual(TEXT("EN 3-car pool summary shows ALL 3"), FormatAILineupSummary(State), FString::Printf(TEXT("ALL %d"), AllVeh.Num()));
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("ZH 3-car pool summary shows 全部车型"), FormatAILineupSummary(State), FString(TEXT("\u5168\u90E8\u8F66\u578B")));
+        TourLoc::SetLanguage(ETourLanguage::English);
+    }
+
+    // Seed determinism & fresh re-roll on Random Fill.
+    const uint32 SeedBefore = State.AILineupSeed;
+    const TArray<ETourVehicleId> SlotsBefore = State.AIVehicleSlots;
+    AutoFillAIVehiclesFromPool(State, true);
+    TestTrue(TEXT("AutoFill advances seed"), State.AILineupSeed != SeedBefore);
+    bool bAnySlotChanged = false;
+    for (int32 I = 0; I < EffectiveAICount(State); ++I)
+    {
+        if (State.AIVehicleSlots[I] != SlotsBefore[I]) { bAnySlotChanged = true; break; }
+    }
+    TestTrue(TEXT("Random Fill produces a visibly fresh permutation"), bAnySlotChanged);
+
+    // Deterministic replay with same seed reproduces exact slots.
+    FMenuState ReplayState = State;
+    ReplayState.AIVehicleSlots.Reset();
+    AutoFillAIVehiclesFromPool(ReplayState, false);
+    TestEqual(TEXT("Deterministic AutoFill with same seed reproduces identical lineup"), ReplayState.AIVehicleSlots, State.AIVehicleSlots);
+
+    // Toggle SU7 OFF -> 2-car pool {HUR, 992}, summary = "HUR · 992".
+    TestTrue(TEXT("Toggle SU7 OFF leaves {HUR, 992}"), ToggleAIVehiclePool(State, ETourVehicleId::Su7Ultra));
+    TestEqual(TEXT("Pool has 2 models {HUR, 992}"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 2);
+    TestEqual(TEXT("Summary is HUR · 992"), FormatAILineupSummary(State), FString(TEXT("HUR \u00B7 992")));
+
+    // Toggle HUR OFF -> 1-car pool {992}; then unchecking 992 must be blocked!
+    TestTrue(TEXT("Toggle HUR OFF leaves {992}"), ToggleAIVehiclePool(State, ETourVehicleId::HuracanGt3));
+    TestEqual(TEXT("Pool has 1 model {992}"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 1);
+    for (int32 I = 0; I < MaxGridCars; ++I)
+    {
+        TestEqual(TEXT("1-car pool fills every slot with 992"), ResolveAIVehicleSlot(State, I), ETourVehicleId::Porsche992Gt3R);
+    }
+    TestEqual(TEXT("1-car pool summary is 992"), FormatAILineupSummary(State), FString(TEXT("992")));
+    TestFalse(TEXT("Unchecking last remaining vehicle 992 is blocked"), ToggleAIVehiclePool(State, ETourVehicleId::Porsche992Gt3R));
+    TestEqual(TEXT("Pool still has 1 model after blocked uncheck"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 1);
+
+    // 3. Per-slot manual override -> summary switches to CUSTOM / 自定义.
+    SetAIVehicleSlot(State, 0, ETourVehicleId::Su7Ultra);
+    SetAIVehicleSlot(State, 1, ETourVehicleId::HuracanGt3);
+    SetAIVehicleSlot(State, 2, ETourVehicleId::Porsche992Gt3R);
+    TestEqual(TEXT("Manual override outside pool shows CUSTOM"), FormatAILineupSummary(State), FString(TEXT("CUSTOM")));
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestEqual(TEXT("ZH manual override shows 自定义"), FormatAILineupSummary(State), FString(TEXT("\u81EA\u5B9A\u4E49")));
+    TourLoc::SetLanguage(ETourLanguage::English);
+
+    const ETourVehicleId Slot0BeforeStep = ResolveAIVehicleSlot(State, 0);
+    StepAIVehicleSlot(State, 0, 1);
+    TestNotEqual(TEXT("StepAIVehicleSlot +1 changes slot vehicle"), ResolveAIVehicleSlot(State, 0), Slot0BeforeStep);
+    StepAIVehicleSlot(State, 0, -1);
+    TestEqual(TEXT("StepAIVehicleSlot -1 restores previous vehicle"), ResolveAIVehicleSlot(State, 0), Slot0BeforeStep);
+
+    // 4. MainMenu.ini round-trip persistence.
+    const FString Dir = MenuTestDir() / TEXT("AILineup");
+    const FString IniPath = Dir / TEXT("MainMenu.ini");
+    IFileManager::Get().DeleteDirectory(*Dir, false, true);
+    TestTrue(TEXT("WriteUserConfig persists custom AI lineup"), WriteUserConfig(IniPath, State, TEXT("")));
+    const FConfigValues Reloaded = ReadConfigFile(IniPath);
+    TestEqual(TEXT("Reloaded CustomAILineup is true"), Reloaded.CustomAILineup, FString(TEXT("true")));
+    TestFalse(TEXT("Reloaded AIVehiclePool non-empty"), Reloaded.AIVehiclePool.IsEmpty());
+    TestFalse(TEXT("Reloaded AIVehicleSlots non-empty"), Reloaded.AIVehicleSlots.IsEmpty());
+
+    FMenuState Restored;
+    ResolveConfig(Restored, ReadConfigFile(DefaultMenuConfigPath()), Reloaded, FConfigValues());
+    TestTrue(TEXT("Restored bUseCustomAILineup is true"), Restored.bUseCustomAILineup);
+    TestEqual(TEXT("Restored AIVehiclePoolMask matches"), Restored.AIVehiclePoolMask, State.AIVehiclePoolMask);
+    TestEqual(TEXT("Restored slot 0 is SU7"), ResolveAIVehicleSlot(Restored, 0), ETourVehicleId::Su7Ultra);
+    TestEqual(TEXT("Restored slot 1 is HUR"), ResolveAIVehicleSlot(Restored, 1), ETourVehicleId::HuracanGt3);
+    TestEqual(TEXT("Restored slot 2 is 992"), ResolveAIVehicleSlot(Restored, 2), ETourVehicleId::Porsche992Gt3R);
+    IFileManager::Get().DeleteDirectory(*Dir, false, true);
+
+    // 5. TourRace::BuildGrid spawns custom mixed SU7 + HUR + 992 grids cleanly across Race, Qualifying, Spectate.
+    {
+        const TArray<TourRace::FGridSlotSpec> RaceGrid = TourRace::BuildGrid(Restored);
+        TestEqual(TEXT("Custom Race grid has 8 cars (Player + 7 AI)"), RaceGrid.Num(), 8);
+        if (RaceGrid.Num() == 8)
+        {
+            TestEqual(TEXT("Race AI slot 0 spawned SU7"), RaceGrid[1].Identity.VehicleId, FString(TEXT("su7-ultra")));
+            TestEqual(TEXT("Race AI slot 1 spawned HUR"), RaceGrid[2].Identity.VehicleId, FString(TEXT("huracan-gt3")));
+            TestEqual(TEXT("Race AI slot 2 spawned 992"), RaceGrid[3].Identity.VehicleId, FString(TEXT("porsche-992-gt3-r")));
+            // Remaining AI slots (3..6) are also 992 -> verify distinct paints across multiple 992s!
+            TestNotEqual(TEXT("Multiple custom 992s receive distinct paints"),
+                RaceGrid[3].Identity.PaintId, RaceGrid[4].Identity.PaintId);
+        }
+
+        // Spectate 8 AI uses slots 0..7 directly.
+        FMenuState SpecState = Restored;
+        SetRaceMode(SpecState, ERaceMode::Spectate);
+        SetAICount(SpecState, 8);
+        const TArray<TourRace::FGridSlotSpec> SpecGrid = TourRace::BuildGrid(SpecState);
+        TestEqual(TEXT("Custom Spectate grid has 8 AI cars"), SpecGrid.Num(), 8);
+        if (SpecGrid.Num() == 8)
+        {
+            TestEqual(TEXT("Spectate car 0 spawned SU7"), SpecGrid[0].Identity.VehicleId, FString(TEXT("su7-ultra")));
+            TestEqual(TEXT("Spectate car 1 spawned HUR"), SpecGrid[1].Identity.VehicleId, FString(TEXT("huracan-gt3")));
+            TestEqual(TEXT("Spectate car 2 spawned 992"), SpecGrid[2].Identity.VehicleId, FString(TEXT("porsche-992-gt3-r")));
+        }
+
+        // Qualifying 1 AI uses slot 0.
+        FMenuState QualiState = Restored;
+        SetRaceMode(QualiState, ERaceMode::Qualifying);
+        SetAICount(QualiState, 1);
+        SetAIVehicleSlot(QualiState, 0, ETourVehicleId::Porsche992Gt3R);
+        const TArray<TourRace::FGridSlotSpec> QualiGrid = TourRace::BuildGrid(QualiState);
+        TestEqual(TEXT("Qualifying 1-AI grid has 2 cars"), QualiGrid.Num(), 2);
+        if (QualiGrid.Num() == 2)
+        {
+            TestEqual(TEXT("Qualifying 1-AI spawned custom 992"), QualiGrid[1].Identity.VehicleId, FString(TEXT("porsche-992-gt3-r")));
+        }
+
+        // CLI GridSpec override takes precedence over custom AI lineup (protects CI automation!).
+        const TArray<TourRace::FGridSlotSpec> CliGrid = TourRace::BuildGrid(SpecState, TEXT("GT3:corsa:ApexHunter,GT3:abissale:PrecisionPace"));
+        TestEqual(TEXT("CLI GridSpec override still spawns exact 2 GT3s"), CliGrid.Num(), 2);
+        if (CliGrid.Num() == 2)
+        {
+            TestEqual(TEXT("CLI GridSpec overrides slot 0 to huracan-gt3"), CliGrid[0].Identity.VehicleId, FString(TEXT("huracan-gt3")));
+        }
+    }
+
+    // 6. ResetAILineupToDefault restores clean default behavior.
+    ResetAILineupToDefault(State);
+    TestFalse(TEXT("Reset clears bUseCustomAILineup"), State.bUseCustomAILineup);
+    TestEqual(TEXT("Reset clears AIVehiclePoolMask"), State.AIVehiclePoolMask, 0u);
+    TestEqual(TEXT("Reset restores AUTO summary"), FormatAILineupSummary(State), FString(TEXT("AUTO")));
+    {
+        const TArray<TourRace::FGridSlotSpec> DefaultSu7Grid = TourRace::BuildGrid(State);
+        TestEqual(TEXT("Default SU7 Race grid spawns 8 cars"), DefaultSu7Grid.Num(), 8);
+        for (int32 I = 1; I < DefaultSu7Grid.Num(); ++I)
+        {
+            TestEqual(TEXT("Default SU7 AI stays su7-ultra"), DefaultSu7Grid[I].Identity.VehicleId, FString(TEXT("su7-ultra")));
+        }
+    }
+
+    // 7. TourAIGrid UI Overlay geometry, non-overlap across 2/3/4 vehicles, hit-testing & navigation.
+    {
+        using namespace TourAIGrid;
+        const FTourHudRect CardD = ComputeCardRectDesign();
+        TestTrue(TEXT("AI Lineup card centered horizontally at 1080p"),
+            FMath::IsNearlyEqual(CardD.X + CardD.W * 0.5f, TourHudLayout::DesignRefW * 0.5f, 0.01f));
+
+        // Data-driven pool chips fit inside card without overlap for 2, 3, and 4 vehicles.
+        for (const int32 VehN : {2, 3, 4})
+        {
+            float PrevRight = -1.f;
+            for (int32 I = 0; I < VehN; ++I)
+            {
+                const FTourHudRect C = ComputePoolChipRectDesign(I, VehN);
+                TestTrue(*FString::Printf(TEXT("Pool chip %d/%d inside card"), I, VehN),
+                    C.bVisible && C.X >= ContentDesignX - 0.1f && C.X + C.W <= ContentDesignX + ContentDesignW + 0.5f);
+                if (PrevRight > 0.f)
+                {
+                    TestTrue(*FString::Printf(TEXT("Pool chip %d/%d does not overlap previous"), I, VehN), C.X >= PrevRight + 4.f);
+                }
+                PrevRight = C.X + C.W;
+            }
+        }
+
+        // All 8 AI slot rows & steppers fit strictly above footer without overlapping each other.
+        for (int32 I = 0; I < MaxGridCars; ++I)
+        {
+            const FTourHudRect Row = ComputeSlotRowRectDesign(I);
+            const FTourHudRect Prev = ComputeSlotPrevRectDesign(I);
+            const FTourHudRect Cent = ComputeSlotCenterRectDesign(I);
+            const FTourHudRect Next = ComputeSlotNextRectDesign(I);
+            TestTrue(*FString::Printf(TEXT("Slot row %d strictly above footer"), I),
+                Row.bVisible && Row.Y + Row.H < FooterDesignY);
+            TestTrue(*FString::Printf(TEXT("Slot %d stepper controls strictly ordered"), I),
+                Prev.X + Prev.W < Cent.X && Cent.X + Cent.W < Next.X && Next.X + Next.W < CardDesignX + CardDesignW);
+        }
+
+        // Hit-testing in Slate coordinates.
+        const FTourHudRect Chip1S = ComputePoolChipRectSlate(1, AllVeh.Num());
+        const FAIGridHit HitChip = HitTestSlate(Chip1S.X + Chip1S.W * 0.5f, Chip1S.Y + Chip1S.H * 0.5f, AllVeh.Num(), 7);
+        TestTrue(TEXT("HitTestSlate detects PoolChip 1"), HitChip.Kind == EHitKind::PoolChip && HitChip.Index == 1);
+
+        const FTourHudRect RandS = ComputeActionButtonRectSlate(EAction::RandomFill);
+        const FAIGridHit HitRand = HitTestSlate(RandS.X + RandS.W * 0.5f, RandS.Y + RandS.H * 0.5f, AllVeh.Num(), 7);
+        TestTrue(TEXT("HitTestSlate detects RandomFill button"), HitRand.Kind == EHitKind::ActionButton && HitRand.Index == int32(EAction::RandomFill));
+
+        const FTourHudRect Slot3NextS = ComputeSlotNextRectSlate(3);
+        const FAIGridHit HitNext = HitTestSlate(Slot3NextS.X + Slot3NextS.W * 0.5f, Slot3NextS.Y + Slot3NextS.H * 0.5f, AllVeh.Num(), 7);
+        TestTrue(TEXT("HitTestSlate detects SlotNext 3"), HitNext.Kind == EHitKind::SlotNext && HitNext.Index == 3);
+
+        const FAIGridHit HitOut = HitTestSlate(10.f, 10.f, AllVeh.Num(), 7);
+        TestTrue(TEXT("HitTestSlate detects OutsideScrim"), HitOut.Kind == EHitKind::OutsideScrim);
+
+        // Hitbox name round-trip.
+        FAIGridHit Parsed;
+        TestTrue(TEXT("PoolChip hitbox round-trip"), ParseHitBoxName(PoolChipHitBoxName(2), Parsed) && Parsed.Kind == EHitKind::PoolChip && Parsed.Index == 2);
+        TestTrue(TEXT("Action hitbox round-trip"), ParseHitBoxName(ActionHitBoxName(EAction::ResetDefault), Parsed) && Parsed.Kind == EHitKind::ActionButton && Parsed.Index == int32(EAction::ResetDefault));
+        TestTrue(TEXT("SlotPrev hitbox round-trip"), ParseHitBoxName(SlotPrevHitBoxName(5), Parsed) && Parsed.Kind == EHitKind::SlotPrev && Parsed.Index == 5);
+        TestTrue(TEXT("SlotNext hitbox round-trip"), ParseHitBoxName(SlotNextHitBoxName(6), Parsed) && Parsed.Kind == EHitKind::SlotNext && Parsed.Index == 6);
+
+        // Trigger chip visibility on HOME & CIRCUIT, hidden on GARAGE.
+        TestTrue(TEXT("Trigger chip visible on Home"), ComputeTriggerChipRectSlate(EPage::Home).bVisible);
+        TestTrue(TEXT("Trigger chip visible on Circuit"), ComputeTriggerChipRectSlate(EPage::Track).bVisible);
+        TestFalse(TEXT("Trigger chip hidden on Garage"), ComputeTriggerChipRectSlate(EPage::Vehicle).bVisible);
+
+        // Keyboard/Gamepad focus navigation state machine.
+        FOverlayState Nav;
+        FMenuState NavMenu;
+        Nav.Open(AllVeh.Num(), 7);
+        TestTrue(TEXT("Overlay starts open on PoolChips[0]"), Nav.bOpen && Nav.Zone == EZone::PoolChips && Nav.PoolIndex == 0);
+        Nav.MoveHorizontal(1, NavMenu, AllVeh.Num(), 7);
+        TestEqual(TEXT("Right moves to PoolChips[1]"), Nav.PoolIndex, 1);
+        bool bChanged = false, bClose = false;
+        Nav.Activate(NavMenu, AllVeh.Num(), 7, bChanged, bClose);
+        TestTrue(TEXT("Activate on PoolChips[1] toggles HUR and auto-fills"), bChanged && !bClose && NavMenu.bUseCustomAILineup);
+
+        Nav.MoveVertical(1, AllVeh.Num(), 7);
+        TestTrue(TEXT("Down moves to Actions"), Nav.Zone == EZone::Actions);
+        Nav.MoveVertical(1, AllVeh.Num(), 7);
+        TestTrue(TEXT("Down moves to Slots[0]"), Nav.Zone == EZone::Slots && Nav.SlotIndex == 0);
+        const ETourVehicleId Slot0Pre = ResolveAIVehicleSlot(NavMenu, 0);
+        TestTrue(TEXT("Right on Slots[0] steps AI vehicle"), Nav.MoveHorizontal(1, NavMenu, AllVeh.Num(), 7));
+        TestNotEqual(TEXT("Slot 0 vehicle changed on Right"), ResolveAIVehicleSlot(NavMenu, 0), Slot0Pre);
+
+        // Up from PoolChips wraps to last active slot (6).
+        Nav.Zone = EZone::PoolChips;
+        Nav.MoveVertical(-1, AllVeh.Num(), 7);
+        TestTrue(TEXT("Up from PoolChips wraps to Slots[6]"), Nav.Zone == EZone::Slots && Nav.SlotIndex == 6);
+
+        // Activate Done closes cleanly.
+        Nav.Zone = EZone::Actions;
+        Nav.ActionIndex = int32(EAction::Done);
+        Nav.Activate(NavMenu, AllVeh.Num(), 7, bChanged, bClose);
+        TestTrue(TEXT("Activate on Done requests close"), bClose);
+
+        // EN + zh-CN localization parity (explicit UTF-16 codepoints).
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("EN Trigger label"), FString(TriggerActionLabel()), FString(TEXT("AI CARS")));
+        TestEqual(TEXT("EN Modal title"), FString(ModalTitleLabel()), FString(TEXT("AI OPPONENT LINEUP")));
+        TestEqual(TEXT("EN Random Fill"), FString(ActionButtonLabel(EAction::RandomFill)), FString(TEXT("RANDOM FILL")));
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("ZH Trigger label"), FString(TriggerActionLabel()), FString(TEXT("AI \u9635\u5BB9")));
+        TestEqual(TEXT("ZH Modal title"), FString(ModalTitleLabel()), FString(TEXT("\u81EA\u5B9A\u4E49 AI \u9635\u5BB9")));
+        TestEqual(TEXT("ZH Random Fill"), FString(ActionButtonLabel(EAction::RandomFill)), FString(TEXT("\u968F\u673A\u91CD\u586B")));
+        TestEqual(TEXT("ZH Default button"), FString(ActionButtonLabel(EAction::ResetDefault)), FString(TEXT("\u6062\u590D\u9ED8\u8BA4")));
+    }
 
     return !HasAnyErrors();
 }

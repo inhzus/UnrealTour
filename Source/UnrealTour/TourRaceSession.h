@@ -73,6 +73,10 @@ namespace TourRace
         const FString& CliGridSpec = FString(),
         const TourCircuit::FTourCircuitSurvey* Survey = nullptr);
 
+    // Authentic AI driver display name for slot ordinal [0..MaxGridCars-1] (shared with AI Lineup UI).
+    const TCHAR* AiSlotDisplayName(int32 AiOrdinal);
+    const TCHAR* AiSlotShortCode(int32 AiOrdinal);
+
     // Compute world-space spawn transform on the circuit centerline + lateral offset.
     FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotSpec& Slot, double BaseZCm = 51.0);
 

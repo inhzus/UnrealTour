@@ -1,5 +1,6 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
+#include "../Vehicle/Physics/TourBrakePlanner.h"
 
 void FTourTelemetry::FTire::Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians)
 {
@@ -458,13 +459,55 @@ ETourBrakeCuePhase EvaluateBrakeCuePhase(
     if (Cue.bBrake)
     {
         const bool bResponding = (BrakeInput >= 0.20f) || bAbsActive;
-        return bResponding ? ETourBrakeCuePhase::BrakeResponding : ETourBrakeCuePhase::BrakeUrgent;
+        if (bResponding)
+        {
+            return ETourBrakeCuePhase::BrakeResponding;
+        }
+        // Pillar 4: reserve pulsing BrakeUrgent strictly for genuine late braking
+        // (MarginM < UrgentLateMarginM = -8.0 m without braking); on-time cue uses crisp BrakeOptimal.
+        return (Cue.MarginM < TourBrakePlanner::BrakeCueCalibration::UrgentLateMarginM)
+            ? ETourBrakeCuePhase::BrakeUrgent
+            : ETourBrakeCuePhase::BrakeOptimal;
     }
-    if (Cue.MarginM > 0. && FMath::IsFinite(SpeedKph) && SpeedKph > Cue.TargetKph + 2.16)
+    const double SpeedMps = FMath::IsFinite(SpeedKph) ? FMath::Max(0., SpeedKph / 3.6) : 0.;
+    const double HorizonM = (Cue.PrepareHorizonM > 1.0 && FMath::IsFinite(Cue.PrepareHorizonM))
+        ? Cue.PrepareHorizonM
+        : FMath::Clamp(
+            TourBrakePlanner::BrakeCueCalibration::PrepareTimeHorizonS * SpeedMps,
+            TourBrakePlanner::BrakeCueCalibration::PrepareHorizonMinM,
+            TourBrakePlanner::BrakeCueCalibration::PrepareHorizonMaxM);
+    if (Cue.MarginM > HorizonM)
+    {
+        return ETourBrakeCuePhase::Idle;
+    }
+    const double SpeedExcessKph = TourBrakePlanner::BrakeCueCalibration::BrakeSpeedExcessMps * 3.6;
+    if (Cue.MarginM > 0. && FMath::IsFinite(SpeedKph) && SpeedKph > Cue.TargetKph + SpeedExcessKph)
     {
         return ETourBrakeCuePhase::Prepare;
     }
     return ETourBrakeCuePhase::Advisory;
+}
+
+float ComputeBrakePrepareProgress(
+    const TourDrive::FBrakeCue& Cue,
+    double SpeedKph)
+{
+    if (Cue.Turn <= 0 || !FMath::IsFinite(Cue.MarginM))
+    {
+        return 0.f;
+    }
+    if (Cue.bBrake || Cue.MarginM <= 0.)
+    {
+        return 1.f;
+    }
+    const double SpeedMps = FMath::IsFinite(SpeedKph) ? FMath::Max(0., SpeedKph / 3.6) : 0.;
+    const double HorizonM = (Cue.PrepareHorizonM > 1.0 && FMath::IsFinite(Cue.PrepareHorizonM))
+        ? Cue.PrepareHorizonM
+        : FMath::Clamp(
+            TourBrakePlanner::BrakeCueCalibration::PrepareTimeHorizonS * SpeedMps,
+            TourBrakePlanner::BrakeCueCalibration::PrepareHorizonMinM,
+            TourBrakePlanner::BrakeCueCalibration::PrepareHorizonMaxM);
+    return FMath::Clamp(float(1.0 - Cue.MarginM / FMath::Max(1.0, HorizonM)), 0.f, 1.f);
 }
 
 FString FormatSignedMarginM(double MarginM)

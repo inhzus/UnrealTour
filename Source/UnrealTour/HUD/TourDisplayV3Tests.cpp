@@ -175,35 +175,60 @@ bool FTourDisplayV3BrakingAndTelemetryTest::RunTest(const FString&)
 {
     using namespace TourHudLayout;
 
-    // 1. Braking-cue state machine: Idle -> Advisory -> Prepare -> BrakeUrgent -> BrakeResponding -> Release.
+    // 1. Braking-cue state machine: Idle -> Advisory -> Prepare (with smooth countdown bar)
+    //    -> BrakeOptimal (crisp on-time) -> BrakeUrgent (late < -8 m) -> BrakeResponding -> Release.
     TourDrive::FBrakeCue Cue;
     TestEqual(TEXT("Empty cue is Idle"), EvaluateBrakeCuePhase(true, Cue, 180., 0.f, false), ETourBrakeCuePhase::Idle);
+    TestEqual(TEXT("Empty cue countdown progress is 0"), ComputeBrakePrepareProgress(Cue, 180.), 0.f);
 
     Cue.Turn = 3;
     Cue.bRight = true;
     Cue.TargetKph = 92.;
-    Cue.MarginM = 42.;
+    Cue.PrepareHorizonM = 90.;
+    Cue.MarginM = 140.;
     Cue.bBrake = false;
+    TestEqual(TEXT("Beyond PrepareHorizonM stays calm Idle (no 200 m early Prepare)"),
+        EvaluateBrakeCuePhase(true, Cue, 226., 0.f, false), ETourBrakeCuePhase::Idle);
+    TestEqual(TEXT("Countdown progress beyond horizon clamps to 0"),
+        ComputeBrakePrepareProgress(Cue, 226.), 0.f);
+
+    Cue.MarginM = 45.;
     TestEqual(TEXT("Hidden cue forces Idle"), EvaluateBrakeCuePhase(false, Cue, 220., 0.f, false), ETourBrakeCuePhase::Idle);
     TestEqual(TEXT("Already below target+2.16 is static Advisory"), EvaluateBrakeCuePhase(true, Cue, 93., 0.f, false), ETourBrakeCuePhase::Advisory);
-    TestEqual(TEXT("Approaching faster than target+2.16 with +Margin is Prepare"),
+    TestEqual(TEXT("Approaching faster than target+2.16 inside horizon is Prepare"),
         EvaluateBrakeCuePhase(true, Cue, 226., 0.f, false), ETourBrakeCuePhase::Prepare);
     TestEqual(TEXT("Manual brake without bBrake stays Prepare"),
         EvaluateBrakeCuePhase(true, Cue, 226., 0.85f, true), ETourBrakeCuePhase::Prepare);
+    TestTrue(TEXT("Prepare countdown fill is 0.50 halfway through horizon"),
+        FMath::IsNearlyEqual(ComputeBrakePrepareProgress(Cue, 226.), 0.50f, 1.e-3f));
+    Cue.MarginM = 9.;
+    TestTrue(TEXT("Prepare countdown fill reaches 0.90 near brake point"),
+        FMath::IsNearlyEqual(ComputeBrakePrepareProgress(Cue, 226.), 0.90f, 1.e-3f));
 
     Cue.bBrake = true;
+    Cue.MarginM = 0.;
+    TestEqual(TEXT("On-time bBrake at Margin=0 without pedal is crisp BrakeOptimal (not Urgent)"),
+        EvaluateBrakeCuePhase(true, Cue, 221., 0.05f, false), ETourBrakeCuePhase::BrakeOptimal);
     Cue.MarginM = -4.;
-    TestEqual(TEXT("bBrake without pedal response is BrakeUrgent"),
+    TestEqual(TEXT("Slightly past Margin=-4 m without pedal stays BrakeOptimal (threshold is -8 m)"),
+        EvaluateBrakeCuePhase(true, Cue, 221., 0.05f, false), ETourBrakeCuePhase::BrakeOptimal);
+    Cue.MarginM = -8.0;
+    TestEqual(TEXT("Exact boundary Margin=-8.0 m stays BrakeOptimal"),
+        EvaluateBrakeCuePhase(true, Cue, 221., 0.05f, false), ETourBrakeCuePhase::BrakeOptimal);
+    Cue.MarginM = -8.5;
+    TestEqual(TEXT("Genuine late braking Margin < -8.0 m without pedal escalates to BrakeUrgent"),
         EvaluateBrakeCuePhase(true, Cue, 221., 0.05f, false), ETourBrakeCuePhase::BrakeUrgent);
-    TestEqual(TEXT("bBrake with BrakeInput >= 0.20 is BrakeResponding"),
+    TestEqual(TEXT("Late braking with BrakeInput >= 0.20 transitions to BrakeResponding"),
         EvaluateBrakeCuePhase(true, Cue, 160., 0.20f, false), ETourBrakeCuePhase::BrakeResponding);
-    TestEqual(TEXT("bBrake with ABS active is BrakeResponding even below 0.20 pedal"),
+    TestEqual(TEXT("Late braking with ABS active transitions to BrakeResponding even below 0.20 pedal"),
         EvaluateBrakeCuePhase(true, Cue, 150., 0.10f, true), ETourBrakeCuePhase::BrakeResponding);
-    TestEqual(TEXT("Releasing brake while bBrake holds returns to BrakeUrgent"),
+    TestEqual(TEXT("Releasing brake while late (< -8 m) returns to BrakeUrgent"),
         EvaluateBrakeCuePhase(true, Cue, 150., 0.0f, false), ETourBrakeCuePhase::BrakeUrgent);
-    Cue.MarginM = 5.;
-    TestEqual(TEXT("Positive margin with held bBrake stays BrakeUrgent"),
-        EvaluateBrakeCuePhase(true, Cue, 150., 0.f, false), ETourBrakeCuePhase::BrakeUrgent);
+    Cue.MarginM = 4.;
+    TestEqual(TEXT("Held bBrake inside 6 m hysteresis band with positive margin is BrakeOptimal"),
+        EvaluateBrakeCuePhase(true, Cue, 150., 0.f, false), ETourBrakeCuePhase::BrakeOptimal);
+    TestEqual(TEXT("Countdown progress while bBrake active is 1.0"),
+        ComputeBrakePrepareProgress(Cue, 150.), 1.f);
 
     // 2. GT3 suggested target gear derivation & EV omission.
     const double Gt3Ratios[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};

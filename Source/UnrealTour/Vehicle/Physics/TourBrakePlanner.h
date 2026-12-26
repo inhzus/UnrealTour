@@ -8,6 +8,46 @@
 // for transients, combined slip and driver reaction.
 namespace TourBrakePlanner
 {
+    // Named SI calibration constants for the 3D plan-coupled player brake cue (Item 217).
+    // Every constant has explicit physical units and engineering rationale; verified by
+    // FTourBrakeCueSynergyTest and FTourDisplayV3BrakingAndTelemetryTest across Spa & Silverstone.
+    namespace BrakeCueCalibration
+    {
+        // [Rationale] Visual anticipation lead time (s) for a driver already watching the Prepare
+        // countdown bar; replaces 0.25 s surprise hazard latency so Margin=0 lands +4..+10 m ahead of optimal.
+        inline constexpr double DefaultLeadTimeS = 0.05;          // s
+        // [Rationale] Shared 3D player reference plan lateral grip utilization (dimensionless, 0..1).
+        inline constexpr double PlanLateralUse = 0.93;            // dimensionless
+        // [Rationale] Shared 3D player reference plan straight-line braking utilization (dimensionless, 0..1).
+        inline constexpr double PlanBrakeUse = 0.93;              // dimensionless
+        // [Rationale] Shared 3D player reference plan aerodynamic downforce trust factor (dimensionless, 0..1).
+        inline constexpr double PlanDownforceUse = 0.96;          // dimensionless
+        // [Physical] Friction-ellipse combined-slip exponent p in (1 - r_lat^2)^p for human trail-braking.
+        inline constexpr double PlanTrailBrakeExponent = 0.52;    // dimensionless
+        // [Physical] Effective active braking aero deployment fraction during heavy straight braking
+        // (TourBrakeAero AttackTauS = 0.12 s reaches 95% deployment within 0.36 s).
+        inline constexpr double ActiveAeroCueFraction = 0.90;     // dimensionless
+        // [Rationale] Maximum forward lookahead distance along centerline for candidate upcoming bends (m).
+        inline constexpr double MaxBendLookaheadM = 450.0;        // m
+        // [Rationale] Calm Prepare countdown horizon time constant (s): ~1.5 s gives clear anticipation
+        // without prematurely lighting before Spa Start/Finish line.
+        inline constexpr double PrepareTimeHorizonS = 1.50;       // s
+        // [Rationale] Minimum and maximum Prepare countdown horizon distance clamps (m).
+        inline constexpr double PrepareHorizonMinM = 45.0;        // m
+        inline constexpr double PrepareHorizonMaxM = 115.0;       // m
+        // [Rationale] Bounded anti-flicker hysteresis distance (m) for releasing an active bBrake cue;
+        // eliminates permanent red latch when the driver lifts or slows past Margin = +6 m.
+        inline constexpr double BrakeReleaseHysteresisM = 6.0;    // m
+        // [Rationale] Excess speed deadband above corner apex speed (m/s) required to trigger bBrake.
+        inline constexpr double BrakeSpeedExcessMps = 0.60;       // m/s (~2.16 km/h)
+        // [Rationale] Live grip threshold below which the 3D plan speed profile scales by sqrt(LiveGripScale).
+        inline constexpr double GripDegradeThreshold = 0.98;      // dimensionless
+        // [Rationale] Distance ahead of apex (m) within which pinched-inside lateral offset trims corner speed.
+        inline constexpr double PinchedEntryWindowM = 90.0;       // m
+        // [Rationale] Margin threshold (m) below which an unbraked cue escalates from optimal Brake to BrakeUrgent.
+        inline constexpr double UrgentLateMarginM = -8.0;         // m
+    }
+
     struct FBrakeEnvelope
     {
         double MassKg = 2435.;
@@ -15,6 +55,7 @@ namespace TourBrakePlanner
         double AirDensity = 1.225;
         double Mu = 1.44;
         double LoadRefN = 6600.;
+        double FrontLoadRefN = 0.; // Optional staggered front-axle load reference (N); 0 = use LoadRefN
         double RearLoadRefN = 0.; // Optional staggered rear-axle load reference (N); 0 = use LoadRefN
         double LoadSlope = .06;
         double LoadClampMin = .74;
@@ -127,6 +168,7 @@ namespace TourBrakePlanner
     struct FRouteBrakePlan
     {
         TArray<FRouteSample> Samples;
+        TArray<FBendWindow> Bends;
         double TotalLineLengthM = 0.;
         double CenterlineLengthM = 0.;
         FBrakeEnvelope Envelope;
@@ -137,6 +179,7 @@ namespace TourBrakePlanner
         double CurvatureAtCenterStationM(double CenterStationM) const;
         double OffsetAtCenterStationM(double CenterStationM) const;
         double AccelAtCenterStationM(double CenterStationM) const;
+        double GradeAtCenterStationM(double CenterStationM) const;
     };
 
     struct FBrakeCueQuery
@@ -149,6 +192,7 @@ namespace TourBrakePlanner
         double DistanceToCornerM = 0.;
         double BrakePointStationM = 0.;
         double ApexStationM = 0.;
+        double PrepareHorizonM = 0.;
     };
 
     struct FDecelBreakdown

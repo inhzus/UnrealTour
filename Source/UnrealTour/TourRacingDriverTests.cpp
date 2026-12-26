@@ -2,6 +2,7 @@
 #include "TourRacingDriver.h"
 #include "TourManual.h"
 #include "Track/CircuitLayout.h"
+#include "Track/TourTrackRegistry.h"
 #include "Vehicle/TourVehicleRegistry.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeHardware.h"
@@ -418,92 +419,426 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourBrakeCueSynergyTest,"UnrealTour.Drive.Brak
 bool FTourBrakeCueSynergyTest::RunTest(const FString&)
 {
     using namespace TourDrive;
-    TArray<FVector> Samples;
-    ATourTrack::BuildCenterline(Samples);
-    FRoute Road;
-    Road.Init(Samples, ATourTrack::HalfWidth);
+    using namespace TourBrakePlanner;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilverstoneSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+
+    FRoute SilvRoad, SpaRoad;
+    SilvRoad.InitFromSurvey(SilverstoneSurvey);
+    SpaRoad.InitFromSurvey(SpaSurvey);
+
+    // Build all 3 vehicle envelopes (SU7 Ultra, Huracan GT3 EVO2, Porsche 911 GT3 R 992).
+    FVehicleEnvelope Su7Env;
+    Su7Env.UseUltra(1.0, false, TEXT("race"));
 
     TourUltra::FVehicleState Gt3State;
-    Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
     FVehicleEnvelope Gt3Env;
     Gt3Env.UseGT3(1.0, Gt3State);
-    TestTrue(TEXT("GT3 planner envelope carries Step 9 staggered RearLoadRefN and Brembo hardware torques"),
+
+    TourUltra::FVehicleState P992State;
+    P992State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::Porsche992Gt3R));
+    FVehicleEnvelope P992Env;
+    P992Env.UseGT3(1.0, P992State);
+
+    // 1. Verify staggered FrontLoadRefN & RearLoadRefN propagate into BuildBrakeEnvelope() and DecelAtSpeed().
+    TestTrue(TEXT("Huracan GT3 carries staggered FrontLoadRefN/RearLoadRefN and Brembo torques"),
+        FMath::IsNearlyEqual(Gt3Env.FrontLoadRefN, Gt3State.FrontLoadRefN, 1.e-3) &&
         FMath::IsNearlyEqual(Gt3Env.RearLoadRefN, Gt3State.RearLoadRefN, 1.e-3) &&
-        Gt3Env.RearLoadRefN > Gt3Env.LoadRefN + 400. &&
+        Gt3Env.RearLoadRefN > Gt3Env.FrontLoadRefN + 700. &&
+        FMath::IsNearlyEqual(Gt3Env.BuildBrakeEnvelope().FrontLoadRefN, Gt3State.FrontLoadRefN, 1.e-3) &&
         FMath::IsNearlyEqual(Gt3Env.BuildBrakeEnvelope().RearLoadRefN, Gt3State.RearLoadRefN, 1.e-3) &&
         FMath::IsNearlyEqual(Gt3Env.BrakeTorqueFrontNm,
             TourBrakeHardware::FullPedalTorqueNm(Gt3State.BrakeControllerConfig.Hardware, true), 1.e-3) &&
         FMath::IsNearlyEqual(Gt3Env.BrakeTorqueRearNm,
             TourBrakeHardware::FullPedalTorqueNm(Gt3State.BrakeControllerConfig.Hardware, false), 1.e-3));
-    const TourBrakePlanner::FRouteBrakePlan Gt3Plan = FRacingDriver::BuildSharedHighPlan(Road, Gt3Env, 0.);
-    TestTrue(TEXT("Shared GT3 High-tier route plan is valid"), Gt3Plan.IsValid());
-
-    FVehicleEnvelope Su7Env;
-    Su7Env.UseUltra(1.0, false, TEXT("race"));
-    const TourBrakePlanner::FRouteBrakePlan Su7Plan = FRacingDriver::BuildSharedHighPlan(Road, Su7Env, 0.);
-    TestTrue(TEXT("Shared SU7 High-tier route plan is valid"), Su7Plan.IsValid());
-
-    // 1. Verify High-tier AI Abbey braking point & apex speed align with shared FBrakeCue.
-    const TourBrakePlanner::FBrakeEnvelope Gt3BrakeEnv = Gt3Env.BuildBrakeEnvelope();
-    FBrakeCue SharedCue, SharedCueZeroReact, WetCue, LegacyCue;
-    FBrakeCueConfig HighAlignedCfg;
-    HighAlignedCfg.ReactionTimeS = 0.0;
-    HighAlignedCfg.LateralUse = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High).LateralUse;
-    HighAlignedCfg.BrakeUse = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High).BrakeUse;
-
-    // Query approaching Abbey (T1) at High-tier approach speed.
-    const double ApproachStationCm = 14000.;
-    const double ApproachV = Gt3Plan.SpeedAtCenterStationM(140.);
-    SharedCue.Update(ApproachStationCm, Road.Length, 0., ApproachV, Gt3Env.Grip * 9.81, 0.,
-        &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3Plan);
-    SharedCueZeroReact.Update(ApproachStationCm, Road.Length, 0., ApproachV, Gt3Env.Grip * 9.81, 0.,
-        &Gt3BrakeEnv, HighAlignedCfg, &Gt3Plan);
-    WetCue.Update(ApproachStationCm, Road.Length, 0., ApproachV, Gt3Env.Grip * 9.81 * 0.78, 0.,
-        &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3Plan);
-    LegacyCue.Update(ApproachStationCm, Road.Length, 0., ApproachV, Gt3Env.Grip * 9.81, 0., nullptr);
-
-    const double HighAiApexKph = Gt3Plan.SpeedAtCenterStationM(SharedCueZeroReact.ApexStationM) * 3.6;
-    UE_LOG(LogTemp, Display,
-        TEXT("TOUR SYNERGY Abbey GT3: highAI_apex=%.1f kph cue_highAligned=%.1f kph cue_player=%.1f kph wet=%.1f kph legacy=%.1f kph brkPt=%.1f m apex=%.1f m"),
-        HighAiApexKph, SharedCueZeroReact.TargetKph, SharedCue.TargetKph, WetCue.TargetKph, LegacyCue.TargetKph,
-        SharedCue.BrakePointStationM, SharedCue.ApexStationM);
-
-    TestTrue(TEXT("Shared cue activates for Abbey T1"), SharedCue.bSharedPlanActive && SharedCue.Turn == 1 && SharedCue.bRight);
-    TestTrue(TEXT("Zero-reaction High-aligned cue apex speed matches High-tier AI within 8%"),
-        FMath::Abs(SharedCueZeroReact.TargetKph - HighAiApexKph) < HighAiApexKph * 0.08);
-    TestTrue(TEXT("Player cue keeps safe margin below High-tier limit yet well above legacy zero-aero"),
-        SharedCue.TargetKph <= SharedCueZeroReact.TargetKph && SharedCue.TargetKph > LegacyCue.TargetKph + 10.);
-    TestTrue(TEXT("Wet grip lowers shared cue target speed and moves braking earlier"),
-        WetCue.TargetKph < SharedCue.TargetKph - 8. && WetCue.MarginM < SharedCue.MarginM - 10.);
-
-    // 2. Scan along Hangar Straight approaching Stowe (T15, 4800..5060 m) and confirm braking trigger
-    // aligns with High-tier AI's solved braking zone.
-    double CueTriggerStationM = -1.;
-    double AiBrakeStartM = -1.;
-    for (int32 M = 4500; M <= 4900; M += 2)
+    TestTrue(TEXT("Porsche 992 GT3 R carries staggered FrontLoadRefN/RearLoadRefN"),
+        FMath::IsNearlyEqual(P992Env.FrontLoadRefN, P992State.FrontLoadRefN, 1.e-3) &&
+        FMath::IsNearlyEqual(P992Env.RearLoadRefN, P992State.RearLoadRefN, 1.e-3) &&
+        P992Env.RearLoadRefN > P992Env.FrontLoadRefN + 1200.);
     {
-        const double V = Gt3Plan.SpeedAtCenterStationM(double(M));
-        FBrakeCue Probe;
-        Probe.Update(M * 100., Road.Length, 0., V, Gt3Env.Grip * 9.81, 0.,
-            &Gt3BrakeEnv, HighAlignedCfg, &Gt3Plan);
-        if (AiBrakeStartM < 0. && Probe.Turn == 15 && Probe.BrakePointStationM > 4500.)
-            AiBrakeStartM = Probe.BrakePointStationM;
-        if (CueTriggerStationM < 0. && Probe.Turn == 15 && Probe.bBrake)
-            CueTriggerStationM = double(M);
+        FBrakeEnvelope NeutralRef = P992Env.BuildBrakeEnvelope();
+        NeutralRef.FrontLoadRefN = 0.;
+        NeutralRef.RearLoadRefN = 0.;
+        const double DecelStaggered = DecelAtSpeed(P992Env.BuildBrakeEnvelope(), 65., 1., 1., 0.).DecelMps2;
+        const double DecelNeutral = DecelAtSpeed(NeutralRef, 65., 1., 1., 0.).DecelMps2;
+        TestTrue(TEXT("DecelAtSpeed honors staggered FrontLoadRefN/RearLoadRefN"),
+            FMath::IsFinite(DecelStaggered) && DecelStaggered > 14. &&
+            FMath::Abs(DecelStaggered - DecelNeutral) > 0.02);
     }
-    UE_LOG(LogTemp, Display, TEXT("TOUR SYNERGY Stowe GT3: highAI_brakeStart=%.1f m cue_trigger=%.1f m"),
-        AiBrakeStartM, CueTriggerStationM);
-    TestTrue(TEXT("Stowe shared cue triggers near High-tier AI braking initiation"),
-        AiBrakeStartM > 4550. && CueTriggerStationM > 4550. &&
-        FMath::Abs(CueTriggerStationM - AiBrakeStartM) < 35.0);
 
-    // 3. Verify SU7 shared plan also produces valid Abbey cue distinct from GT3.
-    const TourBrakePlanner::FBrakeEnvelope Su7BrakeEnv = Su7Env.BuildBrakeEnvelope();
-    FBrakeCue Su7Cue;
-    Su7Cue.Update(14000., Road.Length, 0., Su7Plan.SpeedAtCenterStationM(140.), Su7Env.Grip * 9.81, 0.,
-        &Su7BrakeEnv, FBrakeCueConfig{}, &Su7Plan);
-    TestTrue(TEXT("SU7 shared cue activates cleanly for Abbey T1"),
-        Su7Cue.bSharedPlanActive && Su7Cue.Turn == 1 && Su7Cue.TargetKph > 95. && Su7Cue.TargetKph < 145.);
+    // Helper: build the real physical ABS reference plan (BrakeUse=0.95, full active aero,
+    // staggered LoadRefN, 3D elevation & crest loading) on the same out-in-out racing line.
+    auto BuildRealOptPlan = [](const FRoute& Road, const FVehicleEnvelope& Env) -> FRouteBrakePlan
+    {
+        const FRouteBrakePlan Base = FRacingDriver::BuildSharedHighPlan(Road, Env, 0.);
+        const int32 N = Base.Samples.Num();
+        TArray<FVector2D> LinePts;
+        TArray<double> AbsCurv, Grades, VertK;
+        LinePts.SetNum(N);
+        AbsCurv.SetNum(N);
+        Grades.SetNum(N);
+        VertK.SetNum(N);
+        for (int32 I = 0; I < N; ++I)
+        {
+            LinePts[I] = Base.Samples[I].PointM;
+            AbsCurv[I] = Base.Samples[I].CurvatureInvM;
+            Grades[I] = Base.Samples[I].Grade;
+            VertK[I] = Base.Samples[I].VerticalCurvInvM;
+        }
+        FBrakeEnvelope RealEnv = Env.BuildBrakeEnvelope();
+        if (!Env.bGT3 && Env.bUltra && Env.FullBrakeDeltaClA > 0.)
+        {
+            RealEnv.BrakeDeltaClA = Env.FullBrakeDeltaClA;
+            RealEnv.BrakeDeltaCdA = Env.FullBrakeDeltaCdA;
+        }
+        FSpeedProfileConfig RealCfg = Base.SpeedConfig;
+        // Real closed-loop Bosch M5 ABS + MF6.2 + 100% aero physical braking ceiling (Item 210 Section 2A).
+        RealCfg.BrakeUse = 0.95;
+        RealCfg.LateralUse = 0.95;
+        RealCfg.DownforceUse = 1.00;
+        RealCfg.TrailBrakeExponent = 0.50;
+        const double MaxV = 120.0;
+        TArray<double> Speeds, Accels;
+        const bool bUse3D = Road.HasNonZeroElevation();
+        SolveSpeedProfile(LinePts, AbsCurv, RealEnv, RealCfg,
+            [&Env](double V) { return Env.Drive(V); },
+            [&Env](double V) { return Env.Resistance(V); },
+            MaxV, Speeds, Accels,
+            bUse3D ? &Grades : nullptr, bUse3D ? &VertK : nullptr);
+        FRouteBrakePlan Out = Base;
+        Out.Envelope = RealEnv;
+        Out.SpeedConfig = RealCfg;
+        for (int32 I = 0; I < N; ++I)
+        {
+            Out.Samples[I].TargetSpeedMps = Speeds[I];
+            Out.Samples[I].PlannedAccelMps2 = Accels[I];
+            Out.Samples[I].bBrakingZone = Accels[I] <= RealCfg.BrakingAccelThresholdMps2;
+        }
+        return Out;
+    };
+
+    struct FVehicleCase
+    {
+        const TCHAR* Name;
+        const FVehicleEnvelope* Env;
+    };
+    const FVehicleCase Vehicles[] = {
+        { TEXT("Su7Ultra"), &Su7Env },
+        { TEXT("HuracanGt3"), &Gt3Env },
+        { TEXT("Porsche992Gt3R"), &P992Env },
+    };
+
+    struct FCornerGate
+    {
+        const TCHAR* Name;
+        int32 Turn;          // 1-based bend index in circuit survey
+        double ScanStartM;   // start station (m; may be < 0 for wrap before S/F)
+        double ScanEndM;     // end station (m)
+    };
+    const FCornerGate SpaCorners[] = {
+        { TEXT("Spa_T1_LaSource"),   1, -180.0,  260.0 },
+        { TEXT("Spa_T5_LesCombes"),  5, 1950.0, 2220.0 },
+        { TEXT("Spa_T8_Bruxelles"),  8, 2580.0, 2860.0 },
+        { TEXT("Spa_T18_BusStop"),  18, 6220.0, 6650.0 },
+    };
+    const FCornerGate SilvCorners[] = {
+        { TEXT("Silv_T1_Abbey"),       1, -140.0,  260.0 },
+        { TEXT("Silv_T3_Village"),     3,  520.0,  760.0 },
+        { TEXT("Silv_T6_Brooklands"),  6, 1480.0, 1800.0 },
+        { TEXT("Silv_T15_Stowe"),     15, 4520.0, 4840.0 },
+        { TEXT("Silv_T16_Vale"),      16, 5120.0, 5380.0 },
+    };
+
+    auto SignedDeltaM = [](double FromS, double ToS, double LenM) -> double
+    {
+        double D = FMath::Fmod(ToS - FromS, LenM);
+        if (D > 0.5 * LenM) D -= LenM;
+        else if (D < -0.5 * LenM) D += LenM;
+        return D;
+    };
+
+    auto FindBrakeStartM = [](const FRouteBrakePlan& Plan, int32 Turn1Based) -> double
+    {
+        const FBendWindow& B = Plan.Bends[Turn1Based - 1];
+        const int32 N = Plan.Samples.Num();
+        int32 ApexIdx = INDEX_NONE;
+        double MinV = TNumericLimits<double>::Max();
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double Cs = Plan.Samples[I].CenterStationM;
+            if (Cs >= B.EntryM && Cs <= B.ExitM && Plan.Samples[I].TargetSpeedMps < MinV)
+            {
+                MinV = Plan.Samples[I].TargetSpeedMps;
+                ApexIdx = I;
+            }
+        }
+        if (ApexIdx == INDEX_NONE) return -1.;
+        int32 StartIdx = ApexIdx;
+        bool bEntered = false;
+        int32 NonBrk = 0;
+        for (int32 Back = 0; Back < N / 4; ++Back)
+        {
+            const int32 Idx = (ApexIdx - Back + N) % N;
+            const bool bHard = Plan.Samples[Idx].bBrakingZone;
+            const bool bAny = bHard || Plan.Samples[Idx].PlannedAccelMps2 < -0.5;
+            if (bHard) bEntered = true;
+            if (bEntered && bAny) { StartIdx = Idx; NonBrk = 0; }
+            else if (bEntered && ++NonBrk >= 4) break;
+        }
+        return Plan.Samples[StartIdx].CenterStationM;
+    };
+
+    int32 VerifiedCases = 0;
+    double MinErrorM = 1.e9, MaxErrorM = -1.e9;
+
+    auto RunCircuitCases = [&](const TCHAR* CircuitName, const FRoute& Road, int32 ExpectedBends,
+        const FCornerGate* Corners, int32 NumCorners, bool bTestStandingStart)
+    {
+        const double LenM = Road.Length * 0.01;
+        for (const FVehicleCase& VC : Vehicles)
+        {
+            const FRouteBrakePlan CuePlan = FRacingDriver::BuildSharedHighPlan(Road, *VC.Env, 0.);
+            TestTrue(FString::Printf(TEXT("%s %s shared plan valid with %d circuit-agnostic bends"),
+                CircuitName, VC.Name, ExpectedBends),
+                CuePlan.IsValid() && CuePlan.Bends.Num() == ExpectedBends);
+            const FRouteBrakePlan RealPlan = BuildRealOptPlan(Road, *VC.Env);
+            const FBrakeEnvelope BrakeEnv = VC.Env->BuildBrakeEnvelope();
+
+            for (int32 Ci = 0; Ci < NumCorners; ++Ci)
+            {
+                const FCornerGate& CG = Corners[Ci];
+                const double RealOptM = FindBrakeStartM(RealPlan, CG.Turn);
+                double CueBrakeM = -1.;
+                double CuePrepM = -1.;
+                double VAtCue = 0.;
+                FBrakeCue StatefulCue;
+                for (double S = CG.ScanStartM; S <= CG.ScanEndM; S += 1.0)
+                {
+                    const double WrappedS = FMath::Fmod(S + LenM, LenM);
+                    const double V = RealPlan.SpeedAtCenterStationM(WrappedS);
+                    const double A = FMath::Max(0., RealPlan.AccelAtCenterStationM(WrappedS));
+                    StatefulCue.Update(WrappedS * 100., Road.Length, 0., V,
+                        VC.Env->Grip * 9.81, A, &BrakeEnv, FBrakeCueConfig{}, &CuePlan);
+                    if (CuePrepM < 0. && StatefulCue.Turn == CG.Turn && !StatefulCue.bBrake && StatefulCue.MarginM > 0.)
+                        CuePrepM = WrappedS;
+                    if (CueBrakeM < 0. && StatefulCue.Turn == CG.Turn && StatefulCue.bBrake)
+                    {
+                        CueBrakeM = WrappedS;
+                        VAtCue = V;
+                        break;
+                    }
+                }
+                const double ErrorM = (CueBrakeM >= 0. && RealOptM >= 0.)
+                    ? SignedDeltaM(CueBrakeM, RealOptM, LenM)
+                    : 999.0;
+                const double PrepLeadM = (CuePrepM >= 0. && CueBrakeM >= 0.)
+                    ? SignedDeltaM(CuePrepM, CueBrakeM, LenM)
+                    : -1.0;
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR CUE GATE %-14s %-17s V=%.0fkph realOpt=%.1fm cueBrk=%.1fm err=%+.1fm prepLead=%.1fm"),
+                    VC.Name, CG.Name, VAtCue * 3.6, RealOptM, CueBrakeM, ErrorM, PrepLeadM);
+                TestTrue(FString::Printf(TEXT("%s %s BRAKE within [+4.0..+11.0 m] of real optimal (got %+.1f m)"),
+                    VC.Name, CG.Name, ErrorM),
+                    CueBrakeM >= 0. && RealOptM >= 0. && ErrorM >= 4.0 && ErrorM <= 11.0);
+                if (CG.Turn == 1 && bTestStandingStart)
+                {
+                    // Calm Prepare gate at Spa T1: must NOT light up before Start/Finish line!
+                    TestTrue(FString::Printf(TEXT("%s Spa T1 Prepare stays past Start/Finish (got %.1f m, lead %.1f m)"),
+                        VC.Name, CuePrepM, PrepLeadM),
+                        CuePrepM >= 0.0 && CuePrepM < 120.0 && PrepLeadM >= 40.0 && PrepLeadM <= 120.0);
+                }
+                MinErrorM = FMath::Min(MinErrorM, ErrorM);
+                MaxErrorM = FMath::Max(MaxErrorM, ErrorM);
+                ++VerifiedCases;
+            }
+
+            // Standing-start launch from Spa P1 grid (S = -12 m) into T1 La Source.
+            if (bTestStandingStart)
+            {
+                double V = 1.0;
+                double RealStandOptM = -1.;
+                double CueStandBrakeM = -1.;
+                FBrakeCue StandCue;
+                for (double S = -12.0; S <= 240.0; S += 1.0)
+                {
+                    const double WrappedS = FMath::Fmod(S + LenM, LenM);
+                    const double Grade = Road.GradeAt(WrappedS * 100.);
+                    const double DriveN = VC.Env->Drive(V);
+                    const double ResN = VC.Env->Resistance(V);
+                    const double NetA = (DriveN - ResN) / FMath::Max(100., VC.Env->Mass)
+                        - 9.81 * FMath::Sin(FMath::Atan(Grade));
+                    const double VReal = RealPlan.SpeedAtCenterStationM(WrappedS);
+                    if (RealStandOptM < 0. && S > 20. && V >= VReal)
+                        RealStandOptM = WrappedS;
+                    if (S > 20.)
+                    {
+                        StandCue.Update(WrappedS * 100., Road.Length, 0., V,
+                            VC.Env->Grip * 9.81, FMath::Max(0., NetA), &BrakeEnv, FBrakeCueConfig{}, &CuePlan);
+                        if (CueStandBrakeM < 0. && StandCue.Turn == 1 && StandCue.bBrake)
+                            CueStandBrakeM = WrappedS;
+                    }
+                    V = FMath::Sqrt(FMath::Max(1.0, V * V + 2.0 * 1.0 * FMath::Max(0., NetA)));
+                }
+                const double StandErrM = (CueStandBrakeM >= 0. && RealStandOptM >= 0.)
+                    ? SignedDeltaM(CueStandBrakeM, RealStandOptM, LenM)
+                    : 999.0;
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR CUE GATE %-14s Spa_T1_Standing   realOpt=%.1fm cueBrk=%.1fm err=%+.1fm"),
+                    VC.Name, RealStandOptM, CueStandBrakeM, StandErrM);
+                TestTrue(FString::Printf(TEXT("%s Spa T1 standing start within [+4.0..+11.0 m] (got %+.1f m)"),
+                    VC.Name, StandErrM),
+                    CueStandBrakeM >= 0. && RealStandOptM >= 0. && StandErrM >= 4.0 && StandErrM <= 11.0);
+                MinErrorM = FMath::Min(MinErrorM, StandErrM);
+                MaxErrorM = FMath::Max(MaxErrorM, StandErrM);
+                ++VerifiedCases;
+            }
+        }
+    };
+
+    RunCircuitCases(TEXT("Spa"), SpaRoad, 19, SpaCorners, UE_ARRAY_COUNT(SpaCorners), true);
+    RunCircuitCases(TEXT("Silverstone"), SilvRoad, 18, SilvCorners, UE_ARRAY_COUNT(SilvCorners), false);
+
+    TestEqual(TEXT("Verified all 30 Spa + Silverstone + Standing Start car x corner cases"), VerifiedCases, 30);
+    UE_LOG(LogTemp, Display, TEXT("TOUR CUE GATE SUMMARY: %d/30 cases verified | error range [%+.1f m .. %+.1f m]"),
+        VerifiedCases, MinErrorM, MaxErrorM);
+
+    // 2. Verify all named SI BrakeCueCalibration constants, bounded 6 m hysteresis (no permanent latch),
+    //    wet grip degradation, pinched-inside window (< 90 m), 3D grade overspeed, and Prepare horizon clamps.
+    {
+        const FRouteBrakePlan Gt3SpaPlan = FRacingDriver::BuildSharedHighPlan(SpaRoad, Gt3Env, 0.);
+        const FRouteBrakePlan Su7SpaPlan = FRacingDriver::BuildSharedHighPlan(SpaRoad, Su7Env, 0.);
+        const FBrakeEnvelope Gt3BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+
+        // Named SI plan constants exercised & verified.
+        TestTrue(TEXT("SharedHighBrakePlan applies calibrated SI utilization & SU7 active-aero fraction"),
+            FMath::IsNearlyEqual(Gt3SpaPlan.SpeedConfig.LateralUse, BrakeCueCalibration::PlanLateralUse, 1.e-6) &&
+            FMath::IsNearlyEqual(Gt3SpaPlan.SpeedConfig.BrakeUse, BrakeCueCalibration::PlanBrakeUse, 1.e-6) &&
+            FMath::IsNearlyEqual(Gt3SpaPlan.SpeedConfig.DownforceUse, BrakeCueCalibration::PlanDownforceUse, 1.e-6) &&
+            FMath::IsNearlyEqual(Gt3SpaPlan.SpeedConfig.TrailBrakeExponent, BrakeCueCalibration::PlanTrailBrakeExponent, 1.e-6) &&
+            FMath::IsNearlyEqual(Su7SpaPlan.Envelope.BrakeDeltaClA,
+                Su7Env.FullBrakeDeltaClA * BrakeCueCalibration::ActiveAeroCueFraction, 1.e-6));
+
+        // Locate exact Spa T1 trigger station at constant approach speed for deterministic hysteresis check.
+        const double VApp = 65.5; // ~236 km/h flying approach into Spa T1
+        double TriggerS = -1.;
+        FBrakeCue LatchCue;
+        for (double S = 135.0; S <= 175.0; S += 0.5)
+        {
+            FBrakeCue Probe;
+            Probe.Update(S * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81, 0.,
+                &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+            if (Probe.Turn == 1 && Probe.bBrake)
+            {
+                TriggerS = S;
+                LatchCue = Probe;
+                break;
+            }
+        }
+        TestTrue(TEXT("Spa T1 active braking sets bBrake cleanly"), TriggerS > 140. && LatchCue.Turn == 1 && LatchCue.bBrake);
+
+        // Move back 3.5 m so MarginM lands cleanly in (0, +6 m]: hysteresis holds bBrake (anti-flicker).
+        FBrakeCue HoldCue = LatchCue;
+        HoldCue.Update((TriggerS - 3.5) * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TestTrue(TEXT("Within 6 m hysteresis band bBrake holds cleanly without flicker"),
+            HoldCue.Turn == 1 && HoldCue.MarginM > 0. &&
+            HoldCue.MarginM <= BrakeCueCalibration::BrakeReleaseHysteresisM && HoldCue.bBrake);
+
+        // Move back 15 m / slow down so MarginM > +6 m: bBrake MUST release back to Prepare (no permanent latch!).
+        FBrakeCue ReleaseCue = LatchCue;
+        ReleaseCue.Update((TriggerS - 15.0) * 100., SpaRoad.Length, 0., VApp * 0.90, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TestTrue(TEXT("Recovering past +6 m margin cleanly releases bBrake (eliminates permanent latch)"),
+            ReleaseCue.Turn == 1 && ReleaseCue.MarginM > BrakeCueCalibration::BrakeReleaseHysteresisM && !ReleaseCue.bBrake);
+
+        // Slow speed <= Goal + 0.6 m/s never triggers bBrake (S=280 m -> ~28 m before apex <= 45 m min horizon).
+        FBrakeCue SlowCue;
+        SlowCue.Update(280.0 * 100., SpaRoad.Length, 0., 18.0, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TestTrue(TEXT("Approaching below apex target + BrakeSpeedExcessMps never sets bBrake"),
+            SlowCue.Turn == 1 && !SlowCue.bBrake &&
+            FMath::IsNearlyEqual(SlowCue.PrepareHorizonM, BrakeCueCalibration::PrepareHorizonMinM, 1.e-3));
+
+        // High-speed Prepare horizon clamps cleanly to PrepareHorizonMaxM (115 m).
+        FBrakeCue HighSpeedCue;
+        HighSpeedCue.Update(6390.0 * 100., SpaRoad.Length, 0., 85.0, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TestTrue(TEXT("High-speed Prepare horizon clamps cleanly to PrepareHorizonMaxM"),
+            HighSpeedCue.Turn == 18 &&
+            FMath::IsNearlyEqual(HighSpeedCue.PrepareHorizonM, BrakeCueCalibration::PrepareHorizonMaxM, 1.e-3));
+
+        // Lead time sensitivity (0.05 s DefaultLeadTimeS vs 0.25 s old surprise latency).
+        FBrakeCue LeadDefaultCue, LeadLegacyCue;
+        FBrakeCueConfig LegacyLeadCfg;
+        LegacyLeadCfg.ReactionTimeS = 0.25;
+        LeadDefaultCue.Update(135.0 * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        LeadLegacyCue.Update(135.0 * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, LegacyLeadCfg, &Gt3SpaPlan);
+        TestTrue(TEXT("DefaultLeadTimeS (0.05 s) removes ~0.20*V early bias relative to 0.25 s"),
+            LeadDefaultCue.Turn == 1 && LeadLegacyCue.Turn == 1 &&
+            FMath::IsNearlyEqual(LeadDefaultCue.MarginM - LeadLegacyCue.MarginM, 0.20 * VApp, 0.5));
+
+        // GripDegradeThreshold (0.98): 0.99 dry noise stays identical to 1.00; 0.78 wet reduces speed & margin.
+        FBrakeCue DryCue, TinyNoiseCue, WetCue;
+        DryCue.Update(135.0 * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TinyNoiseCue.Update(135.0 * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81 * 0.99, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        WetCue.Update(135.0 * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81 * 0.78, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TestTrue(TEXT("GripDegradeThreshold (0.98) ignores <2% thermal noise while wet 0.78 shifts target & margin"),
+            DryCue.Turn == 1 && TinyNoiseCue.Turn == 1 && WetCue.Turn == 1 &&
+            FMath::IsNearlyEqual(DryCue.TargetKph, TinyNoiseCue.TargetKph, 1.e-3) &&
+            WetCue.TargetKph < DryCue.TargetKph - 5. && WetCue.MarginM < DryCue.MarginM - 15.);
+
+        // Overspeed (Case B) 3D grade extrapolation: uphill Spa Kemmel (+grade) shortens extra stop distance vs downhill.
+        FBrakeCue UphillOver, FlatOver;
+        FRouteBrakePlan FlatSpaPlan = Gt3SpaPlan;
+        for (FRouteSample& Sample : FlatSpaPlan.Samples) Sample.Grade = 0.;
+        UphillOver.Update(1990.0 * 100., SpaRoad.Length, 0., 84.0, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        FlatOver.Update(1990.0 * 100., SpaRoad.Length, 0., 84.0, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &FlatSpaPlan);
+        TestTrue(TEXT("Overspeed Case B uses 3D uphill grade on Spa Kemmel to give greater margin than flat"),
+            UphillOver.Turn == 5 && FlatOver.Turn == 5 && UphillOver.MarginM > FlatOver.MarginM + 0.3);
+
+        // Legacy zero-aero vs shared plan on Silverstone Abbey.
+        const FRouteBrakePlan Gt3SilvPlan = FRacingDriver::BuildSharedHighPlan(SilvRoad, Gt3Env, 0.);
+        const double AbbeyV = Gt3SilvPlan.SpeedAtCenterStationM(140.);
+        FBrakeCue SilvShared, SilvLegacy;
+        SilvShared.Update(14000., SilvRoad.Length, 0., AbbeyV, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
+        SilvLegacy.Update(14000., SilvRoad.Length, 0., AbbeyV, Gt3Env.Grip * 9.81, 0., nullptr);
+        TestTrue(TEXT("Silverstone Abbey shared cue stays far more accurate than legacy zero-aero"),
+            SilvShared.bSharedPlanActive && SilvShared.Turn == 1 && SilvShared.bRight &&
+            SilvShared.TargetKph > SilvLegacy.TargetKph + 15.);
+
+        // Pinched-inside lateral offset trims corner speed inside PinchedEntryWindowM (< 90 m)
+        // without corrupting straight-line braking margin far (> 90 m) ahead of apex.
+        FBrakeCue FarCenter, FarPinched, NearCenter, NearPinched;
+        FarCenter.Update(13000., SilvRoad.Length, 0., AbbeyV, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
+        FarPinched.Update(13000., SilvRoad.Length, 6.0, AbbeyV, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
+        NearCenter.Update(23500., SilvRoad.Length, 0., AbbeyV * 0.85, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
+        NearPinched.Update(23500., SilvRoad.Length, 6.0, AbbeyV * 0.85, Gt3Env.Grip * 9.81, 0.,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SilvPlan);
+        TestTrue(TEXT("Pinched-inside penalty activates only inside 90 m turn-in window"),
+            FMath::IsNearlyEqual(FarCenter.TargetKph, FarPinched.TargetKph, 1.e-3) &&
+            NearPinched.TargetKph < NearCenter.TargetKph - 0.5);
+
+        // No phantom Silverstone cues on Spa's Kemmel Straight (S = 1400 m, > 450 m ahead of Les Combes 2175 m).
+        FBrakeCue KemmelCue;
+        KemmelCue.Update(1400.0 * 100., SpaRoad.Length, 0., 76., Gt3Env.Grip * 9.81, 1.5,
+            &Gt3BrakeEnv, FBrakeCueConfig{}, &Gt3SpaPlan);
+        TestEqual(TEXT("No phantom brake cue mid-Kemmel Straight on Spa"), KemmelCue.Turn, 0);
+    }
 
     return true;
 }

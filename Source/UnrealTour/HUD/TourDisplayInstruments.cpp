@@ -210,7 +210,9 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     const bool bCueAllowed = Car.bShowCue && !Car.bWrongWay && Car.IsManualDrive() && (View == &Car) && !bStale;
     const ETourBrakeCuePhase CuePhase = TourHudLayout::EvaluateBrakeCuePhase(
         bCueAllowed, Car.Cue, View->Speed, View->BrakeInput, bAbsActive);
-    const bool bCueBraking = (CuePhase == ETourBrakeCuePhase::BrakeUrgent || CuePhase == ETourBrakeCuePhase::BrakeResponding);
+    const bool bCueBraking = (CuePhase == ETourBrakeCuePhase::BrakeOptimal
+        || CuePhase == ETourBrakeCuePhase::BrakeUrgent
+        || CuePhase == ETourBrakeCuePhase::BrakeResponding);
 
     const double Redline = (Data.RedlineRpm > 100.) ? Data.RedlineRpm : FMath::Max(100., Data.DisplayRedline);
     const double UpshiftRpm = Data.UpshiftRpm;
@@ -319,11 +321,12 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
             HudBox(795.f, 953.f, 330.f, 24.f, HudBrakeBg, 1);
             if (bUrgent)
             {
-                // Red edge while urgent until BrakeInput >= 0.20 or ABS responds.
-                HudBox(795.f, 953.f, 330.f, 2.f, HudCritical, 2);
-                HudBox(795.f, 975.f, 330.f, 2.f, HudCritical, 2);
-                HudBox(795.f, 953.f, 2.f, 24.f, HudCritical, 2);
-                HudBox(1123.f, 953.f, 2.f, 24.f, HudCritical, 2);
+                // Pulsing bright red 2 px border strictly when genuinely late (MarginM < -8 m without braking).
+                const C UrgentEdgeCol = ScaleAlpha(HudCritical, FlashPulse);
+                HudBox(795.f, 953.f, 330.f, 2.f, UrgentEdgeCol, 2);
+                HudBox(795.f, 975.f, 330.f, 2.f, UrgentEdgeCol, 2);
+                HudBox(795.f, 953.f, 2.f, 24.f, UrgentEdgeCol, 2);
+                HudBox(1123.f, 953.f, 2.f, 24.f, UrgentEdgeCol, 2);
             }
             const FString LeftStr = FString::Printf(TEXT("T%d   %s"), Car.Cue.Turn,
                 *TourHudLayout::FormatSignedMarginM(Car.Cue.MarginM));
@@ -333,12 +336,19 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         }
         else if (bPrep)
         {
-            HudBox(795.f, 953.f, 330.f, 24.f, ScaleAlpha(HudCaution, 0.14f), 1);
+            // Calm amber tint + subtle 2 px bottom countdown fill bar converging 0 -> 100% as MarginM -> 0 m.
+            HudBox(795.f, 953.f, 330.f, 24.f, ScaleAlpha(HudCaution, 0.12f), 1);
             HudBox(795.f, 953.f, 3.f, 24.f, HudCaution, 2);
+            const float PrepFill = TourHudLayout::ComputeBrakePrepareProgress(Car.Cue, View->Speed);
+            HudBox(798.f, 975.f, 327.f, 2.f, HudRule, 1);
+            if (PrepFill > 0.005f)
+            {
+                HudBox(798.f, 975.f, 327.f * PrepFill, 2.f, ScaleAlpha(HudCaution, 0.90f), 2);
+            }
             const FString LeftStr = FString::Printf(TEXT("T%d   %s"), Car.Cue.Turn,
                 *TourHudLayout::FormatSignedMarginM(Car.Cue.MarginM));
-            HudText(804.f, 971.f, LeftStr, 15.f, HudPaper, -1, "Bold", true, 2, 148.f, 11.f);
-            HudText(1116.f, 971.f, TargetStr, 15.f, HudCaution, 1, "Bold", true, 2, 158.f, 11.f);
+            HudText(804.f, 970.f, LeftStr, 15.f, HudPaper, -1, "Bold", true, 3, 148.f, 11.f);
+            HudText(1116.f, 970.f, TargetStr, 15.f, HudCaution, 1, "Bold", true, 3, 158.f, 11.f);
         }
         else // Advisory
         {

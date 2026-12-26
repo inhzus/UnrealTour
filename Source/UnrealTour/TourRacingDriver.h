@@ -238,7 +238,8 @@ struct FVehicleEnvelope
     // preserve legacy synthetic vehicle unit-test behavior).
     double BaseClA = 0., BaseCdA = 0.;
     double BrakeDeltaClA = 0., BrakeDeltaCdA = 0.;
-    double LoadRefN = 6600., RearLoadRefN = 0., LoadSlope = 0., LoadClampMin = .74, LoadClampMax = 1.08;
+    double FullBrakeDeltaClA = 0., FullBrakeDeltaCdA = 0.; // Unscaled active braking aero for cue plan
+    double LoadRefN = 6600., FrontLoadRefN = 0., RearLoadRefN = 0., LoadSlope = 0., LoadClampMin = .74, LoadClampMax = 1.08;
     double Crr = 0., CgHeightM = .45, WheelbaseM = 3.0, WheelRadiusM = .35;
     double StaticFrontShare = .40, FrontAeroBalance = .44;
     double BrakeTorqueFrontNm = 0., BrakeTorqueRearNm = 0.;

@@ -3,7 +3,7 @@
 #include "Vehicle/Physics/TourSteering.h"
 
 class ATourDriver;
-namespace TourBrakePlanner { struct FBrakeEnvelope; struct FRouteBrakePlan; }
+namespace TourBrakePlanner { struct FBrakeEnvelope; struct FRouteBrakePlan; struct FBendWindow; }
 namespace TourDrive
 {
 struct FManualInput
@@ -48,15 +48,16 @@ inline float ManualSteer(float Current,float Target,float Dt,bool Digital)
 
 struct FBrakeCueConfig
 {
-    // [Source] Alerted track driver visual-to-brake reaction time: 0.25 s (250 ms;
-    // published human alerted simple reaction time 200-250 ms).
-    double ReactionTimeS=.25;          // seconds
-    // [Rationale] 88% of live tire+aero lateral grip (12% safety margin for human
-    // steering modulation & line variation; matches TourBrakePlanner::GT3Race).
-    double LateralUse=.88;             // dimensionless fraction of peak lateral grip
-    // [Rationale] 88% of live tire+aero+brake deceleration capacity (12% margin
-    // for human threshold braking & ABS modulation).
-    double BrakeUse=.88;               // dimensionless fraction of peak braking decel
+    // [Rationale] Visual anticipation lead time (s) for a driver already watching the Prepare
+    // countdown bar; matches TourBrakePlanner::BrakeCueCalibration::DefaultLeadTimeS (0.05 s)
+    // so Margin=0 aligns +4..+10 m ahead of real physical optimal braking.
+    double ReactionTimeS=.05;          // seconds
+    // [Rationale] 93% of live tire+aero lateral grip matching the shared 3D player reference plan
+    // (TourBrakePlanner::BrakeCueCalibration::PlanLateralUse).
+    double LateralUse=.93;             // dimensionless fraction of peak lateral grip
+    // [Rationale] 93% of live tire+aero+brake deceleration capacity matching the shared 3D player
+    // reference plan (TourBrakePlanner::BrakeCueCalibration::PlanBrakeUse).
+    double BrakeUse=.93;               // dimensionless fraction of peak braking decel
     // [Source/Rationale] Circular-arc outside-inside-outside racing line widening:
     // on a ~15 m track, ~4.2 m usable half-width enlarges effective corner radius
     // by DeltaR = min(R * MaxGain, w / (1 - cos(theta/2))), matching Silverstone
@@ -74,12 +75,13 @@ struct FBrakeCue
     int32 Turn=0;
     bool bRight=false, bBrake=false;
     double TargetKph=0., MarginM=0., DistanceToCornerM=0.;
-    double BrakePointStationM=0., ApexStationM=0.;
+    double BrakePointStationM=0., ApexStationM=0., PrepareHorizonM=0.;
     bool bSharedPlanActive=false;
     void Update(double Station,double Length,double OffsetM,double SpeedMps,double Grip,double Accel,
         const TourBrakePlanner::FBrakeEnvelope* VehicleEnv=nullptr,
         const FBrakeCueConfig& Config=FBrakeCueConfig{},
-        const TourBrakePlanner::FRouteBrakePlan* SharedPlan=nullptr);
+        const TourBrakePlanner::FRouteBrakePlan* SharedPlan=nullptr,
+        const TArray<TourBrakePlanner::FBendWindow>* CircuitBends=nullptr);
 };
 
 struct FManualLog

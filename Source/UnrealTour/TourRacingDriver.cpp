@@ -481,11 +481,14 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     LoadClampMin = Profile.Compound.LoadClampMin;
     LoadClampMax = Profile.Compound.LoadClampMax;
     // [Rationale] Active braking aero builds with 120 ms actuator lag and retracts during
-    // partial-pedal trail-braking; budget 60% effective delta-ClA/CdA in the speed planner
+    // partial-pedal trail-braking; budget 60% effective delta-ClA/CdA in the AI speed planner
     // so heavy high-speed braking zones stay 100% physically achievable without overshoot.
+    // Full unscaled aero is preserved for BuildSharedHighPlan (player brake cue uses 90%).
     static constexpr double ActiveAeroBrakePlanFraction = 0.60;
-    BrakeDeltaClA = Profile.Aero.BrakeDeltaClA * ActiveAeroBrakePlanFraction;
-    BrakeDeltaCdA = Profile.Aero.BrakeDeltaCdA * ActiveAeroBrakePlanFraction;
+    FullBrakeDeltaClA = Profile.Aero.BrakeDeltaClA;
+    FullBrakeDeltaCdA = Profile.Aero.BrakeDeltaCdA;
+    BrakeDeltaClA = FullBrakeDeltaClA * ActiveAeroBrakePlanFraction;
+    BrakeDeltaCdA = FullBrakeDeltaCdA * ActiveAeroBrakePlanFraction;
     BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(Profile.Hardware, true);
     BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(Profile.Hardware, false);
     const TourBrakePlanner::FBrakeEnvelope Env = BuildBrakeEnvelope();
@@ -524,7 +527,10 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     BaseCdA = E.BaseCdA;
     BrakeDeltaClA = 0.; // Fixed GT3 wing (no airbrake)
     BrakeDeltaCdA = 0.;
+    FullBrakeDeltaClA = 0.;
+    FullBrakeDeltaCdA = 0.;
     LoadRefN = Compound.LoadRefN;
+    FrontLoadRefN = State.FrontLoadRefN;
     RearLoadRefN = State.RearLoadRefN;
     LoadSlope = Compound.LoadSlope;
     LoadClampMin = Compound.LoadClampMin;
@@ -552,6 +558,7 @@ TourBrakePlanner::FBrakeEnvelope FVehicleEnvelope::BuildBrakeEnvelope() const
     Env.Mu = FMath::Max(.1, Grip);
     Env.DriveMu = FMath::Max(.1, DriveGrip);
     Env.LoadRefN = FMath::Max(100., LoadRefN);
+    Env.FrontLoadRefN = (FrontLoadRefN > 1.) ? FrontLoadRefN : 0.;
     Env.RearLoadRefN = (RearLoadRefN > 1.) ? RearLoadRefN : 0.;
     Env.LoadSlope = FMath::Max(0., LoadSlope);
     Env.LoadClampMin = LoadClampMin;
@@ -623,16 +630,41 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
 
     const FAIDifficultyProfile HighProfile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::High);
     const double MaxSpeedMps = SolveTopSpeedMps(Vehicle, CapKph);
-    const TourBrakePlanner::FBrakeEnvelope Env = Vehicle.BuildBrakeEnvelope();
+    TourBrakePlanner::FBrakeEnvelope Env = Vehicle.BuildBrakeEnvelope();
+    if (!Vehicle.bGT3 && Vehicle.bUltra && Vehicle.FullBrakeDeltaClA > 0.)
+    {
+        Env.BrakeDeltaClA = Vehicle.FullBrakeDeltaClA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
+        Env.BrakeDeltaCdA = Vehicle.FullBrakeDeltaCdA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
+    }
+    TourBrakePlanner::FSpeedProfileConfig SpeedCfg = HighProfile.ToSpeedConfig(0.);
+    SpeedCfg.LateralUse = TourBrakePlanner::BrakeCueCalibration::PlanLateralUse;
+    SpeedCfg.BrakeUse = TourBrakePlanner::BrakeCueCalibration::PlanBrakeUse;
+    SpeedCfg.DownforceUse = TourBrakePlanner::BrakeCueCalibration::PlanDownforceUse;
+    SpeedCfg.TrailBrakeExponent = TourBrakePlanner::BrakeCueCalibration::PlanTrailBrakeExponent;
+
     const bool bUse3D = Road.HasNonZeroElevation();
-    return TourBrakePlanner::BuildRouteBrakePlan(
+    TourBrakePlanner::FRouteBrakePlan Plan = TourBrakePlanner::BuildRouteBrakePlan(
         CenterPointsM, CenterStationsM, HalfWidthsM, LeftKerb, RightKerb,
-        Env, HighProfile.ToLineConfig(Vehicle.HalfWidth), HighProfile.ToSpeedConfig(0.),
+        Env, HighProfile.ToLineConfig(Vehicle.HalfWidth), SpeedCfg,
         [&Vehicle](double V) { return Vehicle.Drive(V); },
         [&Vehicle](double V) { return Vehicle.Resistance(V); },
         MaxSpeedMps,
         bUse3D ? &Road.Grades : nullptr,
         bUse3D ? &Road.VerticalCurvInvM : nullptr);
+
+    // Pillar 1 (Circuit-Agnostic Bends): store the active circuit's bend windows inside FRouteBrakePlan
+    // once at plan build time (falling back to Silverstone only for legacy null-survey unit tests).
+    const int32 N = Road.Points.Num() - 1;
+    TSharedPtr<const TourCircuit::FTourCircuitSurvey> ActiveSurvey = Road.Survey;
+    if (!ActiveSurvey.IsValid() && N == TourCircuit::Samples)
+        ActiveSurvey = TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    if (ActiveSurvey.IsValid())
+    {
+        Plan.Bends.Reserve(ActiveSurvey->Bends.Num());
+        for (const auto& Bend : ActiveSurvey->Bends)
+            Plan.Bends.Add({Bend.EntryCm * .01, Bend.ExitCm * .01, Bend.SignedAngleRad});
+    }
+    return Plan;
 }
 
 void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,

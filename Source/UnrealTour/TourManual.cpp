@@ -14,33 +14,26 @@ static const TArray<TourCircuit::FBend>& Turns()
     return Track.Bends;
 }
 
-static const TArray<TourBrakePlanner::FBendWindow>& BendWindowsM()
-{
-    static const TArray<TourBrakePlanner::FBendWindow> Windows = []()
-    {
-        TArray<TourBrakePlanner::FBendWindow> Out;
-        for (const auto& Bend : Turns())
-            Out.Add({Bend.Entry * .01, Bend.Exit * .01, Bend.SignedAngle});
-        return Out;
-    }();
-    return Windows;
-}
-
 void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,double Grip,double Accel,
     const TourBrakePlanner::FBrakeEnvelope* VehicleEnv,const FBrakeCueConfig& Config,
-    const TourBrakePlanner::FRouteBrakePlan* SharedPlan)
+    const TourBrakePlanner::FRouteBrakePlan* SharedPlan,
+    const TArray<TourBrakePlanner::FBendWindow>* CircuitBends)
 {
     const int32 Previous=bBrake ? Turn : 0;
     *this={};
     if (V<3. || Grip<1.) return;
     if (SharedPlan && SharedPlan->IsValid() && Config.RacingLineHalfWidthM > 0.)
     {
+        // Pillar 1: use circuit-agnostic active bends stored in SharedPlan->Bends (or explicit CircuitBends).
+        const TArray<TourBrakePlanner::FBendWindow>& ActiveBends =
+            (CircuitBends && !CircuitBends->IsEmpty()) ? *CircuitBends : SharedPlan->Bends;
+        if (ActiveBends.IsEmpty()) return;
         const double PlanMu = FMath::Max(.1, SharedPlan->Envelope.Mu);
         const double LiveMu = FMath::Clamp(Grip / 9.81, .35, 1.85);
         const double LiveGripScale = FMath::Clamp(LiveMu / PlanMu, .35, 1.25);
         const TourBrakePlanner::FBrakeCueQuery Q = TourBrakePlanner::EvaluateRouteBrakeCue(
             *SharedPlan, Station * .01, OffsetM, V, Accel, Config.ReactionTimeS,
-            LiveGripScale, Config.LateralUse, Config.BrakeUse, BendWindowsM(), Previous);
+            LiveGripScale, Config.LateralUse, Config.BrakeUse, ActiveBends, Previous);
         Turn = Q.Turn;
         bRight = Q.bRight;
         bBrake = Q.bBrake;
@@ -49,6 +42,7 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
         DistanceToCornerM = Q.DistanceToCornerM;
         BrakePointStationM = Q.BrakePointStationM;
         ApexStationM = Q.ApexStationM;
+        PrepareHorizonM = Q.PrepareHorizonM;
         bSharedPlanActive = true;
         return;
     }
@@ -64,14 +58,23 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
         // Legacy stateless callers without vehicle aero keep conservative zero-aero fallback.
         Env.BaseClA=0.; Env.BrakeDeltaClA=0.; Env.BaseCdA=0.; Env.BrakeDeltaCdA=0.;
     }
+    const double HorizonM = VehicleEnv
+        ? FMath::Clamp(TourBrakePlanner::BrakeCueCalibration::PrepareTimeHorizonS * V,
+            TourBrakePlanner::BrakeCueCalibration::PrepareHorizonMinM,
+            TourBrakePlanner::BrakeCueCalibration::PrepareHorizonMaxM)
+        : FMath::Max(90., 3. * V);
+    const bool bUseExplicitBends = CircuitBends && !CircuitBends->IsEmpty();
+    const int32 BendCount = bUseExplicitBends ? CircuitBends->Num() : Turns().Num();
     double Best=TNumericLimits<double>::Max();
-    for (int32 I=0; I<Turns().Num(); ++I)
+    for (int32 I=0; I<BendCount; ++I)
     {
-        const auto& Bend=Turns()[I];
-        const double Ahead=(Bend.Entry-Station+(Station>Bend.Exit ? Length : 0.))*.01;
-        const double ArcRad=FMath::Abs(Bend.SignedAngle);
-        const double Radius=(Bend.Exit-Bend.Entry)*.01/ArcRad;
-        const double Inside=FMath::Clamp(OffsetM*FMath::Sign(Bend.SignedAngle),0.,7.);
+        const double EntryCm = bUseExplicitBends ? ((*CircuitBends)[I].EntryM * 100.) : Turns()[I].Entry;
+        const double ExitCm = bUseExplicitBends ? ((*CircuitBends)[I].ExitM * 100.) : Turns()[I].Exit;
+        const double SignedAngle = bUseExplicitBends ? (*CircuitBends)[I].SignedAngleRad : Turns()[I].SignedAngle;
+        const double Ahead=(EntryCm-Station+(Station>ExitCm ? Length : 0.))*.01;
+        const double ArcRad=FMath::Max(1.e-3, FMath::Abs(SignedAngle));
+        const double Radius=(ExitCm-EntryCm)*.01/ArcRad;
+        const double Inside=FMath::Clamp(OffsetM*FMath::Sign(SignedAngle),0.,7.);
         // Outside-inside-outside racing line widening for live vehicle cue
         // (legacy stateless callers without VehicleEnv keep centerline radius).
         const double LineGain=VehicleEnv
@@ -82,18 +85,20 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
         const double Goal=TourBrakePlanner::CornerSpeedMps(Env,EffRadius);
         const double Stop=TourBrakePlanner::StopDistanceM(Env,Approach,Goal);
         const double Margin=FMath::Max(0.,Ahead)-TourBrakePlanner::ReactionDistanceM(Env,Approach)-Stop;
-        if (Margin>FMath::Max(90.,3.*V)) continue;
-        const bool Brake=V>Goal+.6 && (Margin<=0. || Previous==I+1);
+        if (Margin>HorizonM) continue;
+        const bool Brake=V>Goal+TourBrakePlanner::BrakeCueCalibration::BrakeSpeedExcessMps &&
+            (Margin<=0. || (Previous==I+1 && Margin<=TourBrakePlanner::BrakeCueCalibration::BrakeReleaseHysteresisM));
         // Prefer an active warning to an already satisfied entry target.
         const double Score=Brake ? FMath::Min(0.,Margin)-1000. : FMath::Max(0.,Margin);
         if (Score>=Best) continue;
         Best=Score;
         Turn=I+1;
-        bRight=Bend.SignedAngle>0.;
+        bRight=SignedAngle>0.;
         bBrake=Brake;
         MarginM=Margin;
         DistanceToCornerM=FMath::Max(0.,Ahead);
         TargetKph=Goal*3.6;
+        PrepareHorizonM=HorizonM;
     }
 }
 

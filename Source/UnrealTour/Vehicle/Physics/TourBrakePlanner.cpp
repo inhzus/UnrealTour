@@ -98,14 +98,16 @@ FDecelBreakdown DecelAtSpeed(const FBrakeEnvelope& Env, double SpeedMps,
     const double WheelR = FMath::Max(.15, FiniteOr(Env.WheelRadiusM, .35));
     const double TorqueFrontN = 2. * FMath::Max(0., Env.BrakeTorqueFrontNm) / WheelR;
     const double TorqueRearN = 2. * FMath::Max(0., Env.BrakeTorqueRearNm) / WheelR;
+    const double FrontRefN = (Env.FrontLoadRefN > 1.) ? Env.FrontLoadRefN : Env.LoadRefN;
+    const double RearRefN = (Env.RearLoadRefN > 1.) ? Env.RearLoadRefN : Env.LoadRefN;
     double A = 10.;
     for (int32 It = 0; It < 12; ++It)
     {
         const double Transfer = Mass * A * H / Wb;
         const double Nf = FMath::Max(1., StaticW * Env.StaticFrontShare + Share * DownUsed + Transfer);
         const double Nr = FMath::Max(1., StaticW * (1. - Env.StaticFrontShare) + (1. - Share) * DownUsed - Transfer);
-        const double Ff = FMath::Min(Nf * Mu * LoadMu(Nf * .5, Env), TorqueFrontN);
-        const double Fr = FMath::Min(Nr * Mu * LoadMu(Nr * .5, Env), TorqueRearN);
+        const double Ff = FMath::Min(Nf * Mu * LoadMuWithRef(Nf * .5, FrontRefN, Env), TorqueFrontN);
+        const double Fr = FMath::Min(Nr * Mu * LoadMuWithRef(Nr * .5, RearRefN, Env), TorqueRearN);
         Out.FrontLoadN = Nf;
         Out.RearLoadN = Nr;
         Out.FrontTireN = Ff;
@@ -437,6 +439,11 @@ double FRouteBrakePlan::OffsetAtCenterStationM(double CenterStationM) const
 double FRouteBrakePlan::AccelAtCenterStationM(double CenterStationM) const
 {
     return SamplePlanByCenterStation(*this, CenterStationM, [](const FRouteSample& S) { return S.PlannedAccelMps2; });
+}
+
+double FRouteBrakePlan::GradeAtCenterStationM(double CenterStationM) const
+{
+    return SamplePlanByCenterStation(*this, CenterStationM, [](const FRouteSample& S) { return S.Grade; });
 }
 
 void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<double>& HalfWidthsM,
@@ -1064,59 +1071,84 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
     const TArray<FBendWindow>& Bends, int32 PreviousTurn)
 {
     FBrakeCueQuery Out;
-    if (!Plan.IsValid() || SpeedMps < 3. || Bends.IsEmpty()) return Out;
+    const TArray<FBendWindow>& ActiveBends = !Bends.IsEmpty() ? Bends : Plan.Bends;
+    if (!Plan.IsValid() || SpeedMps < 3. || ActiveBends.IsEmpty()) return Out;
 
     const double Len = Plan.CenterlineLengthM;
-    const double Station = FMath::Fmod(FMath::Fmod(CenterStationM, Len) + Len, Len);
-    const double ReactS = FMath::Max(0., FiniteOr(ReactionTimeS, 0.25));
-    const double Approach = SpeedMps + ReactS * FMath::Max(0., FiniteOr(CurrentAccelMps2, 0.));
+    auto WrapStation = [Len](double S) -> double
+    {
+        double W = FMath::Fmod(S, Len);
+        if (W < 0.) W += Len;
+        return W;
+    };
+    auto SignedForwardM = [Len](double FromS, double ToS) -> double
+    {
+        double D = FMath::Fmod(ToS - FromS, Len);
+        if (D > 0.5 * Len) D -= Len;
+        else if (D < -0.5 * Len) D += Len;
+        return D;
+    };
+
+    const double Station = WrapStation(CenterStationM);
+    const double LeadS = FMath::Max(0., FiniteOr(ReactionTimeS, BrakeCueCalibration::DefaultLeadTimeS));
+    const double NetAccelMps2 = FMath::Max(0., FiniteOr(CurrentAccelMps2, 0.));
+    const double VEff = SpeedMps + LeadS * NetAccelMps2;
     const double GripScale = FMath::Clamp(FiniteOr(LiveGripScale, 1.0), .35, 1.25);
+    const double PrepareHorizonM = FMath::Clamp(
+        BrakeCueCalibration::PrepareTimeHorizonS * SpeedMps,
+        BrakeCueCalibration::PrepareHorizonMinM,
+        BrakeCueCalibration::PrepareHorizonMaxM);
+
+    const double PlanLatUse = FMath::Max(.20, FiniteOr(Plan.SpeedConfig.LateralUse, BrakeCueCalibration::PlanLateralUse));
+    const double PlanBrkUse = FMath::Max(.20, FiniteOr(Plan.SpeedConfig.BrakeUse, BrakeCueCalibration::PlanBrakeUse));
+    const double LatRatio = FMath::Clamp(FiniteOr(CueLateralUse, PlanLatUse), .30, 1.0) / PlanLatUse;
+    const double BrkRatio = FMath::Clamp(FiniteOr(CueBrakeUse, PlanBrkUse), .30, 1.0) / PlanBrkUse;
+    const double GripSpeedScale = (GripScale < BrakeCueCalibration::GripDegradeThreshold)
+        ? FMath::Sqrt(GripScale)
+        : 1.0;
 
     FBrakeEnvelope CueEnv = Plan.Envelope;
     CueEnv.Mu = FMath::Clamp(Plan.Envelope.Mu * GripScale, .35, 1.85);
-    CueEnv.LateralUse = FMath::Clamp(FiniteOr(CueLateralUse, Plan.SpeedConfig.LateralUse), .30, 1.0);
-    CueEnv.BrakeUse = FMath::Clamp(FiniteOr(CueBrakeUse, Plan.SpeedConfig.BrakeUse), .30, 1.0);
+    CueEnv.LateralUse = FMath::Clamp(FiniteOr(CueLateralUse, PlanLatUse), .30, 1.0);
+    CueEnv.BrakeUse = FMath::Clamp(FiniteOr(CueBrakeUse, PlanBrkUse), .30, 1.0);
     CueEnv.DownforceUse = Plan.SpeedConfig.DownforceUse;
-    CueEnv.ReactionTimeS = ReactS;
+    CueEnv.ReactionTimeS = LeadS;
 
-    // [Rationale] Trail-braking entry blend factor (0.25): aligns braking target
-    // 25% into the entry-to-apex interval so human drivers finish heavy braking
-    // by turn-in and trail-brake smoothly toward the High-tier AI apex.
-    constexpr double CueTrailAnchorBlend = 0.25;
-
+    const double StationGrade = Plan.GradeAtCenterStationM(Station);
     const int32 N = Plan.Samples.Num();
     double BestScore = TNumericLimits<double>::Max();
 
-    for (int32 Bi = 0; Bi < Bends.Num(); ++Bi)
+    for (int32 Bi = 0; Bi < ActiveBends.Num(); ++Bi)
     {
-        const FBendWindow& B = Bends[Bi];
+        const FBendWindow& B = ActiveBends[Bi];
         // Locate the solved High-tier apex (minimum target speed sample) inside [EntryM, ExitM].
         int32 ApexIdx = INDEX_NONE;
         double MinSpeed = TNumericLimits<double>::Max();
-        double PeakCurv = 0.;
+        const bool bWraps = B.EntryM > B.ExitM;
         for (int32 I = 0; I < N; ++I)
         {
             const double Cs = Plan.Samples[I].CenterStationM;
-            if (Cs >= B.EntryM && Cs <= B.ExitM)
+            const bool bInBend = bWraps ? (Cs >= B.EntryM || Cs <= B.ExitM) : (Cs >= B.EntryM && Cs <= B.ExitM);
+            if (bInBend && Plan.Samples[I].TargetSpeedMps < MinSpeed)
             {
-                if (Plan.Samples[I].TargetSpeedMps < MinSpeed)
-                {
-                    MinSpeed = Plan.Samples[I].TargetSpeedMps;
-                    ApexIdx = I;
-                }
-                PeakCurv = FMath::Max(PeakCurv, Plan.Samples[I].CurvatureInvM);
+                MinSpeed = Plan.Samples[I].TargetSpeedMps;
+                ApexIdx = I;
             }
         }
         if (ApexIdx == INDEX_NONE) continue;
 
         const FRouteSample& Apex = Plan.Samples[ApexIdx];
+        const double AheadToApexM = SignedForwardM(Station, Apex.CenterStationM);
+        const double AheadToEntryM = SignedForwardM(Station, B.EntryM);
+        if (AheadToApexM <= 0. || AheadToEntryM > BrakeCueCalibration::MaxBendLookaheadM) continue;
+
         // Scan backward from apex past any constant-speed corner arc to locate
-        // the High-tier AI's actual braking initiation station for this corner.
+        // the solved 3D braking initiation station for this corner.
         int32 BrakeStartIdx = ApexIdx;
         bool bEnteredBraking = false;
         int32 NonBrakingRun = 0;
         const int32 MaxScan = FMath::Max(20, N / 4);
-        const double EntryBackLimitM = FMath::Max(220., (Apex.CenterStationM - B.EntryM) + 180.);
+        const double EntryBackLimitM = FMath::Max(220., FMath::Max(0., SignedForwardM(B.EntryM, Apex.CenterStationM)) + 180.);
         double ScannedM = 0.;
         for (int32 Back = 0; Back < MaxScan; ++Back)
         {
@@ -1142,21 +1174,64 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
         }
         const double BrakeStartM = Plan.Samples[BrakeStartIdx].CenterStationM;
 
-        // Effective radius on the solved out-in-out line, penalizing pinched inside entries.
+        // Penalize pinched-inside entries only near turn-in (< PinchedEntryWindowM).
         const double Sign = B.SignedAngleRad >= 0. ? 1. : -1.;
-        const double LineRadiusM = 1. / FMath::Max(1.e-4, FMath::Max(Apex.CurvatureInvM, PeakCurv * .92));
-        const double PinchedInsideM = FMath::Clamp((OffsetM - Apex.LateralOffsetM) * Sign, 0., 7.);
-        const double EffRadiusM = FMath::Max(5., LineRadiusM - PinchedInsideM);
+        const double LineRadiusM = 1. / FMath::Max(1.e-4, Apex.CurvatureInvM);
+        const double PinchedInsideM = (AheadToApexM < BrakeCueCalibration::PinchedEntryWindowM)
+            ? FMath::Clamp((OffsetM - Apex.LateralOffsetM) * Sign, 0., 7.)
+            : 0.;
+        const double PinchedSpeedScale = (PinchedInsideM > 1.e-3 && LineRadiusM < 500.)
+            ? FMath::Clamp(FMath::Sqrt(FMath::Max(5., LineRadiusM - PinchedInsideM) / LineRadiusM), .55, 1.0)
+            : 1.0;
 
-        // Compute target apex speed from the shared physics-coupled envelope on the solved line.
-        const double GoalMps = CornerSpeedMps(CueEnv, EffRadiusM);
-        const double AnchorM = FMath::Lerp(B.EntryM, Apex.CenterStationM, CueTrailAnchorBlend);
-        const double AheadM = AnchorM - Station + (Station > B.ExitM ? Len : 0.);
-        const double StopM = StopDistanceM(CueEnv, Approach, GoalMps, Plan.SpeedConfig.BrakeDeploy);
-        const double Margin = FMath::Max(0., AheadM) - ReactionDistanceM(CueEnv, Approach, ReactS) - StopM;
+        const double ApexSpeedScale = GripSpeedScale * PinchedSpeedScale * FMath::Sqrt(LatRatio);
+        const double CurveSpeedScale = GripSpeedScale * PinchedSpeedScale * FMath::Sqrt(FMath::Min(LatRatio, BrkRatio));
+        const double GoalMps = Apex.TargetSpeedMps * ApexSpeedScale;
+        const double VStart = Plan.Samples[BrakeStartIdx].TargetSpeedMps * CurveSpeedScale;
 
-        if (Margin > FMath::Max(90., 3. * SpeedMps)) continue;
-        const bool bShouldBrake = (SpeedMps > GoalMps + .6) && (Margin <= 0. || PreviousTurn == Bi + 1);
+        // Intersect VEff directly against the solved 3D forward-backward braking curve:
+        // Case A (VEff <= VStart): normal approach / standing start / lift-and-coast -> interpolate S_cross on 3D ramp.
+        // Case B (VEff > VStart): slipstream / overspeed / degraded grip -> extrapolate ahead with 3D longitudinal grade.
+        double Margin = 0.;
+        if (VEff <= GoalMps)
+        {
+            Margin = AheadToApexM - LeadS * SpeedMps;
+        }
+        else if (VEff <= VStart && BrakeStartIdx != ApexIdx)
+        {
+            double SCross = Apex.CenterStationM;
+            int32 Idx = BrakeStartIdx;
+            for (int32 Step = 0; Step < N && Idx != ApexIdx; ++Step)
+            {
+                const int32 NextIdx = (Idx + 1) % N;
+                const double V0 = Plan.Samples[Idx].TargetSpeedMps * CurveSpeedScale;
+                const double V1 = Plan.Samples[NextIdx].TargetSpeedMps * CurveSpeedScale;
+                if (V1 <= VEff)
+                {
+                    const double Alpha = (V0 > V1 + 1.e-6)
+                        ? FMath::Clamp((V0 - VEff) / (V0 - V1), 0., 1.)
+                        : 0.;
+                    const double S0 = Plan.Samples[Idx].CenterStationM;
+                    const double DS = SignedForwardM(S0, Plan.Samples[NextIdx].CenterStationM);
+                    SCross = WrapStation(S0 + Alpha * DS);
+                    break;
+                }
+                Idx = NextIdx;
+            }
+            Margin = SignedForwardM(Station, SCross) - LeadS * SpeedMps;
+        }
+        else
+        {
+            const double AvgGrade = 0.5 * (StationGrade + Plan.Samples[BrakeStartIdx].Grade);
+            const double LocalGradeDeg = FMath::RadiansToDegrees(FMath::Atan(AvgGrade));
+            const double ExtraM = StopDistanceM(CueEnv, VEff, VStart, Plan.SpeedConfig.BrakeDeploy, 1.0, LocalGradeDeg);
+            Margin = SignedForwardM(Station, BrakeStartM) - ExtraM - LeadS * SpeedMps;
+        }
+
+        if (Margin > PrepareHorizonM) continue;
+        // Bounded anti-flicker hysteresis (BrakeReleaseHysteresisM = 6 m) eliminates permanent red latch.
+        const bool bShouldBrake = (SpeedMps > GoalMps + BrakeCueCalibration::BrakeSpeedExcessMps)
+            && (Margin <= 0. || (PreviousTurn == Bi + 1 && Margin <= BrakeCueCalibration::BrakeReleaseHysteresisM));
         const double Score = bShouldBrake ? (FMath::Min(0., Margin) - 1000.) : FMath::Max(0., Margin);
         if (Score >= BestScore) continue;
 
@@ -1166,9 +1241,10 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
         Out.bBrake = bShouldBrake;
         Out.TargetKph = GoalMps * 3.6;
         Out.MarginM = Margin;
-        Out.DistanceToCornerM = FMath::Max(0., AheadM);
+        Out.DistanceToCornerM = FMath::Max(0., AheadToApexM);
         Out.BrakePointStationM = BrakeStartM;
         Out.ApexStationM = Apex.CenterStationM;
+        Out.PrepareHorizonM = PrepareHorizonM;
     }
     return Out;
 }

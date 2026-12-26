@@ -24,7 +24,8 @@ enum class ETourBrakeCuePhase : uint8
     Advisory = 1,
     Prepare = 2,
     BrakeUrgent = 3,
-    BrakeResponding = 4
+    BrakeResponding = 4,
+    BrakeOptimal = 5
 };
 
 enum class ETourHudAlertKind : uint8
@@ -346,6 +347,10 @@ namespace TourHudLayout
         double SpeedKph,
         float BrakeInput,
         bool bAbsActive);
+
+    UNREALTOUR_API float ComputeBrakePrepareProgress(
+        const TourDrive::FBrakeCue& Cue,
+        double SpeedKph);
 
     UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
     UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);

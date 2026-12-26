@@ -1102,28 +1102,42 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     {
         if (bUltra)
         {
-            double Capacity = 0.;
-            for (const auto& Tire : Powertrain.Wheel) Capacity += Tire.GripN;
             TourBrakePlanner::FBrakeEnvelope CueEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
             CueEnv.MassKg = BodyKg;
             CueEnv.LoadRefN = TireState.Compound.LoadRefN;
+            CueEnv.FrontLoadRefN = TireState.FrontLoadRefN;
             CueEnv.RearLoadRefN = TireState.RearLoadRefN;
             CueEnv.LoadSlope = TireState.Compound.LoadSlope;
             CueEnv.WheelRadiusM = TireState.Profile.WheelRadiusM;
             CueEnv.WheelbaseM = TireState.Profile.WheelbaseM;
             CueEnv.StaticFrontShare = TireState.Profile.StaticFrontShare;
+            CueEnv.FrontAeroBalance = TireState.Profile.FrontAeroBalance;
+            CueEnv.BrakeFrontShare = TireState.Profile.FrontAeroBalance;
+            CueEnv.CgHeightM = bGT3 ? FMath::Max(0.25, TireState.Profile.CgHeightM - 0.04) : 0.45;
             CueEnv.BaseClA = bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
-            CueEnv.BrakeDeltaClA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA;
+            CueEnv.BrakeDeltaClA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
             CueEnv.BaseCdA = bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
-            CueEnv.BrakeDeltaCdA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaCdA;
+            CueEnv.BrakeDeltaCdA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaCdA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
             CueEnv.BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, true);
             CueEnv.BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, false);
+            // Pillar 3: bump-immune compound/surface/thermal/wear grip (m/s^2) instead of
+            // instantaneous sum(Wheel.GripN)/BodyKg which dipped over 3D crests & road roughness.
+            double MeanThermalWearScale = 0.;
+            for (const auto& Tire : Powertrain.Wheel)
+                MeanThermalWearScale += FMath::Clamp((FMath::IsFinite(Tire.MuScale) && Tire.MuScale > 0.) ? Tire.MuScale : 1., 0.35, 1.15);
+            MeanThermalWearScale *= 0.25;
             const double WetFactor = TireState.BrakeControllerConfig.bWetMode ? .78 : 1.;
-            const double Grip = FMath::Min(Capacity / BodyKg, TireState.Compound.DryMu * 9.81 * GripScale * WetFactor);
+            const double SurfaceThermalMu = TireState.Compound.DryMu * GripScale * WetFactor * MeanThermalWearScale;
+            const double Grip = SurfaceThermalMu * 9.81;
+            // Pillar 3: true net longitudinal acceleration (m/s^2) including aero drag, rolling resistance,
+            // and 3D longitudinal grade instead of raw unresisted Powertrain.DriveN / BodyKg.
+            const double RoadGrade = Route.GradeAt(Road.Along);
+            const double NetAccelMps2 = (Powertrain.AppliedDriveN - Powertrain.DragN - Powertrain.RollingN) / BodyKg
+                - 9.81 * FMath::Sin(FMath::Atan(RoadGrade));
             Cue.Update(Road.Along, Route.Length, FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * .01,
-                Velocity.Size2D(), Grip, Powertrain.DriveN / BodyKg, &CueEnv, TourDrive::FBrakeCueConfig{},
+                Velocity.Size2D(), Grip, NetAccelMps2, &CueEnv, TourDrive::FBrakeCueConfig{},
                 SharedHighBrakePlan.IsValid() ? &SharedHighBrakePlan : nullptr);
-            CueEnv.Mu = FMath::Clamp(Grip / 9.81, .35, 1.85);
+            CueEnv.Mu = FMath::Clamp(SurfaceThermalMu, .35, 1.85);
             CueEnv.BrakeUse = TourDrive::FBrakeCueConfig{}.BrakeUse;
             CueEnv.LateralUse = TourDrive::FBrakeCueConfig{}.LateralUse;
             CueEnv.ReactionTimeS = TourDrive::FBrakeCueConfig{}.ReactionTimeS;

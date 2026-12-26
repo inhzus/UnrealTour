@@ -55,18 +55,29 @@ namespace TourTireEffects
 		inline constexpr float DriftWidthBoostFactor = 0.35f;  // EffectiveWidth = BaseWidth * (1 + 0.35 * sin(|alpha|))
 		inline constexpr float DirtCarryDecayDistCm  = 1800.f; // 18 m tarmac roll-off for dragged gravel/grass marks
 
-		// Smoke / dust emission & fill-rate guards (cm / s).
+		// Smoke / dust emission & fill-rate guards (cm / s) — Option B (GT7 / Forza Balanced).
 		inline constexpr float SmokeActivateThresh   = 0.06f;
+		inline constexpr float DriftSmokeOnset       = 0.52f;  // Strictly > mild/moderate cornering (0.25..0.45) -> 0 white smoke on mild slides
+		inline constexpr float BurnoutSmokeOnset     = 0.38f;  // Real wheelspin onset before thermal accumulation
+		inline constexpr float LockupSmokeOnset      = 0.45f;  // Braking lockup instant hot-patch puff threshold
+		inline constexpr float LockupDebounceS       = 0.025f; // 25 ms micro-debounce (< 0.15 s crisp lockup response)
+		inline constexpr float VfxHeatSmokeOnset     = 0.42f;  // Per-wheel VFX thermal threshold (~0.4-0.7 s drift, ~0.3-0.5 s burnout)
+		inline constexpr float VfxHeatPowerOnsetW    = 8000.f; // W, slip power thermal onset (SU7 / GT3 / 992 parity)
+		inline constexpr float VfxHeatPowerFullW     = 45000.f;// W, full slip power thermal drive
+		inline constexpr float VfxHeatVelOnsetMps    = 2.5f;   // m/s, slip velocity thermal onset
+		inline constexpr float VfxHeatVelFullMps     = 14.0f;  // m/s, full slip velocity thermal drive
+		inline constexpr float MaxRubberPeakAlpha    = 0.38f;  // Smooth 0.00 -> 0.08 -> 0.38 cap (eliminates 0.32 opaque cliff)
+		inline constexpr float MaxPuffCompositeAlpha = 0.42f;  // Hard translucent composite ceiling
 		inline constexpr float DustActivateThresh    = 0.05f;
 		inline constexpr float SprayActivateThresh   = 0.08f;
 		inline constexpr float MinPuffCooldownS      = 0.028f; // >= 28 ms separation per wheel
 		inline constexpr float MinPuffSpacingCm      = 55.0f;  // >= 0.55 m spacing when moving at speed
-		inline constexpr float MaxRubberSpawnRateHz  = 28.0f;
+		inline constexpr float MaxRubberSpawnRateHz  = 24.0f;
 		inline constexpr float MaxGravelSpawnRateHz  = 22.0f;
 		inline constexpr float MaxGrassSpawnRateHz   = 10.0f;
 		inline constexpr float MaxWetSprayRateHz     = 16.0f;
 		inline constexpr float PuffWakeDragTauS      = 0.65f;
-		inline constexpr float MaxScreenRadiusRatio  = 0.24f;  // Caps billboard diameter <= ~28% viewport height at 4K
+		inline constexpr float MaxScreenRadiusRatio  = 0.22f;  // Caps billboard diameter <= ~26% viewport height at 4K
 
 		inline constexpr const TCHAR* SkidmarkMaterialPath = TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark");
 		inline constexpr const TCHAR* SmokeMaterialPath    = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
@@ -119,6 +130,9 @@ public:
 	uint64 GetAllocatedBytes() const;
 	bool HasFiniteVertices() const;
 	double GetMaxQuadEdgeLengthCm() const;
+	float GetLastEmittedQuadAlpha() const { return LastEmittedQuadAlpha; }
+	float GetMaxActiveQuadAlpha() const;
+	FLinearColor GetLastEmittedRubberColor() const { return LastEmittedRubberColor; }
 
 private:
 	struct FWheelRibbonCursor
@@ -128,7 +142,7 @@ private:
 		FVector LastLeft = FVector::ZeroVector;
 		FVector LastRight = FVector::ZeroVector;
 		FVector LastNormal = FVector::UpVector;
-		FLinearColor LastColor = FLinearColor(0.018f, 0.018f, 0.020f, 0.f);
+		FLinearColor LastColor = FLinearColor(0.005f, 0.005f, 0.006f, 0.f);
 		float LastDistM = 0.f;
 		float LastSmear = 0.f;
 		double LastSampleTimeS = -10.0;
@@ -172,6 +186,8 @@ private:
 	double SimTimeS = 0.0;
 	int32 VisibleSectionCount = 0;
 	int32 LastUploadedSectionCount = 0;
+	float LastEmittedQuadAlpha = 0.f;
+	FLinearColor LastEmittedRubberColor = FLinearColor(0.005f, 0.005f, 0.006f, 0.f);
 
 	FCarSlot CarSlots[TourTireEffects::Constants::MaxTrackedCars];
 	bool ChunkDirty[TourTireEffects::Constants::SkidNumChunks] = {};
@@ -205,6 +221,11 @@ public:
 	int32 GetDrawCallCount() const { return bMeshSectionVisible ? 1 : 0; }
 	uint64 GetAllocatedBytes() const;
 	bool HasFiniteVertices() const;
+	float GetWheelVfxHeat(uint32 CarId, int32 Corner) const;
+	float GetLastSpawnedRubberPeakAlpha() const { return LastSpawnedRubberPeakAlpha; }
+	float GetMaxActiveRubberPeakAlpha() const;
+	float GetMaxActiveRubberEndRadiusCm() const;
+	FLinearColor GetLastSpawnedRubberBaseRgb() const { return LastSpawnedRubberBaseRgb; }
 
 private:
 	struct FPuff
@@ -217,20 +238,22 @@ private:
 		FVector VelCmS = FVector::ZeroVector;
 		float AgeS = 0.f;
 		float LifetimeS = 1.f;
-		float StartRadiusCm = 24.f;
-		float EndRadiusCm = 160.f;
-		float BuoyancyCmS2 = 60.f;
-		float PeakAlpha = 0.4f;
+		float StartRadiusCm = 16.f;
+		float EndRadiusCm = 110.f;
+		float BuoyancyCmS2 = 30.f;
+		float PeakAlpha = 0.25f;
 		float RotationRad = 0.f;
 		float SpinRateRadS = 0.f;
 		float SeedPhase = 0.f;
-		FLinearColor BaseRgb = FLinearColor(0.78f, 0.80f, 0.83f, 1.f);
+		FLinearColor BaseRgb = FLinearColor(0.32f, 0.35f, 0.40f, 1.f);
 	};
 
 	struct FWheelEmitter
 	{
 		float SpawnAccum = 0.f;
 		float CooldownS = 0.f;
+		float VfxHeatNorm = 0.f;     // Per-wheel VFX thermal accumulator [0..1] (SU7 / GT3 / 992 parity)
+		float LockupDurationS = 0.f; // Braking lockup persistence timer for instant <0.15 s response
 		FVector LastSpawnPosCm = FVector::ZeroVector;
 		bool bHasLastSpawn = false;
 		uint32 RngState = 0x12345678u;
@@ -257,6 +280,8 @@ private:
 	uint64 TotalPuffsSpawned = 0;
 	uint64 SpawnedByKind[5] = {};
 	double SimTimeS = 0.0;
+	float LastSpawnedRubberPeakAlpha = 0.f;
+	FLinearColor LastSpawnedRubberBaseRgb = FLinearColor(0.32f, 0.35f, 0.40f, 1.f);
 
 	FPuff Puffs[TourTireEffects::Constants::MaxSmokePuffs];
 	FCarEmitterSlot CarSlots[TourTireEffects::Constants::MaxTrackedCars];
@@ -350,4 +375,11 @@ public:
 private:
 	UPROPERTY(Transient) TObjectPtr<ATourTireEffectsManager> Manager;
 	bool bWasInMenu = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bVfxShotChecked = false;
+	bool bVfxShotActive = false;
+	FString VfxShotOutDir;
+	int32 VfxShotStage = 0;
+	int32 VfxShotStageFrames = 0;
+#endif
 };

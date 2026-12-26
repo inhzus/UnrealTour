@@ -260,19 +260,37 @@ skid_fade = scalar("RingFadeQuads", 410.0, -1040, 480)
 skid_exposure = scalar("SurfaceExposure", 1.0, -1040, -400)
 
 skid_color = custom(-520, -260, "Dynamic skidmark rubber and dirt tint", """
-float grain = 0.88 + 0.12 * sin(UV0.y * 19.3 + sin(UV0.x * 13.7));
+float2 c = floor(float2(UV0.x * 18.0, UV0.y * 42.0));
+float h = frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453);
+float grain = 0.88 + 0.12 * h;
 return saturate(Col * grain * Exposure);
 """, 3, Col=(skid_vc, ""), UV0=skid_uv0, Exposure=skid_exposure)
 output(skid_color, "EMISSIVE_COLOR")
 
 skid_opacity = custom(-520, 60, "Dynamic skidmark lateral feather, tread grain, and ring tail fade", """
 // Soft lateral feathering across UV0.x so ribbon edges blend seamlessly into asphalt
-float edge = smoothstep(0.0, 0.16, UV0.x) * smoothstep(0.0, 0.16, 1.0 - UV0.x);
+float edge = smoothstep(0.0, 0.12, UV0.x) * smoothstep(0.0, 0.12, 1.0 - UV0.x);
 
-// Subtle longitudinal tire-shoulder ribs during burnouts/lockups, smoothly smeared during drifts
-float rib = 0.84 + 0.16 * sin(UV0.x * 18.849556);
-float grain = 0.88 + 0.12 * sin(UV0.y * 19.3 + sin(UV0.x * 13.7));
-float pattern = lerp(rib * grain, 0.94 + 0.06 * grain, saturate(UV1.y));
+// Subtle racing tire shoulder load bias + strictly longitudinal tread ribs (zero diagonal banding)
+float xCentered = (UV0.x - 0.5) * 2.0;
+float shoulderBias = 0.93 + 0.07 * (xCentered * xCentered);
+float fineRib = 0.92 + 0.08 * cos(UV0.x * 25.132741);
+
+// Isotropic hash value-noise asphalt pore breakup (~1.5-2 cm aggregate scale, zero periodic waves)
+float2 cell = float2(UV0.x * 22.0, UV0.y * 52.0);
+float2 fi = floor(cell);
+float2 ff = frac(cell);
+ff = ff * ff * (3.0 - 2.0 * ff);
+float h00 = frac(sin(dot(fi + float2(0.0, 0.0), float2(127.1, 311.7))) * 43758.5453);
+float h10 = frac(sin(dot(fi + float2(1.0, 0.0), float2(127.1, 311.7))) * 43758.5453);
+float h01 = frac(sin(dot(fi + float2(0.0, 1.0), float2(127.1, 311.7))) * 43758.5453);
+float h11 = frac(sin(dot(fi + float2(1.0, 1.0), float2(127.1, 311.7))) * 43758.5453);
+float n = lerp(lerp(h00, h10, ff.x), lerp(h01, h11, ff.x), ff.y);
+float asphaltGrain = 0.90 + 0.10 * n;
+
+float lockupPattern = shoulderBias * fineRib * asphaltGrain;
+float driftPattern = (0.93 + 0.07 * asphaltGrain) * (0.95 + 0.05 * shoulderBias);
+float pattern = lerp(lockupPattern, driftPattern, saturate(UV1.y));
 
 // Zero-CPU ring-buffer tail fade across the oldest RingFadeQuads segments
 float age = HeadSerial - UV1.x;
@@ -314,44 +332,73 @@ smoke_sun_dir = node("VectorParameter", -1120, -520, parameter_name="SunDirectio
 smoke_sun_col = node("VectorParameter", -1120, -680, parameter_name="SunColor",
                      default_value=u.LinearColor(1.0, 0.96, 0.88, 1.0))
 smoke_sky_col = node("VectorParameter", -1120, -840, parameter_name="SkyAmbientColor",
-                     default_value=u.LinearColor(0.48, 0.56, 0.68, 1.0))
-smoke_depth_dist = scalar("DepthFadeDistance", 35.0, -1120, 320)
+                     default_value=u.LinearColor(0.42, 0.50, 0.62, 1.0))
+smoke_depth_dist = scalar("DepthFadeDistance", 42.0, -1120, 320)
 
-smoke_emissive = custom(-520, -360, "Analytical hemisphere-lit soft tire smoke and dust plume", """
+smoke_emissive = custom(-520, -360, "Analytical hemisphere-lit cool bluish-grey smoke and dust plume", """
 float2 p = (UV0 - 0.5) * 2.0;
 float r2 = dot(p, p);
 float z = sqrt(saturate(1.0 - r2));
-float3 puffN = normalize(float3(p.x * 0.75, p.y * 0.75, max(z, 0.15)));
-float3 sunN = normalize(SunDir.xyz + float3(0.0, 0.0, 1e-4));
-float wrap = saturate((dot(puffN, sunN) + 0.65) / 1.65);
-float3 lit = Col * (SkyCol.rgb * 0.58 + SunCol.rgb * (0.42 + 0.50 * wrap));
-return lit;
-""", 3, Col=(smoke_vc, ""), UV0=smoke_uv0, SunDir=(smoke_sun_dir, ""),
-    SunCol=(smoke_sun_col, ""), SkyCol=(smoke_sky_col, ""))
-output(smoke_emissive, "EMISSIVE_COLOR")
-
-smoke_shape = custom(-560, 40, "Soft radial wispy cloud puff mask", """
-float2 p = (UV0 - 0.5) * 2.0;
-float r = length(p);
-
-// Per-puff rotated multi-octave procedural cloud turbulence (zero extra texture fetch)
 float ang = UV1.x * 6.2831853;
 float ca = cos(ang);
 float sa = sin(ang);
 float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+float wispN = sin(rp.x * 4.5 + UV1.x * 9.7) * cos(rp.y * 4.3 - UV1.x * 6.3);
+float3 puffN = normalize(float3(p.x * 0.72 + wispN * 0.22, p.y * 0.72 - wispN * 0.18, max(z, 0.18)));
+float3 sunN = normalize(SunDir.xyz + float3(0.0, 0.0, 1e-4));
+float wrap = saturate((dot(puffN, sunN) + 0.55) / 1.55);
+// Shadow-friendly cool sky ambient + restrained sun wrap keeps rubber smoke ~2x-3.5x sunlit asphalt
+// (never >5x asphalt or blinding snow-white under +0.32 EV auto-exposure).
+float3 ambient = SkyCol.rgb * 0.44;
+float3 direct = SunCol.rgb * (0.24 + 0.44 * wrap);
+float selfOcc = lerp(0.84, 1.04, saturate(0.5 - p.y * 0.35 + wispN * 0.18));
+return Col * (ambient + direct) * selfOcc;
+""", 3, Col=(smoke_vc, ""), UV0=smoke_uv0, UV1=smoke_uv1, SunDir=(smoke_sun_dir, ""),
+    SunCol=(smoke_sun_col, ""), SkyCol=(smoke_sky_col, ""))
+output(smoke_emissive, "EMISSIVE_COLOR")
+
+smoke_shape = custom(-560, 40, "Multi-frequency organic domain-warped wispy smoke silhouette", """
+float2 p = (UV0 - 0.5) * 2.0;
 float age = saturate(UV1.y);
+float seed = UV1.x;
+float ang = seed * 6.2831853;
+float ca = cos(ang);
+float sa = sin(ang);
+float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
 
-float n1 = sin(rp.x * 3.7 + UV1.x * 11.3) * cos(rp.y * 3.9 - UV1.x * 7.1);
-float n2 = sin((rp.x + rp.y) * 6.8 + age * 2.4) * cos((rp.x - rp.y) * 6.2 - UV1.x * 5.7);
-float turb = (0.62 * n1 + 0.38 * n2) * (0.14 + 0.14 * age);
+// Domain warp shatters circular cotton-ball symmetry into organic swirling wisps
+float2 warp;
+warp.x = sin(rp.y * 3.1 + seed * 13.7 + age * 1.9) * 0.24
+       + cos((rp.x - rp.y) * 5.3 - seed * 7.9) * 0.11;
+warp.y = cos(rp.x * 3.3 - seed * 11.3 + age * 1.6) * 0.24
+       + sin((rp.x + rp.y) * 5.7 + seed * 5.1) * 0.11;
+float2 wp = rp + warp * (0.65 + 0.55 * age);
 
-// Smooth radial edge fade reaching 0.0 well inside the quad boundary (zero square corners)
-float radial = 1.0 - smoothstep(0.14, 0.94, r + turb);
-float softCloud = radial * radial * (0.86 + 0.14 * (0.5 + 0.5 * n1));
+// Mild anisotropic stretch breaks uniform circular puff silhouettes
+float2 aniso = float2(wp.x * 0.92, wp.y * 1.12);
+float r = length(aniso);
+
+// 4-octave procedural turbulence (zero texture fetches)
+float f1 = sin(wp.x * 2.9 + seed * 17.3) * cos(wp.y * 3.1 - seed * 11.7);
+float f2 = sin((wp.x * 1.1 + wp.y * 0.9) * 5.8 + age * 2.6 + seed * 7.1)
+         * cos((wp.x * 0.8 - wp.y * 1.2) * 5.4 - seed * 9.3);
+float f3 = sin(wp.x * 11.3 - wp.y * 9.7 + seed * 23.1) * cos(wp.y * 10.9 + seed * 15.7);
+float f4 = sin((wp.x + wp.y) * 18.5 - age * 3.2) * cos((wp.x - wp.y) * 17.1 + seed * 19.3);
+float fbm = 0.45 * f1 + 0.30 * f2 + 0.16 * f3 + 0.09 * f4;
+
+// Hard outer safety margin guarantees zero square quad corner clipping
+float quadSafe = 1.0 - smoothstep(0.76, 0.98, length(p));
+
+// Organic eroded silhouette + internal translucent filament modulation
+float radialDist = r + fbm * (0.28 + 0.18 * age);
+float body = 1.0 - smoothstep(0.10, 0.88, radialDist);
+float wisp = saturate(0.58 + 0.42 * fbm);
+float ageErode = lerp(0.88, 0.62, age);
+float softCloud = pow(saturate(body), 1.45) * lerp(ageErode, 1.0, wisp) * quadSafe;
 return saturate(Alpha * softCloud);
 """, 1, Alpha=(smoke_vc, "A"), UV0=smoke_uv0, UV1=smoke_uv1)
 
-smoke_depth_fade = node("DepthFade", -260, 180, fade_distance_default=35.0)
+smoke_depth_fade = node("DepthFade", -260, 180, fade_distance_default=42.0)
 wire(smoke_shape, smoke_depth_fade, "Opacity")
 wire(smoke_depth_dist, smoke_depth_fade, "FadeDistance")
 output(smoke_depth_fade, "OPACITY")

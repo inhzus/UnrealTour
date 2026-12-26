@@ -320,4 +320,247 @@ bool FTourTireEffectsMaterialAndSheenTest::RunTest(const FString&)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTireEffectsOptionBStagingTest, "UnrealTour.Visuals.TireEffects.OptionBStagingAndParity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTireEffectsOptionBStagingTest::RunTest(const FString&)
+{
+	using namespace TourTireEffects;
+	using namespace TourTireEffects::Constants;
+
+	auto MakeCustomWheel = [](const FVector& PosCm, float RoadSpeedMps, float DriftI, float LockupI, float BurnoutI,
+		float SlipPowerW, float VSlipTotalMps, float TFlashC, uint8 bLocked)
+	{
+		TourSlip::FWheelSlipVfxAudioState W;
+		W.ContactPointCm = FVector3f(PosCm);
+		W.ContactNormal = FVector3f(0.f, 0.f, 1.f);
+		W.WheelLongAxis = FVector3f(1.f, 0.f, 0.f);
+		W.WheelVelWorldMps = FVector3f(RoadSpeedMps, 0.f, 0.f);
+		W.RoadSpeedMps = RoadSpeedMps;
+		W.WheelRadiusM = 0.340f;
+		W.TireWidthM = 0.325f;
+		W.FzN = 3600.f;
+		W.SlipPowerW = SlipPowerW;
+		W.VSlipTotalMps = VSlipTotalMps;
+		W.VSlipLonMps = (BurnoutI > 0.f) ? VSlipTotalMps : (bLocked ? -VSlipTotalMps : 0.f);
+		W.VSlipLatMps = (DriftI > 0.f) ? VSlipTotalMps : 0.f;
+		W.SlipAngleRad = (DriftI > 0.f) ? (0.12f + 0.16f * DriftI) : 0.f;
+		W.T_flash = TFlashC;
+		W.T_bulk = 88.f;
+		W.BurnoutIntensity = BurnoutI;
+		W.DriftIntensity = DriftI;
+		W.LockupIntensity = LockupI;
+		W.SurfaceKind = TourSlip::ESurfaceKind::DryAsphalt;
+		W.bSupported = 1;
+		W.bDrivenWheel = 1;
+		W.bLocked = bLocked;
+		W.bWheelSpinning = (BurnoutI > 0.f) ? 1u : 0u;
+		return W;
+	};
+
+	// 1. Mild/moderate cornering slip (DriftIntensity = 0.25..0.45, 0.5 s):
+	//    visible dark skidmarks emitted (> 0 quads, alpha >= 0.25), asphalt white smoke == 0 puffs!
+	{
+		FTourSkidmarkRibbonPool Skids;
+		FTourSmokePlumePool Smoke;
+		Skids.Initialize();
+		Smoke.Initialize();
+
+		constexpr int32 Steps = 20; // 20 * 0.025 s = 0.50 s
+		for (int32 S = 0; S < Steps; ++S)
+		{
+			const double X = double(S) * 45.0;
+			const float DriftVal = FMath::Lerp(0.25f, 0.45f, float(S) / float(Steps - 1));
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeCustomWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0),
+					24.f, DriftVal, 0.f, 0.f, 11000.f, 3.2f, 90.f, 0u);
+			}
+			Skids.StepCar(101u, Wheels, true, 480.f, 0.025f);
+			Smoke.StepCar(101u, Wheels, true, 480.f, 0.025f);
+			Smoke.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.025f, true);
+		}
+
+		TestTrue(TEXT("Mild/moderate cornering emits visible skidmarks (> 0 quads)"), Skids.GetTotalQuadsEmitted() > 0);
+		TestTrue(FString::Printf(TEXT("Mild/moderate skidmark alpha >= 0.25 (got %.3f)"), Skids.GetMaxActiveQuadAlpha()),
+			Skids.GetMaxActiveQuadAlpha() >= 0.25f);
+		TestTrue(TEXT("Skidmark rubber tint is deep dark carbon (R <= 0.01)"),
+			Skids.GetLastEmittedRubberColor().R <= 0.01f);
+		TestEqual(TEXT("Mild/moderate cornering emits strictly 0 asphalt white smoke puffs"),
+			int32(Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke)), 0);
+		TestTrue(TEXT("Mild/moderate cornering keeps per-wheel VFX heat at 0"),
+			FMath::IsNearlyZero(Smoke.GetWheelVfxHeat(101u, 2), 1e-4f));
+	}
+
+	// 2. Brief heavy twitch (DriftIntensity = 0.85, 0.15 s duration):
+	//    asphalt white smoke == 0 puffs (thermal persistence blocks momentary glitches!).
+	{
+		FTourSkidmarkRibbonPool Skids;
+		FTourSmokePlumePool Smoke;
+		Skids.Initialize();
+		Smoke.Initialize();
+
+		constexpr int32 Steps = 6; // 6 * 0.025 s = 0.15 s
+		for (int32 S = 0; S < Steps; ++S)
+		{
+			const double X = double(S) * 50.0;
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeCustomWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0),
+					26.f, 0.85f, 0.f, 0.f, 32000.f, 7.8f, 132.f, 0u);
+			}
+			Skids.StepCar(102u, Wheels, true, 480.f, 0.025f);
+			Smoke.StepCar(102u, Wheels, true, 480.f, 0.025f);
+			Smoke.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.025f, true);
+		}
+
+		TestTrue(TEXT("Brief heavy twitch still lays dark skidmarks"), Skids.GetTotalQuadsEmitted() > 0);
+		TestEqual(TEXT("Brief heavy twitch (0.15 s) emits strictly 0 asphalt white smoke puffs"),
+			int32(Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke)), 0);
+		TestTrue(TEXT("Brief heavy twitch builds partial VFX heat below smoke onset"),
+			Smoke.GetWheelVfxHeat(102u, 2) > 0.05f && Smoke.GetWheelVfxHeat(102u, 2) < VfxHeatSmokeOnset);
+	}
+
+	// 3. Braking lockup (bLocked = 1, LockupIntensity = 0.90, RoadSpeedMps = 35 m/s, 0.15 s):
+	//    compact crisp lockup smoke puff emitted + dark skidmarks!
+	{
+		FTourSkidmarkRibbonPool Skids;
+		FTourSmokePlumePool Smoke;
+		Skids.Initialize();
+		Smoke.Initialize();
+
+		constexpr int32 Steps = 6; // 6 * 0.025 s = 0.15 s
+		for (int32 S = 0; S < Steps; ++S)
+		{
+			const double X = double(S) * 87.5; // 35 m/s * 0.025 s = 87.5 cm
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeCustomWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0),
+					35.f, 0.f, 0.90f, 0.f, 36000.f, 12.f, 115.f, 1u);
+			}
+			Skids.StepCar(103u, Wheels, true, 480.f, 0.025f);
+			Smoke.StepCar(103u, Wheels, true, 480.f, 0.025f);
+			Smoke.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.025f, true);
+		}
+
+		TestTrue(TEXT("Braking lockup (0.15 s) emits compact crisp rubber smoke puff"),
+			Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke) > 0);
+		TestTrue(FString::Printf(TEXT("Lockup puff EndRadius stays compact (%.1f cm <= 100 cm)"),
+			Smoke.GetMaxActiveRubberEndRadiusCm()),
+			Smoke.GetMaxActiveRubberEndRadiusCm() > 0.f && Smoke.GetMaxActiveRubberEndRadiusCm() <= 100.f);
+		TestTrue(FString::Printf(TEXT("Lockup puff PeakAlpha stays translucent (%.3f <= 0.30)"),
+			Smoke.GetMaxActiveRubberPeakAlpha()),
+			Smoke.GetMaxActiveRubberPeakAlpha() > 0.05f && Smoke.GetMaxActiveRubberPeakAlpha() <= 0.30f);
+		TestTrue(TEXT("Braking lockup emits dark skidmarks (> 0 quads, alpha >= 0.70)"),
+			Skids.GetTotalQuadsEmitted() > 0 && Skids.GetMaxActiveQuadAlpha() >= 0.70f);
+	}
+
+	// 4. Sustained drift (DriftIntensity = 0.85, SlipPowerW = 32 kW, 0.8 s) &
+	//    Standing burnout (BurnoutIntensity = 0.95, SlipPowerW = 55 kW, 0.8 s) across BOTH GT3 and SU7 Ultra:
+	//    smooth progressive alpha (no 0.32 cliff!) -> cool bluish-grey wake-hugging smoke + deep dark skidmarks!
+	for (int32 CarPreset = 0; CarPreset < 2; ++CarPreset)
+	{
+		const bool bIsSU7 = (CarPreset == 1);
+		const float CarTFlash = bIsSU7 ? 86.f : 136.f; // SU7 slow bulk T_flash alias vs GT3 fast MF6.2 flash temp
+		const TCHAR* CarLabel = bIsSU7 ? TEXT("SU7") : TEXT("GT3");
+
+		// 4a. Sustained drift (0.8 s)
+		{
+			FTourSkidmarkRibbonPool Skids;
+			FTourSmokePlumePool Smoke;
+			Skids.Initialize();
+			Smoke.Initialize();
+
+			float FirstPuffAlpha = -1.f;
+			constexpr int32 Steps = 32; // 32 * 0.025 s = 0.80 s
+			for (int32 S = 0; S < Steps; ++S)
+			{
+				const double X = double(S) * 50.0;
+				TourSlip::FWheelSlipVfxAudioState Wheels[4];
+				for (int32 C = 0; C < 4; ++C)
+				{
+					Wheels[C] = MakeCustomWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0),
+						22.f, 0.85f, 0.f, 0.f, 32000.f, 7.8f, CarTFlash, 0u);
+				}
+				Skids.StepCar(200u + uint32(CarPreset), Wheels, true, 480.f, 0.025f);
+				const uint64 BeforeSpawn = Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke);
+				Smoke.StepCar(200u + uint32(CarPreset), Wheels, true, 480.f, 0.025f);
+				if (FirstPuffAlpha < 0.f && Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke) > BeforeSpawn)
+				{
+					FirstPuffAlpha = Smoke.GetLastSpawnedRubberPeakAlpha();
+				}
+				Smoke.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.025f, true);
+			}
+
+			TestTrue(FString::Printf(TEXT("[%s] Sustained drift (0.8 s) spawns rubber smoke"), CarLabel),
+				Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke) > 0);
+			TestTrue(FString::Printf(TEXT("[%s] Sustained drift first puff has smooth onset (%.3f < 0.25, no 0.32 cliff)"), CarLabel, FirstPuffAlpha),
+				FirstPuffAlpha > 0.f && FirstPuffAlpha < 0.25f);
+			TestTrue(FString::Printf(TEXT("[%s] Sustained drift PeakAlpha <= 0.38 (got %.3f)"), CarLabel, Smoke.GetMaxActiveRubberPeakAlpha()),
+				Smoke.GetMaxActiveRubberPeakAlpha() <= MaxRubberPeakAlpha + 1e-3f);
+			const FLinearColor DriftRgb = Smoke.GetLastSpawnedRubberBaseRgb();
+			TestTrue(FString::Printf(TEXT("[%s] Drift smoke is cool bluish-grey (R=%.2f G=%.2f B=%.2f, B>R, R<0.45)"),
+				CarLabel, DriftRgb.R, DriftRgb.G, DriftRgb.B),
+				DriftRgb.R < 0.45f && DriftRgb.G < 0.48f && DriftRgb.B > DriftRgb.R);
+			TestTrue(FString::Printf(TEXT("[%s] Drift smoke stays wake-hugging (EndRadius=%.1f cm <= 145 cm)"),
+				CarLabel, Smoke.GetMaxActiveRubberEndRadiusCm()),
+				Smoke.GetMaxActiveRubberEndRadiusCm() <= 145.f);
+			TestTrue(FString::Printf(TEXT("[%s] Sustained drift emits deep dark skidmarks (alpha=%.3f >= 0.70)"),
+				CarLabel, Skids.GetMaxActiveQuadAlpha()),
+				Skids.GetTotalQuadsEmitted() > 0 && Skids.GetMaxActiveQuadAlpha() >= 0.70f);
+		}
+
+		// 4b. Standing burnout (0.8 s)
+		{
+			FTourSkidmarkRibbonPool Skids;
+			FTourSmokePlumePool Smoke;
+			Skids.Initialize();
+			Smoke.Initialize();
+
+			float FirstPuffAlpha = -1.f;
+			constexpr int32 Steps = 32; // 32 * 0.025 s = 0.80 s
+			for (int32 S = 0; S < Steps; ++S)
+			{
+				const double X = double(S) * 12.0;
+				TourSlip::FWheelSlipVfxAudioState Wheels[4];
+				Wheels[0] = MakeSurfaceWheel(FVector(X + 150.0, -85.0, 0.0), TourSlip::ESurfaceKind::DryAsphalt, 4.f);
+				Wheels[1] = MakeSurfaceWheel(FVector(X + 150.0, +85.0, 0.0), TourSlip::ESurfaceKind::DryAsphalt, 4.f);
+				Wheels[2] = MakeCustomWheel(FVector(X - 150.0, -85.0, 0.0), 4.f, 0.f, 0.f, 0.95f, 55000.f, 20.f, CarTFlash, 0u);
+				Wheels[3] = MakeCustomWheel(FVector(X - 150.0, +85.0, 0.0), 4.f, 0.f, 0.f, 0.95f, 55000.f, 20.f, CarTFlash, 0u);
+				Skids.StepCar(300u + uint32(CarPreset), Wheels, true, 480.f, 0.025f);
+				const uint64 BeforeSpawn = Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke);
+				Smoke.StepCar(300u + uint32(CarPreset), Wheels, true, 480.f, 0.025f);
+				if (FirstPuffAlpha < 0.f && Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke) > BeforeSpawn)
+				{
+					FirstPuffAlpha = Smoke.GetLastSpawnedRubberPeakAlpha();
+				}
+				Smoke.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.025f, true);
+			}
+
+			TestTrue(FString::Printf(TEXT("[%s] Standing burnout (0.8 s) spawns rich rubber smoke"), CarLabel),
+				Smoke.GetTotalPuffsSpawnedByKind(EPuffKind::RubberSmoke) > 0);
+			TestTrue(FString::Printf(TEXT("[%s] Standing burnout first puff has smooth onset (%.3f < 0.25, no 0.32 cliff)"), CarLabel, FirstPuffAlpha),
+				FirstPuffAlpha > 0.f && FirstPuffAlpha < 0.25f);
+			TestTrue(FString::Printf(TEXT("[%s] Standing burnout ramps to rich translucent alpha (%.3f in [0.28, 0.38])"),
+				CarLabel, Smoke.GetMaxActiveRubberPeakAlpha()),
+				Smoke.GetMaxActiveRubberPeakAlpha() >= 0.28f && Smoke.GetMaxActiveRubberPeakAlpha() <= MaxRubberPeakAlpha + 1e-3f);
+			const FLinearColor BurnRgb = Smoke.GetLastSpawnedRubberBaseRgb();
+			TestTrue(FString::Printf(TEXT("[%s] Burnout smoke is cool bluish-grey (R=%.2f G=%.2f B=%.2f, B>R, R<0.45)"),
+				CarLabel, BurnRgb.R, BurnRgb.G, BurnRgb.B),
+				BurnRgb.R < 0.45f && BurnRgb.G < 0.48f && BurnRgb.B > BurnRgb.R);
+			TestTrue(FString::Printf(TEXT("[%s] Burnout smoke radius stays bounded (EndRadius=%.1f cm <= 165 cm)"),
+				CarLabel, Smoke.GetMaxActiveRubberEndRadiusCm()),
+				Smoke.GetMaxActiveRubberEndRadiusCm() <= 165.f);
+			TestTrue(FString::Printf(TEXT("[%s] Standing burnout emits deep dark skidmarks (alpha=%.3f >= 0.72)"),
+				CarLabel, Skids.GetMaxActiveQuadAlpha()),
+				Skids.GetTotalQuadsEmitted() > 0 && Skids.GetMaxActiveQuadAlpha() >= 0.72f);
+		}
+	}
+
+	return !HasAnyErrors();
+}
+
 #endif

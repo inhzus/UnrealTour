@@ -11,6 +11,14 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "HAL/FileManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "ShaderCompiler.h"
+#include "UnrealClient.h"
+#endif
 
 namespace TourTireEffects
 {
@@ -87,7 +95,7 @@ void FTourSkidmarkRibbonPool::Initialize()
 		Sec.Normals.Init(FVector::UpVector, NumVerts);
 		Sec.UV0.SetNumZeroed(NumVerts);
 		Sec.UV1.SetNumZeroed(NumVerts);
-		Sec.Colors.Init(FLinearColor(0.018f, 0.018f, 0.020f, 0.f), NumVerts);
+		Sec.Colors.Init(FLinearColor(0.005f, 0.005f, 0.006f, 0.f), NumVerts);
 		Sec.Indices.SetNumUninitialized(NumIndices);
 
 		for (int32 Q = 0; Q < SkidQuadsPerSection; ++Q)
@@ -115,6 +123,8 @@ void FTourSkidmarkRibbonPool::Initialize()
 	SimTimeS = 0.0;
 	VisibleSectionCount = 0;
 	LastUploadedSectionCount = 0;
+	LastEmittedQuadAlpha = 0.f;
+	LastEmittedRubberColor = FLinearColor(0.005f, 0.005f, 0.006f, 0.f);
 	for (bool& bD : ChunkDirty) { bD = false; }
 	for (FCarSlot& Slot : CarSlots) { Slot = FCarSlot{}; }
 }
@@ -128,7 +138,7 @@ void FTourSkidmarkRibbonPool::ClearSectionVertices(FSectionBuffers& Sec)
 		Sec.Normals[I] = FVector::UpVector;
 		Sec.UV0[I] = FVector2D::ZeroVector;
 		Sec.UV1[I] = FVector2D::ZeroVector;
-		Sec.Colors[I] = FLinearColor(0.018f, 0.018f, 0.020f, 0.f);
+		Sec.Colors[I] = FLinearColor(0.005f, 0.005f, 0.006f, 0.f);
 	}
 	Sec.bHasGeometry = false;
 	Sec.bDirty = Sec.bSectionCreated;
@@ -146,6 +156,8 @@ void FTourSkidmarkRibbonPool::Reset()
 	TotalQuadsEmitted = 0;
 	SimTimeS = 0.0;
 	LastUploadedSectionCount = 0;
+	LastEmittedQuadAlpha = 0.f;
+	LastEmittedRubberColor = FLinearColor(0.005f, 0.005f, 0.006f, 0.f);
 	for (bool& bD : ChunkDirty) { bD = false; }
 	for (FCarSlot& Slot : CarSlots) { Slot = FCarSlot{}; }
 	for (FSectionBuffers& Sec : Sections)
@@ -272,6 +284,9 @@ void FTourSkidmarkRibbonPool::EmitQuad(const FVector& V0, const FVector& V1, con
 	Sec.Colors[BaseV + 1] = Color0;
 	Sec.Colors[BaseV + 2] = Color1;
 	Sec.Colors[BaseV + 3] = Color1;
+
+	LastEmittedQuadAlpha = FMath::Max(Color0.A, Color1.A);
+	LastEmittedRubberColor = Color1;
 
 	Sec.bHasGeometry = true;
 	Sec.bDirty = true;
@@ -400,21 +415,27 @@ void FTourSkidmarkRibbonPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVf
 		const float EffectiveWidthCm = BaseWidthCm * (1.f + DriftWidthBoostFactor * SinAlpha);
 		const float HalfW = EffectiveWidthCm * 0.5f;
 
-		// Physical rubber/dirt RGBA color driven by SlipPowerW, T_flash, and surface kind.
-		const float ThermalFactor = 0.60f + 0.40f * TourSlip::SmoothStep(85.f, 135.f, W.T_flash);
-		const float PowerFactor = 0.72f + 0.28f * TourSlip::SmoothStep(
+		// Physical rubber/dirt RGBA color driven by SlipPowerW, T_flash, and surface kind
+		// (Option B: clear Audio -> Dynamic Skidmarks -> Smoke staging with SU7 / GT3 / 992 parity).
+		const float FlashNorm = TourSlip::SmoothStep(80.f, 135.f, W.T_flash);
+		const float PowerNorm = TourSlip::SmoothStep(
 			TourSlip::Constants::BurnoutPowerOnsetW,
 			TourSlip::Constants::BurnoutPowerFullW,
 			FMath::Max(0.f, W.SlipPowerW));
+		const float EnergyFactor = 0.86f + 0.14f * FMath::Max(FlashNorm, PowerNorm);
 		const float WetScale = (W.SurfaceKind == TourSlip::ESurfaceKind::WetAsphalt) ? 0.65f : 1.0f;
+		const float SlipCurve = FMath::Pow(FMath::Clamp(RubberI, 0.f, 1.f), 0.60f);
+		const float RawRubberAlpha = FMath::Lerp(0.18f, 0.90f, SlipCurve);
 		const float RubberAlpha = (RubberI > SkidDeactivateThresh)
-			? FMath::Clamp((0.18f + 0.68f * RubberI) * ThermalFactor * PowerFactor * WetScale, 0.f, 0.88f)
+			? FMath::Clamp(RawRubberAlpha * EnergyFactor * WetScale, 0.f, 0.88f)
 			: 0.f;
 		const float DirtAlpha = (OffTrackI > SkidDeactivateThresh)
-			? FMath::Clamp(0.14f + 0.54f * OffTrackI, 0.f, 0.68f)
+			? FMath::Clamp(0.18f + 0.56f * OffTrackI, 0.f, 0.72f)
 			: 0.f;
 
-		const FLinearColor RubberRgb(0.018f, 0.018f, 0.020f, 1.f);
+		// Deep vulcanized carbon-black rubber (0.005 linear) stays crisp on both sunlit (~0.12)
+		// and shadowed (~0.025) asphalt without clipping or washing out.
+		const FLinearColor RubberRgb(0.005f, 0.005f, 0.006f, 1.f);
 		const FLinearColor GravelRgb(0.24f, 0.21f, 0.16f, 1.f);
 		const FLinearColor GrassRgb(0.15f, 0.17f, 0.10f, 1.f);
 		const FLinearColor DirtRgb = (W.SurfaceKind == TourSlip::ESurfaceKind::Grass ||
@@ -696,6 +717,22 @@ double FTourSkidmarkRibbonPool::GetMaxQuadEdgeLengthCm() const
 	return MaxEdge;
 }
 
+float FTourSkidmarkRibbonPool::GetMaxActiveQuadAlpha() const
+{
+	float MaxAlpha = 0.f;
+	for (const FSectionBuffers& Sec : Sections)
+	{
+		for (const FLinearColor& C : Sec.Colors)
+		{
+			if (C.A > MaxAlpha)
+			{
+				MaxAlpha = C.A;
+			}
+		}
+	}
+	return MaxAlpha;
+}
+
 // ============================================================================
 // FTourSmokePlumePool
 // ============================================================================
@@ -716,7 +753,7 @@ void FTourSmokePlumePool::Initialize()
 	Normals.Init(FVector::UpVector, NumVerts);
 	UV0.SetNumUninitialized(NumVerts);
 	UV1.SetNumZeroed(NumVerts);
-	Colors.Init(FLinearColor(0.78f, 0.80f, 0.83f, 0.f), NumVerts);
+	Colors.Init(FLinearColor(0.32f, 0.35f, 0.40f, 0.f), NumVerts);
 	Indices.SetNumUninitialized(NumIndices);
 
 	for (int32 P = 0; P < MaxSmokePuffs; ++P)
@@ -744,6 +781,8 @@ void FTourSmokePlumePool::Initialize()
 	NextRecycleCursor = 0;
 	TotalPuffsSpawned = 0;
 	SimTimeS = 0.0;
+	LastSpawnedRubberPeakAlpha = 0.f;
+	LastSpawnedRubberBaseRgb = FLinearColor(0.32f, 0.35f, 0.40f, 1.f);
 	for (uint64& C : SpawnedByKind) { C = 0; }
 	for (FPuff& Puff : Puffs) { Puff = FPuff{}; }
 	for (int32 I = 0; I < MaxTrackedCars; ++I)
@@ -769,6 +808,8 @@ void FTourSmokePlumePool::Reset()
 	NextRecycleCursor = 0;
 	TotalPuffsSpawned = 0;
 	SimTimeS = 0.0;
+	LastSpawnedRubberPeakAlpha = 0.f;
+	LastSpawnedRubberBaseRgb = FLinearColor(0.32f, 0.35f, 0.40f, 1.f);
 	for (uint64& C : SpawnedByKind) { C = 0; }
 	for (FPuff& Puff : Puffs) { Puff = FPuff{}; }
 	for (int32 I = 0; I < MaxTrackedCars; ++I)
@@ -948,25 +989,77 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 			!IsFiniteVec(RawPos) || !IsFiniteVec(RawNorm))
 		{
 			Em.SpawnAccum = 0.f;
+			Em.VfxHeatNorm = FMath::Max(0.f, Em.VfxHeatNorm - 0.85f * SafeDt);
+			Em.LockupDurationS = 0.f;
 			continue;
 		}
-
-		// Determine dominant physical plume kind & emission rate.
-		EPuffKind Kind = EPuffKind::None;
-		float SpawnRateHz = 0.f;
-		float DominantIntensity = 0.f;
-
-		const float RubberI = FMath::Max3(W.BurnoutIntensity, W.DriftIntensity, W.LockupIntensity);
-		const float ThermalNorm = TourSlip::SmoothStep(90.f, 140.f, W.T_flash);
-		const float ThermalBoost = 0.35f + 0.65f * ThermalNorm;
 
 		const bool bHardSurface = (W.SurfaceKind == TourSlip::ESurfaceKind::DryAsphalt ||
 			W.SurfaceKind == TourSlip::ESurfaceKind::PavedRunoff ||
 			W.SurfaceKind == TourSlip::ESurfaceKind::Kerb ||
 			W.SurfaceKind == TourSlip::ESurfaceKind::WetAsphalt);
 
+		// Option B (GT7 / Forza Balanced) per-wheel VFX thermal accumulator:
+		// Driven primarily by physical SlipPowerW & VSlipTotalMps with a subtle T_flash assist,
+		// giving SU7 Ultra (slow bulk T_flash alias), Huracan GT3 EVO2, and Porsche 992 GT3 R
+		// identical, realistic smoke staging without touching frozen TourWheelSlipTelemetry.h.
+		// Mild/moderate cornering struggles (DriftIntensity <= 0.52) keep DriftExcess == 0 -> 0 smoke!
+		const float DriftExcess = bHardSurface
+			? TourSlip::SmoothStep(DriftSmokeOnset, 0.95f, W.DriftIntensity)
+			: 0.f;
+		const float BurnoutExcess = bHardSurface
+			? TourSlip::SmoothStep(BurnoutSmokeOnset, 0.90f, W.BurnoutIntensity)
+			: 0.f;
+
+		const float PowerNorm = TourSlip::SmoothStep(VfxHeatPowerOnsetW, VfxHeatPowerFullW, FMath::Max(0.f, W.SlipPowerW));
+		const float SlipVelTotal = (W.VSlipTotalMps > 0.f)
+			? W.VSlipTotalMps
+			: FMath::Sqrt(W.VSlipLonMps * W.VSlipLonMps + W.VSlipLatMps * W.VSlipLatMps);
+		const float SlipVelNorm = TourSlip::SmoothStep(VfxHeatVelOnsetMps, VfxHeatVelFullMps, SlipVelTotal);
+		const float FlashBonus = TourSlip::SmoothStep(105.f, 155.f, W.T_flash);
+		const float KinThermalDrive = FMath::Clamp(0.55f * PowerNorm + 0.35f * SlipVelNorm + 0.10f * FlashBonus, 0.f, 1.f);
+
+		if (DriftExcess > 0.f || BurnoutExcess > 0.f)
+		{
+			const float DriftHeatRate = DriftExcess * (0.65f + 0.75f * KinThermalDrive);
+			const float BurnoutHeatRate = BurnoutExcess * (0.72f + 0.62f * KinThermalDrive);
+			const float HeatInRate = FMath::Max(DriftHeatRate, BurnoutHeatRate);
+			Em.VfxHeatNorm = FMath::Clamp(Em.VfxHeatNorm + HeatInRate * SafeDt, 0.f, 1.f);
+		}
+		else
+		{
+			const float CoolRate = 0.55f + 0.025f * FMath::Abs(W.RoadSpeedMps);
+			Em.VfxHeatNorm = FMath::Max(0.f, Em.VfxHeatNorm - CoolRate * SafeDt);
+		}
+
+		// Braking lockup instant hot-patch response (< 0.15 s), decoupled from slow drift heat.
+		const float DiscreteLockDrive = (W.bLocked != 0 && FMath::Abs(W.RoadSpeedMps) > TourSlip::Constants::LockupRoadSpeedOnsetMps)
+			? 0.85f
+			: 0.f;
+		const float LockupDrive = bHardSurface ? FMath::Max(W.LockupIntensity, DiscreteLockDrive) : 0.f;
+		if (LockupDrive >= LockupSmokeOnset)
+		{
+			Em.LockupDurationS = FMath::Min(Em.LockupDurationS + SafeDt, 2.0f);
+		}
+		else
+		{
+			Em.LockupDurationS = FMath::Max(0.f, Em.LockupDurationS - SafeDt * 4.0f);
+		}
+
+		// Determine dominant physical plume kind & mode-decoupled emission rate.
+		enum class ERubberSmokeMode : uint8 { None = 0, Lockup = 1, Drift = 2, Burnout = 3 };
+		EPuffKind Kind = EPuffKind::None;
+		ERubberSmokeMode RubberMode = ERubberSmokeMode::None;
+		float SpawnRateHz = 0.f;
+		float DominantIntensity = 0.f;
+
+		const bool bLockupReady = (LockupDrive >= LockupSmokeOnset && Em.LockupDurationS >= LockupDebounceS);
+		const float HeatRamp = TourSlip::SmoothStep(VfxHeatSmokeOnset, 1.0f, Em.VfxHeatNorm);
+		const bool bThermalReady = (HeatRamp > 0.005f) && (BurnoutExcess > 0.f || DriftExcess > 0.f);
+
 		if (W.SurfaceKind == TourSlip::ESurfaceKind::Gravel && W.GravelDustIntensity > DustActivateThresh)
 		{
+			// Immediate warm tan dust on gravel independent of rubber temperature.
 			Kind = EPuffKind::GravelDust;
 			DominantIntensity = W.GravelDustIntensity;
 			SpawnRateHz = FMath::Lerp(0.f, MaxGravelSpawnRateHz, DominantIntensity);
@@ -977,11 +1070,30 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 			DominantIntensity = W.GravelDustIntensity;
 			SpawnRateHz = FMath::Lerp(0.f, MaxGrassSpawnRateHz, DominantIntensity);
 		}
-		else if (bHardSurface && RubberI > SmokeActivateThresh)
+		else if (bHardSurface && (bLockupReady || bThermalReady))
 		{
 			Kind = EPuffKind::RubberSmoke;
-			DominantIntensity = RubberI;
-			SpawnRateHz = FMath::Lerp(0.f, MaxRubberSpawnRateHz, RubberI) * ThermalBoost;
+			if (bLockupReady && (!bThermalReady || LockupDrive >= FMath::Max(W.BurnoutIntensity, W.DriftIntensity)))
+			{
+				RubberMode = ERubberSmokeMode::Lockup;
+				const float LockupRamp = TourSlip::SmoothStep(LockupSmokeOnset, 0.95f, LockupDrive);
+				DominantIntensity = LockupRamp;
+				SpawnRateHz = FMath::Lerp(10.f, 22.f, LockupRamp);
+			}
+			else if (BurnoutExcess >= DriftExcess)
+			{
+				RubberMode = ERubberSmokeMode::Burnout;
+				const float BurnoutSignal = FMath::Clamp(HeatRamp * (0.40f + 0.60f * BurnoutExcess), 0.f, 1.f);
+				DominantIntensity = BurnoutSignal;
+				SpawnRateHz = FMath::Lerp(4.0f, MaxRubberSpawnRateHz, BurnoutSignal);
+			}
+			else
+			{
+				RubberMode = ERubberSmokeMode::Drift;
+				const float DriftSignal = FMath::Clamp(HeatRamp * (0.45f + 0.55f * DriftExcess), 0.f, 1.f);
+				DominantIntensity = DriftSignal;
+				SpawnRateHz = FMath::Lerp(3.5f, 20.0f, DriftSignal);
+			}
 		}
 		else if (W.SurfaceKind == TourSlip::ESurfaceKind::WetAsphalt && W.WetSprayIntensity > SprayActivateThresh)
 		{
@@ -1011,8 +1123,8 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 		LongAxis = (LongAxis - Normal * (LongAxis | Normal)).GetSafeNormal(1e-4, FVector::ForwardVector);
 		const FVector SideAxis = (Normal ^ LongAxis).GetSafeNormal(1e-4, FVector::RightVector);
 
-		// Spawn behind the contact patch so puffs never clip through the front rim.
-		const FVector SpawnOrigin = RawPos - LongAxis * 18.0 + Normal * 12.0;
+		// Spawn tightly behind the rear of the contact patch so puffs hug the low tire wake.
+		const FVector SpawnOrigin = RawPos - LongAxis * 16.0 + Normal * 9.0;
 
 		// Enforce spatial separation at speed to prevent high-speed overdraw stacking.
 		if (Em.bHasLastSpawn && FMath::Abs(W.RoadSpeedMps) > 8.0f)
@@ -1037,7 +1149,7 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 		const float R2 = NextRand01(Em.RngState);
 		const float R3 = NextRand01(Em.RngState);
 
-		const FVector Jitter = SideAxis * ((R0 - 0.5f) * 14.f) + LongAxis * ((R1 - 0.5f) * 10.f) + Normal * (R2 * 8.f);
+		const FVector Jitter = SideAxis * ((R0 - 0.5f) * 12.f) + LongAxis * ((R1 - 0.5f) * 8.f) + Normal * (R2 * 6.f);
 
 		FVector HubVelCmS = FVector::ZeroVector;
 		const FVector RawVel(W.WheelVelWorldMps);
@@ -1045,8 +1157,8 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 		{
 			HubVelCmS = RawVel * 100.0;
 		}
-		const float RearJetCmS = FMath::Clamp(0.18f * W.VSlipLonMps, -4.0f, 8.0f) * 100.f;
-		const float LatCurlCmS = (R0 - 0.5f) * 90.f - FMath::Clamp(W.VSlipLatMps, -6.f, 6.f) * 18.f;
+		const float RearJetCmS = FMath::Clamp(0.16f * W.VSlipLonMps, -4.0f, 7.5f) * 100.f;
+		const float LatCurlCmS = (R0 - 0.5f) * 75.f - FMath::Clamp(W.VSlipLatMps, -6.f, 6.f) * 16.f;
 
 		Puff.bAlive = true;
 		Puff.OwnerCarId = CarId;
@@ -1060,54 +1172,77 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 
 		if (Kind == EPuffKind::RubberSmoke)
 		{
-			const bool bMostlyLockup = (W.LockupIntensity > W.BurnoutIntensity && W.LockupIntensity > W.DriftIntensity);
-			const float UpDraftCmS = FMath::Lerp(75.f, 155.f, ThermalNorm) + R2 * 40.f;
-			Puff.VelCmS = HubVelCmS * 0.28 - LongAxis * RearJetCmS + Normal * UpDraftCmS + SideAxis * LatCurlCmS;
-			Puff.StartRadiusCm = 24.f + R0 * 6.f;
-			Puff.EndRadiusCm = bMostlyLockup
-				? FMath::Lerp(115.f, 165.f, DominantIntensity)
-				: FMath::Lerp(150.f, 230.f, 0.45f * DominantIntensity + 0.55f * ThermalNorm);
-			Puff.LifetimeS = bMostlyLockup
-				? FMath::Lerp(0.55f, 0.95f, R1)
-				: FMath::Lerp(0.95f, 1.85f, 0.55f * ThermalNorm + 0.45f * R1);
-			Puff.BuoyancyCmS2 = FMath::Lerp(55.f, 115.f, ThermalNorm);
-			const float BlueShift = TourSlip::SmoothStep(115.f, 155.f, W.T_flash);
-			Puff.BaseRgb = FMath::Lerp(FLinearColor(0.78f, 0.80f, 0.83f, 1.f), FLinearColor(0.76f, 0.80f, 0.86f, 1.f), BlueShift);
-			const float PowerNorm = TourSlip::SmoothStep(TourSlip::Constants::BurnoutPowerOnsetW,
-				TourSlip::Constants::BurnoutPowerFullW, FMath::Max(0.f, W.SlipPowerW));
-			Puff.PeakAlpha = FMath::Lerp(0.32f, 0.56f, FMath::Clamp(0.40f * DominantIntensity + 0.35f * ThermalNorm + 0.25f * PowerNorm, 0.f, 1.f));
+			if (RubberMode == ERubberSmokeMode::Lockup)
+			{
+				// Compact, crisp stationary-patch lockup puff hugging the wheel wake (zero giant snowballs).
+				const float UpDraftCmS = FMath::Lerp(22.f, 44.f, DominantIntensity) + R2 * 16.f;
+				Puff.VelCmS = HubVelCmS * 0.24 - LongAxis * (RearJetCmS * 0.5f) + Normal * UpDraftCmS + SideAxis * (LatCurlCmS * 0.65f);
+				Puff.StartRadiusCm = 14.f + R0 * 4.f;
+				Puff.EndRadiusCm = FMath::Lerp(58.f, 92.f, DominantIntensity);
+				Puff.LifetimeS = FMath::Lerp(0.40f, 0.68f, 0.50f * DominantIntensity + 0.50f * R1);
+				Puff.BuoyancyCmS2 = 20.f;
+				Puff.BaseRgb = FLinearColor(0.30f, 0.33f, 0.38f, 1.f);
+				Puff.PeakAlpha = FMath::Lerp(0.06f, 0.28f, DominantIntensity);
+			}
+			else if (RubberMode == ERubberSmokeMode::Burnout)
+			{
+				// Rich, rising, velocity-swept standing burnout smoke — cool bluish-grey & smooth 0.04 -> 0.38 onset.
+				const float UpDraftCmS = FMath::Lerp(40.f, 92.f, DominantIntensity) + R2 * 26.f;
+				Puff.VelCmS = HubVelCmS * 0.26 - LongAxis * RearJetCmS + Normal * UpDraftCmS + SideAxis * LatCurlCmS;
+				Puff.StartRadiusCm = 18.f + R0 * 6.f;
+				Puff.EndRadiusCm = FMath::Lerp(92.f, 158.f, DominantIntensity);
+				Puff.LifetimeS = FMath::Lerp(0.85f, 1.55f, 0.55f * DominantIntensity + 0.45f * R1);
+				Puff.BuoyancyCmS2 = FMath::Lerp(30.f, 68.f, DominantIntensity);
+				Puff.BaseRgb = FMath::Lerp(FLinearColor(0.31f, 0.35f, 0.41f, 1.f), FLinearColor(0.37f, 0.40f, 0.46f, 1.f), DominantIntensity);
+				Puff.PeakAlpha = FMath::Lerp(0.04f, MaxRubberPeakAlpha, DominantIntensity);
+			}
+			else // ERubberSmokeMode::Drift
+			{
+				// Sustained high-angle drift: translucent wispy low-wake cool bluish-grey smoke (0.03 -> 0.34).
+				const float UpDraftCmS = FMath::Lerp(26.f, 64.f, DominantIntensity) + R2 * 20.f;
+				Puff.VelCmS = HubVelCmS * 0.26 - LongAxis * (RearJetCmS * 0.75f) + Normal * UpDraftCmS + SideAxis * LatCurlCmS;
+				Puff.StartRadiusCm = 16.f + R0 * 5.f;
+				Puff.EndRadiusCm = FMath::Lerp(72.f, 134.f, DominantIntensity);
+				Puff.LifetimeS = FMath::Lerp(0.65f, 1.25f, 0.55f * DominantIntensity + 0.45f * R1);
+				Puff.BuoyancyCmS2 = FMath::Lerp(18.f, 44.f, DominantIntensity);
+				Puff.BaseRgb = FMath::Lerp(FLinearColor(0.30f, 0.33f, 0.39f, 1.f), FLinearColor(0.35f, 0.38f, 0.44f, 1.f), DominantIntensity);
+				Puff.PeakAlpha = FMath::Lerp(0.03f, 0.34f, DominantIntensity);
+			}
+
+			LastSpawnedRubberPeakAlpha = Puff.PeakAlpha;
+			LastSpawnedRubberBaseRgb = Puff.BaseRgb;
 		}
 		else if (Kind == EPuffKind::GravelDust)
 		{
-			const float UpDraftCmS = FMath::Lerp(65.f, 140.f, DominantIntensity) + R2 * 45.f;
+			const float UpDraftCmS = FMath::Lerp(60.f, 130.f, DominantIntensity) + R2 * 40.f;
 			Puff.VelCmS = HubVelCmS * 0.32 - LongAxis * (RearJetCmS * 0.85f) + Normal * UpDraftCmS + SideAxis * LatCurlCmS;
-			Puff.StartRadiusCm = 28.f + R0 * 8.f;
-			Puff.EndRadiusCm = FMath::Lerp(135.f, 195.f, DominantIntensity);
-			Puff.LifetimeS = FMath::Lerp(0.75f, 1.30f, R1);
-			Puff.BuoyancyCmS2 = -35.f; // Heavy gravel dust settles downward
-			Puff.BaseRgb = FLinearColor(0.60f, 0.54f, 0.44f, 1.f);
-			Puff.PeakAlpha = FMath::Lerp(0.24f, 0.42f, DominantIntensity);
+			Puff.StartRadiusCm = 26.f + R0 * 7.f;
+			Puff.EndRadiusCm = FMath::Lerp(125.f, 180.f, DominantIntensity);
+			Puff.LifetimeS = FMath::Lerp(0.75f, 1.25f, R1);
+			Puff.BuoyancyCmS2 = -38.f; // Heavy gravel dust settles downward
+			Puff.BaseRgb = FLinearColor(0.56f, 0.49f, 0.38f, 1.f);
+			Puff.PeakAlpha = FMath::Lerp(0.22f, 0.40f, DominantIntensity);
 		}
 		else if (Kind == EPuffKind::GrassMist)
 		{
-			const float UpDraftCmS = 50.f + R2 * 35.f;
+			const float UpDraftCmS = 46.f + R2 * 32.f;
 			Puff.VelCmS = HubVelCmS * 0.25 - LongAxis * (RearJetCmS * 0.5f) + Normal * UpDraftCmS + SideAxis * LatCurlCmS;
-			Puff.StartRadiusCm = 22.f + R0 * 6.f;
-			Puff.EndRadiusCm = FMath::Lerp(95.f, 130.f, DominantIntensity);
+			Puff.StartRadiusCm = 20.f + R0 * 5.f;
+			Puff.EndRadiusCm = FMath::Lerp(88.f, 122.f, DominantIntensity);
 			Puff.LifetimeS = FMath::Lerp(0.55f, 0.85f, R1);
 			Puff.BuoyancyCmS2 = 10.f;
-			Puff.BaseRgb = FLinearColor(0.34f, 0.36f, 0.26f, 1.f);
+			Puff.BaseRgb = FLinearColor(0.32f, 0.35f, 0.24f, 1.f);
 			Puff.PeakAlpha = FMath::Lerp(0.10f, 0.18f, DominantIntensity);
 		}
 		else // EPuffKind::WetSpray
 		{
-			const float UpDraftCmS = FMath::Lerp(55.f, 120.f, DominantIntensity);
+			const float UpDraftCmS = FMath::Lerp(50.f, 110.f, DominantIntensity);
 			Puff.VelCmS = HubVelCmS * 0.35 - LongAxis * (RearJetCmS * 0.6f) + Normal * UpDraftCmS + SideAxis * LatCurlCmS;
-			Puff.StartRadiusCm = 20.f + R0 * 6.f;
-			Puff.EndRadiusCm = FMath::Lerp(100.f, 145.f, DominantIntensity);
+			Puff.StartRadiusCm = 18.f + R0 * 5.f;
+			Puff.EndRadiusCm = FMath::Lerp(95.f, 138.f, DominantIntensity);
 			Puff.LifetimeS = FMath::Lerp(0.45f, 0.80f, R1);
-			Puff.BuoyancyCmS2 = 15.f;
-			Puff.BaseRgb = FLinearColor(0.74f, 0.78f, 0.82f, 1.f);
+			Puff.BuoyancyCmS2 = 14.f;
+			Puff.BaseRgb = FLinearColor(0.50f, 0.54f, 0.60f, 1.f);
 			Puff.PeakAlpha = FMath::Lerp(0.12f, 0.22f, DominantIntensity);
 		}
 
@@ -1211,10 +1346,10 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh
 				RadiusCm = FMath::Min(RadiusCm, float(DistToCamCm) * MaxScreenRadiusRatio);
 			}
 
-			// Smooth alpha envelope: fast ease-in (first 12%), soft cubic-like ease-out (last 65%).
-			const float FadeIn = TourSlip::SmoothStep(0.f, 0.12f, U);
+			// Smooth alpha envelope: fast ease-in (first 14%), soft cubic-like ease-out (last 65%).
+			const float FadeIn = TourSlip::SmoothStep(0.f, 0.14f, U);
 			const float FadeOut = (U <= 0.35f) ? 1.f : FMath::Pow(FMath::Clamp((1.f - U) / 0.65f, 0.f, 1.f), 2.2f);
-			const float Alpha = FMath::Clamp(Puff.PeakAlpha * FadeIn * FadeOut, 0.f, 0.62f);
+			const float Alpha = FMath::Clamp(Puff.PeakAlpha * FadeIn * FadeOut, 0.f, MaxPuffCompositeAlpha);
 
 			const float CosR = FMath::Cos(Puff.RotationRad);
 			const float SinR = FMath::Sin(Puff.RotationRad);
@@ -1336,6 +1471,49 @@ bool FTourSmokePlumePool::HasFiniteVertices() const
 		}
 	}
 	return true;
+}
+
+float FTourSmokePlumePool::GetWheelVfxHeat(uint32 CarId, int32 Corner) const
+{
+	using namespace TourTireEffects::Constants;
+	if (Corner < 0 || Corner >= WheelsPerCar)
+	{
+		return 0.f;
+	}
+	for (int32 I = 0; I < MaxTrackedCars; ++I)
+	{
+		if (CarSlots[I].bUsed && CarSlots[I].CarId == CarId)
+		{
+			return CarSlots[I].Wheels[Corner].VfxHeatNorm;
+		}
+	}
+	return 0.f;
+}
+
+float FTourSmokePlumePool::GetMaxActiveRubberPeakAlpha() const
+{
+	float MaxAlpha = 0.f;
+	for (const FPuff& P : Puffs)
+	{
+		if (P.bAlive && P.Kind == TourTireEffects::EPuffKind::RubberSmoke && P.PeakAlpha > MaxAlpha)
+		{
+			MaxAlpha = P.PeakAlpha;
+		}
+	}
+	return MaxAlpha;
+}
+
+float FTourSmokePlumePool::GetMaxActiveRubberEndRadiusCm() const
+{
+	float MaxRadius = 0.f;
+	for (const FPuff& P : Puffs)
+	{
+		if (P.bAlive && P.Kind == TourTireEffects::EPuffKind::RubberSmoke && P.EndRadiusCm > MaxRadius)
+		{
+			MaxRadius = P.EndRadiusCm;
+		}
+	}
+	return MaxRadius;
 }
 
 // ============================================================================
@@ -1700,6 +1878,214 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 			}
 		}
 	}
+
+#if WITH_DEV_AUTOMATION_TESTS
+	// Deterministic offscreen 1080p visual proof showcase (-TourTireVfxShot=<OutDir>).
+	// Completely inactive during normal gameplay; only fires when explicitly requested via CLI.
+	if (!bVfxShotChecked)
+	{
+		bVfxShotChecked = true;
+		FString DirArg;
+		if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourTireVfxShot="), DirArg, false) && !DirArg.IsEmpty())
+		{
+			bVfxShotActive = true;
+			VfxShotOutDir = FPaths::IsRelative(DirArg) ? (FPaths::ProjectDir() / DirArg) : DirArg;
+			IFileManager::Get().MakeDirectory(*VfxShotOutDir, true);
+			VfxShotStage = 0;
+			VfxShotStageFrames = 0;
+		}
+	}
+
+	if (bVfxShotActive && FocusCar)
+	{
+		++VfxShotStageFrames;
+		if (VfxShotStage == 0)
+		{
+			// Trigger 1-frame warmup of both M_DynamicSkidmark and M_TireSmokePlume on frame 1 so async
+			// shader compilation completes before Stage 1, then wait for shaders & +0.32 EV exposure to settle.
+			if (VfxShotStageFrames == 1)
+			{
+				const FVector WarmPos = FocusCar->GetActorLocation() + FVector(0.0, 0.0, -34.0);
+				for (int32 WarmStep = 0; WarmStep < 4; ++WarmStep)
+				{
+					TourSlip::FWheelSlipVfxAudioState WarmWheels[4];
+					for (int32 C = 0; C < 4; ++C)
+					{
+						WarmWheels[C].ContactPointCm = FVector3f(WarmPos + FVector(double(WarmStep) * 35.0, (C % 2) ? 80.0 : -80.0, 0.0));
+						WarmWheels[C].ContactNormal = FVector3f(0.f, 0.f, 1.f);
+						WarmWheels[C].WheelLongAxis = FVector3f(1.f, 0.f, 0.f);
+						WarmWheels[C].RoadSpeedMps = 35.f;
+						WarmWheels[C].WheelRadiusM = 0.340f;
+						WarmWheels[C].TireWidthM = 0.325f;
+						WarmWheels[C].FzN = 3600.f;
+						WarmWheels[C].LockupIntensity = 0.90f;
+						WarmWheels[C].bLocked = 1u;
+						WarmWheels[C].bSupported = 1u;
+						WarmWheels[C].SurfaceKind = TourSlip::ESurfaceKind::DryAsphalt;
+					}
+					Mgr->StepCar(9000u, WarmWheels, true, 480.f, 0.04f);
+					Mgr->CommitFrame(CamPos, CamRot, 0.04f);
+				}
+			}
+			else if (VfxShotStageFrames == 3)
+			{
+				Mgr->ResetEffects();
+			}
+			Mgr->CommitFrame(CamPos, CamRot, DeltaTime);
+			const bool bShadersBusy = (GShaderCompilingManager && GShaderCompilingManager->IsCompiling());
+			if (!bShadersBusy && VfxShotStageFrames >= 55)
+			{
+				VfxShotStage = 1;
+				VfxShotStageFrames = 0;
+			}
+			return;
+		}
+
+		// Anchor synthetic tire trajectories directly onto the live grounded car's 4 contact patches.
+		const FTransform CarXf = FocusCar->GetActorTransform();
+		const FVector CarFwd = CarXf.GetUnitAxis(EAxis::X).GetSafeNormal();
+		const FVector CarRight = CarXf.GetUnitAxis(EAxis::Y).GetSafeNormal();
+		FVector BaseContacts[4];
+		FVector BaseNormals[4];
+		float TireWidths[4] = { 0.305f, 0.305f, 0.325f, 0.325f };
+		static constexpr double FallbackX[4] = { 140.0, 140.0, -140.0, -140.0 };
+		static constexpr double FallbackY[4] = { -85.0,  85.0,  -85.0,   85.0 };
+		for (int32 C = 0; C < 4; ++C)
+		{
+			const TourSlip::FWheelSlipVfxAudioState& LiveW = FocusCar->WheelSlipState[C];
+			if (LiveW.bSupported != 0 && TourTireEffects::IsFiniteVec(FVector(LiveW.ContactPointCm)))
+			{
+				BaseContacts[C] = FVector(LiveW.ContactPointCm);
+				BaseNormals[C] = FVector(LiveW.ContactNormal).GetSafeNormal(1e-4, FVector::UpVector);
+				if (LiveW.TireWidthM > 0.15f) TireWidths[C] = LiveW.TireWidthM;
+			}
+			else
+			{
+				BaseContacts[C] = CarXf.TransformPosition(FVector(FallbackX[C], FallbackY[C], -34.0));
+				BaseNormals[C] = FVector::UpVector;
+			}
+		}
+
+		struct FVfxShowcaseSpec
+		{
+			const TCHAR* FileName;
+			const TCHAR* Label;
+			float DurationS;
+			float PathLenCm;
+			float ArcLatCm;
+			float RoadSpeedMps;
+			float DriftI;
+			float LockupI;
+			float BurnoutI;
+			float SlipPowerW;
+			float VSlipTotalMps;
+			float TFlashC;
+			uint8 bLocked;
+			bool bRearOnly;
+		};
+		static constexpr FVfxShowcaseSpec Specs[] = {
+			// Stage 1: Mild/moderate cornering slide -> clear dark curved skidmarks, STRICTLY 0 white smoke!
+			{ TEXT("01-mild-slide-skidmarks-only.png"), TEXT("MildSlide"),
+			  0.60f, 1450.f, 95.f, 24.f, 0.38f, 0.f, 0.f, 11000.f, 3.2f, 92.f, 0u, false },
+			// Stage 2: Hard braking lockup -> crisp dark twin lockup stripes + compact cool bluish-grey puff!
+			{ TEXT("02-braking-lockup-compact-puff.png"), TEXT("BrakingLockup"),
+			  0.15f, 1200.f, 0.f, 35.f, 0.f, 0.90f, 0.f, 36000.f, 12.f, 118.f, 1u, false },
+			// Stage 3: Sustained high-angle drift -> deep curved skidmarks + translucent wispy wake-hugging smoke!
+			{ TEXT("03-sustained-drift-wispy-smoke.png"), TEXT("SustainedDrift"),
+			  0.85f, 1550.f, 130.f, 22.f, 0.85f, 0.f, 0.f, 32000.f, 7.8f, 134.f, 0u, false },
+			// Stage 4: Standing burnout -> dark twin stripes + rich cool bluish-grey velocity-swept burnout smoke!
+			{ TEXT("04-standing-burnout-plume.png"), TEXT("StandingBurnout"),
+			  0.85f, 1100.f, 0.f, 4.5f, 0.f, 0.f, 0.95f, 55000.f, 20.f, 142.f, 0u, true },
+		};
+
+		const int32 SpecIdx = VfxShotStage - 1;
+		if (SpecIdx >= UE_ARRAY_COUNT(Specs))
+		{
+			FPlatformMisc::RequestExit(false);
+			return;
+		}
+
+		const FVfxShowcaseSpec& Spec = Specs[SpecIdx];
+		if (VfxShotStageFrames == 1)
+		{
+			Mgr->ResetEffects();
+			constexpr int32 SimSteps = 34;
+			const float StepDt = Spec.DurationS / float(SimSteps);
+			for (int32 S = 0; S <= SimSteps; ++S)
+			{
+				const float Alpha = float(S) / float(SimSteps);
+				const float BackDistCm = Spec.PathLenCm * (1.f - Alpha);
+				const float LatOffsetCm = Spec.ArcLatCm * FMath::Square(1.f - Alpha);
+				const FVector StepOffset = -CarFwd * BackDistCm + CarRight * LatOffsetCm;
+
+				TourSlip::FWheelSlipVfxAudioState SynthWheels[4];
+				for (int32 C = 0; C < 4; ++C)
+				{
+					TourSlip::FWheelSlipVfxAudioState& W = SynthWheels[C];
+					W.ContactPointCm = FVector3f(BaseContacts[C] + StepOffset);
+					W.ContactNormal = FVector3f(BaseNormals[C]);
+					W.WheelLongAxis = FVector3f(CarFwd);
+					W.WheelVelWorldMps = FVector3f(CarFwd * Spec.RoadSpeedMps);
+					W.RoadSpeedMps = Spec.RoadSpeedMps;
+					W.WheelRadiusM = 0.340f;
+					W.TireWidthM = TireWidths[C];
+					W.FzN = 3600.f;
+					W.SurfaceKind = TourSlip::ESurfaceKind::DryAsphalt;
+					W.bSupported = 1;
+					W.bDrivenWheel = (C >= 2) ? 1u : 0u;
+					const bool bActiveCorner = (!Spec.bRearOnly || C >= 2);
+					if (bActiveCorner)
+					{
+						W.DriftIntensity = Spec.DriftI;
+						W.LockupIntensity = Spec.LockupI;
+						W.BurnoutIntensity = Spec.BurnoutI;
+						W.SlipPowerW = Spec.SlipPowerW;
+						W.VSlipTotalMps = Spec.VSlipTotalMps;
+						W.VSlipLonMps = (Spec.BurnoutI > 0.f) ? Spec.VSlipTotalMps : (Spec.bLocked ? -Spec.VSlipTotalMps : 0.f);
+						W.VSlipLatMps = (Spec.DriftI > 0.f) ? Spec.VSlipTotalMps : 0.f;
+						W.SlipAngleRad = (Spec.DriftI > 0.f) ? (0.14f + 0.16f * Spec.DriftI) : 0.f;
+						W.T_flash = Spec.TFlashC;
+						W.T_bulk = 92.f;
+						W.bLocked = Spec.bLocked;
+						W.bWheelSpinning = (Spec.BurnoutI > 0.f) ? 1u : 0u;
+					}
+				}
+				Mgr->StepCar(9001u, SynthWheels, true, 480.f, StepDt);
+				Mgr->CommitFrame(CamPos, CamRot, StepDt);
+			}
+			// Final zero-dt commit locks exact showcase geometry while TSR converges across upcoming frames.
+			Mgr->CommitFrame(CamPos, CamRot, 0.f);
+		}
+		else
+		{
+			Mgr->CommitFrame(CamPos, CamRot, 0.f);
+		}
+
+		if (VfxShotStageFrames == 8)
+		{
+			const FString ShotPath = VfxShotOutDir / Spec.FileName;
+			FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
+			const FLinearColor LastRgb = Mgr->GetSmokePool().GetLastSpawnedRubberBaseRgb();
+			UE_LOG(LogTemp, Display,
+				TEXT("TOUR TIREVFX SHOT [%s] path=%s skidQuads=%llu skidMaxAlpha=%.3f activePuffs=%d rubberSpawned=%llu maxSmokePeakAlpha=%.3f maxSmokeEndRadiusCm=%.1f smokeRgb=(%.2f,%.2f,%.2f) drawCalls=%d"),
+				Spec.Label, *ShotPath,
+				static_cast<unsigned long long>(Mgr->GetTotalSkidQuadsEmitted()),
+				Mgr->GetSkidmarkPool().GetMaxActiveQuadAlpha(),
+				Mgr->GetActivePuffCount(),
+				static_cast<unsigned long long>(Mgr->GetSmokePool().GetTotalPuffsSpawnedByKind(TourTireEffects::EPuffKind::RubberSmoke)),
+				Mgr->GetSmokePool().GetMaxActiveRubberPeakAlpha(),
+				Mgr->GetSmokePool().GetMaxActiveRubberEndRadiusCm(),
+				LastRgb.R, LastRgb.G, LastRgb.B,
+				Mgr->GetTotalDrawCallCount());
+		}
+		else if (VfxShotStageFrames >= 16)
+		{
+			++VfxShotStage;
+			VfxShotStageFrames = 0;
+		}
+		return;
+	}
+#endif
 
 	Mgr->CommitFrame(CamPos, CamRot, DeltaTime);
 }

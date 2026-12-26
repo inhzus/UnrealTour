@@ -369,6 +369,9 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
             const TourSound::FSample& W = *S.Sample;
             const double Step = double(S.Pitch) * (double(W.SampleRate) / double(Rate));
             const float G = S.Gain * BusLocalScale;
+            // Item 206 Fix 2: clean 1.5 ms (72-sample @ 48 kHz) C1 raised-cosine attack fade-in
+            // eliminates any sample-0 step click on one-shot WAV playback.
+            constexpr float AttackDurS = 0.0015f;
             for (int32 I = 0; I < N; ++I)
             {
                 const int32 Idx = int32(S.Cursor);
@@ -377,22 +380,26 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
                     S.bActive = false;
                     break;
                 }
+                const float U = FMath::Clamp(S.Time / AttackDurS, 0.f, 1.f);
+                const float Attack = (U < 1.f) ? (0.5f * (1.f - FMath::Cos(UE_PI * U))) : 1.f;
+                const float GainNow = G * Attack;
                 const float Frac = float(S.Cursor - double(Idx));
                 const float L = W.Left[Idx] + Frac * (W.Left[Idx + 1] - W.Left[Idx]);
                 const float R = W.Right[Idx] + Frac * (W.Right[Idx + 1] - W.Right[Idx]);
                 if (S.bStereoWav)
                 {
-                    DestBus.BufL[I] += L * G;
-                    DestBus.BufR[I] += R * G;
+                    DestBus.BufL[I] += L * GainNow;
+                    DestBus.BufR[I] += R * GainNow;
                 }
                 else
                 {
-                    const float Mono = 0.5f * (L + R) * G;
+                    const float Mono = 0.5f * (L + R) * GainNow;
                     DestBus.BufL[I] += Mono * S.PanL;
                     DestBus.BufR[I] += Mono * S.PanR;
                     if (bSendRev) RevBuf[I] += Mono * S.ReverbSend * ImpactBusGain;
                 }
                 S.Cursor += Step;
+                S.Time += Dt;
             }
             continue;
         }

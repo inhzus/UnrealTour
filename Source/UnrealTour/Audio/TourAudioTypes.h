@@ -157,10 +157,23 @@ struct FWheelTelemetry
     float HeightRangeM[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float WheelWetness[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float NominalLoadN[NumWheels] = {0.f, 0.f, 0.f, 0.f};
-    int8 SurfaceKind[NumWheels] = {0, 0, 0, 0}; // TourTire::ESurface index (0=Dry,1=Wet,2=Kerb,3=Grass,4=Gravel)
+    int8 SurfaceKind[NumWheels] = {0, 0, 0, 0}; // TourSlip::ESurfaceKind / TourTire::ESurface (0=Dry,1=Wet,2=Kerb,3=Grass,4=Gravel,5=PavedRunoff)
     uint8 bWheelLocked[NumWheels] = {0, 0, 0, 0};
     uint8 bWheelSpinning[NumWheels] = {0, 0, 0, 0};
     uint8 CompoundKind = 0; // 0=GT3 Racing Slick, 1=SU7 Road Sport, 2=Wet Intermediate
+
+    // Wave 1B unified per-wheel slip kinematics & normalized intensities (RFC Item 198 Section 4.1).
+    float WheelOmegaRad[NumWheels]       = {0.f, 0.f, 0.f, 0.f};       // Physical wheel angular speed (rad/s)
+    float WheelRadiusM[NumWheels]        = {0.34f, 0.34f, 0.34f, 0.34f}; // Effective rolling radius (m)
+    float RoadSpeedMps[NumWheels]        = {0.f, 0.f, 0.f, 0.f};       // Hub longitudinal road speed (m/s)
+    float VSlipLonMps[NumWheels]         = {0.f, 0.f, 0.f, 0.f};       // Signed longitudinal slip velocity (m/s)
+    float VSlipLatMps[NumWheels]         = {0.f, 0.f, 0.f, 0.f};       // Signed lateral slip velocity (m/s)
+    float VSlipTotalMps[NumWheels]       = {0.f, 0.f, 0.f, 0.f};       // Total contact-patch slip speed (m/s)
+    float SlipPowerW[NumWheels]          = {0.f, 0.f, 0.f, 0.f};       // Frictional slip dissipation power (W)
+    float BurnoutIntensity[NumWheels]    = {0.f, 0.f, 0.f, 0.f};       // Normalized [0..1] longitudinal wheelspin
+    float DriftIntensity[NumWheels]      = {0.f, 0.f, 0.f, 0.f};       // Normalized [0..1] over-peak lateral drift
+    float LockupIntensity[NumWheels]     = {0.f, 0.f, 0.f, 0.f};       // Normalized [0..1] braking lockup
+    float GravelDustIntensity[NumWheels] = {0.f, 0.f, 0.f, 0.f};       // Normalized [0..1] gravel/grass spray
 
     // Per-wheel brake hydraulics, thermal & ABS solenoid valve telemetry.
     float BrakePressureBar[NumWheels] = {0.f, 0.f, 0.f, 0.f};

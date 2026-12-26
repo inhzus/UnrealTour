@@ -125,6 +125,7 @@ private:
         double TireRollPosL = 0.0, TireRollPosR = 15319.0;
         double TireScrubPosL = 0.0, TireScrubPosR = 19733.0;
         double TireSquealPosL = 0.0, TireSquealPosR = 23171.0;
+        double BurnoutScrubPosL = 7129.0, BurnoutScrubPosR = 27407.0;
         double KerbPosL = 0.0, KerbPosR = 11321.0;
         double GrassPosL = 0.0, GrassPosR = 17449.0;
         double GravelPosL = 0.0, GravelPosR = 21883.0;
@@ -134,7 +135,9 @@ private:
         float RollGainL = 0.f, RollGainR = 0.f;
         float ScrubGainL = 0.f, ScrubGainR = 0.f;
         float SquealGainL = 0.f, SquealGainR = 0.f;
+        float BurnoutGainL = 0.f, BurnoutGainR = 0.f;
         float LockupGainL = 0.f, LockupGainR = 0.f;
+        float LockShudderGainL = 0.f, LockShudderGainR = 0.f;
         float KerbGainL = 0.f, KerbGainR = 0.f;
         float GrassGainL = 0.f, GrassGainR = 0.f;
         float GravelGainL = 0.f, GravelGainR = 0.f;
@@ -146,9 +149,19 @@ private:
 
         // Tone-shaping & organic filtered-noise / modal resonators (zero raw pure-sine LFOs).
         float ScrubLpL = 0.f, ScrubLpR = 0.f;
+        // Wave 1B Texture 1: Longitudinal burnout shear bed + body roar + chirp formant (zero sine LFOs).
+        float BurnoutBedLpL = 0.f, BurnoutBedLpR = 0.f;
+        float BurnoutFlutterLpL = 0.f, BurnoutFlutterLpR = 0.f;
+        FBand BurnoutBodyBpL, BurnoutBodyBpR;
+        FBand BurnoutChirpBpL, BurnoutChirpBpR;
+        float LastBurnoutBodyHzL = 0.f, LastBurnoutBodyHzR = 0.f;
+        float LastBurnoutChirpHzL = 0.f, LastBurnoutChirpHzR = 0.f;
+        // Wave 1B Texture 3: Braking lockup dual-formant howl + 160-320 Hz flat-spot scrub shudder.
         FBand LockBp1L, LockBp1R;
         FBand LockBp2L, LockBp2R;
+        FBand LockShudderBpL, LockShudderBpR;
         float LastLockHzL = 0.f, LastLockHzR = 0.f;
+        float LastLockShudderHzL = 0.f, LastLockShudderHzR = 0.f;
         float LockFlutterLpL = 0.f, LockFlutterLpR = 0.f;
         float WetHpLpL = 0.f, WetHpLpR = 0.f;
         float WetBandLpL = 0.f, WetBandLpR = 0.f;

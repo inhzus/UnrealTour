@@ -38,6 +38,19 @@ struct FGroundMaskAudioSurfaceCache
     TArray<uint8> Packed2Bit; // 4 texels per byte -> 1.0 MB at 2048x2048
     bool bValid = false;
 
+    static constexpr uint8 ClassifyGroundMaskTexel(const FColor& C)
+    {
+        // Item 206 Fix 3: tighten gravel edge sampling (C.B <= 2u) and strictly prefer
+        // SurfPaved on paved runoff adjacent to gravel traps (C.R <= 2u && C.B > 2u).
+        if (C.R <= 2u && C.B > 2u)
+            return SurfPaved;
+        if (C.B <= 2u)
+            return SurfGravel;
+        if (C.R <= 8u)
+            return SurfPaved;
+        return SurfGrass;
+    }
+
     void RefreshForTrack(const ATourTrack* Track)
     {
         const UTexture2D* Tex = Track ? Track->GetGroundMaskTexture() : nullptr;
@@ -108,12 +121,7 @@ struct FGroundMaskAudioSurfaceCache
         //   A = DistGrass  / 32m (0 on Grass)
         for (int64 Idx = 0; Idx < NumTexels; ++Idx)
         {
-            const FColor& C = Pixels[Idx];
-            uint8 Code = SurfGrass;
-            if (C.B <= 10u)
-                Code = SurfGravel;
-            else if (C.R <= 8u)
-                Code = SurfPaved;
+            const uint8 Code = ClassifyGroundMaskTexel(Pixels[Idx]);
             Packed2Bit[int32(Idx >> 2)] |= uint8(Code << ((Idx & 3) * 2));
         }
         Mip.BulkData.Unlock();
@@ -236,12 +244,27 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     float RealScrubSum = 0.f;
     float RealKerbSum = 0.f;
 
+    const TourSlip::FWheelSlipVfxAudioState* SlipStates = GetWheelSlipStates();
+
     for (int32 I = 0; I < TourSound::NumWheels; ++I)
     {
         const TourUltra::FWheel& W = Powertrain.Wheel[I];
+        const TourSlip::FWheelSlipVfxAudioState& SlipW = SlipStates[I];
+        const bool bHasWave1ASlip = (SlipW.bSupported != 0)
+            || (SlipW.FzN > 1.f)
+            || (SlipW.VSlipTotalMps > 1e-4f)
+            || (FMath::Abs(SlipW.WheelOmegaRad) > 1e-4f)
+            || (SlipW.BurnoutIntensity > 1e-4f)
+            || (SlipW.DriftIntensity > 1e-4f)
+            || (SlipW.LockupIntensity > 1e-4f)
+            || (SlipW.GravelDustIntensity > 1e-4f);
+
         WTel.NominalLoadN[I] = (I < 2) ? NominalFrontN : NominalRearN;
+        const float CornerRadiusM = FMath::Clamp(float(TireState.Profile.WheelRadiusForCorner(I)), 0.20f, 0.55f);
+        WTel.WheelRadiusM[I] = CornerRadiusM;
 
         float WheelWet = bWetMode ? 1.f : 0.f;
+        int32 ResolvedSurf = 0;
         if (ContactSim)
         {
             const TourUltra::FContact& P = ContactSim->Patches[I];
@@ -256,58 +279,119 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
             WTel.WheelWetness[I] = WheelWet;
             MaxWetness = FMath::Max(MaxWetness, WheelWet);
 
-            // Real surface polygon classification (replaces 207/320 cm BeyondEdge guesses):
-            // Priority: 1) Physical kerb contact -> 2) GroundMask Gravel/PavedRunoff/Grass when off carriageway
-            //           -> 3) Physics ContactSim SurfaceKind / Asphalt flag.
-            int32 ResolvedSurf = (P.SurfaceKind >= 0) ? P.SurfaceKind : ((PatchInfo.SurfaceKind >= 0) ? PatchInfo.SurfaceKind : (P.Asphalt ? 0 : 3));
-            const bool bOnKerb = (WTel.KerbFraction[I] >= 0.35f) || (ResolvedSurf == 2);
-            const bool bBeyondRoadEdge = (ContactSim->Beyond[I] > 1.e-3) || !P.Asphalt || (ResolvedSurf == 3) || (ResolvedSurf == 4);
-
-            if (!bOnKerb && bBeyondRoadEdge && SurfaceCache.bValid)
+            // Real surface polygon classification (Item 206 Fix 3 + Wave 1B):
+            // 1) Seamlessly prefer authoritative physics Wave 1A WheelSlipState[I].SurfaceKind when populated.
+            // 2) Otherwise resolve ContactSim / tightened GroundMask while strictly requiring
+            //    OffTrackFraction > 0.15f for gravel pebble-ping activation and never misclassifying
+            //    paved runoff (SurfaceKind == 5) as gravel/grass.
+            if (bHasWave1ASlip)
             {
-                const FVector WheelLocalCm(Veh.AxleX(I) * 100.0, Veh.AxleY(I) * 100.0, 0.0);
-                const FVector WheelWorldCm = CarPosCm + CarQuat.RotateVector(WheelLocalCm);
-                uint8 MaskCode = TourAudio::FGroundMaskAudioSurfaceCache::SurfGrass;
-                if (SurfaceCache.SampleSurface(WheelWorldCm.X, WheelWorldCm.Y, MaskCode))
+                ResolvedSurf = int32(SlipW.SurfaceKind);
+                WTel.KerbFraction[I] = FMath::Max(WTel.KerbFraction[I], FMath::Clamp(FiniteOr(SlipW.KerbFraction, 0.f), 0.f, 1.f));
+                if (SlipW.SurfaceKind == TourSlip::ESurfaceKind::PavedRunoff)
                 {
-                    if (MaskCode == TourAudio::FGroundMaskAudioSurfaceCache::SurfGravel)
+                    ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
+                    WTel.GravelFraction[I] = 0.f;
+                    WTel.GrassFraction[I] = 0.f;
+                }
+                else if (SlipW.SurfaceKind == TourSlip::ESurfaceKind::Gravel)
+                {
+                    const bool bDeepGravel = (WTel.OffTrackFraction[I] > 0.15f) || (SlipW.GravelDustIntensity > 0.05f);
+                    if (bDeepGravel)
                     {
-                        ResolvedSurf = 4; // TourTire::ESurface::Gravel
+                        ResolvedSurf = 4;
                         WTel.GravelFraction[I] = FMath::Clamp(1.f - WTel.KerbFraction[I], 0.f, 1.f);
-                        WTel.GrassFraction[I] = 0.f;
-                    }
-                    else if (MaskCode == TourAudio::FGroundMaskAudioSurfaceCache::SurfPaved)
-                    {
-                        // Real paved asphalt runoff / pit lane -> plays asphalt, NEVER grass/gravel!
-                        ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
-                        WTel.GravelFraction[I] = 0.f;
                         WTel.GrassFraction[I] = 0.f;
                     }
                     else
                     {
-                        ResolvedSurf = 3; // TourTire::ESurface::Grass
-                        WTel.GrassFraction[I] = FMath::Clamp(FMath::Max(WTel.GrassFraction[I], 1.f - WTel.KerbFraction[I]), 0.f, 1.f);
+                        ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
                         WTel.GravelFraction[I] = 0.f;
+                        WTel.GrassFraction[I] = 0.f;
                     }
                 }
-            }
-            else if (ResolvedSurf == 4)
-            {
-                WTel.GravelFraction[I] = FMath::Clamp(1.f - WTel.KerbFraction[I], 0.f, 1.f);
-                WTel.GrassFraction[I] = 0.f;
-            }
-            else if (ResolvedSurf == 5)
-            {
-                // Paved asphalt runoff apron -> clean asphalt audio (never grass/gravel).
-                ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
-                WTel.GravelFraction[I] = 0.f;
-                WTel.GrassFraction[I] = 0.f;
-            }
-            else if (ResolvedSurf == 0 || ResolvedSurf == 1)
-            {
-                WTel.GravelFraction[I] = 0.f;
-                if (WTel.OffTrackFraction[I] < 0.05f)
+                else if (SlipW.SurfaceKind == TourSlip::ESurfaceKind::Grass)
+                {
+                    ResolvedSurf = 3;
+                    WTel.GrassFraction[I] = FMath::Clamp(FMath::Max(WTel.GrassFraction[I], 1.f - WTel.KerbFraction[I]), 0.f, 1.f);
+                    WTel.GravelFraction[I] = 0.f;
+                }
+                else if (SlipW.SurfaceKind == TourSlip::ESurfaceKind::Kerb)
+                {
+                    ResolvedSurf = 2;
+                    WTel.GravelFraction[I] = 0.f;
                     WTel.GrassFraction[I] = 0.f;
+                }
+                else
+                {
+                    WTel.GravelFraction[I] = 0.f;
+                    WTel.GrassFraction[I] = 0.f;
+                }
+            }
+            else
+            {
+                ResolvedSurf = (P.SurfaceKind >= 0) ? P.SurfaceKind : ((PatchInfo.SurfaceKind >= 0) ? PatchInfo.SurfaceKind : (P.Asphalt ? 0 : 3));
+                const bool bOnKerb = (WTel.KerbFraction[I] >= 0.35f) || (ResolvedSurf == 2);
+                const bool bPavedRunoff = (ResolvedSurf == 5);
+                const bool bBeyondRoadEdge = (ContactSim->Beyond[I] > 1.e-3) || !P.Asphalt || (ResolvedSurf == 3) || (ResolvedSurf == 4);
+
+                if (bPavedRunoff)
+                {
+                    // Paved asphalt runoff apron -> clean asphalt audio (never grass/gravel).
+                    ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
+                    WTel.GravelFraction[I] = 0.f;
+                    WTel.GrassFraction[I] = 0.f;
+                }
+                else if (!bOnKerb && bBeyondRoadEdge && SurfaceCache.bValid)
+                {
+                    const FVector WheelLocalCm(Veh.AxleX(I) * 100.0, Veh.AxleY(I) * 100.0, 0.0);
+                    const FVector WheelWorldCm = CarPosCm + CarQuat.RotateVector(WheelLocalCm);
+                    uint8 MaskCode = TourAudio::FGroundMaskAudioSurfaceCache::SurfGrass;
+                    if (SurfaceCache.SampleSurface(WheelWorldCm.X, WheelWorldCm.Y, MaskCode))
+                    {
+                        if (MaskCode == TourAudio::FGroundMaskAudioSurfaceCache::SurfGravel && WTel.OffTrackFraction[I] > 0.15f)
+                        {
+                            ResolvedSurf = 4; // TourTire::ESurface::Gravel
+                            WTel.GravelFraction[I] = FMath::Clamp(1.f - WTel.KerbFraction[I], 0.f, 1.f);
+                            WTel.GrassFraction[I] = 0.f;
+                        }
+                        else if (MaskCode == TourAudio::FGroundMaskAudioSurfaceCache::SurfPaved ||
+                                 MaskCode == TourAudio::FGroundMaskAudioSurfaceCache::SurfGravel)
+                        {
+                            // Real paved asphalt runoff / pit lane or gravel edge with OffTrackFraction <= 0.15f ->
+                            // plays clean asphalt, NEVER false gravel pebble pings!
+                            ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
+                            WTel.GravelFraction[I] = 0.f;
+                            WTel.GrassFraction[I] = 0.f;
+                        }
+                        else
+                        {
+                            ResolvedSurf = 3; // TourTire::ESurface::Grass
+                            WTel.GrassFraction[I] = FMath::Clamp(FMath::Max(WTel.GrassFraction[I], 1.f - WTel.KerbFraction[I]), 0.f, 1.f);
+                            WTel.GravelFraction[I] = 0.f;
+                        }
+                    }
+                }
+                else if (ResolvedSurf == 4)
+                {
+                    if (WTel.OffTrackFraction[I] > 0.15f)
+                    {
+                        WTel.GravelFraction[I] = FMath::Clamp(1.f - WTel.KerbFraction[I], 0.f, 1.f);
+                        WTel.GrassFraction[I] = 0.f;
+                    }
+                    else
+                    {
+                        ResolvedSurf = (WheelWet > 0.1f) ? 1 : 0;
+                        WTel.GravelFraction[I] = 0.f;
+                        WTel.GrassFraction[I] = 0.f;
+                    }
+                }
+                else if (ResolvedSurf == 0 || ResolvedSurf == 1)
+                {
+                    WTel.GravelFraction[I] = 0.f;
+                    if (WTel.OffTrackFraction[I] < 0.05f)
+                        WTel.GrassFraction[I] = 0.f;
+                }
             }
             WTel.SurfaceKind[I] = int8(FMath::Clamp(ResolvedSurf, 0, 127));
         }
@@ -327,6 +411,71 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         WTel.TireCarcassTempC[I] = FiniteOr(W.CarcassC, 85.f);
         WTel.TireWear[I] = FMath::Clamp(FiniteOr(W.Wear, 0.f), 0.f, 1.f);
 
+        // Wave 1B unified slip kinematics & normalized intensity bridge:
+        // Copy directly from physics Wave 1A WheelSlipState[I] when populated; otherwise compute
+        // graceful fallback through the frozen TourSlip::ComputeNormalizedIntensities contract.
+        if (bHasWave1ASlip)
+        {
+            WTel.WheelOmegaRad[I]       = FiniteOr(SlipW.WheelOmegaRad, 0.f);
+            WTel.WheelRadiusM[I]        = FMath::Clamp(FiniteOr(SlipW.WheelRadiusM, CornerRadiusM), 0.20f, 0.55f);
+            WTel.RoadSpeedMps[I]        = FiniteOr(SlipW.RoadSpeedMps, float(Speed) / 3.6f);
+            WTel.VSlipLonMps[I]         = FiniteOr(SlipW.VSlipLonMps, 0.f);
+            WTel.VSlipLatMps[I]         = FiniteOr(SlipW.VSlipLatMps, 0.f);
+            WTel.VSlipTotalMps[I]       = FMath::Max(FiniteOr(SlipW.VSlipTotalMps, 0.f), 0.f);
+            WTel.SlipPowerW[I]          = FMath::Max(FiniteOr(SlipW.SlipPowerW, 0.f), 0.f);
+            WTel.BurnoutIntensity[I]    = FMath::Clamp(FiniteOr(SlipW.BurnoutIntensity, 0.f), 0.f, 1.f);
+            WTel.DriftIntensity[I]      = FMath::Clamp(FiniteOr(SlipW.DriftIntensity, 0.f), 0.f, 1.f);
+            WTel.LockupIntensity[I]     = FMath::Clamp(FiniteOr(SlipW.LockupIntensity, 0.f), 0.f, 1.f);
+            WTel.GravelDustIntensity[I] = FMath::Clamp(FiniteOr(SlipW.GravelDustIntensity, 0.f), 0.f, 1.f);
+            if (FMath::IsFinite(SlipW.T_flash) && SlipW.T_flash > 1.f)
+                WTel.TireFlashTempC[I] = SlipW.T_flash;
+            if (SlipW.bLocked != 0)
+                WTel.bWheelLocked[I] = 1u;
+            if (SlipW.bWheelSpinning != 0)
+                WTel.bWheelSpinning[I] = 1u;
+            if (WTel.LoadN[I] <= 0.f && SlipW.FzN > 0.f)
+                WTel.LoadN[I] = SlipW.FzN;
+        }
+        else
+        {
+            TourSlip::FWheelSlipVfxAudioState FallbackSlip;
+            const float RoadSpdMps = ContactSim ? FiniteOr(ContactSim->Patches[I].SpeedMps, float(Speed) / 3.6f) : (float(Speed) / 3.6f);
+            const float OmegaRad = TireState.bWheelDynamics
+                ? FiniteOr(W.WheelOmegaRad, RoadSpdMps / CornerRadiusM)
+                : (FiniteOr(W.TreadMps, RoadSpdMps) / CornerRadiusM);
+            FallbackSlip.WheelOmegaRad = OmegaRad;
+            FallbackSlip.WheelRadiusM = CornerRadiusM;
+            FallbackSlip.RoadSpeedMps = RoadSpdMps;
+            FallbackSlip.VSlipLatMps = FMath::Abs(RoadSpdMps) * FMath::Sin(FMath::Clamp(WTel.SlipAngleRad[I], -1.45f, 1.45f));
+            TourSlip::ComputeSlipVelocities(FallbackSlip);
+
+            const float FxN = FMath::Abs(FiniteOr(W.DriveN - W.BrakeN, 0.f));
+            const float FyN = FMath::Abs(FiniteOr(W.LateralN, 0.f));
+            FallbackSlip.SlipPowerW = FxN * FMath::Abs(FallbackSlip.VSlipLonMps) + FyN * FMath::Abs(FallbackSlip.VSlipLatMps);
+            FallbackSlip.SlipRatio = WTel.SlipRatio[I];
+            FallbackSlip.SlipAngleRad = WTel.SlipAngleRad[I];
+            FallbackSlip.EffectiveAlphaPeakRad = FMath::DegreesToRadians(WTel.EffectiveAlphaPeakDeg[I]);
+            FallbackSlip.FzN = WTel.LoadN[I];
+            FallbackSlip.T_flash = WTel.TireFlashTempC[I];
+            FallbackSlip.SurfaceKind = static_cast<TourSlip::ESurfaceKind>(FMath::Clamp(int32(WTel.SurfaceKind[I]), 0, TourSlip::SurfaceKindCount - 1));
+            FallbackSlip.bSupported = (WTel.LoadN[I] > 1.f) ? 1u : 0u;
+            FallbackSlip.bLocked = WTel.bWheelLocked[I];
+            FallbackSlip.bWheelSpinning = WTel.bWheelSpinning[I];
+            FallbackSlip.bDrivenWheel = IsDrivenWheel(Veh.DrivetrainLayout, I) ? 1u : 0u;
+            TourSlip::ComputeNormalizedIntensities(FallbackSlip);
+
+            WTel.WheelOmegaRad[I]       = FallbackSlip.WheelOmegaRad;
+            WTel.RoadSpeedMps[I]        = FallbackSlip.RoadSpeedMps;
+            WTel.VSlipLonMps[I]         = FallbackSlip.VSlipLonMps;
+            WTel.VSlipLatMps[I]         = FallbackSlip.VSlipLatMps;
+            WTel.VSlipTotalMps[I]       = FallbackSlip.VSlipTotalMps;
+            WTel.SlipPowerW[I]          = FallbackSlip.SlipPowerW;
+            WTel.BurnoutIntensity[I]    = FallbackSlip.BurnoutIntensity;
+            WTel.DriftIntensity[I]      = FallbackSlip.DriftIntensity;
+            WTel.LockupIntensity[I]     = FallbackSlip.LockupIntensity;
+            WTel.GravelDustIntensity[I] = FallbackSlip.GravelDustIntensity;
+        }
+
         // Per-wheel brake hydraulics, friction/regen torque, thermal & Bosch ABS valve state.
         WTel.BrakePressureBar[I] = FMath::Max(FiniteOr(W.BrakePressureBar, 0.f), 0.f);
         WTel.BrakeFrictionTorqueNm[I] = FMath::Max(FiniteOr(W.BrakeFrictionTorqueNm, 0.f), 0.f);
@@ -336,14 +485,16 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         WTel.BrakeAbsDuty[I] = FMath::Clamp(FiniteOr(W.BrakeAbsDuty, 0.f), 0.f, 1.f);
         WTel.BrakeAbsValveState[I] = uint8(FMath::Clamp(TireState.BrakeControllerState.Abs[I].ValveState, 0, 2));
 
-        // Synchronize summary Road.Scrub / Road.Kerb for rival spatial slots from real telemetry.
+        // Synchronize summary Road.Scrub / Road.Kerb for rival spatial slots from real telemetry
+        // (Wave 1B: explicitly includes max(BurnoutIntensity, DriftIntensity, LockupIntensity)).
         const float LoadW = 0.25f * FMath::Sqrt(FMath::Clamp(WTel.LoadN[I] / FMath::Max(WTel.NominalLoadN[I], 500.f), 0.f, 1.8f));
         const float HardW = FMath::Clamp(1.f - (WTel.GrassFraction[I] + WTel.GravelFraction[I]), 0.f, 1.f);
         const float AlphaN = FMath::RadiansToDegrees(FMath::Abs(WTel.SlipAngleRad[I])) / FMath::Max(WTel.EffectiveAlphaPeakDeg[I], 2.f);
         const float LatScrub = FMath::SmoothStep(0.55f, 1.20f, AlphaN);
         const float LockScrub = WTel.bWheelLocked[I] ? 1.f : FMath::SmoothStep(0.12f, 0.55f, FMath::Max(-WTel.SlipRatio[I], 0.f));
         const float SpinScrub = WTel.bWheelSpinning[I] ? 0.8f : FMath::SmoothStep(0.10f, 0.45f, FMath::Max(WTel.SlipRatio[I], 0.f));
-        RealScrubSum += LoadW * HardW * FMath::Clamp(FMath::Max3(LatScrub, LockScrub, SpinScrub), 0.f, 1.f);
+        const float UnifiedSlip = FMath::Max3(WTel.BurnoutIntensity[I], WTel.DriftIntensity[I], WTel.LockupIntensity[I]);
+        RealScrubSum += LoadW * HardW * FMath::Clamp(FMath::Max(UnifiedSlip, FMath::Max3(LatScrub, LockScrub, SpinScrub)), 0.f, 1.f);
         RealKerbSum += LoadW * WTel.KerbFraction[I];
     }
 
@@ -518,7 +669,17 @@ void ATourDriver::PublishFocusedAudio()
             Dst.MotorRpm = Src.MotorRpm;
             Dst.MotorLoad = Src.MotorLoad;
             Dst.RegenLoad = Src.RegenLoad;
-            Dst.TireScrub = Src.Road.Scrub;
+            // Wave 1B: propagate max(BurnoutIntensity, DriftIntensity, LockupIntensity) into rival TireScrub.
+            float RivalUnifiedSlip = 0.f;
+            if (Src.Wheel.bValid)
+            {
+                for (int32 WIdx = 0; WIdx < TourSound::NumWheels; ++WIdx)
+                {
+                    RivalUnifiedSlip = FMath::Max(RivalUnifiedSlip,
+                        FMath::Max3(Src.Wheel.BurnoutIntensity[WIdx], Src.Wheel.DriftIntensity[WIdx], Src.Wheel.LockupIntensity[WIdx]));
+                }
+            }
+            Dst.TireScrub = FMath::Max(Src.Road.Scrub, RivalUnifiedSlip);
             Dst.Kerb = Src.Road.Kerb;
         }
     }

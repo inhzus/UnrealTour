@@ -513,7 +513,7 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
     if (!bMenuBlocking && Press(EKeys::B))
     {
         bShowCue = !bShowCue;
-        if (!bShowCue) Cue = {};
+        if (!bShowCue && !bBrakeAssistAid) Cue = {};
     }
     if (!GIsEditor && !bMenuBlocking && !bMenu && PC->WasInputKeyJustPressed(EKeys::F3))
     {

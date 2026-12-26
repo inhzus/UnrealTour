@@ -190,24 +190,61 @@ bool IsFGMultiplierAvailable(int32 Multiplier, FString* OutReason)
     return bOk;
 }
 
-bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps,
-    bool bIsGT3, FString* OutReason)
+ETcLevel QuantizeTcLevel(double TcLevel)
 {
-    if (OutReason) OutReason->Reset();
-    if (Id == ESettingId::VectorLevel && bIsGT3)
+    if (!FMath::IsFinite(TcLevel) || TcLevel <= 0.05) return ETcLevel::Off;
+    if (TcLevel <= 0.40) return ETcLevel::Low;
+    if (TcLevel <= 0.70) return ETcLevel::Medium;
+    return ETcLevel::High;
+}
+
+double TcLevelToScalar(ETcLevel Level)
+{
+    switch (Level)
     {
-        if (OutReason) *OutReason = TourLoc::Pick(
-            TEXT("N/A on FIA GT3 (RWD mechanical LSD \u2014 SU7 Ultra EV only)"),
-            TEXT("FIA GT3 \u4E0D\u9002\u7528\uFF08RWD \u673A\u68B0\u5DEE\u901F\u5668 \u2014 \u4EC5\u9650 SU7 Ultra EV\uFF09"));
-        return false;
+    case ETcLevel::Off:    return 0.00;
+    case ETcLevel::Low:    return 0.25;
+    case ETcLevel::Medium: return 0.55;
+    case ETcLevel::High:   return 0.85;
+    default:               return 0.25;
     }
-    if (Id == ESettingId::TcCutLevel && !bIsGT3)
+}
+
+double Tc2LevelForVehicle(ETcLevel Level, ETourVehicleId VehicleId)
+{
+    if (VehicleId == ETourVehicleId::Su7Ultra) return -1.0;
+    const bool bPorsche992 = (VehicleId == ETourVehicleId::Porsche992Gt3R);
+    switch (Level)
     {
-        if (OutReason) *OutReason = TourLoc::Pick(
-            TEXT("N/A on SU7 Ultra (single-stage 15 ms EV eTCS \u2014 FIA GT3 only)"),
-            TEXT("SU7 Ultra \u4E0D\u9002\u7528\uFF08\u5355\u7EA7 15 ms EV eTCS \u2014 \u4EC5\u9650 FIA GT3\uFF09"));
-        return false;
+    case ETcLevel::Off:    return 0.00;
+    case ETcLevel::Low:    return bPorsche992 ? TourUltra::Porsche992DefaultTc2Level : TourAssists::Constants::Gt3DefaultTc2Level;
+    case ETcLevel::Medium: return bPorsche992 ? 0.60 : 0.65;
+    case ETcLevel::High:   return bPorsche992 ? 0.75 : 0.80;
+    default:               return bPorsche992 ? TourUltra::Porsche992DefaultTc2Level : TourAssists::Constants::Gt3DefaultTc2Level;
     }
+}
+
+EEspLevel QuantizeEspLevel(double EscLevel)
+{
+    if (!FMath::IsFinite(EscLevel) || EscLevel <= 0.10) return EEspLevel::Off;
+    if (EscLevel <= 0.55) return EEspLevel::Weak;
+    return EEspLevel::Strong;
+}
+
+double EspLevelToScalar(EEspLevel Level)
+{
+    switch (Level)
+    {
+    case EEspLevel::Off:    return 0.00;
+    case EEspLevel::Weak:   return 0.35;
+    case EEspLevel::Strong: return 0.80;
+    default:                return 0.35;
+    }
+}
+
+bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps,
+    bool /*bIsGT3*/, FString* OutReason)
+{
     return IsSettingAvailable(Id, Draft, Caps, OutReason);
 }
 
@@ -319,19 +356,35 @@ namespace
             {TEXT("en"), TEXT("zh-CN")},
             {TEXT("English"), TEXT("\u7B80\u4F53\u4E2D\u6587")});
         static const FChoiceSet AbsModeEn = MakeChoices(
-            {TEXT("off"), TEXT("competition"), TEXT("weak"), TEXT("default"), TEXT("strong")},
-            {TEXT("Off"), TEXT("1 \u00B7 Competition (Race)"), TEXT("2 \u00B7 Weak (Sport)"),
-             TEXT("3 \u00B7 Default (Balanced)"), TEXT("4 \u00B7 Strong (Wet)")});
+            {TEXT("off"), TEXT("competition"), TEXT("default"), TEXT("strong")},
+            {TEXT("OFF"), TEXT("RACE"), TEXT("DEFAULT"), TEXT("WET")});
         static const FChoiceSet AbsModeZh = MakeChoices(
-            {TEXT("off"), TEXT("competition"), TEXT("weak"), TEXT("default"), TEXT("strong")},
-            {TEXT("\u5173"), TEXT("1 \u00B7 \u7ADE\u8D5B (Race)"), TEXT("2 \u00B7 \u5F31 (Sport)"),
-             TEXT("3 \u00B7 \u6807\u51C6 (\u9ED8\u8BA4)"), TEXT("4 \u00B7 \u5F3A (\u96E8\u5730)")});
+            {TEXT("off"), TEXT("competition"), TEXT("default"), TEXT("strong")},
+            {TEXT("\u5173"), TEXT("\u7ADE\u8D5B"), TEXT("\u6807\u51C6"), TEXT("\u96E8\u5730")});
+        static const FChoiceSet TcEn = MakeChoices(
+            {TEXT("off"), TEXT("low"), TEXT("medium"), TEXT("high")},
+            {TEXT("OFF"), TEXT("LOW"), TEXT("MEDIUM"), TEXT("HIGH")});
+        static const FChoiceSet TcZh = MakeChoices(
+            {TEXT("off"), TEXT("low"), TEXT("medium"), TEXT("high")},
+            {TEXT("\u5173"), TEXT("\u4F4E"), TEXT("\u4E2D"), TEXT("\u9AD8")});
+        static const FChoiceSet EspEn = MakeChoices(
+            {TEXT("off"), TEXT("weak"), TEXT("strong")},
+            {TEXT("OFF"), TEXT("WEAK"), TEXT("STRONG")});
+        static const FChoiceSet EspZh = MakeChoices(
+            {TEXT("off"), TEXT("weak"), TEXT("strong")},
+            {TEXT("\u5173"), TEXT("\u5F31"), TEXT("\u5F3A")});
         static const FChoiceSet CountersteerEn = MakeChoices(
             {TEXT("off"), TEXT("weak"), TEXT("strong")},
             {TEXT("OFF"), TEXT("WEAK"), TEXT("STRONG")});
         static const FChoiceSet CountersteerZh = MakeChoices(
             {TEXT("off"), TEXT("weak"), TEXT("strong")},
             {TEXT("\u5173"), TEXT("\u5F31"), TEXT("\u5F3A")});
+        static const FChoiceSet BrakingAidEn = MakeChoices(
+            {TEXT("off"), TEXT("hud_cue"), TEXT("auto_brake")},
+            {TEXT("OFF"), TEXT("HUD CUE"), TEXT("AUTO-BRAKE")});
+        static const FChoiceSet BrakingAidZh = MakeChoices(
+            {TEXT("off"), TEXT("hud_cue"), TEXT("auto_brake")},
+            {TEXT("\u5173"), TEXT("HUD \u63D0\u793A"), TEXT("\u81EA\u52A8\u5239\u8F66")});
         static const FChoiceSet CameraEn = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
@@ -413,7 +466,10 @@ namespace
         {
         case ESettingId::Language: return Language;
         case ESettingId::AbsMode: return bZh ? AbsModeZh : AbsModeEn;
+        case ESettingId::TcLevel: return bZh ? TcZh : TcEn;
+        case ESettingId::EscLevel: return bZh ? EspZh : EspEn;
         case ESettingId::CountersteerAssist: return bZh ? CountersteerZh : CountersteerEn;
+        case ESettingId::BrakingAid: return bZh ? BrakingAidZh : BrakingAidEn;
         case ESettingId::CameraView: return bZh ? CameraZh : CameraEn;
         case ESettingId::PerfOverlay: return bZh ? PerfOverlayZh : PerfOverlayEn;
         case ESettingId::WindowMode: return bZh ? WindowZh : WindowEn;
@@ -450,6 +506,64 @@ namespace
     }
 
     const TCHAR* PhysicsKey(EPhysicsMode Mode) { return Mode == EPhysicsMode::Compat ? TEXT("compat") : TEXT("overhaul"); }
+    const TCHAR* TcLevelKey(ETcLevel Level)
+    {
+        switch (Level)
+        {
+        case ETcLevel::Off:    return TEXT("off");
+        case ETcLevel::Low:    return TEXT("low");
+        case ETcLevel::Medium: return TEXT("medium");
+        case ETcLevel::High:   return TEXT("high");
+        default:               return TEXT("low");
+        }
+    }
+    const TCHAR* EspLevelKey(EEspLevel Level)
+    {
+        switch (Level)
+        {
+        case EEspLevel::Off:    return TEXT("off");
+        case EEspLevel::Weak:   return TEXT("weak");
+        case EEspLevel::Strong: return TEXT("strong");
+        default:                return TEXT("weak");
+        }
+    }
+    const TCHAR* BrakingAidKey(EBrakingAid Mode)
+    {
+        switch (Mode)
+        {
+        case EBrakingAid::Off:       return TEXT("off");
+        case EBrakingAid::HudCue:    return TEXT("hud_cue");
+        case EBrakingAid::AutoBrake: return TEXT("auto_brake");
+        default:                     return TEXT("hud_cue");
+        }
+    }
+    bool TryParseTcTier(const FString& Raw, ETcLevel& Out)
+    {
+        const FString Lower = LowerTrim(Raw);
+        if (Lower == TEXT("off")) { Out = ETcLevel::Off; return true; }
+        if (Lower == TEXT("low")) { Out = ETcLevel::Low; return true; }
+        if (Lower == TEXT("medium") || Lower == TEXT("med")) { Out = ETcLevel::Medium; return true; }
+        if (Lower == TEXT("high")) { Out = ETcLevel::High; return true; }
+        return false;
+    }
+    bool TryParseEspTier(const FString& Raw, EEspLevel& Out)
+    {
+        const FString Lower = LowerTrim(Raw);
+        if (Lower == TEXT("off")) { Out = EEspLevel::Off; return true; }
+        if (Lower == TEXT("weak") || Lower == TEXT("low")) { Out = EEspLevel::Weak; return true; }
+        if (Lower == TEXT("strong") || Lower == TEXT("high")) { Out = EEspLevel::Strong; return true; }
+        return false;
+    }
+    bool TryParseBrakingAid(const FString& Raw, EBrakingAid& Out)
+    {
+        const FString Lower = LowerTrim(Raw);
+        if (Lower == TEXT("off") || Lower == TEXT("0")) { Out = EBrakingAid::Off; return true; }
+        if (Lower == TEXT("hud_cue") || Lower == TEXT("hudcue") || Lower == TEXT("cue") ||
+            Lower == TEXT("hud") || Lower == TEXT("1")) { Out = EBrakingAid::HudCue; return true; }
+        if (Lower == TEXT("auto_brake") || Lower == TEXT("autobrake") || Lower == TEXT("auto") ||
+            Lower == TEXT("2")) { Out = EBrakingAid::AutoBrake; return true; }
+        return false;
+    }
     const TCHAR* CountersteerAssistKey(ECountersteerAssist Mode) { return TourSteering::CountersteerAssistName(Mode); }
     const TCHAR* AiDifficultyKey(EAIDifficulty Difficulty)
     {
@@ -498,16 +612,7 @@ namespace
     {
         switch (Id)
         {
-        case ESettingId::BrakeAssist: S.bBrakeAssist = bValue; return true;
-        case ESettingId::Abs:
-            S.bAbs = bValue;
-            if (!bValue) S.AbsMode = TEXT("off");
-            else if (LowerTrim(S.AbsMode) == TEXT("off")) S.AbsMode = TEXT("default");
-            return true;
-        case ESettingId::Ebd: S.bEbd = bValue; return true;
-        case ESettingId::LaunchControl: S.bLaunchControl = bValue; return true;
         case ESettingId::ManualShiftMode: S.bManualShiftMode = bValue; return true;
-        case ESettingId::CornerAdvice: S.bCornerAdvice = bValue; return true;
         case ESettingId::Hud: S.bHud = bValue; return true;
         case ESettingId::VSync: S.bVSync = bValue; return true;
         case ESettingId::Reflections: S.bReflections = bValue; return true;
@@ -527,12 +632,7 @@ namespace
     {
         switch (Id)
         {
-        case ESettingId::BrakeAssist: bOut = S.bBrakeAssist; return true;
-        case ESettingId::Abs: bOut = S.bAbs; return true;
-        case ESettingId::Ebd: bOut = S.bEbd; return true;
-        case ESettingId::LaunchControl: bOut = S.bLaunchControl; return true;
         case ESettingId::ManualShiftMode: bOut = S.bManualShiftMode; return true;
-        case ESettingId::CornerAdvice: bOut = S.bCornerAdvice; return true;
         case ESettingId::Hud: bOut = S.bHud; return true;
         case ESettingId::VSync: bOut = S.bVSync; return true;
         case ESettingId::Reflections: bOut = S.bReflections; return true;
@@ -549,11 +649,6 @@ namespace
     {
         switch (Id)
         {
-        case ESettingId::GripScale: Out = S.GripScale; return true;
-        case ESettingId::TcLevel: Out = S.TcLevel; return true;
-        case ESettingId::TcCutLevel: Out = S.Tc2Level; return true;
-        case ESettingId::EscLevel: Out = S.EscLevel; return true;
-        case ESettingId::VectorLevel: Out = S.VectorLevel; return true;
         case ESettingId::FovOffset: Out = S.FovOffsetDeg; return true;
         case ESettingId::HeightOffset: Out = S.HeightOffsetCm; return true;
         case ESettingId::AudioMaster: Out = S.MasterVolume; return true;
@@ -574,14 +669,6 @@ namespace
     {
         switch (Id)
         {
-        case ESettingId::GripScale: S.GripScale = Value; return true;
-        case ESettingId::TcLevel: S.TcLevel = Value; return true;
-        case ESettingId::TcCutLevel: S.Tc2Level = Value; return true;
-        case ESettingId::EscLevel:
-            S.EscLevel = Value;
-            S.bEscOverridden = true;
-            return true;
-        case ESettingId::VectorLevel: S.VectorLevel = Value; return true;
         case ESettingId::FovOffset: S.FovOffsetDeg = Value; return true;
         case ESettingId::HeightOffset: S.HeightOffsetCm = Value; return true;
         case ESettingId::AudioMaster: S.MasterVolume = Value; return true;
@@ -608,7 +695,12 @@ namespace
         {
         case ESettingId::Language: return TourLoc::LanguageKey(S.Language);
         case ESettingId::AbsMode: return S.AbsMode;
+        case ESettingId::TcLevel: return TcLevelKey(QuantizeTcLevel(S.TcLevel));
+        case ESettingId::EscLevel:
+            if (!S.bEscOverridden && Nearly(S.EscLevel, 0.35)) return TEXT("default");
+            return EspLevelKey(QuantizeEspLevel(S.EscLevel));
         case ESettingId::CountersteerAssist: return CountersteerAssistKey(S.CountersteerAssist);
+        case ESettingId::BrakingAid: return BrakingAidKey(S.GetBrakingAid());
         case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
@@ -658,15 +750,11 @@ namespace
                 S.bAbs = false;
                 return true;
             }
-            if (Lower == TEXT("competition") || Lower == TEXT("comp") || Lower == TEXT("race") || Lower == TEXT("1"))
+            if (Lower == TEXT("competition") || Lower == TEXT("comp") || Lower == TEXT("race") || Lower == TEXT("1") ||
+                Lower == TEXT("weak") || Lower == TEXT("low") || Lower == TEXT("sport") || Lower == TEXT("2"))
             {
+                // Legacy "weak" / "sport" ABS map migrates cleanly to Race ("competition").
                 S.AbsMode = TEXT("competition");
-                S.bAbs = true;
-                return true;
-            }
-            if (Lower == TEXT("weak") || Lower == TEXT("low") || Lower == TEXT("sport") || Lower == TEXT("2"))
-            {
-                S.AbsMode = TEXT("weak");
                 S.bAbs = true;
                 return true;
             }
@@ -684,11 +772,75 @@ namespace
             }
             return false;
         }
+        case ESettingId::TcLevel:
+        {
+            ETcLevel Tier = ETcLevel::Low;
+            if (TryParseTcTier(Lower, Tier))
+            {
+                S.TcLevel = TcLevelToScalar(Tier);
+                S.Tc2Level = Tc2LevelForVehicle(Tier, ETourVehicleId::HuracanGt3);
+                S.bTc2Overridden = false;
+                return true;
+            }
+            if (IsNumericText(Raw))
+            {
+                const double Parsed = FCString::Atod(*Raw);
+                if (!FMath::IsFinite(Parsed)) return false;
+                Tier = QuantizeTcLevel(FMath::Clamp(Parsed, 0.0, 1.0));
+                S.TcLevel = TcLevelToScalar(Tier);
+                S.Tc2Level = Tc2LevelForVehicle(Tier, ETourVehicleId::HuracanGt3);
+                S.bTc2Overridden = false;
+                return true;
+            }
+            return false;
+        }
+        case ESettingId::EscLevel:
+        {
+            if (Lower == TEXT("default") || Lower == TEXT("auto"))
+            {
+                S.EscLevel = EspLevelToScalar(EEspLevel::Weak);
+                S.bEscOverridden = false;
+                return true;
+            }
+            EEspLevel Tier = EEspLevel::Weak;
+            if (TryParseEspTier(Lower, Tier))
+            {
+                S.EscLevel = EspLevelToScalar(Tier);
+                S.bEscOverridden = true;
+                return true;
+            }
+            if (IsNumericText(Raw))
+            {
+                const double Parsed = FCString::Atod(*Raw);
+                if (!FMath::IsFinite(Parsed)) return false;
+                const double Clamped = FMath::Clamp(Parsed, 0.0, 1.0);
+                if (Nearly(Clamped, 0.35))
+                {
+                    // Legacy untouched default 0.35 preserves authentic GT3 Off / SU7 Weak default.
+                    S.EscLevel = EspLevelToScalar(EEspLevel::Weak);
+                    S.bEscOverridden = false;
+                }
+                else
+                {
+                    S.EscLevel = EspLevelToScalar(QuantizeEspLevel(Clamped));
+                    S.bEscOverridden = true;
+                }
+                return true;
+            }
+            return false;
+        }
         case ESettingId::CountersteerAssist:
             if (Lower == TEXT("off") || Lower == TEXT("0")) { S.CountersteerAssist = ECountersteerAssist::Off; return true; }
             if (Lower == TEXT("weak") || Lower == TEXT("low") || Lower == TEXT("1")) { S.CountersteerAssist = ECountersteerAssist::Weak; return true; }
             if (Lower == TEXT("strong") || Lower == TEXT("high") || Lower == TEXT("2")) { S.CountersteerAssist = ECountersteerAssist::Strong; return true; }
             return false;
+        case ESettingId::BrakingAid:
+        {
+            EBrakingAid Mode = EBrakingAid::HudCue;
+            if (!TryParseBrakingAid(Lower, Mode)) return false;
+            S.SetBrakingAid(Mode);
+            return true;
+        }
         case ESettingId::AiDifficulty:
             if (Lower == TEXT("low") || Lower == TEXT("easy") || Lower == TEXT("0")) { S.AiDifficulty = EAIDifficulty::Low; return true; }
             if (Lower == TEXT("medium") || Lower == TEXT("med") || Lower == TEXT("normal") || Lower == TEXT("1")) { S.AiDifficulty = EAIDifficulty::Medium; return true; }
@@ -791,6 +943,14 @@ namespace
         if (GetDoubleField(S, Id, Value)) return FString::SanitizeFloat(Value);
         switch (Id)
         {
+        case ESettingId::AbsMode:
+            return (S.AbsMode == TEXT("weak")) ? FString(TEXT("competition")) : S.AbsMode;
+        case ESettingId::TcLevel:
+            return TcLevelKey(QuantizeTcLevel(S.TcLevel));
+        case ESettingId::EscLevel:
+            return EspLevelKey(QuantizeEspLevel(S.EscLevel));
+        case ESettingId::BrakingAid:
+            return BrakingAidKey(S.GetBrakingAid());
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         default: return GetStringValue(S, Id);
         }
@@ -802,35 +962,18 @@ const TArray<FOptionDef>& Options()
     static const TArray<FOptionDef> Table = {
         {ESettingId::Language, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Language / \u8BED\u8A00"), TEXT("Interface"), TEXT("Language"),
             TEXT("Switch interface display language (English / \u7B80\u4F53\u4E2D\u6587). Applies live immediately with zero restart.")},
-        {ESettingId::BrakeAssist, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Corner Brake Assist"), TEXT("Brakes"), TEXT("Assist"),
-            TEXT("Optional proportional corner-entry brake aid modulating brake pressure to match corner target speed; off by default (-TourBrakeAssist overrides).")},
-        {ESettingId::GripScale, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Grip Level"), TEXT("Physics"), TEXT("GripScale"),
-            TEXT("Tire capacity scale used by physics, planner and brake cue (60-100%). -TourGripScale overrides."),
-            0.60, 1.00, 0.05, true, TEXT("")},
-        {ESettingId::Abs, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("ABS (Slip-Target)"), TEXT("Brakes"), TEXT("ABS"),
-            TEXT("Per-wheel slip-target anti-lock cycling in the active brake controller.")},
-        {ESettingId::AbsMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("ABS Map"), TEXT("Brakes"), TEXT("AbsMode"),
-            TEXT("Monotonic motorsport ABS map scaled to each vehicle: Off, 1 Competition (Race), 2 Weak (Sport), 3 Default, 4 Strong (Wet).")},
-        {ESettingId::Ebd, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("EBD (Brake Balance)"), TEXT("Brakes"), TEXT("EBD"),
-            TEXT("Dynamic front/rear brake torque split from tire load and capacity.")},
-        {ESettingId::TcLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Traction Control"), TEXT("Assists"), TEXT("TC"),
-            TEXT("GT3 TC1 slip/yaw trigger threshold or SU7 Ultra 15 ms EV eTCS strength (0% off, 25% default)."),
-            0.0, 1.0, 0.05, true, TEXT("")},
-        {ESettingId::TcCutLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("TC2 Ignition Cut (GT3)"), TEXT("Assists"), TEXT("TC2"),
-            TEXT("FIA GT3 discrete 20 ms ignition-cut severity when TC1 triggers (50% default; N/A on SU7 EV)."),
-            0.0, 1.0, 0.05, true, TEXT("")},
-        {ESettingId::EscLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Stability Control (ESC)"), TEXT("Assists"), TEXT("ESC"),
-            TEXT("ESC yaw-moment and brake-vectoring strength (0% authentic GT3 default, 35% SU7 road/track default)."),
-            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::ManualShiftMode, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Gearbox"), TEXT("Driving"), TEXT("ManualShift"),
+            TEXT("Sequential gearbox shifting: Auto (ECU auto-shift with paddle override) or Manual (driver paddles only). Hidden on single-speed EV.")},
+        {ESettingId::AbsMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("ABS"), TEXT("Brakes"), TEXT("AbsMode"),
+            TEXT("Anti-lock braking map scaled per vehicle: Off, Race (late intervention), Default (balanced), or Wet (high stability).")},
+        {ESettingId::TcLevel, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Traction Control (TC)"), TEXT("Assists"), TEXT("TC"),
+            TEXT("Traction control intervention (Off / Low / Medium / High). Auto-maps to GT3 dual-stage TC1+TC2 ignition cut or SU7 Ultra 15 ms EV eTCS.")},
+        {ESettingId::EscLevel, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Stability Control (ESP)"), TEXT("Assists"), TEXT("ESC"),
+            TEXT("Physical brake-based yaw stability control (Off / Weak / Strong). Defaults Off on FIA GT3 and Weak on SU7 Ultra.")},
         {ESettingId::CountersteerAssist, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Countersteer Assist"), TEXT("Assists"), TEXT("CountersteerAssist"),
-            TEXT("Optional gamepad/keyboard countersteer aid for rear oversteer (OFF / WEAK / STRONG). Automatically bypassed on DirectInput8 steering wheels.")},
-        {ESettingId::VectorLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Torque Vectoring"), TEXT("Assists"), TEXT("Vector"),
-            TEXT("Independent dual-rear-motor electric torque vectoring (SU7 Ultra EV only; N/A on RWD FIA GT3)."),
-            0.0, 1.0, 0.05, true, TEXT("")},
-        {ESettingId::LaunchControl, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Launch Control"), TEXT("Assists"), TEXT("Launch"),
-            TEXT("Standstill full-throttle launch ramp and traction limiting (on by default).")},
-        {ESettingId::ManualShiftMode, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Gearbox Mode"), TEXT("Driving"), TEXT("ManualShift"),
-            TEXT("Sequential gearbox shifting: Auto (ECU auto-shift with paddle hold) or Manual (driver paddle control only).")},
+            TEXT("Gamepad & keyboard oversteer catch aid (Off / Weak / Strong). Pure front-wheel steering correction; hidden when a steering wheel is connected.")},
+        {ESettingId::BrakingAid, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Braking Aid"), TEXT("Brakes"), TEXT("BrakingAid"),
+            TEXT("Corner braking guidance & intervention: Off, HUD Cue (braking prompt & suggested gear; B toggles), or Auto-Brake (HUD cue + proportional corner-entry braking).")},
         {ESettingId::CameraView, ECategory::Driving, EOptionKind::Choice, TEXT("Driving Camera"), TEXT("Camera"), TEXT("View"),
             TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V while driving to cycle).")},
         {ESettingId::FovOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
@@ -841,8 +984,6 @@ const TArray<FOptionDef>& Options()
             -30.0, 50.0, 5.0, false, TEXT("CM")},
         {ESettingId::Hud, ECategory::Driving, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
             TEXT("Show the in-game driving HUD. Settings (F1) and its overlay stay available.")},
-        {ESettingId::CornerAdvice, ECategory::Driving, EOptionKind::Toggle, TEXT("Corner Advice"), TEXT("Driving"), TEXT("CornerAdvice"),
-            TEXT("Show the manual corner/brake guidance panel (B toggles for the current drive).")},
         {ESettingId::AiDifficulty, ECategory::Driving, EOptionKind::Choice, TEXT("AI Driver Difficulty"), TEXT("AI"), TEXT("Difficulty"),
             TEXT("Racing AI skill tier: Low (conservative), Medium (clean out-in-out), High (full trail-braking & apex kerb). -TourAIDifficulty overrides.")},
         {ESettingId::AiSpeedCap, ECategory::Driving, EOptionKind::Choice, TEXT("AI Speed Cap"), TEXT("AI"), TEXT("SpeedCapKph"),
@@ -928,23 +1069,16 @@ const TCHAR* OptionLabel(ESettingId Id)
     switch (Id)
     {
     case ESettingId::Language: return TEXT("\u8BED\u8A00 / Language");
-    case ESettingId::BrakeAssist: return TEXT("\u5165\u5F2F\u5239\u8F66\u8F85\u52A9");
-    case ESettingId::GripScale: return TEXT("\u8F6E\u80CE\u6293\u5730\u529B");
-    case ESettingId::Abs: return TEXT("ABS \u9632\u62B1\u6B7B");
-    case ESettingId::AbsMode: return TEXT("ABS \u6863\u4F4D");
-    case ESettingId::Ebd: return TEXT("EBD \u5236\u52A8\u529B\u5206\u914D");
+    case ESettingId::ManualShiftMode: return TEXT("\u53D8\u901F\u7BB1");
+    case ESettingId::AbsMode: return TEXT("ABS");
     case ESettingId::TcLevel: return TEXT("\u7275\u5F15\u529B\u63A7\u5236 (TC)");
-    case ESettingId::TcCutLevel: return TEXT("TC2 \u65AD\u706B\u5F3A\u5EA6 (GT3)");
-    case ESettingId::EscLevel: return TEXT("ESC \u8F66\u8EAB\u7A33\u5B9A\u63A7\u5236");
+    case ESettingId::EscLevel: return TEXT("\u8F66\u8EAB\u7A33\u5B9A\u63A7\u5236 (ESP)");
     case ESettingId::CountersteerAssist: return TEXT("\u53CD\u6253\u8F85\u52A9");
-    case ESettingId::VectorLevel: return TEXT("TV \u626D\u77E9\u77E2\u91CF\u5206\u914D");
-    case ESettingId::LaunchControl: return TEXT("\u8D77\u6B65\u63A7\u5236 (LC)");
-    case ESettingId::ManualShiftMode: return TEXT("\u53D8\u901F\u7BB1\u6A21\u5F0F");
+    case ESettingId::BrakingAid: return TEXT("\u5239\u8F66\u8F85\u52A9");
     case ESettingId::CameraView: return TEXT("\u9A7E\u9A76\u89C6\u89D2");
     case ESettingId::FovOffset: return TEXT("FOV \u89C6\u91CE\u504F\u79FB");
     case ESettingId::HeightOffset: return TEXT("\u89C6\u89D2\u9AD8\u5EA6\u504F\u79FB");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u9A7E\u9A76 HUD");
-    case ESettingId::CornerAdvice: return TEXT("\u5165\u5F2F\u5239\u8F66\u63D0\u793A");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u96BE\u5EA6");
     case ESettingId::AiSpeedCap: return TEXT("AI \u901F\u5EA6\u4E0A\u9650");
     case ESettingId::WindowMode: return TEXT("\u7A97\u53E3\u6A21\u5F0F");
@@ -990,23 +1124,16 @@ const TCHAR* OptionDescription(ESettingId Id)
     switch (Id)
     {
     case ESettingId::Language: return TEXT("\u5207\u6362\u754C\u9762\u663E\u793A\u8BED\u8A00\uFF08English / \u7B80\u4F53\u4E2D\u6587\uFF09\uFF0C\u5207\u6362\u540E\u5373\u65F6\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u542F\u3002");
-    case ESettingId::BrakeAssist: return TEXT("\u5165\u5F2F\u65F6\u6309\u76EE\u6807\u5165\u5F2F\u901F\u5EA6\u81EA\u52A8\u8F85\u52A9\u8C03\u8282\u5239\u8F66\u529B\u5EA6\uFF1B\u9ED8\u8BA4\u5173\u95ED\u3002");
-    case ESettingId::GripScale: return TEXT("\u8C03\u6574\u7269\u7406\u3001\u8DEF\u7EBF\u89C4\u5212\u4E0E\u5239\u8F66\u63D0\u793A\u5171\u7528\u7684\u8F6E\u80CE\u6293\u5730\u529B\u500D\u7387\uFF0860%\u2013100%\uFF09\u3002");
-    case ESettingId::Abs: return TEXT("\u72EC\u7ACB\u56DB\u8F6E\u6ED1\u79FB\u7387\u9632\u62B1\u6B7B\u63A7\u5236\uFF0C\u9632\u6B62\u91CD\u5239\u9501\u6B7B\u3002");
-    case ESettingId::AbsMode: return TEXT("\u5206\u6863\u8D5B\u8F66 ABS \u6807\u5B9A\uFF1A\u5173\u30011 \u7ADE\u8D5B (Race)\u30012 \u5F31 (Sport)\u30013 \u6807\u51C6\u30014 \u5F3A (\u96E8\u5730)\u3002");
-    case ESettingId::Ebd: return TEXT("\u6839\u636E\u5404\u8F6E\u5B9E\u65F6\u8F7D\u8377\u4E0E\u6293\u5730\u529B\u52A8\u6001\u5206\u914D\u524D\u540E\u5236\u52A8\u529B\u6BD4\u4F8B\u3002");
-    case ESettingId::TcLevel: return TEXT("GT3 \u4E3A TC1 \u6ED1\u79FB/\u6A2A\u6446\u89E6\u53D1\u9608\u503C\uFF0CSU7 Ultra \u4E3A 15 ms \u7EAF\u7535 eTCS \u5F3A\u5EA6\uFF080% \u5173\u95ED\uFF0C\u9ED8\u8BA4 25%\uFF09\u3002");
-    case ESettingId::TcCutLevel: return TEXT("FIA GT3 \u5728 TC1 \u89E6\u53D1\u65F6\u7684 20 ms \u65AD\u706B\u5E72\u9884\u5F3A\u5EA6\uFF08\u9ED8\u8BA4 50%\uFF0CSU7 EV \u4E0D\u9002\u7528\uFF09\u3002");
-    case ESettingId::EscLevel: return TEXT("\u8F66\u8EAB\u7A33\u5B9A\u63A7\u5236\u6A2A\u6446\u4FEE\u6B63\u4E0E\u5DEE\u52A8\u5236\u52A8\u5F3A\u5EA6\uFF08GT3 \u9ED8\u8BA4 0%\uFF0CSU7 \u9ED8\u8BA4 35%\uFF09\u3002");
-    case ESettingId::CountersteerAssist: return TEXT("\u624B\u67C4/\u952E\u76D8\u8F66\u5C3E\u7529\u5C3E\u65F6\u7684\u53CD\u6253\u4FEE\u6B63\u8F85\u52A9\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002\u4F7F\u7528 DirectInput8 \u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u65C1\u8DEF\u3002");
-    case ESettingId::VectorLevel: return TEXT("\u540E\u8F74\u53CC\u7535\u673A\u72EC\u7ACB\u7535\u63A7\u626D\u77E9\u77E2\u91CF\u5206\u914D\uFF08\u4EC5\u9650 SU7 Ultra EV\uFF0CFIA GT3 \u4E0D\u9002\u7528\uFF09\u3002");
-    case ESettingId::LaunchControl: return TEXT("\u9759\u6B62\u5168\u6CB9\u95E8\u8D77\u6B65\u626D\u77E9\u722C\u5761\u4E0E\u9632\u6253\u6ED1\u9650\u5236\uFF08\u9ED8\u8BA4\u5F00\u542F\uFF09\u3002");
-    case ESettingId::ManualShiftMode: return TEXT("\u5E8F\u5217\u5F0F\u53D8\u901F\u7BB1\u6362\u6321\u65B9\u5F0F\uFF1A\u81EA\u52A8\uFF08ECU \u81EA\u52A8\u6362\u6321\uFF0C\u652F\u6301\u62E8\u7247\u4FDD\u6301\uFF09\u6216\u624B\u52A8\uFF08\u7EAF\u62E8\u7247\u63A7\u5236\uFF09\u3002");
+    case ESettingId::ManualShiftMode: return TEXT("\u5E8F\u5217\u5F0F\u53D8\u901F\u7BB1\u6362\u6321\u6A21\u5F0F\uFF1A\u81EA\u52A8\uFF08ECU \u81EA\u52A8\u6362\u6321\uFF0C\u652F\u6301\u62E8\u7247\u4E34\u65F6\u5E72\u9884\uFF09\u6216\u624B\u52A8\uFF08\u7EAF\u62E8\u7247\u63A7\u5236\uFF09\u3002");
+    case ESettingId::AbsMode: return TEXT("\u5206\u6863\u8D5B\u8F66 ABS \u6807\u5B9A\uFF08\u6309\u8F66\u578B\u81EA\u9002\u5E94\uFF09\uFF1A\u5173\u3001\u7ADE\u8D5B\uFF08\u665A\u4ECB\u5165\uFF09\u3001\u6807\u51C6\uFF08\u5747\u8861\uFF09\u6216\u96E8\u5730\uFF08\u9AD8\u7A33\u5B9A\uFF09\u3002");
+    case ESettingId::TcLevel: return TEXT("\u7275\u5F15\u529B\u63A7\u5236\u4ECB\u5165\u7B49\u7EA7\uFF08\u5173 / \u4F4E / \u4E2D / \u9AD8\uFF09\u3002GT3 \u81EA\u52A8\u8054\u52A8\u53CC\u7EA7 TC1+TC2 \u65AD\u706B\u6807\u5B9A\uFF0CSU7 Ultra \u81EA\u52A8\u5339\u914D 15 ms \u7EAF\u7535 eTCS\u3002");
+    case ESettingId::EscLevel: return TEXT("\u57FA\u4E8E\u7269\u7406\u5DEE\u52A8\u5236\u52A8\u7684\u8F66\u8EAB\u6A2A\u6446\u7A33\u5B9A\u63A7\u5236\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002FIA GT3 \u9ED8\u8BA4\u5173\u95ED\uFF0CSU7 Ultra \u9ED8\u8BA4\u5F31\u6863\u3002");
+    case ESettingId::CountersteerAssist: return TEXT("\u624B\u67C4\u4E0E\u952E\u76D8\u7529\u5C3E\u53CD\u6253\u4FEE\u6B63\u8F85\u52A9\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002\u7EAF\u524D\u8F6E\u8F6C\u89D2\u4FEE\u6B63\uFF0C\u8FDE\u63A5\u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u9690\u85CF\u3002");
+    case ESettingId::BrakingAid: return TEXT("\u5165\u5F2F\u5239\u8F66\u6307\u5F15\u4E0E\u4ECB\u5165\uFF1A\u5173\u3001HUD \u63D0\u793A\uFF08\u5165\u5F2F\u5239\u8F66\u70B9\u4E0E\u5EFA\u8BAE\u6321\u4F4D\uFF0CB \u952E\u53EF\u4E34\u65F6\u5F00\u5173\uFF09\u6216\u81EA\u52A8\u5239\u8F66\uFF08HUD \u63D0\u793A\u5E76\u53E0\u52A0\u6BD4\u4F8B\u5F0F\u5165\u5F2F\u8F85\u52A9\u5236\u52A8\uFF09\u3002");
     case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u6216\u673A\u76D6\u89C6\u89D2\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u5207\u6362\uFF09\u3002");
     case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
-    case ESettingId::CornerAdvice: return TEXT("\u663E\u793A\u5165\u5F2F\u5239\u8F66\u70B9\u4E0E\u6863\u4F4D\u53C2\u8003\u63D0\u793A\uFF08\u9A7E\u9A76\u4E2D\u6309 B \u5207\u6362\uFF09\u3002");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u7ADE\u6280\u6C34\u5E73\uFF1A\u4F4E\uFF08\u7A33\u5065\uFF09\u3001\u4E2D\uFF08\u6807\u51C6\u8D70\u7EBF\uFF09\u3001\u9AD8\uFF08\u6781\u9650\u5FAA\u8FF9\u5239\u8F66\u4E0E\u538B\u8DEF\u80A9\uFF09\u3002");
     case ESettingId::AiSpeedCap: return TEXT("\u4EA4\u4E92\u5F0F AI \u7684\u6700\u9AD8\u9650\u901F\uFF1B\u9ED8\u8BA4\u65E0\u9650\u5236\u3002");
     case ESettingId::WindowMode: return TEXT("\u9009\u62E9\u542F\u52A8\u9ED8\u8BA4\u3001\u5168\u5C4F\u6216\u7A97\u53E3\u5316\u663E\u793A\u6A21\u5F0F\uFF08\u901A\u8FC7 r.SetRes \u5373\u65F6\u751F\u6548\uFF09\u3002");
@@ -1056,11 +1183,26 @@ const TCHAR* CategoryName(ECategory Category)
     }
 }
 
+bool IsSettingVisible(ESettingId Id, const FSettingsContext& Context)
+{
+    if (Id == ESettingId::ManualShiftMode) return Context.bHasSequentialGearbox;
+    if (Id == ESettingId::CountersteerAssist) return !Context.bHardwareWheelConnected;
+    return true;
+}
+
 TArray<ESettingId> CategoryOptions(ECategory Category)
 {
     TArray<ESettingId> Out;
     for (const FOptionDef& Def : Options())
         if (Def.Category == Category) Out.Add(Def.Id);
+    return Out;
+}
+
+TArray<ESettingId> CategoryOptions(ECategory Category, const FSettingsContext& Context)
+{
+    TArray<ESettingId> Out;
+    for (const FOptionDef& Def : Options())
+        if (Def.Category == Category && IsSettingVisible(Def.Id, Context)) Out.Add(Def.Id);
     return Out;
 }
 
@@ -1105,9 +1247,23 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     case ESettingId::AbsMode:
     {
         const FChoiceSet& Set = GetChoices(Id);
-        const int32 Index = ChoiceIndex(Id, Settings.AbsMode);
+        const int32 Index = ChoiceIndex(Id, CurrentChoiceKey(Settings, Id));
         return Index != INDEX_NONE ? Set.Labels[Index]
-            : FString(TourLoc::Pick(TEXT("3 \u00B7 Default (Balanced)"), TEXT("3 \u00B7 \u6807\u51C6 (\u9ED8\u8BA4)")));
+            : FString(TourLoc::Pick(TEXT("DEFAULT"), TEXT("\u6807\u51C6")));
+    }
+    case ESettingId::TcLevel:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, CurrentChoiceKey(Settings, Id));
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("LOW"), TEXT("\u4F4E")));
+    }
+    case ESettingId::EscLevel:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, CurrentChoiceKey(Settings, Id));
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("WEAK"), TEXT("\u5F31")));
     }
     case ESettingId::CountersteerAssist:
     {
@@ -1115,6 +1271,13 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const int32 Index = ChoiceIndex(Id, CountersteerAssistKey(Settings.CountersteerAssist));
         return Index != INDEX_NONE ? Set.Labels[Index]
             : FString(TourSteering::CountersteerAssistLabel(Settings.CountersteerAssist));
+    }
+    case ESettingId::BrakingAid:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, CurrentChoiceKey(Settings, Id));
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("HUD CUE"), TEXT("HUD \u63D0\u793A")));
     }
     case ESettingId::CameraView:
     {
@@ -1344,7 +1507,7 @@ bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
 {
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
-        Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
+        Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) && bTc2Overridden == O.bTc2Overridden &&
         Nearly(EscLevel, O.EscLevel) && bEscOverridden == O.bEscOverridden &&
         CountersteerAssist == O.CountersteerAssist &&
         Nearly(VectorLevel, O.VectorLevel) &&
@@ -1403,6 +1566,8 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
     Content.ParseIntoArrayLines(Lines, false);
     FString Section;
     TArray<FString> Warnings;
+    bool bSawAbsMode = false;
+    bool bSawBrakingAid = false;
     for (int32 LineIndex = 0; LineIndex < Lines.Num(); ++LineIndex)
     {
         FString Line = Lines[LineIndex].TrimStartAndEnd();
@@ -1432,6 +1597,63 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
             }
             continue;
         }
+        // Legacy INI key migration & clean retirement of removed engineering/duplicate UI knobs:
+        if (FCString::Stricmp(*Section, TEXT("Brakes")) == 0 && FCString::Stricmp(*Key, TEXT("ABS")) == 0)
+        {
+            bool bAbsVal = true;
+            if (ParseBoolText(Value, bAbsVal))
+            {
+                InOut.bAbs = bAbsVal;
+                if (!bAbsVal) InOut.AbsMode = TEXT("off");
+                else if (!bSawAbsMode && LowerTrim(InOut.AbsMode) == TEXT("off")) InOut.AbsMode = TEXT("default");
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Brakes")) == 0 && FCString::Stricmp(*Key, TEXT("Assist")) == 0)
+        {
+            bool bAssistVal = false;
+            if (ParseBoolText(Value, bAssistVal))
+            {
+                if (!bSawBrakingAid) InOut.bBrakeAssist = bAssistVal;
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Driving")) == 0 && FCString::Stricmp(*Key, TEXT("CornerAdvice")) == 0)
+        {
+            bool bAdviceVal = true;
+            if (ParseBoolText(Value, bAdviceVal))
+            {
+                if (!bSawBrakingAid) InOut.bCornerAdvice = bAdviceVal;
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Assists")) == 0 && FCString::Stricmp(*Key, TEXT("ESP")) == 0)
+        {
+            if (!SetStringValue(InOut, ESettingId::EscLevel, Value))
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            continue;
+        }
+        // Retired UI-only debug/vehicle-native keys stay at calibrated vehicle defaults (CLI still overrides).
+        const bool bRetiredLegacyKey =
+            (FCString::Stricmp(*Section, TEXT("Physics")) == 0 && (FCString::Stricmp(*Key, TEXT("GripScale")) == 0 || FCString::Stricmp(*Key, TEXT("Mode")) == 0)) ||
+            (FCString::Stricmp(*Section, TEXT("Brakes")) == 0 && (FCString::Stricmp(*Key, TEXT("EBD")) == 0 || FCString::Stricmp(*Key, TEXT("Mode")) == 0)) ||
+            (FCString::Stricmp(*Section, TEXT("Assists")) == 0 && (FCString::Stricmp(*Key, TEXT("TC2")) == 0 || FCString::Stricmp(*Key, TEXT("Vector")) == 0 || FCString::Stricmp(*Key, TEXT("Launch")) == 0));
+        if (bRetiredLegacyKey)
+        {
+            continue;
+        }
         const FOptionDef* Match = nullptr;
         for (const FOptionDef& Def : Options())
         {
@@ -1451,11 +1673,8 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
             Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
             continue;
         }
-        if (Match->Id == ESettingId::EscLevel)
-        {
-            // Preserve authentic GT3 0% ESC default unless saved INI explicitly customized ESC away from 0.35.
-            InOut.bEscOverridden = !Nearly(InOut.EscLevel, 0.35);
-        }
+        if (Match->Id == ESettingId::AbsMode) bSawAbsMode = true;
+        if (Match->Id == ESettingId::BrakingAid) bSawBrakingAid = true;
     }
     Validate(InOut);
     if (OutError) *OutError = FString::Join(Warnings, TEXT("; "));
@@ -1532,6 +1751,17 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(FString::Printf(TEXT("TourBrakeMode=%s"), *Cli.BrakeMode.GetValue()));
     }
 
+    FString BrakingAidText;
+    if (FParse::Value(Stream, TEXT("TourBrakingAid="), BrakingAidText))
+    {
+        EBrakingAid ParsedAid = EBrakingAid::HudCue;
+        if (TryParseBrakingAid(BrakingAidText, ParsedAid))
+        {
+            Cli.CornerAdvice = (ParsedAid != EBrakingAid::Off);
+            Cli.BrakeAssist = (ParsedAid == EBrakingAid::AutoBrake);
+            Add(FString::Printf(TEXT("TourBrakingAid=%s"), BrakingAidKey(ParsedAid)));
+        }
+    }
     const bool bBrakeAssistFlag = FParse::Param(Stream, TEXT("TourBrakeAssist"));
     FString AssistText;
     const bool bBrakeAssistValue = FParse::Value(Stream, TEXT("TourBrakeAssist="), AssistText);
@@ -1605,11 +1835,24 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(FString::Printf(TEXT("TourEbdPerWheel=%d"), bToggle ? 1 : 0));
     }
     double AssistNum = 0.0;
-    if ((FParse::Value(Stream, TEXT("TourTC="), AssistNum) || FParse::Value(Stream, TEXT("TC="), AssistNum)) &&
-        FMath::IsFinite(AssistNum))
+    FString TcText;
+    if (FParse::Value(Stream, TEXT("TourTC="), TcText) || FParse::Value(Stream, TEXT("TC="), TcText))
     {
-        Cli.TcLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
-        Add(FString::Printf(TEXT("TourTC=%.2f"), *Cli.TcLevel));
+        ETcLevel ParsedTc = ETcLevel::Low;
+        if (TryParseTcTier(TcText, ParsedTc))
+        {
+            Cli.TcLevel = TcLevelToScalar(ParsedTc);
+            Add(FString::Printf(TEXT("TourTC=%s"), TcLevelKey(ParsedTc)));
+        }
+        else if (IsNumericText(TcText))
+        {
+            const double ParsedNum = FCString::Atod(*TcText);
+            if (FMath::IsFinite(ParsedNum))
+            {
+                Cli.TcLevel = FMath::Clamp(ParsedNum, 0.0, 1.0);
+                Add(FString::Printf(TEXT("TourTC=%.2f"), *Cli.TcLevel));
+            }
+        }
     }
     if ((FParse::Value(Stream, TEXT("TourTC2="), AssistNum) || FParse::Value(Stream, TEXT("TC2="), AssistNum)) &&
         FMath::IsFinite(AssistNum))
@@ -1617,11 +1860,25 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Cli.Tc2Level = FMath::Clamp(AssistNum, 0.0, 1.0);
         Add(FString::Printf(TEXT("TourTC2=%.2f"), *Cli.Tc2Level));
     }
-    if ((FParse::Value(Stream, TEXT("TourESC="), AssistNum) || FParse::Value(Stream, TEXT("ESC="), AssistNum)) &&
-        FMath::IsFinite(AssistNum))
+    FString EscText;
+    if (FParse::Value(Stream, TEXT("TourESC="), EscText) || FParse::Value(Stream, TEXT("ESC="), EscText) ||
+        FParse::Value(Stream, TEXT("TourESP="), EscText) || FParse::Value(Stream, TEXT("ESP="), EscText))
     {
-        Cli.EscLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
-        Add(FString::Printf(TEXT("TourESC=%.2f"), *Cli.EscLevel));
+        EEspLevel ParsedEsp = EEspLevel::Weak;
+        if (TryParseEspTier(EscText, ParsedEsp))
+        {
+            Cli.EscLevel = EspLevelToScalar(ParsedEsp);
+            Add(FString::Printf(TEXT("TourESP=%s"), EspLevelKey(ParsedEsp)));
+        }
+        else if (IsNumericText(EscText))
+        {
+            const double ParsedNum = FCString::Atod(*EscText);
+            if (FMath::IsFinite(ParsedNum))
+            {
+                Cli.EscLevel = FMath::Clamp(ParsedNum, 0.0, 1.0);
+                Add(FString::Printf(TEXT("TourESC=%.2f"), *Cli.EscLevel));
+            }
+        }
     }
     FString CountersteerText;
     if (FParse::Value(Stream, TEXT("TourCountersteerAssist="), CountersteerText) ||
@@ -1916,8 +2173,20 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
             Out.bAbs = (Parsed != TourBrakeController::EAbsMode::Off);
         }
         if (Cli.Ebd.IsSet()) Out.bEbd = Cli.Ebd.GetValue();
-        if (Cli.TcLevel.IsSet()) Out.TcLevel = Cli.TcLevel.GetValue();
-        if (Cli.Tc2Level.IsSet()) Out.Tc2Level = Cli.Tc2Level.GetValue();
+        if (Cli.TcLevel.IsSet())
+        {
+            Out.TcLevel = Cli.TcLevel.GetValue();
+            if (!Cli.Tc2Level.IsSet())
+            {
+                Out.Tc2Level = Tc2LevelForVehicle(QuantizeTcLevel(Out.TcLevel), ETourVehicleId::HuracanGt3);
+                Out.bTc2Overridden = false;
+            }
+        }
+        if (Cli.Tc2Level.IsSet())
+        {
+            Out.Tc2Level = Cli.Tc2Level.GetValue();
+            Out.bTc2Overridden = true;
+        }
         if (Cli.EscLevel.IsSet())
         {
             Out.EscLevel = Cli.EscLevel.GetValue();
@@ -2010,7 +2279,14 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
     State.AssistConfig.TcLevel = Settings.TcLevel;
     if (State.Profile.bGT3())
     {
-        State.AssistConfig.Tc2Level = Settings.Tc2Level;
+        const ETcLevel TcTier = QuantizeTcLevel(Settings.TcLevel);
+        const double HuracanCoupledTc2 = Tc2LevelForVehicle(TcTier, ETourVehicleId::HuracanGt3);
+        const bool bExplicitTc2 = Settings.bTc2Overridden ||
+            (!Nearly(Settings.Tc2Level, TourAssists::Constants::Gt3DefaultTc2Level) &&
+             !Nearly(Settings.Tc2Level, HuracanCoupledTc2));
+        State.AssistConfig.Tc2Level = bExplicitTc2
+            ? Settings.Tc2Level
+            : Tc2LevelForVehicle(TcTier, State.Profile.VehicleId);
         State.AssistConfig.EscLevel = Settings.bEscOverridden ? Settings.EscLevel : TourUltra::Gt3DefaultEscLevel;
         State.AssistConfig.VectorLevel = TourUltra::Gt3DefaultVectorLevel;
     }
@@ -2044,7 +2320,21 @@ void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Sett
         if (Preset == TourAssists::EPreset::Wet) State.BrakeControllerConfig.bWetMode = true;
         // Re-apply resolved Settings assist levels so live Settings UI edits win over startup preset.
         State.AssistConfig.TcLevel = Settings.TcLevel;
-        State.AssistConfig.Tc2Level = State.Profile.bGT3() ? Settings.Tc2Level : -1.0;
+        if (State.Profile.bGT3())
+        {
+            const ETcLevel TcTier = QuantizeTcLevel(Settings.TcLevel);
+            const double HuracanCoupledTc2 = Tc2LevelForVehicle(TcTier, ETourVehicleId::HuracanGt3);
+            const bool bExplicitTc2 = Settings.bTc2Overridden ||
+                (!Nearly(Settings.Tc2Level, TourAssists::Constants::Gt3DefaultTc2Level) &&
+                 !Nearly(Settings.Tc2Level, HuracanCoupledTc2));
+            State.AssistConfig.Tc2Level = bExplicitTc2
+                ? Settings.Tc2Level
+                : Tc2LevelForVehicle(TcTier, State.Profile.VehicleId);
+        }
+        else
+        {
+            State.AssistConfig.Tc2Level = -1.0;
+        }
         State.AssistConfig.EscLevel = State.Profile.bGT3()
             ? (Settings.bEscOverridden ? Settings.EscLevel : TourUltra::Gt3DefaultEscLevel)
             : Settings.EscLevel;
@@ -2140,13 +2430,39 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 
 void FTourSettingsMenu::Open(const FTourSettings& Active)
 {
+    Open(Active, FSettingsContext{});
+}
+
+void FTourSettingsMenu::Open(const FTourSettings& Active, const FSettingsContext& InContext)
+{
     bOpen = true;
     bDirty = false;
     Category = 0;
     Selection = 0;
     FocusZone = ESettingsFocusZone::Options;
     ActionButton = ESettingsActionButton::Back;
+    Context = InContext;
     Draft = Active;
+    EnsureValidFocusZone();
+}
+
+void FTourSettingsMenu::SetContext(const FSettingsContext& InContext)
+{
+    if (Context == InContext) return;
+    const ESettingId PrevId = bOpen ? SelectedId() : ESettingId::Count;
+    Context = InContext;
+    if (!bOpen) return;
+    const TArray<ESettingId> Rows = CategoryOptions(static_cast<ECategory>(Category), Context);
+    if (Rows.Num() <= 0)
+    {
+        Selection = 0;
+    }
+    else
+    {
+        const int32 KeptIdx = (PrevId != ESettingId::Count) ? Rows.IndexOfByKey(PrevId) : INDEX_NONE;
+        Selection = (KeptIdx != INDEX_NONE) ? KeptIdx : FMath::Clamp(Selection, 0, Rows.Num() - 1);
+    }
+    EnsureValidFocusZone();
 }
 
 void FTourSettingsMenu::Close()
@@ -2304,12 +2620,12 @@ void FTourSettingsMenu::MoveActionButton(int32 Delta)
 
 int32 FTourSettingsMenu::RowCount() const
 {
-    return CategoryOptions(static_cast<ECategory>(Category)).Num();
+    return CategoryOptions(static_cast<ECategory>(Category), Context).Num();
 }
 
 ESettingId FTourSettingsMenu::RowId(int32 Index) const
 {
-    const TArray<ESettingId> Rows = CategoryOptions(static_cast<ECategory>(Category));
+    const TArray<ESettingId> Rows = CategoryOptions(static_cast<ECategory>(Category), Context);
     return Rows.IsValidIndex(Index) ? Rows[Index] : ESettingId::Count;
 }
 

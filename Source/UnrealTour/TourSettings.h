@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Menu/TourLocalization.h"
+#include "Vehicle/TourVehicleTypes.h"
 #include "Vehicle/Physics/TourSteering.h"
 
 namespace TourUltra { struct FVehicleState; }
@@ -77,7 +78,33 @@ namespace TourSettings
     enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
     enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
     enum class EPerfOverlayMode : uint8 { Off = 0, Compact = 1, Detailed = 2 };
+    enum class ETcLevel : uint8 { Off = 0, Low = 1, Medium = 2, High = 3 };
+    enum class EEspLevel : uint8 { Off = 0, Weak = 1, Strong = 2 };
+    enum class EBrakingAid : uint8 { Off = 0, HudCue = 1, AutoBrake = 2 };
     using ECountersteerAssist = TourSteering::ECountersteerAssist;
+
+    struct FSettingsContext
+    {
+        bool bHasSequentialGearbox = true;    // false on single-speed EV (SU7 Ultra)
+        bool bIsGT3 = false;                  // true on FIA GT3 (Huracan GT3, Porsche 992)
+        bool bHardwareWheelConnected = false; // true when DirectInput8 steering wheel is connected
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+
+        bool operator==(const FSettingsContext& Other) const
+        {
+            return bHasSequentialGearbox == Other.bHasSequentialGearbox &&
+                bIsGT3 == Other.bIsGT3 &&
+                bHardwareWheelConnected == Other.bHardwareWheelConnected &&
+                VehicleId == Other.VehicleId;
+        }
+        bool operator!=(const FSettingsContext& Other) const { return !(*this == Other); }
+    };
+
+    ETcLevel QuantizeTcLevel(double TcLevel);
+    double TcLevelToScalar(ETcLevel Level);
+    double Tc2LevelForVehicle(ETcLevel Level, ETourVehicleId VehicleId);
+    EEspLevel QuantizeEspLevel(double EscLevel);
+    double EspLevelToScalar(EEspLevel Level);
 
     enum class ECategory : uint8
     {
@@ -93,19 +120,12 @@ namespace TourSettings
     enum class ESettingId : uint8
     {
         Language = 0,
-        BrakeAssist,
-        GripScale,
-        Abs,
+        ManualShiftMode,
         AbsMode,
-        Ebd,
         TcLevel,
-        TcCutLevel,
         EscLevel,
         CountersteerAssist,
-        VectorLevel,
-        LaunchControl,
-        ManualShiftMode,
-        CornerAdvice,
+        BrakingAid,
         AiDifficulty,
         AiSpeedCap,
         CameraView,
@@ -158,14 +178,15 @@ namespace TourSettings
         FString AbsMode = TEXT("default"); // Monotonic: off / competition / weak / default / strong
         bool bEbd = true;
         // Assists
-        double TcLevel = 0.25;             // GT3 TC1 trigger / SU7 eTCS level
-        double Tc2Level = 0.50;            // GT3 TC2 ignition-cut severity (N/A on SU7 EV)
-        double EscLevel = 0.35;            // SU7 default 0.35; GT3 uses 0.0 unless bEscOverridden
-        bool bEscOverridden = false;       // Tracks explicit user/CLI ESC override for GT3 authenticity
+        double TcLevel = 0.25;             // Discrete TC tier scalar (Off 0.00 / Low 0.25 / Medium 0.55 / High 0.85)
+        double Tc2Level = 0.50;            // GT3 TC2 ignition-cut severity (auto-coupled to TC tier unless CLI/test overridden)
+        bool bTc2Overridden = false;       // Tracks explicit CLI/test TC2 override
+        double EscLevel = 0.35;            // Discrete ESP scalar (Off 0.00 / Weak 0.35 / Strong 0.80); GT3 uses 0.0 unless bEscOverridden
+        bool bEscOverridden = false;       // Tracks explicit user/CLI ESP override for GT3 authenticity
         ECountersteerAssist CountersteerAssist = ECountersteerAssist::Off; // Gamepad/keyboard oversteer assist (wheel always bypassed)
-        double VectorLevel = 0.30;         // SU7 Ultra dual-rear-motor EV only (N/A on RWD GT3)
+        double VectorLevel = 0.30;         // SU7 Ultra dual-rear-motor EV only (calibrated 30% factory default, 0% on GT3)
         bool bLaunchControl = true;
-        bool bManualShiftMode = false;     // Manual (true) vs Auto (false) sequential gearbox mode
+        bool bManualShiftMode = false;     // Manual (true) vs Auto (false) sequential gearbox mode (auto-hidden on EV)
         // Driving / AI
         bool bCornerAdvice = true;
         EAIDifficulty AiDifficulty = EAIDifficulty::Medium;
@@ -206,6 +227,32 @@ namespace TourSettings
         bool bFfbInvert = false;
         int32 WheelRotationDeg = 540; // 360, 540 (GT3 default), 720, 900
 
+        EBrakingAid GetBrakingAid() const
+        {
+            if (bBrakeAssist) return EBrakingAid::AutoBrake;
+            return bCornerAdvice ? EBrakingAid::HudCue : EBrakingAid::Off;
+        }
+        void SetBrakingAid(EBrakingAid Mode)
+        {
+            switch (Mode)
+            {
+            case EBrakingAid::Off:
+                bCornerAdvice = false;
+                bBrakeAssist = false;
+                break;
+            case EBrakingAid::HudCue:
+                bCornerAdvice = true;
+                bBrakeAssist = false;
+                break;
+            case EBrakingAid::AutoBrake:
+                bCornerAdvice = true;
+                bBrakeAssist = true;
+                break;
+            }
+        }
+        ETcLevel GetTcTier() const { return QuantizeTcLevel(TcLevel); }
+        EEspLevel GetEspTier() const { return QuantizeEspLevel(EscLevel); }
+
         FUpscaling GetUpscaling() const { return {Upscaler, bRayReconstruction, bReflex, FrameGeneration}; }
         void SetUpscaling(const FUpscaling& U)
         {
@@ -241,6 +288,8 @@ namespace TourSettings
     const TCHAR* OptionDescription(ESettingId Id);
     const TCHAR* CategoryName(ECategory Category);
     TArray<ESettingId> CategoryOptions(ECategory Category);
+    TArray<ESettingId> CategoryOptions(ECategory Category, const FSettingsContext& Context);
+    bool IsSettingVisible(ESettingId Id, const FSettingsContext& Context);
     TArray<FString> ChoiceKeys(ESettingId Id);
     TArray<FString> ChoiceLabels(ESettingId Id);
     FString ValueText(const FTourSettings& Settings, ESettingId Id);
@@ -340,9 +389,12 @@ namespace TourSettings
         int32 Selection = 0;
         ESettingsFocusZone FocusZone = ESettingsFocusZone::Options;
         ESettingsActionButton ActionButton = ESettingsActionButton::Back;
+        FSettingsContext Context;
         FTourSettings Draft;
 
         void Open(const FTourSettings& Active);
+        void Open(const FTourSettings& Active, const FSettingsContext& InContext);
+        void SetContext(const FSettingsContext& InContext);
         void Close();
         void MoveCategory(int32 Delta);
         void MoveSelection(int32 Delta);

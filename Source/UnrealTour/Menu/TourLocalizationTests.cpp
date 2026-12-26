@@ -151,13 +151,19 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
         TestNotEqual(TEXT("ZH Category 0 differs from EN"), FString(CategoryName(ECategory::PhysicsBrakes)), FString(TEXT("ASSISTS & PHYSICS")));
         TestTrue(TEXT("ZH Display tab preserves DLSS acronym"),
             FString(CategoryName(ECategory::CameraDisplay)).Contains(TEXT("DLSS")));
-        TestTrue(TEXT("ZH ABS Mode label preserves ABS acronym"),
-            FString(OptionLabel(ESettingId::AbsMode)).Contains(TEXT("ABS")));
-        TestTrue(TEXT("ZH TC2 label preserves TC2 & GT3 acronyms"),
-            FString(OptionLabel(ESettingId::TcCutLevel)).Contains(TEXT("TC2")) &&
-            FString(OptionLabel(ESettingId::TcCutLevel)).Contains(TEXT("GT3")));
-        TestTrue(TEXT("ZH ESC label preserves ESC acronym"),
-            FString(OptionLabel(ESettingId::EscLevel)).Contains(TEXT("ESC")));
+        TestTrue(TEXT("ZH ABS label preserves ABS acronym"),
+            FString(OptionLabel(ESettingId::AbsMode)) == TEXT("ABS"));
+        TestTrue(TEXT("ZH TC label preserves TC acronym"),
+            FString(OptionLabel(ESettingId::TcLevel)).Contains(TEXT("TC")));
+        TestTrue(TEXT("ZH ESP label preserves ESP acronym"),
+            FString(OptionLabel(ESettingId::EscLevel)).Contains(TEXT("ESP")));
+        TestTrue(TEXT("ZH Gearbox label is 变速箱"),
+            MatchesUtf16Codepoints(OptionLabel(ESettingId::ManualShiftMode), {0x53D8, 0x901F, 0x7BB1}));
+        TestTrue(TEXT("ZH Countersteer Assist label is 反打辅助"),
+            MatchesUtf16Codepoints(OptionLabel(ESettingId::CountersteerAssist), {0x53CD, 0x6253, 0x8F85, 0x52A9}));
+        TestTrue(TEXT("ZH Braking Aid label is 刹车辅助 and HUD Cue preserves HUD"),
+            MatchesUtf16Codepoints(OptionLabel(ESettingId::BrakingAid), {0x5239, 0x8F66, 0x8F85, 0x52A9}) &&
+            ValueText(S, ESettingId::BrakingAid).Contains(TEXT("HUD")));
         TestTrue(TEXT("ZH FFB label preserves FFB acronym"),
             FString(OptionLabel(ESettingId::FfbGain)).Contains(TEXT("FFB")));
         TestTrue(TEXT("ZH Upscaler value preserves TSR acronym"),

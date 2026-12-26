@@ -44,6 +44,7 @@ namespace TourSlateInternal
         int32 SettingsFocusZone = -1;
         int32 SettingsActionButton = -1;
         bool bSettingsDirty = false;
+        TourSettings::FSettingsContext SettingsContext;
         TourSettings::FTourSettings SettingsDraft;
         FString SettingsStatus;
         bool bDlssAvail = false;
@@ -73,6 +74,7 @@ namespace TourSlateInternal
                 S.SettingsFocusZone = int32(M.FocusZone);
                 S.SettingsActionButton = int32(M.ActionButton);
                 S.bSettingsDirty = M.bDirty;
+                S.SettingsContext = M.Context;
                 S.SettingsDraft = M.Draft;
                 S.SettingsStatus = Driver.SettingsStatus;
                 S.bDlssAvail = Driver.CachedUpscalingCaps.bDlssAvailable;
@@ -118,6 +120,7 @@ namespace TourSlateInternal
                     SettingsFocusZone == O.SettingsFocusZone &&
                     SettingsActionButton == O.SettingsActionButton &&
                     bSettingsDirty == O.bSettingsDirty &&
+                    SettingsContext == O.SettingsContext &&
                     SettingsStatus == O.SettingsStatus &&
                     bDlssAvail == O.bDlssAvail &&
                     bRrAvail == O.bRrAvail &&

@@ -162,7 +162,8 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
 
     if (bStartup || !Previous || Previous->CameraView != Settings.CameraView)
         Chase.View = static_cast<FTourChaseCamera::EView>(static_cast<uint8>(Settings.CameraView));
-    if (bStartup || !Previous || Previous->bCornerAdvice != Settings.bCornerAdvice)
+    if (bStartup || !Previous || Previous->bCornerAdvice != Settings.bCornerAdvice ||
+        Previous->bBrakeAssist != Settings.bBrakeAssist)
         bShowCue = Settings.bCornerAdvice;
     SyncWheelDeviceConfig();
     if (!Settings.bGamepadHaptics || Settings.FfbGain <= TourHaptics::Defaults::MinActiveGain)
@@ -271,12 +272,31 @@ void ATourDriver::SanitizePlayerDebugBindings(APlayerController* PC)
     }
 }
 
+TourSettings::FSettingsContext ATourDriver::GetSettingsContext() const
+{
+    const TourVehicleRegistry::FVehicleEntry* Entry = ActiveCar;
+    if (bMenu)
+    {
+        const TourMenu::FVehicleEntry& MenuVeh = TourMenu::GetVehicle(Menu);
+        if (const TourVehicleRegistry::FVehicleEntry* Found = TourVehicleRegistry::Find(MenuVeh.RegistryId))
+        {
+            Entry = Found;
+        }
+    }
+    TourSettings::FSettingsContext Ctx;
+    Ctx.VehicleId = Entry ? Entry->Model : ETourVehicleId::Su7Ultra;
+    Ctx.bIsGT3 = Entry ? Entry->bGT3() : bGT3;
+    Ctx.bHasSequentialGearbox = Entry ? Entry->HasSequentialGearbox() : bGT3;
+    Ctx.bHardwareWheelConnected = IsHardwareWheelConnected();
+    return Ctx;
+}
+
 void ATourDriver::OpenSettings()
 {
     if (SettingsMenu.bOpen) return;
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
         SanitizePlayerDebugBindings(PC);
-    SettingsMenu.Open(Settings);
+    SettingsMenu.Open(Settings, GetSettingsContext());
     if (!bUpscalingCapsCached)
     {
         CachedUpscalingCaps = TourSettings::QueryUpscalingCapabilities();
@@ -485,19 +505,8 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
         return bChanged;
     }
 
-    if (Id == ESettingId::VectorLevel || Id == ESettingId::TcCutLevel)
-    {
-        if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, bGT3, &Reason))
-        {
-            SettingsStatus = Reason.IsEmpty()
-                ? FString(TourLoc::Pick(TEXT("Option not applicable to current vehicle"), TEXT("\u5F53\u524D\u8F66\u8F86\u4E0D\u9002\u7528\u6B64\u9009\u9879")))
-                : Reason;
-            SettingsStatusUntil = float(SettingsInputClock) + 4.f;
-            return false;
-        }
-    }
-
-    if (Id == ESettingId::EscLevel && bGT3 && !Draft.bEscOverridden)
+    const bool bIsGT3Context = GetSettingsContext().bIsGT3;
+    if (Id == ESettingId::EscLevel && bIsGT3Context && !Draft.bEscOverridden)
     {
         Draft.EscLevel = TourUltra::Gt3DefaultEscLevel;
         Draft.bEscOverridden = true;
@@ -552,6 +561,7 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
 {
     if (!PC || !SettingsMenu.bOpen || SettingsOpenedFrame == GFrameCounter) return;
     using namespace TourSettings;
+    SettingsMenu.SetContext(GetSettingsContext());
     const double StepDt = (Dt > 0.f && FMath::IsFinite(Dt)) ? double(Dt) : (1.0 / 60.0);
     SettingsInputClock += StepDt;
     if (SettingsStatusUntil > 0.f && SettingsInputClock > double(SettingsStatusUntil))

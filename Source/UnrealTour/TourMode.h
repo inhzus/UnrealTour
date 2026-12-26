@@ -134,6 +134,7 @@ public:
     // or set bEnableSettingsKey=false if the menu owns F1/Start while closed.
     bool bEnableSettingsKey = true;
     bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
+    TourSettings::FSettingsContext GetSettingsContext() const;
     bool IsHardwareWheelConnected() const { return WheelDevice && WheelDevice->IsConnected(); }
     bool IsManualDrive() const { return !bParticipantCar && !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal == 0; }

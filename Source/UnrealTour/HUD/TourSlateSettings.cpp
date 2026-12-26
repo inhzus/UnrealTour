@@ -189,7 +189,7 @@ void FPanel::Settings(const ATourDriver& Car) const
     else
     {
         const bool IsDisplayDlss=M.Category==int(ECategory::CameraDisplay);
-        const bool bIsGT3=Car.IsGT3();
+        const bool bIsGT3=M.Context.bIsGT3;
         auto RowAvailable=[&](ESettingId Id,FString* OutReason=nullptr) -> bool
         {
             if (Id==ESettingId::Upscaler)
@@ -201,26 +201,16 @@ void FPanel::Settings(const ATourDriver& Car) const
         };
         auto RowLabel=[&](const FOptionDef& Def) -> const TCHAR*
         {
-            if (Def.Id==ESettingId::TcLevel)
-            {
-                return bIsGT3
-                    ? TourLoc::Pick(TEXT("TC1 Trigger (GT3)"),TEXT("TC1 \u7275\u5F15\u529B\u89E6\u53D1 (GT3)"))
-                    : TourLoc::Pick(TEXT("eTCS Traction Control (EV)"),TEXT("eTCS \u7275\u5F15\u529B\u63A7\u5236 (EV)"));
-            }
             return OptionLabel(Def.Id);
         };
         auto RowValue=[&](ESettingId Id) -> FString
         {
             if (Id==ESettingId::EscLevel && bIsGT3 && !M.Draft.bEscOverridden)
-                return TEXT("0% (GT3)");
+                return FString(TourLoc::Pick(TEXT("OFF"),TEXT("\u5173")));
             return CleanValue(ValueText(M.Draft,Id));
         };
-        auto RowUnavailableBadge=[&](ESettingId Id) -> const TCHAR*
+        auto RowUnavailableBadge=[&](ESettingId /*Id*/) -> const TCHAR*
         {
-            if (Id==ESettingId::VectorLevel && bIsGT3)
-                return TourLoc::Pick(TEXT("N/A \u00B7 GT3"),TEXT("GT3 \u4E0D\u9002\u7528"));
-            if (Id==ESettingId::TcCutLevel && !bIsGT3)
-                return TourLoc::Pick(TEXT("N/A \u00B7 EV"),TEXT("EV \u4E0D\u9002\u7528"));
             return TourLoc::Pick(TEXT("UNAVAILABLE"),TEXT("\u4E0D\u53EF\u7528"));
         };
         const int First=FirstRow(M);
@@ -310,14 +300,6 @@ void FPanel::Settings(const ATourDriver& Car) const
                     ? FString::Printf(TEXT("DLSS \u63D0\u793A  \u00B7  %s"),*SelReason)
                     : FString::Printf(TEXT("DLSS INFO  \u00B7  %s"),*SelReason);
                 Text(1026,495,DlssInfoText,11,Mist,448);
-            }
-            else if (D->Id==ESettingId::CountersteerAssist && Car.IsHardwareWheelConnected())
-            {
-                const float BannerY=float(Y+12);
-                GlassBox(1012,BannerY,476,34,RGB(0x1e2430,.85f),9,RGB(0xffffff,.16f));
-                Text(1026,BannerY+17,TourLoc::Pick(
-                    TEXT("WHEEL ACTIVE  \u00B7  Bypassed on DirectInput8 steering wheel"),
-                    TEXT("\u65B9\u5411\u76D8\u5DF2\u8FDE\u63A5  \u00B7  \u4F7F\u7528\u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u65C1\u8DEF")),11,Mist,448);
             }
         }
         if (IsDisplayDlss)

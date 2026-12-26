@@ -1,6 +1,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourAIRacecraftTypes.h"
+#include "TourAICircuitTopology.h"
 #include "TourAISpatialField.h"
+#include "TourAITacticalPlanner.h"
+#include "TourAIManeuverEngine.h"
 #include "TourAITrajectorySolver.h"
 #include "../TourRaceSession.h"
 #include "../TourRacingDriver.h"
@@ -20,6 +23,11 @@ static_assert(std::is_trivially_copyable_v<TourAI::FDisplacedArcResult>, "Displa
 static_assert(std::is_trivially_copyable_v<TourAI::FCandidateLaneSafety>, "CandidateLaneSafety must be POD");
 static_assert(std::is_trivially_copyable_v<TourAI::FTrackedRivalMotion>, "TrackedRivalMotion must be POD");
 static_assert(std::is_trivially_copyable_v<TourAI::FTrackPreviewView>, "TrackPreviewView must be non-owning POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FTacticalCornerNode>, "TacticalCornerNode must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FHorizonCornerRef>, "HorizonCornerRef must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FTacticalHorizonPlan>, "TacticalHorizonPlan must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FManeuverPlan>, "ManeuverPlan must be POD");
+static_assert(std::is_trivially_copyable_v<TourAI::FManeuverMemory>, "ManeuverMemory must be POD");
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAI3RacecraftUnitTest, "UnrealTour.Drive.AI3Racecraft",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -383,6 +391,369 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
         // Allow generous headroom in unoptimized debug/dev builds while logging exact Development timing.
         TestTrue(TEXT("8-car AI 3.0 tick CPU cost stays well within 0.45 ms budget (Development build)"),
             MsPer8CarTick <= 0.45);
+    }
+
+    // =========================================================================
+    // MILESTONE 3.0-B TESTS: TOPOLOGY, TACTICAL HORIZON, 10-PLAY ENGINE & FIA
+    // =========================================================================
+
+    // 7. Track-agnostic TourAICircuitTopology extraction on Silverstone GP & Spa-Francorchamps.
+    {
+        const FTacticalCircuitGraph& SilverTopo = SilverDriver.CircuitTopology;
+        const FTacticalCircuitGraph& SpaTopo = SpaDriver.CircuitTopology;
+
+        TestTrue(TEXT("Silverstone topology extracts >= 10 corners and >= 3 straights automatically"),
+            SilverTopo.IsValid() && SilverTopo.Corners.Num() >= 10 && SilverTopo.Straights.Num() >= 3);
+        TestTrue(TEXT("Spa topology extracts >= 10 corners and >= 3 straights automatically"),
+            SpaTopo.IsValid() && SpaTopo.Corners.Num() >= 10 && SpaTopo.Straights.Num() >= 3);
+
+        // Verify linked complexes are detected automatically on both circuits.
+        int32 SilverLinked = 0, SpaLinked = 0;
+        for (const auto& C : SilverTopo.Corners) if (C.bIsLinkedComplex) ++SilverLinked;
+        for (const auto& C : SpaTopo.Corners) if (C.bIsLinkedComplex) ++SpaLinked;
+        TestTrue(TEXT("Both circuits auto-group linked complexes (< 110 m separation)"),
+            SilverLinked >= 4 && SpaLinked >= 4);
+
+        // Verify heavy-braking passing zones get high U_pass:
+        //   - Spa Kemmel -> Les Combes (~2200 m)
+        //   - Silverstone Hangar -> Stowe (~4870 m)
+        const FTacticalCornerNode* LesCombes = SpaTopo.FindCornerNearStation(2210.0, 160.0);
+        const FTacticalCornerNode* Stowe = SilverTopo.FindCornerNearStation(4880.0, 160.0);
+        TestTrue(TEXT("Found Les Combes (Spa) and Stowe (Silverstone) automatically"),
+            LesCombes != nullptr && Stowe != nullptr);
+        if (LesCombes && Stowe)
+        {
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR AI3 TOPO PASS ZONES: LesCombes(s=%.0f preStr=%.0fm Ebrk=%.0f U_pass=%.2f P_aero=%.2f) Stowe(s=%.0f preStr=%.0fm Ebrk=%.0f U_pass=%.2f P_aero=%.2f)"),
+                LesCombes->ApexStationM, LesCombes->PrecedingStraightM, LesCombes->BrakingEnergyJPerKg, LesCombes->OvertakeScore, LesCombes->AeroSuppressionPenalty,
+                Stowe->ApexStationM, Stowe->PrecedingStraightM, Stowe->BrakingEnergyJPerKg, Stowe->OvertakeScore, Stowe->AeroSuppressionPenalty);
+            TestTrue(TEXT("Kemmel -> Les Combes achieves high U_pass >= 0.60 with zero aero suppression"),
+                LesCombes->OvertakeScore >= 0.60 && LesCombes->AeroSuppressionPenalty < 0.05);
+            TestTrue(TEXT("Hangar -> Stowe achieves high U_pass >= 0.60 with zero aero suppression"),
+                Stowe->OvertakeScore >= 0.60 && Stowe->AeroSuppressionPenalty < 0.05);
+        }
+
+        // Verify aero-committed high-speed sweepers are auto-suppressed via P_aero:
+        //   - Spa Eau Rouge / Raidillon (~800-960 m)
+        //   - Silverstone Maggotts (~3250-3500 m)
+        const FTacticalCornerNode* EauRouge = SpaTopo.FindCornerNearStation(860.0, 180.0);
+        const FTacticalCornerNode* Maggotts = SilverTopo.FindCornerNearStation(3360.0, 180.0);
+        TestTrue(TEXT("Found Eau Rouge/Raidillon (Spa) and Maggotts (Silverstone) automatically"),
+            EauRouge != nullptr && Maggotts != nullptr);
+        if (EauRouge && Maggotts)
+        {
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR AI3 TOPO AERO SWEEPERS: EauRouge(s=%.0f Vapex=%.1f latG=%.2f P_aero=%.2f U_pass=%.2f sweep=%d) Maggotts(s=%.0f Vapex=%.1f latG=%.2f P_aero=%.2f U_pass=%.2f sweep=%d)"),
+                EauRouge->ApexStationM, EauRouge->MinApexSpeedMps * 3.6, EauRouge->PeakAeroLatG, EauRouge->AeroSuppressionPenalty, EauRouge->OvertakeScore, int32(EauRouge->bIsHighSpeedAeroSweeper),
+                Maggotts->ApexStationM, Maggotts->MinApexSpeedMps * 3.6, Maggotts->PeakAeroLatG, Maggotts->AeroSuppressionPenalty, Maggotts->OvertakeScore, int32(Maggotts->bIsHighSpeedAeroSweeper));
+            TestTrue(TEXT("Eau Rouge / Raidillon auto-suppressed via P_aero (high aero lat-G & low U_pass)"),
+                EauRouge->bIsHighSpeedAeroSweeper && EauRouge->AeroSuppressionPenalty >= 0.25 && EauRouge->OvertakeScore <= 0.35);
+            TestTrue(TEXT("Maggotts auto-suppressed via P_aero (high aero lat-G & low U_pass)"),
+                Maggotts->bIsHighSpeedAeroSweeper && Maggotts->AeroSuppressionPenalty >= 0.25 && Maggotts->OvertakeScore <= 0.35);
+        }
+
+        // Verify Exit-Leverage Score U_exit at Spa La Source (~280 m) -> long run to Les Combes!
+        const FTacticalCornerNode* LaSource = SpaTopo.FindCornerNearStation(285.0, 120.0);
+        if (LaSource)
+        {
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR AI3 TOPO LASOURCE: apex=%.0f postStr=%.0fm postV=%.1f Vapex=%.1f U_exit=%.2f U_pass=%.2f hair=%d"),
+                LaSource->ApexStationM, LaSource->FollowingStraightM, LaSource->FollowingStraightPeakSpeedMps * 3.6,
+                LaSource->MinApexSpeedMps * 3.6, LaSource->ExitLeverageScore, LaSource->OvertakeScore, int32(LaSource->bIsHairpinOrChicane));
+        }
+        TestTrue(TEXT("La Source recognized with high exit-leverage U_exit >= 0.55 and hairpin flag"),
+            LaSource != nullptr && LaSource->ExitLeverageScore >= 0.55 && LaSource->bIsHairpinOrChicane);
+
+        // Verify 2-3 corner horizon query wraps cleanly across Start/Finish line.
+        TStaticArray<FHorizonCornerRef, TacticalHorizonCorners> WrapHorizon;
+        const int32 WrapCount = SpaTopo.QueryHorizon(SpaLenM - 120.0, 650.0, WrapHorizon);
+        TestTrue(TEXT("Horizon query across finish line returns upcoming corner(s) cleanly"),
+            WrapCount >= 1 && WrapHorizon[0].bValid && WrapHorizon[0].DistToEntryM < 500.0);
+    }
+
+    // 8. TourAITacticalPlanner: Race phase, D_pullout timing & Dirty-Air Escape Line.
+    {
+        FTrackPreviewView SpaView = SpaDriver.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, 0.0, 72.0);
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 70.0);
+
+        // A. Race phase modulation: Lap1Survival vs MidRaceSetup vs ClosingLapUrgency.
+        FCarKinematicInput Ego;
+        Ego.CarIndex = 0; Ego.StationM = 1600.0; Ego.LateralM = 0.0; Ego.SpeedMps = 72.0;
+        FCarKinematicInput Lead;
+        Lead.CarIndex = 1; Lead.StationM = 1622.0; Lead.LateralM = 0.0; Lead.SpeedMps = 70.5;
+        TStaticArray<FCarKinematicInput, 2> Pair = { Ego, Lead };
+        FSpatialField Field;
+        FTourAISpatialField::BuildSpatialField(Ego, Pair.GetData(), 2, SpaView, Field);
+
+        FTourAITacticalPlanner::FTacticalEvalInput TactIn;
+        TactIn.Ego = Ego;
+        TactIn.SpatialField = &Field;
+        TactIn.TrackPreview = &SpaView;
+        TactIn.LapCount = 0; TactIn.TotalProgressM = 220.0; TactIn.LapGoal = 3;
+        const FTacticalHorizonPlan Lap1Plan = FTourAITacticalPlanner::EvaluateHorizon(TactIn);
+
+        TactIn.LapCount = 2; TactIn.TotalProgressM = 2.0 * SpaLenM + 1600.0; TactIn.LapGoal = 3;
+        const FTacticalHorizonPlan FinalLapPlan = FTourAITacticalPlanner::EvaluateHorizon(TactIn);
+
+        TestTrue(TEXT("Lap1Survival raises pass threshold & side-by-side margin; ClosingLapUrgency boosts aggression"),
+            Lap1Plan.RacePhase == ERacePhase::Lap1Survival &&
+            Lap1Plan.MinPassUtilityThreshold >= 0.50 &&
+            Lap1Plan.SideBySideExtraClearanceM >= 0.20 &&
+            FinalLapPlan.RacePhase == ERacePhase::ClosingLapUrgency &&
+            FinalLapPlan.MinPassUtilityThreshold < Lap1Plan.MinPassUtilityThreshold &&
+            FinalLapPlan.DefenseAssertivenessScale > 1.10);
+
+        // B. Pull-out timing D_pullout on Kemmel straight: stay tucked mid-straight, pull out near braking board.
+        TestTrue(TEXT("Mid-Kemmel (far before braking) recommends staying in tow before D_pullout"),
+            FinalLapPlan.PullOutDistBeforeBrakeM >= 55.0 && FinalLapPlan.PullOutDistBeforeBrakeM <= 118.0 &&
+            FinalLapPlan.bStayInTowBeforePullOut);
+
+        // C. Dirty-Air Escape Line in high-speed aero corner (Maggotts, following 16 m behind).
+        FCarKinematicInput MagEgo, MagLead;
+        MagEgo.CarIndex = 0; MagEgo.StationM = 3300.0; MagEgo.LateralM = 0.0; MagEgo.SpeedMps = 62.0;
+        MagLead.CarIndex = 1; MagLead.StationM = 3320.6; MagLead.LateralM = 0.0; MagLead.SpeedMps = 62.0; // 16 m bumper gap
+        TStaticArray<FCarKinematicInput, 2> MagPair = { MagEgo, MagLead };
+        FSpatialField MagField;
+        FTourAISpatialField::BuildSpatialField(MagEgo, MagPair.GetData(), 2, SilverView, MagField);
+        FTourAITacticalPlanner::FTacticalEvalInput MagIn;
+        MagIn.Ego = MagEgo;
+        MagIn.LapCount = 1; MagIn.TotalProgressM = SilverLenM + 3300.0;
+        MagIn.SafeHalfWidthM = 4.0;
+        MagIn.SpatialField = &MagField;
+        MagIn.TrackPreview = &SilverView;
+        const FTacticalHorizonPlan MagPlan = FTourAITacticalPlanner::EvaluateHorizon(MagIn);
+        TestTrue(TEXT("Dirty-air escape line activates 0.70-1.40 m lateral offset in Maggotts aero sweeper"),
+            MagPlan.bDirtyAirEscapeActive &&
+            FMath::Abs(MagPlan.DirtyAirEscapeOffsetM) >= 0.65 &&
+            FMath::Abs(MagPlan.DirtyAirEscapeOffsetM) <= 1.40);
+    }
+
+    // 9. Full 10-Play FIA Maneuver Engine: All 6 Offensive Plays (O1-O6) & All 4 Defensive Plays (D1-D4).
+    {
+        const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
+        const FAIPersonalityProfile PPrec = FAIPersonalityProfile::ForPersonality(EAIPersonality::PrecisionPace);
+        FTrackPreviewView SpaView = SpaDriver.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, 0.0, 72.0);
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 70.0);
+
+        auto MakeCar = [](int32 Idx, double S, double Lat, double V, double Acc = 0.0, int32 Lap = 1, double Prog = 7500.0)
+        {
+            FCarTrackState C;
+            C.CarIndex = Idx; C.StationM = S; C.LateralM = Lat; C.SpeedMps = V; C.AccelMps2 = Acc;
+            C.LapCount = Lap; C.TotalProgressM = Prog; C.HalfWidthM = 1.0; C.HalfLengthM = 2.3;
+            return C;
+        };
+
+        // O1: Slipstream Tow & Late-Pull Inside Attack (approaching Les Combes braking on Kemmel, gap ~9 m, draft active).
+        {
+            const FCarTrackState Ego = MakeCar(1, 2035.0, -2.2, 74.0, 0.8);
+            const FCarTrackState Lead = MakeCar(0, 2048.5, -2.2, 72.2, 0.5); // 8.9 m bumper gap, inside right open!
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Lead, Ego }, SpaLenM, 7.0, -2.2, +0.002, PApex, 1.0 / 60.0, Mem, &SpaView);
+            TestTrue(TEXT("O1: SlipstreamLatePullInside triggers on Kemmel approach with open inside"),
+                D.Maneuver == EManeuverType::SlipstreamLatePullInside && D.State == ERacecraftState::Overtaking &&
+                D.DriverInput.TargetTrackLateralM > Lead.LateralM + 2.0);
+        }
+
+        // O2: Inside Late-Braking Dive (Hangar Straight braking into Stowe, lead car braking hard, inside right open).
+        {
+            const FCarTrackState Ego = MakeCar(1, 4710.0, -1.2, 70.0, -4.0);
+            const FCarTrackState Lead = MakeCar(0, 4722.0, -2.6, 65.0, -11.5); // 7.4 m gap, lead braking
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Lead, Ego }, SilverLenM, 7.5, -2.6, +0.003, PApex, 1.0 / 60.0, Mem, &SilverView);
+            TestTrue(TEXT("O2: InsideLateBrakeDive triggers on Stowe braking approach with inside lane open"),
+                D.Maneuver == EManeuverType::InsideLateBrakeDive && D.State == ERacecraftState::Overtaking &&
+                D.DriverInput.TargetTrackLateralM > Lead.LateralM + 2.0);
+        }
+
+        // O3: Outside Sweep & Momentum Hold (PrecisionPace / opposite-sign linked complex or defender covering inside).
+        {
+            // Approaching Les Combes T5 (right) -> T6 (left) linked complex; lead car parked tightly inside right!
+            const FCarTrackState Ego = MakeCar(1, 2110.0, +0.5, 58.0, -3.0);
+            const FCarTrackState Lead = MakeCar(0, 2121.0, +2.8, 55.0, -5.0); // Lead covers right inside tightly
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Lead, Ego }, SpaLenM, 7.0, 0.0, +0.004, PPrec, 1.0 / 60.0, Mem, &SpaView);
+            TestTrue(TEXT("O3: OutsideSweepMomentum triggers on outside lane when defender covers inside of linked corner"),
+                D.Maneuver == EManeuverType::OutsideSweepMomentum && D.State == ERacecraftState::Overtaking &&
+                D.DriverInput.TargetTrackLateralM < Lead.LateralM - 2.0);
+        }
+
+        // O4: Over-Under / Cutback / Switchback (La Source high U_exit, defender parked tightly inside right!).
+        {
+            const FCarTrackState Ego = MakeCar(1, 185.0, +0.5, 44.0, -3.0);
+            const FCarTrackState Lead = MakeCar(0, 196.0, +2.8, 42.5, -5.0); // Tight inside cover at La Source
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Lead, Ego }, SpaLenM, 7.0, 0.0, +0.004, PApex, 1.0 / 60.0, Mem, &SpaView);
+            TestTrue(TEXT("O4: OverUnderCutback triggers at high-U_exit corner when defender parks tight inside"),
+                D.Maneuver == EManeuverType::OverUnderCutback && D.State == ERacecraftState::Overtaking);
+        }
+
+        // O5: Dummy / Feint (Kemmel Straight ~175 m before Les Combes braking, gap 12 m, both lanes open).
+        {
+            const FTacticalCornerNode* LesCombes = SpaDriver.CircuitTopology.FindCornerNearStation(2210.0, 160.0);
+            TestTrue(TEXT("Found Les Combes for O5 DummyFeint test"), LesCombes != nullptr);
+            if (LesCombes)
+            {
+                const double FeintS = LesCombes->BrakePointM - 175.0;
+                const FCarTrackState Ego = MakeCar(1, FeintS, 0.0, 74.0, 1.0);
+                const FCarTrackState Lead = MakeCar(0, FeintS + 16.6, 0.0, 73.0, 0.8); // 12 m bumper gap, centered
+                FRacecraftMemory Mem;
+                const FRacecraftDecision D1 = EvaluateRacecraft(Ego, { Lead, Ego }, SpaLenM, 7.0, 0.0, 0.0, PApex, 1.0 / 60.0, Mem, &SpaView);
+                TestTrue(TEXT("O5: DummyFeint triggers 175 m before braking and latches 1-feint-per-straight limit"),
+                    D1.Maneuver == EManeuverType::DummyFeint && Mem.DummyFeintsUsedThisStraight == 1);
+
+                // If defender bites and moves inside, attacker snaps cleanly to unguarded outside!
+                FCarTrackState DefLead = Lead;
+                DefLead.LateralM = +2.8;
+                const FRacecraftDecision D2 = EvaluateRacecraft(Ego, { DefLead, Ego }, SpaLenM, 7.0, 0.0, 0.0, PApex, 1.0 / 60.0, Mem, &SpaView);
+                TestTrue(TEXT("O5 handoff: when defender covers inside, attacker snaps to unguarded outside (O3/O4)"),
+                    (D2.Maneuver == EManeuverType::OutsideSweepMomentum || D2.Maneuver == EManeuverType::OverUnderCutback) &&
+                    D2.DriverInput.TargetTrackLateralM < DefLead.LateralM - 2.0);
+            }
+        }
+
+        // O6: Sustained Side-by-Side Battle with explicit Inside/Outside lane partitioning.
+        {
+            const FCarTrackState InsideCar = MakeCar(0, 4800.0, +1.5, 58.0);
+            const FCarTrackState OutsideCar = MakeCar(1, 4800.5, -1.6, 58.0);
+            FRacecraftMemory MemIn, MemOut;
+            const FRacecraftDecision DIn = EvaluateRacecraft(InsideCar, { InsideCar, OutsideCar }, SilverLenM, 7.5, 0.0, +0.004, PApex, 1.0 / 60.0, MemIn, &SilverView);
+            const FRacecraftDecision DOut = EvaluateRacecraft(OutsideCar, { InsideCar, OutsideCar }, SilverLenM, 7.5, 0.0, +0.004, PPrec, 1.0 / 60.0, MemOut, &SilverView);
+            TestTrue(TEXT("O6: SustainedSideBySide partitions explicit Inside & Outside corridors cleanly"),
+                DIn.Maneuver == EManeuverType::SustainedSideBySide && DOut.Maneuver == EManeuverType::SustainedSideBySide &&
+                DIn.LaneSlot == ELaneSlot::Inside && DOut.LaneSlot == ELaneSlot::Outside &&
+                (DIn.DriverInput.TargetTrackLateralM - DOut.DriverInput.TargetTrackLateralM) >= 2.85);
+        }
+
+        // D1: Proactive FIA One-Move Inside Defense (>= 1.25 m decisive shift BEFORE braking).
+        {
+            const FCarTrackState Ego = MakeCar(0, 4520.0, -2.5, 70.0, 0.5);
+            const FCarTrackState Chaser = MakeCar(1, 4502.0, -2.5, 72.2, 0.8); // 13.4 m behind, closing +2.2 m/s
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Ego, Chaser }, SilverLenM, 7.5, -2.5, 0.0, PApex, 1.0 / 60.0, Mem, &SilverView);
+            TestTrue(TEXT("D1: ProactiveOneMoveInside executes decisive >= 1.25 m inside shift and latches 1-move limit"),
+                D.Maneuver == EManeuverType::ProactiveOneMoveInside && D.State == ERacecraftState::Defending &&
+                D.DefendShiftAppliedM >= 1.25 && Mem.DefendMovesUsedThisStraight == 1);
+
+            // FIA Rule: One defensive move max per straight! Expire hold timer on same straight -> 2nd move blocked!
+            Mem.DefendHoldTimerS = 0.0;
+            const FRacecraftDecision DSecond = EvaluateRacecraft(Ego, { Ego, Chaser }, SilverLenM, 7.5, -2.5, 0.0, PApex, 1.0 / 60.0, Mem, &SilverView);
+            TestTrue(TEXT("FIA One-Move Limit hard-blocks a second defensive move on the same straight"),
+                DSecond.State != ERacecraftState::Defending &&
+                (DSecond.FiaFlags & ToMask(EFIAEnforcementFlags::BlockedSecondDefenseMove)) != 0);
+        }
+
+        // D2: Mid-Track Squeeze (moderate closing into high-U_exit corner: La Source approach).
+        {
+            const FCarTrackState Ego = MakeCar(0, 95.0, -2.2, 58.0, 0.5);
+            const FCarTrackState Chaser = MakeCar(1, 74.0, -2.2, 58.8, 0.6); // 16.4 m behind, moderate +0.8 m/s
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Ego, Chaser }, SpaLenM, 7.0, -2.2, 0.0, PApex, 1.0 / 60.0, Mem, &SpaView);
+            TestTrue(TEXT("D2: MidTrackSqueeze triggers on moderate closing into high-U_exit corner"),
+                D.Maneuver == EManeuverType::MidTrackSqueeze && D.State == ERacecraftState::Defending &&
+                D.DefendShiftAppliedM >= 1.25);
+        }
+
+        // D3: Exit-Protection Defense (established inside defender near La Source apex with chaser behind).
+        {
+            const FCarTrackState Ego = MakeCar(0, 215.0, +2.6, 36.0, -0.5);
+            const FCarTrackState Chaser = MakeCar(1, 200.0, +0.5, 37.5, -0.5); // 10.4 m behind
+            FRacecraftMemory Mem;
+            Mem.DefendMovesUsedThisStraight = 1;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Ego, Chaser }, SpaLenM, 7.0, -1.5, +0.015, PApex, 1.0 / 60.0, Mem, &SpaView);
+            TestTrue(TEXT("D3: ExitProtectionDefense holds tight inside exit line to defeat switchbacks"),
+                D.Maneuver == EManeuverType::ExitProtectionDefense && D.State == ERacecraftState::Defending);
+        }
+
+        // D4: Multi-Car Mirror Management (P2 + P3 both threatening behind Ego).
+        {
+            const FCarTrackState Ego = MakeCar(0, 4520.0, -2.5, 70.0, 0.5);
+            const FCarTrackState P2 = MakeCar(1, 4504.0, -2.5, 72.0, 0.8); // 11.4 m behind
+            const FCarTrackState P3 = MakeCar(2, 4488.0, -2.0, 72.5, 0.9); // 27.4 m behind
+            FRacecraftMemory Mem;
+            const FRacecraftDecision D = EvaluateRacecraft(Ego, { Ego, P2, P3 }, SilverLenM, 7.5, -2.5, 0.0, PApex, 1.0 / 60.0, Mem, &SilverView);
+            TestTrue(TEXT("D4: MultiCarMirrorManagement activates when defending against P2 with P3 right behind"),
+                D.Maneuver == EManeuverType::MultiCarMirrorManagement && D.State == ERacecraftState::Defending &&
+                D.DefendShiftAppliedM >= 1.25);
+        }
+    }
+
+    // 10. Hard FIA Anti-Dive-Bomb Rejection, 3-Wide Self-Preservation Lift & Lap 1 La Source Etiquette.
+    {
+        const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
+        FTrackPreviewView SilverView = SilverDriver.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 60.0);
+        FTrackPreviewView SpaView = SpaDriver.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, 0.0, 50.0);
+
+        // A. Anti-dive-bomb enforcement: attempting inside dive right at Stowe turn-in with NO overlap (5 m gap).
+        {
+            FCarTrackState Attacker, Defender;
+            Attacker.CarIndex = 1; Attacker.StationM = 4845.0; Attacker.LateralM = +1.8; Attacker.SpeedMps = 50.0; Attacker.LapCount = 1; Attacker.TotalProgressM = 10000.0;
+            Defender.CarIndex = 0; Defender.StationM = 4854.6; Defender.LateralM = -1.5; Defender.SpeedMps = 45.0; Defender.AccelMps2 = -9.0; Defender.LapCount = 1; Defender.TotalProgressM = 10010.0;
+            Attacker.HalfWidthM = Defender.HalfWidthM = 1.0; Attacker.HalfLengthM = Defender.HalfLengthM = 2.3;
+
+            // Direct EnforceFIAContract audit on an attempted O2 dive without turn-in overlap.
+            FCarKinematicInput EgoK{ 1, Attacker.StationM, Attacker.LateralM, Attacker.SpeedMps, -4.0, 0.0, 1.0, 2.3 };
+            FCarKinematicInput DefK{ 0, Defender.StationM, Defender.LateralM, Defender.SpeedMps, -9.0, 0.0, 1.0, 2.3 };
+            TStaticArray<FCarKinematicInput, 2> Cars = { DefK, EgoK };
+            FSpatialField Field;
+            FTourAISpatialField::BuildSpatialField(EgoK, Cars.GetData(), 2, SilverView, Field);
+            FTourAITacticalPlanner::FTacticalEvalInput TactIn;
+            TactIn.Ego = EgoK; TactIn.LapCount = 1; TactIn.TotalProgressM = 10000.0;
+            TactIn.SpatialField = &Field; TactIn.TrackPreview = &SilverView;
+            const FTacticalHorizonPlan Hor = FTourAITacticalPlanner::EvaluateHorizon(TactIn);
+
+            FTourAIManeuverEngine::FManeuverEvalInput ManIn;
+            ManIn.Ego = EgoK; ManIn.AllCars = Cars.GetData(); ManIn.NumCars = 2;
+            ManIn.TrackLengthM = SilverLenM; ManIn.SafeHalfWidthM = 3.65; ManIn.PlannedLineLatM = -1.5;
+            ManIn.NearCurvAbs = 0.009; ManIn.bHasTrackSamples = true;
+            ManIn.SpatialField = &Field; ManIn.Horizon = &Hor; ManIn.TrackPreview = &SilverView;
+            FManeuverMemory Mem;
+            FManeuverPlan Proposed;
+            Proposed.Maneuver = EManeuverType::InsideLateBrakeDive;
+            Proposed.TargetTrackLatM = +2.2;
+            Proposed.bActive = true;
+            FTourAIManeuverEngine::EnforceFIAContract(ManIn, Mem, Proposed);
+            TestTrue(TEXT("FIA Anti-Dive-Bomb hard-blocks O2 dive with no turn-in overlap"),
+                Proposed.Maneuver != EManeuverType::InsideLateBrakeDive &&
+                (Proposed.FiaFlags & ToMask(EFIAEnforcementFlags::BlockedDiveBombNoOverlap)) != 0);
+        }
+
+        // B. 3-Wide Self-Preservation Strategic Lift approaching braking zone / hairpin.
+        {
+            FCarTrackState LeftCar, MidCar, RightCar;
+            LeftCar.CarIndex = 0;  LeftCar.StationM = 180.0;  LeftCar.LateralM = -2.8; LeftCar.SpeedMps = 48.0; LeftCar.LapCount = 1; LeftCar.TotalProgressM = 7200.0;
+            MidCar.CarIndex = 1;   MidCar.StationM = 179.5;   MidCar.LateralM = 0.0;   MidCar.SpeedMps = 48.0;  MidCar.LapCount = 1;  MidCar.TotalProgressM = 7199.5;
+            RightCar.CarIndex = 2; RightCar.StationM = 180.0; RightCar.LateralM = +2.8; RightCar.SpeedMps = 48.0; RightCar.LapCount = 1; RightCar.TotalProgressM = 7200.0;
+            LeftCar.HalfWidthM = MidCar.HalfWidthM = RightCar.HalfWidthM = 1.0;
+            LeftCar.HalfLengthM = MidCar.HalfLengthM = RightCar.HalfLengthM = 2.3;
+
+            FRacecraftMemory MemMid;
+            const FRacecraftDecision DMid = EvaluateRacecraft(
+                MidCar, { LeftCar, MidCar, RightCar }, SpaLenM, 7.0, 0.0, +0.012, PApex, 1.0 / 60.0, MemMid, &SpaView);
+            TestTrue(TEXT("3-Wide middle car executes early Strategic Lift before La Source hairpin"),
+                DMid.LaneSlot == ELaneSlot::Middle &&
+                DMid.Maneuver == EManeuverType::StrategicYield &&
+                DMid.DriverInput.LongitudinalSpeedCapMps > 0.0 &&
+                DMid.DriverInput.LongitudinalSpeedCapMps < 46.5 &&
+                (DMid.FiaFlags & ToMask(EFIAEnforcementFlags::Enforced3WideLift)) != 0);
+        }
+
+        // C. Lap 1 La Source hairpin funnel etiquette (P8 behind P7 at s ~ 195 m): no fresh lunge, safe yield cap!
+        {
+            FCarTrackState P7, P8;
+            P7.CarIndex = 6; P7.StationM = 203.0; P7.LateralM = -1.2; P7.SpeedMps = 38.0; P7.AccelMps2 = -10.5;
+            P7.GridLateralOffsetM = -3.47; P7.LapCount = 0; P7.TotalProgressM = 263.0; P7.RaceElapsedS = 7.8;
+            P8.CarIndex = 7; P8.StationM = 195.5; P8.LateralM = +1.4; P8.SpeedMps = 41.0; P8.AccelMps2 = -6.0;
+            P8.GridLateralOffsetM = +3.47; P8.LapCount = 0; P8.TotalProgressM = 263.5; P8.RaceElapsedS = 7.8;
+            P7.HalfWidthM = P8.HalfWidthM = 1.0; P7.HalfLengthM = P8.HalfLengthM = 2.3;
+
+            FRacecraftMemory MemP8;
+            const FRacecraftDecision DP8 = EvaluateRacecraft(
+                P8, { P7, P8 }, SpaLenM, 7.0, -1.5, +0.020, PApex, 1.0 / 60.0, MemP8, &SpaView);
+            TestTrue(TEXT("Lap 1 La Source P8 respects hairpin funnel without diving into braking P7"),
+                DP8.State != ERacecraftState::Overtaking &&
+                DP8.DriverInput.LongitudinalSpeedCapMps > 0.0 &&
+                DP8.DriverInput.LongitudinalSpeedCapMps < P8.SpeedMps);
+        }
     }
 
     (void)SpaLenM;

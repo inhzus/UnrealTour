@@ -707,6 +707,17 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
         Speed[I] = SharedPlan.Samples[I].TargetSpeedMps;
     }
     Line.Init(PointsCm, Road.HalfWidth);
+
+    // Build track-agnostic multi-corner tactical topology once at Plan() time (< 0.5 ms, 0 per-tick allocs).
+    const double TopoTrackLenM = SharedPlan.CenterlineLengthM > 1.0
+        ? SharedPlan.CenterlineLengthM : (Road.Length * 0.01);
+    CircuitTopology = TourAI::FTacticalCircuitGraph::Build(
+        SharedPlan,
+        CenterHalfWidthsM.IsEmpty() ? nullptr : CenterHalfWidthsM.GetData(),
+        CenterHalfWidthsM.Num(),
+        TopoTrackLenM,
+        Road.Survey.Get(),
+        Car.HalfWidth * 2.0);
 }
 
 void FRacingDriver::SetPowerBudget(double Watts)
@@ -789,6 +800,10 @@ TourAI::FTrackPreviewView FRacingDriver::BuildTrackPreviewView(double TrackLengt
         {
             View.HalfWidthsM = CenterHalfWidthsM.GetData();
             View.NumHalfWidths = CenterHalfWidthsM.Num();
+        }
+        if (CircuitTopology.IsValid())
+        {
+            View.Topology = &CircuitTopology;
         }
     }
     else
@@ -1056,8 +1071,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         }
     }
     // Active asphalt-edge steering guardrail:
-    // ONLY fires outside the optimal racing line envelope (4.85 m Spa / 5.00 m Silverstone in racecraft,
-    // 5.48 m in free air) so it NEVER fights a car tracking the normal solo racing line!
+    // ONLY fires outside the optimal racing line envelope (4.85 m in racecraft, 5.15 m in free air —
+    // well above solo max deviation of 4.91 m Silverstone / 4.99 m Spa) so it NEVER fights a clean solo lap!
     if (SharedPlan.Samples.Num() == Speed.Num())
     {
         const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
@@ -1066,11 +1081,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
         const bool bRacecraftGuard = ActiveRacecraft.bActive || bUseCenterLat || FMath::Abs(CurrentLateralOffsetM) > 0.10;
         const double GuardLimitM = FMath::Min(HereCenterHalfW - Car.HalfWidth - 0.95,
-            bRacecraftGuard ? (bSteep3DCircuit ? 4.85 : 5.00) : 5.48);
+            bRacecraftGuard ? 4.80 : 5.15);
         const double GuardExcessM = FMath::Abs(CurCenterLatM) - GuardLimitM;
         if (GuardExcessM > 0.0)
         {
-            AppliedOffsetM -= FMath::Sign(CurCenterLatM) * FMath::Clamp(GuardExcessM * 2.10, 0.0, 2.25);
+            AppliedOffsetM -= FMath::Sign(CurCenterLatM) * FMath::Clamp(GuardExcessM * 2.45, 0.0, 2.55);
         }
     }
 

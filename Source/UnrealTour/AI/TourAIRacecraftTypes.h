@@ -9,7 +9,9 @@
 // Zero UObject / UWorld / AActor dependencies for deterministic headless testing.
 namespace TourAI
 {
-    // Fixed capacities guaranteeing 0 heap allocations per tick for 8–16 car grids.
+    struct FTacticalCircuitGraph;
+
+    // Fixed capacities guaranteeing 0 heap allocations per tick for 8-16 car grids.
     inline constexpr int32 MaxTrackedNeighbors = 12;
     inline constexpr int32 PredHorizonSteps = 14;         // 14 * 0.25 s = 3.50 s horizon
     inline constexpr double PredStepDtS = 0.25;
@@ -17,6 +19,7 @@ namespace TourAI
     inline constexpr int32 MaxCorridorIntervals = 4;
     inline constexpr int32 MaxDisplacedArcSamples = 31;   // 0..180 m at 6.0 m spacing
     inline constexpr double DisplacedArcStepM = 6.0;
+    inline constexpr int32 TacticalHorizonCorners = 3;    // 2-3 consecutive corners (350-650 m horizon)
 
     // Realistic FIA GT3 aerodynamic wake envelope (RFC-AI-3.0-Racecraft Section 1.3).
     // Strictly 0.0 draft beyond 70.0 m; C^1 cosine taper across [58.0, 70.0] m;
@@ -30,6 +33,32 @@ namespace TourAI
     inline constexpr double Gt3DraftRearDownforceLoss = 0.09;
     // FrontBalance=0.39 -> 0.39*0.19 + 0.61*0.09 = 0.129 (~13% net downforce washout).
     inline constexpr double Gt3DraftNetDownforceLoss = 0.129;
+
+    // Shared pure inline math helpers (Unity-build hygienic: no duplicate anonymous-namespace symbols).
+    inline double WrapStationPositiveM(double StationM, double TrackLengthM)
+    {
+        if (TrackLengthM <= 1.e-6) return StationM;
+        const double Mod = FMath::Fmod(StationM, TrackLengthM);
+        return Mod < 0.0 ? (Mod + TrackLengthM) : Mod;
+    }
+
+    inline double WrapStationForwardM(double FromM, double ToM, double TrackLengthM)
+    {
+        if (TrackLengthM <= 1.e-6) return FMath::Max(0.0, ToM - FromM);
+        const double A = WrapStationPositiveM(FromM, TrackLengthM);
+        const double B = WrapStationPositiveM(ToM, TrackLengthM);
+        double Delta = B - A;
+        if (Delta < 0.0) Delta += TrackLengthM;
+        return Delta;
+    }
+
+    inline double SmoothStepRange(double Edge0, double Edge1, double X)
+    {
+        if (FMath::IsNearlyEqual(Edge0, Edge1, 1.e-9))
+            return (X >= Edge1) ? 1.0 : 0.0;
+        const double T = FMath::Clamp((X - Edge0) / (Edge1 - Edge0), 0.0, 1.0);
+        return T * T * (3.0 - 2.0 * T);
+    }
 
     // 360-degree Frenet spatial sector classification around Ego.
     enum class ESpatialSector : uint8
@@ -53,31 +82,101 @@ namespace TourAI
         Outside = 3
     };
 
-    // Granular AI 3.0 tactical maneuver identifier (maps cleanly to legacy TourRace::ERacecraftState).
+    // Strategic race-phase context (RFC Section 1.4).
+    enum class ERacePhase : uint8
+    {
+        Lap1Survival = 0,
+        MidRaceSetup = 1,
+        ClosingLapUrgency = 2,
+        ThermalRecovery = 3
+    };
+
+    // Granular AI 3.0 full 10-Play FIA tactical maneuver identifier (6 Offensive O1-O6, 4 Defensive D1-D4).
     enum class EManeuverType : uint8
     {
         Clear = 0,
         Drafting = 1,
-        SlipstreamLatePullInside = 2,
-        InsideLateBrakeDive = 3,
-        OutsideSweepMomentum = 4,
-        OverUnderCutback = 5,
-        SustainedSideBySide = 6,
-        ProactiveOneMoveInside = 7,
-        MidTrackSqueeze = 8,
-        SafeRejoin = 9,
-        StrategicYield = 10
+        SlipstreamLatePullInside = 2,   // O1: Slipstream Tow & Late-Pull Inside Attack
+        InsideLateBrakeDive = 3,        // O2: Inside Late-Braking Dive / Trail-Brake Out-Braking
+        OutsideSweepMomentum = 4,       // O3: Outside Sweep & Momentum Hold
+        OverUnderCutback = 5,           // O4: Over-Under / Cutback / Switchback
+        DummyFeint = 6,                 // O5: Dummy / Feint
+        SustainedSideBySide = 7,        // O6: Multi-Corner Sustained Side-by-Side Battle
+        ProactiveOneMoveInside = 8,     // D1: Proactive FIA One-Move Inside Defense
+        MidTrackSqueeze = 9,            // D2: Mid-Track Squeeze / Track-Position Hold
+        ExitProtectionDefense = 10,     // D3: Exit-Protection Defense (defeating switchbacks)
+        MultiCarMirrorManagement = 11,  // D4: Multi-Car Mirror Management (P2 + P3 behind)
+        SafeRejoin = 12,
+        StrategicYield = 13,
+        DirtyAirEscape = 14,
+        Count = 15
     };
 
-    // Read-only Step 13 TourTireMF62 3-zone thermal snapshot (populated in 3.0-C; neutral defaults in 3.0-A).
+    inline constexpr int32 ManeuverTypeCount = int32(EManeuverType::Count);
+
+    inline const TCHAR* ManeuverTypeName(EManeuverType Type)
+    {
+        switch (Type)
+        {
+        case EManeuverType::Drafting:                 return TEXT("Drafting");
+        case EManeuverType::SlipstreamLatePullInside: return TEXT("O1_SlipstreamInside");
+        case EManeuverType::InsideLateBrakeDive:      return TEXT("O2_LateBrakeDive");
+        case EManeuverType::OutsideSweepMomentum:     return TEXT("O3_OutsideSweep");
+        case EManeuverType::OverUnderCutback:         return TEXT("O4_OverUnderCutback");
+        case EManeuverType::DummyFeint:               return TEXT("O5_DummyFeint");
+        case EManeuverType::SustainedSideBySide:      return TEXT("O6_SideBySide");
+        case EManeuverType::ProactiveOneMoveInside:   return TEXT("D1_OneMoveInside");
+        case EManeuverType::MidTrackSqueeze:          return TEXT("D2_MidTrackSqueeze");
+        case EManeuverType::ExitProtectionDefense:    return TEXT("D3_ExitProtection");
+        case EManeuverType::MultiCarMirrorManagement: return TEXT("D4_MirrorMgmt");
+        case EManeuverType::SafeRejoin:               return TEXT("SafeRejoin");
+        case EManeuverType::StrategicYield:           return TEXT("StrategicYield");
+        case EManeuverType::DirtyAirEscape:           return TEXT("DirtyAirEscape");
+        case EManeuverType::Clear:
+        default:                                      return TEXT("Clear");
+        }
+    }
+
+    inline bool IsOffensivePlay(EManeuverType Type)
+    {
+        return Type == EManeuverType::SlipstreamLatePullInside
+            || Type == EManeuverType::InsideLateBrakeDive
+            || Type == EManeuverType::OutsideSweepMomentum
+            || Type == EManeuverType::OverUnderCutback
+            || Type == EManeuverType::DummyFeint
+            || Type == EManeuverType::SustainedSideBySide;
+    }
+
+    inline bool IsDefensivePlay(EManeuverType Type)
+    {
+        return Type == EManeuverType::ProactiveOneMoveInside
+            || Type == EManeuverType::MidTrackSqueeze
+            || Type == EManeuverType::ExitProtectionDefense
+            || Type == EManeuverType::MultiCarMirrorManagement;
+    }
+
+    // FIA Rules of Engagement enforcement / audit bitflags.
+    enum class EFIAEnforcementFlags : uint8
+    {
+        None = 0,
+        BlockedMoveUnderBraking = 1 << 0,
+        BlockedSecondDefenseMove = 1 << 1,
+        BlockedDiveBombNoOverlap = 1 << 2,
+        EnforcedOneCarWidth = 1 << 3,
+        Enforced3WideLift = 1 << 4
+    };
+
+    inline uint8 ToMask(EFIAEnforcementFlags Flag) { return uint8(Flag); }
+
+    // Read-only Step 13 TourTireMF62 3-zone thermal snapshot (populated in 3.0-C; neutral defaults in 3.0-B).
     struct FAITireThermalSnapshot
     {
         double FrontMeanTreadC = 85.0;
         double RearMeanTreadC = 85.0;
-        double FrontMaxFlashC = 85.0;
-        double RearMaxFlashC = 85.0;
-        double FrontGripScale = 1.0;
-        double RearGripScale = 1.0;
+        double FrontMaxFlashC = 85.0;   // Peak of FL/FR Inner/Mid/Outer flash skin (C)
+        double RearMaxFlashC = 85.0;    // Peak of RL/RR Inner/Mid/Outer flash skin (C)
+        double FrontGripScale = 1.0;    // Min(FL, FR) EffectiveGripScale * WearGripScale
+        double RearGripScale = 1.0;     // Min(RL, RR) EffectiveGripScale * WearGripScale
         double FrontPressureKPa = 186.0;
         double RearPressureKPa = 186.0;
         bool bValid = false;
@@ -95,14 +194,15 @@ namespace TourAI
         double WakeHalfWidthM = 0.0;
     };
 
-    // Non-owning read-only view of a circuit's solved racing line, speed profile & road half-widths.
-    // Zero copies and zero heap allocations; when Samples == nullptr, falls back to scalar preview.
+    // Non-owning read-only view of a circuit's solved racing line, speed profile, road half-widths,
+    // and precomputed track-agnostic tactical topology graph. Zero copies and zero heap allocations.
     struct FTrackPreviewView
     {
         const TourBrakePlanner::FRouteSample* Samples = nullptr;
         int32 NumSamples = 0;
         const double* HalfWidthsM = nullptr;
         int32 NumHalfWidths = 0;
+        const FTacticalCircuitGraph* Topology = nullptr;
         double TrackLengthM = 0.0;
 
         // Scalar fallback values used when Samples == nullptr (e.g., synthetic unit-test calls).
@@ -112,6 +212,7 @@ namespace TourAI
         double FallbackSpeedMps = 60.0;
 
         bool HasSamples() const { return Samples != nullptr && NumSamples >= 3 && TrackLengthM > 1.0; }
+        bool HasTopology() const { return Topology != nullptr; }
     };
 
     // Lightweight Frenet snapshot of a single car (mirrors TourRace::FCarTrackState without circular headers).
@@ -257,5 +358,127 @@ namespace TourAI
         double PrevLateralM = 0.0;
         double LateralVelMps = 0.0;
         uint32 LastTickStamp = 0;
+    };
+
+    // Track-agnostic corner node extracted automatically from FTourCircuitSurvey + FRouteBrakePlan.
+    struct FTacticalCornerNode
+    {
+        int32 CornerId = 0;
+        int32 ComplexId = 0;
+        double EntryStationM = 0.0;
+        double BrakePointM = 0.0;
+        double ApexStationM = 0.0;
+        double ExitStationM = 0.0;
+        int32 TurnSign = 1;                 // +1 right, -1 left
+        double PrecedingStraightM = 0.0;
+        double FollowingStraightM = 0.0;
+        double EntrySpeedMps = 0.0;
+        double MinApexSpeedMps = 0.0;
+        double FollowingStraightPeakSpeedMps = 0.0;
+        double BrakingEnergyJPerKg = 0.0;   // 0.5 * (V_entry^2 - V_apex^2)
+        double BrakingDistM = 0.0;
+        double MinRoadWidthM = 14.0;        // Full paved asphalt width (2 * min HalfWidthM)
+        double MinUsableWidthM = 10.0;      // MinRoadWidthM - 2 * CarWidth (4.0 m)
+        double PeakAeroLatG = 0.0;          // Peak V^2 * |K| / g through corner
+        double MaxAbsCurvInvM = 0.0;
+        double MeanBrakeGrade = 0.0;        // Mean dz/ds across braking zone (+ uphill)
+        double AeroSuppressionPenalty = 0.0;// P_aero in [0, 0.75]
+        double LinkPenalty = 0.0;           // P_link(c0, c1)
+        double OutsideHandoverScore = 0.0;  // Value of outside sweep at c0 -> inside track pos at c1
+        double OvertakeScore = 0.0;         // U_pass(c0) in [0, 1]
+        double ExitLeverageScore = 0.0;     // U_exit(c0) in [0, 1]
+        int32 NextCornerSign = 0;           // TurnSign of next corner (c1)
+        double GapToNextCornerM = 999.0;    // Arc gap from c0.ExitStationM to c1.EntryStationM
+        bool bIsLinkedComplex = false;      // True when GapToNextCornerM < 110 m or prev gap < 110 m
+        bool bIsHighSpeedAeroSweeper = false;
+        bool bIsHairpinOrChicane = false;
+    };
+
+    // Track-agnostic straight segment connecting consecutive corners.
+    struct FTacticalStraightNode
+    {
+        int32 StraightId = 0;
+        double StartStationM = 0.0;
+        double EndStationM = 0.0;
+        double LengthM = 0.0;
+        double PeakSpeedMps = 0.0;
+        int32 NextCornerId = INDEX_NONE;
+    };
+
+    // Single upcoming corner summary inside the 2-3 corner tactical horizon (POD).
+    struct FHorizonCornerRef
+    {
+        int32 CornerId = INDEX_NONE;
+        double DistToBrakeM = 999.0;
+        double DistToEntryM = 999.0;
+        double DistToApexM = 999.0;
+        double DistToExitM = 999.0;
+        int32 TurnSign = 0;
+        double OvertakeScore = 0.0;
+        double ExitLeverageScore = 0.0;
+        double OutsideHandoverScore = 0.0;
+        double PeakAeroLatG = 0.0;
+        double MinApexSpeedMps = 50.0;
+        double MinRoadWidthM = 14.0;
+        double MinUsableWidthM = 10.0;
+        double PrecedingStraightM = 0.0;
+        double FollowingStraightM = 0.0;
+        int32 NextCornerSign = 0;
+        double GapToNextCornerM = 999.0;
+        bool bIsLinkedComplex = false;
+        bool bIsHighSpeedAeroSweeper = false;
+        bool bIsHairpinOrChicane = false;
+        bool bValid = false;
+    };
+
+    // Output of TourAITacticalPlanner (2-3 corner strategic assessment, stack-allocated POD).
+    struct FTacticalHorizonPlan
+    {
+        ERacePhase RacePhase = ERacePhase::MidRaceSetup;
+        int32 NumCorners = 0;
+        TStaticArray<FHorizonCornerRef, TacticalHorizonCorners> Corners;
+        int32 ActiveCornerId = INDEX_NONE;  // Corner currently approaching/negotiating (for defense latch reset)
+
+        // Dynamic tactical thresholds & pull-out timing.
+        double PullOutDistBeforeBrakeM = 80.0;
+        double MinPassUtilityThreshold = 0.35;
+        double SideBySideExtraClearanceM = 0.0;
+        double DefenseAssertivenessScale = 1.0;
+        double DirtyAirEscapeOffsetM = 0.0; // Non-zero [0.7..1.4 m] lateral clean-air offset in fast aero corners
+
+        // Tactical reads on lead car & upcoming geometry.
+        int32 InsideSign = 0;               // +1 right, -1 left for primary upcoming corner c0
+        bool bStayInTowBeforePullOut = false;
+        bool bInPullOutWindow = false;
+        bool bLeadDefendingInside = false;
+        bool bLeadInsideOpen = false;
+        bool bPreferExitSetupOverDive = false;
+        bool bOppositeSignLinkedHandover = false; // c0 -> c1 opposite sign (< 120 m) favoring OutsideSweep
+        bool bHighSpeedSweeperAhead = false;
+        bool bTightHairpinAhead = false;
+        bool bDirtyAirEscapeActive = false;
+    };
+
+    // Output of TourAIManeuverEngine (POD, zero heap).
+    struct FManeuverPlan
+    {
+        EManeuverType Maneuver = EManeuverType::Clear;
+        ELaneSlot LaneSlot = ELaneSlot::None;
+        double TargetTrackLatM = 0.0;
+        double BlendRateMps = 2.0;
+        double SpeedCapMps = 0.0;
+        double LeadAccelMps2 = 0.0;
+        double GapErrorM = 0.0;
+        int32 PrimaryOpponentIndex = INDEX_NONE;
+        double UtilityScore = 0.0;
+        double DefendShiftAppliedM = 0.0;
+        uint8 FiaFlags = 0;
+        bool bUseTrackCenterlineLat = false;
+        bool bSideBySide = false;
+        bool bHasLongitudinalLead = false;
+        bool bActive = false;
+        bool bThreatenedDefenseApproach = false;
+        bool bFiaMovingUnderBrakingViolation = false;
+        bool bFiaDoubleMoveViolation = false;
     };
 }

@@ -3,7 +3,7 @@
 
 namespace TourAI
 {
-namespace
+namespace TrajectorySolverDetail
 {
     inline FVector2D RightNormal2D(FVector2D Tangent)
     {
@@ -96,7 +96,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
     {
-        const double SampleAlongM = WrapPositiveM(Input.HereAlongM + I * DisplacedArcStepM, LineLenM);
+        const double SampleAlongM = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + I * DisplacedArcStepM, LineLenM);
         const double SampleAlongCm = SampleAlongM * 100.0;
         const int32 Edge = FMath::Clamp(Algo::UpperBound(Line.Stations, SampleAlongCm) - 1, 0, N - 1);
         const int32 NextEdge = (Edge + 1) % N;
@@ -105,7 +105,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
         const FVector2D BasePtM = FMath::Lerp(Plan.Samples[Edge].PointM, Plan.Samples[NextEdge].PointM, Alpha);
         const FVector2D Tang = (Plan.Samples[NextEdge].PointM - Plan.Samples[Edge].PointM).GetSafeNormal();
-        const FVector2D Nrm = RightNormal2D(Tang);
+        const FVector2D Nrm = TrajectorySolverDetail::RightNormal2D(Tang);
 
         const double PlanLat = FMath::Lerp(Plan.Samples[Edge].LateralOffsetM, Plan.Samples[NextEdge].LateralOffsetM, Alpha);
         const double HalfW = (Input.CenterHalfWidthsM && Input.NumHalfWidths == N)
@@ -137,18 +137,22 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
     {
-        double SignedKDisp = OptSignedK[I];
-        if (I >= 2 && I <= MaxDisplacedArcSamples - 3)
+        const double OptK = OptSignedK[I];
+        const double AbsOptK = FMath::Abs(OptK);
+        double SignedKDisp = OptK;
+        if (AbsOptK > 0.0085 && I >= 1 && I <= MaxDisplacedArcSamples - 2)
         {
-            SignedKDisp = SignedCircumCurvatureM(DispPts[I - 2], DispPts[I], DispPts[I + 2]);
+            SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
+        }
+        else if (I >= 2 && I <= MaxDisplacedArcSamples - 3)
+        {
+            SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 2], DispPts[I], DispPts[I + 2]);
         }
         else if (I >= 1 && I <= MaxDisplacedArcSamples - 2)
         {
-            SignedKDisp = SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
+            SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
         }
 
-        const double OptK = OptSignedK[I];
-        const double AbsOptK = FMath::Abs(OptK);
         const bool bRoadCurves = AbsOptK > 0.0022;
         const bool bInsideOfBend = bRoadCurves && ((OptK * AppliedOff[I]) > 0.0);
         const bool bOutsideOfBend = bRoadCurves && ((OptK * AppliedOff[I]) < 0.0) && (FMath::Abs(AppliedOff[I]) > 0.40);
@@ -167,7 +171,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             // A parallel centerline lane (whether outside or inside) cannot cut across the full track width
             // like the TUMFTM out-in-out racing line; use its true displaced-path curvature so both inside
             // and outside 2-wide cars respect their true geometric cornering radius without washing wide!
-            EffAbsK = FMath::Abs(SignedKDisp);
+            EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5) ? (AbsOptK * 1.06) : 0.0);
         }
         else if (bRoadCurves)
         {
@@ -191,11 +195,12 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
-        else if ((bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves)) && EffAbsK > AbsOptK * 1.05)
+        else if ((bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves)) && EffAbsK > AbsOptK * 1.04)
         {
             bHasTighterArcAhead = true;
             const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
-            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * 0.980;
+            const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5) ? 0.955 : 0.980;
+            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }

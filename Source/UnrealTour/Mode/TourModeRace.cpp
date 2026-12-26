@@ -277,6 +277,7 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.HalfLengthM = FMath::Max(1.8, Ext.X);
         St.HalfWidthM = FMath::Max(.85, Ext.Y);
         St.LapCount = Car->Lap.Count;
+        St.LapGoal = Car->AutoLapGoal;
         St.LapProgressM = Car->Lap.Progress * .01;
         St.TotalProgressM = Car->Lap.Count * TrackLengthM + St.LapProgressM;
         St.bLapValid = Car->Lap.bValid;
@@ -328,6 +329,27 @@ void ATourDriver::UpdateRaceSession(float Dt)
         Car->Racer->SetRacecraftInput(Decision.DriverInput);
         Car->CurrentRacecraftState = Decision.State;
         CarTrackStates[I].RacecraftState = Decision.State;
+
+        bool bHasCloseRearThreat = false;
+        double RearThreatLatM = CarTrackStates[I].LateralM;
+        double BestRearGapM = 20.0;
+        for (int32 J = 0; J < CarTrackStates.Num(); ++J)
+        {
+            if (J == I) continue;
+            const double Ds = TourRace::WrapStationDeltaM(CarTrackStates[I].StationM, CarTrackStates[J].StationM, TrackLengthM);
+            if (Ds < 0.0)
+            {
+                const double GapM = FMath::Abs(Ds) - (CarTrackStates[I].HalfLengthM + CarTrackStates[J].HalfLengthM);
+                if (GapM >= 0.0 && GapM < BestRearGapM)
+                {
+                    BestRearGapM = GapM;
+                    bHasCloseRearThreat = true;
+                    RearThreatLatM = CarTrackStates[J].LateralM;
+                }
+            }
+        }
+        Car->RaceStats.RecordRacecraftDecision(Dt, Decision, GetCarRank(I), CarTrackStates[I].TotalProgressM,
+            CarTrackStates[I].LateralM, CarTrackStates[I].AccelMps2, bHasCloseRearThreat, RearThreatLatM);
     }
 }
 
@@ -367,6 +389,22 @@ void ATourDriver::CheckMultiCarCompletion()
             S.StoweBrakeStartM, S.StoweMinKph < 900. ? S.StoweMinKph : 0., S.StoweExitKph,
             S.RacecraftActiveSamples, S.SideBySideSamples, S.OvertakeSamples, S.DefendSamples,
             S.OffLineCompSamples, S.MaxRacecraftOffsetAbsM);
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR MULTI AI3 CAR[%d] passes=%d sbsSec=%.2f defMax=%.2fm defThr=%d def125=%d fiaViol=%d fiaBlk=(mub:%d,2m:%d,dive:%d,3w:%d) O=(%d,%d,%d,%d,%d,%d) D=(%d,%d,%d,%d) dirtyEsc=%d"),
+            I, S.CompletedPasses, S.SideBySideSeconds, S.MaxDefendShiftM, S.ThreatenedDefenseSamples,
+            S.DefendShiftOver125Samples, S.FiaMovingUnderBrakingViolations,
+            S.FiaMoveUnderBrakeBlocks, S.FiaSecondMoveBlocks, S.FiaDiveBombBlocks, S.Fia3WideLifts,
+            S.ManeuverActivationCount(TourAI::EManeuverType::SlipstreamLatePullInside),
+            S.ManeuverActivationCount(TourAI::EManeuverType::InsideLateBrakeDive),
+            S.ManeuverActivationCount(TourAI::EManeuverType::OutsideSweepMomentum),
+            S.ManeuverActivationCount(TourAI::EManeuverType::OverUnderCutback),
+            S.ManeuverActivationCount(TourAI::EManeuverType::DummyFeint),
+            S.ManeuverActivationCount(TourAI::EManeuverType::SustainedSideBySide),
+            S.ManeuverActivationCount(TourAI::EManeuverType::ProactiveOneMoveInside),
+            S.ManeuverActivationCount(TourAI::EManeuverType::MidTrackSqueeze),
+            S.ManeuverActivationCount(TourAI::EManeuverType::ExitProtectionDefense),
+            S.ManeuverActivationCount(TourAI::EManeuverType::MultiCarMirrorManagement),
+            S.ManeuverActivationCount(TourAI::EManeuverType::DirtyAirEscape));
     }
     UE_LOG(LogTemp, Display, TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
         bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, GetRaceElapsedSeconds());

@@ -3,8 +3,16 @@
 
 namespace TourAI
 {
-namespace
+namespace SpatialFieldDetail
 {
+    struct FSelectedCandidate
+    {
+        int32 ArrayIdx = INDEX_NONE;
+        double DsM = 0.0;
+        double BumperGapM = 999.0;
+        double AbsDsM = 1.e9;
+    };
+
     inline double WrapStationPositive(double StationM, double TrackLengthM)
     {
         if (TrackLengthM <= 1.e-6) return StationM;
@@ -214,38 +222,15 @@ namespace
         OutSigmaM = FMath::Lerp(Sig0, Steps[Hi].LateralSigmaM, Alpha);
     }
 
-    // Seamlessly read TourAero's 65-70 m wake range whether physics's DraftingMaxRangeM commit
-    // has landed on main yet or is still running in parallel (zero edits required on rebase!).
+    // Evaluate TourAero's calibrated 65-70 m GT3 longitudinal wake decay (strictly 0.0 beyond 70.0 m).
     double ComputeLongitudinalWakeStrength(double BumperGapM, double EgoSpeedMps)
     {
         if (BumperGapM < 0.0 || BumperGapM >= Gt3DraftMaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
             return 0.0;
 
-        TourAero::FAeroMap DraftMap = TourAero::FAeroMap::GT3Race();
-        auto EvalLongWake = [&](auto& Map) -> double
-        {
-            if constexpr (requires { Map.DraftingMaxRangeM; })
-            {
-                const double LongWake = TourAero::DraftStrengthAtGap(BumperGapM, EgoSpeedMps, Map);
-                return FMath::Clamp(LongWake, 0.0, 1.0);
-            }
-            else
-            {
-                // Match physics team's planned GT3Race 65-70 m envelope (DraftingDecayM=28 m,
-                // smooth C^1 cosine taper across [58 m, 70 m], strictly 0.0 beyond 70.0 m).
-                Map.DraftingDecayM = Gt3DraftDecayM;
-                const double RawWake = TourAero::DraftStrengthAtGap(BumperGapM, EgoSpeedMps, Map);
-                double Taper = 1.0;
-                if (BumperGapM > Gt3DraftTaperStartM)
-                {
-                    const double U = FMath::Clamp(
-                        (BumperGapM - Gt3DraftTaperStartM) / (Gt3DraftMaxRangeM - Gt3DraftTaperStartM), 0.0, 1.0);
-                    Taper = 0.5 * (1.0 + FMath::Cos(UE_DOUBLE_PI * U));
-                }
-                return FMath::Clamp(RawWake * Taper, 0.0, 1.0);
-            }
-        };
-        return EvalLongWake(DraftMap);
+        const TourAero::FAeroMap DraftMap = TourAero::FAeroMap::GT3Race();
+        const double LongWake = TourAero::DraftStrengthAtGap(BumperGapM, EgoSpeedMps, DraftMap);
+        return FMath::Clamp(LongWake, 0.0, 1.0);
     }
 }
 
@@ -285,7 +270,7 @@ double FTourAISpatialField::ComputeWakeFactor(
     if (AbsLateralDeltaM >= WakeHalfW * 2.5)
         return 0.0;
 
-    const double LongWake = ComputeLongitudinalWakeStrength(BumperGapM, EgoSpeedMps);
+    const double LongWake = SpatialFieldDetail::ComputeLongitudinalWakeStrength(BumperGapM, EgoSpeedMps);
     if (LongWake <= 1.e-6)
         return 0.0;
 
@@ -329,7 +314,7 @@ void FTourAISpatialField::SampleTrackPreview(
 
     const int32 N = Preview.NumSamples;
     const double Len = Preview.TrackLengthM;
-    const double S = WrapStationPositive(StationM, Len);
+    const double S = SpatialFieldDetail::WrapStationPositive(StationM, Len);
 
     int32 Lo = 0, Hi = N - 1;
     while (Lo < Hi)
@@ -380,16 +365,16 @@ void FTourAISpatialField::BuildSpatialField(
     {
         // Still initialize open corridor slices for clean solo/free-air queries.
         TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoSoloSteps;
-        RolloutCarTrajectory(Ego, Preview, false, Ego.LateralM, 2.0, EgoSoloSteps);
+        SpatialFieldDetail::RolloutCarTrajectory(Ego, Preview, false, Ego.LateralM, 2.0, EgoSoloSteps);
         for (int32 SIdx = 0; SIdx < NumCorridorSlices; ++SIdx)
         {
             double St = 0.0, Lat = 0.0, Spd = 0.0, Sig = 0.0;
-            SampleTrajectoryAtTime(Ego, EgoSoloSteps, CorridorSliceTimesS[SIdx], TrackLenM, St, Lat, Spd, Sig);
+            SpatialFieldDetail::SampleTrajectoryAtTime(Ego, EgoSoloSteps, SpatialFieldDetail::CorridorSliceTimesS[SIdx], TrackLenM, St, Lat, Spd, Sig);
             double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
             SampleTrackPreview(Preview, St, RV, RK, RLat, RHw, RAcc);
             const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.85);
             FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
-            Slice.TimeS = CorridorSliceTimesS[SIdx];
+            Slice.TimeS = SpatialFieldDetail::CorridorSliceTimesS[SIdx];
             Slice.StationM = St;
             Slice.TrackLeftBoundM = -Bnd;
             Slice.TrackRightBoundM = Bnd;
@@ -404,14 +389,7 @@ void FTourAISpatialField::BuildSpatialField(
     constexpr double AheadSenseWindowM = 140.0;
     constexpr double RearSenseWindowM = 65.0;
 
-    struct FSelectedCandidate
-    {
-        int32 ArrayIdx = INDEX_NONE;
-        double DsM = 0.0;
-        double BumperGapM = 999.0;
-        double AbsDsM = 1.e9;
-    };
-    TStaticArray<FSelectedCandidate, MaxTrackedNeighbors> Selected;
+    TStaticArray<SpatialFieldDetail::FSelectedCandidate, MaxTrackedNeighbors> Selected;
     int32 NumSelected = 0;
 
     for (int32 I = 0; I < NumCars; ++I)
@@ -469,7 +447,7 @@ void FTourAISpatialField::BuildSpatialField(
     // Deterministic insertion sort by AbsDs ascending, then CarIndex ascending.
     for (int32 I = 1; I < NumSelected; ++I)
     {
-        const FSelectedCandidate Key = Selected[I];
+        const SpatialFieldDetail::FSelectedCandidate Key = Selected[I];
         int32 J = I - 1;
         while (J >= 0 && (Selected[J].AbsDsM > Key.AbsDsM
             || (FMath::IsNearlyEqual(Selected[J].AbsDsM, Key.AbsDsM, 1.e-6)
@@ -483,7 +461,7 @@ void FTourAISpatialField::BuildSpatialField(
 
     // 2. Roll out Ego's baseline trajectory once for TTC & slice station reference.
     TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoBaselineSteps;
-    RolloutCarTrajectory(Ego, Preview, false, Ego.LateralM, 2.0, EgoBaselineSteps);
+    SpatialFieldDetail::RolloutCarTrajectory(Ego, Preview, false, Ego.LateralM, 2.0, EgoBaselineSteps);
 
     // 3. Populate FNeighborPrediction entries, roll out each neighbor's 3.5 s trajectory,
     //    and populate 8-sector closest indices.
@@ -517,7 +495,7 @@ void FTourAISpatialField::BuildSpatialField(
         const double CombinedHalfW = Ego.HalfWidthM + Other.HalfWidthM;
         const double AbsDs = FMath::Abs(Pred.InitialDsM);
         const double AbsDn = FMath::Abs(Pred.InitialDnM);
-        Pred.Sector = ClassifySector(Pred.InitialDsM, Pred.InitialDnM, CombinedHalfLen, CombinedHalfW);
+        Pred.Sector = SpatialFieldDetail::ClassifySector(Pred.InitialDsM, Pred.InitialDnM, CombinedHalfLen, CombinedHalfW);
         Pred.bLongitudinalOverlapNow = (AbsDs <= CombinedHalfLen + 0.80);
         Pred.bSameLaneNow = (AbsDn < CombinedHalfW + 0.55);
 
@@ -539,7 +517,7 @@ void FTourAISpatialField::BuildSpatialField(
             }
         }
 
-        RolloutCarTrajectory(Other, Preview, bNeighborHoldingLane, Other.LateralM, 1.8, Pred.Steps);
+        SpatialFieldDetail::RolloutCarTrajectory(Other, Preview, bNeighborHoldingLane, Other.LateralM, 1.8, Pred.Steps);
 
         // Compute continuous TTC, lateral clearance & overlap probability against Ego's baseline rollout.
         Pred.MinTtcS = 99.0;
@@ -558,7 +536,7 @@ void FTourAISpatialField::BuildSpatialField(
             {
                 Pred.bPredictedOverlap = true;
                 Pred.MinLatClearanceM = FMath::Min(Pred.MinLatClearanceM, LatClearK);
-                const double Prob = ComputeOverlapProb(LatClearK, Op.LateralSigmaM);
+                const double Prob = SpatialFieldDetail::ComputeOverlapProb(LatClearK, Op.LateralSigmaM);
                 Pred.MaxOverlapProb = FMath::Max(Pred.MaxOverlapProb, Prob);
             }
             if (DsK <= CombinedHalfLen + 0.65 && LatClearK < 0.35 + 0.35 * Op.LateralSigmaM)
@@ -646,9 +624,9 @@ void FTourAISpatialField::BuildSpatialField(
     // 4. Build the 8-horizon Dynamic Free-Corridor Slice Graph (t = 0.0 .. 4.0 s).
     for (int32 SIdx = 0; SIdx < NumCorridorSlices; ++SIdx)
     {
-        const double T = CorridorSliceTimesS[SIdx];
+        const double T = SpatialFieldDetail::CorridorSliceTimesS[SIdx];
         double EgoSt = 0.0, EgoLat = 0.0, EgoSpd = 0.0, EgoSig = 0.0;
-        SampleTrajectoryAtTime(Ego, EgoBaselineSteps, T, TrackLenM, EgoSt, EgoLat, EgoSpd, EgoSig);
+        SpatialFieldDetail::SampleTrajectoryAtTime(Ego, EgoBaselineSteps, T, TrackLenM, EgoSt, EgoLat, EgoSpd, EgoSig);
 
         double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
         SampleTrackPreview(Preview, EgoSt, RV, RK, RLat, RHw, RAcc);
@@ -668,14 +646,14 @@ void FTourAISpatialField::BuildSpatialField(
             const FNeighborPrediction& Pred = OutField.Neighbors[NIdx];
 
             double OthSt = 0.0, OthLat = 0.0, OthSpd = 0.0, OthSig = 0.0;
-            SampleTrajectoryAtTime(Other, Pred.Steps, T, TrackLenM, OthSt, OthLat, OthSpd, OthSig);
+            SpatialFieldDetail::SampleTrajectoryAtTime(Other, Pred.Steps, T, TrackLenM, OthSt, OthLat, OthSpd, OthSig);
 
             const double DsT = FMath::Abs(WrapStationDeltaM(EgoSt, OthSt, TrackLenM));
             const double LongWindow = Ego.HalfLengthM + Other.HalfLengthM + 1.8 + 0.35 * T;
             if (DsT <= LongWindow)
             {
                 const double LatMargin = Ego.HalfWidthM + Other.HalfWidthM + 0.55 + 0.25 * OthSig;
-                SubtractBlockedInterval(Slice, OthLat - LatMargin, OthLat + LatMargin);
+                SpatialFieldDetail::SubtractBlockedInterval(Slice, OthLat - LatMargin, OthLat + LatMargin);
             }
         }
     }
@@ -694,7 +672,7 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
     const double TrackLenM = Preview.TrackLengthM;
 
     TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoCandSteps;
-    RolloutCarTrajectory(Ego, Preview, true, TargetTrackLatM, FMath::Max(0.5, BlendRateMps), EgoCandSteps);
+    SpatialFieldDetail::RolloutCarTrajectory(Ego, Preview, true, TargetTrackLatM, FMath::Max(0.5, BlendRateMps), EgoCandSteps);
 
     const double SafeDoorClear = FMath::Max(0.35, MinDoorClearanceM);
 
@@ -733,7 +711,7 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
             if (DsK <= CombinedHalfLen + 1.50)
             {
                 Out.MinLatClearanceM = FMath::Min(Out.MinLatClearanceM, DoorClearK);
-                const double Prob = ComputeOverlapProb(DoorClearK, Op.LateralSigmaM);
+                const double Prob = SpatialFieldDetail::ComputeOverlapProb(DoorClearK, Op.LateralSigmaM);
                 Out.MaxOverlapProb = FMath::Max(Out.MaxOverlapProb, Prob);
 
                 if (DoorClearK < SafeDoorClear)

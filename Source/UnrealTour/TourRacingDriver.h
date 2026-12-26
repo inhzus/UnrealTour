@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI/TourAIRacecraftTypes.h"
+#include "AI/TourAICircuitTopology.h"
 #include "TourRoute.h"
 #include "TourStartSequence.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
@@ -263,6 +264,7 @@ struct FRacingDriver
     FRoute Line;
     TArray<double> Speed, Curvature, SignedCurvature;
     TourBrakePlanner::FRouteBrakePlan SharedPlan;
+    TourAI::FTacticalCircuitGraph CircuitTopology;
     EAIDifficulty Difficulty = EAIDifficulty::Medium;
     EAIPersonality Personality = EAIPersonality::Balanced;
     FAIDifficultyProfile Profile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::Medium);

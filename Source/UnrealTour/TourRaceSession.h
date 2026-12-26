@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AI/TourAIRacecraftTypes.h"
+#include "AI/TourAIManeuverEngine.h"
 #include "Menu/TourMenuModel.h"
 #include "TourRacingDriver.h"
 #include "TourRoute.h"
@@ -84,6 +85,7 @@ namespace TourRace
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
         int32 LapCount = 0;
+        int32 LapGoal = 0;
         double LapProgressM = 0.0;
         double TotalProgressM = 0.0;
         bool bLapValid = true;
@@ -124,6 +126,19 @@ namespace TourRace
         double DefendShiftM = 0.0;
         double LastDesiredOffsetM = 0.0;
         int32 DefendMovesUsedThisStraight = 0;
+        int32 LastDefenseResetCornerId = INDEX_NONE;
+        TourAI::EManeuverType ActiveManeuver = TourAI::EManeuverType::Clear;
+        TourAI::ELaneSlot ActiveLaneSlot = TourAI::ELaneSlot::None;
+        double DummyFeintTimerS = 0.0;
+        int32 DummyFeintSign = 0;
+        int32 DummyFeintTargetCar = INDEX_NONE;
+        int32 DummyFeintsUsedThisStraight = 0;
+        int32 LastFeintResetCornerId = INDEX_NONE;
+        double SwitchbackArmedTimerS = 0.0;
+        int32 SwitchbackTargetCar = INDEX_NONE;
+        double ExitProtectTimerS = 0.0;
+        double BrakingLockedLatM = 0.0;
+        bool bBrakingLatLocked = false;
         double PrevEgoLateralM = 0.0;
         double EgoLateralVelMps = 0.0;
         bool bHasPrevEgoLat = false;
@@ -135,12 +150,16 @@ namespace TourRace
     {
         ERacecraftState State = ERacecraftState::FreeAir;
         TourAI::EManeuverType Maneuver = TourAI::EManeuverType::Clear;
+        TourAI::ELaneSlot LaneSlot = TourAI::ELaneSlot::None;
         TourDrive::FRacecraftInput DriverInput;
         int32 PrimaryOpponentIndex = INDEX_NONE;
         double NearestGapM = 999.0;
         double MinTtcS = 99.0;
         double AeroDraft = 0.0; // Normalized slipstream wake [0..1] forwarded to TourAero (strictly 0 beyond 70 m)
+        double DefendShiftAppliedM = 0.0;
+        uint8 FiaFlags = 0;
         bool bSideBySide = false;
+        bool bThreatenedDefenseApproach = false;
     };
 
     // Wrap signed longitudinal separation (Other - Ego) onto [-TrackLengthM/2, +TrackLengthM/2).
@@ -189,11 +208,40 @@ namespace TourRace
         double StoweExitKph = 0.0;
         int32 BrakeZoneLap = -1;
 
+        // AI 3.0-B zero-heap maneuver, defense, side-by-side, pass, and FIA compliance telemetry.
+        TStaticArray<int32, TourAI::ManeuverTypeCount> ManeuverSamples;
+        TStaticArray<int32, TourAI::ManeuverTypeCount> ManeuverActivations;
+        TourAI::EManeuverType PrevManeuver = TourAI::EManeuverType::Clear;
+        int32 ThreatenedDefenseSamples = 0;
+        int32 DefendShiftOver125Samples = 0;
+        double MaxDefendShiftM = 0.0;
+        double SideBySideSeconds = 0.0;
+        int32 FiaMoveUnderBrakeBlocks = 0;
+        int32 FiaSecondMoveBlocks = 0;
+        int32 FiaDiveBombBlocks = 0;
+        int32 Fia3WideLifts = 0;
+        int32 FiaMovingUnderBrakingViolations = 0;
+        int32 PrevRank = 0;
+        int32 ConfirmedRank = 0;
+        int32 PendingRank = 0;
+        double PendingRankTimerS = 0.0;
+        int32 CompletedPasses = 0;
+        double LastPassTrackProgressM = -999.0;
+        double PrevDecisionLateralM = 0.0;
+        bool bHasPrevDecisionLat = false;
+
         void Reset();
         void Record(double Dt, int32 LapIndex, double StationM, double SpeedKph,
             float Throttle, float Brake, float Steer,
             const TourDrive::FDriverTelemetry& DriverTel, ERacecraftState State,
             const TourTrackRegistry::FTelemetryCornerZone* TrackZones = nullptr);
+        void RecordRacecraftDecision(double Dt, const FRacecraftDecision& Decision,
+            int32 CurrentRank, double TotalProgressM, double EgoLateralM, double EgoAccelMps2,
+            bool bHasCloseRearThreat, double RearThreatLateralM);
+        int32 DistinctOffensivePlaysTriggered() const;
+        int32 DistinctDefensivePlaysTriggered() const;
+        int32 ManeuverActivationCount(TourAI::EManeuverType Type) const { return ManeuverActivations[uint8(Type)]; }
+        int32 ManeuverSampleCount(TourAI::EManeuverType Type) const { return ManeuverSamples[uint8(Type)]; }
         double TrailBrakeFraction() const { return Samples > 0 ? double(TrailBrakeSamples) / Samples : 0.0; }
         double MeanTrailBrakeShare() const { return TrailBrakeSamples > 0 ? TrailBrakeShareSum / TrailBrakeSamples : 0.0; }
         double SteerRateRms() const { return Samples > 1 ? FMath::Sqrt(SteerRateSqSum / (Samples - 1)) : 0.0; }

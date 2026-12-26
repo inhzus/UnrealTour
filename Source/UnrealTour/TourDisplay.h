@@ -4,6 +4,7 @@
 #include "GameFramework/HUD.h"
 #include "TourRoute.h"
 #include "TourSettings.h"
+#include "TourStartSequence.h"
 #include "TourDisplay.generated.h"
 
 class ATourDriver;
@@ -61,6 +62,12 @@ struct FTourPerfOverlayRect
     bool bVisible = false;
 };
 
+struct FTourStartLightsRect
+{
+    float X = 0.f, Y = 0.f, W = 0.f, H = 0.f;
+    bool bVisible = false;
+};
+
 namespace TourHudLayout
 {
     // Stage 2 Slate Broadcast HUD 1600x900 safe-frame constants (shared between renderer & layout tests).
@@ -79,11 +86,20 @@ namespace TourHudLayout
     inline constexpr float CompactH = 40.f;
     inline constexpr float DetailedW = 286.f;
     inline constexpr float DetailedH = 76.f;
+    inline constexpr float StartLightsW = 460.f;
+    inline constexpr float StartLightsH = 108.f;
+    inline constexpr float StartLightsX = (SafeFrameW - StartLightsW) * 0.5f; // 570.f -> [570, 1030]
+    inline constexpr float StartLightsY = 128.f;                              // 128.f -> [128, 236]
 
     UNREALTOUR_API FTourPerfOverlayRect ComputePerfOverlayRect(
         float VirtualW, float VirtualH,
         TourSettings::EPerfOverlayMode Mode,
         bool bHudVisible, bool bMultiCar, bool bInMenu, bool bSettingsOpen, bool bInspect);
+
+    UNREALTOUR_API FTourStartLightsRect ComputeStartLightsRect(
+        float VirtualW, float VirtualH,
+        TourStart::ETourStartPhase Phase,
+        bool bInMenu, bool bSettingsOpen, bool bInspect);
 
     UNREALTOUR_API TourSettings::EPerfOverlayMode NextPerfOverlayMode(TourSettings::EPerfOverlayMode Current);
 }

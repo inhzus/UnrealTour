@@ -259,7 +259,12 @@ void ATourDriver::OpenSettings()
 {
     if (SettingsMenu.bOpen) return;
     SettingsMenu.Open(Settings);
-    CachedUpscalingCaps = TourSettings::QueryUpscalingCapabilities();
+    if (!bUpscalingCapsCached)
+    {
+        CachedUpscalingCaps = TourSettings::QueryUpscalingCapabilities();
+        bUpscalingCapsCached = true;
+        ++UpscalingCapsQueryCount;
+    }
     SettingsOpenedFrame = GFrameCounter;
     bMenuOverlay = bMenu;
     MenuRepeatKey = FKey();

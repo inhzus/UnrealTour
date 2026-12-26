@@ -123,6 +123,9 @@ public:
     // --- Main Menu State & Actions (Mode/TourModeMenu.cpp) ---
     bool EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId);
     TourTrackRegistry::ETourCircuitId ActiveTrackId() const;
+    const ATourTrack* GetActiveTrackActor() const { return Circuit.Get(); }
+    int32 GetUpscalingCapsQueryCount() const { return UpscalingCapsQueryCount; }
+    bool IsMenuHeavySwitchCoolingDown() const;
     bool IsInMenu() const { return bMenu; }
     void EnterMenu();
     void StartDriveFromMenu();
@@ -232,6 +235,8 @@ private:
     void TickMenu(float Dt);                                                 // Mode/TourModeMenu.cpp
     void HandleMenuCommand(TourMenu::EMenuCommand Command);
     void SyncMenuStage(bool bSave);
+    void FlushPendingMenuSave();
+    void TriggerMenuHeavySwitchCooldown();
     void RequestMenuShot(const FString& Name);
     void ApplyMenuCamera();                                                  // Mode/TourModeCamera.cpp
     void UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, double Kerb, const TourDrive::FProjection& Road);
@@ -325,6 +330,8 @@ private:
     bool bPendingWindowApply = false;
     int32 DefaultScalabilityLevel = 3;
     bool bSettingsRuntimeApplied = false;
+    bool bUpscalingCapsCached = false;
+    int32 UpscalingCapsQueryCount = 0;
     double LastProgress = 0, StalledSeconds = 0;
     float PeakThrottle = 0, PeakBrake = 0, Leftmost = 0, Rightmost = 0;
 
@@ -339,6 +346,11 @@ private:
     bool bMenuCapture = false;
     bool bMenuBench = false;
     bool bMenuNoSave = false;
+    bool bMenuSaveDirty = false;
+    bool bMenuSettingsSaveDirty = false;
+    double MenuSaveDueAt = 0.;
+    double MenuHeavySwitchCooldownUntil = 0.;
+    uint64 MenuHeavySwitchFrame = 0;
     bool bStartedFromMenu = false;
     TOptional<bool> MenuTrackShowcaseState;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;

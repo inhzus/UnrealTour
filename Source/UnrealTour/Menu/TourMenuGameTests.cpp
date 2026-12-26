@@ -118,7 +118,7 @@ namespace
                 // Wait for the HUD, stage and perspective showroom to be live.
                 if (!H.Car->IsInMenu() || H.Hud->LastHUDRenderTime <= 0.f || H.World->TimeSeconds < 0.35f) return false;
                 ATourMenuStage* Stage = H.Car->MenuStage;
-                if (!Stage || !Stage->IsInitialized() || Stage->GetMapMesh().TriangleCount() < 40000) return false;
+                if (!Stage || !Stage->IsInitialized() || Stage->GetBuiltTrackId().IsEmpty()) return false;
                 if (!H.PC->PlayerCameraManager) return false;
                 const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
                 if (POV.ProjectionMode != ECameraProjectionMode::Perspective || POV.FOV < 30.f || POV.FOV > 65.f) return false;
@@ -134,6 +134,11 @@ namespace
                     return true;
                 }
                 return false;
+            }
+            if (bWaitingForHeavyCooldown)
+            {
+                if (H.Car->IsMenuHeavySwitchCoolingDown()) return false;
+                bWaitingForHeavyCooldown = false;
             }
             if (Cooldown > 0)
             {
@@ -189,10 +194,9 @@ namespace
                     return Fail(TEXT("Default menu selections are wrong"));
                 ATourMenuStage* Stage = H.Car->MenuStage;
                 if (!Stage) return Fail(TEXT("Menu stage is missing"));
-                if (Stage->GetMapMesh().TriangleCount() < 40000) return Fail(TEXT("Track relief mesh is too small"));
-                if (Stage->GetRebuildCount() < 1 || Stage->GetBuiltTrackId() != TEXT("silverstone-2024-gp")) return Fail(TEXT("Track relief was not built from Silverstone data"));
+                if (Stage->GetMapMesh().TriangleCount() != 0) return Fail(TEXT("Unused runtime track relief mesh should not be built"));
+                if (Stage->GetRebuildCount() < 1 || Stage->GetBuiltTrackId() != TEXT("silverstone-2024-gp")) return Fail(TEXT("MenuStage did not track Silverstone state"));
                 if (FVector::Dist(Stage->GetShowroomView().GetLocation(),Stage->GetPreviewCarLocation()) < 500. || !Stage->HasPreviewCar()) return Fail(TEXT("3D showroom preview is not live"));
-                if (Stage->GetMapMesh().MaxZ - Stage->GetMapMesh().MinZ < 25.f) return Fail(TEXT("Track relief lacks elevation"));
                 const FMinimalViewInfo POV = H.PC->PlayerCameraManager->GetCameraCacheView();
                 if (POV.ProjectionMode != ECameraProjectionMode::Perspective || POV.FOV < 30.f || POV.FOV > 65.f)
                     return Fail(TEXT("Menu camera is not framed on the live showroom"));
@@ -228,6 +232,8 @@ namespace
             {
                 if (!H.Car->IsSettingsOpen() || !H.Car->bMenuOverlay || H.Hud->GetHitBoxWithName(TEXT("MenuStart")))
                     return Fail(TEXT("Settings did not take exclusive control"));
+                if (H.Car->GetUpscalingCapsQueryCount() != 1)
+                    return Fail(TEXT("First OpenSettings did not query upscaling capabilities once"));
                 DispatchKeyDown(H,EKeys::Escape);
             });
             Check([this](const FMenuHarness& H)
@@ -351,6 +357,8 @@ namespace
             {
                 if (!H.Car->IsSettingsOpen() || H.Hud->GetHitBoxWithName(TEXT("Confirm")))
                     return Fail(TEXT("Settings failed to suspend the circuit page"));
+                if (H.Car->GetUpscalingCapsQueryCount() != 1)
+                    return Fail(TEXT("Second OpenSettings re-queried upscaling capabilities instead of using session cache"));
                 DispatchKeyDown(H,EKeys::Gamepad_Special_Right);
             });
             Check([this](const FMenuHarness& H)
@@ -366,6 +374,8 @@ namespace
                 if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home ||
                     H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
                     return Fail(TEXT("Settings click or circuit confirmation failed"));
+                if (H.Car->GetUpscalingCapsQueryCount() != 1)
+                    return Fail(TEXT("Third OpenSettings re-queried upscaling capabilities instead of using session cache"));
                 DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
             });
             // Reset to Solo before Start Drive so single-car assertions stay exact.
@@ -406,7 +416,15 @@ namespace
                 if (H.Car->Menu.Paint != 2) return Fail(TEXT("Menu paint selection was lost after returning to the menu"));
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Showroom preview car was not respawned"));
             });
-            // Item 130 (Spa Stage 2): Multi-circuit switching on Home & Circuit tabs + live Spa launch -> return -> Silverstone switch.
+            // Item 130 + Item 159 (P1 Hotfix): Track switches on HOME update metadata/minimap without
+            // rebuilding the hidden ATourTrack; Nav() hold-repeat never cascades Track or Vehicle swaps;
+            // CIRCUIT showcase and StartDriveFromMenu() lazily load the selected track accurately.
+            Check([this](const FMenuHarness& H)
+            {
+                SavedTrackActor = H.Car->GetActiveTrackActor();
+                if (!SavedTrackActor || H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("Expected Silverstone ATourTrack before Home track switch"));
+            });
             Click({568, 758}, TEXT("MenuTrackNext"));
             Check([this](const FMenuHarness& H)
             {
@@ -414,52 +432,68 @@ namespace
                 if (Track.CircuitId != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
                     Track.Id != TEXT("spa-francorchamps-gp"))
                     return Fail(TEXT("MenuTrackNext on Home did not select Spa-Francorchamps"));
-                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-                    return Fail(TEXT("ATourTrack did not swap to Spa-Francorchamps on Home"));
+                if (H.Car->GetActiveTrackActor() != SavedTrackActor ||
+                    H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("Switching track on Home must not destroy or rebuild hidden ATourTrack"));
                 if (!H.Car->MenuStage || H.Car->MenuStage->GetBuiltTrackId() != TEXT("spa-francorchamps-gp"))
-                    return Fail(TEXT("MenuStage did not rebuild for Spa-Francorchamps"));
+                    return Fail(TEXT("MenuStage did not update metadata for Spa-Francorchamps"));
                 if (TourMenu::DiagramPoints(Track.CircuitId).Num() < 1000 ||
                     TourMenu::DiagramLandmarks(Track.CircuitId).Num() < 9)
                     return Fail(TEXT("Spa 2D diagram/landmarks missing"));
-                // Keyboard Left/Right on Track focus cycles back to Silverstone and back to Spa.
+                // Keyboard Left on Home Track focus returns to Silverstone without rebuilding ATourTrack.
                 DispatchKeyDown(H, EKeys::Left);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP ||
+                if (H.Car->GetActiveTrackActor() != SavedTrackActor ||
                     TourMenu::GetTrack(H.Car->Menu).Id != TEXT("silverstone-2024-gp"))
-                    return Fail(TEXT("Keyboard Left on Home Track focus did not return to Silverstone"));
-                DispatchKeyDown(H, EKeys::Right);
+                    return Fail(TEXT("Keyboard Left on Home Track focus did not return to Silverstone without rebuilding ATourTrack"));
+                // Hold Right down on Track focus: must switch once to Spa and never hold-repeat cascade.
+                DispatchKey(H, EKeys::Right, true);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
+                if (H.Car->GetActiveTrackActor() != SavedTrackActor ||
                     TourMenu::GetTrack(H.Car->Menu).Id != TEXT("spa-francorchamps-gp"))
-                    return Fail(TEXT("Keyboard Right on Home Track focus did not switch to Spa"));
+                    return Fail(TEXT("Keyboard Right on Home Track focus did not switch to Spa without rebuilding ATourTrack"));
+                H.Car->Menu.Clock += 0.65;
             });
-            // Open CIRCUIT tab with Spa selected: verify circuit selector arrows, live switch, and Spa Circuit Guide.
+            Check([this](const FMenuHarness& H)
+            {
+                const bool bStillSpa = (TourMenu::GetTrack(H.Car->Menu).Id == TEXT("spa-francorchamps-gp"));
+                DispatchKey(H, EKeys::Right, false);
+                if (!bStillSpa || H.Car->GetActiveTrackActor() != SavedTrackActor)
+                    return Fail(TEXT("Nav() hold-repeat cascaded Track selection while Right was held"));
+            });
+            // Open CIRCUIT tab with Spa selected: lazily loads Spa ATourTrack and shows circuit arrows/guide.
             Click({844, 55}, TEXT("OpenTrack"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage != TourMenu::EPage::Track) return Fail(TEXT("Did not open Circuit tab for Spa"));
                 if (!H.Hud->GetHitBoxWithName(TEXT("MenuTrackPrev")) || !H.Hud->GetHitBoxWithName(TEXT("MenuTrackNext")))
                     return Fail(TEXT("Circuit tab missing MenuTrackPrev/MenuTrackNext arrows"));
-                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-                    return Fail(TEXT("Circuit tab lost Spa active track"));
+                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
+                    H.Car->GetActiveTrackActor() == SavedTrackActor)
+                    return Fail(TEXT("Opening Circuit tab did not lazily load Spa ATourTrack"));
             });
             Click({635, 861}, TEXT("Details"));
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->bMenuDetails || TourMenu::GetTrack(H.Car->Menu).Highlights.Num() != 6)
                     return Fail(TEXT("Spa Circuit Guide did not open with 6 corner highlights"));
+                bWaitingForHeavyCooldown = true;
             });
-            // Switch Spa -> Silverstone via mouse arrow on CIRCUIT tab, then E hotkey back to Spa.
+            // Switch Spa -> Silverstone via mouse arrow on CIRCUIT tab, verify cooldown debounce, then E hotkey back to Spa.
             Click({480, 190}, TEXT("MenuTrackPrev"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP ||
                     !H.Car->MenuStage || H.Car->MenuStage->GetBuiltTrackId() != TEXT("silverstone-2024-gp"))
                     return Fail(TEXT("MenuTrackPrev on Circuit tab did not swap live to Silverstone"));
+                bWaitingForHeavyCooldown = true;
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 DispatchKeyDown(H, EKeys::E);
             });
             Check([this](const FMenuHarness& H)
@@ -467,21 +501,42 @@ namespace
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
                     !H.Car->MenuStage || H.Car->MenuStage->GetBuiltTrackId() != TEXT("spa-francorchamps-gp"))
                     return Fail(TEXT("E hotkey on Circuit tab did not swap live back to Spa"));
+                // Verify immediate follow-up swap during heavy cooldown is debounced.
+                if (H.Car->IsMenuHeavySwitchCoolingDown())
+                {
+                    H.Car->MenuSetFocus(TourMenu::EFocus::Track);
+                    H.Car->MenuAdjust(-1);
+                    if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+                        return Fail(TEXT("Heavy track switch cooldown failed to debounce immediate cascade"));
+                }
+                bWaitingForHeavyCooldown = true;
             });
-            Click({1350, 773}, TEXT("Confirm"));
+            // Switch Spa -> Silverstone on CIRCUIT then Cancel (Esc): restores Spa on HOME without rebuilding ATourTrack.
+            Click({480, 190}, TEXT("MenuTrackPrev"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("Pre-cancel Circuit switch to Silverstone failed"));
+                SavedTrackActor = H.Car->GetActiveTrackActor();
+                DispatchKeyDown(H, EKeys::Escape);
+            });
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage != TourMenu::EPage::Home ||
-                    H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-                    return Fail(TEXT("Confirm on Circuit tab did not keep Spa selected on Home"));
+                    TourMenu::GetTrack(H.Car->Menu).Id != TEXT("spa-francorchamps-gp"))
+                    return Fail(TEXT("Cancel on Circuit tab did not restore Spa selection on Home"));
+                if (H.Car->GetActiveTrackActor() != SavedTrackActor ||
+                    H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+                    return Fail(TEXT("Cancel from Circuit to Home must not synchronously rebuild hidden ATourTrack"));
             });
-            // Launch drive on Spa-Francorchamps from Main Menu and verify 3D grid, 7.004 km route, Spa sectors, and PerfOverlay.
+            // Launch drive on Spa-Francorchamps from HOME while hidden ATourTrack was Silverstone:
+            // verifies StartDriveFromMenu() accurately loads Spa (7.004 km route, Spa sectors, 3D S/F grid).
             Click(FVector2D(1350, 773), TEXT("MenuStart"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive on Spa did not close the menu"));
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-                    return Fail(TEXT("Start Drive on Spa did not keep Spa active track"));
+                    return Fail(TEXT("Start Drive on Spa did not load Spa active track"));
                 if (H.Car->Route.Length < 695000. || H.Car->Route.Length > 706000.)
                     return Fail(TEXT("Spa drive route length out of expected 7.004 km range"));
                 if (H.Car->Instruments.GetSplitOne() != 189 || H.Car->Instruments.GetSplitTwo() != 444)
@@ -503,16 +558,38 @@ namespace
                     return Fail(TEXT("Returning to Main Menu from Spa lost Spa selection"));
                 if (!H.Car->MenuStage || !H.Car->MenuStage->IsInitialized())
                     return Fail(TEXT("MenuStage not restored after Spa return"));
+                SavedTrackActor = H.Car->GetActiveTrackActor();
             });
-            // Switch back from Spa to Silverstone GP cleanly before launching Silverstone GT3 drive.
+            // Switch back from Spa to Silverstone GP on Home: must NOT rebuild hidden ATourTrack yet.
             Click({526, 758}, TEXT("MenuTrackPrev"));
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP ||
-                    TourMenu::GetTrack(H.Car->Menu).Id != TEXT("silverstone-2024-gp"))
+                if (TourMenu::GetTrack(H.Car->Menu).Id != TEXT("silverstone-2024-gp"))
                     return Fail(TEXT("Switching back from Spa to Silverstone on Home failed"));
+                if (H.Car->GetActiveTrackActor() != SavedTrackActor ||
+                    H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+                    return Fail(TEXT("Switching Spa -> Silverstone on Home must not rebuild hidden ATourTrack"));
+                // Hold Right on Vehicle focus: must swap once to GT3 and never hold-repeat cascade.
+                H.Car->MenuSetFocus(TourMenu::EFocus::Vehicle);
+                DispatchKey(H, EKeys::Right, true);
             });
-            Click({515,185},TEXT("MenuVehicleNext"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Vehicle != 1)
+                    return Fail(TEXT("Keyboard Right on Home Vehicle focus did not switch to GT3"));
+                bWaitingForHeavyCooldown = true;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                H.Car->Menu.Clock += 0.65;
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                const bool bStillGt3 = (H.Car->Menu.Vehicle == 1);
+                DispatchKey(H, EKeys::Right, false);
+                if (!bStillGt3)
+                    return Fail(TEXT("Nav() hold-repeat cascaded Vehicle selection while Right was held"));
+            });
             Click({690,55},TEXT("OpenVehicle"));
             Check([this](const FMenuHarness& H)
             {
@@ -580,8 +657,10 @@ namespace
         int32 ExitFrames = 0;
         bool bReady = false;
         bool bWaitingForExit = false;
+        bool bWaitingForHeavyCooldown = false;
         bool bHookCalled = false;
         bool bFailed = false;
+        const ATourTrack* SavedTrackActor = nullptr;
         double StartedAt = 0.0;
     };
 }

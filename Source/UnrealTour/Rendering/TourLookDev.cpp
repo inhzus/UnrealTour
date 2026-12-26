@@ -25,7 +25,7 @@
 
 namespace
 {
-	TWeakObjectPtr<UWorld> CloudWorld;
+	TWeakObjectPtr<UVolumetricCloudComponent> ConfiguredClouds;
 
 	// The stock volumetric cloud instance has very sparse cover (-0.2), so the sky
 	// reads as a flat pale gradient. Re-drive its parameters at runtime on a dynamic
@@ -33,9 +33,16 @@ namespace
 	// near the horizon and richer sky-to-ground contrast in reflections.
 	void ConfigureCloudMaterial(UWorld* World)
 	{
-		if (!World || CloudWorld.Get() == World)
+		if (!World)
 		{
 			return;
+		}
+		if (UVolumetricCloudComponent* Existing = ConfiguredClouds.Get())
+		{
+			if (Existing->GetWorld() == World && IsValid(Existing) && !Existing->IsBeingDestroyed())
+			{
+				return;
+			}
 		}
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
@@ -71,7 +78,7 @@ namespace
 			Clouds->SetLayerBottomAltitude(1.8f);
 			Clouds->SetLayerHeight(3.6f);
 			Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
-			CloudWorld = World;
+			ConfiguredClouds = Clouds;
 			break;
 		}
 	}
@@ -476,10 +483,6 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 			}
 		}
 	}
-	if (IConsoleVariable* MipBias = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MipMapLODBias")))
-	{
-		MipBias->Set(bAerialShowcase ? -0.50f : -0.25f, ECVF_SetByCode);
-	}
 }
 
 void FTourLookDev::ConfigureMenuCameraPostProcess(FPostProcessSettings& PP)
@@ -545,6 +548,10 @@ void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
 	if (!World)
 	{
 		return;
+	}
+	if (World->HasBegunPlay())
+	{
+		ConfigureCloudMaterial(World);
 	}
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{

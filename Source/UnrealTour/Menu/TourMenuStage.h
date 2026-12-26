@@ -37,6 +37,7 @@ public:
     FString GetBuiltTrackId() const { return BuiltTrackId; }
     bool IsInitialized() const { return bInitialized; }
     bool HasPreviewCar() const { return PreviewCar != nullptr; }
+    const FString& GetPreviewVehicleId() const { return PreviewVehicleId; }
     void SetShowroomVisible(bool bVisible) { bShowroomVisible = bVisible; }
     FVector GetPreviewCarLocation() const { return PreviewLocation; }
     FVector GetMapOrigin() const { return GetActorLocation(); }

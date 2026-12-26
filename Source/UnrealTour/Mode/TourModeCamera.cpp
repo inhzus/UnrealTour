@@ -54,6 +54,13 @@ void ATourDriver::ApplyMenuCamera()
         if (bTrackShowcase) FTourLookDev::ConfigureCircuitShowcasePostProcess(Camera->PostProcessSettings);
         else FTourLookDev::ConfigureShowroomPostProcess(Camera->PostProcessSettings);
         FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), bTrackShowcase);
+        if (APlayerController* PC = Cast<APlayerController>(GetController()))
+        {
+            if (PC->PlayerCameraManager)
+            {
+                PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+            }
+        }
     }
     if (bTrackShowcase)
     {

@@ -73,9 +73,9 @@ public:
 	static void ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP);
 
 	/**
-	 * Adjusts aerial haze, height fog start distance, directional shadow reach,
-	 * and texture mip bias while viewing the elevated Menu Circuit Showcase, and
-	 * restores exact on-track world atmosphere defaults when leaving it.
+	 * Adjusts aerial haze, height fog start distance, and directional shadow reach
+	 * while viewing the elevated Menu Circuit Showcase, and restores exact on-track
+	 * world atmosphere defaults when leaving it.
 	 */
 	static void SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase);
 

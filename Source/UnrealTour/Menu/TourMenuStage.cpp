@@ -291,15 +291,10 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
     ActiveCircuitId = TrackEntry.CircuitId;
     if (BuiltTrackId != TrackEntry.Id || BuiltVariation != State.Variation)
     {
-        TourMenu::FTrackVisualData Visual;
-        if (TourMenu::BuildTrackVisualData(TrackEntry, Visual))
-        {
-            MapMesh = TourMenu::BuildTrackMapMesh(Visual);
-            BuiltTrackId = TrackEntry.Id;
-            BuiltVariation = State.Variation;
-            ++RebuildCount;
-            bCircuitCameraInit = false;
-        }
+        BuiltTrackId = TrackEntry.Id;
+        BuiltVariation = State.Variation;
+        ++RebuildCount;
+        bCircuitCameraInit = false;
     }
     if (bCircuitChanged || !bCircuitCameraInit)
     {

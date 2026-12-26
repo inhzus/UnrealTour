@@ -112,10 +112,73 @@ private:
     void RenderGt3PowertrainSubBlock(int32 Count);
     void RenderEvPowertrainSubBlock(int32 Count);
     void RenderTiresAndBrakesSubBlock(int32 Count);
+    void RenderTiresAndBrakesLegacySubBlock(int32 Count);
     void RenderAeroWindSubBlock(int32 Count);
     void UpdateRivalSlots(const FFrame& Target);
     void RenderRivalSubBlock(int32 Count);
     void RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* OutStereo, bool bResetFadeOnly);
+
+    // Stage 2 per-side stereo tire, surface & multi-layer GT3/SU7 brake DSP state (zero heap allocation).
+    struct FTiresBrakesDsp
+    {
+        // Staggered independent L/R sample cursors so symmetric corners maintain stereo width.
+        double TireRollPosL = 0.0, TireRollPosR = 15319.0;
+        double TireScrubPosL = 0.0, TireScrubPosR = 19733.0;
+        double TireSquealPosL = 0.0, TireSquealPosR = 23171.0;
+        double KerbPosL = 0.0, KerbPosR = 11321.0;
+        double GrassPosL = 0.0, GrassPosR = 17449.0;
+        double GravelPosL = 0.0, GravelPosR = 21883.0;
+        double BrakeBitePosL = 0.0, BrakeBitePosR = 14923.0;
+
+        // Smoothed per-side gains (eliminates zipper noise & clicks on sudden lockup/kerb/ABS).
+        float RollGainL = 0.f, RollGainR = 0.f;
+        float ScrubGainL = 0.f, ScrubGainR = 0.f;
+        float SquealGainL = 0.f, SquealGainR = 0.f;
+        float LockupGainL = 0.f, LockupGainR = 0.f;
+        float KerbGainL = 0.f, KerbGainR = 0.f;
+        float GrassGainL = 0.f, GrassGainR = 0.f;
+        float GravelGainL = 0.f, GravelGainR = 0.f;
+        float WetSprayGainL = 0.f, WetSprayGainR = 0.f;
+        float BrakeBiteGainL = 0.f, BrakeBiteGainR = 0.f;
+        float BrakeGroanGainL = 0.f, BrakeGroanGainR = 0.f;
+        float BrakeSquealGainL = 0.f, BrakeSquealGainR = 0.f;
+        float BrakeWhirGainL = 0.f, BrakeWhirGainR = 0.f;
+
+        // Tone-shaping & procedural oscillators.
+        float ScrubLpL = 0.f, ScrubLpR = 0.f;
+        float LockPhaseL = 0.f, LockPhaseR = 0.f;
+        float LockFlutterPhaseL = 0.f, LockFlutterPhaseR = 0.f;
+        float WetHpLpL = 0.f, WetHpLpR = 0.f;
+        float WetBandLpL = 0.f, WetBandLpR = 0.f;
+
+        // Stochastic gravel wheelwell pebble-ping resonators (1.6-5.8 kHz).
+        float PingEnvL = 0.f, PingEnvR = 0.f;
+        float PingPhaseL = 0.f, PingPhaseR = 0.f;
+        float PingFreqL = 2800.f, PingFreqR = 3400.f;
+        float PingDecayL = 0.992f, PingDecayR = 0.992f;
+
+        // GT3 racing brake squeal (2.8-7.5 kHz 3-mode harmonic stick-slip resonator).
+        float BrkSqPhaseL[3] = {0.f, 0.f, 0.f};
+        float BrkSqPhaseR[3] = {0.21f, 0.47f, 0.73f};
+        float BrkSqModPhase = 0.f;
+
+        // Speed-locked slotted-disc whir (300-900 Hz) & caliper groan low-pass.
+        float DiscWhirPhaseL = 0.f, DiscWhirPhaseR = 0.19f;
+        float DiscGroanLpL = 0.f, DiscGroanLpR = 0.f;
+
+        // Bosch M5 ABS hydraulic solenoid chatter (8-16 Hz) synced to ValveState & Duty.
+        float AbsCyclePhaseL = 0.f, AbsCyclePhaseR = 0.03f;
+        float AbsPulseEnvL = 0.f, AbsPulseEnvR = 0.f;
+        float AbsClickEnvL = 0.f, AbsClickEnvR = 0.f;
+        float AbsThumpPhaseL = 0.f, AbsThumpPhaseR = 0.f;
+        float AbsClickPhaseL = 0.f, AbsClickPhaseR = 0.f;
+        uint8 PrevValveState[NumWheels] = {0, 0, 0, 0};
+
+        void Reset()
+        {
+            *this = FTiresBrakesDsp{};
+        }
+    };
 
     TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Bank;
     FFrame State;
@@ -150,6 +213,7 @@ private:
     double GravelPos = 0.0;
     double WindPos = 0.0;
     double BrakePos = 0.0;
+    FTiresBrakesDsp TiresBrakes;
 
     // Drive envelopes and event detectors.
     float ShiftTime = 0.f, Cut = 0.f, Blip = 0.f, Lift = 0.f;

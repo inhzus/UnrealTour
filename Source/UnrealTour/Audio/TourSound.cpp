@@ -89,6 +89,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     for (int32 I = 0; I < FSampleBank::Gt3OffCount; ++I) Gt3OffPos[I] = double(I * 2111);
     Gt3GearboxPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
+    TiresBrakes.Reset();
 
     ShiftTime = 0.f;
     Cut = Target.bPhysicsGearbox ? Unit(Target.PhysicsShiftCut) : 0.f;
@@ -280,6 +281,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.Road.TurfSlip += SubFast * (Target.Road.TurfSlip - State.Road.TurfSlip);
         State.Road.Loose += SubFast * (Target.Road.Loose - State.Road.Loose);
         State.Road.BrakeLoad += SubFast * (Target.Road.BrakeLoad - State.Road.BrakeLoad);
+        State.Wheel = Target.Wheel;
     }
 
     Mixer.BeginSubBlock(SubCount);

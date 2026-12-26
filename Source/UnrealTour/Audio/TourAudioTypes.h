@@ -132,11 +132,15 @@ struct FWheelTelemetry
     float TireWear[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float KerbFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float GrassFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float GravelFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float OffTrackFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float HeightRangeM[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float WheelWetness[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float NominalLoadN[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     int8 SurfaceKind[NumWheels] = {0, 0, 0, 0}; // TourTire::ESurface index (0=Dry,1=Wet,2=Kerb,3=Grass,4=Gravel)
     uint8 bWheelLocked[NumWheels] = {0, 0, 0, 0};
     uint8 bWheelSpinning[NumWheels] = {0, 0, 0, 0};
+    uint8 CompoundKind = 0; // 0=GT3 Racing Slick, 1=SU7 Road Sport, 2=Wet Intermediate
 
     // Per-wheel brake hydraulics, thermal & ABS solenoid valve telemetry.
     float BrakePressureBar[NumWheels] = {0.f, 0.f, 0.f, 0.f};
@@ -145,10 +149,12 @@ struct FWheelTelemetry
     float BrakeDiscTempC[NumWheels] = {40.f, 40.f, 40.f, 40.f};
     float BrakePadTempC[NumWheels] = {40.f, 40.f, 40.f, 40.f};
     float BrakeAbsDuty[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float MaxBrakeTorqueNm[2] = {0.f, 0.f}; // [0]=front corner, [1]=rear corner full-pedal reference (0 -> profile default)
     uint8 BrakeAbsValveState[NumWheels] = {0, 0, 0, 0}; // 0=Apply, 1=Hold, 2=Dump
 
     // Aggregate surface, assist & underbody telemetry.
     float Wetness = 0.f;
+    float KerbRibPitchM = 0.667f;
     float FloorBottomingForceN = 0.f;
     float AssistDriveCut = 0.f;
     float BrakePedal = 0.f;

@@ -2156,4 +2156,553 @@ bool FTourAudioStage1BusInfraTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioStage2TiresBrakesTest, "UnrealTour.Audio.Stage2TiresAndBrakes",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioStage2TiresBrakesTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    struct FStage2Metrics
+    {
+        double RmsL = 0., RmsR = 0., Rms = 0.;
+        double CentroidHz = 0.;
+        double Band200To1100PeakHz = 0.;
+        double Band1500To6000Rms = 0.;
+        double Band2800To7500Rms = 0.;
+        double Band2000To7200Rms = 0.;
+        double BandLowRms = 0.; // 50-450 Hz
+        double AbsEnv8To16Hz = 0.;
+        float Peak = 0.f;
+        bool bFinite = true;
+    };
+
+    auto AnalyzeFrame = [&](const TourSound::FFrame& Frame, int32 Blocks = 56, int32 Skip = 20) -> FStage2Metrics
+    {
+        TourSound::FVoice V(Rate);
+        FStage2Metrics M;
+        const int32 KeptBlocks = FMath::Max(1, Blocks - Skip);
+        TArray<float> Mono;
+        Mono.Reserve(KeptBlocks * Blk);
+        double SumL = 0., SumR = 0.;
+        int32 Samples = 0;
+
+        for (int32 B = 0; B < Blocks; ++B)
+        {
+            V.Render(Frame, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                M.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                M.Peak = FMath::Max(M.Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                if (B >= Skip)
+                {
+                    SumL += double(L) * L;
+                    SumR += double(R) * R;
+                    Mono.Add(0.5f * (L + R));
+                    ++Samples;
+                }
+            }
+        }
+        M.RmsL = FMath::Sqrt(SumL / double(FMath::Max(Samples, 1)));
+        M.RmsR = FMath::Sqrt(SumR / double(FMath::Max(Samples, 1)));
+        M.Rms = FMath::Sqrt((SumL + SumR) / (2. * double(FMath::Max(Samples, 1))));
+
+        // Radix-2 4096-point Hann FFT for band RMS, centroid, and dominant whir peak frequency.
+        constexpr int32 N = 4096;
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        const int32 Start = FMath::Max(0, (Mono.Num() - N) / 2);
+        const int32 Len = FMath::Min(N, Mono.Num());
+        double WinSqSum = 0.;
+        for (int32 I = 0; I < Len; ++I)
+        {
+            const double W = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+            Re[I] = double(Mono[Start + I]) * W;
+            WinSqSum += W * W;
+        }
+        for (int32 I = 1, J = 0; I < N; ++I)
+        {
+            int32 Bit = N >> 1;
+            for (; J & Bit; Bit >>= 1) J ^= Bit;
+            J ^= Bit;
+            if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+        }
+        for (int32 Step = 2; Step <= N; Step <<= 1)
+        {
+            const double Ang = -2.0 * UE_DOUBLE_PI / double(Step);
+            const double WLenR = FMath::Cos(Ang), WLenI = FMath::Sin(Ang);
+            for (int32 I = 0; I < N; I += Step)
+            {
+                double WR = 1.0, WI = 0.0;
+                const int32 Half = Step >> 1;
+                for (int32 J = 0; J < Half; ++J)
+                {
+                    const double UR = Re[I + J], UI = Im[I + J];
+                    const double VR = Re[I + J + Half] * WR - Im[I + J + Half] * WI;
+                    const double VI = Re[I + J + Half] * WI + Im[I + J + Half] * WR;
+                    Re[I + J] = UR + VR; Im[I + J] = UI + VI;
+                    Re[I + J + Half] = UR - VR; Im[I + J + Half] = UI - VI;
+                    const double NextWR = WR * WLenR - WI * WLenI;
+                    WI = WR * WLenI + WI * WLenR;
+                    WR = NextWR;
+                }
+            }
+        }
+        const double BinHz = double(Rate) / double(N);
+        const double NormScale = 2.0 / (double(N) * FMath::Max(WinSqSum, 1.0));
+        double TotP = 1e-18, NumCent = 0.;
+        double P15_60 = 0., P28_75 = 0., P20_72 = 0., PLow = 0.;
+        double BestWhirP = -1.0, BestWhirHz = 0.0;
+        for (int32 K = 1; K <= N / 2; ++K)
+        {
+            const double Hz = double(K) * BinHz;
+            const double P = (Re[K] * Re[K] + Im[K] * Im[K]) * NormScale;
+            TotP += P;
+            NumCent += Hz * P;
+            if (Hz >= 50. && Hz <= 450.) PLow += P;
+            if (Hz >= 1500. && Hz <= 6000.) P15_60 += P;
+            if (Hz >= 2800. && Hz <= 7500.) P28_75 += P;
+            if (Hz >= 2000. && Hz <= 7200.) P20_72 += P;
+            if (Hz >= 200. && Hz <= 1100. && P > BestWhirP)
+            {
+                BestWhirP = P;
+                BestWhirHz = Hz;
+            }
+        }
+        M.CentroidHz = NumCent / TotP;
+        M.Band200To1100PeakHz = BestWhirHz;
+        M.BandLowRms = FMath::Sqrt(PLow);
+        M.Band1500To6000Rms = FMath::Sqrt(P15_60);
+        M.Band2800To7500Rms = FMath::Sqrt(P28_75);
+        M.Band2000To7200Rms = FMath::Sqrt(P20_72);
+
+        // Compute rectified-envelope modulation power in 8-16 Hz band (Bosch M5 ABS chatter).
+        // Downsample |Mono| into 4 ms bins (250 Hz envelope rate) and scan 8..16 Hz with Goertzel.
+        constexpr int32 BinSamp = 192; // 4 ms at 48 kHz -> 250 Hz env rate
+        const int32 EnvN = Mono.Num() / BinSamp;
+        if (EnvN >= 32)
+        {
+            TArray<double> Env;
+            Env.SetNumUninitialized(EnvN);
+            double EnvMean = 0.;
+            for (int32 E = 0; E < EnvN; ++E)
+            {
+                double S = 0.;
+                for (int32 K = 0; K < BinSamp; ++K) S += FMath::Abs(double(Mono[E * BinSamp + K]));
+                Env[E] = S / double(BinSamp);
+                EnvMean += Env[E];
+            }
+            EnvMean /= double(EnvN);
+            double PeakMod = 0.;
+            const double EnvRate = double(Rate) / double(BinSamp);
+            for (double FHz = 8.0; FHz <= 16.0; FHz += 0.5)
+            {
+                const double W = 2.0 * UE_DOUBLE_PI * FHz / EnvRate;
+                const double Coeff = 2.0 * FMath::Cos(W);
+                double S0 = 0., S1 = 0., S2 = 0.;
+                for (int32 E = 0; E < EnvN; ++E)
+                {
+                    const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(E) / double(EnvN - 1)));
+                    S0 = (Env[E] - EnvMean) * Win + Coeff * S1 - S2;
+                    S2 = S1; S1 = S0;
+                }
+                const double Mag = FMath::Sqrt(FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.)) / double(EnvN);
+                PeakMod = FMath::Max(PeakMod, Mag);
+            }
+            M.AbsEnv8To16Hz = PeakMod;
+        }
+        return M;
+    };
+
+    auto MakeTireFrame = [](float SpeedKph, TourSound::EVehicleProfile Prof = TourSound::EVehicleProfile::GT3_V10)
+    {
+        TourSound::FFrame F;
+        F.Profile = Prof;
+        F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Rivals = 0.f; F.Impacts = 0.f;
+        F.Tires = 1.f; F.Brakes = 1.f; F.Ambience = 0.f;
+        F.SpeedKph = SpeedKph;
+        F.Wheel.bValid = true;
+        F.Wheel.CompoundKind = (Prof == TourSound::EVehicleProfile::GT3_V10) ? 0u : 1u;
+        const float NomF = (Prof == TourSound::EVehicleProfile::GT3_V10) ? 3500.f : 6000.f;
+        const float NomR = (Prof == TourSound::EVehicleProfile::GT3_V10) ? 4000.f : 6000.f;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            F.Wheel.NominalLoadN[I] = (I < 2) ? NomF : NomR;
+            F.Wheel.LoadN[I] = F.Wheel.NominalLoadN[I];
+            F.Wheel.EffectiveAlphaPeakDeg[I] = 7.5f;
+            F.Wheel.SurfaceKind[I] = 0;
+        }
+        return F;
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Stereo Left vs Right Separation: FL Lockup, FR Lockup & L/R Kerb Hits
+    // ------------------------------------------------------------------
+    const FStage2Metrics DryRoll = AnalyzeFrame(MakeTireFrame(140.f));
+
+    TourSound::FFrame FlLock = MakeTireFrame(140.f);
+    FlLock.Wheel.SlipRatio[0] = -1.0f;
+    FlLock.Wheel.bWheelLocked[0] = 1u;
+    const FStage2Metrics FlLockM = AnalyzeFrame(FlLock);
+
+    TourSound::FFrame FrLock = MakeTireFrame(140.f);
+    FrLock.Wheel.SlipRatio[1] = -1.0f;
+    FrLock.Wheel.bWheelLocked[1] = 1u;
+    const FStage2Metrics FrLockM = AnalyzeFrame(FrLock);
+
+    TestTrue(FString::Printf(TEXT("FL 100%% lockup pans strongly Left (L=%.4f, R=%.4f) and produces unmistakable howl vs roll (%.4f)"),
+        FlLockM.RmsL, FlLockM.RmsR, DryRoll.Rms),
+        FlLockM.bFinite && FlLockM.Peak < 0.90f && FlLockM.RmsL > FlLockM.RmsR * 2.2 && FlLockM.RmsL > DryRoll.Rms * 3.5);
+    TestTrue(FString::Printf(TEXT("FR 100%% lockup pans strongly Right (L=%.4f, R=%.4f)"), FrLockM.RmsL, FrLockM.RmsR),
+        FrLockM.bFinite && FrLockM.RmsR > FrLockM.RmsL * 2.2 && FrLockM.RmsR > DryRoll.Rms * 3.5);
+
+    TourSound::FFrame LeftKerb = MakeTireFrame(130.f);
+    LeftKerb.Wheel.KerbFraction[0] = 1.f; LeftKerb.Wheel.KerbFraction[2] = 1.f;
+    LeftKerb.Wheel.HeightRangeM[0] = 0.045f; LeftKerb.Wheel.HeightRangeM[2] = 0.045f;
+    LeftKerb.Wheel.SurfaceKind[0] = 2; LeftKerb.Wheel.SurfaceKind[2] = 2;
+    const FStage2Metrics LeftKerbM = AnalyzeFrame(LeftKerb);
+
+    TourSound::FFrame RightKerb = MakeTireFrame(130.f);
+    RightKerb.Wheel.KerbFraction[1] = 1.f; RightKerb.Wheel.KerbFraction[3] = 1.f;
+    RightKerb.Wheel.HeightRangeM[1] = 0.045f; RightKerb.Wheel.HeightRangeM[3] = 0.045f;
+    RightKerb.Wheel.SurfaceKind[1] = 2; RightKerb.Wheel.SurfaceKind[3] = 2;
+    const FStage2Metrics RightKerbM = AnalyzeFrame(RightKerb);
+
+    TestTrue(FString::Printf(TEXT("Left kerb strike localizes Left (L=%.4f > R=%.4f)"), LeftKerbM.RmsL, LeftKerbM.RmsR),
+        LeftKerbM.bFinite && LeftKerbM.RmsL > LeftKerbM.RmsR * 2.5 && LeftKerbM.RmsL > DryRoll.Rms * 2.5);
+    TestTrue(FString::Printf(TEXT("Right kerb strike localizes Right (R=%.4f > L=%.4f)"), RightKerbM.RmsR, RightKerbM.RmsL),
+        RightKerbM.bFinite && RightKerbM.RmsR > RightKerbM.RmsL * 2.5 && RightKerbM.RmsR > DryRoll.Rms * 2.5);
+
+    // ------------------------------------------------------------------
+    // 2) 3-Stage MF6.2 Lateral Slip Progression (0.60x < 0.95x < 1.25x peak-alpha)
+    //    & Signed Longitudinal Slip (100% Lockup vs Rear-Axle Wheelspin)
+    // ------------------------------------------------------------------
+    auto MakeLatFrame = [&](float AlphaNorm)
+    {
+        TourSound::FFrame F = MakeTireFrame(140.f);
+        const float SlipRad = FMath::DegreesToRadians(AlphaNorm * 7.5f);
+        for (int32 I = 0; I < 4; ++I) F.Wheel.SlipAngleRad[I] = SlipRad;
+        return F;
+    };
+    const FStage2Metrics Lat060 = AnalyzeFrame(MakeLatFrame(0.60f));
+    const FStage2Metrics Lat095 = AnalyzeFrame(MakeLatFrame(0.95f));
+    const FStage2Metrics Lat125 = AnalyzeFrame(MakeLatFrame(1.25f));
+
+    TestTrue(FString::Printf(TEXT("3-stage MF6.2 lateral progression climbs strictly: roll=%.4f < 0.6x=%.4f (%.0fHz) < 0.95x=%.4f (%.0fHz) < 1.25x=%.4f (%.0fHz)"),
+        DryRoll.Rms, Lat060.Rms, Lat060.CentroidHz, Lat095.Rms, Lat095.CentroidHz, Lat125.Rms, Lat125.CentroidHz),
+        Lat060.Rms > DryRoll.Rms * 1.15 &&
+        Lat095.Rms > Lat060.Rms * 1.25 &&
+        Lat125.Rms > Lat095.Rms * 1.20 &&
+        Lat095.CentroidHz > Lat060.CentroidHz * 1.05);
+
+    // Rear-axle throttle wheelspin scrub (RL/RR positive slip) vs front lockup howl.
+    TourSound::FFrame RearSpin = MakeTireFrame(110.f);
+    RearSpin.Wheel.SlipRatio[2] = +0.42f; RearSpin.Wheel.bWheelSpinning[2] = 1u;
+    RearSpin.Wheel.SlipRatio[3] = +0.42f; RearSpin.Wheel.bWheelSpinning[3] = 1u;
+    const FStage2Metrics RearSpinM = AnalyzeFrame(RearSpin);
+    TestTrue(FString::Printf(TEXT("Rear-axle throttle wheelspin is clearly audible and deeper than front lockup (spin=%.4f/%.0fHz vs lock=%.0fHz)"),
+        RearSpinM.Rms, RearSpinM.CentroidHz, FlLockM.CentroidHz),
+        RearSpinM.bFinite && RearSpinM.Rms > DryRoll.Rms * 2.0 && RearSpinM.CentroidHz < FlLockM.CentroidHz);
+
+    // ------------------------------------------------------------------
+    // 3) Load, MF6.2 Thermal, Compound & Wetness Shaping
+    // ------------------------------------------------------------------
+    TourSound::FFrame LightLoad = MakeLatFrame(1.05f);
+    TourSound::FFrame HeavyLoad = MakeLatFrame(1.05f);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        LightLoad.Wheel.LoadN[I] *= 0.45f;
+        HeavyLoad.Wheel.LoadN[I] *= 1.85f;
+    }
+    const FStage2Metrics LightLoadM = AnalyzeFrame(LightLoad);
+    const FStage2Metrics HeavyLoadM = AnalyzeFrame(HeavyLoad);
+    TestTrue(FString::Printf(TEXT("Vertical wheel load scales tire output strongly (heavy=%.4f > light=%.4f)"),
+        HeavyLoadM.Rms, LightLoadM.Rms),
+        HeavyLoadM.Rms > LightLoadM.Rms * 1.45);
+
+    TourSound::FFrame ColdTire = MakeLatFrame(1.00f);
+    TourSound::FFrame HotTire = MakeLatFrame(1.00f);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        ColdTire.Wheel.TireTempInnerC[I] = ColdTire.Wheel.TireTempMidC[I] = ColdTire.Wheel.TireTempOuterC[I] = ColdTire.Wheel.TireFlashTempC[I] = 35.f;
+        HotTire.Wheel.TireTempInnerC[I] = HotTire.Wheel.TireTempMidC[I] = HotTire.Wheel.TireTempOuterC[I] = 135.f;
+        HotTire.Wheel.TireFlashTempC[I] = 175.f;
+    }
+    const FStage2Metrics ColdTireM = AnalyzeFrame(ColdTire);
+    const FStage2Metrics HotTireM = AnalyzeFrame(HotTire);
+    TestTrue(FString::Printf(TEXT("MF6.2 thermal shift modulates tire brightness/pitch (cold=%.0fHz > hot=%.0fHz)"),
+        ColdTireM.CentroidHz, HotTireM.CentroidHz),
+        ColdTireM.CentroidHz > HotTireM.CentroidHz * 1.04);
+
+    TourSound::FFrame Gt3Slick = MakeLatFrame(1.05f);
+    TourSound::FFrame Su7Road = MakeTireFrame(140.f, TourSound::EVehicleProfile::EV_SU7Ultra);
+    for (int32 I = 0; I < 4; ++I) Su7Road.Wheel.SlipAngleRad[I] = FMath::DegreesToRadians(1.05f * 7.5f);
+    const FStage2Metrics Gt3SlickM = AnalyzeFrame(Gt3Slick);
+    const FStage2Metrics Su7RoadM = AnalyzeFrame(Su7Road);
+    TestTrue(FString::Printf(TEXT("GT3 racing slick has sharper higher-bite centroid than SU7 road-sport tire (GT3=%.0fHz > SU7=%.0fHz)"),
+        Gt3SlickM.CentroidHz, Su7RoadM.CentroidHz),
+        Gt3SlickM.CentroidHz > Su7RoadM.CentroidHz * 1.05);
+
+    TourSound::FFrame WetRoll = MakeTireFrame(180.f);
+    WetRoll.Wheel.Wetness = 1.f;
+    for (int32 I = 0; I < 4; ++I) { WetRoll.Wheel.WheelWetness[I] = 1.f; WetRoll.Wheel.SurfaceKind[I] = 1; }
+    const FStage2Metrics DryRoll180 = AnalyzeFrame(MakeTireFrame(180.f));
+    const FStage2Metrics WetRoll180 = AnalyzeFrame(WetRoll);
+    TestTrue(FString::Printf(TEXT("Wet asphalt adds distinct 2-7.2 kHz water-spray hiss (wet=%.4f > dry=%.4f)"),
+        WetRoll180.Band2000To7200Rms, DryRoll180.Band2000To7200Rms),
+        WetRoll180.Band2000To7200Rms > DryRoll180.Band2000To7200Rms * 2.5);
+
+    // ------------------------------------------------------------------
+    // 4) Real Surface Classification: Paved Runoff vs Grass vs Gravel Pebble Pings
+    // ------------------------------------------------------------------
+    // Paved runoff: even if legacy Road had BeyondEdgeCm = 450 (which used to falsely trigger grass+gravel!),
+    // Wheel telemetry with SurfaceKind=0, GrassFraction=0, GravelFraction=0 plays clean asphalt!
+    TourSound::FFrame PavedRunoff = MakeTireFrame(110.f);
+    for (int32 I = 0; I < 4; ++I) PavedRunoff.Road.AddWheel(1.f, 0.f, 0.f, 450.f, 0.f);
+    const FStage2Metrics PureAsphalt110 = AnalyzeFrame(MakeTireFrame(110.f));
+    const FStage2Metrics PavedRunoffM = AnalyzeFrame(PavedRunoff);
+    TestTrue(FString::Printf(TEXT("Paved runoff plays asphalt instead of false grass/gravel (runoff=%.4f vs asphalt=%.4f)"),
+        PavedRunoffM.Rms, PureAsphalt110.Rms),
+        FMath::Abs(PavedRunoffM.Rms - PureAsphalt110.Rms) < 0.0005 &&
+        FMath::Abs(PavedRunoffM.Band1500To6000Rms - PureAsphalt110.Band1500To6000Rms) < 0.0005);
+
+    TourSound::FFrame GrassF = MakeTireFrame(110.f);
+    for (int32 I = 0; I < 4; ++I) { GrassF.Wheel.SurfaceKind[I] = 3; GrassF.Wheel.GrassFraction[I] = 1.f; }
+    const FStage2Metrics GrassM = AnalyzeFrame(GrassF);
+
+    TourSound::FFrame GravelF = MakeTireFrame(110.f);
+    for (int32 I = 0; I < 4; ++I) { GravelF.Wheel.SurfaceKind[I] = 4; GravelF.Wheel.GravelFraction[I] = 1.f; }
+    const FStage2Metrics GravelM = AnalyzeFrame(GravelF);
+
+    TestTrue(FString::Printf(TEXT("Real gravel triggers enriched 1.5-6 kHz pebble energy (gravel=%.4f >> grass=%.4f, asphalt=%.4f)"),
+        GravelM.Band1500To6000Rms, GrassM.Band1500To6000Rms, PureAsphalt110.Band1500To6000Rms),
+        GravelM.bFinite && GrassM.BandLowRms > GrassM.Band1500To6000Rms * 3.0 &&
+        GravelM.Band1500To6000Rms > GrassM.Band1500To6000Rms * 5.0 &&
+        GravelM.Band1500To6000Rms > PureAsphalt110.Band1500To6000Rms * 3.0);
+
+    // ------------------------------------------------------------------
+    // 5) Multi-Layer GT3 Brake Realism: 2.8-7.5 kHz Squeal, 300-900 Hz Slotted Whir, 8-16 Hz ABS
+    // ------------------------------------------------------------------
+    auto MakeBrakeSoloFrame = [&](float SpeedKph, TourSound::EVehicleProfile Prof)
+    {
+        TourSound::FFrame F = MakeTireFrame(SpeedKph, Prof);
+        F.BusSoloMask = uint16(1u << static_cast<int32>(TourSound::EAudioBus::BrakesAndAssists));
+        F.Wheel.MaxBrakeTorqueNm[0] = (Prof == TourSound::EVehicleProfile::GT3_V10) ? 3800.f : 4500.f;
+        F.Wheel.MaxBrakeTorqueNm[1] = (Prof == TourSound::EVehicleProfile::GT3_V10) ? 2100.f : 2400.f;
+        return F;
+    };
+
+    // 5a) GT3 warm light-to-medium brake triggers 2.8-7.5 kHz metallic squeal vs cold brake.
+    TourSound::FFrame Gt3ColdLight = MakeBrakeSoloFrame(110.f, TourSound::EVehicleProfile::GT3_V10);
+    TourSound::FFrame Gt3WarmLight = MakeBrakeSoloFrame(110.f, TourSound::EVehicleProfile::GT3_V10);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const float Tq = (I < 2) ? 1200.f : 680.f; // ~32% light-medium race braking
+        const float Bar = (I < 2) ? 38.f : 30.f;
+        Gt3ColdLight.Wheel.BrakeFrictionTorqueNm[I] = Tq; Gt3ColdLight.Wheel.BrakePressureBar[I] = Bar;
+        Gt3ColdLight.Wheel.BrakeDiscTempC[I] = 45.f; Gt3ColdLight.Wheel.BrakePadTempC[I] = 45.f;
+
+        Gt3WarmLight.Wheel.BrakeFrictionTorqueNm[I] = Tq; Gt3WarmLight.Wheel.BrakePressureBar[I] = Bar;
+        Gt3WarmLight.Wheel.BrakeDiscTempC[I] = 320.f; Gt3WarmLight.Wheel.BrakePadTempC[I] = 290.f;
+    }
+    const FStage2Metrics ColdBrkM = AnalyzeFrame(Gt3ColdLight);
+    const FStage2Metrics WarmBrkM = AnalyzeFrame(Gt3WarmLight);
+    TestTrue(FString::Printf(TEXT("GT3 warm light brake triggers strong 2.8-7.5 kHz racing squeal (warm=%.4f >> cold=%.4f)"),
+        WarmBrkM.Band2800To7500Rms, ColdBrkM.Band2800To7500Rms),
+        WarmBrkM.bFinite && WarmBrkM.Peak < 0.90f &&
+        WarmBrkM.Band2800To7500Rms > 0.015 &&
+        WarmBrkM.Band2800To7500Rms > ColdBrkM.Band2800To7500Rms * 3.0);
+
+    // 5b) Heavy high-speed brake sweeps slotted-disc whir ~3:1 from 250 -> 80 km/h (~884 Hz -> ~283 Hz).
+    TourSound::FFrame Whir250 = MakeBrakeSoloFrame(250.f, TourSound::EVehicleProfile::GT3_V10);
+    TourSound::FFrame Whir80  = MakeBrakeSoloFrame(80.f,  TourSound::EVehicleProfile::GT3_V10);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const float Tq = (I < 2) ? 3400.f : 1900.f;
+        Whir250.Wheel.BrakeFrictionTorqueNm[I] = Tq; Whir250.Wheel.BrakeDiscTempC[I] = 90.f;
+        Whir80.Wheel.BrakeFrictionTorqueNm[I]  = Tq; Whir80.Wheel.BrakeDiscTempC[I]  = 90.f;
+    }
+    const FStage2Metrics Whir250M = AnalyzeFrame(Whir250);
+    const FStage2Metrics Whir80M  = AnalyzeFrame(Whir80);
+    const double WhirRatio = Whir250M.Band200To1100PeakHz / FMath::Max(Whir80M.Band200To1100PeakHz, 1.0);
+    TestTrue(FString::Printf(TEXT("Slotted-disc whir sweeps ~3:1 from 250->80 km/h (%.0fHz -> %.0fHz, ratio=%.2f)"),
+        Whir250M.Band200To1100PeakHz, Whir80M.Band200To1100PeakHz, WhirRatio),
+        Whir250M.Band200To1100PeakHz > 750. && Whir250M.Band200To1100PeakHz < 1020. &&
+        Whir80M.Band200To1100PeakHz > 230. && Whir80M.Band200To1100PeakHz < 360. &&
+        WhirRatio > 2.5 && WhirRatio < 3.5);
+
+    // 5c) Bosch M5 ABS solenoid chatter produces strong rhythmic 8-16 Hz modulation energy.
+    TourSound::FFrame AbsOff = MakeBrakeSoloFrame(140.f, TourSound::EVehicleProfile::GT3_V10);
+    TourSound::FFrame AbsOn  = MakeBrakeSoloFrame(140.f, TourSound::EVehicleProfile::GT3_V10);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const float Tq = (I < 2) ? 2600.f : 1500.f;
+        AbsOff.Wheel.BrakeFrictionTorqueNm[I] = Tq;
+        AbsOn.Wheel.BrakeFrictionTorqueNm[I]  = Tq;
+        AbsOn.Wheel.BrakeAbsDuty[I] = 0.55f; // ~12.4 Hz solenoid cadence
+        AbsOn.Wheel.BrakeAbsValveState[I] = 2u;
+    }
+    AbsOn.Wheel.bBrakeAbsActive = true;
+    const FStage2Metrics AbsOffM = AnalyzeFrame(AbsOff, 96, 16); // ~0.85 s window for sharp 8-16 Hz envelope resolution
+    const FStage2Metrics AbsOnM  = AnalyzeFrame(AbsOn,  96, 16);
+    TestTrue(FString::Printf(TEXT("Bosch M5 ABS chatter triggers crisp 8-16 Hz solenoid modulation (on=%.5f >> off=%.5f)"),
+        AbsOnM.AbsEnv8To16Hz, AbsOffM.AbsEnv8To16Hz),
+        AbsOnM.bFinite && AbsOnM.Peak < 0.90f &&
+        AbsOnM.AbsEnv8To16Hz > 0.004 &&
+        AbsOnM.AbsEnv8To16Hz > AbsOffM.AbsEnv8To16Hz * 3.0);
+
+    // ------------------------------------------------------------------
+    // 6) SU7 Ultra Pure EV Regen (Friction Silent) -> Smooth Carbon-Ceramic Friction Handoff
+    // ------------------------------------------------------------------
+    TourSound::FFrame Su7PureRegen = MakeBrakeSoloFrame(140.f, TourSound::EVehicleProfile::EV_SU7Ultra);
+    Su7PureRegen.Engine = 1.f;
+    Su7PureRegen.MotorRpm = 11000.f;
+    Su7PureRegen.RegenLoad = 0.85f;
+    Su7PureRegen.Wheel.BrakePedal = 0.55f; // Pedal pressed, but 100% EV regen (BrakeFrictionTorqueNm == 0)!
+    for (int32 I = 0; I < 4; ++I)
+    {
+        Su7PureRegen.Wheel.BrakeRegenTorqueNm[I] = 1600.f;
+        Su7PureRegen.Wheel.BrakeFrictionTorqueNm[I] = 0.f;
+    }
+    const FStage2Metrics Su7PureRegenBrkM = AnalyzeFrame(Su7PureRegen);
+
+    // Verify EgoPowertrain IS playing ev_su7_regen_whine on the same frame!
+    TourSound::FFrame Su7PureRegenEng = Su7PureRegen;
+    Su7PureRegenEng.BusSoloMask = uint16(1u << static_cast<int32>(TourSound::EAudioBus::EgoPowertrain));
+    const FStage2Metrics Su7PureRegenEngM = AnalyzeFrame(Su7PureRegenEng);
+
+    TestTrue(FString::Printf(TEXT("SU7 Ultra pure EV regen keeps friction brake strictly silent (brk=%.6f) while regen whine plays (eng=%.4f)"),
+        Su7PureRegenBrkM.Rms, Su7PureRegenEngM.Rms),
+        Su7PureRegenBrkM.Rms < 1e-5 && Su7PureRegenEngM.Rms > 0.05);
+
+    // Smooth regen-to-friction handoff as friction torque rises (e.g. < 5 m/s or heavy braking).
+    TourSound::FFrame Su7LightFric = MakeBrakeSoloFrame(15.f, TourSound::EVehicleProfile::EV_SU7Ultra);
+    TourSound::FFrame Su7HeavyFric = MakeBrakeSoloFrame(15.f, TourSound::EVehicleProfile::EV_SU7Ultra);
+    for (int32 I = 0; I < 4; ++I)
+    {
+        Su7LightFric.Wheel.BrakeFrictionTorqueNm[I] = (I < 2) ? 900.f : 500.f;
+        Su7HeavyFric.Wheel.BrakeFrictionTorqueNm[I] = (I < 2) ? 3200.f : 1800.f;
+    }
+    const FStage2Metrics Su7LightFricM = AnalyzeFrame(Su7LightFric);
+    const FStage2Metrics Su7HeavyFricM = AnalyzeFrame(Su7HeavyFric);
+    TestTrue(FString::Printf(TEXT("SU7 Ultra friction brake blends smoothly as friction torque rises (0=%.6f < light=%.4f < heavy=%.4f)"),
+        Su7PureRegenBrkM.Rms, Su7LightFricM.Rms, Su7HeavyFricM.Rms),
+        Su7LightFricM.Rms > 0.004 && Su7HeavyFricM.Rms > Su7LightFricM.Rms * 1.8);
+
+    // ------------------------------------------------------------------
+    // 7) Zero-Load Silence & NaN/Inf Telemetry Guard + Full-Load Stage 2 CPU Budget (< 0.5 ms)
+    // ------------------------------------------------------------------
+    TourSound::FFrame ZeroLoad = MakeTireFrame(180.f);
+    ZeroLoad.BusSoloMask = uint16(1u << static_cast<int32>(TourSound::EAudioBus::TiresAndSurface));
+    for (int32 I = 0; I < 4; ++I)
+    {
+        ZeroLoad.Wheel.LoadN[I] = 0.f;
+        ZeroLoad.Wheel.SlipRatio[I] = -1.f;
+        ZeroLoad.Wheel.KerbFraction[I] = 1.f;
+        ZeroLoad.Wheel.GravelFraction[I] = 1.f;
+    }
+    const FStage2Metrics ZeroLoadM = AnalyzeFrame(ZeroLoad);
+    TestTrue(FString::Printf(TEXT("Zero wheel load kills all Stage 2 tire & surface layers (rms=%.6f)"), ZeroLoadM.Rms), ZeroLoadM.Rms < 1e-5);
+
+    TourSound::FFrame NanFrame = MakeTireFrame(180.f);
+    NanFrame.Wheel.LoadN[0] = NAN;
+    NanFrame.Wheel.SlipAngleRad[1] = INFINITY;
+    NanFrame.Wheel.SlipRatio[2] = -INFINITY;
+    NanFrame.Wheel.BrakeFrictionTorqueNm[0] = NAN;
+    NanFrame.Wheel.BrakeDiscTempC[0] = INFINITY;
+    NanFrame.Wheel.Wetness = NAN;
+    const FStage2Metrics NanM = AnalyzeFrame(NanFrame, 16, 4);
+    TestTrue(TEXT("Non-finite Stage 2 wheel/brake telemetry never produces NaN audio"), NanM.bFinite && NanM.Peak < 0.90f);
+
+    // Full-load Stage 2 benchmark: 8-bus + 7-rival + scrapes + impacts + full Stage 2 stereo tires & multi-layer brakes!
+    {
+        TourSound::FVoice BenchV(Rate);
+        TourSound::FFrame BF;
+        BF.Profile = TourSound::EVehicleProfile::GT3_V10;
+        BF.Master = 1.f; BF.Engine = 1.f; BF.Rivals = 1.f; BF.Tires = 1.f; BF.Brakes = 1.f;
+        BF.Impacts = 0.90f; BF.Wind = 1.f; BF.Ambience = 1.f; BF.StartLights = 0.85f;
+        BF.Far = 0.5f; BF.SpeedKph = 220.f; BF.Rpm = 7600.f; BF.Gear = 4; BF.Throttle = 0.f;
+        BF.bPhysicsGearbox = true;
+        BF.Wheel.bValid = true;
+        BF.Wheel.Wetness = 0.65f;
+        BF.Wheel.bBrakeAbsActive = true;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            BF.Wheel.NominalLoadN[I] = 3600.f;
+            BF.Wheel.LoadN[I] = 4200.f;
+            BF.Wheel.SlipAngleRad[I] = FMath::DegreesToRadians(8.8f);
+            BF.Wheel.SlipRatio[I] = (I == 0) ? -0.85f : -0.18f;
+            BF.Wheel.bWheelLocked[I] = (I == 0) ? 1u : 0u;
+            BF.Wheel.EffectiveAlphaPeakDeg[I] = 7.5f;
+            BF.Wheel.KerbFraction[I] = (I % 2 == 0) ? 0.7f : 0.f;
+            BF.Wheel.GravelFraction[I] = (I == 3) ? 0.5f : 0.f;
+            BF.Wheel.WheelWetness[I] = 0.65f;
+            BF.Wheel.BrakeFrictionTorqueNm[I] = (I < 2) ? 1800.f : 950.f;
+            BF.Wheel.BrakePressureBar[I] = 42.f;
+            BF.Wheel.BrakeDiscTempC[I] = 360.f;
+            BF.Wheel.BrakeAbsDuty[I] = 0.60f;
+            BF.Wheel.BrakeAbsValveState[I] = uint8(I % 3);
+        }
+        BF.NumRivals = TourSound::MaxRivals;
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            BF.RivalSlots[R].CarIndex = R + 1;
+            BF.RivalSlots[R].Profile = (R == 3) ? TourSound::EVehicleProfile::EV_SU7Ultra : TourSound::EVehicleProfile::GT3_V10;
+            BF.RivalSlots[R].DistanceM = 7.f + 9.f * float(R);
+            BF.RivalSlots[R].Pan = (R % 2) ? 0.65f : -0.65f;
+            BF.RivalSlots[R].ExhaustDot = 0.8f;
+            BF.RivalSlots[R].SpeedKph = 225.f;
+            BF.RivalSlots[R].Rpm = 7300.f + 100.f * float(R);
+            BF.RivalSlots[R].Gear = 5;
+            BF.RivalSlots[R].Throttle = 0.95f;
+            BF.RivalSlots[R].bPhysicsGearbox = true;
+            BF.RivalSlots[R].MotorRpm = 18000.f;
+            BF.RivalSlots[R].MotorLoad = 0.85f;
+            BF.RivalSlots[R].TireScrub = (R < 2) ? 0.6f : 0.f;
+        }
+        BF.ScrapeContacts[0] = {TourSound::EImpactMaterial::HardBarrier, 0.5f, 38.f, -0.8f, 2.f, true};
+
+        for (int32 B = 0; B < 20; ++B) BenchV.Render(BF, Buf, Blk);
+        constexpr int32 BenchBlocks = 400;
+        double TotalSec = 0.;
+        float BenchPeak = 0.f;
+        bool bBenchFinite = true;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            if (B % 40 == 0)
+            {
+                BF.NumImpacts = 1;
+                BF.ImpactEvents[0] = {uint32(B / 40 + 1), TourSound::EImpactMaterial::CarToCar, 0.7f, -0.6f, 5.f, 0.4f};
+            }
+            const double T0 = FPlatformTime::Seconds();
+            BenchV.Render(BF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf)
+            {
+                bBenchFinite &= FMath::IsFinite(X);
+                BenchPeak = FMath::Max(BenchPeak, FMath::Abs(X));
+            }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        TestTrue(FString::Printf(TEXT("Stage 2 full-load 8-bus + 7-rival + stereo tires + multi-layer brakes stays < 0.5 ms/512 frames (%.3f ms, peak=%.4f)"),
+            MeanMs, BenchPeak),
+            bBenchFinite && BenchPeak < 0.90f && MeanMs < 0.5);
+
+        AddInfo(FString::Printf(TEXT("Stage2 Metrics: FL_Lock L/R=%.4f/%.4f | L_Kerb L/R=%.4f/%.4f | MF6.2 0.6/0.95/1.25=%.4f/%.4f/%.4f | Gravel 1.5-6k=%.4f vs Grass=%.4f | GT3_BrkSq 2.8-7.5k=%.4f vs Cold=%.4f | Whir 250/80=%.0f/%.0fHz (%.2fx) | ABS 8-16Hz=%.5f vs Off=%.5f | SU7 RegenBrk=%.6f | FullLoad=%.3f ms/512"),
+            FlLockM.RmsL, FlLockM.RmsR, LeftKerbM.RmsL, LeftKerbM.RmsR,
+            Lat060.Rms, Lat095.Rms, Lat125.Rms,
+            GravelM.Band1500To6000Rms, GrassM.Band1500To6000Rms,
+            WarmBrkM.Band2800To7500Rms, ColdBrkM.Band2800To7500Rms,
+            Whir250M.Band200To1100PeakHz, Whir80M.Band200To1100PeakHz, WhirRatio,
+            AbsOnM.AbsEnv8To16Hz, AbsOffM.AbsEnv8To16Hz,
+            Su7PureRegenBrkM.Rms, MeanMs));
+    }
+
+    return true;
+}
 #endif

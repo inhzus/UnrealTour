@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UnrealTour • Spa | Instrument preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#040608;color:#eef6fc;font:14px Arial,sans-serif;display:grid;place-content:center;min-height:100vh}
+main{width:min(100vw,177.77778vh);aspect-ratio:16/9;position:relative;overflow:hidden;container-type:inline-size}
+canvas,svg{position:absolute;width:100%;height:100%}
+nav{position:absolute;top:3.7%;left:3%;right:3%;display:flex;align-items:center;gap:.45cqw;font-size:.83cqw}
+b{margin-right:auto;font-size:1cqw;letter-spacing:.12em;font-style:italic}b i{color:#4de4fa}button{font:inherit;font-weight:bold;color:#c1d0dd;border:1px solid #ffffff30;background:#09111ad9;padding:.66em .95em;cursor:pointer}
+button:hover,button:focus-visible{border-color:white}button[aria-pressed=true]{color:#05151a;background:#56e5ff;border-color:#56e5ff}
+aside{position:absolute;top:10%;left:3%;font:bold .8cqw Consolas,monospace;letter-spacing:.12em;color:#cee0ed}
+svg{font-family:Arial,sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
+.pulse{animation:p .4s ease-in-out infinite alternate}@keyframes p{to{opacity:.65}}
+@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+main.clean nav,main.clean aside{opacity:0}main.guide nav{top:28%;left:26%}main.guide aside{display:none}main.guide b{display:none}main.clean:focus-within nav{opacity:1}
+</style>
+<main><canvas width="2400" height="1350"></canvas>
+<svg viewBox="0 0 1920 1080" role="img" aria-label="Driving instruments"><g id="zones"></g><g id="dash"></g></svg>
+<nav><b><i>///</i> UNREALTOUR</b><button>Normal Cruise</button><button>Heavy Braking + ABS Active</button><button>Corner Exit + TCS Active</button><button>Redline Shift</button><button>SU7 Ultra</button><button>Safe zones</button></nav><aside></aside></main>
+<script>
+// Procedural illustration, no network or image assets.
+const c=document.querySelector('canvas').getContext('2d');c.scale(1.25,1.25)
+let seed=83;function rand(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
+function poly(f,...a){c.beginPath();for(let i=0;i<a.length;i+=2)c.lineTo(a[i],a[i+1]);c.fillStyle=f;c.fill()}
+function line(f,w,...a){c.beginPath();for(let i=0;i<a.length;i+=2)c.lineTo(a[i],a[i+1]);c.strokeStyle=f;c.lineWidth=w;c.stroke()}
+function grad(y,h,...colors){let g=c.createLinearGradient(0,y,0,h);colors.forEach((v,i)=>g.addColorStop(i/(colors.length-1),v));return g}
+function box(f,x,y,w,h){c.fillStyle=f;c.fillRect(x,y,w,h)}
+box(grad(90,450,'#32465d','#8595a8','#f9d2aa'),0,0,1920,1080)
+for(let i=0;i<300;i++){let x=rand()*2000,y=130+rand()*214;poly('#f7ebd910',x-200,y,x,y-rand()*10,x+rand()*230,y)}
+for(let j=0;j<4;j++){
+let f=['#697988','#536470','#344952','#1a3036'][j]
+for(let i=0;i<1500;i++){
+let x=i*1.5,y=330+38*j+50*Math.sin(x/321-j*.6)+23*Math.cos(x/118+j)-Math.abs(x-960)*.128,h=(7+rand()*24)*(j+1)*.6
+box(f,x,y,2,600-y);poly(f,x-h*.27,y+2,x,y-h,x+h*.27,y+2)
+}}
+let sun=c.createRadialGradient(1266,327,4,1266,327,510);sun.addColorStop(0,'#fff2cf');sun.addColorStop(.09,'#ffd195a1');sun.addColorStop(1,'#ffae6a00');box(sun,0,0,1920,600)
+box('#485041',0,482,1920,400)
+// Eau Rouge and the climb beyond it
+function road(t){return [948+188*Math.exp(-((t-.055)**2)/.0018)-48*Math.exp(-((t-.166)**2)/.005),398+103*Math.min(1,t*6)+306*Math.max(0,t-.166),14+100*t+910*t*t]}
+for(let i=0;i<700;i++){
+let t=i/700,[x,y,w]=road(t),[X,Y,W]=road(t+.002)
+function strip(a,b,f){poly(f,x+a*w,y,x+b*w,y,X+b*W,Y+1,X+a*W,Y+1)}
+strip(-1.9,1.9,'#325e56');strip(-1,1,grad(398,760,'#9a9896','#646670','#313844'))
+for(let s of [-1,1]){strip(s*.98,s,'#e6dfcc');strip(s,s*1.15,Math.floor(18*Math.log(t+.04))%2?'#b1443c':'#d8c899');strip(.39*s,.63*s,'#1619211f');strip(.45*s,.52*s,'#1118270b')}
+}
+for(let i=0;i<9000;i++){let t=.2+rand()*.8,[x,y,w]=road(t);x+=(rand()*2-1)*w;line(i%2?'#ffffff14':'#0000001c',rand()*1.6,x,y,x+(x-940)*rand()*.062,y+rand()*8)}
+for(let s of [-1,1]){
+let end=960+s*1200,start=960+s*146
+for(let i=0;i<28;i++){let a=Math.pow(1.14,i)/36,b=a*1.14,x=start+s*a*1100,X=start+s*b*1100,y=503+173*a,Y=503+173*b,h=18+260*a,H=18+260*b
+poly('#17242c',x,y,X,Y,X,Y-H*.42,x,y-h*.42)
+for(let k=0;k<4;k++)line('#a4aba9',h*.049,x,y-h*(.09+k*.096),X,Y-H*(.09+k*.096))
+line('#26333d',h*.025,x,y,x,y-h*1.48,x-22*a*s,y-h*1.6)
+for(let k=0;k<13;k++)line('#27313788',.9,x,y-h*(.43+k*.08),X,Y-H*(.43+k*.08))
+}}
+poly('#26313a',90,250,720,436,720,497,90,553);poly('#101a22',55,206,752,424,721,441,30,282)
+for(let i=0;i<14;i++){let t=1-i/14;line('#85929b',2,720-600*t,435-174*t,720-600*t,490+47*t);line('#eee3cf',2,728-600*t,425-202*t,722-600*t,427-202*t)}
+for(let i=0;i<900;i++){let t=rand();box(['#bc7260','#d1cec6','#75808d','#242a31'][i%4],720-t*550,459-118*t+rand()*(11+82*t),2+t*4,3+6*t)}
+poly('#232c32',0,565,755,494,755,512,0,650);line('#bbc0b9',5,0,565,755,494)
+for(let i=0;i<10;i++){let x=1440+i*55;line('#222c33',3,x,505,x,359-i*6);poly(i%2?'#e6dcce':'#ae453a',x,359-i*6,x+38,350-i*6,x+40,377-i*6,x,382-i*6)}
+// Shadow, diffuser, wing and tail lamps of the reference car
+c.save();c.translate(874,546);c.scale(.78,.78)
+box('#171e28',-70,-4,140,9);box('#10171e',-59,-28,118,29);poly('#545b64',-62,-14,-58,-36,-40,-40,-28,-55,28,-55,40,-40,58,-36,62,-14)
+poly('#101b26',-32,-42,-24,-52,24,-52,32,-42);box('#0b1018',-69,-60,138,6)
+for(let s of [-1,1]){box('#131820',s*33,-55,4,22);c.shadowColor='#ff3014';c.shadowBlur=10;box('#ff4a35',s*53,-32,-s*30,4);c.shadowBlur=0}c.restore()
+// Roof, cage, windshield gasket and sculpted dash
+poly(grad(0,195,'#040609','#121820','#05080d'),0,0,1920,0,1920,243,1560,191,1140,168,530,175,0,227)
+for(let s of [-1,1]){let a=960+s*960;line('#05090f',185,a,795,a-s*65,437,a-s*322,116);line('#222c36',16,a-s*92,784,a-s*154,432,a-s*351,151);line('#090e15',52,a-s*65,745,a-s*172,397,a-s*381,115)}
+poly(grad(650,850,'#36414c','#141a22','#070b10'),0,570,440,678,933,705,1430,677,1920,576,1920,1080,0,1080)
+line('#070c12',9,520,682,1220,655,1530,707);line('#070c12',13,1150,672,1555,701)
+for(let i=0;i<9;i++)line('#080e15',4,1300+i*7,723+i*4,1760+i*6,641+i*4)
+line('#3b444c',2,0,741,570,808,1340,808,1920,715)
+c.strokeStyle='#070a0e';c.lineWidth=74;c.beginPath();c.arc(862,1145,386,Math.PI,2*Math.PI);c.stroke()
+line('#d39e44',32,862,722,862,795)
+let v=c.createRadialGradient(960,500,230,960,500,1020);v.addColorStop(0,'#05091214');v.addColorStop(1,'#02050ac4');box(v,0,0,1920,1080)
+let img=c.getImageData(0,0,2400,1350);for(let i=0;i<img.data.length;i+=4){let d=(rand()-.5)*10;for(let j=0;j<3;j++)img.data[i+j]+=d}c.putImageData(img,0,0)
+const white='#f2f7fc',muted='#a6bacb',dim='#536677',rule='#344655',dark='#0a1018',cyan='#55e3ff',green='#45edaa',red='#ff485a',amber='#ffb442',blue='#61aaff'
+let out='',mode=0,safe=false
+function rect(x,y,w,h,f,extra=''){out+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+f+'" '+extra+'/>'}
+function path(d,f,w=1,fill='none'){out+='<path d="'+d+'" stroke="'+f+'" stroke-width="'+w+'" fill="'+fill+'"/>'}
+function circle(x,y,r,f,fill='none',w=1){out+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" stroke="'+f+'" fill="'+fill+'" stroke-width="'+w+'"/>'}
+function txt(x,y,t,n=15,f=muted,a='middle',mono=false){out+='<text x="'+x+'" y="'+y+'" text-anchor="'+a+'" fill="'+f+'" font-size="'+n+'" '+(mono?'font-family="Consolas, monospace"':'letter-spacing="1"')+'>'+t+'</text>'}
+function panel(x,y,w,h){out+='<g transform="translate('+x+' '+y+')">';path('M0 12L12 0H'+w+'V'+(h-12)+'L'+(w-12)+' '+h+'H0Z','#607383',1,'rgba(8,15,23,.94)');rect(13,0,44,2,cyan)}
+function end(){out+='</g>'}
+const cases=[
+// gear, km/h, rpm or DC kW, throttle, brake, steering command, steer deg, lat, long, pressure, zones, status
+[4,172,6830,46,0,6,1.2,.32,.13,[186,185,188,187],[[91,87,82],[84,80,73],[99,96,89],[92,89,84]],'RWD'],
+[3,131,6420,0,97,-9,-1.8,-.41,-1.72,[191,193,188,189],[[109,103,95],[113,109,100],[97,92,88],[100,95,91]],'BLIP'],
+[2,94,6120,86,0,-21,-4.3,1.46,.58,[188,185,194,191],[[99,99,104],[86,81,74],[111,108,106],[104,99,91]],'RWD'],
+[4,212,8450,100,0,1,.2,.08,.41,[187,186,192,191],[[92,88,80],[87,84,79],[110,103,92],[104,99,93]],'SHIFT'],
+['D',224,774,83,0,3,.6,.18,.64,[241,239,247,245],[[82],[81],[96],[93]],'82% SOC']]
+function aid(x,abs,state){
+let f=state===2?(abs?amber:cyan):state?muted:dim
+out+='<g transform="translate('+x+' 179)" class="'+(state===2?'pulse':'')+'">'
+if(state===2)rect(-27,-20,54,40,f,'opacity=".16"')
+if(abs){circle(0,0,16,f,'none',2);path('M-16 -14A21 21 0 0 0 -16 14M16 -14A21 21 0 0 1 16 14',f,2);txt(0,4,'ABS',13,f,'middle',true)}
+else{path('M-15 1V-6L-11 -8L-7 -15H7L11 -8L15 -6V1ZM-11 -7H11M-12 -3H-7M7 -3H12M-9 3L-15 7L-7 11L-13 16M10 3L4 7L12 11L6 16',f,2)}
+if(!state)path('M-20 18L20 -18',muted,2.5)
+end()}
+function draw(){
+let [gear,speed,rpm,thr,brk,steer,deg,lat,long,p,temps,status]=cases[mode],ev=mode===4,shift=mode===3,abs=mode===1,tc=mode===2
+out=''
+document.querySelector('main').classList.toggle('guide',safe)
+if(safe){for(let [x,y,w,h,label] of [[48,39,348,466,'P1–8 + EXIT'],[406,39,286,76,'F3'],[700,47,200,44,'LAP INVALID'],[1190,39,362,109,'LAP'],[640,132,320,76,'START × 5'],[48,596,226,169,'MAP'],[48,774,226,84,'CONTROLS'],[492,584,615,84,'SPECTATOR / CUE'],[1120,584,172,84,'WARNINGS']]){
+rect(x*1.2,y*1.2,w*1.2,h*1.2,'#04141dd9','stroke="'+cyan+'" stroke-dasharray="7 4"');txt((x+w/2)*1.2,(y+h/2)*1.2+6,label,17,cyan)}
+rect(368,828,1184,204,'none','stroke="'+amber+'" stroke-dasharray="5 5"');txt(960,1063,'1920 × 1080   /   48 PX     •     3840 × 2160   /   96 PX',16,amber)}
+document.querySelector('#zones').innerHTML=out;out=''
+panel(368,852,332,180)
+txt(20,26,'TYRE PRESSURE',15,white,'start');txt(312,26,'kPa',16,cyan,'end')
+rect(18,37,296,1,rule)
+path('M126 79H206M166 75V150M126 144H206',dim,3);path('M157 102L166 92L175 102',muted,2)
+for(let i=0;i<4;i++){
+let r=i%2,y=78+65*(i>>1),x=r?206:96
+txt(r?312:20,y-13,['FL','FR','RL','RR'][i],14,muted,r?'end':'start')
+txt(r?312:20,y+19,p[i],34,white,r?'end':'start',true)
+temps[i].forEach((t,k)=>rect(x+(r?k:temps[i].length-1-k)*10,y-23,ev?28:8,46,t<75?blue:t<=105?green:t<120?amber:red))
+rect(r?240:85,y-23,4,46,muted)
+}end()
+panel(708,828,504,204)
+let ratio=Math.min(1,rpm/(ev?1330:8600))
+for(let i=0;i<15;i++)rect(20+31*i,12,29,8,ev?(i<15*ratio?cyan:rule):ratio>=.7+i*.02?(i<6?green:i<11?amber:red):rule,shift?'class="pulse"':'')
+for(let i=0;i<58;i++){let f=ev?cyan:i<46?white:i<53?amber:red
+rect(20+i*8,27,6,14,!ev&&i>=53?'#682632':rule)
+rect(20+i*8,27,6*Math.max(0,Math.min(1,ratio*58-i)),14,f)}
+for(let i=0;i<=4;i++){let x=20+116*i;rect(x,43,1,5,muted);txt(x,62,(ev?[0,333,665,998,1330]:[0,2150,4300,6450,8600])[i],14,muted,i===0?'start':i===4?'end':'middle',true)}
+txt(113,126,speed,78,white,'middle',true);txt(113,147,'km/h',15)
+rect(208,71,88,77,shift?red:'#142d39');rect(208,71,3,77,shift?white:cyan)
+txt(252,136,gear,82,shift?white:cyan,'middle',true)
+txt(400,121,rpm,49,shift?red:white,'middle',true);txt(400,147,ev?'DC kW':'RPM',15)
+rect(20,155,464,1,rule)
+aid(46,true,abs?2:1);aid(113,false,tc?2:shift?0:1)
+rect(158,166,1,25,rule)
+txt(221,185,ev?'AWD':shift?'MANUAL':'AUTO',16,white)
+txt(318,185,ev?'EV':'V10',16,muted)
+txt(432,185,status,17,shift?amber:cyan,'middle',true);end()
+panel(1220,852,332,180)
+let cx=78,cy=73
+for(let i=1;i<=4;i++)circle(cx,cy,14*i,i===4?dim:rule)
+path('M16 73H140M78 11V135',dim)
+for(let k=1;k<=4;k++)rect(cx+14*k,70,1,6,muted)
+let dx=28*lat,dy=-28*long
+for(let k=1;k<12;k++){let s=k/12;circle(cx+dx*s-8*Math.sin(s*Math.PI),cy+dy*s+6*Math.sin(s*Math.PI),1.6,'none',cyan+Math.round(220*s).toString(16))}
+let peakX=cx+dx*1.12,peakY=cy+dy*1.12
+circle(peakX,peakY,8,amber)
+out+='<g id="gpoint">'
+circle(cx+dx,cy+dy,6,dark,cyan,2);end()
+txt(18,147,'LAT G',13,muted,'start');txt(91,147,'LONG G',13,muted,'start')
+let signed=n=>(n<0?'−':'+')+Math.abs(n).toFixed(2)
+txt(18,169,signed(lat),19,white,'start',true);txt(91,169,signed(long),19,white,'start',true)
+rect(164,15,1,150,rule)
+for(let i=0;i<2;i++){let x=218+i*68,z=i?brk:thr,f=i?red:green
+txt(x,24,i?'BRK':'THR',14,muted)
+rect(x-13,33,26,68,rule);rect(x-13,101-.68*z,26,.68*z,f)
+for(let j=0;j<=4;j++)rect(x-21,33+17*j,5,1,muted)
+if(abs&&i)rect(x-15,31,30,72,'none','stroke="'+amber+'" stroke-width="2" class="pulse"')
+txt(x,122,z+'%',18,z?f:muted,'middle',true)}
+rect(186,134,132,6,rule);rect(252+Math.min(0,.66*steer),134,Math.abs(.66*steer),6,cyan);rect(251,130,2,14,white);rect(250+.66*steer,132,4,10,cyan)
+txt(186,166,'STEER',13,muted,'start');txt(318,166,(deg>0?'+':'')+deg.toFixed(1)+'°',18,white,'end',true);end()
+document.querySelector('#dash').innerHTML=out
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+document.querySelector('#gpoint').animate(Array.from({length:13},(_,i)=>{
+let s=i/12;return {transform:'translate('+(dx*(s-1)-8*Math.sin(s*Math.PI))+'px,'+(dy*(s-1)+6*Math.sin(s*Math.PI))+'px)'}
+}),{duration:360,easing:'ease-out'})}
+document.querySelector('aside').textContent='SPA  /  '+(ev?'SU7 ULTRA':'GT3  V10')+'     •     PREVIEW     [1–5]    [S] GUIDES    [H] HIDE UI'
+buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===5?safe:i===mode))}
+const buttons=document.querySelectorAll('button')
+buttons.forEach((b,i)=>b.onclick=()=>{if(i===5)safe=!safe;else mode=i;draw()})
+onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return
+if(/^[1-5]$/.test(e.key))buttons[+e.key-1].click()
+if(e.key.toLowerCase()==='s')buttons[5].click()
+if(e.key.toLowerCase()==='h'){document.activeElement.blur();document.querySelector('main').classList.toggle('clean')}}
+const params=new URLSearchParams(location.search)
+mode=Math.max(0,Math.min(4,parseInt(params.get('mode'))||0))
+safe=params.has('safe')
+draw()
+</script></html>

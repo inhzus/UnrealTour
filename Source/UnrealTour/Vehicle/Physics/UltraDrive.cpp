@@ -219,12 +219,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // mode (aligned with GT3 AnalogDeadzone = 0.04; compat keeps legacy binary Brake > 0).
     // No power requested during a backwards roll until forward torque arrests it near rest.
     const double Stop=FMath::Clamp(Brake,0.,1.);
+    const double RawPedal=FMath::Clamp(Pedal,0.,1.);
+    const double RawDemand=RawPedal*(PedalProgressLinear+PedalProgressQuadratic*RawPedal);
     const double ThrottleAuth=VS.bPhysicsCompat
         ? (Stop>0. ? 0. : 1.)
         : (1.-FMath::SmoothStep(BrakePriorityStart,BrakePriorityFull,Stop));
-    const double Gas=FMath::Clamp(Pedal,0.,1.)*ThrottleAuth;
+    const double Gas=RawPedal*ThrottleAuth;
     Out.BrakeInput=Stop;
-    double Demand=Gas*(.4+.6*Gas);
+    double Demand=Gas*(PedalProgressLinear+PedalProgressQuadratic*Gas);
     // Step 3: initialize/measure wheel rotational state before the brake and
     // assist controllers consume slip. The observer uses the previous
     // substep's integrated omega with the current vehicle speed.
@@ -232,6 +234,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     {
         for (int32 I=0; I<4; ++I)
         {
+            if (VS.bStartHold)
+            {
+                VS.WheelOmega[I]=0.;
+                VS.WheelSlipMeasured[I]=0.;
+                VS.WheelDynInitialized[I]=true;
+                continue;
+            }
             if (!VS.WheelDynInitialized[I])
             {
                 VS.WheelOmega[I]=FMath::IsFinite(C[I].SpeedMps) ? C[I].SpeedMps/FSpec::Radius : 0.;
@@ -371,13 +380,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // Pre-assist wheel drive torque demand (before TC/ESC/launch cuts) used by
     // TC feed-forward and wheel rotational dynamics.
     double PreAssistDriveTorqueNm[4]={0.,0.,0.,0.};
-    for (int32 I=0; I<4; ++I)
+    if (!VS.bStartHold)
     {
-        const TourUltra::FMotor& Motor=I<2 ? FrontMotor : RearMotor;
-        const int32 N=I<2 ? 2 : 1;
-        const double Rpm=Motor.Rpm(FMath::Abs(C[I].SpeedMps));
-        PreAssistDriveTorqueNm[I]=Demand*Motor.TorqueNm(Rpm)*Motor.Ratio*FSpec::GearEfficiency/
-            FMath::Max(1,N);
+        for (int32 I=0; I<4; ++I)
+        {
+            const TourUltra::FMotor& Motor=I<2 ? FrontMotor : RearMotor;
+            const int32 N=I<2 ? 2 : 1;
+            const double Rpm=Motor.Rpm(FMath::Abs(C[I].SpeedMps));
+            PreAssistDriveTorqueNm[I]=Demand*Motor.TorqueNm(Rpm)*Motor.Ratio*FSpec::GearEfficiency/
+                FMath::Max(1,N);
+        }
     }
     TourAssists::FOutput AOut;
     // Stage 7 assists active: subtle GT traction/stability/launch intervention.
@@ -388,7 +400,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AIn.SteerRad=VS.AssistSteerRad;
         AIn.YawRateRad=VS.AssistYawRateRad;
         AIn.SideslipRad=VS.AssistSideslipRad;
-        AIn.Throttle=Gas;
+        AIn.Throttle=VS.bStartHold ? 0. : Gas;
         AIn.Brake=Stop;
         AIn.Dt=Dt;
         for (int32 I=0; I<4; ++I)
@@ -419,9 +431,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AIn.DownforceN=VS.AssistDownforceN;
         AIn.WheelRadiusM=WheelRadius;
         AIn.bUseMeasuredWheelSlip=VS.AssistConfig.bUseWheelSlipSensor;
-        const double RawPedal=FMath::Clamp(Pedal,0.,1.);
-        AIn.bLaunchHold=(RawPedal>.85&&Stop>.20&&FMath::Abs(SpeedMps)<1.);
-        AIn.bLaunchArmed=((Gas>.9&&Stop<.05)||AIn.bLaunchHold)&&FMath::Abs(SpeedMps)<1.;
+        AIn.bLaunchHold=!VS.bStartHold && (RawPedal>.85&&Stop>.20&&FMath::Abs(SpeedMps)<1.);
+        AIn.bLaunchArmed=!VS.bStartHold && ((Gas>.9&&Stop<.05)||AIn.bLaunchHold)&&FMath::Abs(SpeedMps)<1.;
         AIn.BatterySoc=bGT3 ? 1. : Pack.Soc;
         AIn.MotorThermalScale=bGT3 ? 1. : FMath::Clamp(1.-FMath::Max(0.,VS.RegenState.BatteryTempC-55.)*.015,.5,1.);
         AOut=TourAssists::Step(VS.AssistState,VS.AssistConfig,AIn);
@@ -766,7 +777,59 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // One open front differential, two independent rear motors. The DC budget is
     // partitioned by rated shaft power. Solve against loaded tread speed, including
     // slip losses, so a demand near the knee or redline cannot exceed the map.
-    if (!bGT3)
+    if (!bGT3 && VS.bStartHold)
+    {
+        // Standing-start EV pre-charge hold: zero wheel drive/brake/rolling forces
+        // and zero battery traction drain while driving virtual pre-charge RPM for
+        // instrument cluster & 800V inverter whine audio.
+        const double TargetVirtual=RawPedal*EvStartHoldMaxVirtualRpm;
+        VS.StartHoldVirtualRpm+=(TargetVirtual-VS.StartHoldVirtualRpm)*
+            (1.-FMath::Exp(-Dt/EvStartHoldSpoolTauS));
+        VS.StartHoldVirtualRpm=FMath::Clamp(VS.StartHoldVirtualRpm,0.,EvStartHoldMaxVirtualRpm);
+        const double Norm=FMath::Clamp(VS.StartHoldVirtualRpm/EvStartHoldMaxVirtualRpm,0.,1.);
+        for (int32 I=0; I<4; ++I)
+        {
+            FWheel& W=Out.Wheel[I];
+            TourTire::FTireState& TS=VS.Tire[I];
+            W.DriveN=0.;
+            W.BrakeN=0.;
+            W.RollingN=0.;
+            W.RegenN=0.;
+            W.Fx=0.;
+            W.LateralN=0.;
+            W.CombinedG=0.;
+            W.Qx=0.;
+            W.Qy=0.;
+            W.AlignTorqueNm=0.;
+            W.SlipRatio=0.;
+            W.TreadMps=0.;
+            W.TcCutPerWheel=0.;
+            W.DriveCutPerWheel=0.;
+            W.TvBrakeDeltaNm=0.;
+            W.WheelDriveTorqueRequestNm=0.;
+            VS.WheelDriveTorqueRequestNm[I]=0.;
+            TS.RelaxKappa=0.;
+            TS.RelaxAlpha=0.;
+            W.RelaxKappa=0.;
+            W.RelaxAlphaRad=0.;
+            W.SlipAngleEffRad=0.;
+            W.MuScale=ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+        }
+        Out.Rpm[0]=Out.Rpm[1]=Out.Rpm[2]=VS.StartHoldVirtualRpm;
+        Out.TorqueNm[0]=Out.TorqueNm[1]=Out.TorqueNm[2]=0.;
+        Out.EngineRpm=FMath::Lerp(EvStartHoldDisplayIdleRpm,EvStartHoldDisplayPeakRpm,Norm);
+        Out.Gear=1;
+        Out.DriveN=0.;
+        Out.DriveW=0.;
+        Out.BrakeN=0.;
+        Out.RollingN=0.;
+        Out.RegenN=0.;
+        Out.RegenW=0.;
+        Out.BrakeRegenEnergyJ=0.;
+    }
+    else if (!bGT3)
+    {
+    VS.StartHoldVirtualRpm=0.;
     for (int32 M=0; M<3; ++M)
     {
         const FMotor& Motor=M==0 ? FrontMotor : RearMotor;
@@ -925,6 +988,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             Out.RollingN+=W.RollingN;
         }
     }
+    }
     if (bGT3)
     {
         // --- GT3 RWD: Huracan GT3 EVO2 5.2L NA V10, sintered race clutch,
@@ -990,8 +1054,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double RadSToRpm=60./TwoPi;
         const double Vrear=.5*(C[2].SpeedMps+C[3].SpeedMps);
         const double AbsV=FMath::Abs(Vrear);
-        const double RawPedal=FMath::Clamp(Pedal,0.,1.);
-        const bool bLaunchPreload=(RawPedal>.85 && Stop>.20 && AbsV<1.);
+        const bool bLaunchPreload=!VS.bStartHold && (RawPedal>.85 && Stop>.20 && AbsV<1.);
         auto GearRatioAt=[&](int32 G) -> double
         {
             if (G==0) return 0.;
@@ -1005,6 +1068,26 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         };
 
         // 1. Advance shift ECU timers & process manual / automatic shift logic.
+        if (VS.bStartHold)
+        {
+            // Standing-start hold: lock pre-selected 1st gear with clutch open,
+            // suppress paddle & auto shifts so the driver cannot accidentally shift
+            // into neutral or higher gears before lights-out.
+            VS.Gear=1;
+            VS.PendingGear=1;
+            VS.PendingShiftRequest=0;
+            VS.AdvisoryShiftRequest=0;
+            VS.ShiftCutTimer=0.;
+            VS.ShiftBlipTimer=0.;
+            VS.ShiftEngageTimer=0.;
+            VS.DownshiftSyncTimer=0.;
+            VS.DownshiftTorqueRampTimer=0.;
+            VS.ShiftTimer=0.;
+            VS.BlipThrottle=0.;
+            VS.bOverRevProtected=false;
+        }
+        else
+        {
         VS.ShiftCooldown=FMath::Max(0.,VS.ShiftCooldown-Dt);
         VS.ManualShiftHoldTimer=FMath::Max(0.,VS.ManualShiftHoldTimer-Dt);
         VS.bOverRevProtected=false;
@@ -1145,10 +1228,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 }
             }
         }
+        }
 
         // 2. Electronic throttle body + continuous brake priority + rev-match blip.
         double TargetThrottle=0.;
-        if (VS.ShiftBlipTimer>0.)
+        if (VS.bStartHold)
+            TargetThrottle=RawDemand;
+        else if (VS.ShiftBlipTimer>0.)
             TargetThrottle=VS.BlipThrottle;
         else if (bLaunchPreload)
             TargetThrottle=VS.EngineRpm<LaunchPreloadRpm ? .70 : 0.;
@@ -1175,7 +1261,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
 
         const double IdleError=FMath::Max(0.,Prof.IdleRpm-VS.EngineRpm);
-        const double IdleTorque=FMath::Clamp(IdleError*IdleGainNmPerRpm,0.,IdleTorqueCapNm);
+        double IdleFeedForwardNm=0.;
+        if (VS.bStartHold)
+        {
+            const double IdleRpmNorm=FMath::Clamp((Prof.IdleRpm-1000.)/FMath::Max(1.,Prof.RedlineRpm-1000.),0.,1.1);
+            const double IdleBaseFrictionNm=EngineBaseFrictionNm+Prof.EngineBrakeNm*FMath::Pow(IdleRpmNorm,1.15);
+            const double Taper=1.-FMath::SmoothStep(Prof.IdleRpm,Prof.IdleRpm+StartHoldIdleFeedForwardBandRpm,VS.EngineRpm);
+            IdleFeedForwardNm=IdleBaseFrictionNm*Taper*(1.-.85*VS.EngineThrottle);
+        }
+        const double IdleTorque=FMath::Clamp(IdleFeedForwardNm+IdleError*IdleGainNmPerRpm,0.,IdleTorqueCapNm);
 
         const double RpmNorm=FMath::Clamp((VS.EngineRpm-1000.)/FMath::Max(1.,Prof.RedlineRpm-1000.),0.,1.1);
         const double FrictionTorqueNm=(EngineBaseFrictionNm+Prof.EngineBrakeNm*FMath::Pow(RpmNorm,1.15))*
@@ -1203,8 +1297,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
 
         double TargetClutch=1.;
         // Pneumatic dog-ring upshift keeps clutch engaged (ignition cut unloads dogs);
-        // only neutral, launch preload, and downshift rev-match blip open the clutch.
-        if (VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
+        // only neutral, standing-start hold, launch preload, and downshift rev-match blip open the clutch.
+        if (VS.bStartHold || VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
             TargetClutch=0.;
         else if (AbsV<10. && VS.Gear==1)
         {
@@ -1225,9 +1319,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         {
             TargetClutch=FMath::SmoothStep(Prof.IdleRpm*.7,Prof.IdleRpm*1.15,ShaftRpm);
         }
-        const double ClutchTau=TargetClutch>VS.ClutchEngagement ? .045 : .020;
-        VS.ClutchEngagement+=(TargetClutch-VS.ClutchEngagement)*(1.-FMath::Exp(-Dt/ClutchTau));
-        VS.ClutchEngagement=FMath::Clamp(VS.ClutchEngagement,0.,1.);
+        if (VS.bStartHold)
+        {
+            VS.ClutchEngagement=0.;
+        }
+        else
+        {
+            const double ClutchTau=TargetClutch>VS.ClutchEngagement ? .045 : .020;
+            VS.ClutchEngagement+=(TargetClutch-VS.ClutchEngagement)*(1.-FMath::Exp(-Dt/ClutchTau));
+            VS.ClutchEngagement=FMath::Clamp(VS.ClutchEngagement,0.,1.);
+        }
 
         const double EngineInertia=FMath::Max(.10,Prof.EngineInertiaKgM2);
         const double OmegaEngine=VS.EngineRpm*RpmToRadS;
@@ -1268,6 +1369,48 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         VS.EngineRpm=NextOmegaEngine*RadSToRpm;
         VS.EngineTorqueNm=FMath::Max(0.,CombTorqueNm);
 
+        if (VS.bStartHold)
+        {
+            // Disengaged driveline during standing-start hold: zero axle thrust,
+            // zero wheel slip & zero tread wear while preserving V10 free-rev telemetry.
+            VS.LastAxleTorqueNm=0.;
+            VS.LsdLockTorqueNm=0.;
+            for (int32 I=0; I<4; ++I)
+            {
+                FWheel& W=Out.Wheel[I];
+                TourTire::FTireState& TS=VS.Tire[I];
+                W.DriveN=0.;
+                W.BrakeN=0.;
+                W.RollingN=0.;
+                W.RegenN=0.;
+                W.Fx=0.;
+                W.LateralN=0.;
+                W.CombinedG=0.;
+                W.Qx=0.;
+                W.Qy=0.;
+                W.AlignTorqueNm=0.;
+                W.SlipRatio=0.;
+                W.TreadMps=0.;
+                W.TcCutPerWheel=0.;
+                W.DriveCutPerWheel=0.;
+                W.WheelDriveTorqueRequestNm=0.;
+                VS.WheelDriveTorqueRequestNm[I]=0.;
+                TS.RelaxKappa=0.;
+                TS.RelaxAlpha=0.;
+                W.RelaxKappa=0.;
+                W.RelaxAlphaRad=0.;
+                W.SlipAngleEffRad=0.;
+                W.MuScale=bUseMF62
+                    ? (ThermalScale[I]*WearScale[I])
+                    : (ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.));
+            }
+            Out.DriveN=0.;
+            Out.DriveW=0.;
+            Out.BrakeN=0.;
+            Out.RollingN=0.;
+        }
+        else
+        {
         // 5. Rear-axle torque with TC/Launch cuts and mechanical RWD LSD.
         // [Real/Estimated] Half-shaft + gearbox-mount torsional unloading compliance
         // (tau = 0.020 s) during ignition cut prevents an infinitely rigid step
@@ -1515,6 +1658,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (I>=2)
                 Out.DriveW+=FMath::Max(0.,Low[I])*FMath::Abs(W.TreadMps);
         }
+        }
         // Telemetry: true engine crankshaft RPM, sequential gear, clutch, shift cut, blip, limiter, LSD.
         Out.Rpm[0]=Out.Rpm[1]=Out.Rpm[2]=VS.EngineRpm;
         Out.TorqueNm[0]=Out.TorqueNm[1]=Out.TorqueNm[2]=VS.EngineTorqueNm;
@@ -1537,7 +1681,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // unconditionally stable at 30..1920 Hz. Under active ABS/TC authority the
     // post-assist torque drives the wheel ODE near equilibrium; off-controller
     // braking/drive uses raw brake/motor request so lockup & wheelspin emerge.
-    if (VS.bWheelDynamics)
+    if (VS.bWheelDynamics && !VS.bStartHold)
     {
         constexpr double WheelInertiaKgM2=FSpec::WheelInertiaKgM2;
         int32 LockedCount=0, SpinningCount=0;
@@ -1628,16 +1772,20 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=0; I<4; ++I)
         {
             VS.WheelOmega[I]=0.;
-            VS.WheelSlipMeasured[I]=VS.Tire[I].RelaxKappa;
+            VS.WheelSlipMeasured[I]=VS.bStartHold ? 0. : VS.Tire[I].RelaxKappa;
             VS.WheelSlideScale[I]=1.;
+            VS.WheelLockTime[I]=0.;
+            VS.WheelSpinTime[I]=0.;
             VS.WheelLocked[I]=false;
             VS.WheelSpinning[I]=false;
             Out.Wheel[I].WheelOmegaRad=0.;
-            Out.Wheel[I].WheelSlipMeasured=VS.Tire[I].RelaxKappa;
+            Out.Wheel[I].WheelSlipMeasured=VS.WheelSlipMeasured[I];
             Out.Wheel[I].TireSlideScale=1.;
             Out.Wheel[I].bWheelLocked=false;
             Out.Wheel[I].bWheelSpinning=false;
         }
+        Out.WheelLockedCount=0.;
+        Out.WheelSpinningCount=0.;
     }
     // Active combined-slip/longitudinal-transient telemetry keeps the physical
     // force identity in AppliedDriveN (Fx + brake + rolling). Out.DriveN keeps

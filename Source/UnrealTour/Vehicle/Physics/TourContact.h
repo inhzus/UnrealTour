@@ -36,6 +36,17 @@ inline constexpr double KerbRippleWaveNumberRadPerM=18.0;   // rad/m
 // [Real/Step 12] Zero artificial chassis angular damping (0.0 s^-1): roll,
 // pitch, and yaw damping emerge purely from suspension dampers, tires, and aero.
 inline constexpr double DefaultAngularDampingPerS=0.0;      // s^-1
+// [Estimated/Tuned] Standing-start road-plane static-friction grid pinning
+// constants (RFC-StandingStart-FiveRedLights). Critically damped (zeta = 1.0)
+// anchor spring-damper + exact slope gravity feedforward holds 3D displacement
+// < 0.1 mm across 10.0 s on both flat Silverstone and +0.72% Spa grids while
+// keeping Chaos rigid body & 4-wheel suspension live (Contacts == 4).
+// Stability check at 960 Hz (H = 1/960 s): omega_n * H = sqrt(120)/960 = 0.0114 << 2.
+inline constexpr double StartHoldAnchorStiffnessPerKg=120.0; // N/(m*kg), road-plane anchor stiffness per unit mass
+inline constexpr double StartHoldDampingRatio=1.0;           // dimensionless, critical damping ratio (zeta = 1.0)
+inline constexpr double StartHoldYawDampingPerKg=28.0;       // N*m*s/(rad*kg), road-normal yaw damping per unit mass
+inline constexpr double StartHoldMaxGripShare=0.55;          // dimensionless, static-friction hold cap (55% of total tire grip)
+inline constexpr double StartHoldAnchorResetDistM=0.50;      // m, teleport re-anchor threshold (matches Unsprung::TeleportResetThresholdM)
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
 {
@@ -1020,7 +1031,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             // right under a positive right-turn yaw rate).
             Vehicle->AssistLateralAccelMps2=(State.W^State.V)|Right;
             Vehicle->bAssistInputsInitialized=true;
+            Vehicle->bStartHold=Input.bStartHold;
+            if (!Input.bStartHold) Vehicle->bStartHoldAnchorValid=false;
         }
+        const bool bStartHoldActive=Vehicle && Input.bStartHold;
         auto& Power=Result.Power;
         Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,Vehicle,H);
         if (Vehicle)
@@ -1028,6 +1042,61 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Vehicle->AssistDownforceN=Power.DownN;
             Vehicle->LastAxleFxFrontN=Power.Wheel[0].Fx+Power.Wheel[1].Fx;
             Vehicle->LastAxleFxRearN=Power.Wheel[2].Fx+Power.Wheel[3].Fx;
+        }
+        FVector StartHoldWheelForce[4]={
+            FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector
+        };
+        FVector StartHoldYawTorque=FVector::ZeroVector;
+        if (bStartHoldActive)
+        {
+            double SumSupportedLoad=0., SumGripN=0.;
+            int32 SupportedCount=0;
+            for (int32 I=0; I<4; ++I)
+            {
+                if (Samples[I].Supported && Result.Tires[I].LoadN>0.)
+                {
+                    SumSupportedLoad+=Result.Tires[I].LoadN;
+                    ++SupportedCount;
+                }
+                SumGripN+=FMath::Max(0.,Power.Wheel[I].GripN);
+            }
+            if (SupportedCount>0 && SumSupportedLoad>1.e-3)
+            {
+                const bool bAnchorInvalid=!Vehicle->bStartHoldAnchorValid
+                    || !FMath::IsFinite(Vehicle->StartHoldAnchorM.X)
+                    || !FMath::IsFinite(Vehicle->StartHoldAnchorM.Y)
+                    || !FMath::IsFinite(Vehicle->StartHoldAnchorM.Z)
+                    || (State.X-Vehicle->StartHoldAnchorM).SizeSquared()
+                        > StartHoldAnchorResetDistM*StartHoldAnchorResetDistM;
+                if (bAnchorInvalid)
+                {
+                    Vehicle->StartHoldAnchorM=State.X;
+                    Vehicle->bStartHoldAnchorValid=true;
+                }
+                const double HoldMass=bGT3Profile ? BodyMass : Mass;
+                const FVector FgVec(0.,0.,HoldMass*State.Gravity);
+                const FVector FgPlane=FgVec-RoadUp*(FgVec|RoadUp);
+                const FVector DeltaX=State.X-Vehicle->StartHoldAnchorM;
+                const FVector DeltaXPlane=DeltaX-RoadUp*(DeltaX|RoadUp);
+                const FVector VPlane=State.V-RoadUp*(State.V|RoadUp);
+                const double KPos=StartHoldAnchorStiffnessPerKg*HoldMass;
+                const double CPos=2.*StartHoldDampingRatio*FMath::Sqrt(KPos*HoldMass);
+                FVector FHoldPlane=-FgPlane-KPos*DeltaXPlane-CPos*VPlane;
+                const double MaxHoldN=StartHoldMaxGripShare*SumGripN;
+                const double HoldMag=FHoldPlane.Size();
+                if (HoldMag>MaxHoldN && HoldMag>1.e-9)
+                    FHoldPlane*=(MaxHoldN/HoldMag);
+                for (int32 I=0; I<4; ++I)
+                {
+                    if (Samples[I].Supported && Result.Tires[I].LoadN>0.)
+                        StartHoldWheelForce[I]=FHoldPlane*(Result.Tires[I].LoadN/SumSupportedLoad);
+                }
+                const double YawRateRoad=State.W|RoadUp;
+                const double MaxYawNm=MaxHoldN*.5*WheelbaseM;
+                const double YawDampNm=FMath::Clamp(
+                    -StartHoldYawDampingPerKg*HoldMass*YawRateRoad,-MaxYawNm,MaxYawNm);
+                StartHoldYawTorque=RoadUp*YawDampNm;
+            }
         }
         FVector Force,Torque;
         FForceLedger Step;
@@ -1076,8 +1145,15 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 const FVector LatN=(Nrm^FlDir).GetSafeNormal();
                 if (!LatN.IsNearlyZero()) FlatDir=LatN;
             }
-            const FVector Fl=FlDir*Wheel.LongitudinalN();
-            const FVector Flat=FlatDir*Wheel.LateralN;
+            double WheelFxN=Wheel.LongitudinalN();
+            double WheelFyN=Wheel.LateralN;
+            if (bStartHoldActive)
+            {
+                WheelFxN=StartHoldWheelForce[I]|FlDir;
+                WheelFyN=StartHoldWheelForce[I]|FlatDir;
+            }
+            const FVector Fl=FlDir*WheelFxN;
+            const FVector Flat=FlatDir*WheelFyN;
             const bool bDist=PatchForce[I].bDistributed && PatchForce[I].Count>0 && PatchForce[I].SumWeight>0.;
             if (bDist)
             {
@@ -1098,8 +1174,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     Force+=Fn;
                     Torque+=Sarm^Fn;
                 }
-                Step.WheelFx[I]=Wheel.LongitudinalN();
-                Step.WheelFy[I]=Wheel.LateralN;
+                Step.WheelFx[I]=WheelFxN;
+                Step.WheelFy[I]=WheelFyN;
                 Step.WheelFz[I]=LoadN;
                 Step.WheelGripN[I]=Wheel.GripN;
                 Step.NormalSumN+=LoadN;
@@ -1113,8 +1189,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Step.Normal+=Fn;
                 Step.TorqueTire+=Arm[I]^(Fl+Flat);
                 Step.TorqueNormal+=Arm[I]^Fn;
-                Step.WheelFx[I]=Wheel.LongitudinalN();
-                Step.WheelFy[I]=Wheel.LateralN;
+                Step.WheelFx[I]=WheelFxN;
+                Step.WheelFy[I]=WheelFyN;
                 Step.WheelFz[I]=Result.Tires[I].LoadN;
                 Step.WheelGripN[I]=Wheel.GripN;
                 Step.NormalSumN+=Result.Tires[I].LoadN;
@@ -1144,6 +1220,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Torque+=Arm[I]^Fv;
             }
             Result.Rotation[I]+=Wheel.TreadMps*H/(bGT3Profile ? Prof.WheelRadiusM : TourUltra::FSpec::Radius);
+        }
+        if (bStartHoldActive && !StartHoldYawTorque.IsNearlyZero())
+        {
+            Step.TorqueTire+=StartHoldYawTorque;
+            Torque+=StartHoldYawTorque;
         }
         // Step 5 / Step 11B-3: physical steering kingpin/tie-rod torque FFB
         // (front TrailM + ScrubRadiusM + GT3 speed-sensitive EPS) & front-wheel

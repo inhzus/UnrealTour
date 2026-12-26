@@ -432,6 +432,7 @@ void FTourContactSim::Invalidate()
 {
     ++Epoch;
     FfbChannel->Reset();
+    Car.TireState.bStartHoldAnchorValid=false;
     Contacts=4;
     Slip=Kerb=0.;
     for (int32 I=0; I<4; ++I) { Beyond[I]=0.; Amount[I]=0.; Patches[I]=TourUltra::FContact{}; }

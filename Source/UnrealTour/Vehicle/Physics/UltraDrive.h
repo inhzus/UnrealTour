@@ -83,6 +83,20 @@ namespace TourUltra
     inline constexpr double AutoDownPowerLugRpm=2800.;     // rpm, power-on severe lugging recovery downshift floor
     // [Tuned] Standstill speed below which coasting resets RelaxKappa directly to steady KappaTarget.
     inline constexpr double CoastRelaxResetSpeedMps=1.0;   // m/s, standstill coast relaxation reset ceiling
+    // [Tuned] Progressive throttle pedal curve coefficients: Demand(p) = p * (Linear + Quadratic * p).
+    inline constexpr double PedalProgressLinear=.4;        // dimensionless, linear term of progressive throttle curve
+    inline constexpr double PedalProgressQuadratic=.6;     // dimensionless, quadratic term of progressive throttle curve
+    // [Estimated] Bosch MS6.4 GT3 idle-air control valve (IACV) friction feedforward taper band above IdleRpm
+    // during standing-start hold: cancels proportional-only idle droop (~57 rpm) so 0% throttle holds exact IdleRpm (1450 rpm)
+    // without interfering with high-RPM blip overrun deceleration.
+    inline constexpr double StartHoldIdleFeedForwardBandRpm=250.; // rpm, IACV feedforward taper width above IdleRpm
+    // [Tuned] Xiaomi SU7 Ultra standing-start stationary pre-charge virtual motor RPM & display curve
+    // (RFC-StandingStart-FiveRedLights): zero wheel torque & zero traction power while bStartHold==true,
+    // driving audible 800V inverter/rotor whine (0..12000 rpm) and instrument cluster rev bar (950..6800 rpm).
+    inline constexpr double EvStartHoldMaxVirtualRpm=12000.;   // rpm, stationary pre-charge virtual motor RPM ceiling
+    inline constexpr double EvStartHoldSpoolTauS=.140;         // s, first-order virtual pre-charge spool time constant
+    inline constexpr double EvStartHoldDisplayIdleRpm=950.;    // rpm, EV instrument cluster idle RPM baseline during hold
+    inline constexpr double EvStartHoldDisplayPeakRpm=6800.;   // rpm, EV full-throttle stationary pre-charge display RPM (< 8200 redline)
 
     // Per-vehicle chassis, engine, gearbox and aero parameters. Defaults are
     // the calibrated SU7 Ultra production values, so existing SU7 callers stay
@@ -346,6 +360,12 @@ namespace TourUltra
         TourTireMF62::FThermal3ZoneParams Thermal3ZoneParams;
         TourTireMF62::FThermal3ZoneState Thermal3Zone[4];
         double LastSyncedTreadC[4]={78.,78.,78.,78.};
+        // Standing-start 10 s grid hold state (RFC-StandingStart-FiveRedLights):
+        // synchronized per substep from TourContact::FControls::bStartHold.
+        bool bStartHold=false;
+        double StartHoldVirtualRpm=0.;
+        bool bStartHoldAnchorValid=false;
+        FVector StartHoldAnchorM=FVector::ZeroVector;
         void Reset()
         {
             Params=TourTire::FParams();
@@ -487,6 +507,10 @@ namespace TourUltra
             bLimiterActive=false;
             bOverRevProtected=false;
             bManualShiftMode=false;
+            bStartHold=false;
+            StartHoldVirtualRpm=0.;
+            bStartHoldAnchorValid=false;
+            StartHoldAnchorM=FVector::ZeroVector;
             if (Profile.bGT3())
             {
                 // Named Huracan GT3 EVO2 physical tire & brake hardware parameters:
@@ -740,6 +764,10 @@ namespace TourUltra
             TourBrakeDrivetrain::ResetState(RegenState,RegenSpec);
             TourBrakeSurface::ResetState(BrakeSurfaceState);
             bBrakeSurfaceActive=false;
+            bStartHold=false;
+            StartHoldVirtualRpm=0.;
+            bStartHoldAnchorValid=false;
+            StartHoldAnchorM=FVector::ZeroVector;
         }
         FVehicleState() { Reset(); }
     };

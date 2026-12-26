@@ -155,4 +155,102 @@ bool FTourTrackLimitsTest::RunTest(const FString&)
     TestEqual(TEXT("Subsequent clean lap is credited"), Lap.Count, 1);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourStandingStartStateMachineTest, "UnrealTour.Drive.StandingStartStateMachine",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourStandingStartStateMachineTest::RunTest(const FString&)
+{
+    using namespace TourStart;
+
+    // 1. Verify exact 10.0 s five-red-lights timeline at 60 Hz & 120 Hz.
+    for (int32 Fps : {60, 120})
+    {
+        const double Dt = 1.0 / double(Fps);
+        FTourStartSequenceState St;
+        St.Reset(true);
+        TestEqual(TEXT("Starts in Staging"), St.Phase, ETourStartPhase::Staging);
+        TestTrue(TEXT("Hold active at T=0"), St.IsHoldActive());
+        TestEqual(TEXT("Zero lights lit at T=0"), St.LitRedLights, 0);
+        TestEqual(TEXT("Countdown ceiling 10 at T=0"), St.CountdownCeilingSeconds(), 10);
+
+        TArray<double> LightTimes;
+        double GoTime = -1.0;
+        for (int32 Frame = 1; Frame <= Fps * 12; ++Frame)
+        {
+            const FStartSequenceEvent Ev = St.Advance(Dt, false);
+            const double T = Frame * Dt;
+            if (Ev.Kind == EStartEventKind::RedLightLit)
+            {
+                TestEqual(TEXT("Sequential light index"), Ev.LightIndex, LightTimes.Num() + 1);
+                LightTimes.Add(T);
+            }
+            else if (Ev.Kind == EStartEventKind::LightsOutGo)
+            {
+                TestTrue(TEXT("LightsOutGo fires exactly once"), GoTime < 0.0);
+                GoTime = T;
+            }
+            if (T < 9.95)
+            {
+                TestTrue(TEXT("Held before 10s"), St.IsHoldActive());
+                TestEqual(TEXT("RaceElapsedS frozen at 0 while held"), St.RaceElapsedS, 0.0);
+            }
+            if (T > 10.05 && T < 10.95)
+            {
+                TestEqual(TEXT("GoBanner active after launch"), St.Phase, ETourStartPhase::GoBanner);
+                TestFalse(TEXT("Hold released at GoBanner"), St.IsHoldActive());
+                TestTrue(TEXT("GoBanner full alpha during hold"), FMath::IsNearlyEqual(St.GoBannerAlpha, 1.0f, 1e-3f));
+            }
+        }
+        TestEqual(TEXT("Exactly 5 red light events fired"), LightTimes.Num(), 5);
+        for (int32 I = 0; I < LightTimes.Num(); ++I)
+        {
+            const double Expected = 5.0 + double(I);
+            TestTrue(TEXT("Red light fires at exact 1 Hz cadence"), FMath::Abs(LightTimes[I] - Expected) <= Dt + 1e-6);
+        }
+        TestTrue(TEXT("LightsOutGo fires at exact 10.0 s"), FMath::Abs(GoTime - 10.0) <= Dt + 1e-6);
+        TestEqual(TEXT("Transitions to Active after 11.5 s"), St.Phase, ETourStartPhase::Active);
+        TestFalse(TEXT("HUD hidden once Active"), St.IsHudVisible());
+        TestTrue(TEXT("RaceElapsedS measures time since 10.0 s"), FMath::IsNearlyEqual(St.RaceElapsedS, 2.0, Dt + 1e-6));
+    }
+
+    // 2. Verify F1 Settings pause freezes countdown cleanly.
+    {
+        FTourStartSequenceState St;
+        St.Reset(true);
+        St.Advance(4.5, false);
+        const FStartSequenceEvent PausedEv = St.Advance(2.0, true);
+        TestEqual(TEXT("No event while paused"), PausedEv.Kind, EStartEventKind::None);
+        TestTrue(TEXT("ElapsedS frozen while paused"), FMath::IsNearlyEqual(St.ElapsedS, 4.5, 1e-9));
+        TestEqual(TEXT("Still Staging while paused"), St.Phase, ETourStartPhase::Staging);
+        const FStartSequenceEvent ResumedEv = St.Advance(0.6, false);
+        TestEqual(TEXT("Light 1 fires after unpause"), ResumedEv.Kind, EStartEventKind::RedLightLit);
+        TestEqual(TEXT("Light 1 index"), ResumedEv.LightIndex, 1);
+    }
+
+    // 3. Verify SkipImmediate & CLI auto-skip priority matrix.
+    {
+        FTourStartSequenceState Skipped;
+        Skipped.Reset(false);
+        TestEqual(TEXT("SkipImmediate enters Active"), Skipped.Phase, ETourStartPhase::Active);
+        TestFalse(TEXT("SkipImmediate has no hold"), Skipped.IsHoldActive());
+        Skipped.Advance(1.25, false);
+        TestTrue(TEXT("Skipped RaceElapsedS tracks total time"), FMath::IsNearlyEqual(Skipped.RaceElapsedS, 1.25, 1e-9));
+
+        TestTrue(TEXT("Interactive game enables countdown"),
+            ShouldEnableFromCommandLine(TEXT("-game -TourMenu"), false, false, false, false, false, false, false, 0));
+        TestFalse(TEXT("-TourSkipStartCountdown disables countdown"),
+            ShouldEnableFromCommandLine(TEXT("-game -TourSkipStartCountdown"), false, false, false, false, false, false, false, 0));
+        TestFalse(TEXT("Auto-skip in Smoke"),
+            ShouldEnableFromCommandLine(TEXT("-game -TourSmoke"), false, true, false, false, false, false, false, 0));
+        TestFalse(TEXT("Auto-skip in bounded AI laps"),
+            ShouldEnableFromCommandLine(TEXT("-game -TourAI -TourAILaps=2"), false, false, false, false, false, false, false, 2));
+        TestFalse(TEXT("Auto-skip in regular TourHudShot"),
+            ShouldEnableFromCommandLine(TEXT("-game -TourHudShot=out.png"), false, false, false, false, false, false, false, 0));
+        TestTrue(TEXT("-TourForceStartCountdown overrides TourHudShot & AI laps"),
+            ShouldEnableFromCommandLine(TEXT("-game -TourForceStartCountdown -TourHudShot=out.png"), false, false, false, false, false, false, false, 2));
+        TestFalse(TEXT("-TourSkipStartCountdown wins over Force"),
+            ShouldEnableFromCommandLine(TEXT("-TourSkipStartCountdown -TourForceStartCountdown"), false, false, false, false, false, false, false, 0));
+    }
+    return true;
+}
 #endif

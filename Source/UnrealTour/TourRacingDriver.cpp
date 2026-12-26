@@ -1405,4 +1405,15 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LastTelemetry.bTrailBraking = (Brake > .05f) && (FMath::Abs(Steering) > .08f) && (RLat > .12);
     LastTelemetry.bOffLineBrakeCompActive = bOffLineBrakeComp;
 }
+
+float ComputeGridLaunchRevPedal(
+    TourStart::ETourStartPhase /*Phase*/,
+    double /*PhaseElapsedS*/,
+    int32 /*LitRedLights*/,
+    int32 /*CarIndex*/,
+    EAIPersonality /*Personality*/)
+{
+    // Phase 2B (ai): personality-flavored grid warm-up blips and launch-RPM hold.
+    return 0.f;
+}
 }

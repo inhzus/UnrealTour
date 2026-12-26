@@ -255,6 +255,11 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
         Instruments.bLimiterActive = Powertrain.bLimiterActive;
         Instruments.bOverRevProtected = Powertrain.bOverRevProtected;
     }
+    else if (IsStartHoldActive() && Powertrain.EngineRpm > 0.)
+    {
+        Instruments.Gear = 1;
+        Instruments.Rpm = Powertrain.EngineRpm;
+    }
     else Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
 }
 
@@ -478,10 +483,21 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Brake = 1.f;
         Input = 0.f;
     }
+    const bool bStartHold = IsStartHoldActive();
     const auto& Layout = Body->Layout();
     // Aim from the rear axle at a point ahead on the road. Both drivers
     // feed normalized controls through the same filter and tires as a gamepad.
-    if (Racer)
+    if (Racer && bStartHold)
+    {
+        const TourStart::FTourStartSequenceState& StartState = GetStartSequence();
+        Input = 0.f;
+        Brake = 0.f;
+        Pedal = TourDrive::ComputeGridLaunchRevPedal(
+            StartState.Phase, StartState.ElapsedS, StartState.LitRedLights,
+            DriverIdentity.CarIndex, DriverIdentity.Personality);
+        TargetSpeed = 0.;
+    }
+    else if (Racer)
     {
         if (bUltra && !bGT3)
         {
@@ -549,20 +565,20 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     BrakeInput = Brake;
     // The front tires use the filtered angle, which can lag a reversal.
     SteeringInput = bAutoDrive ? FMath::Clamp(Steer / Limit, -1.f, 1.f) : Input;
-    bRunning |= Pedal > .05f || Speed > 1.;
+    bRunning |= !bStartHold && (Pedal > .05f || Speed > 1.);
     bool OnRoad = true;
     if (!bStraight)
-        OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning);
+        OnRoad = UpdateCarTrackLimits(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
     const int32 PreviousCount = Lap.Count;
     const double PreviousLapProgress = Lap.Progress;
-    if (bRunning && !bStraight)
+    if (bRunning && !bStartHold && !bStraight)
     {
         Lap.Advance(Dt, Road.Along, Route.Length, OnRoad);
         // Reset off-track debounce cleanly on crossing Start/Finish onto a fresh lap.
         if (Lap.Count != PreviousCount || Lap.Progress + Route.Length * .5 < PreviousLapProgress)
             TrackLimits.Reset();
     }
-    if (bAutoDrive)
+    if (bAutoDrive && !bStartHold)
     {
         Leftmost = FMath::Min(Leftmost, SteeringInput);
         Rightmost = FMath::Max(Rightmost, SteeringInput);
@@ -629,14 +645,16 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bPrimaryShiftActive)
         : 0;
     TourContact::FControls PrimaryControls{Pedal, Brake, Steer, GripScale, Wetness, ManualShift};
-    auto ApplyPrimaryAI2Controls = [](auto& Controls, double Draft, int32 AdvShift)
+    auto ApplyPrimaryAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })
             Controls.AeroDraft = FMath::Clamp(Draft, 0., 1.);
         if constexpr (requires { Controls.AdvisoryShiftRequest; })
             Controls.AdvisoryShiftRequest = AdvShift;
+        if constexpr (requires { Controls.bStartHold; })
+            Controls.bStartHold = bHold;
     };
-    ApplyPrimaryAI2Controls(PrimaryControls, PrimaryDraft, PrimaryAdvisoryShift);
+    ApplyPrimaryAI2Controls(PrimaryControls, PrimaryDraft, PrimaryAdvisoryShift, bStartHold);
     const bool Scheduled = ContactSim && ContactSim->Begin(true, Road.Edge, PrimaryControls);
     if (Scheduled)
     {
@@ -910,11 +928,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     if (bAutoDrive)
     {
         PreviousSlip = MaxSlip;
-        if (Racer)
+        if (Racer && !bStartHold)
             RaceStats.Record(Dt, Lap.Count, Road.Along * .01, Speed, ThrottleInput, BrakeInput, SteeringInput,
                 Racer->LastTelemetry, CurrentRacecraftState,
                 IsValid(Circuit) ? Circuit->GetDescriptor().TelemetryZones : nullptr);
-        if (Telemetry) RecordFrame(Dt, Road, Contacts, MaxSlip, !Lap.bValid, Patches);
+        if (Telemetry && !bStartHold) RecordFrame(Dt, Road, Contacts, MaxSlip, !Lap.bValid, Patches);
         if (Lap.Count != PreviousCount)
         {
             UE_LOG(LogTemp, Display, TEXT("TOUR AI lap=%d time=%.3f s maxKph=%.1f maxError=%.3f m contactLoss=%d RTmax=%.2f LTmax=%.2f steer=%.2f..%.2f"),
@@ -925,7 +943,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             CheckMultiCarCompletion();
         }
         else if (AutoLapGoal > 0 && (Lap.Count >= AutoLapGoal || !Lap.bValid || Collisions || LostContactFrames
-            || Time > 420. * AutoLapGoal || (Telemetry && Telemetry->IsError())))
+            || GetRaceElapsedSeconds() > 420. * AutoLapGoal || (Telemetry && Telemetry->IsError())))
         {
             const bool Recorded = !Telemetry || (Telemetry->Close() && CaptureStations.IsEmpty());
             const bool Ok = Recorded && Lap.bValid && !Collisions && Lap.Count >= AutoLapGoal && LostContactFrames == 0 && MaxDeviation < 600.

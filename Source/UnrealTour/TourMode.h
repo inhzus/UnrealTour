@@ -7,6 +7,7 @@
 #include "TourDisplay.h"
 #include "TourDrive.h"
 #include "TourRoute.h"
+#include "TourStartSequence.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourHaptics.h"
 #include "Input/TourWheelDevice.h"
@@ -110,6 +111,14 @@ public:
     const TourRace::FCarTelemetryStats& GetTelemetryStats() const { return RaceStats; }
     TourRace::ERacecraftState GetRacecraftState() const { return CurrentRacecraftState; }
     bool IsParticipantCar() const { return bParticipantCar; }
+
+    // --- Standing Start 5-Red-Lights Sequence (RFC-StandingStart-FiveRedLights) ---
+    const TourStart::FTourStartSequenceState& GetStartSequence() const
+    {
+        return SessionOwner ? SessionOwner->StartSequence : StartSequence;
+    }
+    bool IsStartHoldActive() const { return GetStartSequence().IsHoldActive(); }
+    double GetRaceElapsedSeconds() const { return GetStartSequence().RaceElapsedS; }
 
     // --- Main Menu State & Actions (Mode/TourModeMenu.cpp) ---
     bool EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId);
@@ -219,6 +228,7 @@ private:
     void ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const;
     void TriggerImpactAudio(const FVector& WorldLocation, TourSound::EImpactMaterial Material, float Intensity, float Scrape);
     void PublishFocusedAudio();
+    void OnStartSequenceEvent(const TourStart::FStartSequenceEvent& Event);
     void TickMenu(float Dt);                                                 // Mode/TourModeMenu.cpp
     void HandleMenuCommand(TourMenu::EMenuCommand Command);
     void SyncMenuStage(bool bSave);
@@ -295,6 +305,8 @@ private:
     double LastGlobalImpactAudioTime = -10.;
     float LastGlobalImpactIntensity = 0.f;
     bool bMultiCarFinished = false;
+    TourStart::FTourStartSequenceState StartSequence;
+    bool bStartSequenceEnabled = false;
 
     // --- AI, Recording & Settings Runtime State ---
     TOptional<TourDrive::FRacingDriver> Racer;

@@ -6,6 +6,7 @@ void FPanel::Broadcast(const ATourDriver& Car) const
 {
     if (!Car.Settings.bHud)
     {
+        DrawStartLights(Car);
         DrawPerfOverlay(Car);
         return;
     }
@@ -17,6 +18,7 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     DrawMinimap(Car,View);
     DrawControlBar(Car,View,FocusRank);
     DrawInstrumentCluster(Car,View);
+    DrawStartLights(Car);
     DrawPerfOverlay(Car);
 }
 }

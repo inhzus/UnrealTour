@@ -65,6 +65,7 @@ struct FControls
     int32 ShiftRequest=0;         // -1 down, 0 none, +1 up (manual paddles; sets ManualShiftHoldTimer)
     double AeroDraft=0.;          // [0..1] normalized slipstream factor forwarded to Vehicle->AeroDraft
     int32 AdvisoryShiftRequest=0; // -1 down, 0 none, +1 up (AI/ECU advisory; does NOT set ManualShiftHoldTimer)
+    bool bStartHold=false;        // Standing-start 10 s grid hold: pin vehicle on road plane while allowing free revving
 };
 
 // Precomputed suspension camber/toe delta LUT from TourSuspensionGeometry

@@ -195,3 +195,8 @@ void ATourDriver::PublishFocusedAudio()
     LastAudioRpm = Sound.Rpm;
     if (DriveSound) DriveSound->Publish(Sound);
 }
+
+void ATourDriver::OnStartSequenceEvent(const TourStart::FStartSequenceEvent& /*Event*/)
+{
+    // Phase 2D (audio): route RedLightLit & LightsOutGo events into DriveSound->TriggerStartTone().
+}

@@ -235,6 +235,8 @@ void ATourDriver::InitDrive()
     LastGlobalImpactAudioTime = -10.;
     LastGlobalImpactIntensity = 0.f;
     bMultiCarFinished = false;
+    StartSequence.SkipImmediate();
+    bStartSequenceEnabled = false;
     RacecraftMemory = {};
     CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     RaceStats.Reset();
@@ -431,6 +433,10 @@ void ATourDriver::InitDrive()
         SpawnGridParticipants(GridSpec);
     }
 
+    bStartSequenceEnabled = TourStart::ShouldEnableFromCommandLine(
+        CmdLine, GIsEditor, bTest, bProbe, bLapTest, bPhoto, bStraight, bStraightTest, AutoLapGoal);
+    StartSequence.Reset(bStartSequenceEnabled);
+
     UE_LOG(LogTemp, Display, TEXT("TOUR drivetrain=%s"), bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
     UE_LOG(LogTemp, Display, TEXT("TOUR ready, body=%d mass=%.1f raceMode=%s cars=%d"),
         IsValid(Body.Get()), Chassis->GetMass(), *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num());
@@ -531,6 +537,8 @@ void ATourDriver::ReturnToGrid()
     LastGlobalImpactIntensity = 0.f;
     if (DriveSound) DriveSound->ResetDrive();
     if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    if (!bParticipantCar)
+        StartSequence.Reset(bStartSequenceEnabled);
     if (!bParticipantCar && IsSpectatorSession())
     {
         for (int32 I = 1; I < RaceCars.Num(); ++I)
@@ -563,6 +571,9 @@ void ATourDriver::Tick(float Dt)
     if (!HandleDriveSessionInput(PC, Dt, Live, bMenuBlocking)) return;
 
     Time += Dt;
+    const TourStart::FStartSequenceEvent StartEv = StartSequence.Advance(Dt, bMenuBlocking);
+    if (StartEv.Kind != TourStart::EStartEventKind::None)
+        OnStartSequenceEvent(StartEv);
     if (RaceCars.Num() > 1) UpdateRaceSession(Dt);
     if (SettingsStatusUntil > 0.f && Time > SettingsStatusUntil)
     {

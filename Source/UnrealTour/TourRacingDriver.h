@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TourRoute.h"
+#include "TourStartSequence.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
 
 namespace TourUltra { struct FVehicleState; }
@@ -321,4 +322,13 @@ private:
     bool bSteep3DCircuit = false;
     bool bHasDriven = false;
 };
+
+// Deterministic personality-flavored stationary grid launch-revving pedal [0..1]
+// during the 10 s standing-start countdown (Phase 2B implemented by ai team).
+float ComputeGridLaunchRevPedal(
+    TourStart::ETourStartPhase Phase,
+    double PhaseElapsedS,
+    int32 LitRedLights,
+    int32 CarIndex,
+    EAIPersonality Personality);
 }

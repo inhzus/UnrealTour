@@ -134,5 +134,6 @@ private:
     void DrawControlBar(const ATourDriver& Car,const ATourDriver* View,int32 FocusRank) const;
     void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawPerfOverlay(const ATourDriver& Car) const;
+    void DrawStartLights(const ATourDriver& Car) const;
 };
 }

@@ -73,7 +73,7 @@ struct FBrakeCue
 {
     int32 Turn=0;
     bool bRight=false, bBrake=false;
-    double TargetKph=0., MarginM=0.;
+    double TargetKph=0., MarginM=0., DistanceToCornerM=0.;
     double BrakePointStationM=0., ApexStationM=0.;
     bool bSharedPlanActive=false;
     void Update(double Station,double Length,double OffsetM,double SpeedMps,double Grip,double Accel,

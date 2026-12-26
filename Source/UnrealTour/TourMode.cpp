@@ -230,6 +230,10 @@ void ATourDriver::InitDrive()
     GripScale = 1.;
     ThrottleInput = BrakeInput = SteeringInput = 0.f;
     AutoBrakeAidPedal = 0.;
+    AutoBrakeAssistState = {};
+    LastCueBrakeEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
+    ManualDriverSteerDeg = 0.f;
+    CountersteerAssistState.Reset();
     Speed = 0.;
     bAutoDrive = bRunning = false;
     bRecovering = bWrongWay = bInspect = false;
@@ -578,9 +582,13 @@ void ATourDriver::ReturnToGrid()
     Powertrain = {};
     ApplyPhysicsSettings(false);
     AutoBrakeAidPedal = 0.;
+    AutoBrakeAssistState = {};
+    LastCueBrakeEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
     if (ContactSim) ContactSim->Invalidate();
     for (float& S : Spin) S = 0.f;
     Steer = 0;
+    ManualDriverSteerDeg = 0.f;
+    CountersteerAssistState.Reset();
     ThrottleInput = BrakeInput = SteeringInput = 0;
     Speed = 0.;
     LastProgress = StalledSeconds = 0;

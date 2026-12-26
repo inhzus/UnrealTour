@@ -173,6 +173,12 @@ void FPanel::Settings(const ATourDriver& Car) const
                 GlassBox(1012,478,476,34,RGB(0x1e2430,.85f),9,RGB(0xffffff,.16f));
                 Text(1026,495,FString::Printf(TEXT("DLSS INFO  ·  %s"),*SelReason),11,Mist,448);
             }
+            else if (D->Id==ESettingId::CountersteerAssist && Car.IsHardwareWheelConnected())
+            {
+                const float BannerY=float(Y+12);
+                GlassBox(1012,BannerY,476,34,RGB(0x1e2430,.85f),9,RGB(0xffffff,.16f));
+                Text(1026,BannerY+17,TEXT("WHEEL ACTIVE  ·  Bypassed on DirectInput8 steering wheel"),11,Mist,448);
+            }
         }
         if (IsDisplayDlss)
         {

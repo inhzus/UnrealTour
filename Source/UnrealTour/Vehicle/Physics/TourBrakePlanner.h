@@ -146,6 +146,7 @@ namespace TourBrakePlanner
         bool bBrake = false;
         double TargetKph = 0.;
         double MarginM = 0.;
+        double DistanceToCornerM = 0.;
         double BrakePointStationM = 0.;
         double ApexStationM = 0.;
     };

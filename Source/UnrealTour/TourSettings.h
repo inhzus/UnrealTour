@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Vehicle/Physics/TourSteering.h"
 
 namespace TourUltra { struct FVehicleState; }
 
@@ -75,6 +76,7 @@ namespace TourSettings
     enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
     enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
     enum class EPerfOverlayMode : uint8 { Off = 0, Compact = 1, Detailed = 2 };
+    using ECountersteerAssist = TourSteering::ECountersteerAssist;
 
     enum class ECategory : uint8
     {
@@ -97,6 +99,7 @@ namespace TourSettings
         TcLevel,
         TcCutLevel,
         EscLevel,
+        CountersteerAssist,
         VectorLevel,
         LaunchControl,
         ManualShiftMode,
@@ -153,6 +156,7 @@ namespace TourSettings
         double Tc2Level = 0.50;            // GT3 TC2 ignition-cut severity (N/A on SU7 EV)
         double EscLevel = 0.35;            // SU7 default 0.35; GT3 uses 0.0 unless bEscOverridden
         bool bEscOverridden = false;       // Tracks explicit user/CLI ESC override for GT3 authenticity
+        ECountersteerAssist CountersteerAssist = ECountersteerAssist::Off; // Gamepad/keyboard oversteer assist (wheel always bypassed)
         double VectorLevel = 0.30;         // SU7 Ultra dual-rear-motor EV only (N/A on RWD GT3)
         bool bLaunchControl = true;
         bool bManualShiftMode = false;     // Manual (true) vs Auto (false) sequential gearbox mode
@@ -269,6 +273,7 @@ namespace TourSettings
         TOptional<double> TcLevel;
         TOptional<double> Tc2Level;
         TOptional<double> EscLevel;
+        TOptional<ECountersteerAssist> CountersteerAssist;
         TOptional<double> VectorLevel;
         TOptional<bool> LaunchControl;
         TOptional<bool> ManualShiftMode;

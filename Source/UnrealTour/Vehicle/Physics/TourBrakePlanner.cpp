@@ -1166,6 +1166,7 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
         Out.bBrake = bShouldBrake;
         Out.TargetKph = GoalMps * 3.6;
         Out.MarginM = Margin;
+        Out.DistanceToCornerM = FMath::Max(0., AheadM);
         Out.BrakePointStationM = BrakeStartM;
         Out.ApexStationM = Apex.CenterStationM;
     }

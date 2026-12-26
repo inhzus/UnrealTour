@@ -97,6 +97,28 @@ namespace TourBrakeModes
         bool bActive = false;
     };
 
+    namespace AutoBrakeConstants
+    {
+        // [Tuned] m/s (1.8 km/h): speed excess deadband above corner target where corner brake assist releases.
+        inline constexpr double ReleaseSpeedMarginMps = 0.5;
+        // [Tuned] m: minimum remaining corner distance floor preventing division-by-zero singularity.
+        inline constexpr double MinDistanceM = 1.0;
+        // [Real] s: minimum reaction-time floor inside AutoBrakePedal braking-distance calculation.
+        inline constexpr double MinReactionTimeS = 0.10;
+        // [Tuned] s (100 ms): automated proportional brake-assist lookahead latency (vs 250 ms human cue).
+        inline constexpr double AssistReactionTimeS = 0.10;
+        // [Tuned] m: pre-cue smooth proportional engagement window ahead of the human brake point.
+        inline constexpr double EngageLeadMarginM = 18.0;
+        // [Tuned] dimensionless: normalized pedal threshold above which FAutoBrakeState::bActive asserts.
+        inline constexpr double ActivePedalThreshold = 0.02;
+        // [Tuned] s^-1: progressive brake-assist pedal build slew rate (0->80% in 100 ms, zero jarring slam).
+        inline constexpr double PedalAttackRatePerS = 8.0;
+        // [Tuned] s^-1: crisp brake-assist pedal release slew rate avoiding post-apex over-slowing.
+        inline constexpr double PedalReleaseRatePerS = 12.0;
+        // [Tuned] m/s^2: positive denominator floor for available braking deceleration.
+        inline constexpr double AvailableDecelFloorMps2 = 0.5;
+    }
+
     struct FAutoBrakeState
     {
         bool bEnabled = false;
@@ -117,6 +139,11 @@ namespace TourBrakeModes
         const TourBrakeController::FControllerOutput& Out, double SpeedMps, double Dt);
     double AutoBrakePedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,
         double SpeedMps, double CornerSpeedMps, double DistanceToCornerM, double Dt);
+    // Item 181 (Assists P5): Proportional corner-entry brake assist wrapper built on
+    // AutoBrakePedal() with smooth pre-cue lead-in engagement and smooth target-speed release.
+    double CornerBrakeAssistPedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,
+        bool bCueBrake, double SpeedMps, double CornerSpeedMps, double DistanceToCornerM,
+        double MarginM, double Dt);
     double GamepadBrakeCurve(double Raw, double Deadzone = .05, double Exponent = 1.35);
     double KeyboardBrakeStep(double Current, double Target, double Dt, double AttackPerS = 9.,
         double ReleasePerS = 14.);

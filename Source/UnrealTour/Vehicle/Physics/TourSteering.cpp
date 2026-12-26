@@ -301,4 +301,180 @@ FFeelOutput EvaluateFeel(const FFeelInput& In,double MotionScale)
     Out.ShakeAmplitude=Clamp((.15*FMath::Abs(G)+.4*FMath::Abs(FiniteOr(In.KerbImpulse,0.)))*Scale,0.,1.5);
     return Out;
 }
+
+const TCHAR* CountersteerAssistName(ECountersteerAssist Mode)
+{
+    switch (Mode)
+    {
+    case ECountersteerAssist::Weak: return TEXT("weak");
+    case ECountersteerAssist::Strong: return TEXT("strong");
+    default: return TEXT("off");
+    }
+}
+
+const TCHAR* CountersteerAssistLabel(ECountersteerAssist Mode)
+{
+    switch (Mode)
+    {
+    case ECountersteerAssist::Weak: return TEXT("WEAK");
+    case ECountersteerAssist::Strong: return TEXT("STRONG");
+    default: return TEXT("OFF");
+    }
+}
+
+ECountersteerAssist ParseCountersteerAssist(const FString& Text)
+{
+    const FString Lower = Text.TrimStartAndEnd().ToLower();
+    if (Lower == TEXT("weak") || Lower == TEXT("low") || Lower == TEXT("1"))
+        return ECountersteerAssist::Weak;
+    if (Lower == TEXT("strong") || Lower == TEXT("high") || Lower == TEXT("2"))
+        return ECountersteerAssist::Strong;
+    return ECountersteerAssist::Off;
+}
+
+FCountersteerAssistOutput StepCountersteerAssist(FCountersteerAssistState& State,
+    const FCountersteerAssistInput& In, const FCountersteerAssistParams& Params)
+{
+    FCountersteerAssistOutput Out;
+    const double DriverRad = FiniteOr(In.DriverSteerRad, 0.);
+    if (In.Mode == ECountersteerAssist::Off)
+    {
+        State.Reset();
+        Out.OutputSteerRad = DriverRad;
+        Out.IntoSpinDampFactor = 1.;
+        return Out;
+    }
+
+    const double LimitRad = FMath::Max(1.e-3, FMath::Abs(FiniteOr(In.PhysicalSteerLimitRad, 0.45)));
+    const double ClampedDriverRad = Clamp(DriverRad, -LimitRad, LimitRad);
+    if (!FMath::IsFinite(In.Dt) || !(In.Dt > 0.))
+    {
+        Out.OutputSteerRad = ClampedDriverRad;
+        Out.AssistOffsetRad = FiniteOr(State.FilteredAssistRad, 0.);
+        Out.IntoSpinDampFactor = 1.;
+        Out.bActive = State.bActive;
+        return Out;
+    }
+
+    const double V = FMath::Max(0., FiniteOr(In.SpeedMps, 0.));
+    const double Beta = Clamp(FiniteOr(In.SideslipRad, 0.), -UE_DOUBLE_PI * 0.49, UE_DOUBLE_PI * 0.49);
+    const double YawRate = FiniteOr(In.YawRateRadS, 0.);
+    const double Wb = FMath::Max(0.5, FiniteOr(In.WheelbaseM, 2.65));
+    const double RearArm = FMath::Clamp(FiniteOr(In.RearAxleArmM, Wb * 0.5), 0.25, Wb);
+
+    // Kinematic rear-axle slip angle in UE frame (+X fwd, +Y right, +Z yaw right):
+    //   V_y,rear = V_y,cg - r * L_r
+    // During right oversteer (YawRate > 0, Beta < 0), both Beta and RearSlipRad are negative,
+    // so corrective countersteer (steer left) has the same sign as EffSlipRad.
+    const double Vx = FMath::Max(1., V * FMath::Cos(Beta));
+    const double Vy = V * FMath::Sin(Beta);
+    const double RearSlipRad = (V > 0.5) ? FMath::Atan2(Vy - YawRate * RearArm, Vx) : 0.;
+    const double RearBlend = Clamp(Params.RearAxleSlipBlend, 0., 1.);
+    const double EffSlipRad = FMath::Lerp(Beta, RearSlipRad, RearBlend);
+
+    // Tire-limited bicycle steady-state reference yaw rate from driver's requested road-wheel angle.
+    const double Kus = FMath::Clamp(FiniteOr(Params.RefUndersteerGradientS2PerM,
+        CountersteerConstants::RefUndersteerGradientS2PerM), 0., 0.05);
+    const double MaxRefAy = FMath::Max(1., FiniteOr(Params.RefMaxLatAccelMps2,
+        CountersteerConstants::RefMaxLatAccelMps2));
+    const double RawRefYaw = (V > 0.5)
+        ? (V * FMath::Tan(Clamp(ClampedDriverRad, -0.7, 0.7)) / FMath::Max(0.5, Wb + Kus * V * V))
+        : 0.;
+    const double RefYawCap = (V > 0.5) ? (MaxRefAy / V) : 0.;
+    const double RefYawRadS = Clamp(RawRefYaw, -RefYawCap, RefYawCap);
+
+    const double MinSpeed = FMath::Max(1., FiniteOr(Params.MinSpeedMps, CountersteerConstants::MinSpeedMps));
+    const double SpeedSpan = FMath::Max(0.5, FiniteOr(Params.SpeedRampSpanMps, CountersteerConstants::SpeedRampSpanMps));
+    const double SpeedGate = FMath::SmoothStep(MinSpeed, MinSpeed + SpeedSpan, V);
+
+    const double SlipDeadband = FMath::Max(1.e-4, FiniteOr(Params.SideslipDeadbandRad,
+        CountersteerConstants::SideslipDeadbandRad));
+    const double SlipFullDamp = FMath::Max(1.e-3, FiniteOr(Params.SideslipFullDampRad,
+        CountersteerConstants::SideslipFullDampRad));
+    const double YawDeadband = FMath::Max(1.e-4, FiniteOr(Params.YawRateDeadbandRadS,
+        CountersteerConstants::YawRateDeadbandRadS));
+    const double YawFullGate = FMath::Max(YawDeadband + 1.e-3, FiniteOr(Params.YawRateFullGateRadS,
+        CountersteerConstants::YawRateFullGateRadS));
+
+    const double CatchScale = (In.Mode == ECountersteerAssist::Strong)
+        ? Clamp(Params.StrongCatchScale, 0., 1.)
+        : Clamp(Params.WeakCatchScale, 0., 1.);
+    const double MaxIntoSpinDamp = (In.Mode == ECountersteerAssist::Strong)
+        ? Clamp(Params.StrongIntoSpinDamp, 0., 0.90)
+        : Clamp(Params.WeakIntoSpinDamp, 0., 0.90);
+
+    // Direction of corrective countersteer (+1 right, -1 left) matches EffSlipRad.
+    const double CounterSign = (EffSlipRad >= 0.) ? 1. : -1.;
+    // Positive SpinYawRadS confirms chassis yaw is diverging into the slide (Beta * YawRate < 0).
+    const double SpinYawRadS = -CounterSign * YawRate;
+    const double RefSpinYawRadS = -CounterSign * RefYawRadS;
+    const double YawExcessRadS = FMath::Max(0., SpinYawRadS - FMath::Max(0., RefSpinYawRadS));
+    const double YawGate = FMath::SmoothStep(YawDeadband, YawFullGate, SpinYawRadS);
+    const double SlipExcessRad = FMath::Max(0., FMath::Abs(EffSlipRad) - SlipDeadband);
+
+    double RawTargetRad = 0.;
+    double OversteerActivity = 0.;
+    if (SpeedGate > 0. && YawGate > 0. && SlipExcessRad > 0.)
+    {
+        const double SlipGain = FMath::Max(0., FiniteOr(Params.SlipCatchGain, CountersteerConstants::SlipCatchGain));
+        const double YawGain = FMath::Max(0., FiniteOr(Params.YawErrorGainS, CountersteerConstants::YawErrorGainS));
+        const double IdealCatchMag = SlipExcessRad * SlipGain + YawExcessRadS * YawGain;
+        const double MaxAssistRad = LimitRad * Clamp(Params.MaxAssistLockFraction, 0.1, 1.0);
+        const double TargetMag = FMath::Min(MaxAssistRad, IdealCatchMag * CatchScale * SpeedGate * YawGate);
+        RawTargetRad = CounterSign * TargetMag;
+        OversteerActivity = Clamp(SlipExcessRad / SlipFullDamp, 0., 1.) * SpeedGate * YawGate;
+    }
+
+    // First-order smoothing + hard slew-rate limit prevents sudden snaps or tank-slapper oscillation.
+    const double PrevAssist = FiniteOr(State.FilteredAssistRad, 0.);
+    const bool bIncreasing = FMath::Abs(RawTargetRad) > FMath::Abs(PrevAssist) &&
+        (RawTargetRad * PrevAssist >= 0.);
+    const double Tau = FMath::Max(1.e-3, FiniteOr(bIncreasing ? Params.AttackTauS : Params.ReleaseTauS,
+        bIncreasing ? CountersteerConstants::AttackTauS : CountersteerConstants::ReleaseTauS));
+    const double Alpha = 1. - FMath::Exp(-In.Dt / Tau);
+    const double ExpNext = PrevAssist + (RawTargetRad - PrevAssist) * Alpha;
+    const double MaxDelta = FMath::Max(0.05, FiniteOr(Params.MaxSlewRateRadS,
+        CountersteerConstants::MaxSlewRateRadS)) * In.Dt;
+    const double MaxAssistRad = LimitRad * Clamp(Params.MaxAssistLockFraction, 0.1, 1.0);
+    const double NextAssist = Clamp(PrevAssist + Clamp(ExpNext - PrevAssist, -MaxDelta, MaxDelta),
+        -MaxAssistRad, MaxAssistRad);
+
+    State.FilteredAssistRad = NextAssist;
+    State.LastRearSlipRad = RearSlipRad;
+    State.LastYawErrorRadS = YawExcessRadS;
+
+    // Gentle damping of driver input further into the spin; full driver override authority
+    // preserved whenever the driver actively countersteers (never fights or double-stacks).
+    const double AssistSign = (NextAssist >= 0.) ? 1. : -1.;
+    const double AbsAssist = FMath::Abs(NextAssist);
+    const double IntoSpinDamp = (AbsAssist > 1.e-5) ? (MaxIntoSpinDamp * OversteerActivity) : 0.;
+    const double IntoSpinFactor = 1. - IntoSpinDamp;
+    State.LastIntoSpinDamp = IntoSpinDamp;
+
+    double FinalSteerRad = ClampedDriverRad;
+    if (AbsAssist > 1.e-5)
+    {
+        if (ClampedDriverRad * AssistSign > 0.)
+        {
+            // Driver is already countersteering: hand off seamlessly if driver asks for more lock.
+            FinalSteerRad = AssistSign * FMath::Max(FMath::Abs(ClampedDriverRad), AbsAssist);
+        }
+        else
+        {
+            // Driver is neutral or steering into the spin: gently damp into-spin excess and blend assist.
+            FinalSteerRad = ClampedDriverRad * IntoSpinFactor + NextAssist;
+        }
+    }
+    FinalSteerRad = Clamp(FinalSteerRad, -LimitRad, LimitRad);
+
+    State.bActive = AbsAssist > 1.e-4 || IntoSpinDamp > 1.e-4;
+    Out.OutputSteerRad = FinalSteerRad;
+    Out.AssistOffsetRad = NextAssist;
+    Out.IntoSpinDampFactor = IntoSpinFactor;
+    Out.RearSlipRad = RearSlipRad;
+    Out.YawRateRefRadS = RefYawRadS;
+    Out.YawRateErrorRadS = YawExcessRadS;
+    Out.bActive = State.bActive;
+    return Out;
+}
 }

@@ -9,6 +9,7 @@
 #include "TourRoute.h"
 #include "TourStartSequence.h"
 #include "Vehicle/Physics/UltraDrive.h"
+#include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourHaptics.h"
 #include "Input/TourWheelDevice.h"
 #include "TourRacingDriver.h"
@@ -82,6 +83,7 @@ public:
     // or set bEnableSettingsKey=false if the menu owns F1/Start while closed.
     bool bEnableSettingsKey = true;
     bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
+    bool IsHardwareWheelConnected() const { return WheelDevice && WheelDevice->IsConnected(); }
     bool IsManualDrive() const { return !bParticipantCar && !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal == 0; }
 
@@ -277,7 +279,10 @@ private:
 
     // --- Camera & Vehicle Runtime State ---
     FTourChaseCamera Chase;
-    float Steer = 0, Azimuth = 0, Elevation = 14, Distance = 660;
+    float Steer = 0, ManualDriverSteerDeg = 0, Azimuth = 0, Elevation = 14, Distance = 660;
+    TourSteering::FCountersteerAssistState CountersteerAssistState;
+    TourBrakeModes::FAutoBrakeState AutoBrakeAssistState;
+    TourBrakePlanner::FBrakeEnvelope LastCueBrakeEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
     float Spin[4] = {};
     double Time = 0;
     bool bTest = false, bRunning = false, bLapTest = false, bPhoto = false;

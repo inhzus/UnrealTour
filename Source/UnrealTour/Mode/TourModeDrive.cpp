@@ -520,13 +520,21 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             FMath::Max(Down(EKeys::S), Axis(EKeys::Gamepad_LeftTriggerAxis))};
     if (bBrakeAssistAid && !bMenuBlocking && Live && bUltra && !bStraight)
     {
-        // Optional corner-entry aid: automatically applies brake when the
-        // planner cue asks for braking and releases once below target speed.
+        // P5 Proportional Corner Brake Assist: smoothly modulates brake pedal [0..1]
+        // via TourBrakeModes::AutoBrakePedal() proportional speed-error / distance solver
+        // while keeping full manual driver brake override via Max(DriverBrake, AssistBrake).
+        AutoBrakeAssistState.bEnabled = true;
         const double V = Velocity.Size2D();
         const double TargetMps = Cue.TargetKph / 3.6;
-        const double Want = (Cue.bBrake && Cue.TargetKph > 0. && V > TargetMps + .5) ? 1. : 0.;
-        AutoBrakeAidPedal = TourBrakeModes::KeyboardBrakeStep(AutoBrakeAidPedal, Want, Dt, 6., 10.);
+        AutoBrakeAidPedal = TourBrakeModes::CornerBrakeAssistPedal(
+            AutoBrakeAssistState, LastCueBrakeEnv,
+            Cue.bBrake, V, TargetMps, Cue.DistanceToCornerM, Cue.MarginM, double(Dt));
         Controls.Brake = FMath::Max(Controls.Brake, float(AutoBrakeAidPedal));
+    }
+    else
+    {
+        AutoBrakeAssistState = {};
+        AutoBrakeAidPedal = 0.;
     }
 #if WITH_DEV_AUTOMATION_TESTS
     if (ManualReplay)
@@ -679,7 +687,9 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
 #endif
     if (bWheelInputActive)
     {
+        CountersteerAssistState.Reset();
         Steer = WheelDirectSteerDeg;
+        ManualDriverSteerDeg = Steer;
     }
     else if (ManualUltra)
     {
@@ -691,12 +701,47 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         const double SideslipRad = FMath::Atan2(Velocity | GetActorRightVector(),
             FMath::Max(1., FMath::Abs(Velocity | Forward.GetSafeNormal2D())));
         const float ScaledInput = float(TourSteering::SpeedScaledDemand(Input, Velocity.Size2D(), YawRateRadS, SideslipRad));
-        const float CurrentNorm = FMath::Clamp(Steer / FMath::Max(.1f, Limit), -1.f, 1.f);
-        const float NextNorm = TourDrive::ManualSteer(CurrentNorm, ScaledInput, Dt, Controls.Keys != 0.f, SteeringFilter);
-        Steer = NextNorm * Limit;
+        if (Settings.CountersteerAssist != TourSteering::ECountersteerAssist::Off && !bMenuBlocking)
+        {
+            const float CurrentNorm = FMath::Clamp(ManualDriverSteerDeg / FMath::Max(.1f, Limit), -1.f, 1.f);
+            const float NextNorm = TourDrive::ManualSteer(CurrentNorm, ScaledInput, Dt, Controls.Keys != 0.f, SteeringFilter);
+            ManualDriverSteerDeg = NextNorm * Limit;
+            TourSteering::FCountersteerAssistInput CsIn;
+            CsIn.Mode = Settings.CountersteerAssist;
+            CsIn.DriverSteerRad = FMath::DegreesToRadians(double(ManualDriverSteerDeg));
+            CsIn.SpeedMps = Velocity.Size2D();
+            CsIn.SideslipRad = SideslipRad;
+            CsIn.YawRateRadS = YawRateRadS;
+            CsIn.PhysicalSteerLimitRad = FMath::DegreesToRadians(double(Limit));
+            CsIn.WheelbaseM = bGT3 ? TireState.Profile.WheelbaseM : (.01 * Layout.Base());
+            CsIn.RearAxleArmM = .01 * Layout.Rear;
+            CsIn.Dt = double(Dt);
+            const TourSteering::FCountersteerAssistOutput CsOut =
+                TourSteering::StepCountersteerAssist(CountersteerAssistState, CsIn);
+            Steer = float(FMath::RadiansToDegrees(CsOut.OutputSteerRad));
+        }
+        else
+        {
+            // Off mode: 100% bit-identical to pre-P5 steering.
+            CountersteerAssistState.Reset();
+            const float CurrentNorm = FMath::Clamp(Steer / FMath::Max(.1f, Limit), -1.f, 1.f);
+            const float NextNorm = TourDrive::ManualSteer(CurrentNorm, ScaledInput, Dt, Controls.Keys != 0.f, SteeringFilter);
+            Steer = NextNorm * Limit;
+            ManualDriverSteerDeg = Steer;
+        }
     }
-    else if (Racer) Steer = Input * Limit;
-    else Steer = FMath::FInterpTo(Steer, Input * Limit, Dt, 7.f);
+    else if (Racer)
+    {
+        CountersteerAssistState.Reset();
+        Steer = Input * Limit;
+        ManualDriverSteerDeg = Steer;
+    }
+    else
+    {
+        CountersteerAssistState.Reset();
+        Steer = FMath::FInterpTo(Steer, Input * Limit, Dt, 7.f);
+        ManualDriverSteerDeg = Steer;
+    }
     ThrottleInput = Pedal;
     BrakeInput = Brake;
     // The front tires use the filtered angle, which can lag a reversal.
@@ -983,6 +1028,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Cue.Update(Road.Along, Route.Length, FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * .01,
                 Velocity.Size2D(), Grip, Powertrain.DriveN / BodyKg, &CueEnv, TourDrive::FBrakeCueConfig{},
                 SharedHighBrakePlan.IsValid() ? &SharedHighBrakePlan : nullptr);
+            CueEnv.Mu = FMath::Clamp(Grip / 9.81, .35, 1.85);
+            CueEnv.BrakeUse = TourDrive::FBrakeCueConfig{}.BrakeUse;
+            CueEnv.LateralUse = TourDrive::FBrakeCueConfig{}.LateralUse;
+            CueEnv.ReactionTimeS = TourDrive::FBrakeCueConfig{}.ReactionTimeS;
+            LastCueBrakeEnv = CueEnv;
         }
         // Sample commands and location before physics. For a solver-owned
         // step wait for its actual tire forces before writing this same row.

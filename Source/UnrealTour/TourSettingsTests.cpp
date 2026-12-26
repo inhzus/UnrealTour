@@ -88,14 +88,18 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     // Descriptor schema and category counts (6 clean tabs: Assists & Physics, Driving & Camera,
     // Display & DLSS, Audio, Controls, Credits; redundant System action rows removed).
-    TestEqual(TEXT("Option count"),Options().Num(),43);
-    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),11);
+    TestEqual(TEXT("Option count"),Options().Num(),44);
+    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),12);
     TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),7);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),5);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
     TestEqual(TEXT("AbsMode choice count"),ChoiceKeys(ESettingId::AbsMode).Num(),5);
+    TestEqual(TEXT("CountersteerAssist choice count"),ChoiceKeys(ESettingId::CountersteerAssist).Num(),3);
+    TestTrue(TEXT("CountersteerAssist default is OFF"),
+        D.CountersteerAssist==ECountersteerAssist::Off &&
+        ValueText(D,ESettingId::CountersteerAssist)==TEXT("OFF"));
     TestTrue(TEXT("ManualShiftMode default text is AUTO"),ValueText(D,ESettingId::ManualShiftMode)==TEXT("AUTO"));
     TestTrue(TEXT("PerfOverlay lives in Display & DLSS"),
         FindOption(ESettingId::PerfOverlay) && FindOption(ESettingId::PerfOverlay)->Category==ECategory::CameraDisplay);
@@ -128,6 +132,13 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Edit=D;
     TestTrue(TEXT("Camera choice cycles"),AdjustValue(Edit,ESettingId::CameraView,1)&&
         Edit.CameraView==ECameraView::Far);
+    TestTrue(TEXT("CountersteerAssist cycles OFF -> WEAK -> STRONG -> OFF"),
+        AdjustValue(Edit,ESettingId::CountersteerAssist,1)&&Edit.CountersteerAssist==ECountersteerAssist::Weak&&
+        ValueText(Edit,ESettingId::CountersteerAssist)==TEXT("WEAK")&&
+        AdjustValue(Edit,ESettingId::CountersteerAssist,1)&&Edit.CountersteerAssist==ECountersteerAssist::Strong&&
+        ValueText(Edit,ESettingId::CountersteerAssist)==TEXT("STRONG")&&
+        AdjustValue(Edit,ESettingId::CountersteerAssist,1)&&Edit.CountersteerAssist==ECountersteerAssist::Off&&
+        ValueText(Edit,ESettingId::CountersteerAssist)==TEXT("OFF"));
     TestTrue(TEXT("PerfOverlay cycles Compact -> Detailed -> Off -> Compact"),
         AdjustValue(Edit,ESettingId::PerfOverlay,1)&&Edit.PerfOverlay==EPerfOverlayMode::Detailed&&
         AdjustValue(Edit,ESettingId::PerfOverlay,1)&&Edit.PerfOverlay==EPerfOverlayMode::Off&&
@@ -168,9 +179,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     FTourSettingsMenu Menu;
     Menu.Open(Edit);
     TestTrue(TEXT("Menu opens on Assists & Physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
-    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),11);
+    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),12);
     Menu.MoveSelection(99);
-    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,10);
+    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,11);
     Menu.MoveSelection(-99);
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
@@ -200,7 +211,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bAbs=false;
     Custom.AbsMode=TEXT("off");
     Custom.bEbd=false;
-    Custom.TcLevel=.10; Custom.EscLevel=.60; Custom.VectorLevel=.50; Custom.bLaunchControl=false;
+    Custom.TcLevel=.10; Custom.EscLevel=.60; Custom.CountersteerAssist=ECountersteerAssist::Strong; Custom.VectorLevel=.50; Custom.bLaunchControl=false;
     Custom.bCornerAdvice=false; Custom.AiDifficulty=EAIDifficulty::High; Custom.AiSpeedCapKph=130;
     Custom.CameraView=ECameraView::Hood; Custom.FovOffsetDeg=6.; Custom.HeightOffsetCm=-15.;
     Custom.bHud=false; Custom.PerfOverlay=EPerfOverlayMode::Detailed;
@@ -277,6 +288,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.FfbGain=5.; Bad2.FfbDamping=-1.; Bad2.WheelRotationDeg=450;
     Bad2.Resolution=TEXT("Bogus"); Bad2.FpsCap=17; Bad2.AiSpeedCapKph=20;
     Bad2.AiDifficulty=static_cast<EAIDifficulty>(99);
+    Bad2.CountersteerAssist=static_cast<ECountersteerAssist>(99);
     Bad2.PhysicsMode=static_cast<EPhysicsMode>(99);
     Bad2.CameraView=static_cast<ECameraView>(99);
     Bad2.PerfOverlay=static_cast<EPerfOverlayMode>(99);
@@ -299,6 +311,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Bad2.WheelRotationDeg==540&&
         Bad2.Resolution==TEXT("default")&&Bad2.FpsCap==120&&Bad2.AiSpeedCapKph==100&&
         Bad2.AiDifficulty==EAIDifficulty::Medium&&
+        Bad2.CountersteerAssist==ECountersteerAssist::Off&&
         Bad2.PhysicsMode==EPhysicsMode::Overhaul&&Bad2.CameraView==ECameraView::Close&&
         Bad2.PerfOverlay==EPerfOverlayMode::Compact&&
         Bad2.WindowMode==ETourWindowMode::Default&&Bad2.Quality==EQualityPreset::EngineDefault&&

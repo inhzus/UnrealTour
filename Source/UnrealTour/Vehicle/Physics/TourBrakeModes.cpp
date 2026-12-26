@@ -163,26 +163,93 @@ double AutoBrakePedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnve
     const double Dist = FMath::Max(0., FiniteOr(DistanceToCornerM, 0.));
     State.CornerSpeedMps = Vc;
     State.DistanceToCornerM = Dist;
-    if (V <= Vc + .5 || Dist < 1.)
+    if (V <= Vc + AutoBrakeConstants::ReleaseSpeedMarginMps || Dist < AutoBrakeConstants::MinDistanceM)
     {
         State.bActive = false;
         State.TargetDecelMps2 = 0.;
         State.OutputPedal = 0.;
         return 0.;
     }
-    const double Reaction = FMath::Max(.1, Env.ReactionTimeS);
-    const double BrakeDist = FMath::Max(1., Dist - V * Reaction);
+    const double Reaction = FMath::Max(AutoBrakeConstants::MinReactionTimeS, FiniteOr(Env.ReactionTimeS, AutoBrakeConstants::MinReactionTimeS));
+    const double BrakeDist = FMath::Max(AutoBrakeConstants::MinDistanceM, Dist - V * Reaction);
     const double Need = (V * V - Vc * Vc) / (2. * BrakeDist);
     State.TargetDecelMps2 = Need;
-    const double Available = FMath::Max(.5, TourBrakePlanner::DecelAtSpeed(Env, V, 1., 1.
-        ).DecelMps2 * Env.BrakeUse);
+    const double Available = FMath::Max(AutoBrakeConstants::AvailableDecelFloorMps2,
+        TourBrakePlanner::DecelAtSpeed(Env, V, 1., 1.).DecelMps2 * Env.BrakeUse);
     const double Target = FMath::Clamp(Need / Available, 0., 1.);
-    State.bActive = Target > .02;
+    State.bActive = Target > AutoBrakeConstants::ActivePedalThreshold;
     // Smooth the pedal toward the required deceleration (no slider chatter).
-    const double Rate = Target > State.OutputPedal ? 8. : 12.;
+    const double Rate = Target > State.OutputPedal
+        ? AutoBrakeConstants::PedalAttackRatePerS
+        : AutoBrakeConstants::PedalReleaseRatePerS;
     const double MaxStep = Rate * Dt;
     State.OutputPedal = FMath::Clamp(State.OutputPedal +
         FMath::Clamp(Target - State.OutputPedal, -MaxStep, MaxStep), 0., 1.);
+    return State.OutputPedal;
+}
+
+double CornerBrakeAssistPedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,
+    bool bCueBrake, double SpeedMps, double CornerSpeedMps, double DistanceToCornerM,
+    double MarginM, double Dt)
+{
+    if (!State.bEnabled || !FMath::IsFinite(Dt) || !(Dt > 0.))
+    {
+        State.bActive = false;
+        State.TargetDecelMps2 = 0.;
+        State.OutputPedal = 0.;
+        return 0.;
+    }
+    const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
+    const double Vc = FMath::Max(0., FiniteOr(CornerSpeedMps, 0.));
+    const double Dist = FMath::Max(0., FiniteOr(DistanceToCornerM, 0.));
+    const double SafeMargin = FiniteOr(MarginM, 1.e6);
+    State.CornerSpeedMps = Vc;
+    State.DistanceToCornerM = Dist;
+
+    auto SmoothRelease = [&]() -> double
+    {
+        State.TargetDecelMps2 = 0.;
+        const double MaxStep = AutoBrakeConstants::PedalReleaseRatePerS * Dt;
+        State.OutputPedal = FMath::Clamp(State.OutputPedal - MaxStep, 0., 1.);
+        State.bActive = State.OutputPedal > AutoBrakeConstants::ActivePedalThreshold;
+        return State.OutputPedal;
+    };
+
+    if (Vc <= 0. || V <= Vc + AutoBrakeConstants::ReleaseSpeedMarginMps || Dist < AutoBrakeConstants::MinDistanceM)
+        return SmoothRelease();
+
+    const double EngageWeight = (bCueBrake || SafeMargin <= 0.)
+        ? 1.0
+        : (SafeMargin < AutoBrakeConstants::EngageLeadMarginM
+            ? (1.0 - FMath::SmoothStep(0., AutoBrakeConstants::EngageLeadMarginM, SafeMargin))
+            : 0.0);
+    if (EngageWeight <= 1.e-6)
+        return SmoothRelease();
+
+    TourBrakePlanner::FBrakeEnvelope AssistEnv = Env;
+    AssistEnv.ReactionTimeS = FMath::Max(AutoBrakeConstants::MinReactionTimeS,
+        FMath::Min(FiniteOr(Env.ReactionTimeS, AutoBrakeConstants::AssistReactionTimeS),
+            AutoBrakeConstants::AssistReactionTimeS));
+
+    if (EngageWeight >= 1. - 1.e-6)
+        return AutoBrakePedal(State, AssistEnv, V, Vc, Dist, Dt);
+
+    // Pre-cue proportional lead-in: evaluate AutoBrakePedal demand and blend smoothly by EngageWeight.
+    const double PrevPedal = State.OutputPedal;
+    FAutoBrakeState Probe = State;
+    Probe.OutputPedal = 0.;
+    AutoBrakePedal(Probe, AssistEnv, V, Vc, Dist, 1.0); // 1.0 s step reads un-slewed proportional target
+    const double Available = FMath::Max(AutoBrakeConstants::AvailableDecelFloorMps2,
+        TourBrakePlanner::DecelAtSpeed(AssistEnv, V, 1., 1.).DecelMps2 * AssistEnv.BrakeUse);
+    const double Target = FMath::Clamp((Probe.TargetDecelMps2 / Available) * EngageWeight, 0., 1.);
+    State.TargetDecelMps2 = Probe.TargetDecelMps2 * EngageWeight;
+    const double Rate = Target > PrevPedal
+        ? AutoBrakeConstants::PedalAttackRatePerS
+        : AutoBrakeConstants::PedalReleaseRatePerS;
+    const double MaxStep = Rate * Dt;
+    State.OutputPedal = FMath::Clamp(PrevPedal +
+        FMath::Clamp(Target - PrevPedal, -MaxStep, MaxStep), 0., 1.);
+    State.bActive = State.OutputPedal > AutoBrakeConstants::ActivePedalThreshold;
     return State.OutputPedal;
 }
 

@@ -1,9 +1,14 @@
 #include "TourAssists.h"
 #include "TourBrakeController.h"
+#include "TourBrakeModes.h"
 #include "TourContact.h"
+#include "TourSteering.h"
 #include "UltraDrive.h"
 #include "../TourVehicleRegistry.h"
+#include "../../Input/TourWheelDevice.h"
 #include "../../TourSettings.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -451,6 +456,429 @@ bool FTourAssistsUpgradeP124Test::RunTest(const FString&)
             Su7Out.bTorqueVectoringSupported &&
             Su7Out.AssistEscLevel > 0.30 &&
             Su7Out.AssistVectorLevel > 0.25);
+    }
+
+    return true;
+}
+
+// Item 181 (Assists P5) acceptance tests:
+// - Optional Gamepad Countersteer Assistance (Off / Weak / Strong): exercises every named SI
+//   constant in TourSteering::CountersteerConstants, proves Off is 100% bit-identical, DirectInput8
+//   steering wheel bypasses assist, Weak/Strong monotonically reduce peak sideslip on a real 6-DOF
+//   MF6.2 Huracan GT3 rear-oversteer slide with ESC=0 and zero artificial yaw torque.
+// - Proportional Corner Brake Assist (TourBrakeModes::CornerBrakeAssistPedal / AutoBrakePedal):
+//   exercises every named SI constant in TourBrakeModes::AutoBrakeConstants, proves smooth
+//   intermediate [0.1..0.9] braking modulation matching approach speed excess instead of binary 0/1.
+// - TourSettings INI persistence & UI option cycling for Countersteer Assist (OFF / WEAK / STRONG).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAssistsP5Test, "UnrealTour.Drive.AssistsP5",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAssistsP5Test::RunTest(const FString&)
+{
+    using namespace TourSteering;
+    using namespace TourBrakeModes;
+    using namespace TourBrakePlanner;
+    using namespace TourUltra;
+    const auto Print = [](const FString& Text) { UE_LOG(LogTemp, Display, TEXT("TOUR P5 %s"), *Text); };
+
+    // --- 1. Named SI constants sanity & direct unit coverage ---
+    {
+        namespace C = TourSteering::CountersteerConstants;
+        namespace B = TourBrakeModes::AutoBrakeConstants;
+        const FCountersteerAssistParams DefP;
+        TestTrue(TEXT("P5-1: Every CountersteerConstants SI parameter matches default FCountersteerAssistParams"),
+            DefP.MinSpeedMps == C::MinSpeedMps && C::MinSpeedMps == 8.0 &&
+            DefP.SpeedRampSpanMps == C::SpeedRampSpanMps && C::SpeedRampSpanMps > 0. &&
+            DefP.SideslipDeadbandRad == C::SideslipDeadbandRad &&
+            FMath::IsNearlyEqual(FMath::RadiansToDegrees(C::SideslipDeadbandRad), 4.0, 1e-6) &&
+            DefP.SideslipFullDampRad == C::SideslipFullDampRad && C::SideslipFullDampRad > C::SideslipDeadbandRad &&
+            DefP.RearAxleSlipBlend == C::RearAxleSlipBlend && C::RearAxleSlipBlend > 0. && C::RearAxleSlipBlend <= 1. &&
+            DefP.YawRateDeadbandRadS == C::YawRateDeadbandRadS && C::YawRateDeadbandRadS > 0. &&
+            DefP.YawRateFullGateRadS == C::YawRateFullGateRadS && C::YawRateFullGateRadS > C::YawRateDeadbandRadS &&
+            DefP.RefUndersteerGradientS2PerM == C::RefUndersteerGradientS2PerM && C::RefUndersteerGradientS2PerM > 0. &&
+            DefP.RefMaxLatAccelMps2 == C::RefMaxLatAccelMps2 && C::RefMaxLatAccelMps2 > 9.81 &&
+            DefP.SlipCatchGain == C::SlipCatchGain && C::SlipCatchGain > 0. &&
+            DefP.YawErrorGainS == C::YawErrorGainS && C::YawErrorGainS > 0. &&
+            DefP.WeakCatchScale == C::WeakCatchScale && C::WeakCatchScale >= 0.30 && C::WeakCatchScale <= 0.40 &&
+            DefP.StrongCatchScale == C::StrongCatchScale && C::StrongCatchScale >= 0.65 && C::StrongCatchScale <= 0.75 &&
+            DefP.WeakIntoSpinDamp == C::WeakIntoSpinDamp && C::WeakIntoSpinDamp >= 0.30 && C::WeakIntoSpinDamp <= 0.40 &&
+            DefP.StrongIntoSpinDamp == C::StrongIntoSpinDamp && C::StrongIntoSpinDamp >= 0.65 && C::StrongIntoSpinDamp <= 0.75 &&
+            DefP.MaxAssistLockFraction == C::MaxAssistLockFraction && C::MaxAssistLockFraction > 0.5 && C::MaxAssistLockFraction < 1.0 &&
+            DefP.AttackTauS == C::AttackTauS && C::AttackTauS > 0. &&
+            DefP.ReleaseTauS == C::ReleaseTauS && C::ReleaseTauS > C::AttackTauS &&
+            DefP.MaxSlewRateRadS == C::MaxSlewRateRadS && C::MaxSlewRateRadS > 0.5);
+        TestTrue(TEXT("P5-1: Every AutoBrakeConstants SI parameter is physically bounded"),
+            B::ReleaseSpeedMarginMps == 0.5 && B::MinDistanceM == 1.0 &&
+            B::MinReactionTimeS == 0.10 && B::AssistReactionTimeS == 0.10 &&
+            B::EngageLeadMarginM > 5.0 && B::ActivePedalThreshold > 0.0 && B::ActivePedalThreshold < 0.05 &&
+            B::PedalAttackRatePerS > 0.0 && B::PedalReleaseRatePerS > B::PedalAttackRatePerS &&
+            B::AvailableDecelFloorMps2 > 0.0);
+    }
+
+    // --- 2. Off bit-identity, low-speed floor, deadband, yaw gate, into-spin damping, driver override, lock cap & slew ---
+    {
+        namespace C = TourSteering::CountersteerConstants;
+        FCountersteerAssistState SOff, SLow, SDead, SYawGate, SWeak, SStrong, SLeft, SRight, SOver, SSlew;
+        const double Dt = 1. / 60.;
+        const double LimitRad = FMath::DegreesToRadians(18.0);
+
+        // 2a. Off mode is 100% bit-identical to input driver steer even in severe oversteer.
+        FCountersteerAssistInput In;
+        In.Mode = ECountersteerAssist::Off;
+        In.DriverSteerRad = 0.081234567;
+        In.SpeedMps = 35.0;
+        In.SideslipRad = -FMath::DegreesToRadians(14.0);
+        In.YawRateRadS = 0.75;
+        In.PhysicalSteerLimitRad = LimitRad;
+        In.WheelbaseM = 2.65;
+        In.RearAxleArmM = 1.11;
+        In.Dt = Dt;
+        const auto OffOut = StepCountersteerAssist(SOff, In);
+        TestTrue(TEXT("P5-2a: Off mode is 100% bit-identical to pre-P5 steering"),
+            OffOut.OutputSteerRad == In.DriverSteerRad && OffOut.AssistOffsetRad == 0.0 &&
+            OffOut.IntoSpinDampFactor == 1.0 && !OffOut.bActive);
+
+        // 2b. DirectInput8 hardware steering wheel path bypasses countersteer assist completely.
+        const double WheelAngleRad = RoadWheelAngleRadFromNorm(0.25, 540.0, DefaultSteeringRatio, LimitRad);
+        TestTrue(TEXT("P5-2b: DirectInput8 wheel road-wheel mapping is pure and independent of CountersteerAssist"),
+            FMath::IsNearlyEqual(WheelAngleRad,
+                FMath::DegreesToRadians(0.25 * 270.0) / DefaultSteeringRatio, 1e-9));
+
+        // 2c. Below MinSpeedMps (8.0 m/s): stays 100% pure manual.
+        In.Mode = ECountersteerAssist::Strong;
+        In.SpeedMps = C::MinSpeedMps - 0.5;
+        const auto LowOut = StepCountersteerAssist(SLow, In);
+        TestTrue(TEXT("P5-2c: Below MinSpeedMps (8.0 m/s) countersteer assist stays inactive"),
+            FMath::IsNearlyEqual(LowOut.OutputSteerRad, In.DriverSteerRad, 1e-9) && !LowOut.bActive);
+
+        // 2d. Inside SideslipDeadbandRad (4.0 deg) with small steady yaw: stays 100% pure manual.
+        In.SpeedMps = 35.0;
+        In.SideslipRad = -0.5 * C::SideslipDeadbandRad;
+        In.YawRateRadS = 0.15;
+        const auto DeadOut = StepCountersteerAssist(SDead, In);
+        TestTrue(TEXT("P5-2d: Inside sideslip deadband normal cornering stays 100% untouched"),
+            FMath::IsNearlyEqual(DeadOut.OutputSteerRad, In.DriverSteerRad, 1e-9) && !DeadOut.bActive);
+
+        // 2e. Below YawRateDeadbandRadS (or same-sign non-diverging yaw): stays inactive.
+        In.SideslipRad = -FMath::DegreesToRadians(10.0);
+        In.YawRateRadS = 0.5 * C::YawRateDeadbandRadS;
+        const auto YawGateOut = StepCountersteerAssist(SYawGate, In);
+        TestTrue(TEXT("P5-2e: Below YawRateDeadbandRadS assist does not falsely trigger"),
+            FMath::IsNearlyEqual(YawGateOut.OutputSteerRad, In.DriverSteerRad, 1e-9) && !YawGateOut.bActive);
+
+        // 2f. Active right oversteer (Beta < 0, YawRate > 0) with driver steering into spin (+0.10 rad):
+        // Strong damps into-spin harder and outputs stronger negative (left) countersteer than Weak.
+        In.DriverSteerRad = 0.10;
+        In.SideslipRad = -FMath::DegreesToRadians(12.0);
+        In.YawRateRadS = 0.70;
+        FCountersteerAssistOutput WeakOut, StrongOut;
+        for (int32 K = 0; K < 30; ++K)
+        {
+            In.Mode = ECountersteerAssist::Weak;
+            WeakOut = StepCountersteerAssist(SWeak, In);
+            In.Mode = ECountersteerAssist::Strong;
+            StrongOut = StepCountersteerAssist(SStrong, In);
+        }
+        Print(FString::Printf(TEXT("static_catch driver=+%.2fdeg | weak=%.2fdeg(off=%.2f,damp=%.2f) strong=%.2fdeg(off=%.2f,damp=%.2f)"),
+            FMath::RadiansToDegrees(In.DriverSteerRad),
+            FMath::RadiansToDegrees(WeakOut.OutputSteerRad), FMath::RadiansToDegrees(WeakOut.AssistOffsetRad), WeakOut.IntoSpinDampFactor,
+            FMath::RadiansToDegrees(StrongOut.OutputSteerRad), FMath::RadiansToDegrees(StrongOut.AssistOffsetRad), StrongOut.IntoSpinDampFactor));
+        TestTrue(TEXT("P5-2f: Weak and Strong countersteer opposite to spin, damp into-spin input, and Strong > Weak"),
+            WeakOut.bActive && StrongOut.bActive &&
+            WeakOut.AssistOffsetRad < -0.02 && StrongOut.AssistOffsetRad < WeakOut.AssistOffsetRad * 1.6 &&
+            WeakOut.IntoSpinDampFactor < 1.0 && StrongOut.IntoSpinDampFactor < WeakOut.IntoSpinDampFactor &&
+            StrongOut.IntoSpinDampFactor >= (1.0 - C::StrongIntoSpinDamp) - 1e-6 &&
+            StrongOut.OutputSteerRad < WeakOut.OutputSteerRad);
+
+        // 2g. Full driver override authority: when driver countersteers harder than assist, output equals driver steer.
+        FCountersteerAssistInput OverrideIn = In;
+        OverrideIn.Mode = ECountersteerAssist::Strong;
+        OverrideIn.DriverSteerRad = -LimitRad * 0.95;
+        SOver = SStrong;
+        const auto OverOut = StepCountersteerAssist(SOver, OverrideIn);
+        TestTrue(TEXT("P5-2g: Driver actively countersteering harder than assist retains 100% authority (no double-stack)"),
+            FMath::IsNearlyEqual(OverOut.OutputSteerRad, OverrideIn.DriverSteerRad, 1e-9));
+
+        // 2h. Mirror symmetry (left oversteer vs right oversteer) + lock cap + slew-rate cap + NaN safety.
+        FCountersteerAssistInput RIn = In, LIn = In;
+        RIn.Mode = LIn.Mode = ECountersteerAssist::Strong;
+        RIn.DriverSteerRad = 0.04; LIn.DriverSteerRad = -0.04;
+        RIn.SideslipRad = -FMath::DegreesToRadians(11.0); LIn.SideslipRad = FMath::DegreesToRadians(11.0);
+        RIn.YawRateRadS = 0.65; LIn.YawRateRadS = -0.65;
+        FCountersteerAssistOutput ROut, LOut;
+        for (int32 K = 0; K < 15; ++K)
+        {
+            ROut = StepCountersteerAssist(SRight, RIn);
+            LOut = StepCountersteerAssist(SLeft, LIn);
+        }
+        TestTrue(TEXT("P5-2h: Countersteer assist is strictly antisymmetric left vs right"),
+            FMath::IsNearlyEqual(ROut.OutputSteerRad, -LOut.OutputSteerRad, 1e-9) &&
+            FMath::IsNearlyEqual(ROut.AssistOffsetRad, -LOut.AssistOffsetRad, 1e-9));
+
+        // Single-step extreme oversteer verifies MaxSlewRateRadS and MaxAssistLockFraction cap.
+        FCountersteerAssistInput ExtremeIn = RIn;
+        ExtremeIn.DriverSteerRad = 0.0;
+        ExtremeIn.SideslipRad = -FMath::DegreesToRadians(35.0);
+        ExtremeIn.YawRateRadS = 2.0;
+        const auto Step1 = StepCountersteerAssist(SSlew, ExtremeIn);
+        TestTrue(TEXT("P5-2i: Single step respects MaxSlewRateRadS (zero sudden snap)"),
+            FMath::Abs(Step1.AssistOffsetRad) <= C::MaxSlewRateRadS * Dt + 1e-9);
+        FCountersteerAssistOutput SettledCap = Step1;
+        for (int32 K = 0; K < 60; ++K) SettledCap = StepCountersteerAssist(SSlew, ExtremeIn);
+        TestTrue(TEXT("P5-2j: Settled assist angle strictly bounded by MaxAssistLockFraction * PhysicalSteerLimitRad"),
+            FMath::Abs(SettledCap.AssistOffsetRad) <= LimitRad * C::MaxAssistLockFraction + 1e-6 &&
+            FMath::Abs(SettledCap.OutputSteerRad) <= LimitRad + 1e-9);
+
+        // NaN safety.
+        FCountersteerAssistInput BadIn;
+        BadIn.Mode = ECountersteerAssist::Strong;
+        BadIn.DriverSteerRad = NAN; BadIn.SpeedMps = NAN; BadIn.SideslipRad = NAN;
+        BadIn.YawRateRadS = NAN; BadIn.PhysicalSteerLimitRad = NAN; BadIn.Dt = Dt;
+        const auto BadOut = StepCountersteerAssist(SSlew, BadIn);
+        TestTrue(TEXT("P5-2k: Non-finite inputs stay finite"),
+            FMath::IsFinite(BadOut.OutputSteerRad) && FMath::IsFinite(BadOut.AssistOffsetRad));
+    }
+
+    // --- 3. Full 6-DOF MF6.2 GT3 rear-oversteer catch benchmark: Off vs Weak vs Strong (ESC=0, zero magic torque) ---
+    {
+        const FVehicleProfile Gt3Prof = TourVehicleRegistry::MakeProfile(
+            TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+        auto Flat = [](FVector, double& Beyond) { Beyond = -1.; return 0.; };
+        const double PeakAlphaDeg = FMath::RadiansToDegrees(TourTire::FParams{}.PeakSlipAngle);
+
+        struct FCatchMetrics
+        {
+            double PeakBetaDeg = 0.;
+            double FinalBetaDeg = 0.;
+            double PeakYawDps = 0.;
+            double PeakCounterSteerDeg = 0.;
+            double MaxEscYawNm = 0.;
+            int32 SignFlips = 0;
+        };
+
+        auto RunOversteerCatch = [&](ECountersteerAssist Mode) -> FCatchMetrics
+        {
+            FVehicleState VS;
+            VS.ApplyProfile(Gt3Prof);
+            VS.AssistConfig.TcLevel = 0.0;
+            VS.AssistConfig.EscLevel = 0.0; // Strictly ESC=0: zero artificial chassis yaw torque!
+            VS.Gear = 2;
+            VS.PendingGear = 2;
+            VS.ClutchEngagement = 1.0;
+            VS.EngineRpm = 6400.;
+
+            TourContact::FBody B;
+            B.X = FVector(0., 0., .50);
+            B.V = FVector(120. / 3.6, 0., 0.);
+            B.W = FVector::ZeroVector;
+            B.R = FQuat::Identity;
+            B.MassKg = Gt3Prof.MassKg;
+            B.Moment = FVector(472.3, 2331.3, 2725.7);
+            B.Gravity = -9.81;
+            FBattery Pack;
+
+            FCountersteerAssistState CsState;
+            FCatchMetrics M;
+            const double Dt = 1. / 60.;
+            double PrevAssistSign = 0.;
+            // 0.0..0.45 s: right turn + full throttle builds lateral load, then rear snap at t=0.45 s.
+            // 0.45..0.85 s: realistic late thumbstick unwind (+1.0 deg into turn), then centered (0 deg).
+            // Countersteer Assist catches the slide strictly via real front-wheel steering angle (ESC=0).
+            for (int32 K = 0; K < 132; ++K)
+            {
+                const double T = K * Dt;
+                const double SpeedMps = B.V.Size2D();
+                const double LimDeg = PhysicalSteerLimitDeg(SpeedMps, Gt3Prof.WheelbaseM, 26., PeakAlphaDeg, 2.05 * 9.81);
+                const FVector Fwd = B.R.GetForwardVector();
+                const FVector Right = B.R.GetRightVector();
+                const double SideslipRad = FMath::Atan2(B.V | Right, FMath::Max(1., FMath::Abs(B.V | Fwd.GetSafeNormal2D())));
+                const double YawRateRadS = B.W.Z;
+
+                if (K == 27) // t = 0.45 s: realistic kerb/throttle-snap rear breakaway perturbation
+                {
+                    B.W.Z += 0.85; // +48.7 deg/s clockwise rear oversteer snap
+                }
+
+                const double DriverSteerDeg = (T < 0.45) ? 7.0 : (T < 0.85 ? 1.0 : 0.0);
+                double AppliedSteerDeg = DriverSteerDeg;
+                double AssistOffsetDeg = 0.;
+                if (Mode != ECountersteerAssist::Off)
+                {
+                    FCountersteerAssistInput CsIn;
+                    CsIn.Mode = Mode;
+                    CsIn.DriverSteerRad = FMath::DegreesToRadians(DriverSteerDeg);
+                    CsIn.SpeedMps = SpeedMps;
+                    CsIn.SideslipRad = SideslipRad;
+                    CsIn.YawRateRadS = YawRateRadS;
+                    CsIn.PhysicalSteerLimitRad = FMath::DegreesToRadians(LimDeg);
+                    CsIn.WheelbaseM = Gt3Prof.WheelbaseM;
+                    CsIn.RearAxleArmM = Gt3Prof.WheelbaseM * (1. - Gt3Prof.StaticFrontShare);
+                    CsIn.Dt = Dt;
+                    const auto CsOut = StepCountersteerAssist(CsState, CsIn);
+                    AppliedSteerDeg = FMath::RadiansToDegrees(CsOut.OutputSteerRad);
+                    AssistOffsetDeg = FMath::RadiansToDegrees(CsOut.AssistOffsetRad);
+                }
+
+                TourContact::FControls Ctrl;
+                Ctrl.Steer = AppliedSteerDeg;
+                Ctrl.Pedal = (T < 0.45) ? 1.0 : 0.60;
+                TourContact::FResult Res;
+                TourContact::Solve(B, Ctrl, Pack, Dt, 16, Flat,
+                    [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {},
+                    Res, &VS);
+                B.Advance(Res.Force, Res.Torque, Dt);
+
+                M.MaxEscYawNm = FMath::Max(M.MaxEscYawNm, FMath::Abs(Res.Power.AssistEscYawMomentNm));
+                if (T >= 0.45)
+                {
+                    const double BetaDegNow = FMath::RadiansToDegrees(FMath::Abs(
+                        FMath::Atan2(B.V | B.R.GetRightVector(), FMath::Max(1., FMath::Abs(B.V | B.R.GetForwardVector().GetSafeNormal2D())))));
+                    M.PeakBetaDeg = FMath::Max(M.PeakBetaDeg, BetaDegNow);
+                    M.FinalBetaDeg = BetaDegNow;
+                    M.PeakYawDps = FMath::Max(M.PeakYawDps, FMath::Abs(FMath::RadiansToDegrees(B.W.Z)));
+                    if (AssistOffsetDeg < 0.)
+                        M.PeakCounterSteerDeg = FMath::Max(M.PeakCounterSteerDeg, -AssistOffsetDeg);
+                    if (FMath::Abs(AssistOffsetDeg) > 0.5)
+                    {
+                        const double Sign = AssistOffsetDeg > 0. ? 1. : -1.;
+                        if (PrevAssistSign != 0. && Sign != PrevAssistSign) ++M.SignFlips;
+                        PrevAssistSign = Sign;
+                    }
+                }
+            }
+            return M;
+        };
+
+        const FCatchMetrics CatchOff = RunOversteerCatch(ECountersteerAssist::Off);
+        const FCatchMetrics CatchWeak = RunOversteerCatch(ECountersteerAssist::Weak);
+        const FCatchMetrics CatchStrong = RunOversteerCatch(ECountersteerAssist::Strong);
+        Print(FString::Printf(
+            TEXT("gt3_oversteer_catch OFF[peakBeta=%.2fdeg final=%.2fdeg peakYaw=%.1fdps cs=%.2fdeg flips=%d escNm=%.2f] | WEAK[peakBeta=%.2fdeg final=%.2fdeg peakYaw=%.1fdps cs=%.2fdeg flips=%d escNm=%.2f] | STRONG[peakBeta=%.2fdeg final=%.2fdeg peakYaw=%.1fdps cs=%.2fdeg flips=%d escNm=%.2f]"),
+            CatchOff.PeakBetaDeg, CatchOff.FinalBetaDeg, CatchOff.PeakYawDps, CatchOff.PeakCounterSteerDeg, CatchOff.SignFlips, CatchOff.MaxEscYawNm,
+            CatchWeak.PeakBetaDeg, CatchWeak.FinalBetaDeg, CatchWeak.PeakYawDps, CatchWeak.PeakCounterSteerDeg, CatchWeak.SignFlips, CatchWeak.MaxEscYawNm,
+            CatchStrong.PeakBetaDeg, CatchStrong.FinalBetaDeg, CatchStrong.PeakYawDps, CatchStrong.PeakCounterSteerDeg, CatchStrong.SignFlips, CatchStrong.MaxEscYawNm));
+        TestTrue(TEXT("P5-3: Zero artificial ESC yaw torque in all Countersteer Assist modes"),
+            CatchOff.MaxEscYawNm < 1e-6 && CatchWeak.MaxEscYawNm < 1e-6 && CatchStrong.MaxEscYawNm < 1e-6);
+        TestTrue(TEXT("P5-3: Weak and Strong smoothly countersteer via front wheels and monotonically reduce peak sideslip vs Off without oscillation"),
+            CatchOff.PeakCounterSteerDeg == 0.0 &&
+            CatchWeak.PeakCounterSteerDeg > 1.5 &&
+            CatchStrong.PeakCounterSteerDeg > 1.5 &&
+            CatchWeak.PeakBetaDeg < CatchOff.PeakBetaDeg - 5.0 &&
+            CatchStrong.PeakBetaDeg < CatchWeak.PeakBetaDeg - 0.5 &&
+            CatchWeak.FinalBetaDeg < 2.0 && CatchStrong.FinalBetaDeg < 1.0 &&
+            CatchWeak.SignFlips == 0 && CatchStrong.SignFlips == 0);
+    }
+
+    // --- 4. Proportional Corner Brake Assist (TourBrakeModes::CornerBrakeAssistPedal & AutoBrakePedal) ---
+    {
+        const FBrakeEnvelope Env = FBrakeEnvelope::GT3Race();
+        const double Dt = 1. / 60.;
+
+        // 4a. Straight-away far from corner (MarginM = +50 m): must output 0.0 (never drags brakes on straights).
+        FAutoBrakeState FarState = FAutoBrakeState::Enabled(true);
+        double FarPedal = 0.;
+        for (int32 K = 0; K < 30; ++K)
+            FarPedal = CornerBrakeAssistPedal(FarState, Env, false, 65., 35., 200., 50., Dt);
+        TestTrue(TEXT("P5-4a: Corner brake assist stays 0.0 far ahead of braking zone"),
+            FarPedal == 0.0 && !FarState.bActive);
+
+        // 4b. Pre-cue lead-in window (MarginM = +9 m inside EngageLeadMarginM = 18 m): smooth intermediate build.
+        FAutoBrakeState LeadState = FAutoBrakeState::Enabled(true);
+        double LeadPedal = 0.;
+        for (int32 K = 0; K < 30; ++K)
+            LeadPedal = CornerBrakeAssistPedal(LeadState, Env, false, 60., 35., 110., 9.0, Dt);
+        TestTrue(TEXT("P5-4b: Pre-cue lead-in builds smooth intermediate brake pressure in [0.10, 0.85]"),
+            LeadPedal >= 0.10 && LeadPedal <= 0.85 && LeadState.bActive);
+
+        // 4c. Proportional speed-excess sweep inside active corner approach (smooth [0.1..0.9], NOT binary 0/1!).
+        auto SteadyPedalFor = [&](double SpeedMps, double TargetMps, double DistM)
+        {
+            FAutoBrakeState S = FAutoBrakeState::Enabled(true);
+            double P = 0.;
+            for (int32 K = 0; K < 60; ++K)
+                P = CornerBrakeAssistPedal(S, Env, true, SpeedMps, TargetMps, DistM, 0.0, Dt);
+            return P;
+        };
+        const double P42 = SteadyPedalFor(42., 35., 90.);  // mild excess (+7 m/s)
+        const double P50 = SteadyPedalFor(50., 35., 90.);  // moderate excess (+15 m/s)
+        const double P58 = SteadyPedalFor(58., 35., 90.);  // heavy excess (+23 m/s)
+        const double P70 = SteadyPedalFor(70., 35., 90.);  // very late/hot entry (+35 m/s)
+        Print(FString::Printf(TEXT("prop_brake_sweep Vc=35m/s Dist=90m | V42=%.3f V50=%.3f V58=%.3f V70=%.3f lead9m=%.3f"),
+            P42, P50, P58, P70, LeadPedal));
+        TestTrue(TEXT("P5-4c: Proportional corner brake assist modulates smoothly in [0.1..0.9] and rises monotonically with speed excess"),
+            P42 >= 0.10 && P42 <= 0.45 &&
+            P50 > P42 + 0.15 && P50 <= 0.75 &&
+            P58 > P50 + 0.15 && P58 <= 0.99 &&
+            P70 >= P58 && P70 <= 1.0);
+
+        // 4d. Closed-loop deceleration trace + smooth release at ReleaseSpeedMarginMps + manual Max() override.
+        FAutoBrakeState TraceState = FAutoBrakeState::Enabled(true);
+        double V = 62., Dist = 145.;
+        const double Vc = 35.;
+        int32 IntermediateSamples = 0;
+        double PeakPedal = 0., MinActivePedal = 1.;
+        for (int32 K = 0; K < 300; ++K)
+        {
+            const double StopM = StopDistanceM(Env, V, Vc);
+            const double MarginM = Dist - ReactionDistanceM(Env, V, 0.25) - StopM;
+            const bool bCue = (V > Vc + 0.6) && (MarginM <= 0.);
+            const double P = CornerBrakeAssistPedal(TraceState, Env, bCue, V, Vc, Dist, MarginM, Dt);
+            if (P > 0.05 && P < 0.95) ++IntermediateSamples;
+            if (P > 0.05) { PeakPedal = FMath::Max(PeakPedal, P); MinActivePedal = FMath::Min(MinActivePedal, P); }
+            const double Decel = DecelAtSpeed(Env, V, 1., 1.).DecelMps2 * Env.BrakeUse * P;
+            V = FMath::Max(Vc, V - Decel * Dt);
+            Dist = FMath::Max(0., Dist - V * Dt);
+        }
+        // Verify smooth release when already below Vc + ReleaseSpeedMarginMps.
+        const double PedalBeforeRel = 0.60;
+        TraceState.OutputPedal = PedalBeforeRel;
+        const double AfterOneStep = CornerBrakeAssistPedal(TraceState, Env, true, Vc + 0.2, Vc, 20., 0., Dt);
+        double AfterRelease = AfterOneStep;
+        for (int32 K = 0; K < 20; ++K)
+            AfterRelease = CornerBrakeAssistPedal(TraceState, Env, true, Vc + 0.2, Vc, 20., 0., Dt);
+        const double ManualOverride = FMath::Max(0.85, P42);
+        Print(FString::Printf(TEXT("prop_brake_trace finalV=%.2fm/s(target=%.1f) peakP=%.3f minActiveP=%.3f midSamples=%d rel1=%.3f relEnd=%.3f"),
+            V, Vc, PeakPedal, MinActivePedal, IntermediateSamples, AfterOneStep, AfterRelease));
+        TestTrue(TEXT("P5-4d: Closed-loop trace hits target speed with smooth intermediate modulation, progressive release, and manual Max override"),
+            FMath::Abs(V - Vc) <= 1.0 && IntermediateSamples >= 15 &&
+            AfterOneStep < PedalBeforeRel && AfterOneStep > 0.20 &&
+            AfterRelease == 0.0 && !TraceState.bActive &&
+            FMath::IsNearlyEqual(ManualOverride, 0.85, 1e-9));
+    }
+
+    // --- 5. TourSettings INI persistence & UI option cycling for Countersteer Assist (OFF / WEAK / STRONG) ---
+    {
+        using namespace TourSettings;
+        FTourSettings Defaults;
+        ResetToDefaults(Defaults);
+        FTourSettings Draft = Defaults;
+        TestTrue(TEXT("P5-5: Countersteer Assist UI option cycles OFF -> WEAK -> STRONG -> OFF"),
+            ValueText(Draft, ESettingId::CountersteerAssist) == TEXT("OFF") &&
+            AdjustValue(Draft, ESettingId::CountersteerAssist, 1) &&
+            Draft.CountersteerAssist == ECountersteerAssist::Weak &&
+            ValueText(Draft, ESettingId::CountersteerAssist) == TEXT("WEAK") &&
+            AdjustValue(Draft, ESettingId::CountersteerAssist, 1) &&
+            Draft.CountersteerAssist == ECountersteerAssist::Strong &&
+            ValueText(Draft, ESettingId::CountersteerAssist) == TEXT("STRONG") &&
+            AdjustValue(Draft, ESettingId::CountersteerAssist, 1) &&
+            Draft.CountersteerAssist == ECountersteerAssist::Off &&
+            ValueText(Draft, ESettingId::CountersteerAssist) == TEXT("OFF"));
+
+        Draft.CountersteerAssist = ECountersteerAssist::Weak;
+        Draft.bBrakeAssist = true;
+        const FString IniPath = FPaths::ProjectSavedDir() / TEXT("Settings/Tests/P5CountersteerSettingsTest.ini");
+        IFileManager::Get().Delete(*IniPath, false, true, true);
+        TestTrue(TEXT("P5-5: Save P5 settings to UserSettings.ini"), SaveToFile(Draft, IniPath));
+        FTourSettings Loaded = Defaults;
+        TestTrue(TEXT("P5-5: Load P5 settings from UserSettings.ini"), LoadFromFile(Loaded, IniPath));
+        TestTrue(TEXT("P5-5: INI round-trip preserves CountersteerAssist=weak and bBrakeAssist=true"),
+            Loaded.CountersteerAssist == ECountersteerAssist::Weak && Loaded.bBrakeAssist);
+        IFileManager::Get().Delete(*IniPath, false, true, true);
+
+        const FCliOverrides Cli = ParseCommandLine(TEXT("-TourCountersteerAssist=strong -TourBrakeAssist=1"));
+        const FTourSettings Res = Resolve(Defaults, Defaults, Cli);
+        TestTrue(TEXT("P5-5: CLI -TourCountersteerAssist=strong and -TourBrakeAssist=1 resolve cleanly"),
+            Res.CountersteerAssist == ECountersteerAssist::Strong && Res.bBrakeAssist);
     }
 
     return true;

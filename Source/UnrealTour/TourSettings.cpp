@@ -313,6 +313,9 @@ namespace
             {TEXT("off"), TEXT("competition"), TEXT("weak"), TEXT("default"), TEXT("strong")},
             {TEXT("Off"), TEXT("1 · Competition (Race)"), TEXT("2 · Weak (Sport)"),
              TEXT("3 · Default (Balanced)"), TEXT("4 · Strong (Wet)")});
+        static const FChoiceSet Countersteer = MakeChoices(
+            {TEXT("off"), TEXT("weak"), TEXT("strong")},
+            {TEXT("OFF"), TEXT("WEAK"), TEXT("STRONG")});
         static const FChoiceSet Camera = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
@@ -354,6 +357,7 @@ namespace
         switch (Id)
         {
         case ESettingId::AbsMode: return AbsMode;
+        case ESettingId::CountersteerAssist: return Countersteer;
         case ESettingId::CameraView: return Camera;
         case ESettingId::PerfOverlay: return PerfOverlay;
         case ESettingId::WindowMode: return Window;
@@ -390,6 +394,7 @@ namespace
     }
 
     const TCHAR* PhysicsKey(EPhysicsMode Mode) { return Mode == EPhysicsMode::Compat ? TEXT("compat") : TEXT("overhaul"); }
+    const TCHAR* CountersteerAssistKey(ECountersteerAssist Mode) { return TourSteering::CountersteerAssistName(Mode); }
     const TCHAR* AiDifficultyKey(EAIDifficulty Difficulty)
     {
         return Difficulty == EAIDifficulty::Low ? TEXT("low")
@@ -546,6 +551,7 @@ namespace
         switch (Id)
         {
         case ESettingId::AbsMode: return S.AbsMode;
+        case ESettingId::CountersteerAssist: return CountersteerAssistKey(S.CountersteerAssist);
         case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
@@ -614,6 +620,11 @@ namespace
             }
             return false;
         }
+        case ESettingId::CountersteerAssist:
+            if (Lower == TEXT("off") || Lower == TEXT("0")) { S.CountersteerAssist = ECountersteerAssist::Off; return true; }
+            if (Lower == TEXT("weak") || Lower == TEXT("low") || Lower == TEXT("1")) { S.CountersteerAssist = ECountersteerAssist::Weak; return true; }
+            if (Lower == TEXT("strong") || Lower == TEXT("high") || Lower == TEXT("2")) { S.CountersteerAssist = ECountersteerAssist::Strong; return true; }
+            return false;
         case ESettingId::AiDifficulty:
             if (Lower == TEXT("low") || Lower == TEXT("easy") || Lower == TEXT("0")) { S.AiDifficulty = EAIDifficulty::Low; return true; }
             if (Lower == TEXT("medium") || Lower == TEXT("med") || Lower == TEXT("normal") || Lower == TEXT("1")) { S.AiDifficulty = EAIDifficulty::Medium; return true; }
@@ -726,7 +737,7 @@ const TArray<FOptionDef>& Options()
 {
     static const TArray<FOptionDef> Table = {
         {ESettingId::BrakeAssist, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Corner Brake Assist"), TEXT("Brakes"), TEXT("Assist"),
-            TEXT("Optional corner-entry brake aid using the corner planner cue; off by default (-TourBrakeAssist overrides).")},
+            TEXT("Optional proportional corner-entry brake aid modulating brake pressure to match corner target speed; off by default (-TourBrakeAssist overrides).")},
         {ESettingId::GripScale, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Grip Level"), TEXT("Physics"), TEXT("GripScale"),
             TEXT("Tire capacity scale used by physics, planner and brake cue (60-100%). -TourGripScale overrides."),
             0.60, 1.00, 0.05, true, TEXT("")},
@@ -745,6 +756,8 @@ const TArray<FOptionDef>& Options()
         {ESettingId::EscLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Stability Control (ESC)"), TEXT("Assists"), TEXT("ESC"),
             TEXT("ESC yaw-moment and brake-vectoring strength (0% authentic GT3 default, 35% SU7 road/track default)."),
             0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::CountersteerAssist, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Countersteer Assist"), TEXT("Assists"), TEXT("CountersteerAssist"),
+            TEXT("Optional gamepad/keyboard countersteer aid for rear oversteer (OFF / WEAK / STRONG). Automatically bypassed on DirectInput8 steering wheels.")},
         {ESettingId::VectorLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Torque Vectoring"), TEXT("Assists"), TEXT("Vector"),
             TEXT("Independent dual-rear-motor electric torque vectoring (SU7 Ultra EV only; N/A on RWD Huracan GT3)."),
             0.0, 1.0, 0.05, true, TEXT("")},
@@ -899,6 +912,8 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const int32 Index = ChoiceIndex(Id, Settings.AbsMode);
         return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("3 · Default (Balanced)");
     }
+    case ESettingId::CountersteerAssist:
+        return TourSteering::CountersteerAssistLabel(Settings.CountersteerAssist);
     case ESettingId::CameraView:
     {
         const FChoiceSet& Set = GetChoices(Id);
@@ -1055,6 +1070,8 @@ void Validate(FTourSettings& S)
     S.TcLevel = ClampFinite(S.TcLevel, 0.0, 1.0, 0.25);
     S.Tc2Level = ClampFinite(S.Tc2Level, 0.0, 1.0, 0.50);
     S.EscLevel = ClampFinite(S.EscLevel, 0.0, 1.0, 0.35);
+    if (static_cast<uint8>(S.CountersteerAssist) > static_cast<uint8>(ECountersteerAssist::Strong))
+        S.CountersteerAssist = ECountersteerAssist::Off;
     S.VectorLevel = ClampFinite(S.VectorLevel, 0.0, 1.0, 0.30);
     // Keep bAbs and AbsMode strictly synchronized.
     const FString LowerAbs = LowerTrim(S.AbsMode);
@@ -1091,7 +1108,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
-        Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
+        Nearly(EscLevel, O.EscLevel) && CountersteerAssist == O.CountersteerAssist && Nearly(VectorLevel, O.VectorLevel) &&
         bLaunchControl == O.bLaunchControl && bManualShiftMode == O.bManualShiftMode &&
         bCornerAdvice == O.bCornerAdvice &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
@@ -1116,6 +1133,7 @@ bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
         Nearly(EscLevel, O.EscLevel) && bEscOverridden == O.bEscOverridden &&
+        CountersteerAssist == O.CountersteerAssist &&
         Nearly(VectorLevel, O.VectorLevel) &&
         bLaunchControl == O.bLaunchControl && bManualShiftMode == O.bManualShiftMode;
 }
@@ -1392,6 +1410,19 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Cli.EscLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
         Add(FString::Printf(TEXT("TourESC=%.2f"), *Cli.EscLevel));
     }
+    FString CountersteerText;
+    if (FParse::Value(Stream, TEXT("TourCountersteerAssist="), CountersteerText) ||
+        FParse::Value(Stream, TEXT("TourCountersteer="), CountersteerText))
+    {
+        const FString Lower = LowerTrim(CountersteerText);
+        if (Lower == TEXT("off") || Lower == TEXT("0") || Lower == TEXT("weak") || Lower == TEXT("low") ||
+            Lower == TEXT("1") || Lower == TEXT("strong") || Lower == TEXT("high") || Lower == TEXT("2"))
+        {
+            const ECountersteerAssist Parsed = TourSteering::ParseCountersteerAssist(Lower);
+            Cli.CountersteerAssist = Parsed;
+            Add(FString::Printf(TEXT("TourCountersteerAssist=%s"), CountersteerAssistKey(Parsed)));
+        }
+    }
     if ((FParse::Value(Stream, TEXT("TourVector="), AssistNum) || FParse::Value(Stream, TEXT("Vector="), AssistNum)) &&
         FMath::IsFinite(AssistNum))
     {
@@ -1666,6 +1697,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
             Out.EscLevel = Cli.EscLevel.GetValue();
             Out.bEscOverridden = true;
         }
+        if (Cli.CountersteerAssist.IsSet()) Out.CountersteerAssist = Cli.CountersteerAssist.GetValue();
         if (Cli.VectorLevel.IsSet()) Out.VectorLevel = Cli.VectorLevel.GetValue();
         if (Cli.LaunchControl.IsSet()) Out.bLaunchControl = Cli.LaunchControl.GetValue();
         if (Cli.ManualShiftMode.IsSet()) Out.bManualShiftMode = Cli.ManualShiftMode.GetValue();
@@ -1866,9 +1898,10 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, PhysicsKey(S.PhysicsMode), *S.BrakeMode,
-        S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel, S.VectorLevel,
+        S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
+        CountersteerAssistKey(S.CountersteerAssist), S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
         S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,

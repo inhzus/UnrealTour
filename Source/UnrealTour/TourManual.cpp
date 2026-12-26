@@ -46,6 +46,7 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
         bBrake = Q.bBrake;
         TargetKph = Q.TargetKph;
         MarginM = Q.MarginM;
+        DistanceToCornerM = Q.DistanceToCornerM;
         BrakePointStationM = Q.BrakePointStationM;
         ApexStationM = Q.ApexStationM;
         bSharedPlanActive = true;
@@ -91,6 +92,7 @@ void FBrakeCue::Update(double Station,double Length,double OffsetM,double V,doub
         bRight=Bend.SignedAngle>0.;
         bBrake=Brake;
         MarginM=Margin;
+        DistanceToCornerM=FMath::Max(0.,Ahead);
         TargetKph=Goal*3.6;
     }
 }

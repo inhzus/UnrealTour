@@ -30,6 +30,132 @@ namespace TourSteering
     inline constexpr double DefaultEpsMaxAssistTorqueNm=26.0;      // [Estimated] N*m, soft tanh EPS motor saturation knee
     inline constexpr double DefaultEpsMaxAssistFraction=0.95;      // [Tuned] dimensionless, cap ensures |T_eps| < |T_rack|
 
+    // Item 181 (Assists P5): Optional Gamepad/Keyboard Countersteer Assistance mode
+    // (GT7 / Forza Normal benchmarked). DirectInput8 steering wheels and AI drivers
+    // always bypass countersteer assist; Off mode is 100% bit-identical to pre-P5.
+    enum class ECountersteerAssist : uint8
+    {
+        Off = 0,
+        Weak = 1,
+        Strong = 2
+    };
+
+    namespace CountersteerConstants
+    {
+        // [Tuned] m/s (28.8 km/h): speed floor below which countersteer assist stays
+        // inactive so pit-box, hairpin launch, and parking maneuvers stay 100% pure manual.
+        inline constexpr double MinSpeedMps = 8.0;
+        // [Tuned] m/s: smoothstep speed-activation ramp width above MinSpeedMps
+        // (full authority above 12.0 m/s / 43.2 km/h) for zero low-speed discontinuity.
+        inline constexpr double SpeedRampSpanMps = 4.0;
+        // [Tuned] rad (4.0 deg): effective slip deadband below which normal cornering
+        // slip angles stay 100% untouched by countersteer assist.
+        inline constexpr double SideslipDeadbandRad = 0.06981317007977318;
+        // [Tuned] rad (8.0 deg): excess slip above deadband at which into-spin steering
+        // damping reaches full calibrated authority (total slip ~12 deg).
+        inline constexpr double SideslipFullDampRad = 0.13962634015954636;
+        // [Tuned] dimensionless in [0, 1]: blend weight on kinematic rear-axle slip angle
+        // atan2(V_y - r*L_r, max(1, V_x)) vs CG sideslip for early rear-breakaway sensing.
+        inline constexpr double RearAxleSlipBlend = 0.65;
+        // [Tuned] rad/s (4.6 deg/s): minimum opposing yaw-rate magnitude confirming active
+        // rear oversteer rather than steady-state cornering or counter-rotating recovery.
+        inline constexpr double YawRateDeadbandRadS = 0.08;
+        // [Tuned] rad/s (12.6 deg/s): opposing yaw-rate magnitude for full assist gate.
+        inline constexpr double YawRateFullGateRadS = 0.22;
+        // [Estimated] s^2/m: bicycle steady-state reference understeer gradient K_us.
+        inline constexpr double RefUndersteerGradientS2PerM = 0.0025;
+        // [Estimated] m/s^2 (~1.63 g): tire-limited bicycle reference yaw-rate cap (a_y / V)
+        // preventing large turn-in steer commands from masking high-speed oversteer.
+        inline constexpr double RefMaxLatAccelMps2 = 16.0;
+        // [Tuned] rad/rad: proportional road-wheel countersteer angle per rad of excess slip.
+        inline constexpr double SlipCatchGain = 1.25;
+        // [Tuned] s (rad / (rad/s)): yaw-rate excess phase-lead countersteer gain catching
+        // rapid rear breakaway before large sideslip builds.
+        inline constexpr double YawErrorGainS = 0.18;
+        // [Tuned] dimensionless: Weak mode catch scale (36%, GT7 Weak ~30-40% natural aid).
+        inline constexpr double WeakCatchScale = 0.36;
+        // [Tuned] dimensionless: Strong mode catch scale (72%, GT7 Strong / Forza Normal ~65-75%).
+        inline constexpr double StrongCatchScale = 0.72;
+        // [Tuned] dimensionless: max Weak damping on driver input steering further into spin.
+        inline constexpr double WeakIntoSpinDamp = 0.35;
+        // [Tuned] dimensionless: max Strong damping on further into-spin input (>= 30% driver override).
+        inline constexpr double StrongIntoSpinDamp = 0.70;
+        // [Tuned] dimensionless: cap on assist countersteer angle as fraction of PhysicalSteerLimitRad.
+        inline constexpr double MaxAssistLockFraction = 0.85;
+        // [Tuned] s (45 ms): first-order countersteer attack smoothing time constant.
+        inline constexpr double AttackTauS = 0.045;
+        // [Tuned] s (75 ms): first-order countersteer unwind time constant preventing tank-slapper whip.
+        inline constexpr double ReleaseTauS = 0.075;
+        // [Tuned] rad/s (~91.7 deg/s road-wheel): hard slew-rate cap preventing snaps or oscillation.
+        inline constexpr double MaxSlewRateRadS = 1.60;
+    }
+
+    struct FCountersteerAssistParams
+    {
+        double MinSpeedMps = CountersteerConstants::MinSpeedMps;
+        double SpeedRampSpanMps = CountersteerConstants::SpeedRampSpanMps;
+        double SideslipDeadbandRad = CountersteerConstants::SideslipDeadbandRad;
+        double SideslipFullDampRad = CountersteerConstants::SideslipFullDampRad;
+        double RearAxleSlipBlend = CountersteerConstants::RearAxleSlipBlend;
+        double YawRateDeadbandRadS = CountersteerConstants::YawRateDeadbandRadS;
+        double YawRateFullGateRadS = CountersteerConstants::YawRateFullGateRadS;
+        double RefUndersteerGradientS2PerM = CountersteerConstants::RefUndersteerGradientS2PerM;
+        double RefMaxLatAccelMps2 = CountersteerConstants::RefMaxLatAccelMps2;
+        double SlipCatchGain = CountersteerConstants::SlipCatchGain;
+        double YawErrorGainS = CountersteerConstants::YawErrorGainS;
+        double WeakCatchScale = CountersteerConstants::WeakCatchScale;
+        double StrongCatchScale = CountersteerConstants::StrongCatchScale;
+        double WeakIntoSpinDamp = CountersteerConstants::WeakIntoSpinDamp;
+        double StrongIntoSpinDamp = CountersteerConstants::StrongIntoSpinDamp;
+        double MaxAssistLockFraction = CountersteerConstants::MaxAssistLockFraction;
+        double AttackTauS = CountersteerConstants::AttackTauS;
+        double ReleaseTauS = CountersteerConstants::ReleaseTauS;
+        double MaxSlewRateRadS = CountersteerConstants::MaxSlewRateRadS;
+    };
+
+    struct FCountersteerAssistState
+    {
+        double FilteredAssistRad = 0.;
+        bool bActive = false;
+        double LastRearSlipRad = 0.;
+        double LastYawErrorRadS = 0.;
+        double LastIntoSpinDamp = 0.;
+        void Reset() { *this = FCountersteerAssistState{}; }
+    };
+
+    struct FCountersteerAssistInput
+    {
+        ECountersteerAssist Mode = ECountersteerAssist::Off;
+        double DriverSteerRad = 0.;          // road-wheel angle requested by driver (rad, + = right)
+        double SpeedMps = 0.;                // chassis planar speed (m/s)
+        double SideslipRad = 0.;             // CG sideslip atan2(V.Right, max(1, |V.Fwd|)) (rad)
+        double YawRateRadS = 0.;             // chassis yaw rate (+ = turning right, rad/s)
+        double PhysicalSteerLimitRad = 0.45; // speed-dependent physical road-wheel lock limit (rad)
+        double WheelbaseM = 2.65;            // wheelbase L (m)
+        double RearAxleArmM = 1.325;         // CG-to-rear-axle arm L_r (m)
+        double Dt = 0.;                      // step time (s)
+    };
+
+    struct FCountersteerAssistOutput
+    {
+        double OutputSteerRad = 0.;      // final front road-wheel steering angle (rad, bounded by PhysicalSteerLimitRad)
+        double AssistOffsetRad = 0.;     // filtered countersteer target angle (rad)
+        double IntoSpinDampFactor = 1.;  // multiplier applied to into-spin driver input in (0, 1]
+        double RearSlipRad = 0.;         // computed rear-axle kinematic slip angle (rad)
+        double YawRateRefRadS = 0.;      // bicycle steady-state reference yaw rate (rad/s)
+        double YawRateErrorRadS = 0.;    // excess oversteer yaw rate magnitude (rad/s, >= 0)
+        bool bActive = false;
+    };
+
+    const TCHAR* CountersteerAssistName(ECountersteerAssist Mode);
+    const TCHAR* CountersteerAssistLabel(ECountersteerAssist Mode);
+    ECountersteerAssist ParseCountersteerAssist(const FString& Text);
+    // Physics-grounded gamepad/keyboard countersteer assist (100% real front-wheel
+    // steering angle through MF6.2 tires, zero artificial yaw torque or hidden grip).
+    FCountersteerAssistOutput StepCountersteerAssist(FCountersteerAssistState& State,
+        const FCountersteerAssistInput& In,
+        const FCountersteerAssistParams& Params = FCountersteerAssistParams{});
+
     struct FSteerGeometry
     {
         double SteeringRatio=DefaultSteeringRatio; // steering-wheel degrees per road-wheel degree

@@ -53,26 +53,16 @@ void ATourDriver::LoadResolvedSettings()
 void ATourDriver::ApplyPhysicsSettings(bool bLog)
 {
     bPhysicsCompat = (Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat) && !bGT3;
+    TourSettings::FTourSettings EffectiveSettings = Settings;
     if (bGT3)
     {
-        TireState.ApplyProfile(TourVehicleRegistry::MakeProfile(Vehicle()));
-        TireState.BrakeControllerConfig.Abs.bEnabled = Settings.bAbs;
-        if (!Settings.bAbs)
-            TireState.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Off;
-        else if (TireState.BrakeControllerConfig.Abs.Mode == TourBrakeController::EAbsMode::Off)
-            TireState.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Default;
-        TireState.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
-        TireState.BrakeControllerConfig.bWetMode =
-            Settings.BrakeMode.Equals(TEXT("wet"), ESearchCase::IgnoreCase);
-        TireState.AssistConfig.TcLevel = Settings.TcLevel;
-        TireState.AssistConfig.EscLevel = Settings.EscLevel;
-        TireState.AssistConfig.VectorLevel = Settings.VectorLevel;
-        TireState.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
+        EffectiveSettings.PhysicsMode = TourSettings::EPhysicsMode::Overhaul;
+        TireState.Profile = TourVehicleRegistry::MakeProfile(Vehicle());
     }
-    else
-    {
-        TourSettings::ApplyPhysics(Settings, TireState);
-    }
+    // Single source of truth for both SU7 Ultra and Huracan GT3 (syncs live GT3
+    // wet WetIntermediate compound + Gt3WetAbsTargetSlip, monotonic ABS scaling,
+    // TC1/TC2, authentic GT3 ESC default, and manual/auto gearbox mode).
+    TourSettings::ApplyPhysics(EffectiveSettings, TireState);
     if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) TireState.bContactFootprint = false;
     TireState.bRoadRoughnessActive = !bStraight && !bStraightTest &&
         TourRoadRoughness::ShouldEnableRoadRoughness(false, bPhysicsCompat);
@@ -447,6 +437,22 @@ bool ATourDriver::AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Directi
         const bool bChanged = !Draft.Equals(Before);
         if (bChanged) SettingsMenu.bDirty = true;
         return bChanged;
+    }
+
+    if (Id == ESettingId::VectorLevel || Id == ESettingId::TcCutLevel)
+    {
+        if (!IsSettingAvailable(Id, Draft, CachedUpscalingCaps, bGT3, &Reason))
+        {
+            SettingsStatus = Reason.IsEmpty() ? TEXT("Option not applicable to current vehicle") : Reason;
+            SettingsStatusUntil = float(Time) + 4.f;
+            return false;
+        }
+    }
+
+    if (Id == ESettingId::EscLevel && bGT3 && !Draft.bEscOverridden)
+    {
+        Draft.EscLevel = TourUltra::Gt3DefaultEscLevel;
+        Draft.bEscOverridden = true;
     }
 
     const bool bChanged = bToggleOnly ? ActivateValue(Draft, Id) : AdjustValue(Draft, Id, Direction);

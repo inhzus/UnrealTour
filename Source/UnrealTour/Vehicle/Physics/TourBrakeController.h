@@ -15,21 +15,64 @@ namespace TourBrakeController
 {
     struct FAbsConfig;
 
-    // Driver-selectable ABS maps (Step 3): Off / Weak / Default / Strong /
-    // Competition. Default is the calibrated GT3Race map. The numeric
-    // clamp/feedforward/feedback values are derived from the same controller
-    // structure; higher intervention lowers target slip and increases release
-    // authority. `bEnabled` remains the settings-page on/off switch so
-    // TourSettings::ApplyPhysics stays binary-compatible.
+    // Named SI / dimensionless constants with engineering provenance for P2 ABS.
+    namespace Constants
+    {
+        // [Real/Estimated] Monotonic Bosch M5 motorsport ABS map scale multipliers
+        // applied relative to each vehicle's calibrated BaseTargetSlip/LowSlip/HighSlip
+        // (prevents clobbering GT3 0.071 slick targets with SU7 0.100 values):
+        // Competition (most permissive dry) > Weak > Default (1.00x calibrated) > Strong (wet/safe).
+        inline constexpr double AbsScaleCompetition = 1.18;        // dimensionless, permissive dry-track map
+        inline constexpr double AbsScaleWeak = 1.09;               // dimensionless, low-intervention sport map
+        inline constexpr double AbsScaleDefault = 1.00;            // dimensionless, calibrated baseline map
+        inline constexpr double AbsScaleStrong = 0.86;             // dimensionless, conservative wet/high-stability map
+        inline constexpr double AbsMinTargetSlipFloor = 0.035;     // dimensionless, absolute ABS target slip floor
+        inline constexpr double AbsMaxTargetSlipCeiling = 0.160;   // dimensionless, absolute ABS target slip ceiling
+
+        // [Real/Estimated] Non-omniscient Bosch M5 wheel-slip & solenoid dynamics
+        // (zero CapTorque peeking — regulated purely from tone-ring wheel speed, slip & decel):
+        inline constexpr double AbsSensorPeriodDefaultS = 0.0025;  // s (400 Hz), Bosch M5 active Hall-effect internal cadence
+        inline constexpr double AbsSensorClockResolutionS = 0.0001;// s (10 kHz), Hall-effect tooth-period timer capture resolution
+        inline constexpr double AbsSensorMinQuantMps = 0.02;       // m/s, minimum quantized wheel-speed step
+        inline constexpr double AbsSensorMaxQuantMps = 0.25;       // m/s, maximum quantized wheel-speed step at high speed
+        inline constexpr double AbsSlipFilterTauS = 0.004;         // s (4 ms), fast wheel-slip low-pass filter tau
+        inline constexpr double AbsSlipRateLeadS = 0.012;          // s (12 ms), phase-lead derivative horizon (lambda + tau*dlambda/dt)
+        inline constexpr double AbsDumpWheelDecelMps2 = 24.0;      // m/s^2 (~2.45 g), wheel circumferential decel dump trigger
+        inline constexpr double AbsMaxDumpRateMult = 1.45;         // dimensionless, bounded solenoid dump rate multiplier (prevents deep 50% initial bite hole)
+        inline constexpr double AbsMaxSingleStepDump = 0.22;       // dimensionless, coarse-Dt (30 Hz) single-step dump stability cap
+        inline constexpr double AbsMinActiveSpeedMps = 1.1;        // m/s (~4.0 km/h), Bosch M5 low-speed ABS cutout below 1.5 m/s lockup detector
+        inline constexpr double AbsHoldGainPerSlip = 1.15;         // dimensionless, light proportional trim inside Hold band (preserves Bosch M5 valve cycling)
+        inline constexpr double AbsAccumulatorDrainPerS = 0.45;    // s^-1, hydraulic accumulator drain rate during Dump
+        inline constexpr double AbsAccumulatorMinPressure = 0.65;  // dimensionless, hydraulic accumulator pressure floor
+
+        // [Real/Estimated] Yaw-aware trail-braking ABS per-wheel target slip modulation:
+        // protects the loaded outside front wheel against understeer washout while allowing
+        // controlled inside-wheel rotation and tightening the rear axle under oversteer sideslip.
+        inline constexpr double AbsYawSteerThresholdRad = 0.025;   // rad (~1.4 deg), turn-in steering detection deadband
+        inline constexpr double AbsYawRateRefRadS = 0.65;          // rad/s, full cornering yaw-rate modulation reference
+        inline constexpr double AbsYawOutsideFrontTightenFrac = 0.08;   // dimensionless, -8% outside front slip tightening
+        inline constexpr double AbsYawInsideFrontTrailBonusFrac = 0.10; // dimensionless, +10% inside front trail-brake bonus
+        inline constexpr double AbsYawInsideRearTrailBonusFrac = 0.06;  // dimensionless, +6% inside rear trail-brake bonus
+        inline constexpr double AbsYawSideslipGuardRad = 0.060;    // rad (~3.4 deg), sideslip onset for rear oversteer guard
+        inline constexpr double AbsYawSideslipFullRad = 0.180;     // rad (~10.3 deg), full rear stability tightening sideslip
+        inline constexpr double AbsYawOversteerRearTightenFrac = 0.18;  // dimensionless, up to -18% rear slip tightening under oversteer
+    }
+
+    // Monotonic driver-selectable ABS maps (P2):
+    // Off (0) -> Competition (1, most permissive dry race) -> Weak (2, sport)
+    //         -> Default (3, calibrated baseline) -> Strong (4, wet/conservative).
+    // ApplyAbsMode scales relative to each vehicle's calibrated BaseTargetSlip
+    // rather than overwriting GT3 targets with SU7 values.
     enum class EAbsMode : uint8
     {
         Off = 0,
-        Weak = 1,
-        Default = 2,
-        Strong = 3,
-        Competition = 4
+        Competition = 1,
+        Weak = 2,
+        Default = 3,
+        Strong = 4
     };
     const TCHAR* AbsModeName(EAbsMode Mode);
+    const TCHAR* AbsModeLabel(EAbsMode Mode);
     EAbsMode ParseAbsMode(const FString& Name);
     void ApplyAbsMode(FAbsConfig& Abs, EAbsMode Mode);
 
@@ -71,7 +114,7 @@ namespace TourBrakeController
         double FeedForwardGain = 1.0;
         double FeedbackGain = 14.0;
         double MinScale = .02;
-        double MinSpeedMps = 2.0;
+        double MinSpeedMps = Constants::AbsMinActiveSpeedMps;
         double HighSpeedSlipReduction = .015; // target reduction at >= 90 m/s
         double HighSpeedRefMps = 90.;
         double LateralSlipPenalty = .25;
@@ -81,14 +124,23 @@ namespace TourBrakeController
         // Step 3: multi-level map and ESC/ABS shared-hydraulics coordination.
         EAbsMode Mode = EAbsMode::Default;
         bool bAllowEscWithoutPedal = true;
-        bool bUseWheelSlipSensor = false;
-        // Step 4: wheel-speed tone-ring sensor & hydraulic valve/pump model.
+        bool bUseWheelSlipSensor = true;
+        // Step 4 / P2: wheel-speed tone-ring sensor & hydraulic valve/pump model.
         int32 SensorTeeth = 48;
-        double SensorPeriodS = .01;
+        double SensorPeriodS = Constants::AbsSensorPeriodDefaultS;
         double SensorNoiseSigma = 0.;
         double ValveMinDwellS = .003;      // 1920 Hz chatter guard
         double PumpRecoveryPerS = 6.0;
         bool bEnableSensorModel = true;
+        // P2 per-vehicle calibrated base parameters (<= 0 auto-snapshots from
+        // TargetSlip/LowSlip/HighSlip on first ApplyAbsMode call).
+        double BaseTargetSlip = 0.;
+        double BaseLowSlip = 0.;
+        double BaseHighSlip = 0.;
+        double BaseApplyRatePerS = 0.;
+        double BaseReleaseRatePerS = 0.;
+        double BaseFeedbackGain = 0.;
+        double BaseLateralSlipPenalty = 0.;
     };
 
     struct FAbsWheelState
@@ -109,9 +161,12 @@ namespace TourBrakeController
         bool bLocked = false;
         bool bFault = false;
         bool bInitialized = false;
-        // Step 4: sensor quantization/latency & hydraulic valve/accumulator state.
+        // Step 4 / P2: sensor quantization/latency, wheel decel & hydraulic valve state.
         double SensorTimerS = 0.;
         double SensorQuantizedSpeedMps = 0.;
+        double PrevSensorSpeedMps = 0.;
+        double FilteredWheelDecelMps2 = 0.;
+        double PrevFilteredSlip = 0.;
         double ValveDwellS = 0.;
         double AccumulatorPressure = 1.;
         int32 ValveState = 0; // 0=Apply, 1=Hold, 2=Dump
@@ -266,6 +321,8 @@ namespace TourBrakeController
         double EbdBaseShare = .668;
         double EbdFrontLeftTrim = 0.;
         double EbdRearLeftTrim = 0.;
+        // P2 HUD/audio telemetry: normalized ABS intervention depth (0..1).
+        double AbsIntensity = 0.;
     };
 
     struct FControllerState
@@ -283,6 +340,11 @@ namespace TourBrakeController
     double MapPedal(double RawPedal, const FPedalConfig& Pedal);
     double TargetSlipForWheel(const FAbsConfig& Abs, double SpeedMps, double LateralUtilization,
         double SplitMuDelta = 0.);
+    // P2 yaw-aware per-wheel ABS target slip for progressive trail-braking
+    // (WheelIndex: 0=FL, 1=FR, 2=RL, 3=RR; positive steer/yaw = right turn).
+    double TargetSlipForWheelYaw(const FAbsConfig& Abs, int32 WheelIndex, double SpeedMps,
+        double LateralUtilization, double SplitMuDelta, double SteeringRad, double YawRateRadS,
+        double SideslipRad);
     FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         const FControllerInput& In);
 }

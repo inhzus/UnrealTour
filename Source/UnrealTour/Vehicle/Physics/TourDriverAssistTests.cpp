@@ -42,9 +42,13 @@ bool FTourDriverAssistControlTest::RunTest(const FString&)
         ApplyAbsMode(Weak,EAbsMode::Weak); ApplyAbsMode(Default,EAbsMode::Default);
         ApplyAbsMode(Strong,EAbsMode::Strong); ApplyAbsMode(Comp,EAbsMode::Competition);
         ApplyAbsMode(Off,EAbsMode::Off);
-        TestTrue(TEXT("ABS modes order intervention Weak>Default>Strong>Competition"),
-            Weak.TargetSlip>Default.TargetSlip&&Default.TargetSlip>Strong.TargetSlip&&
-            Strong.TargetSlip>Comp.TargetSlip);
+        TestTrue(TEXT("ABS modes order monotonically Competition>Weak>Default>Strong"),
+            Comp.TargetSlip>Weak.TargetSlip&&Weak.TargetSlip>Default.TargetSlip&&
+            Default.TargetSlip>Strong.TargetSlip&&
+            int32(EAbsMode::Off)<int32(EAbsMode::Competition)&&
+            int32(EAbsMode::Competition)<int32(EAbsMode::Weak)&&
+            int32(EAbsMode::Weak)<int32(EAbsMode::Default)&&
+            int32(EAbsMode::Default)<int32(EAbsMode::Strong));
         TestTrue(TEXT("ABS Off disables the controller and keeps finite targets"),
             !Off.bEnabled&&Off.Mode==EAbsMode::Off&&Off.TargetSlip>.05&&Off.TargetSlip<.15);
         TestTrue(TEXT("ABS mode names/parse round-trip"),
@@ -115,8 +119,10 @@ bool FTourDriverAssistControlTest::RunTest(const FString&)
         TestTrue(TEXT("Per-wheel TC target slip is reported"),O.TcTargetSlip[0]>.01);
         FState SW; In.Wetness=1.; In.SurfaceKind[2]=3; In.SurfaceKind[3]=3;
         FOutput OW=Step(SW,C,In);
-        TestTrue(TEXT("Wet/grass conditions raise the TC target slip"),
-            OW.TcTargetSlip[0]>C.TcTargetSlipRatio&&OW.TcTargetSlip[2]>OW.TcTargetSlip[0]);
+        TestTrue(TEXT("P1: Wet/grass conditions lower the TC target slip (< dry) without double-multiplication"),
+            OW.TcTargetSlip[0]<C.TcTargetSlipRatio&&OW.TcTargetSlip[2]<OW.TcTargetSlip[0]&&
+            FMath::IsNearlyEqual(OW.TcTargetSlip[0],C.TcTargetSlipRatio*TourAssists::Constants::TcWetTargetSlipScale,1e-6)&&
+            FMath::IsNearlyEqual(OW.TcTargetSlip[2],C.TcTargetSlipRatio*TourAssists::Constants::TcGrassTargetSlipScale,1e-6));
 
         // ESC new input paths (non-zero presets) and zero in the deadband.
         FConfig CR=FConfig::ForPreset(EPreset::Race);

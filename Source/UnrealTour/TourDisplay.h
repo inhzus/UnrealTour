@@ -103,8 +103,24 @@ struct FTourTelemetry
     bool bBrakeWarning=false, bBrakeAbs=false, bBrakeAssist=false;
     // Step 3 driver-assist indicators (read-only presentation).
     bool bAssistTc=false, bAssistEsc=false, bAssistLaunch=false, bWheelLocked=false;
-    int32 AssistPreset=0, AbsMode=2, LaunchStage=0;
+    int32 AssistPreset=0, AbsMode=3, LaunchStage=0;
     double AssistDriveCut=0., AssistEscYawNm=0., AssistVectorBias=0., AssistLaunchScale=1.;
+    // P1/P2/P4 read-only electronics & assists HUD telemetry contract (Item 169 -> Item 170):
+    int32 AbsModeIndex = 3;                    // Monotonic EAbsMode: 0=Off, 1=Competition, 2=Weak, 3=Default, 4=Strong
+    FString AbsLabel = TEXT("DEFAULT");        // Short badge label: OFF / COMP / WEAK / DEFAULT / STRONG
+    bool bAbsActive = false;                   // True while ABS is modulating brake pressure on any corner
+    double AbsIntensity = 0.;                  // 0..1 instantaneous ABS modulation intensity
+    double Tc1Level = 0.;                      // 0..1 GT3 TC1 trigger setting (0 on EV SU7 Ultra)
+    double Tc2Level = 0.;                      // 0..1 GT3 TC2 ignition-cut severity setting (0 on EV SU7 Ultra)
+    double EtcsLevel = 0.;                     // 0..1 SU7 Ultra eTCS setting (0 on ICE GT3)
+    bool bTcActive = false;                    // True while TC1/TC2 or eTCS is cutting torque
+    bool bTcIgnitionCutPulse = false;          // True during discrete 15-25 ms GT3 V10 ignition-cut pulse (false on EV)
+    double TcIntensity = 0.;                   // 0..1 instantaneous TC cut intensity
+    double EscLevel = 0.;                      // 0..1 active ESC level (0 default on GT3, 0.35 default on SU7)
+    bool bEscActive = false;                   // True while ESC is requesting corrective yaw moment
+    bool bTorqueVectoringSupported = false;    // True on dual-rear-motor EV SU7 Ultra, false on RWD GT3
+    double TorqueVectoringLevel = 0.;          // 0..1 active torque vectoring level on SU7 Ultra (0 on GT3)
+    bool bLaunchControlActive = false;         // True while Launch Control staging or ramp is active
     // V3 3-state ABS/TCS intervention & 120 ms exit hold (never merges ESC/DriveCut into TCS).
     ETourAidState AbsState = ETourAidState::Off;
     ETourAidState TcState = ETourAidState::Off;

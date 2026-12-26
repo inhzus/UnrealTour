@@ -190,6 +190,23 @@ bool IsFGMultiplierAvailable(int32 Multiplier, FString* OutReason)
     return bOk;
 }
 
+bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps,
+    bool bIsGT3, FString* OutReason)
+{
+    if (OutReason) OutReason->Reset();
+    if (Id == ESettingId::VectorLevel && bIsGT3)
+    {
+        if (OutReason) *OutReason = TEXT("N/A on Huracan GT3 (RWD mechanical LSD — SU7 Ultra EV only)");
+        return false;
+    }
+    if (Id == ESettingId::TcCutLevel && !bIsGT3)
+    {
+        if (OutReason) *OutReason = TEXT("N/A on SU7 Ultra (single-stage 15 ms EV eTCS — GT3 V10 only)");
+        return false;
+    }
+    return IsSettingAvailable(Id, Draft, Caps, OutReason);
+}
+
 bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps, FString* OutReason)
 {
     if (OutReason) OutReason->Reset();
@@ -292,6 +309,10 @@ namespace
 
     const FChoiceSet& GetChoices(ESettingId Id)
     {
+        static const FChoiceSet AbsMode = MakeChoices(
+            {TEXT("off"), TEXT("competition"), TEXT("weak"), TEXT("default"), TEXT("strong")},
+            {TEXT("Off"), TEXT("1 · Competition (Race)"), TEXT("2 · Weak (Sport)"),
+             TEXT("3 · Default (Balanced)"), TEXT("4 · Strong (Wet)")});
         static const FChoiceSet Camera = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
@@ -332,6 +353,7 @@ namespace
             {TEXT("360 DEG"), TEXT("540 DEG (GT3 Default)"), TEXT("720 DEG"), TEXT("900 DEG")});
         switch (Id)
         {
+        case ESettingId::AbsMode: return AbsMode;
         case ESettingId::CameraView: return Camera;
         case ESettingId::PerfOverlay: return PerfOverlay;
         case ESettingId::WindowMode: return Window;
@@ -416,9 +438,14 @@ namespace
         switch (Id)
         {
         case ESettingId::BrakeAssist: S.bBrakeAssist = bValue; return true;
-        case ESettingId::Abs: S.bAbs = bValue; return true;
+        case ESettingId::Abs:
+            S.bAbs = bValue;
+            if (!bValue) S.AbsMode = TEXT("off");
+            else if (LowerTrim(S.AbsMode) == TEXT("off")) S.AbsMode = TEXT("default");
+            return true;
         case ESettingId::Ebd: S.bEbd = bValue; return true;
         case ESettingId::LaunchControl: S.bLaunchControl = bValue; return true;
+        case ESettingId::ManualShiftMode: S.bManualShiftMode = bValue; return true;
         case ESettingId::CornerAdvice: S.bCornerAdvice = bValue; return true;
         case ESettingId::Hud: S.bHud = bValue; return true;
         case ESettingId::VSync: S.bVSync = bValue; return true;
@@ -443,6 +470,7 @@ namespace
         case ESettingId::Abs: bOut = S.bAbs; return true;
         case ESettingId::Ebd: bOut = S.bEbd; return true;
         case ESettingId::LaunchControl: bOut = S.bLaunchControl; return true;
+        case ESettingId::ManualShiftMode: bOut = S.bManualShiftMode; return true;
         case ESettingId::CornerAdvice: bOut = S.bCornerAdvice; return true;
         case ESettingId::Hud: bOut = S.bHud; return true;
         case ESettingId::VSync: bOut = S.bVSync; return true;
@@ -462,6 +490,7 @@ namespace
         {
         case ESettingId::GripScale: Out = S.GripScale; return true;
         case ESettingId::TcLevel: Out = S.TcLevel; return true;
+        case ESettingId::TcCutLevel: Out = S.Tc2Level; return true;
         case ESettingId::EscLevel: Out = S.EscLevel; return true;
         case ESettingId::VectorLevel: Out = S.VectorLevel; return true;
         case ESettingId::FovOffset: Out = S.FovOffsetDeg; return true;
@@ -486,7 +515,11 @@ namespace
         {
         case ESettingId::GripScale: S.GripScale = Value; return true;
         case ESettingId::TcLevel: S.TcLevel = Value; return true;
-        case ESettingId::EscLevel: S.EscLevel = Value; return true;
+        case ESettingId::TcCutLevel: S.Tc2Level = Value; return true;
+        case ESettingId::EscLevel:
+            S.EscLevel = Value;
+            S.bEscOverridden = true;
+            return true;
         case ESettingId::VectorLevel: S.VectorLevel = Value; return true;
         case ESettingId::FovOffset: S.FovOffsetDeg = Value; return true;
         case ESettingId::HeightOffset: S.HeightOffsetCm = Value; return true;
@@ -512,6 +545,7 @@ namespace
         if (GetDoubleField(S, Id, Value)) return FString::Printf(TEXT("%.4f"), Value);
         switch (Id)
         {
+        case ESettingId::AbsMode: return S.AbsMode;
         case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
@@ -546,6 +580,40 @@ namespace
         const FString Lower = LowerTrim(Raw);
         switch (Id)
         {
+        case ESettingId::AbsMode:
+        {
+            if (Lower == TEXT("off") || Lower == TEXT("0"))
+            {
+                S.AbsMode = TEXT("off");
+                S.bAbs = false;
+                return true;
+            }
+            if (Lower == TEXT("competition") || Lower == TEXT("comp") || Lower == TEXT("race") || Lower == TEXT("1"))
+            {
+                S.AbsMode = TEXT("competition");
+                S.bAbs = true;
+                return true;
+            }
+            if (Lower == TEXT("weak") || Lower == TEXT("low") || Lower == TEXT("sport") || Lower == TEXT("2"))
+            {
+                S.AbsMode = TEXT("weak");
+                S.bAbs = true;
+                return true;
+            }
+            if (Lower == TEXT("default") || Lower == TEXT("balanced") || Lower == TEXT("3"))
+            {
+                S.AbsMode = TEXT("default");
+                S.bAbs = true;
+                return true;
+            }
+            if (Lower == TEXT("strong") || Lower == TEXT("high") || Lower == TEXT("wet") || Lower == TEXT("4"))
+            {
+                S.AbsMode = TEXT("strong");
+                S.bAbs = true;
+                return true;
+            }
+            return false;
+        }
         case ESettingId::AiDifficulty:
             if (Lower == TEXT("low") || Lower == TEXT("easy") || Lower == TEXT("0")) { S.AiDifficulty = EAIDifficulty::Low; return true; }
             if (Lower == TEXT("medium") || Lower == TEXT("med") || Lower == TEXT("normal") || Lower == TEXT("1")) { S.AiDifficulty = EAIDifficulty::Medium; return true; }
@@ -664,19 +732,26 @@ const TArray<FOptionDef>& Options()
             0.60, 1.00, 0.05, true, TEXT("")},
         {ESettingId::Abs, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("ABS (Slip-Target)"), TEXT("Brakes"), TEXT("ABS"),
             TEXT("Per-wheel slip-target anti-lock cycling in the active brake controller.")},
+        {ESettingId::AbsMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("ABS Map"), TEXT("Brakes"), TEXT("AbsMode"),
+            TEXT("Monotonic motorsport ABS map scaled to each vehicle: Off, 1 Competition (Race), 2 Weak (Sport), 3 Default, 4 Strong (Wet).")},
         {ESettingId::Ebd, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("EBD (Brake Balance)"), TEXT("Brakes"), TEXT("EBD"),
             TEXT("Dynamic front/rear brake torque split from tire load and capacity.")},
         {ESettingId::TcLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Traction Control"), TEXT("Assists"), TEXT("TC"),
-            TEXT("TC intervention strength (0% off, 25% production GT default)."),
+            TEXT("GT3 TC1 slip/yaw trigger threshold or SU7 Ultra 15 ms EV eTCS strength (0% off, 25% default)."),
+            0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::TcCutLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("TC2 Ignition Cut (GT3)"), TEXT("Assists"), TEXT("TC2"),
+            TEXT("Huracan GT3 V10 discrete 20 ms ignition-cut severity when TC1 triggers (50% default; N/A on SU7 EV)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::EscLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Stability Control (ESC)"), TEXT("Assists"), TEXT("ESC"),
-            TEXT("ESC yaw-moment and brake-vectoring strength (0% off, 35% default)."),
+            TEXT("ESC yaw-moment and brake-vectoring strength (0% authentic GT3 default, 35% SU7 road/track default)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::VectorLevel, ECategory::PhysicsBrakes, EOptionKind::Slider, TEXT("Torque Vectoring"), TEXT("Assists"), TEXT("Vector"),
-            TEXT("Assist yaw-moment request scaled into vectoring level (30% default)."),
+            TEXT("Independent dual-rear-motor electric torque vectoring (SU7 Ultra EV only; N/A on RWD Huracan GT3)."),
             0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::LaunchControl, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Launch Control"), TEXT("Assists"), TEXT("Launch"),
             TEXT("Standstill full-throttle launch ramp and traction limiting (on by default).")},
+        {ESettingId::ManualShiftMode, ECategory::PhysicsBrakes, EOptionKind::Toggle, TEXT("Gearbox Mode"), TEXT("Driving"), TEXT("ManualShift"),
+            TEXT("Sequential gearbox shifting: Auto (ECU auto-shift with paddle hold) or Manual (driver paddle control only).")},
         {ESettingId::CameraView, ECategory::Driving, EOptionKind::Choice, TEXT("Driving Camera"), TEXT("Camera"), TEXT("View"),
             TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V while driving to cycle).")},
         {ESettingId::FovOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
@@ -801,6 +876,8 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     const FOptionDef* Def = FindOption(Id);
     if (!Def) return FString();
     if (Def->Kind == EOptionKind::Action) return FString();
+    if (Id == ESettingId::ManualShiftMode)
+        return Settings.bManualShiftMode ? TEXT("MANUAL") : TEXT("AUTO");
     bool bBool = false;
     if (GetBoolField(Settings, Id, bBool))
         return bBool ? TEXT("ON") : TEXT("OFF");
@@ -816,6 +893,12 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
     }
     switch (Id)
     {
+    case ESettingId::AbsMode:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, Settings.AbsMode);
+        return Index != INDEX_NONE ? Set.Labels[Index] : TEXT("3 · Default (Balanced)");
+    }
     case ESettingId::CameraView:
     {
         const FChoiceSet& Set = GetChoices(Id);
@@ -970,8 +1053,20 @@ void Validate(FTourSettings& S)
     else S.AiSpeedCapKph = FMath::Clamp(S.AiSpeedCapKph, 100, 173);
     S.GripScale = ClampFinite(S.GripScale, 0.60, 1.00, 1.00);
     S.TcLevel = ClampFinite(S.TcLevel, 0.0, 1.0, 0.25);
+    S.Tc2Level = ClampFinite(S.Tc2Level, 0.0, 1.0, 0.50);
     S.EscLevel = ClampFinite(S.EscLevel, 0.0, 1.0, 0.35);
     S.VectorLevel = ClampFinite(S.VectorLevel, 0.0, 1.0, 0.30);
+    // Keep bAbs and AbsMode strictly synchronized.
+    const FString LowerAbs = LowerTrim(S.AbsMode);
+    if (LowerAbs == TEXT("off") || LowerAbs == TEXT("competition") || LowerAbs == TEXT("weak") ||
+        LowerAbs == TEXT("default") || LowerAbs == TEXT("strong"))
+        S.AbsMode = LowerAbs;
+    else
+        S.AbsMode = S.bAbs ? TEXT("default") : TEXT("off");
+    if (!S.bAbs)
+        S.AbsMode = TEXT("off");
+    else if (S.AbsMode == TEXT("off"))
+        S.AbsMode = TEXT("default");
     S.FovOffsetDeg = ClampFinite(S.FovOffsetDeg, -12.0, 18.0, 0.0);
     S.HeightOffsetCm = ClampFinite(S.HeightOffsetCm, -30.0, 50.0, 0.0);
     S.MasterVolume = ClampFinite(S.MasterVolume, 0.0, 1.0, 1.0);
@@ -994,9 +1089,11 @@ void Validate(FTourSettings& S)
 bool FTourSettings::Equals(const FTourSettings& O) const
 {
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
-        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && bEbd == O.bEbd &&
-        Nearly(TcLevel, O.TcLevel) && Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
-        bLaunchControl == O.bLaunchControl && bCornerAdvice == O.bCornerAdvice &&
+        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
+        Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
+        Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
+        bLaunchControl == O.bLaunchControl && bManualShiftMode == O.bManualShiftMode &&
+        bCornerAdvice == O.bCornerAdvice &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
         bHud == O.bHud && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
@@ -1016,9 +1113,11 @@ bool FTourSettings::Equals(const FTourSettings& O) const
 bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
 {
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
-        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && bEbd == O.bEbd &&
-        Nearly(TcLevel, O.TcLevel) && Nearly(EscLevel, O.EscLevel) && Nearly(VectorLevel, O.VectorLevel) &&
-        bLaunchControl == O.bLaunchControl;
+        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
+        Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
+        Nearly(EscLevel, O.EscLevel) && bEscOverridden == O.bEscOverridden &&
+        Nearly(VectorLevel, O.VectorLevel) &&
+        bLaunchControl == O.bLaunchControl && bManualShiftMode == O.bManualShiftMode;
 }
 
 bool FTourSettings::UpscalingEquals(const FTourSettings& O) const
@@ -1120,6 +1219,11 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
         {
             Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
             continue;
+        }
+        if (Match->Id == ESettingId::EscLevel)
+        {
+            // Preserve authentic GT3 0% ESC default unless saved INI explicitly customized ESC away from 0.35.
+            InOut.bEscOverridden = !Nearly(InOut.EscLevel, 0.35);
         }
     }
     Validate(InOut);
@@ -1276,6 +1380,12 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Cli.TcLevel = FMath::Clamp(AssistNum, 0.0, 1.0);
         Add(FString::Printf(TEXT("TourTC=%.2f"), *Cli.TcLevel));
     }
+    if ((FParse::Value(Stream, TEXT("TourTC2="), AssistNum) || FParse::Value(Stream, TEXT("TC2="), AssistNum)) &&
+        FMath::IsFinite(AssistNum))
+    {
+        Cli.Tc2Level = FMath::Clamp(AssistNum, 0.0, 1.0);
+        Add(FString::Printf(TEXT("TourTC2=%.2f"), *Cli.Tc2Level));
+    }
     if ((FParse::Value(Stream, TEXT("TourESC="), AssistNum) || FParse::Value(Stream, TEXT("ESC="), AssistNum)) &&
         FMath::IsFinite(AssistNum))
     {
@@ -1292,6 +1402,16 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
     {
         Cli.LaunchControl = bToggle;
         Add(FString::Printf(TEXT("TourLaunch=%d"), bToggle ? 1 : 0));
+    }
+    if (ReadCliBool(TEXT("TourManualShift="), bToggle))
+    {
+        Cli.ManualShiftMode = bToggle;
+        Add(FString::Printf(TEXT("TourManualShift=%d"), bToggle ? 1 : 0));
+    }
+    else if (FParse::Param(Stream, TEXT("TourManualShift")))
+    {
+        Cli.ManualShiftMode = true;
+        Add(TEXT("TourManualShift=1"));
     }
     FString LaunchModeText;
     if (FParse::Value(Stream, TEXT("TourLaunchMode="), LaunchModeText))
@@ -1526,12 +1646,29 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
             Out.VectorLevel = Cfg.VectorLevel;
             Out.bLaunchControl = Cfg.LaunchLevel > 0.5;
         }
-        if (Cli.Abs.IsSet()) Out.bAbs = Cli.Abs.GetValue();
+        if (Cli.Abs.IsSet())
+        {
+            Out.bAbs = Cli.Abs.GetValue();
+            if (!Out.bAbs) Out.AbsMode = TEXT("off");
+            else if (Out.AbsMode == TEXT("off")) Out.AbsMode = TEXT("default");
+        }
+        if (Cli.AbsMode.IsSet())
+        {
+            const TourBrakeController::EAbsMode Parsed = TourBrakeController::ParseAbsMode(Cli.AbsMode.GetValue());
+            Out.AbsMode = TourBrakeController::AbsModeName(Parsed);
+            Out.bAbs = (Parsed != TourBrakeController::EAbsMode::Off);
+        }
         if (Cli.Ebd.IsSet()) Out.bEbd = Cli.Ebd.GetValue();
         if (Cli.TcLevel.IsSet()) Out.TcLevel = Cli.TcLevel.GetValue();
-        if (Cli.EscLevel.IsSet()) Out.EscLevel = Cli.EscLevel.GetValue();
+        if (Cli.Tc2Level.IsSet()) Out.Tc2Level = Cli.Tc2Level.GetValue();
+        if (Cli.EscLevel.IsSet())
+        {
+            Out.EscLevel = Cli.EscLevel.GetValue();
+            Out.bEscOverridden = true;
+        }
         if (Cli.VectorLevel.IsSet()) Out.VectorLevel = Cli.VectorLevel.GetValue();
         if (Cli.LaunchControl.IsSet()) Out.bLaunchControl = Cli.LaunchControl.GetValue();
+        if (Cli.ManualShiftMode.IsSet()) Out.bManualShiftMode = Cli.ManualShiftMode.GetValue();
     }
     if (Cli.AiDifficulty.IsSet()) Out.AiDifficulty = Cli.AiDifficulty.GetValue();
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
@@ -1580,6 +1717,9 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
             State.BrakeControllerConfig.Abs.TargetSlip = Gt3WetAbsTargetSlip;
             State.BrakeControllerConfig.Abs.LowSlip = Gt3WetAbsLowSlip;
             State.BrakeControllerConfig.Abs.HighSlip = Gt3WetAbsHighSlip;
+            State.BrakeControllerConfig.Abs.BaseTargetSlip = Gt3WetAbsTargetSlip;
+            State.BrakeControllerConfig.Abs.BaseLowSlip = Gt3WetAbsLowSlip;
+            State.BrakeControllerConfig.Abs.BaseHighSlip = Gt3WetAbsHighSlip;
             TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
                 Gt3WetInitialBrakeTempC);
         }
@@ -1603,16 +1743,26 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
             TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
         }
     }
-    State.BrakeControllerConfig.Abs.bEnabled = Settings.bAbs;
-    if (!Settings.bAbs)
-        State.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Off;
-    else if (State.BrakeControllerConfig.Abs.Mode == TourBrakeController::EAbsMode::Off)
-        State.BrakeControllerConfig.Abs.Mode = TourBrakeController::EAbsMode::Default;
+    const TourBrakeController::EAbsMode TargetAbsMode = Settings.bAbs
+        ? TourBrakeController::ParseAbsMode(Settings.AbsMode)
+        : TourBrakeController::EAbsMode::Off;
+    TourBrakeController::ApplyAbsMode(State.BrakeControllerConfig.Abs, TargetAbsMode);
     State.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
     State.AssistConfig.TcLevel = Settings.TcLevel;
-    State.AssistConfig.EscLevel = Settings.EscLevel;
-    State.AssistConfig.VectorLevel = Settings.VectorLevel;
+    if (State.Profile.bGT3())
+    {
+        State.AssistConfig.Tc2Level = Settings.Tc2Level;
+        State.AssistConfig.EscLevel = Settings.bEscOverridden ? Settings.EscLevel : TourUltra::Gt3DefaultEscLevel;
+        State.AssistConfig.VectorLevel = TourUltra::Gt3DefaultVectorLevel;
+    }
+    else
+    {
+        State.AssistConfig.Tc2Level = -1.0;
+        State.AssistConfig.EscLevel = Settings.EscLevel;
+        State.AssistConfig.VectorLevel = Settings.VectorLevel;
+    }
     State.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
+    State.bManualShiftMode = Settings.bManualShiftMode;
 }
 
 void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Settings,
@@ -1622,13 +1772,24 @@ void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Sett
     if (Cli.AssistPreset.IsSet())
     {
         const TourAssists::EPreset Preset = TourAssists::ParsePreset(Cli.AssistPreset.GetValue());
+        const bool bWasIce = State.AssistConfig.bIceIgnitionCut;
         State.AssistConfig = TourAssists::FConfig::ForPreset(Preset);
+        if (bWasIce)
+        {
+            State.AssistConfig.bIceIgnitionCut = true;
+            State.AssistConfig.TcSlewUpPerS = TourAssists::Constants::IceTcSlewUpPerS;
+            State.AssistConfig.TcSlewDownPerS = TourAssists::Constants::IceTcSlewDownPerS;
+            State.AssistConfig.TcIgnitionCutPeriodS = TourAssists::Constants::IceIgnitionCutPeriodS;
+        }
         State.AssistState.Reset();
         if (Preset == TourAssists::EPreset::Wet) State.BrakeControllerConfig.bWetMode = true;
         // Re-apply resolved Settings assist levels so live Settings UI edits win over startup preset.
         State.AssistConfig.TcLevel = Settings.TcLevel;
-        State.AssistConfig.EscLevel = Settings.EscLevel;
-        State.AssistConfig.VectorLevel = Settings.VectorLevel;
+        State.AssistConfig.Tc2Level = State.Profile.bGT3() ? Settings.Tc2Level : -1.0;
+        State.AssistConfig.EscLevel = State.Profile.bGT3()
+            ? (Settings.bEscOverridden ? Settings.EscLevel : TourUltra::Gt3DefaultEscLevel)
+            : Settings.EscLevel;
+        State.AssistConfig.VectorLevel = State.Profile.bGT3() ? TourUltra::Gt3DefaultVectorLevel : Settings.VectorLevel;
         State.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
     }
     if (Cli.AbsMode.IsSet() && Settings.bAbs)

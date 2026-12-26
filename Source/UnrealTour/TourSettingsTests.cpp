@@ -88,13 +88,15 @@ bool FTourSettingsModelTest::RunTest(const FString&)
 
     // Descriptor schema and category counts (6 clean tabs: Assists & Physics, Driving & Camera,
     // Display & DLSS, Audio, Controls, Credits; redundant System action rows removed).
-    TestEqual(TEXT("Option count"),Options().Num(),40);
-    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
+    TestEqual(TEXT("Option count"),Options().Num(),43);
+    TestEqual(TEXT("Assists & Physics options"),CategoryOptions(ECategory::PhysicsBrakes).Num(),11);
     TestEqual(TEXT("Driving & Camera options"),CategoryOptions(ECategory::Driving).Num(),7);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),5);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
+    TestEqual(TEXT("AbsMode choice count"),ChoiceKeys(ESettingId::AbsMode).Num(),5);
+    TestTrue(TEXT("ManualShiftMode default text is AUTO"),ValueText(D,ESettingId::ManualShiftMode)==TEXT("AUTO"));
     TestTrue(TEXT("PerfOverlay lives in Display & DLSS"),
         FindOption(ESettingId::PerfOverlay) && FindOption(ESettingId::PerfOverlay)->Category==ECategory::CameraDisplay);
     TestEqual(TEXT("PerfOverlay choice count"),ChoiceKeys(ESettingId::PerfOverlay).Num(),3);
@@ -166,9 +168,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     FTourSettingsMenu Menu;
     Menu.Open(Edit);
     TestTrue(TEXT("Menu opens on Assists & Physics"),Menu.bOpen&&Menu.Category==0&&Menu.Selection==0&&!Menu.bDirty);
-    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),8);
+    TestEqual(TEXT("Assists & Physics row count"),Menu.RowCount(),11);
     Menu.MoveSelection(99);
-    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,7);
+    TestEqual(TEXT("Selection clamps to last row"),Menu.Selection,10);
     Menu.MoveSelection(-99);
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
@@ -196,6 +198,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bBrakeAssist=true;
     Custom.GripScale=.75;
     Custom.bAbs=false;
+    Custom.AbsMode=TEXT("off");
     Custom.bEbd=false;
     Custom.TcLevel=.10; Custom.EscLevel=.60; Custom.VectorLevel=.50; Custom.bLaunchControl=false;
     Custom.bCornerAdvice=false; Custom.AiDifficulty=EAIDifficulty::High; Custom.AiSpeedCapKph=130;
@@ -660,11 +663,73 @@ bool FTourSettingsApplyTest::RunTest(const FString&)
         ExtrasState.BrakeControllerConfig.bWetMode);
     // Live Settings UI toggle ABS off overrides startup AbsMode.
     ExtrasSettings.bAbs=false;
+    ExtrasSettings.AbsMode=TEXT("off");
     ApplyPhysics(ExtrasSettings,ExtrasState);
     ApplyCliAssistOverrides(ExtrasCli,ExtrasSettings,ExtrasState);
     TestTrue(TEXT("Live ABS off overrides startup AbsMode"),
         !ExtrasState.BrakeControllerConfig.Abs.bEnabled&&
         ExtrasState.BrakeControllerConfig.Abs.Mode==TourBrakeController::EAbsMode::Off);
+    // P1/P2/P4 Settings persistence, vehicle availability, GT3 wet sync, and ManualShiftMode.
+    {
+        FTourSettings P124 = Defaults;
+        P124.AbsMode = TEXT("competition");
+        P124.TcLevel = 0.30;
+        P124.Tc2Level = 0.70;
+        P124.bManualShiftMode = true;
+        TestTrue(TEXT("ManualShiftMode text is MANUAL when enabled"),
+            ValueText(P124, ESettingId::ManualShiftMode) == TEXT("MANUAL"));
+        // Vehicle-specific availability: TV N/A on GT3, TC2 N/A on SU7.
+        FUpscalingCapabilities DummyCaps;
+        FString AvailReason;
+        TestFalse(TEXT("Torque Vectoring is unavailable on Huracan GT3"),
+            IsSettingAvailable(ESettingId::VectorLevel, P124, DummyCaps, true, &AvailReason) || AvailReason.IsEmpty());
+        TestTrue(TEXT("Torque Vectoring is available on SU7 Ultra"),
+            IsSettingAvailable(ESettingId::VectorLevel, P124, DummyCaps, false));
+        TestTrue(TEXT("TC2 Ignition Cut is available on Huracan GT3"),
+            IsSettingAvailable(ESettingId::TcCutLevel, P124, DummyCaps, true));
+        TestFalse(TEXT("TC2 Ignition Cut is unavailable on SU7 Ultra"),
+            IsSettingAvailable(ESettingId::TcCutLevel, P124, DummyCaps, false, &AvailReason) || AvailReason.IsEmpty());
+        // Persistence round-trip for AbsMode, TC2, ManualShiftMode.
+        const FString P124Path = FPaths::ProjectSavedDir() / TEXT("Settings/Tests/P124SettingsTest.ini");
+        IFileManager::Get().Delete(*P124Path, false, true, true);
+        TestTrue(TEXT("Save P124 settings"), SaveToFile(P124, P124Path));
+        FTourSettings P124Loaded = Defaults;
+        TestTrue(TEXT("Load P124 settings"), LoadFromFile(P124Loaded, P124Path));
+        TestTrue(TEXT("P124 settings round-trip AbsMode/TC2/ManualShiftMode"),
+            P124Loaded.AbsMode == TEXT("competition") && P124Loaded.bAbs &&
+            FMath::IsNearlyEqual(P124Loaded.Tc2Level, 0.70, 1e-6) &&
+            P124Loaded.bManualShiftMode);
+        IFileManager::Get().Delete(*P124Path, false, true, true);
+        // ApplyPhysics on Huracan GT3: authentic 0% ESC default, 0% TV, EBA off,
+        // TC1/TC2 wired, ManualShiftMode wired, and relative ABS scaling (not clobbered by SU7!).
+        TourUltra::FVehicleState Gt3P124State;
+        Gt3P124State.Profile = TourVehicleRegistry::MakeProfile(
+            TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+        ApplyPhysics(P124, Gt3P124State);
+        TestTrue(TEXT("GT3 ApplyPhysics sets authentic 0% ESC default, 0% TV, EBA off, TC1/TC2, ManualShift, relative Competition ABS"),
+            FMath::IsNearlyZero(Gt3P124State.AssistConfig.EscLevel, 1e-9) &&
+            FMath::IsNearlyZero(Gt3P124State.AssistConfig.VectorLevel, 1e-9) &&
+            !Gt3P124State.BrakeControllerConfig.Pedal.bBrakeAssist &&
+            FMath::IsNearlyEqual(Gt3P124State.AssistConfig.TcLevel, 0.30, 1e-6) &&
+            FMath::IsNearlyEqual(Gt3P124State.AssistConfig.Tc2Level, 0.70, 1e-6) &&
+            Gt3P124State.bManualShiftMode &&
+            Gt3P124State.BrakeControllerConfig.Abs.Mode == TourBrakeController::EAbsMode::Competition &&
+            FMath::IsNearlyEqual(Gt3P124State.BrakeControllerConfig.Abs.TargetSlip,
+                0.071 * TourBrakeController::Constants::AbsScaleCompetition, 1e-6));
+        // User ESC override still works on GT3.
+        FTourSettings Gt3EscCustom = P124;
+        Gt3EscCustom.EscLevel = 0.25;
+        Gt3EscCustom.bEscOverridden = true;
+        ApplyPhysics(Gt3EscCustom, Gt3P124State);
+        TestTrue(TEXT("Explicit user ESC override applies to GT3"),
+            FMath::IsNearlyEqual(Gt3P124State.AssistConfig.EscLevel, 0.25, 1e-6));
+        // CLI -TourManualShift=1 -TourTC2=0.80 parsing.
+        const FCliOverrides P124Cli = ParseCommandLine(TEXT("-TourManualShift=1 -TourTC2=0.80 -TourAbsMode=strong"));
+        const FTourSettings P124Res = Resolve(Defaults, Defaults, P124Cli);
+        TestTrue(TEXT("CLI parses -TourManualShift, -TourTC2, -TourAbsMode=strong"),
+            P124Res.bManualShiftMode && FMath::IsNearlyEqual(P124Res.Tc2Level, 0.80, 1e-6) &&
+            P124Res.AbsMode == TEXT("strong") && P124Res.bAbs);
+    }
     // Compat ignores CLI assist extras.
     TourUltra::FVehicleState CompatExtras;
     ApplyPhysics(Compat,CompatExtras);

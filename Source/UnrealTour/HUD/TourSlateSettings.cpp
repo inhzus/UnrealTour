@@ -75,6 +75,7 @@ void FPanel::Settings(const ATourDriver& Car) const
     else
     {
         const bool IsDisplayDlss=M.Category==int(ECategory::CameraDisplay);
+        const bool bIsGT3=Car.IsGT3();
         auto RowAvailable=[&](ESettingId Id,FString* OutReason=nullptr) -> bool
         {
             if (Id==ESettingId::Upscaler)
@@ -82,7 +83,25 @@ void FPanel::Settings(const ATourDriver& Car) const
                 if (OutReason && !Caps.bDlssAvailable) *OutReason=Caps.DlssUnavailableReason;
                 return true;
             }
-            return IsSettingAvailable(Id,M.Draft,Caps,OutReason);
+            return IsSettingAvailable(Id,M.Draft,Caps,bIsGT3,OutReason);
+        };
+        auto RowLabel=[&](const FOptionDef& Def) -> const TCHAR*
+        {
+            if (Def.Id==ESettingId::TcLevel)
+                return bIsGT3 ? TEXT("TC1 Trigger (GT3)") : TEXT("eTCS Traction Control (EV)");
+            return Def.Label;
+        };
+        auto RowValue=[&](ESettingId Id) -> FString
+        {
+            if (Id==ESettingId::EscLevel && bIsGT3 && !M.Draft.bEscOverridden)
+                return TEXT("0% (GT3)");
+            return CleanValue(ValueText(M.Draft,Id));
+        };
+        auto RowUnavailableBadge=[&](ESettingId Id) -> const TCHAR*
+        {
+            if (Id==ESettingId::VectorLevel && bIsGT3) return TEXT("N/A · GT3");
+            if (Id==ESettingId::TcCutLevel && !bIsGT3) return TEXT("N/A · EV");
+            return TEXT("UNAVAILABLE");
         };
         const int First=FirstRow(M);
         if (M.RowCount()>8)
@@ -108,16 +127,16 @@ void FPanel::Settings(const ATourDriver& Car) const
             }
             else Box(112,Y+28,809,1,Rule);
             const C LabelCol=!Avail?(On?Mist:MutedText):(On?Ink:Paper);
-            Text(122,Y,D->Label,16,LabelCol,425);
+            Text(122,Y,RowLabel(*D),16,LabelCol,425);
             if (!Avail)
             {
                 GlassBox(666,Y-14,168,28,RGB(0x0b121c,.75f),14,On?RGB(0xff9846,.55f):RGB(0xffffff,.10f));
-                Text(750,Y,TEXT("UNAVAILABLE"),11,On?Amber:MutedText,148,true);
+                Text(750,Y,RowUnavailableBadge(Id),11,On?Amber:MutedText,148,true);
             }
             else
             {
                 Arrow(599,Y,-1,On?Ink:Paper); Arrow(900,Y,1,On?Ink:Paper);
-                Text(750,Y,CleanValue(ValueText(M.Draft,Id)),15,On?Ink:Paper,251,true);
+                Text(750,Y,RowValue(Id),15,On?Ink:Paper,251,true);
             }
         }
         Box(980,323,1,445,Rule);
@@ -126,7 +145,7 @@ void FPanel::Settings(const ATourDriver& Car) const
             FString SelReason;
             const bool SelAvail=RowAvailable(D->Id,&SelReason);
             Text(1012,340,FString::Printf(TEXT("OPTION   %02d   /   %02d"),M.Selection+1,M.RowCount()),12,Lime,450);
-            Text(1012,378,D->Label,22,Paper,468);
+            Text(1012,378,RowLabel(*D),22,Paper,468);
             TArray<FString> Words;
             FString(D->Description).ParseIntoArrayWS(Words);
             FString Line;

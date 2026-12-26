@@ -69,8 +69,9 @@ FConfig FConfig::ProductionGT()
     C.Mode=int32(TourDrivetrain::EDriveMode::Sport);
     C.TcLevel=.25;
     C.TcTargetSlipRatio=.11;
-    C.TcSlewUpPerS=12.;
-    C.TcSlewDownPerS=5.;
+    // P4: SU7 Ultra EV eTCS uses ~60/s (~16.7 ms) direct inverter torque modulation.
+    C.TcSlewUpPerS=Constants::EvEtcsSlewUpPerS;
+    C.TcSlewDownPerS=Constants::EvEtcsSlewDownPerS;
     C.TcMaxCut=.60;
     C.TcMinSpeedMps=2.;
     C.EscLevel=.35;
@@ -94,16 +95,14 @@ FConfig FConfig::ProductionGT()
     C.LaunchAbortSeconds=.15;
     C.LaunchEndSpeedMps=28.;
     C.VectorLevel=.30;
-    // Step 3: production-safe extensions. New ESC feedback gains stay zero in
-    // the calibrated default map; presets enable them, and the richer inputs
-    // are always logged/available. TC PI/feed-forward and surface targets are
-    // calibrated to keep the straight-line/braking envelope.
+    // Step 3 / P1: production-safe extensions with physically grounded <1.0
+    // low-grip surface slip target scales (wet/kerb/grass peak below dry slip).
     C.TcIntegralGainPerS=.5;
     C.TcIntegralMax=.15;
     C.TcFeedForwardGain=.20;
-    C.TcWetTargetSlipScale=1.25;
-    C.TcKerbTargetSlipScale=1.15;
-    C.TcGrassTargetSlipScale=1.35;
+    C.TcWetTargetSlipScale=Constants::TcWetTargetSlipScale;
+    C.TcKerbTargetSlipScale=Constants::TcKerbTargetSlipScale;
+    C.TcGrassTargetSlipScale=Constants::TcGrassTargetSlipScale;
     C.TcLowSpeedTargetSlipScale=1.0;
     C.EscSpeedScheduleMps=0.;
     C.EscHighSpeedGainScale=1.0;
@@ -114,6 +113,9 @@ FConfig FConfig::ProductionGT()
     C.LaunchTargetSlipRatio=.11;
     C.LaunchSurfaceSlipScale=.90;
     C.Preset=int32(EPreset::Default);
+    C.bIceIgnitionCut=false;
+    C.Tc2Level=-1.0;
+    C.TcIgnitionCutPeriodS=Constants::IceIgnitionCutPeriodS;
     return C;
 }
 
@@ -136,12 +138,14 @@ FConfig FConfig::ForPreset(EPreset Preset)
     // Off stays exactly neutral.
     if (Preset != EPreset::Off)
     {
+        C.TcSlewUpPerS = Constants::EvEtcsSlewUpPerS;
+        C.TcSlewDownPerS = Constants::EvEtcsSlewDownPerS;
         C.TcIntegralGainPerS = Preset == EPreset::Wet ? .9 : (Preset == EPreset::Comfort ? .8 : .5);
         C.TcIntegralMax = .18;
         C.TcFeedForwardGain = Preset == EPreset::Race ? .15 : .30;
-        C.TcWetTargetSlipScale = 1.30;
-        C.TcKerbTargetSlipScale = 1.20;
-        C.TcGrassTargetSlipScale = 1.40;
+        C.TcWetTargetSlipScale = Preset == EPreset::Wet ? Constants::TcWetPresetSlipScale : Constants::TcWetTargetSlipScale;
+        C.TcKerbTargetSlipScale = Constants::TcKerbTargetSlipScale;
+        C.TcGrassTargetSlipScale = Constants::TcGrassTargetSlipScale;
         C.EscLateralGainNmPerMps2 = Preset == EPreset::Race ? .22 : .35;
         C.EscYawAccelGainNmPerRadS2 = .35;
         C.EscSteerRateGainNmPerRad = .08;
@@ -215,37 +219,67 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
     };
     const auto WheelTarget=[&](int32 I,double BaseTarget)
     {
-        double T=FMath::Max(.01,BaseTarget);
+        // P1: combine wet/surface/low-mu grip reductions via Min (never compounding
+        // double-multiplication when both Wetness=1 and SurfaceKind=WetAsphalt, or
+        // Grass + low SurfaceMuScale are active simultaneously).
+        double SurfaceScale=1.0;
         if (In.Wetness>0. && C.TcWetTargetSlipScale!=1.)
-            T*=FMath::Lerp(1.,C.TcWetTargetSlipScale,Clamp(In.Wetness,0.,1.));
-        if (In.SurfaceKind[I]==1) T*=C.TcWetTargetSlipScale;
-        else if (In.SurfaceKind[I]==2) T*=C.TcKerbTargetSlipScale;
-        else if (In.SurfaceKind[I]==3 || In.SurfaceKind[I]==4) T*=C.TcGrassTargetSlipScale;
-        const double Mu=Clamp(In.SurfaceMuScale[I],.2,1.5);
-        if (Mu<.85 && C.TcGrassTargetSlipScale!=1.)
-            T*=FMath::Lerp(C.TcGrassTargetSlipScale,1.,Clamp((Mu-.2)/.65,0.,1.));
+            SurfaceScale=FMath::Min(SurfaceScale,FMath::Lerp(1.,C.TcWetTargetSlipScale,Clamp(In.Wetness,0.,1.)));
+        if (In.SurfaceKind[I]==1)
+            SurfaceScale=FMath::Min(SurfaceScale,C.TcWetTargetSlipScale);
+        else if (In.SurfaceKind[I]==2)
+            SurfaceScale=FMath::Min(SurfaceScale,C.TcKerbTargetSlipScale);
+        else if (In.SurfaceKind[I]==3 || In.SurfaceKind[I]==4)
+            SurfaceScale=FMath::Min(SurfaceScale,C.TcGrassTargetSlipScale);
+        const double Mu=Clamp(In.SurfaceMuScale[I],Constants::TcSurfaceMuLowRef,1.5);
+        if (Mu<Constants::TcSurfaceMuHighRef && C.TcGrassTargetSlipScale!=1.)
+        {
+            const double MuFrac=Clamp((Mu-Constants::TcSurfaceMuLowRef)/
+                (Constants::TcSurfaceMuHighRef-Constants::TcSurfaceMuLowRef),0.,1.);
+            SurfaceScale=FMath::Min(SurfaceScale,FMath::Lerp(C.TcGrassTargetSlipScale,1.,MuFrac));
+        }
+        double T=FMath::Max(Constants::TcMinTargetSlipRatio,FMath::Max(.01,BaseTarget)*SurfaceScale);
         if (C.TcLowSpeedTargetSlipScale!=1. && Speed<10.)
             T*=FMath::Lerp(C.TcLowSpeedTargetSlipScale,1.,Clamp(Speed/10.,0.,1.));
-        return FMath::Max(.01,T);
+        return FMath::Max(Constants::TcMinTargetSlipRatio,T);
     };
 
     // --- Traction control: slip-target per-wheel torque cut -----------------
+    // P4: Huracan GT3 ICE dual-stage TC1 (slip+yaw trigger) + TC2 (cut severity
+    // with discrete 20 ms cylinder-bank ignition-cut modulation) vs Xiaomi SU7
+    // Ultra EV ultra-fast smooth eTCS (~60/s, 15-17 ms direct inverter slew).
     const bool bTcAllowed=C.TcLevel>1.e-6 && Brake<.05 && Speed>=C.TcMinSpeedMps;
-    double MaxSlipCut=0.;
+    const double Tc1=Clamp(C.TcLevel,0.,1.);
+    const double Tc2=(C.Tc2Level>=0.) ? Clamp(C.Tc2Level,0.,1.) : Tc1;
+    const double IceBaseTarget=FMath::Lerp(Constants::IceTc1SlipTargetMax,Constants::IceTc1SlipTargetMin,Tc1);
+    const double IceMaxCutAuth=FMath::Min(C.TcMaxCut,
+        FMath::Lerp(Constants::IceTc2MinCutAuthority,Constants::IceTc2MaxCutAuthority,Tc2));
+    const double IcePeriodS=FMath::Clamp(FiniteOr(C.TcIgnitionCutPeriodS,Constants::IceIgnitionCutPeriodS),.010,.050);
+    const double WheelRadius=Clamp(In.WheelRadiusM,Constants::MinWheelRadiusM,Constants::MaxWheelRadiusM);
+    double BaseCuts[4]={0.,0.,0.,0.};
+    double MaxBaseCut=0.;
     for (int32 I=0; I<4; ++I)
     {
-        const double Target=WheelTarget(I,C.TcTargetSlipRatio);
+        const double BaseTarget=C.bIceIgnitionCut ? IceBaseTarget : C.TcTargetSlipRatio;
+        const double Target=WheelTarget(I,BaseTarget);
         Out.TcTargetSlip[I]=Target;
-        double Cut=0.;
+        double BaseCut=0.;
         if (bTcAllowed && In.bDrivenWheel[I])
         {
-            const double Slip=WheelSlip(I);
+            double Slip=WheelSlip(I);
+            if (C.bIceIgnitionCut)
+            {
+                // TC1 combines longitudinal wheel slip with body sideslip beyond the
+                // controlled exit deadband so high TC1 catches incipient RWD oversteer early.
+                const double SideslipOver=FMath::Max(0.,FMath::Abs(Sideslip)-Constants::IceTc1SideslipDeadbandRad);
+                Slip+=Tc1*Constants::IceTc1SideslipGain*SideslipOver;
+            }
             const double Excess=(Slip-Target)/Target;
             double FF=0.;
             if (C.TcFeedForwardGain>0. && In.WheelDriveTorqueRequestNm[I]>0. &&
-                In.WheelGripN[I]>1. && In.WheelRadiusM>1.e-3)
+                In.WheelGripN[I]>1. && WheelRadius>1.e-3)
             {
-                const double GripTorque=In.WheelGripN[I]*In.WheelRadiusM;
+                const double GripTorque=In.WheelGripN[I]*WheelRadius;
                 FF=Clamp((In.WheelDriveTorqueRequestNm[I]-GripTorque)/FMath::Max(1.,GripTorque),0.,2.)
                     *C.TcFeedForwardGain;
             }
@@ -256,23 +290,51 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
                     0.,FMath::Max(0.,C.TcIntegralMax));
             }
             else S.TcIntegral[I]=0.;
-            const double Prop=Excess>0. ? C.TcLevel*Excess*C.TcMaxCut : 0.;
-            const double Desired=Excess>0. ? FMath::Clamp(Prop+FF+S.TcIntegral[I],0.,C.TcMaxCut) : 0.;
-            const double Old=Clamp(S.TcCut[I],0.,C.TcMaxCut);
+            const double CutCeiling=C.bIceIgnitionCut ? IceMaxCutAuth : C.TcMaxCut;
+            const double PropGain=C.bIceIgnitionCut ? (0.45+0.55*Tc2) : C.TcLevel;
+            const double Prop=Excess>0. ? PropGain*Excess*CutCeiling : 0.;
+            const double Desired=Excess>0. ? FMath::Clamp(Prop+FF+S.TcIntegral[I],0.,CutCeiling) : 0.;
+            const double Old=Clamp(S.TcCut[I],0.,CutCeiling);
             const double StepRate=Desired>Old ? C.TcSlewUpPerS*Dt : C.TcSlewDownPerS*Dt;
-            Cut=Old+FMath::Clamp(Desired-Old,-StepRate,StepRate);
-            Cut=Clamp(Cut,0.,C.TcMaxCut);
-            if (Cut>.02&&Old<=.02) ++S.TcEvents;
+            BaseCut=Old+FMath::Clamp(Desired-Old,-StepRate,StepRate);
+            BaseCut=Clamp(BaseCut,0.,CutCeiling);
+            if (BaseCut>.02&&Old<=.02) ++S.TcEvents;
         }
         else S.TcIntegral[I]=0.;
-        S.TcCut[I]=Cut;
+        S.TcCut[I]=BaseCut;
+        BaseCuts[I]=BaseCut;
         S.TcLastWheelSlip[I]=WheelSlip(I);
-        Out.DriveCut[I]=Cut;
         Out.TcIntegral[I]=S.TcIntegral[I];
-        MaxSlipCut=FMath::Max(MaxSlipCut,Cut);
+        MaxBaseCut=FMath::Max(MaxBaseCut,BaseCut);
+    }
+    if (C.bIceIgnitionCut && MaxBaseCut>.005)
+        S.TcIgnitionPhaseS=FMath::Fmod(S.TcIgnitionPhaseS+Dt,IcePeriodS);
+    else
+        S.TcIgnitionPhaseS=0.;
+    double MaxSlipCut=0.;
+    bool bAnyIgnitionPulse=false;
+    for (int32 I=0; I<4; ++I)
+    {
+        double AppliedCut=BaseCuts[I];
+        if (C.bIceIgnitionCut && BaseCuts[I]>.005)
+        {
+            // Mean-preserving discrete 20 ms ignition-cut modulation:
+            // Duty * PeakCut + (1 - Duty) * FloorCut == BaseCut.
+            const double FloorCut=BaseCuts[I]*Constants::IceSparkRetardFloorFrac;
+            const double PeakCut=FMath::Min(IceMaxCutAuth,FMath::Max(BaseCuts[I]*1.45,BaseCuts[I]+0.12));
+            const double Duty=(PeakCut>FloorCut+1.e-6) ? Clamp((BaseCuts[I]-FloorCut)/(PeakCut-FloorCut),0.,1.) : 1.;
+            const bool bPulseOn=S.TcIgnitionPhaseS<Duty*IcePeriodS;
+            AppliedCut=bPulseOn ? PeakCut : FloorCut;
+            bAnyIgnitionPulse=bAnyIgnitionPulse || bPulseOn;
+        }
+        Out.DriveCut[I]=AppliedCut;
+        MaxSlipCut=FMath::Max(MaxSlipCut,AppliedCut);
     }
     Out.TcCut=MaxSlipCut;
-    Out.bTcActive=MaxSlipCut>.001;
+    Out.bTcActive=MaxBaseCut>.001 || MaxSlipCut>.001;
+    Out.bTcIgnitionCutPulse=C.bIceIgnitionCut && bAnyIgnitionPulse;
+    const double IntensityDenom=FMath::Max(.15,C.bIceIgnitionCut ? IceMaxCutAuth : C.TcMaxCut);
+    Out.TcCutIntensity=Out.bTcActive ? Clamp(MaxSlipCut/IntensityDenom,0.,1.) : 0.;
 
     // --- Stability control: yaw-rate + sideslip feedback ---------------------
     const double FilterAlpha=1.-FMath::Exp(-Dt/FMath::Max(.01,C.EscFilteredYawTau));
@@ -308,10 +370,11 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
             if (Out.bEscActive && FMath::Abs(S.LastYawMoment)<=1.) ++S.EscEvents;
             // Brake-based yaw moment: braking the right wheels (y = +track/2)
             // produces a positive right-turn yaw moment; braking the left
-            // wheels produces a negative left-turn moment. Front/rear split
-            // is configurable; per-wheel delta is bounded.
-            const double ForceDelta=FMath::Abs(Moment)/FMath::Max(.5,C.TrackM);
-            const double TorqueDelta=ForceDelta*.35;
+            // wheels produces a negative left-turn moment. P1 fix: scale by
+            // EscBrakeShare and actual In.WheelRadiusM instead of hardcoded 0.35 m.
+            const double BrakeShare=Clamp(C.EscBrakeShare,0.,1.);
+            const double ForceDelta=FMath::Abs(Moment)*BrakeShare/FMath::Max(.5,C.TrackM);
+            const double TorqueDelta=ForceDelta*WheelRadius;
             const double Sign=Moment>=0. ? 1. : -1.;
             const double Front=TorqueDelta*C.EscBrakeFrontShare;
             const double Rear=TorqueDelta*(1.-C.EscBrakeFrontShare);
@@ -321,7 +384,7 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
             Out.BrakeDeltaNm[3]=Sign>0. ? Sign*Rear : 0.;  // RR
             for (int32 I=0; I<4; ++I)
             {
-                double Limit=C.EscMaxYawMomentNm*.35;
+                double Limit=C.EscMaxYawMomentNm*WheelRadius;
                 if (In.WheelBrakeCapacityNm[I]>1.)
                     Limit=FMath::Min(Limit,FMath::Max(0.,C.EscMaxBrakeCapacityShare)*In.WheelBrakeCapacityNm[I]);
                 Out.BrakeDeltaNm[I]=Clamp(Out.BrakeDeltaNm[I],-Limit,Limit);

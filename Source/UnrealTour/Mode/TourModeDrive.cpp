@@ -273,6 +273,25 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
     Instruments.AssistEscYawNm = Powertrain.AssistEscYawMomentNm;
     Instruments.AssistVectorBias = Powertrain.AssistVectorBias;
     Instruments.AssistLaunchScale = Powertrain.AssistLaunchScale;
+    // P1/P2/P4 read-only electronics & assists HUD telemetry contract (Item 169 -> Item 170).
+    const TourBrakeController::EAbsMode ActiveAbsMode = Powertrain.AbsMode
+        ? static_cast<TourBrakeController::EAbsMode>(FMath::Clamp(Powertrain.AbsLevel, 0, int32(TourBrakeController::EAbsMode::Strong)))
+        : TourBrakeController::EAbsMode::Off;
+    Instruments.AbsModeIndex = int32(ActiveAbsMode);
+    Instruments.AbsLabel = TourBrakeController::AbsModeLabel(ActiveAbsMode);
+    Instruments.bAbsActive = Powertrain.bBrakeAbsActive;
+    Instruments.AbsIntensity = FMath::Clamp(Powertrain.BrakeAbsIntensity, 0., 1.);
+    Instruments.Tc1Level = bGT3 ? Powertrain.AssistTc1Level : 0.;
+    Instruments.Tc2Level = bGT3 ? Powertrain.AssistTc2Level : 0.;
+    Instruments.EtcsLevel = bGT3 ? 0. : Powertrain.AssistEtcsLevel;
+    Instruments.bTcActive = Powertrain.bAssistTcActive;
+    Instruments.bTcIgnitionCutPulse = Powertrain.bAssistTcIgnitionCutPulse;
+    Instruments.TcIntensity = FMath::Clamp(Powertrain.AssistTcIntensity, 0., 1.);
+    Instruments.EscLevel = Powertrain.AssistEscLevel;
+    Instruments.bEscActive = Powertrain.bAssistEscActive;
+    Instruments.bTorqueVectoringSupported = !bGT3;
+    Instruments.TorqueVectoringLevel = bGT3 ? 0. : Powertrain.AssistVectorLevel;
+    Instruments.bLaunchControlActive = Powertrain.bAssistLaunchActive;
     if (bGT3)
     {
         Instruments.Gear = Powertrain.Gear;

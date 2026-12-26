@@ -243,11 +243,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
             if (!VS.WheelDynInitialized[I])
             {
-                VS.WheelOmega[I]=FMath::IsFinite(C[I].SpeedMps) ? C[I].SpeedMps/FSpec::Radius : 0.;
+                VS.WheelOmega[I]=FMath::IsFinite(C[I].SpeedMps) ? C[I].SpeedMps/WheelRadius : 0.;
                 VS.WheelDynInitialized[I]=true;
             }
             const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
-            VS.WheelSlipMeasured[I]=FMath::Clamp((VS.WheelOmega[I]*FSpec::Radius-C[I].SpeedMps)/
+            VS.WheelSlipMeasured[I]=FMath::Clamp((VS.WheelOmega[I]*WheelRadius-C[I].SpeedMps)/
                 FMath::Max(.1,Den),-1.5,2.0);
         }
     }
@@ -377,6 +377,24 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
         return Scale;
     };
+    // Calibrated launch traction envelope (SU7 EV): apply BEFORE computing
+    // PreAssistDriveTorqueNm so TC feed-forward sees the actual homologated
+    // motor demand rather than the pre-envelope raw peak.
+    if (VS.bBrakePackage && VS.LaunchEnvelope.bEnabled && Demand>1.e-9 && !bGT3)
+    {
+        const double FullDriveForce=FullDriveN(SpeedMps,Out.LimitW);
+        double OldTraction=0.;
+        for (int32 I=0; I<4; ++I)
+            OldTraction+=TourBrakeGrip::GripAtLoad(C[I].LoadN,VS.LaunchEnvelope.RoadMu,
+                VS.LaunchEnvelope.RoadLoadRefN,VS.LaunchEnvelope.RoadLoadSlope,.72,1.10)*
+                FMath::Clamp(C[I].GripScale,0.,1.);
+        if (FullDriveForce>1.&&OldTraction>1.)
+        {
+            const double ThrottleBlend=FMath::SmoothStep(.25,.85,double(Gas));
+            const double EnvScale=FMath::Clamp(OldTraction*VS.LaunchEnvelope.TractionGain/FullDriveForce,.15,1.);
+            Demand*=FMath::Lerp(1.,EnvScale,ThrottleBlend);
+        }
+    }
     // Pre-assist wheel drive torque demand (before TC/ESC/launch cuts) used by
     // TC feed-forward and wheel rotational dynamics.
     double PreAssistDriveTorqueNm[4]={0.,0.,0.,0.};
@@ -408,11 +426,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double Kappa=FMath::IsFinite(VS.Tire[I].RelaxKappa) ?
                 FMath::Max(0.,VS.Tire[I].RelaxKappa) : 0.;
             const double AlphaNorm=TP.PeakSlipAngle>1.e-6 ? C[I].SlipAngleRad/TP.PeakSlipAngle : 0.;
-            AIn.WheelSlipRatio[I]=FMath::Sqrt(Kappa*Kappa+FMath::Square(AlphaNorm*TP.PeakSlipRatio));
+            const double RelaxCombined=FMath::Sqrt(Kappa*Kappa+FMath::Square(AlphaNorm*TP.PeakSlipRatio));
+            const double MeasPos=VS.bWheelDynamics ? FMath::Max(0.,VS.WheelSlipMeasured[I]) : 0.;
+            AIn.WheelSlipRatio[I]=FMath::Max(RelaxCombined,MeasPos);
             AIn.bDrivenWheel[I]=bGT3 ? (I>=2) : true;
             AIn.SurfaceKind[I]=C[I].SurfaceKind>=0 ? C[I].SurfaceKind : (C[I].Asphalt?0:3);
-            AIn.WheelSlipRatioMeasured[I]=VS.bWheelDynamics ?
-                FMath::Max(0.,VS.WheelSlipMeasured[I]) : 0.;
+            AIn.WheelSlipRatioMeasured[I]=MeasPos;
             AIn.WheelOmegaRad[I]=VS.bWheelDynamics ? VS.WheelOmega[I] : 0.;
             AIn.WheelDriveTorqueRequestNm[I]=PreAssistDriveTorqueNm[I];
             const double EffMuScale=(bUseBrakeSurface?BrakeSurfMuScale[I]:1.)*MixedSurfaceMu(I);
@@ -461,8 +480,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         VS.AssistRegenScale=FMath::Clamp(AOut.RegenScale,0.,1.);
         Out.AssistTcLevel=VS.AssistConfig.TcLevel;
         Out.AssistEscLevel=VS.AssistConfig.EscLevel;
-        Out.AssistVectorLevel=VS.AssistConfig.VectorLevel;
+        Out.AssistVectorLevel=bGT3 ? 0. : VS.AssistConfig.VectorLevel;
         Out.AssistLaunchLevel=VS.AssistConfig.LaunchLevel;
+        Out.AssistTc1Level=bGT3 ? VS.AssistConfig.TcLevel : 0.;
+        Out.AssistTc2Level=bGT3 ? (VS.AssistConfig.Tc2Level>=0. ? VS.AssistConfig.Tc2Level : VS.AssistConfig.TcLevel) : 0.;
+        Out.AssistEtcsLevel=bGT3 ? 0. : VS.AssistConfig.TcLevel;
+        Out.bAssistTcIgnitionCutPulse=AOut.bTcIgnitionCutPulse;
+        Out.AssistTcIntensity=AOut.TcCutIntensity;
+        Out.bTorqueVectoringSupported=!bGT3;
         Out.AssistYawTargetRad=AOut.YawRateTargetRad;
         Out.AssistYawErrorRad=AOut.YawRateErrorRad;
         Out.AssistSideslipRad=VS.AssistSideslipRad;
@@ -477,27 +502,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (double& Delta : VS.AssistBrakeDeltaNm) Delta=0.;
         VS.AssistRegenScale=1.;
         Out.AssistTcLevel=Out.AssistEscLevel=Out.AssistVectorLevel=Out.AssistLaunchLevel=0.;
-    }
-    // Calibrated launch traction envelope: forward drive is capped at the
-    // homologated road-tyre traction force while braking/cornering use the
-    // full race compound. This preserves 0-100/0-400 m and top speed.
-    if (VS.bBrakePackage && VS.LaunchEnvelope.bEnabled && Demand>1.e-9 && !bGT3)
-    {
-        const double FullDriveForce=FullDriveN(SpeedMps,Out.LimitW);
-        double OldTraction=0.;
-        for (int32 I=0; I<4; ++I)
-            OldTraction+=TourBrakeGrip::GripAtLoad(C[I].LoadN,VS.LaunchEnvelope.RoadMu,
-                VS.LaunchEnvelope.RoadLoadRefN,VS.LaunchEnvelope.RoadLoadSlope,.72,1.10)*
-                FMath::Clamp(C[I].GripScale,0.,1.);
-        if (FullDriveForce>1.&&OldTraction>1.)
-        {
-            // Apply the homologated traction cap to high-power launches only;
-            // light partial throttle keeps the direct pedal response (and the
-            // calibrated ground/kerb drive input) untouched.
-            const double ThrottleBlend=FMath::SmoothStep(.25,.85,double(Gas));
-            const double EnvScale=FMath::Clamp(OldTraction*VS.LaunchEnvelope.TractionGain/FullDriveForce,.15,1.);
-            Demand*=FMath::Lerp(1.,EnvScale,ThrottleBlend);
-        }
+        Out.AssistTc1Level=Out.AssistTc2Level=Out.AssistEtcsLevel=0.;
+        Out.bAssistTcIgnitionCutPulse=false;
+        Out.AssistTcIntensity=0.;
+        Out.bTorqueVectoringSupported=!bGT3;
     }
     double Capacity[4],Compliance[4],DriveGripN[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
     double MF62SurfaceMuScale[4]={1.,1.,1.,1.};
@@ -632,13 +640,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         TourBrakeController::FControllerInput CB;
         CB.Pedal=Stop;
         CB.SpeedMps=SpeedMps;
+        CB.SteeringRad=VS.AssistSteerRad;
+        CB.YawRateRadS=VS.AssistYawRateRad;
+        CB.SideslipRad=VS.AssistSideslipRad;
         CB.WheelRadiusM=WheelRadius;
         CB.Dt=Dt;
         for (int32 I=0; I<4; ++I)
         {
-            CB.WheelSpeedMps[I]=C[I].SpeedMps;
-            CB.SlipRatio[I]=(VS.bWheelDynamics && VS.BrakeControllerConfig.Abs.bUseWheelSlipSensor) ?
-                VS.WheelSlipMeasured[I] : VS.Tire[I].RelaxKappa;
+            CB.WheelSpeedMps[I]=(VS.bWheelDynamics && VS.WheelDynInitialized[I])
+                ? (VS.WheelOmega[I]*WheelRadius) : C[I].SpeedMps;
+            CB.SlipRatio[I]=(VS.bWheelDynamics && VS.BrakeControllerConfig.Abs.bUseWheelSlipSensor)
+                ? VS.WheelSlipMeasured[I]
+                : VS.Tire[I].RelaxKappa;
             CB.TireCapacityN[I]=Capacity[I];
             CB.TireLoadN[I]=C[I].LoadN;
             CB.LateralUtilization[I]=bUseMF62 ? MF62LatUtil[I] :
@@ -660,6 +673,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.RegenBlendScale=CBOut.RegenBlendScale;
         Out.bBrakeWarning=CBOut.bWarning;
         Out.bBrakeAbsActive=CBOut.bAnyAbsActive;
+        Out.BrakeAbsIntensity=CBOut.AbsIntensity;
         Out.bBrakeLocked=CBOut.bAnyLocked;
         Out.AbsMode=CBOut.AbsMode;
         Out.AbsLevel=CBOut.AbsLevel;
@@ -845,7 +859,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double VectorScale=M==1 ? FMath::Clamp(1.+AOut.VectorBias,0.,1.6) :
             (M==2 ? FMath::Clamp(1.-AOut.VectorBias,0.,1.6) : 1.);
         const double MotorDemand=Demand*FMath::Clamp(1.-WheelCut,0.,1.)*LaunchScale*VectorScale;
-        double Low=0., High=FMath::Min3(Capacity[L],Capacity[R],MotorDemand*Motor.StallNm*Factor);
+        // P1: remove hidden Capacity pre-clamp in active mode so genuine wheel dynamics
+        // and controlled Sport exit slip (10-18%) emerge naturally at low/zero eTCS;
+        // keep Capacity pre-clamp only on compat rollback for exact legacy parity.
+        const double DriveCapL=VS.bPhysicsCompat ? Capacity[L] : Out.Wheel[L].GripN;
+        const double DriveCapR=VS.bPhysicsCompat ? Capacity[R] : Out.Wheel[R].GripN;
+        double Low=0., High=FMath::Min3(DriveCapL,DriveCapR,MotorDemand*Motor.StallNm*Factor);
         if (FMath::Min(C[L].SpeedMps,C[R].SpeedMps)<-.1 || WheelBudget<=0.) High=0.;
         for (int32 J=0; J<18 && High-Low>1.e-4; ++J)
         {
@@ -855,11 +874,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 Low=Trial;
             else High=Trial;
         }
-        const double ReqRpm=Motor.Rpm(FMath::Abs(BaseSpeed));
+        const double LoadedSpeed=FMath::Abs(BaseSpeed+Slope*Low);
+        const double ReqRpm=Motor.Rpm(LoadedSpeed);
         const double MapWheelTorqueNm=MotorDemand*Motor.TorqueNm(ReqRpm)*Motor.Ratio*
             FSpec::GearEfficiency/FMath::Max(1,N);
         const double PowerWheelTorqueNm=WheelBudget*Share*FSpec::Radius/
-            (FMath::Max(1,N)*FMath::Max(1.,FMath::Abs(BaseSpeed)));
+            (FMath::Max(1,N)*FMath::Max(1.,LoadedSpeed));
         const double ReqWheelTorqueNm=FMath::Max(0.,FMath::Min(MapWheelTorqueNm,PowerWheelTorqueNm));
         for (int32 I=L; I<=R; ++I)
         {
@@ -1481,20 +1501,25 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         TourDrivetrain::FDifferentialState LsdState;
         const double OmegaRL=VS.bWheelDynamics&&VS.WheelDynInitialized[2] ? VS.WheelOmega[2] : C[2].SpeedMps/WheelRadius;
         const double OmegaRR=VS.bWheelDynamics&&VS.WheelDynInitialized[3] ? VS.WheelOmega[3] : C[3].SpeedMps/WheelRadius;
+        // P1: pass unclamped shaft torque ceiling into TourDrivetrain::Split (instead
+        // of Capacity[I]*R) so the Drexler LSD transmits true post-TC torque to each
+        // rear wheel without silently pre-clamping corner-exit drive under active TC.
+        const double LsdCapL=FMath::Max(Out.Wheel[2].GripN*WheelRadius*2.,FMath::Abs(AxleTorqueNm));
+        const double LsdCapR=FMath::Max(Out.Wheel[3].GripN*WheelRadius*2.,FMath::Abs(AxleTorqueNm));
         const TourDrivetrain::FDifferentialOutput LsdOut=TourDrivetrain::Split(
             LsdCfg,&LsdState,AxleTorqueNm,OmegaRL,OmegaRR,
-            Capacity[2]*WheelRadius,Capacity[3]*WheelRadius,WheelRadius,0.,Prof.HalfTrackM);
+            LsdCapL,LsdCapR,WheelRadius,0.,Prof.HalfTrackM);
         VS.LsdLockTorqueNm=LsdOut.LockTorqueNm;
 
         VS.WheelDriveTorqueRequestNm[0]=VS.WheelDriveTorqueRequestNm[1]=0.;
         VS.WheelDriveTorqueRequestNm[2]=FMath::Max(0.,LsdOut.TorqueLeftNm);
         VS.WheelDriveTorqueRequestNm[3]=FMath::Max(0.,LsdOut.TorqueRightNm);
-        // When TC is off, allow rear axle torque up to full tire grip (instead of
-        // pre-clamping to LongitudinalLimit(Qy)) so excess RWD throttle consumes
-        // the friction ellipse and drives emergent corner-exit wheelspin/oversteer.
-        const bool bGt3TcOff=VS.bAssists && VS.AssistConfig.TcLevel<.05;
-        const double RearCapL=bGt3TcOff ? Out.Wheel[2].GripN : Capacity[2];
-        const double RearCapR=bGt3TcOff ? Out.Wheel[3].GripN : Capacity[3];
+        // P1: remove hidden Capacity[I] pre-clamp under active TC (no 0% vs 5% binary
+        // cliff). Post-TC LSD torque up to physical tire grip flows directly into MF6.2
+        // and the wheel rotational ODE so controlled 10-18% Sport exit slip emerges
+        // naturally at low TC1/TC2 while high TC cleanly prevents spins.
+        const double RearCapL=Out.Wheel[2].GripN;
+        const double RearCapR=Out.Wheel[3].GripN;
         const double Low[4]={0.,0.,
             FMath::Clamp(LsdOut.TorqueLeftNm/WheelRadius,-RearCapL,RearCapL),
             FMath::Clamp(LsdOut.TorqueRightNm/WheelRadius,-RearCapR,RearCapR)};
@@ -1560,13 +1585,21 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // pneumatic trail (reverses negative past peak slip for steering lightening).
                 TourTireMF62::FMF62Input MFIn;
                 MFIn.LoadN=C[I].LoadN;
-                // Couple genuine off-TC measured wheelspin directly into MF6.2 combined-slip
-                // GyKappa (bounded smoothly to MaxWheelSpinEvalKappa) so unassisted RWD
-                // power-on wheelspin progressively breaks rear lateral traction and remains catchable.
+                // Couple genuine measured wheelspin (including controlled 10-18% Sport
+                // exit slip under low TC) and over-peak braking slip directly into MF6.2
+                // combined-slip evaluation so throttle-steer and ABS flash-thermal/stop
+                // trade-offs emerge directly from wheel rotational dynamics.
                 double EvalKappa=TS.RelaxKappa;
-                if (VS.bWheelDynamics && VS.WheelSpinning[I] && VS.WheelSlipMeasured[I]>EvalKappa)
+                if (VS.bWheelDynamics)
                 {
-                    EvalKappa=FMath::Min(VS.WheelSlipMeasured[I],TourTireMF62::Constants::MaxWheelSpinEvalKappa);
+                    if (VS.WheelSlipMeasured[I]>EvalKappa && Gas>.01)
+                    {
+                        EvalKappa=FMath::Min(VS.WheelSlipMeasured[I],TourTireMF62::Constants::MaxWheelSpinEvalKappa);
+                    }
+                    else if (VS.WheelSlipMeasured[I]<EvalKappa && Stop>.01)
+                    {
+                        EvalKappa=FMath::Max(VS.WheelSlipMeasured[I],-TourTireMF62::Constants::MaxWheelSpinEvalKappa);
+                    }
                 }
                 MFIn.SlipRatio=EvalKappa;
                 MFIn.SlipAngleRad=AlphaEff[I];
@@ -1675,23 +1708,24 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.RegenW=0.;
         Out.BrakeRegenEnergyJ=0.;
     }
-    // --- Step 4 B1 continuous semi-implicit wheel rotational dynamics --------
-    // (I_w + Dt * R * K_slip) * d(omega) = Dt * (T_drive - T_brake - F_x * R).
-    // Integrates physical wheel inertia on EVERY substep (no B0 bypass hack),
-    // unconditionally stable at 30..1920 Hz. Under active ABS/TC authority the
-    // post-assist torque drives the wheel ODE near equilibrium; off-controller
-    // braking/drive uses raw brake/motor request so lockup & wheelspin emerge.
+    // --- Step 4 / P1 / P2 continuous semi-implicit wheel rotational dynamics --
+    // I_w * d(omega)/dt = T_drive_post_tc - T_brake_post_abs - F_x * R.
+    // Integrates physical wheel inertia with <= 2 ms internal substeps so 30 Hz
+    // outer-step tests match 960 Hz production substeps. Excess post-TC drive or
+    // post-ABS brake torque genuinely accelerates/decelerates the wheel so both
+    // non-omniscient ABS (P2) and Sport exit slip (P1) emerge from real wheel ODEs.
     if (VS.bWheelDynamics && !VS.bStartHold)
     {
         constexpr double WheelInertiaKgM2=FSpec::WheelInertiaKgM2;
+        constexpr double MaxWheelOdeStepS=0.002; // s (500 Hz min wheel-ODE stability step)
+        const int32 WheelSubsteps=FMath::Clamp(FMath::CeilToInt(Dt/MaxWheelOdeStepS),1,16);
+        const double SubDt=Dt/double(WheelSubsteps);
         int32 LockedCount=0, SpinningCount=0;
         const bool bAbsOn=VS.bBrakePackage&&VS.BrakeControllerConfig.Abs.bEnabled&&
             VS.BrakeControllerConfig.Abs.Mode!=TourBrakeController::EAbsMode::Off;
         const bool bTcOn=VS.bAssists&&VS.AssistConfig.TcLevel>1.e-6;
         const bool bLaunchLimits=VS.bAssists&&VS.AssistConfig.LaunchLevel>1.e-6&&AOut.bLaunchActive;
         const bool bSpinControlled=(bTcOn||bLaunchLimits)&&Stop<.05&&Gas>.01;
-        const bool bAbsAuthority=bAbsOn&&Stop>.01;
-        const bool bTcAuthority=bSpinControlled&&Gas>.01;
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];
@@ -1701,19 +1735,35 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double RawReqTorque=FMath::IsFinite(VS.WheelDriveTorqueRequestNm[I]) ?
                 VS.WheelDriveTorqueRequestNm[I] : 0.;
             const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
-            const double DriveTorque=(bAbsAuthority||bTcAuthority) ? (W.DriveN*WheelRadius) : RawReqTorque;
-            const double BrakeEff=(bAbsAuthority) ? (W.BrakeN*WheelRadius) : BrakeTorque;
-            // Semi-implicit linearized tire-slip damping prevents 1920 Hz chatter.
+            const double DriveTorque=RawReqTorque;
+            const double BrakeEff=BrakeTorque;
+            const double RollingTorque=W.RollingN*WheelRadius;
+            // Newton's 2nd law at the wheel hub: T_drive - T_brake - T_rolling - F_x * R.
+            // Including RollingTorque eliminates phantom straight-line wheelspin when
+            // drive force is below the tire's traction limit (Fx = DriveN - RollingN).
+            const double NetTorque=DriveTorque-BrakeEff-RollingTorque-Fx*WheelRadius;
+            const double CapTorqueNm=Capacity[I]*WheelRadius;
+            // Apply linearized contact-patch damping while applied torque stays within
+            // the tire's longitudinal friction capacity (eliminates phantom wheelspin
+            // during 15 ms carcass relaxation windup); genuine excess drive or brake
+            // torque beyond Capacity[I]*R drives wheelspin / lockup directly through I_w.
+            const bool bExcessBrake=Stop>.01 && FMath::Abs(BrakeEff)>CapTorqueNm+RollingTorque+1.;
+            const bool bExcessDrive=Gas>.01 && DriveTorque>CapTorqueNm+RollingTorque+1.;
             const double OmegaRef=(C[I].SpeedMps/WheelRadius)*(1.+FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0));
-            const double KSlip=(bAbsAuthority||bTcAuthority) ?
-                (FMath::Max(100.,W.GripN)*WheelRadius/FMath::Max(.05,TP.PeakSlipRatio*Den)) : 0.;
-            const double Residual=DriveTorque-BrakeEff-Fx*WheelRadius+KSlip*(OmegaRef-VS.WheelOmega[I]);
-            const double Denom=FMath::Max(.1,WheelInertiaKgM2+Dt*KSlip);
-            double Omega=VS.WheelOmega[I]+(Residual/Denom)*Dt;
-            if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
-            if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
+            const double KSlip=(!bExcessBrake && !bExcessDrive)
+                ? (FMath::Max(100.,W.GripN)*WheelRadius/FMath::Max(.05,TP.PeakSlipRatio*Den))
+                : 0.;
+            double Omega=VS.WheelOmega[I];
             const double MaxOmega=FMath::Abs(C[I].SpeedMps)/WheelRadius*2.5+30.;
-            Omega=FMath::Clamp(Omega,-MaxOmega,MaxOmega);
+            for (int32 Sub=0; Sub<WheelSubsteps; ++Sub)
+            {
+                const double Residual=NetTorque+KSlip*(OmegaRef-Omega);
+                const double Denom=FMath::Max(.1,WheelInertiaKgM2+SubDt*KSlip);
+                Omega=Omega+(Residual/Denom)*SubDt;
+                if (C[I].SpeedMps>=0. && Omega<0.) Omega=0.;
+                if (C[I].SpeedMps<0. && Omega>0.) Omega=0.;
+                Omega=FMath::Clamp(Omega,-MaxOmega,MaxOmega);
+            }
             VS.WheelOmega[I]=Omega;
             double Kappa=FMath::Clamp((Omega*WheelRadius-C[I].SpeedMps)/FMath::Max(.1,Den),-1.5,2.0);
             if (Stop<.01 && Gas>.01 && C[I].SpeedMps>=0. && Kappa<0.)
@@ -1723,20 +1773,6 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 Kappa=0.;
             }
             VS.WheelSlipMeasured[I]=Kappa;
-            if (bAbsAuthority||bTcAuthority)
-            {
-                VS.WheelLockTime[I]=FMath::Max(0.,VS.WheelLockTime[I]-2.*Dt);
-                VS.WheelSpinTime[I]=FMath::Max(0.,VS.WheelSpinTime[I]-2.*Dt);
-                VS.WheelLocked[I]=false;
-                VS.WheelSpinning[I]=false;
-                VS.WheelSlideScale[I]=1.;
-                W.WheelOmegaRad=Omega;
-                W.WheelSlipMeasured=Kappa;
-                W.TireSlideScale=1.;
-                W.bWheelLocked=false;
-                W.bWheelSpinning=false;
-                continue;
-            }
             const bool bLockCandidate=C[I].SpeedMps>1.5 && Kappa<-.55 && BrakeTorque>1.;
             VS.WheelLockTime[I]=bLockCandidate ? VS.WheelLockTime[I]+Dt :
                 FMath::Max(0.,VS.WheelLockTime[I]-2.*Dt);
@@ -1750,10 +1786,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             double SlideAmount=0.;
             if (VS.WheelLocked[I])
                 SlideAmount=1.;
-            else if (!bSpinControlled && FMath::Abs(Kappa)>Onset)
+            else if (C[I].SpeedMps>1.5 && !bSpinControlled && (!bAbsOn || Stop<=.01 || FMath::Abs(Kappa)>.35) && FMath::Abs(Kappa)>Onset)
                 SlideAmount=FMath::Clamp((FMath::Abs(Kappa)-Onset)/FMath::Max(.05,Full-Onset),0.,1.);
-            if (!bSpinControlled && VS.WheelSpinning[I]) SlideAmount=FMath::Max(SlideAmount,.35);
-            if (!bAbsOn && !VS.WheelLocked[I] && Kappa<-.55) SlideAmount=FMath::Max(SlideAmount,.5);
+            if (C[I].SpeedMps>1.5 && !bSpinControlled && VS.WheelSpinning[I]) SlideAmount=FMath::Max(SlideAmount,.35);
+            if (C[I].SpeedMps>1.5 && !bAbsOn && !VS.WheelLocked[I] && Kappa<-.55) SlideAmount=FMath::Max(SlideAmount,.5);
             VS.WheelSlideScale[I]=FMath::Clamp(FMath::Lerp(1.,TP.SlideGrip,SlideAmount),
                 FMath::Clamp(TP.SlideGrip,.4,1.),1.);
             W.WheelOmegaRad=Omega;

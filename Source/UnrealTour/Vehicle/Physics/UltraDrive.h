@@ -98,6 +98,14 @@ namespace TourUltra
     inline constexpr double EvStartHoldDisplayIdleRpm=950.;    // rpm, EV instrument cluster idle RPM baseline during hold
     inline constexpr double EvStartHoldDisplayPeakRpm=6800.;   // rpm, EV full-throttle stationary pre-charge display RPM (< 8200 redline)
 
+    // [Real] P1 Motorsport authenticity defaults for Huracan GT3 EVO2:
+    // FIA GT3 race cars have no road-car Emergency Brake Assist (EBA), no road-car
+    // stability control (ESC default 0.0; user override still supported via Settings/CLI),
+    // and mechanical RWD Drexler LSD only (no electric torque vectoring).
+    inline constexpr bool Gt3BrakeAssistEnabled = false;          // bool, EBA disabled on Huracan GT3
+    inline constexpr double Gt3DefaultEscLevel = 0.0;             // dimensionless, authentic FIA GT3 default ESC level
+    inline constexpr double Gt3DefaultVectorLevel = 0.0;          // dimensionless, RWD GT3 has no EV torque vectoring
+
     // Per-vehicle chassis, engine, gearbox and aero parameters. Defaults are
     // the calibrated SU7 Ultra production values, so existing SU7 callers stay
     // bit-identical; ApplyProfile() switches the state to a GT3 profile.
@@ -248,11 +256,16 @@ namespace TourUltra
         double AssistYawTargetRad=0., AssistYawErrorRad=0., AssistSideslipRad=0.;
         double EbdBaseShare=.668;
         int32 AssistTcEvents=0, AssistEscEvents=0, AssistLaunchRuns=0, AssistLaunchAborts=0;
-        int32 AbsLevel=2;
+        int32 AbsLevel=int32(TourBrakeController::EAbsMode::Default);
         bool bAssistLaunchAborted=false, bEbdEnabled=true;
         // Step 4 GT3 realistic engine/clutch/gearbox/LSD observability.
         double EngineRpm=0., ClutchEngagement=1., ShiftBlip=0., LsdLockTorqueNm=0.;
         bool bLimiterActive=false, bOverRevProtected=false;
+        // P1/P2/P4 read-only HUD & audio telemetry contract fields.
+        double AssistTc1Level=0., AssistTc2Level=0., AssistEtcsLevel=0.;
+        bool bAssistTcIgnitionCutPulse=false;
+        double AssistTcIntensity=0., BrakeAbsIntensity=0.;
+        bool bTorqueVectoringSupported=false;
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).
@@ -445,6 +458,7 @@ namespace TourUltra
             AeroDraft=0.;
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig::ProductionGT();
+            AssistConfig.bUseWheelSlipSensor=true;
             AssistState.Reset();
             AssistYawRateRad=AssistSteerRad=AssistSideslipRad=0.;
             for (double& Delta : AssistBrakeDeltaNm) Delta=0.;
@@ -567,11 +581,11 @@ namespace TourUltra
                 static constexpr double Gt3MasterMaxPressureBar=112.;    // bar (high-downforce braking at 250 km/h)
                 static constexpr double Gt3BrakeAttackTauS=.030;         // s (braided steel race-line build tau, matches 30 ms release)
                 static constexpr double Gt3BrakeReleaseTauS=.030;        // s (braided steel race-line release tau)
-                static constexpr double Gt3KeyboardBrakeAttackPerS=18.;  // s^-1 (55 ms crisp keyboard brake stamp)
+                static constexpr double Gt3KeyboardBrakeAttackPerS=22.;  // s^-1 (45 ms crisp GT3 keyboard brake stamp without road-car EBA)
                 static constexpr double Gt3KeyboardBrakeReleasePerS=20.; // s^-1 (50 ms crisp trail-brake release)
                 static constexpr double Gt3AnalogBrakeAttackPerS=32.;    // s^-1 (31 ms direct pedal response)
-                static constexpr double Gt3AbsApplyRatePerS=8.;          // s^-1 (Bosch M5 GT3 ABS fast re-apply)
-                static constexpr double Gt3AbsReleaseRatePerS=40.;       // s^-1 (Bosch M5 GT3 ABS crisp dump)
+                static constexpr double Gt3AbsApplyRatePerS=12.5;        // s^-1 (Bosch M5 GT3 ABS hydraulic re-apply; yields ~2-4% threshold-vs-ABS trade-off & 95-108 m FIA GT3 band)
+                static constexpr double Gt3AbsReleaseRatePerS=32.;       // s^-1 (Bosch M5 GT3 ABS bounded solenoid dump, avoids 50% initial bite hole)
                 // [Real/Estimated] Bosch M5 Motorsport ABS slip regulation: regulates
                 // longitudinal slip slightly below the 10% slick peak (~7.1% target,
                 // ~92-94% peak capacity utilization) so threshold stops stay lockup-free
@@ -659,12 +673,21 @@ namespace TourUltra
                 BrakeControllerConfig.Pedal.KeyboardAttackPerS=Gt3KeyboardBrakeAttackPerS;
                 BrakeControllerConfig.Pedal.KeyboardReleasePerS=Gt3KeyboardBrakeReleasePerS;
                 BrakeControllerConfig.Pedal.AnalogAttackPerS=Gt3AnalogBrakeAttackPerS;
+                BrakeControllerConfig.Pedal.bBrakeAssist=Gt3BrakeAssistEnabled;
                 BrakeControllerConfig.Abs.ApplyRatePerS=Gt3AbsApplyRatePerS;
                 BrakeControllerConfig.Abs.ReleaseRatePerS=Gt3AbsReleaseRatePerS;
                 BrakeControllerConfig.Abs.TargetSlip=Gt3AbsTargetSlip;
                 BrakeControllerConfig.Abs.LowSlip=Gt3AbsLowSlip;
                 BrakeControllerConfig.Abs.HighSlip=Gt3AbsHighSlip;
                 BrakeControllerConfig.Abs.FeedForwardGain=Gt3AbsFeedForwardGain;
+                BrakeControllerConfig.Abs.bUseWheelSlipSensor=true;
+                BrakeControllerConfig.Abs.BaseTargetSlip=Gt3AbsTargetSlip;
+                BrakeControllerConfig.Abs.BaseLowSlip=Gt3AbsLowSlip;
+                BrakeControllerConfig.Abs.BaseHighSlip=Gt3AbsHighSlip;
+                BrakeControllerConfig.Abs.BaseApplyRatePerS=Gt3AbsApplyRatePerS;
+                BrakeControllerConfig.Abs.BaseReleaseRatePerS=Gt3AbsReleaseRatePerS;
+                BrakeControllerConfig.Abs.BaseFeedbackGain=BrakeControllerConfig.Abs.FeedbackGain;
+                BrakeControllerConfig.Abs.BaseLateralSlipPenalty=BrakeControllerConfig.Abs.LateralSlipPenalty;
                 static constexpr double Gt3BrakeBaseFrontBias=.61;       // dimensionless (real FIA GT3 60-63% static front brake bias)
                 BrakeControllerConfig.Ebd.BaseFrontShare=Gt3BrakeBaseFrontBias;
                 BrakeControllerConfig.Ebd.MinFrontShare=.42;
@@ -685,9 +708,17 @@ namespace TourUltra
                 AssistConfig.WheelbaseM=Profile.WheelbaseM;
                 AssistConfig.TrackM=Profile.TrackM;
                 AssistConfig.TcTargetSlipRatio=.12;
-                AssistConfig.TcMaxCut=.55;
+                AssistConfig.TcMaxCut=TourAssists::Constants::IceTc2MaxCutAuthority;
+                AssistConfig.bIceIgnitionCut=true;
+                AssistConfig.Tc2Level=TourAssists::Constants::Gt3DefaultTc2Level;
+                AssistConfig.TcIgnitionCutPeriodS=TourAssists::Constants::IceIgnitionCutPeriodS;
+                AssistConfig.TcSlewUpPerS=TourAssists::Constants::IceTcSlewUpPerS;
+                AssistConfig.TcSlewDownPerS=TourAssists::Constants::IceTcSlewDownPerS;
+                AssistConfig.EscLevel=Gt3DefaultEscLevel;
+                AssistConfig.VectorLevel=Gt3DefaultVectorLevel;
                 AssistConfig.EscSideslipThresholdRad=.09;
                 AssistConfig.EscMaxYawMomentNm=900.;
+                AssistConfig.bUseWheelSlipSensor=true;
                 AssistState.Reset();
             }
         }

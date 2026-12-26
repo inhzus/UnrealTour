@@ -92,11 +92,14 @@ namespace TourSettings
         BrakeAssist = 0,
         GripScale,
         Abs,
+        AbsMode,
         Ebd,
         TcLevel,
+        TcCutLevel,
         EscLevel,
         VectorLevel,
         LaunchControl,
+        ManualShiftMode,
         CornerAdvice,
         AiDifficulty,
         AiSpeedCap,
@@ -143,12 +146,16 @@ namespace TourSettings
         bool bBrakeAssist = false;
         double GripScale = 1.0;
         bool bAbs = true;
+        FString AbsMode = TEXT("default"); // Monotonic: off / competition / weak / default / strong
         bool bEbd = true;
         // Assists
-        double TcLevel = 0.25;
-        double EscLevel = 0.35;
-        double VectorLevel = 0.30;
+        double TcLevel = 0.25;             // GT3 TC1 trigger / SU7 eTCS level
+        double Tc2Level = 0.50;            // GT3 TC2 ignition-cut severity (N/A on SU7 EV)
+        double EscLevel = 0.35;            // SU7 default 0.35; GT3 uses 0.0 unless bEscOverridden
+        bool bEscOverridden = false;       // Tracks explicit user/CLI ESC override for GT3 authenticity
+        double VectorLevel = 0.30;         // SU7 Ultra dual-rear-motor EV only (N/A on RWD GT3)
         bool bLaunchControl = true;
+        bool bManualShiftMode = false;     // Manual (true) vs Auto (false) sequential gearbox mode
         // Driving / AI
         bool bCornerAdvice = true;
         EAIDifficulty AiDifficulty = EAIDifficulty::Medium;
@@ -228,6 +235,8 @@ namespace TourSettings
     double NumericValue(const FTourSettings& Settings, ESettingId Id);
     bool IsAdjustable(ESettingId Id);
     bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps,
+        bool bIsGT3, FString* OutReason = nullptr);
+    bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, const FUpscalingCapabilities& Caps,
         FString* OutReason = nullptr);
     bool IsSettingAvailable(ESettingId Id, const FTourSettings& Draft, FString* OutReason = nullptr);
     bool AdjustValue(FTourSettings& Settings, ESettingId Id, int32 Direction);
@@ -258,9 +267,11 @@ namespace TourSettings
         TOptional<bool> Ebd;
         TOptional<bool> EbdPerWheel;
         TOptional<double> TcLevel;
+        TOptional<double> Tc2Level;
         TOptional<double> EscLevel;
         TOptional<double> VectorLevel;
         TOptional<bool> LaunchControl;
+        TOptional<bool> ManualShiftMode;
         TOptional<int32> LaunchMode;
         TOptional<double> Wetness;
         TOptional<bool> WheelDynamics;

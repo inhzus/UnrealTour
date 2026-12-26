@@ -1,6 +1,9 @@
 #include "TourCarBody.h"
 #include "VehicleModel.h"
 #include "TourVehicleRegistry.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -1277,7 +1280,8 @@ void BuildCaliper(FPanel* Part,double S)
 
 ATourCarBody::ATourCarBody()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.10f; // 10 Hz lightweight distance-tier check for distant rival HWRT/glazing LOD
 	// Keep a hard reference for cooking. The stock white pass-through
 	// surface gives the Glass section a single layer of translucent tint.
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Pane(
@@ -1389,6 +1393,20 @@ void ATourCarBody::BeginPlay()
 		TailBrakeLights = Materials[TailBrake];
 		TailLensMaterial = Materials[TailLens];
 		PaintMaterial = Materials[Paint];
+
+		// Opaque glossy dark tinted glazing for distant AI rivals (> 23 m): bypasses
+		// FrontLayerTranslucency Lumen reflection traces while preserving crisp specular sheen.
+		DistantGlassMaterial = UMaterialInstanceDynamic::Create(Base, this);
+		if (DistantGlassMaterial)
+		{
+			FFinish DistantGlass = Finishes[Smoked];
+			DistantGlass.Color = FLinearColor(0.014f, 0.024f, 0.038f, 1.0f);
+			DistantGlass.Metallic = 0.12f;
+			DistantGlass.Roughness = 0.06f;
+			DistantGlass.Coat = 1.0f;
+			DistantGlass.CoatRoughness = 0.018f;
+			ConfigureCoachworkMID(DistantGlassMaterial, DistantGlass);
+		}
 	}
 	const TourVehicleRegistry::FVehicleEntry& CarEntry =
 		RequestedEntry ? *RequestedEntry : TourVehicleRegistry::Selected();
@@ -1429,6 +1447,8 @@ void ATourCarBody::BeginPlay()
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
+			GlassSlotIndex = StaticShell->GetMaterialIndex(TEXT("GLASS"));
+			CloseGlassMaterial = (GlassSlotIndex != INDEX_NONE) ? StaticShell->GetMaterial(GlassSlotIndex) : nullptr;
 			// Lift GT3 bodywork by +11.1 mm to authentic FIA GT3 58.0 mm static splitter stance
 			// (was 46.9 mm); wheels stay anchored at -50 cm contact plane with zero CG/aero shift.
 			StaticShell->SetRelativeLocation(FVector(0., 0., TourVehicle::Gt3Susp::StaticShellLiftM * 100.));
@@ -1456,6 +1476,8 @@ void ATourCarBody::BeginPlay()
 			Shell->SetVisibility(false, false);
 			LoadedEntry = &CarEntry;
 			bUsingStaticMeshes = true;
+			DetailTier = ERivalDetailTier::HeroClose;
+			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			SetWheelSpinSpeed(0.f);
 			return;
@@ -1491,6 +1513,8 @@ void ATourCarBody::BeginPlay()
 				}
 			};
 			AssignStatic(StaticShell, SMShell, Materials);
+			GlassSlotIndex = StaticShell->GetMaterialIndex(TEXT("Glass"));
+			CloseGlassMaterial = (GlassSlotIndex != INDEX_NONE) ? StaticShell->GetMaterial(GlassSlotIndex) : nullptr;
 			for (int32 I=0; I<4; ++I)
 			{
 				const bool bRight = (I % 2) != 0;
@@ -1501,6 +1525,8 @@ void ATourCarBody::BeginPlay()
 			}
 			Shell->SetVisibility(false, false);
 			bUsingStaticMeshes = true;
+			DetailTier = ERivalDetailTier::HeroClose;
+			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			SetWheelSpinSpeed(0.f);
 			return;
@@ -1541,6 +1567,7 @@ void ATourCarBody::BeginPlay()
 			Models[1+I].Submit(Wheels[I], WheelMaterials);
 			Models[5+I].Submit(Calipers[I], Materials);
 		}
+		SetActorTickEnabled(false);
 		SetBrakeIntensity(0.f);
 		SetWheelSpinSpeed(0.f);
 		return;
@@ -1563,8 +1590,130 @@ void ATourCarBody::BeginPlay()
 		Brakes.Submit(Calipers[I],Materials);
 		Brakes.Submit(Calipers[I+2],Materials);
 	}
+	SetActorTickEnabled(false);
 	SetBrakeIntensity(0.f);
 	SetWheelSpinSpeed(0.f);
+}
+
+ATourCarBody::ERivalDetailTier ATourCarBody::ComputeDetailTier(
+	double CameraDistanceCm, ERivalDetailTier CurrentTier, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm < 0.0)
+	{
+		return ERivalDetailTier::HeroClose;
+	}
+	// Hysteresis bands prevent rapid LOD/material flapping across thresholds:
+	//   HeroClose  <-> DistantMid: enter > 23.0 m, exit < 19.5 m
+	//   DistantMid <-> DistantFar: enter > 48.0 m, exit < 42.0 m
+	constexpr double EnterMidCm = 2300.0;
+	constexpr double ExitMidCm  = 1950.0;
+	constexpr double EnterFarCm = 4800.0;
+	constexpr double ExitFarCm  = 4200.0;
+
+	switch (CurrentTier)
+	{
+	case ERivalDetailTier::HeroClose:
+		if (CameraDistanceCm > EnterFarCm) return ERivalDetailTier::DistantFar;
+		if (CameraDistanceCm > EnterMidCm) return ERivalDetailTier::DistantMid;
+		return ERivalDetailTier::HeroClose;
+	case ERivalDetailTier::DistantMid:
+		if (CameraDistanceCm < ExitMidCm)  return ERivalDetailTier::HeroClose;
+		if (CameraDistanceCm > EnterFarCm) return ERivalDetailTier::DistantFar;
+		return ERivalDetailTier::DistantMid;
+	case ERivalDetailTier::DistantFar:
+		if (CameraDistanceCm < ExitMidCm)  return ERivalDetailTier::HeroClose;
+		if (CameraDistanceCm < ExitFarCm)  return ERivalDetailTier::DistantMid;
+		return ERivalDetailTier::DistantFar;
+	}
+	return ERivalDetailTier::HeroClose;
+}
+
+void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
+{
+	if (bShowroomHeroLOD || !bUsingStaticMeshes || DetailTier == NewTier)
+	{
+		return;
+	}
+	DetailTier = NewTier;
+	const bool bDistant = (NewTier != ERivalDetailTier::HeroClose);
+	const bool bFar = (NewTier == ERivalDetailTier::DistantFar);
+
+	if (StaticShell && StaticShell->GetStaticMesh())
+	{
+		const int32 NumShellLODs = StaticShell->GetStaticMesh()->GetNumLODs();
+		if (NumShellLODs > 1)
+		{
+			// ForcedLodModel is 1-based (0 = auto, 3 = LOD2, 4 = LOD3).
+			const int32 TargetForcedLod = (NewTier == ERivalDetailTier::HeroClose)
+				? 0
+				: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(3, NumShellLODs) : FMath::Min(4, NumShellLODs));
+			StaticShell->SetForcedLodModel(TargetForcedLod);
+		}
+		StaticShell->bCastContactShadow = !bFar;
+		StaticShell->bAffectDistanceFieldLighting = !bDistant;
+		if (GlassSlotIndex != INDEX_NONE && CloseGlassMaterial && DistantGlassMaterial)
+		{
+			StaticShell->SetMaterial(GlassSlotIndex,
+				bDistant ? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get()) : CloseGlassMaterial.Get());
+		}
+		StaticShell->MarkRenderStateDirty();
+	}
+
+	for (int32 I = 0; I < 4; ++I)
+	{
+		if (StaticWheels[I] && StaticWheels[I]->GetStaticMesh())
+		{
+			const int32 NumWheelLODs = StaticWheels[I]->GetStaticMesh()->GetNumLODs();
+			if (NumWheelLODs > 1)
+			{
+				const int32 WheelForcedLod = (NewTier == ERivalDetailTier::HeroClose)
+					? 0
+					: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(2, NumWheelLODs) : FMath::Min(3, NumWheelLODs));
+				StaticWheels[I]->SetForcedLodModel(WheelForcedLod);
+			}
+			StaticWheels[I]->bVisibleInRayTracing = !bDistant;
+			StaticWheels[I]->bAffectDistanceFieldLighting = !bDistant;
+			StaticWheels[I]->bCastContactShadow = !bFar;
+			StaticWheels[I]->MarkRenderStateDirty();
+		}
+		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
+		{
+			const int32 NumBrakeLODs = StaticCalipers[I]->GetStaticMesh()->GetNumLODs();
+			if (NumBrakeLODs > 1)
+			{
+				const int32 BrakeForcedLod = (NewTier == ERivalDetailTier::HeroClose) ? 0 : NumBrakeLODs;
+				StaticCalipers[I]->SetForcedLodModel(BrakeForcedLod);
+			}
+			StaticCalipers[I]->bVisibleInRayTracing = !bDistant;
+			StaticCalipers[I]->SetVisibility(!bFar, false);
+			StaticCalipers[I]->MarkRenderStateDirty();
+		}
+	}
+}
+
+void ATourCarBody::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bShowroomHeroLOD || !bUsingStaticMeshes)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const APlayerController* PC = World->GetFirstPlayerController();
+	if (!PC || !PC->PlayerCameraManager)
+	{
+		return;
+	}
+	const double DistCm = FVector::Dist(GetActorLocation(), PC->PlayerCameraManager->GetCameraLocation());
+	const ERivalDetailTier NextTier = ComputeDetailTier(DistCm, DetailTier, bShowroomHeroLOD);
+	if (NextTier != DetailTier)
+	{
+		ApplyDetailTier(NextTier);
+	}
 }
 
 void ATourCarBody::ComputeWheelAndCaliperRotation(int32 Index, float SteerDegrees, float SpinDegrees,

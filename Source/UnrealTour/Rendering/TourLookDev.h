@@ -96,4 +96,10 @@ public:
 	 * Used by the persistent Settings screen (Display > Volumetric Clouds).
 	 */
 	static void SetCloudsVisible(UWorld* World, bool bVisible);
+
+	/**
+	 * Triggers a one-shot recapture on every registered static-capture USkyLightComponent
+	 * in the world. Call after changing sky, cloud, or atmosphere parameters.
+	 */
+	static void RecaptureSkyLight(UWorld* World);
 };

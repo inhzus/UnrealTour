@@ -64,10 +64,23 @@ public:
 	// Pin Showroom preview vehicles to lossless LOD0 (730k tris); track cars use multi-LOD (LOD1+ shell).
 	void SetShowroomHeroLOD(bool bHero) { bShowroomHeroLOD = bHero; }
 
+	// Distance-based LOD, ray-tracing proxy, and translucent glazing detail tier for multi-car races.
+	// Player car, Showroom hero car, and close side-by-side rivals (< ~20-23 m) stay HeroClose.
+	enum class ERivalDetailTier : uint8
+	{
+		HeroClose = 0,
+		DistantMid = 1,
+		DistantFar = 2,
+	};
+	static ERivalDetailTier ComputeDetailTier(double CameraDistanceCm, ERivalDetailTier CurrentTier, bool bForceHero);
+	ERivalDetailTier GetDetailTier() const { return DetailTier; }
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	void ApplyDetailTier(ERivalDetailTier NewTier);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
@@ -80,6 +93,10 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInterface> CloseGlassMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DistantGlassMaterial;
+	int32 GlassSlotIndex = INDEX_NONE;
+	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
 	bool bKestrel = false;
 	const TourVehicleRegistry::FVehicleEntry* RequestedEntry = nullptr;
 	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;

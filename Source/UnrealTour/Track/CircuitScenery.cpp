@@ -133,11 +133,13 @@ struct FRoadside
             return Asset;
         };
 
-        // 100% True 3D Nanite foliage (zero 2D billboards; EndCullCm=0 on all trees)
-        BatchNanite(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), Firs, true, 0, 0, true, true);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true, 0, 0, true, true);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true, 0, 0, true, true);
-        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true, 0, 0, true, true);
+        // 100% True 3D Nanite foliage (zero 2D billboards; EndCullCm=0 on all trees).
+        // Match Spa's 8,504-conifer setup: full VSM shadows with RT/DF disabled on foliage
+        // so 2,471 near trees do not bloat the HWRT TLAS or Global Distance Field.
+        BatchNanite(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), Firs, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"), Shrubs, false, 75000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), FarBeeches, false, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), FarOldOaks, false, 0, 0, false, false);
@@ -146,7 +148,7 @@ struct FRoadside
         // Natural stone ledges (Nanite) & non-Nanite trackside/farmland props (HISM)
         BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
         BatchNanite(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"), Folds, true, 100000, 120000, false, false);
-        UStaticMesh* TyreMesh = BatchProp(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, true, false);
+        UStaticMesh* TyreMesh = BatchProp(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, false, false);
         if (TyreMesh && CollisionSink && CollisionSink->TyreStacks && !TyreStacks.IsEmpty())
         {
             FBatch TyreCollision;
@@ -191,22 +193,24 @@ struct FRoadside
         BatchProp(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, false, 115000, 140000, false, false);
         BatchProp(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, false, 115000, 140000, false, false);
 
-        // Silverstone infield & venue 3D architecture (Nanite ISM + Static shadow cache)
+        // Silverstone infield & venue 3D architecture (Nanite ISM + Static shadow cache).
+        // Keep hero grandstands/buildings in HWRT/DF while excluding small infield props
+        // (Transporters, Tents, MarshalPosts, LightMasts, PitWallStands) matching Spa parity.
         BatchNanite(TEXT("/Game/Track/Infield/SM_InfieldPavilion.SM_InfieldPavilion"), Pavilions, true, 0, 0, true, true);
         BatchNanite(TEXT("/Game/Track/Infield/SM_TeamGarage.SM_TeamGarage"), TeamGarages, true, 0, 0, true, true);
-        BatchNanite(TEXT("/Game/Track/Infield/SM_RaceTransporter.SM_RaceTransporter"), Transporters, true, 0, 0, true, true);
-        BatchNanite(TEXT("/Game/Track/Infield/SM_HospitalityTent.SM_HospitalityTent"), Tents, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_RaceTransporter.SM_RaceTransporter"), Transporters, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_HospitalityTent.SM_HospitalityTent"), Tents, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/Infield/SM_TimingTower.SM_TimingTower"), TimingTowers, true, 0, 0, true, true);
         BatchNanite(TEXT("/Game/Track/Infield/SM_BigScreen.SM_BigScreen"), BigScreens, true, 0, 0, true, true);
         BatchNanite(TEXT("/Game/Track/Infield/SM_SpectatorStand.SM_SpectatorStand"), Stands, true, 0, 0, true, true);
-        BatchNanite(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, true, 115000, 130000, true, false);
-        BatchNanite(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_MarshalPost.SM_MarshalPost"), MarshalPosts, true, 115000, 130000, false, false);
+        BatchNanite(TEXT("/Game/Track/Infield/SM_LightMast.SM_LightMast"), LightMasts, true, 0, 0, false, false);
 
         BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), ApexMarkers, false, 24000, 38000, false, false);
         // P1.2 FIA Silverstone micro-furniture (Nanite ISM batched, zero Chaos collision overhead)
         BatchNanite(TEXT("/Game/Track/Furniture/SM_TyreConveyorBelt.SM_TyreConveyorBelt"), TyreConveyorBelts, true, 90000, 120000, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"), MarshalLEDPanels, true, 90000, 120000, false, false);
-        BatchNanite(TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"), PitWallStands, true, 0, 0, true, true);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"), PitWallStands, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_PitSpeedSign_80.SM_PitSpeedSign_80"), PitSpeedSigns, true, 70000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_StartLightPod.SM_StartLightPod"), StartLightPods, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_ArmcoPostReflector.SM_ArmcoPostReflector"), ArmcoPosts, false, 45000, 68000, false, false);

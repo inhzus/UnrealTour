@@ -506,10 +506,12 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             Comp->SetCastShadow(!bIsNearTerrain);
             // Solid buildings, guardrails, tyre walls, and glazing contribute to
             // Lumen Surface Cache / Mesh Distance Fields for real GI bounce.
-            // Masked catch-fencing (M_Wire) and flat terrain skip SDF.
+            // Masked catch-fencing (M_Wire) bypasses Nanite programmable masked
+            // rasterization and skips SDF/HWRT any-hit overhead while keeping crisp VSM shadows.
+            Comp->bDisallowNanite = bIsWire;
             Comp->bAffectDistanceFieldLighting = !bIsWire && !bIsNearTerrain;
             Comp->bAffectDynamicIndirectLighting = true;
-            Comp->bVisibleInRayTracing = !bIsNearTerrain;
+            Comp->bVisibleInRayTracing = !bIsNearTerrain && !bIsWire;
             Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
 
             if (bIsNearTerrain)

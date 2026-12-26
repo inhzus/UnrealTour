@@ -79,6 +79,7 @@ namespace
 			Clouds->SetLayerHeight(3.6f);
 			Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
 			ConfiguredClouds = Clouds;
+			FTourLookDev::RecaptureSkyLight(World);
 			break;
 		}
 	}
@@ -199,8 +200,12 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 	if (SkyLight)
 	{
 		SkyLight->SetMobility(EComponentMobility::Movable);
-		SkyLight->SetRealTimeCapture(true);
-		// 512px real-time sky capture preserves crisp cumulus cloud structure in
+		// Static sun & afternoon sky: disable continuous RealTimeCapture (which
+		// fires 1.2-2.2 ms CaptureConvolveSkyEnvMap GPU spikes every ~8 frames)
+		// and rely on crisp 512px one-shot RecaptureSky() on init / sky changes.
+		SkyLight->SetRealTimeCapture(false);
+		SkyLight->SourceType = SLS_CapturedScene;
+		// 512px one-shot sky capture preserves crisp cumulus cloud structure in
 		// Lumen hit-lighting reflections and translucent automotive glazing.
 		if (FIntProperty* ResolutionProp = FindFProperty<FIntProperty>(USkyLightComponent::StaticClass(), TEXT("CubemapResolution")))
 		{
@@ -244,6 +249,14 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 	if (World && World->HasBegunPlay())
 	{
 		ConfigureCloudMaterial(World);
+		if (SkyLight && SkyLight->IsRegistered() && !SkyLight->IsRealTimeCaptureEnabled())
+		{
+			SkyLight->RecaptureSky();
+		}
+		else
+		{
+			RecaptureSkyLight(World);
+		}
 	}
 }
 
@@ -468,25 +481,51 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 {
 	if (World)
 	{
+		bool bAtmosphereChanged = false;
+		const float TargetShadowDist = bAerialShowcase ? 70000.0f : 22000.0f;
+		const float TargetStartDepth = bAerialShowcase ? 0.90f : 0.14f;
+		const float TargetViewDistScale = bAerialShowcase ? 0.45f : 0.95f;
+		const float TargetFogDensity = bAerialShowcase ? 0.00045f : 0.0026f;
+		const float TargetFogStart = bAerialShowcase ? 140000.0f : 22000.0f;
+		const float TargetFogMaxOpacity = bAerialShowcase ? 0.08f : 0.22f;
+
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
 			AActor* Actor = *It;
 			if (!Actor) continue;
 			if (UDirectionalLightComponent* Sun = Actor->FindComponentByClass<UDirectionalLightComponent>())
 			{
-				Sun->SetDynamicShadowDistanceMovableLight(bAerialShowcase ? 120000.0f : 22000.0f);
+				if (!FMath::IsNearlyEqual(Sun->DynamicShadowDistanceMovableLight, TargetShadowDist, 1.0f))
+				{
+					Sun->SetDynamicShadowDistanceMovableLight(TargetShadowDist);
+				}
 			}
 			if (USkyAtmosphereComponent* Atmosphere = Actor->FindComponentByClass<USkyAtmosphereComponent>())
 			{
-				Atmosphere->SetAerialPerspectiveStartDepth(bAerialShowcase ? 0.90f : 0.14f);
-				Atmosphere->SetAerialPespectiveViewDistanceScale(bAerialShowcase ? 0.45f : 0.95f);
+				if (!FMath::IsNearlyEqual(Atmosphere->AerialPerspectiveStartDepth, TargetStartDepth, 1.e-3f) ||
+					!FMath::IsNearlyEqual(Atmosphere->AerialPespectiveViewDistanceScale, TargetViewDistScale, 1.e-3f))
+				{
+					Atmosphere->SetAerialPerspectiveStartDepth(TargetStartDepth);
+					Atmosphere->SetAerialPespectiveViewDistanceScale(TargetViewDistScale);
+					bAtmosphereChanged = true;
+				}
 			}
 			if (UExponentialHeightFogComponent* Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>())
 			{
-				Fog->SetFogDensity(bAerialShowcase ? 0.00045f : 0.0026f);
-				Fog->SetStartDistance(bAerialShowcase ? 140000.0f : 22000.0f);
-				Fog->SetFogMaxOpacity(bAerialShowcase ? 0.08f : 0.22f);
+				if (!FMath::IsNearlyEqual(Fog->FogDensity, TargetFogDensity, 1.e-5f) ||
+					!FMath::IsNearlyEqual(Fog->StartDistance, TargetFogStart, 1.0f) ||
+					!FMath::IsNearlyEqual(Fog->FogMaxOpacity, TargetFogMaxOpacity, 1.e-3f))
+				{
+					Fog->SetFogDensity(TargetFogDensity);
+					Fog->SetStartDistance(TargetFogStart);
+					Fog->SetFogMaxOpacity(TargetFogMaxOpacity);
+					bAtmosphereChanged = true;
+				}
 			}
+		}
+		if (bAtmosphereChanged && World->HasBegunPlay())
+		{
+			RecaptureSkyLight(World);
 		}
 	}
 }
@@ -559,11 +598,38 @@ void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
 	{
 		ConfigureCloudMaterial(World);
 	}
+	bool bVisibilityChanged = false;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		if (UVolumetricCloudComponent* Clouds = It->FindComponentByClass<UVolumetricCloudComponent>())
 		{
-			Clouds->SetVisibility(bVisible, true);
+			if (Clouds->IsVisible() != bVisible)
+			{
+				Clouds->SetVisibility(bVisible, true);
+				bVisibilityChanged = true;
+			}
+		}
+	}
+	if (bVisibilityChanged && World->HasBegunPlay())
+	{
+		RecaptureSkyLight(World);
+	}
+}
+
+void FTourLookDev::RecaptureSkyLight(UWorld* World)
+{
+	if (!World || !World->HasBegunPlay())
+	{
+		return;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (USkyLightComponent* SkyLight = It->FindComponentByClass<USkyLightComponent>())
+		{
+			if (SkyLight->IsRegistered() && !SkyLight->IsRealTimeCaptureEnabled())
+			{
+				SkyLight->RecaptureSky();
+			}
 		}
 	}
 }

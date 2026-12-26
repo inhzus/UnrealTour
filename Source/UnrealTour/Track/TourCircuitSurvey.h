@@ -29,6 +29,45 @@ namespace TourCircuit
         bool bHasOuterKerb = true;
     };
 
+    // Parabolic FIA drainage crown height (cm) across the paved carriageway.
+    // +1.2 cm at centerline on straights (AcrossNorm = 0), smoothly fading out inside
+    // banked corners so corners use authentic single-plane FIA superelevation rather
+    // than double-stacking crown on top of banking; strictly 0.0 cm at/beyond white lines.
+    inline double RoadCrownCm(double AcrossNorm, double CamberRad = 0.0)
+    {
+        const double A = FMath::Abs(AcrossNorm);
+        if (A >= 1.0) return 0.0;
+        const double StraightBlend = 1.0 - FMath::Clamp(FMath::Abs(CamberRad) / 0.0030, 0.0, 1.0);
+        return 1.2 * StraightBlend * (1.0 - A * A);
+    }
+
+    // Single-source-of-truth FIA standing-start painted grid box specification per circuit.
+    // Shared identically by painted track surface markings (CircuitRoad / SpaCircuitBuilder)
+    // and runtime vehicle spawn / R-Y reset placement (TourRaceSession / ATourDriver).
+    struct FStartingGridConfig
+    {
+        int32 MaxBoxes = 20;                // Total painted FIA grid boxes on the starting straight
+        double FirstBoxStationCm = -1200.0; // P1 front white stop-bar center station (cm; < 0 = behind S/F stripe)
+        double LongitudinalStepCm = 800.0;  // Staggered slot-to-slot longitudinal spacing (cm; 8.0 m FIA standard)
+        double LateralOffsetCm = 347.0;     // Lateral offset from centerline to box center (cm)
+        int32 PoleSide = -1;                // -1 = P1 left, +1 = P1 right; alternates each slot
+        double BoxWidthCm = 268.0;          // Outer width of painted white front stop line (cm)
+        double LineThicknessCm = 12.0;      // Painted white stripe stroke thickness (cm)
+        double SideArmLengthCm = 180.0;     // Rearward length of painted white side guide arms (cm)
+        double FrontClearanceCm = 14.0;     // Gap from front stop-bar center to vehicle front nose tip (cm; bar back edge is -6 cm)
+    };
+
+    struct FStartingGridBox
+    {
+        int32 SlotIndex = 0;                // 0-based grid slot (0 = P1 .. 7 = P8)
+        double FrontLineStationCm = -1200.0;// Signed station behind S/F stripe (cm)
+        double LateralOffsetCm = -347.0;    // Signed lateral center from centerline (cm; - left, + right)
+        double WidthCm = 268.0;             // Outer width of front white stop bar (cm)
+        double LineThicknessCm = 12.0;      // Stroke width of painted white lines (cm)
+        double SideArmLengthCm = 180.0;     // Rearward length of side guide arms (cm)
+        double FrontClearanceCm = 14.0;     // Clearance from front bar center to vehicle nose tip (cm)
+    };
+
     struct FKerbStyle
     {
         double WidthCm = 103.0;
@@ -83,6 +122,7 @@ namespace TourCircuit
         double AiBrakeUseScale = 1.0;          // Per-circuit GT3 AI braking utilization multiplier from FTourTrackDescriptor
 
         FTransform StartLineTransform = FTransform::Identity;
+        FStartingGridConfig StartingGrid;
         FKerbStyle KerbStyle;
 
         // Populate all derived 3D arrays, bounds, slopes, vertical curvature, and start transform.
@@ -118,7 +158,15 @@ namespace TourCircuit
         double ElevationAtStationCm(double DistanceCm) const;
         double GradeAtStationCm(double DistanceCm) const;
         double CamberAtStationCm(double DistanceCm) const;
+        double HalfWidthAtStationCm(double DistanceCm) const;
+        double RoadCrownAtStationCm(double DistanceCm, double LateralCm) const;
         FTransform TransformAtStationCm(double DistanceCm, double LateralCm, double NormalUpCm = 51.0) const;
+
+        // Single-source-of-truth starting grid box geometry & vehicle spawn transform.
+        FStartingGridBox GetStartingGridBox(int32 SlotIndex) const;
+        double ComputeGridSlotOriginStationCm(int32 SlotIndex, double VehicleFrontNoseCm) const;
+        FTransform ComputeGridBoxFrontFrame(int32 SlotIndex, double ExtraUpCm = 0.45) const;
+        FTransform ComputeGridSlotTransform(int32 SlotIndex, double VehicleFrontNoseCm, double NormalUpCm = 51.0) const;
 
         // Track-relative fall-out kill floor (cm). On flat Silverstone (MinZ=0, Margin=300) equals -300 cm.
         double FallOutFloorZCm() const { return MinZCm - OutOfWorldDropMarginCm; }

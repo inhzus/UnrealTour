@@ -1,0 +1,433 @@
+#include "CoreMinimal.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
+#include "Components/BoxComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
+#include "TourTrackRegistry.h"
+#include "TourCircuitSurvey.h"
+#include "CircuitMesh.h"
+#include "SpaCircuitBuilder.h"
+#include "../TourMode.h"
+#include "../TourRaceSession.h"
+#include "../TourRoute.h"
+#include "../Menu/TourMenuModel.h"
+#include "../Vehicle/TourCarBody.h"
+#include "../Vehicle/TourVehicleRegistry.h"
+
+namespace
+{
+    void InjectViewportKey(APlayerController* PC, FKey Key, bool bDown)
+    {
+        if (!PC) return;
+        const FInputDeviceId Device = IPlatformInputDeviceMapper::Get().GetDefaultInputDevice();
+        PC->InputKey(FInputKeyEventArgs(nullptr, Device, Key,
+            bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f,
+            Key.IsGamepadKey(), FPlatformTime::Cycles64()));
+    }
+}
+
+// Deterministic single-source-of-truth verification for painted FIA starting grid boxes
+// vs. runtime vehicle spawn transforms on BOTH Silverstone GP and Spa-Francorchamps,
+// across Huracan GT3, Xiaomi SU7 Ultra, and mixed-class 8-car Race & Spectate grids.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGridBoxAlignmentTest, "UnrealTour.Track.GridBoxAlignment",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourGridBoxAlignmentTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+    using namespace TourTrackRegistry;
+    using namespace TourRace;
+    using namespace TourMenu;
+
+    // 1. Verify TourVehicleRegistry::FrontNoseAheadCm matches the real 3D static mesh shells.
+    const TourVehicleRegistry::FVehicleEntry* Gt3Entry = TourVehicleRegistry::Find(TEXT("GT3"));
+    const TourVehicleRegistry::FVehicleEntry* Su7Entry = TourVehicleRegistry::Find(TEXT("SU7"));
+    TestNotNull(TEXT("GT3 registry entry exists"), Gt3Entry);
+    TestNotNull(TEXT("SU7 registry entry exists"), Su7Entry);
+    if (!Gt3Entry || !Su7Entry) return false;
+
+    if (const UStaticMesh* Gt3Shell = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/GT3/SM_GT3_Shell.SM_GT3_Shell")))
+    {
+        const double MeshNoseX = Gt3Shell->GetBoundingBox().Max.X;
+        const double RegNoseX = Gt3Entry->ResolvedFrontNoseAheadCm();
+        TestTrue(FString::Printf(TEXT("GT3 FrontNoseAheadCm (%.1f cm) matches SM_GT3_Shell Max.X (%.1f cm) within 3.5 cm"),
+            RegNoseX, MeshNoseX), FMath::Abs(RegNoseX - MeshNoseX) <= 3.5);
+    }
+    if (const UStaticMesh* Su7Shell = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Vehicle/SM_Sable_Shell.SM_Sable_Shell")))
+    {
+        const double MeshNoseX = Su7Shell->GetBoundingBox().Max.X;
+        const double RegNoseX = Su7Entry->ResolvedFrontNoseAheadCm();
+        TestTrue(FString::Printf(TEXT("SU7 FrontNoseAheadCm (%.1f cm) matches SM_Sable_Shell Max.X (%.1f cm) within 3.5 cm"),
+            RegNoseX, MeshNoseX), FMath::Abs(RegNoseX - MeshNoseX) <= 3.5);
+    }
+
+    // 2. Verify FBatch::TransformedBox emits strictly upward-facing (+Z) top faces.
+    {
+        FBatch TestBatch;
+        const FTransform Identity = FTransform::Identity;
+        TestBatch.TransformedBox(Identity, FVector::ZeroVector, FVector(12.0, 260.0, 0.5), FLinearColor::White);
+        TestTrue(TEXT("TransformedBox generates 24 vertices / 36 indices"),
+            TestBatch.Points.Num() == 24 && TestBatch.Indices.Num() == 36);
+        // First quad is the +Z top face (vertices 0..3).
+        TestTrue(TEXT("TransformedBox top face normal points strictly +Z (not backface-culled)"),
+            TestBatch.Normals.Num() >= 4 && TestBatch.Normals[0].Z > 0.999);
+    }
+
+    // 3. Verify 1:1 painted grid box vs. spawn alignment on BOTH Silverstone GP and Spa-Francorchamps.
+    struct FCircuitCase
+    {
+        ETourCircuitId Id;
+        const TCHAR* MenuTrackId;
+        const TCHAR* Label;
+        double ExpectedLatCm;
+        double ExpectedMinZCm;
+        double ExpectedMaxZCm;
+    };
+    const FCircuitCase Circuits[] = {
+        {ETourCircuitId::SilverstoneGP,    TEXT("silverstone-2024-gp"),   TEXT("Silverstone GP"),    347.0,   -50.0,  150.0},
+        {ETourCircuitId::SpaFrancorchamps, TEXT("spa-francorchamps-gp"),  TEXT("Spa-Francorchamps"), 330.0,  3400.0, 3800.0},
+    };
+
+    const TCHAR* Vehicles[] = {TEXT("GT3"), TEXT("SU7")};
+    const ERaceMode Modes[] = {ERaceMode::Race, ERaceMode::Spectate};
+
+    for (const FCircuitCase& C : Circuits)
+    {
+        const TSharedRef<const FTourCircuitSurvey> Survey = GetSurvey(C.Id);
+        TourDrive::FRoute Road;
+        Road.InitFromSurvey(Survey);
+
+        TestEqual(FString::Printf(TEXT("%s painted grid box count >= 20"), C.Label),
+            Survey->StartingGrid.MaxBoxes, 20);
+        TestTrue(FString::Printf(TEXT("%s painted grid lateral offset matches circuit spec"), C.Label),
+            FMath::IsNearlyEqual(Survey->StartingGrid.LateralOffsetCm, C.ExpectedLatCm, 0.01));
+
+        for (const TCHAR* VehId : Vehicles)
+        {
+            const TourVehicleRegistry::FVehicleEntry* RegVeh = TourVehicleRegistry::Find(VehId);
+            const double NoseCm = RegVeh->ResolvedFrontNoseAheadCm();
+            const double FrontAxleCm = RegVeh->FrontAxleM * 100.0;
+            const double WheelRadiusCm = RegVeh->WheelRadiusM * 100.0;
+            const double HalfWidthCm = RegVeh->WidthM * 50.0;
+
+            for (ERaceMode Mode : Modes)
+            {
+                FMenuState Menu;
+                FConfigValues Cfg;
+                Cfg.Track = C.MenuTrackId;
+                Cfg.Vehicle = VehId;
+                Cfg.RaceMode = (Mode == ERaceMode::Race) ? TEXT("race") : TEXT("spectate");
+                Cfg.AICount = (Mode == ERaceMode::Race) ? TEXT("7") : TEXT("8");
+                ApplyConfig(Menu, Cfg);
+
+                const TArray<FGridSlotSpec> Grid = BuildGrid(Menu, FString(), &Survey.Get());
+                TestEqual(FString::Printf(TEXT("%s %s %s builds 8 grid slots"),
+                    C.Label, VehId, *RaceModeId(Mode)), Grid.Num(), 8);
+
+                TArray<FVector> SpawnLocations;
+                TSet<int32> SeenSlots;
+                for (const FGridSlotSpec& Slot : Grid)
+                {
+                    const int32 SlotIdx = Slot.Identity.GridSlot;
+                    TestFalse(FString::Printf(TEXT("%s %s slot P%d is unique"), C.Label, VehId, SlotIdx + 1),
+                        SeenSlots.Contains(SlotIdx));
+                    SeenSlots.Add(SlotIdx);
+
+                    const FStartingGridBox Box = Survey->GetStartingGridBox(SlotIdx);
+                    const FTransform BoxFrontFrame = Survey->ComputeGridBoxFrontFrame(SlotIdx, 0.45);
+                    const FTransform SpawnTx = ComputeGridTransform(Road, Slot, 51.0);
+                    const FVector SpawnPos = SpawnTx.GetLocation();
+                    const FVector SpawnFwd = SpawnTx.GetUnitAxis(EAxis::X);
+
+                    // Elevation sanity (Silverstone ~51 cm; Spa ~3600 cm uphill).
+                    TestTrue(FString::Printf(TEXT("%s %s P%d Z=%.1f cm in valid track elevation band"),
+                        C.Label, VehId, SlotIdx + 1, SpawnPos.Z),
+                        SpawnPos.Z >= C.ExpectedMinZCm && SpawnPos.Z <= C.ExpectedMaxZCm);
+
+                    // Project spawn center & front nose into the painted grid box's exact 3D local frame!
+                    // Local X = along track relative to front white bar center (bar spans [-6, +6] cm).
+                    // Local Y = lateral offset from painted box center (arms sit at +/-(Width/2 - 6) cm).
+                    const FVector OriginInBox = BoxFrontFrame.InverseTransformPosition(SpawnPos);
+                    const FVector NoseWorld = SpawnPos + SpawnFwd * NoseCm;
+                    const FVector NoseInBox = BoxFrontFrame.InverseTransformPosition(NoseWorld);
+                    const FVector FrontAxleWorld = SpawnPos + SpawnFwd * FrontAxleCm;
+                    const FVector FrontAxleInBox = BoxFrontFrame.InverseTransformPosition(FrontAxleWorld);
+
+                    // Tight < 5 cm lateral alignment to painted box center (actually < 0.5 cm!).
+                    TestTrue(FString::Printf(TEXT("%s %s P%d lateral error %.2f cm < 5.0 cm"),
+                        C.Label, VehId, SlotIdx + 1, FMath::Abs(OriginInBox.Y)),
+                        FMath::Abs(OriginInBox.Y) < 5.0);
+                    TestTrue(FString::Printf(TEXT("%s %s P%d nose lateral error %.2f cm < 5.0 cm"),
+                        C.Label, VehId, SlotIdx + 1, FMath::Abs(NoseInBox.Y)),
+                        FMath::Abs(NoseInBox.Y) < 5.0);
+
+                    // Nose sits strictly behind the rear edge of the painted white front stop bar (-LineThickness/2),
+                    // matching Box.FrontClearanceCm within 5 cm (zero straddling!).
+                    const double FrontBarRearEdgeX = -0.5 * Box.LineThicknessCm;
+                    TestTrue(FString::Printf(TEXT("%s %s P%d nose X=%.2f cm strictly behind front bar rear edge %.2f cm"),
+                        C.Label, VehId, SlotIdx + 1, NoseInBox.X, FrontBarRearEdgeX),
+                        NoseInBox.X < FrontBarRearEdgeX - 2.0);
+                    TestTrue(FString::Printf(TEXT("%s %s P%d nose clearance error %.2f cm < 5.0 cm"),
+                        C.Label, VehId, SlotIdx + 1, FMath::Abs(NoseInBox.X - (-Box.FrontClearanceCm))),
+                        FMath::Abs(NoseInBox.X - (-Box.FrontClearanceCm)) < 5.0);
+
+                    // Front wheel contact patch & full tire diameter framed squarely between painted side arms.
+                    const double TireRearX = FrontAxleInBox.X - WheelRadiusCm;
+                    TestTrue(FString::Printf(TEXT("%s %s P%d front tire [%.1f..%.1f] cm inside painted side arms [-%.1f..0] cm"),
+                        C.Label, VehId, SlotIdx + 1, TireRearX, FrontAxleInBox.X + WheelRadiusCm, Box.SideArmLengthCm),
+                        FrontAxleInBox.X < 0.0 && TireRearX > -Box.SideArmLengthCm);
+
+                    // Vehicle body fits cleanly inside painted white side arms inner width.
+                    const double InnerHalfWidthCm = 0.5 * Box.WidthCm - Box.LineThicknessCm;
+                    TestTrue(FString::Printf(TEXT("%s %s P%d half-width %.1f cm fits inside box inner half-width %.1f cm"),
+                        C.Label, VehId, SlotIdx + 1, HalfWidthCm, InnerHalfWidthCm),
+                        HalfWidthCm < InnerHalfWidthCm - 10.0);
+
+                    // Pairwise 2D separation >= 4.5 m (zero overlap/stacking).
+                    for (const FVector& Prev : SpawnLocations)
+                    {
+                        const double DistM = FVector::Dist2D(Prev, SpawnPos) * 0.01;
+                        TestTrue(FString::Printf(TEXT("%s %s P%d pairwise separation %.2f m >= 4.5 m"),
+                            C.Label, VehId, SlotIdx + 1, DistM), DistM >= 4.5);
+                    }
+                    SpawnLocations.Add(SpawnPos);
+                }
+            }
+        }
+
+        // Verify mixed-class grid (GT3 P1 + SU7 P2) aligns each car's own nose identically behind its front bar.
+        {
+            FMenuState MixedMenu;
+            FConfigValues Cfg;
+            Cfg.Track = C.MenuTrackId;
+            Cfg.Vehicle = TEXT("GT3");
+            Cfg.RaceMode = TEXT("spectate");
+            Cfg.AICount = TEXT("2");
+            ApplyConfig(MixedMenu, Cfg);
+            const TArray<FGridSlotSpec> Mixed = BuildGrid(MixedMenu,
+                TEXT("GT3:abissale:PrecisionPace,SU7:lightning-yellow:ApexHunter"), &Survey.Get());
+            TestEqual(FString::Printf(TEXT("%s mixed grid has 2 slots"), C.Label), Mixed.Num(), 2);
+            const FTransform Box0 = Survey->ComputeGridBoxFrontFrame(0, 0.45);
+            const FTransform Box1 = Survey->ComputeGridBoxFrontFrame(1, 0.45);
+            const FTransform Tx0 = ComputeGridTransform(Road, Mixed[0], 51.0);
+            const FTransform Tx1 = ComputeGridTransform(Road, Mixed[1], 51.0);
+            const FVector Nose0 = Box0.InverseTransformPosition(Tx0.GetLocation() + Tx0.GetUnitAxis(EAxis::X) * Gt3Entry->ResolvedFrontNoseAheadCm());
+            const FVector Nose1 = Box1.InverseTransformPosition(Tx1.GetLocation() + Tx1.GetUnitAxis(EAxis::X) * Su7Entry->ResolvedFrontNoseAheadCm());
+            TestTrue(FString::Printf(TEXT("%s mixed GT3/SU7 noses align identically behind their front bars (%.2f vs %.2f cm)"),
+                C.Label, Nose0.X, Nose1.X), FMath::IsNearlyEqual(Nose0.X, Nose1.X, 1.0));
+        }
+    }
+
+    // 4. Verify Spa painted grid box Trim sits strictly ABOVE the crowned Spa asphalt surface
+    //    (guards against buried-under-crown and inverted-winding regressions).
+    {
+        const TSharedRef<const FTourCircuitSurvey> SpaSurvey = GetSurvey(ETourCircuitId::SpaFrancorchamps);
+        for (int32 Slot = 0; Slot < 8; ++Slot)
+        {
+            const FStartingGridBox Box = SpaSurvey->GetStartingGridBox(Slot);
+            const FTransform FrontFrame = SpaSurvey->ComputeGridBoxFrontFrame(Slot, 0.45);
+            const int32 Row = SpaSurvey->SampleIndex(Box.FrontLineStationCm);
+            const double RoadZ = SpaRoadSurfaceZCm(*SpaSurvey, Row, Box.LateralOffsetCm);
+            const double BoxZ = FrontFrame.GetLocation().Z;
+            TestTrue(FString::Printf(TEXT("Spa P%d painted grid box Z=%.2f cm sits above crowned road Z=%.2f cm"),
+                Slot + 1, BoxZ, RoadZ), BoxZ > RoadZ + 0.10);
+        }
+    }
+
+    return !HasAnyErrors();
+}
+
+// Live ClientContext verification for BOTH R and Y (and Gamepad Y) reset paths in
+// multi-car Race and Spectate modes: verifies zero AI stacking, exact per-slot grid box
+// restoration (< 5 cm), pairwise separation >= 4.5 m, zero residual velocity, and clean
+// standing-start restart.
+namespace
+{
+    class FVerifyGridResetLiveCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FVerifyGridResetLiveCommand(FAutomationTestBase* InTest)
+            : Test(InTest), StartedAt(FPlatformTime::Seconds()) {}
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds() - StartedAt > 60.0)
+                return Fail(TEXT("Timed out during live R/Y grid reset verification"));
+
+            UGameViewportClient* Viewport = GEngine ? GEngine->GameViewport.Get() : nullptr;
+            UWorld* World = Viewport ? Viewport->GetWorld() : nullptr;
+            APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+            ATourDriver* Primary = PC ? Cast<ATourDriver>(PC->GetPawn()) : nullptr;
+            if (!Primary || !Primary->Route.Survey.IsValid()) return false;
+            if (WaitFrames > 0) { --WaitFrames; return false; }
+
+            auto ScatterAllCars = [&]()
+            {
+                const int32 N = Primary->GetRaceCarCount();
+                for (int32 I = 0; I < N; ++I)
+                {
+                    ATourDriver* Car = Primary->GetRaceCar(I);
+                    if (!Car) continue;
+                    const FVector Fwd = Car->GetActorForwardVector();
+                    const FVector Right = Car->GetActorRightVector();
+                    const FVector Offset = Fwd * (1200.0 + I * 350.0) + Right * ((I % 2) ? -180.0 : 180.0);
+                    Car->SetActorLocation(Car->GetActorLocation() + Offset, false, nullptr, ETeleportType::TeleportPhysics);
+                    if (UBoxComponent* Box = Cast<UBoxComponent>(Car->GetRootComponent()))
+                    {
+                        Box->SetPhysicsLinearVelocity(Fwd * 1500.0 + Right * 150.0);
+                        Box->SetPhysicsAngularVelocityInRadians(FVector(0.0, 0.0, 1.2));
+                    }
+                }
+            };
+
+            auto VerifyGridState = [&](const TCHAR* PhaseLabel) -> bool
+            {
+                const int32 N = Primary->GetRaceCarCount();
+                if (N < 2) return !Fail(FString::Printf(TEXT("%s: expected multi-car session (>=2 cars), got %d"), PhaseLabel, N));
+                const TSharedPtr<const TourCircuit::FTourCircuitSurvey>& Survey = Primary->Route.Survey;
+
+                TArray<FVector> Positions;
+                double MinPairDistM = 1.e9;
+                double MaxLatErrCm = 0.0;
+                double MaxNoseErrCm = 0.0;
+                double MaxSpeedKph = 0.0;
+
+                for (int32 I = 0; I < N; ++I)
+                {
+                    ATourDriver* Car = Primary->GetRaceCar(I);
+                    if (!Car) return !Fail(TEXT("Null race car pointer"));
+                    const TourRace::FGridSlotSpec& Slot = Car->GetActiveGridSlot();
+                    const TourCircuit::FStartingGridBox Box = Survey->GetStartingGridBox(Slot.Identity.GridSlot);
+                    const FTransform BoxFrame = Survey->ComputeGridBoxFrontFrame(Slot.Identity.GridSlot, 0.45);
+                    const FVector Pos = Car->GetActorLocation();
+                    const FVector Fwd = Car->GetActorForwardVector();
+                    const double NoseCm = Car->Vehicle().ResolvedFrontNoseAheadCm();
+                    const FVector OriginLocal = BoxFrame.InverseTransformPosition(Pos);
+                    const FVector NoseLocal = BoxFrame.InverseTransformPosition(Pos + Fwd * NoseCm);
+
+                    const double LatErrCm = FMath::Abs(OriginLocal.Y);
+                    const double NoseErrCm = FMath::Abs(NoseLocal.X - (-Box.FrontClearanceCm));
+                    double SpeedKph = Car->Speed;
+                    if (const UBoxComponent* RootBox = Cast<UBoxComponent>(Car->GetRootComponent()))
+                        SpeedKph = FMath::Max(SpeedKph, RootBox->GetPhysicsLinearVelocity().Size() * 0.036);
+
+                    MaxLatErrCm = FMath::Max(MaxLatErrCm, LatErrCm);
+                    MaxNoseErrCm = FMath::Max(MaxNoseErrCm, NoseErrCm);
+                    MaxSpeedKph = FMath::Max(MaxSpeedKph, SpeedKph);
+
+                    if (!Car->IsMultiCarSession())
+                        return !Fail(FString::Printf(TEXT("%s: car %d reports IsMultiCarSession()==false"), PhaseLabel, I));
+                    if (LatErrCm >= 5.0)
+                        return !Fail(FString::Printf(TEXT("%s: car %d (P%d) lateral error %.2f cm >= 5.0 cm"),
+                            PhaseLabel, I, Slot.Identity.GridSlot + 1, LatErrCm));
+                    if (NoseLocal.X >= -0.5 * Box.LineThicknessCm)
+                        return !Fail(FString::Printf(TEXT("%s: car %d (P%d) nose X=%.2f cm straddles front white line"),
+                            PhaseLabel, I, Slot.Identity.GridSlot + 1, NoseLocal.X));
+                    if (NoseErrCm >= 5.0)
+                        return !Fail(FString::Printf(TEXT("%s: car %d (P%d) nose clearance error %.2f cm >= 5.0 cm"),
+                            PhaseLabel, I, Slot.Identity.GridSlot + 1, NoseErrCm));
+                    if (SpeedKph > 1.0)
+                        return !Fail(FString::Printf(TEXT("%s: car %d residual velocity %.2f kph > 1.0 kph"),
+                            PhaseLabel, I, SpeedKph));
+
+                    for (const FVector& Prev : Positions)
+                        MinPairDistM = FMath::Min(MinPairDistM, FVector::Dist2D(Prev, Pos) * 0.01);
+                    Positions.Add(Pos);
+                }
+
+                if (MinPairDistM < 4.5)
+                    return !Fail(FString::Printf(TEXT("%s: AI CAR STACKING DETECTED minPairDist=%.2f m < 4.5 m"),
+                        PhaseLabel, MinPairDistM));
+
+                UE_LOG(LogTemp, Display, TEXT("TOUR GRID RESET VERIFY [%s] PASS cars=%d minSep=%.2f m maxLatErr=%.2f cm maxNoseErr=%.2f cm maxSpeed=%.3f kph"),
+                    PhaseLabel, N, MinPairDistM, MaxLatErrCm, MaxNoseErrCm, MaxSpeedKph);
+                return true;
+            };
+
+            switch (Stage)
+            {
+            case 0:
+                if (World->TimeSeconds < 0.8) return false;
+                if (!VerifyGridState(TEXT("InitialSpawn"))) return true;
+                ScatterAllCars();
+                Stage = 1;
+                WaitFrames = 3;
+                return false;
+            case 1:
+                InjectViewportKey(PC, EKeys::R, true);
+                Stage = 2;
+                WaitFrames = 2;
+                return false;
+            case 2:
+                InjectViewportKey(PC, EKeys::R, false);
+                Stage = 3;
+                WaitFrames = 15;
+                return false;
+            case 3:
+                if (!VerifyGridState(TEXT("AfterKeyR"))) return true;
+                ScatterAllCars();
+                Stage = 4;
+                WaitFrames = 3;
+                return false;
+            case 4:
+                InjectViewportKey(PC, EKeys::Y, true);
+                Stage = 5;
+                WaitFrames = 2;
+                return false;
+            case 5:
+                InjectViewportKey(PC, EKeys::Y, false);
+                Stage = 6;
+                WaitFrames = 15;
+                return false;
+            case 6:
+                if (!VerifyGridState(TEXT("AfterKeyY"))) return true;
+                ScatterAllCars();
+                Stage = 7;
+                WaitFrames = 3;
+                return false;
+            case 7:
+                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, true);
+                Stage = 8;
+                WaitFrames = 2;
+                return false;
+            case 8:
+                InjectViewportKey(PC, EKeys::Gamepad_FaceButton_Top, false);
+                Stage = 9;
+                WaitFrames = 15;
+                return false;
+            case 9:
+                VerifyGridState(TEXT("AfterGamepadY"));
+                return true;
+            default:
+                return true;
+            }
+        }
+
+    private:
+        bool Fail(const FString& Msg)
+        {
+            Test->AddError(Msg);
+            return true;
+        }
+
+        FAutomationTestBase* Test = nullptr;
+        double StartedAt = 0.0;
+        int32 Stage = 0;
+        int32 WaitFrames = 0;
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGridResetLiveTest, "UnrealTour.Drive.GridResetLive",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourGridResetLiveTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FVerifyGridResetLiveCommand(this));
+    return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

@@ -195,25 +195,7 @@ void SynthesizeFallbackGridFromSurvey(const FTourCircuitSurvey& Survey, FElevati
 void AppendRotatedBox(FBatch& Batch, const FTransform& LocalFrame, const FVector& LocalCenter,
                       const FVector& Size, const FLinearColor& Color)
 {
-    const FVector H = Size * 0.5;
-    auto P = [&](double X, double Y, double Z)
-    {
-        return LocalFrame.TransformPosition(LocalCenter + FVector(X, Y, Z));
-    };
-    const FVector A = P(-H.X, -H.Y, -H.Z);
-    const FVector B = P(+H.X, -H.Y, -H.Z);
-    const FVector C = P(+H.X, +H.Y, -H.Z);
-    const FVector D = P(-H.X, +H.Y, -H.Z);
-    const FVector E = P(-H.X, -H.Y, +H.Z);
-    const FVector F = P(+H.X, -H.Y, +H.Z);
-    const FVector G = P(+H.X, +H.Y, +H.Z);
-    const FVector K = P(-H.X, +H.Y, +H.Z);
-    Batch.Quad(E, F, G, K, Color); // +Z top
-    Batch.Quad(D, C, B, A, Color); // -Z bottom
-    Batch.Quad(A, B, F, E, Color); // -Y
-    Batch.Quad(B, C, G, F, Color); // +X
-    Batch.Quad(C, D, K, G, Color); // +Y
-    Batch.Quad(D, A, E, K, Color); // -X
+    Batch.TransformedBox(LocalFrame, LocalCenter, Size, Color);
 }
 
 void AppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const TArray<FVector>& InnerTop,
@@ -333,6 +315,18 @@ TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey()
     Out->KerbStyle.SecondaryColor = FLinearColor(0.90f, 0.62f, 0.014f);   // Classic Belgian Yellow
     Out->KerbStyle.AntiCutColor = FLinearColor(0.022f, 0.132f, 0.068f);
     Out->KerbStyle.bUseAntiCutAstro = true;
+
+    // Authoritative Spa-Francorchamps FIA standing-start painted grid box specification
+    // (shared 1:1 by SpaCircuitBuilder painted markings and TourRaceSession / ATourDriver spawns).
+    Out->StartingGrid.MaxBoxes = 20;
+    Out->StartingGrid.FirstBoxStationCm = -1200.0;
+    Out->StartingGrid.LongitudinalStepCm = 800.0;
+    Out->StartingGrid.LateralOffsetCm = 330.0;
+    Out->StartingGrid.PoleSide = -1;
+    Out->StartingGrid.BoxWidthCm = 260.0;
+    Out->StartingGrid.LineThicknessCm = 12.0;
+    Out->StartingGrid.SideArmLengthCm = 180.0;
+    Out->StartingGrid.FrontClearanceCm = 14.0;
 
     const FString FallbackPath = FPaths::ProjectContentDir() / TEXT("Spa") / TEXT("TerrainFallback.bin");
     if (!LoadTerrainFallbackBin(FallbackPath, Out->ElevationFallback))
@@ -1073,31 +1067,36 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
     }
 
     // -----------------------------------------------------------------------
-    // 3. 3D Slope-Conforming F1 Start/Finish Chequered Line & 20 Grid Boxes
+    // 3. 3D Slope- & Crown-Conforming F1 Start/Finish Chequered Line & 20 Grid Boxes
+    //    (driven 1:1 from FTourCircuitSurvey::StartingGrid single source of truth)
     // -----------------------------------------------------------------------
     {
         const FLinearColor GridPaint(0.60f, 0.60f, 0.57f);
         const FLinearColor GridDark(0.032f, 0.035f, 0.039f);
-        const FTransform StartFrame = Survey.TransformAtStationCm(0.0, 0.0, 0.45);
+        const FTransform StartFrame = Survey.TransformAtStationCm(0.0, 0.0, 0.0);
         for (int32 X = 0; X < 2; ++X)
         {
             for (int32 Y = -18; Y < 18; ++Y)
             {
                 const double Lat = Y * 35.0 + 17.5;
-                AppendRotatedBox(Out.Trim, StartFrame, FVector(X * 35.0 - 17.5, Lat, 0.0),
+                const double CrownZ = Survey.RoadCrownAtStationCm(0.0, Lat);
+                AppendRotatedBox(Out.Trim, StartFrame, FVector(X * 35.0 - 17.5, Lat, CrownZ + 0.45),
                                  FVector(35.0, 35.0, 0.6), (X + Y) % 2 ? GridPaint : GridDark);
             }
         }
-        for (int32 Slot = 0; Slot < 20; ++Slot)
+        const int32 NumBoxes = Survey.StartingGrid.MaxBoxes;
+        for (int32 Slot = 0; Slot < NumBoxes; ++Slot)
         {
-            const double StationCm = LengthCm - 1200.0 - double(Slot) * 800.0;
-            const int32 Side = (Slot % 2) ? 1 : -1;
-            const FTransform BoxFrame = Survey.TransformAtStationCm(StationCm, Side * 330.0, 0.45);
-            AppendRotatedBox(Out.Trim, BoxFrame, FVector::ZeroVector, FVector(12.0, 260.0, 0.5), GridPaint);
+            const FStartingGridBox Box = Survey.GetStartingGridBox(Slot);
+            const FTransform BoxFrame = Survey.ComputeGridBoxFrontFrame(Slot, 0.45);
+            AppendRotatedBox(Out.Trim, BoxFrame, FVector::ZeroVector,
+                             FVector(Box.LineThicknessCm, Box.WidthCm, 0.5), GridPaint);
+            const double ArmLatOffset = 0.5 * (Box.WidthCm - Box.LineThicknessCm);
             for (int32 Sign : {-1, 1})
             {
-                AppendRotatedBox(Out.Trim, BoxFrame, FVector(-61.0, Sign * 124.0, 0.0),
-                                 FVector(122.0, 12.0, 0.5), GridPaint);
+                AppendRotatedBox(Out.Trim, BoxFrame,
+                                 FVector(-0.5 * Box.SideArmLengthCm, Sign * ArmLatOffset, 0.0),
+                                 FVector(Box.SideArmLengthCm, Box.LineThicknessCm, 0.5), GridPaint);
             }
         }
     }

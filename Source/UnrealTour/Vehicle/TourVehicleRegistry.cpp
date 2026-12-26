@@ -47,6 +47,7 @@ namespace TourVehicleRegistry
             Su7.PeakTorqueNm = TourUltra::FrontMotor.StallNm + 2. * TourUltra::RearMotor.StallNm;
             Su7.BaseCdA = TourUltra::FSpec::CdA;
             Su7.BaseClA = TourUltra::FSpec::DownArea;
+            Su7.FrontNoseAheadCm = 260.0; // Matches SM_Sable_Shell front splitter Max.X (+257..260 cm)
             Su7.LengthM = 5.112; Su7.WidthM = 1.970; Su7.HeightM = 1.467;
             List.Add(Su7);
 
@@ -66,6 +67,7 @@ namespace TourVehicleRegistry
             Gt3.AssetRoot = TEXT("/Game/Vehicle/GT3");
             Gt3.CameraScale = .90;
             Gt3.BodyCentreCm = 34.5;
+            Gt3.FrontNoseAheadCm = 267.5; // Matches SM_GT3_Shell front splitter Max.X (BodyCentre + Length/2 = 267.5 cm)
             Gt3.CollisionExtentCm = FVector(230, 100, 30);
             Gt3.Aliases = {TEXT("HURACAN"), TEXT("HURACAN_GT3"), TEXT("LAMBORGHINI"),
                 TEXT("LAMBO"), TEXT("LAMBORGHINI_HURACAN_GT3")};

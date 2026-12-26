@@ -63,6 +63,31 @@ struct FBatch
         Quad(D-Z,A-Z,A+Z,D+Z,Color);
     }
 
+    // 3D oriented box in an arbitrary local frame (e.g. slope/camber-conforming grid markings),
+    // with outward-facing normals matching Box() (+Z top, -Z bottom, +/-X, +/-Y).
+    void TransformedBox(const FTransform& Frame, const FVector& LocalCenter, const FVector& Size, const FLinearColor& Color)
+    {
+        const FVector H = Size * 0.5;
+        auto P = [&](double X, double Y, double Z)
+        {
+            return Frame.TransformPosition(LocalCenter + FVector(X, Y, Z));
+        };
+        const FVector A = P(-H.X, -H.Y, -H.Z);
+        const FVector B = P(+H.X, -H.Y, -H.Z);
+        const FVector C = P(+H.X, +H.Y, -H.Z);
+        const FVector D = P(-H.X, +H.Y, -H.Z);
+        const FVector E = P(-H.X, -H.Y, +H.Z);
+        const FVector F = P(+H.X, -H.Y, +H.Z);
+        const FVector G = P(+H.X, +H.Y, +H.Z);
+        const FVector K = P(-H.X, +H.Y, +H.Z);
+        Quad(K, G, F, E, Color); // +Z top
+        Quad(A, B, C, D, Color); // -Z bottom
+        Quad(D, C, G, K, Color); // +Y
+        Quad(C, B, F, G, Color); // +X
+        Quad(B, A, E, F, Color); // -Y
+        Quad(A, D, K, E, Color); // -X
+    }
+
     // Beam caps terminate inside support piers and can be omitted.
     void Beam(FVector A, FVector B, double Width, FLinearColor Color)
     {

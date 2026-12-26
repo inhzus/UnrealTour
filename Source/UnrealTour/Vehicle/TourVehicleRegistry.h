@@ -33,9 +33,16 @@ namespace TourVehicleRegistry
         const TCHAR* Adaptation = TEXT("");
         const TCHAR* AssetRoot = TEXT("");
         double CameraScale = 1., BodyCentreCm = 0.;
+        // Authoritative longitudinal distance from actor origin (CG) forward (+X) to front nose/splitter tip (cm).
+        double FrontNoseAheadCm = 0.;
         double LengthM = 0., WidthM = 0., HeightM = 0.;
         FVector CollisionExtentCm = FVector::ZeroVector;
         TArray<FString> Aliases;
+
+        double ResolvedFrontNoseAheadCm() const
+        {
+            return FrontNoseAheadCm > 0.0 ? FrontNoseAheadCm : (BodyCentreCm + 0.5 * LengthM * 100.0);
+        }
 
         // Standard split meshes use the same corner order as the contact solver.
         FString AssetPath(const TCHAR* Prefix, const TCHAR* Part, int32 Corner = INDEX_NONE) const;

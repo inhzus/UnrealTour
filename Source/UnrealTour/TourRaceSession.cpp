@@ -118,12 +118,33 @@ const TCHAR* RacecraftStateName(ERacecraftState State)
     }
 }
 
-TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FString& CliGridSpec)
+TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
+    const FString& CliGridSpec,
+    const TourCircuit::FTourCircuitSurvey* Survey)
 {
     TArray<FGridSlotSpec> Slots;
     const TourMenu::FVehicleEntry& SelectedVehicle = TourMenu::GetVehicle(MenuState);
     const TourMenu::FPaintVariant& SelectedPaint = TourMenu::GetPaint(MenuState);
     const int32 SelectedPaintIdx = FindPaintIndex(SelectedVehicle, SelectedPaint.Id);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> FallbackSurvey =
+        TourTrackRegistry::GetSurvey(TourMenu::GetTrack(MenuState).CircuitId);
+    const TourCircuit::FTourCircuitSurvey& ActiveSurvey = Survey ? *Survey : FallbackSurvey.Get();
+
+    auto ResolveFrontNoseCm = [&](const FString& MenuVehicleId) -> double
+    {
+        const TourMenu::FVehicleEntry& MenuVeh = ResolveMenuVehicle(MenuVehicleId, MenuState);
+        if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(MenuVeh.RegistryId))
+            return Reg->ResolvedFrontNoseAheadCm();
+        return 260.0;
+    };
+
+    auto PlaceInPaintedGridBox = [&](FGridSlotSpec& Slot)
+    {
+        const TourCircuit::FStartingGridBox Box = ActiveSurvey.GetStartingGridBox(Slot.Identity.GridSlot);
+        const double NoseCm = ResolveFrontNoseCm(Slot.Identity.VehicleId);
+        Slot.StationOffsetM = ActiveSurvey.ComputeGridSlotOriginStationCm(Slot.Identity.GridSlot, NoseCm) * 0.01;
+        Slot.LateralOffsetM = Box.LateralOffsetCm * 0.01;
+    };
 
     // Optional explicit per-slot overrides: "Vehicle:Paint:Personality,..."
     TArray<FString> CustomTokens;
@@ -185,8 +206,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
         PlayerSlot.Identity.VehicleId = SelectedVehicle.Id;
         PlayerSlot.Identity.PaintId = SelectedPaint.Id;
         PlayerSlot.Identity.AccentColor = SelectedPaint.Color;
-        PlayerSlot.StationOffsetM = -GridLongitudinalSpacingM * AiCount;
-        PlayerSlot.LateralOffsetM = (AiCount % 2 == 0) ? -GridLateralStaggerM : GridLateralStaggerM;
+        PlaceInPaintedGridBox(PlayerSlot);
         Slots.Add(MoveTemp(PlayerSlot));
 
         for (int32 I = 0; I < AiCount; ++I)
@@ -205,8 +225,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
             Slot.Identity.PaintId = Paint.Id;
             Slot.Identity.AccentColor = Paint.Color;
             ApplyCustomToken(Slot.Identity, I);
-            Slot.StationOffsetM = -GridLongitudinalSpacingM * I;
-            Slot.LateralOffsetM = (I % 2 == 0) ? -GridLateralStaggerM : GridLateralStaggerM;
+            PlaceInPaintedGridBox(Slot);
             Slots.Add(MoveTemp(Slot));
         }
         return Slots;
@@ -232,8 +251,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FSt
         Slot.Identity.PaintId = Paint.Id;
         Slot.Identity.AccentColor = Paint.Color;
         ApplyCustomToken(Slot.Identity, I);
-        Slot.StationOffsetM = -GridLongitudinalSpacingM * I;
-        Slot.LateralOffsetM = (I % 2 == 0) ? -GridLateralStaggerM : GridLateralStaggerM;
+        PlaceInPaintedGridBox(Slot);
         Slots.Add(MoveTemp(Slot));
     }
     return Slots;
@@ -247,7 +265,10 @@ FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotS
         return FTransform(FRotator::ZeroRotator, FVector(StationCm, LateralCm, BaseZCm));
 
     if (Route.Survey.IsValid())
-        return Route.Survey->TransformAtStationCm(StationCm, LateralCm, BaseZCm);
+    {
+        const double CrownCm = Route.Survey->RoadCrownAtStationCm(StationCm, LateralCm);
+        return Route.Survey->TransformAtStationCm(StationCm, LateralCm, BaseZCm + CrownCm);
+    }
 
     const FVector2D Center2D = Route.At(StationCm);
     const FVector2D Ahead2D = Route.At(StationCm + 250.);

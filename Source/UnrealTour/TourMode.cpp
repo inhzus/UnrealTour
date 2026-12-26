@@ -298,7 +298,7 @@ void ATourDriver::InitDrive()
 
     FString CliGridSpec;
     FParse::Value(CmdLine, TEXT("TourGridCars="), CliGridSpec, false);
-    const TArray<TourRace::FGridSlotSpec> GridSpec = TourRace::BuildGrid(SessionMenu, CliGridSpec);
+    const TArray<TourRace::FGridSlotSpec> GridSpec = TourRace::BuildGrid(SessionMenu, CliGridSpec, &ActiveSurvey.Get());
     ActiveGridSlot = GridSpec[0];
     DriverIdentity = ActiveGridSlot.Identity;
 
@@ -498,7 +498,7 @@ void ATourDriver::ReturnToGrid()
     }
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
-    const bool bMultiReset = IsMultiCarSession() && !bStraight && Route.Length > 0.;
+    const bool bMultiReset = (bParticipantCar || IsMultiCarSession()) && !bStraight && Route.Length > 0.;
     if (bMultiReset)
     {
         const FTransform SlotTx = TourRace::ComputeGridTransform(Route, ActiveGridSlot, TourModeInternal::GridOrigin.Z);
@@ -511,6 +511,8 @@ void ATourDriver::ReturnToGrid()
             : FTransform(TourModeInternal::GridOrigin);
         SetActorLocationAndRotation(StartTx.GetLocation(), StartTx.GetRotation().Rotator(), false, nullptr, ETeleportType::TeleportPhysics);
     }
+    Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     Battery = {};
     Powertrain = {};
     ApplyPhysicsSettings(false);
@@ -519,8 +521,11 @@ void ATourDriver::ReturnToGrid()
     for (float& S : Spin) S = 0.f;
     Steer = 0;
     ThrottleInput = BrakeInput = SteeringInput = 0;
+    Speed = 0.;
     LastProgress = StalledSeconds = 0;
     bRunning = false;
+    bRecovering = false;
+    bWrongWay = false;
     if (bMultiReset) Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     else Lap.ResetRun();
     TrackLimits.Reset();

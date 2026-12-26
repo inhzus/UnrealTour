@@ -149,6 +149,17 @@ TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
         }
     }
     Out->StartLineTransform = FTransform(FRotator::ZeroRotator, FVector(0.0, -ATourTrack::Radius, 0.0));
+    // Authoritative Silverstone GP FIA standing-start painted grid box specification
+    // (shared 1:1 by CircuitRoad painted markings and TourRaceSession / ATourDriver spawns).
+    Out->StartingGrid.MaxBoxes = 20;
+    Out->StartingGrid.FirstBoxStationCm = -1200.0;
+    Out->StartingGrid.LongitudinalStepCm = 800.0;
+    Out->StartingGrid.LateralOffsetCm = 347.0;
+    Out->StartingGrid.PoleSide = -1;
+    Out->StartingGrid.BoxWidthCm = 268.0;
+    Out->StartingGrid.LineThicknessCm = 12.0;
+    Out->StartingGrid.SideArmLengthCm = 180.0;
+    Out->StartingGrid.FrontClearanceCm = 14.0;
     return Out;
 }
 }

@@ -3,6 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -14,7 +15,210 @@
 bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
     bool& bOutReference, bool& bOutKerbGrassPhotos, bool& bOutCircuitPhotos)
 {
+    bool bGridShotActive = false;
 #if WITH_DEV_AUTOMATION_TESTS
+    FString GridShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourGridShot="), GridShotDir, false) && !GridShotDir.IsEmpty())
+    {
+        bGridShotActive = true;
+        // Live GPU visual + telemetry verification of 8-car FIA grid box alignment
+        // across initial spawn, R key reset, Y key reset, and Gamepad Y reset.
+        static int32 GridStage = 0;
+        static double StageStartTime = 0.0;
+        static bool bGridFailed = false;
+        const FString OutDir = FPaths::IsRelative(GridShotDir) ? (FPaths::ProjectDir() / GridShotDir) : GridShotDir;
+
+        auto SetAerialGridCamera = [&](bool bCloseUp)
+        {
+            if (!Route.Survey.IsValid()) return;
+            const auto& S = *Route.Survey;
+            // Anchor camera above the starting grid straight in the track's own 3D frame
+            // (works identically on flat Silverstone GP and 3D uphill Spa-Francorchamps).
+            const double CamStationCm = bCloseUp ? -3100.0 : -8200.0;
+            const double LookStationCm = bCloseUp ? -1600.0 : -3400.0;
+            const double CamHeightCm = bCloseUp ? 1350.0 : 2800.0;
+            const double CamLatCm = bCloseUp ? 120.0 : 0.0;
+            const FVector CamPos = S.TransformAtStationCm(CamStationCm, CamLatCm, CamHeightCm).GetLocation();
+            const FVector LookPos = S.TransformAtStationCm(LookStationCm, 0.0, 50.0).GetLocation();
+            bInspect = true;
+            bOutCircuitPhotos = true;
+            Camera->SetWorldLocationAndRotation(CamPos, (LookPos - CamPos).Rotation());
+            Camera->SetFieldOfView(bCloseUp ? 48.f : 52.f);
+        };
+
+        auto AuditGridCars = [&](const TCHAR* PhaseLabel) -> bool
+        {
+            if (!Route.Survey.IsValid()) return false;
+            const auto& S = *Route.Survey;
+            const int32 N = RaceCars.Num();
+            TArray<FVector> Positions;
+            double MinSepM = 1.e9;
+            double MaxLatErrCm = 0.0;
+            double MaxNoseErrCm = 0.0;
+            double MaxSpeedKph = 0.0;
+            bool bOk = (N >= 2);
+            for (int32 I = 0; I < N; ++I)
+            {
+                ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car)) { bOk = false; continue; }
+                const TourRace::FGridSlotSpec& Slot = Car->GetActiveGridSlot();
+                const TourCircuit::FStartingGridBox Box = S.GetStartingGridBox(Slot.Identity.GridSlot);
+                const FTransform BoxFrame = S.ComputeGridBoxFrontFrame(Slot.Identity.GridSlot, 0.45);
+                const FVector Pos = Car->GetActorLocation();
+                const FVector Fwd = Car->GetActorForwardVector();
+                const double NoseCm = Car->Vehicle().ResolvedFrontNoseAheadCm();
+                const FVector OrigLocal = BoxFrame.InverseTransformPosition(Pos);
+                const FVector NoseLocal = BoxFrame.InverseTransformPosition(Pos + Fwd * NoseCm);
+                const double VelKph = Car->Chassis ? Car->Chassis->GetPhysicsLinearVelocity().Size() * 0.036 : 0.0;
+                const double LatErrCm = FMath::Abs(OrigLocal.Y);
+                const double NoseErrCm = FMath::Abs(NoseLocal.X - (-Box.FrontClearanceCm));
+                MaxLatErrCm = FMath::Max(MaxLatErrCm, LatErrCm);
+                MaxNoseErrCm = FMath::Max(MaxNoseErrCm, NoseErrCm);
+                MaxSpeedKph = FMath::Max(MaxSpeedKph, VelKph);
+                for (const FVector& Prev : Positions)
+                    MinSepM = FMath::Min(MinSepM, FVector::Dist2D(Prev, Pos) * 0.01);
+                Positions.Add(Pos);
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR GRID AUDIT [%s] car=%d P%d veh=%s world=(%.1f,%.1f,%.1f) boxLatErr=%.2fcm noseX=%.2fcm(target=%.1fcm) vel=%.2fkph"),
+                    PhaseLabel, I, Slot.Identity.GridSlot + 1, *Car->DriverIdentity.VehicleId,
+                    Pos.X, Pos.Y, Pos.Z, LatErrCm, NoseLocal.X, -Box.FrontClearanceCm, VelKph);
+                if (LatErrCm >= 5.0 || NoseLocal.X >= -0.5 * Box.LineThicknessCm || NoseErrCm >= 5.0 || VelKph > 1.0)
+                    bOk = false;
+            }
+            if (MinSepM < 4.5) bOk = false;
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR GRID SUMMARY [%s] %s track=%s mode=%s cars=%d minSep=%.2fm maxLatErr=%.2fcm maxNoseErr=%.2fcm maxVel=%.2fkph startHold=%d"),
+                PhaseLabel, bOk ? TEXT("PASS") : TEXT("FAIL"),
+                *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(),
+                *TourMenu::RaceModeId(ActiveRaceMode), N, MinSepM, MaxLatErrCm, MaxNoseErrCm, MaxSpeedKph,
+                IsStartHoldActive() ? 1 : 0);
+            if (!bOk) bGridFailed = true;
+            return bOk;
+        };
+
+        auto ScatterCars = [&]()
+        {
+            for (int32 I = 0; I < RaceCars.Num(); ++I)
+            {
+                ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car) || !Car->Chassis) continue;
+                const FVector Fwd = Car->GetActorForwardVector();
+                const FVector Right = Car->GetActorRightVector();
+                const FVector Shift = Fwd * (1400.0 + 300.0 * I) + Right * ((I % 2) ? -220.0 : 220.0);
+                Car->SetActorLocation(Car->GetActorLocation() + Shift, false, nullptr, ETeleportType::TeleportPhysics);
+                Car->Chassis->SetPhysicsLinearVelocity(Fwd * 1800.0 + Right * 150.0);
+                Car->Chassis->SetPhysicsAngularVelocityInRadians(FVector(0.0, 0.0, 1.4));
+            }
+        };
+
+        auto SendKey = [&](FKey Key, bool bDown)
+        {
+            if (!PC) return;
+            const FInputDeviceId Dev = IPlatformInputDeviceMapper::Get().GetDefaultInputDevice();
+            PC->InputKey(FInputKeyEventArgs(nullptr, Dev, Key,
+                bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f,
+                Key.IsGamepadKey(), FPlatformTime::Cycles64()));
+        };
+
+        const bool bUseCloseUp = (GridStage == 1);
+        SetAerialGridCamera(bUseCloseUp);
+        const double Elapsed = Time - StageStartTime;
+
+        if (GridStage == 0 && Elapsed >= 1.2)
+        {
+            IFileManager::Get().MakeDirectory(*OutDir, true);
+            AuditGridCars(TEXT("InitialSpawn"));
+            FScreenshotRequest::RequestScreenshot(OutDir / TEXT("01-initial-overview.png"), false, false);
+            GridStage = 1;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 1 && Elapsed >= 0.9)
+        {
+            FScreenshotRequest::RequestScreenshot(OutDir / TEXT("02-initial-closeup.png"), false, false);
+            GridStage = 2;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 2 && Elapsed >= 0.6)
+        {
+            ScatterCars();
+            GridStage = 3;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 3 && Elapsed >= 0.25)
+        {
+            SendKey(EKeys::R, true);
+            GridStage = 4;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 4 && Elapsed >= 0.1)
+        {
+            SendKey(EKeys::R, false);
+            GridStage = 5;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 5 && Elapsed >= 1.0)
+        {
+            AuditGridCars(TEXT("AfterKeyR"));
+            FScreenshotRequest::RequestScreenshot(OutDir / TEXT("03-after-R-reset.png"), false, false);
+            GridStage = 6;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 6 && Elapsed >= 0.6)
+        {
+            ScatterCars();
+            GridStage = 7;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 7 && Elapsed >= 0.25)
+        {
+            SendKey(EKeys::Y, true);
+            GridStage = 8;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 8 && Elapsed >= 0.1)
+        {
+            SendKey(EKeys::Y, false);
+            GridStage = 9;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 9 && Elapsed >= 1.0)
+        {
+            AuditGridCars(TEXT("AfterKeyY"));
+            FScreenshotRequest::RequestScreenshot(OutDir / TEXT("04-after-Y-reset.png"), false, false);
+            GridStage = 10;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 10 && Elapsed >= 0.6)
+        {
+            ScatterCars();
+            GridStage = 11;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 11 && Elapsed >= 0.25)
+        {
+            SendKey(EKeys::Gamepad_FaceButton_Top, true);
+            GridStage = 12;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 12 && Elapsed >= 0.1)
+        {
+            SendKey(EKeys::Gamepad_FaceButton_Top, false);
+            GridStage = 13;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 13 && Elapsed >= 1.0)
+        {
+            AuditGridCars(TEXT("AfterGamepadY"));
+            GridStage = 14;
+            StageStartTime = Time;
+        }
+        else if (GridStage == 14 && Elapsed >= 0.5)
+        {
+            FPlatformMisc::RequestExitWithStatus(false, bGridFailed ? 1 : 0);
+            return true;
+        }
+    }
+
     FString HudShotPath;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudShot="), HudShotPath, false) && !HudShotPath.IsEmpty())
     {
@@ -73,7 +277,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         FParse::Param(FCommandLine::Get(), TEXT("TourCircuitPhotos")));
     bOutReference = bReference;
     bOutKerbGrassPhotos = bKerbGrassPhotos;
-    bOutCircuitPhotos = bCircuitPhotos;
+    bOutCircuitPhotos = bCircuitPhotos || bGridShotActive;
 
     if (bKerbGrassPhotos)
     {

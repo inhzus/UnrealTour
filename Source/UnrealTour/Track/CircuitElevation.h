@@ -13,17 +13,9 @@ struct FVenueGroundMask;
 // Pure math, zero allocations, 100% thread-safe (Chaos PT / GT / Commandlet).
 double MacroElevationCm(double X, double Y);
 
-// Parabolic FIA drainage crown height (cm) across the paved carriageway.
-// +1.2 cm at centerline on straights (AcrossNorm = 0), smoothly fading out inside
-// banked corners so corners use authentic single-plane FIA superelevation rather
-// than double-stacking crown on top of banking; strictly 0.0 cm at/beyond white lines.
-inline double RoadCrownCm(double AcrossNorm, double CamberRad = 0.0)
-{
-    const double A = FMath::Abs(AcrossNorm);
-    if (A >= 1.0) return 0.0;
-    const double StraightBlend = 1.0 - FMath::Clamp(FMath::Abs(CamberRad) / 0.0030, 0.0, 1.0);
-    return 1.2 * StraightBlend * (1.0 - A * A);
-}
+// Note: RoadCrownCm(AcrossNorm, CamberRad) is defined in TourCircuitSurvey.h
+// (namespace TourCircuit) as the single source of truth shared by road paving,
+// painted grid boxes, and 3D grid spawn transforms.
 
 // Immutable spatial-hashed elevation sampler combining Silverstone's macro 2D relief
 // with the civil-engineered roadbed terrace & FIA corner camber.

@@ -314,8 +314,14 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         return false;
     }
     const auto Press = [PC, Live](FKey Key) { return Live && PC->WasInputKeyJustPressed(Key); };
+    const bool bAllowGridReset = Live
+        || (IsSpectatorSession() && AutoLapGoal == 0 && !bTest && !bProbe && !bLapTest && !bPhoto && !bStraightTest);
+    const bool bResetPressed = bAllowGridReset && (
+        PC->WasInputKeyJustPressed(EKeys::R)
+        || PC->WasInputKeyJustPressed(EKeys::Y)
+        || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top));
     const double FallOutFloorCm = bStraight ? -300. : Route.FallOutFloorZCm();
-    if (!bMenuBlocking && (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top) || (!bAutoDrive && GetActorLocation().Z < FallOutFloorCm)))
+    if (!bMenuBlocking && (bResetPressed || (!bAutoDrive && GetActorLocation().Z < FallOutFloorCm)))
         ReturnToGrid();
     if (!bMenuBlocking && (Press(EKeys::I) || Press(EKeys::Gamepad_FaceButton_Right)))
     {

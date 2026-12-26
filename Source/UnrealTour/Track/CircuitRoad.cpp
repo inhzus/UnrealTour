@@ -1,4 +1,5 @@
 #include "CircuitScenery.h"
+#include "TourTrackRegistry.h"
 
 namespace TourCircuit
 {
@@ -249,7 +250,8 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
         }
     }
     // Hamilton Straight grid boxes and chequered timing line (weathered painted albedo,
-    // conforming to the crowned 3D asphalt surface on Hamilton Straight).
+    // conforming to the crowned 3D asphalt surface on Hamilton Straight and driven by the
+    // single-source-of-truth FTourCircuitSurvey::StartingGrid specification).
     const FLinearColor GridPaint(.60f,.60f,.57f);
     const FLinearColor GridDark(.032f,.035f,.039f);
     for (int32 X=0; X<2; ++X)
@@ -259,18 +261,19 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             const double Z = Course.SurfaceZ(0, Lat) + 0.45;
             Trim.Box({X*35.-17.5,GridY+Lat,Z},{35,35,.6},(X+Y)%2 ? GridPaint : GridDark);
         }
-    for (int32 I=0; I<20; ++I)
+    const TSharedRef<const FTourCircuitSurvey> SilverstoneSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    const int32 NumBoxes = SilverstoneSurvey->StartingGrid.MaxBoxes;
+    for (int32 I=0; I<NumBoxes; ++I)
     {
-        const int32 K=Samples-6-I*4;
-        const int32 Side=I%2 ? 1 : -1;
-        const FVector Centre=Course.OffsetSurface(K,Side*347.,.45);
-        const double Yaw=FMath::Atan2(Course.Along(K).Y,Course.Along(K).X);
-        Trim.Box(Centre,{12,268,.5},GridPaint,Yaw);
-        for (int32 Sign : {-1,1})
+        const FStartingGridBox Box = SilverstoneSurvey->GetStartingGridBox(I);
+        const FTransform BoxFrame = SilverstoneSurvey->ComputeGridBoxFrontFrame(I, 0.45);
+        Trim.TransformedBox(BoxFrame, FVector::ZeroVector, {Box.LineThicknessCm, Box.WidthCm, .5}, GridPaint);
+        const double ArmLatOffset = 0.5 * (Box.WidthCm - Box.LineThicknessCm);
+        for (int32 Sign : {-1, 1})
         {
-            const double BoxLat = Side * 347. + Sign * 128.;
-            const FVector ArmPos = Course.OffsetSurface(K, BoxLat, .45) - Course.Along(K) * 61.;
-            Trim.Box(ArmPos,{122,12,.5},GridPaint,Yaw);
+            Trim.TransformedBox(BoxFrame, FVector(-0.5 * Box.SideArmLengthCm, Sign * ArmLatOffset, 0.0),
+                {Box.SideArmLengthCm, Box.LineThicknessCm, .5}, GridPaint);
         }
     }
 }

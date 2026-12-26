@@ -92,7 +92,11 @@ public:
     void MenuMoveAICount(int32 Delta);
     TourMenu::ERaceMode GetActiveRaceMode() const { return ActiveRaceMode; }
     bool IsSpectatorSession() const { return ActiveRaceMode == TourMenu::ERaceMode::Spectate && !bParticipantCar; }
-    bool IsMultiCarSession() const { return RaceCars.Num() > 1; }
+    bool IsMultiCarSession() const
+    {
+        return SessionOwner ? (SessionOwner->RaceCars.Num() > 1) : (RaceCars.Num() > 1);
+    }
+    const TourRace::FGridSlotSpec& GetActiveGridSlot() const { return ActiveGridSlot; }
     int32 GetRaceCarCount() const { return RaceCars.Num(); }
     int32 GetFocusCarIndex() const { return FocusCarIndex; }
     const ATourDriver* GetFocusedCar() const;

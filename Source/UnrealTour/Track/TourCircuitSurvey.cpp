@@ -215,6 +215,62 @@ double FTourCircuitSurvey::CamberAtStationCm(double DistanceCm) const
     return FMath::Lerp(CamberRad[I], CamberRad[(I + 1) % N], Alpha);
 }
 
+double FTourCircuitSurvey::HalfWidthAtStationCm(double DistanceCm) const
+{
+    const int32 N = HalfWidthsCm.Num();
+    if (N == 0) return NominalHalfWidthCm;
+    if (N == 1 || StationsCm.Num() != N + 1 || LengthCm <= 1.e-6) return HalfWidthsCm[0];
+    const double D = WrapStationCm(DistanceCm);
+    const int32 I = FMath::Clamp(Algo::UpperBound(StationsCm, D) - 1, 0, N - 1);
+    const double Span = FMath::Max(1.e-6, StationsCm[I + 1] - StationsCm[I]);
+    const double Alpha = FMath::Clamp((D - StationsCm[I]) / Span, 0.0, 1.0);
+    return FMath::Lerp(HalfWidthsCm[I], HalfWidthsCm[(I + 1) % N], Alpha);
+}
+
+double FTourCircuitSurvey::RoadCrownAtStationCm(double DistanceCm, double LateralCm) const
+{
+    const double HalfW = HalfWidthAtStationCm(DistanceCm);
+    const double Camber = CamberAtStationCm(DistanceCm);
+    const double Norm = HalfW > 1.e-3 ? FMath::Abs(LateralCm) / HalfW : 1.0;
+    return RoadCrownCm(Norm, Camber);
+}
+
+FStartingGridBox FTourCircuitSurvey::GetStartingGridBox(int32 SlotIndex) const
+{
+    const int32 ClampedSlot = FMath::Max(0, SlotIndex);
+    const int32 SideSign = ((ClampedSlot % 2) == 0) ? StartingGrid.PoleSide : -StartingGrid.PoleSide;
+    FStartingGridBox Box;
+    Box.SlotIndex = ClampedSlot;
+    Box.FrontLineStationCm = StartingGrid.FirstBoxStationCm - double(ClampedSlot) * StartingGrid.LongitudinalStepCm;
+    Box.LateralOffsetCm = double(SideSign) * StartingGrid.LateralOffsetCm;
+    Box.WidthCm = StartingGrid.BoxWidthCm;
+    Box.LineThicknessCm = StartingGrid.LineThicknessCm;
+    Box.SideArmLengthCm = StartingGrid.SideArmLengthCm;
+    Box.FrontClearanceCm = StartingGrid.FrontClearanceCm;
+    return Box;
+}
+
+double FTourCircuitSurvey::ComputeGridSlotOriginStationCm(int32 SlotIndex, double VehicleFrontNoseCm) const
+{
+    const FStartingGridBox Box = GetStartingGridBox(SlotIndex);
+    return Box.FrontLineStationCm - FMath::Max(0.0, VehicleFrontNoseCm) - Box.FrontClearanceCm;
+}
+
+FTransform FTourCircuitSurvey::ComputeGridBoxFrontFrame(int32 SlotIndex, double ExtraUpCm) const
+{
+    const FStartingGridBox Box = GetStartingGridBox(SlotIndex);
+    const double CrownCm = RoadCrownAtStationCm(Box.FrontLineStationCm, Box.LateralOffsetCm);
+    return TransformAtStationCm(Box.FrontLineStationCm, Box.LateralOffsetCm, CrownCm + ExtraUpCm);
+}
+
+FTransform FTourCircuitSurvey::ComputeGridSlotTransform(int32 SlotIndex, double VehicleFrontNoseCm, double NormalUpCm) const
+{
+    const FStartingGridBox Box = GetStartingGridBox(SlotIndex);
+    const double OriginStationCm = ComputeGridSlotOriginStationCm(SlotIndex, VehicleFrontNoseCm);
+    const double CrownCm = RoadCrownAtStationCm(OriginStationCm, Box.LateralOffsetCm);
+    return TransformAtStationCm(OriginStationCm, Box.LateralOffsetCm, CrownCm + NormalUpCm);
+}
+
 FTransform FTourCircuitSurvey::TransformAtStationCm(double DistanceCm, double LateralCm, double NormalUpCm) const
 {
     const int32 N = Line.Num();

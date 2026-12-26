@@ -62,7 +62,11 @@ namespace TourRace
     // Build grid slots for Solo, Race (Player + N AI), or Spectate (2..N AI).
     // Optional CliGridSpec supports comma-separated "Vehicle:Paint:Personality" overrides
     // (e.g. "GT3:abissale:PrecisionPace,GT3:iron-dames-83:ApexHunter").
-    TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState, const FString& CliGridSpec = FString());
+    // Optional Survey pins multi-car slot coordinates 1:1 to that circuit's painted FIA
+    // starting grid boxes (defaults to the circuit selected in MenuState).
+    TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
+        const FString& CliGridSpec = FString(),
+        const TourCircuit::FTourCircuitSurvey* Survey = nullptr);
 
     // Compute world-space spawn transform on the circuit centerline + lateral offset.
     FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotSpec& Slot, double BaseZCm = 51.0);

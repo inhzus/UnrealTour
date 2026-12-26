@@ -1,10 +1,13 @@
 #include "TourSettings.h"
+#include "TourMode.h"
 #include "Rendering/TourLookDev.h"
 #include "TourManual.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourAssists.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakeGrip.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -688,6 +691,67 @@ bool FTourSettingsApplyTest::RunTest(const FString&)
         ApplyPhysics(M,S);
         TestTrue(*FString::Printf(TEXT("Mode %s applies finite active state"),Mode),
             S.bBrakePackage&&FMath::IsFinite(S.Params.SurfaceMu[0])&&S.Params.SurfaceMu[0]>.9);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsInputBindingsTest,"UnrealTour.Settings.InputBindings",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FTourSettingsInputBindingsTest::RunTest(const FString&)
+{
+    const UPlayerInput* DefaultInput = GetDefault<UPlayerInput>();
+    TestNotNull(TEXT("UPlayerInput CDO exists"), DefaultInput);
+    if (!DefaultInput) return false;
+
+    for (const FKeyBind& Bind : DefaultInput->DebugExecBindings)
+    {
+        const FString Cmd = Bind.Command.TrimStartAndEnd();
+        TestFalse(*FString::Printf(TEXT("DefaultInput.ini strips viewmode binding (%s -> %s)"),
+            *Bind.Key.ToString(), *Cmd),
+            Cmd.StartsWith(TEXT("viewmode"), ESearchCase::IgnoreCase));
+        TestFalse(*FString::Printf(TEXT("DefaultInput.ini strips F1..F5/gameplay-conflicting DebugExecBinding (%s)"),
+            *Bind.Key.ToString()),
+            Bind.Key == EKeys::F1 || Bind.Key == EKeys::F2 || Bind.Key == EKeys::F3 ||
+            Bind.Key == EKeys::F4 || Bind.Key == EKeys::F5 ||
+            Bind.Key == EKeys::PageUp || Bind.Key == EKeys::PageDown ||
+            Bind.Key == EKeys::LeftShift || Bind.Key == EKeys::RightShift ||
+            Bind.Key == EKeys::Semicolon);
+    }
+
+    // Verify runtime C++ defense-in-depth strips injected bindings (e.g. -NOINI or stale user Input.ini)
+    // while keeping non-conflicting developer shortcuts like F9 (shot showui).
+    APlayerController* DummyPC = NewObject<APlayerController>(GetTransientPackage());
+    UPlayerInput* DummyInput = NewObject<UPlayerInput>(DummyPC);
+    DummyPC->PlayerInput = DummyInput;
+    DummyInput->DebugExecBindings.Reset();
+
+    auto AddBind = [&](FKey Key, const TCHAR* Command)
+    {
+        FKeyBind B;
+        B.Key = Key;
+        B.Command = Command;
+        DummyInput->DebugExecBindings.Add(B);
+    };
+    AddBind(EKeys::F1, TEXT("viewmode wireframe"));
+    AddBind(EKeys::F2, TEXT("viewmode unlit"));
+    AddBind(EKeys::F3, TEXT("viewmode lit"));
+    AddBind(EKeys::F4, TEXT("viewmode lit_detaillighting"));
+    AddBind(EKeys::F5, TEXT("viewmode shadercomplexity"));
+    AddBind(EKeys::F6, TEXT("viewmode brushwireframe"));
+    AddBind(EKeys::Semicolon, TEXT("ToggleDebugCamera"));
+    AddBind(EKeys::LeftShift, TEXT("DebugManager.CycleToPreviousColumn"));
+    AddBind(EKeys::PageUp, TEXT("NextDebugTarget"));
+    AddBind(EKeys::PageDown, TEXT("PreviousDebugTarget"));
+    AddBind(EKeys::F9, TEXT("shot showui"));
+
+    ATourDriver::SanitizePlayerDebugBindings(DummyPC);
+
+    TestEqual(TEXT("SanitizePlayerDebugBindings removes all conflicting/viewmode bindings and preserves F9"),
+        DummyInput->DebugExecBindings.Num(), 1);
+    if (DummyInput->DebugExecBindings.Num() == 1)
+    {
+        TestEqual(TEXT("Preserved binding is F9"), DummyInput->DebugExecBindings[0].Key, EKeys::F9);
+        TestEqual(TEXT("Preserved command is shot showui"), DummyInput->DebugExecBindings[0].Command, FString(TEXT("shot showui")));
     }
     return true;
 }

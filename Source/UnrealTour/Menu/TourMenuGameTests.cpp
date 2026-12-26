@@ -238,6 +238,11 @@ namespace
             {
                 if (!H.Car->IsSettingsOpen() || !H.Car->bMenuOverlay || H.Hud->GetHitBoxWithName(TEXT("MenuStart")))
                     return Fail(TEXT("Settings did not take exclusive control"));
+                if (UGameViewportClient* Client = H.World->GetGameViewport())
+                {
+                    if (Client->ViewModeIndex != int32(VMI_Lit) || Client->EngineShowFlags.Wireframe)
+                        return Fail(TEXT("F1 in Main Menu switched viewport out of Lit / into Wireframe"));
+                }
                 if (H.Car->GetUpscalingCapsQueryCount() != 1)
                     return Fail(TEXT("First OpenSettings did not query upscaling capabilities once"));
                 DispatchKeyDown(H,EKeys::Escape);

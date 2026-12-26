@@ -4,10 +4,15 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "HAL/FileManager.h"
 #include "Input/Events.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "Slate/SceneViewport.h"
+#include "UnrealClient.h"
 
 namespace
 {
@@ -17,6 +22,7 @@ namespace
         APlayerController* PC=nullptr;
         ATourDriver* Car=nullptr;
         ATourDisplay* Hud=nullptr;
+        UGameViewportClient* Client=nullptr;
         FSceneViewport* Viewport=nullptr;
         FGeometry Geometry;
         FIntPoint Size=FIntPoint::ZeroValue;
@@ -38,8 +44,8 @@ namespace
         if (!Out.PC) return false;
         Out.Car=Cast<ATourDriver>(Out.PC->GetPawn());
         Out.Hud=Cast<ATourDisplay>(Out.PC->GetHUD());
-        UGameViewportClient* Client=Out.World->GetGameViewport();
-        Out.Viewport=Client ? Client->GetGameViewport() : nullptr;
+        Out.Client=Out.World->GetGameViewport();
+        Out.Viewport=Out.Client ? Out.Client->GetGameViewport() : nullptr;
         if (!Out.Car || !Out.Hud || !Out.Viewport) return false;
         Out.Size=Out.Viewport->GetSizeXY();
         Out.Geometry=Out.Viewport->GetCachedGeometry();
@@ -98,6 +104,20 @@ namespace
                 return true;
             };
 
+            auto CheckLitView = [&](const TCHAR* Context) -> bool
+            {
+                if (!H.Client || H.Client->ViewModeIndex != int32(VMI_Lit) ||
+                    H.Client->EngineShowFlags.Wireframe || !H.Client->EngineShowFlags.Lighting)
+                {
+                    return Fail(*FString::Printf(
+                        TEXT("Viewport left Lit mode at %s (ViewModeIndex=%d Wireframe=%d Lighting=%d)"),
+                        Context, H.Client ? H.Client->ViewModeIndex : -1,
+                        (H.Client && H.Client->EngineShowFlags.Wireframe) ? 1 : 0,
+                        (H.Client && H.Client->EngineShowFlags.Lighting) ? 1 : 0));
+                }
+                return true;
+            };
+
             switch (Stage)
             {
             case 0:
@@ -106,6 +126,7 @@ namespace
                     !H.Car->Settings.bBrakeAssist &&
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested()))
                     return true;
+                if (!CheckLitView(TEXT("initial"))) return true;
                 if (!H.Car->SettingsPath.EndsWith(TEXT("UiTest.ini")))
                     return Fail(TEXT("UI test must be launched with -TourSettingsFile=Saved/Settings/UiTest.ini"));
                 Tap(H, EKeys::F1, 1);
@@ -114,6 +135,7 @@ namespace
                 if (!CheckText(TEXT("F1 opens the Settings menu without quitting"),
                     H.Car->SettingsMenu.bOpen && H.Car->SettingsMenu.Category==0 &&
                     !IsEngineExitRequested())) return true;
+                if (!CheckLitView(TEXT("after F1 open"))) return true;
                 Tap(H, EKeys::Right, 2);
                 return false;
             case 2:
@@ -255,6 +277,7 @@ namespace
             case 13:
                 if (!CheckText(TEXT("Escape closes Settings after Upscaling check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
+                if (!CheckLitView(TEXT("after F1+Upscaling+Escape"))) return true;
                 if (!CheckText(TEXT("PerfOverlay defaults to Compact in-race"),
                     H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Compact)) return true;
                 Tap(H, EKeys::F3, 14);
@@ -262,6 +285,7 @@ namespace
             case 14:
                 if (!CheckText(TEXT("F3 cycles PerfOverlay Compact -> Detailed"),
                     H.Car->Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Detailed)) return true;
+                if (!CheckLitView(TEXT("after F3 PerfOverlay"))) return true;
                 Tap(H, EKeys::F3, 15);
                 return false;
             case 15:
@@ -327,6 +351,7 @@ namespace
             case 23:
                 if (!CheckText(TEXT("Escape closes Settings after Opponent Volume Audio tab check"),
                     !H.Car->SettingsMenu.bOpen && !IsEngineExitRequested())) return true;
+                if (!CheckLitView(TEXT("final after second F1+Escape"))) return true;
                 UE_LOG(LogTemp,Display,TEXT("TOUR VERIFY SettingsUI PASS"));
                 return true;
             default:
@@ -360,6 +385,266 @@ namespace
         FKey HeldKey=EKeys::Invalid;
         bool bKeyHeld=false;
     };
+
+    class FVerifyRenderIntegrityCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FVerifyRenderIntegrityCommand(FAutomationTestBase* InTest)
+            : Test(InTest), StartedAt(FPlatformTime::Seconds())
+        {
+            FParse::Value(FCommandLine::Get(), TEXT("TourWireframeShotDir="), ShotDir, false);
+            bCaptureOnly = FParse::Param(FCommandLine::Get(), TEXT("TourCaptureOnly"));
+        }
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds() - StartedAt > 60.0)
+                return Fail(TEXT("Timed out waiting for Settings/DLSS render integrity verification"));
+
+            FSettingsUiHarness H;
+            if (Stage > 0 && !FindSettingsUiHarness(H))
+                return Fail(TEXT("Lost the game harness during Settings/DLSS render integrity test"));
+
+            if (bKeyHeld)
+            {
+                SendViewportKey(H, HeldKey, false);
+                bKeyHeld = false;
+                WaitFrames = 2;
+                return false;
+            }
+            if (WaitFrames > 0)
+            {
+                --WaitFrames;
+                return false;
+            }
+            if (!FindSettingsUiHarness(H)) return false;
+
+            switch (Stage)
+            {
+            case 0:
+                if (H.World->TimeSeconds < 1.0 || H.Hud->LastHUDRenderTime <= 0.f) return false;
+                if (!CheckLit(H, TEXT("initial"))) return true;
+                RequestShot(TEXT("01-initial"));
+                WaitFrames = 8;
+                Stage = 1;
+                return false;
+            case 1:
+                // Open Settings via Gamepad Start (no F1) to isolate DLSS switching from F1 hotkey.
+                Tap(H, EKeys::Gamepad_Special_Right, 2);
+                return false;
+            case 2:
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Gamepad Start failed to open Settings"));
+                {
+                    const auto& Caps = H.Car->CachedUpscalingCaps;
+                    UE_LOG(LogTemp, Display, TEXT("TOUR RENDER INTEGRITY caps nvidia=%d dlss=%d rr=%d reflex=%d fg=%d"),
+                        Caps.bNvidiaPluginsCompiled ? 1 : 0, Caps.bDlssAvailable ? 1 : 0,
+                        Caps.bRayReconstructionAvailable ? 1 : 0, Caps.bReflexAvailable ? 1 : 0,
+                        Caps.bFrameGenerationAvailable ? 1 : 0);
+                    H.Car->SettingsMenu.Draft.Upscaler = Caps.bDlssAvailable
+                        ? TourSettings::EUpscaler::DlssQuality : TourSettings::EUpscaler::TsrQuality;
+                    H.Car->SettingsMenu.Draft.bRayReconstruction = false;
+                    H.Car->SettingsMenu.bDirty = true;
+                    H.Car->SaveAndApplySettings();
+                }
+                Tap(H, EKeys::Escape, 3);
+                return false;
+            case 3:
+                if (H.Car->IsSettingsOpen()) return Fail(TEXT("Escape failed to close Settings after DLSS Quality"));
+                WaitFrames = 12;
+                Stage = 4;
+                return false;
+            case 4:
+                if (!CheckLit(H, TEXT("after-dlss-quality"))) return true;
+                RequestShot(TEXT("02-after-dlss-quality"));
+                WaitFrames = 8;
+                Stage = 5;
+                return false;
+            case 5:
+                Tap(H, EKeys::Gamepad_Special_Right, 6);
+                return false;
+            case 6:
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Gamepad Start failed to reopen Settings for DLSS-RR"));
+                {
+                    const auto& Caps = H.Car->CachedUpscalingCaps;
+                    if (Caps.bDlssAvailable)
+                    {
+                        H.Car->SettingsMenu.Draft.Upscaler = TourSettings::EUpscaler::DlssQuality;
+                        H.Car->SettingsMenu.Draft.bRayReconstruction = Caps.bRayReconstructionAvailable;
+                    }
+                    else
+                    {
+                        H.Car->SettingsMenu.Draft.Upscaler = TourSettings::EUpscaler::TsrBalanced;
+                    }
+                    H.Car->SettingsMenu.bDirty = true;
+                    H.Car->SaveAndApplySettings();
+                }
+                Tap(H, EKeys::Escape, 7);
+                return false;
+            case 7:
+                WaitFrames = 12;
+                Stage = 8;
+                return false;
+            case 8:
+                if (!CheckLit(H, TEXT("after-dlss-rr"))) return true;
+                RequestShot(TEXT("03-after-dlss-rr"));
+                WaitFrames = 8;
+                Stage = 9;
+                return false;
+            case 9:
+                Tap(H, EKeys::Gamepad_Special_Right, 10);
+                return false;
+            case 10:
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Gamepad Start failed to reopen Settings for DLSS sweep"));
+                {
+                    const auto& Caps = H.Car->CachedUpscalingCaps;
+                    if (Caps.bDlssAvailable)
+                    {
+                        H.Car->SettingsMenu.Draft.Upscaler = TourSettings::EUpscaler::DlssBalanced;
+                        H.Car->SettingsMenu.Draft.bRayReconstruction = false;
+                        H.Car->SaveAndApplySettings();
+                        H.Car->SettingsMenu.Draft.Upscaler = TourSettings::EUpscaler::DlssPerformance;
+                        H.Car->SaveAndApplySettings();
+                    }
+                    H.Car->SettingsMenu.Draft.Upscaler = TourSettings::EUpscaler::Native;
+                    H.Car->SettingsMenu.Draft.bRayReconstruction = false;
+                    H.Car->SettingsMenu.bDirty = true;
+                    H.Car->SaveAndApplySettings();
+                }
+                Tap(H, EKeys::Escape, 11);
+                return false;
+            case 11:
+                WaitFrames = 12;
+                Stage = 12;
+                return false;
+            case 12:
+                if (!CheckLit(H, TEXT("after-tsr-restore"))) return true;
+                RequestShot(TEXT("04-after-tsr-restore"));
+                WaitFrames = 8;
+                Stage = 13;
+                return false;
+            case 13:
+                // Now test F1 open -> Escape close (must NEVER flip viewport to Wireframe!).
+                Tap(H, EKeys::F1, 14);
+                return false;
+            case 14:
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("F1 failed to open Settings"));
+                if (!CheckLit(H, TEXT("during-f1-settings"))) return true;
+                Tap(H, EKeys::Escape, 15);
+                return false;
+            case 15:
+                if (H.Car->IsSettingsOpen()) return Fail(TEXT("Escape failed to close F1 Settings"));
+                WaitFrames = 12;
+                Stage = 16;
+                return false;
+            case 16:
+                if (!CheckLit(H, TEXT("after-f1-settings"))) return true;
+                RequestShot(TEXT("05-after-f1-settings"));
+                WaitFrames = 8;
+                Stage = 17;
+                return false;
+            case 17:
+                // Also test F1 open -> F1 close toggle.
+                Tap(H, EKeys::F1, 18);
+                return false;
+            case 18:
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("Second F1 failed to open Settings"));
+                Tap(H, EKeys::F1, 19);
+                return false;
+            case 19:
+                if (H.Car->IsSettingsOpen()) return Fail(TEXT("Second F1 failed to close Settings"));
+                if (!CheckLit(H, TEXT("after-f1-toggle-close"))) return true;
+                // Verify F2 / F3 / F4 / F5 cannot hijack ViewMode (Unlit / DetailLighting / ShaderComplexity).
+                Tap(H, EKeys::F2, 20);
+                return false;
+            case 20:
+                if (!CheckLit(H, TEXT("after-f2"))) return true;
+                Tap(H, EKeys::F3, 21);
+                return false;
+            case 21:
+                if (!CheckLit(H, TEXT("after-f3"))) return true;
+                Tap(H, EKeys::F4, 22);
+                return false;
+            case 22:
+                if (!CheckLit(H, TEXT("after-f4"))) return true;
+                Tap(H, EKeys::F5, 23);
+                return false;
+            case 23:
+                if (!CheckLit(H, TEXT("after-f5"))) return true;
+                WaitFrames = 8;
+                Stage = 24;
+                return false;
+            case 24:
+                RequestShot(TEXT("06-after-f2-f5"));
+                WaitFrames = 8;
+                Stage = 25;
+                return false;
+            case 25:
+                UE_LOG(LogTemp, Display, TEXT("TOUR VERIFY RenderIntegrity PASS violations=%d"), Violations);
+                return true;
+            default:
+                return Fail(TEXT("Invalid RenderIntegrity stage"));
+            }
+        }
+
+    private:
+        void Tap(const FSettingsUiHarness& H, FKey Key, int32 NextStage)
+        {
+            SendViewportKey(H, Key, true);
+            HeldKey = Key;
+            bKeyHeld = true;
+            Stage = NextStage;
+        }
+
+        void RequestShot(const TCHAR* Name) const
+        {
+            if (ShotDir.IsEmpty()) return;
+            const FString FullDir = FPaths::IsRelative(ShotDir) ? (FPaths::ProjectDir() / ShotDir) : ShotDir;
+            IFileManager::Get().MakeDirectory(*FullDir, true);
+            const FString Path = FullDir / (FString(Name) + TEXT(".png"));
+            FScreenshotRequest::RequestScreenshot(Path, true, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR RENDER INTEGRITY shot %s"), *Path);
+        }
+
+        bool CheckLit(const FSettingsUiHarness& H, const TCHAR* Label)
+        {
+            const int32 Vmi = H.Client ? H.Client->ViewModeIndex : -1;
+            const bool bWireframe = H.Client && H.Client->EngineShowFlags.Wireframe;
+            const bool bLighting = H.Client && H.Client->EngineShowFlags.Lighting;
+            const auto& U = H.Car->LastUpscalingApply;
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR RENDER INTEGRITY [%s] viewmode=%d wireframe=%d lighting=%d dlss=%d rr=%d scale=%.1f status=%s"),
+                Label, Vmi, bWireframe ? 1 : 0, bLighting ? 1 : 0,
+                U.bDlssActive ? 1 : 0, U.bRayReconstructionActive ? 1 : 0, U.AppliedScreenPercentage, *U.StatusMessage);
+            if (Vmi != int32(VMI_Lit) || bWireframe || !bLighting)
+            {
+                ++Violations;
+                const FString Msg = FString::Printf(
+                    TEXT("Render integrity violated at [%s]: ViewModeIndex=%d (expected VMI_Lit=%d) Wireframe=%d Lighting=%d"),
+                    Label, Vmi, int32(VMI_Lit), bWireframe ? 1 : 0, bLighting ? 1 : 0);
+                if (!bCaptureOnly) return !Fail(*Msg);
+                UE_LOG(LogTemp, Warning, TEXT("TOUR RENDER INTEGRITY (capture-only): %s"), *Msg);
+            }
+            return true;
+        }
+
+        bool Fail(const TCHAR* Message)
+        {
+            UE_LOG(LogTemp, Error, TEXT("TOUR VERIFY RenderIntegrity FAIL: %s"), Message);
+            Test->AddError(Message);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+            return true;
+        }
+
+        FAutomationTestBase* Test = nullptr;
+        double StartedAt = 0.0;
+        int32 Stage = 0;
+        int32 WaitFrames = 0;
+        int32 Violations = 0;
+        FKey HeldKey = EKeys::Invalid;
+        bool bKeyHeld = false;
+        bool bCaptureOnly = false;
+        FString ShotDir;
+    };
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsUiTest,"UnrealTour.Settings.UI",
@@ -367,6 +652,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsUiTest,"UnrealTour.Settings.UI",
 bool FTourSettingsUiTest::RunTest(const FString&)
 {
     ADD_LATENT_AUTOMATION_COMMAND(FVerifySettingsUiCommand(this));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsRenderIntegrityTest,"UnrealTour.Settings.RenderIntegrity",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTourSettingsRenderIntegrityTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FVerifyRenderIntegrityCommand(this));
     return true;
 }
 #endif

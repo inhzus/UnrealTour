@@ -60,6 +60,7 @@ public:
     ATourDriver();
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    virtual void PossessedBy(AController* NewController) override;
     virtual void Tick(float Dt) override;
     virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
     virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
@@ -74,6 +75,7 @@ public:
     void SaveAndApplySettings();
     void StageResetSettingsDefaults();
     void HandleSettingsInput(APlayerController* PC);
+    static void SanitizePlayerDebugBindings(APlayerController* PC);
     void ApplyPhysicsSettings(bool bLog = false);
     void ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourSettings* Previous);
     // Integration hook for a main/pause menu: call OpenSettings()/CloseSettings()

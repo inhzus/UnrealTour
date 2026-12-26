@@ -9,6 +9,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -255,9 +256,33 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     bSettingsRuntimeApplied = true;
 }
 
+void ATourDriver::SanitizePlayerDebugBindings(APlayerController* PC)
+{
+    if (!PC || !PC->PlayerInput) return;
+    TArray<FKeyBind>& Bindings = PC->PlayerInput->DebugExecBindings;
+    const int32 Removed = Bindings.RemoveAll([](const FKeyBind& Bind)
+    {
+        const FString Cmd = Bind.Command.TrimStartAndEnd();
+        if (Cmd.StartsWith(TEXT("viewmode"), ESearchCase::IgnoreCase) ||
+            Cmd.Equals(TEXT("ToggleDebugCamera"), ESearchCase::IgnoreCase))
+            return true;
+        return Bind.Key == EKeys::F1 || Bind.Key == EKeys::F2 ||
+            Bind.Key == EKeys::F3 || Bind.Key == EKeys::F4 || Bind.Key == EKeys::F5 ||
+            Bind.Key == EKeys::PageUp || Bind.Key == EKeys::PageDown ||
+            Bind.Key == EKeys::LeftShift || Bind.Key == EKeys::RightShift ||
+            Bind.Key == EKeys::Semicolon;
+    });
+    if (Removed > 0)
+    {
+        UE_LOG(LogTemp, Display, TEXT("TOUR input sanitized %d conflicting UE DebugExecBindings"), Removed);
+    }
+}
+
 void ATourDriver::OpenSettings()
 {
     if (SettingsMenu.bOpen) return;
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+        SanitizePlayerDebugBindings(PC);
     SettingsMenu.Open(Settings);
     if (!bUpscalingCapsCached)
     {

@@ -94,10 +94,18 @@ const TourPerf::FTourPerfOverlayStats& ATourDriver::GetPerfOverlayStats() const
     return PerfOverlay ? PerfOverlay->GetStats() : EmptyStats;
 }
 
+void ATourDriver::PossessedBy(AController* NewController)
+{
+    Super::PossessedBy(NewController);
+    if (!bParticipantCar)
+        SanitizePlayerDebugBindings(Cast<APlayerController>(NewController));
+}
+
 void ATourDriver::BeginPlay()
 {
     Super::BeginPlay();
     if (bParticipantCar) return;
+    SanitizePlayerDebugBindings(Cast<APlayerController>(GetController()));
     SessionOwner = this;
     PerfOverlay = MakeUnique<TourPerf::FTourPerfOverlayCollector>(true);
 #if WITH_DEV_AUTOMATION_TESTS

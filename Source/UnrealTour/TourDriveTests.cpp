@@ -211,6 +211,14 @@ bool FTourStandingStartStateMachineTest::RunTest(const FString&)
         TestEqual(TEXT("Transitions to Active after 11.5 s"), St.Phase, ETourStartPhase::Active);
         TestFalse(TEXT("HUD hidden once Active"), St.IsHudVisible());
         TestTrue(TEXT("RaceElapsedS measures time since 10.0 s"), FMath::IsNearlyEqual(St.RaceElapsedS, 2.0, Dt + 1e-6));
+
+        // Reset after race launch (e.g. R key ReturnToGrid in Solo/Race/Spectate) restarts 10.0 s cleanly.
+        St.Reset(true);
+        TestEqual(TEXT("Reset returns to Staging"), St.Phase, ETourStartPhase::Staging);
+        TestTrue(TEXT("Reset re-engages start hold"), St.IsHoldActive());
+        TestEqual(TEXT("Reset clears LitRedLights"), St.LitRedLights, 0);
+        TestEqual(TEXT("Reset clears RaceElapsedS"), St.RaceElapsedS, 0.0);
+        TestEqual(TEXT("Reset clears ElapsedS"), St.ElapsedS, 0.0);
     }
 
     // 2. Verify F1 Settings pause freezes countdown cleanly.

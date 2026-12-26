@@ -537,13 +537,18 @@ void ATourDriver::ReturnToGrid()
     LastGlobalImpactIntensity = 0.f;
     if (DriveSound) DriveSound->ResetDrive();
     if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    RacecraftMemory = {};
+    CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
+    PreviousSlip = 0.;
+    if (Racer) Racer->ResetForStandingStart();
     if (!bParticipantCar)
         StartSequence.Reset(bStartSequenceEnabled);
-    if (!bParticipantCar && IsSpectatorSession())
+    if (!bParticipantCar && IsMultiCarSession())
     {
         for (int32 I = 1; I < RaceCars.Num(); ++I)
             if (ATourDriver* Car = RaceCars[I].Get())
                 Car->ReturnToGrid();
+        UpdateRaceSession(1.f / 60.f);
     }
 }
 

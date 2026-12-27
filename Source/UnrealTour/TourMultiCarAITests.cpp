@@ -972,11 +972,14 @@ bool FTourStandingStartAITest::RunTest(const FString&)
             HoldDec.DriverInput.LateralOffsetM == 0.0 && HoldDec.DriverInput.LongitudinalSpeedCapMps == 0.0 &&
             Mem.ChosenPassSign == 0 && Mem.HoldTimerS == 0.0);
 
-        // Exact lights-out tick (RaceElapsedS == 0.0, bStartHold == false): launch corridor engages immediately!
+        // Exact lights-out tick (RaceElapsedS == 0.0, bStartHold == false): launch corridor engages immediately
+        // in track-centerline mode (Item 250 Pillar 1) to eliminate cold-start slew drag and LookIdx drift!
         GridP1.bStartHold = false; GridP2.bStartHold = false;
         const FRacecraftDecision LightsOutDec = EvaluateRacecraft(GridP2, {GridP1, GridP2}, TrackLenM, 7.2, -3.0, 0.0, PPrec, 1. / 60., Mem);
-        TestTrue(TEXT("Launch corridor engages at exact RaceElapsedS == 0.0 holding staggered grid lane"),
+        TestTrue(TEXT("Launch corridor engages at exact RaceElapsedS == 0.0 holding staggered grid lane in centerline mode"),
             LightsOutDec.DriverInput.bActive &&
+            LightsOutDec.DriverInput.bUseTrackCenterlineLat &&
+            FMath::IsNearlyEqual(LightsOutDec.DriverInput.TargetTrackLateralM, GridLateralStaggerM, 0.05) &&
             FMath::IsNearlyEqual(LightsOutDec.DriverInput.LateralOffsetM, GridLateralStaggerM - (-3.0), 0.05) &&
             LightsOutDec.DriverInput.LongitudinalSpeedCapMps == 0.0);
 
@@ -1033,6 +1036,9 @@ bool FTourStandingStartAITest::RunTest(const FString&)
             double StalledS = 0.0;
             double PeakKph = 0.0;
             double MaxErrM = 0.0;
+            double MaxLaunchGridDriftM = 0.0;
+            double Tick0SteerAbs = 0.0;
+            bool bCapturedTick0Steer = false;
             bool bRunning = false;
             bool bRecovering = false;
             ERacecraftState RcState = ERacecraftState::FreeAir;
@@ -1150,6 +1156,11 @@ bool FTourStandingStartAITest::RunTest(const FString&)
                 double TargetKph = 0.0;
                 C.Driver.Drive(Dt, Edge, C.PosCm, C.Fwd, C.Fwd * C.SpeedMps, C.YawRateRadS,
                     0.02, RearM * 100.0, WheelbaseM * 100.0, LimitDeg, SteerNorm, Throttle, Brake, TargetKph);
+                if (!C.bCapturedTick0Steer)
+                {
+                    C.Tick0SteerAbs = FMath::Abs(double(SteerNorm));
+                    C.bCapturedTick0Steer = true;
+                }
 
                 const double DriveN = Throttle * Gt3Env.Drive(C.SpeedMps);
                 const double BrakeN = Brake * Gt3Env.BrakeCapacityN(C.SpeedMps);
@@ -1178,6 +1189,11 @@ bool FTourStandingStartAITest::RunTest(const FString&)
                 const FProjection PostProj = Road.Project(C.PosCm, Edge);
                 const double HalfWCm = Road.HalfWidthAtEdge(PostProj.Edge);
                 const double SignedAcrossCm = FVector2D::CrossProduct(PostProj.Tangent, C.PosCm - PostProj.Point);
+                if (RaceElapsedS <= 2.5)
+                {
+                    const double GridDriftM = FMath::Abs(SignedAcrossCm * 0.01 - C.Slot.LateralOffsetM);
+                    C.MaxLaunchGridDriftM = FMath::Max(C.MaxLaunchGridDriftM, GridDriftM);
+                }
                 const double KerbWidthCm = Road.Survey.IsValid() ? Road.Survey->KerbStyle.WidthCm : FTrackLimits::KerbWidthCm;
                 const double KerbProbeCm = SignedAcrossCm >= 0. ? (HalfWCm + 0.5 * KerbWidthCm) : -(HalfWCm + 0.5 * KerbWidthCm);
                 const double ActiveKerbCm = (Road.KerbAt(PostProj.Along, KerbProbeCm, HalfWCm) > 0.05) ? KerbWidthCm : 0.0;
@@ -1223,18 +1239,26 @@ bool FTourStandingStartAITest::RunTest(const FString&)
         }
 
         double MinPeakKph = 999.0, WorstErrM = 0.0, MaxLapTimerSkewS = 0.0;
+        double MaxGridDriftAllM = 0.0, MaxGridDriftRightColM = 0.0, MaxTick0SteerAll = 0.0;
         bool bAllValidAndClean = true;
         for (const FSimCar& C : Cars)
         {
             MinPeakKph = FMath::Min(MinPeakKph, C.PeakKph);
             WorstErrM = FMath::Max(WorstErrM, C.MaxErrM);
+            MaxGridDriftAllM = FMath::Max(MaxGridDriftAllM, C.MaxLaunchGridDriftM);
+            if (C.Slot.LateralOffsetM > 0.0)
+            {
+                MaxGridDriftRightColM = FMath::Max(MaxGridDriftRightColM, C.MaxLaunchGridDriftM);
+            }
+            MaxTick0SteerAll = FMath::Max(MaxTick0SteerAll, C.Tick0SteerAbs);
             MaxLapTimerSkewS = FMath::Max(MaxLapTimerSkewS, FMath::Abs(C.Lap.Elapsed - StartSeq.RaceElapsedS));
             if (!C.Lap.bValid || C.bRecovering) bAllValidAndClean = false;
         }
         UE_LOG(LogTemp, Display,
-            TEXT("TOUR STANDING START AI [%s]: holdFrames=%d holdFaults=%d revMean=%.3f carContacts=%d contactLoss=%d minPeakKph=%.1f worstErr=%.2fm lapSkew=%.3fs"),
+            TEXT("TOUR STANDING START AI [%s]: holdFrames=%d holdFaults=%d revMean=%.3f carContacts=%d contactLoss=%d minPeakKph=%.1f worstErr=%.2fm lapSkew=%.3fs gridDrift25s=%.3fm rightDrift25s=%.3fm tick0Steer=%.4f"),
             CircuitName, HoldFrames, HoldFaults, HoldRevSum / FMath::Max(1, HoldFrames * Cars.Num()),
-            CarContacts, ContactLoss, MinPeakKph, WorstErrM, MaxLapTimerSkewS);
+            CarContacts, ContactLoss, MinPeakKph, WorstErrM, MaxLapTimerSkewS,
+            MaxGridDriftAllM, MaxGridDriftRightColM, MaxTick0SteerAll);
 
         TestTrue(FString::Printf(TEXT("%s lights-out event fired cleanly at 10.0 s"), CircuitName),
             bVerifiedLightsOutFrame && HoldFrames >= 599 && HoldFrames <= 601);
@@ -1243,6 +1267,8 @@ bool FTourStandingStartAITest::RunTest(const FString&)
             (HoldRevSum / FMath::Max(1, HoldFrames * Cars.Num())) > 0.20);
         TestEqual(FString::Printf(TEXT("%s synchronized 8-car launch has 0 carContacts"), CircuitName), CarContacts, 0);
         TestEqual(FString::Printf(TEXT("%s synchronized 8-car launch has 0 off-track/contactLoss"), CircuitName), ContactLoss, 0);
+        TestTrue(FString::Printf(TEXT("%s Item 250 Pillar 1: all 8 cars hold grid column <= 0.25 m during t in [0, 2.5 s] with zero tick-0 steering jump"), CircuitName),
+            MaxGridDriftAllM <= 0.25 && MaxGridDriftRightColM <= 0.25 && MaxTick0SteerAll < 0.05);
         TestTrue(FString::Printf(TEXT("%s all 8 cars accelerate cleanly past T1 without recovery or 10 s lap-time inflation"), CircuitName),
             bAllValidAndClean && MinPeakKph > 140.0 && WorstErrM <= FTrackLimits::MaxAllowedEdgeExcursionCm * 0.01 && MaxLapTimerSkewS < 0.10);
         return true;

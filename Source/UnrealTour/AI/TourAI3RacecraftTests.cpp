@@ -1387,6 +1387,229 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
             LoopDec.DriverInput.LongitudinalSpeedCapMps >= LoopC2.SpeedMps - 0.5);
     }
 
+    // =========================================================================
+    // ITEM 250 PILLAR 1 TESTS: STANDING-START CENTERLINE CONTINUITY, COLD-START
+    // RELATIVE-OFFSET HYGIENE & CENTERLINE-TO-RACING-LINE RETURN BRIDGE
+    // =========================================================================
+    {
+        const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
+
+        // 18A. Priority 0 Launch Corridor outputs bUseTrackCenterlineLat == true and zero cold-start aim-point jump on tick 0.
+        {
+            FRacingDriver LaunchDriver;
+            LaunchDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
+            LaunchDriver.ResetForStandingStart();
+
+            // Place right-column P2 car at station 5867.5 m, lateral +3.47 m (far right of -5.76 m QP line).
+            const double P2StationCm = (SilverLenM - 23.5) * 100.0;
+            const FVector2D CenterPt = SilverRoad.At(P2StationCm);
+            const FVector2D Fwd = (SilverRoad.At(P2StationCm + 200.0) - SilverRoad.At(P2StationCm - 200.0)).GetSafeNormal();
+            const FVector2D RightVec(-Fwd.Y, Fwd.X);
+            const double GridLatM = +3.47;
+            const FVector2D PosCm = CenterPt + RightVec * (GridLatM * 100.0);
+            const int32 Edge = SilverRoad.Project(PosCm).Edge;
+            const double PlanLatM = LaunchDriver.SamplePlannedLateralOffsetM(Edge);
+
+            FCarTrackState P2;
+            P2.CarIndex = 1;
+            P2.StationM = SilverLenM - 23.5;
+            P2.LateralM = GridLatM;
+            P2.GridLateralOffsetM = GridLatM;
+            P2.SpeedMps = 0.0;
+            P2.LapCount = 0;
+            P2.TotalProgressM = 0.0;
+            P2.RaceElapsedS = 0.0;
+            P2.HalfWidthM = 0.98;
+            P2.HalfLengthM = 2.25;
+            FRacecraftMemory MemLaunch;
+            FTrackPreviewView SilverView = LaunchDriver.BuildTrackPreviewView(SilverLenM, 7.5, PlanLatM, 0.0, 0.0);
+            const FRacecraftDecision LaunchDec = EvaluateRacecraft(
+                P2, { P2 }, SilverLenM, 7.5, PlanLatM, 0.0, PApex, 1.0 / 60.0, MemLaunch, &SilverView);
+
+            TestTrue(TEXT("Item 250 P1A: Priority 0 Launch Corridor outputs bUseTrackCenterlineLat == true at lights-out"),
+                LaunchDec.DriverInput.bActive && LaunchDec.DriverInput.bUseTrackCenterlineLat &&
+                FMath::IsNearlyEqual(LaunchDec.DriverInput.TargetTrackLateralM, GridLatM, 0.05));
+
+            LaunchDriver.SetRacecraftInput(LaunchDec.DriverInput);
+            float Str = 0.f, Thr = 0.f, Brk = 0.f;
+            double TgtKph = 0.0;
+            LaunchDriver.Drive(1.0 / 60.0, Edge, PosCm, Fwd, FVector2D::ZeroVector,
+                0.0, 0.0, 145.0, 265.0, 26.0, Str, Thr, Brk, TgtKph);
+
+            TestTrue(TEXT("Item 250 P1A: Tick-0 centerline snap eliminates cold-start aim-point jump on right grid column"),
+                LaunchDriver.IsTrackingCenterlineLat() &&
+                FMath::IsNearlyEqual(LaunchDriver.GetCurrentTrackLateralM(), GridLatM, 0.08) &&
+                FMath::Abs(double(Str)) < 0.03);
+        }
+
+        // 18B. Cold-start relative-offset hygiene for non-centerline active racecraft on tick 0 (!bHasDriven).
+        {
+            FRacingDriver ColdRelDriver;
+            ColdRelDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::Balanced);
+            ColdRelDriver.ResetForStandingStart();
+
+            const double StationCm = (SilverLenM - 23.5) * 100.0;
+            const FVector2D CenterPt = SilverRoad.At(StationCm);
+            const FVector2D Fwd = (SilverRoad.At(StationCm + 200.0) - SilverRoad.At(StationCm - 200.0)).GetSafeNormal();
+            const FVector2D RightVec(-Fwd.Y, Fwd.X);
+            const double CarCenterLatM = +3.47;
+            const FVector2D PosCm = CenterPt + RightVec * (CarCenterLatM * 100.0);
+            const int32 Edge = SilverRoad.Project(PosCm).Edge;
+            const double PlanLatM = ColdRelDriver.SamplePlannedLateralOffsetM(Edge);
+            const double ExpectedRelOffM = CarCenterLatM - PlanLatM;
+
+            FRacecraftInput RelIn;
+            RelIn.bActive = true;
+            RelIn.bUseTrackCenterlineLat = false;
+            RelIn.LateralOffsetM = ExpectedRelOffM;
+            RelIn.TargetTrackLateralM = CarCenterLatM;
+            RelIn.BlendRateMps = 3.0;
+            ColdRelDriver.SetRacecraftInput(RelIn);
+
+            float Str = 0.f, Thr = 0.f, Brk = 0.f;
+            double TgtKph = 0.0;
+            ColdRelDriver.Drive(1.0 / 60.0, Edge, PosCm, Fwd, FVector2D::ZeroVector,
+                0.0, 0.0, 145.0, 265.0, 26.0, Str, Thr, Brk, TgtKph);
+
+            TestTrue(TEXT("Item 250 P1B: Non-centerline tick-0 active racecraft seeds CurrentLateralOffsetM from physical offset (no 0.0 cold-start jump)"),
+                !ColdRelDriver.IsTrackingCenterlineLat() &&
+                FMath::IsNearlyEqual(ColdRelDriver.GetCurrentLateralOffsetM(), ExpectedRelOffM, 0.20) &&
+                FMath::Abs(double(Str)) < 0.04);
+        }
+
+        // 18C. Centerline-to-racing-line smooth return bridge across Spa La Source rapid PlanOff swing (-5.9 -> +2.0 m):
+        //      verifies bridge stays in centerline mode until <= CenterlineReturnBridgeThreshM (0.25 m) or crossing
+        //      and produces minimal overshoot (<= 0.15 m) past the rightward-swinging racing line.
+        {
+            FRacingDriver BridgeDriver;
+            BridgeDriver.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
+            BridgeDriver.ResetForStandingStart();
+
+            // Drive 105 m in centerline SBS mode along Spa S/F braking approach (s = 130 -> 235 m)
+            // so TotalDistanceM > LaunchCalmEndDistanceM (95 m) just like a real race entering La Source,
+            // then exit SBS at s = 235 m (PlanOff ~ -5.96 m) into La Source's rapid PlanOff swing.
+            constexpr double ApproachStartM = 130.0;
+            constexpr double SbsExitStationM = 235.0;
+            constexpr double InitialSbsLatM = -1.67;
+            constexpr double Dt = 1.0 / 60.0;
+            constexpr double WheelbaseM = 2.65;
+            constexpr double RearM = 1.45;
+
+            const FVector2D StartCenterPt = SpaRoad.At(ApproachStartM * 100.0);
+            FVector2D Fwd = (SpaRoad.At((ApproachStartM + 2.0) * 100.0) - SpaRoad.At((ApproachStartM - 2.0) * 100.0)).GetSafeNormal();
+            const FVector2D StartRight(-Fwd.Y, Fwd.X);
+            FVector2D PosCm = StartCenterPt + StartRight * (InitialSbsLatM * 100.0);
+            double SpeedMps = 40.0;
+            double YawRate = 0.0;
+
+            bool bExitedSbs = false;
+            bool bStayedInCenterlineBridge = false;
+            bool bReleasedCleanly = false;
+            double MaxRightOvershootPastPlanM = 0.0;
+
+            for (int32 Step = 0; Step < 420; ++Step)
+            {
+                const FProjection Proj = SpaRoad.Project(PosCm);
+                const double CurStationM = Proj.Along * 0.01;
+                const double CurPlanLatM = BridgeDriver.SamplePlannedLateralOffsetM(Proj.Edge);
+                const double CurCarLatM = FVector2D::CrossProduct(Proj.Tangent, PosCm - Proj.Point) * 0.01;
+
+                if (!bExitedSbs && CurStationM >= SbsExitStationM)
+                {
+                    bExitedSbs = true;
+                    TestTrue(TEXT("Item 250 P1C: SBS approach keeps centerline tracking active at s=235 m"),
+                        BridgeDriver.IsTrackingCenterlineLat());
+                    FRacecraftInput ClearIn;
+                    ClearIn.bActive = false;
+                    ClearIn.bUseTrackCenterlineLat = false;
+                    ClearIn.LateralOffsetM = 0.0;
+                    ClearIn.BlendRateMps = 2.0;
+                    BridgeDriver.SetRacecraftInput(ClearIn);
+                }
+                else if (!bExitedSbs)
+                {
+                    FRacecraftInput SbsIn;
+                    SbsIn.bActive = true;
+                    SbsIn.bUseTrackCenterlineLat = true;
+                    SbsIn.TargetTrackLateralM = InitialSbsLatM;
+                    SbsIn.LateralOffsetM = InitialSbsLatM - CurPlanLatM;
+                    SbsIn.BlendRateMps = 2.0;
+                    BridgeDriver.SetRacecraftInput(SbsIn);
+                }
+
+                float Str = 0.f, Thr = 0.f, Brk = 0.f;
+                double TgtKph = 0.0;
+                BridgeDriver.Drive(Dt, Proj.Edge, PosCm, Fwd, Fwd * SpeedMps, YawRate,
+                    0.01, RearM * 100.0, WheelbaseM * 100.0, 26.0, Str, Thr, Brk, TgtKph);
+
+                if (bExitedSbs)
+                {
+                    if (!bStayedInCenterlineBridge && BridgeDriver.IsTrackingCenterlineLat())
+                    {
+                        bStayedInCenterlineBridge = true;
+                    }
+                    if (bStayedInCenterlineBridge && !BridgeDriver.IsTrackingCenterlineLat())
+                    {
+                        bReleasedCleanly = true;
+                    }
+                    if (bReleasedCleanly && CurPlanLatM > -1.5 && CurPlanLatM < +2.5)
+                    {
+                        MaxRightOvershootPastPlanM = FMath::Max(MaxRightOvershootPastPlanM, CurCarLatM - CurPlanLatM);
+                    }
+                }
+
+                // Follow real GT3 longitudinal throttle/brake response so La Source entry speed matches the solved plan.
+                const double DriveN = double(Thr) * Gt3Env.Drive(SpeedMps);
+                const double BrakeN = double(Brk) * Gt3Env.BrakeCapacityN(SpeedMps);
+                const double ResistN = Gt3Env.Resistance(SpeedMps);
+                SpeedMps = FMath::Max(12.0, SpeedMps + ((DriveN - BrakeN - ResistN) / Gt3Env.Mass) * Dt);
+
+                const double SteerRad = FMath::DegreesToRadians(double(Str) * 26.0);
+                const double EffWheelbaseM = WheelbaseM + 0.0018 * SpeedMps * SpeedMps;
+                const double RawYaw = FMath::Clamp(SpeedMps * FMath::Tan(SteerRad) / EffWheelbaseM,
+                    -20.0 / SpeedMps, 20.0 / SpeedMps);
+                YawRate = FMath::FInterpTo(YawRate, RawYaw, Dt, 24.0);
+                const double Dyaw = YawRate * Dt;
+                const double CosY = FMath::Cos(Dyaw), SinY = FMath::Sin(Dyaw);
+                Fwd = FVector2D(Fwd.X * CosY - Fwd.Y * SinY, Fwd.X * SinY + Fwd.Y * CosY).GetSafeNormal();
+                PosCm += Fwd * (SpeedMps * 100.0 * Dt);
+                if (CurStationM > 286.0) break;
+            }
+
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR AI3 ITEM250 RETURN BRIDGE: stayedBridge=%d released=%d maxOvershoot=%.3fm thresh=%.2fm"),
+                bStayedInCenterlineBridge ? 1 : 0, bReleasedCleanly ? 1 : 0,
+                MaxRightOvershootPastPlanM, LateralControlCalibration::CenterlineReturnBridgeThreshM);
+
+            TestTrue(TEXT("Item 250 P1C: Centerline return bridge stays active above CenterlineReturnBridgeThreshM, releases cleanly, and limits overshoot <= 0.15 m"),
+                bStayedInCenterlineBridge && bReleasedCleanly && MaxRightOvershootPastPlanM <= 0.15);
+        }
+
+        // 18D. Solo clean-air invariance: free-air solo driver never enters centerline mode (0.000 s solo pace impact).
+        {
+            FRacingDriver SoloDriver;
+            SoloDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::PrecisionPace);
+            SoloDriver.ResetForStandingStart();
+            const int32 NS = SoloDriver.Speed.Num();
+            bool bEverTrackedCenterline = false;
+            for (int32 K = 0; K < 30; ++K)
+            {
+                const int32 Idx = K % NS;
+                const FVector2D Pos = SoloDriver.Line.Points[Idx];
+                const FVector2D Fwd = (SoloDriver.Line.Points[(Idx + 1) % NS] - Pos).GetSafeNormal();
+                float S = 0.f, T = 0.f, B = 0.f; double Kph = 0.0;
+                SoloDriver.Drive(1.0 / 60.0, Idx, Pos, Fwd, Fwd * FMath::Max(5.0, SoloDriver.Speed[Idx] * 0.3),
+                    0.0, 0.0, 145.0, 265.0, 26.0, S, T, B, Kph);
+                if (SoloDriver.IsTrackingCenterlineLat() || SoloDriver.GetCurrentLateralOffsetM() != 0.0)
+                {
+                    bEverTrackedCenterline = true;
+                }
+            }
+            TestFalse(TEXT("Item 250 P1D: Clean-air solo laps never activate centerline tracking or lateral offsets (0.000 s impact)"),
+                bEverTrackedCenterline);
+        }
+    }
+
     (void)SpaLenM;
     return true;
 }

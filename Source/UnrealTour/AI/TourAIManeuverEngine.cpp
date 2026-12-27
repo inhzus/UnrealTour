@@ -573,6 +573,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         const double LaunchLatBound = bLaunchShiftedByNeighbor
             ? SafeHalfW : FMath::Max(SafeHalfW, FMath::Abs(Input.PlannedLineLatM));
         Plan.TargetTrackLatM = FMath::Clamp(DesiredLat, -LaunchLatBound, LaunchLatBound);
+        // Pillar 1 (Item 250): Run Priority 0 Launch Corridor in track-centerline coordinates
+        // to eliminate both the 0..3.1 s cold-start relative-offset slew drag/snap-back (RC-1)
+        // and curved-straight LookIdx PlanOff drift on sweeping S/F straights such as Spa (RC-3).
+        Plan.bUseTrackCenterlineLat = true;
         Plan.BlendRateMps = 3.0;
         Plan.SpeedCapMps = SpeedCapMps;
         Plan.FollowAccelCmdMps2 = FollowAccelCmd;

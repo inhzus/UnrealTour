@@ -1731,19 +1731,38 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     Confidence = FMath::FInterpTo(Confidence, 1. - Reserve, SafeDt, Reserve > 1. - Confidence ? 4.0 : 1.8);
 
     // Smoothly slew racecraft lateral target.
-    // When ActiveRacecraft.bUseTrackCenterlineLat is true (Overtaking / SideBySide),
+    // When ActiveRacecraft.bUseTrackCenterlineLat is true (Launch Corridor / Overtaking / SideBySide),
     // slew directly in track-centerline coordinates so corner turn-in swings of the optimal racing
     // line never induce lag, overshoot, or unintended door-drift into a parallel rival!
-    // When exiting centerline mode back to FreeAir/Drafting, hand off immediately to relative offset
-    // slewing (clamped inside legal asphalt) so rapid racing-line swings (e.g. Eau Rouge/Raidillon)
-    // are tracked at 100% speed with zero lag (and 0.000 s/lap impact on clean solo laps).
+    // When exiting centerline mode back to the optimal racing line (Drafting / Clear), stay in
+    // centerline tracking mode as a smooth return bridge while |CurrentTrackLateralM - HerePlanOffM|
+    // exceeds CenterlineReturnBridgeThreshM (or until crossing onto HerePlanOffM), preventing stale
+    // relative offset from overshooting across rapid LookIdx PlanOff swings (e.g. Spa La Source).
+    // Clean-air solo laps never enter centerline mode (0.000 s/lap impact).
     const double MaxOffsetStep = LateralOffsetBlendRateMps * SafeDt;
+    const bool bHasPlanSamples = (SharedPlan.Samples.Num() == Speed.Num());
     const bool bUseCenterLat = ActiveRacecraft.bActive && ActiveRacecraft.bUseTrackCenterlineLat
-        && SharedPlan.Samples.Num() == Speed.Num();
+        && bHasPlanSamples;
+    bool bCenterlineActive = bUseCenterLat;
+    bool bReturnBridging = false;
     double DesiredCenterLatM = 0.;
-    if (bUseCenterLat)
+    auto SamplePlanOffInterpM = [&](double AlongCm) -> double
     {
-        const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
+        const int32 NS = SharedPlan.Samples.Num();
+        if (NS < 2 || Line.Length <= 0.) return 0.;
+        const double WrappedCm = FMath::Fmod(FMath::Fmod(AlongCm, Line.Length) + Line.Length, Line.Length);
+        const int32 Idx = FMath::Clamp(Algo::UpperBound(Line.Stations, WrappedCm) - 1, 0, NS - 1);
+        const int32 Next = (Idx + 1) % NS;
+        const double SegCm = Line.Stations[Idx + 1] - Line.Stations[Idx];
+        const double Frac = (Next == 0 && WrappedCm == 0.) ? 1.
+            : FMath::Clamp((WrappedCm - Line.Stations[Idx]) / FMath::Max(1., SegCm), 0., 1.);
+        return FMath::Lerp(SharedPlan.Samples[Idx].LateralOffsetM, SharedPlan.Samples[Next].LateralOffsetM, Frac);
+    };
+    const double HerePlanOffInterpM = (bHasPlanSamples && (bUseCenterLat || bTrackingCenterlineLat))
+        ? SamplePlanOffInterpM(Here.Along)
+        : (bHasPlanSamples ? SharedPlan.Samples[Here.Edge].LateralOffsetM : 0.);
+    auto ComputeHereSafeCenterBoundM = [&]() -> double
+    {
         const double HereHalfWM = CenterHalfWidthsM.IsValidIndex(Here.Edge)
             ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
         const double HereAheadK = FMath::Max(
@@ -1758,8 +1777,13 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             LateralControlCalibration::CornerRacecraftEdgeMarginM, HereCornerBlend);
         const double HereRacecraftMarginM = FMath::Lerp(
             HereBaseMarginM, LateralControlCalibration::HairpinRacecraftEdgeMarginM, HereHairpinBlend);
-        const double HereSafeCenterBound = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(
+        return TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(
             HereHalfWM, Car.HalfWidth, HereRacecraftMarginM);
+    };
+    if (bUseCenterLat)
+    {
+        const double HerePlanOffM = HerePlanOffInterpM;
+        const double HereSafeCenterBound = ComputeHereSafeCenterBoundM();
 
         if (!bTrackingCenterlineLat)
         {
@@ -1773,32 +1797,124 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     }
     else
     {
-        if (bTrackingCenterlineLat && SharedPlan.Samples.Num() == Speed.Num())
+        bool bReturnBridgeStepped = false;
+        if (bTrackingCenterlineLat && bHasPlanSamples)
         {
-            const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
+            const double HerePlanOffM = HerePlanOffInterpM;
             const double HereHalfWM = CenterHalfWidthsM.IsValidIndex(Here.Edge)
                 ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
             const double SafeReturnBound = FMath::Max(1.0,
                 HereHalfWM - Car.HalfWidth - LateralControlCalibration::FreeAirSteerGuardInwardMarginM);
-            const double ClampedNow = FMath::Clamp(CurrentTrackLateralM, -SafeReturnBound, SafeReturnBound);
-            CurrentLateralOffsetM = ClampedNow - HerePlanOffM;
-            bTrackingCenterlineLat = false;
-        }
-        // When returning to the optimal racing line (TargetLateralOffsetM ~ 0), never let stale
-        // offset lag shove the car AWAY from the racing line as PlanOff swings underneath it!
-        if (FMath::Abs(TargetLateralOffsetM) < 0.05 && FMath::Abs(CurrentLateralOffsetM) > 0.25)
-        {
+            const double HereSafeCenterBound = ComputeHereSafeCenterBoundM();
             const double ActualOffFromLineM = ((Position - Here.Point) | Right(Here.Tangent)) * .01;
-            if (CurrentLateralOffsetM * ActualOffFromLineM <= 0.0)
+            const double ActualCenterLatNow = HerePlanOffM + ActualOffFromLineM;
+
+            if (FMath::Abs(TargetLateralOffsetM) < 0.05)
             {
-                CurrentLateralOffsetM = 0.0;
+                const double BridgeTargetLatM = FMath::Clamp(HerePlanOffM, -HereSafeCenterBound, HereSafeCenterBound);
+                double ClampedNow = FMath::Clamp(CurrentTrackLateralM, -HereSafeCenterBound, HereSafeCenterBound);
+                // Hairpin apex-chase guard (Item 250 Pillar 1): in tight hairpins (K > HairpinCurvatureThresholdInvM,
+                // e.g. Spa La Source), HerePlanOffM swings faster than straight-line BlendRateMps (~2 m/s). When
+                // HerePlanOffM moves AWAY from CurrentTrackLateralM into the apex, smoothly allow up to +1x
+                // MaxOffsetStep extra bounded slew (scaled by hairpin blend) so the car hits the apex cleanly
+                // without disturbing medium/high-speed corners or creating RC-5 overshoot when PlanOff converges.
+                const double HereAheadKBridge = FMath::Max(
+                    FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 0.0)),
+                    FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 30.0)));
+                const double BridgeHairpinBlend = TourAI::SmoothStepRange(
+                    LateralControlCalibration::HairpinCurvatureThresholdInvM,
+                    LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, HereAheadKBridge);
+                const double RawPlanErrM = ClampedNow - HerePlanOffM;
+                if (BridgeHairpinBlend > 1.e-4
+                    && RawPlanErrM * CurrentLateralOffsetM > 0.0
+                    && FMath::Abs(RawPlanErrM) > FMath::Abs(CurrentLateralOffsetM))
+                {
+                    const double TargetTrackM = FMath::Clamp(HerePlanOffM + CurrentLateralOffsetM, -HereSafeCenterBound, HereSafeCenterBound);
+                    const double ExtraStepM = MaxOffsetStep * BridgeHairpinBlend;
+                    ClampedNow = FMath::Clamp(
+                        ClampedNow + FMath::Clamp(TargetTrackM - ClampedNow, -ExtraStepM, ExtraStepM),
+                        -HereSafeCenterBound, HereSafeCenterBound);
+                }
+                const double PrevBridgeErrM = ClampedNow - BridgeTargetLatM;
+                const double PrevPlanErrM = ClampedNow - HerePlanOffM;
+                if (PrevPlanErrM * ActualOffFromLineM <= 0.0)
+                {
+                    // Physical car has already crossed onto HerePlanOffM -> release cleanly onto racing line.
+                    CurrentTrackLateralM = HerePlanOffM;
+                    CurrentLateralOffsetM = 0.0;
+                    bTrackingCenterlineLat = false;
+                    bReturnBridgeStepped = true;
+                }
+                else if (FMath::Abs(PrevBridgeErrM) <= LateralControlCalibration::CenterlineReturnBridgeThreshM)
+                {
+                    CurrentLateralOffsetM = ClampedNow - HerePlanOffM;
+                    bTrackingCenterlineLat = false;
+                }
+                else
+                {
+                    CurrentTrackLateralM = ClampedNow;
+                    if (FMath::Abs(ActualCenterLatNow - BridgeTargetLatM) < FMath::Abs(PrevBridgeErrM)
+                        && (ActualCenterLatNow - BridgeTargetLatM) * PrevBridgeErrM > 0.0)
+                    {
+                        CurrentTrackLateralM = FMath::Clamp(ActualCenterLatNow, -HereSafeCenterBound, HereSafeCenterBound);
+                    }
+                    DesiredCenterLatM = BridgeTargetLatM;
+                    CurrentTrackLateralM += FMath::Clamp(DesiredCenterLatM - CurrentTrackLateralM, -MaxOffsetStep, MaxOffsetStep);
+                    const double PostBridgeErrM = CurrentTrackLateralM - BridgeTargetLatM;
+                    bReturnBridgeStepped = true;
+                    if (PrevBridgeErrM * PostBridgeErrM <= 0.0)
+                    {
+                        CurrentTrackLateralM = BridgeTargetLatM;
+                        CurrentLateralOffsetM = BridgeTargetLatM - HerePlanOffM;
+                        bTrackingCenterlineLat = false;
+                    }
+                    else if (FMath::Abs(PostBridgeErrM) <= LateralControlCalibration::CenterlineReturnBridgeThreshM)
+                    {
+                        CurrentLateralOffsetM = CurrentTrackLateralM - HerePlanOffM;
+                        bTrackingCenterlineLat = false;
+                    }
+                    else
+                    {
+                        CurrentLateralOffsetM = CurrentTrackLateralM - HerePlanOffM;
+                        bReturnBridging = true;
+                        bCenterlineActive = true;
+                    }
+                }
             }
-            else if (FMath::Abs(ActualOffFromLineM) < FMath::Abs(CurrentLateralOffsetM))
+            else
             {
-                CurrentLateralOffsetM = ActualOffFromLineM;
+                const double ClampedNow = FMath::Clamp(CurrentTrackLateralM, -SafeReturnBound, SafeReturnBound);
+                CurrentLateralOffsetM = ClampedNow - HerePlanOffM;
+                bTrackingCenterlineLat = false;
             }
         }
-        CurrentLateralOffsetM += FMath::Clamp(TargetLateralOffsetM - CurrentLateralOffsetM, -MaxOffsetStep, MaxOffsetStep);
+        if (!bReturnBridgeStepped)
+        {
+            // Cold-start relative-offset hygiene (Item 250 Pillar 1): on the first tick after
+            // ResetForStandingStart(), seed CurrentLateralOffsetM from the car's actual physical
+            // offset to the planned racing line rather than 0.0 so non-centerline racecraft
+            // maneuvers never suffer a cold-start aim-point slew jump.
+            if (!bHasDriven && ActiveRacecraft.bActive)
+            {
+                const double ActualOffFromLineM = ((Position - Here.Point) | Right(Here.Tangent)) * .01;
+                CurrentLateralOffsetM = FMath::Clamp(ActualOffFromLineM, -10.5, 10.5);
+            }
+            // When returning to the optimal racing line (TargetLateralOffsetM ~ 0), never let stale
+            // offset lag shove the car AWAY from the racing line as PlanOff swings underneath it!
+            if (FMath::Abs(TargetLateralOffsetM) < 0.05 && FMath::Abs(CurrentLateralOffsetM) > 0.25)
+            {
+                const double ActualOffFromLineM = ((Position - Here.Point) | Right(Here.Tangent)) * .01;
+                if (CurrentLateralOffsetM * ActualOffFromLineM <= 0.0)
+                {
+                    CurrentLateralOffsetM = 0.0;
+                }
+                else if (FMath::Abs(ActualOffFromLineM) < FMath::Abs(CurrentLateralOffsetM))
+                {
+                    CurrentLateralOffsetM = ActualOffFromLineM;
+                }
+            }
+            CurrentLateralOffsetM += FMath::Clamp(TargetLateralOffsetM - CurrentLateralOffsetM, -MaxOffsetStep, MaxOffsetStep);
+        }
     }
     const double StationM = Here.Along * .01;
     TotalDistanceM += V * SafeDt;
@@ -1824,21 +1940,23 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const FVector2D LookTangent = (Line.At(LookAlongCm + 200.) - Line.At(LookAlongCm - 200.)).GetSafeNormal();
 
     // Clamp active racecraft lateral offset (never clamp free-air optimal line via tiny WanderM!).
-    // Pressure-gated recoverable apex-wide drift ONLY applies when NOT side-by-side (bUseCenterLat == false)
+    // Pressure-gated recoverable apex-wide drift ONLY applies when NOT side-by-side (bCenterlineActive == false)
     // and passes through the exact same legal asphalt clamp & edge guardrail (0 wall / contact risk!).
-    const double MistakeWideM = (!bUseCenterLat && FMath::Abs(ActiveRacecraft.MistakeApexWideOffsetM) > 1.e-4)
+    const double MistakeWideM = (!bCenterlineActive && FMath::Abs(ActiveRacecraft.MistakeApexWideOffsetM) > 1.e-4)
         ? FMath::Clamp(ActiveRacecraft.MistakeApexWideOffsetM,
             -LateralControlCalibration::PressureMistakeMaxWideOffsetM,
             LateralControlCalibration::PressureMistakeMaxWideOffsetM)
         : 0.0;
     double AppliedOffsetM = CurrentLateralOffsetM + WanderM + MistakeWideM;
-    if ((bUseCenterLat || FMath::Abs(CurrentLateralOffsetM + MistakeWideM) > 0.05) && SharedPlan.Samples.Num() == Speed.Num())
+    if ((bCenterlineActive || FMath::Abs(CurrentLateralOffsetM + MistakeWideM) > 0.05) && bHasPlanSamples)
     {
         const int32 N = Speed.Num();
         const int32 LookIdx = FMath::Clamp(Line.SampleIndex(LookAlongCm), 0, N - 1);
-        const double PlanOff = SharedPlan.Samples[LookIdx].LateralOffsetM;
+        const double PlanOff = bCenterlineActive
+            ? SamplePlanOffInterpM(LookAlongCm)
+            : SharedPlan.Samples[LookIdx].LateralOffsetM;
         const double HalfW = CenterHalfWidthsM.IsValidIndex(LookIdx) ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
-        if (bUseCenterLat)
+        if (bCenterlineActive)
         {
             // TargetPoint is already directly in track-centerline coordinates at LookIdx (clamped strictly
             // inside LookIdx's edge-relative legal asphalt width); never mix Here.Edge's PlanOff with LookIdx's offset!
@@ -1898,7 +2016,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double LookCenterHalfW = CenterHalfWidthsM.IsValidIndex(LookIdx)
             ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
         const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
-        const bool bRacecraftGuard = bUseCenterLat || FMath::Abs(CurrentLateralOffsetM) > 0.15;
+        const bool bRacecraftGuard = bCenterlineActive || FMath::Abs(CurrentLateralOffsetM) > 0.15;
         const double GuardInwardMarginM = bRacecraftGuard
             ? LateralControlCalibration::RacecraftSteerGuardInwardMarginM
             : LateralControlCalibration::FreeAirSteerGuardInwardMarginM;
@@ -1932,7 +2050,31 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double KNow = SampleSignedCurvatureAhead(Here.Edge, 0.0);
     const double KMid = SampleSignedCurvatureAhead(Here.Edge, FfPreviewM * 0.5);
     const double KFar = SampleSignedCurvatureAhead(Here.Edge, FfPreviewM);
-    const double KPreview = 0.25 * KNow + 0.50 * KMid + 0.25 * KFar;
+    double KPreview = 0.25 * KNow + 0.50 * KMid + 0.25 * KFar;
+    double CenterlinePlanSlopeAtHere = 0.0;
+    if (bCenterlineActive && bHasPlanSamples)
+    {
+        // On near-straight sections (|KPreview| <= 0.0020, faded smoothly to 0 by 0.0045), recover
+        // true track-centerline curvature and tangent slope so sweeping racing-line offsets on
+        // straights (e.g. Spa S/F -0.77 -> -5.98 m, Silverstone Wellington/Hangar) never inject
+        // phantom curvature feedforward or heading error, without distorting real corners/hairpins.
+        const double StraightCompWeight = 1.0 - TourAI::SmoothStepRange(
+            LateralControlCalibration::CenterlineStraightCompFadeStartInvM,
+            LateralControlCalibration::CenterlineStraightCompFadeEndInvM,
+            FMath::Abs(KPreview));
+        if (StraightCompWeight > 1.e-4)
+        {
+            const double DiffStepM = LateralControlCalibration::CenterlinePlanFiniteDiffStepM;
+            const double PlanOffPlusM = SamplePlanOffInterpM(Here.Along + DiffStepM * 100.0);
+            const double PlanOffMinusM = SamplePlanOffInterpM(Here.Along - DiffStepM * 100.0);
+            CenterlinePlanSlopeAtHere = StraightCompWeight * ((PlanOffPlusM - PlanOffMinusM) / (2.0 * DiffStepM));
+            const double PlanCurvAtHere = FMath::Clamp(
+                (PlanOffPlusM - 2.0 * HerePlanOffInterpM + PlanOffMinusM) / (DiffStepM * DiffStepM),
+                -LateralControlCalibration::CenterlinePlanCurvClampInvM,
+                LateralControlCalibration::CenterlinePlanCurvClampInvM);
+            KPreview -= StraightCompWeight * PlanCurvAtHere;
+        }
+    }
     // Live read-only Step 13 3-zone tire thermal & wear coupling (neutral 1.0 when !bValid).
     const TourAI::FAITireThermalSnapshot EffectiveThermal =
         ActiveRacecraft.Thermal.bValid ? ActiveRacecraft.Thermal : LiveThermal;
@@ -1951,7 +2093,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // Blend pursuit + preview curvature (favoring pursuit ONLY while actively changing lanes,
     // preserving full curvature feedforward when steadily holding a parallel 2-wide corridor!).
-    const double LatShiftErrM = bUseCenterLat
+    const double LatShiftErrM = bCenterlineActive
         ? FMath::Abs(DesiredCenterLatM - CurrentTrackLateralM)
         : FMath::Abs(TargetLateralOffsetM - CurrentLateralOffsetM);
     const double OffsetShiftBlend = FMath::Max(FMath::Clamp(LatShiftErrM / 1.0, 0., 1.), GuardFfFade);
@@ -1966,12 +2108,15 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // Preview Stanley cross-track + heading error correction relative to the active offset path.
     const FVector2D LineRight = Right(Here.Tangent);
-    const double HereOffsetForCrossTrackM = bUseCenterLat
-        ? (CurrentTrackLateralM - SharedPlan.Samples[Here.Edge].LateralOffsetM)
+    const double HereOffsetForCrossTrackM = bCenterlineActive
+        ? (CurrentTrackLateralM - HerePlanOffInterpM)
         : AppliedOffsetM;
     const double CrossTrackM = ((Position - Here.Point) | LineRight) * .01 - HereOffsetForCrossTrackM;
-    const double HeadingErrRad = FMath::Atan2(FVector2D::CrossProduct(Forward, Here.Tangent),
+    const double RawHeadingErrRad = FMath::Atan2(FVector2D::CrossProduct(Forward, Here.Tangent),
         FMath::Max(1.e-4, Forward | Here.Tangent));
+    const double HeadingErrRad = bCenterlineActive
+        ? (RawHeadingErrRad - FMath::Atan(CenterlinePlanSlopeAtHere))
+        : RawHeadingErrRad;
     const double StanleyGripFade = FMath::Clamp((0.155 - Stress) / 0.060, 0.35, 1.0) * FMath::Lerp(0.10, 1.0, LaunchCalm);
     const double StanleySteerRad = (FMath::Clamp(
         -FMath::Atan2(Profile.StanleyGainPerS * CrossTrackM, FMath::Max(10., V)),
@@ -2068,7 +2213,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // Car 0 in Free Air has CurrentLateralOffsetM == 0.0 (0 phantom OffLineSpeedCap frames!),
     // while cars legitimately slewing off-line (LaunchCorridor / Overtaking / SideBySide / return)
     // retain full displaced-arc corner braking protection until CurrentLateralOffsetM returns < 0.25 m!
-    const bool bAllowOffLineComp = bUseCenterLat || (FMath::Abs(OffLineOffsetM) > 0.25);
+    const bool bAllowOffLineComp = bCenterlineActive || (FMath::Abs(OffLineOffsetM) > 0.25);
     if (bAllowOffLineComp && SharedPlan.Samples.Num() == N)
     {
         TourAI::FTourAITrajectorySolver::FOffLineSolveInput SolveIn;
@@ -2086,8 +2231,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.CurrentSpeedMps = V;
         SolveIn.CurrentOffsetM = OffLineOffsetM;
         SolveIn.TargetOffsetM = TargetLateralOffsetM;
-        SolveIn.TargetTrackLateralM = bUseCenterLat ? CurrentTrackLateralM : 0.0;
-        SolveIn.bUseTrackCenterlineLat = bUseCenterLat;
+        SolveIn.TargetTrackLateralM = bCenterlineActive ? CurrentTrackLateralM : 0.0;
+        SolveIn.bUseTrackCenterlineLat = bCenterlineActive;
         SolveIn.BlendRateMps = LateralOffsetBlendRateMps;
         SolveIn.DirtyAirDownforceScale = DirtyAirDownforceScale;
         SolveIn.bSteep3DCircuit = bSteep3DCircuit;

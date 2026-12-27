@@ -342,6 +342,8 @@ struct FRacingDriver
     void ResetForStandingStart();
     double GetCurrentLateralOffsetM() const { return CurrentLateralOffsetM; }
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
+    double GetCurrentTrackLateralM() const { return CurrentTrackLateralM; }
+    bool IsTrackingCenterlineLat() const { return bTrackingCenterlineLat; }
     double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }
     double SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const;
     double SamplePlannedLateralOffsetM(int32 EdgeIndex) const;
@@ -449,6 +451,22 @@ namespace LateralControlCalibration
     inline constexpr double LaneChangeFeedforwardWeight = 0.15;         // dimensionless
     // [Tuned] Stanley cross-track steering correction clamp (rad; raised 0.075 -> 0.095 rad).
     inline constexpr double StanleyCrossTrackClampRad = 0.095;          // rad
+    // [Tuned] Centerline-to-racing-line return bridge handoff threshold (m; Item 250 Pillar 1):
+    // when exiting centerline tracking mode (Launch Corridor / O6_SideBySide) back to the planned
+    // racing line, remain in centerline projection until within this distance of HerePlanOffM (or
+    // after crossing onto it) so rapid LookIdx PlanOff swings never induce overshoot wobble.
+    inline constexpr double CenterlineReturnBridgeThreshM = 0.25;       // m
+    // [Tuned] Symmetric finite-difference half-span (m; Item 250 Pillar 1) used on near-straight
+    // centerline sections to recover true track-centerline slope and curvature across sweeping
+    // racing lines (e.g. Spa S/F straight -0.77 -> -5.98 m, Silverstone straights).
+    inline constexpr double CenterlinePlanFiniteDiffStepM = 6.0;        // m
+    // [Tuned] Clamp ceiling on racing-line lateral-offset second derivative d^2(PlanOff)/ds^2
+    // (1/m; Item 250 Pillar 1) during near-straight centerline curvature recovery.
+    inline constexpr double CenterlinePlanCurvClampInvM = 0.012;        // 1/m
+    // [Tuned] Curvature fade window (1/m; Item 250 Pillar 1) restricting centerline PlanOff
+    // slope/curvature compensation strictly to near-straight sections (1.0 <= 0.0020, 0.0 >= 0.0045).
+    inline constexpr double CenterlineStraightCompFadeStartInvM = 0.0020; // 1/m
+    inline constexpr double CenterlineStraightCompFadeEndInvM = 0.0045;   // 1/m
 }
 
 // [Estimated/Tuned] Option B minimal AI gravel-escape & dirty-tire cornering awareness constants.

@@ -32,7 +32,7 @@ constexpr double SuzukaBridgeSpanPadStartM      = 7.0;    // [Tuned] Bridge gird
 constexpr double SuzukaBridgeSpanPadEndM        = 6.0;    // [Tuned] Bridge girder approach overlap after OverpassEndM (m)
 constexpr double SuzukaGantrySoffitHeightCm     = 780.0;  // [Real] Overhead S/F gantry bridge soffit above Station 0 tarmac (cm)
 
-double EnvelopeWrap(double D, double LengthCm, double Start, double End, double Blend)
+double SuzukaEnvelopeWrap(double D, double LengthCm, double Start, double End, double Blend)
 {
     double Best = 0.0;
     for (double Shift : {-LengthCm, 0.0, LengthCm})
@@ -166,7 +166,7 @@ void AppendQuadWithUV(FBatch& Batch, const FVector& P0, const FVector& P1, const
     Batch.UVs.Emplace(U0, V1);
 }
 
-void AppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const TArray<FVector>& InnerTop,
+void SuzukaAppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const TArray<FVector>& InnerTop,
                      const TArray<FVector>& OuterTop, const TArray<FVector>& OuterBot,
                      const TArray<FLinearColor>& FaceColors, const FLinearColor& TopColor,
                      bool bClosedLoop, bool bAlternateRedWhite = false)
@@ -657,18 +657,18 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                 const int32 Outer = 1 - Inner;
                 const double Apex = 0.5 * (B.EntryCm + B.ExitCm);
                 if (B.bHasInnerKerb)
-                    S.Kerb[Inner] = FMath::Max(S.Kerb[Inner], EnvelopeWrap(D, LengthCm, B.EntryCm + 600.0, B.ExitCm - 600.0, 650.0));
+                    S.Kerb[Inner] = FMath::Max(S.Kerb[Inner], SuzukaEnvelopeWrap(D, LengthCm, B.EntryCm + 600.0, B.ExitCm - 600.0, 650.0));
                 if (B.bHasOuterKerb)
-                    S.Kerb[Outer] = FMath::Max(S.Kerb[Outer], EnvelopeWrap(D, LengthCm, Apex + 500.0, B.ExitCm + 1650.0, 800.0));
+                    S.Kerb[Outer] = FMath::Max(S.Kerb[Outer], SuzukaEnvelopeWrap(D, LengthCm, Apex + 500.0, B.ExitCm + 1650.0, 800.0));
 
                 const double Radius = (B.ExitCm - B.EntryCm) / FMath::Max(1e-4, FMath::Abs(B.SignedAngleRad));
                 const double Severity = 1.0 - FMath::SmoothStep(4300.0, 11000.0, Radius);
-                const double Lockup = EnvelopeWrap(D, LengthCm, B.EntryCm - 4500.0, B.EntryCm + 350.0, 3550.0);
-                S.Load = FMath::Max(S.Load, EnvelopeWrap(D, LengthCm, B.EntryCm - 4800.0, B.ExitCm, 3500.0) + Severity * Lockup);
+                const double Lockup = SuzukaEnvelopeWrap(D, LengthCm, B.EntryCm - 4500.0, B.EntryCm + 350.0, 3550.0);
+                S.Load = FMath::Max(S.Load, SuzukaEnvelopeWrap(D, LengthCm, B.EntryCm - 4800.0, B.ExitCm, 3500.0) + Severity * Lockup);
                 S.Rubber += double(Inner * 2 - 1) * (
-                    440.0 * EnvelopeWrap(D, LengthCm, Apex - 950.0, Apex + 950.0, 3800.0)
-                    - 190.0 * EnvelopeWrap(D, LengthCm, B.EntryCm - 3400.0, B.EntryCm - 800.0, 3100.0)
-                    - 150.0 * EnvelopeWrap(D, LengthCm, B.ExitCm + 200.0, B.ExitCm + 1500.0, 2700.0));
+                    440.0 * SuzukaEnvelopeWrap(D, LengthCm, Apex - 950.0, Apex + 950.0, 3800.0)
+                    - 190.0 * SuzukaEnvelopeWrap(D, LengthCm, B.EntryCm - 3400.0, B.EntryCm - 800.0, 3100.0)
+                    - 150.0 * SuzukaEnvelopeWrap(D, LengthCm, B.ExitCm + 200.0, B.ExitCm + 1500.0, 2700.0));
             }
         }
         const double W = Survey.Width(I);
@@ -1048,9 +1048,9 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                 FaceCols.Add(bBridge ? ParapetConcrete : ArmcoSteel);
             }
             if (SideSign < 0)
-                AppendWallStrip(Out.Guardrails, InBot, InTop, OutTop, OutBot, FaceCols, ArmcoTop, true, false);
+                SuzukaAppendWallStrip(Out.Guardrails, InBot, InTop, OutTop, OutBot, FaceCols, ArmcoTop, true, false);
             else
-                AppendWallStrip(Out.Guardrails, OutBot, OutTop, InTop, InBot, FaceCols, ArmcoTop, true, false);
+                SuzukaAppendWallStrip(Out.Guardrails, OutBot, OutTop, InTop, InBot, FaceCols, ArmcoTop, true, false);
         }
     }
 
@@ -1089,9 +1089,9 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                 FaceCols.Add(TyreDark);
             }
             if (Z.Side < 0)
-                AppendWallStrip(Out.TyreBarriers, InBot, InTop, OutTop, OutBot, FaceCols, TyreDark * 1.15f, false, true);
+                SuzukaAppendWallStrip(Out.TyreBarriers, InBot, InTop, OutTop, OutBot, FaceCols, TyreDark * 1.15f, false, true);
             else
-                AppendWallStrip(Out.TyreBarriers, OutBot, OutTop, InTop, InBot, FaceCols, TyreDark * 1.15f, false, true);
+                SuzukaAppendWallStrip(Out.TyreBarriers, OutBot, OutTop, InTop, InBot, FaceCols, TyreDark * 1.15f, false, true);
         }
     }
 
@@ -1200,7 +1200,7 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                     {
                         const double StM = Survey.StationsCm[I] * 0.01;
                         // Taper retaining wing walls smoothly at portal entry/exit while reaching full bridge soffit height at crossing
-                        const double PortalEnv = EnvelopeWrap(StM, Survey.LengthCm * 0.01, 2292.0, 2332.0, 12.0);
+                        const double PortalEnv = SuzukaEnvelopeWrap(StM, Survey.LengthCm * 0.01, 2292.0, 2332.0, 12.0);
                         const double InnerOff = double(SideSign) * (Survey.Wall(I, SideIdx) + SuzukaUnderpassWallClearCm);
                         const double OuterOff = double(SideSign) * (Survey.Wall(I, SideIdx) + SuzukaUnderpassWallClearCm + RetainingThickCm);
                         const FVector BaseIn = SuzukaRoadOffsetSurface(Survey, I, InnerOff, 0.0);
@@ -1215,9 +1215,9 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                         FaceCols.Add(RetainingConcrete);
                     }
                     if (SideSign < 0)
-                        AppendWallStrip(Out.Structures, InBot, InTop, OutTop, OutBot, FaceCols, BridgeConcrete, false, false);
+                        SuzukaAppendWallStrip(Out.Structures, InBot, InTop, OutTop, OutBot, FaceCols, BridgeConcrete, false, false);
                     else
-                        AppendWallStrip(Out.Structures, OutBot, OutTop, InTop, InBot, FaceCols, BridgeConcrete, false, false);
+                        SuzukaAppendWallStrip(Out.Structures, OutBot, OutTop, InTop, InBot, FaceCols, BridgeConcrete, false, false);
                 }
             }
         }

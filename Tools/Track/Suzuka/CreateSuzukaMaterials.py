@@ -1088,8 +1088,19 @@ save_mat(mat)
 
 
 # ==============================================================================
-# 6. Nanite Biplanar Materials (M_SuzukaArmco, M_SuzukaTyreWall, M_SuzukaStructure, M_SuzukaCore)
+# 6. Wave 2A Anti-Cartoon Biplanar Materials (M_SuzukaArmco, M_SuzukaTyreWall, M_SuzukaStructure, M_SuzukaCore)
+#    - Calibrated FIA daylight albedos (white <= 0.60 linear -> kills bright concrete parapets!)
+#    - Mid-scale formwork concrete/steel normals kept ALIVE past 15 m (out to ~130 m!)
+#    - 4 m formwork expansion joints, damp base splash, vertical rain streaks,
+#      and racing-height (30..95 cm) tyre wall-rub scuffs!
 # ==============================================================================
+t_grime_shared = assets.load_asset("/Game/Track/PBR/T_PBR_GrimeRainStreaks")
+t_scuff_shared = assets.load_asset("/Game/Track/PBR/T_PBR_TyreScuffDecal")
+t_conc_shared_n = assets.load_asset("/Game/Track/PBR/T_PBR_ConcreteFormwork_Normal")
+t_conc_shared_orm = assets.load_asset("/Game/Track/PBR/T_PBR_ConcreteFormwork_ORM")
+assert t_grime_shared and t_scuff_shared and t_conc_shared_n and t_conc_shared_orm, "Import /Game/Track/PBR Wave 2A maps first"
+
+
 def build_biplanar_nanite_mat(
     mat_name: str,
     det_norm_tex: u.Texture2D,
@@ -1099,18 +1110,24 @@ def build_biplanar_nanite_mat(
     metallic: float,
     specular: float,
     norm_strength: float,
+    scuff_strength: float = 0.0,
+    joint_strength: float = 0.0,
+    rain_strength: float = 0.36,
+    splash_strength: float = 0.38,
+    use_uv0_height: bool = False,
 ):
     m = open_mat(mat_name, nanite=True)
     n_fn, out_fn, sh_fn, t_fn, _ = make_builder(m)
 
-    tint = n_fn("VertexColor", -1240, -420)
+    tint = n_fn("VertexColor", -1240, -520)
+    uv0 = n_fn("TextureCoordinate", -1800, -240)
     wpos = n_fn("WorldPosition", -1800, 80)
     vnorm = n_fn("VertexNormalWS", -1800, 280)
 
     uv_bi = sh_fn(
         -1360,
         140,
-        f"{mat_name} biplanar world UV",
+        f"{mat_name} biplanar near UV",
         f"""
 float3 p = Pos * 0.01;
 float3 an = abs(N);
@@ -1121,35 +1138,108 @@ return uv / {tile_m:.3f};
         Pos=wpos,
         N=vnorm,
     )
-    uv_c = sh_fn(
+    uv_bi_mid = sh_fn(
         -1360,
-        -60,
-        f"{mat_name} macro weather UV",
-        "return float2(Pos.x + Pos.z * 0.45, Pos.y - Pos.z * 0.35) * 0.00055;",
+        300,
+        f"{mat_name} biplanar mid-scale UV (alive past 15 m)",
+        f"""
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / {tile_m * 2.55:.3f};
+""",
         2,
         Pos=wpos,
+        N=vnorm,
+    )
+    uv_grime = sh_fn(
+        -1360,
+        -60,
+        f"{mat_name} rain-streak & splash UV",
+        """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float h = (an.y >= an.x) ? p.x : p.y;
+return float2(h / 7.5, p.z / 6.5);
+""",
+        2,
+        Pos=wpos,
+        N=vnorm,
+    )
+    uv_scuff = sh_fn(
+        -1360,
+        -240,
+        f"{mat_name} wall tyre-scuff & joint UV",
+        """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+return float2(UV0.x * 0.25 + horiz * 0.015, saturate(UV0.y));
+""" if use_uv0_height else """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+return float2(horiz / 11.0, frac(p.z / 1.35));
+""",
+        2,
+        UV0=uv0,
+        Pos=wpos,
+        N=vnorm,
     )
 
     det_n = t_fn(det_norm_tex, uv_bi, -980, 120, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    det_orm = t_fn(det_orm_tex, uv_bi, -980, 300, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    coarse = t_fn(noise, uv_c, -980, -80, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+    det_n_mid = t_fn(det_norm_tex, uv_bi_mid, -980, 300, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    det_orm = t_fn(det_orm_tex, uv_bi, -980, 480, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    grime = t_fn(t_grime_shared, uv_grime, -980, -60, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    scuff = t_fn(t_scuff_shared, uv_scuff, -980, -240, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
+    h_expr = "saturate(UV0.y)" if use_uv0_height else "saturate(frac(Pos.z * 0.0025 + 0.15))"
     out_fn(
         sh_fn(
             -420,
             -220,
-            f"{mat_name} biplanar weathered albedo",
-            """
-float distFade = 1.0 - smoothstep(0.08, 0.55, length(fwidth(Pos.xyz) * 0.01));
-float microAO = lerp(1.0, lerp(0.82, 1.08, ORM.r), distFade * 0.85);
-float weather = (0.95 + 0.10 * (Coarse - 0.5)) * microAO;
-return max(Tint * weather, 0.0);
+            f"{mat_name} weathered anti-cartoon albedo",
+            f"""
+// Calibrated FIA daylight albedo cap (white <= 0.58 linear -> kills porcelain bridge parapets!)
+float3 baseCol = Tint;
+float maxC = max(baseCol.r, max(baseCol.g, baseCol.b));
+if (maxC > 0.56) baseCol *= (0.56 / maxC);
+
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float detailVis = 1.0 - smoothstep(0.35, 2.25, fw);
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float hNorm = {h_expr};
+
+float microAO = lerp(1.0, lerp(0.76, 1.10, ORM.r), detailVis * 0.86);
+float weather = (0.93 + 0.14 * (Grime.b - 0.5)) * microAO;
+float3 col = baseCol * weather;
+
+// 4 m vertical formwork expansion joints
+float jointMask = Scuff.g * isVert * {joint_strength:.3f} * detailVis;
+col *= (1.0 - 0.44 * jointMask);
+
+// Damp splash darkening along lower 0..85 cm band
+float splash = (1.0 - smoothstep(0.06, 0.48, hNorm)) * isVert * (0.48 + 0.52 * Grime.g) * {splash_strength:.3f};
+col = lerp(col, col * float3(0.56, 0.54, 0.50), saturate(splash));
+
+// Vertical rain-streak grime under top edges & bridge deck
+float rain = Grime.r * isVert * (0.45 + 0.55 * smoothstep(0.35, 0.95, hNorm)) * {rain_strength:.3f};
+col = lerp(col, col * float3(0.60, 0.60, 0.57), saturate(rain));
+
+// Racing-height (30..95 cm) dark rubber tyre wall-rub scuffs
+float scuffBand = smoothstep(0.18, 0.30, hNorm) * (1.0 - smoothstep(0.74, 0.90, hNorm)) * isVert;
+float scuffAmt = saturate(Scuff.r * scuffBand * {scuff_strength:.3f});
+col = lerp(col, float3(0.020, 0.020, 0.023), scuffAmt * 0.82);
+return max(col, 0.0);
 """,
             3,
             Tint=tint,
+            UV0=uv0,
             Pos=wpos,
+            N=vnorm,
             ORM=(det_orm, "RGB"),
-            Coarse=(coarse, "R"),
+            Grime=(grime, "RGB"),
+            Scuff=(scuff, "RGB"),
         ),
         "BASE_COLOR",
     )
@@ -1157,42 +1247,88 @@ return max(Tint * weather, 0.0);
         sh_fn(
             -420,
             40,
-            f"{mat_name} roughness",
+            f"{mat_name} weathered roughness",
             f"""
-float distFade = 1.0 - smoothstep(0.10, 0.55, length(fwidth(Pos.xyz) * 0.01));
-return clamp({base_rough:.3f} + (Coarse - 0.5) * 0.12 + (ORM.g - {base_rough:.3f}) * 0.48 * distFade, 0.18, 0.98);
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float detailVis = 1.0 - smoothstep(0.25, 1.85, fw);
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float hNorm = {h_expr};
+float scuffBand = smoothstep(0.18, 0.30, hNorm) * (1.0 - smoothstep(0.74, 0.90, hNorm)) * isVert;
+float scuffAmt = saturate(Scuff.r * scuffBand * {scuff_strength:.3f});
+float r = {base_rough:.3f} + (Grime.b - 0.5) * 0.14 + (ORM.g - {base_rough:.3f}) * 0.52 * detailVis + Grime.r * isVert * 0.10;
+r = lerp(r, 0.86, scuffAmt * 0.72);
+return clamp(r, 0.18, 0.98);
 """,
             1,
+            UV0=uv0,
             Pos=wpos,
+            N=vnorm,
             ORM=(det_orm, "RGB"),
-            Coarse=(coarse, "R"),
+            Grime=(grime, "RGB"),
+            Scuff=(scuff, "RGB"),
         ),
         "ROUGHNESS",
     )
-    out_fn(n_fn("Constant", -420, 200, r=metallic), "METALLIC")
+    out_fn(
+        sh_fn(
+            -420,
+            200,
+            f"{mat_name} metallic",
+            f"""
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float scuffAmt = saturate(Scuff.r * isVert * {scuff_strength:.3f});
+return {metallic:.3f} * (1.0 - scuffAmt * 0.85) * (1.0 - Grime.r * isVert * 0.30);
+""",
+            1,
+            N=vnorm,
+            Grime=(grime, "RGB"),
+            Scuff=(scuff, "RGB"),
+        ),
+        "METALLIC",
+    )
     out_fn(n_fn("Constant", -420, 320, r=specular), "SPECULAR")
     out_fn(
         sh_fn(
             -420,
             460,
-            f"{mat_name} biplanar normal",
+            f"{mat_name} dual-scale biplanar normal (alive past 15 m!)",
             f"""
-float distFade = 1.0 - smoothstep(0.06, 0.48, length(fwidth(Pos.xyz) * 0.01));
-return normalize(float3(DetN.xy * {norm_strength:.3f} * distFade, 1.0));
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float nearFade = 1.0 - smoothstep(0.08, 0.65, fw);
+float midFade  = 1.0 - smoothstep(0.45, 2.40, fw);
+float2 n = DetN.xy * ({norm_strength:.3f} * nearFade) + DetNMid.xy * ({norm_strength * 0.58:.3f} * midFade);
+return normalize(float3(n, 1.0));
 """,
             3,
             Pos=wpos,
             DetN=(det_n, "RGB"),
+            DetNMid=(det_n_mid, "RGB"),
         ),
         "NORMAL",
     )
     save_mat(m)
 
 
-build_biplanar_nanite_mat("M_SuzukaArmco", tex["Armco_Normal"], tex["Armco_ORM"], 1.40, 0.42, 0.58, 0.52, 0.88)
-build_biplanar_nanite_mat("M_SuzukaTyreWall", tex["RubberTyre_Normal"], tex["RubberTyre_ORM"], 1.15, 0.88, 0.0, 0.28, 1.15)
-build_biplanar_nanite_mat("M_SuzukaStructure", tex["Concrete_Normal"], tex["Concrete_ORM"], 3.00, 0.80, 0.0, 0.36, 0.92)
-build_biplanar_nanite_mat("M_SuzukaCore", tex["Concrete_Normal"], tex["Concrete_ORM"], 2.60, 0.72, 0.05, 0.42, 0.85)
+build_biplanar_nanite_mat(
+    "M_SuzukaArmco", tex["Armco_Normal"], tex["Armco_ORM"],
+    1.45, 0.44, 0.56, 0.50, 0.94,
+    scuff_strength=0.84, joint_strength=0.58, rain_strength=0.34, splash_strength=0.40, use_uv0_height=True,
+)
+build_biplanar_nanite_mat(
+    "M_SuzukaTyreWall", tex["RubberTyre_Normal"], tex["RubberTyre_ORM"],
+    1.10, 0.88, 0.0, 0.26, 1.22,
+    scuff_strength=0.65, joint_strength=0.0, rain_strength=0.20, splash_strength=0.36, use_uv0_height=True,
+)
+build_biplanar_nanite_mat(
+    "M_SuzukaStructure", t_conc_shared_n, t_conc_shared_orm,
+    2.85, 0.84, 0.0, 0.34, 1.08,
+    scuff_strength=0.72, joint_strength=0.80, rain_strength=0.44, splash_strength=0.44, use_uv0_height=False,
+)
+build_biplanar_nanite_mat(
+    "M_SuzukaCore", t_conc_shared_n, t_conc_shared_orm,
+    2.60, 0.78, 0.04, 0.38, 0.96,
+    scuff_strength=0.35, joint_strength=0.65, rain_strength=0.42, splash_strength=0.40, use_uv0_height=False,
+)
 
 
 # ==============================================================================

@@ -86,6 +86,112 @@ int32 SuzukaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticM
     ISM->RegisterComponent();
     return Transforms.Num();
 }
+
+// Wave 2A: Continuous gap-free spline-aligned curved wire catch fencing (M_Wire + tension cables + stanchions)
+int32 SuzukaAppendSplineCatchFence(
+    FBatch& WireBatch,
+    FBatch& SteelBatch,
+    const FTourCircuitSurvey& Survey,
+    double StartM,
+    double EndM,
+    int32 SideIdx,
+    double BaseZOffsetCm,
+    double VerticalHeightCm,
+    double OverhangInCm,
+    double OverhangUpCm)
+{
+    const double LenM = Survey.LengthCm * 0.01;
+    auto WrapRow = [&](double StM) -> int32
+    {
+        double M = FMath::Fmod(StM, LenM);
+        if (M < 0.0) M += LenM;
+        return Survey.SampleIndex(M * 100.0);
+    };
+    const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+    const FLinearColor WireTint(0.54f, 0.56f, 0.58f);
+    const FLinearColor SteelTint(0.46f, 0.48f, 0.50f);
+
+    auto AddUVQuad = [](FBatch& B, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
+                        const FLinearColor& Col, double U0, double U1, double V0, double V1)
+    {
+        B.Quad(P0, P1, P2, P3, Col);
+        B.UVs.Emplace(U0, V0);
+        B.UVs.Emplace(U1, V0);
+        B.UVs.Emplace(U1, V1);
+        B.UVs.Emplace(U0, V1);
+        B.UV1.Emplace(V0 * 100.0, 0.0);
+        B.UV1.Emplace(V0 * 100.0, 0.0);
+        B.UV1.Emplace(V1 * 100.0, 0.0);
+        B.UV1.Emplace(V1 * 100.0, 0.0);
+    };
+
+    auto AddCableRibbon = [&](const FVector& A, const FVector& B, double HalfThickCm)
+    {
+        const FVector ZOff(0.0, 0.0, HalfThickCm);
+        AddUVQuad(SteelBatch, A - ZOff, B - ZOff, B + ZOff, A + ZOff, SteelTint, 0.0, 1.0, 0.4, 0.6);
+        AddUVQuad(SteelBatch, B - ZOff, A - ZOff, A + ZOff, B + ZOff, SteelTint, 0.0, 1.0, 0.4, 0.6);
+    };
+
+    const int32 Steps = FMath::Max(1, FMath::CeilToInt((EndM - StartM) / 2.0));
+    double UAccum = 0.0;
+    int32 Panels = 0;
+    for (int32 S = 0; S < Steps; ++S)
+    {
+        const double M0 = StartM + double(S) * 2.0;
+        const double M1 = FMath::Min(EndM, M0 + 2.0);
+        if (M1 <= M0 + 0.1) continue;
+        const int32 R0 = WrapRow(M0);
+        const int32 R1 = WrapRow(M1);
+        const double Lat0 = double(SideSign) * (Survey.Wall(R0, SideIdx) + 24.0);
+        const double Lat1 = double(SideSign) * (Survey.Wall(R1, SideIdx) + 24.0);
+        const double InLat0 = double(SideSign) * (Survey.Wall(R0, SideIdx) + 24.0 - OverhangInCm);
+        const double InLat1 = double(SideSign) * (Survey.Wall(R1, SideIdx) + 24.0 - OverhangInCm);
+
+        const FVector B0 = SuzukaRoadOffsetSurface(Survey, R0, Lat0, BaseZOffsetCm);
+        const FVector B1 = SuzukaRoadOffsetSurface(Survey, R1, Lat1, BaseZOffsetCm);
+        const FVector T0 = B0 + FVector(0.0, 0.0, VerticalHeightCm);
+        const FVector T1 = B1 + FVector(0.0, 0.0, VerticalHeightCm);
+        const FVector O0 = SuzukaRoadOffsetSurface(Survey, R0, InLat0, BaseZOffsetCm + VerticalHeightCm + OverhangUpCm);
+        const FVector O1 = SuzukaRoadOffsetSurface(Survey, R1, InLat1, BaseZOffsetCm + VerticalHeightCm + OverhangUpCm);
+
+        const double SegLenM = FVector::Dist2D(B0, B1) * 0.01;
+        const double U0 = UAccum;
+        const double U1 = UAccum + SegLenM * 0.85;
+        UAccum = U1;
+        ++Panels;
+
+        // Continuous gap-free curved M_Wire vertical & inward-cantilevered overhang panels!
+        AddUVQuad(WireBatch, B0, B1, T1, T0, WireTint, U0, U1, 0.0, VerticalHeightCm * 0.0085);
+        AddUVQuad(WireBatch, T0, T1, O1, O0, WireTint, U0, U1, 0.0, 0.65);
+
+        // Continuous galvanized horizontal tension cables (8 vertical + 2 overhang)
+        for (int32 C = 0; C <= 7; ++C)
+        {
+            const double Frac = double(C) / 7.0;
+            const double Thick = (C == 0 || C == 7) ? 3.2 : 1.6;
+            AddCableRibbon(FMath::Lerp(B0, T0, Frac), FMath::Lerp(B1, T1, Frac), Thick);
+        }
+        AddCableRibbon(FMath::Lerp(T0, O0, 0.5), FMath::Lerp(T1, O1, 0.5), 1.6);
+        AddCableRibbon(O0, O1, 2.6);
+
+        // Vertical galvanized steel stanchion + inward cantilever strut every 4 m
+        if ((S % 2) == 0 || S == Steps - 1)
+        {
+            const FVector Fwd = (B1 - B0).GetSafeNormal2D();
+            const FVector PostHalf = Fwd * 4.5;
+            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+            const FVector DepthHalf = Right * 5.0;
+            const FVector PBase = B0 - FVector(0.0, 0.0, 18.0);
+            AddUVQuad(SteelBatch, PBase - PostHalf + DepthHalf, PBase + PostHalf + DepthHalf, T0 + PostHalf + DepthHalf, T0 - PostHalf + DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, PBase + PostHalf - DepthHalf, PBase - PostHalf - DepthHalf, T0 - PostHalf - DepthHalf, T0 + PostHalf - DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, PBase - PostHalf - DepthHalf, PBase - PostHalf + DepthHalf, T0 - PostHalf + DepthHalf, T0 - PostHalf - DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, PBase + PostHalf + DepthHalf, PBase + PostHalf - DepthHalf, T0 + PostHalf - DepthHalf, T0 + PostHalf + DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, T0 - PostHalf, T0 + PostHalf, O0 + PostHalf, O0 - PostHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, T0 + PostHalf, T0 - PostHalf, O0 - PostHalf, O0 + PostHalf, SteelTint, 0, 1, 0, 1);
+        }
+    }
+    return Panels;
+}
 } // namespace
 
 void BuildSuzukaScenery(
@@ -115,8 +221,10 @@ void BuildSuzukaScenery(
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens, CatchFences;
     TArray<FTransform> FerrisWheels, PitBuildings, ControlTowers, MainStands, BankStands;
     TArray<FTransform> StartGantries, BridgeArches;
-    TArray<FTransform> NearCedar, NearPine, NearMaple, FarCedar, FarPine, FarMaple, Shrubs;
+    TArray<FTransform> NearCedar, NearPine, NearMaple, NearBirch, MidCedar, MidPine, MidMaple, MidBirch, FarCedar, FarPine, FarMaple, Shrubs;
+    TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSuzuka;
     TArray<FSuzukaExclusionCircle> ForestExclusions;
+    int32 SplineCatchFencePanels = 0;
 
     // -----------------------------------------------------------------------
     // 1. Knockable FIA 150 / 100 / 50 m Brake Distance Marker Boards
@@ -254,23 +362,91 @@ void BuildSuzukaScenery(
             BridgeArches.Emplace(FRotator(0.0, BrgYaw, 0.0), ArchBase, FVector(1.0, ArchScaleY, 1.0));
         }
 
-        // 4c. Crossover Bridge Wire Safety Catch-Fencing atop BOTH 1.35 m concrete parapet walls
+        // 4c. Wave 2A: Continuous Gap-Free Spline-Aligned Curved Wire Catch-Fencing (M_Wire + tension cables)
+        //     atop BOTH 1.35 m Crossover Bridge concrete parapet walls AND Main Straight / Casio spectator barriers!
         {
-            const int32 FenceI0 = FMath::Clamp(Survey.SampleIndex((SuzukaMeta::OverpassStartM - 4.0) * 100.0), 0, N - 1);
-            const int32 FenceI1 = FMath::Clamp(Survey.SampleIndex((SuzukaMeta::OverpassEndM + 4.0) * 100.0), 0, N - 1);
-            for (int32 Row = FenceI0; Row <= FenceI1; Row += 2) // 4.0 m module = 2 samples
+            FBatch WireBatch, SteelBatch;
+            // Crossover Bridge (BOTH parapet walls, zero gaps across curved/sloped bridge deck!)
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(
+                WireBatch, SteelBatch, Survey,
+                SuzukaMeta::OverpassStartM - 10.0, SuzukaMeta::OverpassEndM + 10.0,
+                0, 134.0, 245.0, 46.0, 46.0);
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(
+                WireBatch, SteelBatch, Survey,
+                SuzukaMeta::OverpassStartM - 10.0, SuzukaMeta::OverpassEndM + 10.0,
+                1, 134.0, 245.0, 46.0, 46.0);
+
+            // Main Straight & Casio/T1 spectator FIA Grade 1 catch fencing (atop 112 cm Armco/pit wall)
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(WireBatch, SteelBatch, Survey, 5530.0, 5806.0, 0, 112.0, 255.0, 46.0, 46.0);
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(WireBatch, SteelBatch, Survey,    0.0,  390.0, 0, 112.0, 255.0, 46.0, 46.0);
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(WireBatch, SteelBatch, Survey, 5545.0, 5806.0, 1, 112.0, 255.0, 46.0, 46.0);
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(WireBatch, SteelBatch, Survey,    0.0,  225.0, 1, 112.0, 255.0, 46.0, 46.0);
+            SplineCatchFencePanels += SuzukaAppendSplineCatchFence(WireBatch, SteelBatch, Survey, 5160.0, 5480.0, 0, 112.0, 255.0, 46.0, 46.0);
+
+            if (!WireBatch.Indices.IsEmpty() || !SteelBatch.Indices.IsEmpty())
             {
-                const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-                for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+                auto* FenceComp = NewObject<UProceduralMeshComponent>(&Track, TEXT("SuzukaCatchFenceMesh"));
+                FenceComp->SetMobility(EComponentMobility::Static);
+                FenceComp->SetupAttachment(VisualRoot);
+                FenceComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                FenceComp->SetGenerateOverlapEvents(false);
+                FenceComp->SetCanEverAffectNavigation(false);
+                FenceComp->SetCastShadow(false);
+                FenceComp->bVisibleInRayTracing = false;
+                FenceComp->bAffectDistanceFieldLighting = false;
+                FenceComp->SetCachedMaxDrawDistance(110000.0f);
+                if (!WireBatch.Indices.IsEmpty())
                 {
-                    const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-                    const double ParapetCenter = double(SideSign) * (Survey.Wall(Row, SideIdx) + 24.0);
-                    const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, ParapetCenter, 134.0);
-                    // OBJ -Y becomes UE +Y (TrackRight): left wall (SideSign < 0) needs Yaw (lean +Right=inward);
-                    // right wall (SideSign > 0) needs Yaw + 180 (lean -Right=inward)!
-                    // Wait: verify both walls lean inward over bridge tarmac!
-                    const double FenceYaw = Yaw + (SideSign < 0 ? 180.0 : 0.0);
-                    CatchFences.Emplace(FRotator(0.0, FenceYaw, 0.0), Pos, FVector::OneVector);
+                    WireBatch.Publish(FenceComp, false, 0);
+                    if (auto* WireMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/MI_CatchFenceWire.MI_CatchFenceWire")))
+                        FenceComp->SetMaterial(0, WireMat);
+                }
+                if (!SteelBatch.Indices.IsEmpty())
+                {
+                    SteelBatch.Publish(FenceComp, false, 1);
+                    if (auto* SteelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaArmco.M_SuzukaArmco")))
+                        FenceComp->SetMaterial(1, SteelMat);
+                }
+                FenceComp->RegisterComponent();
+            }
+        }
+
+        // 4c-2. Wave 2A: Continuous FIA-Style Non-Trademarked Trackside Armco Sponsor Boards along Suzuka!
+        // Placed flush on the track-facing concrete wall face (Wall - 5.5 cm, zero collision, zero tyre-zone overlap!)
+        {
+            struct FSuzukaSponsorRun { double StartM; double EndM; int32 SideIdx; };
+            static constexpr FSuzukaSponsorRun SponsorRuns[] = {
+                {5540.0, 5798.0, 0}, // Main Straight left
+                {  14.0,  375.0, 0}, // Main Straight post-S/F left
+                { 820.0, 1480.0, 0}, // S-Curves left inner/outer concrete wall
+                {1540.0, 1980.0, 0}, // Dunlop -> Degner left concrete wall
+                {2920.0, 3440.0, 1}, // 200R -> Spoon approach right
+                {4080.0, 4560.0, 0}, // Back Straight left approaching Crossover Bridge
+                {4120.0, 4560.0, 1}, // Back Straight right approaching Crossover Bridge
+                {4820.0, 5140.0, 0}, // 130R -> Casio Triangle left
+            };
+            int32 BoardSeq = 0;
+            for (const FSuzukaSponsorRun& Run : SponsorRuns)
+            {
+                const int32 SideSign = (Run.SideIdx == 0) ? -1 : +1;
+                for (double StM = Run.StartM; StM <= Run.EndM; StM += 6.15)
+                {
+                    const int32 R0 = Survey.SampleIndex(WrapStationCm(StM));
+                    const int32 R1 = Survey.SampleIndex(WrapStationCm(StM + 6.0));
+                    const double Lat0 = double(SideSign) * FMath::Max(Survey.Width(R0) + 250.0, Survey.Wall(R0, Run.SideIdx) - 5.5);
+                    const double Lat1 = double(SideSign) * FMath::Max(Survey.Width(R1) + 250.0, Survey.Wall(R1, Run.SideIdx) - 5.5);
+                    const FVector P0 = SuzukaRoadOffsetSurface(Survey, R0, Lat0, 5.0);
+                    const FVector P1 = SuzukaRoadOffsetSurface(Survey, R1, Lat1, 5.0);
+                    const FVector Mid = 0.5 * (P0 + P1);
+                    const FRotator Rot = (P1 - P0).GetSafeNormal().Rotation();
+                    const FTransform Xf(FRotator(FMath::Clamp(Rot.Pitch, -14.0, 14.0), Rot.Yaw, 0.0), Mid, FVector::OneVector);
+                    switch (BoardSeq++ % 4)
+                    {
+                    case 0: SponsorSuzuka.Add(Xf);     break;
+                    case 1: SponsorUnrealTour.Add(Xf); break;
+                    case 2: SponsorGPSeries.Add(Xf);   break;
+                    default: SponsorChrono.Add(Xf);    break;
+                    }
                 }
             }
         }
@@ -456,31 +632,43 @@ void BuildSuzukaScenery(
             Occupied.Add(Key);
             ++TotalTreeCount;
 
-            const double ScaleZ = HeightCm / 1200.0;
+            const double BorderM = SuzukaMask.BorderDistM(X, Y);
+            const bool bUseBotanical = bCastShadow || (BorderM < 115.0);
+            const double ScaleZ = bUseBotanical ? (HeightCm / 1000.0) : (HeightCm / 1200.0);
             const double ScaleXY = ScaleZ * Rng.FRandRange(0.84, 1.16);
             const FRotator Rot(Rng.FRandRange(-2.0, 2.0), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.0, 2.0));
             // Embed root -65 cm into Mie hillside terrain so zero trunks ever float on slopes
             const FVector Loc(X, Y, GroundCm - 65.0);
 
             const float SpeciesRoll = Rng.FRand();
-            // 58% Japanese Cedar, 28% Japanese Pine, 14% Japanese Autumn Maple/Ginkgo accent!
+            // Wave 2A: Near-track (< 75 m) shadow-casting + Mid-ground (75..115 m) shadowless Sketchfab CC-BY
+            // Japanese Sugi Cedar, Scots Pine, Desaturated Autumn Maple & Silver Birch; distant (>= 115 m) Mie canopy!
             if (SpeciesRoll < 0.14f)
             {
                 const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.96, ScaleXY * 0.96, ScaleZ * 0.88));
                 if (bCastShadow) NearMaple.Add(Xf);
+                else if (bUseBotanical) MidMaple.Add(Xf);
                 else FarMaple.Add(Xf);
                 ++OutStats.AutumnMaples;
             }
-            else if (SpeciesRoll < 0.42f)
+            else if (bUseBotanical && SpeciesRoll < 0.20f)
+            {
+                const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.92, ScaleXY * 0.92, ScaleZ * 0.92));
+                if (bCastShadow) NearBirch.Add(Xf);
+                else MidBirch.Add(Xf);
+            }
+            else if (SpeciesRoll < 0.44f)
             {
                 const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                 if (bCastShadow) NearPine.Add(Xf);
+                else if (bUseBotanical) MidPine.Add(Xf);
                 else FarPine.Add(Xf);
             }
             else
             {
                 const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                 if (bCastShadow) NearCedar.Add(Xf);
+                else if (bUseBotanical) MidCedar.Add(Xf);
                 else FarCedar.Add(Xf);
             }
 
@@ -628,14 +816,26 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaCatchFence.SM_SuzukaCatchFence"),                   CatchFences,    false, 65000, 95000, false, false);
 
-    // Japanese Autumn Afternoon Foliage (100% Solid Opaque Nanite ISM, <= 7,500 trees!)
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapaneseCedar.SM_SuzukaJapaneseCedar"), NearCedar, true,  0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapanesePine.SM_SuzukaJapanesePine"),   NearPine,  true,  0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaAutumnMaple.SM_SuzukaAutumnMaple"),     NearMaple, true,  0, 0, false, false);
+    // Wave 2A: Near-track (< 75 m) Shadow-Casting + Mid-ground (75..115 m) Shadowless Curated Sketchfab CC-BY
+    // Botanical Japanese Sugi Cedar, Scots Pine, Desaturated Autumn Maple & Silver Birch + Distant (>= 115 m) Mie Canopy!
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSugiCedar.SM_BotanicalSugiCedar"),     NearCedar, true,  0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,  true,  0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), NearMaple, true,  0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), NearBirch, true,  0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSugiCedar.SM_BotanicalSugiCedar"),     MidCedar,  false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     MidPine,   false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), MidMaple,  false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirch,  false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapaneseCedar.SM_SuzukaJapaneseCedar"), FarCedar,  false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapanesePine.SM_SuzukaJapanesePine"),   FarPine,   false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaAutumnMaple.SM_SuzukaAutumnMaple"),     FarMaple,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaShrub.SM_SuzukaShrub"),                 Shrubs,    false, 55000, 82000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),             Shrubs,    false, 55000, 82000, false, false);
+
+    // Wave 2A FIA Trackside Non-Trademarked Armco Sponsor Boards (Nanite ISM, zero collision)
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_UnrealTour.SM_SponsorBoard_UnrealTour"), SponsorUnrealTour, true, 95000, 140000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_GPSeries.SM_SponsorBoard_GPSeries"),     SponsorGPSeries,   true, 95000, 140000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Chrono.SM_SponsorBoard_Chrono"),         SponsorChrono,     true, 95000, 140000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Suzuka.SM_SponsorBoard_Suzuka"),         SponsorSuzuka,     true, 95000, 140000, false, false);
 
     // Wave 1: Dense Static Zero-Shimmer 3D Near-Track Nanite Grass & Verge Tufts (35k-55k instances)
     // Concentrated strictly in the 0.3-14 m verge corridor & 0.15-2.1 m barrier/kerb/gravel-foot seam,
@@ -753,12 +953,12 @@ void BuildSuzukaScenery(
     OutStats.ArmcoPosts = ArmcoPosts.Num();
     OutStats.DrainageGrates = DrainageGrates.Num();
     OutStats.BigScreens = BigScreens.Num();
-    OutStats.BridgeCatchFences = CatchFences.Num();
+    OutStats.BridgeCatchFences = CatchFences.Num() + SplineCatchFencePanels;
     OutStats.FerrisWheels = FerrisWheels.Num();
     OutStats.Landmarks = FerrisWheels.Num() + PitBuildings.Num() + ControlTowers.Num()
         + MainStands.Num() + BankStands.Num() + StartGantries.Num() + BridgeArches.Num();
-    OutStats.NearTrees = NearCedar.Num() + NearPine.Num() + NearMaple.Num();
-    OutStats.FarTrees = FarCedar.Num() + FarPine.Num() + FarMaple.Num();
+    OutStats.NearTrees = NearCedar.Num() + NearPine.Num() + NearMaple.Num() + NearBirch.Num();
+    OutStats.FarTrees = MidCedar.Num() + MidPine.Num() + MidMaple.Num() + MidBirch.Num() + FarCedar.Num() + FarPine.Num() + FarMaple.Num();
     OutStats.Shrubs = Shrubs.Num();
 
     UE_LOG(LogTemp, Display,

@@ -242,7 +242,7 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 	TVertexInstanceAttributesRef<float> BinormalSigns = Attrs.GetVertexInstanceBinormalSigns();
 	TVertexInstanceAttributesRef<FVector4f> Colors = Attrs.GetVertexInstanceColors();
 	TVertexInstanceAttributesRef<FVector2f> UVs = Attrs.GetVertexInstanceUVs();
-	UVs.SetNumChannels(bIsNearTerrain ? 2 : 1);
+	UVs.SetNumChannels(2);
 	TPolygonGroupAttributesRef<FName> PolyGroupMatNames = Attrs.GetPolygonGroupMaterialSlotNames();
 
 	TArray<FStaticMaterial>& StaticMaterials = StaticMesh->GetStaticMaterials();
@@ -296,10 +296,7 @@ bool CookBucketToStaticMesh(const FCookTileBucket& Bucket, const FString& DestRo
 			Tangents[VIID] = V.Tangent;
 			BinormalSigns[VIID] = 1.0f;
 			UVs.Set(VIID, 0, V.UV);
-			if (bIsNearTerrain)
-			{
-				UVs.Set(VIID, 1, V.UV1);
-			}
+			UVs.Set(VIID, 1, V.UV1);
 			// StaticMeshBuilder encodes VertexInstanceColors via FLinearColor::ToFColor(true) (sRGB).
 			// FLinearColor(FColor) applies the exact inverse (sRGB -> Linear) so the cooked
 			// GPU FColorVertexBuffer / Nanite vertex colors match ProceduralMesh's Tint.ToFColor(false)
@@ -477,6 +474,7 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 			const float ShiftedZ = float(double(V[2]) + Elev.GroundElevationCm(V[0], V[1]));
 			LD.Verts[I].Pos = FVector3f(V[0], V[1], ShiftedZ);
 			LD.Verts[I].UV = (Id == 55) ? FVector2f(V[0] / 1200.f, V[1] / 1200.f) : FVector2f(V[3], V[4]);
+			LD.Verts[I].UV1 = FVector2f(V[2], 0.0f);
 			LD.Verts[I].Color = ByteColor;
 			if (!bGlass) MaskBatch.Points.Emplace(V[0], V[1], ShiftedZ); // Matches CircuitVenue.cpp shifted Z for GroundMask
 		}

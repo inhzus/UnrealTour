@@ -83,6 +83,112 @@ int32 SpaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticMesh
     ISM->RegisterComponent();
     return Transforms.Num();
 }
+
+// Wave 2A: Continuous gap-free spline-aligned FIA Grade 1 wire catch fencing (M_Wire + galvanized posts/cables)
+void SpaAppendSplineCatchFence(
+    FBatch& WireBatch,
+    FBatch& SteelBatch,
+    const FTourCircuitSurvey& Survey,
+    double StartM,
+    double EndM,
+    int32 SideIdx,
+    double BaseZOffsetCm,
+    double VerticalHeightCm,
+    double OverhangInCm,
+    double OverhangUpCm)
+{
+    const int32 N = Survey.NumSamples();
+    const double LenM = Survey.LengthCm * 0.01;
+    auto WrapRow = [&](double StM) -> int32
+    {
+        double M = FMath::Fmod(StM, LenM);
+        if (M < 0.0) M += LenM;
+        return Survey.SampleIndex(M * 100.0);
+    };
+    const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+    const FLinearColor WireTint(0.54f, 0.56f, 0.58f);
+    const FLinearColor SteelTint(0.46f, 0.48f, 0.50f);
+
+    auto AddUVQuad = [](FBatch& B, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
+                        const FLinearColor& Col, double U0, double U1, double V0, double V1)
+    {
+        B.Quad(P0, P1, P2, P3, Col);
+        B.UVs.Emplace(U0, V0);
+        B.UVs.Emplace(U1, V0);
+        B.UVs.Emplace(U1, V1);
+        B.UVs.Emplace(U0, V1);
+        B.UV1.Emplace(V0 * 100.0, 0.0);
+        B.UV1.Emplace(V0 * 100.0, 0.0);
+        B.UV1.Emplace(V1 * 100.0, 0.0);
+        B.UV1.Emplace(V1 * 100.0, 0.0);
+    };
+
+    auto AddCableRibbon = [&](const FVector& A, const FVector& B, double HalfThickCm)
+    {
+        const FVector ZOff(0.0, 0.0, HalfThickCm);
+        AddUVQuad(SteelBatch, A - ZOff, B - ZOff, B + ZOff, A + ZOff, SteelTint, 0.0, 1.0, 0.4, 0.6);
+        AddUVQuad(SteelBatch, B - ZOff, A - ZOff, A + ZOff, B + ZOff, SteelTint, 0.0, 1.0, 0.4, 0.6);
+    };
+
+    const int32 Steps = FMath::Max(1, FMath::CeilToInt((EndM - StartM) / 2.0));
+    double UAccum = 0.0;
+    for (int32 S = 0; S < Steps; ++S)
+    {
+        const double M0 = StartM + double(S) * 2.0;
+        const double M1 = FMath::Min(EndM, M0 + 2.0);
+        if (M1 <= M0 + 0.1) continue;
+        const int32 R0 = WrapRow(M0);
+        const int32 R1 = WrapRow(M1);
+        const double Lat0 = double(SideSign) * (Survey.Wall(R0, SideIdx) + 22.0);
+        const double Lat1 = double(SideSign) * (Survey.Wall(R1, SideIdx) + 22.0);
+        const double InLat0 = double(SideSign) * (Survey.Wall(R0, SideIdx) + 22.0 - OverhangInCm);
+        const double InLat1 = double(SideSign) * (Survey.Wall(R1, SideIdx) + 22.0 - OverhangInCm);
+
+        const FVector B0 = SpaRoadOffsetSurface(Survey, R0, Lat0, BaseZOffsetCm);
+        const FVector B1 = SpaRoadOffsetSurface(Survey, R1, Lat1, BaseZOffsetCm);
+        const FVector T0 = B0 + FVector(0.0, 0.0, VerticalHeightCm);
+        const FVector T1 = B1 + FVector(0.0, 0.0, VerticalHeightCm);
+        const FVector O0 = SpaRoadOffsetSurface(Survey, R0, InLat0, BaseZOffsetCm + VerticalHeightCm + OverhangUpCm);
+        const FVector O1 = SpaRoadOffsetSurface(Survey, R1, InLat1, BaseZOffsetCm + VerticalHeightCm + OverhangUpCm);
+
+        const double SegLenM = FVector::Dist2D(B0, B1) * 0.01;
+        const double U0 = UAccum;
+        const double U1 = UAccum + SegLenM * 0.85;
+        UAccum = U1;
+
+        // Continuous gap-free M_Wire vertical & inward-overhang mesh panels (two-sided in M_Wire!)
+        AddUVQuad(WireBatch, B0, B1, T1, T0, WireTint, U0, U1, 0.0, VerticalHeightCm * 0.0085);
+        AddUVQuad(WireBatch, T0, T1, O1, O0, WireTint, U0, U1, 0.0, 0.65);
+
+        // Continuous galvanized horizontal tension cables (8 vertical + 2 overhang)
+        for (int32 C = 0; C <= 7; ++C)
+        {
+            const double Frac = double(C) / 7.0;
+            const double Thick = (C == 0 || C == 7) ? 3.2 : 1.6;
+            AddCableRibbon(FMath::Lerp(B0, T0, Frac), FMath::Lerp(B1, T1, Frac), Thick);
+        }
+        AddCableRibbon(FMath::Lerp(T0, O0, 0.5), FMath::Lerp(T1, O1, 0.5), 1.6);
+        AddCableRibbon(O0, O1, 2.6);
+
+        // Vertical galvanized steel stanchion post + inward cantilever strut every 4 m
+        if ((S % 2) == 0 || S == Steps - 1)
+        {
+            const FVector Fwd = (B1 - B0).GetSafeNormal2D();
+            const FVector PostHalf = Fwd * 4.5;
+            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+            const FVector DepthHalf = Right * 5.0;
+            // 4-sided stanchion shaft from B0 - 20 cm to T0
+            const FVector PBase = B0 - FVector(0.0, 0.0, 20.0);
+            AddUVQuad(SteelBatch, PBase - PostHalf + DepthHalf, PBase + PostHalf + DepthHalf, T0 + PostHalf + DepthHalf, T0 - PostHalf + DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, PBase + PostHalf - DepthHalf, PBase - PostHalf - DepthHalf, T0 - PostHalf - DepthHalf, T0 + PostHalf - DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, PBase - PostHalf - DepthHalf, PBase - PostHalf + DepthHalf, T0 - PostHalf + DepthHalf, T0 - PostHalf - DepthHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, PBase + PostHalf + DepthHalf, PBase + PostHalf - DepthHalf, T0 + PostHalf - DepthHalf, T0 + PostHalf + DepthHalf, SteelTint, 0, 1, 0, 1);
+            // Angled inward cantilever arm (T0 -> O0)
+            AddUVQuad(SteelBatch, T0 - PostHalf, T0 + PostHalf, O0 + PostHalf, O0 - PostHalf, SteelTint, 0, 1, 0, 1);
+            AddUVQuad(SteelBatch, T0 + PostHalf, T0 - PostHalf, O0 - PostHalf, O0 + PostHalf, SteelTint, 0, 1, 0, 1);
+        }
+    }
+}
 } // namespace
 
 void BuildSpaScenery(
@@ -103,7 +209,8 @@ void BuildSpaScenery(
     TArray<FTransform> TyreBelts, MarshalLEDs, PitWallStands, PitSpeedSigns, StartPods;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> EauRougeStands, MainStands, F1Pits, ControlTowers, EndurancePits, StartGantries;
-    TArray<FTransform> NearSpruce, NearPine, FarSpruce, FarPine, Shrubs;
+    TArray<FTransform> NearSpruce, NearPine, NearBirch, MidSpruce, MidPine, MidBirch, FarSpruce, FarPine, Shrubs;
+    TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSpa;
     TArray<FSpaExclusionBox> ForestExclusions;
 
     auto WrapStationCm = [&](double StationM) -> double
@@ -394,20 +501,32 @@ void BuildSpaScenery(
             const double GroundCm = EvalTerrainZCm(Survey, TerrainEval, X, Y, FallbackM * 100.0);
             Occupied.Add(Key);
 
-            const double ScaleZ = HeightCm / 1200.0;
+            const double BorderM = SpaMask.BorderDistM(X, Y);
+            const bool bUseBotanical = bCastShadow || (BorderM < 112.0);
+            const double ScaleZ = bUseBotanical ? (HeightCm / 1000.0) : (HeightCm / 1200.0);
             const double ScaleXY = ScaleZ * Rng.FRandRange(0.84, 1.18);
             const FRotator Rot(Rng.FRandRange(-2.2, 2.2), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.2, 2.2));
             // Embed root 55 cm into sculpted P2 Ardennes hillsides so steep 40+ deg cuttings never show floating trunks
             const FVector Loc(X, Y, GroundCm - 55.0);
-            const bool bPine = Rng.FRand() < 0.28; // 72% tall conical Norway Spruce, 28% Scots Pine
+            const float SpeciesRoll = Rng.FRand();
             if (bCastShadow)
             {
-                if (bPine) NearPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                // Wave 2A Near-track (< 75 m) shadow-casting Sketchfab CC-BY realistic botanical species!
+                if (SpeciesRoll < 0.14f) NearBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.92, ScaleXY * 0.92, ScaleZ * 0.94));
+                else if (SpeciesRoll < 0.44f) NearPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                 else NearSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+            }
+            else if (bUseBotanical)
+            {
+                // Wave 2A Mid-ground (75..112 m) shadowless Sketchfab CC-BY botanical species (zero cartoon cones near track!)
+                if (SpeciesRoll < 0.12f) MidBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.92, ScaleXY * 0.92, ScaleZ * 0.94));
+                else if (SpeciesRoll < 0.42f) MidPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                else MidSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             }
             else
             {
-                if (bPine) FarPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                // Distant (>= 112 m) high-stability opaque smooth-bent-normal Ardennes hillside canopy
+                if (SpeciesRoll < 0.28f) FarPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                 else FarSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             }
 
@@ -422,7 +541,7 @@ void BuildSpaScenery(
                     if (bSCov)
                     {
                         const double SGroundCm = EvalTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
-                        const double SS = Rng.FRandRange(0.75, 1.45);
+                        const double SS = Rng.FRandRange(0.75, 1.35);
                         Shrubs.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0),
                                        FVector(SX, SY, SGroundCm - 22.0),
                                        FVector(SS, SS, SS * Rng.FRandRange(0.8, 1.2)));
@@ -561,12 +680,112 @@ void BuildSpaScenery(
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaEndurancePits.SM_SpaEndurancePits"),       EndurancePits,  true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaStartGantry.SM_SpaStartGantry"),           StartGantries,  true, 0, 0, false, true);
 
-    // P1.3 Ardennes 3D Conifer Pine Forest Belts (100% Solid Opaque Nanite ISM, zero alpha-mask cost!)
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesSpruce.SM_SpaArdennesSpruce"), NearSpruce, true,  0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesPine.SM_SpaArdennesPine"),     NearPine,   true,  0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesSpruce.SM_SpaArdennesSpruce"), FarSpruce,  false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesPine.SM_SpaArdennesPine"),     FarPine,    false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesShrub.SM_SpaArdennesShrub"),   Shrubs,     false, 55000, 82000, false, false);
+    // Wave 2A: Continuous Gap-Free FIA Grade 1 Wire Catch Fencing along Main Straight, La Source,
+    // Eau Rouge/Raidillon & Bus Stop (M_Wire mesh + tension cables + galvanized stanchions!)
+    {
+        FBatch WireBatch, SteelBatch;
+        struct FSpaFenceSpan { double StartM; double EndM; int32 SideIdx; };
+        static constexpr FSpaFenceSpan FenceSpans[] = {
+            {6805.0, 7003.0, 0}, // Main Straight left grandstand side (pre-S/F)
+            {   0.0,  225.0, 0}, // Main Straight left grandstand side (post-S/F)
+            {6815.0, 7003.0, 1}, // Main Straight right F1 pit wall (pre-S/F)
+            {   0.0,  185.0, 1}, // Main Straight right F1 pit wall (post-S/F)
+            { 225.0,  385.0, 0}, // La Source Hairpin outer grandstand
+            { 735.0, 1075.0, 0}, // Eau Rouge / Raidillon left iconic hillside grandstand & wall
+            { 745.0, 1035.0, 1}, // Eau Rouge / Raidillon right valley climb
+            {6565.0, 6795.0, 0}, // Bus Stop Chicane left stadium
+            {6565.0, 6785.0, 1}, // Bus Stop Chicane right stadium
+        };
+        for (const FSpaFenceSpan& Sp : FenceSpans)
+        {
+            SpaAppendSplineCatchFence(WireBatch, SteelBatch, Survey, Sp.StartM, Sp.EndM, Sp.SideIdx, 112.0, 260.0, 48.0, 48.0);
+        }
+        if (!WireBatch.Indices.IsEmpty() || !SteelBatch.Indices.IsEmpty())
+        {
+            auto* FenceComp = NewObject<UProceduralMeshComponent>(&Track, TEXT("SpaCatchFenceMesh"));
+            FenceComp->SetMobility(EComponentMobility::Static);
+            FenceComp->SetupAttachment(VisualRoot);
+            FenceComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            FenceComp->SetGenerateOverlapEvents(false);
+            FenceComp->SetCanEverAffectNavigation(false);
+            FenceComp->SetCastShadow(false);
+            FenceComp->bVisibleInRayTracing = false;
+            FenceComp->bAffectDistanceFieldLighting = false;
+            FenceComp->SetCachedMaxDrawDistance(110000.0f);
+            if (!WireBatch.Indices.IsEmpty())
+            {
+                WireBatch.Publish(FenceComp, false, 0);
+                if (auto* WireMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/MI_CatchFenceWire.MI_CatchFenceWire")))
+                    FenceComp->SetMaterial(0, WireMat);
+            }
+            if (!SteelBatch.Indices.IsEmpty())
+            {
+                SteelBatch.Publish(FenceComp, false, 1);
+                if (auto* SteelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco")))
+                    FenceComp->SetMaterial(1, SteelMat);
+            }
+            FenceComp->RegisterComponent();
+        }
+    }
+
+    // Wave 2A: Continuous FIA-Style Non-Trademarked Trackside Armco Sponsor Boards along Spa Straights & Corners
+    // Placed flush on the track-facing concrete wall face (Wall - 5.5 cm, zero collision, zero tyre-zone overlap!)
+    {
+        struct FSpaSponsorRun { double StartM; double EndM; int32 SideIdx; };
+        static constexpr FSpaSponsorRun SponsorRuns[] = {
+            {6820.0, 6996.0, 0}, // Main Straight left
+            {  12.0,  192.0, 0}, // Main Straight post-S/F left
+            { 370.0,  640.0, 0}, // La Source exit -> Endurance descent left
+            { 735.0, 1030.0, 0}, // Eau Rouge / Raidillon left wall
+            { 865.0, 1025.0, 1}, // Raidillon right wall (past tyre barrier)
+            {1120.0, 2060.0, 0}, // Kemmel Straight left
+            {1150.0, 2040.0, 1}, // Kemmel Straight right
+            {3560.0, 3810.0, 0}, // Pouhon inner concrete wall
+            {6180.0, 6540.0, 0}, // Blanchimont -> Bus Stop braking zone left
+        };
+        int32 BoardSeq = 0;
+        for (const FSpaSponsorRun& Run : SponsorRuns)
+        {
+            const int32 SideSign = (Run.SideIdx == 0) ? -1 : +1;
+            for (double StM = Run.StartM; StM <= Run.EndM; StM += 6.15)
+            {
+                const int32 R0 = Survey.SampleIndex(WrapStationCm(StM));
+                const int32 R1 = Survey.SampleIndex(WrapStationCm(StM + 6.0));
+                const double Lat0 = double(SideSign) * FMath::Max(Survey.Width(R0) + 250.0, Survey.Wall(R0, Run.SideIdx) - 5.5);
+                const double Lat1 = double(SideSign) * FMath::Max(Survey.Width(R1) + 250.0, Survey.Wall(R1, Run.SideIdx) - 5.5);
+                const FVector P0 = SpaRoadOffsetSurface(Survey, R0, Lat0, 5.0);
+                const FVector P1 = SpaRoadOffsetSurface(Survey, R1, Lat1, 5.0);
+                const FVector Mid = 0.5 * (P0 + P1);
+                const FRotator Rot = (P1 - P0).GetSafeNormal().Rotation();
+                const FTransform Xf(FRotator(FMath::Clamp(Rot.Pitch, -14.0, 14.0), Rot.Yaw, 0.0), Mid, FVector::OneVector);
+                switch (BoardSeq++ % 4)
+                {
+                case 0: SponsorSpa.Add(Xf);        break;
+                case 1: SponsorUnrealTour.Add(Xf); break;
+                case 2: SponsorGPSeries.Add(Xf);   break;
+                default: SponsorChrono.Add(Xf);    break;
+                }
+            }
+        }
+    }
+
+    // Wave 2A: Near-track (< 75 m) Shadow-Casting + Mid-ground (75..112 m) Shadowless Curated Sketchfab CC-BY
+    //          Botanical Trees + Distant (>= 112 m) Smooth-Bent-Normal Opaque Nanite Ardennes Forest Canopy!
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           NearSpruce, true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,   true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), NearBirch,  true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           MidSpruce,  false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     MidPine,    false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirch,   false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesSpruce.SM_SpaArdennesSpruce"), FarSpruce, false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesPine.SM_SpaArdennesPine"),     FarPine,   false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),             Shrubs,     false, 55000, 82000, false, false);
+
+    // Wave 2A FIA Trackside Armco Sponsor Boards (Nanite ISM, zero collision)
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_UnrealTour.SM_SponsorBoard_UnrealTour"), SponsorUnrealTour, true, 95000, 140000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_GPSeries.SM_SponsorBoard_GPSeries"),     SponsorGPSeries,   true, 95000, 140000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Chrono.SM_SponsorBoard_Chrono"),         SponsorChrono,     true, 95000, 140000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Spa.SM_SponsorBoard_Spa"),               SponsorSpa,        true, 95000, 140000, false, false);
 
     // Wave 1: Dense Static Zero-Shimmer 3D Near-Track Nanite Grass & Verge Tufts (35k-55k instances)
     // Concentrated strictly in the 0.3-14 m verge corridor & 0.15-2.1 m barrier/kerb/gravel-foot seam!
@@ -683,8 +902,8 @@ void BuildSpaScenery(
     OutStats.DrainageGrates = DrainageGrates.Num();
     OutStats.BigScreens = BigScreens.Num();
     OutStats.Landmarks = EauRougeStands.Num() + MainStands.Num() + F1Pits.Num() + ControlTowers.Num() + EndurancePits.Num() + StartGantries.Num();
-    OutStats.NearConifers = NearSpruce.Num() + NearPine.Num();
-    OutStats.FarConifers = FarSpruce.Num() + FarPine.Num();
+    OutStats.NearConifers = NearSpruce.Num() + NearPine.Num() + NearBirch.Num();
+    OutStats.FarConifers = MidSpruce.Num() + MidPine.Num() + MidBirch.Num() + FarSpruce.Num() + FarPine.Num();
     OutStats.Shrubs = Shrubs.Num();
 
     UE_LOG(LogTemp, Display,

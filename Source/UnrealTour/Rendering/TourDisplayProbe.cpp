@@ -138,8 +138,11 @@ void StartDisplayProbe(ATourDriver& Driver)
         }
 
         // -TourSequence -TourStability uses the same chase view at rest and under power.
+        // Hold brake on frames 1..154 so sloped starting grids (Spa, Suzuka) remain genuinely at rest.
         if (Stability)
         {
+            if (Frame==1)   Key(EKeys::S,true);
+            if (Frame==155) Key(EKeys::S,false);
             if (Frame==160) Key(EKeys::W,true);
             if ((Frame>=128 && Frame<144) || (Frame>=360 && Frame<376))
             {

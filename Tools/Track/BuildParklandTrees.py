@@ -24,6 +24,7 @@ Unreal leaf material. Outputs land in Saved/ParklandTrees/ (git ignored):
 """
 
 import json
+import os
 from pathlib import Path
 
 import bpy
@@ -63,6 +64,77 @@ TREES = {
         "textures": {
             "Bark_Base": ("bark_diffuse.jpeg", "base"),
             "Leaf_Base": ("branches_projection_diffuse.png", "base"),
+        },
+    },
+    # Wave 2A Curated CC-BY 4.0 Botanical Species (Silverstone, Spa-Francorchamps, Suzuka)
+    "SM_BotanicalSpruce": {
+        "uid": "a50a5df3164246a5af97992cec33a143",
+        "bark": ["bark08_0_bark08_0Mat_0"],
+        "leaves": ["spruce branch_1_spruce branch_1Mat_0"],
+        "height_m": 10.0,
+        "textures": {
+            "Bark_Base": ("bark08_0Mat_baseColor.png", "base"),
+            "Bark_Normal": ("bark08_0Mat_normal.png", "normal"),
+            "Leaf_Base": ("spruce_branch_1Mat_baseColor.png", "base"),
+        },
+    },
+    "SM_BotanicalScotsPine": {
+        "uid": "d45218a3fab349e5b1de040f29e7b6f9",
+        "bark": ["Tree_0_Tree_0Mat_0"],
+        "leaves": ["Tree_1_Tree_1Mat_0"],
+        "height_m": 10.0,
+        "textures": {
+            "Bark_Base": ("Tree_0Mat_baseColor.png", "base"),
+            "Bark_Normal": ("Tree_0Mat_normal.png", "normal"),
+            "Leaf_Base": ("Tree_1Mat_baseColor.png", "base"),
+            "Leaf_Normal": ("Tree_1Mat_normal.png", "normal"),
+        },
+    },
+    "SM_BotanicalSilverBirch": {
+        "uid": "aa842dffd9654d33b8b91170ce83c172",
+        "bark": ["bark11_0_bark11_0Mat_0"],
+        "leaves": ["birch leaf_1_birch leaf_1Mat_0"],
+        "height_m": 10.0,
+        "textures": {
+            "Bark_Base": ("bark11_0Mat_baseColor.png", "base"),
+            "Bark_Normal": ("bark11_0Mat_normal.png", "normal"),
+            "Leaf_Base": ("birch_leaf_1Mat_baseColor.png", "base"),
+            "Leaf_Normal": ("birch_leaf_1Mat_normal.png", "normal"),
+        },
+    },
+    "SM_BotanicalSugiCedar": {
+        "uid": "3f39aa5485e94477a36b435f7a1a8b54",
+        "bark": ["Tree_0_Tree_0Mat_0"],
+        "leaves": ["Tree_1_Tree_1Mat_0"],
+        "height_m": 10.0,
+        "textures": {
+            "Bark_Base": ("Tree_0Mat_baseColor.png", "base"),
+            "Bark_Normal": ("Tree_0Mat_normal.png", "normal"),
+            "Leaf_Base": ("Tree_1Mat_baseColor.png", "base"),
+            "Leaf_Normal": ("Tree_1Mat_normal.png", "normal"),
+        },
+    },
+    "SM_BotanicalAutumnMaple": {
+        "uid": "82383f9fe3eb477b96721adf573a5fcd",
+        "bark": ["SM_Maple1_MZRT_Maple1_MZRT_a_0"],
+        "leaves": ["SM_Maple1_MZRT_Maple1_MZRT_b_0"],
+        "height_m": 10.0,
+        "textures": {
+            "Bark_Base": ("Maple1_MZRT_a_baseColor.jpeg", "base"),
+            "Leaf_Base": ("Maple1_MZRT_b_baseColor.png", "base"),
+        },
+    },
+    "SM_BotanicalShrub": {
+        "uid": "e74c7156984542c2a4cdf6ce8a0c8e96",
+        "bark": ["Tree_0_Tree_0Mat_0"],
+        "leaves": ["Tree_1_Tree_1Mat_0"],
+        "height_m": 2.6,
+        "xy_scale": 1.38,
+        "textures": {
+            "Bark_Base": ("Tree_0Mat_baseColor.png", "base"),
+            "Bark_Normal": ("Tree_0Mat_normal.png", "normal"),
+            "Leaf_Base": ("Tree_1Mat_baseColor.png", "base"),
+            "Leaf_Normal": ("Tree_1Mat_normal.png", "normal"),
         },
     },
 }
@@ -141,16 +213,19 @@ def process(name, spec):
     if mats != ["Bark", "Leaves"]:
         raise SystemExit(f"{name}: expected Bark+Leaves material slots, got {mats}")
 
-    # Re-centre on the trunk base and normalise height to 10 m (Unreal 1000 cm).
+    # Re-centre on the trunk base and normalise height (10 m for trees, 2.6 m for shrub).
     pts = [tree.matrix_world @ v.co for v in me.vertices]
     lo_z = min(p.z for p in pts)
     hi_z = max(p.z for p in pts)
     height = hi_z - lo_z
-    foot = [p for p in pts if p.z <= lo_z + height * 0.04]
+    foot = [p for p in pts if p.z <= lo_z + height * 0.06] or pts
     cx = sum(p.x for p in foot) / len(foot)
     cy = sum(p.y for p in foot) / len(foot)
-    scale = 10.0 / height
-    me.transform(Matrix.Scale(scale, 4) @ Matrix.Translation((-cx, -cy, -lo_z)))
+    target_h = float(spec.get("height_m", 10.0))
+    xy_mul = float(spec.get("xy_scale", 1.0))
+    scale = target_h / height
+    scale_mat = Matrix.Diagonal((scale * xy_mul, scale * xy_mul, scale, 1.0))
+    me.transform(scale_mat @ Matrix.Translation((-cx, -cy, -lo_z)))
     me.update()
     tree.matrix_world = Matrix.Identity(4)
     pts = [v.co for v in me.vertices]
@@ -178,6 +253,7 @@ def process(name, spec):
     return {
         "name": name,
         "source_uid": spec["uid"],
+        "height_m": target_h,
         "triangles": triangles,
         "bounds_cm": bounds,
         "textures": textures,
@@ -186,9 +262,17 @@ def process(name, spec):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    wave2a_only = os.getenv("WAVE2A_ONLY") == "1"
     manifest = {}
     for name, spec in TREES.items():
+        if wave2a_only and not name.startswith("SM_Botanical"):
+            continue
+        pkg = SRC / spec["uid"]
+        if not (pkg / "scene.gltf").exists():
+            print(f"Skipping {name} (missing {pkg / 'scene.gltf'})")
+            continue
         manifest[name] = process(name, spec)
+    assert manifest, "No trees processed; download Sketchfab models first"
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print("Parkland trees written to", OUT)
 

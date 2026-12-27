@@ -43,6 +43,43 @@ rebuilds the masked leaf/bark materials and imports the Nanite static meshes.
 The original geometry and textures were modified for scale, atlas size and
 material response; no endorsement by the authors is implied.
 
+## Wave 2A botanical trees & woodland shrubs (Silverstone, Spa & Suzuka)
+
+Six further botanical species downloaded through Sketchfab's downloadable-model
+API (`Tools/Sketchfab/sketchfab.ps1`) on 2026-12-27 replace procedural prism
+trees and blobby fir/shrubs across Silverstone GP, Spa-Francorchamps and Suzuka
+GP. All six are licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/);
+raw downloads and `ATTRIBUTION.txt`/`ATTRIBUTION.json` records remain in
+git-ignored `Saved/Sketchfab/`, with attribution copies stored in
+`Docs/TrackUpgrade/sketchfab/`:
+
+- [Spruce](https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143)
+  by [evolveduk](https://sketchfab.com/evolveduk) — CC Attribution 4.0
+  (UID `a50a5df3164246a5af97992cec33a143`, `SM_BotanicalSpruce`).
+- [Pine Tree](https://sketchfab.com/3d-models/pine-tree-d45218a3fab349e5b1de040f29e7b6f9)
+  by [evolveduk](https://sketchfab.com/evolveduk) — CC Attribution 4.0
+  (UID `d45218a3fab349e5b1de040f29e7b6f9`, `SM_BotanicalScotsPine`).
+- [Birch tree](https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172)
+  by [evolveduk](https://sketchfab.com/evolveduk) — CC Attribution 4.0
+  (UID `aa842dffd9654d33b8b91170ce83c172`, `SM_BotanicalSilverBirch`).
+- [Fir tree](https://sketchfab.com/3d-models/fir-tree-3f39aa5485e94477a36b435f7a1a8b54)
+  by [evolveduk](https://sketchfab.com/evolveduk) — CC Attribution 4.0
+  (UID `3f39aa5485e94477a36b435f7a1a8b54`, `SM_BotanicalSugiCedar`).
+- [Maple tree](https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd)
+  by [MozzarellaARC (@mozzarellaARC)](https://sketchfab.com/mozzarellaARC) — CC Attribution 4.0
+  (UID `82383f9fe3eb477b96721adf573a5fcd`, `SM_BotanicalAutumnMaple`).
+- [Juniper](https://sketchfab.com/3d-models/juniper-e74c7156984542c2a4cdf6ce8a0c8e96)
+  by [evolveduk](https://sketchfab.com/evolveduk) — CC Attribution 4.0
+  (UID `e74c7156984542c2a4cdf6ce8a0c8e96`, `SM_BotanicalShrub`).
+
+`Tools/Track/BuildParklandTrees.py` normalizes each model to two slots (Bark +
+Leaves), re-centres it on the trunk base, scales trees to 10 m and shrubs to
+2.6 m, and caps textures at 1024 px. `Tools/Track/ImportParklandTrees.py`
+applies spherical bent canopy normals, Two-Sided Foliage SSS, mip-alpha
+coverage preservation, desaturated biome palettes, and Nanite `PreserveArea`.
+No endorsement by the authors is implied.
+
 ## Trackside props
 
 Four further Sketchfab models (all

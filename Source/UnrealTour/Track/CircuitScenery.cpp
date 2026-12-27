@@ -15,9 +15,9 @@ namespace
 struct FRoadside
 {
     // Near/mid-field 3D Nanite foliage (casts shadows)
-    TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Shrubs, Ledges, Folds;
+    TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Birches, Shrubs, Ledges, Folds;
     // Far rolling-hillcrest 3D Nanite foliage (no dynamic shadow map cost, full 3D Nanite volume)
-    TArray<FTransform> FarBeeches, FarOldOaks, FarFirs;
+    TArray<FTransform> FarBeeches, FarOldOaks, FarFirs, FarBirches;
     // Trackside props & farmland bales
     TArray<FTransform> TyreStacks, Cones, Extinguishers, HayRound, HaySquare;
     // True-3D Silverstone infield & venue architecture (Blender-crafted Nanite meshes)
@@ -28,13 +28,15 @@ struct FRoadside
     TArray<FTransform> TyreConveyorBelts, MarshalLEDPanels, PitWallStands;
     TArray<FTransform> PitSpeedSigns, StartLightPods, ArmcoPosts, DrainageGrates;
     TArray<FTransform> Hedgerows, ApexMarkers;
+    // Wave 2A FIA non-trademarked trackside Armco sponsor boards (4 rotating strips)
+    TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSilverstone;
     FRandomStream Variation{8349};
 
-    // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak.
+    // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak, 3 silver birch.
     void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0, bool bFar = false)
     {
         const bool Bush = Height < 350.;
-        const double Scale = Height / 1000.;
+        const double Scale = Bush ? (Height / 260.) : (Height / 1000.);
         const double Width = Scale * Variation.FRandRange(.80, 1.18);
         const FRotator Rotation(0, Variation.FRandRange(-180., 180.), 0);
         if (Bush)
@@ -45,6 +47,7 @@ struct FRoadside
         if (bFar)
         {
             if (Pine) FarFirs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            else if (Species == 3) FarBirches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
             else if (Species == 2) FarOldOaks.Emplace(Rotation, Root, FVector(Width, Width, Scale));
             else FarBeeches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
             return;
@@ -52,7 +55,7 @@ struct FRoadside
         if (Pine) Firs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
         else
         {
-            auto& Broadleaf = Species == 1 ? Oaks : Species == 2 ? OldOaks : Beeches;
+            auto& Broadleaf = Species == 1 ? Oaks : Species == 2 ? OldOaks : Species == 3 ? Birches : Beeches;
             Broadleaf.Emplace(Rotation, Root, FVector(Width, Width, Scale));
         }
     }
@@ -134,17 +137,18 @@ struct FRoadside
             return Asset;
         };
 
-        // 100% True 3D Nanite foliage (zero 2D billboards; EndCullCm=0 on all trees).
-        // Match Spa's 8,504-conifer setup: full VSM shadows with RT/DF disabled on foliage
-        // so 2,471 near trees do not bloat the HWRT TLAS or Global Distance Field.
-        BatchNanite(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), Firs, true, 0, 0, false, false);
+        // Wave 2A: 100% True 3D CC-BY Botanical Nanite foliage (retired blobby SM_AlpineFir & SM_VergeShrub!).
+        // Near trees cast static VSM shadows; distant trees (> 135 m) are shadowless for 4K 60+ FPS!
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), Firs, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_VergeShrub.SM_VergeShrub"), Shrubs, false, 75000, 95000, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), Birches, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"), Shrubs, false, 70000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), FarBeeches, false, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), FarOldOaks, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_AlpineFir.SM_AlpineFir"), FarFirs, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), FarFirs, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), FarBirches, false, 0, 0, false, false);
 
         // Natural stone ledges (Nanite) & non-Nanite trackside/farmland props (HISM)
         BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
@@ -218,10 +222,16 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/Furniture/SM_DrainageGrate.SM_DrainageGrate"), DrainageGrates, false, 24000, 38000, false, false);
         // P1.3 Outfield 3D British countryside hedgerows along Voronoi pasture borders (Nanite ISM, zero shadow cost)
         BatchNanite(TEXT("/Game/Track/Furniture/SM_HedgerowStrip.SM_HedgerowStrip"), Hedgerows, false, 160000, 240000, false, false);
+        // Wave 2A FIA Trackside Non-Trademarked Armco Sponsor Boards (Nanite ISM, zero collision)
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_UnrealTour.SM_SponsorBoard_UnrealTour"),   SponsorUnrealTour,  true, 95000, 140000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_GPSeries.SM_SponsorBoard_GPSeries"),       SponsorGPSeries,    true, 95000, 140000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_Chrono.SM_SponsorBoard_Chrono"),           SponsorChrono,      true, 95000, 140000, false, false);
+        BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_Silverstone.SM_SponsorBoard_Silverstone"), SponsorSilverstone, true, 95000, 140000, false, false);
 
-        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D fir=%d+%d beech=%d+%d oak=%d oldOak=%d+%d shrub=%d hedgerows=%d (0 billboards)"),
+        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D spruce=%d+%d beech=%d+%d oak=%d oldOak=%d+%d birch=%d+%d shrub=%d hedgerows=%d sponsorBoards=%d"),
                Firs.Num(), FarFirs.Num(), Beeches.Num(), FarBeeches.Num(),
-               Oaks.Num(), OldOaks.Num(), FarOldOaks.Num(), Shrubs.Num(), Hedgerows.Num());
+               Oaks.Num(), OldOaks.Num(), FarOldOaks.Num(), Birches.Num(), FarBirches.Num(), Shrubs.Num(), Hedgerows.Num(),
+               SponsorUnrealTour.Num() + SponsorGPSeries.Num() + SponsorChrono.Num() + SponsorSilverstone.Num());
         UE_LOG(LogTemp, Display, TEXT("TOUR fiaFurniture belts=%d ledPanels=%d pitStands=%d speedSigns=%d startPods=%d armcoPosts=%d grates=%d"),
                TyreConveyorBelts.Num(), MarshalLEDPanels.Num(), PitWallStands.Num(),
                PitSpeedSigns.Num(), StartLightPods.Num(), ArmcoPosts.Num(), DrainageGrates.Num());
@@ -1012,6 +1022,50 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
             Plants.ArmcoPosts.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
         }
     }
+
+    // Wave 2A: Continuous FIA-style non-trademarked trackside Armco sponsor boards along key Silverstone straights!
+    // Placed cleanly on the track-facing side of the outer Armco/concrete wall (Wall - 14 cm, zero collision, strictly outside road/kerbs!)
+    struct FSilverstoneSponsorRun { double StartM; double EndM; int32 Side; };
+    static constexpr FSilverstoneSponsorRun SponsorRuns[] = {
+        {   5.0,  220.0, -1 }, // Hamilton Straight left approach to Abbey
+        { 980.0, 1660.0, -1 }, // Wellington Straight outer Armco
+        {1020.0, 1580.0, +1 }, // Wellington Straight inner Armco
+        {2540.0, 2820.0, -1 }, // National Pit Straight approaching Copse
+        {3920.0, 4720.0, -1 }, // Hangar Straight left Armco
+        {3960.0, 4680.0, +1 }, // Hangar Straight right Armco
+        {5140.0, 5340.0, +1 }, // Stowe-to-Vale straight
+        {5620.0, 5880.0, -1 }, // Club exit onto Hamilton Straight
+    };
+    int32 BoardSeq = 0;
+    for (const FSilverstoneSponsorRun& Run : SponsorRuns)
+    {
+        for (double StM = Run.StartM; StM <= Run.EndM; StM += 6.15)
+        {
+            const int32 K = Course.Sample(StM * 100.0);
+            const int32 KNext = (K + 3) % Samples;
+            const double Wall = Course.Wall(K, Run.Side > 0 ? 1 : 0);
+            const double HalfW = Course.Width(K);
+            if (Wall > 3400.0 || Wall < HalfW + 380.0) continue;
+            const double Lat0 = Wall - 14.0;
+            const double Lat1 = FMath::Max(Course.Width(KNext) + 360.0, Course.Wall(KNext, Run.Side > 0 ? 1 : 0) - 14.0);
+            const FVector P0 = Course.Offset(K, double(Run.Side) * Lat0, 0.0);
+            const uint8 F = Mask.SampleFlags(P0.X, P0.Y);
+            if ((F & FVenueGroundMask::FlagRoad) != 0) continue;
+            if (Mask.BarrierDistM(P0.X, P0.Y) > 2.4) continue;
+            const double Z0 = Elev.GroundElevationCm(P0.X, P0.Y) + FieldHeight + 4.0;
+            const FVector P1 = Course.Offset(KNext, double(Run.Side) * Lat1, 0.0);
+            const double Z1 = Elev.GroundElevationCm(P1.X, P1.Y) + FieldHeight + 4.0;
+            const FRotator Rot = (FVector(P1.X, P1.Y, Z1) - FVector(P0.X, P0.Y, Z0)).GetSafeNormal().Rotation();
+            const FTransform Xf(FRotator(FMath::Clamp(Rot.Pitch, -8.0, 8.0), Rot.Yaw, 0.0), FVector(P0.X, P0.Y, Z0), FVector::OneVector);
+            switch (BoardSeq++ % 4)
+            {
+            case 0: Plants.SponsorSilverstone.Add(Xf); break;
+            case 1: Plants.SponsorUnrealTour.Add(Xf);  break;
+            case 2: Plants.SponsorGPSeries.Add(Xf);    break;
+            default: Plants.SponsorChrono.Add(Xf);     break;
+            }
+        }
+    }
 }
 
 // P1.3: Scatter 3D Nanite British hawthorn hedgerow strips right along M_Verge's exact
@@ -1277,18 +1331,16 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         const double Dist = Land.Distance(Site.X, Site.Y);
         const FVector Root(Site.X, Site.Y, TerrainSurfaceZCm(Site.X, Site.Y, GroundMask, Dist, bIn) - 10.);
         const double Height = Random.FRandRange(700., 1580.);
-        const bool bPine = Random.FRand() < 0.08;
-        // English parkland mix: beech & old oak carry the bulk at ~6-7k tris (Nanite),
-        // while the dense 96k-tri English Oak hero tree is kept to ~4% of near sites.
+        const bool bPine = Random.FRand() < 0.14;
+        // Wave 2A realistic British parkland mix: beech, old oak, silver birch & botanical spruce
         int32 Species = 0;
         if (!bPine)
         {
             const double Pick = Random.FRand();
-            Species = Pick < 0.04 ? 1 : (Pick < 0.50 ? 2 : 0);
+            Species = Pick < 0.05 ? 1 : (Pick < 0.27 ? 3 : (Pick < 0.64 ? 2 : 0));
         }
-        // Extend shadow-casting tree belts out to 650 m so trackside trees visible behind
-        // Stowe, Club, and Copse stay grounded on turf; distant hillcrest rings remain shadowless.
-        const bool bFarSite = !bIn && Dist > 65000.;
+        // Wave 2A distant shadow culling > ~135 m preserves 4K 60+ FPS while keeping near trackside shadows crisp!
+        const bool bFarSite = !bIn && Dist > 13500.;
         Plants.Plant(Root, Height, bPine, Species, bFarSite);
 
         // Add natural 3D hedgerow shrubs around near/mid woodland edges.

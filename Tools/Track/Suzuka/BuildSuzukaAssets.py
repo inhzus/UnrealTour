@@ -214,9 +214,10 @@ class ObjBuilder:
                 uv2 = (0.5 + 0.5 * math.cos(a1), 0.5 + 0.5 * math.sin(a1))
             self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
 
-    def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=6, is_needle=True):
-        """Solid organic tapered trunk or foliage bough volume for Nanite.
-        UV.x = baked light/AO [0.18..0.99]; UV.y = zone_v (0.08=bark, 0.30=cedar, 0.52=pine, 0.72=autumn maple, 0.90=shrub).
+    def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 620.0)):
+        """Wave 2A: Smooth organic bent-normal foliage volume for distant (>100 m) Nanite canopy!
+        Computes smooth spherical outward+upward vertex normals (ZERO hard flat prism facets!)
+        UV.x = baked light/AO [0.18..0.99]; UV.y = zone_v.
         """
         ax, ay, az = a
         bx, by, bz = b
@@ -235,33 +236,55 @@ class ObjBuilder:
         yy = dz * xx - dx * xz
         yz = dx * xy - dy * xx
 
-        rings = [(0.0, 0.14), (0.30, 1.0), (0.72, 0.82), (1.0, 0.08)] if is_needle else [(0.0, 1.0), (1.0, 0.32)]
+        rings = [(0.0, 0.20), (0.28, 0.96), (0.64, 1.0), (0.88, 0.62), (1.0, 0.14)] if is_needle else [(0.0, 1.0), (1.0, 0.34)]
         ring_pts = []
         ring_uvs = []
+        ring_norms = []
+        ccx, ccy, ccz = crown_center
         for j, (t, r) in enumerate(rings):
             pts_j = []
             uvs_j = []
+            norms_j = []
             for k in range(sides):
-                th = 2.0 * math.pi * k / sides + 0.32 * j
-                rough = rng.uniform(0.68, 1.24) if is_needle else 1.0
+                th = 2.0 * math.pi * k / sides + 0.24 * j
+                rough = rng.uniform(0.76, 1.22) if is_needle else 1.0
                 cx_ = math.cos(th) * width * r * rough
                 cy_ = math.sin(th) * depth * r * rough
                 px = ax + sx * t + xx * cx_ + yx * cy_
                 py = ay + sy * t + xy * cx_ + yy * cy_
                 pz = az + sz * t + xz * cx_ + yz * cy_
                 pts_j.append((px, py, pz))
-                light = min(0.99, max(0.18, tone * rng.uniform(0.80, 1.16) * (0.58 + 0.36 * t + 0.16 * math.sin(th))))
+                if is_needle:
+                    # Smooth spherical upward-biased canopy bent normal (eliminates flat polygon shading!)
+                    nx = (px - ccx) * 0.78
+                    ny = (py - ccy) * 0.78
+                    nz = (pz - ccz) * 0.65 + 240.0
+                else:
+                    nx = xx * math.cos(th) + yx * math.sin(th)
+                    ny = xy * math.cos(th) + yy * math.sin(th)
+                    nz = xz * math.cos(th) + yz * math.sin(th)
+                nl = math.sqrt(nx * nx + ny * ny + nz * nz)
+                norms_j.append((nx / nl, ny / nl, nz / nl) if nl > 1e-6 else (0.0, 0.0, 1.0))
+                light = min(0.99, max(0.20, tone * rng.uniform(0.84, 1.14) * (0.62 + 0.34 * t + 0.12 * math.sin(th))))
                 uvs_j.append((light, 1.0 - zone_v))
             ring_pts.append(pts_j)
             ring_uvs.append(uvs_j)
+            ring_norms.append(norms_j)
 
         for j in range(len(rings) - 1):
             for k in range(sides):
                 kn = (k + 1) % sides
-                self.add_quad(
+                self._add_tri(
                     mat,
-                    ring_pts[j][k], ring_pts[j][kn], ring_pts[j + 1][kn], ring_pts[j + 1][k],
-                    ring_uvs[j][k], ring_uvs[j][kn], ring_uvs[j + 1][kn], ring_uvs[j + 1][k],
+                    ring_pts[j][k], ring_pts[j][kn], ring_pts[j + 1][kn],
+                    ring_uvs[j][k], ring_uvs[j][kn], ring_uvs[j + 1][kn],
+                    ring_norms[j][k], ring_norms[j][kn], ring_norms[j + 1][kn],
+                )
+                self._add_tri(
+                    mat,
+                    ring_pts[j][k], ring_pts[j + 1][kn], ring_pts[j + 1][k],
+                    ring_uvs[j][k], ring_uvs[j + 1][kn], ring_uvs[j + 1][k],
+                    ring_norms[j][k], ring_norms[j + 1][kn], ring_norms[j + 1][k],
                 )
 
     def write(self, path: Path) -> int:
@@ -845,20 +868,22 @@ def build_landmarks():
     )
     counts["SM_SuzukaBridgeSponsorArch"] = b.write(OUT / "SM_SuzukaBridgeSponsorArch.obj")
 
-    # (G) Crossover Bridge Safety Catch-Fence Module (4.14 m seamless overlap along X, mounted atop 1.35 m parapet!)
-    #     Clean fine steel posts + horizontal tension cables (solid Nanite -> zero alpha shimmer!)
+    # (G) Wave 2A FIA Safety Catch-Fence Stanchion + Wire Mesh Module (4.0 m nominal;
+    #     continuous gap-free curved wire mesh + tension cables are ALSO spline-extruded in C++!)
     b = ObjBuilder()
-    # Base mounting rail sitting flush atop concrete parapet top (Z = 0..8 cm)
-    b.add_box("GalvSteel", 0.0, 0.0, 4.0, 416.0, 12.0, 8.0)
-    # Vertical galvanized steel stanchions every 2.0 m (Z = 0..240 cm) + inward-cantilevered top arm
+    b.add_box("GalvSteel", 0.0, 0.0, 4.0, 424.0, 12.0, 8.0)
     for px in (-200.0, 0.0, +200.0):
-        b.add_box("GalvSteel", px, 0.0, 118.0, 8.0, 10.0, 236.0)
-        b.add_beam("GalvSteel", (px, 0.0, 234.0), (px, -42.0, 276.0), 4.5, segs=5)
-    # Horizontal FIA debris tension cables (8 crisp cables + 2 overhang cables -> airy wire look, zero shimmer)
+        b.add_box("GalvSteel", px, 0.0, 122.0, 8.5, 10.5, 244.0)
+        b.add_beam("GalvSteel", (px, 0.0, 240.0), (px, -46.0, 286.0), 4.5, segs=6)
     for hz in (36.0, 68.0, 100.0, 132.0, 164.0, 196.0, 228.0):
-        b.add_box("GalvSteel", 0.0, 0.0, hz, 416.0, 2.8, 2.8)
-    b.add_box("GalvSteel", 0.0, -21.0, 255.0, 416.0, 2.8, 2.8)
-    b.add_box("GalvSteel", 0.0, -42.0, 276.0, 416.0, 3.2, 3.2)
+        b.add_box("GalvSteel", 0.0, 0.0, hz, 424.0, 2.6, 2.6)
+    b.add_box("GalvSteel", 0.0, -23.0, 263.0, 424.0, 2.6, 2.6)
+    b.add_box("GalvSteel", 0.0, -46.0, 286.0, 424.0, 3.0, 3.0)
+    # Crisp M_Wire debris catch-fence mesh panel spanning vertical + inward-cantilevered overhang
+    b.add_quad("WireMesh", (-212.0, 0.0, 8.0), (+212.0, 0.0, 8.0), (+212.0, 0.0, 240.0), (-212.0, 0.0, 240.0),
+               (0.0, 0.0), (4.24, 0.0), (4.24, 2.32), (0.0, 2.32))
+    b.add_quad("WireMesh", (-212.0, 0.0, 240.0), (+212.0, 0.0, 240.0), (+212.0, -46.0, 286.0), (-212.0, -46.0, 286.0),
+               (0.0, 0.0), (4.24, 0.0), (4.24, 0.65), (0.0, 0.65))
     counts["SM_SuzukaCatchFence"] = b.write(OUT / "SM_SuzukaCatchFence.obj")
 
     return counts
@@ -880,15 +905,24 @@ def build_furniture():
                   front_x_mat=f"BoardFace_{dist}", back_x_mat=f"BoardFace_{dist}")
         counts[f"SM_SuzukaBrakeBoard_{dist}"] = b.write(OUT / f"SM_SuzukaBrakeBoard_{dist}.obj")
 
-    # FIA Tyre-Wall Conveyor Belt with Crisp Red/White Japanese Safety Stripe Markings
+    # Wave 2A: FIA Tyre-Wall Conveyor Belt with Visible 3D Nested Tyre Stacks & Scuffed Rubber Belt!
     b = ObjBuilder()
     b.add_box("RubberBelt", 0.0, 0.0, 52.0, 200.0, 8.0, 104.0)
     b.add_box("RubberBelt", 0.0, 0.0, 96.0, 200.0, 10.5, 11.0)
+    b.add_box("RubberBelt", 0.0, 0.0, 52.0, 200.0, 9.6, 8.0)
     b.add_box("RubberBelt", 0.0, 0.0, 8.0, 200.0, 10.5, 11.0)
     b.add_box("SuzukaRed", -50.0, 0.0, 98.0, 96.0, 11.2, 8.0)
     b.add_box("WhiteSteel", +50.0, 0.0, 98.0, 96.0, 11.2, 8.0)
     for sx in (-74.0, 0.0, 74.0):
-        b.add_box("GalvSteel", sx, 0.0, 52.0, 5.5, 11.6, 98.0)
+        b.add_box("GalvSteel", sx, 0.0, 52.0, 5.5, 11.8, 98.0)
+    # Nested 3D cylindrical rubber tyres visibly stacked behind & slightly crowning above the conveyor belt
+    for tx in (-66.0, 0.0, +66.0):
+        for tz0, tz1 in ((0.0, 34.0), (35.0, 69.0), (70.0, 107.0)):
+            b.add_cylinder_z("RubberBelt", tx, +35.0, tz0, tz1, 31.5, 31.5, segs=12)
+        b.add_cylinder_z("DrainSump", tx, +35.0, 105.5, 107.6, 17.5, 17.5, segs=10)
+    for tx in (-33.0, +33.0):
+        for tz0, tz1 in ((0.0, 34.0), (35.0, 69.0), (70.0, 105.0)):
+            b.add_cylinder_z("RubberBelt", tx, +84.0, tz0, tz1, 31.0, 31.0, segs=10)
     counts["SM_SuzukaTyreConveyorBelt"] = b.write(OUT / "SM_SuzukaTyreConveyorBelt.obj")
 
     # FIA Glowing Green LED Marshal Flag Panel
@@ -1014,7 +1048,7 @@ def build_japanese_foliage():
             "SuzukaFoliage",
             (ca * 10.0, sa * 10.0, z_root - 14.0),
             (ca * length, sa * length, z_tip + 20.0),
-            0.23 * length + 16.0, 30.0, tone, 0.30, rng, sides=5, is_needle=True,
+            0.25 * length + 20.0, 34.0, tone, 0.30, rng, sides=8, is_needle=True,
         )
         if h < 0.80:
             for side in (-1.0, 1.0):
@@ -1027,9 +1061,9 @@ def build_japanese_foliage():
                     "SuzukaFoliage",
                     (px, py, pz),
                     (px + lx * sub_len, py + ly * sub_len, pz + rng.uniform(10.0, 34.0)),
-                    0.13 * length + 11.0, 20.0, tone * 1.12, 0.30, rng, sides=4, is_needle=True,
+                    0.15 * length + 14.0, 24.0, tone * 1.12, 0.30, rng, sides=7, is_needle=True,
                 )
-    b.add_foliage_limb("SuzukaFoliage", (0, 0, 1080.0), (0, 0, 1275.0), 38.0, 38.0, 0.96, 0.30, rng, sides=5, is_needle=True)
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, 1080.0), (0, 0, 1275.0), 42.0, 42.0, 0.96, 0.30, rng, sides=8, is_needle=True)
     counts["SM_SuzukaJapaneseCedar"] = b.write(OUT / "SM_SuzukaJapaneseCedar.obj")
 
     # (B) SM_SuzukaJapanesePine — Sculpted Japanese Akamatsu / Kuromatsu Pine (1180 cm)
@@ -1054,7 +1088,7 @@ def build_japanese_foliage():
             "SuzukaFoliage",
             (bx0 + ca * 14.0, by0 + sa * 14.0, z0 - 8.0),
             (bx0 + ca * length, by0 + sa * length, z1 + 14.0),
-            0.23 * length + 16.0, 26.0, tone, 0.52, rng, sides=5, is_needle=True,
+            0.25 * length + 20.0, 30.0, tone, 0.52, rng, sides=8, is_needle=True,
         )
         if h < 0.86:
             for side in (-1.0, 1.0):
@@ -1068,9 +1102,9 @@ def build_japanese_foliage():
                     "SuzukaFoliage",
                     (px, py, pz),
                     (px + lx * sub_len, py + ly * sub_len, pz + rng.uniform(8.0, 30.0)),
-                    0.13 * length + 11.0, 19.0, tone * 1.10, 0.52, rng, sides=4, is_needle=True,
+                    0.15 * length + 14.0, 24.0, tone * 1.10, 0.52, rng, sides=7, is_needle=True,
                 )
-    b.add_foliage_limb("SuzukaFoliage", (lean_x, lean_y, 1040.0), (lean_x, lean_y, 1210.0), 60.0, 54.0, 0.96, 0.52, rng, sides=5, is_needle=True)
+    b.add_foliage_limb("SuzukaFoliage", (lean_x, lean_y, 1040.0), (lean_x, lean_y, 1210.0), 64.0, 58.0, 0.96, 0.52, rng, sides=8, is_needle=True)
     counts["SM_SuzukaJapanesePine"] = b.write(OUT / "SM_SuzukaJapanesePine.obj")
 
     # (C) SM_SuzukaAutumnMaple — Japanese Autumn Momiji Maple / Ginkgo Broadleaf Crown (980 cm)
@@ -1097,9 +1131,9 @@ def build_japanese_foliage():
             "SuzukaFoliage",
             (ca * rad * 0.32, sa * rad * 0.32, z0),
             (ca * rad, sa * rad, z1),
-            88.0 + 44.0 * shell, 52.0, tone, 0.72, rng, sides=5, is_needle=True,
+            92.0 + 46.0 * shell, 58.0, tone, 0.72, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 580.0),
         )
-    b.add_foliage_limb("SuzukaFoliage", (0, 0, 790.0), (0, 0, 1020.0), 135.0, 125.0, 0.96, 0.72, rng, sides=5, is_needle=True)
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, 790.0), (0, 0, 1020.0), 140.0, 130.0, 0.96, 0.72, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 580.0))
     counts["SM_SuzukaAutumnMaple"] = b.write(OUT / "SM_SuzukaAutumnMaple.obj")
 
     # (D) SM_SuzukaShrub — Hillside undergrowth clump (230 cm)
@@ -1115,7 +1149,7 @@ def build_japanese_foliage():
             "SuzukaFoliage",
             (ca * 18.0, sa * 18.0, -35.0),
             (ca * r, sa * r, h),
-            66.0, 54.0, tone, 0.90, rng, sides=5, is_needle=True,
+            70.0, 58.0, tone, 0.90, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 90.0),
         )
     counts["SM_SuzukaShrub"] = b.write(OUT / "SM_SuzukaShrub.obj")
     return counts

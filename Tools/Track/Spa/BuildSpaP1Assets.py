@@ -180,9 +180,40 @@ class ObjBuilder:
                 uv2 = (0.5 + 0.5 * math.cos(a1), 0.5 + 0.5 * math.sin(a1))
             self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
 
-    def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=6, is_needle=True):
-        """Solid organic tapered trunk or conifer needle spray volume for Nanite.
-        UV.x = baked light/AO [0.15..0.99]; UV.y = zone_v (0.08=bark, 0.35=spruce, 0.62=pine, 0.85=shrub)."""
+    def add_beam(self, mat, a, b, radius, segs=6):
+        ax, ay, az = a
+        bx, by, bz = b
+        dx, dy, dz = bx - ax, by - ay, bz - az
+        ln = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if ln < 1e-4:
+            return
+        ux, uy, uz = dx / ln, dy / ln, dz / ln
+        if abs(uz) < 0.92:
+            tx, ty, tz = -uy, ux, 0.0
+            tl = math.sqrt(tx * tx + ty * ty)
+            tx, ty = tx / tl, ty / tl
+        else:
+            tx, ty, tz = 1.0, 0.0, 0.0
+        bx_ = uy * tz - uz * ty
+        by_ = uz * tx - ux * tz
+        bz_ = ux * ty - uy * tx
+        r0_pts, r1_pts = [], []
+        for i in range(segs):
+            th = 2.0 * math.pi * i / segs
+            c, s = math.cos(th) * radius, math.sin(th) * radius
+            ox = tx * c + bx_ * s
+            oy = ty * c + by_ * s
+            oz = tz * c + bz_ * s
+            r0_pts.append((ax + ox, ay + oy, az + oz))
+            r1_pts.append((bx + ox, by + oy, bz + oz))
+        for i in range(segs):
+            inext = (i + 1) % segs
+            self.add_quad(mat, r0_pts[i], r0_pts[inext], r1_pts[inext], r1_pts[i])
+
+    def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 620.0)):
+        """Wave 2A: Smooth organic spherical bent-normal foliage volume for distant (>100 m) Nanite canopy!
+        Computes smooth outward+upward spherical vertex normals (ZERO flat prism facets!).
+        UV.x = baked light/AO [0.18..0.99]; UV.y = zone_v (0.08=bark, 0.35=spruce, 0.62=pine, 0.85=shrub)."""
         ax, ay, az = a
         bx, by, bz = b
         sx, sy, sz = bx - ax, by - ay, bz - az
@@ -191,45 +222,59 @@ class ObjBuilder:
             return
         dx, dy, dz = sx / slen, sy / slen, sz / slen
         if abs(dz) < 0.92:
-            # x = up x dir
             xx, xy, xz = -dy, dx, 0.0
             xl = math.sqrt(xx * xx + xy * xy)
             xx, xy = xx / xl, xy / xl
         else:
             xx, xy, xz = 1.0, 0.0, 0.0
-        # y = dir x x
         yx = dy * xz - dz * xy
         yy = dz * xx - dx * xz
         yz = dx * xy - dy * xx
 
-        rings = [(0.0, 0.14), (0.30, 1.0), (0.72, 0.82), (1.0, 0.08)] if is_needle else [(0.0, 1.0), (1.0, 0.32)]
-        ring_pts = []
-        ring_uvs = []
+        rings = [(0.0, 0.20), (0.28, 0.96), (0.64, 1.0), (0.88, 0.62), (1.0, 0.14)] if is_needle else [(0.0, 1.0), (1.0, 0.34)]
+        ring_pts, ring_uvs, ring_norms = [], [], []
+        ccx, ccy, ccz = crown_center
         for j, (t, r) in enumerate(rings):
-            pts_j = []
-            uvs_j = []
+            pts_j, uvs_j, norms_j = [], [], []
             for k in range(sides):
-                th = 2.0 * math.pi * k / sides + 0.32 * j
-                rough = rng.uniform(0.66, 1.24) if is_needle else 1.0
+                th = 2.0 * math.pi * k / sides + 0.24 * j
+                rough = rng.uniform(0.76, 1.22) if is_needle else 1.0
                 cx_ = math.cos(th) * width * r * rough
                 cy_ = math.sin(th) * depth * r * rough
                 px = ax + sx * t + xx * cx_ + yx * cy_
                 py = ay + sy * t + xy * cx_ + yy * cy_
                 pz = az + sz * t + xz * cx_ + yz * cy_
                 pts_j.append((px, py, pz))
-                light = min(0.99, max(0.18, tone * rng.uniform(0.80, 1.16) * (0.58 + 0.36 * t + 0.16 * math.sin(th))))
-                # Note: OBJ UV.y is inverted on UE import -> store (1 - zone_v) so UE reads zone_v cleanly!
+                if is_needle:
+                    nx = (px - ccx) * 0.78
+                    ny = (py - ccy) * 0.78
+                    nz = (pz - ccz) * 0.65 + 240.0
+                else:
+                    nx = xx * math.cos(th) + yx * math.sin(th)
+                    ny = xy * math.cos(th) + yy * math.sin(th)
+                    nz = xz * math.cos(th) + yz * math.sin(th)
+                nl = math.sqrt(nx * nx + ny * ny + nz * nz)
+                norms_j.append((nx / nl, ny / nl, nz / nl) if nl > 1e-6 else (0.0, 0.0, 1.0))
+                light = min(0.99, max(0.20, tone * rng.uniform(0.84, 1.14) * (0.62 + 0.34 * t + 0.12 * math.sin(th))))
                 uvs_j.append((light, 1.0 - zone_v))
             ring_pts.append(pts_j)
             ring_uvs.append(uvs_j)
+            ring_norms.append(norms_j)
 
         for j in range(len(rings) - 1):
             for k in range(sides):
                 kn = (k + 1) % sides
-                self.add_quad(
+                self._add_tri(
                     mat,
-                    ring_pts[j][k], ring_pts[j][kn], ring_pts[j + 1][kn], ring_pts[j + 1][k],
-                    ring_uvs[j][k], ring_uvs[j][kn], ring_uvs[j + 1][kn], ring_uvs[j + 1][k],
+                    ring_pts[j][k], ring_pts[j][kn], ring_pts[j + 1][kn],
+                    ring_uvs[j][k], ring_uvs[j][kn], ring_uvs[j + 1][kn],
+                    ring_norms[j][k], ring_norms[j][kn], ring_norms[j + 1][kn],
+                )
+                self._add_tri(
+                    mat,
+                    ring_pts[j][k], ring_pts[j + 1][kn], ring_pts[j + 1][k],
+                    ring_uvs[j][k], ring_uvs[j + 1][kn], ring_uvs[j + 1][k],
+                    ring_norms[j][k], ring_norms[j + 1][kn], ring_norms[j + 1][k],
                 )
 
     def write(self, path: Path) -> int:
@@ -483,15 +528,24 @@ def build_furniture():
                   front_x_mat=f"BoardFace_{dist}", back_x_mat=f"BoardFace_{dist}")
         counts[f"SM_SpaBrakeBoard_{dist}"] = b.write(OUT / f"SM_SpaBrakeBoard_{dist}.obj")
 
-    # Black rubber FIA tyre-wall conveyor belt with Spa red-yellow corner safety strip
+    # Wave 2A: FIA Tyre-Wall Conveyor Belt with Visible 3D Nested Tyre Stacks & Scuffed Rubber Belt!
     b = ObjBuilder()
     b.add_box("RubberBelt", 0.0, 0.0, 52.0, 200.0, 8.0, 104.0)
     b.add_box("RubberBelt", 0.0, 0.0, 96.0, 200.0, 10.5, 11.0)
+    b.add_box("RubberBelt", 0.0, 0.0, 52.0, 200.0, 9.6, 8.0)
     b.add_box("RubberBelt", 0.0, 0.0, 8.0, 200.0, 10.5, 11.0)
     b.add_box("SpaRed", -50.0, 0.0, 98.0, 96.0, 11.2, 7.0)
     b.add_box("SpaYellow", +50.0, 0.0, 98.0, 96.0, 11.2, 7.0)
     for sx in (-74.0, 0.0, 74.0):
-        b.add_box("GalvSteel", sx, 0.0, 52.0, 5.5, 11.6, 98.0)
+        b.add_box("GalvSteel", sx, 0.0, 52.0, 5.5, 11.8, 98.0)
+    # Visible 3D nested cylindrical rubber tyre stacks behind & crowning slightly above conveyor belt
+    for tx in (-66.0, 0.0, +66.0):
+        for tz0, tz1 in ((0.0, 34.0), (35.0, 69.0), (70.0, 107.0)):
+            b.add_cylinder_z("RubberBelt", tx, +35.0, tz0, tz1, 31.5, 31.5, segs=12)
+        b.add_cylinder_z("DrainSump", tx, +35.0, 105.5, 107.6, 17.5, 17.5, segs=10)
+    for tx in (-33.0, +33.0):
+        for tz0, tz1 in ((0.0, 34.0), (35.0, 69.0), (70.0, 105.0)):
+            b.add_cylinder_z("RubberBelt", tx, +84.0, tz0, tz1, 31.0, 31.0, segs=10)
     counts["SM_SpaTyreConveyorBelt"] = b.write(OUT / "SM_SpaTyreConveyorBelt.obj")
 
     # FIA Glowing LED Marshal Flag Panel
@@ -794,6 +848,22 @@ def build_landmarks():
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
     counts["SM_SpaStartGantry"] = b.write(OUT / "SM_SpaStartGantry.obj")
+
+    # (G) Wave 2A FIA Grade 1 Wire Catch-Fence Module for Spa Main Straight, La Source, Eau Rouge & Bus Stop
+    b = ObjBuilder()
+    b.add_box("GalvSteel", 0.0, 0.0, 4.0, 424.0, 12.0, 8.0)
+    for px in (-200.0, 0.0, +200.0):
+        b.add_box("GalvSteel", px, 0.0, 132.0, 8.5, 10.5, 264.0)
+        b.add_beam("GalvSteel", (px, 0.0, 260.0), (px, -50.0, 308.0), 4.5, segs=6)
+    for hz in (38.0, 74.0, 110.0, 146.0, 182.0, 218.0, 254.0):
+        b.add_box("GalvSteel", 0.0, 0.0, hz, 424.0, 2.6, 2.6)
+    b.add_box("GalvSteel", 0.0, -25.0, 284.0, 424.0, 2.6, 2.6)
+    b.add_box("GalvSteel", 0.0, -50.0, 308.0, 424.0, 3.0, 3.0)
+    b.add_quad("WireMesh", (-212.0, 0.0, 8.0), (+212.0, 0.0, 8.0), (+212.0, 0.0, 260.0), (-212.0, 0.0, 260.0),
+               (0.0, 0.0), (4.24, 0.0), (4.24, 2.52), (0.0, 2.52))
+    b.add_quad("WireMesh", (-212.0, 0.0, 260.0), (+212.0, 0.0, 260.0), (+212.0, -50.0, 308.0), (-212.0, -50.0, 308.0),
+               (0.0, 0.0), (4.24, 0.0), (4.24, 0.68), (0.0, 0.68))
+    counts["SM_SpaCatchFence"] = b.write(OUT / "SM_SpaCatchFence.obj")
     return counts
 
 
@@ -827,7 +897,7 @@ def build_ardennes_foliage():
             "ArdennesFoliage",
             (ca * 10.0, sa * 10.0, z_root - 18.0),
             (tip[0], tip[1], z_tip + 22.0),
-            0.24 * length + 18.0, 32.0, tone, 0.35, rng, sides=5, is_needle=True,
+            0.26 * length + 22.0, 36.0, tone, 0.35, rng, sides=8, is_needle=True,
         )
         # Two lateral sub-fronds per major lower/mid bough for lush feathered silhouette
         if h < 0.82:
@@ -842,10 +912,10 @@ def build_ardennes_foliage():
                     "ArdennesFoliage",
                     (px, py, pz),
                     (px + lx * sub_len, py + ly * sub_len, pz + rng.uniform(8.0, 32.0)),
-                    0.13 * length + 12.0, 22.0, tone * 1.12, 0.35, rng, sides=4, is_needle=True,
+                    0.15 * length + 14.0, 26.0, tone * 1.12, 0.35, rng, sides=7, is_needle=True,
                 )
     # Pointed spruce crown spire
-    b.add_foliage_limb("ArdennesFoliage", (0, 0, 1050.0), (0, 0, 1230.0), 42.0, 42.0, 0.96, 0.35, rng, sides=5, is_needle=True)
+    b.add_foliage_limb("ArdennesFoliage", (0, 0, 1050.0), (0, 0, 1230.0), 46.0, 46.0, 0.96, 0.35, rng, sides=8, is_needle=True)
     counts["SM_SpaArdennesSpruce"] = b.write(OUT / "SM_SpaArdennesSpruce.obj")
 
     # (B) SM_SpaArdennesPine — Tall Ardennes Scots Pine with feathered multi-bough conifer crown (1200 cm)
@@ -874,7 +944,7 @@ def build_ardennes_foliage():
             "ArdennesFoliage",
             (bx0 + ca * 14.0, by0 + sa * 14.0, z0 - 10.0),
             (tx, ty, z1 + 16.0),
-            0.22 * length + 16.0, 26.0, tone, 0.62, rng, sides=5, is_needle=True,
+            0.24 * length + 20.0, 30.0, tone, 0.62, rng, sides=8, is_needle=True,
         )
         # Two fine lateral needle fronds per bough
         if h < 0.88:
@@ -889,9 +959,9 @@ def build_ardennes_foliage():
                     "ArdennesFoliage",
                     (px, py, pz),
                     (px + lx * sub_len, py + ly * sub_len, pz + rng.uniform(10.0, 34.0)),
-                    0.13 * length + 11.0, 20.0, tone * 1.10, 0.62, rng, sides=4, is_needle=True,
+                    0.15 * length + 14.0, 24.0, tone * 1.10, 0.62, rng, sides=7, is_needle=True,
                 )
-    b.add_foliage_limb("ArdennesFoliage", (lean_x, lean_y, 1080.0), (lean_x, lean_y, 1235.0), 58.0, 52.0, 0.96, 0.62, rng, sides=5, is_needle=True)
+    b.add_foliage_limb("ArdennesFoliage", (lean_x, lean_y, 1080.0), (lean_x, lean_y, 1235.0), 62.0, 56.0, 0.96, 0.62, rng, sides=8, is_needle=True)
     counts["SM_SpaArdennesPine"] = b.write(OUT / "SM_SpaArdennesPine.obj")
 
     # (C) SM_SpaArdennesShrub — Forest-edge fern / young spruce undergrowth clump (240 cm tall)

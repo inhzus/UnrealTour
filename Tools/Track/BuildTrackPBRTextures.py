@@ -574,46 +574,306 @@ def build_astroturf(size: int = 2048):
 # ------------------------------------------------------------------ 6. Weathered Formwork Concrete
 def build_concrete_formwork(size: int = 2048):
     # Cast concrete panels with formwork lift seams, tie-rod dimples, crisp sand aggregate & pitting
-    # (3.0 m tile -> 683 px/m)
+    # (3.0 m tile -> 683 px/m), authored with strong mid-scale panel/seam contrast surviving past 15 m!
     y_u = np.arange(size, dtype=np.float32)[:, None] / size
     x_u = np.arange(size, dtype=np.float32)[None, :] / size
 
     _, sand_ed, sand_h, _ = periodic_voronoi_stones(size, 280, seed=600)
     fine_pit = periodic_fbm(size, [(96, 0.30), (256, 0.35), (512, 0.35)], seed=601)
-    med_tex = periodic_fbm(size, [(12, 0.35), (36, 0.40), (96, 0.25)], seed=602)
-    macro = periodic_fbm(size, [(2, 0.40), (6, 0.35), (16, 0.25)], seed=603)
-    streak_x = periodic_fbm(size, [(24, 0.5), (72, 0.5)], seed=604)
+    med_tex = periodic_fbm(size, [(10, 0.38), (28, 0.38), (84, 0.24)], seed=602)
+    macro = periodic_fbm(size, [(2, 0.42), (5, 0.36), (14, 0.22)], seed=603)
+    streak_x = periodic_fbm(size, [(18, 0.5), (56, 0.5)], seed=604)
     streak = 0.55 * periodic_blur(streak_x, sigma_px=1.5) + 0.45 * np.roll(streak_x, 32, axis=0)
 
-    # Formwork joints: 2x2 panels per 3 m tile (1.5 m x 1.5 m panels)
+    # Formwork joints: 2x2 panels per 3 m tile (1.5 m x 1.5 m panels) with wider beveled groove for mid-distance legibility
     sx = np.abs(((x_u * 2.0 + 0.5) % 1.0) - 0.5)
     sy = np.abs(((y_u * 2.0 + 0.5) % 1.0) - 0.5)
-    seam = np.maximum(np.clip(1.0 - sx / 0.0055, 0.0, 1.0), np.clip(1.0 - sy / 0.0055, 0.0, 1.0))
+    seam = np.maximum(np.clip(1.0 - sx / 0.0085, 0.0, 1.0), np.clip(1.0 - sy / 0.0085, 0.0, 1.0))
+
+    # Subtle per-panel batch tone shift (realistic poured concrete lift variance)
+    panel_id = (np.floor(x_u * 2.0).astype(np.int32) * 3 + np.floor(y_u * 2.0).astype(np.int32) * 5) % 4
+    panel_shift = np.array([-0.032, 0.024, 0.014, -0.018], dtype=np.float32)[panel_id]
 
     # Recessed form tie holes (4x4 per tile)
     tx = ((x_u * 4.0 + 0.5) % 1.0) - 0.5
     ty = ((y_u * 4.0 + 0.5) % 1.0) - 0.5
-    tie_hole = np.clip(1.0 - np.sqrt(tx * tx + ty * ty) / 0.030, 0.0, 1.0)
+    tie_hole = np.clip(1.0 - np.sqrt(tx * tx + ty * ty) / 0.034, 0.0, 1.0)
 
     # Concrete micro-sand grain + air-bubble pits
     sand_grain = np.clip(sand_ed * 4.0, 0.0, 1.0) * (0.5 + 0.5 * sand_h)
-    pits = np.clip((0.20 - fine_pit) * 6.5, 0.0, 1.0)
+    pits = np.clip((0.22 - fine_pit) * 6.5, 0.0, 1.0)
 
     height = np.clip(
-        0.54 + 0.16 * (med_tex - 0.5) + 0.22 * (sand_grain - 0.5) + 0.16 * (fine_pit - 0.5)
-        - 0.34 * seam - 0.40 * tie_hole - 0.28 * pits,
+        0.54 + 0.22 * (med_tex - 0.5) + 0.20 * (sand_grain - 0.5) + 0.14 * (fine_pit - 0.5)
+        - 0.42 * seam - 0.44 * tie_hole - 0.28 * pits,
         0.0, 1.0,
     )
 
-    lum = 0.285 + 0.070 * (macro - 0.5) + 0.050 * (med_tex - 0.5) + 0.045 * (sand_grain - 0.5)
-    lum *= (1.0 - 0.14 * np.clip(streak - 0.45, 0.0, 1.0))
-    lum *= (1.0 - 0.36 * seam - 0.46 * tie_hole - 0.22 * pits)
+    lum = 0.275 + panel_shift + 0.085 * (macro - 0.5) + 0.055 * (med_tex - 0.5) + 0.042 * (sand_grain - 0.5)
+    lum *= (1.0 - 0.18 * np.clip(streak - 0.42, 0.0, 1.0))
+    lum *= (1.0 - 0.42 * seam - 0.50 * tie_hole - 0.24 * pits)
     base = np.stack([lum * 1.01, lum * 1.00, lum * 0.96], axis=-1)
 
-    ao = np.clip(height_to_ao(height, radius_px=4.0, strength=2.6) * (1.0 - 0.38 * seam - 0.48 * tie_hole), 0.15, 1.0)
-    rough = np.clip(0.84 + 0.10 * (med_tex - 0.5) + 0.08 * (macro - 0.5) + 0.10 * seam, 0.68, 0.97)
-    normal = height_to_normal(height, strength=7.2)
+    ao = np.clip(height_to_ao(height, radius_px=5.0, strength=2.9) * (1.0 - 0.44 * seam - 0.52 * tie_hole), 0.14, 1.0)
+    rough = np.clip(0.84 + 0.12 * (med_tex - 0.5) + 0.10 * (macro - 0.5) + 0.10 * seam, 0.66, 0.97)
+    normal = height_to_normal(height, strength=8.4)
     save_set("T_PBR_ConcreteFormwork", base, normal, ao, rough, height)
+
+
+# ------------------------------------------------------------------ 6B. Architectural Corrugated Metal (2K)
+def build_corrugated_metal(size: int = 2048):
+    """2K tileable architectural corrugated/ribbed steel cladding & roof decking (2.0 m tile)."""
+    y_u = np.arange(size, dtype=np.float32)[:, None] / size
+    x_u = np.arange(size, dtype=np.float32)[None, :] / size
+
+    # 12 crisp trapezoidal architectural ribs horizontally across 2.0 m tile (~16.6 cm rib pitch)
+    phase = (x_u * 12.0) % 1.0
+    rib = np.clip(1.0 - np.abs(phase - 0.5) / 0.28, 0.0, 1.0)
+    rib = np.clip(rib * 2.2 - 0.55, 0.0, 1.0)  # flat-crested trapezoidal rib profile
+
+    # Horizontal overlapping cladding sheet seam (2 sheets per 2.0 m height)
+    h_seam_d = np.abs(((y_u * 2.0 + 0.5) % 1.0) - 0.5)
+    h_seam = np.clip(1.0 - h_seam_d / 0.0075, 0.0, 1.0)
+
+    # Rivet / fastener row just above horizontal seam in each trough
+    rx = ((x_u * 12.0) % 1.0) - 0.5
+    ry = ((y_u * 2.0 + 0.46) % 1.0) - 0.5
+    rivet = np.clip(1.0 - np.sqrt((rx * 1.4) ** 2 + (ry * 6.0) ** 2) / 0.11, 0.0, 1.0)
+
+    brush = periodic_fbm(size, [(16, 0.35), (64, 0.40), (224, 0.25)], seed=651)
+    macro = periodic_fbm(size, [(3, 0.45), (10, 0.35), (28, 0.20)], seed=652)
+    # Vertical brushed roll streaks
+    v_brush = 0.50 * brush + 0.25 * np.roll(brush, 10, axis=0) + 0.25 * np.roll(brush, -10, axis=0)
+
+    height = np.clip(
+        0.22 + 0.62 * rib + 0.08 * (v_brush - 0.5) - 0.30 * h_seam + 0.14 * rivet,
+        0.0, 1.0,
+    )
+    lum = 0.36 + 0.055 * (rib - 0.5) + 0.045 * (macro - 0.5) + 0.030 * (v_brush - 0.5)
+    lum *= (1.0 - 0.38 * h_seam)
+    base = np.stack([lum * 0.99, lum * 1.00, lum * 1.02], axis=-1)
+
+    # Strong rib-valley AO so corrugated cladding reads crisply even at 50-100 m!
+    ao = np.clip((0.72 + 0.28 * rib) * height_to_ao(height, radius_px=6.0, strength=1.8) * (1.0 - 0.35 * h_seam), 0.18, 1.0)
+    rough = np.clip(0.46 + 0.16 * (macro - 0.5) + 0.10 * (1.0 - rib) + 0.08 * (v_brush - 0.5), 0.26, 0.78)
+    normal = height_to_normal(height, strength=7.5)
+    save_set("T_PBR_CorrugatedMetal", base, normal, ao, rough, height)
+
+
+# ------------------------------------------------------------------ 6C. Grime & Rain-Streak Mask (2K Linear)
+def build_grime_rain_streaks(size: int = 2048):
+    """2K seamless architectural weathering mask (Linear RGB):
+      R = Vertical rain-streak / roof-runoff grime streaks
+      G = Damp splash & silt/moss base-contact grime noise
+      B = Broad paint-fade & dirt-cloud macro variation
+    """
+    # Anisotropic vertical rain streaks: high X frequency, low Y frequency
+    rng = np.random.default_rng(681)
+    col_a = periodic_fbm(size, [(16, 0.35), (48, 0.40), (128, 0.25)], seed=682)
+    # Stretch vertically by multi-offset vertical averaging (creates authentic gravity drip trails)
+    streaks = np.zeros_like(col_a)
+    for dy in (-96, -64, -40, -20, 0, 20, 40, 64, 96):
+        streaks += np.roll(col_a, dy, axis=0)
+    streaks /= 9.0
+    fine_drip = periodic_fbm(size, [(48, 0.45), (160, 0.55)], seed=683)
+    fine_v = (fine_drip + np.roll(fine_drip, 14, axis=0) + np.roll(fine_drip, -14, axis=0)
+              + np.roll(fine_drip, 28, axis=0) + np.roll(fine_drip, -28, axis=0)) / 5.0
+    rain_r = np.clip((streaks * 0.68 + fine_v * 0.32 - 0.28) * 2.15, 0.0, 1.0)
+
+    # G: Damp base splash & organic capillary wicking blotches
+    splash_low = periodic_fbm(size, [(6, 0.42), (18, 0.36), (52, 0.22)], seed=684)
+    splash_hi = periodic_fbm(size, [(36, 0.50), (112, 0.50)], seed=685)
+    splash_g = np.clip(splash_low * 0.68 + splash_hi * 0.32, 0.0, 1.0)
+
+    # B: Macro architectural weathering & chalking cloudiness
+    macro_b = periodic_fbm(size, [(3, 0.48), (9, 0.32), (24, 0.20)], seed=686)
+
+    rgb = np.stack([
+        np.clip(rain_r * 255.0 + 0.5, 0, 255).astype(np.uint8),
+        np.clip(splash_g * 255.0 + 0.5, 0, 255).astype(np.uint8),
+        np.clip(macro_b * 255.0 + 0.5, 0, 255).astype(np.uint8),
+    ], axis=-1)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(rgb, mode="RGB").save(OUT_DIR / "T_PBR_GrimeRainStreaks.png", compress_level=4)
+    print(f"  saved T_PBR_GrimeRainStreaks ({size}x{size})", flush=True)
+
+
+# ------------------------------------------------------------------ 6D. Tyre Wall-Rub Scuff & Barrier Joint Mask (2K Linear)
+def build_tyre_scuff_decal(size_x: int = 2048, size_y: int = 1024):
+    """2K seamless barrier weathering mask (Linear RGB):
+      R = Racing-height horizontal tyre wall-rub smears & abrasion streaks
+      G = Barrier vertical expansion-joint & impact chip mask
+      B = Lower curb/road-dust spray mist
+    """
+    rng = np.random.default_rng(691)
+    y_u = np.arange(size_y, dtype=np.float32)[:, None] / float(size_y)
+    x_u = np.arange(size_x, dtype=np.float32)[None, :] / float(size_x)
+
+    # Synthesize intermittent horizontal tyre wall-rub scrapes (120 organic stretched arcs)
+    scuff = np.zeros((size_y, size_x), dtype=np.float32)
+    for _ in range(130):
+        cx = rng.uniform(0.0, 1.0)
+        # Concentrated in vertical middle band (0.22..0.78 -> ~30..95 cm racing height!)
+        cy = rng.uniform(0.24, 0.74)
+        rx = rng.uniform(0.025, 0.13)
+        ry = rng.uniform(0.012, 0.048)
+        strength = rng.uniform(0.32, 0.92)
+        dx = np.abs(((x_u - cx + 0.5) % 1.0) - 0.5) / rx
+        # Slight downward/upward glance angle
+        slope = rng.uniform(-0.08, 0.08)
+        dy = np.abs(y_u - (cy + slope * (((x_u - cx + 0.5) % 1.0) - 0.5))) / ry
+        d2 = dx * dx + dy * dy
+        mask = np.clip(1.0 - d2, 0.0, 1.0) ** 1.6
+        # Fine rubber horizontal striations inside each rub mark
+        stri = 0.62 + 0.38 * np.sin((y_u * rng.uniform(110.0, 220.0) + rng.uniform(0.0, 6.28)))
+        scuff = np.maximum(scuff, mask * stri * strength)
+
+    # Modulate scuff with fine noise so edges look abraded, never airbrushed
+    # Build 1024x2048 tileable grit by cropping/tiling 1024 periodic fbm horizontally
+    grit_sq = periodic_fbm(1024, [(24, 0.45), (72, 0.35), (192, 0.20)], seed=692)
+    grit = np.concatenate([grit_sq, np.roll(grit_sq, 311, axis=0)], axis=1)
+    scuff = np.clip(scuff * (0.55 + 0.85 * grit), 0.0, 1.0)
+
+    # G: Expansion joints (4 joints per tile) + subtle concrete edge spall chips
+    jx = np.abs(((x_u * 4.0 + 0.5) % 1.0) - 0.5)
+    spall = (grit - 0.5) * 0.008
+    joint_g = np.clip(1.0 - np.abs(jx + spall) / 0.007, 0.0, 1.0)
+
+    # B: Road dust spray gradient along lower 40%
+    dust_b = np.clip(1.0 - (y_u / 0.42), 0.0, 1.0) ** 1.4 * (0.58 + 0.62 * grit)
+    dust_b = np.clip(dust_b, 0.0, 1.0)
+
+    rgb = np.stack([
+        np.clip(scuff * 255.0 + 0.5, 0, 255).astype(np.uint8),
+        np.clip(joint_g * 255.0 + 0.5, 0, 255).astype(np.uint8),
+        np.clip(dust_b * 255.0 + 0.5, 0, 255).astype(np.uint8),
+    ], axis=-1)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(rgb, mode="RGB").save(OUT_DIR / "T_PBR_TyreScuffDecal.png", compress_level=4)
+    print(f"  saved T_PBR_TyreScuffDecal ({size_x}x{size_y})", flush=True)
+
+
+# ------------------------------------------------------------------ 6E. FIA Trackside Sponsor Board Atlas (2K sRGB)
+def build_sponsor_board_atlas(size: int = 2048):
+    """2048x2048 FIA-style non-trademarked trackside Armco sponsor board atlas (6 horizontal strips):
+      Strip 0: UNREALTOUR         (deep motorsport navy + crisp off-white + crimson slash)
+      Strip 1: GP SERIES          (dark FIA racing green + muted gold accent + off-white)
+      Strip 2: CHRONO             (desaturated crimson + precision timing ticks + off-white)
+      Strip 3: SILVERSTONE        (charcoal slate + British racing accent + silver-white)
+      Strip 4: SPA-FRANCORCHAMPS  (matte charcoal + Belgian crimson & ochre bars + off-white)
+      Strip 5: SUZUKA             (matte light grey <=0.55 lin + Japanese crimson band + dark slate)
+    All colors calibrated strictly for FIA overcast/afternoon daylight (zero porcelain clipping!).
+    """
+    from PIL import ImageDraw, ImageFont
+
+    def get_font(px: int):
+        for fp in (
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "C:/Windows/Fonts/bahnschrift.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+        ):
+            if Path(fp).exists():
+                return ImageFont.truetype(fp, px)
+        return ImageFont.load_default()
+
+    n_strips = 6
+    sh = size // n_strips  # 341 px per strip (extra 2 px at bottom padded cleanly)
+    img = Image.new("RGB", (size, size), (28, 30, 34))
+    draw = ImageDraw.Draw(img)
+
+    # Calibrated desaturated FIA sRGB colors (max white ~198/255 = ~0.56 linear!)
+    OFF_WHITE = (196, 198, 194)
+    DARK_TEXT = (24, 27, 32)
+    CRIMSON = (158, 34, 30)
+    GOLD = (182, 146, 44)
+    SILVER = (162, 168, 174)
+
+    strips = [
+        # (bg, accent1, accent2, text_col, main_txt, sub_txt, style)
+        ((24, 32, 46),   CRIMSON,   OFF_WHITE, OFF_WHITE, "UNREALTOUR",        "FIA GRADE 1",       "slash"),
+        ((22, 46, 36),   GOLD,      OFF_WHITE, OFF_WHITE, "GP SERIES",         "GT3 CHAMPIONSHIP",  "stripe"),
+        ((134, 30, 28),  OFF_WHITE, DARK_TEXT, OFF_WHITE, "CHRONO",            "OFFICIAL TIMING",   "ticks"),
+        ((34, 38, 44),   CRIMSON,   SILVER,    OFF_WHITE, "SILVERSTONE",       "GRAND PRIX CIRCUIT","slash"),
+        ((28, 30, 34),   CRIMSON,   GOLD,      OFF_WHITE, "SPA-FRANCORCHAMPS", "ARDENNES 7.004 KM", "belgian"),
+        ((186, 188, 183),CRIMSON,   DARK_TEXT, DARK_TEXT, "SUZUKA",            "INTERNATIONAL CIRCUIT", "jp"),
+    ]
+
+    f_main = get_font(126)
+    f_main_long = get_font(96)
+    f_sub = get_font(40)
+
+    for idx, (bg, acc1, acc2, tcol, main_txt, sub_txt, style) in enumerate(strips):
+        y0 = idx * sh
+        y1 = size if idx == n_strips - 1 else (idx + 1) * sh
+        h = y1 - y0
+        draw.rectangle([0, y0, size, y1], fill=bg)
+        # Subtle metallic framing border at top & bottom of each board
+        draw.rectangle([0, y0, size, y0 + 12], fill=(42, 45, 50))
+        draw.rectangle([0, y1 - 14, size, y1], fill=(32, 34, 38))
+
+        if style == "slash":
+            for bx in (70, size - 250):
+                draw.polygon([(bx, y1 - 36), (bx + 68, y1 - 36), (bx + 126, y0 + 36), (bx + 58, y0 + 36)], fill=acc1)
+                draw.polygon([(bx + 88, y1 - 36), (bx + 122, y1 - 36), (bx + 180, y0 + 36), (bx + 146, y0 + 36)], fill=acc2)
+        elif style == "stripe":
+            draw.rectangle([0, y0 + 18, size, y0 + 34], fill=acc1)
+            draw.rectangle([0, y1 - 36, size, y1 - 20], fill=acc1)
+            for bx in (96, size - 196):
+                draw.rectangle([bx, y0 + 70, bx + 100, y1 - 70], outline=acc1, width=10)
+        elif style == "ticks":
+            for tx in range(72, size - 72, 48):
+                th = 24 if (tx // 48) % 5 == 0 else 12
+                draw.rectangle([tx, y0 + 20, tx + 6, y0 + 20 + th], fill=acc1)
+                draw.rectangle([tx, y1 - 22 - th, tx + 6, y1 - 22], fill=acc1)
+        elif style == "belgian":
+            draw.rectangle([0, y0 + 16, size, y0 + 34], fill=acc1)
+            draw.rectangle([0, y0 + 34, size, y0 + 48], fill=acc2)
+            draw.rectangle([0, y1 - 34, size, y1 - 18], fill=acc1)
+        elif style == "jp":
+            draw.rectangle([0, y0 + 16, size, y0 + 38], fill=acc1)
+            draw.rectangle([0, y1 - 38, size, y1 - 16], fill=acc1)
+            for cx in (156, size - 156):
+                draw.ellipse([cx - 62, y0 + h // 2 - 62, cx + 62, y0 + h // 2 + 62], fill=acc1)
+
+        # Center primary title & subtitle cleanly
+        font = f_main_long if len(main_txt) > 12 else f_main
+        tb = draw.textbbox((0, 0), main_txt, font=font)
+        tw, th_px = tb[2] - tb[0], tb[3] - tb[1]
+        tx = (size - tw) // 2 - tb[0]
+        ty = y0 + int(h * 0.40 - th_px * 0.5) - tb[1]
+        draw.text((tx, ty), main_txt, fill=tcol, font=font)
+
+        sb = draw.textbbox((0, 0), sub_txt, font=f_sub)
+        sw, sh_px = sb[2] - sb[0], sb[3] - sb[1]
+        sx = (size - sw) // 2 - sb[0]
+        sy = y0 + int(h * 0.78 - sh_px * 0.5) - sb[1]
+        sub_col = acc2 if style in ("slash", "stripe", "belgian") else tcol
+        draw.text((sx, sy), sub_txt, fill=sub_col, font=f_sub)
+
+        # Panel board vertical seam lines (3 sub-boards per 6 m strip -> subtle physical break!)
+        for seam_x in (size // 3, (2 * size) // 3):
+            draw.rectangle([seam_x - 3, y0, seam_x + 3, y1], fill=(22, 24, 26))
+
+    # Realistic weathered vinyl micro-grain + lower-edge road dust grime per strip
+    arr = np.asarray(img, dtype=np.float32) / 255.0
+    rng = np.random.default_rng(699)
+    vinyl_noise = rng.normal(0.0, 0.016, arr.shape).astype(np.float32)
+    macro = periodic_fbm(size, [(6, 0.5), (18, 0.5)], seed=700)
+    arr = arr * (0.92 + 0.14 * macro[..., None]) + vinyl_noise
+    for idx in range(n_strips):
+        y0 = idx * sh
+        y1 = size if idx == n_strips - 1 else (idx + 1) * sh
+        local_y = np.linspace(0.0, 1.0, y1 - y0, dtype=np.float32)[:, None, None]
+        # Bottom-edge track-dust splash darkening (bottom 22% of each board)
+        splash = np.clip((local_y - 0.76) / 0.24, 0.0, 1.0) ** 1.4
+        dust_tint = np.array([0.18, 0.17, 0.15], dtype=np.float32)[None, None, :]
+        arr[y0:y1] = arr[y0:y1] * (1.0 - 0.34 * splash) + dust_tint * (0.34 * splash)
+
+    arr_u8 = np.clip(arr * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(arr_u8, mode="RGB").save(OUT_DIR / "T_PBR_SponsorBoardAtlas.png", compress_level=4)
+    print(f"  saved T_PBR_SponsorBoardAtlas ({size}x{size})", flush=True)
 
 
 # ------------------------------------------------------------------ 7. M_Venue P0.4 Detail Maps (1K)
@@ -647,17 +907,24 @@ def build_galvanized_steel(size: int = 1024):
 
 
 def main():
+    import os
     t0 = time.perf_counter()
+    only_arch = os.getenv("ARCH_ONLY") == "1"
     print("Generating seamless 2K/1K PBR track texture sets ->", OUT_DIR, flush=True)
-    build_asphalt_race(2048)
-    build_asphalt_runoff(2048)
-    build_gravel_silverstone(2048)
-    build_grass_parkland(2048)
-    build_soil_verge(2048)
-    build_astroturf(2048)
+    if not only_arch:
+        build_asphalt_race(2048)
+        build_asphalt_runoff(2048)
+        build_gravel_silverstone(2048)
+        build_grass_parkland(2048)
+        build_soil_verge(2048)
+        build_astroturf(2048)
+        build_rubber_tread(1024)
+        build_galvanized_steel(1024)
     build_concrete_formwork(2048)
-    build_rubber_tread(1024)
-    build_galvanized_steel(1024)
+    build_corrugated_metal(2048)
+    build_grime_rain_streaks(2048)
+    build_tyre_scuff_decal(2048, 1024)
+    build_sponsor_board_atlas(2048)
     print(f"Done in {time.perf_counter() - t0:.1f}s.", flush=True)
 
 

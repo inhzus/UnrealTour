@@ -505,6 +505,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             // The original shared runoff UVs stretch across fan triangles.
             if (Id==55) Batch.UVs.Emplace(V[0]/1200.,V[1]/1200.);
             else Batch.UVs.Emplace(V[3],V[4]);
+            Batch.UV1.Emplace(LocalZ, 0.0);
             Batch.Colors.Add(Color);
         }
         for (int32 I=0; I<N; ++I)

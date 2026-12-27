@@ -37,7 +37,7 @@ for png in pngs:
     if png.stem.endswith("_Normal"):
         tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
         tex.set_editor_property("srgb", False)
-    elif png.stem.endswith("_ORM"):
+    elif png.stem.endswith("_ORM") or png.stem in ("T_PBR_GrimeRainStreaks", "T_PBR_TyreScuffDecal"):
         tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
         tex.set_editor_property("srgb", False)
         if png.stem == "T_PBR_GrassParkland_ORM":

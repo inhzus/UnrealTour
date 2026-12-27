@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Maple tree
+Author:         MozzarellaARC (@mozzarellaARC)
+Author profile: https://sketchfab.com/mozzarellaARC
+Model URL:      https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd
+Model UID:      82383f9fe3eb477b96721adf573a5fcd
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T04:33:06Z (UTC) from Sketchfab
+Format:         gltf (archive 4.3 MiB)
+Model file:     scene.gltf
+Package:        5 file(s), 4.4 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-15.56.0
+  meshes:       2  triangles: 7,112  vertices: 7,065
+  materials:    2  textures: 2  images: 2
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Maple tree" by MozzarellaARC (@mozzarellaARC) (https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Maple tree](https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd) by [MozzarellaARC (@mozzarellaARC)](https://sketchfab.com/mozzarellaARC) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

@@ -1,0 +1,82 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "82383f9fe3eb477b96721adf573a5fcd",
+  "title": "Maple tree",
+  "author": {
+    "username": "mozzarellaARC",
+    "display_name": "MozzarellaARC",
+    "profile_url": "https://sketchfab.com/mozzarellaARC"
+  },
+  "model_url": "https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T04:33:06Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/82383f9fe3eb477b96721adf573a5fcd",
+  "download_format": "gltf",
+  "archive_bytes": 4530669,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-15.56.0",
+      "gltf_version": "2.0",
+      "meshes": 2,
+      "nodes": 6,
+      "materials": 2,
+      "textures": 2,
+      "images": 2,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 7112,
+      "vertices": 7065,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 680
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 311424
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 6167
+      },
+      {
+        "path": "textures/Maple1_MZRT_a_baseColor.jpeg",
+        "bytes": 2364747
+      },
+      {
+        "path": "textures/Maple1_MZRT_b_baseColor.png",
+        "bytes": 1981230
+      }
+    ],
+    "total_bytes": 4664248,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Maple tree\" by MozzarellaARC (@mozzarellaARC) (https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Maple tree](https://sketchfab.com/3d-models/maple-tree-82383f9fe3eb477b96721adf573a5fcd) by [MozzarellaARC (@mozzarellaARC)](https://sketchfab.com/mozzarellaARC) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

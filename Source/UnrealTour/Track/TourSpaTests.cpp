@@ -457,7 +457,9 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             const int32 Count = ISM->GetInstanceCount();
             TestEqual(FString::Printf(TEXT("Spa P1 ISM %s NoCollision"), *MeshName),
                       ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
-            if (MeshName == TEXT("SM_SpaArdennesSpruce") || MeshName == TEXT("SM_SpaArdennesPine"))
+            if (MeshName == TEXT("SM_SpaArdennesSpruce") || MeshName == TEXT("SM_SpaArdennesPine") ||
+                MeshName == TEXT("SM_BotanicalSpruce") || MeshName == TEXT("SM_BotanicalScotsPine") ||
+                MeshName == TEXT("SM_BotanicalSilverBirch"))
             {
                 ConiferInstances += Count;
                 for (int32 K = 0; K < Count; ++K)

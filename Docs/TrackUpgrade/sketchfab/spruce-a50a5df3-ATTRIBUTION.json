@@ -1,0 +1,106 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "a50a5df3164246a5af97992cec33a143",
+  "title": "Spruce",
+  "author": {
+    "username": "evolveduk",
+    "display_name": "evolveduk",
+    "profile_url": "https://sketchfab.com/evolveduk"
+  },
+  "model_url": "https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T04:32:50Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/a50a5df3164246a5af97992cec33a143",
+  "download_format": "gltf",
+  "archive_bytes": 5245184,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.15.0",
+      "gltf_version": "2.0",
+      "meshes": 3,
+      "nodes": 9,
+      "materials": 3,
+      "textures": 8,
+      "images": 8,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 7822,
+      "vertices": 5478,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 648
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 328824
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 9714
+      },
+      {
+        "path": "textures/bark08_0Mat_baseColor.png",
+        "bytes": 1217678
+      },
+      {
+        "path": "textures/bark08_0Mat_metallicRoughness.png",
+        "bytes": 238341
+      },
+      {
+        "path": "textures/bark08_0Mat_normal.png",
+        "bytes": 912101
+      },
+      {
+        "path": "textures/branch06_2Mat_baseColor.png",
+        "bytes": 529179
+      },
+      {
+        "path": "textures/branch06_2Mat_metallicRoughness.png",
+        "bytes": 117638
+      },
+      {
+        "path": "textures/branch06_2Mat_normal.png",
+        "bytes": 913262
+      },
+      {
+        "path": "textures/spruce_branch_1Mat_baseColor.png",
+        "bytes": 952780
+      },
+      {
+        "path": "textures/spruce_branch_1Mat_metallicRoughness.png",
+        "bytes": 165373
+      }
+    ],
+    "total_bytes": 5385538,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Spruce\" by evolveduk (https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Spruce](https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143) by [evolveduk](https://sketchfab.com/evolveduk) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

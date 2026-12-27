@@ -74,62 +74,89 @@ def out(expr, prop, ch=""):
     assert edit.connect_material_property(expr, ch, getattr(u.MaterialProperty, "MP_" + prop))
 
 
-def make_solid_mat(
+def make_weathered_mi(
     folder,
     name,
     rgb,
     rough,
     metal,
-    spec=0.45,
+    spec=0.42,
     emis=(0.0, 0.0, 0.0),
-    detail_norm=None,
-    tile_m=1.4,
-    clear_coat=0.0,
+    detail_kind="concrete",
+    tile_m=2.4,
+    norm_str=0.88,
+    rain=0.38,
+    splash=0.38,
+    scuff=0.0,
+    cap=0.60,
 ):
-    mat = new_material(folder, name)
-    mat.set_editor_property("two_sided", False)
-    if clear_coat > 0.0:
-        mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
-    c = node(mat, "Constant3Vector", -420, -240, constant=u.LinearColor(*rgb, 1.0))
-    out(c, "BASE_COLOR")
-    out(node(mat, "Constant", -420, -60, r=rough), "ROUGHNESS")
-    out(node(mat, "Constant", -420, 60, r=metal), "METALLIC")
-    out(node(mat, "Constant", -420, 180, r=spec), "SPECULAR")
-    if clear_coat > 0.0:
-        out(node(mat, "Constant", -420, 260, r=clear_coat), "CUSTOM_DATA0")
-        out(node(mat, "Constant", -420, 320, r=0.04), "CUSTOM_DATA1")
-    if max(emis) > 0.0:
-        out(node(mat, "Constant3Vector", -420, 390, constant=u.LinearColor(*emis, 1.0)), "EMISSIVE_COLOR")
-    if detail_norm:
-        wpos = node(mat, "WorldPosition", -980, 460)
-        pin = u.CustomInput()
-        pin.set_editor_property("input_name", "Pos")
-        uv = node(
-            mat,
-            "Custom",
-            -720,
-            460,
-            description="World detail UV",
-            inputs=[pin],
-            output_type=u.CustomMaterialOutputType.CMOT_FLOAT2,
-            code=f"return float2(Pos.x + Pos.y, Pos.z) * (0.01 / {tile_m:.3f});",
-        )
-        wire(wpos, uv, "Pos")
-        ns = node(
-            mat,
-            "TextureSample",
-            -440,
-            460,
-            texture=detail_norm,
-            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL,
-            sampler_source=WRAP,
-        )
-        wire(uv, ns, "UVs")
-        out(ns, "NORMAL")
-    edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
-    edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
-    assert assets.save_loaded_asset(mat, False)
-    return mat
+    """Wave 2A: Replace flat make_solid_mat with MaterialInstanceConstant parented to
+    /Game/Track/M_TrackArchWeathered!"""
+    parent = assets.load_asset("/Game/Track/M_TrackArchWeathered")
+    assert parent, "Missing /Game/Track/M_TrackArchWeathered; run CreateTrackMaterials.py first"
+    path = f"{folder}/{name}"
+    mi = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset(name, folder, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    )
+    if not isinstance(mi, u.MaterialInstanceConstant):
+        assets.delete_asset(path)
+        mi = tools.create_asset(name, folder, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    edit.set_material_instance_parent(mi, parent)
+    edit.set_material_instance_vector_parameter_value(mi, "BaseColor", u.LinearColor(*rgb, 1.0))
+    edit.set_material_instance_scalar_parameter_value(mi, "Roughness", rough)
+    edit.set_material_instance_scalar_parameter_value(mi, "Metallic", metal)
+    edit.set_material_instance_scalar_parameter_value(mi, "Specular", spec)
+    edit.set_material_instance_vector_parameter_value(mi, "Emissive", u.LinearColor(*emis, 1.0))
+    edit.set_material_instance_scalar_parameter_value(mi, "DetailTileM", tile_m)
+    edit.set_material_instance_scalar_parameter_value(mi, "NormalStrength", norm_str)
+    edit.set_material_instance_scalar_parameter_value(mi, "RainGrimeStrength", rain)
+    edit.set_material_instance_scalar_parameter_value(mi, "BaseSplashStrength", splash)
+    edit.set_material_instance_scalar_parameter_value(mi, "TyreScuffStrength", scuff)
+    edit.set_material_instance_scalar_parameter_value(mi, "AlbedoCap", cap)
+    p = "/Game/Track/PBR"
+    if detail_kind == "steel":
+        dn, do, rb = f"{p}/T_PBR_GalvanizedSteel_Normal", f"{p}/T_PBR_GalvanizedSteel_ORM", 0.42
+    elif detail_kind == "rubber":
+        dn, do, rb = f"{p}/T_PBR_RubberTread_Normal", f"{p}/T_PBR_RubberTread_ORM", 0.90
+    elif detail_kind == "corrug":
+        dn, do, rb = f"{p}/T_PBR_CorrugatedMetal_Normal", f"{p}/T_PBR_CorrugatedMetal_ORM", 0.48
+    else:
+        dn, do, rb = f"{p}/T_PBR_ConcreteFormwork_Normal", f"{p}/T_PBR_ConcreteFormwork_ORM", 0.84
+    det_n = assets.load_asset(dn)
+    det_orm = assets.load_asset(do)
+    edit.set_material_instance_scalar_parameter_value(mi, "DetailRoughBase", rb)
+    if det_n:
+        edit.set_material_instance_texture_parameter_value(mi, "DetailNormal", det_n)
+        edit.set_material_instance_texture_parameter_value(mi, "DetailNormalMid", det_n)
+    if det_orm:
+        edit.set_material_instance_texture_parameter_value(mi, "DetailORM", det_orm)
+    edit.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False)
+    return mi
+
+
+def make_glass_mi(folder, name, tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24):
+    """Wave 2A: Architectural faux-interior parallax glazing parented to /Game/Track/M_TrackGlassParallax."""
+    parent = assets.load_asset("/Game/Track/M_TrackGlassParallax")
+    assert parent, "Missing /Game/Track/M_TrackGlassParallax; run CreateTrackMaterials.py first"
+    path = f"{folder}/{name}"
+    mi = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset(name, folder, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    )
+    if not isinstance(mi, u.MaterialInstanceConstant):
+        assets.delete_asset(path)
+        mi = tools.create_asset(name, folder, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    edit.set_material_instance_parent(mi, parent)
+    edit.set_material_instance_vector_parameter_value(mi, "GlassTint", u.LinearColor(*tint, 1.0))
+    edit.set_material_instance_scalar_parameter_value(mi, "Roughness", rough)
+    edit.set_material_instance_scalar_parameter_value(mi, "InteriorLightScale", lit)
+    edit.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False)
+    return mi
 
 
 def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0):
@@ -209,13 +236,13 @@ float3 pineA = float3(0.032, 0.076, 0.024);
 float3 pineB = float3(0.054, 0.098, 0.028);
 float3 pineCol = lerp(pineA, pineB, Rand);
 
-// Tasteful Japanese Autumn Momiji Maple (crimson/amber) & Icho Ginkgo (golden yellow) accents (0.62..0.82)
-float3 momijiRed    = float3(0.38, 0.048, 0.020);
-float3 momijiOrange = float3(0.46, 0.145, 0.024);
-float3 ginkgoGold   = float3(0.50, 0.340, 0.032);
-float3 autumnCol = (Rand < 0.42)
-    ? lerp(momijiRed, momijiOrange, Rand / 0.42)
-    : lerp(momijiOrange, ginkgoGold, (Rand - 0.42) / 0.58);
+// Wave 2A Desaturated Realistic Japanese Autumn Palette (burnt rust, muted ochre & olive — ZERO neon orange!)
+float3 momijiRust   = float3(0.185, 0.056, 0.026);
+float3 momijiOchre  = float3(0.215, 0.118, 0.036);
+float3 oliveAutumn  = float3(0.112, 0.102, 0.038);
+float3 autumnCol = (Rand < 0.44)
+    ? lerp(momijiRust, momijiOchre, Rand / 0.44)
+    : lerp(momijiOchre, oliveAutumn, (Rand - 0.44) / 0.56);
 
 // Hillside shrub undergrowth (>0.82)
 float3 shrubCol = lerp(float3(0.038, 0.088, 0.026), float3(0.072, 0.106, 0.032), Rand);
@@ -334,22 +361,25 @@ def main():
     t_rub_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_RubberTyre_Normal")
     t_conc_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_Concrete_Normal")
 
-    # 2. Shared Furniture & Landmark PBR Materials (Nanite + ISM)
+    # 2. Wave 2A Unified Anti-Cartoon Weathering Material Instances (zero flat make_solid_mat!)
+    wire_mi = assets.load_asset("/Game/Track/MI_CatchFenceWire")
+    assert wire_mi, "Missing /Game/Track/MI_CatchFenceWire; run ImportSilverstoneFurniture.py first"
+
     furn_mats = {
-        "GalvSteel": make_solid_mat(FURN_DEST, "M_SuzukaFurn_GalvSteel", (0.46, 0.48, 0.50), 0.38, 0.78, 0.60, detail_norm=t_armco_n, tile_m=1.1),
-        "DarkSteel": make_solid_mat(FURN_DEST, "M_SuzukaFurn_DarkSteel", (0.048, 0.052, 0.062), 0.42, 0.60, 0.54, detail_norm=t_armco_n, tile_m=1.2),
-        "WhiteSteel": make_solid_mat(LAND_DEST, "M_SuzukaLand_WhiteSteel", (0.78, 0.79, 0.80), 0.38, 0.14, 0.52, detail_norm=t_armco_n, tile_m=2.0),
-        "RubberBelt": make_solid_mat(FURN_DEST, "M_SuzukaFurn_RubberBelt", (0.030, 0.032, 0.036), 0.88, 0.0, 0.24, detail_norm=t_rub_n, tile_m=0.80),
-        "BoardEdge": make_solid_mat(FURN_DEST, "M_SuzukaFurn_BoardEdge", (0.14, 0.15, 0.16), 0.72, 0.0, 0.32),
-        "SuzukaRed": make_solid_mat(FURN_DEST, "M_SuzukaFurn_Red", (0.64, 0.026, 0.022), 0.38, 0.06, 0.50),
-        "RedReflector": make_solid_mat(FURN_DEST, "M_SuzukaFurn_RedRefl", (0.76, 0.04, 0.03), 0.20, 0.10, 0.72, emis=(0.24, 0.015, 0.01)),
-        "WhiteReflector": make_solid_mat(FURN_DEST, "M_SuzukaFurn_WhiteRefl", (0.86, 0.88, 0.86), 0.20, 0.10, 0.72, emis=(0.20, 0.21, 0.20)),
-        "DrainSump": make_solid_mat(FURN_DEST, "M_SuzukaFurn_DrainSump", (0.012, 0.013, 0.014), 0.96, 0.0, 0.10),
-        "Concrete": make_solid_mat(LAND_DEST, "M_SuzukaLand_Concrete", (0.38, 0.38, 0.36), 0.84, 0.0, 0.28, detail_norm=t_conc_n, tile_m=2.2),
-        "BoardFace_150": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_150", t_b150, rough=0.52, spec=0.45),
-        "BoardFace_100": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_100", t_b100, rough=0.52, spec=0.45),
-        "BoardFace_50": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_50", t_b50, rough=0.52, spec=0.45),
-        "PitSpeed80": make_textured_mat(FURN_DEST, "M_SuzukaPitSpeed_80", t_speed80, rough=0.44, spec=0.50),
+        "GalvSteel": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_GalvSteel", (0.42, 0.44, 0.46), 0.44, 0.72, 0.54, detail_kind="steel", tile_m=1.2, norm_str=0.88, rain=0.28, splash=0.34),
+        "DarkSteel": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_DarkSteel", (0.048, 0.052, 0.062), 0.48, 0.54, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.78, rain=0.24, splash=0.32),
+        "WhiteSteel": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.54, 0.55, 0.54), 0.50, 0.14, 0.46, detail_kind="corrug", tile_m=2.0, norm_str=0.84, rain=0.40, splash=0.38),
+        "RubberBelt": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_RubberBelt", (0.028, 0.030, 0.033), 0.88, 0.0, 0.24, detail_kind="rubber", tile_m=0.85, norm_str=1.18, rain=0.18, splash=0.36, scuff=0.78),
+        "BoardEdge": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_BoardEdge", (0.14, 0.15, 0.16), 0.74, 0.0, 0.30, detail_kind="concrete", tile_m=1.6, norm_str=0.45, rain=0.22, splash=0.26),
+        "SuzukaRed": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_Red", (0.42, 0.030, 0.024), 0.48, 0.05, 0.44, detail_kind="corrug", tile_m=1.8, norm_str=0.65, rain=0.28, splash=0.32, scuff=0.35),
+        "RedReflector": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_RedRefl", (0.56, 0.04, 0.03), 0.24, 0.10, 0.68, emis=(0.24, 0.015, 0.01), detail_kind="steel", tile_m=1.0, norm_str=0.20, rain=0.10, splash=0.12),
+        "WhiteReflector": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_WhiteRefl", (0.58, 0.59, 0.58), 0.24, 0.10, 0.68, emis=(0.20, 0.21, 0.20), detail_kind="steel", tile_m=1.0, norm_str=0.20, rain=0.10, splash=0.12),
+        "DrainSump": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_DrainSump", (0.012, 0.013, 0.014), 0.96, 0.0, 0.10, detail_kind="concrete", tile_m=1.0, norm_str=0.25, rain=0.0, splash=0.0),
+        "Concrete": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_Concrete", (0.32, 0.31, 0.29), 0.86, 0.0, 0.28, detail_kind="concrete", tile_m=2.8, norm_str=1.08, rain=0.46, splash=0.44, scuff=0.28),
+        "BoardFace_150": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_150", t_b150, rough=0.54, spec=0.44),
+        "BoardFace_100": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_100", t_b100, rough=0.54, spec=0.44),
+        "BoardFace_50": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_50", t_b50, rough=0.54, spec=0.44),
+        "PitSpeed80": make_textured_mat(FURN_DEST, "M_SuzukaPitSpeed_80", t_speed80, rough=0.46, spec=0.48),
         "MarshalLED": make_textured_mat(FURN_DEST, "M_SuzukaMarshalLED_Green", t_led, rough=0.22, spec=0.55, emissive_scale=1.18),
         "PitMonitor": make_textured_mat(FURN_DEST, "M_SuzukaPitWallMonitors", t_pitmon, rough=0.18, spec=0.60, emissive_scale=0.85),
         "SuzukaBigScreen": make_textured_mat(FURN_DEST, "M_SuzukaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72),
@@ -357,20 +387,21 @@ def main():
 
     land_mats = dict(furn_mats)
     land_mats.update({
-        "Cladding": make_solid_mat(LAND_DEST, "M_SuzukaLand_Cladding", (0.64, 0.66, 0.68), 0.44, 0.18, 0.50, detail_norm=t_conc_n, tile_m=2.6),
-        "SeatDark": make_solid_mat(LAND_DEST, "M_SuzukaLand_SeatDark", (0.045, 0.065, 0.11), 0.68, 0.02, 0.34),
-        "ArchGlass": make_solid_mat(LAND_DEST, "M_SuzukaLand_ArchGlass", (0.018, 0.036, 0.056), 0.06, 0.14, 0.88, clear_coat=0.92),
-        "GantryBanner": make_textured_mat(LAND_DEST, "M_SuzukaGantryBanner", t_gantry, rough=0.46, spec=0.46),
-        "BridgeBanner": make_textured_mat(LAND_DEST, "M_SuzukaBridgeBanner", t_bridge, rough=0.44, spec=0.48),
-        "PitBanner": make_textured_mat(LAND_DEST, "M_SuzukaPitBanner", t_pitbanner, rough=0.44, spec=0.48),
+        "Cladding": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_Cladding", (0.48, 0.50, 0.51), 0.54, 0.16, 0.44, detail_kind="corrug", tile_m=2.2, norm_str=0.94, rain=0.44, splash=0.40),
+        "SeatDark": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_SeatDark", (0.042, 0.058, 0.095), 0.72, 0.02, 0.32, detail_kind="concrete", tile_m=2.2, norm_str=0.45, rain=0.22, splash=0.22),
+        "ArchGlass": make_glass_mi(LAND_DEST, "MI_SuzukaLand_ArchGlass", tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24),
+        "WireMesh": wire_mi,
+        "GantryBanner": make_textured_mat(LAND_DEST, "M_SuzukaGantryBanner", t_gantry, rough=0.48, spec=0.44),
+        "BridgeBanner": make_textured_mat(LAND_DEST, "M_SuzukaBridgeBanner", t_bridge, rough=0.46, spec=0.46),
+        "PitBanner": make_textured_mat(LAND_DEST, "M_SuzukaPitBanner", t_pitbanner, rough=0.46, spec=0.46),
         "TimingTower": make_textured_mat(LAND_DEST, "M_SuzukaTimingTower", t_timing, rough=0.20, spec=0.58, emissive_scale=0.78),
-        # Pastel Motorsport Gondola finishes for the Hero Suzuka Ferris Wheel
-        "GondolaRed": make_solid_mat(LAND_DEST, "M_SuzukaGondola_Red", (0.76, 0.12, 0.12), 0.32, 0.08, 0.55),
-        "GondolaSakura": make_solid_mat(LAND_DEST, "M_SuzukaGondola_Sakura", (0.86, 0.46, 0.54), 0.34, 0.04, 0.52),
-        "GondolaSky": make_solid_mat(LAND_DEST, "M_SuzukaGondola_Sky", (0.20, 0.56, 0.86), 0.32, 0.06, 0.54),
-        "GondolaGold": make_solid_mat(LAND_DEST, "M_SuzukaGondola_Gold", (0.88, 0.68, 0.14), 0.34, 0.06, 0.52),
-        "GondolaMint": make_solid_mat(LAND_DEST, "M_SuzukaGondola_Mint", (0.24, 0.72, 0.56), 0.34, 0.04, 0.52),
-        "GondolaWhite": make_solid_mat(LAND_DEST, "M_SuzukaGondola_White", (0.86, 0.87, 0.88), 0.34, 0.08, 0.52),
+        # Calibrated pastel motorsport gondola finishes for the Hero Suzuka Ferris Wheel
+        "GondolaRed": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Red", (0.50, 0.09, 0.09), 0.38, 0.08, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
+        "GondolaSakura": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Sakura", (0.56, 0.32, 0.38), 0.40, 0.04, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
+        "GondolaSky": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Sky", (0.16, 0.38, 0.56), 0.38, 0.06, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
+        "GondolaGold": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Gold", (0.56, 0.44, 0.12), 0.40, 0.06, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
+        "GondolaMint": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Mint", (0.18, 0.46, 0.38), 0.40, 0.04, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
+        "GondolaWhite": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_White", (0.55, 0.56, 0.56), 0.40, 0.08, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
     })
 
     fol_mat = build_japanese_autumn_foliage_material()

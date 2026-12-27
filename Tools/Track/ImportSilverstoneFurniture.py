@@ -66,32 +66,90 @@ def out(expr, prop, ch=""):
     assert edit.connect_material_property(expr, ch, getattr(u.MaterialProperty, "MP_" + prop))
 
 
-def make_solid_mat(name, rgb, rough, metal, spec=0.45, emis=(0.0, 0.0, 0.0), detail_norm=None, tile_m=1.2):
-    mat = new_material(DEST, name)
-    mat.set_editor_property("two_sided", False)
-    c = node(mat, "Constant3Vector", -420, -240, constant=u.LinearColor(*rgb, 1.0))
-    out(c, "BASE_COLOR")
-    out(node(mat, "Constant", -420, -60, r=rough), "ROUGHNESS")
-    out(node(mat, "Constant", -420, 60, r=metal), "METALLIC")
-    out(node(mat, "Constant", -420, 180, r=spec), "SPECULAR")
-    if max(emis) > 0.0:
-        out(node(mat, "Constant3Vector", -420, 320, constant=u.LinearColor(*emis, 1.0)), "EMISSIVE_COLOR")
-    if detail_norm:
-        wpos = node(mat, "WorldPosition", -980, 460)
-        pin = u.CustomInput()
-        pin.set_editor_property("input_name", "Pos")
-        uv = node(mat, "Custom", -720, 460, description="World detail UV",
-                  inputs=[pin], output_type=u.CustomMaterialOutputType.CMOT_FLOAT2,
-                  code=f"return float2(Pos.x + Pos.y, Pos.z) * (0.01 / {tile_m:.3f});")
-        wire(wpos, uv, "Pos")
-        ns = node(mat, "TextureSample", -440, 460, texture=detail_norm,
-                  sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL, sampler_source=WRAP)
-        wire(uv, ns, "UVs")
-        out(ns, "NORMAL")
-    edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
-    edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
-    assert assets.save_loaded_asset(mat, False)
-    return mat
+def make_weathered_mi(
+    name,
+    rgb,
+    rough,
+    metal,
+    spec=0.42,
+    emis=(0.0, 0.0, 0.0),
+    detail_kind="concrete",
+    tile_m=2.2,
+    norm_str=0.85,
+    rain=0.32,
+    splash=0.34,
+    scuff=0.0,
+    cap=0.60,
+):
+    """Wave 2A: Create MaterialInstanceConstant parented to /Game/Track/M_TrackArchWeathered
+    (replacing flat make_solid_mat!)."""
+    parent = assets.load_asset("/Game/Track/M_TrackArchWeathered")
+    assert parent, "Missing /Game/Track/M_TrackArchWeathered; run CreateTrackMaterials.py first"
+    path = f"{DEST}/{name}"
+    mi = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset(name, DEST, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    )
+    if not isinstance(mi, u.MaterialInstanceConstant):
+        assets.delete_asset(path)
+        mi = tools.create_asset(name, DEST, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    edit.set_material_instance_parent(mi, parent)
+    edit.set_material_instance_vector_parameter_value(mi, "BaseColor", u.LinearColor(*rgb, 1.0))
+    edit.set_material_instance_scalar_parameter_value(mi, "Roughness", rough)
+    edit.set_material_instance_scalar_parameter_value(mi, "Metallic", metal)
+    edit.set_material_instance_scalar_parameter_value(mi, "Specular", spec)
+    edit.set_material_instance_vector_parameter_value(mi, "Emissive", u.LinearColor(*emis, 1.0))
+    edit.set_material_instance_scalar_parameter_value(mi, "DetailTileM", tile_m)
+    edit.set_material_instance_scalar_parameter_value(mi, "NormalStrength", norm_str)
+    edit.set_material_instance_scalar_parameter_value(mi, "RainGrimeStrength", rain)
+    edit.set_material_instance_scalar_parameter_value(mi, "BaseSplashStrength", splash)
+    edit.set_material_instance_scalar_parameter_value(mi, "TyreScuffStrength", scuff)
+    edit.set_material_instance_scalar_parameter_value(mi, "AlbedoCap", cap)
+    p = "/Game/Track/PBR"
+    if detail_kind == "steel":
+        dn, do, rb = f"{p}/T_PBR_GalvanizedSteel_Normal", f"{p}/T_PBR_GalvanizedSteel_ORM", 0.42
+    elif detail_kind == "rubber":
+        dn, do, rb = f"{p}/T_PBR_RubberTread_Normal", f"{p}/T_PBR_RubberTread_ORM", 0.90
+    elif detail_kind == "corrug":
+        dn, do, rb = f"{p}/T_PBR_CorrugatedMetal_Normal", f"{p}/T_PBR_CorrugatedMetal_ORM", 0.48
+    else:
+        dn, do, rb = f"{p}/T_PBR_ConcreteFormwork_Normal", f"{p}/T_PBR_ConcreteFormwork_ORM", 0.84
+    det_n = assets.load_asset(dn)
+    det_orm = assets.load_asset(do)
+    edit.set_material_instance_scalar_parameter_value(mi, "DetailRoughBase", rb)
+    if det_n:
+        edit.set_material_instance_texture_parameter_value(mi, "DetailNormal", det_n)
+        edit.set_material_instance_texture_parameter_value(mi, "DetailNormalMid", det_n)
+    if det_orm:
+        edit.set_material_instance_texture_parameter_value(mi, "DetailORM", det_orm)
+    edit.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False)
+    return mi
+
+
+def make_catch_fence_wire_mi():
+    """Shared FIA Catch-Fence Wire Mesh MaterialInstance parented directly to Silverstone's proven M_Wire!"""
+    wire_parent = assets.load_asset("/Game/Track/Silverstone/M_Wire")
+    wire_tex = assets.load_asset("/Game/Track/Silverstone/T_SS_8")
+    assert wire_parent and wire_tex, "Missing /Game/Track/Silverstone/M_Wire or T_SS_8"
+    path = "/Game/Track/MI_CatchFenceWire"
+    mi = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset("MI_CatchFenceWire", "/Game/Track", u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+    )
+    edit.set_material_instance_parent(mi, wire_parent)
+    edit.set_material_instance_texture_parameter_value(mi, "Artwork", wire_tex)
+    edit.set_material_instance_scalar_parameter_value(mi, "Roughness", 0.52)
+    edit.set_material_instance_scalar_parameter_value(mi, "Metallic", 0.48)
+    edit.set_material_instance_scalar_parameter_value(mi, "Specular", 0.50)
+    edit.set_material_instance_scalar_parameter_value(mi, "GroundAO", 0.14)
+    edit.set_material_instance_scalar_parameter_value(mi, "SatScale", 0.90)
+    edit.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False)
+    u.log("Saved /Game/Track/MI_CatchFenceWire (parent=M_Wire, tex=T_SS_8)")
+    return mi
 
 
 def make_textured_mat(name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0, folder=DEST):
@@ -263,31 +321,33 @@ def main():
     t_pit_mon = import_texture("T_PitWallMonitors", DEST, srgb=True)
     t_bigscreen = import_texture("T_Silverstone_BigScreen", INFIELD_DEST, srgb=True)
 
-    t_steel_n = assets.load_asset("/Game/Track/PBR/T_PBR_GalvanizedSteel_Normal")
-    t_rub_n = assets.load_asset("/Game/Track/PBR/T_PBR_RubberTread_Normal")
+    m_sponsor = assets.load_asset("/Game/Track/M_SponsorBoard")
+    assert m_sponsor, "Missing /Game/Track/M_SponsorBoard; run CreateTrackMaterials.py first"
+    make_catch_fence_wire_mi()
 
     mat_map = {
-        "GalvSteel": make_solid_mat("M_Furn_GalvSteel", (0.44, 0.46, 0.48), 0.40, 0.78, 0.60, detail_norm=t_steel_n, tile_m=1.1),
-        "DarkSteel": make_solid_mat("M_Furn_DarkSteel", (0.045, 0.050, 0.058), 0.44, 0.58, 0.52, detail_norm=t_steel_n, tile_m=1.2),
-        "RubberBelt": make_solid_mat("M_Furn_RubberBelt", (0.032, 0.034, 0.038), 0.88, 0.0, 0.24, detail_norm=t_rub_n, tile_m=0.80),
-        "BoardEdge": make_solid_mat("M_Furn_BoardEdge", (0.14, 0.15, 0.16), 0.72, 0.0, 0.32),
-        "RedAccent": make_solid_mat("M_Furn_RedAccent", (0.58, 0.04, 0.035), 0.42, 0.05, 0.50),
-        "WhiteAccent": make_solid_mat("M_Furn_WhiteAccent", (0.76, 0.77, 0.74), 0.48, 0.0, 0.46),
-        "RedReflector": make_solid_mat("M_Furn_RedReflector", (0.74, 0.04, 0.03), 0.20, 0.10, 0.72, emis=(0.24, 0.015, 0.01)),
-        "WhiteReflector": make_solid_mat("M_Furn_WhiteReflector", (0.86, 0.88, 0.86), 0.20, 0.10, 0.72, emis=(0.20, 0.21, 0.20)),
-        "StartLightRed": make_solid_mat("M_Furn_StartLightRed", (0.18, 0.015, 0.015), 0.12, 0.05, 0.75, emis=(1.65, 0.08, 0.04)),
-        "DrainSump": make_solid_mat("M_Furn_DrainSump", (0.012, 0.013, 0.014), 0.96, 0.0, 0.10),
-        "BoardFace_150": make_textured_mat("M_BrakeBoard_150", t_b150, rough=0.52, spec=0.45),
-        "BoardFace_100": make_textured_mat("M_BrakeBoard_100", t_b100, rough=0.52, spec=0.45),
-        "BoardFace_50": make_textured_mat("M_BrakeBoard_50", t_b50, rough=0.52, spec=0.45),
-        "PitSpeed80": make_textured_mat("M_PitSpeed_80", t_speed80, rough=0.44, spec=0.50),
+        "GalvSteel": make_weathered_mi("MI_Furn_GalvSteel", (0.40, 0.42, 0.44), 0.44, 0.72, 0.54, detail_kind="steel", tile_m=1.2, norm_str=0.88, rain=0.28, splash=0.34),
+        "DarkSteel": make_weathered_mi("MI_Furn_DarkSteel", (0.048, 0.052, 0.060), 0.48, 0.54, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.78, rain=0.24, splash=0.32),
+        "RubberBelt": make_weathered_mi("MI_Furn_RubberBelt", (0.028, 0.030, 0.033), 0.88, 0.0, 0.24, detail_kind="rubber", tile_m=0.85, norm_str=1.18, rain=0.18, splash=0.36, scuff=0.78),
+        "BoardEdge": make_weathered_mi("MI_Furn_BoardEdge", (0.14, 0.15, 0.16), 0.74, 0.0, 0.30, detail_kind="concrete", tile_m=1.6, norm_str=0.45, rain=0.22, splash=0.26),
+        "RedAccent": make_weathered_mi("MI_Furn_RedAccent", (0.42, 0.038, 0.032), 0.48, 0.04, 0.44, detail_kind="steel", tile_m=1.4, norm_str=0.55, rain=0.22, splash=0.28, scuff=0.45),
+        "WhiteAccent": make_weathered_mi("MI_Furn_WhiteAccent", (0.55, 0.56, 0.54), 0.54, 0.0, 0.42, detail_kind="steel", tile_m=1.4, norm_str=0.55, rain=0.26, splash=0.32, scuff=0.45),
+        "RedReflector": make_weathered_mi("MI_Furn_RedReflector", (0.56, 0.04, 0.03), 0.24, 0.10, 0.68, emis=(0.24, 0.015, 0.01), detail_kind="steel", tile_m=1.0, norm_str=0.20, rain=0.10, splash=0.12),
+        "WhiteReflector": make_weathered_mi("MI_Furn_WhiteReflector", (0.58, 0.59, 0.58), 0.24, 0.10, 0.68, emis=(0.20, 0.21, 0.20), detail_kind="steel", tile_m=1.0, norm_str=0.20, rain=0.10, splash=0.12),
+        "StartLightRed": make_weathered_mi("MI_Furn_StartLightRed", (0.18, 0.015, 0.015), 0.14, 0.05, 0.72, emis=(1.65, 0.08, 0.04), detail_kind="steel", tile_m=1.0, norm_str=0.10, rain=0.0, splash=0.0),
+        "DrainSump": make_weathered_mi("MI_Furn_DrainSump", (0.012, 0.013, 0.014), 0.96, 0.0, 0.10, detail_kind="concrete", tile_m=1.0, norm_str=0.25, rain=0.0, splash=0.0),
+        "SponsorFace": m_sponsor,
+        "BoardFace_150": make_textured_mat("M_BrakeBoard_150", t_b150, rough=0.54, spec=0.44),
+        "BoardFace_100": make_textured_mat("M_BrakeBoard_100", t_b100, rough=0.54, spec=0.44),
+        "BoardFace_50": make_textured_mat("M_BrakeBoard_50", t_b50, rough=0.54, spec=0.44),
+        "PitSpeed80": make_textured_mat("M_PitSpeed_80", t_speed80, rough=0.46, spec=0.48),
         "MarshalLED": make_textured_mat("M_MarshalLED_Green", t_led_green, rough=0.22, spec=0.55, emissive_scale=1.15),
         "PitMonitor": make_textured_mat("M_PitWallMonitors", t_pit_mon, rough=0.18, spec=0.60, emissive_scale=0.85),
         "HedgerowLeaf": make_hedgerow_mat(),
     }
 
     # Knockable brake boards stay non-Nanite (tiny ~60-tri boxes spawned with Chaos dynamic rigid bodies);
-    # all static instanced trackside furniture & 3D hedgerows use Nanite ISM!
+    # all static instanced trackside furniture, FIA sponsor boards & 3D hedgerows use Nanite ISM!
     import_obj("SM_BrakeBoard_150", mat_map, enable_nanite=False)
     import_obj("SM_BrakeBoard_100", mat_map, enable_nanite=False)
     import_obj("SM_BrakeBoard_50", mat_map, enable_nanite=False)
@@ -301,11 +361,17 @@ def main():
         "SM_ArmcoPostReflector",
         "SM_DrainageGrate",
         "SM_HedgerowStrip",
+        "SM_SponsorBoard_UnrealTour",
+        "SM_SponsorBoard_GPSeries",
+        "SM_SponsorBoard_Chrono",
+        "SM_SponsorBoard_Silverstone",
+        "SM_SponsorBoard_Spa",
+        "SM_SponsorBoard_Suzuka",
     ):
         import_obj(static_name, mat_map, enable_nanite=True)
 
     upgrade_bigscreen_display(t_bigscreen)
-    u.log("All P1.2 FIA furniture, P1.3 hedgerow & BigScreen assets imported cleanly.")
+    u.log("All Wave 2A FIA furniture, sponsor boards, MI_CatchFenceWire & BigScreen assets imported cleanly.")
 
 
 if __name__ == "__main__":

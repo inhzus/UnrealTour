@@ -76,6 +76,8 @@ t_steel_norm = load_pbr("T_PBR_GalvanizedSteel_Normal")
 t_steel_orm = load_pbr("T_PBR_GalvanizedSteel_ORM")
 t_rubber_norm = load_pbr("T_PBR_RubberTread_Normal")
 t_rubber_orm = load_pbr("T_PBR_RubberTread_ORM")
+t_grime = load_pbr("T_PBR_GrimeRainStreaks")
+t_scuff = load_pbr("T_PBR_TyreScuffDecal")
 
 
 def open_mat(name):
@@ -152,7 +154,8 @@ def make_helpers(mat):
 
 
 # ==============================================================================
-# 1. M_Venue (P0.4 World-Space Biplanar 2K Detail Overlay + Nanite) & M_Wire
+# 1. M_Venue (Wave 2A Anti-Cartoon Weathering + Fixed Vertex-Height GroundAO +
+#    Dual-Scale Normal Persistence past 15 m + Nanite) & M_Wire (Mip-Safe Wire)
 # ==============================================================================
 for name in ["M_Venue", "M_Wire"]:
     mat = open_mat(name)
@@ -167,6 +170,9 @@ for name in ["M_Venue", "M_Wire"]:
     )
     tint = node(u.MaterialExpressionVertexColor, -980, -420)
     wpos = node(u.MaterialExpressionWorldPosition, -1680, 140)
+    # Vertex-baked height above local Silverstone ground (cm) in UV1.x (populated by
+    # CookSilverstoneNanite.cpp & CircuitVenue.cpp -> fixes the broken world Pos.z GroundAO bug!).
+    uv1_h = node(u.MaterialExpressionTextureCoordinate, -1680, -340, coordinate_index=1)
 
     uv_coarse = custom(
         -1360, 40, "World macro weathering UV",
@@ -181,9 +187,8 @@ for name in ["M_Venue", "M_Wire"]:
     rough_p = node(u.MaterialExpressionScalarParameter, -760, 120, parameter_name="Roughness", default_value=0.76)
 
     if name == "M_Venue":
-        # P0.4: Dominant-axis World-Space Biplanar 2K detail overlay bound per-MID
-        # via DetailNormal / DetailORM TextureSampleParameter2D (only 4 total texture
-        # fetches per Nanite pixel -> zero NaniteBasePass regression at 4K Epic!).
+        # Wave 2A: Dominant-axis World-Space Biplanar 2K detail overlay + Rain-Streak Grime
+        # + Racing-Height Tyre Scuffs + Fixed UV1.x Height-Above-Ground Contact AO!
         vnorm = node(u.MaterialExpressionVertexNormalWS, -1680, 320)
         tile_m = node(u.MaterialExpressionScalarParameter, -1360, 420, parameter_name="DetailTileM", default_value=2.60)
         r_base = node(u.MaterialExpressionScalarParameter, -760, 520, parameter_name="DetailRoughBase", default_value=0.80)
@@ -197,6 +202,26 @@ float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x
 return uv / max(TileM, 0.25);
 """,
             2, Pos=wpos, N=vnorm, TileM=tile_m,
+        )
+        uv_grime = custom(
+            -1120, 520, "Venue rain-streak & splash UV",
+            """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+return float2(horiz / 8.0, p.z / 7.0);
+""",
+            2, Pos=wpos, N=vnorm,
+        )
+        uv_scuff = custom(
+            -1120, 680, "Venue racing-height tyre scuff UV",
+            """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+return float2(horiz / 11.5, saturate(H.x / 120.0));
+""",
+            2, Pos=wpos, N=vnorm, H=uv1_h,
         )
 
         det_n = node(
@@ -215,6 +240,9 @@ return uv / max(TileM, 0.25);
         )
         assert lib.connect_material_expressions(uv_detail, "", det_orm, "UVs")
 
+        grime_s = tex2d(t_grime, uv_grime, -840, 580, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+        scuff_s = tex2d(t_scuff, uv_scuff, -840, 740, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
         detail_pack = custom(
             -560, 400, "Pack biplanar detail normal/AO/roughDelta",
             "return float4(DetN.x, DetN.y, DetORM.r, DetORM.g - RBase);",
@@ -222,46 +250,72 @@ return uv / max(TileM, 0.25);
         )
 
         color = custom(
-            -320, -240, "Weathered venue albedo with 2K cavity AO and ground-contact AO",
+            -320, -240, "Wave 2A weathered venue albedo with fixed vertex-height GroundAO, grime & scuffs",
             """
 float3 col = Tint * Art;
 float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
 col = lerp(float3(luma, luma, luma), col, Sat);
-float distFade = 1.0 - smoothstep(0.08, 0.55, length(fwidth(Pos.xyz) * 0.01));
-// Subtle world-space 2K micro-cavity & macro weathering breaks up flat/stretched walls
-float microAO = lerp(1.0, lerp(0.84, 1.07, Detail.z), distFade * 0.78);
-float weather = (0.95 + 0.10 * (Coarse - 0.5)) * microAO;
-float gAO = 1.0 - GroundAO * (1.0 - smoothstep(-5.0, 62.0, Pos.z));
-return max(col * weather * gAO, 0.0);
+// Calibrate FIA daylight white cap <= 0.60 linear (eliminates porcelain clipping on elevated stands)
+float maxC = max(col.r, max(col.g, col.b));
+if (maxC > 0.60) col *= (0.60 / maxC);
+
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float detailVis = 1.0 - smoothstep(0.32, 2.20, fw);
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+// Fixed elevation-invariant height above Silverstone local ground (cm) from UV1.x!
+float hAboveGround = H.x;
+
+float microAO = lerp(1.0, lerp(0.78, 1.09, Detail.z), detailVis * 0.84);
+float weather = (0.94 + 0.12 * (Grime.b - 0.5)) * (0.96 + 0.08 * (Coarse - 0.5)) * microAO;
+
+// Ground-contact AO + damp splash darkening 0..90 cm above local base (works on ALL 11.4 m elevated terrain!)
+float baseBand = 1.0 - smoothstep(-6.0, 90.0, hAboveGround);
+float gAO = 1.0 - GroundAO * baseBand * (0.72 + 0.45 * Grime.g);
+
+// Vertical rain-streak grime under eaves & rooflines (> 120 cm above ground)
+float rainGrime = Grime.r * isVert * smoothstep(80.0, 320.0, hAboveGround) * saturate(GroundAO * 1.45);
+col *= weather * gAO;
+col = lerp(col, col * float3(0.62, 0.62, 0.59), saturate(rainGrime * 0.68));
+
+// Racing-height (30..95 cm) tyre wall-rub scuffs on trackside vertical walls & barriers
+float wallHeightMask = smoothstep(22.0, 36.0, hAboveGround) * (1.0 - smoothstep(82.0, 108.0, hAboveGround)) * isVert;
+float scuffAmt = saturate(Scuff.r * wallHeightMask * saturate(GroundAO * 1.85) * 0.55);
+col = lerp(col, float3(0.022, 0.022, 0.025), scuffAmt);
+return max(col, 0.0);
 """,
             3, Tint=tint, Art=(tex, "RGB"), Coarse=(n_coarse, "R"),
-            Detail=detail_pack, Pos=wpos, GroundAO=ground_ao, Sat=sat_scale,
+            Detail=detail_pack, Pos=wpos, N=vnorm, H=uv1_h,
+            Grime=(grime_s, "RGB"), Scuff=(scuff_s, "RGB"), GroundAO=ground_ao, Sat=sat_scale,
         )
         assert lib.connect_material_property(color, "", u.MaterialProperty.MP_BASE_COLOR)
 
         rough = custom(
-            -320, 80, "Weathered venue roughness with 2K micro variation",
+            -320, 80, "Weathered venue roughness with 2K micro variation & grime",
             """
-float distFade = 1.0 - smoothstep(0.10, 0.55, length(fwidth(Pos.xyz) * 0.01));
-return clamp(R + (Coarse - 0.5) * 0.12 + Detail.w * 0.42 * distFade, 0.16, 0.98);
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float distFade = 1.0 - smoothstep(0.20, 1.65, fw);
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float r = R + (Coarse - 0.5) * 0.12 + Detail.w * 0.48 * distFade + Grime.r * isVert * 0.09;
+return clamp(r, 0.16, 0.98);
 """,
-            1, R=rough_p, Coarse=(n_coarse, "R"), Detail=detail_pack, Pos=wpos,
+            1, R=rough_p, Coarse=(n_coarse, "R"), Detail=detail_pack, Pos=wpos, N=vnorm, Grime=(grime_s, "RGB"),
         )
         assert lib.connect_material_property(rough, "", u.MaterialProperty.MP_ROUGHNESS)
 
         normal_expr = custom(
-            -320, 520, "World-space 2K biplanar detail normal",
+            -320, 520, "World-space 2K biplanar detail normal (alive past 15 m!)",
             """
-float distFade = 1.0 - smoothstep(0.06, 0.45, length(fwidth(Pos.xyz) * 0.01));
-// Ensure even low-NormalStrength architectural layers get crisp concrete micro-relief
-float s = max(Str, 0.18) * 2.15 * distFade;
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float nearFade = 1.0 - smoothstep(0.08, 0.62, fw);
+float midFade  = 1.0 - smoothstep(0.42, 2.30, fw);
+float s = max(Str, 0.20) * (1.85 * nearFade + 0.78 * midFade);
 return normalize(float3(Detail.xy * s, 1.0));
 """,
             3, Pos=wpos, Detail=detail_pack, Str=norm_str,
         )
         assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
     else:
-        # M_Wire stays lean and clean for masked catch-fencing & signage
+        # M_Wire stays lean, clean, and TSR-stable for masked catch-fencing & signage across ALL 3 circuits!
         uv_fine = custom(
             -1360, 200, "World fine weathering UV",
             "return float2(Pos.x + Pos.z * 0.71, Pos.y + Pos.z * 0.53) * 0.0042;",
@@ -269,17 +323,17 @@ return normalize(float3(Detail.xy * s, 1.0));
         )
         n_fine = tex2d(noise, uv_fine, -1040, 200, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
         color = custom(
-            -360, -240, "Weathered wire/masked albedo with ground AO",
+            -360, -240, "Weathered wire/masked albedo with fixed vertex-height GroundAO",
             """
 float3 col = Tint * Art;
 float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
 col = lerp(float3(luma, luma, luma), col, Sat);
 float weather = 0.95 + 0.10 * (Coarse - 0.5) + 0.08 * (Fine - 0.5);
-float gAO = 1.0 - GroundAO * (1.0 - smoothstep(-5.0, 62.0, Pos.z));
+float gAO = 1.0 - GroundAO * (1.0 - smoothstep(-5.0, 82.0, H.x));
 return max(col * weather * gAO, 0.0);
 """,
             3, Tint=tint, Art=(tex, "RGB"), Coarse=(n_coarse, "R"), Fine=(n_fine, "R"),
-            Pos=wpos, GroundAO=ground_ao, Sat=sat_scale,
+            H=uv1_h, GroundAO=ground_ao, Sat=sat_scale,
         )
         assert lib.connect_material_property(color, "", u.MaterialProperty.MP_BASE_COLOR)
         rough = custom(
@@ -301,10 +355,21 @@ return max(col * weather * gAO, 0.0);
     assert lib.connect_material_property(emit, "", u.MaterialProperty.MP_EMISSIVE_COLOR)
 
     if name == "M_Wire":
-        assert lib.connect_material_property(tex, "A", u.MaterialProperty.MP_OPACITY_MASK)
+        # Mip-aware opacity mask stabilization so fine wire mesh stays crisp without TSR shimmer
+        wire_mask = custom(
+            -360, 560, "TSR-stable mip-aware wire opacity mask",
+            """
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float distAtten = 1.0 - smoothstep(0.18, 0.72, fw) * 0.22;
+return saturate(Alpha * distAtten);
+""",
+            1, Alpha=(tex, "A"), Pos=wpos,
+        )
+        assert lib.connect_material_property(wire_mask, "", u.MaterialProperty.MP_OPACITY_MASK)
         mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
-        mat.set_editor_property("opacity_mask_clip_value", 0.38)
+        mat.set_editor_property("opacity_mask_clip_value", 0.36)
     lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
+    lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
     assert editor.save_loaded_asset(mat, False)
     u.log("Saved " + name)
 

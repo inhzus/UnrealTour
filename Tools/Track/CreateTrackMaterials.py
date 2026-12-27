@@ -89,6 +89,15 @@ t_astro_orm = load_pbr('T_PBR_Astroturf_ORM')
 
 t_conc_norm = load_pbr('T_PBR_ConcreteFormwork_Normal')
 t_conc_orm = load_pbr('T_PBR_ConcreteFormwork_ORM')
+t_corrug_norm = load_pbr('T_PBR_CorrugatedMetal_Normal')
+t_corrug_orm = load_pbr('T_PBR_CorrugatedMetal_ORM')
+t_steel_norm = load_pbr('T_PBR_GalvanizedSteel_Normal')
+t_steel_orm = load_pbr('T_PBR_GalvanizedSteel_ORM')
+t_rubber_norm = load_pbr('T_PBR_RubberTread_Normal')
+t_rubber_orm = load_pbr('T_PBR_RubberTread_ORM')
+t_grime = load_pbr('T_PBR_GrimeRainStreaks')
+t_scuff = load_pbr('T_PBR_TyreScuffDecal')
+t_sponsor = load_pbr('T_PBR_SponsorBoardAtlas')
 
 t_grass_base = load_pbr('T_PBR_GrassParkland_Base')
 t_grass_norm = load_pbr('T_PBR_GrassParkland_Normal')
@@ -771,17 +780,14 @@ edit.set_base_material_usage(mat,u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHE
 save()
 
 for name, scale_u, scale_v, roughness, metallic, code in [
-    ('M_Formwork', .21, .019, .76, 0., """
+    ('M_Formwork', .21, .019, .78, 0., """
 float2 seam = abs(frac(UV/float2(3.,1.2)+.5)-.5);
 float joint = 1.-smoothstep(.001,.009,min(seam.x,seam.y));
 float2 tie = frac(UV/float2(1.5,.6)+.25)-.5;
 float hole = 1.-smoothstep(.013,.023,length(tie*float2(1.5,.6)));
 float stain = smoothstep(.54,.89,Vein+.11*(Grain-.5));
-return Tint * (1.+.26*(Grain-.5)+.18*(Pits-.5)-.19*stain-.27*joint-.48*hole);
-"""),
-    ('M_Armco', .016, 1.7, .37, .74, """
-float zinc = .85 + .30*Grain + .17*(Pits-.5);
-return Tint * zinc * (.83+.34*Vein);
+float3 c = Tint * (1.+.26*(Grain-.5)+.18*(Pits-.5)-.19*stain-.27*joint-.48*hole);
+return min(c, float3(0.58, 0.58, 0.58));
 """),
     ('M_Bark', 1.6, .09, .93, 0., """
 return Tint * (.65+.75*Vein+.52*(Grain-.5)+.31*(Pits-.5));
@@ -801,9 +807,380 @@ return clamp(Base + (Grain-.5)*.19 + (Vein-.5)*.13, .16, .98);
     output(shader(-410, 450, 'Surface relief', """
 return normalize(float3((float2(Grain, Pits) - .5 + float2(.17,.76)*(Vein-.5)) * Strength, 1.));
 """, 3, Grain=grit, Pits=pits, Vein=vein,
-                  Strength=node('Constant', -780, 1030, r={'M_Bark': .91,
-                                                           'M_Armco': .15, 'M_Formwork': .35}[name])), 'NORMAL')
+                  Strength=node('Constant', -780, 1030, r={'M_Bark': .91, 'M_Formwork': .35}[name])), 'NORMAL')
     save()
+
+# ==============================================================================
+# M_Armco — Wave 2A Anti-Cartoon Galvanized Steel Guardrail with Racing-Height
+#   Tyre Wall-Rub Scuffs, Damp Base Splash & Mid-Distance Normal Persistence
+# ==============================================================================
+mat = material('M_Armco')
+uv_a = node('TextureCoordinate', -1900, -420)
+wpos_a = node('WorldPosition', -1900, -180)
+vnorm_a = node('VertexNormalWS', -1900, 40)
+tint_a = node('VertexColor', -1200, -520)
+
+uv_a_bi = shader(-1520, -160, 'Armco biplanar UV', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / 1.45;
+""", 2, Pos=wpos_a, N=vnorm_a)
+uv_a_scuff = shader(-1520, 40, 'Armco scuff UV', """
+return float2(UV.x * 0.045 + (Pos.x + Pos.y) * 0.00018, saturate(UV.y));
+""", 2, UV=uv_a, Pos=wpos_a)
+uv_a_grime = shader(-1520, 220, 'Armco grime UV', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z);
+return uv / 6.5;
+""", 2, Pos=wpos_a, N=vnorm_a)
+
+a_steel_n = tex_sample(t_steel_norm, uv_a_bi, -1160, -220, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+a_steel_orm = tex_sample(t_steel_orm, uv_a_bi, -1160, -40, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+a_scuff = tex_sample(t_scuff, uv_a_scuff, -1160, 140, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+a_grime = tex_sample(t_grime, uv_a_grime, -1160, 320, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+output(shader(-420, -280, 'Weathered galvanized Armco with tyre rubs & base splash', """
+float3 col = min(Tint, float3(0.58, 0.58, 0.58));
+float zinc = lerp(0.84, 1.12, ORM.r) * lerp(0.88, 1.10, Grime.b);
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float hNorm = saturate(UV.y);
+// Damp splash darkening at base (0..38% height)
+float splash = (1.0 - smoothstep(0.05, 0.44, hNorm)) * isVert * (0.45 + 0.55 * Grime.g);
+// Racing-height tyre wall-rub scuffs (24..82% height -> ~30..95 cm)
+float scuffBand = smoothstep(0.16, 0.30, hNorm) * (1.0 - smoothstep(0.72, 0.90, hNorm)) * isVert;
+float scuffAmt = saturate(Scuff.r * scuffBand * 0.82);
+col *= zinc;
+col *= (1.0 - 0.30 * splash - 0.16 * Grime.r * isVert);
+col = lerp(col, float3(0.022, 0.022, 0.025), scuffAmt * 0.78);
+return max(col, 0.0);
+""", 3, Tint=tint_a, UV=uv_a, N=vnorm_a, ORM=(a_steel_orm, 'RGB'), Scuff=(a_scuff, 'RGB'), Grime=(a_grime, 'RGB')), 'BASE_COLOR')
+
+output(shader(-420, -20, 'Weathered Armco roughness', """
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float scuffAmt = saturate(Scuff.r * isVert * 0.82);
+float r = clamp(0.42 + (ORM.g - 0.42) * 0.65 + (Grime.b - 0.5) * 0.16 + Grime.r * 0.14, 0.24, 0.88);
+return lerp(r, 0.84, scuffAmt * 0.70);
+""", 1, N=vnorm_a, ORM=(a_steel_orm, 'RGB'), Scuff=(a_scuff, 'RGB'), Grime=(a_grime, 'RGB')), 'ROUGHNESS')
+
+output(shader(-420, 160, 'Weathered Armco metallic (rubber scuffs suppress metal)', """
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float scuffAmt = saturate(Scuff.r * isVert * 0.82);
+return lerp(0.70, 0.06, scuffAmt);
+""", 1, N=vnorm_a, Scuff=(a_scuff, 'RGB')), 'METALLIC')
+
+output(shader(-420, 340, 'Weathered Armco normal (alive past 15 m)', """
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float nearFade = 1.0 - smoothstep(0.08, 0.60, fw);
+float midFade  = 1.0 - smoothstep(0.45, 2.35, fw);
+float s = 0.72 * nearFade + 0.36 * midFade;
+return normalize(float3(DetN.xy * s, 1.0));
+""", 3, Pos=wpos_a, DetN=(a_steel_n, 'RGB')), 'NORMAL')
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+save()
+
+
+# ==============================================================================
+# M_TrackArchWeathered — Wave 2A Unified Anti-Cartoon Architectural & Barrier
+#   Weathering PBR Master Material (replaces ALL make_solid_mat & M_InfieldArch
+#   bindings across Silverstone Infield/Furniture, Spa & Suzuka!)
+#   Features:
+#     - Calibrated FIA daylight albedo cap (white <= 0.60 linear -> zero porcelain clipping!)
+#     - World-space dominant-axis biplanar 2K DetailNormal + DetailORM (Concrete / Corrugated /
+#       GalvanizedSteel / RubberTread bound per MaterialInstanceConstant)
+#     - Dual-scale normal fade (mid-scale seams & formwork survive past 15 m out to ~130 m!)
+#     - Vertical rain-streak grime under rooflines (T_PBR_GrimeRainStreaks.R)
+#     - Elevation-invariant object-local base splash & contact AO (0..90 cm above BaseHeightZCm)
+#     - Optional racing-height (30..95 cm) tyre wall-rub scuffs (TyreScuffStrength)
+#     - Subtle PerInstanceRandom tonal weathering breakup
+# ==============================================================================
+mat = material('M_TrackArchWeathered')
+mat.set_editor_property('two_sided', False)
+mat.set_editor_property('blend_mode', u.BlendMode.BLEND_OPAQUE)
+
+wpos_w = node('WorldPosition', -2160, 80)
+vnorm_w = node('VertexNormalWS', -2160, 280)
+lpos_w = node(
+    'TransformPosition', -1900, 480,
+    transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+    transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+)
+assert edit.connect_material_expressions(wpos_w, '', lpos_w, '')
+irand_w = node('PerInstanceRandom', -1900, -480)
+
+p_col = node('VectorParameter', -1320, -640, parameter_name='BaseColor',
+             default_value=u.LinearColor(0.48, 0.49, 0.48, 1.0))
+p_emis = node('VectorParameter', -720, 740, parameter_name='Emissive',
+              default_value=u.LinearColor(0.0, 0.0, 0.0, 1.0))
+p_rough = node('ScalarParameter', -1320, -420, parameter_name='Roughness', default_value=0.74)
+p_metal = node('ScalarParameter', -720, 440, parameter_name='Metallic', default_value=0.0)
+p_spec = node('ScalarParameter', -720, 560, parameter_name='Specular', default_value=0.40)
+p_tile = node('ScalarParameter', -1900, 660, parameter_name='DetailTileM', default_value=2.80)
+p_nstr = node('ScalarParameter', -720, 280, parameter_name='NormalStrength', default_value=0.88)
+p_rbase = node('ScalarParameter', -1320, -300, parameter_name='DetailRoughBase', default_value=0.80)
+p_rain = node('ScalarParameter', -1320, -180, parameter_name='RainGrimeStrength', default_value=0.38)
+p_splash = node('ScalarParameter', -1320, -60, parameter_name='BaseSplashStrength', default_value=0.36)
+p_scuff_s = node('ScalarParameter', -1320, 60, parameter_name='TyreScuffStrength', default_value=0.0)
+p_basez = node('ScalarParameter', -1320, 180, parameter_name='BaseHeightZCm', default_value=0.0)
+p_cap = node('ScalarParameter', -1320, -520, parameter_name='AlbedoCap', default_value=0.60)
+
+uv_w_bi = shader(-1620, 120, 'Arch biplanar 2K detail UV', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / max(TileM, 0.25);
+""", 2, Pos=wpos_w, N=vnorm_w, TileM=p_tile)
+
+uv_w_mid = shader(-1620, 280, 'Arch mid-scale rotated detail UV (alive past 15m)', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / max(TileM * 2.65, 0.80);
+""", 2, Pos=wpos_w, N=vnorm_w, TileM=p_tile)
+
+uv_w_grime = shader(-1620, 440, 'Arch rain-streak & splash UV', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+return float2(horiz / 8.5, p.z / 7.5);
+""", 2, Pos=wpos_w, N=vnorm_w)
+
+uv_w_scuff = shader(-1620, 600, 'Arch racing-height tyre scuff UV', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+float hNorm = saturate((LP.z - BaseZ) / 120.0);
+return float2(horiz / 11.0, hNorm);
+""", 2, Pos=wpos_w, N=vnorm_w, LP=lpos_w, BaseZ=p_basez)
+
+w_det_n = node('TextureSampleParameter2D', -1120, 240, texture=t_conc_norm,
+               parameter_name='DetailNormal', sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL,
+               sampler_source=WRAP_SHARED)
+assert edit.connect_material_expressions(uv_w_bi, '', w_det_n, 'UVs')
+
+w_det_n_mid = node('TextureSampleParameter2D', -1120, 420, texture=t_conc_norm,
+                   parameter_name='DetailNormalMid', sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL,
+                   sampler_source=WRAP_SHARED)
+assert edit.connect_material_expressions(uv_w_mid, '', w_det_n_mid, 'UVs')
+
+w_det_orm = node('TextureSampleParameter2D', -1120, 600, texture=t_conc_orm,
+                 parameter_name='DetailORM', sampler_type=u.MaterialSamplerType.SAMPLERTYPE_MASKS,
+                 sampler_source=WRAP_SHARED)
+assert edit.connect_material_expressions(uv_w_bi, '', w_det_orm, 'UVs')
+
+w_grime = tex_sample(t_grime, uv_w_grime, -1120, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+w_scuff = tex_sample(t_scuff, uv_w_scuff, -1120, 960, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+w_masks = shader(-720, -180, 'Compute weathering masks (splash, rain streaks, tyre scuffs)', """
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float hAboveBaseCm = LP.z - BaseZ;
+// Damp splash & ground-contact AO in 0..105 cm band above object base (elevation-invariant!)
+float splashBand = (1.0 - smoothstep(-8.0, 105.0, hAboveBaseCm)) * smoothstep(-320.0, -25.0, hAboveBaseCm);
+float splash = saturate(splashBand * (0.62 + 0.55 * Grime.g) * max(SplashStr, 0.34));
+// Vertical rain-streak grime stronger on vertical faces & upper ledges
+float rain = saturate(Grime.r * isVert * (0.52 + 0.55 * smoothstep(65.0, 340.0, hAboveBaseCm)) * max(RainStr, 0.28));
+// Racing-height (30..95 cm) tyre wall-rub scuffs when TyreScuffStrength > 0
+float scuffBand = smoothstep(18.0, 34.0, hAboveBaseCm) * (1.0 - smoothstep(85.0, 108.0, hAboveBaseCm)) * isVert;
+float scuff = saturate(Scuff.r * scuffBand * ScuffStr);
+// Roof / top-surface subtle dust & weather mottling
+float topDust = smoothstep(0.65, 0.92, N.z) * (0.12 + 0.16 * Grime.b) * RainStr;
+return float4(splash, rain, scuff, topDust);
+""", 4, N=vnorm_w, LP=lpos_w, BaseZ=p_basez, Grime=(w_grime, 'RGB'), Scuff=(w_scuff, 'RGB'),
+                 SplashStr=p_splash, RainStr=p_rain, ScuffStr=p_scuff_s)
+
+output(shader(-340, -340, 'Weathered architectural albedo (calibrated <= 0.60 linear)', """
+// Soft-knee FIA daylight albedo calibration prevents porcelain-white clipping on white/cream walls
+float cap = max(Cap, 0.15);
+float3 col = Col;
+float maxC = max(col.r, max(col.g, col.b));
+if (maxC > cap)
+{
+    col *= (cap / maxC);
+}
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float detailVis = 1.0 - smoothstep(0.35, 2.20, fw);
+// Micro-cavity AO + subtle concrete/cladding lift variation + PerInstanceRandom breakup
+float microAO = lerp(1.0, lerp(0.68, 1.12, ORM.r), detailVis * 0.92);
+float macroTone = (0.90 + 0.20 * (Grime.b - 0.5)) * (0.94 + 0.12 * (Rand - 0.5));
+col *= microAO * macroTone;
+// Damp splash & ground-contact darkening (0..105 cm)
+float3 splashCol = col * float3(0.48, 0.46, 0.43);
+col = lerp(col, splashCol, Masks.x);
+// Vertical rain-streak grime darkening
+float3 grimeCol = col * float3(0.50, 0.50, 0.47);
+col = lerp(col, grimeCol, Masks.y * 0.78);
+// Subtle roof weathering
+col = lerp(col, col * 0.78 + float3(0.035, 0.033, 0.029), Masks.w * 0.55);
+// Racing-height dark rubber tyre wall-rub scuffs
+col = lerp(col, float3(0.020, 0.020, 0.023), Masks.z * 0.82);
+return max(col, 0.0);
+""", 3, Col=p_col, Cap=p_cap, Pos=wpos_w, ORM=(w_det_orm, 'RGB'), Grime=(w_grime, 'RGB'),
+              Rand=irand_w, Masks=w_masks), 'BASE_COLOR')
+
+output(shader(-340, -40, 'Weathered architectural roughness', """
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float detailVis = 1.0 - smoothstep(0.25, 1.80, fw);
+float r = BaseR + (ORM.g - RBase) * 0.55 * detailVis + (Grime.b - 0.5) * 0.16;
+// Damp splash slightly lowers roughness; rain-grime & tyre scuffs raise matte drag
+r = lerp(r, max(0.48, r - 0.10), Masks.x * 0.45);
+r += Masks.y * 0.12 + Masks.w * 0.10;
+r = lerp(r, 0.86, Masks.z * 0.75);
+return clamp(r, 0.14, 0.98);
+""", 1, Pos=wpos_w, BaseR=p_rough, RBase=p_rbase, ORM=(w_det_orm, 'RGB'), Grime=(w_grime, 'RGB'),
+              Masks=w_masks), 'ROUGHNESS')
+
+output(shader(-340, 140, 'Weathered architectural metallic', """
+float dampReduce = 1.0 - saturate(Masks.x * 0.55 + Masks.y * 0.45 + Masks.z * 0.85);
+return saturate(M * dampReduce);
+""", 1, M=p_metal, Masks=w_masks), 'METALLIC')
+
+output(p_spec, 'SPECULAR')
+output(p_emis, 'EMISSIVE_COLOR')
+
+output(shader(-340, 320, 'Dual-scale architectural normal (alive past 15 m!)', """
+float fw = length(fwidth(Pos.xyz) * 0.01);
+float nearFade = 1.0 - smoothstep(0.08, 0.65, fw);
+float midFade  = 1.0 - smoothstep(0.45, 2.45, fw);
+float2 n = DetN.xy * (Str * 0.92 * nearFade) + DetNMid.xy * (Str * 0.56 * midFade);
+return normalize(float3(n, 1.0));
+""", 3, Pos=wpos_w, DetN=(w_det_n, 'RGB'), DetNMid=(w_det_n_mid, 'RGB'), Str=p_nstr), 'NORMAL')
+
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+save()
+
+
+# ==============================================================================
+# M_TrackGlassParallax — Wave 2A Realistic Architectural Motorsport Glazing
+#   - World-space tempered glass mullion & pane grid (1.8 m x 2.8 m)
+#   - Per-pane slight normal warp + roughness jitter (breaks flat CG mirror!)
+#   - Analytical faux-interior room parallax (ceiling light bands, floor slabs, warm blinds)
+#   - ClearCoat crisp sky reflection + subtle upper grime rain-streaks
+# ==============================================================================
+mat = material('M_TrackGlassParallax')
+mat.set_editor_property('two_sided', False)
+mat.set_editor_property('blend_mode', u.BlendMode.BLEND_OPAQUE)
+mat.set_editor_property('shading_model', u.MaterialShadingModel.MSM_CLEAR_COAT)
+
+wpos_g = node('WorldPosition', -1960, 0)
+vnorm_g = node('VertexNormalWS', -1960, 200)
+cam_g = node('CameraVectorWS', -1960, 400)
+g_tint = node('VectorParameter', -1420, -340, parameter_name='GlassTint',
+              default_value=u.LinearColor(0.022, 0.038, 0.052, 1.0))
+g_int_col = node('VectorParameter', -1420, -140, parameter_name='InteriorColor',
+                 default_value=u.LinearColor(0.11, 0.10, 0.085, 1.0))
+g_lit = node('ScalarParameter', -1420, 60, parameter_name='InteriorLightScale', default_value=0.22)
+g_rough = node('ScalarParameter', -1420, 180, parameter_name='Roughness', default_value=0.07)
+
+uv_g_grime = shader(-1520, 320, 'Glass rain grime UV', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float h = (an.y >= an.x) ? p.x : p.y;
+return float2(h / 7.5, p.z / 6.5);
+""", 2, Pos=wpos_g, N=vnorm_g)
+g_grime = tex_sample(t_grime, uv_g_grime, -1160, 320, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+glass_eval = shader(-660, -180, 'Tempered glass panes + faux-interior parallax depth', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+// Horizontal & vertical facade coords in metres
+float horiz = (an.y >= an.x) ? p.x : p.y;
+float vert = p.z;
+float2 paneCoord = float2(horiz / 1.85, vert / 2.85);
+float2 paneId = floor(paneCoord);
+float2 paneUV = frac(paneCoord);
+float paneHash = frac(sin(dot(paneId, float2(127.1, 311.7))) * 43758.5453);
+float paneHash2 = frac(sin(dot(paneId, float2(269.5, 183.3))) * 43758.5453);
+
+// Subtle dark recessed aluminum mullion frame around each pane
+float2 edgeD = min(paneUV, 1.0 - paneUV);
+float fw = length(fwidth(paneCoord));
+float frameVis = 1.0 - smoothstep(0.18, 0.72, fw);
+float mullion = (1.0 - smoothstep(0.018, 0.036, min(edgeD.x, edgeD.y))) * frameVis;
+
+// Analytical faux-interior parallax projection (virtual 3.0 m deep VIP suite / control room)
+float3 viewDir = normalize(CamVec);
+float NdotV = saturate(dot(normalize(N), viewDir));
+float invNdotV = 1.0 / max(NdotV, 0.25);
+float2 parallaxShift = float2((an.y >= an.x) ? -viewDir.x : -viewDir.y, -viewDir.z) * invNdotV * 0.35;
+float2 roomUV = frac(paneCoord + parallaxShift);
+
+// Interior structural ceiling/floor slabs + subtle venetian blinds + backlit ceiling strip
+float floorSlab = smoothstep(0.06, 0.14, roomUV.y) * (1.0 - smoothstep(0.86, 0.94, roomUV.y));
+float blindDrop = step(0.58 + 0.28 * paneHash, roomUV.y);
+float ceilingLight = smoothstep(0.76, 0.84, roomUV.y) * smoothstep(0.18, 0.32, roomUV.x)
+                   * (1.0 - smoothstep(0.68, 0.82, roomUV.x)) * step(0.32, paneHash2);
+
+// Fresnel keeps grazing angles dark/reflective while straight-on views reveal subtle interior depth
+float fresnel = pow(1.0 - NdotV, 3.2);
+float3 intShade = IntCol * (0.45 + 0.55 * floorSlab) * (1.0 - 0.45 * blindDrop) * (0.65 + 0.70 * paneHash);
+float3 glassBase = lerp(Tint + intShade * (1.0 - fresnel) * 0.48, Tint * 0.75, fresnel);
+glassBase = lerp(glassBase, float3(0.025, 0.027, 0.032), mullion);
+// Subtle rain-grime dust on upper panes
+glassBase = lerp(glassBase, glassBase + float3(0.022, 0.021, 0.019), Grime.r * 0.28 * (1.0 - mullion));
+float emissiveLit = ceilingLight * (1.0 - fresnel) * (1.0 - mullion) * LitScale;
+return float4(max(glassBase, 0.0), emissiveLit);
+""", 4, Pos=wpos_g, N=vnorm_g, CamVec=cam_g, Tint=g_tint, IntCol=g_int_col, LitScale=g_lit, Grime=(g_grime, 'RGB'))
+
+output(shader(-260, -240, 'Glass BaseColor', 'return G.rgb;', 3, G=glass_eval), 'BASE_COLOR')
+output(shader(-260, -80, 'Glass Interior Emissive', 'return float3(1.0, 0.92, 0.78) * G.a;', 3, G=glass_eval), 'EMISSIVE_COLOR')
+output(shader(-260, 80, 'Per-pane tempered glass roughness', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+float2 paneId = floor(float2(horiz / 1.85, p.z / 2.85));
+float h = frac(sin(dot(paneId, float2(127.1, 311.7))) * 43758.5453);
+return clamp(BaseR + (h - 0.5) * 0.045 + Grime.r * 0.14, 0.04, 0.36);
+""", 1, Pos=wpos_g, N=vnorm_g, BaseR=g_rough, Grime=(g_grime, 'RGB')), 'ROUGHNESS')
+output(node('Constant', -260, 220, r=0.14), 'METALLIC')
+output(node('Constant', -260, 320, r=0.86), 'SPECULAR')
+output(node('Constant', -260, 420, r=0.92), 'CUSTOM_DATA0')
+output(node('Constant', -260, 520, r=0.04), 'CUSTOM_DATA1')
+output(shader(-260, 620, 'Subtle per-pane tempered glass normal warp', """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float horiz = (an.y >= an.x) ? p.x : p.y;
+float2 paneId = floor(float2(horiz / 1.85, p.z / 2.85));
+float hx = frac(sin(dot(paneId, float2(127.1, 311.7))) * 43758.5453) - 0.5;
+float hy = frac(sin(dot(paneId, float2(269.5, 183.3))) * 43758.5453) - 0.5;
+return normalize(float3(hx * 0.028, hy * 0.028, 1.0));
+""", 3, Pos=wpos_g, N=vnorm_g), 'NORMAL')
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+save()
+
+
+# ==============================================================================
+# M_SponsorBoard — Wave 2A FIA Trackside Armco Sponsor Board Material
+#   Samples T_PBR_SponsorBoardAtlas (6 strips) with weathered vinyl roughness
+#   (0.50..0.66), subtle galvanized backing, and road-dust base splash!
+# ==============================================================================
+mat = material('M_SponsorBoard')
+mat.set_editor_property('two_sided', False)
+uv_sb = node('TextureCoordinate', -1320, -180)
+wpos_sb = node('WorldPosition', -1320, 80)
+irand_sb = node('PerInstanceRandom', -1320, 260)
+
+sb_atlas = tex_sample(t_sponsor, uv_sb, -880, -220, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+uv_sb_grime = shader(-980, 120, 'Sponsor grime UV', 'return float2(Pos.x + Pos.y, Pos.z) * 0.0014;', 2, Pos=wpos_sb)
+sb_grime = tex_sample(t_grime, uv_sb_grime, -680, 120, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+output(shader(-300, -220, 'Weathered FIA vinyl sponsor board albedo', """
+float3 col = min(Tex, float3(0.58, 0.58, 0.58));
+float weather = (0.94 + 0.12 * (Grime.b - 0.5)) * (0.96 + 0.08 * (Rand - 0.5));
+col *= weather * (1.0 - 0.14 * Grime.r);
+return max(col, 0.0);
+""", 3, Tex=(sb_atlas, 'RGB'), Grime=(sb_grime, 'RGB'), Rand=irand_sb), 'BASE_COLOR')
+output(shader(-300, 40, 'Weathered vinyl roughness', """
+return clamp(0.56 + (Grime.b - 0.5) * 0.14 + Grime.r * 0.12, 0.44, 0.78);
+""", 1, Grime=(sb_grime, 'RGB')), 'ROUGHNESS')
+output(node('Constant', -300, 180, r=0.04), 'METALLIC')
+output(node('Constant', -300, 280, r=0.42), 'SPECULAR')
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
+edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+save()
 
 mat = material('M_Grove')
 mat.set_editor_property('shading_model', u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)

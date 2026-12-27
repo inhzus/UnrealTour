@@ -375,17 +375,29 @@ def build_brake_boards():
 
 def build_tyre_conveyor_belt():
     b = ObjBuilder()
-    # Thick ribbed black rubber conveyor belt facing (200 cm along X, 92 cm tall, 7 cm thick in Y)
-    b.add_box("RubberBelt", 0.0, 0.0, 46.0, 200.0, 7.0, 92.0)
-    # Top & bottom thickened reinforced belt ribs
-    b.add_box("RubberBelt", 0.0, 0.0, 86.0, 200.0, 9.5, 10.0)
-    b.add_box("RubberBelt", 0.0, 0.0, 6.0, 200.0, 9.5, 10.0)
-    # FIA red/white corner visibility tape strip along upper lip
-    b.add_box("RedAccent", -50.0, 0.0, 88.0, 96.0, 10.2, 6.5)
-    b.add_box("WhiteAccent", +50.0, 0.0, 88.0, 96.0, 10.2, 6.5)
-    # 3 vertical galvanized steel clamp straps bolting belt to tyre wall
+    # Wave 2A: Thick ribbed scuffed rubber conveyor belt facing + visible 3D nested rubber tyre stacks!
+    # Front conveyor belt (200 cm along X, 94 cm tall, 8 cm thick in Y, sitting at Y = 0)
+    b.add_box("RubberBelt", 0.0, 0.0, 47.0, 200.0, 8.0, 94.0)
+    # Top, mid & bottom thickened horizontal conveyor belt ribs
+    b.add_box("RubberBelt", 0.0, 0.0, 88.0, 200.0, 10.5, 10.0)
+    b.add_box("RubberBelt", 0.0, 0.0, 47.0, 200.0, 9.6, 8.0)
+    b.add_box("RubberBelt", 0.0, 0.0, 6.0, 200.0, 10.5, 10.0)
+    # Desaturated FIA red/white corner visibility tape strip along upper lip
+    b.add_box("RedAccent", -50.0, 0.0, 90.0, 96.0, 11.2, 6.5)
+    b.add_box("WhiteAccent", +50.0, 0.0, 90.0, 96.0, 11.2, 6.5)
+    # 3 vertical galvanized steel clamp straps & bolt plates
     for sx in (-72.0, 0.0, 72.0):
-        b.add_box("GalvSteel", sx, 0.0, 46.0, 5.5, 10.5, 86.0)
+        b.add_box("GalvSteel", sx, 0.0, 47.0, 5.5, 11.8, 88.0)
+    # 3D nested cylindrical rubber tyre stacks visible behind & slightly crowning above the conveyor belt
+    # (3 stacks across 200 cm, 3 tyres tall each, plus rear staggered row for unmistakable 3D depth!)
+    for tx in (-66.0, 0.0, +66.0):
+        for tz0, tz1 in ((0.0, 31.0), (32.0, 63.0), (64.0, 97.0)):
+            b.add_cylinder_z("RubberBelt", tx, +34.0, tz0, tz1, 31.5, segs=12)
+        # Recessed dark inner rim hub visible on top tyre
+        b.add_cylinder_z("DrainSump", tx, +34.0, 95.5, 97.6, 17.5, segs=10)
+    for tx in (-33.0, +33.0):
+        for tz0, tz1 in ((0.0, 31.0), (32.0, 63.0), (64.0, 95.0)):
+            b.add_cylinder_z("RubberBelt", tx, +82.0, tz0, tz1, 31.0, segs=10)
     b.write(OUT / "SM_TyreConveyorBelt.obj")
 
 
@@ -508,6 +520,52 @@ def build_hedgerow_strip():
     b.write(OUT / "SM_HedgerowStrip.obj")
 
 
+def build_sponsor_boards():
+    """Wave 2A: 6 FIA-style non-trademarked trackside Armco sponsor boards (600 cm x 102 cm).
+    Each board maps cleanly to 1 of 6 horizontal strips in T_PBR_SponsorBoardAtlas (UV.y).
+    Double-sided board face with perimeter galvanized steel frame & mounting posts so boards
+    work seamlessly on BOTH left & right Armco barriers across Silverstone, Spa & Suzuka!
+    """
+    strips = [
+        ("SM_SponsorBoard_UnrealTour", 0),
+        ("SM_SponsorBoard_GPSeries", 1),
+        ("SM_SponsorBoard_Chrono", 2),
+        ("SM_SponsorBoard_Silverstone", 3),
+        ("SM_SponsorBoard_Spa", 4),
+        ("SM_SponsorBoard_Suzuka", 5),
+    ]
+    n_strips = 6.0
+    for mesh_name, idx in strips:
+        b = ObjBuilder()
+        # Note: PIL image top (row 0) corresponds to OBJ V=1.0 (UE flips V on import!)
+        v_top = 1.0 - (idx + 0.012) / n_strips
+        v_bot = 1.0 - (idx + 0.988) / n_strips
+        # Perimeter galvanized steel trim frame (Z = 6..108 cm above base, X = -300..+300 cm)
+        b.add_box("GalvSteel", 0.0, 0.0, 107.0, 600.0, 8.0, 4.0)
+        b.add_box("GalvSteel", 0.0, 0.0, 7.0, 600.0, 8.0, 4.0)
+        b.add_box("GalvSteel", -298.0, 0.0, 57.0, 4.0, 8.0, 102.0)
+        b.add_box("GalvSteel", +298.0, 0.0, 57.0, 4.0, 8.0, 102.0)
+        # Galvanized steel mounting posts anchoring board cleanly to barrier/ground
+        for px in (-240.0, 0.0, +240.0):
+            b.add_box("GalvSteel", px, 0.0, 46.0, 5.0, 6.0, 112.0)
+        # Solid core backing
+        b.add_box("DarkSteel", 0.0, 0.0, 57.0, 594.0, 4.5, 96.0)
+        # Front (-Y in OBJ -> +Y in UE) & Rear (+Y in OBJ -> -Y in UE) sponsor faces
+        b.add_quad(
+            "SponsorFace",
+            (-296.0, -3.2, 9.0), (+296.0, -3.2, 9.0),
+            (+296.0, -3.2, 105.0), (-296.0, -3.2, 105.0),
+            (0.0, v_bot), (1.0, v_bot), (1.0, v_top), (0.0, v_top),
+        )
+        b.add_quad(
+            "SponsorFace",
+            (+296.0, +3.2, 9.0), (-296.0, +3.2, 9.0),
+            (-296.0, +3.2, 105.0), (+296.0, +3.2, 105.0),
+            (0.0, v_bot), (1.0, v_bot), (1.0, v_top), (0.0, v_top),
+        )
+        b.write(OUT / f"{mesh_name}.obj")
+
+
 def main():
     build_brake_board_textures()
     build_pit_speed_texture()
@@ -524,7 +582,8 @@ def main():
     build_armco_post_reflector()
     build_drainage_grate()
     build_hedgerow_strip()
-    print(f"Generated all P1.2 furniture + P1.3 hedgerow meshes & textures in {OUT}")
+    build_sponsor_boards()
+    print(f"Generated all P1.2/Wave2A furniture, sponsor boards & hedgerow meshes & textures in {OUT}")
 
 
 if __name__ == "__main__":

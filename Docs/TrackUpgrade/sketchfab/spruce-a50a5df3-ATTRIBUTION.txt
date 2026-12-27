@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Spruce
+Author:         evolveduk (@evolveduk)
+Author profile: https://sketchfab.com/evolveduk
+Model URL:      https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143
+Model UID:      a50a5df3164246a5af97992cec33a143
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T04:32:50Z (UTC) from Sketchfab
+Format:         gltf (archive 5.0 MiB)
+Model file:     scene.gltf
+Package:        11 file(s), 5.1 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.15.0
+  meshes:       3  triangles: 7,822  vertices: 5,478
+  materials:    3  textures: 8  images: 8
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Spruce" by evolveduk (https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Spruce](https://sketchfab.com/3d-models/spruce-a50a5df3164246a5af97992cec33a143) by [evolveduk](https://sketchfab.com/evolveduk) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Birch tree
+Author:         evolveduk (@evolveduk)
+Author profile: https://sketchfab.com/evolveduk
+Model URL:      https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172
+Model UID:      aa842dffd9654d33b8b91170ce83c172
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T04:32:58Z (UTC) from Sketchfab
+Format:         gltf (archive 6.0 MiB)
+Model file:     scene.gltf
+Package:        9 file(s), 6.1 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.15.0
+  meshes:       2  triangles: 7,413  vertices: 5,860
+  materials:    2  textures: 6  images: 6
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Birch tree" by evolveduk (https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Birch tree](https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172) by [evolveduk](https://sketchfab.com/evolveduk) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

@@ -1,0 +1,98 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "aa842dffd9654d33b8b91170ce83c172",
+  "title": "Birch tree",
+  "author": {
+    "username": "evolveduk",
+    "display_name": "evolveduk",
+    "profile_url": "https://sketchfab.com/evolveduk"
+  },
+  "model_url": "https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T04:32:58Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/aa842dffd9654d33b8b91170ce83c172",
+  "download_format": "gltf",
+  "archive_bytes": 6265802,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.15.0",
+      "gltf_version": "2.0",
+      "meshes": 2,
+      "nodes": 7,
+      "materials": 2,
+      "textures": 6,
+      "images": 6,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 7413,
+      "vertices": 5860,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 664
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 370236
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 7532
+      },
+      {
+        "path": "textures/bark11_0Mat_baseColor.png",
+        "bytes": 2413441
+      },
+      {
+        "path": "textures/bark11_0Mat_metallicRoughness.png",
+        "bytes": 619032
+      },
+      {
+        "path": "textures/bark11_0Mat_normal.png",
+        "bytes": 1218321
+      },
+      {
+        "path": "textures/birch_leaf_1Mat_baseColor.png",
+        "bytes": 877920
+      },
+      {
+        "path": "textures/birch_leaf_1Mat_metallicRoughness.png",
+        "bytes": 273659
+      },
+      {
+        "path": "textures/birch_leaf_1Mat_normal.png",
+        "bytes": 623362
+      }
+    ],
+    "total_bytes": 6404167,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Birch tree\" by evolveduk (https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Birch tree](https://sketchfab.com/3d-models/birch-tree-aa842dffd9654d33b8b91170ce83c172) by [evolveduk](https://sketchfab.com/evolveduk) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

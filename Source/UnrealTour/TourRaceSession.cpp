@@ -1,5 +1,6 @@
 #include "TourRaceSession.h"
 #include "TourSettings.h"
+#include "Menu/TourLocalization.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "AI/TourAISpatialField.h"
@@ -166,40 +167,29 @@ namespace RaceSessionDetail
     {
         int32 RacingNumber;
         const TCHAR* DisplayName;
+        const TCHAR* DisplayNameZh;
         const TCHAR* ShortCode;
+        const TCHAR* ShortCodeZh;
         TourDrive::EAIPersonality Personality;
         TourAI::EDriverArchetype Archetype;
     };
 
     const FAiDriverPreset& AiPreset(int32 AiOrdinal)
     {
-        static constexpr FAiDriverPreset Presets[] = {
-            {27, TEXT("#27 Precision Pace"),   TEXT("PRC"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
-            {83, TEXT("#83 Apex Hunter"),      TEXT("APX"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
-            {44, TEXT("#44 Iron Wall"),        TEXT("WAL"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
-            {99, TEXT("#99 Charger"),          TEXT("CHG"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
-            {16, TEXT("#16 Tire Whisperer"),   TEXT("WSP"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
-            {11, TEXT("#11 Switchback"),       TEXT("SWB"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
-            { 7, TEXT("#07 Strategist"),       TEXT("STR"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
-            {55, TEXT("#55 Opportunist"),      TEXT("OPP"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Opportunist},
+        // 8 distinct international GT3 driver identities (decoupled from personality archetypes;
+        // 8 unique racing numbers, 8 unique first initials, 8 unique 3-letter broadcast codes with
+        // 8 distinct starting letters S/C/W/V/M/L/Z/B, and 8 crisp 2-character zh-CN names).
+        static constexpr FAiDriverPreset Presets[TourRace::AiSlotCount] = {
+            {27, TEXT("#27 H. Sato"),   TEXT("#27 \u4F50\u85E4"), TEXT("SAT"), TEXT("\u4F50\u85E4"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
+            {83, TEXT("#83 L. Conti"),  TEXT("#83 \u5B54\u8482"), TEXT("CON"), TEXT("\u5B54\u8482"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
+            {44, TEXT("#44 K. Weber"),  TEXT("#44 \u97E6\u4F2F"), TEXT("WEB"), TEXT("\u97E6\u4F2F"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
+            {99, TEXT("#99 D. Vance"),  TEXT("#99 \u4E07\u65AF"), TEXT("VAN"), TEXT("\u4E07\u65AF"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
+            {16, TEXT("#16 C. Moreau"), TEXT("#16 \u83AB\u7F57"), TEXT("MOR"), TEXT("\u83AB\u7F57"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
+            {11, TEXT("#11 T. Lund"),   TEXT("#11 \u9686\u5FB7"), TEXT("LUN"), TEXT("\u9686\u5FB7"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
+            { 7, TEXT("#07 X. Zhao"),   TEXT("#07 \u8D75\u8F69"), TEXT("ZHA"), TEXT("\u8D75\u8F69"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
+            {55, TEXT("#55 R. Bento"),  TEXT("#55 \u672C\u6258"), TEXT("BEN"), TEXT("\u672C\u6258"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Opportunist},
         };
         return Presets[TourMenu::WrapIndex(AiOrdinal, UE_ARRAY_COUNT(Presets))];
-    }
-
-    const TCHAR* ArchetypeShortDisplayTitle(TourAI::EDriverArchetype Arch)
-    {
-        switch (Arch)
-        {
-        case TourAI::EDriverArchetype::PrecisionPace:     return TEXT("Precision Pace");
-        case TourAI::EDriverArchetype::ApexHunter:        return TEXT("Apex Hunter");
-        case TourAI::EDriverArchetype::DefensiveWall:     return TEXT("Iron Wall");
-        case TourAI::EDriverArchetype::QualifyingCharger: return TEXT("Charger");
-        case TourAI::EDriverArchetype::TireWhisperer:     return TEXT("Tire Whisperer");
-        case TourAI::EDriverArchetype::SwitchbackArtist:  return TEXT("Switchback");
-        case TourAI::EDriverArchetype::Opportunist:       return TEXT("Opportunist");
-        case TourAI::EDriverArchetype::Balanced:
-        default:                                          return TEXT("Strategist");
-        }
     }
 
     void UpdateAndGetRivalMotion(TourRace::FRacecraftMemory& Mem, int32 CarIndex, double LateralM,
@@ -323,9 +313,19 @@ const TCHAR* AiSlotDisplayName(int32 AiOrdinal)
     return RaceSessionDetail::AiPreset(AiOrdinal).DisplayName;
 }
 
+const TCHAR* AiSlotDisplayNameZh(int32 AiOrdinal)
+{
+    return RaceSessionDetail::AiPreset(AiOrdinal).DisplayNameZh;
+}
+
 const TCHAR* AiSlotShortCode(int32 AiOrdinal)
 {
     return RaceSessionDetail::AiPreset(AiOrdinal).ShortCode;
+}
+
+const TCHAR* AiSlotShortCodeZh(int32 AiOrdinal)
+{
+    return RaceSessionDetail::AiPreset(AiOrdinal).ShortCodeZh;
 }
 
 int32 AiSlotRacingNumber(int32 AiOrdinal)
@@ -333,15 +333,43 @@ int32 AiSlotRacingNumber(int32 AiOrdinal)
     return RaceSessionDetail::AiPreset(AiOrdinal).RacingNumber;
 }
 
-FString FormatAiSlotDisplayName(int32 AiOrdinal, TourAI::EDriverArchetype EffectiveArchetype, bool bIsDefault)
+FString AiSlotLocalizedDisplayName(int32 AiOrdinal)
 {
     const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(AiOrdinal);
-    if (bIsDefault || EffectiveArchetype == Preset.Archetype)
+    return FString(TourLoc::Pick(Preset.DisplayName, Preset.DisplayNameZh));
+}
+
+FString AiSlotLocalizedShortCode(int32 AiOrdinal)
+{
+    const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(AiOrdinal);
+    return FString(TourLoc::Pick(Preset.ShortCode, Preset.ShortCodeZh));
+}
+
+FString ResolveLocalizedAiDisplayName(const FString& DisplayName)
+{
+    const FString Trimmed = DisplayName.TrimStartAndEnd();
+    if (Trimmed.IsEmpty())
     {
-        return FString(Preset.DisplayName);
+        return FString();
     }
-    return FString::Printf(TEXT("#%02d %s"), Preset.RacingNumber,
-        RaceSessionDetail::ArchetypeShortDisplayTitle(EffectiveArchetype));
+    const bool bZh = TourLoc::IsChinese();
+    for (int32 I = 0; I < AiSlotCount; ++I)
+    {
+        const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(I);
+        if (Trimmed.Equals(Preset.DisplayName, ESearchCase::IgnoreCase) ||
+            Trimmed.Equals(Preset.DisplayNameZh, ESearchCase::CaseSensitive))
+        {
+            return FString(bZh ? Preset.DisplayNameZh : Preset.DisplayName);
+        }
+    }
+    return Trimmed;
+}
+
+FString FormatAiSlotDisplayName(int32 AiOrdinal, TourAI::EDriverArchetype /*EffectiveArchetype*/, bool /*bIsDefault*/)
+{
+    // Driver identity is decoupled from personality preset (Bot Item 325): reassigning
+    // a slot's archetype or custom DNA preserves the racer's authentic name and number.
+    return FString(RaceSessionDetail::AiPreset(AiOrdinal).DisplayName);
 }
 
 TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
@@ -419,17 +447,10 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         if (!Settings || Settings->IsAiSlotDefaultPersonality(AiSlotIdx)) return;
         const TourAI::EDriverArchetype EffectiveArch = Settings->GetEffectiveAiArchetype(AiSlotIdx);
         const bool bCustomDna = Settings->IsAiSlotCustomPersonality(AiSlotIdx);
-        const RaceSessionDetail::FAiDriverPreset& BasePreset = RaceSessionDetail::AiPreset(AiSlotIdx);
         Id.Archetype = EffectiveArch;
         Id.DriverDNA = Settings->GetEffectiveAiDriverDNA(AiSlotIdx);
         Id.bCustomDriverDNA = bCustomDna;
         Id.Personality = TourDrive::EAIPersonality(TourAI::FDriverDNA::ToLegacyPersonality(EffectiveArch));
-        Id.DisplayName = FormatAiSlotDisplayName(AiSlotIdx, EffectiveArch, false);
-        // Preserve unique 3-char standing code when player reassigns archetype (prevents duplicate codes on standings).
-        if (EffectiveArch != BasePreset.Archetype)
-        {
-            Id.ShortCode = FString::Printf(TEXT("#%02d"), BasePreset.RacingNumber);
-        }
     };
 
     const bool bOneMakeCli = FParse::Param(FCommandLine::Get(), TEXT("TourOneMake"));
@@ -463,7 +484,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             Slot.Identity.CarIndex = 0;
             Slot.Identity.GridSlot = 0;
             Slot.Identity.DisplayName = TEXT("Player");
+            Slot.Identity.DisplayNameZh = TEXT("\u73A9\u5BB6");
             Slot.Identity.ShortCode = TEXT("PLY");
+            Slot.Identity.ShortCodeZh = TEXT("\u73A9\u5BB6");
             Slot.Identity.Role = ECarRole::Human;
             Slot.Identity.Personality = TourDrive::EAIPersonality::Balanced;
             Slot.Identity.VehicleId = SelectedVehicle.Id;
@@ -480,7 +503,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         PlayerSlot.Identity.CarIndex = 0;
         PlayerSlot.Identity.GridSlot = 0;
         PlayerSlot.Identity.DisplayName = TEXT("Player");
+        PlayerSlot.Identity.DisplayNameZh = TEXT("\u73A9\u5BB6");
         PlayerSlot.Identity.ShortCode = TEXT("PLY");
+        PlayerSlot.Identity.ShortCodeZh = TEXT("\u73A9\u5BB6");
         PlayerSlot.Identity.Role = ECarRole::Human;
         PlayerSlot.Identity.Personality = TourDrive::EAIPersonality::Balanced;
         PlayerSlot.Identity.VehicleId = SelectedVehicle.Id;
@@ -500,7 +525,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         AiSlot.Identity.CarIndex = 1;
         AiSlot.Identity.GridSlot = 1;
         AiSlot.Identity.DisplayName = Preset.DisplayName;
+        AiSlot.Identity.DisplayNameZh = Preset.DisplayNameZh;
         AiSlot.Identity.ShortCode = Preset.ShortCode;
+        AiSlot.Identity.ShortCodeZh = Preset.ShortCodeZh;
         AiSlot.Identity.Role = ECarRole::AI;
         AiSlot.Identity.Personality = Preset.Personality;
         AiSlot.Identity.Archetype = Preset.Archetype;
@@ -521,7 +548,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         PlayerSlot.Identity.CarIndex = 0;
         PlayerSlot.Identity.GridSlot = AiCount;
         PlayerSlot.Identity.DisplayName = TEXT("Player");
+        PlayerSlot.Identity.DisplayNameZh = TEXT("\u73A9\u5BB6");
         PlayerSlot.Identity.ShortCode = TEXT("PLY");
+        PlayerSlot.Identity.ShortCodeZh = TEXT("\u73A9\u5BB6");
         PlayerSlot.Identity.Role = ECarRole::Human;
         PlayerSlot.Identity.Personality = TourDrive::EAIPersonality::Balanced;
         PlayerSlot.Identity.VehicleId = SelectedVehicle.Id;
@@ -543,7 +572,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             Slot.Identity.CarIndex = I + 1;
             Slot.Identity.GridSlot = I;
             Slot.Identity.DisplayName = Preset.DisplayName;
+            Slot.Identity.DisplayNameZh = Preset.DisplayNameZh;
             Slot.Identity.ShortCode = Preset.ShortCode;
+            Slot.Identity.ShortCodeZh = Preset.ShortCodeZh;
             Slot.Identity.Role = ECarRole::AI;
             Slot.Identity.Personality = Preset.Personality;
             Slot.Identity.Archetype = Preset.Archetype;
@@ -571,7 +602,9 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         Slot.Identity.CarIndex = I;
         Slot.Identity.GridSlot = I;
         Slot.Identity.DisplayName = Preset.DisplayName;
+        Slot.Identity.DisplayNameZh = Preset.DisplayNameZh;
         Slot.Identity.ShortCode = Preset.ShortCode;
+        Slot.Identity.ShortCodeZh = Preset.ShortCodeZh;
         Slot.Identity.Role = ECarRole::AI;
         Slot.Identity.Personality = Preset.Personality;
         Slot.Identity.Archetype = Preset.Archetype;

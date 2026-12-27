@@ -758,9 +758,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     P.HudBox(PX, PY, PW, 2.f, AccentAmber, 2);
     P.HudRuleH(PX, PY + 34.f, PW, OuterBorder, 2);
 
-    const FString TitleLeft = TourLoc::IsChinese()
-        ? FString::Printf(TEXT("\u7269\u7406\u8C03\u8BD5 [%s]  \u00B7  %s"), TourPhysicsDebug::ToggleKeyLabel, *S.VehicleName.ToUpper())
-        : FString::Printf(TEXT("PHYSICS DEBUG [%s]  \u00B7  %s"), TourPhysicsDebug::ToggleKeyLabel, *S.VehicleName.ToUpper());
+    const FString TitleLeft = FString::Printf(TEXT("PHYSICS DEBUG [%s]  \u00B7  %s"), TourPhysicsDebug::ToggleKeyLabel, *S.VehicleName.ToUpper());
     P.HudText(PX + 12.f, PY + 22.f, TitleLeft, 13.5f, TextPri, -1, "Bold", false, 3, 520.f, 10.f);
 
     const FString FocusBadge = S.bIsSpectate
@@ -774,9 +772,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
         S.SolverSubsteps, S.InnerStepMs, S.Contacts);
     P.HudText(PX + 670.f, PY + 22.f, SolverMeta, 11.5f, ContactCol, -1, "Bold", false, 3, 290.f, 9.f);
 
-    const FString ModeHint = TourLoc::IsChinese()
-        ? FString::Printf(TEXT("[%s] \u7CBE\u7B80\u6A21\u5F0F  \u00B7  17 Hz"), TourPhysicsDebug::ModeKeyLabel)
-        : FString::Printf(TEXT("[%s] COMPACT  \u00B7  17 Hz"), TourPhysicsDebug::ModeKeyLabel);
+    const FString ModeHint = FString::Printf(TEXT("[%s] COMPACT  \u00B7  17 Hz"), TourPhysicsDebug::ModeKeyLabel);
     P.HudText(PX + PW - 12.f, PY + 22.f, ModeHint, 11.5f, AccentAmber, 1, "Bold", false, 3, 210.f, 9.f);
 
     // --- SECTION 1: TIRES & SUSPENSION 4-CORNER MATRIX (H = 304) ---
@@ -786,9 +782,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     const float S1H = 302.f;
     DrawPanelFrame(P, S1X, S1Y, S1W, S1H, SubCardBg, Hairline, 1);
 
-    const FString S1Title = TourLoc::Pick(
-        TEXT("TIRES & SUSPENSION  (4-CORNER LIVE MATRIX)"),
-        TEXT("\u8F6E\u80CE\u4E0E\u60AC\u6302  (\u56DB\u8F6E\u5B9E\u65F6\u77E9\u9635)"));
+    const FString S1Title(TEXT("TIRES & SUSPENSION  (4-CORNER LIVE MATRIX)"));
     const FString S1Meta = S.Corner[0].bThreeZone
         ? TEXT("PACEJKA MF6.2 + 3-ZONE THERMAL")
         : TEXT("FRICTION ELLIPSE + BULK THERMAL");
@@ -799,7 +793,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     const float ColHeaderY = S1Y + 20.f;
     P.HudBox(S1X + 1.f, ColHeaderY, S1W - 2.f, 20.f, RGB(0x0e121a, 0.78f), 1);
     P.HudRuleH(S1X, ColHeaderY + 20.f, S1W, Hairline, 2);
-    P.HudText(S1X + 8.f, ColHeaderY + 14.5f, TourLoc::Pick(TEXT("PARAMETER"), TEXT("\u53C2\u6570")), 10.5f, TextDim, -1, "Bold", false, 3, LabelColW - 12.f, 8.5f);
+    P.HudText(S1X + 8.f, ColHeaderY + 14.5f, TEXT("PARAMETER"), 10.5f, TextDim, -1, "Bold", false, 3, LabelColW - 12.f, 8.5f);
 
     static const TCHAR* CornerNames[4] = {
         TEXT("FL  FRONT LEFT"),
@@ -820,21 +814,21 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     const float RowStartY = ColHeaderY + 20.f;
     const float RowH = 20.f; // 13 rows * 20 = 260 px (exact fit inside 302 - 40 = 262 px!)
     const FString RowLabels[13] = {
-        TourLoc::Pick(TEXT("Load Fz / Unsprung"), TEXT("\u5782\u5411\u8F7D\u8377 Fz / \u7C27\u4E0B")),
-        TourLoc::Pick(TEXT("Force Fx / Fy"),      TEXT("\u7EB5/\u6A2A\u5411\u529B Fx / Fy")),
-        TourLoc::Pick(TEXT("Resultant |F| / Util"), TEXT("\u5408\u529B |F| / \u6293\u5730\u5229\u7528\u7387")),
-        TourLoc::Pick(TEXT("Eff Mu  MuX / MuY"),  TEXT("\u6709\u6548\u6469\u64E6\u7CFB\u6570 \u03BCx/\u03BCy")),
-        TourLoc::Pick(TEXT("ThermMu / SurfMu"),   TEXT("\u70ED\u8870\u7CFB\u6570 / \u8DEF\u9762 \u03BC")),
-        TourLoc::Pick(TEXT("Slip \u03BA / \u03B1 vs \u03B1_pk"), TEXT("\u6ED1\u79FB\u7387 \u03BA / \u4FA7\u504F\u89D2 \u03B1")),
+        TEXT("Load Fz / Unsprung"),
+        TEXT("Force Fx / Fy"),
+        TEXT("Resultant |F| / Util"),
+        TEXT("Eff Mu  MuX / MuY"),
+        TEXT("ThermMu / SurfMu"),
+        TEXT("Slip \u03BA / \u03B1 vs \u03B1_pk"),
         S.Corner[0].bThreeZone
-            ? TourLoc::Pick(TEXT("Tread I / M / O (\u00B0C)"), TEXT("\u80CE\u9762\u4E09\u533A \u5185/\u4E2D/\u5916"))
-            : TourLoc::Pick(TEXT("Tread Bulk (\u00B0C)"),      TEXT("\u80CE\u9762\u6E29\u5EA6 (\u00B0C)")),
-        TourLoc::Pick(TEXT("Flash / Carcass (\u00B0C)"), TEXT("\u8868\u5C42\u95EA\u6E29 / \u80CE\u4F53")),
-        TourLoc::Pick(TEXT("Press / LatStiff K"), TEXT("\u80CE\u538B / \u4FA7\u504F\u521A\u5EA6 K")),
-        TourLoc::Pick(TEXT("Grain / Wear / Debr"), TEXT("\u9897\u7C92 / \u78E8\u635F / \u788E\u5C51")),
-        TourLoc::Pick(TEXT("Susp Trav / DampV"),  TEXT("\u60AC\u6302\u884C\u7A0B / \u963B\u5C3C\u901F\u5EA6")),
-        TourLoc::Pick(TEXT("Spr / Dmp / ARB / Bmp"), TEXT("\u5F39\u7C27/\u963B\u5C3C/\u9632\u503E/\u9650\u4F4D")),
-        TourLoc::Pick(TEXT("Dyn Camber / Toe"),   TEXT("\u52A8\u6001\u5916\u503E / \u524D\u675F"))
+            ? TEXT("Tread I / M / O (\u00B0C)")
+            : TEXT("Tread Bulk (\u00B0C)"),
+        TEXT("Flash / Carcass (\u00B0C)"),
+        TEXT("Press / LatStiff K"),
+        TEXT("Grain / Wear / Debr"),
+        TEXT("Susp Trav / DampV"),
+        TEXT("Spr / Dmp / ARB / Bmp"),
+        TEXT("Dyn Camber / Toe")
     };
 
     for (int32 R = 0; R < 13; ++R)
@@ -941,7 +935,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     const float S2H = 160.f;
     DrawPanelFrame(P, LeftX, LowY, ColW, S2H, SubCardBg, Hairline, 1);
     DrawSectionHeader(P, LeftX, LowY, ColW,
-        TourLoc::Pick(TEXT("POWERTRAIN & DRIVETRAIN"), TEXT("\u52A8\u529B\u4E0E\u4F20\u52A8")),
+        TEXT("POWERTRAIN & DRIVETRAIN"),
         S.bIsGT3 ? (S.bTurbocharged ? TEXT("GT3 TWIN-TURBO RWD") : TEXT("GT3 NA RWD")) : TEXT("TRI-MOTOR AWD EV"),
         AccentAmber);
 
@@ -956,7 +950,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
         : FString::Printf(TEXT("%s \u00B7 %s \u00B7 DIRECT DRIVE"), *GearStr, *ModeStr);
     const C GearRowCol = (S.bLimiterActive || S.bOverRevProtected) ? CritRed : ((S.ShiftCut < 0.95 || S.ShiftBlip > 0.05) ? WarnAmber : TextPri);
     DrawKVRow(P, LeftX, S2Y0 + 0.f * KVStep, ColW,
-        TourLoc::Pick(TEXT("Gear / Shift / Clutch"), TEXT("\u6863\u4F4D / \u6362\u6863 / \u79BB\u5408")), GearRowVal, GearRowCol, false);
+        TEXT("Gear / Shift / Clutch"), GearRowVal, GearRowCol, false);
 
     const double RpmPct = (S.RedlineRpm > 1.0) ? (100.0 * S.Rpm / S.RedlineRpm) : 0.0;
     const FString RpmVal = S.bIsGT3
@@ -964,26 +958,26 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
             S.Rpm, S.RedlineRpm, RpmPct, S.bLimiterActive ? TEXT(" [LIM]") : TEXT(""))
         : FString::Printf(TEXT("F %.0f \u00B7 RL %.0f \u00B7 RR %.0f RPM"), S.EvFrontRpm, S.EvRearLeftRpm, S.EvRearRightRpm);
     DrawKVRow(P, LeftX, S2Y0 + 1.f * KVStep, ColW,
-        TourLoc::Pick(TEXT("RPM / Redline"), TEXT("\u8F6C\u901F / \u7EA2\u7EBF")), RpmVal,
+        TEXT("RPM / Redline"), RpmVal,
         (S.bLimiterActive || RpmPct > 95.0) ? CritRed : (RpmPct > 88.0 ? WarnAmber : TextPri), true);
 
     const FString TrqVal = S.bIsGT3
         ? FString::Printf(TEXT("Req %.0f / Deliv %.0f N\u00B7m"), S.TorqueReqNm, S.TorqueDelivNm)
         : FString::Printf(TEXT("Req %.0f / Deliv %.0f N\u00B7m (Wheel)"), S.TorqueReqNm, S.TorqueDelivNm);
     DrawKVRow(P, LeftX, S2Y0 + 2.f * KVStep, ColW,
-        TourLoc::Pick(TEXT("Torque Req / Deliv"), TEXT("\u8BF7\u6C42/\u8F93\u51FA\u626D\u77E9")), TrqVal, TextPri, false);
+        TEXT("Torque Req / Deliv"), TrqVal, TextPri, false);
 
     const FString PwrVal = S.bIsGT3
         ? FString::Printf(TEXT("%.1f kW  (%.1f HP)"), S.PowerKW, S.PowerHP)
         : FString::Printf(TEXT("%.1f kW (%.0f HP) \u00B7 DC %+.0f \u00B7 REG %.0f kW"), S.PowerKW, S.PowerHP, S.DcKW, S.RegenKW);
     DrawKVRow(P, LeftX, S2Y0 + 3.f * KVStep, ColW,
-        TourLoc::Pick(TEXT("Instant Power"), TEXT("\u77AC\u65F6\u529F\u7387")), PwrVal, S.RegenKW > 5.0 ? OkGreen : TextPri, true);
+        TEXT("Instant Power"), PwrVal, S.RegenKW > 5.0 ? OkGreen : TextPri, true);
 
     const FString WhlTrqVal = FString::Printf(TEXT("%.0f / %.0f / %.0f / %.0f N\u00B7m"),
         S.Corner[0].DriveTorqueDelivNm, S.Corner[1].DriveTorqueDelivNm,
         S.Corner[2].DriveTorqueDelivNm, S.Corner[3].DriveTorqueDelivNm);
     DrawKVRow(P, LeftX, S2Y0 + 4.f * KVStep, ColW,
-        TourLoc::Pick(TEXT("Wheel Drive FL/FR/RL/RR"), TEXT("\u56DB\u8F6E\u9A71\u52A8\u626D\u77E9")), WhlTrqVal, TextPri, false);
+        TEXT("Wheel Drive FL/FR/RL/RR"), WhlTrqVal, TextPri, false);
 
     if (S.bIsGT3)
     {
@@ -992,7 +986,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
                 S.TurboBoostBar, S.TurboBoostNorm * 100.0, S.LsdLockNm)
             : FString::Printf(TEXT("NA (0.00 Bar) \u00B7 LSD Lock %.0f N\u00B7m"), S.LsdLockNm);
         DrawKVRow(P, LeftX, S2Y0 + 5.f * KVStep, ColW,
-            TourLoc::Pick(TEXT("Turbo Boost / LSD"), TEXT("\u6DA1\u8F6E\u589E\u538B / LSD")), BoostLsdVal,
+            TEXT("Turbo Boost / LSD"), BoostLsdVal,
             S.bTurbocharged && S.TurboBoostNorm > 0.7 ? AccentCyan : TextPri, true);
     }
     else
@@ -1000,7 +994,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
         const FString EvVal = FString::Printf(TEXT("%.0fF/%.0fR \u00B7 Reg %.0f N\u00B7m \u00B7 SoC %.1f%% \u00B7 Der %.2fx (%.0f\u00B0C)"),
             S.EvFrontSplitPct, S.EvRearSplitPct, S.EvRegenTorqueNm, S.EvBatterySocPct, S.EvThermalDerate, S.EvBatteryTempC);
         DrawKVRow(P, LeftX, S2Y0 + 5.f * KVStep, ColW,
-            TourLoc::Pick(TEXT("EV Split / Regen / Batt"), TEXT("\u7535\u9A71\u5206\u914D / \u56DE\u6536 / \u7535\u6C60")), EvVal,
+            TEXT("EV Split / Regen / Batt"), EvVal,
             S.EvThermalDerate < 0.95 ? WarnAmber : OkGreen, true);
     }
 
@@ -1009,32 +1003,32 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     const float S3H = 170.f;
     DrawPanelFrame(P, LeftX, S3Y, ColW, S3H, SubCardBg, Hairline, 1);
     DrawSectionHeader(P, LeftX, S3Y, ColW,
-        TourLoc::Pick(TEXT("AERODYNAMICS & CHASSIS"), TEXT("\u7A7A\u6C14\u52A8\u529B\u5B66\u4E0E\u5E95\u76D8")),
+        TEXT("AERODYNAMICS & CHASSIS"),
         FString::Printf(TEXT("L/D %.2f"), S.LiveCdA > 1.e-4 ? (S.LiveClA / S.LiveCdA) : 0.0),
         AccentCyan);
 
     const float S3Y0 = S3Y + 34.f;
     const float S3Step = 20.5f;
     DrawKVRow(P, LeftX, S3Y0 + 0.f * S3Step, ColW,
-        TourLoc::Pick(TEXT("Speed / 3D Airspeed"), TEXT("\u8F66\u901F / 3D \u7A7A\u901F")),
+        TEXT("Speed / 3D Airspeed"),
         FString::Printf(TEXT("%.1f km/h  \u00B7  %.2f m/s"), S.SpeedKph, S.AirspeedMps), TextPri, false);
     DrawKVRow(P, LeftX, S3Y0 + 1.f * S3Step, ColW,
-        TourLoc::Pick(TEXT("Accel Ax / Ay / Az"), TEXT("\u4E09\u8F74\u52A0\u901F\u5EA6 (g)")),
+        TEXT("Accel Ax / Ay / Az"),
         FString::Printf(TEXT("%+.2f / %+.2f / %+.2f g"), S.AxG, S.AyG, S.AzG),
         (FMath::Abs(S.AyG) > 1.8 || FMath::Abs(S.AxG) > 1.8) ? AccentAmber : TextPri, true);
     DrawKVRow(P, LeftX, S3Y0 + 2.f * S3Step, ColW,
-        TourLoc::Pick(TEXT("Downforce Tot (F / R)"), TEXT("\u603B\u4E0B\u538B\u529B (\u524D/\u540E\u5E73\u8861)")),
+        TEXT("Downforce Tot (F / R)"),
         FString::Printf(TEXT("%.0f N  (%.0f F / %.0f R \u00B7 %.1f%% F)"),
             S.DownforceTotalN, S.DownforceFrontN, S.DownforceRearN, S.AeroFrontBalPct), TextPri, false);
     DrawKVRow(P, LeftX, S3Y0 + 3.f * S3Step, ColW,
-        TourLoc::Pick(TEXT("Drag / Side / Draft"), TEXT("\u98CE\u963B / \u4FA7\u529B / \u5C3E\u6D41")),
+        TEXT("Drag / Side / Draft"),
         FString::Printf(TEXT("%.0f N \u00B7 Side %+.0f N \u00B7 Draft %.0f%%"),
             S.DragN, S.SideForceN, S.AeroDraftPct), S.AeroDraftPct > 5.0 ? AccentCyan : TextPri, true);
     DrawKVRow(P, LeftX, S3Y0 + 4.f * S3Step, ColW,
-        TourLoc::Pick(TEXT("Live Coeffs CdA / ClA"), TEXT("\u5B9E\u65F6\u7CFB\u6570 CdA / ClA")),
+        TEXT("Live Coeffs CdA / ClA"),
         FString::Printf(TEXT("CdA %.3f m\u00B2  \u00B7  ClA %.3f m\u00B2"), S.LiveCdA, S.LiveClA), AccentCyan, false);
     DrawKVRow(P, LeftX, S3Y0 + 5.f * S3Step, ColW,
-        TourLoc::Pick(TEXT("RideH F/R \u00B7 Pitch/Roll"), TEXT("\u79BB\u5730\u95F4\u9699 \u00B7 \u4FEF\u4EF0/\u4FA7\u503E")),
+        TEXT("RideH F/R \u00B7 Pitch/Roll"),
         FString::Printf(TEXT("%.1f / %.1f mm \u00B7 P %+.2f\u00B0 R %+.2f\u00B0"),
             S.RideHeightFrontMm, S.RideHeightRearMm, S.PitchDeg, S.RollDeg),
         (S.RideHeightFrontMm < 25.0) ? WarnAmber : TextPri, true);
@@ -1043,21 +1037,19 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
         : FString::Printf(TEXT("Yaw %+.1f\u00B0/s \u00B7 \u03B2 %+.2f\u00B0 \u00B7 AirBrk %.0f%% (+%.0fN)"),
             S.YawRateDegS, S.SideSlipBetaDeg, S.AirbrakeDeployPct, S.AirbrakeExtraDownN);
     DrawKVRow(P, LeftX, S3Y0 + 6.f * S3Step, ColW,
-        S.bIsGT3
-            ? TourLoc::Pick(TEXT("YawRate / Beta / AeroMz"), TEXT("\u6A2A\u6446\u89D2\u901F / \u8D28\u5FC3\u4FA7\u504F"))
-            : TourLoc::Pick(TEXT("Yaw / Beta / Airbrake"), TEXT("\u6A2A\u6446 / \u4FA7\u504F / \u7A7A\u6C14\u5239\u8F66")),
+        S.bIsGT3 ? TEXT("YawRate / Beta / AeroMz") : TEXT("Yaw / Beta / Airbrake"),
         YawAirVal, (!S.bIsGT3 && S.AirbrakeDeployPct > 5.0) ? AccentAmber : TextPri, false);
 
     // --- SECTION 4 (RIGHT TOP): BRAKES 4-CORNER (H = 194) ---
     const float S4H = 194.f;
     DrawPanelFrame(P, RightX, LowY, ColW, S4H, SubCardBg, Hairline, 1);
     DrawSectionHeader(P, RightX, LowY, ColW,
-        TourLoc::Pick(TEXT("BRAKES  (FL / FR / RL / RR)"), TEXT("\u5236\u52A8\u7CFB\u7EDF  (\u56DB\u8F6E\u76D1\u63A7)")),
+        TEXT("BRAKES  (FL / FR / RL / RR)"),
         FString::Printf(TEXT("BIAS %.1f%% F \u00B7 FADE %.2fx"), S.BrakeBiasFrontPct, S.BrakeFadeMin),
         S.bBrakeWarning ? CritRed : AccentAmber);
 
     DrawKVRow(P, RightX, LowY + 34.f, ColW,
-        TourLoc::Pick(TEXT("Pedal / Master Press"), TEXT("\u8E0F\u677F / \u4E3B\u7F38\u6CB9\u538B")),
+        TEXT("Pedal / Master Press"),
         FString::Printf(TEXT("In %.0f%% (Eff %.0f%%) \u00B7 F %.1f / R %.1f Bar"),
             S.BrakePedalPct, S.BrakeEffectivePedalPct, S.BrakeMasterFrontBar, S.BrakeMasterRearBar),
         S.BrakePedalPct > 5.0 ? AccentAmber : TextPri, false);
@@ -1078,12 +1070,12 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     }
 
     const FString BRows[6] = {
-        TourLoc::Pick(TEXT("Torque (N\u00B7m)"),  TEXT("\u5236\u52A8\u626D\u77E9")),
-        TourLoc::Pick(TEXT("Pressure (Bar)"),     TEXT("\u5206\u6CF5\u6CB9\u538B")),
-        TourLoc::Pick(TEXT("Rotor S/C (\u00B0C)"), TEXT("\u76D8\u8868/\u82AF\u6E29")),
-        TourLoc::Pick(TEXT("Pad/Fluid (\u00B0C)"), TEXT("\u76D8\u7247/\u6CB9\u6E29")),
-        TourLoc::Pick(TEXT("Fade Mult"),          TEXT("\u70ED\u8870\u7CFB\u6570")),
-        TourLoc::Pick(TEXT("ABS / Valve"),        TEXT("ABS / \u9600\u4F53"))
+        TEXT("Torque (N\u00B7m)"),
+        TEXT("Pressure (Bar)"),
+        TEXT("Rotor S/C (\u00B0C)"),
+        TEXT("Pad/Fluid (\u00B0C)"),
+        TEXT("Fade Mult"),
+        TEXT("ABS / Valve")
     };
     const float BRowStartY = BTblY + 18.f;
     const float BRowH = 22.f; // 6 * 22 = 132 px -> 42 + 18 + 132 = 192 <= 194 px
@@ -1140,25 +1132,25 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
     const float S5H = 136.f;
     DrawPanelFrame(P, RightX, S5Y, ColW, S5H, SubCardBg, Hairline, 1);
     DrawSectionHeader(P, RightX, S5Y, ColW,
-        TourLoc::Pick(TEXT("STEERING, FFB & ASSISTS"), TEXT("\u8F6C\u5411 / \u529B\u53CD\u9988 / \u7535\u63A7")),
+        TEXT("STEERING, FFB & ASSISTS"),
         FString::Printf(TEXT("RACK %.1f:1"), S.RackRatio),
         AccentAmber);
 
     const float S5Y0 = S5Y + 34.f;
     const float S5Step = 21.f;
     DrawKVRow(P, RightX, S5Y0 + 0.f * S5Step, ColW,
-        TourLoc::Pick(TEXT("Steer In / Road Angle"), TEXT("\u8F6C\u5411\u8F93\u5165 / \u524D\u8F6E\u8F6C\u89D2")),
+        TEXT("Steer In / Road Angle"),
         FString::Printf(TEXT("In %+.0f%%  \u00B7  Wheel %+.2f\u00B0  \u00B7  Rack %.1f:1"),
             S.SteerInputNorm * 100.0, S.RoadWheelDeg, S.RackRatio), TextPri, false);
 
     DrawKVRow(P, RightX, S5Y0 + 1.f * S5Step, ColW,
-        TourLoc::Pick(TEXT("Align Torque Mz (FL/FR)"), TEXT("\u56DE\u6B63\u529B\u77E9 Mz (FL/FR)")),
+        TEXT("Align Torque Mz (FL/FR)"),
         FString::Printf(TEXT("%+.1f / %+.1f N\u00B7m  (\u03A3 %+.1f)"),
             S.FrontAlignMzLeftNm, S.FrontAlignMzRightNm, S.FrontAlignMzSumNm), TextPri, true);
 
     // Row 3: 960 Hz FFB Rim Torque + compact bidirectional bar
     const float FfbY = S5Y0 + 2.f * S5Step;
-    P.HudText(RightX + 8.f, FfbY, TourLoc::Pick(TEXT("960Hz FFB Rim Torque"), TEXT("960Hz \u65B9\u5411\u76D8\u529B\u53CD\u9988")),
+    P.HudText(RightX + 8.f, FfbY, TEXT("960Hz FFB Rim Torque"),
         11.f, TextSec, -1, "Bold", false, 3, 195.f, 8.5f);
     const float BarX = RightX + 216.f;
     const float BarW = 148.f;
@@ -1194,7 +1186,7 @@ void DrawFullPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot& S)
 
     // Row 5: Environment
     DrawKVRow(P, RightX, S5Y0 + 4.f * S5Step + 1.f, ColW,
-        TourLoc::Pick(TEXT("GripScale / Wet / Debris"), TEXT("\u6293\u5730\u500D\u7387 / \u6E7F\u5EA6 / \u788E\u5C51")),
+        TEXT("GripScale / Wet / Debris"),
         FString::Printf(TEXT("Grip %.2fx \u00B7 Wet %.0f%% \u00B7 Debris %.0f%%"),
             S.GripScale, S.WetnessPct, S.MaxDebrisPct),
         (S.WetnessPct > 1.0) ? AccentCyan : (S.MaxDebrisPct > 10.0 ? WarnAmber : TextPri), false);
@@ -1225,7 +1217,7 @@ void DrawCompactPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot&
     // Compact 4-Corner Tire Summary
     const float TTop = PY + 36.f;
     DrawSectionHeader(P, PX + 6.f, TTop, PW - 12.f,
-        TourLoc::Pick(TEXT("TIRES (FL/FR/RL/RR)"), TEXT("\u8F6E\u80CE\u56DB\u8F6E")),
+        TEXT("TIRES (FL/FR/RL/RR)"),
         FString::Printf(TEXT("%d/4 GND"), S.Contacts), AccentCyan);
     const float TblY = TTop + 22.f;
     const float LblW = 76.f;
@@ -1271,7 +1263,7 @@ void DrawCompactPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot&
     // Powertrain / Aero / Brakes+FFB Condensed Rows
     float CurY = TblY + 136.f;
     DrawSectionHeader(P, PX + 6.f, CurY, PW - 12.f,
-        TourLoc::Pick(TEXT("POWERTRAIN & AERO"), TEXT("\u52A8\u529B\u4E0E\u7A7A\u529B")), TEXT(""), AccentAmber);
+        TEXT("POWERTRAIN & AERO"), TEXT(""), AccentAmber);
     CurY += 34.f;
     DrawKVRow(P, PX + 6.f, CurY, PW - 12.f, TEXT("Gear / RPM / Power"),
         FString::Printf(TEXT("G%s \u00B7 %.0f \u00B7 %.0f kW"), *FormatGearToken(S.Gear, S.bIsGT3, S.SpeedKph), S.Rpm, S.PowerKW), TextPri, false);
@@ -1293,7 +1285,7 @@ void DrawCompactPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot&
 
     CurY += 14.f;
     DrawSectionHeader(P, PX + 6.f, CurY, PW - 12.f,
-        TourLoc::Pick(TEXT("BRAKES, FFB & ASSISTS"), TEXT("\u5236\u52A8 / \u529B\u53CD\u9988 / \u7535\u63A7")), TEXT(""), AccentCyan);
+        TEXT("BRAKES, FFB & ASSISTS"), TEXT(""), AccentCyan);
     CurY += 34.f;
     const double MaxRotorC = FMath::Max(FMath::Max(S.Corner[0].RotorSurfaceC, S.Corner[1].RotorSurfaceC),
         FMath::Max(S.Corner[2].RotorSurfaceC, S.Corner[3].RotorSurfaceC));

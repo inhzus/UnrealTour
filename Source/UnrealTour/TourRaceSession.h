@@ -41,7 +41,9 @@ namespace TourRace
         int32 CarIndex = 0;
         int32 GridSlot = 0;
         FString DisplayName = TEXT("Player");
+        FString DisplayNameZh;
         FString ShortCode = TEXT("PLY");
+        FString ShortCodeZh;
         ECarRole Role = ECarRole::Human;
         TourDrive::EAIPersonality Personality = TourDrive::EAIPersonality::Balanced;
         TourAI::EDriverArchetype Archetype = TourAI::EDriverArchetype::Balanced;
@@ -78,10 +80,16 @@ namespace TourRace
         const TourCircuit::FTourCircuitSurvey* Survey = nullptr,
         const TourSettings::FTourSettings* Settings = nullptr);
 
-    // Authentic AI driver display name for slot ordinal [0..MaxGridCars-1] (shared with AI Lineup UI).
+    // Authentic AI driver identities for slot ordinal [0..AiSlotCount-1] (shared with AI Lineup UI & HUD).
+    inline constexpr int32 AiSlotCount = 8;
     const TCHAR* AiSlotDisplayName(int32 AiOrdinal);
+    const TCHAR* AiSlotDisplayNameZh(int32 AiOrdinal);
     const TCHAR* AiSlotShortCode(int32 AiOrdinal);
+    const TCHAR* AiSlotShortCodeZh(int32 AiOrdinal);
     int32 AiSlotRacingNumber(int32 AiOrdinal);
+    FString AiSlotLocalizedDisplayName(int32 AiOrdinal);
+    FString AiSlotLocalizedShortCode(int32 AiOrdinal);
+    FString ResolveLocalizedAiDisplayName(const FString& DisplayName);
     FString FormatAiSlotDisplayName(int32 AiOrdinal, TourAI::EDriverArchetype EffectiveArchetype, bool bIsDefault);
 
     // Compute world-space spawn transform on the circuit centerline + lateral offset.

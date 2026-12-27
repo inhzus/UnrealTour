@@ -699,17 +699,6 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
         }
     } LangGuard;
 
-    auto MatchesUtf16 = [](const FString& Str, std::initializer_list<uint16> Expected) -> bool
-    {
-        if (Str.Len() != int32(Expected.size())) return false;
-        int32 Idx = 0;
-        for (uint16 Cp : Expected)
-        {
-            if (static_cast<uint16>(Str[Idx++]) != Cp) return false;
-        }
-        return true;
-    };
-
     // 1. English baseline verification (both Keyboard/Mouse and Gamepad non-mixed Recover prompts).
     TourLoc::SetLanguage(ETourLanguage::English);
     TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
@@ -732,54 +721,33 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TestEqual(TEXT("EN Wrong Way alert"), FString(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text), FString(TEXT("WRONG WAY")));
     TestEqual(TEXT("EN Lap Invalid alert"), FString(EvaluateActiveAlert(false, true, false, 1., false, false, false, true).Text), FString(TEXT("LAP INVALID")));
 
-    // 2. Simplified Chinese exact UTF-16 codepoints (zero MSVC codepage mojibake).
+    // 2. Owner rule: ALL in-race HUD strings stay 100% English-only even when menu language is zh-CN.
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-    TestTrue(TEXT("ZH Lap header is 圈数 04"),
-        MatchesUtf16(FormatLapHeader(4), {0x5708, 0x6570, ' ', '0', '4'}));
-    TestTrue(TEXT("ZH Best label is 最快"),
-        MatchesUtf16(BestLapLabel(), {0x6700, 0x5FEB}));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Lap header"), FormatLapHeader(4), FString(TEXT("LAP 04")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Best label"), FString(BestLapLabel()), FString(TEXT("BEST")));
     TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
-    TestTrue(TEXT("ZH Gamepad Recover hint is Y   放回赛道"),
-        MatchesUtf16(RecoverToTrackHintLabel(), {'Y', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
     TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
-    TestTrue(TEXT("ZH KBM Recover hint is R   放回赛道"),
-        MatchesUtf16(RecoverToTrackHintLabel(), {'R', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
-    TestTrue(TEXT("ZH Brake turn label is 弯角"),
-        MatchesUtf16(BrakeTurnLabel(), {0x5F2F, 0x89D2}));
-    TestTrue(TEXT("ZH Brake target label is 目标"),
-        MatchesUtf16(BrakeTargetLabel(), {0x76EE, 0x6807}));
-    TestTrue(TEXT("ZH Brake prepare action is 45 m 后刹车"),
-        MatchesUtf16(FormatV4PrepareAction(45.0), {'4', '5', ' ', 'm', ' ', 0x540E, 0x5239, 0x8F66}));
-    TestTrue(TEXT("ZH Brake next gear is 建议 3 挡"),
-        MatchesUtf16(FormatV4NextGear(3), {0x5EFA, 0x8BAE, ' ', '3', ' ', 0x6321}));
-    TestTrue(TEXT("ZH Brake cue is 刹车"),
-        MatchesUtf16(BrakeCueLabel(), {0x5239, 0x8F66}));
-    TestTrue(TEXT("ZH Over-rev protect is 保护"),
-        MatchesUtf16(OverRevProtectLabel(), {0x4FDD, 0x62A4}));
-    TestTrue(TEXT("ZH Standings gap is 差距"),
-        MatchesUtf16(StandingsGapLabel(), {0x5DEE, 0x8DDD}));
-    TestTrue(TEXT("ZH Spectate mode is 观战模式"),
-        MatchesUtf16(SpectateModeLabel(), {0x89C2, 0x6218, 0x6A21, 0x5F0F}));
-    TestTrue(TEXT("ZH Exit spectate is 退出观战"),
-        MatchesUtf16(ExitSpectateLabel(), {0x9000, 0x51FA, 0x89C2, 0x6218}));
-    TestTrue(TEXT("ZH Exit AI is 退出自动驾驶"),
-        MatchesUtf16(ExitAutoDriveLabel(), {0x9000, 0x51FA, 0x81EA, 0x52A8, 0x9A7E, 0x9A76}));
-    TestTrue(TEXT("ZH Start lights GO is 起步!"),
-        MatchesUtf16(StartLightsGoLabel(), {0x8D77, 0x6B65, '!'}));
+    TestEqual(TEXT("ZH menu keeps English-only HUD KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake turn label"), FString(BrakeTurnLabel()), FString(TEXT("TURN")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake target label"), FString(BrakeTargetLabel()), FString(TEXT("TARGET")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake prepare action"), FormatV4PrepareAction(45.0), FString(TEXT("BRAKE IN 45 m")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake next gear"), FormatV4NextGear(3), FString(TEXT("NEXT GEAR  3")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake cue"), FString(BrakeCueLabel()), FString(TEXT("BRAKE")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Over-rev protect"), FString(OverRevProtectLabel()), FString(TEXT("PROTECT")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Standings gap"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Spectate mode"), FString(SpectateModeLabel()), FString(TEXT("SPECTATE")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Exit spectate"), FString(ExitSpectateLabel()), FString(TEXT("EXIT")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Exit AI"), FString(ExitAutoDriveLabel()), FString(TEXT("EXIT AI")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Start lights GO"), FString(StartLightsGoLabel()), FString(TEXT("GO")));
 
-    // All 6 priority HUD alerts localized cleanly in zh-CN.
-    TestTrue(TEXT("ZH Wrong Way alert is 逆行"),
-        MatchesUtf16(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text, {0x9006, 0x884C}));
-    TestTrue(TEXT("ZH Brake Fade alert is 刹车热衰"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 0.85, false, false, false, false).Text, {0x5239, 0x8F66, 0x70ED, 0x8870}));
-    TestTrue(TEXT("ZH Brake Temp alert is 刹车过热"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., true, false, false, false).Text, {0x5239, 0x8F66, 0x8FC7, 0x70ED}));
-    TestTrue(TEXT("ZH Wheel Lock alert is 轮胎抱死"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., false, true, false, false).Text, {0x8F6E, 0x80CE, 0x62B1, 0x6B7B}));
-    TestTrue(TEXT("ZH Recovery alert is 正在复位"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., false, false, true, false).Text, {0x6B63, 0x5728, 0x590D, 0x4F4D}));
-    TestTrue(TEXT("ZH Lap Invalid alert is 单圈无效"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1., false, false, false, true).Text, {0x5355, 0x5708, 0x65E0, 0x6548}));
+    // All 6 priority in-race HUD alerts stay 100% English-only under zh-CN menu language.
+    TestEqual(TEXT("ZH menu keeps English-only HUD Wrong Way alert"), FString(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text), FString(TEXT("WRONG WAY")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake Fade alert"), FString(EvaluateActiveAlert(false, true, false, 0.85, false, false, false, false).Text), FString(TEXT("BRAKE FADE")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Brake Temp alert"), FString(EvaluateActiveAlert(false, true, false, 1., true, false, false, false).Text), FString(TEXT("BRAKE TEMP")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Wheel Lock alert"), FString(EvaluateActiveAlert(false, true, false, 1., false, true, false, false).Text), FString(TEXT("LOCK")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Recovery alert"), FString(EvaluateActiveAlert(false, true, false, 1., false, false, true, false).Text), FString(TEXT("RECOVERY")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Lap Invalid alert"), FString(EvaluateActiveAlert(false, true, false, 1., false, false, false, true).Text), FString(TEXT("LAP INVALID")));
 
     // 3. Do NOT over-translate invariant: motorsport abbreviations stay crisp English under zh-CN.
     {
@@ -1167,12 +1135,10 @@ bool FTourDisplayV3RaceLoopWave1BTest::RunTest(const FString&)
     TestEqual(TEXT("EN Qualifying Lap 02"), FormatLapHeader(2, 0), FString(TEXT("LAP 02")));
 
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-    TestTrue(TEXT("ZH Race Lap 2 / 3 is 第 2 / 3 圈"),
-        MatchesUtf16(FormatLapHeader(2, 3), {0x7B2C, ' ', '2', ' ', '/', ' ', '3', ' ', 0x5708}));
-    TestTrue(TEXT("ZH Race Lap clamps at 3 / 3"),
-        MatchesUtf16(FormatLapHeader(5, 3), {0x7B2C, ' ', '3', ' ', '/', ' ', '3', ' ', 0x5708}));
-    TestTrue(TEXT("ZH Qualifying Lap 02 is 圈数 02"),
-        MatchesUtf16(FormatLapHeader(2, 0), {0x5708, 0x6570, ' ', '0', '2'}));
+    // Owner rule: No Chinese text anywhere on the in-race HUD even when menu language is zh-CN.
+    TestEqual(TEXT("ZH menu keeps English-only Race Lap 2 / 3"), FormatLapHeader(2, 3), FString(TEXT("LAP 2 / 3")));
+    TestEqual(TEXT("ZH menu keeps English-only Race Lap clamp 3 / 3"), FormatLapHeader(5, 3), FString(TEXT("LAP 3 / 3")));
+    TestEqual(TEXT("ZH menu keeps English-only Qualifying Lap 02"), FormatLapHeader(2, 0), FString(TEXT("LAP 02")));
 
     // 2. Top-Center 8-Level Priority Alert Stack (EN & zh-CN).
     const FStewardEvent SevereCutEv = MakeStewardEvent(EStewardVerdict::SevereCutPenalty5s, 0, 5.0);
@@ -1261,29 +1227,29 @@ bool FTourDisplayV3RaceLoopWave1BTest::RunTest(const FString&)
         TestEqual(TEXT("P8 OffTrackNoGain EN text"), NG.Text, FString(TEXT("OFF TRACK \u00B7 NO TIME GAINED")));
     }
 
-    // Verify zh-CN alert texts with exact UTF-16 codepoints.
+    // Owner rule: in-race HUD alert texts remain 100% English-only under zh-CN menu language.
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-    TestTrue(TEXT("ZH FinalLap is 最后一圈"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, true, nullptr).Text,
-            {0x6700, 0x540E, 0x4E00, 0x5708}));
-    TestTrue(TEXT("ZH OffTrackNoGain is 驶离赛道 · 未获利"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &NoGainEv).Text,
-            {0x9A76, 0x79BB, 0x8D5B, 0x9053, ' ', 0x00B7, ' ', 0x672A, 0x83B7, 0x5229}));
-    TestTrue(TEXT("ZH Warning1 is 赛道越界 · 警告 1/3"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn1Ev).Text,
-            {0x8D5B, 0x9053, 0x8D8A, 0x754C, ' ', 0x00B7, ' ', 0x8B66, 0x544A, ' ', '1', '/', '3'}));
-    TestTrue(TEXT("ZH Warning3Final is 最后警告 · 3/3"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn3Ev).Text,
-            {0x6700, 0x540E, 0x8B66, 0x544A, ' ', 0x00B7, ' ', '3', '/', '3'}));
-    TestTrue(TEXT("ZH Penalty3s is 赛道越界 · 罚时 +3.0s"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Pen3Ev).Text,
-            {0x8D5B, 0x9053, 0x8D8A, 0x754C, ' ', 0x00B7, ' ', 0x7F5A, 0x65F6, ' ', '+', '3', '.', '0', 's'}));
-    TestTrue(TEXT("ZH SevereCutPenalty5s is 严重切弯 · 罚时 +5.0s"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &SevereCutEv).Text,
-            {0x4E25, 0x91CD, 0x5207, 0x5F2F, ' ', 0x00B7, ' ', 0x7F5A, 0x65F6, ' ', '+', '5', '.', '0', 's'}));
-    TestTrue(TEXT("ZH NextLapInvalid is 下一圈无效"),
-        MatchesUtf16(EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, true, false, &NextInvEv).Text,
-            {0x4E0B, 0x4E00, 0x5708, 0x65E0, 0x6548}));
+    TestEqual(TEXT("ZH menu keeps English-only FinalLap"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, true, nullptr).Text,
+        FString(TEXT("FINAL LAP")));
+    TestEqual(TEXT("ZH menu keeps English-only OffTrackNoGain"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &NoGainEv).Text,
+        FString(TEXT("OFF TRACK \u00B7 NO TIME GAINED")));
+    TestEqual(TEXT("ZH menu keeps English-only Warning1"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn1Ev).Text,
+        FString(TEXT("TRACK LIMIT \u00B7 1/3")));
+    TestEqual(TEXT("ZH menu keeps English-only Warning3Final"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Warn3Ev).Text,
+        FString(TEXT("FINAL WARNING \u00B7 3/3")));
+    TestEqual(TEXT("ZH menu keeps English-only Penalty3s"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &Pen3Ev).Text,
+        FString(TEXT("TRACK LIMIT \u00B7 +3.0s")));
+    TestEqual(TEXT("ZH menu keeps English-only SevereCutPenalty5s"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, false, false, &SevereCutEv).Text,
+        FString(TEXT("CORNER CUT \u00B7 +5.0s")));
+    TestEqual(TEXT("ZH menu keeps English-only NextLapInvalid"),
+        EvaluateActiveAlert(false, true, false, 1.0, false, false, false, false, true, false, &NextInvEv).Text,
+        FString(TEXT("NEXT LAP INVALID")));
 
     // 3. Standings row & Timing Card penalty badge layout non-overlap at 1080p & 4K
     //    alongside Item 226 vehicle tags (SU7 / HUR / 992).
@@ -1404,12 +1370,9 @@ bool FTourDisplayV3RaceLoopWave1BTest::RunTest(const FString&)
         TestEqual(TEXT("EN Pause SPECTATE badge"), FString(TourPauseMenu::ModeBadgeLabel(TourMenu::ERaceMode::Spectate)), FString(TEXT("SPECTATE")));
 
         TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-        TestTrue(TEXT("ZH Checkered Race P2 is 方格旗 · 第 2 名"),
-            MatchesUtf16(FormatCheckeredBannerText(false, 2),
-                {0x65B9, 0x683C, 0x65D7, ' ', 0x00B7, ' ', 0x7B2C, ' ', '2', ' ', 0x540D}));
-        TestTrue(TEXT("ZH Checkered Spectate is 方格旗 · 完赛"),
-            MatchesUtf16(FormatCheckeredBannerText(true, 1),
-                {0x65B9, 0x683C, 0x65D7, ' ', 0x00B7, ' ', 0x5B8C, 0x8D5B}));
+        // In-race Checkered Banner stays 100% English-only; Pause Menu modal stays bilingual zh-CN.
+        TestEqual(TEXT("ZH menu keeps English-only Checkered Race P2"), FormatCheckeredBannerText(false, 2), FString(TEXT("CHECKERED FLAG \u00B7 P2")));
+        TestEqual(TEXT("ZH menu keeps English-only Checkered Spectate"), FormatCheckeredBannerText(true, 1), FString(TEXT("CHECKERED FLAG \u00B7 FINISH")));
         TestTrue(TEXT("ZH Pause QUALI badge is 排位赛"),
             MatchesUtf16(TourPauseMenu::ModeBadgeLabel(TourMenu::ERaceMode::Qualifying), {0x6392, 0x4F4D, 0x8D5B}));
 
@@ -1939,12 +1902,12 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             TestEqual(TEXT("EN Brake active text"), EnBrake.CenterActionText, FString(TEXT("BRAKE")));
         }
 
-        // 3b. Simplified Chinese mode: top-rail & BrakeCue labels localized cleanly; motorsport units & car model stay English.
+        // 3b. Simplified Chinese menu mode: Owner rule enforces 100% English-only on ALL in-race HUD surfaces!
         TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-        TestFalse(TEXT("Top-rail Lap header stays zh-CN"), FormatLapHeader(2, 3).Contains(TEXT("LAP")));
-        TestNotEqual(TEXT("Top-rail Standings GAP stays zh-CN"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
+        TestEqual(TEXT("Top-rail Lap header stays English-only under zh-CN"), FormatLapHeader(2, 3), FString(TEXT("LAP 2 / 3")));
+        TestEqual(TEXT("Top-rail Standings GAP stays English-only under zh-CN"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
 
-        // Idle (far ahead): NormalBg, stable cue bed with zh-CN 弯角/目标 & em-dash, centered model label; overrev replaces with 保护.
+        // Idle (far ahead): NormalBg, stable cue bed with English TURN/TARGET & em-dash, centered model label; overrev replaces with PROTECT.
         TourDrive::FBrakeCue Cue;
         Cue.Turn = 1;
         Cue.TargetKph = 157.0;
@@ -1954,8 +1917,8 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("Far-ahead Idle phase"), IdleV.CuePhase, ETourBrakeCuePhase::Idle);
-        TestEqual(TEXT("ZH Idle Turn label is 弯角"), IdleV.TurnLabel, FString(TEXT("\u5F2F\u89D2")));
-        TestEqual(TEXT("ZH Idle Target label is 目标"), IdleV.TargetLabel, FString(TEXT("\u76EE\u6807")));
+        TestEqual(TEXT("ZH menu keeps English-only Idle Turn label"), IdleV.TurnLabel, FString(TEXT("TURN")));
+        TestEqual(TEXT("ZH menu keeps English-only Idle Target label"), IdleV.TargetLabel, FString(TEXT("TARGET")));
         TestTrue(TEXT("Idle keeps stable cue bed with em-dash TURN & TARGET"),
             IdleV.bShowCueBed && IdleV.TurnNumberText == TEXT("\u2014") && IdleV.TargetNumberText == TEXT("\u2014"));
         TestTrue(TEXT("Idle shows centered model label under zh-CN"),
@@ -1968,11 +1931,11 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         const FBottomHudV4View IdleProt = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestTrue(TEXT("Over-rev Idle replaces model with localized 保护 under zh-CN"),
-            !IdleProt.bShowIdleModel && IdleProt.bShowIdleProtect && IdleProt.IdleCenterText == TEXT("\u4FDD\u62A4"));
+        TestTrue(TEXT("Over-rev Idle replaces model with English-only PROTECT under zh-CN"),
+            !IdleProt.bShowIdleModel && IdleProt.bShowIdleProtect && IdleProt.IdleCenterText == TEXT("PROTECT"));
         T.bOverRevProtected = false;
 
-        // Advisory (already slow enough inside horizon): NormalBg, cue bed with 弯角 01 & 目标 157, neutral center.
+        // Advisory (already slow enough inside horizon): NormalBg, cue bed with TURN 01 & TARGET 157, neutral center.
         Cue.MarginM = 32.0;
         const FBottomHudV4View AdvV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
@@ -1984,7 +1947,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestEqual(TEXT("Advisory formats minimum two-digit turn 01"), AdvV.TurnNumberText, FString(TEXT("01")));
         TestEqual(TEXT("Advisory formats integer target 157"), AdvV.TargetNumberText, FString(TEXT("157")));
 
-        // Prepare (189 km/h, 32 m): Option A progressive wine-red ramp, 32 m 后刹车, progress ~121 px of 204 px, 建议 3 挡!
+        // Prepare (189 km/h, 32 m): Option A progressive wine-red ramp, BRAKE IN 32 m, progress ~121 px of 204 px, NEXT GEAR  3!
         const FBottomHudV4View PrepV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
@@ -1992,7 +1955,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestTrue(TEXT("Prepare uses Option A progressive ramp matching PrepareProgress"),
             PrepV.BackgroundColor.Equals(SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, PrepV.PrepareProgress), 1.e-5f));
         TestTrue(TEXT("Prepare shows cue bed + prepare inset"), PrepV.bShowCueBed && PrepV.bShowPrepareInset && !PrepV.bShowBrakeCell);
-        TestEqual(TEXT("Prepare action is localized 32 m 后刹车 under zh-CN"), PrepV.CenterActionText, FString(TEXT("32 m \u540E\u5239\u8F66")));
+        TestEqual(TEXT("Prepare action stays English-only BRAKE IN 32 m under zh-CN"), PrepV.CenterActionText, FString(TEXT("BRAKE IN 32 m")));
         TestTrue(TEXT("Prepare progress at 189 km/h and 32 m yields ~121 px of 204 px"),
             FMath::IsNearlyEqual(204.f * PrepV.PrepareProgress, 121.1f, 0.6f));
 
@@ -2014,18 +1977,18 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestTrue(TEXT("Prepare mid (+45 m, p=0.5) hits exact #49141C"),
             PrepMid.BackgroundColor.Equals(Pal.PrepareMidBg, 1.e-5f));
 
-        // Verify localized NEXT GEAR suggestion when TargetKph requires downshift (e.g. 145 km/h from 4th -> 3rd).
+        // Verify English-only NEXT GEAR suggestion under zh-CN menu language.
         TourDrive::FBrakeCue DownshiftCue = Cue;
         DownshiftCue.TargetKph = 145.0;
         const FBottomHudV4View PrepDownshift = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             DownshiftCue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestEqual(TEXT("ZH Prepare suggests 建议 3 挡 for 145 km/h from 4th"), PrepDownshift.RightBottomText, FString(TEXT("\u5EFA\u8BAE 3 \u6321")));
+        TestEqual(TEXT("ZH menu keeps English-only NEXT GEAR  3 for 145 km/h from 4th"), PrepDownshift.RightBottomText, FString(TEXT("NEXT GEAR  3")));
 
-        // Ceil rounding check in zh-CN (31.1 m -> 32 m 后刹车, 0.2 m -> 1 m 后刹车) and 2-digit turn 12.
-        TestEqual(TEXT("ZH Ceil 31.1 m -> 32 m 后刹车"), FormatV4PrepareAction(31.1), FString(TEXT("32 m \u540E\u5239\u8F66")));
-        TestEqual(TEXT("ZH Ceil 0.2 m -> 1 m 后刹车"), FormatV4PrepareAction(0.2), FString(TEXT("1 m \u540E\u5239\u8F66")));
-        TestEqual(TEXT("ZH Non-finite margin -> -- m 后刹车"), FormatV4PrepareAction(std::numeric_limits<double>::quiet_NaN()), FString(TEXT("-- m \u540E\u5239\u8F66")));
+        // Ceil rounding check under zh-CN menu language and 2-digit turn 12.
+        TestEqual(TEXT("ZH menu Ceil 31.1 m -> BRAKE IN 32 m"), FormatV4PrepareAction(31.1), FString(TEXT("BRAKE IN 32 m")));
+        TestEqual(TEXT("ZH menu Ceil 0.2 m -> BRAKE IN 1 m"), FormatV4PrepareAction(0.2), FString(TEXT("BRAKE IN 1 m")));
+        TestEqual(TEXT("ZH menu Non-finite margin -> BRAKE IN -- m"), FormatV4PrepareAction(std::numeric_limits<double>::quiet_NaN()), FString(TEXT("BRAKE IN -- m")));
         TestEqual(TEXT("Turn 12 stays 12"), FormatV4TurnNumber(12), FString(TEXT("12")));
 
         // PROTECT takes priority over NEXT GEAR during cue.
@@ -2033,11 +1996,11 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         const FBottomHudV4View PrepProt = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestTrue(TEXT("ZH PROTECT overrides NEXT GEAR during cue"),
-            PrepProt.bRightBottomIsProtect && PrepProt.RightBottomText == TEXT("\u4FDD\u62A4"));
+        TestTrue(TEXT("ZH menu keeps English-only PROTECT override during cue"),
+            PrepProt.bRightBottomIsProtect && PrepProt.RightBottomText == TEXT("PROTECT"));
         T.bOverRevProtected = false;
 
-        // BrakeOptimal (bBrake, margin=0, no pedal): #620F1B base, solid #D42230 刹车 cell, NO pulse.
+        // BrakeOptimal (bBrake, margin=0, no pedal): #620F1B base, solid #D42230 BRAKE cell, NO pulse.
         Cue.bBrake = true;
         Cue.MarginM = 0.0;
         const FBottomHudV4View OptV = EvaluateBottomHudV4View(
@@ -2045,8 +2008,8 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             Cue, 189.0, 0.0f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("BrakeOptimal phase"), OptV.CuePhase, ETourBrakeCuePhase::BrakeOptimal);
         TestTrue(TEXT("BrakeOptimal uses BrakeBg #620F1B"), OptV.BackgroundColor.Equals(Pal.BrakeBg, 1.e-5f));
-        TestTrue(TEXT("BrakeOptimal shows steady localized 刹车 cell"),
-            OptV.bShowBrakeCell && !OptV.bPulseUrgentBorder && OptV.CenterActionText == TEXT("\u5239\u8F66"));
+        TestTrue(TEXT("BrakeOptimal shows steady English-only BRAKE cell"),
+            OptV.bShowBrakeCell && !OptV.bPulseUrgentBorder && OptV.CenterActionText == TEXT("BRAKE"));
 
         // BrakeUrgent (margin < -8 m without response): #6C101D base + pulses 2 px white inside border only.
         Cue.MarginM = -10.0;
@@ -2056,7 +2019,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestEqual(TEXT("BrakeUrgent phase"), UrgV.CuePhase, ETourBrakeCuePhase::BrakeUrgent);
         TestTrue(TEXT("BrakeUrgent uses Option A BrakeUrgentBg #6C101D"), UrgV.BackgroundColor.Equals(Pal.BrakeUrgentBg, 1.e-5f));
         TestTrue(TEXT("BrakeUrgent enables 2 px inside white border pulse"),
-            UrgV.bShowBrakeCell && UrgV.bPulseUrgentBorder && UrgV.CenterActionText == TEXT("\u5239\u8F66"));
+            UrgV.bShowBrakeCell && UrgV.bPulseUrgentBorder && UrgV.CenterActionText == TEXT("BRAKE"));
 
         // BrakeResponding (brake >= 0.20 or enabled ABS active): returns to #620F1B & steady cell (no border pulse).
         const FBottomHudV4View RespPedal = EvaluateBottomHudV4View(
@@ -2306,10 +2269,14 @@ bool FTourAiPersonalityRadarTest::RunTest(const FString&)
         const TArray<TourRace::FGridSlotSpec> RaceGrid = TourRace::BuildGrid(Menu, FString(), nullptr, &Loaded);
         TestEqual(TEXT("Race grid has 8 cars (Player + 7 AI)"), RaceGrid.Num(), 8);
         TestEqual(TEXT("Race AI slot 0 archetype propagated"), RaceGrid[1].Identity.Archetype, EDriverArchetype::DefensiveWall);
-        TestTrue(TEXT("Race AI slot 0 keeps unique #27 number"), RaceGrid[1].Identity.DisplayName.StartsWith(TEXT("#27 ")));
-        TestEqual(TEXT("Race AI slot 0 uses unique #27 ShortCode"), RaceGrid[1].Identity.ShortCode, FString(TEXT("#27")));
+        TestEqual(TEXT("Race AI slot 0 keeps decoupled EN driver name #27 H. Sato"), RaceGrid[1].Identity.DisplayName, FString(TEXT("#27 H. Sato")));
+        TestEqual(TEXT("Race AI slot 0 keeps decoupled ZH driver name #27 佐藤"), RaceGrid[1].Identity.DisplayNameZh, FString(TEXT("#27 \u4F50\u85E4")));
+        TestEqual(TEXT("Race AI slot 0 keeps unique 3-letter SAT ShortCode"), RaceGrid[1].Identity.ShortCode, FString(TEXT("SAT")));
+        TestEqual(TEXT("Race AI slot 0 keeps unique ZH ShortCode 佐藤"), RaceGrid[1].Identity.ShortCodeZh, FString(TEXT("\u4F50\u85E4")));
         TestTrue(TEXT("Race AI slot 1 custom DNA propagated"),
             RaceGrid[2].Identity.bCustomDriverDNA &&
+            RaceGrid[2].Identity.DisplayName == TEXT("#83 L. Conti") &&
+            RaceGrid[2].Identity.ShortCode == TEXT("CON") &&
             FMath::IsNearlyEqual(RaceGrid[2].Identity.DriverDNA.LineStyleVU, 1.0, 1e-4) &&
             FMath::IsNearlyEqual(RaceGrid[2].Identity.DriverDNA.DefenseCommitment, 0.85, 1e-4));
 
@@ -2452,19 +2419,112 @@ bool FTourAiPersonalityRadarTest::RunTest(const FString&)
 
         TourLoc::SetLanguage(ETourLanguage::English);
         TestEqual(TEXT("EN Spectate preset line"),
-            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, false),
-            FString(TEXT("#83 APEX HUNTER  \u00B7  V-BRAKER")));
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 L. Conti"), EDriverArchetype::ApexHunter, false, TEXT("#83 \u5B54\u8482")),
+            FString(TEXT("#83 L. CONTI  \u00B7  V-BRAKER")));
         TestEqual(TEXT("EN Spectate custom line"),
-            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, true),
-            FString(TEXT("#83 APEX HUNTER  \u00B7  CUSTOM")));
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 L. Conti"), EDriverArchetype::ApexHunter, true, TEXT("#83 \u5B54\u8482")),
+            FString(TEXT("#83 L. CONTI  \u00B7  CUSTOM")));
+        TestEqual(TEXT("EN Spectate reassigned archetype preserves driver name"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#27 H. Sato"), EDriverArchetype::DefensiveWall, false, TEXT("#27 \u4F50\u85E4")),
+            FString(TEXT("#27 H. SATO  \u00B7  IRON WALL")));
 
         TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-        TestEqual(TEXT("ZH Spectate preset line"),
-            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, false),
-            FString(TEXT("#83 \u5F2F\u5FC3\u730E\u624B  \u00B7  V\u7EBF\u665A\u5239")));
-        TestEqual(TEXT("ZH Spectate custom line"),
-            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, true),
-            FString(TEXT("#83 \u5F2F\u5FC3\u730E\u624B  \u00B7  \u81EA\u5B9A\u4E49")));
+        // Owner rule: No Chinese text anywhere on the in-race HUD even when menu language is zh-CN.
+        TestEqual(TEXT("ZH menu still renders English-only Spectate preset line on HUD"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 L. Conti"), EDriverArchetype::ApexHunter, false, TEXT("#83 \u5B54\u8482")),
+            FString(TEXT("#83 L. CONTI  \u00B7  V-BRAKER")));
+        TestEqual(TEXT("ZH menu still renders English-only Spectate custom line on HUD"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 L. Conti"), EDriverArchetype::ApexHunter, true, TEXT("#83 \u5B54\u8482")),
+            FString(TEXT("#83 L. CONTI  \u00B7  CUSTOM")));
+        TestEqual(TEXT("ZH menu still renders English-only Spectate reassigned archetype on HUD"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#27 H. Sato"), EDriverArchetype::DefensiveWall, false, TEXT("#27 \u4F50\u85E4")),
+            FString(TEXT("#27 H. SATO  \u00B7  IRON WALL")));
+    }
+
+    // 9. Bot Item 325: 8 crisp, readable AI driver identities (unique numbers, EN/ZH names,
+    //    3-letter broadcast codes with 8 distinct first letters, and exact DefaultGridArchetype).
+    {
+        TSet<int32> SeenNumbers;
+        TSet<FString> SeenNamesEn;
+        TSet<FString> SeenNamesZh;
+        TSet<FString> SeenCodesEn;
+        TSet<FString> SeenCodesZh;
+        TSet<TCHAR> SeenCodeFirstLetters;
+
+        TourMenu::FMenuState SpecMenu;
+        TourMenu::SetRaceMode(SpecMenu, TourMenu::ERaceMode::Spectate);
+        TourMenu::SetAICount(SpecMenu, TourRace::AiSlotCount);
+        const TArray<TourRace::FGridSlotSpec> DefaultGrid = TourRace::BuildGrid(SpecMenu, FString(), nullptr, &Defaults);
+        TestEqual(TEXT("Default Spectate grid has all 8 AI drivers"), DefaultGrid.Num(), TourRace::AiSlotCount);
+
+        for (int32 Slot = 0; Slot < TourRace::AiSlotCount; ++Slot)
+        {
+            const int32 Num = TourRace::AiSlotRacingNumber(Slot);
+            const FString NameEn(TourRace::AiSlotDisplayName(Slot));
+            const FString NameZh(TourRace::AiSlotDisplayNameZh(Slot));
+            const FString CodeEn(TourRace::AiSlotShortCode(Slot));
+            const FString CodeZh(TourRace::AiSlotShortCodeZh(Slot));
+
+            TestTrue(*FString::Printf(TEXT("Slot %d racing number positive & unique"), Slot),
+                Num > 0 && !SeenNumbers.Contains(Num));
+            TestTrue(*FString::Printf(TEXT("Slot %d EN name non-empty & unique"), Slot),
+                !NameEn.IsEmpty() && !SeenNamesEn.Contains(NameEn));
+            TestTrue(*FString::Printf(TEXT("Slot %d ZH name non-empty & unique"), Slot),
+                !NameZh.IsEmpty() && !SeenNamesZh.Contains(NameZh));
+            TestTrue(*FString::Printf(TEXT("Slot %d EN code is 3 uppercase ASCII letters & unique"), Slot),
+                CodeEn.Len() == 3 &&
+                FChar::IsUpper(CodeEn[0]) && FChar::IsUpper(CodeEn[1]) && FChar::IsUpper(CodeEn[2]) &&
+                !SeenCodesEn.Contains(CodeEn));
+            TestTrue(*FString::Printf(TEXT("Slot %d EN code first letter distinct from all other slots and PLY"), Slot),
+                CodeEn[0] != TEXT('P') && !SeenCodeFirstLetters.Contains(CodeEn[0]));
+            TestTrue(*FString::Printf(TEXT("Slot %d ZH short code non-empty, compact (<=2 chars), & unique"), Slot),
+                CodeZh.Len() >= 1 && CodeZh.Len() <= 2 && !SeenCodesZh.Contains(CodeZh));
+
+            SeenNumbers.Add(Num);
+            SeenNamesEn.Add(NameEn);
+            SeenNamesZh.Add(NameZh);
+            SeenCodesEn.Add(CodeEn);
+            SeenCodesZh.Add(CodeZh);
+            SeenCodeFirstLetters.Add(CodeEn[0]);
+
+            if (DefaultGrid.IsValidIndex(Slot))
+            {
+                const TourRace::FDriverIdentity& Id = DefaultGrid[Slot].Identity;
+                TestEqual(*FString::Printf(TEXT("Grid slot %d preserves DefaultGridArchetype"), Slot),
+                    Id.Archetype, FDriverDNA::DefaultGridArchetype(Slot));
+                TestEqual(*FString::Printf(TEXT("Grid slot %d EN DisplayName matches preset"), Slot),
+                    Id.DisplayName, NameEn);
+                TestEqual(*FString::Printf(TEXT("Grid slot %d ZH DisplayName matches preset"), Slot),
+                    Id.DisplayNameZh, NameZh);
+                TestEqual(*FString::Printf(TEXT("Grid slot %d EN ShortCode matches preset"), Slot),
+                    Id.ShortCode, CodeEn);
+                TestEqual(*FString::Printf(TEXT("Grid slot %d ZH ShortCode matches preset"), Slot),
+                    Id.ShortCodeZh, CodeZh);
+
+                TourLoc::SetLanguage(ETourLanguage::English);
+                TestEqual(*FString::Printf(TEXT("Standings EN code slot %d"), Slot),
+                    TourHudLayout::FormatStandingsDriverCode(Id), CodeEn);
+                TestEqual(*FString::Printf(TEXT("Localized EN display name slot %d"), Slot),
+                    TourRace::AiSlotLocalizedDisplayName(Slot), NameEn);
+
+                TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+                // In-race HUD Standings Tower stays 100% English-only even in zh-CN mode (Owner rule);
+                // Non-HUD menu/modal screens (TourSlateAIGrid / TourSlateRaceResults) localize to zh-CN.
+                TestEqual(*FString::Printf(TEXT("Standings HUD stays EN 3-letter code in ZH mode slot %d"), Slot),
+                    TourHudLayout::FormatStandingsDriverCode(Id), CodeEn);
+                TestEqual(*FString::Printf(TEXT("Menu/Modal localized ZH display name slot %d"), Slot),
+                    TourRace::AiSlotLocalizedDisplayName(Slot), NameZh);
+            }
+        }
+        TestEqual(TEXT("All 8 AI broadcast codes have 8 distinct first letters"), SeenCodeFirstLetters.Num(), TourRace::AiSlotCount);
+
+        // Human player standings tower code stays English-only PLY across EN + zh-CN (Owner rule).
+        TourRace::FDriverIdentity HumanId;
+        HumanId.Role = TourRace::ECarRole::Human;
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("Standings EN Human code is PLY"), TourHudLayout::FormatStandingsDriverCode(HumanId), FString(TEXT("PLY")));
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("Standings HUD Human code stays PLY in ZH mode"), TourHudLayout::FormatStandingsDriverCode(HumanId), FString(TEXT("PLY")));
     }
 
     IFileManager::Get().DeleteDirectory(*TestDir, false, true);

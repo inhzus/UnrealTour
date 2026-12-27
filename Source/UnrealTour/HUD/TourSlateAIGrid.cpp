@@ -50,15 +50,19 @@ namespace
         return FString(Spec.Id);
     }
 
-    FString SlotLocalizedDriverName(int32 SlotIdx, const TourSettings::FTourSettings& Settings)
+    FString SlotLocalizedDriverName(int32 SlotIdx)
     {
-        const int32 Num = TourRace::AiSlotRacingNumber(SlotIdx);
-        const TourAI::EDriverArchetype Arch = Settings.GetEffectiveAiArchetype(SlotIdx);
+        return TourRace::AiSlotLocalizedDisplayName(SlotIdx);
+    }
+
+    FString SlotInspectorHeaderName(int32 SlotIdx)
+    {
         if (TourLoc::IsChinese())
         {
-            return FString::Printf(TEXT("#%02d %s"), Num, TourLoc::AiArchetypeName(Arch));
+            return TourRace::AiSlotLocalizedDisplayName(SlotIdx);
         }
-        return TourRace::FormatAiSlotDisplayName(SlotIdx, Arch, Settings.IsAiSlotDefaultPersonality(SlotIdx));
+        return FString::Printf(TEXT("%s  \u00B7  %s"),
+            TourRace::AiSlotDisplayName(SlotIdx), TourRace::AiSlotShortCode(SlotIdx));
     }
 
     bool ExecuteHitDeduped(ATourDriver& Car, const FAIGridHit& Hit)
@@ -1318,11 +1322,11 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
             P.HudRuleH(RR.X, RR.Y + RR.H - 1.f, RR.W, RowDivCol, BaseDepth + 2);
         }
 
-        // Slot badge ("AI 01" .. "AI 08") + Driver Name ("#27 Precision Pace" / "#27 精准节奏").
+        // Slot badge ("AI 01" .. "AI 08") + Driver Name ("#27 H. Sato" / "#27 佐藤").
         const FString SlotCode = FString::Printf(TEXT("AI %02d"), I + 1);
         P.HudText(RR.X + 14.f, RowBaseY, SlotCode, 13.5f, bRowFocused ? HudFocus : (bInspected ? ArchCol : HudSecondary),
             -1, "Bold", true, BaseDepth + 3, 52.f, 10.5f);
-        P.HudText(RR.X + 72.f, RowBaseY, SlotLocalizedDriverName(I, S), 14.f, bInspected ? HudPaper : Mist,
+        P.HudText(RR.X + 72.f, RowBaseY, SlotLocalizedDriverName(I), 14.f, bInspected ? HudPaper : Mist,
             -1, bInspected ? "Bold" : "Regular", false, BaseDepth + 3, 174.f, 10.5f);
 
         // Vehicle stepper (< [TAG] Vehicle Name >)
@@ -1401,7 +1405,7 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
         P.HudText(RightPaneDesignX + SlotPillW * 0.5f, InspectorHeaderY + 26.f,
             FString::Printf(TEXT("AI %02d"), InspectedSlot + 1), 12.5f, ArchCol, 0, "Bold", true, BaseDepth + 4, 54.f, 10.f);
 
-        P.HudText(RightPaneDesignX + 74.f, InspectorHeaderY + 28.f, SlotLocalizedDriverName(InspectedSlot, S),
+        P.HudText(RightPaneDesignX + 74.f, InspectorHeaderY + 28.f, SlotInspectorHeaderName(InspectedSlot),
             19.f, HudPaper, -1, "Bold", false, BaseDepth + 4, 386.f, 13.f);
 
         // Per-slot Reset button (highlighted when slot has been customized).

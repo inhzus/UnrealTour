@@ -452,6 +452,18 @@ FString FormatDriverDisplayName(const TourRace::FCarRaceResult& Row)
     {
         return TourLoc::Pick(TEXT("Player (YOU)"), TEXT("\u73A9\u5BB6\uFF08\u4F60\uFF09"));
     }
+    if (TourLoc::IsChinese())
+    {
+        if (!Row.Identity.DisplayNameZh.IsEmpty())
+        {
+            return Row.Identity.DisplayNameZh;
+        }
+        const FString ResolvedZh = TourRace::ResolveLocalizedAiDisplayName(Row.Identity.DisplayName);
+        if (!ResolvedZh.IsEmpty())
+        {
+            return ResolvedZh;
+        }
+    }
     return !Row.Identity.DisplayName.IsEmpty() ? Row.Identity.DisplayName : Row.Identity.ShortCode;
 }
 
@@ -625,8 +637,7 @@ TArray<TourRace::FCarRaceResult> BuildPreviewFixtureResults()
     struct FSpec
     {
         int32 CarIndex;
-        const TCHAR* Name;
-        const TCHAR* Code;
+        int32 AiSlotOrdinal; // INDEX_NONE for Human player
         TourRace::ECarRole Role;
         ETourVehicleId VehicleId;
         double RawTimeS;
@@ -637,14 +648,14 @@ TArray<TourRace::FCarRaceResult> BuildPreviewFixtureResults()
     };
 
     static const FSpec Specs[8] = {
-        {1, TEXT("#27 Precision Pace"), TEXT("PRC"), TourRace::ECarRole::AI,    ETourVehicleId::Porsche992Gt3R, 372.405, 0.0, 0, 0, 122.418},
-        {0, TEXT("Player"),             TEXT("PLY"), TourRace::ECarRole::Human, ETourVehicleId::HuracanGt3,     374.283, 0.0, 0, 0, 123.112},
-        {2, TEXT("#83 Apex Hunter"),    TEXT("APX"), TourRace::ECarRole::AI,    ETourVehicleId::HuracanGt3,     373.620, 3.0, 4, 1, 122.980},
-        {3, TEXT("#44 Iron Wall"),      TEXT("IRN"), TourRace::ECarRole::AI,    ETourVehicleId::Porsche992Gt3R, 378.445, 0.0, 1, 0, 124.015},
-        {4, TEXT("#99 Charger"),        TEXT("CHG"), TourRace::ECarRole::AI,    ETourVehicleId::Su7Ultra,       381.317, 0.0, 0, 0, 124.510},
-        {5, TEXT("#16 Tire Whisperer"), TEXT("WHP"), TourRace::ECarRole::AI,    ETourVehicleId::HuracanGt3,     383.739, 0.0, 2, 0, 125.120},
-        {6, TEXT("#11 Switchback"),     TEXT("SWB"), TourRace::ECarRole::AI,    ETourVehicleId::Porsche992Gt3R, 382.295, 5.0, 1, 1, 125.402},
-        {7, TEXT("#07 Strategist"),     TEXT("STR"), TourRace::ECarRole::AI,    ETourVehicleId::Su7Ultra,       390.825, 0.0, 0, 0, 126.105},
+        {1, 0,          TourRace::ECarRole::AI,    ETourVehicleId::Porsche992Gt3R, 372.405, 0.0, 0, 0, 122.418},
+        {0, INDEX_NONE, TourRace::ECarRole::Human, ETourVehicleId::HuracanGt3,     374.283, 0.0, 0, 0, 123.112},
+        {2, 1,          TourRace::ECarRole::AI,    ETourVehicleId::HuracanGt3,     373.620, 3.0, 4, 1, 122.980},
+        {3, 2,          TourRace::ECarRole::AI,    ETourVehicleId::Porsche992Gt3R, 378.445, 0.0, 1, 0, 124.015},
+        {4, 3,          TourRace::ECarRole::AI,    ETourVehicleId::Su7Ultra,       381.317, 0.0, 0, 0, 124.510},
+        {5, 4,          TourRace::ECarRole::AI,    ETourVehicleId::HuracanGt3,     383.739, 0.0, 2, 0, 125.120},
+        {6, 5,          TourRace::ECarRole::AI,    ETourVehicleId::Porsche992Gt3R, 382.295, 5.0, 1, 1, 125.402},
+        {7, 6,          TourRace::ECarRole::AI,    ETourVehicleId::Su7Ultra,       390.825, 0.0, 0, 0, 126.105},
     };
 
     TArray<TourRace::FCarFinishInput> Inputs;
@@ -658,8 +669,20 @@ TArray<TourRace::FCarRaceResult> BuildPreviewFixtureResults()
         In.CarIndex = S.CarIndex;
         In.Identity.CarIndex = S.CarIndex;
         In.Identity.GridSlot = I;
-        In.Identity.DisplayName = S.Name;
-        In.Identity.ShortCode = S.Code;
+        if (S.Role == TourRace::ECarRole::Human)
+        {
+            In.Identity.DisplayName = TEXT("Player");
+            In.Identity.DisplayNameZh = TEXT("\u73A9\u5BB6");
+            In.Identity.ShortCode = TEXT("PLY");
+            In.Identity.ShortCodeZh = TEXT("\u73A9\u5BB6");
+        }
+        else
+        {
+            In.Identity.DisplayName = TourRace::AiSlotDisplayName(S.AiSlotOrdinal);
+            In.Identity.DisplayNameZh = TourRace::AiSlotDisplayNameZh(S.AiSlotOrdinal);
+            In.Identity.ShortCode = TourRace::AiSlotShortCode(S.AiSlotOrdinal);
+            In.Identity.ShortCodeZh = TourRace::AiSlotShortCodeZh(S.AiSlotOrdinal);
+        }
         In.Identity.Role = S.Role;
         In.Identity.AccentColor = Veh.HudAccentColor;
         In.VehicleId = S.VehicleId;

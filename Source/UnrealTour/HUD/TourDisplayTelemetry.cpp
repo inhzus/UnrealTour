@@ -1,7 +1,7 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
 #include "../TourRaceRules.h"
-#include "../Menu/TourLocalization.h"
+#include "../TourRaceSession.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
 
@@ -472,24 +472,24 @@ FTourHudAlert EvaluateActiveAlert(
 {
     const bool bHasSteward = (StewardEvent != nullptr) && StewardEvent->IsActive();
 
-    // Priority 1: Wrong Way (Critical Red)
+    // Priority 1: Wrong Way (Critical Red) — Owner rule: 100% English-only on in-race HUD.
     if (bWrongWay)
     {
         return {ETourHudAlertKind::WrongWay,
-            TourLoc::Pick(TEXT("WRONG WAY"), TEXT("\u9006\u884C")),
+            TEXT("WRONG WAY"),
             ETourHudAlertTone::Critical, true, false};
     }
     // Priority 2: Brake Fade / Brake Temp (Critical Red)
     if (!bStale && bIsGT3 && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < 0.95)
     {
         return {ETourHudAlertKind::BrakeFade,
-            TourLoc::Pick(TEXT("BRAKE FADE"), TEXT("\u5239\u8F66\u70ED\u8870")),
+            TEXT("BRAKE FADE"),
             ETourHudAlertTone::Critical, true, false};
     }
     if (!bStale && bBrakeWarning)
     {
         return {ETourHudAlertKind::BrakeTemp,
-            TourLoc::Pick(TEXT("BRAKE TEMP"), TEXT("\u5239\u8F66\u8FC7\u70ED")),
+            TEXT("BRAKE TEMP"),
             ETourHudAlertTone::Critical, true, false};
     }
     // Priority 3: Track Limit Penalty (CORNER CUT · +5.0s / TRACK LIMIT · +3.0s / +5.0s)
@@ -501,7 +501,7 @@ FTourHudAlert EvaluateActiveAlert(
             bSevere ? ETourHudAlertTone::Critical : ETourHudAlertTone::Caution,
             bSevere, false};
     }
-    // Priority 4: Final Lap (FINAL LAP / 最后一圈, Lime #CAFF45)
+    // Priority 4: Final Lap (FINAL LAP, Lime #CAFF45)
     if (bFinalLapBannerActive)
     {
         return {ETourHudAlertKind::FinalLap,
@@ -520,13 +520,13 @@ FTourHudAlert EvaluateActiveAlert(
     if (!bStale && bWheelLockHeld)
     {
         return {ETourHudAlertKind::WheelLock,
-            TourLoc::Pick(TEXT("LOCK"), TEXT("\u8F6E\u80CE\u62B1\u6B7B")),
+            TEXT("LOCK"),
             ETourHudAlertTone::Caution, false, false};
     }
     if (bRecovering)
     {
         return {ETourHudAlertKind::Recovery,
-            TourLoc::Pick(TEXT("RECOVERY"), TEXT("\u6B63\u5728\u590D\u4F4D")),
+            TEXT("RECOVERY"),
             ETourHudAlertTone::Caution, false, false};
     }
     // Priority 7: Lap Invalid / Next Lap Invalid (Qualifying only)
@@ -541,7 +541,7 @@ FTourHudAlert EvaluateActiveAlert(
         if (bLapInvalidAlertActive)
         {
             return {ETourHudAlertKind::LapInvalid,
-                TourLoc::Pick(TEXT("LAP INVALID"), TEXT("\u5355\u5708\u65E0\u6548")),
+                TEXT("LAP INVALID"),
                 ETourHudAlertTone::Caution, false, false};
         }
     }
@@ -762,14 +762,13 @@ FString FormatV4TurnNumber(int32 Turn)
 
 FString FormatV4PrepareAction(double MarginM)
 {
+    // Owner rule: No Chinese text anywhere on the in-race HUD.
     if (!FMath::IsFinite(MarginM))
     {
-        return TourLoc::Pick(TEXT("BRAKE IN -- m"), TEXT("-- m \u540E\u5239\u8F66"));
+        return TEXT("BRAKE IN -- m");
     }
     const int32 DistM = FMath::Max(1, FMath::CeilToInt(MarginM));
-    return TourLoc::IsChinese()
-        ? FString::Printf(TEXT("%d m \u540E\u5239\u8F66"), DistM)
-        : FString::Printf(TEXT("BRAKE IN %d m"), DistM);
+    return FString::Printf(TEXT("BRAKE IN %d m"), DistM);
 }
 
 FString FormatV4TargetKph(double TargetKph)
@@ -781,9 +780,7 @@ FString FormatV4TargetKph(double TargetKph)
 FString FormatV4NextGear(int32 SuggestedGear)
 {
     if (SuggestedGear <= 0) return FString();
-    return TourLoc::IsChinese()
-        ? FString::Printf(TEXT("\u5EFA\u8BAE %d \u6321"), SuggestedGear)
-        : FString::Printf(TEXT("NEXT GEAR  %d"), SuggestedGear);
+    return FString::Printf(TEXT("NEXT GEAR  %d"), SuggestedGear);
 }
 
 FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps)
@@ -791,14 +788,10 @@ FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps)
     if (TotalLaps > 0)
     {
         const int32 ClampedLap = FMath::Clamp(CurrentLap, 1, TotalLaps);
-        return TourLoc::IsChinese()
-            ? FString::Printf(TEXT("\u7B2C %d / %d \u5708"), ClampedLap, TotalLaps)
-            : FString::Printf(TEXT("LAP %d / %d"), ClampedLap, TotalLaps);
+        return FString::Printf(TEXT("LAP %d / %d"), ClampedLap, TotalLaps);
     }
     const int32 SafeLap = FMath::Max(1, CurrentLap);
-    return TourLoc::IsChinese()
-        ? FString::Printf(TEXT("\u5708\u6570 %02d"), SafeLap)
-        : FString::Printf(TEXT("LAP %02d"), SafeLap);
+    return FString::Printf(TEXT("LAP %02d"), SafeLap);
 }
 
 FString FormatPenaltySecondsDetailed(double TotalPenaltyS)
@@ -822,88 +815,84 @@ FString FormatCheckeredBannerText(bool bSpectate, int32 Rank)
 {
     if (bSpectate)
     {
-        return TourLoc::Pick(
-            TEXT("CHECKERED FLAG \u00B7 FINISH"),
-            TEXT("\u65B9\u683C\u65D7 \u00B7 \u5B8C\u8D5B"));
+        return TEXT("CHECKERED FLAG \u00B7 FINISH");
     }
     const int32 SafeRank = FMath::Max(1, Rank);
-    return TourLoc::IsChinese()
-        ? FString::Printf(TEXT("\u65B9\u683C\u65D7 \u00B7 \u7B2C %d \u540D"), SafeRank)
-        : FString::Printf(TEXT("CHECKERED FLAG \u00B7 P%d"), SafeRank);
+    return FString::Printf(TEXT("CHECKERED FLAG \u00B7 P%d"), SafeRank);
 }
 
 const TCHAR* FinalLapLabel()
 {
-    return TourLoc::Pick(TEXT("FINAL LAP"), TEXT("\u6700\u540E\u4E00\u5708"));
+    return TEXT("FINAL LAP");
 }
 
 const TCHAR* NextLapInvalidLabel()
 {
-    return TourLoc::Pick(TEXT("NEXT LAP INVALID"), TEXT("\u4E0B\u4E00\u5708\u65E0\u6548"));
+    return TEXT("NEXT LAP INVALID");
 }
 
 const TCHAR* BestLapLabel()
 {
-    return TourLoc::Pick(TEXT("BEST"), TEXT("\u6700\u5FEB"));
+    return TEXT("BEST");
 }
 
 const TCHAR* RecoverToTrackActionLabel()
 {
-    return TourLoc::Pick(TEXT("RECOVER TO TRACK"), TEXT("\u653E\u56DE\u8D5B\u9053"));
+    return TEXT("RECOVER TO TRACK");
 }
 
 const TCHAR* RecoverToTrackHintLabel()
 {
     if (TourInput::IsGamepad())
     {
-        return TourLoc::Pick(TEXT("Y   RECOVER TO TRACK"), TEXT("Y   \u653E\u56DE\u8D5B\u9053"));
+        return TEXT("Y   RECOVER TO TRACK");
     }
-    return TourLoc::Pick(TEXT("R   RECOVER TO TRACK"), TEXT("R   \u653E\u56DE\u8D5B\u9053"));
+    return TEXT("R   RECOVER TO TRACK");
 }
 
 const TCHAR* BrakeTurnLabel()
 {
-    return TourLoc::Pick(TEXT("TURN"), TEXT("\u5F2F\u89D2"));
+    return TEXT("TURN");
 }
 
 const TCHAR* BrakeTargetLabel()
 {
-    return TourLoc::Pick(TEXT("TARGET"), TEXT("\u76EE\u6807"));
+    return TEXT("TARGET");
 }
 
 const TCHAR* BrakeCueLabel()
 {
-    return TourLoc::Pick(TEXT("BRAKE"), TEXT("\u5239\u8F66"));
+    return TEXT("BRAKE");
 }
 
 const TCHAR* OverRevProtectLabel()
 {
-    return TourLoc::Pick(TEXT("PROTECT"), TEXT("\u4FDD\u62A4"));
+    return TEXT("PROTECT");
 }
 
 const TCHAR* StandingsGapLabel()
 {
-    return TourLoc::Pick(TEXT("GAP"), TEXT("\u5DEE\u8DDD"));
+    return TEXT("GAP");
 }
 
 const TCHAR* SpectateModeLabel()
 {
-    return TourLoc::Pick(TEXT("SPECTATE"), TEXT("\u89C2\u6218\u6A21\u5F0F"));
+    return TEXT("SPECTATE");
 }
 
 const TCHAR* ExitSpectateLabel()
 {
-    return TourLoc::Pick(TEXT("EXIT"), TEXT("\u9000\u51FA\u89C2\u6218"));
+    return TEXT("EXIT");
 }
 
 const TCHAR* ExitAutoDriveLabel()
 {
-    return TourLoc::Pick(TEXT("EXIT AI"), TEXT("\u9000\u51FA\u81EA\u52A8\u9A7E\u9A76"));
+    return TEXT("EXIT AI");
 }
 
 const TCHAR* StartLightsGoLabel()
 {
-    return TourLoc::Pick(TEXT("GO"), TEXT("\u8D77\u6B65!"));
+    return TEXT("GO");
 }
 
 FTourHudRect ComputeSpectateFocusBadgeRect(
@@ -923,35 +912,50 @@ FTourHudRect ComputeSpectateFocusBadgeRect(
     };
 }
 
-FString FormatSpectateFocusDriverName(const FString& DisplayName, TourAI::EDriverArchetype Archetype)
+FString FormatStandingsDriverCode(const TourRace::FDriverIdentity& Identity)
 {
-    if (!TourLoc::IsChinese())
+    // Owner rule: No Chinese text on the in-race HUD (always use crisp English 3-letter broadcast codes).
+    if (Identity.Role == TourRace::ECarRole::Human)
     {
-        return DisplayName.TrimStartAndEnd().ToUpper();
+        return FString(TEXT("PLY"));
     }
-    // Preserve authentic racing number prefix ("#83") with localized Simplified Chinese archetype name.
-    const FString Trimmed = DisplayName.TrimStartAndEnd();
-    if (Trimmed.StartsWith(TEXT("#")))
-    {
-        int32 SpaceIdx = INDEX_NONE;
-        if (Trimmed.FindChar(TEXT(' '), SpaceIdx) && SpaceIdx > 1)
-        {
-            return FString::Printf(TEXT("%s %s"), *Trimmed.Left(SpaceIdx), TourLoc::AiArchetypeName(Archetype));
-        }
-    }
-    return FString(TourLoc::AiArchetypeName(Archetype));
+    return Identity.ShortCode;
+}
+
+FString FormatSpectateFocusDriverName(
+    const FString& DisplayName, TourAI::EDriverArchetype /*Archetype*/, const FString& /*DisplayNameZh*/)
+{
+    // Owner rule: No Chinese text on the in-race HUD (always render English uppercase driver name).
+    return DisplayName.TrimStartAndEnd().ToUpper();
 }
 
 FString FormatSpectateFocusArchetypeTag(TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA)
 {
-    return bCustomDriverDNA
-        ? FString(TourLoc::AiCustomTag())
-        : FString(TourLoc::AiArchetypeShortTag(Archetype));
+    // Owner rule: No Chinese text on the in-race HUD (always render English archetype tags).
+    if (bCustomDriverDNA)
+    {
+        return FString(TEXT("CUSTOM"));
+    }
+    using TourAI::EDriverArchetype;
+    switch (Archetype)
+    {
+    case EDriverArchetype::PrecisionPace:     return FString(TEXT("U-MOMENTUM"));
+    case EDriverArchetype::ApexHunter:        return FString(TEXT("V-BRAKER"));
+    case EDriverArchetype::DefensiveWall:     return FString(TEXT("IRON WALL"));
+    case EDriverArchetype::QualifyingCharger: return FString(TEXT("CHARGER"));
+    case EDriverArchetype::TireWhisperer:     return FString(TEXT("TIRE CARE"));
+    case EDriverArchetype::SwitchbackArtist:  return FString(TEXT("SWITCHBACK"));
+    case EDriverArchetype::Opportunist:       return FString(TEXT("OPPORTUNIST"));
+    case EDriverArchetype::Balanced:
+    default:                                  return FString(TEXT("STRATEGIST"));
+    }
 }
 
-FString FormatSpectateFocusLine(const FString& DisplayName, TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA)
+FString FormatSpectateFocusLine(
+    const FString& DisplayName, TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA,
+    const FString& DisplayNameZh)
 {
-    const FString DriverStr = FormatSpectateFocusDriverName(DisplayName, Archetype);
+    const FString DriverStr = FormatSpectateFocusDriverName(DisplayName, Archetype, DisplayNameZh);
     const FString TagStr = FormatSpectateFocusArchetypeTag(Archetype, bCustomDriverDNA);
     return FString::Printf(TEXT("%s  \u00B7  %s"), *DriverStr, *TagStr);
 }

@@ -100,10 +100,8 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
                     RowView.VehicleTagRect.W - 3.f, 10.f);
             }
 
-            // Driver short code.
-            const FString Code = (R.Identity.Role == TourRace::ECarRole::Human)
-                ? FString(TEXT("PLY"))
-                : R.Identity.ShortCode;
+            // Driver broadcast code (always English-only 3-letter code on the in-race HUD).
+            const FString Code = TourHudLayout::FormatStandingsDriverCode(R.Identity);
             HudText(PenLayout.DriverCodeRect.X, RowY + 26.f, Code, 18.f, MainTextCol,
                 -1, "Bold", false, 3, PenLayout.DriverCodeRect.W, 12.f);
 

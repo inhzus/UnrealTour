@@ -1,5 +1,4 @@
 #include "TourRaceRules.h"
-#include "Menu/TourLocalization.h"
 
 namespace TourRaceRules
 {
@@ -32,47 +31,20 @@ namespace TourRaceRules
 
     FString FormatVerdictHeadline(const FStewardEvent& Event)
     {
+        // Owner rule: No Chinese text anywhere on the in-race HUD (always English steward headlines).
         switch (Event.Verdict)
         {
-            case EStewardVerdict::OffTrackNoGain:
-                return TourLoc::Pick(
-                    TEXT("OFF TRACK \u00B7 NO TIME GAINED"),
-                    TEXT("\u9A76\u79BB\u8D5B\u9053 \u00B7 \u672A\u83B7\u5229"));
-            case EStewardVerdict::Warning1:
-                return TourLoc::Pick(
-                    TEXT("TRACK LIMIT \u00B7 1/3"),
-                    TEXT("\u8D5B\u9053\u8D8A\u754C \u00B7 \u8B66\u544A 1/3"));
-            case EStewardVerdict::Warning2:
-                return TourLoc::Pick(
-                    TEXT("TRACK LIMIT \u00B7 2/3"),
-                    TEXT("\u8D5B\u9053\u8D8A\u754C \u00B7 \u8B66\u544A 2/3"));
-            case EStewardVerdict::Warning3Final:
-                return TourLoc::Pick(
-                    TEXT("FINAL WARNING \u00B7 3/3"),
-                    TEXT("\u6700\u540E\u8B66\u544A \u00B7 3/3"));
-            case EStewardVerdict::Penalty3s:
-                return TourLoc::Pick(
-                    TEXT("TRACK LIMIT \u00B7 +3.0s"),
-                    TEXT("\u8D5B\u9053\u8D8A\u754C \u00B7 \u7F5A\u65F6 +3.0s"));
-            case EStewardVerdict::Penalty5s:
-                return TourLoc::Pick(
-                    TEXT("TRACK LIMIT \u00B7 +5.0s"),
-                    TEXT("\u8D5B\u9053\u8D8A\u754C \u00B7 \u7F5A\u65F6 +5.0s"));
-            case EStewardVerdict::SevereCutPenalty5s:
-                return TourLoc::Pick(
-                    TEXT("CORNER CUT \u00B7 +5.0s"),
-                    TEXT("\u4E25\u91CD\u5207\u5F2F \u00B7 \u7F5A\u65F6 +5.0s"));
-            case EStewardVerdict::QualiLapInvalid:
-                return TourLoc::Pick(
-                    TEXT("LAP INVALID"),
-                    TEXT("\u5355\u5708\u65E0\u6548"));
-            case EStewardVerdict::QualiLapAndNextInvalid:
-                return TourLoc::Pick(
-                    TEXT("NEXT LAP INVALID"),
-                    TEXT("\u4E0B\u4E00\u5708\u65E0\u6548"));
+            case EStewardVerdict::OffTrackNoGain:         return TEXT("OFF TRACK \u00B7 NO TIME GAINED");
+            case EStewardVerdict::Warning1:               return TEXT("TRACK LIMIT \u00B7 1/3");
+            case EStewardVerdict::Warning2:               return TEXT("TRACK LIMIT \u00B7 2/3");
+            case EStewardVerdict::Warning3Final:          return TEXT("FINAL WARNING \u00B7 3/3");
+            case EStewardVerdict::Penalty3s:              return TEXT("TRACK LIMIT \u00B7 +3.0s");
+            case EStewardVerdict::Penalty5s:              return TEXT("TRACK LIMIT \u00B7 +5.0s");
+            case EStewardVerdict::SevereCutPenalty5s:     return TEXT("CORNER CUT \u00B7 +5.0s");
+            case EStewardVerdict::QualiLapInvalid:        return TEXT("LAP INVALID");
+            case EStewardVerdict::QualiLapAndNextInvalid: return TEXT("NEXT LAP INVALID");
             case EStewardVerdict::None:
-            default:
-                return FString();
+            default:                                      return FString();
         }
     }
 

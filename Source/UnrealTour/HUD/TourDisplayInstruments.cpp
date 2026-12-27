@@ -879,7 +879,8 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect, Car.IsRaceResultsOpen());
     if (SpecRect.bVisible && !Car.IsPauseMenuOpen())
     {
-        const FString DriverStr = TourHudLayout::FormatSpectateFocusDriverName(FocusId.DisplayName, FocusId.Archetype);
+        const FString DriverStr = TourHudLayout::FormatSpectateFocusDriverName(
+            FocusId.DisplayName, FocusId.Archetype, FocusId.DisplayNameZh);
         const FString TagStr = TourHudLayout::FormatSpectateFocusArchetypeTag(FocusId.Archetype, FocusId.bCustomDriverDNA);
         const FString SepStr = TEXT("  \u00B7  ");
 

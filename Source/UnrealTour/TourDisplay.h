@@ -11,6 +11,7 @@
 
 class ATourDriver;
 namespace TourDrive { struct FBrakeCue; }
+namespace TourRace { struct FDriverIdentity; }
 namespace TourRaceRules { struct FStewardEvent; }
 
 // Presentation estimates only. Never feed the gearbox or tire display back into physics.
@@ -494,15 +495,18 @@ namespace TourHudLayout
     inline constexpr float SpectateFocusDesignX = (DesignRefW - SpectateFocusDesignW) * 0.5f; // 748.f
     inline constexpr float SpectateFocusDesignY = StripDesignY - SpectateFocusDesignH - 8.f; // 862.f
 
+    UNREALTOUR_API FString FormatStandingsDriverCode(const TourRace::FDriverIdentity& Identity);
+
     UNREALTOUR_API FTourHudRect ComputeSpectateFocusBadgeRect(
         bool bHudVisible, bool bSpectateMode, bool bIsAiView,
         bool bInMenu, bool bSettingsOpen, bool bInspect, bool bResultsOpen = false);
     UNREALTOUR_API FString FormatSpectateFocusDriverName(
-        const FString& DisplayName, TourAI::EDriverArchetype Archetype);
+        const FString& DisplayName, TourAI::EDriverArchetype Archetype, const FString& DisplayNameZh = FString());
     UNREALTOUR_API FString FormatSpectateFocusArchetypeTag(
         TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA);
     UNREALTOUR_API FString FormatSpectateFocusLine(
-        const FString& DisplayName, TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA);
+        const FString& DisplayName, TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA,
+        const FString& DisplayNameZh = FString());
 }
 
 UCLASS()

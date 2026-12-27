@@ -1177,15 +1177,22 @@ bool FTourRaceResultsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Preview fixture has 8 classified cars"), Fixture.Num(), 8);
     if (Fixture.Num() == 8)
     {
-        TestEqual(TEXT("P1 is #27 Precision Pace"), Fixture[0].Identity.DisplayName, FString(TEXT("#27 Precision Pace")));
+        TestEqual(TEXT("P1 is #27 H. Sato"), Fixture[0].Identity.DisplayName, FString(TEXT("#27 H. Sato")));
         TestTrue(TEXT("P1 holds overall Fastest Clean Lap"), Fixture[0].bHasFastestLap);
         TestEqual(TEXT("P1 vehicle short tag is 992"), Fixture[0].HudShortTag, FString(TEXT("992")));
-        TestTrue(TEXT("P2 is Player (clean race, promoted ahead of +3.0s penalized Apex Hunter)"),
+        TestTrue(TEXT("P2 is Player (clean race, promoted ahead of +3.0s penalized #83 L. Conti)"),
             Fixture[1].bIsPlayer && Fixture[1].FinalPosition == 2 && Fixture[1].bCleanRace && Fixture[1].TotalPenaltyS <= 0.01);
-        TestEqual(TEXT("P3 is penalized #83 Apex Hunter (+3.0s)"), Fixture[2].Identity.DisplayName, FString(TEXT("#83 Apex Hunter")));
+        TestEqual(TEXT("P3 is penalized #83 L. Conti (+3.0s)"), Fixture[2].Identity.DisplayName, FString(TEXT("#83 L. Conti")));
         TestTrue(TEXT("P3 carries +3.0s penalty"), FMath::IsNearlyEqual(Fixture[2].TotalPenaltyS, 3.0, 0.01));
-        TestEqual(TEXT("P5 is SU7 Ultra Charger"), Fixture[4].HudShortTag, FString(TEXT("SU7")));
+        TestEqual(TEXT("P5 is SU7 Ultra #99 D. Vance"), Fixture[4].HudShortTag, FString(TEXT("SU7")));
         TestEqual(TEXT("P7 carries +5.0s penalty"), FormatPenalty(Fixture[6].TotalPenaltyS), FString(TEXT("+5.0s")));
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("EN Results P1 driver name"), FormatDriverDisplayName(Fixture[0]), FString(TEXT("#27 H. Sato")));
+        TestEqual(TEXT("EN Results P3 driver name"), FormatDriverDisplayName(Fixture[2]), FString(TEXT("#83 L. Conti")));
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("ZH Results P1 driver name"), FormatDriverDisplayName(Fixture[0]), FString(TEXT("#27 \u4F50\u85E4")));
+        TestEqual(TEXT("ZH Results P2 player name"), FormatDriverDisplayName(Fixture[1]), FString(TEXT("\u73A9\u5BB6\uFF08\u4F60\uFF09")));
+        TestEqual(TEXT("ZH Results P3 driver name"), FormatDriverDisplayName(Fixture[2]), FString(TEXT("#83 \u5B54\u8482")));
     }
 
     // 3. EN + zh-CN formatting parity.

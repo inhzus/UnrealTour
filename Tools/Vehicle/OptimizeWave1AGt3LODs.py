@@ -49,6 +49,21 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
     ]
     built = sub.set_lods(sm, opts)
     assert built == len(lod_specs), f"{path}: expected {len(lod_specs)} LODs, got {built}"
+
+    # Translucent GLASS glazing on shells never casts opaque shadows and must stay excluded
+    # from the HWRT TLAS so LOD1 rasterized curved windows (e.g. BMW M4 GT3 rear quarter
+    # windows) never self-intersect against the LOD0 HWRT BLAS as dark triangular patches.
+    if path.endswith("_Shell"):
+        slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
+        if "GLASS" in slots:
+            glass_slot = slots.index("GLASS")
+            for lod_idx in range(built):
+                for sec_idx in range(sm.get_num_sections(lod_idx)):
+                    if sub.get_lod_material_slot(sm, lod_idx, sec_idx) == glass_slot:
+                        sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
+                        sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
+            u.log(f"[OptimizeWave1AGt3LODs] {path}: excluded GLASS slot {glass_slot} from HWRT & shadow casting across {built} LODs")
+
     assert assets.save_loaded_asset(sm, False), f"Failed saving {path}"
     sizes = sub.get_lod_screen_sizes(sm)
     lods_info = [
@@ -64,17 +79,18 @@ def optimize_car(sub, assets, prefix):
     dest = f"/Game/Vehicle/{prefix}"
     report = {}
     report[f"SM_{prefix}_Shell"] = configure_mesh_lods(sub, assets, f"{dest}/SM_{prefix}_Shell", SHELL_LODS)
-    for corner in ("FL", "FR", "RL", "RR"):
-        wname = f"SM_{prefix}_Wheel{corner}"
-        wpath = f"{dest}/{wname}"
-        report[wname] = configure_mesh_lods(sub, assets, wpath, WHEEL_LODS)
-        bb = assets.load_asset(wpath).get_bounding_box()
-        assert abs(bb.max.z - 34.0) < 0.6 and abs(bb.min.z + 34.0) < 0.6, (
-            f"{wpath} rolling radius drifted: z={bb.min.z:.3f}..{bb.max.z:.3f}"
-        )
-    for corner in ("FL", "FR", "RL", "RR"):
-        bname = f"SM_{prefix}_Brake{corner}"
-        report[bname] = configure_mesh_lods(sub, assets, f"{dest}/{bname}", BRAKE_LODS)
+    if os.getenv("WAVE1A_SHELL_ONLY") != "1":
+        for corner in ("FL", "FR", "RL", "RR"):
+            wname = f"SM_{prefix}_Wheel{corner}"
+            wpath = f"{dest}/{wname}"
+            report[wname] = configure_mesh_lods(sub, assets, wpath, WHEEL_LODS)
+            bb = assets.load_asset(wpath).get_bounding_box()
+            assert abs(bb.max.z - 34.0) < 0.6 and abs(bb.min.z + 34.0) < 0.6, (
+                f"{wpath} rolling radius drifted: z={bb.min.z:.3f}..{bb.max.z:.3f}"
+            )
+        for corner in ("FL", "FR", "RL", "RR"):
+            bname = f"SM_{prefix}_Brake{corner}"
+            report[bname] = configure_mesh_lods(sub, assets, f"{dest}/{bname}", BRAKE_LODS)
 
     (ROOT / "Saved" / prefix / "ue_lods_report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

@@ -146,7 +146,7 @@ def build_emissive_maps(blend_path, glass_base_path, src_emissive_path, out_dir,
         part = str(o.get("tour_part", ""))
         if part.startswith("Glass-HeadLightGlass_"):
             front_yellow_objs.append(o)
-        elif part.startswith(("Glass-HeadLights_", "Glass-FogLight_")):
+        elif part.startswith("Glass-FogLight_"):
             front_white_objs.append(o)
         elif part.startswith("Glass-TailLight_"):
             drl_objs.append(o)
@@ -161,24 +161,32 @@ def build_emissive_maps(blend_path, glass_base_path, src_emissive_path, out_dir,
     assert brake_objs, "Missing BMW Glass-TailLightCenter brake mesh"
     assert rain_objs, "Missing BMW FIA rain light pod"
 
-    yellow_mask = rasterize_uv_mask(front_yellow_objs, size)
-    white_mask = rasterize_uv_mask(front_white_objs, size) & ~yellow_mask
+    r_ch, g_ch, b_ch = base_rgba[:, :, 0], base_rgba[:, :, 1], base_rgba[:, :, 2]
+
+    # Gate front headlight emissive strictly to the motorsport-yellow angel-eye DRL rings
+    # (high R & G, low B in GLASS_BaseColor), keeping the 4 optical projector orbs unlit dark glass.
+    is_yellow_drl = (r_ch > 0.75) & (g_ch > 0.65) & (b_ch < 0.25)
+    yellow_mask = dilate_mask(rasterize_uv_mask(front_yellow_objs, size) & is_yellow_drl, radius=1)
+
+    # Gate lower fog-light emissive strictly to the tiny bright inner LED projector diodes
+    # (light-grey glass lens pixels), keeping the pitch-black outer fog-light shroud strictly dark!
+    is_bright_diode = (r_ch > 0.40) & (g_ch > 0.40) & (b_ch > 0.40) & (base_rgba[:, :, 3] < 0.85)
+    white_mask = dilate_mask(rasterize_uv_mask(front_white_objs, size) & is_bright_diode, radius=2) & ~yellow_mask
     drl_uv = rasterize_uv_mask(drl_objs, size)
     brake_uv = rasterize_uv_mask(brake_objs, size)
     rain_uv = rasterize_uv_mask(rain_objs, size)
     reverse_uv = rasterize_uv_mask(reverse_objs, size)
 
-    # Iconic BMW M4 GT3 motorsport yellow angel-eye DRLs + crisp endurance white projectors
+    # Crisp motorsport-yellow BMW angel-eye DRL rings + tiny cool-white inner fog-light LED diodes
     front_emi = np.zeros((size, size, 4), dtype=np.float32)
     front_emi[:, :, 3] = 1.0
     front_emi[yellow_mask, 0] = 1.00
-    front_emi[yellow_mask, 1] = 0.80
-    front_emi[yellow_mask, 2] = 0.04
-    front_emi[white_mask, 0] = 0.65
-    front_emi[white_mask, 1] = 0.72
-    front_emi[white_mask, 2] = 0.78
+    front_emi[yellow_mask, 1] = 0.74
+    front_emi[yellow_mask, 2] = 0.02
+    front_emi[white_mask, 0] = 0.88
+    front_emi[white_mask, 1] = 0.93
+    front_emi[white_mask, 2] = 1.00
 
-    r_ch, g_ch, b_ch = base_rgba[:, :, 0], base_rgba[:, :, 1], base_rgba[:, :, 2]
     is_red_or_emis = ((r_ch > 0.22) & ((r_ch - 0.5 * (g_ch + b_ch)) > 0.10)) | (src_emis[:, :, 0] > 0.15)
 
     # Do NOT subtract outer lens cover UVs (covers share red UV islands with the inner LED blades);

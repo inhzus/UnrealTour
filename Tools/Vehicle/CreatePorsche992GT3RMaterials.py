@@ -55,11 +55,17 @@ def tex_path(material, map_name):
 
 def import_textures():
     out = {}
+    selective = os.getenv("P992_SELECTIVE_TEXTURES") == "1"
     for material, map_name, kind in TEXTURES:
         src = TEX_DIR / f"T_Porsche992GT3R_{material}_{map_name}.png"
-        assert src.is_file(), f"Missing prepared texture {src}; run PreparePorsche992GT3RTextures.py"
         dest_name = f"T_Porsche992GT3R_{material}_{map_name}"
         path = f"{DEST}/{dest_name}"
+        if selective and not src.is_file():
+            tex = assets.load_asset(path)
+            assert tex is not None, f"Missing existing texture {path}"
+            out[(material, map_name)] = tex
+            continue
+        assert src.is_file(), f"Missing prepared texture {src}; run PreparePorsche992GT3RTextures.py"
         task = u.AssetImportTask()
         task.set_editor_property("filename", str(src))
         task.set_editor_property("destination_path", DEST)
@@ -408,8 +414,10 @@ def main():
 
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
+    # Bright 4-point cool-white LED DRLs (P08..P15 light-guides + Glass_LED_Front, EmissiveStrength=3.8)
+    # shine crisply through clarified dielectric outer headlamp covers (Metallic=0, Alpha=0.14).
     build_instance("MI_Porsche992GT3R_Glass", glass_m, tex, glass_pairs,
-                   {"OpacityScale": 0.91, "BaseColorScale": 1.0, "UseDualChannelBrake": 0.0, "EmissiveStrength": 2.2})
+                   {"OpacityScale": 0.91, "BaseColorScale": 1.0, "UseDualChannelBrake": 0.0, "EmissiveStrength": 3.8})
 
     brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
     brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")

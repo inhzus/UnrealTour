@@ -65,8 +65,8 @@ def smoothstep(t):
 # 1. Stance warp (metres, Blender axes: +X nose, +Y left, +Z up, ground z=-0.5)
 # ---------------------------------------------------------------------------
 ROOF_LIFT = 0.026      # 1.441 m -> 1.467 m with hood/deck blend
-NOSE_EXTEND = 0.030    # body nose -> +X 2.571
-TAIL_EXTEND = 0.020    # body tail -> -X 2.458
+NOSE_EXTEND = 0.042    # body nose -> +X 2.583 (keeps shell length ~5.10 m with flush diffuser)
+TAIL_EXTEND = 0.038    # body tail -> -X 2.476 (real SU7 Ultra 5.115 m stance without protruding shelf)
 HALF_WIDTH_ADD = 0.004  # 1.962 m -> 1.970 m body width
 
 
@@ -426,14 +426,14 @@ def build_diffuser():
         t = abs(y) / half
         x_att = rear_x(y, -0.285)
         x_att = min(x_att, -2.24)
-        x_tail = -2.50 + 0.115 * t * t
-        x_lead = -2.07
+        x_tail = -2.33 + 0.115 * t * t
+        x_lead = -2.04
         rings.append([
             (x_att, y, -0.292),
-            (x_att - 0.045, y, -0.330),
-            (x_tail, y, -0.382),
-            (x_lead, y, -0.362),
-            (x_lead, y, -0.336),
+            (x_att - 0.025, y, -0.326),
+            (x_tail, y, -0.376),
+            (x_lead, y, -0.360),
+            (x_lead, y, -0.334),
             (x_att + 0.035, y, -0.316),
         ])
     loft_object('Rear diffuser', detail, rings, 'Carbon', cap=True, smooth=True)
@@ -441,10 +441,10 @@ def build_diffuser():
         for idx, y0 in enumerate((0.18, 0.42, 0.64)):
             y = side * y0
             t = y0 / half
-            x_tail = -2.50 + 0.115 * t * t + 0.004
-            x_lead = -2.27 + 0.04 * t * t
-            poly = [(x_tail, -0.386), (x_lead, -0.367), (x_lead, -0.338),
-                    (x_lead - 0.045, -0.300), (x_tail + 0.03, -0.296)]
+            x_tail = -2.33 + 0.115 * t * t + 0.004
+            x_lead = -2.11 + 0.04 * t * t
+            poly = [(x_tail, -0.382), (x_lead, -0.365), (x_lead, -0.336),
+                    (x_lead - 0.035, -0.300), (x_tail + 0.024, -0.298)]
             prism_xz('Rear diffuser fin %s%d' % ('L' if side > 0 else 'R', idx + 1), detail,
                      poly, y - 0.007, y + 0.007, 'Carbon', smooth=False, bevel=0.0015)
 
@@ -485,7 +485,8 @@ def build_side_skirt(side):
                                (x, y_trim - side * 0.003, z2 - 0.0025)])
     loft_object('Side skirt ' + suffix, detail, rings, 'Carbon', cap=True, smooth=True)
     if trim_rings:
-        loft_object('Side skirt trim ' + suffix, detail, trim_rings, 'Alloy', cap=True, smooth=True)
+        # Dark satin Gunmetal trim eliminates sub-pixel bright-Alloy specular shimmer in Showroom.
+        loft_object('Side skirt trim ' + suffix, detail, trim_rings, 'Gunmetal', cap=True, smooth=True)
     # Up-swept fin ahead of the rear wheel arch.
     yb = side_y(-1.0, -0.30, side)
     if abs(yb) < 0.85:
@@ -659,8 +660,8 @@ def build_hood_features():
             grid_object('Hood duct lip %s%s' % (suffix, edge_name), 30, 3, lip_pt, 'Paint', flip)
 
     # Gold-framed MI badge on the hood nose, covering the source model's dark
-    # oval emblem recess (Mesh65, x 2.26-2.34) like the production car.
-    cx, cy = 2.300, 0.0
+    # oval emblem recess (Mesh65) like the production car.
+    cx, cy = 2.306, 0.0
 
     def rounded_pts(hx, hy, r, n=6):
         out = []
@@ -683,14 +684,16 @@ def build_hood_features():
             faces.append((i, n + i, n + j, j))
         return make_object(name, detail, verts, faces, mat_name, smooth=False, recalc=True, bevel=bevel)
 
-    badge_plate('Hood badge surround', 0.042, 0.038, 0.014, 0.0080, 0.008, 'Alloy', 0.0026)
-    badge_plate('Hood badge face', 0.035, 0.031, 0.010, 0.0102, 0.004, 'Smoked', 0.0014)
+    badge_plate('Hood badge surround', 0.038, 0.042, 0.014, 0.0080, 0.008, 'Alloy', 0.0026)
+    badge_plate('Hood badge face', 0.031, 0.035, 0.010, 0.0102, 0.004, 'Smoked', 0.0014)
     ob_txt, local = text_mesh('Hood badge MI', detail, 'MI', 'Alloy', 0.046, 0.026,
                               shear=0.0, depth=0.0012, res=3)
 
     def badge_map(dx, dy, dz):
-        x = cx + dx
-        y = cy + dy
+        # Upright left-to-right when viewed from the front (+X looking toward -X):
+        # viewer's left->right is -Y->+Y (y = cy + dx); letter top points toward windshield (-X: x = cx - dy).
+        x = cx - dy
+        y = cy + dx
         return Vector((x, y, top_z(x, y) + 0.0120 + dz))
 
     place_text(ob_txt, local, badge_map)
@@ -951,8 +954,8 @@ def build_wing():
         prism_xz('Rear wing | endplate cap ' + suffix, detail, cap, yc0, yc1, 'Carbon',
                  smooth=False, bevel=0.004)
 
-        # Plinth: thin carbon base plate following the deck crown.
-        y_a, y_b = 0.368, 0.442
+        # Plinth: thin carbon base plate following the deck crown (symmetric L=+Y, R=-Y).
+        y_a, y_b = sorted((side * 0.368, side * 0.442))
         x0, x1 = -2.278, -2.115
         plinth_rings = []
         for x in (x0, -2.225, -2.170, x1):
@@ -966,8 +969,8 @@ def build_wing():
                     smooth=False, bevel=0.0025)
 
         # Twin-leg triangular pylon per side whose saddle meets the blade
-        # underside at 60-80% chord (it previously sat behind the trailing edge).
-        y_c = 0.402
+        # underside at 60-80% chord (symmetric L=+0.402, R=-0.402).
+        y_c = side * 0.402
         z_foot_f = max(top_z(-2.150, y_c) + 0.010, 0.500)
         z_foot_r = max(top_z(-2.262, y_c) + 0.010, 0.492)
         z_top = 0.658

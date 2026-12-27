@@ -577,7 +577,9 @@ def main():
         elif slot == "CHASSIS":
             unsubdivide_and_reduce(ob, unsub_iters=2, collapse_ratio=0.45 if ntris > 8000 else None, weld_doubles=True)
         elif slot in ("GLASS", "BRAKELIGHT"):
-            unsubdivide_and_reduce(ob, unsub_iters=2, collapse_ratio=0.45 if ntris > 10000 else None, weld_doubles=True)
+            # Keep curved glazing (especially rear quarter windows) cleanly quad-unsubdivided
+            # with zero destructive COLLAPSE so side profiles stay razor-smooth across LODs.
+            unsubdivide_and_reduce(ob, unsub_iters=2, collapse_ratio=None, weld_doubles=True)
         elif slot == "INTERIOR":
             unsubdivide_and_reduce(ob, unsub_iters=4, collapse_ratio=0.40 if ntris > 8000 else None, weld_doubles=True)
         elif slot == "INSIDE":
@@ -732,9 +734,25 @@ def main():
     bpy.context.view_layer.update()
 
     # 6. Recess hidden inner wheel-well liners for >= 40 mm full-lock clearance
+    #    and recess INTERIOR vertices behind both rear quarter windows inward by 2.5 cm
+    #    so LOD decimation never pokes dark INTERIOR triangles through rear quarter glazing.
     body_objs = [d["object"] for d in info.values() if d["parent"].startswith("Body-Body")]
     liner_objs = [d["object"] for d in info.values() if d["parent"].startswith("Floor-Floor")]
     recessed_verts = recess_inner_wheel_well_liners(liner_objs, target_hub, target_tire_width, min_margin_m=0.044)
+    qtr_recessed = 0
+    for d in info.values():
+        if d["slot"] != "INTERIOR":
+            continue
+        me_int = d["object"].data
+        changed = False
+        for v in me_int.vertices:
+            if -1.45 < v.co.x < -0.58 and 0.92 < v.co.z < 1.25 and abs(v.co.y) > 0.58:
+                v.co.y -= math.copysign(0.025, v.co.y)
+                changed = True
+                qtr_recessed += 1
+        if changed:
+            me_int.update()
+    print(f"Recessed {qtr_recessed} INTERIOR vertices behind rear quarter windows by 2.5 cm")
     clearances_after = measure_clearances(body_objs, liner_objs, target_hub, target_tire_width)
     print(f"Recessed {recessed_verts} inner wheel-well liner vertices")
     print("CLEARANCES_AFTER:", json.dumps(clearances_after))
@@ -795,8 +813,16 @@ def main():
                 verts.append((p.x, p.y, p.z))
             corner_normals = src_mesh.corner_normals
             uv_layer = src_mesh.uv_layers[0]
+            is_shell_glass = (asset_name == "SM_BmwM4GT3_Shell" and d["slot"] == "GLASS")
             for tri in src_mesh.loop_triangles:
                 a, b, c = tri.vertices
+                if is_shell_glass:
+                    # Strip inward-facing back-wall faces on side & rear-quarter windows so
+                    # single-sided translucent M_BmwM4GT3_Glass never overdraws across the cabin.
+                    ctr_tri = (src_mesh.vertices[a].co + src_mesh.vertices[b].co + src_mesh.vertices[c].co) / 3.0 - pivot
+                    if -1.45 <= ctr_tri.x <= 0.70 and abs(ctr_tri.y) > 0.58 and ctr_tri.z > 0.36:
+                        if tri.normal.y * ctr_tri.y < -0.25 * abs(ctr_tri.y):
+                            continue
                 faces.append((v_base + a, v_base + b, v_base + c))
                 face_mats.append(mat_idx)
                 for li in tri.loops:

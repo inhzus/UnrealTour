@@ -87,6 +87,65 @@ def dilate_mask(mask, radius=3):
     return out
 
 
+def replace_gt_sunstrip(glass_base_dst):
+    """Remove competing-game 'GRAN TURISMO THE REAL DRIVING SIMULATOR' windshield sunstrip
+    and replace cleanly with crisp white motorsport '///// MERCEDES-AMG' banner."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        pil_fallback = Path(r"C:\Users\suun\orca\workspaces\UnrealTour\_su7-src-dungeness\libs")
+        if pil_fallback.is_dir() and str(pil_fallback) not in sys.path:
+            sys.path.insert(0, str(pil_fallback))
+        from PIL import Image, ImageDraw, ImageFont
+
+    im = Image.open(glass_base_dst).convert("RGBA")
+    w, h = im.size
+    arr = np.array(im, dtype=np.uint8)
+    sx, sy = w / 2048.0, h / 2048.0
+    x0, x1 = int(334 * sx), int(448 * sx)
+    y0, y1 = int(165 * sy), int(880 * sy)
+
+    strip_sample = arr[int(200 * sy):int(840 * sy), int(325 * sx):int(340 * sx), :]
+    dark_px = strip_sample[(strip_sample[:, :, 0] < 130) & (strip_sample[:, :, 3] > 200)]
+    bg = [int(np.median(dark_px[:, c])) for c in range(4)]
+
+    orig_alpha = arr[:, :, 3].copy()
+    for y in range(y0, y1):
+        in_strip = orig_alpha[y, x0:x1] > 190
+        for c in range(4):
+            arr[y, x0:x1, c] = np.where(in_strip, bg[c], arr[y, x0:x1, c])
+
+    banner_w, banner_h = int(640 * sy), int(104 * sx)
+    banner = Image.new("RGBA", (banner_w, banner_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(banner)
+    font_path = next(
+        (p for p in (r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\segoeuib.ttf", r"C:\Windows\Fonts\bahnschrift.ttf")
+         if Path(p).is_file()),
+        None,
+    )
+    font = ImageFont.truetype(font_path, max(16, int(62 * sy))) if font_path else ImageFont.load_default()
+    text = "MERCEDES-AMG"
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    slash_w, gap = int(64 * sy), int(18 * sy)
+    tx0 = (banner_w - (slash_w + gap + tw)) // 2
+    ty0 = (banner_h - th) // 2 - bbox[1]
+    by_top = (banner_h - int(46 * sx)) // 2
+    by_bot = by_top + int(46 * sx)
+    for i in range(5):
+        bx = tx0 + int(i * 11 * sy)
+        slant = int(14 * sy)
+        wb = int((5 + (1 if i >= 3 else 0)) * sy)
+        draw.polygon([(bx + slant, by_top), (bx + slant + wb, by_top), (bx + wb, by_bot), (bx, by_bot)],
+                     fill=(242, 244, 248, 255))
+    draw.text((tx0 + slash_w + gap, ty0), text, font=font, fill=(242, 244, 248, 255))
+
+    rot = banner.rotate(-90, expand=True)
+    out_im = Image.fromarray(arr, mode="RGBA")
+    out_im.alpha_composite(rot, dest=(int(390 * sx) - rot.width // 2, int(520 * sy) - rot.height // 2))
+    out_im.save(glass_base_dst)
+
+
 def paint_rain_pod_corner(glass_base_dst):
     """Paint unused [0.90, 0.995] corner of GLASS_BaseColor with dark ruby lens & bezel for FIA pod."""
     img = bpy.data.images.load(str(glass_base_dst), check_existing=False)
@@ -232,6 +291,7 @@ def main():
         finally:
             bpy.data.images.remove(img)
 
+    replace_gt_sunstrip(args.out / "T_MercedesAmgGT3Evo_GLASS_BaseColor.png")
     paint_rain_pod_corner(args.out / "T_MercedesAmgGT3Evo_GLASS_BaseColor.png")
     build_emissive_maps(args.blend, args.out / "T_MercedesAmgGT3Evo_GLASS_BaseColor.png", args.out, size=1024)
     print(f"Prepared {len(TEX_PLAN) + 2} textures in {args.out}")

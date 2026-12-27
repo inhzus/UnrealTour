@@ -12,8 +12,11 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInterface.h"
 
 namespace TourMenuStageInternal
 {
@@ -56,6 +59,54 @@ namespace TourMenuStageInternal
             TInlineComponentArray<UPrimitiveComponent*> ChildPrims;
             Child->GetComponents<UPrimitiveComponent>(ChildPrims);
             for (UPrimitiveComponent* P : ChildPrims) EnableShowroomLightingChannels(P);
+        }
+    }
+
+    // Lock mip residency on the active Showroom preview car's textures (especially BODY livery
+    // BaseColorTex and supporting GLASS/WHEEL maps) so rapid car/paint switches stay sharp on frame 1.
+    void ForcePreviewCarTextureResidency(AActor* PreviewActor, float DurationSeconds = 30.f)
+    {
+        if (!PreviewActor) return;
+        auto PinActor = [DurationSeconds](AActor* Actor)
+        {
+            if (!Actor) return;
+            TInlineComponentArray<UPrimitiveComponent*> Prims;
+            Actor->GetComponents<UPrimitiveComponent>(Prims);
+            TArray<UTexture*> UsedTextures;
+            for (UPrimitiveComponent* Prim : Prims)
+            {
+                if (!Prim) continue;
+                const int32 NumMats = Prim->GetNumMaterials();
+                for (int32 M = 0; M < NumMats; ++M)
+                {
+                    UMaterialInterface* Mat = Prim->GetMaterial(M);
+                    if (!Mat) continue;
+                    UTexture* BaseColorTex = nullptr;
+                    if (Mat->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseColorTex")), BaseColorTex))
+                    {
+                        if (UTexture2D* Tex2D = Cast<UTexture2D>(BaseColorTex))
+                        {
+                            Tex2D->SetForceMipLevelsToBeResident(DurationSeconds);
+                        }
+                    }
+                    UsedTextures.Reset();
+                    Mat->GetUsedTextures(UsedTextures);
+                    for (UTexture* Tex : UsedTextures)
+                    {
+                        if (UTexture2D* Tex2D = Cast<UTexture2D>(Tex))
+                        {
+                            Tex2D->SetForceMipLevelsToBeResident(DurationSeconds);
+                        }
+                    }
+                }
+            }
+        };
+        PinActor(PreviewActor);
+        TArray<AActor*> Children;
+        PreviewActor->GetAttachedActors(Children, true, true);
+        for (AActor* Child : Children)
+        {
+            PinActor(Child);
         }
     }
     bool IsDeterministicMenuCaptureCmd()
@@ -1191,6 +1242,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
         PreviewCar->SetWheelPose(I, I < 2 ? 16.f : 0.f, 0.f, Layout.Hub(I));
     PreviewCar->SetBrakeIntensity(ShowroomIdleBrakeIntensity);
     PreviewCar->PrestreamTextures(30.f, true);
+    TourMenuStageInternal::ForcePreviewCarTextureResidency(PreviewCar, 30.f);
     TourMenuStageInternal::ApplyShowroomChannelsToActor(PreviewCar);
     if (UDecalComponent* Shadow = FTourLookDev::AttachCarGroundingShadow(PreviewCar))
     {
@@ -1216,7 +1268,11 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
 void ATourMenuStage::ApplyPaint(const TourMenu::FPaintVariant& Paint)
 {
     if (PreviewCar)
+    {
         PreviewCar->SetPaintVariant(Paint.Color, Paint.Metallic, Paint.Roughness, Paint.Coat, Paint.CoatRoughness);
+        PreviewCar->PrestreamTextures(30.f, true);
+        TourMenuStageInternal::ForcePreviewCarTextureResidency(PreviewCar, 30.f);
+    }
 }
 
 void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)

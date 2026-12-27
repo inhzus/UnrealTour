@@ -58,33 +58,53 @@ CAR_CONFIGS = [
         "repaint_mode": "navy_blue",
         "textures": COMMON_TEXTURES,
         "has_inside": False,
+        "hero_clearcoat": 0.28,
+        "hero_coat_roughness": 0.25,
         "brake_idle": 0.56,
         "brake_peak": 3.80,
         "brake_opacity_scale": 1.35,
         "brake_base_scale": 0.22,
         "glass_emissive": 2.20,
+        "glass_metallic_scale": 1.0,
+        "wheel_scalars": {
+            "MinRoughness": 0.18,
+            "SpinSpeed": 0.0,
+            "BaseColorScale": 1.35,
+            "BaseColorLift": 0.018,
+            "MetallicScale": 1.15,
+            "SpecularLevel": 0.72,
+        },
     },
     {
         "prefix": "BmwM4GT3",
         "repaint_mode": "matte_black",
         "textures": COMMON_TEXTURES + BMW_EXTRA_TEXTURES,
         "has_inside": True,
+        "hero_clearcoat": 0.25,
+        "hero_coat_roughness": 0.28,
         "brake_idle": 0.56,
         "brake_peak": 3.80,
         "brake_opacity_scale": 0.92,
         "brake_base_scale": 0.22,
-        "glass_emissive": 2.40,
+        "glass_emissive": 1.60,
+        "glass_metallic_scale": 1.0,
+        "glass_two_sided": False,
+        "wheel_scalars": {"MinRoughness": 0.16, "SpinSpeed": 0.0},
     },
     {
         "prefix": "McLaren720SGT3",
         "repaint_mode": "papaya_orange",
         "textures": COMMON_TEXTURES,
         "has_inside": False,
+        "hero_clearcoat": 0.85,
+        "hero_coat_roughness": 0.035,
         "brake_idle": 0.56,
         "brake_peak": 3.80,
         "brake_opacity_scale": 1.05,
         "brake_base_scale": 0.22,
         "glass_emissive": 2.20,
+        "glass_metallic_scale": 1.0,
+        "wheel_scalars": {"MinRoughness": 0.16, "SpinSpeed": 0.0},
     },
 ]
 
@@ -153,6 +173,11 @@ def import_textures(prefix, dest, tex_list):
             out[(material, map_name)] = tex
             continue
         src = tex_dir / f"{dest_name}.png"
+        if os.getenv("WAVE1A_SELECTIVE_TEXTURES") == "1" and not src.is_file():
+            tex = assets.load_asset(path)
+            assert tex is not None, f"Missing texture {path}"
+            out[(material, map_name)] = tex
+            continue
         assert src.is_file(), f"Missing prepared texture {src}"
         task = u.AssetImportTask()
         task.set_editor_property("filename", str(src))
@@ -183,7 +208,8 @@ def import_textures(prefix, dest, tex_list):
 
 
 def build_coachwork_opaque(prefix, dest, tex):
-    """Opaque single-UV PBR with MinRoughness floor & SpinSpeed motion sheen: TIRE, WHEEL."""
+    """Opaque single-UV PBR with MinRoughness floor, SpinSpeed motion sheen, and optional
+    forged-wheel metallic/specular calibration: TIRE, WHEEL."""
     name = f"M_{prefix}_Coachwork"
     mat = get_material(dest, name)
     mat.set_editor_property("two_sided", True)
@@ -192,7 +218,26 @@ def build_coachwork_opaque(prefix, dest, tex):
     base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
     mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
     nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
-    output(base, "BASE_COLOR", "RGB")
+
+    b_scale = scalar(mat, "BaseColorScale", 1.0, -540, -560)
+    b_lift = scalar(mat, "BaseColorLift", 0.0, -540, -460)
+    b_inputs = []
+    for pname in ("BaseRGB", "Scale", "Lift"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        b_inputs.append(pin)
+    base_cal = expression(
+        mat, "Custom", -220, -400,
+        description="Optional dark forged wheel albedo lift",
+        inputs=b_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="return saturate(BaseRGB * Scale + Lift);",
+    )
+    wire(base, base_cal, "BaseRGB", "RGB")
+    wire(b_scale, base_cal, "Scale")
+    wire(b_lift, base_cal, "Lift")
+    output(base_cal, "BASE_COLOR")
+
     floor = scalar(mat, "MinRoughness", 0.16, -540, 520)
     spin = scalar(mat, "SpinSpeed", 0.0, -540, 660)
     # Subtle radial sheen lift at high wheel spin (Item 204 per-corner wheel MID contract).
@@ -212,7 +257,12 @@ def build_coachwork_opaque(prefix, dest, tex):
     wire(floor, rough, "Floor")
     wire(spin, rough, "Spin")
     output(rough, "ROUGHNESS")
-    output(mr, "METALLIC", "B")
+
+    m_scale = scalar(mat, "MetallicScale", 1.0, -540, -240)
+    metal_scaled = wire(mul(mat, mr, m_scale, -340, -180, a_pin="B", b_pin=""),
+                        expression(mat, "Saturate", -200, -180), "Input")
+    output(metal_scaled, "METALLIC")
+    output(scalar(mat, "SpecularLevel", 0.5, -220, -280), "SPECULAR")
     output(mr, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
     finish_material(mat, dest, name)
@@ -306,12 +356,12 @@ def build_body_clearcoat(prefix, dest, tex, repaint_mode):
     finish_material(mat, dest, name)
 
 
-def build_glass(prefix, dest, tex):
+def build_glass(prefix, dest, tex, two_sided=True):
     """Translucent Fresnel PBR with output_translucent_velocity=True, MetallicScale, and
     ACES-safe 3-channel DRL(R)/Brake(G)/RainLight(B) crimson emissive shader."""
     name = f"M_{prefix}_Glass"
     mat = get_material(dest, name)
-    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("two_sided", two_sided)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
     mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
@@ -443,7 +493,7 @@ def build_car(cfg):
     build_coachwork_opaque(prefix, dest, tex)
     build_chassis_masked(prefix, dest, tex)
     build_body_clearcoat(prefix, dest, tex, cfg["repaint_mode"])
-    build_glass(prefix, dest, tex)
+    build_glass(prefix, dest, tex, two_sided=cfg.get("glass_two_sided", True))
 
     coachwork = assets.load_asset(f"{dest}/M_{prefix}_Coachwork")
     chassis_m = assets.load_asset(f"{dest}/M_{prefix}_Chassis")
@@ -453,7 +503,12 @@ def build_car(cfg):
     common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
     build_instance(dest, f"MI_{prefix}_Body", body_m, tex,
                    {k: ("BODY", v) for k, v in common.items()},
-                   {"OpacityScale": 1.0, "Repaint": 0.0})
+                   {
+                       "OpacityScale": 1.0,
+                       "Repaint": 0.0,
+                       "ClearCoat": cfg["hero_clearcoat"],
+                       "CoatRoughness": cfg["hero_coat_roughness"],
+                   })
     build_instance(dest, f"MI_{prefix}_Chassis", chassis_m, tex,
                    {k: ("CHASSIS", v) for k, v in common.items()},
                    {"MinRoughness": 0.24, "OpacityScale": 1.0})
@@ -469,14 +524,14 @@ def build_car(cfg):
                    {"MinRoughness": 0.56, "SpinSpeed": 0.0})
     build_instance(dest, f"MI_{prefix}_Wheel", coachwork, tex,
                    {k: ("WHEEL", v) for k, v in common.items()},
-                   {"MinRoughness": 0.16, "SpinSpeed": 0.0})
+                   cfg["wheel_scalars"])
 
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
     build_instance(dest, f"MI_{prefix}_Glass", glass_m, tex, glass_pairs, {
         "OpacityScale": 0.91,
         "BaseColorScale": 1.0,
-        "MetallicScale": 1.0,
+        "MetallicScale": cfg["glass_metallic_scale"],
         "UseDualChannelBrake": 0.0,
         "EmissiveStrength": cfg["glass_emissive"],
     })

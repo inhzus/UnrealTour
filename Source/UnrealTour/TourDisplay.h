@@ -315,6 +315,7 @@ namespace TourHudLayout
     inline constexpr float StripDesignW = 768.f;
     inline constexpr float StripDesignH = 126.f;
     inline constexpr float StripDesignBottomMargin = 27.f;
+    inline constexpr float StripSpeedCenterDesignX = StripDesignX + 0.5f * StripDesignW; // 960.f (local 384.f)
     inline constexpr float StripX = StripDesignX * DesignToSlate;                 // 480.f
     inline constexpr float StripY = StripDesignY * DesignToSlate;                 // 772.5f
     inline constexpr float StripW = StripDesignW * DesignToSlate;                 // 640.f
@@ -414,6 +415,33 @@ namespace TourHudLayout
 
     UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
     UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);
+
+    // Bottom Race HUD v4 (Item 273) exact sRGB -> linear color contract & invariant-English formatters.
+    struct FTourHudV4Palette
+    {
+        FLinearColor NormalBg;      // #101820 (16, 24, 32, 255) — also load midpoint tick
+        FLinearColor PrepareBg;     // #92343C (146, 52, 60, 255)
+        FLinearColor BrakeBg;       // #570F1B (87, 15, 27, 255)
+        FLinearColor BrakeCell;     // #DA2238 (218, 34, 56, 255)
+        FLinearColor Primary;       // #FFFFFF (255, 255, 255, 255)
+        FLinearColor Secondary;     // #CED6DF (206, 214, 223, 255)
+        FLinearColor Lime;          // #CEFA52 (206, 250, 82, 255) — Gear / G dot / rail
+        FLinearColor Cyan;          // #60DCFA (96, 220, 250, 255) — EV power / cool tyre
+        FLinearColor Amber;         // #FFC15B (255, 193, 91, 255) — Rail warning / ABS intensity
+        FLinearColor Red;           // #FF525C (255, 82, 92, 255) — Brake pedal / redline
+        FLinearColor Green;         // #45E3AF (69, 227, 175, 255) — Throttle / regen
+        FLinearColor AbsActiveBg;   // #875218 (135, 82, 24, 255)
+        FLinearColor RuleTrack;     // #FFFFFF38 (255, 255, 255, 56) — Tracks / rules / assist beds
+        FLinearColor GRings;        // #FFFFFF66 (255, 255, 255, 102)
+        FLinearColor CueBed;        // #00000038 (0, 0, 0, 56) — Cue bed / prepare inset
+    };
+
+    UNREALTOUR_API FTourHudV4Palette GetHudV4Palette();
+    UNREALTOUR_API FLinearColor SelectHudV4BackgroundColor(ETourBrakeCuePhase Phase);
+    UNREALTOUR_API FString FormatV4TurnNumber(int32 Turn);
+    UNREALTOUR_API FString FormatV4PrepareAction(double MarginM);
+    UNREALTOUR_API FString FormatV4TargetKph(double TargetKph);
+    UNREALTOUR_API FString FormatV4NextGear(int32 SuggestedGear);
 
     // Localized player-facing HUD prompts, banners, and compact section labels (Item 213 / 232).
     // Standard motorsport units/abbreviations (ABS, TC, eTCS, TV, ESP, LC, RPM, KM/H,

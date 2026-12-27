@@ -420,6 +420,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         }
 
         const bool bShotOnBrake = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnBrake"));
+        const bool bShotOnPrepare = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnPrepare"));
         double ShotAt = 3.2;
         FParse::Value(FCommandLine::Get(), TEXT("TourHudShotAt="), ShotAt);
         bool bTriggerNow = false;
@@ -427,8 +428,25 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         {
             if (Cue.bBrake && BrakeCueActiveSince < 0.) BrakeCueActiveSince = Time;
             if (!Cue.bBrake) BrakeCueActiveSince = -1.;
-            const double BrakeHold = FParse::Param(FCommandLine::Get(), TEXT("TourHudBrakeAbs")) ? 0.35 : 0.12;
+            const double BrakeHold = FParse::Param(FCommandLine::Get(), TEXT("TourHudBrakeAbs")) ? 0.35 : 0.14;
             bTriggerNow = (BrakeCueActiveSince >= 0. && Time >= BrakeCueActiveSince + BrakeHold) || (Time >= 18.0);
+        }
+        else if (bShotOnPrepare)
+        {
+            static double PrepareActiveSince = -1.;
+            const ETourBrakeCuePhase LivePhase = TourHudLayout::EvaluateBrakeCuePhase(
+                bShowCue && !bWrongWay && IsManualDrive() && !Instruments.IsStale(),
+                Cue, Speed, BrakeInput, Instruments.bAbsActive);
+            if (LivePhase == ETourBrakeCuePhase::Prepare)
+            {
+                if (PrepareActiveSince < 0.) PrepareActiveSince = Time;
+            }
+            else
+            {
+                PrepareActiveSince = -1.;
+            }
+            // Capture cleanly mid-approach so the Prepare progress bar is clearly visible (~50-65% filled).
+            bTriggerNow = (PrepareActiveSince >= 0. && Time >= PrepareActiveSince + 0.35) || (Time >= 18.0);
         }
         else
         {

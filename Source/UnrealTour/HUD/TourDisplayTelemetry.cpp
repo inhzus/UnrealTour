@@ -675,6 +675,70 @@ FString FormatSignedSteerDeg(double SteerDeg)
     return TEXT("0\u00B0");
 }
 
+FTourHudV4Palette GetHudV4Palette()
+{
+    FTourHudV4Palette Out;
+    Out.NormalBg    = FLinearColor::FromSRGBColor(FColor( 16,  24,  32, 255)); // #101820
+    Out.PrepareBg   = FLinearColor::FromSRGBColor(FColor(146,  52,  60, 255)); // #92343C
+    Out.BrakeBg     = FLinearColor::FromSRGBColor(FColor( 87,  15,  27, 255)); // #570F1B
+    Out.BrakeCell   = FLinearColor::FromSRGBColor(FColor(218,  34,  56, 255)); // #DA2238
+    Out.Primary     = FLinearColor::FromSRGBColor(FColor(255, 255, 255, 255)); // #FFFFFF
+    Out.Secondary   = FLinearColor::FromSRGBColor(FColor(206, 214, 223, 255)); // #CED6DF
+    Out.Lime        = FLinearColor::FromSRGBColor(FColor(206, 250,  82, 255)); // #CEFA52
+    Out.Cyan        = FLinearColor::FromSRGBColor(FColor( 96, 220, 250, 255)); // #60DCFA
+    Out.Amber       = FLinearColor::FromSRGBColor(FColor(255, 193,  91, 255)); // #FFC15B
+    Out.Red         = FLinearColor::FromSRGBColor(FColor(255,  82,  92, 255)); // #FF525C
+    Out.Green       = FLinearColor::FromSRGBColor(FColor( 69, 227, 175, 255)); // #45E3AF
+    Out.AbsActiveBg = FLinearColor::FromSRGBColor(FColor(135,  82,  24, 255)); // #875218
+    Out.RuleTrack   = FLinearColor::FromSRGBColor(FColor(255, 255, 255,  56)); // #FFFFFF38
+    Out.GRings      = FLinearColor::FromSRGBColor(FColor(255, 255, 255, 102)); // #FFFFFF66
+    Out.CueBed      = FLinearColor::FromSRGBColor(FColor(  0,   0,   0,  56)); // #00000038
+    return Out;
+}
+
+FLinearColor SelectHudV4BackgroundColor(ETourBrakeCuePhase Phase)
+{
+    const FTourHudV4Palette Pal = GetHudV4Palette();
+    switch (Phase)
+    {
+        case ETourBrakeCuePhase::Prepare:
+            return Pal.PrepareBg;
+        case ETourBrakeCuePhase::BrakeOptimal:
+        case ETourBrakeCuePhase::BrakeUrgent:
+        case ETourBrakeCuePhase::BrakeResponding:
+            return Pal.BrakeBg;
+        case ETourBrakeCuePhase::Idle:
+        case ETourBrakeCuePhase::Advisory:
+        default:
+            return Pal.NormalBg;
+    }
+}
+
+FString FormatV4TurnNumber(int32 Turn)
+{
+    if (Turn <= 0) return FString();
+    return FString::Printf(TEXT("%02d"), Turn);
+}
+
+FString FormatV4PrepareAction(double MarginM)
+{
+    if (!FMath::IsFinite(MarginM)) return TEXT("BRAKE IN -- m");
+    const int32 DistM = FMath::Max(1, FMath::CeilToInt(MarginM));
+    return FString::Printf(TEXT("BRAKE IN %d m"), DistM);
+}
+
+FString FormatV4TargetKph(double TargetKph)
+{
+    if (!FMath::IsFinite(TargetKph) || TargetKph <= 0.0) return TEXT("\u2014");
+    return FString::FromInt(FMath::RoundToInt32(TargetKph));
+}
+
+FString FormatV4NextGear(int32 SuggestedGear)
+{
+    if (SuggestedGear <= 0) return FString();
+    return FString::Printf(TEXT("NEXT GEAR  %d"), SuggestedGear);
+}
+
 FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps)
 {
     if (TotalLaps > 0)
@@ -752,12 +816,14 @@ const TCHAR* RecoverToTrackHintLabel()
 
 const TCHAR* BrakeCueLabel()
 {
-    return TourLoc::Pick(TEXT("BRAKE"), TEXT("\u5239\u8F66"));
+    // Invariant pure English for the bottom instrument strip across all UI locales (HUD v4 spec).
+    return TEXT("BRAKE");
 }
 
 const TCHAR* OverRevProtectLabel()
 {
-    return TourLoc::Pick(TEXT("PROTECT"), TEXT("\u9632\u8D85\u8F6C"));
+    // Invariant pure English for the bottom instrument strip across all UI locales (HUD v4 spec).
+    return TEXT("PROTECT");
 }
 
 const TCHAR* StandingsGapLabel()

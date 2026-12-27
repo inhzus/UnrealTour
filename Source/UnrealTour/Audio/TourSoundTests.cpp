@@ -294,6 +294,8 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         CheckSample(*FString::Printf(TEXT("Gt3On[%d]"),I),Bank->Gt3On[I],true);
     for (int32 I=0; I<TourSound::FSampleBank::Gt3OffCount; ++I)
         CheckSample(*FString::Printf(TEXT("Gt3Off[%d]"),I),Bank->Gt3Off[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3Intake[%d]"),I),Bank->Gt3Intake[I],true);
     CheckSample(TEXT("Gt3Gearbox"),Bank->Gt3Gearbox,true);
     CheckSample(TEXT("Gt3UpshiftBark"),Bank->Gt3UpshiftBark,false);
     CheckSample(TEXT("Gt3DownshiftBlip"),Bank->Gt3DownshiftBlip,false);
@@ -303,6 +305,8 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         CheckSample(*FString::Printf(TEXT("Gt3Flat6On[%d]"),I),Bank->Gt3Flat6On[I],true);
     for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I)
         CheckSample(*FString::Printf(TEXT("Gt3Flat6Off[%d]"),I),Bank->Gt3Flat6Off[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3Flat6Intake[%d]"),I),Bank->Gt3Flat6Intake[I],true);
     CheckSample(TEXT("Gt3Flat6Gearbox"),Bank->Gt3Flat6Gearbox,true);
     CheckSample(TEXT("Gt3Flat6UpshiftBark"),Bank->Gt3Flat6UpshiftBark,false);
     CheckSample(TEXT("Gt3Flat6DownshiftBlip"),Bank->Gt3Flat6DownshiftBlip,false);
@@ -313,6 +317,8 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         CheckSample(*FString::Printf(TEXT("Gt3V8AmgOn[%d]"),I),Bank->Gt3V8AmgOn[I],true);
     for (int32 I=0; I<TourSound::FSampleBank::Gt3V8AmgOffCount; ++I)
         CheckSample(*FString::Printf(TEXT("Gt3V8AmgOff[%d]"),I),Bank->Gt3V8AmgOff[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3V8AmgIntake[%d]"),I),Bank->Gt3V8AmgIntake[I],true);
     CheckSample(TEXT("Gt3V8AmgGearbox"),Bank->Gt3V8AmgGearbox,true);
     CheckSample(TEXT("Gt3V8AmgUpshiftBark"),Bank->Gt3V8AmgUpshiftBark,false);
     CheckSample(TEXT("Gt3V8AmgDownshiftBlip"),Bank->Gt3V8AmgDownshiftBlip,false);
@@ -322,6 +328,8 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         CheckSample(*FString::Printf(TEXT("Gt3TurboI6On[%d]"),I),Bank->Gt3TurboI6On[I],true);
     for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboI6OffCount; ++I)
         CheckSample(*FString::Printf(TEXT("Gt3TurboI6Off[%d]"),I),Bank->Gt3TurboI6Off[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3TurboI6Intake[%d]"),I),Bank->Gt3TurboI6Intake[I],true);
     CheckSample(TEXT("Gt3TurboI6Gearbox"),Bank->Gt3TurboI6Gearbox,true);
     CheckSample(TEXT("Gt3TurboI6TurboSpool"),Bank->Gt3TurboI6TurboSpool,true);
     CheckSample(TEXT("Gt3TurboI6WastegateFlutter"),Bank->Gt3TurboI6WastegateFlutter,false);
@@ -333,6 +341,8 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         CheckSample(*FString::Printf(TEXT("Gt3TurboV8On[%d]"),I),Bank->Gt3TurboV8On[I],true);
     for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboV8OffCount; ++I)
         CheckSample(*FString::Printf(TEXT("Gt3TurboV8Off[%d]"),I),Bank->Gt3TurboV8Off[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3TurboV8Intake[%d]"),I),Bank->Gt3TurboV8Intake[I],true);
     CheckSample(TEXT("Gt3TurboV8Gearbox"),Bank->Gt3TurboV8Gearbox,true);
     CheckSample(TEXT("Gt3TurboV8TurboSpool"),Bank->Gt3TurboV8TurboSpool,true);
     CheckSample(TEXT("Gt3TurboV8WastegateFlutter"),Bank->Gt3TurboV8WastegateFlutter,false);
@@ -786,51 +796,59 @@ bool FTourSpatialRivalsAndImpactsTest::RunTest(const FString&)
     auto ComputeCentroidHz=[](const TArray<float>& Mono)->double
     {
         constexpr int32 N=4096;
-        TArray<double> Re, Im;
+        constexpr int32 Hop=2048;
+        TArray<double> Re, Im, Psd;
         Re.SetNumZeroed(N);
         Im.SetNumZeroed(N);
-        const int32 Start=FMath::Max(0,(Mono.Num()-N)/2);
-        const int32 Len=FMath::Min(N,Mono.Num());
-        for (int32 I=0; I<Len; ++I)
+        Psd.SetNumZeroed(N/2+1);
+        const int32 MaxStart=FMath::Max(0,Mono.Num()-N);
+        for (int32 Start=0; Start<=MaxStart; Start+=Hop)
         {
-            const double W=0.5*(1.0-FMath::Cos(2.0*UE_DOUBLE_PI*double(I)/double(N-1)));
-            Re[I]=double(Mono[Start+I])*W;
-        }
-        for (int32 I=1, J=0; I<N; ++I)
-        {
-            int32 Bit=N>>1;
-            for (; J&Bit; Bit>>=1) J^=Bit;
-            J^=Bit;
-            if (I<J) { Swap(Re[I],Re[J]); Swap(Im[I],Im[J]); }
-        }
-        for (int32 Step=2; Step<=N; Step<<=1)
-        {
-            const double Ang=-2.0*UE_DOUBLE_PI/double(Step);
-            const double WLenR=FMath::Cos(Ang), WLenI=FMath::Sin(Ang);
-            for (int32 I=0; I<N; I+=Step)
+            const int32 Len=FMath::Min(N,Mono.Num()-Start);
+            for (int32 I=0; I<N; ++I)
             {
-                double WR=1.0, WI=0.0;
-                const int32 Half=Step>>1;
-                for (int32 J=0; J<Half; ++J)
+                const double W=0.5*(1.0-FMath::Cos(2.0*UE_DOUBLE_PI*double(I)/double(N-1)));
+                Re[I]=(I<Len)?double(Mono[Start+I])*W:0.0;
+                Im[I]=0.0;
+            }
+            for (int32 I=1, J=0; I<N; ++I)
+            {
+                int32 Bit=N>>1;
+                for (; J&Bit; Bit>>=1) J^=Bit;
+                J^=Bit;
+                if (I<J) { Swap(Re[I],Re[J]); Swap(Im[I],Im[J]); }
+            }
+            for (int32 Step=2; Step<=N; Step<<=1)
+            {
+                const double Ang=-2.0*UE_DOUBLE_PI/double(Step);
+                const double WLenR=FMath::Cos(Ang), WLenI=FMath::Sin(Ang);
+                for (int32 I=0; I<N; I+=Step)
                 {
-                    const double UR=Re[I+J], UI=Im[I+J];
-                    const double VR=Re[I+J+Half]*WR-Im[I+J+Half]*WI;
-                    const double VI=Re[I+J+Half]*WI+Im[I+J+Half]*WR;
-                    Re[I+J]=UR+VR; Im[I+J]=UI+VI;
-                    Re[I+J+Half]=UR-VR; Im[I+J+Half]=UI-VI;
-                    const double NextWR=WR*WLenR-WI*WLenI;
-                    WI=WR*WLenI+WI*WLenR;
-                    WR=NextWR;
+                    double WR=1.0, WI=0.0;
+                    const int32 Half=Step>>1;
+                    for (int32 J=0; J<Half; ++J)
+                    {
+                        const double UR=Re[I+J], UI=Im[I+J];
+                        const double VR=Re[I+J+Half]*WR-Im[I+J+Half]*WI;
+                        const double VI=Re[I+J+Half]*WI+Im[I+J+Half]*WR;
+                        Re[I+J]=UR+VR; Im[I+J]=UI+VI;
+                        Re[I+J+Half]=UR-VR; Im[I+J+Half]=UI-VI;
+                        const double NextWR=WR*WLenR-WI*WLenI;
+                        WI=WR*WLenI+WI*WLenR;
+                        WR=NextWR;
+                    }
                 }
             }
+            for (int32 K=1; K<=N/2; ++K)
+                Psd[K]+=Re[K]*Re[K]+Im[K]*Im[K];
+            if (Mono.Num()<=N) break;
         }
         double Total=1e-18, NumCent=0.;
         const double BinHz=double(Rate)/double(N);
         for (int32 K=1; K<=N/2; ++K)
         {
-            const double P=Re[K]*Re[K]+Im[K]*Im[K];
-            Total+=P;
-            NumCent+=double(K)*BinHz*P;
+            Total+=Psd[K];
+            NumCent+=double(K)*BinHz*Psd[K];
         }
         return NumCent/Total;
     };
@@ -2963,13 +2981,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Sample Bank Completeness (141 WAVs) & Multi-Variation Round-Robin
+    // 1) Sample Bank Completeness (156 WAVs) & Multi-Variation Round-Robin
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
         TestTrue(FString::Printf(TEXT("Sample bank loads all %d production WAVs (%d loaded)"),
             TourSound::NumSampleIds, Bank->LoadedCount),
-            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 141);
+            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 156);
 
         const TourSound::ESampleGroup Stage3Groups[6] = {
             TourSound::ESampleGroup::ImpactHardBarrier,
@@ -5631,6 +5649,439 @@ bool FTourAudioWave1TimbreUpgradeTest::RunTest(const FString&)
             MeanMs, Peak, MinPairRmse, MaxPairCos, MinOnOffRmse, MinPerspRmse));
         AddInfo(FString::Printf(TEXT("Wave1 Pairs: %s"), *PairSummary));
         AddInfo(FString::Printf(TEXT("Wave1 On/Off: %s | Hood/Chase: %s"), *OnOffSummary, *PerspSummary));
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioWave2RealRecordingsTest, "UnrealTour.Audio.Wave2RealRecordings",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioWave2RealRecordingsTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    constexpr int32 NumBarkBands = 24;
+    float Buf[Blk * 2];
+
+    const auto Bank = TourSound::FSampleBank::Get();
+    TestEqual(TEXT("Wave2 sample bank loads all 156 production WAVs"), Bank->LoadedCount, Bank->ExpectedCount);
+
+    struct F24Profile
+    {
+        double BandDb[NumBarkBands] = {};
+        double CentroidHz = 0.;
+        double Rms = 0.;
+        double Dc = 0.;
+        double LrCorr = 0.;
+        float Peak = 0.f;
+        bool bFinite = true;
+    };
+
+    auto Compute24 = [&](const TArray<float>& Mono, F24Profile& Out)
+    {
+        constexpr int32 N = 4096;
+        if (Mono.Num() < N) return;
+        TArray<double> PwrAvg;
+        PwrAvg.SetNumZeroed(N / 2 + 1);
+        const int32 NumSlices = FMath::Clamp((Mono.Num() - N) / (N / 2) + 1, 1, 6);
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        for (int32 S = 0; S < NumSlices; ++S)
+        {
+            const int32 Start = FMath::Clamp(S * (N / 2), 0, Mono.Num() - N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                Re[I] = double(Mono[Start + I]) * Win;
+                Im[I] = 0.0;
+            }
+            for (int32 I = 1, J = 0; I < N; ++I)
+            {
+                int32 Bit = N >> 1;
+                for (; J & Bit; Bit >>= 1) J ^= Bit;
+                J ^= Bit;
+                if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+            }
+            for (int32 Len = 2; Len <= N; Len <<= 1)
+            {
+                const double Ang = -2.0 * UE_DOUBLE_PI / double(Len);
+                const double WLenRe = FMath::Cos(Ang), WLenIm = FMath::Sin(Ang);
+                for (int32 I = 0; I < N; I += Len)
+                {
+                    double WRe = 1., WIm = 0.;
+                    for (int32 J = 0; J < Len / 2; ++J)
+                    {
+                        const double URe = Re[I + J], UIm = Im[I + J];
+                        const double VRe = Re[I + J + Len / 2] * WRe - Im[I + J + Len / 2] * WIm;
+                        const double VIm = Re[I + J + Len / 2] * WIm + Im[I + J + Len / 2] * WRe;
+                        Re[I + J] = URe + VRe; Im[I + J] = UIm + VIm;
+                        Re[I + J + Len / 2] = URe - VRe; Im[I + J + Len / 2] = UIm - VIm;
+                        const double NRe = WRe * WLenRe - WIm * WLenIm;
+                        WIm = WRe * WLenIm + WIm * WLenRe;
+                        WRe = NRe;
+                    }
+                }
+            }
+            for (int32 K = 1; K <= N / 2; ++K)
+                PwrAvg[K] += (Re[K] * Re[K] + Im[K] * Im[K]) / double(NumSlices);
+        }
+        const double LoMin = 60.0, HiMax = 10000.0;
+        const double LogSpan = FMath::Loge(HiMax / LoMin);
+        double BandE[NumBarkBands] = {};
+        double Total = 1e-18, NumCent = 0.;
+        for (int32 K = 1; K < N / 2; ++K)
+        {
+            const double Hz = double(K) * double(Rate) / double(N);
+            const double P = PwrAvg[K];
+            Total += P;
+            NumCent += Hz * P;
+            if (Hz >= LoMin && Hz < HiMax)
+            {
+                const int32 B = FMath::Clamp(int32(FMath::FloorToDouble(double(NumBarkBands) * FMath::Loge(Hz / LoMin) / LogSpan)), 0, NumBarkBands - 1);
+                BandE[B] += P;
+            }
+        }
+        Out.CentroidHz = NumCent / Total;
+        for (int32 B = 0; B < NumBarkBands; ++B)
+            Out.BandDb[B] = 10.0 * FMath::LogX(10.0, FMath::Max(BandE[B] / Total, 1e-9));
+    };
+
+    auto BandRmse = [](const F24Profile& A, const F24Profile& B) -> double
+    {
+        double Sum = 0.;
+        for (int32 I = 0; I < NumBarkBands; ++I) { const double D = A.BandDb[I] - B.BandDb[I]; Sum += D * D; }
+        return FMath::Sqrt(Sum / double(NumBarkBands));
+    };
+
+    auto BandCos = [](const F24Profile& A, const F24Profile& B) -> double
+    {
+        double MA = 0., MB = 0.;
+        for (int32 I = 0; I < NumBarkBands; ++I) { MA += A.BandDb[I]; MB += B.BandDb[I]; }
+        MA /= double(NumBarkBands); MB /= double(NumBarkBands);
+        double Dot = 0., Na = 1e-18, Nb = 1e-18;
+        for (int32 I = 0; I < NumBarkBands; ++I)
+        {
+            const double DA = A.BandDb[I] - MA, DB = B.BandDb[I] - MB;
+            Dot += DA * DB; Na += DA * DA; Nb += DB * DB;
+        }
+        return Dot / FMath::Sqrt(Na * Nb);
+    };
+
+    auto Render24 = [&](const TourSound::FFrame& Frame, int32 Warmup, int32 Meas) -> F24Profile
+    {
+        TourSound::FVoice V(Rate);
+        TArray<float> Mono;
+        Mono.Reserve(Meas * Blk);
+        F24Profile Out;
+        double SumSq = 0., Sum = 0., SL2 = 0., SR2 = 0., SLR = 0.;
+        for (int32 B = 0; B < Warmup + Meas; ++B)
+        {
+            V.Render(Frame, Buf, Blk);
+            if (B >= Warmup)
+            {
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    Out.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    Out.Peak = FMath::Max(Out.Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumSq += double(L) * L + double(R) * R;
+                    Sum += double(L) + double(R);
+                    SL2 += double(L) * L; SR2 += double(R) * R; SLR += double(L) * R;
+                    Mono.Add(0.5f * (L + R));
+                }
+            }
+        }
+        Out.Rms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(Mono.Num(), 1))));
+        Out.Dc = FMath::Abs(Sum / (2. * double(FMath::Max(Mono.Num(), 1))));
+        Out.LrCorr = SLR / FMath::Sqrt(FMath::Max(SL2 * SR2, 1e-18));
+        Compute24(Mono, Out);
+        return Out;
+    };
+
+    struct FGt3Spec
+    {
+        const TCHAR* Name;
+        TourSound::EVehicleProfile Prof;
+        float RevBase, RevSpan, Redline;
+    };
+    const FGt3Spec Cars[5] = {
+        { TEXT("Huracan_V10"),  TourSound::EVehicleProfile::GT3_V10,                 1200.f, 7400.f, 8600.f },
+        { TEXT("Porsche_992"),  TourSound::EVehicleProfile::GT3_Flat6,               1350.f, 7900.f, 9250.f },
+        { TEXT("AMG_V8"),       TourSound::EVehicleProfile::GT3_V8_AMG,              1100.f, 6400.f, 7500.f },
+        { TEXT("BMW_M4_TTI6"),  TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,       1200.f, 6100.f, 7300.f },
+        { TEXT("McLaren_720S"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1300.f, 6900.f, 8200.f },
+    };
+    auto MakeFrame = [](const FGt3Spec& C, float RevFrac, float Thr, float Hood)
+    {
+        TourSound::FFrame F;
+        F.Profile = C.Prof;
+        F.Master = 1.f; F.Engine = 1.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f;
+        F.bPhysicsGearbox = true;
+        F.Rpm = C.RevBase + C.RevSpan * RevFrac;
+        F.RedlineRpm = C.Redline;
+        F.SpeedKph = 110.f + 130.f * RevFrac;
+        F.Gear = (RevFrac > 0.7f) ? 5 : 4;
+        F.Throttle = Thr;
+        F.ForwardG = (Thr > 0.5f) ? 0.70f : -0.35f;
+        F.Hood = Hood;
+        return F;
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Wave 2 Anti-Synth Organicity Gate on ALL 5 ICE GT3 Steady Loops:
+    //    tonal_ratio <= 0.88, ac4 <= 0.65, env_cv >= 0.11, loop length >= 1.75 s!
+    // ------------------------------------------------------------------
+    auto CheckOrganicity = [&](const TCHAR* CarName, const TourAudio::FEngineAudioProfile& EngProf)
+    {
+        double MaxTonal = 0., MaxAc4 = -1., MinCv = 99.;
+        double MinDurSec = 99.;
+        for (int32 B = 0; B < EngProf.OnCount; ++B)
+        {
+            const TourSound::FSample* S = Bank->GetSample(EngProf.OnSamples[B]);
+            TestTrue(FString::Printf(TEXT("%s On[%d] loaded"), CarName, B), S != nullptr && S->NumFrames >= 48000);
+            if (!S) continue;
+            const double DurSec = double(S->NumFrames) / double(S->SampleRate);
+            MinDurSec = FMath::Min(MinDurSec, DurSec);
+
+            TArray<double> Mono;
+            Mono.SetNumUninitialized(S->NumFrames);
+            for (int32 I = 0; I < S->NumFrames; ++I) Mono[I] = 0.5 * (double(S->Left[I]) + double(S->Right[I]));
+
+            // 1a) tonal_ratio via 16384-pt FFT narrowband spike power (>6x local median over +/-25 bins)
+            constexpr int32 N = 16384;
+            TArray<double> Re, Im;
+            Re.SetNumZeroed(N); Im.SetNumZeroed(N);
+            const int32 Len = FMath::Min(N, Mono.Num());
+            for (int32 I = 0; I < Len; ++I)
+            {
+                const double W = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(Len - 1)));
+                Re[I] = Mono[I] * W;
+            }
+            for (int32 I = 1, J = 0; I < N; ++I)
+            {
+                int32 Bit = N >> 1;
+                for (; J & Bit; Bit >>= 1) J ^= Bit;
+                J ^= Bit;
+                if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+            }
+            for (int32 L = 2; L <= N; L <<= 1)
+            {
+                const double Ang = -2.0 * UE_DOUBLE_PI / double(L);
+                const double WLR = FMath::Cos(Ang), WLI = FMath::Sin(Ang);
+                for (int32 I = 0; I < N; I += L)
+                {
+                    double WR = 1., WI = 0.;
+                    for (int32 J = 0; J < L / 2; ++J)
+                    {
+                        const double UR = Re[I + J], UI = Im[I + J];
+                        const double VR = Re[I + J + L / 2] * WR - Im[I + J + L / 2] * WI;
+                        const double VI = Re[I + J + L / 2] * WI + Im[I + J + L / 2] * WR;
+                        Re[I + J] = UR + VR; Im[I + J] = UI + VI;
+                        Re[I + J + L / 2] = UR - VR; Im[I + J + L / 2] = UI - VI;
+                        const double NWR = WR * WLR - WI * WLI;
+                        WI = WR * WLI + WI * WLR; WR = NWR;
+                    }
+                }
+            }
+            const int32 KLo = FMath::Max(1, int32(FMath::FloorToDouble(40.0 * double(N) / double(Rate))));
+            const int32 KHi = FMath::Min(N / 2 - 1, int32(FMath::CeilToDouble(10000.0 * double(N) / double(Rate))));
+            TArray<double> Pwr;
+            Pwr.SetNumUninitialized(KHi - KLo + 1);
+            double TotP = 1e-18;
+            for (int32 K = KLo; K <= KHi; ++K)
+            {
+                const double P = Re[K] * Re[K] + Im[K] * Im[K];
+                Pwr[K - KLo] = P;
+                TotP += P;
+            }
+            constexpr int32 MedRad = 12;
+            TArray<double> Scratch;
+            Scratch.Reserve(MedRad * 2 + 1);
+            double SpikeP = 0.;
+            for (int32 I = 0; I < Pwr.Num(); ++I)
+            {
+                Scratch.Reset();
+                for (int32 D = -MedRad; D <= MedRad; ++D)
+                    Scratch.Add(Pwr[FMath::Clamp(I + D, 0, Pwr.Num() - 1)]);
+                Scratch.Sort();
+                const double Med = Scratch[Scratch.Num() / 2];
+                if (Pwr[I] > 6.0 * Med) SpikeP += Pwr[I];
+            }
+            const double TonalRatio = SpikeP / TotP;
+
+            // 1b) 4-cycle autocorrelation (4 x 720-deg 4-stroke cycles)
+            const double FHalf = double(EngProf.OnRpms[B]) / 120.0;
+            const int32 Lag = FMath::Clamp(int32(FMath::RoundToDouble(4.0 * double(Rate) / FMath::Max(FHalf, 5.0))), 16, Mono.Num() / 2 - 1);
+            double MeanA = 0., MeanB = 0.;
+            const int32 M = Mono.Num() - Lag;
+            for (int32 I = 0; I < M; ++I) { MeanA += Mono[I]; MeanB += Mono[I + Lag]; }
+            MeanA /= double(M); MeanB /= double(M);
+            double Dot = 0., NA = 1e-18, NB = 1e-18;
+            for (int32 I = 0; I < M; ++I)
+            {
+                const double DA = Mono[I] - MeanA, DB = Mono[I + Lag] - MeanB;
+                Dot += DA * DB; NA += DA * DA; NB += DB * DB;
+            }
+            const double Ac4 = Dot / FMath::Sqrt(NA * NB);
+
+            // 1c) 20 ms RMS envelope coefficient of variation (env_cv)
+            constexpr int32 Hop = 960;
+            const int32 NBks = Mono.Num() / Hop;
+            TArray<double> Env;
+            Env.SetNumUninitialized(NBks);
+            double EnvMean = 0.;
+            for (int32 K = 0; K < NBks; ++K)
+            {
+                double S2 = 0.;
+                for (int32 I = 0; I < Hop; ++I) { const double V = Mono[K * Hop + I]; S2 += V * V; }
+                Env[K] = FMath::Sqrt(S2 / double(Hop));
+                EnvMean += Env[K];
+            }
+            EnvMean /= double(FMath::Max(NBks, 1));
+            double EnvVar = 0.;
+            for (double E : Env) { const double D = E - EnvMean; EnvVar += D * D; }
+            const double EnvCv = FMath::Sqrt(EnvVar / double(FMath::Max(NBks, 1))) / FMath::Max(EnvMean, 1e-12);
+
+            MaxTonal = FMath::Max(MaxTonal, TonalRatio);
+            MaxAc4 = FMath::Max(MaxAc4, Ac4);
+            MinCv = FMath::Min(MinCv, EnvCv);
+            TestTrue(FString::Printf(TEXT("%s On[%d] organicity PASS (dur=%.2fs>=1.75s, tonal=%.3f<=0.88, ac4=%+.3f<=0.65, cv=%.3f>=0.11)"),
+                CarName, B, DurSec, TonalRatio, Ac4, EnvCv),
+                DurSec >= 1.75 && TonalRatio <= 0.88 && Ac4 <= 0.65 && EnvCv >= 0.11);
+        }
+        AddInfo(FString::Printf(TEXT("Wave2 Organicity %s: minDur=%.2fs maxTonal=%.3f maxAc4=%+.3f minCv=%.3f"),
+            CarName, MinDurSec, MaxTonal, MaxAc4, MinCv));
+    };
+
+    for (int32 I = 0; I < 5; ++I)
+    {
+        CheckOrganicity(Cars[I].Name, TourAudio::GetEngineAudioProfile(Cars[I].Prof));
+    }
+
+    // ------------------------------------------------------------------
+    // 2) Strict Wave 2 Cross-Car Differentiation Gate (ALL 10 GT3 pairs at BOTH High-RPM & Mid-RPM!):
+    //    24-band cosine similarity < 0.84 AND RMSE >= 11.0 dB across ALL 10 pairs!
+    // ------------------------------------------------------------------
+    auto CheckAllPairs = [&](const TCHAR* Tag, float RevFrac)
+    {
+        F24Profile Profs[5];
+        for (int32 I = 0; I < 5; ++I)
+        {
+            Profs[I] = Render24(MakeFrame(Cars[I], RevFrac, 1.0f, 0.0f), 64, 64);
+            TestTrue(FString::Printf(TEXT("%s %s finite, peak < 0.885 (%.4f), DC < 0.002 (%.6f)"),
+                Cars[I].Name, Tag, Profs[I].Peak, Profs[I].Dc),
+                Profs[I].bFinite && Profs[I].Peak < 0.885f && Profs[I].Dc < 0.002);
+        }
+        double MinRmse = 1e9, MaxCos = -1.0;
+        FString Summary;
+        for (int32 I = 0; I < 5; ++I)
+        {
+            for (int32 J = I + 1; J < 5; ++J)
+            {
+                const double Rmse = BandRmse(Profs[I], Profs[J]);
+                const double Cos = BandCos(Profs[I], Profs[J]);
+                MinRmse = FMath::Min(MinRmse, Rmse);
+                MaxCos = FMath::Max(MaxCos, Cos);
+                Summary += FString::Printf(TEXT("%s/%s=%.1fdB(%+.2f) "), Cars[I].Name, Cars[J].Name, Rmse, Cos);
+                TestTrue(FString::Printf(TEXT("Wave2 %s %s vs %s differentiation (RMSE=%.2fdB>=11.0, cos=%+.3f<0.84)"),
+                    Tag, Cars[I].Name, Cars[J].Name, Rmse, Cos),
+                    Rmse >= 11.0 && Cos < 0.84);
+            }
+        }
+        AddInfo(FString::Printf(TEXT("Wave2 %s Pairs (minRMSE=%.1fdB maxCos=%+.3f): %s"), Tag, MinRmse, MaxCos, *Summary));
+    };
+    CheckAllPairs(TEXT("HighRPM"), 0.85f);
+    CheckAllPairs(TEXT("MidRPM"), 0.52f);
+
+    // ------------------------------------------------------------------
+    // 3) Dedicated Throttle-Coupled Intake Layer Instantaneous Response Gate:
+    //    Throttle 0.1 -> 1.0 at FIXED RPM opens intake band cleanly within 2 blocks (21 ms),
+    //    AND Hood view emphasizes dedicated intake stems over Close Chase!
+    // ------------------------------------------------------------------
+    for (int32 I = 0; I < 5; ++I)
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame LowThr = MakeFrame(Cars[I], 0.55f, 0.10f, 1.0f);
+        double PreSq = 0., SnapSq = 0.;
+        for (int32 B = 0; B < 48; ++B)
+        {
+            V.Render(LowThr, Buf, Blk);
+            if (B >= 36)
+            {
+                for (float X : Buf) PreSq += double(X) * X;
+            }
+        }
+        const double PreRms = FMath::Sqrt(PreSq / double(12 * Blk * 2));
+
+        // Snap throttle 0.10 -> 1.00 at the EXACT same fixed RPM (zero RPM climb!)
+        TourSound::FFrame SnapThr = LowThr;
+        SnapThr.Throttle = 1.0f;
+        for (int32 B = 0; B < 4; ++B)
+        {
+            V.Render(SnapThr, Buf, Blk);
+            if (B >= 1)
+            {
+                for (float X : Buf) SnapSq += double(X) * X;
+            }
+        }
+        const double SnapRms = FMath::Sqrt(SnapSq / double(3 * Blk * 2));
+        const double SnapGainDb = 20.0 * FMath::LogX(10.0, FMath::Max(SnapRms, 1e-9) / FMath::Max(PreRms, 1e-9));
+        TestTrue(FString::Printf(TEXT("%s instantaneous intake throttle snap (0.1->1.0 at fixed RPM, Hood) jumps cleanly (+%.2f dB, %.4f -> %.4f)"),
+            Cars[I].Name, SnapGainDb, PreRms, SnapRms),
+            SnapGainDb >= 3.0 && SnapRms > PreRms * 1.40);
+    }
+
+    // ------------------------------------------------------------------
+    // 4) Full-Load Wave 2 CPU Budget (< 0.30 ms/512f target, < 0.50 ms hard cap)
+    // ------------------------------------------------------------------
+    {
+        TourSound::FVoice PackVoice(Rate);
+        TourSound::FFrame PF = MakeFrame(Cars[4], 0.90f, 1.0f, 1.0f);
+        PF.TurboBoost = 0.95f;
+        PF.Rivals = 1.f; PF.Tires = 1.f; PF.Brakes = 1.f; PF.Wind = 1.f; PF.Ambience = 1.f; PF.Impacts = 0.9f;
+        for (int32 W = 0; W < 4; ++W) PF.Road.AddWheel(1.f, 0.10f, 0.25f, 0.f, 0.35f, 0.05f);
+        PF.NumRivals = TourSound::MaxRivals;
+        const TourSound::EVehicleProfile Grid[TourSound::MaxRivals] = {
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+            TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+            TourSound::EVehicleProfile::GT3_V10,
+            TourSound::EVehicleProfile::GT3_Flat6,
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::EV_SU7Ultra
+        };
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            TourSound::FRivalFrame& RF = PF.RivalSlots[R];
+            RF = {};
+            RF.CarIndex = R + 1; RF.Profile = Grid[R];
+            RF.DistanceM = 6.f + 8.f * float(R); RF.Pan = (R % 2) ? 0.65f : -0.65f;
+            RF.FrontDot = 0.4f; RF.ExhaustDot = 0.85f; RF.RadialVelMps = (R % 2) ? -12.f : 16.f;
+            RF.SpeedKph = 240.f; RF.Rpm = 7600.f; RF.RedlineRpm = 8200.f;
+            RF.Gear = 5; RF.Throttle = 0.96f; RF.bPhysicsGearbox = true;
+            RF.TurboBoost = (R == 1 || R == 2) ? 0.90f : 0.f;
+            RF.MotorRpm = 20000.f; RF.MotorLoad = 0.90f;
+            RF.TireScrub = (R < 2) ? 0.55f : 0.f;
+        }
+        PF.ScrapeContacts[0] = { TourSound::EImpactMaterial::HardBarrier, 0.50f, 38.f, -0.8f, 2.f, true };
+        for (int32 B = 0; B < 24; ++B) PackVoice.Render(PF, Buf, Blk);
+        constexpr int32 BenchBlocks = 300;
+        double TotalSec = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            const double T0 = FPlatformTime::Seconds();
+            PackVoice.Render(PF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf) { bFin &= FMath::IsFinite(X); Peak = FMath::Max(Peak, FMath::Abs(X)); }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        TestTrue(FString::Printf(TEXT("Wave2 full-load 8-bus + 7-rival + intake stems + formants stays finite, peak < 0.885 (%.4f), and < 0.30ms/512f (%.3f ms)"), Peak, MeanMs),
+            bFin && Peak < 0.885f && MeanMs < 0.30);
+        AddInfo(FString::Printf(TEXT("Wave2 Full-Load CPU: %.3f ms / 512f (pk=%.4f)"), MeanMs, Peak));
     }
 
     return true;

@@ -22,9 +22,10 @@ struct FFormantBand
 
 struct FEngineAudioProfile
 {
-    static constexpr int32 MaxOnBands  = 6;
-    static constexpr int32 MaxOffBands = 4;
-    static constexpr int32 NumFormants = 3;
+    static constexpr int32 MaxOnBands     = 6;
+    static constexpr int32 MaxOffBands    = 4;
+    static constexpr int32 MaxIntakeBands = 3;
+    static constexpr int32 NumFormants    = 3;
 
     int32 OnCount = TourSound::FSampleBank::Gt3OnCount;
     TourSound::ESampleId OnSamples[MaxOnBands] = {
@@ -46,6 +47,19 @@ struct FEngineAudioProfile
     };
     float OffRpms[MaxOffBands] = {2600.f, 4800.f, 7200.f, 7200.f};
 
+    // Wave 2: Dedicated throttle-coupled intake induction stems (3 RPM bands per GT3 car).
+    int32 IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
+    TourSound::ESampleId IntakeSamples[MaxIntakeBands] = {
+        TourSound::ESampleId::Gt3Intake2400,
+        TourSound::ESampleId::Gt3Intake5000,
+        TourSound::ESampleId::Gt3Intake7600
+    };
+    float IntakeRpms[MaxIntakeBands] = {2400.f, 5000.f, 7600.f};
+    float IntakeChaseGain = 0.20f;
+    float IntakeHoodGain = 1.10f;
+    float IntakeThrottleExp = 0.95f;
+    float IntakeMinFloor = 0.02f;
+
     TourSound::ESampleId GearboxSample = TourSound::ESampleId::Gt3Gearbox;
     TourSound::ESampleGroup UpshiftBarkGroup = TourSound::ESampleGroup::Gt3UpshiftBark;
     TourSound::ESampleGroup DownshiftBlipGroup = TourSound::ESampleGroup::Gt3DownshiftBlip;
@@ -63,8 +77,8 @@ struct FEngineAudioProfile
     float LoadBoostBase = 0.56f;
     float LoadBoostScale = 0.72f;
     float MasterEngineGain = 0.71f;       // Shared pre-formant base gain (keeps Rival SNR 100% calibrated!)
-    float EgoFormantMakeupGain = 0.68f;   // Compensates Ego 4-band stationary formant gain back to target WOT LUFS
-    float HoodMakeupGain = 0.45f;         // Keeps Hood/Chase loudness balanced so Hood 5m Rival SNR stays calibrated (~-6.5 dB)
+    float EgoFormantMakeupGain = 0.81f;   // Compensates Ego 4-band stationary formant gain back to target WOT LUFS
+    float HoodMakeupGain = 0.78f;         // Keeps Hood/Chase loudness balanced so Hood 5m Rival SNR stays calibrated (~-6.8 dB)
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
     float SatAsym = 0.14f;
@@ -81,13 +95,13 @@ struct FEngineAudioProfile
 
     // 4-band stationary physical formant filter bank (3 fixed peaking formants + 1 exhaust/turbo HF rolloff LP).
     // Frequencies stay physically anchored (NOT sliding with RPM!) so engine orders sweep through real cavities.
-    // Defaults: Huracan GT3 EVO2 5.2L NA V10 equal-length collector (340 / 1350 / 3400 Hz, open NA LP).
+    // Defaults: Huracan GT3 EVO2 5.2L NA V10 equal-length collector (340 Hz warm body / 3500 Hz F1 scream / smooth >7.8 kHz roll).
     FFormantBand Formants[NumFormants] = {
-        {340.f,  1.25f,  2.2f},
-        {1350.f, 1.35f,  3.4f},
-        {3400.f, 1.25f,  4.4f}
+        {340.f,  1.05f,  3.4f},
+        {3500.f, 1.05f,  5.4f},
+        {7800.f, 0.85f, -5.5f}
     };
-    float ExhaustLpBaseHz = 11500.f;
+    float ExhaustLpBaseHz = 9200.f;
     float ExhaustLpBoostDropHz = 0.f;
     float ExhaustLpQ = 0.7071f;
 
@@ -97,11 +111,11 @@ struct FEngineAudioProfile
     float CabinLpWet = 0.25f;
     float CabinResHz = 2850.f;
     float CabinResQ = 1.15f;
-    float CabinResDb = 5.4f;
+    float CabinResDb = 4.6f;
     float IntakeBandLoHz = 1750.f;
     float IntakeBandHiHz = 6800.f;
     float IntakeLoadBoost = 0.88f;
-    float RearExhaustHoodAtten = 0.60f;
+    float RearExhaustHoodAtten = 0.68f;
 
     // Real-time combustion cycle micro-roughness & part-throttle throat filter.
     float PrimaryFiringOrder = 5.0f;
@@ -171,6 +185,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.OffRpms[2] = 6800.f;
         P.OffRpms[3] = 8600.f;
 
+        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
+        P.IntakeSamples[0] = TourSound::ESampleId::Gt3Flat6Intake2600;
+        P.IntakeSamples[1] = TourSound::ESampleId::Gt3Flat6Intake5600;
+        P.IntakeSamples[2] = TourSound::ESampleId::Gt3Flat6Intake8600;
+        P.IntakeRpms[0] = 2600.f;
+        P.IntakeRpms[1] = 5600.f;
+        P.IntakeRpms[2] = 8600.f;
+        P.IntakeChaseGain = 0.20f;
+        P.IntakeHoodGain = 2.35f;
+        P.IntakeThrottleExp = 0.95f;
+
         P.GearboxSample = TourSound::ESampleId::Gt3Flat6Gearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3Flat6UpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3Flat6DownshiftBlip;
@@ -180,13 +205,14 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.MaxRpm = 9600.f;
         P.RevBaseRpm = 1350.f;
         P.RevSpanRpm = 7900.f; // Rev == 1.0 at 9,250 RPM redline
+        P.IdleFloorBase = 0.14f;
         P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 0.62f;
-        P.HoodMakeupGain = 0.78f;
+        P.EgoFormantMakeupGain = 0.45f;
+        P.HoodMakeupGain = 0.56f;
         P.SatDriveBase = 0.36f;
         P.SatDriveRev = 0.78f;
         P.SatAsym = 0.19f;
-        P.IntakePresence = 1.25f;
+        P.IntakePresence = 1.85f;
 
         // Porsche iconic ~26 Hz high-frequency metallic chatter limiter.
         P.LimiterBaseHz = 21.0f;
@@ -195,32 +221,32 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterCutDepth = 0.86f;
         P.LimiterPopRate = 0.74f;
         P.LimiterPopCooldownSec = 0.036f;
-        P.ExhaustPopProbScale = 1.24f;
+        P.ExhaustPopProbScale = 1.05f;
 
-        // Stationary short rear-pipe metallic shriek formants (240 Hz dry cut / 1750 / 3900 Hz shriek).
-        P.Formants[0] = {240.f,  1.10f, -4.4f};
-        P.Formants[1] = {1750.f, 1.50f,  4.8f};
-        P.Formants[2] = {3900.f, 1.30f,  5.4f};
-        P.ExhaustLpBaseHz = 12500.f;
+        // Stationary short rear-pipe metallic chainsaw formants (ultra-lean 300/820 Hz cut + explosive 5600 Hz shriek!).
+        P.Formants[0] = {300.f,  0.85f, -12.0f};
+        P.Formants[1] = {820.f,  1.00f,  -9.4f};
+        P.Formants[2] = {5600.f, 0.80f,  12.6f};
+        P.ExhaustLpBaseHz = 15000.f;
         P.ExhaustLpBoostDropHz = 0.f;
 
         // Rear-mounted engine & sequential bolted right behind cockpit firewall -> bright mechanical Hood view!
-        P.CabinLpHz = 9500.f;
-        P.CabinLpWet = 0.20f;
-        P.CabinResHz = 2550.f;
-        P.CabinResQ = 1.10f;
-        P.CabinResDb = 5.4f;
-        P.IntakeBandLoHz = 2000.f;
-        P.IntakeBandHiHz = 7400.f;
+        P.CabinLpHz = 9800.f;
+        P.CabinLpWet = 0.18f;
+        P.CabinResHz = 6200.f;
+        P.CabinResQ = 1.05f;
+        P.CabinResDb = 8.4f;
+        P.IntakeBandLoHz = 1950.f;
+        P.IntakeBandHiHz = 8800.f;
         P.IntakeLoadBoost = 0.90f;
-        P.RearExhaustHoodAtten = 0.62f;
+        P.RearExhaustHoodAtten = 0.88f;
 
         P.PrimaryFiringOrder = 3.0f;
         P.RoughnessAmpDepth = 0.080f;
         P.RoughnessPitchDepth = 0.0040f;
-        P.ThroatClosedHz = 680.f;
+        P.ThroatClosedHz = 3200.f;
         P.ThroatOpenHz = 12000.f;
-        P.OffLoadGainScale = 0.52f;
+        P.OffLoadGainScale = 0.18f;
 
         // Rear-mounted Porsche Motorsport 6-speed sequential right behind the cockpit firewall (loudest piercing 1450 Hz whine).
         P.GearRatios[0] = 2.98f; P.GearRatios[1] = 2.08f; P.GearRatios[2] = 1.56f;
@@ -229,8 +255,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxPitchSpeed = 1.78f;
         P.GearboxGearBase = 0.66f;
         P.GearboxGearStep = 0.095f;
-        P.GearboxGainScale = 1.32f;
-        P.GearboxHoodBoost = 1.25f;
+        P.GearboxGainScale = 1.15f;
+        P.GearboxHoodBoost = 1.35f;
         return P;
     }();
     static const FEngineAudioProfile MercedesAmgV8 = []()
@@ -261,6 +287,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.OffRpms[2] = 5400.f;
         P.OffRpms[3] = 7000.f;
 
+        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
+        P.IntakeSamples[0] = TourSound::ESampleId::Gt3V8AmgIntake2000;
+        P.IntakeSamples[1] = TourSound::ESampleId::Gt3V8AmgIntake4400;
+        P.IntakeSamples[2] = TourSound::ESampleId::Gt3V8AmgIntake6800;
+        P.IntakeRpms[0] = 2000.f;
+        P.IntakeRpms[1] = 4400.f;
+        P.IntakeRpms[2] = 6800.f;
+        P.IntakeChaseGain = 0.05f;
+        P.IntakeHoodGain = 1.65f;
+        P.IntakeThrottleExp = 0.95f;
+
         P.GearboxSample = TourSound::ESampleId::Gt3V8AmgGearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3V8AmgUpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3V8AmgDownshiftBlip;
@@ -273,8 +310,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.IdleFloorBase = 0.24f;
         P.IdleFloorRise = 0.14f;
         P.MasterEngineGain = 0.72f;
-        P.EgoFormantMakeupGain = 0.65f;
-        P.HoodMakeupGain = 0.92f;
+        P.EgoFormantMakeupGain = 0.82f;
+        P.HoodMakeupGain = 0.90f;
         P.SatDriveBase = 0.40f;
         P.SatDriveRev = 0.76f;
         P.SatAsym = 0.24f;
@@ -289,23 +326,23 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.070f;
         P.ExhaustPopProbScale = 1.36f; // Iconic deep AMG deceleration burble & overrun pops
 
-        // Stationary long dual side-pipe thunder formants (95 / 230 / 780 Hz + warm 4.2 kHz rolloff).
-        P.Formants[0] = {95.f,  1.05f, 5.6f};
-        P.Formants[1] = {230.f, 1.20f, 5.2f};
-        P.Formants[2] = {780.f, 1.30f, 2.6f};
-        P.ExhaustLpBaseHz = 4200.f;
+        // Stationary long dual side-pipe thunder formants (92 / 245 Hz thunder + warm dark top -> deepest GT3 centroid!).
+        P.Formants[0] = {92.f,   1.00f,  7.5f};
+        P.Formants[1] = {245.f,  1.10f,  5.8f};
+        P.Formants[2] = {2200.f, 0.80f, -7.2f};
+        P.ExhaustLpBaseHz = 2700.f;
         P.ExhaustLpBoostDropHz = 0.f;
 
-        // Front-Mid 6.2L V8 under long hood: rear exhaust darkens in Hood while deep front airbox roar surges!
-        P.CabinLpHz = 950.f;
-        P.CabinLpWet = 0.92f;
-        P.CabinResHz = 165.f;
-        P.CabinResQ = 1.25f;
-        P.CabinResDb = 5.6f;
-        P.IntakeBandLoHz = 180.f;
-        P.IntakeBandHiHz = 820.f;
+        // Front-Mid 6.2L V8 under long hood: rear exhaust darkens strongly in Hood while deep 115 Hz front airbox roar surges!
+        P.CabinLpHz = 320.f;
+        P.CabinLpWet = 0.99f;
+        P.CabinResHz = 115.f;
+        P.CabinResQ = 1.35f;
+        P.CabinResDb = 11.5f;
+        P.IntakeBandLoHz = 140.f;
+        P.IntakeBandHiHz = 680.f;
         P.IntakeLoadBoost = 0.90f;
-        P.RearExhaustHoodAtten = 0.60f;
+        P.RearExhaustHoodAtten = 0.85f;
 
         P.PrimaryFiringOrder = 4.0f;
         P.RoughnessAmpDepth = 0.135f; // Raw heavy cross-plane V8 lope & combustion breathing
@@ -354,6 +391,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.OffRpms[2] = 5300.f;
         P.OffRpms[3] = 6900.f;
 
+        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
+        P.IntakeSamples[0] = TourSound::ESampleId::Gt3TurboI6Intake2000;
+        P.IntakeSamples[1] = TourSound::ESampleId::Gt3TurboI6Intake4300;
+        P.IntakeSamples[2] = TourSound::ESampleId::Gt3TurboI6Intake6600;
+        P.IntakeRpms[0] = 2000.f;
+        P.IntakeRpms[1] = 4300.f;
+        P.IntakeRpms[2] = 6600.f;
+        P.IntakeChaseGain = 0.04f;
+        P.IntakeHoodGain = 1.25f;
+        P.IntakeThrottleExp = 0.95f;
+
         P.GearboxSample = TourSound::ESampleId::Gt3TurboI6Gearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3TurboI6UpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3TurboI6DownshiftBlip;
@@ -364,8 +412,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.RevBaseRpm = 1200.f;
         P.RevSpanRpm = 6100.f; // Rev == 1.0 at 7,300 RPM redline
         P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 0.70f;
-        P.HoodMakeupGain = 0.92f;
+        P.EgoFormantMakeupGain = 0.96f;
+        P.HoodMakeupGain = 0.90f;
         P.SatDriveBase = 0.34f;
         P.SatDriveRev = 0.70f;
         P.SatAsym = 0.16f;
@@ -380,12 +428,12 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.062f;
         P.ExhaustPopProbScale = 1.15f;
 
-        // Stationary post-turbo industrial I6 formants (155 / 480 Hz + upper-mid turbo dip + >2.85 kHz boost LP!).
-        P.Formants[0] = {155.f,  1.10f,  6.5f};
-        P.Formants[1] = {480.f,  1.50f,  6.2f};
-        P.Formants[2] = {2400.f, 1.00f, -6.5f};
-        P.ExhaustLpBaseHz = 2850.f;
-        P.ExhaustLpBoostDropHz = 1100.f; // Drops to ~1750 Hz under full boost!
+        // Stationary post-turbo industrial I6 formants (135 / 420 Hz chest + deep 2.8 kHz turbine valley + boost LP!).
+        P.Formants[0] = {135.f,  1.15f,  8.5f};
+        P.Formants[1] = {420.f,  1.35f,  8.4f};
+        P.Formants[2] = {2800.f, 0.80f, -13.0f};
+        P.ExhaustLpBaseHz = 1650.f;
+        P.ExhaustLpBoostDropHz = 350.f; // Drops to ~1300 Hz under full boost!
 
         // Front-mounted TT-I6: exhaust recedes & darkens in Hood while front intake + twin-turbo whistle surge!
         P.CabinLpHz = 320.f;
@@ -411,8 +459,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxPitchSpeed = 1.62f;
         P.GearboxGearBase = 0.61f;
         P.GearboxGearStep = 0.085f;
-        P.GearboxGainScale = 0.94f;
-        P.GearboxHoodBoost = 0.58f;
+        P.GearboxGainScale = 0.68f;
+        P.GearboxHoodBoost = 0.85f;
 
         // Authentic P58 twin-turbo compressor spool (aligned with UltraDrive.h 1600-2700 RPM) + heavy 15 Hz stututu!
         P.bTurbocharged = true;
@@ -424,13 +472,13 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.TurboDumpTauSec = 0.040f;
         P.TurboPitchMin = 0.76f;
         P.TurboPitchMax = 1.44f;
-        P.TurboSpoolGain = 0.34f;
-        P.TurboHoodBoost = 2.85f;
+        P.TurboSpoolGain = 0.16f;
+        P.TurboHoodBoost = 4.80f;
         P.TurboFlutterGain = 0.74f;
         P.TurboFlutterShiftGain = 0.44f;
         P.TurboAirBandLoHz = 1800.f;
         P.TurboAirBandHiHz = 4800.f;
-        P.TurboAirGain = 0.10f;
+        P.TurboAirGain = 0.05f;
         return P;
     }();
     static const FEngineAudioProfile McLaren720STurboV8 = []()
@@ -461,6 +509,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.OffRpms[2] = 6200.f;
         P.OffRpms[3] = 7900.f;
 
+        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
+        P.IntakeSamples[0] = TourSound::ESampleId::Gt3TurboV8Intake2200;
+        P.IntakeSamples[1] = TourSound::ESampleId::Gt3TurboV8Intake4800;
+        P.IntakeSamples[2] = TourSound::ESampleId::Gt3TurboV8Intake7600;
+        P.IntakeRpms[0] = 2200.f;
+        P.IntakeRpms[1] = 4800.f;
+        P.IntakeRpms[2] = 7600.f;
+        P.IntakeChaseGain = 0.05f;
+        P.IntakeHoodGain = 1.25f;
+        P.IntakeThrottleExp = 0.95f;
+
         P.GearboxSample = TourSound::ESampleId::Gt3TurboV8Gearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3TurboV8UpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3TurboV8DownshiftBlip;
@@ -470,9 +529,10 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.MaxRpm = 8500.f;
         P.RevBaseRpm = 1300.f;
         P.RevSpanRpm = 6900.f; // Rev == 1.0 at 8,200 RPM redline
+        P.IdleFloorBase = 0.34f;
         P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 0.66f;
-        P.HoodMakeupGain = 0.88f;
+        P.EgoFormantMakeupGain = 1.42f;
+        P.HoodMakeupGain = 0.70f;
         P.SatDriveBase = 0.35f;
         P.SatDriveRev = 0.74f;
         P.SatAsym = 0.15f;
@@ -487,12 +547,12 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.052f;
         P.ExhaustPopProbScale = 1.24f;
 
-        // Stationary carbon-tub cavity (295 Hz) + top-exit collector (980 Hz) + jet air dip (3400 Hz) + turbine HF rolloff.
-        P.Formants[0] = {295.f,  1.80f,  5.4f}; // Distinct carbon-tub cavity while preserving AMG vs 720S sub separation!
-        P.Formants[1] = {980.f,  1.55f,  6.0f};
-        P.Formants[2] = {3400.f, 1.15f, -5.8f};
-        P.ExhaustLpBaseHz = 3150.f;
-        P.ExhaustLpBoostDropHz = 1250.f; // Drops to ~1900 Hz under full boost!
+        // Stationary lean sub (-18.0 dB @ 260 Hz) + top-exit collector bark (1080 Hz, locks onto 8x!) + deep turbine valley (3800 Hz) + boost LP!
+        P.Formants[0] = {260.f,  0.70f, -18.0f};
+        P.Formants[1] = {1080.f, 1.45f,  16.2f};
+        P.Formants[2] = {3800.f, 0.62f, -22.5f};
+        P.ExhaustLpBaseHz = 1440.f;
+        P.ExhaustLpBoostDropHz = 290.f; // Drops to ~1150 Hz under full boost while crisp jet turbo spool shines!
 
         // Mid-engine Carbon MonoCage II tub: strong hollow 290 Hz cavity + ear-side dual turbo rush in Hood!
         P.CabinLpHz = 1150.f;
@@ -518,8 +578,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxPitchSpeed = 1.72f;
         P.GearboxGearBase = 0.64f;
         P.GearboxGearStep = 0.090f;
-        P.GearboxGainScale = 1.08f;
-        P.GearboxHoodBoost = 0.78f;
+        P.GearboxGainScale = 0.44f;
+        P.GearboxHoodBoost = 1.50f;
 
         // High-pressure M840T twin-turbo spool (aligned with UltraDrive.h 2000-3600 RPM) + sharp 22 Hz hiss-flutter!
         P.bTurbocharged = true;
@@ -531,13 +591,13 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.TurboDumpTauSec = 0.038f;
         P.TurboPitchMin = 0.80f;
         P.TurboPitchMax = 1.54f;
-        P.TurboSpoolGain = 0.44f;
-        P.TurboHoodBoost = 1.55f;
+        P.TurboSpoolGain = 0.095f;
+        P.TurboHoodBoost = 5.60f;
         P.TurboFlutterGain = 0.72f;
         P.TurboFlutterShiftGain = 0.46f;
         P.TurboAirBandLoHz = 2300.f;
         P.TurboAirBandHiHz = 6200.f;
-        P.TurboAirGain = 0.14f;
+        P.TurboAirGain = 0.03f;
         return P;
     }();
     switch (Profile)
@@ -784,6 +844,36 @@ FORCEINLINE void SampleLoopCubic(const TourSound::FSample& S, double& Cursor, do
     };
     OutL = Interp(L);
     OutR = Interp(R);
+}
+
+// Lightweight stereo linear interpolation for dedicated throttle-coupled intake loops (< 0.005 ms / 512f).
+FORCEINLINE void SampleLoopLinearStereo(const TourSound::FSample& S, double& Cursor, double Step, float& OutL, float& OutR)
+{
+    if (!S.bLoaded || S.NumFrames < 4)
+    {
+        OutL = 0.f;
+        OutR = 0.f;
+        return;
+    }
+    const int32 N = S.NumFrames;
+    Cursor += Step;
+    if (Cursor >= double(N))
+    {
+        Cursor -= double(N);
+        if (Cursor >= double(N)) Cursor = FMath::Fmod(Cursor, double(N));
+    }
+    else if (Cursor < 0.0)
+    {
+        Cursor += double(N);
+        if (Cursor < 0.0) Cursor = FMath::Fmod(Cursor, double(N)) + double(N);
+    }
+    const int32 I0 = int32(Cursor);
+    const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
+    const float T = float(Cursor - double(I0));
+    const float* L = S.Left.GetData();
+    const float* R = S.Right.GetData();
+    OutL = L[I0] + T * (L[I1] - L[I0]);
+    OutR = R[I0] + T * (R[I1] - R[I0]);
 }
 
 // Lightweight linear interpolation on mono point-source loops for spatialized rival cars.

@@ -32,10 +32,18 @@ import numpy as np
 from scipy.io import wavfile
 from scipy.signal import butter, filtfilt, sosfiltfilt, resample_poly
 
-SR = 48000
-ROOT = Path(__file__).resolve().parents[2]
-SRC_DIR = ROOT / "Saved" / "AudioSources"
-OUT_DIR = ROOT / "Content" / "Audio" / "Samples"
+from Wave2OrganicDsp import (
+    SR,
+    ROOT,
+    SRC_DIR,
+    OUT_DIR,
+    build_intake_stem,
+    build_real_transient_oneshot,
+    enhance_real_engine_loop,
+    make_organic_ola_loop,
+    slice_wav,
+    write_sample as write_wave2_sample,
+)
 
 COMMONS_SOURCES = [
     (
@@ -325,277 +333,103 @@ def write_sample(name: str, x: np.ndarray, is_loop: bool, report: list[str]) -> 
 
 
 def build_gt3_v10_bank(auto_wav: np.ndarray, fi_wav: np.ndarray, report: list[str]) -> None:
-    print("\n[1/3] Building Huracan GT3 EVO2 (5.2L NA V10) sample bank...")
+    print("\n[1/3] Building Huracan GT3 EVO2 (5.2L NA V10 — Wave 2 Organic OLA + Intake + Real Transients)...")
     rng = np.random.default_rng(1010)
 
     def sl(wav: np.ndarray, t0: float, t1: float) -> np.ndarray:
-        return wav[int(t0 * SR) : int(t1 * SR)].copy()
+        return slice_wav(wav, t0, t1)
 
-    def high_shelf_circular(x: np.ndarray, hz: float, gain_db: float) -> np.ndarray:
-        if abs(gain_db) < 0.05 or len(x) < 256:
-            return x
-        a = 10.0 ** (gain_db / 40.0)
-        w0 = 2.0 * math.pi * hz / SR
-        cos_w = math.cos(w0)
-        sin_w = math.sin(w0)
-        alpha = sin_w / math.sqrt(2.0)
-        sq = 2.0 * math.sqrt(a) * alpha
-        b0 = a * ((a + 1.0) + (a - 1.0) * cos_w + sq)
-        b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w)
-        b2 = a * ((a + 1.0) + (a - 1.0) * cos_w - sq)
-        a0 = (a + 1.0) - (a - 1.0) * cos_w + sq
-        a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cos_w)
-        a2 = (a + 1.0) - (a - 1.0) * cos_w - sq
-        b = np.array([b0 / a0, b1 / a0, b2 / a0])
-        a_coef = np.array([1.0, a1 / a0, a2 / a0])
-        pad = min(len(x), 4096)
-        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
-        y = filtfilt(b, a_coef, ext, axis=0)
-        return y[pad : pad + len(x)]
-
-    def circular_bandpass(x: np.ndarray, lo: float, hi: float, order: int = 2) -> np.ndarray:
-        pad = min(len(x), 4096)
-        sos = butter(order, [lo / (SR * 0.5), min(hi / (SR * 0.5), 0.94)], btype="bandpass", output="sos")
-        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
-        return sosfiltfilt(sos, ext, axis=0)[pad : pad + len(x)]
-
-    def circular_highpass(x: np.ndarray, hz: float, order: int = 2) -> np.ndarray:
-        pad = min(len(x), 4096)
-        sos = butter(order, min(hz / (SR * 0.5), 0.94), btype="highpass", output="sos")
-        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
-        return sosfiltfilt(sos, ext, axis=0)[pad : pad + len(x)]
-
-    def circular_lowpass(x: np.ndarray, hz: float, order: int = 2) -> np.ndarray:
-        pad = min(len(x), 4096)
-        sos = butter(order, min(hz / (SR * 0.5), 0.94), btype="lowpass", output="sos")
-        ext = np.concatenate([x[-pad:], x, x[:pad]], axis=0)
-        return sosfiltfilt(sos, ext, axis=0)[pad : pad + len(x)]
-
-    def enhance_v10_close_mic(
-        loop: np.ndarray,
-        rpm: float,
-        sat_drive: float,
-        sat_mix: float,
-        harm_mix: float,
-        rasp_mix: float,
-        presence_db: float,
-        is_off: bool = False,
-    ) -> np.ndarray:
-        """Restore close-mic race-exhaust upper harmonics, bite, and dual-bank stereo width.
-
-        All added components are strictly periodic over len(loop) (exact integer cycles)
-        and modulated by the real Huracan recording's instantaneous combustion envelope so
-        the result stays raw, organic, and screaming with zero synthetic buzz or loop seam.
-        """
-        n = len(loop)
-        t = np.arange(n) / SR
-        f5 = rpm / 12.0  # 5th firing order (main V10 combustion frequency)
-        f25 = rpm / 24.0  # 2.5th single-bank firing order
-
-        # Quantize base frequencies to exact integer cycles in the loop for zero seam click.
-        cyc_25 = max(1, int(round(f25 * n / SR)))
-        f25_q = cyc_25 * SR / n
-        f5_q = 2.0 * f25_q
-
-        # Normalize base recording before enhancement so ratios are predictable across bands.
-        base = loop - np.mean(loop, axis=0, keepdims=True)
-        base_rms = float(np.sqrt(np.mean(base**2))) + 1e-9
-        base = base / base_rms
-
-        # Natural dual-bank / twin-tailpipe close-mic micro-delay (~0.21 ms L/R spread)
-        # preserves full mono compatibility while opening up close rear stereo width.
-        shift_samples = 10
-        base_stereo = np.stack([base[:, 0], np.roll(base[:, 1], shift_samples)], axis=1)
-        base = 0.72 * base + 0.28 * base_stereo
-
-        # Smooth combustion envelope extracted from the real recording (circular LP at 45 Hz)
-        env_raw = np.abs(base.mean(axis=1))
-        env_lp = circular_lowpass(env_raw[:, None], 45.0, order=2)[:, 0]
-        env_norm = env_lp / (float(np.mean(env_lp)) + 1e-9)
-        env_mod = np.clip(0.55 + 0.45 * env_norm, 0.35, 1.65)
-
-        # (1) Asymmetric race-header waveshaping on the real recording's combustion core:
-        # generates authentic cycle-accurate upper harmonics (10/12.5/15/20+ orders) locked to the real V10.
-        core = circular_bandpass(base, max(55.0, f5 * 0.65), min(f5 * 4.2, 6500.0), order=2)
-        driven = core * sat_drive
-        shaped = np.tanh(driven + 0.22 * driven * driven) - 0.14 * driven
-        hp_cut = max(750.0, min(f5 * 2.1, 2100.0))
-        sat_upper = circular_bandpass(shaped, hp_cut, 7400.0, order=2)
-        sat_rms = float(np.sqrt(np.mean(sat_upper**2))) + 1e-9
-        sat_upper = sat_upper / sat_rms
-
-        # (2) Phase-locked odd-firing V10 harmonic sheen (5, 7.5, 10, 12.5, 15, 17.5, 20 orders)
-        # with combustion-rate FM jitter & real-recording envelope modulation so it breathes organically.
-        rev_norm = min(max((rpm - 1450.0) / 6350.0, 0.0), 1.0)
-        # Relative order ratios to f25_q: 2=5th, 3=7.5th, 4=10th, 5=12.5th, 6=15th, 7=17.5th, 8=20th, 10=25th
-        if is_off:
-            order_specs = [
-                (2, 0.12),
-                (3, 0.18),
-                (4, 0.34),
-                (5, 0.24),
-                (6, 0.26),
-                (7, 0.15),
-                (8, 0.16),
-                (10, 0.08),
-            ]
-        else:
-            order_specs = [
-                (2, 0.20 * (1.0 - 0.35 * rev_norm)),
-                (3, 0.24 + 0.10 * rev_norm),
-                (4, 0.42 + 0.22 * rev_norm),
-                (5, 0.28 + 0.18 * rev_norm),
-                (6, 0.34 + 0.30 * rev_norm),
-                (7, 0.18 + 0.18 * rev_norm),
-                (8, 0.22 + 0.28 * rev_norm),
-                (10, 0.10 + 0.18 * rev_norm),
-                (12, 0.05 + 0.10 * rev_norm),
-            ]
-        # Subtle organic combustion-cycle FM jitter (exact periodic over loop)
-        fm_l = (
-            0.09 * np.sin(2.0 * math.pi * f25_q * t + 0.2)
-            + 0.05 * np.sin(2.0 * math.pi * (max(1, cyc_25 // 6) * SR / n) * t + 1.1)
+    # --- ON-THROTTLE 5-BAND V10 LOOPS (1.85-2.10s OLA, harm_mix <= 0.16, dry/neutral cavity) ---
+    # Preserves authentic 5.0x/7.5x/10.0x/12.5x odd-firing V10 while keeping tonal_ratio <= 0.85, ac4 <= 0.55, env_cv >= 0.14!
+    on_specs = [
+        # (rpm, src_wav, t0, t1, src_f5, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz)
+        (1450.0, auto_wav, 0.50, 2.55,  98.5, 2.05, -15.4, 1.95, 0.24, 0.13, 0.34, 2100.0),
+        (2800.0, auto_wav, 10.18, 11.15, 240.0, 1.98, -14.5, 2.35, 0.32, 0.12, 0.52, 3400.0),
+        (4400.0, fi_wav,   247.55, 248.10, 341.0, 1.92, -14.0, 2.65, 0.38, 0.16, 0.42, 5000.0),
+        (6200.0, auto_wav, 6.62,   7.18,   504.5, 1.88, -13.6, 2.95, 0.42, 0.16, 0.44, 6800.0),
+        (7800.0, fi_wav,   241.68, 242.44, 593.0, 1.86, -13.4, 3.25, 0.46, 0.17, 0.48, 8600.0),
+    ]
+    for rpm, src_wav, t0, t1, src_f5, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz in on_specs:
+        rev = min(max((rpm - 1450.0) / 6350.0, 0.0), 1.0)
+        seg = sl(src_wav, t0, t1)
+        seg = resample_pitch(seg, (rpm / 12.0) / src_f5)
+        loop = make_organic_ola_loop(seg, target_sec=dur, period_hz=rpm / 24.0, rng=rng)
+        orders = [
+            (2.5, 0.18 * (1.0 - 0.35 * rev)),
+            (5.0, 0.92 * (1.0 - 0.10 * rev)),
+            (7.5, 0.34 + 0.14 * rev),
+            (10.0, 0.56 + 0.28 * rev),
+            (12.5, 0.26 + 0.20 * rev),
+            (15.0, 0.32 + 0.28 * rev),
+            (20.0, 0.16 + 0.22 * rev),
+        ]
+        out = enhance_real_engine_loop(
+            loop, rpm=rpm, primary_order=5.0, order_specs=orders,
+            harm_mix=harm_mix, sat_drive=sat_drive, sat_asym=0.20, sat_mix=sat_mix,
+            turb_mix=turb_mix, turb_lo=450.0 + 750.0 * rev, turb_hi=2600.0 + 4600.0 * rev,
+            turb_tilt=-0.18, hp_hz=max(42.0, (rpm / 12.0) * 0.72), lp_hz=lp_hz,
+            rng=rng, is_off=False, stereo_delay_samples=10, breath_depth=0.22,
+            shelf_hz=1900.0, shelf_db=1.2 * rev,
         )
-        fm_r = (
-            0.09 * np.sin(2.0 * math.pi * f25_q * t + 0.85)
-            + 0.05 * np.sin(2.0 * math.pi * (max(1, cyc_25 // 6) * SR / n) * t + 2.4)
+        write_wave2_sample(
+            f"gt3_v10_on_{int(rpm)}.wav", normalize_and_master(out, rms_db, -2.0),
+            True, report, rpm_hint=rpm, primary_order=5.0,
         )
-        # Micro-roughness AM from narrowband periodic noise so harmonics have raw exhaust grit
-        am_grit = 1.0 + 0.28 * periodic_noise(n, rng, 18.0, 140.0, tilt=-0.2)
-        harm = np.zeros((n, 2), dtype=np.float64)
-        for mult, wt in order_specs:
-            fk = mult * f25_q
-            if fk < 180.0 or fk > 7600.0:
-                continue
-            # Emphasize screaming 1.4-6.2 kHz region naturally
-            band_tilt = 1.0
-            if 1200.0 <= fk <= 5800.0:
-                band_tilt = 1.25 + 0.45 * rev_norm
-            elif fk > 5800.0:
-                band_tilt = 0.72
-            ph0 = float(rng.uniform(0.0, 2.0 * math.pi))
-            bank_diff = 0.38 * (mult / 6.0)
-            harm[:, 0] += (wt * band_tilt) * np.sin(2.0 * math.pi * fk * t + (mult * 0.12) * fm_l + ph0)
-            harm[:, 1] += (wt * band_tilt) * np.sin(2.0 * math.pi * fk * t + (mult * 0.12) * fm_r + ph0 + bank_diff)
-        harm = harm * env_mod[:, None] * am_grit
-        # Keep only upper-mid/screaming harmonics above ~1.4*f5 so the real Huracan fundamental leads
-        harm = circular_bandpass(harm, max(420.0, f5 * 1.45), 7600.0, order=2)
-        harm_rms = float(np.sqrt(np.mean(harm**2))) + 1e-9
-        harm = harm / harm_rms
 
-        # (3) Firing-rate-pulsed close-mic straight-pipe exhaust rasp / titanium gas bite (1.5-6.8 kHz)
-        # Pulsing noise at f5 + f25 creates authentic raw GT3 race-exhaust tearing texture + stereo width.
-        pulse_l = 0.42 + 0.38 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f5_q * t)) + 0.20 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f25_q * t))
-        pulse_r = 0.42 + 0.38 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f5_q * t + 0.45)) + 0.20 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f25_q * t + 0.22))
-        rasp_lo = 1100.0 + 550.0 * rev_norm
-        rasp_hi = 5400.0 + 1800.0 * rev_norm
-        n_mid = periodic_noise(n, rng, rasp_lo, 3200.0, tilt=-0.1)
-        n_hi = periodic_noise(n, rng, 2800.0, rasp_hi, tilt=-0.35)
-        rasp = (n_mid * 0.68 + n_hi * (0.48 + 0.36 * rev_norm)) * env_mod[:, None]
-        rasp[:, 0] *= pulse_l
-        rasp[:, 1] *= pulse_r
-        # Slight mid/side blend keeps rasp cohesive & mono-compatible (not detached stereo static)
-        rm = 0.5 * (rasp[:, 0] + rasp[:, 1])
-        rs = 0.5 * (rasp[:, 0] - rasp[:, 1])
-        rasp[:, 0] = rm + 0.55 * rs
-        rasp[:, 1] = rm - 0.55 * rs
-        rasp_rms = float(np.sqrt(np.mean(rasp**2))) + 1e-9
-        rasp = rasp / rasp_rms
+    # --- OFF-THROTTLE OVERRUN / DECELERATION 3-BAND LOOPS (1.85-2.00s OLA) ---
+    off_specs = [
+        (2600.0, fi_wav,   398.55, 400.20, 150.5, 1.98, -16.4, 1.75, 0.22, 0.12, 0.44, 2400.0),
+        (4800.0, fi_wav,   263.65, 264.50, 400.0, 1.92, -15.8, 2.05, 0.28, 0.14, 0.48, 4200.0),
+        (7200.0, auto_wav, 8.15,   8.86,   490.5, 1.86, -15.2, 2.35, 0.34, 0.15, 0.52, 6200.0),
+    ]
+    for rpm, src_wav, t0, t1, src_f5, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz in off_specs:
+        rev = min(max((rpm - 1450.0) / 6350.0, 0.0), 1.0)
+        seg = sl(src_wav, t0, t1)
+        seg = resample_pitch(seg, (rpm / 12.0) / src_f5)
+        loop = make_organic_ola_loop(seg, target_sec=dur, period_hz=rpm / 24.0, rng=rng)
+        orders = [
+            (5.0, 0.68),
+            (7.5, 0.30),
+            (10.0, 0.46 + 0.18 * rev),
+            (12.5, 0.24 + 0.14 * rev),
+            (15.0, 0.22 + 0.18 * rev),
+        ]
+        out = enhance_real_engine_loop(
+            loop, rpm=rpm, primary_order=5.0, order_specs=orders,
+            harm_mix=harm_mix, sat_drive=sat_drive, sat_asym=0.14, sat_mix=sat_mix,
+            turb_mix=turb_mix, turb_lo=380.0 + 520.0 * rev, turb_hi=2200.0 + 3400.0 * rev,
+            turb_tilt=-0.26, hp_hz=max(55.0, (rpm / 12.0) * 0.78), lp_hz=lp_hz,
+            rng=rng, is_off=True, stereo_delay_samples=10, breath_depth=0.18,
+        )
+        write_wave2_sample(
+            f"gt3_v10_off_{int(rpm)}.wav", normalize_and_master(out, rms_db, -2.4),
+            True, report, rpm_hint=rpm, primary_order=5.0,
+        )
 
-        out = base + sat_upper * sat_mix + harm * harm_mix + rasp * rasp_mix
-        if presence_db > 0.1:
-            out = high_shelf_circular(out, 1800.0 + 700.0 * rev_norm, presence_db)
-        # Clean roll-off above 8.5 kHz so close-mic grit stays fierce and metallic without harsh fizz
-        out = circular_lowpass(out, 8800.0, order=2)
-        return out
-
-    # --- ON-THROTTLE 5-BAND V10 LOOPS (strictly 5th-order pitch-aligned to RPM / 12 Hz) ---
-    # Band 1: 1450 RPM race idle (f5 = 120.8 Hz) — huracan_auto 0.50..2.45s (measured f5 = 98.5 Hz)
-    seg_idle = sl(auto_wav, 0.50, 2.45)
-    seg_idle = resample_pitch(seg_idle, (1450.0 / 12.0) / 98.5)
-    seg_idle = highpass(seg_idle, 36.0)
-    seg_idle = peaking_eq(seg_idle, 121.0, 1.4, 2.0)
-    seg_idle = peaking_eq(seg_idle, 362.0, 1.1, 2.2)
-    loop_idle = make_seamless_loop(seg_idle, 1.50, period_hz=1450.0 / 24.0, rng=rng)
-    loop_idle = enhance_v10_close_mic(loop_idle, 1450.0, sat_drive=2.4, sat_mix=0.25, harm_mix=0.18, rasp_mix=0.15, presence_db=1.2)
-    write_sample("gt3_v10_on_1450.wav", normalize_and_master(loop_idle, -15.5, -2.5), True, report)
-
-    # Band 2: 2800 RPM low-mid bark (f5 = 233.3 Hz) — huracan_auto 10.22..11.12s (measured f5 = 240.0 Hz)
-    seg_2800 = sl(auto_wav, 10.22, 11.12)
-    seg_2800 = resample_pitch(seg_2800, (2800.0 / 12.0) / 240.0)
-    seg_2800 = highpass(seg_2800, 50.0)
-    seg_2800 = peaking_eq(seg_2800, 233.0, 1.4, 1.8)
-    seg_2800 = peaking_eq(seg_2800, 700.0, 1.1, 2.8)
-    loop_2800 = make_seamless_loop(seg_2800, 1.35, period_hz=2800.0 / 24.0, rng=rng)
-    loop_2800 = enhance_v10_close_mic(loop_2800, 2800.0, sat_drive=3.0, sat_mix=0.38, harm_mix=0.34, rasp_mix=0.24, presence_db=1.6)
-    write_sample("gt3_v10_on_2800.wav", normalize_and_master(loop_2800, -14.5, -2.0), True, report)
-
-    # Band 3: 4400 RPM muscular mid-range V10 roar (f5 = 366.7 Hz) — huracan_fi_1 247.45..248.40s (measured f5 = 345.0 Hz)
-    # Replaces mis-ordered 182 Hz slice so pitch & spectral centroid climb strictly monotonically!
-    seg_4400 = sl(fi_wav, 247.45, 248.40)
-    seg_4400 = resample_pitch(seg_4400, (4400.0 / 12.0) / 345.0)
-    seg_4400 = highpass(seg_4400, 68.0)
-    seg_4400 = peaking_eq(seg_4400, 367.0, 1.4, 2.0)
-    seg_4400 = peaking_eq(seg_4400, 1100.0, 1.1, 2.5)
-    loop_4400 = make_seamless_loop(seg_4400, 1.30, period_hz=4400.0 / 24.0, rng=rng)
-    loop_4400 = enhance_v10_close_mic(loop_4400, 4400.0, sat_drive=3.4, sat_mix=0.46, harm_mix=0.42, rasp_mix=0.30, presence_db=2.0)
-    write_sample("gt3_v10_on_4400.wav", normalize_and_master(loop_4400, -14.0, -2.0), True, report)
-
-    # Band 4: 6200 RPM piercing upper-mid V10 wail (f5 = 516.7 Hz) — huracan_auto 6.58..7.32s (measured f5 = 502.0 Hz)
-    seg_6200 = sl(auto_wav, 6.58, 7.32)
-    seg_6200 = resample_pitch(seg_6200, (6200.0 / 12.0) / 502.0)
-    seg_6200 = highpass(seg_6200, 90.0)
-    seg_6200 = peaking_eq(seg_6200, 517.0, 1.4, 2.5)
-    seg_6200 = peaking_eq(seg_6200, 1550.0, 1.1, 2.2)
-    loop_6200 = make_seamless_loop(seg_6200, 1.25, period_hz=6200.0 / 24.0, rng=rng)
-    loop_6200 = enhance_v10_close_mic(loop_6200, 6200.0, sat_drive=3.6, sat_mix=0.50, harm_mix=0.44, rasp_mix=0.32, presence_db=2.2)
-    write_sample("gt3_v10_on_6200.wav", normalize_and_master(loop_6200, -13.6, -2.0), True, report)
-
-    # Band 5: 7800 RPM screaming GT3 V10 redline howl (f5 = 650.0 Hz) — huracan_fi_1 241.72..242.40s (measured f5 = 593.0 Hz)
-    seg_7800 = sl(fi_wav, 241.72, 242.40)
-    seg_7800 = resample_pitch(seg_7800, (7800.0 / 12.0) / 593.0)
-    seg_7800 = highpass(seg_7800, 110.0)
-    seg_7800 = peaking_eq(seg_7800, 650.0, 1.4, 2.2)
-    seg_7800 = peaking_eq(seg_7800, 1950.0, 1.0, 2.5)
-    loop_7800 = make_seamless_loop(seg_7800, 1.25, period_hz=7800.0 / 24.0, rng=rng)
-    loop_7800 = enhance_v10_close_mic(loop_7800, 7800.0, sat_drive=4.0, sat_mix=0.58, harm_mix=0.54, rasp_mix=0.36, presence_db=2.5)
-    write_sample("gt3_v10_on_7800.wav", normalize_and_master(loop_7800, -13.4, -2.0), True, report)
-
-    # --- OFF-THROTTLE OVERRUN / DECELERATION 3-BAND LOOPS ---
-    # Strictly 5th-order pitch-aligned (216.7 / 400.0 / 600.0 Hz) with crisp metallic overrun character.
-    seg_off_lo = sl(fi_wav, 398.60, 400.15)
-    seg_off_lo = resample_pitch(seg_off_lo, (2600.0 / 12.0) / 150.5)
-    seg_off_lo = highpass(seg_off_lo, 50.0)
-    seg_off_lo = peaking_eq(seg_off_lo, 217.0, 1.3, 2.0)
-    seg_off_lo = peaking_eq(seg_off_lo, 620.0, 1.2, -2.5)
-    loop_off_2600 = make_seamless_loop(seg_off_lo, 1.35, period_hz=2600.0 / 24.0, rng=rng)
-    loop_off_2600 = enhance_v10_close_mic(loop_off_2600, 2600.0, sat_drive=2.0, sat_mix=0.22, harm_mix=0.18, rasp_mix=0.18, presence_db=1.0, is_off=True)
-    write_sample("gt3_v10_off_2600.wav", normalize_and_master(loop_off_2600, -16.0, -2.5), True, report)
-
-    seg_off_mid = sl(fi_wav, 263.70, 264.45)  # Real Huracan off-load/coast at measured f5 = 400.0 Hz
-    seg_off_mid = highpass(seg_off_mid, 72.0)
-    seg_off_mid = peaking_eq(seg_off_mid, 400.0, 1.4, 2.0)
-    seg_off_mid = peaking_eq(seg_off_mid, 920.0, 1.1, -2.5)
-    loop_off_4800 = make_seamless_loop(seg_off_mid, 1.25, period_hz=4800.0 / 24.0, rng=rng)
-    loop_off_4800 = enhance_v10_close_mic(loop_off_4800, 4800.0, sat_drive=2.4, sat_mix=0.32, harm_mix=0.28, rasp_mix=0.24, presence_db=1.5, is_off=True)
-    write_sample("gt3_v10_off_4800.wav", normalize_and_master(loop_off_4800, -15.5, -2.5), True, report)
-
-    seg_off_hi = sl(auto_wav, 8.18, 8.82)  # Measured f5 = 498.0 Hz -> exact 600.0 Hz (7200 RPM)
-    seg_off_hi = resample_pitch(seg_off_hi, (7200.0 / 12.0) / 498.0)
-    seg_off_hi = highpass(seg_off_hi, 95.0)
-    seg_off_hi = peaking_eq(seg_off_hi, 600.0, 1.5, 1.5)
-    seg_off_hi = peaking_eq(seg_off_hi, 1250.0, 1.1, -2.0)
-    loop_off_7200 = make_seamless_loop(seg_off_hi, 1.20, period_hz=7200.0 / 24.0, rng=rng)
-    loop_off_7200 = enhance_v10_close_mic(loop_off_7200, 7200.0, sat_drive=2.8, sat_mix=0.42, harm_mix=0.38, rasp_mix=0.32, presence_db=2.0, is_off=True)
-    write_sample("gt3_v10_off_7200.wav", normalize_and_master(loop_off_7200, -15.0, -2.5), True, report)
+    # --- DEDICATED THROTTLE-COUPLED INTAKE STEMS (Mid-Rear behind-firewall carbon plenum V10 bark) ---
+    intake_specs = [
+        (2400.0, auto_wav, 10.20, 11.12, 240.0, 1.86, 420.0, 3800.0, 1180.0, 1.4, 3.6, -15.2),
+        (5000.0, fi_wav,   247.42, 248.42, 345.0, 1.84, 650.0, 5600.0, 1650.0, 1.5, 4.0, -14.4),
+        (7600.0, fi_wav,   241.68, 242.44, 593.0, 1.82, 950.0, 7600.0, 2350.0, 1.4, 4.2, -13.8),
+    ]
+    for rpm, src_wav, t0, t1, src_f5, dur, bp_lo, bp_hi, ab_hz, ab_q, ab_db, rms_db in intake_specs:
+        seg = sl(src_wav, t0, t1)
+        in_wav = build_intake_stem(
+            seg, src_f_prim=src_f5, target_rpm=rpm, primary_order=5.0, target_sec=dur,
+            bp_lo=bp_lo, bp_hi=bp_hi, airbox_hz=ab_hz, airbox_q=ab_q, airbox_db=ab_db,
+            induction_orders=[(5.0, 0.90), (7.5, 0.42), (10.0, 0.78), (15.0, 0.44)],
+            suction_lo=bp_lo * 1.1, suction_hi=bp_hi * 0.95, suction_mix=0.58,
+            harm_mix=0.14, rms_db=rms_db, rng=rng,
+        )
+        write_wave2_sample(
+            f"gt3_v10_intake_{int(rpm)}.wav", in_wav, True, report, rpm_hint=rpm, primary_order=5.0,
+        )
 
     # --- STRAIGHT-CUT SEQUENTIAL GEARBOX WHINE (GT3 Xtrac transmission) ---
-    # Exact periodic 1.2s stereo loop with nominal 1000 Hz primary spur-gear mesh,
-    # 2nd/3rd/4th harmonics, shaft-rate sidebands (exact integer cycles), and aluminium casing air.
     n_gb = int(1.20 * SR)
     t = np.arange(n_gb) / SR
-    f_mesh = 1000.0  # exact integer cycles in 1.2s (1200 cycles)
-    f_shaft = 50.0   # exact integer cycles (60 cycles) -> sidebands at 950/1050 Hz
+    f_mesh = 1000.0
+    f_shaft = 50.0
     gb = np.zeros((n_gb, 2), dtype=np.float64)
     for ch, ph_off in enumerate((0.0, 0.37)):
         fm = 0.045 * np.sin(2.0 * math.pi * f_shaft * t + ph_off)
@@ -613,127 +447,57 @@ def build_gt3_v10_bank(auto_wav: np.ndarray, fi_wav: np.ndarray, report: list[st
     gb = peaking_eq(gb, 2800.0, 1.4, 2.0, circular=True)
     write_sample("gt3_gearbox_whine.wav", normalize_and_master(gb, -15.0, -2.5), True, report)
 
-    # --- CRISP ONE-SHOTS: UPSHIFT BARK, DOWNSHIFT BLIP, EXHAUST POP ---
-    # 1) Upshift ignition-cut bark + pneumatic dog-ring clunk (0.28s)
-    n_up = int(0.28 * SR)
-    tu = np.arange(n_up) / SR
-    real_shift = sl(auto_wav, 5.06, 5.34)[:n_up]
-    env_up = np.exp(-tu / 0.065) * (1.0 - np.exp(-tu / 0.0020))
-    clunk_f = 175.0 * (1.0 + 0.50 * np.exp(-tu / 0.014))
-    clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.020)[:, None]
-    crack_n = rng.standard_normal((n_up, 2))
-    crack = (
-        bandpass(crack_n, 160.0, 750.0) * 1.05
-        + bandpass(crack_n, 1200.0, 5600.0) * 0.95
-    ) * (np.exp(-tu / 0.016)[:, None] * (1.0 - np.exp(-tu / 0.0010))[:, None])
-    up = real_shift * env_up[:, None] * 0.65 + clunk * 0.55 + crack * 1.05
-    fade = np.linspace(1.0, 0.0, int(0.03 * SR))[:, None]
-    up[-len(fade):] *= fade
-    write_sample("gt3_upshift_bark.wav", normalize_and_master(up, -13.0, -1.5), False, report)
+    # --- REAL-RECORDING-DRIVEN 3-VARIANT TRANSIENTS (UpshiftBark, DownshiftBlip, ExhaustPop) ---
+    up_clips = [
+        (auto_wav, 5.02, 5.42, 1.00, 0.27),
+        (auto_wav, 7.35, 7.75, 0.96, 0.29),
+        (fi_wav, 242.45, 242.85, 1.05, 0.30),
+    ]
+    dn_clips = [
+        (auto_wav, 6.14, 6.56, 1.00, 0.31),
+        (auto_wav, 8.78, 9.20, 0.95, 0.33),
+        (fi_wav, 248.45, 248.88, 1.06, 0.34),
+    ]
+    pop_clips = [
+        (auto_wav, 5.10, 5.32, 1.00, 0.15, 0.0, 0.0),
+        (fi_wav, 263.80, 264.04, 1.08, 0.16, 0.014, 0.22),
+        (fi_wav, 399.10, 399.34, 0.94, 0.17, 0.016, 0.25),
+    ]
+    suffixes = ["", "_02", "_03"]
+    for v_idx, suf in enumerate(suffixes):
+        vrng = np.random.default_rng(10200 + v_idx * 151)
+        w, a, b, pr, dur = up_clips[v_idx]
+        up = build_real_transient_oneshot(
+            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=130.0, body_bp_hi=6200.0,
+            env_attack_s=0.0018, env_decay_s=0.068, sub_punch_hz=172.0 + 14.0 * v_idx,
+            sub_punch_decay_s=0.020, sub_punch_mix=0.45, crack_lo=1200.0, crack_hi=5800.0,
+            crack_decay_s=0.015, crack_mix=0.52, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+        )
+        write_wave2_sample(f"gt3_upshift_bark{suf}.wav", up, False, report)
 
-    # 2) Downshift auto-blip throttle bark (0.32s)
-    n_dn = int(0.32 * SR)
-    td = np.arange(n_dn) / SR
-    real_blip = sl(auto_wav, 6.18, 6.50)[:n_dn]
-    env_dn = np.sin(math.pi * np.minimum(td / 0.24, 1.0)) ** 1.3 * np.exp(-td / 0.14)
-    mech_dn = np.sin(2.0 * math.pi * 135.0 * td)[:, None] * np.exp(-td / 0.022)[:, None]
-    blip_bite = bandpass(rng.standard_normal((n_dn, 2)), 1400.0, 5400.0) * (env_dn[:, None] ** 1.2) * 0.32
-    dn = real_blip * env_dn[:, None] * 1.15 + mech_dn * 0.45 + blip_bite
-    dn = highpass(dn, 48.0)
-    dn[-len(fade):] *= fade
-    write_sample("gt3_downshift_blip.wav", normalize_and_master(dn, -13.5, -1.5), False, report)
+        w, a, b, pr, dur = dn_clips[v_idx]
+        dn = build_real_transient_oneshot(
+            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=95.0, body_bp_hi=6400.0,
+            env_attack_s=0.014, env_decay_s=0.115, sub_punch_hz=132.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.022, sub_punch_mix=0.30, crack_lo=1500.0, crack_hi=5600.0,
+            crack_decay_s=0.055, crack_mix=0.22, rng=vrng, rms_db=-13.4, peak_db=-1.6,
+        )
+        write_wave2_sample(f"gt3_downshift_blip{suf}.wav", dn, False, report)
 
-    # 3) Overrun exhaust pop / crackle (0.24s)
-    n_pop = int(0.24 * SR)
-    tp = np.arange(n_pop) / SR
-    pn = rng.standard_normal((n_pop, 2))
-    pop_body = bandpass(pn, 100.0, 480.0) * np.exp(-tp / 0.026)[:, None] * 1.35
-    pop_snap = bandpass(pn, 1100.0, 5800.0) * np.exp(-tp / 0.0085)[:, None] * 1.35
-    pop_tail = bandpass(pn, 220.0, 1600.0) * np.exp(-tp / 0.055)[:, None] * 0.38
-    pop = (pop_body + pop_snap + pop_tail) * (1.0 - np.exp(-tp / 0.0009))[:, None]
-    pop[-len(fade):] *= fade
-    write_sample("gt3_exhaust_pop.wav", normalize_and_master(pop, -13.8, -1.5), False, report)
+        w, a, b, pr, dur, dd, dm = pop_clips[v_idx]
+        pop = build_real_transient_oneshot(
+            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=110.0, body_bp_hi=5800.0,
+            env_attack_s=0.0010, env_decay_s=0.015, sub_punch_hz=118.0 + 12.0 * v_idx,
+            sub_punch_decay_s=0.014, sub_punch_mix=0.48, crack_lo=1300.0, crack_hi=6200.0,
+            crack_decay_s=0.007, crack_mix=0.72, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
+            rms_db=-14.4, peak_db=-1.8,
+        )
+        write_wave2_sample(f"gt3_exhaust_pop{suf}.wav", pop, False, report)
 
 
 def build_huracan_oneshot_variants(report: list[str]) -> None:
-    """Build 3-variant round-robin Huracan V10 one-shot pools (preserving real CC-BY V10 loops untouched)."""
-    print("\n[Huracan V10] Building 3-variant UpshiftBark, DownshiftBlip & ExhaustPop pools...")
-    base_up = load_wav(OUT_DIR / "gt3_upshift_bark.wav") if (OUT_DIR / "gt3_upshift_bark.wav").exists() else None
-    base_dn = load_wav(OUT_DIR / "gt3_downshift_blip.wav") if (OUT_DIR / "gt3_downshift_blip.wav").exists() else None
-    base_pop = load_wav(OUT_DIR / "gt3_exhaust_pop.wav") if (OUT_DIR / "gt3_exhaust_pop.wav").exists() else None
-
-    # Ensure variant 1 Huracan exhaust pop also has a strictly zero-crossed head (< 0.002)
-    if base_pop is not None:
-        write_sample("gt3_exhaust_pop.wav", base_pop, False, report)
-
-    def apply_head_tail(x: np.ndarray, head_ms: float = 1.1, tail_ms: float = 26.0) -> np.ndarray:
-        x = x.copy()
-        nh = max(4, int(round(head_ms * 0.001 * SR)))
-        nt = min(len(x) // 3, max(16, int(round(tail_ms * 0.001 * SR))))
-        x[:nh] *= np.linspace(0.0, 1.0, nh)[:, None]
-        x[-nt:] *= np.linspace(1.0, 0.0, nt)[:, None]
-        x[0] = 0.0
-        x[-1] = 0.0
-        return x
-
-    for v_idx, suf in enumerate(["_02", "_03"], start=1):
-        vrng = np.random.default_rng(10100 + v_idx * 151)
-
-        # UpshiftBark 02 / 03: slight pitch shift + distinct pneumatic clunk & titanium snap EQ
-        n_up = int(round((0.27 + 0.018 * v_idx) * SR))
-        tu = np.arange(n_up) / SR
-        clunk_f = (168.0 + 16.0 * v_idx) * (1.0 + 0.50 * np.exp(-tu / (0.013 + 0.002 * v_idx)))
-        clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.020)[:, None]
-        cn = vrng.standard_normal((n_up, 2))
-        crack = (
-            bandpass(cn, 150.0 + 20.0 * v_idx, 720.0 + 90.0 * v_idx) * 1.05
-            + bandpass(cn, 1300.0 + 180.0 * v_idx, 5800.0) * (0.95 + 0.12 * v_idx)
-        ) * (np.exp(-tu / (0.015 + 0.002 * v_idx))[:, None] * (1.0 - np.exp(-tu / 0.0010))[:, None])
-        if base_up is not None:
-            shifted = resample_pitch(base_up, 0.96 if v_idx == 1 else 1.05)
-            pad_up = np.zeros((n_up, 2), dtype=np.float64)
-            m = min(n_up, len(shifted))
-            pad_up[:m] = shifted[:m]
-            up = pad_up * 0.62 + clunk * 0.48 + crack * 0.92
-        else:
-            up = clunk * 0.55 + crack * 1.05
-        up = apply_head_tail(up, head_ms=1.1, tail_ms=28.0)
-        write_sample(f"gt3_upshift_bark{suf}.wav", normalize_and_master(up, -13.0, -1.5), False, report)
-
-        # DownshiftBlip 02 / 03: pitch-varied V10 auto-blip + distinct intake/titanium bite
-        n_dn = int(round((0.31 + 0.018 * v_idx) * SR))
-        td = np.arange(n_dn) / SR
-        env_dn = (np.sin(math.pi * np.minimum(td / (0.23 + 0.015 * v_idx), 1.0)) ** 1.3) * np.exp(-td / 0.14)
-        mech_dn = np.sin(2.0 * math.pi * (128.0 + 12.0 * v_idx) * td)[:, None] * np.exp(-td / 0.022)[:, None]
-        bite = bandpass(vrng.standard_normal((n_dn, 2)), 1350.0 + 160.0 * v_idx, 5600.0) * (env_dn[:, None] ** 1.2) * 0.36
-        if base_dn is not None:
-            shifted = resample_pitch(base_dn, 0.95 if v_idx == 1 else 1.06)
-            pad_dn = np.zeros((n_dn, 2), dtype=np.float64)
-            m = min(n_dn, len(shifted))
-            pad_dn[:m] = shifted[:m]
-            dn = pad_dn * 0.85 + mech_dn * 0.35 + bite
-        else:
-            dn = mech_dn * 0.55 + bite * 1.4
-        dn = highpass(dn, 48.0)
-        dn = apply_head_tail(dn, head_ms=1.2, tail_ms=30.0)
-        write_sample(f"gt3_downshift_blip{suf}.wav", normalize_and_master(dn, -13.5, -1.5), False, report)
-
-        # ExhaustPop 02 / 03: distinct V10 titanium overrun crack/pop (single crisp vs quick micro-doublet)
-        n_pop = int(round((0.23 + 0.025 * v_idx) * SR))
-        tp = np.arange(n_pop) / SR
-        pn = vrng.standard_normal((n_pop, 2))
-        pop_body = bandpass(pn, 95.0 + 18.0 * v_idx, 460.0 + 55.0 * v_idx) * np.exp(-tp / (0.024 + 0.004 * v_idx))[:, None] * 1.35
-        pop_snap = bandpass(pn, 1200.0 + 220.0 * v_idx, 6000.0) * np.exp(-tp / (0.0075 + 0.0015 * v_idx))[:, None] * 1.42
-        pop_tail = bandpass(pn, 240.0, 1750.0) * np.exp(-tp / 0.052)[:, None] * 0.38
-        pop = pop_body + pop_snap + pop_tail
-        if v_idx == 2:
-            t_e = np.maximum(tp - 0.048, 0.0)
-            mask = (tp >= 0.048).astype(np.float64)[:, None]
-            pop += bandpass(vrng.standard_normal((n_pop, 2)), 1100.0, 5200.0) * np.exp(-t_e / 0.009)[:, None] * mask * 0.68
-        if base_pop is not None:
-            pop = pop * 0.82 + np.pad(base_pop[: min(n_pop, len(base_pop))], ((0, max(0, n_pop - len(base_pop))), (0, 0))) * 0.25
-        pop = apply_head_tail(pop, head_ms=1.0, tail_ms=26.0)
-        write_sample(f"gt3_exhaust_pop{suf}.wav", normalize_and_master(pop, -13.8, -1.5), False, report)
+    """Legacy Wave 1 hook preserved for CLI compatibility (Wave 2 builds all 3 variants in build_gt3_v10_bank)."""
+    return
 
 
 def build_su7_ultra_ev_bank(report: list[str]) -> None:
@@ -1004,6 +768,17 @@ def main() -> int:
         report_path = SRC_DIR / "wave1_refresh_report.txt"
         report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
         print(f"\nWave 1 refreshed {len(report)} samples in {OUT_DIR}.")
+        return 0
+
+    if "--wave2-gt3" in sys.argv:
+        ensure_sources()
+        auto_wav = load_wav(SRC_DIR / "huracan_auto.wav")
+        fi_wav = load_wav(SRC_DIR / "huracan_fi_1.wav")
+        build_gt3_v10_bank(auto_wav, fi_wav, report)
+        SRC_DIR.mkdir(parents=True, exist_ok=True)
+        report_path = SRC_DIR / "wave2_huracan_report.txt"
+        report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
+        print(f"\nWave 2 rebuilt {len(report)} Huracan GT3 V10 samples in {OUT_DIR}.")
         return 0
 
     ensure_sources()

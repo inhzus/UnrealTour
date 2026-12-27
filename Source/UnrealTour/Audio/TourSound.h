@@ -222,9 +222,10 @@ private:
     // Round-robin variation cursors for sample groups.
     uint32 GroupCursors[NumSampleGroups] = {};
 
-    // Loop playback cursors (double precision for drift-free long sessions; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
+    // Loop playback cursors (double precision for drift-free long sessions; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands/MaxIntakeBands).
     double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
     double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
+    double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
     double Gt3GearboxPos = 0.0;
     double Gt3TurboSpoolPos = 0.0;
 
@@ -245,7 +246,7 @@ private:
 
     // Drive envelopes and event detectors.
     float ShiftTime = 0.f, Cut = 0.f, Blip = 0.f, Lift = 0.f;
-    float Overrun = 0.f, LoadSmooth = 0.f;
+    float Overrun = 0.f, LoadSmooth = 0.f, FastThrottle = 0.f;
     float TurboBoost = 0.f, PrevTurboBoost = 0.f, TurboFlutterCooldown = 0.f;
     float RawTach = 950.f, RawThrottle = 0.f;
     float LimiterPhase = 0.f, LimiterCut = 0.f;

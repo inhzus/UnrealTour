@@ -430,6 +430,41 @@ bool FTourAudioBenchTest::RunTest(const FString&)
     RenderHoodCompare(TEXT("Wave1_AMG_V8_Hood"), TourSound::EVehicleProfile::GT3_V8_AMG, 6600.f, 7500.f);
     RenderHoodCompare(TEXT("Wave1_Porsche992_Hood"), TourSound::EVehicleProfile::GT3_Flat6, 8400.f, 9250.f);
 
+    // 9e. Wave 2 5-GT3 Throttle-Snap Intake + Pull Blind-Test Audition Clips (Chase -> Hood).
+    auto RenderWave2BlindClip = [&](const TCHAR* Name, TourSound::EVehicleProfile Prof, float MidRpm, float Redline)
+    {
+        Render(Name, 4.0, [&](TourSound::FFrame& F, double T)
+        {
+            Stem(F);
+            F.Profile = Prof;
+            F.bPhysicsGearbox = true;
+            F.RedlineRpm = Redline;
+            F.Gear = 4;
+            F.Hood = (T >= 2.0) ? 1.f : 0.f;
+            const double Local = (T >= 2.0) ? (T - 2.0) : T;
+            if (Local < 0.55)
+            {
+                F.Rpm = MidRpm; F.SpeedKph = 145.f; F.Throttle = 0.10f; F.ForwardG = -0.10f;
+            }
+            else if (Local < 1.55)
+            {
+                const float U = float((Local - 0.55) / 1.0);
+                F.Rpm = FMath::Lerp(MidRpm, Redline - 220.f, U);
+                F.SpeedKph = 145.f + 95.f * U;
+                F.Throttle = 1.0f; F.ForwardG = 0.78f;
+            }
+            else
+            {
+                F.Rpm = Redline - 900.f; F.SpeedKph = 215.f; F.Throttle = 0.0f; F.ForwardG = -0.75f;
+            }
+        });
+    };
+    RenderWave2BlindClip(TEXT("Wave2_Huracan_V10_BlindTest"), TourSound::EVehicleProfile::GT3_V10, 4800.f, 8600.f);
+    RenderWave2BlindClip(TEXT("Wave2_Porsche_992_BlindTest"), TourSound::EVehicleProfile::GT3_Flat6, 5200.f, 9250.f);
+    RenderWave2BlindClip(TEXT("Wave2_AMG_V8_BlindTest"), TourSound::EVehicleProfile::GT3_V8_AMG, 4200.f, 7500.f);
+    RenderWave2BlindClip(TEXT("Wave2_BMW_M4_TTI6_BlindTest"), TourSound::EVehicleProfile::GT3_TurboI6_BmwM4, 4100.f, 7200.f);
+    RenderWave2BlindClip(TEXT("Wave2_McLaren_720S_BlindTest"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 4600.f, 8200.f);
+
     // 10. Stage 1 full-load 8-bus + mixed-GT3 7-rival (V10 + Flat-6 + SU7) + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
     {
         TourSound::FVoice BenchVoice(Rate);

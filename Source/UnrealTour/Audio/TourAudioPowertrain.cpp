@@ -52,6 +52,8 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float Rpm = FMath::Clamp(State.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
     const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
     const float Thr = Unit(State.Throttle);
+    // Fast instantaneous throttle tracker (~7 ms response) drives dedicated intake throttle-snap before RPM climbs!
+    FastThrottle += SubFast * (Unit(FMath::Max(RawThrottle, 0.78f * Blip)) - FastThrottle);
     const float TargetLoad = Unit(Thr * (0.88f + 0.20f * FMath::Max(State.ForwardG, 0.f)) + 0.78f * Blip);
     LoadSmooth += SubSlow * (TargetLoad - LoadSmooth);
     const float OverrunWant = Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * Thr);
@@ -115,9 +117,10 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         }
     }
 
-    // Occasional overrun exhaust pops on high-RPM lift-off (physically attenuated behind the cabin in Hood view).
+    // Occasional overrun exhaust pops on high-RPM lift-off (suppressed during active ignition shift-cut,
+    // and physically attenuated behind the cabin in Hood view).
     PopCooldown = FMath::Max(0.f, PopCooldown - SubDt);
-    if (Overrun > 0.22f && Thr < 0.18f && PopCooldown <= 0.f)
+    if (Overrun > 0.22f && Thr < 0.18f && Cut < 0.25f && PopCooldown <= 0.f)
     {
         const float Prob = (0.65f + 2.2f * Overrun + 1.6f * Lift) * EngProf.ExhaustPopProbScale * SubDt;
         if (Rng.NextUnit() < Prob)
@@ -125,8 +128,9 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             const float HoodPopScale = FMath::Lerp(1.f,
                 FMath::Clamp((1.f - EngProf.RearExhaustHoodAtten) * EngProf.HoodMakeupGain * 1.4f, 0.25f, 0.85f),
                 Unit(State.Hood));
+            const float PopParity = FMath::Clamp(EngProf.EgoFormantMakeupGain * 1.15f, 0.45f, 1.0f);
             TriggerEgoOneShot(EngProf.ExhaustPopGroup, 0.86f + 0.28f * Rev + 0.08f * Rng.NextSigned(),
-                (0.42f + 0.28f * Overrun) * HoodPopScale, 0.50f);
+                (0.42f + 0.28f * Overrun) * HoodPopScale * PopParity, 0.50f);
             PopCooldown = 0.11f + 0.14f * FMath::Abs(Rng.NextSigned());
         }
     }
@@ -181,6 +185,31 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const FSample* OffSampleLo = bUseOff ? Bank->GetSample(EngProf.OffSamples[OffLo]) : nullptr;
     const FSample* OffSampleHi = bUseOff ? Bank->GetSample(EngProf.OffSamples[OffHi]) : nullptr;
     const FSample* GbSample = Bank->GetSample(EngProf.GearboxSample);
+
+    // Wave 2: Dedicated throttle-coupled intake stem band lookup (1 interpolated stereo pair per ego voice).
+    const int32 IntakeCount = FMath::Clamp(EngProf.IntakeCount, 0, FEngineAudioProfile::MaxIntakeBands);
+    int32 InHi = FMath::Max(0, IntakeCount - 1);
+    int32 InLo = 0;
+    float InWLo = 1.f, InWHi = 0.f;
+    double InPitch0 = 1.0, InPitch1 = 1.0;
+    const FSample* InSampleLo = nullptr;
+    const FSample* InSampleHi = nullptr;
+    if (IntakeCount > 0)
+    {
+        for (int32 I = 0; I < IntakeCount; ++I)
+        {
+            if (Rpm <= EngProf.IntakeRpms[I]) { InHi = I; break; }
+        }
+        InLo = FMath::Max(0, InHi - 1);
+        const float InSpan = FMath::Max(EngProf.IntakeRpms[InHi] - EngProf.IntakeRpms[InLo], 1.f);
+        const float InAlpha = (InLo == InHi) ? 0.f : Unit((Rpm - EngProf.IntakeRpms[InLo]) / InSpan);
+        InWLo = FMath::Cos(InAlpha * 0.5f * UE_PI);
+        InWHi = FMath::Sin(InAlpha * 0.5f * UE_PI);
+        InPitch0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InLo], 1.f), 0.55f, 1.50f)) * double(RateScale) * PitchJitter;
+        InPitch1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InHi], 1.f), 0.55f, 1.50f)) * double(RateScale) * PitchJitter;
+        InSampleLo = Bank->GetSample(EngProf.IntakeSamples[InLo]);
+        InSampleHi = (InHi != InLo) ? Bank->GetSample(EngProf.IntakeSamples[InHi]) : nullptr;
+    }
 
     const float OnWeight = FMath::Cos(OffMix * 0.5f * UE_PI);
     const float OffWeight = FMath::Sin(OffMix * 0.5f * UE_PI) * FMath::Lerp(1.f, EngProf.OffLoadGainScale, Overrun);
@@ -269,7 +298,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     }
 
     // Sub-block dynamic filter updates (recomputed only when parameter shifts > threshold -> minimal CPU!).
-    const float TargetExhaustLpHz = FMath::Max(1600.f, EngProf.ExhaustLpBaseHz - TurboBoost * EngProf.ExhaustLpBoostDropHz);
+    const float TargetExhaustLpHz = FMath::Max(1150.f, EngProf.ExhaustLpBaseHz - TurboBoost * EngProf.ExhaustLpBoostDropHz);
     if (FMath::Abs(TargetExhaustLpHz - PowertrainDsp.LastExhaustLpHz) > 35.f)
     {
         PowertrainDsp.ExhaustLp.SetLowPass(Rate, TargetExhaustLpHz, EngProf.ExhaustLpQ);
@@ -300,10 +329,18 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
 
     const float ExhaustRearScale = 1.f - EngProf.RearExhaustHoodAtten * HoodAmt;
     const float CabinBlend = EngProf.CabinLpWet * HoodAmt;
-    const float IntakeMix = HoodAmt * EngProf.IntakePresence * (0.42f + EngProf.IntakeLoadBoost * LoadSmooth);
+    const float IntakeMix = HoodAmt * EngProf.IntakePresence * (0.28f + 0.55f * EngProf.IntakeLoadBoost * LoadSmooth);
     const float HoodOutScale = FMath::Lerp(1.f, EngProf.HoodMakeupGain, HoodAmt);
     const float RoughDepth = EngProf.RoughnessAmpDepth * (1.25f - 0.35f * LoadSmooth);
     const float FarRoll = 1.f - 0.18f * Unit(State.Far);
+
+    // Non-linear instantaneous throttle-opening curve for dedicated Wave 2 intake stem layer.
+    const float IntakeOpen = EngProf.IntakeMinFloor
+        + (1.f - EngProf.IntakeMinFloor) * FMath::Pow(Unit(FastThrottle), EngProf.IntakeThrottleExp);
+    const float IntakePersp = FMath::Lerp(EngProf.IntakeChaseGain, EngProf.IntakeHoodGain, HoodAmt);
+    const float IntakeStemGain = IntakeOpen * IntakePersp * (0.36f + 0.64f * FMath::Pow(Rev, 0.65f))
+        * CutMul * EngProf.MasterEngineGain * EngProf.EgoFormantMakeupGain;
+    const bool bUseIntakeStem = (InSampleLo != nullptr && IntakeStemGain > 0.001f);
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
     // Consolidated AmbienceReverbBus wet send: matches bone-dry Hood (0.0), minimal Close (0.08),
@@ -366,15 +403,32 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.Formants[2].Process(EngL, EngR);
         PowertrainDsp.ExhaustLp.Process(EngL, EngR);
 
-        // Engine-placement perspective matrix (Front/Mid/Rear cabin occlusion + cavity resonance + load-coupled intake).
-        float OutEngL = EngL;
-        float OutEngR = EngR;
+        // Wave 2: Dedicated throttle-coupled intake stem (opens instantaneously & non-linearly with Throttle,
+        // weighted strongly in Hood perspective per front/mid/rear engine placement!).
+        float StemInL = 0.f, StemInR = 0.f;
+        if (bUseIntakeStem)
+        {
+            SampleLoopLinearStereo(*InSampleLo, Gt3IntakePos[InLo], InPitch0, StemInL, StemInR);
+            if (InSampleHi)
+            {
+                float I1L = 0.f, I1R = 0.f;
+                SampleLoopLinearStereo(*InSampleHi, Gt3IntakePos[InHi], InPitch1, I1L, I1R);
+                StemInL = StemInL * InWLo + I1L * InWHi;
+                StemInR = StemInR * InWLo + I1R * InWHi;
+            }
+            StemInL *= IntakeStemGain * Breath;
+            StemInR *= IntakeStemGain * Breath;
+        }
+
+        // Engine-placement perspective matrix (Front/Mid/Rear cabin occlusion + cavity resonance + dedicated intake stem).
+        float OutEngL = EngL + StemInL;
+        float OutEngR = EngR + StemInR;
         if (bUseHood)
         {
             float CabL = EngL, CabR = EngR;
             PowertrainDsp.CabinLp.Process(CabL, CabR);
-            OutEngL = FMath::Lerp(EngL, CabL, CabinBlend) * ExhaustRearScale;
-            OutEngR = FMath::Lerp(EngR, CabR, CabinBlend) * ExhaustRearScale;
+            OutEngL = FMath::Lerp(EngL, CabL, CabinBlend) * ExhaustRearScale + StemInL;
+            OutEngR = FMath::Lerp(EngR, CabR, CabinBlend) * ExhaustRearScale + StemInR;
 
             float IntL = EngL, IntR = EngR;
             PowertrainDsp.IntakeBp.Process(IntL, IntR);
@@ -397,7 +451,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         float TbL = 0.f, TbR = 0.f;
         if (bUseTurbo)
         {
-            SampleLoopCubic(*TurboSample, Gt3TurboSpoolPos, TurboStep, TbL, TbR);
+            SampleLoopLinearStereo(*TurboSample, Gt3TurboSpoolPos, TurboStep, TbL, TbR);
             TbL *= TurboGain;
             TbR *= TurboGain;
             if (bUseTurboAir)

@@ -48,6 +48,7 @@ FVoice::FVoice(float SampleRate)
     // Offset initial loop phases slightly so layers never align mechanically.
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
+    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(I * 2503 + 719);
     for (int32 I = 0; I < MaxRivals; ++I) RivalVoices[I].Reset();
 }
 
@@ -93,6 +94,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
+    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(I * 2503 + 719);
     Gt3GearboxPos = Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
     TiresBrakes.Reset();
@@ -106,6 +108,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
         ? Unit((State.Rpm - ResetProf.RevBaseRpm) / FMath::Max(ResetProf.RevSpanRpm, 1.f))
         : Unit((State.Rpm - 1200.f) / 7400.f);
     LoadSmooth = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.MotorLoad : Unit(State.Throttle * 0.90f + 0.78f * Blip);
+    FastThrottle = State.Throttle;
     Overrun = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.RegenLoad : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * State.Throttle);
     TurboBoost = 0.f;
     PrevTurboBoost = 0.f;

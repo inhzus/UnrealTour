@@ -31,7 +31,26 @@ namespace TourTrackRegistry
         double TargetZBiasCm = 300.0;
         float FovDeg = 46.f;
         const TCHAR* Caption = TEXT("");
+        const TCHAR* CaptionZh = TEXT("");
         const TCHAR* ShortDescription = TEXT("");
+    };
+
+    // Data-driven corner highlight card metadata for Menu CIRCUIT details (EN + zh-CN).
+    struct FTrackHighlightDesc
+    {
+        const TCHAR* Code = TEXT("");
+        const TCHAR* Name = TEXT("");
+        const TCHAR* Note = TEXT("");
+        const TCHAR* NoteZh = TEXT("");
+    };
+
+    // Data-driven 2D circuit diagram landmark callout (station in metres -> surveyed point).
+    struct FDiagramLandmarkSpec
+    {
+        const TCHAR* Label = TEXT("");
+        double StationM = 0.0;
+        FVector2D Offset = FVector2D::ZeroVector;
+        bool bHighlight = false;
     };
 
     // Per-circuit world atmosphere preset (consumed by FTourLookDev).
@@ -76,15 +95,23 @@ namespace TourTrackRegistry
         ETourCircuitId CircuitId = ETourCircuitId::SilverstoneGP;
         FName TrackId = NAME_None;
         const TCHAR* DisplayName = TEXT("");
+        const TCHAR* DisplayNameZh = TEXT("");
         const TCHAR* ShortName = TEXT("");
+        const TCHAR* ShortNameZh = TEXT("");
         const TCHAR* CountryTag = TEXT("");
+        const TCHAR* CountryZh = TEXT("");
         const TCHAR* Region = TEXT("");
         const TCHAR* LayoutId = TEXT("");
         const TCHAR* LayoutName = TEXT("");
+        const TCHAR* LayoutNameZh = TEXT("");
         const TCHAR* LayoutTag = TEXT("");
+        const TCHAR* LayoutTagZh = TEXT("");
         const TCHAR* LayoutDescription = TEXT("");
         const TCHAR* Direction = TEXT("Clockwise");
+        const TCHAR* DirectionZh = TEXT("");
         const TCHAR* Description = TEXT("");
+        const TCHAR* CharacterSummary = TEXT("");
+        const TCHAR* CharacterSummaryZh = TEXT("");
         const TCHAR* LayoutSource = TEXT("");
         TArray<FString> Aliases;
 
@@ -101,12 +128,19 @@ namespace TourTrackRegistry
         const TCHAR* AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
         const TCHAR* VergeMaterial = TEXT("/Game/Track/M_Verge.M_Verge");
         const TCHAR* WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+        TArray<FString> PrewarmMaterials;
+        const TCHAR* NaniteManifestRelPath = TEXT("");
+        const TCHAR* NaniteAssetRoot = TEXT("");
+        double GantryAnchorForwardOffsetCm = -56.0; // [Real] cm, longitudinal offset from Station 0
+        double GantryAnchorHeightCm = 755.0;        // [Real] cm, height above Station 0 road surface
 
         TourCircuit::FKerbStyle KerbStyle;
         FAtmospherePreset Atmosphere;
         FShowcaseCameraPreset ShowcaseCameras[3]; // [0]=Orbit, [1]=TopDown, [2]=Cinematic
         TArray<FString> CornerNames;
         TArray<FString> BendLabels;
+        TArray<FTrackHighlightDesc> Highlights;
+        TArray<FDiagramLandmarkSpec> DiagramLandmarks;
         FTelemetryCornerZone TelemetryZones[3];
         TArray<FPhotoAuditView> PhotoAuditViews;
         double MinimapAspectBias = 1.48;

@@ -18,7 +18,8 @@ namespace TourTrackCache
         TourTiles = 2u,
         VenueCollision = 3u,
         SpaGeometry = 4u,
-        AiPlan = 5u
+        AiPlan = 5u,
+        CircuitGeometry = 6u
     };
 
     // Deterministic FNV-1a 64-bit hashing helpers (zero platform variance).
@@ -102,6 +103,10 @@ namespace TourTrackCache
     };
 
     UNREALTOUR_API uint64 ComputeSilverstoneGroundMaskHash();
+    UNREALTOUR_API uint64 ComputeCircuitGroundMaskHash(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        const TourCircuit::FTourCircuitSurvey& Survey,
+        const FString& TerrainFallbackRelPath);
     UNREALTOUR_API uint64 ComputeSpaGroundMaskHash(const TourCircuit::FTourCircuitSurvey& Survey);
     UNREALTOUR_API bool SaveGroundMaskBundle(TourTrackRegistry::ETourCircuitId CircuitId, uint64 BuilderHash,
         const FCachedGroundMaskBundle& Bundle);
@@ -116,9 +121,10 @@ namespace TourTrackCache
         TourTrackRegistry::ETourCircuitId CircuitId, uint64 BuilderHash);
     UNREALTOUR_API void ClearInMemoryCaches();
 
-    // Cached Spa geometry (when Nanite visual terrain is loaded, caches all runtime procedural
-    // batches: Road, Kerbs, Trim, RunoffAsphalt, RunoffGravel, Guardrails, TyreBarriers, TerrainCollision).
-    struct FCachedSpaGeometryBundle
+    // Cached procedural circuit geometry bundle (when Nanite visual terrain is loaded, caches all
+    // runtime procedural batches: Road, Kerbs, Trim, RunoffAsphalt, RunoffGravel, Guardrails,
+    // TyreBarriers, TerrainCollision). Shared by Spa and future 3D circuits (e.g. Suzuka Wave 1B).
+    struct FCachedCircuitGeometryBundle
     {
         TourCircuit::FBatch Road;
         TourCircuit::FBatch Kerbs;
@@ -129,6 +135,20 @@ namespace TourTrackCache
         TourCircuit::FBatch TyreBarriers;
         TourCircuit::FBatch TerrainCollision;
     };
+    using FCachedSpaGeometryBundle = FCachedCircuitGeometryBundle;
+
+    UNREALTOUR_API uint64 ComputeCircuitGeometryBuilderHash(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        const TourCircuit::FTourCircuitSurvey& Survey,
+        const FString& TerrainFallbackRelPath);
+    UNREALTOUR_API bool SaveCircuitGeometryBundle(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        uint64 BuilderHash,
+        const FCachedCircuitGeometryBundle& Bundle);
+    UNREALTOUR_API bool LoadCircuitGeometryBundle(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        uint64 BuilderHash,
+        FCachedCircuitGeometryBundle& OutBundle);
 
     UNREALTOUR_API uint64 ComputeSpaGeometryBuilderHash(const TourCircuit::FTourCircuitSurvey& Survey);
     UNREALTOUR_API bool SaveSpaGeometryBundle(uint64 BuilderHash, const FCachedSpaGeometryBundle& Bundle);

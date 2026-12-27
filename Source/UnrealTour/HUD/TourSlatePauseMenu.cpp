@@ -85,19 +85,9 @@ namespace TourPauseMenu
 
         if (TourLoc::IsChinese())
         {
-            const TCHAR* CircuitZh = TEXT("\u8D5B\u9053");
-            if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-            {
-                CircuitZh = TEXT("\u65AF\u5E15\u8D5B\u9053");
-            }
-            else if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
-            {
-                CircuitZh = TEXT("\u94F6\u77F3 GP");
-            }
-            else if (TrackDesc.ShortName && *TrackDesc.ShortName)
-            {
-                CircuitZh = TrackDesc.ShortName;
-            }
+            const TCHAR* CircuitZh = (TrackDesc.ShortNameZh && *TrackDesc.ShortNameZh)
+                ? TrackDesc.ShortNameZh
+                : ((TrackDesc.ShortName && *TrackDesc.ShortName) ? TrackDesc.ShortName : TEXT("\u8D5B\u9053"));
             return FString::Printf(TEXT("%s  \u00B7  %s"), *VehicleName, CircuitZh);
         }
 

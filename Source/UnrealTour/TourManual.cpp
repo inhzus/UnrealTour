@@ -247,8 +247,9 @@ void ATourDriver::RecordManual(const TCHAR* Event,float Dt,int32 Contacts,double
     if (Sample) ManualLog.Next=Time+.0999;
     const bool Deferred=Sample && ManualLog.Pending>0.f;
     const FTransform Pose=Deferred ? ManualLog.At : GetActorTransform();
-    const FVector2D Pos(Pose.GetLocation());
-    const auto Road=Route.Project(Pos);
+    const FVector Pos3D = Pose.GetLocation();
+    const FVector2D Pos(Pos3D);
+    const auto Road=Route.Project3D(Pos3D, LastRoadEdge);
     int32 TurnCount = 1;
     int32 Index = 0;
     if (Route.Survey.IsValid() && !Route.Survey->Bends.IsEmpty())
@@ -267,7 +268,7 @@ void ATourDriver::RecordManual(const TCHAR* Event,float Dt,int32 Contacts,double
     for (double X : {-244.,244.})
         for (double Y : {-98.,98.})
         {
-            const auto Corner=Route.Project(FVector2D(Pose.TransformPosition(FVector(X,Y,0))),Road.Edge);
+            const auto Corner=Route.Project3D(Pose.TransformPosition(FVector(X,Y,0)),Road.Edge);
             Gap=FMath::Min(Gap,Route.HalfWidthAtEdge(Corner.Edge)-Corner.Distance);
         }
     ManualLog.Write(FString::Printf(TEXT("%s,%s,%.5f,%.3f,%d,%d,%.3f,%.3f,%.3f,%.2f,%.7f,%.7f,%.4f,%.4f,%.4f,%.3f,%.3f,%d,%.1f,%.1f,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%d,%.2f,%.2f,%d,%.3f,%.3f,%.3f\n"),

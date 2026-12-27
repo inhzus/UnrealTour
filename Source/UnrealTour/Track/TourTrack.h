@@ -79,6 +79,7 @@ public:
     UProceduralMeshComponent* GetVenueStructures() const { return VenueStructures; }
     UStaticMeshComponent* GetVenueGlass() const { return VenueGlass; }
     UTexture2D* GetGroundMaskTexture() const { return GroundMaskTexture; }
+    FLinearColor GetGroundMaskBounds() const { return GroundMaskBounds; }
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GetGroundSurfaceGrid() const { return GroundSurfaceGrid; }
     TSharedPtr<const FTourTiles> GetCachedTiles() const { return CachedTiles; }
     void SetCachedTiles(TSharedPtr<const FTourTiles> InTiles) { CachedTiles = MoveTemp(InTiles); }
@@ -156,6 +157,7 @@ private:
     UPROPERTY()
     TObjectPtr<UTexture2D> GroundMaskTexture;
 
+    FLinearColor GroundMaskBounds = FLinearColor(0.f, 0.f, 0.f, 0.f);
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GroundSurfaceGrid;
     TSharedPtr<const FTourTiles> CachedTiles;
 

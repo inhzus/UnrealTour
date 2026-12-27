@@ -57,8 +57,12 @@ namespace TourStartGantry
         static constexpr double SilverstoneAnchorHeightCm = 692.0;   // [Real] cm, above local road ground (pods hang cleanly to Z=575 cm > 5.5 m FIA min)
 
         // Spa-Francorchamps SM_SpaStartGantry (X=-82..+82 cm box bridge, soffit at Z=780 cm above Station 0 tarmac).
-        static constexpr double SpaAnchorForwardOffsetCm  = -56.0;   // [Real] cm, front underside of Spa gantry bridge so P1 upward sightline is never occluded
-        static constexpr double SpaAnchorHeightCm         = 755.0;   // [Real] cm, above Station 0 crowned tarmac (crossbar embeds cleanly into Z=780 cm soffit)
+        static constexpr double SpaAnchorForwardOffsetCm    = -56.0; // [Real] cm, front underside of Spa gantry bridge so P1 upward sightline is never occluded
+        static constexpr double SpaAnchorHeightCm           = 755.0; // [Real] cm, above Station 0 crowned tarmac (crossbar embeds cleanly into Z=780 cm soffit)
+
+        // Suzuka Circuit FIA Main Straight gantry (Wave 1B plug-in; bottom of pods at 638 cm >= 550 cm FIA min).
+        static constexpr double SuzukaAnchorForwardOffsetCm = -56.0; // [Real] cm, front underside of Suzuka gantry bridge facing P1..P8 grid
+        static constexpr double SuzukaAnchorHeightCm        = 755.0; // [Real] cm, above Station 0 crowned tarmac on -2.4% Main Straight
 
         // --- ACES-Safe Emissive & Smoked-Glass PBR Parameters (for /Game/Surface/M_Car.M_Car) ---
         // Near-zero G + slight B on crimson red counteracts UE 5.9 ACES Filmic red->orange hue twist;

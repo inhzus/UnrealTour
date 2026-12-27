@@ -23,9 +23,10 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
     {
         static int32 GantryStage = 0;
         const FString OutDir = FPaths::IsRelative(GantryShotDir) ? (FPaths::ProjectDir() / GantryShotDir) : GantryShotDir;
-        const bool bIsSpa = (ActiveTrackId() == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+        const TourTrackRegistry::ETourCircuitId CurTrackId = ActiveTrackId();
+        const FString TrackSlug = TourTrackRegistry::NormalizeId(TourTrackRegistry::ById(CurTrackId).ShortName);
 
-        auto CaptureGantryShot = [&](const TCHAR* FileName)
+        auto CaptureGantryShot = [&](const FString& FileName)
         {
             IFileManager::Get().MakeDirectory(*OutDir, true);
             const FString FullPath = OutDir / FileName;
@@ -35,7 +36,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             UE_LOG(LogTemp, Display,
                 TEXT("TOUR GANTRY SHOT %s track=%s elapsed=%.2f raceElapsed=%.2f seqPhase=%d seqRed=%d gantryRed=%d gantryGreen=%d updates=%d"),
                 *FullPath,
-                *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(),
+                *TourTrackRegistry::ById(CurTrackId).TrackId.ToString(),
                 StartSequence.ElapsedS, StartSequence.RaceElapsedS,
                 int32(StartSequence.Phase), StartSequence.LitRedLights,
                 GState.LitRedPods, GState.bGreenLit ? 1 : 0,
@@ -43,7 +44,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         };
 
         const double SeqT = StartSequence.ElapsedS;
-        if (!bIsSpa)
+        if (CurTrackId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
         {
             if (GantryStage == 0 && SeqT >= 2.0)
             {
@@ -72,14 +73,16 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         }
         else
         {
+            const FString Prefix = (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+                ? FString(TEXT("spa")) : TrackSlug;
             if (GantryStage == 0 && SeqT >= 9.4)
             {
-                CaptureGantryShot(TEXT("05-spa-red5.png"));
+                CaptureGantryShot(FString::Printf(TEXT("05-%s-red5.png"), *Prefix));
                 GantryStage = 1;
             }
             else if (GantryStage == 1 && SeqT >= 10.4)
             {
-                CaptureGantryShot(TEXT("06-spa-green-go.png"));
+                CaptureGantryShot(FString::Printf(TEXT("06-%s-green-go.png"), *Prefix));
                 GantryStage = 2;
             }
             else if (GantryStage == 2 && SeqT >= 11.0)
@@ -554,7 +557,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         const FVector2D Center2D = Route.At(D);
         const FVector2D Fwd2D = (Route.At(D + 200.) - Route.At(D - 200.)).GetSafeNormal();
         const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
-        const TourDrive::FProjection Proj = Route.Project(Center2D);
+        const TourDrive::FProjection Proj = Route.Project3D(FVector(Center2D.X, Center2D.Y, Route.ElevationAt(D)), Route.SampleIndex(D));
         const double HalfW = Route.HalfWidthAtEdge(Proj.Edge);
         const double AnchorLat = V.EdgeSide == 0 ? 0. : V.EdgeSide * HalfW;
         const FVector2D Anchor2D = Center2D + Right2D * AnchorLat;
@@ -571,6 +574,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             const double CarZ = Route.ElevationAt(D) - (AnchorLat + V.CarLatFromEdgeCm) * FMath::Tan(Camber) + 51.;
             const FVector CarPos(Car2D, CarZ);
             SetActorLocationAndRotation(CarPos, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+            LastRoadEdge = INDEX_NONE;
             Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
             Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
             ++PhotoStage;
@@ -604,6 +608,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         if (PhotoStage == Stage * 2)
         {
             SetActorLocationAndRotation(Focus, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+            LastRoadEdge = INDEX_NONE;
             ++PhotoStage;
         }
         const FRotator Look(-View.PitchDeg, View.bOverview ? 90. : Facing.Yaw + View.YawOffsetDeg, 0);

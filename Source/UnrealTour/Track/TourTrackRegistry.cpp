@@ -19,15 +19,23 @@ namespace
         D.CircuitId = ETourCircuitId::SilverstoneGP;
         D.TrackId = FName(TEXT("silverstone-2024-gp"));
         D.DisplayName = TEXT("Silverstone Circuit");
+        D.DisplayNameZh = TEXT("\u94F6\u77F3\u8D5B\u9053 GP");
         D.ShortName = TEXT("Silverstone GP");
+        D.ShortNameZh = TEXT("\u94F6\u77F3 GP");
         D.CountryTag = TEXT("UK");
+        D.CountryZh = TEXT("\u82F1\u56FD");
         D.Region = TEXT("Northamptonshire, United Kingdom");
         D.LayoutId = TEXT("gp-2024");
         D.LayoutName = TEXT("2024 Grand Prix");
+        D.LayoutNameZh = TEXT("2024 \u5927\u5956\u8D5B\u5E03\u5C40");
         D.LayoutTag = TEXT("GRAND PRIX");
+        D.LayoutTagZh = TEXT("GP \u8D5B\u9053");
         D.LayoutDescription = TEXT("Surveyed GP loop through the short-course junctions (current game layout)");
         D.Direction = TEXT("Clockwise");
+        D.DirectionZh = TEXT("\u987A\u65F6\u9488");
         D.Description = TEXT("Surveyed 2024 Grand Prix loop. Clockwise, 11.1 m FIA elevation relief, 18 numbered bends from Abbey to Club with variable 12.4-17.2 m road width and kerbed corner complexes.");
+        D.CharacterSummary = TEXT("High-downforce British GP classic \u00B7 fast aero sweeps \u00B7 rapid Esses");
+        D.CharacterSummaryZh = TEXT("\u9AD8\u4E0B\u538B\u529B\u82F1\u56FD\u5927\u5956\u8D5B\u7ECF\u5178\u8D5B\u9053 \u00B7 \u9AD8\u901F\u6C14\u52A8\u5F2F \u00B7 \u8FDE\u7EED S \u5F2F");
         D.LayoutSource = TEXT("Tools/Track/BuildSilverstone.py  /  Source/UnrealTour/Track/Silverstone.inl");
         D.Aliases = {
             TEXT("silverstone"), TEXT("silverstone-gp"), TEXT("silverstone-2024-gp"),
@@ -48,6 +56,20 @@ namespace
         D.AsphaltMaterial = TEXT("/Game/Track/M_Circuit.M_Circuit");
         D.VergeMaterial = TEXT("/Game/Track/M_Verge.M_Verge");
         D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+        D.PrewarmMaterials = {
+            TEXT("/Game/Track/M_Circuit.M_Circuit"),
+            TEXT("/Game/Track/M_Verge.M_Verge"),
+            TEXT("/Game/Track/M_InfieldPaving.M_InfieldPaving"),
+            TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering"),
+            TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"),
+            TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"),
+            TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"),
+            TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"),
+        };
+        D.NaniteManifestRelPath = TEXT("Silverstone/VenueNanite.manifest");
+        D.NaniteAssetRoot = TEXT("/Game/Track/Silverstone/Nanite");
+        D.GantryAnchorForwardOffsetCm = -12.0;
+        D.GantryAnchorHeightCm = 692.0;
         D.MinimapAspectBias = 1.32;
 
         // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of foreground roofs)
@@ -63,6 +85,7 @@ namespace
         D.ShowcaseCameras[0].TargetZBiasCm = 200.0;
         D.ShowcaseCameras[0].FovDeg = 45.f;
         D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  HAMILTON STRAIGHT & THE WING");
+        D.ShowcaseCameras[0].CaptionZh = TEXT("\u6C49\u5BC6\u5C14\u987F\u76F4\u9053 \u00B7 The Wing");
         D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial hero sweep over The Wing & Abbey");
 
         // [1] TopDown: Focused helicopter overview within trackside prop/shadow range
@@ -78,6 +101,7 @@ namespace
         D.ShowcaseCameras[1].TargetZBiasCm = -800.0;
         D.ShowcaseCameras[1].FovDeg = 46.f;
         D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SILVERSTONE GP VENUE");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94F6\u77F3 GP \u5168\u666F");
         D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of Silverstone GP");
 
         // [2] Cinematic: Elevated Maggotts-Becketts-Chapel sweep clearing foreground barrier
@@ -93,6 +117,7 @@ namespace
         D.ShowcaseCameras[2].TargetZBiasCm = 150.0;
         D.ShowcaseCameras[2].FovDeg = 45.f;
         D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  MAGGOTTS & BECKETTS");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("Maggotts & Becketts \u8FDE\u7EED\u5F2F");
         D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside view of Maggotts & Becketts");
 
         D.CornerNames = {
@@ -105,6 +130,29 @@ namespace
             TEXT("Brooklands"), TEXT("Luffield"), TEXT("Woodcote"), TEXT("Copse"), TEXT("Maggotts"),
             TEXT("Maggotts"), TEXT("Becketts"), TEXT("Becketts"), TEXT("Chapel"), TEXT("Stowe"),
             TEXT("Vale"), TEXT("Club"), TEXT("Club")
+        };
+        D.Highlights = {
+            {TEXT("T1\u2013T2"),   TEXT("Abbey / Farm"),          TEXT("High-speed right-left entry; carry apex speed"),
+             TEXT("\u9AD8\u901F\u53F3\u5DE6\u8FDE\u7EED\u5165\u5F2F\uFF0C\u4FDD\u6301\u5F2F\u5FC3\u901F\u5EA6")},
+            {TEXT("T3\u2013T5"),   TEXT("Village / The Loop"),    TEXT("Technical infield sequence onto Wellington"),
+             TEXT("\u5185\u573A\u6280\u672F\u7EC4\u5408\u5F2F\uFF0C\u8854\u63A5\u60E0\u7075\u987F\u76F4\u9053")},
+            {TEXT("T6\u2013T7"),   TEXT("Brooklands / Luffield"), TEXT("Trail-brake left into long opening right"),
+             TEXT("\u5E26\u5239\u5165\u5DE6\u5F2F\uFF0C\u8854\u63A5\u957F\u5F27\u5EA6\u53F3\u5F2F\u51FA\u5F2F")},
+            {TEXT("T9"),           TEXT("Copse"),                 TEXT("250+ km/h aero commitment right-hander"),
+             TEXT("250+ km/h \u9AD8\u901F\u6C14\u52A8\u53F3\u5F2F\uFF0C\u8003\u9A8C\u4E0B\u538B\u529B")},
+            {TEXT("T10\u2013T14"), TEXT("Maggotts / Becketts"),   TEXT("Rapid L\u2013R\u2013L\u2013R Esses; prioritize Chapel exit"),
+             TEXT("\u5FEB\u901F\u5DE6\u53F3\u8FDE\u7EED S \u5F2F\uFF0C\u91CD\u5728 Chapel \u51FA\u5F2F")},
+            {TEXT("T15\u2013T18"), TEXT("Stowe / Vale / Club"),   TEXT("Late-brake sweeping right to final chicane"),
+             TEXT("\u665A\u5239\u8F66\u9AD8\u901F\u53F3\u5F2F\uFF0C\u63A5\u7EC8\u70B9\u524D\u7EC4\u5408\u5F2F")},
+        };
+        D.DiagramLandmarks = {
+            {TEXT("S/F"),        0.0,    FVector2D(  0., -18.), true},
+            {TEXT("ABBEY"),      290.0,  FVector2D( 14., -15.), false},
+            {TEXT("BROOKLANDS"), 1860.0, FVector2D(-62., -12.), false},
+            {TEXT("COPSE"),      2960.0, FVector2D( 27.,  -3.), false},
+            {TEXT("MAGGOTTS"),   3560.0, FVector2D( 35.,  12.), false},
+            {TEXT("STOWE"),      4920.0, FVector2D(  4.,  15.), false},
+            {TEXT("CLUB"),       5560.0, FVector2D(-28.,  -4.), false},
         };
 
         D.TelemetryZones[0] = {TEXT("Abbey"), 120.0, 300.0, 225.0, 345.0, 345.0, 410.0};
@@ -133,15 +181,23 @@ namespace
         D.CircuitId = ETourCircuitId::SpaFrancorchamps;
         D.TrackId = FName(TEXT("spa-francorchamps-gp"));
         D.DisplayName = TEXT("Circuit de Spa-Francorchamps");
+        D.DisplayNameZh = TEXT("\u65AF\u5E15\u8D5B\u9053");
         D.ShortName = TEXT("Spa-Francorchamps");
+        D.ShortNameZh = TEXT("\u65AF\u5E15\u8D5B\u9053");
         D.CountryTag = TEXT("BELGIUM");
+        D.CountryZh = TEXT("\u6BD4\u5229\u65F6");
         D.Region = TEXT("Stavelot, Ardennes, Belgium");
         D.LayoutId = TEXT("gp-24h");
         D.LayoutName = TEXT("FIA GT3 24h Grand Prix");
+        D.LayoutNameZh = TEXT("FIA GT3 24 \u5C0F\u65F6\u5927\u5956\u8D5B\u5E03\u5C40");
         D.LayoutTag = TEXT("FIA 24H GP");
+        D.LayoutTagZh = TEXT("FIA 24H GP");
         D.LayoutDescription = TEXT("7.004 km FIA Grade 1 Ardennes GP layout with 19 corners and 102.2 m vertical relief");
         D.Direction = TEXT("Clockwise");
+        D.DirectionZh = TEXT("\u987A\u65F6\u9488");
         D.Description = TEXT("Iconic 7.004 km Belgian Ardennes Grand Prix circuit featuring 102.2 m of elevation change, 19 flowing corners including La Source, Eau Rouge/Raidillon, Pouhon, Blanchimont, and the Bus Stop chicane.");
+        D.CharacterSummary = TEXT("Ardennes forest roller-coaster \u00B7 102.2 m relief \u00B7 high-speed climbs");
+        D.CharacterSummaryZh = TEXT("\u963F\u767B\u68EE\u6797\u8FC7\u5C71\u8F66\u8D5B\u9053 \u00B7 102.2 m \u6D77\u62D4\u843D\u5DEE \u00B7 \u9AD8\u901F\u722C\u5761");
         D.LayoutSource = TEXT("Tools/Track/Spa/BuildSpaSurvey.py  /  Source/UnrealTour/Track/SpaSurvey.inl");
         D.Aliases = {
             TEXT("spa"), TEXT("spa-gp"), TEXT("spa-francorchamps"),
@@ -163,6 +219,21 @@ namespace
         D.AsphaltMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt");
         D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
         D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+        D.PrewarmMaterials = {
+            TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"),
+        };
+        D.NaniteManifestRelPath = TEXT("Spa/VenueNanite.manifest");
+        D.NaniteAssetRoot = TEXT("/Game/Track/Spa/Nanite");
+        D.GantryAnchorForwardOffsetCm = -56.0;
+        D.GantryAnchorHeightCm = 755.0;
         D.MinimapAspectBias = 1.45;
         // Steep 102.2 m Ardennes relief & 285->65 km/h stops (La Source, Les Combes, Bus Stop):
         // match sustained Step 13 MF6.2 + ABS braking envelope cleanly across all difficulty tiers.
@@ -201,6 +272,7 @@ namespace
         D.ShowcaseCameras[0].TargetZBiasCm = 600.0;
         D.ShowcaseCameras[0].FovDeg = 46.f;
         D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  EAU ROUGE & RAIDILLON");
+        D.ShowcaseCameras[0].CaptionZh = TEXT("Eau Rouge & Raidillon \u722C\u5761");
         D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial sweep over Eau Rouge & Raidillon climb");
 
         // [1] TopDown: Full Ardennes 7.004 km circuit overview
@@ -216,6 +288,7 @@ namespace
         D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
         D.ShowcaseCameras[1].FovDeg = 46.f;
         D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SPA-FRANCORCHAMPS");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u65AF\u5E15\u8D5B\u9053\u5168\u666F");
         D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of the 7.004 km Ardennes loop");
 
         // [2] Cinematic: Pouhon fast double-apex downhill left
@@ -231,6 +304,7 @@ namespace
         D.ShowcaseCameras[2].TargetZBiasCm = 250.0;
         D.ShowcaseCameras[2].FovDeg = 45.f;
         D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  POUHON DOUBLE APEX");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("Pouhon \u53CC\u5F2F\u5FC3");
         D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over Pouhon double-apex left");
 
         D.CornerNames = {
@@ -245,6 +319,31 @@ namespace
             TEXT("Speaker's Corner"), TEXT("Pouhon"), TEXT("Pouhon"), TEXT("Fagnes"),
             TEXT("Fagnes"), TEXT("Campus"), TEXT("Stavelot"), TEXT("Blanchimont"),
             TEXT("Blanchimont"), TEXT("Bus Stop"), TEXT("Bus Stop")
+        };
+        D.Highlights = {
+            {TEXT("T2\u2013T4"),   TEXT("Eau Rouge / Raidillon"), TEXT("245+ km/h compression into 16.8% blind climb"),
+             TEXT("245+ km/h \u8C37\u5E95\u538B\u7F29\u63A5 16.8% \u76F2\u9876\u722C\u5761")},
+            {TEXT("T4\u2013T5"),   TEXT("Kemmel Straight"),       TEXT("Full-throttle slipstream into heavy braking"),
+             TEXT("\u5168\u6CB9\u95E8\u5C3E\u6D41\u5927\u76F4\u9053\uFF0C\u672B\u7AEF\u91CD\u5239\u8D85\u8F66\u70B9")},
+            {TEXT("T5\u2013T7"),   TEXT("Les Combes"),            TEXT("102.2 m summit R\u2013L\u2013R chicane onto Malmedy"),
+             TEXT("102.2 m \u6700\u9AD8\u70B9\u53F3\u5DE6\u53F3\u7EC4\u5408\u5F2F\u63A5 Malmedy")},
+            {TEXT("T10\u2013T11"), TEXT("Pouhon"),                TEXT("Fast double-apex downhill left; commit early"),
+             TEXT("\u9AD8\u901F\u4E0B\u5761\u53CC\u5F2F\u5FC3\u5DE6\u5F2F\uFF0C\u9700\u63D0\u524D\u5207\u5165")},
+            {TEXT("T16\u2013T17"), TEXT("Blanchimont"),           TEXT("Flat-out left sweep; watch outer exit kerb"),
+             TEXT("\u5168\u6CB9\u95E8\u9AD8\u901F\u5DE6\u5F2F\uFF0C\u7559\u610F\u51FA\u5F2F\u5916\u4FA7\u8DEF\u80A9")},
+            {TEXT("T18\u2013T19"), TEXT("Bus Stop Chicane"),      TEXT("Heavy trail-brake final chicane onto S/F"),
+             TEXT("\u91CD\u5239\u5FAA\u8FF9\u5165\u5F2F\uFF0C\u63A5\u8D77\u7EC8\u70B9\u5927\u76F4\u9053")},
+        };
+        D.DiagramLandmarks = {
+            {TEXT("S/F"),         0.0,    FVector2D(-26.,  -2.), true},
+            {TEXT("LA SOURCE"),   290.0,  FVector2D(-14., -14.), false},
+            {TEXT("EAU ROUGE"),   840.0,  FVector2D( 22., -16.), false},
+            {TEXT("LES COMBES"),  2250.0, FVector2D( 24., -14.), false},
+            {TEXT("BRUXELLES"),   2880.0, FVector2D( 28.,  12.), false},
+            {TEXT("POUHON"),      3740.0, FVector2D(  6., -15.), false},
+            {TEXT("STAVELOT"),    4980.0, FVector2D(-38.,   6.), false},
+            {TEXT("BLANCHIMONT"), 5980.0, FVector2D(-52.,   6.), false},
+            {TEXT("BUS STOP"),    6690.0, FVector2D(-42.,  14.), false},
         };
 
         D.TelemetryZones[0] = {TEXT("LaSource"), 135.0, 265.0, 255.0, 335.0, 335.0, 415.0};

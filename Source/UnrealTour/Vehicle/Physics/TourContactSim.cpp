@@ -171,10 +171,11 @@ struct FTourTiles
     TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey;
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> SurfaceGrid;
     TMap<FIntPoint, FAsphaltCell> AsphaltCells;
+    TSet<FIntPoint> MultiDeckCells; // 5 m cells overlapping two vertically separated crossing decks (empty on planar/non-crossing tracks)
     int32 FastSafeCellCount = 0;
     int32 AsphaltCellFaceRefs = 0;
 
-    static constexpr uint32 TilesCacheBuilderVer = 1u;
+    static constexpr uint32 TilesCacheBuilderVer = 2u;
 
     static uint64 ComputeMeshAndRouteHash(ATourTrack* Track, UProceduralMeshComponent* Mesh,
         const TourDrive::FRoute& InRoute, const TourCircuit::FTourCircuitSurvey& InSurvey)
@@ -241,8 +242,9 @@ struct FTourTiles
             FVector A = F.A, AB = F.AB, AC = F.AC, Normal = F.Normal;
             FVector2D MinXY = F.MinXY, MaxXY = F.MaxXY;
             double Inv = F.Inv;
+            double MinZCm = F.MinZCm;
             uint8 Steep = F.bSteep ? 1u : 0u;
-            Ar << A << AB << AC << Inv << MinXY << MaxXY << Normal << Steep;
+            Ar << A << AB << AC << Inv << MinZCm << MinXY << MaxXY << Normal << Steep;
         }
 
         int32 NumCells = Field.Cells.Num();
@@ -273,6 +275,14 @@ struct FTourTiles
                 Ar.Serialize(const_cast<int32*>(Pair.Value.FaceIndices.GetData()), int64(Count) * sizeof(int32));
             }
         }
+
+        int32 NumMultiDeck = MultiDeckCells.Num();
+        Ar << NumMultiDeck;
+        for (const FIntPoint& Key : MultiDeckCells)
+        {
+            FIntPoint K = Key;
+            Ar << K;
+        }
         return !Ar.IsError();
     }
 
@@ -280,6 +290,7 @@ struct FTourTiles
     {
         Field.Reset();
         AsphaltCells.Reset();
+        MultiDeckCells.Reset();
         FastSafeCellCount = 0;
         AsphaltCellFaceRefs = 0;
         if (InBytes.IsEmpty()) return false;
@@ -293,7 +304,7 @@ struct FTourTiles
         {
             auto& F = Field.Faces[I];
             uint8 Steep = 0u;
-            Ar << F.A << F.AB << F.AC << F.Inv << F.MinXY << F.MaxXY << F.Normal << Steep;
+            Ar << F.A << F.AB << F.AC << F.Inv << F.MinZCm << F.MinXY << F.MaxXY << F.Normal << Steep;
             F.bSteep = (Steep != 0u);
             if (Ar.IsError()) return false;
         }
@@ -342,6 +353,18 @@ struct FTourTiles
                 Ar.Serialize(Cell.FaceIndices.GetData(), int64(Count) * sizeof(int32));
             }
             if (Ar.IsError()) return false;
+        }
+
+        int32 NumMultiDeck = 0;
+        Ar << NumMultiDeck;
+        if (Ar.IsError() || NumMultiDeck < 0 || NumMultiDeck > 500000) return false;
+        MultiDeckCells.Reserve(NumMultiDeck);
+        for (int32 I = 0; I < NumMultiDeck; ++I)
+        {
+            FIntPoint Key;
+            Ar << Key;
+            if (Ar.IsError()) return false;
+            MultiDeckCells.Add(Key);
         }
         return !Ar.IsError();
     }
@@ -632,6 +655,7 @@ struct FTourTiles
     void BuildAsphaltFastPath()
     {
         AsphaltCells.Reset();
+        MultiDeckCells.Reset();
         FastSafeCellCount = 0;
         AsphaltCellFaceRefs = 0;
         if (Field.Faces.IsEmpty() || Field.Cells.IsEmpty() || Route.Points.Num() < 3)
@@ -640,6 +664,7 @@ struct FTourTiles
         }
 
         const int32 RouteCount = Route.Points.Num() - 1;
+        const bool bCanDetectMultiDeck = Route.HasNonZeroElevation() && Route.ElevationsCm.Num() > RouteCount;
         struct FCorridorCandidate
         {
             FIntPoint Key;
@@ -647,6 +672,8 @@ struct FTourTiles
             double BestDistSq = TNumericLimits<double>::Max();
             int32 BestEdge = 0;
             double BestT = 0.0;
+            int32 DeckEdge = INDEX_NONE;
+            bool bMultiDeck = false;
         };
 
         TMap<FIntPoint, int32> CandidateIndexByKey;
@@ -690,10 +717,32 @@ struct FTourTiles
                     const double T = FMath::Clamp(((CellCenter - P0) | SegD) * InvSegLenSq, 0.0, 1.0);
                     const FVector2D Closest = P0 + SegD * T;
                     const double DistSq = (CellCenter - Closest).SizeSquared();
+                    const bool bWithinDeckCorridor = (DistSq <= Margin * Margin);
 
                     if (int32* FoundIdx = CandidateIndexByKey.Find(Key))
                     {
                         FCorridorCandidate& Cand = Candidates[*FoundIdx];
+                        if (bCanDetectMultiDeck && bWithinDeckCorridor)
+                        {
+                            if (Cand.DeckEdge == INDEX_NONE)
+                            {
+                                Cand.DeckEdge = I;
+                            }
+                            else if (!Cand.bMultiDeck)
+                            {
+                                const int32 RawGap = FMath::Abs(I - Cand.DeckEdge);
+                                const int32 RingGap = FMath::Min(RawGap, RouteCount - RawGap);
+                                if (RingGap > TourContactSim::MultiDeckMinRingGapEdges)
+                                {
+                                    const double ElevA = Route.ElevationsCm[Cand.DeckEdge];
+                                    const double ElevB = Route.ElevationsCm[I];
+                                    if (FMath::Abs(ElevA - ElevB) > TourContactSim::MultiDeckMinDeltaZCm)
+                                    {
+                                        Cand.bMultiDeck = true;
+                                    }
+                                }
+                            }
+                        }
                         if (DistSq < Cand.BestDistSq)
                         {
                             Cand.BestDistSq = DistSq;
@@ -711,12 +760,31 @@ struct FTourTiles
                         Cand.BestDistSq = DistSq;
                         Cand.BestEdge = I;
                         Cand.BestT = T;
+                        if (bCanDetectMultiDeck && bWithinDeckCorridor)
+                        {
+                            Cand.DeckEdge = I;
+                        }
                     }
                 }
             }
         }
 
-        // Filter candidates strictly by CellCenterBeyond <= 400.0 and build exact FProjection.
+        // Record any multi-deck crossover cells with a 1-cell border dilation so footprints
+        // straddling the crossover boundary route cleanly to lock-free Z-windowed queries.
+        for (const FCorridorCandidate& Cand : Candidates)
+        {
+            if (!Cand.bMultiDeck) continue;
+            for (int32 Dy = -1; Dy <= 1; ++Dy)
+            {
+                for (int32 Dx = -1; Dx <= 1; ++Dx)
+                {
+                    MultiDeckCells.Add(FIntPoint(Cand.Key.X + Dx, Cand.Key.Y + Dy));
+                }
+            }
+        }
+
+        // Filter candidates strictly by CellCenterBeyond <= 400.0 and exclude MultiDeckCells
+        // from single-layer FastPath so they always use Z-windowed FTriangleField queries.
         struct FWorkItem
         {
             FIntPoint Key;
@@ -727,6 +795,7 @@ struct FTourTiles
         WorkItems.Reserve(Candidates.Num());
         for (const FCorridorCandidate& Cand : Candidates)
         {
+            if (!MultiDeckCells.IsEmpty() && MultiDeckCells.Contains(Cand.Key)) continue;
             const double Dist = FMath::Sqrt(Cand.BestDistSq);
             if (Dist - Survey->Width(Cand.BestEdge) > 400.0) continue;
             FWorkItem& W = WorkItems.AddDefaulted_GetRef();
@@ -772,6 +841,7 @@ struct FTourTiles
     void BuildAsphaltFastPathReferenceLinear()
     {
         AsphaltCells.Reset();
+        MultiDeckCells.Reset();
         FastSafeCellCount = 0;
         AsphaltCellFaceRefs = 0;
         if (Field.Faces.IsEmpty() || Field.Cells.IsEmpty() || Route.Points.Num() < 3)
@@ -803,12 +873,15 @@ struct FTourTiles
     double Sample(FVector P, int32 Edge, double& Beyond) const
     {
         P *= 100.;
-        const auto Patch = Route.Project(FVector2D(P), Edge);
+        const auto Patch = Route.Project3D(P, Edge);
         Beyond = Patch.Distance - Survey->Width(Patch.Edge);
         bool bField = false;
         const double FallbackM = Survey->FallbackHeightM(P.X, P.Y, bField);
+        const bool bMultiDeck = !MultiDeckCells.IsEmpty()
+            && MultiDeckCells.Contains(TourContactGeometry::FTriangleField::Key(P));
+        const double MaxSurfaceZCm = bMultiDeck ? (P.Z + TourContactSim::MultiDeckCeilingMarginCm) : 1.e18;
         bool bHit = false;
-        return Field.SamplePointM(P * .01, FallbackM, bHit);
+        return Field.SamplePointM(P * .01, FallbackM, bHit, false, MaxSurfaceZCm);
     }
 
     // Active-overhaul surface classification matching physical 3D concrete kerb envelope
@@ -817,8 +890,9 @@ struct FTourTiles
     int32 Classify(FVector Point, int32 Edge, double Beyond) const
     {
         if (Beyond <= 1.e-6) return int32(TourTire::ESurface::DryAsphalt);
-        const FVector2D Cm(Point.X * 100., Point.Y * 100.);
-        const auto Patch = Route.Project(Cm, Edge);
+        const FVector Pcm = Point * 100.;
+        const FVector2D Cm(Pcm.X, Pcm.Y);
+        const auto Patch = Route.Project3D(Pcm, Edge);
         const double Across = FVector2D::CrossProduct(Patch.Tangent, Cm - Patch.Point);
         const double Width = Survey->Width(Patch.Edge);
         return TourContactSim::ClassifyTrackSurface(*Survey, SurfaceGrid.Get(), Cm.X, Cm.Y, Patch.Along, Across, Width, Beyond);
@@ -1118,12 +1192,14 @@ struct FTourTiles
         Out = TourContactGeometry::FFootprint();
         Out.Center = CenterM; Out.LongAxis = LongAxis; Out.LatAxis = LatAxis;
         Out.HalfLengthM = HalfLengthM; Out.HalfWidthM = HalfWidthM;
-        const FVector Ccm(CenterM.X * 100., CenterM.Y * 100., 0.);
-        const auto CenterPatch = Route.Project(FVector2D(Ccm), Edge);
+        const FVector Ccm = CenterM * 100.0;
+        const auto CenterPatch = Route.Project3D(Ccm, Edge);
         const double EdgeHalfWidthCm = Survey->Width(CenterPatch.Edge);
         Out.CenterBeyond = CenterPatch.Distance - EdgeHalfWidthCm;
+        const bool bMultiDeck = !MultiDeckCells.IsEmpty()
+            && MultiDeckCells.Contains(TourContactGeometry::FTriangleField::Key(Ccm));
 
-        if (bAllowFastPath && Out.CenterBeyond < TourContactSim::FlatAsphaltFastPathMarginCm)
+        if (bAllowFastPath && !bMultiDeck && Out.CenterBeyond < TourContactSim::FlatAsphaltFastPathMarginCm)
         {
             const double PatchRadiusCm = FMath::Sqrt(HalfLengthM * HalfLengthM + HalfWidthM * HalfWidthM) * 100.0;
             if (Out.CenterBeyond + PatchRadiusCm < TourContactSim::FlatAsphaltMaxCornerBeyondCm)
@@ -1139,12 +1215,13 @@ struct FTourTiles
 
         bool bField = false;
         const double DefaultM = Survey->FallbackHeightM(Ccm.X, Ccm.Y, bField);
+        const double MaxSurfaceZCm = bMultiDeck ? (Ccm.Z + TourContactSim::MultiDeckCeilingMarginCm) : 1.e18;
         bool bHit = false;
-        Out.CenterHeightM = Field.SamplePointM(CenterM, DefaultM, bHit, true);
+        Out.CenterHeightM = Field.SamplePointM(CenterM, DefaultM, bHit, true, MaxSurfaceZCm);
         double CenterBeyondSample = 0.;
         Out.CenterSurfaceKind = ClassifyLocal(CenterM, CenterPatch, CenterPatch.Edge, CenterBeyondSample);
         TourContactGeometry::FTriangleField::FRectResult RR;
-        Field.QueryRectangle(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, DefaultM, bField, RR);
+        Field.QueryRectangle(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, DefaultM, bField, RR, MaxSurfaceZCm);
         Out.bOverlapHit = RR.bSweptHit;
         Out.bFieldCoverage = bField;
         Out.TrianglesTested = RR.TrianglesTested;
@@ -1779,21 +1856,29 @@ bool CompareTilesBitIdenticalForTest(const ::FTourTiles& A, const ::FTourTiles& 
         return false;
     }
     if (A.FastSafeCellCount != B.FastSafeCellCount || A.AsphaltCellFaceRefs != B.AsphaltCellFaceRefs ||
-        A.AsphaltCells.Num() != B.AsphaltCells.Num())
+        A.AsphaltCells.Num() != B.AsphaltCells.Num() || A.MultiDeckCells.Num() != B.MultiDeckCells.Num())
     {
-        OutDiff = FString::Printf(TEXT("Asphalt stats mismatch: fastSafe=%d/%d refs=%d/%d map=%d/%d"),
+        OutDiff = FString::Printf(TEXT("Asphalt stats mismatch: fastSafe=%d/%d refs=%d/%d map=%d/%d multiDeck=%d/%d"),
             A.FastSafeCellCount, B.FastSafeCellCount, A.AsphaltCellFaceRefs, B.AsphaltCellFaceRefs,
-            A.AsphaltCells.Num(), B.AsphaltCells.Num());
+            A.AsphaltCells.Num(), B.AsphaltCells.Num(), A.MultiDeckCells.Num(), B.MultiDeckCells.Num());
         return false;
     }
     for (int32 I = 0; I < A.Field.Faces.Num(); ++I)
     {
         const auto& FA = A.Field.Faces[I];
         const auto& FB = B.Field.Faces[I];
-        if (FA.A != FB.A || FA.AB != FB.AB || FA.AC != FB.AC || FA.Inv != FB.Inv ||
+        if (FA.A != FB.A || FA.AB != FB.AB || FA.AC != FB.AC || FA.Inv != FB.Inv || FA.MinZCm != FB.MinZCm ||
             FA.MinXY != FB.MinXY || FA.MaxXY != FB.MaxXY || FA.Normal != FB.Normal || FA.bSteep != FB.bSteep)
         {
             OutDiff = FString::Printf(TEXT("Face %d bit mismatch"), I);
+            return false;
+        }
+    }
+    for (const FIntPoint& Key : A.MultiDeckCells)
+    {
+        if (!B.MultiDeckCells.Contains(Key))
+        {
+            OutDiff = FString::Printf(TEXT("Missing MultiDeckCell (%d,%d)"), Key.X, Key.Y);
             return false;
         }
     }
@@ -1870,6 +1955,11 @@ void GetTilesAsphaltStatsForTest(
     OutTotalFaces = Tiles.Field.Faces.Num();
     OutAsphaltCellFaceRefs = Tiles.AsphaltCellFaceRefs;
 }
+
+int32 GetTilesMultiDeckCellCountForTest(const ::FTourTiles& Tiles)
+{
+    return Tiles.MultiDeckCells.Num();
+}
 } // namespace TourContactSim
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1935,6 +2025,7 @@ void FTourContactSim::TeleportTestDriverForTest(ATourDriver* Driver, const FTran
     if (!Driver || !Driver->Chassis) return;
     Driver->SetActorLocationAndRotation(SlotTx.GetLocation(), SlotTx.GetRotation().Rotator(),
         false, nullptr, ETeleportType::TeleportPhysics);
+    Driver->LastRoadEdge = INDEX_NONE;
     Driver->Chassis->SetPhysicsLinearVelocity(VelCm);
     Driver->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
 }
@@ -2125,9 +2216,9 @@ void FTourContactSim::Finish(double Dt)
             Amount[I] = 0.;
             if (P.Supported && P.Beyond > 0. && Patches[I].LoadN > 0.)
             {
-                const FVector2D Point(P.Ground * 100.);
-                const auto Patch = Car.Route.Project(Point);
-                const double Across = FVector2D::CrossProduct(Patch.Tangent, Point - Patch.Point);
+                const FVector PointCm = P.Ground * 100.;
+                const auto Patch = Car.Route.Project3D(PointCm, Car.LastRoadEdge);
+                const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(PointCm.X, PointCm.Y) - Patch.Point);
                 const double HalfW = Tiles->Survey->Width(Patch.Edge);
                 Amount[I] = Tiles->Survey->KerbRumbleAt(Patch.Along, Across, HalfW);
                 Kerb = FMath::Max(Kerb, Amount[I]);

@@ -361,20 +361,27 @@ bool FTourCircuitSurvey::ProjectOnCircuit(const FVector& PositionCm, double& Out
     }
 
     const FVector2D Query2D(PositionCm.X, PositionCm.Y);
+    const double WzSq = HasElevationVariation() ? (ProjectGlobalZWeight * ProjectGlobalZWeight) : 0.0;
     int32 Closest = 0;
-    double Best = FVector2D::DistSquared(Query2D, FVector2D(Line[0].X, Line[0].Y));
+    const double Dz0 = PositionCm.Z - Line[0].Z;
+    double BestScore = FVector2D::DistSquared(Query2D, FVector2D(Line[0].X, Line[0].Y)) + WzSq * Dz0 * Dz0;
     for (int32 I = 1; I < N; ++I)
     {
-        const double D = FVector2D::DistSquared(Query2D, FVector2D(Line[I].X, Line[I].Y));
-        if (D < Best)
+        const double Dz = PositionCm.Z - Line[I].Z;
+        const double Score = FVector2D::DistSquared(Query2D, FVector2D(Line[I].X, Line[I].Y)) + WzSq * Dz * Dz;
+        if (Score < BestScore)
         {
             Closest = I;
-            Best = D;
+            BestScore = Score;
         }
     }
+    double BestXY = TNumericLimits<double>::Max();
     double Sample = double(Closest);
-    for (int32 I : {Closest - 1, Closest})
+    int32 BestEdge = Closest;
+    // Refine pure 2D XY closest point strictly on adjacent segments around the Z-selected deck sample.
+    for (int32 Offset = -2; Offset <= 1; ++Offset)
     {
+        const int32 I = Closest + Offset;
         const FVector A3 = At(I);
         const FVector B3 = At(I + 1);
         const FVector2D A(A3.X, A3.Y);
@@ -383,11 +390,12 @@ bool FTourCircuitSurvey::ProjectOnCircuit(const FVector& PositionCm, double& Out
         if (SegSq <= 1.e-6) continue;
         const FVector2D Delta = Query2D - A;
         const double T = FMath::Clamp((Delta | Segment) / SegSq, 0.0, 1.0);
-        const double D = (Delta - Segment * T).SizeSquared();
-        if (D < Best)
+        const double Dxy = (Delta - Segment * T).SizeSquared();
+        if (Dxy < BestXY)
         {
-            Best = D;
+            BestXY = Dxy;
             Sample = double(I) + T;
+            BestEdge = WrapIndex(I);
         }
     }
     OutPhaseRad = Sample * (2.0 * UE_DOUBLE_PI) / double(N);
@@ -396,6 +404,6 @@ bool FTourCircuitSurvey::ProjectOnCircuit(const FVector& PositionCm, double& Out
         const double Wrapped = FMath::Fmod(FMath::Fmod(Sample, double(N)) + double(N), double(N));
         *OutStationCm = Wrapped * SpacingCm;
     }
-    return Best < FMath::Square(Width(Closest));
+    return BestXY < FMath::Square(Width(BestEdge));
 }
 }

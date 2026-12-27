@@ -48,6 +48,7 @@ void FTriangleField::AddTriangleCm(const FVector& A,const FVector& B,const FVect
     if (N.Z<0.) N=-N;
     T.Normal=N;
     T.bSteep=N.Z<.5; // > 60 deg from horizontal ground plane: not drivable suspension contact
+    T.MinZCm=FMath::Min3(A.Z,B.Z,C.Z);
     T.MinXY=FVector2D(FMath::Min3(A.X,B.X,C.X),FMath::Min3(A.Y,B.Y,C.Y));
     T.MaxXY=FVector2D(FMath::Max3(A.X,B.X,C.X),FMath::Max3(A.Y,B.Y,C.Y));
     Faces.Add(T);
@@ -74,10 +75,11 @@ int64 FTriangleField::AllocatedBytes() const
     return Bytes;
 }
 
-double FTriangleField::SamplePointM(const FVector& PointM,double DefaultHeightM,bool& bHit,bool bSkipSteep) const
+double FTriangleField::SamplePointM(const FVector& PointM,double DefaultHeightM,bool& bHit,bool bSkipSteep,double MaxSurfaceZCm) const
 {
     bHit=false;
     const FVector P(PointM.X*100.,PointM.Y*100.,0.);
+    const bool bClampZ = (MaxSurfaceZCm < 1.e17);
     double Best=DefaultHeightM*100.; // cm, same max semantics as the old tile sampler
     if (const auto* Candidates=Cells.Find(Key(P)))
     {
@@ -85,6 +87,7 @@ double FTriangleField::SamplePointM(const FVector& PointM,double DefaultHeightM,
         {
             const FTriangle& F=Faces[Index];
             if (bSkipSteep&&F.bSteep) continue;
+            if (bClampZ&&F.MinZCm>MaxSurfaceZCm) continue;
             if (P.X<F.MinXY.X-.001||P.X>F.MaxXY.X+.001||P.Y<F.MinXY.Y-.001||P.Y>F.MaxXY.Y+.001) continue;
             const FVector D=P-F.A;
             const double U=(D^F.AC).Z*F.Inv;
@@ -92,7 +95,9 @@ double FTriangleField::SamplePointM(const FVector& PointM,double DefaultHeightM,
             const double V=(F.AB^D).Z*F.Inv;
             if (V>=-1.e-8 && U+V<=1.00000001)
             {
-                Best=FMath::Max(Best,F.A.Z+U*F.AB.Z+V*F.AC.Z);
+                const double TriZCm=F.A.Z+U*F.AB.Z+V*F.AC.Z;
+                if (bClampZ&&TriZCm>MaxSurfaceZCm) continue;
+                Best=FMath::Max(Best,TriZCm);
                 bHit=true;
             }
         }
@@ -101,10 +106,12 @@ double FTriangleField::SamplePointM(const FVector& PointM,double DefaultHeightM,
 }
 
 void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,
-    double HalfLengthM,double HalfWidthM,double DefaultHeightM,bool bFieldValid,FRectResult& Out) const
+    double HalfLengthM,double HalfWidthM,double DefaultHeightM,bool bFieldValid,FRectResult& Out,
+    double MaxSurfaceZCm) const
 {
     Out=FRectResult();
     if (!(HalfLengthM>0.)||!(HalfWidthM>0.)) return;
+    const bool bClampZ = (MaxSurfaceZCm < 1.e17);
     const FVector L3=FVector(LongAxis.X,LongAxis.Y,0.).GetSafeNormal2D();
     const FVector2D L(L3.X,L3.Y);
     FVector2D R(LatAxis.X,LatAxis.Y);
@@ -157,6 +164,7 @@ void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAx
         const FTriangle& F=Faces[bOverflow ? K : Candidates[K]];
         ++Out.TrianglesTested;
         if (F.bSteep) continue;
+        if (bClampZ&&F.MinZCm>MaxSurfaceZCm) continue;
         // Quick world XY AABB reject.
         if (F.MaxXY.X<Ccm.X-ExtX||F.MinXY.X>Ccm.X+ExtX||F.MaxXY.Y<Ccm.Y-ExtY||F.MinXY.Y>Ccm.Y+ExtY) continue;
         FLocalVertex Poly[12],Temp[12];
@@ -221,6 +229,7 @@ void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAx
         const double BaryU=(DC^F.AC).Z*F.Inv;
         const double BaryV=(F.AB^DC).Z*F.Inv;
         const double Cz=F.A.Z+BaryU*F.AB.Z+BaryV*F.AC.Z;
+        if (bClampZ&&Cz>MaxSurfaceZCm) continue;
         FFootprintSample S;
         S.AlongM=Cx*.01;
         S.LateralM=Cy*.01;
@@ -230,10 +239,10 @@ void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAx
         // Upper-envelope resolution: overlapping mesh layers (e.g. imported
         // ground/turf sections above the road) must not be averaged as separate
         // contacts. Keep only samples that are on the highest non-steep surface
-        // at their own XY position (matches the legacy point sampler's max-Z).
+        // <= MaxSurfaceZCm at their own XY position (matches the point sampler).
         if (S.HeightM< -1000.) continue;
         bool bEnvHit=false;
-        const double Env=SamplePointM(S.Ground,-10000.,bEnvHit,true);
+        const double Env=SamplePointM(S.Ground,-10000.,bEnvHit,true,MaxSurfaceZCm);
         if (bEnvHit && S.HeightM<Env-1.e-4) continue;
         S.Weight=Frac;
         S.Normal=F.Normal;
@@ -301,7 +310,7 @@ void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAx
             S.Normal=FVector::UpVector;
             S.Ground=FVector(CenterM.X+L.X*U+R.X*V,CenterM.Y+L.Y*U+R.Y*V,DefaultHeightM);
             bool bEnvHit=false;
-            const double Env=SamplePointM(S.Ground,-10000.,bEnvHit,true);
+            const double Env=SamplePointM(S.Ground,-10000.,bEnvHit,true,MaxSurfaceZCm);
             if (!(bEnvHit && S.HeightM<Env-1.e-4))
             {
             if (Out.Count<MaxFootprintSamples) Out.Samples[Out.Count++]=S;

@@ -24,6 +24,8 @@ namespace
     constexpr uint32 SilverstoneGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGeometryBuilderVer = 1u;
+    constexpr uint32 CircuitGroundMaskBuilderVer = 1u;
+    constexpr uint32 CircuitGeometryBuilderVer = 1u;
 
     struct FCacheFileHeader
     {
@@ -458,6 +460,29 @@ uint64 ComputeSilverstoneGroundMaskHash()
     return H;
 }
 
+uint64 ComputeCircuitGroundMaskHash(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    const TourCircuit::FTourCircuitSurvey& Survey,
+    const FString& TerrainFallbackRelPath)
+{
+    uint64 H = HashBytes64(&CircuitGroundMaskBuilderVer, sizeof(CircuitGroundMaskBuilderVer));
+    const uint32 IdVal = uint32(CircuitId);
+    H = HashBytes64(&IdVal, sizeof(IdVal), H);
+    const int32 N = Survey.NumSamples();
+    H = HashBytes64(&N, sizeof(N), H);
+    H = HashBytes64(&Survey.LengthCm, sizeof(Survey.LengthCm), H);
+    H = HashBytes64(&Survey.BoundsCm, sizeof(Survey.BoundsCm), H);
+    if (!Survey.Line.IsEmpty())
+    {
+        H = HashBytes64(Survey.Line.GetData(), int64(Survey.Line.Num()) * int64(sizeof(FVector)), H);
+    }
+    if (!TerrainFallbackRelPath.IsEmpty())
+    {
+        H = HashFileMetadata64(FPaths::ProjectContentDir() / TerrainFallbackRelPath, H);
+    }
+    return H;
+}
+
 uint64 ComputeSpaGroundMaskHash(const TourCircuit::FTourCircuitSurvey& Survey)
 {
     uint64 H = HashBytes64(&SpaGroundMaskBuilderVer, sizeof(SpaGroundMaskBuilderVer));
@@ -566,6 +591,70 @@ void ClearInMemoryCaches()
 {
     FScopeLock Lock(&GMemMaskLock);
     GMemMaskCache.Reset();
+}
+
+uint64 ComputeCircuitGeometryBuilderHash(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    const TourCircuit::FTourCircuitSurvey& Survey,
+    const FString& TerrainFallbackRelPath)
+{
+    uint64 H = ComputeCircuitGroundMaskHash(CircuitId, Survey, TerrainFallbackRelPath);
+    H = HashBytes64(&CircuitGeometryBuilderVer, sizeof(CircuitGeometryBuilderVer), H);
+    if (!Survey.HalfWidthsCm.IsEmpty())
+    {
+        H = HashBytes64(Survey.HalfWidthsCm.GetData(), int64(Survey.HalfWidthsCm.Num()) * int64(sizeof(double)), H);
+    }
+    if (!Survey.CamberRad.IsEmpty())
+    {
+        H = HashBytes64(Survey.CamberRad.GetData(), int64(Survey.CamberRad.Num()) * int64(sizeof(double)), H);
+    }
+    return H;
+}
+
+bool SaveCircuitGeometryBundle(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    uint64 BuilderHash,
+    const FCachedCircuitGeometryBundle& Bundle)
+{
+    TArray<uint8> Bytes;
+    Bytes.Reserve(32 * 1024 * 1024);
+    FMemoryWriter Ar(Bytes);
+    WriteBatchInternal(Ar, Bundle.Road);
+    WriteBatchInternal(Ar, Bundle.Kerbs);
+    WriteBatchInternal(Ar, Bundle.Trim);
+    WriteBatchInternal(Ar, Bundle.RunoffAsphalt);
+    WriteBatchInternal(Ar, Bundle.RunoffGravel);
+    WriteBatchInternal(Ar, Bundle.Guardrails);
+    WriteBatchInternal(Ar, Bundle.TyreBarriers);
+    WriteBatchInternal(Ar, Bundle.TerrainCollision);
+
+    const FString FileName = FString::Printf(TEXT("CircuitGeometry_%u_%016llx.tcache"), uint32(CircuitId), BuilderHash);
+    return SaveCacheBlob(FileName, ECacheKind::CircuitGeometry, BuilderHash, Bytes);
+}
+
+bool LoadCircuitGeometryBundle(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    uint64 BuilderHash,
+    FCachedCircuitGeometryBundle& OutBundle)
+{
+    OutBundle = {};
+    const FString FileName = FString::Printf(TEXT("CircuitGeometry_%u_%016llx.tcache"), uint32(CircuitId), BuilderHash);
+    TArray<uint8> Bytes;
+    if (!LoadCacheBlob(FileName, ECacheKind::CircuitGeometry, BuilderHash, Bytes))
+    {
+        return false;
+    }
+
+    FMemoryReader Ar(Bytes);
+    return ReadBatchInternal(Ar, OutBundle.Road)
+        && ReadBatchInternal(Ar, OutBundle.Kerbs)
+        && ReadBatchInternal(Ar, OutBundle.Trim)
+        && ReadBatchInternal(Ar, OutBundle.RunoffAsphalt)
+        && ReadBatchInternal(Ar, OutBundle.RunoffGravel)
+        && ReadBatchInternal(Ar, OutBundle.Guardrails)
+        && ReadBatchInternal(Ar, OutBundle.TyreBarriers)
+        && ReadBatchInternal(Ar, OutBundle.TerrainCollision)
+        && !Ar.IsError();
 }
 
 uint64 ComputeSpaGeometryBuilderHash(const TourCircuit::FTourCircuitSurvey& Survey)

@@ -2,9 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "../Track/TourCircuitSurvey.h"
 #include "../Vehicle/TourVehicleTypes.h"
-
-namespace TourCircuit { struct FTourCircuitSurvey; }
 
 struct FTourLookInput
 {
@@ -293,6 +292,41 @@ struct FTourChaseCamera
 
     static double KerbAt(double Station, double SignedOffset, double HalfWidth);
     static double KerbAt(const TourCircuit::FTourCircuitSurvey& Survey, double Station, double SignedOffset, double HalfWidth);
+
+    // [Real/Tuned] Wave 0 3D crossover underpass bridge soffit camera clearance constants (cm / m).
+    static constexpr double UnderpassSoffitMarginCm  = 45.0; // [Tuned] cm, vertical clearance below overpass soffit
+    static constexpr double UnderpassApproachMarginM = 30.0; // [Tuned] m, longitudinal corridor margin around underpass
+
+    // Pure zero-raycast ceiling clamp protecting chase & free-orbit cameras inside a Figure-8 underpass.
+    // Clamps InOutCamPosCm.Z <= OverpassSoffitZCm - UnderpassSoffitMarginCm when Crossover.bActive,
+    // the car is near the underpass corridor, and camera XY lies inside Crossover.AabbCm.
+    static bool ClampBridgeSoffitCeiling(
+        const TourCircuit::FCrossoverZone& Crossover,
+        double CarStationM,
+        FVector& InOutCamPosCm)
+    {
+        if (!Crossover.bActive || !Crossover.AabbCm.bIsValid)
+        {
+            return false;
+        }
+        const double StartM = Crossover.UnderpassStartM - UnderpassApproachMarginM;
+        const double EndM = Crossover.UnderpassEndM + UnderpassApproachMarginM;
+        if (CarStationM < StartM || CarStationM > EndM)
+        {
+            return false;
+        }
+        if (!Crossover.AabbCm.IsInsideOrOn(FVector2D(InOutCamPosCm.X, InOutCamPosCm.Y)))
+        {
+            return false;
+        }
+        const double MaxCamZCm = Crossover.OverpassSoffitZCm - UnderpassSoffitMarginCm;
+        if (InOutCamPosCm.Z > MaxCamZCm)
+        {
+            InOutCamPosCm.Z = MaxCamZCm;
+            return true;
+        }
+        return false;
+    }
 
 private:
     struct FSpring

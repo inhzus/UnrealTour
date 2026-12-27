@@ -1835,7 +1835,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     if ((bUseCenterLat || FMath::Abs(CurrentLateralOffsetM + MistakeWideM) > 0.05) && SharedPlan.Samples.Num() == Speed.Num())
     {
         const int32 N = Speed.Num();
-        const int32 LookIdx = FMath::Clamp(Line.Project(LookPoint, Here.Edge).Edge, 0, N - 1);
+        const int32 LookIdx = FMath::Clamp(Line.SampleIndex(LookAlongCm), 0, N - 1);
         const double PlanOff = SharedPlan.Samples[LookIdx].LateralOffsetM;
         const double HalfW = CenterHalfWidthsM.IsValidIndex(LookIdx) ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
         if (bUseCenterLat)
@@ -1890,7 +1890,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     if (SharedPlan.Samples.Num() == Speed.Num())
     {
         const int32 N = Speed.Num();
-        const int32 LookIdx = FMath::Clamp(Line.Project(LookPoint, Here.Edge).Edge, 0, N - 1);
+        const int32 LookIdx = FMath::Clamp(Line.SampleIndex(LookAlongCm), 0, N - 1);
         const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
         const double LookPlanOffM = SharedPlan.Samples[LookIdx].LateralOffsetM;
         const double HereCenterHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge)

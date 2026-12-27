@@ -19,15 +19,16 @@ namespace TourModeCameraInternal
     // onto the same barrier profile used to build the circuit. Pull the lens
     // inward about the cabin and widen it to keep the car framed.
     void ClearFence(FTourChaseCamera& Rig, const TourDrive::FRoute& Route, int32 Near,
-                    const FVector2D& Car, double Heading)
+                    const FVector& Car, double Heading)
     {
+        const FVector2D Car2D(Car.X, Car.Y);
         const FVector2D Boom = FVector2D(Rig.Offset).GetRotated(Heading);
-        const auto End = Route.Project(Car + Boom, Near);
+        const auto End = Route.Project3D(FVector(Car2D.X + Boom.X, Car2D.Y + Boom.Y, Car.Z), Near);
         const FVector2D Right(-End.Tangent.Y, End.Tangent.X);
         const double Across = Boom | Right;
         const int32 Side = Across > 0 ? 1 : 0;
         const double Room = Route.WallAtEdge(End.Edge, Side) - 90.
-            - FMath::Sign(Across) * ((Car - End.Point) | Right);
+            - FMath::Sign(Across) * ((Car2D - End.Point) | Right);
         if (FMath::Abs(Across) <= FMath::Max(1., Room)) return;
         const double Scale = FMath::Clamp(Room / FMath::Abs(Across), .30, 1.);
         Rig.Offset = FMath::Lerp(FVector(0, 0, 30), Rig.Offset, Scale);
@@ -113,7 +114,13 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         {
             Chase.ReapplySettingsOffsets(Settings.HeightOffsetCm, Settings.FovOffsetDeg);
         }
-        Camera->SetWorldLocationAndRotation(Focus->GetActorLocation() + Heading.RotateVector(Chase.Offset), Heading + Chase.Aim);
+        FVector CamWorldPos = Focus->GetActorLocation() + Heading.RotateVector(Chase.Offset);
+        if (Route.Survey.IsValid() && Route.Survey->Crossover.bActive)
+        {
+            const double FocusStationM = Focus->Lap.Previous * 0.01;
+            FTourChaseCamera::ClampBridgeSoffitCeiling(Route.Survey->Crossover, FocusStationM, CamWorldPos);
+        }
+        Camera->SetWorldLocationAndRotation(CamWorldPos, Heading + Chase.Aim);
         Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov), 35.f, 110.f));
     }
     Super::CalcCamera(DeltaTime, OutResult);
@@ -149,7 +156,7 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     const double FocusYaw = FocusCar->GetActorRotation().Yaw;
     const double FocusYawRateDeg = FocusCar->Chassis->GetPhysicsAngularVelocityInDegrees().Z;
     const double FocusKerb = FocusCar->LastKerb;
-    const TourDrive::FProjection FocusRoad = bWatchingSelf ? Road : Route.Project(FVector2D(FocusPos));
+    const TourDrive::FProjection FocusRoad = bWatchingSelf ? Road : Route.Project3D(FocusPos, FocusCar->LastRoadEdge);
     const int32 FocusEdge = FocusRoad.Edge;
     const double FocusYawRad = FMath::DegreesToRadians(FocusYaw);
     const FVector2D CarFwd2D(FMath::Cos(FocusYawRad), FMath::Sin(FocusYawRad));
@@ -163,7 +170,7 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     CamContext.RoadGrade = SignedRoadGrade;
     Chase.Update(Dt, FocusVel, FocusYaw, FocusYawRateDeg, FocusKerb, Look, CamContext);
     if (CanOrbit && !bStraight && Chase.IsOrbiting())
-        TourModeCameraInternal::ClearFence(Chase, Route, FocusEdge, FVector2D(FocusPos), FocusYaw);
+        TourModeCameraInternal::ClearFence(Chase, Route, FocusEdge, FocusPos, FocusYaw);
     if (Chase.bGlanceCut && PC->PlayerCameraManager)
         PC->PlayerCameraManager->SetGameCameraCutThisFrame();
 }

@@ -285,6 +285,7 @@ public:
     const TourVehicleRegistry::FVehicleEntry& Vehicle() const { return *ActiveCar; }
     bool IsGT3() const { return bGT3; }
     TourDrive::FRoute Route;
+    int32 LastRoadEdge = INDEX_NONE;
     TourDrive::FLap Lap;
     TourDrive::FTrackLimits TrackLimits;
     FTourTelemetry Instruments;

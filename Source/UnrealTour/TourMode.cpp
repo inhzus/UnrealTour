@@ -327,6 +327,7 @@ void ATourDriver::InitDrive()
     MinDt = 1.; MaxDt = 0.; Ticks = 0;
     PeakThrottle = PeakBrake = Leftmost = Rightmost = 0.f;
     LastProgress = StalledSeconds = 0.;
+    LastRoadEdge = INDEX_NONE;
     FocusCarIndex = 0;
     LastKerb = 0.;
     LastSoundFrame = {};
@@ -750,6 +751,7 @@ void ATourDriver::ReturnToGrid()
     ThrottleInput = BrakeInput = SteeringInput = 0;
     Speed = 0.;
     LastProgress = StalledSeconds = 0;
+    LastRoadEdge = INDEX_NONE;
     bRunning = false;
     bRecovering = false;
     bWrongWay = false;
@@ -927,7 +929,7 @@ TourTrackRecovery::FEligibilityResult ATourDriver::EvaluateTrackRecoveryEligibil
     const FVector Forward = GetActorForwardVector();
     const FVector Up = GetActorUpVector();
     const FVector VelocityMps = Chassis->GetPhysicsLinearVelocity() * 0.01;
-    const TourDrive::FProjection Road = Route.Project(FVector2D(Position));
+    const TourDrive::FProjection Road = Route.Project3D(Position, LastRoadEdge);
     const double HalfW = Route.HalfWidthAtEdge(Road.Edge);
     const double SignedAcross = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point);
     const double CenterBeyondCm = Road.Distance - HalfW;
@@ -962,7 +964,7 @@ TourTrackRecovery::FEligibilityResult ATourDriver::EvaluateTrackRecoveryEligibil
     for (int32 I = 0; I < 4; ++I)
     {
         const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
-        const TourDrive::FProjection WP = Route.Project(WheelPos, Road.Edge);
+        const TourDrive::FProjection WP = Route.Project3D(FVector(WheelPos.X, WheelPos.Y, Position.Z), Road.Edge);
         const double WlHalfW = Route.HalfWidthAtEdge(WP.Edge);
         const double WlAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
         const double WlBeyond = WP.Distance - WlHalfW;
@@ -992,7 +994,7 @@ bool ATourDriver::RecoverPlayerToTrack()
     }
 
     const FVector CurrentPos = GetActorLocation();
-    const TourDrive::FProjection Road = Route.Project(FVector2D(CurrentPos));
+    const TourDrive::FProjection Road = Route.Project3D(CurrentPos, LastRoadEdge);
     const double HalfW = Route.HalfWidthAtEdge(Road.Edge);
 
     // Gather live AI car positions so we never recover the player inside an AI car.
@@ -1005,7 +1007,7 @@ bool ATourDriver::RecoverPlayerToTrack()
             const ATourDriver* AiCar = RaceCars[I].Get();
             if (!IsValid(AiCar)) continue;
             const FVector AiPos = AiCar->GetActorLocation();
-            const TourDrive::FProjection AiProj = Route.Project(FVector2D(AiPos));
+            const TourDrive::FProjection AiProj = Route.Project3D(AiPos, AiCar->LastRoadEdge);
             const double AiLat = FVector2D::CrossProduct(AiProj.Tangent, FVector2D(AiPos) - AiProj.Point);
             OccupiedAi.Add(TourTrackRecovery::FCarTrackSpot{AiProj.Along, AiLat});
         }
@@ -1030,6 +1032,7 @@ bool ATourDriver::RecoverPlayerToTrack()
         RecoveryTx.GetLocation(),
         RecoveryTx.GetRotation().Rotator(),
         false, nullptr, ETeleportType::TeleportPhysics);
+    LastRoadEdge = INDEX_NONE;
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
 

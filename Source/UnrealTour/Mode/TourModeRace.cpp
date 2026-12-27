@@ -95,6 +95,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     LostContactFrames = 0; MaxDeviation = 0.; MaxEdgeExcursionCm = 0.; MaxAsphaltExcursionCm = 0.; bHasEdgeExcursionSample = false; PeakSpeed = 0.;
     PeakThrottle = PeakBrake = Leftmost = Rightmost = 0.f;
     LastProgress = StalledSeconds = 0.;
+    LastRoadEdge = INDEX_NONE;
     LastKerb = 0.;
     LastSoundFrame = {};
     RacecraftMemory = {};
@@ -412,7 +413,8 @@ void ATourDriver::UpdateRaceSession(float Dt)
         if (!IsValid(Car) || !Car->Chassis) continue;
         const FVector Pos = Car->GetActorLocation();
         const FVector Vel = Car->Chassis->GetPhysicsLinearVelocity() * .01;
-        const auto Proj = Route.Project(FVector2D(Pos));
+        const auto Proj = Route.Project3D(Pos, Car->LastRoadEdge);
+        Car->LastRoadEdge = Proj.Edge;
         CarEdges[I] = Proj.Edge;
         St.StationM = Proj.Along * .01;
         St.LateralM = FVector2D::CrossProduct(Proj.Tangent, FVector2D(Pos) - Proj.Point) * .01;
@@ -854,7 +856,8 @@ void ATourDriver::TickParticipantCar(float Dt)
     const FTransform T = GetActorTransform();
     const FVector Position = T.GetLocation(), Forward = GetActorForwardVector();
     const FVector Velocity = Chassis->GetPhysicsLinearVelocity() * .01;
-    const TourDrive::FProjection Road = Route.Project(FVector2D(Position));
+    const TourDrive::FProjection Road = Route.Project3D(Position, LastRoadEdge);
+    LastRoadEdge = Road.Edge;
     bWrongWay = (FVector2D(Velocity) | Road.Tangent) < -3.;
     Speed = Velocity.Size2D() * 3.6;
     const auto& CarSpec = Vehicle();

@@ -456,7 +456,7 @@ void FTourGroundCheck::Measure(UWorld* World,ELevelTick,float)
         const auto Hub=Wheel->GetComponentLocation();
         const double Radius=Wheel->GetStaticMesh()->GetBoundingBox().GetExtent().Z;
         const double Ground=Height(Hub),Gap=Hub.Z-Radius-Ground;
-        const auto Patch=Car.Route.Project(FVector2D(Hub));
+        const auto Patch=Car.Route.Project3D(Hub, Car.LastRoadEdge);
         const bool Off=Patch.Distance>TourCircuit::FLayout::Width(Patch.Edge);
         const double Depth=AO ? AO->GetComponentTransform().InverseTransformPosition({Hub.X,Hub.Y,Ground}).X : -999;
         const double PoseTravel=Hub.Z-Car.GetActorTransform().TransformPosition(Car.Body->Layout().Axle(I)).Z+50.-Car.Body->Layout().Radius;

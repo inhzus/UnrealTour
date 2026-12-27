@@ -83,6 +83,9 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.Tires = Unit(Target.Tires);
     State.Brakes = Unit(FMath::IsFinite(Target.Brakes) ? Target.Brakes : 1.f);
     State.Ambience = Unit(FMath::IsFinite(Target.Ambience) ? Target.Ambience : 1.f);
+    State.UnderpassReverbBoost = FMath::Clamp(
+        FMath::IsFinite(Target.UnderpassReverbBoost) ? Target.UnderpassReverbBoost : 0.f,
+        0.f, UnderpassReverbBoostMax);
     State.Rivals = Unit(Target.Rivals);
     State.Impacts = Unit(Target.Impacts);
     State.StartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
@@ -149,9 +152,11 @@ int32 FVoice::GetActiveImpactCount() const
 float FVoice::GetReflectWet() const
 {
     const float DryHood = 1.f - Unit(State.Hood);
-    if (State.Profile == EVehicleProfile::EV_SU7Ultra)
-        return DryHood * (0.07f + 0.45f * Unit(State.Far));
-    return DryHood * (0.08f + 0.48f * Unit(State.Far));
+    const float Base = (State.Profile == EVehicleProfile::EV_SU7Ultra)
+        ? (DryHood * (0.07f + 0.45f * Unit(State.Far)))
+        : (DryHood * (0.08f + 0.48f * Unit(State.Far)));
+    const float Boost = FMath::Clamp(State.UnderpassReverbBoost, 0.f, UnderpassReverbBoostMax);
+    return FMath::Clamp(Base + Boost, 0.f, 1.f);
 }
 
 void FVoice::TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, float Priority)
@@ -281,6 +286,11 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.Tires += SubSlow * (Unit(Target.Tires) - State.Tires);
         State.Brakes += SubSlow * (Unit(FMath::IsFinite(Target.Brakes) ? Target.Brakes : 1.f) - State.Brakes);
         State.Ambience += SubSlow * (Unit(FMath::IsFinite(Target.Ambience) ? Target.Ambience : 1.f) - State.Ambience);
+        const float TargetUnderpassBoost = FMath::Clamp(
+            FMath::IsFinite(Target.UnderpassReverbBoost) ? Target.UnderpassReverbBoost : 0.f,
+            0.f, UnderpassReverbBoostMax);
+        const float UnderpassCoef = 1.f - FMath::Exp(-SubDt / UnderpassReverbEnvelopeSec);
+        State.UnderpassReverbBoost += UnderpassCoef * (TargetUnderpassBoost - State.UnderpassReverbBoost);
         State.Rivals += SubSlow * (Unit(Target.Rivals) - State.Rivals);
         State.Impacts += SubSlow * (Unit(Target.Impacts) - State.Impacts);
         const float TargetStartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
@@ -311,6 +321,10 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 
     // 3) Tires & Surface + Brakes & Assists -> TiresAndSurface & BrakesAndAssists buses.
     RenderTiresAndBrakesSubBlock(SubCount);
+    Mixer.Bus(EAudioBus::TiresAndSurface).ReverbSend =
+        (State.UnderpassReverbBoost > 1.e-5f)
+            ? FMath::Clamp(State.UnderpassReverbBoost * 0.6f, 0.f, UnderpassReverbBoostMax)
+            : 0.f;
 
     // 4) Aero Wind -> AeroWind bus.
     RenderAeroWindSubBlock(SubCount);

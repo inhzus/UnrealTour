@@ -102,6 +102,8 @@ namespace TourMinimapCacheInternal
         TArray<FVector2D> Sector1;
         TArray<FVector2D> Sector2;
         TArray<FVector2D> Sector3;
+        TArray<FVector2D> OverpassBridgeSegment;
+        int32 OverpassSectorIndex = 2; // 0=S1, 1=S2, 2=S3
         FVector2D TickStartA, TickStartB;
         FVector2D Tick1A, Tick1B;
         FVector2D Tick2A, Tick2B;
@@ -167,6 +169,16 @@ namespace TourMinimapCacheInternal
             for (int32 I = 1; I < Entry.Sector2.Num(); ++I) Entry.ClosedLoop.Add(Entry.Sector2[I]);
             for (int32 I = 1; I < Entry.Sector3.Num(); ++I) Entry.ClosedLoop.Add(Entry.Sector3[I]);
 
+            int32 BrgFirst = 0, BrgLast = 0;
+            if (TourMenu::DiagramOverpassRange(TrackId, BrgFirst, BrgLast))
+            {
+                TArray<FVector2D> NormBrg;
+                DecimateRange(Dense, BrgFirst, BrgLast, NormTol, NormBrg);
+                ToScreen(NormBrg, Entry.OverpassBridgeSegment);
+                const int32 MidIdx = (BrgFirst + BrgLast) / 2;
+                Entry.OverpassSectorIndex = (MidIdx < Split1) ? 0 : ((MidIdx < Split2) ? 1 : 2);
+            }
+
             if (bCircuitCard)
             {
                 auto DenseScreen = [&](int32 Idx) -> FVector2D
@@ -202,6 +214,7 @@ namespace TourMinimapCacheInternal
         FVector2D MidPt = FVector2D::ZeroVector;
         double ScaleFit = 1.0;
         TArray<FVector2D> SlateLoop;
+        TArray<FVector2D> OverpassBridgeSegment;
     };
 
     const FCachedInRaceMinimap& GetCachedInRaceMinimap(TourTrackRegistry::ETourCircuitId TrackId)
@@ -257,6 +270,15 @@ namespace TourMinimapCacheInternal
             Entry.SlateLoop.Reserve(HalfA.Num() + HalfB.Num());
             for (const FVector2D& Q : HalfA) Entry.SlateLoop.Add(ToSlate(Q));
             for (int32 I = 1; I < HalfB.Num(); ++I) Entry.SlateLoop.Add(ToSlate(HalfB[I]));
+
+            int32 BrgFirst = 0, BrgLast = 0;
+            if (TourMenu::DiagramOverpassRange(TrackId, BrgFirst, BrgLast))
+            {
+                TArray<FVector2D> NormBrg;
+                DecimateRange(Pts, BrgFirst, BrgLast, NormTol, NormBrg);
+                Entry.OverpassBridgeSegment.Reserve(NormBrg.Num());
+                for (const FVector2D& Q : NormBrg) Entry.OverpassBridgeSegment.Add(ToSlate(Q));
+            }
         }
         return Cache.Add(TrackId, MoveTemp(Entry));
     }
@@ -290,10 +312,12 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
     if (bCircuitCard)
     {
         Text(X-148.f,Y-108.f,TourLoc::Pick(TEXT("CIRCUIT LAYOUT"),TEXT("\u8D5B\u9053\u5E03\u5C40")),10,Lime,150);
-        const FString RawDir=(Desc.Direction && *Desc.Direction) ? FString(Desc.Direction) : FString(TEXT("Clockwise"));
-        const FString DirTag=(TourLoc::IsChinese() && RawDir.Equals(TEXT("Clockwise"),ESearchCase::IgnoreCase))
-            ? FString(TEXT("\u987A\u65F6\u9488"))
-            : RawDir.ToUpper();
+        TourMenu::FTrackEntry DirEntry;
+        DirEntry.CircuitId = TrackId;
+        DirEntry.Direction = (Desc.Direction && *Desc.Direction) ? FString(Desc.Direction) : FString(TEXT("Clockwise"));
+        const FString DirTag = TourLoc::IsChinese()
+            ? TourMenu::LocalizedTrackDirection(DirEntry)
+            : DirEntry.Direction.ToUpper();
         Text(X+148.f-68.f,Y-108.f,DirTag,9,Mist,72);
     }
 
@@ -304,6 +328,9 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
         Path(TArray<V>(Cached.ClosedLoop),ShoulderColor,Stroke+1.8f,0);
     }
 
+    const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
+    const int32 BridgeDepthBias = bHasBridge ? 2 : 0;
+
     // Pass 2: Bold DPI-scaled track ribbon (3-sector color coding on Circuit card; crisp high-contrast on mini/HUD).
     if (bCircuitCard)
     {
@@ -311,11 +338,18 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
         Path(TArray<V>(Cached.Sector2),Amber,Stroke,1);
         Path(TArray<V>(Cached.Sector3),Cyan,Stroke,1);
 
+        if (bHasBridge)
+        {
+            const C OverpassCol = (Cached.OverpassSectorIndex == 0) ? Lime : ((Cached.OverpassSectorIndex == 1) ? Amber : Cyan);
+            Path(TArray<V>(Cached.OverpassBridgeSegment),CasingColor,Casing+2.5f,2);
+            Path(TArray<V>(Cached.OverpassBridgeSegment),OverpassCol,Stroke,3);
+        }
+
         // Crisp sector split gate ticks perpendicular to the surveyed centerline.
         auto EmitTick=[&](const V& A,const V& B,float Thick,C Color)
         {
-            Path({A,B},CasingColor,Thick+2.4f,1);
-            Path({A,B},Color,Thick,2);
+            Path({A,B},CasingColor,Thick+2.4f,1+BridgeDepthBias);
+            Path({A,B},Color,Thick,2+BridgeDepthBias);
         };
         EmitTick(Cached.Tick1A,Cached.Tick1B,2.2f,Paper);
         EmitTick(Cached.Tick2A,Cached.Tick2B,2.2f,Paper);
@@ -324,7 +358,7 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
         // Subtle direction chevron just past the Start/Finish line.
         if (Cached.StartChevron.Num()==3)
         {
-            Path(TArray<V>(Cached.StartChevron),Lime,2.0f,2);
+            Path(TArray<V>(Cached.StartChevron),Lime,2.0f,2+BridgeDepthBias);
         }
 
         // Surveyed corner callouts (cleanly offset outside the circuit ribbon).
@@ -340,7 +374,7 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
         const FLegItem Leg[]={{X+14.f,TEXT("S1"),Lime},{X+62.f,TEXT("S2"),Amber},{X+110.f,TEXT("S3"),Cyan}};
         for (const FLegItem& Item : Leg)
         {
-            Box(Item.LX-13.f,LegY-2.f,10.f,4.f,Item.Col,2,2);
+            Box(Item.LX-13.f,LegY-2.f,10.f,4.f,Item.Col,2,2+BridgeDepthBias);
             Text(Item.LX+1.f,LegY,Item.Name,8,Mist,24);
         }
     }
@@ -348,6 +382,11 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
     {
         Path(TArray<V>(Cached.ClosedLoop),Paper,Stroke,1);
         Path(TArray<V>(Cached.Sector1),Lime,Stroke+0.35f,1);
+        if (bHasBridge)
+        {
+            Path(TArray<V>(Cached.OverpassBridgeSegment),CasingColor,Casing+2.5f,2);
+            Path(TArray<V>(Cached.OverpassBridgeSegment),Paper,Stroke,3);
+        }
     }
 
     // Start/Finish or live player/AI position markers (O(1) lookup on dense surveyed points).
@@ -357,13 +396,13 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
         for (double Op : *Others)
         {
             const V OpDot=Origin+P[FMath::Clamp(int32(Op*Count),0,Count-1)]*MapW;
-            Box(OpDot.X-4.5f,OpDot.Y-4.5f,9.f,9.f,Ink,4,2);
-            Box(OpDot.X-2.8f,OpDot.Y-2.8f,5.6f,5.6f,Mist,3,3);
+            Box(OpDot.X-4.5f,OpDot.Y-4.5f,9.f,9.f,Ink,4,2+BridgeDepthBias);
+            Box(OpDot.X-2.8f,OpDot.Y-2.8f,5.6f,5.6f,Mist,3,3+BridgeDepthBias);
         }
     }
     const float DotR=bCircuitCard ? 5.5f : (W>150.f ? 5.5f : 5.f);
-    Box(Dot.X-DotR-1.8f,Dot.Y-DotR-1.8f,(DotR+1.8f)*2.f,(DotR+1.8f)*2.f,Ink,int(DotR+2.f),2);
-    Box(Dot.X-DotR,Dot.Y-DotR,DotR*2.f,DotR*2.f,Lime,int(DotR),3);
+    Box(Dot.X-DotR-1.8f,Dot.Y-DotR-1.8f,(DotR+1.8f)*2.f,(DotR+1.8f)*2.f,Ink,int(DotR+2.f),2+BridgeDepthBias);
+    Box(Dot.X-DotR,Dot.Y-DotR,DotR*2.f,DotR*2.f,Lime,int(DotR),3+BridgeDepthBias);
 }
 
 void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
@@ -397,6 +436,13 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
     Path(TArray<V>(Cached.SlateLoop), HudInk, 8.f * K, 0);
     Path(TArray<V>(Cached.SlateLoop), HudPaper, 3.f * K, 1);
 
+    const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
+    if (bHasBridge)
+    {
+        Path(TArray<V>(Cached.OverpassBridgeSegment), HudInk, (8.f + 2.5f) * K, 2);
+        Path(TArray<V>(Cached.OverpassBridgeSegment), HudPaper, 3.f * K, 3);
+    }
+
     auto SampleCarSlatePos = [&](const ATourDriver* Driver) -> V
     {
         double Frac = FMath::Fmod(Driver->Lap.Previous / Car.Route.Length, 1.0);
@@ -404,6 +450,50 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         const int32 Idx = FMath::Clamp(int32(Frac * double(Count)), 0, Count - 1);
         return ToSlate(Pts[Idx]);
     };
+
+    // Draw cars Z-sorted (lower Z first, higher Z on top) when a 3D Figure-8 crossover is active
+    // so overpass cars cleanly draw over underpass cars; on non-crossing tracks keep exact legacy
+    // depth order (other cars first, focus car last on top).
+    if (bHasBridge)
+    {
+        struct FMinimapCarDot
+        {
+            const ATourDriver* Driver = nullptr;
+            double ZCm = 0.0;
+            bool bIsFocus = false;
+        };
+        TArray<FMinimapCarDot, TInlineAllocator<16>> Dots;
+        if (Car.IsMultiCarSession())
+        {
+            for (int32 I = 0; I < Car.GetRaceCarCount(); ++I)
+            {
+                const ATourDriver* D = Car.GetRaceCar(I);
+                if (!D) continue;
+                Dots.Add({D, D->GetActorLocation().Z, D == View});
+            }
+        }
+        else if (View)
+        {
+            Dots.Add({View, View->GetActorLocation().Z, true});
+        }
+        Dots.Sort([](const FMinimapCarDot& A, const FMinimapCarDot& B)
+        {
+            if (FMath::Abs(A.ZCm - B.ZCm) > 50.0) return A.ZCm < B.ZCm;
+            return !A.bIsFocus && B.bIsFocus;
+        });
+        int32 Depth = 4;
+        for (const FMinimapCarDot& Dot : Dots)
+        {
+            const V Pos = SampleCarSlatePos(Dot.Driver);
+            const float OutR = Dot.bIsFocus ? (9.f * K) : (6.5f * K);
+            const float InR  = Dot.bIsFocus ? (7.f * K) : (4.5f * K);
+            const C FillCol  = Dot.bIsFocus ? HudFocus : HudIce;
+            CircleFill(Pos.X, Pos.Y, OutR, HudInk, Depth);
+            CircleFill(Pos.X, Pos.Y, InR, FillCol, Depth + 1);
+            Depth += 2;
+        }
+        return;
+    }
 
     // Draw other cars first (radius 4.5 ice, 2 px ink outline), then focus car last (radius 7 lime, 2 px ink outline).
     // Use distinct Slate depths for ink outline vs fill so Slate batching can never sort an outline over its dot.

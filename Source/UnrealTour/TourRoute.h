@@ -17,6 +17,12 @@ namespace TourDrive
     // The mesh, centerline distance, lap timer and circuit map share one route.
     struct FRoute
     {
+        // Named 3D Figure-8 crossover projection constants (SI / cm).
+        static constexpr double ProjectLocalDeckDeltaZCm = 320.0;  // [Real] cm, < 0.45 * 720 cm bridge deck separation
+        static constexpr double ProjectLocalMaxXyCm      = 4500.0; // [Tuned] cm (45 m), max lateral radius for local coherent accept
+        static constexpr double ProjectGlobalZWeight     = 6.0;    // [Tuned] dimensionless, 7.2 m Z delta -> 43.2 m XY equiv penalty
+        static constexpr int32  ProjectLocalRadius       = 24;     // [Tuned] edges, +/-48 m @ 2 m spacing (covers 250 km/h lookahead)
+
         TArray<FVector2D> Points;
         TArray<double> Stations;
         TArray<double> ElevationsCm;
@@ -123,6 +129,14 @@ namespace TourDrive
             return Survey.IsValid() ? Survey->KerbRumbleAt(StationCm, SignedOffsetCm, EdgeHalfWidthCm) : 0.0;
         }
 
+        int32 SampleIndex(double Along) const
+        {
+            const int32 N = Points.Num() - 1;
+            if (N <= 0 || Length <= 1.e-6) return 0;
+            const double D = FMath::Fmod(FMath::Fmod(Along, Length) + Length, Length);
+            return FMath::Clamp(Algo::UpperBound(Stations, D) - 1, 0, N - 1);
+        }
+
         FVector2D At(double Along) const
         {
             const double D = FMath::Fmod(FMath::Fmod(Along,Length)+Length,Length);
@@ -202,6 +216,103 @@ namespace TourDrive
             Result.Tangent=(Points[Result.Edge+1]-Points[Result.Edge]).GetSafeNormal();
             Result.Distance=FMath::Sqrt(Best);
             if (Result.Along>=Length) Result.Along=0.;
+            return Result;
+        }
+
+        // 3D Z-aware & station-coherent route projection safe across Figure-8 overpass/underpass crossovers.
+        // Phase 1: coherent local window [Near - Radius, Near + Radius] mod N rejecting wrong-deck edges
+        //          with |P.Z - RoadZ| > ProjectLocalDeckDeltaZCm when elevation is non-zero; returns immediately
+        //          when horizontal distance <= ProjectLocalMaxXyCm.
+        // Phase 2: global 3D fallback minimizing DistXY^2 + (ProjectGlobalZWeight * (P.Z - RoadZ))^2,
+        //          followed by tight local XY refinement on the winning deck so steep slopes (e.g. Eau Rouge)
+        //          keep 0.0 mm longitudinal bias while Result.Distance remains pure 2D horizontal distance.
+        FProjection Project3D(const FVector& P, int32 Near = INDEX_NONE, int32 Radius = ProjectLocalRadius) const
+        {
+            FProjection Result;
+            const int32 N = Points.Num() - 1;
+            if (N <= 0) return Result;
+
+            const FVector2D P2D(P.X, P.Y);
+            const bool bCheckZ = HasNonZeroElevation() && ElevationsCm.Num() >= N + 1;
+
+            auto TryLocalWindow = [&](int32 CenterEdge, int32 WinRadius, double MaxAcceptXySq, FProjection& OutProj) -> bool
+            {
+                const int32 SafeCenter = ((CenterEdge % N) + N) % N;
+                const int32 EffRadius = FMath::Min(FMath::Max(1, WinRadius), N / 2);
+                const int32 Span = FMath::Min(N, 2 * EffRadius + 1);
+                double BestSqXY = TNumericLimits<double>::Max();
+                bool bFound = false;
+                for (int32 J = 0; J < Span; ++J)
+                {
+                    const int32 I = (SafeCenter + N - EffRadius + J) % N;
+                    const FVector2D D = Points[I + 1] - Points[I];
+                    const double SegSq = D.SizeSquared();
+                    const double T = SegSq > 1.e-12 ? FMath::Clamp(((P2D - Points[I]) | D) / SegSq, 0., 1.) : 0.;
+                    if (bCheckZ)
+                    {
+                        const double RoadZ = FMath::Lerp(ElevationsCm[I], ElevationsCm[I + 1], T);
+                        if (FMath::Abs(P.Z - RoadZ) > ProjectLocalDeckDeltaZCm) continue;
+                    }
+                    const FVector2D Closest = Points[I] + T * D;
+                    const double SqXY = (P2D - Closest).SizeSquared();
+                    if (SqXY >= BestSqXY) continue;
+                    BestSqXY = SqXY;
+                    OutProj.Point = Closest;
+                    OutProj.Along = FMath::Lerp(Stations[I], Stations[I + 1], T);
+                    OutProj.Edge = I;
+                    bFound = true;
+                }
+                if (!bFound || BestSqXY > MaxAcceptXySq) return false;
+                OutProj.Tangent = (Points[OutProj.Edge + 1] - Points[OutProj.Edge]).GetSafeNormal();
+                OutProj.Distance = FMath::Sqrt(BestSqXY);
+                if (OutProj.Along >= Length) OutProj.Along = 0.;
+                return true;
+            };
+
+            // Phase 1: coherent local window.
+            if (Near != INDEX_NONE)
+            {
+                const double MaxXySq = ProjectLocalMaxXyCm * ProjectLocalMaxXyCm;
+                if (TryLocalWindow(Near, Radius, MaxXySq, Result))
+                {
+                    return Result;
+                }
+            }
+
+            // Phase 2: global 3D Z-weighted fallback.
+            const double WzSq = bCheckZ ? (ProjectGlobalZWeight * ProjectGlobalZWeight) : 0.0;
+            double BestScore = TNumericLimits<double>::Max();
+            double BestSqXY = TNumericLimits<double>::Max();
+            for (int32 I = 0; I < N; ++I)
+            {
+                const FVector2D D = Points[I + 1] - Points[I];
+                const double SegSq = D.SizeSquared();
+                const double T = SegSq > 1.e-12 ? FMath::Clamp(((P2D - Points[I]) | D) / SegSq, 0., 1.) : 0.;
+                const FVector2D Closest = Points[I] + T * D;
+                const double SqXY = (P2D - Closest).SizeSquared();
+                const double Dz = bCheckZ ? (P.Z - FMath::Lerp(ElevationsCm[I], ElevationsCm[I + 1], T)) : 0.0;
+                const double Score = SqXY + WzSq * Dz * Dz;
+                if (Score >= BestScore) continue;
+                BestScore = Score;
+                BestSqXY = SqXY;
+                Result.Point = Closest;
+                Result.Along = FMath::Lerp(Stations[I], Stations[I + 1], T);
+                Result.Edge = I;
+            }
+            Result.Tangent = (Points[Result.Edge + 1] - Points[Result.Edge]).GetSafeNormal();
+            Result.Distance = FMath::Sqrt(BestSqXY);
+            if (Result.Along >= Length) Result.Along = 0.;
+
+            // Tight pure-XY refinement on the winning deck removes slope-induced longitudinal bias
+            // (e.g. Eau Rouge 16.8% grade with +51 cm chassis CG) while preserving deck disambiguation.
+            if (bCheckZ)
+            {
+                FProjection Refined;
+                if (TryLocalWindow(Result.Edge, 4, TNumericLimits<double>::Max(), Refined))
+                {
+                    return Refined;
+                }
+            }
             return Result;
         }
     };

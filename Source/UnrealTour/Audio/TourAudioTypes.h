@@ -13,6 +13,10 @@ static constexpr int32 MaxPropImpactEvents = 4;
 static constexpr int32 NumWheels = 4;
 static constexpr int32 SubBlockMax = 32;
 
+// [Tuned] Wave 0 3D crossover underpass early-reflection reverb boost (+0.25 wet over 0.15 s envelope).
+inline constexpr float UnderpassReverbBoostMax    = 0.25f; // dimensionless, additive wet reverb send boost inside concrete underpass
+inline constexpr float UnderpassReverbEnvelopeSec = 0.15f; // s, smooth attack/release envelope time constant
+
 // 8-bus lock-free submix topology feeding Master (UIAndRaceSignals bypasses vehicle limiter).
 enum class EAudioBus : uint8
 {
@@ -234,6 +238,8 @@ struct FFrame
     float Master = 1.f, Engine = 1.f, Wind = 1.f, Tires = 1.f;
     float Rivals = 1.0f, Impacts = 0.90f, StartLights = 0.85f;
     float Brakes = 1.0f, Ambience = 1.0f;
+    // Additive early-reflection reverb boost inside a 3D crossover concrete underpass [0..UnderpassReverbBoostMax].
+    float UnderpassReverbBoost = 0.f;
     // Optional per-bus diagnostic mute/solo bitmasks (bit N = EAudioBus(N)) & linear trim multipliers.
     uint16 BusMuteMask = 0;
     uint16 BusSoloMask = 0;

@@ -39,13 +39,9 @@ namespace
         const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
         if (TourLoc::IsChinese())
         {
-            if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            if (Desc.ShortNameZh && *Desc.ShortNameZh)
             {
-                return FString(TEXT("\u65AF\u5E15\u8D5B\u9053"));
-            }
-            if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
-            {
-                return FString(TEXT("\u94F6\u77F3 GP"));
+                return FString(Desc.ShortNameZh);
             }
             if (Desc.ShortName && *Desc.ShortName)
             {

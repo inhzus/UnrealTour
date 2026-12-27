@@ -12,8 +12,15 @@ namespace TourMenu
         bool bHighlight = false;
     };
 
+    // [Tuned] m, longitudinal margin added on each side of OverpassStartM..OverpassEndM
+    // for crisp Figure-8 bridge-break casing gap on 2D minimap and 4K CIRCUIT card.
+    inline constexpr double MinimapOverpassMarginM = 35.0;
+
     const TArray<FVector2D>& DiagramPoints();
     const TArray<FVector2D>& DiagramPoints(TourTrackRegistry::ETourCircuitId Id);
     const TArray<FDiagramLandmark>& DiagramLandmarks();
     const TArray<FDiagramLandmark>& DiagramLandmarks(TourTrackRegistry::ETourCircuitId Id);
+    // Returns true and dense DiagramPoints index range [OutFirstIdx, OutLastIdx] when the circuit
+    // has an active 3D Figure-8 crossover; returns false on non-crossing circuits.
+    bool DiagramOverpassRange(TourTrackRegistry::ETourCircuitId Id, int32& OutFirstIdx, int32& OutLastIdx);
 }

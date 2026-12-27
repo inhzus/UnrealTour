@@ -46,6 +46,11 @@ namespace TourContactSim
     inline constexpr double FlatAsphaltMaxCornerBeyondCm = -25.0; // cm (strict corner clearance inside white line)
     inline constexpr double FlatAsphaltTriFilterBeyondCm = -17.0; // cm (excludes white lines [-16..0], kerbs, verges)
 
+    // [Real/Tuned] Wave 0 Figure-8 3D crossover multi-deck cell detection & lock-free Z-window constants.
+    inline constexpr int32  MultiDeckMinRingGapEdges = 30;    // [Tuned] edges (> ~60 m along track) separating distinct crossing decks
+    inline constexpr double MultiDeckMinDeltaZCm     = 300.0; // [Real] cm (3.0 m), < 0.42 * 720 cm bridge vertical separation
+    inline constexpr double MultiDeckCeilingMarginCm = 220.0; // [Tuned] cm (+2.20 m above wheel center; rejects +7.2 m overpass while keeping underpass)
+
     // Physical track surface classification decoupled from camera sin(pi*Across/103) rumble taper:
     // 0 = dry asphalt, 2 = kerb, 3 = grass, 4 = gravel, 5 = paved runoff (TourTire::ESurface indices).
     int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
@@ -111,6 +116,7 @@ namespace TourContactSim
         int32& OutFastSafeCells,
         int32& OutTotalFaces,
         int32& OutAsphaltCellFaceRefs);
+    int32 GetTilesMultiDeckCellCountForTest(const ::FTourTiles& Tiles);
 }
 
 struct FTourContactSim

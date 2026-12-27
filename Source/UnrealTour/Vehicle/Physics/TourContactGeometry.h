@@ -84,6 +84,7 @@ public:
     {
         FVector A,AB,AC; // cm
         double Inv=0.;   // 1 / signed 2D cross
+        double MinZCm=0.; // min(A.Z, B.Z, C.Z) cm for O(1) Z-ceiling pre-reject on multi-deck crossovers
         FVector2D MinXY=FVector2D(0.,0.),MaxXY=FVector2D(0.,0.);
         FVector Normal=FVector::UpVector; // world unit normal (z >= 0)
         bool bSteep=false;                // > ~60 deg from vertical: not drivable ground
@@ -98,9 +99,10 @@ public:
     int64 AllocatedBytes() const;
 
     // Point height query (world m input, cm triangles): max triangle Z at XY
-    // or DefaultHeightM when no triangle covers the point. Identical semantics
-    // to the pre-Step-2 FTourTiles::Sample height loop.
-    double SamplePointM(const FVector& PointM,double DefaultHeightM,bool& bHit,bool bSkipSteep=false) const;
+    // <= MaxSurfaceZCm, or DefaultHeightM when no qualifying triangle covers
+    // the point. Default MaxSurfaceZCm=1e18 preserves identical semantics to
+    // the pre-Wave-0 upper-envelope sampler.
+    double SamplePointM(const FVector& PointM,double DefaultHeightM,bool& bHit,bool bSkipSteep=false,double MaxSurfaceZCm=1.e18) const;
 
     // Oriented rectangle footprint query. CenterM/LongAxis/LatAxis in world
     // meters; rectangle spans +-HalfLengthM along LongAxis and +-HalfWidthM
@@ -108,6 +110,8 @@ public:
     // rectangle (continuous coverage, any triangle width). Samples carry local
     // offsets (m), height (m), overlap area fraction and triangle normal.
     // Uncovered rectangle area is filled with DefaultHeightM when bFieldValid.
+    // When MaxSurfaceZCm < 1e17 (multi-deck crossover cells), triangles above
+    // MaxSurfaceZCm are rejected both in candidate clipping and internal upper-envelope resolution.
     struct FRectResult
     {
         int32 Count=0;
@@ -119,6 +123,7 @@ public:
         int32 TrianglesTested=0;
     };
     void QueryRectangle(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,
-        double HalfLengthM,double HalfWidthM,double DefaultHeightM,bool bFieldValid,FRectResult& Out) const;
+        double HalfLengthM,double HalfWidthM,double DefaultHeightM,bool bFieldValid,FRectResult& Out,
+        double MaxSurfaceZCm=1.e18) const;
 };
 }

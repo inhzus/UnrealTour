@@ -238,7 +238,7 @@ TourDrive::FTrackLimitsSample ATourDriver::UpdateCarTrackLimitsDetailed(float Dt
     for (int32 I = 0; I < 4; ++I)
     {
         const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
-        const auto WP = Route.Project(WheelPos, NearEdge);
+        const auto WP = Route.Project3D(FVector(WheelPos.X, WheelPos.Y, Position.Z), NearEdge);
         const double HalfW = Route.HalfWidthAtEdge(WP.Edge);
         const double SignedAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
         const double KerbWidth = Route.Survey.IsValid() ? Route.Survey->KerbStyle.WidthCm : TourDrive::FTrackLimits::KerbWidthCm;
@@ -647,7 +647,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     const FVector Velocity = Chassis->GetPhysicsLinearVelocity() * .01;
     const TourDrive::FProjection Road = bStraight ?
         TourDrive::FProjection{Position.X, FMath::Abs(Position.Y - TourModeInternal::GridOrigin.Y), {1., 0.}, {Position.X, TourModeInternal::GridOrigin.Y}, 0} :
-        Route.Project(FVector2D(Position));
+        Route.Project3D(Position, LastRoadEdge);
+    if (!bStraight) LastRoadEdge = Road.Edge;
     bWrongWay = (FVector2D(Velocity) | Road.Tangent) < -3.;
     Speed = Velocity.Size2D() * 3.6;
     // Physics-derived speed-dependent road-wheel steering envelope (degrees):
@@ -1114,7 +1115,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     #if WITH_DEV_AUTOMATION_TESTS
                 if (GroundCheck) GroundCheck->Support(I, Point, Offset);
     #endif
-                const auto Patch = NearEdge ? Route.Project(FVector2D(Point), Road.Edge) : Road;
+                const auto Patch = NearEdge ? Route.Project3D(Point, Road.Edge) : Road;
                 const double HalfW = Route.HalfWidthAtEdge(Patch.Edge);
                 const double Beyond = NearEdge ? Patch.Distance - HalfW : 0.;
                 const bool Asphalt = Beyond <= 0.;

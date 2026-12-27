@@ -95,9 +95,26 @@ namespace TourCircuit
         bool SampleHeightM(double WorldXCm, double WorldYCm, double& OutHeightM) const;
     };
 
+    // 3D figure-8 overpass/underpass crossover metadata (inactive on planar/non-crossing tracks).
+    struct FCrossoverZone
+    {
+        bool bActive = false;
+        double UnderpassStartM = 0.0;           // [Real] m, underpass corridor start station
+        double UnderpassEndM = 0.0;             // [Real] m, underpass corridor end station
+        double OverpassStartM = 0.0;            // [Real] m, overpass bridge deck start station
+        double OverpassEndM = 0.0;              // [Real] m, overpass bridge deck end station
+        double BridgeSoffitClearanceCm = 620.0; // [Real] cm, net vertical clearance above underpass road
+        double OverpassSoffitZCm = 0.0;         // [Real] cm, world Z of overpass bridge soffit underside
+        FBox2D AabbCm = FBox2D(ForceInit);      // [Real] cm, world XY footprint of crossover bridge deck
+    };
+
     // Immutable 3D circuit geometry snapshot shared across GT, AI, UI, and 960 Hz Chaos PT.
     struct UNREALTOUR_API FTourCircuitSurvey
     {
+        // [Tuned] Global 3D projection Z-weight (matches TourDrive::FRoute::ProjectGlobalZWeight):
+        // 7.2 m deck separation incurs 43.2 m XY equivalent penalty, eliminating wrong-deck snaps.
+        static constexpr double ProjectGlobalZWeight = 6.0;
+
         TArray<FVector> Line;             // 3D centerline points (cm), open loop (no duplicate endpoint)
         TArray<double> StationsCm;        // Cumulative 2D arc length (cm), Num = Samples + 1
         TArray<double> HalfWidthsCm;      // Per-sample half road width (cm)
@@ -124,6 +141,7 @@ namespace TourCircuit
         FTransform StartLineTransform = FTransform::Identity;
         FStartingGridConfig StartingGrid;
         FKerbStyle KerbStyle;
+        FCrossoverZone Crossover;
 
         // Populate all derived 3D arrays, bounds, slopes, vertical curvature, and start transform.
         void BuildFromRows(const TArray<FSurveyRow3D>& Rows, const TArray<FBendSpec>& InBends);

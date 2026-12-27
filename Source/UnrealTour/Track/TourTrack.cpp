@@ -501,6 +501,7 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
         }
     }
     const FLinearColor MaskBounds = FVenueGroundMask::DistanceTextureBounds();
+    GroundMaskBounds = MaskBounds;
     auto BindGroundMask = [&](UMaterialInterface* BaseMat, UObject* Outer) -> UMaterialInterface*
     {
         if (!BaseMat || !GroundMaskTexture) return BaseMat;
@@ -787,6 +788,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         }
     }
     const FLinearColor MaskBounds = SpaMask.DistanceTextureBounds();
+    GroundMaskBounds = MaskBounds;
     auto BindSpaGroundMask = [&](UMaterialInterface* BaseMat) -> UMaterialInterface*
     {
         if (!BaseMat || !GroundMaskTexture) return BaseMat;

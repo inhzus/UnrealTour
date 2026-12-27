@@ -88,51 +88,18 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/Vehicle/SM_Sable_BrakeR.SM_Sable_BrakeR"));
     Enqueue(TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork"));
 
-    // 2. Core track materials + offline-cooked Nanite tiles for the selected circuit.
+    // 2. Core track materials + offline-cooked Nanite tiles driven from FTourTrackDescriptor (N-track).
     Enqueue(TEXT("/Game/Surface/M_Track.M_Track"));
-    if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+    const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
+    for (const FString& MatPath : Desc.PrewarmMaterials)
     {
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"));
-        Enqueue(TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"));
-
-        FString ManifestText;
-        if (FFileHelper::LoadFileToString(ManifestText, *(FPaths::ProjectContentDir() / TEXT("Spa/VenueNanite.manifest"))))
-        {
-            TArray<FString> Lines;
-            ManifestText.ParseIntoArrayLines(Lines, true);
-            for (const FString& Raw : Lines)
-            {
-                const FString Line = Raw.TrimStartAndEnd();
-                if (Line.IsEmpty() || Line.StartsWith(TEXT("#")) || Line.StartsWith(TEXT("VERSION"))) continue;
-                TArray<FString> Parts;
-                Line.ParseIntoArrayWS(Parts);
-                if (Parts.Num() >= 2)
-                {
-                    Enqueue(FString::Printf(TEXT("/Game/Track/Spa/Nanite/%s.%s"), *Parts[1], *Parts[1]));
-                }
-            }
-        }
+        Enqueue(MatPath);
     }
-    else
+    if (Desc.NaniteManifestRelPath && *Desc.NaniteManifestRelPath
+        && Desc.NaniteAssetRoot && *Desc.NaniteAssetRoot)
     {
-        Enqueue(TEXT("/Game/Track/M_Circuit.M_Circuit"));
-        Enqueue(TEXT("/Game/Track/M_Verge.M_Verge"));
-        Enqueue(TEXT("/Game/Track/M_InfieldPaving.M_InfieldPaving"));
-        Enqueue(TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering"));
-        Enqueue(TEXT("/Game/Track/Silverstone/M_Venue.M_Venue"));
-        Enqueue(TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"));
-        Enqueue(TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"));
-        Enqueue(TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"));
-
         FString ManifestText;
-        if (FFileHelper::LoadFileToString(ManifestText, *(FPaths::ProjectContentDir() / TEXT("Silverstone/VenueNanite.manifest"))))
+        if (FFileHelper::LoadFileToString(ManifestText, *(FPaths::ProjectContentDir() / Desc.NaniteManifestRelPath)))
         {
             TArray<FString> Lines;
             ManifestText.ParseIntoArrayLines(Lines, true);
@@ -144,7 +111,7 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
                 Line.ParseIntoArrayWS(Parts);
                 if (Parts.Num() >= 2)
                 {
-                    Enqueue(FString::Printf(TEXT("/Game/Track/Silverstone/Nanite/%s.%s"), *Parts[1], *Parts[1]));
+                    Enqueue(FString::Printf(TEXT("%s/%s.%s"), Desc.NaniteAssetRoot, *Parts[1], *Parts[1]));
                 }
             }
         }

@@ -11,6 +11,9 @@ namespace TourMenu
         {
             TArray<FVector2D> NormPts;
             TArray<FDiagramLandmark> Landmarks;
+            bool bHasOverpass = false;
+            int32 OverpassFirstIdx = 0;
+            int32 OverpassLastIdx = 0;
         };
 
         FDiagramEntry BuildDiagramEntry(TourTrackRegistry::ETourCircuitId Id)
@@ -56,37 +59,36 @@ namespace TourMenu
                 return (P - Center) / UniformSpan;
             };
 
-            if (Id == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+            if (!Desc.DiagramLandmarks.IsEmpty())
             {
-                Out.Landmarks = {
-                    {TEXT("S/F"),        ToNorm(0),    FVector2D(  0., -18.), true},
-                    {TEXT("ABBEY"),      ToNorm(145),  FVector2D( 14., -15.), false},
-                    {TEXT("BROOKLANDS"), ToNorm(930),  FVector2D(-62., -12.), false},
-                    {TEXT("COPSE"),      ToNorm(1480), FVector2D( 27.,  -3.), false},
-                    {TEXT("MAGGOTTS"),   ToNorm(1780), FVector2D( 35.,  12.), false},
-                    {TEXT("STOWE"),      ToNorm(2460), FVector2D(  4.,  15.), false},
-                    {TEXT("CLUB"),       ToNorm(2780), FVector2D(-28.,  -4.), false},
-                };
-            }
-            else if (Id == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-            {
-                Out.Landmarks = {
-                    {TEXT("S/F"),         ToNorm(0),                         FVector2D(-26.,  -2.), true},
-                    {TEXT("LA SOURCE"),   ToNorm(Survey->SampleIndex(29000.)), FVector2D(-14., -14.), false},
-                    {TEXT("EAU ROUGE"),   ToNorm(Survey->SampleIndex(84000.)), FVector2D( 22., -16.), false},
-                    {TEXT("LES COMBES"),  ToNorm(Survey->SampleIndex(225000.)),FVector2D( 24., -14.), false},
-                    {TEXT("BRUXELLES"),   ToNorm(Survey->SampleIndex(288000.)),FVector2D( 28.,  12.), false},
-                    {TEXT("POUHON"),      ToNorm(Survey->SampleIndex(374000.)),FVector2D(  6., -15.), false},
-                    {TEXT("STAVELOT"),    ToNorm(Survey->SampleIndex(498000.)),FVector2D(-38.,   6.), false},
-                    {TEXT("BLANCHIMONT"), ToNorm(Survey->SampleIndex(598000.)),FVector2D(-52.,   6.), false},
-                    {TEXT("BUS STOP"),    ToNorm(Survey->SampleIndex(669000.)),FVector2D(-42.,  14.), false},
-                };
+                Out.Landmarks.Reserve(Desc.DiagramLandmarks.Num());
+                for (const TourTrackRegistry::FDiagramLandmarkSpec& Spec : Desc.DiagramLandmarks)
+                {
+                    const int32 SampleIdx = (Spec.StationM > 1.e-3) ? Survey->SampleIndex(Spec.StationM * 100.0) : 0;
+                    Out.Landmarks.Add({Spec.Label, ToNorm(SampleIdx), Spec.Offset, Spec.bHighlight});
+                }
             }
             else
             {
                 Out.Landmarks = {
                     {TEXT("S/F"), ToNorm(0), FVector2D(0., -18.), true},
                 };
+            }
+
+            if (Survey->Crossover.bActive && Survey->LengthCm > 100.0 && Out.NormPts.Num() >= 8)
+            {
+                const double LengthM = Survey->LengthCm * 0.01;
+                const double StartM = FMath::Clamp(Survey->Crossover.OverpassStartM - MinimapOverpassMarginM, 0.0, LengthM);
+                const double EndM = FMath::Clamp(Survey->Crossover.OverpassEndM + MinimapOverpassMarginM, 0.0, LengthM);
+                const int32 PtCount = Out.NormPts.Num();
+                const int32 First = FMath::Clamp(FMath::FloorToInt((StartM / LengthM) * double(PtCount)), 0, PtCount - 2);
+                const int32 Last = FMath::Clamp(FMath::CeilToInt((EndM / LengthM) * double(PtCount)), First + 1, PtCount - 1);
+                if (Last > First)
+                {
+                    Out.bHasOverpass = true;
+                    Out.OverpassFirstIdx = First;
+                    Out.OverpassLastIdx = Last;
+                }
             }
             return Out;
         }
@@ -120,5 +122,14 @@ namespace TourMenu
     const TArray<FDiagramLandmark>& DiagramLandmarks()
     {
         return DiagramLandmarks(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    }
+
+    bool DiagramOverpassRange(TourTrackRegistry::ETourCircuitId Id, int32& OutFirstIdx, int32& OutLastIdx)
+    {
+        const FDiagramEntry& E = GetDiagramEntry(Id);
+        if (!E.bHasOverpass) return false;
+        OutFirstIdx = E.OverpassFirstIdx;
+        OutLastIdx = E.OverpassLastIdx;
+        return true;
     }
 }

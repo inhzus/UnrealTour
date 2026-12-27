@@ -86,28 +86,22 @@ struct FGroundMaskAudioSurfaceCache
         if (!Pixels)
             return;
 
-        // Match exact bounds used when the track built GroundMaskTexture.
-        if (Track->GetTrackId() == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+        // Read data-driven GroundMask bounds directly from ATourTrack (100% track-agnostic).
+        const FLinearColor Bounds = Track->GetGroundMaskBounds();
+        if (Bounds.B > 0.f && Bounds.A > 0.f)
         {
-            const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = Track->GetSurvey();
-            constexpr double CellCm = 150.0;
-            constexpr double PadCm = 16000.0;
-            const double SpaMinX = FMath::FloorToDouble((Survey->BoundsCm.Min.X - PadCm) / CellCm) * CellCm;
-            const double SpaMaxX = FMath::CeilToDouble((Survey->BoundsCm.Max.X + PadCm) / CellCm) * CellCm;
-            const double SpaMinY = FMath::FloorToDouble((Survey->BoundsCm.Min.Y - PadCm) / CellCm) * CellCm;
-            const double SpaMaxY = FMath::CeilToDouble((Survey->BoundsCm.Max.Y + PadCm) / CellCm) * CellCm;
-            MinX = SpaMinX;
-            MinY = SpaMinY;
-            InvSpanX = 1.0 / FMath::Max(1.0, SpaMaxX - SpaMinX);
-            InvSpanY = 1.0 / FMath::Max(1.0, SpaMaxY - SpaMinY);
-        }
-        else
-        {
-            const FLinearColor Bounds = TourCircuit::FVenueGroundMask::DistanceTextureBounds();
             MinX = double(Bounds.R);
             MinY = double(Bounds.G);
             InvSpanX = double(Bounds.B);
             InvSpanY = double(Bounds.A);
+        }
+        else
+        {
+            const FLinearColor FallbackBounds = TourCircuit::FVenueGroundMask::DistanceTextureBounds();
+            MinX = double(FallbackBounds.R);
+            MinY = double(FallbackBounds.G);
+            InvSpanX = double(FallbackBounds.B);
+            InvSpanY = double(FallbackBounds.A);
         }
 
         SizeX = W;
@@ -174,6 +168,16 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     Sound.PhysicsShiftCut = bGT3 ? float(FMath::Clamp(1. - Powertrain.ShiftCut, 0., 1.)) : 0.f;
     Sound.PhysicsBlip = bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
     Sound.bPhysicsLimiter = bGT3 && Powertrain.bLimiterActive;
+
+    // 1D-station concrete underpass early-reflection reverb boost (zero raycasts; 0% effect when !bActive).
+    Sound.UnderpassReverbBoost = 0.f;
+    if (Route.Survey.IsValid() && Route.Survey->Crossover.bActive)
+    {
+        const double StationM = Lap.Previous * 0.01;
+        const TourCircuit::FCrossoverZone& Cross = Route.Survey->Crossover;
+        const bool bInUnderpass = (StationM >= Cross.UnderpassStartM && StationM <= Cross.UnderpassEndM);
+        Sound.UnderpassReverbBoost = bInUnderpass ? TourSound::UnderpassReverbBoostMax : 0.f;
+    }
     if (!bGT3)
     {
         const double MeanMotorRpm = (FMath::Abs(Powertrain.Rpm[0]) + FMath::Abs(Powertrain.Rpm[1]) + FMath::Abs(Powertrain.Rpm[2])) / 3.;

@@ -151,29 +151,12 @@ namespace TourMenu
                 Entry.MaxWidthM = MaxHalfCm * 2. * 0.01;
                 Entry.CornerNames = Desc->CornerNames;
                 Entry.BendLabels = Desc->BendLabels;
-                if (Desc->CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+                Entry.CharacterSummary = (Desc->CharacterSummary && *Desc->CharacterSummary)
+                    ? FString(Desc->CharacterSummary) : FString();
+                Entry.Highlights.Reserve(Desc->Highlights.Num());
+                for (const TourTrackRegistry::FTrackHighlightDesc& H : Desc->Highlights)
                 {
-                    Entry.CharacterSummary = TEXT("Ardennes forest roller-coaster · 102.2 m relief · high-speed climbs");
-                    Entry.Highlights = {
-                        {TEXT("T2–T4"),   TEXT("Eau Rouge / Raidillon"), TEXT("245+ km/h compression into 16.8% blind climb")},
-                        {TEXT("T4–T5"),   TEXT("Kemmel Straight"),       TEXT("Full-throttle slipstream into heavy braking")},
-                        {TEXT("T5–T7"),   TEXT("Les Combes"),            TEXT("102.2 m summit R–L–R chicane onto Malmedy")},
-                        {TEXT("T10–T11"), TEXT("Pouhon"),                TEXT("Fast double-apex downhill left; commit early")},
-                        {TEXT("T16–T17"), TEXT("Blanchimont"),           TEXT("Flat-out left sweep; watch outer exit kerb")},
-                        {TEXT("T18–T19"), TEXT("Bus Stop Chicane"),      TEXT("Heavy trail-brake final chicane onto S/F")},
-                    };
-                }
-                else
-                {
-                    Entry.CharacterSummary = TEXT("High-downforce British GP classic · fast aero sweeps · rapid Esses");
-                    Entry.Highlights = {
-                        {TEXT("T1–T2"),   TEXT("Abbey / Farm"),          TEXT("High-speed right-left entry; carry apex speed")},
-                        {TEXT("T3–T5"),   TEXT("Village / The Loop"),    TEXT("Technical infield sequence onto Wellington")},
-                        {TEXT("T6–T7"),   TEXT("Brooklands / Luffield"), TEXT("Trail-brake left into long opening right")},
-                        {TEXT("T9"),      TEXT("Copse"),                 TEXT("250+ km/h aero commitment right-hander")},
-                        {TEXT("T10–T14"), TEXT("Maggotts / Becketts"),   TEXT("Rapid L–R–L–R Esses; prioritize Chapel exit")},
-                        {TEXT("T15–T18"), TEXT("Stowe / Vale / Club"),   TEXT("Late-brake sweeping right to final chicane")},
-                    };
+                    Entry.Highlights.Add({H.Code, H.Name, H.Note});
                 }
                 Entry.Variations = {
                     {Desc->LayoutId, Desc->LayoutName, Desc->LayoutDescription}
@@ -249,25 +232,13 @@ namespace TourMenu
             ? Track->CircuitId
             : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
         const int32 ViewIdx = WrapIndex(int32(View), int32(EMapView::Count));
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Id);
         if (TourLoc::IsChinese())
         {
-            if (Id == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-            {
-                static const TCHAR* SpaCaps[3] = {
-                    TEXT("Eau Rouge & Raidillon \u722C\u5761"),
-                    TEXT("\u65AF\u5E15\u8D5B\u9053\u5168\u666F"),
-                    TEXT("Pouhon \u53CC\u5F2F\u5FC3")
-                };
-                return SpaCaps[ViewIdx];
-            }
-            static const TCHAR* SilverCaps[3] = {
-                TEXT("\u6C49\u5BC6\u5C14\u987F\u76F4\u9053 \u00B7 The Wing"),
-                TEXT("\u94F6\u77F3 GP \u5168\u666F"),
-                TEXT("Maggotts & Becketts \u8FDE\u7EED\u5F2F")
-            };
-            return SilverCaps[ViewIdx];
+            const TCHAR* CapZh = Desc.ShowcaseCameras[ViewIdx].CaptionZh;
+            if (CapZh && *CapZh) return FString(CapZh);
         }
-        const TCHAR* RawCaption = TourTrackRegistry::ById(Id).ShowcaseCameras[ViewIdx].Caption;
+        const TCHAR* RawCaption = Desc.ShowcaseCameras[ViewIdx].Caption;
         if (RawCaption && *RawCaption)
         {
             FString Caption(RawCaption);
@@ -443,10 +414,9 @@ namespace TourMenu
     FString LocalizedTrackName(const FTrackEntry& Track)
     {
         if (!TourLoc::IsChinese()) return Track.Name;
-        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-            return TEXT("\u65AF\u5E15\u8D5B\u9053");
-        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
-            return TEXT("\u94F6\u77F3\u8D5B\u9053 GP");
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (Desc.DisplayNameZh && *Desc.DisplayNameZh) return FString(Desc.DisplayNameZh);
+        if (Desc.ShortNameZh && *Desc.ShortNameZh) return FString(Desc.ShortNameZh);
         return Track.Name;
     }
 
@@ -455,38 +425,51 @@ namespace TourMenu
         if (!TourLoc::IsChinese()) return Track.CountryTag;
         if (Track.CountryTag.Equals(TEXT("UK"), ESearchCase::IgnoreCase)) return TEXT("\u82F1\u56FD");
         if (Track.CountryTag.Equals(TEXT("BELGIUM"), ESearchCase::IgnoreCase)) return TEXT("\u6BD4\u5229\u65F6");
+        if (Track.CountryTag.Equals(TEXT("JAPAN"), ESearchCase::IgnoreCase)) return TEXT("\u65E5\u672C");
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (Desc.CountryZh && *Desc.CountryZh) return FString(Desc.CountryZh);
         return Track.CountryTag;
     }
 
     FString LocalizedTrackLayoutTag(const FTrackEntry& Track)
     {
         if (!TourLoc::IsChinese()) return Track.LayoutTag;
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (Desc.LayoutTagZh && *Desc.LayoutTagZh && Track.LayoutTag.Equals(Desc.LayoutTag, ESearchCase::IgnoreCase))
+            return FString(Desc.LayoutTagZh);
         if (Track.LayoutTag.Equals(TEXT("GRAND PRIX"), ESearchCase::IgnoreCase)) return TEXT("GP \u8D5B\u9053");
-        return Track.LayoutTag; // Keep "FIA 24H GP" authentic!
+        return Track.LayoutTag;
     }
 
     FString LocalizedTrackVariationName(const FTrackVariant& Var)
     {
         if (!TourLoc::IsChinese()) return Var.Name;
-        if (Var.Id == TEXT("gp-2024")) return TEXT("2024 \u5927\u5956\u8D5B\u5E03\u5C40");
-        if (Var.Id == TEXT("gp-24h")) return TEXT("FIA GT3 24 \u5C0F\u65F6\u5927\u5956\u8D5B\u5E03\u5C40");
+        for (const TourTrackRegistry::FTourTrackDescriptor& Desc : TourTrackRegistry::All())
+        {
+            if (Desc.LayoutId && *Desc.LayoutId && Var.Id.Equals(Desc.LayoutId, ESearchCase::IgnoreCase))
+            {
+                if (Desc.LayoutNameZh && *Desc.LayoutNameZh) return FString(Desc.LayoutNameZh);
+            }
+        }
         return Var.Name;
     }
 
     FString LocalizedTrackDirection(const FTrackEntry& Track)
     {
         if (!TourLoc::IsChinese()) return Track.Direction;
+        if (Track.Direction.Equals(TEXT("Figure-8"), ESearchCase::IgnoreCase)) return TEXT("8\u5B57\u5F62");
         if (Track.Direction.Equals(TEXT("Clockwise"), ESearchCase::IgnoreCase)) return TEXT("\u987A\u65F6\u9488");
+        if (Track.Direction.Equals(TEXT("Counterclockwise"), ESearchCase::IgnoreCase)) return TEXT("\u9006\u65F6\u9488");
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (Desc.DirectionZh && *Desc.DirectionZh) return FString(Desc.DirectionZh);
         return Track.Direction;
     }
 
     FString LocalizedTrackSummary(const FTrackEntry& Track)
     {
         if (!TourLoc::IsChinese()) return Track.CharacterSummary;
-        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-            return TEXT("\u963F\u767B\u68EE\u6797\u8FC7\u5C71\u8F66\u8D5B\u9053 \u00B7 102.2 m \u6D77\u62D4\u843D\u5DEE \u00B7 \u9AD8\u901F\u722C\u5761");
-        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
-            return TEXT("\u9AD8\u4E0B\u538B\u529B\u82F1\u56FD\u5927\u5956\u8D5B\u7ECF\u5178\u8D5B\u9053 \u00B7 \u9AD8\u901F\u6C14\u52A8\u5F2F \u00B7 \u8FDE\u7EED S \u5F2F");
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (Desc.CharacterSummaryZh && *Desc.CharacterSummaryZh) return FString(Desc.CharacterSummaryZh);
         return Track.CharacterSummary;
     }
 
@@ -494,29 +477,11 @@ namespace TourMenu
     {
         if (!Track.Highlights.IsValidIndex(HighlightIndex)) return FString();
         if (!TourLoc::IsChinese()) return Track.Highlights[HighlightIndex].Note;
-        if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (Desc.Highlights.IsValidIndex(HighlightIndex)
+            && Desc.Highlights[HighlightIndex].NoteZh && *Desc.Highlights[HighlightIndex].NoteZh)
         {
-            static const TCHAR* SpaNotes[6] = {
-                TEXT("245+ km/h \u8C37\u5E95\u538B\u7F29\u63A5 16.8% \u76F2\u9876\u722C\u5761"),
-                TEXT("\u5168\u6CB9\u95E8\u5C3E\u6D41\u5927\u76F4\u9053\uFF0C\u672B\u7AEF\u91CD\u5239\u8D85\u8F66\u70B9"),
-                TEXT("102.2 m \u6700\u9AD8\u70B9\u53F3\u5DE6\u53F3\u7EC4\u5408\u5F2F\u63A5 Malmedy"),
-                TEXT("\u9AD8\u901F\u4E0B\u5761\u53CC\u5F2F\u5FC3\u5DE6\u5F2F\uFF0C\u9700\u63D0\u524D\u5207\u5165"),
-                TEXT("\u5168\u6CB9\u95E8\u9AD8\u901F\u5DE6\u5F2F\uFF0C\u7559\u610F\u51FA\u5F2F\u5916\u4FA7\u8DEF\u80A9"),
-                TEXT("\u91CD\u5239\u5FAA\u8FF9\u5165\u5F2F\uFF0C\u63A5\u8D77\u7EC8\u70B9\u5927\u76F4\u9053")
-            };
-            if (HighlightIndex < 6) return SpaNotes[HighlightIndex];
-        }
-        else if (Track.CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
-        {
-            static const TCHAR* SilverNotes[6] = {
-                TEXT("\u9AD8\u901F\u53F3\u5DE6\u8FDE\u7EED\u5165\u5F2F\uFF0C\u4FDD\u6301\u5F2F\u5FC3\u901F\u5EA6"),
-                TEXT("\u5185\u573A\u6280\u672F\u7EC4\u5408\u5F2F\uFF0C\u8854\u63A5\u60E0\u7075\u987F\u76F4\u9053"),
-                TEXT("\u5E26\u5239\u5165\u5DE6\u5F2F\uFF0C\u8854\u63A5\u957F\u5F27\u5EA6\u53F3\u5F2F\u51FA\u5F2F"),
-                TEXT("250+ km/h \u9AD8\u901F\u6C14\u52A8\u53F3\u5F2F\uFF0C\u8003\u9A8C\u4E0B\u538B\u529B"),
-                TEXT("\u5FEB\u901F\u5DE6\u53F3\u8FDE\u7EED S \u5F2F\uFF0C\u91CD\u5728 Chapel \u51FA\u5F2F"),
-                TEXT("\u665A\u5239\u8F66\u9AD8\u901F\u53F3\u5F2F\uFF0C\u63A5\u7EC8\u70B9\u524D\u7EC4\u5408\u5F2F")
-            };
-            if (HighlightIndex < 6) return SilverNotes[HighlightIndex];
+            return FString(Desc.Highlights[HighlightIndex].NoteZh);
         }
         return Track.Highlights[HighlightIndex].Note;
     }

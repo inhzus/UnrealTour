@@ -57,8 +57,8 @@ namespace PhysicsCalibratorConstants
     inline constexpr double DnaPaceBrakeWeight = 0.50;
     inline constexpr double DnaPaceBoldWeight = 0.30;
     inline constexpr double DnaPaceTireWeight = -0.35;
-    inline constexpr double DnaPaceSpanScale = 0.0046;
-    inline constexpr double DnaPaceMaxAbsFrac = 0.0020;
+    inline constexpr double DnaPaceSpanScale = 0.0060;
+    inline constexpr double DnaPaceMaxAbsFrac = 0.0023;
 }
 
 double FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(

@@ -780,6 +780,7 @@ void ATourDriver::CheckMultiCarCompletion()
     uint64 DeterminismDigest = 14695981039346656037ULL;
     int32 TotalPasses = 0, TotalSbs2s = 0, TotalMistakes = 0, TotalCleanAirMistakes = 0;
     int32 TotalFiaViol = 0, TotalThermalSamples = 0;
+    int32 TotalCornerPedal = 0, TotalCornerFullBrk = 0, TotalCornerTrailBrk = 0, TotalCornerCoast = 0, TotalCornerThr = 0;
     double TotalSbsSec = 0.0, WorstThermalMinScale = 1.0, MaxFlashAllC = 0.0;
     for (int32 I = 0; I < RaceCars.Num(); ++I)
     {
@@ -797,6 +798,11 @@ void ATourDriver::CheckMultiCarCompletion()
         TotalCleanAirMistakes += S.CleanAirMistakesTriggered;
         TotalFiaViol += S.FiaMovingUnderBrakingViolations;
         TotalThermalSamples += S.ThermalCouplingSamples;
+        TotalCornerPedal += S.CornerPedalSamples;
+        TotalCornerFullBrk += S.CornerFullBrakeSamples;
+        TotalCornerTrailBrk += S.CornerTrailBrakeSamples;
+        TotalCornerCoast += S.CornerCoastSamples;
+        TotalCornerThr += S.CornerThrottleSamples;
         WorstThermalMinScale = FMath::Min(WorstThermalMinScale, S.MinThermalPaceScale);
         MaxFlashAllC = FMath::Max(MaxFlashAllC, FMath::Max(S.PeakFrontFlashC, S.PeakRearFlashC));
 
@@ -861,6 +867,14 @@ void ATourDriver::CheckMultiCarCompletion()
         RaceStats.EndLap1GapS, RaceStats.EndLap2GapS,
         MinVRatio, SlowestCornerMinKph, LeaderCornerMinKph,
         RaceStats.HudVsTrueGapMaxErrS, RaceStats.HudVsTrueGapSamples, TotalPasses);
+    const double CornerDen = double(FMath::Max(1, TotalCornerPedal));
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR MULTI AI4 PEDAL cornerSamples=%d fullBrkPct=%.1f trailBrkPct=%.1f coastPct=%.1f thrPct=%.1f"),
+        TotalCornerPedal,
+        100.0 * double(TotalCornerFullBrk) / CornerDen,
+        100.0 * double(TotalCornerTrailBrk) / CornerDen,
+        100.0 * double(TotalCornerCoast) / CornerDen,
+        100.0 * double(TotalCornerThr) / CornerDen);
     UE_LOG(LogTemp, Display, TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
         bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, GetRaceElapsedSeconds());
     FPlatformMisc::RequestExitWithStatus(false, bOk ? 0 : 1);

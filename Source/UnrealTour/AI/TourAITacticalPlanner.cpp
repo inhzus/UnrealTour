@@ -205,11 +205,12 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
     }
 
     // 3. Pull-out timing D_pullout(V, dV, |dn_target|) right before braking boards (RFC Section 1.3).
-    //    Typically 55-115 m before the braking board (~1.0-1.5 s lateral transition at 2.4-2.8 m/s).
+    //    Typically 38-75 m before the braking board (~0.85 s lateral transition at 3.3 m/s) so attackers
+    //    maximize full slipstream tow right up to the braking zone before pulling out to out-brake!
     constexpr double NominalLaneShiftM = 2.85;
-    constexpr double NominalPullOutRateMps = 2.65;
+    constexpr double NominalPullOutRateMps = 3.30;
     const double LaneChangeTimeS = NominalLaneShiftM / NominalPullOutRateMps;
-    Plan.PullOutDistBeforeBrakeM = FMath::Clamp(Input.Ego.SpeedMps * LaneChangeTimeS + 22.0, 55.0, 118.0);
+    Plan.PullOutDistBeforeBrakeM = FMath::Clamp(Input.Ego.SpeedMps * LaneChangeTimeS + 14.0, 38.0, 78.0);
 
     // 4. Read lead car's defensive posture, inside corridor openness, pull-out timing, and exit leverage.
     const FNeighborPrediction* Ahead = (Input.SpatialField && Input.SpatialField->ClosestAheadIdx != INDEX_NONE)
@@ -484,7 +485,7 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
                     || (RearFlashC > 102.0) || (MagRoll > 0.30);
 
                 State.ActiveMistakeCornerId = C0->CornerId;
-                State.MistakeCooldownS = 50.0;
+                State.MistakeCooldownS = 35.0;
                 ++State.MistakesTriggered;
 
                 // Check whether any rival is within 14 m longitudinally before permitting lateral apex drift
@@ -502,7 +503,7 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
                     }
                 }
 
-                if (bPreferExitHesitation || bAnyCloseNeighbor)
+                if (bPreferExitHesitation || bAnyCloseNeighbor || RearFlashC > 122.0)
                 {
                     // Flavor 2: Authentic recoverable corner-exit traction hesitation (brief pedal feather
                     // catching rear slick slip on exit, costing ~0.18-0.30 s with 0 contact risk since

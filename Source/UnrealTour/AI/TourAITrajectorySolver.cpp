@@ -253,10 +253,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         }
         else if (bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves))
         {
-            // A parallel centerline lane (whether outside or inside) cannot cut across the full track width
-            // like the TUMFTM out-in-out racing line; use its true displaced-path curvature so both inside
-            // and outside 2-wide cars respect their true geometric cornering radius without washing wide!
-            EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5) ? (AbsOptK * 1.06) : 0.0);
+            // A parallel centerline lane uses its true 2D displaced-path curvature SignedKDisp
+            // without stacking an artificial 1.06x extra curvature penalty that neutralized outside sweeps.
+            EffAbsK = FMath::Abs(SignedKDisp);
         }
         else if (bRoadCurves)
         {
@@ -285,10 +284,10 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         {
             bHasTighterArcAhead = true;
             const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
-            // EffAbsK already captures the true displaced cornering radius; apply only a mild
-            // stability margin (0.982) instead of double-penalizing outside momentum passes by -5.5%.
+            // EffAbsK already captures the true displaced cornering radius; keep only a clean
+            // 0.8% stability margin so committed outside sweep passes retain real momentum.
             const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5)
-                ? ((OptSpeed[I] > 52.0) ? 0.978 : 0.984) : 0.990;
+                ? ((OptSpeed[I] > 52.0) ? 0.990 : 0.992) : 0.994;
             const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             MinApexV = FMath::Min(MinApexV, LocalLimit);
@@ -408,7 +407,8 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         LeftExitKerbBonusM, RightExitKerbBonusM);
 
     // 3. Reconstruct exact per-knot legal asphalt bounds [-FineLeftBound, +FineRightBound]
-    //    matching TourBrakePlanner::SolveOutInOutLine so V/U lines NEVER breach white-line/kerb bounds.
+    //    matching TourBrakePlanner::SolveOutInOutLine (including tight-apex inner kerb-lip margin)
+    //    so V/U lines NEVER breach white-line/kerb bounds.
     const double HalfWidth = FMath::Max(0.0, BaseConfig.VehicleHalfWidthM);
     const double EdgeMargin = FMath::Max(0.0, BaseConfig.EdgeMarginM);
     const double MaxOffset = FMath::Max(0.0, BaseConfig.MaxOffsetM);
@@ -416,6 +416,21 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     const double ExitKerbAllow = FMath::Max(0.0, BaseConfig.ExitKerbAllowanceM);
     const double Blend = FMath::Clamp(BaseConfig.CorridorBlend, 0.0, 1.0);
     constexpr double HardAsphaltMinMarginM = TourBrakePlanner::RacingLineCalibration::DefaultHardAsphaltMinMarginM;
+    constexpr double TightApexCurvStartInvM = 0.044;
+    constexpr double TightApexCurvFullInvM = 0.052;
+    constexpr double TightApexExtraInnerMarginM = 0.28;
+    const double TrackLenForBoundsM = (CenterStationsM.Num() > N && CenterStationsM[N] > 1.0)
+        ? CenterStationsM[N] : (double(N) * 2.0);
+    const double BoundAvgStepM = FMath::Max(0.25, TrackLenForBoundsM / double(N));
+    const int32 TightCurvSpan = FMath::Clamp(FMath::RoundToInt(6.0 / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(8, N / 12)));
+    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(8.0 / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
+    TArray<double> BoundCenterSignedK;
+    BoundCenterSignedK.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        BoundCenterSignedK[I] = TrajectorySolverDetail::SignedCircumCurvatureM(
+            CenterPointsM[(I + N - TightCurvSpan) % N], CenterPointsM[I], CenterPointsM[(I + TightCurvSpan) % N]);
+    }
 
     TArray<double> FineLeftBound, FineRightBound;
     FineLeftBound.SetNum(N);
@@ -425,8 +440,23 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         const double W0 = HalfWidthsM.IsValidIndex(I) ? HalfWidthsM[I] : 7.5;
         const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
         const double Width = FMath::Min(W0, WPrev);
-        const double BaseBound = FMath::Max(0.0, Width - HalfWidth - EdgeMargin);
-        const double HardAsphaltBound = FMath::Max(0.0, Width - HalfWidth - HardAsphaltMinMarginM);
+        double PeakPosK = 0.0;
+        double PeakNegK = 0.0;
+        for (int32 O = -TightWinHalf; O <= TightWinHalf; ++O)
+        {
+            const double Kc = BoundCenterSignedK[(I + O + N) % N];
+            if (Kc > PeakPosK) PeakPosK = Kc;
+            if (-Kc > PeakNegK) PeakNegK = -Kc;
+        }
+        const double RightTightExtraM = TightApexExtraInnerMarginM
+            * FMath::SmoothStep(TightApexCurvStartInvM, TightApexCurvFullInvM, PeakPosK);
+        const double LeftTightExtraM = TightApexExtraInnerMarginM
+            * FMath::SmoothStep(TightApexCurvStartInvM, TightApexCurvFullInvM, PeakNegK);
+
+        const double LeftBaseBound = FMath::Max(0.0, Width - HalfWidth - (EdgeMargin + LeftTightExtraM));
+        const double RightBaseBound = FMath::Max(0.0, Width - HalfWidth - (EdgeMargin + RightTightExtraM));
+        const double LeftHardAsphaltBound = FMath::Max(0.0, Width - HalfWidth - (HardAsphaltMinMarginM + LeftTightExtraM));
+        const double RightHardAsphaltBound = FMath::Max(0.0, Width - HalfWidth - (HardAsphaltMinMarginM + RightTightExtraM));
         const double LApex = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0.0, 1.0) : 0.0;
         const double RApex = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0.0, 1.0) : 0.0;
         const double LExit = (LeftExitKerbBonusM && LeftExitKerbBonusM->IsValidIndex(I))
@@ -435,10 +465,10 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
             ? FMath::Clamp((*RightExitKerbBonusM)[I], 0.0, 1.0) : 0.0;
         const double LKerbExt = FMath::Max(LApex * ApexKerbAllow, LExit * ExitKerbAllow);
         const double RKerbExt = FMath::Max(RApex * ApexKerbAllow, RExit * ExitKerbAllow);
-        const double LeftCap = FMath::Min(HardAsphaltBound + LKerbExt, MaxOffset);
-        const double RightCap = FMath::Min(HardAsphaltBound + RKerbExt, MaxOffset);
-        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LKerbExt, LeftCap), 0.0, MaxOffset) * Blend;
-        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RKerbExt, RightCap), 0.0, MaxOffset) * Blend;
+        const double LeftCap = FMath::Min(LeftHardAsphaltBound + LKerbExt, MaxOffset);
+        const double RightCap = FMath::Min(RightHardAsphaltBound + RKerbExt, MaxOffset);
+        FineLeftBound[I] = FMath::Clamp(FMath::Min(LeftBaseBound + LKerbExt, LeftCap), 0.0, MaxOffset) * Blend;
+        FineRightBound[I] = FMath::Clamp(FMath::Min(RightBaseBound + RKerbExt, RightCap), 0.0, MaxOffset) * Blend;
     }
 
     // 4. Corner-localized longitudinal apex-phase shaping (RFC Section 4.2):

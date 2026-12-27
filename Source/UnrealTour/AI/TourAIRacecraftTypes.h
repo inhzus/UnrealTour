@@ -532,5 +532,6 @@ namespace TourAI
         bool bThreatenedDefenseApproach = false;
         bool bFiaMovingUnderBrakingViolation = false;
         bool bFiaDoubleMoveViolation = false;
+        bool bCommittedAttack = false;
     };
 }

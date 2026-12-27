@@ -545,9 +545,23 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
 
     // Per-sample legal lateral bounds [-FineLeftBound, +FineRightBound] (metres).
     // On non-kerb asphalt, HardAsphaltMinMarginM = 0.18 m guarantees dry-asphalt clearance.
+    // On tight hairpin/chicane apices (|K_center| > 0.044 m^-1, R < ~22.7 m where wheelbase
+    // sagitta sweeps the inside rear wheel across stepped inner kerb lips), add a smooth geometric
+    // inner asphalt margin (+0.28 m ramped over [0.044, 0.052] m^-1) so stepped inner kerb lips
+    // never unload an inside wheel for 1 frame (general geometric rule, zero track hardcoding!).
     // Default AI tiers keep ApexKerbAllowanceM = ExitKerbAllowanceM = 0.00 m (zero kerb riding);
     // future aggressive AI archetypes cleanly opt in via ApexKerbAllowanceM > 0 / ExitKerbAllowanceM > 0.
     constexpr double HardAsphaltMinMarginM = RacingLineCalibration::DefaultHardAsphaltMinMarginM;
+    constexpr double TightApexCurvStartInvM = 0.044;
+    constexpr double TightApexCurvFullInvM = 0.052;
+    constexpr double TightApexExtraInnerMarginM = 0.28;
+    const int32 TightCurvSpan = FMath::Clamp(FMath::RoundToInt(6.0 / AvgSpacingM), 1, FMath::Max(1, FMath::Min(8, N / 12)));
+    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(8.0 / AvgSpacingM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
+    TArray<double> CenterSignedK;
+    CenterSignedK.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+        CenterSignedK[I] = SignedBendM(CenterPointsM, I, TightCurvSpan);
+
     TArray<double> FineLeftBound, FineRightBound;
     FineLeftBound.SetNum(N);
     FineRightBound.SetNum(N);
@@ -557,8 +571,24 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         const double W0 = HalfWidthsM.IsValidIndex(I) ? HalfWidthsM[I] : 7.5;
         const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
         const double Width = FMath::Min(W0, WPrev);
-        const double BaseBound = FMath::Max(0., Width - HalfWidth - EdgeMargin);
-        const double HardAsphaltBound = FMath::Max(0., Width - HalfWidth - HardAsphaltMinMarginM);
+        // Peak signed curvature inside +/-8 m window determines tight-apex inner kerb-lip margin.
+        double PeakPosK = 0.0;
+        double PeakNegK = 0.0;
+        for (int32 O = -TightWinHalf; O <= TightWinHalf; ++O)
+        {
+            const double Kc = CenterSignedK[(I + O + N) % N];
+            if (Kc > PeakPosK) PeakPosK = Kc;
+            if (-Kc > PeakNegK) PeakNegK = -Kc;
+        }
+        const double RightTightExtraM = TightApexExtraInnerMarginM
+            * FMath::SmoothStep(TightApexCurvStartInvM, TightApexCurvFullInvM, PeakPosK);
+        const double LeftTightExtraM = TightApexExtraInnerMarginM
+            * FMath::SmoothStep(TightApexCurvStartInvM, TightApexCurvFullInvM, PeakNegK);
+
+        const double LeftBaseBound = FMath::Max(0., Width - HalfWidth - (EdgeMargin + LeftTightExtraM));
+        const double RightBaseBound = FMath::Max(0., Width - HalfWidth - (EdgeMargin + RightTightExtraM));
+        const double LeftHardAsphaltBound = FMath::Max(0., Width - HalfWidth - (HardAsphaltMinMarginM + LeftTightExtraM));
+        const double RightHardAsphaltBound = FMath::Max(0., Width - HalfWidth - (HardAsphaltMinMarginM + RightTightExtraM));
         const double LApex = LeftKerbBonusM.IsValidIndex(I) ? FMath::Clamp(LeftKerbBonusM[I], 0., 1.) : 0.;
         const double RApex = RightKerbBonusM.IsValidIndex(I) ? FMath::Clamp(RightKerbBonusM[I], 0., 1.) : 0.;
         const double LExit = (LeftExitKerbBonusM && LeftExitKerbBonusM->IsValidIndex(I))
@@ -567,10 +597,10 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
             ? FMath::Clamp((*RightExitKerbBonusM)[I], 0., 1.) : 0.;
         const double LKerbExt = FMath::Max(LApex * ApexKerbAllow, LExit * ExitKerbAllow);
         const double RKerbExt = FMath::Max(RApex * ApexKerbAllow, RExit * ExitKerbAllow);
-        const double LeftCap = FMath::Min(HardAsphaltBound + LKerbExt, MaxOffset);
-        const double RightCap = FMath::Min(HardAsphaltBound + RKerbExt, MaxOffset);
-        FineLeftBound[I] = FMath::Clamp(FMath::Min(BaseBound + LKerbExt, LeftCap), 0., MaxOffset) * Blend;
-        FineRightBound[I] = FMath::Clamp(FMath::Min(BaseBound + RKerbExt, RightCap), 0., MaxOffset) * Blend;
+        const double LeftCap = FMath::Min(LeftHardAsphaltBound + LKerbExt, MaxOffset);
+        const double RightCap = FMath::Min(RightHardAsphaltBound + RKerbExt, MaxOffset);
+        FineLeftBound[I] = FMath::Clamp(FMath::Min(LeftBaseBound + LKerbExt, LeftCap), 0., MaxOffset) * Blend;
+        FineRightBound[I] = FMath::Clamp(FMath::Min(RightBaseBound + RKerbExt, RightCap), 0., MaxOffset) * Blend;
         MaxAnyBound = FMath::Max(MaxAnyBound, FMath::Max(FineLeftBound[I], FineRightBound[I]));
     }
 
@@ -1013,6 +1043,44 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     constexpr double TransientCurvRateCoeff = 0.18;
     constexpr double TransientEtaFloor = 0.88;
 
+    // Precompute forward-looking inward-camber drop rate max(0, -d(PhiInward)/ds) [rad/m]
+    // so cresting / camber-reversing corner exits (where road banking falls away while turning,
+    // unloading outer/rear tires dynamically) receive an automatic, 100% general 3D road-physics
+    // margin in both cornering speed and corner-exit traction (strictly 0.0 on flat/steady roads).
+    TArray<double> InwardCamberDropRate;
+    if (bUse3D && bUseCamber && bHasSignedK)
+    {
+        InwardCamberDropRate.SetNumZeroed(N);
+        const double AvgStepM = FMath::Max(0.25, TotalLenM / double(N));
+        const int32 CamSpan = FMath::Clamp(FMath::RoundToInt(10.0 / AvgStepM), 1, FMath::Max(1, N / 12));
+        const int32 AheadSpan = FMath::Clamp(FMath::RoundToInt(22.0 / AvgStepM), 2, FMath::Max(2, N / 10));
+        const double SpanArcM = double(CamSpan) * AvgStepM;
+        TArray<double> RawDrop;
+        RawDrop.SetNumZeroed(N);
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double SignedK = FiniteOr((*SignedCurvatureInvM)[I], 0.);
+            if (FMath::Abs(SignedK) <= 0.0025) continue;
+            const double TurnSign = (SignedK > 0.) ? 1.0 : -1.0;
+            const int32 Ip = (I + CamSpan) % N;
+            const double PhiNow = TurnSign * Camber[I];
+            const double PhiFwd = TurnSign * Camber[Ip];
+            // Positive when inward banking falls away / goes off-camber along the turn direction.
+            RawDrop[I] = FMath::Max(0.0, (PhiNow - PhiFwd) / FMath::Max(1.0, SpanArcM));
+        }
+        // Forward-biased lookahead envelope (~22 m) so apex speed settles BEFORE the camber reversal hit.
+        for (int32 I = 0; I < N; ++I)
+        {
+            double PeakDrop = RawDrop[I];
+            for (int32 O = 1; O <= AheadSpan; ++O)
+            {
+                const double Decay = 1.0 - 0.65 * (double(O) / double(AheadSpan));
+                PeakDrop = FMath::Max(PeakDrop, RawDrop[(I + O) % N] * Decay);
+            }
+            InwardCamberDropRate[I] = PeakDrop;
+        }
+    }
+
     OutSpeedMps.SetNum(N);
     for (int32 I = 0; I < N; ++I)
     {
@@ -1040,6 +1108,8 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
             const double CosPhiIn = FMath::Max(0.5, FMath::Cos(PhiInward));
             const double BankLatAccel = G * CosSlope * SinPhiIn;
             const double DkDs = (TransientTau > 1.e-4) ? AbsDkDs[I] : 0.;
+            const double CamDropRate = InwardCamberDropRate.IsValidIndex(I) ? InwardCamberDropRate[I] : 0.0;
+            const double OffCamberRad = FMath::Max(0.0, -PhiInward);
 
             for (int32 It = 0; It < 5; ++It)
             {
@@ -1089,7 +1159,25 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
                     EtaTrans = FMath::Max(TransientEtaFloor, 1.0 / FMath::Sqrt(1.0 + TransientCurvRateCoeff * Xi * Xi));
                 }
 
-                const double AvailLatMps2 = FMath::Max(0.5, (BaseLatMps2 * EtaRollCamber * EtaTrans + BankLatAccel) / CosPhiIn);
+                // General 3D camber-reversal & off-camber dynamic roll-unloading derate
+                // (amplified smoothly for rear-heavy chassis where rear lateral inertia dominates on crests/reversals;
+                // gated above 0.00025 rad/m camber-drop and 0.008 rad (~0.46 deg) off-camber so gentle flat-circuit
+                // drainage crowns remain untouched!).
+                double EtaCamberUnload = 1.0;
+                const double EffCamDrop = FMath::Max(0.0, CamDropRate - 0.00022);
+                const double EffOffCam = FMath::Max(0.0, OffCamberRad - 0.008);
+                if (bUse3D && (EffCamDrop > 1.e-5 || EffOffCam > 1.e-4))
+                {
+                    const double RearBiasGain = 1.0 + 2.4 * FMath::Max(0.0, (1.0 - FrontShare) - 0.54);
+                    const double OmegaCamRadPerS = V * EffCamDrop;
+                    const double RateFactor = 1.0 / FMath::Sqrt(1.0 + 1.25 * RearBiasGain * FMath::Square(OmegaCamRadPerS / 0.024));
+                    const double OffCamFactor = FMath::Clamp(1.0 - 0.65 * RearBiasGain * EffOffCam, 0.87, 1.0);
+                    // Crest unloading (Vk < 0) compounds camber-drop unloading on corner exits.
+                    const double CrestAmp = (Vk < -1.e-4) ? FMath::Clamp(1.0 + (-Vk * V * V / G) * 0.50, 1.0, 1.28) : 1.0;
+                    EtaCamberUnload = FMath::Clamp(FMath::Lerp(1.0, RateFactor * OffCamFactor, CrestAmp), 0.87, 1.0);
+                }
+
+                const double AvailLatMps2 = FMath::Max(0.5, (BaseLatMps2 * EtaRollCamber * EtaTrans * EtaCamberUnload + BankLatAccel) / CosPhiIn);
                 V = FMath::Min(EffectiveMax, FMath::Sqrt(AvailLatMps2 / K));
             }
         }
@@ -1125,7 +1213,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     const double DrivenFrac = FMath::Clamp(FiniteOr(Env.DrivenGripFraction, 1.0), .1, 1.0);
     const bool bAllWheelDrive = DrivenFrac >= .99;
 
-    auto DriveAccelAt = [&](double V, double K, double SlopeRad, double PhiRad) -> double
+    auto DriveAccelAt = [&](double V, double K, double SlopeRad, double VertCurv, double PhiRad, double CamDropRate) -> double
     {
         const double Q = .5 * Rho * V * V;
         const double DownUsed = Q * FMath::Max(0., Env.BaseClA) * DfUse;
@@ -1136,12 +1224,26 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double RawDriveN = FMath::Max(0., DriveForceN(V));
         const double ResN = FMath::Max(0., ResistanceN(V));
 
+        // Corner-exit traction reserve when road banking drops sharply away while still turning (RLat > 0.45),
+        // preventing rear-axle thermal-flash wheelspin on off-camber/camber-reversing exits (zero effect on flat straights!).
+        double ExitUnloadScale = 1.0;
+        const double EffExitCamDrop = FMath::Max(0.0, CamDropRate - 0.00022);
+        if (bUse3D && RLat > 0.45 && EffExitCamDrop > 1.e-5)
+        {
+            const double CornerW = FMath::SmoothStep(0.45, 0.78, RLat);
+            const double OmegaCam = V * EffExitCamDrop;
+            const double CamPen = 1.0 / FMath::Sqrt(1.0 + 1.10 * FMath::Square(OmegaCam / 0.024));
+            const double CrestPen = (VertCurv < -1.e-4) ? FMath::Clamp(1.0 + (VertCurv * V * V / G) * 0.40, 0.84, 1.0) : 1.0;
+            ExitUnloadScale = FMath::Lerp(1.0, FMath::Clamp(CamPen * CrestPen, 0.80, 1.0), CornerW);
+        }
+        const double EffThrUse = ThrUse * ExitUnloadScale;
+
         const double GradeResist = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
         double TractionCapN = 0.;
         if (bAllWheelDrive)
         {
             const double TotalLoadN = Mass * GNorm + DownUsed;
-            const double MuEff = DriveMuEff * LoadMu(TotalLoadN * .25, Env) * ThrUse;
+            const double MuEff = DriveMuEff * LoadMu(TotalLoadN * .25, Env) * EffThrUse;
             TractionCapN = TotalLoadN * MuEff * Share;
         }
         else
@@ -1160,7 +1262,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
             {
                 const double SquatN = FMath::Clamp(Mass * FMath::Max(0., Ax) * CgH / Wb, 0., Mass * GNorm * .22);
                 const double RearN = BaseRearN + SquatN;
-                const double MuEff = DriveMuEff * LoadMuWithRef(RearN * .5, RearRefN, Env) * ThrUse;
+                const double MuEff = DriveMuEff * LoadMuWithRef(RearN * .5, RearRefN, Env) * EffThrUse;
                 TractionCapN = RearN * MuEff * Share;
                 double CandidateAx = (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass - GradeResist;
                 if (CandidateAx > 0. && FrontLatDemandN > 500.)
@@ -1216,11 +1318,15 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         const double KNext = AbsCurvatureInvM[Next];
         const double SI = bUse3D ? GradeRad[I] : 0.;
         const double SNext = bUse3D ? GradeRad[Next] : 0.;
+        const double VkI = bUse3D ? VertK[I] : 0.;
+        const double VkNext = bUse3D ? VertK[Next] : 0.;
         const double PhiI = bUse3D ? Camber[I] : 0.;
         const double PhiNext = bUse3D ? Camber[Next] : 0.;
-        const double A0 = DriveAccelAt(V, KI, SI, PhiI);
+        const double CdI = InwardCamberDropRate.IsValidIndex(I) ? InwardCamberDropRate[I] : 0.;
+        const double CdNext = InwardCamberDropRate.IsValidIndex(Next) ? InwardCamberDropRate[Next] : 0.;
+        const double A0 = DriveAccelAt(V, KI, SI, VkI, PhiI, CdI);
         const double VEst = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * A0));
-        const double AMid = DriveAccelAt(.5 * (V + VEst), .5 * (KI + KNext), .5 * (SI + SNext), .5 * (PhiI + PhiNext));
+        const double AMid = DriveAccelAt(.5 * (V + VEst), .5 * (KI + KNext), .5 * (SI + SNext), .5 * (VkI + VkNext), .5 * (PhiI + PhiNext), .5 * (CdI + CdNext));
         const double VNext = FMath::Sqrt(FMath::Max(0., V * V + 2. * Ds * AMid));
         OutSpeedMps[Next] = FMath::Min(OutSpeedMps[Next], VNext);
     }

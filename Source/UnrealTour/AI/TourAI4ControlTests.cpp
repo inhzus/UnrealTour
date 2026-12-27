@@ -1437,6 +1437,164 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             bZipperActivated && OverlapRubs == 0 && MinPostLaunchSpeedRatio >= 0.70 && LaunchSpreadM < 18.0);
     }
 
+    // =========================================================================
+    // 13. BOT ITEM 297 — CORNER-COASTING ELIMINATION, LAYER 1 VALE/SUZUKA-T6
+    //     PHYSICS & DECISIVE SBS DEADLOCK / ATTACK-COMMITMENT PROOFS
+    // =========================================================================
+    {
+        TourDrive::FRoute SuzukaRoad, SilverRoad;
+        SuzukaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP));
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+
+        // 13A. Suzuka Medium & High corner pedal responsiveness:
+        //   (i) On Suzuka T2 (banked decreasing-radius corner), arriving +1.1 m/s overspeed on Medium
+        //       commands genuine trail-braking (Brake >= 0.08) instead of dead 0/0 coasting!
+        //   (ii) On Suzuka Spoon apex (flowing left-hander, slightly below target speed), induced scrub
+        //        drag feedforward commands crisp maintenance throttle (Throttle >= 0.08) instead of coasting!
+        {
+            TourDrive::FRacingDriver SuzMed, SuzHigh;
+            SuzMed.Plan(SuzukaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::Medium, TourDrive::EAIPersonality::Balanced);
+            SuzHigh.Plan(SuzukaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+            // Locate Suzuka T2 sample (s ~ 570 m) and Spoon apex sample (s ~ 3710 m).
+            int32 T2Idx = INDEX_NONE, SpoonIdx = INDEX_NONE;
+            for (int32 I = 0; I < SuzMed.SharedPlan.Samples.Num(); ++I)
+            {
+                const double Cs = SuzMed.SharedPlan.Samples[I].CenterStationM;
+                if (T2Idx == INDEX_NONE && Cs >= 570.0) T2Idx = I;
+                if (SpoonIdx == INDEX_NONE && Cs >= 3710.0) SpoonIdx = I;
+            }
+            TestTrue(TEXT("AI4-13A: Found Suzuka T2 and Spoon samples"), T2Idx != INDEX_NONE && SpoonIdx != INDEX_NONE);
+            if (T2Idx != INDEX_NONE && SpoonIdx != INDEX_NONE)
+            {
+                const double Dt = 1.0 / 60.0;
+                // (i) Medium T2 overspeed (+1.1 m/s above planned speed, realistic banked lateral G).
+                const int32 N = SuzMed.SharedPlan.Samples.Num();
+                const FVector2D PosT2 = SuzMed.Line.Points[T2Idx];
+                const FVector2D FwdT2 = (SuzMed.Line.Points[(T2Idx + 1) % N] - PosT2).GetSafeNormal();
+                const double VOver = SuzMed.Speed[T2Idx] + 1.15;
+                const double YawT2 = VOver * SuzMed.SignedCurvature[T2Idx];
+                float Str = 0.f, Thr = 0.f, Brk = 0.f; double TgtKph = 0.0;
+                for (int32 K = 0; K < 12; ++K)
+                {
+                    SuzMed.Drive(Dt, T2Idx, PosT2, FwdT2, FwdT2 * VOver, YawT2, 0.06, 145.0, 265.0, 26.0, Str, Thr, Brk, TgtKph);
+                }
+                TestTrue(FString::Printf(TEXT("AI4-13A: Medium Suzuka T2 overspeed commands crisp trail-brake (brk=%.3f >= 0.06)"), Brk),
+                    Brk >= 0.06f);
+
+                // (ii) High Spoon mid-corner (slightly under target speed, 1.4 g steady turn -> maintenance throttle!).
+                const FVector2D PosSp = SuzHigh.Line.Points[SpoonIdx];
+                const FVector2D FwdSp = (SuzHigh.Line.Points[(SpoonIdx + 1) % N] - PosSp).GetSafeNormal();
+                const double VSp = SuzHigh.Speed[SpoonIdx] - 0.35;
+                const double YawSp = VSp * SuzHigh.SignedCurvature[SpoonIdx];
+                for (int32 K = 0; K < 12; ++K)
+                {
+                    SuzHigh.Drive(Dt, SpoonIdx, PosSp, FwdSp, FwdSp * VSp, YawSp, 0.07, 145.0, 265.0, 26.0, Str, Thr, Brk, TgtKph);
+                }
+                TestTrue(FString::Printf(TEXT("AI4-13A: High Suzuka Spoon apex commands crisp maintenance throttle (thr=%.3f >= 0.08, brk=%.3f)"), Thr, Brk),
+                    Thr >= 0.08f && Brk <= 0.01f);
+            }
+        }
+
+        // 13B. Layer 1 Silverstone Vale tight-apex inner asphalt margin & Suzuka T6 3D camber-reversal safety.
+        {
+            TourDrive::FRacingDriver SilvHigh;
+            SilvHigh.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            double ValeMinInnerMarginM = 99.0;
+            for (int32 I = 0; I < SilvHigh.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvHigh.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 5380.0 && S.CenterStationM <= 5415.0)
+                {
+                    const double Hw = SilvHigh.SampleHalfWidthM(I);
+                    const double Margin = (Hw - Gt3Env.HalfWidth) - FMath::Abs(S.LateralOffsetM);
+                    ValeMinInnerMarginM = FMath::Min(ValeMinInnerMarginM, Margin);
+                }
+            }
+            TestTrue(FString::Printf(TEXT("AI4-13B: Tight-apex Layer 1 inner asphalt margin widens Vale clearance (>= 0.35 m, got %.3f m)"),
+                ValeMinInnerMarginM),
+                ValeMinInnerMarginM >= 0.35 && ValeMinInnerMarginM < 2.0);
+
+            // Synthetic 3D cresting camber-reversal exit produces measurably safer speed profile than flat identical 2D curve!
+            const int32 M = 120;
+            TArray<FVector2D> LoopPts;
+            TArray<double> AbsK, SignedK, FlatZero, DropCam, CrestVk;
+            LoopPts.SetNum(M); AbsK.SetNum(M); SignedK.SetNum(M);
+            FlatZero.Init(0.0, M); DropCam.Init(0.0, M); CrestVk.Init(0.0, M);
+            const double Rad = 80.0;
+            for (int32 I = 0; I < M; ++I)
+            {
+                const double Th = (2.0 * UE_DOUBLE_PI * double(I)) / double(M);
+                LoopPts[I] = FVector2D(Rad * FMath::Cos(Th), Rad * FMath::Sin(Th));
+                AbsK[I] = 1.0 / Rad;
+                SignedK[I] = +1.0 / Rad;
+                // Simulate Suzuka T6-style crest + camber unwinding from +1.26 deg -> -0.75 deg around I in [40..60].
+                if (I >= 40 && I <= 60)
+                {
+                    const double U = double(I - 40) / 20.0;
+                    DropCam[I] = FMath::DegreesToRadians(FMath::Lerp(1.26, -0.75, U));
+                    CrestVk[I] = -0.0005;
+                }
+                else if (I < 40)
+                {
+                    DropCam[I] = FMath::DegreesToRadians(1.26);
+                }
+                else
+                {
+                    DropCam[I] = FMath::DegreesToRadians(-0.75);
+                }
+            }
+            const TourBrakePlanner::FBrakeEnvelope Env = Gt3Env.BuildBrakeEnvelope();
+            const TourBrakePlanner::FSpeedProfileConfig SCfg = TourDrive::FAIDifficultyProfile::ForDifficulty(TourDrive::EAIDifficulty::High).ToSpeedConfig(0.0);
+            TArray<double> VFlat, AFlat, V3D, A3D;
+            TourBrakePlanner::SolveSpeedProfile(LoopPts, AbsK, Env, SCfg,
+                [&Gt3Env](double V) { return Gt3Env.Drive(V); },
+                [&Gt3Env](double V) { return Gt3Env.Resistance(V); },
+                75.0, VFlat, AFlat, &FlatZero, &FlatZero, &FlatZero, &SignedK);
+            TourBrakePlanner::SolveSpeedProfile(LoopPts, AbsK, Env, SCfg,
+                [&Gt3Env](double V) { return Gt3Env.Drive(V); },
+                [&Gt3Env](double V) { return Gt3Env.Resistance(V); },
+                75.0, V3D, A3D, &FlatZero, &CrestVk, &DropCam, &SignedK);
+            TestTrue(FString::Printf(TEXT("AI4-13B: 3D crest + camber-reversal exit reduces target speed safely (3D=%.2f < flat=%.2f m/s)"),
+                V3D[50], VFlat[50]),
+                V3D.IsValidIndex(50) && VFlat.IsValidIndex(50) && V3D[50] < VFlat[50] - 0.5);
+        }
+
+        // 13C. Decisive straight-line SBS deadlock breaker (> 3.2 s stalemate resolves cleanly even without a corner!).
+        {
+            const double SilverLenM = SilverRoad.Length * 0.01;
+            TourDrive::FRacingDriver SilvDrv;
+            SilvDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const FTrackPreviewView SilvView = SilvDrv.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 70.0);
+            FLatticeMemory StraightStaleMem;
+            StraightStaleMem.SideBySideDurationS = 3.5;
+            StraightStaleMem.SideBySideRivalIndex = 0;
+            FCarKinematicInput TrailEgo{ 1, 4300.0, -1.6, 68.0, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+            FCarKinematicInput LeadSide{ 0, 4300.4, +1.5, 68.2, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+            TStaticArray<FCarKinematicInput, 2> SPair = { LeadSide, TrailEgo };
+            FSpatialField SField;
+            FTourAISpatialField::BuildSpatialField(TrailEgo, SPair.GetData(), 2, SilvView, SField);
+            FTourAITacticalPlanner::FTacticalEvalInput STIn;
+            STIn.Ego = TrailEgo; STIn.LapCount = 1; STIn.TotalProgressM = SilverLenM + 4300.0;
+            STIn.SafeHalfWidthM = 5.5; STIn.PlannedLineLatM = 0.0; STIn.MidCurvAbs = 0.0;
+            STIn.SpatialField = &SField; STIn.TrackPreview = &SilvView;
+            const FTacticalHorizonPlan SHor = FTourAITacticalPlanner::EvaluateHorizon(STIn);
+            FLatticeEvalInput SLIn;
+            SLIn.Ego = TrailEgo; SLIn.AllCars = SPair.GetData(); SLIn.NumCars = 2;
+            SLIn.TrackLengthM = SilverLenM; SLIn.SafeHalfWidthM = 5.5; SLIn.RawHalfWidthM = 7.5;
+            SLIn.PlannedLineLatM = 0.0; SLIn.MidCurvAbs = 0.0; SLIn.LapCount = 1;
+            SLIn.TotalProgressM = SilverLenM + 4300.0; SLIn.bHasTrackSamples = true;
+            SLIn.SpatialField = &SField; SLIn.Horizon = &SHor; SLIn.TrackPreview = &SilvView;
+            const FLatticeEvalOutput SLOut = FTourAIFrenetLattice::EvaluateLattice(SLIn, StraightStaleMem);
+            TestTrue(TEXT("AI4-13C: Prolonged (>3.2 s) straight-line SBS stalemate resolves decisively"),
+                SLOut.bSideBySide && SLOut.bDeadlockResolved && StraightStaleMem.DeadlockYieldTimerS > 1.5);
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

@@ -414,6 +414,13 @@ namespace TourRace
         double AiTickTimeSumMs = 0.0;
         int32 AiTickSamples = 0;
 
+        // Corner pedal duty-cycle telemetry (zero-heap POD, purely observational).
+        int32 CornerPedalSamples = 0;
+        int32 CornerFullBrakeSamples = 0;
+        int32 CornerTrailBrakeSamples = 0;
+        int32 CornerCoastSamples = 0;
+        int32 CornerThrottleSamples = 0;
+
         // AI 4.0 Wave 0 zero-heap R9 Pack-Compression & FIA Timing Accuracy telemetry.
         // Purely observational POD arrays (0 heap allocations, zero impact on AI/physics determinism).
         static constexpr int32 PackMaxCars = 16;

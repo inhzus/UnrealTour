@@ -85,7 +85,7 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Version 11u: AI 4.0 Wave 1 Layer 1 Physics Self-Calibration (3D camber/grade/vertK, MF6.2/ABS
 // braking envelope, yaw/roll transient curvature-rate bandwidth, 1D Brent Iso-Pace Solver;
 // retires AiBrakeUseScale, bSteep3DCircuit, !bGT3 hacks, IsoPaceTrimScale & NarrowCurvyCorridor).
-constexpr uint32 AiPlanCacheBuilderVer = 27u;
+constexpr uint32 AiPlanCacheBuilderVer = 34u;
 
 struct FCachedDriverPlanData
 {
@@ -1034,7 +1034,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         P.DownforceUse = 0.90;
         P.ThrottleGripUse = 0.91;
         P.TrailBrakeExponent = 0.72;
-        P.TrailBrakeBlend = 0.55;
+        P.TrailBrakeBlend = 0.80;
         P.TrailBrakeYawTrimGain = 0.22;
         P.MaxBrakePedal = 0.92;
         P.BrakeAnticipationS = 0.125;
@@ -2433,15 +2433,45 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const int32 J = (I + 1) % N;
     const double DsCm = Line.Stations[I + 1] - Line.Stations[I];
     const double Fraction = (J == 0 && Here.Along == 0.) ? 1. : (Here.Along - Line.Stations[I]) / DsCm;
-    const double VPlan = FMath::Lerp(Speed[I], Speed[J], Fraction);
+    double VPlan = FMath::Lerp(Speed[I], Speed[J], Fraction);
     const double AccelLocal = 50. * (FMath::Square(Speed[J]) - FMath::Square(Speed[I])) / FMath::Max(1., DsCm);
 
     // Braking anticipation: sample speed slightly ahead to offset hydraulic brake build lag.
     // Pressure-gated late-brake micro-mistake (strictly 0 in clean air) trims anticipation slightly
     // (2-4 m later brake onset) to create organic, recoverable switchback windows under sustained pressure.
+    // Committed overtaking attack (cool tires, no active mistake, clear corridor) executes authentic
+    // GT3 late-braking (delaying brake onset by ~6.5 m along straight/entry braking zones using real
+    // 97% ABS tire headroom, smoothly fading to 0.0 m by turn-in/apex so apex speed & CBF stay 100% safe!).
+    const bool bHasActiveMistake = (FMath::Abs(ActiveRacecraft.MistakeApexWideOffsetM) > 1.e-4)
+        || (ActiveRacecraft.MistakeBrakeDelayM > 1.e-4)
+        || (ActiveRacecraft.MistakeExitThrottleScale < 0.99);
+    const bool bAttackPushActive = ActiveRacecraft.bActive && ActiveRacecraft.bCommittedAttack
+        && !bHasActiveMistake
+        && (CbfThrottleScale >= 0.99)
+        && (!EffectiveThermal.bValid || FMath::Max(EffectiveThermal.FrontMaxFlashC, EffectiveThermal.RearMaxFlashC) < 130.0);
+    const double LocalCurvNow = FMath::Lerp(Curvature[I], Curvature[J], Fraction);
+    if (bAttackPushActive && AccelLocal < -1.2 && LocalCurvNow < 0.0065)
+    {
+        const double LateBrakeW = (1.0 - TourAI::SmoothStepRange(0.0025, 0.0065, LocalCurvNow))
+            * TourAI::SmoothStepRange(1.2, 4.5, -AccelLocal);
+        const double LateShiftM = 7.5 * LateBrakeW;
+        if (LateShiftM > 0.25)
+        {
+            const double BackAlongCm = FMath::Fmod(FMath::Fmod(Here.Along - LateShiftM * 100., Line.Length) + Line.Length, Line.Length);
+            const int32 BackEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, BackAlongCm) - 1, 0, N - 1);
+            const int32 BackNext = (BackEdge + 1) % N;
+            const double BackFrac = (BackAlongCm - Line.Stations[BackEdge]) / FMath::Max(1., Line.Stations[BackEdge + 1] - Line.Stations[BackEdge]);
+            const double VBack = FMath::Lerp(Speed[BackEdge], Speed[BackNext], BackFrac);
+            if (VBack > VPlan)
+            {
+                VPlan = FMath::Min(VBack, VPlan * 1.065);
+            }
+        }
+    }
+    const double AttackAnticipationScale = bAttackPushActive ? 0.85 : 1.0;
     const double MistakeBrakeTrimM = FMath::Clamp(ActiveRacecraft.MistakeBrakeDelayM, 0.0, 4.2)
         * LateralControlCalibration::PressureMistakeBrakeDelayScale;
-    const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS - MistakeBrakeTrimM, 1.2, 10.0);
+    const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS * AttackAnticipationScale - MistakeBrakeTrimM, 1.2, 10.0);
     const double AheadAlongCm = FMath::Fmod(Here.Along + AnticipationM * 100., Line.Length);
     const int32 AheadEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, AheadAlongCm) - 1, 0, N - 1);
     const int32 AheadNext = (AheadEdge + 1) % N;
@@ -2485,8 +2515,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.CenterHalfWidthsM = CenterHalfWidthsM.IsEmpty() ? nullptr : CenterHalfWidthsM.GetData();
         SolveIn.NumHalfWidths = CenterHalfWidthsM.Num();
         SolveIn.BrakeEnv = Car.BuildBrakeEnvelope();
-        SolveIn.LateralUse = Profile.LateralUse;
-        SolveIn.BrakeUse = Profile.BrakeUse;
+        SolveIn.LateralUse = bAttackPushActive ? FMath::Min(0.955, Profile.LateralUse * 1.018) : Profile.LateralUse;
+        SolveIn.BrakeUse = bAttackPushActive ? FMath::Min(0.985, Profile.BrakeUse * 1.055) : Profile.BrakeUse;
         SolveIn.DownforceUse = Profile.DownforceUse;
         SolveIn.TrailBrakeExponent = Profile.TrailBrakeExponent;
         SolveIn.VehicleHalfWidthM = Car.HalfWidth;
@@ -2573,8 +2603,17 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     double Goal = BaseGoal;
     if (OffLineSpeedCap > 0. && OffLineSpeedCap < VPlan)
     {
-        bOffLineBrakeComp = true;
-        Goal = FMath::Min(Goal, OffLineSpeedCap);
+        // When an attacker is executing a committed straight-line late-braking dive (LocalCurv < 0.0040),
+        // let the higher physical ABS braking curve carry slightly deeper before displaced-arc apex capping
+        // takes over at turn-in (LocalCurv >= 0.0040), so OffLineSpeedCap never erases straight late-braking!
+        const double EffectiveOffCap = (bAttackPushActive && LocalCurv < 0.0045)
+            ? FMath::Lerp(FMath::Min(VPlan, OffLineSpeedCap * 1.045), OffLineSpeedCap, TourAI::SmoothStepRange(0.0020, 0.0045, LocalCurv))
+            : OffLineSpeedCap;
+        if (EffectiveOffCap < Goal)
+        {
+            bOffLineBrakeComp = true;
+            Goal = EffectiveOffCap;
+        }
     }
     else if (FMath::Abs(CurrentLateralOffsetM) > 0.25)
     {
@@ -2589,9 +2628,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // Dirty-air + slipstream kinematic braking-point shift (AI 2.0 R2 + AI 3.0-C):
     // Include real aero drag (reduced ~28% in wake) & rolling resistance alongside dirty-air
-    // tire braking so slipstream attackers brake physically (~4-8 m earlier in heavy tow)
-    // and can genuinely execute late-braking overtakes into Stowe, Brooklands, Les Combes, and Bus Stop.
-    if (LiveDraft > 0.12 && V > 40.0)
+    // tire braking so slipstream attackers brake physically (~4-8 m earlier in heavy tow).
+    // Once a committed attacker has pulled out of the core wake cone (bAttackPushActive && LiveDraft < 0.35),
+    // do not apply extra conservative dirty-air early braking that aborts legitimate late-brake passes!
+    if (LiveDraft > (bAttackPushActive ? 0.35 : 0.12) && V > 40.0)
     {
         double DraftBrakeDecelMps2 = FMath::Max(6.5, (Car.BrakeCapacityN(V) / FMath::Max(100., Car.Mass)) * Profile.BrakeUse);
         const double HighSpeedAlpha = FMath::Clamp((V - 50.0) / 15.0, 0.0, 1.0);
@@ -2829,15 +2869,34 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         ? FMath::Lerp(SharedPlan.Samples[I].Grade, SharedPlan.Samples[J].Grade, Fraction) : 0.;
     const double GravityResistN = (FMath::Abs(LocalGrade) > 1.e-5)
         ? (Car.Mass * 9.81 * FMath::Sin(FMath::Atan(LocalGrade))) : 0.;
-    const double Force = Car.Mass * FilteredCmdAccelMps2 + Car.Resistance(V) + GravityResistN;
 
     // Compute live friction-ellipse lateral utilization ratio r_lat in [0, 1].
     // Low-pass filter measured lateral acceleration and front slip (12 Hz) so Step 12 unsprung-mass
     // and ISO-8608 road roughness ripples never induce 60 Hz mid-corner brake reversals.
+    // Include exact 3D road banking & vertical compression from SharedPlan so banked/undulating corners
+    // (Suzuka T1-T2, Esses, Spoon; Spa Pouhon/Eau Rouge) never falsely saturate RLat = 1.0 and collapse trail-braking!
     TourBrakePlanner::FBrakeEnvelope PeakLatEnv = Car.BuildBrakeEnvelope();
     PeakLatEnv.LateralUse = FMath::Clamp(FMath::Max(Profile.LateralUse * 1.04, 0.95) * ThermalGripScale * ThermalConservatism, 0.72, 1.00);
     PeakLatEnv.DownforceUse = Profile.DownforceUse * DirtyAirDownforceScale;
-    const double PeakLatMps2 = FMath::Max(1., TourBrakePlanner::LateralAccelG(PeakLatEnv, V, 1.0) * 9.81);
+    double PeakLatMps2 = FMath::Max(1., TourBrakePlanner::LateralAccelG(PeakLatEnv, V, 1.0) * 9.81);
+    if (SharedPlan.Samples.Num() == N)
+    {
+        const double LocalCamberRad = FMath::Lerp(SharedPlan.Samples[I].CamberRad, SharedPlan.Samples[J].CamberRad, Fraction);
+        const double LocalVertK = FMath::Lerp(SharedPlan.Samples[I].VerticalCurvInvM, SharedPlan.Samples[J].VerticalCurvInvM, Fraction);
+        const double LocalSignedK = FMath::Lerp(SharedPlan.Samples[I].SignedCurvatureInvM, SharedPlan.Samples[J].SignedCurvatureInvM, Fraction);
+        if (FMath::Abs(LocalCamberRad) > 1.e-5 || FMath::Abs(LocalVertK) > 1.e-6 || FMath::Abs(LocalGrade) > 1.e-5)
+        {
+            const double SlopeRad = FMath::Atan(LocalGrade);
+            const double CosSlope = FMath::Cos(SlopeRad);
+            const double PhiInward = (FMath::Abs(LocalSignedK) > 1.e-5)
+                ? ((LocalSignedK > 0.) ? LocalCamberRad : -LocalCamberRad) : 0.;
+            const double SinPhiIn = FMath::Sin(PhiInward);
+            const double CosPhiIn = FMath::Max(0.5, FMath::Cos(PhiInward));
+            const double GNorm = FMath::Clamp(CosSlope * FMath::Cos(LocalCamberRad) + (V * V * (LocalVertK + LocalCurv * SinPhiIn)) / 9.81, 0.45, 1.85);
+            const double BankLatMps2 = 9.81 * CosSlope * SinPhiIn;
+            PeakLatMps2 = FMath::Max(1.0, (PeakLatMps2 * GNorm + BankLatMps2) / CosPhiIn);
+        }
+    }
     // [Physical] Exact 2D rigid-body lateral acceleration in body frame: a_y = v_x * r + d(v_y)/dt
     // during stable turn-in & chicane reversals (eliminating false +1 g yaw-rate spikes), smoothly
     // fading back toward |v_x * r| when |RearSlip| exceeds the rear-slip deadband so an oversteering
@@ -2860,28 +2919,60 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         FilteredLatAccelMps2 = FMath::FInterpTo(FilteredLatAccelMps2, RawLatMps2, SafeDt, 12.0);
         FilteredFrontSlipAbs = FMath::FInterpTo(FilteredFrontSlipAbs, RawFrontSlipAbs, SafeDt, 12.0);
     }
+
+    // Physical induced tire cornering scrub drag + GT3 zero-throttle engine-braking compensation:
+    // Turned front tires project lateral force backward by F_yf*sin(|delta|) plus rear/chassis slip scrub.
+    // On GT3 ICE powertrains, lifting to 0% throttle also adds ~550 N of engine braking; during flowing
+    // mid-corner maintenance (RLat > 0.35, mild accel/decel in [-2.6, +1.0] m/s^2, not closing behind a lead),
+    // feeding forward that physical engine drag prevents dead 0/0 coasting in sweeping corners (Suzuka Spoon/Esses)
+    // and delivers crisp 8-25% stabilizing maintenance throttle right through apex!
+    const double CornerScrubSin = FMath::Sin(FMath::Min(0.14,
+        0.50 * FMath::Abs(FilteredSteerRad)
+        + 0.45 * FMath::Max(FMath::Abs(RearSlip), FilteredFrontSlipAbs * 0.45)));
+    const double HardBrakeScrubScale = FMath::Lerp(1.0, 0.65, TourAI::SmoothStepRange(2.5, 6.0, -FilteredCmdAccelMps2));
+    const double CornerScrubDragN = Car.Mass * FilteredLatAccelMps2 * CornerScrubSin * HardBrakeScrubScale;
+
+    const double RLatPre = FMath::Clamp(FilteredLatAccelMps2 / PeakLatMps2, 0., 1.);
+    // Gate GT3 engine-braking maintenance compensation strictly to medium/high-speed flowing corners
+    // (V > 26 m/s = 94 km/h, LocalCurv < 0.022, e.g. Spoon & Esses) — NEVER low-speed 1st/2nd-gear hairpins!
+    const bool bAllowGt3MaintComp = Car.bGT3 && bInCornerTurn
+        && (V > 26.0) && (LocalCurv < 0.022)
+        && (!bContinuousFollowActive || ActiveRacecraft.GapErrorM > 0.25)
+        && (V <= Goal + 0.20);
+    const double Gt3MaintCornerW = bAllowGt3MaintComp
+        ? (TourAI::SmoothStepRange(26.0, 32.0, V)
+            * TourAI::SmoothStepRange(0.35, 0.72, RLatPre)
+            * (1.0 - TourAI::SmoothStepRange(1.4, 2.8, -FilteredCmdAccelMps2)))
+        : 0.0;
+    const double Gt3CornerEngineDragN = Gt3MaintCornerW * FMath::Lerp(540.0, 420.0, FMath::Clamp((V - 26.0) / 34.0, 0.0, 1.0));
+    const double Force = Car.Mass * FilteredCmdAccelMps2 + Car.Resistance(V) + GravityResistN + CornerScrubDragN + Gt3CornerEngineDragN;
+
     // Reserve grip for actual lateral force. Planned curvature can exceed
     // available grip before turn-in, when braking is still possible and necessary.
-    const double RLat = FMath::Clamp(FilteredLatAccelMps2 / PeakLatMps2, 0., 1.);
+    const double RLat = RLatPre;
     const double EllipseShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), Profile.TrailBrakeExponent);
 
     // --- Pillar 3: 3-Zone Smooth Longitudinal Pedal Controller ---
     // Zone 1 (Lift-and-Coast / Engine-Braking Feathering): physical GT3 lift-off engine braking + aero drag
-    // absorbs mild/moderate closing deceleration cleanly on throttle modulation alone (0 brake tap!).
+    // absorbs mild straight-line closing deceleration cleanly on throttle modulation alone (0 brake tap!),
+    // while tapering tightly inside corners so flowing bends (Suzuka Esses/Spoon/T2) keep crisp
+    // trail-brake -> maintenance-throttle transition without a wide 0/0 coasting deadband.
     // Zone 2 (Proportional Jerk-Limited Trail-Brake): smoothly engages mechanical brakes from 0 once
-    // demand exceeds a_coast(V) - hysteresis, preserving 100% full braking in heavy straight braking zones.
+    // demand exceeds threshold, preserving 100% full braking in heavy straight braking zones.
     // Zone 3 (Strict Emergency Gate): TTC < 0.75 s only.
-    constexpr double ForceDeadbandN = 120.0;
+    constexpr double ForceDeadbandN = 35.0;
     const double EngineCoastN = Car.bGT3
         ? FMath::Lerp(1050.0, 600.0, FMath::Clamp((V - 20.0) / 55.0, 0.0, 1.0))
         : (Car.bUltra ? 260.0 : ForceDeadbandN);
     const bool bAlreadyBraking = bHasDriven && (PrevBrake > 0.015);
     const double BrakeOnsetHysN = bAlreadyBraking
-        ? 100.0 : (bInCornerTurn ? 420.0 : 240.0);
-    // Apply full physical lift-and-coast Zone 1 when following a lead car (bContinuousFollowActive);
-    // keep pure Free Air at exact ForceDeadbandN so solo Low/Medium/High braking stays 100% sharp!
-    const double DecelDemandMps2 = FMath::Max(-AccelPlan, -FilteredCmdAccelMps2);
-    const double StrongBrakeW = TourAI::SmoothStepRange(2.2, 4.6, DecelDemandMps2);
+        ? 80.0 : (bInCornerTurn ? 320.0 : 220.0);
+    // Apply physical lift-and-coast Zone 1 when following a lead car on non-braking sections (preventing
+    // micro brake-tap chatter for mild -1.35 m/s^2 closing adjustments), while smoothly fading Zone 1 out
+    // whenever the route plan itself demands corner trail-braking (-AccelPlan > 0.8 m/s^2) or strong decel!
+    const double PlanBrakeW = TourAI::SmoothStepRange(0.8, 2.4, -AccelPlan);
+    const double CmdBrakeW = TourAI::SmoothStepRange(2.2, 4.4, -FilteredCmdAccelMps2);
+    const double StrongBrakeW = FMath::Max(PlanBrakeW, CmdBrakeW);
     const double FollowZone1W = bContinuousFollowActive
         ? FMath::Clamp(ActiveRacecraft.FollowLaneWeight, 0.0, 1.0)
         : 0.0;
@@ -2901,19 +2992,24 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     }
     const double RawBrake = (Force < -Zone1BrakeThresholdN)
         ? FMath::Clamp((-Force - Zone1BrakeThresholdN) / BrakeCapN, 0., Profile.MaxBrakePedal) : 0.;
-    const double EarlyShedShare = FMath::Clamp(1. - 1.35 * RLat, 0., 1.);
-    // Physical overspeed trail-braking safeguard: if a non-High driver arrives genuinely overspeed
-    // (> +2.0 m/s above Goal) into a tightening hairpin (e.g. Spa La Source), smoothly unlock
-    // full friction-ellipse trail-braking rather than shedding brake to zero while coasting wide.
-    // Zero effect during normal on-target driving (V <= Goal + 2.0 m/s).
+    const double EarlyShedShare = FMath::Clamp(1. - 1.12 * RLat, 0., 1.);
+    // Physical overspeed trail-braking safeguard: scale overspeed rescue ceiling by the driver's
+    // skill/personality TrailBrakeBlend so Medium/High drivers seamlessly shed overspeed through
+    // tightening bends (Suzuka T2/Spoon, Spa La Source) instead of coasting, while Low and
+    // PrecisionPace preserve authentic tier/personality differentiation at moderate (+2 m/s) overspeed.
     const double FollowBrakeRescue = bContinuousFollowActive
         ? TourAI::SmoothStepRange(3.5, 7.5, -ActiveRacecraft.FollowAccelCmdMps2) : 0.0;
+    const double SkillRescueCap = FMath::Clamp(Profile.TrailBrakeBlend * 1.18, 0.22, 1.0);
     const double OverspeedRescueBlend = FMath::Max(
-        FMath::Clamp((V - Goal - 2.0) / 3.5, 0., 1.),
+        FMath::Clamp((V - Goal - 0.65) / 1.60, 0., 1.) * SkillRescueCap,
         FollowBrakeRescue);
-    const double EffectiveTrailExp = FMath::Lerp(Profile.TrailBrakeExponent, 0.50, OverspeedRescueBlend);
+    const double SevereOverspeedW = FMath::Max(
+        FMath::Clamp((V - Goal - 2.40) / 1.80, 0., 1.),
+        FollowBrakeRescue);
+    const double EffectiveTrailExp = FMath::Lerp(Profile.TrailBrakeExponent, 0.50, SevereOverspeedW);
     const double RescueEllipseShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), EffectiveTrailExp);
-    const double EffectiveTrailBlend = FMath::Lerp(Profile.TrailBrakeBlend, 1.0, OverspeedRescueBlend);
+    const double EffectiveTrailBlend = FMath::Lerp(
+        Profile.TrailBrakeBlend, FMath::Max(SkillRescueCap, SevereOverspeedW), OverspeedRescueBlend);
     const double ActiveTrailShare = FMath::Lerp(EarlyShedShare, RescueEllipseShare, EffectiveTrailBlend);
     // Overspeed increases force demand only, never the lateral grip budget (except true Zone 3
     // TTC < 0.75 s anti-rear-end emergency or severe > 3.5 m off-line washout recovery).
@@ -2949,10 +3045,18 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // when rear flash skin exceeds 128 C so high-rear-weight cars arrest wheelspin before sliding wide.
     const double ThrottleSlip = Car.bGT3 ? FMath::Max(FMath::Abs(RearSlip), Slip * 0.55) : Stress;
     const double RearFlashHeatW = EffectiveThermal.bValid
-        ? TourAI::SmoothStepRange(125.0, 155.0, EffectiveThermal.RearMaxFlashC) : 0.0;
+        ? TourAI::SmoothStepRange(122.0, 152.0, EffectiveThermal.RearMaxFlashC) : 0.0;
+    // Direct thermal flash-spin torque cap: when rear flash skin exceeds 130 C while cornering (RLat > 0.48),
+    // smoothly cap exit torque before runaway 170-195 C wheelspin washes rear-heavy cars onto outer kerb lips.
+    // Strictly 1.00 on cool/normal tires (< 130 C) and on straights!
+    const double RearFlashTorqueCap = (Car.bGT3 && EffectiveThermal.bValid && EffectiveThermal.RearMaxFlashC > 130.0 && RLat > 0.48)
+        ? FMath::Lerp(1.0, 0.48,
+            TourAI::SmoothStepRange(130.0, 162.0, EffectiveThermal.RearMaxFlashC)
+            * TourAI::SmoothStepRange(0.48, 0.80, RLat))
+        : 1.0;
     const double SlipGain = FMath::Lerp(6.5, 10.5, RearFlashHeatW);
     const double SlipStartRad = Profile.SlipReserveStartRad - 0.008 - 0.018 * RearFlashHeatW;
-    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - SlipStartRad) * SlipGain, 0., 1.);
+    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - SlipStartRad) * SlipGain, 0., 1.) * RearFlashTorqueCap;
     const double FrontPushLift = (Car.bGT3 && OutwardErrM > 0.95 && (FrontUndersteerExcessRad > 0.012 || FMath::Abs(FrontSlip) > Profile.PeakFrontSlipRad))
         ? FMath::Clamp(1. - (OutwardErrM - 0.95) * 0.50, 0.25, 1.0) : 1.0;
     // Strict mutual-exclusion interlock: never overlap slewed brake & throttle across binary brake-priority deadzones.
@@ -3015,11 +3119,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             PrevThrottle = FMath::Clamp(PrevThrottle + FMath::Clamp(TargetThrottle - PrevThrottle, -MaxThrottleStep, MaxThrottleStep), 0., 1.);
         }
 
-        // Corner-following coast dwell (120 ms) suppresses micro mid-corner Throttle->Brake->Throttle stabs
-        // (< 0.16 pedal) during pack following while preserving crisp solo/lead-braking response!
+        // Short corner-following coast dwell (60 ms) suppresses tiny mid-corner Throttle->Brake->Throttle noise
+        // (< 0.08 pedal) during pack following without muting genuine light trail-braking into dead coast!
         const bool bCornerCoastDwell = bContinuousFollowActive && bInCornerTurn && !bEmergencyFollowCap
             && (AccelPlan > -3.5) && (ActiveRacecraft.LeadAccelMps2 > -3.5)
-            && (TimeSinceThrottleS < 0.12) && (TargetBrake < 0.16);
+            && (TimeSinceThrottleS < 0.06) && (TargetBrake < 0.08);
         const double EffectiveTargetBrake = ((bWasOnThrottle || bCornerCoastDwell) && !bEmergencyFollowCap)
             ? 0. : TargetBrake;
         // During active mid-corner trail-braking, damp small upward brake-pedal ripples so road

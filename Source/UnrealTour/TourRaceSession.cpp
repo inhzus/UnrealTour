@@ -1156,6 +1156,7 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.bHasContinuousFollow = ManPlan.bHasContinuousFollow;
     Out.DriverInput.State = uint8(LegacyState);
     Out.DriverInput.bActive = ManPlan.bActive;
+    Out.DriverInput.bCommittedAttack = ManPlan.bCommittedAttack;
     Out.DriverInput.ThermalPaceScale = Horizon.ThermalPaceScale;
     Out.DriverInput.ThermalGripConservatism = Horizon.ThermalGripConservatism;
     Out.DriverInput.Thermal = Ego.Thermal;
@@ -1606,12 +1607,20 @@ void FCarTelemetryStats::Record(double Dt, int32 LapIndex, double StationM, doub
     const TourDrive::FDriverTelemetry& DriverTel, ERacecraftState State,
     const TourTrackRegistry::FTelemetryCornerZone* TrackZones)
 {
-    (void)Throttle;
     const double SafeDt = FMath::Max(1.e-4, Dt);
     ++Samples;
     PeakSpeedKph = FMath::Max(PeakSpeedKph, SpeedKph);
     MaxLateralOffsetAbsM = FMath::Max(MaxLateralOffsetAbsM, FMath::Abs(DriverTel.LateralOffsetM));
     BrakePedalSum += Brake;
+    // Corner pedal duty-cycle audit (purely observational, matches Suzuka coasting audit thresholds).
+    if (SpeedKph > 15.0 && (FMath::Abs(Steer) >= 0.06f || DriverTel.CurvatureInvM >= 0.0040))
+    {
+        ++CornerPedalSamples;
+        if (Brake >= 0.35f) ++CornerFullBrakeSamples;
+        else if (Brake >= 0.05f) ++CornerTrailBrakeSamples;
+        else if (Throttle < 0.05f) ++CornerCoastSamples;
+        else ++CornerThrottleSamples;
+    }
     if (DriverTel.bTrailBraking)
     {
         ++TrailBrakeSamples;

@@ -784,15 +784,37 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         {
             Out.Candidates[0].bMasked = true;
         }
-        // Deadlock breaker: if side-by-side > 3.5 s, Ego is clearly trailing (> 0.55 m behind),
-        // and approaching a corner where staying door-to-door stalls both cars,
-        // record deadlock yield intent so the trailing car slots cleanly behind into slipstream!
-        if (!b3WideLift && LatticeMem.SideBySideDurationS > 3.5 && SideDs > 0.55
-            && (AbsUpcomingKSide > 0.0050 || (C0 && C0->DistToEntryM < 95.0)))
+        // Decisive Side-by-Side Deadlock & Apex-Concession Resolution:
+        //   CRITICAL: NEVER penalize an attacker who is actively closing (Ego.SpeedMps > Rival.SpeedMps + 0.30)!
+        //   1. Corner-entry apex concession (> 1.6 s SBS post-launch, approaching a real corner):
+        //      if Ego is on the disadvantaged OUTSIDE and trailing (SideDs > 0.20 m) without closing speed,
+        //      concede cleanly into the slipstream/switchback instead of stalling both cars through the apex!
+        //   2. Corner-entry general deadlock (> 3.4 s SBS, trailing SideDs > 0.50 m, NOT actively closing):
+        //      resolve cleanly so battles never stall both cars for 25 s.
+        //   3. Straight/sweeper stalemate breaker (> 3.2 s SBS post-launch, NOT actively closing):
+        //      trailing or slower parallel car slots cleanly behind to re-enter slipstream tow.
+        const bool bPostLaunchRacing = (Input.TotalProgressM >= 700.0);
+        const bool bActivelyClosing = (Ego.SpeedMps > ClosestSide->SpeedMps + 0.30);
+        const bool bCornerApproaching = (AbsUpcomingKSide > 0.0045) || (C0 && C0->DistToEntryM < 105.0);
+        const bool bOutsideApexConcession = bPostLaunchRacing && !bActivelyClosing
+            && (LatticeMem.SideBySideDurationS > 1.6) && bCornerApproaching
+            && (AssignedSlot == ELaneSlot::Outside) && (SideDs > 0.20);
+        const bool bCornerDeadlockYield = bPostLaunchRacing && !bActivelyClosing
+            && (LatticeMem.SideBySideDurationS > 3.4) && bCornerApproaching
+            && (SideDs > 0.50);
+        const bool bStraightDeadlockYield = bPostLaunchRacing && !bActivelyClosing
+            && (LatticeMem.SideBySideDurationS > 3.2)
+            && (SideDs > 0.25 || (FMath::Abs(SideDs) <= 0.25 && Ego.SpeedMps < ClosestSide->SpeedMps - 0.15));
+        if (!b3WideLift && (bOutsideApexConcession || bCornerDeadlockYield || bStraightDeadlockYield))
         {
             Out.bDeadlockResolved = true;
-            LatticeMem.DeadlockYieldTimerS = 1.8;
+            LatticeMem.DeadlockYieldTimerS = 2.0;
             LatticeMem.DeadlockYieldRivalIndex = ClosestSide->CarIndex;
+        }
+        // Track whether Ego is nose-ahead or actively overtaking in the duel (authorizes late-brake pass completion).
+        if (!b3WideLift && !Out.bDeadlockResolved && (SideDs < 0.0 || bActivelyClosing || (AssignedSlot == ELaneSlot::Inside && SideDs < 0.85)))
+        {
+            Out.bAttackLeadingDuel = true;
         }
 
         Out.bSideBySide = true;
@@ -882,13 +904,13 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const bool bHasAttackUrgency = bAlreadyCommitted
             || (Input.PrevDummyFeintTimerS > 0.0 && Input.PrevDummyFeintTargetCar == ClosestAhead->CarIndex)
             || (Input.PrevSwitchbackArmedTimerS > 0.0 && Input.PrevSwitchbackTargetCar == ClosestAhead->CarIndex)
-            || (ClosingMps > 1.35 && BestAheadGapM < 25.0 && TrueClosingMps > Input.OvertakeCommitThresholdMps * 0.55)
-            || (ClosingMps > 0.85 && BestAheadGapM < 16.0 && TrueClosingMps > Input.OvertakeCommitThresholdMps * 0.50)
-            || (ComputedAeroDraft >= 0.12 && BestAheadGapM < 18.0 && ClosingMps > 0.18 && TrueClosingMps > 0.12 && Ego.AccelMps2 > -2.5)
-            || (Horizon.bInPullOutWindow && ComputedAeroDraft >= 0.15 && BestAheadGapM < 22.0 && ClosingMps > 0.08 && Ego.AccelMps2 > -2.5)
-            || (ComputedAeroDraft >= 0.12 && DistToBrakeM >= 125.0 && DistToBrakeM <= 235.0 && BestAheadGapM < 22.0 && ClosingMps > 0.18)
-            || (bAheadBraking && ClosestAhead->SpeedMps > 25.0 && BestAheadGapM < 15.5 && ClosingMps > 0.45 && Ego.SpeedMps > 28.0)
-            || (Horizon.bLeadDefendingInside && C0ExitScore >= 0.38 && BestAheadGapM < 16.0 && DistToEntryM <= 145.0 && ClosingMps > 0.10);
+            || (ClosingMps > 1.10 && BestAheadGapM < 26.0 && TrueClosingMps > Input.OvertakeCommitThresholdMps * 0.50)
+            || (ClosingMps > 0.65 && BestAheadGapM < 18.0 && TrueClosingMps > Input.OvertakeCommitThresholdMps * 0.45)
+            || (ComputedAeroDraft >= 0.10 && BestAheadGapM < 22.0 && ClosingMps > 0.12 && TrueClosingMps > 0.08 && Ego.AccelMps2 > -2.5)
+            || (Horizon.bInPullOutWindow && ComputedAeroDraft >= 0.12 && BestAheadGapM < 24.0 && ClosingMps > 0.04 && Ego.AccelMps2 > -2.5)
+            || (ComputedAeroDraft >= 0.10 && DistToBrakeM >= 115.0 && DistToBrakeM <= 245.0 && BestAheadGapM < 24.0 && ClosingMps > 0.12)
+            || (bAheadBraking && ClosestAhead->SpeedMps > 24.0 && BestAheadGapM < 16.5 && ClosingMps > 0.30 && Ego.SpeedMps > 26.0)
+            || (Horizon.bLeadDefendingInside && C0ExitScore >= 0.38 && BestAheadGapM < 17.0 && DistToEntryM <= 150.0 && ClosingMps > 0.05);
 
         bool bLeftOpen = false;
         bool bRightOpen = false;
@@ -1001,22 +1023,22 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
                 // O1: Slipstream Tow & Late-Pull Inside Attack
                 const double AlreadyOnInsideBonus = ((Ego.LateralM - ClosestAhead->LateralM) * SignIn > 0.50) ? 0.42 : 0.0;
-                const bool bCanO1 = (C0PassScore >= Horizon.MinPassUtilityThreshold * 0.65 || !Input.bHasTrackSamples)
-                    && (Input.NearCurvAbs < 0.0055 || !Input.bHasTrackSamples)
+                const bool bCanO1 = (C0PassScore >= Horizon.MinPassUtilityThreshold * 0.60 || !Input.bHasTrackSamples)
+                    && (Input.NearCurvAbs < 0.0058 || !Input.bHasTrackSamples)
                     && (ComputedAeroDraft >= 0.10 || (bAlreadyCommitted && Input.PrevActiveManeuver == EManeuverType::SlipstreamLatePullInside))
-                    && (BestAheadGapM <= (Horizon.bInPullOutWindow ? 23.0 : 20.0))
-                    && (ClosingMps > (Horizon.bInPullOutWindow ? 0.08 : 0.22) || bAlreadyCommitted)
-                    && (!Horizon.bPreferExitSetupOverDive || C0PassScore >= 0.55);
+                    && (BestAheadGapM <= (Horizon.bInPullOutWindow ? 24.5 : 21.5))
+                    && (ClosingMps > (Horizon.bInPullOutWindow ? 0.04 : 0.15) || bAlreadyCommitted)
+                    && (!Horizon.bPreferExitSetupOverDive || C0PassScore >= 0.50);
                 if (bCanO1)
                 {
-                    const double UO1 = 0.62 + 0.44 * C0PassScore + 0.42 * ComputedAeroDraft
+                    const double UO1 = 0.68 + 0.46 * C0PassScore + 0.44 * ComputedAeroDraft
                         + 0.28 * Input.InsideDiveBias + BoldBonus + AlreadyOnInsideBonus;
                     if (UO1 > C1Utility)
                     {
                         C1Play = EManeuverType::SlipstreamLatePullInside;
                         C1Utility = UO1;
                         C1TargetLat = LatIn;
-                        C1Blend = 3.2;
+                        C1Blend = 3.3;
                         C1Sign = SignIn;
                         C1UseCL = true;
                     }
@@ -1024,15 +1046,15 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
                 // O2: Inside Late-Braking Dive (FIA anti-dive-bomb pre-checked!)
                 const bool bCanO2 = !bAtTurnInNoOverlap
-                    && (Input.NearCurvAbs < 0.0060 || !Input.bHasTrackSamples)
-                    && (BestAheadGapM <= 14.5)
-                    && (C0PassScore >= Horizon.MinPassUtilityThreshold * 0.85 || !Input.bHasTrackSamples)
-                    && ((bAheadBraking && ClosingMps > 0.45 && ClosestAhead->SpeedMps > 25.0)
-                        || (ClosingMps > 0.60 && TrueClosingMps > Input.OvertakeCommitThresholdMps * 0.60)
+                    && (Input.NearCurvAbs < 0.0062 || !Input.bHasTrackSamples)
+                    && (BestAheadGapM <= 16.0)
+                    && (C0PassScore >= Horizon.MinPassUtilityThreshold * 0.78 || !Input.bHasTrackSamples)
+                    && ((bAheadBraking && ClosingMps > 0.30 && ClosestAhead->SpeedMps > 24.0)
+                        || (ClosingMps > 0.45 && TrueClosingMps > Input.OvertakeCommitThresholdMps * 0.52)
                         || (bAlreadyCommitted && Input.PrevActiveManeuver == EManeuverType::InsideLateBrakeDive));
                 if (bCanO2)
                 {
-                    const double UO2 = 0.58 + 0.46 * C0PassScore + (bAheadBraking ? 0.30 : 0.0)
+                    const double UO2 = 0.64 + 0.48 * C0PassScore + (bAheadBraking ? 0.34 : 0.0)
                         + 0.34 * Input.InsideDiveBias + BrakeDiveBonus + BoldBonus
                         + ((Ego.LateralM - ClosestAhead->LateralM) * SignIn > 0.0 ? 0.14 : 0.0);
                     if (UO2 > C1Utility)
@@ -1040,7 +1062,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                         C1Play = EManeuverType::InsideLateBrakeDive;
                         C1Utility = UO2;
                         C1TargetLat = LatIn;
-                        C1Blend = 3.3;
+                        C1Blend = 3.4;
                         C1Sign = SignIn;
                         C1UseCL = true;
                     }

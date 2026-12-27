@@ -802,14 +802,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     ? ManeuverDetail::FindKinCar(Input.AllCars, Input.NumCars, Field.Neighbors[Field.ClosestRightSideIdx].CarIndex) : nullptr;
                 const double PeerMinV = (LeftSide && RightSide)
                     ? FMath::Min(LeftSide->SpeedMps, RightSide->SpeedMps) : ClosestSide->SpeedMps;
-                const double DropMps = (LeftSide && RightSide) ? 3.8 : 2.6;
-                SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 13.5 : 8.0, PeerMinV - DropMps);
+                const double DropMps = (LeftSide && RightSide) ? 2.4 : 1.8;
+                SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 15.0 : 9.0, PeerMinV - DropMps);
             }
             else if ((bTrackEdgePinch && SideDs > -0.60) || bTightDoorSqueeze || bVeryTightHairpinYield
                 || bHighSpeedSweeperYield || LatOut.bDeadlockResolved)
             {
                 const double DropMps = bHighSpeedSweeperYield ? 2.2
-                    : (LatOut.bDeadlockResolved ? 1.5 : 1.4);
+                    : (LatOut.bDeadlockResolved ? 2.5 : 1.4);
                 SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 13.5 : 8.0, ClosestSide->SpeedMps - DropMps);
             }
 
@@ -886,9 +886,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double TargetClearOfLeadM = FMath::Abs(Plan.TargetTrackLatM - ClosestAhead->LateralM);
             const double LatRemToClearM = FMath::Max(0.0, (CombW + 0.25) - AbsDn);
             const double PullOutTimeToClearS = LatRemToClearM / FMath::Max(2.2, Plan.BlendRateMps);
-            const bool bClearBeforeBumper = bActivePassPlay && !bAheadBraking && !bNoOverlapTurnInGate
+            const bool bModerateBrakeClearing = bActivePassPlay && (AheadAccLpf > -5.5) && !bNoOverlapTurnInGate
                 && (TargetClearOfLeadM >= CombW + 0.65)
-                && (AheadGapArcM > HardBumperBufferM + ClosingOnAheadMps * PullOutTimeToClearS + 0.60);
+                && (AbsDn >= CombW - 0.15) && (RelLatClosingMps < -0.45)
+                && (AheadGapArcM > HardBumperBufferM + 0.90);
+            const bool bClearBeforeBumper = (bActivePassPlay && !bAheadBraking && !bNoOverlapTurnInGate
+                && (TargetClearOfLeadM >= CombW + 0.65)
+                && (AheadGapArcM > HardBumperBufferM + ClosingOnAheadMps * PullOutTimeToClearS + 0.60))
+                || bModerateBrakeClearing;
             const bool bParallelPassEstablished = !bNoOverlapTurnInGate
                 && (bClearBeforeBumper
                     || (bEgoOnPassSide && ((AbsDn >= CombW + 0.42 && RelLatClosingMps < 0.70)
@@ -1048,6 +1053,15 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
         EnforceFIAContract(Input, Mem, Plan);
     }
+
+    // Mark committed physics-legal attack push for active passing plays (O1/O2/O3/O4) or nose-ahead
+    // side-by-side duels (never active during launch hold, 3-wide lift, deadlock yield, or defensive plays).
+    const bool bIsDirectAttackPlay = (Plan.Maneuver == EManeuverType::SlipstreamLatePullInside
+        || Plan.Maneuver == EManeuverType::InsideLateBrakeDive
+        || Plan.Maneuver == EManeuverType::OutsideSweepMomentum
+        || Plan.Maneuver == EManeuverType::OverUnderCutback);
+    Plan.bCommittedAttack = !bInLaunchHold && !LatOut.bTriggered3WideLift && !LatOut.bDeadlockResolved
+        && (bIsDirectAttackPlay || LatOut.bAttackLeadingDuel);
 
     Mem.ActiveManeuver = Plan.Maneuver;
     Mem.ActiveLaneSlot = Plan.LaneSlot;

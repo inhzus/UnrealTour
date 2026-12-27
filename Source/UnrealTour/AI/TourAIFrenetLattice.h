@@ -55,7 +55,7 @@ namespace TourAI
 
         // [Physical] m: mandatory FIA door clearance margin and kerb-lip inward asphalt buffer.
         inline constexpr double FiaMandatoryDoorMarginM = 0.65;
-        inline constexpr double KerbLipCbfMarginM       = 0.21;
+        inline constexpr double KerbLipCbfMarginM       = 0.23;
         inline constexpr double FreeAirWhiteLineMarginM = 0.04;
     }
 
@@ -204,6 +204,7 @@ namespace TourAI
         bool bActive = false;
         bool bThreatenedDefenseApproach = false;
         bool bDeadlockResolved = false;
+        bool bAttackLeadingDuel = false;
 
         TStaticArray<FLatticeCandidate, MaxLatticeCandidates> Candidates;
     };

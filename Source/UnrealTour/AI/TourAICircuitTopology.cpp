@@ -548,6 +548,7 @@ int32 FTacticalCircuitGraph::QueryHorizon(
         Ref.OvertakeScore = C.OvertakeScore;
         Ref.ExitLeverageScore = C.ExitLeverageScore;
         Ref.OutsideHandoverScore = C.OutsideHandoverScore;
+        Ref.BrakingEnergyJPerKg = C.BrakingEnergyJPerKg;
         Ref.PeakAeroLatG = C.PeakAeroLatG;
         Ref.MinApexSpeedMps = C.MinApexSpeedMps;
         Ref.MinRoadWidthM = C.MinRoadWidthM;

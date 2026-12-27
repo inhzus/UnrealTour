@@ -319,6 +319,9 @@ namespace TourRace
         uint8 FiaFlags = 0;
         bool bSideBySide = false;
         bool bThreatenedDefenseApproach = false;
+        uint8 LatticeWinnerId = 0;
+        uint16 LatticeValidMask = 0;
+        double NominalLineLatM = 0.0;
     };
 
     // Wrap signed longitudinal separation (Other - Ego) onto [-TrackLengthM/2, +TrackLengthM/2).
@@ -421,6 +424,22 @@ namespace TourRace
         int32 CornerCoastSamples = 0;
         int32 CornerThrottleSamples = 0;
 
+        // Item 300 observational Frenet lattice & lateral offset distribution telemetry (zero-heap POD).
+        int32 LatticePostLaunchSamples = 0;
+        TStaticArray<int32, TourAI::MaxLatticeCandidates> LatticeWinSamples;
+        int32 LatticeCloseSamples = 0;
+        TStaticArray<int32, TourAI::MaxLatticeCandidates> LatticeCloseWinSamples;
+        TStaticArray<int32, TourAI::MaxLatticeCandidates> LatticeCloseValidSamples;
+        int32 CloseApproachSamples = 0;
+        int32 CloseApproachActOff080Samples = 0;
+        int32 CloseApproachActOff180Samples = 0;
+        int32 CloseApproachActOff280Samples = 0;
+        int32 CloseApproachCmdOff180Samples = 0;
+        int32 CloseApproachCmdOff280Samples = 0;
+        double CloseApproachActOffSumM = 0.0;
+        double CloseApproachActOffMaxM = 0.0;
+        double CloseApproachCmdOffMaxM = 0.0;
+
         // AI 4.0 Wave 0 zero-heap R9 Pack-Compression & FIA Timing Accuracy telemetry.
         // Purely observational POD arrays (0 heap allocations, zero impact on AI/physics determinism).
         static constexpr int32 PackMaxCars = 16;
@@ -456,7 +475,9 @@ namespace TourRace
             int32 CurrentRank, double TotalProgressM, double EgoLateralM, double EgoAccelMps2,
             bool bHasCloseRearThreat, double RearThreatLateralM,
             const TourAI::FPressureMistakeState* PressureState = nullptr,
-            const TourAI::FAITireThermalSnapshot* Thermal = nullptr);
+            const TourAI::FAITireThermalSnapshot* Thermal = nullptr,
+            bool bHasCloseRival25m = false,
+            bool bStraightApproach = false);
         void RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs,
             const TArray<FCarStanding>* Standings = nullptr,
             const FLeaderTimingBuffer* LeaderTiming = nullptr);

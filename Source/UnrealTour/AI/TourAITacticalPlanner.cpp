@@ -147,6 +147,8 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
         C0.MinUsableWidthM = FMath::Max(0.0, C0.MinRoadWidthM - 4.0);
         C0.OvertakeScore = (C0.PeakAeroLatG > 1.30 && C0.MinApexSpeedMps > 46.0) ? 0.15 : 0.65;
         C0.ExitLeverageScore = (AbsK > 0.010) ? 0.55 : 0.25;
+        C0.BrakingEnergyJPerKg = (C0.MinApexSpeedMps < Input.Ego.SpeedMps)
+            ? 0.5 * (Input.Ego.SpeedMps * Input.Ego.SpeedMps - C0.MinApexSpeedMps * C0.MinApexSpeedMps) : 0.0;
         C0.bIsHighSpeedAeroSweeper = (Input.Ego.SpeedMps > 46.0 && AbsK > 0.0040 && AbsK < 0.012 && C0.PeakAeroLatG > 1.25);
         C0.bIsHairpinOrChicane = (Input.MidCurvAbs > 0.015);
         C0.bValid = true;
@@ -234,26 +236,28 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
             // Lead is genuinely defending inside ONLY when positioned off the optimal line toward the inside
             // (or parked tightly on the inside edge leaving < 1 car width before turn-in), not merely on the
             // normal racing line near apex.
-            const bool bBeforeTurnIn = (C0->DistToEntryM > 15.0) || (C0->DistToApexM > 35.0);
+            const bool bBeforeTurnIn = (C0->DistToEntryM > 8.0) || (C0->DistToApexM > 24.0);
             Plan.bLeadDefendingInside = bBeforeTurnIn
-                && ((LeadInsideOffsetFromPlanM >= 0.90 && DistToInsideEdgeM < MinInsideRoomNeededM + 0.60)
-                    || (DistToInsideEdgeM < CombinedHalfW + 0.45 && (LeadLatM * InsideSign) > 1.25)
-                    || (DistToInsideEdgeM < 3.0 && LeadInsideOffsetFromPlanM >= 0.45 && bLeadMovingInside));
+                && ((LeadInsideOffsetFromPlanM >= 0.90 && DistToInsideEdgeM < MinInsideRoomNeededM + 1.35)
+                    || (LeadInsideOffsetFromPlanM >= 1.60)
+                    || (DistToInsideEdgeM < CombinedHalfW + 0.55 && (LeadLatM * InsideSign) > 1.00)
+                    || (DistToInsideEdgeM < 3.4 && LeadInsideOffsetFromPlanM >= 0.45 && bLeadMovingInside));
             Plan.bLeadInsideOpen = (DistToInsideEdgeM >= MinInsideRoomNeededM) && !bLeadMovingInside;
         }
 
-        // Stay tucked in slipstream on long straights until reaching D_pullout or close bumper gap (< 13.5 m).
+        // Stay tucked in slipstream on long straights while catching up (> 13.5 m away) well before
+        // the pull-out zone so attackers arrive at PullOutDist + 55 m with peak +6-8 km/h tow!
         const double Draft = Input.SpatialField->Wake.DraftFactor;
         const double ClosingMps = Input.Ego.SpeedMps - Ahead->SpeedMps;
-        const bool bOnStraightBeforeBrake = (C0->DistToBrakeM > Plan.PullOutDistBeforeBrakeM + 60.0)
+        const bool bOnStraightBeforeBrake = (C0->DistToBrakeM > Plan.PullOutDistBeforeBrakeM + 55.0)
             && (Input.NearCurvAbs < 0.0028);
         if (bOnStraightBeforeBrake && Draft >= 0.12
-            && Ahead->InitialBumperGapM > 13.5 && Ahead->InitialBumperGapM < 38.0
+            && Ahead->InitialBumperGapM > 13.5 && Ahead->InitialBumperGapM < 42.0
             && ClosingMps < 1.8)
         {
             Plan.bStayInTowBeforePullOut = true;
         }
-        Plan.bInPullOutWindow = (C0->DistToBrakeM <= Plan.PullOutDistBeforeBrakeM + 60.0 && C0->DistToBrakeM > -35.0)
+        Plan.bInPullOutWindow = (C0->DistToBrakeM <= Plan.PullOutDistBeforeBrakeM + 55.0 && C0->DistToBrakeM > -30.0)
             || (Ahead->InitialBumperGapM <= 13.5)
             || (ClosingMps >= 1.8 && Ahead->InitialBumperGapM <= 22.0);
 

@@ -520,15 +520,20 @@ void ATourDriver::UpdateRaceSession(float Dt)
         CarTrackStates[I].RacecraftState = Decision.State;
 
         bool bHasCloseRearThreat = false;
+        bool bHasCloseRival25m = false;
         double RearThreatLatM = CarTrackStates[I].LateralM;
         double BestRearGapM = 20.0;
         for (int32 J = 0; J < CarTrackStates.Num(); ++J)
         {
             if (J == I) continue;
             const double Ds = TourRace::WrapStationDeltaM(CarTrackStates[I].StationM, CarTrackStates[J].StationM, TrackLengthM);
+            const double GapM = FMath::Abs(Ds) - (CarTrackStates[I].HalfLengthM + CarTrackStates[J].HalfLengthM);
+            if (GapM <= 25.0)
+            {
+                bHasCloseRival25m = true;
+            }
             if (Ds < 0.0)
             {
-                const double GapM = FMath::Abs(Ds) - (CarTrackStates[I].HalfLengthM + CarTrackStates[J].HalfLengthM);
                 if (GapM >= 0.0 && GapM < BestRearGapM)
                 {
                     BestRearGapM = GapM;
@@ -537,9 +542,12 @@ void ATourDriver::UpdateRaceSession(float Dt)
                 }
             }
         }
+        const bool bStraightApproach = FMath::Abs(Car->Racer->SampleSignedCurvatureAhead(Edge, 0.0)) < 0.0055
+            && FMath::Abs(Car->Racer->SampleSignedCurvatureAhead(Edge, 35.0)) < 0.0085;
         Car->RaceStats.RecordRacecraftDecision(Dt, Decision, GetCarRank(I), CarTrackStates[I].TotalProgressM,
             CarTrackStates[I].LateralM, CarTrackStates[I].AccelMps2, bHasCloseRearThreat, RearThreatLatM,
-            &Car->RacecraftMemory.PressureState, &CarTrackStates[I].Thermal);
+            &Car->RacecraftMemory.PressureState, &CarTrackStates[I].Thermal,
+            bHasCloseRival25m, bStraightApproach);
     }
     const double AiEvalElapsedMs = (FPlatformTime::Seconds() - AiEvalStartS) * 1000.0;
     if (!bStartHold)
@@ -875,6 +883,58 @@ void ATourDriver::CheckMultiCarCompletion()
         100.0 * double(TotalCornerTrailBrk) / CornerDen,
         100.0 * double(TotalCornerCoast) / CornerDen,
         100.0 * double(TotalCornerThr) / CornerDen);
+    // Item 300 observational Frenet lattice & approach lateral offset distribution summary.
+    {
+        int32 LatTot = 0, LatCloseTot = 0, AppTot = 0;
+        int32 AppAct080 = 0, AppAct180 = 0, AppAct280 = 0, AppCmd180 = 0, AppCmd280 = 0;
+        double AppActSum = 0.0, AppActMax = 0.0, AppCmdMax = 0.0;
+        TStaticArray<int32, TourAI::MaxLatticeCandidates> WSum, CWSum, CVSum;
+        for (int32 C = 0; C < TourAI::MaxLatticeCandidates; ++C) { WSum[C] = 0; CWSum[C] = 0; CVSum[C] = 0; }
+        for (int32 I = 0; I < RaceCars.Num(); ++I)
+        {
+            const ATourDriver* Car = RaceCars[I].Get();
+            if (!IsValid(Car)) continue;
+            const auto& S = Car->RaceStats;
+            LatTot += S.LatticePostLaunchSamples;
+            LatCloseTot += S.LatticeCloseSamples;
+            AppTot += S.CloseApproachSamples;
+            AppAct080 += S.CloseApproachActOff080Samples;
+            AppAct180 += S.CloseApproachActOff180Samples;
+            AppAct280 += S.CloseApproachActOff280Samples;
+            AppCmd180 += S.CloseApproachCmdOff180Samples;
+            AppCmd280 += S.CloseApproachCmdOff280Samples;
+            AppActSum += S.CloseApproachActOffSumM;
+            AppActMax = FMath::Max(AppActMax, S.CloseApproachActOffMaxM);
+            AppCmdMax = FMath::Max(AppCmdMax, S.CloseApproachCmdOffMaxM);
+            for (int32 C = 0; C < TourAI::MaxLatticeCandidates; ++C)
+            {
+                WSum[C] += S.LatticeWinSamples[C];
+                CWSum[C] += S.LatticeCloseWinSamples[C];
+                CVSum[C] += S.LatticeCloseValidSamples[C];
+            }
+        }
+        const double DenAll = double(FMath::Max(1, LatTot));
+        const double DenClose = double(FMath::Max(1, LatCloseTot));
+        const double DenApp = double(FMath::Max(1, AppTot));
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR MULTI AI4 LATTICE all=%d winPct=(C0:%.1f,C1:%.1f,C2:%.1f,C3:%.1f,C4:%.1f,C5:%.1f,C6:%.1f,C7:%.1f,C8:%.1f) close=%d closeWinPct=(C0:%.1f,C1:%.1f,C2:%.1f,C3:%.1f,C4:%.1f,C5:%.1f,C6:%.1f,C7:%.1f,C8:%.1f) closeValidPct=(C1:%.1f,C2:%.1f,C5:%.1f,C6:%.1f,C7:%.1f)"),
+            LatTot,
+            100.0 * WSum[0] / DenAll, 100.0 * WSum[1] / DenAll, 100.0 * WSum[2] / DenAll,
+            100.0 * WSum[3] / DenAll, 100.0 * WSum[4] / DenAll, 100.0 * WSum[5] / DenAll,
+            100.0 * WSum[6] / DenAll, 100.0 * WSum[7] / DenAll, 100.0 * WSum[8] / DenAll,
+            LatCloseTot,
+            100.0 * CWSum[0] / DenClose, 100.0 * CWSum[1] / DenClose, 100.0 * CWSum[2] / DenClose,
+            100.0 * CWSum[3] / DenClose, 100.0 * CWSum[4] / DenClose, 100.0 * CWSum[5] / DenClose,
+            100.0 * CWSum[6] / DenClose, 100.0 * CWSum[7] / DenClose, 100.0 * CWSum[8] / DenClose,
+            100.0 * CVSum[1] / DenClose, 100.0 * CVSum[2] / DenClose, 100.0 * CVSum[5] / DenClose,
+            100.0 * CVSum[6] / DenClose, 100.0 * CVSum[7] / DenClose);
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR MULTI AI4 APPROACH samples=%d actOff>=0.8m=%.1f%% actOff>=1.8m=%.1f%% actOff>=2.8m=%.1f%% actMean=%.2fm actMax=%.2fm cmdOff>=1.8m=%.1f%% cmdOff>=2.8m=%.1f%% cmdMax=%.2fm"),
+            AppTot,
+            100.0 * AppAct080 / DenApp, 100.0 * AppAct180 / DenApp, 100.0 * AppAct280 / DenApp,
+            AppActSum / DenApp, AppActMax,
+            100.0 * AppCmd180 / DenApp, 100.0 * AppCmd280 / DenApp, AppCmdMax);
+    }
     UE_LOG(LogTemp, Display, TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
         bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, GetRaceElapsedSeconds());
     FPlatformMisc::RequestExitWithStatus(false, bOk ? 0 : 1);

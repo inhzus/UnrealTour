@@ -20,9 +20,9 @@ namespace ManeuverDetail
     namespace FollowControlCal
     {
         // [Control-Theory] m: straight-line slipstream bumper clearance above HardBumperBufferM.
-        inline constexpr double StraightGapBasePadM = 0.55;
-        // [Control-Theory] s: straight-line velocity-proportional headway (~2.9 m at 250 km/h).
-        inline constexpr double StraightTimeHeadwayS = 0.042;
+        inline constexpr double StraightGapBasePadM = 0.35;
+        // [Control-Theory] s: straight-line velocity-proportional headway (~2.2 m at 250 km/h).
+        inline constexpr double StraightTimeHeadwayS = 0.032;
         // [Control-Theory] m: compact Lap 1 pack-start corner flow buffer preventing accordion blowout.
         inline constexpr double CompactStartFlowBufferM = 0.60;
         // [Control-Theory] m: right-sized corner-entry flow buffer range [low .. high severity].
@@ -352,9 +352,13 @@ void FTourAIManeuverEngine::EnforceFIAContract(
         ? &Input.Horizon->Corners[0] : nullptr;
 
     // FIA Rule 1: ZERO MOVING UNDER BRAKING toward any rear rival within 22 m.
+    // Holding an already-established straight line (|DesiredDeltaLat| <= 0.05 m) under braking is strictly FIA legal!
+    const double PlanDeltaLatNow = InOutPlan.TargetTrackLatM - Ego.LateralM;
+    const bool bHoldingStraightUnderBrake = FMath::Abs(PlanDeltaLatNow) <= 0.05;
     const bool bHardBraking = (Ego.AccelMps2 < -2.2);
     const bool bDefendBraking = (Ego.AccelMps2 < -1.2) && IsDefensivePlay(InOutPlan.Maneuver)
-        && (InOutPlan.Maneuver != EManeuverType::ExitProtectionDefense);
+        && (InOutPlan.Maneuver != EManeuverType::ExitProtectionDefense)
+        && !bHoldingStraightUnderBrake;
 
     if (bHardBraking || bDefendBraking)
     {
@@ -386,9 +390,10 @@ void FTourAIManeuverEngine::EnforceFIAContract(
         }
     }
 
-    // FIA Rule 2: MAX 1 DEFENSIVE MOVE PER STRAIGHT.
+    // FIA Rule 2: MAX 1 DEFENSIVE MOVE PER STRAIGHT (holding an already-established line under braking is NOT a 2nd move!).
     if (IsDefensivePlay(InOutPlan.Maneuver)
         && InOutPlan.Maneuver != EManeuverType::ExitProtectionDefense
+        && !bHoldingStraightUnderBrake
         && Memory.DefendMovesUsedThisStraight >= 1
         && Memory.DefendHoldTimerS <= 0.0)
     {
@@ -530,8 +535,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         Mem.LastFeintResetCornerId = Horizon.ActiveCornerId;
     }
 
-    // Expire defense hold immediately when braking or rear threat clears.
-    if (Ego.AccelMps2 < -1.2 || !BehindPred || BestBehindGapM < 6.0 || Input.NearCurvAbs > 0.0055)
+    // Expire defense hold when turning into apex, rear threat clears, or braking BEFORE establishing inside line.
+    const bool bEstablishedInsideHold = (Mem.DefendMovesUsedThisStraight >= 1)
+        && (FMath::Abs(Ego.LateralM - Input.PlannedLineLatM) >= 1.00);
+    if ((Ego.AccelMps2 < -1.2 && !bEstablishedInsideHold)
+        || !BehindPred || BestBehindGapM < 4.0 || Input.NearCurvAbs > 0.0065)
     {
         Mem.DefendHoldTimerS = 0.0;
     }
@@ -601,6 +609,17 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     Plan.bSideBySide = LatOut.bSideBySide;
     Plan.bActive = LatOut.bActive;
     Plan.bThreatenedDefenseApproach = LatOut.bThreatenedDefenseApproach;
+    Plan.LatticeWinnerId = uint8(LatOut.WinnerId);
+    Plan.NominalLineLatM = Input.PlannedLineLatM;
+    {
+        uint16 ValidMask = 0;
+        for (int32 CIdx = 0; CIdx < MaxLatticeCandidates; ++CIdx)
+        {
+            if (LatOut.Candidates[CIdx].bValid && !LatOut.Candidates[CIdx].bMasked)
+                ValidMask |= uint16(1u << CIdx);
+        }
+        Plan.LatticeValidMask = ValidMask;
+    }
 
     if (LatOut.bTriggered3WideLift)
     {
@@ -647,10 +666,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     }
     else if (IsDefensivePlay(LatOut.Maneuver))
     {
-        if (Mem.DefendHoldTimerS <= 0.0)
+        if (Mem.DefendHoldTimerS <= 0.0 && Mem.DefendMovesUsedThisStraight == 0)
         {
             Mem.DefendShiftM = Plan.TargetTrackLatM - Input.PlannedLineLatM;
-            Mem.DefendHoldTimerS = 1.8;
+            Mem.DefendHoldTimerS = 3.2;
             Mem.DefendMovesUsedThisStraight = 1;
             Mem.LastDefenseResetCornerId = Horizon.ActiveCornerId;
         }
@@ -886,9 +905,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double TargetClearOfLeadM = FMath::Abs(Plan.TargetTrackLatM - ClosestAhead->LateralM);
             const double LatRemToClearM = FMath::Max(0.0, (CombW + 0.25) - AbsDn);
             const double PullOutTimeToClearS = LatRemToClearM / FMath::Max(2.2, Plan.BlendRateMps);
-            const bool bModerateBrakeClearing = bActivePassPlay && (AheadAccLpf > -5.5) && !bNoOverlapTurnInGate
+            const bool bModerateBrakeClearing = bActivePassPlay && (AheadAccLpf > -6.0) && !bNoOverlapTurnInGate
                 && (TargetClearOfLeadM >= CombW + 0.65)
-                && (AbsDn >= CombW - 0.15) && (RelLatClosingMps < -0.45)
+                && (AbsDn >= CombW - 0.15) && (RelLatClosingMps < -0.35)
                 && (AheadGapArcM > HardBumperBufferM + 0.90);
             const bool bClearBeforeBumper = (bActivePassPlay && !bAheadBraking && !bNoOverlapTurnInGate
                 && (TargetClearOfLeadM >= CombW + 0.65)
@@ -1054,12 +1073,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         EnforceFIAContract(Input, Mem, Plan);
     }
 
-    // Mark committed physics-legal attack push for active passing plays (O1/O2/O3/O4) or nose-ahead
-    // side-by-side duels (never active during launch hold, 3-wide lift, deadlock yield, or defensive plays).
+    // Mark committed physics-legal attack push for direct passing plays (O1/O2/O3) or nose-ahead
+    // side-by-side duels (never active for O4 OverUnderCutback slow-in switchbacks, launch hold,
+    // 3-wide lift, deadlock yield, or defensive plays!).
     const bool bIsDirectAttackPlay = (Plan.Maneuver == EManeuverType::SlipstreamLatePullInside
         || Plan.Maneuver == EManeuverType::InsideLateBrakeDive
-        || Plan.Maneuver == EManeuverType::OutsideSweepMomentum
-        || Plan.Maneuver == EManeuverType::OverUnderCutback);
+        || Plan.Maneuver == EManeuverType::OutsideSweepMomentum);
     Plan.bCommittedAttack = !bInLaunchHold && !LatOut.bTriggered3WideLift && !LatOut.bDeadlockResolved
         && (bIsDirectAttackPlay || LatOut.bAttackLeadingDuel);
 

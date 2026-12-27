@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../Track/CircuitLayout.h"
 #include "../Track/TourTrack.h"
+#include "../Vehicle/TourCarBody.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -355,6 +356,54 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         else if (GridStage == 14 && Elapsed >= 0.5)
         {
             FPlatformMisc::RequestExitWithStatus(false, bGridFailed ? 1 : 0);
+            return true;
+        }
+    }
+
+    FString PackShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourPackShotDir="), PackShotDir, false) && !PackShotDir.IsEmpty())
+    {
+        // Multi-timestamp chase-camera pack screenshot capture (1 boot -> N braking-zone PNGs).
+        // Usage: -TourPackShotDir=Saved/AI3Diag/item300_before -TourPackShotPrefix=silverstone -TourPackShotTimes=38,65
+        static bool bPackInit = false;
+        static TArray<double> PackTimes;
+        static int32 PackNextIdx = 0;
+        static double PackLastShotTime = -1.0;
+        static FString PackPrefix;
+        if (!bPackInit)
+        {
+            bPackInit = true;
+            FParse::Value(FCommandLine::Get(), TEXT("TourPackShotPrefix="), PackPrefix, false);
+            if (PackPrefix.IsEmpty()) PackPrefix = TEXT("pack");
+            FString TimesStr;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourPackShotTimes="), TimesStr, false))
+            {
+                TArray<FString> Parts;
+                TimesStr.ParseIntoArray(Parts, TEXT(","), true);
+                for (const FString& P : Parts)
+                {
+                    const double Val = FCString::Atod(*P);
+                    if (Val > 0.0) PackTimes.Add(Val);
+                }
+            }
+            if (PackTimes.IsEmpty()) PackTimes.Add(35.0);
+        }
+        if (PackNextIdx < PackTimes.Num() && Time >= PackTimes[PackNextIdx])
+        {
+            const FString OutDir = FPaths::IsRelative(PackShotDir) ? (FPaths::ProjectDir() / PackShotDir) : PackShotDir;
+            IFileManager::Get().MakeDirectory(*OutDir, true);
+            const FString FilePath = OutDir / FString::Printf(TEXT("%s_t%03d.png"), *PackPrefix, int32(FMath::RoundToInt(PackTimes[PackNextIdx])));
+            FScreenshotRequest::RequestScreenshot(FilePath, true, false);
+            const ATourDriver* Focus = GetFocusedCar();
+            UE_LOG(LogTemp, Display, TEXT("TOUR PACK SHOT %s time=%.2f focus=%d kph=%.1f rcState=%d"),
+                *FilePath, Time, FocusCarIndex, Focus ? Focus->Speed : Speed,
+                Focus ? int32(Focus->CurrentRacecraftState) : 0);
+            PackLastShotTime = Time;
+            ++PackNextIdx;
+        }
+        if (PackNextIdx >= PackTimes.Num() && PackLastShotTime > 0.0 && Time >= PackLastShotTime + 0.7)
+        {
+            FPlatformMisc::RequestExit(false);
             return true;
         }
     }

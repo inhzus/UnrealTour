@@ -1595,6 +1595,130 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // 14. BOT ITEM 300 — VISIBLE MULTI-LINE ATTACK/DEFENSE & OVERTAKE PROOFS
+    //     (a) Defender commits >= 2.2 m inside cover (Medium & High) & holds under braking
+    //     (b) Attacker pulls out >= 2.4 m to open side & completes pass cleanly
+    //     (c) Switchback cutback (C7) triggers cleanly when defender covers inside
+    // =========================================================================
+    {
+        TourDrive::FRoute SilverRoad, SpaRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        SpaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        const double SilverLenM = SilverRoad.Length * 0.01;
+        const double SpaLenM = SpaRoad.Length * 0.01;
+
+        // 14A. Visible >= 2.2 m Inside Defensive Cover on BOTH Medium & High + FIA-Legal Braking Hold.
+        for (TourDrive::EAIDifficulty Tier : { TourDrive::EAIDifficulty::Medium, TourDrive::EAIDifficulty::High })
+        {
+            const FDriverDNA WallDNA = FDriverDNA::ForArchetype(EDriverArchetype::DefensiveWall);
+            const TourDrive::FAIPersonalityProfile WallProf = TourDrive::FAIPersonalityProfile::ForDriverDNA(WallDNA);
+            TourDrive::FRacingDriver Drv;
+            Drv.Plan(SilverRoad, Gt3Env, 0.0, Tier, TourDrive::EAIPersonality::PrecisionPace, &WallDNA);
+            const FTrackPreviewView SilvView = Drv.BuildTrackPreviewView(SilverLenM, 7.5, -3.5, 0.0, 70.0);
+
+            FCarTrackState Def, Chaser;
+            Def.CarIndex = 0; Def.StationM = 4520.0; Def.LateralM = -3.5; Def.SpeedMps = 70.0; Def.AccelMps2 = 0.5;
+            Def.LapCount = 1; Def.TotalProgressM = SilverLenM + 4520.0; Def.HalfWidthM = 1.0; Def.HalfLengthM = 2.3;
+            Def.bHighDifficulty = (Tier == TourDrive::EAIDifficulty::High);
+            Chaser = Def;
+            Chaser.CarIndex = 1; Chaser.StationM = 4502.0; Chaser.SpeedMps = 71.8; Chaser.TotalProgressM = SilverLenM + 4502.0;
+
+            FRacecraftMemory DefMem;
+            const FRacecraftDecision DInit = EvaluateRacecraft(
+                Def, { Def, Chaser }, SilverLenM, 7.5, -3.5, 0.0, WallProf, 1.0 / 60.0, DefMem, &SilvView, &WallDNA);
+            TestTrue(FString::Printf(TEXT("AI4-14A (%s): Defender commits >= 2.2 m visible inside cover under braking-zone threat (got %.2f m, man=%d)"),
+                TourDrive::DifficultyName(Tier), DInit.DefendShiftAppliedM, int32(DInit.Maneuver)),
+                IsDefensivePlay(DInit.Maneuver) && DInit.DefendShiftAppliedM >= 2.20
+                && DInit.DriverInput.TargetTrackLateralM >= Def.LateralM + 2.20);
+
+            // Once established inside and braking begins, defender holds straight on its committed inside line (0 FIA violations!).
+            Def.StationM = 4720.0;
+            Def.TotalProgressM = SilverLenM + 4720.0;
+            Def.LateralM = DInit.DriverInput.TargetTrackLateralM;
+            Def.AccelMps2 = -9.5; Def.FilteredAccelMps2 = -9.5; Def.bHasFilteredAccel = true;
+            Chaser.StationM = 4704.0; Chaser.TotalProgressM = SilverLenM + 4704.0; Chaser.LateralM = -3.5;
+            const FRacecraftDecision DBrake = EvaluateRacecraft(
+                Def, { Def, Chaser }, SilverLenM, 7.5, -3.5, 0.0, WallProf, 1.0 / 60.0, DefMem, &SilvView, &WallDNA);
+            TestTrue(FString::Printf(TEXT("AI4-14A (%s): Defender holds inside line cleanly under braking with 0 lateral move (deltaLat=%.3f m, man=%d)"),
+                TourDrive::DifficultyName(Tier), FMath::Abs(DBrake.DriverInput.TargetTrackLateralM - Def.LateralM), int32(DBrake.Maneuver)),
+                IsDefensivePlay(DBrake.Maneuver)
+                && FMath::Abs(DBrake.DriverInput.TargetTrackLateralM - Def.LateralM) <= 0.06
+                && FMath::Abs(DBrake.DriverInput.TargetTrackLateralM - (-3.5)) >= 2.20);
+        }
+
+        // 14B. Attacker pulls out >= 2.4 m to open side & completes clean overtake (Medium & High).
+        for (TourDrive::EAIDifficulty Tier : { TourDrive::EAIDifficulty::Medium, TourDrive::EAIDifficulty::High })
+        {
+            const FDriverDNA AttDNA = FDriverDNA::ForArchetype(EDriverArchetype::ApexHunter);
+            const TourDrive::FAIPersonalityProfile AttProf = TourDrive::FAIPersonalityProfile::ForDriverDNA(AttDNA);
+            TourDrive::FRacingDriver Drv;
+            Drv.Plan(SpaRoad, Gt3Env, 0.0, Tier, TourDrive::EAIPersonality::ApexHunter, &AttDNA);
+            const FTrackPreviewView SpaView = Drv.BuildTrackPreviewView(SpaLenM, 7.0, -2.8, 0.0, 72.0);
+
+            FCarTrackState Lead, Att;
+            Lead.CarIndex = 0; Lead.StationM = 1760.0; Lead.LateralM = -2.8; Lead.SpeedMps = 70.0;
+            Lead.LapCount = 1; Lead.TotalProgressM = SpaLenM + 1760.0; Lead.HalfWidthM = 1.0; Lead.HalfLengthM = 2.3;
+            Att = Lead;
+            Att.CarIndex = 1; Att.StationM = 1743.0; Att.SpeedMps = 72.0; Att.TotalProgressM = SpaLenM + 1743.0;
+            Att.bHighDifficulty = (Tier == TourDrive::EAIDifficulty::High);
+
+            FRacecraftMemory AttMem;
+            constexpr double Dt = 1.0 / 60.0;
+            double PeakPullOutM = 0.0;
+            bool bPassed = false;
+            for (int32 Step = 0; Step < 360; ++Step)
+            {
+                const FRacecraftDecision D = EvaluateRacecraft(
+                    Att, { Lead, Att }, SpaLenM, 7.0, -2.8, +0.001, AttProf, Dt, AttMem, &SpaView, &AttDNA);
+                const double MaxLatStep = FMath::Max(2.0, D.DriverInput.BlendRateMps) * Dt;
+                Att.LateralM += FMath::Clamp(D.DriverInput.TargetTrackLateralM - Att.LateralM, -MaxLatStep, MaxLatStep);
+                PeakPullOutM = FMath::Max(PeakPullOutM, FMath::Abs(Att.LateralM - Lead.LateralM));
+
+                double AttAcc = 0.70;
+                if (D.DriverInput.bHasContinuousFollow && D.DriverInput.FollowLaneWeight > 0.05)
+                    AttAcc = FMath::Lerp(AttAcc, FMath::Min(AttAcc, D.DriverInput.FollowAccelCmdMps2), D.DriverInput.FollowLaneWeight);
+                Att.AccelMps2 = FMath::Clamp(AttAcc, -14.0, 2.0);
+                Att.FilteredAccelMps2 = Att.AccelMps2; Att.bHasFilteredAccel = true;
+                Att.SpeedMps = FMath::Max(10.0, Att.SpeedMps + Att.AccelMps2 * Dt);
+                Att.StationM += Att.SpeedMps * Dt; Att.TotalProgressM += Att.SpeedMps * Dt;
+                Lead.StationM += Lead.SpeedMps * Dt; Lead.TotalProgressM += Lead.SpeedMps * Dt;
+                if (Att.StationM > Lead.StationM + 5.0) { bPassed = true; break; }
+            }
+            TestTrue(FString::Printf(TEXT("AI4-14B (%s): Attacker pulls out >= 2.4 m (got %.2f m) and completes pass cleanly (passed=%d)"),
+                TourDrive::DifficultyName(Tier), PeakPullOutM, bPassed ? 1 : 0),
+                PeakPullOutM >= 2.40 && bPassed);
+        }
+
+        // 14C. Switchback cutback (C7 OverUnderCutback) triggers cleanly when defender covers inside.
+        {
+            const FDriverDNA SwbDNA = FDriverDNA::ForArchetype(EDriverArchetype::SwitchbackArtist);
+            const TourDrive::FAIPersonalityProfile SwbProf = TourDrive::FAIPersonalityProfile::ForDriverDNA(SwbDNA);
+            TourDrive::FRacingDriver Drv;
+            Drv.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::Medium, TourDrive::EAIPersonality::ApexHunter, &SwbDNA);
+            const FTrackPreviewView SpaView = Drv.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, +0.004, 44.0);
+
+            FCarTrackState Att, Def;
+            Def.CarIndex = 0; Def.StationM = 196.0; Def.LateralM = +2.8; Def.SpeedMps = 42.5; Def.AccelMps2 = -5.0;
+            Def.LapCount = 1; Def.TotalProgressM = SpaLenM + 196.0; Def.HalfWidthM = 1.0; Def.HalfLengthM = 2.3;
+            Att.CarIndex = 1; Att.StationM = 184.0; Att.LateralM = +0.4; Att.SpeedMps = 44.0; Att.AccelMps2 = -3.0;
+            Att.LapCount = 1; Att.TotalProgressM = SpaLenM + 184.0; Att.HalfWidthM = 1.0; Att.HalfLengthM = 2.3;
+
+            FRacecraftMemory SwbMem;
+            const FRacecraftDecision DSwb = EvaluateRacecraft(
+                Att, { Def, Att }, SpaLenM, 7.0, 0.0, +0.004, SwbProf, 1.0 / 60.0, SwbMem, &SpaView, &SwbDNA);
+            TestTrue(FString::Printf(TEXT("AI4-14C: Switchback cutback triggers cleanly on Medium when defender covers inside (man=%d, lat=%.2f)"),
+                int32(DSwb.Maneuver), DSwb.DriverInput.TargetTrackLateralM),
+                DSwb.Maneuver == EManeuverType::OverUnderCutback
+                && DSwb.LatticeWinnerId == uint8(ELatticeCandidateId::SwitchbackCutback)
+                && DSwb.DriverInput.TargetTrackLateralM < Def.LateralM - 2.0);
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

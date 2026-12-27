@@ -2442,6 +2442,12 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // Committed overtaking attack (cool tires, no active mistake, clear corridor) executes authentic
     // GT3 late-braking (delaying brake onset by ~6.5 m along straight/entry braking zones using real
     // 97% ABS tire headroom, smoothly fading to 0.0 m by turn-in/apex so apex speed & CBF stay 100% safe!).
+    // Slipstream & slingshot straight-line physical headroom:
+    // VPlan was solved offline for free-air aero drag; when actually carrying real TourAero slipstream
+    // tow (LiveDraft > 0.05) or slingshot momentum during a committed pass on a flat-out straight
+    // (before any braking zone), do not artificially lift throttle or brake at free-air VPlan!
+    // Still 100% bounded by Car.RedlineMps and the upcoming braking lookahead curve.
+    const double LiveDraftPre = ActiveRacecraft.bActive ? FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.) : 0.;
     const bool bHasActiveMistake = (FMath::Abs(ActiveRacecraft.MistakeApexWideOffsetM) > 1.e-4)
         || (ActiveRacecraft.MistakeBrakeDelayM > 1.e-4)
         || (ActiveRacecraft.MistakeExitThrottleScale < 0.99);
@@ -2450,11 +2456,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         && (CbfThrottleScale >= 0.99)
         && (!EffectiveThermal.bValid || FMath::Max(EffectiveThermal.FrontMaxFlashC, EffectiveThermal.RearMaxFlashC) < 130.0);
     const double LocalCurvNow = FMath::Lerp(Curvature[I], Curvature[J], Fraction);
-    if (bAttackPushActive && AccelLocal < -1.2 && LocalCurvNow < 0.0065)
+    if (bAttackPushActive && AccelLocal < -1.2 && LocalCurvNow < 0.0045)
     {
-        const double LateBrakeW = (1.0 - TourAI::SmoothStepRange(0.0025, 0.0065, LocalCurvNow))
+        const double LateBrakeW = (1.0 - TourAI::SmoothStepRange(0.0020, 0.0045, LocalCurvNow))
             * TourAI::SmoothStepRange(1.2, 4.5, -AccelLocal);
-        const double LateShiftM = 7.5 * LateBrakeW;
+        const double LateShiftM = 5.5 * LateBrakeW;
         if (LateShiftM > 0.25)
         {
             const double BackAlongCm = FMath::Fmod(FMath::Fmod(Here.Along - LateShiftM * 100., Line.Length) + Line.Length, Line.Length);
@@ -2464,11 +2470,11 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             const double VBack = FMath::Lerp(Speed[BackEdge], Speed[BackNext], BackFrac);
             if (VBack > VPlan)
             {
-                VPlan = FMath::Min(VBack, VPlan * 1.065);
+                VPlan = FMath::Min(VBack, VPlan * 1.048);
             }
         }
     }
-    const double AttackAnticipationScale = bAttackPushActive ? 0.85 : 1.0;
+    const double AttackAnticipationScale = bAttackPushActive ? 0.90 : 1.0;
     const double MistakeBrakeTrimM = FMath::Clamp(ActiveRacecraft.MistakeBrakeDelayM, 0.0, 4.2)
         * LateralControlCalibration::PressureMistakeBrakeDelayScale;
     const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS * AttackAnticipationScale - MistakeBrakeTrimM, 1.2, 10.0);
@@ -2479,6 +2485,21 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double VAhead = FMath::Lerp(Speed[AheadEdge], Speed[AheadNext], AheadFrac);
     const double AccelAhead = (VAhead * VAhead - VPlan * VPlan) / (2. * AnticipationM);
     const double AccelPlan = (VAhead < VPlan) ? FMath::Min(AccelLocal, AccelAhead) : AccelLocal;
+
+    if ((LiveDraftPre > 0.05 || bAttackPushActive) && AccelPlan >= -0.25 && LocalCurvNow < 0.0025 && VAhead >= VPlan - 0.35)
+    {
+        // Check 55 m AND 115 m ahead so straight-line tow headroom ALWAYS ends cleanly before braking boards!
+        const double Check55Cm = FMath::Fmod(Here.Along + 5500.0, Line.Length);
+        const double Check115Cm = FMath::Fmod(Here.Along + 11500.0, Line.Length);
+        const int32 Check55Edge = FMath::Clamp(Algo::UpperBound(Line.Stations, Check55Cm) - 1, 0, N - 1);
+        const int32 Check115Edge = FMath::Clamp(Algo::UpperBound(Line.Stations, Check115Cm) - 1, 0, N - 1);
+        if (Speed[Check55Edge] >= VPlan - 0.75 && Speed[Check115Edge] >= VPlan - 1.25)
+        {
+            const double TowBoostMps = FMath::Max(LiveDraftPre * 3.6, bAttackPushActive ? 2.4 : 0.0);
+            const double MaxPhysV = (Car.RedlineMps > 10.0) ? (Car.RedlineMps - 0.5) : (VPlan + TowBoostMps);
+            VPlan = FMath::Min(VPlan + TowBoostMps, MaxPhysV);
+        }
+    }
 
     // Deterministic slight pace imperfection (zero at station 0 and zero on High tier).
     const double PaceJitter = Profile.PaceJitterAmplitude > 0.
@@ -2515,8 +2536,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.CenterHalfWidthsM = CenterHalfWidthsM.IsEmpty() ? nullptr : CenterHalfWidthsM.GetData();
         SolveIn.NumHalfWidths = CenterHalfWidthsM.Num();
         SolveIn.BrakeEnv = Car.BuildBrakeEnvelope();
-        SolveIn.LateralUse = bAttackPushActive ? FMath::Min(0.955, Profile.LateralUse * 1.018) : Profile.LateralUse;
-        SolveIn.BrakeUse = bAttackPushActive ? FMath::Min(0.985, Profile.BrakeUse * 1.055) : Profile.BrakeUse;
+        const double AttackLatCap = (Profile.Tier == EAIDifficulty::High) ? 0.935 : 0.900;
+        const double AttackBrkCap = (Profile.Tier == EAIDifficulty::High) ? 0.968 : 0.955;
+        SolveIn.LateralUse = bAttackPushActive ? FMath::Min(AttackLatCap, Profile.LateralUse * 1.008) : Profile.LateralUse;
+        SolveIn.BrakeUse = bAttackPushActive ? FMath::Min(AttackBrkCap, Profile.BrakeUse * 1.032) : Profile.BrakeUse;
         SolveIn.DownforceUse = Profile.DownforceUse;
         SolveIn.TrailBrakeExponent = Profile.TrailBrakeExponent;
         SolveIn.VehicleHalfWidthM = Car.HalfWidth;
@@ -2586,8 +2609,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     SmoothedUndersteerTrim = FMath::FInterpTo(SmoothedUndersteerTrim, RawUndersteerTrim, SafeDt,
         RawUndersteerTrim > SmoothedUndersteerTrim ? 4.0 : 3.5);
     const double DirtyAirSpeedBlend = FMath::Clamp((V - 35.0) / 15.0, 0.0, 1.0);
-    const double DirtyAirCornerTrim = (LiveDraft > 0.15 && DirtyAirSpeedBlend > 0.0 && LocalCurv > 0.0030)
-        ? (1.0 - 0.022 * LiveDraft * DirtyAirSpeedBlend) : 1.0;
+    const double DirtyAirCornerTrim = (LiveDraft > (bAttackPushActive ? 0.35 : 0.15) && DirtyAirSpeedBlend > 0.0 && LocalCurv > 0.0030)
+        ? (1.0 - 0.020 * LiveDraft * DirtyAirSpeedBlend) : 1.0;
 
     // Cap combined confidence/recovery/understeer trim to avoid multiplicative speed-target cliffs
     // while retaining enough bleed to keep front-limited slow hairpins (Luffield) inside track limits.
@@ -2631,7 +2654,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // tire braking so slipstream attackers brake physically (~4-8 m earlier in heavy tow).
     // Once a committed attacker has pulled out of the core wake cone (bAttackPushActive && LiveDraft < 0.35),
     // do not apply extra conservative dirty-air early braking that aborts legitimate late-brake passes!
-    if (LiveDraft > (bAttackPushActive ? 0.35 : 0.12) && V > 40.0)
+    if (LiveDraft > (bAttackPushActive ? 0.42 : 0.15) && V > 40.0)
     {
         double DraftBrakeDecelMps2 = FMath::Max(6.5, (Car.BrakeCapacityN(V) / FMath::Max(100., Car.Mass)) * Profile.BrakeUse);
         const double HighSpeedAlpha = FMath::Clamp((V - 50.0) / 15.0, 0.0, 1.0);
@@ -2688,14 +2711,15 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         {
             Goal *= FMath::Lerp(0.76, 1.0, CbfThrottleScale);
         }
-        // Progressive edge-washout brake authority ONLY on non-High tiers (e.g. Medium 2D StandingStartAI)
-        // outside clean Medium/Low white-line corridor (0.35 m inside asphalt edge, well outside Medium's
-        // 0.70 m margin): strictly 0.0 on High tier and clean Medium laps while rescuing Medium understeer.
+        // Progressive edge-washout brake authority ONLY on non-High tiers when ACTUALLY drifting
+        // outward or past the white line (never false-braking clean parallel 2-wide cars on asphalt!).
         if (Profile.Tier != EAIDifficulty::High)
         {
             const double EdgeBrakeStartM = FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - 0.35);
             const double EdgeBrakeExcessM = FMath::Abs(ActualCenterLatM) - EdgeBrakeStartM;
-            if (EdgeBrakeExcessM > 0.0)
+            const bool bDriftingOrPastWhite = (OutwardLatVelNow > 0.55)
+                || (FMath::Abs(ActualCenterLatM) > HereCenterHalfW - Car.HalfWidth);
+            if (EdgeBrakeExcessM > 0.0 && bDriftingOrPastWhite)
             {
                 EdgeBrakeFloor = FMath::Clamp(EdgeBrakeExcessM * 1.25, 0.0, 0.78);
                 Goal *= FMath::Clamp(1.0 - 0.25 * EdgeBrakeExcessM, 0.68, 1.0);
@@ -3036,7 +3060,9 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double ExitShare = FMath::Sqrt(FMath::Max(0., 1. - FMath::Square(RLat * .92)));
     const double RearDownN = 0.5 * 1.225 * V * V * Car.BaseClA * Profile.DownforceUse * (1. - Car.FrontAeroBalance);
     const double DrivenLoadN = Car.Mass * 9.81 * Car.DrivenGripFraction + RearDownN;
-    const double DrivenGripN = FMath::Max(1000., DrivenLoadN * Car.DriveGrip * Profile.ThrottleGripUse);
+    const double AttackExitGripUse = (bAttackPushActive && (!EffectiveThermal.bValid || EffectiveThermal.RearMaxFlashC < 122.0))
+        ? FMath::Min(0.985, Profile.ThrottleGripUse * 1.03) : Profile.ThrottleGripUse;
+    const double DrivenGripN = FMath::Max(1000., DrivenLoadN * Car.DriveGrip * AttackExitGripUse);
     const double DriveExcessRatio = Car.Drive(V) / DrivenGripN;
     // Scale traction modulation by whether the engine actually has surplus torque over remaining rear grip.
     const double SurplusBlend = FMath::Clamp((DriveExcessRatio - FMath::Max(0.25, ExitShare)) / 0.45, 0., 1.);
@@ -3046,13 +3072,14 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double ThrottleSlip = Car.bGT3 ? FMath::Max(FMath::Abs(RearSlip), Slip * 0.55) : Stress;
     const double RearFlashHeatW = EffectiveThermal.bValid
         ? TourAI::SmoothStepRange(122.0, 152.0, EffectiveThermal.RearMaxFlashC) : 0.0;
-    // Direct thermal flash-spin torque cap: when rear flash skin exceeds 130 C while cornering (RLat > 0.48),
-    // smoothly cap exit torque before runaway 170-195 C wheelspin washes rear-heavy cars onto outer kerb lips.
+    // Direct thermal flash-spin torque cap: when rear flash skin exceeds 130 C while cornering,
+    // smoothly cap exit torque before runaway 170-215 C wheelspin washes rear-heavy cars onto outer kerb lips.
     // Strictly 1.00 on cool/normal tires (< 130 C) and on straights!
-    const double RearFlashTorqueCap = (Car.bGT3 && EffectiveThermal.bValid && EffectiveThermal.RearMaxFlashC > 130.0 && RLat > 0.48)
-        ? FMath::Lerp(1.0, 0.48,
-            TourAI::SmoothStepRange(130.0, 162.0, EffectiveThermal.RearMaxFlashC)
-            * TourAI::SmoothStepRange(0.48, 0.80, RLat))
+    const double RearFlashLatFloor = (EffectiveThermal.bValid && EffectiveThermal.RearMaxFlashC > 135.0) ? 0.22 : 0.48;
+    const double RearFlashTorqueCap = (Car.bGT3 && EffectiveThermal.bValid && EffectiveThermal.RearMaxFlashC > 130.0 && RLat > RearFlashLatFloor)
+        ? FMath::Lerp(1.0, 0.38,
+            TourAI::SmoothStepRange(130.0, 156.0, EffectiveThermal.RearMaxFlashC)
+            * TourAI::SmoothStepRange(RearFlashLatFloor, 0.72, RLat))
         : 1.0;
     const double SlipGain = FMath::Lerp(6.5, 10.5, RearFlashHeatW);
     const double SlipStartRad = Profile.SlipReserveStartRad - 0.008 - 0.018 * RearFlashHeatW;

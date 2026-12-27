@@ -1139,6 +1139,9 @@ FRacecraftDecision EvaluateRacecraft(
     Out.FiaFlags = ManPlan.FiaFlags;
     Out.bSideBySide = ManPlan.bSideBySide;
     Out.bThreatenedDefenseApproach = ManPlan.bThreatenedDefenseApproach;
+    Out.LatticeWinnerId = ManPlan.LatticeWinnerId;
+    Out.LatticeValidMask = ManPlan.LatticeValidMask;
+    Out.NominalLineLatM = ManPlan.NominalLineLatM;
 
     Out.DriverInput.LateralOffsetM = ClampedTrackLat - PlannedLineLateralM;
     Out.DriverInput.TargetTrackLateralM = ClampedTrackLat;
@@ -1180,13 +1183,21 @@ void FCarTelemetryStats::Reset()
     {
         PackLatDivBins[B] = 0;
     }
+    for (int32 C = 0; C < TourAI::MaxLatticeCandidates; ++C)
+    {
+        LatticeWinSamples[C] = 0;
+        LatticeCloseWinSamples[C] = 0;
+        LatticeCloseValidSamples[C] = 0;
+    }
 }
 
 void FCarTelemetryStats::RecordRacecraftDecision(double Dt, const FRacecraftDecision& Decision,
     int32 CurrentRank, double TotalProgressM, double EgoLateralM, double EgoAccelMps2,
     bool bHasCloseRearThreat, double RearThreatLateralM,
     const TourAI::FPressureMistakeState* PressureState,
-    const TourAI::FAITireThermalSnapshot* Thermal)
+    const TourAI::FAITireThermalSnapshot* Thermal,
+    bool bHasCloseRival25m,
+    bool bStraightApproach)
 {
     const double SafeDt = FMath::Max(1.e-4, Dt);
     const uint8 MIdx = FMath::Min<uint8>(uint8(Decision.Maneuver), uint8(TourAI::ManeuverTypeCount - 1));
@@ -1195,6 +1206,37 @@ void FCarTelemetryStats::RecordRacecraftDecision(double Dt, const FRacecraftDeci
     {
         ++ManeuverActivations[MIdx];
         PrevManeuver = Decision.Maneuver;
+    }
+
+    if (TotalProgressM >= 350.0)
+    {
+        const int32 WIdx = FMath::Clamp(int32(Decision.LatticeWinnerId), 0, TourAI::MaxLatticeCandidates - 1);
+        ++LatticePostLaunchSamples;
+        ++LatticeWinSamples[WIdx];
+        if (bHasCloseRival25m)
+        {
+            ++LatticeCloseSamples;
+            ++LatticeCloseWinSamples[WIdx];
+            for (int32 C = 0; C < TourAI::MaxLatticeCandidates; ++C)
+            {
+                if (Decision.LatticeValidMask & uint16(1u << C))
+                    ++LatticeCloseValidSamples[C];
+            }
+            if (bStraightApproach)
+            {
+                const double ActOffM = FMath::Abs(EgoLateralM - Decision.NominalLineLatM);
+                const double CmdOffM = FMath::Abs(Decision.DriverInput.TargetTrackLateralM - Decision.NominalLineLatM);
+                ++CloseApproachSamples;
+                CloseApproachActOffSumM += ActOffM;
+                CloseApproachActOffMaxM = FMath::Max(CloseApproachActOffMaxM, ActOffM);
+                CloseApproachCmdOffMaxM = FMath::Max(CloseApproachCmdOffMaxM, CmdOffM);
+                if (ActOffM >= 0.80) ++CloseApproachActOff080Samples;
+                if (ActOffM >= 1.80) ++CloseApproachActOff180Samples;
+                if (ActOffM >= 2.80) ++CloseApproachActOff280Samples;
+                if (CmdOffM >= 1.80) ++CloseApproachCmdOff180Samples;
+                if (CmdOffM >= 2.80) ++CloseApproachCmdOff280Samples;
+            }
+        }
     }
 
     if (Decision.bSideBySide)

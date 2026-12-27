@@ -459,6 +459,7 @@ namespace TourAI
         double OvertakeScore = 0.0;
         double ExitLeverageScore = 0.0;
         double OutsideHandoverScore = 0.0;
+        double BrakingEnergyJPerKg = 0.0;
         double PeakAeroLatG = 0.0;
         double MinApexSpeedMps = 50.0;
         double MinRoadWidthM = 14.0;
@@ -533,5 +534,9 @@ namespace TourAI
         bool bFiaMovingUnderBrakingViolation = false;
         bool bFiaDoubleMoveViolation = false;
         bool bCommittedAttack = false;
+        // Observational diagnostics (zero behavior / determinism impact).
+        uint8 LatticeWinnerId = 0;
+        uint16 LatticeValidMask = 0;
+        double NominalLineLatM = 0.0;
     };
 }

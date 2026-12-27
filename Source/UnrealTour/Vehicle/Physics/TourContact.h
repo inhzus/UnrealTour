@@ -1335,6 +1335,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
             Result.Tires[I].CamberRad=DynamicCamber;
+            Result.Tires[I].ToeRad=DynamicToe;
             Result.Tires[I].SurfaceKind=(Vehicle&&Vehicle->bSurfaceActive) ? SurfaceKind[I] : -1;
             Result.Tires[I].Wetness=FMath::Max(Input.Wetness,
                 (Vehicle&&Vehicle->BrakeControllerConfig.bWetMode)?1.:0.);

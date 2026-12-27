@@ -19,6 +19,45 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
 {
     bool bGridShotActive = false;
 #if WITH_DEV_AUTOMATION_TESTS
+    FString PhysicsDebugShotPath;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourPhysicsDebugShot="), PhysicsDebugShotPath, false) && !PhysicsDebugShotPath.IsEmpty())
+    {
+        static int32 PhysDebugShotStage = 0;
+        static double PhysDebugShotAt = 0.0;
+        if (!PhysicsDebugState.bOpen)
+        {
+            PhysicsDebugState.bOpen = true;
+            PhysicsDebugState.bCompact = FParse::Param(FCommandLine::Get(), TEXT("TourPhysicsDebugCompact"));
+        }
+        const bool bWaitBrake = FParse::Param(FCommandLine::Get(), TEXT("TourPhysicsDebugShotWaitBrake"));
+        const double LatG = Instruments.bHudAccelInit ? FMath::Abs(Instruments.HudLatG) : FMath::Abs(Instruments.LateralG);
+        const bool bCornerReady = !bWaitBrake && Time >= 10.5 && Speed >= 130.0 && LatG >= 0.70;
+        const bool bBrakeReady = bWaitBrake && Time >= 10.0 && BrakeInput >= 0.30f
+            && (bGT3 || Powertrain.AeroBrakeDeploy >= 0.30);
+        const bool bTimeoutFallback = Time >= (bWaitBrake ? 24.0 : 18.0);
+        if (PhysDebugShotStage == 0 && (bCornerReady || bBrakeReady || bTimeoutFallback))
+        {
+            TourPhysicsDebug::UpdateOverlayState(PhysicsDebugState, 0.0, *this, /*bForceRefresh=*/true);
+            const FString FullPath = FPaths::IsRelative(PhysicsDebugShotPath)
+                ? (FPaths::ProjectDir() / PhysicsDebugShotPath)
+                : PhysicsDebugShotPath;
+            IFileManager::Get().MakeDirectory(*FPaths::GetPath(FullPath), true);
+            FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+            const auto& Snap = PhysicsDebugState.Snapshot;
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR PHYSICS DEBUG SHOT %s car=%s time=%.2f kph=%.1f latG=%.2f downN=%.0f pwrKW=%.1f ffbNm=%.2f airBrk=%.0f%% regenNm=%.0f"),
+                *FullPath, Vehicle().Id, Time, Snap.SpeedKph, Snap.AyG, Snap.DownforceTotalN,
+                Snap.PowerKW, Snap.FfbRimTorqueNm, Snap.AirbrakeDeployPct, Snap.EvRegenTorqueNm);
+            PhysDebugShotStage = 1;
+            PhysDebugShotAt = Time;
+        }
+        else if (PhysDebugShotStage == 1 && (Time - PhysDebugShotAt) >= 0.6)
+        {
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
+    }
+
     FString GantryShotDir;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourGantryShot="), GantryShotDir, false) && !GantryShotDir.IsEmpty())
     {

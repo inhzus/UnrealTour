@@ -652,8 +652,34 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
         Settings.PerfOverlay = TourHudLayout::NextPerfOverlayMode(Settings.PerfOverlay);
         if (PerfOverlay) PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off);
     }
+    if (!GIsEditor && !bMenuBlocking && !bMenu)
+    {
+        const bool bShiftDown = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::RightShift);
+        if (PC->WasInputKeyJustPressed(EKeys::F6))
+        {
+            if (bShiftDown && PhysicsDebugState.bOpen) TogglePhysicsDebugCompact();
+            else TogglePhysicsDebug();
+        }
+        else if (PhysicsDebugState.bOpen && PC->WasInputKeyJustPressed(EKeys::F7))
+        {
+            TogglePhysicsDebugCompact();
+        }
+    }
     if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
     return true;
+}
+
+void ATourDriver::TogglePhysicsDebug()
+{
+    if (TourPhysicsDebug::ToggleOpen(PhysicsDebugState))
+    {
+        TourPhysicsDebug::UpdateOverlayState(PhysicsDebugState, 0.0, *this, /*bForceRefresh=*/true);
+    }
+}
+
+void ATourDriver::TogglePhysicsDebugCompact()
+{
+    TourPhysicsDebug::ToggleCompact(PhysicsDebugState);
 }
 
 void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,

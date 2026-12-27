@@ -318,6 +318,14 @@ void ATourDriver::InitDrive()
         PerfOverlay->Reset();
         PerfOverlay->SetEnabled(Settings.PerfOverlay != TourSettings::EPerfOverlayMode::Off);
     }
+    PhysicsDebugState.Reset();
+#if WITH_DEV_AUTOMATION_TESTS
+    if (!GIsEditor && FParse::Param(FCommandLine::Get(), TEXT("TourPhysicsDebugOpen")))
+    {
+        PhysicsDebugState.bOpen = true;
+        PhysicsDebugState.bCompact = FParse::Param(FCommandLine::Get(), TEXT("TourPhysicsDebugCompact"));
+    }
+#endif
     bInputReady = false;
     bUltra = bStraight = false;
     bBrakeAssistAid = false;
@@ -1350,4 +1358,8 @@ void ATourDriver::Tick(float Dt)
     StepPrimaryVehicleDrive(PC, Dt, Live, bMenuBlocking, bReference, bKerbGrassPhotos, bCircuitPhotos);
     UpdateRaceFinishState(Dt);
     UpdateProximityRadar(Dt);
+    if (PhysicsDebugState.bOpen)
+    {
+        TourPhysicsDebug::UpdateOverlayState(PhysicsDebugState, double(Dt), *this);
+    }
 }

@@ -1115,6 +1115,7 @@ private:
     void DrawProximityRadar(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawPerfOverlay(const ATourDriver& Car) const;
+    void DrawPhysicsDebug(const ATourDriver& Car) const;
     void DrawStartLights(const ATourDriver& Car) const;
 };
 }

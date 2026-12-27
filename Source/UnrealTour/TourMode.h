@@ -25,6 +25,7 @@
 #include "HUD/TourSlatePauseMenu.h"
 #include "HUD/TourSlateAIGrid.h"
 #include "HUD/TourDisplayRadar.h"
+#include "HUD/TourDisplayPhysicsDebug.h"
 #include "Menu/TourMenuModel.h"
 #include "Mode/TourMenuPrewarmer.h"
 #include "Track/TourTrackRegistry.h"
@@ -380,6 +381,17 @@ public:
     const TourPerf::FTourPerfOverlayStats& GetPerfOverlayStats() const;
     const TourRadar::FRuntimeState& GetProximityRadar() const { return ProximityRadar; }
     void UpdateProximityRadar(float Dt);
+    // Real-time Physics Debug Telemetry Window (F6 toggle, F7 Compact/Full; Bot Item 323).
+    bool IsPhysicsDebugOpen() const { return PhysicsDebugState.bOpen; }
+    bool IsPhysicsDebugCompact() const { return PhysicsDebugState.bCompact; }
+    void TogglePhysicsDebug();
+    void TogglePhysicsDebugCompact();
+    const TourPhysicsDebug::FOverlayState& GetPhysicsDebugState() const { return PhysicsDebugState; }
+    const struct FTourContactSim* GetContactSimReadOnly() const { return ContactSim.Get(); }
+    const UBoxComponent* GetChassisComponent() const { return Chassis.Get(); }
+    double GetSteeringWheelTorqueNm() const { return SteeringWheelTorqueNm; }
+    double GetFfbNormalized() const { return FfbNormalized; }
+    int32 GetSolverSubsteps() const { return SolverSubsteps; }
     FString SettingsPath;
     FString SettingsStatus;
     float SettingsStatusUntil = 0.f;
@@ -625,6 +637,7 @@ private:
     TUniquePtr<FTourMenuPrewarmer> MenuPrewarmer;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
     TourRadar::FRuntimeState ProximityRadar;
+    TourPhysicsDebug::FOverlayState PhysicsDebugState;
 
     // --- In-Game Pause Menu Runtime State ---
     TourPauseMenu::FState PauseMenu;

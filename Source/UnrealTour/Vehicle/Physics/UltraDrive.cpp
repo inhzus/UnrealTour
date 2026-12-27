@@ -1086,6 +1086,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.RelaxKappa=TS.RelaxKappa;
             W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(Su7PeakSlipAngleEff[I]);
             W.MuScale=ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);
+            W.ThermalMuScale=ThermalScale[I];
+            const double EffPeakMu=(C[I].LoadN>1.)
+                ? (W.GripN/C[I].LoadN)
+                : (TP.SurfaceMu[0]*W.MuScale*W.SurfaceMuScale*FMath::Clamp(C[I].GripScale,0.,1.));
+            W.MuX=EffPeakMu;
+            W.MuY=EffPeakMu;
+            W.CorneringStiffnessNPerRad=(Su7PeakSlipAngleEff[I]>1.e-4) ? (W.GripN/Su7PeakSlipAngleEff[I]) : 0.;
         }
         const double Tread=.5*(Out.Wheel[L].TreadMps+Out.Wheel[R].TreadMps);
         Out.Rpm[M]=Motor.Rpm(Tread);
@@ -1854,6 +1861,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 Fx=MFO.FxN;
                 Fy=MFO.FyN;
                 W.GripN=FMath::Max(MFO.PeakForceXN,MFO.PeakForceYN);
+                W.MuX=MFO.MuX;
+                W.MuY=MFO.MuY;
+                W.CorneringStiffnessNPerRad=MFO.CorneringStiffnessNPerRad;
                 W.AlignTorqueNm=MFO.AlignTorqueNm;
                 W.PneumaticTrailM=MFO.PneumaticTrailM;
                 W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(MFO.EffectiveAlphaPeakRad);
@@ -1905,6 +1915,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 W.AlignTorqueNm=TO.AlignTorqueNm*ScaleFactor;
                 W.PneumaticTrailM=TO.PneumaticTrailM;
                 W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(TP.PeakSlipAngle);
+                const double EffPeakMu=(C[I].LoadN>1.) ? (W.GripN/C[I].LoadN) : (TP.SurfaceMu[0]*ThermalScale[I]*WearScale[I]*W.SurfaceMuScale);
+                W.MuX=EffPeakMu;
+                W.MuY=EffPeakMu;
+                W.CorneringStiffnessNPerRad=(TP.PeakSlipAngle>1.e-4) ? (W.GripN/TP.PeakSlipAngle) : 0.;
                 W.Qx=TO.NormalizedLongSlip;
                 W.Qy=TO.NormalizedLatSlip;
                 G=W.GripN>1.e-9 ? FMath::Sqrt(Fx*Fx+Fy*Fy)/W.GripN : 0.;
@@ -1917,6 +1931,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 W.AlignTorqueNm=Trail*Fy;
                 W.PneumaticTrailM=Trail;
                 W.EffectiveAlphaPeakDeg=FMath::RadiansToDegrees(TP.PeakSlipAngle);
+                const double EffPeakMu=(C[I].LoadN>1.) ? (W.GripN/C[I].LoadN) : (TP.SurfaceMu[0]*ThermalScale[I]*WearScale[I]*W.SurfaceMuScale);
+                W.MuX=EffPeakMu;
+                W.MuY=EffPeakMu;
+                W.CorneringStiffnessNPerRad=(TP.PeakSlipAngle>1.e-4) ? (W.GripN/TP.PeakSlipAngle) : 0.;
             }
             W.Fx=Fx;
             W.LateralN=Fy;
@@ -1925,6 +1943,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.SlipAngleEffRad=AlphaEff[I];
             W.RelaxAlphaRad=TS.RelaxAlpha;
             W.RelaxKappa=TS.RelaxKappa;
+            W.ThermalMuScale=ThermalScale[I];
             W.MuScale=bUseMF62
                 ? (ThermalScale[I]*WearScale[I])
                 : (ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.));
@@ -1938,6 +1957,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // Telemetry: true engine crankshaft RPM, sequential gear, clutch, shift cut, blip, limiter, LSD.
         Out.Rpm[0]=Out.Rpm[1]=Out.Rpm[2]=VS.EngineRpm;
         Out.TorqueNm[0]=Out.TorqueNm[1]=Out.TorqueNm[2]=VS.EngineTorqueNm;
+        Out.EngineRequestedTorqueNm=FMath::Max(0.,RawCombTorqueNm*VS.EngineThrottle);
         Out.Gear=VS.Gear;
         Out.DiffMode=int32(TourDrivetrain::FDifferentialConfig::EMode::Lsd);
         Out.ShiftCut=ShiftTorqueScale;

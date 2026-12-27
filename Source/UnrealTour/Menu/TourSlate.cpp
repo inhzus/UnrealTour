@@ -215,6 +215,8 @@ namespace TourSlateInternal
         bool bHud = false;
         bool bShowProximityRadar = true;
         uint8 PerfOverlay = 0;
+        bool bPhysicsDebug = false;
+        bool bPhysicsDebugCompact = false;
         bool bInspect = false;
         bool bPauseOpen = false;
         int32 PauseSelected = -1;
@@ -242,6 +244,8 @@ namespace TourSlateInternal
             S.bHud = Driver.Settings.bHud;
             S.bShowProximityRadar = Driver.Settings.bShowProximityRadar;
             S.PerfOverlay = static_cast<uint8>(Driver.Settings.PerfOverlay);
+            S.bPhysicsDebug = Driver.IsPhysicsDebugOpen();
+            S.bPhysicsDebugCompact = Driver.IsPhysicsDebugCompact();
             S.bInspect = Driver.bInspect;
             S.bPauseOpen = Driver.IsPauseMenuOpen();
             if (S.bPauseOpen)
@@ -280,6 +284,8 @@ namespace TourSlateInternal
                 bHud == O.bHud &&
                 bShowProximityRadar == O.bShowProximityRadar &&
                 PerfOverlay == O.PerfOverlay &&
+                bPhysicsDebug == O.bPhysicsDebug &&
+                bPhysicsDebugCompact == O.bPhysicsDebugCompact &&
                 bInspect == O.bInspect &&
                 bPauseOpen == O.bPauseOpen &&
                 PauseSelected == O.PauseSelected &&
@@ -500,7 +506,7 @@ void ATourDisplay::DrawHUD()
     if (!Canvas || !Viewport || !FSlateApplication::IsInitialized()) return;
     TourInput::EnsureInputPreprocessorRegistered();
     const bool bPerfOnly=!Car ? false : (!Car->IsInMenu() && !Car->IsSettingsOpen() &&
-        !Car->Settings.bHud && Car->Settings.PerfOverlay!=TourSettings::EPerfOverlayMode::Off &&
+        !Car->Settings.bHud && (Car->Settings.PerfOverlay!=TourSettings::EPerfOverlayMode::Off || Car->IsPhysicsDebugOpen()) &&
         !Car->bInspect && Car->Route.Length>0.);
     if (!Car || (!Car->IsSettingsOpen() && !Car->IsPauseMenuOpen() && !Car->IsRaceResultsOpen() && (Car->IsInMenu()?Car->bMenuOverlay:
         ((!Car->Settings.bHud && !bPerfOnly) || Car->bInspect || Car->Route.Length<=0.))))

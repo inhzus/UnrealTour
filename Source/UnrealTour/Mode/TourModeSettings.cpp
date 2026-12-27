@@ -303,6 +303,7 @@ void ATourDriver::SanitizePlayerDebugBindings(APlayerController* PC)
             return true;
         return Bind.Key == EKeys::F1 || Bind.Key == EKeys::F2 ||
             Bind.Key == EKeys::F3 || Bind.Key == EKeys::F4 || Bind.Key == EKeys::F5 ||
+            Bind.Key == EKeys::F6 || Bind.Key == EKeys::F7 ||
             Bind.Key == EKeys::PageUp || Bind.Key == EKeys::PageDown ||
             Bind.Key == EKeys::LeftShift || Bind.Key == EKeys::RightShift ||
             Bind.Key == EKeys::Semicolon;

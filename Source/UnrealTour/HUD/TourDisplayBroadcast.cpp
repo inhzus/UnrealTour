@@ -8,6 +8,7 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     {
         DrawStartLights(Car);
         DrawPerfOverlay(Car);
+        DrawPhysicsDebug(Car);
         return;
     }
     const auto* View=Car.GetFocusedCar();
@@ -20,5 +21,6 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     DrawInstrumentCluster(Car,View);
     DrawStartLights(Car);
     DrawPerfOverlay(Car);
+    DrawPhysicsDebug(Car);
 }
 }

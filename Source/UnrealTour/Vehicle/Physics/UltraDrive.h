@@ -640,6 +640,8 @@ namespace TourUltra
         // Step 2/3 mixed-surface fractions (trailing; defaults preserve the
         // single-surface and compat paths).
         double KerbFraction=0., GrassFraction=0., GravelFraction=0., OffTrackFraction=0.;
+        // Read-only dynamic toe angle (rad) copied from TourContact.h for Physics Debug HUD.
+        double ToeRad=0.;
     };
 
     struct FWheel
@@ -657,6 +659,8 @@ namespace TourUltra
         double TireTempInnerC=85., TireTempMidC=85., TireTempOuterC=85.;
         double TireFlashTempC=85., TireGasRimC=70., TirePressureKPa=TourTireMF62::Constants::Gt3NominalPressureKPa;
         double PneumaticTrailM=0., EffectiveAlphaPeakDeg=7.16;
+        // Read-only live friction & stiffness telemetry for Physics Debug overlay.
+        double MuX=0., MuY=0., ThermalMuScale=1., CorneringStiffnessNPerRad=0.;
         // Stage 5 brake telemetry.
         double DiscTempC=40., BrakeFade=1., AbsScale=1., HandbrakeNm=0.;
         bool bAbsActive=false;
@@ -721,6 +725,7 @@ namespace TourUltra
         bool bAssistLaunchAborted=false, bEbdEnabled=true;
         // Step 4 GT3 realistic engine/clutch/gearbox/LSD observability.
         double EngineRpm=0., ClutchEngagement=1., ShiftBlip=0., LsdLockTorqueNm=0.;
+        double EngineRequestedTorqueNm=0.;
         bool bLimiterActive=false, bOverRevProtected=false;
         // Wave 1B twin-turbo boost observability (0.0 on all NA/EV cars).
         double TurboBoostNorm=0., TurboBoostBar=0.;

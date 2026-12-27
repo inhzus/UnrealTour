@@ -437,9 +437,11 @@ void Terrain(const FCountryside& Land, FBatch& Fields, const FVenueGroundMask* G
     XS.SetNumUninitialized(NX + 1);
     YS.SetNumUninitialized(NY + 1);
     for (int32 Ix = 0; Ix <= NX; ++Ix)
-        XS[Ix] = StretchCoord(2. * Ix / NX - 1., 45000., 155000., 520000.);
+        XS[Ix] = StretchCoord(2. * Ix / NX - 1., SilverstoneTerrainCenterXCm,
+                              SilverstoneTerrainInnerHalfXCm, SilverstoneTerrainOuterHalfXCm);
     for (int32 Iy = 0; Iy <= NY; ++Iy)
-        YS[Iy] = StretchCoord(2. * Iy / NY - 1., 0., 135000., 490000.);
+        YS[Iy] = StretchCoord(2. * Iy / NY - 1., SilverstoneTerrainCenterYCm,
+                              SilverstoneTerrainInnerHalfYCm, SilverstoneTerrainOuterHalfYCm);
 
     TArray<double> Z, Mask, DetailY;
     Z.SetNumUninitialized((NX + 1) * (NY + 1));

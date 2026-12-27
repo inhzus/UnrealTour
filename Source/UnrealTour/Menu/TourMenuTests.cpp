@@ -1634,8 +1634,11 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
     {
         const FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
+        const FBox2D TerrainBoundsCm = TourTrackRegistry::GetRenderedTerrainBoundsCm(CircuitId);
         const int32 N = Survey->Line.Num();
         TestTrue(*FString::Printf(TEXT("%s survey populated"), Desc.ShortName), N >= 1000);
+        TestTrue(*FString::Printf(TEXT("%s rendered terrain bounds valid"), Desc.ShortName),
+            TerrainBoundsCm.bIsValid && TerrainBoundsCm.GetSize().X > 100000.0 && TerrainBoundsCm.GetSize().Y > 100000.0);
         if (N < 1000) continue;
 
         const TArray<FRoadsideStructureOBB> StructureBoxes = BuildMajorStructureOBBs(CircuitId, *Survey);
@@ -1715,9 +1718,23 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
 
                     if (View == EMapView::TopDown)
                     {
-                        // Pillar 1 Overview Gate: 100.0% road-edge containment in Overview safe region,
-                        // >= 55% horizontal canvas fill, and 2D diagram L->R polarity match.
+                        // Item 280 Hard Constraint #1 (NEVER VIOLATED):
+                        // Every viewport corner & perimeter ray (with 1% overscan) must hit rendered terrain
+                        // strictly inside TerrainBoundsCm with >= 40 m safety inset across ALL sway extrema!
+                        double MinEdgeMarginCm = -1.0;
+                        const bool bFrustumInTerrain = ATourMenuStage::IsCameraFrustumInsideTerrainBounds(
+                            Eye, Rot, Fov, Aspect, TerrainBoundsCm, *Survey, 4000.0, &MinEdgeMarginCm, 1.01f);
+                        TestTrue(*FString::Printf(TEXT("%s frustum strictly inside rendered terrain box (margin=%.1fm >= 40m)"),
+                            *SwayTag, MinEdgeMarginCm * 0.01),
+                            bFrustumInTerrain && MinEdgeMarginCm >= 4000.0);
+
+                        // Goal #2: Subject to zero visible map edges, maximize circuit visibility.
+                        // Silverstone (10.4 km countryside) keeps 100% UI-safe containment; tighter
+                        // terrain boxes (Spa, Suzuka) sacrifice outer track edges cleanly while keeping
+                        // >= 75% circuit on screen, >= 50% in UI-safe region, >= 55% horizontal fill,
+                        // and exact 2D diagram L->R polarity.
                         int32 TotalPts = 0;
+                        int32 OnScreenPts = 0;
                         int32 SafePts = 0;
                         float MinSX = TNumericLimits<float>::Max(), MaxSX = -TNumericLimits<float>::Max();
                         float MinSY = TNumericLimits<float>::Max(), MaxSY = -TNumericLimits<float>::Max();
@@ -1733,21 +1750,41 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
                                 float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
                                 double Depth = 0.0;
                                 if (ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, P, SX, SY, Depth, &NdcX, &NdcY) &&
-                                    Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f &&
-                                    IsPointInCircuitOverviewSafeRegion(SX, SY, 12.0f))
+                                    Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f)
                                 {
-                                    ++SafePts;
-                                    MinSX = FMath::Min(MinSX, SX);
-                                    MaxSX = FMath::Max(MaxSX, SX);
-                                    MinSY = FMath::Min(MinSY, SY);
-                                    MaxSY = FMath::Max(MaxSY, SY);
+                                    ++OnScreenPts;
+                                    if (IsPointInCircuitOverviewSafeRegion(SX, SY, 12.0f))
+                                    {
+                                        ++SafePts;
+                                        MinSX = FMath::Min(MinSX, SX);
+                                        MaxSX = FMath::Max(MaxSX, SX);
+                                        MinSY = FMath::Min(MinSY, SY);
+                                        MaxSY = FMath::Max(MaxSY, SY);
+                                    }
                                 }
                             }
                         }
-                        TestEqual(*FString::Printf(TEXT("%s 100%% road-edge containment in Overview safe region"), *SwayTag),
-                            SafePts, TotalPts);
 
-                        const float SpanX = MaxSX - MinSX;
+                        const float OnScreenRatio = TotalPts > 0 ? float(OnScreenPts) / float(TotalPts) : 0.f;
+                        const float SafeRatio = TotalPts > 0 ? float(SafePts) / float(TotalPts) : 0.f;
+                        if (CircuitId == ETourCircuitId::SilverstoneGP)
+                        {
+                            TestEqual(*FString::Printf(TEXT("%s 100%% road-edge containment in Overview safe region"), *SwayTag),
+                                SafePts, TotalPts);
+                        }
+                        else
+                        {
+                            const float MinScreenReq = (CircuitId == ETourCircuitId::SuzukaGP) ? 0.95f : 0.75f;
+                            const float MinSafeReq = (CircuitId == ETourCircuitId::SuzukaGP) ? 0.80f : 0.50f;
+                            TestTrue(*FString::Printf(TEXT("%s on-screen track coverage >= %.0f%% (got %.1f%%)"),
+                                *SwayTag, MinScreenReq * 100.f, OnScreenRatio * 100.f),
+                                OnScreenRatio >= MinScreenReq);
+                            TestTrue(*FString::Printf(TEXT("%s UI-safe track coverage >= %.0f%% (got %.1f%%)"),
+                                *SwayTag, MinSafeReq * 100.f, SafeRatio * 100.f),
+                                SafeRatio >= MinSafeReq);
+                        }
+
+                        const float SpanX = (SafePts > 0) ? (MaxSX - MinSX) : 0.f;
                         const float FillRatio = SpanX / OverviewCanvasWidthPx;
                         TestTrue(*FString::Printf(TEXT("%s horizontal fill >= 55%% (got %.1f%% = %.0f px)"),
                             *SwayTag, FillRatio * 100.f, SpanX),
@@ -1767,13 +1804,22 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
                         if (FMath::IsNearlyZero(Sway))
                         {
                             UE_LOG(LogTemp, Display,
-                                TEXT("TOUR SHOWCASE OVERVIEW %s slant=%.0fm az=%.1f X=[%.0f..%.0f](%.0fpx=%.1f%%) Y=[%.0f..%.0f] L=%.0f R=%.0f"),
+                                TEXT("TOUR SHOWCASE OVERVIEW %s slant=%.0fm az=%.1f fov=%.0f onScreen=%.1f%% uiSafe=%.1f%% edgeMargin=%.0fm X=[%.0f..%.0f](%.0fpx=%.1f%%) Y=[%.0f..%.0f] L=%.0f R=%.0f"),
                                 *CaseTag, FMath::Sqrt(FMath::Square(Cam.DistanceCm) + FMath::Square(Cam.AltitudeCm)) * 0.01,
-                                Cam.AzimuthBaseDeg, MinSX, MaxSX, SpanX, FillRatio * 100.f, MinSY, MaxSY, LeftSX, RightSX);
+                                Cam.AzimuthBaseDeg, Cam.FovDeg, OnScreenRatio * 100.f, SafeRatio * 100.f,
+                                MinEdgeMarginCm * 0.01, MinSX, MaxSX, SpanX, FillRatio * 100.f, MinSY, MaxSY, LeftSX, RightSX);
                         }
                     }
                     else
                     {
+                        // Hero View Terrain-Box Gate: zero naked outer map/terrain cut-off edges on AERIAL/TRACKSIDE too!
+                        double HeroEdgeMarginCm = -1.0;
+                        const bool bHeroInTerrain = ATourMenuStage::IsCameraFrustumInsideTerrainBounds(
+                            Eye, Rot, Fov, Aspect, TerrainBoundsCm, *Survey, 2000.0, &HeroEdgeMarginCm, 1.0f);
+                        TestTrue(*FString::Printf(TEXT("%s hero frustum inside rendered terrain box (margin=%.1fm >= 20m)"),
+                            *SwayTag, HeroEdgeMarginCm * 0.01),
+                            bHeroInTerrain && HeroEdgeMarginCm >= 2000.0);
+
                         // Hero View Gate: 100% of FocusStationsM & landmark inside strict Hero safe region,
                         // and >= 5% of total circuit spline visible inside strict Hero safe region.
                         for (int32 FIdx = 0; FIdx < Cam.FocusStationCount; ++FIdx)

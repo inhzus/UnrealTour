@@ -39,6 +39,12 @@ public:
     static void EvaluateShowcaseCameraPose(
         const TourTrackRegistry::FShowcaseCameraPreset& Cam, double ClockS,
         FVector& OutLocation, FRotator& OutRotation, float& OutFov);
+    // Verifies every viewport boundary ray hits rendered terrain strictly inside TerrainBoundsCm
+    // inset by SafetyMarginCm (zero visible outer map edge / void across all corners & edges).
+    static bool IsCameraFrustumInsideTerrainBounds(
+        const FVector& Eye, const FRotator& Rot, float FovDeg, float AspectRatio,
+        const FBox2D& TerrainBoundsCm, const TourCircuit::FTourCircuitSurvey& Survey,
+        double SafetyMarginCm, double* OutMinEdgeMarginCm = nullptr, float NdcOverscan = 1.01f);
 
     // Human-readable location subtitle for the currently active Circuit Select hero camera.
     FString GetCircuitCameraCaption() const;

@@ -56,6 +56,12 @@ constexpr double FieldHeight = -5.;
 constexpr int32 TerrainGridNX = 240;
 constexpr int32 TerrainGridNY = 220;
 constexpr double NearTerrainCorridorCm = 13500.0; // ~135 m high-precision corridor
+constexpr double SilverstoneTerrainCenterXCm = 45000.0;
+constexpr double SilverstoneTerrainInnerHalfXCm = 155000.0;
+constexpr double SilverstoneTerrainOuterHalfXCm = 520000.0;
+constexpr double SilverstoneTerrainCenterYCm = 0.0;
+constexpr double SilverstoneTerrainInnerHalfYCm = 135000.0;
+constexpr double SilverstoneTerrainOuterHalfYCm = 490000.0;
 double TerrainStretchCoord(double U, double Center, double InnerHalf, double OuterHalf);
 void MarkSilverstoneSceneryInGroundMask(const FLayout& Course, FVenueGroundMask& InOutMask);
 

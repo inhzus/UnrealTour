@@ -1,4 +1,5 @@
 #include "TourTrackRegistry.h"
+#include "CircuitScenery.h"
 #include "SuzukaSurveyMeta.h"
 #include "TourStartGantryLights.h"
 #include "TourTrack.h"
@@ -336,12 +337,12 @@ namespace
         D.ShowcaseCameras[2].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
         D.ShowcaseCameras[2].DistanceCm = 43000.0;
-        D.ShowcaseCameras[2].AltitudeCm = 17500.0;
+        D.ShowcaseCameras[2].AltitudeCm = 19500.0;
         D.ShowcaseCameras[2].AltitudeSwingCm = 450.0;
         D.ShowcaseCameras[2].AltitudeFreqRadS = 0.22;
         D.ShowcaseCameras[2].RightFrameBiasCm = -7500.0;
         D.ShowcaseCameras[2].TargetUpBiasCm = 0.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = -600.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = -1000.0;
         D.ShowcaseCameras[2].FovDeg = 54.f;
         D.ShowcaseCameras[2].FocusStationsM[0] = 3620.0; // Pouhon entry
         D.ShowcaseCameras[2].FocusStationsM[1] = 3740.0; // Pouhon double apex
@@ -498,18 +499,19 @@ namespace
         D.Atmosphere.CloudCoverage = 0.35f;
         D.Atmosphere.SkyIntensity = 1.05f;
 
-        // [0] Orbit: Open-corridor Main Straight, FIA Pit Complex & full Suzuka Ferris Wheel skyline!
+        // [0] Orbit: Inward-looking Main Straight, FIA Pit Complex & Suzuka Ferris Wheel
+        // (faces inward across autumn Suzuka hillsides so zero outer terrain edge is ever visible).
         D.ShowcaseCameras[0].TargetCm = FVector(76500.0, 10500.0, 1600.0);
-        D.ShowcaseCameras[0].AzimuthBaseDeg = -148.0;
+        D.ShowcaseCameras[0].AzimuthBaseDeg = 15.0;
         D.ShowcaseCameras[0].AzimuthSwingDeg = 5.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 44000.0;
-        D.ShowcaseCameras[0].AltitudeCm = 13500.0;
+        D.ShowcaseCameras[0].DistanceCm = 46000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 20000.0;
         D.ShowcaseCameras[0].AltitudeSwingCm = 400.0;
         D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
-        D.ShowcaseCameras[0].RightFrameBiasCm = 1200.0;
+        D.ShowcaseCameras[0].RightFrameBiasCm = 3000.0;
         D.ShowcaseCameras[0].TargetUpBiasCm = 0.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = -600.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = -1800.0;
         D.ShowcaseCameras[0].FovDeg = 54.f;
         D.ShowcaseCameras[0].FocusStationsM[0] = 0.0;   // Start/Finish
         D.ShowcaseCameras[0].FocusStationsM[1] = 140.0; // Pit Straight
@@ -548,12 +550,12 @@ namespace
         D.ShowcaseCameras[2].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
         D.ShowcaseCameras[2].DistanceCm = 38000.0;
-        D.ShowcaseCameras[2].AltitudeCm = 13800.0;
+        D.ShowcaseCameras[2].AltitudeCm = 17500.0;
         D.ShowcaseCameras[2].AltitudeSwingCm = 400.0;
         D.ShowcaseCameras[2].AltitudeFreqRadS = 0.22;
         D.ShowcaseCameras[2].RightFrameBiasCm = -2400.0;
         D.ShowcaseCameras[2].TargetUpBiasCm = 0.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = -800.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = -1600.0;
         D.ShowcaseCameras[2].FovDeg = 54.f;
         D.ShowcaseCameras[2].FocusStationsM[0] = 2220.0; // Degner 2 exit into Underpass
         D.ShowcaseCameras[2].FocusStationsM[1] = 2313.0; // Underpass
@@ -728,6 +730,25 @@ TSharedRef<const TourCircuit::FTourCircuitSurvey> FTourTrackRegistry::GetSurvey(
     return Built;
 }
 
+FBox2D FTourTrackRegistry::GetRenderedTerrainBoundsCm(ETourCircuitId Id)
+{
+    if (Id == ETourCircuitId::SilverstoneGP)
+    {
+        return FBox2D(
+            FVector2D(TourCircuit::SilverstoneTerrainCenterXCm - TourCircuit::SilverstoneTerrainOuterHalfXCm,
+                      TourCircuit::SilverstoneTerrainCenterYCm - TourCircuit::SilverstoneTerrainOuterHalfYCm),
+            FVector2D(TourCircuit::SilverstoneTerrainCenterXCm + TourCircuit::SilverstoneTerrainOuterHalfXCm,
+                      TourCircuit::SilverstoneTerrainCenterYCm + TourCircuit::SilverstoneTerrainOuterHalfYCm));
+    }
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = GetSurvey(Id);
+    if (Survey->ElevationFallback.IsValid() && Survey->ElevationFallback.BoundsCm.bIsValid)
+    {
+        return Survey->ElevationFallback.BoundsCm;
+    }
+    return Survey->GroundFallbackBoundsCm;
+}
+
 const TArray<FTourTrackDescriptor>& All() { return FTourTrackRegistry::All(); }
 TArray<const FTourTrackDescriptor*> MenuTracks() { return FTourTrackRegistry::MenuTracks(); }
 FString NormalizeId(const FString& Raw) { return FTourTrackRegistry::NormalizeId(Raw); }
@@ -736,4 +757,5 @@ const FTourTrackDescriptor* FindById(ETourCircuitId Id) { return FTourTrackRegis
 const FTourTrackDescriptor& ById(ETourCircuitId Id) { return FTourTrackRegistry::ById(Id); }
 const FTourTrackDescriptor& SelectedFromCommandLine() { return FTourTrackRegistry::SelectedFromCommandLine(); }
 TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey(ETourCircuitId Id) { return FTourTrackRegistry::GetSurvey(Id); }
+FBox2D GetRenderedTerrainBoundsCm(ETourCircuitId Id) { return FTourTrackRegistry::GetRenderedTerrainBoundsCm(Id); }
 }

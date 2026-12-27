@@ -173,6 +173,8 @@ namespace TourTrackRegistry
         // Resolves CLI priority: -TourTrack= > -Track= > SilverstoneGP default.
         static const FTourTrackDescriptor& SelectedFromCommandLine();
         static TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey(ETourCircuitId Id);
+        // Authoritative world-space XY extent (cm) of the rendered terrain/ground mesh per circuit.
+        static FBox2D GetRenderedTerrainBoundsCm(ETourCircuitId Id);
     };
 
     // Free-function facade matching TourVehicleRegistry & RFC-MultiTrack-And-Spa conventions.
@@ -184,6 +186,7 @@ namespace TourTrackRegistry
     UNREALTOUR_API const FTourTrackDescriptor& ById(ETourCircuitId Id);
     UNREALTOUR_API const FTourTrackDescriptor& SelectedFromCommandLine();
     UNREALTOUR_API TSharedRef<const TourCircuit::FTourCircuitSurvey> GetSurvey(ETourCircuitId Id);
+    UNREALTOUR_API FBox2D GetRenderedTerrainBoundsCm(ETourCircuitId Id);
 }
 
 using ETourCircuitId = TourTrackRegistry::ETourCircuitId;

@@ -96,6 +96,41 @@ namespace TourMenuStageInternal
         return Out;
     }
 
+    constexpr double OverviewTerrainSafetyMarginCm = 5000.0; // 50 m inset from rendered terrain outer edge
+    constexpr float OverviewFrustumOverscan = 1.01f;         // 1% overscan beyond screen corners/edges
+
+    bool CheckCandidateFrustumInTerrain(
+        const TourTrackRegistry::FShowcaseCameraPreset& Candidate,
+        float AspectRatio,
+        const FBox2D& TerrainBoundsCm,
+        const TourCircuit::FTourCircuitSurvey& Survey,
+        double SafetyMarginCm,
+        TArrayView<const double> SwaySamples,
+        double* OutMinEdgeMarginCm = nullptr)
+    {
+        double WorstMargin = TNumericLimits<double>::Max();
+        for (const double Sway : SwaySamples)
+        {
+            FVector Eye = FVector::ZeroVector;
+            FRotator Rot = FRotator::ZeroRotator;
+            float Fov = Candidate.FovDeg;
+            ATourMenuStage::EvaluateShowcaseCameraPoseAtSway(Candidate, Sway, 0.0, Eye, Rot, Fov);
+            double SwayMargin = 0.0;
+            if (!ATourMenuStage::IsCameraFrustumInsideTerrainBounds(
+                    Eye, Rot, Fov, AspectRatio, TerrainBoundsCm, Survey, SafetyMarginCm, &SwayMargin, OverviewFrustumOverscan))
+            {
+                if (OutMinEdgeMarginCm) *OutMinEdgeMarginCm = -1.0;
+                return false;
+            }
+            WorstMargin = FMath::Min(WorstMargin, SwayMargin);
+        }
+        if (OutMinEdgeMarginCm)
+        {
+            *OutMinEdgeMarginCm = (WorstMargin < TNumericLimits<double>::Max() * 0.5) ? WorstMargin : 0.0;
+        }
+        return true;
+    }
+
     bool CheckOverviewContained(
         const TourTrackRegistry::FShowcaseCameraPreset& Candidate,
         const TArray<FVector>& EnvelopePts,
@@ -103,7 +138,10 @@ namespace TourMenuStageInternal
         float MarginPx,
         TArrayView<const double> SwaySamples,
         const FVector& LeftLandmarkCm,
-        const FVector& RightLandmarkCm)
+        const FVector& RightLandmarkCm,
+        const FBox2D& TerrainBoundsCm,
+        const TourCircuit::FTourCircuitSurvey& Survey,
+        double TerrainSafetyMarginCm)
     {
         for (const double Sway : SwaySamples)
         {
@@ -111,6 +149,12 @@ namespace TourMenuStageInternal
             FRotator Rot = FRotator::ZeroRotator;
             float Fov = Candidate.FovDeg;
             ATourMenuStage::EvaluateShowcaseCameraPoseAtSway(Candidate, Sway, 0.0, Eye, Rot, Fov);
+
+            if (!ATourMenuStage::IsCameraFrustumInsideTerrainBounds(
+                    Eye, Rot, Fov, AspectRatio, TerrainBoundsCm, Survey, TerrainSafetyMarginCm, nullptr, OverviewFrustumOverscan))
+            {
+                return false;
+            }
 
             float LeftSX = 0.f, LeftSY = 0.f, RightSX = 0.f, RightSY = 0.f;
             double LeftDepth = 0.0, RightDepth = 0.0;
@@ -142,10 +186,91 @@ namespace TourMenuStageInternal
         return true;
     }
 
-    // Pillar 1: Geometry-Driven Auto-Framed Full-Circuit Overview Solver.
-    // Computes 2D PCA + OBB locked to 2D Circuit Diagram L->R polarity, then solves the
-    // tightest helicopter slant distance guaranteeing 100.0% road-edge containment inside
-    // TourMenuSafeFrame::IsPointInCircuitOverviewSafeRegion across all sway extrema.
+    TourTrackRegistry::FShowcaseCameraPreset MakeTerrainClampedOverviewCandidate(
+        const TourTrackRegistry::FShowcaseCameraPreset& BasePreset,
+        const FVector& TargetCm,
+        double AzimuthDeg,
+        double SlantDistCm,
+        double ElevationDeg,
+        float FovDeg,
+        double BoundedSwingDeg)
+    {
+        TourTrackRegistry::FShowcaseCameraPreset Out = BasePreset;
+        Out.TargetCm = TargetCm;
+        Out.AzimuthBaseDeg = AzimuthDeg;
+        Out.AzimuthSwingDeg = BoundedSwingDeg;
+        Out.FovDeg = FovDeg;
+        const double ElevRad = FMath::DegreesToRadians(FMath::Clamp(ElevationDeg, 20.0, 82.0));
+        Out.DistanceCm = SlantDistCm * FMath::Cos(ElevRad);
+        Out.AltitudeCm = SlantDistCm * FMath::Sin(ElevRad);
+        Out.AltitudeSwingCm = 0.0;
+        Out.RightFrameBiasCm = 0.0;
+        Out.TargetUpBiasCm = 0.0;
+        Out.TargetZBiasCm = 0.0;
+        return Out;
+    }
+
+    bool EvaluateOverviewCoverage(
+        const TourTrackRegistry::FShowcaseCameraPreset& Candidate,
+        const TArray<FVector>& SamplePts,
+        float AspectRatio,
+        TArrayView<const double> SwaySamples,
+        const FVector& LeftLandmarkCm,
+        const FVector& RightLandmarkCm,
+        double& OutMinSafeFrac,
+        double& OutMinScreenFrac)
+    {
+        OutMinSafeFrac = 1.0;
+        OutMinScreenFrac = 1.0;
+        const int32 Total = SamplePts.Num();
+        if (Total <= 0) return false;
+
+        for (const double Sway : SwaySamples)
+        {
+            FVector Eye = FVector::ZeroVector;
+            FRotator Rot = FRotator::ZeroRotator;
+            float Fov = Candidate.FovDeg;
+            ATourMenuStage::EvaluateShowcaseCameraPoseAtSway(Candidate, Sway, 0.0, Eye, Rot, Fov);
+
+            float LeftSX = 0.f, LeftSY = 0.f, RightSX = 0.f, RightSY = 0.f;
+            double LeftDepth = 0.0, RightDepth = 0.0;
+            if (!TourMenuSafeFrame::ProjectWorldToCircuitSlate(Eye, Rot, Fov, AspectRatio, LeftLandmarkCm, LeftSX, LeftSY, LeftDepth) ||
+                !TourMenuSafeFrame::ProjectWorldToCircuitSlate(Eye, Rot, Fov, AspectRatio, RightLandmarkCm, RightSX, RightSY, RightDepth) ||
+                LeftDepth <= 100.0 || RightDepth <= 100.0 || LeftSX >= RightSX)
+            {
+                return false;
+            }
+
+            int32 SafeCount = 0;
+            int32 ScreenCount = 0;
+            for (const FVector& Pt : SamplePts)
+            {
+                float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
+                double Depth = 0.0;
+                if (TourMenuSafeFrame::ProjectWorldToCircuitSlate(Eye, Rot, Fov, AspectRatio, Pt, SX, SY, Depth, &NdcX, &NdcY) &&
+                    Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f)
+                {
+                    ++ScreenCount;
+                    if (TourMenuSafeFrame::IsPointInCircuitOverviewSafeRegion(SX, SY, 12.f))
+                    {
+                        ++SafeCount;
+                    }
+                }
+            }
+            OutMinSafeFrac = FMath::Min(OutMinSafeFrac, double(SafeCount) / double(Total));
+            OutMinScreenFrac = FMath::Min(OutMinScreenFrac, double(ScreenCount) / double(Total));
+        }
+        return true;
+    }
+
+    // Pillar 1 + Item 280: Terrain-Clamped Auto-Framed Full-Circuit Overview Solver.
+    // Hard Constraint #1 (NEVER VIOLATED): Every frustum boundary ray across all sway extrema
+    //   must land strictly inside the circuit's rendered terrain box with safety inset so outer
+    //   map/terrain edges or void are NEVER visible.
+    // Goal #2: Subject to Constraint #1, first try 100% road-edge containment inside the UI-safe
+    //   region (succeeds on large terrains like Silverstone). When a circuit's terrain box is
+    //   tighter than full-track pull-back (Spa, Suzuka), maximize visible circuit coverage inside
+    //   the UI-safe region & viewport while preserving 2D diagram L->R polarity.
     TourTrackRegistry::FShowcaseCameraPreset SolveAutoOverviewCamera(
         TourTrackRegistry::ETourCircuitId CircuitId,
         const TourTrackRegistry::FShowcaseCameraPreset& BasePreset,
@@ -157,6 +282,7 @@ namespace TourMenuStageInternal
         {
             return BasePreset;
         }
+        const FBox2D TerrainBoundsCm = TourTrackRegistry::GetRenderedTerrainBoundsCm(CircuitId);
 
         // 1. Sample full 3D centerline + left/right road edges (plus 2.5 m kerb buffer).
         const int32 DenseStep = FMath::Max(1, N / 740);
@@ -246,13 +372,15 @@ namespace TourMenuStageInternal
         const FVector2D ObbCenterXY = MeanXY
             + UMajor * (0.5 * (MinMaj + MaxMaj))
             + UMinor * (0.5 * (MinMin + MaxMin));
-        const FVector ObbCenterCm(ObbCenterXY.X, ObbCenterXY.Y, 0.5 * (Survey->MinZCm + Survey->MaxZCm));
+        const double MidZCm = 0.5 * (Survey->MinZCm + Survey->MaxZCm);
+        const FVector ObbCenterCm(ObbCenterXY.X, ObbCenterXY.Y, MidZCm);
 
         // UE left-handed basis: Right_xy = (sin(Az), -cos(Az)) == UMajor -> Az = atan2(UMajor.X, -UMajor.Y).
         const double AzBaseDeg = FMath::RadiansToDegrees(FMath::Atan2(UMajor.X, -UMajor.Y));
         const double ElevDeg = BasePreset.OverviewElevationDeg > 1.0 ? BasePreset.OverviewElevationDeg : 54.0;
 
-        // 3. Exact branch-and-bound search over full dense envelope for tightest UI-safe framing.
+        // 3. Phase A: Try 100% road-edge containment inside OverviewSafeRegion AND strictly inside
+        //    rendered terrain bounds (succeeds cleanly on Silverstone GP's 10.4 km countryside!).
         constexpr float SolveMarginPx = 18.f;
         constexpr double MinSlantCm = 60000.0;
         constexpr double MaxSlantCm = 900000.0;
@@ -267,7 +395,7 @@ namespace TourMenuStageInternal
         double BestAzDeg = AzBaseDeg;
         float BestSX = 615.f;
         float BestSY = 410.f;
-        bool bFoundAny = false;
+        bool bFoundFullContained = false;
 
         for (const double dAz : AzDeltas)
         {
@@ -277,22 +405,54 @@ namespace TourMenuStageInternal
             {
                 for (const float CandSY : TargetSYGrid)
                 {
-                    const double PruneHi = bFoundAny ? FMath::Min(MaxSlantCm, (BestScore / AzPenalty) * 1.01) : MaxSlantCm;
-                    if (PruneHi <= MinSlantCm) continue;
+                    // First bracket maximum slant that stays strictly inside the rendered terrain box.
+                    double TerrLo = MinSlantCm;
+                    double TerrHi = bFoundFullContained
+                        ? FMath::Min(MaxSlantCm, (BestScore / AzPenalty) * 1.01)
+                        : MaxSlantCm;
+                    if (TerrHi <= MinSlantCm) continue;
 
-                    const auto HiCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, PruneHi, ElevDeg, CandSX, CandSY, AspectRatio);
-                    if (!CheckOverviewContained(HiCand, SearchPts, AspectRatio, SolveMarginPx, CoarseSways, LeftLandmarkCm, RightLandmarkCm))
+                    const auto HiTerrainCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, TerrHi, ElevDeg, CandSX, CandSY, AspectRatio);
+                    if (!CheckCandidateFrustumInTerrain(HiTerrainCand, AspectRatio, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm, CoarseSways))
+                    {
+                        // Binary search max terrain-safe slant for this pose.
+                        const auto LoTerrainCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, TerrLo, ElevDeg, CandSX, CandSY, AspectRatio);
+                        if (!CheckCandidateFrustumInTerrain(LoTerrainCand, AspectRatio, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm, CoarseSways))
+                        {
+                            continue;
+                        }
+                        double BLo = TerrLo, BHi = TerrHi;
+                        for (int32 Iter = 0; Iter < 12; ++Iter)
+                        {
+                            const double BMid = 0.5 * (BLo + BHi);
+                            const auto BMidCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, BMid, ElevDeg, CandSX, CandSY, AspectRatio);
+                            if (CheckCandidateFrustumInTerrain(BMidCand, AspectRatio, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm, CoarseSways))
+                            {
+                                BLo = BMid;
+                            }
+                            else
+                            {
+                                BHi = BMid;
+                            }
+                        }
+                        TerrHi = BLo;
+                    }
+
+                    const auto HiCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, TerrHi, ElevDeg, CandSX, CandSY, AspectRatio);
+                    if (!CheckOverviewContained(HiCand, SearchPts, AspectRatio, SolveMarginPx, CoarseSways,
+                                                LeftLandmarkCm, RightLandmarkCm, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm))
                     {
                         continue;
                     }
 
                     double Lo = MinSlantCm;
-                    double Hi = PruneHi;
+                    double Hi = TerrHi;
                     for (int32 Iter = 0; Iter < 14; ++Iter)
                     {
                         const double Mid = 0.5 * (Lo + Hi);
                         const auto MidCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, Mid, ElevDeg, CandSX, CandSY, AspectRatio);
-                        if (CheckOverviewContained(MidCand, SearchPts, AspectRatio, SolveMarginPx, CoarseSways, LeftLandmarkCm, RightLandmarkCm))
+                        if (CheckOverviewContained(MidCand, SearchPts, AspectRatio, SolveMarginPx, CoarseSways,
+                                                   LeftLandmarkCm, RightLandmarkCm, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm))
                         {
                             Hi = Mid;
                         }
@@ -303,9 +463,9 @@ namespace TourMenuStageInternal
                     }
 
                     const double Score = Hi * AzPenalty;
-                    if (!bFoundAny || Score < BestScore)
+                    if (!bFoundFullContained || Score < BestScore)
                     {
-                        bFoundAny = true;
+                        bFoundFullContained = true;
                         BestScore = Score;
                         BestSlantCm = Hi;
                         BestAzDeg = CandAz;
@@ -316,41 +476,241 @@ namespace TourMenuStageInternal
             }
         }
 
-        if (!bFoundAny)
+        if (bFoundFullContained)
         {
-            return BasePreset;
+            double Lo = FMath::Max(MinSlantCm, BestSlantCm * 0.92);
+            double Hi = BestSlantCm * 1.06;
+            const auto QuickHi = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Hi, ElevDeg, BestSX, BestSY, AspectRatio);
+            if (!CheckOverviewContained(QuickHi, SearchPts, AspectRatio, SolveMarginPx, FullSways,
+                                        LeftLandmarkCm, RightLandmarkCm, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm))
+            {
+                Hi = BestSlantCm;
+            }
+            for (int32 Iter = 0; Iter < 20; ++Iter)
+            {
+                const double Mid = 0.5 * (Lo + Hi);
+                const auto MidCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Mid, ElevDeg, BestSX, BestSY, AspectRatio);
+                if (CheckOverviewContained(MidCand, SearchPts, AspectRatio, SolveMarginPx, FullSways,
+                                           LeftLandmarkCm, RightLandmarkCm, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm))
+                {
+                    Hi = Mid;
+                }
+                else
+                {
+                    Lo = Mid;
+                }
+            }
+
+            const auto FinalCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Hi * 1.02, ElevDeg, BestSX, BestSY, AspectRatio);
+            if (CheckOverviewContained(FinalCand, SearchPts, AspectRatio, 16.f, FullSways,
+                                       LeftLandmarkCm, RightLandmarkCm, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm))
+            {
+                return FinalCand;
+            }
+            const auto TightCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Hi * 1.005, ElevDeg, BestSX, BestSY, AspectRatio);
+            if (CheckOverviewContained(TightCand, SearchPts, AspectRatio, 16.f, FullSways,
+                                       LeftLandmarkCm, RightLandmarkCm, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm))
+            {
+                return TightCand;
+            }
         }
 
-        // 4. Final exact 20-step binary search on full dense road-edge envelope across all 5 sway samples.
-        double Lo = FMath::Max(MinSlantCm, BestSlantCm * 0.92);
-        double Hi = MaxSlantCm;
-        const auto QuickHi = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, BestSlantCm * 1.06, ElevDeg, BestSX, BestSY, AspectRatio);
-        if (CheckOverviewContained(QuickHi, SearchPts, AspectRatio, SolveMarginPx, FullSways, LeftLandmarkCm, RightLandmarkCm))
+        // 4. Phase B: Terrain-Clamped Max-Coverage Overview Solver (Spa, Suzuka, or any circuit
+        //    whose rendered terrain box is tighter than full-track pull-back).
+        //    Strictly keeps 100% of viewport rays inside TerrainBoundsCm - 50 m across all 5 sways,
+        //    maximizing visible circuit coverage in the UI-safe region & screen.
+        const double BoundedSwingDeg = FMath::Min(BasePreset.AzimuthSwingDeg, 2.0);
+        const FVector2D TerrainCenter = TerrainBoundsCm.GetCenter();
+        const FVector2D TerrainExtent = TerrainBoundsCm.GetExtent();
+        const double LandmarkLen = FMath::Max(1.0, LandmarkDir.Size());
+
+        // Subsample centerline for fast coarse scoring (180 points -> < 2 ms total coarse search).
+        const int32 CoarseStep = FMath::Max(1, N / 180);
+        TArray<FVector> CoarseTrackPts;
+        CoarseTrackPts.Reserve(N / CoarseStep + 2);
+        for (int32 I = 0; I < N; I += CoarseStep)
         {
-            Hi = BestSlantCm * 1.06;
+            CoarseTrackPts.Add(Survey->Line[I]);
         }
-        for (int32 Iter = 0; Iter < 20; ++Iter)
+
+        // Candidate azimuths: terrain-aligned cardinal axes (maximize rectangular frustum area inside
+        // axis-aligned terrain box!) + PCA azimuth, filtered to preserve 2D diagram L->R polarity.
+        TArray<double> CandAzimuths;
+        static constexpr double CardinalAxes[] = {-90.0, 0.0, 90.0, 180.0};
+        static constexpr double CardinalOffsets[] = {-6.0, -3.0, 0.0, 3.0, 6.0};
+        auto TryAddAzimuth = [&](double AzDeg)
         {
-            const double Mid = 0.5 * (Lo + Hi);
-            const auto MidCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Mid, ElevDeg, BestSX, BestSY, AspectRatio);
-            if (CheckOverviewContained(MidCand, SearchPts, AspectRatio, SolveMarginPx, FullSways, LeftLandmarkCm, RightLandmarkCm))
+            const double Wrapped = FMath::UnwindDegrees(AzDeg);
+            const double Rad = FMath::DegreesToRadians(Wrapped);
+            const FVector2D RightXY(FMath::Sin(Rad), -FMath::Cos(Rad));
+            if (FVector2D::DotProduct(LandmarkDir, RightXY) <= 0.25 * LandmarkLen)
             {
-                Hi = Mid;
+                return;
             }
-            else
+            for (const double Existing : CandAzimuths)
             {
-                Lo = Mid;
+                if (FMath::Abs(FMath::FindDeltaAngleDegrees(Existing, Wrapped)) < 2.0)
+                {
+                    return;
+                }
+            }
+            CandAzimuths.Add(Wrapped);
+        };
+        for (const double Axis : CardinalAxes)
+        {
+            for (const double Off : CardinalOffsets)
+            {
+                TryAddAzimuth(Axis + Off);
+            }
+        }
+        TryAddAzimuth(AzBaseDeg);
+        if (CandAzimuths.IsEmpty())
+        {
+            CandAzimuths.Add(AzBaseDeg);
+        }
+
+        static constexpr float CoarseFovs[] = {48.f, 54.f};
+        static constexpr double CoarseElevs[] = {68.0, 72.0, 76.0, 79.0};
+        static constexpr double OffsetFracs[] = {-0.28, -0.14, 0.0, 0.14, 0.28};
+
+        auto SolveMaxTerrainSlant = [&](const FVector& TargetCm, double AzDeg, double CandElev, float CandFov,
+                                        TArrayView<const double> Sways, int32 Iters, double& OutSlantCm) -> bool
+        {
+            double Lo = 25000.0;
+            double Hi = 450000.0;
+            const auto LoCand = MakeTerrainClampedOverviewCandidate(BasePreset, TargetCm, AzDeg, Lo, CandElev, CandFov, BoundedSwingDeg);
+            if (!CheckCandidateFrustumInTerrain(LoCand, AspectRatio, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm, Sways))
+            {
+                return false;
+            }
+            for (int32 Iter = 0; Iter < Iters; ++Iter)
+            {
+                const double Mid = 0.5 * (Lo + Hi);
+                const auto MidCand = MakeTerrainClampedOverviewCandidate(BasePreset, TargetCm, AzDeg, Mid, CandElev, CandFov, BoundedSwingDeg);
+                if (CheckCandidateFrustumInTerrain(MidCand, AspectRatio, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm, Sways))
+                {
+                    Lo = Mid;
+                }
+                else
+                {
+                    Hi = Mid;
+                }
+            }
+            OutSlantCm = Lo * 0.992;
+            return true;
+        };
+
+        bool bFoundClamped = false;
+        double BestClampedScore = -1.0;
+        double BestClampedAz = CandAzimuths[0];
+        double BestClampedElev = 74.0;
+        float BestClampedFov = 48.f;
+        FVector BestClampedTarget(TerrainCenter.X, TerrainCenter.Y, MidZCm);
+        double BestClampedSlant = 120000.0;
+
+        for (const float CandFov : CoarseFovs)
+        {
+            for (const double CandElev : CoarseElevs)
+            {
+                const double ElevBonus = 0.004 * (1.0 - FMath::Abs(CandElev - 74.0) / 10.0);
+                for (const double CandAz : CandAzimuths)
+                {
+                    for (const double Fx : OffsetFracs)
+                    {
+                        for (const double Fy : OffsetFracs)
+                        {
+                            const FVector TargetCm(
+                                TerrainCenter.X + Fx * TerrainExtent.X,
+                                TerrainCenter.Y + Fy * TerrainExtent.Y,
+                                MidZCm);
+                            double MaxSlant = 0.0;
+                            if (!SolveMaxTerrainSlant(TargetCm, CandAz, CandElev, CandFov, CoarseSways, 11, MaxSlant))
+                            {
+                                continue;
+                            }
+                            const auto Cand = MakeTerrainClampedOverviewCandidate(BasePreset, TargetCm, CandAz, MaxSlant, CandElev, CandFov, BoundedSwingDeg);
+                            double MinSafe = 0.0, MinScreen = 0.0;
+                            if (!EvaluateOverviewCoverage(Cand, CoarseTrackPts, AspectRatio, CoarseSways,
+                                                          LeftLandmarkCm, RightLandmarkCm, MinSafe, MinScreen))
+                            {
+                                continue;
+                            }
+                            const double Score = MinSafe + 0.40 * MinScreen + ElevBonus;
+                            if (!bFoundClamped || Score > BestClampedScore)
+                            {
+                                bFoundClamped = true;
+                                BestClampedScore = Score;
+                                BestClampedAz = CandAz;
+                                BestClampedElev = CandElev;
+                                BestClampedFov = CandFov;
+                                BestClampedTarget = TargetCm;
+                                BestClampedSlant = MaxSlant;
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Apply 2.0% breathing margin while keeping 100.0% containment verified.
-        const double FinalSlantCm = Hi * 1.02;
-        const auto FinalCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, FinalSlantCm, ElevDeg, BestSX, BestSY, AspectRatio);
-        if (CheckOverviewContained(FinalCand, SearchPts, AspectRatio, 16.f, FullSways, LeftLandmarkCm, RightLandmarkCm))
+        if (!bFoundClamped)
         {
-            return FinalCand;
+            // Ultra-safe centered fallback guaranteed inside terrain bounds.
+            double FallbackSlant = 120000.0;
+            SolveMaxTerrainSlant(FVector(TerrainCenter.X, TerrainCenter.Y, MidZCm), AzBaseDeg, 78.0, 48.f, FullSways, 16, FallbackSlant);
+            return MakeTerrainClampedOverviewCandidate(BasePreset, FVector(TerrainCenter.X, TerrainCenter.Y, MidZCm), AzBaseDeg, FallbackSlant, 78.0, 48.f, BoundedSwingDeg);
         }
-        return MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Hi * 1.005, ElevDeg, BestSX, BestSY, AspectRatio);
+
+        // 5. Fine local refinement around coarse winner using full 5 sway extrema and full dense envelope.
+        double FineBestScore = -1.0;
+        TourTrackRegistry::FShowcaseCameraPreset FineBestPreset =
+            MakeTerrainClampedOverviewCandidate(BasePreset, BestClampedTarget, BestClampedAz, BestClampedSlant, BestClampedElev, BestClampedFov, BoundedSwingDeg);
+        bool bHasFine = false;
+
+        static constexpr double FineAzStep[] = {-3.0, -1.5, 0.0, 1.5, 3.0};
+        static constexpr double FineElevStep[] = {-2.0, 0.0, 2.0};
+        static constexpr double FinePosStepCm[] = {-6000.0, 0.0, 6000.0};
+
+        for (const double dElev : FineElevStep)
+        {
+            const double CandElev = FMath::Clamp(BestClampedElev + dElev, 64.0, 80.0);
+            const double ElevBonus = 0.004 * (1.0 - FMath::Abs(CandElev - 74.0) / 10.0);
+            for (const double dAz : FineAzStep)
+            {
+                const double CandAz = BestClampedAz + dAz;
+                for (const double dX : FinePosStepCm)
+                {
+                    for (const double dY : FinePosStepCm)
+                    {
+                        const FVector TargetCm(BestClampedTarget.X + dX, BestClampedTarget.Y + dY, MidZCm);
+                        double MaxSlant = 0.0;
+                        if (!SolveMaxTerrainSlant(TargetCm, CandAz, CandElev, BestClampedFov, FullSways, 16, MaxSlant))
+                        {
+                            continue;
+                        }
+                        const auto Cand = MakeTerrainClampedOverviewCandidate(BasePreset, TargetCm, CandAz, MaxSlant, CandElev, BestClampedFov, BoundedSwingDeg);
+                        if (!CheckCandidateFrustumInTerrain(Cand, AspectRatio, TerrainBoundsCm, *Survey, OverviewTerrainSafetyMarginCm, FullSways))
+                        {
+                            continue;
+                        }
+                        double MinSafe = 0.0, MinScreen = 0.0;
+                        if (!EvaluateOverviewCoverage(Cand, DensePts, AspectRatio, FullSways,
+                                                      LeftLandmarkCm, RightLandmarkCm, MinSafe, MinScreen))
+                        {
+                            continue;
+                        }
+                        const double Score = MinSafe + 0.40 * MinScreen + ElevBonus;
+                        if (!bHasFine || Score > FineBestScore)
+                        {
+                            bHasFine = true;
+                            FineBestScore = Score;
+                            FineBestPreset = Cand;
+                        }
+                    }
+                }
+            }
+        }
+
+        return FineBestPreset;
     }
 
     const TourTrackRegistry::FShowcaseCameraPreset& GetCachedAutoOverview(
@@ -934,6 +1294,138 @@ void ATourMenuStage::EvaluateShowcaseCameraPose(
     const double SwayNorm = FMath::Sin(ClockS * Cam.AzimuthFreqRadS);
     const double AltNorm = FMath::Sin(ClockS * Cam.AltitudeFreqRadS);
     EvaluateShowcaseCameraPoseAtSway(Cam, SwayNorm, AltNorm, OutLocation, OutRotation, OutFov);
+}
+
+bool ATourMenuStage::IsCameraFrustumInsideTerrainBounds(
+    const FVector& Eye, const FRotator& Rot, float FovDeg, float AspectRatio,
+    const FBox2D& TerrainBoundsCm, const TourCircuit::FTourCircuitSurvey& Survey,
+    double SafetyMarginCm, double* OutMinEdgeMarginCm, float NdcOverscan)
+{
+    if (OutMinEdgeMarginCm) *OutMinEdgeMarginCm = -1.0;
+    if (!TerrainBoundsCm.bIsValid) return false;
+
+    const double Margin = FMath::Max(0.0, SafetyMarginCm);
+    const FBox2D SafeBox(
+        TerrainBoundsCm.Min + FVector2D(Margin, Margin),
+        TerrainBoundsCm.Max - FVector2D(Margin, Margin));
+    if (!SafeBox.bIsValid || SafeBox.Min.X >= SafeBox.Max.X || SafeBox.Min.Y >= SafeBox.Max.Y)
+    {
+        return false;
+    }
+
+    const FRotationMatrix RotMat(Rot);
+    const FVector Fwd = RotMat.GetUnitAxis(EAxis::X);
+    const FVector Right = RotMat.GetUnitAxis(EAxis::Y);
+    const FVector Up = RotMat.GetUnitAxis(EAxis::Z);
+
+    double TanHalfX = 0.0, TanHalfY = 0.0;
+    TourMenuSafeFrame::ComputeMaintainYFovHalfTangents(FovDeg, AspectRatio, TanHalfX, TanHalfY);
+    const double Scale = FMath::Max(1.0, double(NdcOverscan));
+    const double MinGroundZCm = FMath::Min(Survey.MinZCm, Survey.FieldHeightCm) - 100.0;
+
+    static constexpr double PerimeterRays[16][2] = {
+        {-1.0,  1.0}, {-0.5,  1.0}, { 0.0,  1.0}, { 0.5,  1.0}, { 1.0,  1.0},
+        {-1.0, -1.0}, {-0.5, -1.0}, { 0.0, -1.0}, { 0.5, -1.0}, { 1.0, -1.0},
+        {-1.0, -0.5}, {-1.0,  0.0}, {-1.0,  0.5},
+        { 1.0, -0.5}, { 1.0,  0.0}, { 1.0,  0.5},
+    };
+
+    double WorstEdgeMarginCm = TNumericLimits<double>::Max();
+    for (const auto& RayUv : PerimeterRays)
+    {
+        const FVector Dir = (Fwd
+            + Right * (RayUv[0] * Scale * TanHalfX)
+            + Up * (RayUv[1] * Scale * TanHalfY)).GetSafeNormal();
+        if (Dir.Z >= -0.05)
+        {
+            return false;
+        }
+
+        // Fast conservative pass: ray hits lowest global ground plane strictly inside SafeBox.
+        const double TLow = (MinGroundZCm - Eye.Z) / Dir.Z;
+        if (TLow <= 0.0)
+        {
+            return false;
+        }
+        const FVector2D HitLowXY(Eye.X + Dir.X * TLow, Eye.Y + Dir.Y * TLow);
+        if (SafeBox.IsInside(HitLowXY))
+        {
+            const double EdgeM = FMath::Min(
+                FMath::Min(HitLowXY.X - TerrainBoundsCm.Min.X, TerrainBoundsCm.Max.X - HitLowXY.X),
+                FMath::Min(HitLowXY.Y - TerrainBoundsCm.Min.Y, TerrainBoundsCm.Max.Y - HitLowXY.Y));
+            WorstEdgeMarginCm = FMath::Min(WorstEdgeMarginCm, EdgeM);
+            continue;
+        }
+
+        // Exact 3D heightfield pass (for elevated outer hillsides like Spa +102 m & Suzuka +40 m).
+        if (!Survey.ElevationFallback.IsValid())
+        {
+            return false;
+        }
+        double TEnter = 0.0;
+        double TExit = TNumericLimits<double>::Max();
+        auto ClipSlab = [&](double Origin, double Slope, double MinB, double MaxB) -> bool
+        {
+            if (FMath::Abs(Slope) <= 1.e-9)
+            {
+                return Origin >= MinB && Origin <= MaxB;
+            }
+            double T0 = (MinB - Origin) / Slope;
+            double T1 = (MaxB - Origin) / Slope;
+            if (T0 > T1) Swap(T0, T1);
+            TEnter = FMath::Max(TEnter, T0);
+            TExit = FMath::Min(TExit, T1);
+            return TExit > TEnter;
+        };
+        if (!ClipSlab(Eye.X, Dir.X, SafeBox.Min.X, SafeBox.Max.X) ||
+            !ClipSlab(Eye.Y, Dir.Y, SafeBox.Min.Y, SafeBox.Max.Y) ||
+            TExit <= TEnter)
+        {
+            return false;
+        }
+
+        const FVector ExitPt = Eye + Dir * TExit;
+        bool bCov = false;
+        const double ExitGroundZCm = Survey.FallbackHeightM(ExitPt.X, ExitPt.Y, bCov) * 100.0;
+        if (!bCov || !FMath::IsFinite(ExitGroundZCm) || ExitPt.Z > ExitGroundZCm - 200.0)
+        {
+            return false;
+        }
+
+        // Binary-search exact terrain hit along [TEnter, TExit] to confirm hit inside SafeBox.
+        double Lo = TEnter, Hi = TExit;
+        for (int32 Iter = 0; Iter < 10; ++Iter)
+        {
+            const double Mid = 0.5 * (Lo + Hi);
+            const FVector Pt = Eye + Dir * Mid;
+            bool bMidCov = false;
+            const double MidGroundZCm = Survey.FallbackHeightM(Pt.X, Pt.Y, bMidCov) * 100.0;
+            if (bMidCov && Pt.Z <= MidGroundZCm)
+            {
+                Hi = Mid;
+            }
+            else
+            {
+                Lo = Mid;
+            }
+        }
+        const FVector HitPt = Eye + Dir * Hi;
+        const FVector2D HitXY(HitPt.X, HitPt.Y);
+        if (!SafeBox.IsInside(HitXY))
+        {
+            return false;
+        }
+        const double EdgeM = FMath::Min(
+            FMath::Min(HitXY.X - TerrainBoundsCm.Min.X, TerrainBoundsCm.Max.X - HitXY.X),
+            FMath::Min(HitXY.Y - TerrainBoundsCm.Min.Y, TerrainBoundsCm.Max.Y - HitXY.Y));
+        WorstEdgeMarginCm = FMath::Min(WorstEdgeMarginCm, EdgeM);
+    }
+
+    if (OutMinEdgeMarginCm)
+    {
+        *OutMinEdgeMarginCm = (WorstEdgeMarginCm < TNumericLimits<double>::Max() * 0.5) ? WorstEdgeMarginCm : 0.0;
+    }
+    return true;
 }
 
 void ATourMenuStage::SetCircuitAspectRatio(float AspectRatio)

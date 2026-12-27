@@ -125,6 +125,19 @@ namespace ManeuverDetail
         inline constexpr double CompactCloseCapMovingLeadMps = 12.0;  // m/s (~43 kph)
         inline constexpr double CompactCloseCapMinLeadFrac   = 0.80;  // dimensionless
         inline constexpr double CompactCloseCapPenSlopePerS  = 1.15;  // 1/s
+        // [Physical] Multi-car inline hairpin crawl floor (Item 329 Wave 4B):
+        // Prevents 8-car accordion cascade stalls below 65% of hairpin apex speed when gap > 1.50 m
+        // and the lead car is already rolling/accelerating past the apex (LeadAcc > -1.0 m/s^2),
+        // while keeping full collision-stopping authority for gaps <= 1.50 m or hard-braking/stalled leads.
+        inline constexpr double InlineHairpinCrawlMinGapM      = 1.50;  // m: minimum bumper gap to engage crawl floor (rolling/exiting lead)
+        inline constexpr double InlineHairpinCrawlCompactGapM  = 1.85;  // m: minimum bumper gap for compact Lap 1 hairpin entry non-cascade floor
+        inline constexpr double InlineHairpinCrawlLeadAccMps2  = -1.00; // m/s^2: lead not hard-braking (rolling/exiting)
+        inline constexpr double InlineHairpinCrawlApexFrac     = 0.68;  // dimensionless: >= 68% of ApexRef floor
+        inline constexpr double InlineHairpinCrawlMinCurvInvM  = 0.008; // 1/m: hairpin/slow-corner curvature threshold
+        inline constexpr double InlineHairpinCrawlMaxApexMps   = 28.0;  // m/s (~100 kph): restrict crawl floor strictly to hairpins/slow corners
+        inline constexpr double InlineHairpinCrawlMinEgoMps    = 8.0;   // m/s (~29 kph): exclude standing-start acceleration from rest
+        inline constexpr double InlineHairpinCrawlMinLeadFrac  = 0.62;  // dimensionless: lead must not be stalled (< 62% ApexRef)
+        inline constexpr double InlineHairpinCrawlHoldGainPerS = 1.25;  // 1/s: smooth non-stall recovery accel gain
     }
 
     struct FTrackFollowContext
@@ -133,6 +146,7 @@ namespace ManeuverDetail
         double LeadPlanSpeedMps = 0.0;
         double EgoPlanSpeedMps = 0.0;
         double LeadApexFloorMps = 0.0;
+        double CornerApexRefMps = 0.0;
         bool bHasPlan = false;
     };
 
@@ -171,6 +185,7 @@ namespace ManeuverDetail
             {
                 ApexFloorMps = FMath::Min(ApexFloorMps, C0->MinApexSpeedMps);
             }
+            Ctx.CornerApexRefMps = FMath::Max(FollowControlCal::MinCircuitApexFloorMps, ApexFloorMps);
             Ctx.LeadApexFloorMps = FMath::Clamp(
                 ApexFloorMps,
                 FollowControlCal::MinCircuitApexFloorMps,
@@ -179,6 +194,7 @@ namespace ManeuverDetail
         }
         else if (C0 && C0->bValid && C0->MinApexSpeedMps > 0.0)
         {
+            Ctx.CornerApexRefMps = FMath::Max(FollowControlCal::MinCircuitApexFloorMps, C0->MinApexSpeedMps);
             Ctx.LeadApexFloorMps = FMath::Min(Ahead.SpeedMps, C0->MinApexSpeedMps);
         }
         return Ctx;
@@ -216,6 +232,7 @@ namespace ManeuverDetail
         In.LeadPlanSpeedMps = Ctx.LeadPlanSpeedMps;
         In.EgoPlanSpeedMps = Ctx.EgoPlanSpeedMps;
         In.LeadApexFloorMps = Ctx.LeadApexFloorMps;
+        In.CornerApexRefMps = Ctx.CornerApexRefMps;
         In.EgoPeakBrakeDecelMps2 = (TrackPreview && TrackPreview->PeakBrakeDecelMps2 > 1.0)
             ? TrackPreview->PeakBrakeDecelMps2 : 0.0;
         In.bHasTrackPlan = Ctx.bHasPlan;
@@ -396,14 +413,37 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         2.0 * EgoMaxBrake * (SafeGapM + LeadRelBrakeDistM)));
 
     double VKin = FMath::Lerp(VKinCoast, VKinBrake, LeadBrakeW);
+    const bool bHairpinCrawlZone = In.bTightCornerMode || (In.AbsUpcomingK >= InlineHairpinCrawlMinCurvInvM);
+    const double CrawlApexRefMps = (In.CornerApexRefMps > MinCircuitApexFloorMps)
+        ? In.CornerApexRefMps
+        : FMath::Max(MinCircuitApexFloorMps, In.LeadApexFloorMps);
+    const bool bLeadRollingSafe = (GapArcM > InlineHairpinCrawlMinGapM)
+        && (LeadAcc > InlineHairpinCrawlLeadAccMps2);
+    const bool bCompactEntryNonCascade = In.bCompactPackStart
+        && (GapArcM > InlineHairpinCrawlCompactGapM);
+    const bool bInlineHairpinCrawlFloor = bHairpinCrawlZone
+        && (CrawlApexRefMps <= InlineHairpinCrawlMaxApexMps)
+        && (Ego.SpeedMps >= InlineHairpinCrawlMinEgoMps)
+        && (bLeadRollingSafe || bCompactEntryNonCascade)
+        && (Ahead.SpeedMps >= InlineHairpinCrawlMinLeadFrac * CrawlApexRefMps);
+    const double InlineHairpinFloorMps = InlineHairpinCrawlApexFrac * CrawlApexRefMps;
+
     if (GapArcM < HardBumperBufferM)
     {
         const double Pen = FMath::Clamp(HardBumperBufferM - FMath::Max(0.0, GapArcM), 0.0, HardBumperBufferM);
         const double RawCloseCap = Ahead.SpeedMps - 1.8 * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen);
-        const double CloseCap = (In.bCompactPackStart && Ahead.SpeedMps >= CompactCloseCapMovingLeadMps)
+        double CloseCap = (In.bCompactPackStart && Ahead.SpeedMps >= CompactCloseCapMovingLeadMps)
             ? FMath::Max(CompactCloseCapMinLeadFrac * Ahead.SpeedMps, Ahead.SpeedMps - CompactCloseCapPenSlopePerS * Pen)
             : FMath::Max(4.0, RawCloseCap);
+        if (bInlineHairpinCrawlFloor)
+        {
+            CloseCap = FMath::Max(CloseCap, InlineHairpinFloorMps);
+        }
         VKin = FMath::Min(VKin, CloseCap);
+    }
+    if (bInlineHairpinCrawlFloor)
+    {
+        VKin = FMath::Max(VKin, InlineHairpinFloorMps);
     }
     Out.SpeedEnvelopeMps = VKin;
 
@@ -460,6 +500,11 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     if (AccelCmd < 0.0 && NoEarlyBrakeW > 0.0)
     {
         AccelCmd = FMath::Lerp(AccelCmd, 0.0, NoEarlyBrakeW);
+    }
+    if (bInlineHairpinCrawlFloor && Ego.SpeedMps <= InlineHairpinFloorMps + 0.5)
+    {
+        const double CrawlHoldAcc = InlineHairpinCrawlHoldGainPerS * (InlineHairpinFloorMps - Ego.SpeedMps);
+        AccelCmd = FMath::Max(AccelCmd, CrawlHoldAcc);
     }
     Out.AccelCmdMps2 = AccelCmd;
 
@@ -1385,17 +1430,55 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         }
         if (CbfOut.bLongitudinalCbfActive)
         {
-            if (!Plan.bHasContinuousFollow || CbfOut.CbfMaxAccelMps2 < Plan.FollowAccelCmdMps2)
+            double EffCbfMaxAcc = CbfOut.CbfMaxAccelMps2;
+            double EffCbfSpeedCap = CbfOut.CbfSpeedCapMps;
+            // Apply identical multi-car inline hairpin crawl floor (Item 329 Wave 4B) to CBF longitudinal
+            // speed/accel caps when blocking car is rolling/exiting past hairpin apex with gap > 1.50 m
+            // so CBF cannot re-introduce 8-car accordion stalls below 68% of ApexRef!
+            if ((bLap1HairpinSurvival || AbsUpcomingKGlobal >= ManeuverDetail::FollowControlCal::InlineHairpinCrawlMinCurvInvM)
+                && CbfOut.BlockingCarIndex != INDEX_NONE)
             {
-                Plan.FollowAccelCmdMps2 = CbfOut.CbfMaxAccelMps2;
+                using namespace ManeuverDetail::FollowControlCal;
+                for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
+                {
+                    const FNeighborPrediction& Blk = Field.Neighbors[NIdx];
+                    if (Blk.CarIndex != CbfOut.BlockingCarIndex) continue;
+                    const double CbfApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > MinCircuitApexFloorMps)
+                        ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
+                    const bool bCbfRollingSafe = (Blk.InitialBumperGapArcM > InlineHairpinCrawlMinGapM)
+                        && (Blk.FilteredAccelMps2 > InlineHairpinCrawlLeadAccMps2);
+                    const bool bCbfCompactEntrySafe = bLap1ZipperCompact
+                        && (Blk.InitialBumperGapArcM > InlineHairpinCrawlCompactGapM);
+                    if (CbfApexRefMps <= InlineHairpinCrawlMaxApexMps
+                        && Ego.SpeedMps >= InlineHairpinCrawlMinEgoMps
+                        && (bCbfRollingSafe || bCbfCompactEntrySafe)
+                        && Blk.SpeedMps >= InlineHairpinCrawlMinLeadFrac * CbfApexRefMps)
+                    {
+                        const double CrawlFloorMps = InlineHairpinCrawlApexFrac * CbfApexRefMps;
+                        if (EffCbfSpeedCap > 0.0)
+                        {
+                            EffCbfSpeedCap = FMath::Max(EffCbfSpeedCap, CrawlFloorMps);
+                        }
+                        if (Ego.SpeedMps <= CrawlFloorMps + 0.5)
+                        {
+                            EffCbfMaxAcc = FMath::Max(EffCbfMaxAcc, InlineHairpinCrawlHoldGainPerS * (CrawlFloorMps - Ego.SpeedMps));
+                        }
+                    }
+                    break;
+                }
+            }
+
+            if (!Plan.bHasContinuousFollow || EffCbfMaxAcc < Plan.FollowAccelCmdMps2)
+            {
+                Plan.FollowAccelCmdMps2 = EffCbfMaxAcc;
                 Plan.FollowLaneWeight = FMath::Max(Plan.FollowLaneWeight, 0.90);
                 Plan.bHasContinuousFollow = true;
                 Plan.bHasLongitudinalLead = true;
                 Plan.bActive = true;
             }
-            if (CbfOut.CbfSpeedCapMps > 0.0 && (Plan.SpeedCapMps <= 0.0 || CbfOut.CbfSpeedCapMps < Plan.SpeedCapMps))
+            if (EffCbfSpeedCap > 0.0 && (Plan.SpeedCapMps <= 0.0 || EffCbfSpeedCap < Plan.SpeedCapMps))
             {
-                Plan.SpeedCapMps = CbfOut.CbfSpeedCapMps;
+                Plan.SpeedCapMps = EffCbfSpeedCap;
             }
         }
 

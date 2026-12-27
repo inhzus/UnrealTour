@@ -1745,6 +1745,9 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     CurrentLateralOffsetM = 0.;
     CurrentTrackLateralM = 0.;
     bTrackingCenterlineLat = false;
+    ReturnDevM = 0.;
+    ReturnDevRateMps = 0.;
+    bReturnDevInitialized = false;
     ActiveRacecraft = {};
     LiveThermal = {};
     FilteredSteerRad = 0.;
@@ -1848,6 +1851,9 @@ void FRacingDriver::ResetForStandingStart()
     ActiveExecQuinticTargetLatM = 0.;
     bHasActiveExecQuintic = false;
     bActiveExecQuinticIsReturn = false;
+    ReturnDevM = 0.;
+    ReturnDevRateMps = 0.;
+    bReturnDevInitialized = false;
     LastAppliedFfWeight = LateralControlCalibration::CleanCornerFeedforwardWeight;
     LastQuinticCurvFfInvM = 0.;
     LateralOffsetBlendRateMps = 2.5;
@@ -2182,14 +2188,44 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     };
 
     const double StepDsExecM = FMath::Max(0.10, FMath::Max(5.0, V) * SafeDt);
+    const double PlanRateDiffStepM = LateralControlCalibration::CenterlinePlanFiniteDiffStepM;
+    const double HerePlanSlopeMPerM = (bHasPlanSamples && (bEnterUnifiedNow || bTrackingCenterlineLat))
+        ? ((SamplePlanOffInterpM(Here.Along + PlanRateDiffStepM * 100.0)
+            - SamplePlanOffInterpM(Here.Along - PlanRateDiffStepM * 100.0)) / (2.0 * PlanRateDiffStepM))
+        : 0.0;
+    const double HerePlanOffRateMps = HerePlanSlopeMPerM * V;
     if (bEnterUnifiedNow)
     {
         const double HereSafeCenterBound = ComputeHereSafeCenterBoundM();
         const double ActualCenterLatNow = HerePlanOffInterpM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
-        const double SeedBound = bCommandingOffLineCorridor
-            ? HereSafeCenterBound
-            : FMath::Max(HereSafeCenterBound, FMath::Abs(HerePlanOffInterpM));
-        CurrentTrackLateralM = FMath::Clamp(ActualCenterLatNow, -SeedBound, SeedBound);
+        if (bCommandingOffLineCorridor)
+        {
+            CurrentTrackLateralM = FMath::Clamp(ActualCenterLatNow, -HereSafeCenterBound, HereSafeCenterBound);
+            ReturnDevM = 0.0;
+            ReturnDevRateMps = 0.0;
+            bReturnDevInitialized = false;
+        }
+        else
+        {
+            // Entering unified 35 m frame on C0: if already aligned on the planned racing line
+            // (|ActualOff| <= UnifiedCenterlineReleaseErrM), lock ReturnDevM = 0 for strictly 0.000 m
+            // phase lag across rapid S-bends; if offset (e.g. standing-start grid), seed ReturnDevM
+            // smoothly from actual position so we never snap sideways into adjacent grid columns!
+            const double ActualOffNowM = ((Position - Here.Point) | Right(Here.Tangent)) * .01;
+            const double SeedBound = FMath::Max(HereSafeCenterBound, FMath::Abs(HerePlanOffInterpM));
+            if (FMath::Abs(ActualOffNowM) <= LateralControlCalibration::UnifiedCenterlineReleaseErrM)
+            {
+                CurrentTrackLateralM = HerePlanOffInterpM;
+                ReturnDevM = 0.0;
+            }
+            else
+            {
+                CurrentTrackLateralM = FMath::Clamp(HerePlanOffInterpM + ActualOffNowM, -SeedBound, SeedBound);
+                ReturnDevM = CurrentTrackLateralM - HerePlanOffInterpM;
+            }
+            ReturnDevRateMps = 0.0;
+            bReturnDevInitialized = true;
+        }
         bTrackingCenterlineLat = true;
         PrevHerePlanOffM = HerePlanOffInterpM;
         bHasPrevHerePlanOff = true;
@@ -2204,6 +2240,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double HerePlanOffM = HerePlanOffInterpM;
         const double HereSafeCenterBound = ComputeHereSafeCenterBoundM();
         bCenterlineActive = true;
+        bReturnDevInitialized = false;
         DesiredCenterLatM = FMath::Clamp(ActiveRacecraft.TargetTrackLateralM, -HereSafeCenterBound, HereSafeCenterBound);
         if (ActiveRacecraft.bHasQuinticPoly && ActiveRacecraft.QuinticPoly.LengthM >= 5.0)
         {
@@ -2283,21 +2320,44 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
         if (FMath::Abs(TargetLateralOffsetM) < 0.05)
         {
-            const double ErrFromPlanM = CurrentTrackLateralM - HerePlanOffM;
+            // Deviation-Frame Critically-Damped Return Tracker (Item 329 Wave 4B):
+            // Track e(t) = n(t) - n_plan(s(t)) with e_ddot = -w^2*e - 2*w*e_dot and
+            // n_cmd = clamp(n_plan(s(t)) + e(t), -W_safe, +W_safe).
+            // - On pure C0 (e == 0, e_dot == 0): CurrentTrackLateralM = HerePlanOffInterpM directly
+            //   every tick -> strictly 0.000 m phase lag through Eau Rouge / Maggotts / Becketts / Spoon!
+            // - On maneuver exit (!bReturnDevInitialized): seamlessly initialized from
+            //   (CurrentTrackLateralM - HerePlanOffInterpM, ExitingCenterVelMps - HerePlanOffRateMps)
+            //   so position and velocity remain C^1/C^2 continuous with zero stale shove-off!
+            bHasActiveExecQuintic = false;
+            bActiveExecQuinticIsReturn = false;
+            const double SafeVRet = FMath::Max(6.0, V);
+            if (!bReturnDevInitialized)
+            {
+                ReturnDevM = CurrentTrackLateralM - HerePlanOffM;
+                const double ExitingCenterVelMps = FMath::Clamp(
+                    LastActiveQuinticSlope * SafeVRet,
+                    -LateralOffsetBlendRateMps, LateralOffsetBlendRateMps);
+                ReturnDevRateMps = FMath::Clamp(
+                    ExitingCenterVelMps - HerePlanOffRateMps,
+                    -LateralOffsetBlendRateMps, LateralOffsetBlendRateMps);
+                bReturnDevInitialized = true;
+            }
+
             const double ReleaseThreshM = bKeepUnifiedFrameAlive
                 ? LateralControlCalibration::UnifiedCenterlineReleaseErrM
                 : LateralControlCalibration::CenterlineReturnBridgeThreshM;
-            const bool bCrossedOntoPlan = (ErrFromPlanM * ActualOffFromLineM <= 0.0)
+            const bool bCrossedOntoPlan = (FMath::Abs(ReturnDevM) > 1.e-6)
+                && (ReturnDevM * ActualOffFromLineM <= 0.0)
                 && (FMath::Abs(ActualOffFromLineM) <= 0.65);
 
-            if (FMath::Abs(ErrFromPlanM) <= ReleaseThreshM || bCrossedOntoPlan)
+            if (FMath::Abs(ReturnDevM) <= ReleaseThreshM || bCrossedOntoPlan)
             {
+                ReturnDevM = 0.0;
+                ReturnDevRateMps = 0.0;
                 CurrentTrackLateralM = HerePlanOffM;
                 CurrentLateralOffsetM = 0.0;
                 LastActiveQuinticSlope = 0.0;
                 LastActiveQuinticCurvInvM = 0.0;
-                bHasActiveExecQuintic = false;
-                bActiveExecQuinticIsReturn = false;
                 if (bKeepUnifiedFrameAlive)
                 {
                     bCenterlineActive = true;
@@ -2306,65 +2366,63 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
                 else
                 {
                     bTrackingCenterlineLat = false;
+                    bReturnDevInitialized = false;
                 }
             }
             else
             {
-                // Critically-damped (zeta = 1.0) C^2 track-centerline return directly toward HerePlanOffM
-                // (Item 329 Wave 4): works strictly in track-centerline coordinates so rapid racing-line
-                // swings (La Source, Vale, Becketts, Rivage) NEVER shove the car sideways with stale relative
-                // offset, while preserving continuous position, slope, curvature, and smooth FfWeight!
-                bHasActiveExecQuintic = false;
-                bActiveExecQuinticIsReturn = false;
-                const double BridgeTargetLatM = FMath::Clamp(HerePlanOffM, -HereSafeCenterBound, HereSafeCenterBound);
-                double ClampedNow = FMath::Clamp(CurrentTrackLateralM, -HereSafeCenterBound, HereSafeCenterBound);
-                const double HereAheadKBridge = FMath::Max(
-                    FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 0.0)),
-                    FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 30.0)));
-                const double BridgeHairpinBlend = TourAI::SmoothStepRange(
-                    LateralControlCalibration::HairpinCurvatureThresholdInvM,
-                    LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, HereAheadKBridge);
-                const double RawPlanErrM = ClampedNow - HerePlanOffM;
-                if (BridgeHairpinBlend > 1.e-4
-                    && RawPlanErrM * CurrentLateralOffsetM > 0.0
-                    && FMath::Abs(RawPlanErrM) > FMath::Abs(CurrentLateralOffsetM))
+                // When the planned racing line sweeps TOWARD our current centerline position
+                // (ReturnDevM * DeltaPlanOffM > 0, e.g. Spa La Source Item 250 P1C or Suzuka T1 launch),
+                // absorb that approach into ReturnDevM rather than dragging the car sideways away from
+                // its own lane (zero shove into adjacent cars and zero return-bridge overshoot!).
+                if (bHasPrevHerePlanOff)
                 {
-                    const double TargetTrackM = FMath::Clamp(HerePlanOffM + CurrentLateralOffsetM, -HereSafeCenterBound, HereSafeCenterBound);
-                    const double ExtraStepM = MaxOffsetStep * BridgeHairpinBlend;
-                    ClampedNow = FMath::Clamp(
-                        ClampedNow + FMath::Clamp(TargetTrackM - ClampedNow, -ExtraStepM, ExtraStepM),
-                        -HereSafeCenterBound, HereSafeCenterBound);
+                    const double DeltaPlanOffM = HerePlanOffM - PrevHerePlanOffM;
+                    if (ReturnDevM * DeltaPlanOffM > 0.0)
+                    {
+                        const double AbsorbedDevM = ReturnDevM - DeltaPlanOffM;
+                        ReturnDevM = (AbsorbedDevM * ReturnDevM <= 0.0) ? 0.0 : AbsorbedDevM;
+                    }
                 }
-                const double PrevBridgeErrM = ClampedNow - BridgeTargetLatM;
-                const double ActualCenterLatNow = HerePlanOffM + ActualOffFromLineM;
-                if (FMath::Abs(ActualCenterLatNow - BridgeTargetLatM) < FMath::Abs(PrevBridgeErrM)
-                    && (ActualCenterLatNow - BridgeTargetLatM) * PrevBridgeErrM > 0.0)
+                // If the vehicle is physically already closer to the racing line on the same side,
+                // contract ReturnDevM inward so we never hold stale artificial offset.
+                if (FMath::Abs(ActualOffFromLineM) < FMath::Abs(ReturnDevM)
+                    && (ActualOffFromLineM * ReturnDevM > 0.0))
                 {
-                    ClampedNow = FMath::Clamp(ActualCenterLatNow, -HereSafeCenterBound, HereSafeCenterBound);
+                    ReturnDevM = ActualOffFromLineM;
                 }
-                // Critically damped 2nd-order step (a = w^2 * (target - x) - 2*w*v), velocity bounded by BlendRateMps.
-                const double SafeVRet = FMath::Max(6.0, V);
-                const double CurVelCL = FMath::Clamp(LastActiveQuinticSlope * SafeVRet, -LateralOffsetBlendRateMps, LateralOffsetBlendRateMps);
+
+                // Critically-damped (zeta = 1.0) deviation dynamics: e_ddot = -w^2 * e - 2 * w * e_dot.
                 const double Omega = LateralControlCalibration::CenterlineReturnOmegaPerS;
-                const double AccCL = FMath::Clamp(
-                    Omega * Omega * (BridgeTargetLatM - ClampedNow) - 2.0 * Omega * CurVelCL,
+                const double AccDev = FMath::Clamp(
+                    -(Omega * Omega) * ReturnDevM - 2.0 * Omega * ReturnDevRateMps,
                     -LateralControlCalibration::CenterlineReturnMaxAccelMps2,
                     LateralControlCalibration::CenterlineReturnMaxAccelMps2);
-                const double NewVelCL = FMath::Clamp(CurVelCL + AccCL * SafeDt, -LateralOffsetBlendRateMps, LateralOffsetBlendRateMps);
-                // Ensure monotonic progress toward BridgeTargetLatM (never stalls on tiny residuals).
-                const double MinStepM = FMath::Sign(BridgeTargetLatM - ClampedNow)
-                    * FMath::Min(FMath::Abs(BridgeTargetLatM - ClampedNow), MaxOffsetStep * 0.65);
-                const double DampedStepM = FMath::Clamp(NewVelCL * SafeDt, -MaxOffsetStep, MaxOffsetStep);
-                const double StepCLM = (DampedStepM * (BridgeTargetLatM - ClampedNow) > 0.0 && FMath::Abs(DampedStepM) >= FMath::Abs(MinStepM))
-                    ? DampedStepM : MinStepM;
+                ReturnDevRateMps = FMath::Clamp(
+                    ReturnDevRateMps + AccDev * SafeDt,
+                    -LateralOffsetBlendRateMps, LateralOffsetBlendRateMps);
 
-                CurrentTrackLateralM = FMath::Clamp(ClampedNow + StepCLM, -HereSafeCenterBound, HereSafeCenterBound);
-                DesiredCenterLatM = BridgeTargetLatM;
-                const double PostBridgeErrM = CurrentTrackLateralM - BridgeTargetLatM;
-                if ((PrevBridgeErrM * PostBridgeErrM <= 0.0) || (FMath::Abs(PostBridgeErrM) <= ReleaseThreshM))
+                const double PrevDevM = ReturnDevM;
+                const double DampedStepM = FMath::Clamp(ReturnDevRateMps * SafeDt, -MaxOffsetStep, MaxOffsetStep);
+                const double MinContractStepM = -FMath::Sign(PrevDevM)
+                    * FMath::Min(FMath::Abs(PrevDevM), MaxOffsetStep * 0.65);
+                const double ChosenDevStepM = (DampedStepM * PrevDevM < 0.0 && FMath::Abs(DampedStepM) >= FMath::Abs(MinContractStepM))
+                    ? DampedStepM : MinContractStepM;
+                double NextDevM = PrevDevM + ChosenDevStepM;
+
+                // Enforce track-edge clamp on n_cmd = clamp(n_plan(s) + e(t), -W_safe, +W_safe)
+                // and back-clamp e(t) so corner swings can never shove a returning car off-track!
+                const double CmdBoundM = FMath::Max(HereSafeCenterBound, FMath::Abs(HerePlanOffM));
+                const double CmdCenterLatM = FMath::Clamp(HerePlanOffM + NextDevM, -CmdBoundM, CmdBoundM);
+                NextDevM = CmdCenterLatM - HerePlanOffM;
+                DesiredCenterLatM = HerePlanOffM;
+
+                if ((PrevDevM * NextDevM <= 0.0) || (FMath::Abs(NextDevM) <= ReleaseThreshM))
                 {
-                    CurrentTrackLateralM = BridgeTargetLatM;
-                    CurrentLateralOffsetM = BridgeTargetLatM - HerePlanOffM;
+                    ReturnDevM = 0.0;
+                    ReturnDevRateMps = 0.0;
+                    CurrentTrackLateralM = HerePlanOffM;
+                    CurrentLateralOffsetM = 0.0;
                     LastActiveQuinticSlope = 0.0;
                     LastActiveQuinticCurvInvM = 0.0;
                     if (bKeepUnifiedFrameAlive)
@@ -2375,18 +2433,24 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
                     else
                     {
                         bTrackingCenterlineLat = false;
+                        bReturnDevInitialized = false;
                     }
                 }
                 else
                 {
-                    CurrentLateralOffsetM = CurrentTrackLateralM - HerePlanOffM;
-                    ReturnTrackSlopeFf = FMath::Clamp(NewVelCL / SafeVRet,
+                    ReturnDevM = NextDevM;
+                    CurrentTrackLateralM = CmdCenterLatM;
+                    CurrentLateralOffsetM = ReturnDevM;
+                    ReturnTrackSlopeFf = FMath::Clamp(ReturnDevRateMps / SafeVRet,
                         -LateralControlCalibration::QuinticMaxSlopeFeedforward,
                         LateralControlCalibration::QuinticMaxSlopeFeedforward);
-                    ReturnTrackCurvFfInvM = FMath::Clamp(AccCL / (SafeVRet * SafeVRet),
+                    ReturnTrackCurvFfInvM = FMath::Clamp(AccDev / (SafeVRet * SafeVRet),
                         -LateralControlCalibration::QuinticMaxCurvFeedforwardInvM,
                         LateralControlCalibration::QuinticMaxCurvFeedforwardInvM);
-                    LastActiveQuinticSlope = ReturnTrackSlopeFf;
+                    LastActiveQuinticSlope = FMath::Clamp(
+                        (HerePlanOffRateMps + ReturnDevRateMps) / SafeVRet,
+                        -LateralControlCalibration::QuinticMaxSlopeFeedforward,
+                        LateralControlCalibration::QuinticMaxSlopeFeedforward);
                     LastActiveQuinticCurvInvM = ReturnTrackCurvFfInvM;
                     bCenterlineActive = true;
                     bUnifiedReturningToC0 = true;
@@ -2405,6 +2469,9 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             LastActiveQuinticCurvInvM = 0.0;
             bHasActiveExecQuintic = false;
             bActiveExecQuinticIsReturn = false;
+            ReturnDevM = 0.0;
+            ReturnDevRateMps = 0.0;
+            bReturnDevInitialized = false;
             PrevHerePlanOffM = HerePlanOffM;
             bHasPrevHerePlanOff = true;
             if (!bKeepUnifiedFrameAlive)
@@ -2418,6 +2485,9 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         // Pure clean-air solo / distant relative-offset path (0.000 s/lap solo impact).
         bHasActiveExecQuintic = false;
         bActiveExecQuinticIsReturn = false;
+        ReturnDevM = 0.0;
+        ReturnDevRateMps = 0.0;
+        bReturnDevInitialized = false;
         if (!bHasDriven && ActiveRacecraft.bActive)
         {
             const double ActualOffFromLineM = ((Position - Here.Point) | Right(Here.Tangent)) * .01;
@@ -2499,9 +2569,39 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
                 HalfW, Car.HalfWidth, LookRacecraftMarginM);
             if (bUnifiedReturningToC0)
             {
-                // Track-centerline return aim directly at CurrentTrackLateralM (clamped inside LookSafeBound):
-                // matches Item 250 P1C zero-overshoot centerline bridge without stale relative-offset shove!
-                const double ClampedLookCenterLat = FMath::Clamp(CurrentTrackLateralM + WanderM, -LookSafeBound, LookSafeBound);
+                // Closed-form critically-damped deviation lookahead e(t_look) = (e0 + (e_dot0 + w*e0)*t)*exp(-w*t).
+                // When releasing back to solo racing line (!bKeepUnifiedFrameAlive) while PlanOff sweeps toward
+                // our centerline lane (e.g. Spa La Source Item 250 P1C bridge), hold CurrentTrackLateralM so
+                // overshoot stays <= 0.15 m; inside close packs (bKeepUnifiedFrameAlive), all cars share the
+                // exact PlanOff + ELookM lookahead frame with zero column divergence or corner lag!
+                const double Omega = LateralControlCalibration::CenterlineReturnOmegaPerS;
+                const double TLookS = FMath::Clamp(LookM / FMath::Max(6.0, V), 0.05, LateralControlCalibration::CenterlineReturnLookMaxS);
+                const double ExpW = FMath::Exp(-Omega * TLookS);
+                double ELookM = (ReturnDevM + (ReturnDevRateMps + Omega * ReturnDevM) * TLookS) * ExpW;
+                if (ELookM * ReturnDevM <= 0.0) ELookM = 0.0;
+                else if (FMath::Abs(ELookM) > FMath::Abs(ReturnDevM)) ELookM = ReturnDevM;
+                const double PlanSwingToLookM = PlanOff - HerePlanOffInterpM;
+                double TargetLookCenterLatM = PlanOff + ELookM;
+                if (!bKeepUnifiedFrameAlive && (ReturnDevM * PlanSwingToLookM > 0.0))
+                {
+                    TargetLookCenterLatM = CurrentTrackLateralM;
+                }
+                else if (ReturnDevM * PlanSwingToLookM > 0.0)
+                {
+                    const double RemainingGapAtLookM = ReturnDevM - PlanSwingToLookM;
+                    if (RemainingGapAtLookM * ReturnDevM <= 0.0)
+                    {
+                        TargetLookCenterLatM = PlanOff;
+                    }
+                    else
+                    {
+                        const double ClampedELook = FMath::Sign(ReturnDevM)
+                            * FMath::Min(FMath::Abs(ELookM), FMath::Abs(RemainingGapAtLookM));
+                        TargetLookCenterLatM = PlanOff + ClampedELook;
+                    }
+                }
+                const double LookClampBound = FMath::Max(LookSafeBound, FMath::Abs(PlanOff));
+                const double ClampedLookCenterLat = FMath::Clamp(TargetLookCenterLatM + WanderM, -LookClampBound, LookClampBound);
                 AppliedOffsetM = ClampedLookCenterLat - PlanOff;
             }
             else if (bCommandingOffLineCorridor && bUseQuinticExec)
@@ -2714,10 +2814,16 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double LatShiftErrM = bCenterlineActive
             ? FMath::Abs(DesiredCenterLatM - CurrentTrackLateralM)
             : FMath::Abs(TargetLateralOffsetM - CurrentLateralOffsetM);
-        const double OffsetShiftBlend = FMath::Max(FMath::Clamp(LatShiftErrM / 1.0, 0., 1.), GuardFfFade);
-        FfWeight = FMath::Lerp(
-            LateralControlCalibration::CleanCornerFeedforwardWeight,
-            LateralControlCalibration::LaneChangeFeedforwardWeight, OffsetShiftBlend);
+        // Gentle wake/relative offsets (<= 1.25 m) preserve smooth curvature feedforward (>= 0.52)
+        // instead of dropping 0.58 -> 0.15 abruptly at high-speed corner turn-in (Item 329 Wave 4B).
+        const bool bGentleRelOffset = !bCenterlineActive && (FMath::Abs(TargetLateralOffsetM) <= 1.25);
+        const double TargetRelFf = bGentleRelOffset
+            ? LateralControlCalibration::QuinticLaneChangeFeedforwardWeight
+            : LateralControlCalibration::LaneChangeFeedforwardWeight;
+        const double OffsetShiftBlend = FMath::Clamp(LatShiftErrM / 1.0, 0., 1.);
+        const double BaseRelFf = FMath::Lerp(
+            LateralControlCalibration::CleanCornerFeedforwardWeight, TargetRelFf, OffsetShiftBlend);
+        FfWeight = FMath::Lerp(BaseRelFf, LateralControlCalibration::LaneChangeFeedforwardWeight, GuardFfFade);
     }
     LastAppliedFfWeight = FfWeight;
     const double PursuitAngleRad = FMath::Atan(WheelbaseM * KPursuit);

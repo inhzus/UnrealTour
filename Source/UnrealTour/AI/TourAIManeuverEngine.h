@@ -70,6 +70,8 @@ namespace TourAI
         double LeadPlanSpeedMps = 0.0;
         double EgoPlanSpeedMps = 0.0;
         double LeadApexFloorMps = 0.0;
+        // [Physical] m/s: Unclamped upcoming corner apex reference speed (for inline hairpin crawl floor).
+        double CornerApexRefMps = 0.0;
         // [Physical] m/s^2: Ego vehicle-specific peak braking capacity Car.BrakeCapacityN(V)/Car.Mass * 0.94
         // (<= 0 falls back to legacy synthetic curve for unit tests without a vehicle envelope).
         double EgoPeakBrakeDecelMps2 = 0.0;

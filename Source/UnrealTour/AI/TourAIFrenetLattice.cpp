@@ -1233,7 +1233,11 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         }
 
         // --- C6: CleanAirWakeEscape ---
-        if (Horizon.bDirtyAirEscapeActive && Input.TrackPreview && !bLap1HairpinSurvival)
+        // Guard against high-G corner turn-in & aero sweepers (Maggotts, Pouhon, 130R):
+        // Wave 4's physical DirtyAirCornerSpeedScale smoothly trims cornering speed on C0
+        // without pushing cars toward the outside grass or dropping curvature feedforward at 230 kph!
+        if (Horizon.bDirtyAirEscapeActive && Input.TrackPreview && !bLap1HairpinSurvival
+            && !bHighGCornerEntryGuard && !bHardSweeperBlock)
         {
             const double EscapeLat = FMath::Clamp(
                 Input.PlannedLineLatM + Horizon.DirtyAirEscapeOffsetM, -SafeHalfW, SafeHalfW);

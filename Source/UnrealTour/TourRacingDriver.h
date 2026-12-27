@@ -425,6 +425,9 @@ private:
     double ActiveExecQuinticTargetLatM = 0.;
     bool bHasActiveExecQuintic = false;
     bool bActiveExecQuinticIsReturn = false;
+    double ReturnDevM = 0.;
+    double ReturnDevRateMps = 0.;
+    bool bReturnDevInitialized = false;
     double LastAppliedFfWeight = 0.58;
     double LastQuinticCurvFfInvM = 0.;
     double LateralOffsetBlendRateMps = 2.5;
@@ -535,11 +538,13 @@ namespace LateralControlCalibration
     inline constexpr double QuinticReturnMinLenM = 22.0;                  // m: minimum smooth C^2 return-to-line horizon
     inline constexpr double QuinticReturnMaxLenM = 75.0;                  // m: maximum smooth C^2 return-to-line horizon
     inline constexpr double QuinticReturnTimeS = 1.15;                    // s: time-scaled return-to-line transition length
-    // [Control-Theory] Critically-damped (zeta = 1.0) C^2 track-centerline return-to-C0 gains (Item 329 Wave 4):
-    // Tracks rapidly moving HerePlanOffM(s) directly in track-centerline coordinates with zero overshoot
-    // and zero stale relative-offset shove-off across hairpins/chicanes (La Source, Vale, Becketts, Rivage).
+    // [Control-Theory] Critically-damped (zeta = 1.0) C^2 deviation-frame return-to-C0 gains (Item 329 Wave 4B):
+    // Tracks deviation e(t) = n(t) - n_plan(s(t)) with e_ddot = -w^2*e - 2*w*e_dot so pure C0 cars have
+    // strictly 0.000 m phase lag through rapid S-bends (Eau Rouge, Maggotts/Becketts, Spoon) while maneuver
+    // exit decays smoothly inside legal track edges with zero overshoot and zero stale shove-off.
     inline constexpr double CenterlineReturnOmegaPerS = 3.20;             // rad/s: critically-damped natural frequency
     inline constexpr double CenterlineReturnMaxAccelMps2 = 10.0;          // m/s^2: C^2 lateral acceleration cap during return
+    inline constexpr double CenterlineReturnLookMaxS = 0.45;              // s: max lookahead decay horizon for closed-form e_look(t)
 }
 
 // Named SI calibration constants for physical mid-corner dirty-air cornering speed budget (Item 329 Wave 4).

@@ -2848,6 +2848,42 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             }
             TestTrue(TEXT("AI4-18B(iii): Releases unified centerline frame cleanly once rival > 45 m and settled on C0"),
                 !UniDrv.IsTrackingCenterlineLat());
+
+            // (iv) Wave 4B: Pure C0 inside unified 35 m frame across rapidly swinging Maggotts/Becketts S-bend
+            //      (s = 3380..3520 m, 230 kph -> |d(PlanOff)/dt| > 10 m/s) MUST maintain strictly 0.000 m phase lag!
+            TourDrive::FRacingDriver SwDrv;
+            SwDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            double MaxC0PhaseLagM = 0.0;
+            bool bAllUnified = true;
+            double MaxPlanSwingM = 0.0;
+            double FirstPlanLatM = 0.0;
+            for (int32 K = 0; K < 45; ++K)
+            {
+                const double StationCm = (3380.0 + double(K) * (62.0 / 60.0)) * 100.0;
+                const FVector2D SwPos = SwDrv.Line.At(StationCm);
+                const FVector2D SwFwd = (SwDrv.Line.At(StationCm + 200.0) - SwDrv.Line.At(StationCm - 200.0)).GetSafeNormal();
+                const int32 SwEdge = SwDrv.Line.SampleIndex(StationCm);
+                const int32 SwNext = (SwEdge + 1) % SwDrv.SharedPlan.Samples.Num();
+                const double SegCm = SwDrv.Line.Stations[SwEdge + 1] - SwDrv.Line.Stations[SwEdge];
+                const double Frac = FMath::Clamp((StationCm - SwDrv.Line.Stations[SwEdge]) / FMath::Max(1.0, SegCm), 0.0, 1.0);
+                const double InterpPlanM = FMath::Lerp(
+                    SwDrv.SharedPlan.Samples[SwEdge].LateralOffsetM,
+                    SwDrv.SharedPlan.Samples[SwNext].LateralOffsetM, Frac);
+                if (K == 0) FirstPlanLatM = InterpPlanM;
+                MaxPlanSwingM = FMath::Max(MaxPlanSwingM, FMath::Abs(InterpPlanM - FirstPlanLatM));
+
+                TourDrive::FRacecraftInput SwC0;
+                SwC0.bActive = true; SwC0.bUseTrackCenterlineLat = false;
+                SwC0.TargetTrackLateralM = InterpPlanM; SwC0.LateralOffsetM = 0.0;
+                SwC0.NearestRivalGapM = 18.0;
+                SwDrv.SetRacecraftInput(SwC0);
+                SwDrv.Drive(1.0 / 60.0, SwEdge, SwPos, SwFwd, SwFwd * 62.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GoalKph);
+                bAllUnified = bAllUnified && SwDrv.IsTrackingCenterlineLat();
+                MaxC0PhaseLagM = FMath::Max(MaxC0PhaseLagM, FMath::Abs(SwDrv.GetCurrentTrackLateralM() - InterpPlanM));
+            }
+            TestTrue(FString::Printf(TEXT("AI4-18B(iv): Pure C0 in unified 35m frame has 0.000 m phase lag on rapidly swinging Maggotts/Becketts (maxLag=%.6f m, planSwing=%.2f m, unified=%d)"),
+                MaxC0PhaseLagM, MaxPlanSwingM, bAllUnified ? 1 : 0),
+                bAllUnified && MaxPlanSwingM >= 2.0 && MaxC0PhaseLagM < 1.e-4);
         }
 
         // 18C. Physical mid-corner dirty-air speed budget proof:
@@ -2961,6 +2997,55 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             TestTrue(FString::Printf(TEXT("AI4-18D(iii): La Source Lap 1 same-column lead (|dn|=0.15 m, gap=11.4 m) maintains smooth non-stall cap (hasFollow=%d, cap=%.1f m/s)"),
                 DecSame.DriverInput.bHasContinuousFollow ? 1 : 0, DecSame.DriverInput.LongitudinalSpeedCapMps),
                 DecSame.DriverInput.bHasContinuousFollow && DecSame.DriverInput.LongitudinalSpeedCapMps >= 18.0);
+
+            // (iv) Wave 4B: Multi-car inline hairpin crawl floor at Spa La Source (ApexRef = 19.5 m/s):
+            //      Once gap > 1.50 m (1.70 m) and lead car is rolling/exiting past apex (Accel = -0.3 m/s^2),
+            //      an 8-car inline chain MUST NOT cascade-stall below 0.65 * ApexRef (>= 0.68 * ApexRef = 13.26 m/s),
+            //      while gap <= 1.50 m (1.10 m) or hard braking (Accel = -6.0 m/s^2) retains full collision braking!
+            {
+                const double ApexRefMps = 19.5;
+                FContinuousFollowInput ChainIn;
+                ChainIn.GapArcM = 1.70;
+                ChainIn.HardBumperBufferM = 2.00;
+                ChainIn.AbsUpcomingK = 0.018;
+                ChainIn.CornerApproachWeight = 1.0;
+                ChainIn.CornerSeverity = 1.0;
+                ChainIn.CornerApexRefMps = ApexRefMps;
+                ChainIn.LeadApexFloorMps = 13.0;
+                ChainIn.bTightCornerMode = true;
+                ChainIn.bCompactPackStart = true;
+
+                // Simulate 6 stacked inline cars rolling through apex (lead at 14.0 m/s, Accel = -0.3 m/s^2)
+                double ChainV = 14.0;
+                double MinChainCapMps = 999.0;
+                for (int32 CarRank = 1; CarRank <= 6; ++CarRank)
+                {
+                    ChainIn.Ahead.SpeedMps = ChainV;
+                    ChainIn.Ahead.AccelMps2 = -0.3;
+                    ChainIn.Ahead.FilteredAccelMps2 = -0.3;
+                    ChainIn.Ahead.bHasFilteredAccel = true;
+                    ChainIn.Ego.SpeedMps = FMath::Max(13.0, ChainV);
+                    const FContinuousFollowOutput ChainOut = FTourAIManeuverEngine::EvaluateContinuousFollower(ChainIn);
+                    MinChainCapMps = FMath::Min(MinChainCapMps, ChainOut.SpeedEnvelopeMps);
+                    ChainV = FMath::Min(ChainV, ChainOut.SpeedEnvelopeMps);
+                }
+
+                // Verify collision safety is preserved when gap <= 1.50 m (1.0 m) OR lead hard-brakes (-6.0 m/s^2)
+                FContinuousFollowInput TightGapIn = ChainIn;
+                TightGapIn.GapArcM = 1.00;
+                TightGapIn.Ahead.SpeedMps = 11.0;
+                TightGapIn.Ahead.AccelMps2 = -6.0;
+                TightGapIn.Ahead.FilteredAccelMps2 = -6.0;
+                TightGapIn.Ego.SpeedMps = 14.0;
+                const FContinuousFollowOutput TightGapOut = FTourAIManeuverEngine::EvaluateContinuousFollower(TightGapIn);
+
+                TestTrue(FString::Printf(TEXT("AI4-18D(iv): Multi-car inline hairpin crawl floor prevents cascade below 0.65*ApexRef (minCap=%.2f >= %.2f m/s) while preserving emergency braking (tightCap=%.2f < 11.0, acc=%.2f < -2.0)"),
+                    MinChainCapMps, 0.68 * ApexRefMps, TightGapOut.SpeedEnvelopeMps, TightGapOut.AccelCmdMps2),
+                    MinChainCapMps >= 0.68 * ApexRefMps - 0.05
+                    && MinChainCapMps >= 0.65 * ApexRefMps
+                    && TightGapOut.SpeedEnvelopeMps < 11.0
+                    && TightGapOut.AccelCmdMps2 < -2.0);
+            }
         }
     }
 

@@ -436,6 +436,29 @@ namespace Unsprung
     // [Tuned] Minimum surface normal Z denominator for road-slope vertical
     // velocity projection -(n_x*v_x + n_y*v_y) / max(MinSlopeNormalZ, n_z).
     inline constexpr double MinSlopeNormalZ=0.20;         // dimensionless
+    // [Real/Estimated] Pneumatic vertical tire spring rate sensitivity to normalized
+    // inflation pressure deviation dp_i = (P - P_0) / P_0: K_z = K_z0 * (1 + k_pz * dp_i)
+    // (Pacejka/Milliken radial tire inflation law ~0.40-0.55; +0.30 bar on 1.86 bar
+    // slick firms vertical rate by +7.3% while keeping wheel-hop inside 10-15 Hz).
+    inline constexpr double PressureStiffnessSensitivity=0.45; // dimensionless
+    // [Tuned] Safety clamp bounds on pressure-coupled vertical tire rate multiplier.
+    inline constexpr double MinPressureStiffnessScale=0.75;    // dimensionless
+    inline constexpr double MaxPressureStiffnessScale=1.25;    // dimensionless
+
+    inline double PressureScaledTireRateNPerM(double PressureKPa, double NominalPressureKPa)
+    {
+        if (!FMath::IsFinite(PressureKPa) || !FMath::IsFinite(NominalPressureKPa)
+            || !(PressureKPa > 0.0) || !(NominalPressureKPa > 0.0))
+        {
+            return TireRateNPerM;
+        }
+        const double Dpi = FMath::Clamp((PressureKPa - NominalPressureKPa) / NominalPressureKPa, -0.50, 0.50);
+        const double Scale = FMath::Clamp(
+            1.0 + PressureStiffnessSensitivity * Dpi,
+            MinPressureStiffnessScale,
+            MaxPressureStiffnessScale);
+        return TireRateNPerM * Scale;
+    }
 }
 
 // Regularises the lateral slip denominator near rest. The explicit 30 Hz

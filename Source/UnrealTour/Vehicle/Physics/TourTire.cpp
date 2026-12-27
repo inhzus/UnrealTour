@@ -205,30 +205,73 @@ void UpdateThermalWear(FTireState& State, const FInputs& In, const FOutputs& Out
     const double Speed = FMath::Abs(FiniteOr(In.ForwardSpeed, 0.));
     const double Load = FMath::Max(0., FiniteOr(In.LoadN, 0.));
     const double Power = (Load > 0. && Out.GripN > 0.) ? FMath::Max(0., FiniteOr(Out.SlipPowerW, 0.)) : 0.;
+    const double Wetness = FMath::Clamp(FiniteOr(In.Wetness, 0.), 0., 1.);
+    const double RollingPowerW = (Load > 0.)
+        ? ((FMath::IsFinite(In.RollingPowerW) && In.RollingPowerW >= 0.)
+            ? In.RollingPowerW
+            : (SurfaceRollingResistance(In.Surface, Wetness, P) * Load * Speed))
+        : 0.;
 
     double Tt = FMath::Clamp(FiniteOr(State.TreadC, P.OptimalTempC), P.MinTreadC, P.MaxTreadC);
     double Tc = FMath::Clamp(FiniteOr(State.CarcassC, P.OptimalTempC), P.MinTreadC, P.MaxTreadC);
+    double Tg = FMath::Clamp(FiniteOr(State.GasRimC, Tc), P.MinTreadC, P.MaxTreadC);
     const double Ct = FMath::Max(P.TreadHeatCapacityJPerK, 100.);
     const double Cc = FMath::Max(P.CarcassHeatCapacityJPerK, 100.);
+    const double Cg = FMath::Max(P.GasRimHeatCapacityJPerK, 100.);
     const double KcoolT = FMath::Max(0., P.CoolBaseWPerK + P.CoolSpeedWPerKPerMps * Speed);
     const double KcoolC = FMath::Max(0., P.CarcassCoolWPerK + P.CarcassCoolSpeedWPerKPerMps * Speed);
     const double Ktc = FMath::Max(0., P.TreadCarcassWPerK);
-    const double Q_Tread = Power * FMath::Max(0., P.HeatFraction);
-    const double Q_Carcass = Power * FMath::Max(0., P.CarcassHeatFraction);
+    const double Kroad = FMath::Max(0., P.RoadConductionWPerK);
+    const double Kwet = (Wetness > 1.e-6)
+        ? (Wetness * FMath::Max(0., P.WetEvapCoolBaseWPerK + P.WetEvapCoolSpeedWPerKPerMps * Speed))
+        : 0.;
+    const double Q_Tread = Power * FMath::Max(0., P.HeatFraction)
+        + RollingPowerW * FMath::Max(0., P.RollingHysteresisTreadFraction);
+    const double Q_Carcass = Power * FMath::Max(0., P.CarcassHeatFraction)
+        + RollingPowerW * FMath::Max(0., P.RollingHysteresisCarcassFraction);
     const double Ambient = P.AmbientC;
+    const double DryRoadC = (FMath::IsFinite(In.RoadTempC) && In.RoadTempC > -500.)
+        ? FMath::Clamp(In.RoadTempC, P.MinTreadC, P.MaxTreadC)
+        : Ambient;
+    const double RoadC = (Wetness > 1.e-6)
+        ? FMath::Lerp(DryRoadC, DefaultWetRoadTempC, Wetness)
+        : DryRoadC;
+    const bool bRimCoupled = (P.BrakeToRimWPerK > 1.e-6) && FMath::IsFinite(In.BrakeRotorTempC) && (In.BrakeRotorTempC > -500.);
+    const double RotorC = bRimCoupled
+        ? FMath::Clamp(In.BrakeRotorTempC, P.MinTreadC, MaxBrakeRotorTempC)
+        : Tc;
+    const double KbrakeRim = bRimCoupled ? FMath::Max(0., P.BrakeToRimWPerK) : 0.;
+    const double KrimCarc = bRimCoupled ? FMath::Max(0., P.RimToCarcassWPerK) : 0.;
+    const double KcoolRim = bRimCoupled
+        ? FMath::Max(0., P.RimCoolBaseWPerK + P.RimCoolSpeedWPerKPerMps * Speed)
+        : 0.;
 
     const int32 SubSteps = FMath::Clamp(FMath::CeilToInt32(Dt / .05), 1, 256);
     const double H = Dt / double(SubSteps);
     for (int32 K = 0; K < SubSteps; ++K)
     {
         const double Exchange = Ktc * (Tt - Tc);
-        const double NextT = Tt + H * (Q_Tread - Exchange - KcoolT * (Tt - Ambient)) / Ct;
-        const double NextC = Tc + H * (Q_Carcass + Exchange - KcoolC * (Tc - Ambient)) / Cc;
+        const double RoadCool = (Kroad + Kwet) * (Tt - RoadC);
+        const double RimToCarc = bRimCoupled ? (KrimCarc * (Tg - Tc)) : 0.;
+        const double NextT = Tt + H * (Q_Tread - Exchange - KcoolT * (Tt - Ambient) - RoadCool) / Ct;
+        const double NextC = Tc + H * (Q_Carcass + Exchange + RimToCarc - KcoolC * (Tc - Ambient)) / Cc;
+        if (bRimCoupled)
+        {
+            const double BrakeToRim = KbrakeRim * (RotorC - Tg);
+            const double CoolRim = KcoolRim * (Tg - Ambient);
+            const double NextG = Tg + H * (BrakeToRim - RimToCarc - CoolRim) / Cg;
+            Tg = FMath::Clamp(FiniteOr(NextG, Ambient), P.MinTreadC, P.MaxTreadC);
+        }
+        else
+        {
+            Tg = FMath::Clamp(FiniteOr(NextC, Ambient), P.MinTreadC, P.MaxTreadC);
+        }
         Tt = FMath::Clamp(FiniteOr(NextT, Ambient), P.MinTreadC, P.MaxTreadC);
         Tc = FMath::Clamp(FiniteOr(NextC, Ambient), P.MinTreadC, P.MaxTreadC);
     }
     State.TreadC = Tt;
     State.CarcassC = Tc;
+    State.GasRimC = Tg;
 
     const double EnergyJ = Power * Dt;
     State.AccumulatedSlipEnergyJ += EnergyJ;
@@ -256,12 +299,13 @@ void UpdateThermalWear(FTireState& State, const FInputs& In, const FOutputs& Out
     }
 
     // [Source/Rationale] Ideal-gas hot tire pressure tracks bulk cavity gas
-    // temperature, which couples predominantly to the carcass/inner-liner (70%)
-    // with a smaller contribution from the outer tread surface (30%).
-    static constexpr double CavityGasCarcassWeight = .70;
-    const double GasTempC = CavityGasCarcassWeight * State.CarcassC + (1. - CavityGasCarcassWeight) * State.TreadC;
+    // temperature: rim/gas (55%) + carcass (45%) when brake-rotor rim coupling
+    // is active, or carcass (70%) + tread (30%) in legacy 2-node mode.
+    const double GasTempC = bRimCoupled
+        ? (CavityGasRimWeight * State.GasRimC + (1. - CavityGasRimWeight) * State.CarcassC)
+        : (CavityGasCarcassWeight * State.CarcassC + (1. - CavityGasCarcassWeight) * State.TreadC);
     const double ColdP = State.ColdPressureKPa > 0. ? State.ColdPressureKPa : P.ColdPressureKPa;
-    const double HotP = ColdP * (GasTempC + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
+    const double HotP = ColdP * (GasTempC + KelvinOffsetC) / FMath::Max(1., P.AmbientC + KelvinOffsetC);
     State.PressureKPa = FMath::Clamp(FiniteOr(HotP, ColdP), ColdP * .5, ColdP * 2.);
     State.LastThermalScale = ThermalGripScale(State.TreadC, P);
     State.LastWearScale = WearGripScale(State, P);
@@ -386,8 +430,9 @@ void InitState(FTireState& State, const FParams& P, double TreadC)
         ? FMath::Clamp(TreadC, P.MinTreadC, P.MaxTreadC)
         : FMath::Clamp(P.OptimalTempC - 5., P.ColdTempC, P.WindowHighC);
     State.CarcassC = State.TreadC;
+    State.GasRimC = State.TreadC;
     State.ColdPressureKPa = P.ColdPressureKPa;
-    State.PressureKPa = State.ColdPressureKPa * (State.TreadC + 273.15) / FMath::Max(1., P.AmbientC + 273.15);
+    State.PressureKPa = State.ColdPressureKPa * (State.TreadC + KelvinOffsetC) / FMath::Max(1., P.AmbientC + KelvinOffsetC);
     State.bInitialized = false;
     State.bWasHot = State.TreadC >= P.WindowLowC;
     State.LastThermalScale = ThermalGripScale(State.TreadC, P);

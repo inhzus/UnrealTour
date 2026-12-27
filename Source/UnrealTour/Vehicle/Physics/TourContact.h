@@ -1173,9 +1173,19 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     Vehicle->UnsprungInitialized[I]=true;
                 }
                 const double GravelBedBlend = FMath::Clamp(PatchInfo[I].GravelFraction, 0., 1.);
-                const double EffTireK = GravelBedBlend > 1.e-6
-                    ? FMath::Lerp(TireRateNPerM, TireRateNPerM * GravelBedStiffnessScale, GravelBedBlend)
+                const bool bUseGt3Press = Vehicle->Profile.bGT3() && Vehicle->bUseTireMF62;
+                const double LivePressureKPa = bUseGt3Press
+                    ? Vehicle->Thermal3Zone[I].PressureKPa
+                    : Vehicle->Tire[I].PressureKPa;
+                const double NomPressureKPa = bUseGt3Press
+                    ? ((I < 2) ? Vehicle->TireMF62Front.NominalPressureKPa : Vehicle->TireMF62Rear.NominalPressureKPa)
+                    : Vehicle->Params.PressureOptimalKPa;
+                const double BaseTireK = Vehicle->bThermal
+                    ? PressureScaledTireRateNPerM(LivePressureKPa, NomPressureKPa)
                     : TireRateNPerM;
+                const double EffTireK = GravelBedBlend > 1.e-6
+                    ? FMath::Lerp(BaseTireK, BaseTireK * GravelBedStiffnessScale, GravelBedBlend)
+                    : BaseTireK;
                 const double EffTireC = GravelBedBlend > 1.e-6
                     ? FMath::Lerp(TireDampNsPerM, TireDampNsPerM * GravelBedDampingScale, GravelBedBlend)
                     : TireDampNsPerM;

@@ -39,6 +39,18 @@ inline constexpr double PavedRunoffMuFraction = 0.95;    // dimensionless
 inline constexpr double PavedRunoffRolling = 0.014;      // dimensionless
 // [Estimated] Paved runoff lateral relaxation scale (matches asphalt carcass compliance).
 inline constexpr double PavedRunoffRelaxScale = 1.02;    // dimensionless
+// [Real] Dry asphalt surface temperature for tire contact-patch conduction (C).
+inline constexpr double DefaultDryRoadTempC = 35.0;      // C
+// [Real] Wet rain-cooled asphalt surface temperature for evaporative cooling (C).
+inline constexpr double DefaultWetRoadTempC = 22.0;      // C
+// [Real] Kelvin offset for ideal-gas hot tire pressure calculation (K).
+inline constexpr double KelvinOffsetC = 273.15;          // K
+// [Estimated] Cavity gas temperature weight on GasRimC when brake-rotor rim coupling is active.
+inline constexpr double CavityGasRimWeight = 0.55;       // dimensionless
+// [Estimated] Legacy cavity gas temperature weight on CarcassC when rim node is inactive.
+inline constexpr double CavityGasCarcassWeight = 0.70;   // dimensionless
+// [Real] Maximum physical brake rotor temperature clamp for radiant rim heating (C).
+inline constexpr double MaxBrakeRotorTempC = 1100.0;     // C
 
 // LateralPriority reproduces the production ABS/TCS stability contract: the
 // lateral force follows the slip-angle curve and longitudinal demand is capped
@@ -104,6 +116,16 @@ struct FParams
     double CarcassCoolWPerK = 4.;
     double CarcassCoolSpeedWPerKPerMps = .25;
     double TreadCarcassWPerK = 90.;
+    double RollingHysteresisTreadFraction = 0.;   // dimensionless, cyclic tread flex share of Crr*Fz*|V|
+    double RollingHysteresisCarcassFraction = 0.; // dimensionless, cyclic carcass flex share of Crr*Fz*|V|
+    double RoadConductionWPerK = 0.;              // W/K, contact-patch thermal conduction to road surface
+    double WetEvapCoolBaseWPerK = 12.;            // W/K, base wet-track evaporative cooling at Wetness == 1
+    double WetEvapCoolSpeedWPerKPerMps = 1.6;     // W/(K*m/s), speed-dependent spray cooling at Wetness == 1
+    double GasRimHeatCapacityJPerK = 2800.;       // J/K, wheel rim + cavity air thermal capacitance
+    double BrakeToRimWPerK = 0.;                  // W/K, brake rotor radiant/convective coupling into rim/gas (0 disables rim node)
+    double RimToCarcassWPerK = 12.;               // W/K, rim/gas thermal coupling into carcass inner liner
+    double RimCoolBaseWPerK = 1.5;                // W/K, wheel rim natural convective cooling to ambient
+    double RimCoolSpeedWPerKPerMps = .09;         // W/(K*m/s), wheel rim speed-dependent convective cooling
     double MaxTreadC = 260.;
     double MinTreadC = -20.;
 
@@ -127,8 +149,8 @@ struct FTireState
 {
     // Relaxation state. RelaxKappa / RelaxAlpha are the filtered slips.
     double RelaxKappa = 0., RelaxAlpha = 0.;
-    // Two-node thermal state, Celsius.
-    double TreadC = 85., CarcassC = 85.;
+    // Two-node tread/carcass + optional rim/gas thermal state, Celsius.
+    double TreadC = 85., CarcassC = 85., GasRimC = 85.;
     // Simplified deterministic condition state.
     double Wear = 0., Grain = 0.;
     int32 HeatCycles = 0;
@@ -156,6 +178,9 @@ struct FInputs
     double Wetness = 0.;      // 0..1 blends dry toward wet
     ESurface Surface = ESurface::DryAsphalt;
     double GripScale = 1.;
+    double BrakeRotorTempC = -1000.; // C, optional brake rotor temp for radiant rim heat (< -500 disables)
+    double RoadTempC = -1000.;       // C, optional road surface temp for conduction (< -500 uses AmbientC)
+    double RollingPowerW = -1.;      // W, optional explicit rolling power (< 0 derives Crr*LoadN*|V|)
 };
 
 struct FOutputs

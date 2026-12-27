@@ -95,6 +95,42 @@ namespace TourUltra
     inline constexpr double Su7CgHeightM=0.45;                    // m, SU7 Ultra floor-battery static chassis CG height
     inline constexpr double Su7FrontAeroBalance=0.40;             // dimensionless, SU7 Ultra 40/60 reference downforce split (CopFromFrontM=1.8m)
     inline constexpr double RecoveryMinGt3IdleRpm=1100.;          // rpm, minimum safe GT3 idle RPM on track recovery
+
+    // [Real/Estimated] Option A (P1-1) Xiaomi SU7 Ultra high-performance road-track semi-slick
+    // (Michelin Pilot Sport Cup 2 / Pirelli P Zero Trofeo RS 265/35ZR21 F & 305/30ZR21 R XL)
+    // thermal, brake-to-rim cavity gas, inflation pressure, and wear calibration:
+    inline constexpr double Su7TreadHeatCapacityJPerK=14000.;        // J/K, 6 mm road-track semi-slick outer tread thermal mass
+    inline constexpr double Su7CarcassHeatCapacityJPerK=30000.;      // J/K, heavy XL-load 21" EV carcass thermal mass (2,435 kg curb)
+    inline constexpr double Su7GasRimHeatCapacityJPerK=2800.;        // J/K, 21" forged rim + cavity gas thermal capacitance
+    inline constexpr double Su7HeatFraction=0.25;                    // dimensionless, tread frictional slip-power absorption share
+    inline constexpr double Su7CarcassHeatFraction=0.05;             // dimensionless, direct slip hysteresis share entering carcass
+    inline constexpr double Su7RollingHysteresisTreadFraction=0.22;  // dimensionless, cyclic tread compression/squirm rolling hysteresis share of Crr*Fz*|V|
+    inline constexpr double Su7RollingHysteresisCarcassFraction=0.18;// dimensionless, cyclic sidewall/belt rolling hysteresis share of Crr*Fz*|V|
+    inline constexpr double Su7CoolBaseWPerK=6.0;                    // W/K, base natural convective tread cooling
+    inline constexpr double Su7CoolSpeedWPerKPerMps=0.44;            // W/(K*m/s), speed-dependent shrouded wheel-arch tread convective cooling
+    inline constexpr double Su7RoadConductionWPerK=4.0;              // W/K, contact-patch thermal conduction to 35 C dry asphalt
+    inline constexpr double Su7CarcassCoolBaseWPerK=3.0;             // W/K, carcass natural convective cooling
+    inline constexpr double Su7CarcassCoolSpeedWPerKPerMps=0.12;     // W/(K*m/s), carcass speed-dependent wheel-well convective cooling
+    inline constexpr double Su7TreadCarcassWPerK=90.0;               // W/K, internal tread-to-carcass rubber conduction
+    inline constexpr double Su7BrakeToRimWPerK=1.6;                  // W/K, carbon-ceramic rotor radiant/convective coupling into 21" rim/gas
+    inline constexpr double Su7RimToCarcassWPerK=12.0;               // W/K, rim/gas cavity thermal coupling into carcass inner liner
+    inline constexpr double Su7RimCoolBaseWPerK=1.5;                 // W/K, 21" forged rim natural convective cooling to ambient
+    inline constexpr double Su7RimCoolSpeedWPerKPerMps=0.09;         // W/(K*m/s), 21" forged rim forced convective cooling
+    inline constexpr double Su7OptimalTempC=88.0;                    // C, road-track semi-slick optimal operating center
+    inline constexpr double Su7WindowLowC=72.0;                      // C, road-track semi-slick optimal window lower bound
+    inline constexpr double Su7WindowHighC=105.0;                    // C, road-track semi-slick optimal window upper bound
+    inline constexpr double Su7ColdGrip=0.80;                        // dimensionless, cold semi-slick grip floor at 20 C
+    inline constexpr double Su7HotGrip=0.79;                         // dimensionless, overheated semi-slick grip floor at 150 C
+    inline constexpr double Su7MaxTreadC=220.0;                      // C, physical tread temperature safety ceiling
+    inline constexpr double Su7WarmGridTempC=78.0;                   // C, warm-track grid start tread/carcass temp (heats into 82-96 C on Silverstone)
+    inline constexpr double Su7WarmGridGasRimTempC=74.0;             // C, warm-track rim/gas start temp (~2.52 bar grid -> ~2.60-2.68 bar hot)
+    inline constexpr double Su7ColdPressureKPa=215.0;                // kPa (2.15 bar / 31.2 psi cold fill at 25 C -> 2.55-2.70 bar hot running)
+    inline constexpr double Su7PressureOptimalKPa=260.0;             // kPa (2.60 bar / 37.7 psi hot track optimum for 2,435 kg XL semi-slick)
+    inline constexpr double Su7PressureGripSensitivity=1.4;          // dimensionless, quadratic hot-pressure grip sensitivity around 260 kPa optimum
+    inline constexpr double Su7WearRatePerMJ=0.002;                  // MJ^-1, road-track semi-slick stint wear rate
+    inline constexpr double Su7GrainColdRatePerMJ=0.05;              // MJ^-1, cold-graining accumulation rate below 72 C
+    inline constexpr double Su7GrainColdPowerW=1500.0;               // W, minimum slip power for cold graining
+    inline constexpr double Su7GrainRecoveryPerS=0.015;              // s^-1, graining scrub-off recovery rate in working window
     // [Tuned] Standstill speed below which coasting resets RelaxKappa directly to steady KappaTarget.
     inline constexpr double CoastRelaxResetSpeedMps=1.0;   // m/s, standstill coast relaxation reset ceiling
     // [Tuned] Progressive throttle pedal curve coefficients: Demand(p) = p * (Linear + Quadratic * p).
@@ -852,27 +888,38 @@ namespace TourUltra
         void Reset()
         {
             Params=TourTire::FParams();
-            // Production-calibrated tire thermal profile: flat 75-110 C grip
-            // window with slow heating/cooling preserves the straight-line
-            // envelope. Module defaults remain the more aggressive profile
-            // used by dedicated tire tests/benchmarks.
-            Params.HeatFraction=.05;
-            Params.CarcassHeatFraction=.03;
-            Params.TreadHeatCapacityJPerK=30000.;
-            Params.CarcassHeatCapacityJPerK=60000.;
-            Params.CoolBaseWPerK=2.;
-            Params.CoolSpeedWPerKPerMps=.28;
-            Params.CarcassCoolWPerK=1.;
-            Params.CarcassCoolSpeedWPerKPerMps=.05;
-            Params.TreadCarcassWPerK=25.;
-            Params.MaxTreadC=200.;
-            Params.PressureGripSensitivity=0.;
-            Params.ColdPressureKPa=250.;
-            Params.PressureOptimalKPa=250.;
-            Params.WearRatePerMJ=2.e-5;
-            Params.GrainColdRatePerMJ=4.e-4;
-            Params.GrainColdPowerW=100.;
-            Params.GrainRecoveryPerS=2.e-3;
+            // Option A (P1-1): Physically authentic road-track Michelin Pilot Sport Cup 2 /
+            // Pirelli P Zero Trofeo RS thermal, pressure, brake-to-rim & wear profile for SU7 Ultra.
+            Params.HeatFraction=Su7HeatFraction;
+            Params.CarcassHeatFraction=Su7CarcassHeatFraction;
+            Params.RollingHysteresisTreadFraction=Su7RollingHysteresisTreadFraction;
+            Params.RollingHysteresisCarcassFraction=Su7RollingHysteresisCarcassFraction;
+            Params.TreadHeatCapacityJPerK=Su7TreadHeatCapacityJPerK;
+            Params.CarcassHeatCapacityJPerK=Su7CarcassHeatCapacityJPerK;
+            Params.GasRimHeatCapacityJPerK=Su7GasRimHeatCapacityJPerK;
+            Params.CoolBaseWPerK=Su7CoolBaseWPerK;
+            Params.CoolSpeedWPerKPerMps=Su7CoolSpeedWPerKPerMps;
+            Params.RoadConductionWPerK=Su7RoadConductionWPerK;
+            Params.CarcassCoolWPerK=Su7CarcassCoolBaseWPerK;
+            Params.CarcassCoolSpeedWPerKPerMps=Su7CarcassCoolSpeedWPerKPerMps;
+            Params.TreadCarcassWPerK=Su7TreadCarcassWPerK;
+            Params.BrakeToRimWPerK=Su7BrakeToRimWPerK;
+            Params.RimToCarcassWPerK=Su7RimToCarcassWPerK;
+            Params.RimCoolBaseWPerK=Su7RimCoolBaseWPerK;
+            Params.RimCoolSpeedWPerKPerMps=Su7RimCoolSpeedWPerKPerMps;
+            Params.OptimalTempC=Su7OptimalTempC;
+            Params.WindowLowC=Su7WindowLowC;
+            Params.WindowHighC=Su7WindowHighC;
+            Params.ColdGrip=Su7ColdGrip;
+            Params.HotGrip=Su7HotGrip;
+            Params.MaxTreadC=Su7MaxTreadC;
+            Params.PressureGripSensitivity=Su7PressureGripSensitivity;
+            Params.ColdPressureKPa=Su7ColdPressureKPa;
+            Params.PressureOptimalKPa=Su7PressureOptimalKPa;
+            Params.WearRatePerMJ=Su7WearRatePerMJ;
+            Params.GrainColdRatePerMJ=Su7GrainColdRatePerMJ;
+            Params.GrainColdPowerW=Su7GrainColdPowerW;
+            Params.GrainRecoveryPerS=Su7GrainRecoveryPerS;
             Params.HeatCycleWear=0.;
             Params.HeatCycleGripLoss=0.;
             // Slightly shorter longitudinal relaxation keeps the calibrated
@@ -937,7 +984,15 @@ namespace TourUltra
             ActiveLateralGripScale=1.016;
             FrontLoadRefN=0.;
             RearLoadRefN=0.;
-            for (auto& T : Tire) TourTire::InitState(T,Params);
+            for (auto& T : Tire)
+            {
+                TourTire::InitState(T,Params,Su7WarmGridTempC);
+                T.GasRimC=Su7WarmGridGasRimTempC;
+                const double InitGasC=TourTire::CavityGasRimWeight*T.GasRimC
+                    +(1.-TourTire::CavityGasRimWeight)*T.CarcassC;
+                T.PressureKPa=T.ColdPressureKPa*(InitGasC+TourTire::KelvinOffsetC)
+                    /FMath::Max(1.,Params.AmbientC+TourTire::KelvinOffsetC);
+            }
             BrakeSpec=bBrakeV2 ? TourBrakes::FBrakeSpec() : TourBrakes::FBrakeSpec::ProductionCompat();
             if (bBrakeV2)
             {
@@ -1014,25 +1069,21 @@ namespace TourUltra
                 static constexpr double Gt3StaticWheelLoadRefN=3200.;    // N, average per-wheel reference load (planner)
                 static constexpr double Gt3FrontLoadRefN=2915.;          // N, 305/645-18 front slick design load ref
                 static constexpr double Gt3RearLoadRefN=3725.;           // N, 325/705-18 wider rear slick design load ref
-                // [Real/Estimated] Pirelli P Zero DHE GT3 slick multi-lap stint thermal,
-                // pressure & wear model: operating window 72-102 C (peak 85 C), overheat
-                // falloff above 102 C down to 0.78 at 135 C; cold fill 155 kPa (~22.5 psi)
-                // rising to optimal hot 186 kPa (~27.0 psi); thin tread 3,800 J/K, carcass
-                // 14,500 J/K; progressive stint wear 0.0045 / MJ (~30-45 min sprint stint).
+                // [Real/Estimated] Pirelli P Zero DHE GT3 slick wear, graining & standalone
+                // 2-node fallback constants unified with TourTireMF62::Constants (P2-2):
+                // MF6.2 Thermal3Zone owns live GT3 temperatures, hot pressure & thermal grip;
+                // TourTire::Params carries aligned operating window, stint wear/graining, and
+                // standalone 2-node calibration for TourTire-only stint unit tests.
                 static constexpr double Gt3SlickLoadSlope=.104;          // dimensionless race-slick mu loss per LoadRefN overload (matches PirelliDheGT3)
-                static constexpr double Gt3TreadHeatCapacityJPerK=3800.; // J/K, race-slick outer tread thermal mass
-                static constexpr double Gt3CarcassHeatCapacityJPerK=14500.; // J/K, race-slick carcass thermal mass
-                static constexpr double Gt3HeatFraction=.060;            // dimensionless, race-slick tread slip-heat share (calibrated for DryMu 1.58 slip power so 72-102 C window holds)
-                static constexpr double Gt3CoolSpeedWPerKPerMps=.16;     // W/(K*(m/s)), race-slick convective airflow cooling rate (holds 75-95 C window on Silverstone)
-                static constexpr double Gt3OptimalTempC=85.;             // C, Pirelli DHE GT3 peak grip temp
-                static constexpr double Gt3WindowLowC=72.;               // C, operating window lower bound
-                static constexpr double Gt3WindowHighC=102.;             // C, operating window upper bound
-                static constexpr double Gt3HotTempC=135.;                // C, severe overheat grip floor temp
-                static constexpr double Gt3HotGrip=.78;                  // dimensionless, overheated grip fraction
-                static constexpr double Gt3ColdPressureKPa=155.;         // kPa (~22.5 psi cold fill at 25 C -> 186.2 kPa at 85 C)
-                static constexpr double Gt3PressureOptimalKPa=186.;      // kPa (~27.0 psi hot Pirelli GT3 target)
-                static constexpr double Gt3PressureGripSensitivity=1.6;  // dimensionless quadratic pressure sensitivity
-                static constexpr double Gt3WearRatePerMJ=.0045;          // wear fraction per MJ slip energy
+                static constexpr double Gt3TreadHeatCapacityJPerK=3800.; // J/K, standalone 2-node race-slick outer tread thermal mass
+                static constexpr double Gt3CarcassHeatCapacityJPerK=14500.; // J/K, standalone 2-node race-slick carcass thermal mass
+                static constexpr double Gt3HeatFraction=.060;            // dimensionless, standalone 2-node race-slick tread slip-heat share
+                static constexpr double Gt3CoolSpeedWPerKPerMps=.16;     // W/(K*(m/s)), standalone 2-node race-slick convective airflow cooling
+                static constexpr double Gt3PressureGripSensitivity=1.6;  // dimensionless, standalone 2-node quadratic pressure sensitivity (MF6.2 uses PPx4/PPy4)
+                static constexpr double Gt3WearRatePerMJ=.0045;          // wear fraction per MJ slip energy (~30-45 min sprint stint)
+                static constexpr double Gt3GrainColdRatePerMJ=4.e-4;     // wear/grain fraction per MJ below Gt3OptimalLowC
+                static constexpr double Gt3GrainColdPowerW=100.;         // W, minimum slip power for GT3 cold graining
+                static constexpr double Gt3GrainRecoveryPerS=2.e-3;      // s^-1, GT3 graining scrub-off inside working window
                 static constexpr double Gt3WarmGridTempC=78.;            // C, race-start tire-warmer grid temp
                 static constexpr double Gt3WarmGridGasRimTempC=72.;      // [Estimated] C, formation-lap rim/cavity temperature at 78 C tire-warmer start (~181 kPa cold->hot)
                 static constexpr double Gt3WarmGridBrakeTempC=110.;      // C (formation-lap warm cast-iron race brakes on grid)
@@ -1057,15 +1108,25 @@ namespace TourUltra
                 Params.CarcassHeatCapacityJPerK=Gt3CarcassHeatCapacityJPerK;
                 Params.HeatFraction=Gt3HeatFraction;
                 Params.CoolSpeedWPerKPerMps=Gt3CoolSpeedWPerKPerMps;
-                Params.OptimalTempC=Gt3OptimalTempC;
-                Params.WindowLowC=Gt3WindowLowC;
-                Params.WindowHighC=Gt3WindowHighC;
-                Params.HotTempC=Gt3HotTempC;
-                Params.HotGrip=Gt3HotGrip;
-                Params.ColdPressureKPa=Gt3ColdPressureKPa;
-                Params.PressureOptimalKPa=Gt3PressureOptimalKPa;
-                Params.PressureGripSensitivity=Gt3PressureGripSensitivity;
+                // P2-2: Unify GT3 TourTire graining/window/pressure fields directly with MF6.2 Thermal3Zone constants.
+                Params.OptimalTempC=TourTireMF62::Constants::Gt3PeakTempC;
+                Params.WindowLowC=TourTireMF62::Constants::Gt3OptimalLowC;
+                Params.WindowHighC=TourTireMF62::Constants::Gt3OptimalHighC;
+                Params.ColdTempC=TourTireMF62::Constants::ColdTempC;
+                Params.HotTempC=TourTireMF62::Constants::HotTempC;
+                Params.ColdGrip=TourTireMF62::Constants::ColdGrip;
+                Params.HotGrip=TourTireMF62::Constants::HotGrip;
+                Params.ColdPressureKPa=TourTireMF62::Constants::Gt3ColdPressureKPa;
+                Params.PressureOptimalKPa=TourTireMF62::Constants::Gt3NominalPressureKPa;
+                Params.PressureGripSensitivity=Gt3PressureGripSensitivity; // live MF6.2 uses PPx4/PPy4 directly
+                Params.BrakeToRimWPerK=0.;         // MF6.2 Thermal3Zone owns GT3 brake-to-rim heat
+                Params.RollingHysteresisTreadFraction=0.;
+                Params.RollingHysteresisCarcassFraction=0.;
+                Params.RoadConductionWPerK=0.;
                 Params.WearRatePerMJ=Gt3WearRatePerMJ;
+                Params.GrainColdRatePerMJ=Gt3GrainColdRatePerMJ;
+                Params.GrainColdPowerW=Gt3GrainColdPowerW;
+                Params.GrainRecoveryPerS=Gt3GrainRecoveryPerS;
                 for (auto& T : Tire) TourTire::InitState(T,Params,Gt3WarmGridTempC);
                 // Step 13: Enable Pacejka MF6.2 + over-peak pneumatic trail reversal + 3-zone thermal for GT3.
                 bUseTireMF62=true;
@@ -1322,12 +1383,33 @@ namespace TourUltra
             ActiveLateralGripScale=1.;
             BrakeSpec=TourBrakes::FBrakeSpec::ProductionCompat();
             TourBrakes::ResetState(BrakeState,BrakeSpec);
-            // Restore the calibrated road compound and disable the overhaul
-            // package so compat reproduces the pre-overhaul envelope.
+            // Restore the calibrated road compound and pre-overhaul flat thermal/pressure
+            // rollback parameters so compat reproduces the pre-overhaul envelope bit-exactly.
+            Params=TourTire::FParams();
+            Params.HeatFraction=.05;
+            Params.CarcassHeatFraction=.03;
+            Params.TreadHeatCapacityJPerK=30000.;
+            Params.CarcassHeatCapacityJPerK=60000.;
+            Params.CoolBaseWPerK=2.;
+            Params.CoolSpeedWPerKPerMps=.28;
+            Params.CarcassCoolWPerK=1.;
+            Params.CarcassCoolSpeedWPerKPerMps=.05;
+            Params.TreadCarcassWPerK=25.;
+            Params.MaxTreadC=200.;
+            Params.PressureGripSensitivity=0.;
+            Params.ColdPressureKPa=250.;
+            Params.PressureOptimalKPa=250.;
+            Params.WearRatePerMJ=2.e-5;
+            Params.GrainColdRatePerMJ=4.e-4;
+            Params.GrainColdPowerW=100.;
+            Params.GrainRecoveryPerS=2.e-3;
+            Params.HeatCycleWear=0.;
+            Params.HeatCycleGripLoss=0.;
             Compound=TourBrakeGrip::FCompoundSpec::RoadPS4S();
             TourBrakeGrip::ApplyCompound(Compound,Params);
             Params.RelaxLatM=.26;
             Params.RelaxLongM=.03;
+            for (auto& T : Tire) TourTire::InitState(T,Params,85.);
             LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
             LaunchEnvelope.bEnabled=false;
             bBrakePackage=false;

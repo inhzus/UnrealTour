@@ -602,6 +602,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     }
     double Capacity[4],Compliance[4],DriveGripN[4],Qy[4],AlphaEff[4],ThermalScale[4],WearScale[4],CrrAll[4];
     double MF62SurfaceMuScale[4]={1.,1.,1.,1.};
+    double MF62ThermalMuScale[4]={1.,1.,1.,1.};
+    double MF62RubberTempC[4]={TourTireMF62::Constants::Gt3PeakTempC,TourTireMF62::Constants::Gt3PeakTempC,
+        TourTireMF62::Constants::Gt3PeakTempC,TourTireMF62::Constants::Gt3PeakTempC};
     double MF62LatUtil[4]={0.,0.,0.,0.};
     double MF62GxAlpha[4]={1.,1.,1.,1.};
     double MF62SlipPowerW[4]={0.,0.,0.,0.};
@@ -685,12 +688,17 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double SurfRatio=bUseBrakeSurface
                 ? BrakeSurfMuScale[I]
                 : (TourTire::SurfaceMu(Sur,C[I].Wetness,GripTP)/DryMuRef);
-            // Under MF6.2, combined-slip GyKappa + friction-ellipse guard already
-            // model RWD throttle wheelspin lateral loss; only apply SlideScale on
-            // wheel lockup to avoid double-counting wheelspin slide loss.
+            // P1-4: Separate surface shear compliance (SurfRatio * MixedMuFactor * GripScale * MfSlideScale)
+            // from rubber thermal/wear peak grip (TScale * WScale) and viscoelastic rubber temperature so
+            // grass/wet soften slip stiffness cleanly while cold slick rubber stays crisply stiffer and
+            // overheated rubber softens naturally.
             const double MfSlideScale=(VS.bWheelDynamics && VS.WheelLocked[I]) ? SlideScale : 1.;
-            MF62SurfaceMuScale[I]=SurfRatio*MixedMuFactor*TScale*WScale*
+            MF62SurfaceMuScale[I]=SurfRatio*MixedMuFactor*
                 FMath::Clamp(C[I].GripScale,0.,1.)*MfSlideScale;
+            MF62ThermalMuScale[I]=TScale*WScale;
+            MF62RubberTempC[I]=VS.bThermal
+                ? VS.Thermal3Zone[I].EffectiveModulusTempC()
+                : TourTireMF62::Constants::Gt3PeakTempC;
             const TourTireMF62::FMF62Params& MFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
             TourTireMF62::FMF62Input PureLatIn;
             PureLatIn.LoadN=C[I].LoadN;
@@ -700,6 +708,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             PureLatIn.ForwardSpeedMps=C[I].SpeedMps;
             PureLatIn.PressureKPa=VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : MFP.NominalPressureKPa;
             PureLatIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+            PureLatIn.ThermalMuScale=MF62ThermalMuScale[I];
+            PureLatIn.RubberTempC=MF62RubberTempC[I];
             PureLatIn.LooseSurfaceBlend=LooseBlend[I];
             const TourTireMF62::FMF62Output PureLatOut=TourTireMF62::Evaluate(PureLatIn,MFP);
             W.GripN=FMath::Max(PureLatOut.PeakForceXN,PureLatOut.PeakForceYN);
@@ -1578,6 +1588,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                         EstIn.ForwardSpeedMps=C[I].SpeedMps;
                         EstIn.PressureKPa=VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : MFP.NominalPressureKPa;
                         EstIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+                        EstIn.ThermalMuScale=MF62ThermalMuScale[I];
+                        EstIn.RubberTempC=MF62RubberTempC[I];
                         EstIn.LooseSurfaceBlend=LooseBlend[I];
                         EstFxN=TourTireMF62::Evaluate(EstIn,MFP).FxN;
                     }
@@ -1662,8 +1674,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 W.RelaxKappa=0.;
                 W.RelaxAlphaRad=0.;
                 W.SlipAngleEffRad=0.;
+                const TourTireMF62::FMF62Params& HoldMFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
+                const double HoldPressMuY=(bUseMF62 && VS.bThermal)
+                    ? TourTireMF62::EvaluatePressureGripScaleY(VS.Thermal3Zone[I].PressureKPa,HoldMFP)
+                    : 1.;
                 W.MuScale=bUseMF62
-                    ? (ThermalScale[I]*WearScale[I])
+                    ? (ThermalScale[I]*WearScale[I]*HoldPressMuY)
                     : (ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.));
             }
             Out.DriveN=0.;
@@ -1793,14 +1809,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // the friction ellipse are honored accurately without false wheelspin or trail-brake starvation.
                 const double Gx0=FMath::Max(TourTireMF62::Constants::MinCombinedWeight,MF62GxAlpha[I]);
                 const double KappaEst=TourTireMF62::SolveSlipRatioForForce(
-                    Request/Gx0,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP,nullptr,LooseBlend[I]);
+                    Request/Gx0,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP,nullptr,
+                    LooseBlend[I],MF62ThermalMuScale[I],MF62RubberTempC[I]);
                 const double BxAlphaEst=MFP.RBx1*FMath::Cos(FMath::Atan(MFP.RBx2*KappaEst));
                 const double GxEst=FMath::Clamp(
                     FMath::Cos(MFP.RCx1*FMath::Atan(BxAlphaEst*(-AlphaEff[I]))),
                     TourTireMF62::Constants::MinCombinedWeight,
                     1.);
                 KappaTarget=TourTireMF62::SolveSlipRatioForForce(
-                    Request/GxEst,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP,nullptr,LooseBlend[I]);
+                    Request/GxEst,C[I].LoadN,C[I].CamberRad,PressureKPa,MF62SurfaceMuScale[I],MFP,nullptr,
+                    LooseBlend[I],MF62ThermalMuScale[I],MF62RubberTempC[I]);
             }
             else
             {
@@ -1856,6 +1874,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 MFIn.ForwardSpeedMps=C[I].SpeedMps;
                 MFIn.PressureKPa=PressureKPa;
                 MFIn.SurfaceMuScale=MF62SurfaceMuScale[I];
+                MFIn.ThermalMuScale=MF62ThermalMuScale[I];
+                MFIn.RubberTempC=MF62RubberTempC[I];
                 MFIn.LooseSurfaceBlend=LooseBlend[I];
                 const TourTireMF62::FMF62Output MFO=TourTireMF62::Evaluate(MFIn,MFP);
                 Fx=MFO.FxN;
@@ -1944,8 +1964,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.RelaxAlphaRad=TS.RelaxAlpha;
             W.RelaxKappa=TS.RelaxKappa;
             W.ThermalMuScale=ThermalScale[I];
+            const double StepPressMuY=(bUseMF62 && VS.bThermal)
+                ? TourTireMF62::EvaluatePressureGripScaleY(PressureKPa,MFP)
+                : 1.;
             W.MuScale=bUseMF62
-                ? (ThermalScale[I]*WearScale[I])
+                ? (ThermalScale[I]*WearScale[I]*StepPressMuY)
                 : (ThermalScale[I]*WearScale[I]*(VS.bThermal ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.));
             Out.DriveN+=W.DriveN;
             Out.BrakeN+=W.BrakeN;
@@ -2197,13 +2220,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         TourTire::FTireState& TS=VS.Tire[I];
         if (VS.bThermal)
         {
+            const double WheelWetness=FMath::Max(FMath::Clamp(C[I].Wetness,0.,1.),WetMode);
+            const double RollingPowerW=FMath::Max(0.,CrrAll[I]*FMath::Max(0.,C[I].LoadN)*FMath::Abs(C[I].SpeedMps));
             TourTire::FInputs In;
             In.LoadN=C[I].LoadN;
             In.ForwardSpeed=C[I].SpeedMps;
-            In.Wetness=C[I].Wetness;
+            In.Wetness=WheelWetness;
             In.Surface=Surface[I];
             In.SlipRatio=TS.RelaxKappa;
             In.SlipAngle=TS.RelaxAlpha;
+            In.BrakeRotorTempC=Out.Wheel[I].DiscTempC;
+            In.RoadTempC=TourTire::DefaultDryRoadTempC;
+            In.RollingPowerW=RollingPowerW;
             TourTire::FOutputs TO;
             TO.Fx=Out.Wheel[I].Fx;
             TO.Fy=Out.Wheel[I].LateralN;
@@ -2234,7 +2262,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (bUseMF62)
             {
                 // Step 13: 3-zone (Inner/Middle/Outer) + fast flash-surface +
-                // brake-radiant rim-heat thermal model owns GT3 temperatures & hot pressure.
+                // brake-radiant rim-heat + rolling hysteresis thermal model owns GT3 temps & hot pressure.
                 const double SideSign=(I%2) ? 1. : -1.;
                 const double BaseLonSlipVelMps=FMath::Abs(TS.RelaxKappa)*Veff;
                 const double ExtraLonSlipVelMps=VS.bWheelDynamics
@@ -2252,9 +2280,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 // Positive LateralLoadShift when cornering force loads the outer shoulder.
                 ThIn.LateralLoadShift=FMath::Clamp(
                     (-SideSign)*Out.Wheel[I].LateralN/FMath::Max(1.,Out.Wheel[I].GripN),-1.,1.);
+                ThIn.RollingPowerW=RollingPowerW;
+                ThIn.RoadTempC=TourTireMF62::Constants::DefaultRoadTempC;
+                ThIn.Wetness=WheelWetness;
                 TourTireMF62::StepThermal3Zone(VS.Thermal3Zone[I],ThIn,VS.Thermal3ZoneParams,Dt);
                 TS.TreadC=VS.Thermal3Zone[I].MeanTreadC();
                 TS.CarcassC=VS.Thermal3Zone[I].CarcassC;
+                TS.GasRimC=VS.Thermal3Zone[I].GasRimC;
                 TS.PressureKPa=VS.Thermal3Zone[I].PressureKPa;
                 TS.LastThermalScale=VS.Thermal3Zone[I].EffectiveGripScale;
                 VS.LastSyncedTreadC[I]=TS.TreadC;
@@ -2269,6 +2301,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         W.RelaxKappa=TS.RelaxKappa;
         if (bUseMF62)
         {
+            const TourTireMF62::FMF62Params& OutMFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
+            const double OutPressMuY=TourTireMF62::EvaluatePressureGripScaleY(VS.Thermal3Zone[I].PressureKPa,OutMFP);
             W.TireTempInnerC=VS.Thermal3Zone[I].TreadC[0];
             W.TireTempMidC=VS.Thermal3Zone[I].TreadC[1];
             W.TireTempOuterC=VS.Thermal3Zone[I].TreadC[2];
@@ -2276,14 +2310,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.TireGasRimC=VS.Thermal3Zone[I].GasRimC;
             W.TirePressureKPa=VS.Thermal3Zone[I].PressureKPa;
             W.MuScale=VS.bThermal
-                ? (VS.Thermal3Zone[I].EffectiveGripScale*TourTire::WearGripScale(TS,TP))
+                ? (VS.Thermal3Zone[I].EffectiveGripScale*TourTire::WearGripScale(TS,TP)*OutPressMuY)
                 : 1.;
         }
         else
         {
             W.TireTempInnerC=W.TireTempMidC=W.TireTempOuterC=W.TempC;
             W.TireFlashTempC=W.TempC;
-            W.TireGasRimC=W.CarcassC;
+            W.TireGasRimC=TS.GasRimC;
             W.TirePressureKPa=TS.PressureKPa;
             W.MuScale=(VS.bThermal ? TourTire::ThermalGripScale(TS.TreadC,TP)*
                 TourTire::WearGripScale(TS,TP)*TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.);

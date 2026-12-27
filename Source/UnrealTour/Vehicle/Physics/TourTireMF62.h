@@ -131,8 +131,9 @@ namespace TourTireMF62
         inline constexpr double PEx2 = -0.08; // dimensionless
         // [Estimated] Pressure sensitivity of longitudinal slip stiffness (dimensionless).
         inline constexpr double PPx1 = 0.18; // dimensionless
-        // [Estimated] Pressure quadratic sensitivity of longitudinal peak mu_x.
-        inline constexpr double PPx4 = -0.22; // dimensionless
+        // [Real/Estimated] Quadratic pressure sensitivity of longitudinal peak mu_x around 186 kPa optimum:
+        // +0.30 bar over-inflation (dp_i = +0.1613) loses ~3.4% peak longitudinal grip (FIA Pirelli DHE band).
+        inline constexpr double PPx4 = -1.30; // dimensionless
 
         // --- MF6.2 Pure Lateral Coefficients (Pirelli DHE GT3 Slick) ---
         // [Real] Step 10 Pirelli P Zero DHE nominal lateral peak friction coefficient at F_z0, gamma=0.
@@ -174,8 +175,9 @@ namespace TourTireMF62
         inline constexpr double PEy2 = 0.60; // dimensionless
         // [Estimated] Pressure sensitivity of cornering stiffness K_yalpha.
         inline constexpr double PPy1 = 0.22; // dimensionless
-        // [Estimated] Quadratic pressure sensitivity of peak lateral mu_y around 186 kPa optimum.
-        inline constexpr double PPy4 = -0.25; // dimensionless
+        // [Real/Estimated] Quadratic pressure sensitivity of peak lateral mu_y around 186 kPa optimum:
+        // +0.30 bar over-inflation (dp_i = +0.1613) loses ~3.8% peak lateral grip (matches FIA Pirelli DHE 3-5% sensitivity).
+        inline constexpr double PPy4 = -1.45; // dimensionless
 
         // --- MF6.2 Combined-Slip Cosine Weighting Coefficients ---
         // [Estimated] Longitudinal reduction slope under lateral slip (rad^-1).
@@ -230,9 +232,21 @@ namespace TourTireMF62
         // [Tuned] Maximum evaluated surface/thermal friction multiplier lambda_mu.
         inline constexpr double MaxSurfaceMuScale = 2.0; // dimensionless
         // [Real/Estimated] Low-mu off-asphalt/wet surface shear compliance exponent on K_yalpha, K_xkappa, and K_ygamma
-        // (exact 1.0 on dry optimal asphalt; scales slip & camber stiffness with min(1, lambda_mu)^exp on grass/wet/kerb
+        // (exact 1.0 on dry optimal asphalt; scales slip & camber stiffness with min(1, surface_mu)^exp on grass/wet/kerb
         // so loose surfaces do not exhibit dry-slick belt stiffness or phantom unscaled camber thrust).
         inline constexpr double LowMuSurfaceStiffExponent = 1.0; // dimensionless
+        // [Real/Estimated] Physically signed viscoelastic rubber thermal modulus curve on K_yalpha & K_xkappa
+        // (decoupled from surface compliance): cold slick rubber is stiffer (+9.5% at 40 C -> narrower, snappier
+        // breakaway alpha_peak), neutral 1.0 inside the 82-100 C working window, and softer/mushier when overheated
+        // (-14.8% at 135 C, -22.0% at 145 C).
+        inline constexpr double ThermalModulusOptLowC = 82.0;        // C, lower bound of neutral 1.0 modulus window
+        inline constexpr double ThermalModulusOptHighC = 100.0;      // C, upper bound of neutral 1.0 modulus window (matches Gt3OptimalHighC)
+        inline constexpr double ThermalModulusColdRefC = 20.0;       // C, cold rubber modulus peak reference temperature
+        inline constexpr double ThermalModulusHotRefC = 145.0;       // C, severe overheat modulus softening floor temperature
+        inline constexpr double ThermalModulusColdMaxScale = 1.14;   // dimensionless, +14% modulus stiffness at 20 C (+9.5% at 40 C)
+        inline constexpr double ThermalModulusHotMinScale = 0.78;    // dimensionless, -22% modulus softening at 145 C (-14.8% at 135 C)
+        inline constexpr double ThermalModulusHotQuadWeight = 0.60;  // dimensionless, progressive quadratic softening above 100 C
+        inline constexpr double RubberModulusFlashWeight = 0.25;     // dimensionless, flash-skin weight in effective rubber modulus temp
         // [Real/Estimated] Option B FIA Grade 1 loose pea-gravel MF6.2 curve-shaping modifiers:
         // rolling stones widen peak lateral slip angle from ~6.9 deg (dry slick) to 17.3-18.3 deg
         // (16-20 deg FIA gravel band) and longitudinal peak slip from ~10% to ~25% with a broad plateau.
@@ -296,6 +310,10 @@ namespace TourTireMF62
         // --- 3-Zone + Flash-Surface + Brake-Radiant Rim-Heat Thermal Constants ---
         // [Real] Reference ambient track air temperature (C).
         inline constexpr double DefaultAmbientC = 25.0; // C
+        // [Real] Dry FIA European summer asphalt track surface temperature (C, matches TourBrakeSurface 35 C).
+        inline constexpr double DefaultRoadTempC = 35.0; // C
+        // [Real] Wet rain-cooled asphalt surface temperature (C).
+        inline constexpr double DefaultWetRoadTempC = 22.0; // C
         // [Real] Top ~0.35 mm flash rubber skin heat capacity per lateral rib zone (0.087 kg * 1900 J/(kg*K) ~ 165 J/K).
         inline constexpr double FlashHeatCapacityJPerK = 165.0; // J/K
         // [Estimated] Bulk tread zone heat capacity per zone (3 x 4000 = 12,000 J/K total, matching TourTire).
@@ -314,12 +332,23 @@ namespace TourTireMF62
         inline constexpr double BrakeToRimConductanceWPerK = 1.8; // W/K
         // [Estimated] Thermal coupling from rim/gas cavity into tire carcass inner liner (W/K).
         inline constexpr double RimToCarcassConductanceWPerK = 14.0; // W/K
+        // [Estimated] Base convective cooling of forged 18" wheel rim to ambient air (W/K).
+        inline constexpr double RimCoolBaseWPerK = 1.5; // W/K
+        // [Estimated] Speed-dependent forced convective cooling of wheel rim/spokes (W/(K*m/s);
+        // stabilizes GasRimC & hot pressure around ~1.86-1.92 bar over multi-lap GT3 stints).
+        inline constexpr double RimCoolSpeedWPerKPerMps = 0.085; // W/(K*m/s)
         // [Estimated] Base convective cooling per lateral tread zone (3 x 4.0 = 12.0 W/K, matching TourTire).
         inline constexpr double CoolBaseZoneWPerK = 4.0; // W/K per zone
         // [Estimated] Speed-dependent convective cooling per lateral tread zone (3 x 0.30 = 0.90 W/(K*m/s);
         // FIA GT3 shrouded wheel arches & brake ducts reduce convective loss ~35% vs open-wheel, placing
-        // Silverstone 2-lap Pirelli DHE equilibrium squarely inside the 75-105 C optimal operating window).
+        // Silverstone 2-lap Pirelli DHE equilibrium squarely inside the 82-100 C optimal operating window).
         inline constexpr double CoolSpeedZoneWPerKPerMps = 0.30; // W/(K*m/s) per zone
+        // [Real/Estimated] Per-zone contact-patch thermal conduction to asphalt road surface (3 x 1.6 = 4.8 W/K).
+        inline constexpr double RoadConductionZoneWPerK = 1.6; // W/K per zone
+        // [Real/Estimated] Base wet-track water-film evaporative cooling per zone at Wetness == 1 (exact 0 when dry).
+        inline constexpr double WetEvapCoolBaseZoneWPerK = 5.0; // W/K per zone
+        // [Real/Estimated] Speed-dependent water-spray evaporative cooling per zone at Wetness == 1 (exact 0 when dry).
+        inline constexpr double WetEvapCoolSpeedZoneWPerKPerMps = 0.60; // W/(K*m/s) per zone
         // [Estimated] Carcass base convective cooling (W/K, matching TourTire).
         inline constexpr double CarcassCoolBaseWPerK = 4.0; // W/K
         // [Estimated] Carcass speed-dependent convective cooling inside shrouded GT3 wheel arch (W/(K*m/s)).
@@ -328,6 +357,12 @@ namespace TourTireMF62
         inline constexpr double FlashSlipHeatFraction = 0.40; // dimensionless
         // [Estimated] Direct hysteresis slip-power fraction entering carcass (dimensionless).
         inline constexpr double CarcassSlipHeatFraction = 0.05; // dimensionless
+        // [Real/Estimated] Cyclic carcass/sidewall rolling-deflection viscoelastic hysteresis share of Crr*Fz*|V|
+        // (warms GT3 tires naturally into their 82-95 C Pirelli DHE working sweet spot over 2 Silverstone laps).
+        inline constexpr double RollingHysteresisCarcassFraction = 0.50; // dimensionless
+        // [Real/Estimated] Cyclic tread compression/squirm rolling hysteresis share of Crr*Fz*|V| distributed by zone load share
+        // (total rolling viscoelastic hysteresis = 0.82 of Crr*Fz*|V|, matching real rubber-hysteresis dominated rolling loss).
+        inline constexpr double RollingHysteresisTreadFraction = 0.32; // dimensionless
         // [Real] Camber sensitivity shifting slip heat between Inner and Outer zones (rad^-1; ~3 deg -> 52/33/15% split).
         inline constexpr double CamberZoneShiftPerRad = 3.5; // rad^-1
         // [Estimated] Cornering lateral load shift sensitivity biasing heat toward Outer shoulder (dimensionless).
@@ -338,17 +373,26 @@ namespace TourTireMF62
         inline constexpr double MinZoneHeatShare = 0.12; // dimensionless
         inline constexpr double MaxZoneHeatShare = 0.56; // dimensionless
         // [Real] Pirelli DHE GT3 optimal operating tread temperature window lower bound (C).
-        inline constexpr double Gt3OptimalLowC = 75.0; // C
+        inline constexpr double Gt3OptimalLowC = 76.0; // C
         // [Real] Pirelli DHE GT3 optimal operating tread temperature window upper bound (C).
-        inline constexpr double Gt3OptimalHighC = 105.0; // C
-        // [Estimated] Cold tread reference temperature where grip reaches ColdGrip floor (C).
+        inline constexpr double Gt3OptimalHighC = 100.0; // C
+        // [Real] Pirelli DHE GT3 peak grip center temperature (C).
+        inline constexpr double Gt3PeakTempC = 88.0; // C
+        // [Real/Estimated] Gentle C1 quadratic dome drop from 88 C peak (1.000) to 76/100 C window edges (0.9975),
+        // keeping 75-78 C warm-blanket standing launches & threshold braking crisp while giving genuine peak feel across 85-95 C.
+        inline constexpr double WindowEdgeGripDrop = 0.0025; // dimensionless
+        // [Real/Estimated] Cold-side C1 curve concavity matching dome slope at 76 C while staying strictly monotonic.
+        inline constexpr double ColdCurveConcavity = 0.88; // dimensionless
+        // [Real/Estimated] Hot-side C1 curve convexity matching dome slope at 100 C while accelerating overheat falloff.
+        inline constexpr double HotCurveConvexity = 0.88; // dimensionless
+        // [Real] Cold tread reference temperature where grip reaches ColdGrip floor (C).
         inline constexpr double ColdTempC = 20.0; // C
-        // [Estimated] Severe bulk tread overheat reference temperature where grip reaches HotGrip floor (C).
+        // [Real] Severe bulk tread overheat reference temperature where grip reaches HotGrip floor (C).
         inline constexpr double HotTempC = 145.0; // C
-        // [Estimated] Cold-rubber grip multiplier floor at ColdTempC (dimensionless).
-        inline constexpr double ColdGrip = 0.85; // dimensionless
-        // [Estimated] Overheated bulk tread grip multiplier floor at HotTempC (dimensionless).
-        inline constexpr double HotGrip = 0.82; // dimensionless
+        // [Real/Estimated] Pirelli DHE cold-slick grip multiplier floor at 20 C (-24% cold loss; 0.87 at 40 C, 0.988 at 78 C warm blanket).
+        inline constexpr double ColdGrip = 0.76; // dimensionless
+        // [Real/Estimated] Pirelli DHE severe bulk tread overheat grip multiplier floor at 145 C (-22% bulk loss before flash penalty).
+        inline constexpr double HotGrip = 0.78; // dimensionless
         // [Real] Flash rubber overheating onset temperature causing transient grip drop (C).
         inline constexpr double FlashOverheatOnsetC = 125.0; // C
         // [Real] Flash rubber severe overheating span above onset (125->170 C slick blistering/glazing window).
@@ -451,8 +495,10 @@ namespace TourTireMF62
         double CamberRad = 0.0;                                   // rad, gamma (+ top leaning right)
         double ForwardSpeedMps = 0.0;                             // m/s, wheel center longitudinal speed
         double PressureKPa = Constants::Gt3NominalPressureKPa;    // kPa, live hot cavity pressure
-        double SurfaceMuScale = 1.0;                              // dimensionless surface/thermal/wear multiplier
+        double SurfaceMuScale = 1.0;                              // dimensionless surface shear friction multiplier (asphalt/wet/grass/gravel)
         double LooseSurfaceBlend = 0.0;                           // dimensionless [0..1]: 0=asphalt/kerb, 1=100% gravel
+        double ThermalMuScale = 1.0;                              // dimensionless rubber thermal + wear grip multiplier (decoupled from surface compliance)
+        double RubberTempC = Constants::Gt3PeakTempC;             // C, effective rubber temperature driving physically signed viscoelastic modulus curve
     };
 
     struct FMF62Output
@@ -491,16 +537,26 @@ namespace TourTireMF62
         double ZoneToCarcassWPerK = Constants::ZoneToCarcassWPerK;             // W/K per zone
         double BrakeToRimConductanceWPerK = Constants::BrakeToRimConductanceWPerK; // W/K
         double RimToCarcassConductanceWPerK = Constants::RimToCarcassConductanceWPerK; // W/K
+        double RimCoolBaseWPerK = Constants::RimCoolBaseWPerK;                 // W/K
+        double RimCoolSpeedWPerKPerMps = Constants::RimCoolSpeedWPerKPerMps;   // W/(K*m/s)
         double CoolBaseZoneWPerK = Constants::CoolBaseZoneWPerK;               // W/K per zone (3x4 = 12 W/K)
         double CoolSpeedZoneWPerKPerMps = Constants::CoolSpeedZoneWPerKPerMps; // W/(K*m/s) per zone
+        double RoadConductionZoneWPerK = Constants::RoadConductionZoneWPerK;   // W/K per zone
+        double WetEvapCoolBaseZoneWPerK = Constants::WetEvapCoolBaseZoneWPerK; // W/K per zone
+        double WetEvapCoolSpeedZoneWPerKPerMps = Constants::WetEvapCoolSpeedZoneWPerKPerMps; // W/(K*m/s) per zone
         double CarcassCoolBaseWPerK = Constants::CarcassCoolBaseWPerK;         // W/K
         double CarcassCoolSpeedWPerKPerMps = Constants::CarcassCoolSpeedWPerKPerMps; // W/(K*m/s)
         double FlashSlipHeatFraction = Constants::FlashSlipHeatFraction;       // dimensionless
         double CarcassSlipHeatFraction = Constants::CarcassSlipHeatFraction;   // dimensionless
+        double RollingHysteresisCarcassFraction = Constants::RollingHysteresisCarcassFraction; // dimensionless
+        double RollingHysteresisTreadFraction = Constants::RollingHysteresisTreadFraction;     // dimensionless
         double CamberZoneShiftPerRad = Constants::CamberZoneShiftPerRad;       // rad^-1
         double LateralLoadZoneShiftGain = Constants::LateralLoadZoneShiftGain; // dimensionless
         double OptimalLowC = Constants::Gt3OptimalLowC;                        // C
         double OptimalHighC = Constants::Gt3OptimalHighC;                      // C
+        double WindowEdgeGripDrop = Constants::WindowEdgeGripDrop;             // dimensionless
+        double ColdCurveConcavity = Constants::ColdCurveConcavity;             // dimensionless
+        double HotCurveConvexity = Constants::HotCurveConvexity;               // dimensionless
         double ColdTempC = Constants::ColdTempC;                               // C
         double HotTempC = Constants::HotTempC;                                 // C
         double ColdGrip = Constants::ColdGrip;                                 // dimensionless
@@ -517,14 +573,32 @@ namespace TourTireMF62
         // Zone indices: [0] = Inner, [1] = Middle, [2] = Outer.
         double FlashC[3] = { 85.0, 85.0, 85.0 };  // C, fast surface skin
         double TreadC[3] = { 85.0, 85.0, 85.0 };  // C, bulk tread across 3 lateral ribs
+        double ZoneLoadShare[3] = { 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0 }; // dimensionless normalized contact-patch load share
         double CarcassC = 85.0;                   // C, structural carcass
         double GasRimC = 70.0;                    // C, cavity air + rim node (heated by brakes)
         double PressureKPa = Constants::Gt3NominalPressureKPa; // kPa, live ideal-gas hot pressure
-        double EffectiveGripScale = 1.0;          // dimensionless combined 3-zone + flash grip scale
+        double EffectiveGripScale = 1.0;          // dimensionless combined load-weighted 3-zone + flash grip scale
 
         void Init(double InitialTreadC, double InitialGasRimC, const FThermal3ZoneParams& P);
         double MeanTreadC() const { return (TreadC[0] + TreadC[1] + TreadC[2]) / 3.0; }
         double MeanFlashC() const { return (FlashC[0] + FlashC[1] + FlashC[2]) / 3.0; }
+        double WeightedTreadC() const
+        {
+            const double SumW = ZoneLoadShare[0] + ZoneLoadShare[1] + ZoneLoadShare[2];
+            if (!(SumW > 1.0e-6)) return MeanTreadC();
+            return (ZoneLoadShare[0] * TreadC[0] + ZoneLoadShare[1] * TreadC[1] + ZoneLoadShare[2] * TreadC[2]) / SumW;
+        }
+        double WeightedFlashC() const
+        {
+            const double SumW = ZoneLoadShare[0] + ZoneLoadShare[1] + ZoneLoadShare[2];
+            if (!(SumW > 1.0e-6)) return MeanFlashC();
+            return (ZoneLoadShare[0] * FlashC[0] + ZoneLoadShare[1] * FlashC[1] + ZoneLoadShare[2] * FlashC[2]) / SumW;
+        }
+        double EffectiveModulusTempC() const
+        {
+            return (1.0 - Constants::RubberModulusFlashWeight) * WeightedTreadC()
+                + Constants::RubberModulusFlashWeight * WeightedFlashC();
+        }
     };
 
     struct FThermal3ZoneInput
@@ -534,16 +608,26 @@ namespace TourTireMF62
         double InwardCamberRad = 0.0; // rad, + = negative camber leaning top inward (heats Inner zone)
         double BrakeRotorTempC = 25.0;// C, Step 4 TourBrakeController rotor temperature for radiant rim heat
         double LateralLoadShift = 0.0;// dimensionless [-1, +1]: + shifts cornering energy toward Outer zone
+        double RollingPowerW = 0.0;   // W, Crr * LoadN * |ForwardSpeedMps| cyclic rolling-deflection power
+        double RoadTempC = Constants::DefaultRoadTempC; // C, asphalt surface temperature for contact-patch conduction
+        double Wetness = 0.0;         // dimensionless [0..1], wet-track evaporative water-film cooling
     };
 
     // Evaluates full MF6.2 pure + combined tire forces, signed pneumatic trail, and aligning torque.
     FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P);
 
+    // Evaluates physically signed viscoelastic rubber thermal modulus multiplier on K_yalpha & K_xkappa.
+    double EvaluateThermalModulusScale(double RubberTempC);
+
+    // Evaluates MF6.2 quadratic inflation-pressure peak lateral grip multiplier PressMuY(P).
+    double EvaluatePressureGripScaleY(double PressureKPa, const FMF62Params& P);
+
     // Exact pure-longitudinal MF6.2 inverse: returns slip ratio kappa whose pure longitudinal
     // force F_x0(kappa) matches TargetFxN (clamped to [-D_x, +D_x]), plus optional peak D_x.
     double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
         double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
-        double* OutPeakForceXN = nullptr, double LooseSurfaceBlend = 0.0);
+        double* OutPeakForceXN = nullptr, double LooseSurfaceBlend = 0.0,
+        double ThermalMuScale = 1.0, double RubberTempC = Constants::Gt3PeakTempC);
 
     // Numerically locates exact pure-lateral peak slip angle (rad) and peak lateral mu at (LoadN, CamberRad).
     double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,

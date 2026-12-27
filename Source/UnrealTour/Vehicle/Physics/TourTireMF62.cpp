@@ -17,19 +17,31 @@ inline double MagicSine(double D, double C, double B, double E, double X)
 
 inline double ZoneBulkGripScale(double TempC, const FThermal3ZoneParams& P)
 {
-    if (TempC >= P.OptimalLowC && TempC <= P.OptimalHighC)
+    const double OptLow = P.OptimalLowC;
+    const double OptHigh = FMath::Max(OptLow + 1.0, P.OptimalHighC);
+    const double PeakC = 0.5 * (OptLow + OptHigh);
+    const double HalfSpan = FMath::Max(0.5, 0.5 * (OptHigh - OptLow));
+    const double EdgeDrop = FMath::Clamp(P.WindowEdgeGripDrop, 0.0, 0.05);
+    const double EdgeGrip = 1.0 - EdgeDrop;
+
+    if (TempC >= OptLow && TempC <= OptHigh)
     {
-        return 1.0;
+        const double Norm = (TempC - PeakC) / HalfSpan;
+        return 1.0 - EdgeDrop * Norm * Norm;
     }
-    if (TempC < P.OptimalLowC)
+    if (TempC < OptLow)
     {
-        const double Denom = FMath::Max(1.0, P.OptimalLowC - P.ColdTempC);
+        const double Denom = FMath::Max(1.0, OptLow - P.ColdTempC);
         const double U = FMath::Clamp((TempC - P.ColdTempC) / Denom, 0.0, 1.0);
-        return FMath::Lerp(P.ColdGrip, 1.0, U * U * (3.0 - 2.0 * U));
+        const double K = FMath::Clamp(P.ColdCurveConcavity, 0.0, 0.95);
+        const double Shape = U + K * U * (1.0 - U);
+        return FMath::Lerp(P.ColdGrip, EdgeGrip, Shape);
     }
-    const double Denom = FMath::Max(1.0, P.HotTempC - P.OptimalHighC);
-    const double U = FMath::Clamp((TempC - P.OptimalHighC) / Denom, 0.0, 1.0);
-    return FMath::Lerp(1.0, P.HotGrip, U * U * (3.0 - 2.0 * U));
+    const double Denom = FMath::Max(1.0, P.HotTempC - OptHigh);
+    const double V = FMath::Clamp((TempC - OptHigh) / Denom, 0.0, 1.0);
+    const double K = FMath::Clamp(P.HotCurveConvexity, 0.0, 0.95);
+    const double Shape = (1.0 - K) * V + K * V * V;
+    return FMath::Lerp(EdgeGrip, P.HotGrip, Shape);
 }
 struct FPureLongParams
 {
@@ -42,23 +54,28 @@ struct FPureLongParams
 };
 
 inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
-    double Gamma, double LambdaMu, double LooseBlend, const FMF62Params& P)
+    double Gamma, double SurfaceLambdaMu, double ThermalLambdaMu, double RubberTempC,
+    double LooseBlend, const FMF62Params& P)
 {
     FPureLongParams L;
+    const double TotalLambdaMu = FMath::Clamp(
+        SurfaceLambdaMu * ThermalLambdaMu, 0.0, Constants::MaxSurfaceMuScale);
     const double PressMuX = FMath::Clamp(
         1.0 + P.PPx4 * Dpi * Dpi, Constants::MinPressureMuScale, Constants::MaxPressureMuScale);
     const double CamberMuX = FMath::Clamp(
         1.0 - P.PDx3 * Gamma * Gamma, Constants::MinCamberMuScale, 1.0);
     const double BaseMuX = FMath::Max(Constants::MinBaseMuFraction * P.PDx1, P.PDx1 + P.PDx2 * Dfz);
-    L.MuX = BaseMuX * PressMuX * CamberMuX * LambdaMu;
+    L.MuX = BaseMuX * PressMuX * CamberMuX * TotalLambdaMu;
     L.Dx = Fz * L.MuX;
     L.Cx = FMath::Max(Constants::MinShapeFactorC, P.PCx1);
     const double LowMuStiffScale = FMath::Pow(
-        FMath::Clamp(LambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
+        FMath::Clamp(SurfaceLambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
+    const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC);
     L.KxKappa = Fz * FMath::Max(Constants::MinLongStiffnessNorm, P.PKx1 + P.PKx2 * Dfz)
         * FMath::Exp(P.PKx3 * Dfz)
         * FMath::Clamp(1.0 + P.PPx1 * Dpi, Constants::MinStiffPressScale, Constants::MaxStiffPressScale)
-        * LowMuStiffScale;
+        * LowMuStiffScale
+        * ThermalModulusScale;
     L.Ex = FMath::Clamp(P.PEx1 + P.PEx2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
     if (LooseBlend > 1.0e-12)
     {
@@ -72,6 +89,38 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
     return L;
 }
 } // namespace
+
+double EvaluateThermalModulusScale(double RubberTempC)
+{
+    const double T = FiniteOr(RubberTempC, Constants::Gt3PeakTempC);
+    if (T >= Constants::ThermalModulusOptLowC && T <= Constants::ThermalModulusOptHighC)
+    {
+        return 1.0;
+    }
+    if (T < Constants::ThermalModulusOptLowC)
+    {
+        const double Denom = FMath::Max(1.0, Constants::ThermalModulusOptLowC - Constants::ThermalModulusColdRefC);
+        const double U = FMath::Clamp((Constants::ThermalModulusOptLowC - T) / Denom, 0.0, 1.0);
+        return FMath::Lerp(1.0, Constants::ThermalModulusColdMaxScale, U);
+    }
+    const double Denom = FMath::Max(1.0, Constants::ThermalModulusHotRefC - Constants::ThermalModulusOptHighC);
+    const double V = FMath::Clamp((T - Constants::ThermalModulusOptHighC) / Denom, 0.0, 1.0);
+    const double Q = Constants::ThermalModulusHotQuadWeight;
+    const double Blend = (1.0 - Q) * V + Q * V * V;
+    return FMath::Lerp(1.0, Constants::ThermalModulusHotMinScale, Blend);
+}
+
+double EvaluatePressureGripScaleY(double PressureKPa, const FMF62Params& P)
+{
+    if (!FMath::IsFinite(PressureKPa) || !(PressureKPa > 0.0))
+    {
+        return 1.0;
+    }
+    const double Pi0 = FMath::Max(50.0, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
+    const double Dpi = FMath::Clamp((PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
+    return FMath::Clamp(
+        1.0 + P.PPy4 * Dpi * Dpi, Constants::MinPressureMuScale, Constants::MaxPressureMuScale);
+}
 
 FMF62Params FMF62Params::PirelliDheGT3Front()
 {
@@ -223,14 +272,16 @@ FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
 
 double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
-    double* OutPeakForceXN, double LooseSurfaceBlend)
+    double* OutPeakForceXN, double LooseSurfaceBlend,
+    double ThermalMuScale, double RubberTempC)
 {
     if (OutPeakForceXN != nullptr)
     {
         *OutPeakForceXN = 0.0;
     }
     if (!FMath::IsFinite(TargetFxN) || !FMath::IsFinite(LoadN) || !FMath::IsFinite(CamberRad)
-        || !FMath::IsFinite(PressureKPa) || !FMath::IsFinite(SurfaceMuScale) || LoadN <= 0.0)
+        || !FMath::IsFinite(PressureKPa) || !FMath::IsFinite(SurfaceMuScale)
+        || !FMath::IsFinite(ThermalMuScale) || LoadN <= 0.0)
     {
         return 0.0;
     }
@@ -239,16 +290,18 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     const double Pi0 = FMath::Max(50.0, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
     const double Dfz = FMath::Clamp((LoadN - Fz0) / Fz0, Constants::MinDfz, Constants::MaxDfz);
     const double Dpi = FMath::Clamp((PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
-    const double LambdaMu = FMath::Clamp(SurfaceMuScale, 0.0, Constants::MaxSurfaceMuScale);
+    const double SurfLambdaMu = FMath::Clamp(SurfaceMuScale, 0.0, Constants::MaxSurfaceMuScale);
+    const double ThermLambdaMu = FMath::Clamp(ThermalMuScale, 0.0, Constants::MaxSurfaceMuScale);
     const double Gamma = FMath::Clamp(CamberRad, -Constants::MaxCamberRad, Constants::MaxCamberRad);
     const double LooseBlend = FMath::Clamp(FiniteOr(LooseSurfaceBlend, 0.0), 0.0, 1.0);
 
-    if (LambdaMu <= 0.0)
+    if (SurfLambdaMu <= 0.0 || ThermLambdaMu <= 0.0)
     {
         return 0.0;
     }
 
-    const FPureLongParams L = ComputePureLongParams(LoadN, Dfz, Dpi, Gamma, LambdaMu, LooseBlend, P);
+    const FPureLongParams L = ComputePureLongParams(
+        LoadN, Dfz, Dpi, Gamma, SurfLambdaMu, ThermLambdaMu, RubberTempC, LooseBlend, P);
     if (OutPeakForceXN != nullptr)
     {
         *OutPeakForceXN = L.Dx;
@@ -304,10 +357,13 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
 
     const double Dfz = FMath::Clamp((Fz - Fz0) / Fz0, Constants::MinDfz, Constants::MaxDfz);
     const double Dpi = FMath::Clamp((In.PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
-    const double LambdaMu = FMath::Clamp(In.SurfaceMuScale, 0.0, Constants::MaxSurfaceMuScale);
+    const double SurfLambdaMu = FMath::Clamp(In.SurfaceMuScale, 0.0, Constants::MaxSurfaceMuScale);
+    const double ThermLambdaMu = FMath::Clamp(FiniteOr(In.ThermalMuScale, 1.0), 0.0, Constants::MaxSurfaceMuScale);
+    const double TotalLambdaMu = FMath::Clamp(SurfLambdaMu * ThermLambdaMu, 0.0, Constants::MaxSurfaceMuScale);
+    const double RubberTempC = FiniteOr(In.RubberTempC, Constants::Gt3PeakTempC);
     Out.NormalizedLoadDfz = Dfz;
 
-    if (LambdaMu <= 0.0)
+    if (TotalLambdaMu <= 0.0)
     {
         return Out;
     }
@@ -328,7 +384,8 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     // =========================================================================
     // 1. Pure Longitudinal Force F_x0(kappa, F_z, gamma)
     // =========================================================================
-    const FPureLongParams LongP = ComputePureLongParams(Fz, Dfz, Dpi, Gamma, LambdaMu, LooseBlend, P);
+    const FPureLongParams LongP = ComputePureLongParams(
+        Fz, Dfz, Dpi, Gamma, SurfLambdaMu, ThermLambdaMu, RubberTempC, LooseBlend, P);
     const double MuX = LongP.MuX;
     const double Dx = LongP.Dx;
     const double KxKappa = LongP.KxKappa;
@@ -347,19 +404,24 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     const double PressMuY = FMath::Clamp(
         1.0 + P.PPy4 * Dpi * Dpi, Constants::MinPressureMuScale, Constants::MaxPressureMuScale);
     const double BaseMuY = FMath::Max(Constants::MinBaseMuFraction * P.PDy1, P.PDy1 + P.PDy2 * Dfz);
-    const double MuY = BaseMuY * PressMuY * CamberMuY * LambdaMu;
+    const double MuY = BaseMuY * PressMuY * CamberMuY * TotalLambdaMu;
     const double Dy = Fz * MuY;
     double Cy = FMath::Max(Constants::MinShapeFactorC, P.PCy1);
 
+    // Decoupled stiffness scaling: LowMuStiffScale reflects surface shear compliance
+    // (grass/wet/gravel) while ThermalModulusScale applies the physically signed rubber
+    // viscoelastic modulus curve (stiffer cold, neutral optimal, softer when overheated).
     const double LowMuStiffScale = FMath::Pow(
-        FMath::Clamp(LambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
+        FMath::Clamp(SurfLambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
+    const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC);
     const double LoadNormSat = Fz / FMath::Max(1.0, (P.PKy2 + P.PKy5 * Gamma * Gamma) * Fz0);
     double KyAlpha = FMath::Max(
         Constants::MinCorneringStiffNPerRad,
         P.PKy1 * Fz0 * FMath::Sin(P.PKy4 * FMath::Atan(LoadNormSat))
             * FMath::Clamp(1.0 - P.PKy3 * FMath::Abs(Gamma), Constants::MinCamberStiffScale, 1.0)
             * FMath::Clamp(1.0 + P.PPy1 * Dpi, Constants::MinStiffPressScale, Constants::MaxStiffPressScale)
-            * LowMuStiffScale);
+            * LowMuStiffScale
+            * ThermalModulusScale);
     double Ey = FMath::Clamp(P.PEy1 + P.PEy2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
     if (LooseBlend > 1.0e-12)
     {
@@ -556,6 +618,7 @@ void FThermal3ZoneState::Init(double InitialTreadC, double InitialGasRimC, const
     {
         FlashC[Z] = T;
         TreadC[Z] = T;
+        ZoneLoadShare[Z] = 1.0 / 3.0;
     }
     CarcassC = T;
     GasRimC = G;
@@ -568,7 +631,21 @@ void FThermal3ZoneState::Init(double InitialTreadC, double InitialGasRimC, const
 
 double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThermal3ZoneParams& P)
 {
-    double SumScale = 0.0;
+    double Weights[3];
+    double WeightSum = 0.0;
+    for (int32 Z = 0; Z < 3; ++Z)
+    {
+        const double W = FMath::Max(0.0, FiniteOr(State.ZoneLoadShare[Z], 1.0 / 3.0));
+        Weights[Z] = W;
+        WeightSum += W;
+    }
+    if (!(WeightSum > 1.0e-6))
+    {
+        Weights[0] = Weights[1] = Weights[2] = 1.0 / 3.0;
+        WeightSum = 1.0;
+    }
+
+    double WeightedScaleSum = 0.0;
     for (int32 Z = 0; Z < 3; ++Z)
     {
         const double BulkScale = ZoneBulkGripScale(FiniteOr(State.TreadC[Z], 85.0), P);
@@ -576,9 +653,9 @@ double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThe
         const double FlashFrac = FMath::Clamp(FlashOver / FMath::Max(1.0, P.FlashOverheatSpanC), 0.0, 1.0);
         const double FlashSmooth = FlashFrac * FlashFrac * (3.0 - 2.0 * FlashFrac);
         const double FlashPenalty = 1.0 - P.FlashOverheatMaxLoss * FlashSmooth;
-        SumScale += BulkScale * FlashPenalty;
+        WeightedScaleSum += (Weights[Z] / WeightSum) * (BulkScale * FlashPenalty);
     }
-    return FMath::Clamp(SumScale / 3.0, Constants::MinThermalGripScale, Constants::MaxThermalGripScale);
+    return FMath::Clamp(WeightedScaleSum, Constants::MinThermalGripScale, Constants::MaxThermalGripScale);
 }
 
 void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
@@ -591,23 +668,38 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     }
 
     const double PowerW = FMath::Max(0.0, FiniteOr(In.SlipPowerW, 0.0));
+    const double RollingW = FMath::Max(0.0, FiniteOr(In.RollingPowerW, 0.0));
     const double SpeedMps = FMath::Abs(FiniteOr(In.ForwardSpeedMps, 0.0));
     const double InwardCamber = FMath::Clamp(FiniteOr(In.InwardCamberRad, 0.0), -Constants::MaxCamberRad, Constants::MaxCamberRad);
     const double LatShift = FMath::Clamp(FiniteOr(In.LateralLoadShift, 0.0), -1.0, 1.0);
     const double RotorC = FMath::Clamp(FiniteOr(In.BrakeRotorTempC, P.AmbientC), P.MinTempC, Constants::MaxBrakeRotorTempC);
+    const double Wetness = FMath::Clamp(FiniteOr(In.Wetness, 0.0), 0.0, 1.0);
+    const double DryRoadC = FMath::Clamp(FiniteOr(In.RoadTempC, Constants::DefaultRoadTempC), P.MinTempC, P.MaxTempC);
+    const double RoadC = Wetness > 1.0e-6
+        ? FMath::Lerp(DryRoadC, Constants::DefaultWetRoadTempC, Wetness)
+        : DryRoadC;
 
-    // Distribute slip power across [0]=Inner, [1]=Middle, [2]=Outer based on inward camber & cornering roll.
-    // Positive inward camber shifts energy toward Inner; positive LateralLoadShift shifts energy toward Outer.
+    // Distribute contact-patch load & energy across [0]=Inner, [1]=Middle, [2]=Outer based on
+    // inward camber & cornering roll. Positive inward camber loads Inner; positive LateralLoadShift loads Outer.
     const double Bias = FMath::Clamp(
         P.CamberZoneShiftPerRad * InwardCamber - P.LateralLoadZoneShiftGain * LatShift,
         -Constants::MaxZoneHeatBias,
         Constants::MaxZoneHeatBias);
-    const double ZoneShare[3] = {
+    const double RawShare[3] = {
         FMath::Clamp((1.0 / 3.0) + Bias, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare),
         1.0 / 3.0,
         FMath::Clamp((1.0 / 3.0) - Bias, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare)
     };
-    const double ShareNorm = ZoneShare[0] + ZoneShare[1] + ZoneShare[2];
+    const double ShareNorm = RawShare[0] + RawShare[1] + RawShare[2];
+    const double ZoneShare[3] = {
+        RawShare[0] / ShareNorm,
+        RawShare[1] / ShareNorm,
+        RawShare[2] / ShareNorm
+    };
+    for (int32 Z = 0; Z < 3; ++Z)
+    {
+        State.ZoneLoadShare[Z] = ZoneShare[Z];
+    }
 
     const double CFlash = FMath::Max(50.0, P.FlashHeatCapacityJPerK);
     const double CTread = FMath::Max(100.0, P.ZoneTreadHeatCapacityJPerK);
@@ -615,9 +707,16 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     const double CGasRim = FMath::Max(100.0, P.GasRimHeatCapacityJPerK);
 
     const double KCoolZone = FMath::Max(0.0, P.CoolBaseZoneWPerK + P.CoolSpeedZoneWPerKPerMps * SpeedMps);
+    const double KRoadZone = FMath::Max(0.0, P.RoadConductionZoneWPerK);
+    const double KWetZone = (Wetness > 1.0e-6)
+        ? (Wetness * FMath::Max(0.0, P.WetEvapCoolBaseZoneWPerK + P.WetEvapCoolSpeedZoneWPerKPerMps * SpeedMps))
+        : 0.0;
     const double KCoolCarcass = FMath::Max(0.0, P.CarcassCoolBaseWPerK + P.CarcassCoolSpeedWPerKPerMps * SpeedMps);
+    const double KCoolRim = FMath::Max(0.0, P.RimCoolBaseWPerK + P.RimCoolSpeedWPerKPerMps * SpeedMps);
+    const double RollingTreadFrac = FMath::Max(0.0, P.RollingHysteresisTreadFraction);
+    const double RollingCarcFrac = FMath::Max(0.0, P.RollingHysteresisCarcassFraction);
 
-    // Substep <= ThermalMaxSubstepS (0.02 s) for unconditional stability of the fast flash layer (tau_flash = 165/110 = 1.5 s).
+    // Substep <= ThermalMaxSubstepS (0.02 s) for unconditional stability of the fast flash layer.
     const int32 SubSteps = FMath::Clamp(FMath::CeilToInt32(Dt / Constants::ThermalMaxSubstepS), 1, 512);
     const double H = Dt / static_cast<double>(SubSteps);
 
@@ -629,11 +728,12 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
 
         for (int32 Z = 0; Z < 3; ++Z)
         {
-            const double QFlashW = PowerW * P.FlashSlipHeatFraction * (ZoneShare[Z] / ShareNorm);
+            const double QFlashW = PowerW * P.FlashSlipHeatFraction * ZoneShare[Z];
             const double FlashToTreadW = P.FlashToTreadWPerK * (State.FlashC[Z] - State.TreadC[Z]);
             const double CoolFlashW = KCoolZone * (State.FlashC[Z] - P.AmbientC);
+            const double RoadCondW = (KRoadZone + KWetZone) * (State.FlashC[Z] - RoadC);
             NextFlash[Z] = FMath::Clamp(
-                State.FlashC[Z] + H * (QFlashW - FlashToTreadW - CoolFlashW) / CFlash,
+                State.FlashC[Z] + H * (QFlashW - FlashToTreadW - CoolFlashW - RoadCondW) / CFlash,
                 P.MinTempC,
                 P.MaxTempC);
 
@@ -646,26 +746,28 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
             {
                 LateralFlowW += P.LateralZoneConductanceWPerK * (State.TreadC[Z + 1] - State.TreadC[Z]);
             }
+            const double QRollTreadW = RollingW * RollingTreadFrac * ZoneShare[Z];
             const double ToCarcassW = P.ZoneToCarcassWPerK * (State.TreadC[Z] - State.CarcassC);
             TotalTreadToCarcassW += ToCarcassW;
 
             NextTread[Z] = FMath::Clamp(
-                State.TreadC[Z] + H * (FlashToTreadW + LateralFlowW - ToCarcassW) / CTread,
+                State.TreadC[Z] + H * (FlashToTreadW + QRollTreadW + LateralFlowW - ToCarcassW) / CTread,
                 P.MinTempC,
                 P.MaxTempC);
         }
 
-        const double QCarcassW = PowerW * P.CarcassSlipHeatFraction;
+        const double QCarcassW = PowerW * P.CarcassSlipHeatFraction + RollingW * RollingCarcFrac;
         const double BrakeToRimW = P.BrakeToRimConductanceWPerK * (RotorC - State.GasRimC);
         const double RimToCarcassW = P.RimToCarcassConductanceWPerK * (State.GasRimC - State.CarcassC);
         const double CoolCarcassW = KCoolCarcass * (State.CarcassC - P.AmbientC);
+        const double CoolRimW = KCoolRim * (State.GasRimC - P.AmbientC);
 
         const double NextCarcass = FMath::Clamp(
             State.CarcassC + H * (QCarcassW + TotalTreadToCarcassW + RimToCarcassW - CoolCarcassW) / CCarcass,
             P.MinTempC,
             P.MaxTempC);
         const double NextGasRim = FMath::Clamp(
-            State.GasRimC + H * (BrakeToRimW - RimToCarcassW) / CGasRim,
+            State.GasRimC + H * (BrakeToRimW - RimToCarcassW - CoolRimW) / CGasRim,
             P.MinTempC,
             P.MaxTempC);
 

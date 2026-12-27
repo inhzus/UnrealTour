@@ -236,8 +236,8 @@ bool FTourGt3Step10SlickGripTest::RunTest(const FString&)
             FMath::IsNearlyEqual(Gt3State.Params.SurfaceMu[0],Gt3State.Compound.DryMu,1e-9) &&
             FMath::IsNearlyEqual(Gt3State.FrontLoadRefN,2915.,1e-6) &&
             FMath::IsNearlyEqual(Gt3State.RearLoadRefN,3725.,1e-6) &&
-            FMath::IsNearlyEqual(Gt3State.Params.WindowLowC,72.,1e-6) &&
-            FMath::IsNearlyEqual(Gt3State.Params.WindowHighC,102.,1e-6) &&
+            FMath::IsNearlyEqual(Gt3State.Params.WindowLowC,TourTireMF62::Constants::Gt3OptimalLowC,1e-6) &&
+            FMath::IsNearlyEqual(Gt3State.Params.WindowHighC,TourTireMF62::Constants::Gt3OptimalHighC,1e-6) &&
             FMath::IsNearlyEqual(Gt3State.Params.ColdPressureKPa,155.,1e-6) &&
             FMath::IsNearlyEqual(Gt3State.Params.PressureOptimalKPa,186.,1e-6) &&
             FMath::IsNearlyEqual(Gt3State.Params.SlideGrip,.76,1e-9) &&

@@ -517,8 +517,8 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
         const double InOuterC = bUseMF62ThreeZone ? W.TireTempOuterC : W.TempC;
         const double InFlashC = bUseMF62ThreeZone ? W.TireFlashTempC : W.TempC;
         const bool bInFlashValid = bUseMF62ThreeZone && FMath::IsFinite(W.TireFlashTempC);
-        const double OptLowC = bUseMF62ThreeZone ? TireState.Thermal3ZoneParams.OptimalLowC : 75.;
-        const double OptHighC = bUseMF62ThreeZone ? TireState.Thermal3ZoneParams.OptimalHighC : 105.;
+        const double OptLowC = bUseMF62ThreeZone ? TireState.Thermal3ZoneParams.OptimalLowC : TireState.Params.WindowLowC;
+        const double OptHighC = bUseMF62ThreeZone ? TireState.Thermal3ZoneParams.OptimalHighC : TireState.Params.WindowHighC;
         Snap.UpdateThermalDisplay(SafeDt, bThermalOn, bUseMF62ThreeZone,
             InInnerC, InMidC, InOuterC, InFlashC, bInFlashValid, OptLowC, OptHighC);
         Snap.PressureKPa = PressureKPa;

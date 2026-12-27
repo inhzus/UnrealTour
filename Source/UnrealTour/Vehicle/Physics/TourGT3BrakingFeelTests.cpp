@@ -326,10 +326,22 @@ bool FTourGt3Step9FeelStabilityBrakingTest::RunTest(const FString&)
                     BrakeUtilAt03S=FMath::Abs(Res.Power.Wheel[0].BrakeN)/FMath::Max(1.,Res.Power.Wheel[0].GripN);
                 }
             }
+            // Measure rise time against 3-frame (50 ms) sustained peak decel to avoid
+            // single-frame 28 Hz Bosch M5 ABS / 13 Hz tire-hop aliasing beats.
+            double SustainedPeakG=PeakG;
+            if (DecelTrace.Num()>=3)
+            {
+                SustainedPeakG=0.;
+                for (int32 K=0; K+2<DecelTrace.Num(); ++K)
+                {
+                    const double Avg3=(DecelTrace[K]+DecelTrace[K+1]+DecelTrace[K+2])/3.;
+                    if (Avg3>SustainedPeakG) SustainedPeakG=Avg3;
+                }
+            }
             double TTo90PeakMs=-1.;
             for (int32 K=0; K<DecelTrace.Num(); ++K)
             {
-                if (DecelTrace[K]>=.90*PeakG) { TTo90PeakMs=(K+1)*Dt*1000.; break; }
+                if (DecelTrace[K]>=.90*SustainedPeakG) { TTo90PeakMs=(K+1)*Dt*1000.; break; }
             }
             const double Dist=B.X.X-X0;
             const double V0=StartKph/3.6, V1=EndKph/3.6;

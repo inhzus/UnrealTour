@@ -554,6 +554,7 @@ private:
     TArray<TourRace::FCarTrackState> CarTrackStates;
     TArray<TourRace::FDriverIdentity> CarIdentities;
     TArray<TourRace::FCarStanding> Standings;
+    TourRace::FLeaderTimingBuffer LeaderTimingHistory;
     TourRace::FRacecraftMemory RacecraftMemory;
     TourRace::ERacecraftState CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     TourRace::FCarTelemetryStats RaceStats;

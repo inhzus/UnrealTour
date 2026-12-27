@@ -48,6 +48,41 @@ namespace TourAI
         double SideBySideClearanceM = 1.05;
     };
 
+    // C^1-continuous IDM/MPC longitudinal follower input (pure POD, zero heap).
+    struct FContinuousFollowInput
+    {
+        FCarKinematicInput Ego;
+        FCarKinematicInput Ahead;
+        double GapArcM = 10.0;
+        double HardBumperBufferM = 2.0;
+        double AbsUpcomingK = 0.0;
+        double CornerApproachWeight = 0.0;
+        double CornerSeverity = 0.0;
+        double DirtyAirDownforceScale = 1.0;
+        double AeroDraft = 0.0;
+        double RacecraftBoldness = 0.5;
+        double LeadPlanAccelMps2 = 0.0;
+        double LeadPlanSpeedMps = 0.0;
+        double EgoPlanSpeedMps = 0.0;
+        double LeadApexFloorMps = 0.0;
+        bool bHasTrackPlan = false;
+        bool bTightCornerMode = false;
+        bool bCompactPackStart = false;
+    };
+
+    // C^1-continuous IDM/MPC longitudinal follower output (zero heap, zero binary 0-cap snap).
+    struct FContinuousFollowOutput
+    {
+        double SpeedEnvelopeMps = 0.0;          // Smooth continuous kinematic speed ceiling VKin
+        double AccelCmdMps2 = 100.0;            // Continuous overdamped PD + unexpected-decel feedforward command
+        double DesiredGapM = 5.0;               // Dynamic desired gap s* (straight tow <-> corner flow buffer)
+        double GapErrorM = 0.0;                 // GapArcM - DesiredGapM
+        double DirectTtcS = 99.0;               // Physical TTC to inline car ahead (for Zone 3 emergency gate)
+        double LeadAccelLpfMps2 = 0.0;          // LPF lead acceleration used
+        double DeltaLeadAccUnexpectedMps2 = 0.0;// Min(0, LeadAccLpf - EffectiveLeadPlanBrake)
+        bool bActive = false;
+    };
+
     // Full 10-Play FIA GT3 Maneuver Engine (6 Offensive O1-O6, 4 Defensive D1-D4),
     // Explicit 2-Wide / 3-Wide Corridor Partitioning & Hairpin Etiquette Protocol,
     // and Non-Bypassable Hard FIA Rules of Engagement Verifier (RFC Sections 2.4 & 3).
@@ -78,6 +113,10 @@ namespace TourAI
             const FTacticalHorizonPlan* Horizon = nullptr;
             const FTrackPreviewView* TrackPreview = nullptr;
         };
+
+        // Evaluate C^1-continuous longitudinal follower with unexpected-relative-to-plan lead
+        // deceleration feedforward and corner-apex-floored kinematic braking envelope (directly unit-testable).
+        static FContinuousFollowOutput EvaluateContinuousFollower(const FContinuousFollowInput& In);
 
         // Evaluate utility + game-theoretic maneuver choice, 2-wide/3-wide lane partitioning,
         // and apply the non-bypassable Hard FIA Rules of Engagement Verifier.

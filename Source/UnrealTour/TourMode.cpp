@@ -371,6 +371,7 @@ void ATourDriver::InitDrive()
     CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     RaceStats.Reset();
     Standings.Reset();
+    LeaderTimingHistory.Reset();
     CarTrackStates.Reset();
     CarIdentities.Reset();
     RaceCars.Reset();
@@ -803,6 +804,7 @@ void ATourDriver::ReturnToGrid()
         CheckeredBannerElapsedS = 0.0;
         CheckeredBannerRank = 1;
         FinalResults.Reset();
+        LeaderTimingHistory.Reset();
         RaceResultsFocusIndex = 0;
         RaceResultsGamepadNav.Reset();
     }

@@ -1717,6 +1717,182 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
             OverField.Wake.DraftFactor > 0.45 && OverField.Wake.LeadCarIndex == 2);
     }
 
+    // =========================================================================
+    // 20. ITEM 268 TESTS: SPATIAL-PHASE BRAKING CASCADE ELIMINATION, VKIN APEX FLOOR,
+    //     STRAIGHT SURPLUS-GAP GATE & CORNER-EXIT POSITIVE FEEDFORWARD
+    // =========================================================================
+    {
+        static_assert(std::is_trivially_copyable_v<FContinuousFollowInput>, "FContinuousFollowInput must be POD");
+        static_assert(std::is_trivially_copyable_v<FContinuousFollowOutput>, "FContinuousFollowOutput must be POD");
+
+        // 20A. Normal planned corner braking at 20 m headway does NOT trigger premature straight braking
+        //      (DeltaLeadAccUnexpected == 0), while unexpected straight braking DOES trigger safe braking!
+        {
+            // Ego is 15 m before the braking board at 58 m/s; Ahead is 10 m past the braking board
+            // decelerating at -14 m/s^2 (v_L = sqrt(58^2 - 2*14*10) = 55.5 m/s) with 20 m bumper gap.
+            FContinuousFollowInput PlannedIn;
+            PlannedIn.Ego = { 1, 615.0, -2.0, 58.0, 1.0, 1.0, 0.0, 1.0, 2.3, true };
+            PlannedIn.Ahead = { 0, 639.6, -2.0, 55.5, -14.0, -14.0, 0.0, 1.0, 2.3, true };
+            PlannedIn.GapArcM = 20.0;
+            PlannedIn.HardBumperBufferM = 2.95;
+            PlannedIn.AbsUpcomingK = 0.0008; // Still on straight before braking board
+            PlannedIn.CornerApproachWeight = 0.35;
+            PlannedIn.CornerSeverity = 0.70;
+            PlannedIn.DirtyAirDownforceScale = 0.94;
+            PlannedIn.AeroDraft = 0.45;
+            PlannedIn.RacecraftBoldness = 0.50;
+            PlannedIn.LeadPlanAccelMps2 = -14.0;
+            PlannedIn.LeadPlanSpeedMps = 55.5;
+            PlannedIn.EgoPlanSpeedMps = 58.0;
+            PlannedIn.LeadApexFloorMps = 21.0;
+            PlannedIn.bHasTrackPlan = true;
+
+            const FContinuousFollowOutput PlannedOut = FTourAIManeuverEngine::EvaluateContinuousFollower(PlannedIn);
+            TestTrue(TEXT("Item 268-20A: Planned corner braking at 20 m headway has DeltaLeadAccUnexpected == 0 and no premature braking"),
+                FMath::IsNearlyEqual(PlannedOut.DeltaLeadAccUnexpectedMps2, 0.0, 1.e-6) &&
+                PlannedOut.GapErrorM > 2.0 &&
+                PlannedOut.SpeedEnvelopeMps > PlannedIn.Ego.SpeedMps + 1.5 &&
+                PlannedOut.AccelCmdMps2 >= 0.0);
+
+            // Genuine unexpected emergency braking on a flat straight (LeadPlanAccel = +2.5, LeadAcc = -13.0)
+            // at close headway (9.0 m) MUST propagate full unexpected deceleration and trigger safe braking!
+            FContinuousFollowInput UnexpIn = PlannedIn;
+            UnexpIn.GapArcM = 9.0;
+            UnexpIn.Ahead.SpeedMps = 54.0;
+            UnexpIn.Ahead.AccelMps2 = -13.0;
+            UnexpIn.Ahead.FilteredAccelMps2 = -13.0;
+            UnexpIn.LeadPlanAccelMps2 = +2.5;
+            UnexpIn.LeadPlanSpeedMps = 58.0;
+            UnexpIn.EgoPlanSpeedMps = 58.0;
+
+            const FContinuousFollowOutput UnexpOut = FTourAIManeuverEngine::EvaluateContinuousFollower(UnexpIn);
+            TestTrue(TEXT("Item 268-20A: Unexpected straight-line lead braking propagates DeltaLeadAccUnexpected and commands safe braking"),
+                UnexpOut.DeltaLeadAccUnexpectedMps2 <= -12.5 &&
+                UnexpOut.AccelCmdMps2 < -4.0);
+
+            // Crawling/stalled lead car (< 35% of corner apex speed) inside a braking zone STILL propagates full braking!
+            FContinuousFollowInput StalledIn = PlannedIn;
+            StalledIn.GapArcM = 9.0;
+            StalledIn.Ahead.SpeedMps = 7.0;
+            StalledIn.Ahead.AccelMps2 = -10.0;
+            StalledIn.Ahead.FilteredAccelMps2 = -10.0;
+
+            const FContinuousFollowOutput StalledOut = FTourAIManeuverEngine::EvaluateContinuousFollower(StalledIn);
+            TestTrue(TEXT("Item 268-20A: Stalled lead car below corner apex crawl floor still propagates protective braking"),
+                StalledOut.DeltaLeadAccUnexpectedMps2 < -8.0 &&
+                StalledOut.AccelCmdMps2 < -8.0);
+        }
+
+        // 20B. VKinBrake apex floor prevents standstill collapse under dirty-air braking;
+        //      corner-exit FfProxPos == 1.0 preserves full exit drive without -20% throttle starvation.
+        {
+            FContinuousFollowInput FloorIn;
+            FloorIn.Ego = { 1, 630.0, -2.0, 40.0, -10.0, -10.0, 0.0, 1.0, 2.3, true };
+            FloorIn.Ahead = { 0, 650.6, -2.0, 38.0, -16.0, -16.0, 0.0, 1.0, 2.3, true };
+            FloorIn.GapArcM = 16.0;
+            FloorIn.HardBumperBufferM = 2.4;
+            FloorIn.AbsUpcomingK = 0.004;
+            FloorIn.CornerApproachWeight = 0.80;
+            FloorIn.CornerSeverity = 0.75;
+            FloorIn.DirtyAirDownforceScale = 0.85; // Dirty air -> EgoMaxBrake < |LeadAcc|
+            FloorIn.AeroDraft = 0.50;
+            FloorIn.LeadPlanAccelMps2 = -16.0;
+            FloorIn.LeadPlanSpeedMps = 38.0;
+            FloorIn.EgoPlanSpeedMps = 40.0;
+            FloorIn.LeadApexFloorMps = 21.0; // Village corner apex floor (~75.6 km/h)
+            FloorIn.bHasTrackPlan = true;
+
+            FContinuousFollowInput ZeroFloorIn = FloorIn;
+            ZeroFloorIn.LeadApexFloorMps = 0.0; // Standstill assumption
+
+            const FContinuousFollowOutput FloorOut = FTourAIManeuverEngine::EvaluateContinuousFollower(FloorIn);
+            const FContinuousFollowOutput ZeroFloorOut = FTourAIManeuverEngine::EvaluateContinuousFollower(ZeroFloorIn);
+            TestTrue(TEXT("Item 268-20B: VKinBrake corner-apex floor raises safe speed envelope above standstill collapse"),
+                FloorOut.SpeedEnvelopeMps > ZeroFloorOut.SpeedEnvelopeMps + 0.5 &&
+                FloorOut.SpeedEnvelopeMps > 40.0);
+
+            // Corner exit: Lead accelerating at +5.0 m/s^2 at GapArcM = DesiredGap + 6 m -> FfProxPos == 1.0!
+            FContinuousFollowInput ExitIn;
+            ExitIn.Ego = { 1, 760.0, 0.0, 26.0, 3.0, 3.0, 0.0, 1.0, 2.3, true };
+            ExitIn.Ahead = { 0, 776.6, 0.0, 26.5, +5.0, +5.0, 0.0, 1.0, 2.3, true };
+            ExitIn.GapArcM = 12.0;
+            ExitIn.HardBumperBufferM = 1.85;
+            ExitIn.AbsUpcomingK = 0.008;
+            ExitIn.CornerApproachWeight = 0.20;
+            ExitIn.CornerSeverity = 0.50;
+            ExitIn.LeadPlanAccelMps2 = +5.0;
+            ExitIn.LeadPlanSpeedMps = 26.5;
+            ExitIn.EgoPlanSpeedMps = 26.0;
+            ExitIn.LeadApexFloorMps = 26.0;
+            ExitIn.bHasTrackPlan = true;
+
+            const FContinuousFollowOutput ExitOut = FTourAIManeuverEngine::EvaluateContinuousFollower(ExitIn);
+            TestTrue(TEXT("Item 268-20B: Corner-exit positive acceleration feedforward (FfProxPos == 1.0) preserves full exit drive"),
+                ExitOut.AccelCmdMps2 >= 4.5);
+        }
+
+        // 20C. Real Silverstone Village braking zone: lead car braking on plan 20 m ahead does NOT
+        //      trigger premature mechanical brake pedal on straight-line trailing car in FRacingDriver::Drive().
+        {
+            FRacingDriver TrailDriver;
+            TrailDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::Balanced);
+            TrailDriver.ResetForStandingStart();
+
+            int32 VillageBrkIdx = INDEX_NONE;
+            const int32 NS = TrailDriver.SharedPlan.Samples.Num();
+            for (int32 I = 0; I < NS; ++I)
+            {
+                const auto& S = TrailDriver.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 560.0 && S.CenterStationM <= 720.0 && S.PlannedAccelMps2 <= -8.0)
+                {
+                    VillageBrkIdx = I;
+                    break;
+                }
+            }
+            TestTrue(TEXT("Item 268-20C: Found Silverstone Village braking-onset sample"), VillageBrkIdx != INDEX_NONE);
+            if (VillageBrkIdx != INDEX_NONE)
+            {
+                const double LeadBrkStnM = TrailDriver.SharedPlan.Samples[VillageBrkIdx].CenterStationM + 5.0;
+                const double EgoStnM = LeadBrkStnM - 24.6; // 20.0 m bumper gap on straight before braking board
+                FTrackPreviewView SilverView = TrailDriver.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 58.0);
+                double EgoPlanV = 0.0, EgoPlanK = 0.0, EgoPlanLat = 0.0, EgoHw = 7.5, EgoPlanAcc = 0.0;
+                double LeadPlanV = 0.0, LeadPlanK = 0.0, LeadPlanLat = 0.0, LeadHw = 7.5, LeadPlanAcc = 0.0;
+                FTourAISpatialField::SampleTrackPreview(SilverView, EgoStnM, EgoPlanV, EgoPlanK, EgoPlanLat, EgoHw, EgoPlanAcc);
+                FTourAISpatialField::SampleTrackPreview(SilverView, LeadBrkStnM, LeadPlanV, LeadPlanK, LeadPlanLat, LeadHw, LeadPlanAcc);
+
+                FCarTrackState Ego, Lead;
+                Ego.CarIndex = 1; Ego.StationM = EgoStnM; Ego.LateralM = EgoPlanLat;
+                Ego.SpeedMps = EgoPlanV; Ego.AccelMps2 = EgoPlanAcc; Ego.FilteredAccelMps2 = EgoPlanAcc; Ego.bHasFilteredAccel = true;
+                Ego.LapCount = 1; Ego.TotalProgressM = SilverLenM + EgoStnM; Ego.HalfWidthM = 1.0; Ego.HalfLengthM = 2.3;
+                Lead.CarIndex = 0; Lead.StationM = LeadBrkStnM; Lead.LateralM = LeadPlanLat;
+                Lead.SpeedMps = LeadPlanV; Lead.AccelMps2 = LeadPlanAcc; Lead.FilteredAccelMps2 = LeadPlanAcc; Lead.bHasFilteredAccel = true;
+                Lead.LapCount = 1; Lead.TotalProgressM = SilverLenM + LeadBrkStnM; Lead.HalfWidthM = 1.0; Lead.HalfLengthM = 2.3;
+
+                const FAIPersonalityProfile PBal = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
+                FRacecraftMemory MemV;
+                const FRacecraftDecision DecV = EvaluateRacecraft(
+                    Ego, { Lead, Ego }, SilverLenM, EgoHw, EgoPlanLat, EgoPlanK, PBal, 1.0 / 60.0, MemV, &SilverView);
+
+                const FProjection EgoProj = SilverRoad.Project(SilverRoad.At(EgoStnM * 100.0));
+                const FVector2D EgoPos = TrailDriver.Line.Points[EgoProj.Edge];
+                const FVector2D EgoFwd = (TrailDriver.Line.Points[(EgoProj.Edge + 1) % NS] - EgoPos).GetSafeNormal();
+                TrailDriver.SetRacecraftInput(DecV.DriverInput);
+                float Str = 0.f, Thr = 0.f, Brk = 0.f;
+                double TgtKph = 0.0;
+                for (int32 K = 0; K < 10; ++K)
+                {
+                    TrailDriver.Drive(1.0 / 60.0, EgoProj.Edge, EgoPos, EgoFwd, EgoFwd * EgoPlanV,
+                        0.0, 0.0, 145.0, 265.0, 26.0, Str, Thr, Brk, TgtKph);
+                }
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR AI3 ITEM268 VILLAGE: egoStn=%.1fm leadStn=%.1fm leadPlanAcc=%.2f followCmd=%.2f brk=%.3f thr=%.3f"),
+                    EgoStnM, LeadBrkStnM, LeadPlanAcc, DecV.DriverInput.FollowAccelCmdMps2, Brk, Thr);
+                TestTrue(TEXT("Item 268-20C: Planned lead corner braking 20 m ahead at Silverstone Village does NOT trigger premature straight braking"),
+                    LeadPlanAcc <= -6.0 && EgoPlanAcc >= -0.5 && Brk == 0.0f && Thr > 0.25f);
+            }
+        }
+    }
+
     (void)SpaLenM;
     return true;
 }

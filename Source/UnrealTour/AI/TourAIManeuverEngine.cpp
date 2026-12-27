@@ -15,21 +15,122 @@ namespace ManeuverDetail
         return nullptr;
     }
 
-    // Pillar 2: C^1-continuous IDM/MPC longitudinal follower output (zero heap, zero binary 0-cap snap).
-    struct FContinuousFollowOutput
+    // Named SI control-theory constants for string-stable longitudinal pack following (Item 268).
+    // Eliminates spatial-phase braking cascades while preserving Item 224's C^1-continuous 3-zone feel.
+    namespace FollowControlCal
     {
-        double SpeedEnvelopeMps = 0.0;      // Smooth continuous speed ceiling (never snaps to 0 while inline)
-        double AccelCmdMps2 = 100.0;        // Continuous overdamped PD + feedforward acceleration ceiling
-        double DesiredGapM = 5.0;           // Dynamic desired gap s* (straight tow <-> corner flow buffer)
-        double GapErrorM = 0.0;             // GapArcM - DesiredGapM
-        double DirectTtcS = 99.0;           // Physical TTC to inline car ahead (for Zone 3 emergency gate)
-        double LeadAccelLpfMps2 = 0.0;      // LPF lead acceleration used
-        bool bActive = false;
+        // [Control-Theory] m: straight-line slipstream bumper clearance above HardBumperBufferM.
+        inline constexpr double StraightGapBasePadM = 0.55;
+        // [Control-Theory] s: straight-line velocity-proportional headway (~2.9 m at 250 km/h).
+        inline constexpr double StraightTimeHeadwayS = 0.042;
+        // [Control-Theory] m: compact Lap 1 pack-start corner flow buffer preventing accordion blowout.
+        inline constexpr double CompactStartFlowBufferM = 0.60;
+        // [Control-Theory] m: right-sized corner-entry flow buffer range [low .. high severity].
+        inline constexpr double CornerFlowBufferMinM = 0.80;
+        inline constexpr double CornerFlowBufferMaxM = 1.40;
+        // [Control-Theory] s: compact Lap 1 corner time headway.
+        inline constexpr double CompactStartCornerHeadwayS = 0.060;
+        // [Control-Theory] s: steady-state corner time headway range [bold .. cautious].
+        inline constexpr double CornerTimeHeadwayBoldS = 0.060;
+        inline constexpr double CornerTimeHeadwayCautiousS = 0.090;
+        // [Control-Theory] s^2/m: unexpected-braking gap padding gain (zero during normal planned corner braking).
+        inline constexpr double UnexpBrakeGapGainCompact = 0.04;
+        inline constexpr double UnexpBrakeGapGainNormal = 0.08;
+        // [Control-Theory] m: forward route-plan sampling tolerance (~1 route sample / 0.10 s at 220 km/h)
+        // absorbing EarlyBraker vs LateBraker DNA braking-board offset without excusing mid-straight braking.
+        inline constexpr double LeadBrakeBoardToleranceM = 6.0;
+        // [Control-Theory] dimensionless fraction of LeadApexFloorMps below which a crawling/stalled lead car
+        // inside a braking zone loses planned-braking credit (ensures stopped obstacles still trigger full braking
+        // without falsely firing on Lap 1 standing-start approaches that are slower than flying-lap speed!).
+        inline constexpr double LeadCrawlFloorFracInner = 0.35;
+        inline constexpr double LeadCrawlFloorFracOuter = 0.65;
+        // [Control-Theory] m/s^2: unexpected deceleration band over which VKinBrake's corner-apex floor
+        // smoothly drops toward 0 m/s for genuine straight-line emergency/pileup stopping protection.
+        inline constexpr double UnexpStopFloorInnerMps2 = 2.5;
+        inline constexpr double UnexpStopFloorOuterMps2 = 8.0;
+        // [Control-Theory] m: tightly localized proximity window [DesiredGapM + 2.0 .. +8.0 m] for
+        // unexpected-deceleration feedforward so distant straight-line trailers do not mirror upstream braking.
+        inline constexpr double FfProxNegInnerPadM = 2.0;
+        inline constexpr double FfProxNegOuterPadM = 8.0;
+        // [Control-Theory] dimensionless: keep full positive corner-exit acceleration feedforward (1.0)
+        // whenever LeadAcc > 0 so trailers launch cleanly out of corners without losing exit throttle.
+        inline constexpr double FfProxPosGain = 1.0;
+        // [Control-Theory] m and m/s: straight-line surplus-gap + kinematic headroom gate preventing
+        // premature mechanical braking on straights when GapErrorM > +2.0 m and Ego.V < VKin - 1.5 m/s.
+        inline constexpr double NoEarlyBrakeGapInnerM = 1.0;
+        inline constexpr double NoEarlyBrakeGapOuterM = 2.0;
+        inline constexpr double NoEarlyBrakeHeadroomInnerMps = 0.75;
+        inline constexpr double NoEarlyBrakeHeadroomOuterMps = 1.50;
+        // [Control-Theory] m^-1: curvature band below which track segment is treated as a straight for gating.
+        inline constexpr double StraightCurvGateInnerInvM = 0.0020;
+        inline constexpr double StraightCurvGateOuterInvM = 0.0055;
+        // [Control-Theory] m/s: minimum physically realistic corner-apex floor on valid circuit plans (~21.6 km/h).
+        inline constexpr double MinCircuitApexFloorMps = 6.0;
+    }
+
+    struct FTrackFollowContext
+    {
+        double LeadPlanAccelMps2 = 0.0;
+        double LeadPlanSpeedMps = 0.0;
+        double EgoPlanSpeedMps = 0.0;
+        double LeadApexFloorMps = 0.0;
+        bool bHasPlan = false;
     };
 
-    // Pillar 1+2: C^1-continuous IDM/MPC racing follower replacing binary ComputeInlineBrakingCap.
-    // Smoothly blends straight-line slipstream tow with predictive 1.5-2.8 m corner-entry flow buffer,
-    // string-stable corner headway, LPF lead-car acceleration feedforward, and kinematic stopping barrier.
+    inline FTrackFollowContext SampleTrackFollowContext(
+        const FTrackPreviewView* TrackPreview,
+        const FHorizonCornerRef* C0,
+        const FCarKinematicInput& Ego,
+        const FCarKinematicInput& Ahead)
+    {
+        FTrackFollowContext Ctx;
+        if (TrackPreview && TrackPreview->HasSamples())
+        {
+            double LeadV0 = 0.0, LeadK0 = 0.0, LeadLat0 = 0.0, LeadHw0 = 7.2, LeadAcc0 = 0.0;
+            FTourAISpatialField::SampleTrackPreview(
+                *TrackPreview, Ahead.StationM, LeadV0, LeadK0, LeadLat0, LeadHw0, LeadAcc0);
+
+            double LeadV6 = 0.0, LeadK6 = 0.0, LeadLat6 = 0.0, LeadHw6 = 7.2, LeadAcc6 = 0.0;
+            FTourAISpatialField::SampleTrackPreview(
+                *TrackPreview, Ahead.StationM + FollowControlCal::LeadBrakeBoardToleranceM,
+                LeadV6, LeadK6, LeadLat6, LeadHw6, LeadAcc6);
+
+            double EgoV0 = 0.0, EgoK0 = 0.0, EgoLat0 = 0.0, EgoHw0 = 7.2, EgoAcc0 = 0.0;
+            FTourAISpatialField::SampleTrackPreview(
+                *TrackPreview, Ego.StationM, EgoV0, EgoK0, EgoLat0, EgoHw0, EgoAcc0);
+
+            Ctx.LeadPlanAccelMps2 = FMath::Min(LeadAcc0, LeadAcc6);
+            Ctx.LeadPlanSpeedMps = LeadV0;
+            Ctx.EgoPlanSpeedMps = EgoV0;
+
+            // Sample minimum planned corner-apex speed along Ahead's physical braking horizon
+            // (bounded by v^2 / 22 m/s^2 so distant unrelated corners do not depress the floor).
+            double ApexFloorMps = FMath::Min(LeadV0, LeadV6);
+            const double BrakeLookM = FMath::Clamp((Ahead.SpeedMps * Ahead.SpeedMps) / 22.0, 20.0, 140.0);
+            for (double Frac : { 0.25, 0.50, 0.75, 1.0 })
+            {
+                double SV = 0.0, SK = 0.0, SLat = 0.0, SHw = 7.2, SAcc = 0.0;
+                FTourAISpatialField::SampleTrackPreview(
+                    *TrackPreview, Ahead.StationM + BrakeLookM * Frac, SV, SK, SLat, SHw, SAcc);
+                ApexFloorMps = FMath::Min(ApexFloorMps, SV);
+            }
+            if (C0 && C0->bValid && C0->DistToExitM > 0.0 && C0->DistToBrakeM < 140.0)
+            {
+                ApexFloorMps = FMath::Min(ApexFloorMps, C0->MinApexSpeedMps);
+            }
+            Ctx.LeadApexFloorMps = FMath::Clamp(
+                ApexFloorMps,
+                FollowControlCal::MinCircuitApexFloorMps,
+                FMath::Max(FollowControlCal::MinCircuitApexFloorMps, Ahead.SpeedMps));
+            Ctx.bHasPlan = true;
+        }
+        else if (C0 && C0->bValid && C0->MinApexSpeedMps > 0.0)
+        {
+            Ctx.LeadApexFloorMps = FMath::Min(Ahead.SpeedMps, C0->MinApexSpeedMps);
+        }
+        return Ctx;
+    }
+
     inline FContinuousFollowOutput ComputeContinuousFollower(
         const FCarKinematicInput& Ego,
         const FCarKinematicInput& Ahead,
@@ -42,124 +143,30 @@ namespace ManeuverDetail
         double AeroDraft,
         double RacecraftBoldness,
         bool bTightCornerMode,
+        const FTrackPreviewView* TrackPreview = nullptr,
+        const FHorizonCornerRef* C0 = nullptr,
         bool bCompactPackStart = false)
     {
-        FContinuousFollowOutput Out;
-        Out.bActive = true;
-
-        const double LeadAcc = FMath::Clamp(
-            Ahead.bHasFilteredAccel ? Ahead.FilteredAccelMps2 : Ahead.AccelMps2, -18.5, 9.0);
-        Out.LeadAccelLpfMps2 = LeadAcc;
-
-        const double ClosingMps = Ego.SpeedMps - Ahead.SpeedMps;
-        const double CurvW = SmoothStepRange(0.0025, 0.0110, AbsUpcomingK);
-        const double CornerW = FMath::Clamp(FMath::Max(CurvW, CornerApproachWeight), 0.0, 1.0);
-
-        // Strictly C^infinity smooth lead braking magnitude & C^1 braking transition (zero -1.0 m/s^2 cliff!).
-        const double LeadBrakeSmooth = 0.5 * (-LeadAcc + FMath::Sqrt(LeadAcc * LeadAcc + 1.0));
-        const double LeadBrakeW = SmoothStepRange(0.45, 2.80, -LeadAcc);
-
-        // Dynamic equilibrium headway s*(v, kappa, corner_entry):
-        // - Straight tow (CornerW=0): tight ~5 m slipstream tow preserving O1/O2/O5 attack closeness.
-        // - Cornering / approach (CornerW->1): predictive +1.6..3.0 m flow buffer & string-stable
-        //   corner headway so trailing cars roll apex cleanly AND attack immediately on exit!
-        const double StraightDesGapM = HardBumperBufferM + 0.55 + 0.042 * Ego.SpeedMps;
-        const double FlowBufferM = bCompactPackStart
-            ? 1.25 : FMath::Lerp(1.6, 3.0, FMath::Clamp(CornerSeverity, 0.0, 1.0));
-        const double CornerTimeHeadwayS = bCompactPackStart
-            ? 0.095 : FMath::Lerp(0.16, 0.11, FMath::Clamp(RacecraftBoldness, 0.0, 1.0));
-        const double CornerDesGapM = HardBumperBufferM + FlowBufferM + CornerTimeHeadwayS * Ego.SpeedMps;
-
-        double DesiredGapM = FMath::Lerp(StraightDesGapM, CornerDesGapM, CornerW);
-        DesiredGapM += (bCompactPackStart ? 0.04 : 0.09) * LeadBrakeSmooth * (1.0 + 0.35 * AeroDraft);
-        Out.DesiredGapM = DesiredGapM;
-        Out.GapErrorM = GapArcM - DesiredGapM;
-
-        // Smooth C^1 kinematic stopping envelope VKin (strictly monotonic, zero binary toggle!).
-        const double HighDraftBrakeW = SmoothStepRange(6.0, 11.0, -LeadAcc) * SmoothStepRange(0.20, 0.55, AeroDraft);
-        const double DraftReactGain = FMath::Lerp(0.16, 0.36, HighDraftBrakeW);
-        const double ReactDistM = (0.24 * LeadBrakeW + 0.16 * CornerW + DraftReactGain * AeroDraft)
-            * FMath::Max(0.0, ClosingMps) + 0.035 * LeadBrakeSmooth;
-        const double SafeGapM = FMath::Max(0.0, GapArcM - HardBumperBufferM - ReactDistM);
-
-        const double HighSpeedTaper = SmoothStepRange(68.0, 78.0, Ego.SpeedMps);
-        const double StraightMaxBrake = FMath::Lerp(15.2, 13.4, HighSpeedTaper);
-        const double CornerMaxBrake = bTightCornerMode
-            ? 9.4 : FMath::Lerp(11.6, 8.8, SmoothStepRange(0.006, 0.016, AbsUpcomingK));
-        const double EgoMaxBrake = FMath::Lerp(StraightMaxBrake, CornerMaxBrake, CurvW) * DirtyAirDownforceScale;
-
-        const double CoastDecel = FMath::Lerp(10.8, 5.2, CornerW) * DirtyAirDownforceScale;
-        const double VKinCoast = FMath::Sqrt(FMath::Max(0.0,
-            Ahead.SpeedMps * Ahead.SpeedMps + 2.0 * CoastDecel * SafeGapM));
-
-        const double MinExcessFloor = bTightCornerMode
-            ? 0.45 : FMath::Lerp(0.40, 1.15, SmoothStepRange(5.0, 12.0, GapArcM));
-        const double ExcessBrake = FMath::Clamp(EgoMaxBrake + LeadAcc, MinExcessFloor, 5.5);
-        const double VKinBrake = Ahead.SpeedMps + FMath::Sqrt(FMath::Max(0.0, 2.0 * ExcessBrake * SafeGapM));
-
-        double VKin = FMath::Lerp(VKinCoast, FMath::Min(VKinCoast, VKinBrake), LeadBrakeW);
-        if (GapArcM < HardBumperBufferM)
-        {
-            // Never explode Pen for negative longitudinal gaps (side-by-side cars): cap Pen to HardBumperBufferM!
-            const double Pen = FMath::Clamp(HardBumperBufferM - FMath::Max(0.0, GapArcM), 0.0, HardBumperBufferM);
-            const double CloseCap = FMath::Max(4.0,
-                Ahead.SpeedMps - 1.8 * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen));
-            VKin = FMath::Min(VKin, CloseCap);
-        }
-        Out.SpeedEnvelopeMps = VKin;
-
-        // Overdamped C^1 IDM/MPC acceleration law (zeta > 1.0 -> zero oscillation, string-stable!):
-        // Saturate negative GapErrorM via smooth tanh so starting close on a grid launch or post-pass
-        // opens space gently without compounding into a multi-car accordion standstill!
-        const double FfProxNeg = 1.0 - SmoothStepRange(DesiredGapM + 6.0, DesiredGapM + 26.0, GapArcM);
-        const double FfProxPos = 1.0 - SmoothStepRange(DesiredGapM + 1.5, DesiredGapM + 12.0, GapArcM);
-        const double LeadAccFf = (LeadAcc < 0.0) ? (LeadAcc * FfProxNeg) : (LeadAcc * FfProxPos);
-
-        // Preserve full slipstream closing speed on open straights when GapArcM > DesiredGapM + 2 m,
-        // and gently taper closing-velocity damping when Ego has surplus corner gap (+1.5..+7.5 m)
-        // while lead isn't hard-braking — lets Zone 1 lift-and-coast absorb chicane speed deltas (Les Combes/Vale)
-        // without mid-corner brake stabs!
-        const double OpenStraightRelax = (1.0 - CornerW) * (1.0 - LeadBrakeW);
-        const double SurplusGapFade = FMath::Lerp(1.0, 0.25, SmoothStepRange(1.5, 7.5, Out.GapErrorM));
-        const double NotHardLeadBrake = 1.0 - SmoothStepRange(2.5, 6.0, -LeadAcc);
-        const double CloseDampW = FMath::Lerp(
-            FMath::Lerp(1.0, SurplusGapFade, NotHardLeadBrake),
-            1.0 - SmoothStepRange(2.0, 10.0, Out.GapErrorM),
-            OpenStraightRelax);
-        const double KsEff = (Out.GapErrorM >= 0.0) ? FMath::Lerp(0.55, 0.90, OpenStraightRelax) : 0.48;
-        const double EffGapErrM = (Out.GapErrorM >= 0.0)
-            ? Out.GapErrorM
-            : (-3.0 * FMath::Tanh(-Out.GapErrorM / 3.0));
-        const double ATrack = LeadAccFf
-            + (1.40 * CloseDampW) * (Ahead.SpeedMps - Ego.SpeedMps)
-            + KsEff * EffGapErrM;
-
-        // Smooth kinematic barrier ceiling prevents overshoot under sudden heavy lead braking.
-        const double AEnv = FMath::Min(0.0, LeadAcc) * FfProxNeg + 1.75 * (VKin - Ego.SpeedMps);
-        Out.AccelCmdMps2 = FMath::Min(ATrack, AEnv);
-
-        // Physical kinematic TTC (including relative acceleration when lead brakes abruptly!)
-        // for Pillar 3 Zone 3 strict emergency collision gate (TTC < 0.75 s).
-        const double EffGapM = FMath::Max(0.0, GapArcM - 0.5 * HardBumperBufferM);
-        const double EgoAcc = Ego.bHasFilteredAccel ? Ego.FilteredAccelMps2 : Ego.AccelMps2;
-        const double RelAcc = FMath::Max(0.0, EgoAcc - LeadAcc);
-        double KinTtcS = 99.0;
-        if (RelAcc > 0.5)
-        {
-            const double Disc = ClosingMps * ClosingMps + 2.0 * RelAcc * EffGapM;
-            const double T = (-ClosingMps + FMath::Sqrt(FMath::Max(0.0, Disc))) / RelAcc;
-            if (T >= 0.0) KinTtcS = T;
-        }
-        else if (ClosingMps > 0.25)
-        {
-            KinTtcS = EffGapM / ClosingMps;
-        }
-        if (GapArcM < HardBumperBufferM * 0.92 && ClosingMps > -0.25)
-        {
-            KinTtcS = FMath::Min(KinTtcS, 0.50);
-        }
-        Out.DirectTtcS = KinTtcS;
-        return Out;
+        const FTrackFollowContext Ctx = SampleTrackFollowContext(TrackPreview, C0, Ego, Ahead);
+        FContinuousFollowInput In;
+        In.Ego = Ego;
+        In.Ahead = Ahead;
+        In.GapArcM = GapArcM;
+        In.HardBumperBufferM = HardBumperBufferM;
+        In.AbsUpcomingK = AbsUpcomingK;
+        In.CornerApproachWeight = CornerApproachWeight;
+        In.CornerSeverity = CornerSeverity;
+        In.DirtyAirDownforceScale = DirtyAirDownforceScale;
+        In.AeroDraft = AeroDraft;
+        In.RacecraftBoldness = RacecraftBoldness;
+        In.LeadPlanAccelMps2 = Ctx.LeadPlanAccelMps2;
+        In.LeadPlanSpeedMps = Ctx.LeadPlanSpeedMps;
+        In.EgoPlanSpeedMps = Ctx.EgoPlanSpeedMps;
+        In.LeadApexFloorMps = Ctx.LeadApexFloorMps;
+        In.bHasTrackPlan = Ctx.bHasPlan;
+        In.bTightCornerMode = bTightCornerMode;
+        In.bCompactPackStart = bCompactPackStart;
+        return FTourAIManeuverEngine::EvaluateContinuousFollower(In);
     }
 
     inline ELaneSlot ClassifyLaneSlot(double TrackLatM, double RivalLatM, int32 InsideSign, bool bHasLeft, bool bHasRight)
@@ -171,6 +178,216 @@ namespace ManeuverDetail
         const bool bOnInsideOfRival = ((TrackLatM - RivalLatM) * InsideSign) > 0.0;
         return bOnInsideOfRival ? ELaneSlot::Inside : ELaneSlot::Outside;
     }
+}
+
+FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const FContinuousFollowInput& In)
+{
+    using namespace ManeuverDetail::FollowControlCal;
+
+    FContinuousFollowOutput Out;
+    Out.bActive = true;
+
+    const FCarKinematicInput& Ego = In.Ego;
+    const FCarKinematicInput& Ahead = In.Ahead;
+    const double GapArcM = In.GapArcM;
+    const double HardBumperBufferM = In.HardBumperBufferM;
+
+    const double LeadAcc = FMath::Clamp(
+        Ahead.bHasFilteredAccel ? Ahead.FilteredAccelMps2 : Ahead.AccelMps2, -21.0, 9.0);
+    Out.LeadAccelLpfMps2 = LeadAcc;
+
+    // -------------------------------------------------------------------------
+    // Unexpected-relative-to-plan lead deceleration (eliminates spatial-phase braking cascade):
+    // Only negative planned braking (Min(0, LeadPlanAccel)) excuses negative LeadAcc, gated only
+    // against genuinely crawled/stalled obstacles (< 65% of corner apex speed) so Lap 1 standing-start
+    // approaches (slower than flying-lap TargetSpeedMps) STILL suppress spatial-phase braking cascades!
+    // -------------------------------------------------------------------------
+    const double BaseApexFloorMps = FMath::Clamp(In.LeadApexFloorMps, 0.0, FMath::Max(0.0, Ahead.SpeedMps));
+    double EffectiveLeadPlanBrakeMps2 = 0.0;
+    if (In.bHasTrackPlan)
+    {
+        const double RefApexMps = FMath::Max(MinCircuitApexFloorMps, In.LeadApexFloorMps);
+        const double LeadNotCrawlingW = SmoothStepRange(
+            LeadCrawlFloorFracInner * RefApexMps,
+            LeadCrawlFloorFracOuter * RefApexMps,
+            Ahead.SpeedMps);
+        EffectiveLeadPlanBrakeMps2 = FMath::Min(0.0, In.LeadPlanAccelMps2) * LeadNotCrawlingW;
+    }
+    const double DeltaLeadAccUnexpected = FMath::Min(0.0, LeadAcc - EffectiveLeadPlanBrakeMps2);
+    Out.DeltaLeadAccUnexpectedMps2 = DeltaLeadAccUnexpected;
+
+    const double ClosingMps = Ego.SpeedMps - Ahead.SpeedMps;
+    const double CurvW = SmoothStepRange(0.0025, 0.0110, In.AbsUpcomingK);
+    const double CornerW = FMath::Clamp(FMath::Max(CurvW, In.CornerApproachWeight), 0.0, 1.0);
+
+    // Strictly C^infinity smooth braking magnitudes (zero binary cliffs!).
+    const double LeadBrakeW = SmoothStepRange(0.45, 2.80, -LeadAcc);
+    const double UnexpBrakeSmooth = 0.5 * (-DeltaLeadAccUnexpected
+        + FMath::Sqrt(DeltaLeadAccUnexpected * DeltaLeadAccUnexpected + 1.0));
+    const double UnexpBrakeW = SmoothStepRange(0.45, 2.80, -DeltaLeadAccUnexpected);
+
+    // Right-sized dynamic equilibrium headway s*(v, kappa, corner_entry):
+    // - Straight tow (CornerW=0): tight slipstream tow preserving O1/O2/O5 attack closeness.
+    // - Cornering / approach (CornerW->1): compact flow buffer & corner time headway that keeps packs
+    //   tight through corners while avoiding bumper-to-bumper apex accordion stalls.
+    const double StraightDesGapM = HardBumperBufferM + StraightGapBasePadM + StraightTimeHeadwayS * Ego.SpeedMps;
+    const double FlowBufferM = In.bCompactPackStart
+        ? CompactStartFlowBufferM
+        : FMath::Lerp(CornerFlowBufferMinM, CornerFlowBufferMaxM, FMath::Clamp(In.CornerSeverity, 0.0, 1.0));
+    const double CornerTimeHeadwayS = In.bCompactPackStart
+        ? CompactStartCornerHeadwayS
+        : FMath::Lerp(CornerTimeHeadwayCautiousS, CornerTimeHeadwayBoldS, FMath::Clamp(In.RacecraftBoldness, 0.0, 1.0));
+    const double CornerDesGapM = HardBumperBufferM + FlowBufferM + CornerTimeHeadwayS * Ego.SpeedMps;
+
+    double DesiredGapM = FMath::Lerp(StraightDesGapM, CornerDesGapM, CornerW);
+    const double UnexpBrakeGapGain = In.bCompactPackStart ? UnexpBrakeGapGainCompact : UnexpBrakeGapGainNormal;
+    DesiredGapM += UnexpBrakeGapGain * UnexpBrakeSmooth * (1.0 + 0.35 * In.AeroDraft);
+    Out.DesiredGapM = DesiredGapM;
+    Out.GapErrorM = GapArcM - DesiredGapM;
+
+    // -------------------------------------------------------------------------
+    // Exact C^1-continuous kinematic braking envelope VKin with corner-apex floor V_floor:
+    // Predicts Ahead decelerating down to VFloorEff (the upcoming corner apex speed, blended to 0
+    // only under severe unexpected straight-line braking) rather than assuming Ahead brakes at -15 m/s^2
+    // all the way to 0 km/h!
+    // -------------------------------------------------------------------------
+    const double HighDraftBrakeW = SmoothStepRange(6.0, 11.0, -DeltaLeadAccUnexpected)
+        * SmoothStepRange(0.20, 0.55, In.AeroDraft);
+    const double DraftReactGain = FMath::Lerp(0.10, 0.32, HighDraftBrakeW);
+    const double ReactDistM = (0.22 * UnexpBrakeW + 0.08 * CornerW + DraftReactGain * In.AeroDraft)
+        * FMath::Max(0.0, ClosingMps) + 0.030 * UnexpBrakeSmooth;
+    const double SafeGapM = FMath::Max(0.0, GapArcM - HardBumperBufferM - ReactDistM);
+
+    const double HighSpeedTaper = SmoothStepRange(68.0, 78.0, Ego.SpeedMps);
+    const double StraightMaxBrake = FMath::Lerp(15.2, 13.4, HighSpeedTaper);
+    const double CornerMaxBrake = In.bTightCornerMode
+        ? 9.4 : FMath::Lerp(11.6, 8.8, SmoothStepRange(0.006, 0.016, In.AbsUpcomingK));
+    // Incorporate the route brake plan's real aero-downforce braking capability (up to ~21 m/s^2 for GT3)
+    // so high-speed braking zones like Silverstone Village do not under-estimate Ego's true stopping power.
+    const double PlanBrakeCapMps2 = In.bHasTrackPlan ? FMath::Clamp(-In.LeadPlanAccelMps2, 0.0, 21.0) : 0.0;
+    const double BaseEgoMaxBrake = FMath::Max(
+        FMath::Lerp(StraightMaxBrake, CornerMaxBrake, CurvW),
+        PlanBrakeCapMps2);
+    const double EgoMaxBrake = BaseEgoMaxBrake * In.DirtyAirDownforceScale;
+
+    const double CoastDecel = FMath::Lerp(10.8, 5.2, CornerW) * In.DirtyAirDownforceScale;
+    const double VKinCoast = FMath::Sqrt(FMath::Max(0.0,
+        Ahead.SpeedMps * Ahead.SpeedMps + 2.0 * CoastDecel * SafeGapM));
+
+    const double UnexpStopW = SmoothStepRange(
+        UnexpStopFloorInnerMps2, UnexpStopFloorOuterMps2, -DeltaLeadAccUnexpected);
+    const double VFloorEffMps = BaseApexFloorMps * (1.0 - UnexpStopW);
+
+    // Strictly C^1-continuous and monotonically non-increasing in LeadDecelMps2:
+    // - When LeadDecel <= EgoMaxBrake: reduces to exact spatial-phase curve sqrt(v_L^2 + 2*b_E*SafeGapM).
+    // - When LeadDecel > EgoMaxBrake (e.g., dirty-air deficit): accounts for the exact braking deficit over
+    //   Ahead's remaining braking distance to VFloorEffMps (NOT to 0 km/h unless braking unexpectedly!).
+    const double LeadDecelMps2 = FMath::Max(0.0, -LeadAcc);
+    const double EffLeadDecelMps2 = FMath::Max(LeadDecelMps2, FMath::Max(1.e-3, EgoMaxBrake));
+    const double LeadBrakeDistToFloorM = FMath::Max(0.0,
+        Ahead.SpeedMps * Ahead.SpeedMps - VFloorEffMps * VFloorEffMps) / (2.0 * EffLeadDecelMps2);
+    const double VKinBrake = FMath::Sqrt(FMath::Max(0.0,
+        VFloorEffMps * VFloorEffMps + 2.0 * EgoMaxBrake * (SafeGapM + LeadBrakeDistToFloorM)));
+
+    double VKin = FMath::Lerp(VKinCoast, VKinBrake, LeadBrakeW);
+    if (GapArcM < HardBumperBufferM)
+    {
+        // Never explode Pen for negative longitudinal gaps (side-by-side cars): cap Pen to HardBumperBufferM!
+        const double Pen = FMath::Clamp(HardBumperBufferM - FMath::Max(0.0, GapArcM), 0.0, HardBumperBufferM);
+        const double CloseCap = FMath::Max(4.0,
+            Ahead.SpeedMps - 1.8 * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen));
+        VKin = FMath::Min(VKin, CloseCap);
+    }
+    Out.SpeedEnvelopeMps = VKin;
+
+    // -------------------------------------------------------------------------
+    // String-stable overdamped C^1 IDM/MPC acceleration law:
+    // - Unexpected deceleration feedforward localized tightly to [DesiredGapM + 2 .. +8 m].
+    // - Full corner-exit positive feedforward (FfProxPosGain = 1.0) when LeadAcc > 0.
+    // - Spatial-phase velocity credit cancels planned braking-zone speed differences between
+    //   Ahead (already past braking board) and Ego (still approaching braking board with surplus gap).
+    // -------------------------------------------------------------------------
+    const double FfProxNeg = 1.0 - SmoothStepRange(
+        DesiredGapM + FfProxNegInnerPadM, DesiredGapM + FfProxNegOuterPadM, GapArcM);
+    const double LeadAccFf = (LeadAcc < 0.0)
+        ? (DeltaLeadAccUnexpected * FfProxNeg)
+        : (LeadAcc * FfProxPosGain);
+
+    const double OpenStraightRelax = (1.0 - CornerW) * (1.0 - UnexpBrakeW);
+    const double SurplusGapFade = FMath::Lerp(1.0, 0.25, SmoothStepRange(1.5, 7.5, Out.GapErrorM));
+    const double NotHardUnexpBrake = 1.0 - SmoothStepRange(2.5, 6.0, -DeltaLeadAccUnexpected);
+    const double CloseDampW = FMath::Lerp(
+        FMath::Lerp(1.0, SurplusGapFade, NotHardUnexpBrake),
+        1.0 - SmoothStepRange(2.0, 10.0, Out.GapErrorM),
+        OpenStraightRelax);
+    const double KsEff = (Out.GapErrorM >= 0.0) ? FMath::Lerp(0.55, 0.90, OpenStraightRelax) : 0.48;
+    const double EffGapErrM = (Out.GapErrorM >= 0.0)
+        ? Out.GapErrorM
+        : (-3.0 * FMath::Tanh(-Out.GapErrorM / 3.0));
+
+    double SpatialPhaseDvCreditMps = 0.0;
+    if (In.bHasTrackPlan && In.EgoPlanSpeedMps > In.LeadPlanSpeedMps)
+    {
+        const double PlanSpatialDvMps = In.EgoPlanSpeedMps - In.LeadPlanSpeedMps;
+        const double SurplusCreditW = SmoothStepRange(0.5, 3.5, Out.GapErrorM)
+            * (1.0 - SmoothStepRange(VKin - 3.0, VKin - 0.5, Ego.SpeedMps))
+            * (1.0 - UnexpStopW);
+        SpatialPhaseDvCreditMps = PlanSpatialDvMps * SurplusCreditW;
+    }
+    const double RelVelForTrackMps = FMath::Min(0.0, (Ahead.SpeedMps - Ego.SpeedMps) + SpatialPhaseDvCreditMps)
+        + FMath::Max(0.0, Ahead.SpeedMps - Ego.SpeedMps);
+
+    const double ATrack = LeadAccFf
+        + (1.40 * CloseDampW) * RelVelForTrackMps
+        + KsEff * EffGapErrM;
+
+    // Smooth kinematic barrier ceiling with sliding-mode d(VKin)/dt feedforward:
+    // - Below VKin - 1.0 m/s: BarrierEngageW == 0 -> uses ONLY DeltaLeadAccUnexpected * FfProxNeg (0 early braking).
+    // - Once Ego actually reaches VKin (-1.0..+1.5 m/s): smoothly brings in Min(0, LeadAcc) = d(VKin)/dt so Ego
+    //   tracks the kinematic braking envelope cleanly without overshooting by +20 km/h into the lead bumper!
+    const double BarrierEngageW = SmoothStepRange(-1.5, 1.0, Ego.SpeedMps - VKin);
+    const double UnexpBarrierFf = DeltaLeadAccUnexpected * FfProxNeg;
+    const double BarrierLeadFf = FMath::Lerp(UnexpBarrierFf, FMath::Min(0.0, LeadAcc), BarrierEngageW);
+    const double AEnv = BarrierLeadFf + 1.75 * (VKin - Ego.SpeedMps);
+    double AccelCmd = FMath::Min(ATrack, AEnv);
+
+    // Straight-line surplus-gap gate: NEVER command premature mechanical braking on a straight when
+    // GapErrorM > +2.0 m and Ego.SpeedMps < VKin - 1.5 m/s (C^1 ramp across [1..2 m] and [0.75..1.5 m/s]).
+    const double StraightGateW = 1.0 - SmoothStepRange(
+        StraightCurvGateInnerInvM, StraightCurvGateOuterInvM, In.AbsUpcomingK);
+    const double SurplusGateW = SmoothStepRange(
+        NoEarlyBrakeGapInnerM, NoEarlyBrakeGapOuterM, Out.GapErrorM);
+    const double KinHeadroomGateW = SmoothStepRange(
+        NoEarlyBrakeHeadroomInnerMps, NoEarlyBrakeHeadroomOuterMps, VKin - Ego.SpeedMps);
+    const double NoEarlyBrakeW = StraightGateW * SurplusGateW * KinHeadroomGateW * (1.0 - UnexpStopW);
+    if (AccelCmd < 0.0 && NoEarlyBrakeW > 0.0)
+    {
+        AccelCmd = FMath::Lerp(AccelCmd, 0.0, NoEarlyBrakeW);
+    }
+    Out.AccelCmdMps2 = AccelCmd;
+
+    // Physical kinematic TTC (including relative acceleration when lead brakes abruptly!)
+    // for Pillar 3 Zone 3 strict emergency collision gate (TTC < 0.75 s).
+    const double EffGapM = FMath::Max(0.0, GapArcM - 0.5 * HardBumperBufferM);
+    const double EgoAcc = Ego.bHasFilteredAccel ? Ego.FilteredAccelMps2 : Ego.AccelMps2;
+    const double RelAcc = FMath::Max(0.0, EgoAcc - LeadAcc);
+    double KinTtcS = 99.0;
+    if (RelAcc > 0.5)
+    {
+        const double Disc = ClosingMps * ClosingMps + 2.0 * RelAcc * EffGapM;
+        const double T = (-ClosingMps + FMath::Sqrt(FMath::Max(0.0, Disc))) / RelAcc;
+        if (T >= 0.0) KinTtcS = T;
+    }
+    else if (ClosingMps > 0.25)
+    {
+        KinTtcS = EffGapM / ClosingMps;
+    }
+    if (GapArcM < HardBumperBufferM * 0.92 && ClosingMps > -0.25)
+    {
+        KinTtcS = FMath::Min(KinTtcS, 0.50);
+    }
+    Out.DirectTtcS = KinTtcS;
+    return Out;
 }
 
 void FTourAIManeuverEngine::EnforceFIAContract(
@@ -269,11 +486,11 @@ void FTourAIManeuverEngine::EnforceFIAContract(
             if (const FCarKinematicInput* AheadCar = ManeuverDetail::FindKinCar(Input.AllCars, Input.NumCars, Ahead.CarIndex))
             {
                 const double HardBuf = FMath::Clamp(0.052 * Ego.SpeedMps, 1.85, 2.95);
-                const ManeuverDetail::FContinuousFollowOutput YieldOut = ManeuverDetail::ComputeContinuousFollower(
+                const FContinuousFollowOutput YieldOut = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *AheadCar, Ahead.InitialBumperGapArcM, HardBuf,
                     FMath::Abs(Input.UpcomingSignedCurvInvM), 0.75, 0.65,
                     Field.Wake.TotalDownforceScale, Field.Wake.DraftFactor,
-                    Input.DriverDNA.RacecraftBoldness, true);
+                    Input.DriverDNA.RacecraftBoldness, true, Input.TrackPreview, C0, false);
                 if (YieldOut.SpeedEnvelopeMps > 0.0
                     && (InOutPlan.SpeedCapMps <= 0.0 || YieldOut.SpeedEnvelopeMps < InOutPlan.SpeedCapMps))
                 {
@@ -530,11 +747,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 && (CandGapM < HardBumperBufferM + 1.5 || bLeadBrakingLaunch || bLeadCoastingCloseSameLane || (ClosingMps > 0.4 && CandGapM < LaunchGuardM))
                 && CandGapM < LaunchGuardM)
             {
-                const ManeuverDetail::FContinuousFollowOutput LaunchFollow = ManeuverDetail::ComputeContinuousFollower(
+                const FContinuousFollowOutput LaunchFollow = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *CandCar, CandGapArcM, HardBumperBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                    bLeadBrakingLaunch || bLeadCoastingCloseSameLane, true);
+                    bLeadBrakingLaunch || bLeadCoastingCloseSameLane, Input.TrackPreview, C0, true);
                 double CandLaneW = 1.0 - SmoothStepRange(InlineThresh - 0.55, InlineThresh + 0.35, AbsDn);
                 if (bLeadBrakingLaunch || bLeadCoastingCloseSameLane)
                 {
@@ -773,10 +990,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     ? 1.10 : (bLeadBrakingStagger ? 0.55 : 0.35);
                 if (GapArcM > 0.25 && AbsDnSide < SideCombinedHalfW + StaggerLatMargin && GapArcM < (bLeadBrakingStagger ? 18.0 : 12.0))
                 {
-                    const ManeuverDetail::FContinuousFollowOutput SideFollow = ManeuverDetail::ComputeContinuousFollower(
+                    const FContinuousFollowOutput SideFollow = ManeuverDetail::ComputeContinuousFollower(
                         Ego, *AheadCar, GapArcM, HardBumperBufferM, AbsUpcomingKSide,
                         CornerApproachWeight, CornerSeverity, DirtyAirDownforceScale, ComputedAeroDraft,
-                        Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, bLap1T1PackFunnel);
+                        Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1T1PackFunnel);
                     if (SpeedCapMps <= 0.0 || SideFollow.SpeedEnvelopeMps < SpeedCapMps)
                     {
                         SpeedCapMps = SideFollow.SpeedEnvelopeMps;
@@ -803,10 +1020,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double PackAheadW = FMath::Max(DirectAheadW, TtcAheadW);
             if (PackAheadW > 0.05)
             {
-                const ManeuverDetail::FContinuousFollowOutput PackFollow = ManeuverDetail::ComputeContinuousFollower(
+                const FContinuousFollowOutput PackFollow = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *AheadCar, GapArcM, HardBumperBufferM, AbsUpcomingKSide,
                     CornerApproachWeight, CornerSeverity, DirtyAirDownforceScale, ComputedAeroDraft,
-                    Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, bLap1T1PackFunnel);
+                    Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1T1PackFunnel);
                 if (SpeedCapMps <= 0.0 || PackFollow.SpeedEnvelopeMps < SpeedCapMps)
                 {
                     SpeedCapMps = PackFollow.SpeedEnvelopeMps;
@@ -1249,11 +1466,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         if (LaneWeight > 0.01)
         {
             const double EffBufferM = HardBumperBufferM + (bLap1T1PackFunnel ? 0.25 : 0.0);
-            const ManeuverDetail::FContinuousFollowOutput MainFollow = ManeuverDetail::ComputeContinuousFollower(
+            const FContinuousFollowOutput MainFollow = ManeuverDetail::ComputeContinuousFollower(
                 Ego, *ClosestAhead, AheadGapArcM, EffBufferM,
                 AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                 DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                bLap1HairpinSurvival || bLap1T1PackFunnel, bLap1T1PackFunnel);
+                bLap1HairpinSurvival || bLap1T1PackFunnel, Input.TrackPreview, C0, bLap1T1PackFunnel);
             // Smoothly relax speed envelope as LaneWeight -> 0 so handoff to free-air/passing is strictly C^1!
             const double RelaxBoostMps = 45.0 * (1.0 - LaneWeight) * (1.0 - LaneWeight);
             SpeedCapMps = MainFollow.SpeedEnvelopeMps + RelaxBoostMps;
@@ -1286,11 +1503,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         // Multi-car pack anti-rear-end guard against ClosestInlineAhead (continuous!).
         if (ClosestInlineAhead && InlineAheadPred && InlineAheadPred->InitialBumperGapArcM < 38.0)
         {
-            const ManeuverDetail::FContinuousFollowOutput InlineFollow = ManeuverDetail::ComputeContinuousFollower(
+            const FContinuousFollowOutput InlineFollow = ManeuverDetail::ComputeContinuousFollower(
                 Ego, *ClosestInlineAhead, InlineAheadPred->InitialBumperGapArcM, HardBumperBufferM,
                 AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                 DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                bLap1HairpinSurvival || bLap1T1PackFunnel, bLap1T1PackFunnel);
+                bLap1HairpinSurvival || bLap1T1PackFunnel, Input.TrackPreview, C0, bLap1T1PackFunnel);
             const double InRangeW = 1.0 - SmoothStepRange(28.0, 38.0, InlineAheadPred->InitialBumperGapArcM);
             if (InRangeW > 0.05)
             {
@@ -1333,10 +1550,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     1.0 - SmoothStepRange(CombW + 0.15, CombW + 0.95, DnToEgo));
                 if (PassLaneW > 0.10)
                 {
-                    const ManeuverDetail::FContinuousFollowOutput OtherFollow = ManeuverDetail::ComputeContinuousFollower(
+                    const FContinuousFollowOutput OtherFollow = ManeuverDetail::ComputeContinuousFollower(
                         Ego, *OtherAhead, Nb.InitialBumperGapArcM, HardBumperBufferM,
                         AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
-                        DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness, false);
+                        DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness, false,
+                        Input.TrackPreview, C0, false);
                     if (!bHasContFollow || OtherFollow.SpeedEnvelopeMps < SpeedCapMps)
                     {
                         SpeedCapMps = OtherFollow.SpeedEnvelopeMps;

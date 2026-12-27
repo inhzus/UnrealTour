@@ -2489,6 +2489,9 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // Pillar 2: Smooth slew-rate envelope on LongitudinalSpeedCapMps (eliminating instant -17..-33 m/s
     // Goal cliffs when entering O6_SideBySide yield or crossing lateral inline boundaries!).
+    // Save the uncapped route/off-line plan goal so continuous following never double-adds flying-lap
+    // EffectiveAccelPlan (-18 m/s^2) on top of a lower racecraft speed cap (e.g. Lap 1 standing start).
+    const double PlanGoalMps = Goal;
     double AppliedRacecraftCap = 0.;
     if (RawRacecraftCap > 0. && RawRacecraftCap < Goal)
     {
@@ -2540,12 +2543,31 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
 
     // [Tuned] Smooth velocity feedback gain (2.2 s^-1) eliminates 60 Hz brake chatter.
     constexpr double SpeedFeedbackGainPerS = 2.2;
-    const double RawPlanCmdAccelMps2 = EffectiveAccelPlan + SpeedFeedbackGainPerS * (Goal - V);
+    const double RawPlanCmdAccelMps2 = EffectiveAccelPlan + SpeedFeedbackGainPerS * ((bContinuousFollowActive ? PlanGoalMps : Goal) - V);
     double RawCmdAccelMps2 = RawPlanCmdAccelMps2;
     if (bContinuousFollowActive)
     {
         const double LaneW = FMath::Clamp(ActiveRacecraft.FollowLaneWeight, 0.0, 1.0);
-        const double FollowCmd = FMath::Clamp(ActiveRacecraft.FollowAccelCmdMps2, -18.5, 12.0);
+        double FollowCmd = FMath::Clamp(ActiveRacecraft.FollowAccelCmdMps2, -18.5, 12.0);
+        if (bEmergencyFollowCap && AppliedRacecraftCap > 0.)
+        {
+            FollowCmd = FMath::Min(FollowCmd, SpeedFeedbackGainPerS * (Goal - V));
+        }
+        // [Control-Theory] Straight-line surplus-gap gate: never let FollowAccelCmdMps2 override a
+        // non-braking straight-line plan into premature mechanical braking when GapErrorM > +2.0 m
+        // and Ego has > 1.5 m/s kinematic speed headroom below VKin.
+        constexpr double StraightCurvGateInvM = 0.0025; // m^-1 (R > 400 m straight)
+        constexpr double SurplusGapNoBrakeM = 2.0;      // m
+        constexpr double KinHeadroomNoBrakeMps = 1.5;   // m/s
+        const bool bSafeStraightSurplus = (LocalCurv < StraightCurvGateInvM)
+            && (RawPlanCmdAccelMps2 >= 0.0)
+            && (ActiveRacecraft.GapErrorM > SurplusGapNoBrakeM)
+            && (RawRacecraftCap <= 0.0 || V < RawRacecraftCap - KinHeadroomNoBrakeMps)
+            && !bEmergencyFollowCap;
+        if (bSafeStraightSurplus && FollowCmd < 0.0)
+        {
+            FollowCmd = 0.0;
+        }
         const double BlendedFollowAccel = FMath::Lerp(
             RawPlanCmdAccelMps2, FMath::Min(RawPlanCmdAccelMps2, FollowCmd), LaneW);
         RawCmdAccelMps2 = FMath::Min(RawPlanCmdAccelMps2, BlendedFollowAccel);

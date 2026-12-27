@@ -376,6 +376,107 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
         TestEqual(TEXT("Lapped car is ranked P3 and 1 lap behind"), Board[2].CarIndex, 2);
         TestEqual(TEXT("Lapped car reports LapsBehind == 1"), Board[2].LapsBehind, 1);
 
+        // E2. Item 268: FIA Progress-Interpolated Leader Timing Ring Buffer (zero hairpin HUD spike & clean reset).
+        {
+            static_assert(std::is_trivially_copyable_v<FLeaderTimingBuffer>,
+                "FLeaderTimingBuffer must remain a zero-heap POD ring buffer");
+            FLeaderTimingBuffer Timing;
+            Timing.Reset();
+            TestEqual(TEXT("Leader timing buffer starts empty after Reset"), Timing.Num(), 0);
+
+            // Simulate P1 and P8 running the exact same realistic straight -> slow hairpin -> straight speed profile,
+            // with P8 trailing P1 by an EXACT constant 3.50 s temporal lag.
+            // At t = 14.0 s, P1 has exited the hairpin and is accelerating at 60 m/s while P8 is crawling
+            // in the hairpin apex at 14 m/s — old GapM / RefSpeedMps spiked, FIA timing MUST stay 3.50 +/- 0.01 s!
+            auto SpeedProfileMps = [](double LocalT) -> double
+            {
+                if (LocalT < 0.0) return 0.0;
+                if (LocalT < 4.0) return 15.0 * LocalT;                         // Standing-start launch 0 -> 60 m/s
+                if (LocalT < 8.0) return 60.0;                                  // Straight 60 m/s
+                if (LocalT < 11.0) return 60.0 - 15.0 * (LocalT - 8.0);         // Heavy braking 60 -> 15 m/s
+                if (LocalT < 12.5) return 15.0;                                 // Slow hairpin apex 15 m/s (54 km/h)
+                if (LocalT < 17.0) return 15.0 + 10.0 * (LocalT - 12.5);        // Corner exit 15 -> 60 m/s
+                return 60.0;
+            };
+
+            constexpr double TrueLagS = 3.50;
+            constexpr double StepDt = 1.0 / 60.0;
+            double P1ProgM = -8.0;
+            double P8ProgM = -8.0;
+            double MaxGapErrS = 0.0;
+            double HairpinMeasuredGapS = 0.0;
+            double FirstCrossDeltaS = 0.0;
+            bool bCheckedHairpin = false;
+            bool bCheckedFallback = false;
+
+            FDriverIdentity IdP1, IdP8;
+            IdP1.CarIndex = 0; IdP1.GridSlot = 0;
+            IdP8.CarIndex = 7; IdP8.GridSlot = 7;
+            TArray<FCarStanding> FiaBoard;
+
+            // Start P8 56 m behind P1 on the grid; verify safe fallback before P8 reaches P1's starting station (-8 m).
+            double P8GridProgM = -64.0;
+            for (int32 Tick = 0; Tick <= 1080; ++Tick)
+            {
+                const double T = Tick * StepDt;
+                const double V1 = SpeedProfileMps(T);
+                const double V8 = SpeedProfileMps(T - TrueLagS);
+                if (Tick > 0)
+                {
+                    P1ProgM += 0.5 * (SpeedProfileMps(T - StepDt) + V1) * StepDt;
+                    P8ProgM += 0.5 * (SpeedProfileMps(T - StepDt - TrueLagS) + V8) * StepDt;
+                    P8GridProgM += 0.5 * (SpeedProfileMps(T - StepDt) + V1) * StepDt * 0.90;
+                }
+
+                FCarTrackState StateP1, StateP8;
+                StateP1.CarIndex = 0; StateP1.TotalProgressM = P1ProgM; StateP1.SpeedMps = V1; StateP1.RaceElapsedS = T;
+                StateP8.CarIndex = 7; StateP8.TotalProgressM = (T < TrueLagS) ? P8GridProgM : P8ProgM;
+                StateP8.SpeedMps = (T < TrueLagS) ? (V1 * 0.90) : V8;
+                StateP8.RaceElapsedS = T;
+                ComputeStandings({ StateP8, StateP1 }, { IdP8, IdP1 }, FiaBoard, TrackLenM, &Timing);
+
+                if (Tick == 60 && P8GridProgM < -8.0)
+                {
+                    bCheckedFallback = FMath::IsFinite(FiaBoard[1].GapToLeaderS) && FiaBoard[1].GapToLeaderS > 0.0;
+                }
+                if (T >= TrueLagS + 0.25)
+                {
+                    const double ErrS = FMath::Abs(FiaBoard[1].GapToLeaderS - TrueLagS);
+                    MaxGapErrS = FMath::Max(MaxGapErrS, ErrS);
+                }
+                if (FMath::IsNearlyEqual(T, 15.25, StepDt * 0.6))
+                {
+                    // At t=15.25 s, P8 is at LocalT=11.75 s (15 m/s in slow hairpin) while P1 is at 42.5 m/s exiting!
+                    HairpinMeasuredGapS = FiaBoard[1].GapToLeaderS;
+                    bCheckedHairpin = true;
+                }
+                if (FMath::IsNearlyEqual(T, TrueLagS, StepDt * 0.6))
+                {
+                    FirstCrossDeltaS = FMath::Abs(FiaBoard[1].GapToLeaderS - TrueLagS);
+                }
+            }
+
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR RACE SESSION FIA TIMING: samples=%d hairpinGap=%.4fs (true=%.2fs) maxErr=%.4fs crossErr=%.4fs"),
+                Timing.Num(), HairpinMeasuredGapS, TrueLagS, MaxGapErrS, FirstCrossDeltaS);
+
+            TestTrue(TEXT("Item 268: Pre-start-station fallback produces clean finite positive gap"), bCheckedFallback);
+            TestTrue(TEXT("Item 268: FIA progress-interpolated GapToLeaderS has ZERO hairpin spike (+/- 0.01 s across straight & 15 m/s apex)"),
+                bCheckedHairpin &&
+                Timing.Num() > 50 &&
+                FMath::IsNearlyEqual(HairpinMeasuredGapS, TrueLagS, 0.01) &&
+                MaxGapErrS <= 0.01);
+
+            // Verify clean reset on race restart (both explicit Reset() and automatic rewind detection).
+            FCarTrackState RestartP1, RestartP8;
+            RestartP1.CarIndex = 0; RestartP1.TotalProgressM = -8.0; RestartP1.SpeedMps = 0.0; RestartP1.RaceElapsedS = 0.0;
+            RestartP8.CarIndex = 7; RestartP8.TotalProgressM = -64.0; RestartP8.SpeedMps = 0.0; RestartP8.RaceElapsedS = 0.0;
+            ComputeStandings({ RestartP8, RestartP1 }, { IdP8, IdP1 }, FiaBoard, TrackLenM, &Timing);
+            TestEqual(TEXT("Item 268: Clock rewind on race restart auto-resets leader timing buffer cleanly"), Timing.Num(), 1);
+            Timing.Reset();
+            TestEqual(TEXT("Item 268: Explicit Reset() clears leader timing buffer completely"), Timing.Num(), 0);
+        }
+
         // F. Aerodynamic slipstream wake (AeroDraft), slipstream overtake, 3rd-car lane guard & safe rejoin.
         {
             FCarTrackState Trail, Lead;

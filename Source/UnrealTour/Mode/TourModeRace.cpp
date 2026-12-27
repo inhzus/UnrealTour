@@ -298,6 +298,7 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     RaceStats.LineFamilyCornerSpreadMaxM = GridSpreadMaxM;
     RaceStats.LineFamilyCornerSpreadMedianM = GridSpreadMedM;
 
+    LeaderTimingHistory.Reset();
     UpdateRaceSession(1.f / 60.f);
     int32 RequestedFocusCar = -1;
     if (FParse::Value(FCommandLine::Get(), TEXT("TourFocusCar="), RequestedFocusCar)
@@ -323,6 +324,7 @@ void ATourDriver::DestroyGridParticipants()
     CarIdentities.Reset();
     CarTrackStates.Reset();
     Standings.Reset();
+    LeaderTimingHistory.Reset();
     FocusCarIndex = 0;
     LastAudioRivalIndices.Reset();
 }
@@ -472,7 +474,7 @@ void ATourDriver::UpdateRaceSession(float Dt)
         }
     }
 
-    TourRace::ComputeStandings(CarTrackStates, CarIdentities, Standings, TrackLengthM);
+    TourRace::ComputeStandings(CarTrackStates, CarIdentities, Standings, TrackLengthM, &LeaderTimingHistory);
 
     const double AiEvalStartS = FPlatformTime::Seconds();
     for (int32 I = 0; I < RaceCars.Num(); ++I)

@@ -135,9 +135,65 @@ namespace TourRace
         FDriverIdentity Identity;
     };
 
+    // Fixed-capacity zero-heap POD ring buffer recording the race leader's monotonic
+    // (TotalProgressM, RaceElapsedS) trajectory for broadcast-accurate FIA time-gap interpolation.
+    // Replaces instantaneous-speed division (GapM / RefSpeedMps), eliminating hairpin HUD spikes.
+    struct FLeaderTimingSample
+    {
+        double ProgressM = 0.0;
+        double TimeS = 0.0;
+    };
+
+    struct FLeaderTimingBuffer
+    {
+        // [Telemetry] 2048 entries @ 5.0 m spatial spacing spans >10.2 km (>1.4 laps of Spa) with 0 heap allocs.
+        static constexpr int32 Capacity = 2048;
+        static constexpr int32 CapacityMask = Capacity - 1;
+        // [Telemetry] m: spatial recording step giving <0.002 s linear interpolation error even in heavy braking.
+        static constexpr double MinSampleProgressStepM = 5.0;
+        // [Telemetry] s: 10 Hz temporal recording step during low-speed standing starts and slow hairpins.
+        static constexpr double MinSampleTimeStepS = 0.10;
+        // [Telemetry] m: minimum progress advance guaranteeing strict monotonicity for O(log N) binary search.
+        static constexpr double MinProgressAdvanceM = 0.05;
+        // [Telemetry] m/s: safe fallback speed floor before a trailing car reaches P1's starting station.
+        static constexpr double FallbackMinRefSpeedMps = 15.0;
+
+        TStaticArray<FLeaderTimingSample, Capacity> Samples;
+        int32 HeadIndex = 0;
+        int32 SampleCount = 0;
+        double CurrentLeaderProgressM = 0.0;
+        double CurrentLeaderTimeS = 0.0;
+        bool bHasCurrent = false;
+
+        void Reset()
+        {
+            HeadIndex = 0;
+            SampleCount = 0;
+            CurrentLeaderProgressM = 0.0;
+            CurrentLeaderTimeS = 0.0;
+            bHasCurrent = false;
+        }
+
+        int32 Num() const { return SampleCount; }
+
+        const FLeaderTimingSample& GetSample(int32 LogicalIndex) const
+        {
+            const int32 Base = (SampleCount < Capacity) ? 0 : HeadIndex;
+            return Samples[(Base + LogicalIndex) & CapacityMask];
+        }
+
+        void RecordSample(double LeaderProgressM, double RaceElapsedS);
+        bool TryLeaderTimeAtProgress(double TargetProgressM, double& OutLeaderTimeS) const;
+        double ComputeGapSeconds(double CarProgressM, double LeaderProgressM, double RaceElapsedS,
+            double LeaderSpeedMps, double CarSpeedMps) const;
+    };
+
     // Rank all cars by TotalProgressM descending and compute live gap & laps behind P1.
+    // When LeaderTiming is supplied, computes FIA progress-interpolated time gaps
+    // (RaceElapsedS - LeaderTimeAtProgress(Row.TotalProgressM)) instead of speed division.
     void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
-        TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0);
+        TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0,
+        FLeaderTimingBuffer* LeaderTiming = nullptr);
 
     // --- Two-Phase End-of-Race State Machine & Deterministic Classification (Item 227/230) ---
     enum class ERaceFinishPhase : uint8

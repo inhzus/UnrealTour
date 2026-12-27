@@ -500,8 +500,131 @@ FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotS
     return FTransform(Facing, WorldPos);
 }
 
+void FLeaderTimingBuffer::RecordSample(double LeaderProgressM, double RaceElapsedS)
+{
+    if (!FMath::IsFinite(LeaderProgressM) || !FMath::IsFinite(RaceElapsedS) || RaceElapsedS < 0.0)
+        return;
+
+    // Auto-reset cleanly if race clock wrapped backward (e.g., session restart).
+    if (bHasCurrent && RaceElapsedS < CurrentLeaderTimeS - 1.e-3)
+    {
+        Reset();
+    }
+
+    if (SampleCount == 0)
+    {
+        Samples[0] = { LeaderProgressM, RaceElapsedS };
+        HeadIndex = 1;
+        SampleCount = 1;
+        CurrentLeaderProgressM = LeaderProgressM;
+        CurrentLeaderTimeS = RaceElapsedS;
+        bHasCurrent = true;
+        return;
+    }
+
+    if (LeaderProgressM > CurrentLeaderProgressM)
+    {
+        CurrentLeaderProgressM = LeaderProgressM;
+        CurrentLeaderTimeS = RaceElapsedS;
+    }
+    else
+    {
+        CurrentLeaderTimeS = FMath::Max(CurrentLeaderTimeS, RaceElapsedS);
+    }
+
+    const FLeaderTimingSample& Last = GetSample(SampleCount - 1);
+    const double DProg = LeaderProgressM - Last.ProgressM;
+    const double DTime = RaceElapsedS - Last.TimeS;
+    if (DProg >= MinSampleProgressStepM || (DTime >= MinSampleTimeStepS && DProg >= MinProgressAdvanceM))
+    {
+        Samples[HeadIndex] = { LeaderProgressM, RaceElapsedS };
+        HeadIndex = (HeadIndex + 1) & CapacityMask;
+        if (SampleCount < Capacity)
+        {
+            ++SampleCount;
+        }
+    }
+}
+
+bool FLeaderTimingBuffer::TryLeaderTimeAtProgress(double TargetProgressM, double& OutLeaderTimeS) const
+{
+    if (SampleCount <= 0 || !FMath::IsFinite(TargetProgressM))
+        return false;
+
+    const FLeaderTimingSample& First = GetSample(0);
+    if (TargetProgressM < First.ProgressM)
+        return false;
+
+    const FLeaderTimingSample& Last = GetSample(SampleCount - 1);
+    if (TargetProgressM >= Last.ProgressM)
+    {
+        if (bHasCurrent && CurrentLeaderProgressM > Last.ProgressM + 1.e-6)
+        {
+            const double Alpha = FMath::Clamp(
+                (TargetProgressM - Last.ProgressM) / (CurrentLeaderProgressM - Last.ProgressM), 0.0, 1.0);
+            OutLeaderTimeS = FMath::Lerp(Last.TimeS, CurrentLeaderTimeS, Alpha);
+        }
+        else
+        {
+            OutLeaderTimeS = Last.TimeS;
+        }
+        return true;
+    }
+
+    int32 Lo = 0;
+    int32 Hi = SampleCount - 1;
+    while (Lo + 1 < Hi)
+    {
+        const int32 Mid = Lo + ((Hi - Lo) >> 1);
+        if (GetSample(Mid).ProgressM <= TargetProgressM)
+            Lo = Mid;
+        else
+            Hi = Mid;
+    }
+
+    const FLeaderTimingSample& A = GetSample(Lo);
+    const FLeaderTimingSample& B = GetSample(Lo + 1);
+    const double SpanM = FMath::Max(1.e-6, B.ProgressM - A.ProgressM);
+    const double Alpha = FMath::Clamp((TargetProgressM - A.ProgressM) / SpanM, 0.0, 1.0);
+    OutLeaderTimeS = FMath::Lerp(A.TimeS, B.TimeS, Alpha);
+    return true;
+}
+
+double FLeaderTimingBuffer::ComputeGapSeconds(double CarProgressM, double LeaderProgressM, double RaceElapsedS,
+    double LeaderSpeedMps, double CarSpeedMps) const
+{
+    if (CarProgressM >= LeaderProgressM - 1.e-6)
+        return 0.0;
+
+    double LeaderCrossTimeS = 0.0;
+    if (TryLeaderTimeAtProgress(CarProgressM, LeaderCrossTimeS))
+    {
+        return FMath::Max(0.0, RaceElapsedS - LeaderCrossTimeS);
+    }
+
+    if (SampleCount <= 0)
+    {
+        const double RefV = FMath::Max(FallbackMinRefSpeedMps, 0.5 * (LeaderSpeedMps + CarSpeedMps));
+        return FMath::Max(0.0, (LeaderProgressM - CarProgressM) / RefV);
+    }
+
+    // Continuous boundary fallback before a trailing car reaches the oldest recorded leader station:
+    // - Early launch (buffer not full): use launch-straight reference speed.
+    // - Lapped car behind ring tail (buffer full): use leader's average lap speed (immune to hairpin spikes).
+    const FLeaderTimingSample& First = GetSample(0);
+    const double DeficitM = FMath::Max(0.0, First.ProgressM - CarProgressM);
+    double RefV = FMath::Max(FallbackMinRefSpeedMps, 0.5 * (LeaderSpeedMps + CarSpeedMps));
+    if (SampleCount >= Capacity && bHasCurrent)
+    {
+        const double SpanDistM = CurrentLeaderProgressM - First.ProgressM;
+        const double SpanTimeS = FMath::Max(0.1, CurrentLeaderTimeS - First.TimeS);
+        RefV = FMath::Max(FallbackMinRefSpeedMps, SpanDistM / SpanTimeS);
+    }
+    return FMath::Max(0.0, (RaceElapsedS - First.TimeS) + DeficitM / RefV);
+}
+
 void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
-    TArray<FCarStanding>& OutStandings, double TrackLengthM)
+    TArray<FCarStanding>& OutStandings, double TrackLengthM, FLeaderTimingBuffer* LeaderTiming)
 {
     OutStandings.Reset();
     const int32 N = States.Num();
@@ -549,7 +672,24 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
 
     const double LeaderProgressM = OutStandings[0].TotalProgressM;
     const int32 LeaderLapCount = OutStandings[0].LapCount;
-    const double LeaderSpeedMps = FMath::Max(15.0, OutStandings[0].SpeedKph / 3.6);
+    const double LeaderSpeedMps = FMath::Max(FLeaderTimingBuffer::FallbackMinRefSpeedMps, OutStandings[0].SpeedKph / 3.6);
+
+    double RaceElapsedS = 0.0;
+    bool bLeaderStartHold = false;
+    for (const FCarTrackState& St : States)
+    {
+        if (St.CarIndex == OutStandings[0].CarIndex)
+        {
+            RaceElapsedS = St.RaceElapsedS;
+            bLeaderStartHold = St.bStartHold;
+            break;
+        }
+    }
+    if (LeaderTiming && !bLeaderStartHold)
+    {
+        LeaderTiming->RecordSample(LeaderProgressM, RaceElapsedS);
+    }
+
     for (int32 RankIdx = 0; RankIdx < OutStandings.Num(); ++RankIdx)
     {
         auto& Row = OutStandings[RankIdx];
@@ -558,8 +698,22 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
         Row.LapsBehind = (TrackLengthM > 1.0)
             ? FMath::Max(0, int32(FMath::FloorToDouble(Row.GapToLeaderM / TrackLengthM)))
             : FMath::Max(0, LeaderLapCount - Row.LapCount);
-        const double RefSpeedMps = FMath::Max(15.0, 0.5 * (LeaderSpeedMps + Row.SpeedKph / 3.6));
-        Row.GapToLeaderS = Row.GapToLeaderM / RefSpeedMps;
+        if (RankIdx == 0)
+        {
+            Row.GapToLeaderS = 0.0;
+        }
+        else if (LeaderTiming && !bLeaderStartHold)
+        {
+            Row.GapToLeaderS = LeaderTiming->ComputeGapSeconds(
+                Row.TotalProgressM, LeaderProgressM, RaceElapsedS,
+                LeaderSpeedMps, Row.SpeedKph / 3.6);
+        }
+        else
+        {
+            const double RefSpeedMps = FMath::Max(
+                FLeaderTimingBuffer::FallbackMinRefSpeedMps, 0.5 * (LeaderSpeedMps + Row.SpeedKph / 3.6));
+            Row.GapToLeaderS = Row.GapToLeaderM / RefSpeedMps;
+        }
     }
 }
 

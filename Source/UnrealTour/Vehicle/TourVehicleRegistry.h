@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "TourVehicleTypes.h"
+#include "Physics/TourCollisionModel.h"
 #include "Physics/UltraDrive.h"
 #include "Physics/TourVehicle.h"
 
@@ -85,6 +86,8 @@ namespace TourVehicleRegistry
         double LengthM = 0., WidthM = 0., HeightM = 0.;
         FVector CollisionExtentCm = FVector::ZeroVector;
         FVector CollisionCenterOffsetCm = FVector::ZeroVector;
+        // Wave 1B: 16-vertex boat-tapered chamfered convex hull (CG-local cm, bContributeToMass=false).
+        TourCollisionModel::FChamferedHullSpec ChamferedHullSpec;
         // Visual wheel alignment & arch envelope (deg / m; negative camber leans wheel top inboard).
         double StaticFrontCamberDeg = 0.;
         double StaticRearCamberDeg = 0.;

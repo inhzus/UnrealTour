@@ -155,12 +155,18 @@ ATourDriver::ATourDriver()
     Chassis->SetLinearDamping(.008f);
     Chassis->SetUseCCD(true);
     Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
-    // Optional welded offset collision hull (disabled/unwelded for centered SU7,
-    // welded at +34.5 cm forward with bContributeToMass=false for Huracan GT3).
-    ChassisCollider = CreateDefaultSubobject<UBoxComponent>(TEXT("ChassisCollider"));
+    // Wave 1B: Welded 16-vertex boat-tapered chamfered convex hull (all 3 vehicles),
+    // configured with bContributeToMass=false inside ConfigureChassisCollider().
+    ChassisCollider = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("ChassisCollider"));
     ChassisCollider->SetupAttachment(Chassis);
-    ChassisCollider->InitBoxExtent(FVector(1., 1., 1.));
     ChassisCollider->SetSimulatePhysics(false);
+    ChassisCollider->bUseComplexAsSimpleCollision = false;
+    ChassisCollider->bUseAsyncCooking = false;
+    ChassisCollider->SetHiddenInGame(true);
+    ChassisCollider->SetVisibility(false, false);
+    ChassisCollider->SetCastShadow(false);
+    ChassisCollider->SetGenerateOverlapEvents(false);
+    ChassisCollider->SetCanEverAffectNavigation(false);
     ChassisCollider->BodyInstance.bAutoWeld = true;
     ChassisCollider->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
     ChassisCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -622,34 +628,44 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
     const FVector ExtentCm = !CarSpec.CollisionExtentCm.IsZero()
         ? CarSpec.CollisionExtentCm
         : TourVehicleRegistry::DefaultSU7CollisionExtentCm;
-    const FVector OffsetCm = CarSpec.CollisionCenterOffsetCm;
     if (!ChassisPhysMat)
     {
         ChassisPhysMat = TourTrackCollision::CreateCarChassisPhysMat(this);
     }
     // Keep Chassis centered at actor CG origin with exact vehicle extents so Chaos
-    // mass/inertia and GetScaledBoxExtent() stay exact for every subsystem.
+    // mass/inertia and GetScaledBoxExtent() stay 100% unchanged for every subsystem.
     Chassis->SetBoxExtent(ExtentCm, false);
     Chassis->SetPhysMaterialOverride(ChassisPhysMat);
     Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
     Chassis->BodyInstance.InertiaTensorScale =
         TourVehicle::FSuspensionSpec::ForVehicle(CarSpec.Model).InertiaTensorScale;
-    if (ChassisCollider && !OffsetCm.IsNearlyZero(1.e-3))
+    if (ChassisCollider)
     {
-        // Mass-only carrier on Chassis at (0,0,0): exact 42/58 CG & diagonal box
-        // inertia, zero collision contacts on the unshifted mass box.
+        // Mass-only carrier on Chassis at (0,0,0): exact CG & diagonal box inertia,
+        // zero collision contacts on the sharp rectangular mass box.
         Chassis->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
         Chassis->SetCollisionResponseToAllChannels(ECR_Ignore);
-        // Welded offset hull aligned to SM_GT3_Shell geometric center (+34.5 cm):
-        // bContributeToMass=false keeps COM & inertia 100% anchored at the 42/58 CG.
+        // Welded 16-vertex boat-tapered chamfered convex hull in CG-local cm (all 3 cars):
+        // bContributeToMass=false keeps COM, mass & diagonal box inertia 100% anchored on Chassis.
         Chassis->BodyInstance.UnWeld(&ChassisCollider->BodyInstance);
-        ChassisCollider->SetRelativeLocation(OffsetCm);
-        ChassisCollider->SetBoxExtent(ExtentCm, false);
+        ChassisCollider->SetRelativeLocation(FVector::ZeroVector);
+        ChassisCollider->SetRelativeRotation(FRotator::ZeroRotator);
+        ChassisCollider->bUseComplexAsSimpleCollision = false;
+        ChassisCollider->bUseAsyncCooking = false;
+        ChassisCollider->SetHiddenInGame(true);
+        ChassisCollider->SetVisibility(false, false);
+        ChassisCollider->SetCastShadow(false);
         ChassisCollider->SetPhysMaterialOverride(ChassisPhysMat);
+
+        TArray<TArray<FVector>> ConvexMeshes;
+        ConvexMeshes.Add(TourCollisionModel::BuildChamferedHullVertices(CarSpec.ChamferedHullSpec));
+        ChassisCollider->SetCollisionConvexMeshes(ConvexMeshes);
         if (UBodySetup* ColliderSetup = ChassisCollider->GetBodySetup())
         {
-            for (FKBoxElem& Elem : ColliderSetup->AggGeom.BoxElems)
+            for (FKConvexElem& Elem : ColliderSetup->AggGeom.ConvexElems)
+            {
                 Elem.SetContributeToMass(false);
+            }
         }
         ChassisCollider->SetCollisionProfileName(TEXT("PhysicsActor"));
         ChassisCollider->SetUseCCD(true);
@@ -662,15 +678,6 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
     }
     else
     {
-        // SU7 & centered-hull vehicles: Chassis directly owns the centered PhysicsActor box.
-        if (ChassisCollider)
-        {
-            Chassis->BodyInstance.UnWeld(&ChassisCollider->BodyInstance);
-            ChassisCollider->SetRelativeLocation(FVector::ZeroVector);
-            ChassisCollider->SetPhysMaterialOverride(ChassisPhysMat);
-            ChassisCollider->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
-            ChassisCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        }
         Chassis->SetCollisionProfileName(TEXT("PhysicsActor"));
         Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
         Chassis->BodyInstance.UpdateMassProperties();

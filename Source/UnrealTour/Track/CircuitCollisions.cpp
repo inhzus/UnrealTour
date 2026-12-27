@@ -162,81 +162,220 @@ void AppendTyreStackCollision(TourCircuit::FBatch& OutBatch, const TArray<FTrans
 {
     if (Transforms.IsEmpty() || !LocalBounds.IsValid) return;
 
-    const FVector Center = LocalBounds.GetCenter();
-    const FVector Extent = LocalBounds.GetExtent();
-    // Use the exact radial envelope of the visual tyre mesh (tightly bounded,
-    // never protruding beyond the rendered tyres, with >= 50 cm minimum so
-    // adjacent 100 cm-spaced stacks form an unbroken barrier wall).
-    const double LocalRadius = FMath::Max(0.5 * (Extent.X + Extent.Y), 48.0);
+    const FVector LocalCenter = LocalBounds.GetCenter();
+    const FVector LocalExtent = LocalBounds.GetExtent();
+    // Tight radial envelope matching visual SM_TyreStack (never protruding past rendered tyres,
+    // >= 48 cm minimum so the belt-wrapped ribbon aligns cleanly with the visual conveyor belt).
+    const double BaseRadius = FMath::Max(0.5 * (LocalExtent.X + LocalExtent.Y), TourCollisionModel::TyreRibbonMinRadiusCm);
     const double LocalZMin = LocalBounds.Min.Z;
-    const double LocalZMax = FMath::Max(LocalBounds.Max.Z, LocalZMin + 100.0);
+    const double LocalZMax = FMath::Max(LocalBounds.Max.Z, LocalZMin + TourCollisionModel::TyreRibbonMinHeightCm);
 
-    constexpr int32 Sides = 10;
-    const int32 VertsPerStack = Sides * 2 + 2; // bottom ring + top ring + 2 centers
-    const int32 IndicesPerStack = Sides * 12;  // 2 side tris + top cap + bottom cap per sector
-    OutBatch.Points.Reserve(OutBatch.Points.Num() + Transforms.Num() * VertsPerStack);
-    OutBatch.Normals.Reserve(OutBatch.Normals.Num() + Transforms.Num() * VertsPerStack);
-    OutBatch.Tangents.Reserve(OutBatch.Tangents.Num() + Transforms.Num() * VertsPerStack);
-    OutBatch.Colors.Reserve(OutBatch.Colors.Num() + Transforms.Num() * VertsPerStack);
-    OutBatch.Indices.Reserve(OutBatch.Indices.Num() + Transforms.Num() * IndicesPerStack);
+    struct FStackNode
+    {
+        FVector CenterXY = FVector::ZeroVector;
+        double BotZ = 0.0;
+        double TopZ = 0.0;
+        double Radius = 48.0;
+    };
 
-    const FColor RubberColor(30, 30, 30, 255);
+    TArray<FStackNode> Nodes;
+    Nodes.Reserve(Transforms.Num());
     for (const FTransform& Tx : Transforms)
     {
+        const FVector Scale = Tx.GetScale3D();
+        const double AvgXYScale = 0.5 * (FMath::Abs(Scale.X) + FMath::Abs(Scale.Y));
+        const FVector BotWorld = Tx.TransformPosition(FVector(LocalCenter.X, LocalCenter.Y, LocalZMin));
+        const FVector TopWorld = Tx.TransformPosition(FVector(LocalCenter.X, LocalCenter.Y, LocalZMax));
+
+        FStackNode& Node = Nodes.AddDefaulted_GetRef();
+        Node.CenterXY = FVector(BotWorld.X, BotWorld.Y, 0.0);
+        Node.BotZ = BotWorld.Z - TourCollisionModel::TyreRibbonGroundEmbedCm;
+        Node.TopZ = FMath::Max(TopWorld.Z, BotWorld.Z + TourCollisionModel::TyreRibbonMinHeightCm);
+        // Uniform taut FIA conveyor-belt radius (eliminates random per-stack +/-4% visual scale jitter).
+        Node.Radius = BaseRadius;
+    }
+
+    const FColor RubberColor(30, 30, 30, 255);
+    auto AddRibbonQuad = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D,
+                             const FVector& Normal, bool bFlipDiag = false)
+    {
+        const FVector UnitN = Normal.GetSafeNormal();
+        const FProcMeshTangent Tang(FVector::UpVector ^ UnitN, false);
         const int32 Base = OutBatch.Points.Num();
-        const FVector BottomCenter = Tx.TransformPosition(FVector(Center.X, Center.Y, LocalZMin));
-        const FVector TopCenter = Tx.TransformPosition(FVector(Center.X, Center.Y, LocalZMax));
-
-        for (int32 S = 0; S < Sides; ++S)
+        OutBatch.Points.Append({A, B, C, D});
+        OutBatch.Normals.Append({UnitN, UnitN, UnitN, UnitN});
+        OutBatch.Tangents.Append({Tang, Tang, Tang, Tang});
+        OutBatch.Colors.Append({RubberColor, RubberColor, RubberColor, RubberColor});
+        // Match FBatch::Quad winding (N = (D-A)^(B-A)) so Chaos trimesh (bFlipNormals=true)
+        // faces strictly outward. Alternating diagonal triangulation (bFlipDiag) eliminates
+        // directional sawtooth upward/downward edge bias along curved belt faces.
+        if (!bFlipDiag)
         {
-            const double Angle = (2.0 * UE_DOUBLE_PI * S) / Sides;
-            const double C = FMath::Cos(Angle);
-            const double Si = FMath::Sin(Angle);
-            const FVector LocalDir(C, Si, 0.0);
-            const FVector WorldN = Tx.TransformVectorNoScale(LocalDir).GetSafeNormal();
-            const FProcMeshTangent Tang(FVector::UpVector ^ WorldN, false);
+            OutBatch.Indices.Append({Base, Base + 1, Base + 2, Base, Base + 2, Base + 3});
+        }
+        else
+        {
+            OutBatch.Indices.Append({Base, Base + 1, Base + 3, Base + 1, Base + 2, Base + 3});
+        }
+    };
 
-            const FVector LocalBot(Center.X + C * LocalRadius, Center.Y + Si * LocalRadius, LocalZMin);
-            const FVector LocalTop(Center.X + C * LocalRadius, Center.Y + Si * LocalRadius, LocalZMax);
-
-            OutBatch.Points.Add(Tx.TransformPosition(LocalBot));
-            OutBatch.Normals.Add(WorldN);
-            OutBatch.Tangents.Add(Tang);
-            OutBatch.Colors.Add(RubberColor);
-
-            OutBatch.Points.Add(Tx.TransformPosition(LocalTop));
-            OutBatch.Normals.Add(WorldN);
-            OutBatch.Tangents.Add(Tang);
-            OutBatch.Colors.Add(RubberColor);
+    // Split ordered tyre stacks into contiguous corner chains (gap <= TyreRibbonChainGapMaxCm)
+    // and extrude a continuous smooth FIA conveyor-belt ribbon tangent to each row's front/back arc,
+    // eliminating the +/-18 deg per-meter scalloping snags of discrete 10-sided cylinders.
+    const double MaxGapSq = TourCollisionModel::TyreRibbonChainGapMaxCm * TourCollisionModel::TyreRibbonChainGapMaxCm;
+    int32 ChainStart = 0;
+    while (ChainStart < Nodes.Num())
+    {
+        int32 ChainEnd = ChainStart;
+        while (ChainEnd + 1 < Nodes.Num())
+        {
+            const FVector Delta = Nodes[ChainEnd + 1].CenterXY - Nodes[ChainEnd].CenterXY;
+            if (Delta.SizeSquared2D() > MaxGapSq) break;
+            ++ChainEnd;
         }
 
-        const int32 BotCenterIdx = OutBatch.Points.Num();
-        OutBatch.Points.Add(BottomCenter);
-        OutBatch.Normals.Add(-FVector::UpVector);
-        OutBatch.Tangents.Emplace(FVector::ForwardVector, false);
-        OutBatch.Colors.Add(RubberColor);
-
-        const int32 TopCenterIdx = OutBatch.Points.Num();
-        OutBatch.Points.Add(TopCenter);
-        OutBatch.Normals.Add(FVector::UpVector);
-        OutBatch.Tangents.Emplace(FVector::ForwardVector, false);
-        OutBatch.Colors.Add(RubberColor);
-
-        for (int32 S = 0; S < Sides; ++S)
+        const int32 ChainLen = ChainEnd - ChainStart + 1;
+        if (ChainLen == 1)
         {
-            const int32 Next = (S + 1) % Sides;
-            const int32 B0 = Base + S * 2;
-            const int32 T0 = B0 + 1;
-            const int32 B1 = Base + Next * 2;
-            const int32 T1 = B1 + 1;
-
-            // Outward-facing side quad (two triangles).
-            OutBatch.Indices.Append({B0, T1, B1, B0, T0, T1});
-            // Top cap (upward normal).
-            OutBatch.Indices.Append({TopCenterIdx, T1, T0});
-            // Bottom cap (downward normal).
-            OutBatch.Indices.Append({BotCenterIdx, B0, B1});
+            // Fallback closed box prism for a single isolated stack.
+            const FStackNode& N = Nodes[ChainStart];
+            const double R = N.Radius;
+            const FVector P00B(N.CenterXY.X - R, N.CenterXY.Y - R, N.BotZ);
+            const FVector P10B(N.CenterXY.X + R, N.CenterXY.Y - R, N.BotZ);
+            const FVector P11B(N.CenterXY.X + R, N.CenterXY.Y + R, N.BotZ);
+            const FVector P01B(N.CenterXY.X - R, N.CenterXY.Y + R, N.BotZ);
+            const FVector P00T(N.CenterXY.X - R, N.CenterXY.Y - R, N.TopZ);
+            const FVector P10T(N.CenterXY.X + R, N.CenterXY.Y - R, N.TopZ);
+            const FVector P11T(N.CenterXY.X + R, N.CenterXY.Y + R, N.TopZ);
+            const FVector P01T(N.CenterXY.X - R, N.CenterXY.Y + R, N.TopZ);
+            AddRibbonQuad(P00B, P10B, P10T, P00T, FVector(0.0, -1.0, 0.0));
+            AddRibbonQuad(P10B, P11B, P11T, P10T, FVector(1.0, 0.0, 0.0));
+            AddRibbonQuad(P11B, P01B, P01T, P11T, FVector(0.0, 1.0, 0.0));
+            AddRibbonQuad(P01B, P00B, P00T, P01T, FVector(-1.0, 0.0, 0.0));
+            AddRibbonQuad(P00T, P10T, P11T, P01T, FVector::UpVector);
+            AddRibbonQuad(P01B, P11B, P10B, P00B, -FVector::UpVector);
+            ChainStart = ChainEnd + 1;
+            continue;
         }
+
+        // Smooth centerline XY with 3 passes of interior Laplacian filtering so paired stacks
+        // placed at Centre +/- A*50 form a razor-smooth C2 FIA conveyor-belt curve (zero +/-18 deg scalloping).
+        TArray<FVector> SmoothXY;
+        SmoothXY.SetNum(ChainLen);
+        for (int32 K = 0; K < ChainLen; ++K)
+        {
+            SmoothXY[K] = Nodes[ChainStart + K].CenterXY;
+        }
+        TArray<FVector> TempXY = SmoothXY;
+        for (int32 Pass = 0; Pass < 3; ++Pass)
+        {
+            for (int32 K = 1; K + 1 < ChainLen; ++K)
+            {
+                TempXY[K] = 0.25 * SmoothXY[K - 1] + 0.50 * SmoothXY[K] + 0.25 * SmoothXY[K + 1];
+            }
+            SmoothXY = TempXY;
+        }
+
+        // Compute C1-smooth 2D unit tangents along the smoothed chain with 1-pass Laplacian smoothing.
+        TArray<FVector> RawTangents;
+        RawTangents.SetNum(ChainLen);
+        for (int32 K = 0; K < ChainLen; ++K)
+        {
+            FVector T = FVector::ZeroVector;
+            if (K > 0)
+            {
+                T += (SmoothXY[K] - SmoothXY[K - 1]).GetSafeNormal2D();
+            }
+            if (K + 1 < ChainLen)
+            {
+                T += (SmoothXY[K + 1] - SmoothXY[K]).GetSafeNormal2D();
+            }
+            RawTangents[K] = T.GetSafeNormal2D();
+            if (RawTangents[K].IsNearlyZero())
+            {
+                RawTangents[K] = FVector::ForwardVector;
+            }
+        }
+
+        TArray<FVector> SmoothTangents = RawTangents;
+        for (int32 K = 1; K + 1 < ChainLen; ++K)
+        {
+            const FVector Blended = (0.25 * RawTangents[K - 1] + 0.50 * RawTangents[K] + 0.25 * RawTangents[K + 1]).GetSafeNormal2D();
+            if (!Blended.IsNearlyZero())
+            {
+                SmoothTangents[K] = Blended;
+            }
+        }
+
+        // Build ribbon cross-section points with a mid-height FIA belt seam (BotZ -> MidZ -> TopZ,
+        // strictly coplanar vertical faces with 0.00 deg normal jump) and checkerboard alternating
+        // diagonals so Chaos generates balanced bumper-height manifold contacts with zero vertical bias.
+        const int32 ProfileCount = ChainLen + 2;
+        TArray<FVector> LeftBot, LeftMid, LeftTop, RightBot, RightMid, RightTop, LatNorms;
+        LeftBot.SetNum(ProfileCount);
+        LeftMid.SetNum(ProfileCount);
+        LeftTop.SetNum(ProfileCount);
+        RightBot.SetNum(ProfileCount);
+        RightMid.SetNum(ProfileCount);
+        RightTop.SetNum(ProfileCount);
+        LatNorms.SetNum(ProfileCount);
+
+        auto FillProfile = [&](int32 OutIdx, const FVector& PosXY, double BotZ, double TopZ,
+                               double Radius, const FVector& Tangent)
+        {
+            const FVector NLat(-Tangent.Y, Tangent.X, 0.0);
+            LatNorms[OutIdx] = NLat;
+            const FVector LXY = PosXY - NLat * Radius;
+            const FVector RXY = PosXY + NLat * Radius;
+            const double MidZ = 0.5 * (BotZ + TopZ);
+            LeftBot[OutIdx]  = FVector(LXY.X, LXY.Y, BotZ);
+            LeftMid[OutIdx]  = FVector(LXY.X, LXY.Y, MidZ);
+            LeftTop[OutIdx]  = FVector(LXY.X, LXY.Y, TopZ);
+            RightBot[OutIdx] = FVector(RXY.X, RXY.Y, BotZ);
+            RightMid[OutIdx] = FVector(RXY.X, RXY.Y, MidZ);
+            RightTop[OutIdx] = FVector(RXY.X, RXY.Y, TopZ);
+        };
+
+        const FStackNode& FirstNode = Nodes[ChainStart];
+        const FStackNode& LastNode = Nodes[ChainEnd];
+        FillProfile(0, SmoothXY[0] - SmoothTangents[0] * FirstNode.Radius,
+                    FirstNode.BotZ, FirstNode.TopZ, FirstNode.Radius, SmoothTangents[0]);
+        for (int32 K = 0; K < ChainLen; ++K)
+        {
+            const FStackNode& Node = Nodes[ChainStart + K];
+            FillProfile(K + 1, SmoothXY[K], Node.BotZ, Node.TopZ, Node.Radius, SmoothTangents[K]);
+        }
+        FillProfile(ProfileCount - 1, SmoothXY[ChainLen - 1] + SmoothTangents[ChainLen - 1] * LastNode.Radius,
+                    LastNode.BotZ, LastNode.TopZ, LastNode.Radius, SmoothTangents[ChainLen - 1]);
+
+        OutBatch.Points.Reserve(OutBatch.Points.Num() + ProfileCount * 24 + 8);
+        OutBatch.Normals.Reserve(OutBatch.Normals.Num() + ProfileCount * 24 + 8);
+        OutBatch.Tangents.Reserve(OutBatch.Tangents.Num() + ProfileCount * 24 + 8);
+        OutBatch.Colors.Reserve(OutBatch.Colors.Num() + ProfileCount * 24 + 8);
+        OutBatch.Indices.Reserve(OutBatch.Indices.Num() + ProfileCount * 36 + 12);
+
+        for (int32 K = 0; K + 1 < ProfileCount; ++K)
+        {
+            const FVector AvgLat = (LatNorms[K] + LatNorms[K + 1]).GetSafeNormal2D();
+            // Smooth continuous 2-band Left belt face (-AvgLat) and Right belt face (+AvgLat)
+            // with checkerboard alternating diagonals across lower/upper bands and adjacent
+            // segments (cancels trimesh diagonal edge bias in Chaos contact manifolds).
+            const bool bFlipDiag = (K & 1) != 0;
+            AddRibbonQuad(LeftBot[K + 1], LeftBot[K], LeftMid[K], LeftMid[K + 1], -AvgLat, bFlipDiag);
+            AddRibbonQuad(LeftMid[K + 1], LeftMid[K], LeftTop[K], LeftTop[K + 1], -AvgLat, !bFlipDiag);
+            AddRibbonQuad(RightBot[K], RightBot[K + 1], RightMid[K + 1], RightMid[K], AvgLat, bFlipDiag);
+            AddRibbonQuad(RightMid[K], RightMid[K + 1], RightTop[K + 1], RightTop[K], AvgLat, !bFlipDiag);
+            // Continuous closed top & bottom ribbon caps.
+            AddRibbonQuad(LeftTop[K], RightTop[K], RightTop[K + 1], LeftTop[K + 1], FVector::UpVector, false);
+            AddRibbonQuad(RightBot[K], LeftBot[K], LeftBot[K + 1], RightBot[K + 1], -FVector::UpVector, false);
+        }
+
+        // Closed start & end barrier caps.
+        AddRibbonQuad(LeftBot[0], RightBot[0], RightTop[0], LeftTop[0], -SmoothTangents[0]);
+        AddRibbonQuad(RightBot[ProfileCount - 1], LeftBot[ProfileCount - 1],
+                      LeftTop[ProfileCount - 1], RightTop[ProfileCount - 1], SmoothTangents[ChainLen - 1]);
+
+        ChainStart = ChainEnd + 1;
     }
 }
 

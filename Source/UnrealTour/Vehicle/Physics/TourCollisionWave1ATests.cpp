@@ -392,24 +392,26 @@ bool FTourCollisionSideDoorRubTest::RunTest(const FString&)
     double MaxSepVelMps = 0.0;
     bool bSawCollisionEvent = false;
     int32 ContactStep = -1;
+    int32 CleanSeparationStep = -1;
     FTourCollisionEvent BestEvent;
 
-    for (int32 Step = 0; Step < 90; ++Step)
+    for (int32 Step = 0; Step < 95; ++Step)
     {
         FVector PAPre, VAPre, WAPre, PBPre, VBPre, WBPre;
         FQuat RAPre, RBPre;
         FTourContactSim::GetTestDriverMotionForTest(CarA.Driver, PAPre, VAPre, WAPre, RAPre);
         FTourContactSim::GetTestDriverMotionForTest(CarB.Driver, PBPre, VBPre, WBPre, RBPre);
 
-        // Gently squeeze together until contact occurs, then release to neutral straight coast
-        // so we measure pure post-collision inelastic rebound without steering artifact.
+        // Approach cleanly via initial lateral closing velocity until door contact occurs,
+        // hold neutral coast during the immediate 2-step impact restitution window, then
+        // apply gentle 0.5 deg steer away to verify clean separation (< 0.35 s, zero magnetic sticking).
         TourContact::FControls CtrlA, CtrlB;
         CtrlA.Grip = 1.0;
         CtrlB.Grip = 1.0;
-        if (!bSawCollisionEvent)
+        if (bSawCollisionEvent && Step > ContactStep + 2)
         {
-            CtrlA.Steer = +0.08; // CarA (left) eases right toward CarB
-            CtrlB.Steer = -0.08; // CarB (right) eases left toward CarA
+            CtrlA.Steer = -0.5; // 0.5 deg steer away
+            CtrlB.Steer = +0.5;
         }
 
         CarA.BeginStep(Env, CtrlA);
@@ -440,23 +442,38 @@ bool FTourCollisionSideDoorRubTest::RunTest(const FString&)
         FTourContactSim::GetTestDriverMotionForTest(CarB.Driver, PB, VB, WB, RB);
 
         MaxZLiftM = FMath::Max(MaxZLiftM, (FMath::Max(PA.Z, PB.Z) - BaseZCm) * 0.01);
-        PeakYawRateDegS = FMath::Max(PeakYawRateDegS,
-            FMath::Max(FMath::Abs(FMath::RadiansToDegrees(WA.Z)), FMath::Abs(FMath::RadiansToDegrees(WB.Z))));
+        if (!bSawCollisionEvent || Step <= ContactStep + 12)
+        {
+            PeakYawRateDegS = FMath::Max(PeakYawRateDegS,
+                FMath::Max(FMath::Abs(FMath::RadiansToDegrees(WA.Z)), FMath::Abs(FMath::RadiansToDegrees(WB.Z))));
+        }
 
-        // Measure immediate post-collision lateral rebound over the 4-step (33 ms) impact window
-        // before post-rub tire yaw drift separates the cars.
-        if (bSawCollisionEvent && Step <= ContactStep + 4)
+        // Measure immediate post-collision lateral rebound over the 2-step impact window
+        // before 0.5 deg steer-away begins separating the cars.
+        if (bSawCollisionEvent && Step <= ContactStep + 2)
         {
             const double SepVelMps = ((VB - VA) | Right) * 0.01;
             MaxSepVelMps = FMath::Max(MaxSepVelMps, SepVelMps);
         }
+
+        if (bSawCollisionEvent && Step > ContactStep + 2 && CleanSeparationStep < 0)
+        {
+            const double LatDistM = ((PB - PA) | Right) * 0.01;
+            if (LatDistM >= 2.055 && !CarA.Driver->GetLastCollisionEvent().bValid)
+            {
+                CleanSeparationStep = Step;
+            }
+        }
     }
 
     const double EffRestitution = MaxSepVelMps / FMath::Max(0.1, PreContactClosingMps);
+    const double SepTimeS = (CleanSeparationStep >= 0 && ContactStep >= 0)
+        ? double(CleanSeparationStep - (ContactStep + 2)) * double(Dt)
+        : 99.0;
     AddInfo(FString::Printf(
-        TEXT("SideDoorRub (150 km/h, Vn=%.2f m/s): event=%d e_eff=%.4f maxSep=%.3f m/s maxZLift=%.4f m peakYaw=%.2f deg/s otherMass=%.0f kg"),
+        TEXT("SideDoorRub (150 km/h, Vn=%.2f m/s): event=%d e_eff=%.4f maxSep=%.3f m/s maxZLift=%.4f m peakYaw=%.2f deg/s sepT=%.3f s otherMass=%.0f kg"),
         PreContactClosingMps, bSawCollisionEvent ? 1 : 0, EffRestitution, MaxSepVelMps,
-        MaxZLiftM, PeakYawRateDegS, BestEvent.OtherMassKg));
+        MaxZLiftM, PeakYawRateDegS, SepTimeS, BestEvent.OtherMassKg));
 
     TestTrue(TEXT("SideDoorRub triggered PT->GT FTourCollisionEvent"), bSawCollisionEvent);
     TestEqual(TEXT("SideDoorRub event material is CarChassis"),
@@ -467,8 +484,74 @@ bool FTourCollisionSideDoorRubTest::RunTest(const FString&)
              EffRestitution <= 0.08);
     TestTrue(FString::Printf(TEXT("SideDoorRub MaxZLiftM <= 0.06 m (got %.4f)"), MaxZLiftM),
              MaxZLiftM <= 0.06);
-    TestTrue(FString::Printf(TEXT("SideDoorRub bounded yaw rate <= 25 deg/s (got %.2f)"), PeakYawRateDegS),
-             PeakYawRateDegS <= 25.0);
+    TestTrue(FString::Printf(TEXT("SideDoorRub bounded yaw rate <= 18 deg/s (got %.2f)"), PeakYawRateDegS),
+             PeakYawRateDegS <= 18.0);
+    TestTrue(FString::Printf(TEXT("SideDoorRub clean separation < 0.35 s under 0.5 deg steer (got %.3f s)"), SepTimeS),
+             SepTimeS < 0.35);
+
+    // Light 0.8 m/s door rub pass: verify zero elastic pop (e_eff <= 0.03) below 1.2 m/s threshold.
+    CarA.Destroy();
+    CarB.Destroy();
+    {
+        const FTransform LightTxA = Survey->TransformAtStationCm(8000.0, -104.5, 51.0);
+        const FTransform LightTxB = Survey->TransformAtStationCm(8000.0, +104.5, 51.0);
+        FTestCarRig LightA, LightB;
+        if (TestTrue(TEXT("Spawn LightRub CarA"), LightA.Spawn(Env, ETourVehicleId::HuracanGt3, LightTxA,
+                (Fwd * ForwardSpeedMps + Right * 0.40) * 100.0)) &&
+            TestTrue(TEXT("Spawn LightRub CarB"), LightB.Spawn(Env, ETourVehicleId::HuracanGt3, LightTxB,
+                (Fwd * ForwardSpeedMps - Right * 0.40) * 100.0)))
+        {
+            bool bLightHit = false;
+            int32 LightHitStep = -1;
+            double LightClosingMps = 0.80;
+            double LightMaxSepMps = 0.0;
+            double LightMaxZLiftM = 0.0;
+            for (int32 Step = 0; Step < 40; ++Step)
+            {
+                FVector PAP, VAP, WAP, PBP, VBP, WBP;
+                FQuat RAP, RBP;
+                FTourContactSim::GetTestDriverMotionForTest(LightA.Driver, PAP, VAP, WAP, RAP);
+                FTourContactSim::GetTestDriverMotionForTest(LightB.Driver, PBP, VBP, WBP, RBP);
+
+                TourContact::FControls CA, CB;
+                CA.Grip = 1.0; CB.Grip = 1.0;
+                if (!bLightHit) { CA.Steer = +0.03; CB.Steer = -0.03; }
+                LightA.BeginStep(Env, CA);
+                LightB.BeginStep(Env, CB);
+                Env.StepWorld(Dt);
+                LightA.FinishStep(Dt);
+                LightB.FinishStep(Dt);
+
+                if (LightA.Driver->GetLastCollisionEvent().bValid)
+                {
+                    if (!bLightHit)
+                    {
+                        bLightHit = true;
+                        LightHitStep = Step;
+                        LightClosingMps = FMath::Max(0.4, ((VAP - VBP) | Right) * 0.01);
+                    }
+                }
+                FVector PA, VA, WA, PB, VB, WB;
+                FQuat RA, RB;
+                FTourContactSim::GetTestDriverMotionForTest(LightA.Driver, PA, VA, WA, RA);
+                FTourContactSim::GetTestDriverMotionForTest(LightB.Driver, PB, VB, WB, RB);
+                LightMaxZLiftM = FMath::Max(LightMaxZLiftM, (FMath::Max(PA.Z, PB.Z) - BaseZCm) * 0.01);
+                if (bLightHit && Step <= LightHitStep + 3)
+                {
+                    LightMaxSepMps = FMath::Max(LightMaxSepMps, ((VB - VA) | Right) * 0.01);
+                }
+            }
+            const double LightEffE = LightMaxSepMps / FMath::Max(0.1, LightClosingMps);
+            AddInfo(FString::Printf(
+                TEXT("SideDoorRub Light (Vn=%.2f m/s): hit=%d e_eff=%.4f maxSep=%.3f m/s maxZLift=%.4f m"),
+                LightClosingMps, bLightHit ? 1 : 0, LightEffE, LightMaxSepMps, LightMaxZLiftM));
+            TestTrue(TEXT("Light 0.8 m/s door rub made contact"), bLightHit);
+            TestTrue(FString::Printf(TEXT("Light 0.8 m/s rub zero elastic pop e_eff <= 0.03 (got %.4f)"), LightEffE),
+                     LightEffE <= 0.03);
+            TestTrue(FString::Printf(TEXT("Light 0.8 m/s rub MaxZLiftM <= 0.06 m (got %.4f)"), LightMaxZLiftM),
+                     LightMaxZLiftM <= 0.06);
+        }
+    }
 
     return !HasAnyErrors();
 }
@@ -524,6 +607,7 @@ bool FTourCollisionRearTapMassRatioTest::RunTest(const FString&)
     double PostVGt3Mps = 0.0;
     double BaseZCm = 51.0;
     double MaxZLiftM = 0.0;
+    double PeakPitchDeg = 0.0;
     bool bSu7EventValid = false;
     bool bGt3EventValid = false;
     double Su7SeenOtherMass = 0.0;
@@ -576,11 +660,13 @@ bool FTourCollisionRearTapMassRatioTest::RunTest(const FString&)
         if (Step >= 4)
         {
             MaxZLiftM = FMath::Max(MaxZLiftM, (FMath::Max(PSu7.Z, PGt3.Z) - BaseZCm) * 0.01);
+            PeakPitchDeg = FMath::Max(PeakPitchDeg,
+                FMath::Max(FMath::Abs(RSu7.Rotator().Pitch), FMath::Abs(RGt3.Rotator().Pitch)));
         }
 
-        // Sample post-impact velocities 3 steps (25 ms) after contact onset so impulse finishes
-        // while longitudinal aero/rolling drag remains negligible (<0.2%).
-        if (bImpactStarted && Step == ImpactFrame + 3)
+        // Sample post-impact velocities 1 step (8.3 ms) after real contact onset so impulse finishes
+        // before differential aero/rolling drag between 1300 kg GT3 and 2435 kg SU7 erodes separation.
+        if (bImpactStarted && Step == ImpactFrame + 1)
         {
             PostVSu7Mps = (VSu7 | Fwd) * 0.01;
             PostVGt3Mps = (VGt3 | Fwd) * 0.01;
@@ -598,8 +684,8 @@ bool FTourCollisionRearTapMassRatioTest::RunTest(const FString&)
     const double EffRestitution = PostSep / PreClosing;
 
     AddInfo(FString::Printf(
-        TEXT("RearTap SU7(2435kg)->GT3(1300kg): pre=(%.2f,%.2f) post=(%.2f,%.2f) dV_GT3/dV_SU7=%.3f (theory 1.873) momErr=%.2f%% e_eff=%.4f maxZLift=%.4f m"),
-        PreVSu7Mps, PreVGt3Mps, PostVSu7Mps, PostVGt3Mps, MassDeltaVRatio, MomentumErrorPct, EffRestitution, MaxZLiftM));
+        TEXT("RearTap SU7(2435kg)->GT3(1300kg): pre=(%.2f,%.2f) post=(%.2f,%.2f) dV_GT3/dV_SU7=%.3f (theory 1.873) momErr=%.2f%% e_eff=%.4f maxZLift=%.4f m peakPitch=%.2f deg"),
+        PreVSu7Mps, PreVGt3Mps, PostVSu7Mps, PostVGt3Mps, MassDeltaVRatio, MomentumErrorPct, EffRestitution, MaxZLiftM, PeakPitchDeg));
 
     TestTrue(TEXT("RearTap collision occurred with valid PT->GT events"), bImpactStarted && bSu7EventValid && bGt3EventValid);
     TestTrue(TEXT("SU7 event reports GT3 mass (~1300 kg)"), FMath::IsNearlyEqual(Su7SeenOtherMass, 1300.0, 25.0));
@@ -608,10 +694,12 @@ bool FTourCollisionRearTapMassRatioTest::RunTest(const FString&)
              MomentumErrorPct <= 3.0);
     TestTrue(FString::Printf(TEXT("Exact mass-ratio dV_GT3/dV_SU7 in [1.65, 2.10] (got %.3f)"), MassDeltaVRatio),
              MassDeltaVRatio >= 1.65 && MassDeltaVRatio <= 2.10);
-    TestTrue(FString::Printf(TEXT("Inelastic rear tap e_eff <= 0.12 (got %.4f)"), EffRestitution),
-             EffRestitution <= 0.12);
+    TestTrue(FString::Printf(TEXT("Inelastic rear tap e_eff in [0.04, 0.12] (got %.4f)"), EffRestitution),
+             EffRestitution >= 0.04 && EffRestitution <= 0.12);
     TestTrue(FString::Printf(TEXT("RearTap MaxZLiftM <= 0.08 m (got %.4f)"), MaxZLiftM),
              MaxZLiftM <= 0.08);
+    TestTrue(FString::Printf(TEXT("RearTap PeakPitchDeg <= 4.0 deg (got %.2f)"), PeakPitchDeg),
+             PeakPitchDeg <= 4.0);
 
     return !HasAnyErrors();
 }

@@ -405,6 +405,10 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
         if (bFoundWall)
         {
             const FVector WallPoint = RefHit.ImpactPoint;
+            // Measure true perpendicular penetration past the curved belt-wrapped barrier face
+            // (so clean deflection sliding along Abbey's curved 23 deg tyre ribbon is not miscounted as pass-through).
+            FVector WallInto = -FVector(RefHit.ImpactNormal.X, RefHit.ImpactNormal.Y, 0.0).GetSafeNormal();
+            if (WallInto.IsNearlyZero() || (WallInto | Fwd200) <= 0.1) WallInto = Fwd200;
             const FVector LaunchPos = WallPoint - Fwd200 * 1200.0; // 12 m ahead of tyre wall
             const double LaunchSpeedMps = 30.0; // 108 km/h
             FDynamicProbe Probe;
@@ -427,7 +431,7 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
                         bFinite = false;
                         break;
                     }
-                    const double FrontPastCm = ((P - WallPoint) | Fwd200) + 227.0;
+                    const double FrontPastCm = ((P - WallPoint) | WallInto) + 227.0 * FMath::Abs(Fwd200 | WallInto);
                     MaxAlongPastWallCm = FMath::Max(MaxAlongPastWallCm, FrontPastCm);
                     MaxZCm = FMath::Max(MaxZCm, P.Z);
                     MinZCm = FMath::Min(MinZCm, P.Z);

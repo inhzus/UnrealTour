@@ -1,4 +1,5 @@
 #include "TourSurface.h"
+#include "TourCollisionModel.h"
 
 namespace TourSurface
 {
@@ -152,7 +153,11 @@ FFloorResult EvaluateFloor(double NominalRideHeightM,double PitchRad,double Roll
     {
         const double Pen=Clearance-RideHeight;
         if (Pen<=0.) { Force=0.; return false; }
-        const double Compression=FMath::Max(0.,Stiff*Pen)+Damp*FMath::Max(0.,-Vz);
+        // Wave 1B: bounded asymmetric upward rebound attenuation ONLY while Pen > 0 && Vz > 0.
+        // 100% bit-identical during normal non-bottoming driving (Pen <= 0) and downward compression (Vz <= 0).
+        const double Compression=(Vz>0.)
+            ? FMath::Max(0.,Stiff*Pen-TourCollisionModel::FloorReboundDampRatio*Damp*Vz)
+            : (FMath::Max(0.,Stiff*Pen)+Damp*FMath::Max(0.,-Vz));
         Force=FMath::Clamp(Compression,0.,MaxF);
         return true;
     };

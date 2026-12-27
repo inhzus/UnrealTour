@@ -94,6 +94,13 @@ namespace TourVehicleRegistry
         Su7.BaseClA = TourUltra::FSpec::DownArea;
         Su7.FrontNoseAheadCm = 260.0; // Matches SM_Sable_Shell front splitter Max.X (+257..260 cm)
         Su7.LengthM = 5.112; Su7.WidthM = 1.970; Su7.HeightM = 1.467;
+        Su7.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::Su7HullFrontNoseXCm;
+        Su7.ChamferedHullSpec.FrontShoulderXCm = SU7Layout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        Su7.ChamferedHullSpec.RearShoulderXCm = -(SU7Layout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        Su7.ChamferedHullSpec.RearTailXCm = TourCollisionModel::Su7HullRearTailXCm;
+        Su7.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::Su7HullMidHalfWidthCm;
+        Su7.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::Su7HullFrontNoseTaperCm;
+        Su7.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::Su7HullRearTailTaperCm;
         return Su7;
     }
 
@@ -141,6 +148,13 @@ namespace TourVehicleRegistry
         Gt3.FrontNoseAheadCm = 267.5; // Matches SM_GT3_Shell front splitter Max.X (BodyCentre + Length/2 = 267.5 cm)
         Gt3.CollisionExtentCm = Gt3CollisionExtentCm;
         Gt3.CollisionCenterOffsetCm = Gt3CollisionCenterOffsetCm;
+        Gt3.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::HuracanHullFrontNoseXCm;
+        Gt3.ChamferedHullSpec.FrontShoulderXCm = GT3Layout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        Gt3.ChamferedHullSpec.RearShoulderXCm = -(GT3Layout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        Gt3.ChamferedHullSpec.RearTailXCm = TourCollisionModel::HuracanHullRearTailXCm;
+        Gt3.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::HuracanHullMidHalfWidthCm;
+        Gt3.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::HuracanHullFrontNoseTaperCm;
+        Gt3.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::HuracanHullRearTailTaperCm;
         Gt3.StaticFrontCamberDeg = TourVehicle::Gt3Susp::StaticFrontCamberDeg;
         Gt3.StaticRearCamberDeg = TourVehicle::Gt3Susp::StaticRearCamberDeg;
         Gt3.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;
@@ -243,6 +257,13 @@ namespace TourVehicleRegistry
         P992.FrontNoseAheadCm = 261.79; // Exact SM_Porsche992GT3R_Shell Max.X (+261.79 cm)
         P992.CollisionExtentCm = Porsche992GT3RCollisionExtentCm;
         P992.CollisionCenterOffsetCm = Porsche992GT3RCollisionCenterOffsetCm;
+        P992.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::Porsche992HullFrontNoseXCm;
+        P992.ChamferedHullSpec.FrontShoulderXCm = Porsche992GT3RLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        P992.ChamferedHullSpec.RearShoulderXCm = -(Porsche992GT3RLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        P992.ChamferedHullSpec.RearTailXCm = TourCollisionModel::Porsche992HullRearTailXCm;
+        P992.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::Porsche992HullMidHalfWidthCm;
+        P992.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::Porsche992HullFrontNoseTaperCm;
+        P992.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::Porsche992HullRearTailTaperCm;
         P992.StaticFrontCamberDeg = -3.4;
         P992.StaticRearCamberDeg = -2.5;
         P992.VisualArchBumpMaxFrontM = 0.038;

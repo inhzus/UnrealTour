@@ -50,7 +50,7 @@ namespace TourCollisionModel
 
     // [Real/Tuned] Rubber FIA tyre barriers & stacks (Max combine; 0.85/0.90 preserves unmodified
     // TourBarrierTests.cpp gravity-free Abbey probe stop distance while PT OnContactModification_Internal
-    // applies exact 0.72/0.80 rubber scrub on all real ATourDriver vehicles).
+    // applies exact 0.72/0.80 rubber scrub + viscoelastic crush on all real ATourDriver vehicles).
     inline constexpr float TyreBarrierPhysMatFriction       = 0.85f; // dimensionless, rubber kinetic friction
     inline constexpr float TyreBarrierPhysMatStaticFriction = 0.90f; // dimensionless, rubber static friction
     inline constexpr float TyreBarrierPhysMatRestitution    = 0.03f; // dimensionless, heavy rubber absorption
@@ -375,6 +375,350 @@ namespace TourCollisionModel
         }
 
         return bVelMod || bAngMod;
+    }
+
+    // ------------------------------------------------------------------------
+    // 7. Wave 1B: 16-Vertex Boat-Tapered Chamfered Convex Hull Geometry (cm)
+    // ------------------------------------------------------------------------
+
+    // [Tuned] Shared hull bevel & taper geometry (actor CG-local cm; actor origin = 50 cm above road).
+    // Flat center belly at Z=-32 cm (18 cm above ground, clearing 5 cm FIA kerbs + 12 cm bump),
+    // beveled up to Z=-26 cm (24 cm above ground) at front/rear overhangs, with -8 cm inward-sloped
+    // upper shoulder at Z=+32 cm so rolled cars can never wedge horizontal box lips.
+    inline constexpr double HullBellyCenterZCm            = -32.0; // cm (18.0 cm above road at CG Z=50 cm)
+    inline constexpr double HullOverhangBellyZCm          = -26.0; // cm (24.0 cm above road at nose/tail overhangs)
+    inline constexpr double HullUpperShoulderZCm          = +32.0; // cm (82.0 cm above road)
+    inline constexpr double HullUpperSideInsetCm          = 8.0;   // cm, inward Y slope on upper shoulder
+    inline constexpr double HullUpperEndInsetCm           = 4.0;   // cm, inward X chamfer on upper nose/tail
+    inline constexpr double HullWheelbaseShoulderMarginCm = 15.0;  // cm (0.15 m past front/rear axle for full width)
+    inline constexpr int32  ChamferedHullVertexCount      = 16;    // count (2 Z-tiers x 8 XY octagonal stations)
+
+    // [Real/Tuned] Per-vehicle chamfered hull plan-view dimensions (CG-local cm).
+    // Strictly flush at mid-body wheelbase and narrower at all 4 corners (eliminating GT3 25-35 cm
+    // protruding air corners); SU7 nose extends cleanly to +256 cm (eliminating 16 cm splitter clip)
+    // while Chassis UBoxComponent extent stays untouched for backward-compatible mass & inertia.
+    inline constexpr double Su7HullFrontNoseXCm           = +256.0; // cm [Real/Tuned] matches SM_Sable_Shell splitter
+    inline constexpr double Su7HullRearTailXCm            = -244.0; // cm [Real/Source] matches rear bumper
+    inline constexpr double Su7HullMidHalfWidthCm         = 98.0;   // cm [Real/Source] flush with SU7 box half-width
+    inline constexpr double Su7HullFrontNoseTaperCm       = 26.0;   // cm [Tuned] per-side nose corner taper (24-32 cm)
+    inline constexpr double Su7HullRearTailTaperCm        = 18.0;   // cm [Tuned] per-side diffuser taper (16-22 cm)
+
+    inline constexpr double HuracanHullFrontNoseXCm       = +268.0; // cm [Real/Source] SM_GT3_Shell splitter Max.X
+    inline constexpr double HuracanHullRearTailXCm        = -199.0; // cm [Real/Source] SM_GT3_Shell rear Min.X
+    inline constexpr double HuracanHullMidHalfWidthCm     = 102.5;  // cm [Real/Source] flush with Huracan box half-width
+    inline constexpr double HuracanHullFrontNoseTaperCm   = 30.0;   // cm [Tuned] eliminates GT3 front air corners
+    inline constexpr double HuracanHullRearTailTaperCm    = 20.0;   // cm [Tuned] per-side rear diffuser taper
+
+    inline constexpr double Porsche992HullFrontNoseXCm    = +261.79; // cm [Real/Source] SM_Porsche992GT3R_Shell Max.X
+    inline constexpr double Porsche992HullRearTailXCm     = -205.13; // cm [Real/Source] SM_Porsche992GT3R_Shell Min.X
+    inline constexpr double Porsche992HullMidHalfWidthCm  = 102.45;  // cm [Real/Source] flush with 992 box half-width
+    inline constexpr double Porsche992HullFrontNoseTaperCm = 28.0;   // cm [Tuned] eliminates GT3 front air corners
+    inline constexpr double Porsche992HullRearTailTaperCm  = 18.0;   // cm [Tuned] per-side rear diffuser taper
+
+    struct FChamferedHullSpec
+    {
+        double FrontNoseXCm       = Su7HullFrontNoseXCm;
+        double FrontShoulderXCm   = 155.0 + HullWheelbaseShoulderMarginCm;
+        double RearShoulderXCm    = -(145.0 + HullWheelbaseShoulderMarginCm);
+        double RearTailXCm        = Su7HullRearTailXCm;
+        double MidHalfWidthCm     = Su7HullMidHalfWidthCm;
+        double FrontNoseTaperCm   = Su7HullFrontNoseTaperCm;
+        double RearTailTaperCm    = Su7HullRearTailTaperCm;
+        double BellyCenterZCm     = HullBellyCenterZCm;
+        double OverhangBellyZCm   = HullOverhangBellyZCm;
+        double UpperShoulderZCm   = HullUpperShoulderZCm;
+        double UpperSideInsetCm   = HullUpperSideInsetCm;
+        double UpperEndInsetCm    = HullUpperEndInsetCm;
+
+        double FrontNoseHalfWidthCm() const { return FMath::Max(20.0, MidHalfWidthCm - FrontNoseTaperCm); }
+        double RearTailHalfWidthCm() const { return FMath::Max(20.0, MidHalfWidthCm - RearTailTaperCm); }
+    };
+
+    // Pure deterministic 16-vertex boat-tapered chamfered convex hull generator (CG-local cm).
+    // Returns 8 lower-tier vertices (beveled overhangs at Z=-26 cm, flat wheelbase belly at Z=-32 cm)
+    // followed by 8 inward-sloped upper-shoulder vertices at Z=+32 cm (-8 cm side inset).
+    inline TArray<FVector> BuildChamferedHullVertices(const FChamferedHullSpec& Spec)
+    {
+        const double MidY = FMath::Max(30.0, Spec.MidHalfWidthCm);
+        const double FrontY = FMath::Clamp(Spec.FrontNoseHalfWidthCm(), 20.0, MidY - 5.0);
+        const double RearY = FMath::Clamp(Spec.RearTailHalfWidthCm(), 20.0, MidY - 5.0);
+
+        const double UpMidY = FMath::Max(20.0, MidY - Spec.UpperSideInsetCm);
+        const double UpFrontY = FMath::Max(12.0, FrontY - Spec.UpperSideInsetCm);
+        const double UpRearY = FMath::Max(12.0, RearY - Spec.UpperSideInsetCm);
+
+        const double FrontShX = FMath::Min(Spec.FrontShoulderXCm, Spec.FrontNoseXCm - 20.0);
+        const double RearShX = FMath::Max(Spec.RearShoulderXCm, Spec.RearTailXCm + 20.0);
+        const double UpFrontX = FMath::Max(FrontShX + 5.0, Spec.FrontNoseXCm - Spec.UpperEndInsetCm);
+        const double UpRearX = FMath::Min(RearShX - 5.0, Spec.RearTailXCm + Spec.UpperEndInsetCm);
+
+        TArray<FVector> Verts;
+        Verts.Reserve(ChamferedHullVertexCount);
+        // Lower tier (8 vertices): front nose (+Y/-Y), front shoulder (+Y/-Y), rear shoulder (+Y/-Y), rear tail (+Y/-Y).
+        Verts.Emplace(Spec.FrontNoseXCm, +FrontY, Spec.OverhangBellyZCm);
+        Verts.Emplace(Spec.FrontNoseXCm, -FrontY, Spec.OverhangBellyZCm);
+        Verts.Emplace(FrontShX,          +MidY,   Spec.BellyCenterZCm);
+        Verts.Emplace(FrontShX,          -MidY,   Spec.BellyCenterZCm);
+        Verts.Emplace(RearShX,           +MidY,   Spec.BellyCenterZCm);
+        Verts.Emplace(RearShX,           -MidY,   Spec.BellyCenterZCm);
+        Verts.Emplace(Spec.RearTailXCm,  +RearY,  Spec.OverhangBellyZCm);
+        Verts.Emplace(Spec.RearTailXCm,  -RearY,  Spec.OverhangBellyZCm);
+
+        // Upper tier (8 vertices): inward-sloped upper shoulder preventing rolled box-lip wedging.
+        Verts.Emplace(UpFrontX, +UpFrontY, Spec.UpperShoulderZCm);
+        Verts.Emplace(UpFrontX, -UpFrontY, Spec.UpperShoulderZCm);
+        Verts.Emplace(FrontShX, +UpMidY,   Spec.UpperShoulderZCm);
+        Verts.Emplace(FrontShX, -UpMidY,   Spec.UpperShoulderZCm);
+        Verts.Emplace(RearShX,  +UpMidY,   Spec.UpperShoulderZCm);
+        Verts.Emplace(RearShX,  -UpMidY,   Spec.UpperShoulderZCm);
+        Verts.Emplace(UpRearX,  +UpRearY,  Spec.UpperShoulderZCm);
+        Verts.Emplace(UpRearX,  -UpRearY,  Spec.UpperShoulderZCm);
+        return Verts;
+    }
+
+    // ------------------------------------------------------------------------
+    // 8. Wave 1B: Smooth Belt-Wrapped Tyre Ribbon & PT Viscoelastic Tyre Crush
+    // ------------------------------------------------------------------------
+
+    // [Real/Tuned] Silverstone smooth FIA conveyor-belt-wrapped tyre ribbon builder parameters (cm).
+    inline constexpr double TyreRibbonMinRadiusCm      = 48.0;  // cm, minimum radial envelope matching SM_TyreStack
+    inline constexpr double TyreRibbonMinHeightCm      = 125.0; // cm, FIA 3-row stacked tyre + belt height (matches Spa 118 cm; prevents top-lip climb)
+    inline constexpr double TyreRibbonGroundEmbedCm    = 15.0;  // cm, downward embed below ground (matches Spa TyreEmbedCm)
+    inline constexpr double TyreRibbonChainGapMaxCm    = 260.0; // cm, max XY spacing within one continuous tyre row
+
+    // [Real/Tuned] Physics-Thread progressive unilateral Kelvin-Voigt tyre-wall crush layer.
+    // F_n(x, x_dot) = max(0, k1*x + k2*x^2 + c_crush*x_dot), backed by rigid core wall so
+    // pass-through is physically impossible.
+    inline constexpr double TyreCrushEngageVnMps           = 2.0;      // m/s, minimum inward closing speed to engage crush
+    inline constexpr double TyreCrushDepthM                = 0.65;     // m, nominal viscoelastic tyre crush layer depth D_crush
+    inline constexpr double TyreCrushMaxSeparationOffsetM  = 0.55;     // m, controlled separation offset for moderate hits
+    inline constexpr double TyreCrushHardCoreOffsetM       = 0.72;     // m, hard backstop strictly inside 96 cm Silverstone & 115 cm Spa tyre walls (24 cm safety margin)
+    inline constexpr double TyreCrushHighEnergyStartVnMps  = 22.0;     // m/s, closing speed above which crash-box reserve blends in
+    inline constexpr double TyreCrushHighEnergyEndVnMps    = 34.0;     // m/s, closing speed for full hard-core crush stroke
+    inline constexpr double TyreCrushStiffnessK1NPerM      = 90000.0;  // N/m (90 kN/m), linear viscoelastic rubber stiffness k1
+    inline constexpr double TyreCrushStiffnessK2NPerM2     = 280000.0; // N/m^2 (280 kN/m^2), progressive quadratic stiffness k2
+    inline constexpr double TyreCrushDampingCNsPerM        = 38000.0;  // N*s/m (38 kN*s/m), rubber hysteresis damping c_crush
+    inline constexpr double TyreCrushFrictionMu            = 0.72;     // dimensionless, tangential rubber belt scrub friction
+    inline constexpr double TyreCrushReferenceMassKg       = 1300.0;   // kg, GT3 reference mass for multi-stack engagement scaling
+    inline constexpr double TyreCrushDeepRowOnsetM         = 0.25;     // m, secondary tyre row engagement depth
+    inline constexpr double TyreCrushDeepRowK1NPerM        = 520000.0; // N/m, deep tyre-row progressive stiffening
+    inline constexpr double TyreCrushDeepRowK2NPerM2       = 1100000.0;// N/m^2, deep tyre-row quadratic backing
+    inline constexpr double TyreCrushYieldDecelG           = 64.0;     // g, FIA crash-box + tyre buckling plateau (keeps peak <= 70 G)
+    inline constexpr double TyreCrushBackFaceDotReject     = -0.30;    // dimensionless, disable opposite back-face contacts while crushed
+    inline constexpr double TyreCrushReleaseTimeoutS       = 0.12;     // s, inactivity window before resetting crush pocket state
+
+    struct FTyreCrushState
+    {
+        bool    bActive = false;
+        FVector WallOutNormal = FVector::ForwardVector; // Horizontal unit normal pointing FROM tyre wall TOWARD car
+        double  MaxPenM = 0.0;                          // Deepest physical crush depth reached during this impact (m)
+        double  PeakClosingVnMps = 0.0;                 // Peak inward closing speed captured on impact (m/s)
+        double  TimeSinceContactS = 0.0;                // Elapsed time since last active tyre contact (s)
+
+        void Reset()
+        {
+            bActive = false;
+            WallOutNormal = FVector::ForwardVector;
+            MaxPenM = 0.0;
+            PeakClosingVnMps = 0.0;
+            TimeSinceContactS = 0.0;
+        }
+    };
+
+    // Pure unilateral progressive Kelvin-Voigt viscoelastic crush force:
+    // F_n(x, x_dot) = max(0, k1*x + k2*x^2 + c_crush*x_dot) (N).
+    inline double EvaluateTyreCrushForceN(double DepthM, double ClosingVnMps)
+    {
+        if (!FMath::IsFinite(DepthM) || !FMath::IsFinite(ClosingVnMps))
+        {
+            return 0.0;
+        }
+        const double X = FMath::Clamp(DepthM, 0.0, TyreCrushHardCoreOffsetM);
+        const double RawForce = TyreCrushStiffnessK1NPerM * X
+            + TyreCrushStiffnessK2NPerM2 * X * X
+            + TyreCrushDampingCNsPerM * ClosingVnMps;
+        return FMath::Max(0.0, RawForce);
+    }
+
+    // Pure controlled separation offset (m) backed by the rigid core wall:
+    // returns TyreCrushMaxSeparationOffsetM (0.55 m) for moderate hits (<= 22 m/s),
+    // smoothly engaging front crash-box + rear tyre-row reserve up to 1.05 m at severe speeds.
+    inline double ComputeTyreCrushAllowedOffsetM(double PeakClosingVnMps)
+    {
+        if (!FMath::IsFinite(PeakClosingVnMps) || PeakClosingVnMps <= TyreCrushHighEnergyStartVnMps)
+        {
+            return TyreCrushMaxSeparationOffsetM;
+        }
+        const double Alpha = SmoothStep01(
+            TyreCrushHighEnergyStartVnMps, TyreCrushHighEnergyEndVnMps, PeakClosingVnMps);
+        return FMath::Lerp(TyreCrushMaxSeparationOffsetM, TyreCrushHardCoreOffsetM, Alpha);
+    }
+
+    // Pure single-step PT viscoelastic tyre-wall crush velocity integrator.
+    // Decelerates inward normal speed (and scrubs tangential velocity via mu_tyre=0.72)
+    // without ever reversing normal velocity (zero spring-back trampoline!).
+    // Returns true iff InOutWorldVelMps was modified.
+    inline bool ApplyTyreCrushVelocityStep(
+        FVector& InOutWorldVelMps,
+        const FVector& WallOutNormal,
+        double DepthM,
+        double MassKg,
+        double DtS)
+    {
+        if (DtS <= 0.0 || MassKg <= 100.0 || !FMath::IsFinite(DepthM))
+        {
+            return false;
+        }
+        const FVector N = FVector(WallOutNormal.X, WallOutNormal.Y, 0.0).GetSafeNormal();
+        if (N.IsNearlyZero())
+        {
+            return false;
+        }
+        // Inward closing speed along -N (positive while moving INTO the tyre wall).
+        const double VDotN = InOutWorldVelMps | N;
+        const double VInMps = -VDotN;
+        if (VInMps <= 1.e-4)
+        {
+            return false;
+        }
+
+        const FVector VtVec = InOutWorldVelMps - N * VDotN;
+        const double VtMps = VtVec.Size();
+
+        const double MassScale = FMath::Max(1.0, MassKg / TyreCrushReferenceMassKg);
+        double Fn = EvaluateTyreCrushForceN(DepthM, VInMps) * MassScale;
+        if (DepthM > TyreCrushDeepRowOnsetM)
+        {
+            const double Over = DepthM - TyreCrushDeepRowOnsetM;
+            Fn += MassScale * (TyreCrushDeepRowK1NPerM * Over + TyreCrushDeepRowK2NPerM2 * Over * Over);
+        }
+
+        // Bound resultant deceleration (normal + tangential rubber scrub) to structural yield plateau.
+        const double MaxTotalForceN = MassKg * TyreCrushYieldDecelG * 9.81;
+        const double EffMu = (VtMps > 0.5) ? TyreCrushFrictionMu : 0.0;
+        const double MaxNormalForceN = MaxTotalForceN / FMath::Sqrt(1.0 + EffMu * EffMu);
+        Fn = FMath::Min(Fn, MaxNormalForceN);
+        if (Fn <= 0.0)
+        {
+            return false;
+        }
+
+        const double DeltaVnMps = FMath::Min(VInMps, (Fn / MassKg) * DtS);
+        const double NewVInMps = FMath::Max(0.0, VInMps - DeltaVnMps);
+
+        FVector NewVtVec = VtVec;
+        if (VtMps > 1.e-4)
+        {
+            const double DeltaVtMps = FMath::Min(VtMps, TyreCrushFrictionMu * DeltaVnMps);
+            NewVtVec = VtVec * ((VtMps - DeltaVtMps) / VtMps);
+        }
+
+        InOutWorldVelMps = NewVtVec - N * NewVInMps;
+        return true;
+    }
+
+    inline void StepTyreCrushInactivity(FTyreCrushState& State, double DtS)
+    {
+        if (!State.bActive || DtS <= 0.0) return;
+        State.TimeSinceContactS += DtS;
+        if (State.TimeSinceContactS >= TyreCrushReleaseTimeoutS)
+        {
+            State.Reset();
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 9. Wave 1B: Floor Rebound Damping & Transient Post-Impact Damping
+    // ------------------------------------------------------------------------
+
+    // [Tuned] Asymmetric floor skid-block upward rebound damping ratio applied ONLY while
+    // Pen > 0 && Vz > 0 inside TourSurface::EvaluateFloor(). 100% bit-identical in normal driving!
+    inline constexpr double FloorReboundDampRatio = 0.45; // dimensionless, [0, 1]
+
+    // [Tuned] PT-only transient post-impact structural hysteresis damping triggered STRICTLY
+    // by collision impulse (DeltaV > 0.6 m/s; strictly 0.0 in clean driving!), decaying over Tau=0.22 s.
+    inline constexpr double PostImpactDampTriggerDeltaVMps = 0.6;   // m/s, minimum impact DeltaV to trigger
+    inline constexpr double PostImpactDampFullDeltaVMps    = 4.5;   // m/s, impact DeltaV for full Env=1.0
+    inline constexpr double PostImpactDampMinOnsetEnv      = 0.25;  // dimensionless, initial envelope above trigger
+    inline constexpr double PostImpactDampTauS             = 0.22;  // s, exponential decay time constant
+    inline constexpr double PostImpactDampEnvCutoff        = 1.e-4; // dimensionless, snap to exact 0.0 below
+    inline constexpr double PostImpactDampVerticalPerS     = 3.5;   // s^-1, c_z = 3.5 * m * Env
+    inline constexpr double PostImpactDampRollPitchPerS    = 4.0;   // s^-1, roll & pitch angular damping * Env
+    inline constexpr double PostImpactDampYawPerS          = 1.2;   // s^-1, light yaw angular damping * Env
+    inline constexpr double PostImpactDampMaxVerticalG     = 2.5;   // g, safety cap on vertical settling force
+
+    struct FPostImpactDampingState
+    {
+        double Envelope = 0.0; // [0, 1], strictly 0.0 during clean non-collision driving
+
+        bool IsActive() const { return Envelope > 0.0; }
+        void Reset() { Envelope = 0.0; }
+    };
+
+    // Trigger transient structural hysteresis damping strictly when collision DeltaV > 0.6 m/s.
+    inline bool TriggerPostImpactDamping(FPostImpactDampingState& State, double ImpactDeltaVMps)
+    {
+        if (!FMath::IsFinite(ImpactDeltaVMps) || ImpactDeltaVMps <= PostImpactDampTriggerDeltaVMps)
+        {
+            return false;
+        }
+        const double Alpha = SmoothStep01(
+            PostImpactDampTriggerDeltaVMps, PostImpactDampFullDeltaVMps, ImpactDeltaVMps);
+        const double TargetEnv = FMath::Lerp(PostImpactDampMinOnsetEnv, 1.0, Alpha);
+        State.Envelope = FMath::Clamp(FMath::Max(State.Envelope, TargetEnv), 0.0, 1.0);
+        return true;
+    }
+
+    inline void DecayPostImpactDamping(FPostImpactDampingState& State, double DtS)
+    {
+        if (State.Envelope <= 0.0 || DtS <= 0.0) return;
+        State.Envelope *= FMath::Exp(-DtS / PostImpactDampTauS);
+        if (State.Envelope < PostImpactDampEnvCutoff)
+        {
+            State.Envelope = 0.0;
+        }
+    }
+
+    // Unconditionally stable exponential step for transient post-impact structural damping.
+    // Returns false with zero outputs when State.Envelope == 0.0 (zero ops in clean driving).
+    inline bool ComputePostImpactDampingStep(
+        const FPostImpactDampingState& State,
+        const FVector& WorldVelMps,
+        const FVector& WorldAngVelRadS,
+        const FQuat& BodyRot,
+        double MassKg,
+        double DtS,
+        FVector& OutLinearImpulseNS,
+        FVector& OutDeltaAngVelRadS)
+    {
+        OutLinearImpulseNS = FVector::ZeroVector;
+        OutDeltaAngVelRadS = FVector::ZeroVector;
+        if (State.Envelope <= 0.0 || DtS <= 0.0 || MassKg <= 100.0)
+        {
+            return false;
+        }
+        const double Env = FMath::Clamp(State.Envelope, 0.0, 1.0);
+
+        if (FMath::IsFinite(WorldVelMps.Z))
+        {
+            const double AlphaZ = 1.0 - FMath::Exp(-PostImpactDampVerticalPerS * Env * DtS);
+            const double MaxDeltaVz = PostImpactDampMaxVerticalG * 9.81 * DtS;
+            const double DeltaVz = FMath::Clamp(-WorldVelMps.Z * AlphaZ, -MaxDeltaVz, MaxDeltaVz);
+            OutLinearImpulseNS.Z = MassKg * DeltaVz;
+        }
+
+        if (FMath::IsFinite(WorldAngVelRadS.X) && FMath::IsFinite(WorldAngVelRadS.Y) && FMath::IsFinite(WorldAngVelRadS.Z))
+        {
+            const FVector LocalW = BodyRot.UnrotateVector(WorldAngVelRadS);
+            const double AlphaRP = 1.0 - FMath::Exp(-PostImpactDampRollPitchPerS * Env * DtS);
+            const double AlphaYaw = 1.0 - FMath::Exp(-PostImpactDampYawPerS * Env * DtS);
+            const FVector DeltaLocalW(
+                -LocalW.X * AlphaRP,
+                -LocalW.Y * AlphaRP,
+                -LocalW.Z * AlphaYaw);
+            OutDeltaAngVelRadS = BodyRot.RotateVector(DeltaLocalW);
+        }
+        return true;
     }
 } // namespace TourCollisionModel
 

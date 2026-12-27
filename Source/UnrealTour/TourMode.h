@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/GameModeBase.h"
+#include "ProceduralMeshComponent.h"
 #include "Camera/TourChaseCamera.h"
 #include "TourDisplay.h"
 #include "TourDrive.h"
@@ -331,6 +332,7 @@ public:
     FTourCollisionEvent LastCollisionEvent;
     const FTourCollisionEvent& GetLastCollisionEvent() const { return LastCollisionEvent; }
     UPhysicalMaterial* GetChassisPhysMat() const { return ChassisPhysMat; }
+    UProceduralMeshComponent* GetChassisCollider() const { return ChassisCollider; }
 
 private:
     friend struct FTourContactSim;
@@ -343,10 +345,10 @@ private:
     TSharedPtr<struct FTourC4Replay> Replay;
 #endif
     UPROPERTY() TObjectPtr<UBoxComponent> Chassis;
-    // Welded offset collision hull for vehicles whose geometric body center is
-    // shifted from the physical CG (e.g. Huracan GT3 +34.5 cm forward of 42/58 CG).
-    // Marked bContributeToMass=false so Chaos COM & inertia stay anchored on Chassis.
-    UPROPERTY() TObjectPtr<UBoxComponent> ChassisCollider;
+    // Wave 1B: Welded 16-vertex boat-tapered chamfered convex hull (all 3 vehicles).
+    // Marked bContributeToMass=false so Chaos COM, mass & diagonal box inertia stay
+    // 100% anchored on Chassis at (0,0,0) with zero non-collision physics change.
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> ChassisCollider;
     UPROPERTY(Transient) TObjectPtr<UPhysicalMaterial> ChassisPhysMat;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;

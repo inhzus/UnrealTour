@@ -1376,8 +1376,11 @@ class FTourContactBatchCallback final
     {
         uint64 CarId = 0;
         uint64 Serial = 0;
+        uint64 Epoch = 0;
         TourUltra::FBattery Battery;
         TourUltra::FVehicleState Vehicle;
+        TourCollisionModel::FTyreCrushState TyreCrush;
+        TourCollisionModel::FPostImpactDampingState PostImpactDamp;
         uint64 LastSeenStep = 0;
     };
 
@@ -1407,7 +1410,10 @@ class FTourContactBatchCallback final
     struct FStepCarContact
     {
         bool bHasContact = false;
+        bool bHasRealTouch = false;
         bool bHasBarrierContact = false;
+        bool bHasTyreContact = false;
+        bool bTyreCrushAppliedThisStep = false;
         FVector PreSolveVelCmS = FVector::ZeroVector;
         FQuat PreSolveRot = FQuat::Identity;
         FVector LocalPointM = FVector::ZeroVector;
@@ -1420,7 +1426,10 @@ class FTourContactBatchCallback final
         void Reset()
         {
             bHasContact = false;
+            bHasRealTouch = false;
             bHasBarrierContact = false;
+            bHasTyreContact = false;
+            bTyreCrushAppliedThisStep = false;
             PreSolveVelCmS = FVector::ZeroVector;
             PreSolveRot = FQuat::Identity;
             LocalPointM = FVector::ZeroVector;
@@ -1515,6 +1524,12 @@ class FTourContactBatchCallback final
                 CarStates[StateIdx].CarId = In.CarId;
             }
             FCarSimState& State = CarStates[StateIdx];
+            if (State.Epoch != In.Epoch)
+            {
+                State.Epoch = In.Epoch;
+                State.TyreCrush.Reset();
+                State.PostImpactDamp.Reset();
+            }
             if (State.Serial != In.Serial)
             {
                 State.Serial = In.Serial;
@@ -1690,7 +1705,37 @@ class FTourContactBatchCallback final
         // Phase 3 (Deterministic Commit): apply impulses back to Chaos particles in strict slot order 0..NumJobs-1.
         for (int32 JobIdx = 0; JobIdx < NumJobs; ++JobIdx)
         {
-            Commit(*WorkJobs[JobIdx].Body, BatchOut.Cars[JobIdx].Result, Dt);
+            const FCarJob& Job = WorkJobs[JobIdx];
+            Commit(*Job.Body, BatchOut.Cars[JobIdx].Result, Dt);
+
+            // Wave 1B: PT-only transient post-impact structural hysteresis damping.
+            // Strictly 0 operations during clean non-collision driving (Envelope == 0.0).
+            FCarSimState& State = CarStates[Job.StateIdx];
+            if (State.PostImpactDamp.IsActive())
+            {
+                FVector DampLinearImpulseNS = FVector::ZeroVector;
+                FVector DampDeltaAngVelRadS = FVector::ZeroVector;
+                const FVector CurVelMps(Job.Body->GetV() * 0.01);
+                const FVector CurAngVelRadS(Job.Body->GetW());
+                const FQuat CurRot(Job.Body->GetR());
+                if (TourCollisionModel::ComputePostImpactDampingStep(
+                    State.PostImpactDamp, CurVelMps, CurAngVelRadS, CurRot,
+                    Job.BodySnap.MassKg, Dt, DampLinearImpulseNS, DampDeltaAngVelRadS))
+                {
+                    if (!DampLinearImpulseNS.IsNearlyZero())
+                    {
+                        Job.Body->SetLinearImpulse(
+                            Job.Body->LinearImpulse() + Chaos::FVec3(DampLinearImpulseNS * 100.0), false, false);
+                    }
+                    if (!DampDeltaAngVelRadS.IsNearlyZero())
+                    {
+                        Job.Body->SetW(Job.Body->GetW() + Chaos::FVec3(DampDeltaAngVelRadS), false);
+                    }
+                }
+                TourCollisionModel::DecayPostImpactDamping(State.PostImpactDamp, Dt);
+            }
+            // Decay tyre-wall crush pocket state cleanly when separated from any tyre barrier.
+            TourCollisionModel::StepTyreCrushInactivity(State.TyreCrush, Dt);
         }
 
         const double BatchWallUs = (FPlatformTime::Seconds() - BatchStart) * 1.e6;
@@ -1767,16 +1812,27 @@ class FTourContactBatchCallback final
                 : (Car0 ? (P0.Z + Car0->CgOffsetCm) : (P1.Z + Car1->CgOffsetCm));
 
             const FVector VrelMps = (V0 - V1) * 0.01;
+            const double StepDt = GetDeltaTime_Internal();
             double BestClosingVnMps = 0.0;
             double BestTangentialVtMps = 0.0;
             double BestPointScore = -1.0;
             FVector BestWorldPointCm = Car0 ? P0 : P1;
+            FVector BestEffNormal = FVector::ForwardVector;
+            double DeepestPenCm = 0.0;
+            double MinSeparationCm = 1.e9;
             bool bHasActivePoint = false;
+
+            const bool bIsTyrePair = (Surface == ECollisionSurface::TyreBarrier) && ((Car0 != nullptr) != (Car1 != nullptr));
+            const FStepCarHandle* TyreCar = bIsTyrePair ? (Car0 ? Car0 : Car1) : nullptr;
+            const int32 TyreCarIdx = (bIsTyrePair && Car1) ? 1 : 0;
+            FCarSimState* TyreCarState = (TyreCar && WorkJobs.IsValidIndex(TyreCar->JobIdx)
+                && CarStates.IsValidIndex(WorkJobs[TyreCar->JobIdx].StateIdx))
+                ? &CarStates[WorkJobs[TyreCar->JobIdx].StateIdx]
+                : nullptr;
 
             for (int32 PtIdx = 0; PtIdx < NumPts; ++PtIdx)
             {
                 if (Pair.IsContactPointDisabled(PtIdx)) continue;
-                bHasActivePoint = true;
 
                 const FVector RawN(Pair.GetWorldNormal(PtIdx));
                 const bool bHorizontal = FMath::Abs(RawN.Z) < TourCollisionModel::HorizontalContactMaxAbsNz;
@@ -1789,6 +1845,36 @@ class FTourContactBatchCallback final
                     Pair.ModifyWorldNormal(Chaos::FVec3(ClampedN), PtIdx);
                 }
                 const FVector EffN = bNormalClamped ? ClampedN : RawN.GetSafeNormal();
+
+                // While embedded inside a crushed tyre wall, reject opposite back-face normals of the
+                // double-sided trimesh ribbon ONLY if another active front-face point exists on this pair
+                // (prevents ever disabling all contacts on a hollow ribbon).
+                if (bIsTyrePair && TyreCarState && TyreCarState->TyreCrush.bActive && NumPts > 1)
+                {
+                    const FVector CandidateWallOutN = (TyreCarIdx == 0) ? EffN : -EffN;
+                    if ((CandidateWallOutN | TyreCarState->TyreCrush.WallOutNormal) < TourCollisionModel::TyreCrushBackFaceDotReject)
+                    {
+                        bool bHasFrontFacePoint = false;
+                        for (int32 OtherIdx = 0; OtherIdx < NumPts; ++OtherIdx)
+                        {
+                            if (OtherIdx == PtIdx || Pair.IsContactPointDisabled(OtherIdx)) continue;
+                            const FVector OtherN = TourCollisionModel::ClampHorizontalNormal(FVector(Pair.GetWorldNormal(OtherIdx)));
+                            const FVector OtherOutN = (TyreCarIdx == 0) ? OtherN : -OtherN;
+                            if ((OtherOutN | TyreCarState->TyreCrush.WallOutNormal) >= TourCollisionModel::TyreCrushBackFaceDotReject)
+                            {
+                                bHasFrontFacePoint = true;
+                                break;
+                            }
+                        }
+                        if (bHasFrontFacePoint)
+                        {
+                            Pair.SetContactPointDisabled(PtIdx);
+                            continue;
+                        }
+                    }
+                }
+
+                bHasActivePoint = true;
 
                 // 2. Effective contact height alignment: pulls horizontal contact Z toward physical CG
                 // equally on both bodies so penetration (Loc0 - Loc1).N is strictly preserved.
@@ -1806,6 +1892,11 @@ class FTourContactBatchCallback final
                     }
                 }
 
+                const double SepCm = double(Pair.GetSeparation(PtIdx));
+                MinSeparationCm = FMath::Min(MinSeparationCm, SepCm);
+                const double PenCm = FMath::Max(0.0, -SepCm);
+                DeepestPenCm = FMath::Max(DeepestPenCm, PenCm);
+
                 // WorldNormal points away from Particle 1 toward Particle 0 -> closing speed = -(V0-V1).N.
                 const double Vn = FMath::Max(0.0, -(VrelMps | EffN));
                 const double Vt = (VrelMps - EffN * (VrelMps | EffN)).Size();
@@ -1816,6 +1907,7 @@ class FTourContactBatchCallback final
                     BestClosingVnMps = Vn;
                     BestTangentialVtMps = Vt;
                     BestWorldPointCm = 0.5 * (FVector(Loc0) + FVector(Loc1));
+                    BestEffNormal = EffN;
                 }
             }
 
@@ -1835,7 +1927,10 @@ class FTourContactBatchCallback final
             if (Car0) Pair.ModifyInvInertiaScale(InvInertiaScale, 0);
             if (Car1) Pair.ModifyInvInertiaScale(InvInertiaScale, 1);
 
-            // 5. Record pre-solve kinematics & peak contact metadata for OnPostSolve_Internal.
+            // 5. Record pre-solve kinematics & peak contact metadata BEFORE viscoelastic crush velocity
+            // modification so FTourCollisionEvent captures the true total frame DeltaV.
+            // Distinguish genuine physical contact from Chaos speculative broadphase pairs (Phi > 1 cm & separating).
+            const bool bPairRealTouch = (DeepestPenCm > 0.0) || (MinSeparationCm <= 1.0 && BestClosingVnMps > 0.05);
             auto RecordCarContact = [&](const FStepCarHandle* Car, const FVector& CarPosCm,
                 const FVector& CarVelCmS, const FQuat& CarRot, double OtherMassKg)
             {
@@ -1847,9 +1942,17 @@ class FTourContactBatchCallback final
                     SC.PreSolveVelCmS = CarVelCmS;
                     SC.PreSolveRot = CarRot;
                 }
+                if (bPairRealTouch)
+                {
+                    SC.bHasRealTouch = true;
+                }
                 if (Surface != ECollisionSurface::CarChassis)
                 {
                     SC.bHasBarrierContact = true;
+                }
+                if (Surface == ECollisionSurface::TyreBarrier)
+                {
+                    SC.bHasTyreContact = true;
                 }
                 const double Severity = BestClosingVnMps + 0.25 * BestTangentialVtMps;
                 if (Severity > SC.BestSeverity)
@@ -1866,6 +1969,70 @@ class FTourContactBatchCallback final
 
             if (Car0) RecordCarContact(Car0, P0, V0, R0, Car1 ? Car1->MassKg : 0.0);
             if (Car1) RecordCarContact(Car1, P1, V1, R1, Car0 ? Car0->MassKg : 0.0);
+
+            // 6. Wave 1B: Physics-Thread progressive unilateral Kelvin-Voigt tyre-wall crush layer.
+            // Engages on TagTyreBarrier hits with closing speed > 2.0 m/s (or active crush pocket):
+            // grants controlled separation compliance backed by the rigid core wall so pass-through is
+            // physically impossible, while smoothly decelerating via F_n(x, x_dot) + mu_tyre=0.72 scrub.
+            if (bIsTyrePair && TyreCar && TyreCarState && StepDt > 0.0)
+            {
+                TourCollisionModel::FTyreCrushState& Crush = TyreCarState->TyreCrush;
+                const FVector CarVelCmS = (TyreCarIdx == 0) ? V0 : V1;
+                FVector WallOutN = (TyreCarIdx == 0) ? BestEffNormal : -BestEffNormal;
+                WallOutN.Z = 0.0;
+                WallOutN = WallOutN.GetSafeNormal();
+                if (!WallOutN.IsNearlyZero())
+                {
+                    const double InwardVnMps = -((CarVelCmS * 0.01) | WallOutN);
+                    if (!Crush.bActive && InwardVnMps > TourCollisionModel::TyreCrushEngageVnMps)
+                    {
+                        Crush.bActive = true;
+                        Crush.WallOutNormal = WallOutN;
+                        Crush.MaxPenM = DeepestPenCm * 0.01;
+                        Crush.PeakClosingVnMps = InwardVnMps;
+                        Crush.TimeSinceContactS = 0.0;
+                    }
+                    if (Crush.bActive)
+                    {
+                        Crush.TimeSinceContactS = 0.0;
+                        const double PenM = DeepestPenCm * 0.01;
+                        Crush.MaxPenM = FMath::Max(Crush.MaxPenM, PenM);
+                        const double LockedInwardVnMps = -((CarVelCmS * 0.01) | Crush.WallOutNormal);
+                        Crush.PeakClosingVnMps = FMath::Max(Crush.PeakClosingVnMps, FMath::Max(0.0, LockedInwardVnMps));
+
+                        const double AllowedOffsetM = TourCollisionModel::ComputeTyreCrushAllowedOffsetM(Crush.PeakClosingVnMps);
+                        // While compressing inward, allow smooth travel up to AllowedOffsetM backed by rigid core.
+                        // Once stopped/unloading, hold the crushed tyre pocket depth so Chaos never springs back!
+                        const double TargetPenM = (LockedInwardVnMps > 0.05)
+                            ? AllowedOffsetM
+                            : FMath::Min(AllowedOffsetM, FMath::Max(PenM, Crush.MaxPenM));
+                        const double TargetSepCm = -TargetPenM * 100.0;
+                        for (int32 PtIdx = 0; PtIdx < NumPts; ++PtIdx)
+                        {
+                            if (!Pair.IsContactPointDisabled(PtIdx))
+                            {
+                                Pair.ModifyTargetSeparation(TargetSepCm, PtIdx);
+                            }
+                        }
+
+                        // Always keep applying viscoelastic crush deceleration while moving inward (even
+                        // when pressing into the core backstop) so high-energy impacts never shut off damping
+                        // early and slide past a thin trimesh ribbon.
+                        if (StepContacts.IsValidIndex(TyreCar->JobIdx)
+                            && !StepContacts[TyreCar->JobIdx].bTyreCrushAppliedThisStep
+                            && LockedInwardVnMps > 0.05)
+                        {
+                            FVector WorldVelMps = CarVelCmS * 0.01;
+                            if (TourCollisionModel::ApplyTyreCrushVelocityStep(
+                                WorldVelMps, Crush.WallOutNormal, PenM, TyreCar->MassKg, StepDt))
+                            {
+                                Pair.ModifyParticleVelocity(Chaos::FVec3(WorldVelMps * 100.0), TyreCarIdx);
+                                StepContacts[TyreCar->JobIdx].bTyreCrushAppliedThisStep = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1892,6 +2059,15 @@ class FTourContactBatchCallback final
             FVector AngVelRadS(Body->GetW());
             const FQuat BodyRot(Body->GetR());
 
+            // Skip speculative non-touching Chaos pairs that produced no physical contact impulse.
+            const FVector RawWorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * 0.01;
+            const bool bRealContact = SC.bHasRealTouch || SC.bTyreCrushAppliedThisStep || (RawWorldDeltaVMps.Size() > 0.05);
+            if (!bRealContact)
+            {
+                SC.Reset();
+                continue;
+            }
+
             // 5. PT vertical/roll safety envelope on active contact ticks (barrier & car-car).
             if (TourCollisionModel::ApplyPostSolveStabilityEnvelope(
                 VelCmS, AngVelRadS, BodyRot, SC.bHasBarrierContact))
@@ -1910,6 +2086,13 @@ class FTourContactBatchCallback final
             Ev.OtherMassKg = SC.OtherMassKg;
             Ev.Material = static_cast<uint8>(SC.Material);
             Ev.bValid = true;
+
+            // Wave 1B: Trigger transient post-impact structural hysteresis damping strictly on impact DeltaV > 0.6 m/s.
+            if (CarStates.IsValidIndex(WorkJobs[JobIdx].StateIdx))
+            {
+                TourCollisionModel::TriggerPostImpactDamping(
+                    CarStates[WorkJobs[JobIdx].StateIdx].PostImpactDamp, WorldDeltaVMps.Size());
+            }
 
             if (BatchOut.Cars.IsValidIndex(JobIdx))
             {

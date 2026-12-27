@@ -228,12 +228,15 @@ def save(masked=False):
 
 
 # ==============================================================================
-# M_Circuit — P0.1 + P0.3 Upgrade:
-#   - 2K T_PBR_AsphaltRace (1.82 m micro + oblique 5.88 m anti-tiling = 1125 px/m)
-#   - 2K T_PBR_Astroturf (replaces sin(x*26)*sin(y*34) plastic grid = 1270 px/m)
-#   - 2K T_PBR_ConcreteFormwork micro-normal & grain on painted 3D FIA kerbs
-#   - Preserves 2ce4a55 charcoal EV calibration, Specular=0.50, 0.48-0.76 roughness,
-#     rubber racing line, braking skids, marbles, drainage slots & sawtooth AO.
+# M_Circuit — Option A PBR Reflectance & Specular Contrast Calibration:
+#   - 2K T_PBR_AsphaltRace (1.82 m micro + oblique 5.88 m macro normal persistence
+#     out to ~90 m + distance/mip variance roughness compensation -> ZERO 20 m plastic ribbon!)
+#   - Silverstone GP dry British airfield granite tarmac (off-line R ~0.80-0.88, S ~0.32),
+#     stronger resurfacing-patch roughness contrast (+/-0.08), rubbered racing groove
+#     (R ~0.52-0.62, S ~0.45), dusty off-line marbles (R ~0.88-0.92, S ~0.22)
+#   - Silverstone FIA kerbs with chipped exposed concrete roughness (~0.88, S ~0.28)
+#     + crisp white-line roughness/specular separation
+#   - Woven Astroturf Specular dropped 0.50 -> 0.16 with Astroturf_ORM.g roughness (0.84-0.94)
 # ==============================================================================
 mat = material('M_Circuit')
 uv = node('TextureCoordinate', -2250, -250)
@@ -244,17 +247,22 @@ aggregate = shader(-1710, -140, 'Displaced grain', """
 return Road + float2(0.46, -0.34) * (Patch - 0.5);
 """, 2, Road=uv, Patch=patch)
 
-# 2K racing asphalt UV (1.82 m = 1125 px/m; oblique macro breakup via Patch + Macro)
+# 2K racing asphalt UV (1.82 m micro + 5.88 m oblique 37-deg macro aggregate for ~90 m persistence)
 uv_asp_micro = shader(-1460, -520, '2K Asphalt micro UV', 'return UV * 0.55;', 2, UV=aggregate)
+uv_asp_mid = shader(-1460, -360, '2K Asphalt 5.88m oblique macro UV (37 deg)', """
+return float2(0.798 * UV.x - 0.602 * UV.y, 0.602 * UV.x + 0.798 * UV.y) * 0.170;
+""", 2, UV=aggregate)
 uv_astro = shader(-1460, 120, '2K Astroturf UV', 'return UV * 0.62;', 2, UV=uv)
 uv_kerb = shader(-1460, 560, '2K Kerb concrete UV', 'return UV * 0.85;', 2, UV=uv)
 
 asp_base1 = tex_sample(t_asphalt_base, uv_asp_micro, -1140, -640, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 asp_norm1 = tex_sample(t_asphalt_norm, uv_asp_micro, -1140, -480, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-asp_orm1 = tex_sample(t_asphalt_orm, uv_asp_micro, -1140, -320, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+asp_norm2 = tex_sample(t_asphalt_norm, uv_asp_mid, -1140, -320, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+asp_orm1 = tex_sample(t_asphalt_orm, uv_asp_micro, -1140, -160, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
 astro_base = tex_sample(t_astro_base, uv_astro, -1140, 80, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 astro_norm = tex_sample(t_astro_norm, uv_astro, -1140, 240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+astro_orm = tex_sample(t_astro_orm, uv_astro, -1140, 400, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
 kerb_norm = tex_sample(t_conc_norm, uv_kerb, -1140, 580, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 
@@ -265,7 +273,9 @@ return float2(0.14 * UV.x + 0.11 * UV.y, -0.09 * UV.x + 0.17 * UV.y);
 """, 2, UV=aggregate)
 macro = grain(macro_coord, 1180, 1.0, 1.0)
 
-rubber = shader(-550, 60, 'Driven line, braking rubber and marbles', """
+# Pack float4(totalWear, grooveFilm, marblesMask, kerbScrub) so dry tarmac,
+# rubbered racing groove, and off-line dusty marbles separate cleanly across Roughness & Specular.
+rubber = shader(-550, 60, 'Driven line groove, braking rubber, marbles and kerb scrub', """
 float s = Road.x;
 float edge = abs(Road.y);
 float wobble = 0.24 * (Patch - 0.5) + 0.06 * sin(s * 0.12566371);
@@ -289,8 +299,12 @@ float apexKerb = smoothstep(7.25, 7.62, edge) * (1.0 - smoothstep(8.18, 8.68, ed
 float kerbScrub = apexKerb * saturate(Lane.y) * (0.51 * Streak + 0.47 * smoothstep(0.35, 0.86, Macro)) * (1. - smoothstep(2.4,5.,abs(Lane.x)));
 float offLine = smoothstep(4.85, 7.35, edge) * (1.0 - smoothstep(7.45, 8.20, edge));
 float debris = offLine * (0.20 + 0.38 * Lane.y) * (0.35 * Streak + 0.45 * smoothstep(0.55, 0.88, AspH));
-return saturate(polish + skid + kerbScrub + .38 * debris);
-""", 1, Road=uv, Lane=line, Patch=patch, Streak=streak, AspH=(asp_orm1, 'B'), Macro=macro)
+float flecks = smoothstep(0.74, 0.92, AspH + 0.24 * (Patch - 0.5) + 0.14 * (Macro - 0.5));
+float marbles = saturate(flecks * offLine * (0.35 + 0.65 * saturate(Lane.y)) + debris * 0.65);
+float groove = saturate(polish * 1.05 + skid * 0.75);
+float totalWear = saturate(polish + skid + kerbScrub + .38 * debris);
+return float4(totalWear, groove, marbles, saturate(kerbScrub));
+""", 4, Road=uv, Lane=line, Patch=patch, Streak=streak, AspH=(asp_orm1, 'B'), Macro=macro)
 
 output(shader(-220, -420, '2K PBR aggregate, kerbs and woven astroturf', """
 float edge = abs(Road.y);
@@ -304,7 +318,7 @@ float kerbMod = (0.96 + 0.12 * (AspORM.r - 0.5) + 0.10 * (Macro - 0.5));
 float3 grainCol = lerp(aspFactor * tarmacMod, float3(kerbMod, kerbMod, kerbMod), isKerb);
 
 float crown = 1.03 - 0.075 * smoothstep(2.2, 7.3, edge);
-float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear;
+float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear.x;
 float whiteLineChip = smoothstep(0.54, 0.84, chipNoise) * smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
 float kerbChip = smoothstep(0.68, 0.90, chipNoise) * smoothstep(7.52, 7.66, edge) * (1.0 - smoothstep(8.46, 8.56, edge));
 float3 binder = lerp(float3(.052,.052,.053), float3(.225,.214,.198), step(7.50, edge));
@@ -358,55 +372,129 @@ float tar = (1.-smoothstep(.002,.013,fracture)) * smoothstep(.42,.72,Macro) * on
 float repair = smoothstep(.45,.56,Patch+.05*(Macro-.5)) * onRoad;
 coat *= (1.-.36*tar) * lerp(float3(1.,.994,.986),float3(.86,.875,.895),repair);
 float rubberDark = lerp(.40,.54,onRoad);
-float3 roadOut = coat * grainCol * crown * (1.01 - rubberDark * Wear) * (1.0 - 0.28 * seam - 0.32 * transverse) * (1.0 - 0.68 * marbles);
+float3 roadOut = coat * grainCol * crown * (1.01 - rubberDark * Wear.x) * (1.0 - 0.28 * seam - 0.32 * transverse) * (1.0 - 0.68 * marbles);
 // Replace coat cleanly on astroturf band while keeping outer dust & drainage channels intact
 return lerp(roadOut, astroCol, isAstro * (1.0 - drain));
 """, 3, Tint=paint, Road=uv, AspBase1=(asp_base1, 'RGB'),
               AspORM=(asp_orm1, 'RGB'), AstroBase=(astro_base, 'RGB'),
               Patch=patch, Streak=streak, Wear=rubber, Lane=line, Macro=macro), 'BASE_COLOR')
 
-output(node('Constant', -260, 215, r=.50), 'SPECULAR')
-
-output(shader(-220, 80, '2K PBR roughness: dry tyre polish, painted kerbs and astroturf', """
+output(shader(-220, 225, 'Option A Silverstone dielectric specular: dry granite, groove, marbles, kerb & matte astroturf', """
 float edge = abs(Road.y);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
 float isKerb = smoothstep(7.46, 7.56, edge) * (1.0 - smoothstep(8.50, 8.60, edge));
 float isAstro = smoothstep(8.64, 8.72, edge) * (1.0 - smoothstep(9.44, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
-float isPaint = smoothstep(7.28, 7.42, edge) * (1.0 - smoothstep(9.55, 9.70, edge));
+float drain = max(1.0 - smoothstep(0.043, 0.067, abs(edge - 8.60)),
+                  (1.0 - smoothstep(0.042, 0.065, abs(edge - 9.49))) * step(Tint.g, 0.30));
+
+float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear.x;
+float whiteChip = smoothstep(0.54, 0.84, chipNoise) * isWhiteLine;
+float kerbChip = smoothstep(0.68, 0.90, chipNoise) * isKerb;
 float ribPhase = frac(Road.x * 1.5);
 float ribCrest = smoothstep(0.18, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.52, ribPhase));
-float aspR = lerp(0.64, 0.76, smoothstep(3.5, 7.2, edge)) + (AspORM.g - 0.66) * 0.48;
-float kerbR = 0.58 - 0.09 * ribCrest + (Macro - 0.5) * 0.08;
-float baseRough = lerp(aspR, kerbR, isKerb * 0.88 + isPaint * 0.12);
-float polish = smoothstep(.05, .92, Wear) * lerp(.13, .06, isKerb);
-float roadRough = clamp(baseRough - polish + (Macro - .5) * .06, .46, .92);
-float astroRough = clamp(0.86 + (Macro - 0.5) * 0.08, 0.78, 0.96);
-return lerp(roadRough, astroRough, isAstro);
-""", 1, Tint=paint, Road=uv, AspORM=(asp_orm1, 'RGB'), Wear=rubber, Macro=macro), 'ROUGHNESS')
+float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
+float joint = (1.0 - smoothstep(0.0, 0.022, key)) * (1.0 - smoothstep(0.01, 0.12, fwidth(Road.x)));
 
-output(shader(-220, 410, '2K PBR asphalt, kerb concrete and astroturf normal', """
+// Off-line dry British airfield granite tarmac (S ~0.32) vs rubbered groove (S ~0.41) vs dusty marbles (S ~0.22)
+float aspSpec = 0.32 + (Patch - 0.5) * 0.03 + (AspORM.r - 0.5) * 0.02;
+aspSpec = lerp(aspSpec, 0.41, smoothstep(0.08, 0.90, Wear.y));
+aspSpec = lerp(aspSpec, 0.22, smoothstep(0.10, 0.78, Wear.z));
+// Crisp white-line separation (chipped areas drop back to matte granite asphalt)
+aspSpec = lerp(aspSpec, 0.42, isWhiteLine * (1.0 - whiteChip * 0.65));
+
+// Painted Silverstone kerb (S ~0.46) vs chipped raw exposed concrete (S ~0.28) vs rubber scrub & joints
+float kerbSpec = 0.45 + 0.03 * ribCrest;
+kerbSpec = lerp(kerbSpec, 0.28, kerbChip * 0.82);
+kerbSpec = lerp(kerbSpec, 0.40, Wear.w * 0.55);
+kerbSpec = lerp(kerbSpec, 0.24, joint * 0.80);
+
+float s = lerp(aspSpec, kerbSpec, isKerb);
+// Woven astroturf: kill waxy plastic sky glare (0.50 -> 0.16) to match matte parkland turf
+s = lerp(s, 0.16, isAstro * (1.0 - drain));
+s = lerp(s, 0.42, drain * 0.75);
+return clamp(s, 0.14, 0.52);
+""", 1, Tint=paint, Road=uv, AspORM=(asp_orm1, 'RGB'), Patch=patch, Wear=rubber, Macro=macro), 'SPECULAR')
+
+output(shader(-220, 65, 'Option A Silverstone roughness: dry granite, resurfacing patches, groove, chipped kerb & astroturf', """
+float edge = abs(Road.y);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+float isKerb = smoothstep(7.46, 7.56, edge) * (1.0 - smoothstep(8.50, 8.60, edge));
+float isAstro = smoothstep(8.64, 8.72, edge) * (1.0 - smoothstep(9.44, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float drain = max(1.0 - smoothstep(0.043, 0.067, abs(edge - 8.60)),
+                  (1.0 - smoothstep(0.042, 0.065, abs(edge - 9.49))) * step(Tint.g, 0.30));
+
+float fw = fwidth(Road.x);
+float nearFade = 1.0 - smoothstep(0.05, 0.36, fw);
+// Distance/mip variance roughness compensation (+0.13 as micro-stone normal filters out -> kills 20 m plastic ribbon!)
+float mipComp = (1.0 - nearFade) * 0.13;
+
+float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear.x;
+float whiteChip = smoothstep(0.54, 0.84, chipNoise) * isWhiteLine;
+float kerbChip = smoothstep(0.68, 0.90, chipNoise) * isKerb;
+float ribPhase = frac(Road.x * 1.5);
+float ribCrest = smoothstep(0.18, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.52, ribPhase));
+float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
+float joint = (1.0 - smoothstep(0.0, 0.022, key)) * (1.0 - smoothstep(0.01, 0.12, fw));
+
+// Dry coarse British airfield granite tarmac (off-line R ~0.80-0.88) + stronger +/-0.08 resurfacing-patch contrast
+float repair = smoothstep(0.45, 0.56, Patch + 0.05 * (Macro - 0.5));
+float patchContrast = (Patch - 0.5) * 0.08 + (repair - 0.5) * 0.08;
+float dryAspR = clamp(lerp(0.82, 0.88, smoothstep(2.4, 7.1, edge)) + (AspORM.g - 0.66) * 0.30 + patchContrast + (Macro - 0.5) * 0.04, 0.78, 0.93);
+// Rubbered racing groove film (near R ~0.61-0.68, full mip compensation at grazing distance -> zero white-silver glare!)
+float grooveAmt = smoothstep(0.08, 0.90, Wear.y);
+float grooveR = clamp(0.63 + (AspORM.g - 0.66) * 0.22 + (Macro - 0.5) * 0.04, 0.58, 0.70);
+float aspR = lerp(dryAspR, grooveR, grooveAmt);
+// Off-line rubber marbles: dusty matte clumps (R ~0.88-0.92)
+aspR = lerp(aspR, clamp(0.90 + (Macro - 0.5) * 0.04, 0.88, 0.92), smoothstep(0.10, 0.78, Wear.z));
+// Fold lost micro-normal slope variance back into roughness across BOTH off-line tarmac and racing groove
+aspR = clamp(aspR + mipComp, 0.58, 0.96);
+// Crisp white-line road paint roughness separation (0.62-0.68; chipped areas revert to rough tarmac)
+aspR = lerp(aspR, clamp(0.64 + (Macro - 0.5) * 0.06 + mipComp * 0.55, 0.58, 0.78), isWhiteLine * (1.0 - whiteChip * 0.65));
+
+// Silverstone FIA kerbs: semi-matte paint + exposed chipped concrete roughness (~0.88)
+float kerbR = 0.54 - 0.08 * ribCrest + (Macro - 0.5) * 0.06 + mipComp * 0.45;
+kerbR = lerp(kerbR, 0.88, kerbChip * 0.85);
+kerbR = lerp(kerbR, 0.66, Wear.w * 0.55);
+kerbR = lerp(kerbR, 0.92, joint * 0.82);
+
+float roadRough = clamp(lerp(aspR, kerbR, isKerb), 0.46, 0.95);
+// Woven astroturf roughness driven directly by 2K Astroturf_ORM.g (0.84-0.94 matte fibrous range)
+float astroRough = clamp(0.89 + (AstroORM.g - 0.79) * 0.55 + (Macro - 0.5) * 0.04 + (1.0 - nearFade) * 0.04, 0.84, 0.94);
+float outR = lerp(roadRough, astroRough, isAstro * (1.0 - drain));
+return lerp(outR, 0.58, drain * 0.75);
+""", 1, Tint=paint, Road=uv, AspORM=(asp_orm1, 'RGB'), AstroORM=(astro_orm, 'RGB'),
+              Patch=patch, Wear=rubber, Macro=macro), 'ROUGHNESS')
+
+output(shader(-220, 410, 'Option A dual-scale near+mid asphalt normal (alive to ~90 m), kerb concrete & astroturf', """
 float edge = abs(Road.y);
 float isKerb = smoothstep(7.48, 7.56, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
 float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.44, 9.50, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
-float distFade = 1.0 - smoothstep(0.05, 0.36, fwidth(Road.x));
+float fw = fwidth(Road.x);
+float nearFade = 1.0 - smoothstep(0.05, 0.36, fw);
+float midFade  = 1.0 - smoothstep(0.28, 1.55, fw);
 
-float3 nAsp = float3(AspNorm.xy * 0.82 * distFade, 1.0);
+// Un-rotate 5.88 m oblique macro aggregate normal (-37 deg) so mid/far grazing tarmac keeps granular breakup out to ~90 m
+float2 nMid = float2(0.798 * AspNorm2.x + 0.602 * AspNorm2.y, -0.602 * AspNorm2.x + 0.798 * AspNorm2.y);
+float3 nAsp = float3(AspNorm.xy * (0.88 * nearFade) + nMid * (0.68 * midFade), 1.0);
+
 // Crisp molded-concrete fine normal on painted FIA kerbs + subtle block joints & rib micro-bevel
 float joint = frac(.5 * Road.x + .5) - .5;
 float relief = sign(joint) * (1. - smoothstep(.003, .023, abs(joint))) * isKerb;
 float ribPhase = frac(Road.x * 1.5);
 float ribRamp = (1.0 - smoothstep(0.0, 0.33, ribPhase)) * 0.08 - smoothstep(0.33, 0.95, ribPhase) * 0.035;
 float lipEdge = (1.0 - smoothstep(0.0, 0.05, abs(edge - 7.54))) * 0.18 - (1.0 - smoothstep(0.0, 0.06, abs(edge - 8.48))) * 0.18;
+float kerbPersist = nearFade + 0.28 * midFade;
 float3 nKerb = float3(
-    KerbNorm.x * 0.52 * distFade + (0.44 * relief + ribRamp) * distFade,
-    KerbNorm.y * 0.52 * distFade + lipEdge * sign(Road.y) * distFade,
+    KerbNorm.x * 0.54 * kerbPersist + (0.44 * relief + ribRamp) * nearFade,
+    KerbNorm.y * 0.54 * kerbPersist + lipEdge * sign(Road.y) * nearFade,
     1.0);
-float3 nAstro = float3(AstroNorm.xy * 0.95 * distFade, 1.0);
+float3 nAstro = float3(AstroNorm.xy * (0.95 * nearFade + 0.25 * midFade), 1.0);
 
 float3 nOut = lerp(nAsp, nKerb, isKerb);
 nOut = lerp(nOut, nAstro, isAstro);
 return normalize(nOut);
-""", 3, Tint=paint, Road=uv, AspNorm=(asp_norm1, 'RGB'), KerbNorm=(kerb_norm, 'RGB'),
-              AstroNorm=(astro_norm, 'RGB')), 'NORMAL')
+""", 3, Tint=paint, Road=uv, AspNorm=(asp_norm1, 'RGB'), AspNorm2=(asp_norm2, 'RGB'),
+              KerbNorm=(kerb_norm, 'RGB'), AstroNorm=(astro_norm, 'RGB')), 'NORMAL')
 save()
 
 
@@ -1383,10 +1471,20 @@ return float4(max(col, 0.0), saturate(alpha));
 
 output(shader(-180, -240, 'Weathering RGB', 'return RGBA.rgb;', 3, RGBA=weather_rgba), 'BASE_COLOR')
 output(shader(-180, -40, 'Weathering Opacity', 'return RGBA.a;', 1, RGBA=weather_rgba), 'OPACITY')
-output(shader(-180, 140, 'Weathering Roughness', """
+output(shader(-180, 140, 'Option A per-type weathering roughness (glossy pit oil, skid, matte gravel dust)', """
 float kind = UV1.x;
-float r = (kind < 0.5) ? 0.56 : ((kind < 1.5) ? 0.62 : ((kind < 2.5) ? 0.92 : ((kind < 3.5) ? 0.44 : 0.72)));
+float2 q = (UV0 - 0.5) * 2.0;
+float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
+float pitR = lerp(0.68, 0.22, oil);
+float r = (kind < 0.5) ? 0.52 : ((kind < 1.5) ? 0.60 : ((kind < 2.5) ? 0.92 : ((kind < 3.5) ? pitR : 0.70)));
 return r;
-""", 1, UV1=uv1), 'ROUGHNESS')
-output(node('Constant', -180, 300, r=0.38), 'SPECULAR')
+""", 1, UV0=uv0, UV1=uv1), 'ROUGHNESS')
+output(shader(-180, 300, 'Option A per-type weathering specular (pit oil 0.56, skid 0.44, chevron 0.40, dust 0.18)', """
+float kind = UV1.x;
+float2 q = (UV0 - 0.5) * 2.0;
+float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
+float pitS = lerp(0.32, 0.56, oil);
+float s = (kind < 0.5) ? 0.44 : ((kind < 1.5) ? 0.42 : ((kind < 2.5) ? 0.18 : ((kind < 3.5) ? pitS : 0.40)));
+return s;
+""", 1, UV0=uv0, UV1=uv1), 'SPECULAR')
 save()

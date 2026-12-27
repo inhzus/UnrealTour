@@ -229,11 +229,12 @@ for i,(period,angle,variation) in enumerate(((97.,.61,.28),(227.,-.42,.19),(768.
     wire(base,mul,"A")
     wire(grain,mul,"B")
     if i==1:
-        rough=node("LinearInterpolate",-410,210,const_a=.66,const_b=.88)
+        rough=node("LinearInterpolate",-410,210,const_a=.62,const_b=.74)
         wire(tex,rough,"Alpha","R")
         output(rough,"ROUGHNESS")
     base=mul
 output(base,"BASE_COLOR")
+output(node("Constant",-410,340,r=.44),"SPECULAR")
 save()
 
 # Dynamic tire skidmark ribbon material (Item 204 / RFC Item 198 Section 3.3).

@@ -395,7 +395,7 @@ gm4 = sample_gm(wpos, -1620, 620)
 use_art = node(u.MaterialExpressionScalarParameter, -760, -640, parameter_name="UseArtwork", default_value=0.0)
 sat_scale = node(u.MaterialExpressionScalarParameter, -760, -540, parameter_name="SatScale", default_value=0.96)
 rough_p = node(u.MaterialExpressionScalarParameter, -760, 120, parameter_name="Roughness", default_value=0.78)
-spec_p = node(u.MaterialExpressionScalarParameter, -760, 220, parameter_name="Specular", default_value=0.44)
+spec_p = node(u.MaterialExpressionScalarParameter, -760, 220, parameter_name="Specular", default_value=0.36)
 metal_p = node(u.MaterialExpressionScalarParameter, -760, 320, parameter_name="Metallic", default_value=0.0)
 
 uv_r1 = custom(-1680, -240, "2K Runoff 1.5m micro UV", "return Pos.xy * 0.01 / 1.50;", 2, Pos=wpos)
@@ -409,6 +409,7 @@ uv_rgrav = custom(-1680, 420, "2K Runoff gravel spill UV", "return Pos.xy * 0.01
 
 r_base1 = tex2d(t_runoff_base, uv_r1, -1340, -320, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 r_norm1 = tex2d(t_runoff_norm, uv_r1, -1340, -160, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+r_norm2 = tex2d(t_runoff_norm, uv_r2, -1340, -80, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 r_orm1 = tex2d(t_runoff_orm, uv_r1, -1340, 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 r_base2 = tex2d(t_runoff_base, uv_r2, -1340, 160, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 r_macro = tex2d(noise, uv_rmacro, -1340, 320, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
@@ -473,27 +474,45 @@ return max(col, 0.0);
 assert lib.connect_material_property(color, "", u.MaterialProperty.MP_BASE_COLOR)
 
 rough = custom(
-    -320, 80, "2K Runoff roughness",
+    -320, 80, "Option A 2K Runoff roughness with mip compensation",
     """
-float r = clamp(R + (AspORM.g - 0.76) * 0.48 + (Macro - 0.5) * 0.12, 0.54, 0.96);
-r = lerp(r, 0.92, Rim.x * 0.78);
-r = lerp(r, 0.90, Rim.y * 0.35);
+float fw = length(fwidth(Pos.xy) * 0.01);
+float nearFade = 1.0 - smoothstep(0.05, 0.42, fw);
+float mipComp = (1.0 - nearFade) * 0.10;
+float r = clamp(R + (AspORM.g - 0.76) * 0.44 + (Macro - 0.5) * 0.10 + mipComp, 0.60, 0.96);
+r = lerp(r, 0.92, Rim.x * 0.80);
+r = lerp(r, 0.91, Rim.y * 0.45);
 return r;
 """,
-    1, R=rough_p, AspORM=(r_orm1, "RGB"), Macro=(r_macro, "R"), Rim=runoff_rim,
+    1, Pos=wpos, R=rough_p, AspORM=(r_orm1, "RGB"), Macro=(r_macro, "R"), Rim=runoff_rim,
 )
 assert lib.connect_material_property(rough, "", u.MaterialProperty.MP_ROUGHNESS)
-assert lib.connect_material_property(spec_p, "", u.MaterialProperty.MP_SPECULAR)
+
+spec_expr = custom(
+    -320, 220, "Option A Silverstone Runoff specular (0.36 tarmac -> 0.15 soil / 0.17 gravel spill rim)",
+    """
+float tarmacSpec = min(Spec, lerp(0.36, 0.40, UseArt));
+float s = lerp(tarmacSpec, 0.17, Rim.y * 0.85);
+s = lerp(s, 0.15, Rim.x * 0.90);
+return clamp(s, 0.14, 0.42);
+""",
+    1, Spec=spec_p, UseArt=use_art, Rim=runoff_rim,
+)
+assert lib.connect_material_property(spec_expr, "", u.MaterialProperty.MP_SPECULAR)
 assert lib.connect_material_property(metal_p, "", u.MaterialProperty.MP_METALLIC)
 
 normal_expr = custom(
-    -320, 420, "2K Runoff aggregate & rim soil normal",
+    -320, 420, "Option A 2K Runoff dual-scale aggregate & rim soil normal",
     """
-float distFade = 1.0 - smoothstep(0.05, 0.42, length(fwidth(Pos.xy) * 0.01));
-float3 n = lerp(AspN.xyz * 1.05, SoilN.xyz * 0.78, Rim.x * 0.80);
-return normalize(float3(n.xy * distFade, 1.0));
+float fw = length(fwidth(Pos.xy) * 0.01);
+float nearFade = 1.0 - smoothstep(0.05, 0.42, fw);
+float midFade  = 1.0 - smoothstep(0.30, 1.75, fw);
+float2 n2Rot = float2(0.851 * AspN2.x + 0.525 * AspN2.y, -0.525 * AspN2.x + 0.851 * AspN2.y);
+float2 nAsp = AspN.xy * (1.05 * nearFade) + n2Rot * (0.52 * midFade);
+float2 nSoil = SoilN.xy * (0.78 * nearFade + 0.28 * midFade);
+return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
 """,
-    3, Pos=wpos, AspN=(r_norm1, "RGB"), SoilN=(r_soil_n, "RGB"), Rim=runoff_rim,
+    3, Pos=wpos, AspN=(r_norm1, "RGB"), AspN2=(r_norm2, "RGB"), SoilN=(r_soil_n, "RGB"), Rim=runoff_rim,
 )
 assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
 lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)

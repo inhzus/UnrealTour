@@ -345,16 +345,47 @@ return float4(max(col, 0.0), saturate(alpha));
     wire(weather_rgba, op_n, "RGBA")
     out(op_n, "OPACITY")
 
-    p_uv1 = u.CustomInput()
-    p_uv1.set_editor_property("input_name", "UV1")
+    p_uv0_r = u.CustomInput()
+    p_uv0_r.set_editor_property("input_name", "UV0")
+    p_uv1_r = u.CustomInput()
+    p_uv1_r.set_editor_property("input_name", "UV1")
     r_n = node(
-        mat, "Custom", -180, 140, description="Spa weathering roughness", inputs=[p_uv1],
+        mat, "Custom", -180, 140,
+        description="Option A Spa per-type weathering roughness (pit oil 0.22, skid 0.52, dust 0.92)",
+        inputs=[p_uv0_r, p_uv1_r],
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="float k = UV1.x; return (k < 0.5) ? 0.54 : ((k < 1.5) ? 0.62 : ((k < 2.5) ? 0.92 : ((k < 3.5) ? 0.44 : 0.72)));",
+        code="""
+float k = UV1.x;
+float2 q = (UV0 - 0.5) * 2.0;
+float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
+float pitR = lerp(0.68, 0.22, oil);
+return (k < 0.5) ? 0.52 : ((k < 1.5) ? 0.60 : ((k < 2.5) ? 0.92 : ((k < 3.5) ? pitR : 0.70)));
+""",
     )
+    wire(uv0, r_n, "UV0")
     wire(uv1, r_n, "UV1")
     out(r_n, "ROUGHNESS")
-    out(node(mat, "Constant", -180, 300, r=0.38), "SPECULAR")
+
+    p_uv0_s = u.CustomInput()
+    p_uv0_s.set_editor_property("input_name", "UV0")
+    p_uv1_s = u.CustomInput()
+    p_uv1_s.set_editor_property("input_name", "UV1")
+    s_n = node(
+        mat, "Custom", -180, 300,
+        description="Option A Spa per-type weathering specular (pit oil 0.56, skid 0.44, chevron 0.40, dust 0.18)",
+        inputs=[p_uv0_s, p_uv1_s],
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="""
+float k = UV1.x;
+float2 q = (UV0 - 0.5) * 2.0;
+float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
+float pitS = lerp(0.32, 0.56, oil);
+return (k < 0.5) ? 0.44 : ((k < 1.5) ? 0.42 : ((k < 2.5) ? 0.18 : ((k < 3.5) ? pitS : 0.40)));
+""",
+    )
+    wire(uv0, s_n, "UV0")
+    wire(uv1, s_n, "UV1")
+    out(s_n, "SPECULAR")
 
     assert assets.save_loaded_asset(mat, False)
     u.log("Saved /Game/Track/Spa/Materials/M_SpaWeathering")
@@ -500,6 +531,9 @@ def import_obj(mesh_name: str, dest_folder: str, mat_map: dict, enable_nanite: b
 def main():
     # 1. P1.1 M_SpaWeathering
     build_spa_weathering_material()
+    if os.getenv("WEATHERING_ONLY") == "1":
+        u.log("WEATHERING_ONLY=1: regenerated M_SpaWeathering cleanly.")
+        return
 
     # 2. Import Spa P1 textures
     t_b150 = import_texture("T_Spa_BrakeBoard_150", FURN_DEST, srgb=True)

@@ -329,6 +329,7 @@ void ATourDriver::InitDrive()
     Speed = 0.;
     bAutoDrive = bRunning = false;
     bRecovering = bWrongWay = bInspect = false;
+    ResetTrackRecoveryPrompt();
     bTest = bLapTest = bPhoto = bProbe = bStraightTest = false;
     Time = 0.;
     AutoLapGoal = 0; SpeedCap = 173; Collisions = 0;
@@ -780,7 +781,7 @@ void ATourDriver::ReturnToGrid()
     bRunning = false;
     bRecovering = false;
     bWrongWay = false;
-    bTrackRecoveryEligible = false;
+    ResetTrackRecoveryPrompt();
     if (bMultiReset) Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     else Lap.ResetRun();
     TrackLimits.Reset();
@@ -838,7 +839,7 @@ namespace TourTrackRecovery
 {
 FEligibilityResult EvaluateEligibility(const FEligibilityInput& In)
 {
-    if (In.ActorUpZ < 0.55)
+    if (In.ActorUpZ < OverturnedEntryUpZ)
     {
         return {true, EReason::Overturned};
     }
@@ -855,12 +856,108 @@ FEligibilityResult EvaluateEligibility(const FEligibilityInput& In)
         return {true, EReason::OffTrackWheels};
     }
 
-    if (In.SpeedMps < 1.5 && (In.HeadingErrorDeg > 75.0 || In.DistanceToWallCm < 220.0))
+    if (In.SpeedMps < StuckEntrySpeedMps && (In.HeadingErrorDeg > StuckEntryHeadingDeg || In.DistanceToWallCm < StuckEntryWallClearanceCm))
     {
         return {true, EReason::StuckBarrier};
     }
 
     return {false, EReason::None};
+}
+
+FEligibilityResult EvaluatePromptEntryCondition(const FEligibilityInput& In)
+{
+    if (In.ActorUpZ < OverturnedEntryUpZ)
+    {
+        return {true, EReason::Overturned};
+    }
+
+    if (In.SpeedMps < StuckEntrySpeedMps
+        && (In.HeadingErrorDeg > StuckEntryHeadingDeg || In.DistanceToWallCm < StuckEntryWallClearanceCm))
+    {
+        return {true, EReason::StuckBarrier};
+    }
+
+    constexpr int32 SurfaceAsphalt = int32(TourTire::ESurface::DryAsphalt);
+    constexpr int32 SurfaceKerb = int32(TourTire::ESurface::Kerb);
+    const bool bCenterOutsideSurface = (In.CenterSurfaceKind != SurfaceAsphalt && In.CenterSurfaceKind != SurfaceKerb);
+    const bool bAllWheelsOutsideCorridor = (In.OnTrackWheelCount <= 0)
+        && (In.MinWheelBeyondCorridorCm >= OffTrackEntryMinWheelMarginCm);
+    const bool bCenterOutsideCorridor = (In.CenterBeyondCorridorCm >= OffTrackEntryCenterMarginCm);
+    if (bCenterOutsideSurface && bAllWheelsOutsideCorridor && bCenterOutsideCorridor)
+    {
+        return {true, EReason::OffTrackCenter};
+    }
+
+    return {false, EReason::None};
+}
+
+bool EvaluatePromptExitCondition(const FEligibilityInput& In)
+{
+    const bool bUpright = (In.ActorUpZ >= OverturnedExitUpZ);
+    const bool bNotStuck = (In.SpeedMps >= StuckExitSpeedMps)
+        || (In.HeadingErrorDeg <= StuckExitHeadingDeg && In.DistanceToWallCm >= StuckExitWallClearanceCm);
+    const bool bClearlyOnTrack = (In.CenterBeyondCorridorCm <= OffTrackExitCenterMarginCm)
+        && (In.OnTrackWheelCount >= OffTrackExitMinOnTrackWheels);
+    return bUpright && bNotStuck && bClearlyOnTrack;
+}
+
+bool UpdatePromptState(FPromptState& State, double Dt, const FEligibilityInput& In)
+{
+    const double StepDt = (FMath::IsFinite(Dt) && Dt > 0.0)
+        ? FMath::Min(Dt, MaxPromptStepDtS)
+        : 0.0;
+
+    const FEligibilityResult Entry = EvaluatePromptEntryCondition(In);
+
+    if (!State.bVisible)
+    {
+        if (!Entry.bEligible)
+        {
+            State.EntryDwellSeconds = 0.0;
+            State.ActiveReason = EReason::None;
+            return false;
+        }
+
+        State.EntryDwellSeconds += StepDt;
+        const double RequiredDwellS =
+            (Entry.Reason == EReason::Overturned || Entry.Reason == EReason::StuckBarrier)
+            ? CriticalEntryDwellS
+            : OffTrackEntryDwellS;
+
+        if (State.EntryDwellSeconds >= RequiredDwellS)
+        {
+            State.bVisible = true;
+            State.ActiveReason = Entry.Reason;
+            State.VisibleHoldSeconds = 0.0;
+            State.ExitDwellSeconds = 0.0;
+        }
+        return State.bVisible;
+    }
+
+    State.VisibleHoldSeconds += StepDt;
+    if (Entry.bEligible)
+    {
+        State.ActiveReason = Entry.Reason;
+        State.ExitDwellSeconds = 0.0;
+        return true;
+    }
+
+    if (EvaluatePromptExitCondition(In))
+    {
+        State.ExitDwellSeconds += StepDt;
+        if (State.VisibleHoldSeconds >= MinVisibleHoldS && State.ExitDwellSeconds >= OnTrackExitDwellS)
+        {
+            State.Reset();
+            return false;
+        }
+    }
+    else
+    {
+        // Inside spatial hysteresis deadband: reset exit dwell so lateral jitter cannot erode exit.
+        State.ExitDwellSeconds = 0.0;
+    }
+
+    return true;
 }
 
 FCarTrackSpot SelectSafeRecoverySpot(
@@ -942,12 +1039,19 @@ FCarTrackSpot SelectSafeRecoverySpot(
 }
 } // namespace TourTrackRecovery
 
-TourTrackRecovery::FEligibilityResult ATourDriver::EvaluateTrackRecoveryEligibility() const
+void ATourDriver::ResetTrackRecoveryPrompt()
 {
+    TrackRecoveryPrompt.Reset();
+    bTrackRecoveryEligible = false;
+}
+
+bool ATourDriver::BuildTrackRecoveryInput(TourTrackRecovery::FEligibilityInput& OutInput) const
+{
+    OutInput = {};
     if (bParticipantCar || !IsManualDrive() || bStraight || bMenu || IsSpectatorSession()
         || IsStartHoldActive() || IsPauseMenuOpen() || IsSettingsOpen() || Route.Length <= 0. || !Chassis)
     {
-        return {};
+        return false;
     }
 
     const FVector Position = GetActorLocation();
@@ -959,54 +1063,84 @@ TourTrackRecovery::FEligibilityResult ATourDriver::EvaluateTrackRecoveryEligibil
     const double SignedAcross = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point);
     const double CenterBeyondCm = Road.Distance - HalfW;
     const TourCircuit::FGroundSurfaceGrid* SurfaceGrid = IsValid(Circuit) ? Circuit->GetGroundSurfaceGrid().Get() : nullptr;
+    const double KerbW = (Route.Survey.IsValid() && Route.Survey->KerbStyle.WidthCm > 0.0)
+        ? Route.Survey->KerbStyle.WidthCm
+        : TourDrive::FTrackLimits::KerbWidthCm;
+    const double CenterKerbMidProbe = (SignedAcross >= 0.0 ? 1.0 : -1.0) * (HalfW + 0.5 * KerbW);
+    const bool bCenterHasKerb = Route.Survey.IsValid()
+        && Route.Survey->KerbRumbleAt(Road.Along, CenterKerbMidProbe, HalfW) > TourContactSim::KerbEnvelopeThreshold;
 
-    TourTrackRecovery::FEligibilityInput In;
-    In.CenterBeyondCm = CenterBeyondCm;
-    In.CenterSurfaceKind = Route.Survey.IsValid()
+    OutInput.CenterBeyondCm = CenterBeyondCm;
+    OutInput.CenterBeyondCorridorCm = CenterBeyondCm - (bCenterHasKerb ? KerbW : 0.0);
+    OutInput.CenterSurfaceKind = Route.Survey.IsValid()
         ? TourContactSim::ClassifyTrackSurface(*Route.Survey, SurfaceGrid, Position.X, Position.Y, Road.Along, SignedAcross, HalfW, CenterBeyondCm)
         : ((CenterBeyondCm <= 1.e-6) ? int32(TourTire::ESurface::DryAsphalt) : int32(TourTire::ESurface::Grass));
-    In.ActorUpZ = Up.Z;
-    In.SpeedMps = VelocityMps.Size2D();
+    OutInput.ActorUpZ = Up.Z;
+    OutInput.SpeedMps = VelocityMps.Size2D();
 
     const FVector2D Fwd2D = FVector2D(Forward.X, Forward.Y).GetSafeNormal();
     const double HeadingDot = Fwd2D.IsNearlyZero() ? 0.0 : FMath::Clamp(FVector2D::DotProduct(Fwd2D, Road.Tangent), -1.0, 1.0);
-    In.HeadingErrorDeg = FMath::RadiansToDegrees(FMath::Acos(HeadingDot));
+    OutInput.HeadingErrorDeg = FMath::RadiansToDegrees(FMath::Acos(HeadingDot));
 
     const int32 WallSide = (SignedAcross >= 0.0) ? 1 : 0;
     const double WallDistCm = Route.WallAtEdge(Road.Edge, WallSide);
-    In.DistanceToWallCm = FMath::Max(0.0, WallDistCm - Road.Distance);
+    OutInput.DistanceToWallCm = FMath::Max(0.0, WallDistCm - Road.Distance);
 
     // Evaluate all 4 wheel world positions using the exact same track survey & 5-surface GroundSurfaceGrid.
     const double FrontCm = Body ? Body->Layout().Front : 145.0;
     const double RearCm = Body ? Body->Layout().Rear : 145.0;
-    const double HalfTrackCm = Body ? Body->Layout().HalfTrack : 85.0;
     const double LongOff[4] = {FrontCm, FrontCm, -RearCm, -RearCm};
-    const double LatOff[4] = {-HalfTrackCm, HalfTrackCm, -HalfTrackCm, HalfTrackCm};
     const FVector2D Pos2D(Position.X, Position.Y);
     const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
     const ETourDrivetrainLayout DrivetrainLayout = Vehicle().DrivetrainLayout;
 
+    OutInput.OnTrackWheelCount = 0;
+    double MinWheelBeyondCorridor = TNumericLimits<double>::Max();
     for (int32 I = 0; I < 4; ++I)
     {
-        const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
+        const double WheelHalfTrackCm = Body ? Body->Layout().HalfTrackFor(I) : 85.0;
+        const double LatOffCm = (I % 2) ? WheelHalfTrackCm : -WheelHalfTrackCm;
+        const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOffCm;
         const TourDrive::FProjection WP = Route.Project3D(FVector(WheelPos.X, WheelPos.Y, Position.Z), Road.Edge);
         const double WlHalfW = Route.HalfWidthAtEdge(WP.Edge);
         const double WlAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
         const double WlBeyond = WP.Distance - WlHalfW;
+        const double WlKerbMidProbe = (WlAcross >= 0.0 ? 1.0 : -1.0) * (WlHalfW + 0.5 * KerbW);
+        const bool bWlHasKerb = Route.Survey.IsValid()
+            && Route.Survey->KerbRumbleAt(WP.Along, WlKerbMidProbe, WlHalfW) > TourContactSim::KerbEnvelopeThreshold;
+        const double WlBeyondCorridor = WlBeyond - (bWlHasKerb ? KerbW : 0.0);
+        MinWheelBeyondCorridor = FMath::Min(MinWheelBeyondCorridor, WlBeyondCorridor);
+
         const int32 WlSurface = Route.Survey.IsValid()
             ? TourContactSim::ClassifyTrackSurface(*Route.Survey, SurfaceGrid, WheelPos.X, WheelPos.Y, WP.Along, WlAcross, WlHalfW, WlBeyond)
             : ((WlBeyond <= 1.e-6) ? int32(TourTire::ESurface::DryAsphalt) : int32(TourTire::ESurface::Grass));
+        const bool bOnAsphaltOrKerb = (WlSurface == int32(TourTire::ESurface::DryAsphalt)
+            || WlSurface == int32(TourTire::ESurface::Kerb));
+        if (bOnAsphaltOrKerb)
+        {
+            ++OutInput.OnTrackWheelCount;
+        }
         const bool bGrassOrGravel = (WlSurface == int32(TourTire::ESurface::Grass) || WlSurface == int32(TourTire::ESurface::Gravel));
         if (bGrassOrGravel)
         {
-            ++In.GrassOrGravelWheelCount;
+            ++OutInput.GrassOrGravelWheelCount;
             if (IsDrivenWheel(DrivetrainLayout, I))
             {
-                In.bAnyDrivenWheelGrassOrGravel = true;
+                OutInput.bAnyDrivenWheelGrassOrGravel = true;
             }
         }
     }
+    OutInput.MinWheelBeyondCorridorCm = MinWheelBeyondCorridor;
+    return true;
+}
 
+TourTrackRecovery::FEligibilityResult ATourDriver::EvaluateTrackRecoveryEligibility() const
+{
+    TourTrackRecovery::FEligibilityInput In;
+    if (!BuildTrackRecoveryInput(In))
+    {
+        return {};
+    }
     return TourTrackRecovery::EvaluateEligibility(In);
 }
 
@@ -1124,7 +1258,7 @@ bool ATourDriver::RecoverPlayerToTrack()
     Speed = 0.;
     bRecovering = false;
     bWrongWay = false;
-    bTrackRecoveryEligible = false;
+    ResetTrackRecoveryPrompt();
     TrackLimitSteward.NotifyTrackRecovery();
     TrackLimits.Reset();
     PrevStewardPos2D = FVector2D::ZeroVector;

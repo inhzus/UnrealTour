@@ -969,13 +969,19 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         LimitsSample = UpdateCarTrackLimitsDetailed(Dt, Position, Forward, Road.Edge, bRunning && !bStartHold);
         OnRoad = LimitsSample.bOnTrack;
     }
-    bTrackRecoveryEligible = (Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession()
-        && !IsCheckeredBannerActive() && !IsRaceResultsOpen())
-        ? EvaluateTrackRecoveryEligibility().bEligible
-        : false;
+    const bool bRecoveryPromptContextActive = Live && !bStraight && !bMenuBlocking && !bStartHold
+        && !IsSpectatorSession() && !IsCheckeredBannerActive() && !IsRaceResultsOpen();
+    TourTrackRecovery::FEligibilityInput RecoveryIn;
+    if (bRecoveryPromptContextActive && BuildTrackRecoveryInput(RecoveryIn))
+    {
+        bTrackRecoveryEligible = TourTrackRecovery::UpdatePromptState(TrackRecoveryPrompt, double(Dt), RecoveryIn);
+    }
+    else
+    {
+        ResetTrackRecoveryPrompt();
+    }
 #if WITH_DEV_AUTOMATION_TESTS
-    if (!bTrackRecoveryEligible && Live && !bStraight && !bMenuBlocking && !bStartHold && !IsSpectatorSession()
-        && !IsCheckeredBannerActive() && !IsRaceResultsOpen())
+    if (!bTrackRecoveryEligible && bRecoveryPromptContextActive)
     {
         double RecoverHintAt = -1.;
         if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudRecoverHintAt="), RecoverHintAt)

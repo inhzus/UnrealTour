@@ -53,6 +53,42 @@ namespace TourTrackRecovery
         StuckBarrier = 4
     };
 
+    // --- HUD Return-to-Track Prompt Anti-Flicker Constants (Item 260) ---
+    // Spatial entry gate (beyond asphalt + active painted kerb corridor):
+    //   All 4 wheels must clear the racing corridor by at least OffTrackEntryMinWheelMarginCm
+    //   (30 cm > 16 cm tire tread half-width -> >= 14 cm clean daylight past the white line/kerb)
+    //   AND chassis CG must lie at least OffTrackEntryCenterMarginCm (100 cm = 1.00 m) outside.
+    //   Hugging the white line, riding kerbs, or dipping 1-2 wheels over the edge NEVER enters.
+    inline constexpr double OffTrackEntryCenterMarginCm   = 100.0; // cm (1.00 m) past asphalt+kerb corridor
+    inline constexpr double OffTrackEntryMinWheelMarginCm = 30.0;  // cm (0.30 m) innermost wheel past corridor (> 16 cm tread half)
+
+    // Spatial exit hysteresis gate (return clearly onto track surface):
+    //   100 cm spatial deadband on center + >= 2 wheels back on DryAsphalt/Kerb prevents
+    //   edge straddling or lateral oscillation from flickering the prompt on/off.
+    inline constexpr double OffTrackExitCenterMarginCm    = 0.0;   // cm, center back inside asphalt+kerb corridor
+    inline constexpr int32  OffTrackExitMinOnTrackWheels  = 2;     // at least 2 wheels solidly on DryAsphalt or Kerb
+
+    // Overturned & barrier-stuck entry/exit hysteresis thresholds:
+    inline constexpr double OverturnedEntryUpZ            = 0.55;  // cos(~56.6 deg) chassis roll/pitch threshold
+    inline constexpr double OverturnedExitUpZ             = 0.70;  // cos(~45.6 deg) upright hysteresis margin (+0.15)
+    inline constexpr double StuckEntrySpeedMps            = 1.5;   // m/s (5.4 km/h) near-stopped threshold
+    inline constexpr double StuckExitSpeedMps             = 2.5;   // m/s (9.0 km/h) moving-freely hysteresis margin
+    inline constexpr double StuckEntryHeadingDeg          = 75.0;  // deg, severe track misalignment threshold
+    inline constexpr double StuckExitHeadingDeg           = 60.0;  // deg, realigned heading hysteresis margin
+    inline constexpr double StuckEntryWallClearanceCm     = 220.0; // cm (2.20 m) pinned-near-barrier threshold
+    inline constexpr double StuckExitWallClearanceCm      = 280.0; // cm (2.80 m) clear-of-barrier hysteresis margin
+
+    // Temporal debounce & minimum display hold (seconds):
+    //   - Continuous off-track dwell (0.85 s) rejects momentary wide excursions and kerb grazes.
+    //   - Continuous overturned/stuck dwell (0.50 s) rejects 1-frame physics spikes while staying prompt.
+    //   - Minimum visible hold (0.45 s) + continuous on-track exit debounce (0.25 s) guarantee
+    //     zero rapid blinking even under erratic steering across the track boundary.
+    inline constexpr double OffTrackEntryDwellS           = 0.85;  // s, continuous genuine off-track required before showing
+    inline constexpr double CriticalEntryDwellS           = 0.50;  // s, continuous overturned/stuck required before showing
+    inline constexpr double MinVisibleHoldS               = 0.45;  // s, minimum display hold once shown (unless Reset())
+    inline constexpr double OnTrackExitDwellS             = 0.25;  // s, continuous clearly-on-track required before hiding
+    inline constexpr double MaxPromptStepDtS              = 0.25;  // s, per-tick Dt clamp so frame hitches cannot skip dwell
+
     struct FEligibilityInput
     {
         double CenterBeyondCm = 0.0;        // Road.Distance - HalfWidth (> 0 outside asphalt)
@@ -63,12 +99,37 @@ namespace TourTrackRecovery
         double SpeedMps = 0.0;              // Horizontal speed m/s
         double HeadingErrorDeg = 0.0;       // [0..180] deg between car forward 2D and track tangent
         double DistanceToWallCm = 1.e6;     // Positive clearance from nearest barrier (cm)
+        // Track+kerb corridor geometry for HUD Return-to-Track prompt anti-flicker gating (Item 260).
+        // <= 0 means inside asphalt or active painted kerb; > 0 means strictly outside both.
+        double CenterBeyondCorridorCm = 0.0;   // Center distance past asphalt+active-kerb edge (cm)
+        double MinWheelBeyondCorridorCm = 0.0; // Innermost wheel distance past asphalt+active-kerb edge (cm)
+        int32 OnTrackWheelCount = 4;           // Wheels [0..4] on DryAsphalt(0) or Kerb(2)
     };
 
     struct FEligibilityResult
     {
         bool bEligible = false;
         EReason Reason = EReason::None;
+    };
+
+    // Pure stateful anti-flicker controller for the in-race HUD Return-to-Track prompt.
+    // Cleanly decoupled from manual R/Y hotkey eligibility and FIA track-limits stewarding.
+    struct FPromptState
+    {
+        bool bVisible = false;
+        EReason ActiveReason = EReason::None;
+        double EntryDwellSeconds = 0.0;
+        double VisibleHoldSeconds = 0.0;
+        double ExitDwellSeconds = 0.0;
+
+        void Reset()
+        {
+            bVisible = false;
+            ActiveReason = EReason::None;
+            EntryDwellSeconds = 0.0;
+            VisibleHoldSeconds = 0.0;
+            ExitDwellSeconds = 0.0;
+        }
     };
 
     struct FCarTrackSpot
@@ -78,6 +139,9 @@ namespace TourTrackRecovery
     };
 
     UNREALTOUR_API FEligibilityResult EvaluateEligibility(const FEligibilityInput& In);
+    UNREALTOUR_API FEligibilityResult EvaluatePromptEntryCondition(const FEligibilityInput& In);
+    UNREALTOUR_API bool EvaluatePromptExitCondition(const FEligibilityInput& In);
+    UNREALTOUR_API bool UpdatePromptState(FPromptState& State, double Dt, const FEligibilityInput& In);
     UNREALTOUR_API FCarTrackSpot SelectSafeRecoverySpot(
         double CurrentStationCm,
         double TrackLengthCm,
@@ -121,8 +185,11 @@ public:
     virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
         bool bSelfMoved, FVector Location, FVector Normal, FVector Impulse, const FHitResult& Hit) override;
     void ReturnToGrid();
+    bool BuildTrackRecoveryInput(TourTrackRecovery::FEligibilityInput& OutInput) const;
     TourTrackRecovery::FEligibilityResult EvaluateTrackRecoveryEligibility() const;
     bool IsTrackRecoveryEligible() const { return bTrackRecoveryEligible; }
+    bool IsTrackRecoveryPromptVisible() const { return bTrackRecoveryEligible; }
+    void ResetTrackRecoveryPrompt();
     bool RecoverPlayerToTrack();
     void ExitAutoDrive(const TCHAR* Source);
 
@@ -299,6 +366,7 @@ public:
     bool bRecovering = false;
     bool bWrongWay = false;
     bool bTrackRecoveryEligible = false;
+    TourTrackRecovery::FPromptState TrackRecoveryPrompt;
     // Persistent user settings and in-game Settings menu (F1 / gamepad Start).
     TourSettings::FTourSettings Settings;
     TourSettings::FTourSettingsMenu SettingsMenu;

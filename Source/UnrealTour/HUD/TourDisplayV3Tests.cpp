@@ -1380,4 +1380,282 @@ bool FTourDisplayV3RaceLoopWave1BTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayReturnToTrackDebounceTest, "UnrealTour.Display.ReturnToTrackDebounce",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayReturnToTrackDebounceTest::RunTest(const FString&)
+{
+    using namespace TourTrackRecovery;
+
+    constexpr double Dt60 = 1.0 / 60.0;
+    constexpr double CarHalfTrackCm = 85.0; // SU7 Ultra half-track (170 cm track)
+    constexpr int32 SurfAsphalt = int32(TourTire::ESurface::DryAsphalt);
+    constexpr int32 SurfKerb = int32(TourTire::ESurface::Kerb);
+    constexpr int32 SurfGrass = int32(TourTire::ESurface::Grass);
+    constexpr int32 SurfGravel = int32(TourTire::ESurface::Gravel);
+    constexpr int32 SurfRunoff = int32(TourTire::ESurface::PavedRunoff);
+
+    // Helper: synthesize realistic 4-wheel corridor geometry for a car driving parallel to the track.
+    // CenterBeyondCorridorCm <= 0 means center is inside asphalt+active-kerb; > 0 means outside both.
+    auto MakeParallelInput = [&](double CenterBeyondCorridorCm, double ActiveKerbCm, int32 OffSurface,
+        double SpeedMps = 45.0, double ActorUpZ = 1.0, double HeadingErrorDeg = 4.0, double WallClearanceCm = 900.0)
+    {
+        FEligibilityInput In;
+        In.CenterBeyondCorridorCm = CenterBeyondCorridorCm;
+        In.CenterBeyondCm = CenterBeyondCorridorCm + ActiveKerbCm;
+        if (In.CenterBeyondCm <= 0.0)
+        {
+            In.CenterSurfaceKind = SurfAsphalt;
+        }
+        else if (CenterBeyondCorridorCm <= 0.0 && ActiveKerbCm > 0.0)
+        {
+            In.CenterSurfaceKind = SurfKerb;
+        }
+        else
+        {
+            In.CenterSurfaceKind = OffSurface;
+        }
+
+        const double InnerBeyondCorridor = CenterBeyondCorridorCm - CarHalfTrackCm;
+        const double OuterBeyondCorridor = CenterBeyondCorridorCm + CarHalfTrackCm;
+        In.MinWheelBeyondCorridorCm = InnerBeyondCorridor;
+        In.OnTrackWheelCount = 0;
+        In.GrassOrGravelWheelCount = 0;
+        In.bAnyDrivenWheelGrassOrGravel = false;
+
+        const double WheelBeyonds[4] = {InnerBeyondCorridor, OuterBeyondCorridor, InnerBeyondCorridor, OuterBeyondCorridor};
+        for (int32 I = 0; I < 4; ++I)
+        {
+            if (WheelBeyonds[I] <= 0.0)
+            {
+                ++In.OnTrackWheelCount;
+            }
+            else if (OffSurface == SurfGrass || OffSurface == SurfGravel)
+            {
+                ++In.GrassOrGravelWheelCount;
+                In.bAnyDrivenWheelGrassOrGravel = true; // worst case: AWD driven wheel
+            }
+        }
+
+        In.ActorUpZ = ActorUpZ;
+        In.SpeedMps = SpeedMps;
+        In.HeadingErrorDeg = HeadingErrorDeg;
+        In.DistanceToWallCm = WallClearanceCm;
+        return In;
+    };
+
+    // 1. Driving near track edge, riding painted kerbs, and oscillating across the white line/kerb lip
+    //    MUST NEVER flash the Return-to-Track prompt (0 flashes across 5 seconds).
+    {
+        FPromptState State;
+        int32 FlashCount = 0;
+
+        // 1a. Oscillate across bare white line (no kerb): outer wheels dip +35 cm into grass & back to asphalt.
+        for (int32 Tick = 0; Tick < 300; ++Tick)
+        {
+            const double CenterCorr = -85.0 + 35.0 * FMath::Sin(double(Tick) * 0.25); // [-120 .. -50] cm
+            const FEligibilityInput In = MakeParallelInput(CenterCorr, 0.0, SurfGrass);
+            if (UpdatePromptState(State, Dt60, In)) ++FlashCount;
+        }
+        TestEqual(TEXT("Oscillating across bare white line produces 0 prompt flashes"), FlashCount, 0);
+        TestTrue(TEXT("Entry dwell stays 0.0 while hugging white line"), FMath::IsNearlyZero(State.EntryDwellSeconds));
+
+        // 1b. Riding 103 cm painted kerb aggressively & oscillating outer wheels +60 cm past kerb lip onto grass.
+        for (int32 Tick = 0; Tick < 300; ++Tick)
+        {
+            const double CenterCorr = -25.0 + 35.0 * FMath::Sin(double(Tick) * 0.31); // [-60 .. +10] cm past kerb
+            const FEligibilityInput In = MakeParallelInput(CenterCorr, 103.0, SurfGrass);
+            if (UpdatePromptState(State, Dt60, In)) ++FlashCount;
+        }
+        TestEqual(TEXT("Aggressive kerb riding & outer-wheel grass oscillation produces 0 flashes"), FlashCount, 0);
+
+        // 1c. All 4 wheels barely grazing outside white line (inner wheel only +12 cm < 30 cm entry margin;
+        //     inner tire sidewall still overlapping white line / kerb lip) -> 0 flashes.
+        for (int32 Tick = 0; Tick < 180; ++Tick)
+        {
+            const FEligibilityInput Borderline = MakeParallelInput(CarHalfTrackCm + 12.0, 0.0, SurfGrass);
+            if (UpdatePromptState(State, Dt60, Borderline)) ++FlashCount;
+        }
+        TestEqual(TEXT("Borderline 4-wheel graze inside 30 cm margin produces 0 flashes"), FlashCount, 0);
+    }
+
+    // 2. Brief < dwell-threshold off-track dip (and repeated intermittent dips + frame hitch) NEVER triggers.
+    {
+        FPromptState State;
+        const FEligibilityInput DeepGrass = MakeParallelInput(220.0, 0.0, SurfGrass);
+        const FEligibilityInput CleanAsphalt = MakeParallelInput(-250.0, 0.0, SurfGrass);
+        const FEligibilityInput GrazingKerb = MakeParallelInput(-20.0, 103.0, SurfGrass);
+
+        // 2a. Single brief off-track dip (0.60 s < 0.85 s dwell) then back onto asphalt.
+        int32 FlashCount = 0;
+        for (int32 Tick = 0; Tick < 36; ++Tick) // 0.60 s
+        {
+            if (UpdatePromptState(State, Dt60, DeepGrass)) ++FlashCount;
+        }
+        TestEqual(TEXT("Brief 0.60 s off-track dip stays hidden"), FlashCount, 0);
+        TestTrue(TEXT("Entry dwell accumulated during dip"), State.EntryDwellSeconds > 0.55 && State.EntryDwellSeconds < OffTrackEntryDwellS);
+        TestFalse(TEXT("Returning to asphalt keeps prompt hidden"), UpdatePromptState(State, Dt60, CleanAsphalt));
+        TestTrue(TEXT("Returning to track resets entry dwell to 0.0"), FMath::IsNearlyZero(State.EntryDwellSeconds));
+
+        // 2b. Repeated intermittent dips (0.50 s off, 0.05 s touching kerb) x 6 cycles -> 0 flashes.
+        for (int32 Cycle = 0; Cycle < 6; ++Cycle)
+        {
+            for (int32 Tick = 0; Tick < 30; ++Tick) // 0.50 s off
+            {
+                if (UpdatePromptState(State, Dt60, DeepGrass)) ++FlashCount;
+            }
+            for (int32 Tick = 0; Tick < 3; ++Tick) // 0.05 s back on kerb
+            {
+                if (UpdatePromptState(State, Dt60, GrazingKerb)) ++FlashCount;
+            }
+        }
+        TestEqual(TEXT("Repeated intermittent <dwell dips produce 0 flashes"), FlashCount, 0);
+
+        // 2c. Single huge frame-hitch Dt (2.5 s) cannot bypass continuous dwell.
+        State.Reset();
+        TestFalse(TEXT("Single 2.5 s frame hitch while off-track cannot bypass dwell"), UpdatePromptState(State, 2.5, DeepGrass));
+        TestTrue(TEXT("Frame hitch clamped to MaxPromptStepDtS"), FMath::IsNearlyEqual(State.EntryDwellSeconds, MaxPromptStepDtS, 1.e-6));
+    }
+
+    // 3. Continuous genuine off-track activates cleanly past dwell, holds steadily without flickering under
+    //    lateral jitter, honors min-display-hold, and clears cleanly upon solid track return.
+    {
+        FPromptState State;
+        const FEligibilityInput DeepGravel = MakeParallelInput(260.0, 0.0, SurfGravel);
+        const FEligibilityInput DeepRunoff = MakeParallelInput(210.0, 0.0, SurfRunoff);
+        const FEligibilityInput CleanAsphalt = MakeParallelInput(-220.0, 0.0, SurfGravel);
+
+        // Step up to just before OffTrackEntryDwellS (50 ticks = 0.833 s < 0.85 s) -> still hidden.
+        bool bEverShownBeforeDwell = false;
+        for (int32 Tick = 0; Tick < 50; ++Tick)
+        {
+            bEverShownBeforeDwell |= UpdatePromptState(State, Dt60, DeepGravel);
+        }
+        TestFalse(TEXT("Prompt stays hidden before 0.85 s continuous off-track dwell"), bEverShownBeforeDwell);
+
+        // Two more ticks (52 ticks = 0.867 s >= 0.85 s) -> activates cleanly!
+        bool bVisible = false;
+        for (int32 Tick = 0; Tick < 2; ++Tick)
+        {
+            bVisible = UpdatePromptState(State, Dt60, DeepGravel);
+        }
+        TestTrue(TEXT("Prompt activates cleanly once continuous off-track exceeds 0.85 s"), bVisible);
+        TestEqual(TEXT("Active reason is OffTrackCenter"), State.ActiveReason, EReason::OffTrackCenter);
+
+        // Jitter near entry threshold, across the spatial hysteresis deadband (+10..+120 cm),
+        // and briefly touch on-track for 0.10 s (< 0.25 s exit dwell) -> MUST hold steady with 0 drops!
+        int32 Transitions = 0;
+        bool bPrev = bVisible;
+        for (int32 Tick = 0; Tick < 180; ++Tick)
+        {
+            const double JitterCorr = 65.0 + 55.0 * FMath::Sin(double(Tick) * 0.43); // [+10 .. +120] cm
+            const FEligibilityInput JitterIn = MakeParallelInput(JitterCorr, 0.0, SurfGravel);
+            const bool bCur = UpdatePromptState(State, Dt60, JitterIn);
+            if (bCur != bPrev) ++Transitions;
+            bPrev = bCur;
+        }
+        // Brief 0.10 s touch onto asphalt then bounce back into hysteresis band.
+        for (int32 Tick = 0; Tick < 6; ++Tick)
+        {
+            const bool bCur = UpdatePromptState(State, Dt60, CleanAsphalt);
+            if (bCur != bPrev) ++Transitions;
+            bPrev = bCur;
+        }
+        for (int32 Tick = 0; Tick < 30; ++Tick)
+        {
+            const bool bCur = UpdatePromptState(State, Dt60, DeepRunoff);
+            if (bCur != bPrev) ++Transitions;
+            bPrev = bCur;
+        }
+        TestEqual(TEXT("Zero flicker transitions during off-track lateral jitter & brief touch"), Transitions, 0);
+        TestTrue(TEXT("Prompt remains steadily visible throughout jitter"), bPrev);
+
+        // Return solidly onto asphalt: holds through OnTrackExitDwellS (0.25 s), then clears cleanly.
+        bool bStillVisibleAt12Ticks = true;
+        for (int32 Tick = 0; Tick < 12; ++Tick) // 0.20 s < 0.25 s
+        {
+            bStillVisibleAt12Ticks = UpdatePromptState(State, Dt60, CleanAsphalt);
+        }
+        TestTrue(TEXT("Prompt stays steady during 0.20 s < 0.25 s exit debounce"), bStillVisibleAt12Ticks);
+
+        bool bVisibleAfterExit = true;
+        for (int32 Tick = 0; Tick < 4; ++Tick) // total 0.267 s >= 0.25 s
+        {
+            bVisibleAfterExit = UpdatePromptState(State, Dt60, CleanAsphalt);
+        }
+        TestFalse(TEXT("Prompt clears cleanly after 0.25 s solidly back on track"), bVisibleAfterExit);
+        TestTrue(TEXT("All timers reset to 0 on clean exit"),
+            FMath::IsNearlyZero(State.EntryDwellSeconds)
+            && FMath::IsNearlyZero(State.VisibleHoldSeconds)
+            && FMath::IsNearlyZero(State.ExitDwellSeconds));
+
+        // Oscillate right across the exit boundary (-15 cm .. +20 cm) after clearing -> 0 re-flashes!
+        int32 ReFlashes = 0;
+        for (int32 Tick = 0; Tick < 180; ++Tick)
+        {
+            const double EdgeCorr = 2.5 + 17.5 * FMath::Sin(double(Tick) * 0.37);
+            if (UpdatePromptState(State, Dt60, MakeParallelInput(EdgeCorr, 0.0, SurfGravel))) ++ReFlashes;
+        }
+        TestEqual(TEXT("Oscillating near exit boundary after clearing produces 0 re-flashes"), ReFlashes, 0);
+    }
+
+    // 4. Minimum display hold (0.45 s) protects against micro-blinking on immediate track rejoin.
+    {
+        FPromptState State;
+        const FEligibilityInput DeepGrass = MakeParallelInput(200.0, 0.0, SurfGrass);
+        const FEligibilityInput CleanAsphalt = MakeParallelInput(-200.0, 0.0, SurfGrass);
+        for (int32 Tick = 0; Tick < 52; ++Tick) UpdatePromptState(State, Dt60, DeepGrass);
+        TestTrue(TEXT("Prompt active before immediate rejoin"), State.bVisible);
+
+        // Immediately return to clean asphalt: at 0.30 s (> 0.25 s exit dwell, < 0.45 s min hold) still visible!
+        for (int32 Tick = 0; Tick < 18; ++Tick) UpdatePromptState(State, Dt60, CleanAsphalt);
+        TestTrue(TEXT("MinVisibleHoldS keeps prompt steady at 0.30 s"), State.bVisible);
+
+        // Past 0.45 s (total 28 ticks = 0.467 s) -> clears cleanly!
+        for (int32 Tick = 0; Tick < 10; ++Tick) UpdatePromptState(State, Dt60, CleanAsphalt);
+        TestFalse(TEXT("Prompt clears cleanly once MinVisibleHoldS + OnTrackExitDwellS elapsed"), State.bVisible);
+    }
+
+    // 5. Overturned & StuckBarrier dwell + hysteresis + immediate Reset() + decoupled manual hotkey.
+    {
+        FPromptState State;
+        const FEligibilityInput CleanAsphalt = MakeParallelInput(-200.0, 0.0, SurfGrass);
+        const FEligibilityInput Overturned = MakeParallelInput(-100.0, 0.0, SurfGrass, 2.0, 0.25);
+        const FEligibilityInput MidRoll = MakeParallelInput(-100.0, 0.0, SurfGrass, 2.0, 0.62); // between 0.55 and 0.70
+
+        // Single-frame overturn glitch -> 0 flashes.
+        TestFalse(TEXT("1-frame overturn spike does not flash prompt"), UpdatePromptState(State, Dt60, Overturned));
+        TestFalse(TEXT("Immediate recovery clears dwell"), UpdatePromptState(State, Dt60, CleanAsphalt));
+
+        // Continuous overturned for 0.50 s -> activates promptly!
+        for (int32 Tick = 0; Tick < 31; ++Tick) UpdatePromptState(State, Dt60, Overturned);
+        TestTrue(TEXT("Continuous overturned activates prompt at CriticalEntryDwellS"),
+            State.bVisible && State.ActiveReason == EReason::Overturned);
+
+        // Mid-roll hysteresis (UpZ = 0.62 < 0.70) holds steady.
+        for (int32 Tick = 0; Tick < 40; ++Tick)
+        {
+            TestTrue(TEXT("Mid-roll hysteresis holds prompt steady"), UpdatePromptState(State, Dt60, MidRoll));
+        }
+
+        // Explicit Reset() (manual R/Y recovery, restart, pause, circuit switch) clears IMMEDIATELY!
+        State.Reset();
+        TestFalse(TEXT("Explicit Reset() immediately clears visible prompt"), State.bVisible);
+        TestEqual(TEXT("Explicit Reset() clears ActiveReason"), State.ActiveReason, EReason::None);
+        TestTrue(TEXT("Explicit Reset() zeroes all timers"),
+            FMath::IsNearlyZero(State.EntryDwellSeconds)
+            && FMath::IsNearlyZero(State.VisibleHoldSeconds)
+            && FMath::IsNearlyZero(State.ExitDwellSeconds));
+
+        // Manual hotkey eligibility (EvaluateEligibility) stays immediately responsive on tick 0
+        // without waiting for HUD dwell.
+        const FEligibilityInput DeepGrass = MakeParallelInput(220.0, 0.0, SurfGrass);
+        TestTrue(TEXT("Manual recovery hotkey stays immediately eligible on tick 0"),
+            EvaluateEligibility(DeepGrass).bEligible);
+        TestFalse(TEXT("HUD prompt stays hidden on tick 0 until continuous dwell completes"),
+            UpdatePromptState(State, Dt60, DeepGrass));
+    }
+
+    return true;
+}
 #endif

@@ -307,10 +307,11 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         }
     }
 
-    // Subtle Recover-to-Track prompt shown ONLY when the manual player car is genuinely
-    // off-track, overturned, or stuck (never shown on clean asphalt/kerbs, in Pause/Settings,
-    // during standing-start hold, CheckeredBanner, ResultsOverlay, or in Spectate). Zero SBackgroundBlur cost.
-    if (Car.IsTrackRecoveryEligible() && Car.IsManualDrive() && (View == &Car)
+    // Subtle Recover-to-Track prompt shown ONLY after the manual player car has remained
+    // genuinely and continuously off-track, overturned, or stuck past the anti-flicker dwell
+    // and spatial hysteresis gate (Item 260; never shown near the track edge, on kerbs, in
+    // Pause/Settings, during standing-start hold, CheckeredBanner, ResultsOverlay, or Spectate).
+    if (Car.IsTrackRecoveryPromptVisible() && Car.IsManualDrive() && (View == &Car)
         && !Car.IsPauseMenuOpen() && !Car.IsSettingsOpen() && !Car.IsStartHoldActive() && !Car.bInspect)
     {
         const float HintW = 288.f;

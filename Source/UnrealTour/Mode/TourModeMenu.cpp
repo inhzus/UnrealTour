@@ -683,6 +683,7 @@ void ATourDriver::EnterMenu()
     bMenuOverlay = false;
     bInputReady = false;
     bAutoDrive = bRunning = bInspect = bPhoto = false;
+    ResetTrackRecoveryPrompt();
     bTest = bProbe = bLapTest = bStraightTest = false;
     ThrottleInput = BrakeInput = SteeringInput = 0.f;
     Speed = 0.;

@@ -373,6 +373,7 @@ void ATourDriver::OpenPauseMenu()
         || IsCheckeredBannerActive() || IsRaceResultsOpen()) return;
     PauseMenu.Open(GFrameCounter);
     PauseGamepadNav.Reset();
+    ResetTrackRecoveryPrompt();
     StopGamepadHaptics();
     if (ContactSim)
     {

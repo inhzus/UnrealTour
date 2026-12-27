@@ -15,6 +15,9 @@ namespace TourAI
         int32 ChosenPassSign = 0;               // -1 left, +1 right, 0 none
         int32 TargetCarIndex = INDEX_NONE;
         double HoldTimerS = 0.0;
+        double AttackCommitTimerS = 0.0;        // Stateful 2.2 s Wave 3 attack commitment latch
+        int32 CommittedPassSign = 0;            // Latched passing side (-1 left, +1 right)
+        int32 CommittedTargetId = INDEX_NONE;   // Latched target car index
         double DefendHoldTimerS = 0.0;
         double DefendShiftM = 0.0;
         double LastDesiredOffsetM = 0.0;

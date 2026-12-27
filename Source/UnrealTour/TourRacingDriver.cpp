@@ -131,18 +131,22 @@ namespace HighSpeedYawGuardCal
     inline constexpr double ThrottleFloorScale = 0.62;
 }
 
-// Named SI calibration constants for kinetic-energy slipstream overspeed & dirty-air aero-corner
-// braking anticipation (Item 327 Wave 2). Strictly skipped in clean-air free driving (0.000 s/lap
-// solo impact). Ensures cars arriving +8..13 km/h faster from 95 m GT3 slipstream tow brake at the
-// true kinetic-energy braking point for Maggotts, Copse, Suzuka T1/Spoon, and Spa Pouhon instead of
-// running 12-18 m past the free-air braking board!
+// Named SI calibration constants for straight-line kinetic-energy slipstream overspeed braking
+// anticipation (Item 327 Wave 2 + Item 328 Wave 3 mid-corner/clean-air gate fix).
+// Strictly inactive in clean air (LiveDraft <= 0.05 && DirtyAirLoss <= 0.02) and strictly inactive
+// mid-corner (LocalCurvNow >= 0.0035 m^-1) — NEVER fires on clean-air/lead cars or mid-apex!
+// Uses smooth speed-budget scaling V_corner * sqrt(1 - DirtyAirLatLoss) ahead of aero corners.
 namespace SlipstreamBrakeCal
 {
-    // [Dimensionless] minimum live aerodynamic draft engaging overspeed/dirty-air corner lookahead.
-    inline constexpr double DraftOnset = 0.02;
-    // [Physical] m/s: minimum speed excess above free-air VPlan engaging overspeed braking lookahead in pack.
-    inline constexpr double OverspeedOnsetMps = 0.45;
-    // [Dimensionless] usable fraction of physical Car.BrakeCapacityN(V)/Car.Mass for combined brake+turn-in envelope.
+    // [Physical] m^-1: maximum road curvature for straight-line approach gate (R > 286 m; strictly off mid-corner).
+    inline constexpr double MaxStraightApproachCurvInvM = 0.0035;
+    // [Dimensionless] minimum live aerodynamic draft engaging straight-line overspeed braking lookahead.
+    inline constexpr double DraftOnset = 0.05;
+    // [Dimensionless] minimum net dirty-air downforce loss engaging straight-line overspeed lookahead.
+    inline constexpr double DirtyAirLossOnset = 0.02;
+    // [Physical] m/s: minimum genuine speed excess above free-air VPlan engaging overspeed lookahead.
+    inline constexpr double OverspeedOnsetMps = 1.0;
+    // [Dimensionless] usable fraction of physical Car.BrakeCapacityN(V)/Car.Mass for straight approach envelope.
     inline constexpr double BrakeMarginScale = 0.78;
     // [Physical] m^-1: curvature onset and full-weight threshold for front-splitter dirty-air aero corner trim.
     inline constexpr double DirtyCornerCurvOnsetInvM = 0.0032;
@@ -150,20 +154,17 @@ namespace SlipstreamBrakeCal
     // [Physical] m/s: speed onset (~130 km/h) and full-weight speed (~187 km/h) for aero-dominant cornering.
     inline constexpr double DirtyCornerSpeedOnsetMps = 36.0;
     inline constexpr double DirtyCornerSpeedFullMps  = 52.0;
-    // [Dimensionless] fraction of front downforce washout reflected in physical cornering speed ceiling
-    // (~ -2.9% at Draft=0.65 in high-speed aero corners, ~ -0.4% in mild sweepers like Eau Rouge).
+    // [Dimensionless] fraction of front downforce washout reflected in smooth sqrt(1 - DirtyAirLatLoss) budget.
     inline constexpr double DirtyFrontCornerTrimGain = 0.34;
-    // [Physical] m: forward preview distances along Line capturing slipstream overspeed braking zones.
+    // [Physical] m: forward preview distances along Line capturing straight-line slipstream braking zones.
     inline constexpr double LookaheadDistancesM[] = { 14.0, 24.0, 36.0, 50.0, 68.0, 88.0 };
 }
 
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-// Version 11u: AI 4.0 Wave 1 Layer 1 Physics Self-Calibration (3D camber/grade/vertK, MF6.2/ABS
-// braking envelope, yaw/roll transient curvature-rate bandwidth, 1D Brent Iso-Pace Solver;
-// retires AiBrakeUseScale, bSteep3DCircuit, !bGT3 hacks, IsoPaceTrimScale & NarrowCurvyCorridor).
-constexpr uint32 AiPlanCacheBuilderVer = 34u;
+// Version 36u: AI 4.1 Wave 3 grip-safe Pro GT3 DNA pace spread ([-0.16%, +0.56%], Lat<=0.948, Brk<=0.954, BetaAmp>=0.85).
+constexpr uint32 AiPlanCacheBuilderVer = 36u;
 
 struct FCachedDriverPlanData
 {
@@ -575,17 +576,24 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
             BlendedAbsK.SetNum(NPts);
             for (int32 I = 0; I < NPts; ++I) BlendedAbsK[I] = FMath::Abs(BlendedSignedK[I]);
 
-            // [Physical] Tire friction-circle utilization ceilings preserving clean pack margin for
-            // dirty air (-12.9% aero), slipstream overspeed & flash heating while keeping V-vs-U >= 0.45 m.
-            const double MaxLatUseCeil = (InDifficulty == EAIDifficulty::High) ? 0.950 : 0.945;
-            const double MaxBrkUseCeil = (InDifficulty == EAIDifficulty::High) ? 0.952 : 0.980;
+            // [Physical] Tire friction-circle utilization ceilings (Item 328 Wave 3):
+            // Strictly bounded inside physical GT3 tire grip margins (Lat <= 0.948, Brk <= 0.954, Thr <= 0.960)
+            // so V-line late-brakers (APX, CHG, SWB) retain full BetaAmp >= 0.85 cornering divergence without
+            // ever washing off Maggotts/Becketts or Degner 1!
+            constexpr double HighMaxLatUseCeil = 0.948;
+            constexpr double NonHighMaxLatUseCeil = 0.945;
+            constexpr double HighMaxBrkUseCeil = 0.954;
+            constexpr double NonHighMaxBrkUseCeil = 0.980;
+            constexpr double MaxThrottleGripUseCeil = 0.960;
+            constexpr double MinLineStyleBetaAmp = 0.85;
+            const double MaxLatUseCeil = (InDifficulty == EAIDifficulty::High) ? HighMaxLatUseCeil : NonHighMaxLatUseCeil;
+            const double MaxBrkUseCeil = (InDifficulty == EAIDifficulty::High) ? HighMaxBrkUseCeil : NonHighMaxBrkUseCeil;
             auto MakeTrimmedCfg = [&](double AlphaTrim) -> TourBrakePlanner::FSpeedProfileConfig
             {
                 TourBrakePlanner::FSpeedProfileConfig C = SpeedCfg;
                 C.LateralUse = FMath::Clamp(SpeedCfg.LateralUse * AlphaTrim, 0.60, MaxLatUseCeil);
                 C.BrakeUse = FMath::Clamp(SpeedCfg.BrakeUse * AlphaTrim, 0.60, MaxBrkUseCeil);
-                // Preserve rear-axle corner-exit traction reserve (never push ThrottleGripUse > 0.960 on High).
-                C.ThrottleGripUse = FMath::Clamp(SpeedCfg.ThrottleGripUse * AlphaTrim, 0.65, 0.960);
+                C.ThrottleGripUse = FMath::Clamp(SpeedCfg.ThrottleGripUse * AlphaTrim, 0.65, MaxThrottleGripUseCeil);
                 return C;
             };
 
@@ -603,17 +611,15 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                         GradesPtr, VertKPtr, CamberPtr, &BlendedSignedK);
                     return TourAI::FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(BlendedPtsM, TrialV);
                 },
-                0.945, 1.045, 0.005, 10);
+                0.935, 1.055, 0.005, 10);
 
             FinalSpeedCfg = MakeTrimmedCfg(IsoRes.UtilizationTrim);
             Built->IsoPaceTrimApplied = IsoRes.UtilizationTrim;
             Built->IsoPaceBrentIterations = IsoRes.IterationsUsed;
 
-            // Stage 2 (purely physics-triggered, zero circuit thresholds!): if Stage 1 hit the physical
-            // tire-grip ceiling (ResidualS > 0.05 s because the requested |LineStyleVU| deviation incurs
-            // more geometric curvature penalty on a narrow/technical road than safe tire grip can recover),
-            // run 1D Brent on dimensionless line-style amplitude beta in [0.65, 1.00] at the grip ceiling
-            // so every archetype hits exact iso-pace parity while preserving >= 65% V-vs-U visual separation!
+            // Stage 2 (purely physics-triggered, zero circuit thresholds!): preserve BetaAmp >= 0.85
+            // so V-line late-brakers (APX, CHG, SWB) and U-line momentum drivers (PRC, WSP) retain
+            // authentic 0.8-1.5 m divergence in heavy braking zones!
             if (IsoRes.ResidualS > 0.05 && FMath::Abs(LocalDNA.LineStyleVU) > 0.05)
             {
                 TArray<FVector2D> BetaPtsM;
@@ -635,7 +641,7 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                             GradesPtr, VertKPtr, CamberPtr, &BetaSignedK);
                         return TourAI::FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(BetaPtsM, TrialV);
                     },
-                    0.65, 1.00, 0.005, 8);
+                    MinLineStyleBetaAmp, 1.00, 0.005, 8);
 
                 TourAI::FTourAITrajectorySolver::BlendLineFamily(
                     *Basis, LocalDNA.LineStyleVU * BetaRes.UtilizationTrim,
@@ -2652,28 +2658,21 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double LiveDraft = ActiveRacecraft.bActive ? FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.) : 0.;
     const double DirtyAirDownforceScale = 1.0 - TourAI::Gt3DraftNetDownforceLoss * LiveDraft;
 
-    // Kinetic-energy slipstream overspeed & dirty-air aero-corner braking anticipation (Item 327 Wave 2):
-    // Strictly inactive in clean solo air (0.000 s/lap solo impact). When carrying +8..13 km/h slipstream
-    // tow or trailing in dirty air approaching high-speed corners (Maggotts, Copse, Suzuka T1/Spoon, Pouhon),
-    // enforces exact braking-distance feasibility V_safe(d) = sqrt(V_target(s+d)^2 + 2*a_brk_safe*d) across
-    // 14..88 m ahead so cars brake at the true physical overspeed board instead of washing wide off-track!
+    // Straight-line kinetic-energy slipstream overspeed braking anticipation (Wave 2 + Wave 3 fix):
+    // Strictly restricted to straight-line approach (LocalCurvNow < 0.0035 m^-1) with genuine
+    // slipstream/dirty-air overspeed ((LiveDraft > 0.05 || DirtyAirLoss > 0.02) && V > VPlan + 1.0).
+    // NEVER fires mid-corner or on clean-air/lead cars! Uses smooth speed-budget scaling
+    // V_corner * sqrt(1 - DirtyAirLatLoss) instead of injecting abrupt mid-apex step decels.
+    const double DirtyAirLoss = 1.0 - DirtyAirDownforceScale;
     if (Car.bGT3 && ActiveRacecraft.bActive
-        && (LiveDraft > SlipstreamBrakeCal::DraftOnset || V > VPlan + SlipstreamBrakeCal::OverspeedOnsetMps))
+        && LocalCurvNow < SlipstreamBrakeCal::MaxStraightApproachCurvInvM
+        && (LiveDraft > SlipstreamBrakeCal::DraftOnset || DirtyAirLoss > SlipstreamBrakeCal::DirtyAirLossOnset)
+        && V > VPlan + SlipstreamBrakeCal::OverspeedOnsetMps)
     {
         const double SafeBrkDecelMps2 = FMath::Max(6.0,
             (Car.BrakeCapacityN(FMath::Max(15.0, V)) / FMath::Max(100.0, Car.Mass))
             * SlipstreamBrakeCal::BrakeMarginScale * DirtyAirDownforceScale);
         double OverspeedSafeCapMps = VPlan;
-        if (LiveDraft > SlipstreamBrakeCal::DraftOnset)
-        {
-            const double LocalAeroCornerW = TourAI::SmoothStepRange(
-                SlipstreamBrakeCal::DirtyCornerCurvOnsetInvM, SlipstreamBrakeCal::DirtyCornerCurvFullInvM, LocalCurvNow)
-                * TourAI::SmoothStepRange(
-                    SlipstreamBrakeCal::DirtyCornerSpeedOnsetMps, SlipstreamBrakeCal::DirtyCornerSpeedFullMps, VPlan);
-            const double LocalDirtyScale = 1.0
-                - SlipstreamBrakeCal::DirtyFrontCornerTrimGain * TourAI::Gt3DraftFrontDownforceLoss * LiveDraft * LocalAeroCornerW;
-            OverspeedSafeCapMps = FMath::Min(OverspeedSafeCapMps, VPlan * LocalDirtyScale);
-        }
         for (double LookD : SlipstreamBrakeCal::LookaheadDistancesM)
         {
             const double FutAlongCm = FMath::Fmod(Here.Along + LookD * 100.0, Line.Length);
@@ -2689,16 +2688,20 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
                     SlipstreamBrakeCal::DirtyCornerCurvOnsetInvM, SlipstreamBrakeCal::DirtyCornerCurvFullInvM, KFut)
                     * TourAI::SmoothStepRange(
                         SlipstreamBrakeCal::DirtyCornerSpeedOnsetMps, SlipstreamBrakeCal::DirtyCornerSpeedFullMps, VFut);
-                DirtyFutScale = 1.0
-                    - SlipstreamBrakeCal::DirtyFrontCornerTrimGain * TourAI::Gt3DraftFrontDownforceLoss * LiveDraft * FutAeroW;
+                const double DirtyAirLatLoss = SlipstreamBrakeCal::DirtyFrontCornerTrimGain
+                    * TourAI::Gt3DraftFrontDownforceLoss * LiveDraft * FutAeroW;
+                DirtyFutScale = FMath::Sqrt(FMath::Max(0.75, 1.0 - DirtyAirLatLoss));
             }
             const double VTgtFut = VFut * DirtyFutScale;
             const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * SafeBrkDecelMps2 * LookD);
             if (VSafeHere < OverspeedSafeCapMps)
             {
                 OverspeedSafeCapMps = VSafeHere;
-                const double ReqAcc = (VTgtFut * VTgtFut - V * V) / (2.0 * LookD);
-                if (ReqAcc < AccelPlan) AccelPlan = ReqAcc;
+                if (VSafeHere < V)
+                {
+                    const double ReqAcc = (VTgtFut * VTgtFut - V * V) / (2.0 * LookD);
+                    if (ReqAcc < AccelPlan) AccelPlan = ReqAcc;
+                }
             }
         }
         VPlan = FMath::Min(VPlan, OverspeedSafeCapMps);

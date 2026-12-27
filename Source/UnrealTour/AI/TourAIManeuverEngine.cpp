@@ -545,21 +545,30 @@ void FTourAIManeuverEngine::EnforceFIAContract(
         InOutPlan.bActive = false;
     }
 
-    // FIA Rule 3: ANTI-DIVE-BOMB ENFORCEMENT.
+    // FIA Rule 3 (Item 328 Wave 3): ANTI-DIVE-BOMB ENFORCEMENT strictly at true turn-in!
+    // Fires ONLY at true turn-in (DistToApexM <= 22 m or |K_near| >= 0.0085) when Ego has NO overlap
+    // (gap > 2.2 m && |n_ego - n_lead| < CombW + 0.2 m, or genuine > 1-car-length lunge gap > 4.2 m).
+    // Yields smoothly on Ego's EXISTING side (NO violent cross-track swerve back to PlannedLineLatM!).
     if (InOutPlan.Maneuver == EManeuverType::InsideLateBrakeDive
         && Field.ClosestAheadIdx != INDEX_NONE)
     {
         const FNeighborPrediction& Ahead = Field.Neighbors[Field.ClosestAheadIdx];
         const bool bAtTurnInReal = Input.bHasTrackSamples
-            && ((C0 && C0->DistToApexM <= 50.0) || Input.NearCurvAbs > 0.0068);
-        const bool bNoOverlap = (Ahead.InitialBumperGapM > 0.35);
-        if (bAtTurnInReal && bNoOverlap)
+            && ((C0 && C0->DistToApexM <= FrenetLatticeCal::FiaRule3TurnInApexDistM)
+                || Input.NearCurvAbs >= FrenetLatticeCal::FiaRule3TurnInCurvInvM);
+        const double CombW = Ego.HalfWidthM + Ahead.HalfWidthM;
+        const bool bInlineDive = (Ahead.InitialBumperGapM > FrenetLatticeCal::FiaRule3NoOverlapGapM)
+            && (FMath::Abs(Ahead.InitialDnM) < CombW + FrenetLatticeCal::FiaRule3InlineLatPadM);
+        const bool bFarBehindLunge = (Ahead.InitialBumperGapM > FrenetLatticeCal::FiaRule3FarBehindGapM);
+        if (bAtTurnInReal && (bInlineDive || bFarBehindLunge))
         {
             InOutPlan.FiaFlags |= ToMask(EFIAEnforcementFlags::BlockedDiveBombNoOverlap);
             InOutPlan.Maneuver = EManeuverType::StrategicYield;
-            InOutPlan.TargetTrackLatM = Input.PlannedLineLatM;
-            InOutPlan.bUseTrackCenterlineLat = false;
-            InOutPlan.BlendRateMps = 2.0;
+            // Hold smooth existing-side corridor strictly inside safe corner bound (never pins car on outside grass!).
+            const double SafeYieldBoundM = FMath::Max(1.5, SafeHalfW - 0.90);
+            InOutPlan.TargetTrackLatM = FMath::Clamp(Ego.LateralM, -SafeYieldBoundM, SafeYieldBoundM);
+            InOutPlan.bUseTrackCenterlineLat = true;
+            InOutPlan.BlendRateMps = 1.6;
             if (const FCarKinematicInput* AheadCar = ManeuverDetail::FindKinCar(Input.AllCars, Input.NumCars, Ahead.CarIndex))
             {
                 const double HardBuf = FMath::Clamp(0.052 * Ego.SpeedMps, 1.85, 2.95);
@@ -657,6 +666,13 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
     // 1. Tick persistent hysteresis timers and reset per-straight FIA latches after corner advance.
     Mem.HoldTimerS = FMath::Max(0.0, Mem.HoldTimerS - SafeDt);
+    Mem.AttackCommitTimerS = FMath::Max(0.0, Mem.AttackCommitTimerS - SafeDt);
+    if (Mem.AttackCommitTimerS <= 0.0 || Horizon.bHighSpeedSweeperAhead)
+    {
+        Mem.AttackCommitTimerS = 0.0;
+        Mem.CommittedPassSign = 0;
+        Mem.CommittedTargetId = INDEX_NONE;
+    }
     Mem.DefendHoldTimerS = FMath::Max(0.0, Mem.DefendHoldTimerS - SafeDt);
     Mem.DummyFeintTimerS = FMath::Max(0.0, Mem.DummyFeintTimerS - SafeDt);
     Mem.SwitchbackArmedTimerS = FMath::Max(0.0, Mem.SwitchbackArmedTimerS - SafeDt);
@@ -726,6 +742,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     LatIn.PrevChosenPassSign = Mem.ChosenPassSign;
     LatIn.PrevTargetCarIndex = Mem.TargetCarIndex;
     LatIn.PrevHoldTimerS = Mem.HoldTimerS;
+    LatIn.PrevAttackCommitTimerS = Mem.AttackCommitTimerS;
+    LatIn.PrevCommittedPassSign = Mem.CommittedPassSign;
+    LatIn.PrevCommittedTargetId = Mem.CommittedTargetId;
     LatIn.PrevDefendHoldTimerS = Mem.DefendHoldTimerS;
     LatIn.PrevDefendShiftM = Mem.DefendShiftM;
     LatIn.PrevLastDesiredOffsetM = Mem.LastDesiredOffsetM;
@@ -792,6 +811,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         Mem.ChosenPassSign = LatOut.PassSign;
         Mem.TargetCarIndex = LatOut.PrimaryOpponentIndex;
         Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, 1.8);
+        if (LatOut.bGracefulTurnInAbort)
+        {
+            Mem.AttackCommitTimerS = 0.0;
+            Mem.CommittedPassSign = 0;
+            Mem.CommittedTargetId = INDEX_NONE;
+        }
     }
     else if (IsOffensivePlay(LatOut.Maneuver) && LatOut.PassSign != 0)
     {
@@ -805,6 +830,31 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         else
         {
             Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, 1.5);
+        }
+
+        // Stateful Attack Commitment Latch (Item 328 Wave 3):
+        // Once C1/C2 wins before mid-corner turn-in and Ego pulls off-line (|n_ego - n_lead| >= 1.5 m,
+        // gap <= 22 m), latch AttackCommitTimerS = 2.2 s, CommittedPassSign, CommittedTargetId!
+        if ((LatOut.WinnerId == ELatticeCandidateId::InsideAttack
+            || LatOut.WinnerId == ELatticeCandidateId::OutsideSweep)
+            && Input.NearCurvAbs < FrenetLatticeCal::AttackCommitMaxInitCurvInvM
+            && Field.ClosestAheadIdx != INDEX_NONE)
+        {
+            const FNeighborPrediction& AheadP = Field.Neighbors[Field.ClosestAheadIdx];
+            if (AheadP.CarIndex == LatOut.PrimaryOpponentIndex
+                && FMath::Abs(AheadP.InitialDnM) >= FrenetLatticeCal::AttackCommitMinLatOffsetM
+                && AheadP.InitialBumperGapM <= FrenetLatticeCal::AttackCommitMaxGapM)
+            {
+                Mem.AttackCommitTimerS = FMath::Max(Mem.AttackCommitTimerS, FrenetLatticeCal::AttackCommitDurationS);
+                Mem.CommittedPassSign = LatOut.PassSign;
+                Mem.CommittedTargetId = LatOut.PrimaryOpponentIndex;
+            }
+        }
+        else if (LatOut.bSideBySide && Field.ClosestSideIdx != INDEX_NONE
+            && Field.Neighbors[Field.ClosestSideIdx].CarIndex == Mem.CommittedTargetId)
+        {
+            // Keep commitment alive cleanly while side-by-side through apex.
+            Mem.AttackCommitTimerS = FMath::Max(Mem.AttackCommitTimerS, 0.75);
         }
     }
     else if (LatOut.Maneuver == EManeuverType::ExitProtectionDefense)
@@ -825,6 +875,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     {
         Mem.ChosenPassSign = 0;
         Mem.TargetCarIndex = INDEX_NONE;
+        Mem.AttackCommitTimerS = 0.0;
+        Mem.CommittedPassSign = 0;
+        Mem.CommittedTargetId = INDEX_NONE;
     }
 
     // Fast path for pure free air (0 neighbors, not in launch zipper).
@@ -958,14 +1011,22 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const bool bEgoTrailingOrTie = (SideDs > 0.35)
                 || (FMath::Abs(SideDs) <= 0.15 && Ego.CarIndex > ClosestSide->CarIndex);
 
+            // Side-by-Side Speed Preservation (Item 328 Wave 3):
+            // NEVER apply SqueezeYieldCapMps drops when AbsDnSide >= SideCombW + 0.45 m (clean 2-wide!).
+            // Cap any genuine squeeze yield to max(0.82 * ClosestSide.SpeedMps, ClosestSide.SpeedMps - 1.5)
+            // so 2-wide duels never stall below minVRatio >= 0.72!
+            const bool bCleanTwoWide = !LatOut.bTriggered3WideLift
+                && (AbsDnSide >= SideCombW + FrenetLatticeCal::TwoWideCleanDoorPadM);
             const double AchievableLatClear = FMath::Abs(FMath::Clamp(Plan.TargetTrackLatM, -SafeHalfW, SafeHalfW) - ClosestSide->LateralM);
-            const bool bTrackEdgePinch = AchievableLatClear < (SideCombW + 0.55);
-            const bool bTightDoorSqueeze = (AbsUpcomingKSide > 0.0095)
-                && (AbsDnSide < SideCombW + ((AbsUpcomingKSide > 0.016) ? 0.68 : 0.48))
+            const bool bTrackEdgePinch = !bCleanTwoWide && (AchievableLatClear < (SideCombW + 0.35));
+            const bool bTightDoorSqueeze = !bCleanTwoWide
+                && (AbsUpcomingKSide > 0.0095)
+                && (AbsDnSide < SideCombW + FrenetLatticeCal::TwoWideCleanDoorPadM)
                 && (SideDs > 0.40);
-            const bool bVeryTightHairpinYield = Horizon.bTightHairpinAhead && C0 && (C0->MinApexSpeedMps < 25.0)
+            const bool bVeryTightHairpinYield = !bCleanTwoWide
+                && Horizon.bTightHairpinAhead && C0 && (C0->MinApexSpeedMps < 25.0)
                 && (C0->DistToApexM <= 80.0) && bEgoTrailingOrTie
-                && (bLap1HairpinSurvival || (AbsDnSide < SideCombW + 0.72));
+                && (bLap1HairpinSurvival || (AbsDnSide < SideCombW + FrenetLatticeCal::TwoWideCleanDoorPadM));
             const bool bHighSpeedSweeperYield = Horizon.bHighSpeedSweeperAhead && bEgoTrailingOrTie;
 
             double SqueezeYieldCapMps = 0.0;
@@ -978,14 +1039,29 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 const double PeerMinV = (LeftSide && RightSide)
                     ? FMath::Min(LeftSide->SpeedMps, RightSide->SpeedMps) : ClosestSide->SpeedMps;
                 const double DropMps = (LeftSide && RightSide) ? 2.4 : 1.8;
-                SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 15.0 : 9.0, PeerMinV - DropMps);
+                SqueezeYieldCapMps = FMath::Max(
+                    bLap1ZipperCompact ? 15.0 : 9.0,
+                    FMath::Max(FrenetLatticeCal::SqueezeYieldMinSpeedFrac * PeerMinV, PeerMinV - DropMps));
+            }
+            else if (bHighSpeedSweeperYield)
+            {
+                // Cleanly slot single-file before high-speed aero sweepers (Eau Rouge / Raidillon)
+                // while still staying >= 82% of rival speed so cars never stall!
+                const double SweeperYieldFloorMps = FMath::Max(
+                    FrenetLatticeCal::SqueezeYieldMinSpeedFrac * ClosestSide->SpeedMps,
+                    ClosestSide->SpeedMps - FrenetLatticeCal::SweeperTwoWideYieldDropMps);
+                SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 13.5 : 8.0, SweeperYieldFloorMps);
             }
             else if ((bTrackEdgePinch && SideDs > -0.60) || bTightDoorSqueeze || bVeryTightHairpinYield
-                || bHighSpeedSweeperYield || LatOut.bDeadlockResolved)
+                || LatOut.bDeadlockResolved)
             {
-                const double DropMps = bHighSpeedSweeperYield ? 2.2
-                    : (LatOut.bDeadlockResolved ? 2.5 : 1.4);
-                SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 13.5 : 8.0, ClosestSide->SpeedMps - DropMps);
+                const bool bDoorContactRisk = (AbsDnSide < SideCombW + FrenetLatticeCal::SqueezeDoorContactPadM);
+                const double EffMaxDropMps = bDoorContactRisk
+                    ? FrenetLatticeCal::SqueezeDoorContactDropMps : FrenetLatticeCal::SqueezeYieldMaxDropMps;
+                const double SafeYieldFloorMps = FMath::Max(
+                    FrenetLatticeCal::SqueezeYieldMinSpeedFrac * ClosestSide->SpeedMps,
+                    ClosestSide->SpeedMps - EffMaxDropMps);
+                SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 13.5 : 8.0, SafeYieldFloorMps);
             }
 
             if (SqueezeYieldCapMps > 0.0)
@@ -1038,41 +1114,38 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const bool bAheadBraking = (AheadAccLpf < (bLap1ZipperCompact ? -0.45 : -1.2));
             const bool bActivePassPlay = IsOffensivePlay(Plan.Maneuver) && (Plan.Maneuver != EManeuverType::DummyFeint) && (LatOut.PassSign != 0);
 
-            // Key Wave 2 pass-completion release: once an attacker pulls cleanly into an open parallel
-            // passing corridor (C1 Inside / C2 Outside / C7 Cutback), release legacy wide inline drag
-            // smoothly across [CombW - 0.10 .. CombW + 0.55 m] instead of braking Ego back behind the lead!
-            // Pairwise Elliptical CBF still guarantees 0 collisions at all times!
+            // Wave 3 pass-completion release (Item 328): retires legacy bNoOverlapTurnInGate swerves!
+            // Committed parallel attackers (C1/C2/C7) release premature inline drag smoothly so they carry
+            // full slipstream & late-braking speed into the corner; only a graceful same-side turn-in abort
+            // (DistToApexM <= 28 m && gap > 2.5 m) smoothly re-engages longitudinal yielding on Ego's side.
             const bool bEgoOnPassSide = bActivePassPlay
                 && ((LatOut.PassSign > 0 && Ego.LateralM > ClosestAhead->LateralM)
                     || (LatOut.PassSign < 0 && Ego.LateralM < ClosestAhead->LateralM));
             const double RelLatClosingMps = (Ego.LateralM > ClosestAhead->LateralM)
                 ? (AheadPred.LateralVelMps - Ego.LateralVelMps)
                 : (Ego.LateralVelMps - AheadPred.LateralVelMps);
-            const bool bNoOverlapTurnInGate = Input.bHasTrackSamples
-                && ((Input.NearCurvAbs > 0.0065) || (Input.MidCurvAbs > 0.013))
-                && (AheadPred.InitialBumperGapM > 0.25)
-                && (bAheadBraking || Input.NearCurvAbs > 0.0080 || Input.MidCurvAbs > 0.015);
-            // Kinematic clear-before-bumper release: when pulling out into a verified open parallel corridor
-            // (C1 Inside / C2 Outside / C7 Cutback) with enough gap to clear the lead car's width BEFORE
-            // reaching its rear bumper (and lead not slamming brakes), release premature inline braking drag
-            // so the attacker retains 100% of its slipstream closing speed to complete the pass!
-            // Hard Pairwise Elliptical CBF still guarantees 0 collisions if the lead brakes or swerves!
             const double ClosingOnAheadMps = FMath::Max(0.0, Ego.SpeedMps - ClosestAhead->SpeedMps);
             const double TargetClearOfLeadM = FMath::Abs(Plan.TargetTrackLatM - ClosestAhead->LateralM);
             const double LatRemToClearM = FMath::Max(0.0, (CombW + 0.25) - AbsDn);
             const double PullOutTimeToClearS = LatRemToClearM / FMath::Max(2.2, Plan.BlendRateMps);
-            const bool bModerateBrakeClearing = bActivePassPlay && (AheadAccLpf > -6.0) && !bNoOverlapTurnInGate
+            const bool bModerateBrakeClearing = bActivePassPlay && (AheadAccLpf > -6.5) && !LatOut.bGracefulTurnInAbort
                 && (TargetClearOfLeadM >= CombW + 0.65)
                 && (AbsDn >= CombW - 0.15) && (RelLatClosingMps < -0.35)
                 && (AheadGapArcM > HardBumperBufferM + 0.90);
-            const bool bClearBeforeBumper = (bActivePassPlay && !bAheadBraking && !bNoOverlapTurnInGate
+            // Smooth straight-line clear-before-bumper release (zero binary -1.2 m/s^2 step cliff!):
+            // Only releases inline follower while still inline (AbsDn ~ 0) on straights/gentle entries
+            // (|K| < 0.0055) with smooth lead-accel blend; mid-corner inline following stays 100% C^1 continuous!
+            const double StraightClearCurvW = 1.0 - SmoothStepRange(0.0035, 0.0070, AbsUpcomingKGlobal);
+            const double LeadNotHardBrkW = SmoothStepRange(-3.0, -0.4, AheadAccLpf);
+            const double ClearBeforeBumperW = (bActivePassPlay && !LatOut.bGracefulTurnInAbort
                 && (TargetClearOfLeadM >= CombW + 0.65)
                 && (AheadGapArcM > HardBumperBufferM + ClosingOnAheadMps * PullOutTimeToClearS + 0.60))
-                || bModerateBrakeClearing;
-            const bool bParallelPassEstablished = !bNoOverlapTurnInGate
-                && (bClearBeforeBumper
-                    || (bEgoOnPassSide && ((AbsDn >= CombW + 0.42 && RelLatClosingMps < 0.70)
-                        || (AbsDn >= CombW + 0.18 && RelLatClosingMps < -0.25))));
+                ? (StraightClearCurvW * LeadNotHardBrkW)
+                : 0.0;
+            const bool bParallelPassEstablished = !LatOut.bGracefulTurnInAbort
+                && (bModerateBrakeClearing
+                    || (bEgoOnPassSide && ((AbsDn >= CombW + 0.35 && RelLatClosingMps < 0.70)
+                        || (AbsDn >= CombW + 0.15 && RelLatClosingMps < -0.25))));
 
             const double ClearInnerM = bActivePassPlay ? (CombW - 0.10) : (CombW + 0.35);
             const double ClearOuterM = bActivePassPlay ? (CombW + 0.55) : (CombW + 1.45);
@@ -1085,8 +1158,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 ? ((1.0 - SmoothStepRange(3.6, 6.8, AbsDn))
                     * FMath::Max(SmoothStepRange(0.25, 1.5, -AheadAccLpf), 1.0 - SmoothStepRange(5.0, 11.0, AheadGapArcM)))
                 : 0.0;
+            const double BaseLaneW = FMath::Clamp(FMath::Max(FMath::Max(DirectLaneW, TtcConvW), FMath::Max(BrakeOverlapW, FunnelConvW)), 0.0, 1.0);
             const double RawLaneW = bParallelPassEstablished
-                ? 0.0 : FMath::Clamp(FMath::Max(FMath::Max(DirectLaneW, TtcConvW), FMath::Max(BrakeOverlapW, FunnelConvW)), 0.0, 1.0);
+                ? 0.0 : (BaseLaneW * (1.0 - ClearBeforeBumperW));
             const double FollowHorizonM = FMath::Clamp(0.68 * Ego.SpeedMps, 34.0, 64.0)
                 + 8.0 * SmoothStepRange(0.20, 0.60, ComputedAeroDraft);
             const double RangeFadeW = 1.0 - SmoothStepRange(FollowHorizonM - 12.0, FollowHorizonM, AheadGapArcM);

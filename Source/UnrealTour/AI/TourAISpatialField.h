@@ -61,8 +61,13 @@ namespace TourAI
             const FTrackPreviewView& Preview,
             FSpatialField& OutField);
 
-        // Evaluate a candidate maneuver lane (TargetTrackLatM, BlendRateMps) against every predicted
-        // neighbor in SpatialField over [0, 3.5 s] to obtain continuous TTC, lateral clearance,
+        // [Physical] s: default curved-road transition feasibility horizon for EvaluateCandidateLane
+        // (Item 328 Wave 3: shortened from 3.50 s / ~220 m constant-lateral rollout to 1.50 s quintic transition).
+        static constexpr double CandidateLaneFeasibilityHorizonS = 1.50;
+
+        // Evaluate a candidate maneuver lane (TargetTrackLatM, BlendRateMps) against actual curved road
+        // half-widths and every predicted neighbor in SpatialField over [0, HorizonTimeS] (default 1.50 s)
+        // along a smooth C^2 quintic transition to obtain continuous TTC, lateral clearance,
         // overlap probability, and corridor feasibility.
         static FCandidateLaneSafety EvaluateCandidateLane(
             const FCarKinematicInput& Ego,
@@ -71,6 +76,7 @@ namespace TourAI
             double TargetTrackLatM,
             double BlendRateMps,
             double MinDoorClearanceM,
-            int32 IgnoreCarIndex = INDEX_NONE);
+            int32 IgnoreCarIndex = INDEX_NONE,
+            double HorizonTimeS = CandidateLaneFeasibilityHorizonS);
     };
 }

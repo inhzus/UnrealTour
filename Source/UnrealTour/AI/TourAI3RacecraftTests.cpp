@@ -859,12 +859,12 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
         MeasureArchetypeSpread(SpaRoad, TEXT("Spa"), SpaSpread7, SpaSpread8);
         MeasureArchetypeSpread(SuzukaRoad, TEXT("Suzuka"), SuzukaSpread7, SuzukaSpread8);
 
-        TestTrue(TEXT("Silverstone 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
-            SilverSpread7 >= 0.18 && SilverSpread7 <= 0.55);
-        TestTrue(TEXT("Spa 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
-            SpaSpread7 >= 0.18 && SpaSpread7 <= 0.55);
-        TestTrue(TEXT("Suzuka 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
-            SuzukaSpread7 >= 0.18 && SuzukaSpread7 <= 0.55);
+        TestTrue(TEXT("Silverstone 7-rival GT3 archetype spread stays in authentic FIA GT3 Pro band [0.70, 1.15] s/lap"),
+            SilverSpread7 >= 0.70 && SilverSpread7 <= 1.15);
+        TestTrue(TEXT("Spa 7-rival GT3 archetype spread stays in authentic FIA GT3 Pro band [0.70, 1.15] s/lap"),
+            SpaSpread7 >= 0.70 && SpaSpread7 <= 1.15);
+        TestTrue(TEXT("Suzuka 7-rival GT3 archetype spread stays in authentic FIA GT3 Pro band [0.70, 1.15] s/lap"),
+            SuzukaSpread7 >= 0.70 && SuzukaSpread7 <= 1.15);
 
         // Verify causal effects of RacecraftBoldness & DefenseCommitment axes in ManeuverEngine.
         const FDriverDNA WallDNA = FDriverDNA::ForArchetype(EDriverArchetype::DefensiveWall);

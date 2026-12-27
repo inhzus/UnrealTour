@@ -1179,6 +1179,9 @@ FRacecraftDecision EvaluateRacecraft(
     ManMem.ChosenPassSign = InOutMemory.ChosenPassSign;
     ManMem.TargetCarIndex = InOutMemory.TargetCarIndex;
     ManMem.HoldTimerS = InOutMemory.HoldTimerS;
+    ManMem.AttackCommitTimerS = InOutMemory.AttackCommitTimerS;
+    ManMem.CommittedPassSign = InOutMemory.CommittedPassSign;
+    ManMem.CommittedTargetId = InOutMemory.CommittedTargetId;
     ManMem.DefendHoldTimerS = InOutMemory.DefendHoldTimerS;
     ManMem.DefendShiftM = InOutMemory.DefendShiftM;
     ManMem.LastDesiredOffsetM = InOutMemory.LastDesiredOffsetM;
@@ -1235,6 +1238,9 @@ FRacecraftDecision EvaluateRacecraft(
     InOutMemory.ChosenPassSign = ManMem.ChosenPassSign;
     InOutMemory.TargetCarIndex = ManMem.TargetCarIndex;
     InOutMemory.HoldTimerS = ManMem.HoldTimerS;
+    InOutMemory.AttackCommitTimerS = ManMem.AttackCommitTimerS;
+    InOutMemory.CommittedPassSign = ManMem.CommittedPassSign;
+    InOutMemory.CommittedTargetId = ManMem.CommittedTargetId;
     InOutMemory.DefendHoldTimerS = ManMem.DefendHoldTimerS;
     InOutMemory.DefendShiftM = ManMem.DefendShiftM;
     InOutMemory.LastDesiredOffsetM = ManMem.LastDesiredOffsetM;

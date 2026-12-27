@@ -740,34 +740,53 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
     double TargetTrackLatM,
     double BlendRateMps,
     double MinDoorClearanceM,
-    int32 IgnoreCarIndex)
+    int32 IgnoreCarIndex,
+    double HorizonTimeS)
 {
     FCandidateLaneSafety Out;
     const double TrackLenM = Preview.TrackLengthM;
 
+    // [Physical] s: curved-road transition feasibility window (default 1.50 s = 6 steps at 0.25 s,
+    // replacing legacy 3.50 s / ~220 m constant-lateral rollout that falsely rejected legal lanes).
+    constexpr double CandidateLaneEdgeMarginM = 0.45; // [Physical] m: legal asphalt edge clearance along transition
+    constexpr double CandidateQuinticMinTimeS = 0.35; // [Physical] s: shortest smooth quintic transition time
+    constexpr double CandidateQuinticMaxTimeS = 1.35; // [Physical] s: longest smooth quintic transition time
+    constexpr double CandidateEdgeTolM        = -0.15;// [Physical] m: tolerance for minor discretization along curved road
+    constexpr double CandidateHardDoorFloorM  = 0.25; // [Physical] m: hard non-target door overlap cutoff
+
+    const double ClampedHorizonS = FMath::Clamp(HorizonTimeS, PredStepDtS, PredHorizonSteps * PredStepDtS);
+    const int32 EvalSteps = FMath::Clamp(FMath::CeilToInt(ClampedHorizonS / PredStepDtS), 1, PredHorizonSteps);
+
     TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> EgoCandSteps;
     SpatialFieldDetail::RolloutCarTrajectory(Ego, Preview, true, TargetTrackLatM, FMath::Max(0.5, BlendRateMps), EgoCandSteps);
 
+    // Replace constant-rate lateral clamp with exact C^2 quintic transition Lat(t) over [0, TransTimeS]
+    // and verify against actual curved road half-widths at every station along the 1.50 s transition.
+    const double DeltaLatM = TargetTrackLatM - Ego.LateralM;
+    const double TransTimeS = FMath::Clamp(
+        FMath::Abs(DeltaLatM) / FMath::Max(1.5, BlendRateMps),
+        CandidateQuinticMinTimeS, CandidateQuinticMaxTimeS);
     const double SafeDoorClear = FMath::Max(0.35, MinDoorClearanceM);
 
-    // Check legal asphalt margin along Ego's candidate trajectory.
-    for (int32 K = 0; K < PredHorizonSteps; ++K)
+    for (int32 K = 0; K < EvalSteps; ++K)
     {
-        const FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
+        FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
+        const double U = FMath::Clamp(Ep.TimeS / TransTimeS, 0.0, 1.0);
+        const double QuinticBlend = U * U * U * (10.0 + U * (-15.0 + 6.0 * U));
+        Ep.LateralM = Ego.LateralM + DeltaLatM * QuinticBlend;
+
         double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = Preview.FallbackHalfWidthM, RAcc = 0.0;
         SampleTrackPreview(Preview, Ep.StationM, RV, RK, RLat, RHw, RAcc);
-        // [Tuned] Edge-relative candidate lane clearance (m) aligned with Pillar C racecraft margins.
-        constexpr double CandidateLaneEdgeMarginM = 0.55; // m
         const double LegalBnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, CandidateLaneEdgeMarginM);
         const double EdgeMargin = LegalBnd - FMath::Abs(Ep.LateralM);
         Out.WorstCorridorMarginM = FMath::Min(Out.WorstCorridorMarginM, EdgeMargin);
-        if (EdgeMargin < -0.15)
+        if (EdgeMargin < CandidateEdgeTolM)
         {
             Out.bCorridorOpen = false;
         }
     }
 
-    // Check continuous TTC, lateral clearance & overlap probability against every tracked neighbor.
+    // Check continuous TTC, lateral clearance & overlap probability against every non-target neighbor over [0, HorizonTimeS].
     for (int32 NIdx = 0; NIdx < SpatialField.NumNeighbors; ++NIdx)
     {
         const FNeighborPrediction& Nb = SpatialField.Neighbors[NIdx];
@@ -775,7 +794,7 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
 
         const double CombinedHalfW = Ego.HalfWidthM + Nb.HalfWidthM;
 
-        for (int32 K = 0; K < PredHorizonSteps; ++K)
+        for (int32 K = 0; K < EvalSteps; ++K)
         {
             const FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
             const FPredictedTrajectoryPoint& Op = Nb.Steps[K];
@@ -800,11 +819,8 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
                         Out.MinTtcS = Ep.TimeS;
                         Out.BlockingCarIndex = Nb.CarIndex;
                     }
-                    if (Ep.TimeS <= 2.25)
-                    {
-                        Out.bBrakingZoneOverlapSafe = false;
-                    }
-                    if (DoorClearK < 0.25 && Ep.TimeS <= 2.0)
+                    Out.bBrakingZoneOverlapSafe = false;
+                    if (DoorClearK < CandidateHardDoorFloorM)
                     {
                         Out.bCorridorOpen = false;
                     }

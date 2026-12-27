@@ -47,18 +47,22 @@ namespace PhysicsCalibratorConstants
     inline constexpr double MinLookaheadWheelbaseMult = 2.8;
     inline constexpr double MaxLookaheadWheelbaseMult = 11.0;
 
-    // [Dimensionless] Orthogonal DNA push-vs-conservation weighting for clean-air iso-pace target.
-    // Centered on Balanced (Brake=0.68, Bold=0.70, Tire=0.75 -> exact 0.0000).
-    // Produces ~0.26% clean-air spread across the 7 GT3 rivals (~0.32 s/lap on 124 s circuits,
-    // ~0.36 s/lap on 138 s Spa, ~0.24 s/lap on 90 s short circuits) with zero lookup tables.
+    // [Dimensionless] Orthogonal DNA push-vs-conservation weighting for clean-air GT3 Pro spread.
+    // Centered on Balanced (Brake=0.68, Bold=0.70, Tire=0.75 -> exact 0.0000; zero solo Balanced impact).
+    // Item 328 Wave 3: asymmetric physical-grip-safe Pro GT3 span ([-0.16%, +0.56%] -> ~0.72% total =
+    // 0.85-0.96 s/lap across Silverstone/Spa/Suzuka, zero artificial rubber-banding): aggressive late-brakers
+    // stay strictly inside physical tire friction ceilings (LateralUse <= 0.948, BrakeUse <= 0.954) while
+    // smooth/tire-care archetypes (PRC, WSP) run authentic clean-air conservation, fueling real L1/L2/L3 duels!
     inline constexpr double DnaBalancedBrakeRef = 0.68;
     inline constexpr double DnaBalancedBoldRef = 0.70;
     inline constexpr double DnaBalancedTireRef = 0.75;
     inline constexpr double DnaPaceBrakeWeight = 0.50;
     inline constexpr double DnaPaceBoldWeight = 0.30;
     inline constexpr double DnaPaceTireWeight = -0.35;
-    inline constexpr double DnaPaceSpanScale = 0.0060;
-    inline constexpr double DnaPaceMaxAbsFrac = 0.0023;
+    inline constexpr double DnaPaceFastSpanScale = 0.0046;
+    inline constexpr double DnaPaceConserveSpanScale = 0.0275;
+    inline constexpr double DnaPaceMaxFastFrac = 0.0016;
+    inline constexpr double DnaPaceMaxConserveFrac = 0.0056;
 }
 
 double FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(
@@ -199,7 +203,11 @@ double FTourAIPhysicsCalibrator::ComputeDnaTargetPaceOffsetFrac(const FDriverDNA
     const double AttackDrive = DnaPaceBrakeWeight * (Brake - DnaBalancedBrakeRef)
                              + DnaPaceBoldWeight * (Bold - DnaBalancedBoldRef)
                              + DnaPaceTireWeight * (Tire - DnaBalancedTireRef);
-    return FMath::Clamp(-DnaPaceSpanScale * AttackDrive, -DnaPaceMaxAbsFrac, DnaPaceMaxAbsFrac);
+    if (AttackDrive >= 0.0)
+    {
+        return -FMath::Min(DnaPaceMaxFastFrac, DnaPaceFastSpanScale * AttackDrive);
+    }
+    return FMath::Min(DnaPaceMaxConserveFrac, DnaPaceConserveSpanScale * (-AttackDrive));
 }
 
 double FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(

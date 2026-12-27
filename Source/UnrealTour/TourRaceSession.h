@@ -294,6 +294,9 @@ namespace TourRace
         int32 ChosenPassSign = 0; // -1 = left, +1 = right, 0 = none
         int32 TargetCarIndex = INDEX_NONE;
         double HoldTimerS = 0.0;
+        double AttackCommitTimerS = 0.0;
+        int32 CommittedPassSign = 0;
+        int32 CommittedTargetId = INDEX_NONE;
         double DefendHoldTimerS = 0.0;
         double DefendShiftM = 0.0;
         double LastDesiredOffsetM = 0.0;

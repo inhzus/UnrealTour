@@ -32,13 +32,71 @@ namespace TourAI
     // Strictly <= 6 top-level dimensionless cost weights; zero per-circuit or per-car branches.
     namespace FrenetLatticeCal
     {
-        // [Dimensionless] 6 top-level normalized physical cost functional weights J(T).
-        inline constexpr double WeightTimeProgress = 1.00;
-        inline constexpr double WeightSmoothness   = 0.16;
-        inline constexpr double WeightEdgeMargin   = 0.42;
+        // [Dimensionless] 6 top-level normalized physical cost functional weights J(T) (Item 328 Wave 3).
+        // Raised WeightTimeProgress = 2.40 so an unobstructed faster car on C1/C2 decisively beats
+        // sitting passively behind a slower/braking car on C0!
+        inline constexpr double WeightTimeProgress = 2.40;
+        inline constexpr double WeightSmoothness   = 0.14;
+        inline constexpr double WeightEdgeMargin   = 0.36;
         inline constexpr double WeightCarClearance = 1.65;
         inline constexpr double WeightIntentDNA    = 0.85;
-        inline constexpr double WeightHysteresis   = 0.14;
+        inline constexpr double WeightHysteresis   = 0.18;
+
+        // [Physical] Wave 3 hard feasibility constraints & unified cost-functional SI constants (Item 328):
+        // 1.50 s curved-road transition feasibility window (replaces legacy 3.50 s / ~220 m rollout).
+        inline constexpr double CandidateFeasibilityHorizonS  = 1.50; // s
+        inline constexpr double CandidateMinDoorClearanceM    = 0.45; // m: immediate non-target clearance over 1.50 s
+        inline constexpr double CandidateMinNonTargetTtcS     = 1.15; // s: immediate non-target TTC floor over 1.50 s
+        inline constexpr double CandidateRearQuarterGuardM    = 4.50; // m: immediate blind-spot lane-change guard
+        inline constexpr double ThreeWideNarrowCornerPadM     = 2.40; // m: min road width 3*W_car + 2.4 m for 3-wide
+        inline constexpr double Lap1DoorClearanceMarginM      = 0.85; // m: Lap 1 speed-proportional door margin
+        // Traffic-blocked time-progress J_time(T) parameters.
+        inline constexpr double TrafficBlockLookaheadM        = 32.0; // m: straight-line inline blockage distance
+        inline constexpr double TrafficBlockCornerLookM       = 18.0; // m: corner inline blockage distance (avoids false Becketts/Esses trigger)
+        inline constexpr double TrafficBlockLatPadM           = 0.65; // m: inline blockage width CombW + 0.65 m
+        inline constexpr double SlipstreamFreeSpeedMaxGainMps = 3.20; // m/s: unobstructed slipstream tow gain DeltaV_tow
+        inline constexpr double OutBrakeTimeGainMaxS          = 0.16; // s: braking-zone out-braking gain DeltaT_brake
+        inline constexpr double AttackEvalMaxGapM             = 24.0; // m: tactical proximity range evaluating C1/C2/C7
+        inline constexpr double MidCornerInitCurvOnsetInvM    = 0.0038; // m^-1: onset of continuous mid-corner off-line initiation cost
+        inline constexpr double MidCornerInitCurvFullInvM     = 0.0080; // m^-1: full mid-corner off-line initiation cost
+        inline constexpr double MidCornerInitCostWeight       = 1.45; // dimensionless: continuous J_tactical cost preventing mid-corner washouts
+        inline constexpr double MidCornerMidCurvCostWeight    = 0.70; // dimensionless: secondary curvature cost in tight linked esses
+        inline constexpr double LowPassZoneCostWeight         = 0.80; // dimensionless: continuous cost discouraging attacks in non-passing esses
+        inline constexpr double CornerPassEdgeExtraInsetM     = 1.15; // m: smooth extra corner edge inset keeping off-line passes inside white line
+        inline constexpr double AttackCommitMaxInitCurvInvM   = 0.0050; // m^-1: max curvature to latch a fresh 2.2 s attack commitment
+        inline constexpr double SweeperTwoWideYieldDropMps    = 3.50; // m/s: clean single-file slot-in drop before high-speed aero sweepers (Eau Rouge)
+        // Smooth straight-line tow-stay tactical term J_tactical(T).
+        inline constexpr double TowStayWindowLeadM            = 45.0; // m: DistToBrakeM > D_pullout + 45 m tow-stay onset
+        inline constexpr double TowStayMinGapM                = 14.0; // m: gap > 14 m tow-stay fade floor
+        inline constexpr double TowStayBonusWeight            = 0.35; // dimensionless: -0.35 * DraftFactor on C0
+        // Stateful attack commitment hysteresis (Item 328 Wave 3).
+        inline constexpr double AttackCommitDurationS         = 2.20; // s: explicit commitment latch duration
+        inline constexpr double AttackCommitMinLatOffsetM     = 1.50; // m: |n_ego - n_lead| >= 1.5 m to latch
+        inline constexpr double AttackCommitMaxGapM           = 22.0; // m: gap <= 22 m to latch
+        inline constexpr double AttackCommitCostBonus         = -0.65;// dimensionless: strong J_commit on committed side
+        inline constexpr double AttackHoldOverlapGapM         = 1.20; // m: overlap threshold at DistToApexM <= 25 m
+        inline constexpr double AttackHoldTurnInDistM         = 25.0; // m: apex turn-in distance for SBS hold
+        inline constexpr double AttackGracefulAbortDistM      = 28.0; // m: turn-in distance for graceful same-side yield
+        inline constexpr double AttackGracefulAbortGapM       = 2.50; // m: clearly-behind gap triggering same-side C7 yield
+        // FIA Rule 3 true turn-in anti-dive-bomb parameters (Item 328 Wave 3).
+        inline constexpr double FiaRule3TurnInApexDistM       = 22.0; // m: true turn-in distance to apex
+        inline constexpr double FiaRule3TurnInCurvInvM        = 0.0085;// m^-1: fallback curvature turn-in threshold
+        inline constexpr double FiaRule3NoOverlapGapM         = 2.20; // m: genuine no-overlap lunge gap
+        inline constexpr double FiaRule3FarBehindGapM         = 4.20; // m: >1 car-length lunge gap even off-line
+        inline constexpr double FiaRule3InlineLatPadM         = 0.20; // m: |n_ego - n_lead| < CombW + 0.2 m
+        // Smooth inside-apex defense blending (C5) & side-by-side speed preservation (Item 328 Wave 3).
+        inline constexpr double DefenseApexBlendStartDistM    = 32.0; // m: DistToApex where C5 blends to inside apex
+        inline constexpr double DefenseApexReleaseExitDistM   = 8.0;  // m: DistToExit where C5 unwinds to exit kerb
+        inline constexpr double DefenseApexBlendRateMps       = 1.60; // m/s: smooth inside-apex arc blend rate
+        inline constexpr double DefenseInsideApexOffsetM      = 2.15; // m: nominal inside-apex offset from plan
+        inline constexpr double TwoWideCleanDoorPadM          = 0.45; // m: AbsDnSide >= SideCombW + 0.45 m clean 2-wide
+        inline constexpr double SqueezeYieldMinSpeedFrac      = 0.82; // dimensionless: min 2-wide squeeze speed floor
+        inline constexpr double SqueezeYieldMaxDropMps        = 1.50; // m/s: max 2-wide squeeze speed drop
+        inline constexpr double SqueezeDoorContactPadM        = 0.15; // m: imminent door-rub clearance threshold
+        inline constexpr double SqueezeDoorContactDropMps     = 2.40; // m/s: separation yield drop on imminent door rub
+        inline constexpr double SafeRejoinRearGapM            = 6.50; // m: rear-gap window holding lane after pass completion
+        inline constexpr double SideBySideHairpinExtraClearM  = 0.62; // m: swept-body clearance for 2-wide hairpins (|K| > 0.012)
+        inline constexpr double SideBySideCornerExtraClearM   = 0.28; // m: swept-body clearance for 2-wide corners (|K| > 0.0055)
 
         // [Physical] m/s^3 reference lateral jerk normalization for dimensionless C^2 smoothness cost
         // (calibrated to crisp 3.0 m / 1.55 s GT3 quintic lane change RMS jerk ~20 m/s^3).
@@ -202,6 +260,9 @@ namespace TourAI
         int32 PrevChosenPassSign = 0;
         int32 PrevTargetCarIndex = INDEX_NONE;
         double PrevHoldTimerS = 0.0;
+        double PrevAttackCommitTimerS = 0.0;
+        int32 PrevCommittedPassSign = 0;
+        int32 PrevCommittedTargetId = INDEX_NONE;
         double PrevDefendHoldTimerS = 0.0;
         double PrevDefendShiftM = 0.0;
         double PrevLastDesiredOffsetM = 0.0;
@@ -242,6 +303,8 @@ namespace TourAI
         bool bThreatenedDefenseApproach = false;
         bool bDeadlockResolved = false;
         bool bAttackLeadingDuel = false;
+        bool bGracefulTurnInAbort = false;
+        bool bCommittedHold = false;
 
         TStaticArray<FLatticeCandidate, MaxLatticeCandidates> Candidates;
     };

@@ -623,7 +623,7 @@ void DrawGlyphSlate(
             Panel.BoxF(Left, Top + 1.4f * S, W, H, TourUI::RGB(0x000000, 0.48f), R, Depth);
         }
         // Main vibrant colored circular disc with bright specular rim.
-        const C RimCol = bHighlighted ? TourUI::Lime : FC.Rim;
+        const C RimCol = bHighlighted ? TourUI::MenuA2::InkPrimary : FC.Rim;
         Panel.StrokeBoxF(Left, Top, W, H, FC.Fill, R, RimCol, FMath::Max(1.25f, 1.65f * S), Depth + 1);
         // Subtle top inner glass specular sheen.
         Panel.BoxF(CenterX - W * 0.28f, Top + 2.2f * S, W * 0.56f, FMath::Max(1.2f, 2.0f * S),
@@ -638,116 +638,97 @@ void DrawGlyphSlate(
     {
         const bool bLeft = (Glyph == ETourGlyph::PadLB);
         const FVector4 Radii = bLeft
-            ? FVector4(10.f * S, 4.f * S, 3.5f * S, 4.f * S)
-            : FVector4(4.f * S, 10.f * S, 4.f * S, 3.5f * S);
-        const C Fill = TourUI::RGB(0x18212e, 0.96f);
-        const C Border = bHighlighted ? TourUI::Lime : TourUI::RGB(0xb8c7da, 0.62f);
-        // Subtle bottom shadow wall.
-        Panel.RoundedBox4(Left, Top + 1.6f * S, W, H, TourUI::RGB(0x05090f, 0.72f), Radii,
+            ? FVector4(8.f * S, 2.f * S, 2.f * S, 2.f * S)
+            : FVector4(2.f * S, 8.f * S, 2.f * S, 2.f * S);
+        const C Fill = TourUI::RGB(0x181f2b, 0.96f);
+        const C Border = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::RGB(0xffffff, 0.28f);
+        Panel.RoundedBox4(Left, Top + 1.4f * S, W, H, TourUI::RGB(0x05080d, 0.72f), Radii,
             TourUI::RGB(0x000000, 0.f), 0.f, Depth);
-        // Main bumper housing.
-        Panel.RoundedBox4(Left, Top, W, H, Fill, Radii, Border, FMath::Max(1.1f, 1.35f * S), Depth + 1);
-        // Sleek upper bumper sheen bar.
-        const float BarW = W * 0.52f;
-        const float BarX = bLeft ? (Left + W * 0.28f) : (Left + W * 0.20f);
-        Panel.BoxF(BarX, Top + 2.0f * S, BarW, FMath::Max(1.f, 1.6f * S),
-            TourUI::RGB(0xffffff, 0.16f), 1.f * S, Depth + 2);
+        Panel.RoundedBox4(Left, Top, W, H, Fill, Radii, Border, FMath::Max(1.f, 1.2f * S), Depth + 1);
         DrawCenteredGlyphText(bLeft ? TEXT("LB") : TEXT("RB"), 9.8f * S,
-            bHighlighted ? TourUI::Lime : TourUI::RGB(0xf1f5f9, 1.f), 0.2f * S);
+            bHighlighted ? TourUI::MenuA2::InkPrimary : TourUI::MenuA2::InkPrimary, 0.2f * S);
         return;
     }
 
-    // 3. Shaped Gamepad Triggers (LT / RT — taller notched/angled trigger silhouette + top lip bar).
+    // 3. Shaped Gamepad Triggers (LT / RT — taller notched/angled trigger silhouette + brass lip bar).
     if (Glyph == ETourGlyph::PadLT || Glyph == ETourGlyph::PadRT)
     {
         const bool bLeft = (Glyph == ETourGlyph::PadLT);
-        // Distinctly taller curved-shoulder trigger silhouette (unmistakable vs wide flat LB/RB).
         const FVector4 OuterRadii = bLeft
-            ? FVector4(11.f * S, 3.5f * S, 6.5f * S, 4.f * S)
-            : FVector4(3.5f * S, 11.f * S, 4.f * S, 6.5f * S);
-        const C Fill = TourUI::RGB(0x111824, 0.97f);
-        const C Border = bHighlighted ? TourUI::Lime : TourUI::RGB(0x9fb2c9, 0.68f);
-        const C LipAccent = bHighlighted ? TourUI::Lime : TourUI::RGB(0xdcff39, 0.82f);
+            ? FVector4(9.f * S, 2.f * S, 4.f * S, 2.f * S)
+            : FVector4(2.f * S, 9.f * S, 2.f * S, 4.f * S);
+        const C Fill = TourUI::RGB(0x121720, 0.97f);
+        const C Border = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::RGB(0xffffff, 0.28f);
+        const C LipAccent = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::MenuA2::Brass;
 
-        // Grounded shadow base.
-        Panel.RoundedBox4(Left, Top + 1.8f * S, W, H, TourUI::RGB(0x04070c, 0.78f), OuterRadii,
+        Panel.RoundedBox4(Left, Top + 1.6f * S, W, H, TourUI::RGB(0x04070c, 0.78f), OuterRadii,
             TourUI::RGB(0x000000, 0.f), 0.f, Depth);
-        // Trigger housing body.
-        Panel.RoundedBox4(Left, Top, W, H, Fill, OuterRadii, Border, FMath::Max(1.15f, 1.4f * S), Depth + 1);
-        // Signature top trigger-lip accent notch (visually differentiates triggers from bumpers).
+        Panel.RoundedBox4(Left, Top, W, H, Fill, OuterRadii, Border, FMath::Max(1.1f, 1.25f * S), Depth + 1);
         const float LipW = W * 0.56f;
         const float LipX = bLeft ? (Left + W * 0.32f) : (Left + W * 0.12f);
-        Panel.BoxF(LipX, Top + 2.2f * S, LipW, FMath::Max(1.8f, 2.4f * S), LipAccent, 1.2f * S, Depth + 2);
-        // Subtle lower trigger grip groove.
-        Panel.BoxF(Left + 4.f * S, Top + H - 3.6f * S, W - 8.f * S, FMath::Max(1.f, 1.2f * S),
-            TourUI::RGB(0xffffff, 0.12f), 0.8f * S, Depth + 2);
+        Panel.BoxF(LipX, Top + 2.0f * S, LipW, FMath::Max(1.6f, 2.0f * S), LipAccent, 1.f * S, Depth + 2);
         DrawCenteredGlyphText(bLeft ? TEXT("LT") : TEXT("RT"), 9.6f * S,
-            bHighlighted ? TourUI::Lime : TourUI::RGB(0xf8fafc, 1.f), 1.6f * S);
+            TourUI::MenuA2::InkPrimary, 1.5f * S);
         return;
     }
 
-    // 4. Gamepad Thumbsticks (LS / RS — concentric dark-metal circular stick cap).
+    // 4. Gamepad Thumbsticks (LS / RS — concentric machined circular stick cap).
     if (Glyph == ETourGlyph::PadLS || Glyph == ETourGlyph::PadRS)
     {
         const float R = W * 0.5f;
-        const C RimCol = bHighlighted ? TourUI::Lime : TourUI::RGB(0x94a3b8, 0.72f);
+        const C RimCol = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::RGB(0xffffff, 0.28f);
         Panel.BoxF(Left, Top + 1.4f * S, W, H, TourUI::RGB(0x000000, 0.50f), R, Depth);
-        Panel.StrokeBoxF(Left, Top, W, H, TourUI::RGB(0x1b2433, 0.96f), R, RimCol, FMath::Max(1.1f, 1.35f * S), Depth + 1);
-        // Recessed inner thumb cap.
+        Panel.StrokeBoxF(Left, Top, W, H, TourUI::RGB(0x181f2b, 0.96f), R, RimCol, FMath::Max(1.f, 1.25f * S), Depth + 1);
         const float Inset = 2.8f * S;
         Panel.StrokeBoxF(Left + Inset, Top + Inset, W - Inset * 2.f, H - Inset * 2.f,
-            TourUI::RGB(0x0d131d, 0.96f), R - Inset, TourUI::RGB(0xffffff, 0.18f), 1.f, Depth + 2);
+            TourUI::RGB(0x0d1118, 0.96f), R - Inset, TourUI::RGB(0xffffff, 0.14f), 1.f, Depth + 2);
         DrawCenteredGlyphText(Glyph == ETourGlyph::PadLS ? TEXT("LS") : TEXT("RS"), 8.8f * S,
-            bHighlighted ? TourUI::Lime : TourUI::RGB(0xf1f5f9, 1.f), 0.f);
+            TourUI::MenuA2::InkPrimary, 0.f);
         return;
     }
 
-    // 5. Gamepad D-Pad (dark-metal circular socket + crisp vector '+' cross).
+    // 5. Gamepad D-Pad (machined circular socket + crisp vector '+' cross).
     if (Glyph == ETourGlyph::PadDPad)
     {
         const float R = W * 0.5f;
-        const C RimCol = bHighlighted ? TourUI::Lime : TourUI::RGB(0x94a3b8, 0.65f);
+        const C RimCol = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::RGB(0xffffff, 0.26f);
         Panel.BoxF(Left, Top + 1.4f * S, W, H, TourUI::RGB(0x000000, 0.48f), R, Depth);
-        Panel.StrokeBoxF(Left, Top, W, H, TourUI::RGB(0x141c28, 0.96f), R, RimCol, FMath::Max(1.1f, 1.3f * S), Depth + 1);
-        const C CrossCol = bHighlighted ? TourUI::Lime : TourUI::RGB(0xe2e8f0, 0.96f);
-        const float ArmLen = W * 0.60f;
-        const float ArmThick = FMath::Max(3.f, 4.4f * S);
-        Panel.BoxF(CenterX - ArmLen * 0.5f, CenterY - ArmThick * 0.5f, ArmLen, ArmThick, CrossCol, 1.2f * S, Depth + 2);
-        Panel.BoxF(CenterX - ArmThick * 0.5f, CenterY - ArmLen * 0.5f, ArmThick, ArmLen, CrossCol, 1.2f * S, Depth + 2);
-        // Center pivot dimple.
-        Panel.BoxF(CenterX - 1.5f * S, CenterY - 1.5f * S, 3.f * S, 3.f * S, TourUI::RGB(0x0f172a, 0.72f), 1.5f * S, Depth + 3);
+        Panel.StrokeBoxF(Left, Top, W, H, TourUI::RGB(0x141a24, 0.96f), R, RimCol, FMath::Max(1.f, 1.2f * S), Depth + 1);
+        const C CrossCol = TourUI::MenuA2::InkPrimary;
+        const float ArmLen = W * 0.58f;
+        const float ArmThick = FMath::Max(3.f, 4.2f * S);
+        Panel.BoxF(CenterX - ArmLen * 0.5f, CenterY - ArmThick * 0.5f, ArmLen, ArmThick, CrossCol, 1.f * S, Depth + 2);
+        Panel.BoxF(CenterX - ArmThick * 0.5f, CenterY - ArmLen * 0.5f, ArmThick, ArmLen, CrossCol, 1.f * S, Depth + 2);
+        Panel.BoxF(CenterX - 1.5f * S, CenterY - 1.5f * S, 3.f * S, 3.f * S, TourUI::RGB(0x0a0d13, 0.72f), 1.5f * S, Depth + 3);
         return;
     }
 
-    // 6. Gamepad START pill (sleek dark-metal oval badge).
+    // 6. Gamepad START machined badge.
     if (Glyph == ETourGlyph::PadStart)
     {
-        const float R = H * 0.5f;
-        const C RimCol = bHighlighted ? TourUI::Lime : TourUI::RGB(0x94a3b8, 0.62f);
+        const float R = 2.5f * S;
+        const C RimCol = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::RGB(0xffffff, 0.26f);
         Panel.BoxF(Left, Top + 1.4f * S, W, H, TourUI::RGB(0x000000, 0.50f), R, Depth);
-        Panel.StrokeBoxF(Left, Top, W, H, TourUI::RGB(0x161f2c, 0.96f), R, RimCol, FMath::Max(1.1f, 1.25f * S), Depth + 1);
-        DrawCenteredGlyphText(TEXT("START"), 8.6f * S,
-            bHighlighted ? TourUI::Lime : TourUI::RGB(0xe2e8f0, 1.f), 0.1f * S);
+        Panel.StrokeBoxF(Left, Top, W, H, TourUI::RGB(0x181f2b, 0.96f), R, RimCol, FMath::Max(1.f, 1.2f * S), Depth + 1);
+        DrawCenteredGlyphText(TEXT("START"), 8.6f * S, TourUI::MenuA2::InkPrimary, 0.1f * S);
         return;
     }
 
-    // 7. Mouse Drag Orbit Icon (clean vector mouse silhouette + side drag chevrons).
+    // 7. Mouse Drag Orbit Icon (clean monochrome machined mouse silhouette + side drag chevrons).
     if (Glyph == ETourGlyph::MouseDrag)
     {
         const float MW = 13.f * S;
         const float MH = 19.f * S;
         const float MX = CenterX - MW * 0.5f;
         const float MY = CenterY - MH * 0.5f;
-        const C RimCol = bHighlighted ? TourUI::Lime : TourUI::RGB(0xcbd5e1, 0.85f);
+        const C RimCol = bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::RGB(0xffffff, 0.42f);
         Panel.BoxF(MX, MY + 1.2f * S, MW, MH, TourUI::RGB(0x000000, 0.45f), MW * 0.48f, Depth);
-        Panel.StrokeBoxF(MX, MY, MW, MH, TourUI::RGB(0x182230, 0.96f), MW * 0.48f, RimCol, FMath::Max(1.1f, 1.25f * S), Depth + 1);
-        // Scroll wheel pip + button divider.
+        Panel.StrokeBoxF(MX, MY, MW, MH, TourUI::RGB(0x181f2b, 0.96f), MW * 0.48f, RimCol, FMath::Max(1.f, 1.2f * S), Depth + 1);
         Panel.BoxF(CenterX - 1.1f * S, MY + 3.6f * S, 2.2f * S, 4.4f * S,
-            bHighlighted ? TourUI::Lime : TourUI::RGB(0xdcff39, 0.90f), 1.1f * S, Depth + 2);
+            bHighlighted ? TourUI::MenuA2::CrimsonHi : TourUI::MenuA2::Brass, 1.1f * S, Depth + 2);
         Panel.Path({V(MX + 1.5f * S, MY + 9.2f * S), V(MX + MW - 1.5f * S, MY + 9.2f * S)},
-            TourUI::RGB(0xffffff, 0.25f), 1.f * S, Depth + 2);
-        // Subtle left/right orbit arrows flanking the mouse body.
-        const C ArrowCol = TourUI::RGB(0x94a3b8, 0.85f);
+            TourUI::RGB(0xffffff, 0.22f), 1.f * S, Depth + 2);
+        const C ArrowCol = TourUI::MenuA2::InkSub;
         const float Ax = MW * 0.5f + 2.8f * S;
         Panel.Path({V(CenterX - Ax - 1.8f * S, CenterY), V(CenterX - Ax + 0.8f * S, CenterY - 2.4f * S)}, ArrowCol, 1.2f * S, Depth + 2);
         Panel.Path({V(CenterX - Ax - 1.8f * S, CenterY), V(CenterX - Ax + 0.8f * S, CenterY + 2.4f * S)}, ArrowCol, 1.2f * S, Depth + 2);
@@ -756,33 +737,22 @@ void DrawGlyphSlate(
         return;
     }
 
-    // 8. Tactile Mechanical Keyboard Keycaps (crisp 1px top/side rim + 2px sculpted bottom key-wall).
-    const float Radius = 4.5f * S;
-    const float KeyWallH = FMath::Max(1.8f, 2.4f * S);
+    // 8. Monochrome Machined Keyboard Keycaps (Scheme A2: crisp 2px corners, matte #181F2B, ceramic white ink).
+    const float Radius = 2.0f * S;
+    const float KeyWallH = FMath::Max(1.4f, 1.8f * S);
     const float FaceH = H - KeyWallH;
     const float FaceTop = Top;
 
-    const C BaseCol = bOnLightSurface ? TourUI::RGB(0x060b12, 0.95f) : TourUI::RGB(0x070c14, 0.95f);
-    const C BaseRim = bOnLightSurface ? TourUI::RGB(0x0a121d, 0.95f) : TourUI::RGB(0x334155, 0.80f);
-    const C FaceFill = bOnLightSurface ? TourUI::RGB(0x141d29, 0.98f) : TourUI::RGB(0x1b2432, 0.97f);
+    const C BaseCol = TourUI::RGB(0x090c12, 0.95f);
+    const C BaseRim = TourUI::RGB(0x283244, 0.72f);
+    const C FaceFill = bOnLightSurface ? TourUI::RGB(0x121720, 0.96f) : TourUI::RGB(0x181f2b, 0.94f);
     const C FaceRim = bHighlighted
-        ? TourUI::Lime
-        : (bOnLightSurface ? TourUI::RGB(0x475569, 0.90f) : TourUI::RGB(0x94a3b8, 0.65f));
-    const C InkCol = bHighlighted ? TourUI::Lime : TourUI::RGB(0xf8fafc, 1.f);
+        ? TourUI::MenuA2::CrimsonHi
+        : (bOnLightSurface ? TourUI::RGB(0xffffff, 0.22f) : TourUI::RGB(0xffffff, 0.26f));
+    const C InkCol = TourUI::MenuA2::InkPrimary;
 
-    if (bOnLightSurface)
-    {
-        // Crisp dark key-well halo so keycap pops cleanly against bright Lime / Paper CTA fill.
-        Panel.BoxF(Left - 1.f * S, Top - 1.f * S, W + 2.f * S, H + 2.f * S,
-            TourUI::RGB(0x080f18, 0.82f), Radius + 1.f * S, Depth);
-    }
-    // 3D bottom key-wall base (2px deeper sculpted shadow).
     Panel.StrokeBoxF(Left, FaceTop + KeyWallH, W, FaceH, BaseCol, Radius, BaseRim, 1.f, Depth + 1);
-    // Keycap top surface.
-    Panel.StrokeBoxF(Left, FaceTop, W, FaceH, FaceFill, Radius, FaceRim, FMath::Max(1.f, 1.15f * S), Depth + 2);
-    // Crisp top bevel specular highlight.
-    Panel.BoxF(Left + 3.5f * S, FaceTop + 1.5f * S, W - 7.f * S, FMath::Max(1.f, 1.2f * S),
-        TourUI::RGB(0xffffff, 0.16f), 0.6f * S, Depth + 3);
+    Panel.StrokeBoxF(Left, FaceTop, W, FaceH, FaceFill, Radius, FaceRim, FMath::Max(1.f, 1.1f * S), Depth + 2);
 
     const float FaceCenterY = FaceTop + FaceH * 0.5f;
 
@@ -972,7 +942,7 @@ float DrawPromptItemSlate(
             Item.Label,
             Font,
             ESlateDrawEffect::None,
-            Item.bHighlighted ? TourUI::Lime : TextColor);
+            Item.bHighlighted ? TourUI::MenuA2::InkPrimary : TextColor);
         CursorX += float(Ext.X);
     }
 
@@ -1041,35 +1011,35 @@ TArray<FPromptItem> BuildMenuFooterItems(int32 PageIndex, bool bMultiTrack, ETou
     {
         if (bPad)
         {
+            Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
             Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate"), TEXT("\u5BFC\u822A"))});
             Out.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Select"), TEXT("\u786E\u8BA4"))});
             Out.Add({ETourGlyph::PadY, ETourGlyph::Count, TourLoc::Pick(TEXT("Mode"), TEXT("\u5207\u6A21\u5F0F"))});
-            Out.Add({ETourGlyph::PadLT, ETourGlyph::PadRT, TourLoc::Pick(TEXT("Grid"), TEXT("\u8F66\u624B\u6570"))});
             Out.Add({ETourGlyph::PadRS, ETourGlyph::Count, TourLoc::Pick(TEXT("Orbit"), TEXT("\u65CB\u8F6C"))});
-            Out.Add({ETourGlyph::PadStart, ETourGlyph::Count, TourLoc::Pick(TEXT("Drive"), TEXT("\u53D1\u8F66"))});
         }
         else
         {
+            Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
             Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate"), TEXT("\u5BFC\u822A"))});
             Out.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Select"), TEXT("\u786E\u8BA4"))});
             Out.Add({ETourGlyph::KeyR, ETourGlyph::Count, TourLoc::Pick(TEXT("Mode"), TEXT("\u5207\u6A21\u5F0F"))});
-            Out.Add({ETourGlyph::KeyN, ETourGlyph::Count, TourLoc::Pick(TEXT("Grid"), TEXT("\u8F66\u624B\u6570"))});
             Out.Add({ETourGlyph::MouseDrag, ETourGlyph::Count, TourLoc::Pick(TEXT("Orbit"), TEXT("\u65CB\u8F6C"))});
-            Out.Add({ETourGlyph::KeyF1, ETourGlyph::Count, TourLoc::Pick(TEXT("Settings"), TEXT("\u8BBE\u7F6E"))});
         }
     }
     else if (PageIndex == 1) // GARAGE
     {
         if (bPad)
         {
+            Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
             Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Car & Paint"), TEXT("\u9009\u8F66\u4E0E\u8F66\u6F06"))});
-            Out.Add({ETourGlyph::PadLT, ETourGlyph::PadRT, TourLoc::Pick(TEXT("Switch Car"), TEXT("\u5207\u8F66"))});
+            Out.Add({ETourGlyph::PadX, ETourGlyph::Count, TourLoc::Pick(TEXT("Specs"), TEXT("\u6280\u672F\u6570\u636E"))});
             Out.Add({ETourGlyph::PadRS, ETourGlyph::Count, TourLoc::Pick(TEXT("Orbit"), TEXT("\u65CB\u8F6C"))});
         }
         else
         {
+            Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
             Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Car & Paint"), TEXT("\u9009\u8F66\u4E0E\u8F66\u6F06"))});
-            Out.Add({ETourGlyph::KeyLeftRight, ETourGlyph::Count, TourLoc::Pick(TEXT("Switch Car"), TEXT("\u5207\u8F66"))});
+            Out.Add({ETourGlyph::KeyTab, ETourGlyph::Count, TourLoc::Pick(TEXT("Specs"), TEXT("\u6280\u672F\u6570\u636E"))});
             Out.Add({ETourGlyph::MouseDrag, ETourGlyph::Count, TourLoc::Pick(TEXT("Orbit"), TEXT("\u65CB\u8F6C"))});
         }
     }
@@ -1077,19 +1047,23 @@ TArray<FPromptItem> BuildMenuFooterItems(int32 PageIndex, bool bMultiTrack, ETou
     {
         if (bPad)
         {
-            Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate"), TEXT("\u5BFC\u822A"))});
+            Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
             if (bMultiTrack)
             {
                 Out.Add({ETourGlyph::PadLT, ETourGlyph::PadRT, TourLoc::Pick(TEXT("Circuit"), TEXT("\u5207\u8D5B\u9053"))});
             }
+            Out.Add({ETourGlyph::PadY, ETourGlyph::Count, TourLoc::Pick(TEXT("Camera"), TEXT("\u5207\u673A\u4F4D"))});
+            Out.Add({ETourGlyph::PadX, ETourGlyph::Count, TourLoc::Pick(TEXT("Guide"), TEXT("\u8D5B\u9053\u6307\u5357"))});
         }
         else
         {
-            Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate"), TEXT("\u5BFC\u822A"))});
+            Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
             if (bMultiTrack)
             {
                 Out.Add({ETourGlyph::KeyLeftRight, ETourGlyph::Count, TourLoc::Pick(TEXT("Circuit"), TEXT("\u5207\u8D5B\u9053"))});
             }
+            Out.Add({ETourGlyph::KeyV, ETourGlyph::Count, TourLoc::Pick(TEXT("Camera"), TEXT("\u5207\u673A\u4F4D"))});
+            Out.Add({ETourGlyph::KeyTab, ETourGlyph::Count, TourLoc::Pick(TEXT("Guide"), TEXT("\u8D5B\u9053\u6307\u5357"))});
         }
     }
     return Out;
@@ -1103,7 +1077,7 @@ TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETou
     {
         if (bInMenu)
         {
-            Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Tabs"), TEXT("\u5207\u9875"))});
+            Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
         }
         Out.Add({ETourGlyph::PadLT, ETourGlyph::PadRT, TourLoc::Pick(TEXT("Category"), TEXT("\u5207\u5206\u7C7B"))});
         if (!bIsCredits)
@@ -1116,7 +1090,14 @@ TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETou
     }
     else
     {
-        Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Category"), TEXT("\u5207\u5206\u7C7B"))});
+        if (bInMenu)
+        {
+            Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
+        }
+        else
+        {
+            Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Category"), TEXT("\u5207\u5206\u7C7B"))});
+        }
         if (!bIsCredits)
         {
             Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate & Adjust"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u8282"))});
@@ -1185,19 +1166,20 @@ TArray<FPromptItem> BuildAILineupFooterItems(ETourInputDevice Device)
     TArray<FPromptItem> Out;
     if (Device == ETourInputDevice::Gamepad)
     {
+        Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
         Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u6574"))});
-        Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Personality"), TEXT("\u5207\u6362\u6027\u683C"))});
+        Out.Add({ETourGlyph::PadLT, ETourGlyph::PadRT, TourLoc::Pick(TEXT("Personality"), TEXT("\u5207\u6362\u6027\u683C"))});
         Out.Add({ETourGlyph::PadX, ETourGlyph::Count, TourLoc::Pick(TEXT("Tune Radar"), TEXT("\u5FAE\u8C03\u96F7\u8FBE"))});
         Out.Add({ETourGlyph::PadY, ETourGlyph::Count, TourLoc::Pick(TEXT("Random Fill"), TEXT("\u968F\u673A\u91CD\u586B"))});
-        Out.Add({ETourGlyph::PadB, ETourGlyph::Count, TourLoc::Pick(TEXT("Done"), TEXT("\u5B8C\u6210"))});
+        Out.Add({ETourGlyph::PadB, ETourGlyph::Count, TourLoc::Pick(TEXT("Back"), TEXT("\u8FD4\u56DE"))});
     }
     else
     {
+        Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
         Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u6574"))});
-        Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Personality"), TEXT("\u5207\u6362\u6027\u683C"))});
         Out.Add({ETourGlyph::KeyTab, ETourGlyph::Count, TourLoc::Pick(TEXT("Tune Radar"), TEXT("\u5FAE\u8C03\u96F7\u8FBE"))});
         Out.Add({ETourGlyph::KeyR, ETourGlyph::Count, TourLoc::Pick(TEXT("Random Fill"), TEXT("\u968F\u673A\u91CD\u586B"))});
-        Out.Add({ETourGlyph::KeyEsc, ETourGlyph::Count, TourLoc::Pick(TEXT("Done"), TEXT("\u5B8C\u6210"))});
+        Out.Add({ETourGlyph::KeyEsc, ETourGlyph::Count, TourLoc::Pick(TEXT("Back"), TEXT("\u8FD4\u56DE"))});
     }
     return Out;
 }
@@ -1297,11 +1279,11 @@ FString AILineupFooterText(ETourInputDevice Device)
     if (Device == ETourInputDevice::Gamepad)
     {
         return TourLoc::Pick(
-            TEXT("D-PAD / LS  Navigate   \u00B7   LB / RB  Personality   \u00B7   X  Tune Radar   \u00B7   Y  Random Fill   \u00B7   B  Done"),
-            TEXT("\u65B9\u5411\u952E / LS \u5BFC\u822A   \u00B7   LB / RB \u5207\u6362\u6027\u683C   \u00B7   X \u5FAE\u8C03\u96F7\u8FBE   \u00B7   Y \u968F\u673A\u91CD\u586B   \u00B7   B \u5B8C\u6210"));
+            TEXT("LB / RB  Pages   \u00B7   D-PAD / LS  Navigate   \u00B7   LT / RT  Personality   \u00B7   X  Tune Radar   \u00B7   Y  Random Fill   \u00B7   B  Back"),
+            TEXT("LB / RB \u5207\u6362\u9875\u9762   \u00B7   \u65B9\u5411\u952E / LS \u5BFC\u822A   \u00B7   LT / RT \u5207\u6362\u6027\u683C   \u00B7   X \u5FAE\u8C03\u96F7\u8FBE   \u00B7   Y \u968F\u673A\u91CD\u586B   \u00B7   B \u8FD4\u56DE"));
     }
     return TourLoc::Pick(
-        TEXT("ARROWS  Navigate   \u00B7   Q / E  Personality   \u00B7   TAB Tune Radar   \u00B7   R  Random Fill   \u00B7   ESC  Done"),
-        TEXT("\u65B9\u5411\u952E \u5BFC\u822A   \u00B7   Q / E \u5207\u6362\u6027\u683C   \u00B7   TAB \u5FAE\u8C03\u96F7\u8FBE   \u00B7   R \u968F\u673A\u91CD\u586B   \u00B7   ESC \u5B8C\u6210"));
+        TEXT("Q / E  Pages   \u00B7   ARROWS  Navigate   \u00B7   TAB Tune Radar   \u00B7   R  Random Fill   \u00B7   ESC  Back"),
+        TEXT("Q / E \u5207\u6362\u9875\u9762   \u00B7   \u65B9\u5411\u952E \u5BFC\u822A   \u00B7   TAB \u5FAE\u8C03\u96F7\u8FBE   \u00B7   R \u968F\u673A\u91CD\u586B   \u00B7   ESC \u8FD4\u56DE"));
 }
 }

@@ -12,12 +12,12 @@ namespace TourBrand
     inline constexpr const TCHAR* EmblemPath      = TEXT("/Game/UI/Brand/T_UT_Emblem.T_UT_Emblem");
     inline constexpr const TCHAR* LoadBadgePath   = TEXT("/Game/UI/Brand/T_UT_LoadBadge.T_UT_LoadBadge");
 
-    // 1600x900 Slate safe-frame layout for HeaderBar horizontal lockup (exact 5:1 ratio).
-    // HeaderBar GlassBox is (X=60, Y=25, W=1480, H=66), vertical center Y=58.
-    inline constexpr float HeaderLockupX = 80.f;
-    inline constexpr float HeaderLockupY = 35.f;
-    inline constexpr float HeaderLockupW = 230.f;
-    inline constexpr float HeaderLockupH = 46.f;
+    // 1600x900 Slate safe-frame layout for Scheme A2 TopBrandStrip horizontal lockup (exact 5:1 ratio).
+    // HeaderBar is (X=147, Y=22, W=1408, H=54), vertical center Y=49.
+    inline constexpr float HeaderLockupX = 147.f;
+    inline constexpr float HeaderLockupY = 29.f;
+    inline constexpr float HeaderLockupW = 200.f;
+    inline constexpr float HeaderLockupH = 40.f;
 
     // Loads and caches UnrealTour v6-A brand textures safely for Slate rendering
     // (GC-pinned via TStrongObjectPtr, released cleanly on FCoreDelegates::OnPreExit).

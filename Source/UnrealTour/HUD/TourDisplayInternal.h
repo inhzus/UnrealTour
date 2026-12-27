@@ -29,6 +29,61 @@ inline const C Glass=RGB(0x0b121c,.84f), Rule=RGB(0xffffff,.22f), Edge=RGB(0xfff
 inline const C Ice=RGB(0x63d2ff), Crimson=RGB(0xff4d4f), Muted=RGB(0x64748b);
 inline const C Green=RGB(0x50e5ae);
 
+// Scheme A2 Menu, Garage, Circuit, AI Lineup & Settings Design Tokens (1600x900 Safe Frame).
+// Strictly isolated from in-race RaceHud tokens; zero SBackgroundBlur, 0-2px architectural corners.
+namespace MenuA2
+{
+    inline const C Obsidian       = RGB(0x0a0d13, 1.f);
+    inline const C RailBg         = RGB(0x0a0d13, 0.94f);
+    inline const C Surface        = RGB(0x121720, 1.f);
+    inline const C SurfaceAlpha   = RGB(0x121720, 0.92f);
+    inline const C Surface2       = RGB(0x181f2b, 1.f);
+    inline const C SurfaceActive  = RGB(0x212938, 1.f);
+    inline const C DrawerBg       = RGB(0x0c1017, 0.96f);
+    inline const C CardBg         = RGB(0x0f141d, 0.90f);
+    inline const C ModalBg        = RGB(0x121721, 0.98f);
+    inline const C Hairline       = RGB(0xffffff, 0.11f);
+    inline const C Hairline2      = RGB(0xffffff, 0.19f);
+    inline const C InkPrimary     = RGB(0xf4f3ef, 1.f);
+    inline const C InkSub         = RGB(0xa9b1be, 1.f);
+    inline const C InkMute        = RGB(0x788292, 1.f);
+    inline const C Crimson        = RGB(0xc42834, 1.f);
+    inline const C CrimsonHi      = RGB(0xd93642, 1.f);
+    inline const C QuitHover      = RGB(0xe6656f, 1.f);
+    inline const C Brass          = RGB(0xc9a96e, 1.f);
+    inline const C OnlineEmerald  = RGB(0x4ea87a, 1.f);
+    inline const C EmeraldText    = RGB(0x78c89c, 1.f);
+    inline const C Sector1        = RGB(0xe05a3a, 1.f);
+    inline const C Sector2        = RGB(0xeceae4, 1.f);
+    inline const C Sector3        = RGB(0x5aa9e6, 1.f);
+    inline const C SteelBlue      = RGB(0x5aa9e6, 1.f);
+    inline const C SteelBlueHi    = RGB(0x84caff, 1.f);
+    inline const C WarmCoral      = RGB(0xe06848, 1.f);
+    inline const C WarnAmber      = RGB(0xe09b52, 1.f);
+
+    inline constexpr float RailW        = 109.f;  // 6.8u slim vertical nav rail
+    inline constexpr float ContentLeftX = 147.f;  // 9.2u content left margin
+    inline constexpr float ContentRightX= 1555.f; // 97.2u content right margin
+    inline constexpr float ContentW     = ContentRightX - ContentLeftX; // 1408 px
+    inline constexpr float RailItemTopY = 88.f;
+    inline constexpr float RailItemH    = 78.f;
+    inline constexpr float RailItemGap  = 4.f;
+    inline constexpr int32 TopTabCount  = 5;      // 0=Home, 1=Garage, 2=Circuit, 3=AILineup, 4=Settings
+
+    inline bool ShouldShowCircuitDiagram(TourMenu::EMapView View, bool bGuideOpen)
+    {
+        return View != TourMenu::EMapView::TopDown && !bGuideOpen;
+    }
+}
+
+struct FMenuMapCameraFrustum
+{
+    FVector2D EyeWorldXY = FVector2D::ZeroVector;
+    FVector2D TargetWorldXY = FVector2D::ZeroVector;
+    float FovDeg = 48.f;
+    bool bValid = false;
+};
+
 // Unified In-Race HUD Visual Language (HUD-FullOverhaul-Spec.md / Item 166-167).
 inline const C HudInk=RGB(0x080e16,1.f);
 inline const C HudSmoke=RGB(0x080e16,.86f);
@@ -118,59 +173,47 @@ inline const TCHAR* PersonalityTag(TourDrive::EAIPersonality P)
         :P==TourDrive::EAIPersonality::PrecisionPace?TEXT("PRECISION"):TEXT("BALANCED");
 }
 
-// Responsive Garage vehicle-card selector layout shared 1:1 between TourSlateMenu.cpp
-// visuals and TourSlate.cpp mouse hitboxes (container GlassBox(60, 729, 551, 94),
-// right edge 611 px; Paint card begins at X = 625 px).
+// Scheme A2 6-car horizontal plaque rail across the bottom of the open Garage stage
+// (X = 147..1555, Y = 738..824), shared 1:1 between TourSlateMenu.cpp and TourSlate.cpp hitboxes.
 struct FGarageCardRect
 {
-    float X = 70.f;
-    float Y = 739.f;
-    float W = 261.f;
-    float H = 74.f;
+    float X = 147.f;
+    float Y = 738.f;
+    float W = 226.f;
+    float H = 86.f;
     bool bVisible = false;
 };
 
-inline FGarageCardRect ComputeGarageCardLayout(int32 NumVehicles, int32 SelectedVehicle, int32 Index)
+inline FGarageCardRect ComputeGarageCardLayout(int32 NumVehicles, int32 /*SelectedVehicle*/, int32 Index)
 {
     FGarageCardRect Out;
     if (NumVehicles <= 0 || Index < 0 || Index >= NumVehicles)
     {
         return Out;
     }
-    constexpr float InnerX = 70.f;
-    constexpr float InnerW = 531.f; // 60 + 10 .. 611 - 10 (14 px clear before Paint box at 625)
-    constexpr float Gap = 8.f;
-    constexpr int32 MaxVisible = 3;
-
-    const int32 VisibleCount = FMath::Min(NumVehicles, MaxVisible);
-    const int32 WindowStart = (NumVehicles <= MaxVisible)
-        ? 0
-        : FMath::Clamp(SelectedVehicle - 1, 0, NumVehicles - MaxVisible);
-    const int32 Slot = Index - WindowStart;
-    if (Slot < 0 || Slot >= VisibleCount)
-    {
-        return Out;
-    }
-
+    constexpr float InnerX = MenuA2::ContentLeftX; // 147.f
+    constexpr float InnerW = MenuA2::ContentW;     // 1408.f
+    constexpr float Gap = 10.f;
+    const int32 VisibleCount = FMath::Max(1, NumVehicles);
     const float CardW = FMath::FloorToFloat((InnerW - Gap * float(VisibleCount - 1)) / float(VisibleCount));
-    Out.X = InnerX + float(Slot) * (CardW + Gap);
-    Out.Y = 739.f;
+    Out.X = InnerX + float(Index) * (CardW + Gap);
+    Out.Y = 738.f;
     Out.W = CardW;
-    Out.H = 74.f;
+    Out.H = 86.f;
     Out.bVisible = true;
     return Out;
 }
 
-// Shared Garage & Home paint-swatch layout (Wave B):
-// Tightened 44 px Garage pitch fits up to 7-8 swatches cleanly inside the 571 px pill
-// (625..1196) with zero horizontal clipping, and keeps TourSlateMenu visuals + TourSlate hitboxes locked 1:1.
+// Scheme A2 flat machined paint plaque layout (56x32 px rectangular plaques, 64 px pitch):
+// Home bottom-left (Y=796), Garage upper dock tier (Y=698). Locked 1:1 between paint & hitboxes.
+inline constexpr float PaintPlaqueW = 56.f;
+inline constexpr float PaintPlaqueH = 32.f;
+inline constexpr float PaintPlaquePitch = 64.f;
+
 inline FVector2D ComputePaintSwatchCenter(bool bGarage, int32 Index)
 {
-    if (bGarage)
-    {
-        return FVector2D(868.f + float(Index) * 44.f, 776.f);
-    }
-    return FVector2D(92.f + float(Index) * 41.f, 269.f);
+    const float CenterX = MenuA2::ContentLeftX + PaintPlaqueW * 0.5f + float(Index) * PaintPlaquePitch;
+    return FVector2D(CenterX, bGarage ? 698.f : 796.f);
 }
 
 // =========================================================================
@@ -766,20 +809,51 @@ struct FArea
     float X,Y,W,H;
     bool Contains(V P) const { return P.X>=X && P.X<X+W && P.Y>=Y && P.Y<Y+H; }
 };
-inline constexpr FArea Dock{60,729,1136,94}, Header{60,25,1480,66}, Drawer{60,130,1480,680};
-inline constexpr FArea ResetBtn{952,166,184,40}, ApplyBtn{1150,166,206,40}, SettingsBackBtn{1370,840,170,42};
+inline constexpr FArea Dock{147,732,1408,92}, Header{147,22,1408,54}, Drawer{147,88,1408,748};
+inline constexpr FArea ResetBtn{147,786,216,42}, ApplyBtn{1325,786,230,42}, SettingsBackBtn{1420,850,135,34};
 inline constexpr TourSettings::ESettingId UpscaleIds[4]={
     TourSettings::ESettingId::Upscaler,
     TourSettings::ESettingId::Reflex,
     TourSettings::ESettingId::RayReconstruction,
     TourSettings::ESettingId::FrameGeneration
 };
-inline constexpr float Tabs[]={540,690,840,990};
-inline constexpr float Categories[]={216,450,683,917,1150,1384};
 inline constexpr int CategoryCount=6;
+inline constexpr int SettingsVisibleRows=10;
+
+inline FArea LeftRailTabArea(int32 TabIdx)
+{
+    return FArea{0.f, MenuA2::RailItemTopY + float(TabIdx) * (MenuA2::RailItemH + MenuA2::RailItemGap), MenuA2::RailW, MenuA2::RailItemH};
+}
+inline FArea LeftRailQuitArea()
+{
+    return FArea{0.f, 814.f, MenuA2::RailW, 70.f};
+}
+inline FArea SettingsWorkspaceArea(bool bInMenu)
+{
+    return bInMenu ? FArea{147.f, 88.f, 1408.f, 750.f} : FArea{60.f, 88.f, 1480.f, 750.f};
+}
+inline FArea SettingsResetBtnArea(bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    return FArea{W.X, 788.f, 224.f, 42.f};
+}
+inline FArea SettingsApplyBtnArea(bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    return FArea{W.X + W.W - 236.f, 788.f, 236.f, 42.f};
+}
+inline FArea SettingsCategoryTabArea(int32 CatIdx, bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    const float InnerX = W.X + 46.f;
+    const float InnerW = W.W - 92.f;
+    const float Gap = 5.f;
+    const float TabW = (InnerW - Gap * float(CategoryCount - 1)) / float(CategoryCount);
+    return FArea{InnerX + float(CatIdx) * (TabW + Gap), 102.f, TabW, 42.f};
+}
 inline int FirstRow(const TourSettings::FTourSettingsMenu& M)
 {
-    return FMath::Clamp(M.Selection-4,0,FMath::Max(0,M.RowCount()-8));
+    return FMath::Clamp(M.Selection - 4, 0, FMath::Max(0, M.RowCount() - SettingsVisibleRows));
 }
 
 // Hit regions and paint use the same 1600 x 900 safe frame. The viewport
@@ -1199,8 +1273,11 @@ struct FPanel
     }
     void Map(float X,float Y,float W,double Progress=0.,const TArray<double>* Others=nullptr,
              TourTrackRegistry::ETourCircuitId TrackId=TourTrackRegistry::ETourCircuitId::SilverstoneGP,
-             double Sector1Frac=double(FTourTelemetry::SplitOne)/FTourTelemetry::Bins) const;
+             double Sector1Frac=double(FTourTelemetry::SplitOne)/FTourTelemetry::Bins,
+             const FMenuMapCameraFrustum* CameraFrustum=nullptr) const;
     void HeaderBar(int Selected,bool bInMenu=true) const;
+    void LeftNavRail(int SelectedTab,bool bQuitFocused=false) const;
+    void TopBrandStrip(bool bInMenu=true) const;
     void Menu(const ATourDriver& Car) const;
     void Settings(const ATourDriver& Car) const;
     void Broadcast(const ATourDriver& Car) const;

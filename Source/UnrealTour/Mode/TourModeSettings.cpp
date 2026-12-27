@@ -619,11 +619,11 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
     };
     const TourMenu::FGamepadNavEdge PadNav = SampleMenuGamepadNav(PC);
 
-    // In Main Menu, L1/R1 globally cycle the 4 top-level header tabs (CIRCUIT <- SETTINGS -> HOME).
+    // In Main Menu, Q/E and L1/R1 globally cycle all 5 top-level rail tabs (AI GRID <- SETTINGS -> HOME).
     if (bMenu)
     {
-        if (Pressed(EKeys::Gamepad_LeftShoulder)) { CycleMenuHeaderTab(-1); return; }
-        if (Pressed(EKeys::Gamepad_RightShoulder)) { CycleMenuHeaderTab(1); return; }
+        if (Pressed(EKeys::Q) || Pressed(EKeys::Gamepad_LeftShoulder)) { CycleMenuHeaderTab(-1); return; }
+        if (Pressed(EKeys::E) || Pressed(EKeys::Gamepad_RightShoulder)) { CycleMenuHeaderTab(1); return; }
     }
     if (Pressed(EKeys::Escape) || Pressed(EKeys::Gamepad_FaceButton_Right))
     {
@@ -631,9 +631,9 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
         return;
     }
 
-    // Fast category cycling shortcuts (work from any focus zone).
-    if (Pressed(EKeys::Q) || Pressed(EKeys::LeftBracket) || Pressed(EKeys::PageUp) ||
-        PadNav.bLeftTrigger || (!bMenu && Pressed(EKeys::Gamepad_LeftShoulder)))
+    // Fast category cycling shortcuts (LT/RT + [/] + PageUp/Down; Q/E + LB/RB also cycle when in-session).
+    if (Pressed(EKeys::LeftBracket) || Pressed(EKeys::PageUp) || PadNav.bLeftTrigger ||
+        (!bMenu && (Pressed(EKeys::Q) || Pressed(EKeys::Gamepad_LeftShoulder))))
     {
         const bool bWasCredits = (SettingsMenu.RowCount() <= 0);
         SettingsMenu.MoveCategory(-1);
@@ -642,8 +642,8 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
         SettingsVertRepeatDir = 0;
         SettingsSliderRepeatDir = 0;
     }
-    if (Pressed(EKeys::E) || Pressed(EKeys::RightBracket) || Pressed(EKeys::PageDown) ||
-        PadNav.bRightTrigger || (!bMenu && Pressed(EKeys::Gamepad_RightShoulder)))
+    if (Pressed(EKeys::RightBracket) || Pressed(EKeys::PageDown) || PadNav.bRightTrigger ||
+        (!bMenu && (Pressed(EKeys::E) || Pressed(EKeys::Gamepad_RightShoulder))))
     {
         const bool bWasCredits = (SettingsMenu.RowCount() <= 0);
         SettingsMenu.MoveCategory(1);

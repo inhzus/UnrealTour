@@ -438,14 +438,14 @@ namespace TourMenuStageInternal
         static constexpr double CoarseSways[] = {-1.0, 0.0, 1.0};
         static constexpr double FullSways[] = {-1.0, -0.5, 0.0, 0.5, 1.0};
         static constexpr double AzDeltas[] = {-12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0};
-        static constexpr float TargetSXGrid[] = {510.f, 540.f, 570.f, 600.f, 630.f, 660.f, 690.f, 720.f};
+        static constexpr float TargetSXGrid[] = {760.f, 800.f, 840.f, 880.f, 920.f};
         static constexpr float TargetSYGrid[] = {360.f, 385.f, 410.f, 435.f, 460.f};
 
         double BestScore = MaxSlantCm * 2.0;
         double BestSlantCm = MaxSlantCm;
         double BestAzDeg = AzBaseDeg;
-        float BestSX = 615.f;
-        float BestSY = 410.f;
+        float BestSX = 850.f;
+        float BestSY = 405.f;
         bool bFoundFullContained = false;
 
         for (const double dAz : AzDeltas)
@@ -1252,17 +1252,76 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
     }
     BuildPreviewCarLodProxies();
     ApplyShowroomVisibility();
+    bShowroomCameraInit = false;
+    TickShowroomCamera(0.f, true);
+    // Disable Showroom CircleDOF at 4K for sharper car & gallery detail.
+    ShowroomFocalDistance = 0.f;
+}
+
+void ATourMenuStage::ComputeShowroomPoseTargets(bool bGarage, FVector& OutCamLoc, FVector& OutTargetLoc) const
+{
+    double Scale = 1.0;
+    double BodyCentreCm = 0.0;
+    if (PreviewCar)
     {
         const auto& Loaded = PreviewCar->Vehicle();
-        const double Scale = Loaded.CameraScale > 0. ? Loaded.CameraScale : 1.;
-        const FVector Origin(0., ShowroomOffsetY, 0.);
-        const FVector CarTargetLocal = Origin + TourMenuStageInternal::RotateShowroomOffset(FVector(Loaded.BodyCentreCm * 0.25, 0., 56. * Scale));
-        const FVector CamLocal = Origin + TourMenuStageInternal::RotateShowroomOffset(FVector(785. * Scale, -620. * Scale, 134. * Scale));
-        const FRotator Look = FRotationMatrix::MakeFromX(CarTargetLocal - CamLocal).Rotator();
-        ShowroomView = FTransform(Look, GetActorLocation() + CamLocal);
-        // Disable Showroom CircleDOF at 4K for sharper car & gallery detail.
-        ShowroomFocalDistance = 0.f;
+        Scale = Loaded.CameraScale > 0. ? Loaded.CameraScale : 1.;
+        BodyCentreCm = Loaded.BodyCentreCm;
     }
+    const FVector Origin(0., ShowroomOffsetY, 0.);
+    const FVector BaseTargetLocal = Origin + TourMenuStageInternal::RotateShowroomOffset(FVector(BodyCentreCm * 0.25, 0., 56. * Scale));
+    const FVector BaseCamLocal = Origin + TourMenuStageInternal::RotateShowroomOffset(FVector(785. * Scale, -620. * Scale, 134. * Scale));
+    const FVector BaseBoom = BaseCamLocal - BaseTargetLocal;
+    const FVector Fwd = (BaseTargetLocal - BaseCamLocal).GetSafeNormal();
+    const FVector Right = (FVector::UpVector ^ Fwd).GetSafeNormal();
+
+    const float BoomMult = bGarage ? GarageBoomMultiplier : (HomeBoomMultiplier * 1.07f);
+    // Home: right session column sits on X=1158..1555 -> nudge target right so the full car sits cleanly inside open X=109..1130 stage.
+    // Garage: no right wall! Center in open X=109..1600 stage with 1.15x boom pull-back (~0.87x framing) above two-tier dock.
+    const FVector TargetOffset = bGarage
+        ? (-Right * (22.0 * Scale) + FVector(0., 0., -10.0 * Scale))
+        : (Right * (108.0 * Scale) + FVector(0., 0., -4.0 * Scale));
+
+    const FVector TargetLocal = BaseTargetLocal + TargetOffset;
+    const FVector CamLocal = TargetLocal + BaseBoom * double(BoomMult);
+    OutTargetLoc = GetActorLocation() + TargetLocal;
+    OutCamLoc = GetActorLocation() + CamLocal;
+}
+
+void ATourMenuStage::SetShowroomCameraMode(bool bInGarageMode)
+{
+    if (bGarageCameraMode == bInGarageMode) return;
+    bGarageCameraMode = bInGarageMode;
+    if (TourMenuStageInternal::IsDeterministicMenuCaptureCmd())
+    {
+        TickShowroomCamera(0.f, true);
+    }
+}
+
+void ATourMenuStage::TickShowroomCamera(float Dt, bool bSnap)
+{
+    FVector GoalCam = FVector::ZeroVector;
+    FVector GoalTarget = FVector::ZeroVector;
+    ComputeShowroomPoseTargets(bGarageCameraMode, GoalCam, GoalTarget);
+    const float GoalBoom = bGarageCameraMode ? GarageBoomMultiplier : HomeBoomMultiplier;
+
+    if (!bShowroomCameraInit || bSnap || Dt <= 0.f)
+    {
+        CurShowroomCamLoc = GoalCam;
+        CurShowroomTargetLoc = GoalTarget;
+        CurrentShowroomBoomMultiplier = GoalBoom;
+        bShowroomCameraInit = true;
+    }
+    else
+    {
+        constexpr float InterpSpeed = 6.5f;
+        CurShowroomCamLoc = FMath::VInterpTo(CurShowroomCamLoc, GoalCam, Dt, InterpSpeed);
+        CurShowroomTargetLoc = FMath::VInterpTo(CurShowroomTargetLoc, GoalTarget, Dt, InterpSpeed);
+        CurrentShowroomBoomMultiplier = FMath::FInterpTo(CurrentShowroomBoomMultiplier, GoalBoom, Dt, InterpSpeed);
+    }
+
+    const FRotator Look = FRotationMatrix::MakeFromX(CurShowroomTargetLoc - CurShowroomCamLoc).Rotator();
+    ShowroomView = FTransform(Look, CurShowroomCamLoc);
 }
 
 void ATourMenuStage::ApplyPaint(const TourMenu::FPaintVariant& Paint)
@@ -1573,6 +1632,7 @@ void ATourMenuStage::Tick(float Dt)
         }
         PreviewCar->SetActorLocationAndRotation(PreviewLocation, FRotator(0, PreviewYaw, 0));
     }
+    TickShowroomCamera(Dt, bSnap);
     TickCamera(Dt);
 }
 

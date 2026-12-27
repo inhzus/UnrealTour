@@ -23,4 +23,6 @@ namespace TourMenu
     // Returns true and dense DiagramPoints index range [OutFirstIdx, OutLastIdx] when the circuit
     // has an active 3D Figure-8 crossover; returns false on non-crossing circuits.
     bool DiagramOverpassRange(TourTrackRegistry::ETourCircuitId Id, int32& OutFirstIdx, int32& OutLastIdx);
+    // Maps a world-space XY coordinate (cm) into the same normalized diagram space as DiagramPoints(Id).
+    bool DiagramWorldToNorm(TourTrackRegistry::ETourCircuitId Id, const FVector2D& WorldXY, FVector2D& OutNorm);
 }

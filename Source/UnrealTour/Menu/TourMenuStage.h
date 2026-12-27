@@ -24,6 +24,13 @@ public:
 
     const FTransform& GetShowroomView() const { return ShowroomView; }
     float GetShowroomFocalDistance() const { return ShowroomFocalDistance; }
+    // Scheme A2 Garage framing: 1.15x boom pull-back (~0.87x vehicle framing, centered in X=109..1600)
+    // smoothly interpolated via VInterpTo (NEVER scales the vehicle Actor).
+    void SetShowroomCameraMode(bool bInGarageMode);
+    bool IsShowroomGarageMode() const { return bGarageCameraMode; }
+    float GetCurrentShowroomBoomMultiplier() const { return CurrentShowroomBoomMultiplier; }
+    static constexpr float HomeBoomMultiplier = 1.00f;
+    static constexpr float GarageBoomMultiplier = 1.15f;
 
     // Perspective hero camera pose over the active 3D circuit (Circuit Select).
     void SetCircuitAspectRatio(float AspectRatio);
@@ -83,6 +90,8 @@ private:
     void DestroyPreviewCarLodProxies();
     void EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle);
     void ApplyPaint(const TourMenu::FPaintVariant& Paint);
+    void ComputeShowroomPoseTargets(bool bGarage, FVector& OutCamLoc, FVector& OutTargetLoc) const;
+    void TickShowroomCamera(float Dt, bool bSnap);
     void TickCamera(float Dt);
     UPROPERTY() TObjectPtr<USceneComponent> Root;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> ShowroomGalleryComp;
@@ -120,5 +129,10 @@ private:
     float CircuitAspectRatio = 16.f / 9.f;
     FTransform ShowroomView;
     float ShowroomFocalDistance = 0.f;
+    bool bGarageCameraMode = false;
+    bool bShowroomCameraInit = false;
+    float CurrentShowroomBoomMultiplier = HomeBoomMultiplier;
+    FVector CurShowroomCamLoc = FVector::ZeroVector;
+    FVector CurShowroomTargetLoc = FVector::ZeroVector;
     FVector PreviewLocation = FVector::ZeroVector;
 };

@@ -49,6 +49,7 @@ void ATourDriver::ApplyMenuCamera()
     const bool bTrackShowcase = (MenuPage == TourMenu::EPage::Track);
     const bool bHighAltitudeOverview = bTrackShowcase && (Menu.MapView == TourMenu::EMapView::TopDown);
     MenuStage->SetShowroomVisible(!bTrackShowcase);
+    MenuStage->SetShowroomCameraMode(MenuPage == TourMenu::EPage::Vehicle);
     const bool bShowcaseChanged = !MenuTrackShowcaseState.IsSet() || MenuTrackShowcaseState.GetValue() != bTrackShowcase;
     const bool bOverviewAtmosChanged = !MenuTrackOverviewAtmosphereState.IsSet() || MenuTrackOverviewAtmosphereState.GetValue() != bHighAltitudeOverview;
     const bool bCircuitViewCut = bTrackShowcase && MenuStage->ConsumeCameraCutRequest();

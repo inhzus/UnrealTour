@@ -1084,17 +1084,18 @@ bool FTourWaveBCleanPaintsTest::RunTest(const FString&)
             }
         }
 
-        // Verify Garage swatch chip layout fits strictly inside the 571 px Garage paint pill [625, 1196] with zero clipping.
+        // Verify Scheme A2 Garage machined paint plaque layout fits cleanly inside upper dock [147, 1300] before Confirm CTA (1315).
         for (int32 I = 0; I < Car.Paints.Num(); ++I)
         {
             const FVector2D Ctr = TourUI::ComputePaintSwatchCenter(true, I);
-            TestTrue(FString::Printf(TEXT("%s Garage swatch %d inside [845, 1175]"), Car.Id, I),
-                Ctr.X - 19.f >= 845.f && Ctr.X + 19.f <= 1188.f);
+            const float HalfW = TourUI::PaintPlaqueW * 0.5f;
+            TestTrue(FString::Printf(TEXT("%s Garage paint plaque %d inside [147, 1300]"), Car.Id, I),
+                Ctr.X - HalfW >= 146.5f && Ctr.X + HalfW <= 1300.f);
             if (I > 0)
             {
                 const FVector2D Prev = TourUI::ComputePaintSwatchCenter(true, I - 1);
-                TestTrue(FString::Printf(TEXT("%s Garage swatch %d spacing >= 40 px"), Car.Id, I),
-                    (Ctr.X - Prev.X) >= 40.f);
+                TestTrue(FString::Printf(TEXT("%s Garage paint plaque %d spacing >= 56 px"), Car.Id, I),
+                    (Ctr.X - Prev.X) >= 56.f);
             }
         }
     }

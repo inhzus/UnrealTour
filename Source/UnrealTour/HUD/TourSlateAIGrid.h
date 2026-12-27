@@ -9,17 +9,17 @@
 class ATourDriver;
 namespace TourUI { struct FPanel; }
 
-// Unified dark-glass AI Opponent Lineup & 6-Axis Personality Radar Customizer (Bot Items 241 + 315).
-// Pure 1920x1080 design-space two-pane layout mapped via TourHudLayout::DesignToSlate (5/6)
+// Scheme A2 Top-Level AI Lineup & 6-Axis Personality Radar Workspace (Tab 3: AI GRID).
+// Pure 1920x1080 design-space two-pane workspace mapped via TourHudLayout::DesignToSlate (5/6)
 // onto the 1600x900 SScaleBox safe frame with ZERO SBackgroundBlur passes.
-// 100% data-driven from TourVehicleRegistry::All() and TourAI::FDriverDNA.
+// Positioned right of the 6.8u (109 px Slate / 131 px Design) Left Slim Vertical Rail.
 namespace TourAIGrid
 {
     enum class EZone : uint8
     {
-        PoolChips       = 0, // Toggleable vehicle pool chips (0 .. VehicleCount - 1)
-        Actions         = 1, // Quick action buttons (Random Fill, Default, Done)
-        Slots           = 2, // Per-AI slot rows (0 .. ActiveAICount - 1)
+        PoolChips       = 0, // Toggleable 6-car quick-fill pool chips (0 .. VehicleCount - 1)
+        Actions         = 1, // Quick action buttons (Random Fill, Reset All, Done)
+        Slots           = 2, // Per-AI driver slot rows (0 .. 7, showing Active vs Reserve)
         InspectorPreset = 3, // Right-pane preset archetype stepper & reset
         InspectorAxes   = 4  // Right-pane 6-axis DNA fine-tune controls (0 .. 5)
     };
@@ -62,7 +62,7 @@ namespace TourAIGrid
         float BarFraction = 0.f; // [0..1] click position along InspectorAxisBar
     };
 
-    // Pure-C++ focus/navigation state for the AI Lineup + Personality modal overlay (zero UObject dependency).
+    // Pure-C++ focus/navigation state for the AI Lineup + Personality workspace (zero UObject dependency).
     struct UNREALTOUR_API FOverlayState
     {
         bool bOpen = false;
@@ -77,11 +77,9 @@ namespace TourAIGrid
         void Clamp(int32 VehicleCount, int32 ActiveAICount);
         void MoveVertical(int32 Delta, int32 VehicleCount, int32 ActiveAICount);
         void TogglePane(int32 VehicleCount, int32 ActiveAICount);
-        // Returns true if Left/Right stepped an AI vehicle slot in MenuState (left-pane compatible).
         bool MoveHorizontal(int32 Delta, TourMenu::FMenuState& Menu, int32 VehicleCount, int32 ActiveAICount);
         bool MoveHorizontalWithSettings(int32 Delta, TourMenu::FMenuState& Menu, TourSettings::FTourSettings& Settings,
             int32 VehicleCount, int32 ActiveAICount, bool& bOutSettingsChanged);
-        // Activates focused control. Sets bOutChanged if Menu changed, bOutClose if Done was activated.
         void Activate(TourMenu::FMenuState& Menu, int32 VehicleCount, int32 ActiveAICount, bool& bOutChanged, bool& bOutClose);
         void ActivateWithSettings(TourMenu::FMenuState& Menu, TourSettings::FTourSettings& Settings,
             int32 VehicleCount, int32 ActiveAICount, bool& bOutMenuChanged, bool& bOutSettingsChanged, bool& bOutClose);
@@ -92,59 +90,59 @@ namespace TourAIGrid
         bool ResetFocusedSlotPersonality(TourSettings::FTourSettings& Settings) const;
     };
 
-    // 1920x1080 design-space two-pane card geometry (1660 x 896 centered on 1920x1080).
-    // Left pane (X = 158..1158, W = 1000): Vehicle pool chips, actions, and 8 AI rows (car + personality).
-    // Right pane (X = 1196..1762, W = 566): Live 6-axis radar chart, preset stepper, and 6 axis fine-tuners.
-    inline constexpr float CardDesignX         = 130.f;
-    inline constexpr float CardDesignY         = 92.f;
-    inline constexpr float CardDesignW         = 1660.f;
-    inline constexpr float CardDesignH         = 896.f;
+    // Scheme A2 1920x1080 design-space workspace geometry right of Left Slim Rail (X = 176..1866, Y = 104..1000).
+    // Left pane (X = 176..1148, W = 972): 8 driver rows (Driver | Vehicle < > | Personality < > | Active/Reserve).
+    // Right pane (X = 1178..1866, W = 688): Driver header, bio, translucent Steel-Blue 6-axis radar, bipolar U/V + 5 DNA bars.
+    inline constexpr float CardDesignX         = 176.f;
+    inline constexpr float CardDesignY         = 104.f;
+    inline constexpr float CardDesignW         = 1690.f; // 176..1866 (maps to 147..1555 in 1600x900 Slate)
+    inline constexpr float CardDesignH         = 896.f;  // 104..1000 (maps to 86.7..833.3 in 1600x900 Slate)
 
-    inline constexpr float ContentPadX         = 28.f;
-    inline constexpr float ContentDesignX      = CardDesignX + ContentPadX;              // 158
-    inline constexpr float ContentDesignW      = 1000.f;                                 // 158..1158
-    inline constexpr float DividerDesignX      = 1176.f;
-    inline constexpr float RightPaneDesignX    = 1196.f;
-    inline constexpr float RightPaneDesignW    = 566.f;                                  // 1196..1762
+    inline constexpr float ContentPadX         = 0.f;
+    inline constexpr float ContentDesignX      = CardDesignX;                            // 176
+    inline constexpr float ContentDesignW      = 972.f;                                  // 176..1148
+    inline constexpr float DividerDesignX      = 1162.f;
+    inline constexpr float RightPaneDesignX    = 1178.f;
+    inline constexpr float RightPaneDesignW    = 688.f;                                  // 1178..1866
 
-    inline constexpr float HeaderDesignH       = 84.f;
-    inline constexpr float PoolSecDesignY      = CardDesignY + HeaderDesignH;            // 176
-    inline constexpr float PoolChipsDesignY    = 210.f;
-    inline constexpr float PoolChipsDesignH    = 52.f;  // Single-row chip height (<=3 vehicles)
-    inline constexpr float PoolChipsMultiRowH  = 46.f;  // 2-row grid chip height (4..6+ vehicles)
-    inline constexpr float PoolChipsRowGapY    = 8.f;   // 210 + 46 + 8 + 46 = 310 (< 318)
-    inline constexpr float ActionsDesignY      = 322.f;
+    inline constexpr float HeaderDesignH       = 64.f;
+    inline constexpr float PoolSecDesignY      = CardDesignY + HeaderDesignH;            // 168
+    inline constexpr float PoolChipsDesignY    = 180.f;
+    inline constexpr float PoolChipsDesignH    = 48.f;
+    inline constexpr float PoolChipsMultiRowH  = 48.f;
+    inline constexpr float PoolChipsRowGapY    = 8.f;
+    inline constexpr float ActionsDesignY      = 114.f;                                  // Aligned in header right
     inline constexpr float ActionsDesignH      = 42.f;
-    inline constexpr float SlotsSecDesignY     = 376.f;
-    inline constexpr float SlotsListDesignY    = 414.f;
-    inline constexpr float SlotRowDesignH      = 56.f;
-    inline constexpr float SlotRowPitch        = 64.f;  // 8 rows: 414 + 7*64 + 56 = 918 (< 942)
-    inline constexpr float FooterDesignY       = CardDesignY + CardDesignH - 46.f;       // 942
+    inline constexpr float SlotsSecDesignY     = 244.f;
+    inline constexpr float SlotsListDesignY    = 282.f;
+    inline constexpr float SlotRowDesignH      = 76.f;
+    inline constexpr float SlotRowPitch        = 84.f;                                   // 8 rows: 282 + 7*84 + 76 = 946 (< 992)
+    inline constexpr float FooterDesignY       = 992.f;
     inline constexpr float FooterDesignH       = 46.f;
 
-    // Vehicle stepper sub-regions inside each Left Pane slot row (X = 158..1158).
+    // Vehicle stepper sub-regions inside each Left Pane slot row (X = 176..1148).
     inline constexpr float StepperPrevDesignX   = 412.f;
-    inline constexpr float StepperBtnDesignW    = 34.f;
-    inline constexpr float StepperBtnDesignH    = 40.f;
+    inline constexpr float StepperBtnDesignW    = 36.f;
+    inline constexpr float StepperBtnDesignH    = 44.f;
     inline constexpr float StepperCenterDesignX = 452.f;
-    inline constexpr float StepperCenterDesignW = 298.f;
-    inline constexpr float StepperNextDesignX   = 756.f;
+    inline constexpr float StepperCenterDesignW = 246.f;
+    inline constexpr float StepperNextDesignX   = 702.f;
 
     // Per-slot Personality quick-switcher sub-regions right alongside vehicle stepper.
-    inline constexpr float PersPrevDesignX      = 804.f;
-    inline constexpr float PersCenterDesignX    = 844.f;
-    inline constexpr float PersCenterDesignW    = 264.f;
-    inline constexpr float PersNextDesignX      = 1114.f;
+    inline constexpr float PersPrevDesignX      = 754.f;
+    inline constexpr float PersCenterDesignX    = 794.f;
+    inline constexpr float PersCenterDesignW    = 200.f;
+    inline constexpr float PersNextDesignX      = 998.f;
 
-    // Right Pane Inspector vertical bands (Y = 188..932).
-    inline constexpr float InspectorHeaderY     = 188.f;
-    inline constexpr float InspectorRadarY      = 294.f;
-    inline constexpr float InspectorRadarH      = 314.f;
-    inline constexpr float InspectorPresetY     = 616.f;
+    // Right Pane Inspector vertical bands (Y = 244..974).
+    inline constexpr float InspectorHeaderY     = 258.f;
+    inline constexpr float InspectorRadarY      = 366.f;
+    inline constexpr float InspectorRadarH      = 274.f;
+    inline constexpr float InspectorPresetY     = 648.f;
     inline constexpr float InspectorPresetH     = 40.f;
-    inline constexpr float InspectorAxesY       = 668.f;
-    inline constexpr float InspectorAxisRowH    = 36.f;
-    inline constexpr float InspectorAxisPitch   = 42.f; // 6 rows: 668 + 5*42 + 36 = 914 (< 942)
+    inline constexpr float InspectorAxesY       = 700.f;
+    inline constexpr float InspectorAxisRowH    = 38.f;
+    inline constexpr float InspectorAxisPitch   = 44.f; // 6 rows: 700 + 5*44 + 38 = 958 (< 974)
 
     // Pure geometry & hit-testing (shared 1:1 between Slate draw, hitboxes, and unit tests).
     UNREALTOUR_API FTourHudRect ComputeCardRectDesign();

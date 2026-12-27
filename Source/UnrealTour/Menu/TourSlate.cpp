@@ -7,7 +7,6 @@
 #include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
 #include "HAL/PlatformTime.h"
-#include "Widgets/Layout/SBackgroundBlur.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SOverlay.h"
@@ -346,40 +345,9 @@ public:
         if (bPageChanged)
         {
             Page = Next;
-            auto Panels = SNew(SOverlay);
-            static FSlateRoundedBoxBrush Fallback(TourUI::RGB(0x09111c, .92f), 16.f);
-            auto Blur = [&](TourUI::FArea R, float Radius, float Strength, int32 Kernel, FSlateBrush* FallbackBrush = &Fallback)
-            {
-                Panels->AddSlot().Padding(FMargin(R.X, R.Y, 1600.f - R.X - R.W, 900.f - R.Y - R.H))
-                [SNew(SBackgroundBlur).BlurStrength(Strength).BlurRadius(TOptional<int32>(Kernel))
-                    .CornerRadius(FVector4(Radius, Radius, Radius, Radius))
-                    .LowQualityFallbackBrush(FallbackBrush)];
-            };
-            // Cap 4K SBackgroundBlur kernels (96->32, 64->24, 33->16) and keep <= 2 blur
-            // passes per menu page; in-race HUD (Page == 4) uses zero blur per HUD-FullOverhaul-Spec.
-            if (Page == 3)
-            {
-                Blur(TourUI::Header, 15, 8.f, 16);
-                Blur(TourUI::Drawer, 22, 14.f, 32);
-            }
-            else if (Page == 1)
-            {
-                Blur(TourUI::FArea{60, 729, 551, 94}, 16, 8.f, 16);
-                Blur(TourUI::FArea{625, 729, 571, 94}, 44, 8.f, 16);
-            }
-            else if (Page == 0)
-            {
-                Blur(TourUI::Header, 15, 8.f, 16);
-                Blur(TourUI::Dock, 16, 8.f, 16);
-            }
-            else if (Page == 2)
-            {
-                Blur(TourUI::FArea{60, 119, 493, 176}, 17, 10.f, 24);
-                // Merge adjacent Circuit Layout (1190,123,350,305) & Camera View (1190,442,350,98)
-                // into a single right-column blur pass (max 2 blur passes on CIRCUIT).
-                Blur(TourUI::FArea{1190, 123, 350, 417}, 18, 12.f, 32);
-            }
-            ChildSlot[Panels];
+            // Scheme A2: ZERO SBackgroundBlur passes across all menu, garage, circuit, AI lineup,
+            // settings, and HUD pages to guarantee native 4K 60+ fps budget.
+            ChildSlot[SNew(SOverlay)];
             if (Page != 4) Sequence.Play(AsShared());
         }
 
@@ -487,7 +455,7 @@ public:
             if (Page==4)
                 P.BoxF(Hovered.X,Hovered.Y,Hovered.W,Hovered.H,TourUI::RGB(0xffffff,0.133f),0.f,4);
             else
-                P.Box(Hovered.X,Hovered.Y+Hovered.H-3,Hovered.W,3,TourUI::Lime,1,3);
+                P.BoxF(Hovered.X,Hovered.Y+Hovered.H-2.f,Hovered.W,2.f,TourUI::MenuA2::CrimsonHi,0.f,20);
         }
         if (Page<4 && Sequence.IsPlaying())
             FSlateDrawElement::MakeBox(List,Z+4,Geo.ToPaintGeometry(),FCoreStyle::Get().GetBrush("WhiteBrush"),
@@ -563,32 +531,41 @@ void ATourDisplay::DrawHUD()
     {
         if (Pointer)
         {
-            const V P=(V(MX,MY)-Offset)/S;
-            const bool IsCredits=Car->SettingsMenu.Category==int(TourSettings::ECategory::Credits);
-            if (!IsCredits && Car->SettingsMenu.bDirty && ApplyBtn.Contains(P)) NextHover=ApplyBtn;
-            else if (!IsCredits && ResetBtn.Contains(P)) NextHover=ResetBtn;
-            else if (SettingsBackBtn.Contains(P)) NextHover=SettingsBackBtn;
-            else if (Car->IsInMenu() && P.Y>=25 && P.Y<=91)
+            const V P = (V(MX, MY) - Offset) / S;
+            const bool bInMenu = Car->IsInMenu();
+            const bool IsCredits = (Car->SettingsMenu.Category == int(TourSettings::ECategory::Credits));
+            const FArea W = SettingsWorkspaceArea(bInMenu);
+            const FArea RB = SettingsResetBtnArea(bInMenu);
+            const FArea AB = SettingsApplyBtnArea(bInMenu);
+            const FArea BackR{W.X + W.W - 146.f, 852.f, 146.f, 32.f};
+            if (!IsCredits && Car->SettingsMenu.bDirty && AB.Contains(P)) NextHover = AB;
+            else if (!IsCredits && RB.Contains(P)) NextHover = RB;
+            else if (BackR.Contains(P)) NextHover = BackR;
+            else if (bInMenu && P.X < MenuA2::RailW)
             {
-                for (int I=0;I<3;++I)
+                for (int32 T = 0; T < MenuA2::TopTabCount; ++T)
                 {
-                    const FArea TabBox{Tabs[I]-70,25,140,66};
-                    if (TabBox.Contains(P)) { NextHover=TabBox; break; }
+                    if (LeftRailTabArea(T).Contains(P)) { NextHover = LeftRailTabArea(T); break; }
+                }
+                if (NextHover.W <= 0.f && LeftRailQuitArea().Contains(P)) NextHover = LeftRailQuitArea();
+            }
+            else if (P.Y >= 100.f && P.Y < 146.f)
+            {
+                for (int32 I = 0; I < CategoryCount; ++I)
+                {
+                    const FArea CatBox = SettingsCategoryTabArea(I, bInMenu);
+                    if (CatBox.Contains(P)) { NextHover = CatBox; break; }
                 }
             }
-            else if (P.Y>=226 && P.Y<291)
+            else if (!IsCredits)
             {
-                for (int I=0;I<CategoryCount;++I)
+                const float ListW = W.W - 496.f - 28.f;
+                if (P.X >= W.X && P.X <= W.X + ListW && P.Y >= 164.f && P.Y < 164.f + float(SettingsVisibleRows) * 58.f)
                 {
-                    const FArea CatBox{Categories[I]-110,226,220,63};
-                    if (CatBox.Contains(P)) { NextHover=CatBox; break; }
+                    const int32 VisRow = int32((P.Y - 164.f) / 58.f);
+                    if (FirstRow(Car->SettingsMenu) + VisRow < Car->SettingsMenu.RowCount())
+                        NextHover = FArea{W.X, 164.f + float(VisRow) * 58.f, ListW, 52.f};
                 }
-            }
-            else if (!IsCredits && P.X>=96 && P.X<=936 && P.Y>=315 && P.Y<779)
-            {
-                const int VisRow=int((P.Y-315)/58);
-                if (FirstRow(Car->SettingsMenu)+VisRow<Car->SettingsMenu.RowCount())
-                    NextHover=FArea{96,318.f+VisRow*58.f,840,52};
             }
         }
         return;
@@ -684,20 +661,41 @@ void ATourDisplay::DrawHUD()
         }
         return;
     }
-    const bool Home=Car->MenuPage==EPage::Home, Garage=Car->MenuPage==EPage::Vehicle;
+    const bool Home = Car->MenuPage == EPage::Home, Garage = Car->MenuPage == EPage::Vehicle;
     if (Home && Car->bMenuQuitConfirm)
     {
-        Hit("QuitConfirmCancel",576,476,210,54);
-        Hit("QuitConfirmQuit",814,476,210,54);
+        Hit("QuitConfirmCancel", 546.f, 474.f, 240.f, 52.f);
+        Hit("QuitConfirmQuit", 814.f, 474.f, 240.f, 52.f);
         return;
     }
+
+    // Left Slim Vertical Rail (5 top-level entries + bottom System Quit) — always live across Menu pages!
+    auto EmitLeftRailHits = [&]()
+    {
+        static const FName RailHitNames[MenuA2::TopTabCount] = {
+            FName(TEXT("Home")),
+            FName(TEXT("OpenVehicle")),
+            FName(TEXT("OpenTrack")),
+            TourAIGrid::TriggerHitBoxName(),
+            FName(TEXT("MenuSettings"))
+        };
+        for (int32 T = 0; T < MenuA2::TopTabCount; ++T)
+        {
+            const FArea R = LeftRailTabArea(T);
+            Hit(RailHitNames[T], R.X, R.Y, R.W, R.H);
+        }
+        const FArea QR = LeftRailQuitArea();
+        Hit("MenuQuit", QR.X, QR.Y, QR.W, QR.H);
+    };
+
     if (Car->IsAILineupOpen())
     {
+        EmitLeftRailHits();
         if (Pointer)
         {
-            const V P=(V(MX,MY)-Offset)/S;
+            const V P = (V(MX, MY) - Offset) / S;
             TourAIGrid::UpdatePointerHover(*Car, float(P.X), float(P.Y));
-            if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+            if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton) && P.X >= MenuA2::RailW)
             {
                 TourAIGrid::HandlePointerClick(*Car, float(P.X), float(P.Y));
             }
@@ -706,153 +704,233 @@ void ATourDisplay::DrawHUD()
         for (int32 I = 0; I < VehCount; ++I)
         {
             const FTourHudRect R = TourAIGrid::ComputePoolChipRectSlate(I, VehCount);
-            if (R.bVisible) AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourAIGrid::PoolChipHitBoxName(I),true);
+            if (R.bVisible) AddHitBox(Offset + V(R.X, R.Y) * S, V(R.W, R.H) * S, TourAIGrid::PoolChipHitBoxName(I), true);
         }
         for (int32 A = 0; A < TourAIGrid::ActionCount; ++A)
         {
             const FTourHudRect R = TourAIGrid::ComputeActionButtonRectSlate(TourAIGrid::EAction(A));
-            if (R.bVisible) AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourAIGrid::ActionHitBoxName(TourAIGrid::EAction(A)),true);
+            if (R.bVisible) AddHitBox(Offset + V(R.X, R.Y) * S, V(R.W, R.H) * S, TourAIGrid::ActionHitBoxName(TourAIGrid::EAction(A)), true);
         }
-        const int32 ActiveAi = EffectiveAICount(Car->Menu);
-        for (int32 I = 0; I < ActiveAi; ++I)
+        for (int32 I = 0; I < TourMenu::MaxGridCars; ++I)
         {
             const FTourHudRect PrevR = TourAIGrid::ComputeSlotPrevRectSlate(I);
             const FTourHudRect CentR = TourAIGrid::ComputeSlotCenterRectSlate(I);
             const FTourHudRect NextR = TourAIGrid::ComputeSlotNextRectSlate(I);
-            if (PrevR.bVisible) AddHitBox(Offset+V(PrevR.X,PrevR.Y)*S,V(PrevR.W,PrevR.H)*S,TourAIGrid::SlotPrevHitBoxName(I),true);
-            if (CentR.bVisible) AddHitBox(Offset+V(CentR.X,CentR.Y)*S,V(CentR.W,CentR.H)*S,TourAIGrid::SlotCenterHitBoxName(I),true);
-            if (NextR.bVisible) AddHitBox(Offset+V(NextR.X,NextR.Y)*S,V(NextR.W,NextR.H)*S,TourAIGrid::SlotNextHitBoxName(I),true);
+            if (PrevR.bVisible) AddHitBox(Offset + V(PrevR.X, PrevR.Y) * S, V(PrevR.W, PrevR.H) * S, TourAIGrid::SlotPrevHitBoxName(I), true);
+            if (CentR.bVisible) AddHitBox(Offset + V(CentR.X, CentR.Y) * S, V(CentR.W, CentR.H) * S, TourAIGrid::SlotCenterHitBoxName(I), true);
+            if (NextR.bVisible) AddHitBox(Offset + V(NextR.X, NextR.Y) * S, V(NextR.W, NextR.H) * S, TourAIGrid::SlotNextHitBoxName(I), true);
 
             const FTourHudRect PPrevR = TourAIGrid::ComputeSlotPersPrevRectSlate(I);
             const FTourHudRect PCentR = TourAIGrid::ComputeSlotPersCenterRectSlate(I);
             const FTourHudRect PNextR = TourAIGrid::ComputeSlotPersNextRectSlate(I);
-            if (PPrevR.bVisible) AddHitBox(Offset+V(PPrevR.X,PPrevR.Y)*S,V(PPrevR.W,PPrevR.H)*S,TourAIGrid::SlotPersPrevHitBoxName(I),true);
-            if (PCentR.bVisible) AddHitBox(Offset+V(PCentR.X,PCentR.Y)*S,V(PCentR.W,PCentR.H)*S,TourAIGrid::SlotPersCenterHitBoxName(I),true);
-            if (PNextR.bVisible) AddHitBox(Offset+V(PNextR.X,PNextR.Y)*S,V(PNextR.W,PNextR.H)*S,TourAIGrid::SlotPersNextHitBoxName(I),true);
+            if (PPrevR.bVisible) AddHitBox(Offset + V(PPrevR.X, PPrevR.Y) * S, V(PPrevR.W, PPrevR.H) * S, TourAIGrid::SlotPersPrevHitBoxName(I), true);
+            if (PCentR.bVisible) AddHitBox(Offset + V(PCentR.X, PCentR.Y) * S, V(PCentR.W, PCentR.H) * S, TourAIGrid::SlotPersCenterHitBoxName(I), true);
+            if (PNextR.bVisible) AddHitBox(Offset + V(PNextR.X, PNextR.Y) * S, V(PNextR.W, PNextR.H) * S, TourAIGrid::SlotPersNextHitBoxName(I), true);
         }
         const FTourHudRect InspPrevR = TourAIGrid::ComputeInspectorPresetPrevRectSlate();
         const FTourHudRect InspNextR = TourAIGrid::ComputeInspectorPresetNextRectSlate();
         const FTourHudRect InspResetR = TourAIGrid::ComputeInspectorResetRectSlate();
-        if (InspPrevR.bVisible) AddHitBox(Offset+V(InspPrevR.X,InspPrevR.Y)*S,V(InspPrevR.W,InspPrevR.H)*S,TourAIGrid::InspectorPresetPrevHitBoxName(),true);
-        if (InspNextR.bVisible) AddHitBox(Offset+V(InspNextR.X,InspNextR.Y)*S,V(InspNextR.W,InspNextR.H)*S,TourAIGrid::InspectorPresetNextHitBoxName(),true);
-        if (InspResetR.bVisible) AddHitBox(Offset+V(InspResetR.X,InspResetR.Y)*S,V(InspResetR.W,InspResetR.H)*S,TourAIGrid::InspectorResetHitBoxName(),true);
+        if (InspPrevR.bVisible) AddHitBox(Offset + V(InspPrevR.X, InspPrevR.Y) * S, V(InspPrevR.W, InspPrevR.H) * S, TourAIGrid::InspectorPresetPrevHitBoxName(), true);
+        if (InspNextR.bVisible) AddHitBox(Offset + V(InspNextR.X, InspNextR.Y) * S, V(InspNextR.W, InspNextR.H) * S, TourAIGrid::InspectorPresetNextHitBoxName(), true);
+        if (InspResetR.bVisible) AddHitBox(Offset + V(InspResetR.X, InspResetR.Y) * S, V(InspResetR.W, InspResetR.H) * S, TourAIGrid::InspectorResetHitBoxName(), true);
         for (int32 A = 0; A < TourAiRadar::AxisCount; ++A)
         {
             const FTourHudRect MinR = TourAIGrid::ComputeInspectorAxisMinusRectSlate(A);
             const FTourHudRect PlsR = TourAIGrid::ComputeInspectorAxisPlusRectSlate(A);
-            if (MinR.bVisible) AddHitBox(Offset+V(MinR.X,MinR.Y)*S,V(MinR.W,MinR.H)*S,TourAIGrid::InspectorAxisMinusHitBoxName(A),true);
-            if (PlsR.bVisible) AddHitBox(Offset+V(PlsR.X,PlsR.Y)*S,V(PlsR.W,PlsR.H)*S,TourAIGrid::InspectorAxisPlusHitBoxName(A),true);
+            if (MinR.bVisible) AddHitBox(Offset + V(MinR.X, MinR.Y) * S, V(MinR.W, MinR.H) * S, TourAIGrid::InspectorAxisMinusHitBoxName(A), true);
+            if (PlsR.bVisible) AddHitBox(Offset + V(PlsR.X, PlsR.Y) * S, V(PlsR.W, PlsR.H) * S, TourAIGrid::InspectorAxisPlusHitBoxName(A), true);
         }
         return;
     }
+
+    EmitLeftRailHits();
     const bool bNoAi = EffectiveAICount(Car->Menu) == 0;
     const bool bFiniteLaps = UsesFiniteLaps(Car->Menu.RaceMode);
-    Hit("Home",470,25,140,66); Hit("OpenVehicle",620,25,140,66);
-    Hit("OpenTrack",770,25,140,66); Hit("MenuSettings",920,25,140,66);
-    Hit(Home?"MenuStart":"Confirm",1216,729,324,94);
-    Hit(Home?"MenuQuit":"PageBack",1370,840,170,42);
-    if (!Garage && !bNoAi)
-    {
-        const FTourHudRect Trig = TourAIGrid::ComputeTriggerChipRectSlate(Car->MenuPage);
-        if (Trig.bVisible) Hit(TourAIGrid::TriggerHitBoxName(), Trig.X, Trig.Y, Trig.W, Trig.H);
-    }
-    if (Home)
-    {
-        Hit("ModePrev",454,729,100,94); Hit("ModeNext",554,729,100,94);
-        if (bFiniteLaps) { Hit("LessLaps",660,729,75,94); Hit("MoreLaps",735,729,75,94); }
-        Hit("LessAI",816,729,90,94); Hit("MoreAI",906,729,90,94);
-        if (!bNoAi) { Hit("DiffPrev",1002,729,94,94); Hit("DiffNext",1096,729,94,94); }
-    }
-    else if (!Garage)
-    {
-        if (bFiniteLaps) { Hit("LessLaps",568,729,96,94); Hit("MoreLaps",664,729,96,94); }
-        Hit("LessAI",770,729,104,94); Hit("MoreAI",874,729,104,94);
-        if (!bNoAi) { Hit("DiffPrev",988,729,101,94); Hit("DiffNext",1089,729,101,94); }
-    }
+    Hit(Home ? "MenuQuitFooter" : "PageBack", 1405.f, 850.f, 150.f, 36.f);
+
     if (Home || Garage)
     {
-        for (int I=0;I<GetVehicle(Car->Menu).Paints.Num();++I)
+        // Machined flat paint plaques (56x32)
+        for (int32 I = 0; I < GetVehicle(Car->Menu).Paints.Num(); ++I)
         {
             const FVector2D Ctr = TourUI::ComputePaintSwatchCenter(Garage, I);
-            Hit(FName(*FString::Printf(TEXT("MenuPaint%d"),I)), float(Ctr.X)-19.f, float(Ctr.Y)-19.f, 38.f, 38.f);
+            Hit(FName(*FString::Printf(TEXT("MenuPaint%d"), I)),
+                float(Ctr.X) - PaintPlaqueW * 0.5f, float(Ctr.Y) - PaintPlaqueH * 0.5f,
+                PaintPlaqueW, PaintPlaqueH);
+        }
+        // Vehicle < > switchers next to unboxed hero title
+        if (Vehicles().Num() > 1)
+        {
+            const auto& Veh = GetVehicle(Car->Menu);
+            const TSharedRef<FSlateFontMeasure> M = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+            const FSlateFontInfo TitleFont = TourLoc::MakeSlateFont(42.f, FName(TEXT("Bold")));
+            const float TitleW = FMath::Min(560.f, float(M->Measure(Veh.HeroTitle, TitleFont).X));
+            const float SwX = MenuA2::ContentLeftX + FMath::Clamp(TitleW + 20.f, 220.f, 520.f);
+            Hit("MenuVehiclePrev", SwX, 140.f, 34.f, 34.f);
+            Hit("MenuVehicleNext", SwX + 40.f, 140.f, 34.f, 34.f);
         }
     }
+
     if (Home)
     {
-        if (Vehicles().Num()>1) { Hit("MenuVehiclePrev",461,161,38,48); Hit("MenuVehicleNext",500,161,42,48); }
-        Hit("GarageCard",60,119,400,124);
-        const bool MultiTrack=Tracks().Num()>1;
-        const bool MultiVar=GetTrack(Car->Menu).Variations.Num()>1;
-        Hit("TrackCard",64,729,MultiTrack?314:382,MultiVar?47:94);
-        if (MultiTrack) { Hit("MenuTrackPrev",378,734,32,48); Hit("MenuTrackNext",412,734,34,48); }
-        if (MultiVar) { Hit("MenuVariationPrev",170,777,94,42); Hit("MenuVariationNext",265,777,94,42); }
+        Hit("GarageCard", MenuA2::ContentLeftX, 108.f, 320.f, 108.f);
+        // Right session column: Circuit preview block + < > track steppers
+        Hit("TrackCard", 1158.f, 104.f, 315.f, 212.f);
+        if (Tracks().Num() > 1)
+        {
+            Hit("MenuTrackPrev", 1481.f, 128.f, 34.f, 32.f);
+            Hit("MenuTrackNext", 1521.f, 128.f, 34.f, 32.f);
+        }
+        // 3-segment Session Mode bar
+        const float SegW = (397.f - 12.f) / 3.f;
+        for (int32 I = 0; I < 3; ++I)
+        {
+            Hit(FName(*FString::Printf(TEXT("RaceMode%d"), I)), 1162.f + float(I) * (SegW + 2.f), 334.f, SegW, 46.f);
+        }
+        // Laps, AI Count, Difficulty, AI Lineup link, Start CTA
+        if (bFiniteLaps) { Hit("LessLaps", 1369.f, 407.f, 93.f, 38.f); Hit("MoreLaps", 1462.f, 407.f, 93.f, 38.f); }
+        Hit("LessAI", 1369.f, 463.f, 93.f, 38.f);
+        Hit("MoreAI", 1462.f, 463.f, 93.f, 38.f);
+        if (!bNoAi) { Hit("DiffPrev", 1369.f, 519.f, 93.f, 38.f); Hit("DiffNext", 1462.f, 519.f, 93.f, 38.f); }
+        Hit("HomeAILineupRow", 1158.f, 566.f, 397.f, 56.f);
+        Hit("MenuStart", 1158.f, 746.f, 397.f, 74.f);
     }
     else if (Garage)
     {
-        const int32 NumVeh=Vehicles().Num();
-        for (int32 I=0;I<NumVeh;++I)
+        const int32 NumVeh = Vehicles().Num();
+        for (int32 I = 0; I < NumVeh; ++I)
         {
-            const TourUI::FGarageCardRect Card=TourUI::ComputeGarageCardLayout(NumVeh,Car->Menu.Vehicle,I);
+            const TourUI::FGarageCardRect Card = TourUI::ComputeGarageCardLayout(NumVeh, Car->Menu.Vehicle, I);
             if (!Card.bVisible) continue;
-            Hit(FName(*FString::Printf(TEXT("VehicleCard%d"),I)),Card.X,Card.Y,Card.W,Card.H);
+            Hit(FName(*FString::Printf(TEXT("VehicleCard%d"), I)), Card.X, Card.Y, Card.W, Card.H);
         }
-        Hit("Details",526,840,198,42);
+        Hit("Confirm", 1315.f, 660.f, 240.f, 54.f);
+        if (Car->bMenuDetails)
+            Hit("Details", 1401.f, 598.f, 130.f, 32.f);
+        else
+            Hit("Details", 1344.f, 110.f, 211.f, 38.f);
     }
-    else
+    else // CIRCUIT
     {
-        if (Tracks().Num()>1) { Hit("MenuTrackPrev",461,166,38,48); Hit("MenuTrackNext",500,166,42,48); }
-        for (int I=0;I<int(EMapView::Count);++I)
-            Hit(FName(*FString::Printf(TEXT("View%d"),I)),1202.f+111.f*I,478.f,104.f,30.f);
-        for (int I=0;I<3;++I)
-            Hit(FName(*FString::Printf(TEXT("RaceMode%d"),I)),72+163*I,741,156,70);
-        Hit("Details",526,840,218,42);
-        Hit("CycleView",752,840,136,42);
+        const int32 NumTracks = Tracks().Num();
+        const float TabW = (NumTracks <= 3) ? 142.f : 126.f;
+        for (int32 I = 0; I < NumTracks; ++I)
+        {
+            Hit(FName(*FString::Printf(TEXT("TrackTab%d"), I)), MenuA2::ContentLeftX + float(I) * (TabW + 6.f), 124.f, TabW, 38.f);
+        }
+        Hit("CycleView", MenuA2::ContentLeftX, 774.f, 46.f, 46.f);
+        for (int32 I = 0; I < int32(EMapView::Count); ++I)
+        {
+            Hit(FName(*FString::Printf(TEXT("View%d"), I)), MenuA2::ContentLeftX + 54.f + float(I) * 164.f, 774.f, 158.f, 46.f);
+        }
+        Hit("Details", 1179.f, 774.f, 166.f, 46.f);
+        if (Car->bMenuDetails)
+        {
+            Hit("DetailsClose", 1401.f, 718.f, 130.f, 30.f);
+        }
+        Hit("Confirm", 1355.f, 774.f, 200.f, 46.f);
     }
 }
 
-bool ATourDisplay::HandleSettingsClick(ATourDriver& Car,APlayerController* PC)
+bool ATourDisplay::HandleSettingsClick(ATourDriver& Car, APlayerController* PC)
 {
     using namespace TourUI;
     using namespace TourSettings;
-    float X,Y;
-    int W,H;
-    PC->GetViewportSize(W,H);
-    if (!PC->GetMousePosition(X,Y) || !W || !H) return false;
-    const float S=FMath::Min(W/1600.f,H/900.f);
-    X=(X-W*.5f)/S+800;
-    Y=(Y-H*.5f)/S+450;
-    auto& M=Car.SettingsMenu;
-    const bool IsCredits=M.Category==int(ECategory::Credits);
-    if (SettingsBackBtn.Contains(V(X,Y))) { Car.CloseSettings(); return false; }
-    if (!IsCredits && ResetBtn.Contains(V(X,Y))) { Car.StageResetSettingsDefaults(); return false; }
-    if (!IsCredits && M.bDirty && ApplyBtn.Contains(V(X,Y))) { Car.SaveAndApplySettings(); return false; }
-    if (Y>=25 && Y<=91 && Car.IsInMenu())
+    float X, Y;
+    int W, H;
+    PC->GetViewportSize(W, H);
+    if (!PC->GetMousePosition(X, Y) || !W || !H) return false;
+    const float S = FMath::Min(W / 1600.f, H / 900.f);
+    X = (X - W * .5f) / S + 800.f;
+    Y = (Y - H * .5f) / S + 450.f;
+    const V Pt(X, Y);
+
+    auto& M = Car.SettingsMenu;
+    const bool bInMenu = Car.IsInMenu();
+    const bool IsCredits = (M.Category == int(ECategory::Credits));
+    const FArea WS = SettingsWorkspaceArea(bInMenu);
+    const FArea RB = SettingsResetBtnArea(bInMenu);
+    const FArea AB = SettingsApplyBtnArea(bInMenu);
+    const FArea BackR{WS.X + WS.W - 146.f, 852.f, 146.f, 32.f};
+
+    if (BackR.Contains(Pt)) { Car.CloseSettings(); return false; }
+    if (!IsCredits && RB.Contains(Pt)) { Car.StageResetSettingsDefaults(); return false; }
+    if (!IsCredits && M.bDirty && AB.Contains(Pt)) { Car.SaveAndApplySettings(); return false; }
+
+    // Left Slim Vertical Rail click routing while Settings is open inside Main Menu!
+    if (bInMenu && X < MenuA2::RailW)
     {
-        if (X>=470 && X<610) { Car.CloseSettings(); Car.FinishMenuPage(true); return false; }
-        if (X>=620 && X<760) { Car.CloseSettings(); Car.FinishMenuPage(true); Car.OpenMenuPage(TourMenu::EPage::Vehicle); return false; }
-        if (X>=770 && X<910) { Car.CloseSettings(); Car.FinishMenuPage(true); Car.OpenMenuPage(TourMenu::EPage::Track); return false; }
-    }
-    if (Y>=226 && Y<291)
-    {
-        for (int I=0;I<CategoryCount;++I)
-            if (FMath::Abs(X-Categories[I])<112)
+        for (int32 T = 0; T < MenuA2::TopTabCount; ++T)
+        {
+            if (LeftRailTabArea(T).Contains(Pt))
             {
-                M.MoveCategory(I-M.Category);
-                M.FocusZone = (M.RowCount()>0) ? ESettingsFocusZone::Options : ESettingsFocusZone::CategoryBar;
-                break;
+                if (T != 4) Car.SwitchMenuHeaderTab(T);
+                return false;
             }
+        }
+        if (LeftRailQuitArea().Contains(Pt))
+        {
+            Car.CloseSettings();
+            Car.FinishMenuPage(true);
+            Car.OpenMenuQuitConfirm(false);
+            return false;
+        }
+    }
+
+    // Horizontal 6-Category Tab Bar
+    if (Y >= 100.f && Y < 146.f)
+    {
+        for (int32 I = 0; I < CategoryCount; ++I)
+        {
+            if (SettingsCategoryTabArea(I, bInMenu).Contains(Pt))
+            {
+                M.MoveCategory(I - M.Category);
+                M.FocusZone = (M.RowCount() > 0) ? ESettingsFocusZone::Options : ESettingsFocusZone::CategoryBar;
+                return false;
+            }
+        }
+        if (X < WS.X + 46.f) { M.MoveCategory(-1); return false; }
+        if (X > WS.X + WS.W - 46.f) { M.MoveCategory(1); return false; }
         return false;
     }
-    if (IsCredits || X<96 || X>936 || Y<315 || Y>=779) return false;
-    const int Row=FirstRow(M)+int((Y-315)/58);
-    if (Row>=M.RowCount()) return false;
-    M.FocusZone=ESettingsFocusZone::Options;
-    M.MoveSelection(Row-M.Selection);
-    const auto* Def=FindOption(M.SelectedId());
+
+    const float ListW = WS.W - 496.f - 28.f;
+    if (IsCredits || X < WS.X || X > WS.X + ListW || Y < 164.f || Y >= 164.f + float(SettingsVisibleRows) * 58.f) return false;
+    const int32 Row = FirstRow(M) + int32((Y - 164.f) / 58.f);
+    if (Row >= M.RowCount()) return false;
+    M.FocusZone = ESettingsFocusZone::Options;
+    M.MoveSelection(Row - M.Selection);
+    const auto* Def = FindOption(M.SelectedId());
     if (!Def) return false;
-    if (Def->Kind==EOptionKind::Choice || Def->Kind==EOptionKind::Slider)
+    if (Def->Kind == EOptionKind::Toggle)
     {
-        if (X>=575) Car.AdjustSettingsDraft(Def->Id,X<750?-1:1);
+        const float SegX = WS.X + ListW - 184.f - 14.f;
+        if (X >= SegX && X <= SegX + 184.f)
+        {
+            Car.AdjustSettingsDraft(Def->Id, (X < SegX + 92.f) ? -1 : 1);
+            return false;
+        }
+        return true;
+    }
+    if (Def->Kind == EOptionKind::Slider)
+    {
+        const float CtrlX = WS.X + ListW - 286.f - 14.f;
+        if (X >= CtrlX)
+        {
+            const float MidCtrl = CtrlX + 108.f;
+            Car.AdjustSettingsDraft(Def->Id, X < MidCtrl ? -1 : 1);
+            return false;
+        }
+        return false;
+    }
+    if (Def->Kind == EOptionKind::Choice)
+    {
+        const float StepX = WS.X + ListW - 248.f - 14.f;
+        if (X >= StepX)
+        {
+            Car.AdjustSettingsDraft(Def->Id, X < (StepX + 124.f) ? -1 : 1);
+            return false;
+        }
         return false;
     }
     return true;

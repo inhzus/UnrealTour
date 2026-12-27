@@ -67,17 +67,30 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
         if (BoxName == TEXT("QuitConfirmQuit")) { Car->HandleQuitConfirmChoice(true); return true; }
         return false;
     }
+    // Left Slim Vertical Rail navigation works from ALL menu pages (including AI Lineup!).
+    if (BoxName == TEXT("Home")) { Car->SwitchMenuHeaderTab(0); return true; }
+    if (BoxName == TEXT("OpenVehicle")) { Car->SwitchMenuHeaderTab(1); return true; }
+    if (BoxName == TEXT("OpenTrack")) { Car->SwitchMenuHeaderTab(2); return true; }
+    if (BoxName == TourAIGrid::TriggerHitBoxName() || BoxName == TEXT("HomeAILineupRow"))
+    {
+        Car->SwitchMenuHeaderTab(3);
+        return true;
+    }
+    if (BoxName == HitSettings) { Car->SwitchMenuHeaderTab(4); return true; }
+    if (BoxName == HitQuit || BoxName == TEXT("MenuQuitFooter"))
+    {
+        if (Car->IsAILineupOpen()) Car->CloseAILineupOverlay();
+        if (Car->MenuPage != EPage::Home) Car->FinishMenuPage(true);
+        Car->OpenMenuQuitConfirm(false);
+        return true;
+    }
+
     if (Car->IsAILineupOpen())
     {
         return TourAIGrid::HandleHitBox(*Car, BoxName);
     }
-    if (BoxName == TourAIGrid::TriggerHitBoxName())
-    {
-        Car->MenuSetFocus(EFocus::AILineup);
-        Car->OpenAILineupOverlay();
-        return true;
-    }
-    const FString Action=BoxName.ToString();
+
+    const FString Action = BoxName.ToString();
     if (Action.StartsWith(TEXT("RaceMode")))
     {
         Car->MenuSetFocus(EFocus::RaceMode);
@@ -86,8 +99,19 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     }
     if (Action.StartsWith(TEXT("VehicleCard")))
     {
-        Select(EFocus::Vehicle,FCString::Atoi(*Action.Mid(11))-Car->Menu.Vehicle);
+        Select(EFocus::Vehicle, FCString::Atoi(*Action.Mid(11)) - Car->Menu.Vehicle);
         Car->MenuSetFocus(EFocus::Vehicle);
+        return true;
+    }
+    if (Action.StartsWith(TEXT("TrackTab")))
+    {
+        const int32 TargetTrack = FCString::Atoi(*Action.Mid(8));
+        const int32 Delta = TargetTrack - Car->Menu.Track;
+        if (Delta != 0)
+        {
+            Select(EFocus::Track, Delta);
+        }
+        Car->MenuSetFocus(EFocus::Track);
         return true;
     }
     if (BoxName == TEXT("ModePrev")) { Car->MenuSetFocus(EFocus::RaceMode); Car->MenuMoveRaceMode(-1); return true; }
@@ -98,22 +122,20 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     if (BoxName == TEXT("MoreAI")) { Car->MenuSetFocus(EFocus::AICount); Car->MenuMoveAICount(1); return true; }
     if (BoxName == TEXT("DiffPrev")) { Car->MenuSetFocus(EFocus::Difficulty); Car->CycleMenuDifficulty(-1); return true; }
     if (BoxName == TEXT("DiffNext") || BoxName == TEXT("Difficulty")) { Car->MenuSetFocus(EFocus::Difficulty); Car->CycleMenuDifficulty(1); return true; }
-    if (BoxName == TEXT("Home")) { Car->FinishMenuPage(true); return true; }
-    if (BoxName == TEXT("OpenVehicle") || BoxName == TEXT("OpenTrack")) Car->FinishMenuPage(true);
-    if (BoxName == TEXT("OpenVehicle") || BoxName == TEXT("GarageCard"))
+    if (BoxName == TEXT("GarageCard"))
     {
         Car->MenuSetFocus(EFocus::Vehicle);
-        Car->OpenMenuPage(EPage::Vehicle);
+        Car->SwitchMenuHeaderTab(1);
         return true;
     }
-    if (BoxName == TEXT("OpenTrack") || BoxName == TEXT("TrackCard"))
+    if (BoxName == TEXT("TrackCard"))
     {
         Car->MenuSetFocus(EFocus::Track);
-        Car->OpenMenuPage(EPage::Track);
+        Car->SwitchMenuHeaderTab(2);
         return true;
     }
     if (BoxName == TEXT("CycleLayout")) { Select(EFocus::Variation, 1); return true; }
-    if (BoxName == TEXT("Details")) { Car->bMenuDetails = !Car->bMenuDetails; return true; }
+    if (BoxName == TEXT("Details") || BoxName == TEXT("DetailsClose")) { Car->bMenuDetails = !Car->bMenuDetails; return true; }
     if (BoxName == TEXT("Confirm")) { Car->FinishMenuPage(true); return true; }
     if (BoxName == TEXT("PageBack")) { Car->FinishMenuPage(false); return true; }
     if (Car->MenuPage == EPage::Track)
@@ -139,18 +161,6 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     {
         Car->MenuSetFocus(TourMenu::EFocus::Start);
         Car->MenuActivate();
-        return true;
-    }
-    if (BoxName == HitSettings)
-    {
-        Car->MenuSetFocus(TourMenu::EFocus::Settings);
-        Car->MenuOpenSettings();
-        return true;
-    }
-    if (BoxName == HitQuit)
-    {
-        Car->MenuSetFocus(TourMenu::EFocus::Quit);
-        Car->MenuQuit();
         return true;
     }
     if (BoxName == HitVehiclePrev) { Select(TourMenu::EFocus::Vehicle, -1); return true; }

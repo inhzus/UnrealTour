@@ -139,7 +139,7 @@ namespace TourMinimapCacheInternal
         {
             const auto& Desc = TourTrackRegistry::ById(TrackId);
             const float MapW = bCircuitCard ? W * 0.86f : W;
-            const FVector2D Origin(bCircuitCard ? X - 2.f : X, bCircuitCard ? Y + 5.f : Y);
+            const FVector2D Origin(X, Y);
 
             const int32 Split1 = FMath::Clamp(int32(FMath::RoundToInt(Sector1Frac * Count)), 2, Count - 3);
             const double Sector2Frac = Desc.SectorFractions[1] > Sector1Frac
@@ -287,122 +287,143 @@ namespace TourMinimapCacheInternal
 namespace TourUI
 {
 void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* Others,
-                 TourTrackRegistry::ETourCircuitId TrackId,double Sector1Frac) const
+                 TourTrackRegistry::ETourCircuitId TrackId,double Sector1Frac,
+                 const FMenuMapCameraFrustum* CameraFrustum) const
 {
     const auto& P=TourMenu::DiagramPoints(TrackId);
     const int32 Count=P.Num();
     if (Count<4) return;
 
-    const auto& Desc=TourTrackRegistry::ById(TrackId);
-    const bool bCircuitCard=(W>200.f && Others==nullptr && Progress<=0.);
+    const bool bCircuitCard=(W>195.f && Others==nullptr && Progress<=0.);
     const float MapW=bCircuitCard ? W*0.86f : W;
-    const V Origin(bCircuitCard ? X-2.f : X, bCircuitCard ? Y+5.f : Y);
+    const V Origin(bCircuitCard ? X : X, bCircuitCard ? Y : Y);
 
     const TourMinimapCacheInternal::FCachedMapPolylines& Cached =
         TourMinimapCacheInternal::GetCachedMapPolylines(TrackId, X, Y, W, Sector1Frac, bCircuitCard);
     if (Cached.ClosedLoop.Num() < 4) return;
 
-    const float Stroke=bCircuitCard ? 4.2f : (W>150.f ? 3.4f : 2.3f);
-    const float Casing=bCircuitCard ? Stroke+4.8f : (W>150.f ? Stroke+3.6f : Stroke+2.6f);
-    const C CasingColor=RGB(0x050b14,.95f);
-    const C ShoulderColor=RGB(0x2b3a4f,.92f);
-    const C Cyan=RGB(0x38bdf8);
+    const float Stroke=bCircuitCard ? 3.2f : (W>150.f ? 2.8f : 2.3f);
+    const float Casing=Stroke+3.2f;
+    const C CasingColor=RGB(0x070a10,.92f);
 
-    // Subtle technical header inside the dedicated 4K Circuit Layout card.
-    if (bCircuitCard)
-    {
-        Text(X-148.f,Y-108.f,TourLoc::Pick(TEXT("CIRCUIT LAYOUT"),TEXT("\u8D5B\u9053\u5E03\u5C40")),10,Lime,150);
-        TourMenu::FTrackEntry DirEntry;
-        DirEntry.CircuitId = TrackId;
-        DirEntry.Direction = (Desc.Direction && *Desc.Direction) ? FString(Desc.Direction) : FString(TEXT("Clockwise"));
-        const FString DirTag = TourLoc::IsChinese()
-            ? TourMenu::LocalizedTrackDirection(DirEntry)
-            : DirEntry.Direction.ToUpper();
-        Text(X+148.f-68.f,Y-108.f,DirTag,9,Mist,72);
-    }
-
-    // Pass 1: High-contrast dark backing casing so the circuit ribbon pops off frosted glass.
+    // Pass 1: High-contrast dark backing casing.
     Path(TArray<V>(Cached.ClosedLoop),CasingColor,Casing,0);
-    if (W>150.f)
-    {
-        Path(TArray<V>(Cached.ClosedLoop),ShoulderColor,Stroke+1.8f,0);
-    }
 
     const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
     const int32 BridgeDepthBias = bHasBridge ? 2 : 0;
 
-    // Pass 2: Bold DPI-scaled track ribbon (3-sector color coding on Circuit card; crisp high-contrast on mini/HUD).
+    // Pass 2: Scheme A2 3-sector color coding (S1 #E05A3A, S2 #ECEAE4, S3 #5AA9E6).
+    Path(TArray<V>(Cached.Sector1),MenuA2::Sector1,Stroke,1);
+    Path(TArray<V>(Cached.Sector2),MenuA2::Sector2,Stroke,1);
+    Path(TArray<V>(Cached.Sector3),MenuA2::Sector3,Stroke,1);
+
+    if (bHasBridge)
+    {
+        const C OverpassCol = (Cached.OverpassSectorIndex == 0) ? MenuA2::Sector1
+            : ((Cached.OverpassSectorIndex == 1) ? MenuA2::Sector2 : MenuA2::Sector3);
+        Path(TArray<V>(Cached.OverpassBridgeSegment),CasingColor,Casing+2.0f,2);
+        Path(TArray<V>(Cached.OverpassBridgeSegment),OverpassCol,Stroke,3);
+    }
+
     if (bCircuitCard)
     {
-        Path(TArray<V>(Cached.Sector1),Lime,Stroke,1);
-        Path(TArray<V>(Cached.Sector2),Amber,Stroke,1);
-        Path(TArray<V>(Cached.Sector3),Cyan,Stroke,1);
-
-        if (bHasBridge)
-        {
-            const C OverpassCol = (Cached.OverpassSectorIndex == 0) ? Lime : ((Cached.OverpassSectorIndex == 1) ? Amber : Cyan);
-            Path(TArray<V>(Cached.OverpassBridgeSegment),CasingColor,Casing+2.5f,2);
-            Path(TArray<V>(Cached.OverpassBridgeSegment),OverpassCol,Stroke,3);
-        }
-
         // Crisp sector split gate ticks perpendicular to the surveyed centerline.
         auto EmitTick=[&](const V& A,const V& B,float Thick,C Color)
         {
-            Path({A,B},CasingColor,Thick+2.4f,1+BridgeDepthBias);
+            Path({A,B},CasingColor,Thick+2.0f,1+BridgeDepthBias);
             Path({A,B},Color,Thick,2+BridgeDepthBias);
         };
-        EmitTick(Cached.Tick1A,Cached.Tick1B,2.2f,Paper);
-        EmitTick(Cached.Tick2A,Cached.Tick2B,2.2f,Paper);
-        EmitTick(Cached.TickStartA,Cached.TickStartB,2.8f,Paper);
+        EmitTick(Cached.Tick1A,Cached.Tick1B,1.8f,MenuA2::InkPrimary);
+        EmitTick(Cached.Tick2A,Cached.Tick2B,1.8f,MenuA2::InkPrimary);
+        EmitTick(Cached.TickStartA,Cached.TickStartB,2.4f,MenuA2::InkPrimary);
 
-        // Subtle direction chevron just past the Start/Finish line.
         if (Cached.StartChevron.Num()==3)
         {
-            Path(TArray<V>(Cached.StartChevron),Lime,2.0f,2+BridgeDepthBias);
-        }
-
-        // Surveyed corner callouts (cleanly offset outside the circuit ribbon).
-        for (const TourMenu::FDiagramLandmark& Lm : TourMenu::DiagramLandmarks(TrackId))
-        {
-            const V Pos=Origin+Lm.NormPos*MapW+Lm.Offset;
-            Text(Pos.X,Pos.Y,Lm.Label,Lm.bHighlight?9:8,Lm.bHighlight?Lime:Mist,76,true);
-        }
-
-        // Compact 3-sector legend nestled cleanly above the footer divider.
-        const float LegY=Y+109.f;
-        struct FLegItem { float LX; const TCHAR* Name; C Col; };
-        const FLegItem Leg[]={{X+14.f,TEXT("S1"),Lime},{X+62.f,TEXT("S2"),Amber},{X+110.f,TEXT("S3"),Cyan}};
-        for (const FLegItem& Item : Leg)
-        {
-            Box(Item.LX-13.f,LegY-2.f,10.f,4.f,Item.Col,2,2+BridgeDepthBias);
-            Text(Item.LX+1.f,LegY,Item.Name,8,Mist,24);
-        }
-    }
-    else
-    {
-        Path(TArray<V>(Cached.ClosedLoop),Paper,Stroke,1);
-        Path(TArray<V>(Cached.Sector1),Lime,Stroke+0.35f,1);
-        if (bHasBridge)
-        {
-            Path(TArray<V>(Cached.OverpassBridgeSegment),CasingColor,Casing+2.5f,2);
-            Path(TArray<V>(Cached.OverpassBridgeSegment),Paper,Stroke,3);
+            Path(TArray<V>(Cached.StartChevron),MenuA2::Brass,1.8f,2+BridgeDepthBias);
         }
     }
 
-    // Start/Finish or live player/AI position markers (O(1) lookup on dense surveyed points).
+    // Start/Finish marker dot (subtle brass/ceramic on menu maps).
     const V Dot=Origin+P[FMath::Clamp(int32(Progress*Count),0,Count-1)]*MapW;
     if (Others)
     {
         for (double Op : *Others)
         {
             const V OpDot=Origin+P[FMath::Clamp(int32(Op*Count),0,Count-1)]*MapW;
-            Box(OpDot.X-4.5f,OpDot.Y-4.5f,9.f,9.f,Ink,4,2+BridgeDepthBias);
-            Box(OpDot.X-2.8f,OpDot.Y-2.8f,5.6f,5.6f,Mist,3,3+BridgeDepthBias);
+            Box(OpDot.X-4.f,OpDot.Y-4.f,8.f,8.f,MenuA2::Obsidian,4,2+BridgeDepthBias);
+            Box(OpDot.X-2.5f,OpDot.Y-2.5f,5.f,5.f,MenuA2::InkSub,3,3+BridgeDepthBias);
         }
     }
-    const float DotR=bCircuitCard ? 5.5f : (W>150.f ? 5.5f : 5.f);
-    Box(Dot.X-DotR-1.8f,Dot.Y-DotR-1.8f,(DotR+1.8f)*2.f,(DotR+1.8f)*2.f,Ink,int(DotR+2.f),2+BridgeDepthBias);
-    Box(Dot.X-DotR,Dot.Y-DotR,DotR*2.f,DotR*2.f,Lime,int(DotR),3+BridgeDepthBias);
+    const float DotR=bCircuitCard ? 3.5f : 3.0f;
+    CircleFill(Dot.X, Dot.Y, DotR + 1.4f, MenuA2::Obsidian, 2 + BridgeDepthBias);
+    CircleFill(Dot.X, Dot.Y, DotR, MenuA2::Brass, 3 + BridgeDepthBias);
+
+    // Optional live camera frustum wedge overlay (Scheme A2 Orbit & Trackside Circuit views).
+    if (CameraFrustum && CameraFrustum->bValid)
+    {
+        FVector2D EyeNorm, TargetNorm;
+        if (TourMenu::DiagramWorldToNorm(TrackId, CameraFrustum->EyeWorldXY, EyeNorm) &&
+            TourMenu::DiagramWorldToNorm(TrackId, CameraFrustum->TargetWorldXY, TargetNorm))
+        {
+            const V EyeS = Origin + EyeNorm * MapW;
+            const V TgtS = Origin + TargetNorm * MapW;
+            // Clamp camera origin gracefully inside the diagram box if camera stands slightly outside track bounds.
+            const float HalfBoxX = W * 0.46f;
+            const float HalfBoxY = W * 0.34f;
+            const V ClampedEye(
+                FMath::Clamp(EyeS.X, double(X - HalfBoxX), double(X + HalfBoxX)),
+                FMath::Clamp(EyeS.Y, double(Y - HalfBoxY), double(Y + HalfBoxY)));
+            V Dir = (TgtS - ClampedEye);
+            if (Dir.SizeSquared() < 4.0) Dir = V(1.0, 0.0);
+            else Dir.Normalize();
+
+            const float ConeLen = FMath::Clamp(float(FVector2D::Distance(ClampedEye, TgtS)) * 0.96f, 38.f, W * 0.42f);
+            const float HalfAng = FMath::DegreesToRadians(FMath::Clamp(CameraFrustum->FovDeg * 0.50f, 18.f, 36.f));
+            auto RotateVec = [](const V& In, float Rad) -> V
+            {
+                const float Ca = FMath::Cos(Rad), Sa = FMath::Sin(Rad);
+                return V(In.X * Ca - In.Y * Sa, In.X * Sa + In.Y * Ca);
+            };
+            const V LeftRay = ClampedEye + RotateVec(Dir, -HalfAng) * ConeLen;
+            const V RightRay = ClampedEye + RotateVec(Dir, +HalfAng) * ConeLen;
+
+            // Translucent Crimson frustum triangle fan via Slate MakeCustomVerts.
+            if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+            {
+                const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+                const FSlateResourceHandle ResHandle = WhiteBrush
+                    ? FSlateApplication::Get().GetRenderer()->GetResourceHandle(*WhiteBrush)
+                    : FSlateResourceHandle();
+                const FSlateRenderTransform& RenderTx = Geo.GetAccumulatedRenderTransform();
+                const FColor TipCol = ScaleAlpha(MenuA2::CrimsonHi, 0.56f).ToFColor(true);
+                const FColor FarCol = ScaleAlpha(MenuA2::CrimsonHi, 0.12f).ToFColor(true);
+                TArray<FSlateVertex> Verts;
+                Verts.Reserve(5);
+                Verts.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(RenderTx, FVector2f(float(ClampedEye.X), float(ClampedEye.Y)), FVector2f(0.5f, 0.5f), TipCol));
+                constexpr int32 ArcSegs = 3;
+                for (int32 SIdx = 0; SIdx <= ArcSegs; ++SIdx)
+                {
+                    const float Ang = FMath::Lerp(-HalfAng, +HalfAng, float(SIdx) / float(ArcSegs));
+                    const V Pt = ClampedEye + RotateVec(Dir, Ang) * ConeLen;
+                    Verts.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(RenderTx, FVector2f(float(Pt.X), float(Pt.Y)), FVector2f(0.5f, 0.5f), FarCol));
+                }
+                TArray<SlateIndex> Indices;
+                for (int32 SIdx = 0; SIdx < ArcSegs; ++SIdx)
+                {
+                    Indices.Add(0);
+                    Indices.Add(SlateIndex(1 + SIdx));
+                    Indices.Add(SlateIndex(2 + SIdx));
+                }
+                FSlateDrawElement::MakeCustomVerts(List, Z + 4 + BridgeDepthBias, ResHandle, Verts, Indices, nullptr, 0, 0);
+            }
+
+            // Crisp frustum boundary rays + camera position beacon.
+            Path({LeftRay, ClampedEye, RightRay}, ScaleAlpha(MenuA2::CrimsonHi, 0.92f), 1.6f, 5 + BridgeDepthBias);
+            CircleFill(float(ClampedEye.X), float(ClampedEye.Y), 5.2f, MenuA2::Obsidian, 5 + BridgeDepthBias);
+            CircleFill(float(ClampedEye.X), float(ClampedEye.Y), 3.6f, MenuA2::CrimsonHi, 6 + BridgeDepthBias);
+            CircleFill(float(ClampedEye.X), float(ClampedEye.Y), 1.5f, MenuA2::InkPrimary, 7 + BridgeDepthBias);
+        }
+    }
 }
 
 void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const

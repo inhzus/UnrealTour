@@ -14,6 +14,8 @@ namespace TourMenu
             bool bHasOverpass = false;
             int32 OverpassFirstIdx = 0;
             int32 OverpassLastIdx = 0;
+            FVector2D WorldCenter = FVector2D::ZeroVector;
+            double WorldUniformSpan = 1.0;
         };
 
         FDiagramEntry BuildDiagramEntry(TourTrackRegistry::ETourCircuitId Id)
@@ -44,6 +46,8 @@ namespace TourMenu
             const FVector2D Center = (Min + Max) * 0.5;
             const double AspectBias = FMath::Max(1.32, Desc.MinimapAspectBias);
             const double UniformSpan = FMath::Max(SpanX, SpanY * AspectBias);
+            Out.WorldCenter = Center;
+            Out.WorldUniformSpan = UniformSpan;
 
             Out.NormPts.SetNumUninitialized(Raw.Num());
             for (int32 I = 0; I < Raw.Num(); ++I)
@@ -130,6 +134,18 @@ namespace TourMenu
         if (!E.bHasOverpass) return false;
         OutFirstIdx = E.OverpassFirstIdx;
         OutLastIdx = E.OverpassLastIdx;
+        return true;
+    }
+
+    bool DiagramWorldToNorm(TourTrackRegistry::ETourCircuitId Id, const FVector2D& WorldXY, FVector2D& OutNorm)
+    {
+        const FDiagramEntry& E = GetDiagramEntry(Id);
+        if (E.NormPts.IsEmpty() || E.WorldUniformSpan <= 1.e-3)
+        {
+            OutNorm = FVector2D::ZeroVector;
+            return false;
+        }
+        OutNorm = (WorldXY - E.WorldCenter) / E.WorldUniformSpan;
         return true;
     }
 }

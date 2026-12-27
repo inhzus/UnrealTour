@@ -29,24 +29,21 @@ namespace
 
     FString VehicleSlotLabel(const TourVehicleRegistry::FVehicleEntry& Spec)
     {
+        if (Spec.HeroTitle && *Spec.HeroTitle) return FString(Spec.HeroTitle);
         if (Spec.DisplayName && *Spec.DisplayName)
         {
             FString Name(Spec.DisplayName);
             Name.ReplaceInline(TEXT("Huracan"), TEXT("Hurac\u00E1n"));
             return Name;
         }
-        if (Spec.HeroTitle && *Spec.HeroTitle) return FString(Spec.HeroTitle);
         return FString(Spec.Id);
     }
 
     FString VehicleChipLabel(const TourVehicleRegistry::FVehicleEntry& Spec)
     {
-        if (Spec.HeroTitle && *Spec.HeroTitle)
-            return FString(Spec.HeroTitle);
-        if (Spec.HudModelLabel && *Spec.HudModelLabel)
-            return FString(Spec.HudModelLabel);
-        if (Spec.DisplayName && *Spec.DisplayName)
-            return FString(Spec.DisplayName);
+        if (Spec.HeroTitle && *Spec.HeroTitle) return FString(Spec.HeroTitle);
+        if (Spec.HudModelLabel && *Spec.HudModelLabel) return FString(Spec.HudModelLabel);
+        if (Spec.DisplayName && *Spec.DisplayName) return FString(Spec.DisplayName);
         return FString(Spec.Id);
     }
 
@@ -72,13 +69,13 @@ namespace
         GLastClickFrame = GFrameCounter;
 
         const TArray<TourVehicleRegistry::FVehicleEntry>& AllVeh = TourVehicleRegistry::All();
-        const int32 ActiveAi = TourMenu::EffectiveAICount(Car.Menu);
+        constexpr int32 TotalSlots = TourMenu::MaxGridCars;
 
         switch (Hit.Kind)
         {
         case EHitKind::OutsideScrim:
-            Car.CloseAILineupOverlay();
-            return true;
+            // Top-level page: clicking left rail tabs is handled by HUD hitboxes; ignore stray clicks.
+            return false;
 
         case EHitKind::PoolChip:
             if (AllVeh.IsValidIndex(Hit.Index))
@@ -119,7 +116,7 @@ namespace
             return false;
 
         case EHitKind::SlotRowSelect:
-            if (Hit.Index >= 0 && Hit.Index < ActiveAi)
+            if (Hit.Index >= 0 && Hit.Index < TotalSlots)
             {
                 Car.AILineupOverlay.Zone = EZone::Slots;
                 Car.AILineupOverlay.SlotIndex = Hit.Index;
@@ -128,7 +125,7 @@ namespace
             return false;
 
         case EHitKind::SlotPrev:
-            if (Hit.Index >= 0 && Hit.Index < ActiveAi)
+            if (Hit.Index >= 0 && Hit.Index < TotalSlots)
             {
                 Car.AILineupOverlay.Zone = EZone::Slots;
                 Car.AILineupOverlay.SlotIndex = Hit.Index;
@@ -140,7 +137,7 @@ namespace
 
         case EHitKind::SlotCenter:
         case EHitKind::SlotNext:
-            if (Hit.Index >= 0 && Hit.Index < ActiveAi)
+            if (Hit.Index >= 0 && Hit.Index < TotalSlots)
             {
                 Car.AILineupOverlay.Zone = EZone::Slots;
                 Car.AILineupOverlay.SlotIndex = Hit.Index;
@@ -151,7 +148,7 @@ namespace
             return false;
 
         case EHitKind::SlotPersPrev:
-            if (Hit.Index >= 0 && Hit.Index < ActiveAi)
+            if (Hit.Index >= 0 && Hit.Index < TotalSlots)
             {
                 Car.AILineupOverlay.Zone = EZone::Slots;
                 Car.AILineupOverlay.SlotIndex = Hit.Index;
@@ -165,7 +162,7 @@ namespace
 
         case EHitKind::SlotPersCenter:
         case EHitKind::SlotPersNext:
-            if (Hit.Index >= 0 && Hit.Index < ActiveAi)
+            if (Hit.Index >= 0 && Hit.Index < TotalSlots)
             {
                 Car.AILineupOverlay.Zone = EZone::Slots;
                 Car.AILineupOverlay.SlotIndex = Hit.Index;
@@ -265,7 +262,7 @@ void FOverlayState::Close()
 void FOverlayState::Clamp(int32 VehicleCount, int32 ActiveAICount)
 {
     const int32 SafeVeh = FMath::Max(1, VehicleCount);
-    const int32 SafeAi = FMath::Clamp(ActiveAICount, 1, TourMenu::MaxGridCars);
+    const int32 SafeAi = FMath::Clamp(ActiveAICount > 0 ? ActiveAICount : TourMenu::MaxGridCars, 1, TourMenu::MaxGridCars);
     PoolIndex = TourMenu::WrapIndex(PoolIndex, SafeVeh);
     ActionIndex = TourMenu::WrapIndex(ActionIndex, ActionCount);
     SlotIndex = FMath::Clamp(SlotIndex, 0, SafeAi - 1);
@@ -288,7 +285,7 @@ void FOverlayState::TogglePane(int32 VehicleCount, int32 ActiveAICount)
 void FOverlayState::MoveVertical(int32 Delta, int32 VehicleCount, int32 ActiveAICount)
 {
     if (Delta == 0) return;
-    const int32 SafeAi = FMath::Clamp(ActiveAICount, 1, TourMenu::MaxGridCars);
+    const int32 SafeAi = FMath::Clamp(ActiveAICount > 0 ? ActiveAICount : TourMenu::MaxGridCars, 1, TourMenu::MaxGridCars);
     Clamp(VehicleCount, SafeAi);
 
     if (Zone == EZone::InspectorPreset || Zone == EZone::InspectorAxes)
@@ -372,7 +369,7 @@ bool FOverlayState::MoveHorizontal(int32 Delta, TourMenu::FMenuState& Menu, int3
 {
     if (Delta == 0) return false;
     const int32 SafeVeh = FMath::Max(1, VehicleCount);
-    const int32 SafeAi = FMath::Clamp(ActiveAICount, 1, TourMenu::MaxGridCars);
+    const int32 SafeAi = FMath::Clamp(ActiveAICount > 0 ? ActiveAICount : TourMenu::MaxGridCars, 1, TourMenu::MaxGridCars);
     Clamp(SafeVeh, SafeAi);
 
     if (Zone == EZone::PoolChips)
@@ -418,7 +415,7 @@ void FOverlayState::Activate(TourMenu::FMenuState& Menu, int32 VehicleCount, int
     bOutClose = false;
     const TArray<TourVehicleRegistry::FVehicleEntry>& AllVeh = TourVehicleRegistry::All();
     const int32 SafeVeh = FMath::Max(1, VehicleCount);
-    const int32 SafeAi = FMath::Clamp(ActiveAICount, 1, TourMenu::MaxGridCars);
+    const int32 SafeAi = FMath::Clamp(ActiveAICount > 0 ? ActiveAICount : TourMenu::MaxGridCars, 1, TourMenu::MaxGridCars);
     Clamp(SafeVeh, SafeAi);
 
     if (Zone == EZone::PoolChips)
@@ -547,21 +544,12 @@ FTourHudRect ComputeCardRectSlate()
 FTourHudRect ComputePoolChipRectDesign(int32 Index, int32 VehicleCount)
 {
     if (VehicleCount <= 0 || Index < 0 || Index >= VehicleCount) return {};
-    constexpr float GapX = 12.f;
-    if (VehicleCount <= 3)
-    {
-        const float ChipW = FMath::FloorToFloat((ContentDesignW - GapX * float(VehicleCount - 1)) / float(VehicleCount));
-        const float X = ContentDesignX + float(Index) * (ChipW + GapX);
-        return FTourHudRect{X, PoolChipsDesignY, ChipW, PoolChipsDesignH, true};
-    }
-
-    const int32 Cols = FMath::DivideAndRoundUp(VehicleCount, 2);
-    const int32 Row = Index / Cols;
-    const int32 Col = Index % Cols;
-    const float ChipW = FMath::FloorToFloat((ContentDesignW - GapX * float(Cols - 1)) / float(Cols));
-    const float X = ContentDesignX + float(Col) * (ChipW + GapX);
-    const float Y = PoolChipsDesignY + float(Row) * (PoolChipsMultiRowH + PoolChipsRowGapY);
-    return FTourHudRect{X, Y, ChipW, PoolChipsMultiRowH, true};
+    constexpr float LabelReserveW = 112.f; // Left "车型池 / POOL" caption
+    constexpr float GapX = 10.f;
+    const float AvailW = CardDesignW - LabelReserveW;
+    const float ChipW = FMath::FloorToFloat((AvailW - GapX * float(VehicleCount - 1)) / float(VehicleCount));
+    const float X = CardDesignX + LabelReserveW + float(Index) * (ChipW + GapX);
+    return FTourHudRect{X, PoolChipsDesignY, ChipW, PoolChipsDesignH, true};
 }
 
 FTourHudRect ComputePoolChipRectSlate(int32 Index, int32 VehicleCount)
@@ -571,14 +559,16 @@ FTourHudRect ComputePoolChipRectSlate(int32 Index, int32 VehicleCount)
 
 FTourHudRect ComputeActionButtonRectDesign(EAction Action)
 {
+    // Header right-aligned action buttons (Random Fill | Reset All | Done)
+    const float RightEdge = CardDesignX + CardDesignW;
     switch (Action)
     {
-    case EAction::RandomFill:
-        return FTourHudRect{ContentDesignX, ActionsDesignY, 248.f, ActionsDesignH, true};
-    case EAction::ResetDefault:
-        return FTourHudRect{ContentDesignX + 260.f, ActionsDesignY, 204.f, ActionsDesignH, true};
     case EAction::Done:
-        return FTourHudRect{ContentDesignX + ContentDesignW - 166.f, ActionsDesignY, 166.f, ActionsDesignH, true};
+        return FTourHudRect{RightEdge - 154.f, ActionsDesignY, 154.f, ActionsDesignH, true};
+    case EAction::ResetDefault:
+        return FTourHudRect{RightEdge - 154.f - 10.f - 188.f, ActionsDesignY, 188.f, ActionsDesignH, true};
+    case EAction::RandomFill:
+        return FTourHudRect{RightEdge - 154.f - 10.f - 188.f - 10.f - 224.f, ActionsDesignY, 224.f, ActionsDesignH, true};
     default:
         return {};
     }
@@ -605,21 +595,21 @@ FTourHudRect ComputeSlotPrevRectDesign(int32 SlotIndex)
 {
     const FTourHudRect Row = ComputeSlotRowRectDesign(SlotIndex);
     if (!Row.bVisible) return {};
-    return FTourHudRect{StepperPrevDesignX, Row.Y + 8.f, StepperBtnDesignW, StepperBtnDesignH, true};
+    return FTourHudRect{StepperPrevDesignX, Row.Y + 16.f, StepperBtnDesignW, StepperBtnDesignH, true};
 }
 
 FTourHudRect ComputeSlotCenterRectDesign(int32 SlotIndex)
 {
     const FTourHudRect Row = ComputeSlotRowRectDesign(SlotIndex);
     if (!Row.bVisible) return {};
-    return FTourHudRect{StepperCenterDesignX, Row.Y + 8.f, StepperCenterDesignW, StepperBtnDesignH, true};
+    return FTourHudRect{StepperCenterDesignX, Row.Y + 16.f, StepperCenterDesignW, StepperBtnDesignH, true};
 }
 
 FTourHudRect ComputeSlotNextRectDesign(int32 SlotIndex)
 {
     const FTourHudRect Row = ComputeSlotRowRectDesign(SlotIndex);
     if (!Row.bVisible) return {};
-    return FTourHudRect{StepperNextDesignX, Row.Y + 8.f, StepperBtnDesignW, StepperBtnDesignH, true};
+    return FTourHudRect{StepperNextDesignX, Row.Y + 16.f, StepperBtnDesignW, StepperBtnDesignH, true};
 }
 
 FTourHudRect ComputeSlotPrevRectSlate(int32 SlotIndex) { return ToSlate(ComputeSlotPrevRectDesign(SlotIndex)); }
@@ -630,21 +620,21 @@ FTourHudRect ComputeSlotPersPrevRectDesign(int32 SlotIndex)
 {
     const FTourHudRect Row = ComputeSlotRowRectDesign(SlotIndex);
     if (!Row.bVisible) return {};
-    return FTourHudRect{PersPrevDesignX, Row.Y + 8.f, StepperBtnDesignW, StepperBtnDesignH, true};
+    return FTourHudRect{PersPrevDesignX, Row.Y + 16.f, StepperBtnDesignW, StepperBtnDesignH, true};
 }
 
 FTourHudRect ComputeSlotPersCenterRectDesign(int32 SlotIndex)
 {
     const FTourHudRect Row = ComputeSlotRowRectDesign(SlotIndex);
     if (!Row.bVisible) return {};
-    return FTourHudRect{PersCenterDesignX, Row.Y + 8.f, PersCenterDesignW, StepperBtnDesignH, true};
+    return FTourHudRect{PersCenterDesignX, Row.Y + 16.f, PersCenterDesignW, StepperBtnDesignH, true};
 }
 
 FTourHudRect ComputeSlotPersNextRectDesign(int32 SlotIndex)
 {
     const FTourHudRect Row = ComputeSlotRowRectDesign(SlotIndex);
     if (!Row.bVisible) return {};
-    return FTourHudRect{PersNextDesignX, Row.Y + 8.f, StepperBtnDesignW, StepperBtnDesignH, true};
+    return FTourHudRect{PersNextDesignX, Row.Y + 16.f, StepperBtnDesignW, StepperBtnDesignH, true};
 }
 
 FTourHudRect ComputeSlotPersPrevRectSlate(int32 SlotIndex) { return ToSlate(ComputeSlotPersPrevRectDesign(SlotIndex)); }
@@ -653,29 +643,29 @@ FTourHudRect ComputeSlotPersNextRectSlate(int32 SlotIndex) { return ToSlate(Comp
 
 FTourHudRect ComputeInspectorRadarRectDesign()
 {
-    return FTourHudRect{RightPaneDesignX, InspectorRadarY, RightPaneDesignW, InspectorRadarH, true};
+    return FTourHudRect{RightPaneDesignX + 16.f, InspectorRadarY, RightPaneDesignW - 32.f, InspectorRadarH, true};
 }
 
 FTourHudRect ComputeInspectorResetRectDesign()
 {
-    return FTourHudRect{RightPaneDesignX + RightPaneDesignW - 94.f, InspectorHeaderY + 6.f, 94.f, 30.f, true};
+    return FTourHudRect{RightPaneDesignX + RightPaneDesignW - 144.f, InspectorHeaderY + 2.f, 124.f, 34.f, true};
 }
 
 FTourHudRect ComputeInspectorResetRectSlate() { return ToSlate(ComputeInspectorResetRectDesign()); }
 
 FTourHudRect ComputeInspectorPresetPrevRectDesign()
 {
-    return FTourHudRect{RightPaneDesignX + 104.f, InspectorPresetY + 1.f, 38.f, 38.f, true};
+    return FTourHudRect{RightPaneDesignX + 132.f, InspectorPresetY + 1.f, 38.f, 38.f, true};
 }
 
 FTourHudRect ComputeInspectorPresetCenterRectDesign()
 {
-    return FTourHudRect{RightPaneDesignX + 148.f, InspectorPresetY + 1.f, 374.f, 38.f, true};
+    return FTourHudRect{RightPaneDesignX + 174.f, InspectorPresetY + 1.f, RightPaneDesignW - 236.f, 38.f, true};
 }
 
 FTourHudRect ComputeInspectorPresetNextRectDesign()
 {
-    return FTourHudRect{RightPaneDesignX + 528.f, InspectorPresetY + 1.f, 38.f, 38.f, true};
+    return FTourHudRect{RightPaneDesignX + RightPaneDesignW - 58.f, InspectorPresetY + 1.f, 38.f, 38.f, true};
 }
 
 FTourHudRect ComputeInspectorPresetPrevRectSlate() { return ToSlate(ComputeInspectorPresetPrevRectDesign()); }
@@ -685,9 +675,9 @@ FTourHudRect ComputeInspectorAxisRowRectDesign(int32 AxisIndex)
 {
     if (AxisIndex < 0 || AxisIndex >= TourAiRadar::AxisCount) return {};
     return FTourHudRect{
-        RightPaneDesignX,
+        RightPaneDesignX + 18.f,
         InspectorAxesY + float(AxisIndex) * InspectorAxisPitch,
-        RightPaneDesignW,
+        RightPaneDesignW - 36.f,
         InspectorAxisRowH,
         true
     };
@@ -697,21 +687,21 @@ FTourHudRect ComputeInspectorAxisMinusRectDesign(int32 AxisIndex)
 {
     const FTourHudRect R = ComputeInspectorAxisRowRectDesign(AxisIndex);
     if (!R.bVisible) return {};
-    return FTourHudRect{RightPaneDesignX + 160.f, R.Y + 3.f, 34.f, 30.f, true};
+    return FTourHudRect{R.X + 148.f, R.Y + 4.f, 32.f, 30.f, true};
 }
 
 FTourHudRect ComputeInspectorAxisBarRectDesign(int32 AxisIndex)
 {
     const FTourHudRect R = ComputeInspectorAxisRowRectDesign(AxisIndex);
     if (!R.bVisible) return {};
-    return FTourHudRect{RightPaneDesignX + 200.f, R.Y + 3.f, 240.f, 30.f, true};
+    return FTourHudRect{R.X + 186.f, R.Y + 4.f, 316.f, 30.f, true};
 }
 
 FTourHudRect ComputeInspectorAxisPlusRectDesign(int32 AxisIndex)
 {
     const FTourHudRect R = ComputeInspectorAxisRowRectDesign(AxisIndex);
     if (!R.bVisible) return {};
-    return FTourHudRect{RightPaneDesignX + 446.f, R.Y + 3.f, 34.f, 30.f, true};
+    return FTourHudRect{R.X + 508.f, R.Y + 4.f, 32.f, 30.f, true};
 }
 
 FTourHudRect ComputeInspectorAxisMinusRectSlate(int32 AxisIndex) { return ToSlate(ComputeInspectorAxisMinusRectDesign(AxisIndex)); }
@@ -720,11 +710,8 @@ FTourHudRect ComputeInspectorAxisPlusRectSlate(int32 AxisIndex) { return ToSlate
 
 FTourHudRect ComputeTriggerChipRectSlate(TourMenu::EPage Page)
 {
+    // Scheme A2: integrated into Home right session column (no protruding ear tab on Circuit or Garage!).
     if (Page == TourMenu::EPage::Home)
-    {
-        return FTourHudRect{816.f, 691.f, 224.f, 32.f, true};
-    }
-    if (Page == TourMenu::EPage::Track)
     {
         return FTourHudRect{
             TourMenuSafeFrame::AiTriggerChip.X,
@@ -736,7 +723,7 @@ FTourHudRect ComputeTriggerChipRectSlate(TourMenu::EPage Page)
     return {};
 }
 
-FAIGridHit HitTestSlate(float SlateX, float SlateY, int32 VehicleCount, int32 ActiveAICount)
+FAIGridHit HitTestSlate(float SlateX, float SlateY, int32 VehicleCount, int32 /*ActiveAICount*/)
 {
     FAIGridHit Out;
     const FTourHudRect Card = ComputeCardRectSlate();
@@ -766,8 +753,7 @@ FAIGridHit HitTestSlate(float SlateX, float SlateY, int32 VehicleCount, int32 Ac
         }
     }
 
-    const int32 ClampedAi = FMath::Clamp(ActiveAICount, 0, TourMenu::MaxGridCars);
-    for (int32 I = 0; I < ClampedAi; ++I)
+    for (int32 I = 0; I < TourMenu::MaxGridCars; ++I)
     {
         if (RectContains(ComputeSlotPrevRectSlate(I), SlateX, SlateY))
         {
@@ -863,10 +849,7 @@ FName TriggerHitBoxName()
     return Name;
 }
 
-FName PoolChipHitBoxName(int32 Index)
-{
-    return FName(*FString::Printf(TEXT("AILineupPool%d"), Index));
-}
+FName PoolChipHitBoxName(int32 Index) { return FName(*FString::Printf(TEXT("AILineupPool%d"), Index)); }
 
 FName ActionHitBoxName(EAction Action)
 {
@@ -932,73 +915,35 @@ bool ParseHitBoxName(FName BoxName, FAIGridHit& OutHit)
     return false;
 }
 
-const TCHAR* TriggerActionLabel()
-{
-    return TourLoc::Pick(TEXT("AI CARS"), TEXT("AI \u9635\u5BB9"));
-}
-
-const TCHAR* ModalTitleLabel()
-{
-    return TourLoc::Pick(TEXT("AI OPPONENT LINEUP"), TEXT("\u81EA\u5B9A\u4E49 AI \u9635\u5BB9"));
-}
-
+const TCHAR* TriggerActionLabel() { return TourLoc::Pick(TEXT("AI CARS"), TEXT("AI \u9635\u5BB9")); }
+const TCHAR* ModalTitleLabel() { return TourLoc::Pick(TEXT("AI OPPONENT LINEUP"), TEXT("\u81EA\u5B9A\u4E49 AI \u9635\u5BB9")); }
 const TCHAR* ModalSubtitleLabel()
 {
     return TourLoc::Pick(
         TEXT("Configure each AI opponent's car, driving archetype, and live 6-axis personality DNA"),
         TEXT("\u81EA\u5B9A\u4E49\u6BCF\u4F4D AI \u5BF9\u624B\u7684\u8F66\u578B\u3001\u9A7E\u9A76\u6027\u683C\u9884\u8BBE\u4E0E\u5B9E\u65F6\u516D\u7EF4\u96F7\u8FBE\u53C2\u6570"));
 }
-
-const TCHAR* PoolSectionHeaderLabel()
-{
-    return TourLoc::Pick(
-        TEXT("QUICK FILL  \u00B7  SELECT MODELS"),
-        TEXT("\u5FEB\u901F\u968F\u673A\u586B\u5145  \u00B7  \u52FE\u9009\u8F66\u578B\u6C60"));
-}
-
-const TCHAR* PoolSectionHintLabel()
-{
-    return TourLoc::Pick(
-        TEXT("Toggle any model to auto-fill instantly"),
-        TEXT("\u5207\u6362\u4EFB\u610F\u8F66\u578B\u5373\u523B\u5747\u8861\u968F\u673A\u586B\u5145"));
-}
-
-const TCHAR* SlotsSectionHeaderLabel()
-{
-    return TourLoc::Pick(TEXT("PER-SLOT LINEUP & PERSONALITY"), TEXT("\u9010\u8F66\u8F66\u578B\u4E0E\u6027\u683C\u8BBE\u5B9A"));
-}
-
-const TCHAR* SlotsSectionHintLabel()
-{
-    return TourLoc::Pick(
-        TEXT("Select any AI row to inspect & tune its 6-axis radar"),
-        TEXT("\u70B9\u9009\u4EFB\u610F AI \u8F66\u624B\u5373\u53EF\u5728\u53F3\u4FA7\u67E5\u770B\u5E76\u5FAE\u8C03\u516D\u7EF4\u96F7\u8FBE\u56FE"));
-}
-
-const TCHAR* InspectorPresetLabel()
-{
-    return TourLoc::Pick(TEXT("PRESET"), TEXT("\u6027\u683C\u9884\u8BBE"));
-}
-
-const TCHAR* InspectorResetLabel()
-{
-    return TourLoc::Pick(TEXT("RESET"), TEXT("\u91CD\u7F6E"));
-}
+const TCHAR* PoolSectionHeaderLabel() { return TourLoc::Pick(TEXT("VEHICLE POOL"), TEXT("\u8F66\u578B\u6C60")); }
+const TCHAR* PoolSectionHintLabel() { return TourLoc::Pick(TEXT("Toggle models to auto-fill"), TEXT("\u52FE\u9009\u8F66\u578B\u5373\u523B\u586B\u5145")); }
+const TCHAR* SlotsSectionHeaderLabel() { return TourLoc::Pick(TEXT("DRIVER LINEUP"), TEXT("\u8F66\u624B\u9635\u5BB9")); }
+const TCHAR* SlotsSectionHintLabel() { return TourLoc::Pick(TEXT("Select any row to tune radar"), TEXT("\u9009\u4E2D\u8F66\u624B\u5FAE\u8C03\u516D\u7EF4\u96F7\u8FBE")); }
+const TCHAR* InspectorPresetLabel() { return TourLoc::Pick(TEXT("ARCHETYPE"), TEXT("\u6027\u683C\u9884\u8BBE")); }
+const TCHAR* InspectorResetLabel() { return TourLoc::Pick(TEXT("RESET DRIVER"), TEXT("\u91CD\u7F6E\u8F66\u624B")); }
 
 const TCHAR* ActionButtonLabel(EAction Action)
 {
     switch (Action)
     {
     case EAction::RandomFill:   return TourLoc::Pick(TEXT("RANDOM FILL"), TEXT("\u968F\u673A\u91CD\u586B"));
-    case EAction::ResetDefault: return TourLoc::Pick(TEXT("DEFAULT"), TEXT("\u6062\u590D\u9ED8\u8BA4"));
-    case EAction::Done:         return TourLoc::Pick(TEXT("DONE"), TEXT("\u5B8C\u6210"));
+    case EAction::ResetDefault: return TourLoc::Pick(TEXT("RESET ALL"), TEXT("\u5168\u90E8\u91CD\u7F6E"));
+    case EAction::Done:         return TourLoc::Pick(TEXT("BACK TO HOME"), TEXT("\u8FD4\u56DE\u4E3B\u9875"));
     default:                    return TEXT("");
     }
 }
 
 FString FormatActiveAICountPill(int32 ActiveAICount)
 {
-    const int32 N = FMath::Clamp(ActiveAICount, 1, TourMenu::MaxGridCars);
+    const int32 N = FMath::Clamp(ActiveAICount, 0, TourMenu::MaxGridCars);
     return FString::Printf(TEXT("%d AI"), N);
 }
 
@@ -1015,49 +960,9 @@ FString FormatPoolCountCaption(int32 CheckedCount, int32 TotalCount, bool bCusto
         : FString::Printf(TEXT("POOL: %d / %d MODELS"), SafeChecked, SafeTotal);
 }
 
-void DrawTriggerChip(const TourUI::FPanel& Panel, const ATourDriver& Car)
+void DrawTriggerChip(const TourUI::FPanel&, const ATourDriver&)
 {
-    using namespace TourUI;
-    const int32 ActiveAi = TourMenu::EffectiveAICount(Car.Menu);
-    if (ActiveAi <= 0) return;
-
-    const FTourHudRect R = ComputeTriggerChipRectSlate(Car.MenuPage);
-    if (!R.bVisible) return;
-
-    const bool bFocused = (Car.Menu.Focus == int32(TourMenu::EFocus::AILineup));
-    const bool bCustomCars = Car.Menu.bUseCustomAILineup;
-    const bool bCustomDna = Car.Settings.HasCustomAiPersonalities();
-    const bool bCustomAny = bCustomCars || bCustomDna;
-    const bool bPad = TourInput::IsGamepad();
-    const FString Summary = bCustomCars
-        ? TourMenu::FormatAILineupSummary(Car.Menu)
-        : (bCustomDna ? FString(TourLoc::Pick(TEXT("DNA"), TEXT("\u6027\u683C"))) : TourMenu::FormatAILineupSummary(Car.Menu));
-
-    const C Fill = bFocused
-        ? RGB(0x162412, 0.94f)
-        : (bCustomAny ? RGB(0x0b1720, 0.92f) : RGB(0x080f19, 0.88f));
-    const C Border = bFocused
-        ? Lime
-        : (bCustomAny ? ScaleAlpha(Lime, 0.52f) : Edge);
-
-    Panel.GlassBox(R.X, R.Y, R.W, R.H, Fill, 10, Border, 2);
-
-    const float MidY = R.Y + R.H * 0.5f;
-    const ETourGlyph Glyph = bPad ? ETourGlyph::PadX : ETourGlyph::KeyG;
-    TourInput::DrawGlyphSlate(Panel, Glyph, R.X + 18.f, MidY, 0.80f, false, bFocused, 3);
-
-    const FPanel ChipTextPanel{Panel.Geo, Panel.List, Panel.Z + 2};
-    ChipTextPanel.Text(R.X + 36.f, MidY, TriggerActionLabel(), 10, bFocused ? Lime : Paper, 72.f, false, "Bold");
-
-    const float BadgeW = 94.f;
-    const float BadgeH = 22.f;
-    const float BadgeX = R.X + R.W - BadgeW - 6.f;
-    const float BadgeY = R.Y + (R.H - BadgeH) * 0.5f;
-    const C BadgeFill = bCustomAny ? ScaleAlpha(Lime, 0.16f) : RGB(0xffffff, 0.07f);
-    const C BadgeBorder = bCustomAny ? ScaleAlpha(Lime, 0.55f) : RGB(0xffffff, 0.14f);
-    Panel.StrokeBoxF(BadgeX, BadgeY, BadgeW, BadgeH, BadgeFill, 6.f, BadgeBorder, 1.f, 3);
-    const FPanel BadgePanel{Panel.Geo, Panel.List, Panel.Z + 3};
-    BadgePanel.Text(BadgeX + BadgeW * 0.5f, MidY, Summary, 10, bCustomAny ? Lime : Mist, BadgeW - 8.f, true, "Bold");
+    // Scheme A2: Retired the old floating ear chip; AI Lineup is now a top-level rail tab & integrated Home session row.
 }
 
 void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
@@ -1065,7 +970,7 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
     if (!Car.IsAILineupOpen() || Car.IsSettingsOpen()) return;
     using namespace TourUI;
 
-    constexpr int32 BaseDepth = 12;
+    constexpr int32 BaseDepth = 4;
     constexpr float K = TourHudLayout::DesignToSlate;
     const bool bZh = TourLoc::IsChinese();
     const ETourInputDevice InputDev = TourInput::GetActiveDevice();
@@ -1076,92 +981,74 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
     const FOverlayState& St = Car.AILineupOverlay;
     const TArray<TourVehicleRegistry::FVehicleEntry>& AllVeh = TourVehicleRegistry::All();
     const int32 VehCount = AllVeh.Num();
-    const int32 ActiveAi = FMath::Clamp(TourMenu::EffectiveAICount(M), 1, TourMenu::MaxGridCars);
-    const int32 InspectedSlot = FMath::Clamp(St.SlotIndex, 0, ActiveAi - 1);
+    const int32 ActiveAi = FMath::Clamp(TourMenu::EffectiveAICount(M), 0, TourMenu::MaxGridCars);
+    const int32 InspectedSlot = FMath::Clamp(St.SlotIndex, 0, TourMenu::MaxGridCars - 1);
     const uint32 EffectiveMask = TourMenu::EffectiveAIVehiclePoolMask(M);
-    const int32 CheckedCount = TourMenu::CountAIVehiclePoolModels(EffectiveMask);
 
-    // 1. Full-screen dark scrim (rgba(6, 9, 13, 0.68)) — ZERO SBackgroundBlur!
-    P.HudBox(0.f, 0.f, TourHudLayout::DesignRefW, TourHudLayout::DesignRefH, RGB(0x06090d, 0.68f), BaseDepth);
+    // 1. Opaque Matte Obsidian Workspace Backdrop (ZERO SBackgroundBlur!) + Left Slim Rail (Tab 3) + Top Brand Strip.
+    P.BoxF(0.f, 0.f, 1600.f, 900.f, MenuA2::Obsidian, 0.f, 0);
+    P.GradientBox(MenuA2::RailW, 0.f, 1600.f - MenuA2::RailW, 900.f, {
+        FSlateGradientStop(FVector2D(0.0, 0.0), RGB(0x141b27, 0.72f)),
+        FSlateGradientStop(FVector2D(0.0, 1.0), RGB(0x0a0d13, 1.0f))
+    }, Orient_Horizontal, 0.f, 1);
+    P.LeftNavRail(3, false);
+    P.TopBrandStrip(true);
 
-    // 2. Centered two-pane dark-glass modal card (1660 x 896) + 1 px hairline frame.
-    const float CX = CardDesignX;
-    const float CY = CardDesignY;
-    const float CW = CardDesignW;
-    const float CH = CardDesignH;
-    const float LeftRightEdgeX = ContentDesignX + ContentDesignW; // 1158
-    const float CardRightEdgeX = RightPaneDesignX + RightPaneDesignW; // 1762
+    // 2. Workspace Header Row (Title + Grid Active Rule Badge + Random Fill / Reset All / Back).
+    P.HudText(CardDesignX, CardDesignY + 42.f, ModalTitleLabel(), 28.f, MenuA2::InkPrimary, -1,
+        "Bold", false, BaseDepth + 2, 440.f, 18.f);
 
-    const C CardFill    = RGB(0x080e16, 0.96f);
-    const C CardTopEdge = RGB(0xffffff, 0.24f);
-    const C CardBorder  = RGB(0xffffff, 0.13f);
-    const C DividerCol  = RGB(0xffffff, 0.11f);
-    const C RowDivCol   = RGB(0xffffff, 0.06f);
+    const FString GridRuleStr = (M.RaceMode == TourMenu::ERaceMode::Spectate)
+        ? (bZh ? FString::Printf(TEXT("\u89C2\u6218  \u00B7  \u524D %d \u5E2D\u51FA\u8D5B"), ActiveAi)
+               : FString::Printf(TEXT("SPECTATE  \u00B7  %d ACTIVE"), ActiveAi))
+        : (M.RaceMode == TourMenu::ERaceMode::Race)
+            ? (bZh ? FString::Printf(TEXT("\u6B63\u8D5B  \u00B7  \u524D %d \u5E2D\u51FA\u8D5B / \u5176\u4F59\u5019\u8865"), ActiveAi)
+                   : FString::Printf(TEXT("RACE  \u00B7  %d ACTIVE / %d RESERVE"), ActiveAi, TourMenu::MaxGridCars - ActiveAi))
+            : (bZh ? FString::Printf(TEXT("\u6392\u4F4D\u8D5B  \u00B7  %d \u5E2D\u51FA\u8D5B"), ActiveAi)
+                   : FString::Printf(TEXT("QUALIFYING  \u00B7  %d ACTIVE"), ActiveAi));
 
-    FPanel::FScopedClip Clip(P, CX, CY, CW, CH);
-    P.HudBox(CX, CY, CW, CH, CardFill, BaseDepth + 1);
-    P.HudRuleH(CX, CY, CW, CardTopEdge, BaseDepth + 2);
-    P.HudRuleH(CX, CY + CH - 1.f, CW, CardBorder, BaseDepth + 2);
-    P.HudRuleV(CX, CY, CH, CardBorder, BaseDepth + 2);
-    P.HudRuleV(CX + CW - 1.f, CY, CH, CardBorder, BaseDepth + 2);
+    const float RuleX = CardDesignX + 320.f;
+    const float RuleY = CardDesignY + 18.f;
+    const float RuleW = 310.f;
+    const float RuleH = 30.f;
+    P.StrokeBoxF(RuleX * K, RuleY * K, RuleW * K, RuleH * K,
+        ScaleAlpha(MenuA2::Brass, 0.11f), 2.f, ScaleAlpha(MenuA2::Brass, 0.34f), 1.f, BaseDepth + 2);
+    P.HudText(RuleX + RuleW * 0.5f, RuleY + 21.f, GridRuleStr, 14.5f, MenuA2::Brass,
+        0, "Bold", true, BaseDepth + 3, RuleW - 14.f, 11.f);
 
-    // 3. Full-Width Header Band (Y = 92..176, H = 84 px).
-    P.HudBox(ContentDesignX, CY + 16.f, 40.f, 3.f, HudFocus, BaseDepth + 2);
-    P.HudText(ContentDesignX, CY + 50.f, ModalTitleLabel(), 26.f, HudPaper, -1,
-        bZh ? "Bold" : "BoldItalic", false, BaseDepth + 3, 620.f, 18.f);
-    P.HudText(ContentDesignX, CY + 72.f, ModalSubtitleLabel(), 12.f, HudSecondary, -1,
-        "Regular", false, BaseDepth + 3, 980.f, 10.f);
-
-    // Right-aligned header pills: Active Count ("7 AI"), Vehicle Summary, and Personality Status.
-    const float CountPillW = 86.f;
-    const float PillH = 30.f;
-    const float PillY = CY + 26.f;
-    const float CountPillX = CardRightEdgeX - CountPillW;
-    P.HudBox(CountPillX, PillY, CountPillW, PillH, ScaleAlpha(HudFocus, 0.16f), BaseDepth + 2);
-    P.HudRuleH(CountPillX, PillY, CountPillW, ScaleAlpha(HudFocus, 0.60f), BaseDepth + 3);
-    P.HudRuleH(CountPillX, PillY + PillH - 1.f, CountPillW, ScaleAlpha(HudFocus, 0.60f), BaseDepth + 3);
-    P.HudRuleV(CountPillX, PillY, PillH, ScaleAlpha(HudFocus, 0.60f), BaseDepth + 3);
-    P.HudRuleV(CountPillX + CountPillW - 1.f, PillY, PillH, ScaleAlpha(HudFocus, 0.60f), BaseDepth + 3);
-    P.HudText(CountPillX + CountPillW * 0.5f, PillY + 20.f, FormatActiveAICountPill(ActiveAi), 13.5f, HudFocus,
-        0, "Bold", true, BaseDepth + 4, CountPillW - 10.f, 10.f);
-
-    const float SumPillW = 144.f;
-    const float SumPillX = CountPillX - 10.f - SumPillW;
-    const C SumFill = M.bUseCustomAILineup ? RGB(0xffffff, 0.08f) : RGB(0xffffff, 0.04f);
-    const C SumBorder = M.bUseCustomAILineup ? RGB(0xffffff, 0.24f) : RGB(0xffffff, 0.12f);
-    P.HudBox(SumPillX, PillY, SumPillW, PillH, SumFill, BaseDepth + 2);
-    P.HudRuleH(SumPillX, PillY, SumPillW, SumBorder, BaseDepth + 3);
-    P.HudRuleH(SumPillX, PillY + PillH - 1.f, SumPillW, SumBorder, BaseDepth + 3);
-    P.HudRuleV(SumPillX, PillY, PillH, SumBorder, BaseDepth + 3);
-    P.HudRuleV(SumPillX + SumPillW - 1.f, PillY, PillH, SumBorder, BaseDepth + 3);
-    P.HudText(SumPillX + SumPillW * 0.5f, PillY + 20.f, TourMenu::FormatAILineupSummary(M), 12.f,
-        M.bUseCustomAILineup ? HudPaper : HudSecondary, 0, "Bold", false, BaseDepth + 4, SumPillW - 12.f, 9.5f);
-
-    if (S.HasCustomAiPersonalities())
+    // Header right action buttons (Random Fill | Reset All | Back to Home)
+    for (int32 A = 0; A < ActionCount; ++A)
     {
-        const float DnaPillW = 132.f;
-        const float DnaPillX = SumPillX - 10.f - DnaPillW;
-        P.HudBox(DnaPillX, PillY, DnaPillW, PillH, ScaleAlpha(HudIce, 0.14f), BaseDepth + 2);
-        P.HudRuleH(DnaPillX, PillY, DnaPillW, ScaleAlpha(HudIce, 0.55f), BaseDepth + 3);
-        P.HudRuleH(DnaPillX, PillY + PillH - 1.f, DnaPillW, ScaleAlpha(HudIce, 0.55f), BaseDepth + 3);
-        P.HudRuleV(DnaPillX, PillY, PillH, ScaleAlpha(HudIce, 0.55f), BaseDepth + 3);
-        P.HudRuleV(DnaPillX + DnaPillW - 1.f, PillY, PillH, ScaleAlpha(HudIce, 0.55f), BaseDepth + 3);
-        P.HudText(DnaPillX + DnaPillW * 0.5f, PillY + 20.f,
-            TourLoc::Pick(TEXT("DNA TUNED"), TEXT("\u6027\u683C\u5DF2\u8C03\u6574")),
-            12.f, HudIce, 0, "Bold", false, BaseDepth + 4, DnaPillW - 12.f, 9.5f);
+        const EAction Act = EAction(A);
+        const FTourHudRect BR = ComputeActionButtonRectDesign(Act);
+        const bool bFocused = (St.Zone == EZone::Actions && St.ActionIndex == A);
+        const bool bPrimary = (Act == EAction::Done);
+        const C Fill = bFocused
+            ? (bPrimary ? MenuA2::CrimsonHi : MenuA2::SurfaceActive)
+            : (bPrimary ? MenuA2::Crimson : MenuA2::Surface);
+        const C Border = bFocused ? MenuA2::InkPrimary : (bPrimary ? ScaleAlpha(MenuA2::InkPrimary, 0.20f) : MenuA2::Hairline2);
+        const C TxtCol = bPrimary ? RGB(0xffffff, 1.f) : (bFocused ? MenuA2::InkPrimary : MenuA2::InkSub);
+
+        P.StrokeBoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, Fill, 2.f, Border, bFocused ? 1.4f : 1.f, BaseDepth + 2);
+        if (Act == EAction::RandomFill)
+        {
+            const TourInput::FPromptItem It{bPad ? ETourGlyph::PadY : ETourGlyph::KeyR, ETourGlyph::Count, ActionButtonLabel(Act), false};
+            TourInput::DrawPromptStripSlate(P, MakeArrayView(&It, 1),
+                (BR.X + 10.f) * K, (BR.Y + BR.H * 0.5f) * K, (BR.W - 20.f) * K,
+                TxtCol, 12.f, 0.80f, 0.f, true, false, BaseDepth + 3);
+        }
+        else
+        {
+            P.HudText(BR.X + BR.W * 0.5f, BR.Y + 27.f, ActionButtonLabel(Act), 14.5f, TxtCol,
+                0, "Bold", false, BaseDepth + 3, BR.W - 16.f, 11.f);
+        }
     }
 
-    P.HudRuleH(CX, PoolSecDesignY, CW, DividerCol, BaseDepth + 2);
-    // Vertical pane separator between Left Pane (slots) and Right Pane (live 6-axis radar).
-    P.HudRuleV(DividerDesignX, PoolSecDesignY, FooterDesignY - PoolSecDesignY, DividerCol, BaseDepth + 2);
+    P.HudRuleH(CardDesignX, PoolSecDesignY, CardDesignW, MenuA2::Hairline, BaseDepth + 2);
 
-    // =========================================================================
-    // LEFT PANE: Quick Fill Vehicle Pool + Actions + 8 AI Slot Rows
-    // =========================================================================
-    P.HudText(ContentDesignX, PoolSecDesignY + 22.f, PoolSectionHeaderLabel(), 12.f, HudFocus, -1,
-        "Bold", false, BaseDepth + 3, 480.f, 10.f);
-    P.HudText(LeftRightEdgeX, PoolSecDesignY + 22.f, PoolSectionHintLabel(), 11.5f, HudSecondary, +1,
-        "Regular", false, BaseDepth + 3, 460.f, 9.5f);
+    // 3. 6-Car Quick-Fill Pool Strip (Single horizontal row with explicit Crimson [✓] checkboxes!)
+    P.HudText(CardDesignX, PoolChipsDesignY + 30.f, PoolSectionHeaderLabel(), 15.f, MenuA2::InkSub, -1,
+        "Bold", false, BaseDepth + 3, 104.f, 11.f);
 
     for (int32 I = 0; I < VehCount; ++I)
     {
@@ -1171,119 +1058,47 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
 
         const bool bChecked = ((EffectiveMask & (1u << I)) != 0u);
         const bool bFocused = (St.Zone == EZone::PoolChips && St.PoolIndex == I);
-        const C BrandCol = Spec.HudAccentColor;
+        const C Fill = bFocused ? MenuA2::SurfaceActive : (bChecked ? RGB(0x1b2331, 0.96f) : MenuA2::Surface);
+        const C Border = bFocused ? MenuA2::CrimsonHi : (bChecked ? RGB(0xffffff, 0.28f) : MenuA2::Hairline);
+        P.StrokeBoxF(CR.X * K, CR.Y * K, CR.W * K, CR.H * K, Fill, 2.f, Border, bFocused ? 1.5f : 1.f, BaseDepth + 2);
 
-        const C ChipFill = bFocused
-            ? ScaleAlpha(HudFocus, 0.14f)
-            : (bChecked ? RGB(0xffffff, 0.075f) : RGB(0xffffff, 0.025f));
-        const C ChipBorder = bFocused
-            ? HudFocus
-            : (bChecked ? ScaleAlpha(HudFocus, 0.50f) : RGB(0xffffff, 0.12f));
-
-        P.BoxF(CR.X * K, CR.Y * K, CR.W * K, CR.H * K, ChipFill, 8.f, BaseDepth + 2);
-        P.StrokeBoxF(CR.X * K, CR.Y * K, CR.W * K, CR.H * K, ChipFill, 8.f, ChipBorder, bFocused ? 1.8f : 1.f, BaseDepth + 2);
-
-        P.HudBox(CR.X + 8.f, CR.Y + 9.f, 4.f, CR.H - 18.f, bChecked ? BrandCol : ScaleAlpha(BrandCol, 0.40f), BaseDepth + 3);
-
-        const float CbSize = 19.f;
-        const float CbX = CR.X + 20.f;
+        // Explicit machined square checkbox: Crimson fill + crisp white checkmark when checked!
+        const float CbSize = 20.f;
+        const float CbX = CR.X + 12.f;
         const float CbY = CR.Y + (CR.H - CbSize) * 0.5f;
         if (bChecked)
         {
-            P.BoxF(CbX * K, CbY * K, CbSize * K, CbSize * K, HudFocus, 4.f, BaseDepth + 3);
+            P.BoxF(CbX * K, CbY * K, CbSize * K, CbSize * K, MenuA2::Crimson, 2.f, BaseDepth + 3);
             P.Path({
-                V((CbX + 4.0f) * K, (CbY + 10.0f) * K),
-                V((CbX + 8.0f) * K, (CbY + 13.8f) * K),
-                V((CbX + 14.8f) * K, (CbY + 5.6f) * K)
-            }, HudInk, 2.2f, BaseDepth + 4);
+                V((CbX + 4.0f) * K, (CbY + 10.5f) * K),
+                V((CbX + 8.5f) * K, (CbY + 14.5f) * K),
+                V((CbX + 15.8f) * K, (CbY + 5.8f) * K)
+            }, RGB(0xffffff, 1.f), 2.0f, BaseDepth + 4);
         }
         else
         {
-            P.StrokeBoxF(CbX * K, CbY * K, CbSize * K, CbSize * K, RGB(0x000000, 0.35f), 4.f, RGB(0xffffff, 0.32f), 1.2f, BaseDepth + 3);
+            P.StrokeBoxF(CbX * K, CbY * K, CbSize * K, CbSize * K, MenuA2::Obsidian, 2.f, RGB(0xffffff, 0.30f), 1.f, BaseDepth + 3);
         }
 
-        const float TagX = CbX + CbSize + 10.f;
-        const float TagY = CR.Y + (CR.H - 22.f) * 0.5f;
-        const float TagW = 46.f;
-        const float TagH = 22.f;
-        const FString ShortTag = (Spec.HudShortTag && *Spec.HudShortTag) ? FString(Spec.HudShortTag) : FString(Spec.Id);
-        P.HudBox(TagX, TagY, TagW, TagH, ScaleAlpha(BrandCol, bChecked ? 0.22f : 0.10f), BaseDepth + 3);
-        P.HudRuleH(TagX, TagY, TagW, ScaleAlpha(BrandCol, bChecked ? 0.55f : 0.25f), BaseDepth + 4);
-        P.HudRuleH(TagX, TagY + TagH - 1.f, TagW, ScaleAlpha(BrandCol, bChecked ? 0.55f : 0.25f), BaseDepth + 4);
-        P.HudText(TagX + TagW * 0.5f, TagY + 15.5f, ShortTag, 11.5f,
-            bChecked ? TintPaperWithAccent(BrandCol, 0.22f) : ScaleAlpha(HudSecondary, 0.72f),
-            0, "Bold", true, BaseDepth + 4, TagW - 6.f, 9.f);
-
-        const float TitleX = TagX + TagW + 10.f;
+        const float TitleX = CbX + CbSize + 10.f;
         const float TitleMaxW = FMath::Max(60.f, (CR.X + CR.W - 10.f) - TitleX);
-        P.HudText(TitleX, CR.Y + CR.H * 0.5f + 5.f, VehicleChipLabel(Spec), 14.f,
-            bChecked ? (bFocused ? HudFocus : HudPaper) : ScaleAlpha(HudSecondary, 0.65f),
-            -1, "Bold", false, BaseDepth + 4, TitleMaxW, 10.5f);
+        P.HudText(TitleX, CR.Y + 30.f, VehicleChipLabel(Spec), 15.f,
+            bChecked ? MenuA2::InkPrimary : MenuA2::InkMute, -1, "Bold", false, BaseDepth + 3, TitleMaxW, 11.f);
     }
 
-    // Quick Action Buttons Row (Y = 322..364).
-    for (int32 A = 0; A < ActionCount; ++A)
-    {
-        const EAction Act = EAction(A);
-        const FTourHudRect BR = ComputeActionButtonRectDesign(Act);
-        const bool bFocused = (St.Zone == EZone::Actions && St.ActionIndex == A);
-        const bool bPrimary = (Act == EAction::RandomFill);
+    // 4. LEFT PANE: 8 Driver Slots (Driver | Vehicle < > | Personality < > | Active / Reserve)
+    P.HudRuleH(ContentDesignX, SlotsSecDesignY + 32.f, ContentDesignW, MenuA2::Hairline, BaseDepth + 2);
+    P.HudText(ContentDesignX + 12.f, SlotsSecDesignY + 20.f, TourLoc::Pick(TEXT("DRIVER"), TEXT("\u8F66\u624B")), 13.f, MenuA2::InkMute, -1, "Bold", false, BaseDepth + 3, 180.f, 10.f);
+    P.HudText(StepperCenterDesignX + StepperCenterDesignW * 0.5f, SlotsSecDesignY + 20.f, TourLoc::Pick(TEXT("VEHICLE"), TEXT("\u8D5B\u8F66")), 13.f, MenuA2::InkMute, 0, "Bold", false, BaseDepth + 3, 180.f, 10.f);
+    P.HudText(PersCenterDesignX + PersCenterDesignW * 0.5f, SlotsSecDesignY + 20.f, TourLoc::Pick(TEXT("PERSONALITY"), TEXT("\u9A7E\u9A76\u98CE\u683C")), 13.f, MenuA2::InkMute, 0, "Bold", false, BaseDepth + 3, 180.f, 10.f);
+    P.HudText(ContentDesignX + ContentDesignW - 12.f, SlotsSecDesignY + 20.f, TourLoc::Pick(TEXT("GRID"), TEXT("\u72B6\u6001")), 13.f, MenuA2::InkMute, +1, "Bold", false, BaseDepth + 3, 100.f, 10.f);
 
-        const C BtnFill = bFocused
-            ? HudFocus
-            : (bPrimary ? ScaleAlpha(HudFocus, 0.14f) : RGB(0xffffff, 0.06f));
-        const C BtnBorder = bFocused
-            ? HudFocus
-            : (bPrimary ? ScaleAlpha(HudFocus, 0.55f) : RGB(0xffffff, 0.18f));
-        const C TextCol = bFocused ? HudInk : (bPrimary ? HudFocus : HudPaper);
-
-        P.BoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, BtnFill, 8.f, BaseDepth + 2);
-        if (!bFocused)
-        {
-            P.StrokeBoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, BtnFill, 8.f, BtnBorder, 1.1f, BaseDepth + 2);
-        }
-
-        if (Act == EAction::RandomFill || Act == EAction::Done)
-        {
-            const ETourGlyph Glyph = (Act == EAction::RandomFill)
-                ? (bPad ? ETourGlyph::PadY : ETourGlyph::KeyR)
-                : (bPad ? ETourGlyph::PadB : ETourGlyph::KeyEsc);
-            const TourInput::FPromptItem Item{Glyph, ETourGlyph::Count, ActionButtonLabel(Act), false};
-            TourInput::DrawPromptStripSlate(
-                P, MakeArrayView(&Item, 1),
-                (BR.X + 10.f) * K, (BR.Y + BR.H * 0.5f) * K, (BR.W - 20.f) * K,
-                TextCol, 12.f, bPad ? 0.86f : 0.80f, 0.f, true, bFocused, BaseDepth + 4);
-        }
-        else
-        {
-            P.HudText(BR.X + BR.W * 0.5f, BR.Y + 26.5f, ActionButtonLabel(Act), 14.f, TextCol,
-                0, "Bold", false, BaseDepth + 4, BR.W - 18.f, 10.5f);
-        }
-    }
-
-    // Pool status caption centered between DEFAULT (right=622) and DONE (left=992).
-    P.HudText(807.f, ActionsDesignY + 26.f, FormatPoolCountCaption(CheckedCount, VehCount, M.bUseCustomAILineup),
-        12.f, HudSecondary, 0, "Bold", false, BaseDepth + 3, 340.f, 9.5f);
-
-    P.HudRuleH(CX, SlotsSecDesignY, DividerDesignX - CX, DividerCol, BaseDepth + 2);
-
-    // Slots Section Header + Column Captions.
-    P.HudText(ContentDesignX, SlotsSecDesignY + 23.f, SlotsSectionHeaderLabel(), 12.f, HudFocus, -1,
-        "Bold", false, BaseDepth + 3, 380.f, 10.f);
-    P.HudText(StepperCenterDesignX + StepperCenterDesignW * 0.5f, SlotsSecDesignY + 23.f,
-        TourLoc::Pick(TEXT("VEHICLE"), TEXT("\u8F66\u578B")), 11.f, HudSecondary, 0,
-        "Bold", false, BaseDepth + 3, 140.f, 9.5f);
-    P.HudText(PersCenterDesignX + PersCenterDesignW * 0.5f, SlotsSecDesignY + 23.f,
-        TourLoc::Pick(TEXT("PERSONALITY"), TEXT("\u9A7E\u9A76\u6027\u683C")), 11.f, HudSecondary, 0,
-        "Bold", false, BaseDepth + 3, 180.f, 9.5f);
-
-    // 8 AI Slot Rows (each row has Driver Identity + Vehicle Stepper + Personality Quick-Switcher).
-    const FPanel StepArrowPanel{P.Geo, P.List, P.Z + BaseDepth + 4};
-    for (int32 I = 0; I < ActiveAi; ++I)
+    const FPanel ArrowP{P.Geo, P.List, P.Z + BaseDepth + 4};
+    for (int32 I = 0; I < TourMenu::MaxGridCars; ++I)
     {
         const FTourHudRect RR = ComputeSlotRowRectDesign(I);
         const FTourHudRect PrevR = ComputeSlotPrevRectDesign(I);
-        const FTourHudRect CenterR = ComputeSlotCenterRectDesign(I);
+        const FTourHudRect CentR = ComputeSlotCenterRectDesign(I);
         const FTourHudRect NextR = ComputeSlotNextRectDesign(I);
         const FTourHudRect PPrevR = ComputeSlotPersPrevRectDesign(I);
         const FTourHudRect PCentR = ComputeSlotPersCenterRectDesign(I);
@@ -1291,309 +1106,204 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
 
         const bool bInspected = (I == InspectedSlot);
         const bool bRowFocused = (St.Zone == EZone::Slots && bInspected);
+        const bool bActiveSlot = (I < ActiveAi);
         const ETourVehicleId SlotVehId = TourMenu::ResolveAIVehicleSlot(M, I);
         const TourVehicleRegistry::FVehicleEntry& Spec = TourVehicleRegistry::ByKind(SlotVehId);
-        const C BrandCol = Spec.HudAccentColor;
-
         const TourAI::EDriverArchetype SlotArch = S.GetEffectiveAiArchetype(I);
         const bool bSlotCustomDna = S.IsAiSlotCustomPersonality(I);
-        const TourAI::FDriverDNA SlotDNA = S.GetEffectiveAiDriverDNA(I);
-        const C ArchCol = TourAiRadar::ArchetypeAccentColor(SlotArch, bSlotCustomDna);
-        const float RowBaseY = RR.Y + 34.f;
 
-        if (bRowFocused)
+        if (bInspected)
         {
-            P.HudBox(RR.X, RR.Y, RR.W, RR.H, ScaleAlpha(HudFocus, 0.12f), BaseDepth + 2);
-            P.HudBox(RR.X, RR.Y, 3.f, RR.H, HudFocus, BaseDepth + 4);
-            P.HudRuleH(RR.X, RR.Y, RR.W, ScaleAlpha(HudFocus, 0.42f), BaseDepth + 3);
-            P.HudRuleH(RR.X, RR.Y + RR.H - 1.f, RR.W, ScaleAlpha(HudFocus, 0.42f), BaseDepth + 3);
-        }
-        else if (bInspected)
-        {
-            // Keep selected AI row clearly highlighted while user tunes DNA in the Right Pane.
-            P.HudBox(RR.X, RR.Y, RR.W, RR.H, ScaleAlpha(ArchCol, 0.10f), BaseDepth + 2);
-            P.HudBox(RR.X, RR.Y, 3.f, RR.H, ArchCol, BaseDepth + 4);
-            P.HudRuleH(RR.X, RR.Y, RR.W, ScaleAlpha(ArchCol, 0.34f), BaseDepth + 3);
-            P.HudRuleH(RR.X, RR.Y + RR.H - 1.f, RR.W, ScaleAlpha(ArchCol, 0.34f), BaseDepth + 3);
+            P.HudBox(RR.X, RR.Y, RR.W, RR.H, RGB(0x1a2230, 0.96f), BaseDepth + 2);
+            P.HudBox(RR.X, RR.Y, 4.f, RR.H, MenuA2::Crimson, BaseDepth + 4);
+            P.HudRuleH(RR.X, RR.Y + RR.H - 1.f, RR.W, MenuA2::Hairline2, BaseDepth + 3);
         }
         else
         {
-            P.HudBox(RR.X, RR.Y, RR.W, RR.H, (I % 2 == 1) ? RGB(0xffffff, 0.032f) : RGB(0xffffff, 0.018f), BaseDepth + 2);
-            P.HudRuleH(RR.X, RR.Y + RR.H - 1.f, RR.W, RowDivCol, BaseDepth + 2);
+            P.HudBox(RR.X, RR.Y, RR.W, RR.H, (I % 2 == 1) ? RGB(0xffffff, 0.025f) : RGB(0xffffff, 0.012f), BaseDepth + 2);
+            P.HudRuleH(RR.X, RR.Y + RR.H - 1.f, RR.W, RGB(0xffffff, 0.07f), BaseDepth + 2);
         }
 
-        // Slot badge ("AI 01" .. "AI 08") + Driver Name ("#27 H. Sato" / "#27 佐藤").
-        const FString SlotCode = FString::Printf(TEXT("AI %02d"), I + 1);
-        P.HudText(RR.X + 14.f, RowBaseY, SlotCode, 13.5f, bRowFocused ? HudFocus : (bInspected ? ArchCol : HudSecondary),
-            -1, "Bold", true, BaseDepth + 3, 52.f, 10.5f);
-        P.HudText(RR.X + 72.f, RowBaseY, SlotLocalizedDriverName(I), 14.f, bInspected ? HudPaper : Mist,
-            -1, bInspected ? "Bold" : "Regular", false, BaseDepth + 3, 174.f, 10.5f);
+        // Driver # and localized name
+        const float RowTextY = RR.Y + 45.f;
+        P.HudText(RR.X + 16.f, RowTextY, FString::Printf(TEXT("AI %02d"), I + 1), 14.f,
+            bActiveSlot ? MenuA2::Brass : MenuA2::InkMute, -1, "Bold", true, BaseDepth + 3, 56.f, 11.f);
+        P.HudText(RR.X + 78.f, RowTextY, SlotLocalizedDriverName(I), 16.f,
+            bActiveSlot ? MenuA2::InkPrimary : MenuA2::InkMute, -1, bInspected ? "Bold" : "Regular", false, BaseDepth + 3, 152.f, 11.5f);
 
-        // Vehicle stepper (< [TAG] Vehicle Name >)
-        const C StepBtnFill = bRowFocused ? RGB(0xffffff, 0.11f) : RGB(0xffffff, 0.055f);
-        const C StepBtnBorder = bRowFocused ? ScaleAlpha(HudFocus, 0.65f) : RGB(0xffffff, 0.16f);
-        const C StepArrowCol = bRowFocused ? HudFocus : HudPaper;
-        P.StrokeBoxF(PrevR.X * K, PrevR.Y * K, PrevR.W * K, PrevR.H * K, StepBtnFill, 6.f, StepBtnBorder, 1.f, BaseDepth + 3);
-        StepArrowPanel.Arrow((PrevR.X + PrevR.W * 0.5f) * K, (PrevR.Y + PrevR.H * 0.5f) * K, -1, StepArrowCol);
+        // Vehicle stepper (< Vehicle >)
+        const C BoxFill = MenuA2::Surface;
+        const C BoxBorder = bRowFocused ? MenuA2::CrimsonHi : MenuA2::Hairline2;
+        P.StrokeBoxF(PrevR.X * K, PrevR.Y * K, (NextR.X + NextR.W - PrevR.X) * K, PrevR.H * K, BoxFill, 2.f, BoxBorder, 1.f, BaseDepth + 3);
+        ArrowP.Arrow((PrevR.X + PrevR.W * 0.5f) * K, (PrevR.Y + PrevR.H * 0.5f) * K, -1, bRowFocused ? MenuA2::InkPrimary : MenuA2::InkSub);
+        P.HudText(CentR.X + CentR.W * 0.5f, CentR.Y + 28.f, VehicleSlotLabel(Spec), 15.f,
+            bActiveSlot ? MenuA2::InkPrimary : MenuA2::InkSub, 0, "Bold", false, BaseDepth + 4, CentR.W - 8.f, 11.f);
+        ArrowP.Arrow((NextR.X + NextR.W * 0.5f) * K, (NextR.Y + NextR.H * 0.5f) * K, 1, bRowFocused ? MenuA2::InkPrimary : MenuA2::InkSub);
 
-        const C CenterFill = RGB(0x0b131e, 0.90f);
-        const C CenterBorder = bRowFocused ? ScaleAlpha(HudFocus, 0.45f) : RGB(0xffffff, 0.12f);
-        P.StrokeBoxF(CenterR.X * K, CenterR.Y * K, CenterR.W * K, CenterR.H * K, CenterFill, 6.f, CenterBorder, 1.f, BaseDepth + 3);
-        P.HudBox(CenterR.X + 8.f, CenterR.Y + 8.f, 4.f, CenterR.H - 16.f, BrandCol, BaseDepth + 4);
+        // Personality stepper (< Archetype >)
+        P.StrokeBoxF(PPrevR.X * K, PPrevR.Y * K, (PNextR.X + PNextR.W - PPrevR.X) * K, PPrevR.H * K, BoxFill, 2.f, MenuA2::Hairline2, 1.f, BaseDepth + 3);
+        ArrowP.Arrow((PPrevR.X + PPrevR.W * 0.5f) * K, (PPrevR.Y + PPrevR.H * 0.5f) * K, -1, MenuA2::InkSub);
+        const FString PersLbl = bSlotCustomDna ? FString(TourLoc::AiCustomTag()) : FString(TourLoc::AiArchetypeName(SlotArch));
+        P.HudText(PCentR.X + PCentR.W * 0.5f, PCentR.Y + 28.f, PersLbl, 14.5f,
+            bSlotCustomDna ? MenuA2::SteelBlueHi : (bActiveSlot ? MenuA2::InkPrimary : MenuA2::InkSub),
+            0, "Bold", false, BaseDepth + 4, PCentR.W - 8.f, 10.5f);
+        ArrowP.Arrow((PNextR.X + PNextR.W * 0.5f) * K, (PNextR.Y + PNextR.H * 0.5f) * K, 1, MenuA2::InkSub);
 
-        const float TagX = CenterR.X + 18.f;
-        const float TagY = CenterR.Y + 8.f;
-        const float TagW = 46.f;
-        const float TagH = 24.f;
-        const FString ShortTag = (Spec.HudShortTag && *Spec.HudShortTag) ? FString(Spec.HudShortTag) : FString(Spec.Id);
-        P.HudBox(TagX, TagY, TagW, TagH, ScaleAlpha(BrandCol, 0.20f), BaseDepth + 4);
-        P.HudRuleH(TagX, TagY, TagW, ScaleAlpha(BrandCol, 0.50f), BaseDepth + 5);
-        P.HudRuleH(TagX, TagY + TagH - 1.f, TagW, ScaleAlpha(BrandCol, 0.50f), BaseDepth + 5);
-        P.HudText(TagX + TagW * 0.5f, CenterR.Y + 25.f, ShortTag, 11.5f, TintPaperWithAccent(BrandCol, 0.22f),
-            0, "Bold", true, BaseDepth + 5, TagW - 6.f, 9.f);
-
-        P.HudText(TagX + TagW + 10.f, CenterR.Y + 26.f, VehicleSlotLabel(Spec), 13.5f, bRowFocused ? HudFocus : HudPaper,
-            -1, "Bold", false, BaseDepth + 4, CenterR.W - 82.f, 10.f);
-
-        P.StrokeBoxF(NextR.X * K, NextR.Y * K, NextR.W * K, NextR.H * K, StepBtnFill, 6.f, StepBtnBorder, 1.f, BaseDepth + 3);
-        StepArrowPanel.Arrow((NextR.X + NextR.W * 0.5f) * K, (NextR.Y + NextR.H * 0.5f) * K, 1, StepArrowCol);
-
-        // Personality quick-switcher (< [Archetype Pill + V/U] >) right alongside Vehicle stepper!
-        const C PBtnFill = bInspected ? ScaleAlpha(ArchCol, 0.14f) : RGB(0xffffff, 0.055f);
-        const C PBtnBorder = bInspected ? ScaleAlpha(ArchCol, 0.55f) : RGB(0xffffff, 0.16f);
-        const C PArrowCol = bInspected ? ArchCol : HudPaper;
-        P.StrokeBoxF(PPrevR.X * K, PPrevR.Y * K, PPrevR.W * K, PPrevR.H * K, PBtnFill, 6.f, PBtnBorder, 1.f, BaseDepth + 3);
-        StepArrowPanel.Arrow((PPrevR.X + PPrevR.W * 0.5f) * K, (PPrevR.Y + PPrevR.H * 0.5f) * K, -1, PArrowCol);
-
-        const C PCentFill = bSlotCustomDna ? ScaleAlpha(HudFocus, 0.11f) : RGB(0x0b131e, 0.90f);
-        const C PCentBorder = bInspected ? ScaleAlpha(ArchCol, 0.65f) : ScaleAlpha(ArchCol, 0.28f);
-        P.StrokeBoxF(PCentR.X * K, PCentR.Y * K, PCentR.W * K, PCentR.H * K, PCentFill, 6.f, PCentBorder, 1.f, BaseDepth + 3);
-        P.HudBox(PCentR.X + 8.f, PCentR.Y + 8.f, 4.f, PCentR.H - 16.f, ArchCol, BaseDepth + 4);
-
-        const FString PersPillLabel = bSlotCustomDna
-            ? FString(TourLoc::AiCustomTag())
-            : FString(TourLoc::AiArchetypeShortTag(SlotArch));
-        P.HudText(PCentR.X + 20.f, PCentR.Y + 25.5f, PersPillLabel, 13.f, bSlotCustomDna ? HudFocus : ArchCol,
-            -1, "Bold", false, BaseDepth + 4, 152.f, 10.f);
-
-        // Compact V/U indicator on right side of personality pill.
-        const FString VuMini = TourAiRadar::FormatLineStyleValue(SlotDNA.LineStyleVU);
-        const C VuMiniCol = (SlotDNA.LineStyleVU > 0.15) ? HudCaution : ((SlotDNA.LineStyleVU < -0.15) ? HudIce : HudSecondary);
-        P.HudText(PCentR.X + PCentR.W - 10.f, PCentR.Y + 25.f, VuMini, 11.5f, VuMiniCol,
-            +1, "Bold", true, BaseDepth + 4, 78.f, 9.f);
-
-        P.StrokeBoxF(PNextR.X * K, PNextR.Y * K, PNextR.W * K, PNextR.H * K, PBtnFill, 6.f, PBtnBorder, 1.f, BaseDepth + 3);
-        StepArrowPanel.Arrow((PNextR.X + PNextR.W * 0.5f) * K, (PNextR.Y + PNextR.H * 0.5f) * K, 1, PArrowCol);
+        // Active (出赛) vs Reserve (候补) Status Badge
+        const float BadgeW = 86.f;
+        const float BadgeH = 28.f;
+        const float BadgeX = RR.X + RR.W - BadgeW - 10.f;
+        const float BadgeY = RR.Y + (RR.H - BadgeH) * 0.5f;
+        const C StFill = bActiveSlot ? ScaleAlpha(MenuA2::OnlineEmerald, 0.14f) : RGB(0xffffff, 0.05f);
+        const C StBorder = bActiveSlot ? ScaleAlpha(MenuA2::OnlineEmerald, 0.36f) : MenuA2::Hairline;
+        const C StInk = bActiveSlot ? MenuA2::EmeraldText : MenuA2::InkMute;
+        P.StrokeBoxF(BadgeX * K, BadgeY * K, BadgeW * K, BadgeH * K, StFill, 2.f, StBorder, 1.f, BaseDepth + 3);
+        P.HudText(BadgeX + BadgeW * 0.5f, BadgeY + 19.5f,
+            bActiveSlot ? TourLoc::Pick(TEXT("ACTIVE"), TEXT("\u51FA\u8D5B")) : TourLoc::Pick(TEXT("RESERVE"), TEXT("\u5019\u8865")),
+            13.f, StInk, 0, "Bold", false, BaseDepth + 4, BadgeW - 8.f, 10.f);
     }
 
     // =========================================================================
-    // RIGHT PANE: Live Personality Radar Inspector for InspectedSlot
+    // 5. RIGHT PANE: DRIVER DNA INSPECTOR + TRANSLUCENT STEEL-BLUE 6-AXIS RADAR
     // =========================================================================
     {
+        const float PX = RightPaneDesignX;
+        const float PY = SlotsSecDesignY;
+        const float PW = RightPaneDesignW;
+        const float PH = 730.f;
+        P.StrokeBoxF(PX * K, PY * K, PW * K, PH * K, MenuA2::CardBg, 2.f, MenuA2::Hairline, 1.f, BaseDepth + 2);
+
         const TourAI::EDriverArchetype Arch = S.GetEffectiveAiArchetype(InspectedSlot);
         const bool bIsCustom = S.IsAiSlotCustomPersonality(InspectedSlot);
         const bool bIsDefault = S.IsAiSlotDefaultPersonality(InspectedSlot);
         const TourAI::FDriverDNA DNA = S.GetEffectiveAiDriverDNA(InspectedSlot);
-        const C ArchCol = TourAiRadar::ArchetypeAccentColor(Arch, bIsCustom);
 
-        // 1. Driver Inspector Header (Y = 188..288).
-        const float SlotPillW = 62.f;
-        const float SlotPillH = 26.f;
-        P.HudBox(RightPaneDesignX, InspectorHeaderY + 8.f, SlotPillW, SlotPillH, ScaleAlpha(ArchCol, 0.20f), BaseDepth + 2);
-        P.HudRuleH(RightPaneDesignX, InspectorHeaderY + 8.f, SlotPillW, ScaleAlpha(ArchCol, 0.65f), BaseDepth + 3);
-        P.HudRuleH(RightPaneDesignX, InspectorHeaderY + 8.f + SlotPillH - 1.f, SlotPillW, ScaleAlpha(ArchCol, 0.65f), BaseDepth + 3);
-        P.HudText(RightPaneDesignX + SlotPillW * 0.5f, InspectorHeaderY + 26.f,
-            FString::Printf(TEXT("AI %02d"), InspectedSlot + 1), 12.5f, ArchCol, 0, "Bold", true, BaseDepth + 4, 54.f, 10.f);
+        // Driver Header
+        P.HudText(PX + 20.f, InspectorHeaderY + 24.f,
+            FString::Printf(TEXT("AI %02d  \u00B7  %s"), InspectedSlot + 1, *SlotInspectorHeaderName(InspectedSlot)),
+            20.f, MenuA2::InkPrimary, -1, "Bold", false, BaseDepth + 4, 490.f, 14.f);
 
-        P.HudText(RightPaneDesignX + 74.f, InspectorHeaderY + 28.f, SlotInspectorHeaderName(InspectedSlot),
-            19.f, HudPaper, -1, "Bold", false, BaseDepth + 4, 386.f, 13.f);
-
-        // Per-slot Reset button (highlighted when slot has been customized).
         const FTourHudRect ResetR = ComputeInspectorResetRectDesign();
-        const C ResetFill = bIsDefault ? RGB(0xffffff, 0.03f) : ScaleAlpha(HudCaution, 0.14f);
-        const C ResetBorder = bIsDefault ? RGB(0xffffff, 0.12f) : ScaleAlpha(HudCaution, 0.60f);
-        const C ResetTextCol = bIsDefault ? ScaleAlpha(HudSecondary, 0.60f) : HudCaution;
-        P.StrokeBoxF(ResetR.X * K, ResetR.Y * K, ResetR.W * K, ResetR.H * K, ResetFill, 6.f, ResetBorder, 1.f, BaseDepth + 3);
-        P.HudText(ResetR.X + ResetR.W * 0.5f, ResetR.Y + 20.f, InspectorResetLabel(),
-            12.f, ResetTextCol, 0, "Bold", false, BaseDepth + 4, ResetR.W - 10.f, 9.5f);
+        P.StrokeBoxF(ResetR.X * K, ResetR.Y * K, ResetR.W * K, ResetR.H * K,
+            MenuA2::Surface, 2.f, bIsDefault ? MenuA2::Hairline : MenuA2::Hairline2, 1.f, BaseDepth + 3);
+        P.HudText(ResetR.X + ResetR.W * 0.5f, ResetR.Y + 23.f, InspectorResetLabel(), 13.f,
+            bIsDefault ? MenuA2::InkMute : MenuA2::InkSub, 0, "Bold", false, BaseDepth + 4, ResetR.W - 12.f, 10.f);
 
-        // Archetype badge pill + V/U line badge.
-        const float BadgeRowY = InspectorHeaderY + 42.f;
-        const FString MainTag = bIsCustom
-            ? FString(TourLoc::AiCustomTag())
-            : FString(TourLoc::AiArchetypeShortTag(Arch));
-        const float TagPillW = 132.f;
-        const float TagPillH = 24.f;
-        P.StrokeBoxF(RightPaneDesignX * K, BadgeRowY * K, TagPillW * K, TagPillH * K,
-            ScaleAlpha(ArchCol, 0.18f), 5.f, ScaleAlpha(ArchCol, 0.65f), 1.f, BaseDepth + 3);
-        P.HudText(RightPaneDesignX + TagPillW * 0.5f, BadgeRowY + 17.f, MainTag,
-            12.f, ArchCol, 0, "Bold", false, BaseDepth + 4, TagPillW - 12.f, 9.5f);
-
-        const FString VuBadgeStr = TourLoc::IsChinese()
-            ? FString::Printf(TEXT("\u8D70\u7EBF %s"), *TourAiRadar::FormatLineStyleValue(DNA.LineStyleVU))
-            : FString::Printf(TEXT("LINE %s"), *TourAiRadar::FormatLineStyleValue(DNA.LineStyleVU));
-        const C VuCol = (DNA.LineStyleVU > 0.15) ? HudCaution : ((DNA.LineStyleVU < -0.15) ? HudIce : HudPaper);
-        const float VuPillX = RightPaneDesignX + TagPillW + 10.f;
-        const float VuPillW = 136.f;
-        P.StrokeBoxF(VuPillX * K, BadgeRowY * K, VuPillW * K, TagPillH * K,
-            ScaleAlpha(VuCol, 0.12f), 5.f, ScaleAlpha(VuCol, 0.45f), 1.f, BaseDepth + 3);
-        P.HudText(VuPillX + VuPillW * 0.5f, BadgeRowY + 17.f, VuBadgeStr,
-            11.5f, VuCol, 0, "Bold", true, BaseDepth + 4, VuPillW - 12.f, 9.f);
-
-        if (bIsCustom)
-        {
-            const FString BaseHint = TourLoc::IsChinese()
-                ? FString::Printf(TEXT("\u57FA\u4E8E %s"), TourLoc::AiArchetypeName(Arch))
-                : FString::Printf(TEXT("BASE: %s"), TourLoc::AiArchetypeName(Arch));
-            P.HudText(VuPillX + VuPillW + 12.f, BadgeRowY + 17.f, BaseHint,
-                11.5f, HudSecondary, -1, "Regular", false, BaseDepth + 4, 270.f, 9.5f);
-        }
-
-        // 1-line behavioral summary.
+        // Archetype Tag + Tactical Bio (left 2px Brass bar)
+        const float BioY = InspectorHeaderY + 40.f;
+        P.HudBox(PX + 20.f, BioY, PW - 40.f, 54.f, RGB(0xffffff, 0.035f), BaseDepth + 3);
+        P.HudBox(PX + 20.f, BioY, 3.f, 54.f, MenuA2::Brass, BaseDepth + 4);
+        const FString ArchHead = bIsCustom
+            ? FString::Printf(TEXT("%s  \u00B7  %s"), TourLoc::AiCustomTag(), TourLoc::AiArchetypeName(Arch))
+            : FString::Printf(TEXT("%s  \u00B7  %s"), TourLoc::AiArchetypeName(Arch), TourLoc::AiArchetypeShortTag(Arch));
+        P.HudText(PX + 34.f, BioY + 20.f, ArchHead, 13.5f, MenuA2::Brass, -1, "Bold", false, BaseDepth + 4, PW - 64.f, 10.5f);
         const TCHAR* SummaryStr = bIsCustom ? TourLoc::AiCustomSummary() : TourLoc::AiArchetypeSummary(Arch);
-        P.HudText(RightPaneDesignX, InspectorHeaderY + 86.f, SummaryStr, 12.f, HudSecondary,
-            -1, "Regular", false, BaseDepth + 4, RightPaneDesignW, 9.5f);
+        P.HudText(PX + 34.f, BioY + 42.f, SummaryStr, 13.f, MenuA2::InkSub, -1, "Regular", false, BaseDepth + 4, PW - 64.f, 10.f);
 
-        // 2. Live 6-Axis Radar Chart (Y = 294..608, H = 314).
+        // Translucent Steel-Blue 6-Axis Radar Chart (never solid orange eating grid!)
         const FTourHudRect RadarR = ComputeInspectorRadarRectDesign();
         const int32 HighlightAxis = (St.Zone == EZone::InspectorAxes) ? St.AxisIndex : INDEX_NONE;
-        TourAiRadar::PaintRadarOnPanel(
-            P, RadarR.X, RadarR.Y, RadarR.W, RadarR.H, DNA, ArchCol, HighlightAxis, BaseDepth + 2);
+        TourAiRadar::PaintRadarOnPanel(P, RadarR.X, RadarR.Y, RadarR.W, RadarR.H, DNA, MenuA2::SteelBlue, HighlightAxis, BaseDepth + 3);
 
-        // 3. Preset Archetype Stepper (Y = 616..656).
+        // Archetype Preset Stepper
         const bool bPresetFocused = (St.Zone == EZone::InspectorPreset);
         const FTourHudRect PrPrevR = ComputeInspectorPresetPrevRectDesign();
         const FTourHudRect PrCentR = ComputeInspectorPresetCenterRectDesign();
         const FTourHudRect PrNextR = ComputeInspectorPresetNextRectDesign();
+        P.HudText(PX + 20.f, InspectorPresetY + 26.f, InspectorPresetLabel(), 14.f,
+            bPresetFocused ? MenuA2::InkPrimary : MenuA2::InkSub, -1, "Bold", false, BaseDepth + 4, 106.f, 10.5f);
+        const C PrBorder = bPresetFocused ? MenuA2::CrimsonHi : MenuA2::Hairline2;
+        P.StrokeBoxF(PrPrevR.X * K, PrPrevR.Y * K, (PrNextR.X + PrNextR.W - PrPrevR.X) * K, PrPrevR.H * K,
+            MenuA2::Surface, 2.f, PrBorder, bPresetFocused ? 1.4f : 1.f, BaseDepth + 3);
+        ArrowP.Arrow((PrPrevR.X + PrPrevR.W * 0.5f) * K, (PrPrevR.Y + PrPrevR.H * 0.5f) * K, -1, bPresetFocused ? MenuA2::InkPrimary : MenuA2::InkSub);
+        P.HudText(PrCentR.X + PrCentR.W * 0.5f, PrCentR.Y + 25.f, ArchHead, 14.5f, MenuA2::InkPrimary, 0, "Bold", false, BaseDepth + 4, PrCentR.W - 14.f, 10.5f);
+        ArrowP.Arrow((PrNextR.X + PrNextR.W * 0.5f) * K, (PrNextR.Y + PrNextR.H * 0.5f) * K, 1, bPresetFocused ? MenuA2::InkPrimary : MenuA2::InkSub);
 
-        P.HudText(RightPaneDesignX + 2.f, InspectorPresetY + 25.f, InspectorPresetLabel(),
-            12.f, bPresetFocused ? HudFocus : HudSecondary, -1, "Bold", false, BaseDepth + 4, 96.f, 9.5f);
-
-        const C PrBtnFill = bPresetFocused ? ScaleAlpha(HudFocus, 0.16f) : RGB(0xffffff, 0.06f);
-        const C PrBtnBorder = bPresetFocused ? HudFocus : RGB(0xffffff, 0.18f);
-        const C PrArrowCol = bPresetFocused ? HudFocus : HudPaper;
-        P.StrokeBoxF(PrPrevR.X * K, PrPrevR.Y * K, PrPrevR.W * K, PrPrevR.H * K, PrBtnFill, 6.f, PrBtnBorder, 1.1f, BaseDepth + 3);
-        StepArrowPanel.Arrow((PrPrevR.X + PrPrevR.W * 0.5f) * K, (PrPrevR.Y + PrPrevR.H * 0.5f) * K, -1, PrArrowCol);
-
-        const C PrCentFill = bPresetFocused ? ScaleAlpha(HudFocus, 0.12f) : RGB(0x0b131e, 0.92f);
-        const C PrCentBorder = bPresetFocused ? HudFocus : ScaleAlpha(ArchCol, 0.45f);
-        P.StrokeBoxF(PrCentR.X * K, PrCentR.Y * K, PrCentR.W * K, PrCentR.H * K, PrCentFill, 6.f, PrCentBorder, bPresetFocused ? 1.5f : 1.f, BaseDepth + 3);
-        const FString PresetDisplay = bIsCustom
-            ? FString::Printf(TEXT("%s  \u00B7  %s"), TourLoc::AiCustomTag(), TourLoc::AiArchetypeName(Arch))
-            : FString::Printf(TEXT("%s  \u00B7  %s"), TourLoc::AiArchetypeName(Arch), TourLoc::AiArchetypeShortTag(Arch));
-        P.HudText(PrCentR.X + PrCentR.W * 0.5f, PrCentR.Y + 24.5f, PresetDisplay,
-            13.5f, bPresetFocused ? HudFocus : HudPaper, 0, "Bold", false, BaseDepth + 4, PrCentR.W - 18.f, 10.f);
-
-        P.StrokeBoxF(PrNextR.X * K, PrNextR.Y * K, PrNextR.W * K, PrNextR.H * K, PrBtnFill, 6.f, PrBtnBorder, 1.1f, BaseDepth + 3);
-        StepArrowPanel.Arrow((PrNextR.X + PrNextR.W * 0.5f) * K, (PrNextR.Y + PrNextR.H * 0.5f) * K, 1, PrArrowCol);
-
-        // 4. Six Compact DNA Axis Fine-Tune Sliders (Y = 668..914).
+        // 6 DNA Axis Fine-Tune Bars (Axis 0 = TRUE BIPOLAR U/V centered at 0.00; Axes 1..5 = [0..100%])
         for (int32 A = 0; A < TourAiRadar::AxisCount; ++A)
         {
             const FTourHudRect RowR = ComputeInspectorAxisRowRectDesign(A);
             const FTourHudRect MinR = ComputeInspectorAxisMinusRectDesign(A);
             const FTourHudRect BarR = ComputeInspectorAxisBarRectDesign(A);
             const FTourHudRect PlsR = ComputeInspectorAxisPlusRectDesign(A);
-
             const bool bAxisFocused = (St.Zone == EZone::InspectorAxes && St.AxisIndex == A);
             const float Norm = TourAiRadar::NormalizeAxisValue(DNA, A);
 
             if (bAxisFocused)
             {
-                P.HudBox(RowR.X - 4.f, RowR.Y, RowR.W + 8.f, RowR.H, ScaleAlpha(HudFocus, 0.10f), BaseDepth + 2);
-                P.HudBox(RowR.X - 4.f, RowR.Y, 3.f, RowR.H, HudFocus, BaseDepth + 4);
+                P.HudBox(RowR.X - 6.f, RowR.Y, RowR.W + 12.f, RowR.H, RGB(0xffffff, 0.045f), BaseDepth + 2);
+                P.HudBox(RowR.X - 6.f, RowR.Y, 3.f, RowR.H, MenuA2::Crimson, BaseDepth + 4);
             }
 
-            // Axis Label.
-            P.HudText(RowR.X + 4.f, RowR.Y + 23.f, TourLoc::AiDnaAxisLabel(A),
-                12.5f, bAxisFocused ? HudFocus : HudPaper, -1, "Bold", false, BaseDepth + 4, 150.f, 10.f);
+            P.HudText(RowR.X + 2.f, RowR.Y + 24.f, TourLoc::AiDnaAxisLabel(A), 14.f,
+                bAxisFocused ? MenuA2::InkPrimary : MenuA2::InkSub, -1, "Bold", false, BaseDepth + 4, 142.f, 10.5f);
 
-            // "-" button.
-            const C PmFill = bAxisFocused ? ScaleAlpha(HudFocus, 0.16f) : RGB(0xffffff, 0.055f);
-            const C PmBorder = bAxisFocused ? ScaleAlpha(HudFocus, 0.70f) : RGB(0xffffff, 0.16f);
-            const C PmText = bAxisFocused ? HudFocus : HudPaper;
-            P.StrokeBoxF(MinR.X * K, MinR.Y * K, MinR.W * K, MinR.H * K, PmFill, 5.f, PmBorder, 1.f, BaseDepth + 3);
-            P.HudText(MinR.X + MinR.W * 0.5f, MinR.Y + 20.f, TEXT("\u2212"), 15.f, PmText, 0, "Bold", false, BaseDepth + 4, 24.f, 11.f);
+            // [-] Stepper button
+            P.StrokeBoxF(MinR.X * K, MinR.Y * K, MinR.W * K, MinR.H * K, MenuA2::Surface, 2.f,
+                bAxisFocused ? MenuA2::CrimsonHi : MenuA2::Hairline2, 1.f, BaseDepth + 3);
+            P.HudText(MinR.X + MinR.W * 0.5f, MinR.Y + 20.5f, TEXT("\u2212"), 16.f, MenuA2::InkPrimary, 0, "Bold", false, BaseDepth + 4, 24.f, 12.f);
 
-            // Clickable Bar Track.
-            const C BarBg = RGB(0x0b131e, 0.92f);
-            const C BarBorder = bAxisFocused ? ScaleAlpha(HudFocus, 0.55f) : RGB(0xffffff, 0.14f);
-            P.StrokeBoxF(BarR.X * K, BarR.Y * K, BarR.W * K, BarR.H * K, BarBg, 5.f, BarBorder, 1.f, BaseDepth + 3);
+            // Track area
+            const float TrackInset = (A == 0) ? 22.f : 6.f;
+            const float TrackX = BarR.X + TrackInset;
+            const float TrackW = BarR.W - TrackInset * 2.f;
+            const float TrackY = BarR.Y + 11.f;
+            const float TrackH = 8.f;
 
-            const float TrackX = BarR.X + 6.f;
-            const float TrackW = BarR.W - 12.f;
-            const float TrackY = BarR.Y + 10.f;
-            const float TrackH = 10.f;
-            P.HudBox(TrackX, TrackY, TrackW, TrackH, RGB(0xffffff, 0.09f), BaseDepth + 4);
-
+            P.HudBox(TrackX, TrackY, TrackW, TrackH, RGB(0xffffff, 0.14f), BaseDepth + 3);
             if (A == 0)
             {
-                // Bipolar U-Line (left, cyan) <-> Center (0.0) <-> V-Line (right, amber).
+                // Explicit U (left, Steel Blue) and V (right, Warm Coral) end caps + true bipolar fill from 0.00!
+                P.HudText(BarR.X + 9.f, BarR.Y + 20.f, TEXT("U"), 13.f, MenuA2::SteelBlue, 0, "Bold", false, BaseDepth + 4, 18.f, 10.f);
+                P.HudText(BarR.X + BarR.W - 9.f, BarR.Y + 20.f, TEXT("V"), 13.f, MenuA2::WarmCoral, 0, "Bold", false, BaseDepth + 4, 18.f, 10.f);
+
                 const float MidX = TrackX + TrackW * 0.5f;
                 const float Vu = float(FMath::Clamp(DNA.LineStyleVU, -1.0, 1.0));
-                if (Vu > 0.01f)
+                if (Vu > 0.005f)
                 {
-                    P.HudBox(MidX, TrackY, (TrackW * 0.5f) * Vu, TrackH, HudCaution, BaseDepth + 5);
+                    P.HudBox(MidX, TrackY, (TrackW * 0.5f) * Vu, TrackH, MenuA2::WarmCoral, BaseDepth + 4);
                 }
-                else if (Vu < -0.01f)
+                else if (Vu < -0.005f)
                 {
                     const float FillW = (TrackW * 0.5f) * (-Vu);
-                    P.HudBox(MidX - FillW, TrackY, FillW, TrackH, HudIce, BaseDepth + 5);
+                    P.HudBox(MidX - FillW, TrackY, FillW, TrackH, MenuA2::SteelBlue, BaseDepth + 4);
                 }
-                // Center 0.0 reference tick + live thumb marker.
-                P.HudBox(MidX - 1.f, TrackY - 3.f, 2.f, TrackH + 6.f, RGB(0xffffff, 0.45f), BaseDepth + 6);
+                // Crisp center 0.00 reference line
+                P.HudBox(MidX - 1.f, TrackY - 5.f, 2.f, TrackH + 10.f, RGB(0xffffff, 0.62f), BaseDepth + 5);
+                // Ceramic thumb
                 const float ThumbX = TrackX + TrackW * Norm;
-                P.HudBox(ThumbX - 2.f, TrackY - 4.f, 4.f, TrackH + 8.f, bAxisFocused ? HudFocus : HudPaper, BaseDepth + 7);
+                P.HudBox(ThumbX - 3.5f, TrackY - 5.f, 7.f, TrackH + 10.f, MenuA2::InkPrimary, BaseDepth + 6);
             }
             else
             {
                 const float FillW = TrackW * Norm;
                 if (FillW > 0.5f)
                 {
-                    P.HudBox(TrackX, TrackY, FillW, TrackH, bAxisFocused ? HudFocus : ArchCol, BaseDepth + 5);
-                }
-                // Subtle 25 / 50 / 75% graduation ticks.
-                for (int32 T = 1; T <= 3; ++T)
-                {
-                    P.HudBox(TrackX + TrackW * (0.25f * float(T)), TrackY, 1.f, TrackH, RGB(0x000000, 0.35f), BaseDepth + 6);
+                    P.HudBox(TrackX, TrackY, FillW, TrackH, bAxisFocused ? MenuA2::CrimsonHi : MenuA2::SteelBlue, BaseDepth + 4);
                 }
                 const float ThumbX = TrackX + FillW;
-                P.HudBox(ThumbX - 2.f, TrackY - 4.f, 4.f, TrackH + 8.f, bAxisFocused ? HudPaper : ArchCol, BaseDepth + 7);
+                P.HudBox(ThumbX - 3.5f, TrackY - 5.f, 7.f, TrackH + 10.f, MenuA2::InkPrimary, BaseDepth + 6);
             }
 
-            // "+" button.
-            P.StrokeBoxF(PlsR.X * K, PlsR.Y * K, PlsR.W * K, PlsR.H * K, PmFill, 5.f, PmBorder, 1.f, BaseDepth + 3);
-            P.HudText(PlsR.X + PlsR.W * 0.5f, PlsR.Y + 20.f, TEXT("+"), 15.f, PmText, 0, "Bold", false, BaseDepth + 4, 24.f, 11.f);
+            // [+] Stepper button
+            P.StrokeBoxF(PlsR.X * K, PlsR.Y * K, PlsR.W * K, PlsR.H * K, MenuA2::Surface, 2.f,
+                bAxisFocused ? MenuA2::CrimsonHi : MenuA2::Hairline2, 1.f, BaseDepth + 3);
+            P.HudText(PlsR.X + PlsR.W * 0.5f, PlsR.Y + 20.5f, TEXT("+"), 16.f, MenuA2::InkPrimary, 0, "Bold", false, BaseDepth + 4, 24.f, 12.f);
 
-            // Right-aligned tabular value readout.
-            C ValCol = bAxisFocused ? HudFocus : HudPaper;
+            // Right-aligned tabular numeric readout
+            C ValCol = MenuA2::InkPrimary;
             if (A == 0)
             {
-                if (DNA.LineStyleVU > 0.15) ValCol = HudCaution;
-                else if (DNA.LineStyleVU < -0.15) ValCol = HudIce;
+                if (DNA.LineStyleVU > 0.05) ValCol = MenuA2::WarmCoral;
+                else if (DNA.LineStyleVU < -0.05) ValCol = MenuA2::SteelBlueHi;
             }
-            P.HudText(RightPaneDesignX + RightPaneDesignW - 2.f, RowR.Y + 23.f,
-                TourAiRadar::FormatAxisValue(DNA, A), 12.5f, ValCol, +1, "Bold", true, BaseDepth + 4, 80.f, 9.5f);
+            P.HudText(RowR.X + RowR.W, RowR.Y + 24.f, TourAiRadar::FormatAxisValue(DNA, A), 14.f, ValCol, +1, "Bold", true, BaseDepth + 4, 100.f, 10.5f);
         }
     }
 
-    // 6. Full-Width Footer Single-Device Graphic Glyph Bar (Y = 942..988, H = 46 px).
-    P.HudRuleH(CX, FooterDesignY, CW, DividerCol, BaseDepth + 2);
-    P.HudBox(CX, FooterDesignY + 1.f, CW, FooterDesignH - 1.f, RGB(0x000000, 0.24f), BaseDepth + 2);
+    // 6. Bottom Single-Device Input Footer (matching Home/Garage/Circuit)
     const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildAILineupFooterItems(InputDev);
-    TourInput::DrawPromptStripSlate(
-        P,
-        FooterItems,
-        (CX + 24.f) * K,
-        (FooterDesignY + FooterDesignH * 0.5f) * K,
-        (CW - 48.f) * K,
-        HudSecondary,
-        10.5f,
-        0.84f,
-        24.f,
-        true,
-        false,
-        BaseDepth + 3);
+    TourInput::DrawPromptStripSlate(P, FooterItems, MenuA2::ContentLeftX, 868.f, 1260.f, MenuA2::InkSub, 11.5f, 0.84f, 22.f, false, false, 10);
 }
 
 bool HandleHitBox(ATourDriver& Car, FName BoxName)
@@ -1608,7 +1318,7 @@ bool HandlePointerClick(ATourDriver& Car, float SlateX, float SlateY)
 {
     if (!Car.IsAILineupOpen() || Car.IsSettingsOpen()) return false;
     const FAIGridHit Hit = HitTestSlate(SlateX, SlateY, TourVehicleRegistry::All().Num(), TourMenu::EffectiveAICount(Car.Menu));
-    if (Hit.Kind == EHitKind::None) return false;
+    if (Hit.Kind == EHitKind::None || Hit.Kind == EHitKind::OutsideScrim) return false;
     return ExecuteHitDeduped(Car, Hit);
 }
 
@@ -1684,7 +1394,7 @@ namespace
         float ContainerWSlate,
         float ContainerHSlate,
         const TourAI::FDriverDNA& DNA,
-        FLinearColor AccentColor,
+        FLinearColor /*AccentColor*/,
         int32 HighlightAxisIndex)
     {
         using namespace TourUI;
@@ -1692,20 +1402,17 @@ namespace
         constexpr float K = TourHudLayout::DesignToSlate;
         const float InvK = 1.f / K;
 
-        const float Pad = 4.f;
-        P.StrokeBoxF(
-            ContainerLeftSlate + Pad, ContainerTopSlate + Pad,
-            FMath::Max(10.f, ContainerWSlate - Pad * 2.f),
-            FMath::Max(10.f, ContainerHSlate - Pad * 2.f),
-            RGB(0x050a11, 0.78f), 10.f, RGB(0xffffff, 0.08f), 1.f, 0);
+        // Scheme A2: crisp translucent Steel-Blue radar (#5AA9E6) — never solid orange eating grid!
+        const C RadarFillCol = MenuA2::SteelBlue;
+        const C RadarStrokeCol = MenuA2::SteelBlueHi;
 
         static constexpr float RingFracs[RingCount] = {0.25f, 0.50f, 0.75f, 1.00f};
-        static constexpr float RingAlphas[RingCount] = {0.09f, 0.14f, 0.13f, 0.26f};
+        static constexpr float RingAlphas[RingCount] = {0.09f, 0.14f, 0.13f, 0.24f};
         for (int32 R = 0; R < RingCount; ++R)
         {
             TArray<FVector2D> RingPts;
             ComputeRingVertices(CenterSlate, OuterRadiusSlate, RingFracs[R], RingPts);
-            P.Path(MoveTemp(RingPts), RGB(0xffffff, RingAlphas[R]), (R == RingCount - 1) ? 1.25f : 1.0f, 1);
+            P.Path(MoveTemp(RingPts), RGB(0xffffff, RingAlphas[R]), (R == RingCount - 1) ? 1.2f : 1.0f, 1);
         }
 
         for (int32 I = 0; I < AxisCount; ++I)
@@ -1713,10 +1420,11 @@ namespace
             const FVector2D OuterPt = ComputeVertex(CenterSlate, OuterRadiusSlate, I, 1.0f);
             const bool bHotAxis = (I == HighlightAxisIndex);
             P.Path({CenterSlate, OuterPt},
-                bHotAxis ? ScaleAlpha(AccentColor, 0.55f) : RGB(0xffffff, 0.14f),
-                bHotAxis ? 1.4f : 1.0f, 1);
+                bHotAxis ? ScaleAlpha(MenuA2::CrimsonHi, 0.70f) : RGB(0xffffff, 0.13f),
+                bHotAxis ? 1.5f : 1.0f, 1);
         }
 
+        // Subtle Balanced reference ring
         {
             const TourAI::FDriverDNA Baseline = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
             TArray<FVector2D> BaseVerts;
@@ -1725,10 +1433,11 @@ namespace
             {
                 const FVector2D FirstBase = BaseVerts[0];
                 BaseVerts.Add(FirstBase);
-                P.Path(MoveTemp(BaseVerts), RGB(0xcbd5e1, 0.24f), 1.15f, 2);
+                P.Path(MoveTemp(BaseVerts), RGB(0xffffff, 0.16f), 1.0f, 2);
             }
         }
 
+        // Translucent Steel-Blue polygon fill + crisp perimeter + highlighted vertex nodes
         TArray<FVector2D> DataVerts;
         ComputeDataPolygon(DNA, CenterSlate, OuterRadiusSlate, DataVerts);
         if (DataVerts.Num() == AxisCount)
@@ -1745,8 +1454,8 @@ namespace
                 TArray<SlateIndex> Indices;
                 Indices.Reserve(AxisCount * 3);
 
-                const FColor CenterCol = ScaleAlpha(AccentColor, 0.16f).ToFColor(true);
-                const FColor EdgeCol = ScaleAlpha(AccentColor, 0.34f).ToFColor(true);
+                const FColor CenterCol = ScaleAlpha(RadarFillCol, 0.14f).ToFColor(true);
+                const FColor EdgeCol = ScaleAlpha(RadarFillCol, 0.30f).ToFColor(true);
 
                 Verts.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(
                     RenderTx, FVector2f(float(CenterSlate.X), float(CenterSlate.Y)),
@@ -1771,25 +1480,23 @@ namespace
 
             TArray<FVector2D> Perimeter = DataVerts;
             Perimeter.Add(DataVerts[0]);
-            P.Path(MoveTemp(Perimeter), AccentColor, 2.0f, 4);
+            P.Path(MoveTemp(Perimeter), RadarStrokeCol, 1.9f, 4);
 
             for (int32 I = 0; I < AxisCount; ++I)
             {
                 const bool bHotAxis = (I == HighlightAxisIndex);
-                const float OuterDotR = bHotAxis ? 5.2f : 3.8f;
-                const float InnerDotR = bHotAxis ? 2.6f : 2.0f;
-                P.CircleFill(float(DataVerts[I].X), float(DataVerts[I].Y), OuterDotR,
-                    ScaleAlpha(AccentColor, bHotAxis ? 0.45f : 0.30f), 5);
-                P.CircleFill(float(DataVerts[I].X), float(DataVerts[I].Y), InnerDotR,
-                    bHotAxis ? HudPaper : AccentColor, 6);
+                const C NodeCol = bHotAxis ? MenuA2::CrimsonHi : ((I == 0) ? MenuA2::Brass : RadarStrokeCol);
+                P.CircleFill(float(DataVerts[I].X), float(DataVerts[I].Y), bHotAxis ? 5.2f : 4.2f, MenuA2::Obsidian, 5);
+                P.CircleFill(float(DataVerts[I].X), float(DataVerts[I].Y), bHotAxis ? 3.4f : 2.8f, NodeCol, 6);
             }
         }
 
+        // Vertex labels + live numeric values next to every axis vertex
         const float CxD = float(CenterSlate.X) * InvK;
         const float CyD = float(CenterSlate.Y) * InvK;
         const float OuterRD = OuterRadiusSlate * InvK;
-        const float LeftBoundD = (ContainerLeftSlate + 10.f) * InvK;
-        const float RightBoundD = (ContainerLeftSlate + ContainerWSlate - 10.f) * InvK;
+        const float LeftBoundD = (ContainerLeftSlate + 6.f) * InvK;
+        const float RightBoundD = (ContainerLeftSlate + ContainerWSlate - 6.f) * InvK;
 
         for (int32 I = 0; I < AxisCount; ++I)
         {
@@ -1798,71 +1505,69 @@ namespace
             const FString LabelStr(TourLoc::AiDnaAxisLabel(I));
             const FString ValueStr = FormatAxisValue(DNA, I);
 
-            C ValCol = bHotAxis ? HudFocus : AccentColor;
+            C ValCol = bHotAxis ? MenuA2::CrimsonHi : MenuA2::InkPrimary;
             if (I == 0)
             {
                 const double Vu = SafeFinite(DNA.LineStyleVU, 0.0);
-                if (Vu > 0.15) ValCol = HudCaution;
-                else if (Vu < -0.15) ValCol = HudIce;
-                else ValCol = HudPaper;
+                if (Vu > 0.05) ValCol = MenuA2::WarmCoral;
+                else if (Vu < -0.05) ValCol = MenuA2::SteelBlueHi;
+                else ValCol = MenuA2::Brass;
             }
-            const C LabelCol = bHotAxis ? HudFocus : HudPaper;
+            const C LabelCol = bHotAxis ? MenuA2::InkPrimary : MenuA2::InkSub;
 
             float TextX = float(OuterD.X);
             float LabelBaseY = float(OuterD.Y);
             float ValueBaseY = float(OuterD.Y);
             int Align = 0;
-            float MaxW = 160.f;
+            float MaxW = 190.f;
 
             switch (I)
             {
             case 0:
                 TextX = CxD;
-                LabelBaseY = float(OuterD.Y) - 29.f;
-                ValueBaseY = float(OuterD.Y) - 12.f;
+                LabelBaseY = float(OuterD.Y) - 24.f;
+                ValueBaseY = float(OuterD.Y) - 7.f;
                 Align = 0;
-                MaxW = 190.f;
                 break;
             case 1:
                 TextX = float(OuterD.X) + 14.f;
-                LabelBaseY = float(OuterD.Y) - 3.f;
-                ValueBaseY = float(OuterD.Y) + 15.f;
+                LabelBaseY = float(OuterD.Y) - 2.f;
+                ValueBaseY = float(OuterD.Y) + 16.f;
                 Align = -1;
-                MaxW = FMath::Max(72.f, RightBoundD - TextX);
+                MaxW = FMath::Max(80.f, RightBoundD - TextX);
                 break;
             case 2:
                 TextX = float(OuterD.X) + 14.f;
-                LabelBaseY = float(OuterD.Y) - 1.f;
-                ValueBaseY = float(OuterD.Y) + 17.f;
+                LabelBaseY = float(OuterD.Y) - 2.f;
+                ValueBaseY = float(OuterD.Y) + 16.f;
                 Align = -1;
-                MaxW = FMath::Max(72.f, RightBoundD - TextX);
+                MaxW = FMath::Max(80.f, RightBoundD - TextX);
                 break;
             case 3:
                 TextX = CxD;
-                LabelBaseY = float(OuterD.Y) + 21.f;
-                ValueBaseY = float(OuterD.Y) + 39.f;
+                LabelBaseY = float(OuterD.Y) + 19.f;
+                ValueBaseY = float(OuterD.Y) + 37.f;
                 Align = 0;
-                MaxW = 190.f;
                 break;
             case 4:
                 TextX = float(OuterD.X) - 14.f;
-                LabelBaseY = float(OuterD.Y) - 1.f;
-                ValueBaseY = float(OuterD.Y) + 17.f;
+                LabelBaseY = float(OuterD.Y) - 2.f;
+                ValueBaseY = float(OuterD.Y) + 16.f;
                 Align = +1;
-                MaxW = FMath::Max(72.f, TextX - LeftBoundD);
+                MaxW = FMath::Max(80.f, TextX - LeftBoundD);
                 break;
             case 5:
             default:
                 TextX = float(OuterD.X) - 14.f;
-                LabelBaseY = float(OuterD.Y) - 3.f;
-                ValueBaseY = float(OuterD.Y) + 15.f;
+                LabelBaseY = float(OuterD.Y) - 2.f;
+                ValueBaseY = float(OuterD.Y) + 16.f;
                 Align = +1;
-                MaxW = FMath::Max(72.f, TextX - LeftBoundD);
+                MaxW = FMath::Max(80.f, TextX - LeftBoundD);
                 break;
             }
 
-            P.HudText(TextX, LabelBaseY, LabelStr, 12.f, LabelCol, Align, "Bold", false, 6, MaxW, 9.5f);
-            P.HudText(TextX, ValueBaseY, ValueStr, 12.f, ValCol, Align, "Bold", true, 6, MaxW, 9.5f);
+            P.HudText(TextX, LabelBaseY, LabelStr, 13.f, LabelCol, Align, "Bold", false, 6, MaxW, 10.f);
+            P.HudText(TextX, ValueBaseY, ValueStr, 13.f, ValCol, Align, "Bold", true, 6, MaxW, 10.f);
         }
     }
 }
@@ -2005,19 +1710,19 @@ FLinearColor ArchetypeAccentColor(TourAI::EDriverArchetype Archetype, bool bIsCu
     using namespace TourUI;
     if (bIsCustom)
     {
-        return RGB(0xb6ff33, 1.f);
+        return MenuA2::SteelBlueHi;
     }
     switch (Archetype)
     {
-    case TourAI::EDriverArchetype::ApexHunter:        return RGB(0xff9d3b, 1.f);
-    case TourAI::EDriverArchetype::PrecisionPace:     return RGB(0x5cd7ff, 1.f);
-    case TourAI::EDriverArchetype::DefensiveWall:     return RGB(0xff6b5b, 1.f);
-    case TourAI::EDriverArchetype::QualifyingCharger: return RGB(0xfacc15, 1.f);
-    case TourAI::EDriverArchetype::TireWhisperer:     return RGB(0x52e4ae, 1.f);
-    case TourAI::EDriverArchetype::SwitchbackArtist:  return RGB(0xff844b, 1.f);
-    case TourAI::EDriverArchetype::Opportunist:       return RGB(0x60a5fa, 1.f);
+    case TourAI::EDriverArchetype::ApexHunter:        return MenuA2::WarmCoral;
+    case TourAI::EDriverArchetype::PrecisionPace:     return MenuA2::SteelBlue;
+    case TourAI::EDriverArchetype::DefensiveWall:     return MenuA2::CrimsonHi;
+    case TourAI::EDriverArchetype::QualifyingCharger: return MenuA2::Brass;
+    case TourAI::EDriverArchetype::TireWhisperer:     return MenuA2::OnlineEmerald;
+    case TourAI::EDriverArchetype::SwitchbackArtist:  return MenuA2::WarnAmber;
+    case TourAI::EDriverArchetype::Opportunist:       return MenuA2::SteelBlueHi;
     case TourAI::EDriverArchetype::Balanced:
-    default:                                          return RGB(0xb6ff33, 1.f);
+    default:                                          return MenuA2::SteelBlue;
     }
 }
 
@@ -2037,9 +1742,9 @@ void PaintRadarOnPanel(
     const float TopS = DesignY * K;
     const float WS = DesignW * K;
     const float HS = DesignH * K;
-    const FVector2D CenterS(LeftS + WS * 0.5f, TopS + HS * 0.5f);
-    const float MaxRadiusH = FMath::Max(20.f, (DesignH * 0.5f - 54.f)) * K;
-    const float MaxRadiusW = FMath::Max(20.f, (DesignW * 0.5f - 178.f) / 0.8660254f) * K;
+    const FVector2D CenterS(LeftS + WS * 0.5f, TopS + HS * 0.5f - 4.f * K);
+    const float MaxRadiusH = FMath::Max(20.f, (DesignH * 0.5f - 46.f)) * K;
+    const float MaxRadiusW = FMath::Max(20.f, (DesignW * 0.5f - 180.f) / 0.8660254f) * K;
     const float OuterRadiusS = FMath::Min(MaxRadiusH, MaxRadiusW);
 
     PaintRadarLocal(
@@ -2057,25 +1762,10 @@ void STourAiRadarChart::Construct(const FArguments& InArgs)
     WidgetDesiredSize = InArgs._DesiredSize;
 }
 
-void STourAiRadarChart::SetDriverDNA(const TourAI::FDriverDNA& InDNA)
-{
-    DriverDNAAttr = InDNA;
-}
-
-void STourAiRadarChart::SetAccentColor(const FLinearColor& InColor)
-{
-    AccentColorAttr = InColor;
-}
-
-void STourAiRadarChart::SetHighlightAxisIndex(int32 InAxisIndex)
-{
-    HighlightAxisAttr = InAxisIndex;
-}
-
-FVector2D STourAiRadarChart::ComputeDesiredSize(float /*LayoutScaleMultiplier*/) const
-{
-    return WidgetDesiredSize;
-}
+void STourAiRadarChart::SetDriverDNA(const TourAI::FDriverDNA& InDNA) { DriverDNAAttr = InDNA; }
+void STourAiRadarChart::SetAccentColor(const FLinearColor& InColor) { AccentColorAttr = InColor; }
+void STourAiRadarChart::SetHighlightAxisIndex(int32 InAxisIndex) { HighlightAxisAttr = InAxisIndex; }
+FVector2D STourAiRadarChart::ComputeDesiredSize(float /*LayoutScaleMultiplier*/) const { return WidgetDesiredSize; }
 
 int32 STourAiRadarChart::OnPaint(
     const FPaintArgs& /*Args*/,
@@ -2092,11 +1782,9 @@ int32 STourAiRadarChart::OnPaint(
     if (W <= 4.f || H <= 4.f) return LayerId;
 
     constexpr float K = TourHudLayout::DesignToSlate;
-    const float DesignW = W / K;
-    const float DesignH = H / K;
     const TourUI::FPanel Panel{AllottedGeometry, OutDrawElements, LayerId};
     TourAiRadar::PaintRadarOnPanel(
-        Panel, 0.f, 0.f, DesignW, DesignH,
+        Panel, 0.f, 0.f, W / K, H / K,
         DriverDNAAttr.Get(), AccentColorAttr.Get(), HighlightAxisAttr.Get(), 0);
     return LayerId + 8;
 }

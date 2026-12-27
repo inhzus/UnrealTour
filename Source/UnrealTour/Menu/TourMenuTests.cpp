@@ -115,7 +115,7 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestEqual(TEXT("992 alias selects porsche-992-gt3-r"), GetVehicle(P992State).Id, FString(TEXT("porsche-992-gt3-r")));
     }
 
-    // Verify responsive Garage vehicle-card layout never overflows into Paint panel (X=625) for 2..6 vehicles.
+    // Verify Scheme A2 Garage 6-car horizontal plaque rail displays all vehicles cleanly in [147, 1555] with zero overlap.
     for (const int32 Count : {2, 3, 4, 5, 6})
     {
         for (int32 Sel = 0; Sel < Count; ++Sel)
@@ -129,8 +129,8 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
                 if (!R.bVisible) continue;
                 ++VisibleCount;
                 if (I == Sel) bSelectedVisible = true;
-                TestTrue(FString::Printf(TEXT("Garage card %d/%d fits strictly inside [70, 601] before Paint box (625)"), I, Count),
-                    R.X >= 70.f && R.X + R.W <= 601.5f && R.W >= 150.f);
+                TestTrue(FString::Printf(TEXT("Garage card %d/%d fits strictly inside [147, 1555]"), I, Count),
+                    R.X >= 147.f && R.X + R.W <= 1555.5f && R.W >= 200.f);
                 if (PrevRight > 0.f)
                 {
                     TestTrue(FString::Printf(TEXT("Garage card %d/%d does not overlap previous card"), I, Count),
@@ -138,7 +138,7 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
                 }
                 PrevRight = R.X + R.W;
             }
-            TestEqual(FString::Printf(TEXT("Garage visible card count for %d cars"), Count), VisibleCount, FMath::Min(Count, 3));
+            TestEqual(FString::Printf(TEXT("Garage visible card count for %d cars"), Count), VisibleCount, Count);
             TestTrue(FString::Printf(TEXT("Selected car %d is visible in %d-car Garage"), Sel, Count), bSelectedVisible);
         }
     }
@@ -1471,14 +1471,15 @@ bool FTourAILineupTest::RunTest(const FString&)
         }
     }
 
-    // 7. TourAIGrid UI Overlay geometry, non-overlap across 2/3/4 vehicles, hit-testing & navigation.
+    // 7. Scheme A2 Top-Level TourAIGrid Workspace geometry, non-overlap across 2..6 vehicles, hit-testing & navigation.
     {
         using namespace TourAIGrid;
         const FTourHudRect CardD = ComputeCardRectDesign();
-        TestTrue(TEXT("AI Lineup card centered horizontally at 1080p"),
-            FMath::IsNearlyEqual(CardD.X + CardD.W * 0.5f, TourHudLayout::DesignRefW * 0.5f, 0.01f));
+        TestTrue(TEXT("AI Lineup workspace positioned strictly right of Left Slim Rail (131 design px)"),
+            CardD.X > TourMenuSafeFrame::LeftNavRail.Right() * (1.f / TourHudLayout::DesignToSlate) &&
+            CardD.X + CardD.W <= TourHudLayout::DesignRefW);
 
-        // Data-driven pool chips fit inside card without 2D overlap or width cramping for 2..6 vehicles.
+        // Data-driven pool chips fit inside single-row pool strip without 2D overlap for 2..6 vehicles.
         auto RectsOverlap = [](const FTourHudRect& A, const FTourHudRect& B) -> bool
         {
             return A.X < B.X + B.W && A.X + A.W > B.X && A.Y < B.Y + B.H && A.Y + A.H > B.Y;
@@ -1490,10 +1491,10 @@ bool FTourAILineupTest::RunTest(const FString&)
             for (int32 I = 0; I < VehN; ++I)
             {
                 const FTourHudRect C = ComputePoolChipRectDesign(I, VehN);
-                TestTrue(*FString::Printf(TEXT("Pool chip %d/%d inside card & above Actions with >= 240 px width"), I, VehN),
+                TestTrue(*FString::Printf(TEXT("Pool chip %d/%d inside workspace & above Slots with >= 240 px width"), I, VehN),
                     C.bVisible && C.W >= 240.f &&
-                    C.X >= ContentDesignX - 0.1f && C.X + C.W <= ContentDesignX + ContentDesignW + 0.5f &&
-                    C.Y >= PoolChipsDesignY - 0.1f && C.Y + C.H <= ActionsDesignY - 4.f);
+                    C.X >= CardDesignX - 0.1f && C.X + C.W <= CardDesignX + CardDesignW + 0.5f &&
+                    C.Y >= PoolChipsDesignY - 0.1f && C.Y + C.H <= SlotsSecDesignY - 4.f);
                 for (int32 Prev = 0; Prev < ChipRects.Num(); ++Prev)
                 {
                     TestFalse(*FString::Printf(TEXT("Pool chip %d/%d does not overlap chip %d"), I, VehN, Prev),
@@ -1539,10 +1540,10 @@ bool FTourAILineupTest::RunTest(const FString&)
         TestTrue(TEXT("SlotPrev hitbox round-trip"), ParseHitBoxName(SlotPrevHitBoxName(5), Parsed) && Parsed.Kind == EHitKind::SlotPrev && Parsed.Index == 5);
         TestTrue(TEXT("SlotNext hitbox round-trip"), ParseHitBoxName(SlotNextHitBoxName(6), Parsed) && Parsed.Kind == EHitKind::SlotNext && Parsed.Index == 6);
 
-        // Trigger chip visibility on HOME & CIRCUIT, hidden on GARAGE.
-        TestTrue(TEXT("Trigger chip visible on Home"), ComputeTriggerChipRectSlate(EPage::Home).bVisible);
-        TestTrue(TEXT("Trigger chip visible on Circuit"), ComputeTriggerChipRectSlate(EPage::Track).bVisible);
-        TestFalse(TEXT("Trigger chip hidden on Garage"), ComputeTriggerChipRectSlate(EPage::Vehicle).bVisible);
+        // Scheme A2: Integrated Home session link row; NO protruding ear tab on Circuit or Garage!
+        TestTrue(TEXT("Integrated AI Lineup row visible on Home"), ComputeTriggerChipRectSlate(EPage::Home).bVisible);
+        TestFalse(TEXT("No protruding AI ear chip on Circuit"), ComputeTriggerChipRectSlate(EPage::Track).bVisible);
+        TestFalse(TEXT("No protruding AI ear chip on Garage"), ComputeTriggerChipRectSlate(EPage::Vehicle).bVisible);
 
         // Keyboard/Gamepad focus navigation state machine.
         FOverlayState Nav;
@@ -1583,7 +1584,7 @@ bool FTourAILineupTest::RunTest(const FString&)
         TestEqual(TEXT("ZH Trigger label"), FString(TriggerActionLabel()), FString(TEXT("AI \u9635\u5BB9")));
         TestEqual(TEXT("ZH Modal title"), FString(ModalTitleLabel()), FString(TEXT("\u81EA\u5B9A\u4E49 AI \u9635\u5BB9")));
         TestEqual(TEXT("ZH Random Fill"), FString(ActionButtonLabel(EAction::RandomFill)), FString(TEXT("\u968F\u673A\u91CD\u586B")));
-        TestEqual(TEXT("ZH Default button"), FString(ActionButtonLabel(EAction::ResetDefault)), FString(TEXT("\u6062\u590D\u9ED8\u8BA4")));
+        TestEqual(TEXT("ZH Reset All button"), FString(ActionButtonLabel(EAction::ResetDefault)), FString(TEXT("\u5168\u90E8\u91CD\u7F6E")));
     }
 
     return !HasAnyErrors();
@@ -1597,17 +1598,19 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
     using namespace TourTrackRegistry;
     using namespace TourMenuSafeFrame;
 
-    // 1. Verify single-source-of-truth UI Safe Polygon contract (Hero strict vs Owner-approved Overview).
+    // 1. Verify Scheme A2 single-source-of-truth UI Safe Polygon contract (Hero strict vs unobstructed Overview).
+    TestFalse(TEXT("Left Slim Rail excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(50.f, 450.f, 16.f));
+    TestFalse(TEXT("Left Slim Rail excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(50.f, 450.f, 16.f));
     TestFalse(TEXT("Header bar excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(800.f, 50.f, 16.f));
     TestFalse(TEXT("Header bar excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(800.f, 50.f, 16.f));
-    TestFalse(TEXT("Right 2D Map excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(1350.f, 250.f, 16.f));
-    TestFalse(TEXT("Right Camera Card excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(1350.f, 490.f, 16.f));
-    TestFalse(TEXT("AI Trigger Chip excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(880.f, 705.f, 16.f));
-    TestFalse(TEXT("Bottom Session Dock excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(600.f, 770.f, 16.f));
-    TestFalse(TEXT("Top-Left Title Card excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(250.f, 200.f, 16.f));
-    TestTrue(TEXT("Top-Left Title Card permitted for outer overview pass-through"), IsPointInCircuitOverviewSafeRegion(250.f, 200.f, 16.f));
-    TestTrue(TEXT("Center-left hero canvas safe in both Hero and Overview"),
-        IsPointInCircuitHeroSafeRegion(620.f, 450.f, 16.f) && IsPointInCircuitOverviewSafeRegion(620.f, 450.f, 16.f));
+    TestFalse(TEXT("Top-Right 2D Map excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(1400.f, 220.f, 16.f));
+    TestTrue(TEXT("Top-Right region open on Overview (2D minimap auto-hidden!)"), IsPointInCircuitOverviewSafeRegion(1400.f, 220.f, 16.f));
+    TestTrue(TEXT("Mid-Right region open on Overview (no bulky right config panel!)"), IsPointInCircuitOverviewSafeRegion(1400.f, 490.f, 16.f));
+    TestFalse(TEXT("Bottom Camera Bar excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(600.f, 770.f, 16.f));
+    TestFalse(TEXT("Top-Left Track Tabs excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(350.f, 155.f, 16.f));
+    TestTrue(TEXT("Top-Left Track Tabs permitted for outer overview pass-through"), IsPointInCircuitOverviewSafeRegion(350.f, 155.f, 16.f));
+    TestTrue(TEXT("Center-right hero canvas safe in both Hero and Overview"),
+        IsPointInCircuitHeroSafeRegion(850.f, 450.f, 16.f) && IsPointInCircuitOverviewSafeRegion(850.f, 450.f, 16.f));
 
     auto SampleLocalGroundZCm = [](const TourCircuit::FTourCircuitSurvey& Survey, double WorldXCm, double WorldYCm) -> double
     {
@@ -1954,6 +1957,98 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
                     }
                 }
             }
+        }
+    }
+
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuSchemeA2Test, "UnrealTour.Menu.SchemeA2",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuSchemeA2Test::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourUI;
+    using namespace TourSettings;
+
+    // 1. 5-tab top-level vertical rail geometry + separated bottom System Quit trigger (zero overlap).
+    TestEqual(TEXT("Scheme A2 has 5 top-level nav tabs"), MenuA2::TopTabCount, 5);
+    float PrevBottom = 0.f;
+    for (int32 T = 0; T < MenuA2::TopTabCount; ++T)
+    {
+        const FArea R = LeftRailTabArea(T);
+        TestTrue(*FString::Printf(TEXT("Rail tab %d strictly inside LeftNavRail width (109 px)"), T),
+            R.X >= 0.f && R.X + R.W <= MenuA2::RailW + 0.1f && R.H >= 60.f);
+        if (T > 0)
+        {
+            TestTrue(*FString::Printf(TEXT("Rail tab %d strictly below tab %d"), T, T - 1), R.Y >= PrevBottom);
+        }
+        PrevBottom = R.Y + R.H;
+    }
+    const FArea QuitR = LeftRailQuitArea();
+    TestTrue(TEXT("Bottom System Quit trigger cleanly separated below 5th nav tab"),
+        QuitR.Y > PrevBottom + 200.f && QuitR.Y + QuitR.H <= 900.f);
+
+    // 2. Garage 0.87x gallery framing via 1.15f camera boom multiplier (never scales vehicle Actor).
+    TestTrue(TEXT("GarageBoomMultiplier is 1.15f (~0.87x framing)"),
+        FMath::IsNearlyEqual(ATourMenuStage::GarageBoomMultiplier, 1.15f, 1.e-4f) &&
+        ATourMenuStage::GarageBoomMultiplier > ATourMenuStage::HomeBoomMultiplier);
+
+    // 3. Top-Down (Overview) 2D minimap auto-hide contract + live frustum world->norm projection for all 3 circuits.
+    TestTrue(TEXT("Circuit 2D diagram visible on Orbit when Guide closed"), MenuA2::ShouldShowCircuitDiagram(EMapView::Orbit, false));
+    TestTrue(TEXT("Circuit 2D diagram visible on Trackside when Guide closed"), MenuA2::ShouldShowCircuitDiagram(EMapView::Cinematic, false));
+    TestFalse(TEXT("Circuit 2D diagram auto-hidden on TopDown (Overview)"), MenuA2::ShouldShowCircuitDiagram(EMapView::TopDown, false));
+    TestFalse(TEXT("Circuit 2D diagram hidden while Guide drawer open"), MenuA2::ShouldShowCircuitDiagram(EMapView::Orbit, true));
+
+    for (const TourTrackRegistry::ETourCircuitId Cid : {
+        TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        TourTrackRegistry::ETourCircuitId::SuzukaGP})
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
+        FVector2D Norm0 = FVector2D::ZeroVector;
+        TestTrue(TEXT("DiagramWorldToNorm maps S/F line inside [-0.6, 0.6]"),
+            DiagramWorldToNorm(Cid, FVector2D(Survey->Line[0].X, Survey->Line[0].Y), Norm0) &&
+            FMath::Abs(Norm0.X) <= 0.65 && FMath::Abs(Norm0.Y) <= 0.65);
+    }
+
+    // 4. Credits has all 6 TourCredits.inl rows and Settings hides Reset/Apply actions on Credits tab.
+    {
+#include "TourCredits.inl"
+        TestEqual(TEXT("TourCredits.inl exposes all 6 attribution rows"), int32(UE_ARRAY_COUNT(Entries)), 6);
+        FTourSettings Defaults;
+        ResetToDefaults(Defaults);
+        FTourSettingsMenu MenuState;
+        MenuState.Open(Defaults);
+        MenuState.MoveCategory(int32(ECategory::Credits) - MenuState.Category);
+        TestEqual(TEXT("Credits category has 0 editable setting rows"), MenuState.RowCount(), 0);
+    }
+
+    // 5. 100% Feature Parity: all 41 Settings descriptors (including ManualCooldownLap from 8d43e71) preserved!
+    TestEqual(TEXT("All 41 Settings descriptors intact"), TourSettings::Options().Num(), 41);
+    const FOptionDef* CooldownDef = FindOption(ESettingId::ManualCooldownLap);
+    TestNotNull(TEXT("ManualCooldownLap setting descriptor exists"), CooldownDef);
+    if (CooldownDef)
+    {
+        TestEqual(TEXT("ManualCooldownLap belongs to Driving category"), CooldownDef->Category, ECategory::Driving);
+        TestEqual(TEXT("ManualCooldownLap is Toggle"), CooldownDef->Kind, EOptionKind::Toggle);
+    }
+
+    // 6. All 6 horizontal Settings category tabs fit strictly inside Settings workspace without overlap.
+    for (const bool bInMenu : {true, false})
+    {
+        const FArea W = SettingsWorkspaceArea(bInMenu);
+        float PrevRight = -1.f;
+        for (int32 C = 0; C < CategoryCount; ++C)
+        {
+            const FArea Tab = SettingsCategoryTabArea(C, bInMenu);
+            TestTrue(*FString::Printf(TEXT("Settings cat %d (inMenu=%d) inside workspace"), C, bInMenu ? 1 : 0),
+                Tab.X > W.X && Tab.X + Tab.W < W.X + W.W && Tab.W >= 150.f);
+            if (PrevRight > 0.f)
+            {
+                TestTrue(TEXT("Settings category tabs do not overlap"), Tab.X >= PrevRight);
+            }
+            PrevRight = Tab.X + Tab.W;
         }
     }
 

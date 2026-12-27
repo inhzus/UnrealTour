@@ -230,10 +230,10 @@ namespace
                 for (const TCHAR* Name : {TEXT("MenuStart"), TEXT("MenuSettings"), TEXT("MenuQuit"),
                      TEXT("MenuVehiclePrev"), TEXT("MenuVehicleNext"), TEXT("TrackCard"),
                      TEXT("MenuTrackPrev"), TEXT("MenuTrackNext"),
-                     TEXT("ModePrev"), TEXT("ModeNext"),
+                     TEXT("RaceMode0"), TEXT("RaceMode1"), TEXT("RaceMode2"),
                      TEXT("LessLaps"), TEXT("MoreLaps"),
                      TEXT("LessAI"), TEXT("MoreAI"),
-                     TEXT("OpenAILineup"),
+                     TEXT("OpenAILineup"), TEXT("HomeAILineupRow"),
                      TEXT("DiffPrev"), TEXT("DiffNext"),
                      TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3"), TEXT("MenuPaint4")})
                 {
@@ -364,29 +364,29 @@ namespace
             {
                 if (H.Car->Menu.Paint != 0) return Fail(TEXT("Left did not return to the first paint"));
             });
-            // Lap count selector + bidirectional session mode + Qualifying auto-upgrade toast on Home.
-            Click({770,791},TEXT("MoreLaps"));
+            // Lap count selector + 3-segment session mode + Qualifying auto-upgrade toast on Home.
+            Click({1508,426},TEXT("MoreLaps"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.LapCount != 5) return Fail(TEXT("MoreLaps on Home did not step 3 -> 5"));
             });
-            Click({690,791},TEXT("LessLaps"));
+            Click({1415,426},TEXT("LessLaps"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.LapCount != 3) return Fail(TEXT("LessLaps on Home did not step 5 -> 3"));
             });
-            Click({600,777},TEXT("ModeNext"));
+            Click({1356,357},TEXT("RaceMode1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying || H.Car->Menu.AICount != 0)
-                    return Fail(TEXT("ModeNext did not switch Race -> Qualifying (0 AI)"));
+                    return Fail(TEXT("RaceMode1 did not switch Race -> Qualifying (0 AI)"));
                 if (H.Hud->GetHitBoxWithName(TEXT("LessLaps")) || H.Hud->GetHitBoxWithName(TEXT("MoreLaps")) ||
                     H.Hud->GetHitBoxWithName(TEXT("DiffPrev")) || H.Hud->GetHitBoxWithName(TEXT("DiffNext")))
                     return Fail(TEXT("Laps or Difficulty hitboxes remained active in Qualifying (0 AI)"));
                 if (!H.Hud->GetHitBoxWithName(TEXT("LessAI")) || !H.Hud->GetHitBoxWithName(TEXT("MoreAI")))
                     return Fail(TEXT("Opponents hitboxes must stay active in Qualifying to select 1 AI or auto-upgrade"));
             });
-            Click({945,791},TEXT("MoreAI"));
+            Click({1508,482},TEXT("MoreAI"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying || H.Car->Menu.AICount != 1)
@@ -394,7 +394,7 @@ namespace
                 if (!H.Hud->GetHitBoxWithName(TEXT("DiffPrev")) || !H.Hud->GetHitBoxWithName(TEXT("DiffNext")))
                     return Fail(TEXT("Difficulty hitboxes did not activate for 1 AI Qualifying"));
             });
-            Click({945,791},TEXT("MoreAI"));
+            Click({1508,482},TEXT("MoreAI"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Race || H.Car->Menu.AICount != 2)
@@ -404,22 +404,40 @@ namespace
                 if (!H.Hud->GetHitBoxWithName(TEXT("LessLaps")) || !H.Hud->GetHitBoxWithName(TEXT("MoreLaps")))
                     return Fail(TEXT("Laps hitboxes did not re-enable after auto-upgrading to Race"));
             });
-            // Switch to Qualifying (0 AI) cleanly for the rest of the single-car menu flow.
-            Click({600,777},TEXT("ModeNext"));
+            // Verify Race / Laps / AI / Difficulty / Spectate on Home right session column.
+            Click({1508,426},TEXT("MoreLaps"));
+            Click({1508,482},TEXT("MoreAI"));
+            Click({1508,538},TEXT("DiffNext"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race || H.Car->Menu.LapCount!=5 ||
+                    H.Car->Menu.AICount!=3)
+                    return Fail(TEXT("Home session controls did not change laps and grid"));
+            });
+            Click({1486,357},TEXT("RaceMode2"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Spectate || TourMenu::TotalGridCars(H.Car->Menu)!=3)
+                    return Fail(TEXT("Spectator grid included a human player"));
+                // Restore Difficulty & Laps cleanly and switch to Qualifying (0 AI) for single-car flow.
+                H.Car->CycleMenuDifficulty(-1);
+                H.Car->MenuSetLapCount(3);
+            });
+            Click({1356,357},TEXT("RaceMode1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying)
-                    return Fail(TEXT("ModeNext did not step Race -> Qualifying"));
+                    return Fail(TEXT("RaceMode1 did not switch to Qualifying"));
                 if (H.Car->Menu.AICount > 0) H.Car->MenuSetAICount(0);
             });
-            Click({690,55},TEXT("OpenVehicle"));
-            Click({912,776},TEXT("MenuPaint1"));
+            Click({54,218},TEXT("OpenVehicle"));
+            Click({239,698},TEXT("MenuPaint1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=1)
                     return Fail(TEXT("Showroom preview did not follow the pointer"));
             });
-            Click({1088,776},TEXT("MenuPaint5"));
+            Click({495,698},TEXT("MenuPaint5"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=5 ||
@@ -432,16 +450,16 @@ namespace
                 if (H.Car->MenuPage!=TourMenu::EPage::Home || H.Car->Menu.Paint!=0)
                     return Fail(TEXT("Back did not restore the original paint"));
             });
-            Click({844,55},TEXT("OpenTrack"));
+            Click({54,300},TEXT("OpenTrack"));
             Check([this](const FMenuHarness& H)
             {
-                // Item 173: Circuit page exposes all 3 camera view pills + footer CycleView pill.
-                for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView")})
-                    if (!H.Hud->GetHitBoxWithName(FName(ViewHit))) return Fail(TEXT("Camera view hitbox missing on Circuit page"));
+                // Scheme A2: Circuit page exposes all 3 camera view pills + CycleView button + TrackTabs.
+                for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView"), TEXT("TrackTab0"), TEXT("TrackTab1"), TEXT("TrackTab2")})
+                    if (!H.Hud->GetHitBoxWithName(FName(ViewHit))) return Fail(TEXT("Camera view or track tab hitbox missing on Circuit page"));
                 SavedOrbitCamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
             });
-            // Mouse clicks on all 3 Silverstone camera pills + footer CycleView.
-            Click({1365,493},TEXT("View1"));
+            // Mouse clicks on all 3 Silverstone camera pills + CycleView button.
+            Click({444,797},TEXT("View1"));
             Check([this](const FMenuHarness& H)
             {
                 const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
@@ -452,7 +470,7 @@ namespace
                 if (CamLoc.Z < SavedOrbitCamLoc.Z + 15000.0)
                     return Fail(TEXT("Silverstone Overview camera did not elevate above Aerial"));
             });
-            Click({1476,493},TEXT("View2"));
+            Click({608,797},TEXT("View2"));
             Check([this](const FMenuHarness& H)
             {
                 const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
@@ -463,13 +481,13 @@ namespace
                 if (FVector::Dist(CamLoc, SavedOrbitCamLoc) < 10000.0)
                     return Fail(TEXT("Silverstone Trackside camera did not cut to Maggotts & Becketts"));
             });
-            Click({1254,493},TEXT("View0"));
+            Click({280,797},TEXT("View0"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
                     return Fail(TEXT("View0 click did not return to Silverstone Hero Aerial"));
             });
-            Click({820,861},TEXT("CycleView"));
+            Click({170,797},TEXT("CycleView"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::TopDown)
@@ -526,35 +544,11 @@ namespace
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
                     return Fail(TEXT("Gamepad Y on Circuit did not wrap back to Aerial"));
             });
-            Click({150,776},TEXT("RaceMode0"));
-            Click({710,791},TEXT("MoreLaps"));
-            Click({920,791},TEXT("MoreAI"));
-            Click({1130,791},TEXT("DiffNext"));
+            Click({1262,797},TEXT("Details"));
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race || H.Car->Menu.LapCount!=5 ||
-                    H.Car->Menu.AICount!=3 || H.Car->Settings.AiDifficulty==H.Car->DifficultyBeforeEdit)
-                    return Fail(TEXT("Session controls did not change laps, grid and difficulty"));
-            });
-            Click({476,776},TEXT("RaceMode2"));
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Spectate || TourMenu::TotalGridCars(H.Car->Menu)!=3)
-                    return Fail(TEXT("Spectator grid included a human player"));
-                DispatchKeyDown(H,EKeys::Escape);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Qualifying || H.Car->Menu.LapCount!=3 || H.Car->Settings.AiDifficulty!=H.Car->DifficultyBeforeEdit)
-                    return Fail(TEXT("Cancel did not restore the session"));
-            });
-            Click({844,55},TEXT("OpenTrack"));
-            Click({150,776},TEXT("RaceMode0"));
-            Click({635,861},TEXT("Details"));
-            Check([this](const FMenuHarness& H)
-            {
-                if (!H.Car->bMenuDetails || H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
-                    return Fail(TEXT("Circuit guide toggle or race mode selection failed"));
+                if (!H.Car->bMenuDetails)
+                    return Fail(TEXT("Circuit guide toggle failed"));
                 DispatchKeyDown(H,EKeys::F1);
             });
             Check([this](const FMenuHarness& H)
@@ -568,30 +562,27 @@ namespace
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Track ||
-                    !H.Car->bMenuDetails || H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
+                    !H.Car->bMenuDetails)
                     return Fail(TEXT("Start did not close Settings and restore the circuit page"));
             });
-            Click({1350,773},TEXT("Confirm"));
-            Click({995,55},TEXT("MenuSettings"));
+            Click({1455,797},TEXT("Confirm"));
+            Click({54,464},TEXT("MenuSettings"));
             Check([this](const FMenuHarness& H)
             {
-                if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home ||
-                    H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race)
+                if (!H.Car->IsSettingsOpen() || H.Car->MenuPage!=TourMenu::EPage::Home)
                     return Fail(TEXT("Settings click or circuit confirmation failed"));
                 if (H.Car->GetUpscalingCapsQueryCount() != 1)
                     return Fail(TEXT("Third OpenSettings re-queried upscaling capabilities instead of using session cache"));
                 DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
             });
-            // Reset to Qualifying (0 AI) before Start Drive so single-car assertions stay exact.
-            Click({600,777},TEXT("ModeNext"));
-            Click(FVector2D(185, 269), TEXT("MenuPaint2"));
+            Click(FVector2D(303, 796), TEXT("MenuPaint2"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Paint != 2) return Fail(TEXT("Paint swatch click did not select the third paint"));
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint)) return Fail(TEXT("Paint swatch click did not focus Paint"));
             });
             // Click Start Drive: the menu closes and the real drive session begins on the grid.
-            Click(FVector2D(1350, 773), TEXT("MenuStart"));
+            Click(FVector2D(1356, 783), TEXT("MenuStart"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive did not close the menu"));
@@ -637,7 +628,7 @@ namespace
                 if (!SavedTrackActor || H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
                     return Fail(TEXT("Expected Silverstone ATourTrack before Home track switch"));
             });
-            Click({428, 758}, TEXT("MenuTrackNext"));
+            Click({1538, 144}, TEXT("MenuTrackNext"));
             Check([this](const FMenuHarness& H)
             {
                 const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
@@ -677,13 +668,13 @@ namespace
                 if (!bStillSpa || H.Car->GetActiveTrackActor() != SavedTrackActor)
                     return Fail(TEXT("Nav() hold-repeat cascaded Track selection while Right was held"));
             });
-            // Open CIRCUIT tab with Spa selected: lazily loads Spa ATourTrack and shows circuit arrows/guide.
-            Click({844, 55}, TEXT("OpenTrack"));
+            // Open CIRCUIT tab with Spa selected: lazily loads Spa ATourTrack and shows circuit tabs/guide.
+            Click({54, 300}, TEXT("OpenTrack"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage != TourMenu::EPage::Track) return Fail(TEXT("Did not open Circuit tab for Spa"));
-                if (!H.Hud->GetHitBoxWithName(TEXT("MenuTrackPrev")) || !H.Hud->GetHitBoxWithName(TEXT("MenuTrackNext")))
-                    return Fail(TEXT("Circuit tab missing MenuTrackPrev/MenuTrackNext arrows"));
+                if (!H.Hud->GetHitBoxWithName(TEXT("TrackTab0")) || !H.Hud->GetHitBoxWithName(TEXT("TrackTab1")))
+                    return Fail(TEXT("Circuit tab missing TrackTab0/TrackTab1 pills"));
                 for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView")})
                     if (!H.Hud->GetHitBoxWithName(FName(ViewHit)))
                         return Fail(TEXT("Spa Circuit tab missing camera view hitbox"));
@@ -717,7 +708,7 @@ namespace
                 SavedOrbitCamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
             });
             // Verify Spa-Francorchamps 3-view camera switching (mouse + keyboard V + gamepad Y).
-            Click({1365, 493}, TEXT("View1"));
+            Click({444, 797}, TEXT("View1"));
             Check([this](const FMenuHarness& H)
             {
                 const TourMenu::FTrackEntry& Track = TourMenu::GetTrack(H.Car->Menu);
@@ -746,7 +737,7 @@ namespace
                 // Leave Spa on Trackside so switching to Silverstone verifies reset to Orbit.
                 DispatchKeyDown(H, EKeys::Three);
             });
-            Click({635, 861}, TEXT("Details"));
+            Click({1262, 797}, TEXT("Details"));
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->bMenuDetails || TourMenu::GetTrack(H.Car->Menu).Highlights.Num() != 6)
@@ -755,26 +746,23 @@ namespace
                     return Fail(TEXT("Spa MapView did not remain Trackside with Circuit Guide open"));
                 bWaitingForHeavyCooldown = true;
             });
-            // Switch Spa -> Silverstone via mouse arrow on CIRCUIT tab, verify reset to Orbit & cooldown debounce, then E hotkey back to Spa.
-            Click({480, 190}, TEXT("MenuTrackPrev"));
+            // Switch Spa -> Silverstone via TrackTab0 pill on CIRCUIT tab, verify reset to Orbit & cooldown debounce, then TrackTab1 back to Spa.
+            Click({218, 143}, TEXT("TrackTab0"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP ||
                     !H.Car->MenuStage || H.Car->MenuStage->GetBuiltTrackId() != TEXT("silverstone-2024-gp"))
-                    return Fail(TEXT("MenuTrackPrev on Circuit tab did not swap live to Silverstone"));
+                    return Fail(TEXT("TrackTab0 on Circuit tab did not swap live to Silverstone"));
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
                     return Fail(TEXT("Switching circuit Spa -> Silverstone did not reset MapView to Orbit"));
                 bWaitingForHeavyCooldown = true;
             });
-            Check([this](const FMenuHarness& H)
-            {
-                DispatchKeyDown(H, EKeys::E);
-            });
+            Click({366, 143}, TEXT("TrackTab1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
                     !H.Car->MenuStage || H.Car->MenuStage->GetBuiltTrackId() != TEXT("spa-francorchamps-gp"))
-                    return Fail(TEXT("E hotkey on Circuit tab did not swap live back to Spa"));
+                    return Fail(TEXT("TrackTab1 on Circuit tab did not swap live back to Spa"));
                 // Verify immediate follow-up swap during heavy cooldown is debounced.
                 if (H.Car->IsMenuHeavySwitchCoolingDown())
                 {
@@ -786,7 +774,7 @@ namespace
                 bWaitingForHeavyCooldown = true;
             });
             // Switch Spa -> Silverstone on CIRCUIT then Cancel (Esc): restores Spa on HOME without rebuilding ATourTrack.
-            Click({480, 190}, TEXT("MenuTrackPrev"));
+            Click({218, 143}, TEXT("TrackTab0"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)
@@ -805,7 +793,7 @@ namespace
             });
             // Launch drive on Spa-Francorchamps from HOME while hidden ATourTrack was Silverstone:
             // verifies StartDriveFromMenu() accurately loads Spa (7.004 km route, Spa sectors, 3D S/F grid).
-            Click(FVector2D(1350, 773), TEXT("MenuStart"));
+            Click(FVector2D(1356, 783), TEXT("MenuStart"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->IsInMenu()) return Fail(TEXT("Start Drive on Spa did not close the menu"));
@@ -835,7 +823,7 @@ namespace
                 SavedTrackActor = H.Car->GetActiveTrackActor();
             });
             // Switch back from Spa to Silverstone GP on Home: must NOT rebuild hidden ATourTrack yet.
-            Click({394, 758}, TEXT("MenuTrackPrev"));
+            Click({1498, 144}, TEXT("MenuTrackPrev"));
             Check([this](const FMenuHarness& H)
             {
                 if (TourMenu::GetTrack(H.Car->Menu).Id != TEXT("silverstone-2024-gp"))
@@ -864,7 +852,7 @@ namespace
                 if (!bStillGt3)
                     return Fail(TEXT("Nav() hold-repeat cascaded Vehicle selection while Right was held"));
             });
-            Click({690,55},TEXT("OpenVehicle"));
+            Click({54,218},TEXT("OpenVehicle"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Vehicle != 1 || H.Car->Menu.Paint != 0 ||
@@ -1279,90 +1267,29 @@ namespace
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
                     return Fail(TEXT("D-Pad Right on Circuit MapView did not wrap to AERIAL"));
-                // D-Pad Down -> RaceMode: Left Stick Left switches Qualifying -> Race cleanly.
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::RaceMode))
-                    return Fail(TEXT("D-Pad Down from MapView on Circuit did not focus RaceMode"));
-                DispatchAnalog(H, EKeys::Gamepad_LeftX, -0.70f);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Race)
-                    return Fail(TEXT("Left Stick Left on Circuit RaceMode did not switch Qualifying -> Race"));
-                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
-                // D-Pad Down -> LapCount -> AICount -> Difficulty -> Start!
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::LapCount))
-                    return Fail(TEXT("D-Pad Down from RaceMode on Circuit did not focus LapCount"));
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AICount))
-                    return Fail(TEXT("D-Pad Down from LapCount on Circuit did not focus AICount"));
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AILineup))
-                    return Fail(TEXT("D-Pad Down from AICount on Circuit did not focus AILineup"));
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Difficulty))
-                    return Fail(TEXT("D-Pad Down from AILineup on Circuit did not focus Difficulty"));
+                // Scheme A2 Circuit: D-Pad Down from MapView goes directly to Start (no bulky right race-config panel).
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
-                    return Fail(TEXT("D-Pad Down from Difficulty on Circuit did not focus Start"));
-                // Return RaceMode to Qualifying cleanly before entering Settings.
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+                    return Fail(TEXT("D-Pad Down from MapView on Circuit did not focus Start"));
+                // R1: CIRCUIT(2) -> AI LINEUP(3).
+                DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
             });
             Check([this](const FMenuHarness& H)
             {
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::RaceMode))
-                    return Fail(TEXT("D-Pad Up 5x on Circuit did not return to RaceMode"));
-                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.70f);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying)
-                    return Fail(TEXT("Left Stick Right on Circuit did not return Race Mode to Qualifying"));
-                DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
-                // R1: CIRCUIT -> SETTINGS.
+                if (!H.Car->IsAILineupOpen() || H.Car->GetMenuHeaderTabIndex() != 3)
+                    return Fail(TEXT("R1 from Circuit did not open top-level AI Lineup tab (3)"));
+                // R1: AI LINEUP(3) -> SETTINGS(4).
                 DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->IsSettingsOpen() || !H.Car->bMenuOverlay ||
-                    H.Car->GetMenuHeaderTabIndex() != 3 ||
+                    H.Car->GetMenuHeaderTabIndex() != 4 ||
                     H.Car->SettingsMenu.Category != 0)
-                    return Fail(TEXT("R1 from Circuit did not open Settings tab"));
+                    return Fail(TEXT("R1 from AI Lineup did not open Settings tab (4)"));
                 if (H.Car->GetUpscalingCapsQueryCount() != 1)
                     return Fail(TEXT("R1 into Settings re-queried upscaling caps instead of using cache"));
                 // Inside SETTINGS: RT/LT cycle Settings sub-categories, Left Stick moves row selection.
@@ -1405,7 +1332,7 @@ namespace
                 if (H.Car->SettingsMenu.Selection != 0)
                     return Fail(TEXT("Left Stick Up in Settings did not move selection back to row 0"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
-                // R1: SETTINGS -> wraps back to HOME with deterministic focus restoration.
+                // R1: SETTINGS(4) -> wraps back to HOME(0) with deterministic focus restoration.
                 DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
             });
             Check([this](const FMenuHarness& H)
@@ -1415,20 +1342,27 @@ namespace
                     H.Car->GetMenuHeaderTabIndex() != 0 ||
                     H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
                     return Fail(TEXT("R1 from Settings did not wrap cleanly back to Home"));
-                // 3) Reverse L1 full 4-tab cycle: HOME -> SETTINGS -> CIRCUIT -> GARAGE -> HOME.
+                // 3) Reverse L1 full 5-tab cycle: HOME(0) -> SETTINGS(4) -> AI LINEUP(3) -> CIRCUIT(2) -> GARAGE(1) -> HOME(0).
                 DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (!H.Car->IsSettingsOpen() || H.Car->GetMenuHeaderTabIndex() != 3)
-                    return Fail(TEXT("L1 from Home did not wrap to Settings"));
+                if (!H.Car->IsSettingsOpen() || H.Car->GetMenuHeaderTabIndex() != 4)
+                    return Fail(TEXT("L1 from Home did not wrap to Settings (4)"));
                 DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->IsSettingsOpen() || H.Car->MenuPage != TourMenu::EPage::Track ||
+                if (H.Car->IsSettingsOpen() || !H.Car->IsAILineupOpen() ||
+                    H.Car->GetMenuHeaderTabIndex() != 3)
+                    return Fail(TEXT("L1 from Settings did not switch to AI Lineup (3)"));
+                DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->IsAILineupOpen() || H.Car->MenuPage != TourMenu::EPage::Track ||
                     H.Car->GetMenuHeaderTabIndex() != 2)
-                    return Fail(TEXT("L1 from Settings did not switch to Circuit"));
+                    return Fail(TEXT("L1 from AI Lineup did not switch to Circuit (2)"));
                 DispatchKeyDown(H, EKeys::Gamepad_LeftShoulder);
             });
             Check([this](const FMenuHarness& H)

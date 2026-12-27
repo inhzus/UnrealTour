@@ -15,64 +15,66 @@ namespace TourMenuSafeFrame
         constexpr float Bottom() const { return Y + H; }
     };
 
-    // Single-source-of-truth 1600x900 Slate canvas & CIRCUIT page UI occlusion rects.
+    // Single-source-of-truth 1600x900 Slate canvas & Scheme A2 CIRCUIT page UI occlusion rects.
     // Shared identically by TourSlateMenu.cpp, TourSlateAIGrid.cpp, TourMenuStage.cpp
     // (Pillar 1 Auto-Framed Overview Solver), and TourMenuTests.cpp (Pillar 3 Gate).
     inline constexpr float CanvasW = 1600.f;
     inline constexpr float CanvasH = 900.f;
     inline constexpr double BaselineAspect = double(CanvasW) / double(CanvasH); // 16:9
 
-    inline constexpr FRect HeaderBar          {  60.f,  25.f, 1480.f,  66.f }; // Y <= 91
-    inline constexpr FRect HeroTitleCard      {  60.f, 119.f,  493.f, 176.f }; // Translucent top-left glass card
-    inline constexpr FRect RightDiagramCard   {1190.f, 123.f,  350.f, 305.f }; // 2D circuit layout card
-    inline constexpr FRect RightCameraCard    {1190.f, 442.f,  350.f,  98.f }; // 3-view camera selector card
-    inline constexpr FRect RightPanelColumn   {1190.f, 123.f,  350.f, 417.f }; // Unified right column [1190..1540] x [123..540]
-    inline constexpr FRect AiTriggerChip      { 770.f, 691.f,  224.f,  32.f }; // AI Cars chip (default Race=7 AI)
-    inline constexpr FRect BottomSessionDock  {  60.f, 729.f, 1136.f,  94.f }; // Bottom session bar
-    inline constexpr FRect BottomConfirmCta   {1216.f, 729.f,  324.f,  94.f }; // Bottom confirm / start CTA
-    inline constexpr FRect BottomFooterStrip  {  60.f, 840.f, 1480.f,  42.f }; // Bottom key-prompt strip
+    // Scheme A2 (Left Slim Vertical Rail 6.8u = 109 px + Unobstructed Multi-Angle Circuit Showcase):
+    // - Left Slim Rail: X in [0..109]
+    // - Top Brand & Driver Strip: Y <= 76
+    // - Top-Left Circuit Tab Strip & Metadata: X in [147..720], Y in [104..204]
+    // - Top-Right 2D Circuit Diagram (Orbit/Trackside ONLY; auto-collapsed on Top-Down Overview!):
+    //   X in [1280..1555], Y in [104..324]
+    // - Bottom Camera Bar + Compact Session Summary / Confirm CTA: Y >= 732
+    // - Bottom Footer Key Strip: Y >= 848
+    inline constexpr FRect LeftNavRail        {   0.f,   0.f,  109.f, 900.f }; // 6.8u slim vertical nav rail
+    inline constexpr FRect HeaderBar          { 147.f,  22.f, 1408.f,  54.f }; // Y <= 76
+    inline constexpr FRect HeroTitleCard      { 147.f, 104.f,  438.f,  80.f }; // Top-left unboxed track tabs & stats (X=147..585, Y=104..184)
+    inline constexpr FRect RightDiagramCard   {1280.f, 104.f,  275.f, 220.f }; // 2D circuit map (Orbit/Trackside only; hidden on TopDown)
+    inline constexpr FRect RightCameraCard    { 147.f, 732.f,  560.f,  92.f }; // Bottom-left camera caption & 3-view switcher bar
+    inline constexpr FRect RightPanelColumn   {1280.f, 104.f,  275.f, 220.f }; // Orbit/Trackside top-right map only (no right wall on Overview!)
+    inline constexpr FRect AiTriggerChip      {1158.f, 566.f,  397.f,  56.f }; // Integrated Home session row (no protruding ear chip)
+    inline constexpr FRect BottomSessionDock  { 147.f, 732.f, 1408.f,  92.f }; // Bottom camera bar (left) + compact summary/CTA (right)
+    inline constexpr FRect BottomConfirmCta   {1355.f, 774.f,  200.f,  46.f }; // Compact bottom-right Confirm CTA
+    inline constexpr FRect BottomFooterStrip  { 147.f, 848.f, 1408.f,  44.f }; // Bottom key-prompt strip
 
-    // Usable horizontal canvas width strictly to the left of the Right 2D Map + Camera View column
-    // (with standard 16 px padding on left edge and before X = 1190).
-    inline constexpr float OverviewCanvasWidthPx = RightPanelColumn.X - 32.f; // 1158 px
+    // Usable horizontal canvas width on Overview (right side is 100% open because 2D minimap
+    // auto-hides on TopDown Overview and there is no bulky right config panel!).
+    inline constexpr float OverviewCanvasWidthPx = CanvasW - LeftNavRail.Right() - 32.f; // 1459 px
 
-    // Owner-approved Overview Safe Region:
-    // Strictly excludes viewport edges, Top Header Bar (Y <= 91), Right 2D Map + Camera View Column
-    // (X >= 1190, Y <= 540), AI Cars Trigger Chip (X in [770..994], Y >= 691), Bottom Session Dock
-    // & Confirm CTA (Y >= 729), and Bottom Footer Strip (Y >= 840) plus MarginPx on all sides.
-    // Permits outer overview track edges to lightly pass behind the translucent top-left Hero Title Card
-    // (X in [60..553], Y in [119..295]) for ~15-20% closer helicopter zoom and larger circuit presence.
+    // Scheme A2 Overview Safe Region (Top-Down view):
+    // Strictly excludes Left Slim Vertical Rail (X <= 109), viewport edges, Top Brand Strip (Y <= 76),
+    // Bottom Camera Bar & Compact Confirm CTA (Y >= 732), and Bottom Footer Strip (Y >= 848) plus MarginPx.
+    // Right side is 100% unobstructed because the 2D minimap automatically collapses on Top-Down view!
+    // Permits outer overview track edges to lightly pass behind the unboxed top-left track tabs
+    // (X in [147..720], Y in [104..204]) for maximum sweeping helicopter presence.
     inline bool IsPointInCircuitOverviewSafeRegion(float SlateX, float SlateY, float MarginPx = 16.f)
     {
         if (!FMath::IsFinite(SlateX) || !FMath::IsFinite(SlateY)) return false;
         const float M = FMath::Max(0.f, MarginPx);
 
-        // Outer viewport + Top Header Bar + Bottom Session Dock / Confirm CTA / Footer Strip.
-        if (SlateX < M || SlateX > CanvasW - M) return false;
+        if (SlateX < LeftNavRail.Right() + M || SlateX > CanvasW - M) return false;
         if (SlateY < HeaderBar.Bottom() + M || SlateY > BottomSessionDock.Y - M) return false;
-
-        // Right 2D Circuit Layout + Camera View column (and right/top gutters adjacent to it).
-        if (SlateX >= RightPanelColumn.X - M && SlateY <= RightPanelColumn.Bottom() + M) return false;
-
-        // AI Cars Trigger Chip perched immediately above the Bottom Session Dock.
-        if (SlateX >= AiTriggerChip.X - M && SlateX <= AiTriggerChip.Right() + M &&
-            SlateY >= AiTriggerChip.Y - M)
-        {
-            return false;
-        }
 
         return true;
     }
 
     // Strict Hero Safe Region (used by Hero AERIAL View 0 & TRACKSIDE View 2 focus checks):
-    // Excludes EVERY UI panel including the Top-Left Circuit Hero Title Card (X <= 553, Y <= 295).
+    // Excludes EVERY UI element including the Left Nav Rail, Top-Left Circuit Tabs,
+    // Top-Right 2D Minimap Card, and Bottom Camera Bar.
     inline bool IsPointInCircuitHeroSafeRegion(float SlateX, float SlateY, float MarginPx = 16.f)
     {
         if (!IsPointInCircuitOverviewSafeRegion(SlateX, SlateY, MarginPx)) return false;
         const float M = FMath::Max(0.f, MarginPx);
 
-        // Top-Left Circuit Hero Title Card (and left/top gutters adjacent to it).
+        // Top-Left Circuit Tabs & telemetry caption.
         if (SlateX <= HeroTitleCard.Right() + M && SlateY <= HeroTitleCard.Bottom() + M) return false;
+
+        // Top-Right 2D Circuit Diagram card (visible on Orbit & Trackside).
+        if (SlateX >= RightDiagramCard.X - M && SlateY <= RightDiagramCard.Bottom() + M) return false;
 
         return true;
     }

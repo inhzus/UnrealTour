@@ -108,6 +108,21 @@ namespace TrajectorySolverDetail
         TSharedPtr<const FCircuitLineFamilyBasis> Basis;
     };
 
+    // Named SI calibration constants for Wave 1 Displaced-Arc & Clean-Air Safety (Item 326).
+    namespace TrajectorySolverCal
+    {
+        // [Physics] dimensionless: feedforward dirty-air downforce weight (TourAero::Evaluate()
+        // already applies full physical downforce washout in the vehicle physics solver).
+        inline constexpr double DirtyAirFeedforwardWeight = 0.35;
+        // [Physical] m: maximum relative offset classified as a gentle C6 CleanAirWakeEscape line.
+        inline constexpr double CleanAirMaxOffsetGuardM = 0.95;
+        // [Physical] dimensionless: curvature-ratio ceiling K_eff / K_opt below which gentle C6
+        // offsets never override flat-out sweeper speed.
+        inline constexpr double CleanAirMaxCurvRatio = 1.03;
+        // [Physical] dimensionless: minimum speed floor (98.5% of V_opt) for gentle C6 wake-escape lines.
+        inline constexpr double CleanAirMinSpeedFrac = 0.985;
+    }
+
     static FCriticalSection GLineBasisCacheMutex;
     static TArray<FLineBasisCacheEntry> GLineBasisCache;
 }
@@ -145,11 +160,15 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     const double SafeSpeed = FMath::Max(8.0, Input.CurrentSpeedMps);
 
     // Optional live Step 13 thermal grip scaling (1.0 when !bValid).
+    // Apply only a mild 35% feedforward dirty-air trim (TourAero::Evaluate() already applies
+    // full physical downforce washout inside the vehicle solver, avoiding double-counting!).
     const double ThermalGripScale = Input.Thermal.bValid
         ? FMath::Clamp(0.5 * (Input.Thermal.FrontGripScale + Input.Thermal.RearGripScale), 0.72, 1.05)
         : 1.0;
     const double DirtyDfScale = FMath::Clamp(Input.DirtyAirDownforceScale, 0.65, 1.0);
-    const double EffDownforceUse = FMath::Clamp(Input.DownforceUse * DirtyDfScale, 0.1, 1.2);
+    const double FeedforwardDfScale = 1.0
+        - TrajectorySolverDetail::TrajectorySolverCal::DirtyAirFeedforwardWeight * (1.0 - DirtyDfScale);
+    const double EffDownforceUse = FMath::Clamp(Input.DownforceUse * FeedforwardDfScale, 0.1, 1.2);
     const double EffLatUse = FMath::Clamp(Input.LateralUse * ThermalGripScale, 0.35, 1.0);
     const double EffBrakeUse = FMath::Clamp(Input.BrakeUse * ThermalGripScale, 0.35, 1.0);
     const double TrailExp = FMath::Clamp(Input.TrailBrakeExponent, 0.40, 2.0);
@@ -176,6 +195,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> OptSignedK;
     TStaticArray<double, MaxDisplacedArcSamples> AppliedOff;
     TStaticArray<double, MaxDisplacedArcSamples> GradeRad;
+    TStaticArray<double, MaxDisplacedArcSamples> SampleVertK;
 
     const double EvalOffsetM = (FMath::Abs(Input.TargetOffsetM) > 0.25)
         ? Input.TargetOffsetM : Input.CurrentOffsetM;
@@ -208,6 +228,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         OptSignedK[I] = FMath::Lerp(Plan.Samples[Edge].SignedCurvatureInvM, Plan.Samples[NextEdge].SignedCurvatureInvM, Alpha);
         const double Grade = FMath::Lerp(Plan.Samples[Edge].Grade, Plan.Samples[NextEdge].Grade, Alpha);
         GradeRad[I] = FMath::Clamp(FMath::Atan(Grade), -0.52, 0.52);
+        SampleVertK[I] = FMath::Lerp(Plan.Samples[Edge].VerticalCurvInvM, Plan.Samples[NextEdge].VerticalCurvInvM, Alpha);
     }
 
     // 2. Compute exact discrete displaced-path curvature K_eff[I] and displaced corner speed ceiling V_lim[I].
@@ -271,25 +292,46 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         PeakAbsK = FMath::Max(PeakAbsK, EffAbsK);
 
         const double ThermalSpeedScale = FMath::Sqrt(ThermalGripScale);
+        const bool bGentleRelativeEscape = !Input.bUseTrackCenterlineLat
+            && (FMath::Abs(AppliedOff[I]) <= TrajectorySolverDetail::TrajectorySolverCal::CleanAirMaxOffsetGuardM);
+        // Exact 3D valley-compression normal-load boost sqrt(1 + V^2 * max(0, VertK) / g):
+        // Strictly 1.000 on flat corners (VertK <= 0: La Source, Spoon, Copse, Club, Pouhon) so off-line
+        // braking stays 100% conservative; preserves true +0.89 g valley compression at Spa Eau Rouge!
+        const double ValleyCompG = (SampleVertK[I] > 0.0)
+            ? FMath::Clamp(1.0 + (OptSpeed[I] * OptSpeed[I] * SampleVertK[I]) / Gravity, 1.0, 1.85)
+            : 1.0;
+        const double ValleySpeedBoost = FMath::Sqrt(ValleyCompG);
         double LocalLimit = 120.0;
-        if (bInsideOfBend && EffAbsK > AbsOptK * 1.02)
+        const double InsideCurvTriggerRatio = bGentleRelativeEscape
+            ? TrajectorySolverDetail::TrajectorySolverCal::CleanAirMaxCurvRatio : 1.02;
+        if (bInsideOfBend && EffAbsK > AbsOptK * InsideCurvTriggerRatio)
         {
             bHasTighterArcAhead = true;
-            const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
+            const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK) * ValleySpeedBoost;
             const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * 0.994 * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
+            if (bGentleRelativeEscape)
+            {
+                LocalLimit = FMath::Max(LocalLimit,
+                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::CleanAirMinSpeedFrac);
+            }
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
         else if ((bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves)) && EffAbsK > AbsOptK * 1.04)
         {
             bHasTighterArcAhead = true;
-            const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
+            const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK) * ValleySpeedBoost;
             // EffAbsK already captures the true displaced cornering radius; keep only a clean
             // 0.8% stability margin so committed outside sweep passes retain real momentum.
             const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5)
                 ? ((OptSpeed[I] > 52.0) ? 0.990 : 0.992) : 0.994;
             const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
+            if (bGentleRelativeEscape)
+            {
+                LocalLimit = FMath::Max(LocalLimit,
+                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::CleanAirMinSpeedFrac);
+            }
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
         VLim[I] = LocalLimit;

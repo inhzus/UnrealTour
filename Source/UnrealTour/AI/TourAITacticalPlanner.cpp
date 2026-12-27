@@ -5,6 +5,56 @@ namespace TourAI
 {
 namespace TacticalDetail
 {
+    // Named SI calibration constants for Wave 1 High-Speed Aero Commitment,
+    // Vertical-Crest Unloading Guard, and Safe C6 Clean-Air Wake Escape (Item 326).
+    namespace TacticalCal
+    {
+        // [Physical] m/s^2: standard gravitational acceleration.
+        inline constexpr double GravityMps2 = 9.81;
+        // [Physical] m: rear & forward span of continuous high-speed aero commitment preview window
+        // covering corner entry, apex, AND exit (replaces entry-only DistToEntryM <= 155 m).
+        inline constexpr double SweeperPreviewBackM = -25.0;
+        inline constexpr double SweeperPreviewAheadM = 145.0;
+        // [Physical] m: local forward window checking for an immediate heavy braking zone (e.g. Stowe)
+        // without looking past a fast sweeper (e.g. Maggotts) into the following slow complex (Becketts).
+        inline constexpr double SweeperLocalBrakeCheckM = 60.0;
+        inline constexpr double SweeperPreviewStepM = 10.0;
+        // [Physical] m/s: minimum ego speed (162 km/h) and forward reference speed (151 km/h) for aero commitment.
+        inline constexpr double SweeperMinEgoSpeedMps = 45.0;
+        inline constexpr double SweeperMinRefSpeedMps = 42.0;
+        // [Physical] m/s^2: minimum forward planned accel distinguishing flat-out/lift sweepers from heavy braking zones (e.g. Stowe -18 m/s^2).
+        inline constexpr double SweeperMinRefAccelMps2 = -5.5;
+        // [Physical] g: peak lateral acceleration V_ref^2 * |K| / g threshold defining high-speed aero commitment.
+        inline constexpr double SweeperPeakAeroLatG = 1.20;
+        // [Physical] m: symmetric finite-difference half-span reconstructing road centerline curvature K_road = K_line - d^2(n_plan)/ds^2
+        // so straightened racing lines over high-speed bends (e.g. RaidillonExit) never mask off-line road lateral-G load.
+        inline constexpr double RoadCurvFiniteDiffStepM = 20.0;
+
+        // [Physical] m: rear span past a vertical crest deferring aggressive pull-outs until +35 m onto the straight.
+        inline constexpr double CrestPreviewBackM = -35.0;
+        inline constexpr double CrestPreviewAheadM = 145.0;
+        // [Physical] m/s: ego speed threshold (180 km/h) for high-speed vertical-crest tire unloading guard.
+        inline constexpr double CrestMinEgoSpeedMps = 50.0;
+        // [Physical] g: vertical crest unloading threshold a_z_unload = V^2 * (-VertCurv) / g > 0.20 g (Raidillon crest).
+        inline constexpr double CrestUnloadThresholdG = 0.20;
+        // [Physical] m^-1: explicit steep convex crest curvature floor (fallback for synthetic steep crest profiles).
+        inline constexpr double CrestUnloadVertCurvFloorInvM = -0.008;
+
+        // [Physical] m: gentle C6 CleanAirWakeEscape lateral offset envelope [0.55 .. 0.90 m].
+        inline constexpr double CleanAirMinOffsetM = 0.55;
+        inline constexpr double CleanAirMaxOffsetM = 0.90;
+        inline constexpr double CleanAirCoolMaxOffsetM = 0.84;
+        inline constexpr double CleanAirDraftOffsetGainM = 0.35;
+        // [Physical] dimensionless: maximum effective curvature ratio K_eff / K_opt allowed for C6
+        // so C6 never tightens inside the apex radius of Eau Rouge / Copse.
+        inline constexpr double CleanAirMaxCurvRatio = 1.03;
+        // [Physical] m^-1: minimum curvature below which a segment is straight for C6 curvature-ratio checks.
+        inline constexpr double CleanAirStraightCurvInvM = 0.0022;
+        // [Physical] m: forward preview span checking K_eff <= 1.03 * K_opt for C6.
+        inline constexpr double CleanAirCurvCheckSpanM = 80.0;
+        inline constexpr double CleanAirCurvCheckStepM = 20.0;
+    }
+
     inline ERacePhase ClassifyRacePhase(
         int32 LapCount,
         int32 LapGoal,
@@ -165,46 +215,89 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
         Plan.bOppositeSignLinkedHandover = (C0->GapToNextCornerM < 120.0 && C0->NextCornerSign == -C0->TurnSign)
             || (C1 && C1->TurnSign == -C0->TurnSign && C0->GapToNextCornerM < 120.0);
 
-        // Aero-committed sweeper or rapid high-G linked S-bend complex ahead (Eau Rouge/Raidillon,
-        // Maggotts/Becketts, Blanchimont) -- strictly physics-derived (zero hardcoded corner names!).
+        Plan.bTightHairpinAhead = (C0->bIsHairpinOrChicane && C0->DistToEntryM <= 145.0)
+            || (Input.MidCurvAbs > 0.0155);
+    }
+
+    // Continuous full-span high-speed aero commitment & vertical-crest unloading guard (Wave 1 Item 326):
+    // Evaluates track preview over [-25 m, +145 m] (aero lat-G) and [-35 m, +145 m] (crest unloading)
+    // around Ego.StationM so Raidillon crest / Eau Rouge / Maggotts stay protected across entry, apex,
+    // AND exit until +35 m past the crest onto Kemmel Straight.
+    bool bVerticalCrestUnload = false;
+    bool bInHighSpeedAeroCommitment = false;
+    if (Input.TrackPreview && Input.TrackPreview->HasSamples())
+    {
+        using namespace TacticalDetail::TacticalCal;
+        double MinRefVForward = 999.0;
+        double MinRefAccForward = 99.0;
+        double PeakAeroLatG = 0.0;
+        double PeakCrestUnloadG = 0.0;
+        double MinVertCurvInvM = 0.0;
+
+        for (double DistM = CrestPreviewBackM; DistM <= CrestPreviewAheadM + 0.5; DistM += SweeperPreviewStepM)
+        {
+            const double SampleS = Input.Ego.StationM + DistM;
+            double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = 7.2, RAcc = 0.0, RVertK = 0.0;
+            FTourAISpatialField::SampleTrackPreview(
+                *Input.TrackPreview, SampleS, RV, RK, RLat, RHw, RAcc, &RVertK);
+
+            if (DistM >= 0.0 && DistM <= SweeperLocalBrakeCheckM + 0.5)
+            {
+                MinRefVForward = FMath::Min(MinRefVForward, RV);
+                MinRefAccForward = FMath::Min(MinRefAccForward, RAcc);
+            }
+            if (DistM >= SweeperPreviewBackM && DistM <= SweeperPreviewAheadM)
+            {
+                // Reconstruct physical road-centerline curvature K_road = K_line - d^2(n_plan)/ds^2
+                // so a straightened optimal racing line cannot mask the true off-line road lateral G!
+                double DummyV = 0.0, DummyK = 0.0, LatMinus = 0.0, LatPlus = 0.0, DummyHw = 7.2, DummyAcc = 0.0;
+                FTourAISpatialField::SampleTrackPreview(
+                    *Input.TrackPreview, SampleS - RoadCurvFiniteDiffStepM, DummyV, DummyK, LatMinus, DummyHw, DummyAcc);
+                FTourAISpatialField::SampleTrackPreview(
+                    *Input.TrackPreview, SampleS + RoadCurvFiniteDiffStepM, DummyV, DummyK, LatPlus, DummyHw, DummyAcc);
+                const double PlanSecondDerivInvM = (LatPlus - 2.0 * RLat + LatMinus)
+                    / (RoadCurvFiniteDiffStepM * RoadCurvFiniteDiffStepM);
+                const double RoadCurvInvM = RK - PlanSecondDerivInvM;
+                const double EffAbsK = FMath::Max(FMath::Abs(RK), FMath::Abs(RoadCurvInvM));
+                const double AeroLatG = (RV * RV * EffAbsK) / GravityMps2;
+                PeakAeroLatG = FMath::Max(PeakAeroLatG, AeroLatG);
+            }
+            if (RVertK < 0.0)
+            {
+                MinVertCurvInvM = FMath::Min(MinVertCurvInvM, RVertK);
+                const double UnloadSpeedMps = FMath::Max(RV, Input.Ego.SpeedMps);
+                const double UnloadG = (UnloadSpeedMps * UnloadSpeedMps * (-RVertK)) / GravityMps2;
+                PeakCrestUnloadG = FMath::Max(PeakCrestUnloadG, UnloadG);
+            }
+        }
+
+        const bool bAeroSweeperSpan = (Input.Ego.SpeedMps > SweeperMinEgoSpeedMps)
+            && (PeakAeroLatG > SweeperPeakAeroLatG)
+            && (MinRefVForward > SweeperMinRefSpeedMps)
+            && (MinRefAccForward > SweeperMinRefAccelMps2);
+        bVerticalCrestUnload = (Input.Ego.SpeedMps > CrestMinEgoSpeedMps)
+            && (MinRefVForward > SweeperMinRefSpeedMps)
+            && (MinRefAccForward > SweeperMinRefAccelMps2)
+            && ((PeakCrestUnloadG > CrestUnloadThresholdG) || (MinVertCurvInvM < CrestUnloadVertCurvFloorInvM));
+        bInHighSpeedAeroCommitment = bAeroSweeperSpan || bVerticalCrestUnload;
+    }
+
+    bool bRapidHighGEsses = false;
+    bool bTopoFallbackSweeper = false;
+    if (C0)
+    {
         const bool bC0AeroSweep = C0->bIsHighSpeedAeroSweeper && C0->DistToEntryM <= 155.0;
         const bool bC1AeroSweep = C1 && C1->bIsHighSpeedAeroSweeper && C1->DistToEntryM <= 135.0
             && C0->MinApexSpeedMps > 46.0;
-        const bool bRapidHighGEsses = C0->bIsLinkedComplex
+        bRapidHighGEsses = C0->bIsLinkedComplex
             && (C0->OvertakeScore < 0.28)
             && (C0->PeakAeroLatG >= 1.32)
             && (C0->MinApexSpeedMps >= 33.0)
             && (C0->DistToEntryM <= 120.0)
             && (Input.Ego.SpeedMps > 33.0);
-        Plan.bHighSpeedSweeperAhead = ((bC0AeroSweep || bC1AeroSweep) && (Input.Ego.SpeedMps > 42.0))
-            || bRapidHighGEsses;
-        Plan.bTightHairpinAhead = (C0->bIsHairpinOrChicane && C0->DistToEntryM <= 145.0)
-            || (Input.MidCurvAbs > 0.0155);
+        bTopoFallbackSweeper = (bC0AeroSweep || bC1AeroSweep) && (Input.Ego.SpeedMps > 42.0);
     }
-
-    // Also refine high-speed sweeper check using real TrackPreview samples when available
-    // (guarantees flat-out Eau Rouge/Raidillon/Maggotts detection even if Ego is mid-transition).
-    if (Input.TrackPreview && Input.TrackPreview->HasSamples() && !Plan.bHighSpeedSweeperAhead)
-    {
-        double MinRefV = 999.0;
-        double MinRefAcc = 99.0;
-        double PeakAeroG = 0.0;
-        for (double DistM : { 0.0, 25.0, 50.0, 75.0, 100.0, 125.0, 165.0 })
-        {
-            double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = 7.2, RAcc = 0.0;
-            FTourAISpatialField::SampleTrackPreview(*Input.TrackPreview, Input.Ego.StationM + DistM, RV, RK, RLat, RHw, RAcc);
-            MinRefV = FMath::Min(MinRefV, RV);
-            MinRefAcc = FMath::Min(MinRefAcc, RAcc);
-            if (DistM <= 125.5 && RV > 42.0)
-            {
-                PeakAeroG = FMath::Max(PeakAeroG, (RV * RV * FMath::Abs(RK)) / 9.81);
-            }
-        }
-        if (MinRefV > 42.0 && MinRefAcc > -5.5 && PeakAeroG > 1.22 && Input.Ego.SpeedMps > 42.0)
-        {
-            Plan.bHighSpeedSweeperAhead = true;
-        }
-    }
+    Plan.bHighSpeedSweeperAhead = bInHighSpeedAeroCommitment || bRapidHighGEsses || bTopoFallbackSweeper;
 
     // 3. Pull-out timing D_pullout(V, dV, |dn_target|) right before braking boards (RFC Section 1.3).
     //    Typically 38-75 m before the braking board (~0.85 s lateral transition at 3.3 m/s) so attackers
@@ -278,17 +371,16 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
             Plan.bPreferExitSetupOverDive = true;
         }
 
-        // 5. Dirty-Air Escape Line (RFC Section 1.3 & 4.4):
-        //    When following 7.5-38 m behind in a high-speed aero corner (PeakAeroLatG > 1.22 g, V > 45 m/s)
-        //    without an immediate pass window, offset 0.7-1.4 m laterally out of the turbulent wake cone
-        //    to feed clean air to the front splitter & protect front slick surface temperatures!
-        //    DNA.TireManagement + elevated Step 13 FrontMaxFlashC dynamically increase urgency and offset.
+        // 5. Safe C6 Clean-Air Wake Escape Line (Wave 1 Item 326):
+        //    Gentle 0.55-0.90 m lateral offset strictly when K_eff <= 1.03 * K_opt (never tightening
+        //    inside apex radius of Eau Rouge / Copse!) and never over an unloaded vertical crest!
         const double TireMgmt = FMath::Clamp(Input.DriverDNA.TireManagement, 0.0, 1.0);
         const bool bFrontHeating = Input.Thermal.bValid
             && (Input.Thermal.FrontMaxFlashC > Input.DriverDNA.ThermalFlashOnsetC() - 5.0
                 || Input.Thermal.FrontMeanTreadC > Input.DriverDNA.ThermalTreadOnsetC() - 2.0);
         const double MinDraftForEscape = (bFrontHeating || TireMgmt >= 0.75) ? 0.11 : 0.16;
         const bool bInDirtyAirWindow = (Plan.RacePhase != ERacePhase::Lap1Survival)
+            && !bVerticalCrestUnload
             && (Ahead->InitialBumperGapM >= 7.5 && Ahead->InitialBumperGapM <= (bFrontHeating ? 39.0 : 35.0))
             && (Draft >= MinDraftForEscape)
             && (Input.Ego.SpeedMps >= (bFrontHeating ? 43.0 : 46.0))
@@ -297,27 +389,83 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
             && (Plan.bHighSpeedSweeperAhead || (C0->PeakAeroLatG >= (bFrontHeating ? 1.18 : 1.25) && C0->DistToEntryM <= 105.0));
         if (bInDirtyAirWindow)
         {
+            using namespace TacticalDetail::TacticalCal;
             const double ThermalBoostM = (Plan.RacePhase == ERacePhase::ThermalRecovery)
-                ? 0.24 : (bFrontHeating ? (0.12 + 0.14 * TireMgmt) : (0.06 * TireMgmt));
-            const double DesiredMagM = FMath::Clamp(0.75 + 0.52 * Draft + ThermalBoostM, 0.70, 1.42);
+                ? 0.14 : (bFrontHeating ? (0.06 + 0.08 * TireMgmt) : (0.04 * TireMgmt));
+            const double UpperBoundMagM = (bFrontHeating || Plan.RacePhase == ERacePhase::ThermalRecovery)
+                ? CleanAirMaxOffsetM : CleanAirCoolMaxOffsetM;
+            const double DesiredMagM = FMath::Clamp(
+                CleanAirMinOffsetM + CleanAirDraftOffsetGainM * Draft + ThermalBoostM,
+                CleanAirMinOffsetM, UpperBoundMagM);
             const double EscapeBoundM = FMath::Min(Input.SafeHalfWidthM - 0.65, 3.25);
-            const double LeadLatM = Input.Ego.LateralM + Ahead->InitialDnM;
-            const double LeftSpace = (Input.PlannedLineLatM - DesiredMagM) - (-EscapeBoundM);
-            const double RightSpace = EscapeBoundM - (Input.PlannedLineLatM + DesiredMagM);
 
-            // Pick side away from lead car (or toward centerline) that stays strictly inside EscapeBoundM.
-            int32 EscapeSign = (LeadLatM >= Input.PlannedLineLatM) ? -1 : +1;
-            if (EscapeSign < 0 && LeftSpace < 0.0 && RightSpace >= 0.0) EscapeSign = +1;
-            else if (EscapeSign > 0 && RightSpace < 0.0 && LeftSpace >= 0.0) EscapeSign = -1;
-
-            const double CandidateLatM = FMath::Clamp(
-                Input.PlannedLineLatM + EscapeSign * DesiredMagM,
-                -EscapeBoundM,
-                EscapeBoundM);
-            const double ActualOffsetM = CandidateLatM - Input.PlannedLineLatM;
-            if (FMath::Abs(ActualOffsetM) >= 0.65)
+            // Evaluate exact displaced curvature ratio K_eff / K_opt across [0, 80 m] so C6 NEVER
+            // tightens inside an aero sweeper apex beyond 1.03 * K_opt!
+            auto EvaluateCleanAirSign = [&](int32 Sign, double& OutActualOffsetM, double& OutMaxCurvRatio) -> bool
             {
-                Plan.DirtyAirEscapeOffsetM = ActualOffsetM;
+                const double CandLatM = FMath::Clamp(
+                    Input.PlannedLineLatM + double(Sign) * DesiredMagM, -EscapeBoundM, EscapeBoundM);
+                OutActualOffsetM = CandLatM - Input.PlannedLineLatM;
+                if (FMath::Abs(OutActualOffsetM) < CleanAirMinOffsetM)
+                {
+                    OutMaxCurvRatio = 99.0;
+                    return false;
+                }
+                double WorstRatio = 1.0;
+                if (Input.TrackPreview && Input.TrackPreview->HasSamples())
+                {
+                    for (double DistM = 0.0; DistM <= CleanAirCurvCheckSpanM + 0.5; DistM += CleanAirCurvCheckStepM)
+                    {
+                        double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = 7.2, RAcc = 0.0;
+                        FTourAISpatialField::SampleTrackPreview(
+                            *Input.TrackPreview, Input.Ego.StationM + DistM, RV, RK, RLat, RHw, RAcc);
+                        const double AbsK = FMath::Abs(RK);
+                        if (AbsK > CleanAirStraightCurvInvM)
+                        {
+                            const bool bInside = (RK * OutActualOffsetM) > 0.0;
+                            const double Ratio = bInside
+                                ? (1.0 / FMath::Max(0.20, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
+                                : (1.0 / (1.0 + AbsK * FMath::Abs(OutActualOffsetM)));
+                            WorstRatio = FMath::Max(WorstRatio, Ratio);
+                        }
+                    }
+                }
+                else if (C0 && C0->TurnSign != 0 && FMath::Abs(Input.UpcomingSignedCurvInvM) > CleanAirStraightCurvInvM)
+                {
+                    const bool bInside = (C0->TurnSign * Sign) > 0;
+                    const double AbsK = FMath::Abs(Input.UpcomingSignedCurvInvM);
+                    WorstRatio = bInside
+                        ? (1.0 / FMath::Max(0.20, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
+                        : (1.0 / (1.0 + AbsK * FMath::Abs(OutActualOffsetM)));
+                }
+                OutMaxCurvRatio = WorstRatio;
+                return WorstRatio <= CleanAirMaxCurvRatio;
+            };
+
+            // Prefer outside of the immediate bend (widening radius, K_eff < K_opt) rather than tightening
+            // the inside apex; fall back to opposite side only if it also satisfies K_eff <= 1.03 * K_opt.
+            const double LeadLatM = Input.Ego.LateralM + Ahead->InitialDnM;
+            int32 PreferredSign = (Plan.InsideSign != 0)
+                ? -Plan.InsideSign
+                : ((LeadLatM >= Input.PlannedLineLatM) ? -1 : +1);
+            double PrefOffM = 0.0, PrefRatio = 99.0;
+            double AltOffM = 0.0, AltRatio = 99.0;
+            const bool bPrefSafe = EvaluateCleanAirSign(PreferredSign, PrefOffM, PrefRatio);
+            const bool bAltSafe = EvaluateCleanAirSign(-PreferredSign, AltOffM, AltRatio);
+
+            double ChosenOffM = 0.0;
+            if (bPrefSafe && (!bAltSafe || PrefRatio <= AltRatio + 0.005))
+            {
+                ChosenOffM = PrefOffM;
+            }
+            else if (bAltSafe)
+            {
+                ChosenOffM = AltOffM;
+            }
+
+            if (FMath::Abs(ChosenOffM) >= CleanAirMinOffsetM)
+            {
+                Plan.DirtyAirEscapeOffsetM = ChosenOffM;
                 Plan.bDirtyAirEscapeActive = true;
             }
         }

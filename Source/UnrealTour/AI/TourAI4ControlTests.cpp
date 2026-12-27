@@ -1719,6 +1719,386 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // 15. BOT ITEM 326 — AI 4.1 WAVE 1 (STOP THE BLEEDING) REGRESSION PROOFS
+    //     15A: Corner-safe FIA Rule 1 (never freezes turn-in; still blocks straight reactive weaves)
+    //     15B: Safe C6 CleanAirWakeEscape at Spa Eau Rouge (zero phantom emergency brake)
+    //     15C: True corridor-width LaunchHold ignores adjacent grid column at |dn| = 3.5 m
+    //     15D: Full-span Raidillon crest unloading guard suppresses pull-outs until +35 m past crest
+    //     15E: Closed-loop GT3 rear-flash thermal & slip clamp (strictly > 132 C, 1.0 below 132 C)
+    // =========================================================================
+    {
+        TourDrive::FRoute SpaRoad, SilverRoad;
+        SpaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        const double SpaLenM = SpaRoad.Length * 0.01;
+        const double SilverLenM = SilverRoad.Length * 0.01;
+
+        TourDrive::FRacingDriver SpaDrv, SilvDrv;
+        SpaDrv.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        SilvDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const FTrackPreviewView SpaView = SpaDrv.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, 0.0, 66.0);
+        const FTrackPreviewView SilvView = SilvDrv.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 66.0);
+
+        // 15A. Corner-Safe FIA Rule 1 (BlockedMoveUnderBraking)
+        {
+            FCarKinematicInput Ego;
+            Ego.CarIndex = 0; Ego.StationM = 4800.0; Ego.LateralM = -2.0; Ego.SpeedMps = 45.0;
+            Ego.AccelMps2 = -6.5; Ego.FilteredAccelMps2 = -6.5; Ego.bHasFilteredAccel = true;
+            FCarKinematicInput Rear = Ego;
+            Rear.CarIndex = 1; Rear.StationM = 4786.0; Rear.LateralM = +0.5; Rear.SpeedMps = 46.0; // 9.4 m behind on right
+            TStaticArray<FCarKinematicInput, 2> Pair = { Ego, Rear };
+            FSpatialField Field;
+            FTourAISpatialField::BuildSpatialField(Ego, Pair.GetData(), 2, SilvView, Field);
+
+            FTacticalHorizonPlan HorTurnIn;
+            HorTurnIn.NumCorners = 1;
+            HorTurnIn.Corners[0].bValid = true;
+            HorTurnIn.Corners[0].TurnSign = +1;
+            HorTurnIn.Corners[0].DistToEntryM = 10.0; // <= 14.0 m -> turning into apex!
+            HorTurnIn.Corners[0].DistToApexM = 35.0;
+
+            FTourAIManeuverEngine::FManeuverEvalInput InTurnIn;
+            InTurnIn.Ego = Ego; InTurnIn.AllCars = Pair.GetData(); InTurnIn.NumCars = 2;
+            InTurnIn.TrackLengthM = SilverLenM; InTurnIn.SafeHalfWidthM = 5.0; InTurnIn.RawHalfWidthM = 7.5;
+            InTurnIn.PlannedLineLatM = +2.5; // Apex is to the right (same side as rear rival)
+            InTurnIn.NearCurvAbs = 0.0020;
+            InTurnIn.SpatialField = &Field; InTurnIn.Horizon = &HorTurnIn; InTurnIn.TrackPreview = &SilvView;
+            FManeuverMemory Mem;
+
+            // (i) At turn-in (DistToEntryM = 10 m <= 14 m): NEVER freeze turn-in toward apex!
+            FManeuverPlan PlanTurnIn;
+            PlanTurnIn.Maneuver = EManeuverType::Clear;
+            PlanTurnIn.TargetTrackLatM = +2.5;
+            PlanTurnIn.BlendRateMps = 2.5;
+            FTourAIManeuverEngine::EnforceFIAContract(InTurnIn, Mem, PlanTurnIn);
+            TestTrue(FString::Printf(TEXT("AI4-15A(i): FIA Rule 1 never freezes turn-in when DistToEntryM<=14 m (flags=%u, lat=%.2f)"),
+                PlanTurnIn.FiaFlags, PlanTurnIn.TargetTrackLatM),
+                (PlanTurnIn.FiaFlags & ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking)) == 0
+                && FMath::IsNearlyEqual(PlanTurnIn.TargetTrackLatM, +2.5, 0.05));
+
+            // (ii) Mid-corner (|K_near| = 0.0060 >= 0.0042): NEVER freeze corner steering!
+            FTacticalHorizonPlan HorMidCorner = HorTurnIn;
+            HorMidCorner.Corners[0].DistToEntryM = 40.0;
+            FTourAIManeuverEngine::FManeuverEvalInput InMidCorner = InTurnIn;
+            InMidCorner.NearCurvAbs = 0.0060;
+            InMidCorner.Horizon = &HorMidCorner;
+            FManeuverPlan PlanMidCorner;
+            PlanMidCorner.Maneuver = EManeuverType::Clear;
+            PlanMidCorner.TargetTrackLatM = +2.5;
+            PlanMidCorner.BlendRateMps = 2.5;
+            FTourAIManeuverEngine::EnforceFIAContract(InMidCorner, Mem, PlanMidCorner);
+            TestTrue(FString::Printf(TEXT("AI4-15A(ii): FIA Rule 1 never freezes mid-corner when |K_near|>=0.0042 (flags=%u, lat=%.2f)"),
+                PlanMidCorner.FiaFlags, PlanMidCorner.TargetTrackLatM),
+                (PlanMidCorner.FiaFlags & ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking)) == 0
+                && FMath::IsNearlyEqual(PlanMidCorner.TargetTrackLatM, +2.5, 0.05));
+
+            // (iii) Straight-line braking zone (|K_near| = 0.001 < 0.0042, DistToEntryM = 80 > 14 m):
+            //       reactive shift AWAY from racing line toward rear rival IS still blocked!
+            FTacticalHorizonPlan HorStraight = HorTurnIn;
+            HorStraight.Corners[0].DistToEntryM = 80.0;
+            FTourAIManeuverEngine::FManeuverEvalInput InStraight = InTurnIn;
+            InStraight.NearCurvAbs = 0.0010;
+            InStraight.PlannedLineLatM = -2.0; // Racing line is left; moving right to +1.0 moves AWAY from plan toward rival!
+            InStraight.Horizon = &HorStraight;
+            FManeuverPlan PlanWeave;
+            PlanWeave.Maneuver = EManeuverType::Clear;
+            PlanWeave.TargetTrackLatM = +1.0;
+            PlanWeave.BlendRateMps = 2.5;
+            FTourAIManeuverEngine::EnforceFIAContract(InStraight, Mem, PlanWeave);
+            TestTrue(FString::Printf(TEXT("AI4-15A(iii): FIA Rule 1 blocks reactive straight-line brake weave away from racing line (flags=%u, lat=%.2f)"),
+                PlanWeave.FiaFlags, PlanWeave.TargetTrackLatM),
+                (PlanWeave.FiaFlags & ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking)) != 0
+                && FMath::IsNearlyEqual(PlanWeave.TargetTrackLatM, Ego.LateralM, 0.05));
+        }
+
+        // 15B. Safe C6 CleanAirWakeEscape at Spa Eau Rouge (zero phantom emergency braking < -2.0 m/s^2)
+        {
+            // Sample Eau Rouge bottom/climb (s = 770..830 m) following 18.8 m behind at 238.8 km/h (66.33 m/s).
+            int32 ErIdx = INDEX_NONE;
+            for (int32 I = 0; I < SpaDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                if (SpaDrv.SharedPlan.Samples[I].CenterStationM >= 790.0)
+                {
+                    ErIdx = I;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI4-15B: Found Spa Eau Rouge sample"), ErIdx != INDEX_NONE);
+            if (ErIdx != INDEX_NONE)
+            {
+                const auto& ErSample = SpaDrv.SharedPlan.Samples[ErIdx];
+                FCarKinematicInput EgoEr;
+                EgoEr.CarIndex = 1; EgoEr.StationM = ErSample.CenterStationM;
+                EgoEr.LateralM = ErSample.LateralOffsetM; EgoEr.SpeedMps = FMath::Min(66.33, ErSample.TargetSpeedMps);
+                FCarKinematicInput LeadEr = EgoEr;
+                LeadEr.CarIndex = 0; LeadEr.StationM = ErSample.CenterStationM + 23.4; // 18.8 m bumper gap
+
+                TStaticArray<FCarKinematicInput, 2> ErPair = { LeadEr, EgoEr };
+                FSpatialField ErField;
+                FTourAISpatialField::BuildSpatialField(EgoEr, ErPair.GetData(), 2, SpaView, ErField);
+
+                FTourAITacticalPlanner::FTacticalEvalInput ErTactIn;
+                ErTactIn.Ego = EgoEr; ErTactIn.LapCount = 1; ErTactIn.TotalProgressM = SpaLenM + EgoEr.StationM;
+                ErTactIn.SafeHalfWidthM = 5.0; ErTactIn.PlannedLineLatM = ErSample.LateralOffsetM;
+                ErTactIn.UpcomingSignedCurvInvM = ErSample.SignedCurvatureInvM;
+                ErTactIn.NearCurvAbs = FMath::Abs(ErSample.SignedCurvatureInvM);
+                ErTactIn.MidCurvAbs = FMath::Abs(ErSample.SignedCurvatureInvM);
+                ErTactIn.SpatialField = &ErField; ErTactIn.TrackPreview = &SpaView;
+                const FTacticalHorizonPlan ErHor = FTourAITacticalPlanner::EvaluateHorizon(ErTactIn);
+
+                const double C6OffM = ErHor.bDirtyAirEscapeActive ? ErHor.DirtyAirEscapeOffsetM : 0.75;
+                TestTrue(FString::Printf(TEXT("AI4-15B: C6 offset magnitude bounded inside [0.55, 0.90] m when active (active=%d, off=%.3f m)"),
+                    ErHor.bDirtyAirEscapeActive ? 1 : 0, ErHor.DirtyAirEscapeOffsetM),
+                    !ErHor.bDirtyAirEscapeActive
+                    || (FMath::Abs(ErHor.DirtyAirEscapeOffsetM) >= 0.55 && FMath::Abs(ErHor.DirtyAirEscapeOffsetM) <= 0.90));
+
+                FTourAITrajectorySolver::FOffLineSolveInput ErArcIn;
+                ErArcIn.Line = &SpaDrv.Line;
+                ErArcIn.SharedPlan = &SpaDrv.SharedPlan;
+                ErArcIn.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+                ErArcIn.LateralUse = SpaDrv.Profile.LateralUse;
+                ErArcIn.BrakeUse = SpaDrv.Profile.BrakeUse;
+                ErArcIn.DownforceUse = SpaDrv.Profile.DownforceUse;
+                ErArcIn.TrailBrakeExponent = SpaDrv.Profile.TrailBrakeExponent;
+                ErArcIn.VehicleHalfWidthM = Gt3Env.HalfWidth;
+                ErArcIn.HereAlongM = SpaDrv.Line.Stations[ErIdx] * 0.01;
+                ErArcIn.CurrentSpeedMps = EgoEr.SpeedMps;
+                ErArcIn.CurrentOffsetM = C6OffM;
+                ErArcIn.TargetOffsetM = C6OffM;
+                ErArcIn.bUseTrackCenterlineLat = false;
+                ErArcIn.DirtyAirDownforceScale = ErField.Wake.TotalDownforceScale;
+                const FDisplacedArcResult ErArc = FTourAITrajectorySolver::SolveDisplacedArcBraking(ErArcIn);
+                const bool bSafeCap = !ErArc.bActive || (ErArc.SpeedCapMps >= ErSample.TargetSpeedMps * 0.984);
+                TestTrue(FString::Printf(TEXT("AI4-15B: SolveDisplacedArcBraking never drops Eau Rouge C6 below 0.985*V_opt (active=%d, cap=%.2f vs opt=%.2f m/s)"),
+                    ErArc.bActive ? 1 : 0, ErArc.SpeedCapMps, ErSample.TargetSpeedMps),
+                    bSafeCap);
+
+                // Closed-loop FRacingDriver::Drive() check at Eau Rouge with C6 active: never commands accel < -2.0 m/s^2!
+                TourDrive::FRacingDriver ErDriver;
+                ErDriver.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                TourDrive::FRacecraftInput ErRc;
+                ErRc.bActive = true;
+                ErRc.LateralOffsetM = C6OffM;
+                ErRc.BlendRateMps = 1.6;
+                ErRc.AeroDraft = ErField.Wake.DraftFactor;
+                ErRc.bUseTrackCenterlineLat = false;
+                ErDriver.SetRacecraftInput(ErRc);
+
+                const int32 NSpa = SpaDrv.SharedPlan.Samples.Num();
+                const FVector2D PosEr = SpaDrv.Line.Points[ErIdx];
+                const FVector2D FwdEr = (SpaDrv.Line.Points[(ErIdx + 1) % NSpa] - PosEr).GetSafeNormal();
+                const double YawEr = EgoEr.SpeedMps * ErSample.SignedCurvatureInvM;
+                float Str = 0.f, Thr = 0.f, Brk = 0.f; double TgtKph = 0.0;
+                for (int32 K = 0; K < 12; ++K)
+                {
+                    ErDriver.Drive(1.0 / 60.0, ErIdx, PosEr, FwdEr, FwdEr * EgoEr.SpeedMps, YawEr,
+                        0.05, 145.0, 265.0, 26.0, Str, Thr, Brk, TgtKph);
+                }
+                const double ImpliedDecelMps2 = -double(Brk) * (Gt3Env.BrakeCapacityN(EgoEr.SpeedMps) / Gt3Env.Mass);
+                TestTrue(FString::Printf(TEXT("AI4-15B: C6 at Eau Rouge never commands phantom emergency brake (brk=%.3f, decel=%.2f m/s^2 >= -2.0, goal=%.1f kph)"),
+                    Brk, ImpliedDecelMps2, TgtKph),
+                    ImpliedDecelMps2 >= -2.0 && TgtKph >= (ErSample.TargetSpeedMps * 0.94) * 3.6);
+            }
+        }
+
+        // 15C. True Corridor-Width LaunchHold Ignores Adjacent Grid Column (|dn| = 3.5 m)
+        {
+            FCarKinematicInput EgoL;
+            EgoL.CarIndex = 3; EgoL.StationM = 45.0; EgoL.LateralM = -2.6; EgoL.SpeedMps = 28.0;
+            EgoL.AccelMps2 = 4.5; EgoL.FilteredAccelMps2 = 4.5; EgoL.bHasFilteredAccel = true;
+
+            // (i) Rival in adjacent grid column (|dn| = 3.5 m) braking hard 10 m ahead -> MUST BE IGNORED!
+            FCarKinematicInput AdjRival = EgoL;
+            AdjRival.CarIndex = 2; AdjRival.StationM = 59.6; AdjRival.LateralM = EgoL.LateralM + 3.5; // |dn| = 3.5 m
+            AdjRival.SpeedMps = 22.0; AdjRival.AccelMps2 = -6.5; AdjRival.FilteredAccelMps2 = -6.5;
+            TStaticArray<FCarKinematicInput, 2> AdjPair = { AdjRival, EgoL };
+            FSpatialField AdjField;
+            FTourAISpatialField::BuildSpatialField(EgoL, AdjPair.GetData(), 2, SpaView, AdjField);
+
+            FTourAITacticalPlanner::FTacticalEvalInput AdjTIn;
+            AdjTIn.Ego = EgoL; AdjTIn.LapCount = 0; AdjTIn.TotalProgressM = 45.0;
+            AdjTIn.GridLateralOffsetM = -2.6; AdjTIn.SafeHalfWidthM = 5.0;
+            AdjTIn.SpatialField = &AdjField; AdjTIn.TrackPreview = &SpaView;
+            const FTacticalHorizonPlan AdjHor = FTourAITacticalPlanner::EvaluateHorizon(AdjTIn);
+
+            FTourAIManeuverEngine::FManeuverEvalInput AdjMIn;
+            AdjMIn.Ego = EgoL; AdjMIn.AllCars = AdjPair.GetData(); AdjMIn.NumCars = 2;
+            AdjMIn.TrackLengthM = SpaLenM; AdjMIn.SafeHalfWidthM = 5.0; AdjMIn.RawHalfWidthM = 7.0;
+            AdjMIn.GridLateralOffsetM = -2.6; AdjMIn.RaceElapsedS = 2.0; AdjMIn.TotalProgressM = 45.0;
+            AdjMIn.LapCount = 0; AdjMIn.bHasTrackSamples = true;
+            AdjMIn.SpatialField = &AdjField; AdjMIn.Horizon = &AdjHor; AdjMIn.TrackPreview = &SpaView;
+            FManeuverMemory AdjMem;
+            const FManeuverPlan AdjPlan = FTourAIManeuverEngine::Evaluate(AdjMIn, AdjMem);
+            TestTrue(FString::Printf(TEXT("AI4-15C(i): LaunchHold ignores adjacent grid column at |dn|=3.5 m (hasLead=%d, cap=%.2f)"),
+                AdjPlan.bHasLongitudinalLead ? 1 : 0, AdjPlan.SpeedCapMps),
+                !AdjPlan.bHasLongitudinalLead && !AdjPlan.bHasContinuousFollow && AdjPlan.SpeedCapMps <= 0.0);
+
+            // (ii) Rival directly inline in the SAME grid column (|dn| = 0.2 m) braking hard 10 m ahead -> PROTECTED!
+            FCarKinematicInput SameColRival = AdjRival;
+            SameColRival.LateralM = EgoL.LateralM + 0.2;
+            TStaticArray<FCarKinematicInput, 2> SamePair = { SameColRival, EgoL };
+            FSpatialField SameField;
+            FTourAISpatialField::BuildSpatialField(EgoL, SamePair.GetData(), 2, SpaView, SameField);
+            FTourAITacticalPlanner::FTacticalEvalInput SameTIn = AdjTIn;
+            SameTIn.SpatialField = &SameField;
+            const FTacticalHorizonPlan SameHor = FTourAITacticalPlanner::EvaluateHorizon(SameTIn);
+            FTourAIManeuverEngine::FManeuverEvalInput SameMIn = AdjMIn;
+            SameMIn.AllCars = SamePair.GetData(); SameMIn.SpatialField = &SameField; SameMIn.Horizon = &SameHor;
+            FManeuverMemory SameMem;
+            const FManeuverPlan SamePlan = FTourAIManeuverEngine::Evaluate(SameMIn, SameMem);
+            TestTrue(FString::Printf(TEXT("AI4-15C(ii): LaunchHold protects inline same-column braking rival at |dn|=0.2 m (hasLead=%d, laneW=%.2f)"),
+                SamePlan.bHasLongitudinalLead ? 1 : 0, SamePlan.FollowLaneWeight),
+                SamePlan.bHasLongitudinalLead && SamePlan.bHasContinuousFollow && SamePlan.FollowLaneWeight >= 0.95);
+        }
+
+        // 15D. Full-Span Raidillon Crest Unloading Guard Suppresses Pull-Outs
+        {
+            // (i) Real Spa Raidillon crest exit (s = 1045 m, where C0 has already switched to Les Combes ~1100 m ahead!).
+            FCarKinematicInput EgoCr;
+            EgoCr.CarIndex = 3; EgoCr.StationM = 1045.0; EgoCr.LateralM = 0.0; EgoCr.SpeedMps = 66.0;
+            FCarKinematicInput LeadCr = EgoCr;
+            LeadCr.CarIndex = 2; LeadCr.StationM = 1061.0; LeadCr.LateralM = 0.0; LeadCr.SpeedMps = 64.0; // Closing +2 m/s
+            TStaticArray<FCarKinematicInput, 2> CrPair = { LeadCr, EgoCr };
+            FSpatialField CrField;
+            FTourAISpatialField::BuildSpatialField(EgoCr, CrPair.GetData(), 2, SpaView, CrField);
+
+            FTourAITacticalPlanner::FTacticalEvalInput CrTIn;
+            CrTIn.Ego = EgoCr; CrTIn.LapCount = 1; CrTIn.TotalProgressM = SpaLenM + 1045.0;
+            CrTIn.SafeHalfWidthM = 5.0; CrTIn.SpatialField = &CrField; CrTIn.TrackPreview = &SpaView;
+            const FTacticalHorizonPlan CrHor = FTourAITacticalPlanner::EvaluateHorizon(CrTIn);
+
+            FLatticeEvalInput CrLIn;
+            CrLIn.Ego = EgoCr; CrLIn.AllCars = CrPair.GetData(); CrLIn.NumCars = 2;
+            CrLIn.TrackLengthM = SpaLenM; CrLIn.SafeHalfWidthM = 5.0; CrLIn.RawHalfWidthM = 7.0;
+            CrLIn.LapCount = 1; CrLIn.TotalProgressM = SpaLenM + 1045.0; CrLIn.bHasTrackSamples = true;
+            CrLIn.SpatialField = &CrField; CrLIn.Horizon = &CrHor; CrLIn.TrackPreview = &SpaView;
+            FLatticeMemory CrLMem;
+            const FLatticeEvalOutput CrLOut = FTourAIFrenetLattice::EvaluateLattice(CrLIn, CrLMem);
+
+            TestTrue(FString::Printf(TEXT("AI4-15D(i): Spa Raidillon crest (s=1045 m) holds aero/crest commitment & suppresses pull-outs (sweeper=%d, win=%d)"),
+                CrHor.bHighSpeedSweeperAhead ? 1 : 0, int32(CrLOut.WinnerId)),
+                CrHor.bHighSpeedSweeperAhead
+                && CrLOut.WinnerId != ELatticeCandidateId::InsideAttack
+                && CrLOut.WinnerId != ELatticeCandidateId::OutsideSweep);
+
+            // (ii) Synthetic pure vertical-crest unloading on a flat straight (K == 0, VertCurv = -0.008 m^-1 at V = 55 m/s)
+            //      suppresses pull-outs until +35 m past the crest!
+            constexpr int32 NSyn = 100;
+            TStaticArray<TourBrakePlanner::FRouteSample, NSyn> SynSamples;
+            TStaticArray<double, NSyn> SynHalfW;
+            for (int32 I = 0; I < NSyn; ++I)
+            {
+                SynSamples[I].CenterStationM = double(I) * 10.0;
+                SynSamples[I].TargetSpeedMps = 65.0;
+                SynSamples[I].SignedCurvatureInvM = 0.0;
+                SynSamples[I].CurvatureInvM = 0.0;
+                SynSamples[I].VerticalCurvInvM = (I >= 48 && I <= 52) ? -0.008 : 0.0; // Crest centered at s = 500 m
+                SynHalfW[I] = 7.0;
+            }
+            FTrackPreviewView SynView;
+            SynView.Samples = SynSamples.GetData(); SynView.NumSamples = NSyn;
+            SynView.HalfWidthsM = SynHalfW.GetData(); SynView.NumHalfWidths = NSyn;
+            SynView.TrackLengthM = 1000.0;
+
+            FCarKinematicInput SynEgo;
+            SynEgo.CarIndex = 1; SynEgo.StationM = 525.0; SynEgo.LateralM = 0.0; SynEgo.SpeedMps = 55.0; // +25 m past crest (inside +35 m guard)
+            FCarKinematicInput SynLead = SynEgo;
+            SynLead.CarIndex = 0; SynLead.StationM = 540.0; SynLead.SpeedMps = 52.5;
+            TStaticArray<FCarKinematicInput, 2> SynPair = { SynLead, SynEgo };
+            FSpatialField SynField;
+            FTourAISpatialField::BuildSpatialField(SynEgo, SynPair.GetData(), 2, SynView, SynField);
+            FTourAITacticalPlanner::FTacticalEvalInput SynTIn;
+            SynTIn.Ego = SynEgo; SynTIn.LapCount = 1; SynTIn.TotalProgressM = 1525.0;
+            SynTIn.SafeHalfWidthM = 5.0; SynTIn.SpatialField = &SynField; SynTIn.TrackPreview = &SynView;
+            const FTacticalHorizonPlan SynHorAtCrest = FTourAITacticalPlanner::EvaluateHorizon(SynTIn);
+
+            // Far past crest (s = 600 m, +80 m past crest end) -> crest guard releases cleanly!
+            SynEgo.StationM = 600.0; SynLead.StationM = 615.0;
+            SynPair = { SynLead, SynEgo };
+            FTourAISpatialField::BuildSpatialField(SynEgo, SynPair.GetData(), 2, SynView, SynField);
+            SynTIn.Ego = SynEgo;
+            const FTacticalHorizonPlan SynHorPastCrest = FTourAITacticalPlanner::EvaluateHorizon(SynTIn);
+
+            TestTrue(FString::Printf(TEXT("AI4-15D(ii): Vertical-crest unloading suppresses pull-outs until +35 m past crest (at+25m=%d, at+80m=%d)"),
+                SynHorAtCrest.bHighSpeedSweeperAhead ? 1 : 0, SynHorPastCrest.bHighSpeedSweeperAhead ? 1 : 0),
+                SynHorAtCrest.bHighSpeedSweeperAhead && !SynHorPastCrest.bHighSpeedSweeperAhead);
+        }
+
+        // 15E. Closed-Loop GT3 Rear-Flash Thermal & Slip Stability Clamp (strictly > 132 C, 1.0 below 132 C)
+        {
+            // Find a straight sample on Silverstone (|K| < 0.0008, V_plan > 55 m/s) so we can isolate
+            // RearSlip > 0.075 rad at low RLat without triggering unrelated cornering torque caps.
+            int32 StrIdx = INDEX_NONE;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 4150.0 && S.CenterStationM <= 4500.0
+                    && FMath::Abs(S.SignedCurvatureInvM) < 0.0008 && S.TargetSpeedMps > 60.0)
+                {
+                    StrIdx = I;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI4-15E: Found Silverstone Hangar Straight sample"), StrIdx != INDEX_NONE);
+            if (StrIdx != INDEX_NONE)
+            {
+                auto RunRearFlashProbe = [&](double RearFlashC, float& OutThr, float& OutSteerDelta)
+                {
+                    TourDrive::FRacingDriver Drv;
+                    Drv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                    FAITireThermalSnapshot Th;
+                    Th.bValid = true;
+                    Th.FrontMeanTreadC = 90.0; Th.RearMeanTreadC = 95.0;
+                    Th.FrontMaxFlashC = 95.0; Th.RearMaxFlashC = RearFlashC;
+                    Th.FrontGripScale = 1.0; Th.RearGripScale = 1.0;
+                    Drv.SetThermalSnapshot(Th);
+
+                    const int32 N = Drv.SharedPlan.Samples.Num();
+                    const FVector2D Pos = Drv.Line.Points[StrIdx];
+                    const FVector2D Fwd = (Drv.Line.Points[(StrIdx + 1) % N] - Pos).GetSafeNormal();
+                    const FVector2D RightVec(-Fwd.Y, Fwd.X);
+                    // Slide strictly INWARD (away from nearest white line) so Track-Boundary CBF stays
+                    // inactive (h_track >> 0) and we cleanly isolate the rear-flash thermal & slip clamp.
+                    const double InwardSign = (Drv.SharedPlan.Samples[StrIdx].LateralOffsetM >= 0.0) ? -1.0 : +1.0;
+                    const double VTest = Drv.Speed[StrIdx] - 8.0; // Below VPlan so raw throttle demand == 1.0
+                    // Tick 0: initialize cleanly straight.
+                    float Str0 = 0.f, Thr0 = 0.f, Brk0 = 0.f; double TgtKph = 0.0;
+                    Drv.Drive(1.0 / 60.0, StrIdx, Pos, Fwd, Fwd * VTest, 0.0, 0.02, 145.0, 265.0, 26.0, Str0, Thr0, Brk0, TgtKph);
+                    // Tick 1..20: inject rear oversteer slip |alpha_R| ~ 0.115 rad (> 0.075 rad) inward at mild yaw rate.
+                    const FVector2D SlideVel = Fwd * VTest + RightVec * (InwardSign * VTest * 0.115);
+                    float Str1 = 0.f, Thr1 = 0.f, Brk1 = 0.f;
+                    Drv.Drive(1.0 / 60.0, StrIdx, Pos, Fwd, SlideVel, 0.05, 0.02, 145.0, 265.0, 26.0, Str1, Thr1, Brk1, TgtKph);
+                    OutSteerDelta = FMath::Abs(Str1 - Str0);
+                    for (int32 K = 0; K < 20; ++K)
+                    {
+                        Drv.Drive(1.0 / 60.0, StrIdx, Pos, Fwd, SlideVel, 0.05, 0.02, 145.0, 265.0, 26.0, Str1, Thr1, Brk1, TgtKph);
+                    }
+                    OutThr = Thr1;
+                };
+
+                float ThrCool = 0.f, SteerDeltaCool = 0.f;
+                float ThrJustBelow = 0.f, SteerDeltaJustBelow = 0.f;
+                float ThrHot = 0.f, SteerDeltaHot = 0.f;
+                RunRearFlashProbe(118.0, ThrCool, SteerDeltaCool);
+                RunRearFlashProbe(131.5, ThrJustBelow, SteerDeltaJustBelow);
+                RunRearFlashProbe(160.0, ThrHot, SteerDeltaHot);
+
+                TestTrue(FString::Printf(TEXT("AI4-15E(i): Below 132 C rear-flash clamp stays neutral (118C steerDelta=%.4f vs 131.5C=%.4f)"),
+                    SteerDeltaCool, SteerDeltaJustBelow),
+                    FMath::IsNearlyEqual(SteerDeltaCool, SteerDeltaJustBelow, 1.e-5f));
+                TestTrue(FString::Printf(TEXT("AI4-15E(ii): Above 132 C (160 C) smoothly scales rear throttle & damps steer rate (thr %.3f->%.3f, dStr %.4f->%.4f)"),
+                    ThrJustBelow, ThrHot, SteerDeltaJustBelow, SteerDeltaHot),
+                    ThrHot < ThrJustBelow * 0.80f && ThrHot >= 0.10f
+                    && SteerDeltaHot < SteerDeltaJustBelow * 0.85f);
+            }
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

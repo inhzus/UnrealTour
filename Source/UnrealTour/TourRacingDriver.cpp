@@ -79,6 +79,32 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
     return FMath::Min(High, SpeedCapKph / 3.6 - Headroom);
 }
 
+// Named SI calibration constants for Wave 1 Closed-Loop GT3 Rear-Flash Thermal & Slip Stability Clamp (Item 326).
+// Strictly inactive below 132.0 C (above normal solo peaks 108-120 C -> 0.000 s/lap solo impact).
+namespace RearFlashStabilityCal
+{
+    // [Physical] deg C: rear slick flash temperature onset strictly above clean solo peaks (108-120 C).
+    inline constexpr double FlashOnsetC = 132.0;
+    // [Physical] deg C: flash temperature where steering-rate damping reaches full authority.
+    inline constexpr double SteerDampFullC = 155.0;
+    // [Physical] 1/deg C: throttle demand reduction slope above 132 C (reaches 0.35 floor near 178.4 C).
+    inline constexpr double ThrottleSlopePerC = 0.014;
+    // [Dimensionless] lower floor on rear-flash throttle scale (prevents abrupt lift-off oversteer).
+    inline constexpr double ThrottleMinScale = 0.35;
+    // [Physical] rad (~4.3 deg): rear slip angle threshold engaging closed-loop flash thermal clamp.
+    inline constexpr double RearSlipOnsetRad = 0.075;
+    // [Physical] rad (~5.4 deg): rear slip angle where throttle reduction smoothly reaches full formula authority.
+    inline constexpr double RearSlipFullRad = 0.095;
+    // [Physical] 1/rad: steering-rate damping gain per rad of excess rear slip above 0.075 rad when hot.
+    inline constexpr double SteerRateDampPerRad = 4.5;
+    // [Dimensionless] lower floor on steering-rate damping scale so countersteer catches smoothly without sawing.
+    inline constexpr double SteerRateMinScale = 0.40;
+    // [Physical] 1/deg C: mild cornering goal-speed trim strictly above 132 C preventing hot-rear outer-edge washouts.
+    inline constexpr double HotRearCornerGoalSlopePerC = 0.0014;
+    // [Dimensionless] lower floor on hot-rear cornering goal-speed scale.
+    inline constexpr double HotRearCornerGoalMinScale = 0.93;
+}
+
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
@@ -2421,18 +2447,45 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         CommandAngleRad = FMath::Lerp(CommandAngleRad, GravelClampedSteer, ActiveGravelFraction);
     }
 
+    // Wave 1 Item 326: Closed-loop GT3 rear-flash thermal & slip stability state.
+    // Strictly inactive below 132.0 C (guarantees 0.000 s/lap impact on clean solo laps).
+    const double AbsRearSlipRad = FMath::Abs(RearSlip);
+    const bool bRearFlashHot = Car.bGT3 && EffectiveThermal.bValid
+        && (EffectiveThermal.RearMaxFlashC > RearFlashStabilityCal::FlashOnsetC);
+    const double ExcessThermalRearSlipRad = FMath::Max(0.0, AbsRearSlipRad - RearFlashStabilityCal::RearSlipOnsetRad);
+    double RearFlashSteerRateScale = 1.0;
+    double RearFlashHotBlend = 0.0;
+    if (bRearFlashHot && ExcessThermalRearSlipRad > 0.0)
+    {
+        RearFlashHotBlend = TourAI::SmoothStepRange(
+            RearFlashStabilityCal::FlashOnsetC,
+            RearFlashStabilityCal::SteerDampFullC,
+            EffectiveThermal.RearMaxFlashC);
+        const double RawSteerDamp = FMath::Clamp(
+            1.0 - RearFlashStabilityCal::SteerRateDampPerRad * ExcessThermalRearSlipRad,
+            RearFlashStabilityCal::SteerRateMinScale, 1.0);
+        RearFlashSteerRateScale = FMath::Lerp(1.0, RawSteerDamp, RearFlashHotBlend);
+    }
+
     if (!bHasDriven)
         FilteredSteerRad = CommandAngleRad;
     else
     {
-        // Single-stage physical steering actuator bandwidth + tier-scaled road-wheel slew limit
-        // (faster response when actively countersteering an oversteer slide).
+        // Single-stage physical steering actuator bandwidth + tier-scaled road-wheel slew limit:
+        // When rear slicks are thermally overheated (> 132 C) with excess rear slip (> 0.075 rad),
+        // preserve crisp countersteer authority to catch oversteer slides while damping steering
+        // rate into/sawing the wheel so rear flash temp does not scrub up to 195-218 C.
         const double BaseSteerRateRadPerS = FMath::Clamp(0.055 * Profile.SteerBandwidthHz, 0.45, 1.35);
-        const double MaxSteerRateRadPerS = (FMath::Abs(CountersteerRad) > 0.02)
-            ? (BaseSteerRateRadPerS * 1.6) : BaseSteerRateRadPerS;
         const double BandwidthNext = FMath::FInterpTo(FilteredSteerRad, CommandAngleRad, SafeDt, Profile.SteerBandwidthHz);
+        const double DesiredSteerDelta = BandwidthNext - FilteredSteerRad;
+        const bool bCatchingOversteer = (FMath::Abs(CountersteerRad) > 0.02)
+            && ((DesiredSteerDelta * CountersteerRad) > 0.0);
+        const double CountersteerBoost = bCatchingOversteer ? FMath::Lerp(1.6, 1.25, RearFlashHotBlend) : 1.0;
+        const double EffectiveSteerDamp = bCatchingOversteer
+            ? FMath::Lerp(1.0, RearFlashSteerRateScale, 0.50) : RearFlashSteerRateScale;
+        const double MaxSteerRateRadPerS = BaseSteerRateRadPerS * CountersteerBoost * EffectiveSteerDamp;
         const double MaxStep = MaxSteerRateRadPerS * SafeDt;
-        FilteredSteerRad += FMath::Clamp(BandwidthNext - FilteredSteerRad, -MaxStep, MaxStep);
+        FilteredSteerRad += FMath::Clamp(DesiredSteerDelta, -MaxStep, MaxStep);
     }
 
     Steering = float(FMath::Clamp(FMath::RadiansToDegrees(FilteredSteerRad) / FMath::Max(.1, Limit), -1., 1.));
@@ -2629,9 +2682,18 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // straights keep 100% V10 pull & authentic slipstream tow while corners smoothly conserve rubber.
     const double CornerThermalBlend = TourAI::SmoothStepRange(0.0020, 0.0060, LocalCurv);
     const double EffectiveThermalPaceScale = FMath::Lerp(1.0, ThermalPaceScale, CornerThermalBlend);
+    // Strictly inactive below 132 C (0.000 s/lap solo impact): gently trims corner target speed
+    // when rear flash skin exceeds 132 C so hot rear slicks never wash off outer grass lips.
+    const double HotRearCornerGoalScale = (bRearFlashHot && CornerThermalBlend > 1.e-4)
+        ? FMath::Lerp(1.0,
+            FMath::Clamp(1.0 - RearFlashStabilityCal::HotRearCornerGoalSlopePerC
+                * (EffectiveThermal.RearMaxFlashC - RearFlashStabilityCal::FlashOnsetC),
+                RearFlashStabilityCal::HotRearCornerGoalMinScale, 1.0),
+            CornerThermalBlend)
+        : 1.0;
     const double MaxCombinedTrim = (SevereWashoutM > 0.0) ? 0.35 : 0.20;
     const double CombinedTrim = FMath::Min(MaxCombinedTrim, (1. - Confidence) + Recovery + SmoothedUndersteerTrim);
-    const double BaseGoal = VPlan * (1. - CombinedTrim) * PaceJitter * DirtyAirCornerTrim * EffectiveThermalPaceScale;
+    const double BaseGoal = VPlan * (1. - CombinedTrim) * PaceJitter * DirtyAirCornerTrim * EffectiveThermalPaceScale * HotRearCornerGoalScale;
     // Avoid double-penalizing inside passes when OffLineSpeedCap already handles the tighter radius.
     double Goal = BaseGoal;
     if (OffLineSpeedCap > 0. && OffLineSpeedCap < VPlan)
@@ -3093,7 +3155,24 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         : 1.0;
     const double SlipGain = FMath::Lerp(6.5, 10.5, RearFlashHeatW);
     const double SlipStartRad = Profile.SlipReserveStartRad - 0.008 - 0.018 * RearFlashHeatW;
-    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - SlipStartRad) * SlipGain, 0., 1.) * RearFlashTorqueCap;
+    // Wave 1 Item 326: Closed-loop GT3 rear-flash thermal & slip throttle clamp.
+    // Strictly 1.00 below 132.0 C (0.000 s/lap solo impact). Above 132.0 C with |alpha_R| > 0.075 rad,
+    // smoothly scales throttle by clamp(1.0 - 0.014 * (T_flashR - 132.0), 0.35, 1.0).
+    double RearFlashStabilityThrottleScale = 1.0;
+    if (bRearFlashHot && ExcessThermalRearSlipRad > 0.0)
+    {
+        const double FormulaScale = FMath::Clamp(
+            1.0 - RearFlashStabilityCal::ThrottleSlopePerC
+                * (EffectiveThermal.RearMaxFlashC - RearFlashStabilityCal::FlashOnsetC),
+            RearFlashStabilityCal::ThrottleMinScale, 1.0);
+        const double SlipEngageW = TourAI::SmoothStepRange(
+            RearFlashStabilityCal::RearSlipOnsetRad,
+            RearFlashStabilityCal::RearSlipFullRad,
+            AbsRearSlipRad);
+        RearFlashStabilityThrottleScale = FMath::Lerp(1.0, FormulaScale, SlipEngageW);
+    }
+    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - SlipStartRad) * SlipGain, 0., 1.)
+        * RearFlashTorqueCap * RearFlashStabilityThrottleScale;
     const double FrontPushLift = (Car.bGT3 && OutwardErrM > 0.95 && (FrontUndersteerExcessRad > 0.012 || FMath::Abs(FrontSlip) > Profile.PeakFrontSlipRad))
         ? FMath::Clamp(1. - (OutwardErrM - 0.95) * 0.50, 0.25, 1.0) : 1.0;
     // Strict mutual-exclusion interlock: never overlap slewed brake & throttle across binary brake-priority deadzones.

@@ -64,6 +64,19 @@ namespace ManeuverDetail
         inline constexpr double StraightCurvGateOuterInvM = 0.0055;
         // [Control-Theory] m/s: minimum physically realistic corner-apex floor on valid circuit plans (~21.6 km/h).
         inline constexpr double MinCircuitApexFloorMps = 6.0;
+        // [Physics] dimensionless: feedforward trim weight for dirty-air downforce washout (Wave 1 Item 326).
+        // TourAero::Evaluate() already applies full physical dirty-air downforce loss in the tire/suspension
+        // solver; AI follower planning applies only a mild 35% feedforward anticipation trim to avoid double-counting.
+        inline constexpr double DirtyAirFeedforwardWeight = 0.35;
+        // [Physical] m: standing-start launch physical corridor margins above CombW (Wave 1 Item 326).
+        // Keeps LaunchHold strictly inside ego's grid column (~2.55 m inline, decaying to 0 at ~2.85 m)
+        // so cars never brake for the adjacent staggered grid column (|dn| ~ 3.5 m).
+        inline constexpr double LaunchInlineCorridorMarginM = 0.55;
+        inline constexpr double LaunchInlineFadeInnerMarginM = 0.15;
+        inline constexpr double LaunchInlineFadeOuterMarginM = 0.85;
+        inline constexpr double LaunchBrakeGuardDistM = 38.0;
+        inline constexpr double LaunchCoastGuardDistM = 16.0;
+        inline constexpr double LaunchCloseCoastDistM = 12.0;
     }
 
     struct FTrackFollowContext
@@ -351,30 +364,43 @@ void FTourAIManeuverEngine::EnforceFIAContract(
     const FHorizonCornerRef* C0 = (Input.Horizon && Input.Horizon->NumCorners > 0 && Input.Horizon->Corners[0].bValid)
         ? &Input.Horizon->Corners[0] : nullptr;
 
-    // FIA Rule 1: ZERO MOVING UNDER BRAKING toward any rear rival within 22 m.
-    // Holding an already-established straight line (|DesiredDeltaLat| <= 0.05 m) under braking is strictly FIA legal!
+    // FIA Rule 1 (Wave 1 Item 326): ZERO MOVING UNDER BRAKING toward any rear rival within 22 m,
+    // strictly restricted to straight-line braking zones BEFORE corner turn-in:
+    //   bInStraightBrakeZone = (|K_near| < 0.0042 m^-1) && (DistToEntryM > 14.0 m) && (Accel < -2.5 m/s^2)
+    // Turning into the corner toward the apex (DistToEntryM <= 14 m or |K_near| >= 0.0042) or holding
+    // an already-established straight line (|DesiredDeltaLat| <= 0.05 m) is NEVER frozen!
     const double PlanDeltaLatNow = InOutPlan.TargetTrackLatM - Ego.LateralM;
-    const bool bHoldingStraightUnderBrake = FMath::Abs(PlanDeltaLatNow) <= 0.05;
-    const bool bHardBraking = (Ego.AccelMps2 < -2.2);
-    const bool bDefendBraking = (Ego.AccelMps2 < -1.2) && IsDefensivePlay(InOutPlan.Maneuver)
+    const bool bHoldingStraightUnderBrake = FMath::Abs(PlanDeltaLatNow) <= FrenetLatticeCal::FiaRule1StraightHoldTolM;
+    const double FiaDistToEntryM = C0 ? C0->DistToEntryM : 999.0;
+    const bool bBeforeCornerTurnIn = (Input.NearCurvAbs < FrenetLatticeCal::FiaRule1MaxStraightCurvInvM)
+        && (FiaDistToEntryM > FrenetLatticeCal::FiaRule1MinDistToEntryM);
+    const bool bInStraightBrakeZone = bBeforeCornerTurnIn
+        && (Ego.AccelMps2 < FrenetLatticeCal::FiaRule1HardBrakeAccelMps2);
+    const bool bDefendBraking = bBeforeCornerTurnIn
+        && (Ego.AccelMps2 < FrenetLatticeCal::FiaRule1DefendBrakeAccelMps2)
+        && IsDefensivePlay(InOutPlan.Maneuver)
         && (InOutPlan.Maneuver != EManeuverType::ExitProtectionDefense)
         && !bHoldingStraightUnderBrake;
 
-    if (bHardBraking || bDefendBraking)
+    const bool bIsOffensiveOrCleanAir = IsOffensivePlay(InOutPlan.Maneuver)
+        || (InOutPlan.Maneuver == EManeuverType::DirtyAirEscape);
+    if (!bIsOffensiveOrCleanAir && (bInStraightBrakeZone || bDefendBraking))
     {
+        const double CurOffFromPlanM = FMath::Abs(Ego.LateralM - Input.PlannedLineLatM);
+        const double TgtOffFromPlanM = FMath::Abs(InOutPlan.TargetTrackLatM - Input.PlannedLineLatM);
+        const bool bMovingAwayFromPlan = (TgtOffFromPlanM > FrenetLatticeCal::FiaRule1MinOffLineOffsetM)
+            && (TgtOffFromPlanM > CurOffFromPlanM + FrenetLatticeCal::FiaRule1MoveAwayFromPlanTolM);
         for (int32 I = 0; I < Field.NumNeighbors; ++I)
         {
             const FNeighborPrediction& Nb = Field.Neighbors[I];
-            if (Nb.InitialDsM >= 0.0 || Nb.InitialBumperGapM > 22.0) continue;
+            if (Nb.InitialDsM >= 0.0 || Nb.InitialBumperGapM > FrenetLatticeCal::FiaRule1RearRivalMaxGapM) continue;
 
             const double RivalLatM = Ego.LateralM + Nb.InitialDnM;
             const double DesiredDeltaLat = InOutPlan.TargetTrackLatM - Ego.LateralM;
             const bool bMovingTowardRearRival = (DesiredDeltaLat * (RivalLatM - Ego.LateralM)) > 0.0
-                && FMath::Abs(DesiredDeltaLat) > 0.15;
-            const bool bIntentionalOffLineMove = (FMath::Abs(InOutPlan.TargetTrackLatM - Input.PlannedLineLatM) > 0.35)
-                || (Memory.DefendMovesUsedThisStraight >= 1 && Nb.InitialBumperGapM < 12.0 && FMath::Abs(Ego.LateralM - Input.PlannedLineLatM) > 0.75);
+                && (FMath::Abs(DesiredDeltaLat) > FrenetLatticeCal::FiaRule1MinMoveTowardRivalM);
 
-            if (bDefendBraking || (bHardBraking && bMovingTowardRearRival && bIntentionalOffLineMove && !InOutPlan.bSideBySide))
+            if (bDefendBraking || (bInStraightBrakeZone && bMovingTowardRearRival && bMovingAwayFromPlan && !InOutPlan.bSideBySide))
             {
                 InOutPlan.FiaFlags |= ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking);
                 if (IsDefensivePlay(InOutPlan.Maneuver))
@@ -422,10 +448,12 @@ void FTourAIManeuverEngine::EnforceFIAContract(
             if (const FCarKinematicInput* AheadCar = ManeuverDetail::FindKinCar(Input.AllCars, Input.NumCars, Ahead.CarIndex))
             {
                 const double HardBuf = FMath::Clamp(0.052 * Ego.SpeedMps, 1.85, 2.95);
+                const double YieldDirtyDf = 1.0 - ManeuverDetail::FollowControlCal::DirtyAirFeedforwardWeight
+                    * (1.0 - FMath::Clamp(Field.Wake.TotalDownforceScale, 0.65, 1.0));
                 const FContinuousFollowOutput YieldOut = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *AheadCar, Ahead.InitialBumperGapArcM, HardBuf,
                     FMath::Abs(Input.UpcomingSignedCurvInvM), 0.75, 0.65,
-                    Field.Wake.TotalDownforceScale, Field.Wake.DraftFactor,
+                    YieldDirtyDf, Field.Wake.DraftFactor,
                     Input.DriverDNA.RacecraftBoldness, true, Input.TrackPreview, C0, false);
                 if (YieldOut.SpeedEnvelopeMps > 0.0
                     && (InOutPlan.SpeedCapMps <= 0.0 || YieldOut.SpeedEnvelopeMps < InOutPlan.SpeedCapMps))
@@ -504,7 +532,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     const double TrackLenM = Input.TrackLengthM;
     const double AbsUpcomingKGlobal = FMath::Abs(Input.UpcomingSignedCurvInvM);
     const double ComputedAeroDraft = Field.Wake.DraftFactor;
-    const double DirtyAirDownforceScale = Field.Wake.TotalDownforceScale;
+    // Mild 35% feedforward dirty-air trim (Wave 1 Item 326): TourAero::Evaluate() already applies
+    // full physical dirty-air downforce loss inside the vehicle solver, avoiding double-counting!
+    const double DirtyAirDownforceScale = 1.0
+        - ManeuverDetail::FollowControlCal::DirtyAirFeedforwardWeight
+            * (1.0 - FMath::Clamp(Field.Wake.TotalDownforceScale, 0.65, 1.0));
     const FHorizonCornerRef* C0 = (Horizon.NumCorners > 0 && Horizon.Corners[0].bValid)
         ? &Horizon.Corners[0] : nullptr;
 
@@ -753,33 +785,42 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
     if (bInLaunchHold)
     {
-        // Standing-start launch corridor longitudinal protection across all grid columns ahead.
+        // Standing-start launch corridor longitudinal protection strictly within ego's physical
+        // grid column (W_inline = CombW + 0.55 m, smooth decay across [CombW + 0.15 m, CombW + 0.85 m]).
+        // Adjacent staggered grid columns (|dn| ~ 3.5 m) remain completely unimpeded (Wave 1 Item 326).
         for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
         {
             const FNeighborPrediction& Nb = Field.Neighbors[NIdx];
-            if (Nb.InitialDsM <= 0.0 || Nb.InitialBumperGapArcM <= 0.25 || Nb.InitialBumperGapM >= 38.0) continue;
+            if (Nb.InitialDsM <= 0.0 || Nb.InitialBumperGapArcM <= 0.25
+                || Nb.InitialBumperGapM >= ManeuverDetail::FollowControlCal::LaunchBrakeGuardDistM) continue;
             const FCarKinematicInput* AheadCar = ManeuverDetail::FindKinCar(Input.AllCars, Input.NumCars, Nb.CarIndex);
             if (!AheadCar) continue;
             const double AbsDn = FMath::Abs(AheadCar->LateralM - Ego.LateralM);
             const double CombW = Ego.HalfWidthM + AheadCar->HalfWidthM;
+            const double FadeInnerM = CombW + ManeuverDetail::FollowControlCal::LaunchInlineFadeInnerMarginM;
+            const double FadeOuterM = CombW + ManeuverDetail::FollowControlCal::LaunchInlineFadeOuterMarginM;
+            const double InlineThresh = CombW + ManeuverDetail::FollowControlCal::LaunchInlineCorridorMarginM;
+            if (AbsDn >= FadeOuterM) continue;
+
             const double ClosingMps = Ego.SpeedMps - AheadCar->SpeedMps;
             const bool bLeadBrk = (Nb.FilteredAccelMps2 < -0.6);
             const bool bCloseCoast = (Nb.FilteredAccelMps2 < -0.15 || ClosingMps > 0.65)
-                && (AbsDn < CombW + 1.45) && (Nb.InitialBumperGapM < 12.0);
-            const double WideMargin = (FMath::Abs(Input.GridLateralOffsetM) > 2.4) ? 4.20 : 2.20;
-            const double InlineThresh = CombW + (bLeadBrk ? WideMargin : 0.70);
-            const double LaunchGuardM = bLeadBrk ? 38.0 : 16.0;
+                && (AbsDn < FadeOuterM)
+                && (Nb.InitialBumperGapM < ManeuverDetail::FollowControlCal::LaunchCloseCoastDistM);
+            const double LaunchGuardM = bLeadBrk
+                ? ManeuverDetail::FollowControlCal::LaunchBrakeGuardDistM
+                : ManeuverDetail::FollowControlCal::LaunchCoastGuardDistM;
             if ((AbsDn < InlineThresh || bCloseCoast)
                 && (Nb.InitialBumperGapM < HardBumperBufferM + 1.5 || bLeadBrk || bCloseCoast || (ClosingMps > 0.4 && Nb.InitialBumperGapM < LaunchGuardM))
                 && Nb.InitialBumperGapM < LaunchGuardM)
             {
+                const double LW = 1.0 - SmoothStepRange(FadeInnerM, FadeOuterM, AbsDn);
+                if (LW <= 0.01) continue;
                 const FContinuousFollowOutput LOut = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *AheadCar, Nb.InitialBumperGapArcM, HardBumperBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
                     bLeadBrk || bCloseCoast, Input.TrackPreview, C0, true);
-                double LW = 1.0 - SmoothStepRange(InlineThresh - 0.55, InlineThresh + 0.35, AbsDn);
-                if (bLeadBrk || bCloseCoast) LW = FMath::Max(LW, 0.90);
                 AccumulateFollow(LOut, LW, Nb.MinTtcS, Nb.InitialBumperGapArcM, AheadCar->CarIndex);
             }
         }

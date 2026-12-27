@@ -302,7 +302,8 @@ void FTourAISpatialField::SampleTrackPreview(
     double& OutSignedK,
     double& OutPlanLatM,
     double& OutHalfWidthM,
-    double& OutPlannedAccelMps2)
+    double& OutPlannedAccelMps2,
+    double* OutVertCurvInvM)
 {
     if (!Preview.HasSamples())
     {
@@ -311,6 +312,7 @@ void FTourAISpatialField::SampleTrackPreview(
         OutPlanLatM = Preview.FallbackPlanLatM;
         OutHalfWidthM = Preview.FallbackHalfWidthM;
         OutPlannedAccelMps2 = 0.0;
+        if (OutVertCurvInvM) *OutVertCurvInvM = 0.0;
         return;
     }
 
@@ -337,6 +339,10 @@ void FTourAISpatialField::SampleTrackPreview(
     OutSignedK = FMath::Lerp(A.SignedCurvatureInvM, B.SignedCurvatureInvM, Alpha);
     OutPlanLatM = FMath::Lerp(A.LateralOffsetM, B.LateralOffsetM, Alpha);
     OutPlannedAccelMps2 = FMath::Lerp(A.PlannedAccelMps2, B.PlannedAccelMps2, Alpha);
+    if (OutVertCurvInvM)
+    {
+        *OutVertCurvInvM = FMath::Lerp(A.VerticalCurvInvM, B.VerticalCurvInvM, Alpha);
+    }
     if (Preview.HalfWidthsM && Preview.NumHalfWidths == N)
     {
         OutHalfWidthM = FMath::Lerp(Preview.HalfWidthsM[Lo], Preview.HalfWidthsM[Next], Alpha);

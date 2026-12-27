@@ -28,8 +28,9 @@ namespace TourAI
         // instead of AI 2.0's artificial 3.45 m cap while keeping all 4 wheels strictly inside track limits).
         static double ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM = 0.85);
 
-        // Sample track reference speed, signed curvature, optimal line offset, half-width & planned accel
-        // at any wrapped CenterStationM using O(log N) binary search (zero heap allocations).
+        // Sample track reference speed, signed curvature, optimal line offset, half-width, planned accel,
+        // and optional vertical curvature (1/m; + valley, - crest) at any wrapped CenterStationM
+        // using O(log N) binary search (zero heap allocations).
         static void SampleTrackPreview(
             const FTrackPreviewView& Preview,
             double StationM,
@@ -37,7 +38,8 @@ namespace TourAI
             double& OutSignedK,
             double& OutPlanLatM,
             double& OutHalfWidthM,
-            double& OutPlannedAccelMps2);
+            double& OutPlannedAccelMps2,
+            double* OutVertCurvInvM = nullptr);
 
         // Build complete 360-degree spatial field, 3.5 s kinodynamic neighbor predictions,
         // aerodynamic wake sample, and 8-horizon dynamic corridor slice graph in OutField.

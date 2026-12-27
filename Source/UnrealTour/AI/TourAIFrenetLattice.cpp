@@ -1381,31 +1381,46 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     }
 
     // -------------------------------------------------------------------------
-    // 4. Pre-Selection FIA Candidate Masking (No Moving Under Braking, 1-Car-Width)
+    // 4. Pre-Selection FIA Candidate Masking (Corner-Safe No Moving Under Braking, 1-Car-Width)
     // -------------------------------------------------------------------------
-    const bool bHardBraking = (Ego.AccelMps2 < -2.2);
+    const double FiaDistToEntryM = C0 ? C0->DistToEntryM : 999.0;
+    const bool bBeforeCornerTurnIn = (Input.NearCurvAbs < FiaRule1MaxStraightCurvInvM)
+        && (FiaDistToEntryM > FiaRule1MinDistToEntryM);
+    const bool bInStraightBrakeZone = bBeforeCornerTurnIn
+        && (Ego.AccelMps2 < FiaRule1HardBrakeAccelMps2);
+    const double CurOffFromPlanM = FMath::Abs(Ego.LateralM - Input.PlannedLineLatM);
     int32 NumSurvivingNonFallback = 0;
     for (int32 CIdx = 0; CIdx < MaxLatticeCandidates; ++CIdx)
     {
         FLatticeCandidate& Cand = Out.Candidates[CIdx];
         if (!Cand.bValid || Cand.bMasked || CIdx == int32(ELatticeCandidateId::HoldCurrentCorridor)) continue;
 
-        // FIA Rule 1: Mask any defensive or off-line LATERAL MOVE toward a close rear rival under braking!
-        // Holding an already-established straight line (|DeltaLat| <= 0.05 m) is strictly FIA legal!
+        // FIA Rule 1 (Wave 1 Item 326): Mask reactive defensive/off-line lateral moves toward a rear rival
+        // STRICTLY in straight-line braking zones BEFORE corner turn-in (|K_near| < 0.0042 && DistToEntryM > 14 m).
+        // Offensive overtaking plays against a car ahead (C1/C2/C7), CleanAirWakeEscape (C6), apex turn-in,
+        // and holding an established straight line are NEVER flagged as defensive moving under braking!
+        const bool bIsOffensiveOrCleanAir = IsOffensivePlay(Cand.Maneuver)
+            || (Cand.Maneuver == EManeuverType::DirtyAirEscape);
         const double CandDeltaLat = Cand.TargetTrackLatM - Ego.LateralM;
-        const bool bIsStraightLineHold = FMath::Abs(CandDeltaLat) <= 0.05;
-        const bool bDefBrk = (Ego.AccelMps2 < -1.2) && IsDefensivePlay(Cand.Maneuver)
+        const bool bIsStraightLineHold = (FMath::Abs(CandDeltaLat) <= FiaRule1StraightHoldTolM)
+            || (Cand.BlendRateMps <= 1.e-3);
+        const bool bDefBrk = bBeforeCornerTurnIn
+            && (Ego.AccelMps2 < FiaRule1DefendBrakeAccelMps2)
+            && IsDefensivePlay(Cand.Maneuver)
             && (Cand.Maneuver != EManeuverType::ExitProtectionDefense)
             && !bIsStraightLineHold;
-        if (bHardBraking || bDefBrk)
+        if (!bIsOffensiveOrCleanAir && (bInStraightBrakeZone || bDefBrk))
         {
+            const double CandOffFromPlanM = FMath::Abs(Cand.TargetTrackLatM - Input.PlannedLineLatM);
+            const bool bMovingAwayFromPlan = (CandOffFromPlanM > FiaRule1MinOffLineOffsetM)
+                && (CandOffFromPlanM > CurOffFromPlanM + FiaRule1MoveAwayFromPlanTolM);
             for (int32 I = 0; I < Field.NumNeighbors; ++I)
             {
                 const FNeighborPrediction& Nb = Field.Neighbors[I];
-                if (Nb.InitialDsM >= 0.0 || Nb.InitialBumperGapM > 22.0) continue;
-                const bool bTowardRear = (CandDeltaLat * Nb.InitialDnM > 0.0) && FMath::Abs(CandDeltaLat) > 0.15;
-                const bool bOffLine = FMath::Abs(Cand.TargetTrackLatM - Input.PlannedLineLatM) > 0.35;
-                if (bDefBrk || (bHardBraking && bTowardRear && bOffLine && !Out.bSideBySide))
+                if (Nb.InitialDsM >= 0.0 || Nb.InitialBumperGapM > FiaRule1RearRivalMaxGapM) continue;
+                const bool bTowardRear = (CandDeltaLat * Nb.InitialDnM > 0.0)
+                    && (FMath::Abs(CandDeltaLat) > FiaRule1MinMoveTowardRivalM);
+                if (bDefBrk || (bInStraightBrakeZone && bTowardRear && bMovingAwayFromPlan && !Out.bSideBySide))
                 {
                     Cand.bMasked = true;
                     Cand.FiaBlockFlags |= ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking);

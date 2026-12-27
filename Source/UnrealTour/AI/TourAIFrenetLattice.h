@@ -57,6 +57,28 @@ namespace TourAI
         inline constexpr double FiaMandatoryDoorMarginM = 0.65;
         inline constexpr double KerbLipCbfMarginM       = 0.23;
         inline constexpr double FreeAirWhiteLineMarginM = 0.04;
+
+        // [FIA Rule 1] Corner-safe straight-line braking zone bounds (Wave 1 Item 326):
+        // Restricts moving-under-braking enforcement strictly to straight-line braking zones
+        // BEFORE corner turn-in so normal apex turn-in is never frozen mid-corner.
+        // [Physical] m^-1: maximum road curvature for straight-line braking zone (R > 238 m).
+        inline constexpr double FiaRule1MaxStraightCurvInvM  = 0.0042;
+        // [Physical] m: minimum distance ahead of corner entry before turn-in begins.
+        inline constexpr double FiaRule1MinDistToEntryM      = 14.0;
+        // [Physical] m/s^2: straight-line braking deceleration threshold for reactive move guard.
+        inline constexpr double FiaRule1HardBrakeAccelMps2   = -2.5;
+        // [Physical] m/s^2: braking deceleration threshold for active defensive plays before turn-in.
+        inline constexpr double FiaRule1DefendBrakeAccelMps2 = -1.2;
+        // [Physical] m: rear challenger proximity window for FIA Rule 1.
+        inline constexpr double FiaRule1RearRivalMaxGapM     = 22.0;
+        // [Physical] m: lateral tolerance within which holding an established line is strictly straight.
+        inline constexpr double FiaRule1StraightHoldTolM     = 0.05;
+        // [Physical] m: minimum lateral shift toward a rear rival to count as a blocking move.
+        inline constexpr double FiaRule1MinMoveTowardRivalM  = 0.15;
+        // [Physical] m: minimum off-line deviation from planned racing line for reactive move-away guard.
+        inline constexpr double FiaRule1MinOffLineOffsetM    = 0.35;
+        // [Physical] m: minimum outward increase in |lat - PlannedLineLat| confirming movement away from racing line.
+        inline constexpr double FiaRule1MoveAwayFromPlanTolM = 0.10;
     }
 
     // Exact closed-form C^2 quintic Frenet lateral polynomial:

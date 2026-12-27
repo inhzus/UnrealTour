@@ -229,12 +229,18 @@ struct FTourChaseCamera
         }
     };
 
-    // Per-frame external context supplied by ATourDriver (Settings offsets + 3D track grade).
+    // Per-frame external context supplied by ATourDriver (Settings offsets + 3D track grade + finish choreography).
     struct FContext
     {
         double HeightOffsetCm=0.0;               // cm, Settings.HeightOffsetCm applied BEFORE bumper-anchor pitch
         double FovOffsetDeg=0.0;                 // deg, Settings.FovOffsetDeg applied BEFORE bumper-anchor pitch
         double RoadGrade=0.0;                    // dimensionless dZ/dS along car heading (+uphill, -downhill)
+        // Post-finish cinematic glory sweep (strictly 0.0 during Racing -> bit-identical normal driving camera).
+        double FinishSweepAlpha=0.0;             // [0..1] normalized sweep weight
+        double FinishOrbitDeg=0.0;               // deg 3/4 rear-quarter glory orbit (+38 deg + ~5 deg/s drift)
+        double FinishExtraArmCm=190.0;           // cm spring pull-back distance
+        double FinishExtraHeightCm=55.0;         // cm elevation lift
+        double FinishTargetFovDeg=62.0;          // deg telephoto broadcast compression FOV
     };
 
     // Named physical and camera-rig tuning constants (units + rationale).
@@ -359,6 +365,7 @@ struct FTourChaseCamera
         return View!=EView::Hood && (LastGlance!=FTourLookInput::EGlance::None ||
                                     LookYaw.Value!=0. || LookPitch.Value!=0.);
     }
+    bool IsFinishSweepActive() const { return LastFinishSweepAlpha > 1.e-4; }
     void Update(double Dt, const FVector& VelocityMps, double Heading, double YawRateDeg, double Kerb,
                 const FTourLookInput& Look={}, const FContext& Context={});
     // Recomputes pose immediately for live Settings preview (even while paused) without advancing springs.
@@ -478,9 +485,12 @@ private:
     FVector ShockShudderCm=FVector::ZeroVector;
     bool bCollisionShockActive=false;
     void AdvanceCollisionShock(double Dt);
-    void ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg);
+    void ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg,
+        double FinishSweepAlpha=0.0, double FinishOrbitDeg=0.0,
+        double FinishExtraArmCm=190.0, double FinishExtraHeightCm=55.0, double FinishTargetFovDeg=62.0);
     void ApplyLook(double Dt, const FTourLookInput& Input);
     FVector PreviousVelocity=FVector::ZeroVector;
     double PreviousDt=0., Phase=0.;
     double LastLag=0., LastVibration=0.;
+    double LastFinishSweepAlpha=0.;
 };

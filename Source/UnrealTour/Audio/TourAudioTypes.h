@@ -97,8 +97,10 @@ enum class EPropMaterial : uint8
 enum class EStartToneKind : uint8
 {
     None = 0,
-    RedLightBeep = 1, // FIA red-light cadence beep: 660 Hz fundamental (148 ms)
-    LightsOutGo = 2   // FIA lights-out launch chime: 1320 Hz fundamental (433 ms)
+    RedLightBeep = 1,  // FIA red-light cadence beep: 660 Hz fundamental (148 ms)
+    LightsOutGo = 2,   // FIA lights-out launch chime: 1320 Hz fundamental (433 ms)
+    CheckeredFlag = 3, // Motorsport 3-note broadcast finish chime (E5 -> B5 -> E6, ~520 ms)
+    NewBestLap = 4     // Subtle 2-note Qualifying personal-best lap chime (A5 -> E6, ~260 ms)
 };
 
 // Lock-free standing-start cue event delivered through the frame triple buffer.
@@ -261,6 +263,8 @@ struct FFrame
     uint16 BusMuteMask = 0;
     uint16 BusSoloMask = 0;
     float BusTrim[NumAudioBuses] = {1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f};
+    // Optional post-finish warm 1st-order LPF on summed vehicle buses 0..6 (0 = 20 kHz bypassed, 1 = 2.0 kHz warm glass).
+    float VehicleLpfAlpha = 0.f;
     uint32 ResetId = 0;
     // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
     bool bPhysicsGearbox = false;

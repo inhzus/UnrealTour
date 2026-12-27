@@ -154,6 +154,7 @@ namespace TourSettings
         HeightOffset,
         Hud,
         ProximityRadar,
+        ManualCooldownLap,
         PerfOverlay,
         WindowMode,
         Resolution,
@@ -212,6 +213,7 @@ namespace TourSettings
         bool bManualShiftMode = false;     // Manual (true) vs Auto (false) sequential gearbox mode (auto-hidden on EV)
         // Driving / AI
         bool bCornerAdvice = true;
+        bool bManualCooldownLap = false; // Option C: false = GT7/F1 auto cooldown choreography; true = manual cooldown lap
         EAIDifficulty AiDifficulty = EAIDifficulty::Medium;
         int32 AiSpeedCapKph = 0; // 0 = script default (uncapped interactive AI, 173 benchmark)
         // Camera & display
@@ -380,6 +382,7 @@ namespace TourSettings
         TOptional<EAIDifficulty> AiDifficulty;
         TOptional<int32> AiSpeedCap;
         TOptional<bool> CornerAdvice;
+        TOptional<bool> ManualCooldownLap;
         TOptional<EPerfOverlayMode> PerfOverlay;
         TOptional<EUpscaler> Upscaler;
         TOptional<bool> RayReconstruction;

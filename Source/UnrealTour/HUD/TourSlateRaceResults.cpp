@@ -74,7 +74,7 @@ namespace
 
     bool ActivateButtonDeduped(ATourDriver& Car, EButton Button)
     {
-        if (!Car.IsRaceResultsOpen()) return false;
+        if (!Car.IsRaceResultsInteractive()) return false;
         if (GLastClickFrame > 0 && GFrameCounter <= GLastClickFrame + 1) return true;
         GLastClickFrame = GFrameCounter;
         Car.SetRaceResultsFocusIndex(int32(Button));
@@ -91,7 +91,10 @@ namespace
         TourTrackRegistry::ETourCircuitId CircuitId,
         int32 LapCount,
         const TourVehicleRegistry::FVehicleEntry& Vehicle,
-        int32 FocusedButtonIndex)
+        int32 FocusedButtonIndex,
+        float ScrimAlpha = 0.64f,
+        float CardAlpha = 1.0f,
+        float CardSlideYPx = 0.0f)
     {
         using namespace TourUI;
         constexpr int32 BaseDepth = 14;
@@ -118,8 +121,17 @@ namespace
         const double HeaderTotalTimeS = RefRow ? RefRow->AdjustedTotalTimeS : 0.0;
         const bool bShowCleanBadge = (RefRow != nullptr) && RefRow->bCleanRace && (RefRow->TotalPenaltyS <= 0.05);
 
-        // 1. Full-screen dark scrim (rgba(6, 9, 13, 0.64)) — ZERO SBackgroundBlur cost!
-        P.HudBox(0.f, 0.f, TourHudLayout::DesignRefW, TourHudLayout::DesignRefH, RGB(0x06090d, 0.64f), BaseDepth);
+        // 1. Full-screen dark scrim (0.0 -> 0.54 live-track scrim) — ZERO SBackgroundBlur cost!
+        if (ScrimAlpha > 0.002f)
+        {
+            P.HudBox(0.f, 0.f, TourHudLayout::DesignRefW, TourHudLayout::DesignRefH,
+                RGB(0x06090d, FMath::Clamp(ScrimAlpha, 0.f, 1.f)), BaseDepth);
+        }
+        if (CardAlpha <= 0.002f)
+        {
+            return;
+        }
+        const TourUI::FPanel CardP = P.WithOpacityOffset(CardAlpha, CardSlideYPx);
 
         // 2. Centered dark-glass leaderboard card (rgba(8, 14, 22, 0.95)) + 1 px hairline frame.
         const float CX = CardDesignX;
@@ -134,22 +146,22 @@ namespace
         const C RowDivCol   = RGB(0xffffff, 0.06f);
         const C VioletFL    = RGB(0xc084fc, 1.f);
 
-        FPanel::FScopedClip Clip(P, CX, CY, CW, CH);
-        P.HudBox(CX, CY, CW, CH, CardFill, BaseDepth + 1);
-        P.HudRuleH(CX, CY, CW, CardTopEdge, BaseDepth + 2);
-        P.HudRuleH(CX, CY + CH - 1.f, CW, CardBorder, BaseDepth + 2);
-        P.HudRuleV(CX, CY, CH, CardBorder, BaseDepth + 2);
-        P.HudRuleV(CX + CW - 1.f, CY, CH, CardBorder, BaseDepth + 2);
+        FPanel::FScopedClip Clip(CardP, CX, CY, CW, CH);
+        CardP.HudBox(CX, CY, CW, CH, CardFill, BaseDepth + 1);
+        CardP.HudRuleH(CX, CY, CW, CardTopEdge, BaseDepth + 2);
+        CardP.HudRuleH(CX, CY + CH - 1.f, CW, CardBorder, BaseDepth + 2);
+        CardP.HudRuleV(CX, CY, CH, CardBorder, BaseDepth + 2);
+        CardP.HudRuleV(CX + CW - 1.f, CY, CH, CardBorder, BaseDepth + 2);
 
         // 3. Header Band (Y = 196..312, H = 116 px).
         const C AccentBarCol = (!bSpectate && PlayerRank == 1)
             ? HudFocus
             : ((!bSpectate && PlayerRank <= 3) ? HudIce : HudPaper);
-        P.HudBox(CX + 28.f, CY + 22.f, 40.f, 3.f, AccentBarCol, BaseDepth + 2);
+        CardP.HudBox(CX + 28.f, CY + 22.f, 40.f, 3.f, AccentBarCol, BaseDepth + 2);
 
         const FString Headline = FormatHeadline(bSpectate, PlayerRank);
         const C HeadlineCol = (!bSpectate && PlayerRank == 1) ? HudFocus : HudPaper;
-        P.HudText(CX + 28.f, CY + 66.f, Headline, 34.f, HeadlineCol, -1,
+        CardP.HudText(CX + 28.f, CY + 66.f, Headline, 34.f, HeadlineCol, -1,
             bZh ? "Bold" : "BoldItalic", false, BaseDepth + 3, 560.f, 22.f);
 
         // Right-aligned Clean Race badge (if 0 penalties & clean) + Total Race Time.
@@ -161,35 +173,35 @@ namespace
             const float BadgeH = 28.f;
             const float BadgeX = RightEdgeX - BadgeW; // 1310
             const float BadgeY = CY + 36.f;
-            P.HudBox(BadgeX, BadgeY, BadgeW, BadgeH, ScaleAlpha(HudPositive, 0.14f), BaseDepth + 2);
-            P.HudRuleH(BadgeX, BadgeY, BadgeW, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
-            P.HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
-            P.HudRuleV(BadgeX, BadgeY, BadgeH, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
-            P.HudRuleV(BadgeX + BadgeW - 1.f, BadgeY, BadgeH, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
-            P.HudText(BadgeX + BadgeW * 0.5f, BadgeY + 19.f, CleanRaceBadgeLabel(), 11.5f, HudPositive,
+            CardP.HudBox(BadgeX, BadgeY, BadgeW, BadgeH, ScaleAlpha(HudPositive, 0.14f), BaseDepth + 2);
+            CardP.HudRuleH(BadgeX, BadgeY, BadgeW, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
+            CardP.HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
+            CardP.HudRuleV(BadgeX, BadgeY, BadgeH, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
+            CardP.HudRuleV(BadgeX + BadgeW - 1.f, BadgeY, BadgeH, ScaleAlpha(HudPositive, 0.55f), BaseDepth + 3);
+            CardP.HudText(BadgeX + BadgeW * 0.5f, BadgeY + 19.f, CleanRaceBadgeLabel(), 11.5f, HudPositive,
                 0, "Bold", false, BaseDepth + 3, BadgeW - 12.f, 9.5f);
             TimeRightX = BadgeX - 24.f; // 1286
         }
 
-        P.HudText(TimeRightX, CY + 38.f, TotalTimeLabel(), 11.f, HudSecondary, +1, "Bold", false, BaseDepth + 3, 180.f, 9.f);
-        P.HudText(TimeRightX, CY + 66.f, FormatTotalTime(HeaderTotalTimeS), 25.f, HudPaper, +1, "Bold", true, BaseDepth + 3, 220.f, 16.f);
+        CardP.HudText(TimeRightX, CY + 38.f, TotalTimeLabel(), 11.f, HudSecondary, +1, "Bold", false, BaseDepth + 3, 180.f, 9.f);
+        CardP.HudText(TimeRightX, CY + 66.f, FormatTotalTime(HeaderTotalTimeS), 25.f, HudPaper, +1, "Bold", true, BaseDepth + 3, 220.f, 16.f);
 
         const FString Subtitle = FormatSubtitle(CircuitId, LapCount, Vehicle, bSpectate);
-        P.HudText(CX + 28.f, CY + 97.f, Subtitle, 13.f, HudSecondary, -1, "Regular", false, BaseDepth + 3, CW - 56.f, 10.f);
+        CardP.HudText(CX + 28.f, CY + 97.f, Subtitle, 13.f, HudSecondary, -1, "Regular", false, BaseDepth + 3, CW - 56.f, 10.f);
 
-        P.HudRuleH(CX, ColHeaderDesignY, CW, DividerCol, BaseDepth + 2);
+        CardP.HudRuleH(CX, ColHeaderDesignY, CW, DividerCol, BaseDepth + 2);
 
         // 4. Column Header Band (Y = 312..348, H = 36 px).
-        P.HudBox(CX, ColHeaderDesignY + 1.f, CW, ColHeaderDesignH - 2.f, RGB(0xffffff, 0.03f), BaseDepth + 2);
+        CardP.HudBox(CX, ColHeaderDesignY + 1.f, CW, ColHeaderDesignH - 2.f, RGB(0xffffff, 0.03f), BaseDepth + 2);
         const float ColHdrBaseY = ColHeaderDesignY + 23.5f;
         const C ColHdrCol = ScaleAlpha(HudSecondary, 0.90f);
-        P.HudText(ColPosX + ColPosW * 0.5f, ColHdrBaseY, ColumnHeaderPos(), 11.5f, ColHdrCol, 0, "Bold", false, BaseDepth + 3, ColPosW, 9.f);
-        P.HudText(ColDriverX, ColHdrBaseY, ColumnHeaderDriver(), 11.5f, ColHdrCol, -1, "Bold", false, BaseDepth + 3, ColDriverW, 9.f);
-        P.HudText(ColTimeX + ColTimeW - 8.f, ColHdrBaseY, ColumnHeaderTime(), 11.5f, ColHdrCol, +1, "Bold", false, BaseDepth + 3, ColTimeW - 8.f, 9.f);
-        P.HudText(ColPenaltyX + ColPenaltyW * 0.5f, ColHdrBaseY, ColumnHeaderPenalty(), 11.5f, ColHdrCol, 0, "Bold", false, BaseDepth + 3, ColPenaltyW, 9.f);
-        P.HudText(ColBestLapX + ColBestLapW - 8.f, ColHdrBaseY, ColumnHeaderBestLap(), 11.5f, ColHdrCol, +1, "Bold", false, BaseDepth + 3, ColBestLapW - 8.f, 9.f);
+        CardP.HudText(ColPosX + ColPosW * 0.5f, ColHdrBaseY, ColumnHeaderPos(), 11.5f, ColHdrCol, 0, "Bold", false, BaseDepth + 3, ColPosW, 9.f);
+        CardP.HudText(ColDriverX, ColHdrBaseY, ColumnHeaderDriver(), 11.5f, ColHdrCol, -1, "Bold", false, BaseDepth + 3, ColDriverW, 9.f);
+        CardP.HudText(ColTimeX + ColTimeW - 8.f, ColHdrBaseY, ColumnHeaderTime(), 11.5f, ColHdrCol, +1, "Bold", false, BaseDepth + 3, ColTimeW - 8.f, 9.f);
+        CardP.HudText(ColPenaltyX + ColPenaltyW * 0.5f, ColHdrBaseY, ColumnHeaderPenalty(), 11.5f, ColHdrCol, 0, "Bold", false, BaseDepth + 3, ColPenaltyW, 9.f);
+        CardP.HudText(ColBestLapX + ColBestLapW - 8.f, ColHdrBaseY, ColumnHeaderBestLap(), 11.5f, ColHdrCol, +1, "Bold", false, BaseDepth + 3, ColBestLapW - 8.f, 9.f);
 
-        P.HudRuleH(CX, TableDesignY, CW, DividerCol, BaseDepth + 2);
+        CardP.HudRuleH(CX, TableDesignY, CW, DividerCol, BaseDepth + 2);
 
         // 5. P1..P8 Classification Table Rows (Y = 348..732, 8 x 48 px).
         const int32 ShowCount = FMath::Min(Results.Num(), MaxVisibleRows);
@@ -202,28 +214,28 @@ namespace
 
             if (bPlayer)
             {
-                P.HudBox(R.X, R.Y, R.W, R.H, ScaleAlpha(HudFocus, 0.11f), BaseDepth + 2);
-                P.HudBox(R.X, R.Y, 3.f, R.H, HudFocus, BaseDepth + 4);
-                P.HudRuleH(R.X, R.Y, R.W, ScaleAlpha(HudFocus, 0.30f), BaseDepth + 3);
-                P.HudRuleH(R.X, R.Y + R.H - 1.f, R.W, ScaleAlpha(HudFocus, 0.30f), BaseDepth + 3);
+                CardP.HudBox(R.X, R.Y, R.W, R.H, ScaleAlpha(HudFocus, 0.11f), BaseDepth + 2);
+                CardP.HudBox(R.X, R.Y, 3.f, R.H, HudFocus, BaseDepth + 4);
+                CardP.HudRuleH(R.X, R.Y, R.W, ScaleAlpha(HudFocus, 0.30f), BaseDepth + 3);
+                CardP.HudRuleH(R.X, R.Y + R.H - 1.f, R.W, ScaleAlpha(HudFocus, 0.30f), BaseDepth + 3);
             }
             else if ((I % 2) == 1)
             {
-                P.HudBox(R.X, R.Y, R.W, R.H, RGB(0xffffff, 0.022f), BaseDepth + 2);
+                CardP.HudBox(R.X, R.Y, R.W, R.H, RGB(0xffffff, 0.022f), BaseDepth + 2);
             }
             if (!bPlayer && I + 1 < ShowCount)
             {
-                P.HudRuleH(R.X + 16.f, R.Y + R.H - 1.f, R.W - 32.f, RowDivCol, BaseDepth + 2);
+                CardP.HudRuleH(R.X + 16.f, R.Y + R.H - 1.f, R.W - 32.f, RowDivCol, BaseDepth + 2);
             }
 
             // Column 1: POS
             const C PosCol = bPlayer ? HudFocus : (Row.FinalPosition == 1 ? HudPaper : HudSecondary);
-            P.HudText(ColPosX + ColPosW * 0.5f, RowBaseY, FString::FromInt(Row.FinalPosition),
+            CardP.HudText(ColPosX + ColPosW * 0.5f, RowBaseY, FString::FromInt(Row.FinalPosition),
                 17.f, PosCol, 0, "Bold", true, BaseDepth + 3, ColPosW - 8.f, 12.f);
 
             // Column 2: 4 px brand color bar + monospace vehicle tag [SU7]/[HUR]/[992] + driver name
             const C BrandAccent = (Row.HudAccentColor.A > 0.01f) ? Row.HudAccentColor : Row.Identity.AccentColor;
-            P.HudBox(ColDriverX, R.Y + 11.f, 4.f, 26.f, BrandAccent, BaseDepth + 3);
+            CardP.HudBox(ColDriverX, R.Y + 11.f, 4.f, 26.f, BrandAccent, BaseDepth + 3);
 
             const FString TagText = !Row.HudShortTag.IsEmpty()
                 ? Row.HudShortTag
@@ -232,21 +244,21 @@ namespace
             const float TagY = R.Y + 12.f;
             const float TagW = 54.f;
             const float TagH = 24.f;
-            P.HudBox(TagX, TagY, TagW, TagH, ScaleAlpha(BrandAccent, bPlayer ? 0.22f : 0.14f), BaseDepth + 3);
-            P.HudRuleH(TagX, TagY, TagW, ScaleAlpha(BrandAccent, 0.45f), BaseDepth + 4);
-            P.HudRuleH(TagX, TagY + TagH - 1.f, TagW, ScaleAlpha(BrandAccent, 0.45f), BaseDepth + 4);
-            P.HudText(TagX + TagW * 0.5f, R.Y + 29.f, TagText, 12.f, TintPaperWithAccent(BrandAccent, 0.22f),
+            CardP.HudBox(TagX, TagY, TagW, TagH, ScaleAlpha(BrandAccent, bPlayer ? 0.22f : 0.14f), BaseDepth + 3);
+            CardP.HudRuleH(TagX, TagY, TagW, ScaleAlpha(BrandAccent, 0.45f), BaseDepth + 4);
+            CardP.HudRuleH(TagX, TagY + TagH - 1.f, TagW, ScaleAlpha(BrandAccent, 0.45f), BaseDepth + 4);
+            CardP.HudText(TagX + TagW * 0.5f, R.Y + 29.f, TagText, 12.f, TintPaperWithAccent(BrandAccent, 0.22f),
                 0, "Bold", true, BaseDepth + 4, TagW - 6.f, 9.5f);
 
             const FString DriverName = FormatDriverDisplayName(Row);
             const C NameCol = bPlayer ? HudFocus : HudPaper;
-            P.HudText(ColDriverX + 82.f, RowBaseY, DriverName, 16.f, NameCol, -1,
+            CardP.HudText(ColDriverX + 82.f, RowBaseY, DriverName, 16.f, NameCol, -1,
                 bPlayer ? "Bold" : "Regular", false, BaseDepth + 3, ColDriverW - 90.f, 11.5f);
 
             // Column 3: TIME / GAP
             const FString TimeOrGap = FormatGapToWinner(Row);
             const C TimeCol = bPlayer ? HudFocus : (Row.FinalPosition == 1 ? HudPaper : HudSecondary);
-            P.HudText(ColTimeX + ColTimeW - 8.f, RowBaseY, TimeOrGap, 15.5f, TimeCol, +1, "Bold", true, BaseDepth + 3, ColTimeW - 14.f, 11.f);
+            CardP.HudText(ColTimeX + ColTimeW - 8.f, RowBaseY, TimeOrGap, 15.5f, TimeCol, +1, "Bold", true, BaseDepth + 3, ColTimeW - 14.f, 11.f);
 
             // Column 4: PENALTY (amber +3.0s pill if > 0.05 s, muted — if clean)
             const FString PenText = FormatPenalty(Row.TotalPenaltyS);
@@ -256,17 +268,17 @@ namespace
                 const float PillH = 24.f;
                 const float PillX = ColPenaltyX + (ColPenaltyW - PillW) * 0.5f;
                 const float PillY = R.Y + 12.f;
-                P.HudBox(PillX, PillY, PillW, PillH, ScaleAlpha(HudCaution, 0.16f), BaseDepth + 3);
-                P.HudRuleH(PillX, PillY, PillW, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
-                P.HudRuleH(PillX, PillY + PillH - 1.f, PillW, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
-                P.HudRuleV(PillX, PillY, PillH, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
-                P.HudRuleV(PillX + PillW - 1.f, PillY, PillH, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
-                P.HudText(ColPenaltyX + ColPenaltyW * 0.5f, R.Y + 29.f, PenText, 12.5f, HudCaution,
+                CardP.HudBox(PillX, PillY, PillW, PillH, ScaleAlpha(HudCaution, 0.16f), BaseDepth + 3);
+                CardP.HudRuleH(PillX, PillY, PillW, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
+                CardP.HudRuleH(PillX, PillY + PillH - 1.f, PillW, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
+                CardP.HudRuleV(PillX, PillY, PillH, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
+                CardP.HudRuleV(PillX + PillW - 1.f, PillY, PillH, ScaleAlpha(HudCaution, 0.55f), BaseDepth + 4);
+                CardP.HudText(ColPenaltyX + ColPenaltyW * 0.5f, R.Y + 29.f, PenText, 12.5f, HudCaution,
                     0, "Bold", true, BaseDepth + 4, PillW - 8.f, 9.5f);
             }
             else
             {
-                P.HudText(ColPenaltyX + ColPenaltyW * 0.5f, RowBaseY, PenText, 15.f, ScaleAlpha(HudSecondary, 0.52f),
+                CardP.HudText(ColPenaltyX + ColPenaltyW * 0.5f, RowBaseY, PenText, 15.f, ScaleAlpha(HudSecondary, 0.52f),
                     0, "Regular", false, BaseDepth + 3, ColPenaltyW - 12.f, 11.f);
             }
 
@@ -278,12 +290,12 @@ namespace
                 const float FlH = 18.f;
                 const float FlX = ColBestLapX + 2.f;
                 const float FlY = R.Y + 15.f;
-                P.HudBox(FlX, FlY, FlW, FlH, ScaleAlpha(VioletFL, 0.22f), BaseDepth + 3);
-                P.HudRuleH(FlX, FlY, FlW, ScaleAlpha(VioletFL, 0.72f), BaseDepth + 4);
-                P.HudRuleH(FlX, FlY + FlH - 1.f, FlW, ScaleAlpha(VioletFL, 0.72f), BaseDepth + 4);
-                P.HudText(FlX + FlW * 0.5f, R.Y + 28.5f, TEXT("FL"), 10.f, VioletFL, 0, "Bold", false, BaseDepth + 4, FlW - 4.f, 8.f);
+                CardP.HudBox(FlX, FlY, FlW, FlH, ScaleAlpha(VioletFL, 0.22f), BaseDepth + 3);
+                CardP.HudRuleH(FlX, FlY, FlW, ScaleAlpha(VioletFL, 0.72f), BaseDepth + 4);
+                CardP.HudRuleH(FlX, FlY + FlH - 1.f, FlW, ScaleAlpha(VioletFL, 0.72f), BaseDepth + 4);
+                CardP.HudText(FlX + FlW * 0.5f, R.Y + 28.5f, TEXT("FL"), 10.f, VioletFL, 0, "Bold", false, BaseDepth + 4, FlW - 4.f, 8.f);
 
-                P.HudText(ColBestLapX + ColBestLapW - 8.f, RowBaseY, BestLapText, 15.f, VioletFL,
+                CardP.HudText(ColBestLapX + ColBestLapW - 8.f, RowBaseY, BestLapText, 15.f, VioletFL,
                     +1, "Bold", true, BaseDepth + 3, ColBestLapW - 40.f, 11.f);
             }
             else
@@ -291,13 +303,13 @@ namespace
                 const C BestCol = (Row.BestCleanLapS > 0.01)
                     ? (bPlayer ? HudPaper : HudSecondary)
                     : ScaleAlpha(HudSecondary, 0.52f);
-                P.HudText(ColBestLapX + ColBestLapW - 8.f, RowBaseY, BestLapText, 15.f, BestCol,
+                CardP.HudText(ColBestLapX + ColBestLapW - 8.f, RowBaseY, BestLapText, 15.f, BestCol,
                     +1, Row.BestCleanLapS > 0.01 ? "Bold" : "Regular", true, BaseDepth + 3, ColBestLapW - 12.f, 11.f);
             }
         }
 
         // 6. Primary Action Buttons Band (Y = 732..840, H = 108 px).
-        P.HudRuleH(CX, ActionsDesignY, CW, DividerCol, BaseDepth + 2);
+        CardP.HudRuleH(CX, ActionsDesignY, CW, DividerCol, BaseDepth + 2);
         const int32 ActiveBtn = TourMenu::WrapIndex(FocusedButtonIndex, ButtonCount);
 
         for (int32 B = 0; B < ButtonCount; ++B)
@@ -310,10 +322,10 @@ namespace
             const C BorderCol = bFocused ? HudFocus : RGB(0xffffff, 0.18f);
             const C TextCol = bFocused ? HudInk : HudPaper;
 
-            P.BoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, FillCol, 10.f, BaseDepth + 2);
+            CardP.BoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, FillCol, 10.f, BaseDepth + 2);
             if (!bFocused)
             {
-                P.StrokeBoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, FillCol, 10.f, BorderCol, 1.f, BaseDepth + 2);
+                CardP.StrokeBoxF(BR.X * K, BR.Y * K, BR.W * K, BR.H * K, FillCol, 10.f, BorderCol, 1.f, BaseDepth + 2);
             }
 
             const ETourGlyph Glyph = (Btn == EButton::RaceAgain)
@@ -326,7 +338,7 @@ namespace
                 false
             };
             TourInput::DrawPromptStripSlate(
-                P,
+                CardP,
                 MakeArrayView(&BtnPrompt, 1),
                 (BR.X + 16.f) * K,
                 (BR.Y + BR.H * 0.5f) * K,
@@ -341,11 +353,11 @@ namespace
         }
 
         // 7. Footer Single-Device Graphic Glyph Bar (Y = 840..884, H = 44 px).
-        P.HudRuleH(CX, FooterDesignY, CW, DividerCol, BaseDepth + 2);
-        P.HudBox(CX, FooterDesignY + 1.f, CW, FooterDesignH - 1.f, RGB(0x000000, 0.24f), BaseDepth + 2);
+        CardP.HudRuleH(CX, FooterDesignY, CW, DividerCol, BaseDepth + 2);
+        CardP.HudBox(CX, FooterDesignY + 1.f, CW, FooterDesignH - 1.f, RGB(0x000000, 0.24f), BaseDepth + 2);
         const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildRaceResultsFooterItems(InputDev);
         TourInput::DrawPromptStripSlate(
-            P,
+            CardP,
             FooterItems,
             (CX + 24.f) * K,
             (FooterDesignY + FooterDesignH * 0.5f) * K,
@@ -591,6 +603,7 @@ void Draw(const TourUI::FPanel& Panel, const ATourDriver& Car)
 {
     if (!Car.IsRaceResultsOpen() || Car.IsSettingsOpen()) return;
     const int32 LapGoal = Car.GetActiveLapGoal() > 0 ? Car.GetActiveLapGoal() : TourMenu::DefaultLapCount;
+    const TourRace::FFinishPresentationState& Finish = Car.GetFinishPresentation();
     DrawResultsTable(
         Panel,
         Car.GetFinalResults(),
@@ -598,12 +611,15 @@ void Draw(const TourUI::FPanel& Panel, const ATourDriver& Car)
         Car.ActiveTrackId(),
         LapGoal,
         Car.Vehicle(),
-        Car.GetRaceResultsFocusIndex());
+        Car.GetRaceResultsFocusIndex(),
+        Finish.ResultsScrimAlpha,
+        Finish.ResultsCardAlpha,
+        Finish.ResultsSlideYPx);
 }
 
 bool HandleHitBox(ATourDriver& Car, FName BoxName)
 {
-    if (!Car.IsRaceResultsOpen() || Car.IsSettingsOpen()) return false;
+    if (!Car.IsRaceResultsInteractive() || Car.IsSettingsOpen()) return false;
     EButton Btn = EButton::RaceAgain;
     if (!ParseButtonHitBoxName(BoxName, Btn)) return false;
     return ActivateButtonDeduped(Car, Btn);
@@ -611,7 +627,7 @@ bool HandleHitBox(ATourDriver& Car, FName BoxName)
 
 bool HandlePointerClick(ATourDriver& Car, float SlateX, float SlateY)
 {
-    if (!Car.IsRaceResultsOpen() || Car.IsSettingsOpen()) return false;
+    if (!Car.IsRaceResultsInteractive() || Car.IsSettingsOpen()) return false;
     const int32 HitIdx = HitTestButtonSlate(SlateX, SlateY);
     if (HitIdx == INDEX_NONE) return false;
     return ActivateButtonDeduped(Car, EButton(HitIdx));
@@ -619,7 +635,7 @@ bool HandlePointerClick(ATourDriver& Car, float SlateX, float SlateY)
 
 void UpdatePointerHover(ATourDriver& Car, float SlateX, float SlateY)
 {
-    if (!Car.IsRaceResultsOpen() || Car.IsSettingsOpen()) return;
+    if (!Car.IsRaceResultsInteractive() || Car.IsSettingsOpen()) return;
     const FVector2D Pos(SlateX, SlateY);
     const bool bMoved = !GHasPointerSample || FVector2D::DistSquared(Pos, GLastPointerSlate) > 1.0;
     GLastPointerSlate = Pos;

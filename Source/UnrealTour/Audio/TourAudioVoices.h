@@ -193,5 +193,14 @@ private:
     float Gain = 0.85f;
     double Phase1 = 0.0;
     double Phase2 = 0.0;
+    // Multi-note broadcast chord state (CheckeredFlag / NewBestLap; zero heap alloc).
+    static constexpr int32 MaxChordNotes = 3;
+    int32 ChordNoteCount = 0;
+    float NoteStartS[MaxChordNotes] = {0.f, 0.f, 0.f};
+    float NoteDurS[MaxChordNotes] = {0.f, 0.f, 0.f};
+    float NoteFreqHz[MaxChordNotes] = {0.f, 0.f, 0.f};
+    float NoteGain[MaxChordNotes] = {0.f, 0.f, 0.f};
+    double NotePhase[MaxChordNotes] = {0.0, 0.0, 0.0};
+    double NoteHarmPhase[MaxChordNotes] = {0.0, 0.0, 0.0};
 };
 }

@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "../TourDisplay.h"
+#include "../Audio/TourAudioComponent.h"
 #include "TourModeInternal.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Track/CircuitLayout.h"
@@ -110,8 +111,12 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
 {
     if (bParticipantCar || !PC) return;
     const bool bWheelConnected = WheelDevice && WheelDevice->IsConnected();
+    const float FinishHapticsGain = FMath::Clamp(FinishPresentation.HapticsGain, 0.f, 1.f);
+    const float CrossingPulse = FMath::Clamp(FinishPresentation.CrossingPulseIntensity, 0.f, 1.f);
+    const bool bFinishMuted = (FinishHapticsGain <= 0.005f && CrossingPulse <= 0.005f);
     const bool bSuppress = !Settings.bGamepadHaptics ||
         Settings.FfbGain <= TourHaptics::Defaults::MinActiveGain ||
+        bFinishMuted ||
         GIsAutomationTesting || FApp::IsUnattended() || !FApp::CanEverRender() ||
         !IsManualDrive() || bMenu || IsSettingsOpen() || IsPauseMenuOpen() || !FApp::HasFocus() || bWheelConnected;
     if (bSuppress)
@@ -121,7 +126,7 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
     }
     TourHaptics::FHapticsConfig Cfg;
     Cfg.bEnabled = Settings.bGamepadHaptics;
-    Cfg.MasterGain = Settings.FfbGain;
+    Cfg.MasterGain = Settings.FfbGain * double(FinishHapticsGain);
     TourHaptics::FHapticsInput In;
     In.SpeedMps = Speed / 3.6;
     In.Contacts = Contacts;
@@ -166,7 +171,15 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
     PendingImpactDeltaVMps = 0.;
     In.bSuppressOutput = false;
 
-    const TourHaptics::FHapticsOutput Out = TourHaptics::Step(In, double(Dt), Cfg, HapticsState);
+    TourHaptics::FHapticsOutput Out = TourHaptics::Step(In, double(Dt), Cfg, HapticsState);
+    if (CrossingPulse > 0.005f)
+    {
+        const float PulseAmp = FMath::Clamp(CrossingPulse * float(Settings.FfbGain), 0.f, 0.55f);
+        Out.LeftLarge  = FMath::Max(Out.LeftLarge,  PulseAmp * 0.72f);
+        Out.RightLarge = FMath::Max(Out.RightLarge, PulseAmp * 0.72f);
+        Out.LeftSmall  = FMath::Max(Out.LeftSmall,  PulseAmp * 0.90f);
+        Out.RightSmall = FMath::Max(Out.RightSmall, PulseAmp * 0.90f);
+    }
     if (Out.IsZero() && !bHapticsActive) return;
     const float ChVal[4] = { Out.LeftLarge, Out.LeftSmall, Out.RightLarge, Out.RightSmall };
     for (int32 Ch = 0; Ch < 4; ++Ch)
@@ -324,7 +337,7 @@ void ATourDriver::TickCarStewardAndLap(float Dt, const FVector& Position, const 
     StewardIn.PeakGravelFraction = PeakGravel;
     StewardIn.bFourWheelsOut = !LimitsSample.bOnTrack;
     StewardIn.bUsedTrackRecovery = false;
-    StewardIn.bActive = bStewardActive && !bCarFinishedRace && !IsCheckeredBannerActive() && !IsRaceResultsOpen();
+    StewardIn.bActive = bStewardActive && !bCarFinishedRace && !IsFinishSequenceActive() && !IsCheckeredBannerActive() && !IsRaceResultsOpen();
 
     const TourRaceRules::FStewardEvent Event = TrackLimitSteward.Tick(StewardIn);
     if (Event.Verdict != TourRaceRules::EStewardVerdict::None)
@@ -336,6 +349,7 @@ void ATourDriver::TickCarStewardAndLap(float Dt, const FVector& Position, const 
 
     const int32 PreviousCount = Lap.Count;
     const double PreviousLapProgress = Lap.Progress;
+    const double PreviousBestLapS = Lap.Best;
     if (bStewardActive)
     {
         Lap.Advance(Dt, Road.Along, Route.Length, LimitsSample.bOnTrack, IsRaceCountingMode());
@@ -343,6 +357,18 @@ void ATourDriver::TickCarStewardAndLap(float Dt, const FVector& Position, const 
         {
             TrackLimits.Reset();
             TrackLimitSteward.OnLapCompleted();
+        }
+        // Qualifying (infinite hotlap) non-blocking 2.0 s Personal Best badge + subtle chime.
+        if (!bParticipantCar && ActiveRaceMode == TourMenu::ERaceMode::Qualifying
+            && Lap.Count != PreviousCount && Lap.bValid && Lap.Last > 0.01
+            && (PreviousBestLapS <= 0.01 || Lap.Last < PreviousBestLapS - 1.e-4 || FMath::IsNearlyEqual(Lap.Last, Lap.Best, 1.e-4)))
+        {
+            QualifyingPbBanner.Trigger(Lap.Best);
+            if (DriveSound)
+            {
+                DriveSound->TriggerStartTone(TourSound::EStartToneKind::NewBestLap, 0, 0.72f);
+            }
+            UE_LOG(LogTemp, Display, TEXT("TOUR QUALI NEW BEST LAP time=%.3fs lap=%d"), Lap.Best, Lap.Count);
         }
         const int32 Goal = GetActiveLapGoal();
         if (Goal > 0 && !bCarFinishedRace && Lap.Count >= Goal)
@@ -567,20 +593,46 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
     }
     bPauseTransitionFrame = false;
 
-    // 0) Post-Race Results Leaderboard overlay (world paused; handles RACE AGAIN / RETURN TO MENU).
-    if (RaceFinishPhase == TourRace::ERaceFinishPhase::ResultsOverlay)
+    // 0) Post-Race Results Leaderboard overlay (LIVE unpaused track continues behind modal!).
+    //    CRITICAL: return true with bOutMenuBlocking = true so StepPrimaryVehicleDrive and
+    //    ContactSim->Begin(...) keep ticking Chaos suspension safely while the world is unpaused.
+    if (IsRaceResultsOpen())
     {
         HandleRaceResultsInput(PC, Dt);
         bOutMenuBlocking = true;
-        return false;
+        if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
+        return true;
     }
 
-    // 0b) Live 1.8 s Checkered Banner cooldown cruise: block manual Pause / Settings / Menu / Recovery.
-    if (RaceFinishPhase == TourRace::ERaceFinishPhase::CheckeredBanner)
+    // 0b) Live Auto-Cooldown Choreography (GloryCrossing / CooldownSweep):
+    //     block Pause / Settings / Menu / Recovery, and listen for Enter / Space / Gamepad A fast-forward skip at t >= 0.80 s.
+    if (FinishPresentation.Phase == TourRace::EFinishPresentationPhase::GloryCrossing
+        || FinishPresentation.Phase == TourRace::EFinishPresentationPhase::CooldownSweep)
     {
+        if (FinishPresentation.CanSkip()
+            && (PC->WasInputKeyJustPressed(EKeys::Enter)
+                || PC->WasInputKeyJustPressed(EKeys::SpaceBar)
+                || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)))
+        {
+            bPendingFinishSkip = true;
+        }
         bOutMenuBlocking = false;
         if (PerfOverlay) PerfOverlay->RecordFrameFromEngine(Dt);
         return true;
+    }
+
+    // 0c) Option C Manual Cooldown Lap & Spectate Leader-Finished wait:
+    //     listen for Enter / Space / Gamepad A (after 0.80 s) to open live-track Results while keeping normal controls active!
+    if ((FinishPresentation.Phase == TourRace::EFinishPresentationPhase::ManualCooldown && FinishPresentation.CanSkip())
+        || (FinishPresentation.bLeaderFinishedBannerActive && FinishPresentation.LeaderWaitElapsedS >= TourRace::FinishConstants::SkipUnlockS))
+    {
+        if (!SettingsMenu.bOpen && !PauseMenu.bOpen
+            && (PC->WasInputKeyJustPressed(EKeys::Enter)
+                || PC->WasInputKeyJustPressed(EKeys::SpaceBar)
+                || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)))
+        {
+            bPendingFinishSkip = true;
+        }
     }
 
     // 1) In-Game Pause Menu active (world paused; handles Pause Menu & Settings-from-Pause).
@@ -890,7 +942,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         PeakSpeed = FMath::Max(PeakSpeed, Speed);
         PeakYaw = FMath::Max(PeakYaw, FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
     }
-    if (bMenuBlocking && Live)
+    const bool bFinishAutoCooldown = FinishPresentation.IsAutoCooldownActive() && !bAutoDrive && !bStraight && Route.Length > 0.;
+    if (bMenuBlocking && Live && !bFinishAutoCooldown)
     {
         // On the single transition frame entering Pause Menu, coast neutrally instead of
         // slamming brakes; while direct F1 Settings is open, hold the car stationary.
@@ -953,21 +1006,83 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Brake = FMath::Clamp((Speed - TargetSpeed - 1.) * .05, 0., .5);
         }
     }
-    const bool bCooldownCruise = IsCheckeredBannerActive() && !bAutoDrive && !bStraight && Route.Length > 0.;
+    const bool bCooldownCruise = bFinishAutoCooldown;
     if (bCooldownCruise)
     {
-        // Smooth post-finish centerline cooldown cruise (~85 km/h) during the 1.8 s Checkered Banner
-        // so the player car coasts cleanly past the finish line with zero barrier crashes.
-        const double LookAhead = FMath::Clamp(Speed * 12., 900., 1800.);
+        // Option C GT7/F1 post-finish choreography:
+        //   - 0.00..0.65 s (ControlBlendToAi == 0): preserve crossing momentum (ZERO 16ms 35% brake slam!)
+        //     with only gentle boundary safety guidance if drifting near the edge.
+        //   - 0.65..1.35 s (SmoothStep 0 -> 1): smooth throttle lift + curvature-aware cooldown cruise
+        //     (capped ~115 km/h with light lateral rival avoidance & gentle <= 0.25 g deceleration).
+        const float Blend = FMath::Clamp(FinishPresentation.ControlBlendToAi, 0.f, 1.f);
+        const double HalfWCm = Route.HalfWidthAtEdge(Road.Edge);
+        const double EgoLatM = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * 0.01;
+        double TargetCruiseKph = FMath::Min(
+            TourRace::FinishConstants::CooldownMaxSpeedKph,
+            TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length, Route.Survey.Get(), ActiveTrackId()));
+
+        // Light lateral & longitudinal avoidance against nearby cars on the live cooldown track.
+        double AvoidLatM = 0.0;
+        if (RaceCars.Num() > 1 && CarTrackStates.Num() == RaceCars.Num())
+        {
+            const double TrackLenM = Route.Length * 0.01;
+            const double EgoStationM = Road.Along * 0.01;
+            const double MaxSafeLatM = FMath::Max(0.5, HalfWCm * 0.01 - 1.8);
+            for (int32 J = 1; J < CarTrackStates.Num(); ++J)
+            {
+                const auto& Other = CarTrackStates[J];
+                const double Ds = TourRace::WrapStationDeltaM(EgoStationM, Other.StationM, TrackLenM);
+                if (Ds < -10.0 || Ds > 32.0) continue;
+                const double Dlat = Other.LateralM - EgoLatM;
+                if (FMath::Abs(Dlat) < 3.6)
+                {
+                    const double PushSign = (Dlat >= 0.0) ? -1.0 : 1.0;
+                    const double Proximity = FMath::Clamp(1.0 - FMath::Abs(Ds) / 32.0, 0.0, 1.0);
+                    AvoidLatM = FMath::Clamp(AvoidLatM + PushSign * 2.4 * Proximity, -MaxSafeLatM, MaxSafeLatM);
+                    if (Ds > 0.0 && Ds < 18.0 && FMath::Abs(Dlat) < 2.6)
+                    {
+                        TargetCruiseKph = FMath::Min(TargetCruiseKph, FMath::Max(45.0, Other.SpeedMps * 3.6 - 5.0));
+                    }
+                }
+            }
+        }
+
+        const double LookAhead = FMath::Clamp(Speed * 13., 950., 2100.);
+        const FVector2D AimCenter = Route.At(Road.Along + LookAhead);
+        const FVector2D AimFwd = (Route.At(Road.Along + LookAhead + 200.) - Route.At(Road.Along + LookAhead - 200.)).GetSafeNormal();
+        const FVector2D AimRight(-AimFwd.Y, AimFwd.X);
         const FVector2D Rear = FVector2D(Position - Forward * Layout.Rear);
-        const FVector2D Delta = Route.At(Road.Along + LookAhead) - Rear;
+        const FVector2D Delta = (AimCenter + AimRight * (AvoidLatM * 100.0)) - Rear;
         const double Lateral = Delta | FVector2D(GetActorRightVector());
         const double Requested = FMath::RadiansToDegrees(FMath::Atan2(2. * Layout.Base() * Lateral, FMath::Max(1.0, Delta.SizeSquared())));
-        Input = FMath::Clamp(Requested / FMath::Max(0.5f, Limit), -1., 1.);
-        const double TargetCruiseKph = TourRace::CooldownCruiseSpeedMps * 3.6;
+        const float InputAi = FMath::Clamp(float(Requested / FMath::Max(0.5f, Limit)), -1.f, 1.f);
+
+        // Gentle <= 0.25 g deceleration: coast off high speed naturally before applying light brake.
         const double ErrKph = TargetCruiseKph - Speed;
-        Pedal = FMath::Clamp(ErrKph * 0.03, 0.0, 0.25);
-        Brake = FMath::Clamp((-ErrKph - 4.0) * 0.025, 0.0, 0.35);
+        const float PedalAi = FMath::Clamp(float(ErrKph * 0.025), 0.f, 0.26f);
+        const float BrakeAi = FMath::Clamp(float((-ErrKph - 10.0) * 0.012), 0.f, 0.18f);
+
+        if (Blend <= 1.e-4f)
+        {
+            // Phase 1 momentum-preservation window (0.00 - 0.65 s): keep crossing velocity!
+            // Apply subtle edge guard only if drifting outside 72% track half-width.
+            const double EdgeFrac = Road.Distance / FMath::Max(100.0, HalfWCm);
+            if (EdgeFrac > 0.72)
+            {
+                const float EdgeGuard = float(FMath::SmoothStep(0.72, 0.96, EdgeFrac));
+                Input = FMath::Lerp(Input, InputAi, EdgeGuard);
+            }
+            Brake = FMath::Min(Brake, 0.15f);
+        }
+        else
+        {
+            // Smooth lift-off & SmoothStep control handoff to curvature-aware AI cooldown cruise.
+            const float PlayerThr = Pedal * (1.f - Blend);
+            const float PlayerBrk = FMath::Min(Brake, 0.20f) * (1.f - Blend);
+            Pedal = FMath::Lerp(PlayerThr, PedalAi, Blend);
+            Brake = FMath::Lerp(PlayerBrk, BrakeAi, Blend);
+            Input = FMath::Lerp(Input, InputAi, Blend);
+        }
     }
     if (bAutoDrive)
     {
@@ -1071,7 +1186,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         OnRoad = LimitsSample.bOnTrack;
     }
     const bool bRecoveryPromptContextActive = Live && !bStraight && !bMenuBlocking && !bStartHold
-        && !IsSpectatorSession() && !IsCheckeredBannerActive() && !IsRaceResultsOpen();
+        && !IsSpectatorSession() && !IsFinishSequenceActive() && !IsCheckeredBannerActive() && !IsRaceResultsOpen();
     TourTrackRecovery::FEligibilityInput RecoveryIn;
     if (bRecoveryPromptContextActive && BuildTrackRecoveryInput(RecoveryIn))
     {
@@ -1156,10 +1271,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     if (ManualShift != 0 && !ContactSim) TireState.PendingShiftRequest = ManualShift;
     if (ContactSim)
     {
+        const float EffectiveFfbGain = float(Settings.FfbGain) * FMath::Clamp(FinishPresentation.HapticsGain, 0.f, 1.f);
         const bool bFfbActive = !bParticipantCar && Live && !bMenu && !IsSettingsOpen() && !IsPauseMenuOpen() &&
             !GIsAutomationTesting && !FApp::IsUnattended() && FApp::CanEverRender() && FApp::HasFocus() &&
-            Settings.FfbGain > TourHaptics::Defaults::MinActiveGain;
-        ContactSim->SetFfbConfig(bFfbActive, float(Settings.FfbGain), float(Settings.FfbDamping), Settings.bFfbInvert);
+            EffectiveFfbGain > TourHaptics::Defaults::MinActiveGain;
+        ContactSim->SetFfbConfig(bFfbActive, EffectiveFfbGain, float(Settings.FfbDamping), Settings.bFfbInvert);
     }
     const double PrimaryDraft = (bAutoDrive && Racer && RaceCars.Num() > 1) ? Racer->GetActiveAeroDraft() : 0.;
     if (bAutoDrive && Racer) TireState.AeroDraft = PrimaryDraft;

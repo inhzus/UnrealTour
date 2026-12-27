@@ -349,7 +349,9 @@ double FTourChaseCamera::ComputeForwardTrackBand() const
     return ComputeTopSilhouetteScreenY()-ComputeHorizonScreenY();
 }
 
-void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg)
+void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg,
+    double FinishSweepAlpha, double FinishOrbitDeg,
+    double FinishExtraArmCm, double FinishExtraHeightCm, double FinishTargetFovDeg)
 {
     if (bHasUpdated && AppliedView!=View)
     {
@@ -358,6 +360,9 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
     AppliedHeightOffsetCm=HeightOffsetCm;
     AppliedFovOffsetDeg=FovOffsetDeg;
     AppliedView=View;
+    const double ClampedFinishSweep=(FMath::IsFinite(FinishSweepAlpha) && FinishSweepAlpha>1.e-6)
+        ? FMath::Clamp(FinishSweepAlpha,0.0,1.0) : 0.0;
+    LastFinishSweepAlpha=ClampedFinishSweep;
 
     const double PaceBlend=FMath::SmoothStep(0.,1.,Pace);
     if (View==EView::Hood)
@@ -410,23 +415,45 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
             ShockPitchDeg=0.0;
             ShockRollDeg=0.0;
         }
+        if (ClampedFinishSweep>0.0)
+        {
+            // Smoothly pull out of Hood into the 3/4 glory chase orbit without any camera cut.
+            const double ExitBlend=FMath::SmoothStep(0.0,0.45,ClampedFinishSweep);
+            const double SafeOrbit=FMath::IsFinite(FinishOrbitDeg) ? FinishOrbitDeg : 0.0;
+            const double GloryArm=VehicleRig.CloseArmCm+FinishExtraArmCm*ClampedFinishSweep;
+            const double GloryHeight=VehicleRig.CloseHeightCm+HeightOffsetCm+FinishExtraHeightCm*ClampedFinishSweep;
+            const double GloryFov=FMath::Clamp(FMath::Lerp(Fov,FinishTargetFovDeg,ClampedFinishSweep),35.0,110.0);
+            const double GloryOrbit=Lag+SafeOrbit;
+            const FVector GloryOffset=FRotator(SlopePitchDeg,GloryOrbit,0.).RotateVector(FVector(-GloryArm,0.,GloryHeight));
+            const double GloryPitch=-FMath::RadiansToDegrees(FMath::Atan2(GloryHeight-25.0,FMath::Max(120.0,GloryArm)))+SlopePitchDeg;
+            const FRotator GloryAim(GloryPitch,GloryOrbit,0.0);
+            Offset=FMath::Lerp(Offset,GloryOffset,ExitBlend);
+            Aim=FRotator(
+                FMath::Lerp(Aim.Pitch,GloryAim.Pitch,ExitBlend),
+                FMath::Lerp(Aim.Yaw,GloryAim.Yaw,ExitBlend),
+                FMath::Lerp(Aim.Roll,GloryAim.Roll,ExitBlend));
+            Fov=FMath::Lerp(Fov,GloryFov,ExitBlend);
+        }
         return;
     }
 
     const bool Far=View==EView::Far;
     const double BaseFov=(Far ? Tuning.FarFovBaseDeg : Tuning.CloseFovBaseDeg)
         +(Far ? Tuning.FarFovSpeedAddDeg : Tuning.CloseFovSpeedAddDeg)*PaceBlend;
-    Fov=FMath::Clamp(BaseFov+FovOffsetDeg,35.0,110.0);
+    const double StockFov=FMath::Clamp(BaseFov+FovOffsetDeg,35.0,110.0);
+    Fov=(ClampedFinishSweep>0.0)
+        ? FMath::Clamp(FMath::Lerp(StockFov,FinishTargetFovDeg,ClampedFinishSweep),35.0,110.0)
+        : StockFov;
 
     const double BaseArm=Far ? VehicleRig.FarArmCm : VehicleRig.CloseArmCm;
     const double SpeedPullIn=Far ? VehicleRig.FarSpeedPullInCm : VehicleRig.CloseSpeedPullInCm;
     const double BaseHeight=Far ? VehicleRig.FarHeightCm : VehicleRig.CloseHeightCm;
     const double SpeedLift=Far ? VehicleRig.FarSpeedLiftCm : VehicleRig.CloseSpeedLiftCm;
 
-    const double Arm=BaseArm-SpeedPullIn*Pace;
+    const double Arm=BaseArm-SpeedPullIn*Pace+FinishExtraArmCm*ClampedFinishSweep;
     // Bug fix #2: Apply user HeightOffsetCm BEFORE bumper-anchor pitch calculation so raising
     // camera height in Settings elevates the over-roof sightline without pushing the car into HUD.
-    const double Height=BaseHeight+SpeedLift*Pace+HeightOffsetCm;
+    const double Height=BaseHeight+SpeedLift*Pace+HeightOffsetCm+FinishExtraHeightCm*ClampedFinishSweep;
 
     // Bug fix #1: True-VFOV bumper-anchor pitch formula (converting HFOV via 16:9 MaintainYFOV
     // reference aspect instead of passing HFOV into 0.37 * tan(Fov/2)). Locks each car's rear
@@ -437,24 +464,30 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
     const double BottomNdcDown=2.0*TargetBottomY-1.0;
     const double BumperHorizDistCm=FMath::Max(60.0,Arm+VehicleRig.RearBumperXCm);
     const double BumperDropCm=Height-VehicleRig.RearBumperZCm;
-    const double PitchDownDeg=FMath::RadiansToDegrees(
+    double PitchDownDeg=FMath::RadiansToDegrees(
         FMath::Atan2(BumperDropCm,BumperHorizDistCm)
         -FMath::Atan(BottomNdcDown*TanHalfVfov));
+    if (ClampedFinishSweep>0.0)
+    {
+        const double GloryPitchDownDeg=FMath::RadiansToDegrees(FMath::Atan2(Height-25.0,FMath::Max(120.0,Arm)));
+        PitchDownDeg=FMath::Lerp(PitchDownDeg,GloryPitchDownDeg,ClampedFinishSweep);
+    }
 
     // Keep longitudinal surge outside static bumper-anchor compensation so braking/accel reads as
     // tactile momentum, while clamping arm clearance so hard braking never clips bumper or wing.
     const double MinArmCm=FMath::Abs(VehicleRig.RearBumperXCm)+Tuning.MinArmBehindBumperCm;
-    const double DynamicArm=FMath::Max(MinArmCm,Arm+Tuning.BoomSurgeStretchCmPerG*LongitudinalG);
-    const double DynamicHeight=Height+Tuning.BoomSurgeLiftCmPerG*LongitudinalG+Vibration;
+    const double DynamicArm=FMath::Max(MinArmCm,Arm+Tuning.BoomSurgeStretchCmPerG*LongitudinalG*(1.0-0.65*ClampedFinishSweep));
+    const double DynamicHeight=Height+Tuning.BoomSurgeLiftCmPerG*LongitudinalG*(1.0-0.65*ClampedFinishSweep)+Vibration*(1.0-0.75*ClampedFinishSweep);
 
-    const double Orbit=Lag-Tuning.OrbitLateralDegPerG*LateralG;
+    const double SafeFinishOrbit=(ClampedFinishSweep>0.0 && FMath::IsFinite(FinishOrbitDeg)) ? FinishOrbitDeg : 0.0;
+    const double Orbit=Lag-Tuning.OrbitLateralDegPerG*LateralG*(1.0-ClampedFinishSweep)+SafeFinishOrbit;
     // Rotate the chase boom by SlopePitchDeg (70% smooth road grade) + Orbit yaw so uphill climbs
     // (e.g. Spa Eau Rouge +16.8%) keep the crest readable and the rear bumper above the HUD.
     Offset=FRotator(SlopePitchDeg,Orbit,0.).RotateVector(FVector(-DynamicArm,0.,DynamicHeight));
     Aim=FRotator(
-        -PitchDownDeg+SlopePitchDeg+Tuning.AimSurgePitchDegPerG*LongitudinalG+.025*Vibration,
-        Orbit+Tuning.AimLateralLeadDegPerG*LateralG,
-        Tuning.AimRollDegPerG*LateralG+.038*Vibration);
+        -PitchDownDeg+SlopePitchDeg+Tuning.AimSurgePitchDegPerG*LongitudinalG*(1.0-0.65*ClampedFinishSweep)+.025*Vibration*(1.0-0.75*ClampedFinishSweep),
+        Orbit+Tuning.AimLateralLeadDegPerG*LateralG*(1.0-ClampedFinishSweep),
+        (Tuning.AimRollDegPerG*LateralG+.038*Vibration)*(1.0-ClampedFinishSweep));
 
     if (bCollisionShockActive)
     {
@@ -615,7 +648,9 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
         ResetCollisionShock();
     }
     AdvanceCollisionShock(Dt);
-    ComposePose(Pace,Lag,Vibration,Context.HeightOffsetCm,Context.FovOffsetDeg);
+    ComposePose(Pace,Lag,Vibration,Context.HeightOffsetCm,Context.FovOffsetDeg,
+        Context.FinishSweepAlpha,Context.FinishOrbitDeg,
+        Context.FinishExtraArmCm,Context.FinishExtraHeightCm,Context.FinishTargetFovDeg);
     ApplyLook(Dt,Look);
 }
 

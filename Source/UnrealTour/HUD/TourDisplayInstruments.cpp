@@ -176,11 +176,16 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         }
     }
 
-    // Preserve Start-Lights and Results Overlay suppression for the top-center banner slot.
+    // Preserve Start-Lights, Results Overlay, and active Finish Choreography suppression for the top-center banner slot.
+    // Note: when Car.IsFinishSequenceActive() or QualifyingPb / Spectate Leader Finished is active,
+    // DrawFinishOverlays() owns the top-center banner slot independently of DrivingHudAlpha.
     const bool bStartLightsVisible = TourHudLayout::ComputeStartLightsRect(
         TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
         Car.GetStartSequence().Phase, Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect).bVisible;
-    if (Car.IsRaceResultsOpen() || bStartLightsVisible)
+    if (Car.IsRaceResultsOpen() || bStartLightsVisible
+        || Car.IsFinishSequenceActive()
+        || Car.GetQualifyingPbBanner().bActive
+        || Car.GetFinishPresentation().bLeaderFinishedBannerActive)
     {
         return;
     }
@@ -435,13 +440,15 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     const double Redline = (Data.RedlineRpm > 100.) ? Data.RedlineRpm : FMath::Max(100., Data.DisplayRedline);
 
     // Evaluate assists and CuePhase BEFORE painting the strip background (instant same-frame state switch).
+    // Suppress BRAKE cue immediately once finish crossing sequence activates (Owner Hard Rule).
     const FAssistTelemetryView Assists = EvaluateAssistTelemetryView(Data, bIsGT3);
     const FBottomHudV4View HudV4 = EvaluateBottomHudV4View(
         Data, View->Vehicle().Model, bIsGT3,
         Car.bShowCue, Car.bWrongWay, Car.IsManualDrive(), (View == &Car),
         Car.Cue, View->Speed, View->BrakeInput,
         View->TireState.Profile.WheelRadiusM, View->TireState.Profile.FinalDrive,
-        View->TireState.Profile.GearRatios, Redline, Assists);
+        View->TireState.Profile.GearRatios, Redline, Assists,
+        Car.IsFinishSequenceActive());
 
     const TourHudLayout::FTourHudV4Palette Pal = TourHudLayout::GetHudV4Palette();
 
@@ -1014,6 +1021,233 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         HudText(StartX, BaseY, DriverStr, EmPx, RaceHud::Primary, -1, "Bold", false, 3, DriverW + 8.f, 11.f);
         HudText(StartX + DriverW, BaseY, SepStr, EmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
         HudText(StartX + DriverW + SepW, BaseY, TagStr, EmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, TagW + 8.f, 11.f);
+    }
+}
+
+void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
+{
+    if (!Car.Settings.bHud || Car.IsInMenu() || Car.IsSettingsOpen() || Car.bInspect) return;
+
+    const bool bStartLightsVisible = TourHudLayout::ComputeStartLightsRect(
+        TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
+        Car.GetStartSequence().Phase, Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect).bVisible;
+    if (bStartLightsVisible) return;
+
+    constexpr float K = TourHudLayout::DesignToSlate;
+    const TourRace::FFinishPresentationState& Finish = Car.GetFinishPresentation();
+    const TourRace::FQualifyingPbBannerState& QualiPb = Car.GetQualifyingPbBanner();
+
+    auto DrawCheckeredFlagIcon = [](const FPanel& Target, float Fx, float Fy, float Fw, float Fh)
+    {
+        constexpr int32 Cols = 4;
+        constexpr int32 Rows = 3;
+        const float CellW = Fw / float(Cols);
+        const float CellH = Fh / float(Rows);
+        for (int32 R = 0; R < Rows; ++R)
+        {
+            for (int32 Col = 0; Col < Cols; ++Col)
+            {
+                const bool bWhite = ((R + Col) % 2) == 0;
+                Target.HudBox(Fx + float(Col) * CellW, Fy + float(R) * CellH, CellW + 0.25f, CellH + 0.25f,
+                    bWhite ? RaceHud::Primary : RaceHud::Socket, 2);
+            }
+        }
+        Target.HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 3);
+        Target.HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 3);
+        Target.HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 3);
+        Target.HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 3);
+    };
+
+    auto SplitHeadline = [](const FString& FullText, FString& OutMain, FString& OutRight)
+    {
+        int32 SepIdx = INDEX_NONE;
+        if (FullText.FindChar(TEXT('\u00B7'), SepIdx))
+        {
+            OutMain = FullText.Left(SepIdx).TrimEnd();
+            OutRight = FullText.Mid(SepIdx + 1).TrimStart();
+        }
+        else
+        {
+            OutMain = FullText;
+            OutRight.Reset();
+        }
+    };
+
+    // 1. Qualifying Non-Blocking 2.0 s Personal Best Badge (100% English-only in-race HUD).
+    if (!Finish.IsActive() && !Finish.bLeaderFinishedBannerActive && QualiPb.bActive && QualiPb.Alpha > 0.01f)
+    {
+        const FPanel PB = WithOpacityOffset(QualiPb.Alpha, (1.f - QualiPb.Alpha) * -6.f);
+        const FString Text = TourRace::FormatQualifyingPbBannerText(QualiPb.BestLapTimeS);
+        FString MainText, TimeTag;
+        SplitHeadline(Text, MainText, TimeTag);
+
+        constexpr float Em = 20.f;
+        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, Em * 0.625f), FName("Bold"));
+        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
+        const float RightW = TimeTag.IsEmpty() ? 0.f : (float(Measure->Measure(TimeTag, Font).X) / K);
+        const float PillW = FMath::Clamp(MainW + RightW + 84.f, 340.f, 520.f);
+        const float BX = 960.f - PillW * 0.5f;
+        const float BY = TourHudLayout::AlertDesignY;
+        const float BH = 52.f;
+        const C VioletAccent = RGB(0xc084fc, 1.f);
+
+        FScopedClip Clip(PB, BX, BY, PillW, BH);
+        PB.HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
+        PB.HudBox(BX, BY, 4.f, BH, VioletAccent, 2);
+        PB.HudRuleH(BX, BY, PillW, ScaleAlpha(VioletAccent, 0.55f), 2);
+        if (TimeTag.IsEmpty())
+        {
+            PB.HudText(960.f, BY + 34.f, MainText, Em, VioletAccent, 0, "Bold", false, 3, PillW - 36.f, 13.f);
+        }
+        else
+        {
+            PB.HudText(BX + 22.f, BY + 34.f, MainText, Em, VioletAccent, -1, "Bold", false, 3, PillW - 140.f, 13.f);
+            PB.HudText(BX + PillW - 20.f, BY + 34.f, TimeTag, Em, RaceHud::Primary, 1, "Bold", true, 3, 128.f, 13.f);
+        }
+        return;
+    }
+
+    // 2. Spectate Non-Blocking Leader-Finished Banner while focused car finishes (100% English-only).
+    if (!Finish.IsActive() && Finish.bLeaderFinishedBannerActive)
+    {
+        const FString Text = TourRace::FormatSpectateLeaderFinishedBannerText();
+        FString MainText, RightTag;
+        SplitHeadline(Text, MainText, RightTag);
+
+        constexpr float Em = 19.f;
+        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, Em * 0.625f), FName("Bold"));
+        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
+        const float RightW = RightTag.IsEmpty() ? 0.f : (float(Measure->Measure(RightTag, Font).X) / K);
+        const float PillW = FMath::Clamp(MainW + RightW + 124.f, 420.f, 580.f);
+        const float BX = 960.f - PillW * 0.5f;
+        const float BY = TourHudLayout::CheckeredBannerDesignY;
+        const float BH = TourHudLayout::CheckeredBannerDesignH;
+
+        {
+            FScopedClip Clip(*this, BX, BY, PillW, BH);
+            HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
+            HudRuleH(BX, BY, PillW, RaceHud::FocusAmber, 2);
+            DrawCheckeredFlagIcon(*this, BX + 20.f, BY + 15.f, 32.f, 26.f);
+            HudText(BX + 70.f, BY + 36.f, MainText, Em, RaceHud::FocusAmber, -1, "Bold", false, 3, PillW - 220.f, 13.f);
+            if (!RightTag.IsEmpty())
+            {
+                HudText(BX + PillW - 20.f, BY + 36.f, RightTag, Em, RaceHud::Primary, 1, "Bold", false, 3, 210.f, 13.f);
+            }
+        }
+
+        if (Finish.LeaderWaitElapsedS >= TourRace::FinishConstants::SkipUnlockS)
+        {
+            const float HintW = 176.f;
+            const float HintH = 34.f;
+            const float HintX = 960.f - HintW * 0.5f;
+            const float HintY = BY + BH + 10.f;
+            HudBox(HintX, HintY, HintW, HintH, ScaleAlpha(RaceHud::Surface, 0.90f), 0);
+            HudRuleH(HintX, HintY, HintW, RaceHud::Rule, 1);
+            const TourInput::FPromptItem SkipItem{
+                TourInput::IsGamepad() ? ETourGlyph::PadA : ETourGlyph::KeyEnter,
+                ETourGlyph::Count,
+                TourRace::FormatFinishSkipLabel(),
+                false
+            };
+            TourInput::DrawPromptStripSlate(
+                *this, MakeArrayView(&SkipItem, 1),
+                (HintX + 10.f) * K, (HintY + HintH * 0.5f) * K, (HintW - 20.f) * K,
+                RaceHud::Primary, 11.5f, 0.84f, 8.f, true, false, 3);
+        }
+        return;
+    }
+
+    if (!Finish.IsActive()) return;
+
+    // 3. Choreographed Checkered Flag Banner (100% English-only, independent of DrivingHudAlpha).
+    const float BY = TourHudLayout::CheckeredBannerDesignY; // 70.f
+    const float BH = TourHudLayout::CheckeredBannerDesignH; // 56.f
+    if (Finish.BannerAlpha > 0.01f)
+    {
+        const FPanel BP = WithOpacityOffset(Finish.BannerAlpha, (1.f - Finish.BannerAlpha) * -6.f);
+        const bool bSpectate = Finish.bSpectateMode;
+        const FString FullBanner = TourHudLayout::FormatCheckeredBannerText(bSpectate, Finish.CrossingRank);
+        FString MainText, RightTag;
+        SplitHeadline(FullBanner, MainText, RightTag);
+
+        constexpr float BannerEm = 22.f;
+        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, BannerEm * 0.625f), FName("Bold"));
+        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
+        const float RightW = RightTag.IsEmpty() ? 0.f : (float(Measure->Measure(RightTag, Font).X) / K);
+        const float PillW = FMath::Clamp(MainW + RightW + 124.f,
+            TourHudLayout::CheckeredBannerDesignW, TourHudLayout::AlertDesignMaxW);
+        const float BX = 960.f - PillW * 0.5f;
+        const bool bWinHighlight = !bSpectate && (Finish.CrossingRank <= 1);
+        const C AccentCol = bWinHighlight ? RaceHud::FocusAmber : RaceHud::Primary;
+
+        FScopedClip Clip(BP, BX, BY, PillW, BH);
+        BP.HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
+
+        // Top amber/white expanding hairline flourish (0.00 -> 0.35 s).
+        const float TopLineFrac = FMath::Clamp(float(Finish.TotalElapsedS / 0.35), 0.f, 1.f);
+        BP.HudBox(BX + PillW * 0.5f * (1.f - TopLineFrac), BY, PillW * TopLineFrac, 2.f, AccentCol, 3);
+
+        DrawCheckeredFlagIcon(BP, BX + 20.f, BY + 15.f, 32.f, 26.f);
+
+        // Smooth 2 px bottom progress indicator.
+        const float RemainFrac = FMath::Clamp(1.f - Finish.BannerProgress, 0.f, 1.f);
+        BP.HudBox(BX, BY + BH - 2.f, PillW, 2.f, RaceHud::Rule, 2);
+        if (RemainFrac > 0.01f)
+        {
+            BP.HudBox(BX + PillW * 0.5f * (1.f - RemainFrac), BY + BH - 2.f, PillW * RemainFrac, 2.f, AccentCol, 3);
+        }
+
+        if (RightTag.IsEmpty())
+        {
+            BP.HudText(BX + 70.f, BY + 36.f, MainText, BannerEm, RaceHud::Primary, -1, "Bold", false, 3, PillW - 90.f, 14.f);
+        }
+        else
+        {
+            BP.HudText(BX + 70.f, BY + 36.f, MainText, BannerEm, RaceHud::Primary, -1, "Bold", false, 3, PillW - 148.f, 14.f);
+            BP.HudText(BX + PillW - 20.f, BY + 36.f, RightTag, BannerEm, AccentCol, 1, "Bold", true, 3, 92.f, 14.f);
+        }
+    }
+
+    // 4. Single-Device English Skip Prompt ([ENTER] SKIP / [A] SKIP) or Manual Cooldown Prompt ([ENTER] RESULTS / [A] RESULTS).
+    if (Finish.SkipHintAlpha > 0.01f && !Car.IsPauseMenuOpen())
+    {
+        const bool bManual = Finish.IsManualCooldown();
+        const FPanel HP = WithOpacityOffset(Finish.SkipHintAlpha);
+        const float HintW = bManual ? 286.f : 176.f;
+        const float HintH = 34.f;
+        const float HintX = 960.f - HintW * 0.5f;
+        const float HintY = bManual
+            ? FMath::Lerp(BY, BY + BH + 10.f, FMath::Clamp(Finish.BannerAlpha, 0.f, 1.f))
+            : (BY + BH + 10.f);
+
+        FScopedClip Clip(HP, HintX, HintY, HintW, HintH);
+        HP.HudBox(HintX, HintY, HintW, HintH, ScaleAlpha(RaceHud::Surface, 0.90f), 0);
+        HP.HudRuleH(HintX, HintY, HintW, bManual ? RaceHud::FocusAmber : RaceHud::Rule, 1);
+
+        const ETourGlyph ActionGlyph = TourInput::IsGamepad() ? ETourGlyph::PadA : ETourGlyph::KeyEnter;
+        if (bManual)
+        {
+            HP.HudText(HintX + 14.f, HintY + 22.f, TourRace::FormatManualCooldownTagLabel(),
+                12.5f, RaceHud::FocusAmber, -1, "Bold", false, 2, 118.f, 10.f);
+            HP.HudRuleV(HintX + 134.f, HintY + 7.f, HintH - 14.f, RaceHud::Rule, 2);
+            const TourInput::FPromptItem ResultsItem{
+                ActionGlyph, ETourGlyph::Count, TourRace::FormatManualCooldownResultsLabel(), false
+            };
+            TourInput::DrawPromptStripSlate(
+                HP, MakeArrayView(&ResultsItem, 1),
+                (HintX + 142.f) * K, (HintY + HintH * 0.5f) * K, (HintW - 152.f) * K,
+                RaceHud::Primary, 11.5f, 0.84f, 8.f, true, false, 3);
+        }
+        else
+        {
+            const TourInput::FPromptItem SkipItem{
+                ActionGlyph, ETourGlyph::Count, TourRace::FormatFinishSkipLabel(), false
+            };
+            TourInput::DrawPromptStripSlate(
+                HP, MakeArrayView(&SkipItem, 1),
+                (HintX + 10.f) * K, (HintY + HintH * 0.5f) * K, (HintW - 20.f) * K,
+                RaceHud::Primary, 11.5f, 0.84f, 8.f, true, false, 3);
+        }
     }
 }
 }

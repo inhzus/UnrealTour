@@ -78,9 +78,9 @@ public:
     void ConfigureFromState(const TourSound::FFrame& SmoothedState, uint16 MuteMask, uint16 SoloMask, const float (&Trim)[TourSound::NumAudioBuses]);
 
     // Mix all 8 buses through the consolidated AmbienceReverbBus, ego-driven 220 Hz mud-carve
-    // Dynamic EQ on RivalPowertrain, vehicle DC blocker + ballistic HDR limiter, post-limiter
-    // UIAndRaceSignals sum, output DC blocker, and SoftCeil ceiling.
-    void MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo);
+    // Dynamic EQ on RivalPowertrain, vehicle DC blocker + optional warm post-finish LPF + ballistic
+    // HDR limiter, post-limiter UIAndRaceSignals sum, output DC blocker, and SoftCeil ceiling.
+    void MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo, float VehicleLpfAlpha = 0.f);
 
     float GetLastMudCarveDb() const { return LastMudCarveDb; }
     float GetMasterLimiterGain() const { return LastMasterLimGain; }
@@ -110,6 +110,7 @@ private:
     float LastMasterLimGain = 1.f;
     float DcLpL = 0.f, DcLpR = 0.f;
     float DcOutL = 0.f, DcOutR = 0.f;
+    float WarmLpL = 0.f, WarmLpR = 0.f;
     float DcCoef = 0.f;
     float FastCoef = 0.f;
     float SlowCoef = 0.f;

@@ -569,6 +569,160 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         }
     }
 
+    FString FinishShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourFinishShot="), FinishShotDir, false) && !FinishShotDir.IsEmpty())
+    {
+        // Deterministic 3-shot 1080p offscreen visual proof for Bot Item 335 (Option C Finish Sequence):
+        //   01_glory_crossing_banner.png      (zh-CN UI language active -> English CHECKERED FLAG · P1 + [ENTER] SKIP, zero BRAKE cue, zero Chinese on HUD)
+        //   02_cooldown_sweep_clean_cinema.png (3/4 glory pull-back camera + completely faded driving HUD)
+        //   03_results_live_track_overlay.png  (bilingual zh-CN Results card over live cooldown track, zero HUD bleed)
+        static bool bFinishShotInit = false;
+        static bool bFinishTriggered = false;
+        static int32 FinishShotStage = 0;
+        static double FinishShotDoneAt = -1.0;
+
+        if (!bFinishShotInit)
+        {
+            bFinishShotInit = true;
+            StartSequence.Reset(false);
+            Settings.bHud = true;
+            Settings.bManualCooldownLap = false;
+            Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Off;
+            if (PerfOverlay) PerfOverlay->SetEnabled(false);
+            ActiveRaceMode = TourMenu::ERaceMode::Race;
+            ActiveLapGoal = 3;
+            bAutoDrive = false;
+            // Force Simplified Chinese UI language to visually prove both hard rules simultaneously:
+            //   (1) 100% English-only in-race HUD (banner + skip prompt + gauges)
+            //   (2) Bilingual zh-CN Post-Race Results overlay
+            TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+            TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
+        }
+
+        const FString OutDir = FPaths::IsRelative(FinishShotDir)
+            ? (FPaths::ProjectDir() / FinishShotDir) : FinishShotDir;
+
+        if (!bFinishTriggered && Time >= 1.2 && Route.Survey.IsValid())
+        {
+            bFinishTriggered = true;
+            auto PlaceRolling = [&](ATourDriver* Target, double StationM, double LateralM, double Kph, int32 CompletedLaps, bool bFinishedCar, double RawTimeS)
+            {
+                if (!IsValid(Target)) return;
+                const double D = FMath::Fmod(StationM * 100.0 + Route.Length, Route.Length);
+                const FVector2D Center2D = Route.At(D);
+                const FVector2D Fwd2D = (Route.At(D + 200.0) - Route.At(D - 200.0)).GetSafeNormal();
+                const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
+                const double LatCm = LateralM * 100.0;
+                const double Camber = Route.CamberAt(D);
+                const double Z = Route.ElevationAt(D) - LatCm * FMath::Tan(Camber) + 51.0;
+                const FVector Pos(Center2D + Right2D * LatCm, Z);
+                const FVector Fwd3(Fwd2D.X, Fwd2D.Y, 0.0);
+                Target->SetActorLocationAndRotation(Pos, Fwd3.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+                Target->LastRoadEdge = INDEX_NONE;
+                if (Target->Chassis)
+                {
+                    Target->Chassis->SetPhysicsLinearVelocity(Fwd3 * (Kph / 0.036));
+                    Target->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+                }
+                Target->Speed = Kph;
+                Target->Lap.Count = CompletedLaps;
+                Target->Lap.Progress = D;
+                Target->Lap.Best = 121.418 + double(Target->DriverIdentity.CarIndex) * 0.45;
+                Target->Lap.Last = Target->Lap.Best + 0.210;
+                Target->Lap.bValid = true;
+                Target->bCarFinishedRace = bFinishedCar;
+                Target->CarRawFinishTimeS = RawTimeS;
+                Target->TireState.Gear = 4;
+                Target->TireState.EngineRpm = 6850.0;
+                Target->Instruments.Gear = 4;
+                Target->Instruments.Rpm = 6850.0;
+                Target->Instruments.bHasValidSample = true;
+                Target->Instruments.SampleStaleS = 0.0;
+            };
+
+            // Seed race clock to realistic 3-lap finish elapsed time (6:06.842) so crossing AI rivals record realistic gaps!
+            StartSequence.RaceElapsedS = 366.842;
+            // Place Player crossing Silverstone start/finish straight in P1 at 208 km/h, with pack chasing behind.
+            PlaceRolling(this, 55.0, 0.0, 208.0, ActiveLapGoal, true, 366.842);
+            for (int32 I = 1; I < GetRaceCarCount(); ++I)
+            {
+                if (ATourDriver* Ri = GetRaceCar(I))
+                {
+                    const double BackM = 28.0 + double(I) * 26.0;
+                    const double LatM = (I % 2 == 0) ? -2.4 : 2.4;
+                    PlaceRolling(Ri, 55.0 - BackM, LatM, 200.0 - double(I) * 2.0, ActiveLapGoal - 1, false, 0.0);
+                }
+            }
+            SavedPreFinishCameraView = Chase.View;
+            bHasSavedPreFinishCameraView = true;
+
+            // Trigger the real deterministic state machine (UpdateRaceFinishState advances all 4 phases live!).
+            TourRace::FFinishStepInput TrigIn;
+            TrigIn.bTriggerCrossing = true;
+            TrigIn.bSpectateMode = false;
+            TrigIn.bManualCooldownLap = false;
+            TrigIn.CrossingRank = 1;
+            TrigIn.CrossingRaceElapsedS = 366.842;
+            TourRace::StepFinishPresentation(FinishPresentation, 0.016, TrigIn);
+            RaceFinishPhase = TourRace::ERaceFinishPhase::CheckeredBanner;
+            CheckeredBannerRank = 1;
+            CheckeredBannerElapsedS = 0.0;
+        }
+
+        if (bFinishTriggered)
+        {
+            // Deliberately assert an active BRAKE cue to visually prove HUD suppression (!IsFinishSequenceActive()).
+            Cue.bBrake = true;
+            Cue.Turn = 1;
+            Cue.TargetKph = 185.0;
+            Cue.MarginM = -6.0;
+            Cue.DistanceToCornerM = 45.0;
+
+            const double FinT = FinishPresentation.TotalElapsedS;
+            if (FinishShotStage == 0 && FinT >= 1.15)
+            {
+                FinishShotStage = 1;
+                IFileManager::Get().MakeDirectory(*OutDir, true);
+                const FString Path01 = OutDir / TEXT("01_glory_crossing_banner.png");
+                FScreenshotRequest::RequestScreenshot(Path01, true, false);
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR FINISH SHOT 01 %s t=%.2f phase=%d hudA=%.2f banA=%.2f skipA=%.2f camSweep=%.2f kph=%.1f"),
+                    *Path01, FinT, int32(FinishPresentation.Phase), FinishPresentation.DrivingHudAlpha,
+                    FinishPresentation.BannerAlpha, FinishPresentation.SkipHintAlpha, FinishPresentation.CameraSweepAlpha, Speed);
+            }
+            else if (FinishShotStage == 1 && FinT >= 3.92)
+            {
+                FinishShotStage = 2;
+                IFileManager::Get().MakeDirectory(*OutDir, true);
+                const FString Path02 = OutDir / TEXT("02_cooldown_sweep_clean_cinema.png");
+                FScreenshotRequest::RequestScreenshot(Path02, true, false);
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR FINISH SHOT 02 %s t=%.2f phase=%d hudA=%.2f banA=%.2f camSweep=%.2f orbit=%.1f fov=%.1f kph=%.1f"),
+                    *Path02, FinT, int32(FinishPresentation.Phase), FinishPresentation.DrivingHudAlpha,
+                    FinishPresentation.BannerAlpha, FinishPresentation.CameraSweepAlpha, FinishPresentation.CameraOrbitDeg,
+                    Chase.Fov, Speed);
+            }
+            else if (FinishShotStage == 2 && FinishPresentation.Phase == TourRace::EFinishPresentationPhase::ResultsLive && FinishPresentation.PhaseElapsedS >= 0.45)
+            {
+                FinishShotStage = 3;
+                FinishShotDoneAt = Time;
+                IFileManager::Get().MakeDirectory(*OutDir, true);
+                const FString Path03 = OutDir / TEXT("03_results_live_track_overlay.png");
+                FScreenshotRequest::RequestScreenshot(Path03, true, false);
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR FINISH SHOT 03 %s t=%.2f phase=%d hudA=%.2f scrimA=%.2f cardA=%.2f slideY=%.1f paused=%d duck=%.2f lpf=%.2f kph=%.1f"),
+                    *Path03, FinT, int32(FinishPresentation.Phase), FinishPresentation.DrivingHudAlpha,
+                    FinishPresentation.ResultsScrimAlpha, FinishPresentation.ResultsCardAlpha, FinishPresentation.ResultsSlideYPx,
+                    IsPauseWorldActive() ? 1 : 0, FinishPresentation.AudioDuckGain, FinishPresentation.AudioLpfAlpha, Speed);
+            }
+            else if (FinishShotStage == 3 && FinishShotDoneAt > 0.0 && Time >= FinishShotDoneAt + 0.6)
+            {
+                FPlatformMisc::RequestExit(false);
+                return true;
+            }
+        }
+    }
+
     FString HudShotPath;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudShot="), HudShotPath, false) && !HudShotPath.IsEmpty())
     {

@@ -92,6 +92,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.Rivals = Unit(Target.Rivals);
     State.Impacts = Unit(Target.Impacts);
     State.StartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
+    State.VehicleLpfAlpha = Unit(FMath::IsFinite(Target.VehicleLpfAlpha) ? Target.VehicleLpfAlpha : 0.f);
     State.Road = Target.Road;
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
@@ -306,6 +307,8 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.Impacts += SubSlow * (Unit(Target.Impacts) - State.Impacts);
         const float TargetStartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
         State.StartLights += SubSlow * (TargetStartLights - State.StartLights);
+        const float TargetLpf = Unit(FMath::IsFinite(Target.VehicleLpfAlpha) ? Target.VehicleLpfAlpha : 0.f);
+        State.VehicleLpfAlpha += SubSlow * (TargetLpf - State.VehicleLpfAlpha);
         State.Master += SubSlow * (Unit(Target.Master) - State.Master);
 
         State.Road.Contact += SubFast * (Target.Road.Contact - State.Road.Contact);
@@ -397,8 +400,8 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         StartToneVoice.RenderSubBlock(Mixer, SubCount);
     }
 
-    // 7) Mix all 8 buses -> AmbienceReverbBus -> 220 Hz Mud-Carve -> Master Limiter -> UI Sum -> SoftCeil.
-    Mixer.MixSubBlock(SubCount, PrevMaster, State.Master, OutStereo);
+    // 7) Mix all 8 buses -> AmbienceReverbBus -> 220 Hz Mud-Carve -> Warm LPF -> Master Limiter -> UI Sum -> SoftCeil.
+    Mixer.MixSubBlock(SubCount, PrevMaster, State.Master, OutStereo, State.VehicleLpfAlpha);
 }
 
 void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)

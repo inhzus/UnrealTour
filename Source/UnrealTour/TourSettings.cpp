@@ -721,6 +721,7 @@ namespace
         case ESettingId::ManualShiftMode: S.bManualShiftMode = bValue; return true;
         case ESettingId::Hud: S.bHud = bValue; return true;
         case ESettingId::ProximityRadar: S.bShowProximityRadar = bValue; return true;
+        case ESettingId::ManualCooldownLap: S.bManualCooldownLap = bValue; return true;
         case ESettingId::VSync: S.bVSync = bValue; return true;
         case ESettingId::Reflections: S.bReflections = bValue; return true;
         case ESettingId::Clouds: S.bClouds = bValue; return true;
@@ -742,6 +743,7 @@ namespace
         case ESettingId::ManualShiftMode: bOut = S.bManualShiftMode; return true;
         case ESettingId::Hud: bOut = S.bHud; return true;
         case ESettingId::ProximityRadar: bOut = S.bShowProximityRadar; return true;
+        case ESettingId::ManualCooldownLap: bOut = S.bManualCooldownLap; return true;
         case ESettingId::VSync: bOut = S.bVSync; return true;
         case ESettingId::Reflections: bOut = S.bReflections; return true;
         case ESettingId::Clouds: bOut = S.bClouds; return true;
@@ -1096,6 +1098,8 @@ const TArray<FOptionDef>& Options()
             TEXT("Show the in-game driving HUD. Settings (F1) and its overlay stay available.")},
         {ESettingId::ProximityRadar, ECategory::Driving, EOptionKind::Toggle, TEXT("Proximity Radar"), TEXT("Display"), TEXT("ProximityRadar"),
             TEXT("Auto-show the GT7-style circular proximity radar when rival cars approach from behind or alongside.")},
+        {ESettingId::ManualCooldownLap, ECategory::Driving, EOptionKind::Toggle, TEXT("Manual Cooldown Lap"), TEXT("Driving"), TEXT("ManualCooldownLap"),
+            TEXT("Keep full manual driving control after crossing the checkered flag instead of automatic cooldown cruise. Press Enter / A whenever ready to open Race Results.")},
         {ESettingId::AiDifficulty, ECategory::Driving, EOptionKind::Choice, TEXT("AI Driver Difficulty"), TEXT("AI"), TEXT("Difficulty"),
             TEXT("Racing AI skill tier: Low (conservative), Medium (clean out-in-out), High (full trail-braking & apex kerb). -TourAIDifficulty overrides.")},
         {ESettingId::AiSpeedCap, ECategory::Driving, EOptionKind::Choice, TEXT("AI Speed Cap"), TEXT("AI"), TEXT("SpeedCapKph"),
@@ -1195,6 +1199,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::HeightOffset: return TEXT("\u89C6\u89D2\u9AD8\u5EA6\u504F\u79FB");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u9A7E\u9A76 HUD");
     case ESettingId::ProximityRadar: return TEXT("\u8FD1\u8F66\u96F7\u8FBE");
+    case ESettingId::ManualCooldownLap: return TEXT("\u624B\u52A8\u51B7\u5374\u5708");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u96BE\u5EA6");
     case ESettingId::AiSpeedCap: return TEXT("AI \u901F\u5EA6\u4E0A\u9650");
     case ESettingId::WindowMode: return TEXT("\u7A97\u53E3\u6A21\u5F0F");
@@ -1252,6 +1257,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
     case ESettingId::ProximityRadar: return TEXT("\u5F53\u540E\u65B9\u6216\u4FA7\u65B9\u6709\u5BF9\u624B\u8F66\u8F86\u63A5\u8FD1\u65F6\uFF0C\u81EA\u52A8\u663E\u793A GT7 \u98CE\u683C\u5706\u5F62\u8FD1\u8F66\u96F7\u8FBE\u9884\u8B66\u3002");
+    case ESettingId::ManualCooldownLap: return TEXT("\u51B2\u8FC7\u7EC8\u70B9\u683C\u5B50\u65D7\u540E\u4FDD\u6301\u5B8C\u5168\u624B\u52A8\u9A7E\u9A76\u8FDB\u5165\u51B7\u5374\u5708\uFF0C\u800C\u975E\u81EA\u52A8\u5DE1\u822A\u6F14\u51FA\uFF1B\u968F\u65F6\u6309 Enter / A \u952E\u5373\u53EF\u6253\u5F00\u8D5B\u540E\u7ED3\u7B97\u699C\u5355\u3002");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u7ADE\u6280\u6C34\u5E73\uFF1A\u4F4E\uFF08\u7A33\u5065\uFF09\u3001\u4E2D\uFF08\u6807\u51C6\u8D70\u7EBF\uFF09\u3001\u9AD8\uFF08\u6781\u9650\u5FAA\u8FF9\u5239\u8F66\u4E0E\u538B\u8DEF\u80A9\uFF09\u3002");
     case ESettingId::AiSpeedCap: return TEXT("\u4EA4\u4E92\u5F0F AI \u7684\u6700\u9AD8\u9650\u901F\uFF1B\u9ED8\u8BA4\u65E0\u9650\u5236\u3002");
     case ESettingId::WindowMode: return TEXT("\u9009\u62E9\u542F\u52A8\u9ED8\u8BA4\u3001\u5168\u5C4F\u6216\u7A97\u53E3\u5316\u663E\u793A\u6A21\u5F0F\uFF08\u901A\u8FC7 r.SetRes \u5373\u65F6\u751F\u6548\uFF09\u3002");
@@ -1746,7 +1752,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
         Nearly(EscLevel, O.EscLevel) && CountersteerAssist == O.CountersteerAssist && Nearly(VectorLevel, O.VectorLevel) &&
         bLaunchControl == O.bLaunchControl && bManualShiftMode == O.bManualShiftMode &&
-        bCornerAdvice == O.bCornerAdvice &&
+        bCornerAdvice == O.bCornerAdvice && bManualCooldownLap == O.bManualCooldownLap &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
         bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
@@ -2321,6 +2327,17 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(TEXT("TourCue"));
     }
 
+    if (ReadCliBool(TEXT("TourManualCooldown="), bToggle))
+    {
+        Cli.ManualCooldownLap = bToggle;
+        Add(FString::Printf(TEXT("TourManualCooldown=%d"), bToggle ? 1 : 0));
+    }
+    else if (FParse::Param(Stream, TEXT("TourManualCooldown")))
+    {
+        Cli.ManualCooldownLap = true;
+        Add(TEXT("TourManualCooldown=1"));
+    }
+
     FString PerfOverlayText;
     if (FParse::Value(Stream, TEXT("TourPerfOverlay="), PerfOverlayText))
     {
@@ -2551,6 +2568,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.AiDifficulty.IsSet()) Out.AiDifficulty = Cli.AiDifficulty.GetValue();
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
     if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
+    if (Cli.ManualCooldownLap.IsSet()) Out.bManualCooldownLap = Cli.ManualCooldownLap.GetValue();
     if (Cli.PerfOverlay.IsSet()) Out.PerfOverlay = Cli.PerfOverlay.GetValue();
     if (Cli.Upscaler.IsSet()) Out.Upscaler = Cli.Upscaler.GetValue();
     if (Cli.RayReconstruction.IsSet()) Out.bRayReconstruction = Cli.RayReconstruction.GetValue();

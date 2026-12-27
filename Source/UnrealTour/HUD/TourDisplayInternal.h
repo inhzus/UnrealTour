@@ -578,7 +578,8 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     double FinalDrive,
     const double (&GearRatios)[6],
     double RedlineRpm,
-    const FAssistTelemetryView& Assists)
+    const FAssistTelemetryView& Assists,
+    bool bFinishSequenceActive = false)
 {
     FBottomHudV4View Out;
     constexpr float OX = TourHudLayout::StripDesignX; // 500.f
@@ -595,7 +596,7 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     Out.RightBottomRect   = {OX + 524.f, OY + 114.f, 148.f, 26.f, false};
 
     const bool bAbsActive = !bStale && (Data.AbsModeIndex > 0) && (Data.bAbsActive || Data.AbsState == ETourAidState::Active);
-    Out.bCueAllowed = bShowCue && !bWrongWay && bManualDrive && bViewingOwnCar && !bStale;
+    Out.bCueAllowed = bShowCue && !bWrongWay && bManualDrive && bViewingOwnCar && !bStale && !bFinishSequenceActive;
     Out.CuePhase = TourHudLayout::EvaluateBrakeCuePhase(Out.bCueAllowed, Cue, SpeedKph, BrakeInput, bAbsActive);
     Out.bCueBraking = (Out.CuePhase == ETourBrakeCuePhase::BrakeOptimal
         || Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent
@@ -789,23 +790,46 @@ struct FPanel
     const FGeometry& Geo;
     FSlateWindowElementList& List;
     int32 Z;
+    float Opacity = 1.f;
+    float OffsetYDesign = 0.f;
     const TSharedRef<FSlateFontMeasure> Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+
+    FPanel WithOpacityOffset(float NewOpacity, float NewOffsetYDesign = 0.f) const
+    {
+        return FPanel{Geo, List, Z, Opacity * FMath::Clamp(NewOpacity, 0.f, 1.f), OffsetYDesign + NewOffsetYDesign};
+    }
+
+    C ModColor(C Color) const
+    {
+        Color.A *= FMath::Clamp(Opacity, 0.f, 1.f);
+        return Color;
+    }
+
+    float OffsetYSlate() const
+    {
+        return OffsetYDesign * TourHudLayout::DesignToSlate;
+    }
+
     FPaintGeometry At(float X,float Y,float W,float H) const
     {
-        return Geo.ToPaintGeometry(FVector2f(W,H),FSlateLayoutTransform(FVector2f(X,Y)));
+        return Geo.ToPaintGeometry(FVector2f(W,H),FSlateLayoutTransform(FVector2f(X,Y + OffsetYSlate())));
     }
     void Box(float X,float Y,float W,float H,C Color,int Radius=0,int Depth=0) const
     {
+        if (Opacity <= 0.002f) return;
         static TMap<int,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
         auto& Brush=Brushes.FindOrAdd(Radius);
         if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius));
-        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Color);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,ModColor(Color));
     }
     // Crisp circular lower-right 70/30 diagonal split wedge for 2-tone MinimalistStripe & RaceLivery swatch chips.
     // Built from exact circular chord spans via Slate anti-aliased MakeLines so it renders identically
     // across DX12, offscreen captures, and NullRHI with zero external brush-resource dependencies.
     void DrawCircleDiagonalSplit(float CenterX, float CenterY, float Radius, C SplitColor, int Depth = 3) const
     {
+        if (Opacity <= 0.002f) return;
+        const float ShiftY = OffsetYSlate();
+        const C FinalCol = ModColor(SplitColor);
         constexpr float InvSqrt2 = 0.70710678f;
         const float R = FMath::Max(2.f, Radius - 0.6f);
         const float StartD = R * 0.22f; // 70/30 visual split along lower-right diagonal
@@ -820,55 +844,65 @@ struct FPanel
             const float HalfChord = FMath::Sqrt(FMath::Max(0.f, R * R - D * D));
             const float TrimH = FMath::Max(0.25f, HalfChord - 0.5f);
             const float MidX = CenterX + D * InvSqrt2;
-            const float MidY = CenterY + D * InvSqrt2;
+            const float MidY = CenterY + ShiftY + D * InvSqrt2;
             const float Dx = TrimH * InvSqrt2;
             const float Dy = -TrimH * InvSqrt2;
             TArray<FVector2D> Seg = {
                 FVector2D(MidX - Dx, MidY - Dy),
                 FVector2D(MidX + Dx, MidY + Dy),
             };
-            FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, Seg, ESlateDrawEffect::None, SplitColor, true, Thickness);
+            FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, Seg, ESlateDrawEffect::None, FinalCol, true, Thickness);
         }
     }
     void BoxF(float X,float Y,float W,float H,C Color,float Radius=0.f,int Depth=0) const
     {
+        if (Opacity <= 0.002f) return;
         const int32 Key=FMath::Max(0,FMath::RoundToInt(Radius*4.f));
         static TMap<int32,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
         auto& Brush=Brushes.FindOrAdd(Key);
         if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Key)*0.25f);
-        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Color);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,ModColor(Color));
     }
     void StrokeBoxF(float X,float Y,float W,float H,C Fill,float Radius,C Border,float BorderWidth=1.f,int Depth=0) const
     {
+        if (Opacity <= 0.002f) return;
+        const C ModBorder = ModColor(Border);
         const uint64 RKey=uint64(FMath::Max(0,FMath::RoundToInt(Radius*4.f)));
         const uint64 WKey=uint64(FMath::Max(1,FMath::RoundToInt(BorderWidth*4.f)));
-        const uint64 CKey=uint64(Border.ToFColor(true).DWColor());
+        const uint64 CKey=uint64(ModBorder.ToFColor(true).DWColor());
         const uint64 Key=(RKey<<44)^(WKey<<32)^CKey;
         static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
         auto& Brush=Brushes.FindOrAdd(Key);
-        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(RKey)*0.25f,Border,float(WKey)*0.25f);
-        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
+        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(RKey)*0.25f,ModBorder,float(WKey)*0.25f);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,ModColor(Fill));
     }
     void RoundedBox4(float X,float Y,float W,float H,C Fill,const FVector4& Radii,C Border,float BorderWidth=1.f,int Depth=0) const
     {
+        if (Opacity <= 0.002f) return;
+        const C ModBorder = ModColor(Border);
         const uint64 R0=uint64(FMath::Clamp(FMath::RoundToInt(Radii.X*2.f),0,255));
         const uint64 R1=uint64(FMath::Clamp(FMath::RoundToInt(Radii.Y*2.f),0,255));
         const uint64 R2=uint64(FMath::Clamp(FMath::RoundToInt(Radii.Z*2.f),0,255));
         const uint64 R3=uint64(FMath::Clamp(FMath::RoundToInt(Radii.W*2.f),0,255));
         const uint64 WKey=uint64(FMath::Clamp(FMath::RoundToInt(BorderWidth*4.f),0,63));
-        const uint64 CKey=uint64(Border.ToFColor(true).DWColor());
+        const uint64 CKey=uint64(ModBorder.ToFColor(true).DWColor());
         const uint64 Key=((R0<<56)^(R1<<48)^(R2<<40)^(R3<<32)) ^ ((WKey<<26)^CKey);
         static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
         auto& Brush=Brushes.FindOrAdd(Key);
         if (!Brush)
         {
             const FVector4 Q(float(R0)*0.5f,float(R1)*0.5f,float(R2)*0.5f,float(R3)*0.5f);
-            Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,Q,Border,float(WKey)*0.25f);
+            Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,Q,ModBorder,float(WKey)*0.25f);
         }
-        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,ModColor(Fill));
     }
     void GradientBox(float X,float Y,float W,float H,TArray<FSlateGradientStop> Stops,EOrientation Orientation,float Radius=0.f,int Depth=0) const
     {
+        if (Opacity <= 0.002f) return;
+        if (Opacity < 0.999f)
+        {
+            for (FSlateGradientStop& Stop : Stops) Stop.Color = ModColor(Stop.Color);
+        }
         FSlateDrawElement::MakeGradient(List,Z+Depth,At(X,Y,W,H),MoveTemp(Stops),Orientation,ESlateDrawEffect::None,FVector4f(Radius,Radius,Radius,Radius));
     }
     struct FScopedClip
@@ -892,29 +926,29 @@ struct FPanel
 
     void HudBox(float DesignX, float DesignY, float DesignW, float DesignH, C Color, int Depth = 0) const
     {
-        if (DesignW <= 0.f || DesignH <= 0.f) return;
+        if (Opacity <= 0.002f || DesignW <= 0.f || DesignH <= 0.f) return;
         constexpr float K = TourHudLayout::DesignToSlate;
         FSlateDrawElement::MakeBox(List, Z + Depth,
             At(DesignX * K, DesignY * K, DesignW * K, DesignH * K),
-            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
+            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, ModColor(Color));
     }
 
     void HudRuleH(float DesignX, float DesignY, float DesignW, C Color, int Depth = 1) const
     {
-        if (DesignW <= 0.f) return;
+        if (Opacity <= 0.002f || DesignW <= 0.f) return;
         constexpr float K = TourHudLayout::DesignToSlate;
         FSlateDrawElement::MakeBox(List, Z + Depth,
             At(DesignX * K, DesignY * K, DesignW * K, SnapRuleSlate(1.f)),
-            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
+            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, ModColor(Color));
     }
 
     void HudRuleV(float DesignX, float DesignY, float DesignH, C Color, int Depth = 1) const
     {
-        if (DesignH <= 0.f) return;
+        if (Opacity <= 0.002f || DesignH <= 0.f) return;
         constexpr float K = TourHudLayout::DesignToSlate;
         FSlateDrawElement::MakeBox(List, Z + Depth,
             At(DesignX * K, DesignY * K, SnapRuleSlate(1.f), DesignH * K),
-            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
+            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, ModColor(Color));
     }
 
     void HudGlass(float DesignX, float DesignY, float DesignW, float DesignH, float Alpha = 1.f, int Depth = 0) const
@@ -929,7 +963,8 @@ struct FPanel
         int Align = -1, FName Face = "Bold", bool bTabular = true, int Depth = 2,
         float MaxWidthDesign = 0.f, float MinEmPx1080 = 9.f) const
     {
-        if (Value.IsEmpty()) return;
+        if (Opacity <= 0.002f || Value.IsEmpty()) return;
+        Color = ModColor(Color);
         constexpr float K = TourHudLayout::DesignToSlate;
 
         bool bHasDigit = false;
@@ -1073,7 +1108,8 @@ struct FPanel
     void TextBaseline(float X,float BaselineY,const FString& Value,float EmPx1080,C Color,int Align=0,
         FName Face="Bold",float TrackPx1080=0.f,bool bTabular=false,int Depth=2) const
     {
-        if (Value.IsEmpty()) return;
+        if (Opacity <= 0.002f || Value.IsEmpty()) return;
+        Color = ModColor(Color);
         const float PtSize=FMath::Max(5.5f,EmPx1080*0.625f);
         FSlateFontInfo Font=TourLoc::MakeSlateFont(PtSize,Face);
         if (FMath::Abs(TrackPx1080)>0.01f)
@@ -1107,15 +1143,18 @@ struct FPanel
     }
     void GlassBox(float X,float Y,float W,float H,C Fill,int Radius,C Border=Edge,int Depth=0) const
     {
-        const uint64 Key=(uint64(Radius)<<32)^uint64(Border.ToFColor(true).DWColor());
+        if (Opacity <= 0.002f) return;
+        const C ModBorder = ModColor(Border);
+        const uint64 Key=(uint64(Radius)<<32)^uint64(ModBorder.ToFColor(true).DWColor());
         static TMap<uint64,TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
         auto& Brush=Brushes.FindOrAdd(Key);
-        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius),Border,1.f);
-        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Fill);
+        if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius),ModBorder,1.f);
+        FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,ModColor(Fill));
     }
     void Text(float X,float Y,const FString& Value,int Size,C Color,float MaxW,bool Center=false,FName Face="Bold",bool bMonospaced=false) const
     {
-        if (Value.IsEmpty()) return;
+        if (Opacity <= 0.002f || Value.IsEmpty()) return;
+        Color = ModColor(Color);
         FSlateFontInfo Font=TourLoc::MakeSlateFont(float(Size),Face);
         if (bMonospaced) Font.bForceMonospaced=true;
         FString Shown=Value;
@@ -1142,11 +1181,17 @@ struct FPanel
     }
     void Path(TArray<V> Points,C Color,float Width,int Depth=0) const
     {
+        if (Opacity <= 0.002f) return;
+        const float ShiftY = OffsetYSlate();
+        if (FMath::Abs(ShiftY) > 1.e-4f)
+        {
+            for (V& Pt : Points) Pt.Y += double(ShiftY);
+        }
         // FSlateDrawElement::MakeLines interprets Thickness in physical screen pixels
         // rather than SScaleBox layout units; scale by accumulated layout transform so
         // map strokes and vector icons stay crisp and proportional on 4K displays.
         const float Scale=FMath::Max(1.f,Geo.GetAccumulatedLayoutTransform().GetScale());
-        FSlateDrawElement::MakeLines(List,Z+Depth,Geo.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Color,true,Width*Scale);
+        FSlateDrawElement::MakeLines(List,Z+Depth,Geo.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,ModColor(Color),true,Width*Scale);
     }
     void Arrow(float X,float Y,int Dir,C Color=Paper) const
     {
@@ -1159,6 +1204,7 @@ struct FPanel
     void Menu(const ATourDriver& Car) const;
     void Settings(const ATourDriver& Car) const;
     void Broadcast(const ATourDriver& Car) const;
+    void DrawFinishOverlays(const ATourDriver& Car) const;
     void PauseMenu(const ATourDriver& Car) const;
 private:
     void DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;

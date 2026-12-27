@@ -207,6 +207,7 @@ void FAudioMixerGraph::Reset()
     MasterLimiter.Reset();
     LastMasterLimGain = 1.f;
     DcLpL = DcLpR = DcOutL = DcOutR = 0.f;
+    WarmLpL = WarmLpR = 0.f;
     ActiveSoloMask = 0;
     MasterRmsL = MasterRmsR = 0.f;
     MasterPeakL = MasterPeakR = 0.f;
@@ -255,7 +256,7 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
     }
 }
 
-void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo)
+void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo, float VehicleLpfAlpha)
 {
     using TourSound::EAudioBus;
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
@@ -350,6 +351,12 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     const float StepMaster = (MasterEnd - MasterStart) * InvN;
     float CurMaster = MasterStart;
 
+    // Optional post-finish warm 1st-order LPF on summed vehicle buses 0..6 (20 kHz -> 2.0 kHz).
+    const float ClampedLpf = FMath::IsFinite(VehicleLpfAlpha) ? FMath::Clamp(VehicleLpfAlpha, 0.f, 1.f) : 0.f;
+    const bool bApplyWarmLpf = (ClampedLpf > 1.e-4f);
+    const float WarmCutoffHz = 20000.f * FMath::Pow(0.10f, ClampedLpf);
+    const float WarmCoef = bApplyWarmLpf ? (1.f - FMath::Exp(-2.f * UE_PI * WarmCutoffHz / Rate)) : 1.f;
+
     float MasterSumSqL = 0.f, MasterSumSqR = 0.f;
     float BlockPeakL = 0.f, BlockPeakR = 0.f;
 
@@ -371,6 +378,20 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
         DcLpR += DcCoef * (R - DcLpR);
         L -= DcLpL;
         R -= DcLpR;
+
+        // Gentle 1st-order warm LPF during post-race results (tracks dry signal when bypassed for zero clicks).
+        if (bApplyWarmLpf)
+        {
+            WarmLpL += WarmCoef * (L - WarmLpL);
+            WarmLpR += WarmCoef * (R - WarmLpR);
+            L = WarmLpL;
+            R = WarmLpR;
+        }
+        else
+        {
+            WarmLpL = L;
+            WarmLpR = R;
+        }
 
         // Stereo-linked ballistic HDR vehicle limiter (attack ~3 ms, release ~160 ms, soft knee > 0.62).
         LastMasterLimGain = MasterLimiter.Process(L, R);

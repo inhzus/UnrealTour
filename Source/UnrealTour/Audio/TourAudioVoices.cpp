@@ -805,6 +805,16 @@ void FStartToneVoice::Reset()
     Time = 0.f;
     Phase1 = 0.0;
     Phase2 = 0.0;
+    ChordNoteCount = 0;
+    for (int32 K = 0; K < MaxChordNotes; ++K)
+    {
+        NoteStartS[K] = 0.f;
+        NoteDurS[K] = 0.f;
+        NoteFreqHz[K] = 0.f;
+        NoteGain[K] = 0.f;
+        NotePhase[K] = 0.0;
+        NoteHarmPhase[K] = 0.0;
+    }
 }
 
 void FStartToneVoice::Trigger(const TourSound::FStartToneEvent& Event)
@@ -830,6 +840,25 @@ void FStartToneVoice::Trigger(const TourSound::FStartToneEvent& Event)
         HarmFreqHz = 1320.f;
         BaseWeight = 0.82f;
         HarmWeight = 0.18f;
+        Amplitude = 0.36f;
+    }
+    else if (Event.Kind == TourSound::EStartToneKind::CheckeredFlag)
+    {
+        // Crisp 3-note motorsport broadcast finish arpeggio/chord: E5 -> B5 -> E6 (~520 ms).
+        ChordNoteCount = 3;
+        NoteStartS[0] = 0.000f; NoteDurS[0] = 0.320f; NoteFreqHz[0] = 659.25f;  NoteGain[0] = 0.30f;
+        NoteStartS[1] = 0.095f; NoteDurS[1] = 0.320f; NoteFreqHz[1] = 987.77f;  NoteGain[1] = 0.32f;
+        NoteStartS[2] = 0.190f; NoteDurS[2] = 0.330f; NoteFreqHz[2] = 1318.51f; NoteGain[2] = 0.36f;
+        DurationS = 0.530f;
+        Amplitude = 0.44f;
+    }
+    else if (Event.Kind == TourSound::EStartToneKind::NewBestLap)
+    {
+        // Subtle 2-note Qualifying personal-best lap cue: A5 -> E6 (~270 ms).
+        ChordNoteCount = 2;
+        NoteStartS[0] = 0.000f; NoteDurS[0] = 0.160f; NoteFreqHz[0] = 880.00f;  NoteGain[0] = 0.24f;
+        NoteStartS[1] = 0.085f; NoteDurS[1] = 0.185f; NoteFreqHz[1] = 1318.51f; NoteGain[1] = 0.28f;
+        DurationS = 0.275f;
         Amplitude = 0.36f;
     }
     else
@@ -862,6 +891,40 @@ void FStartToneVoice::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count)
             break;
         }
         Time += Dt;
+
+        if (ChordNoteCount > 0)
+        {
+            float Sum = 0.f;
+            for (int32 K = 0; K < ChordNoteCount; ++K)
+            {
+                const float LocalT = T - NoteStartS[K];
+                if (LocalT < 0.f || LocalT >= NoteDurS[K]) continue;
+                constexpr float NoteAttackS = 0.005f;
+                const float NoteReleaseS = NoteDurS[K] * 0.58f;
+                const float NoteHoldEnd = FMath::Max(NoteAttackS, NoteDurS[K] - NoteReleaseS);
+                float Env = 1.f;
+                if (LocalT < NoteAttackS)
+                {
+                    Env = 0.5f * (1.f - FMath::Cos(UE_PI * (LocalT / NoteAttackS)));
+                }
+                else if (LocalT > NoteHoldEnd)
+                {
+                    const float U = FMath::Clamp((LocalT - NoteHoldEnd) / FMath::Max(NoteReleaseS, 1e-5f), 0.f, 1.f);
+                    Env = 0.5f * (1.f + FMath::Cos(UE_PI * U));
+                }
+                const float Tone = 0.80f * FMath::Sin(float(2.0 * UE_DOUBLE_PI * NotePhase[K]))
+                                 + 0.20f * FMath::Sin(float(2.0 * UE_DOUBLE_PI * NoteHarmPhase[K]));
+                NotePhase[K] += double(NoteFreqHz[K]) * double(Dt);
+                if (NotePhase[K] >= 1.0) NotePhase[K] -= 1.0;
+                NoteHarmPhase[K] += double(NoteFreqHz[K] * 2.f) * double(Dt);
+                if (NoteHarmPhase[K] >= 1.0) NoteHarmPhase[K] -= 1.0;
+                Sum += Tone * Env * NoteGain[K];
+            }
+            const float Sample = Sum * Amplitude * Gain;
+            UiBus.BufL[I] += Sample;
+            UiBus.BufR[I] += Sample;
+            continue;
+        }
 
         // Click-free C1 raised-cosine attack and release around a flat sustain plateau.
         float Env = 1.f;

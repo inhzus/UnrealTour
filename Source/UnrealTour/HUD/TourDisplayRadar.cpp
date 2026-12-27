@@ -90,7 +90,7 @@ namespace
         const FLinearColor& Tint,
         int32 Depth)
     {
-        if (WSlate <= 0.2f || HSlate <= 0.2f || Tint.A <= 0.002f) return;
+        if (Panel.Opacity <= 0.002f || WSlate <= 0.2f || HSlate <= 0.2f || Tint.A <= 0.002f) return;
         const FSlateRoundedBoxBrush* Brush = GetTaperedBrush(TopRadiusSlate, BottomRadiusSlate);
         if (!Brush) return;
         FSlateDrawElement::MakeRotatedBox(
@@ -102,7 +102,7 @@ namespace
             AngleRad,
             TOptional<FVector2f>(),
             FSlateDrawElement::RelativeToElement,
-            Tint);
+            Panel.ModColor(Tint));
     }
 
     // Draw a smooth circular arc polyline via native antialiased Slate MakeLines.

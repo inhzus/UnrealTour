@@ -140,8 +140,9 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     const auto Down = [PC, Live](FKey Key) { return Live && PC->IsInputKeyDown(Key) ? 1.f : 0.f; };
     const auto Axis = [PC, Live](FKey Key) { return Live ? PC->GetInputAnalogKeyState(Key) : 0.f; };
 
+    const bool bFinishAutoCam = FinishPresentation.IsAutoCooldownActive() && (FinishPresentation.CameraSweepAlpha > 1.e-4f);
     FTourLookInput Look;
-    if (Live && !bInspect)
+    if (Live && !bInspect && !bFinishAutoCam)
     {
         using EGlance = FTourLookInput::EGlance;
         if (Down(EKeys::C) || Down(EKeys::Gamepad_RightThumbstick)) Look.Glance = EGlance::Rear;
@@ -149,7 +150,7 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
         else if (Down(EKeys::E)) Look.Glance = EGlance::Right;
         Look.Stick = FVector2D(Axis(EKeys::Gamepad_RightX), Axis(EKeys::Gamepad_RightY));
     }
-    const bool CanOrbit = !bInspect && (Live || IsInteractiveAutoDrive());
+    const bool CanOrbit = !bInspect && !bFinishAutoCam && (Live || IsInteractiveAutoDrive());
     if (CanOrbit && PC->IsInputKeyDown(EKeys::RightMouseButton) && PC->PlayerInput)
     {
         Look.bDragging = true;
@@ -187,8 +188,13 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     CamContext.HeightOffsetCm = Settings.HeightOffsetCm;
     CamContext.FovOffsetDeg = Settings.FovOffsetDeg;
     CamContext.RoadGrade = SignedRoadGrade;
+    CamContext.FinishSweepAlpha = double(FinishPresentation.CameraSweepAlpha);
+    CamContext.FinishOrbitDeg = double(FinishPresentation.CameraOrbitDeg);
+    CamContext.FinishExtraArmCm = TourRace::FinishConstants::CameraExtraArmCm;
+    CamContext.FinishExtraHeightCm = TourRace::FinishConstants::CameraExtraHeightCm;
+    CamContext.FinishTargetFovDeg = TourRace::FinishConstants::CameraTargetFovDeg;
     Chase.Update(Dt, FocusVel, FocusYaw, FocusYawRateDeg, FocusKerb, Look, CamContext);
-    if (CanOrbit && !bStraight && Chase.IsOrbiting())
+    if (!bStraight && ((CanOrbit && Chase.IsOrbiting()) || Chase.IsFinishSweepActive()))
         TourModeCameraInternal::ClearFence(Chase, Route, FocusEdge, FocusPos, FocusYaw);
     if (Chase.bGlanceCut && PC->PlayerCameraManager)
         PC->PlayerCameraManager->SetGameCameraCutThisFrame();

@@ -938,6 +938,16 @@ void ATourDriver::PublishFocusedAudio()
         }
     }
 
+    // Post-finish choreography audio ducking & warm 1st-order LPF on vehicle buses 0..6.
+    // UIAndRaceSignals (bus 7) stays strictly at 1.0 so finish chimes cut cleanly through.
+    const float DuckGain = FMath::Clamp(FinishPresentation.AudioDuckGain, 0.f, 1.f);
+    for (int32 BusIdx = 0; BusIdx < static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals); ++BusIdx)
+    {
+        Sound.BusTrim[BusIdx] = DuckGain;
+    }
+    Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)] = 1.f;
+    Sound.VehicleLpfAlpha = FMath::Clamp(FinishPresentation.AudioLpfAlpha, 0.f, 1.f);
+
     LastAudioFocusCarIndex = FocusCarIndex;
     LastAudioRpm = Sound.Rpm;
     if (DriveSound) DriveSound->Publish(Sound);

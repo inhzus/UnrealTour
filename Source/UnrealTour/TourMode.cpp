@@ -731,6 +731,9 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
     }
     if (!bParticipantCar)
     {
+        ReplayFinishHook = nullptr;
+        FinishPresentation.Reset();
+        QualifyingPbBanner.Reset();
         SetMenuSlateNavigationSuppressed(false);
         SetDrivePauseWorldState(false);
         PauseMenu.Close();
@@ -826,17 +829,11 @@ void ATourDriver::ReturnToGrid()
     bHasPrevStewardPos2D = false;
     bCarFinishedRace = false;
     CarRawFinishTimeS = 0.0;
+    PostFinishElapsedS = 0.0;
     if (!bParticipantCar)
     {
-        bFinalLapTriggered = false;
-        FinalLapBannerRemainingS = 0.0;
-        RaceFinishPhase = TourRace::ERaceFinishPhase::Racing;
-        CheckeredBannerElapsedS = 0.0;
-        CheckeredBannerRank = 1;
-        FinalResults.Reset();
+        ResetFinishPresentationState(/*bRestoreCameraView=*/true);
         LeaderTimingHistory.Reset();
-        RaceResultsFocusIndex = 0;
-        RaceResultsGamepadNav.Reset();
     }
     Chase.Reset();
     Cue = {};
@@ -1292,6 +1289,7 @@ void ATourDriver::UpdateProximityRadar(float Dt)
         && !IsSettingsOpen()
         && !IsPauseMenuOpen()
         && !IsRaceResultsOpen()
+        && (!IsFinishSequenceActive() || IsManualCooldownActive())
         && !bInspect
         && (Route.Length > 0.0)
         && IsMultiCarSession();

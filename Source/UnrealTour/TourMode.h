@@ -18,6 +18,8 @@
 #include "TourRacingDriver.h"
 #include "TourRaceRules.h"
 #include "TourRaceSession.h"
+#include "TourFinishSequence.h"
+#include "TourReplayHook.h"
 #include "TourManual.h"
 #include "TourSettings.h"
 #include "Rendering/TourPerfOverlay.h"
@@ -275,8 +277,14 @@ public:
     bool IsFinalLapActive() const { return SessionOwner ? SessionOwner->bFinalLapTriggered : bFinalLapTriggered; }
     double GetFinalLapBannerRemainingS() const { return SessionOwner ? SessionOwner->FinalLapBannerRemainingS : FinalLapBannerRemainingS; }
     TourRace::ERaceFinishPhase GetRaceFinishPhase() const { return SessionOwner ? SessionOwner->RaceFinishPhase : RaceFinishPhase; }
-    bool IsCheckeredBannerActive() const { return GetRaceFinishPhase() == TourRace::ERaceFinishPhase::CheckeredBanner; }
-    bool IsRaceResultsOpen() const { return GetRaceFinishPhase() == TourRace::ERaceFinishPhase::ResultsOverlay; }
+    const TourRace::FFinishPresentationState& GetFinishPresentation() const { return SessionOwner ? SessionOwner->FinishPresentation : FinishPresentation; }
+    const TourRace::FQualifyingPbBannerState& GetQualifyingPbBanner() const { return SessionOwner ? SessionOwner->QualifyingPbBanner : QualifyingPbBanner; }
+    bool IsFinishSequenceActive() const { return GetFinishPresentation().IsActive(); }
+    bool IsManualCooldownActive() const { return GetFinishPresentation().IsManualCooldown(); }
+    bool IsCheckeredBannerActive() const { return GetFinishPresentation().IsCheckeredBannerActive(); }
+    bool IsRaceResultsOpen() const { return GetFinishPresentation().IsResultsOpen(); }
+    bool IsRaceResultsInteractive() const { return GetFinishPresentation().IsResultsInteractive(); }
+    bool ShouldRunInteractiveFinishSequence() const;
     double GetCheckeredBannerElapsedS() const { return SessionOwner ? SessionOwner->CheckeredBannerElapsedS : CheckeredBannerElapsedS; }
     int32 GetCheckeredBannerRank() const { return SessionOwner ? SessionOwner->CheckeredBannerRank : CheckeredBannerRank; }
     const TArray<TourRace::FCarRaceResult>& GetFinalResults() const { return SessionOwner ? SessionOwner->FinalResults : FinalResults; }
@@ -286,6 +294,12 @@ public:
     void HandleRaceResultsInput(APlayerController* PC, float Dt);
     bool HasCarFinishedRace() const { return bCarFinishedRace; }
     double GetCarRawFinishTimeS() const { return CarRawFinishTimeS; }
+    // Future Replay Recording Hook (Option C: read-only zero-allocation snapshot + optional observer).
+    void RegisterReplayFinishHook(TourReplay::ITourReplayFinishHook* Hook) { ReplayFinishHook = Hook; }
+    const TourReplay::FTourFinishReplaySnapshot& GetFinishReplaySnapshot() const
+    {
+        return SessionOwner ? SessionOwner->FinishReplaySnapshot : FinishReplaySnapshot;
+    }
 
     // --- Standing Start 5-Red-Lights Sequence (RFC-StandingStart-FiveRedLights) ---
     const TourStart::FTourStartSequenceState& GetStartSequence() const
@@ -470,6 +484,9 @@ private:
     void UpdateRaceSession(float Dt);
     void UpdateRaceFinishState(float Dt);
     void OpenRaceResultsOverlay();
+    void ResetFinishPresentationState(bool bRestoreCameraView);
+    void EmitFinishReplayEvent(TourReplay::EFinishReplayEventKind Kind, int32 CarIndex, int32 Rank, double RawFinishTimeS, double SpeedKph);
+    void RecordFinishReplayPoseSample();
     void TickParticipantCar(float Dt);
     void CheckMultiCarCompletion();
     void InitDriveAudio();                                                   // Mode/TourModeAudio.cpp
@@ -554,6 +571,13 @@ private:
     bool bFinalLapTriggered = false;
     double FinalLapBannerRemainingS = 0.0;
     TourRace::ERaceFinishPhase RaceFinishPhase = TourRace::ERaceFinishPhase::Racing;
+    TourRace::FFinishPresentationState FinishPresentation;
+    TourRace::FQualifyingPbBannerState QualifyingPbBanner;
+    TourReplay::FTourFinishReplaySnapshot FinishReplaySnapshot;
+    TourReplay::ITourReplayFinishHook* ReplayFinishHook = nullptr;
+    FTourChaseCamera::EView SavedPreFinishCameraView = FTourChaseCamera::EView::Close;
+    bool bHasSavedPreFinishCameraView = false;
+    bool bPendingFinishSkip = false;
     double CheckeredBannerElapsedS = 0.0;
     int32 CheckeredBannerRank = 1;
     TArray<TourRace::FCarRaceResult> FinalResults;
@@ -564,6 +588,7 @@ private:
     bool bHasPrevStewardPos2D = false;
     bool bCarFinishedRace = false;
     double CarRawFinishTimeS = 0.0;
+    double PostFinishElapsedS = 0.0;
     int32 FocusCarIndex = 0;
     TourRace::FDriverIdentity DriverIdentity;
     TourRace::FGridSlotSpec ActiveGridSlot;

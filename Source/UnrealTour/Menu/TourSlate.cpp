@@ -232,6 +232,10 @@ namespace TourSlateInternal
         bool bBrakeCue = false;
         bool bFinalLap = false;
         bool bCheckered = false;
+        uint8 FinishPhase = 0;
+        bool bFinishAnimActive = false;
+        bool bQualiPbActive = false;
+        bool bLeaderFinishedBanner = false;
         bool bRecoverPrompt = false;
         int32 StandingsCount = 0;
 
@@ -271,6 +275,11 @@ namespace TourSlateInternal
             S.bBrakeCue = Driver.bShowCue && Driver.Cue.bBrake;
             S.bFinalLap = Driver.IsFinalLapActive() && (Driver.GetFinalLapBannerRemainingS() > 0.0);
             S.bCheckered = Driver.IsCheckeredBannerActive();
+            const auto& Finish = Driver.GetFinishPresentation();
+            S.FinishPhase = static_cast<uint8>(Finish.Phase);
+            S.bFinishAnimActive = Finish.bAnimating;
+            S.bQualiPbActive = Driver.GetQualifyingPbBanner().bActive;
+            S.bLeaderFinishedBanner = Finish.bLeaderFinishedBannerActive;
             S.bRecoverPrompt = Driver.IsTrackRecoveryPromptVisible();
             S.StandingsCount = Driver.GetStandings().Num();
             return S;
@@ -301,6 +310,10 @@ namespace TourSlateInternal
                 bBrakeCue == O.bBrakeCue &&
                 bFinalLap == O.bFinalLap &&
                 bCheckered == O.bCheckered &&
+                FinishPhase == O.FinishPhase &&
+                bFinishAnimActive == O.bFinishAnimActive &&
+                bQualiPbActive == O.bQualiPbActive &&
+                bLeaderFinishedBanner == O.bLeaderFinishedBanner &&
                 bRecoverPrompt == O.bRecoverPrompt &&
                 StandingsCount == O.StandingsCount;
         }
@@ -385,11 +398,12 @@ public:
             // or during automation tests).
             const TourSlateInternal::FSlateHudSnapshot CurHud = TourSlateInternal::FSlateHudSnapshot::Capture(Driver, CanvasSize);
             const bool bDiscreteChanged = !bHasHudSnapshot || !CurHud.Equals(LastHudSnapshot);
+            const bool bNeedAnimRepaint = CurHud.bFinishAnimActive || CurHud.bQualiPbActive || CurHud.bLeaderFinishedBanner;
             if (bDiscreteChanged)
             {
                 bDirty = true;
             }
-            else if (!bDirty && !CurHud.bPauseOpen && !CurHud.bResultsOpen)
+            else if (!bDirty && (bNeedAnimRepaint || (!CurHud.bPauseOpen && !CurHud.bResultsOpen)))
             {
                 constexpr double HudRepaintIntervalS = 1.0 / 60.0;
                 const double NowS = FPlatformTime::Seconds();
@@ -443,7 +457,15 @@ public:
         const TourUI::FPanel P{Geo,List,Z};
         if (Page==4)
         {
-            if (!Car->bInspect && Car->Route.Length>0.) P.Broadcast(*Car);
+            if (!Car->bInspect && Car->Route.Length>0.)
+            {
+                const float DrivingAlpha = Car->GetFinishPresentation().DrivingHudAlpha;
+                if (DrivingAlpha > 0.01f)
+                {
+                    P.WithOpacityOffset(DrivingAlpha).Broadcast(*Car);
+                }
+                P.DrawFinishOverlays(*Car);
+            }
             if (Car->IsRaceResultsOpen()) TourRaceResults::Draw(P, *Car);
             else if (Car->IsPauseMenuOpen()) P.PauseMenu(*Car);
         }
@@ -581,20 +603,23 @@ void ATourDisplay::DrawHUD()
     {
         if (Car->IsRaceResultsOpen())
         {
-            if (Pointer)
+            if (Car->IsRaceResultsInteractive())
             {
-                const V P=(V(MX,MY)-Offset)/S;
-                TourRaceResults::UpdatePointerHover(*Car, float(P.X), float(P.Y));
-                if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+                if (Pointer)
                 {
-                    TourRaceResults::HandlePointerClick(*Car, float(P.X), float(P.Y));
+                    const V P=(V(MX,MY)-Offset)/S;
+                    TourRaceResults::UpdatePointerHover(*Car, float(P.X), float(P.Y));
+                    if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+                    {
+                        TourRaceResults::HandlePointerClick(*Car, float(P.X), float(P.Y));
+                    }
                 }
-            }
-            for (int32 I=0;I<TourRaceResults::ButtonCount;++I)
-            {
-                const TourRaceResults::EButton Btn = TourRaceResults::EButton(I);
-                const FTourHudRect R = TourRaceResults::ComputeButtonRectSlate(Btn);
-                AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourRaceResults::ButtonHitBoxName(Btn),true);
+                for (int32 I=0;I<TourRaceResults::ButtonCount;++I)
+                {
+                    const TourRaceResults::EButton Btn = TourRaceResults::EButton(I);
+                    const FTourHudRect R = TourRaceResults::ComputeButtonRectSlate(Btn);
+                    AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourRaceResults::ButtonHitBoxName(Btn),true);
+                }
             }
             return;
         }

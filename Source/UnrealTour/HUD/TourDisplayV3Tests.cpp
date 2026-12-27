@@ -32,18 +32,18 @@ bool FTourDisplayV3LayoutTest::RunTest(const FString&)
     using TourSettings::EPerfOverlayMode;
     using TourStart::ETourStartPhase;
 
-    // 1. Exact unified bottom glass parent (576, 927, 768, 126 @ 1080p) and 3-wing decomposition.
+    // 1. Exact unified bottom instrument strip (500, 904, 920, 152 @ 1080p) and 3-wing decomposition.
     const FTourHudStripRect R = ComputeInstrumentStripRect(SafeFrameW, SafeFrameH, true, false, false, false);
     TestTrue(TEXT("Bottom strip visible in-race"), R.bVisible);
-    TestTrue(TEXT("Normalized X == 576/1920"), FMath::IsNearlyEqual(R.X / SafeFrameW, 576.f / 1920.f, 1.e-5f));
-    TestTrue(TEXT("Normalized Y == 927/1080"), FMath::IsNearlyEqual(R.Y / SafeFrameH, 927.f / 1080.f, 1.e-5f));
-    TestTrue(TEXT("Normalized W == 768/1920"), FMath::IsNearlyEqual(R.W / SafeFrameW, 768.f / 1920.f, 1.e-5f));
-    TestTrue(TEXT("Normalized H == 126/1080"), FMath::IsNearlyEqual(R.H / SafeFrameH, 126.f / 1080.f, 1.e-5f));
-    TestTrue(TEXT("Normalized BottomMargin == 27/1080"),
-        FMath::IsNearlyEqual((SafeFrameH - (R.Y + R.H)) / SafeFrameH, 27.f / 1080.f, 1.e-5f));
+    TestTrue(TEXT("Normalized X == 500/1920"), FMath::IsNearlyEqual(R.X / SafeFrameW, 500.f / 1920.f, 1.e-5f));
+    TestTrue(TEXT("Normalized Y == 904/1080"), FMath::IsNearlyEqual(R.Y / SafeFrameH, 904.f / 1080.f, 1.e-5f));
+    TestTrue(TEXT("Normalized W == 920/1920"), FMath::IsNearlyEqual(R.W / SafeFrameW, 920.f / 1920.f, 1.e-5f));
+    TestTrue(TEXT("Normalized H == 152/1080"), FMath::IsNearlyEqual(R.H / SafeFrameH, 152.f / 1080.f, 1.e-5f));
+    TestTrue(TEXT("Normalized BottomMargin == 24/1080"),
+        FMath::IsNearlyEqual((SafeFrameH - (R.Y + R.H)) / SafeFrameH, 24.f / 1080.f, 1.e-5f));
     TestTrue(TEXT("Left/Right symmetric around screen midline"),
         FMath::IsNearlyEqual(R.X + R.W * 0.5f, SafeFrameW * 0.5f, 1.e-4f));
-    TestTrue(TEXT("Three wings tile strip exactly (200 + 368 + 200 = 768)"),
+    TestTrue(TEXT("Three wings tile strip exactly (232 + 456 + 232 = 920)"),
         FMath::IsNearlyEqual(R.LeftWingW + R.CenterClusterW + R.RightWingW, R.W, 1.e-4f) &&
         FMath::IsNearlyEqual(R.CenterClusterX, R.LeftWingX + R.LeftWingW, 1.e-4f) &&
         FMath::IsNearlyEqual(R.RightWingX, R.CenterClusterX + R.CenterClusterW, 1.e-4f));
@@ -89,32 +89,32 @@ bool FTourDisplayV3LayoutTest::RunTest(const FString&)
     {
         const float K = C.Scale;
         VerifyPhysical(*FString::Printf(TEXT("%s Order8"), C.Name),
-            Order8.X, Order8.Y, Order8.W, Order8.H, C.ResX, C.ResY, 36.f*K, 36.f*K, 258.f*K, 324.f*K);
+            Order8.X, Order8.Y, Order8.W, Order8.H, C.ResX, C.ResY, 32.f*K, 32.f*K, 268.f*K, 349.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s Footer8"), C.Name),
-            Footer8.X, Footer8.Y, Footer8.W, Footer8.H, C.ResX, C.ResY, 36.f*K, 366.f*K, 258.f*K, 42.f*K);
+            Footer8.X, Footer8.Y, Footer8.W, Footer8.H, C.ResX, C.ResY, 32.f*K, 381.f*K, 268.f*K, 40.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s PerfCompactDrive"), C.Name),
-            PerfDriveCompact.X, PerfDriveCompact.Y, PerfDriveCompact.W, PerfDriveCompact.H, C.ResX, C.ResY, 36.f*K, 366.f*K, 258.f*K, 36.f*K);
+            PerfDriveCompact.X, PerfDriveCompact.Y, PerfDriveCompact.W, PerfDriveCompact.H, C.ResX, C.ResY, 32.f*K, 381.f*K, 268.f*K, 32.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s PerfDetailedDrive"), C.Name),
-            PerfDriveDet.X, PerfDriveDet.Y, PerfDriveDet.W, PerfDriveDet.H, C.ResX, C.ResY, 36.f*K, 366.f*K, 258.f*K, 96.f*K);
+            PerfDriveDet.X, PerfDriveDet.Y, PerfDriveDet.W, PerfDriveDet.H, C.ResX, C.ResY, 32.f*K, 381.f*K, 268.f*K, 96.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s PerfAfterFooter"), C.Name),
-            PerfAfterFooter.X, PerfAfterFooter.Y, PerfAfterFooter.W, PerfAfterFooter.H, C.ResX, C.ResY, 36.f*K, 414.f*K, 258.f*K, 96.f*K);
+            PerfAfterFooter.X, PerfAfterFooter.Y, PerfAfterFooter.W, PerfAfterFooter.H, C.ResX, C.ResY, 32.f*K, 421.f*K, 268.f*K, 96.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s PerfAlone"), C.Name),
-            PerfAlone.X, PerfAlone.Y, PerfAlone.W, PerfAlone.H, C.ResX, C.ResY, 36.f*K, 36.f*K, 258.f*K, 96.f*K);
+            PerfAlone.X, PerfAlone.Y, PerfAlone.W, PerfAlone.H, C.ResX, C.ResY, 32.f*K, 32.f*K, 268.f*K, 96.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s Timing"), C.Name),
-            TimingX, TimingY, TimingW, TimingH, C.ResX, C.ResY, 1536.f*K, 36.f*K, 348.f*K, 114.f*K);
+            TimingX, TimingY, TimingW, TimingH, C.ResX, C.ResY, 1528.f*K, 32.f*K, 360.f*K, 136.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s Minimap"), C.Name),
-            MinimapX, MinimapY, MinimapW, MinimapH, C.ResX, C.ResY, 1596.f*K, 162.f*K, 288.f*K, 198.f*K);
+            MinimapX, MinimapY, MinimapW, MinimapH, C.ResX, C.ResY, 1528.f*K, 168.f*K, 360.f*K, 200.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s StartLights"), C.Name),
-            Lights.X, Lights.Y, Lights.W, Lights.H, C.ResX, C.ResY, 750.f*K, 36.f*K, 420.f*K, 96.f*K);
+            Lights.X, Lights.Y, Lights.W, Lights.H, C.ResX, C.ResY, 750.f*K, 32.f*K, 420.f*K, 96.f*K);
         VerifyPhysical(*FString::Printf(TEXT("%s Alert"), C.Name),
-            AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH, C.ResX, C.ResY, 816.f*K, 144.f*K, 288.f*K, 42.f*K);
-        VerifyPhysical(*FString::Printf(TEXT("%s BottomGlass"), C.Name),
-            R.X, R.Y, R.W, R.H, C.ResX, C.ResY, 576.f*K, 927.f*K, 768.f*K, 126.f*K);
+            AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH, C.ResX, C.ResY, 770.f*K, 70.f*K, 380.f*K, 56.f*K);
+        VerifyPhysical(*FString::Printf(TEXT("%s BottomStrip"), C.Name),
+            R.X, R.Y, R.W, R.H, C.ResX, C.ResY, 500.f*K, 904.f*K, 920.f*K, 152.f*K);
     }
 
-    // 16:10 and Ultrawide centered letterbox/pillarbox scaling checks.
-    VerifyPhysical(TEXT("16:10 BottomGlass"), R.X, R.Y, R.W, R.H, 1920.f, 1200.f, 576.f, 987.f, 768.f, 126.f);
-    VerifyPhysical(TEXT("Ultrawide BottomGlass"), R.X, R.Y, R.W, R.H, 2560.f, 1080.f, 896.f, 927.f, 768.f, 126.f);
+    // 16:10 and Ultrawide centered letterbox/pillarbox scaling checks (global center preserved).
+    VerifyPhysical(TEXT("16:10 BottomStrip"), R.X, R.Y, R.W, R.H, 1920.f, 1200.f, 500.f, 964.f, 920.f, 152.f);
+    VerifyPhysical(TEXT("Ultrawide BottomStrip"), R.X, R.Y, R.W, R.H, 2560.f, 1080.f, 820.f, 904.f, 920.f, 152.f);
 
     // 3. Visibility gating (hidden when HUD off, Menu, Settings, Inspect; solo omits Order header & table).
     TestFalse(TEXT("Strip hidden when HUD off"), ComputeInstrumentStripRect(SafeFrameW, SafeFrameH, false, false, false, false).bVisible);
@@ -132,42 +132,64 @@ bool FTourDisplayV3LayoutTest::RunTest(const FString&)
     ComputeOrderWindow(12, 11, StartIdx, DisplayCount);
     TestTrue(TEXT("12 cars focus P12 -> [4..11]"), StartIdx == 4 && DisplayCount == 8);
 
-    // 5. Pairwise zero-overlap verification across ALL simultaneously visible unified HUD regions.
-    const FV3Rect2F AllWidgets[] = {
+    // 5. Pairwise zero-overlap verification across ALL simultaneously visible unified HUD regions
+    //    (Active racing: AlertSlot visible & StartLights hidden; Standing Start: StartLights visible & AlertSlot suppressed).
+    const FV3Rect2F ActiveWidgets[] = {
         {TEXT("Order8Car"),       Order8.X, Order8.Y, Order8.W, Order8.H},
         {TEXT("LeftFooter"),      Footer8.X, Footer8.Y, Footer8.W, Footer8.H},
         {TEXT("PerfDetailed"),    PerfAfterFooter.X, PerfAfterFooter.Y, PerfAfterFooter.W, PerfAfterFooter.H},
-        {TEXT("StartLights"),     Lights.X, Lights.Y, Lights.W, Lights.H},
         {TEXT("AlertSlot"),       AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH},
         {TEXT("Timing"),          TimingX, TimingY, TimingW, TimingH},
         {TEXT("Minimap"),         MinimapX, MinimapY, MinimapW, MinimapH},
         {TEXT("BottomCluster"),   R.X, R.Y, R.W, R.H},
     };
-    for (int32 A = 0; A < UE_ARRAY_COUNT(AllWidgets); ++A)
+    for (int32 A = 0; A < UE_ARRAY_COUNT(ActiveWidgets); ++A)
     {
-        TestTrue(*FString::Printf(TEXT("Widget %s inside 1600x900 safe frame"), AllWidgets[A].Name),
-            AllWidgets[A].X >= 0.f && AllWidgets[A].Y >= 0.f &&
-            AllWidgets[A].X + AllWidgets[A].W <= SafeFrameW &&
-            AllWidgets[A].Y + AllWidgets[A].H <= SafeFrameH);
-        for (int32 B = A + 1; B < UE_ARRAY_COUNT(AllWidgets); ++B)
+        TestTrue(*FString::Printf(TEXT("Widget %s inside 1600x900 safe frame"), ActiveWidgets[A].Name),
+            ActiveWidgets[A].X >= 0.f && ActiveWidgets[A].Y >= 0.f &&
+            ActiveWidgets[A].X + ActiveWidgets[A].W <= SafeFrameW &&
+            ActiveWidgets[A].Y + ActiveWidgets[A].H <= SafeFrameH);
+        for (int32 B = A + 1; B < UE_ARRAY_COUNT(ActiveWidgets); ++B)
         {
-            TestFalse(*FString::Printf(TEXT("Zero overlap: %s vs %s"), AllWidgets[A].Name, AllWidgets[B].Name),
-                AllWidgets[A].Intersects(AllWidgets[B]));
+            TestFalse(*FString::Printf(TEXT("Zero overlap (active): %s vs %s"), ActiveWidgets[A].Name, ActiveWidgets[B].Name),
+                ActiveWidgets[A].Intersects(ActiveWidgets[B]));
+        }
+    }
+    const FV3Rect2F StartWidgets[] = {
+        {TEXT("Order8Car"),       Order8.X, Order8.Y, Order8.W, Order8.H},
+        {TEXT("LeftFooter"),      Footer8.X, Footer8.Y, Footer8.W, Footer8.H},
+        {TEXT("PerfDetailed"),    PerfAfterFooter.X, PerfAfterFooter.Y, PerfAfterFooter.W, PerfAfterFooter.H},
+        {TEXT("StartLights"),     Lights.X, Lights.Y, Lights.W, Lights.H},
+        {TEXT("Timing"),          TimingX, TimingY, TimingW, TimingH},
+        {TEXT("Minimap"),         MinimapX, MinimapY, MinimapW, MinimapH},
+        {TEXT("BottomCluster"),   R.X, R.Y, R.W, R.H},
+    };
+    for (int32 A = 0; A < UE_ARRAY_COUNT(StartWidgets); ++A)
+    {
+        for (int32 B = A + 1; B < UE_ARRAY_COUNT(StartWidgets); ++B)
+        {
+            TestFalse(*FString::Printf(TEXT("Zero overlap (start): %s vs %s"), StartWidgets[A].Name, StartWidgets[B].Name),
+                StartWidgets[A].Intersects(StartWidgets[B]));
         }
     }
 
-    // 6. Spec clearance proof & Spectate footer hitbox tiling (no floating SpectateBar/DriveBar/WarningsBox).
-    TestTrue(TEXT("Gantry to Alert has exact 12 design px clearance"),
-        FMath::IsNearlyEqual((AlertBannerY - (Lights.Y + Lights.H)) / DesignToSlate, 12.f, 0.01f));
-    TestTrue(TEXT("Timing to Minimap has exact 12 design px clearance"),
-        FMath::IsNearlyEqual((MinimapY - (TimingY + TimingH)) / DesignToSlate, 12.f, 0.01f));
-    TestTrue(TEXT("Left rail ends by design x=294 and y=510"),
-        FMath::IsNearlyEqual((Order8.X + Order8.W) / DesignToSlate, 294.f, 0.01f) &&
-        FMath::IsNearlyEqual((PerfAfterFooter.Y + PerfAfterFooter.H) / DesignToSlate, 510.f, 0.01f));
-    TestTrue(TEXT("Entire y=510..927 design band remains clear"),
-        (PerfAfterFooter.Y + PerfAfterFooter.H) / DesignToSlate <= 510.01f &&
-        R.Y / DesignToSlate >= 926.99f);
-    TestTrue(TEXT("Spectate Prev+Exit+Next tile left footer width exactly (48+162+48=258)"),
+    // 6. Spec clearance proof, combined 360x336 right panel, StartLights exclusion & Spectate footer tiling.
+    TestFalse(TEXT("StartLights suppresses AlertBanner"),
+        ComputeAlertBannerRect(true, true, true, false, false, false, false, false).bVisible);
+    TestTrue(TEXT("Combined Right Panel is exact 360 x 336 at (1528, 32) with flush Timing (136) + Minimap (200)"),
+        FMath::IsNearlyEqual(TimingDesignX, 1528.f, 0.01f) &&
+        FMath::IsNearlyEqual(TimingDesignY, 32.f, 0.01f) &&
+        FMath::IsNearlyEqual(TimingDesignW, 360.f, 0.01f) &&
+        FMath::IsNearlyEqual(MinimapDesignX, 1528.f, 0.01f) &&
+        FMath::IsNearlyEqual(MinimapDesignY, TimingDesignY + TimingDesignH, 0.01f) &&
+        FMath::IsNearlyEqual(TimingDesignH + MinimapDesignH, 336.f, 0.01f));
+    TestTrue(TEXT("Left rail ends by design x=300 and y=517"),
+        FMath::IsNearlyEqual((Order8.X + Order8.W) / DesignToSlate, 300.f, 0.01f) &&
+        FMath::IsNearlyEqual((PerfAfterFooter.Y + PerfAfterFooter.H) / DesignToSlate, 517.f, 0.01f));
+    TestTrue(TEXT("Entire y=517..904 design band remains clear"),
+        (PerfAfterFooter.Y + PerfAfterFooter.H) / DesignToSlate <= 517.01f &&
+        R.Y / DesignToSlate >= 903.99f);
+    TestTrue(TEXT("Spectate Prev+Exit+Next tile left footer width exactly (48+172+48=268)"),
         FMath::IsNearlyEqual(SpectatePrevW + SpectateExitW + SpectateNextW, LeftRailW, 1.e-4f));
 
     return true;
@@ -560,11 +582,11 @@ bool FTourDisplayV3AssistsTelemetryTest::RunTest(const FString&)
             V.bShowTv && V.bShowEsp && V.bEspActive && V.bShowLc &&
             V.EspText == TEXT("ESP") && V.LcText == TEXT("LC") && V.TvText == TEXT("TV 10"));
 
-        // Include top RPM/power bar, v4 cue bed (210,20,348,40), and EV combined top row (438,68,120,22)
-        // to prove total zero-overlap inside Center Instruments (776..1144, 927..1053).
-        const FAssistHudRect RpmRail{796.f, 935.f, 328.f, 7.f, true};
-        const FAssistHudRect CueBed{786.f, 947.f, 348.f, 40.f, true};
-        const FAssistHudRect EvTopRow{1014.f, 995.f, 120.f, 22.f, true};
+        // Include top RPM/power bar, cue bed (248, 26, 424, 40), and EV combined top row (524, 78, 148, 28)
+        // to prove total zero-overlap inside Center Instruments (732..1188, 904..1056).
+        const FAssistHudRect RpmRail{751.f, 916.f, 417.f, 7.f, true};
+        const FAssistHudRect CueBed{748.f, 930.f, 424.f, 40.f, true};
+        const FAssistHudRect EvTopRow{1024.f, 982.f, 148.f, 28.f, true};
         struct FNamedRect { const TCHAR* Name; FAssistHudRect R; };
         const FNamedRect Elements[] = {
             {TEXT("RpmRail"),   RpmRail},
@@ -581,12 +603,12 @@ bool FTourDisplayV3AssistsTelemetryTest::RunTest(const FString&)
             {TEXT("SpeedUnit"), V.SpeedUnitRect},
         };
 
-        // Every element strictly within Center Instruments (776, 927, 368, 126) AND unified 768x126 bottom strip (576, 927, 768, 126).
+        // Every element strictly within Center Instruments (732, 904, 456, 152) AND unified 920x152 bottom strip (500, 904, 920, 152).
         for (int32 A = 0; A < UE_ARRAY_COUNT(Elements); ++A)
         {
-            TestTrue(*FString::Printf(TEXT("%s inside Center Instruments (776..1144, 927..1053)"), Elements[A].Name),
-                Elements[A].R.Inside(776.f, 927.f, 368.f, 126.f));
-            TestTrue(*FString::Printf(TEXT("%s inside Unified Bottom Strip (576..1344, 927..1053)"), Elements[A].Name),
+            TestTrue(*FString::Printf(TEXT("%s inside Center Instruments (732..1188, 904..1056)"), Elements[A].Name),
+                Elements[A].R.Inside(732.f, 904.f, 456.f, 152.f));
+            TestTrue(*FString::Printf(TEXT("%s inside Unified Bottom Strip (500..1420, 904..1056)"), Elements[A].Name),
                 Elements[A].R.Inside(StripDesignX, StripDesignY, StripDesignW, StripDesignH));
             for (int32 B = A + 1; B < UE_ARRAY_COUNT(Elements); ++B)
             {
@@ -1002,10 +1024,10 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
                 Badge.ModelLabel, FString(ExpectedLabels[I]));
             TestEqual(*FString::Printf(TEXT("%s Vehicle %d ShortTag stays authentic English"), LangTag, I),
                 Badge.ShortTag, FString(ExpectedTags[I]));
-            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge preserves +20 px chase clearance (Y >= 927)"), LangTag, I),
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge preserves bottom strip top bound (Y >= 904)"), LangTag, I),
                 Badge.BadgeRect.Y >= StripDesignY);
-            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge inside Center Instruments"), LangTag, I),
-                Badge.BadgeRect.Inside(776.f, 927.f, 368.f, 126.f));
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge inside Center Instruments (732..1188, 904..1056)"), LangTag, I),
+                Badge.BadgeRect.Inside(732.f, 904.f, 456.f, 152.f));
 
             // Verify zero overlap with RPM rail, SOC/RPM/kW, and all Assist/Gear/Speed elements at 1080p & 4K.
             FTourTelemetry Tel;
@@ -1021,7 +1043,7 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
             Tel.EscLevel = 0.35;
             Tel.bLaunchControlActive = true;
             const FAssistTelemetryView Assists = EvaluateAssistTelemetryView(Tel, bIsGT3);
-            const FAssistHudRect RpmRail{796.f, 935.f, 328.f, 7.f, true};
+            const FAssistHudRect RpmRail{751.f, 916.f, 417.f, 7.f, true};
 
             const FAssistHudRect Neighbors[] = {
                 RpmRail, Badge.SocRect, Badge.RpmKwRect,
@@ -1302,13 +1324,13 @@ bool FTourDisplayV3RaceLoopWave1BTest::RunTest(const FString&)
             }
         }
 
-        // Timing Card Row 3: Player Penalty Pill (+3.0s / +5.0s, right edge x=1866, width 78) & Qualifying NEXT LAP INVALID.
+        // Timing Card Row 3: Player Penalty Pill (+3.0s / +5.0s, right edge x=1872, width 82) & Qualifying NEXT LAP INVALID.
         const FTourTimingRow3Layout PenRow3 = ComputeTimingRow3Layout(3.0, false, false);
         TestTrue(TEXT("Timing Row 3 shows +3.0s penalty pill"),
             PenRow3.bShowPenalty && !PenRow3.bShowNextLapInvalid && PenRow3.RightBadgeText == TEXT("+3.0s"));
-        TestTrue(TEXT("Timing Row 3 penalty pill right edge == 1866 and width == 78"),
-            FMath::IsNearlyEqual(PenRow3.RightBadgeRect.W, 78.f, 0.01f) &&
-            FMath::IsNearlyEqual(PenRow3.RightBadgeRect.X + PenRow3.RightBadgeRect.W, 1866.f, 0.01f));
+        TestTrue(TEXT("Timing Row 3 penalty pill right edge == 1872 and width == 82"),
+            FMath::IsNearlyEqual(PenRow3.RightBadgeRect.W, 82.f, 0.01f) &&
+            FMath::IsNearlyEqual(PenRow3.RightBadgeRect.X + PenRow3.RightBadgeRect.W, 1872.f, 0.01f));
 
         TourLoc::SetLanguage(ETourLanguage::English);
         const FTourTimingRow3Layout QualiRow3 = ComputeTimingRow3Layout(0.0, true, true);
@@ -1698,15 +1720,15 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         return T;
     };
 
-    // 1. Exact v4 768 x 126 footprint at (576, 927), bottom gap 27, dead-center Speed x=960 across 720p/1080p/4K/16:10/ultrawide.
+    // 1. Exact 920 x 152 footprint at (500, 904), bottom gap 24, dead-center Speed x=960 across 720p/1080p/4K/16:10/ultrawide.
     {
-        TestTrue(TEXT("Preserved 768x126 bounds at (576, 927) with 27px bottom gap"),
-            FMath::IsNearlyEqual(StripDesignX, 576.f, 1.e-4f) &&
-            FMath::IsNearlyEqual(StripDesignY, 927.f, 1.e-4f) &&
-            FMath::IsNearlyEqual(StripDesignW, 768.f, 1.e-4f) &&
-            FMath::IsNearlyEqual(StripDesignH, 126.f, 1.e-4f) &&
-            FMath::IsNearlyEqual(StripDesignBottomMargin, 27.f, 1.e-4f));
-        TestTrue(TEXT("Dead-center Speed anchor == 576 + 384 == 960 (1080p) / 640 (720p) / 1920 (4K)"),
+        TestTrue(TEXT("Full Overhaul 920x152 bounds at (500, 904) with 24px bottom clearance"),
+            FMath::IsNearlyEqual(StripDesignX, 500.f, 1.e-4f) &&
+            FMath::IsNearlyEqual(StripDesignY, 904.f, 1.e-4f) &&
+            FMath::IsNearlyEqual(StripDesignW, 920.f, 1.e-4f) &&
+            FMath::IsNearlyEqual(StripDesignH, 152.f, 1.e-4f) &&
+            FMath::IsNearlyEqual(StripDesignBottomMargin, 24.f, 1.e-4f));
+        TestTrue(TEXT("Dead-center Speed anchor == 500 + 460 == 960 (1080p) / 640 (720p) / 1920 (4K)"),
             FMath::IsNearlyEqual(StripSpeedCenterDesignX, 960.f, 1.e-4f) &&
             FMath::IsNearlyEqual(StripSpeedCenterDesignX * (1280.f / 1920.f), 640.f, 1.e-3f) &&
             FMath::IsNearlyEqual(StripSpeedCenterDesignX * 2.f, 1920.f, 1.e-3f));
@@ -1731,6 +1753,12 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
                     Cue, FMath::IsFinite(Spd) ? FMath::Abs(Spd) : 0.0, M == 2 ? 0.8f : 0.f,
                     0.34, 4.37, Gt3Ratios, 8600.0, A);
                 TestTrue(TEXT("Speed center locked at x=960"), FMath::IsNearlyEqual(V.SpeedAnchorDesignX, 960.f, 1.e-4f));
+                TestTrue(TEXT("Stable 110 / 204 / 110 cue slots inside 424 px cue bed"),
+                    V.bShowCueBed &&
+                    FMath::IsNearlyEqual(V.CueTurnSlotRect.W, 110.f, 0.01f) &&
+                    FMath::IsNearlyEqual(V.CueCenterCellRect.W, 204.f, 0.01f) &&
+                    FMath::IsNearlyEqual(V.CueTargetSlotRect.W, 110.f, 0.01f) &&
+                    FMath::IsNearlyEqual(V.CueBedRect.W, 424.f, 0.01f));
             }
         }
         T.SignedSpeedKph = -25.4;
@@ -1749,39 +1777,53 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestEqual(TEXT("Missing speed renders em-dash"), NanV.SpeedText, FString(TEXT("\u2014")));
     }
 
-    // 2. Exact v4 Color Contract (all 15 sRGB -> FLinearColor values) & instant background switching.
+    // 2. Exact Full Overhaul sRGB -> linear color contract, instant strip state switching,
+    //    and new 6-stop Tyre Thermal Ramp (zero cyan/mint/lime!).
     {
         const FTourHudV4Palette P = GetHudV4Palette();
-        auto CheckLin = [&](const TCHAR* Name, const FLinearColor& C, float R, float G, float B, float A)
+        auto CheckSrgb = [&](const TCHAR* Name, const FLinearColor& Actual, uint8 R, uint8 G, uint8 B, uint8 A = 255)
         {
+            const FLinearColor Exp = FLinearColor::FromSRGBColor(FColor(R, G, B, A));
             TestTrue(Name,
-                FMath::IsNearlyEqual(C.R, R, 1.e-4f) &&
-                FMath::IsNearlyEqual(C.G, G, 1.e-4f) &&
-                FMath::IsNearlyEqual(C.B, B, 1.e-4f) &&
-                FMath::IsNearlyEqual(C.A, A, 1.e-4f));
+                FMath::IsNearlyEqual(Actual.R, Exp.R, 1.e-4f) &&
+                FMath::IsNearlyEqual(Actual.G, Exp.G, 1.e-4f) &&
+                FMath::IsNearlyEqual(Actual.B, Exp.B, 1.e-4f) &&
+                FMath::IsNearlyEqual(Actual.A, Exp.A, 1.e-4f));
         };
-        CheckLin(TEXT("V4 NormalBg (#101820)"),    P.NormalBg,    0.005182f, 0.009134f, 0.014444f, 1.000000f);
-        CheckLin(TEXT("V4 PrepareBg (#92343C)"),   P.PrepareBg,   0.287441f, 0.034340f, 0.045186f, 1.000000f);
-        CheckLin(TEXT("V4 BrakeBg (#570F1B)"),     P.BrakeBg,     0.095307f, 0.004777f, 0.010960f, 1.000000f);
-        CheckLin(TEXT("V4 BrakeCell (#DA2238)"),   P.BrakeCell,   0.701102f, 0.015996f, 0.039546f, 1.000000f);
-        CheckLin(TEXT("V4 Primary (#FFFFFF)"),     P.Primary,     1.000000f, 1.000000f, 1.000000f, 1.000000f);
-        CheckLin(TEXT("V4 Secondary (#CED6DF)"),   P.Secondary,   0.617207f, 0.672443f, 0.737910f, 1.000000f);
-        CheckLin(TEXT("V4 Lime (#CEFA52)"),        P.Lime,        0.617207f, 0.955973f, 0.084376f, 1.000000f);
-        CheckLin(TEXT("V4 Cyan (#60DCFA)"),        P.Cyan,        0.116971f, 0.715694f, 0.955973f, 1.000000f);
-        CheckLin(TEXT("V4 Amber (#FFC15B)"),       P.Amber,       1.000000f, 0.533276f, 0.104616f, 1.000000f);
-        CheckLin(TEXT("V4 Red (#FF525C)"),         P.Red,         1.000000f, 0.084376f, 0.107023f, 1.000000f);
-        CheckLin(TEXT("V4 Green (#45E3AF)"),       P.Green,       0.059511f, 0.768151f, 0.428690f, 1.000000f);
-        CheckLin(TEXT("V4 AbsActiveBg (#875218)"), P.AbsActiveBg, 0.242281f, 0.084376f, 0.009134f, 1.000000f);
-        CheckLin(TEXT("V4 RuleTrack (#FFFFFF38)"), P.RuleTrack,   1.000000f, 1.000000f, 1.000000f, 0.219608f);
-        CheckLin(TEXT("V4 GRings (#FFFFFF66)"),    P.GRings,      1.000000f, 1.000000f, 1.000000f, 0.400000f);
-        CheckLin(TEXT("V4 CueBed (#00000038)"),    P.CueBed,      0.000000f, 0.000000f, 0.000000f, 0.219608f);
+        CheckSrgb(TEXT("NormalBg (#151517)"),      P.NormalBg,      0x15, 0x15, 0x17);
+        CheckSrgb(TEXT("HeaderBg (#232326)"),      P.HeaderBg,      0x23, 0x23, 0x26);
+        CheckSrgb(TEXT("RuleBorder (#414144)"),    P.RuleBorder,    0x41, 0x41, 0x44);
+        CheckSrgb(TEXT("PedalSocket (#090909)"),   P.PedalSocket,   0x09, 0x09, 0x09);
+        CheckSrgb(TEXT("PrepareBg (#903B3F)"),     P.PrepareBg,     0x90, 0x3B, 0x3F);
+        CheckSrgb(TEXT("BrakeBg (#620F1B)"),       P.BrakeBg,       0x62, 0x0F, 0x1B);
+        CheckSrgb(TEXT("BrakeCell (#D42230)"),     P.BrakeCell,     0xD4, 0x22, 0x30);
+        CheckSrgb(TEXT("Primary (#FAF9F5)"),       P.Primary,       0xFA, 0xF9, 0xF5);
+        CheckSrgb(TEXT("Secondary (#C1BFB9)"),     P.Secondary,     0xC1, 0xBF, 0xB9);
+        CheckSrgb(TEXT("PendingSector (#656568)"), P.PendingSector, 0x65, 0x65, 0x68);
+        CheckSrgb(TEXT("FocusAmber (#FFBD43)"),    P.FocusAmber,    0xFF, 0xBD, 0x43);
+        CheckSrgb(TEXT("Positive (#91CE73)"),      P.Positive,      0x91, 0xCE, 0x73);
+        CheckSrgb(TEXT("Caution (#FFBC87)"),       P.Caution,       0xFF, 0xBC, 0x87);
+        CheckSrgb(TEXT("Critical (#FF6858)"),      P.Critical,      0xFF, 0x68, 0x58);
+        CheckSrgb(TEXT("MapRibbon (#DEDDD7)"),     P.MapRibbon,     0xDE, 0xDD, 0xD7);
 
-        TestTrue(TEXT("Idle uses NormalBg"),            SelectHudV4BackgroundColor(ETourBrakeCuePhase::Idle).Equals(P.NormalBg, 1.e-5f));
-        TestTrue(TEXT("Advisory uses NormalBg"),        SelectHudV4BackgroundColor(ETourBrakeCuePhase::Advisory).Equals(P.NormalBg, 1.e-5f));
-        TestTrue(TEXT("Prepare uses PrepareBg"),        SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare).Equals(P.PrepareBg, 1.e-5f));
-        TestTrue(TEXT("BrakeOptimal uses BrakeBg"),     SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeOptimal).Equals(P.BrakeBg, 1.e-5f));
-        TestTrue(TEXT("BrakeUrgent uses BrakeBg"),      SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeUrgent).Equals(P.BrakeBg, 1.e-5f));
-        TestTrue(TEXT("BrakeResponding uses BrakeBg"),  SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeResponding).Equals(P.BrakeBg, 1.e-5f));
+        TestTrue(TEXT("Idle uses NormalBg #151517"),            SelectHudV4BackgroundColor(ETourBrakeCuePhase::Idle).Equals(P.NormalBg, 1.e-5f));
+        TestTrue(TEXT("Advisory uses NormalBg #151517"),        SelectHudV4BackgroundColor(ETourBrakeCuePhase::Advisory).Equals(P.NormalBg, 1.e-5f));
+        TestTrue(TEXT("Prepare uses PrepareBg #903B3F"),        SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare).Equals(P.PrepareBg, 1.e-5f));
+        TestTrue(TEXT("BrakeOptimal uses BrakeBg #620F1B"),     SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeOptimal).Equals(P.BrakeBg, 1.e-5f));
+        TestTrue(TEXT("BrakeUrgent uses BrakeBg #620F1B"),      SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeUrgent).Equals(P.BrakeBg, 1.e-5f));
+        TestTrue(TEXT("BrakeResponding uses BrakeBg #620F1B"),  SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeResponding).Equals(P.BrakeBg, 1.e-5f));
+
+        // Verify new 6-stop Tyre Thermal Ramp (replaces cyan/mint/lime completely, respects vehicle optimum bounds).
+        CheckSrgb(TEXT("Tyre 55 C (#8495C9)"),         HudThermalColor(55.0,  75.0, 105.0), 0x84, 0x95, 0xC9);
+        CheckSrgb(TEXT("Tyre OptLow 75 C (#A7B5E5)"),  HudThermalColor(75.0,  75.0, 105.0), 0xA7, 0xB5, 0xE5);
+        CheckSrgb(TEXT("Tyre Mid 90 C (#EDEAE2)"),     HudThermalColor(90.0,  75.0, 105.0), 0xED, 0xEA, 0xE2);
+        CheckSrgb(TEXT("Tyre OptHigh 105 C (#EDEAE2)"),HudThermalColor(105.0, 75.0, 105.0), 0xED, 0xEA, 0xE2);
+        CheckSrgb(TEXT("Tyre 120 C (#E2A05A)"),        HudThermalColor(120.0, 75.0, 105.0), 0xE2, 0xA0, 0x5A);
+        CheckSrgb(TEXT("Tyre 140 C (#E96950)"),        HudThermalColor(140.0, 75.0, 105.0), 0xE9, 0x69, 0x50);
+        // Custom vehicle optimum bounds (e.g. 80..100 C) honor vehicle-specific OptLow/Mid/OptHigh.
+        CheckSrgb(TEXT("Custom OptLow 80 C (#A7B5E5)"),  HudThermalColor(80.0,  80.0, 100.0), 0xA7, 0xB5, 0xE5);
+        CheckSrgb(TEXT("Custom Mid 90 C (#EDEAE2)"),     HudThermalColor(90.0,  80.0, 100.0), 0xED, 0xEA, 0xE2);
+        CheckSrgb(TEXT("Custom OptHigh 100 C (#EDEAE2)"),HudThermalColor(100.0, 80.0, 100.0), 0xED, 0xEA, 0xE2);
     }
 
     // 3. All 6 cue phases (Normal / Advisory / Prepare / BrakeOptimal / BrakeUrgent / BrakeResponding)
@@ -1795,7 +1837,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         FTourTelemetry T = MakeValidGt3();
         const FAssistTelemetryView A = EvaluateAssistTelemetryView(T, true);
 
-        // 3a. Idle (far ahead): NormalBg, centered English model label, no cue bed; overrev replaces with PROTECT.
+        // 3a. Idle (far ahead): NormalBg, stable cue bed with em-dash TURN/TARGET, centered English model label; overrev replaces with PROTECT.
         TourDrive::FBrakeCue Cue;
         Cue.Turn = 1;
         Cue.TargetKph = 157.0;
@@ -1805,11 +1847,12 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("Far-ahead Idle phase"), IdleV.CuePhase, ETourBrakeCuePhase::Idle);
-        TestFalse(TEXT("Idle hides cue bed"), IdleV.bShowCueBed);
+        TestTrue(TEXT("Idle keeps stable cue bed with em-dash TURN & TARGET"),
+            IdleV.bShowCueBed && IdleV.TurnNumberText == TEXT("\u2014") && IdleV.TargetNumberText == TEXT("\u2014"));
         TestTrue(TEXT("Idle shows centered English model label under zh-CN"),
             IdleV.bShowIdleModel && IdleV.IdleCenterText == TEXT("HURACAN GT3"));
-        TestTrue(TEXT("Idle uses NormalBg"), IdleV.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
-        TestEqual(TEXT("Idle RPM stays pure English"), IdleV.RightTopText, FString(TEXT("7390 RPM")));
+        TestTrue(TEXT("Idle uses NormalBg #151517"), IdleV.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
+        TestEqual(TEXT("Idle RPM digits stay pure numeric"), IdleV.RightTopText, FString(TEXT("7390")));
         TestEqual(TEXT("Idle KM/H stays pure English"), IdleV.SpeedUnitText, FString(TEXT("KM/H")));
 
         T.bOverRevProtected = true;
@@ -1826,22 +1869,22 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 150.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("Advisory phase"), AdvV.CuePhase, ETourBrakeCuePhase::Advisory);
-        TestTrue(TEXT("Advisory uses NormalBg"), AdvV.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
+        TestTrue(TEXT("Advisory uses NormalBg #151517"), AdvV.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
         TestTrue(TEXT("Advisory shows cue bed with neutral center"),
             AdvV.bShowCueBed && !AdvV.bShowPrepareInset && !AdvV.bShowBrakeCell && AdvV.CenterActionText.IsEmpty());
         TestEqual(TEXT("Advisory formats minimum two-digit turn 01"), AdvV.TurnNumberText, FString(TEXT("01")));
         TestEqual(TEXT("Advisory formats integer target 157"), AdvV.TargetNumberText, FString(TEXT("157")));
 
-        // 3c. Prepare (189 km/h, 32 m): #92343C base, BRAKE IN 32 m, progress ~102 px of 172 px, NEXT GEAR!
+        // 3c. Prepare (189 km/h, 32 m): #903B3F base, BRAKE IN 32 m, progress ~121 px of 204 px, NEXT GEAR!
         const FBottomHudV4View PrepV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("Prepare phase"), PrepV.CuePhase, ETourBrakeCuePhase::Prepare);
-        TestTrue(TEXT("Prepare uses PrepareBg #92343C"), PrepV.BackgroundColor.Equals(Pal.PrepareBg, 1.e-5f));
+        TestTrue(TEXT("Prepare uses PrepareBg #903B3F"), PrepV.BackgroundColor.Equals(Pal.PrepareBg, 1.e-5f));
         TestTrue(TEXT("Prepare shows cue bed + prepare inset"), PrepV.bShowCueBed && PrepV.bShowPrepareInset && !PrepV.bShowBrakeCell);
         TestEqual(TEXT("Prepare action is pure English BRAKE IN 32 m under zh-CN"), PrepV.CenterActionText, FString(TEXT("BRAKE IN 32 m")));
-        TestTrue(TEXT("Prepare progress at 189 km/h and 32 m yields ~102 px of 172 px"),
-            FMath::IsNearlyEqual(172.f * PrepV.PrepareProgress, 102.1f, 0.5f));
+        TestTrue(TEXT("Prepare progress at 189 km/h and 32 m yields ~121 px of 204 px"),
+            FMath::IsNearlyEqual(204.f * PrepV.PrepareProgress, 121.1f, 0.6f));
 
         // Verify NEXT GEAR suggestion when TargetKph requires downshift (e.g. 145 km/h from 4th -> 3rd).
         TourDrive::FBrakeCue DownshiftCue = Cue;
@@ -1865,14 +1908,14 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             PrepProt.bRightBottomIsProtect && PrepProt.RightBottomText == TEXT("PROTECT"));
         T.bOverRevProtected = false;
 
-        // 3d. BrakeOptimal (bBrake, margin=0, no pedal): #570F1B base, solid #DA2238 BRAKE cell, NO pulse, NO margin in command.
+        // 3d. BrakeOptimal (bBrake, margin=0, no pedal): #620F1B base, solid #D42230 BRAKE cell, NO pulse, NO margin in command.
         Cue.bBrake = true;
         Cue.MarginM = 0.0;
         const FBottomHudV4View OptV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.0f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("BrakeOptimal phase"), OptV.CuePhase, ETourBrakeCuePhase::BrakeOptimal);
-        TestTrue(TEXT("BrakeOptimal uses BrakeBg #570F1B"), OptV.BackgroundColor.Equals(Pal.BrakeBg, 1.e-5f));
+        TestTrue(TEXT("BrakeOptimal uses BrakeBg #620F1B"), OptV.BackgroundColor.Equals(Pal.BrakeBg, 1.e-5f));
         TestTrue(TEXT("BrakeOptimal shows steady BRAKE cell"),
             OptV.bShowBrakeCell && !OptV.bPulseUrgentBorder && OptV.CenterActionText == TEXT("BRAKE"));
 
@@ -1919,7 +1962,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         Cue.MarginM = -2.0;
         Cue.bBrake = true;
 
-        // 4a. EV without lower badges: kW top-right, SOC bottom-left.
+        // 4a. EV without lower badges: kW top-right, SOC bottom-right.
         const FAssistTelemetryView EvA0 = EvaluateAssistTelemetryView(Ev, false);
         const FBottomHudV4View EvV0 = EvaluateBottomHudV4View(
             Ev, ETourVehicleId::Su7Ultra, false, true, false, true, true,
@@ -1928,7 +1971,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestTrue(TEXT("EV regen detected with negative kW"), EvV0.bEvRegen && EvV0.RightTopText == TEXT("\u2212180 kW"));
         TestEqual(TEXT("EV SOC stays pure English"), EvV0.RightBottomText, FString(TEXT("78% SOC")));
 
-        // 4b. EV with TV + ESP (no LC): TV (438,94,56,21), ESP (498,94,60,21), combined SOC + kW on top row.
+        // 4b. EV with TV + ESP (no LC): TV (524,114,70,24), ESP (598,114,74,24), combined SOC + kW on top row.
         Ev.bTorqueVectoringSupported = true;
         Ev.TorqueVectoringLevel = 0.30;
         Ev.EscLevel = 0.35;
@@ -1938,20 +1981,20 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             Cue, 163.0, 0.8f, 0.35, 4.37, Gt3Ratios, 8600.0, EvA1);
         TestTrue(TEXT("EV with TV+ESP combines SOC and kW on top row"),
             EvV1.bEvCombinedTopRow && EvV1.RightTopText == TEXT("78% SOC") && EvV1.RightTopKwText == TEXT("\u2212180 kW"));
-        TestTrue(TEXT("EV TV rect is local (438,94,56,21)"),
-            FMath::IsNearlyEqual(EvA1.TvRect.X, StripDesignX + 438.f, 0.01f) &&
-            FMath::IsNearlyEqual(EvA1.TvRect.W, 56.f, 0.01f));
-        TestTrue(TEXT("EV ESP rect is local (498,94,60,21)"),
-            FMath::IsNearlyEqual(EvA1.EspRect.X, StripDesignX + 498.f, 0.01f) &&
-            FMath::IsNearlyEqual(EvA1.EspRect.W, 60.f, 0.01f));
+        TestTrue(TEXT("EV TV rect is local (524,114,70,24)"),
+            FMath::IsNearlyEqual(EvA1.TvRect.X, StripDesignX + 524.f, 0.01f) &&
+            FMath::IsNearlyEqual(EvA1.TvRect.W, 70.f, 0.01f));
+        TestTrue(TEXT("EV ESP rect is local (598,114,74,24)"),
+            FMath::IsNearlyEqual(EvA1.EspRect.X, StripDesignX + 598.f, 0.01f) &&
+            FMath::IsNearlyEqual(EvA1.EspRect.W, 74.f, 0.01f));
 
-        // 4c. EV with TV + ESP + LC: exact x438/484/530 widths 44/44/28.
+        // 4c. EV with TV + ESP + LC: exact x524/580/636 widths 52/52/36.
         Ev.bLaunchControlActive = true;
         const FAssistTelemetryView EvA2 = EvaluateAssistTelemetryView(Ev, false);
-        TestTrue(TEXT("EV TV+ESP+LC rects match x438/484/530 w44/44/28"),
-            FMath::IsNearlyEqual(EvA2.TvRect.X,  StripDesignX + 438.f, 0.01f) && FMath::IsNearlyEqual(EvA2.TvRect.W,  44.f, 0.01f) &&
-            FMath::IsNearlyEqual(EvA2.EspRect.X, StripDesignX + 484.f, 0.01f) && FMath::IsNearlyEqual(EvA2.EspRect.W, 44.f, 0.01f) &&
-            FMath::IsNearlyEqual(EvA2.LcRect.X,  StripDesignX + 530.f, 0.01f) && FMath::IsNearlyEqual(EvA2.LcRect.W,  28.f, 0.01f));
+        TestTrue(TEXT("EV TV+ESP+LC rects match x524/580/636 w52/52/36"),
+            FMath::IsNearlyEqual(EvA2.TvRect.X,  StripDesignX + 524.f, 0.01f) && FMath::IsNearlyEqual(EvA2.TvRect.W,  52.f, 0.01f) &&
+            FMath::IsNearlyEqual(EvA2.EspRect.X, StripDesignX + 580.f, 0.01f) && FMath::IsNearlyEqual(EvA2.EspRect.W, 52.f, 0.01f) &&
+            FMath::IsNearlyEqual(EvA2.LcRect.X,  StripDesignX + 636.f, 0.01f) && FMath::IsNearlyEqual(EvA2.LcRect.W,  36.f, 0.01f));
 
         // 4d. GT3 with LC active puts LC in suggestion slot and suppresses NEXT GEAR.
         FTourTelemetry Gt3Lc = MakeValidGt3();
@@ -1980,22 +2023,23 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         const FBottomHudV4View GView = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             ActiveCue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestTrue(TEXT("2D G-plot center is local (626, 54) == abs (1202, 981), rings r19/r38"),
-            FMath::IsNearlyEqual(GView.GCenterDesignX, StripDesignX + 626.f, 1.e-3f) &&
-            FMath::IsNearlyEqual(GView.GCenterDesignY, StripDesignY + 54.f, 1.e-3f) &&
-            FMath::IsNearlyEqual(GView.GInnerRadiusDesign, 19.f, 1.e-3f) &&
-            FMath::IsNearlyEqual(GView.GOuterRadiusDesign, 38.f, 1.e-3f));
+        TestTrue(TEXT("2D G-plot center is local (755, 65) == abs (1255, 969), rings r24/r48"),
+            FMath::IsNearlyEqual(GView.GCenterDesignX, StripDesignX + 755.f, 1.e-3f) &&
+            FMath::IsNearlyEqual(GView.GCenterDesignY, StripDesignY + 65.f, 1.e-3f) &&
+            FMath::IsNearlyEqual(GView.GInnerRadiusDesign, 24.f, 1.e-3f) &&
+            FMath::IsNearlyEqual(GView.GOuterRadiusDesign, 48.f, 1.e-3f));
         const float DotDist = FMath::Sqrt(
             FMath::Square(GView.GDotDesignX - GView.GCenterDesignX) +
             FMath::Square(GView.GDotDesignY - GView.GCenterDesignY));
-        TestTrue(TEXT(">2G dot radially clamped to r=38 while scalar stays unclipped 2.50 G"),
-            GView.bShowGDot && FMath::IsNearlyEqual(DotDist, 38.f, 1.e-2f) && GView.GScalarText == TEXT("2.50 G"));
+        TestTrue(TEXT(">2G dot radially clamped to r=48 while scalar stays unclipped 2.50 G"),
+            GView.bShowGDot && FMath::IsNearlyEqual(DotDist, 48.f, 1.e-2f) && GView.GScalarText == TEXT("2.50 G"));
 
         auto VerifyImmediateNormal = [&](const TCHAR* Tag, const FBottomHudV4View& V)
         {
             TestEqual(*FString::Printf(TEXT("%s resets immediately to Idle"), Tag), V.CuePhase, ETourBrakeCuePhase::Idle);
-            TestFalse(*FString::Printf(TEXT("%s hides cue bed"), Tag), V.bShowCueBed);
-            TestTrue(*FString::Printf(TEXT("%s restores NormalBg #101820"), Tag), V.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
+            TestTrue(*FString::Printf(TEXT("%s keeps stable cue bed with em-dash TURN/TARGET"), Tag),
+                V.bShowCueBed && V.TurnNumberText == TEXT("\u2014") && V.TargetNumberText == TEXT("\u2014"));
+            TestTrue(*FString::Printf(TEXT("%s restores NormalBg #151517"), Tag), V.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
         };
 
         VerifyImmediateNormal(TEXT("Disabled cue"), EvaluateBottomHudV4View(T, ETourVehicleId::HuracanGt3, true, false, false, true, true, ActiveCue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A));

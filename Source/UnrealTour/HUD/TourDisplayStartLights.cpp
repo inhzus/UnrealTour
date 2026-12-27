@@ -53,17 +53,18 @@ void FPanel::DrawStartLights(const ATourDriver& Car) const
 
     constexpr float K = TourHudLayout::DesignToSlate;
     constexpr float PanelX = TourHudLayout::StartLightsDesignX; // 750
-    constexpr float PanelY = TourHudLayout::StartLightsDesignY; // 36
+    constexpr float PanelY = TourHudLayout::StartLightsDesignY; // 32
     constexpr float PanelW = TourHudLayout::StartLightsDesignW; // 420
     constexpr float PanelH = TourHudLayout::StartLightsDesignH; // 96
 
     FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
-    HudGlass(PanelX, PanelY, PanelW, PanelH, Alpha, 0);
+    HudBox(PanelX, PanelY, PanelW, PanelH, ScaleAlpha(RaceHud::Surface, Alpha), 0);
+    HudRuleH(PanelX, PanelY, PanelW, ScaleAlpha(RaceHud::Rule, Alpha), 1);
 
     // GoBanner extinguishes all five lenses immediately and displays only GO / 起步! in the same footprint.
     if (bGo)
     {
-        HudText(960.f, 102.f, TourHudLayout::StartLightsGoLabel(), 48.f, ScaleAlpha(HudFocus, Alpha), 0, "Bold", false, 2, 380.f, 32.f);
+        HudText(960.f, PanelY + 66.f, TourHudLayout::StartLightsGoLabel(), 48.f, ScaleAlpha(RaceHud::Positive, Alpha), 0, "Bold", false, 2, 380.f, 32.f);
         return;
     }
 
@@ -74,16 +75,16 @@ void FPanel::DrawStartLights(const ATourDriver& Car) const
             ? FMath::Clamp(Seq.LitRedLights, 0, PodCount)
             : 0;
 
-    // Five dark circular sockets centered at x = 804 + 78*i, y = 84; socket r=30, lens r=25.
+    // Five dark circular sockets centered at x = 804 + 78*i, y = PanelY + 48 (80); socket r=30, lens r=25.
     for (int32 I = 0; I < PodCount; ++I)
     {
         const float Cx = (804.f + 78.f * float(I)) * K;
-        const float Cy = 84.f * K;
-        CircleFill(Cx, Cy, 30.f * K, ScaleAlpha(HudSocketDark, Alpha), 1);
-        CircleStroke(Cx, Cy, 30.f * K, ScaleAlpha(HudRule, Alpha), 1.f * K, 36, 2);
+        const float Cy = (PanelY + 48.f) * K;
+        CircleFill(Cx, Cy, 30.f * K, ScaleAlpha(RaceHud::Socket, Alpha), 1);
+        CircleStroke(Cx, Cy, 30.f * K, ScaleAlpha(RaceHud::Rule, Alpha), 1.f * K, 36, 2);
         if (I < LitCount)
         {
-            CircleFill(Cx, Cy, 25.f * K, ScaleAlpha(HudSignalRed, Alpha), 3);
+            CircleFill(Cx, Cy, 25.f * K, ScaleAlpha(RaceHud::StartRedLens, Alpha), 3);
         }
     }
 }

@@ -35,21 +35,25 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         int32 DisplayCount = 0;
         TourHudLayout::ComputeOrderWindow(Rows.Num(), FocusRowIdx, StartIdx, DisplayCount);
 
-        const float PanelX = TourHudLayout::LeftRailDesignX;
-        const float PanelY = TourHudLayout::LeftRailDesignTopY;
-        const float PanelW = TourHudLayout::LeftRailDesignW;
-        const float PanelH = TourHudLayout::OrderHeaderDesignH + float(DisplayCount) * TourHudLayout::OrderRowDesignH;
+        const float PanelX = TourHudLayout::LeftRailDesignX;       // 32.f
+        const float PanelY = TourHudLayout::LeftRailDesignTopY;    // 32.f
+        const float PanelW = TourHudLayout::LeftRailDesignW;       // 268.f
+        const float HeaderH = TourHudLayout::OrderHeaderDesignH;   // 45.f
+        const float RowH = TourHudLayout::OrderRowDesignH;         // 38.f
+        const float PanelH = HeaderH + float(DisplayCount) * RowH;
         const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
 
         FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
-        HudGlass(PanelX, PanelY, PanelW, PanelH);
+        // Opaque charcoal body (#151517) + #232326 header band; square edges, zero glow/blur.
+        HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Surface, 0);
+        HudBox(PanelX, PanelY, PanelW, HeaderH, RaceHud::Header, 1);
 
-        // Header: P4 / 8 and GAP / 差距.
+        // Header: P8 (amber) / 8 (primary) and right-aligned GAP / 差距 (secondary).
         const FString PosStr = FString::Printf(TEXT("P%d"), FocusRank);
-        HudText(51.f, 60.f, PosStr, 19.f, HudFocus, -1, "Bold", true, 2);
-        const float TotalX = (FocusRank >= 10) ? 94.f : 84.f;
-        HudText(TotalX, 60.f, FString::Printf(TEXT("/ %d"), Rows.Num()), 14.f, HudSecondary, -1, "Bold", true, 2);
-        HudText(282.f, 59.f, TourHudLayout::StandingsGapLabel(), 12.f, HudSecondary, 1, "Bold", false, 2, 64.f, 10.f);
+        HudText(PanelX + 16.f, PanelY + 31.f, PosStr, 26.f, RaceHud::FocusAmber, -1, "Bold", true, 2);
+        const float TotalX = PanelX + ((FocusRank >= 10) ? 68.f : 54.f);
+        HudText(TotalX, PanelY + 31.f, FString::Printf(TEXT("/ %d"), Rows.Num()), 19.f, RaceHud::Primary, -1, "Bold", true, 2);
+        HudText(PanelX + PanelW - 16.f, PanelY + 30.f, TourHudLayout::StandingsGapLabel(), 16.f, RaceHud::Secondary, 1, "Bold", false, 2, 68.f, 11.f);
 
         for (int32 I = 0; I < DisplayCount; ++I)
         {
@@ -71,59 +75,68 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
             const TourHudLayout::FTourStandingsPenaltyLayout PenLayout =
                 TourHudLayout::ComputeStandingsRowPenaltyLayout(RowY, RowPenaltyS);
 
-            HudRuleH(PanelX, RowY, PanelW, HudRule, 1);
             if (bOn)
             {
-                HudBox(PanelX, RowY, PanelW, TourHudLayout::OrderRowDesignH, ScaleAlpha(HudFocus, 0.095f), 1);
-                HudBox(PanelX, RowY, 3.f, TourHudLayout::OrderRowDesignH, HudFocus, 2);
+                HudBox(PanelX, RowY, PanelW, RowH, RaceHud::FocusAmber, 1);
+            }
+            else
+            {
+                HudRuleH(PanelX, RowY, PanelW, RaceHud::RowHairline, 1);
             }
 
-            // Rank digit.
-            HudText(RowView.RankRect.X + RowView.RankRect.W * 0.5f, RowY + 24.f,
-                FString::FromInt(R.Rank), 17.f, bOn ? HudFocus : HudSecondary, 0, "Bold", true, 3, RowView.RankRect.W, 12.f);
+            const C MainTextCol = bOn ? RaceHud::Surface : RaceHud::Primary;
 
-            // FIA-style vertical brand accent bar + compact monospace vehicle tag pill (SU7 / HUR / 992).
+            // Rank digit.
+            HudText(RowView.RankRect.X + RowView.RankRect.W * 0.5f, RowY + 26.f,
+                FString::FromInt(R.Rank), 18.5f, MainTextCol, 0, "Bold", true, 3, RowView.RankRect.W, 13.f);
+
+            // Neutral vehicle tag: 3 px grey/charcoal left rule + compact monospace vehicle code (SU7 / HUR / 992).
             if (!RowView.ShortTag.IsEmpty())
             {
                 HudBox(RowView.VehicleAccentRect.X, RowView.VehicleAccentRect.Y,
                     RowView.VehicleAccentRect.W, RowView.VehicleAccentRect.H, RowView.AccentColor, 2);
-                HudBox(RowView.VehicleTagRect.X, RowView.VehicleTagRect.Y,
-                    RowView.VehicleTagRect.W, RowView.VehicleTagRect.H, RowView.TagFillColor, 1);
-                HudText(RowView.VehicleTagRect.X + RowView.VehicleTagRect.W * 0.5f,
-                    RowView.VehicleTagRect.Y + 13.5f,
-                    RowView.ShortTag, 11.5f, RowView.TagTextColor, 0, "Bold", true, 3,
-                    RowView.VehicleTagRect.W - 4.f, 9.5f);
+                HudText(RowView.VehicleTagRect.X + 3.f, RowY + 25.f,
+                    RowView.ShortTag, 14.f, RowView.TagTextColor, -1, "Bold", true, 3,
+                    RowView.VehicleTagRect.W - 3.f, 10.f);
             }
 
             // Driver short code.
             const FString Code = (R.Identity.Role == TourRace::ECarRole::Human)
                 ? FString(TEXT("PLY"))
                 : R.Identity.ShortCode;
-            HudText(PenLayout.DriverCodeRect.X, RowY + 24.f, Code, 16.5f, bOn ? HudFocus : HudPaper,
-                -1, "Bold", false, 3, PenLayout.DriverCodeRect.W, 11.5f);
+            HudText(PenLayout.DriverCodeRect.X, RowY + 26.f, Code, 18.f, MainTextCol,
+                -1, "Bold", false, 3, PenLayout.DriverCodeRect.W, 12.f);
 
-            // Compact amber per-car penalty pill (+3s / +5s) between driver code and gap.
+            // Compact penalty readout (+3s / +5s) between driver code and gap.
             if (PenLayout.bShowPenalty && PenLayout.PenaltyPillRect.bVisible)
             {
                 const FTourHudRect& PR = PenLayout.PenaltyPillRect;
-                HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(HudCaution, 0.22f), 1);
-                HudBox(PR.X, PR.Y, 2.f, PR.H, HudCaution, 2);
-                HudText(PR.X + PR.W * 0.5f + 1.f, PR.Y + 13.5f, PenLayout.PenaltyText,
-                    11.5f, HudCaution, 0, "Bold", true, 3, PR.W - 4.f, 9.5f);
+                if (bOn)
+                {
+                    // Dark charcoal badge preserves crisp contrast for #FFBC87 penalty text on the amber focus row.
+                    HudBox(PR.X, PR.Y - 1.f, PR.W, PR.H + 2.f, RaceHud::Surface, 2);
+                    HudText(PR.X + PR.W * 0.5f, RowY + 24.5f, PenLayout.PenaltyText,
+                        13.5f, RaceHud::Caution, 0, "Bold", true, 3, PR.W - 4.f, 10.f);
+                }
+                else
+                {
+                    HudText(PR.X + PR.W * 0.5f, RowY + 25.f, PenLayout.PenaltyText,
+                        14.f, RaceHud::Caution, 0, "Bold", true, 3, PR.W, 10.f);
+                }
             }
 
-            // Gap to leader.
+            // Gap to leader (Regular weight tabular, right-aligned).
             const FString Gap = (bGridHold || R.Rank == 1)
                 ? FString(TEXT("\u2014"))
                 : (R.LapsBehind > 0)
                     ? FString::Printf(TEXT("+%dL"), R.LapsBehind)
                     : FString::Printf(TEXT("+%.3f"), R.GapToLeaderS);
-            HudText(PenLayout.GapRect.X + PenLayout.GapRect.W, RowY + 24.f, Gap, 16.5f, bOn ? HudFocus : HudPaper,
-                1, "Regular", true, 3, PenLayout.GapRect.W, 11.f);
+            HudText(PenLayout.GapRect.X + PenLayout.GapRect.W, RowY + 26.f, Gap, 17.5f, MainTextCol,
+                1, "Regular", true, 3, PenLayout.GapRect.W, 11.5f);
         }
     }
 
-    // Flush Auto / Spectate footer directly beneath the order tower (or at y=36 if alone).
+    // Flush Auto / Spectate footer directly beneath the order tower (or at y=32 if alone).
     const FTourHudRect FooterRect = TourHudLayout::ComputeLeftFooterRect(
         Car.Settings.bHud, bMulti, Rows.Num(), bFooter,
         Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
@@ -136,35 +149,35 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         const float PanelH = TourHudLayout::LeftFooterDesignH;
 
         FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
-        HudGlass(PanelX, PanelY, PanelW, PanelH);
+        HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Header, 0);
+        HudRuleH(PanelX, PanelY, PanelW, RaceHud::Rule, 1);
 
         if (bSpectate)
         {
-            // Live brand accent indicator on left edge of the Spectate bar matching the focused car.
-            const ATourDriver* FocusCar = View ? View : &Car;
-            const auto& FocusSpec = TourVehicleRegistry::GetVehicleSpec(FocusCar->Vehicle().Model);
-            HudBox(PanelX, PanelY, 3.f, PanelH, FocusSpec.HudAccentColor, 2);
+            // Amber focus edge bar on Spectate controls.
+            HudBox(PanelX, PanelY, 3.f, PanelH, RaceHud::FocusAmber, 2);
 
-            // Crisp vector chevrons centered in x=36..84 (cx=60) and x=246..294 (cx=270).
+            // Crisp vector chevrons centered in prev (32..80, cx=56) and next (252..300, cx=276).
             const float Cy = (PanelY + PanelH * 0.5f) * K;
             const float Dx = 5.5f * K;
             const float Dy = 6.5f * K;
-            const float LeftCx = 60.f * K;
-            const float RightCx = 270.f * K;
-            Path({V(LeftCx + Dx * 0.5f, Cy - Dy), V(LeftCx - Dx * 0.5f, Cy), V(LeftCx + Dx * 0.5f, Cy + Dy)}, HudPaper, 2.f * K, 2);
-            Path({V(RightCx - Dx * 0.5f, Cy - Dy), V(RightCx + Dx * 0.5f, Cy), V(RightCx - Dx * 0.5f, Cy + Dy)}, HudPaper, 2.f * K, 2);
+            const float LeftCx = (PanelX + TourHudLayout::SpectatePrevDesignW * 0.5f) * K;
+            const float RightCx = (PanelX + PanelW - TourHudLayout::SpectateNextDesignW * 0.5f) * K;
+            const float CenterX = PanelX + PanelW * 0.5f;
+            Path({V(LeftCx + Dx * 0.5f, Cy - Dy), V(LeftCx - Dx * 0.5f, Cy), V(LeftCx + Dx * 0.5f, Cy + Dy)}, RaceHud::Primary, 2.f * K, 2);
+            Path({V(RightCx - Dx * 0.5f, Cy - Dy), V(RightCx + Dx * 0.5f, Cy), V(RightCx - Dx * 0.5f, Cy + Dy)}, RaceHud::Primary, 2.f * K, 2);
             if (Car.bAutoDrive)
             {
-                HudText(165.f, PanelY + 28.f, TourHudLayout::ExitSpectateLabel(), 15.f, HudPaper, 0, "Bold", false, 2, 148.f, 11.f);
+                HudText(CenterX, PanelY + 26.f, TourHudLayout::ExitSpectateLabel(), 15.f, RaceHud::Primary, 0, "Bold", false, 2, 156.f, 11.f);
             }
             else
             {
-                HudText(165.f, PanelY + 27.f, TourHudLayout::SpectateModeLabel(), 13.f, HudSecondary, 0, "Bold", false, 2, 148.f, 10.f);
+                HudText(CenterX, PanelY + 25.f, TourHudLayout::SpectateModeLabel(), 13.5f, RaceHud::Secondary, 0, "Bold", false, 2, 156.f, 10.f);
             }
         }
         else if (Car.bAutoDrive)
         {
-            HudText(165.f, PanelY + 28.f, TourHudLayout::ExitAutoDriveLabel(), 15.f, HudPaper, 0, "Bold", false, 2, 234.f, 11.f);
+            HudText(PanelX + PanelW * 0.5f, PanelY + 26.f, TourHudLayout::ExitAutoDriveLabel(), 15.f, RaceHud::Primary, 0, "Bold", false, 2, 236.f, 11.f);
         }
     }
 }

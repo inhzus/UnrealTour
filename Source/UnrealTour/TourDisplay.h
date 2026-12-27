@@ -231,100 +231,106 @@ namespace TourHudLayout
     inline constexpr float DesignToSlate = SafeFrameW / DesignRefW; // 5/6
 
     // Left rail: Order (max 8 rows), optional flush Auto/Spectate footer, optional F3 PerfOverlay.
-    inline constexpr float LeftRailDesignX = 36.f;
-    inline constexpr float LeftRailDesignTopY = 36.f;
-    inline constexpr float LeftRailDesignW = 258.f;
-    inline constexpr float LeftRailDesignGap = 6.f;
-    inline constexpr float OrderHeaderDesignH = 36.f;
-    inline constexpr float OrderRowDesignH = 36.f;
+    // Unified 4 px grid: (32, 32), width 268, header 45, eight 38 px rows, 32 px compact perf footer.
+    inline constexpr float LeftRailDesignX = 32.f;
+    inline constexpr float LeftRailDesignTopY = 32.f;
+    inline constexpr float LeftRailDesignW = 268.f;
+    inline constexpr float LeftRailDesignGap = 0.f;
+    inline constexpr float OrderHeaderDesignH = 45.f;
+    inline constexpr float OrderRowDesignH = 38.f;
     inline constexpr int32 MaxOrderRows = 8;
-    inline constexpr float LeftFooterDesignH = 42.f;
+    inline constexpr float LeftFooterDesignH = 40.f;
     inline constexpr float SpectatePrevDesignW = 48.f;
-    inline constexpr float SpectateExitDesignW = 162.f;
+    inline constexpr float SpectateExitDesignW = 172.f;
     inline constexpr float SpectateNextDesignW = 48.f;
-    inline constexpr float PerfCompactDesignH = 36.f;
+    inline constexpr float PerfCompactDesignH = 32.f;
     inline constexpr float PerfDetailedDesignH = 96.f;
 
-    inline constexpr float LeftRailX = LeftRailDesignX * DesignToSlate;           // 30.f
-    inline constexpr float LeftRailTopY = LeftRailDesignTopY * DesignToSlate;     // 30.f
-    inline constexpr float LeftRailW = LeftRailDesignW * DesignToSlate;           // 215.f
-    inline constexpr float LeftRailGap = LeftRailDesignGap * DesignToSlate;       // 5.f
-    inline constexpr float OrderHeaderH = OrderHeaderDesignH * DesignToSlate;     // 30.f
-    inline constexpr float OrderRowH = OrderRowDesignH * DesignToSlate;           // 30.f
-    inline constexpr float LeftFooterH = LeftFooterDesignH * DesignToSlate;       // 35.f
+    inline constexpr float LeftRailX = LeftRailDesignX * DesignToSlate;           // 26.6667f
+    inline constexpr float LeftRailTopY = LeftRailDesignTopY * DesignToSlate;     // 26.6667f
+    inline constexpr float LeftRailW = LeftRailDesignW * DesignToSlate;           // 223.3333f
+    inline constexpr float LeftRailGap = LeftRailDesignGap * DesignToSlate;       // 0.f
+    inline constexpr float OrderHeaderH = OrderHeaderDesignH * DesignToSlate;     // 37.5f
+    inline constexpr float OrderRowH = OrderRowDesignH * DesignToSlate;           // 31.6667f
+    inline constexpr float LeftFooterH = LeftFooterDesignH * DesignToSlate;       // 33.3333f
     inline constexpr float SpectatePrevW = SpectatePrevDesignW * DesignToSlate;   // 40.f
-    inline constexpr float SpectateExitW = SpectateExitDesignW * DesignToSlate;   // 135.f
+    inline constexpr float SpectateExitW = SpectateExitDesignW * DesignToSlate;   // 143.3333f
     inline constexpr float SpectateNextW = SpectateNextDesignW * DesignToSlate;   // 40.f
-    inline constexpr float CompactW = LeftRailW;                                  // 215.f
-    inline constexpr float CompactH = PerfCompactDesignH * DesignToSlate;         // 30.f
-    inline constexpr float DetailedW = LeftRailW;                                 // 215.f
+    inline constexpr float CompactW = LeftRailW;                                  // 223.3333f
+    inline constexpr float CompactH = PerfCompactDesignH * DesignToSlate;         // 26.6667f
+    inline constexpr float DetailedW = LeftRailW;                                 // 223.3333f
     inline constexpr float DetailedH = PerfDetailedDesignH * DesignToSlate;       // 80.f
 
-    // Right rail: Timing and live Circuit Minimap.
-    inline constexpr float TimingDesignX = 1536.f;
-    inline constexpr float TimingDesignY = 36.f;
-    inline constexpr float TimingDesignW = 348.f;
-    inline constexpr float TimingDesignH = 114.f;
-    inline constexpr float TimingX = TimingDesignX * DesignToSlate;               // 1280.f
-    inline constexpr float TimingY = TimingDesignY * DesignToSlate;               // 30.f
-    inline constexpr float TimingW = TimingDesignW * DesignToSlate;               // 290.f
-    inline constexpr float TimingH = TimingDesignH * DesignToSlate;               // 95.f
+    // Right rail: Combined opaque Timing + live Circuit Minimap panel (1528, 32, 360 x 336).
+    inline constexpr float RightPanelDesignX = 1528.f;
+    inline constexpr float RightPanelDesignY = 32.f;
+    inline constexpr float RightPanelDesignW = 360.f;
+    inline constexpr float RightPanelDesignH = 336.f;
 
-    inline constexpr float MinimapDesignX = 1596.f;
-    inline constexpr float MinimapDesignY = 162.f;
-    inline constexpr float MinimapDesignW = 288.f;
-    inline constexpr float MinimapDesignH = 198.f;
-    inline constexpr float MinimapX = MinimapDesignX * DesignToSlate;             // 1330.f
-    inline constexpr float MinimapY = MinimapDesignY * DesignToSlate;             // 135.f
-    inline constexpr float MinimapW = MinimapDesignW * DesignToSlate;             // 240.f
-    inline constexpr float MinimapH = MinimapDesignH * DesignToSlate;             // 165.f
+    inline constexpr float TimingDesignX = 1528.f;
+    inline constexpr float TimingDesignY = 32.f;
+    inline constexpr float TimingDesignW = 360.f;
+    inline constexpr float TimingDesignH = 136.f;
+    inline constexpr float TimingX = TimingDesignX * DesignToSlate;               // 1273.3333f
+    inline constexpr float TimingY = TimingDesignY * DesignToSlate;               // 26.6667f
+    inline constexpr float TimingW = TimingDesignW * DesignToSlate;               // 300.f
+    inline constexpr float TimingH = TimingDesignH * DesignToSlate;               // 113.3333f
 
-    // Upper center: Five-Red-Lights gantry and single priority alert slot.
+    inline constexpr float MinimapDesignX = 1528.f;
+    inline constexpr float MinimapDesignY = 168.f;
+    inline constexpr float MinimapDesignW = 360.f;
+    inline constexpr float MinimapDesignH = 200.f;
+    inline constexpr float MinimapX = MinimapDesignX * DesignToSlate;             // 1273.3333f
+    inline constexpr float MinimapY = MinimapDesignY * DesignToSlate;             // 140.f
+    inline constexpr float MinimapW = MinimapDesignW * DesignToSlate;             // 300.f
+    inline constexpr float MinimapH = MinimapDesignH * DesignToSlate;             // 166.6667f
+
+    // Upper center: Five-Red-Lights gantry (750, 32, 420 x 96) and mutually exclusive single priority banner (770, 70, 380 x 56).
     inline constexpr float StartLightsDesignX = 750.f;
-    inline constexpr float StartLightsDesignY = 36.f;
+    inline constexpr float StartLightsDesignY = 32.f;
     inline constexpr float StartLightsDesignW = 420.f;
     inline constexpr float StartLightsDesignH = 96.f;
     inline constexpr float StartLightsX = StartLightsDesignX * DesignToSlate;     // 625.f
-    inline constexpr float StartLightsY = StartLightsDesignY * DesignToSlate;     // 30.f
+    inline constexpr float StartLightsY = StartLightsDesignY * DesignToSlate;     // 26.6667f
     inline constexpr float StartLightsW = StartLightsDesignW * DesignToSlate;     // 350.f
     inline constexpr float StartLightsH = StartLightsDesignH * DesignToSlate;     // 80.f
 
-    inline constexpr float AlertDesignX = 816.f;
-    inline constexpr float AlertDesignY = 144.f;
-    inline constexpr float AlertDesignW = 288.f;
-    inline constexpr float AlertDesignMaxW = 440.f;
-    inline constexpr float AlertDesignH = 42.f;
-    inline constexpr float AlertBannerX = AlertDesignX * DesignToSlate;           // 680.f
-    inline constexpr float AlertBannerY = AlertDesignY * DesignToSlate;           // 120.f
-    inline constexpr float AlertBannerW = AlertDesignW * DesignToSlate;           // 240.f
-    inline constexpr float AlertBannerH = AlertDesignH * DesignToSlate;           // 35.f
+    inline constexpr float AlertDesignX = 770.f;
+    inline constexpr float AlertDesignY = 70.f;
+    inline constexpr float AlertDesignW = 380.f;
+    inline constexpr float AlertDesignMaxW = 500.f;
+    inline constexpr float AlertDesignH = 56.f;
+    inline constexpr float AlertBannerX = AlertDesignX * DesignToSlate;           // 641.6667f
+    inline constexpr float AlertBannerY = AlertDesignY * DesignToSlate;           // 58.3333f
+    inline constexpr float AlertBannerW = AlertDesignW * DesignToSlate;           // 316.6667f
+    inline constexpr float AlertBannerH = AlertDesignH * DesignToSlate;           // 46.6667f
 
-    // Upper-center Checkered Flag Finish Banner (1.8 s post-finish live cooldown cruise).
-    inline constexpr float CheckeredBannerDesignW = 460.f;
-    inline constexpr float CheckeredBannerDesignH = 68.f;
-    inline constexpr float CheckeredBannerDesignX = (DesignRefW - CheckeredBannerDesignW) * 0.5f; // 730.f
-    inline constexpr float CheckeredBannerDesignY = 76.f;
+    // Upper-center Checkered Flag Finish Banner (replaces warning at the same 380 x 56 nominal slot for 1.8 s).
+    inline constexpr float CheckeredBannerDesignW = 380.f;
+    inline constexpr float CheckeredBannerDesignH = 56.f;
+    inline constexpr float CheckeredBannerDesignX = (DesignRefW - CheckeredBannerDesignW) * 0.5f; // 770.f
+    inline constexpr float CheckeredBannerDesignY = 70.f;
     inline constexpr float CheckeredBannerX = CheckeredBannerDesignX * DesignToSlate;
     inline constexpr float CheckeredBannerY = CheckeredBannerDesignY * DesignToSlate;
     inline constexpr float CheckeredBannerW = CheckeredBannerDesignW * DesignToSlate;
     inline constexpr float CheckeredBannerH = CheckeredBannerDesignH * DesignToSlate;
 
-    // Bottom glass tri-panel strip (768x126 @ 1080p, 27px bottom margin -> 640x105 @ 1600x900).
-    inline constexpr float StripDesignX = 576.f;
-    inline constexpr float StripDesignY = 927.f;
-    inline constexpr float StripDesignW = 768.f;
-    inline constexpr float StripDesignH = 126.f;
-    inline constexpr float StripDesignBottomMargin = 27.f;
-    inline constexpr float StripSpeedCenterDesignX = StripDesignX + 0.5f * StripDesignW; // 960.f (local 384.f)
-    inline constexpr float StripX = StripDesignX * DesignToSlate;                 // 480.f
-    inline constexpr float StripY = StripDesignY * DesignToSlate;                 // 772.5f
-    inline constexpr float StripW = StripDesignW * DesignToSlate;                 // 640.f
-    inline constexpr float StripH = StripDesignH * DesignToSlate;                 // 105.f
-    inline constexpr float LeftWingW = 200.f * DesignToSlate;                     // 166.6667f
-    inline constexpr float CenterClusterW = 368.f * DesignToSlate;                // 306.6667f
-    inline constexpr float RightWingW = 200.f * DesignToSlate;                    // 166.6667f
-    inline constexpr float CenterClusterX = StripX + LeftWingW;                   // 646.6667f
-    inline constexpr float RightWingX = CenterClusterX + CenterClusterW;          // 953.3333f
+    // Bottom unified opaque instrument strip (920 x 152 @ 1080p, 24 px bottom clearance -> 500, 904).
+    inline constexpr float StripDesignX = 500.f;
+    inline constexpr float StripDesignY = 904.f;
+    inline constexpr float StripDesignW = 920.f;
+    inline constexpr float StripDesignH = 152.f;
+    inline constexpr float StripDesignBottomMargin = 24.f;
+    inline constexpr float StripSpeedCenterDesignX = StripDesignX + 0.5f * StripDesignW; // 960.f (local 460.f)
+    inline constexpr float StripX = StripDesignX * DesignToSlate;                 // 416.6667f
+    inline constexpr float StripY = StripDesignY * DesignToSlate;                 // 753.3333f
+    inline constexpr float StripW = StripDesignW * DesignToSlate;                 // 766.6667f
+    inline constexpr float StripH = StripDesignH * DesignToSlate;                 // 126.6667f
+    inline constexpr float LeftWingW = 232.f * DesignToSlate;                     // 193.3333f
+    inline constexpr float CenterClusterW = 456.f * DesignToSlate;                // 380.f
+    inline constexpr float RightWingW = 232.f * DesignToSlate;                    // 193.3333f
+    inline constexpr float CenterClusterX = StripX + LeftWingW;                   // 610.f
+    inline constexpr float RightWingX = CenterClusterX + CenterClusterW;          // 990.f
 
     UNREALTOUR_API void ComputeOrderWindow(
         int32 TotalRows, int32 FocusRowIndex, int32& OutStartIndex, int32& OutDisplayCount);
@@ -375,6 +381,12 @@ namespace TourHudLayout
 
     UNREALTOUR_API FTourHudRect ComputeCheckeredBannerRect(
         bool bHudVisible, bool bCheckeredBannerActive,
+        bool bInMenu, bool bSettingsOpen, bool bInspect,
+        bool bStartLightsVisible = false, bool bResultsOpen = false);
+
+    UNREALTOUR_API FTourHudRect ComputeAlertBannerRect(
+        bool bHudVisible, bool bAlertActive,
+        bool bStartLightsVisible, bool bCheckeredBannerActive, bool bResultsOpen,
         bool bInMenu, bool bSettingsOpen, bool bInspect);
 
     UNREALTOUR_API FTourTimingRow3Layout ComputeTimingRow3Layout(
@@ -416,24 +428,31 @@ namespace TourHudLayout
     UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
     UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);
 
-    // Bottom Race HUD v4 (Item 273) exact sRGB -> linear color contract & invariant-English formatters.
+    // Full In-Race HUD Visual Overhaul (Item 281) exact sRGB -> linear color contract.
+    // Scoped strictly to the in-race HUD (zero cyan/teal/neon; opaque charcoal + amber focus).
     struct FTourHudV4Palette
     {
-        FLinearColor NormalBg;      // #101820 (16, 24, 32, 255) — also load midpoint tick
-        FLinearColor PrepareBg;     // #92343C (146, 52, 60, 255)
-        FLinearColor BrakeBg;       // #570F1B (87, 15, 27, 255)
-        FLinearColor BrakeCell;     // #DA2238 (218, 34, 56, 255)
-        FLinearColor Primary;       // #FFFFFF (255, 255, 255, 255)
-        FLinearColor Secondary;     // #CED6DF (206, 214, 223, 255)
-        FLinearColor Lime;          // #CEFA52 (206, 250, 82, 255) — Gear / G dot / rail
-        FLinearColor Cyan;          // #60DCFA (96, 220, 250, 255) — EV power / cool tyre
-        FLinearColor Amber;         // #FFC15B (255, 193, 91, 255) — Rail warning / ABS intensity
-        FLinearColor Red;           // #FF525C (255, 82, 92, 255) — Brake pedal / redline
-        FLinearColor Green;         // #45E3AF (69, 227, 175, 255) — Throttle / regen
-        FLinearColor AbsActiveBg;   // #875218 (135, 82, 24, 255)
-        FLinearColor RuleTrack;     // #FFFFFF38 (255, 255, 255, 56) — Tracks / rules / assist beds
-        FLinearColor GRings;        // #FFFFFF66 (255, 255, 255, 102)
-        FLinearColor CueBed;        // #00000038 (0, 0, 0, 56) — Cue bed / prepare inset
+        FLinearColor NormalBg;      // #151517 (21, 21, 23, 255) — opaque charcoal surface
+        FLinearColor HeaderBg;      // #232326 (35, 35, 38, 255) — headers & compact footers
+        FLinearColor RuleBorder;    // #414144 (65, 65, 68, 255) — 1 px structural rules
+        FLinearColor PedalSocket;   // #090909 (9, 9, 9, 255) — permanent black pedal & light sockets
+        FLinearColor PrepareBg;     // #903B3F (144, 59, 63, 255) — braking approach strip fill
+        FLinearColor BrakeBg;       // #620F1B (98, 15, 27, 255) — active braking strip fill
+        FLinearColor BrakeCell;     // #D42230 (212, 34, 48, 255) — active BRAKE center cell
+        FLinearColor Primary;       // #FAF9F5 (250, 249, 245, 255) — primary text, white indicators
+        FLinearColor Secondary;     // #C1BFB9 (193, 191, 185, 255) — secondary captions & metadata
+        FLinearColor PendingSector; // #656568 (101, 101, 104, 255) — pending sector bars
+        FLinearColor FocusAmber;    // #FFBD43 (255, 189, 67, 255) — selected row, position, focus dot, shift threshold
+        FLinearColor Positive;      // #91CE73 (145, 206, 115, 255) — faster split (-), THR pedal, EV regen
+        FLinearColor Caution;       // #FFBC87 (255, 188, 135, 255) — slower split (+), penalties, warnings
+        FLinearColor Critical;      // #FF6858 (255, 104, 88, 255) — BRK pedal, critical alerts, redline
+        FLinearColor AbsActiveBg;   // #6E4614 (110, 70, 20, 255) — active assist pill bed
+        FLinearColor RuleTrack;     // #FFFFFF40 (255, 255, 255, 64) — divider hairlines / inactive rails
+        FLinearColor GRings;        // #FFFFFF75 (255, 255, 255, 117) — G-meter rings
+        FLinearColor GCrosshair;    // #FFFFFF65 (255, 255, 255, 101) — G-meter crosshair
+        FLinearColor CueBed;        // #00000044 (0, 0, 0, 68) — cue bed & prepare inset
+        FLinearColor MapRibbon;     // #DEDDD7 (222, 221, 215, 255) — minimap circuit trace
+        FLinearColor StartRedLens;  // #E5252A (229, 37, 42, 255) — real start gantry red lens
     };
 
     UNREALTOUR_API FTourHudV4Palette GetHudV4Palette();

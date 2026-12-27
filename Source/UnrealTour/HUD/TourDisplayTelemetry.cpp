@@ -376,10 +376,11 @@ FTourHudRect ComputeLeftFooterRect(
 
 FTourHudRect ComputeCheckeredBannerRect(
     bool bHudVisible, bool bCheckeredBannerActive,
-    bool bInMenu, bool bSettingsOpen, bool bInspect)
+    bool bInMenu, bool bSettingsOpen, bool bInspect,
+    bool bStartLightsVisible, bool bResultsOpen)
 {
     FTourHudRect Out;
-    if (!bHudVisible || !bCheckeredBannerActive || bInMenu || bSettingsOpen || bInspect)
+    if (!bHudVisible || !bCheckeredBannerActive || bStartLightsVisible || bResultsOpen || bInMenu || bSettingsOpen || bInspect)
     {
         return Out;
     }
@@ -391,29 +392,49 @@ FTourHudRect ComputeCheckeredBannerRect(
     return Out;
 }
 
+FTourHudRect ComputeAlertBannerRect(
+    bool bHudVisible, bool bAlertActive,
+    bool bStartLightsVisible, bool bCheckeredBannerActive, bool bResultsOpen,
+    bool bInMenu, bool bSettingsOpen, bool bInspect)
+{
+    FTourHudRect Out;
+    if (!bHudVisible || !bAlertActive || bStartLightsVisible || bCheckeredBannerActive || bResultsOpen
+        || bInMenu || bSettingsOpen || bInspect)
+    {
+        return Out;
+    }
+    Out.X = AlertBannerX;
+    Out.Y = AlertBannerY;
+    Out.W = AlertBannerW;
+    Out.H = AlertBannerH;
+    Out.bVisible = true;
+    return Out;
+}
+
 FTourTimingRow3Layout ComputeTimingRow3Layout(
     double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid)
 {
     FTourTimingRow3Layout Out;
-    Out.BestLabelRect = {1554.f, 122.f, 50.f, 20.f, true};
+    // Timing footer band: (1528, 136, 360, 32), right edge 1888, 16 px padding -> x = 1544..1872.
+    Out.BestLabelRect = {1544.f, 141.f, 54.f, 22.f, true};
 
     if (FMath::IsFinite(TotalPenaltyS) && TotalPenaltyS > 0.05)
     {
         Out.bShowPenalty = true;
         Out.RightBadgeText = FormatPenaltySecondsDetailed(TotalPenaltyS);
-        Out.RightBadgeRect = {1788.f, 122.f, 78.f, 20.f, true};
-        Out.BestValueRect = {1609.f, 122.f, 148.f, 20.f, true};
+        Out.RightBadgeRect = {1790.f, 141.f, 82.f, 22.f, true};
+        Out.BestValueRect = {1602.f, 141.f, 180.f, 22.f, true};
     }
     else if (bQualifyingMode && bNextLapInvalid)
     {
         Out.bShowNextLapInvalid = true;
         Out.RightBadgeText = NextLapInvalidLabel();
-        Out.RightBadgeRect = {1742.f, 122.f, 124.f, 20.f, true};
-        Out.BestValueRect = {1609.f, 122.f, 126.f, 20.f, true};
+        Out.RightBadgeRect = {1738.f, 141.f, 134.f, 22.f, true};
+        Out.BestValueRect = {1602.f, 141.f, 130.f, 22.f, true};
     }
     else
     {
-        Out.BestValueRect = {1609.f, 122.f, 250.f, 20.f, true};
+        Out.BestValueRect = {1602.f, 141.f, 270.f, 22.f, true};
     }
     return Out;
 }
@@ -422,20 +443,20 @@ FTourStandingsPenaltyLayout ComputeStandingsRowPenaltyLayout(
     float RowY, double TotalPenaltyS)
 {
     FTourStandingsPenaltyLayout Out;
-    const float RowH = OrderRowDesignH;
+    const float RowH = OrderRowDesignH; // 38.f
     if (FMath::IsFinite(TotalPenaltyS) && TotalPenaltyS > 0.05)
     {
         Out.bShowPenalty = true;
         Out.PenaltyText = FormatPenaltySecondsCompact(TotalPenaltyS);
-        Out.DriverCodeRect = {118.f, RowY, 44.f, RowH, true};
-        Out.PenaltyPillRect = {166.f, RowY + 9.f, 38.f, 18.f, true};
-        Out.GapRect = {208.f, RowY, 74.f, RowH, true};
+        Out.DriverCodeRect = {116.f, RowY, 44.f, RowH, true};
+        Out.PenaltyPillRect = {164.f, RowY + 10.f, 38.f, 18.f, true};
+        Out.GapRect = {206.f, RowY, 80.f, RowH, true};
     }
     else
     {
-        Out.DriverCodeRect = {120.f, RowY, 56.f, RowH, true};
+        Out.DriverCodeRect = {116.f, RowY, 54.f, RowH, true};
         Out.PenaltyPillRect = {0.f, 0.f, 0.f, 0.f, false};
-        Out.GapRect = {182.f, RowY, 100.f, RowH, true};
+        Out.GapRect = {176.f, RowY, 110.f, RowH, true};
     }
     return Out;
 }
@@ -678,21 +699,27 @@ FString FormatSignedSteerDeg(double SteerDeg)
 FTourHudV4Palette GetHudV4Palette()
 {
     FTourHudV4Palette Out;
-    Out.NormalBg    = FLinearColor::FromSRGBColor(FColor( 16,  24,  32, 255)); // #101820
-    Out.PrepareBg   = FLinearColor::FromSRGBColor(FColor(146,  52,  60, 255)); // #92343C
-    Out.BrakeBg     = FLinearColor::FromSRGBColor(FColor( 87,  15,  27, 255)); // #570F1B
-    Out.BrakeCell   = FLinearColor::FromSRGBColor(FColor(218,  34,  56, 255)); // #DA2238
-    Out.Primary     = FLinearColor::FromSRGBColor(FColor(255, 255, 255, 255)); // #FFFFFF
-    Out.Secondary   = FLinearColor::FromSRGBColor(FColor(206, 214, 223, 255)); // #CED6DF
-    Out.Lime        = FLinearColor::FromSRGBColor(FColor(206, 250,  82, 255)); // #CEFA52
-    Out.Cyan        = FLinearColor::FromSRGBColor(FColor( 96, 220, 250, 255)); // #60DCFA
-    Out.Amber       = FLinearColor::FromSRGBColor(FColor(255, 193,  91, 255)); // #FFC15B
-    Out.Red         = FLinearColor::FromSRGBColor(FColor(255,  82,  92, 255)); // #FF525C
-    Out.Green       = FLinearColor::FromSRGBColor(FColor( 69, 227, 175, 255)); // #45E3AF
-    Out.AbsActiveBg = FLinearColor::FromSRGBColor(FColor(135,  82,  24, 255)); // #875218
-    Out.RuleTrack   = FLinearColor::FromSRGBColor(FColor(255, 255, 255,  56)); // #FFFFFF38
-    Out.GRings      = FLinearColor::FromSRGBColor(FColor(255, 255, 255, 102)); // #FFFFFF66
-    Out.CueBed      = FLinearColor::FromSRGBColor(FColor(  0,   0,   0,  56)); // #00000038
+    Out.NormalBg      = FLinearColor::FromSRGBColor(FColor( 21,  21,  23, 255)); // #151517
+    Out.HeaderBg      = FLinearColor::FromSRGBColor(FColor( 35,  35,  38, 255)); // #232326
+    Out.RuleBorder    = FLinearColor::FromSRGBColor(FColor( 65,  65,  68, 255)); // #414144
+    Out.PedalSocket   = FLinearColor::FromSRGBColor(FColor(  9,   9,   9, 255)); // #090909
+    Out.PrepareBg     = FLinearColor::FromSRGBColor(FColor(144,  59,  63, 255)); // #903B3F
+    Out.BrakeBg       = FLinearColor::FromSRGBColor(FColor( 98,  15,  27, 255)); // #620F1B
+    Out.BrakeCell     = FLinearColor::FromSRGBColor(FColor(212,  34,  48, 255)); // #D42230
+    Out.Primary       = FLinearColor::FromSRGBColor(FColor(250, 249, 245, 255)); // #FAF9F5
+    Out.Secondary     = FLinearColor::FromSRGBColor(FColor(193, 191, 185, 255)); // #C1BFB9
+    Out.PendingSector = FLinearColor::FromSRGBColor(FColor(101, 101, 104, 255)); // #656568
+    Out.FocusAmber    = FLinearColor::FromSRGBColor(FColor(255, 189,  67, 255)); // #FFBD43
+    Out.Positive      = FLinearColor::FromSRGBColor(FColor(145, 206, 115, 255)); // #91CE73
+    Out.Caution       = FLinearColor::FromSRGBColor(FColor(255, 188, 135, 255)); // #FFBC87
+    Out.Critical      = FLinearColor::FromSRGBColor(FColor(255, 104,  88, 255)); // #FF6858
+    Out.AbsActiveBg   = FLinearColor::FromSRGBColor(FColor(110,  70,  20, 255)); // #6E4614
+    Out.RuleTrack     = FLinearColor::FromSRGBColor(FColor(255, 255, 255,  64)); // #FFFFFF40
+    Out.GRings        = FLinearColor::FromSRGBColor(FColor(255, 255, 255, 117)); // #FFFFFF75
+    Out.GCrosshair    = FLinearColor::FromSRGBColor(FColor(255, 255, 255, 101)); // #FFFFFF65
+    Out.CueBed        = FLinearColor::FromSRGBColor(FColor(  0,   0,   0,  68)); // #00000044
+    Out.MapRibbon     = FLinearColor::FromSRGBColor(FColor(222, 221, 215, 255)); // #DEDDD7
+    Out.StartRedLens  = FLinearColor::FromSRGBColor(FColor(229,  37,  42, 255)); // #E5252A
     return Out;
 }
 

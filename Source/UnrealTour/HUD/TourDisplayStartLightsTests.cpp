@@ -64,7 +64,7 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
                 VirtualW, VirtualH, Phase, /*bInMenu=*/false, /*bSettingsOpen=*/false, /*bInspect=*/false);
             TestTrue(*FString::Printf(TEXT("%s visible during active countdown phase %d"), Res.Name, int32(Phase)), R.bVisible);
 
-            // Exact unified frame contract anchor: (750, 36, 420, 96) design -> (625, 30, 350, 80) Slate.
+            // Exact unified frame contract anchor: (750, 32, 420, 96) design -> (625, 26.6667, 350, 80) Slate.
             TestTrue(*FString::Printf(TEXT("%s exact unified safe-zone anchor"), Res.Name),
                 FMath::IsNearlyEqual(R.X, StartLightsX) && FMath::IsNearlyEqual(R.Y, StartLightsY) &&
                 FMath::IsNearlyEqual(R.W, StartLightsW) && FMath::IsNearlyEqual(R.H, StartLightsH));
@@ -88,21 +88,24 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
                 }
             }
 
-            // Zero overlap with all unified HUD regions.
+            // Zero overlap with all simultaneously visible unified HUD regions.
             TestFalse(*FString::Printf(TEXT("%s no overlap 8-car Standings"), Res.Name), Box.Intersects(StandingsBox));
             TestFalse(*FString::Printf(TEXT("%s no overlap LeftFooter"), Res.Name), Box.Intersects(FooterBox));
-            TestFalse(*FString::Printf(TEXT("%s no overlap AlertSlot"), Res.Name), Box.Intersects(AlertBox));
             TestFalse(*FString::Printf(TEXT("%s no overlap Timing"), Res.Name), Box.Intersects(TimingBox));
             TestFalse(*FString::Printf(TEXT("%s no overlap Minimap"), Res.Name), Box.Intersects(MinimapBox));
             TestFalse(*FString::Printf(TEXT("%s no overlap BottomCluster"), Res.Name), Box.Intersects(StripBox));
 
+            // Strict mutual-exclusion coordination: StartLights suppresses Alert & Checkered banners while active.
+            TestFalse(*FString::Printf(TEXT("%s suppresses AlertBanner while StartLights visible"), Res.Name),
+                ComputeAlertBannerRect(true, true, R.bVisible, false, false, false, false, false).bVisible);
+            TestFalse(*FString::Printf(TEXT("%s suppresses CheckeredBanner while StartLights visible"), Res.Name),
+                ComputeCheckeredBannerRect(true, true, false, false, false, R.bVisible, false).bVisible);
+
             // Strict clearances to adjacent top-half widgets (design px).
-            TestTrue(*FString::Printf(TEXT("%s exact 12 design px clearance above AlertSlot"), Res.Name),
-                FMath::IsNearlyEqual((AlertBox.Y - (R.Y + R.H)) / DesignToSlate, 12.f, 0.01f));
-            TestTrue(*FString::Printf(TEXT("%s >= 456 design px right of Standings"), Res.Name),
-                (R.X - (StandingsBox.X + StandingsBox.W)) / DesignToSlate >= 456.f - 0.01f);
-            TestTrue(*FString::Printf(TEXT("%s >= 366 design px left of Timing"), Res.Name),
-                (TimingBox.X - (R.X + R.W)) / DesignToSlate >= 366.f - 0.01f);
+            TestTrue(*FString::Printf(TEXT("%s >= 450 design px right of Standings"), Res.Name),
+                (R.X - (StandingsBox.X + StandingsBox.W)) / DesignToSlate >= 450.f - 0.01f);
+            TestTrue(*FString::Printf(TEXT("%s >= 358 design px left of Combined Right Panel"), Res.Name),
+                (TimingBox.X - (R.X + R.W)) / DesignToSlate >= 358.f - 0.01f);
 
             // Hidden in Main Menu, F1 Settings, and Inspect camera for every countdown phase.
             TestFalse(*FString::Printf(TEXT("%s hidden in Main Menu (phase=%d)"), Res.Name, int32(Phase)),
@@ -113,9 +116,18 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
                 ComputeStartLightsRect(VirtualW, VirtualH, Phase, false, false, /*bInspect=*/true).bVisible);
         }
 
-        // Hidden during Active racing / skipped countdown.
+        // Hidden during Active racing / skipped countdown; AlertBanner becomes eligible cleanly.
         TestFalse(*FString::Printf(TEXT("%s hidden during Active racing"), Res.Name),
             ComputeStartLightsRect(VirtualW, VirtualH, ETourStartPhase::Active, false, false, false).bVisible);
+        const FTourHudRect ActiveAlert = ComputeAlertBannerRect(true, true, false, false, false, false, false, false);
+        TestTrue(*FString::Printf(TEXT("%s AlertBanner visible during Active racing with zero overlap"), Res.Name),
+            ActiveAlert.bVisible &&
+            !FStartLightsBox2F{ActiveAlert.X, ActiveAlert.Y, ActiveAlert.W, ActiveAlert.H}.Intersects(StandingsBox) &&
+            !FStartLightsBox2F{ActiveAlert.X, ActiveAlert.Y, ActiveAlert.W, ActiveAlert.H}.Intersects(TimingBox) &&
+            !FStartLightsBox2F{ActiveAlert.X, ActiveAlert.Y, ActiveAlert.W, ActiveAlert.H}.Intersects(MinimapBox) &&
+            !FStartLightsBox2F{ActiveAlert.X, ActiveAlert.Y, ActiveAlert.W, ActiveAlert.H}.Intersects(StripBox));
+        TestTrue(*FString::Printf(TEXT("%s AlertBox nominal anchor matches (770, 70, 380, 56)"), Res.Name),
+            FMath::IsNearlyEqual(AlertBox.X, AlertBannerX) && FMath::IsNearlyEqual(AlertBox.Y, AlertBannerY));
     }
 
     // End-to-end phase visibility transitions driven by FTourStartSequenceState.

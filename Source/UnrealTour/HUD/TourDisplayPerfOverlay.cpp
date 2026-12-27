@@ -41,14 +41,15 @@ FTourPerfOverlayRect ComputePerfOverlayRect(
     if (bHudVisible)
     {
         const int32 RawRows = (TotalOrderRows >= 0) ? TotalOrderRows : (bMultiCar ? MaxOrderRows : 0);
-        const int32 ShownRows = bMultiCar ? FMath::Clamp(RawRows, 0, MaxOrderRows) : 0;
-        if (ShownRows > 0)
+        const FTourHudRect Order = ComputeOrderRect(true, bMultiCar, RawRows, false, false, false);
+        const FTourHudRect Footer = ComputeLeftFooterRect(true, bMultiCar, RawRows, bFooterVisible, false, false, false);
+        if (Footer.bVisible)
         {
-            NextY += OrderHeaderH + float(ShownRows) * OrderRowH + LeftRailGap;
+            NextY = Footer.Y + Footer.H + LeftRailGap;
         }
-        if (bFooterVisible)
+        else if (Order.bVisible)
         {
-            NextY += LeftFooterH + LeftRailGap;
+            NextY = Order.Y + Order.H + LeftRailGap;
         }
     }
 
@@ -77,22 +78,32 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
     const bool bHasFg = S.FrameGenMultiplier >= 2 && S.OutputFpsEstimate > 0.f;
     const float EffectiveFps = bHasFg ? S.OutputFpsEstimate : S.FpsSmoothed;
 
-    const C FpsCol = !S.bHasValidTiming ? HudSecondary
-        : EffectiveFps >= 60.f ? HudPositive
-        : EffectiveFps >= 30.f ? HudCaution
-        : HudCritical;
+    const C FpsCol = !S.bHasValidTiming ? RaceHud::Secondary
+        : EffectiveFps >= 60.f ? RaceHud::Positive
+        : EffectiveFps >= 30.f ? RaceHud::Caution
+        : RaceHud::Critical;
 
     constexpr float K = TourHudLayout::DesignToSlate;
-    const float PanelX = TourHudLayout::LeftRailDesignX;
+    const float PanelX = TourHudLayout::LeftRailDesignX; // 32.f
     const float PanelY = R.Y / K;
-    const float PanelW = TourHudLayout::LeftRailDesignW;
-    const float PanelH = bDetailed ? TourHudLayout::PerfDetailedDesignH : TourHudLayout::PerfCompactDesignH;
+    const float PanelW = TourHudLayout::LeftRailDesignW; // 268.f
+    const float CompactHDesign = TourHudLayout::PerfCompactDesignH; // 32.f
+    const float PanelH = bDetailed ? TourHudLayout::PerfDetailedDesignH : CompactHDesign;
+    const float LeftTextX = PanelX + 16.f;             // 48.f
+    const float RightTextX = PanelX + PanelW - 16.f;   // 284.f
 
     FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
-    HudGlass(PanelX, PanelY, PanelW, PanelH);
+    // Flush #232326 footer band for compact row, plus #151517 opaque charcoal for expanded diagnostics.
+    HudBox(PanelX, PanelY, PanelW, CompactHDesign, RaceHud::Header, 0);
+    if (bDetailed)
+    {
+        HudBox(PanelX, PanelY + CompactHDesign, PanelW, PanelH - CompactHDesign, RaceHud::Surface, 0);
+        HudRuleH(PanelX, PanelY + CompactHDesign, PanelW, RaceHud::Rule, 1);
+    }
+    HudRuleH(PanelX, PanelY, PanelW, RaceHud::Rule, 1);
 
     // Row 1 (Compact & Detailed): FPS, 1% low, frame time ms.
-    const float Row1Y = PanelY + 23.f;
+    const float Row1Y = PanelY + 21.5f;
     FString FpsStr;
     FString LowStr;
     FString MsStr;
@@ -116,21 +127,21 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
         MsStr = FString::Printf(TEXT("%.1f ms"), S.FrameTimeMs);
     }
 
-    HudText(48.f, Row1Y, FpsStr, 15.f, FpsCol, -1, "Bold", true, 2, bHasFg ? 96.f : 78.f, 11.f);
-    HudText(bHasFg ? 148.f : 130.f, Row1Y, LowStr, 14.f, HudSecondary, -1, "Bold", true, 2, 74.f, 11.f);
-    HudText(282.f, Row1Y, MsStr, 15.f, HudPaper, 1, "Bold", true, 2, 66.f, 11.f);
+    HudText(LeftTextX, Row1Y, FpsStr, 15.f, FpsCol, -1, "Bold", true, 2, bHasFg ? 98.f : 80.f, 11.f);
+    HudText(bHasFg ? (LeftTextX + 102.f) : (LeftTextX + 86.f), Row1Y, LowStr, 14.f, RaceHud::Secondary, -1, "Bold", true, 2, 74.f, 11.f);
+    HudText(RightTextX, Row1Y, MsStr, 15.f, RaceHud::Primary, 1, "Bold", true, 2, 68.f, 11.f);
 
     if (!bDetailed)
     {
         return;
     }
 
-    // Detailed rows 2-4 (12 px detail, bounded columns, shorten mode tag last, zero embedded F3 label).
+    // Detailed rows 2-4 (12 px detail, bounded columns, zero embedded F3 label).
     const FString TimingsLine = S.bHasValidTiming
         ? FString::Printf(TEXT("CPU %.1f   RT %.1f   RHI %.1f   GPU %.1f ms"),
             S.GameThreadMs, S.RenderThreadMs, S.RhiThreadMs, S.GpuTimeMs)
         : FString(TEXT("CPU \u2014   RT \u2014   RHI \u2014   GPU \u2014 ms"));
-    HudText(48.f, PanelY + 45.f, TimingsLine, 12.f, HudSecondary, -1, "Bold", true, 2, 234.f, 9.5f);
+    HudText(LeftTextX, PanelY + 50.f, TimingsLine, 12.f, RaceHud::Secondary, -1, "Bold", true, 2, 236.f, 9.5f);
 
     const bool bGpuOk = S.bGpuUtilValid && S.GpuUtilPercent >= 0.f;
     const bool bVramOk = S.bVramValid && S.VramUsedMb >= 0.f;
@@ -151,10 +162,10 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
     {
         VramStr = TEXT("VRAM \u2014");
     }
-    HudText(48.f, PanelY + 64.f, GpuStr, 12.f, HudSecondary, -1, "Bold", true, 2, 76.f, 9.5f);
-    HudText(282.f, PanelY + 64.f, VramStr, 12.f, HudSecondary, 1, "Bold", true, 2, 152.f, 9.5f);
+    HudText(LeftTextX, PanelY + 69.f, GpuStr, 12.f, RaceHud::Secondary, -1, "Bold", true, 2, 76.f, 9.5f);
+    HudText(RightTextX, PanelY + 69.f, VramStr, 12.f, RaceHud::Secondary, 1, "Bold", true, 2, 154.f, 9.5f);
 
     const FString ModeStr = S.ModeTag[0] ? FString(S.ModeTag) : FString(TEXT("TSR 100%"));
-    HudText(48.f, PanelY + 83.f, ModeStr, 12.f, HudSecondary, -1, "Bold", true, 2, 234.f, 9.f);
+    HudText(LeftTextX, PanelY + 87.f, ModeStr, 12.f, RaceHud::Secondary, -1, "Bold", true, 2, 236.f, 9.f);
 }
 }

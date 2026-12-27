@@ -97,31 +97,43 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
 #endif
 
     // =========================================================================
-    // Top-Right Timing (1536, 36, 348, 114)
+    // Top-Right Combined Timing Header (1528, 32, 360, 136) — Seamless top of 360 x 336 panel
     // =========================================================================
     {
-        FScopedClip Clip(*this,
-            TourHudLayout::TimingDesignX, TourHudLayout::TimingDesignY,
-            TourHudLayout::TimingDesignW, TourHudLayout::TimingDesignH);
-        HudGlass(
-            TourHudLayout::TimingDesignX, TourHudLayout::TimingDesignY,
-            TourHudLayout::TimingDesignW, TourHudLayout::TimingDesignH);
+        constexpr float TX = TourHudLayout::TimingDesignX; // 1528.f
+        constexpr float TY = TourHudLayout::TimingDesignY; // 32.f
+        constexpr float TW = TourHudLayout::TimingDesignW; // 360.f
+        constexpr float TH = TourHudLayout::TimingDesignH; // 136.f
+        constexpr float HeaderH = 45.f;
+        constexpr float FooterY = TY + TH - 32.f;          // 136.f
+        constexpr float FooterH = 32.f;
 
-        // Row 1 (baseline y=65): LAP 2 / 3 (or 第 2 / 3 圈 in Race; LAP 02 / 圈数 02 in Quali), 3 sector ticks, S2.
-        HudText(1554.f, 65.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps), 17.f, HudPaper, -1, "Bold", true, 2, 114.f, 12.f);
+        FScopedClip Clip(*this, TX, TY, TW, TH);
+        HudBox(TX, TY, TW, TH, RaceHud::Surface, 0);
+        HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
+        HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
+
+        // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (white current, #656568 pending), S1.
+        HudText(TX + 16.f, TY + 30.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps),
+            18.f, RaceHud::Primary, -1, "Bold", true, 2, 124.f, 13.f);
         for (int32 I = 0; I < 3; ++I)
         {
-            HudBox(1682.f + float(I) * 48.f, 56.f, 44.f, 4.f, (I == Sector - 1) ? HudIce : HudRule, 1);
+            const C BarCol = (I == Sector - 1) ? RaceHud::Primary
+                : (I < Sector - 1) ? RaceHud::Secondary
+                : RaceHud::Pending;
+            HudBox(1710.f + float(I) * 42.f, TY + 21.f, 36.f, 4.f, BarCol, 2);
         }
-        HudText(1866.f, 65.f, FString::Printf(TEXT("S%d"), Sector), 17.f, HudIce, 1, "Bold", true, 2, 42.f);
+        HudText(TX + TW - 16.f, TY + 30.f, FString::Printf(TEXT("S%d"), Sector),
+            18.f, RaceHud::Primary, 1, "Bold", true, 2, 36.f, 13.f);
 
-        // Row 2 (baseline y=109 / y=106): Elapsed clock (194 px slot) and signed split delta (118 px slot).
-        HudText(1553.f, 109.f, Clock(Lap.Elapsed), 40.f, bQualiLapInvalid ? HudCaution : HudPaper,
-            -1, "Bold", true, 2, 194.f, 30.f);
+        // Row 2 Clock + Reserved Split Delta (y=77..136): 48 px clock left, reserved split column right.
+        HudText(TX + 16.f, TY + 91.f, Clock(Lap.Elapsed), 48.f,
+            bQualiLapInvalid ? RaceHud::Caution : RaceHud::Primary,
+            -1, "Bold", true, 2, 216.f, 34.f);
 
         if (!Data.Delta.IsSet() || bLapDirty || bGridHold)
         {
-            HudText(1866.f, 106.f, TEXT("\u2014"), 26.f, HudSecondary, 1, "Bold", false, 2, 118.f, 20.f);
+            HudText(TX + TW - 16.f, TY + 85.f, TEXT("\u2014"), 24.f, RaceHud::Secondary, 1, "Bold", false, 2, 104.f, 18.f);
         }
         else
         {
@@ -133,95 +145,132 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
                 : bFaster
                     ? FString::Printf(TEXT("\u2212%.3f"), -Val)
                     : FString(TEXT("+0.000"));
-            const C DeltaCol = bSlower ? HudCaution : HudPositive;
-            HudText(1866.f, 106.f, DeltaStr, 26.f, DeltaCol, 1, "Bold", true, 2, 118.f, 20.f);
+            const C DeltaCol = bSlower ? RaceHud::Caution : RaceHud::Positive;
+            HudText(TX + TW - 16.f, TY + 85.f, DeltaStr, 24.f, DeltaCol, 1, "Bold", true, 2, 104.f, 18.f);
         }
 
-        // Row 3 (baseline y=137): BEST / 最快, best lap time, and right-aligned Penalty Pill (+3.0s) or NEXT LAP INVALID.
+        // Row 3 Footer (y=136..168, baseline y=158): BEST / 最快, best lap time, and penalty / NEXT LAP INVALID.
         const TourHudLayout::FTourTimingRow3Layout Row3 = TourHudLayout::ComputeTimingRow3Layout(
             DisplayPenaltyS, bQualifyingMode, bNextLapInvalid);
-        HudText(Row3.BestLabelRect.X, 137.f, TourHudLayout::BestLapLabel(), 13.f, HudSecondary, -1, "Bold", false, 2, Row3.BestLabelRect.W, 10.f);
+        HudText(Row3.BestLabelRect.X, FooterY + 22.f, TourHudLayout::BestLapLabel(),
+            15.f, RaceHud::Secondary, -1, "Bold", false, 2, Row3.BestLabelRect.W, 11.f);
         const FString BestStr = (Lap.Best > 0.) ? Clock(Lap.Best) : FString(TEXT("\u2014"));
-        HudText(Row3.BestValueRect.X, 137.f, BestStr, 17.f, HudPaper, -1, "Bold", true, 2, Row3.BestValueRect.W, 12.f);
+        HudText(Row3.BestValueRect.X, FooterY + 22.f, BestStr,
+            16.5f, RaceHud::Primary, -1, "Bold", true, 2, Row3.BestValueRect.W, 12.f);
 
         if (Row3.bShowPenalty && Row3.RightBadgeRect.bVisible)
         {
             const FTourHudRect& PR = Row3.RightBadgeRect;
-            HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(HudCaution, 0.20f), 1);
-            HudBox(PR.X, PR.Y, 3.f, PR.H, HudCaution, 2);
-            HudText(PR.X + PR.W - 6.f, 137.f, Row3.RightBadgeText, 13.5f, HudCaution, 1, "Bold", true, 3, PR.W - 12.f, 10.f);
+            HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(RaceHud::Caution, 0.18f), 2);
+            HudBox(PR.X, PR.Y, 3.f, PR.H, RaceHud::Caution, 3);
+            HudText(PR.X + PR.W - 6.f, FooterY + 22.f, Row3.RightBadgeText,
+                14.f, RaceHud::Caution, 1, "Bold", true, 4, PR.W - 12.f, 10.f);
         }
         else if (Row3.bShowNextLapInvalid && Row3.RightBadgeRect.bVisible)
         {
             const FTourHudRect& NR = Row3.RightBadgeRect;
-            HudBox(NR.X, NR.Y, NR.W, NR.H, ScaleAlpha(HudCaution, 0.18f), 1);
-            HudBox(NR.X, NR.Y, 3.f, NR.H, HudCaution, 2);
-            HudText(NR.X + NR.W * 0.5f + 1.5f, 136.f, Row3.RightBadgeText, 11.f, HudCaution, 0, "Bold", false, 3, NR.W - 10.f, 9.f);
+            HudBox(NR.X, NR.Y, NR.W, NR.H, ScaleAlpha(RaceHud::Caution, 0.16f), 2);
+            HudBox(NR.X, NR.Y, 3.f, NR.H, RaceHud::Caution, 3);
+            HudText(NR.X + NR.W * 0.5f + 1.5f, FooterY + 21.f, Row3.RightBadgeText,
+                12.f, RaceHud::Caution, 0, "Bold", false, 4, NR.W - 10.f, 9.f);
         }
     }
 
-    // Suppress redundant driving HUD alert pills, checkered banner, and recovery hints while Results Overlay is active.
-    if (Car.IsRaceResultsOpen())
+    // Preserve Start-Lights and Results Overlay suppression for the top-center banner slot.
+    const bool bStartLightsVisible = TourHudLayout::ComputeStartLightsRect(
+        TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
+        Car.GetStartSequence().Phase, Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect).bVisible;
+    if (Car.IsRaceResultsOpen() || bStartLightsVisible)
     {
         return;
     }
 
+    auto SplitBannerHeadline = [](const FString& FullText, FString& OutMain, FString& OutCount)
+    {
+        int32 SepIdx = INDEX_NONE;
+        if (FullText.FindChar(TEXT('\u00B7'), SepIdx))
+        {
+            OutMain = FullText.Left(SepIdx).TrimEnd();
+            OutCount = FullText.Mid(SepIdx + 1).TrimStart();
+        }
+        else
+        {
+            OutMain = FullText;
+            OutCount.Reset();
+        }
+    };
+
     // =========================================================================
-    // Upper-Center 1.8 s Checkered Flag Banner (730, 76, 460, 68) — Zero Blur
+    // Upper-Center 1.8 s Checkered Flag Finish Banner (770, 70, 380 x 56 nominal)
     // =========================================================================
     if (bCheckeredBanner)
     {
         const bool bSpectate = Car.IsSpectatorSession();
-        const float BX = TourHudLayout::CheckeredBannerDesignX;
-        const float BY = TourHudLayout::CheckeredBannerDesignY;
-        const float BW = TourHudLayout::CheckeredBannerDesignW;
-        const float BH = TourHudLayout::CheckeredBannerDesignH;
+        const FString FullBanner = TourHudLayout::FormatCheckeredBannerText(bSpectate, CheckeredRank);
+        FString MainText, RightTag;
+        SplitBannerHeadline(FullBanner, MainText, RightTag);
+
+        constexpr float BannerEm = 22.f;
+        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, BannerEm * 0.625f), FName("Bold"));
+        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
+        const float RightW = RightTag.IsEmpty() ? 0.f : (float(Measure->Measure(RightTag, Font).X) / K);
+        // Flag (32 px) + paddings (20 + 18 + 20 + 20) = 110 px.
+        const float PillW = FMath::Clamp(MainW + RightW + 124.f,
+            TourHudLayout::CheckeredBannerDesignW, TourHudLayout::AlertDesignMaxW);
+        const float BX = 960.f - PillW * 0.5f;
+        const float BY = TourHudLayout::CheckeredBannerDesignY; // 70.f
+        const float BH = TourHudLayout::CheckeredBannerDesignH; // 56.f
         const bool bWinHighlight = !bSpectate && (CheckeredRank <= 1);
-        const C AccentCol = bSpectate ? HudIce : (bWinHighlight ? HudFocus : HudPaper);
+        const C CountCol = bWinHighlight ? RaceHud::FocusAmber : RaceHud::Primary;
 
-        FScopedClip Clip(*this, BX, BY, BW, BH);
-        HudGlass(BX, BY, BW, BH);
-        if (bWinHighlight)
-        {
-            HudBox(BX, BY, BW, BH, ScaleAlpha(HudFocus, 0.08f), 1);
-        }
+        FScopedClip Clip(*this, BX, BY, PillW, BH);
+        HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
 
-        // Subtle black-and-white checkered edge accents (2 cols x 6 rows of 11x11 px on both sides).
-        constexpr float Cell = 11.f;
-        constexpr int32 CheckCols = 2;
-        constexpr int32 CheckRows = 6;
-        const float CheckStartY = BY + 1.f;
-        for (int32 Row = 0; Row < CheckRows; ++Row)
+        // Crisp 4x3 black-and-white checkered flag silhouette (32 x 26 at +20, +15).
+        const float Fx = BX + 20.f;
+        const float Fy = BY + 15.f;
+        const float Fw = 32.f;
+        const float Fh = 26.f;
+        constexpr int32 Cols = 4;
+        constexpr int32 Rows = 3;
+        const float CellW = Fw / float(Cols);
+        const float CellH = Fh / float(Rows);
+        for (int32 R = 0; R < Rows; ++R)
         {
-            for (int32 Col = 0; Col < CheckCols; ++Col)
+            for (int32 Col = 0; Col < Cols; ++Col)
             {
-                const bool bWhite = ((Row + Col) % 2) == 0;
-                const C SqCol = bWhite ? ScaleAlpha(HudPaper, 0.90f) : ScaleAlpha(HudInk, 0.96f);
-                HudBox(BX + float(Col) * Cell, CheckStartY + float(Row) * Cell, Cell, Cell, SqCol, 2);
-                const bool bRightWhite = ((Row + (CheckCols - 1 - Col)) % 2) == 0;
-                const C RightSqCol = bRightWhite ? ScaleAlpha(HudPaper, 0.90f) : ScaleAlpha(HudInk, 0.96f);
-                HudBox(BX + BW - float(CheckCols - Col) * Cell, CheckStartY + float(Row) * Cell, Cell, Cell, RightSqCol, 2);
+                const bool bWhite = ((R + Col) % 2) == 0;
+                HudBox(Fx + float(Col) * CellW, Fy + float(R) * CellH, CellW + 0.25f, CellH + 0.25f,
+                    bWhite ? RaceHud::Primary : RaceHud::Socket, 2);
             }
         }
-        HudRuleV(BX + float(CheckCols) * Cell, BY, BH, HudRule, 3);
-        HudRuleV(BX + BW - float(CheckCols) * Cell - 1.f, BY, BH, HudRule, 3);
+        HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 3);
+        HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 3);
+        HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 3);
+        HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 3);
 
-        // Crisp top accent hairline and smooth bottom countdown bar across the 1.8 s window.
-        HudBox(BX, BY, BW, 2.f, AccentCol, 3);
+        // Smooth 2 px bottom countdown bar across the 1.8 s finish window.
         const float RemainFrac = FMath::Clamp(1.f - float(CheckeredElapsedS / FMath::Max(0.1, TourRace::CheckeredBannerDurationS)), 0.f, 1.f);
-        HudBox(BX, BY + BH - 2.f, BW, 2.f, HudRule, 2);
+        HudBox(BX, BY + BH - 2.f, PillW, 2.f, RaceHud::Rule, 2);
         if (RemainFrac > 0.01f)
         {
-            HudBox(BX + BW * 0.5f * (1.f - RemainFrac), BY + BH - 2.f, BW * RemainFrac, 2.f, AccentCol, 3);
+            HudBox(BX + PillW * 0.5f * (1.f - RemainFrac), BY + BH - 2.f, PillW * RemainFrac, 2.f, CountCol, 3);
         }
 
-        const FString BannerText = TourHudLayout::FormatCheckeredBannerText(bSpectate, CheckeredRank);
-        HudText(960.f, BY + 43.f, BannerText, 24.f, AccentCol, 0, "Bold", false, 4, BW - 68.f, 15.f);
+        if (RightTag.IsEmpty())
+        {
+            HudText(BX + 70.f, BY + 36.f, MainText, BannerEm, RaceHud::Primary, -1, "Bold", false, 3, PillW - 90.f, 14.f);
+        }
+        else
+        {
+            HudText(BX + 70.f, BY + 36.f, MainText, BannerEm, RaceHud::Primary, -1, "Bold", false, 3, PillW - 148.f, 14.f);
+            HudText(BX + PillW - 20.f, BY + 36.f, RightTag, BannerEm, CountCol, 1, "Bold", true, 3, 92.f, 14.f);
+        }
         return;
     }
 
     // =========================================================================
-    // Top-Center Single Priority Alert Slot (centered @ x=960, y=144, h=42)
+    // Top-Center Single Priority Banner (770, 70, 380 x 56 nominal; symmetrical expansion)
     // =========================================================================
     const FTourHudAlert Alert = TourHudLayout::EvaluateActiveAlert(
         View->bWrongWay,
@@ -237,92 +286,113 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         ActiveStewardPtr);
     if (Alert.Kind != ETourHudAlertKind::None)
     {
-        constexpr float AlertEm = 19.f;
+        FString MainText, RightCount;
+        SplitBannerHeadline(Alert.Text, MainText, RightCount);
+
+        constexpr float AlertEm = 22.f;
         const FSlateFontInfo AlertFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, AlertEm * 0.625f), FName("Bold"));
-        const float MeasuredW = float(Measure->Measure(Alert.Text, AlertFont).X) / K;
-        const float LeftPad = Alert.bBlackWhiteFlag ? 42.f : 24.f;
-        const float PillW = FMath::Clamp(MeasuredW + LeftPad + 24.f, TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignMaxW);
+        const float MainW = float(Measure->Measure(MainText, AlertFont).X) / K;
+        const float CountW = RightCount.IsEmpty() ? 0.f : (float(Measure->Measure(RightCount, AlertFont).X) / K);
+        const float ExtraPad = Alert.bBlackWhiteFlag ? 124.f : (RightCount.IsEmpty() ? 56.f : 80.f);
+        const float PillW = FMath::Clamp(MainW + CountW + ExtraPad,
+            TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignMaxW);
         const float PillX = 960.f - PillW * 0.5f;
-        const float PillY = TourHudLayout::AlertDesignY;
-        const float PillH = TourHudLayout::AlertDesignH;
+        const float PillY = TourHudLayout::AlertDesignY; // 70.f
+        const float PillH = TourHudLayout::AlertDesignH; // 56.f
 
         FScopedClip Clip(*this, PillX, PillY, PillW, PillH);
-        HudGlass(PillX, PillY, PillW, PillH);
+        HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
 
-        C AccentCol = HudCaution;
-        C TextCol = HudCaution;
+        C AccentCol = RaceHud::Caution;
+        C HeadlineCol = RaceHud::Primary;
+        C CountCol = RaceHud::Caution;
         switch (Alert.Tone)
         {
             case ETourHudAlertTone::Critical:
-                AccentCol = HudCritical;
-                TextCol = HudCritical;
+                AccentCol = RaceHud::Critical;
+                HeadlineCol = RaceHud::Critical;
+                CountCol = RaceHud::Critical;
                 break;
             case ETourHudAlertTone::Lime:
-                AccentCol = HudFocus;
-                TextCol = HudFocus;
-                HudBox(PillX, PillY, PillW, PillH, ScaleAlpha(HudFocus, 0.11f), 1);
-                HudBox(PillX + PillW - 4.f, PillY, 4.f, PillH, HudFocus, 2);
+                // Final Lap uses unified Focus Amber accent (zero neon lime).
+                AccentCol = RaceHud::FocusAmber;
+                HeadlineCol = RaceHud::FocusAmber;
+                CountCol = RaceHud::FocusAmber;
                 break;
             case ETourHudAlertTone::Neutral:
-                AccentCol = HudIce;
-                TextCol = HudPaper;
+                AccentCol = RaceHud::Secondary;
+                HeadlineCol = RaceHud::Primary;
+                CountCol = RaceHud::Secondary;
                 break;
             case ETourHudAlertTone::Caution:
             default:
-                AccentCol = HudCaution;
-                TextCol = HudCaution;
+                AccentCol = RaceHud::Caution;
+                HeadlineCol = RaceHud::Primary;
+                CountCol = RaceHud::Caution;
                 break;
         }
-        HudBox(PillX, PillY, 4.f, PillH, AccentCol, 2);
 
         if (Alert.bBlackWhiteFlag)
         {
-            // FIA Diagonal Black-and-White Flag emblem for FINAL WARNING · 3/3.
-            const float Fx = PillX + 14.f;
-            const float Fy = PillY + 9.f;
-            const float Fw = 18.f;
-            const float Fh = 24.f;
-            HudBox(Fx, Fy, Fw, Fh, HudInk, 2);
-            constexpr int32 Slices = 6;
+            // FIA Diagonal Black-and-White Flag silhouette (32 x 26 at +20, +15) with #878787 outline.
+            const float Fx = PillX + 20.f;
+            const float Fy = PillY + 15.f;
+            const float Fw = 32.f;
+            const float Fh = 26.f;
+            HudBox(Fx, Fy, Fw, Fh, RaceHud::Socket, 2);
+            constexpr int32 Slices = 13;
             const float SliceH = Fh / float(Slices);
             for (int32 S = 0; S < Slices; ++S)
             {
                 const float WhiteW = Fw * (1.f - (float(S) + 0.5f) / float(Slices));
                 if (WhiteW > 0.5f)
                 {
-                    HudBox(Fx, Fy + float(S) * SliceH, WhiteW, SliceH + 0.3f, HudPaper, 3);
+                    HudBox(Fx, Fy + float(S) * SliceH, WhiteW, SliceH + 0.25f, RaceHud::Primary, 3);
                 }
             }
-            HudRuleH(Fx, Fy, Fw, HudRule, 4);
-            HudRuleH(Fx, Fy + Fh - 1.f, Fw, HudRule, 4);
-            HudRuleV(Fx, Fy, Fh, HudRule, 4);
-            HudRuleV(Fx + Fw - 1.f, Fy, Fh, HudRule, 4);
+            HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
+            HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
+            HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
+            HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
 
-            const float TextCenterX = (PillX + 38.f + PillX + PillW - 10.f) * 0.5f;
-            HudText(TextCenterX, PillY + 28.f, Alert.Text, AlertEm, TextCol, 0, "Bold", true, 3, PillW - 52.f, 13.f);
+            if (RightCount.IsEmpty())
+            {
+                HudText(PillX + 70.f, PillY + 36.f, MainText, AlertEm, HeadlineCol, -1, "Bold", true, 3, PillW - 90.f, 14.f);
+            }
+            else
+            {
+                HudText(PillX + 70.f, PillY + 36.f, MainText, AlertEm, HeadlineCol, -1, "Bold", true, 3, PillW - 154.f, 14.f);
+                HudText(PillX + PillW - 20.f, PillY + 36.f, RightCount, AlertEm, CountCol, 1, "Bold", true, 3, 96.f, 14.f);
+            }
         }
         else
         {
-            HudText(960.f, PillY + 28.f, Alert.Text, AlertEm, TextCol, 0, "Bold", true, 3, PillW - 28.f, 13.f);
+            HudBox(PillX, PillY, 4.f, PillH, AccentCol, 2);
+            if (RightCount.IsEmpty())
+            {
+                HudText(960.f, PillY + 36.f, MainText, AlertEm, HeadlineCol, 0, "Bold", true, 3, PillW - 36.f, 14.f);
+            }
+            else
+            {
+                HudText(PillX + 24.f, PillY + 36.f, MainText, AlertEm, HeadlineCol, -1, "Bold", true, 3, PillW - 128.f, 14.f);
+                HudText(PillX + PillW - 20.f, PillY + 36.f, RightCount, AlertEm, CountCol, 1, "Bold", true, 3, 108.f, 14.f);
+            }
         }
     }
 
-    // Subtle Recover-to-Track prompt shown ONLY after the manual player car has remained
-    // genuinely and continuously off-track, overturned, or stuck past the anti-flicker dwell
-    // and spatial hysteresis gate (Item 260; never shown near the track edge, on kerbs, in
-    // Pause/Settings, during standing-start hold, CheckeredBanner, ResultsOverlay, or Spectate).
+    // Subtle Recover-to-Track prompt shown ONLY after genuine continuous off-track / overturned dwell.
     if (Car.IsTrackRecoveryPromptVisible() && Car.IsManualDrive() && (View == &Car)
         && !Car.IsPauseMenuOpen() && !Car.IsSettingsOpen() && !Car.IsStartHoldActive() && !Car.bInspect)
     {
         const float HintW = 288.f;
-        const float HintH = 34.f;
-        const float HintX = TourHudLayout::AlertDesignX;
+        const float HintH = 36.f;
+        const float HintX = 960.f - HintW * 0.5f;
         const float HintY = (Alert.Kind != ETourHudAlertKind::None)
             ? (TourHudLayout::AlertDesignY + TourHudLayout::AlertDesignH + 8.f)
             : TourHudLayout::AlertDesignY;
         FScopedClip Clip(*this, HintX, HintY, HintW, HintH);
-        HudGlass(HintX, HintY, HintW, HintH);
-        HudBox(HintX, HintY, 3.f, HintH, HudFocus, 1);
+        HudBox(HintX, HintY, HintW, HintH, RaceHud::Surface, 0);
+        HudBox(HintX, HintY, 3.f, HintH, RaceHud::FocusAmber, 1);
 
         const TourInput::FPromptItem RecoverItem{
             TourInput::IsGamepad() ? ETourGlyph::PadY : ETourGlyph::KeyR,
@@ -333,10 +403,10 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         TourInput::DrawPromptStripSlate(
             *this,
             MakeArrayView(&RecoverItem, 1),
-            (HintX + 10.f) * K,
+            (HintX + 12.f) * K,
             (HintY + HintH * 0.5f) * K,
-            (HintW - 18.f) * K,
-            HudPaper,
+            (HintW - 20.f) * K,
+            RaceHud::Primary,
             11.f,
             0.84f,
             10.f,
@@ -354,17 +424,17 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     if (!R.bVisible) return;
 
     constexpr float K = TourHudLayout::DesignToSlate;
-    constexpr float OX = TourHudLayout::StripDesignX; // 576.f
-    constexpr float OY = TourHudLayout::StripDesignY; // 927.f
-    constexpr float SW = TourHudLayout::StripDesignW; // 768.f
-    constexpr float SH = TourHudLayout::StripDesignH; // 126.f
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
+    constexpr float SW = TourHudLayout::StripDesignW; // 920.f
+    constexpr float SH = TourHudLayout::StripDesignH; // 152.f
 
     const auto& Data = View->Instruments;
     const bool bIsGT3 = View->IsGT3();
     const bool bStale = Data.IsStale();
     const double Redline = (Data.RedlineRpm > 100.) ? Data.RedlineRpm : FMath::Max(100., Data.DisplayRedline);
 
-    // Evaluate assists and v4 CuePhase BEFORE painting the strip background (instant same-paint state switch).
+    // Evaluate assists and CuePhase BEFORE painting the strip background (instant same-frame state switch).
     const FAssistTelemetryView Assists = EvaluateAssistTelemetryView(Data, bIsGT3);
     const FBottomHudV4View HudV4 = EvaluateBottomHudV4View(
         Data, View->Vehicle().Model, bIsGT3,
@@ -376,30 +446,30 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     const TourHudLayout::FTourHudV4Palette Pal = TourHudLayout::GetHudV4Palette();
 
     // =========================================================================
-    // 1. Unified 768 x 126 Opaque State Fill (576, 927) & Vertical Wing Rules
-    //    (No HudGlass, no outer outline, no icons; immediate state switch.)
+    // 1. Unified 920 x 152 Opaque State Fill (500, 904) & Vertical Wing Rules
+    //    (Square edges, zero glow/gradients/blur, instant same-frame state switch.)
     // =========================================================================
     FScopedClip Clip(*this, OX, OY, SW, SH);
     HudBox(OX, OY, SW, SH, HudV4.BackgroundColor, 0);
 
-    // Vertical 1 px rules at local x=200 and x=568, y=10..116 (height 106).
-    HudRuleV(OX + 200.f, OY + 10.f, 106.f, Pal.RuleTrack, 1);
-    HudRuleV(OX + 568.f, OY + 10.f, 106.f, Pal.RuleTrack, 1);
+    // Vertical 1 px divider rules at local x=232 and x=688, y=12..140 (height 128).
+    HudRuleV(OX + 232.f, OY + 12.f, 128.f, Pal.RuleTrack, 1);
+    HudRuleV(OX + 688.f, OY + 12.f, 128.f, Pal.RuleTrack, 1);
 
     // =========================================================================
-    // 2. Left Wing — Four Live Thermal & Load Tire Cells (0..200)
+    // 2. Left Wing — Four Live Thermal & Load Tyre Cells (0..232)
     // =========================================================================
     const bool bDefaultThreeZone = bIsGT3 && View->TireState.bUseTireMF62 && !View->TireState.bPhysicsCompat;
     for (int32 I = 0; I < 4; ++I)
     {
-        const float CellX = OX + 14.f + 92.f * float(I % 2);
-        const float CellY = OY + 11.f + 56.f * float(I / 2);
+        const float CellX = OX + 18.f + 102.f * float(I % 2);
+        const float CellY = OY + 20.f + 62.f * float(I / 2);
         const bool bRight = (I % 2) != 0;
         const auto& Snap = Data.TireDisplay[I];
         const bool bThermalOk = !bStale && Snap.bThermalValid;
         const bool bShowThreeZone = bThermalOk ? Snap.bThreeZone : bDefaultThreeZone;
 
-        // 19 x 26 thermal tread area at (+0, +2): three 5x26 ribs at pitch 7 or 19x26 uniform block.
+        // 22 x 28 thermal tread area at (+0, +2): three 6x28 ribs at pitch 8 or 22x28 uniform block.
         if (bShowThreeZone)
         {
             const double Zones[3] = {Snap.TempInnerC, Snap.TempMidC, Snap.TempOuterC};
@@ -409,7 +479,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
                 const C RibCol = bThermalOk
                     ? HudThermalColor(Zones[ZoneIdx], Snap.OptimalLowC, Snap.OptimalHighC)
                     : Pal.RuleTrack;
-                HudBox(CellX + float(J) * 7.f, CellY + 2.f, 5.f, 26.f, RibCol, 1);
+                HudBox(CellX + float(J) * 8.f, CellY + 2.f, 6.f, 28.f, RibCol, 1);
             }
         }
         else
@@ -417,44 +487,43 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
             const C BlockCol = bThermalOk
                 ? HudThermalColor(Snap.TempMidC, Snap.OptimalLowC, Snap.OptimalHighC)
                 : Pal.RuleTrack;
-            HudBox(CellX, CellY + 2.f, 19.f, 26.f, BlockCol, 1);
+            HudBox(CellX, CellY + 2.f, 22.f, 28.f, BlockCol, 1);
         }
 
-        // Right-aligned integer temperature at (+60, +25) em 23, °C left-aligned at (+62, +15) em 12.
+        // Numbers remain white (#FAF9F5); missing reading displays em-dash in secondary.
         if (bThermalOk)
         {
-            const C TempCol = HudThermalColor(Snap.DisplayTempC, Snap.OptimalLowC, Snap.OptimalHighC);
-            HudText(CellX + 60.f, CellY + 25.f, FString::FromInt(Snap.DisplayTempIntC),
-                23.f, TempCol, 1, "Bold", true, 3, 39.f, 14.f);
+            HudText(CellX + 70.f, CellY + 29.f, FString::FromInt(Snap.DisplayTempIntC),
+                27.f, Pal.Primary, 1, "Bold", true, 3, 46.f, 18.f);
         }
         else
         {
-            HudText(CellX + 60.f, CellY + 25.f, TEXT("\u2014"), 23.f, Pal.Secondary, 1, "Bold", false, 3);
+            HudText(CellX + 70.f, CellY + 29.f, TEXT("\u2014"), 27.f, Pal.Secondary, 1, "Bold", false, 3);
         }
-        HudText(CellX + 62.f, CellY + 15.f, TEXT("\u00B0C"), 12.f, Pal.Secondary, -1, "Bold", false, 3);
+        HudText(CellX + 72.f, CellY + 17.f, TEXT("\u00B0C"), 14.f, Pal.Secondary, -1, "Bold", false, 3);
 
         // Missing flash with valid 3-zone tread falls back to mean tread with T marker.
         if (bThermalOk && Snap.bThreeZone && !Snap.bFlashValid)
         {
-            HudText(CellX + 62.f, CellY + 26.f, TEXT("T"), 10.f, Pal.Secondary, -1, "Bold", false, 3);
+            HudText(CellX + 72.f, CellY + 29.f, TEXT("T"), 11.f, Pal.Secondary, -1, "Bold", false, 3);
         }
 
-        // Load rail (+0, +35, 78, 4), midpoint 1.0x static = 39 px, full 2.0x = 78 px, tick (+38, +33, 2, 8).
-        HudBox(CellX, CellY + 35.f, 78.f, 4.f, Pal.RuleTrack, 1);
+        // Load rail (+0, +38, 88, 4), 0-2x static load with 1.0x tick (+44, +35, 1.5, 10).
+        HudBox(CellX, CellY + 38.f, 88.f, 4.f, RGB(0xffffff, 69.f / 255.f), 1);
         if (!bStale && FMath::IsFinite(Data.Tires[I].Load))
         {
             const float LoadRatio = FMath::Clamp(float(Data.Tires[I].Load), 0.f, 2.f);
-            const float FillW = 39.f * LoadRatio;
+            const float FillW = 44.f * LoadRatio;
             if (FillW > 0.25f)
             {
-                HudBox(CellX, CellY + 35.f, FillW, 4.f, Pal.Primary, 2);
+                HudBox(CellX, CellY + 38.f, FillW, 4.f, Pal.Primary, 2);
             }
         }
-        HudBox(CellX + 38.f, CellY + 33.f, 2.f, 8.f, Pal.NormalBg, 3);
+        HudBox(CellX + 43.5f, CellY + 35.f, 1.5f, 10.f, Pal.Primary, 3);
     }
 
     // =========================================================================
-    // 3. Center Cluster — RPM / EV Power Rail (220 + 11*i, 8, 9, 7)
+    // 3. Center Cluster — Segmented Rev / EV Power Rail (251 + 15*i, 12, 12, 7)
     // =========================================================================
     const double UpshiftRpm = Data.UpshiftRpm;
     const int32 MaxForwardGears = FMath::Max(View->TireState.Profile.NumForwardGears, 2);
@@ -473,16 +542,17 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     const float FlashPulse = 0.72f + 0.28f * FMath::Cos(float(2.0 * UE_DOUBLE_PI * Data.HudClockS / 0.24));
     const bool bShiftFlashActive = !bStale && bIsGT3 && !HudV4.bCueBraking && (Data.ShiftFlashTimerS > 0.);
 
-    for (int32 I = 0; I < 30; ++I)
+    constexpr int32 RevSegCount = 28;
+    for (int32 I = 0; I < RevSegCount; ++I)
     {
-        C SegCol = Pal.RuleTrack;
-        if (!bStale && (float(I) + 0.5f) <= 30.f * RailRatio)
+        C SegCol = RGB(0xffffff, 56.f / 255.f);
+        if (!bStale && (float(I) + 0.5f) <= float(RevSegCount) * RailRatio)
         {
             if (bIsGT3)
             {
                 if (bLimiterRail)
                 {
-                    SegCol = ScaleAlpha(Pal.Red, FlashPulse);
+                    SegCol = ScaleAlpha(Pal.Critical, FlashPulse);
                 }
                 else if (bShiftFlashActive)
                 {
@@ -490,191 +560,216 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
                 }
                 else
                 {
-                    SegCol = (I < 22) ? Pal.Lime : (I < 27) ? Pal.Amber : Pal.Red;
+                    // #FAF9F5 primary -> #FFBD43 amber at shift threshold -> #FF6858 critical redline.
+                    SegCol = (I < 20) ? Pal.Primary : (I < 24) ? Pal.FocusAmber : Pal.Critical;
                     if (bShiftAlert) SegCol = ScaleAlpha(SegCol, FlashPulse);
                 }
             }
             else
             {
-                SegCol = HudV4.bEvRegen ? Pal.Green : Pal.Cyan;
+                // EV drive: white -> amber near peak; EV regen: #91CE73 grass green (zero cyan).
+                SegCol = HudV4.bEvRegen
+                    ? Pal.Positive
+                    : ((I < 23) ? Pal.Primary : Pal.FocusAmber);
             }
         }
-        HudBox(OX + 220.f + 11.f * float(I), OY + 8.f, 9.f, 7.f, SegCol, 1);
+        HudBox(OX + 251.f + 15.f * float(I), OY + 12.f, 12.f, 7.f, SegCol, 1);
     }
 
     // =========================================================================
-    // 4. Center Cluster — Idle Model / PROTECT or Dedicated Cue Bed (210, 20, 348, 40)
+    // 4. Center Cluster — Stable TURN / Instruction / TARGET Cue Bed (248, 26, 424, 40)
+    //    Three stable slots: 110 / 204 / 110. Model or PROTECT occupies idle center slot.
     // =========================================================================
-    if (!HudV4.bShowCueBed)
+    HudBox(OX + 248.f, OY + 26.f, 424.f, 40.f, Pal.CueBed, 1);
+
+    // Left TURN slot (248..358, width 110): "TURN" + turn number or em-dash.
+    HudText(OX + 256.f, OY + 52.f, HudV4.TurnLabel, 14.f, Pal.Secondary, -1, "Bold", false, 3, 46.f, 11.f);
+    HudText(OX + 348.f, OY + 53.f, HudV4.TurnNumberText, 20.f,
+        (HudV4.CuePhase == ETourBrakeCuePhase::Idle) ? Pal.Secondary : Pal.Primary,
+        1, "Bold", true, 3, 44.f, 14.f);
+
+    // Right TARGET slot (562..672, width 110): "TARGET" + speed (shares KM/H below) or em-dash.
+    HudText(OX + 568.f, OY + 52.f, HudV4.TargetLabel, 14.f, Pal.Secondary, -1, "Bold", false, 3, 56.f, 11.f);
+    HudText(OX + 664.f, OY + 53.f, HudV4.TargetNumberText, 20.f,
+        (HudV4.CuePhase == ETourBrakeCuePhase::Idle) ? Pal.Secondary : Pal.Primary,
+        1, "Bold", true, 3, 44.f, 14.f);
+
+    // Center instruction slot (358..562, width 204, center 460 == global 960).
+    if (HudV4.CuePhase == ETourBrakeCuePhase::Idle)
     {
         if (HudV4.bShowIdleProtect)
         {
-            HudText(OX + 384.f, OY + 46.f, HudV4.IdleCenterText, 18.f, Pal.Amber, 0, "Bold", false, 3, 336.f, 12.f);
+            HudText(OX + 460.f, OY + 53.f, HudV4.IdleCenterText, 19.f, Pal.Caution, 0, "Bold", false, 3, 196.f, 13.f);
         }
         else if (HudV4.bShowIdleModel)
         {
-            HudText(OX + 384.f, OY + 46.f, HudV4.IdleCenterText, 18.f, Pal.Secondary, 0, "Bold", false, 3, 336.f, 11.f);
+            HudText(OX + 460.f, OY + 53.f, HudV4.IdleCenterText, 19.f, Pal.Primary, 0, "Bold", false, 3, 196.f, 12.f);
         }
     }
-    else
+    else if (HudV4.bShowPrepareInset)
     {
-        // Base cue bed (210, 20, 348, 40).
-        HudBox(OX + 210.f, OY + 20.f, 348.f, 40.f, Pal.CueBed, 1);
-
-        // Center cell (298, 20, 172, 40): prepare inset + progress track, or solid #DA2238 BRAKE cell, or neutral Advisory.
-        if (HudV4.bShowPrepareInset)
+        HudBox(OX + 358.f, OY + 26.f, 204.f, 40.f, Pal.CueBed, 2);
+        HudBox(OX + 358.f, OY + 63.f, 204.f, 3.f, Pal.RuleTrack, 2);
+        const float FillW = 204.f * FMath::Clamp(HudV4.PrepareProgress, 0.f, 1.f);
+        if (FillW > 0.5f)
         {
-            HudBox(OX + 298.f, OY + 20.f, 172.f, 40.f, Pal.CueBed, 2);
-            HudBox(OX + 298.f, OY + 57.f, 172.f, 3.f, Pal.RuleTrack, 2);
-            const float FillW = 172.f * FMath::Clamp(HudV4.PrepareProgress, 0.f, 1.f);
-            if (FillW > 0.5f)
-            {
-                HudBox(OX + 298.f, OY + 57.f, FillW, 3.f, Pal.Primary, 3);
-            }
-            HudText(OX + 384.f, OY + 48.f, HudV4.CenterActionText, 21.f, Pal.Primary, 0, "Bold", true, 3, 164.f, 16.f);
+            HudBox(OX + 358.f, OY + 63.f, FillW, 3.f, Pal.Primary, 3);
         }
-        else if (HudV4.bShowBrakeCell)
+        HudText(OX + 460.f, OY + 52.f, HudV4.CenterActionText, 19.f, Pal.Primary, 0, "Bold", true, 3, 194.f, 15.f);
+    }
+    else if (HudV4.bShowBrakeCell)
+    {
+        HudBox(OX + 358.f, OY + 26.f, 204.f, 40.f, Pal.BrakeCell, 2);
+        HudText(OX + 460.f, OY + 55.f, HudV4.CenterActionText, 26.f, Pal.Primary, 0, "Bold", false, 3, 194.f, 16.f);
+
+        if (HudV4.bPulseUrgentBorder)
         {
-            HudBox(OX + 298.f, OY + 20.f, 172.f, 40.f, Pal.BrakeCell, 2);
-            HudText(OX + 384.f, OY + 48.f, HudV4.CenterActionText, 26.f, Pal.Primary, 0, "Bold", false, 3, 164.f, 16.f);
-
-            if (HudV4.bPulseUrgentBorder)
-            {
-                // Pulse ONLY a 2 px white inside cell border with existing 0.24 s FlashPulse.
-                const C UrgentEdge = ScaleAlpha(Pal.Primary, FlashPulse);
-                HudBox(OX + 298.f, OY + 20.f, 172.f, 2.f, UrgentEdge, 4);
-                HudBox(OX + 298.f, OY + 58.f, 172.f, 2.f, UrgentEdge, 4);
-                HudBox(OX + 298.f, OY + 22.f,   2.f, 36.f, UrgentEdge, 4);
-                HudBox(OX + 468.f, OY + 22.f,   2.f, 36.f, UrgentEdge, 4);
-            }
+            // Pulse ONLY the 2 px white inside cell border with existing 0.24 s FlashPulse.
+            const C UrgentEdge = ScaleAlpha(Pal.Primary, FlashPulse);
+            HudBox(OX + 358.f, OY + 26.f, 204.f, 2.f, UrgentEdge, 4);
+            HudBox(OX + 358.f, OY + 64.f, 204.f, 2.f, UrgentEdge, 4);
+            HudBox(OX + 358.f, OY + 28.f,   2.f, 36.f, UrgentEdge, 4);
+            HudBox(OX + 560.f, OY + 28.f,   2.f, 36.f, UrgentEdge, 4);
         }
-
-        // Dedicated TURN (254) and TARGET (514) slots.
-        HudText(OX + 254.f, OY + 34.f, HudV4.TurnLabel, 12.f, Pal.Secondary, 0, "Bold", false, 3, 80.f, 10.f);
-        HudText(OX + 254.f, OY + 56.f, HudV4.TurnNumberText, 24.f, Pal.Primary, 0, "Bold", true, 3, 80.f, 16.f);
-
-        HudText(OX + 514.f, OY + 34.f, HudV4.TargetLabel, 12.f, Pal.Secondary, 0, "Bold", false, 3, 80.f, 10.f);
-        HudText(OX + 514.f, OY + 56.f, HudV4.TargetNumberText, 24.f, Pal.Primary, 0, "Bold", true, 3, 80.f, 16.f);
     }
 
     // =========================================================================
-    // 5. Center Cluster Lower Band — ABS/TC, Gear, Dead-Center Speed, RPM/EV
+    // 5. Center Cluster Lower Band — Assists, Gear (48px), Speed (63px @ x=960), RPM (28px) / EV
     // =========================================================================
     if (!bStale)
     {
-        // ABS (210, 68, 82, 21), text left x=216 / right x=286 baseline 83 em 12, bottom 2 px intensity fill.
+        // ABS (248, 80, 94, 26)
         if (Assists.AbsRect.bVisible)
         {
             const FAssistHudRect& AR = Assists.AbsRect;
             if (Assists.bAbsActive)
             {
                 HudBox(AR.X, AR.Y, AR.W, AR.H, Pal.AbsActiveBg, 1);
-                HudBox(AR.X, AR.Y + AR.H - 2.f, FMath::Max(4.f, AR.W * Assists.AbsIntensity), 2.f, Pal.Amber, 2);
-                HudText(OX + 216.f, OY + 83.f, TEXT("ABS"), 12.f, Pal.Primary, -1, "Bold", false, 3, 28.f, 9.f);
-                HudText(OX + 286.f, OY + 83.f, Assists.AbsValueText, 12.f, Pal.Primary, 1, "Bold", true, 3, 44.f, 9.f);
+                HudBox(AR.X, AR.Y + AR.H - 2.f, FMath::Max(4.f, AR.W * Assists.AbsIntensity), 2.f, Pal.FocusAmber, 2);
+                HudText(AR.X + 6.f, AR.Y + 18.f, TEXT("ABS"), 13.5f, Pal.Primary, -1, "Bold", false, 3, 34.f, 10.f);
+                HudText(AR.X + AR.W - 6.f, AR.Y + 18.f, Assists.AbsValueText, 13.5f, Pal.Primary, 1, "Bold", true, 3, 50.f, 10.f);
             }
             else if (Assists.bAbsOff)
             {
-                HudBox(AR.X, AR.Y, AR.W, AR.H, RGB(0xffffff, 0.08f), 1);
+                HudBox(AR.X, AR.Y, AR.W, AR.H, RGB(0xffffff, 14.f / 255.f), 1);
                 const C DimCol = ScaleAlpha(Pal.Secondary, 0.55f);
-                HudText(OX + 216.f, OY + 83.f, TEXT("ABS"), 12.f, DimCol, -1, "Bold", false, 3, 28.f, 9.f);
-                HudText(OX + 286.f, OY + 83.f, Assists.AbsValueText, 12.f, DimCol, 1, "Bold", true, 3, 44.f, 9.f);
+                HudText(AR.X + 6.f, AR.Y + 18.f, TEXT("ABS"), 13.5f, DimCol, -1, "Bold", false, 3, 34.f, 10.f);
+                HudText(AR.X + AR.W - 6.f, AR.Y + 18.f, Assists.AbsValueText, 13.5f, DimCol, 1, "Bold", true, 3, 50.f, 10.f);
             }
             else
             {
-                HudBox(AR.X, AR.Y, AR.W, AR.H, Pal.RuleTrack, 1);
-                HudText(OX + 216.f, OY + 83.f, TEXT("ABS"), 12.f, Pal.Primary, -1, "Bold", false, 3, 28.f, 9.f);
-                HudText(OX + 286.f, OY + 83.f, Assists.AbsValueText, 12.f, Pal.Primary, 1, "Bold", true, 3, 44.f, 9.f);
+                HudBox(AR.X, AR.Y, AR.W, AR.H, RGB(0xffffff, 24.f / 255.f), 1);
+                HudText(AR.X + 6.f, AR.Y + 18.f, TEXT("ABS"), 13.5f, Pal.Secondary, -1, "Bold", false, 3, 34.f, 10.f);
+                HudText(AR.X + AR.W - 6.f, AR.Y + 18.f, Assists.AbsValueText, 13.5f, Pal.Primary, 1, "Bold", true, 3, 50.f, 10.f);
             }
         }
 
-        // TC / eTCS (210, 94, 82, 21), text left x=216 / right x=286 baseline 109 em 12.
+        // TC / eTCS (248, 112, 94, 26)
         if (Assists.TcRect.bVisible)
         {
             const FAssistHudRect& TR = Assists.TcRect;
             if (Assists.bTcIgnitionCutPulse)
             {
-                HudBox(TR.X, TR.Y, TR.W, TR.H, Pal.Amber, 1);
+                HudBox(TR.X, TR.Y, TR.W, TR.H, Pal.FocusAmber, 1);
                 HudBox(TR.X, TR.Y + TR.H - 2.f, FMath::Max(6.f, TR.W * Assists.TcIntensity), 2.f, Pal.Primary, 2);
-                HudText(OX + 216.f, OY + 109.f, Assists.TcLabel, 12.f, Pal.NormalBg, -1, "Bold", false, 3, 34.f, 9.f);
-                HudText(OX + 286.f, OY + 109.f, Assists.TcValueText, 12.f, Pal.NormalBg, 1, "Bold", true, 3, 38.f, 9.f);
+                HudText(TR.X + 6.f, TR.Y + 18.f, Assists.TcLabel, 13.5f, Pal.NormalBg, -1, "Bold", false, 3, 40.f, 10.f);
+                HudText(TR.X + TR.W - 6.f, TR.Y + 18.f, Assists.TcValueText, 13.5f, Pal.NormalBg, 1, "Bold", true, 3, 44.f, 10.f);
             }
             else if (Assists.bTcActive)
             {
                 HudBox(TR.X, TR.Y, TR.W, TR.H, Pal.AbsActiveBg, 1);
-                HudBox(TR.X, TR.Y + TR.H - 2.f, FMath::Max(4.f, TR.W * Assists.TcIntensity), 2.f, Pal.Amber, 2);
-                HudText(OX + 216.f, OY + 109.f, Assists.TcLabel, 12.f, Pal.Primary, -1, "Bold", false, 3, 34.f, 9.f);
-                HudText(OX + 286.f, OY + 109.f, Assists.TcValueText, 12.f, Pal.Primary, 1, "Bold", true, 3, 38.f, 9.f);
+                HudBox(TR.X, TR.Y + TR.H - 2.f, FMath::Max(4.f, TR.W * Assists.TcIntensity), 2.f, Pal.FocusAmber, 2);
+                HudText(TR.X + 6.f, TR.Y + 18.f, Assists.TcLabel, 13.5f, Pal.Primary, -1, "Bold", false, 3, 40.f, 10.f);
+                HudText(TR.X + TR.W - 6.f, TR.Y + 18.f, Assists.TcValueText, 13.5f, Pal.Primary, 1, "Bold", true, 3, 44.f, 10.f);
             }
             else if (Assists.bTcOff)
             {
-                HudBox(TR.X, TR.Y, TR.W, TR.H, RGB(0xffffff, 0.08f), 1);
+                HudBox(TR.X, TR.Y, TR.W, TR.H, RGB(0xffffff, 14.f / 255.f), 1);
                 const C DimCol = ScaleAlpha(Pal.Secondary, 0.55f);
-                HudText(OX + 216.f, OY + 109.f, Assists.TcLabel, 12.f, DimCol, -1, "Bold", false, 3, 34.f, 9.f);
-                HudText(OX + 286.f, OY + 109.f, Assists.TcValueText, 12.f, DimCol, 1, "Bold", true, 3, 38.f, 9.f);
+                HudText(TR.X + 6.f, TR.Y + 18.f, Assists.TcLabel, 13.5f, DimCol, -1, "Bold", false, 3, 40.f, 10.f);
+                HudText(TR.X + TR.W - 6.f, TR.Y + 18.f, Assists.TcValueText, 13.5f, DimCol, 1, "Bold", true, 3, 44.f, 10.f);
             }
             else
             {
-                HudBox(TR.X, TR.Y, TR.W, TR.H, Pal.RuleTrack, 1);
-                HudText(OX + 216.f, OY + 109.f, Assists.TcLabel, 12.f, Pal.Secondary, -1, "Bold", false, 3, 34.f, 9.f);
-                HudText(OX + 286.f, OY + 109.f, Assists.TcValueText, 12.f, Pal.Primary, 1, "Bold", true, 3, 38.f, 9.f);
+                HudBox(TR.X, TR.Y, TR.W, TR.H, RGB(0xffffff, 24.f / 255.f), 1);
+                HudText(TR.X + 6.f, TR.Y + 18.f, Assists.TcLabel, 13.5f, Pal.Secondary, -1, "Bold", false, 3, 40.f, 10.f);
+                HudText(TR.X + TR.W - 6.f, TR.Y + 18.f, Assists.TcValueText, 13.5f, Pal.Primary, 1, "Bold", true, 3, 44.f, 10.f);
             }
         }
     }
 
-    // Gear (316, 102, em 43) & gearbox mode (316, 119, em 11, max 44).
+    // Gear (left of speed: center local x=372, em 48) & gearbox mode (AUTO / MAN, em 14).
     const C GearCol = bStale ? Pal.Secondary
         : bShiftFlashActive ? Pal.Primary
-        : (bShiftAlert || bLimiterRail) ? Pal.Red
-        : Pal.Lime;
-    HudText(OX + 316.f, OY + 102.f, HudV4.GearText, 43.f, GearCol, 0, "Bold", true, 3, 44.f, 28.f);
+        : bLimiterRail ? Pal.Critical
+        : bShiftAlert ? Pal.FocusAmber
+        : Pal.Primary;
+    HudText(OX + 372.f, OY + 122.f, HudV4.GearText, 48.f, GearCol, 0, "Bold", true, 3, 48.f, 32.f);
 
     const C ModeCol = bStale ? Pal.Secondary
-        : Assists.bManualMode ? Pal.Lime
-        : Assists.bManualHold ? Pal.Cyan
+        : Assists.bManualMode ? Pal.FocusAmber
+        : Assists.bManualHold ? Pal.Primary
         : Pal.Secondary;
-    HudText(OX + 316.f, OY + 119.f, HudV4.GearModeText, 11.f, ModeCol, 0, "Bold", false, 3, 44.f, 9.f);
+    HudText(OX + 372.f, OY + 141.f, HudV4.GearModeText, 14.f, ModeCol, 0, "Bold", false, 3, 48.f, 10.f);
 
-    // Dead-Center Current Speed (384, 104, em 54, max 90) & KM/H (384, 119, em 12).
-    // Global x = 576 + 384 = 960 even for 0, 99, 100 and missing values.
-    HudText(HudV4.SpeedAnchorDesignX, OY + 104.f, HudV4.SpeedText, 54.f, Pal.Primary, 0, "Bold", true, 3, 90.f, 34.f);
-    HudText(HudV4.SpeedAnchorDesignX, OY + 119.f, HudV4.SpeedUnitText, 12.f, Pal.Secondary, 0, "Bold", false, 3, 90.f, 9.f);
+    // Mathematically centered Current Speed (x = 960, em 63) & KM/H (em 14).
+    HudText(HudV4.SpeedAnchorDesignX, OY + 123.f, HudV4.SpeedText, 63.f, Pal.Primary, 0, "Bold", true, 3, 114.f, 44.f);
+    HudText(HudV4.SpeedAnchorDesignX, OY + 141.f, HudV4.SpeedUnitText, 14.f, Pal.Secondary, 0, "Bold", false, 3, 114.f, 10.f);
 
-    // Lower-right section (x = 438..558): GT3 RPM + PROTECT / LC / NEXT GEAR, or EV SOC+kW + TV/ESP/LC.
+    // Lower-right section (x = 524..672): GT3 RPM (28 px) + PROTECT / LC / NEXT GEAR / ESP, or EV SOC+kW + TV/ESP/LC.
     if (bIsGT3)
     {
-        const C RpmCol = bStale ? Pal.Secondary : (bShiftAlert || bLimiterRail) ? Pal.Red : Pal.Primary;
-        HudText(OX + 554.f, OY + 85.f, HudV4.RightTopText, 16.f, RpmCol, 1, "Bold", true, 3, 112.f, 11.f);
+        const C RpmCol = bStale ? Pal.Secondary
+            : bLimiterRail ? Pal.Critical
+            : bShiftAlert ? Pal.FocusAmber
+            : Pal.Primary;
+        const bool bHasGt3Lower = HudV4.bRightBottomIsProtect
+            || (!bStale && Assists.bShowLc && Assists.LcRect.bVisible)
+            || !HudV4.RightBottomText.IsEmpty()
+            || (!bStale && HudV4.SuggestedGear <= 0 && Assists.bShowEsp && Assists.EspRect.bVisible);
 
-        if (HudV4.bRightBottomIsProtect)
+        if (!bHasGt3Lower)
         {
-            HudText(OX + 554.f, OY + 109.f, HudV4.RightBottomText, 13.f, Pal.Amber, 1, "Bold", false, 3, 116.f, 10.f);
+            // Clean 2-line RPM readout matching HTML baseline alignment with AUTO & KM/H.
+            HudText(OX + 672.f, OY + 118.f, HudV4.RightTopText, 28.f, RpmCol, 1, "Bold", true, 3, 144.f, 20.f);
+            HudText(OX + 672.f, OY + 141.f, TEXT("RPM"), 14.f, Pal.Secondary, 1, "Bold", false, 3, 144.f, 11.f);
         }
-        else if (!bStale && Assists.bShowLc && Assists.LcRect.bVisible)
+        else
         {
-            const FAssistHudRect& LCR = Assists.LcRect;
-            HudBox(LCR.X, LCR.Y, LCR.W, LCR.H, Pal.Lime, 1);
-            HudText(LCR.X + LCR.W * 0.5f, OY + 109.f, Assists.LcText, 11.f, Pal.NormalBg, 0, "Bold", false, 3, LCR.W - 4.f, 9.f);
-        }
-        else if (!HudV4.RightBottomText.IsEmpty())
-        {
-            HudText(OX + 554.f, OY + 109.f, HudV4.RightBottomText, 13.f, Pal.Secondary, 1, "Bold", true, 3, 116.f, 10.f);
-        }
+            // Compact top line (<n> RPM) leaves clean 24 px bottom row for PROTECT / NEXT GEAR / LC / ESP.
+            HudText(OX + 634.f, OY + 104.f, HudV4.RightTopText, 26.f, RpmCol, 1, "Bold", true, 3, 106.f, 18.f);
+            HudText(OX + 672.f, OY + 104.f, TEXT("RPM"), 13.f, Pal.Secondary, 1, "Bold", false, 3, 36.f, 10.f);
 
-        if (!bStale && !HudV4.bRightBottomIsProtect && HudV4.SuggestedGear <= 0 && Assists.bShowEsp && Assists.EspRect.bVisible)
-        {
-            const FAssistHudRect& ER = Assists.EspRect;
-            if (Assists.bEspActive)
+            if (HudV4.bRightBottomIsProtect)
             {
-                const bool bEspCrest = (FMath::Sin(Data.HudClockS * 2.0 * UE_DOUBLE_PI / 0.18) >= -0.2);
-                HudBox(ER.X, ER.Y, ER.W, ER.H, bEspCrest ? Pal.Amber : Pal.AbsActiveBg, 1);
-                HudText(ER.X + ER.W * 0.5f, OY + 109.f, Assists.EspText, 11.f,
-                    bEspCrest ? Pal.NormalBg : Pal.Primary, 0, "Bold", false, 3, ER.W - 4.f, 9.f);
+                HudText(OX + 672.f, OY + 134.f, HudV4.RightBottomText, 15.f, Pal.Caution, 1, "Bold", false, 3, 144.f, 11.f);
             }
-            else
+            else if (!bStale && Assists.bShowLc && Assists.LcRect.bVisible)
             {
-                HudBox(ER.X, ER.Y, ER.W, ER.H, Pal.RuleTrack, 1);
-                HudText(ER.X + ER.W * 0.5f, OY + 109.f, Assists.EspText, 11.f, Pal.Secondary, 0, "Bold", false, 3, ER.W - 4.f, 9.f);
+                const FAssistHudRect& LCR = Assists.LcRect;
+                HudBox(LCR.X, LCR.Y, LCR.W, LCR.H, Pal.FocusAmber, 1);
+                HudText(LCR.X + LCR.W * 0.5f, LCR.Y + 17.f, Assists.LcText, 13.f, Pal.NormalBg, 0, "Bold", false, 3, LCR.W - 4.f, 10.f);
+            }
+            else if (!HudV4.RightBottomText.IsEmpty())
+            {
+                HudText(OX + 672.f, OY + 134.f, HudV4.RightBottomText, 15.f, Pal.Secondary, 1, "Bold", true, 3, 144.f, 11.f);
+            }
+
+            if (!bStale && !HudV4.bRightBottomIsProtect && HudV4.SuggestedGear <= 0 && Assists.bShowEsp && Assists.EspRect.bVisible)
+            {
+                const FAssistHudRect& ER = Assists.EspRect;
+                if (Assists.bEspActive)
+                {
+                    const bool bEspCrest = (FMath::Sin(Data.HudClockS * 2.0 * UE_DOUBLE_PI / 0.18) >= -0.2);
+                    HudBox(ER.X, ER.Y, ER.W, ER.H, bEspCrest ? Pal.FocusAmber : Pal.AbsActiveBg, 1);
+                    HudText(ER.X + ER.W * 0.5f, ER.Y + 17.f, Assists.EspText, 13.f,
+                        bEspCrest ? Pal.NormalBg : Pal.Primary, 0, "Bold", false, 3, ER.W - 4.f, 10.f);
+                }
+                else
+                {
+                    HudBox(ER.X, ER.Y, ER.W, ER.H, RGB(0xffffff, 24.f / 255.f), 1);
+                    HudText(ER.X + ER.W * 0.5f, ER.Y + 17.f, Assists.EspText, 13.f, Pal.Secondary, 0, "Bold", false, 3, ER.W - 4.f, 10.f);
+                }
             }
         }
     }
@@ -682,27 +777,27 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     {
         if (HudV4.bEvCombinedTopRow)
         {
-            // Combine SOC and signed kW on baseline 85 em 12 inside 120 px (438..558) when lower badges occupy row 2.
-            HudText(OX + 438.f, OY + 85.f, HudV4.RightTopText, 12.f, Pal.Secondary, -1, "Bold", true, 3, 54.f, 9.5f);
-            HudText(OX + 558.f, OY + 85.f, HudV4.RightTopKwText, 12.f,
-                HudV4.bEvRegen ? Pal.Green : Pal.Primary, 1, "Bold", true, 3, 62.f, 9.5f);
+            // Combine SOC (left) and signed kW (right) on top row inside 148 px (524..672) above TV/ESP/LC.
+            HudText(OX + 524.f, OY + 102.f, HudV4.RightTopText, 14.f, Pal.Secondary, -1, "Bold", true, 3, 66.f, 10.5f);
+            HudText(OX + 672.f, OY + 102.f, HudV4.RightTopKwText, 17.f,
+                HudV4.bEvRegen ? Pal.Positive : Pal.Primary, 1, "Bold", true, 3, 78.f, 11.5f);
         }
         else
         {
-            const C KwCol = bStale ? Pal.Secondary : (HudV4.bEvRegen ? Pal.Green : Pal.Primary);
-            HudText(OX + 554.f, OY + 85.f, HudV4.RightTopText, 15.f, KwCol, 1, "Bold", true, 3, 116.f, 11.f);
-            HudText(OX + 438.f, OY + 119.f, HudV4.RightBottomText, 11.f, Pal.Secondary, -1, "Bold", true, 3, 116.f, 9.f);
+            const C KwCol = bStale ? Pal.Secondary : (HudV4.bEvRegen ? Pal.Positive : Pal.Primary);
+            HudText(OX + 672.f, OY + 116.f, HudV4.RightTopText, 26.f, KwCol, 1, "Bold", true, 3, 144.f, 16.f);
+            HudText(OX + 672.f, OY + 141.f, HudV4.RightBottomText, 14.f, Pal.Secondary, 1, "Bold", true, 3, 144.f, 11.f);
         }
 
         if (!bStale)
         {
-            const float BadgeEm = Assists.bShowLc ? 10.f : 11.f;
+            const float BadgeEm = Assists.bShowLc ? 12.f : 13.f;
             if (Assists.bShowTv && Assists.TvRect.bVisible)
             {
                 const FAssistHudRect& TVR = Assists.TvRect;
-                HudBox(TVR.X, TVR.Y, TVR.W, TVR.H, Assists.bTvActive ? ScaleAlpha(Pal.Cyan, 0.24f) : Pal.RuleTrack, 1);
-                HudText(TVR.X + TVR.W * 0.5f, OY + 109.f, Assists.TvText, BadgeEm,
-                    Assists.bTvActive ? Pal.Cyan : Pal.Secondary, 0, "Bold", true, 3, TVR.W - 4.f, 9.f);
+                HudBox(TVR.X, TVR.Y, TVR.W, TVR.H, Assists.bTvActive ? Pal.AbsActiveBg : RGB(0xffffff, 24.f / 255.f), 1);
+                HudText(TVR.X + TVR.W * 0.5f, TVR.Y + 17.f, Assists.TvText, BadgeEm,
+                    Assists.bTvActive ? Pal.FocusAmber : Pal.Secondary, 0, "Bold", true, 3, TVR.W - 4.f, 10.f);
             }
             if (Assists.bShowEsp && Assists.EspRect.bVisible)
             {
@@ -710,63 +805,66 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
                 if (Assists.bEspActive)
                 {
                     const bool bEspCrest = (FMath::Sin(Data.HudClockS * 2.0 * UE_DOUBLE_PI / 0.18) >= -0.2);
-                    HudBox(ER.X, ER.Y, ER.W, ER.H, bEspCrest ? Pal.Amber : Pal.AbsActiveBg, 1);
-                    HudText(ER.X + ER.W * 0.5f, OY + 109.f, Assists.EspText, BadgeEm,
-                        bEspCrest ? Pal.NormalBg : Pal.Primary, 0, "Bold", false, 3, ER.W - 4.f, 9.f);
+                    HudBox(ER.X, ER.Y, ER.W, ER.H, bEspCrest ? Pal.FocusAmber : Pal.AbsActiveBg, 1);
+                    HudText(ER.X + ER.W * 0.5f, ER.Y + 17.f, Assists.EspText, BadgeEm,
+                        bEspCrest ? Pal.NormalBg : Pal.Primary, 0, "Bold", false, 3, ER.W - 4.f, 10.f);
                 }
                 else
                 {
-                    HudBox(ER.X, ER.Y, ER.W, ER.H, Pal.RuleTrack, 1);
-                    HudText(ER.X + ER.W * 0.5f, OY + 109.f, Assists.EspText, BadgeEm, Pal.Secondary, 0, "Bold", false, 3, ER.W - 4.f, 9.f);
+                    HudBox(ER.X, ER.Y, ER.W, ER.H, RGB(0xffffff, 24.f / 255.f), 1);
+                    HudText(ER.X + ER.W * 0.5f, ER.Y + 17.f, Assists.EspText, BadgeEm, Pal.Secondary, 0, "Bold", false, 3, ER.W - 4.f, 10.f);
                 }
             }
             if (Assists.bShowLc && Assists.LcRect.bVisible)
             {
                 const FAssistHudRect& LCR = Assists.LcRect;
-                HudBox(LCR.X, LCR.Y, LCR.W, LCR.H, Pal.Lime, 1);
-                HudText(LCR.X + LCR.W * 0.5f, OY + 109.f, Assists.LcText, BadgeEm, Pal.NormalBg, 0, "Bold", false, 3, LCR.W - 4.f, 9.f);
+                HudBox(LCR.X, LCR.Y, LCR.W, LCR.H, Pal.FocusAmber, 1);
+                HudText(LCR.X + LCR.W * 0.5f, LCR.Y + 17.f, Assists.LcText, BadgeEm, Pal.NormalBg, 0, "Bold", false, 3, LCR.W - 4.f, 10.f);
             }
         }
     }
 
     // =========================================================================
-    // 6. Right Wing — 2D G-Plot, Pedals, Steering (568..768)
+    // 6. Right Wing — 2D G-Plot, Permanent Black Pedal Sockets & Steering (688..920)
     // =========================================================================
     const float GCx = HudV4.GCenterDesignX * K;
     const float GCy = HudV4.GCenterDesignY * K;
     CircleStroke(GCx, GCy, HudV4.GInnerRadiusDesign * K, Pal.GRings, 1.f * K, 36, 1);
-    CircleStroke(GCx, GCy, HudV4.GOuterRadiusDesign * K, Pal.GRings, 1.f * K, 48, 1);
-    HudRuleH(OX + 588.f, OY + 54.f, 76.f, Pal.RuleTrack, 1);
-    HudRuleV(OX + 626.f, OY + 16.f, 76.f, Pal.RuleTrack, 1);
+    CircleStroke(GCx, GCy, HudV4.GOuterRadiusDesign * K, Pal.GRings, 2.f * K, 48, 1);
+    HudRuleH(HudV4.GCenterDesignX - HudV4.GOuterRadiusDesign, HudV4.GCenterDesignY,
+        HudV4.GOuterRadiusDesign * 2.f, Pal.GCrosshair, 1);
+    HudRuleV(HudV4.GCenterDesignX, HudV4.GCenterDesignY - HudV4.GOuterRadiusDesign,
+        HudV4.GOuterRadiusDesign * 2.f, Pal.GCrosshair, 1);
 
     if (HudV4.bShowGDot)
     {
-        CircleFill(HudV4.GDotDesignX * K, HudV4.GDotDesignY * K, 5.f * K, Pal.Lime, 2);
+        // Pure white live G dot (r = 6 design px).
+        CircleFill(HudV4.GDotDesignX * K, HudV4.GDotDesignY * K, 6.f * K, Pal.Primary, 2);
     }
-    HudText(OX + 626.f, OY + 113.f, HudV4.GScalarText, 16.f, Pal.Primary, 0, "Bold", true, 3, 92.f, 12.f);
+    HudText(HudV4.GCenterDesignX, OY + 136.f, HudV4.GScalarText, 16.f, Pal.Primary, 0, "Bold", true, 3, 98.f, 12.f);
 
-    // Pedal tracks (15 x 54 rising from y=69 at x=686 BRK and x=728 THR; captions baseline 86 em 12).
+    // Permanent #090909 black pedal sockets (19 x 64 rising bottom-up from y=79; left BRK #FF6858, right THR #91CE73).
     for (int32 I = 0; I < 2; ++I)
     {
-        const float Px = OX + ((I == 0) ? 686.f : 728.f);
+        const float Px = OX + ((I == 0) ? 827.f : 872.f);
         const float Input = bStale ? 0.f : FMath::Clamp(I == 0 ? View->BrakeInput : View->ThrottleInput, 0.f, 1.f);
-        HudBox(Px, OY + 15.f, 15.f, 54.f, Pal.RuleTrack, 1);
-        const float FillH = 54.f * Input;
-        if (FillH > 0.25f)
+        HudBox(Px, OY + 15.f, 19.f, 64.f, Pal.PedalSocket, 1);
+        const float FillH = 64.f * Input;
+        if (!bStale && FillH > 0.25f)
         {
-            HudBox(Px, OY + 69.f - FillH, 15.f, FillH, (I == 0) ? Pal.Red : Pal.Green, 2);
+            HudBox(Px, OY + 79.f - FillH, 19.f, FillH, (I == 0) ? Pal.Critical : Pal.Positive, 2);
         }
-        HudText(Px + 7.5f, OY + 86.f, (I == 0) ? TEXT("BRK") : TEXT("THR"), 12.f, Pal.Secondary, 0, "Bold", false, 3);
+        HudText(Px + 9.5f, OY + 97.f, (I == 0) ? TEXT("BRK") : TEXT("THR"), 13.5f, Pal.Secondary, 0, "Bold", false, 3);
     }
 
-    // Steering rail (678, 95, 74, 2), marker (713 + clamped degrees, 92, 4, 8), signed degrees (715, 116, 14).
-    HudBox(OX + 678.f, OY + 95.f, 74.f, 2.f, Pal.RuleTrack, 1);
+    // Steering rail (820, 109, 80, 3), pure white cursor (5 x 11), signed degrees (860, 136, em 16).
+    HudBox(OX + 820.f, OY + 109.f, 80.f, 3.f, RGB(0xffffff, 112.f / 255.f), 1);
     if (!bStale && FMath::IsFinite(Data.SteerDeg))
     {
-        const float OffsetPx = FMath::Clamp(float(Data.SteerDeg), -35.f, 35.f);
-        HudBox(OX + 713.f + OffsetPx, OY + 92.f, 4.f, 8.f, Pal.Primary, 2);
+        const float OffsetPx = FMath::Clamp(float(Data.SteerDeg), -37.f, 37.f);
+        HudBox(OX + 857.5f + OffsetPx, OY + 105.f, 5.f, 11.f, Pal.Primary, 2);
     }
     const FString SteerStr = bStale ? FString(TEXT("\u2014\u00B0")) : TourHudLayout::FormatSignedSteerDeg(Data.SteerDeg);
-    HudText(OX + 715.f, OY + 116.f, SteerStr, 14.f, Pal.Primary, 0, "Bold", true, 3, 74.f, 11.f);
+    HudText(OX + 860.f, OY + 136.f, SteerStr, 16.f, Pal.Primary, 0, "Bold", true, 3, 86.f, 12.f);
 }
 }

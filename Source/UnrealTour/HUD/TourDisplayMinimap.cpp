@@ -234,12 +234,12 @@ namespace TourMinimapCacheInternal
         if (Count >= 4)
         {
             constexpr float K = TourHudLayout::DesignToSlate;
-            constexpr float BoxX = TourHudLayout::MinimapDesignX; // 1596
-            constexpr float BoxY = TourHudLayout::MinimapDesignY; // 162
-            constexpr float BoxW = TourHudLayout::MinimapDesignW; // 288
-            constexpr float BoxH = TourHudLayout::MinimapDesignH; // 198
-            constexpr float FitW = 258.f;
-            constexpr float FitH = 174.f;
+            constexpr float BoxX = TourHudLayout::MinimapDesignX; // 1528
+            constexpr float BoxY = TourHudLayout::MinimapDesignY; // 168
+            constexpr float BoxW = TourHudLayout::MinimapDesignW; // 360
+            constexpr float BoxH = TourHudLayout::MinimapDesignH; // 200
+            constexpr float FitW = 312.f;
+            constexpr float FitH = 166.f;
 
             FVector2D MinPt(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
             FVector2D MaxPt(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
@@ -414,12 +414,15 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
     if (Count < 4) return;
 
     constexpr float K = TourHudLayout::DesignToSlate;
-    constexpr float BoxX = TourHudLayout::MinimapDesignX; // 1596
-    constexpr float BoxY = TourHudLayout::MinimapDesignY; // 162
-    constexpr float BoxW = TourHudLayout::MinimapDesignW; // 288
-    constexpr float BoxH = TourHudLayout::MinimapDesignH; // 198
+    constexpr float BoxX = TourHudLayout::MinimapDesignX; // 1528
+    constexpr float BoxY = TourHudLayout::MinimapDesignY; // 168
+    constexpr float BoxW = TourHudLayout::MinimapDesignW; // 360
+    constexpr float BoxH = TourHudLayout::MinimapDesignH; // 200
 
     FScopedClip Clip(*this, BoxX, BoxY, BoxW, BoxH);
+
+    // Combined right timing + minimap opaque charcoal backing (#151517, flush beneath timing at y=168).
+    HudBox(BoxX, BoxY, BoxW, BoxH, RaceHud::Surface, 0);
 
     const TourMinimapCacheInternal::FCachedInRaceMinimap& Cached =
         TourMinimapCacheInternal::GetCachedInRaceMinimap(TrackId);
@@ -432,15 +435,15 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         return V(float(D.X) * K, float(D.Y) * K);
     };
 
-    // Closed 3 px paper line over 8 px ink casing; zero plate, legend, headings or sector rainbow.
-    Path(TArray<V>(Cached.SlateLoop), HudInk, 8.f * K, 0);
-    Path(TArray<V>(Cached.SlateLoop), HudPaper, 3.f * K, 1);
+    // Aspect-correct 4 px #DEDDD7 circuit ribbon on opaque #151517 charcoal backing.
+    Path(TArray<V>(Cached.SlateLoop), RaceHud::MapRibbon, 4.f * K, 1);
 
     const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
     if (bHasBridge)
     {
-        Path(TArray<V>(Cached.OverpassBridgeSegment), HudInk, (8.f + 2.5f) * K, 2);
-        Path(TArray<V>(Cached.OverpassBridgeSegment), HudPaper, 3.f * K, 3);
+        // Suzuka Figure-8 overpass depth: charcoal bridge separation casing + crisp #DEDDD7 overpass ribbon.
+        Path(TArray<V>(Cached.OverpassBridgeSegment), RaceHud::Surface, 10.f * K, 2);
+        Path(TArray<V>(Cached.OverpassBridgeSegment), RaceHud::MapRibbon, 4.f * K, 3);
     }
 
     auto SampleCarSlatePos = [&](const ATourDriver* Driver) -> V
@@ -451,53 +454,43 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         return ToSlate(Pts[Idx]);
     };
 
-    // Draw cars Z-sorted (lower Z first, higher Z on top) when a 3D Figure-8 crossover is active
-    // so overpass cars cleanly draw over underpass cars; on non-crossing tracks keep exact legacy
-    // depth order (other cars first, focus car last on top).
+    // Rivals: white (#FAF9F5) with charcoal (#151517) outline; Focus: amber (#FFBD43) with charcoal outline drawn LAST.
+    constexpr float RivalOutR = 7.5f;
+    constexpr float RivalInR  = 5.5f;
+    constexpr float FocusOutR = 11.0f;
+    constexpr float FocusInR  = 9.0f;
+
+    int32 NextDepth = 4;
     if (bHasBridge)
     {
-        struct FMinimapCarDot
+        struct FMinimapRivalDot
         {
             const ATourDriver* Driver = nullptr;
             double ZCm = 0.0;
-            bool bIsFocus = false;
         };
-        TArray<FMinimapCarDot, TInlineAllocator<16>> Dots;
+        TArray<FMinimapRivalDot, TInlineAllocator<16>> Rivals;
         if (Car.IsMultiCarSession())
         {
             for (int32 I = 0; I < Car.GetRaceCarCount(); ++I)
             {
                 const ATourDriver* D = Car.GetRaceCar(I);
-                if (!D) continue;
-                Dots.Add({D, D->GetActorLocation().Z, D == View});
+                if (!D || D == View) continue;
+                Rivals.Add({D, D->GetActorLocation().Z});
             }
         }
-        else if (View)
+        Rivals.Sort([](const FMinimapRivalDot& A, const FMinimapRivalDot& B)
         {
-            Dots.Add({View, View->GetActorLocation().Z, true});
-        }
-        Dots.Sort([](const FMinimapCarDot& A, const FMinimapCarDot& B)
-        {
-            if (FMath::Abs(A.ZCm - B.ZCm) > 50.0) return A.ZCm < B.ZCm;
-            return !A.bIsFocus && B.bIsFocus;
+            return A.ZCm < B.ZCm;
         });
-        int32 Depth = 4;
-        for (const FMinimapCarDot& Dot : Dots)
+        for (const FMinimapRivalDot& Rival : Rivals)
         {
-            const V Pos = SampleCarSlatePos(Dot.Driver);
-            const float OutR = Dot.bIsFocus ? (9.f * K) : (6.5f * K);
-            const float InR  = Dot.bIsFocus ? (7.f * K) : (4.5f * K);
-            const C FillCol  = Dot.bIsFocus ? HudFocus : HudIce;
-            CircleFill(Pos.X, Pos.Y, OutR, HudInk, Depth);
-            CircleFill(Pos.X, Pos.Y, InR, FillCol, Depth + 1);
-            Depth += 2;
+            const V Pos = SampleCarSlatePos(Rival.Driver);
+            CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, NextDepth);
+            CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, NextDepth + 1);
+            NextDepth += 2;
         }
-        return;
     }
-
-    // Draw other cars first (radius 4.5 ice, 2 px ink outline), then focus car last (radius 7 lime, 2 px ink outline).
-    // Use distinct Slate depths for ink outline vs fill so Slate batching can never sort an outline over its dot.
-    if (Car.IsMultiCarSession())
+    else if (Car.IsMultiCarSession())
     {
         const auto& Rows = Car.GetStandings();
         if (Rows.Num() > 0)
@@ -507,8 +500,8 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                 const ATourDriver* Other = Car.GetRaceCar(Rows[I].CarIndex);
                 if (!Other || Other == View) continue;
                 const V Pos = SampleCarSlatePos(Other);
-                CircleFill(Pos.X, Pos.Y, 6.5f * K, HudInk, 2);
-                CircleFill(Pos.X, Pos.Y, 4.5f * K, HudIce, 3);
+                CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, NextDepth);
+                CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, NextDepth + 1);
             }
         }
         else
@@ -518,14 +511,18 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                 const ATourDriver* Other = Car.GetRaceCar(I);
                 if (!Other || Other == View) continue;
                 const V Pos = SampleCarSlatePos(Other);
-                CircleFill(Pos.X, Pos.Y, 6.5f * K, HudInk, 2);
-                CircleFill(Pos.X, Pos.Y, 4.5f * K, HudIce, 3);
+                CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, NextDepth);
+                CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, NextDepth + 1);
             }
         }
+        NextDepth += 2;
     }
 
-    const V FocusPos = SampleCarSlatePos(View);
-    CircleFill(FocusPos.X, FocusPos.Y, 9.f * K, HudInk, 4);
-    CircleFill(FocusPos.X, FocusPos.Y, 7.f * K, HudFocus, 5);
+    if (View)
+    {
+        const V FocusPos = SampleCarSlatePos(View);
+        CircleFill(FocusPos.X, FocusPos.Y, FocusOutR * K, RaceHud::Surface, NextDepth);
+        CircleFill(FocusPos.X, FocusPos.Y, FocusInR * K, RaceHud::FocusAmber, NextDepth + 1);
+    }
 }
 }

@@ -67,7 +67,7 @@ bool FTourPerfOverlayLayoutTest::RunTest(const FString&)
                     TestTrue(*FString::Printf(TEXT("%s visible in-race"), Res.Name), R.bVisible);
                     TestTrue(*FString::Printf(TEXT("%s fits inside 1600x900 safe frame"), Res.Name),
                         R.X >= 0.f && R.Y >= 0.f && R.X + R.W <= SafeFrameW && R.Y + R.H <= SafeFrameH);
-                    TestTrue(*FString::Printf(TEXT("%s anchored on left rail x=36 design"), Res.Name),
+                    TestTrue(*FString::Printf(TEXT("%s anchored on left rail x=32 design"), Res.Name),
                         FMath::IsNearlyEqual(R.X, LeftRailX, 1.e-3f) &&
                         FMath::IsNearlyEqual(R.W, LeftRailW, 1.e-3f));
 

@@ -47,7 +47,32 @@ inline const C HudColdBlue=RGB(0x629eff);
 inline const C HudSocketDark=RGB(0x230d12);
 inline const C HudGRing=RGB(0xffffff,.32f);
 
-// Continuous per-sRGB-channel thermal color ramp (55 -> OptLow -> Mid -> OptHigh -> 120 -> 140 C).
+// Scoped In-Race HUD Visual Overhaul Color Contract (Item 281).
+// Strictly isolated from menu/modal Hud* tokens above; zero cyan/teal/neon, square opaque surfaces.
+namespace RaceHud
+{
+    inline const C Surface      = RGB(0x151517, 1.f);
+    inline const C Header       = RGB(0x232326, 1.f);
+    inline const C Rule         = RGB(0x414144, 1.f);
+    inline const C RowHairline  = RGB(0xffffff, 22.f / 255.f);
+    inline const C Socket       = RGB(0x090909, 1.f);
+    inline const C Primary      = RGB(0xfaf9f5, 1.f);
+    inline const C Secondary    = RGB(0xc1bfb9, 1.f);
+    inline const C NeutralBar   = RGB(0x878787, 1.f);
+    inline const C Pending      = RGB(0x656568, 1.f);
+    inline const C FocusAmber   = RGB(0xffbd43, 1.f);
+    inline const C Positive     = RGB(0x91ce73, 1.f);
+    inline const C Caution      = RGB(0xffbc87, 1.f);
+    inline const C Critical     = RGB(0xff6858, 1.f);
+    inline const C PrepareBg    = RGB(0x903b3f, 1.f);
+    inline const C BrakeBg      = RGB(0x620f1b, 1.f);
+    inline const C BrakeCell    = RGB(0xd42230, 1.f);
+    inline const C MapRibbon    = RGB(0xdeddd7, 1.f);
+    inline const C StartRedLens = RGB(0xe5252a, 1.f);
+}
+
+// Continuous per-sRGB-channel tyre thermal ramp (replaces cyan/mint/lime completely):
+// 55 C #8495C9 -> OptLow #A7B5E5 -> Mid #EDEAE2 -> OptHigh #EDEAE2 -> 120 C #E2A05A -> 140 C #E96950.
 inline C HudThermalColor(double TempC, double OptLowC = 75., double OptHighC = 105.)
 {
     const bool bOptValid = FMath::IsFinite(OptLowC) && FMath::IsFinite(OptHighC) && (OptHighC > OptLowC + 2.0);
@@ -59,12 +84,12 @@ inline C HudThermalColor(double TempC, double OptLowC = 75., double OptHighC = 1
 
     const double StopsT[6] = {55.0, Low, Mid, High, T4, T5};
     constexpr uint8 StopsRGB[6][3] = {
-        {0x62, 0x9e, 0xff}, // 55 C  #629EFF
-        {0x5c, 0xd7, 0xff}, // Low   #5CD7FF (Ice)
-        {0x52, 0xe4, 0xae}, // Mid   #52E4AE (Positive)
-        {0xca, 0xff, 0x45}, // High  #CAFF45 (Focus/Lime)
-        {0xff, 0xb4, 0x4b}, // 120 C #FFB44B (Caution)
-        {0xff, 0x49, 0x4e}, // 140 C #FF494E (Critical)
+        {0x84, 0x95, 0xc9}, // 55 C    #8495C9 (cold blue-slate)
+        {0xa7, 0xb5, 0xe5}, // OptLow  #A7B5E5 (cool lavender-blue)
+        {0xed, 0xea, 0xe2}, // Mid     #EDEAE2 (warm neutral white)
+        {0xed, 0xea, 0xe2}, // OptHigh #EDEAE2 (warm neutral white)
+        {0xe2, 0xa0, 0x5a}, // 120 C   #E2A05A (warm ochre-amber)
+        {0xe9, 0x69, 0x50}, // 140 C   #E96950 (overheat coral-red)
     };
 
     const double Clamped = FMath::IsFinite(TempC) ? FMath::Clamp(TempC, StopsT[0], StopsT[5]) : StopsT[0];
@@ -236,17 +261,17 @@ inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Da
 {
     FAssistTelemetryView Out;
     const bool bStale = Data.IsStale();
-    constexpr float OX = TourHudLayout::StripDesignX; // 576.f
-    constexpr float OY = TourHudLayout::StripDesignY; // 927.f
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
 
-    // HUD v4 (Item 273) exact 1920x1080 design-space rectangles inside Center Cluster (776..1144, 927..1053).
-    // Speed is dead-centered at local x=384 (global x=576+384=960); Gear sits at local x=316 left of speed.
-    Out.AbsRect       = {OX + 210.f, OY +  68.f, 82.f, 21.f, !bStale};
-    Out.TcRect        = {OX + 210.f, OY +  94.f, 82.f, 21.f, !bStale};
-    Out.GearRect      = {OX + 294.f, OY +  66.f, 44.f, 38.f, true};
-    Out.GearModeRect  = {OX + 294.f, OY + 106.f, 44.f, 16.f, true};
-    Out.SpeedRect     = {OX + 339.f, OY +  64.f, 90.f, 42.f, true};
-    Out.SpeedUnitRect = {OX + 339.f, OY + 107.f, 90.f, 15.f, true};
+    // Full Overhaul (Item 281) exact 1920x1080 design-space rectangles inside Center Cluster (732..1188, 904..1056).
+    // Speed is mathematically centered at local x=460 (global x=500+460=960); Gear sits left at local x=372.
+    Out.AbsRect       = {OX + 248.f, OY +  80.f,  94.f, 26.f, !bStale};
+    Out.TcRect        = {OX + 248.f, OY + 112.f,  94.f, 26.f, !bStale};
+    Out.GearRect      = {OX + 348.f, OY +  76.f,  48.f, 48.f, true};
+    Out.GearModeRect  = {OX + 348.f, OY + 126.f,  48.f, 18.f, true};
+    Out.SpeedRect     = {OX + 403.f, OY +  72.f, 114.f, 54.f, true};
+    Out.SpeedUnitRect = {OX + 403.f, OY + 127.f, 114.f, 17.f, true};
 
     // Gearbox mode badge: MAN / AUTO synced to bManualShiftMode (dash when stale).
     Out.bShowGearMode = true;
@@ -302,10 +327,10 @@ inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Da
         Out.TcIntensity = float(FMath::Max(RawInt, Data.bTcActive ? 0.30 : 0.22));
     }
 
-    // 3. Secondary assist badges on the lower-right row (local y=94, h=21, baseline=109).
-    //    EV without LC: TV (438,94,56,21), ESP (498,94,60,21).
-    //    EV with LC:    TV (438,94,44,21), ESP (484,94,44,21), LC (530,94,28,21).
-    //    GT3:           LC in suggestion slot (526,94,28,21) while launching; ESP (494,94,60,21) or (462,94,60,21) if enabled.
+    // 3. Secondary assist badges on the lower-right row (local x=524..672, y=114, h=24, baseline=131).
+    //    EV without LC: TV (524,114,70,24), ESP (598,114,74,24).
+    //    EV with LC:    TV (524,114,52,24), ESP (580,114,52,24), LC (636,114,36,24).
+    //    GT3:           LC in suggestion slot (636,114,36,24) while launching; ESP (602,114,70,24) or (562,114,70,24) if enabled.
     const bool bTvSupported = !bIsGT3 && Data.bTorqueVectoringSupported;
     const double TvLevel = FMath::IsFinite(Data.TorqueVectoringLevel) ? Data.TorqueVectoringLevel : 0.;
     if (bTvSupported && TvLevel > 0.01)
@@ -334,26 +359,26 @@ inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Da
     {
         if (Out.bShowLc)
         {
-            if (Out.bShowTv)  Out.TvRect  = {OX + 438.f, OY + 94.f, 44.f, 21.f, true};
-            if (Out.bShowEsp) Out.EspRect = {OX + 484.f, OY + 94.f, 44.f, 21.f, true};
-            Out.LcRect = {OX + 530.f, OY + 94.f, 28.f, 21.f, true};
+            if (Out.bShowTv)  Out.TvRect  = {OX + 524.f, OY + 114.f, 52.f, 24.f, true};
+            if (Out.bShowEsp) Out.EspRect = {OX + 580.f, OY + 114.f, 52.f, 24.f, true};
+            Out.LcRect = {OX + 636.f, OY + 114.f, 36.f, 24.f, true};
         }
         else
         {
-            if (Out.bShowTv)  Out.TvRect  = {OX + 438.f, OY + 94.f, 56.f, 21.f, true};
-            if (Out.bShowEsp) Out.EspRect = {OX + 498.f, OY + 94.f, 60.f, 21.f, true};
+            if (Out.bShowTv)  Out.TvRect  = {OX + 524.f, OY + 114.f, 70.f, 24.f, true};
+            if (Out.bShowEsp) Out.EspRect = {OX + 598.f, OY + 114.f, 74.f, 24.f, true};
         }
     }
     else
     {
         if (Out.bShowLc)
         {
-            Out.LcRect = {OX + 526.f, OY + 94.f, 28.f, 21.f, true};
-            if (Out.bShowEsp) Out.EspRect = {OX + 462.f, OY + 94.f, 60.f, 21.f, true};
+            Out.LcRect = {OX + 636.f, OY + 114.f, 36.f, 24.f, true};
+            if (Out.bShowEsp) Out.EspRect = {OX + 562.f, OY + 114.f, 70.f, 24.f, true};
         }
         else if (Out.bShowEsp)
         {
-            Out.EspRect = {OX + 494.f, OY + 94.f, 60.f, 21.f, true};
+            Out.EspRect = {OX + 602.f, OY + 114.f, 70.f, 24.f, true};
         }
     }
 
@@ -394,25 +419,26 @@ inline FStandingsRowView EvaluateStandingsRowView(
     const TourRace::FCarStanding& Row, int32 DisplayRowIndex, bool bFocused)
 {
     const auto& Spec = TourVehicleRegistry::GetVehicleSpec(Row.VehicleId);
-    const float PanelX = TourHudLayout::LeftRailDesignX;
-    const float PanelW = TourHudLayout::LeftRailDesignW;
-    const float RowH = TourHudLayout::OrderRowDesignH;
+    const float PanelX = TourHudLayout::LeftRailDesignX; // 32.f
+    const float PanelW = TourHudLayout::LeftRailDesignW; // 268.f
+    const float RowH = TourHudLayout::OrderRowDesignH;   // 38.f
     const float RowY = TourHudLayout::LeftRailDesignTopY + TourHudLayout::OrderHeaderDesignH + float(DisplayRowIndex) * RowH;
 
     FStandingsRowView Out;
     Out.VehicleId = Spec.Model;
     Out.ShortTag = Spec.HudShortTag;
-    Out.AccentColor = Spec.HudAccentColor;
-    Out.TagFillColor = ScaleAlpha(Spec.HudAccentColor, bFocused ? 0.20f : 0.14f);
-    Out.TagTextColor = TintPaperWithAccent(Spec.HudAccentColor, 0.22f);
+    // Neutral vehicle tag styling in Race HUD (Item 281): charcoal on amber selected row, neutral grey on dark rows.
+    Out.AccentColor = bFocused ? RaceHud::Surface : RaceHud::NeutralBar;
+    Out.TagFillColor = FLinearColor(0.f, 0.f, 0.f, 0.f);
+    Out.TagTextColor = bFocused ? RaceHud::Surface : RaceHud::Secondary;
     Out.bFocused = bFocused;
 
     Out.RowRect           = {PanelX, RowY, PanelW, RowH, true};
-    Out.RankRect          = {42.f,  RowY,        22.f, RowH, true};
-    Out.VehicleAccentRect = {68.f,  RowY + 9.f,   3.f, 18.f, true};
-    Out.VehicleTagRect    = {71.f,  RowY + 9.f,  41.f, 18.f, true};
-    Out.DriverCodeRect    = {120.f, RowY,        56.f, RowH, true};
-    Out.GapRect           = {182.f, RowY,       100.f, RowH, true};
+    Out.RankRect          = {40.f,   RowY,        24.f, RowH, true};
+    Out.VehicleAccentRect = {68.f,   RowY + 11.f,  3.f, 16.f, true};
+    Out.VehicleTagRect    = {73.f,   RowY + 10.f, 38.f, 18.f, true};
+    Out.DriverCodeRect    = {116.f,  RowY,        54.f, RowH, true};
+    Out.GapRect           = {176.f,  RowY,       110.f, RowH, true};
     return Out;
 }
 
@@ -427,8 +453,7 @@ struct FActiveVehicleBadgeView
     bool bIsGT3 = false;
     bool bVisible = false;
 
-    // Exact 1920x1080 design-space slots inside Center Instruments (776..1144, 927..1053).
-    // Strictly below StripDesignY (927) so chase camera +20 px clearance is untouched.
+    // Exact 1920x1080 design-space slots inside Center Instruments (732..1188, 904..1056).
     FAssistHudRect AccentRect;
     FAssistHudRect BadgeRect;
     FAssistHudRect SocRect;
@@ -439,8 +464,8 @@ inline FActiveVehicleBadgeView EvaluateActiveVehicleBadge(
     ETourVehicleId VehicleId, bool bIsGT3, bool bCueVisible, bool bOverRevProtected)
 {
     const auto& Spec = TourVehicleRegistry::GetVehicleSpec(VehicleId);
-    constexpr float OX = TourHudLayout::StripDesignX; // 576.f
-    constexpr float OY = TourHudLayout::StripDesignY; // 927.f
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
 
     FActiveVehicleBadgeView Out;
     Out.VehicleId = Spec.Model;
@@ -448,22 +473,21 @@ inline FActiveVehicleBadgeView EvaluateActiveVehicleBadge(
     Out.ModelLabel = Spec.HudModelLabel;
     Out.AccentColor = Spec.HudAccentColor;
     Out.FillColor = ScaleAlpha(Spec.HudAccentColor, 0.13f);
-    Out.TextColor = TintPaperWithAccent(Spec.HudAccentColor, 0.16f);
+    Out.TextColor = RaceHud::Primary;
     Out.bIsGT3 = bIsGT3;
     Out.bVisible = !bCueVisible && (!bIsGT3 || !bOverRevProtected) && !Out.ModelLabel.IsEmpty();
 
-    // HUD v4 (Item 273): idle model text centered at local (384, 46) max 336 inside cue bed band (y=20..60).
-    // Strictly below StripDesignY (927) and RPM rail (y=8..15) and above lower instrument band (y=64..122).
-    Out.BadgeRect  = {OX + 216.f, OY + 24.f, 336.f, 28.f, Out.bVisible};
+    // Full Overhaul (Item 281): idle model text occupies middle instruction slot (358..562, 26..66).
+    Out.BadgeRect  = {OX + 358.f, OY +  26.f, 204.f, 40.f, Out.bVisible};
     Out.AccentRect = {0.f, 0.f, 0.f, 0.f, false};
-    Out.SocRect    = {OX + 438.f, OY + 106.f, 116.f, 16.f, !bIsGT3};
-    Out.RpmKwRect  = {OX + 438.f, OY +  68.f, 120.f, 22.f, true};
+    Out.SocRect    = {OX + 524.f, OY + 122.f, 148.f, 20.f, !bIsGT3};
+    Out.RpmKwRect  = {OX + 524.f, OY +  78.f, 148.f, 28.f, true};
 
     return Out;
 }
 
 // =========================================================================
-// Item 273: Bottom Race HUD v4 Pure View-Model Contract (768 x 126 @ 576, 927)
+// Item 281: Full Overhaul Bottom Instrument Strip Contract (920 x 152 @ 500, 904)
 // Shared 1:1 between TourDisplayInstruments.cpp and TourDisplayV3Tests.cpp.
 // =========================================================================
 struct FBottomHudV4View
@@ -471,17 +495,17 @@ struct FBottomHudV4View
     ETourBrakeCuePhase CuePhase = ETourBrakeCuePhase::Idle;
     bool bCueAllowed = false;
     bool bCueBraking = false;
-    bool bShowCueBed = false;
+    bool bShowCueBed = true; // Stable TURN / instruction / TARGET cue bed (110 / 204 / 110)
     bool bShowPrepareInset = false;
     bool bShowBrakeCell = false;
     bool bPulseUrgentBorder = false;
     float PrepareProgress = 0.f;
     C BackgroundColor = FLinearColor::Black;
 
-    // Exact dead-center Speed anchor (global x = 576 + 384 = 960).
+    // Exact dead-center Speed anchor (global x = 500 + 460 = 960).
     float SpeedAnchorDesignX = TourHudLayout::StripSpeedCenterDesignX;
 
-    // Cue bed / idle model row (210, 20, 348, 40).
+    // Cue bed / idle model row (248, 26, 424, 40) split into 110 / 204 / 110 slots.
     bool bShowIdleModel = false;
     bool bShowIdleProtect = false;
     FString IdleCenterText;
@@ -496,7 +520,7 @@ struct FBottomHudV4View
     FString GearModeText;
     FString SpeedText;
     FString SpeedUnitText = TEXT("KM/H");
-    FString RightTopText;       // GT3: "<n> RPM", EV without lower badges: "<+/-n> kW", EV combined: "<soc>% SOC"
+    FString RightTopText;       // GT3: "<n>" (with RPM caption), EV without lower badges: "<+/-n> kW", EV combined: "<soc>% SOC"
     FString RightTopKwText;     // EV combined mode right half: "<+/-n> kW"
     FString RightBottomText;    // GT3: "PROTECT" or "NEXT GEAR  <n>", EV without lower badges: "<soc>% SOC"
     bool bRightBottomIsProtect = false;
@@ -504,20 +528,22 @@ struct FBottomHudV4View
     bool bEvRegen = false;
     int32 SuggestedGear = 0;
 
-    // Full-size 2D G-meter geometry (local center 626, 54 -> abs 1202, 981; r19/38; dot r5).
-    float GCenterDesignX = TourHudLayout::StripDesignX + 626.f;
-    float GCenterDesignY = TourHudLayout::StripDesignY + 54.f;
-    float GInnerRadiusDesign = 19.f;
-    float GOuterRadiusDesign = 38.f;
-    float GDotDesignX = TourHudLayout::StripDesignX + 626.f;
-    float GDotDesignY = TourHudLayout::StripDesignY + 54.f;
+    // Full-size 2D G-meter geometry (local center 755, 65 -> abs 1255, 969; r24/48; dot r6).
+    float GCenterDesignX = TourHudLayout::StripDesignX + 755.f;
+    float GCenterDesignY = TourHudLayout::StripDesignY + 65.f;
+    float GInnerRadiusDesign = 24.f;
+    float GOuterRadiusDesign = 48.f;
+    float GDotDesignX = TourHudLayout::StripDesignX + 755.f;
+    float GDotDesignY = TourHudLayout::StripDesignY + 65.f;
     bool bShowGDot = false;
     FString GScalarText;
 
-    // Design-space non-overlap bounding rects inside 768x126 strip (576..1344, 927..1053).
+    // Design-space non-overlap bounding rects inside 920 x 152 strip (500..1420, 904..1056).
     FAssistHudRect RpmRailRect;
     FAssistHudRect CueBedRect;
+    FAssistHudRect CueTurnSlotRect;
     FAssistHudRect CueCenterCellRect;
+    FAssistHudRect CueTargetSlotRect;
     FAssistHudRect RightTopRect;
     FAssistHudRect RightBottomRect;
 };
@@ -540,16 +566,18 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     const FAssistTelemetryView& Assists)
 {
     FBottomHudV4View Out;
-    constexpr float OX = TourHudLayout::StripDesignX; // 576.f
-    constexpr float OY = TourHudLayout::StripDesignY; // 927.f
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
     const bool bStale = Data.IsStale();
 
     Out.SpeedAnchorDesignX = TourHudLayout::StripDesignX + 0.5f * TourHudLayout::StripDesignW; // 960.f
-    Out.RpmRailRect       = {OX + 220.f, OY +  8.f, 328.f,  7.f, true};
-    Out.CueBedRect        = {OX + 210.f, OY + 20.f, 348.f, 40.f, false};
-    Out.CueCenterCellRect = {OX + 298.f, OY + 20.f, 172.f, 40.f, false};
-    Out.RightTopRect      = {OX + 438.f, OY + 68.f, 120.f, 22.f, true};
-    Out.RightBottomRect   = {OX + 438.f, OY + 94.f, 120.f, 21.f, false};
+    Out.RpmRailRect       = {OX + 251.f, OY +  12.f, 417.f,  7.f, true};
+    Out.CueBedRect        = {OX + 248.f, OY +  26.f, 424.f, 40.f, true};
+    Out.CueTurnSlotRect   = {OX + 248.f, OY +  26.f, 110.f, 40.f, true};
+    Out.CueCenterCellRect = {OX + 358.f, OY +  26.f, 204.f, 40.f, true};
+    Out.CueTargetSlotRect = {OX + 562.f, OY +  26.f, 110.f, 40.f, true};
+    Out.RightTopRect      = {OX + 524.f, OY +  78.f, 148.f, 28.f, true};
+    Out.RightBottomRect   = {OX + 524.f, OY + 114.f, 148.f, 26.f, false};
 
     const bool bAbsActive = !bStale && (Data.AbsModeIndex > 0) && (Data.bAbsActive || Data.AbsState == ETourAidState::Active);
     Out.bCueAllowed = bShowCue && !bWrongWay && bManualDrive && bViewingOwnCar && !bStale;
@@ -559,9 +587,13 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
         || Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent
         || Out.CuePhase == ETourBrakeCuePhase::BrakeResponding);
 
-    // Cue bed / idle model row (210, 20, 348, 40).
+    // Stable 110 / 204 / 110 cue bed row: inactive TURN & TARGET stay stable with em-dash;
+    // model label or PROTECT occupies the idle center instruction slot.
+    Out.bShowCueBed = true;
     if (Out.CuePhase == ETourBrakeCuePhase::Idle)
     {
+        Out.TurnNumberText = TEXT("\u2014");
+        Out.TargetNumberText = TEXT("\u2014");
         if (!bStale && bIsGT3 && Data.bOverRevProtected)
         {
             Out.bShowIdleProtect = true;
@@ -576,22 +608,18 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     }
     else
     {
-        Out.bShowCueBed = true;
-        Out.CueBedRect.bVisible = true;
         Out.TurnNumberText = TourHudLayout::FormatV4TurnNumber(Cue.Turn);
         Out.TargetNumberText = TourHudLayout::FormatV4TargetKph(Cue.TargetKph);
 
         if (Out.CuePhase == ETourBrakeCuePhase::Prepare)
         {
             Out.bShowPrepareInset = true;
-            Out.CueCenterCellRect.bVisible = true;
             Out.PrepareProgress = TourHudLayout::ComputeBrakePrepareProgress(Cue, SpeedKph);
             Out.CenterActionText = TourHudLayout::FormatV4PrepareAction(Cue.MarginM);
         }
         else if (Out.bCueBraking)
         {
             Out.bShowBrakeCell = true;
-            Out.CueCenterCellRect.bVisible = true;
             Out.PrepareProgress = 1.f;
             Out.CenterActionText = TourHudLayout::BrakeCueLabel();
             Out.bPulseUrgentBorder = (Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent);
@@ -612,7 +640,7 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
         Out.GearModeText = Data.bManualShiftMode ? TEXT("MAN") : TEXT("AUTO");
     }
 
-    // Current speed (absolute rounded SignedSpeedKph, dead-centered at global x=960).
+    // Current speed (absolute rounded SignedSpeedKph, mathematically centered at global x=960).
     Out.SpeedText = (bStale || !FMath::IsFinite(Data.SignedSpeedKph))
         ? FString(TEXT("\u2014"))
         : FString::FromInt(FMath::RoundToInt32(FMath::Abs(Data.SignedSpeedKph)));
@@ -624,13 +652,13 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     {
         if (bStale)
         {
-            Out.RightTopText = TEXT("\u2014 RPM");
+            Out.RightTopText = TEXT("\u2014");
         }
         else
         {
             Out.RightTopText = FMath::IsFinite(Data.Rpm)
-                ? FString::Printf(TEXT("%d RPM"), FMath::Max(0, FMath::RoundToInt32(Data.Rpm)))
-                : FString(TEXT("\u2014 RPM"));
+                ? FString::FromInt(FMath::Max(0, FMath::RoundToInt32(Data.Rpm)))
+                : FString(TEXT("\u2014"));
 
             if (Out.CuePhase != ETourBrakeCuePhase::Idle && Data.bOverRevProtected)
             {
@@ -676,11 +704,11 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
             Out.bEvCombinedTopRow = false;
             Out.RightTopText = KwStr;
             Out.RightBottomText = SocStr;
-            Out.RightBottomRect = {OX + 438.f, OY + 106.f, 116.f, 16.f, true};
+            Out.RightBottomRect = {OX + 524.f, OY + 122.f, 148.f, 20.f, true};
         }
     }
 
-    // 2D G-plot (center 626,54 -> abs 1202,981; r19/38; radial 2G clamp on dot only; unclipped scalar).
+    // 2D G-plot (center 755, 65 -> abs 1255, 969; r24/48; radial 2G clamp on dot only; unclipped scalar).
     const double DispLatG = Data.bHudAccelInit ? Data.HudLatG : Data.LateralG;
     const double DispLongG = Data.bHudAccelInit ? Data.HudLongG : Data.LongitudinalG;
     const bool bFiniteG = FMath::IsFinite(DispLatG) && FMath::IsFinite(DispLongG);
@@ -695,8 +723,8 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
             Lx *= S;
             Ly *= S;
         }
-        Out.GDotDesignX = Out.GCenterDesignX + 19.f * float(Lx);
-        Out.GDotDesignY = Out.GCenterDesignY - 19.f * float(Ly);
+        Out.GDotDesignX = Out.GCenterDesignX + Out.GInnerRadiusDesign * float(Lx);
+        Out.GDotDesignY = Out.GCenterDesignY - Out.GInnerRadiusDesign * float(Ly);
         Out.bShowGDot = true;
         Out.GScalarText = FString::Printf(TEXT("%.2f G"), Mag);
     }
